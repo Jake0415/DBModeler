@@ -7,7 +7,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { checkPolicyOf, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
@@ -20,6 +20,7 @@ import { useIdempotency } from '../../lib/idempotency';
 import { useDocTitle } from '../useDocTitle';
 import { DICT_NEED } from '../dictionary/DictionaryPage';
 import { saveBlob } from '../ddl/outputsPort';
+import { useRulePolicy } from '../rules/policyPort';
 import { dictBatchPort } from './dictBatchPort';
 import {
   CANCELLED,
@@ -124,6 +125,8 @@ export function ExcelImportPage() {
   const toast = useToast();
   const loc = useLocation();
   const uploadIdem = useIdempotency();
+  const { data: rulePolicy } = useRulePolicy();
+  const checkPolicy = useMemo(() => (rulePolicy ? checkPolicyOf(rulePolicy) : undefined), [rulePolicy]);
   const sp = new URLSearchParams(loc.search);
 
   const navigate = useNavigate();
@@ -1522,6 +1525,7 @@ export function ExcelImportPage() {
                 port={port}
                 canWrite={canWrite}
                 roReason={roWhy || RO_REASON}
+                policy={checkPolicy}
                 onBatch={takeReviewBatch}
                 onHint={setHint5}
                 handleAuth={handleAuth}

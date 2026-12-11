@@ -16,7 +16,7 @@ import { checkFileName, checkSheet, codeBlocks, GROUP_NAME, isDefItem, LEVEL_NAM
 import { recordException, saveDesc } from './checkWrites';
 import { checkGoView } from './confirmRules';
 import { ExceptionDialog, type ExceptionTarget } from './ExceptionDialog';
-import { CHECK_RULES, checkCounts } from './modelCheckPort';
+import { checkCounts } from './modelCheckPort';
 import type { ConfirmCtl } from './useConfirmCtl';
 import { saveXlsx } from './xlsxLite';
 
@@ -181,7 +181,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
                   저장
                 </button>
               </div>
-              <div className="caption muted">Enter 저장 · Esc 취소 · {CHECK_RULES.minLen}자 이상, 이름과 다르게 — 테이블 정의서와 주석(COMMENT)에 들어갑니다</div>
+              <div className="caption muted">Enter 저장 · Esc 취소 · {ctl.checkRules.minLen}자 이상, 이름과 다르게 — 테이블 정의서와 주석(COMMENT)에 들어갑니다</div>
             </td>
           </tr>
         )}
@@ -245,7 +245,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
       </details>
     );
   };
-  const R = CHECK_RULES;
+  const R = ctl.checkRules;
   return (
     <aside className="rpanel open" id="pn-check" aria-labelledby="ck-t">
       <div className="rp-head">
@@ -306,7 +306,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
         )}
         <div className="caption muted u-mt-12" id="ck-basis">
           논리 · 물리 동기화: 물리에 반영하지 않은 논리 변경은 편집 중 경고, 확정 신청 · 승인 재검사에서 막음. 정의 · 설명 기준: 비어 있음 = <b>{LEVEL_NAME[R.defEmpty]}</b> · 이름과 같음 · {R.minLen}자 미만 ={' '}
-          <b>{R.defShort === 'off' ? '검사 안 함' : LEVEL_NAME[R.defShort]}</b> — <Link to="/rules#model-input">정책 › 모델 입력 규칙</Link>에서 기관이 정합니다. [고치기]는 표준 맞추기의 그 항목으로 갑니다. 예외는 건마다 사유를 남기고 확정 결재에서 DA가 검토합니다.
+          <b>{R.defShort === 'off' ? '검사 안 함' : LEVEL_NAME[R.defShort]}</b> — <Link to="/rules#model-input">정책 › 모델 입력 규칙</Link>에서 기관이 정합니다.{ctl.policyFailed ? ' 저장된 기준을 읽지 못해 기본값으로 판정했습니다.' : ''} [고치기]는 표준 맞추기의 그 항목으로 갑니다. 예외는 건마다 사유를 남기고 확정 결재에서 DA가 검토합니다.
         </div>
       </div>
       <div className="rp-foot">

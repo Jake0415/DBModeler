@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, type DictBatchKind, type DictRowState } from '@neodb/domain';
+import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, type CheckPolicy, type DictBatchKind, type DictRowState } from '@neodb/domain';
 import { Icon } from '../../shell/icons';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { failureSentence } from '../../session/failure';
@@ -93,6 +93,8 @@ export interface ReviewStepProps {
   port: DictBatchPort;
   canWrite: boolean;
   roReason: string;
+  /** 저장된 검수 기준(도메인 소수점 기호) — 읽기 전에는 없음 */
+  policy?: CheckPolicy | undefined;
   /** 서버가 고친 뒤 묶음(rev · fixRev · counts · 저장 시각) */
   onBatch: (b: DictBatch) => void;
   onHint: (t: string) => void;
@@ -218,7 +220,7 @@ export function ReviewStep(props: ReviewStepProps) {
   // 전체 행을 훑는 값은 행이 바뀔 때(ver)만 다시 센다 — 스크롤 · 진행 문구로 다시 그릴 때는 훑지 않는다(T-P3-113)
   const errs = useMemo(() => rows.filter((r) => r.st === 'err'), [rows, ver]);
   const rules = useMemo(() => errRules(errs), [errs]);
-  const autos = useMemo(() => errs.filter((r) => rowVis(r, vf, lastRows) && suggestFix(kind, r)?.auto), [errs, vf, lastRows, kind]);
+  const autos = useMemo(() => errs.filter((r) => rowVis(r, vf, lastRows) && suggestFix(kind, r, props.policy)?.auto), [errs, vf, lastRows, kind, props.policy]);
   const errN = counts?.err ?? errs.length;
   const left = useMemo(() => (counts ? leftText(rows, counts) : ''), [rows, ver, counts]);
   useEffect(() => {
@@ -473,7 +475,7 @@ export function ReviewStep(props: ReviewStepProps) {
     }
     committing.current = true;
     try {
-      let msg = preOk(kind, r, f, v);
+      let msg = preOk(kind, r, f, v, props.policy);
       if (!msg) {
         const sim = await preview('cell', [{ n, values: { [f]: v } }]);
         if (!sim) return;
@@ -525,7 +527,7 @@ export function ReviewStep(props: ReviewStepProps) {
   };
 
   /* ---- 수정 제안(BH-086) ---- */
-  const sug = cur ? suggestFix(kind, cur) : null;
+  const sug = cur ? suggestFix(kind, cur, props.policy) : null;
   const [sugSim, setSugSim] = useState<{ key: string; row: DictBatchRow } | null>(null);
   const sugKey = cur && sug ? `${cur.n}|${ver}|${JSON.stringify(sug.values)}` : '';
   useEffect(() => {
@@ -540,7 +542,7 @@ export function ReviewStep(props: ReviewStepProps) {
     };
   }, [sugKey]);
   const applySug = async (r: DictBatchRow) => {
-    const s = suggestFix(kind, r);
+    const s = suggestFix(kind, r, props.policy);
     if (!s) return;
     const done = await save('suggest', [{ n: r.n, values: s.values }], `${rowNo(r)}행 수정 제안 적용`);
     const row = done?.rows[0];
@@ -593,7 +595,7 @@ export function ReviewStep(props: ReviewStepProps) {
   const openAuto = async () => {
     if (!canWrite) return roToast();
     if (!autos.length) return toast('지금 보이는 행에는 자동 수정 대상이 없습니다 — 필터를 바꿔 보세요', 'info');
-    const list = autos.map((r) => ({ r, fix: suggestFix(kind, r)!.values as Record<string, string> }));
+    const list = autos.map((r) => ({ r, fix: suggestFix(kind, r, props.policy)!.values as Record<string, string> }));
     const sims = await preview('auto', list.map((i) => ({ n: i.r.n, values: i.fix })));
     if (!sims) return;
     // 서버가 건너뛰는 행은 고를 수 없게 뺀다 — 모두 빠지면 사유를 알린다

@@ -1,11 +1,11 @@
 /**
  * 모델 검증 규칙 포트(D-042 ④ · T-P2-603x). 머리 배지 · 모델 검증 패널 · 제출 직전 검사가 부르는 곳을 여기 하나로 모은다.
- * 지금 작업본(406w 세션 문서의 liveItems) → @neodb/rules modelCheck(검수 기준 = domain defaultCheckPolicy — 서버 policyForCheckVer 기본값과 같음).
+ * 지금 작업본(406w 세션 문서의 liveItems) → @neodb/rules modelCheck(검수 기준 = 저장된 판(useRulePolicy — T-P3-304), 읽기 전 · 읽지 못하면 domain 기본값).
  * 표준 판정(judge)은 서버 판정 투영을 바꾼 StdJudgeMap(stdJudgePort — G6F02)을 넘겨받는다. 없으면 표준 항목 없이(패널 ‘표준 판정 준비 중’).
  * 신청 때는 서버 422 VALIDATION_MODEL_CHECK detail.items가 기준(useConfirmCtl.setServerItems).
  * 작업본이 없으면(꽂는 자리가 items를 주지 않음) null — 패널은 ‘검증 규칙 준비 중’.
  */
-import { defaultCheckPolicy, modelInputRulesOf, type ModelCheckItem } from '@neodb/domain';
+import { defaultCheckPolicy, type CheckPolicy, type ModelCheckItem } from '@neodb/domain';
 import { toDdlExtra, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import { modelCheck as rulesModelCheck, type ModelCheckModel, type ModelCheckOptions, type StdJudgeMap } from '@neodb/rules';
 
@@ -23,6 +23,8 @@ export interface ModelCheckInput {
   judge?: StdJudgeMap | null;
   /** 이 시스템의 DBMS(예약어 판정 — 서버 runModelCheck와 같은 값, TPG6F02-03). 없으면 기본 정책(Oracle) */
   dbms?: CheckDbms | null;
+  /** 저장된 검수 기준(checkPolicyOf) — 없으면 기본값 */
+  policy?: CheckPolicy | null;
 }
 /** rules modelCheck가 받는 DBMS 값(시스템 응답의 dbms 그대로) */
 export type CheckDbms = NonNullable<ModelCheckOptions['dbms']>;
@@ -30,7 +32,8 @@ export type CheckDbms = NonNullable<ModelCheckOptions['dbms']>;
 /** 지금 작업본의 검증 항목 — null = 검사할 작업본이 없음 */
 export type ModelCheckPort = (input: ModelCheckInput) => ModelCheckItem[] | null;
 
-const POLICY = defaultCheckPolicy();
+/** 저장된 기준을 읽기 전 · 읽지 못했을 때 */
+export const DEFAULT_POLICY = defaultCheckPolicy();
 
 /**
  * 문서에만 있는 경고(G6F02 — 목업 app.js modelCheck 2040 · 2056줄): 엑셀 가져오기가 남긴 엔터티 xDiff(행마다 달랐던 논리명 · 설명)와
@@ -56,11 +59,8 @@ export function docOnlyItems(items: ModelCheckItems): ModelCheckItem[] {
 export const modelCheck: ModelCheckPort = (i) => {
   if (!i.items) return null;
   const model: ModelCheckModel = { entities: i.items.entities, relations: i.items.relations, extra: toDdlExtra(i.items) };
-  return [...rulesModelCheck(model, { policy: POLICY, judge: i.judge ?? null, phys: null, editing: true, ...(i.dbms ? { dbms: i.dbms } : {}) }).items, ...docOnlyItems(i.items)];
+  return [...rulesModelCheck(model, { policy: i.policy ?? DEFAULT_POLICY, judge: i.judge ?? null, phys: null, editing: true, ...(i.dbms ? { dbms: i.dbms } : {}) }).items, ...docOnlyItems(i.items)];
 };
-
-/** 정의 · 설명 기준(목업 drawCheck 아래 안내 — 비어 있음 · 이름과 같음 · n자 미만의 등급) */
-export const CHECK_RULES = modelInputRulesOf(POLICY);
 
 /** 막음 · 경고 수 */
 export function checkCounts(items: readonly ModelCheckItem[]): { block: number; warn: number } {

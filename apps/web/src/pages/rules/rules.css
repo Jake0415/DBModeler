@@ -1,0 +1,38 @@
+/* 검수 기준(SC-43) — 목업 rules.html <style> 그대로, 이 화면(.rules-pg)과 저장 확인 창(.rules-dlg) 안에서만 */
+.rules-pg .rules-body { padding:0 20px 96px; }
+.rules-pg.savebar2 { position:sticky; bottom:0; z-index:2; display:flex; align-items:center; gap:12px; height:56px; flex:none; padding:0 20px; background:var(--surface); border-top:1px solid var(--border); }
+.rules-pg .pol-tbl { table-layout:fixed; width:100%; }
+.rules-pg .pol-tbl col.c-f { width:216px; } .rules-pg .pol-tbl col.c-r { width:56px; } .rules-pg .pol-tbl col.c-m { width:96px; } .rules-pg .pol-tbl col.c-x { width:320px; } .rules-pg .pol-tbl col.c-l { width:88px; } .rules-pg .pol-tbl col.c-a { width:88px; }
+.rules-pg .pol-tbl td, .rules-pg .pol-tbl th { vertical-align:middle; overflow:hidden; text-overflow:ellipsis; }
+.rules-pg .pol-tbl .fcell { display:flex; align-items:center; gap:4px; min-width:0; } .rules-pg .pol-tbl .fcell .fn { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .rules-pg .pol-tbl .fcell .badge { flex:none; padding:0 8px; }
+.rules-pg .pol-tbl .c-r { text-align:center; }
+.rules-pg .pol-tbl .act { text-align:right; white-space:nowrap; overflow:visible; }
+.rules-pg .pol-tbl tr.sum.chg td:first-child { box-shadow:inset 2px 0 0 var(--ds-blue-700); }
+.rules-pg .pol-tbl tr.sum.hl td { background:var(--ds-blue-100); }
+.rules-pg .set-sec.hl { background:var(--ds-blue-100); }
+.rules-pg .pol-tbl tr.exp > td { background:var(--ds-gray-100); padding:16px; white-space:normal; overflow:visible; }
+.rules-pg .pol-ed { display:grid; grid-template-columns:96px minmax(0, 1fr); gap:12px 16px; max-width:880px; min-width:0; margin:0; padding:0; border:0; }
+.rules-pg .pol-ed .lab { font-size:14px; line-height:32px; color:var(--fg-2); }
+.rules-pg .pol-ed .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; min-height:32px; }
+.rules-pg .pol-ed .full { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.rules-pg .pol-ed .hint { flex-basis:100%; font-size:12px; line-height:16px; color:var(--fg-3); }
+.rules-pg .pol-ed .try { padding-top:12px; border-top:1px solid var(--border); }
+.rules-pg .pol-ed.off > .lab:not(.lvl), .rules-pg .pol-ed.off > .row:not(.lvl) { opacity:.45; }   /* 미적용이면 아래 조건은 판정에 쓰이지 않음 */
+.rules-pg .sym { display:inline-flex; align-items:center; justify-content:center; gap:4px; height:28px; min-width:32px; padding:0 8px; border:0; border-radius:var(--r-md); box-shadow:var(--ring); background:var(--surface); color:var(--fg-2); font:500 13px var(--font-mono); cursor:pointer; }
+.rules-pg .sym[aria-pressed="true"] { background:var(--ds-gray-100); color:var(--fg); box-shadow:inset 0 0 0 1px var(--fg); }
+.rules-pg .sym:disabled { opacity:.5; cursor:not-allowed; }
+.rules-pg .w-num { width:88px; } .rules-pg .w-sym { width:80px; } .rules-pg .w-try { max-width:368px; }
+.rules-pg .tryout { display:grid; grid-template-columns:96px 1fr; gap:4px 12px; margin-top:8px; font-size:13px; }
+.rules-pg .tryout .ok { color:var(--ds-green-800, #1a7f37); } .rules-pg .tryout .no { color:var(--ds-red-800, #c62828); } .rules-pg .tryout .wn { color:var(--ds-amber-800, #a15c07); }
+.rules-pg .prev-box { display:grid; grid-template-columns:96px 1fr; gap:8px 12px; padding:12px 16px; border:1px solid var(--border); border-radius:var(--r-lg); font-size:13px; }
+.rules-pg .prev-box s { color:var(--fg-3); }
+.rules-pg .conf, .rules-dlg .conf { margin:12px 0; padding:8px 12px; border:1px solid var(--ds-red-400, #f2a5a5); border-radius:var(--r-md); }
+.rules-pg .conf.warnonly, .rules-dlg .conf.warnonly { border-color:var(--ds-amber-400, #f5c46b); }
+.rules-pg .plist, .rules-dlg .plist { margin:4px 0 0; padding-left:16px; } .rules-pg .plist li, .rules-dlg .plist li { margin:4px 0; }
+.rules-pg .radio-top { align-items:flex-start; }
+.rules-pg .inline-d { display:inline; }
+.rules-pg .rule-ref { font-size:12px; }
+.rules-dlg .imp-n { font-weight:600; font-variant-numeric:tabular-nums; }
+.rules-pg .sfx-tbl { table-layout:fixed; width:auto; } .rules-pg .sfx-tbl col.c-w { width:240px; } .rules-pg .sfx-tbl col.c-s { width:160px; } .rules-pg .sfx-tbl col.c-a { width:72px; }
+.rules-pg .sfx-tbl input { width:100%; }
+.rules-pg .tabdot { display:inline-block; width:6px; height:6px; margin-left:4px; border-radius:50%; background:var(--ds-blue-700); vertical-align:middle; }
