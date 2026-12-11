@@ -19,7 +19,7 @@ import { treeDataLive, useTreeBridge, type TreeData } from './treeCmdBus';
 import { areaModelKey, areaModelRoot, loadAreaModel } from './treeSource';
 import { readTree, saveTree } from './treeStore';
 
-const FAMILY = ['/model', '/standardize', '/ddl', '/outputs'];
+const FAMILY = ['/model', '/standardize', '/term-wizard','/ddl', '/outputs'];
 const PHYS = ['/ddl', '/outputs'];
 const STALE = 60_000;
 
