@@ -30,7 +30,7 @@ import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
 import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
 import { loadLives } from '../dict/dict-life.js';
-import { loadCheckPolicy, loadRulePolicy } from '../rules-policy/policy-read.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
@@ -892,8 +892,8 @@ export class ApprovalsService {
       // ④-1 처리 id 한 번(TP3004-R2-01) — 이 문서에서 이미 결정(승인 · 반려) 행이 쓴 opId면 409 OP_ID_USED(쓰기 없음). DB 0026 doc_history_op_uq가 한 번 더 막는다(아래 catch)
       if (body.opId && hist.some((h) => (h.act === 'approve' || h.act === 'reject') && h.opId === body.opId)) throw opIdUsedError();
       /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
-      const recheckFail = async (problems: ApplyProblem[]) => {
-        const vers = await this.rulesVers(tx, d);
+      const recheckFail = async (problems: ApplyProblem[], rulesVer: number | undefined) => {
+        const vers = await this.rulesVers(tx, d, rulesVer);
         const why = `${vers ? `${versText(vers)} — ` : ''}${problems.map((p) => `${p.key}: ${p.message}`).join(' · ') || '재검사 실패'}`.slice(0, 1000);
         await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
         await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why, forId: r.forId }, '재검사 기록');
@@ -905,29 +905,35 @@ export class ApprovalsService {
         actor: me, ctx, forId: r.forId, ip: origin.ip, now: new Date(),
       });
       // ④-2 마지막이 아닌 승인(DA · 업무 검토)도 지금 기준으로 재검사(BH-approvals-114 · 115 — 목업 approvals.html 485줄 ‘승인할 때마다(DA·최종) 현재 사전 기준으로 다시’)
+      // judged = 재검사에 실제로 쓴 검수 기준 판 — 기록할 때 다시 읽지 않는다(그사이 새 판이 저장될 수 있다 · T-P3-302 수정 2)
+      let judged: number | undefined;
       if (act === 'approve' && d.type === 'dict' && !r.effects.includes('dict.apply')) {
-        const problems = await this.apply.recheck(tx, applyInput());
-        if (problems.length) return recheckFail(problems);
+        const chk = await this.apply.recheck(tx, applyInput());
+        if (chk.problems.length) return recheckFail(chk.problems, chk.rulesVer);
+        judged = chk.rulesVer;
       }
       if (act === 'approve' && d.type === 'model' && !r.effects.includes('model.confirm')) {
         const chk = await this.model.recheckBeforeConfirm(tx, this.modelDoc(d));
-        if (!chk.ok) return recheckFail(chk.problems);
+        if (!chk.ok) return recheckFail(chk.problems, chk.rulesVer);
+        judged = chk.rulesVer;
       }
       // ⑤ 마지막 승인 — 반영 포트(같은 트랜잭션). 재검사 실패면 반영 없이 이력만(단계 · rev 그대로)
       if (r.effects.includes('dict.apply')) {
         const res = await this.apply.applyFinal(tx, applyInput());
-        if (!res.ok) return recheckFail(res.problems);
+        if (!res.ok) return recheckFail(res.problems, res.rulesVer);
+        judged = res.rulesVer;
       }
       // ⑤-2 모델 문서 부수 효과 — 포트(같은 트랜잭션 · 문서 잠금 뒤, 던지면 전부 롤백). 마지막 승인은 재검사 자리를 먼저(실패면 사전과 같은 recheck_fail)
       if (r.effects.includes('model.confirm')) {
         const mdoc = this.modelDoc(d);
         const chk = await this.model.recheckBeforeConfirm(tx, mdoc);
-        if (!chk.ok) return recheckFail(chk.problems);
+        if (!chk.ok) return recheckFail(chk.problems, chk.rulesVer);
+        judged = chk.rulesVer;
         await this.model.confirm(tx, mdoc);
       } else if (r.effects.includes('model.version_edit')) {
         await this.model.backToEdit(tx, this.modelDoc(d), act === 'withdraw' ? 'withdraw' : 'reject');
       }
-      await this.write(tx, d, r, me, origin, items, ctx, body.opId);
+      await this.write(tx, d, r, me, origin, items, ctx, body.opId, judged);
       const nd = (await loadDoc(tx, d.id))!;
       return { ok: await this.detail(tx, ctx, me, nd, names) };
     }).catch((e: unknown) => {
@@ -941,10 +947,10 @@ export class ApprovalsService {
     return out.ok;
   }
 
-  /** 신청 때의 검수 기준 판과 지금 판(31 §5 ‘신청 vA · 판정 vB’) — 같거나 신청 때 기록이 없으면 null */
-  private async rulesVers(tx: DbTx, d: DocRow): Promise<{ submit: number; now: number } | null> {
+  /** 신청 때의 검수 기준 판과 재검사에 쓴 판(31 §5 ‘신청 vA · 판정 vB’) — 같거나, 신청 때 기록이 없거나, 판정하지 않았으면 null */
+  private async rulesVers(tx: DbTx, d: DocRow, now: number | undefined): Promise<{ submit: number; now: number } | null> {
+    if (now === undefined) return null;
     const submit = d.type === 'dict' ? d.checkVer : (await loadDocSnapshot(tx, d.snapshotId))?.checkVer;
-    const now = (await loadRulePolicy(tx)).ver;
     return submit && submit !== now ? { submit, now } : null;
   }
 
@@ -953,7 +959,7 @@ export class ApprovalsService {
   }
 
   /** 허용된 전이 쓰기 — 문서(rev 조건) · 항목 · 예약 · 이력(+ 서버 이력 attach_final · biz_unassigned) · 감사 · outbox */
-  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[], ctx: RulesCtx, opId?: string) {
+  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[], ctx: RulesCtx, opId?: string, judged?: number) {
     const done = DONE.has(r.to);
     const upd = await tx.update(D).set({
       step: r.to, line: r.line, rev: sql`${D.rev} + 1`, updatedAt: sql`now()`, doneAt: done ? sql`now()` : null,
@@ -979,7 +985,7 @@ export class ApprovalsService {
     if (r.effects.includes('line.attach_final')) {
       await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });
     }
-    const vers = r.act === 'approve' ? await this.rulesVers(tx, d) : null;
+    const vers = r.act === 'approve' ? await this.rulesVers(tx, d, judged) : null;
     await this.audit(tx, me, origin, {
       // 자기 승인은 감사 종류를 따로(BH-approvals-107 — 목업 143줄). 이력 act는 approve 그대로(self 표시)
       act: r.act === 'approve' && r.self ? SELF_APPROVE_AUDIT : r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,

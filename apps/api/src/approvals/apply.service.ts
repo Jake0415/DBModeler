@@ -5,7 +5,7 @@ import { DICT_KIND_NAME, type DictRef, type OutboxWrite } from '@neodb/domain';
 import { fail } from '../common/errors.js';
 import { rediagOutboxes } from '../dict/rediag-events.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
-import type { ApplyInput, ApplyItem, ApplyProblem, ApplyResult, ApprApplyPort } from './apply.port.js';
+import type { ApplyInput, ApplyItem, ApplyProblem, ApplyRecheck, ApplyResult, ApprApplyPort } from './apply.port.js';
 import { computeFinals, factKey, itemCheckInputs, lockPlan, lockPlanCovers, mergeCheckProblems, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
 import { APPR_ITEM_KIND_NAME, CLASS_ID_LOCK, applyClassItem, classApplyLocks, isDictItem, orderItems, prepareClassApply, type BasketItem } from './class-items.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
@@ -23,6 +23,8 @@ const recheckInputOfClass = (x: ApplyItem): DictRequestItemInput => ({
 });
 
 export type ApplyOk = Extract<ApplyResult, { ok: true }>;
+/** 재검사에 쓴 검수 기준 판 — 기준을 읽기 전에 막혔으면 칸이 없다 */
+const verOf = (rulesVer: number | undefined) => (rulesVer === undefined ? {} : { rulesVer });
 
 /**
  * 반영 포트 구현(T-P2-203 — APPR_APPLY, 설계 §5.1 · §13.4 · §13.5). 사전 문서 마지막 승인의 ‘재검사 · 반영 · 변경 내역 · 예약 해제 · 감사 · outbox’.
@@ -42,15 +44,16 @@ export class ApplyService implements ApprApplyPort {
   constructor(@Inject(APPR_ITEM_CHECK) private readonly itemCheck: ItemCheckPort) {}
 
   /** 재검사만 — 마지막이 아닌 승인(DA · 업무 검토)용. 반영 · 감사 · outbox 없음(같은 잠금 · 같은 판정) */
-  async recheck(tx: DbTx, input: ApplyInput): Promise<ApplyProblem[]> {
-    return (await this.prepare(tx, input)).problems;
+  async recheck(tx: DbTx, input: ApplyInput): Promise<ApplyRecheck> {
+    const { problems, rulesVer } = await this.prepare(tx, input);
+    return { problems, ...verOf(rulesVer) };
   }
 
   async applyFinal(tx: DbTx, input: ApplyInput): Promise<ApplyResult> {
     const { doc, actor } = input;
     const p = await this.prepare(tx, input);
-    if (p.problems.length) return { ok: false, reason: 'recheck_fail', problems: p.problems };
-    return this.write(tx, input, doc, actor, p);
+    if (p.problems.length) return { ok: false, reason: 'recheck_fail', problems: p.problems, ...verOf(p.rulesVer) };
+    return { ...(await this.write(tx, input, doc, actor, p)), ...verOf(p.rulesVer) };
   }
 
   /** ① 반영 대상 정렬 → ② 재검사(잠금 · DB 사실 · 신청 검사) — 문제 목록과 반영에 쓸 값 */
@@ -69,8 +72,9 @@ export class ApplyService implements ApprApplyPort {
     // 잠금 순서 규칙(apply.sql lockApply 머리): ① 권고 잠금(채번 · 반영 뒤 최종 키, 정렬) → ② 사전 행((종류, id) 순) → ③ 쓰기.
     // 최종 값(이름 · 약어 · 참조 ID · scope · targetSystem)을 잠금 전 사실로 한 번 계산해 잠금 목록을 정하고, 잠근 뒤 다시 계산한 값이 그 잠금 안에 있어야 진행(R1 원칙 · R1-03)
     const pre = await loadFacts(tx, ordered);
-    const held = lockPlan(ordered, computeFinals(ordered, pre.facts));
-    await lockApply(tx, [...held.keys, ...(await classApplyLocks(tx, all)), ...(classes.some((x) => x.op === 'add') ? [CLASS_ID_LOCK] : [])]);
+    const preFinals = computeFinals(ordered, pre.facts);
+    const held = lockPlan(ordered, preFinals);
+    await lockApply(tx, [...held.keys, ...(await classApplyLocks(tx, all, preFinals)), ...(classes.some((x) => x.op === 'add') ? [CLASS_ID_LOCK] : [])]);
     // 그룹 → 분류 → 사전 행
     const cls = await prepareClassApply(tx, classes);
     await lockRows(tx, held.rows);
@@ -78,14 +82,14 @@ export class ApplyService implements ApprApplyPort {
     const finals = computeFinals(ordered, facts);
     if (!lockPlanCovers(held, lockPlan(ordered, finals))) {
       const moved: ApplyProblem[] = [{ key: ordered[0]?.key ?? '-', message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }];
-      return { all, rows, classRows: cls.rows, finals, impacts: [] as ApplyImpact[], problems: moved };
+      return { all, rows, classRows: cls.rows, finals, impacts: [] as ApplyImpact[], rulesVer: undefined, problems: moved };
     }
     const { problems: rechecked, impacts } = recheckApply(ordered, facts, finals);
     // 신청 검사(미리 검사 · 신청 검사와 같은 규칙 · 같은 문구) — 실행자 = 최종 승인자, ctx = 반영 시점 판정 입력, 이 문서는 결재 중 항목에서 뺀다(excludeDocId)
     // 검수 기준은 최신(31 §5) — 조회 재검사와 같은 판. 신청의 check_ver는 ‘신청 vA · 판정 vB’ 기록으로만
     const policy = await loadCheckPolicy(tx);
     const blocked = await this.itemCheck.check(tx, actor, input.ctx, [...itemCheckInputs(ordered, finals, facts), ...classes.map(recheckInputOfClass)], doc.id, policy);
-    return { all, rows, classRows: cls.rows, finals, impacts, problems: mergeCheckProblems([...cls.problems, ...rechecked], blocked) as ApplyProblem[] };
+    return { all, rows, classRows: cls.rows, finals, impacts, rulesVer: policy.ver, problems: mergeCheckProblems([...cls.problems, ...rechecked], blocked) as ApplyProblem[] };
   }
 
   /** ③ ~ ⑦ 반영 쓰기(재검사 통과 뒤) */

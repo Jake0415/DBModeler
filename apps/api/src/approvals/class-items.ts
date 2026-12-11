@@ -4,6 +4,7 @@ import { APPR_REVIEW_STEPS, DICT_KIND_NAME, type ApprItemKind, type CheckProblem
 import { basketOrder, classProblems, parseDomName, reservationKeys, reserveNorm, type ClassCtx, type ClassEntry, type ClassRequest } from '@neodb/rules';
 import { fail } from '../common/errors.js';
 import type { CheckEnv } from '../dict/dict-check.ctx.js';
+import type { ItemFinal } from './apply-recheck.js';
 import type { ApplyProblem } from './apply.port.js';
 
 /**
@@ -44,7 +45,7 @@ const strOf = (v: unknown): string | undefined => (typeof v === 'string' && v.tr
  * 반영 · 승인 재검사의 분류 단위 잠금(수정 1 · 01) — 분류를 바꾸거나 사용 중지하는 문서와 그 분류를 쓰는 도메인을 만드는 문서가 차례로 판정하게.
  * 분류 항목 = 지금 이름 · 새 이름 · id, 도메인 항목(추가 · 이름 변경) = 이름이 시작하는 분류 이름, 고른 분류(classId) = id. 잠금 전에 읽은 이름이 그사이 바뀌면 버전이 달라 prepareClassApply가 막는다.
  */
-export async function classApplyLocks(tx: DbTx, items: readonly ClassItem[]): Promise<string[]> {
+export async function classApplyLocks(tx: DbTx, items: readonly ClassItem[], finals: ReadonlyMap<string, ItemFinal>): Promise<string[]> {
   const keys = new Set(classNameLocks(items));
   const ids = items.flatMap((x) => (x.kind === 'class' && x.itemId ? [x.itemId] : []));
   if (ids.length) {
@@ -55,7 +56,8 @@ export async function classApplyLocks(tx: DbTx, items: readonly ClassItem[]): Pr
   if (domains.length) {
     const types = (await tx.execute<{ ab: string }>(sql`select ab from types.logical_types`)).rows as unknown as CheckType[];
     for (const x of domains) {
-      const name = strOf(x.after?.name) ?? (x.op === 'add' ? x.name : undefined), cls = name && parseDomName(name, types)?.cls;
+      // 반영할 최종 이름(computeFinals) — 추가는 항목 이름이고 신청 값 after.name이 아니다(수정 2 · 01)
+      const name = finals.get(x.key)?.nameAbbr?.name, cls = name && parseDomName(name, types)?.cls;
       if (cls) keys.add(nameLock(cls));
       const id = strOf(x.after?.classId);
       if (id) keys.add(idLock(id));

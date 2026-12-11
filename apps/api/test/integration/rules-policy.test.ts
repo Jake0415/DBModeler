@@ -5,6 +5,8 @@ import { readJudgeGens } from '@neodb/db';
 import { defaultPolicyBody, type PolicyBody, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { ensureArea } from '../../../../packages/db/test/integration/snapshot-fixture.js';
+import type { ApprApplyPort } from '../../src/approvals/apply.port.js';
+import { ApprovalsService } from '../../src/approvals/approvals.service.js';
 import { ModelEffectsService } from '../../src/approvals/model-effects.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -219,12 +221,45 @@ describe('통합: 검수 기준 API(T-P3-302)', () => {
     expect(a!.after).toMatchObject({ rulesVer: `신청 v${was.ver} · 판정 v${end.ver}` });
   });
 
+  it('[수정 2] 판정 뒤 기준이 또 바뀌어도 응답 · 이력 · 감사에는 재검사에 실제로 쓴 판을 남긴다 — 실패 · 중간 승인 · 최종 승인', async () => {
+    const svc = api.app.get(ApprovalsService) as unknown as { apply: ApprApplyPort };
+    const real = svc.apply;
+    /** 재검사가 끝난 직후(기록 전) 다른 사람이 새 판을 저장한다 */
+    const after = <T>(r: T): Promise<T> => save(bump).then(() => r);
+    svc.apply = { recheck: (tx, x) => real.recheck(tx, x).then(after), applyFinal: (tx, x) => real.applyFinal(tx, x).then(after) };
+    try {
+      const was = await save((x) => { bump(x); x.fields.word.abbr.max = 12; });
+      const d = await req('POST', '/approvals', { who: 'rmod', body: { type: 'dict', basket: `rp-${++seq}`, title: `기준 신청 ${seq}`, why: '시험', items: [{ key: 'w', kind: 'word', op: 'add', name: '나람말', abbr: 'NARAMWORD', after: { eng: 'Naram', description: '나람말 설명입니다' } }] } });
+      expect(d.status, d.raw).toBe(201);
+      const id = String(d.body.id);
+      const approve = (who: string, rev: number) => req('POST', `/approvals/${id}/approve`, { who, ifMatch: rev, body: {} });
+      const audited = async (ver: number) => q("select 1 from audit.events where target like $1 and after->>'rulesVer' = $2", [`%(${id})`, `신청 v${was.ver} · 판정 v${ver}`]);
+      const tight = await save((x) => { x.fields.word.abbr.max = 6; });
+      const no = await approve('rda', 1);
+      expect([no.status, (no.body.detail as { rulesVerAtSubmit: number }).rulesVerAtSubmit, (no.body.detail as { rulesVer: number }).rulesVer], no.raw).toEqual([409, was.ver, tight.ver]);
+      expect((await policy()).ver).toBe(tight.ver + 1);
+      const doc = (await req('GET', `/approvals/${id}`, { who: 'rda' })).body as { history: Array<{ act: string; why: string }> };
+      expect(doc.history.at(-1)).toMatchObject({ act: 'recheck_fail', why: expect.stringContaining(`신청 v${was.ver} · 판정 v${tight.ver} — `) });
+      const mid = await save((x) => { x.fields.word.abbr.max = 12; });
+      expect((await approve('rda', 1)).status).toBe(200);
+      const end = (await policy()).ver;
+      expect(end).toBe(mid.ver + 1);
+      const last = await approve('rown', 2);
+      expect([last.status, last.body.step], last.raw).toEqual([200, 'done']);
+      expect([await audited(mid.ver), await audited(end), await audited(end + 1)].map((x) => x.length)).toEqual([1, 1, 0]);
+    } finally {
+      svc.apply = real;
+    }
+  });
+
   it('모델 확정 — 승인 재검사는 제출 사본을 최신 기준으로 판정한다(사본의 판이 아니라)', async () => {
     const area = await ensureArea(pg.owner.pool, { system: 'RPM' });
     const body = { schemaVer: 1, entities: [{ id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', attrs: [] }], relations: [], views: [], memos: [] };
     const [s] = await q<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 1, 'rmod', 3) returning id`, [area, 'c'.repeat(64), JSON.stringify(body)]);
     const run = async () => {
       const r = await pg.db.transaction((tx) => new ModelEffectsService().recheckBeforeConfirm(tx, { id: 'REQ-M', area, modelVer: 1, snapshotId: s!.id, snapshotHash: 'c'.repeat(64) }));
+      // 판정에 쓴 판을 결과에 싣는다(수정 2)
+      expect(r.rulesVer).toBe((await policy()).ver);
       return r.ok ? [] : r.problems.map((p) => p.message);
     };
     expect(await run()).toContain('정의가 비어 있음'); // 기본 판 3 = 막음

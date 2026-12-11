@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readJudgeGens } from '@neodb/db';
 import type { Role } from '@neodb/domain';
+import { reserveNorm } from '@neodb/rules';
+import { lockApply } from '../../src/approvals/apply.sql.js';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -319,6 +321,33 @@ describe('통합: 도메인 그룹 · 분류(T-P3-302)', () => {
       for (const id of [a, b]) expect((await approve(id, 'gda', 1)).status).toBe(200);
       const rs = await Promise.all([approve(a, 'gown', 2), approve(b, 'gown', 2)]);
       expect(rs.map((r) => r.status).sort(), rs.map((r) => r.raw).join('\n')).toEqual([200, 409]);
+    }
+  });
+
+  it('[수정 2 · 01] 추가 도메인의 잠금 이름은 반영할 이름(name)이다 — after.name이 달라도 그 분류의 잠금을 기다리고, 사용 중지와 동시에 승인되면 하나만 반영된다', async () => {
+    const g = await newGroup('이름그룹');
+    const other = (n: number) => ({ name: `번호V${n}` });
+    const c = await liveClass('이름가', g.id);
+    const wait = await submitOk([dom('d', '이름가V10', other(91))], 'gmod2');
+    expect((await approve(wait, 'gda', 1)).status).toBe(200);
+    let settled = false;
+    const last = await pg.owner.db.transaction(async (tx) => {
+      await lockApply(tx, [`dict.class:${reserveNorm('이름가')}`]);
+      const p = approve(wait, 'gown', 2).then((r) => { settled = true; return r; });
+      await new Promise((r) => setTimeout(r, 1_500));
+      return { p, early: settled };
+    });
+    const r = await last.p;
+    expect([last.early, r.status], r.raw).toEqual([false, 200]);
+    expect(await q("select name from dict.domains where name in ('이름가V10', '번호V91')")).toEqual([{ name: '이름가V10' }]);
+    expect((await cls(c)).domains).toHaveLength(1);
+    for (const [i, name] of ['이름나', '이름다'].entries()) {
+      const k = await liveClass(name, g.id);
+      const a = await submitOk([{ kind: 'class', op: 'retire', id: k, ver: 1, name, why: '정리' }]);
+      const b = await submitOk([dom('d', `${name}V10`, other(92 + i))], 'gmod2');
+      for (const id of [a, b]) expect((await approve(id, 'gda', 1)).status).toBe(200);
+      const rs = await Promise.all([approve(a, 'gown', 2), approve(b, 'gown', 2)]);
+      expect(rs.map((x) => x.status).sort(), rs.map((x) => x.raw).join('\n')).toEqual([200, 409]);
     }
   });
 
