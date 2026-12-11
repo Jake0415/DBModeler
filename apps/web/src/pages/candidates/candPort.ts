@@ -2,6 +2,7 @@
  * 후보 등록 · 영역 후보 읽기 — 모델 화면 · 표준 맞추기 · 후보 큐가 같이 쓴다(api-client candidates 조각).
  */
 import type { ApiClient, CandRegisterItem, CandRegistered, Candidate, CandidatePage, ClientError } from '@neodb/api-client';
+import { idemOutcome } from '../../lib/idempotency';
 import { actorRefused } from '../../session/actor';
 import { failureText } from '../../session/failure';
 
@@ -37,10 +38,13 @@ export interface RegisterResult {
   failed: { status: number; error: ClientError } | null;
 }
 
+/** 앞 요청을 서버가 아직 처리 중(409) — 결과가 확정되지 않았다(표준 맞추기 flow.ts · 체크포인트와 같은 판정) */
+const inProgress = (r: { status: number; error: ClientError }): boolean => r.status === 409 && r.error.code === 'CONFLICT_DUPLICATE' && (r.error.detail as { reason?: unknown } | undefined)?.reason === 'idempotency_in_progress';
+
 /**
  * 후보 등록(candidatesRegister) — 묶음마다 멱등 키 하나. 한 묶음이 실패해도 나머지는 보내고(로그인이 끊겼거나 계정이 바뀌었으면 멈춘다),
  * 성공한 것과 실패한 것을 나눠 돌려준다. run()을 다시 부르면 끝난 묶음은 건너뛰고 실패한 묶음만 다시 보낸다 —
- * 결과를 모르는 실패(네트워크 · 5xx)는 같은 키(두 번 등록되지 않게), 거절이 확정된 실패(4xx)는 새 키로(같은 키면 앞 거절이 그대로 돌아온다).
+ * 결과를 모르는 실패(네트워크 · 5xx · 서버가 같은 키를 처리 중인 409)는 같은 키(두 번 등록되지 않게), 거절이 확정된 실패(그 밖의 4xx)는 새 키로(같은 키면 앞 거절이 그대로 돌아온다).
  */
 export function candRegistration(api: ApiClient, items: readonly CandRegisterItem[], newKey: () => string = () => crypto.randomUUID()): { run(): Promise<RegisterResult> } {
   const places = (c: readonly CandRegisterItem[]) => c.reduce((n, x) => n + (x.places?.length ?? 0), 0);
@@ -58,7 +62,7 @@ export function candRegistration(api: ApiClient, items: readonly CandRegisterIte
           continue;
         }
         out.left += places(c.items);
-        left.push(r && r.status >= 400 && r.status < 500 ? { ...c, key: newKey() } : c);
+        left.push(r && idemOutcome(r) === 'done' && !inProgress(r) ? { ...c, key: newKey() } : c);
         if (!r) continue;
         out.failed ??= { status: r.status, error: r.error };
         if (r.status === 401 || actorRefused(r)) {

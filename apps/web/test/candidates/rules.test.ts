@@ -78,6 +78,19 @@ describe('등록 포트', () => {
     expect(await reg.run()).toMatchObject({ done: 100, left: 0, failed: null });
     expect(keys).toEqual(['k0', 'k1', 'k2', 'k3']);
   });
+  it('응답 유실 → 처리 중 409는 결과 불명이라 같은 키를 지키고, 키 재사용 409는 새 키로', async () => {
+    let k = 0;
+    const keys: string[] = [];
+    const dup = (reason: string) => ({ ok: false, status: 409, error: err('CONFLICT_DUPLICATE', { reason }) });
+    const answers = [{ ok: false, status: 0, error: err('SERVER_INTERNAL') }, dup('idempotency_in_progress'), dup('idempotency_in_progress'), dup('idempotency_key_reused')];
+    const call = vi.fn(async (_op: string, o: { headers: Record<string, string> }) => {
+      keys.push(o.headers['Idempotency-Key']!);
+      return answers.shift() ?? { ok: true, status: 200, data: { items: [{}] } };
+    });
+    const reg = candRegistration({ call } as unknown as ApiClient, [{ kind: 'word', name: 'w' }], () => `k${k++}`);
+    for (let i = 0; i < 5; i++) await reg.run();
+    expect(keys).toEqual(['k0', 'k0', 'k0', 'k0', 'k1']);
+  });
   it('로그인이 끊겼으면(401) 남은 묶음을 보내지 않는다', async () => {
     const call = vi.fn(async () => ({ ok: false, status: 401, error: err('UNAUTHENTICATED') }));
     await candRegistration({ call } as unknown as ApiClient, Array.from({ length: 101 }, (_, i) => ({ kind: 'word' as const, name: `w${i}` }))).run();
