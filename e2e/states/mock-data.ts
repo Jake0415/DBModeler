@@ -33,6 +33,10 @@ export interface MockIds {
   area: { rq: string; risk: string };
   doc: { 'risk-v2': string | null; 'final-turn': string; done: string; excel: string | null };
   snap: { 'rq-v4': string };
+  /** 업로드 번호(UP-…) — ?resume= · ?verify= · ?b= 자리 */
+  resume: { excel: string | null };
+  verify: { excel: string | null };
+  b: { excel: string | null };
   problems: Record<string, string>;
 }
 
@@ -237,13 +241,13 @@ async function ensureDictDoc(c: Ctx, title: string, items: unknown[]): Promise<s
   }), `${title} 신청`)).id;
 }
 
-const EXCEL_FILE = 'MS-엑셀일괄.xlsx';
-async function ensureExcelDoc(c: Ctx): Promise<string> {
-  const { items } = await body<{ items: Array<{ fileName: string; docs: Array<{ id: string; step: string }> }> }>(await c.get('/api/v1/dict-batches?limit=100'), '업로드 이력');
-  const old = items.find((b) => b.fileName === EXCEL_FILE)?.docs.find((d) => d.step === 'da');
-  if (old) return old.id;
-  const b = await readyBatch(c, 'word', EXCEL_FILE, await smallXlsx(WORD_HEAD, [['엠에스일괄하나', 'QXMA', 'MS Batch One', 'MS 시험 데이터'], ['엠에스일괄둘', 'VZMB', 'MS Batch Two', 'MS 시험 데이터']]), { mode: 'init' });
-  return submitApi(c, b.id, 'MS 시험 데이터');
+/** 신청된 엑셀 일괄 묶음(DA 차례) — 결재 문서 번호와 업로드 번호(UP-…) */
+async function ensureExcelDoc(c: Ctx): Promise<{ doc: string; no: string }> {
+  const { items } = await body<{ items: Array<{ no: string; fileName: string; docs: Array<{ id: string; step: string }> }> }>(await c.get('/api/v1/dict-batches?limit=100'), '업로드 이력');
+  const old = items.find((b) => b.fileName === MOCK.excelFile && b.docs.at(-1)?.step === 'da');
+  if (old) return { doc: old.docs.at(-1)!.id, no: old.no };
+  const b = await readyBatch(c, 'word', MOCK.excelFile,await smallXlsx(WORD_HEAD, [['엠에스일괄하나', 'QXMA', 'MS Batch One', 'MS 시험 데이터'], ['엠에스일괄둘', 'VZMB', 'MS Batch Two', 'MS 시험 데이터']]), { mode: 'init' });
+  return { doc: await submitApi(c, b.id, 'MS 시험 데이터'), no: b.no };
 }
 
 /* ───────── 표준 맞추기(가져오기 → 판정 → 예외 기록) ───────── */
@@ -335,14 +339,15 @@ export async function prepareMockData(): Promise<MockIds> {
     await approveUntil(as, finalTurn, 'final', { da: 'tmulti' });
 
     // 엑셀 일괄 문서(목업 REQ-2026-0016): 엑셀을 올려 검증한 묶음을 신청한다(DA 차례로 둔다 · 다시 돌리면 같은 파일 이름의 신청된 묶음을 쓴다)
-    let excel: string | null = null;
+    let excel: { doc: string; no: string } | null = null;
     try {
       excel = await ensureExcelDoc(multi);
     } catch (e) {
       problems.excel = `사전 엑셀 일괄 문서를 만들지 못함 — ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`;
     }
 
-    return { area: { rq, risk }, doc: { 'risk-v2': riskV2.id, 'final-turn': finalTurn, done, excel }, snap: { 'rq-v4': rqV4 }, problems };
+    return { area: { rq, risk }, doc: { 'risk-v2': riskV2.id, 'final-turn': finalTurn, done, excel: excel?.doc ?? null }, snap: { 'rq-v4': rqV4 },
+      resume: { excel: excel?.no ?? null }, verify: { excel: excel?.no ?? null }, b: { excel: excel?.no ?? null }, problems };
   } finally {
     for (const c of ctxs.values()) await c.dispose();
   }
