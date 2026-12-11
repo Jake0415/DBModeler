@@ -11,7 +11,7 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, gt, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
+  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HELD_STATES, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
   type DictRowValues,
 } from '@neodb/domain';
 import {
@@ -70,6 +70,9 @@ export const judgedCols = (j: DictRowJudgement) => ({
 /** 계획 행(판정 + 저장 선택) */
 type PlanRow = DictPlanRow & { warn: string | null; waitDoc: string | null; word: string | null };
 
+/** 다시 검증하면 이어서 신청할 수 있는 분류 — 오류 · 동일 · 보류는 아니다 */
+const SUBMITTABLE: ReadonlySet<string> = new Set(['new', 'chg', 'conflict', 'pick']);
+
 /** 바꿀 수 있는 묶음 — 임시 저장(ready), 또는 신청 뒤 마지막 문서가 반려 · 회수(보완 — 고쳐 다시 신청, MD-21) */
 const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
   b.status === 'ready' || (b.status === 'submitted' && ['rejected', 'withdrawn'].includes(docs[docs.length - 1]?.step ?? ''));
@@ -80,7 +83,12 @@ export class DictBatchService {
 
   /* ---------- 조회 ---------- */
 
-  async list(actor: Actor, raw: Record<string, unknown>): Promise<{ items: DictBatchDto[]; nextCursor: string | null }> {
+  /** 재검증 필요 — 임시 저장(ready) 묶음만 지금 검수 기준 판 · 사전 세대와 견준다. 목록 · 상세가 같은 판정(F-1025) */
+  private staleOf(b: BatchRow, basis: Parameters<typeof dictBatchStale>[1] | null): ReturnType<typeof dictBatchStale> {
+    return b.status === 'ready' && basis ? dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, basis) : null;
+  }
+
+  async list(actor: Actor, raw: Record<string, unknown>): Promise<{ items: Array<DictBatchDto & { stale: ReturnType<typeof dictBatchStale> }>; nextCursor: string | null }> {
     const q = parseListQuery(raw);
     const { me, names } = await freshMe(this.db, actor, ['dict.view']);
     if (q.who === 'all' && !canUser(baseCtx(), me, 'excel.viewall')) {
@@ -94,9 +102,11 @@ export class DictBatchService {
     const rows = await this.db.select({ b: BT, us: createdUs }).from(BT).where(where.length ? and(...where) : undefined).orderBy(desc(BT.createdAt), desc(BT.id)).limit(q.limit + 1);
     const page = rows.slice(0, q.limit);
     const docs = await loadDocs(this.db, page.map((r) => r.b.id));
+    // 지금 기준은 쪽마다 한 번만 읽는다(묶음마다 질의하지 않음)
+    const basis = page.some((r) => r.b.status === 'ready') ? await currentBasis(this.db) : null;
     const last = page[page.length - 1];
     return {
-      items: page.map((r) => toBatchDto(r.b, names.get(r.b.by) ?? r.b.by, docs.get(r.b.id) ?? [])),
+      items: page.map((r) => ({ ...toBatchDto(r.b, names.get(r.b.by) ?? r.b.by, docs.get(r.b.id) ?? []), stale: this.staleOf(r.b, basis) })),
       nextCursor: rows.length > q.limit && last ? encodeListCursor(last.us, last.b.id) : null,
     };
   }
@@ -106,7 +116,7 @@ export class DictBatchService {
     const b = await batchFor(this.db, me, id, 'view');
     const hm = b.headerMap as Record<string, unknown>;
     const headerMap = Array.isArray(hm?.columns) ? { columns: hm.columns, missing: hm.missing ?? [], req: hm.req ?? '', legacy: hm.legacy === true } : null;
-    const stale = b.status === 'ready' ? dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, await currentBasis(this.db)) : null;
+    const stale = this.staleOf(b, b.status === 'ready' ? await currentBasis(this.db) : null);
     return { batch: await batchDto(this.db, b), headerMap, stale };
   }
 
@@ -392,10 +402,10 @@ export class DictBatchService {
 
   /* ---------- 다시 검증 · 바구니 · 버리기 ---------- */
 
-  async revalidate(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto> {
+  async revalidate(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto & { holdResult?: { ready: number; waiting: number } }> {
     const input = parseRevalidate(raw);
     return this.db.transaction(async (tx) => {
-      const { me } = await freshWriter(tx, actor, origin, ['dict.request']);
+      const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
       assertRev(b, ifMatch);
       if (!input.holds) {
@@ -412,6 +422,11 @@ export class DictBatchService {
       const holds = await tx.select().from(HD).where(and(eq(HD.batchId, b.id), sql`${HD.releasedAt} is null`)).orderBy(HD.n);
       if (!holds.length || b.holdNext) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status, reason: 'noHolds' } });
       const rows = await rowsByN(tx, b.id, holds.map((h) => h.n));
+      // 보류 행을 지금 사전 · 결재로 다시 판정 — 모두 아직 앞선 신청을 기다리면 새 묶음을 만들지 않는다(BH-uploads-028). 아니면 수를 답한다(027)
+      const js = await this.judgeRows(tx, me, rctx, b, rows);
+      const waiting = js.filter((j) => (DICT_BATCH_HELD_STATES as readonly string[]).includes(j.st)).length;
+      if (waiting === rows.length) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { holds: rows.length, ready: 0 } });
+      const holdResult = { ready: js.filter((j) => SUBMITTABLE.has(j.st)).length, waiting };
       const nid = randomUUID();
       const no = await nextBatchNo(tx);
       const now = new Date();
@@ -430,8 +445,15 @@ export class DictBatchService {
       await tx.update(BT).set({ holdNext: nid, rev: Number(b.rev) + 1, updatedAt: now }).where(eq(BT.id, b.id));
       await queueRead(tx, nid, 1);
       await auditBatch(tx, me, origin, { act: '엑셀 일괄 보류 행 다시 검증', target: `${b.no} → ${no}`, why: `보류 ${rows.length}행`, after: { parentId: b.id, batchId: nid } });
-      return batchDto(tx, nb!);
+      return { ...(await batchDto(tx, nb!)), holdResult };
     });
+  }
+
+  /** 저장 행 몇 개만 다시 판정(보류 행) */
+  private async judgeRows(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, rows: readonly RowRow[]): Promise<DictRowJudgement[]> {
+    const stored = rows.map(toStored);
+    const { ctx, inputs, retired } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId });
+    return (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, rows[i]!.cands));
   }
 
   async markBasket(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto> {

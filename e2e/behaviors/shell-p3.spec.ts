@@ -317,8 +317,12 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-039] 사용자 메뉴 머리에 소속 · 메일', async () => {
-    test.fixme(true, '서버 칸 없음 — /auth/me(Me 계약)에 소속(org) · 메일(mail) 칸이 없다(계약 담당 — Me 확장). 칸이 생기면 .who .caption ‘{소속} · {메일}’ 단언');
+  test('[BH-_shell-039] 사용자 메뉴 머리에 소속 · 메일', async ({ browser, baseURL }) => {
+    const p = await pageAs(browser, baseURL, 'tda');
+    await open(p, '/');
+    const m = await openUserMenu(p);
+    await expect(m.locator('.who .caption')).toHaveText(/^시험 · tda@\S+$/);
+    await closePages(p);
   });
 
   test('[BH-_shell-040][BH-_shell-045][BH-_shell-048] 이번 버전을 안 봤으면 새 기능 점 · 배지 → ‘제품 정보’ 창(제품 · 버전 · 빌드 · 배포 환경 · 사전 기준 · 릴리스 노트 · 라이선스 · 지원)을 열면 사라짐, X · 닫기 · Esc로 닫힘', async ({ browser, baseURL }) => {

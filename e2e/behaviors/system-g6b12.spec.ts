@@ -522,7 +522,11 @@ test.describe('작성 · 결재 상태 배지 · 칩', () => {
     await expect.soft(cell(id.hr).locator('.badge'), '빈 영역 = 작업 전').toHaveText('작업 전');
     await expect.soft(cell(W.doing).locator('.badge'), '엔터티 있는 작업 버전 = 작업 중').toHaveText('작업 중');
     await expect.soft(cell(W.review).locator('.badge'), '검토 중(지금 결재 단계)').toHaveText(`검토 중(${STEP_NAME[reviewStep] ?? reviewStep})`);
-    await expect.soft(cell(W.review), '검토 중 — 문서 번호').toContainText(reviewDoc);
+    // 문서 번호는 그 결재를 볼 수 있는 사람에게만(F-856) — 결재 중에는 신청자 · 결재선만 보므로 tadm에게는 없고 신청자 tmod에게는 있다
+    await expect.soft(cell(W.review), '검토 중 — 볼 수 없는 사람에게는 문서 번호 없음').not.toContainText(reviewDoc);
+    const req = await as(browser, baseURL, 'tmod');
+    await home(req, ERP.code);
+    await expect.soft(row(req, W.review).locator('td').nth(1), '검토 중 — 문서 번호').toContainText(reviewDoc);
     // 결재 중 · 확정은 완료일 = 결재 문서 날짜(app.js workState 704 · docDay)
     await expect.soft(cell(W.review), '검토 중 — 완료일').toContainText(`완료 ${mmdd()}`);
     await expect.soft(cell(W.confirmed).locator('.badge'), '확정 v1').toHaveText('확정 v1');

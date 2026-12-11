@@ -82,11 +82,12 @@ test('[BH-uploads-002][BH-uploads-003][BH-uploads-009][BH-uploads-017] 내 묶�
   expect(await page.locator('#ub tr[data-b]').evaluateAll((t) => t.map((x) => x.getAttribute('data-b')))).toEqual([others.id, mine.id]);
 });
 
-test('[BH-uploads-018] 볼 권한 없는 남의 묶음 ID — ‘다른 사람이 올린 업로드입니다’ 안내', async ({ page, accountAuth }) => {
-  test.fixme(true, '제품 결함: 남의 묶음 ID로 열면 ‘… 업로드를 찾을 수 없습니다’로 나온다 — 사양은 ‘다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.’(서버 404가 있음을 숨기는 판단이면 동작 목록 정정 필요, UploadsPage.tsx Panel)');
+test('[BH-uploads-018] 볼 권한 없는 남의 묶음 ID — 있는지 알리지 않고(없는 번호와 같은 안내) 올린 사람 · DA만 볼 수 있다고 안내', async ({ page, accountAuth }) => {
   await login(page, accountAuth, 'tmodin');
-  await page.goto(`/uploads?b=${others.id}`);
-  await expect(pn(page)).toContainText('다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.');
+  for (const id of [others.id, '00000000-0000-4000-8000-000000000000']) {
+    await page.goto(`/uploads?b=${id}`);
+    await expect(pn(page)).toContainText(`${id} 업로드를 찾을 수 없습니다. 다른 사람이 올린 업로드는 올린 사람과 DA만 볼 수 있습니다.`);
+  }
 });
 
 test('[BH-uploads-004][BH-uploads-005][BH-uploads-006][BH-uploads-007][BH-uploads-008][BH-uploads-013][BH-uploads-014][BH-uploads-016][BH-uploads-019][BH-uploads-020][BH-uploads-021][BH-uploads-023][BH-uploads-033] 검색 · 상태 칩 · 상세 패널', async ({ page, accountAuth, baseURL }) => {
@@ -280,6 +281,9 @@ test('[BH-approvals-122][BH-approvals-163][BH-uploads-036][BH-uploads-037][BH-ex
 test('[BH-uploads-011][BH-uploads-024] 검증 뒤 사전이 바뀐 임시 저장 묶음 — 재검증 필요', async ({ page, accountAuth, baseURL }) => {
   await changeWord(baseURL!, seed.found.stale, '재검증을 부르는 변경');
   await login(page, accountAuth, 'tmodin');
+  // 상세를 열지 않은 목록에서도 보인다(F-1025)
+  await page.goto('/uploads');
+  await expect(tr(page, mine).getByText('재검증 필요')).toBeVisible();
   await page.goto(`/uploads?sel=${mine.id}`);
   await expect(tr(page, mine).getByText('재검증 필요')).toHaveAttribute('title', '검증 뒤 검수 기준·사전이 바뀜');
   await expect(pn(page)).toContainText('검증 뒤 검수 기준 또는 사전이 바뀌었습니다 — [이어서 작업]에서 다시 검증해야 신청할 수 있습니다. 화면에서 고친 값은 유지됩니다.');

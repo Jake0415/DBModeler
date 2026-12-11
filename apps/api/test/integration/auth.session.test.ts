@@ -31,6 +31,18 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
   });
   afterAll(async () => { await ear?.close(); await api?.close(); await pg?.stop(); });
 
+  describe('내 정보 — 소속 · 메일', () => {
+    it('[BH-_shell-039] GET /auth/me — 자기 소속 · 메일만(다른 사람 것을 청해도 자기 것)', async () => {
+      const a = await addUser(pg.db, { id: 'me-a' }), b = await addUser(pg.db, { id: 'me-b' });
+      await pg.db.update(schema.users).set({ org: '데이터정책팀' }).where(eq(schema.users.id, a));
+      const ca = (await api.login(a, PW)).cookie!, cb = (await api.login(b, PW)).cookie!;
+      expect((await api.me(ca)).body).toMatchObject({ id: a, org: '데이터정책팀', mail: 'me-a@example.test' });
+      const other = await api.me(cb);
+      expect(other.body).toMatchObject({ id: b, org: '', mail: 'me-b@example.test' });
+      expect(JSON.stringify(other.body)).not.toContain('me-a@example.test');
+    });
+  });
+
   describe('로그인 — 세션 ID 교체', () => {
     it('[ARCH-13.6] 로그인하면 새 세션 ID를 주고, 요청에 실려 온 옛 세션 ID는 무효가 된다', async () => {
       const id = await addUser(pg.db, { id: 'rotate' });

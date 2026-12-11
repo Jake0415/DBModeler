@@ -223,7 +223,9 @@ export function UploadsPage() {
 
   const det = detail.data;
   const cur: DictBatch | undefined = det ? det.batch : listed;
-  const stale = det && det.batch.id === selId ? det.stale : null;
+  // 고른 묶음은 새로 받은 상세, 나머지(와 상세를 받기 전)는 목록의 stale
+  const staleOf = (b: DictBatch) => (det && det.batch.id === b.id && b.id === selId ? det.stale : b.stale);
+  const stale = cur ? (staleOf(cur) ?? null) : null;
   const noOf = (id: string) => all.find((b) => b.id === id)?.no ?? id;
 
   const download = async (b: DictBatch, v: FileVariant) => {
@@ -372,7 +374,7 @@ export function UploadsPage() {
                     </span>
                   </>
                 ) : null}
-                {b.id === selId && needsRecheck(b, stale) ? (
+                {needsRecheck(b, staleOf(b)) ? (
                   <>
                     {' '}
                     <span className="badge b-warning" title="검증 뒤 검수 기준·사전이 바뀜">
@@ -541,7 +543,7 @@ function Panel(p: {
       <div className="rp-body">
         <div className="banner danger">
           <div>
-            <b>{p.sel}</b> 업로드를 찾을 수 없습니다.
+            <b>{p.sel}</b> 업로드를 찾을 수 없습니다. 다른 사람이 올린 업로드는 올린 사람과 DA만 볼 수 있습니다.
           </div>
         </div>
       </div>

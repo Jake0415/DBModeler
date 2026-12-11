@@ -122,6 +122,12 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       for (const bad of [1, 'abc']) expect((await undo('tda', d.id, bad)).body, String(bad)).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { undo: 'UNDO_CHANGED' } });
       // 결재선의 다른 단계 승인자(최종 승인 권한)도 그 결정을 한 사람이 아니면 403
       expect((await undo('town', d.id, 2)).status).toBe(403);
+      // [BH-approvals-132] 본 rev가 낡았으면 다른 사람이어도 ‘그사이 바뀜’(볼 수 있는 사람만) — 볼 수 없는 사람에게는 rev와 상관없이 같은 거절
+      expect((await undo('tda2', d.id, 1)).body).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { undo: 'UNDO_CHANGED' } });
+      const [old, now] = [await undo('tnew', d.id, 1), await undo('tnew', d.id, 2)];
+      expect([403, 404]).toContain(old.status);
+      expect([old.status, old.body.code, old.body.message, old.body.detail]).toEqual([now.status, now.body.code, now.body.message, now.body.detail]);
+      expect(JSON.stringify(old.body)).not.toContain('UNDO_');
       // 5분 지남 — 결정 시각을 옮긴다(시험 준비)
       await pg.owner.db.update(H).set({ at: new Date(Date.now() - 6 * 60_000) }).where(eq(H.docId, d.id));
       expect((await undo('tda', d.id, 2)).body).toMatchObject({ code: 'CONFLICT_STATE', message: APPR_UNDO_MSG.UNDO_EXPIRED, detail: { undo: 'UNDO_EXPIRED' } });

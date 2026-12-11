@@ -4785,6 +4785,25 @@
               "null"
             ]
           },
+          "holdResult": {
+            "additionalProperties": false,
+            "description": "선택 칸(T-P3-045 · BH-uploads-027) — 보류 행 다시 검증(dictBatchesRevalidate holds = true)의 202에만 싣는다. ready = 지금 신청할 수 있는 보류 행 수, waiting = 아직 앞선 신청을 기다리는 행 수",
+            "properties": {
+              "ready": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "waiting": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ready",
+              "waiting"
+            ],
+            "type": "object"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -4837,6 +4856,17 @@
             "maximum": 100000,
             "minimum": 0,
             "type": "integer"
+          },
+          "stale": {
+            "description": "선택 칸(T-P3-045 · BH-uploads-011) — 목록(dictBatchesList) 항목에만 싣는다. 재검증 필요(검증 뒤 검수 기준 · 사전이 바뀜), 상세 stale과 같은 판정 · 아니면 null",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictBatchStale"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/DictBatchState"
@@ -10812,7 +10842,15 @@
               "null"
             ]
           },
+          "mail": {
+            "description": "선택 칸(T-P3-045 · BH-_shell-039) — 내 메일",
+            "type": "string"
+          },
           "name": {
+            "type": "string"
+          },
+          "org": {
+            "description": "선택 칸(T-P3-045 · BH-_shell-039) — 내 소속(부서). 적지 않았으면 빈 글자",
             "type": "string"
           },
           "pwChangeRequired": {
@@ -34845,7 +34883,7 @@
     },
     "/api/v1/dict-batches/{id}/revalidate": {
       "post": {
-        "description": "권한: dict.request(자기 묶음). holds = false: 같은 묶음을 현재 사전 · 검수 기준으로 다시 판정(고친 값 유지 — 목업 revalidate) → 202 묶음(reading). holds = true: 보류 행(dict_batch_holds 중 풀리지 않은 것)을 새 묶음(parentId = 이 묶음)으로 옮겨 검증하고 이 묶음 holdNext를 채운다 → 202 새 묶음. 앞선 신청이 끝나면 worker가 wait_doc으로 찾아 알림을 보낸다(07 E2). 보류 행이 없으면 409 CONFLICT_STATE.",
+        "description": "권한: dict.request(자기 묶음). holds = false: 같은 묶음을 현재 사전 · 검수 기준으로 다시 판정(고친 값 유지 — 목업 revalidate) → 202 묶음(reading). holds = true: 보류 행(dict_batch_holds 중 풀리지 않은 것)을 새 묶음(parentId = 이 묶음)으로 옮겨 검증하고 이 묶음 holdNext를 채운다 → 202 새 묶음. 앞선 신청이 끝나면 worker가 wait_doc으로 찾아 알림을 보낸다(07 E2). 보류 행이 없으면 409 CONFLICT_STATE. 보류 행이 모두 아직 앞선 신청을 기다리면 새 묶음을 만들지 않고 409 CONFLICT_STATE(detail { holds: 보류 행 수, ready: 0 }).",
         "operationId": "dictBatchesRevalidate",
         "parameters": [
           {

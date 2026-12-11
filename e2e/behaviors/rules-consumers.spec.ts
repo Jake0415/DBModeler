@@ -73,7 +73,11 @@ test('승인은 최신 검수 기준으로 다시 판정한다 — 검사 결과
 });
 
 test('사전 신청 · 직접 등록이 저장된 기준을 따른다', async ({ browser }) => {
-  await saveRules((b) => (b.naming.scaleSep = '_'));
+  // 도메인명이 ‘_’를 허용하지 않으면 설정 충돌이라 저장되지 않는다(F-1186) — 함께 허용한다(쉼표는 옛 이름 때문에 둔다)
+  await saveRules((b) => {
+    b.naming.scaleSep = '_';
+    b.fields.domain.name.special = [',', '_'];
+  });
   const p = await pg(browser, 'tmod');
   await gotoIdle(p, '/dictionary?all=1&req=word');
   await expect(p.locator('#wd-lim')).toHaveText('5자 이내 · 영문 대문자 · 숫자');

@@ -98,6 +98,7 @@ function mayStillAct(ctx: RulesCtx, doc: ApprFlowDoc, last: ApprUndoTarget, line
 
 /**
  * 실행 취소 판정. 순서: ① 되돌릴 결정 없음(마지막 결정이 승인 · 반려가 아님) UNDO_NONE → ② 결정한 사람 아님 UNDO_NOT_DECIDER
+ *   (본 rev가 지금과 다르면 UNDO_CHANGED — 내 결정 뒤 다른 사람이 이어 결정한 경우. 문서를 볼 수 없는 사람은 부르는 쪽이 이 판정 전에 404)
  * → ③ 지금은 원래 결정 단계를 처리할 수 없음(권한 · 범위 · 위임 — mayStillAct) UNDO_FORBIDDEN
  * → ④ 이후 다른 결재를 처리함(o.laterDecision — 서버가 그 사람의 더 늦은 결정 이력이 있는지 본다) UNDO_LATER
  * → ⑤ 문서가 바뀜(If-Match ≠ 지금 rev · 결정 뒤 rev ≠ 지금 rev · 함께 반려한 항목이 지금 반려가 아님) UNDO_CHANGED → ⑥ 시간 지남 UNDO_EXPIRED
@@ -114,7 +115,7 @@ export function apprUndo(
   o: { now: Date; laterDecision: boolean },
 ): ApprUndoResult {
   if (!last || !(APPR_UNDO_ACTS as readonly string[]).includes(last.code)) return no('UNDO_NONE');
-  if (last.whoId !== actor.id) return no('UNDO_NOT_DECIDER');
+  if (last.whoId !== actor.id) return no(input.rev !== doc.rev ? 'UNDO_CHANGED' : 'UNDO_NOT_DECIDER');
 
   const undone = last.code as ApprUndoAct;
   let line: LineStep[] = [...(doc.line ?? ['da', 'final'])];

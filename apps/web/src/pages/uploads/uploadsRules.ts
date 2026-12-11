@@ -72,6 +72,8 @@ export interface DictBatch {
   basketN: number | null;
   roundTripAt: string | null;
   docs: BatchDoc[];
+  /** 재검증 필요 — 목록 응답에만 실린다(상세는 DictBatchDetail.stale) */
+  stale?: { what: string; msg: string } | null;
 }
 export interface DictBatchPage {
   items: DictBatch[];

@@ -177,7 +177,7 @@ describe('통합: 검수 기준 API(T-P3-302)', () => {
     const item = { key: 'a', kind: 'word', op: 'add', name: '가나다라마바사', abbr: 'TOOLONGABBR', eng: 'x', desc: '설명입니다' };
     const chk = async () => (await req('POST', '/dictionary/check', { who: 'rmod', body: { items: [item] } })).body as { policyVer: number; results: Array<{ problems: Array<{ rule?: string; lvl: string; ver?: number }> }> };
     expect((await chk()).results[0]!.problems.some((p) => p.rule === 'word.abbr.max' && p.lvl === 'block')).toBe(true);
-    const p = await save((x) => { x.fields.word.abbr.max = 12; x.naming.scaleSep = '_'; });
+    const p = await save((x) => { x.fields.word.abbr.max = 12; x.naming.scaleSep = '_'; x.fields.domain.name.special = [',', '_']; });
     const r = await chk();
     expect(r.policyVer).toBe(p.ver);
     expect(r.results[0]!.problems.some((x) => x.rule === 'word.abbr.max')).toBe(false);

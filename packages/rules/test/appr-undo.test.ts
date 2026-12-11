@@ -33,6 +33,12 @@ describe('실행 취소 — 거부(판정 순서)', () => {
     expect(deny(apprUndo(ctx, dictDoc(), last(), { rev: 4 }, U('tmulti'), ok))).toBe('UNDO_NOT_DECIDER');
   });
 
+  it('[BH-approvals-132] 내가 결정한 뒤 다른 사람이 이어 결정했으면(본 rev ≠ 지금 rev) 결정자 아님보다 UNDO_CHANGED가 먼저 — 본 rev가 지금과 같으면 UNDO_NOT_DECIDER', () => {
+    const next = last({ whoId: 'town', rev: 5 });
+    expect(deny(apprUndo(ctx, dictDoc({ rev: 5 }), next, { rev: 4 }, U('tda'), ok))).toBe('UNDO_CHANGED');
+    expect(deny(apprUndo(ctx, dictDoc({ rev: 5 }), next, { rev: 5 }, U('tda'), ok))).toBe('UNDO_NOT_DECIDER');
+  });
+
   it('[BH-approvals-132] 이후에 다른 결재를 처리했으면 UNDO_LATER(‘이후에 다른 결재를 처리해 …’)', () => {
     expect(deny(apprUndo(ctx, dictDoc(), last(), { rev: 4 }, U('tda'), { ...ok, laterDecision: true }))).toBe('UNDO_LATER');
   });
