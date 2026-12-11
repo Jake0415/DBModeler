@@ -1250,4 +1250,43 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(c2[0]!.fields.phys).toBeUndefined();
     expect(c2[1]).toMatchObject({ itemId: 'z9', fields: { s: { after: 'ex' } } });
   });
+
+  it('[F-052][ARCH-13.1] PK를 다른 도메인 용어로 다시 연결 — 미리보기에 자식 · 손자 FK가 함께 · 적용이 함께 보냄 · 미리보기 뒤 동료가 바꾼 자식은 재검토(그 아래도 보내지 않음)', async () => {
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'FK전파' } })).body.id as string;
+    // 삭제가 반영된 용어(사전 행 없음 = 영구 삭제) → 연결 끊김(T-GONE)이라 다시 연결할 수 있다
+    await pg.owner.db.insert(schema.documents).values({ id: 'DOC-DEL052', type: 'dict', step: 'done', line: ['da'], req: 'tmod', key: 'DOC-DEL052', why: '용어 삭제', doneAt: new Date() } as never);
+    await pg.owner.db.insert(schema.docItems).values({ docId: 'DOC-DEL052', key: 'd1', seq: 1, kind: 'term', op: 'delete', itemId: 'T-GONE052', itemVer: 1, name: '옛고객번호', abbr: 'OLD_NO', status: 'applied' } as never);
+    const type = { type: 'N', len: 5 };
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'h1', name: '고객', phys: 'TB_C', desc: '', attrs: [{ ...A('hc', '옛고객번호', 'OLD_NO'), ...type, pk: true, nn: true }] });
+      addEntity(doc, { id: 'h2', name: '주문', phys: 'TB_O', desc: '', attrs: [{ ...A('ho', '주문고객번호', 'ORD_C'), ...type, pk: true, nn: true }] });
+      addEntity(doc, { id: 'h3', name: '상세', phys: 'TB_D', desc: '', attrs: [{ ...A('hd', '상세고객번호', 'DTL_C'), ...type }] });
+      addRelation(doc, { id: 'hr1', from: 'h1', to: 'h2', kind: 'id', fk: [{ child: 'ho', parent: 'hc' }] });
+      addRelation(doc, { id: 'hr2', from: 'h2', to: 'h3', kind: 'nonid', fk: [{ child: 'hd', parent: 'ho' }] });
+      setAttrStd(doc, 'h1', 'hc', { s: 'ok', term: 'T-GONE052' });
+    });
+    const picks = [{ itemId: 'hc', kind: 'attr', action: 'relink', termId: 'T-1' }];
+    const p = await preview('tmod', a, picks);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const ch = p.body.changes as Array<{ itemId: string; entityId: string; fields: Record<string, unknown>; skip?: string }>;
+    expect(ch.map((c) => [c.entityId, c.itemId, c.skip])).toEqual([['h1', 'hc', undefined], ['h2', 'ho', undefined], ['h3', 'hd', undefined]]);
+    for (const c of ch.slice(1)) expect(c.fields).toEqual({ t: { before: 'N', after: 'V' }, len: { before: 5, after: 20 }, domain: { before: null, after: 'D-1' } });
+    expect(p.body.summary).toMatchObject({ modelChanges: 3 });
+    // 자식의 다른 칸(설명) 저장은 재검토가 아니다(필드 단위 보호)
+    await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('desc', '동료 설명'); });
+    const ok = await apply('tmod', a, applyBody(p, picks));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ applied: 3, review: [] });
+    const sent = calls[calls.length - 1]!.payload.items;
+    expect(sent.map((x) => [x.entityId, x.itemId, x.action])).toEqual([['h1', 'hc', 'relink'], ['h2', 'ho', 'relink'], ['h3', 'hd', 'relink']]);
+    expect(sent[1]).toMatchObject({ was: { name: '주문고객번호', t: 'N', len: 5 }, set: { t: 'V', len: 20, domain: 'D-1' } });
+    // 가짜 collab은 문서를 바꾸지 않는다 — 미리보기 뒤 동료가 자식의 길이를 바꾼 경우
+    const p2 = await preview('tmod', a, picks);
+    await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('len', 9); });
+    const held = await apply('tmod', a, applyBody(p2, picks));
+    expect(held.status, JSON.stringify(held.body)).toBe(200);
+    expect(held.body.review).toEqual([{ itemId: 'ho', kind: 'attr', why: 'changed', fields: { len: { before: 5, after: 9 } } }]);
+    expect(calls[calls.length - 1]!.payload.items.map((x) => x.itemId)).toEqual(['hc']);
+  });
 });

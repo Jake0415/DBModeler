@@ -132,7 +132,13 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
   const ex = model.extra ?? {};
   const xa: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.attrs ?? {}).map(([k, v]) => [k, { ...v }]));
   const xe: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.entities ?? {}).map(([k, v]) => [k, { ...v }]));
-  const by = new Map(changes.filter((c) => !c.skip && Object.keys(c.fields).length).map((c) => [`${c.kind}:${c.itemId}`, c]));
+  // 한 항목에 변경이 둘일 수 있다(예외로 둔 자식 FK + 부모 다시 연결의 타입 맞춤 — F-052): 칸을 합친다
+  const by = new Map<string, Pick<StdAlignChange, 'fields'>>();
+  for (const c of changes) {
+    if (c.skip || !Object.keys(c.fields).length) continue;
+    const k = `${c.kind}:${c.itemId}`;
+    by.set(k, { fields: { ...by.get(k)?.fields, ...c.fields } });
+  }
   const setX = (m: Record<string, unknown>, k: string, v: StdAlignValue) => { if (v === null || v === '' || v === false) delete m[k]; else m[k] = v; };
   const entities = model.entities.map((e) => {
     const ce = by.get(`entity:${e.id}`);

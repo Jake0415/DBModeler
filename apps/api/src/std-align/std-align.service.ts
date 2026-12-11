@@ -10,11 +10,11 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { insertAudit, markJudgeHead, schema, type DbTx } from '@neodb/db';
 import {
   JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
-  type Actor, type JudgeBasis, type StdAlignApplyPick, type StdAlignResult, type StdAlignReviewItem, type StdJudgeCounts,
+  type Actor, type JudgeBasis, type StdAlignApplyPick, type StdAlignChange, type StdAlignResult, type StdAlignReviewItem, type StdJudgeCounts,
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge,
+  alignChanges, alignFkChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge,
   type ModelCheckModel, type PermId,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
@@ -31,7 +31,7 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import {
-  alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
+  alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, loadWorkModelAt, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
 } from './context.js';
 import {
   ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
@@ -256,7 +256,9 @@ export class StdAlignService {
       const basis = await basisNow(tx, seq);
       const rows = await this.judge(tx, model, await judgeInput(tx, model), dbms);
       const checked = await checkWaitDocs(tx, model, picks);
-      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
+      const picked = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
+      // F-052 — 다시 연결로 타입 · 도메인이 바뀌는 키의 자식 FK도 영향 목록에 함께(고른 행 뒤에 붙는다)
+      const changes = [...picked, ...alignFkChanges(model, picked)];
       const after = applyChanges(model, changes);
       const ja = await judgeInput(tx, after);
       const left = judgeCounts(await this.judge(tx, after, ja, dbms)).left;
@@ -291,10 +293,14 @@ export class StdAlignService {
       const keep = await checkWaitDocs(tx, model, kept);
       const ji = await judgeInput(tx, model);
       const rows = await this.judge(tx, model, ji, dbms);
-      const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
+      const picked = alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep));
+      const fk = await this.fkChanges(tx, area.id, ver, model, seq, was.srcSeq, picked, review);
+      const mc = modelChangesOf([...picked, ...fk]);
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
+      // 자식 FK 변경은 요청 pick이 없다 — 방금 읽은 최신본의 값(c.was)을 collab이 다시 견준다
+      const fkSet = new Set(fk);
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review });
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), fp, review });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;
@@ -315,6 +321,28 @@ export class StdAlignService {
       throw await this.failure(o.status, o.failure, was, area.id, ver);
     }
     return this.resultOf(res, out.review, out.n, area, ver, dbms);
+  }
+
+  /**
+   * 적용에 더할 자식 FK 변경(F-052) — 미리보기 기준 순번(srcSeq)의 자식 값과 지금 값을 같은 비교 필드로 견줘(§13.1 — 고른 행의 was와 같은 보호), 그사이 바뀐 자식은
+   * review(changed · 바뀐 필드)에 더하고 그 아래도 보내지 않는다. 요청에서 이미 재검토로 빠진 자식도 같다. 미리보기 때 없던 자식은 changed(본 적 없는 영향).
+   */
+  private async fkChanges(
+    tx: DbTx, areaId: string, ver: number, model: ModelCheckModel, seq: number, srcSeq: number | null, picked: readonly StdAlignChange[], review: StdAlignReviewItem[],
+  ): Promise<StdAlignChange[]> {
+    const all = alignFkChanges(model, picked);
+    if (!all.length) return [];
+    const then = srcSeq === null || srcSeq >= seq ? model : await loadWorkModelAt(tx, areaId, ver, srcSeq);
+    const held = new Set(review.map((r) => r.itemId));
+    for (const c of all) {
+      if (held.has(c.itemId)) continue;
+      const seen = alignItemNow(then, 'attr', c.itemId);
+      const fields = seen ? alignStaleFields(Object.fromEntries(Object.keys(c.was).map((k) => [k, seen[k as keyof typeof seen] ?? null])), c.was) : {};
+      if (seen && !Object.keys(fields).length) continue;
+      held.add(c.itemId);
+      review.push({ itemId: c.itemId, kind: 'attr', why: 'changed', ...(seen ? { fields } : {}) });
+    }
+    return held.size ? alignFkChanges(model, picked, (id) => held.has(id)) : all;
   }
 
   /**

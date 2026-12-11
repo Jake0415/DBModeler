@@ -172,6 +172,49 @@ export function alignChanges(rows: readonly StdJudgeRow[], model: ModelCheckMode
   });
 }
 
+/** 자식 FK가 부모 키와 같아야 하는 칸 */
+const FK_FIELDS = ['t', 'len', 'scale', 'domain'] as const satisfies readonly StdAlignField[];
+
+/**
+ * 다시 연결(relink)의 자식 FK 전파(T-P3-046 · F-052 — D-005 F4-05-N2). 속성의 타입 · 길이 · 소수 · 도메인이 바뀌면 그 속성을 부모 키로 쓰는 자식 FK
+ * (관계 fk — 여러 단계)도 같은 값으로 맞추는 변경을 더한다. changes = alignChanges 결과. 자식 변경은 처리 relink(쓰는 칸 안) · was = 자식의 지금 값(alignWatch 전부)이라
+ * 미리보기 영향 목록 · 동료 편집 보호(alignStale)를 고른 행과 똑같이 지난다. 이름 · 물리명 · 용어 연결은 바꾸지 않는다.
+ * 건드리지 않는 것: 지운 관계 · 지운 항목 · 참조 엔터티 · 타입을 바꾸는 처리로 직접 고른 자식(그 고름이 우선) · 두 엔터티에 같은 id(어느 쪽인지 모름) ·
+ * hold(id)가 참인 자식과 그 아래(동료가 그사이 바꿈 — 부르는 쪽이 재검토로 남긴다).
+ */
+export function alignFkChanges(model: ModelCheckModel, changes: readonly StdAlignChange[], hold: (itemId: string) => boolean = () => false): StdAlignChange[] {
+  const count = new Map<string, number>();
+  for (const e of model.entities) for (const a of e.attrs) count.set(a.id, (count.get(a.id) ?? 0) + 1);
+  const kids = new Map<string, Array<{ entityId: string; itemId: string }>>();
+  for (const r of model.relations) {
+    if (isDel(r)) continue;
+    for (const f of r.fk) kids.set(f.parent, [...(kids.get(f.parent) ?? []), { entityId: r.to, itemId: f.child }]);
+  }
+  const typed = (c: StdAlignChange) => c.kind === 'attr' && !c.skip && alignWrites('attr', c.action).includes('t');
+  const seen = new Set(changes.filter(typed).map((c) => c.itemId));
+  const out: StdAlignChange[] = [];
+  for (const c of changes) {
+    if (c.action !== 'relink' || !typed(c) || !FK_FIELDS.some((k) => c.fields[k])) continue;
+    const want = Object.fromEntries(FK_FIELDS.map((k) => [k, c.fields[k] ? c.fields[k]!.after : (c.was[k] ?? null)])) as Record<(typeof FK_FIELDS)[number], StdAlignValue>;
+    const todo = [c.itemId];
+    for (let p = todo.shift(); p !== undefined; p = todo.shift()) {
+      for (const k of kids.get(p) ?? []) {
+        if (seen.has(k.itemId) || count.get(k.itemId) !== 1 || hold(k.itemId)) continue;
+        seen.add(k.itemId);
+        const now = alignItemNow(model, 'attr', k.itemId);
+        if (!now) continue;
+        todo.push(k.itemId);
+        const fields: Partial<Record<StdAlignField, StdAlignFieldChange>> = {};
+        for (const f of FK_FIELDS) if ((now[f] ?? null) !== want[f]) fields[f] = { before: now[f] ?? null, after: want[f] };
+        if (!Object.keys(fields).length) continue;
+        const was = Object.fromEntries(alignWatch('attr', 'relink').map((f) => [f, now[f] ?? null])) as StdAlignValues;
+        out.push({ itemId: k.itemId, kind: 'attr', entityId: k.entityId, action: 'relink', fields, was });
+      }
+    }
+  }
+  return out;
+}
+
 /** 미리보기 당시 값(was)과 지금 값이 다른 필드 — was에 있는 필드만 견준다(빈 문자열 · null · 없음 · false는 같은 값) */
 export function alignStaleFields(was: StdAlignValues | undefined, current: StdAlignValues): Partial<Record<StdAlignField, StdAlignFieldChange>> {
   const out: Partial<Record<StdAlignField, StdAlignFieldChange>> = {};
