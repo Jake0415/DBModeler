@@ -1229,6 +1229,124 @@ test.describe('속성 편집 표 — 편집', () => {
     await expect(det(p).locator('[aria-live]').or(p.locator('#ag-live')).filter({ hasText: `길이 120 · ${after}` })).toHaveCount(1);
   });
 
+  // ── F-673(T-P3-404): 길이 인자를 받는 표준 외 타입 — 데이터 타입 화면에서 tda가 등록 · 매핑한 뒤 모델 속성에서 고른다 ──
+  /** 데이터 타입 화면에서 추가 타입(기관 공통)을 등록한다(다시 돌면 이미 있으니 건너뜀) */
+  async function addType(browser: Browser, ab: string, name: string, arg: 'n' | 'f', oracle: string): Promise<void> {
+    const q = await pageOf(browser, 'tda');
+    await q.goto('/datatypes');
+    await expect(q.locator('#rows tr[data-ab="V"]')).toBeVisible({ timeout: 20_000 });
+    if (await q.locator(`#rows tr[data-ab="${ab}"]`).count()) return;
+    await q.locator('#b-add').click();
+    await q.locator('#t-ab').fill(ab);
+    await q.locator('#t-n').fill(name);
+    await q.locator('#t-arg').selectOption(arg);
+    await q.locator('#tp-Oracle').fill(oracle);
+    await q.locator('#t-why').fill('F-673 시험');
+    await q.locator('#t-go').click();
+    await expect(q.locator('#t-imp')).toBeVisible();
+    await q.getByRole('button', { name: '확인하고 저장' }).click();
+    await expect(toasts(q).locator('.toast').filter({ hasText: `${ab} ${name} 등록` }).first()).toBeVisible();
+  }
+  /** 길이 타입 WV(시드의 NV와 다른 것 — 화면 등록까지 확인) — 통합ERP 매핑 0 ~ 2000 NVARCHAR2(n) · 2001 ~ 4000 NCLOB(상한 4000) */
+  async function lenType(browser: Browser): Promise<void> {
+    await addType(browser, 'WV', '국가 문자', 'n', 'NVARCHAR2(n)');
+    const q = await pageOf(browser, 'tda');
+    await q.goto('/datatypes?sys=ERP#map');
+    await expect(q.locator('#tm-WV-0-t')).toHaveValue('NVARCHAR2(n)', { timeout: 20_000 });
+    if (await q.locator('#tm-WV-1-t').count()) return;
+    await q.locator('[data-add="WV"]').click();
+    await q.locator('#tm-WV-0-hi').fill('2000');
+    await q.locator('#tm-WV-1-lo').fill('2001');
+    await q.locator('#tm-WV-1-hi').fill('4000');
+    await q.locator('#tm-WV-1-t').fill('NCLOB');
+    await expect(q.locator('#tm-err')).toBeEmpty();
+    await q.locator('#tm-save').click();
+    await expect(toasts(q).locator('.toast').filter({ hasText: '매핑 1건을 저장했습니다' }).first()).toBeVisible();
+  }
+  const typeOption = (p: Page, ab: string) => det(p).locator(`#ag-dom option[value="@${ab}"]`);
+  const pickType = (p: Page, ab: string) => det(p).locator('#ag-dom').selectOption(`@${ab}`);
+  const live = (p: Page, text: string) => det(p).locator('[aria-live]').or(p.locator('#ag-live')).filter({ hasText: text });
+  /** 고객명 = 도메인 있음 · 길이 없음 */
+  const noLenEntities = () => {
+    const ents = sampleEntities();
+    Object.assign(ents[0]!.attrs![1]!, { dom: '명V100', len: null });
+    return ents;
+  };
+
+  test('[BH-model-279] 길이 인자를 받는 표준 외 타입 고르기 = 도메인 비움 · 토스트 ‘… · 길이를 입력하세요’ · 길이 칸이 나옴', async ({ browser }) => {
+    test.setTimeout(120_000);
+    await lenType(browser);
+    const m = await mkModel(browser, '길이279', { entities: noLenEntities() });
+    const p = await pageOf(browser, 'tmod');
+    await open(p, m, '&mode=L&focus=e-cust&attr=2', '고객');
+    await expect(typeOption(p, 'WV')).toHaveCount(1);
+    await pickType(p, 'WV');
+    const t = toasts(p).locator('.toast').filter({ hasText: '‘고객명’ 타입을' }).last();
+    await expect(t).toContainText('‘고객명’ 타입을 WV(국가 문자)로 골랐습니다 — 표준 외 타입 · NVARCHAR2 · 길이를 입력하세요');
+    await expect(det(p).locator('.badge', { hasText: '표준 외 타입 · WV' })).toBeVisible();
+    await expect(det(p).getByLabel('길이', { exact: true })).toBeEditable();
+    await expect(det(p).getByLabel('길이', { exact: true })).toHaveValue('');
+    await serverPoll(browser, m, (d) => ({ type: attrOf(d, 'e-cust', 'a-cnm')?.type, dom: attrOf(d, 'e-cust', 'a-cnm')?.dom ?? null }), { type: 'WV', dom: null }, '표준 외 타입 · 도메인 비움');
+  });
+
+  test('[BH-model-281] 표준 외 타입의 길이 — 값에 따라 물리 타입이 다시 계산됨(NVARCHAR2(30) → NCLOB) · 화면 읽기 ‘길이 <n> · <타입>’', async ({ browser }) => {
+    test.setTimeout(120_000);
+    await lenType(browser);
+    const m = await mkModel(browser, '길이281', { entities: noLenEntities() });
+    const p = await pageOf(browser, 'tmod');
+    await open(p, m, '&mode=P&focus=e-cust&attr=2', 'CUST');
+    await pickType(p, 'WV');
+    const len = det(p).getByLabel('길이', { exact: true });
+    for (const [n, phys] of [['30', 'NVARCHAR2(30)'], ['2000', 'NVARCHAR2(2000)'], ['3000', 'NCLOB']] as const) {
+      await len.fill(n);
+      await len.blur();
+      await expect(live(p, `길이 ${n} · ${phys}`)).toHaveCount(1);
+      await expect(row(p, 'a-cnm').locator('.s2')).toHaveText(`고객명 · ${phys}`);
+      await serverPoll(browser, m, (d) => attrOf(d, 'e-cust', 'a-cnm')?.len, Number(n), `길이 ${n}`);
+    }
+    await len.fill('3x');
+    await len.blur();
+    await expect(toasts(p)).toContainText('길이는 숫자로 입력하세요');
+    await expect(len).toHaveValue('3000');
+  });
+
+  test('[BH-model-281] 매핑 상한을 넘는 길이 = 범위 경고 토스트', async ({ browser }) => {
+    test.setTimeout(120_000);
+    await lenType(browser);
+    const m = await mkModel(browser, '상한281', { entities: noLenEntities() });
+    const p = await pageOf(browser, 'tmod');
+    await open(p, m, '&mode=L&focus=e-cust&attr=2', '고객');
+    await pickType(p, 'WV');
+    const len = det(p).getByLabel('길이', { exact: true });
+    await len.fill('5000');
+    await len.blur();
+    await serverPoll(browser, m, (d) => attrOf(d, 'e-cust', 'a-cnm')?.len, 5000, '길이 5000');
+    // 목업 model.html 1104 — 물리 타입 경고(rules physType CLAMPED 문구)를 알림으로 보인다
+    await expect(toasts(p)).toContainText('DBMS 상한 4000(으)로 줄임');
+  });
+
+  test('[BH-model-279] 초 아래 자릿수 인자(f)면 칸 이름이 ‘초 아래 자릿수’', async ({ browser }) => {
+    test.setTimeout(120_000);
+    await addType(browser, 'TZ', '시간대 일시', 'f', 'TIMESTAMP(p)');
+    const m = await mkModel(browser, '자릿수279', { entities: noLenEntities() });
+    const p = await pageOf(browser, 'tmod');
+    await open(p, m, '&mode=L&focus=e-cust&attr=2', '고객');
+    await pickType(p, 'TZ');
+    await expect(det(p).locator('.badge', { hasText: '표준 외 타입 · TZ' })).toBeVisible();
+    // 목업 model.html 1071
+    await expect(det(p).getByLabel('초 아래 자릿수', { exact: true })).toBeEditable();
+    await expect(det(p).getByLabel('길이', { exact: true })).toHaveCount(0);
+  });
+
+  test('[BH-model-278] 도메인 칸 목록 — 기관 공통 추가 타입은 ‘<약어> · <이름>’뿐(전용 표시 없음)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    await lenType(browser);
+    const p = await pageOf(browser, 'tmod');
+    await open(p, await shared(browser), '&mode=L&focus=e-cust&attr=2', '고객');
+    // 목업 model.html 1070 — DBMS 전용 · 시스템 전용일 때만 괄호 표시
+    await expect(typeOption(p, 'WV')).toHaveText('WV · 국가 문자');
+  });
+
   test('[BH-model-285] 정의 입력 후 칸 밖 = 그 자리 저장(다시 그리지 않음) · 화면 읽기 ‘정의 저장됨’', async ({ browser }) => {
     const m = await mkModel(browser, '정의285');
     const p = await pageOf(browser, 'tmod');
