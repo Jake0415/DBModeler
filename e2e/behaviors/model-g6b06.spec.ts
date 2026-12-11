@@ -942,10 +942,9 @@ test('[BH-model-416] 명령 실행 시점에 대상을 찾지 못하면 실행�
   if (await ok.count()) await ok.first().click();
   await expect(node(q, '삭제대상')).toHaveCount(0);
   await expect(node(p, '삭제대상')).toHaveCount(0, { timeout: 15_000 });
-  // 메뉴가 닫혔으면 대상이 이미 사라진 것 — 다시 열 수 없으니 그대로 두고, 열려 있으면 실행
-  await expect(menuItem(p, '이름 바꾸기'), '열어 둔 트리 메뉴').toBeVisible();
-  await menuItem(p, '이름 바꾸기').click();
-  await expect(toastWith(p, '이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다')).toBeVisible();
+  // 대상 행이 사라지면 열어 둔 메뉴도 닫힌다(T-P3-706 리뷰 1 [03]) — 실행할 길이 없다. 토스트 문구는 단위 시험(model-grid-units · 이어받은 명령)이 본다
+  await expect(p.locator('#tr-ctx'), '열어 둔 트리 메뉴').toHaveCount(0);
+  await expect(trow(p, '삭제대상')).toHaveCount(0);
   await expect(p.locator('#cv input.ren-in')).toHaveCount(0);
 });
 

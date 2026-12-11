@@ -642,7 +642,8 @@ test('[BH-_shell-105] 아래 링크 — 시스템 전체 ERD · 모델 엑셀 �
   await expect(link('시스템 전체 ERD')).not.toHaveClass(/\bon\b/);
   await link('모델 엑셀 가져오기').click();
   await expect.poll(() => url(p).pathname).toBe('/import-excel');
-  if (await tree(p).count()) await expect(link('모델 엑셀 가져오기')).toHaveAttribute('aria-current', 'page');
+  // 가져오기 화면에는 트리가 없다(screens.ts) — ‘지금 화면이면 강조’는 시스템 전체 ERD로 본다
+  await expect(tree(p)).toHaveCount(0);
   await p.goto('/model?sys=1');
   await expect.poll(() => url(p).searchParams.get('sys')).toBe('1');
   await expect(link('시스템 전체 ERD')).toHaveAttribute('aria-current', 'page');
