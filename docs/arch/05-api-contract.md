@@ -230,6 +230,26 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **타입 규칙 판**: `types.type_log`의 가장 큰 `ver`(행이 없으면 1). 매핑 저장도 판을 올린다 — 산출물에 적은 판이 같으면 결과도 같아야 한다(설계 §13.7). 빈틈 · 고치기 · 지우기는 트리거가 막는다(0031).
 - **알림**: 종류 `dict`를 그대로 쓰고 새 outbox 토픽은 없다 — 요청 트랜잭션에서 `finishNotices` · `writeNotifications`로 바로 쓴다(후보 큐와 같은 길, 업무 키 `type-req:<id>:<rev>`).
 
+### 4-8. 개인정보 보호조치 — 더할 칸(T-P3-801 · D-111)
+
+새 operation은 없다. 이미 있는 요청 · 응답에 더할 칸을 `rules.openapi.json` 끝에 `x-adds-to`로 적었고(operation 없는 조각은 계약 검사가 받지 않는다), 804가 그 조각과 앱 문서에 함께 옮긴다(앱 대조 시험이 두 쪽이 같은지 본다). 옛 칸(`personal` · `encrypted` · `encryptMethod` · `protectLevel`)은 그대로 두고 새 칸은 모두 선택이다.
+
+| 더할 곳 | 더할 것 |
+|---|---|
+| `dict` DictSecurity | `privacyKind`(none · general · unique · sensitive) · `privacyBasis` |
+| `approvals` DictAfterDomain | 같은 두 칸 — 신청 · 표 등록. rules `securityAfter`가 새 칸과 옛 칸을 같이 만들고, 옛 글은 `readSecurityText`로 읽는다 |
+| `dict-changes` DictCheckItem | `privacyKind` · `encrypted` — 도메인 신청 검사(f `security` · rule `privacy.enc`) |
+| `rules` PolicyBody · `dict-check-context` | `modelInput.privacyEnc`(막음 · 경고 · 끔, 없으면 경고) |
+| `model-versions` ModelCheckItem | 코드 `privEnc` · `privDirect`(묶음 std) |
+| `outputs` ExportKind | 개인정보 구분 · 암호화 · 출처 열 설명 |
+
+- **속성 직접 지정**: model-doc 속성의 선택 칸 `sec`에 값 하나(JSON `{ kind, enc, basis, why }` — domain `AttrSecurity`)로 둔다. 칸이 없으면 도메인 상속. 화면은 rules `attrSecurityEdit`로 검사(더 강하게만 · 사유 필수)하고 결과가 null이면 칸을 지운다. 도메인보다 약한 값이 남아 있어도 최종 값은 낮아지지 않는다(rules `finalSecurity`).
+- **개인정보 컬럼은 한 함수로 센다**: rules `privacyColumns`(API의 `pii_cols` · 산출물 사유 판단, worker의 목록 · 정의서). 사전 도메인 행은 `domainSecurityLookup`에 넘긴다. **암호화 표시만 있는 속성(옛 ‘암호화 대상’)은 개인정보 컬럼이 아니다** — 구분이 ‘없음’이라 `pii_cols` · 사유 판단에 들어가지 않는다. 그 속성의 도메인이 개인정보면 도메인 값으로 센다.
+- **직접 지정의 사유**: 새로 쓰거나 고치는 값은 필수(`attrSecurityEdit`)이고 새 꼴에 사유가 없으면 `privDirect`가 막는다. 사유를 적을 곳이 없던 예전 꼴(`sec` 글자 · true)은 막지 않고 경고한다. 사유 · 근거 500자는 코드 포인트로 센다.
+- **모델 검증**은 호출자가 `opts.privacy`(도메인 보안 값)를 넘길 때만 개인정보를 본다 — 화면 · 신청 재검사 · 승인 재검사가 모두 넘겨야 같은 결과가 나온다.
+- **판 3은 그대로다**: `privacyEnc`는 기본 본문에 넣지 않았다(§4-6 — 지문 고정). 시드도 하지 않는다.
+- **옛 서버와 섞여도 된다**: `personal` · `protect_level`만 쓰면 DB 트리거(0032 `domains_privacy_sync`)가 구분을 맞춘다. 보호등급은 뜻하는 구분이 실제로 바뀔 때만 따라간다. 개인정보를 켠 채 다시 저장해도 고유식별 · 민감은 남는다.
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -258,3 +278,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-701: 알림 · SSE · 결재 집계(§4-3) · 허용 목록 @session 5건 추가(`eventsSubscribe` · `notifyGetPrefs` · `notifyList` · `notifyMarkRead` · `notifySetPrefs` — 권한 영향 있음, PERMS 그대로).
 - 2026-12-11 T-P3-301: 검수 기준 · 도메인 그룹 조각(§4-6). 공개 · 세션 허용 목록과 PERMS는 그대로.
 - 2026-12-11 T-P3-401: 데이터 타입 · 타입 추가 요청 조각(§4-7) · 화면 사건 감사에 양식 내려받기(`import.template_download` — x-perm에 model.view 추가). 공개 · 세션 허용 목록과 PERMS는 그대로.
+- 2026-12-11 T-P3-801: 개인정보 보호조치 조각(§4-8 — 이미 있는 조각에 더할 선택 칸). 새 operation · 허용 목록 · PERMS 변경 없음.

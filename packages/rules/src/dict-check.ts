@@ -1,5 +1,7 @@
 import {
   defaultCheckPolicy,
+  isPrivacyKind,
+  privacyEncLevel,
   type Dbms,
   type CheckClass,
   type CheckDictEntry,
@@ -13,6 +15,7 @@ import {
   type RuleCharClass,
   type RuleLevel,
 } from '@neodb/domain';
+import { privacyEncText, privacyNeedsEncryption } from './privacy.js';
 import { dictScopeProblems, finalDictScope, type DictScope } from './dict-scope.js';
 
 /**
@@ -413,6 +416,9 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
   }
 
   if (k === 'domain') {
+    if (isPrivacyKind(it.privacyKind) && privacyNeedsEncryption({ kind: it.privacyKind, enc: it.encrypted ? 'two' : 'none' })) {
+      LV(privacyEncLevel(pol), 'security', privacyEncText(it.privacyKind), 'privacy.enc');
+    }
     const pd = parseDomName(name, types);
     if (!pd) B('name', '도메인명은 분류명 + 축약명(데이터 타입 · 축약명에 등록된 것) + 길이[,소수점] — 예: 금액N15, 금액N18,2, 일시T3');
     else {

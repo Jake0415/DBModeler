@@ -4,7 +4,10 @@ import {
   DICT_CHANGE_LIMIT_MAX,
   DICT_CHANGE_PERIOD_DEFAULT,
   DICT_CHANGE_PERIODS,
+  PRIVACY_KIND_NAME,
   SEARCH_OFFSET_MAX,
+  domainSecurityOf,
+  isPrivacyKind,
   type DictChangeActFilter,
   type DictChangeField,
   type DictChangePeriod,
@@ -114,6 +117,8 @@ export const DICT_FIELD_LABEL: Readonly<Record<string, string>> = {
   protectLevel: '보호등급',
   encrypted: '암호화',
   encryptMethod: '암호화 방법',
+  privacyKind: '개인정보 구분',
+  privacyBasis: '법정 근거',
   domainId: '도메인',
   scope: '적용 범위',
   targetSystem: '대상 시스템',
@@ -127,19 +132,30 @@ const STATUS_TEXT: Readonly<Record<string, string>> = { active: '사용', retire
 const text = (field: string, v: unknown): string => {
   if (v == null) return '';
   if (field === 'status' && typeof v === 'string') return STATUS_TEXT[v] ?? v;
+  if (field === 'privacyKind' && isPrivacyKind(v)) return PRIVACY_KIND_NAME[v];
   if (Array.isArray(v)) return v.map(String).join(', ');
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
 };
+
+/** 구분(privacyKind)이 있는 변경이면 옛 개인정보 여부는 같은 말이라 뺀다 — 구분이 없던 쪽은 옛 칸으로 읽는다 */
+function privacyMerged(o: Record<string, unknown>): Record<string, unknown> {
+  const { personal, ...rest } = o;
+  if (typeof personal !== 'boolean' || 'privacyKind' in rest) return rest;
+  const protectLevel = typeof o.protectLevel === 'string' ? o.protectLevel : null;
+  return { ...rest, privacyKind: domainSecurityOf({ personal, protectLevel, encrypted: false }).kind };
+}
 
 /**
  * 칸별 전후(목업 c.fields [이름, 전, 후]) — 바뀐 칸만, after 순서 다음 before에만 있던 칸. 추가(before 없음)는 빈 목록(목업 추가 행은 내용 없음).
  */
 export function dictChangeFields(before: Record<string, unknown> | null | undefined, after: Record<string, unknown> | null | undefined): DictChangeField[] {
   if (!before) return [];
-  const a = after ?? {};
-  const keys = [...new Set([...Object.keys(a), ...Object.keys(before)])].filter((k) => !META.has(k));
+  let a = after ?? {};
+  if ('privacyKind' in a || 'privacyKind' in before) [before, a] = [privacyMerged(before), privacyMerged(a)];
+  const [b, x] = [before, a];
+  const keys = [...new Set([...Object.keys(x), ...Object.keys(b)])].filter((k) => !META.has(k));
   return keys
-    .map((field) => ({ field, label: DICT_FIELD_LABEL[field] ?? field, before: text(field, before[field]), after: text(field, a[field]) }))
+    .map((field) => ({ field, label: DICT_FIELD_LABEL[field] ?? field, before: text(field, b[field]), after: text(field, x[field]) }))
     .filter((f) => f.before !== f.after);
 }

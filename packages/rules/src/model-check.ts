@@ -1,5 +1,6 @@
 import {
   modelInputRulesOf,
+  privacyEncLevel,
   type CheckPolicy, type Dbms, type ModelCheckBlockedDetail, type ModelCheckGroup, type ModelCheckItem, type ModelCheckLevel, type ModelCheckSyncBasis,
   type ModelInputRules, type StdStatus,
 } from '@neodb/domain';
@@ -7,13 +8,14 @@ import { fkOf, type DdlAttr, type DdlEntity, type DdlExtra, type DdlModel, type 
 import { attrRuleProblems, descJudge, entityRuleProblems, firstBlock, josaAlt, noPhys, typeParts, typeStr } from './model-rules.js';
 import { STD_NA_RULES, stdNaMatch } from './std-judge.js';
 import { ownGet } from './own-keys.js';
+import { attrPrivacy, privacyEncText, privacyNeedsEncryption, type DomainSecurityLookup } from './privacy.js';
 
 /**
  * 모델 검증(T-P2-602a) — 목업 app.js modelCheck 2023줄. 모델 화면 검증 패널(M-6) · 확정 신청 재검사(§13.1 ②) · 승인 재검사(§13.3)가 같은 함수.
  * 막음(block) 0건이어야 확정 신청. 순수 함수 — 같은 입력이면 같은 items(순서까지 목업과 같음 — 대조 시험 model-check.test.ts).
  *
  * 묶음(grp) · 순서(목업 그대로): 엔터티마다 [std entPhys | entRule] → [name entDef | entDefShort] → [struct noPk] → [struct noRel] →
- *   속성마다 [std attrStd | attrGone · attrRule] → [std xtype] → [name attrDef | attrDefShort] → [name nameDup] → [struct phys] → [struct pkNn];
+ *   속성마다 [std attrStd | attrGone · attrRule] → [std xtype] → [std privDirect] → [std privEnc](T-P3-801, 도메인 보안 값을 넘길 때만) → [name attrDef | attrDefShort] → [name nameDup] → [struct phys] → [struct pkNn];
  *   그다음 관계 [struct fkMiss] 전부 → [struct fkType] 전부 → [struct mn] 전부 → 불변식 [struct dupCol · dupTable · dupEnt] → [sync syncPend].
  *
  * 입력은 @neodb/model-doc 스냅샷의 구조적 부분집합(DdlModel 꼴 — rules는 model-doc에 의존하지 않는다). 지운 항목(del)은 여기서 거르고
@@ -49,6 +51,8 @@ export interface ModelCheckOptions {
   editing?: boolean;
   /** 예약어 판정 DBMS(없으면 policy.dbms) */
   dbms?: Dbms;
+  /** 도메인 보안 값(rules domainSecurityLookup) — 넘기면 개인정보 검사(privEnc · privDirect)를 한다. 없으면 검사하지 않는다 */
+  privacy?: DomainSecurityLookup | null;
   /** 비대상 규칙(없으면 STD_NA_RULES) */
   naRules?: readonly string[];
 }
@@ -80,6 +84,7 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
   const ir = modelInputRulesOf(pol);
   const dbms = opts.dbms ?? pol.dbms;
   const judge = opts.judge ?? null;
+  const encLvl = privacyEncLevel(pol);
   const NR = opts.naRules ?? STD_NA_RULES;
   const m = liveOf(model);
   const E = m.entities;
@@ -126,6 +131,13 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
           if (rp) add('std', 'attrRule', 'block', e, a, rp.msg);
         }
         if (j?.xt) add('std', 'xtype', 'warn', e, a, `${j.xt} · ${typeStr(a)} — 위반 아님 · 검수 보고서에서 따로 셈`);
+      }
+      if (opts.privacy) {
+        const { security: p, oldNoWhy } = attrPrivacy(a, opts.privacy);
+        const lvl = oldNoWhy ? 'warn' : 'block';
+        if (p.issue === 'why') add('std', 'privDirect', lvl, e, a, '개인정보 보호조치를 도메인과 다르게 정한 사유가 없음 — 사유를 적으세요');
+        else if (p.issue === 'conflict') add('std', 'privDirect', lvl, e, a, '고유식별정보와 민감정보는 속성에서 서로 바꿀 수 없음 — 도메인을 고치거나 직접 지정을 지우세요');
+        if (encLvl !== 'off' && privacyNeedsEncryption(p)) add('std', 'privEnc', encLvl, e, a, privacyEncText(p.kind));
       }
       const ad = defOf(a.desc, a.name);
       if (ad === 'empty') add('name', 'attrDef', ir.defEmpty, e, a, '설명이 비어 있음');
