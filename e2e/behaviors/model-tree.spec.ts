@@ -119,7 +119,10 @@ test.beforeAll('시스템 · 영역 · 모델', async ({ browser }) => {
     (d) => void addRelation(d, { id: 'gr', from: 'g1', to: 'g2', kind: 'nonid', name: '가지다', card: '0n', opt: 'must', fk: [{ child: 'g2b', parent: 'g1a' }] }),
   );
   const v = ((await (await p.request.get(`/api/v1/areas/${rev}/versions`)).json()) as { items: Array<{ ver: number; rev: number }> }).items[0]!;
-  const s = await p.request.post(`/api/v1/areas/${rev}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: '트리 시험 확정 신청', why: '트리 시험' } });
+  const submit = (n: number) => p.request.post(`/api/v1/areas/${rev}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: n, title: '트리 시험 확정 신청', why: '트리 시험' } });
+  let s = await submit(seq);
+  // 고정 순번이 다르면(저장이 더 진행됨) 서버가 알려 준 순번으로 다시(model-g6b07-b submitApi와 같음)
+  if (s.status() === 409) s = await submit(((await s.json()) as { detail?: { frozenSeq?: number } }).detail?.frozenSeq ?? seq);
   expect(s.status(), `확정 신청 — ${await s.text()}`).toBe(201);
 });
 
@@ -144,6 +147,7 @@ async function expandRow(l: Locator): Promise<void> {
 async function home(browser: Browser, id = 'tmod', area = HR, first = '사원', path = '/'): Promise<Page> {
   const p = await newPage(browser, id);
   await p.goto(path);
+  await expect(tree(p)).toBeVisible({ timeout: 20_000 });
   if ((await appCls(p).getAttribute('class'))?.includes('treemin')) await p.locator('#tr-exp').click();
   await openArea(p, area);
   await expect(ent(p, first)).toBeVisible({ timeout: 20_000 });
@@ -262,6 +266,7 @@ test('[BH-_shell-085] [지우기] — 모든 거르기 해제 · 찾기 칸으�
   await tree(p).getByRole('button', { name: '거르기' }).click();
   await p.locator('#mn-tf').getByLabel('미준수만').check();
   await expect(p.locator('#tr-obj .k-entity')).toHaveCount(1);
+  await p.keyboard.press('Escape'); // 메뉴가 요약 줄을 덮는다
   await p.locator('#tr-fclr').click();
   await expect(p.locator('#tr-q')).toBeFocused();
   await expect(p.locator('#tr-fbar')).toHaveCount(0);

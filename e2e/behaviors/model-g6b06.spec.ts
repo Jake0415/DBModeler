@@ -16,6 +16,7 @@ import { apiAs } from '../fixtures/dict-changes-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { expandTreeFolders } from '../fixtures/tree';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, openAs, startFixedCollab, testPassword } from '../scenarios/support';
 
@@ -156,7 +157,11 @@ async function openModel(p: Page, q = ''): Promise<void> {
       return L.getAttribute('aria-pressed');
     }, { message: '논리 보기에서 시작', timeout: 15_000 })
     .toBe('true');
+  // 왼쪽 칸은 마지막 탭을 기억한다(BH-_shell-113) — 트리를 쓰는 시험은 모델 탭에서
+  const lt = p.locator('#lt-m');
+  if ((await lt.getAttribute('aria-selected')) !== 'true') await lt.click();
   await expect(p.locator('#tr-obj')).toBeVisible();
+  await expandTreeFolders(p);
 }
 async function selectNode(p: Page, n: string): Promise<void> {
   const x = node(p, n);
@@ -172,7 +177,7 @@ async function expandEnt(p: Page, n: string): Promise<void> {
 /** 보기 만들기(트리 ‘다이어그램 보기’ 메뉴 ‘새 보기’ → 이름 → Enter) — 이미 있으면 그대로 */
 async function ensureView(p: Page, name: string): Promise<void> {
   if (await tview(p, name).count()) return;
-  await runMenu(p, trow(p, '다이어그램 보기'), '새 보기');
+  await runMenu(p, trow(p, '다이어그램'), '새 보기');
   const dlg = p.getByRole('dialog');
   const inp = dlg.getByLabel('보기 이름');
   await inp.fill(name);
@@ -340,7 +345,7 @@ test('[BH-model-387] 트리 엔터티 · 속성 행 선택 → 캔버스 선택 
   await trow(p, '사원명').first().click();
   await expect(p.locator('#rp').getByRole('row', { name: '사원명' })).toHaveAttribute('aria-selected', 'true');
   // 387: 맞춤 명령 → 그 엔터티가 캔버스 가운데로(노드 중심 ≈ 캔버스 중심)
-  await runMenu(p, trow(p, '재고'), '맞춤');
+  await runMenu(p, trow(p, '재고'), '위치 맞춤');
   await expect
     .poll(async () => {
       const c = (await p.locator('#cv').boundingBox())!, n = (await node(p, '재고').boundingBox())!;
@@ -364,6 +369,7 @@ test('[BH-model-387] 트리 엔터티 · 속성 행 선택 → 캔버스 선택 
   await expect(physOn.or(gateGo).first()).toBeVisible({ timeout: 10_000 });
   if (await gateGo.isVisible()) await gateGo.click();
   await expect(physOn, '물리 보기').toBeVisible({ timeout: 10_000 });
+  await expandTreeFolders(p);
   // 목업 app.js 788 · 3075: PK 제약 이름 = %(TableName)_PK — 시험 테이블 부서의 물리명(정의서 table_name `${TAG}_DEPT`)으로 계산해 그 행 하나를 정확히(TPG6F27-06)
   const pkName = `${TAG}_DEPT_PK`;
   const consRow = p.locator('#tr-obj [role="treeitem"]').filter({ has: p.locator('.tn1', { hasText: new RegExp(`^${rx(pkName)}$`) }) });
@@ -797,6 +803,7 @@ test('[BH-model-410] 트리 ‘FK 만들기’ — 만들 수 없는 경우의 �
   const go = p.locator('#gate-go');
   if (await go.isVisible().catch(() => false)) await go.click();
   await expect(p.locator('#lp [data-v="P"]')).toHaveAttribute('aria-pressed', 'true');
+  await expandTreeFolders(p);
   // 물리 보기 트리 ‘제약’ 행(prel — 하역장 → 하역) 메뉴 ‘FK 만들기 (게이트 A)’ — 목업 app.js 3340 · model.html 3228 ~ 3233
   const prel = p.locator('#tr-obj [role="treeitem"]').filter({ hasText: new RegExp(`${TAG}_UNL|하역`) }).filter({ hasText: /FK|→/ });
   await runMenu(p, prel.first(), 'FK 만들기 (게이트 A)');
@@ -820,7 +827,7 @@ test('[BH-model-412][BH-model-414] 트리 보기 ‘새 보기’ · ‘복제�
   await openModel(p);
   const V = `보기E${TAG}`;
   // 412 새 보기: 빈 이름 · 겹치는 이름 → 별도 토스트(model.html 3151 vName — 창은 열린 채) · Esc 닫기 · Enter 확정
-  await runMenu(p, trow(p, '다이어그램 보기'), '새 보기');
+  await runMenu(p, trow(p, '다이어그램'), '새 보기');
   let dlg = p.getByRole('dialog');
   const inp = dlg.getByLabel('보기 이름');
   await inp.fill('');
@@ -833,7 +840,7 @@ test('[BH-model-412][BH-model-414] 트리 보기 ‘새 보기’ · ‘복제�
   await expect(dlg).toBeVisible();
   await inp.press('Escape');
   await expect(p.getByRole('dialog')).toHaveCount(0);
-  await runMenu(p, trow(p, '다이어그램 보기'), '새 보기');
+  await runMenu(p, trow(p, '다이어그램'), '새 보기');
   dlg = p.getByRole('dialog');
   await dlg.getByLabel('보기 이름').fill(V);
   await dlg.getByLabel('보기 이름').press('Enter');

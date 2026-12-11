@@ -15,6 +15,7 @@ import { DEFAULT_TYPE_RULES } from '../../packages/domain/src/catalog';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { expandTreeFolders } from '../fixtures/tree';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, startFixedCollab, testPassword } from '../scenarios/support';
 
@@ -496,6 +497,7 @@ test.describe('캔버스 — 미니맵 · 한 글자 단축키 · 숨긴 관계�
     await openTree(p);
     await expect(p.locator('#cv g[data-rel]')).toHaveCount(1);
     const tree = p.getByRole('navigation', { name: '모델 트리' });
+    await expandTreeFolders(p);
     await tree.getByRole('treeitem').filter({ hasText: '주문하다' }).first().click({ button: 'right' });
     await p.getByRole('menuitem', { name: '관계선만 숨기기' }).click();
     await expect(p.locator('#cv g[data-rel]')).toHaveCount(0);
