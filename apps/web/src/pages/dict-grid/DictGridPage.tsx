@@ -5,7 +5,7 @@
  * - 단어 분석 · 약어 채움: 표 · 바구니 단어 + 사전 단어 검색(dictionarySearchItems kind=word)으로 화면에서 분해, 추천 도메인 = 끝 단어 domainClass의 도메인 첫 건
  * - dict.request가 없으면 조회 전용 안내 · 칸 흐림 · 단추 흐림(aria-disabled + 누르면 이유), [사전 바구니]는 숨김(B-02)
  * - 작성 중인 표는 사용자별 자동 저장(이 브라우저)
- * - 코드 · 코드값 탭(P3) · 도메인분류 탭(계약 없음)은 만들지 않는다
+ * - 코드 · 코드값 탭(T-P3-903): 고른 코드 행의 값을 아래 코드값 표(CodeValueTable)에서 쓴다. 도메인분류 탭(계약 없음)은 만들지 않는다
  */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -32,6 +32,8 @@ import {
   cascadeOf,
   changeRowOf,
   changed,
+  codeDomList,
+  codeProbs,
   colOf,
   colsOf,
   countOf,
@@ -91,6 +93,8 @@ import {
   type Prob,
   type RowState,
 } from './grid';
+import { CodeValueTable } from './CodeValueTable';
+import { vblank, valsText, type ValRow } from './codeValues';
 import './dict-grid.css';
 import { DictTabs } from '../../shell/PageGuide';
 
@@ -289,14 +293,27 @@ function DictGridInner() {
     void search({ kind: 'domain' }).then((r) => r && addDomains(r.items.map((x) => x.name)));
   }, []);
 
+  // 코드 탭을 처음 열 때: 코드 · 여부 · 구분 도메인을 마저 읽는다(위 목록은 앞 200건) — 다 읽기 전 · 못 읽었으면 ‘사전에 없음’으로 막지 않는다
+  const [codeDomReady, setCodeDomReady] = useState(false);
+  const isCode = S.tab === 'code';
+  useEffect(() => {
+    if (!isCode || codeDomReady) return;
+    void Promise.all(['코드', '여부', '구분'].map((s) => search({ q: s, kind: 'domain' }))).then((LL) => {
+      addDomains(LL.flatMap((r) => r?.items.filter((x) => x.status === 'active').map((x) => x.name) ?? []));
+      if (LL.every(Boolean)) setCodeDomReady(true);
+    });
+  }, [isCode]);
+  /** 코드 탭에서 고른 행(아래 코드값 표가 보여 줄 코드) — 없으면 첫 행 */
+  const [vsel, setVsel] = useState('');
+
   const isBk = S.mode === 'basket' && !!S.bk;
   /** 바구니를 읽는 중 — 그동안 보이는 표(작성 행)는 잠근다 */
   const bkLoading = S.mode === 'basket' && !S.bk;
   const D: { rows: Record<GridKind, GridRow[]>; edit: EditRow[] } = isBk ? S.bk! : S;
   const isEdit = S.mode === 'edit' || (isBk && S.bk!.view === 'edit');
   const lk: Lookup = useMemo(
-    () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, ...(classes ? { classes } : {}), basket: isBk ? basket.items.filter((x) => x.kind === 'class') : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
-    [POL, words, wordCls, fmtWords, domains, domUse, classes, isBk, basket.items, systems.data],
+    () => ({ pol: POL, words, wordCls, fmtWords, domains, codeDomReady, domUse, ...(classes ? { classes } : {}), basket: isBk ? basket.items.filter((x) => x.kind === 'class') : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
+    [POL, words, wordCls, fmtWords, domains, codeDomReady, domUse, classes, isBk, basket.items, systems.data],
   );
   const cctx: ColCtx = { lk, rows: D.rows };
 
@@ -466,6 +483,7 @@ function DictGridInner() {
         const it = items.get(r.rid)!.row;
         if (k === 'term' || k === 'entity-term') ps = fixTerm(k, it, ps, cctx);
         if (k === 'word') ps = fixFmt(ps);
+        if (k === 'code') ps = codeProbs(r, ps, cctx);
         if (k === 'term' && r.dsug) ps.push({ f: 'dom', lvl: 'warn', msg: `추천 도메인 ${r.dsug}(끝 단어의 분류) — 도메인 칸에서 Tab · Enter로 확정하거나 다른 값을 쓰세요` });
         P.set(r.rid, withSel(cols, r, false, ps, focus));
       }
@@ -646,6 +664,31 @@ function DictGridInner() {
         if (!R[k].length) R[k].push(blankRow(k), blankRow(k), blankRow(k));
       });
   }, [isEdit, k, D.rows]);
+  /* ---- 코드 탭: 아래 코드값 표 ---- */
+  const codeRow = k === 'code' ? (rows.find((r) => r.rid === vsel) ?? rows[0] ?? null) : null;
+  const codeLock = !codeRow || RO || bkLoading || busy || !!codeRow.sent;
+  const codeOf = (s: GridState, rid: string) => {
+    const R = s.mode === 'basket' && s.bk ? s.bk : s;
+    return isEdit ? R.edit.find((x) => x.rid === rid) : R.rows.code.find((x) => x.rid === rid);
+  };
+  // 값이 없는 코드를 고르면 빈 줄 3개(목업 drawV)
+  const needVals = codeRow && !codeLock && !codeRow.vals?.length ? codeRow.rid : '';
+  useEffect(() => {
+    if (needVals)
+      sysMutate((s) => {
+        const r = codeOf(s, needVals);
+        if (r && !r.vals?.length) r.vals = [vblank(), vblank(), vblank()];
+      });
+  }, [needVals]);
+  const setVals = (vals: ValRow[]) => {
+    if (!codeRow || codeLock) return;
+    mutate((s) => { // 사용자 동작: 코드값 입력 · 줄 추가 · 삭제 · 붙여넣기
+      const r = codeOf(s, codeRow.rid);
+      if (!r) return;
+      r.vals = vals;
+      if ('cur' in r) r.cur['코드값'] = valsText(vals);
+    });
+  };
   const firstEd = () => cols.findIndex((c) => !c.calc);
   const valOf = (r: GridRow | EditRow, c: GridCol) => (isEdit ? (r as EditRow).cur[c.f] : (r as GridRow).v[c.f]) ?? '';
   /** 지금 표(신규 행)를 고친다 */
@@ -662,7 +705,10 @@ function DictGridInner() {
     mutate((s) => {
       if (isEdit) {
         const r = editList(s).find((x) => x.rid === rid);
-        if (r) r.cur[c.f] = val;
+        if (r) {
+          r.cur[c.f] = val;
+          if (r.k === 'code' && c.f === '적용 범위' && val !== '시스템') r.cur['대상 시스템'] = '';
+        }
         return;
       }
       const R = s.mode === 'basket' && s.bk ? s.bk.rows : s.rows;
@@ -670,6 +716,7 @@ function DictGridInner() {
       if (!r) return;
       r.v[c.f] = val;
       const v = r.v;
+      if (s.tab === 'code' && c.f === 'scope' && val !== '시스템') v.sys = '';
       if (s.tab === 'domain' && c.f === 'ty') {
         if (v.ty === 'D' || v.ty === 'T') {
           v.len = '';
@@ -809,7 +856,7 @@ function DictGridInner() {
       return;
     }
     if (col.list && key === 'Enter') {
-      const L = domList(D.rows, lk).map(([d]) => [d, d] as const);
+      const L = (col.list === 'dl-cdom' ? codeDomList : domList)(D.rows, lk).map(([d]) => [d, d] as const);
       if (L.some((x) => x[0] === t(el.value))) return;
       const m = firstMatch(L, el.value);
       if (m) setCell(row.rid, col, m[0], false);
@@ -817,6 +864,11 @@ function DictGridInner() {
   };
   const onFocusIn = (e: FocusEvent<HTMLTableSectionElement>) => {
     const el = e.target as HTMLElement;
+    if (k === 'code') {
+      const tr = el.closest<HTMLElement>('tr.gr');
+      const row = tr && rows[Number(tr.dataset.r)];
+      if (row) setVsel(row.rid);
+    }
     if (!el.classList.contains('gi')) return;
     const col = cols[Number(el.dataset.c)];
     const r = rows[Number(el.dataset.r)];
@@ -904,6 +956,11 @@ function DictGridInner() {
           if ((k === 'term' || k === 'entity-term') && col.f === 'name') g.an = res.v;
         }
       });
+      // 공통 코드에는 대상 시스템이 없다 — 붙인 값도 비운다(BH-dict-grid-031)
+      if (k === 'code') {
+        if (!isEdit && (row as GridRow).v.scope !== '시스템') (row as GridRow).v.sys = '';
+        if (isEdit && (row as EditRow).cur['적용 범위'] !== '시스템') (row as EditRow).cur['대상 시스템'] = '';
+      }
       r++;
       n++;
     }
@@ -952,6 +1009,8 @@ function DictGridInner() {
     const no = tgt.closest<HTMLElement>('.c-no');
     if (no) {
       const tr = no.parentElement!;
+      // 코드 탭: 고른 행 = 아래 코드값 표가 보여 주는 코드(React가 그린다)
+      if (k === 'code') return setVsel(rows[Number(tr.dataset.r)]?.rid ?? '');
       const on = !tr.classList.contains('sel');
       gbRef.current?.querySelectorAll('tr.gr.sel').forEach((x) => {
         x.classList.remove('sel');
@@ -985,7 +1044,7 @@ function DictGridInner() {
     const g = r as GridRow;
     if (act === 'dup') {
       // 약어 잠금 상태도 같이 옮긴다 — 잠금(abbrT) · 미정(ld). 미정을 빼면 복제한 행의 불러온 약어가 판별 없이 자동값으로 덮인다
-      editRows((L) => L.splice(i + 1, 0, { rid: blankRow(k).rid, v: { ...g.v }, ...(g.an ? { an: g.an } : {}), ...(g.abbrT ? { abbrT: g.abbrT } : {}), ...(g.ld ? { ld: { ...g.ld } } : {}), ...(g.dg ? { dg: g.dg } : {}) }));
+      editRows((L) => L.splice(i + 1, 0, { rid: blankRow(k).rid, v: { ...g.v }, ...(g.an ? { an: g.an } : {}), ...(g.abbrT ? { abbrT: g.abbrT } : {}), ...(g.ld ? { ld: { ...g.ld } } : {}), ...(g.dg ? { dg: g.dg } : {}), ...(g.vals ? { vals: g.vals.map((x) => ({ ...x, rid: vblank().rid })) } : {}), ...(g.valBase ? { valBase: g.valBase } : {}) }));
       focusCell(i + 1, firstEd());
     }
     if (act === 'del') {
@@ -1280,7 +1339,7 @@ function DictGridInner() {
       );
     }
     const val = valOf(r, col);
-    const dis = RO || bkLoading || busy || !!r.sent || (!isEdit && !!col.dis?.(r as GridRow));
+    const dis = RO || bkLoading || busy || !!r.sent || !!col.dis?.(r as GridRow);
     const common = { className: col.mono ? 'gi mono' : 'gi', 'data-r': i, 'data-c': ci, 'aria-label': `${col.l} ${i + 1}행`, 'aria-invalid': bl, disabled: dis };
     let inner: ReactNode;
     if (col.cb) {
@@ -1304,7 +1363,7 @@ function DictGridInner() {
         <input
           {...common}
           value={val}
-          list={col.list ? 'dl-dom' : undefined}
+          list={col.list === true ? 'dl-dom' : col.list}
           placeholder={ph || undefined}
           autoComplete="off"
           spellCheck={false}
@@ -1629,6 +1688,11 @@ function DictGridInner() {
               형식단어는 Y/N만 씁니다 — 분류 연결은 <Link to="/domain-groups">도메인 그룹 · 분류</Link> 화면(또는 1번 도메인분류 탭의 연결 형식단어)에서 합니다
             </div>
           ) : null}
+          {k === 'code' ? (
+            <div className="khint caption muted" id="khint">
+              코드 행을 고르면 아래 표에서 그 코드의 값을 씁니다 · 코드 하나(값 포함)가 바구니 1건입니다{isEdit ? ` · 공통(행정표준) 코드는 ${COMMON_RO}` : ''}
+            </div>
+          ) : null}
 
           {!isEdit ? (
             <div className="gbar" id="gbar">
@@ -1827,7 +1891,7 @@ function DictGridInner() {
                     const m = mrowOf(r);
                     return (
                       <Fragment key={r.rid}>
-                        <tr className={`gr${r.sent ? ' locked' : ''}${m ? ' hasm' : ''}`} data-r={i}>
+                        <tr className={`gr${r.sent ? ' locked' : ''}${m ? ' hasm' : ''}${codeRow?.rid === r.rid ? ' sel' : ''}`} data-r={i} aria-selected={codeRow ? codeRow.rid === r.rid : undefined}>
                           <td className="c-st" data-st="">
                             {statusOf(r)}
                           </td>
@@ -1847,6 +1911,18 @@ function DictGridInner() {
               </tbody>
             </table>
           </div>
+
+          {k === 'code' && (codeRow || !isEdit) ? (
+            <CodeValueTable
+              key={codeRow?.rid ?? ''}
+              vals={codeRow ? (codeRow.vals ?? []) : null}
+              name={codeRow ? (isEdit ? (codeRow as EditRow).cur['코드명'] : (codeRow as GridRow).v.name) ?? '' : ''}
+              dom={codeRow ? t(isEdit ? (codeRow as EditRow).spec : (codeRow as GridRow).v.dom) : ''}
+              lock={codeLock}
+              edited={isEdit && !!codeRow && changed(codeRow as EditRow).includes('코드값')}
+              onChange={setVals}
+            />
+          ) : null}
 
           <div className="gfoot">
             <div className="cnt" id="cnt" role="status" aria-live="polite">
@@ -1877,6 +1953,15 @@ function DictGridInner() {
             {h}
           </option>
         ))}
+      </datalist>
+      <datalist id="dl-cdom">
+        {k === 'code'
+          ? codeDomList(D.rows, lk).map(([d, h]) => (
+              <option key={d} value={d}>
+                {h}
+              </option>
+            ))
+          : null}
       </datalist>
       <div id="dls">
         {cols.map((c, ci) =>

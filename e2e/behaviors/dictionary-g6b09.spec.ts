@@ -208,8 +208,8 @@ test.describe('입력 폼 공통 · 단어 폼(tmod)', () => {
     await expect(rowsOf(page)).toHaveCount(0);
   });
 
-  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼은 P3 배정(assign.json · 원장 G6B08 117 · G6B16 PN-12). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-127] 코드명이 비면 ‘코드명을 입력하세요’ + 코드명 칸 오류 표시 · 포커스(목업 코드 폼 cd-name)', async ({ page }) => {
+  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼(T-P3-903에서 fixme를 풀었다)
+  test('[BH-dictionary-127] 코드명이 비면 ‘코드명을 입력하세요’ + 코드명 칸 오류 표시 · 포커스(목업 코드 폼 cd-name)', async ({ page }) => {
     await expect(panelOf(page).locator('button.chip[data-rq="code"]')).toBeVisible(); // 목업 ‘코드 · 코드값’ 종류
     await panelOf(page).locator('button.chip[data-rq="code"]').click();
     await page.locator('#add-code').click();
@@ -640,8 +640,8 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await expect(row).toContainText('CUST_CNPT_NM · 명V100');
   });
 
-  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼은 P3 배정(assign.json · 원장 G6B08 117 · G6B16 PN-12). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-174] 신규 코드 행 — ‘신규 · 코드’ · ‘{약어} · 코드값 {n}개’', async ({ page }) => {
+  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼(T-P3-903에서 fixme를 풀었다)
+  test('[BH-dictionary-174] 신규 코드 행 — ‘신규 · 코드’ · ‘{약어} · 코드값 {n}개’', async ({ page }) => {
     await expect(panelOf(page).locator('button.chip[data-rq="code"]')).toBeVisible(); // 목업 ‘코드 · 코드값’ 종류
     await panelOf(page).locator('button.chip[data-rq="code"]').click();
     await page.locator('#cd-name').fill('시험코드');

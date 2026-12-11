@@ -3,23 +3,27 @@
  * 기존 항목 고치기 행(행 = 항목) · 바구니 표(열기 · 반영).
  * - 규칙 판정은 rules checkItem 하나(서버 dictionaryCheckItems — 표의 모든 행을 한 요청, D-036 · 조정자 답 A). 서버 결과가 오기 전에는 정책 칸 규칙만.
  * - 화면 보정(목업 fixTerm · fixFmt · withSel · editProbs)은 이 화면이 아는 것(표에 쓴 단어 · 목록 칸 · 바꾼 칸)으로만 고친다.
- * - 코드 · 코드값 탭(P3)과 도메인분류 탭(계약 없음)은 만들지 않는다.
+ * - 코드 · 코드값 탭(T-P3-903): 코드 행 하나(값 포함) = 바구니 1건. 값 표의 줄은 codeValues.ts.
+ * - 도메인분류 탭(계약 없음)은 만들지 않는다.
  */
-import { DEFAULT_LOGICAL_TYPES, type CheckPolicy } from '@neodb/domain';
-import { decomposeName, parseDomName, entitySuffixes, scaleSepOf } from '@neodb/rules';
+import { CODE_TYPE_CHOICES, DEFAULT_LOGICAL_TYPES, type CheckPolicy, type DictCodeValueIn } from '@neodb/domain';
+import { codeValueProblems, decomposeName, parseDomName, entitySuffixes, scaleSepOf } from '@neodb/rules';
 import type { DictItemDetail } from '@neodb/api-client';
 import { orderRows, newRowKey, type BasketRow, type FieldChange } from '../dictionary/request/basket';
 import { chgFields, SEC_OPTIONS } from '../dictionary/request/change';
+import { domTextOfItem } from '../dictionary/request/codeForm';
+import { filledCount, normVals, specOfDom, valRows, valsText, vFilled, type ValRow } from './codeValues';
 
-export type GridKind = 'word' | 'domain' | 'term' | 'entity-term';
+export type GridKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
 export type Mode = 'new' | 'edit' | 'basket';
 export const GRID_KINDS: ReadonlyArray<[GridKind, string]> = [
   ['word', '단어'],
   ['domain', '도메인'],
   ['term', '용어'],
   ['entity-term', '엔터티 용어'],
+  ['code', '코드 · 코드값'],
 ];
-export const KIND_NAME: Readonly<Record<GridKind, string>> = { word: '단어', domain: '도메인', term: '용어', 'entity-term': '엔터티 용어' };
+export const KIND_NAME: Readonly<Record<GridKind, string>> = { word: '단어', domain: '도메인', term: '용어', 'entity-term': '엔터티 용어', code: '코드 · 코드값' };
 /** ?tab= 값(목업 KINDS — entity) → 탭 */
 export const tabOfParam = (s: string | null): GridKind | null => (s === 'entity' ? 'entity-term' : GRID_KINDS.some(([k]) => k === s) ? (s as GridKind) : null);
 
@@ -48,6 +52,10 @@ export interface GridRow {
   ld?: { name: string; abbr: string };
   /** 도메인: 바구니에서 불러올 때의 분류와 그 그룹 — 분류 목록을 못 읽어도 담겨 있던 그룹을 잃지 않게 */
   dg?: { cls: string; group: string; gid: string };
+  /** 코드: 코드값 줄 */
+  vals?: ValRow[];
+  /** 코드: 바구니에서 불러온 코드값 — 표에 칸이 없는 상위 값 · 유효기간을 지킨다 */
+  valBase?: DictCodeValueIn[];
 }
 
 /** 고칠 행(행 = 항목, 목업 editRowOf) — orig · cur = 칸 이름(EDIT_FIELDS) → 값 */
@@ -67,6 +75,10 @@ export interface EditRow {
   cur: Record<string, string>;
   sent?: boolean;
   bkey?: string;
+  /** 코드: 코드값 줄 · 지금 사전의 코드값(표에 칸이 없는 상위 값 · 유효기간을 지킨다) · 규격 글(도메인 또는 ‘자체 규격 …’) */
+  vals?: ValRow[];
+  valBase?: DictCodeValueIn[];
+  spec?: string;
 }
 
 export interface BkSet {
@@ -91,12 +103,12 @@ export interface GridState {
 
 /* ---------- 기본값 · 행 ---------- */
 
-const DEF: Readonly<Record<GridKind, Record<string, string>>> = { word: { fmt: 'N', scope: '공통' }, term: { scope: '공통' }, 'entity-term': { scope: '공통' }, domain: { scope: '공통' } };
+const DEF: Readonly<Record<GridKind, Record<string, string>>> = { word: { fmt: 'N', scope: '공통' }, term: { scope: '공통' }, 'entity-term': { scope: '공통' }, domain: { scope: '공통' }, code: { scope: '공통', ctype: CODE_TYPE_CHOICES[0] } };
 export const defOf = (k: GridKind, f: string): string | undefined => DEF[k][f];
 let seq = 0;
 export const newRid = () => `r${Date.now().toString(36)}${(seq++).toString(36)}`;
 export const blankRow = (k: GridKind): GridRow => ({ rid: newRid(), v: { ...DEF[k] } });
-export const emptyRows = (): Record<GridKind, GridRow[]> => ({ word: [], domain: [], term: [], 'entity-term': [] });
+export const emptyRows = (): Record<GridKind, GridRow[]> => ({ word: [], domain: [], term: [], 'entity-term': [], code: [] });
 export const freshState = (): GridState => ({ ver: 3, mode: 'new', tab: 'word', rows: emptyRows(), edit: [], bk: null });
 const t = (s: unknown) => String(s ?? '').trim();
 export const split = (s: string | undefined) =>
@@ -105,7 +117,7 @@ export const split = (s: string | undefined) =>
     .map((x) => x.trim())
     .filter(Boolean);
 /** 빈 행 — 기본값 말고 아무것도 안 씀 */
-export const isEmpty = (k: GridKind, r: GridRow) => Object.entries(r.v).every(([f, v]) => !t(v) || DEF[k][f] === v);
+export const isEmpty = (k: GridKind, r: GridRow) => Object.entries(r.v).every(([f, v]) => !t(v) || DEF[k][f] === v) && !(k === 'code' && r.vals?.some(vFilled));
 /** 영문약어명 — 대문자(정책이 소문자를 허용하지 않을 때, 목업 abbrCase) */
 export const UP = (v: string) => v.toUpperCase();
 
@@ -127,6 +139,8 @@ export interface Lookup {
   fmtWords: ReadonlySet<string>;
   /** 사전 도메인 이름(찾아 둔 것) */
   domains: readonly string[];
+  /** 코드 · 여부 · 구분 도메인을 다 읽었나 — false면 코드의 도메인이 없다고 막지 않는다 */
+  codeDomReady?: boolean;
   /** 도메인 → 그 도메인을 쓰는 용어 수(도메인 상세 relations.terms.total — 찾아 둔 것) */
   domUse: ReadonlyMap<string, number>;
   /** 사용 중 도메인분류 — 이름 · 그룹 이름(도메인 그룹 · 분류 목록). 못 읽었으면 없음(아는 도메인 이름에서 짐작) */
@@ -313,8 +327,8 @@ export interface GridCol {
   /** 흐린 칸 */
   dis?: (r: GridRow) => boolean;
   ph?: string;
-  /** 도메인 목록(datalist) */
-  list?: boolean;
+  /** 도메인 목록(datalist) — 코드는 코드 · 여부 · 구분 도메인만(dl-cdom) */
+  list?: true | 'dl-cdom';
   /** 이 열에 보일 문제 칸(rules f) */
   pf?: string[];
   /** 고치기 열: 문제 칸 이름 */
@@ -338,6 +352,14 @@ export interface ColCtx {
   rows: Record<GridKind, GridRow[]>;
 }
 const scopeCol = (c: ColCtx): GridCol => ({ f: 'scope', l: '적용 범위', cb: true, w: 's', opts: () => c.lk.scopes.map(([a, b]) => [a, b] as const) });
+/** 코드의 적용 범위 값 — 공통 또는 시스템(어느 시스템인지는 ‘대상 시스템’ 칸) */
+const COMMON = '공통';
+const SYS = '시스템';
+const CODE_SCOPES: Opt[] = [
+  [COMMON, COMMON],
+  [SYS, SYS],
+];
+const sysOpts = (c: ColCtx): Opt[] => [['', '선택'], ...c.lk.scopes.filter(([a]) => a !== COMMON).map(([a, b]) => [a, b] as const)];
 /** 도메인분류 고르기 — 사전 분류 + 바구니에 담은 새 분류(목업 cls opts) */
 function clsOpts(c: ColCtx): Opt[] {
   const live = liveClasses(c.lk);
@@ -380,6 +402,17 @@ export function colsOf(k: GridKind, c: ColCtx): GridCol[] {
       scopeCol(c),
       { f: 'desc', l: '설명', w: 'l' },
     ];
+  if (k === 'code')
+    return [
+      { f: 'name', l: '코드명(한글)', w: 'm' },
+      { f: 'abbr', l: '영문 코드명', w: 'm', mono: true, up: true },
+      { f: 'dom', l: '도메인', w: 's', mono: true, list: 'dl-cdom', ph: '코드C2' },
+      { f: 'scope', l: '적용 범위', cb: true, w: 's', opts: () => CODE_SCOPES },
+      { f: 'sys', l: '대상 시스템', cb: true, w: 's', dis: (r) => r.v.scope !== SYS, opts: () => sysOpts(c) },
+      { f: 'ctype', l: '코드 타입', sel: true, w: 'xs', opts: () => CODE_TYPE_CHOICES.map((x) => [x, x] as const) },
+      { f: 'vals', l: '값 수', calc: (r) => (filledCount(r.vals) ? `${filledCount(r.vals)}개` : ''), w: 'xs' },
+      { f: 'desc', l: '설명', w: 'l' },
+    ];
   return [
     { f: 'name', l: '엔터티명', w: 'm' },
     { f: 'abbr', l: '물리명', calc: (r) => entAbbr(r.v.name ?? '', bw, c.lk), w: 'm', mono: true },
@@ -394,16 +427,19 @@ export const EDIT_FIELDS: Readonly<Record<GridKind, readonly string[]>> = {
   term: ['용어명', '영문약어명', '도메인', '영문명', '적용 범위', '설명'],
   'entity-term': ['엔터티명', '영문약어명', '영문명', '적용 범위', '설명'],
   domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '적용 범위', '설명'],
+  code: ['코드명', '영문명', '설명', '적용 범위', '대상 시스템', '코드값'],
 };
 /** 칸 이름 → 규칙 문제 칸(rules f) */
-const EKEY: Readonly<Record<string, string>> = { 영문약어명: 'abbr', 영문명: 'eng', 형식단어: 'fmt', 이음동의어: 'syn', 금칙어: 'forbid', 도메인: 'dom', '물리 타입': 'dom', 도메인그룹: 'dg', 설명: 'desc', '허용 값': 'allow', '보안 속성': 'sec', '적용 범위': 'scope' };
+const EKEY: Readonly<Record<string, string>> = { 영문약어명: 'abbr', 영문명: 'eng', 형식단어: 'fmt', 이음동의어: 'syn', 금칙어: 'forbid', 도메인: 'dom', '물리 타입': 'dom', 도메인그룹: 'dg', 설명: 'desc', '허용 값': 'allow', '보안 속성': 'sec', '적용 범위': 'scope', '대상 시스템': 'sys', 코드값: 'vals' };
 export function editColsOf(k: GridKind, c: ColCtx): GridCol[] {
   return EDIT_FIELDS[k].map((l, i) => {
     const col: GridCol = { f: l, l, w: l === '설명' ? 'l' : ['영문명', '이음동의어', '금칙어', '허용 값'].includes(l) || i === 0 ? 'm' : 's', mono: ['영문약어명', '물리 타입', '허용 값'].includes(l), key: i === 0 ? 'name' : (EKEY[l] ?? l) };
     if (l === '영문약어명') col.up = true;
     if (l === '형식단어') Object.assign(col, { sel: true, w: 'xs', opts: () => YN });
     if (l === '보안 속성') Object.assign(col, { sel: true, opts: () => SEC_OPTIONS.map((s) => [s, s] as const) });
-    if (l === '적용 범위') Object.assign(col, { cb: true, opts: () => c.lk.scopes.map(([a, b]) => [a, b] as const) });
+    if (l === '적용 범위') Object.assign(col, { cb: true, opts: () => (k === 'code' ? CODE_SCOPES : c.lk.scopes.map(([a, b]) => [a, b] as const)) });
+    if (l === '대상 시스템') Object.assign(col, { cb: true, opts: () => sysOpts(c), dis: (r: EditRow) => r.cur['적용 범위'] !== SYS });
+    if (l === '코드값') Object.assign(col, { w: 'xs', calc: (r: GridRow) => `${filledCount(r.vals)}개` });
     if (l === '도메인') col.list = true;
     return col;
   });
@@ -457,6 +493,11 @@ export function domList(rows: Record<GridKind, GridRow[]>, lk: Lookup): Array<[s
   bkAdds(lk, 'domain').forEach((x) => add(x.name, '(바구니)'));
   return out;
 }
+/** 코드의 도메인 목록 — 코드 · 여부 · 구분 도메인만(목업 codeDomains) */
+export const codeDomList = (rows: Record<GridKind, GridRow[]>, lk: Lookup): Array<[string, string]> =>
+  domList(rows, lk)
+    .filter(([d]) => /^(코드|여부|구분)/.test(d))
+    .sort((a, b) => a[0].localeCompare(b[0], 'ko', { numeric: true }));
 /** 끝 단어의 분류 → 그 분류에서 용어가 가장 많이 쓰는 도메인(목업 sugDom — 쓰는 수가 같으면 목록 순서) */
 export function sugDom(name: string, rows: Record<GridKind, GridRow[]>, lk: Lookup): string {
   const parts = decomp(name, batchWords(rows.word), lk);
@@ -486,6 +527,12 @@ export function itemOf(k: GridKind, r: GridRow, c: ColCtx): BasketRow {
     return row;
   }
   if (k === 'entity-term') return { key, kind: 'entity-term', op: 'add', name: t(v.name), abbr: entAbbr(v.name ?? '', batchWords(c.rows.word), c.lk), dom: '엔터티 용어', vals: valsOf({ desc: t(v.desc), scope }), from: '직접 등록' };
+  if (k === 'code') {
+    // 적용 범위는 바구니 줄의 scope(시스템 코드 · 이름) — 신청 값 scope · targetSystem이 여기서 나온다(values.ts afterOf)
+    const sys = v.scope === SYS ? t(v.sys) : '';
+    const dom = t(v.dom);
+    return { key, kind: 'code', op: 'add', name: t(v.name), abbr: UP(t(v.abbr)), ...(dom ? { dom } : {}), vals: valsOf({ ctype: v.ctype || DEF.code.ctype, desc: t(v.desc) }), codeVals: normVals(r.vals, r.valBase), ...(sys ? { scope: { code: sys, name: c.lk.scopes.find(([a]) => a === sys)?.[1] ?? sys } } : {}), from: '직접 등록' };
+  }
   return { key, kind: 'domain', op: 'add', name: domName(v, c.lk.pol), abbr: '', dom: physOf(v), vals: valsOf({ ...groupOfRow(c.lk, r), cls: t(v.cls), dataType: v.ty, len: t(v.len), scale: t(v.sc), allow: t(v.allow), sec: v.sec, desc: t(v.desc), scope }), from: '직접 등록' };
 }
 
@@ -517,12 +564,30 @@ export function fixTerm(k: GridKind, it: BasketRow, ps: readonly Prob[], c: ColC
 /** 형식단어 분류 연결은 분류 쪽에서(목업 fixFmt) */
 export const fixFmt = (ps: readonly Prob[]): Prob[] =>
   ps.map((p) => (p.f === 'fmt' && /^형식단어 — 연결할/.test(p.msg) ? { f: 'fmt', lvl: 'warn' as const, msg: '형식단어 — 분류 연결은 도메인 그룹 · 분류 화면(또는 도메인분류 탭의 연결 형식단어)에서 합니다' } : p));
+const noSys = (scope: string | undefined, sys: string | undefined): Prob[] => (scope === SYS && !t(sys) ? [{ f: 'sys', lvl: 'block', msg: '시스템 코드인데 대상 시스템이 없음' }] : []);
+/** 코드값 목록의 막음(rules codeValueProblems) — 서버 결과와 같은 문구는 한 번만 */
+function valsProbs(vals: readonly ValRow[] | undefined, base: readonly DictCodeValueIn[] | undefined, dom: string, ps: readonly Prob[]): Prob[] {
+  // 이미 사전에 있던 상위 값 관계는 서버가 판정한다 — 여기서는 값 · 이름 · 길이만
+  return codeValueProblems(normVals(vals, base).map((x) => ({ v: x.value, nm: x.meaning })), dom ? specOfDom(dom) : null)
+    .filter((msg) => !ps.some((p) => p.f === 'vals' && p.msg === msg))
+    .map((msg) => ({ f: 'vals', lvl: 'block', msg }));
+}
+/** 새 코드 행(목업 codeProbs) — 규칙 결과 + 도메인 · 대상 시스템. 코드값은 서버 결과가 없을 때(ps에 vals 문제가 없을 때)만 화면에서 본다 */
+export function codeProbs(r: GridRow, ps: readonly Prob[], c: ColCtx): Prob[] {
+  const dom = t(r.v.dom);
+  const out = ps.filter((p) => p.f !== 'dom');
+  if (!dom) out.push({ f: 'dom', lvl: 'block', msg: '도메인이 비어 있음' });
+  else if (c.lk.codeDomReady !== false && !codeDomList(c.rows, c.lk).some(([d]) => d === dom)) out.push({ f: 'dom', lvl: 'block', msg: `도메인 ‘${dom}’이 사전에 없음 — 코드 · 여부 · 구분 도메인을 고르세요` });
+  out.push(...noSys(r.v.scope, r.v.sys));
+  if (!ps.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, dom, ps));
+  return out;
+}
 /** 목록 칸에 목록에 없는 값 — 그 칸을 막음(입력 중인 칸은 떠날 때 판정, 목업 C1) */
 export function withSel(cols: readonly GridCol[], r: GridRow | EditRow, edit: boolean, ps: readonly Prob[], focus: { rid: string; f: string } | null): Prob[] {
   const bad: Prob[] = [];
   for (const c of cols) {
     if (!(c.sel || c.cb)) continue;
-    if (!edit && c.dis?.(r as GridRow)) continue;
+    if (c.dis?.(r as GridRow)) continue;
     const er = r as EditRow;
     const v = edit ? er.cur[c.f] : (r as GridRow).v[c.f];
     if (v == null || v === '') continue;
@@ -594,7 +659,7 @@ export function pastedValue(col: GridCol, r: GridRow | EditRow, raw: string, fal
 
 /* ---------- 고치기 행(목업 editRowOf · changed · chgOf · editProbs · cascHTML) ---------- */
 
-const NAME_L: Readonly<Record<GridKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명' };
+const NAME_L: Readonly<Record<GridKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
 export const isGridKind = (k: string): k is GridKind => GRID_KINDS.some(([x]) => x === k);
 /**
  * 고칠 수 있는 항목(목업 editable 366) — 기관 · 승인된 판 · 진행 중 신청 없음 · 이 화면 종류. 검색 결과와 ?ids= 가 같이 쓴다.
@@ -614,7 +679,11 @@ export function editRowOf(d: DictItemDetail): EditRow {
   const have = Object.fromEntries(chgFields(d).map((f) => [f.l, f.cur]));
   const orig: Record<string, string> = {};
   for (const l of EDIT_FIELDS[k]) orig[l] = l === '적용 범위' ? '공통' : (have[l] ?? '');
+  const valBase = d.code?.values ?? [];
+  const vals = valRows(valBase);
+  if (k === 'code') Object.assign(orig, { '적용 범위': orig['대상 시스템'] ? SYS : COMMON, 코드값: valsText(vals) });
   return {
+    ...(k === 'code' ? { vals, valBase, spec: domTextOfItem(d) } : {}),
     rid: newRid(),
     id: d.id,
     k,
@@ -632,10 +701,18 @@ export const changed = (r: EditRow) => EDIT_FIELDS[r.k].filter((l) => (r.cur[l] 
 export function chgOf(r: EditRow): Record<string, FieldChange> {
   const c: Record<string, FieldChange> = {};
   for (const l of changed(r)) c[l] = [r.orig[l] ?? '', l === '영문약어명' ? UP(t(r.cur[l])) : t(r.cur[l])];
+  if (r.k === 'code') {
+    // 적용 범위 · 대상 시스템은 저장값 하나(‘공통’ 또는 시스템 코드 — change.ts 적용 범위 칸과 같은 값)
+    delete c['적용 범위'];
+    delete c['대상 시스템'];
+    const [a, b] = [codeScopeOf(r.orig), codeScopeOf(r.cur)];
+    if (a !== b) c['적용 범위'] = [a, b];
+  }
   return c;
 }
+const codeScopeOf = (o: Record<string, string>) => (o['적용 범위'] === SYS ? t(o['대상 시스템']) : COMMON);
 /** 고칠 행 → 바구니 변경 행 */
-export const changeRowOf = (r: EditRow): BasketRow => ({ key: r.bkey ?? newRowKey(), kind: r.k, op: 'change', id: r.id, ver: r.ver, name: r.oname, ...(r.abbr ? { abbr: r.abbr } : {}), ...(r.dom ? { dom: r.dom } : {}), chg: chgOf(r) });
+export const changeRowOf = (r: EditRow): BasketRow => ({ key: r.bkey ?? newRowKey(), kind: r.k, op: 'change', id: r.id, ver: r.ver, name: r.oname, ...(r.abbr ? { abbr: r.abbr } : {}), ...(r.dom ? { dom: r.dom } : {}), chg: chgOf(r), ...(r.k === 'code' && changed(r).includes('코드값') ? { codeVals: normVals(r.vals, r.valBase) } : {}) });
 /** 서버 규칙 결과 → 바꾼 칸의 문제만(자기 이름 · 자기 동의어와의 겹침은 뺀다) + 이름 변경 경고 */
 export function editProbs(r: EditRow, ps: readonly Prob[]): Prob[] {
   const ch = changed(r);
@@ -644,6 +721,7 @@ export function editProbs(r: EditRow, ps: readonly Prob[]): Prob[] {
   const fset = new Set(ch.map((l) => (l === nameL ? 'name' : (EKEY[l] ?? l))));
   if (ch.includes(nameL) && (r.k === 'term' || r.k === 'entity-term')) fset.add('abbr');
   if (fset.has('forbid')) fset.add('syn');
+  if (fset.has('sys')) fset.add('scope');
   const had = new Set([...split(r.orig['이음동의어']), ...split(r.orig['금칙어'])]);
   const out = ps.filter((p) => {
     if (!fset.has(p.f)) return false;
@@ -655,6 +733,10 @@ export function editProbs(r: EditRow, ps: readonly Prob[]): Prob[] {
     if (p.f !== 'name' && (p.msg.includes(`'${r.oname}'`) || p.msg.includes(` ${r.oname} `))) return false;
     return true;
   });
+  if (r.k === 'code') {
+    out.push(...noSys(r.cur['적용 범위'], r.cur['대상 시스템']));
+    if (ch.includes('코드값') && !out.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, r.spec ?? r.dom, out));
+  }
   if (ch.includes(nameL) && t(r.cur[nameL])) out.push({ f: 'name', lvl: 'warn', msg: `과거 이름으로 남습니다 · 사용처 ${r.use}곳 재검토` });
   return out;
 }
@@ -678,12 +760,25 @@ export function cascadeOf(r: EditRow, sep: string): Array<{ name: string; nm?: r
   }
   return out;
 }
-/** 바구니 변경 행의 바뀐 값을 고칠 행에 얹는다(바구니 표 — 목업 loadBasket) */
-export function withChanges(r: EditRow, chg: Record<string, FieldChange> | undefined): EditRow {
+/** 바구니 변경 행의 바뀐 값을 고칠 행에 얹는다(바구니 표 — 목업 loadBasket). codeVals = 코드 변경 행의 새 코드값 */
+export function withChanges(r: EditRow, chg: Record<string, FieldChange> | undefined, codeVals?: BasketRow['codeVals']): EditRow {
   const cur = { ...r.cur };
   for (const [l, pr] of Object.entries(chg ?? {})) cur[l] = String(pr[1] ?? '');
-  return { ...r, cur };
+  if (r.k !== 'code') return { ...r, cur };
+  // 신청 값 하나(‘공통’ 또는 시스템 코드)를 표의 두 칸으로
+  const sc = chg?.['대상 시스템'] ?? chg?.['적용 범위'];
+  if (sc) {
+    const sys = sc[1] === COMMON ? '' : sc[1];
+    Object.assign(cur, { '적용 범위': sys ? SYS : COMMON, '대상 시스템': sys });
+  }
+  if (!codeVals) return { ...r, cur };
+  const vals = valRows(codeVals);
+  cur['코드값'] = valsText(vals);
+  // 바구니의 값이 사전 값보다 새것이다 — 상위 값 · 유효기간도 바구니 쪽을 먼저 지킨다
+  const news = codeVals.map(fullVal);
+  return { ...r, cur, vals, valBase: [...(r.valBase ?? []).filter((x) => !news.some((n) => n.value === x.value)), ...news] };
 }
+const fullVal = (x: NonNullable<BasketRow['codeVals']>[number]): DictCodeValueIn => ({ parentValue: null, status: 'active', ...x });
 
 /* ---------- 바구니 표(목업 rowFromItem · loadBasket · reflect) ---------- */
 
@@ -691,6 +786,8 @@ export function rowFromItem(x: BasketRow): GridRow | null {
   if (x.op !== 'add' || !isGridKind(x.kind)) return null;
   const k = x.kind;
   const vv = x.vals ?? {};
+  // 도메인 없이 자체 규격인 코드는 이 표에 칸이 없다 — 바구니에 그대로 둔다(사전 화면 폼에서 고친다)
+  if (k === 'code' && vv.ownType) return null;
   const v: Record<string, string> = { ...DEF[k], name: x.name ?? '', desc: vv.desc ?? '' };
   if (vv.scope) v.scope = vv.scope;
   if (k === 'word') Object.assign(v, { abbr: x.abbr ?? '', eng: vv.eng ?? '', fmt: vv.fmt === 'Y' ? 'Y' : 'N', syn: vv.syn ?? '', forbid: vv.forbid ?? '' });
@@ -701,7 +798,9 @@ export function rowFromItem(x: BasketRow): GridRow | null {
     if (!m && !vv.cls && x.name && !vv.dataType) v.cls = x.name;
     delete v.name;
   }
+  if (k === 'code') Object.assign(v, { abbr: x.abbr ?? '', dom: x.dom ?? '', scope: x.scope ? SYS : COMMON, sys: x.scope?.code ?? '', ctype: vv.ctype || DEF.code.ctype! });
   const r: GridRow = { rid: newRid(), bkey: x.key, v };
+  if (k === 'code') Object.assign(r, { vals: valRows(x.codeVals ?? []), valBase: (x.codeVals ?? []).map(fullVal) });
   if (k === 'domain' && vv.gid && v.cls) r.dg = { cls: v.cls, group: vv.group ?? '', gid: vv.gid };
   if (k === 'term' || k === 'entity-term') r.an = v.name;
   // 바구니에 적힌 용어 약어: 미정으로 시작한다 — 불러온 이름의 단어 조회가 끝나면 따라갈지 잠글지 값으로 판별한다(ldStep — R1-10 · R2-10 · R3-01). 손대지 않으면 값은 그대로(TPG6F04-03)
@@ -734,6 +833,9 @@ export function overLimit(it: Readonly<Record<string, unknown>>): Prob[] {
     if (x.length > n) out.push({ f, lvl: 'block', msg: `${n}개까지 쓸 수 있습니다 — 지금 ${x.length}개` });
     else if (x.some((e) => String(e).length > max)) out.push({ f, lvl: 'block', msg: `한 개에 ${max}자까지 쓸 수 있습니다` });
   }
+  const vs = Array.isArray(it.vals) ? (it.vals as Array<{ v: string; nm: string }>) : [];
+  if (vs.length > 1000) out.push({ f: 'vals', lvl: 'block', msg: `코드값은 1,000개까지 쓸 수 있습니다 — 지금 ${vs.length.toLocaleString('en-US')}개` });
+  else if (vs.some((x) => x.v.length > 100 || x.nm.length > 200)) out.push({ f: 'vals', lvl: 'block', msg: '코드값은 100자, 이름은 200자까지 쓸 수 있습니다' });
   return out;
 }
 /** 상한 건수로 나누기 */
@@ -744,7 +846,7 @@ export function chunks<T>(L: readonly T[], n: number): T[][] {
 }
 
 /** 행 값 서명 — 신규 행은 칸 값, 고칠 행은 지금 값 */
-export const rowSig = (r: GridRow | EditRow): string => JSON.stringify('cur' in r ? r.cur : r.v);
+export const rowSig = (r: GridRow | EditRow): string => JSON.stringify('cur' in r ? r.cur : r.vals ? { ...r.v, vals: normVals(r.vals) } : r.v);
 /** 바구니 → 표(추가 행 = 신규 표, 변경 행 = 고칠 행 — 상세는 부르는 쪽이 읽어 details로 준다) */
 export function bkSetOf(items: readonly BasketRow[], at: string, view: 'new' | 'edit' | undefined, details: ReadonlyMap<string, DictItemDetail>): BkSet {
   const base: Record<string, string> = {};
@@ -762,7 +864,7 @@ export function bkSetOf(items: readonly BasketRow[], at: string, view: 'new' | '
     if (x.op === 'change' && x.id) {
       const d = details.get(x.id);
       if (d && editable(d) && Object.keys(x.chg ?? {}).every((l) => EDIT_FIELDS[d.kind as GridKind].includes(l))) {
-        const er: EditRow = { ...withChanges(editRowOf(d), x.chg), bkey: x.key };
+        const er: EditRow = { ...withChanges(editRowOf(d), x.chg, x.codeVals), bkey: x.key };
         B.edit.push(er);
         B.keys.push(x.key);
         base[x.key] = rowSig(er);

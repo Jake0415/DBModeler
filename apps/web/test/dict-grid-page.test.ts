@@ -288,8 +288,8 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
     open();
     await ready();
     fireEvent.keyDown($('#ktabs')!, { key: 'ArrowLeft' });
-    await waitFor(() => expect($('#ktabs [data-k="entity-term"]')!.getAttribute('aria-selected')).toBe('true'));
-    expect(document.activeElement).toBe($('#ktabs [data-k="entity-term"]'));
+    await waitFor(() => expect($('#ktabs [data-k="code"]')!.getAttribute('aria-selected')).toBe('true'));
+    expect(document.activeElement).toBe($('#ktabs [data-k="code"]'));
     fireEvent.keyDown($('#ktabs')!, { key: 'ArrowRight' });
     await waitFor(() => expect($('#ktabs [data-k="word"]')!.getAttribute('aria-selected')).toBe('true'));
     fireEvent.keyDown($('#ktabs')!, { key: 'a' });

@@ -289,7 +289,7 @@ test.describe('종류 탭', () => {
   test('[BH-dict-grid-007] 탭 — 순서 번호 · 빈 행을 뺀 행 수 · 오류 행 수(빨간 글씨)', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
     const names = (await page.locator('#ktabs [role="tab"]').allTextContents()).map((s) => s.replace(/\s+/g, ' ').trim());
-    const order = ['단어', '도메인', '용어', '엔터티 용어'].map((n) => names.findIndex((t) => new RegExp(`^\\d+ ?${n}( |$)`).test(t)));
+    const order = ['단어', '도메인', '용어', '엔터티 용어', '코드 · 코드값'].map((n) => names.findIndex((t) => new RegExp(`^\\d+ ?${n}( |$)`).test(t)));
     expect(order.every((x) => x >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order); // 목업 순서(도메인분류 · 단어 · 도메인 · 용어 · 엔터티 용어 · 코드)
     const nums = names.map((t) => Number(/^(\d+)/.exec(t)?.[1]));
@@ -330,15 +330,105 @@ test.describe('종류 탭', () => {
     await expect(page.locator('#khint')).toHaveText('형식단어는 Y/N만 씁니다 — 분류 연결은 도메인 그룹 · 분류 화면(또는 1번 도메인분류 탭의 연결 형식단어)에서 합니다');
     await goTab(page, '용어');
     await expect(page.locator('#khint')).toBeHidden();
+    await goTab(page, '코드 · 코드값');
+    await expect(page.locator('#khint')).toHaveText('코드 행을 고르면 아래 표에서 그 코드의 값을 씁니다 · 코드 하나(값 포함)가 바구니 1건입니다');
   });
 
   test('[BH-dict-grid-010] 빈 탭을 열면 빈 행 3개', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
-    for (const k of ['단어', '도메인', '용어', '엔터티 용어']) {
+    for (const k of ['단어', '도메인', '용어', '엔터티 용어', '코드 · 코드값']) {
       await goTab(page, k);
       await expect(rowsOf(page), k).toHaveCount(3);
       for (let i = 0; i < 3; i++) await expect(statusOf(page, i)).toHaveText('빈 행');
     }
+  });
+});
+
+test.describe('코드 · 코드값 탭', () => {
+  const val = (page: Page, l: string, i: number) => page.getByLabel(`코드값 ${l} ${i}행`, { exact: true });
+  const title = (page: Page) => page.locator('#v-title');
+
+  test('[BH-dict-grid-030][BH-dict-grid-031] 열 구성 · 도메인 목록은 코드 · 여부 · 구분만 · 대상 시스템은 시스템 코드일 때만', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, '/dict-grid?tab=code');
+    expect(await headers(page)).toEqual(['코드명(한글)', '영문 코드명', '도메인', '적용 범위', '대상 시스템', '코드 타입', '값 수', '설명']);
+    await expect.poll(() => page.locator('#dl-cdom option').count()).toBeGreaterThan(0);
+    const doms = await page.locator('#dl-cdom option').evaluateAll((L) => L.map((o) => (o as HTMLOptionElement).value));
+    expect(doms.every((d) => /^(코드|여부|구분)/.test(d))).toBe(true);
+    const sys = await cell(page, 0, '대상 시스템');
+    await expect(sys).toBeDisabled();
+    await setCell(page, 0, '적용 범위', '시스템');
+    await expect(sys).toBeEnabled();
+    await setCell(page, 0, '대상 시스템', 'ERP');
+    await setCell(page, 0, '적용 범위', '공통');
+    await expect(sys).toBeDisabled();
+    await expect(sys).toHaveValue('');
+  });
+
+  test('[BH-dict-grid-032][BH-dict-grid-033][BH-dict-grid-034] 도메인 · 대상 시스템 · 빈 코드값 막음 문구', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, '/dict-grid?tab=code');
+    await setCell(page, 0, '코드명(한글)', '격자코드');
+    const m = page.locator('#gb tr.mrow').first();
+    await expect(m).toContainText('도메인이 비어 있음');
+    await setCell(page, 0, '도메인', '코드C99');
+    await expect(m).toContainText('도메인 ‘코드C99’이 사전에 없음 — 코드 · 여부 · 구분 도메인을 고르세요');
+    await setCell(page, 0, '적용 범위', '시스템');
+    await expect(m).toContainText('시스템 코드인데 대상 시스템이 없음');
+    await val(page, '값', 1).fill('01');
+    await val(page, '이름', 2).fill('이름만');
+    await expect(m).toContainText('이름이 빈 코드값: 01');
+    await expect(m).toContainText('값이 빈 코드값이 있음');
+    await expect(statusOf(page, 0)).toContainText('오류');
+  });
+
+  test('[BH-dict-grid-043][BH-dict-grid-057][BH-dict-grid-059][BH-dict-grid-060][BH-dict-grid-061] 값 표 — 빈 줄 3개 · 제목 · 줄 검사 · 키보드 · 추가 · 삭제', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, '/dict-grid?tab=code');
+    await expect(page.locator('#vb tr.gr')).toHaveCount(3);
+    await expect(title(page)).toHaveText('코드값 — (코드명 없음) · 도메인 미지정');
+    await setCell(page, 1, '코드명(한글)', '둘째코드');
+    await setCell(page, 1, '도메인', '코드C2');
+    await expect(title(page)).toHaveText('코드값 — 둘째코드 · 도메인 코드C2 (길이 2)');
+    await rowOf(page, 0).locator('.c-no').click();
+    await expect(title(page)).toContainText('(코드명 없음)');
+    await rowOf(page, 1).locator('.c-no').click();
+    await val(page, '값', 1).click();
+    await page.keyboard.type('1');
+    await expect(page.locator('#vmsg')).toContainText('도메인 코드C2 길이 2자와 다름(1자)');
+    await page.keyboard.press('Tab');
+    expect(await isFocused(val(page, '이름', 1))).toBe(true);
+    await page.keyboard.type('문서');
+    await val(page, '값', 1).fill('01');
+    await expect(page.locator('#vmsg')).toHaveText('값 1개 · 길이 · 중복 · 이름 정상');
+    await val(page, '값', 3).focus();
+    await page.keyboard.press('Enter'); // 끝 줄 → 새 줄
+    await expect(page.locator('#vb tr.gr')).toHaveCount(4);
+    expect(await isFocused(val(page, '값', 4))).toBe(true);
+    await page.keyboard.press('Delete'); // 빈 줄
+    await expect(page.locator('#vb tr.gr')).toHaveCount(3);
+    await page.locator('#b-vadd').click();
+    await expect(page.locator('#vb tr.gr')).toHaveCount(4);
+    await page.getByRole('button', { name: '값 1행 삭제' }).click();
+    await expect(page.locator('#vb tr.gr')).toHaveCount(3);
+    expect(await cellValue(page, 1, '값 수')).toBe('—');
+  });
+
+  test('[BH-dict-grid-062][BH-dict-grid-063][BH-dict-grid-078] 줄 붙여넣기(앞자리 0) → 정상 → 담기: 코드 하나 = 바구니 1건, 담긴 뒤 값 표 잠김', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, '/dict-grid?tab=code');
+    await setCell(page, 0, '코드명(한글)', '격자시험코드');
+    await setCell(page, 0, '영문 코드명', 'QGCD');
+    await setCell(page, 0, '도메인', '코드C2');
+    await pasteInto(val(page, '값', 1), '01\t문서\n02\t그림\t2\t미사용');
+    await expect(page.locator('#toasts')).toContainText('코드값 2행을 붙여 넣었습니다 — 길이 · 중복을 바로 검사했습니다');
+    await expect(val(page, '값', 1)).toHaveValue('01');
+    await expect(val(page, '사용', 2)).toHaveValue('N');
+    expect(await cellValue(page, 0, '값 수')).toBe('2개');
+    await expect(statusOf(page, 0)).toContainText('정상');
+    await page.locator('#b-send').click();
+    await expect(statusOf(page, 0)).toHaveText('담김');
+    await expect(page.locator('#bk-n')).toHaveText('1');
+    await expect(val(page, '값', 1)).toBeDisabled();
+    await expect(page.locator('#b-vadd')).toHaveCount(0);
+    await page.goto('/dictionary?basket=1');
+    await expect(page.locator('#q-body')).toContainText('QGCD · 코드값 2개');
   });
 });
 
