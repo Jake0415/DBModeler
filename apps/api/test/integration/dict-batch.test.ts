@@ -4,8 +4,8 @@ import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, like, sql, type SQL } from 'drizzle-orm';
-import { schema } from '@neodb/db';
-import { type DictRowValues, type Role } from '@neodb/domain';
+import { saveRulePolicy, schema } from '@neodb/db';
+import { defaultPolicyBody, type DictRowValues, type Role } from '@neodb/domain';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
 import { changedSince, currentBasis } from '../../src/dict-batch/dict-batch-ctx.js';
 import { batchToken } from '../../src/dict-batch/dict-batch.service.js';
@@ -1203,5 +1203,27 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(r.items).toEqual([expect.objectContaining({ op: 'change', id: 'T-303', dom: '단계V2', desc: '설명3' })]);
     // 기준본에 파일에 쓴 바로 그 값(도메인 ID → 파일의 도메인 칸 B)
     expect(r.m).toMatchObject({ 'D-3031': '단계V3' });
+  });
+
+  // 이 파일의 마지막 — 검수 기준을 저장한다
+  it('[T-P3-302 수정 1 · 04] 검증한 뒤 검수 기준이 바뀌면 한 행만 고칠 수 없다(미리보기 포함) — 다시 검증한 뒤에는 된다', async () => {
+    const fx = [nw({ name: '기준가', abbr: 'GAA', eng: 'ga' }), nw({ name: '기준나', abbr: 'NAA', eng: 'na' })];
+    const { id, rev } = await readyBatch('tmod', 'word', fx);
+    const basis = await currentBasis(pg.db);
+    const body = defaultPolicyBody();
+    body.fields.word.abbr.max = 4;
+    const saved = await pg.owner.db.transaction((tx) => saveRulePolicy(tx, { expectVer: basis.checkVer, body: body as unknown as Record<string, unknown>, changes: [{ k: 'word' }], what: '시험', why: '', by: 'tda', byName: '시험 tda' }));
+    expect(saved.ok).toBe(true);
+    const fix = (ifMatch: number, preview: boolean) => req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch, body: { source: 'cell', preview, edits: [{ n: 1, values: { eng: 'changed' } }] } });
+    for (const preview of [true, false]) {
+      const r = await fix(rev, preview);
+      expect([r.status, r.body.code], r.raw).toEqual([409, 'CONFLICT_STATE']);
+      expect(r.body).toMatchObject({ message: expect.stringContaining('[다시 검증]'), detail: { reason: 'policy', from: basis.checkVer, to: basis.checkVer + 1 } });
+    }
+    expect((await rowsOf(id)).items[0]!.values.eng).toBe('ga');
+    const rv = await req('POST', `/dict-batches/${id}/revalidate`, { who: 'tmod', ifMatch: rev, idem: `pol-${id}`, body: {} });
+    expect(rv.status, rv.raw).toBe(202);
+    const ok = await fix(await fakeRead(id, fx), false);
+    expect(ok.status, ok.raw).toBe(200);
   });
 });

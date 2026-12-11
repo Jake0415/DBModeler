@@ -42,7 +42,10 @@ function reachable(d: Json, root: unknown, out = new Set<string>()): Set<string>
 }
 /** DictKind만 설명 글자를 빼고 비교(dict 조각과 같은 이름 · 설명만 다름 — 문서에는 dict 조각 것) */
 const noDesc = (n: string, s: Json | undefined) => (n === 'DictKind' && s ? Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'description')) : s);
-const okStatus = (op: Json) => (Object.keys(op.responses as Json).find((s) => s.startsWith('2'))!);
+/** 분류 사용 중지의 사유(T-P3-302) — domain-groups 조각 ApprovalClassRetire.why ‘결재 상세에 보인다’. 앱 문서의 결재 항목에만 선택 칸으로 더해져 있다 */
+const withClassWhy = (n: string, s: Json | undefined): Json | undefined =>
+  (n === 'ApprovalItem' && s ? { ...s, properties: { ...(s.properties as Json), why: { type: 'string', description: expect.any(String) } } } : s);
+const okStatus =(op: Json) => (Object.keys(op.responses as Json).find((s) => s.startsWith('2'))!);
 const okSchema = (op: Json) => ((op.responses as Record<string, Json>)[okStatus(op)]!.content as Record<string, Json>)['application/json']!.schema;
 const bodySchema = (op: Json) => ((op.requestBody as Json | undefined)?.content as Record<string, Json> | undefined)?.['application/json']?.schema;
 
@@ -93,7 +96,7 @@ describe('[T-P2-202] approvals 계약 조각 ↔ 내보낸 OpenAPI 문서', () =
       expect(bodySchema(g)).toEqual(bodySchema(o.op));
       const names = reachable(fragment, [okSchema(o.op), bodySchema(o.op)]);
       expect(names.size).toBeGreaterThan(0);
-      for (const n of names) expect(noDesc(n, comps(exported).schemas[n]), n).toEqual(noDesc(n, comps(fragment).schemas[n]));
+      for (const n of names) expect(noDesc(n, comps(exported).schemas[n]), n).toEqual(noDesc(n, withClassWhy(n, comps(fragment).schemas[n])));
     }
   });
 });

@@ -218,6 +218,10 @@ export const APPROVALS_SCHEMAS = {
           "string",
           "null"
         ]
+      },
+      "why": {
+        "type": "string",
+        "description": "분류 사용 중지의 사유(domain-groups 조각 ApprovalClassRetire) — 그 밖의 항목에는 없다"
       }
     }
   },
@@ -770,6 +774,20 @@ export const APPROVALS_SCHEMAS = {
         }
       }
     ]
+  },
+  "ApprovalClassItem": {
+    "oneOf": [
+      {
+        "$ref": "#/components/schemas/ApprovalClassAdd"
+      },
+      {
+        "$ref": "#/components/schemas/ApprovalClassChange"
+      },
+      {
+        "$ref": "#/components/schemas/ApprovalClassRetire"
+      }
+    ],
+    "description": "분류 신청(domain-groups 조각) — 사전 신청의 항목 종류 class. 추가는 네 칸 모두, 변경은 바뀐 칸만, 사용 중지는 사유. 서버가 rules classProblems로 다시 검사한다(신청 · 승인 직전)"
   },
   "ApprovalCreate": {
     "type": "object",

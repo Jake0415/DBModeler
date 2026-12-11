@@ -5,6 +5,7 @@
  */
 import type { ErrorCode } from './errors.js';
 import type { DictKind } from './dict.js';
+import type { ApprItemKind } from './domain-group.js';
 import type { DocType, LineStep, Step } from './index.js';
 
 /* ---------- 상태 · 행위 ---------- */
@@ -329,8 +330,8 @@ export interface DictBasketItem {
  * 이름만으로 고유 제약을 걸면 허용해야 할 ‘이름 같고 약어 다른’ 신청이 막힌다. 둘 다 같은 경우만 DB가 막는다.
  */
 export type ReservationKey =
-  | { res: 'edit'; kind: DictKind; itemId: string; expectedVer: number }
-  | { res: 'new'; kind: DictKind; nameKey: string; abbrKey: string };
+  | { res: 'edit'; kind: ApprItemKind; itemId: string; expectedVer: number }
+  | { res: 'new'; kind: ApprItemKind; nameKey: string; abbrKey: string };
 
 /* ---------- outbox(§13.5) ---------- */
 

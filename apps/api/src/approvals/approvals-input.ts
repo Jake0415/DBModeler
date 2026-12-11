@@ -1,7 +1,8 @@
-import { APPR_BOXES, APPR_COMMENT_MAX, APPR_DOC_TYPES, APPR_REASON_MAX, ERRORS, apprCommentText, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, type ApprAct, type ApprBox, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
+import { APPR_BOXES, APPR_COMMENT_MAX, APPR_DOC_TYPES, APPR_REASON_MAX, ERRORS, apprCommentText, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, checkApprovalClassItem, type ApprAct, type ApprBox, type ApprItemKind, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 import type { CandLink } from '../candidates/candidate-links.js';
 import { pickAfter } from './apply.sql.js';
+import { classFields } from './class-items.js';
 
 /**
  * approvals 요청 해석(T-P2-202) — 계약 조각 스키마(ApprovalCreate · DictRequestItem · ApprovalActBody · ApprovalRejectBody ·
@@ -66,8 +67,10 @@ export const reasonOf = (o: Obj, k = 'why'): string => need(o, k, APPR_REASON_MA
 /* ---------- 신청 ---------- */
 
 export interface DictRequestItemInput {
-  key: string; kind: DictKind; op: DictItemOp; itemId?: string; itemVer?: number; name: string; abbr: string;
+  key: string; kind: ApprItemKind; op: DictItemOp; itemId?: string; itemVer?: number; name: string; abbr: string;
   dom?: string; parts?: string[]; dupReason?: string; after?: Record<string, unknown>;
+  /** 분류 사용 중지의 사유(doc_items.why) */
+  why?: string;
 }
 export interface ApprovalCreateInput { type: 'dict'; basket: string; title: string; why: string; cc: string[]; items: DictRequestItemInput[]; area: string | null; /** 신청으로 전환하는 후보(T-P3-202a · D-109) — 없으면 빈 목록과 같다 */ candLinks?: CandLink[] }
 
@@ -75,8 +78,24 @@ const AREA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 const ITEM_KEYS = ['key', 'kind', 'op', 'itemId', 'itemVer', 'name', 'abbr', 'dom', 'parts', 'dupReason', 'after'] as const;
 
+/** 분류 신청 한 줄(@neodb/domain ApprovalClassItem + 문서 안 항목 키 key — 없으면 차례로 붙인다). 업무 판정은 신청 트랜잭션의 classProblems */
+function parseClassItem(v: Obj, i: number): DictRequestItemInput {
+  const p = `items[${i}].`;
+  const { key: _key, ...item } = v;
+  const key = v.key === undefined ? `class-${i + 1}` : need(v, 'key', 64, `${p}key`);
+  const c = checkApprovalClassItem(item);
+  if (!c.ok) throw badFormat(`${p}${c.field}`);
+  if (JSON.stringify(item).includes('\\u0000')) throw badFormat(`${p}name`);
+  const x = c.value;
+  return {
+    key, kind: 'class', op: x.op, name: x.name.trim(), abbr: '',
+    ...(x.op !== 'add' ? { itemId: x.id.trim(), itemVer: x.ver } : {}), ...(x.op === 'retire' ? { why: x.why.trim() } : { after: classFields(x.after as Record<string, unknown>) }),
+  };
+}
+
 function parseItem(v: unknown, i: number): DictRequestItemInput {
   const p = `items[${i}].`;
+  if (isObj(v) && v.kind === 'class') return parseClassItem(v, i);
   const o = body(v, ITEM_KEYS, p);
   const key = need(o, 'key', 64, `${p}key`);
   if (o.kind === undefined || o.kind === '') throw requiredSelect(`${p}kind`);
@@ -127,7 +146,7 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
   });
   // D-039 — after 형식(반영 때 사전 칸에 넣을 수 있는가 — apply.sql pickAfter와 같은 판정)을 신청 때 막는다(마지막 승인 반영에서야 실패하지 않게)
   items.forEach((it, i) => {
-    const bad = pickAfter(it.kind, it.after).problems[0];
+    const bad = it.kind === 'class' ? undefined : pickAfter(it.kind, it.after).problems[0];
     if (bad) throw new AppError(400, 'VALIDATION_FORMAT', `신청 값 형식이 맞지 않습니다 — ${bad}`, `items[${i}].after.${bad}`);
   });
   // 업무 영역(F-729 · BH-approvals-163) — 선택 칸. 형식이 틀리면 범위 밖 · 없는 영역과 같은 400 VALIDATION_FORMAT(field area)
