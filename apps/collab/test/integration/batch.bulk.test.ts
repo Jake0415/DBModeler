@@ -407,7 +407,13 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     attrsOf(peer.doc, 'e-cust')!.get('a-tel')!.set('name', '휴대');
     await waitFor(() => peer.lastAckSeq >= 1, 10_000, '동료 저장');
     const base = await lastSeq(areaId);
+    // 리뷰 1 TP3013-04 — 문서를 바꾸지 않는 묶음은 작업 완료를 풀지 않는다(감사 ‘작업 완료 풀기’ · outbox도 없음)
+    await w.sql(`update model.model_versions set work_st = 'done', work_rev = 3, work_start_at = now(), work_done_at = now(), work_done_by = 'mod2' where area_id = $1`, [areaId]);
+    const workSide = async () => [await count('outbox.events', `topic = 'model.work' and payload->>'areaId' = $1`, [areaId]), await count('audit.events', `act = '작업 완료 풀기' and target = '맞추기-0건 v1' and $1 <> ''`, [areaId])];
+    const side0 = await workSide();
     const r = await post(areaId, await bulkReq(areaId, items));
+    expect((await w.sql('select work_st, work_rev, work_done_by from model.model_versions where area_id = $1', [areaId]))[0]).toEqual({ work_st: 'done', work_rev: '3', work_done_by: 'mod2' });
+    expect(await workSide()).toEqual(side0);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ applied: 0, review: [{ id: 'a-tel', kind: 'attr', why: 'changed' }], seqFrom: base + 1 });
     expect(await count('model.item_changes', 'area_id = $1 and seq = $2', [areaId, base + 1])).toBe(0);
