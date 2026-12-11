@@ -10,12 +10,12 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { insertAudit, markJudgeHead, schema, type DbTx } from '@neodb/db';
 import {
   JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
-  type Actor, type JudgeBasis, type StdAlignApplyPick, type StdAlignResult, type StdAlignReviewItem, type StdJudgeCounts,
+  type Actor, type JudgeBasis, type StdAlignPick, type StdAlignResult, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignReviewItem, type StdJudgeCounts,
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge,
-  type ModelCheckModel, type PermId,
+  alignChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, wizardChanges,
+  type ModelCheckModel, type PermId, type StdAlignDict, type StdJudgeRow,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -34,10 +34,10 @@ import {
   alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
 } from './context.js';
 import {
-  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
+  ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
   proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
-import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer } from './std-align-input.js';
+import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, type AlignSource, type ApplyPick } from './std-align-input.js';
 
 const JH = schema.judgeHeads, CB = schema.changeBatches, AE = schema.auditEvents, AREA = schema.areas, IB = schema.intakeBatches;
 const CP = schema.ydocCheckpoints, ISSUE = schema.intakeBatchIssues;
@@ -247,7 +247,7 @@ export class StdAlignService {
   async preview(actor: Actor, rawAreaId: string, rawVer: string, body: unknown, origin: WriteOrigin) {
     const area = await this.gate(actor, rawAreaId, 'model.edit', '표준 맞추기 미리보기');
     const ver = parseVer(rawVer);
-    const { picks } = parsePreview(body);
+    const { source, picks } = parsePreview(body);
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
     return this.db.transaction(async (tx) => {
       await recheckActor(tx, actor, origin, [{ pid: 'model.edit', system: area.systemCode }]);
@@ -256,7 +256,7 @@ export class StdAlignService {
       const basis = await basisNow(tx, seq);
       const rows = await this.judge(tx, model, await judgeInput(tx, model), dbms);
       const checked = await checkWaitDocs(tx, model, picks);
-      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
+      const changes = changesOf(source, rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
       const after = applyChanges(model, changes);
       const ja = await judgeInput(tx, after);
       const left = judgeCounts(await this.judge(tx, after, ja, dbms)).left;
@@ -268,10 +268,10 @@ export class StdAlignService {
   async apply(actor: Actor, rawAreaId: string, rawVer: string, idemKey: string, body: unknown, origin: WriteOrigin): Promise<StdAlignResult> {
     const area = await this.gate(actor, rawAreaId, 'model.edit', '표준 맞추기 적용');
     const ver = parseVer(rawVer);
-    const { basis: was, picks } = parseApply(body);
+    const { source, basis: was, picks } = parseApply(body);
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
     // TP2503b-02 — 공용 멱등 기록이 없는 재시도(결과 불명 뒤 409로 키가 풀림)도 원본을 다시 계산하기 전에 기존 커밋 · 지문을 견준다
-    const fp = alignFingerprint(was, picks);
+    const fp = alignFingerprint(was, picks, source);
     const prior = await this.committed(alignRequestKey(area.id, ver, actor.id, idemKey));
     if (prior) {
       await this.version(this.db, actor, area.id, ver);
@@ -291,10 +291,10 @@ export class StdAlignService {
       const keep = await checkWaitDocs(tx, model, kept);
       const ji = await judgeInput(tx, model);
       const rows = await this.judge(tx, model, ji, dbms);
-      const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
+      const mc = modelChangesOf(changesOf(source, rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review });
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review, source });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;
@@ -380,7 +380,7 @@ export class StdAlignService {
   async committed(requestKey: string): Promise<Committed | null> {
     const [cb] = await this.db.select({ id: CB.id, seqFrom: CB.seqFrom, seqTo: CB.seqTo }).from(CB).where(eq(CB.requestKey, requestKey));
     const [a] = await this.db.select({ after: AE.after }).from(AE)
-      .where(and(eq(AE.act, ALIGN_AUDIT_ACT), sql`${AE.after}->>'requestKey' = ${requestKey}`)).orderBy(desc(AE.at)).limit(1);
+      .where(and(inArray(AE.act, Object.values(ALIGN_ACTS)), sql`${AE.after}->>'requestKey' = ${requestKey}`)).orderBy(desc(AE.at)).limit(1);
     const after = (a?.after ?? {}) as Record<string, unknown>;
     if (!cb && typeof after.changeBatchId !== 'string') return null;
     const num = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
@@ -480,10 +480,14 @@ export class StdAlignService {
   }
 }
 
+/** 요청한 화면의 변경 계산 — 용어 자동분석은 고른 분해로 맞춘다(rules wizardChanges). 표준 맞추기 고름에는 name_only가 없다(parsePick이 거른다) */
+const changesOf = (source: AlignSource, rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdAlignDict, picks: readonly StdAlignWizardPick[]): StdAlignWizardChange[] =>
+  source === 'wizard' ? wizardChanges(rows, model, dict, picks) : alignChanges(rows, model, dict, picks as readonly StdAlignPick[]);
+
 /** 적용 직전 재검토(§13.1 316줄) — 최신본에서 안정 id로 찾은 지금 값과 pick.was(그 행의 비교 필드만) */
-export function reviewPicks(model: ModelCheckModel, picks: readonly StdAlignApplyPick[]): { review: StdAlignReviewItem[]; keep: StdAlignApplyPick[] } {
+export function reviewPicks(model: ModelCheckModel, picks: readonly ApplyPick[]): { review: StdAlignReviewItem[]; keep: ApplyPick[] } {
   const review: StdAlignReviewItem[] = [];
-  const keep: StdAlignApplyPick[] = [];
+  const keep: ApplyPick[] = [];
   for (const p of picks) {
     const cur = alignItemNow(model, p.kind, p.itemId);
     const s = alignStale(p, cur);

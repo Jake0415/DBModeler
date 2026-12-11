@@ -4,7 +4,7 @@
  */
 import {
   JUDGE_NAMES_MAX, STD_ALIGN_ACTIONS, STD_ALIGN_FIELDS, STD_JUDGE_STATES, alignWasMissing,
-  type JudgeBasis, type StdAlignAction, type StdAlignApplyPick, type StdAlignItemKind, type StdAlignPick, type StdAlignValues, type StdJudgeState,
+  type JudgeBasis, type StdAlignItemKind, type StdAlignValues, type StdAlignWizardAction, type StdAlignWizardPick, type StdJudgeState,
 } from '@neodb/domain';
 import { fail } from '../common/errors.js';
 
@@ -83,7 +83,12 @@ function optStr(o: O, k: string, max: number, at: string): string | undefined {
   return v;
 }
 
-function parsePick(v: unknown, i: number): StdAlignPick {
+/** 요청이 온 화면 — wizard = 용어 자동분석 ⑤(T-P3-602b) */
+export type AlignSource = 'align' | 'wizard';
+/** 적용 요청 고른 행 — was 필수 */
+export type ApplyPick = StdAlignWizardPick & { was: StdAlignValues };
+
+function parsePick(v: unknown, i: number, source: AlignSource): StdAlignWizardPick {
   const at = `picks[${i}]`;
   const o = obj(v);
   if (!o) throw fmt(at, '고른 행');
@@ -93,8 +98,10 @@ function parsePick(v: unknown, i: number): StdAlignPick {
   if (o.kind === undefined) throw need(`${at}.kind`, '대상 종류');
   if (o.kind !== 'entity' && o.kind !== 'attr') throw fmt(`${at}.kind`, '대상 종류');
   if (o.action === undefined) throw need(`${at}.action`, '처리');
-  if (typeof o.action !== 'string' || !(STD_ALIGN_ACTIONS as readonly string[]).includes(o.action)) throw fmt(`${at}.action`, '처리');
-  const pick: StdAlignPick = { itemId: o.itemId, kind: o.kind as StdAlignItemKind, action: o.action as StdAlignAction };
+  // ‘이름만 맞춤’은 용어 자동분석에서만
+  const known = (STD_ALIGN_ACTIONS as readonly unknown[]).includes(o.action) || (source === 'wizard' && o.action === 'name_only');
+  if (!known) throw fmt(`${at}.action`, '처리');
+  const pick: StdAlignWizardPick = { itemId: o.itemId, kind: o.kind as StdAlignItemKind, action: o.action as StdAlignWizardAction };
   const termId = optStr(o, 'termId', 64, at);
   const docId = optStr(o, 'docId', 64, at);
   const why = optStr(o, 'why', 1000, at);
@@ -116,12 +123,18 @@ function parsePick(v: unknown, i: number): StdAlignPick {
   return pick;
 }
 
-function parsePicks(body: O): StdAlignPick[] {
+function parseSource(body: O): AlignSource {
+  const v = body.source;
+  if (v !== undefined && v !== 'align' && v !== 'wizard') throw fmt('source', '요청한 화면');
+  return v ?? 'align';
+}
+
+function parsePicks(body: O, source: AlignSource): StdAlignWizardPick[] {
   const raw = body.picks;
   if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) throw need('picks', '고른 행');
   if (!Array.isArray(raw)) throw fmt('picks', '고른 행');
   if (raw.length > PICKS_MAX) throw fmt('picks', '고른 행');
-  return raw.map(parsePick);
+  return raw.map((v, i) => parsePick(v, i, source));
 }
 
 const bodyOf = (body: unknown): O => {
@@ -130,10 +143,11 @@ const bodyOf = (body: unknown): O => {
   return o;
 };
 
-export function parsePreview(body: unknown): { picks: StdAlignPick[] } {
+export function parsePreview(body: unknown): { source: AlignSource; picks: StdAlignWizardPick[] } {
   const o = bodyOf(body);
-  for (const k of Object.keys(o)) if (k !== 'picks') throw fmt(k);
-  return { picks: parsePicks(o) };
+  for (const k of Object.keys(o)) if (k !== 'picks' && k !== 'source') throw fmt(k);
+  const source = parseSource(o);
+  return { source, picks: parsePicks(o, source) };
 }
 
 export function parseBasis(v: unknown): JudgeBasis {
@@ -148,16 +162,17 @@ export function parseBasis(v: unknown): JudgeBasis {
   return { srcSeq: o.srcSeq as number | null, dictGen: o.dictGen as number, typeGen: o.typeGen as number, policyGen: o.policyGen as number, rulesVer: o.rulesVer as number };
 }
 
-export function parseApply(body: unknown): { basis: JudgeBasis; picks: StdAlignApplyPick[] } {
+export function parseApply(body: unknown): { source: AlignSource; basis: JudgeBasis; picks: ApplyPick[] } {
   const o = bodyOf(body);
-  for (const k of Object.keys(o)) if (k !== 'picks' && k !== 'basis') throw fmt(k);
+  for (const k of Object.keys(o)) if (k !== 'picks' && k !== 'basis' && k !== 'source') throw fmt(k);
+  const source = parseSource(o);
   const basis = parseBasis(o.basis);
-  const picks = parsePicks(o);
+  const picks = parsePicks(o, source);
   picks.forEach((p, i) => {
     // 비교 필드(alignWatch) 전체가 있어야 동료 편집을 견줄 수 있다(TP2501-07) — 빈 객체 · 일부 필드만이면 400
     if (alignWasMissing(p).length) throw need(`picks[${i}].was`, '미리보기 당시 값');
   });
-  return { basis, picks: picks as StdAlignApplyPick[] };
+  return { source, basis, picks: picks as ApplyPick[] };
 }
 
 export interface JudgeNameInput { entityId?: string; name: string; phys?: string }

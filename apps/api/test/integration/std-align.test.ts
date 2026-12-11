@@ -481,6 +481,66 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect([calls.length, await updCount(eHr), await cpCount()]).toEqual([n0, u0, c0]);
   });
 
+  /* ---------- 용어 자동분석 ⑤(source wizard — T-P3-602b) ---------- */
+
+  const WIZ = [
+    { itemId: 'a2', kind: 'attr', action: 'name_only', proposal: { name: '고객번호', phys: 'CUST_NO', domainId: 'D-1' } },
+    { itemId: 'a3', kind: 'attr', action: 'name_only', proposal: { name: '회원의번호' } },
+    { itemId: 'b1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
+  ];
+  const wizPreview = (who: string, picks: unknown[] = WIZ, source = 'wizard') => req('POST', `/areas/${eHr}/versions/1/std-align/preview`, { who, body: { source, picks } });
+
+  it('[MD-56] 모델 반영 — 이름만 맞춤은 표준 · 도메인 · 널을 건드리지 않고, 되돌릴 시점 이름이 다르다', async () => {
+    const p = await wizPreview('tmod');
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const ch = p.body.changes as Array<{ fields: Record<string, { after: unknown }>; skip?: string }>;
+    // 도메인을 정한 제안이면 길이까지, 이름만 고쳤으면 이름만(계약 — 도메인 연결 · 표준 상태는 쓰지 않는다)
+    expect(ch.map((c) => Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v.after])))).toEqual([
+      { name: '고객번호', phys: 'CUST_NO', len: 20 }, { name: '회원의번호' }, { name: '고객번호', phys: 'CUST_NO', len: 20, domain: 'D-1', term: 'T-1', s: 'ok' },
+    ]);
+    expect(p.body.summary).toMatchObject({ modelChanges: 3, physChanges: 2 });
+    const n0 = calls.length, key = `k-${randomUUID()}`, body = { ...applyBody(p, WIZ), source: 'wizard' };
+    const r = await apply('tmod', eHr, body, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ applied: 3, review: [] });
+    const c = calls[n0]!;
+    expect([c.payload.label, c.audit.act]).toEqual(['용어 자동분석 반영 직전 · 3건', '용어 자동분석 반영']);
+    expect(c.payload.items.map((x) => x.action)).toEqual(['name_only', 'name_only', 'apply_term']);
+    // 같은 키 다시 = 한 번만 · 같은 키에 화면만 바꾸면 409
+    expect((await apply('tmod', eHr, body, key)).body).toEqual(r.body);
+    expect(await apply('tmod', eHr, { ...body, picks: body.picks.slice(2), source: 'align' }, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE' } });
+    expect(calls.length).toBe(n0 + 1);
+  });
+
+  it('[MD-56] 결과를 모르는 재시도 — 감사 이름이 달라도 앞서 커밋된 것을 찾는다', async () => {
+    const p = await wizPreview('tmod');
+    mode = { kind: 'unknownCommitted' };
+    const key = `k-${randomUUID()}`, body = { ...applyBody(p, WIZ), source: 'wizard' };
+    const r = await apply('tmod', eHr, body, key);
+    expect(r).toMatchObject({ status: 200, body: { changeBatchId: expect.any(String), seqFrom: 101 } });
+  });
+
+  it('[MD-56] 동료가 먼저 고친 항목은 재검토로 남기고 보내지 않는다 · 사전이 바뀌었으면 409', async () => {
+    const p = await wizPreview('tmod');
+    const body = { ...applyBody(p, WIZ), source: 'wizard' };
+    await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a2')!.set('len', 11); });
+    try {
+      const n0 = calls.length;
+      const r = await apply('tmod', eHr, body);
+      expect(r.body).toMatchObject({ applied: 2, review: [{ itemId: 'a2', why: 'changed', fields: { len: { before: 10, after: 11 } } }] });
+      expect(calls[n0]!.payload.items.map((x) => x.itemId)).toEqual(['a3', 'b1']);
+      await bumpDict();
+      expect(await apply('tmod', eHr, body)).toMatchObject({ status: 409, body: { code: 'ALIGN_BASIS_CHANGED' } });
+      expect(calls.length).toBe(n0 + 1);
+    } finally { await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a2')!.set('len', 10); }); }
+  });
+
+  it('[MD-56] 모델을 고칠 수 있는 사람만 · 이름만 맞춤은 용어 자동분석에서만', async () => {
+    for (const who of ['tview', 'taud', 'tviewx']) expect((await wizPreview(who)).status, who).toBe(403);
+    expect(await wizPreview('tmod', WIZ, 'align')).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'picks[0].action' } });
+    expect((await wizPreview('tmod', [{ itemId: 'a1', kind: 'attr', action: 'apply_term' }])).body.changes).toMatchObject([{ skip: 'no_term' }]);
+  });
+
   it('[TPCB1-02][F-608][MD-52] collab이 모든 항목을 재검토로 돌려 적용 0건이면 checkpointId null — before_bulk 시점 행이 남아도', async () => {
     mode = { kind: 'commit', cp: true, allReview: true };
     const p = await preview('tmod', eHr, [PICKS[0]!]);

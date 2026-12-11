@@ -21,6 +21,7 @@ import { NOTIFY_SCHEMAS } from '../notify/notify-contract.js';
 import { TYPES_SCHEMAS } from '../types/types-contract.js';
 import { RULES_SCHEMAS } from '../rules-policy/rules-contract.js';
 import { DOMAIN_GROUPS_SCHEMAS } from '../dict/domain-groups-contract.js';
+import { TERM_WIZARD_SCHEMAS } from '../term-wizard/term-wizard-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -256,6 +257,8 @@ export const SCHEMAS = {
   // ---- 검수 기준 · 도메인 그룹(T-P3-302) — 계약 조각 rules · domain-groups.openapi.json 그대로(Person은 candidates 것, x-adds-to 칸은 가리킨 조각 사본에 옮김)
   ...RULES_SCHEMAS,
   ...DOMAIN_GROUPS_SCHEMAS,
+  // ---- 용어 자동분석(T-P3-602b) — 계약 조각 term-analysis.openapi.json 그대로
+  ...TERM_WIZARD_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

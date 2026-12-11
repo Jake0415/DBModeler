@@ -5,7 +5,7 @@
  */
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { readJudgeGens, schema, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignWizardPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { alignItemNow, canUserSeeDoc, type CheckCtxInput, type ModelCheckModel, type JudgeDictInput, type StdAlignDict, type StdAlignTerm } from '@neodb/rules';
@@ -44,7 +44,7 @@ export async function loadWorkModel(db: Q, areaId: string, ver: number): Promise
 }
 
 /** 처리 계산 사전 — 이름(모델 · 고른 행 제안) · id(고른 용어 · 연결 용어)로 고른 용어 · 엔터티 용어, 그 도메인들의 모델 타입(시스템 매핑에 있는 논리 타입만) */
-export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readonly StdAlignPick[], systemCode: string, dbms: string): Promise<StdAlignDict> {
+export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readonly StdAlignWizardPick[], systemCode: string, dbms: string): Promise<StdAlignDict> {
   const names = new Set<string>(), ids = new Set<string>(), domIds = new Set<string>();
   for (const e of model.entities) {
     if (e.name) names.add(e.name);
@@ -74,7 +74,8 @@ export async function alignTerms(db: Q, names: readonly string[], ids: readonly 
   ];
 }
 
-async function domainTypes(db: Q, ids: readonly string[], systemCode: string, dbms: string): Promise<StdAlignDict['domainTypes']> {
+/** 도메인 id → 이 시스템의 모델 타입 */
+export async function domainTypes(db: Q, ids: readonly string[], systemCode: string, dbms: string): Promise<StdAlignDict['domainTypes']> {
   if (!ids.length) return {};
   const rows = rowsOf<{ id: string; name: string; data_type: string; length: number | null; scale: number | null }>(await db.execute(sql`
     select id, name, data_type, length, scale from dict.domains where id = any(${tarr(ids)})`));
@@ -101,7 +102,7 @@ export const ctxOf = (j: JudgeDictInput): CheckCtxInput => ({ dict: j.dict.entri
  * 같은 이름(제안 이름, 없으면 대상의 지금 이름) 추가 항목을 반려되지 않은 채 품을 때만 인정한다. 아니면 그 고름의 docId를 빼서 rules alignChanges가 skip no_doc을 낸다.
  * 판정 기준은 602s 수정 1(D-057 ① — rules std-judge 연결 신청 확인)과 같다. 602s가 병합되면 그 공용 함수로 바꾼다(TODO 602s: rules 연결 신청 판정 함수).
  */
-export async function checkWaitDocs<P extends StdAlignPick>(db: Q, model: ModelCheckModel, picks: readonly P[]): Promise<P[]> {
+export async function checkWaitDocs<P extends StdAlignWizardPick>(db: Q, model: ModelCheckModel, picks: readonly P[]): Promise<P[]> {
   const ids = [...new Set(picks.filter((p) => p.action === 'wait_term' && p.docId).map((p) => p.docId!))];
   if (!ids.length) return [...picks];
   const rows = rowsOf<{ doc_id: string; kind: string; name: string }>(await db.execute(sql`
