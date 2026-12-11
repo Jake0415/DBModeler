@@ -18,9 +18,21 @@ export function verOfFile(name: string): string | null {
   return COMMON_VER_RE.test(ver) ? ver : null;
 }
 
-/** 진행 중인 공통표준 신청 — 신청한 묶음 가운데 문서가 결재 중인 것(볼 수 없는 문서는 서버가 null로 준다) */
-export const openBatch = (list: readonly CommonBatch[]): CommonBatch | null => list.find((b) => b.status === 'submitted' && !!b.doc && ['da', 'biz', 'final'].includes(b.doc.step)) ?? null;
 export const isApplying = (a: Pick<CommonApply, 'state'>): boolean => a.state === 'queued' || a.state === 'running';
+/** 진행 중인 공통표준 신청. doc null = 있지만 이 사람이 볼 수 없는 문서(번호 · 링크를 보이지 않는다) */
+export interface OpenRef { doc: CommonDocRef | null; batch: CommonBatch }
+/**
+ * 신청한 묶음 가운데 결재 중인 것. 볼 수 없는 문서는 서버가 doc null로 주고 끝난 것인지는 알려 주지 않는다(묶음 status는 반려 · 회수 뒤에도 submitted) —
+ * 그래서 확실할 때만 진행 중으로 본다: 진행 중인 신청은 하나뿐이니 가장 최근 신청이고, 반영 중이거나 seesEnded(끝난 사전 문서는 모두 보는 사람 — appr.viewall)일 때.
+ */
+export function openRef(list: readonly CommonBatch[], seesEnded: boolean): OpenRef | null {
+  const sent = list.filter((b) => b.status === 'submitted');
+  const seen = sent.find((b) => !!b.doc && ['da', 'biz', 'final'].includes(b.doc.step));
+  if (seen) return { doc: seen.doc, batch: seen };
+  const at = (b: CommonBatch) => b.submittedAt ?? b.createdAt;
+  const last = sent.reduce<CommonBatch | null>((m, b) => (!m || at(b) > at(m) ? b : m), null);
+  return last && !last.doc && last.apply.state !== 'done' && (isApplying(last.apply) || seesEnded) ? { doc: null, batch: last } : null;
+}
 
 /** 반영 작업 글 */
 export function applyText(a: CommonApply): string {
@@ -30,21 +42,30 @@ export function applyText(a: CommonApply): string {
   return '';
 }
 
+/** 진행 중인 신청 — 볼 수 있는 문서 · 볼 수 없음(hidden) · 없음 */
+export type OpenIn = CommonDocRef | 'hidden' | null;
+export const openIn = (o: OpenRef | null): OpenIn => (o ? (o.doc ?? 'hidden') : null);
 export interface UploadBlock { kind: 'done' | 'open'; msg: string; doc?: CommonDocRef }
 /** 올릴 수 없는 까닭(rules commonUploadDeny). ver null = 아직 파일을 고르지 않음(진행 중 신청만 본다) */
-export function uploadBlock(x: { ver: string | null; current: Ed | null; open: CommonDocRef | null; curDoc?: string | null }): UploadBlock | null {
+export function uploadBlock(x: { ver: string | null; current: Ed | null; open: OpenIn; curDoc?: string | null }): UploadBlock | null {
   const deny = commonUploadDeny({ ver: x.ver ?? '9999.12', current: x.current, open: !!x.open });
   if (deny === 'done')
     return { kind: 'done', msg: x.ver === x.current!.ver ? `공통표준 ${x.ver}는 이미 현재 판입니다(반영 문서 ${x.curDoc || '—'}).` : `공통표준 ${x.ver}는 지금 판 ${x.current!.ver}보다 앞선 판이라 올릴 수 없습니다.` };
-  if (deny === 'open') return { kind: 'open', msg: `공통표준 신청 ${x.open!.id}(${STEP_NAME[x.open!.step]} 차례)가 진행 중입니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.`, doc: x.open! };
+  if (deny === 'open') {
+    const d = x.open === 'hidden' ? null : x.open;
+    return d
+      ? { kind: 'open', msg: `공통표준 신청 ${d.id}(${STEP_NAME[d.step]} 차례)가 진행 중입니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.`, doc: d }
+      : { kind: 'open', msg: '진행 중인 공통표준 신청이 있습니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.' };
+  }
   return null;
 }
 
 export const STALE_TEXT = '비교한 뒤 사전이나 판이 바뀌었습니다 — 원본을 다시 올려야 합니다';
 export const STALE_REV_TEXT = '저장하지 않았습니다. 다른 곳에서 먼저 바뀌어 최신 내용을 다시 불러왔습니다. 확인한 뒤 다시 하세요';
-export const OPEN_TEXT = '진행 중인 공통표준 신청이 있어 올릴 수 없습니다';
+export const HELD_TEXT = '앞선 변경을 저장하지 못해 신청하지 않았습니다. 비교를 확인한 뒤 다시 신청하세요';
+export const OPEN_TEXT ='진행 중인 공통표준 신청이 있어 올릴 수 없습니다';
 
-export interface SubmitInput { role: boolean; ver: string; round: number; current: Ed | null; open: CommonDocRef | null; picked: number; blocked: number; stale: boolean; why: string }
+export interface SubmitInput { role: boolean; ver: string; round: number; current: Ed | null; open: OpenIn; picked: number; blocked: number; stale: boolean; why: string }
 /** 신청할 수 없는 까닭 — rules commonSubmitDeny(역할 · 판 · 진행 중 · 차수 · 고른 것 · 막힌 것) + 낡은 비교 · 빈 사유 */
 export function submitBlock(x: SubmitInput): { code: CommonDeny | 'stale' | 'why'; text: string } | null {
   const deny = commonSubmitDeny({ role: x.role, ver: x.ver, round: x.round, current: x.current, open: !!x.open, picked: x.picked, blocked: x.blocked });

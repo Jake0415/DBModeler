@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 // 공통표준 새 판 반영 · 적재 이력 · 이전 판 보기(T-P3-604 · SC-18) — 목업 std-common.html 91 ~ 135 · 333 ~ 470줄.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { CommonEdition, DictItemDetail } from '@neodb/api-client';
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { commonEdition, detailOf, fakeDict, searchItem } from './dictServer';
 import { batch, fakeCommon, row, type FakeCommon } from './commonServer';
-import { applyText, batchHist, rowView, submitBlock, submitProblems, uploadBlock, verOfFile } from '../src/pages/std-common/newEdition';
+import { switchIdentity } from '../src/session/sessionIdentity';
+import { applyText, batchHist, openRef, rowView, submitBlock, submitProblems, uploadBlock, verOfFile } from '../src/pages/std-common/newEdition';
 import { supplementBody, type CommonBatch } from '../src/pages/std-common/port';
 
 configure({ asyncUtilTimeout: 4000 });
@@ -364,6 +365,106 @@ describe('3 신청하기', () => {
     open('tda', NEW, [{ stale: true }]);
     await ready();
     expect(screen.getByRole('button', { name: '신청하기' }).getAttribute('title')).toContain('다시 올려야 합니다');
+  });
+});
+
+describe('수정 1 — 계정 바뀜 · 앞선 쓰기 실패 · 진행 중 신청', () => {
+  /** 이 경로의 응답을 시험이 풀어 줄 때까지 붙잡는다 */
+  const hold = (c: FakeCommon, method: string, end: string) => {
+    let release = () => {};
+    const gate = new Promise<void>((ok) => (release = ok));
+    const inner = c.responder;
+    c.responder = async (url, init) => {
+      const r = await inner(url, init);
+      if ((init.method ?? 'GET') === method && new URL(url, 'http://x').pathname.endsWith(end)) await gate;
+      return r;
+    };
+    return () => release();
+  };
+  const boot = (batches: Array<Partial<CommonBatch>>, set: (c: FakeCommon) => () => void) => {
+    const d = fakeDict(fakeAuth(meOf('tda')), [], []);
+    const c = fakeCommon(d.responder, batches.map((b) => batch(b)));
+    const release = set(c);
+    return { ...renderApp(NEW, (u, i) => c.responder(u, i)), c, release };
+  };
+  it('[TP3604-01] 앞 묶음을 취소하는 사이 계정이 바뀌면 앞 계정의 파일을 올리지 않는다', async () => {
+    const { c, release, queryClient } = boot([{}], (x) => hold(x, 'POST', '/b1/discard'));
+    await ready();
+    pickFile();
+    await waitFor(() => expect(sentTo(c, 'POST', '/b1/discard')).toHaveLength(1));
+    act(() => switchIdentity(queryClient));
+    release();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(0);
+  });
+  it('[TP3604-01] 판 표기를 묻던 파일도 계정이 바뀌면 버린다', async () => {
+    const { queryClient } = boot([], () => () => {});
+    await firstOpen();
+    pickFile('공통표준.xlsx');
+    await screen.findByLabelText('판 표기 *');
+    act(() => switchIdentity(queryClient));
+    await waitFor(() => expect(screen.queryByLabelText('판 표기 *')).toBeNull());
+  });
+  it('[TP3604-01] 고르기를 기다리던 다음 고르기 · 신청도 보내지 않는다', async () => {
+    const { c, release, queryClient } = boot([{}], (x) => hold(x, 'PUT', '/picks'));
+    await ready();
+    fireEvent.change($('#nv-reason')!, { target: { value: '개정' } });
+    fireEvent.click(ckOf(0));
+    fireEvent.click(ckOf(2));
+    fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
+    await waitFor(() => expect(sentTo(c, 'PUT', '/picks')).toHaveLength(1));
+    act(() => switchIdentity(queryClient));
+    release();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sentTo(c, 'PUT', '/picks')).toHaveLength(1);
+    expect(sentTo(c, 'POST', '/submit')).toHaveLength(0);
+  });
+  it('[TP3604-02] 앞선 고르기가 실패하면 기다리던 신청을 보내지 않고, 다시 누르면 보낸다', async () => {
+    const { c, release } = boot([{}], (x) => {
+      x.pick = { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 바뀌었습니다. 다시 불러오세요' } };
+      return hold(x, 'PUT', '/picks');
+    });
+    await ready();
+    fireEvent.change($('#nv-reason')!, { target: { value: '개정' } });
+    fireEvent.click(ckOf(0));
+    fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
+    release();
+    expect(await screen.findByText(/앞선 변경을 저장하지 못해 신청하지 않았습니다/)).toBeTruthy();
+    expect(sentTo(c, 'POST', '/submit')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '신청하기' }));
+    await waitFor(() => expect(sentTo(c, 'POST', '/submit')).toHaveLength(1));
+  });
+  it('[TP3604-04] 열어 둔 동안 승인 → 반영 시작 · 완료를 알아채고, 끝나면 다시 읽지 않는다', async () => {
+    const { c } = open('tda', NEW, [{ status: 'submitted', round: 9, doc: DOC }]);
+    await waitFor(() => expect($('#nv-block')?.textContent).toContain('REQ-2026-0031'));
+    Object.assign(c.batches[0]!, { doc: { ...DOC, step: 'final' }, apply: { state: 'running', done: 7, error: null, at: null } });
+    await waitFor(() => expect($('#nv-block')!.textContent).toContain('반영 중 · 7건'), { timeout: 6000 });
+    Object.assign(c.batches[0]!, { doc: { ...DOC, step: 'done' }, apply: DONE });
+    await waitFor(() => expect($('#nv-block')!.textContent).toBe(''), { timeout: 6000 });
+    const n = sentTo(c, 'GET', '/common-batches').length;
+    await new Promise((r) => setTimeout(r, 3500));
+    expect(sentTo(c, 'GET', '/common-batches')).toHaveLength(n);
+  }, 25000);
+  it('[TP3604-05] 볼 수 없는 신청(doc null) — 진행 중이 확실하면 번호 · 링크 없이 막는다', async () => {
+    open('tda', NEW, [{ status: 'submitted', round: 9, doc: null, submittedAt: '2026-12-10T00:00:00.000Z' }]);
+    await waitFor(() => expect($('#nv-block .banner.warning')?.textContent).toContain('진행 중인 공통표준 신청이 있습니다'));
+    expect(screen.queryByRole('link', { name: '신청 보기' })).toBeNull();
+    expect(screen.getByRole('button', { name: FIRST }).getAttribute('aria-disabled')).toBe('true');
+    cleanup();
+    open('tda', '/std-common?sel=C-S001', [{ status: 'submitted', round: 9, doc: null }]);
+    await waitFor(() => expect(screen.getByRole('button', { name: /코드값 보완 담기/ }).getAttribute('aria-disabled')).toBe('true'));
+    expect(screen.queryByRole('link', { name: '신청 보기' })).toBeNull();
+  });
+  it('[TP3604-05] 판정 — 끝난 문서를 볼 수 있는 사람의 doc null은 결재 중, 반영 중이면 누구나, 뒤에 새 신청이 있으면 끝난 것', () => {
+    const old = batch({ id: 'o', status: 'submitted', submittedAt: '2026-12-01T00:00:00.000Z' });
+    expect(openRef([old], true)).toEqual({ doc: null, batch: old });
+    expect(openRef([old], false)).toBeNull();
+    const run = { ...old, apply: { state: 'queued' as const, done: 0, error: null, at: null } };
+    expect(openRef([run], false)).toEqual({ doc: null, batch: run });
+    const newer = batch({ id: 'n', status: 'submitted', submittedAt: '2026-12-05T00:00:00.000Z', doc: { ...DOC, step: 'rejected' } });
+    expect(openRef([old, newer], true)).toBeNull();
+    expect(openRef([{ ...old, apply: DONE }], true)).toBeNull();
+    expect(openRef([{ ...old, doc: DOC }], false)?.doc).toEqual(DOC);
   });
 });
 

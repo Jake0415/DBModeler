@@ -158,7 +158,7 @@ export function StdCommonPage() {
 
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   const edsNow = editions.data?.items ?? [];
-  const nv = useNewEdition({ me, canCommon, current: edsNow.find((e) => e.current) ?? edsNow[0], supps, here: here ?? '/std-common' });
+  const nv = useNewEdition({ me, canCommon, seesEnded: canNow(me, 'appr.viewall', today), current: edsNow.find((e) => e.current) ?? edsNow[0], supps, here: here ?? '/std-common' });
   for (const e of [list.error, editions.error, detail.error, all.error, nv.list.error]) {
     if (!e) continue;
     const r = authRedirect(e.status, e.error, here, { need: DICT_NEED, what: STD_WHAT });
@@ -356,7 +356,7 @@ export function StdCommonPage() {
                   </table>
                 </div>
               </div>
-              {sel ? <CodePanel q={detail} canCommon={canCommon} openDoc={nv.openDoc} supp={supps.find((s) => s.id === sel)} onSupp={saveSupp} onNew={() => setTab('new')} onClose={() => setSel('')} /> : null}
+              {sel ? <CodePanel q={detail} canCommon={canCommon} openDoc={nv.openDoc} openHidden={nv.openHidden} supp={supps.find((s) => s.id === sel)} onSupp={saveSupp} onNew={() => setTab('new')} onClose={() => setSel('')} /> : null}
             </div>
           </TabPanel>
         ) : null}
@@ -438,7 +438,7 @@ export function StdCommonPage() {
   );
 }
 
-function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error: ListError | null; refetch: () => unknown }; canCommon: boolean; openDoc: CommonDocRef | null; supp: Supplement | undefined; onSupp: (s: Supplement) => void; onNew: () => void; onClose: () => void }) {
+function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error: ListError | null; refetch: () => unknown }; canCommon: boolean; openDoc: CommonDocRef | null; openHidden: boolean; supp: Supplement | undefined; onSupp: (s: Supplement) => void; onNew: () => void; onClose: () => void }) {
   const c = props.q.data;
   const [svOpen, setSvOpen] = useState(false);
   const close = (
@@ -477,7 +477,7 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
   const org = c.code?.orgName || '';
   // 공통 항목은 공통표준 신청으로만 바뀌므로 이 코드의 진행 중 신청 = 공통표준 신청(BH-std-common-016).
   // 다른 항목만 실은 공통표준 신청이 열려 있어도 막는다 — 진행 중인 공통표준 신청은 하나뿐이다(F-1208)
-  const pend = c.pending[0] ?? props.openDoc;
+  const pend = !!c.pending[0] || !!props.openDoc || props.openHidden;
   const no = String(c.pending[0]?.docId ?? props.openDoc?.id ?? '');
   const inReview = !pend ? null : no ? `공통표준 신청 ${no}가 결재 중이라 새로 담을 수 없습니다` : '다른 공통표준 신청이 결재 중이라 새로 담을 수 없습니다';
   return (

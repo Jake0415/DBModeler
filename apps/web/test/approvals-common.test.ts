@@ -4,10 +4,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ApprovalDetail } from '@neodb/api-client';
 import { renderApp } from './render';
-import { doc, fakeAppr } from './apprServer';
+import { DECIDE, doc, fakeAppr } from './apprServer';
 import { fakeCommon, batch } from './commonServer';
 import { meOf } from './fixtures';
-import { dictRedoHref, stepTag } from '../src/pages/approvals/apprRules';
+import { allRejected, dictRedoHref, footView, stepTag } from '../src/pages/approvals/apprRules';
+import { selfStepText } from '../src/pages/approvals/DocPanel';
 import { resultText, returnRows } from '../src/pages/approvals/ApprovalsPage';
 import type { CommonApply } from '../src/pages/std-common/port';
 
@@ -38,6 +39,21 @@ describe('공통표준 신청 문서', () => {
   it('반려 · 회수해도 바구니로 돌려보내지 않고, 다시 신청은 새 판 반영으로', () => {
     expect(returnRows(mk({}, { step: 'rejected' }), null)).toEqual([]);
     expect(dictRedoHref(mk())).toBe('/std-common?tab=new');
+  });
+  it('[TP3604-03] 앞 1,000건만 실린 문서 — 실린 것을 모두 반려해도 문서 반려가 아니다', () => {
+    const base = doc({ id: 'x' }).items[0]!;
+    const items = Array.from({ length: 1000 }, (_, i) => ({ ...base, key: `k${i}`, name: `단어${i}`, seq: i + 1 }));
+    const marks = Object.fromEntries(items.map((x) => [x.key, '사유']));
+    const cut = { ...mk({}, { items, step: 'da', myTurn: true, actions: { ...DECIDE } }), n: 1200 } as ApprovalDetail;
+    expect(allRejected(cut, marks)).toBe(false);
+    const r = footView(cut, meOf('tda'), '2026-12-07', marks).right;
+    expect(r).toMatchObject({ kind: 'decide', approve: '200건 승인 · 1000건 반려' });
+    expect(selfStepText(cut, marks)).toContain('200건 승인');
+    // 다 실린 공통표준 문서 · 다른 문서는 지금처럼
+    expect(allRejected({ ...cut, n: 1000 } as ApprovalDetail, marks)).toBe(true);
+    const plain = doc({ id: 'y' });
+    expect(allRejected(plain, { k1: '사유', k2: '사유' })).toBe(true);
+    expect(allRejected({ ...plain, n: 5 } as ApprovalDetail, { k1: '사유', k2: '사유' })).toBe(true);
   });
   it('마지막 승인 뒤 알림 — 반영을 시작했다고 알린다', () => {
     expect(resultText('approve', mk(), mk({ state: 'queued' }), 0)).toEqual({ text: '승인했습니다. 공통표준 반영을 시작했습니다 — 반영하는 동안은 이 문서를 처리할 수 없습니다', type: 'info' });

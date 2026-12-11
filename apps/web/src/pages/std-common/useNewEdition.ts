@@ -1,7 +1,8 @@
 /**
  * 공통표준 새 판 반영(SC-18)의 상태 · 서버 요청 — 화면(StdCommonPage)이 하나 들고 탭을 오가도 남는다.
  * - 묶음 바꾸기(고르기 · 보완 · 신청)는 한 줄로 차례대로 보낸다 — 앞 응답의 rev를 다음 요청의 If-Match로 쓴다.
- * - 낡은 rev(409)면 묶음 · 행을 다시 읽고 알린다. 읽는 중이면 1초마다, 반영 중이면 5초마다 다시 묻는다.
+ * - 낡은 rev(409)면 묶음 · 행을 다시 읽고 알린다. 읽는 중이면 1초마다, 결재 · 반영 중인 신청이 있으면 3초마다(쓰고 있을 때만) 다시 묻는다.
+ * - 시작한 계정 정체(D-056 epoch)가 바뀌면 줄 서 있던 쓰기를 보내지 않고 늦은 응답도 버린다. 앞선 쓰기가 실패하면 줄 서 있던 신청을 보내지 않는다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,6 +11,8 @@ import type { ApiResult, ClientError, CommonEdition, Me } from '@neodb/api-clien
 import { COMMON_LIMITS, type CommonChange, type CommonKind } from '@neodb/domain';
 import { useApi } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
+import { isActive } from '../../notify/active';
+import { identityEpochNow, useIdentityEpoch } from '../../session/sessionIdentity';
 import { actorRefused } from '../../session/actor';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
@@ -18,11 +21,12 @@ import { useToast } from '../../shell/Toast';
 import { saveBlob } from '../ddl/outputsPort';
 import { ListError } from '../dictionary/fail';
 import { commonPort, type CommonBatch, type CommonRow, type Page, type PickBody, type RowFilter } from './port';
-import { OPEN_TEXT, STALE_REV_TEXT, STALE_TEXT, isApplying, openBatch, submitBlock, submitProblems, uploadBlock, verOfFile } from './newEdition';
+import { HELD_TEXT, OPEN_TEXT, STALE_REV_TEXT, STALE_TEXT, isApplying, openIn, openRef, submitBlock, submitProblems, uploadBlock, verOfFile } from './newEdition';
 import type { Supplement } from './supplement';
 
 const READ_POLL_MS = 1000;
-const APPLY_POLL_MS = 5000;
+/** 진행 중인 신청이 있는 동안 목록을 다시 읽는 간격 — 표준 맞추기 · 모델 흐름 띠와 같다 */
+const OPEN_POLL_MS = 3000;
 export const ROWS_PAGE = 200;
 /** 충돌 · 경고 안내에 싣는 행 수 — 나머지는 보고서(CSV)로 */
 export const ISSUE_ROWS = 100;
@@ -33,7 +37,13 @@ const unwrap = <T,>(r: ApiResult<T>): T => {
   return r.data;
 };
 
-export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEdition | undefined; supps: readonly Supplement[]; here: string }) {
+/** 지금 계정 정체를 잡아 둔다 — 돌려준 함수는 아직 같은 계정인지 */
+const pinIdentity = () => {
+  const epoch = identityEpochNow();
+  return () => epoch === identityEpochNow();
+};
+
+export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolean; current: CommonEdition | undefined; supps: readonly Supplement[]; here: string }) {
   const api = useApi();
   const port = useMemo(() => commonPort(api), [api]);
   const qc = useQueryClient();
@@ -60,17 +70,21 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
       } while (cursor && !seen.has(cursor));
       return out;
     },
-    refetchInterval: (q) => (q.state.data?.some((b) => isApplying(b.apply)) ? APPLY_POLL_MS : false),
   });
   const batches = useMemo(() => list.data ?? [], [list.data]);
-  const open = openBatch(batches);
-  // 반영이 끝나면 지금 판 · 사전이 바뀐다
-  const applying = batches.some((b) => isApplying(b.apply));
-  const wasApplying = useRef(false);
+  const open = openRef(batches, o.seesEnded);
+  // 결재 · 반영이 진행되는 동안 다시 읽고(켜 두기만 한 탭이 세션을 잇지 않게 쓰고 있을 때만), 끝나면 지금 판 · 사전이 바뀐다
+  const running = !!open || batches.some((b) => isApplying(b.apply));
+  const wasRunning = useRef(false);
   useEffect(() => {
-    if (wasApplying.current && !applying) void qc.invalidateQueries({ queryKey: ['dict'] });
-    wasApplying.current = applying;
-  }, [applying, qc]);
+    if (wasRunning.current && !running) void qc.invalidateQueries({ queryKey: ['dict'] });
+    wasRunning.current = running;
+    if (!running) return;
+    const t = setInterval(() => {
+      if (isActive()) void qc.invalidateQueries({ queryKey: listKey }, { cancelRefetch: false });
+    }, OPEN_POLL_MS);
+    return () => clearInterval(t);
+  }, [running, qc, listKey]);
 
   /* ---- 지금 다루는 묶음 — 이 화면에서 올린 것, 없으면 신청 전에 남겨 둔 내 묶음 ---- */
   const [localId, setLocalId] = useState<string | null>(null);
@@ -144,9 +158,21 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
     [qc, batchKey, rowsKey, listKey],
   );
   const chain = useRef<Promise<unknown>>(Promise.resolve());
-  /** 앞 요청이 끝난 뒤 그때의 rev로 보낸다 */
-  const inOrder = <T,>(run: () => Promise<T>): Promise<T> => {
-    const p = chain.current.then(run, run);
+  /** 실패한 쓰기 수 — 줄 서 있던 신청이 그사이 실패가 있었는지 본다 */
+  const failed = useRef(0);
+  /** 앞 요청이 끝난 뒤 그때의 rev로 보낸다. 기다리는 동안 계정이 바뀌었으면 보내지 않고 null */
+  const inOrder = <T,>(run: () => Promise<T>): Promise<T | null> => {
+    const same = pinIdentity();
+    const go = async () => {
+      if (!same()) return null;
+      try {
+        return await run();
+      } catch (e) {
+        failed.current += 1;
+        throw e;
+      }
+    };
+    const p = chain.current.then(go, go);
     chain.current = p.catch(() => undefined);
     return p;
   };
@@ -166,23 +192,26 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
     setBlocked(null);
     setOpt((m) => ({ ...m, ...Object.fromEntries(keys.map((k) => [k, body.picked])) }));
     waiting.current += 1;
+    const same = pinIdentity();
     void inOrder(async () => {
-      try {
-        const r = await port.pick(bid, revOf(bid), body);
-        if (r.ok) {
-          take(r.data);
-          await qc.invalidateQueries({ queryKey: rowsKey(bid) });
-        } else if (r.error.code === 'CONFLICT_STALE_REVISION' || r.error.code === 'CONFLICT_STATE') {
+      const r = await port.pick(bid, revOf(bid), body);
+      if (!same()) return;
+      if (r.ok) {
+        take(r.data);
+        await qc.invalidateQueries({ queryKey: rowsKey(bid) });
+      } else {
+        failed.current += 1;
+        if (r.error.code === 'CONFLICT_STALE_REVISION' || r.error.code === 'CONFLICT_STATE') {
           await reload(bid);
           toast(STALE_REV_TEXT, 'danger');
         } else {
           await reload(bid);
           fail('고르지 못했습니다', r);
         }
-      } finally {
-        waiting.current -= 1;
-        if (!waiting.current) setOpt({});
       }
+    }).finally(() => {
+      waiting.current -= 1;
+      if (!waiting.current) setOpt({});
     });
   };
 
@@ -190,11 +219,12 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
   const uploadIdem = useIdempotency();
   /** 방금 올린 묶음 — 읽기가 끝나면 한 번 알린다 */
   const watch = useRef<{ id: string; again: boolean } | null>(null);
-  const block = uploadBlock({ ver: badVer, current: cur, open: open?.doc ?? null, curDoc: (o.current as { docId?: string | null } | undefined)?.docId ?? null });
+  const block = uploadBlock({ ver: badVer, current: cur, open: openIn(open), curDoc: (o.current as { docId?: string | null } | undefined)?.docId ?? null });
   const upload = async (file: File, ver: string) => {
     if (busy) return;
+    const same = pinIdentity();
     setAsking(null);
-    const deny = uploadBlock({ ver, current: cur, open: open?.doc ?? null });
+    const deny = uploadBlock({ ver, current: cur, open: openIn(open) });
     if (deny) return setBadVer(deny.kind === 'done' ? ver : null);
     setBadVer(null);
     setBusy(true);
@@ -202,6 +232,8 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
       const again = !!batch;
       if (batch) {
         const d = await inOrder(() => port.discard(batch.id, revOf(batch.id)));
+        // 취소를 기다리는 사이 계정이 바뀌었으면 앞 계정의 파일을 새 계정으로 올리지 않는다
+        if (!d || !same()) return;
         if (!d.ok) {
           await reload(batch.id);
           return d.error.code === 'CONFLICT_STALE_REVISION' ? toast(STALE_REV_TEXT, 'danger') : fail('앞에 올린 원본을 취소하지 못했습니다', d);
@@ -209,6 +241,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
       }
       const r = await port.upload(file, ver, uploadIdem.key(JSON.stringify([file.name, file.size, file.lastModified, ver])));
       uploadIdem.settle(r);
+      if (!same()) return;
       setPage([null]);
       setBlocked(null);
       if (!r.ok) {
@@ -251,8 +284,11 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
   const readyId = ready && !ready.stale && o.canCommon && ready.mine ? ready.id : null;
   const sendSupp = (bid: string, s: Supplement) => {
     sent.current.set(s.id, { batch: bid, s });
+    const same = pinIdentity();
     void inOrder(async () => {
       const r = await port.supplement(bid, revOf(bid), s.id, s.values);
+      if (!same()) return;
+      if (!r.ok) failed.current += 1;
       if (r.ok) {
         take(r.data);
         setSuppFail((xs) => xs.filter((x) => x.id !== s.id));
@@ -280,7 +316,9 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
   /* 충돌 검토 보고서 */
   const report = async () => {
     if (!ready) return;
+    const same = pinIdentity();
     const r = await port.conflicts(ready.id);
+    if (!same()) return;
     if (!r.ok) return fail('내려받지 못했습니다', r);
     saveBlob(r.data, r.fileName ?? `충돌검토_공통표준_${roundN}차_${ready.ver}.csv`);
     toast(`충돌 검토 보고서를 내려받았습니다 — ${(ready.counts?.block ?? 0) + (ready.counts?.warn ?? 0)}건`, 'success');
@@ -288,7 +326,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
 
   /* 신청 */
   const submitIdem = useIdempotency();
-  const deny = ready ? submitBlock({ role: o.canCommon, ver: ready.ver, round: roundN, current: cur, open: open?.doc ?? null, picked: ready.picked, blocked: blocked?.n ?? 0, stale: ready.stale, why }) : null;
+  const deny = ready ? submitBlock({ role: o.canCommon, ver: ready.ver, round: roundN, current: cur, open: openIn(open), picked: ready.picked, blocked: blocked?.n ?? 0, stale: ready.stale, why }) : null;
   const submit = async () => {
     if (!ready || busy) return;
     if (deny) {
@@ -298,10 +336,15 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
     }
     const bid = ready.id;
     const body = { round: roundN, why: why.trim() };
+    const same = pinIdentity();
+    const failedBefore = failed.current;
     setBusy(true);
     try {
-      const r = await inOrder(() => port.submit(bid, revOf(bid), body, submitIdem.key(JSON.stringify([bid, revOf(bid), body]))));
-      submitIdem.settle(r);
+      // 앞에 줄 서 있던 쓰기가 실패했으면 사용자가 본 것과 다른 내용이라 보내지 않는다
+      const r = await inOrder(async () => (failed.current === failedBefore ? port.submit(bid, revOf(bid), body, submitIdem.key(JSON.stringify([bid, revOf(bid), body]))) : 'held'));
+      if (r && r !== 'held') submitIdem.settle(r);
+      if (!r || !same()) return;
+      if (r === 'held') return toast(HELD_TEXT, 'danger');
       if (r.ok) {
         void qc.invalidateQueries({ queryKey: ['approvals'] });
         void qc.invalidateQueries({ queryKey: ['std'] });
@@ -319,6 +362,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
       if (r.status === 400 && e.field === 'round' && typeof det?.reason === 'string') return toast(det.reason, 'danger');
       if (r.status === 409 && !actorRefused(r)) {
         await Promise.all([reload(bid), qc.invalidateQueries({ queryKey: ['dict', 'editions'] })]);
+        if (!same()) return;
         if (e.code === 'DICT_BATCH_CHANGED') return toast(`신청하지 않았습니다. ${STALE_TEXT}`, 'danger');
         if (e.code === 'CONFLICT_STALE_REVISION') return toast(STALE_REV_TEXT, 'danger');
         if (e.code === 'CONFLICT_DUPLICATE' && items.length) return toast(`다른 신청에서 신청 중인 항목이 있어 올리지 못했습니다: ${items.join(', ')}`, 'danger');
@@ -332,9 +376,26 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
     }
   };
 
+  // 계정이 바뀌면 앞 계정이 고르던 파일 · 적던 사유 · 묶음을 남기지 않는다
+  const epoch = useIdentityEpoch();
+  const lastEpoch = useRef(epoch);
+  useEffect(() => {
+    if (lastEpoch.current === epoch) return;
+    lastEpoch.current = epoch;
+    watch.current = null;
+    sent.current.clear();
+    setAsking(null);
+    setLocalId(null);
+    setWhy('');
+    setRound(null);
+    setBadVer(null);
+    setBlocked(null);
+    setSuppFail([]);
+  }, [epoch]);
+
   const counts = ready?.counts ?? null;
   return {
-    port, list, batches, openDoc: open?.doc ?? null, openApply: open?.apply ?? null, batch, batchError: gone ? null : bq.error, ready, counts, total: counts ? counts.add + counts.change + counts.retire : null,
+    port, list, batches, openDoc: open?.doc ?? null, openHidden: !!open && !open.doc, openApply: open?.batch.apply ?? null, batch, batchError: gone ? null : bq.error, ready, counts, total: counts ? counts.add + counts.change + counts.retire : null,
     block, round: round ?? String(roundN), roundN, setRound, why, setWhy, fG, fK, setFilter, page, setPage, rows, blockRows, warnRows, opt, pick, takeFile, upload, asking, setAsking, busy, blocked, deny, submit, report,
     suppFail: readyId ? suppFail : [], resendSupps,
   };

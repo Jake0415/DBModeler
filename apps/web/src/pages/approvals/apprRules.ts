@@ -267,8 +267,10 @@ export type Keeps = Readonly<Record<string, true>>;
 const isRej = (it: ApprovalDetail['items'][number], m: Marks) => it.status === 'rejected' || m[it.key] != null;
 export const rejTotal = (d: ApprovalDetail, m: Marks): number => d.items.filter((it) => isRej(it, m)).length;
 export const newMarks = (d: ApprovalDetail, m: Marks): number => d.items.filter((it) => it.status !== 'rejected' && m[it.key] != null).length;
-/** 모든 항목이 반려(표시)됨 — 문서 반려로 처리(목업 417줄) */
-export const allRejected = (d: ApprovalDetail, m: Marks): boolean => d.type === 'dict' && d.items.length > 0 && rejTotal(d, m) === d.items.length;
+/** 문서의 전체 항목 수 — 공통표준 문서는 상세에 앞 1,000건만 실려 전체 수(n)가 더 클 수 있다(T-P3-604) */
+export const itemTotal = (d: ApprovalDetail): number => (commonOf(d) ? Math.max(d.n ?? 0, d.items.length) : d.items.length);
+/** 모든 항목이 반려(표시)됨 — 문서 반려로 처리(목업 417줄). 실리지 않은 항목이 있으면 전부 반려가 아니다 */
+export const allRejected = (d: ApprovalDetail, m: Marks): boolean => d.type === 'dict' && d.items.length > 0 && rejTotal(d, m) === itemTotal(d);
 /** 항목 key에 기대는 이 문서의 추가 항목(아직 표시 · 반려 · 그대로 둠이 아닌 것) — 계약의 dep(먼저 판정할 항목 이름)으로(목업 depsOf 395줄) */
 export function depsOf(d: ApprovalDetail, key: string, m: Marks, keep: Keeps): ApprovalDetail['items'] {
   const base = d.items.find((x) => x.key === key);
@@ -336,7 +338,7 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
   const canApr = a.approve || noFinal;
   const decide = canApr || a.reject;
   const nm = newMarks(d, m);
-  const okN = d.items.length - rejTotal(d, m);
+  const okN = itemTotal(d) - rejTotal(d, m);
   let right: FootRight;
   const lv = liveLinked(d);
   if (commonBusy(d)) {
