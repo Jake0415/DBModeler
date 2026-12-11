@@ -46,11 +46,14 @@ export async function freshWriter(tx: DbTx, actor: Actor, origin: WriteOrigin, p
   return { rctx: ctx, me };
 }
 
-/** 묶음 읽기 — view = 자기 것 또는 excel.viewall, own = 올린 사람만. 잠금(for update)은 쓰기 트랜잭션에서 */
+/** 묶음 읽기 — view = 자기 것 또는 excel.viewall, own = 올린 사람만. 잠금은 쓰기 트랜잭션에서.
+ * 잠금은 FOR NO KEY UPDATE — worker 검증 트랜잭션의 행 INSERT가 외래 키로 묶음 행에 FOR KEY SHARE를 마감까지 쥐므로, FOR UPDATE면 검증 중 취소가
+ * 검증이 끝날 때까지 기다린 뒤 rev가 어긋난다(T-P3-117). 묶음 id는 바꾸지 않으니 이 잠금으로 충분하고, 쓰기끼리는 그대로 서로 기다린다.
+ */
 export async function batchFor(q: Q, me: Actor, id: string, mode: 'view' | 'own', lock = false): Promise<BatchRow> {
   if (!UUID_RE.test(id)) throw notFound();
   const sel = q.select().from(BT).where(eq(BT.id, id));
-  const [b] = lock ? await sel.for('update') : await sel;
+  const [b] = lock ? await sel.for('no key update') : await sel;
   if (!b) throw notFound();
   if (b.by !== me.id && (mode === 'own' || !canUser(baseCtx(), me, 'excel.viewall'))) throw notFound();
   return b;

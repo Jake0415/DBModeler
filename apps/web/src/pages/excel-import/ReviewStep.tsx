@@ -169,7 +169,10 @@ export function ReviewStep(props: ReviewStepProps) {
         if (!r.data.nextCursor) return;
         cursor = r.data.nextCursor;
       }
-    })();
+    })().catch((e: unknown) => {
+      // 화면이 닫히거나 다시 받으면 우리가 취소한 요청이 AbortError로 온다 — 그것만 조용히 넘긴다(T-P3-117)
+      if (!(ac.signal.aborted && (e as { name?: unknown } | null)?.name === 'AbortError')) throw e;
+    });
   };
   useEffect(() => {
     live.current = true;
@@ -246,8 +249,10 @@ export function ReviewStep(props: ReviewStepProps) {
     const h = scroller.current?.clientHeight;
     return h ? Math.min(h, window.innerHeight) : VIEW_ROWS * rowH;
   };
-  const first = Math.max(0, Math.floor(top / rowH) - OVERSCAN);
-  const last = Math.min(vis.length, Math.floor(top / rowH) + Math.ceil(viewH() / rowH) + OVERSCAN);
+  // 거르기 · 검색으로 행이 줄면 앞서 내린 스크롤이 남은 행을 넘는다 — 끝 행까지로 묶는다(T-P3-117). 높이가 줄면 브라우저가 실제 스크롤도 맞춘다
+  const topRow = Math.floor(Math.min(top, Math.max(0, head + vis.length * rowH - viewH())) / rowH);
+  const first = Math.max(0, topRow - OVERSCAN);
+  const last = Math.min(vis.length, topRow + Math.ceil(viewH() / rowH) + OVERSCAN);
   /** 고른 행이 보이게 스크롤(머리 고정 높이만큼 빼고) */
   const reveal = (i: number) => {
     const el = scroller.current;

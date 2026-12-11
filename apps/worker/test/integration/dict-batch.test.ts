@@ -692,6 +692,49 @@ describe('T-P3-111 열 매핑 — 머리글을 읽은 즉시 저장', () => {
   });
 });
 
+describe('T-P3-117 코드값 항목 ID · 검증 중 취소', () => {
+  it('[T-P3-117] 편집용 코드값 파일(서명된 그룹 ID가 행마다 같음) — X-DUPID가 아니고, 이어 간 묶음(저장 행)도 같다. 같은 값은 CV-DUP', async () => {
+    const CB = 'BL-20261201-0917';
+    await q(`insert into intake.dict_baselines (id, kind, by, file_name, items_n) values ($1, 'code', 'tmod', '코드값.xlsx', 1)`, [CB]);
+    await q(`insert into intake.dict_baseline_items (baseline_id, item_id, ver) values ($1, 'C-1', 1)`, [CB]);
+    const s = dictRowSig(KEY, { baselineId: CB, itemId: 'C-1', ver: 1 });
+    const line = (v: string, nm: string, ord: number) => ['성별코드', v, nm, ord, 'C-1', 1, CB, s];
+    const f = await writeBook(t.file(), { 코드값: [['코드', '코드값', '코드값명', '순서', '항목 ID', '버전', '기준본', '행 서명'], line('01', '남', 1), line('02', '여자', 2), line('09', '모름', 3), line('09', '또', 4)] });
+    const id = await newBatch(f, { kind: 'code', baselineId: CB });
+    const want = [['same', null], ['chg', null], ['new', null], ['err', 'CV-DUP']];
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    expect((await rows(id)).map((x) => [x.st, x.rule])).toEqual(want);
+    // 이어 간 묶음 — 저장 행만 다시 판정
+    await q("update intake.dict_batches set status = 'reading', parent_id = $2 where id = $1", [id, await newBatch(f, { kind: 'code' })]);
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    expect((await rows(id)).map((x) => [x.st, x.rule])).toEqual(want);
+  });
+
+  const words = () => writeBook(t.file(), { 단어: [['단어명', '영문약어명', '영문명'], ['수령', 'RCV', 'Receive'], ['발송', 'SND', 'Send'], ['반송', 'RTN', 'Return'], ['회신', 'RPL', 'Reply']] });
+  const cancel = (id: string) => async () => { await q("update intake.dict_batches set status = 'discarded', rev = rev + 1 where id = $1", [id]); };
+
+  it('[T-P3-117][BH-excel-import-038] 판정 중 취소 — 다음 묶음 INSERT에서 멈추고(끝까지 돌지 않음) 넣은 행을 모두 되돌린다', async () => {
+    const id = await newBatch(await words(), { kind: 'word' });
+    const seen: number[] = [];
+    const db = hooked(app.db, 'insert into intake.dict_batch_rows', cancel(id));
+    expect(await runDictBatch(deps({ db, chunkRows: 1, progressEvery: { ms: 0, pct: 0 }, onProgressWrite: (d) => seen.push(d) }), id)).toBe('skipped');
+    expect(seen).toEqual([0]);
+    expect(await rows(id)).toEqual([]);
+    expect(await batch(id)).toMatchObject({ status: 'discarded', rev: '2' });
+  });
+
+  it('[T-P3-117][BH-excel-import-038] 파일을 읽는 중 취소 — 판정을 시작하지 않는다(읽는 동안에도 1초마다 확인)', async () => {
+    const id = await newBatch(await words(), { kind: 'word' });
+    const seen: number[] = [];
+    let clock = 0;
+    const db = hooked(app.db, 'set header_map =', cancel(id));
+    expect(await runDictBatch(deps({ db, now: () => (clock += 2000), onProgressWrite: (d) => seen.push(d) }), id)).toBe('skipped');
+    expect(seen).toEqual([]);
+    expect(await rows(id)).toEqual([]);
+    expect((await batch(id)).status).toBe('discarded');
+  });
+});
+
 describe('사전 일괄 검증 — 10만 행 · 20MB', () => {
   it('[T-P3-102] 데이터 10만 행 — 스트리밍(메모리 상한) · 시간 기록 · 진행률 갱신 간격', async () => {
     // 단어 50개(2음절) — 용어 = 단어 셋 + 번호(형식단어) → 서로 다른 이름 125,000개 중 10만
