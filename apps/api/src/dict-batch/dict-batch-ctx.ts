@@ -14,7 +14,6 @@ import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { hiddenCodeSystems } from '../dict/code-groups.js';
 import { loadCheckEnv } from '../dict/dict-check.ctx.js';
-import type { RowRow } from './dict-batch.sql.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { schema } from '@neodb/db';
 import { inArray } from 'drizzle-orm';
@@ -361,7 +360,9 @@ export async function loadBatchJudge(
   }), env.ctx.types ?? [], o.baselineId ?? null);
   const inputs = rows.map((r, i): DictRowInput => {
     const c = paired[i] ? curById.get(paired[i]!.id) ?? null : null;
-    const keepRule = r.rule && (r.rule === 'X-ZERO' || (r.rule === 'X-DUPID' && kind !== 'code')) && !(r.bad && o.changed?.get(r.n)?.has(r.bad));
+    // 앞 판정의 문구는 지금 볼 수 있는 코드일 때만 다시 쓴다 — X-ZERO 문구에는 코드의 자릿수가 들어 있다(R-28 · T-P3-902 수정 2). 못 보는(없는) 코드는 judgeCode의 ‘없는 코드’ 문구로
+    const seen = kind !== 'code' || !!codes[(r.values.grp ?? '').trim()];
+    const keepRule = seen && r.rule && (r.rule === 'X-ZERO' || (r.rule === 'X-DUPID' && kind !== 'code')) && !(r.bad && o.changed?.get(r.n)?.has(r.bad));
     return resumeMerged({
       // 코드값 행의 항목 ID는 코드 그룹 ID라 한 그룹의 행이 모두 같다 — X-DUPID로 보지 않게 비운다(worker 1차 읽기와 같은 규칙, T-P3-117). 같은 그룹 · 같은 값은 CV-DUP가 잡는다
       kind, n: r.n, r: r.r, values: r.values, itemId: kind === 'code' ? null : r.itemId, itemVer: r.itemVer, cur: c,
@@ -372,23 +373,4 @@ export async function loadBatchJudge(
   const known = new Set(env.ctx.dict.map((d) => `${d.kind}:${d.id}`));
   const ctx: DictBatchCtx = { ...env.ctx, dict: [...env.ctx.dict, ...entries.filter((e) => !known.has(`${e.kind}:${e.id}`))], codes, edits };
   return { ctx, inputs, codeIds, codeParents, codeKept, retired, cur: curById };
-}
-
-/** 사전에 없는 코드 행의 문구 — rules judgeCode와 같은 글(시험이 견준다) */
-export const NO_CODE_WHY = '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요';
-/**
- * 저장된 코드값 행을 보여 주기 전에(R-28 · T-P3-902 수정 1) — 판정한 뒤 보는 사람이 볼 수 없게 된 전용 코드의 행은 없는 코드와 같은 모양으로(사전에서 온 값 · 문구 · 항목 ID를 뺀다).
- * 파일에 적힌 값은 올린 사람 것이라 그대로 둔다.
- */
-export async function maskCodeRows<T extends Pick<RowRow, 'grp' | 'itemId'>>(q: Q, rctx: RulesCtx, me: Actor, kind: DictBatchKindR, rows: readonly T[]): Promise<T[]> {
-  const hide = kind === 'code' ? await hiddenCodeSystems(q, rctx, me) : [];
-  if (!hide.length) return [...rows];
-  const off = sql`c.scope = 'system' and c.target_system = any(${tarr(hide)})`;
-  const names = [...new Set(rows.map((r) => (r.grp ?? '').trim()))], ids = [...new Set(rows.flatMap((r) => (r.itemId ? [r.itemId] : [])))];
-  const got = rowsOf<{ id: string; name: string; hid: boolean }>(await q.execute(sql`select c.id, c.name, (${off}) as hid from dict.codes c
-    where c.id = any(${tarr(ids)}) or c.name = any(${tarr(names)})`));
-  const hidIds = new Set(got.filter((c) => c.hid).map((c) => c.id)), open = new Set(got.filter((c) => !c.hid).map((c) => c.name));
-  const hidNames = new Set(got.filter((c) => c.hid && !open.has(c.name)).map((c) => c.name));
-  return rows.map((r) => (hidNames.has((r.grp ?? '').trim()) || (r.itemId && hidIds.has(r.itemId))
-    ? { ...r, itemId: null, itemVer: null, st: 'err', rule: 'X-CHECK', bad: 'grp', why: NO_CODE_WHY, probs: null, old: null, three: null, cands: null, doc: null, warn: null, word: null } : r));
 }

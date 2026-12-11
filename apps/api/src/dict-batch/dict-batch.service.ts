@@ -24,11 +24,12 @@ import { AppError, fail } from '../common/errors.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
 import { hiddenCodeSystems } from '../dict/code-groups.js';
-import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, maskCodeRows, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
+import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
 import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
 import { verifyBatch } from './dict-batch-verify.js';
+import { hiddenRows, shownOnly, shownRows, shownSt } from './dict-batch-visible.js';
 import {
   BT, HD, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowValues, rowsByN, toBatchDto, toRowDto,
   valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
@@ -107,20 +108,25 @@ export class DictBatchService {
   }
 
   async get(actor: Actor, id: string) {
-    const { me } = await freshMe(this.db, actor, ['dict.view']);
+    const { me, rctx } = await freshMe(this.db, actor, ['dict.view']);
     const b = await batchFor(this.db, me, id, 'view');
+    const h = await hiddenRows(this.db, rctx, me, b);
     const hm = b.headerMap as Record<string, unknown>;
     const headerMap = Array.isArray(hm?.columns) ? { columns: hm.columns, missing: hm.missing ?? [], req: hm.req ?? '', legacy: hm.legacy === true } : null;
     const stale = b.status === 'ready' ? dictBatchStale({ checkVer: b.checkVer, dictRev: Number(b.dictRev) }, await currentBasis(this.db)) : null;
-    return { batch: await batchDto(this.db, b), headerMap, stale };
+    const batch = await batchDto(this.db, b);
+    // 집계도 행 목록과 같은 ‘보이는 분류’로
+    return { batch: h && batch.counts ? { ...batch, counts: await countRows(this.db, b.id, h) } : batch, headerMap, stale };
   }
 
   async listRows(actor: Actor, id: string, raw: Record<string, unknown>): Promise<{ items: DictBatchRowDto[]; nextCursor: string | null; total: number }> {
     const q = parseRowsQuery(raw);
     const { me, rctx } = await freshMe(this.db, actor, ['dict.view']);
     const b = await batchFor(this.db, me, id, 'view');
-    const where: SQL[] = [eq(RW.batchId, b.id)];
-    if (q.st.length) where.push(inArray(RW.st, q.st));
+    // 거르기 · 전체 수 · 쪽은 저장된 분류가 아니라 이 사람에게 보이는 분류로(T-P3-902 수정 2)
+    const h = await hiddenRows(this.db, rctx, me, b);
+    const where: Array<SQL | undefined> = [eq(RW.batchId, b.id), shownOnly(h)];
+    if (q.st.length) where.push(h ? inArray(shownSt(h), q.st) : inArray(RW.st, q.st));
     if (q.q) {
       const like = `%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       where.push(or(sql`${RW.name} ilike ${like}`, sql`${RW.abbr} ilike ${like}`, sql`${RW.v} ilike ${like}`, sql`${RW.nm} ilike ${like}`, sql`${RW.grp} ilike ${like}`)!);
@@ -128,7 +134,7 @@ export class DictBatchService {
     const [{ total }] = (await this.db.select({ total: sql<number>`count(*)::int` }).from(RW).where(and(...where))) as [{ total: number }];
     const rows = await this.db.select().from(RW).where(and(...where, gt(RW.n, q.after))).orderBy(RW.n).limit(q.limit + 1);
     const page = rows.slice(0, q.limit);
-    return { items: (await maskCodeRows(this.db, rctx, me, b.kind, page)).map(toRowDto), nextCursor: rows.length > q.limit ? String(page[page.length - 1]!.n) : null, total: Number(total) };
+    return { items: shownRows(h, page).map(toRowDto), nextCursor: rows.length > q.limit ? String(page[page.length - 1]!.n) : null, total: Number(total) };
   }
 
   /* ---------- 열 매핑 ---------- */
@@ -166,12 +172,15 @@ export class DictBatchService {
       assertRev(b, ifMatch);
       const rows = await rowsByN(tx, b.id, input.edits.map((e) => e.n));
       const byN = new Map(rows.map((r) => [r.n, r]));
+      // 보는 판정(건너뛰는 이유 · 응답)은 보이는 모양으로, 저장은 저장된 행에
+      const h = await hiddenRows(tx, rctx, me, b);
+      const seen = new Map(shownRows(h, rows).map((r) => [r.n, r]));
       const skipped: Array<{ n: number; why: string }> = [];
       const work: Array<{ row: RowRow; edit: FixEdit; values: DictRowValues; fixed: Record<string, string>; changed: Set<string> }> = [];
       for (const e of input.edits) {
-        const row = byN.get(e.n);
-        if (!row) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
-        const why = skipWhy(b.kind, row, e);
+        const row = byN.get(e.n), view = seen.get(e.n);
+        if (!row || !view) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
+        const why = skipWhy(b.kind, view, e);
         if (why) { skipped.push({ n: e.n, why }); continue; }
         const values = { ...rowValues(row) };
         // 자동 병합한 칸의 파일 값(TP3111-01) — fixed(파일 값)에 병합 값이 아니라 파일 값을 남긴다
@@ -217,7 +226,6 @@ export class DictBatchService {
       }
       // 자동 수정 · 찾아 바꾸기: 바꾼 뒤 그 칸이 규칙에 맞지 않으면 건너뜀(목업 FR_SKIP)
       const saved: RowRow[] = [];
-      const out: DictBatchRowDto[] = [];
       for (const w of work) {
         const j = judged.get(w.row.n);
         if (j && (input.source === 'auto' || input.source === 'replace') && j.st === 'err' && j.bad && w.changed.has(j.bad)) {
@@ -230,9 +238,9 @@ export class DictBatchService {
           unuseWhy: w.edit.unuseWhy !== undefined ? w.edit.unuseWhy : w.row.unuseWhy, fixed: Object.keys(w.fixed).length ? w.fixed : null,
         };
         saved.push(next);
-        out.push(toRowDto(next));
       }
-      if (input.preview) return { rev: Number(b.rev), fixRev: b.fixRev, counts: await countRows(tx, b.id), rows: out, skipped };
+      const out: DictBatchRowDto[] = shownRows(h, saved).map(toRowDto);
+      if (input.preview) return { rev: Number(b.rev), fixRev: b.fixRev, counts: await countRows(tx, b.id, h), rows: out, skipped };
       for (const r of saved) {
         const { batchId: _b, n: _n, ...set } = r;
         await tx.update(RW).set(set).where(and(eq(RW.batchId, b.id), eq(RW.n, r.n)));
@@ -249,7 +257,7 @@ export class DictBatchService {
         act: '엑셀 일괄 보정', target: `${b.no}(${b.fileName})`, why: `${input.source} · 행 ${saved.length}건${skipped.length ? ` · 건너뜀 ${skipped.length}건` : ''}`,
         after: { source: input.source, rows: saved.map((r) => r.n).slice(0, 200), fixRev },
       });
-      return { rev, fixRev, counts, rows: out, skipped };
+      return { rev, fixRev, counts: h ? await countRows(tx, b.id, h) : counts, rows: out, skipped };
     };
     return this.db.transaction(run);
   }
@@ -260,7 +268,7 @@ export class DictBatchService {
   private async judgeAll(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, excludeDocId?: string) {
     const rows = await allRows(q, b.id);
     const live = rows.filter((r) => r.st !== 'missing');
-    const missing = rows.filter((r) => r.st === 'missing');
+    const missing = shownRows(await hiddenRows(q, rctx, me, b), rows.filter((r) => r.st === 'missing'));
     const stored = live.map(toStored);
     const { ctx, inputs, codeIds, codeParents, codeKept, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { by: b.by, baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
     const js = (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));

@@ -1413,6 +1413,70 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       expect((await vf('sec-k1')).body).toMatchObject({ total: 2, diff: 2 });
     });
 
+    describe('[R-28] 열람권을 잃은 전용 코드의 저장 행(T-P3-902 수정 2)', () => {
+      const O = () => pg.owner.pool;
+      const grant = () => O().query("insert into iam.user_systems (user_id, system_code) values ('tout', 'RQMS') on conflict do nothing");
+      const revoke = () => O().query("delete from iam.user_systems where user_id = 'tout'");
+      const shown = (r: J) => [r.st, r.rule, r.bad, r.why, r.old, r.itemId];
+      const list = async (id: string, qs = '') => (await req('GET', `/dict-batches/${id}/rows${qs}`, { who: 'tout' })).body as { items: Array<J & { n: number }>; total: number; nextCursor: string | null };
+      const fix = async (id: string, edits: J[], preview = true) => req('POST', `/dict-batches/${id}/fixes`, { who: 'tout', ifMatch: String((await stored(id)).rev), body: { source: 'cell', preview, edits } });
+      const upX = async (rows: unknown[][]) => {
+        const u = await upload('tout', { kind: 'code', mode: 'init' }, { name: 'hid.xlsx', data: await xlsxOf(['코드명', '코드값', '코드값명', '순서'], rows as string[][]) });
+        expect(u.status, u.raw).toBe(202);
+        expect(await work(u.body.id as string)).toBe('ready');
+        return u.body.id as string;
+      };
+      beforeAll(async () => {
+        await O().query("insert into dict.domains (id, src, name, chosung, data_type, length) values ('D-971', 'org', '자릿C2', '', 'CHAR', 2)");
+        await O().query(`insert into dict.codes (id, src, name, abbr, chosung, domain_id, scope, target_system) values
+          ('C-971', 'org', '자릿전용', 'HID_A', '', 'D-971', 'system', 'RQMS'), ('C-972', 'org', '자릿공개', 'HID_B', '', 'D-971', 'common', null)`);
+        await O().query("insert into dict.code_values (code_id, value, meaning, sort) values ('C-971', '01', '비밀이름', 1)");
+      });
+
+      it('[R-28] 01 — 저장된 X-ZERO(자릿수 · 보정값)를 다시 검증 · 미리보기 · 저장 · 목록 · 가이드 어디서도 다시 쓰지 않는다, 볼 수 있으면 그대로 남는다', async () => {
+        await grant();
+        const id = await upX([['자릿전용', 1, '하나', 1], ['없는자릿', 1, '하나', 1]]);
+        expect((await list(id)).items[0]).toMatchObject({ st: 'err', rule: 'X-ZERO', why: expect.stringContaining("'01'") });
+        const edits = [{ n: 1, values: { nm: '또' } }, { n: 2, values: { nm: '또' } }];
+        expect(((await fix(id, edits)).body.rows as J[])[0]).toMatchObject({ rule: 'X-ZERO' });
+        await revoke();
+        for (const preview of [true, false]) {
+          const f = await fix(id, edits, preview);
+          expect(f.status, f.raw).toBe(200);
+          const [a, b] = f.body.rows as J[];
+          expect(shown(a!), `preview ${preview}`).toEqual(shown(b!));
+          expect(f.raw).not.toMatch(/'01'|X-ZERO/);
+        }
+        const l = await list(id);
+        expect(shown(l.items[0]!)).toEqual(shown(l.items[1]!));
+        expect(JSON.stringify(await req('GET', `/dict-batches/${id}/plan`, { who: 'tout' }))).not.toMatch(/'01'|X-ZERO/);
+      });
+
+      it('[R-28] 07 — 분류로 거르기 · 전체 수 · 쪽 나눔 · 묶음 집계가 보이는 분류(err) 기준이고, 못 보는 코드의 ‘빠짐’ 행은 없는 행이다', async () => {
+        await grant();
+        const id = await upX([['자릿전용', '01', '딴이름', 1], ['자릿공개', '01', '하나', 1], ['자릿전용', '02', '둘', 2], ['자릿공개', '02', '둘', 2]]);
+        await pg.owner.db.insert(RW).values({ batchId: id, n: 5, r: null, st: 'missing', itemId: 'C-971', itemVer: 1, grp: '자릿전용', why: '파일에서 빠짐' } as never);
+        const ns = async (qs: string) => { const l = await list(id, qs); return [l.total, l.items.map((r) => [r.n, r.st])]; };
+        expect(await ns('?st=chg')).toEqual([1, [[1, 'chg']]]);
+        await revoke();
+        expect(await ns('')).toEqual([4, [[1, 'err'], [2, 'new'], [3, 'err'], [4, 'new']]]);
+        expect(await ns('?st=chg')).toEqual([0, []]);
+        expect(await ns('?st=missing')).toEqual([0, []]);
+        expect(await ns('?st=new')).toEqual([2, [[2, 'new'], [4, 'new']]]);
+        expect(await ns('?st=err')).toEqual([2, [[1, 'err'], [3, 'err']]]);
+        const p1 = await list(id, '?st=err&limit=1');
+        expect([p1.total, p1.items.map((r) => r.n)]).toEqual([2, [1]]);
+        const p2 = await list(id, `?st=err&limit=1&cursor=${p1.nextCursor!}`);
+        expect([p2.total, p2.items.map((r) => r.n), p2.nextCursor]).toEqual([2, [3], null]);
+        expect(((await req('GET', `/dict-batches/${id}`, { who: 'tout' })).body.batch as J).counts).toMatchObject({ err: 2, new: 2, chg: 0, missing: 0 });
+        const f = await fix(id, [{ n: 5, choice: 'unuse', unuseWhy: '안 씀' }, { n: 1, values: { v: '09' } }]);
+        expect(f.body, f.raw).toMatchObject({ skipped: [{ n: 5, why: '없는 행' }], counts: { err: 2, chg: 0, missing: 0 } });
+        // 다시 볼 수 있으면 저장된 분류 그대로
+        await grant();
+        expect(await ns('?st=chg')).toEqual([1, [[1, 'chg']]]);
+      });
+    });
+
     it('[MD-13] 도메인(수정 1 · 03) — 이름이 아니라 저장된 타입 · 길이 · 소수 길이 · 그룹과 견준다', async () => {
       const O = pg.owner.pool;
       await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
