@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { meOf } from '../fixtures';
 import { renderApp, type Responder } from '../render';
-import { fakeStd } from './stdServer';
+import { fakeStd, ROWS } from './stdServer';
 
 afterEach(cleanup);
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as unknown as T;
 
-async function run(answers: Array<{ status: number; body: unknown }>) {
-  const f = fakeStd(meOf('tmodin'));
+async function run(answers: Array<{ status: number; body: unknown }>, rows = ROWS) {
+  const f = fakeStd(meOf('tmodin'), { rows });
   const sent: Array<{ key: string | null; body: { items: Array<{ name: string; places: unknown[] }> } }> = [];
   const responder: Responder = (url, init) => {
     if (!new URL(url, 'http://x').pathname.endsWith('/api/v1/candidates')) return f.responder(url, init);
@@ -21,11 +21,11 @@ async function run(answers: Array<{ status: number; body: unknown }>) {
   await waitFor(() => expect($('#sd-clear')).not.toBeNull());
   await waitFor(() => expect(document.querySelector('tr select')).not.toBeNull());
   fireEvent.click($('#sd-clear'));
-  const row = [...document.querySelectorAll<HTMLTableRowElement>('#rows tr')].find((r) => r.textContent!.includes('고객수령자명'))!;
-  fireEvent.click(row.querySelector('input[type=checkbox]')!);
+  if (rows !== ROWS) fireEvent.click($('thead input[type=checkbox]'));
+  else fireEvent.click([...document.querySelectorAll<HTMLTableRowElement>('#rows tr')].find((r) => r.textContent!.includes('고객수령자명'))!.querySelector('input[type=checkbox]')!);
   fireEvent.click($('#sd-apply'));
   await waitFor(() => expect($('#mo-apply')).not.toBeNull());
-  expect($('#ap-sum').textContent).toContain('후보 등록 1건');
+  expect($('#ap-sum').textContent).toContain(`후보 등록 ${rows === ROWS ? 1 : rows.length}건`);
   fireEvent.click($('#ap-go'));
   return sent;
 }
@@ -44,9 +44,25 @@ describe('후보 등록 [선택 적용]', () => {
     expect(await screen.findByText('후보 발생 위치 1건을 등록했습니다')).toBeTruthy();
     expect(sent[1]).toEqual(sent[0]);
   });
-  it('권한이 없다는 답(403)은 다시 시도 없이 알린다', async () => {
-    await run([{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '후보를 등록하지 않았습니다. 권한이 없습니다. 담당자에게 문의하세요' } }]);
-    expect(await screen.findByText(/^후보를 등록하지 않았습니다\. 권한이 없습니다/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  it.each([
+    [403, '후보를 등록하지 않았습니다. 권한이 없습니다. 담당자에게 문의하세요', /^후보를 등록하지 않았습니다\. 권한이 없습니다/],
+    [400, '이름은 100자까지입니다', /^후보를 등록하지 않았습니다 — 이름은 100자까지입니다/],
+  ])('거절(%i)도 이유를 보이고 새 키로 다시 시도할 수 있다', async (status, message, shown) => {
+    const sent = await run([{ status, body: { code: status === 403 ? 'FORBIDDEN_SCOPE' : 'VALIDATION_FORMAT', message } }]);
+    expect(await screen.findByText(shown)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('후보 발생 위치 1건을 등록했습니다')).toBeTruthy();
+    expect(sent[1]!.body).toEqual(sent[0]!.body);
+    expect(sent[1]!.key).not.toBe(sent[0]!.key);
+  });
+  it('나눠 보낸 묶음 중 일부만 성공 — 성공한 수는 결과 알림에, 실패한 묶음만 다시 시도', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => ({ ...ROWS[3]!, itemId: `m${i}`, name: `낱말${i}값`, cand: `낱말${i}` }));
+    const sent = await run([{ status: 200, body: { items: [] } }, { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }], many);
+    expect(await screen.findByText(/^후보 발생 위치 100건을 등록했습니다 — 나머지 1건은 등록하지 않았습니다/)).toBeTruthy();
+    expect(await screen.findByText(/후보 발생 위치 100건 등록/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('후보 발생 위치 1건을 등록했습니다')).toBeTruthy();
+    expect(sent.map((x) => x.body.items.flatMap((i) => i.places).length)).toEqual([100, 1, 1]);
+    expect(sent[2]).toEqual(sent[1]);
   });
 });

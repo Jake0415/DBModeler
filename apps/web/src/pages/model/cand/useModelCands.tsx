@@ -11,8 +11,7 @@ import { setAttrStd, transactAtomic, type LiveItems } from '@neodb/model-doc';
 import type { ToastAction } from '../../../shell/Toast';
 import { Icon } from '../../../shell/icons';
 import { actorRefused } from '../../../session/actor';
-import { failureText } from '../../../session/failure';
-import { CAND_KEY, areaCandKey, areaCands, candRegistration } from '../../candidates/candPort';
+import { CAND_KEY, areaCandKey, areaCands, candRegistration, registerFailText } from '../../candidates/candPort';
 import { AUTO_FIX, recordException } from '../../model-confirm/checkWrites';
 import { ExceptionDialog } from '../../model-confirm/ExceptionDialog';
 import { josa } from '../../system/areaRules';
@@ -75,10 +74,9 @@ export function useModelCands(p: ModelCandDeps): ModelCands {
     const go = async (): Promise<void> => {
       const r = await reg.run();
       const toast = live.current.toast;
-      if (!r.ok) {
-        if (actorRefused(r)) return;
-        const again = r.status === 0 || r.status >= 500;
-        toast(failureText('후보를 등록', r.error), 'danger', again ? [{ label: '다시 시도', fn: () => void go() }] : undefined);
+      if (r.failed) {
+        if (actorRefused(r.failed)) return;
+        toast(registerFailText(r), 'danger', [{ label: '다시 시도', fn: () => void go() }]);
         return;
       }
       void qc.invalidateQueries({ queryKey: CAND_KEY });

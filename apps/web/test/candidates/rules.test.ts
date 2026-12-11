@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiClient, Candidate, CandidateDetail } from '@neodb/api-client';
 import * as R from '../../src/pages/candidates/candRules';
-import { areaCands, candRegistration, registerChunks } from '../../src/pages/candidates/candPort';
+import { areaCands, candRegistration, registerChunks, registerFailText } from '../../src/pages/candidates/candPort';
 import { approvedText, dictPlace, waitingWords } from '../../src/pages/model/cand/waiting';
 import { cand } from './server';
 
@@ -37,6 +37,8 @@ describe('주소 · 문구', () => {
   it('처리 실패 — 낡은 판은 다시 읽고 창 유지, 이미 처리됨은 닫기', () => {
     expect(R.decideFailure(409, err('CONFLICT_STALE_REVISION'))).toMatchObject({ reload: true, close: false, text: R.STALE_TEXT });
     for (const reason of ['doc', 'standard', 'state']) expect(R.decideFailure(409, err('CONFLICT_STATE', { reason }))).toMatchObject({ reload: true, close: true });
+    // 아직 읽지 않았는데 ‘다시 읽었다’고 말하지 않는다
+    for (const e of [err('CONFLICT_STALE_REVISION'), err('CONFLICT_STATE', { reason: 'state' })]) expect(R.decideFailure(409, e).text).not.toContain('읽었');
     expect(R.decideFailure(404, err('NOT_FOUND')).close).toBe(true);
     expect(R.decideFailure(403, err('FORBIDDEN')).text).toBe('서버 문구');
     expect(R.decideFailure(500, err('SERVER_INTERNAL')).text).toContain('처리하지 않았습니다');
@@ -57,9 +59,29 @@ describe('등록 포트', () => {
       return keys.length === 2 ? { ok: false, status: 0, error: err('SERVER_INTERNAL') } : { ok: true, status: 200, data: { items: [{}] } };
     });
     const reg = candRegistration({ call } as unknown as ApiClient, Array.from({ length: 101 }, (_, i) => ({ kind: 'word' as const, name: `w${i}` })), () => `k${k++}`);
-    expect((await reg.run()).ok).toBe(false);
-    expect(await reg.run()).toMatchObject({ ok: true, items: [{}, {}] });
+    expect(await reg.run()).toMatchObject({ items: [{}], failed: { status: 0 } });
+    expect(await reg.run()).toMatchObject({ items: [{}], failed: null });
     expect(keys).toEqual(['k0', 'k1', 'k1']);
+  });
+  it('가운데 묶음이 거절돼도 나머지를 보내고, 성공 · 실패 위치 수를 나눠 준다. 확정된 거절(4xx)은 새 키로 다시', async () => {
+    let k = 0;
+    const keys: string[] = [];
+    const call = vi.fn(async (_op: string, o: { headers: Record<string, string> }) => {
+      keys.push(o.headers['Idempotency-Key']!);
+      return keys.length === 2 ? { ok: false, status: 400, error: err('VALIDATION_FORMAT') } : { ok: true, status: 200, data: { items: [{}] } };
+    });
+    const items = Array.from({ length: 201 }, (_, i) => ({ kind: 'word' as const, name: `w${i}`, places: [{ areaId: 'a', ver: 1, entId: 'e', entName: 'E' }] }));
+    const reg = candRegistration({ call } as unknown as ApiClient, items, () => `k${k++}`);
+    const r = await reg.run();
+    expect(r).toMatchObject({ done: 101, left: 100, failed: { status: 400 } });
+    expect(registerFailText(r)).toBe('후보 발생 위치 101건을 등록했습니다 — 나머지 100건은 등록하지 않았습니다 — 서버 문구');
+    expect(await reg.run()).toMatchObject({ done: 100, left: 0, failed: null });
+    expect(keys).toEqual(['k0', 'k1', 'k2', 'k3']);
+  });
+  it('로그인이 끊겼으면(401) 남은 묶음을 보내지 않는다', async () => {
+    const call = vi.fn(async () => ({ ok: false, status: 401, error: err('UNAUTHENTICATED') }));
+    await candRegistration({ call } as unknown as ApiClient, Array.from({ length: 101 }, (_, i) => ({ kind: 'word' as const, name: `w${i}` }))).run();
+    expect(call).toHaveBeenCalledTimes(1);
   });
   it('영역 후보 — 쪽을 끝까지 이어 받고, 실패하면 null', async () => {
     const counts = { all: 2, open: 2, converting: 0, done: 0, rejected: 0, guided: 0 };
@@ -80,6 +102,8 @@ describe('모델 — 기다리는 속성', () => {
     expect(waitingWords(C({ kind: 'term' }), m, 3)).toEqual([]);
     expect(waitingWords(C({ here: here({ attrId: null }) }), m, 3)).toEqual([]);
     expect(waitingWords(C(), ent([{ id: 'a1', name: '다른이름', s: 'unreg' }]), 3)).toEqual([]);
+    // 사전 패널에서 아무 단어나 등록한 위치 — 이름에 그 단어가 없는 속성은 기다리지 않는다
+    for (const state of ['open', 'done'] as const) expect(waitingWords(C({ name: '납기', state }), m, 3)).toEqual([]);
     expect(waitingWords(C(), ent([{ id: 'a1', name: '수령자명', s: 'ex' }]), 3)).toEqual([]);
     expect(waitingWords(C({ state: 'converting', doc: { id: 'REQ-1', visible: true } }), m, 3)).toMatchObject([{ state: '신청 전환', doc: 'REQ-1' }]);
     expect(waitingWords(C({ state: 'done' }), m, 3)[0]!.done).toBe(true);

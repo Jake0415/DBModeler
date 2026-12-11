@@ -75,7 +75,11 @@ export const guideNote = (c: Pick<CandidateDetail, 'requesters' | 'placeCount'>,
 /* ---------- 처리 결과 ---------- */
 export const decidedText = (name: string, what: 'rejected' | 'guided', n: number): string => `${name}: ${STATE_LABEL[what]} — 요청자 ${n}명에게 알림`;
 export const linkedText = (name: string, doc: string): string => `${name} 후보를 ${doc}에 연결했습니다`;
-export const STALE_TEXT = '그사이 후보가 바뀌어 처리하지 않았습니다 — 최신 내용을 다시 읽었으니 확인하고 다시 처리하세요';
+export const STALE_TEXT = '그사이 후보가 바뀌어 처리하지 않았습니다';
+/** 409 뒤 — 새 내용을 실제로 읽은 다음에만 쓰는 안내 · 읽는 중 · 읽기 실패 */
+export const REREAD_TEXT = '최신 내용을 다시 읽었습니다 — 확인하고 다시 처리하세요';
+export const REREADING_TEXT = '최신 내용을 읽는 중입니다';
+export const REREAD_FAILED_TEXT = '최신 내용을 읽지 못했습니다 — 다시 읽은 뒤 처리할 수 있습니다';
 
 /** 처리 실패 — text 안내, reload = 다시 읽기, close = 열린 창 닫기(더는 처리할 수 없음) */
 export function decideFailure(status: number, e: ApiError): { text: string; reload: boolean; close: boolean } {
@@ -84,7 +88,7 @@ export function decideFailure(status: number, e: ApiError): { text: string; relo
     const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
     if (reason === 'doc') return { text: '이 신청에는 연결할 수 없습니다 — 그사이 신청이 끝났거나 항목이 바뀌었습니다', reload: true, close: true };
     if (reason === 'standard') return { text: '안내할 표준이 더는 사용 중이 아닙니다 — 다시 확인하세요', reload: true, close: true };
-    return { text: '그사이 다른 사람이 이 후보를 처리했습니다 — 최신 상태를 다시 읽었습니다', reload: true, close: true };
+    return { text: '그사이 다른 사람이 이 후보를 처리했습니다', reload: true, close: true };
   }
   if (status === 404) return { text: '후보를 찾을 수 없습니다', reload: true, close: true };
   if (status === 403) return { text: e.message, reload: true, close: true };

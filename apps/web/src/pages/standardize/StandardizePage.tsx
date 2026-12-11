@@ -29,7 +29,7 @@ import { bridgeState, leaveTree, publishTree, setTreeHandler, type TreeEvent } f
 import type { EntitySnap } from '@neodb/model-doc';
 import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
 import { candItems } from './candReg';
-import { CAND_KEY, candRegistration } from '../candidates/candPort';
+import { CAND_KEY, candRegistration, registerFailText } from '../candidates/candPort';
 import { CHIPS, HOLD_TEXT, analyzedText, applyFlash, barSummary, chipCount, chipCountsWith, keepAudit, lockText, verTopic, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
@@ -793,23 +793,19 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       entering.current = false;
     }
   };
-  /** 후보 등록 — 등록한 발생 위치 수(실패하면 0 · [다시 시도]가 같은 키로 다시 보낸다) */
+  /** 후보 등록 — 등록한 발생 위치 수. 일부만 성공하면 그만큼 바로 반영하고 나머지는 이유와 [다시 시도](실패한 묶음만) */
   const registerCands = async (list: readonly StdAlignRow[]): Promise<number> => {
     const reg = candRegistration(api, candItems(list, areaId, ver));
     const run = async (): Promise<number> => {
       const r = await reg.run();
-      if (r.ok) {
-        void qc.invalidateQueries({ queryKey: CAND_KEY });
-        return list.length;
-      }
-      if (actorRefused(r)) return 0;
-      const again = r.status === 0 || r.status >= 500;
+      if (r.done) void qc.invalidateQueries({ queryKey: CAND_KEY });
+      if (!r.failed || actorRefused(r.failed)) return r.done;
       const retry = async () => {
         const n = await run();
         if (n) toast(`후보 발생 위치 ${n}건을 등록했습니다`, 'success');
       };
-      toast(failureText('후보를 등록', r.error), 'danger', again ? [{ label: '다시 시도', fn: () => void retry() }] : undefined);
-      return 0;
+      toast(registerFailText(r), 'danger', [{ label: '다시 시도', fn: () => void retry() }]);
+      return r.done;
     };
     setBusy(true);
     try {

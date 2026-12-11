@@ -97,7 +97,7 @@ describe('[SC-14] 후보 큐', () => {
   it('임시 비밀번호 DA — 흐리게 + 이유 [BH-candidates-022]', () => {
     const me = { ...meOf('tda'), pwChangeRequired: true };
     const c = cand();
-    const ui = (m: typeof me) => createElement(QueryClientProvider, { client: new QueryClient() }, createElement(ApiContext.Provider, { value: createApiClient({}) }, createElement(MeContext.Provider, { value: m }, createElement(MemoryRouter, null, createElement(CandidatePanel, { c, loading: false, failed: false, onRetry: () => {}, onClose: () => {} })))));
+    const ui = (m: typeof me) => createElement(QueryClientProvider, { client: new QueryClient() }, createElement(ApiContext.Provider, { value: createApiClient({}) }, createElement(MeContext.Provider, { value: m }, createElement(MemoryRouter, null, createElement(CandidatePanel, { c, loading: false, failed: false, onRetry: async () => true, onClose: () => {} })))));
     render(ui(me));
     for (const b of [screen.getByText('반려'), screen.getByText('단어 신청으로 전환')]) expect(b.getAttribute('aria-disabled')).toBe('true');
     expect($('#cd-foot').textContent).toContain('임시 비밀번호를 바꾼 뒤 처리할 수 있습니다 — 마이페이지에서 바꾸기');
@@ -152,11 +152,54 @@ describe('[SC-14] 후보 큐', () => {
     fireEvent.click($('#crej-go'));
     expect(await screen.findByText(/그사이 후보가 바뀌어 처리하지 않았습니다/)).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('발생 위치 2곳'));
+    expect(await screen.findByText('최신 내용을 다시 읽었습니다 — 확인하고 다시 처리하세요')).toBeTruthy();
+    await waitFor(() => expect($('#crej-go').getAttribute('aria-disabled')).toBeNull());
     expect(($('#crej-why') as HTMLTextAreaElement).value).toBe('사유');
     fireEvent.click($('#crej-go'));
     expect(await screen.findByText(/다른 사람이 이 후보를 처리했습니다/)).toBeTruthy();
     expect(s.st.posts[1]!.headers.get('If-Match')).toBe('5');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('409 뒤 새 내용을 못 읽으면 처리를 모두 막고 [다시 읽기]를 보인다 — 읽은 뒤에만 풀린다', async () => {
+    const s = open(L());
+    await waitFor(() => expect(name()).toBe('수령자'));
+    s.st.fail.push({ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'm', detail: { rev: 5 } } });
+    s.st.getFail.push('network', 'network');
+    s.st.list = s.st.list.map((x) => (x.id === 'c1' ? { ...x, rev: 5, placeCount: 2 } : x));
+    fireEvent.click(foot().getByText('반려'));
+    fireEvent.change($('#crej-why'), { target: { value: '사유' } });
+    fireEvent.click($('#crej-go'));
+    const dlg = () => within(screen.getByRole('dialog'));
+    expect(await dlg().findByText('최신 내용을 읽지 못했습니다 — 다시 읽은 뒤 처리할 수 있습니다')).toBeTruthy();
+    expect(screen.queryByText(/다시 읽었습니다/)).toBeNull();
+    expect($('#crej-go').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click($('#crej-go'));
+    fireEvent.click(dlg().getByRole('button', { name: '다시 읽기' }));
+    await waitFor(() => expect(s.st.getFail).toHaveLength(0));
+    fireEvent.click(await dlg().findByRole('button', { name: '다시 읽기' }));
+    expect(await screen.findByText('최신 내용을 다시 읽었습니다 — 확인하고 다시 처리하세요')).toBeTruthy();
+    expect(s.st.posts).toHaveLength(1);
+    await waitFor(() => expect($('#crej-go').getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click($('#crej-go'));
+    await waitFor(() => expect(s.st.posts).toHaveLength(2));
+    expect(s.st.posts[1]!.headers.get('If-Match')).toBe('5');
+  });
+
+  it('창 없이 처리(연결)하다 409 — 아래 단추가 모두 흐려지고 [다시 읽기]가 보인다', async () => {
+    const t = open([cand({ id: 'c2', similar: { ...std }, openRequest: { docId: 'REQ-2026-0009', itemKey: 'i1' } })]);
+    t.st.fail.push({ status: 409, body: { code: 'CONFLICT_STATE', message: 'm', detail: { reason: 'doc' } } });
+    await screen.findByText('REQ-2026-0009에 연결');
+    t.st.getFail.push({ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } });
+    fireEvent.click(foot().getByText('REQ-2026-0009에 연결'));
+    await foot().findByRole('button', { name: '다시 읽기' });
+    for (const x of ['반려', '기존 표준어 사용 안내', 'REQ-2026-0009에 연결', '단어 신청으로 전환']) expect(foot().getByText(x).getAttribute('aria-disabled'), x).toBe('true');
+    fireEvent.click(foot().getByText('반려'));
+    fireEvent.click(foot().getByText('기존 표준어 사용 안내'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(foot().getByRole('button', { name: '다시 읽기' }));
+    await waitFor(() => expect(foot().getByText('반려').getAttribute('aria-disabled')).toBeNull());
+    expect(foot().getByText('단어 신청으로 전환').getAttribute('href')).toBe('/dictionary?cand=c2');
   });
 
   it('다른 탭에서 사용자가 바뀌었으면 보내지 않는다', async () => {

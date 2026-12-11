@@ -1,7 +1,7 @@
 /**
  * 후보 큐 상세 패널(SC-14 #pn-cand) — 발생 위치 · 유사 표준어 · 처리(반려 · 기존 표준어 안내 · 연결 · 다시 열기 · 신청으로 전환).
  * - 처리는 cand.decide만: 역할 없음 = 안내 문구, 임시 비밀번호 = 흐리게 + 이유(BH-candidates-021 · 022). 서버가 다시 검사한다.
- * - 요청마다 If-Match = 보고 있는 rev. 다른 사람이 위치를 더했거나 처리했으면 409 — 다시 읽고 안내한다(낡은 판이면 창의 입력은 남긴다).
+ * - 요청마다 If-Match = 보고 있는 rev. 다른 사람이 위치를 더했거나 처리했으면 409 — 새 내용을 읽을 때까지 처리를 막고, 못 읽으면 [다시 읽기]를 보인다(낡은 판이면 창의 입력은 남긴다).
  */
 import { useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,7 +21,7 @@ import * as R from './candRules';
 export const PW_WHY = '임시 비밀번호를 바꾼 뒤 처리할 수 있습니다';
 
 /** 후보가 바뀌면 key로 새로 그린다(창 · 입력이 다른 후보로 넘어가지 않게) */
-export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: CandidateDetail | null; loading: boolean; failed: boolean; onRetry(): void; onClose(): void }) {
+export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: CandidateDetail | null; loading: boolean; failed: boolean; /** 이 후보를 다시 읽는다 — 읽었으면 true */ onRetry(): Promise<boolean>; onClose(): void }) {
   const api = useApi();
   const qc = useQueryClient();
   const me = useMeData();
@@ -33,10 +33,19 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const access = accessFor(me, 'cand.decide', today);
+  /** 보고 있는 내용이 낡았다 — 새 내용을 읽을 때까지 모든 처리를 막는다 */
+  const [stale, setStale] = useState<'reading' | 'failed' | null>(null);
+  /** 다시 읽기(409 뒤 · [다시 읽기]) — tell = 읽은 뒤 확인하라고 안내 */
+  const reread = async (tell: boolean) => {
+    setStale('reading');
+    const ok = await onRetry().catch(() => false);
+    setStale(ok ? null : 'failed');
+    if (ok && tell) toast(R.REREAD_TEXT, 'info');
+  };
 
   /** 처리 한 번 — 다른 탭에서 계정이 바뀌었으면 보내지 않는다(BH-035) */
   const decide = async (send: () => Promise<ApiResult<CandidateDecided>>, done?: (d: CandidateDecided) => void) => {
-    if (busyRef.current) return;
+    if (busyRef.current || stale) return;
     busyRef.current = true;
     setBusy(true);
     try {
@@ -54,8 +63,12 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
         }
         const x = R.decideFailure(r.status, r.error);
         if (x.close) setDlg(null);
-        if (x.reload) void qc.invalidateQueries({ queryKey: CAND_KEY });
         toast(x.text, 'danger');
+        if (x.reload) {
+          // 상세는 reread가 읽는다 — 목록 · 영역 후보만 따로 다시 읽게 한다
+          void qc.invalidateQueries({ queryKey: CAND_KEY, predicate: (q) => q.queryKey[1] !== 'one' });
+          await reread(!x.close);
+        }
         return;
       }
       setDlg(null);
@@ -84,7 +97,7 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
         </div>
         <div className="rp-body" id="cd-body">
           {failed && !loading ? (
-            <button type="button" className="btn sm" onClick={onRetry}>
+            <button type="button" className="btn sm" onClick={() => void onRetry()}>
               다시 시도
             </button>
           ) : null}
@@ -114,6 +127,11 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
       () => toast(R.linkedText(c.name, op!.docId), 'success'),
     );
   const reopen = () => void decide(() => api.call('candidatesReopen', at));
+
+  const note = stale ? <StaleNote state={stale} onReread={() => void reread(true)} /> : null;
+  /** 낡은 동안 단추를 흐리게 — 이유는 title */
+  const off = stale ? { 'aria-disabled': true, title: stale === 'reading' ? R.REREADING_TEXT : R.REREAD_FAILED_TEXT } : {};
+  const cls = (x: string) => (stale ? `${x} dim` : x);
 
   let foot: ReactNode;
   if (access.state === 'dim' && c.state === 'open') {
@@ -149,8 +167,9 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
           </Link>
         ) : null}
         <span className="grow" />
+        {note}
         {c.closed ? (
-          <button type="button" className="btn sm" id="c-reopen" aria-disabled={busy || undefined} onClick={reopen}>
+          <button type="button" className={cls('btn sm')} id="c-reopen" aria-disabled={busy || undefined} {...off} onClick={reopen}>
             다시 열기
           </button>
         ) : null}
@@ -159,23 +178,30 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
   else
     foot = (
       <>
-        <button type="button" className="btn danger sm" onClick={() => setDlg('reject')}>
+        {note}
+        <button type="button" className={cls('btn danger sm')} {...off} onClick={() => !stale && setDlg('reject')}>
           반려
         </button>
         {s ? (
-          <button type="button" className="btn sm" onClick={() => setDlg('guide')}>
+          <button type="button" className={cls('btn sm')} {...off} onClick={() => !stale && setDlg('guide')}>
             기존 표준어 사용 안내
           </button>
         ) : null}
         <span className="grow" />
         {op ? (
-          <button type="button" className="btn sm" id="c-link" aria-disabled={busy || undefined} onClick={link}>
+          <button type="button" className={cls('btn sm')} id="c-link" aria-disabled={busy || undefined} {...off} onClick={link}>
             {op.docId}에 연결
           </button>
         ) : null}
-        <Link className="btn primary sm" to={`/dictionary?cand=${encodeURIComponent(c.id)}`}>
-          {kind} 신청으로 전환
-        </Link>
+        {stale ? (
+          <button type="button" className={cls('btn primary sm')} {...off}>
+            {kind} 신청으로 전환
+          </button>
+        ) : (
+          <Link className="btn primary sm" to={`/dictionary?cand=${encodeURIComponent(c.id)}`}>
+            {kind} 신청으로 전환
+          </Link>
+        )}
       </>
     );
 
@@ -255,8 +281,8 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
       <div className="rp-foot" id="cd-foot">
         {foot}
       </div>
-      {dlg === 'reject' && c.state === 'open' ? <RejectDialog c={c} busy={busy} onClose={() => setDlg(null)} onGo={reject} /> : null}
-      {dlg === 'guide' && c.state === 'open' && s ? <GuideDialog c={c} busy={busy} onClose={() => setDlg(null)} onGo={guide} /> : null}
+      {dlg === 'reject' && c.state === 'open' ? <RejectDialog c={c} busy={busy || !!stale} note={note} onClose={() => setDlg(null)} onGo={reject} /> : null}
+      {dlg === 'guide' && c.state === 'open' && s ? <GuideDialog c={c} busy={busy || !!stale} note={note} onClose={() => setDlg(null)} onGo={guide} /> : null}
     </>
   );
 }
@@ -264,8 +290,22 @@ export function CandidatePanel({ c, loading, failed, onRetry, onClose }: { c: Ca
 interface DlgProps {
   c: CandidateDetail;
   busy: boolean;
+  /** 낡은 내용 안내 — 창이 떠 있으면 뒤 패널은 누를 수 없으므로 창 안에도 보인다 */
+  note: ReactNode;
   onClose(): void;
   onGo(why: string): void;
+}
+function StaleNote({ state, onReread }: { state: 'reading' | 'failed'; onReread(): void }) {
+  return (
+    <span className="caption" role="status">
+      <span>{state === 'reading' ? R.REREADING_TEXT : R.REREAD_FAILED_TEXT}</span>{' '}
+      {state === 'failed' ? (
+        <button type="button" className="btn sm" onClick={onReread}>
+          다시 읽기
+        </button>
+      ) : null}
+    </span>
+  );
 }
 function Foot(p: { id: string; cls: string; label: string; blank: boolean; busy: boolean; onClose(): void; onGo(): void }) {
   const off = p.blank || p.busy;
@@ -286,7 +326,7 @@ function Foot(p: { id: string; cls: string; label: string; blank: boolean; busy:
   );
 }
 
-function RejectDialog({ c, busy, onClose, onGo }: DlgProps) {
+function RejectDialog({ c, busy, note, onClose, onGo }: DlgProps) {
   const [why, setWhy] = useState('');
   return (
     <Dialog
@@ -295,6 +335,7 @@ function RejectDialog({ c, busy, onClose, onGo }: DlgProps) {
       head={<h3 id="crej-t">후보 반려 · {c.name}</h3>}
       foot={<Foot id="crej-go" cls="btn danger" label="반려" blank={!why.trim()} busy={busy} onClose={onClose} onGo={() => onGo(why.trim())} />}
     >
+      {note}
       <div className="caption muted u-mb-8">
         발생 위치 {c.placeCount}곳의 요청자 <b>{R.requesterText(c)}</b>에게 앱 알림이 갑니다. 해당 속성은 미준수로 남습니다.
       </div>
@@ -306,7 +347,7 @@ function RejectDialog({ c, busy, onClose, onGo }: DlgProps) {
   );
 }
 
-function GuideDialog({ c, busy, onClose, onGo }: DlgProps) {
+function GuideDialog({ c, busy, note, onClose, onGo }: DlgProps) {
   const s = c.similar!;
   const [msg, setMsg] = useState(() => R.guideMsg(c.name, s));
   return (
@@ -316,6 +357,7 @@ function GuideDialog({ c, busy, onClose, onGo }: DlgProps) {
       head={<h3 id="cstd-t">기존 표준어 사용 안내</h3>}
       foot={<Foot id="cstd-go" cls="btn primary" label="안내하고 후보 닫기" blank={!msg.trim()} busy={busy} onClose={onClose} onGo={() => onGo(msg.trim())} />}
     >
+      {note}
       <div className="field">
         <label htmlFor="cstd-to">안내할 표준</label>
         <select className="input" id="cstd-to">

@@ -630,14 +630,20 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     await selectEntity(p, ids.c);
+    // 사전 패널에서 아무 단어나 등록 — 발생 위치는 적히지만 속성 이름에 없는 단어라 기다리는 것으로 세지 않는다
     await openDict(p);
     await p.getByRole('textbox', { name: '사전 용어 검색' }).fill('P3대기');
     await p.getByRole('button', { name: '후보 등록' }).click();
     await expect(toast(p, '‘P3대기’을 단어 후보로 등록했습니다')).toBeVisible();
+    // 이름에 든 단어는 기다린다
+    const attr = (await serverItems(p, area)).entities.find((e) => e.id === ids.c)!.attrs[0]!;
+    const reg = await p.request.post('/api/v1/candidates', { headers: { 'idempotency-key': randomUUID() }, data: { items: [{ kind: 'word', name: 'CD고객', places: [{ areaId: area, ver: await editVer(p, area), entId: ids.c, entName: 'CD고객', attrId: attr.id, attrName: attr.name }] }] } });
+    expect(reg.status(), await reg.text()).toBe(200);
     await openModel(p, area);
     const band = p.locator('.banner').filter({ hasText: '단어 승인 대기' });
     await expect(band).toContainText(/단어 승인 대기 \d+ — /);
-    await expect(band).toContainText(/단어 ‘P3대기’ 후보 대기: CD고객\./);
+    await expect(band).toContainText(/단어 ‘CD고객’ 후보 대기: CD고객\./);
+    await expect(band).not.toContainText('P3대기');
     await expect(band).toContainText('승인되면 표준이 됩니다. 기다리지 않고 확정 신청하려면 속성을 눌러 건마다 사유를 남기고 예외로 유지하세요.');
     const more = p.locator('#ban-toggle');
     if ((await more.count()) && (await more.getAttribute('aria-expanded')) === 'false') await more.click();
@@ -688,7 +694,7 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
     let e017 = '';
     await seedDoc(p, a017, (d) => (e017 = custOrd(d, 'CE').c));
     const ver = await editVer(p, a017);
-    const word = '승인시험말';
+    const word = 'CE고객';
     const attr = (await serverItems(p, a017)).entities.find((e) => e.id === e017)!.attrs[0]!;
     const reg = await p.request.post('/api/v1/candidates', { headers: { 'idempotency-key': randomUUID() }, data: { items: [{ kind: 'word', name: word, places: [{ areaId: a017, ver, entId: e017, entName: 'CE고객', attrId: attr.id, attrName: attr.name }] }] } });
     expect(reg.status(), await reg.text()).toBe(200);

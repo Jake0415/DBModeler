@@ -13,7 +13,7 @@ import { DICT_KIND_NAME, defaultCheckPolicy } from '@neodb/domain';
 import { lateGuard } from './late';
 import { useApi } from '../../../context';
 import { CAND_KEY } from '../../candidates/candPort';
-import { CAND_REFUSED, candBannerHead, candBannerRest, candReason, candRefused, dropCand, markCand, withCandLinks, type CandOpen } from './candLink';
+import { CAND_REFUSED, candBannerHead, candBannerRest, candLinkBlock, candReason, candRefused, dropCand, markCand, withCandLinks, type CandOpen } from './candLink';
 import { useIdempotency } from '../../../lib/idempotency';
 import { authRedirect } from '../../../session/authRedirect';
 import { exitState } from '../../../session/sessionExit';
@@ -636,7 +636,7 @@ function PanelBody(props: PanelProps) {
   }, [rowsSig]);
 
   // 신청
-  const block = basketBlock(rows) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
+  const block = basketBlock(rows) ?? candLinkBlock(rows, !!props.canLink) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
   const submitting = useRef(false);
   const submit = async () => {
     // 잠금(TP2204-02) — 검사 · 신청을 기다리는 동안 두 번째 누름은 무시한다(버튼도 비활성)
@@ -684,7 +684,7 @@ function PanelBody(props: PanelProps) {
     }
     const probsNow = P ?? local;
     const needDupNow = lrows.some((r) => (probsNow[r.key] ?? []).some(isDupWarn));
-    const blockNow = basketBlock(lrows) ?? checkReason(latest.reason) ?? (needDupNow && !latest.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
+    const blockNow = basketBlock(lrows) ?? candLinkBlock(lrows, !!props.canLink) ?? checkReason(latest.reason) ?? (needDupNow && !latest.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
     if (blockNow) {
       toast(blockNow, 'danger');
       return;

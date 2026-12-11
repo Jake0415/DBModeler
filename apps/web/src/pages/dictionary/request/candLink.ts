@@ -41,11 +41,17 @@ export function candLinksOf(rows: readonly BasketRow[], canDecide: boolean): Lin
   const out: Links = [];
   for (const r of rows) {
     const m = r.cand;
-    if (!m || typeof m.id !== 'string' || r.op !== 'add' || r.kind !== m.kind || r.name !== m.name || seen.has(m.id) || out.length >= 100) continue;
+    if (!m || typeof m.id !== 'string' || r.op !== 'add' || r.kind !== m.kind || r.name !== m.name || seen.has(m.id)) continue;
     seen.add(m.id);
     out.push({ candId: m.id, itemKey: r.key });
   }
   return out;
+}
+/** 계약 한도 — 신청 한 건의 후보 연결 100건. 넘으면 조용히 버리지 않고 신청을 막는 이유 */
+export const CAND_LINK_MAX = 100;
+export function candLinkBlock(rows: readonly BasketRow[], canDecide: boolean): string | null {
+  const n = candLinksOf(rows, canDecide).length;
+  return n > CAND_LINK_MAX ? `후보 연결은 한 번에 ${CAND_LINK_MAX}건까지입니다(지금 ${n}건) — 바구니를 나눠 신청하세요` : null;
 }
 export function withCandLinks(body: ApprovalCreate, rows: readonly BasketRow[], canDecide: boolean): ApprovalCreate {
   const candLinks = candLinksOf(rows, canDecide);

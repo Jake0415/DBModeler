@@ -50,10 +50,10 @@ async function open(list: Candidate[], o: { who?: string; post?: Array<{ status:
 
 describe('단어 후보', () => {
   it('[BH-model-067][BH-model-125][BH-model-126] 후보 대기 수 · 띠 · 속성 이름 → 예외 창 → 기록하면 띠가 사라진다', async () => {
-    await open([cand({ name: '고객말', here: here('a-cnm', '고객명') }), cand({ id: 'x2', name: '딴말', state: 'converting', doc: { id: 'REQ-1', visible: true }, here: [{ ...here('a-cnm', '고객명')[0]!, ver: 2 }] })]);
+    await open([cand({ name: '고객', here: here('a-cnm', '고객명') }), cand({ id: 'x2', name: '객명', state: 'converting', doc: { id: 'REQ-1', visible: true }, here: [{ ...here('a-cnm', '고객명')[0]!, ver: 2 }] })]);
     await waitFor(() => expect($('#c-cand').textContent).toBe('1'));
     expect(screen.getByRole('link', { name: /후보 대기/ }).getAttribute('href')).toBe('/candidates');
-    expect($('#ban-left-t').textContent).toBe('단어 승인 대기 1 — 단어 ‘고객말’ 후보 대기: 고객.고객명승인되면 표준이 됩니다. 기다리지 않고 확정 신청하려면 속성을 눌러 건마다 사유를 남기고 예외로 유지하세요.');
+    expect($('#ban-left-t').textContent).toBe('단어 승인 대기 1 — 단어 ‘고객’ 후보 대기: 고객.고객명승인되면 표준이 됩니다. 기다리지 않고 확정 신청하려면 속성을 눌러 건마다 사유를 남기고 예외로 유지하세요.');
     fireEvent.click(within($('#ban-left')).getByRole('button', { name: '고객.고객명' }));
     const dlg = screen.getByRole('dialog', { name: '표준 예외로 유지' });
     expect(dlg.textContent).toContain('고객.고객명');
@@ -63,13 +63,14 @@ describe('단어 후보', () => {
     expect(toasts().some((t) => t.includes('예외로 기록했습니다'))).toBe(true);
   });
   it('조회 전용에는 띠가 없다 · 수는 보인다', async () => {
-    await open([cand({ name: '고객말', here: here('a-cnm', '고객명') })], { who: 'tda' });
+    await open([cand({ name: '고객', here: here('a-cnm', '고객명') })], { who: 'tda' });
     await waitFor(() => expect($('#c-cand').textContent).toBe('1'));
     expect($('#ban-left')).toBeNull();
   });
   it('[BH-model-017] 승인된 후보 — 속성을 조합 가능으로 바꾸고 한 번 알린다', async () => {
-    await open([cand({ name: '고객말', state: 'done', here: here('a-cnm', '고객명') })]);
-    await waitFor(() => expect(toasts()).toContain('후보 ‘고객말’ 승인 — 속성 1건을 표준 맞추기에서 다시 판정하세요'));
+    // ‘고객말’은 같은 속성이 발생 위치지만 이름에 들어 있지 않아 바꾸지도 알리지도 않는다
+    await open([cand({ name: '고객', state: 'done', here: here('a-cnm', '고객명') }), cand({ id: 'x2', name: '고객말', state: 'done', here: here('a-cnm', '고객명') })]);
+    await waitFor(() => expect(toasts()).toContain('후보 ‘고객’ 승인 — 속성 1건을 표준 맞추기에서 다시 판정하세요'));
     expect($('#ban-left')).toBeNull();
     expect(toasts().filter((t) => t.includes('승인 —'))).toHaveLength(1);
   });

@@ -292,7 +292,7 @@ export function CandidatesPage() {
           </div>
         </div>
         <aside className={sel ? 'rpanel open' : 'rpanel'} id="pn-cand" aria-label="후보 상세">
-          <CandidatePanel key={sel ?? ''} c={c} loading={!!sel && !c && detail.isFetching} failed={!!sel && !c && detail.isError && !gone} onRetry={() => void detail.refetch()} onClose={closePanel} />
+          <CandidatePanel key={sel ?? ''} c={c} loading={!!sel && !c && detail.isFetching} failed={!!sel && !c && detail.isError && !gone} onRetry={async () => (await detail.refetch()).isSuccess} onClose={closePanel} />
         </aside>
       </div>
     </>

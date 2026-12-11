@@ -2,6 +2,8 @@
  * 후보 등록 · 영역 후보 읽기 — 모델 화면 · 표준 맞추기 · 후보 큐가 같이 쓴다(api-client candidates 조각).
  */
 import type { ApiClient, CandRegisterItem, CandRegistered, Candidate, CandidatePage, ClientError } from '@neodb/api-client';
+import { actorRefused } from '../../session/actor';
+import { failureText } from '../../session/failure';
 
 export const CAND_KEY = ['candidates'] as const;
 export const areaCandKey = (uid: string, areaId: string) => [...CAND_KEY, 'area', uid, areaId] as const;
@@ -24,25 +26,58 @@ export function registerChunks(items: readonly CandRegisterItem[]): CandRegister
   return out;
 }
 
-export type RegisterResult = { ok: true; items: CandRegistered['items'] } | { ok: false; status: number; error: ClientError };
+export interface RegisterResult {
+  /** 이번 시도에서 등록한 후보 */
+  items: CandRegistered['items'];
+  /** 이번 시도에서 등록한 발생 위치 수 */
+  done: number;
+  /** 아직 등록하지 못한 발생 위치 수 */
+  left: number;
+  /** 첫 실패 — 모두 끝났으면 null */
+  failed: { status: number; error: ClientError } | null;
+}
 
 /**
- * 후보 등록(candidatesRegister) 한 번의 시도 — 묶음마다 멱등 키 하나를 정해 두고, 실패 뒤 run()을 다시 부르면 끝난 묶음은 건너뛰고
- * 같은 키 · 같은 본문으로 이어서 보낸다(결과를 모르는 실패를 다시 보내도 두 번 등록되지 않는다).
+ * 후보 등록(candidatesRegister) — 묶음마다 멱등 키 하나. 한 묶음이 실패해도 나머지는 보내고(로그인이 끊겼거나 계정이 바뀌었으면 멈춘다),
+ * 성공한 것과 실패한 것을 나눠 돌려준다. run()을 다시 부르면 끝난 묶음은 건너뛰고 실패한 묶음만 다시 보낸다 —
+ * 결과를 모르는 실패(네트워크 · 5xx)는 같은 키(두 번 등록되지 않게), 거절이 확정된 실패(4xx)는 새 키로(같은 키면 앞 거절이 그대로 돌아온다).
  */
 export function candRegistration(api: ApiClient, items: readonly CandRegisterItem[], newKey: () => string = () => crypto.randomUUID()): { run(): Promise<RegisterResult> } {
-  const chunks = registerChunks(items).map((c) => ({ items: c, key: newKey(), done: null as CandRegistered['items'] | null }));
+  const places = (c: readonly CandRegisterItem[]) => c.reduce((n, x) => n + (x.places?.length ?? 0), 0);
+  let chunks = registerChunks(items).map((c) => ({ items: c, key: newKey() }));
   return {
     async run() {
+      const out: RegisterResult = { items: [], done: 0, left: 0, failed: null };
+      const left: typeof chunks = [];
+      let stop = false;
       for (const c of chunks) {
-        if (c.done) continue;
-        const r = await api.call('candidatesRegister', { body: { items: c.items }, headers: { 'Idempotency-Key': c.key } });
-        if (!r.ok) return { ok: false, status: r.status, error: r.error };
-        c.done = r.data.items;
+        const r = stop ? null : await api.call('candidatesRegister', { body: { items: c.items }, headers: { 'Idempotency-Key': c.key } });
+        if (r?.ok) {
+          out.items.push(...r.data.items);
+          out.done += places(c.items);
+          continue;
+        }
+        out.left += places(c.items);
+        left.push(r && r.status >= 400 && r.status < 500 ? { ...c, key: newKey() } : c);
+        if (!r) continue;
+        out.failed ??= { status: r.status, error: r.error };
+        if (r.status === 401 || actorRefused(r)) {
+          stop = true;
+          out.failed = { status: r.status, error: r.error };
+        }
       }
-      return { ok: true, items: chunks.flatMap((c) => c.done ?? []) };
+      chunks = left;
+      return out;
     },
   };
+}
+
+/** 실패 알림 — 등록한 수 · 못 한 수 · 이유. 거절(4xx)은 서버 문구를 그대로 보인다 */
+export function registerFailText(r: RegisterResult): string {
+  const { status, error } = r.failed!;
+  const plain = status >= 400 && status < 500 && error.message.split(/\.\s+/).length < 3;
+  const text = plain ? `후보를 등록하지 않았습니다 — ${error.message}` : failureText('후보를 등록', error);
+  return r.done ? text.replace(/^후보를 등록/, `후보 발생 위치 ${r.done}건을 등록했습니다 — 나머지 ${r.left}건은 등록`) : text;
 }
 
 /** 이 영역에서 나온 후보 전부(상태 구분 없이 · here 포함)와 상태별 수. 읽지 못하면 null */

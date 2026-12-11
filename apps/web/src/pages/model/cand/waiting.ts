@@ -1,7 +1,7 @@
 /**
  * 모델 화면의 단어 후보(BH-model-017 · 080 · 125) 순수 규칙 — 목업 model.html 221 ~ 226 · 467 ~ 471 · 525 ~ 537 · 2779 ~ 2782.
  * 기다리는 속성 = 이 영역의 발생 위치(candidatesList?area의 here)가 이 버전의 살아 있는 속성을 가리키고, 그 속성이 등록 때 이름 그대로이며
- * 아직 미등록(unreg)인 것. 이름을 고쳤거나 표준 · 예외가 된 속성은 더는 기다리지 않는다.
+ * 그 단어를 이름에 쓰고 아직 미등록(unreg)인 것. 이름을 고쳤거나 표준 · 예외가 된 속성은 더는 기다리지 않는다.
  */
 import type { CandPlaceInput, Candidate } from '@neodb/api-client';
 import type { EntitySnap, LiveItems } from '@neodb/model-doc';
@@ -33,7 +33,8 @@ export function waitingWords(cands: readonly Candidate[], items: Pick<LiveItems,
       if (h.ver !== ver || !h.attrId) continue;
       const e = byId.get(h.entId);
       const a = e?.attrs.find((x) => x.id === h.attrId);
-      if (!e || !a || a.name !== h.attrName || (a.s && a.s !== 'unreg')) continue;
+      // 발생 위치는 사전 패널에서 아무 단어로나 적힐 수 있다(dictPlace) — 이름에 그 단어가 든 속성만 기다린다
+      if (!e || !a || a.name !== h.attrName || !a.name.includes(c.name) || (a.s && a.s !== 'unreg')) continue;
       attrs.push({ entityId: e.id, entityName: e.name, attrId: a.id, attrName: a.name });
     }
     if (attrs.length) out.push({ word: c.name, state: STATE_LABEL[c.state], doc: c.state === 'open' ? null : docIdOf(c), done: c.state === 'done', attrs });

@@ -19,6 +19,13 @@ describe('candLinks', () => {
     expect(C.withCandLinks(body, [marked], false)).toBe(body);
     expect(C.withCandLinks(body, [marked], true).candLinks).toHaveLength(1);
   });
+  it('100건을 넘으면 조용히 버리지 않고 막는다 — 100건까지 · 권한이 없으면 막지 않는다', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...marked, key: `k${i}`, cand: { ...marked.cand!, id: `c${i}` } }));
+    expect(C.candLinksOf(many(101), true)).toHaveLength(101);
+    expect(C.candLinkBlock(many(100), true)).toBeNull();
+    expect(C.candLinkBlock(many(101), false)).toBeNull();
+    expect(C.candLinkBlock(many(101), true)).toBe('후보 연결은 한 번에 100건까지입니다(지금 101건) — 바구니를 나눠 신청하세요');
+  });
   it('다른 이름 · 종류로 담은 행에는 후보를 적지 않는다', () => {
     expect(marked.cand).toEqual({ id: 'c1', name: '수령자', kind: 'word' });
     for (const r of [row({ name: 'x' }), row({ kind: 'term' })]) expect(C.markCand(r, open).cand).toBeUndefined();
