@@ -13,5 +13,6 @@
 | BH-dictionary-042 | P6 | 8 ~ 30일 전에 바뀐 사전 항목을 화면 · API로 만들 수단이 없음(E2E에서 DB 직접 넣기 금지) |
 
 - ‘제외’ = 목업과 제품의 구조가 달라 일어나지 않는 동작(D-070과 같은 방식, assign.json의 exempt).
+- ‘제외’ = 목업과 제품의 구조가 달라 일어나지 않는 동작(D-070과 같은 방식, assign.json의 exempt).
 - 이미 통과 시험이 있는 행의 남은 조각(BH-_shell-089 서브타입, BH-_shell-103 참조 가져오기)은 P5 후속으로 둔다.
 - 되돌리는 방법: docs/impl/trace/assign.json에서 그 행을 지우고 `npm run trace:extract`.

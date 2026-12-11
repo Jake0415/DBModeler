@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "ac5f0a28049cf97ff471f0825e287b8d5bb30c25158fd52f9b86c7f0e9ff4499",
+ "inputsHash": "07d99fcce8c7a53e73f0afb97d0f2e9367b22f23fb488ad0c8508165f18553ce",
  "rows": [
   {
    "id": "DG-R01",
@@ -5931,13 +5931,15 @@
    "states": [
     "model.html"
    ],
-   "verify": "e2e",
+   "verify": "exempt",
+   "exemptReason": "구조 차이 — 캔버스 760 + 트리 240이 안 들어가는 폭은 제품 최소 폭보다 좁음",
    "source": "docs/impl/trace/behaviors/_shell.json",
-   "phase": "P6",
+   "phase": "P3",
    "tasks": [
-    "P6:제외 행 정리"
+    "T-P1-07",
+    "T-P3-703"
    ],
-   "note": "D-114 — 제품 최소 폭에서 만들 수 없음"
+   "decision": "D-114"
   },
   {
    "id": "BH-_shell-111",
@@ -17280,11 +17282,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/dictionary.json",
-   "phase": "P3",
+   "phase": "P6",
    "tasks": [
-    "T-P3-009"
+    "P6:제외 행 정리"
    ],
-   "note": "장부 G6B08 — F-305 필터 팝오버 · 최근 변경 계약"
+   "note": "D-114 — 변경 시각 자료를 만들 수단 없음"
   },
   {
    "id": "BH-dictionary-043",
@@ -49061,13 +49063,14 @@
    "states": [
     "standardize.html"
    ],
-   "verify": "e2e",
+   "verify": "exempt",
+   "exemptReason": "구조 차이 — 표준 제외 규칙은 rules의 고정 규칙(STD_NA_RULES)이라 추가 신청을 받을 곳이 없음(목업 행도 ‘목업에서 확인 필요’)",
    "source": "docs/impl/trace/behaviors/standardize.json",
-   "phase": "P3",
+   "phase": "P2",
    "tasks": [
-    "T-P3-018"
+    "T-P2-504"
    ],
-   "note": "D-094 덧붙임 2 — 제품 결함"
+   "decision": "D-114"
   },
   {
    "id": "BH-standardize-036",
@@ -49525,13 +49528,14 @@
    "states": [
     "standardize.html?as=kim&area=rq"
    ],
-   "verify": "e2e",
+   "verify": "exempt",
+   "exemptReason": "구조 차이 — 용어 자동분석 결과를 서버가 바로 모델에 반영해 미반영 상태가 생기지 않음(T-P3-603)",
    "source": "docs/impl/trace/behaviors/standardize.json",
-   "phase": "P3",
+   "phase": "P2",
    "tasks": [
-    "T-P3-603"
+    "T-P2-504"
    ],
-   "note": "장부 G6B14 — 용어 자동분석 마법사"
+   "decision": "D-114"
   },
   {
    "id": "BH-standardize-059",
