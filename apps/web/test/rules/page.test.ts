@@ -207,12 +207,13 @@ describe('모델 · 명명 규칙', () => {
     expect(text('#n-prev')).toContain('RISKRSPNSCMPTNYMD');
     click('[data-nsc][value="_"]');
     expect(text('#n-prev')).toContain('금액N18_2');
+    click('[data-nsc][value=","]'); // ‘_’는 도메인명 허용 기호와 어긋나 충돌(F-1186 — 아래 ‘설정 충돌’)
     click('[data-ndb][value="postgresql"]');
     for (const k of ['composeLvl', 'endsWithFormatWordLvl', 'splitSuspectLvl', 'entitySuffixLvl']) {
       click(`[data-nlvl="${k}"][data-v="off"]`);
       expect($(`[data-nlvl="${k}"][data-v="off"]`).getAttribute('aria-checked')).toBe('true');
     }
-    expect(text('#r-bar-t')).toContain('7건 변경');
+    expect(text('#r-bar-t')).toContain('6건 변경');
     click('[data-rk="term"]');
     click('[data-tog="term-abbr"]');
     click('#ex-term-abbr [data-ch="lower"]');
@@ -248,6 +249,27 @@ describe('설정 충돌 · 저장 막대', () => {
     await waitFor(() => expect($('#row-term-abbr').className).toContain('hl'));
     expect($('#ex-term-abbr')).toBeTruthy();
     expect(text('#row-term-abbr')).toContain('충돌');
+  });
+  it('소수점 기호를 _ 로 바꾸면 도메인명이 막는다고 알리고 저장을 막는다 — [해당 규칙 수정]에서 _ 를 허용하면 풀린다(F-1186)', async () => {
+    await open();
+    click('[data-nsc][value="_"]');
+    expect(text('#conf')).toContain('도메인 소수점 구분자 ‘_’를 도메인명이 허용하지 않습니다 — 소수점이 있는 도메인이 모두 차단됩니다');
+    expect($('#r-save').getAttribute('aria-disabled')).toBe('true');
+    click('#r-save');
+    expect($('#rc-ok')).toBeNull();
+    click('[data-fix="domain-name"]');
+    await waitFor(() => expect($('#ex-domain-name')).toBeTruthy());
+    expect(text('#row-domain-name')).toContain('충돌');
+    // 그 규칙에서 _ 를 허용하면 충돌이 사라지고 저장할 수 있다
+    const under = $<HTMLButtonElement>('#ex-domain-name [data-sym="_"]');
+    expect([under.disabled, under.getAttribute('aria-pressed')]).toEqual([false, 'false']);
+    fireEvent.click(under);
+    expect($('#ex-domain-name [data-sym="_"]').getAttribute('aria-pressed')).toBe('true');
+    expect($('#conf')).toBeNull();
+    expect(text('#row-domain-name')).not.toContain('충돌');
+    expect($('#r-save').getAttribute('aria-disabled')).not.toBe('true');
+    await toDialog();
+    await ready();
   });
   it('되돌리기 · 기본값 복원', async () => {
     await open({ server: { policies: [pol(3), pol(4, bodyWith((b) => (b.fields.word.abbr.max = 8)))] } });

@@ -61,6 +61,16 @@ describe('머리 · 요약 · 표', () => {
     expect(document.querySelector('#area-a2')!.textContent).toContain('(확정본 없음)');
     expect(document.querySelector('#area-a3')!.textContent).toContain('확정 v3');
   });
+  it('[BH-system-076] 검토 중 영역 — 배지 아래 결재 문서 번호(system.html 146). 서버가 번호를 주지 않으면(볼 수 없는 사람) 그리지 않음', async () => {
+    const review = { ver: 1, state: 'review' as const, baseVer: null, rev: 1, work: null };
+    const f = fakeCatalog(meOf('tmod'), [ERP], [area({ id: 'd1', name: '보임', reviewStep: 'da', version: review, reviewDocId: 'REQ-2026-0042' }), area({ id: 'd2', name: '숨김', reviewStep: 'da', version: review })]);
+    renderApp('/system?system=ERP', f.responder);
+    await waitFor(() => expect(document.querySelector('#area-d2')).not.toBeNull());
+    const st = (id: string) => document.querySelector(`#area-${id}`)!.children[1]!;
+    expect(st('d1').querySelector('.caption.faint.mono')!.textContent).toBe('REQ-2026-0042');
+    expect(st('d1').querySelector('.badge')!.nextElementSibling!.textContent).toBe('REQ-2026-0042');
+    expect(st('d2').querySelector('.mono')).toBeNull();
+  });
   it('[BH-system-021] 행 빈 곳 클릭 → /model?area=<id>', async () => {
     await open('tmod');
     fireEvent.click(document.querySelector('#area-a2 td:nth-child(3)')!);

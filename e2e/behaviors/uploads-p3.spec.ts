@@ -82,11 +82,12 @@ test('[BH-uploads-002][BH-uploads-003][BH-uploads-009][BH-uploads-017] 내 묶�
   expect(await page.locator('#ub tr[data-b]').evaluateAll((t) => t.map((x) => x.getAttribute('data-b')))).toEqual([others.id, mine.id]);
 });
 
-test('[BH-uploads-018] 볼 권한 없는 남의 묶음 ID — ‘다른 사람이 올린 업로드입니다’ 안내', async ({ page, accountAuth }) => {
-  test.fixme(true, '서버 · 계약 필요(F-1112): GET /dict-batches/{id}가 볼 수 없는 묶음에 없는 ID와 같은 404 NOT_FOUND를 준다(계약 조각의 판단 — 있는지 알리지 않음). 화면은 둘을 가를 수 없다. 필요한 것 = 남의 묶음이면 403(또는 404 detail.reason), 아니면 동작 목록 정정(UX)');
+test('[BH-uploads-018] 볼 권한 없는 남의 묶음 ID — 있는지 알리지 않고(없는 번호와 같은 안내) 올린 사람 · DA만 볼 수 있다고 안내', async ({ page, accountAuth }) => {
   await login(page, accountAuth, 'tmodin');
-  await page.goto(`/uploads?b=${others.id}`);
-  await expect(pn(page)).toContainText('다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.');
+  for (const id of [others.id, '00000000-0000-4000-8000-000000000000']) {
+    await page.goto(`/uploads?b=${id}`);
+    await expect(pn(page)).toContainText(`${id} 업로드를 찾을 수 없습니다. 다른 사람이 올린 업로드는 올린 사람과 DA만 볼 수 있습니다.`);
+  }
 });
 
 test('[BH-uploads-004][BH-uploads-005][BH-uploads-006][BH-uploads-007][BH-uploads-008][BH-uploads-013][BH-uploads-014][BH-uploads-016][BH-uploads-019][BH-uploads-020][BH-uploads-021][BH-uploads-023][BH-uploads-033] 검색 · 상태 칩 · 상세 패널', async ({ page, accountAuth, baseURL }) => {
@@ -168,7 +169,6 @@ test('[BH-uploads-010][BH-uploads-012][BH-uploads-022][BH-uploads-026][BH-upload
 });
 
 test('[BH-uploads-028] [보류 행 다시 검증] — 모두 아직 대기면 새 묶음을 만들지 않는다', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '서버 필요: POST /dict-batches/{id}/revalidate {holds:true}가 기다리는 문서가 모두 결재 중이어도 새 묶음을 만든다(apps/api dict-batch.service.ts 411 ~ 414). 화면은 409 CONFLICT_STATE detail { holds, ready: 0 }을 받으면 이 문구를 낸다(UploadsPage.tsx 272) — 서버가 그 409를 주면 푼다');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '모두대기.xlsx', await withHold('대기', 'WJE'));
   await submitApi(a, b.id, '모두 대기');
@@ -184,6 +184,11 @@ test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '보류만.xlsx', await withHold('보만', 'WJF'));
   await submitApi(a, b.id, '보류만');
+  // 앞선 신청을 끝낸다(반려) — 모두 결재 중이면 새 묶음을 만들지 않는다(BH-uploads-028)
+  const d = await apiLogin(baseURL!, 'tda');
+  const wait = await ok<{ rev: number }>(await d.get(`/api/v1/approvals/${seed.waitDoc.id}`), seed.waitDoc.id);
+  await ok(await d.post(`/api/v1/approvals/${seed.waitDoc.id}/reject`, { headers: { 'If-Match': String(wait.rev) }, data: { why: '앞선 신청 정리' } }), '앞선 신청 반려');
+  await d.dispose();
   const cur = await getBatch(a, b.id);
   const r = await a.post(`/api/v1/dict-batches/${b.id}/revalidate`, { headers: { 'If-Match': String(cur.rev), 'idempotency-key': `t109-${b.id}` }, data: { holds: true } });
   const nb = await settled(a, (await ok<Batch>(r, '보류 다시 검증')).id);
@@ -194,13 +199,13 @@ test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만
 });
 
 test('[BH-uploads-027][BH-uploads-031] 앞선 신청이 끝난 뒤 [보류 행 다시 검증]으로 새 묶음을 이어 받는다', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '서버 · 계약 필요: 토스트의 ‘신청 가능 a · 아직 대기 b’ 건수가 revalidate 응답에 없다(화면은 ‘보류 n행 다시 검증 — 새 묶음 …’만 낸다). 또 T-P3-111 뒤로 신청된 묶음의 보류는 이력으로 남아 waitDiff가 0이 되지 않으므로(apps/worker dict-batch-holds.ts busy) 아래 poll(0)도 그때 함께 고친다');
+  // 앞 시험이 seed.waitDoc을 끝냈으니 앞선 신청을 새로 낸다. 신청된 묶음의 보류 수는 이력으로 남는다(T-P3-111)
+  const waitDoc = await changeWord(baseURL!, seed.found.wait, '다시 먼저 신청한 설명', 'none', 'tmodin');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '이어받기.xlsx', await withHold('이어', 'WJL'));
   expect(b.counts?.waitDiff).toBe(1);
   await submitApi(a, b.id, '이어 받기');
-  await approveAll(baseURL!, seed.waitDoc.id);
-  await expect.poll(async () => (await getBatch(a, b.id)).counts?.waitDiff, { timeout: 60_000 }).toBe(0);
+  await approveAll(baseURL!, waitDoc.id);
   await login(page, accountAuth, 'tmodin');
   await page.goto(`/uploads?sel=${b.id}`);
   await page.locator('#hold-re').click({ timeout: 10_000 });
@@ -279,6 +284,9 @@ test('[BH-approvals-122][BH-approvals-163][BH-uploads-036][BH-uploads-037][BH-ex
 test('[BH-uploads-011][BH-uploads-024] 검증 뒤 사전이 바뀐 임시 저장 묶음 — 재검증 필요', async ({ page, accountAuth, baseURL }) => {
   await changeWord(baseURL!, seed.found.stale, '재검증을 부르는 변경');
   await login(page, accountAuth, 'tmodin');
+  // 상세를 열지 않은 목록에서도 보인다(F-1025)
+  await page.goto('/uploads');
+  await expect(tr(page, mine).getByText('재검증 필요')).toBeVisible();
   await page.goto(`/uploads?sel=${mine.id}`);
   await expect(tr(page, mine).getByText('재검증 필요')).toHaveAttribute('title', '검증 뒤 검수 기준·사전이 바뀜');
   await expect(pn(page)).toContainText('검증 뒤 검수 기준 또는 사전이 바뀌었습니다 — [이어서 작업]에서 다시 검증해야 신청할 수 있습니다. 화면에서 고친 값은 유지됩니다.');

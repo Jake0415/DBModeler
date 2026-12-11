@@ -1,7 +1,7 @@
 /**
  * 시스템 홈(SC-30) 순수 규칙 — 목업 system.html pageInit(89줄 ~) · app.js workLabel(710줄).
  * - 상태 배지 · 작성 상태 칩 6개(FB-3 — T-P2-G6F12c)는 응답의 version.work · tables · reviewStep · submittedAt을 @neodb/rules workLabel · workStateOf에 넣은 결과로:
- *   작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중(단계) · 확정 v{n}. 검토 중 문서 번호는 영역 응답에 칸이 없어 그리지 않는다(보고)
+ *   작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중(단계) · 확정 v{n}. 검토 중이면 그 아래 문서 번호(reviewDocId — 볼 수 있는 사람에게만 실린다)
  * - 권한 판정은 @neodb/rules canUser 하나로(session/access) — 역할상 못 하면 숨김, 지금만 못 하면 흐리게 + 이유(R-17)
  * - 응답 오류 문구는 목업 그대로(013 · 029 · 032), 그 밖은 domain 문구 · §11.2 실패 문구
  */

@@ -84,6 +84,9 @@ export function policyConflicts(b: PolicyBody): PolicyConflict[] {
   }
   if (ta.lvl !== 'off' && (wa.special === 'all' ? ta.special !== 'all' : wa.special.some((c) => lacks(ta, c)))) add('block', '단어 영문약어명에서 허용한 특수문자를 용어 영문약어명이 허용하지 않습니다', 'term', 'abbr');
   if (wa.max && ta.max && wa.max * 4 + 3 > ta.max) add('warn', `단어 영문약어명 ${wa.max}자 × 4개 + 구분자 3자 = ${wa.max * 4 + 3}자 — 용어 영문약어명 최대 길이 ${ta.max}자를 넘을 수 있습니다`, 'term', 'abbr');
+  // 소수점 기호(F-1186) — 이름은 그 기호로 만들어지므로 도메인명이 허용하지 않으면 소수 도메인이 모두 걸린다(domain.name.chars). 목업에는 없는 충돌
+  const dn = b.fields.domain.name, dot = b.naming.scaleSep;
+  if (dn.lvl !== 'off' && lacks(dn, dot)) add(dn.lvl, `도메인 소수점 구분자 ‘${dot}’를 도메인명이 허용하지 않습니다 — ${dn.lvl === 'block' ? '소수점이 있는 도메인이 모두 차단됩니다' : '소수점이 있는 도메인마다 경고가 나옵니다'}`, 'domain', 'name');
   const [dbName, dbMax] = b.dbms === 'postgresql' ? ['PostgreSQL', 63] : ['Oracle', 30];
   for (const k of ['entity', 'attr'] as const) {
     const { r, nm } = physOf(k);

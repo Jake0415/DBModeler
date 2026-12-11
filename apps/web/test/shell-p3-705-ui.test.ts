@@ -51,6 +51,19 @@ describe('상단 바 · 사용자 메뉴', () => {
     expect(a.querySelector('.tlate')!.getAttribute('title')).toBe('기한을 넘긴 결재가 있습니다');
   });
 
+  it.each<[string, { org?: string; mail?: string }, string | null]>([
+    ['둘 다', { org: '데이터정책팀', mail: 'tda@test.local' }, '데이터정책팀 · tda@test.local'],
+    ['소속이 빔', { org: '', mail: 'tda@test.local' }, 'tda@test.local'],
+    ['칸이 없음(옛 서버)', {}, null],
+  ])('[BH-_shell-039] 사용자 메뉴 머리 — ‘{소속} · {메일}’ · %s', async (_n, extra, want) => {
+    const base = server('tda');
+    renderApp('/', (url, init) => (url.endsWith('/api/v1/auth/me') ? { status: 200, body: { ...meOf('tda'), ...extra } } : base(url, init)));
+    fireEvent.click(await userBtn());
+    const who = screen.getByRole('menu', { name: '사용자 메뉴' }).querySelector('.who')!;
+    expect(who.querySelector('b')!.textContent).toBe('시험 DA');
+    expect(who.querySelector('.caption')?.textContent ?? null).toBe(want);
+  });
+
   it('[BH-_shell-040][BH-_shell-041][BH-_shell-042][BH-_shell-045][BH-_shell-050] 사용자 메뉴 — 내 신청 건수 · 테마 · 제품 정보(본 버전 기록) · 버전 줄', async () => {
     renderApp('/', server('tmodin'));
     const b = await userBtn();
