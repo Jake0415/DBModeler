@@ -5,11 +5,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { createDb, type Db } from '@neodb/db';
-import { DICT_BATCH_LIMITS, defaultCheckPolicy, dictBatchTokenBody } from '@neodb/domain';
+import { createDb, saveRulePolicy, writeOutbox, type Db } from '@neodb/db';
+import { DICT_BATCH_LIMITS, defaultCheckPolicy, defaultPolicyBody, dictBatchTokenBody } from '@neodb/domain';
+import { PgBoss } from 'pg-boss';
 import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
-import { createDictBatchDbs, runDictBatch, type DictBatchDeps } from '../../src/jobs/dict-batch.js';
+import { runtimeBossOptions } from '../../src/boss.js';
+import { installWorkerSchema } from '../../src/install.js';
+import { createIntakeOutboxHandler, createIntakeReadJob } from '../../src/intake/read-model-def.js';
+import { createRegistry, type JobDefinition } from '../../src/jobs/registry.js';
+import { createLogger } from '../../src/log.js';
+import { createDictBatchDbs, createDictBatchJob, DICT_BATCH_JOB, enqueueDictBatch, runDictBatch, type DictBatchDeps, type DictBatchJobData } from '../../src/jobs/dict-batch.js';
 import { WORKER_DEFAULTS } from '../../src/config.js';
 import { dispatchOutbox } from '../../src/jobs/outbox.js';
 import { createNotifyHandlers } from '../../src/notify/handlers.js';
@@ -423,6 +429,54 @@ describe('사전 일괄 검증 — 수정 2(재리뷰 1 높음 · 교착)', () =
     expect(await within(releaseHoldsForDoc(holdDb, 'DR-5'), 15_000)).toEqual({ batches: 1, rejudged: 0, released: 0 });
     expect([Number((await batch(id)).fix_rev), await holds(id), (await rows(id))[0]!.st]).toEqual([before + 1, [], 'chg']);
   }, 40_000);
+});
+
+describe('T-P3-302 수정 2 — 실행 중인 검증 작업이 다음 회차를 막지 않는다', () => {
+  it('[04] 마감 직후 보류 해제가 다시 검증을 요청하면 — 앞 작업이 아직 실행 중이어도 다음 회차가 큐에 들어가 끝까지 돈다, 같은 회차는 한 번만', async () => {
+    const job = createDictBatchJob(() => deps());
+    await installWorkerSchema({ ownerUrl: pg.uri('neodb_owner'), appRole: 'neodb_app', registry: createRegistry([job as JobDefinition<never>]), log: createLogger({ write: () => true }) });
+    const boss = new PgBoss(runtimeBossOptions(pg.uri('neodb_app')));
+    boss.on('error', () => {});
+    await boss.start();
+    try {
+      await q("delete from dict.item_reservations where item_id = 'T-2'"); // 홀로 돌려도 같은 출발
+      await reserve('DR-6', 6);
+      const f = await writeBook(t.file(), { 용어: [TERM_HEAD, ['주문일자', '일자C8', '또 바꾼 설명', 'ORDR_YMD', 'T-2', 2, BL, sig('T-2', 2)]] });
+      const id = await newBatch(f, { baselineId: BL });
+      const send = async (rev: number) => app.db.transaction((tx) => writeOutbox(tx, { bizKey: `dictbatch:${id}:read:${rev}`, topic: 'intake.read', payload: { dictBatchId: id } }));
+      const handlers = { 'intake.read': createIntakeOutboxHandler({ getSender: () => boss, getDb: () => app.db, job: createIntakeReadJob(() => { throw new Error('x'); }), dict: (x) => enqueueDictBatch(app.db, boss, job, x) }) };
+      const dispatch = () => dispatchOutbox(app.pool, { handlers });
+      /** 이 묶음의 작업 상태 */
+      const jobs = async () => (await q<{ state: string }>("select state from pgboss.job where name = $1 and data->>'batchId' = $2 order by created_on", [DICT_BATCH_JOB, id])).map((x) => x.state);
+      await send(1);
+      await dispatch();
+      const [first] = await boss.fetch<DictBatchJobData>(DICT_BATCH_JOB);
+      // 판정 뒤 · 마감 전에 — 기다리던 문서가 끝나고 검수 기준이 바뀐다. 마감 직후 보류 해제가 묶음을 다시 읽는 중으로 돌린다
+      const db = hooked(app.db, 'insert into intake.dict_batch_holds', async () => {
+        await withdraw('DR-6');
+        const body = defaultPolicyBody();
+        body.fields.code.valueName.max = 90;
+        expect(await owner.db.transaction((tx) => saveRulePolicy(tx, { expectVer: 3, body: body as unknown as Record<string, unknown>, changes: [{ k: 'code', f: 'valueName', label: '코드값 이름', from: '', to: '' }], what: '시험', why: '', by: 'tmod', byName: '모델러' }))).toMatchObject({ ok: true, ver: 4 });
+      });
+      expect(await runDictBatch(deps({ db }), first!.data.batchId)).toBe('ready');
+      expect([(await batch(id)).status, await jobs()]).toEqual(['reading', ['active']]);
+
+      await dispatch();
+      await enqueueDictBatch(app.db, boss, job, id); // 같은 회차를 다시 받아도(멱등)
+      expect(await jobs()).toEqual(['active', 'created']);
+      // 앞 회차의 작업이 다시 불려도(재시도) 새 회차를 건드리지 않는다
+      await job.handler(first!.data, { signal: new AbortController().signal, retryCount: 1 } as never);
+      expect((await batch(id)).status).toBe('reading');
+      await boss.complete(DICT_BATCH_JOB, first!.id);
+      const [second] = await boss.fetch<DictBatchJobData>(DICT_BATCH_JOB);
+      await job.handler(second!.data, { signal: new AbortController().signal, retryCount: 0 } as never);
+      await boss.complete(DICT_BATCH_JOB, second!.id);
+      const b = await batch(id);
+      expect([b.status, b.check_ver, (await rows(id))[0]!.st, await holds(id), await jobs()]).toEqual(['ready', 4, 'chg', [], ['completed', 'completed']]);
+    } finally {
+      await boss.stop({ graceful: false });
+    }
+  }, 60_000);
 });
 
 describe('[ARCH-13.5] T-P3-702 검증 끝 알림(job.done)', () => {

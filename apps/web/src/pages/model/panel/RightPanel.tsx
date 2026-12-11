@@ -175,7 +175,7 @@ export function AreaSummary({ ctx }: { ctx: ModelCtx }) {
       {ctx.items.entities
         .filter((e) => badCount(e) > 0)
         .map((e) => (
-          <button key={e.id} type="button" className="cand" data-goto={e.id} onClick={() => sendTree({ type: 'select', area: ctx.area.id, kind: 'entity', id: e.id, fit: true })}>
+          <button key={e.id} type="button" className="cand" data-goto={e.id} onClick={() => sendTree({ type: 'select', area: ctx.area.id, kind: 'entity', id: e.id, fit: true, jump: true })}>
             <span className="grow">{e.name}</span>
             <span className="badge b-warning">{badCount(e)}</span>
           </button>

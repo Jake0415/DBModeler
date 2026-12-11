@@ -18,7 +18,7 @@ export interface PublishTargetRow { docId: string; itemKey: string; kind: DictKi
 export async function readUnpublished(db: Q): Promise<PublishTargetRow[]> {
   return db
     .select({
-      docId: docItems.docId, itemKey: docItems.key, kind: docItems.kind, itemId: sql<string | null>`coalesce(${docItems.itemId}, ${docItems.after}->>'id')`,
+      docId: docItems.docId, itemKey: docItems.key, kind: sql<DictKindDb>`${docItems.kind}`, itemId: sql<string | null>`coalesce(${docItems.itemId}, ${docItems.after}->>'id')`,
       name: sql<string>`coalesce(${docItems.after}->>'name', ${docItems.name})`, act: docItems.op,
     })
     .from(docItems)

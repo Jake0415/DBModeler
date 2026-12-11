@@ -234,7 +234,7 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-173] 모델 확정 문서 — 제출 사본이 신청 뒤 삭제된 용어를 쓰면 항목 탭 위 ‘신청 뒤 삭제된 표준 1건 — {엔터티.속성} … 표준 연결 끊김(미준수)’ 경고 · 재검사 미준수 수에 포함', async ({ page, accountAuth }) => {
-    P3('삭제 용어 = 연결 끊김 — D-091 덧붙임 17 · 19(F-809, worker 판정 문맥 purged) P3');
+    P3('제품에 없음 — 결재 문서 화면에 ‘신청 뒤 삭제된 표준 n건’ 경고가 없다(apps/web · apps/api에 문구 없음, 2026-12-11 확인). 모델 화면의 연결 끊김은 T-P3-015a로 들어왔다 · F-809');
     const mod = await apiLogin(base(), 'tmod');
     const docId = await submitArea(mod, area2, 'P3COVB 확정 신청').finally(() => mod.dispose());
     const t = find(TU2.name);

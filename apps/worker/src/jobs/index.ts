@@ -11,6 +11,7 @@ import { loadJudgeConfig, loadWorkerConfig, WORKER_DEFAULTS } from '../config.js
 import { createJudgeBuildJob, JUDGE_BUILD, judgeBuildKey } from '../judge/build.js';
 import { createJudgeScanJob } from '../judge/scan.js';
 import { createJudgeOutboxHandler, startJudgeWake, type JudgeWake } from '../judge/wake.js';
+import { createRuleImpactJob, RULE_IMPACT, RULE_IMPACT_CHANNEL } from '../judge/rules-impact.js';
 import { createJudgeApprHandler } from '../judge/notify.js';
 import { chainHandlers, createNotifyHandlers } from '../notify/handlers.js';
 import { createNotifyPurgeJob } from '../notify/purge.js';
@@ -77,6 +78,10 @@ const dictHolds = createDictHoldHandler(appDb);
 /** 연관 재진단(T-P3-202b) — outbox dict.applied의 rediag */
 const dictRediag = createDictRediagJob(() => ({ db: judgeDb() }));
 
+/** 검수 기준 영향 미리보기(T-P3-302) — 행 잠금 트랜잭션 + 읽기 트랜잭션 = 작업 하나에 연결 2개. 잠금을 쥔 채 읽기 연결을 기다리다 막히지 않게 동시 실행 수의 두 배 */
+let ruleImpactDb: Db | undefined;
+const ruleImpact = createRuleImpactJob(() => ({ db: (ruleImpactDb ??= createDb(dbUrl(), tableDefPoolSize() * 2).db), log: judgeLog }));
+
 /** 알림(T-P3-702) 전용 drizzle(앱 계정) — outbox 처리기 · 보관 정리 */
 let notifyDbInst: Db | undefined;
 const notifyDb = (): Db => (notifyDbInst ??= createDb(dbUrl(), 2).db);
@@ -102,11 +107,13 @@ export const productionJobs: readonly JobDefinition<never>[] = [
   dictBatch as JobDefinition<never>,
   dictRediag as JobDefinition<never>,
   createNotifyPurgeJob(notifyDb) as JobDefinition<never>,
+  ruleImpact as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;
 let exportWake: ChannelWake | undefined;
 let judgeWake: JudgeWake | undefined;
+let impactWake: ChannelWake | undefined;
 
 export const productionRegistry = () => createRegistry(productionJobs, {
   bind: (s) => {
@@ -117,6 +124,8 @@ export const productionRegistry = () => createRegistry(productionJobs, {
     exportWake ??= startExportWake({ url: dbUrl(), onWake: () => s.send(TABLE_DEF_JOB, {}, {}), log: outputsLog });
     // T-P2-502 — 판정 훑기: LISTEN neodb_judge_wake + 주기 보내기(JUDGE_SCAN_INTERVAL_SEC)
     judgeWake ??= startJudgeWake({ url: dbUrl(), sender: s, intervalSec: loadJudgeConfig(process.env).scanIntervalSec, log: judgeLog });
+    // T-P3-302 — 검수 기준 영향 미리보기 요청을 바로 계산한다(1분 cron은 안전망)
+    impactWake ??= startExportWake({ url: dbUrl(), channel: RULE_IMPACT_CHANNEL, label: '검수 기준 영향', appName: 'neodb-worker-impact-wake', onWake: () => s.send(RULE_IMPACT, {}, {}), log: judgeLog });
   },
   unbind: async () => {
     await wake?.stop();
@@ -125,6 +134,8 @@ export const productionRegistry = () => createRegistry(productionJobs, {
     exportWake = undefined;
     await judgeWake?.stop();
     judgeWake = undefined;
+    await impactWake?.stop();
+    impactWake = undefined;
     sender = undefined;
   },
 });

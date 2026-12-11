@@ -22,6 +22,10 @@ installActorHeader();
 const envFile = join(__dirname, '.env');
 if (typeof process.loadEnvFile === 'function' && existsSync(envFile)) process.loadEnvFile(envFile);
 
+// 사전 엑셀 행 서명 키(F-991) — 값이 없을 때만 넣는 시험 전용 고정값이다(운영 키가 아니다 · 운영에 쓰지 않는다). api(webServer)와 시험이 띄우는 worker가
+// 이 프로세스의 env를 물려받아 같은 키를 쓴다. 키가 없으면 편집용 파일의 항목 ID를 믿지 않아 충돌 · 빠짐 시험(S-23)이 성립하지 않는다.
+process.env.DICT_ROW_SIG_KEY ||= 'e2e-only-dict-row-sig-key';
+
 // collab 변수(T-P2-G6E — F-574 · F-621 · F-616): 값이 없을 때만 채운다(실행 명령 · .env 값 우선). 시험 프로세스 · webServer(api · web)가 같은 값을 받는다.
 // 작업자 프로세스도 이 설정을 다시 읽어 같은 값(이미 env 에 있음)을 쓰고, 비워진 test-results 의 비밀 파일만 다시 만든다.
 applyCollabEnv(process.env, __dirname);

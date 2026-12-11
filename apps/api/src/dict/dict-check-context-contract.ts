@@ -351,6 +351,7 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
     "type": "object",
     "additionalProperties": false,
     "required": [
+      "id",
       "name",
       "fw",
       "group",
@@ -358,6 +359,9 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
     ],
     "description": "@neodb/domain CheckClass",
     "properties": {
+      "id": {
+        "type": "string"
+      },
       "name": {
         "type": "string"
       },
@@ -721,6 +725,14 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
           },
           "splitSuspectLvl": {
             "$ref": "#/components/schemas/DictRuleLevel"
+          },
+          "scaleSep": {
+            "type": "string",
+            "enum": [
+              ",",
+              "_"
+            ],
+            "description": "도메인 이름을 만들 때 쓰는 소수점 기호(@neodb/rules domainNameFrom · domainNameOf) — 없으면 쉼표"
           }
         }
       },

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { apiError, type Actor, type DictChangeRow } from '@neodb/domain';
+import { apiError, type Actor, type ApprItemKind, type DictChangeRow } from '@neodb/domain';
 import { listDictChanges } from '@neodb/db';
 import { canUser, dictChangeFields, dictChangeSince, hasBlocking, type PermId } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -83,7 +83,7 @@ export class DictCheckService {
     const r = await listDictChanges(this.db, { words: q.words, act: q.act, since, offset: q.offset, limit: q.limit });
     // docVisible(F-437 · T-P3-005) — 번호는 사전 변경 내역 공개 범위(번호만 허용), 링크는 그 결재 문서를 볼 수 있을 때만
     const seen = await docsVisibleTo(this.db, actor.id, r.items.map((x) => x.docId));
-    const items: Array<DictChangeRow & { reqName: string | null; byName: string | null; docVisible: boolean }> = r.items.map((x) => ({
+    const items: Array<Omit<DictChangeRow, 'kind'> & { kind: ApprItemKind; reqName: string | null; byName: string | null; docVisible: boolean }> = r.items.map((x) => ({
       at: x.at, item: x.item, itemId: x.itemId, kind: x.kind, act: x.act, origin: x.origin, ver: x.ver, fields: dictChangeFields(x.before, x.after),
       docId: x.docId, req: x.req, reqName: x.reqName, by: x.by, byName: x.byName, pub: x.pub, docVisible: !!x.docId && seen.get(x.docId) === true,
     }));
