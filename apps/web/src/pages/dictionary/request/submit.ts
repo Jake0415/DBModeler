@@ -4,11 +4,11 @@
  */
 import { ROLE_NAME, type Role } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
-import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError } from '@neodb/domain';
+import { APPR_REASON_MAX, APPR_REASON_MIN, type ApiError } from '@neodb/domain';
 import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
 import { actorRefused } from '../../../session/actor';
-import { orderRows, type Basket, type BasketRow } from './basket';
+import { BASKET_KIND_NAME, orderRows, type Basket, type BasketRow } from './basket';
 import { afterOf } from './values';
 
 /** 사유 — 앞뒤 공백 제외 1 ~ 1,000자. 통과면 null */
@@ -24,7 +24,7 @@ export function checkReason(s: string): string | null {
 export function requestTitle(rows: readonly BasketRow[]): string {
   const L = orderRows(rows);
   if (!L.length) return '';
-  const kinds = [...new Set(L.map((r) => DICT_KIND_NAME[r.kind]))].join('·');
+  const kinds = [...new Set(L.map((r) => BASKET_KIND_NAME[r.kind]))].join('·');
   const act = L.every((r) => r.op === 'change') ? '변경' : L.every((r) => r.op === 'add') ? '등록' : '등록 · 변경';
   return `${kinds} ${L[0]!.name}${L.length > 1 ? ` 외 ${L.length - 1}건` : ''} ${act}`;
 }
@@ -48,11 +48,21 @@ export const FIELD_KEY: Readonly<Record<string, string>> = {
   '보안 속성': 'security',
 };
 
+/**
+ * 도메인분류 항목 — 계약 ApprovalClassItem(domain-groups 조각) 그대로: 항목 키 없이 id · ver, 사용 중지는 사유.
+ * 생성 클라이언트의 신청 항목 형에는 서버(T-P3-302)가 병합된 뒤 들어온다.
+ */
+function classItem(r: BasketRow): DictRequestItem {
+  const ref = r.op === 'add' ? {} : { id: r.id, ver: r.ver };
+  return { kind: 'class', op: r.op, ...ref, name: r.name, ...(r.op === 'retire' ? { why: (r.why ?? '').trim() } : { after: afterOf(r) }) } as unknown as DictRequestItem;
+}
+
 /** 신청 본문(계약 ApprovalCreate) — 의존 순서, 변경은 바뀐 칸만, 약어 중복 사유는 새 단어에 */
 /** dupKeys = 약어 중복 사유를 실을 행(비슷한 약어 경고가 있는 행 — F-374). 없으면 새 단어 모두 */
 export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: string, basket: string, dupKeys?: ReadonlySet<string>): ApprovalCreate {
   const dup = dupWhy.trim();
   const items = orderRows(rows).map((r): DictRequestItem => {
+    if (r.kind === 'class') return classItem(r);
     const o: DictRequestItem = { key: r.key, kind: r.kind, op: r.op, name: r.name };
     if (r.op !== 'add') {
       if (r.id !== undefined) o.itemId = r.id;

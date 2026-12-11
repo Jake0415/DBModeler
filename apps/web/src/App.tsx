@@ -15,6 +15,7 @@ import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
 import { DictHistoryPage, HISTORY_WHAT } from './pages/dict-history/DictHistoryPage';
 import { CAND_WHAT, CandidatesPage } from './pages/candidates/CandidatesPage';
+import { DG_WHAT, DomainGroupsPage } from './pages/domain-groups/DomainGroupsPage';
 import { UPLOADS_WHAT, UploadsPage } from './pages/uploads/UploadsPage';
 import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
@@ -105,6 +106,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={CAND_WHAT}>
         <CandidatesPage />
+      </RequirePerm>
+    );
+  // 도메인 그룹 · 분류(SC-17) — 메뉴 · 경로 dict.view(역할 전원), 그룹 관리 dict.group · 분류 신청 dict.request는 화면이
+  if (s.path === '/domain-groups')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={DG_WHAT}>
+        <DomainGroupsPage />
       </RequirePerm>
     );
   // 업로드 이력(SC-15) — 메뉴 · 경로 dict.view(역할 전원), 남의 묶음은 화면이 excel.viewall로 묻는다

@@ -22,7 +22,7 @@ import { Icon } from '../../../shell/icons';
 import { Reason } from '../../../shell/Reason';
 import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
-import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, replaceChg, type Basket, type BasketRow } from './basket';
+import { addRows, BASKET_KIND_NAME, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, replaceChg, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
@@ -247,8 +247,9 @@ function PanelBody(props: PanelProps) {
    */
   type ServerAnswer = { probs: Record<string, CheckProblem[]> } | { stop: 'auth'; status: number; error: { code: string; message: string } } | { stop: 'forbidden' } | { stop: 'error'; text: string } | null;
   const serverCheck = async (list: readonly BasketRow[]): Promise<ServerAnswer> => {
-    if (!list.length) return { probs: {} };
-    const r = await api.call('dictionaryCheckItems', { body: checkBody(list) });
+    const body = checkBody(list);
+    if (!body.items.length) return { probs: {} };
+    const r = await api.call('dictionaryCheckItems', { body });
     if (r.ok) {
       const res = readCheckResult(r.data);
       return res ? { probs: problemsByKey(res) } : { stop: 'error', text: CHECK_READ_FAIL };
@@ -560,6 +561,11 @@ function PanelBody(props: PanelProps) {
 
   // 바구니 줄 작업
   const editRow = async (r: BasketRow) => {
+    // 도메인분류 행은 도메인 그룹 · 분류 화면에서 고친다
+    if (r.kind === 'class') {
+      void nav(r.id ? `/domain-groups?sel=${encodeURIComponent(r.id)}` : '/domain-groups');
+      return;
+    }
     if (r.op === 'change' && r.id) {
       // 변경 행 [고치기] — 항목 상세를 읽어 변경 폼을 앞서 담은 값으로 연다(TP2204-06 · BH-dictionary-180)
       // 기다리는 사이 패널이 사라졌거나 계정이 바뀌었으면 버린다 — 앞 계정이 담아 둔 변경값을 새 계정의 폼에 채우지 않는다(TPG6F03-R3-01 · D-056)
@@ -730,7 +736,8 @@ function PanelBody(props: PanelProps) {
     if (r.ok) {
       if (send.candLinks) void qc.invalidateQueries({ queryKey: CAND_KEY });
       // 최신 바구니에서 실제로 올린 행 키만 뺀다 — 기다리는 사이 담은 행 · 고친 사유 칸은 남는다(TP2204-01 · R1-01)
-      const sent = new Set(body.items.map((x) => x.key));
+      // 도메인분류 항목은 본문에 키가 없어 올린 바구니 행(lrows — 본문과 같은 행)의 키로 뺀다
+      const sent = new Set(lrows.map((x) => x.key));
       upd((cur) => {
         const left = cur.items.filter((x) => !sent.has(x.key));
         return left.length ? { ...EMPTY_BASKET, items: left, reason: cur.reason, dupWhy: cur.dupWhy } : { ...EMPTY_BASKET };
@@ -836,9 +843,12 @@ function PanelBody(props: PanelProps) {
 
   const showForm = (k: FormKind) => !chg && kind === k;
   const gc = groupsOf(dctx);
-  const clsOf = (gname: string) => {
+  // 그 그룹의 사용 분류 + 내 바구니의 새 분류(목업 fillCls 797줄)
+  const clsOf = (gname: string): Array<{ name: string; fw: string; bk?: true }> => {
     const g = gc.groups.find((x) => x.name === gname);
-    return g ? gc.classes.filter((c) => c.group === g.id) : [];
+    if (!g) return [];
+    const mine = b.items.filter((r) => r.kind === 'class' && r.op === 'add' && r.vals?.gid === g.id);
+    return [...gc.classes.filter((c) => c.group === g.id), ...mine.map((r) => ({ name: r.name, fw: r.vals?.fw ?? '', bk: true as const }))];
   };
   const tspec = typeSpec(dm.type);
   const dmName = domainName({ ...dm, len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' });
@@ -1170,12 +1180,26 @@ function PanelBody(props: PanelProps) {
                   clsOf(dm.group).map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.name} · 형식단어 {c.fw}
+                      {c.bk ? ' (바구니)' : ''}
                     </option>
                   ))
                 ) : (
                   <option value="">(이 그룹에 분류 없음)</option>
                 )}
               </select>
+              <span className="help">
+                분류가 없으면{' '}
+                <a
+                  href="/domain-groups"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void nav('/domain-groups');
+                  }}
+                >
+                  도메인 그룹 · 분류
+                </a>
+                에서 신청
+              </span>
             </div>
           </div>
           <div className="field-row">
@@ -1613,7 +1637,7 @@ export function ReadOnlyBasket(props: { uid: string; onClose: () => void }) {
                 <tr data-key={r.key} key={r.key}>
                   <td className="qitem">
                     <div className="qline">
-                      <span className="badge">{r.op === 'change' && r.auto ? '변경 · 자동' : `${OP_LABEL[r.op]} · ${DICT_KIND_NAME[r.kind]}`}</span>
+                      <span className="badge">{r.op === 'change' && r.auto ? '변경 · 자동' : `${OP_LABEL[r.op]} · ${BASKET_KIND_NAME[r.kind]}`}</span>
                       <b>{r.name}</b>
                     </div>
                     <div className="caption">
@@ -1645,7 +1669,7 @@ function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: Baske
   const bad = blocking(problems);
   const ws = warnings(problems);
   const auto = r.op === 'change' && !!r.auto;
-  const tag = auto ? '변경 · 자동' : `${OP_LABEL[r.op]} · ${DICT_KIND_NAME[r.kind]}`;
+  const tag = auto ? '변경 · 자동' : `${OP_LABEL[r.op]} · ${BASKET_KIND_NAME[r.kind]}`;
   const ks = Object.keys(r.chg ?? {});
   let sub: ReactNode;
   let st: ReactNode;
@@ -1683,7 +1707,7 @@ function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: Baske
     sub = (
       <>
         <div className="caption">
-          <span className="mono">{r.abbr ?? ''}</span>
+          <span className="mono">{r.kind === 'class' ? [r.vals?.fw, r.vals?.group].filter(Boolean).join(' · ') : (r.abbr ?? '')}</span>
           {r.dom || (r.kind === 'domain' && domainPhys(r.vals)) ? (
             <>
               {' '}
@@ -1738,7 +1762,7 @@ function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: Baske
             <Icon name="edit" size={14} />
           </button>
         ) : null}
-        {r.op === 'add' ? (
+        {r.op === 'add' && r.kind !== 'class' ? (
           <button className="iconbtn sm" type="button" data-edit={r.key} aria-label={`${r.name} 폼으로 불러와 고치기`} title="폼으로 불러와 고치기" onClick={onEdit}>
             <Icon name="edit" size={14} />
           </button>

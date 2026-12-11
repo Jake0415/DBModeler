@@ -48,6 +48,12 @@ export function toCheckItem(r: BasketRow): CheckItem {
   const a = (r.op === 'change' || r.op === 'add' ? afterOf(r) : undefined) ?? {};
   const o: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: str(a.name)?.trim() || r.name };
   if (r.id) o.id = r.id;
+  if (r.kind === 'class') {
+    const fw = str(a.fw);
+    const group = str(a.groupId);
+    const desc = str(a.description);
+    return { ...o, ...(fw !== undefined ? { fw } : {}), ...(group !== undefined ? { group } : {}), ...(desc !== undefined ? { desc } : {}) };
+  }
   o.abbr = str(a.abbr)?.trim() || (r.abbr ?? '');
   const dom = str(a.dom) ?? r.dom;
   if (dom) o.dom = dom;
@@ -71,19 +77,25 @@ export function toCheckItem(r: BasketRow): CheckItem {
   return o;
 }
 
+/**
+ * 항목 검사(checkItem)로 볼 수 있는 행 — 도메인분류의 변경 · 사용 중지는 checkItem에 판정이 없다(자기 이름을 ‘같은 이름’으로 막는다).
+ * 담을 때 rules classProblems로 봤고(도메인 그룹 · 분류 화면) 신청 때 서버가 다시 본다.
+ */
+export const checkable = (r: BasketRow): boolean => r.kind !== 'class' || r.op === 'add';
+
 /** 사전 문맥으로 검사 — ctx가 null이면 정책 필드 규칙만(위 설명) */
 export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
   const pol = ctx?.policy ?? defaultCheckPolicy();
   if (!ctx)
     return {
       ready: false,
-      check: (row) => (row.op === 'retire' || row.op === 'delete' || !row.name.trim() ? [] : itemRuleProblems({ ...toCheckItem(row), kind: row.kind === 'entity-term' ? 'term' : row.kind }, pol)),
+      check: (row) => (row.kind === 'class' || row.op === 'retire' || row.op === 'delete' || !row.name.trim() ? [] : itemRuleProblems({ ...toCheckItem(row), kind: row.kind === 'entity-term' ? 'term' : row.kind }, pol)),
       analyze: () => null,
     };
   return {
     ready: true,
     check(row, batch) {
-      if (row.op === 'retire' || row.op === 'delete') return [];
+      if (row.op === 'retire' || row.op === 'delete' || !checkable(row)) return [];
       const it = toCheckItem(row);
       const others = batch.filter((b) => b.key !== row.key).map(toCheckItem);
       // TPG6F34-03: 결재 중 항목은 서버와 같은 종류 필터(openForKind)로 — 동명 다른 종류 문서의 신청번호를 고르지 않는다
@@ -143,14 +155,13 @@ export function chgKeysOf(r: BasketRow): string[] | undefined {
   if (r.chg?.['도메인그룹']) keys.push('group');
   return keys;
 }
-/** 요청 본문 — 바구니 행 그대로(변경 행은 바뀐 뒤 값 + 바뀐 칸 chg) */
+const checkEntry = (r: BasketRow) => {
+  const chg = chgKeysOf(r);
+  return chg ? { ...toCheckItem(r), chg } : toCheckItem(r);
+};
+/** 요청 본문 — 바구니 행 그대로(변경 행은 바뀐 뒤 값 + 바뀐 칸 chg). 검사할 수 없는 행(checkable)은 뺀다 */
 export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
-  return {
-    items: rows.map((r) => {
-      const chg = chgKeysOf(r);
-      return chg ? { ...toCheckItem(r), chg } : toCheckItem(r);
-    }) as DictCheckRequest['items'],
-  };
+  return { items: rows.filter(checkable).map(checkEntry) as DictCheckRequest['items'] };
 }
 
 /**
@@ -177,7 +188,7 @@ export function renameAbbr(cur: string, prevAuto: string): { abbr: string; auto:
   return prevAuto && cur === prevAuto ? { abbr: '', auto: '' } : { abbr: cur, auto: prevAuto };
 }
 /** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
-export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));
+export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(rows.map((r) => [checkEntry(r), r.why ?? '', r.ver ?? null]));
 
 /** 계약 꼴 — 필수 칸만(선택 칸은 있어도 없어도 된다) */
 export type ResultShape =

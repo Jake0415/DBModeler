@@ -42,6 +42,7 @@ import { lateGuard } from './request/late';
 import { useBasketRestore } from './request/basketRestore';
 import { opRow, sameFieldsOf, withGroupId } from './request/change';
 import { groupsOf } from './request/forms';
+import { useDomainGroups } from '../domain-groups/useDomainGroups';
 import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { candIdOf, useCandOpen } from './request/candLink';
 import { SameDialog } from './request/SameDialog';
@@ -337,10 +338,11 @@ export function DictionaryPage() {
     retry: false,
     staleTime: 60_000,
   });
-  // 필터 팝오버 선택지 — 도메인 그룹(신청 문맥, dict.request가 없으면 기본 그룹 목록) · 적용 범위 시스템(시스템 목록, 못 읽으면 ‘시스템 전용만’만)
+  // 필터 팝오버 선택지 — 도메인 그룹(신청 문맥, dict.request가 없으면 도메인 그룹 목록 API(dict.view · F-984), 못 읽으면 기본 그룹 목록) · 적용 범위 시스템(시스템 목록, 못 읽으면 ‘시스템 전용만’만)
   // 문맥은 무거워(사전 단어 · 도메인 전부) 팝오버를 열었거나 주소에 그룹 조건이 있을 때만 읽는다(신청 패널과 같은 캐시)
   const dictCtx = useDictCtx(!canRequest || !(pop || cond.dg));
-  const groups = dictCtx?.groups ?? BASE_CTX.groups ?? [];
+  const dgItems = useDomainGroups(!canRequest && (pop || !!cond.dg));
+  const groups: ReadonlyArray<{ id: string; name: string }> = dictCtx?.groups ?? dgItems ?? BASE_CTX.groups ?? [];
   const systems = useQuery<Array<{ code: string; name: string }>>({
     queryKey: ['catalog', 'systems', 'dict-filter'],
     queryFn: async ({ signal }) => {

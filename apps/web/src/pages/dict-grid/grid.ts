@@ -127,6 +127,8 @@ export interface Lookup {
   domains: readonly string[];
   /** 도메인 → 그 도메인을 쓰는 용어 수(도메인 상세 relations.terms.total — 찾아 둔 것) */
   domUse: ReadonlyMap<string, number>;
+  /** 사용 중 도메인분류 — 이름 · 그룹 이름(도메인 그룹 · 분류 목록). 못 읽었으면 없음(아는 도메인 이름에서 짐작) */
+  classes?: ReadonlyArray<{ name: string; group: string }>;
   /** 내 바구니(바구니 표를 열었을 때는 빈 목록 — 목업 bkAdds) */
   basket: readonly BasketRow[];
   /** 적용 범위 고르기(목업 SCOPES — 기관 공통 + 시스템) */
@@ -136,9 +138,14 @@ const TYPES = DEFAULT_LOGICAL_TYPES.filter((x) => x.status === '사용').map((x)
 const parseDom = (n: string) => parseDomName(n, TYPES);
 /** 도메인 이름 → 도메인분류 */
 export const domClass = (n: string): string | null => parseDom(n)?.cls ?? null;
-/** 사전 도메인분류 — 아는 도메인 이름에서(분류 목록 계약 없음 — 도메인 그룹 · 분류 화면 P3) */
-export const liveClasses = (lk: Lookup): string[] => [...new Set(lk.domains.map((d) => parseDom(d)?.cls).filter((x): x is string => !!x))].sort();
-const bkAdds = (lk: Lookup, k: GridKind) => lk.basket.filter((x) => x.kind === k && x.op === 'add' && t(x.name));
+/** 사전 도메인분류 — 분류 목록에서, 못 읽었으면 아는 도메인 이름에서 */
+export const liveClasses = (lk: Lookup): string[] => lk.classes?.map((c) => c.name) ?? [...new Set(lk.domains.map((d) => parseDom(d)?.cls).filter((x): x is string => !!x))].sort();
+/** 도메인그룹 칸 — 분류의 그룹 이름(바구니의 새 분류 포함, 모르면 빈 글자 — 목업 dgOf) */
+export const groupOfClass = (lk: Lookup, cls: string): string => {
+  const n = t(cls);
+  return n ? (lk.classes?.find((c) => c.name === n)?.group ?? bkAdds(lk, 'class').find((x) => x.name === n)?.vals?.group ?? '') : '';
+};
+const bkAdds = (lk: Lookup, k: GridKind | 'class') => lk.basket.filter((x) => x.kind === k && x.op === 'add' && t(x.name));
 
 /* ---------- 단어 분해(목업 decomp — 표에 쓴 단어도 안다, 약어 없이 쓴 단어도 조각으로) ---------- */
 
@@ -326,9 +333,7 @@ const scopeCol = (c: ColCtx): GridCol => ({ f: 'scope', l: '적용 범위', cb: 
 /** 도메인분류 고르기 — 사전 분류 + 바구니에 담은 새 분류(목업 cls opts) */
 function clsOpts(c: ColCtx): Opt[] {
   const live = liveClasses(c.lk);
-  const bk = bkAdds(c.lk, 'domain')
-    .map((x) => parseDom(x.name)?.cls ?? x.vals?.cls ?? '')
-    .filter((n) => n && !live.includes(n));
+  const bk = [...bkAdds(c.lk, 'class').map((x) => x.name), ...bkAdds(c.lk, 'domain').map((x) => parseDom(x.name)?.cls ?? x.vals?.cls ?? '')].filter((n) => n && !live.includes(n));
   return [['', '선택'], ...live.map((n) => [n, n] as const), ...[...new Set(bk)].map((n) => [n, `${n} (바구니)`] as const)];
 }
 export function colsOf(k: GridKind, c: ColCtx): GridCol[] {
@@ -352,7 +357,7 @@ export function colsOf(k: GridKind, c: ColCtx): GridCol[] {
       { f: 'sc', l: '소수점', w: 'xs', mono: true, dis: (r) => r.v.ty !== 'N' },
       { f: 'name', l: '도메인명', calc: (r) => domName(r.v), w: 's', mono: true },
       { f: 'phys', l: '물리 타입', calc: (r) => physOf(r.v), w: 's', mono: true },
-      { f: 'dg', l: '도메인그룹', calc: () => '', w: 's' },
+      { f: 'dg', l: '도메인그룹', calc: (r) => groupOfClass(c.lk, r.v.cls ?? ''), w: 's' },
       { f: 'allow', l: '허용 값', w: 'm', mono: true },
       { f: 'sec', l: '보안 속성', sel: true, w: 's', opts: () => SEC_NEW },
       scopeCol(c),

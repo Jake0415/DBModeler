@@ -1,0 +1,29 @@
+/* 도메인 그룹 · 분류(SC-17) — 목업 domain-groups.html <style>. 다른 화면과 이름이 겹치지 않게 .dg 안으로 좁힌다 */
+.dg .tw { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border:0; background:none; border-radius:4px; color:var(--fg-2); cursor:pointer; padding:0; vertical-align:middle; }
+.dg .tw:hover { background:var(--ds-gray-100); color:var(--fg); }
+.dg .tw.sp { visibility:hidden; }
+.dg .tw[aria-expanded="false"] svg { transform:rotate(-90deg); }
+.dg tr.grp:not(.sel) td { background:var(--surface-2); }
+.dg tr.grp .gname { font-weight:600; }
+.dg td.cn { padding-left:44px; }
+.dg tr.pend td { color:var(--fg-2); }
+.dg tr.off td.nm, .dg tr.off td.nm b { color:var(--fg-3); }
+.dg .cnt-n { font-variant-numeric:tabular-nums; }
+.dg .dlist { display:flex; flex-wrap:wrap; gap:6px; }
+.dg .dlist a { font:500 12px/22px var(--font-mono); padding:0 8px; border-radius:9999px; box-shadow:inset 0 0 0 1px var(--ds-gray-400); color:var(--fg); text-decoration:none; }
+.dg .dlist a:hover { box-shadow:inset 0 0 0 1px var(--ds-gray-700); }
+.dg .logl { list-style:none; margin:0; padding:0; }
+.dg .logl li { padding:8px 0; border-bottom:1px solid var(--border); font-size:14px; }
+.dg .logl li:last-child { border-bottom:0; }
+.dg .logl .meta { font-size:12px; color:var(--fg-3); }
+.dg .probs { list-style:none; margin:8px 0 0; padding:0; font-size:12px; }
+.dg .probs li { padding:2px 0; }
+.dg .probs .blk { color:var(--danger-deep); } .dg .probs .wrn { color:var(--ds-amber-900); } .dg .probs .okk { color:var(--success); }
+.dg .rp-foot .why { font-size:12px; color:var(--fg-3); }
+.dg .cntr { font-size:12px; color:var(--fg-3); margin-left:auto; }
+.dg .cntr.over { color:var(--danger-deep); }
+/* 분류 변경 폼 — 바뀐 칸은 초록 */
+.dg .cform .field.chg .input { box-shadow:inset 0 0 0 1px var(--success); background:color-mix(in srgb, var(--success) 8%, var(--surface)); }
+.dg .cform .chg-mark { margin-left:6px; font:500 12px/18px var(--font-sans); color:var(--success); }
+.dg .cform .lock { font-size:12px; color:var(--fg-3); }
+.dg .hist .diff { font-size:12px; margin-top:2px; }
