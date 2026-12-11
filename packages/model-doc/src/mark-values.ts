@@ -1,4 +1,5 @@
-// T-P2-602m 선택 칸 값 — 형식 판정(읽기 · 쓰기 검증 공통)과 쓰기 값 정리(빈 값 = 칸 없음 · 형식이 틀리면 던짐). 의존성은 schema만.
+// T-P2-602m 선택 칸 값 — 형식 판정(읽기 · 쓰기 검증 공통)과 쓰기 값 정리(빈 값 = 칸 없음 · 형식이 틀리면 던짐). 의존성은 schema와 @neodb/domain 파서(T-P3-802 — 개인정보 · 코드 그룹 칸)만.
+import { PRIVACY_LIMITS, attrCodeIdOf, attrSecurityFrom, type AttrSecurity } from '@neodb/domain';
 import { isDocStdStatus, type DocStdStatus, type EntityRef, type IndexSnap, type PhysBasis, type TermSig } from './schema.js';
 
 export const isFilledStr = (v: unknown): v is string => typeof v === 'string' && v !== '';
@@ -67,6 +68,38 @@ export function sigValue(v: TermSig | null | undefined): TermSig | undefined {
   if (v.words !== undefined) out.words = [...v.words];
   for (const k of ['dom', 'cls', 'grp'] as const) if (v[k] !== undefined) out[k] = v[k];
   return out;
+}
+
+/* ---------- T-P3-802 선택 칸 ---------- */
+
+const textWithin = (v: unknown, max: number): v is string => typeof v === 'string' && [...v].length <= max;
+/**
+ * 개인정보 직접 지정 `sec`의 꼴(domain AttrSecurity 그대로) — 네 칸(kind · enc · basis · why)이 모두 있고 다른 칸은 없음 · 지정(kind · enc)이 하나는 있음 ·
+ * 근거 · 사유는 상한 안(코드 포인트). 사유가 빈 것은 형식 오류가 아니다(모델 검증 privDirect가 막는다 — D-111).
+ * 구분 · 암호화 값은 domain 파서(attrSecurityFrom)가 읽은 것과 같은지로 본다 — 모르는 값은 파서가 null로 읽어 달라진다.
+ */
+export const isAttrSec = (v: unknown): v is AttrSecurity => {
+  const read = attrSecurityFrom(v);
+  if (!read) return false;
+  const o = v as Record<string, unknown>;
+  return Object.keys(o).length === 4 && o.kind === read.kind && o.enc === read.enc
+    && (o.basis === null || textWithin(o.basis, PRIVACY_LIMITS.basis)) && textWithin(o.why, PRIVACY_LIMITS.why);
+};
+
+/** `sec` 쓰기 값 — null · undefined · 지정이 없는 값 = 칸 없음, 형식이 틀리면 던짐 */
+export function secValue(v: AttrSecurity | null | undefined): AttrSecurity | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === 'object' && v.kind === null && v.enc === null) return undefined;
+  if (!isAttrSec(v)) throw new Error(`개인정보 직접 지정은 구분 · 암호화 · 근거(${PRIVACY_LIMITS.basis}자까지) · 사유(${PRIVACY_LIMITS.why}자까지)여야 합니다`);
+  return { kind: v.kind, enc: v.enc, basis: v.basis, why: v.why };
+}
+
+/** 코드 그룹 연결 `codeId`의 꼴 — domain 파서(attrCodeIdOf)가 연결로 읽는 글자 */
+export const isAttrCodeId = (v: unknown): v is string => attrCodeIdOf({ codeId: v }) !== null;
+
+/** `codeId` 쓰기 값 — null · undefined · 빈 글 = 칸 없음, 글자가 아니면 던짐 */
+export function codeIdValue(v: string | null | undefined): string | undefined {
+  return attrCodeIdOf({ codeId: strValue(v, 'codeId') }) ?? undefined;
 }
 
 /** 물리 반영 기준 — n 1 이상 정수 · hash · at · by 비지 않은 글 · ckpt 선택 글 */

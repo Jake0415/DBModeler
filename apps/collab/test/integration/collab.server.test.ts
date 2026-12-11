@@ -188,6 +188,39 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     expect(await rows(area)).toBe(before);
   });
 
+  it('T-P3-802 — 속성의 개인정보 직접 지정(sec) · 코드 그룹(codeId)을 받아 저장 · 방송하고, 모양이 틀린 값만 거부한다(다른 연결의 정상 편집은 그대로 저장)', async () => {
+    const area = await w.newArea('HR', '개인정보 · 코드 그룹');
+    const name = docName(area, 1);
+    const sec = { kind: 'unique', enc: 'two', basis: '개인정보 보호법 24조', why: '주민번호' } as const;
+    const a = (await connect('mod', name)).client;
+    addEntity(a.doc, { id: 'e-1', name: '사원', attrs: [{ id: 'a-1', name: '주민번호', sec, codeId: 'c-1', term: 't-1' }, { id: 'a-2', name: '성별' }] });
+    await waitFor(() => a.acked >= 2, 5000, '저장'); // 첫 동기화 ACK 1 + 쓰기 1
+    const attrOf = (c: TestClient, id: string) => ((entitiesMap(c.doc).get('e-1') as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).get(id)!;
+    const good = (await connect('mod3', name)).client;
+    await waitFor(() => entitiesMap(good.doc).has('e-1'), 5000, '동기화');
+    expect(toSnapshot(good.doc).entities[0]!.attrs[0]).toMatchObject({ sec, codeId: 'c-1', term: 't-1' });
+    const bad: [string, unknown][] = [['sec', '개인정보'], ['sec', { ...sec, kind: 'secret' }], ['sec', { ...sec, why: '가'.repeat(501) }], ['codeId', '']];
+    for (const [k, v] of bad) {
+      const before = await rows(area);
+      const b = (await connect('mod2', name)).client;
+      await waitFor(() => entitiesMap(b.doc).has('e-1'), 5000, '동기화');
+      attrOf(b, 'a-1').set(k, v);
+      await waitFor(() => b.of('reject').length >= 1, 5000, `거부 ${k}`);
+      expect(b.of('reject')[0]).toMatchObject({ reason: 'format', issues: [{ code: 'format', path: `entities.e-1.attrs.a-1.${k}` }] });
+      b.destroy();
+      expect(await rows(area)).toBe(before);
+    }
+    // 그사이 다른 연결의 정상 편집 — 이름 바꾸기 · 코드 그룹 지우기
+    const seq = good.lastAckSeq;
+    good.doc.transact(() => { attrOf(good, 'a-2').set('name', '성별 코드'); attrOf(good, 'a-1').delete('codeId'); });
+    await waitFor(() => good.lastAckSeq > seq, 5000, '정상 편집 저장');
+    expect(good.of('reject')).toEqual([]);
+    // 새 연결(저장된 문서) — sec는 남고 codeId는 키가 없다
+    const c = (await connect('mod2', name)).client;
+    await waitFor(() => entitiesMap(c.doc).has('e-1'), 5000, '새 연결');
+    expect([attrOf(c, 'a-1').get('sec'), attrOf(c, 'a-1').has('codeId'), attrOf(c, 'a-2').get('name')]).toEqual([sec, false, '성별 코드']);
+  });
+
   it('[RP-R02][ARCH-13.1] 보정 트랜잭션 — 지움(관계를 모름) ‖ 관계 이음이 합쳐진 손상을 서버가 같은 grp로 제자리 지움, user_id null 행 · 두 연결 알림', async () => {
     const area = await w.newArea('HR', '보정');
     const name = docName(area, 1);

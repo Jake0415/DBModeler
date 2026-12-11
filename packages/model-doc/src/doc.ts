@@ -4,7 +4,7 @@ import {
   SCHEMA_VER, newId,
   type AttrInput, type DocMeta, type EntityInput, type MemoInput, type RelationInput, type ViewInput,
 } from './schema.js';
-import { flagValue, hideKey, ixValue, orderValue, refValue, sigValue, stdValue, strValue, uksValue } from './mark-values.js';
+import { codeIdValue, flagValue, hideKey, ixValue, orderValue, refValue, secValue, sigValue, stdValue, strValue, uksValue } from './mark-values.js';
 
 export type YMap = Y.Map<unknown>;
 
@@ -71,6 +71,7 @@ export function makeAttr(input: AttrInput, ord: number): [string, YMap] {
     fkCand: input.fkCand ? { table: input.fkCand.table, column: input.fkCand.column ?? null } : undefined,
     s: stdValue(input.s), reqDoc: strValue(input.reqDoc, 'reqDoc'), exReason: strValue(input.exReason, 'exReason'), term: strValue(input.term, 'term'),
     cand: flagValue(input.cand, 'cand'), naReason: strValue(input.naReason, 'naReason'), sig: sigValue(input.sig),
+    sec: secValue(input.sec), codeId: codeIdValue(input.codeId),
   })];
 }
 

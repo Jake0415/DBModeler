@@ -430,6 +430,7 @@ const attrFields = (a: AttrSnap): Record<string, unknown> => ({
   name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, dom: a.dom, desc: a.desc, imp: a.imp,
   defaultValue: OPT(a.defaultValue), fkCand: OPT(a.fkCand), s: OPT(a.s), reqDoc: OPT(a.reqDoc), exReason: OPT(a.exReason), term: OPT(a.term),
   cand: OPT(a.cand), naReason: OPT(a.naReason), sig: OPT(a.sig), // TP3012-04
+  sec: OPT(a.sec), codeId: OPT(a.codeId), // T-P3-802
 });
 const relFields = (r: RelationSnap): Record<string, unknown> => ({
   from: r.from, to: r.to, kind: r.kind, name: r.name, card: r.card, opt: r.opt, onDelete: r.onDelete, imp: r.imp, xg: OPT(r.xg), noFk: OPT(r.noFk),

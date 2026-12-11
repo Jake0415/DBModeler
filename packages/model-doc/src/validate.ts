@@ -4,7 +4,7 @@
 // ‘거부’ = 반영 · 브로드캐스트 안 함 + 재동기화(§13.1). 유효한 갱신끼리 합쳐져 생긴 손상의 보정 트랜잭션은 collab(T-P2-403) 몫.
 import * as Y from 'yjs';
 import { REL_KINDS, TOP, isDocStdStatus } from './schema.js';
-import { HIDE_PREFIX, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList } from './mark-values.js';
+import { HIDE_PREFIX, isAttrCodeId, isAttrSec, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList } from './mark-values.js';
 import { matchRefAttrs, refSourceMatches, type RefAttrKey, type RefSource } from './ref-refresh.js';
 
 export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
@@ -160,6 +160,9 @@ export function checkStructure(doc: Y.Doc): Issue[] {
         for (const k of ['reqDoc', 'exReason', 'term', 'naReason']) c.opt(a, k, isStrOrNull, ap);
         c.opt(a, 'cand', isFlagOrNull, ap);
         c.opt(a, 'sig', isSigOrNull, ap);
+        // T-P3-802: 있을 때만 존재하는 칸 — null · 빈 값은 받지 않는다(비우려면 키를 지운다)
+        c.opt(a, 'sec', isAttrSec, ap);
+        c.opt(a, 'codeId', isAttrCodeId, ap);
       }
     }
   }

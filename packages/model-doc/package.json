@@ -9,6 +9,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
+    "@neodb/domain": "0.1.0",
     "yjs": "13.6"
   }
 }

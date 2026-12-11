@@ -1,6 +1,7 @@
 // liveItems · toSnapshot · fromSnapshot · canonicalize (§13.1 — 지운 항목은 스냅샷 · 제출본 해시 · DDL에서 제외)
 import * as Y from 'yjs';
-import { addAttr, addEntity, addMemo, addRelation, addView, entitiesMap, initDoc, memosMap, metaMap, relationsMap, viewsMap, type YMap } from './doc.js';
+import { attrCodeIdOf, attrSecurityFrom } from '@neodb/domain';
+import { addAttr, addEntity, addMemo, addRelation, addView, attrsOf, entitiesMap, initDoc, memosMap, metaMap, relationsMap, viewsMap, type YMap } from './doc.js';
 import {
   REL_KINDS, SCHEMA_VER, isDocStdStatus, isSupportedSchemaVer,
   type AttrSnap, type DocMeta, type EntityRef, type EntitySnap, type LiveItems, type MemoSnap, type PhysBasis, type RelKind, type RelationSnap, type Snapshot, type ViewSnap,
@@ -26,7 +27,7 @@ function liveMaps(map: Y.Map<YMap>): YMap[] {
 
 const strList = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...(v as string[])] : null);
 
-type AttrExtra = Pick<AttrSnap, 'defaultValue' | 'fkCand' | 's' | 'reqDoc' | 'exReason' | 'term' | 'cand' | 'naReason' | 'sig'>;
+type AttrExtra = Pick<AttrSnap, 'defaultValue' | 'fkCand' | 's' | 'reqDoc' | 'exReason' | 'term' | 'cand' | 'naReason' | 'sig' | 'sec' | 'codeId'>;
 
 /** 비지 않은 글 칸들 — 형식이 틀리거나 비면 칸 없음 */
 function filled<K extends string>(m: YMap, keys: readonly K[]): Partial<Record<K, string>> {
@@ -47,7 +48,13 @@ function attrExtra(a: YMap): AttrExtra {
   if (fc && typeof fc === 'object' && typeof fc.table === 'string') out.fkCand = { table: fc.table, column: typeof fc.column === 'string' ? fc.column : null };
   const sig = a.get('sig');
   if (isTermSig(sig)) out.sig = sigValue(sig);
-  return out;
+  return Object.assign(out, secCodeOf(a.get('sec'), a.get('codeId')));
+}
+
+/** T-P3-802 개인정보 직접 지정 · 코드 그룹 연결 — 읽기는 domain 파서만(모르는 값 = 칸 없음) */
+function secCodeOf(sec: unknown, codeId: unknown): Pick<AttrSnap, 'sec' | 'codeId'> {
+  const s = attrSecurityFrom(sec), c = attrCodeIdOf({ codeId });
+  return { ...(s ? { sec: s } : {}), ...(c ? { codeId: c } : {}) };
 }
 
 function xDiffOf(e: YMap): Pick<EntitySnap, 'xDiff'> {
@@ -271,7 +278,12 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
       });
       // TP3012-R2-01: 칸 없는 옛 스냅샷의 배열 순서는 그 엔터티의 자동 순번 칸에(명시 seq 아님 — 스냅샷에는 배열 순서로 나간다)
       if (!seqKept && seqOn) entitiesMap(doc).get(e.id)!.set(AUTO_SEQ, i + 1);
-      e.attrs.forEach((a, j) => addAttr(doc, e.id, { ...a, ord: j + 1 }));
+      e.attrs.forEach((a, j) => {
+        addAttr(doc, e.id, { ...a, ord: j + 1, sec: null, codeId: null });
+        // T-P3-802: 두 칸은 읽은 값 그대로 옮긴다 — 쓰기 검사(글 길이 등)에 걸리는 옛 값 때문에 확정본이 안 열리거나 개인정보 지정이 빠지지 않게
+        const m = attrsOf(doc, e.id)!.get(a.id)!;
+        for (const [k, v] of Object.entries(secCodeOf(a.sec, a.codeId))) m.set(k, v);
+      });
     });
     for (const r of snap.relations) addRelation(doc, r);
     // 보기 순서 칸이 스냅샷에 있으면 그 값 그대로(TP3012-03), 칸이 하나도 없으면 옛 규칙(배열이 id 순이 아닐 때만 1부터)

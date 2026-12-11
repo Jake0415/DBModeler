@@ -1,8 +1,9 @@
 // 공용 가져오기 빌더(T-P2-403b 할 일 3 · F-417) — 초안 + 계획 → 주어진 문서 위에 한 Y 트랜잭션으로 쓴다.
 // api 새 영역 경로(D-038 ③-㉠ — createDoc 위에)와 collab 기존 영역 경로(③-㉡ — collab 현재 문서의 작업용 사본 위에)가 같은 함수를 쓴다.
-// 입력 타입은 필요한 칸만 적은 구조 타입이다 — @neodb/domain(ModelDefDraft · ModelDefPlan) · @neodb/rules(PlanEntity)를 가져오지 않는다(의존성 = yjs만).
+// 입력 타입은 필요한 칸만 적은 구조 타입이다 — @neodb/domain(ModelDefDraft · ModelDefPlan) · @neodb/rules(PlanEntity)를 가져오지 않는다(@neodb/domain은 속성 칸 파서만 — T-P3-802).
 // 계획의 add 테이블 · revive 테이블 · new + take 관계만 쓴다. 살아 있는 기존 엔터티는 바꾸지 않는다(‘추가만’ — 목업 import-excel build M-4).
 import * as Y from 'yjs';
+import { attrCodeIdOf, attrSecurityFrom } from '@neodb/domain';
 import { addEntity, addRelation, attrsOf, entitiesMap, makeAttr, relationsMap, xDiffValue, type YMap } from './doc.js';
 import { reviveEntity } from './deletion.js';
 import { isLive } from './snapshot.js';
@@ -32,7 +33,8 @@ export interface ImportPlanRelation {
 /** 다른 영역 · 확정본 엔터티(계획 입력 — @neodb/rules PlanEntity와 같은 모양의 필요한 칸) */
 export interface ImportSourceEntity {
   id: string; phys: string; name: string; desc: string;
-  attrs: ReadonlyArray<{ id: string; phys: string; name: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; desc: string }>;
+  /** sec · codeId(T-P3-802) — 확정본에서 되살릴 때 같은 id 속성에 옮긴다(호출자가 본문 값을 그대로 넘기고 여기서 domain 파서로 읽는다) */
+  attrs: ReadonlyArray<{ id: string; phys: string; name: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; desc: string; sec?: unknown; codeId?: unknown }>;
 }
 
 export interface ImportInput {
@@ -290,14 +292,15 @@ function reviveDeleted(doc: Y.Doc, id: string, t: ImportTable, input: ImportInpu
 
 /** revive · confirmed — 확정본 엔터티의 id로 넣는다. 같은 물리명 확정본 속성의 id를 지키고, 확정본에만 있는 속성은 이 작업본에 없던 것이라 넣지 않는다 */
 function reviveConfirmed(doc: Y.Doc, src: ImportSourceEntity, t: ImportTable, input: ImportInput, nid: () => string): string {
-  const byName = new Map(src.attrs.map((a) => [importLowName(a.phys), a.id]));
+  const byName = new Map(src.attrs.map((a) => [importLowName(a.phys), a]));
   const used = new Set<string>();
-  const inputs = t.columns.map((c, i) => {
+  const inputs = t.columns.map((c, i): AttrInput => {
     const k = importLowName(c.phys);
     const keep = byName.get(k);
-    const aid = keep !== undefined && !used.has(keep) ? keep : nid();
-    used.add(aid);
-    return attrInput(c, aid, input.batchId, i + 1);
+    if (keep === undefined || used.has(keep.id)) return attrInput(c, nid(), input.batchId, i + 1);
+    used.add(keep.id);
+    // 개인정보 직접 지정 · 코드 그룹 연결(T-P3-802)은 엑셀에 없는 값 — 지운 항목에서 되살릴 때처럼 그 속성의 값을 지킨다
+    return { ...attrInput(c, keep.id, input.batchId, i + 1), sec: attrSecurityFrom(keep.sec), codeId: attrCodeIdOf(keep) };
   });
   return addEntity(doc, { id: src.id, name: t.logical, phys: t.phys, desc: t.desc ?? '', imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
 }

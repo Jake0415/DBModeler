@@ -1,4 +1,5 @@
-// 문서 모양(계약) — 브라우저 · collab · API · worker가 같이 쓴다. Node 전용 모듈 금지, 의존성은 yjs만.
+// 문서 모양(계약) — 브라우저 · collab · API · worker가 같이 쓴다. Node 전용 모듈 금지, 의존성은 yjs와 @neodb/domain(순수 — T-P3-802 칸 파서)만.
+import type { AttrSecurity } from '@neodb/domain';
 //
 // Y.Doc 최상위(모두 Y.Map, 키 = 안정 id):
 //   meta       { schemaVer, systemCode, area, ver, pm? }   — 키 이름은 T-P2-401(catalog.systems.code · catalog.areas.id · model.model_versions.ver) · pm 물리 반영 기준(T-P3-012 PhysBasis)
@@ -7,7 +8,7 @@
 //   views      id → Y.Map { id, name, imp, del?, ord?, 'hide:<관계 id>'?: true, pos: Y.Map(엔터티 id → { x, y }) }  — ord 보기 순서 · hide: 숨긴 관계선(T-P3-012)
 //              (숨김은 관계마다 보기 맵의 키 하나 — 두 사람이 동시에 다른 관계를 숨겨도 하위 맵 통째 덮어쓰기로 잃지 않게)
 //   memos      id → Y.Map { id, text, view, x, y, imp, del?, by? }  — by 작성자(T-P3-012 F-467)
-// 속성 Y.Map { id, name, phys, type, len, scale, pk, nn, dom, desc, ord, imp, del?, sig? }
+// 속성 Y.Map { id, name, phys, type, len, scale, pk, nn, dom, desc, ord, imp, del?, sig?, sec?, codeId? }  — sec { kind, enc, basis, why } · codeId 코드 그룹 id(T-P3-802, 비우면 키를 지운다)
 //
 // 순서: 속성은 Y.Array가 아니라 Y.Map + 분수 순번 `ord`(동률이면 id) — 옮기기가 지우고 다시 넣기가 아니어서
 //       동시 편집 중에도 같은 id · 칸별 편집이 남고, 동시에 끝에 더한 속성도 모든 복제본에서 같은 순서가 된다.
@@ -88,6 +89,8 @@ export interface AttrSnap {
   cand?: true; naReason?: string;
   /** T-P3-012 연결 당시 참조 서명(MD-50) */
   sig?: TermSig;
+  /** T-P3-802: sec 개인정보 직접 지정(D-111 — 없으면 도메인 상속) · codeId 연결한 코드 그룹 id(MD-32 — 없으면 연결 없음). 값 하나로 통째 바뀐다 */
+  sec?: AttrSecurity; codeId?: string;
 }
 export interface EntitySnap {
   id: string; name: string; phys: string; desc: string; ref: EntityRef | null; imp: string | null; attrs: AttrSnap[]; xDiff?: XDiff;
@@ -134,6 +137,8 @@ export interface AttrInput {
   cand?: boolean | null; naReason?: string | null;
   /** T-P3-012 — null이면 칸을 쓰지 않는다 */
   sig?: TermSig | null;
+  /** T-P3-802 — null · 빈 값이면 칸을 쓰지 않는다 */
+  sec?: AttrSecurity | null; codeId?: string | null;
 }
 export interface EntityInput {
   id?: string; name: string; phys?: string; desc?: string; ref?: EntityRef | null; imp?: string | null; attrs?: AttrInput[]; del?: DelMark;
