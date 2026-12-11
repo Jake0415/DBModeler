@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createDb, type Db } from '@neodb/db';
+import { splitWords } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { loadCommonEdition } from '../../../../packages/db/src/dict-seed.js';
@@ -190,15 +191,91 @@ describe('공통표준 새 판 worker', () => {
     await q("update intake.common_batches set apply_state = 'failed', apply_error = '시험' where id = $1", [b!.id]);
   });
 
+  /** 반영해 failed를 확인하고 문서를 닫는다 — 이유를 돌려준다 */
+  async function failsWith(r: BookRows, only: (x: Record<string, unknown>) => boolean): Promise<string> {
+    const id = await newBatch(await writeCommonBook(t.file(), r), '2026.08');
+    expect(await read(id)).toBe('ready');
+    const doc = await submitApproved(id, 12, only);
+    expect((await one<{ n: number }>('select count(*)::int n from appr.doc_items where doc_id = $1', [doc])).n).toBeGreaterThan(0);
+    const before = await counts();
+    expect(await apply(id)).toBe('failed');
+    expect(await counts()).toEqual(before);
+    await q("update appr.documents set step = 'withdrawn', done_at = now() where id = $1", [doc]);
+    return String((await batch(id)).apply_error);
+  }
+  const plain = (x: { status: string; enactRound: string }) => x.status === 'active' && !/폐기/.test(x.enactRound);
+
+  it('변경 항목의 최종값도 다시 검사한다 — 없는 분류 · 중지된 분류 · 같이 폐기한 도메인 · 없는 코드를 가리키면 전부 되돌린다', async () => {
+    const w = seed.words.filter((x) => plain(x) && x.domainClassId)[5]!;
+    const cls = seed.domainClasses.find((c) => c.id !== w.domainClassId)!;
+    const mine = (x: Record<string, unknown>) => x.change === 'change' && x.name === w.name;
+    const withClass = (name: string) => { const r = bookRows(seed); r.word.find((x) => x[1] === w.name && x[2] === w.abbr)![6] = name; return r; };
+    const none = await failsWith(withClass('없는분류'), mine);
+    expect(none).toContain(w.name);
+    expect(none).toContain('없는분류');
+    await q("update dict.domain_classes set status = 'retired' where id = $1", [cls.id]);
+    expect(await failsWith(withClass(cls.name), mine)).toContain(cls.name);
+    await q("update dict.domain_classes set status = 'active' where id = $1", [cls.id]);
+    expect(await one('select domain_class_id from dict.words where id = $1', [w.id])).toEqual({ domain_class_id: w.domainClassId });
+
+    const term = seed.terms.filter(plain)[7]!, dom = seed.domains.find((d) => plain(d) && d.id !== term.domainId)!;
+    const r = bookRows(seed);
+    r.term.find((x) => x[1] === term.name)![4] = dom.name;
+    const d = r.domain.find((x) => x[3] === dom.name)!;
+    d[0] = `${String(d[0])}(폐기)`;
+    const gone = await failsWith(r, (x) => (x.kind === 'term' && x.name === term.name) || (x.kind === 'domain' && x.name === dom.name));
+    expect(gone).toContain(term.name);
+    expect(gone).toContain(dom.name);
+
+    const c = bookRows(seed);
+    c.term.find((x) => x[1] === term.name)![6] = '없는코드이름';
+    expect(await failsWith(c, (x) => x.kind === 'term' && x.name === term.name)).toContain('없는코드이름');
+  }, 240_000);
+
+  it('변경 항목도 공통 모드의 신청 검사를 거친다 — 이음동의어가 다른 단어와 겹치면 되돌린다', async () => {
+    const [a, b] = seed.words.filter(plain).filter((x) => /^[A-Z]{4,}$/.test(x.abbr)).slice(20) as [typeof seed.words[number], typeof seed.words[number]];
+    const r = bookRows(seed);
+    r.word.find((x) => x[1] === a.name && x[2] === a.abbr)![7] = b.name;
+    expect(await failsWith(r, (x) => x.change === 'change' && x.kind === 'word' && x.name === a.name)).toContain(a.name);
+  }, 120_000);
+
+  it('새 용어의 구성 단어가 같은 묶음에서 폐기되면 되돌린다 — word_ids를 비운 채 저장하지 않는다', async () => {
+    const all = new Set(seed.words.filter((x) => x.status === 'active').map((x) => x.name));
+    const w = seed.words.find((x) => plain(x) && x.name.length >= 2 && seed.words.filter((y) => y.name === x.name).length === 1
+      && splitWords(`${x.name}명`, (p) => p !== x.name && all.has(p)) === null && !seed.terms.some((y) => y.name === `${x.name}명`))!;
+    const nm = seed.domains.find((d) => /^명V\d+$/.test(d.name))!.name;
+    const r = bookRows(seed);
+    r.term.push(['9차(2026-05)', `${w.name}명`, '새 용어', `${w.abbr}_NM`, nm, '', '-', '', '']);
+    const row = r.word.find((x) => x[1] === w.name)!;
+    row[0] = `${String(row[0])}(폐기)`;
+    const why = await failsWith(r, (x) => x.name === `${w.name}명` || (x.kind === 'word' && x.name === w.name && x.change === 'retire'));
+    expect(why).toContain(`${w.name}명`);
+    expect(await q('select 1 from dict.terms where name = $1', [`${w.name}명`])).toEqual([]);
+    expect((await one('select status from dict.words where id = $1', [w.id])).status).toBe('active');
+  }, 120_000);
+
+  it('원본의 ‘(미사용)’ 코드값은 반영 뒤에도 미사용이다', async () => {
+    const r = bookRows(seed), dom = seed.domains.find((d) => /^코드C2$/.test(d.name))!.name;
+    r.word.push(['9차(2026-05)', '새코드말', 'QZCODE', 'x', '', 'N', '', '-', '-']);
+    r.term.push(['9차(2026-05)', '새코드말코드', '새 용어', 'QZCODE_CD', dom, '01 : 가 (미사용), 02 : 나', '새코드말', '행정안전부', '']);
+    const id = await newBatch(await writeCommonBook(t.file(), r), '2026.08');
+    expect(await read(id)).toBe('ready');
+    await submitApproved(id, 12, (x) => String(x.name).startsWith('새코드말'));
+    expect([await apply(id), (await batch(id)).apply_error]).toEqual(['done', null]);
+    expect(await q("select v.value, v.status from dict.code_values v join dict.codes c on c.id = v.code_id where c.name = '새코드말' order by 1")).toEqual([{ value: '01', status: 'retired' }, { value: '02', status: 'active' }]);
+    const term = await one<{ word_ids: string[]; code_id: string }>("select word_ids, code_id from dict.terms where name = '새코드말코드'");
+    expect([term.word_ids.length, typeof term.code_id]).toEqual([2, 'string']);
+  }, 120_000);
+
   it('[ARCH-13.6] 3만 행 — 읽기 · 비교 · 반영 시간', async () => {
     const r0 = bookRows(seed), base = r0.word.length + r0.domain.length + r0.term.length;
     const r = nextBook('다', Math.ceil((30_000 - base) / 2));
     const n = r.word.length + r.domain.length + r.term.length;
-    const id = await newBatch(await writeCommonBook(t.file(), r), '2026.08');
+    const id = await newBatch(await writeCommonBook(t.file(), r), '2026.09');
     const t0 = Date.now();
     expect(await read(id)).toBe('ready');
     const t1 = Date.now();
-    await submitApproved(id, 12, (x) => x.change === 'add');
+    await submitApproved(id, 13, (x) => x.change === 'add');
     const t2 = Date.now();
     const res = await apply(id);
     expect((await batch(id)).apply_error).toBeNull();

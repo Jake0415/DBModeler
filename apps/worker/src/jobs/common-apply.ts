@@ -10,7 +10,7 @@ import {
   APPR_REVIEW_STEPS, COMMON_ID, DICT_REDIAG_MAX, dictRediagOutbox, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckOpenItem, type CheckType,
   type CommonKind, type DictCodeValueIn,
 } from '@neodb/domain';
-import { checkCtxNarrower, checkItem, chosungOf, codeValuesFrom, openForKind, reserveNorm, type CheckCtxInput } from '@neodb/rules';
+import { checkCtxNarrower, checkItem, chosungOf, codeValuesFrom, openForKind, reserveNorm, splitWords, type CheckCtxInput } from '@neodb/rules';
 import { OUTBOX_WAKE_CHANNEL } from '../intake/wake.js';
 import { loadCheckPolicy } from '../judge/policy.js';
 import { loadEditionBasis } from './common-read.js';
@@ -87,8 +87,9 @@ export function composeWordIds(name: string, abbr: string, byAbbr: ReadonlyMap<s
 
 /** 재검사에서 막힘 — 문구가 이력 · apply_error에 남는다 */
 class RecheckFail extends Error {
-  constructor(problems: ReadonlyArray<{ key: string; msg: string }>) {
-    super(`재검사 실패 ${problems.length}건 — ${problems.slice(0, 20).map((p) => `${p.key}: ${p.msg}`).join(' · ')}`.slice(0, 900));
+  constructor(problems: ReadonlyArray<{ key: string; msg: string }>, items: readonly Item[]) {
+    const name = new Map(items.map((x) => [x.key, x.name]));
+    super(`재검사 실패 ${problems.length}건 — ${problems.slice(0, 20).map((p) => `${p.key}${name.has(p.key) ? `(${name.get(p.key)!})` : ''}: ${p.msg}`).join(' · ')}`.slice(0, 900));
   }
 }
 class NotMine extends Error {}
@@ -182,7 +183,7 @@ async function applyAll(tx: DbTx, batchId: string, b: Batch, signal: AbortSignal
     else if (it.op === 'retire' && cur.status === 'retired') problems.push({ key: it.key, msg: '이미 사용 중지된 항목' });
   }
   problems.push(...(await checkItems(tx, doc.id, items, current)));
-  if (problems.length) throw new RecheckFail(problems);
+  if (problems.length) throw new RecheckFail(problems, items);
   signal?.throwIfAborted();
 
   // ③ 새 판(항목의 edition_ver가 가리킨다 — 수는 ④에서) → 사전: 단어 → 도메인 → 코드 → 용어
@@ -230,7 +231,8 @@ interface Applied { key: string; kind: CommonKind; id: string; ver: number; befo
 
 /* ---------- 재검사 ---------- */
 
-/** 신규 = 신청 검사(rules checkItem, ctx.common)와 같은 판정, 변경 = 약어 겹침 · 참조 */
+/** 신규 · 변경의 최종값 = 신청 검사(rules checkItem, ctx.common)와 같은 판정. 사전은 이 묶음의 변경 · 폐기를 얹은 모습으로 보고, 변경은 원본에도 있던 막음을 뺀다.
+ *  이름으로 가리키는 참조(분류 · 그룹 · 도메인 · 코드)와 용어의 구성 단어는 쓸 때 본다(writeKind — 반영 뒤의 사용 중인 것) */
 async function checkItems(tx: DbTx, docId: string, items: readonly Item[], current: ReadonlyMap<string, Json>): Promise<Array<{ key: string; msg: string }>> {
   const live = items.filter((x) => x.op !== 'retire');
   if (!live.length) return [];
@@ -242,16 +244,31 @@ async function checkItems(tx: DbTx, docId: string, items: readonly Item[], curre
     select id, 'term' as kind, name, abbr, ver, status from dict.terms where name = any(${arr(names)})
     union all select id, 'entity-term', name, abbr, ver, status from dict.entity_terms where name = any(${arr(names)})
     union all select id, 'code', name, abbr, ver, status from dict.codes where name = any(${arr(names)})`));
-  const classes = rowsOf<CheckClass>(await tx.execute(sql`select c.name, coalesce(c.format_word, '') as fw, c.group_id as "group", c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`));
+  const classes = rowsOf<CheckClass & { id: string }>(await tx.execute(sql`select c.id, c.name, coalesce(c.format_word, '') as fw, c.group_id as "group", c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`));
   const groups = rowsOf<CheckGroup>(await tx.execute(sql`select id, name, status = 'active' as active from dict.domain_groups order by id`));
   const types = rowsOf<CheckType>(await tx.execute(sql`select ab, name as n, arg, status = '사용' as active, scope from types.logical_types order by ab`));
   const open = rowsOf<{ kind: CheckItem['kind']; name: string; abbr: string }>(await tx.execute(sql`select i.kind, i.name, i.abbr from appr.doc_items i join appr.documents d on d.id = i.doc_id
     where d.type = 'dict' and d.id <> ${docId} and d.step = any(${arr(APPR_REVIEW_STEPS)}) and i.status <> 'rejected' and i.op = 'add' and (i.name = any(${arr(names)}) or i.kind = 'word')`))
     .map((x): CheckOpenItem => ({ doc: null, item: { kind: x.kind, op: 'add', name: x.name, abbr: x.abbr } }));
-  const dict: CheckDictEntry[] = [
-    ...words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
-    ...domains.map((d) => ({ ...d, kind: 'domain' as const })), ...same,
+  /* 반영 뒤의 단어 · 도메인 · 용어 · 코드 */
+  const opOf = new Map<string, Item>(items.flatMap((x) => (x.item_id ? [[`${x.kind}:${x.item_id}`, x] as const] : [])));
+  const next = <T extends { id: string; abbr: string; status: 'active' | 'retired' }>(kind: string, x: T): T => {
+    const it = opOf.get(`${kind}:${x.id}`);
+    if (!it) return x;
+    if (it.op === 'retire') return { ...x, status: 'retired' };
+    const a = it.after ?? {};
+    return {
+      ...x, ...(typeof a.abbr === 'string' ? { abbr: a.abbr } : {}), ...(a.status === 'active' ? { status: 'active' } : {}),
+      ...(kind === 'word' ? { ...(a.synonyms ? { syn: strs(a.synonyms) } : {}), ...(a.forbidden ? { forbid: strs(a.forbidden) } : {}), ...('isFormat' in a ? { is_format: a.isFormat === true } : {}), ...('domainClass' in a ? { cls: str(a.domainClass) || null } : {}) } : {}),
+    };
+  };
+  const dictOf = (ws: typeof words, ds: typeof domains, ss: typeof same): CheckDictEntry[] => [
+    ...ws.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
+    ...ds.map((d) => ({ ...d, kind: 'domain' as const })), ...ss,
   ];
+  const before = dictOf(words, domains, same);
+  const words2 = words.map((w) => next('word', w));
+  const dict = dictOf(words2, domains.map((d) => next('domain', d)), same.map((x) => next(x.kind, x)));
   const adds = live.filter((x) => x.op === 'add');
   const checks = adds.map(toCheck);
   const narrow = checkCtxNarrower({ dict, open, batch: checks });
@@ -263,17 +280,35 @@ async function checkItems(tx: DbTx, docId: string, items: readonly Item[], curre
     const bad = checkItem(c, { ...base, dict: nc.dict, open: openForKind(nc.open, c.kind), batch: nc.batch }).filter((p) => p.lvl === 'block');
     if (bad.length) out.push({ key: it.key, msg: bad.map((p) => p.msg).join(', ') });
   });
-  // 변경 — 새 약어를 다른 살아 있는 단어가 쓰는지, 새 도메인이 있는지
+  // 변경 — 최종값(지금 행 + 신청 값)
+  const className = new Map(classes.map((c) => [c.id, c.name])), groupName = new Map(groups.map((g) => [g.id, g.name])), domName = new Map(domains.map((d) => [d.id, d.name]));
+  const sideOf = (kind: CommonKind, row: Json): Json => ({
+    ...Object.fromEntries(Object.entries(COLS[kind]).map(([k, col]) => [k, row[col]])),
+    ...(kind === 'word' ? { domainClass: className.get(str(row.domain_class_id)) ?? '' } : {}),
+    ...(kind === 'domain' ? { domainClass: className.get(str(row.class_id)) ?? '', group: groupName.get(str(row.group_id)) ?? '' } : {}),
+    ...(kind === 'term' || kind === 'code' ? { dom: domName.get(str(row.domain_id)) ?? '' } : {}),
+  });
+  const narrowBefore = checkCtxNarrower({ dict: before, open, batch: [] as CheckItem[] });
+  for (const it of live) {
+    const cur = it.op === 'change' ? current.get(`${it.kind}:${it.item_id}`) : undefined;
+    if (!cur) continue;
+    const side = sideOf(it.kind, cur);
+    const asCheck = (abbr: string, after: Json): CheckItem => ({ ...toCheck({ ...it, name: str(cur.name), abbr, after }), op: 'change' });
+    const orig = asCheck(str(cur.abbr), side), fin = asCheck(typeof it.after?.abbr === 'string' ? it.after.abbr : str(cur.abbr), { ...side, ...it.after });
+    const blocks = (c: CheckItem, n: ReturnType<typeof narrow>) => checkItem(c, { ...base, dict: n.dict, open: openForKind(n.open, c.kind), batch: n.batch, self: it.item_id! }).filter((p) => p.lvl === 'block');
+    const had = new Set(blocks(orig, narrowBefore(orig)).map((p) => `${p.f}:${p.msg}`));
+    const bad = blocks(fin, narrow(fin)).filter((p) => !had.has(`${p.f}:${p.msg}`));
+    if (bad.length) out.push({ key: it.key, msg: bad.map((p) => p.msg).join(', ') });
+  }
+  // 약어는 대소문자 · 구분자를 맞춘 꼴로도 본다
   const abbrOf = new Map<string, Array<{ id: string; name: string }>>();
-  for (const w of words) if (w.status === 'active') abbrOf.set(reserveNorm(w.abbr), [...(abbrOf.get(reserveNorm(w.abbr)) ?? []), w]);
-  const domSet = new Set([...domains.filter((d) => d.status === 'active').map((d) => d.name), ...adds.filter((x) => x.kind === 'domain').map((x) => x.name)]);
+  for (const w of words2) if (w.status === 'active') abbrOf.set(reserveNorm(w.abbr), [...(abbrOf.get(reserveNorm(w.abbr)) ?? []), w]);
   for (const it of live) {
     if (it.op !== 'change') continue;
     if (it.kind === 'word' && typeof it.after?.abbr === 'string' && it.after.abbr !== current.get(`word:${it.item_id}`)?.abbr) {
       const hit = (abbrOf.get(reserveNorm(it.after.abbr)) ?? []).find((w) => w.id !== it.item_id && w.name !== it.name);
       if (hit) out.push({ key: it.key, msg: `약어 ${it.after.abbr}을(를) '${hit.name}'이(가) 씀` });
     }
-    if (typeof it.after?.dom === 'string' && it.after.dom && !domSet.has(it.after.dom)) out.push({ key: it.key, msg: `도메인 '${it.after.dom}'이 사전에 없음` });
   }
   return out;
 }
@@ -330,6 +365,7 @@ async function putRows(tx: DbTx, kind: CommonKind, rows: readonly Json[], mode: 
 async function writeKind(tx: DbTx, kind: CommonKind, items: readonly Item[], current: ReadonlyMap<string, Json>, ver: string): Promise<Applied[]> {
   const domainIds = kind === 'term' || kind === 'code' ? await nameIds(tx, sql`dict.domains`) : null;
   const codeIds = kind === 'term' ? await nameIds(tx, sql`dict.codes`) : null;
+  const wordIds = kind === 'term' ? await nameIds(tx, sql`dict.words`) : null;
   const classIds = kind === 'word' || kind === 'domain' ? await nameIds(tx, sql`dict.domain_classes`) : null;
   const groupIds = kind === 'domain' ? await nameIds(tx, sql`dict.domain_groups`) : null;
   const byAbbr = new Map<string, Array<{ id: string; name: string }>>();
@@ -341,6 +377,20 @@ async function writeKind(tx: DbTx, kind: CommonKind, items: readonly Item[], cur
     }
   }
   const problems: Array<{ key: string; msg: string }> = [];
+  /** 이름 → id. 비어 있으면 없음(null), 이름이 있는데 사용 중인 것이 없으면 반영하지 않는다(빈 참조로 바꾸지 않는다) */
+  const refId = (it: Item, what: string, v: unknown, map: ReadonlyMap<string, string>): string | null => {
+    const name = str(v), id = name ? map.get(name) ?? null : null;
+    if (name && !id) problems.push({ key: it.key, msg: `${what} '${name}'이(가) 사전에 없거나 사용 중지됨` });
+    return id;
+  };
+  /** 용어의 구성 단어 — 약어 조각으로 찾고, 안 맞으면 이름을 사용 중인 단어로 나눈다. 그래도 없으면 반영하지 않는다 */
+  const wordIdsOf = (it: Item, name: string, abbr: string): string[] => {
+    const byParts = composeWordIds(name, abbr, byAbbr);
+    if (byParts.length) return byParts;
+    const split = splitWords(name, (w) => wordIds!.has(w));
+    if (!split) problems.push({ key: it.key, msg: `구성 단어가 사전에 없거나 사용 중지됨 — '${name}'을(를) 사용 중인 단어로 나눌 수 없음` });
+    return (split ?? []).map((w) => wordIds!.get(w)!);
+  };
   /** 신청 값 → 칸(있는 칸만) */
   const setOf = (it: Item): Json => {
     const a = it.after ?? {}, out: Json = {};
@@ -349,13 +399,12 @@ async function writeKind(tx: DbTx, kind: CommonKind, items: readonly Item[], cur
       const v = a[k];
       out[col] = col === 'length' || col === 'scale' ? intOrNull(v) : col === 'is_format' ? v === true : col === 'synonyms' || col === 'forbidden' ? strs(v) : str(v);
     }
-    if (classIds && 'domainClass' in a) out[kind === 'word' ? 'domain_class_id' : 'class_id'] = classIds.get(str(a.domainClass)) ?? null;
-    if (groupIds && 'group' in a) out.group_id = groupIds.get(str(a.group)) ?? null;
-    if (codeIds && 'code' in a) out.code_id = codeIds.get(str(a.code)) ?? null;
+    if (classIds && 'domainClass' in a) out[kind === 'word' ? 'domain_class_id' : 'class_id'] = refId(it, '도메인분류', a.domainClass, classIds);
+    if (groupIds && 'group' in a) out.group_id = refId(it, '도메인그룹', a.group, groupIds);
+    if (codeIds && 'code' in a) out.code_id = refId(it, '행정표준코드', a.code, codeIds);
     if (domainIds && 'dom' in a) {
-      const id = domainIds.get(str(a.dom)) ?? null;
-      if (!id && (kind === 'term' || a.dom)) problems.push({ key: it.key, msg: `도메인 '${str(a.dom)}'이 사전에 없음` });
-      out.domain_id = id;
+      if (kind === 'term' && !a.dom) problems.push({ key: it.key, msg: '도메인이 없음' });
+      out.domain_id = refId(it, '도메인', a.dom, domainIds);
     }
     if (kind === 'code' && 'allowedRaw' in a) out.partial = /…|\.{3}/u.test(str(a.allowedRaw));
     if (typeof a.abbr === 'string') out.abbr = a.abbr;
@@ -370,7 +419,7 @@ async function writeKind(tx: DbTx, kind: CommonKind, items: readonly Item[], cur
       id: ids[i]!, ...BASE_DEFAULTS, ...DEFAULTS[kind], edition_ver: ver, name: it.name, abbr: it.abbr, chosung: chosungOf(it.name), created_at: now, updated_at: now, ...setOf(it),
     };
     if (kind === 'term') {
-      row.word_ids = composeWordIds(it.name, it.abbr, byAbbr);
+      row.word_ids = wordIdsOf(it, it.name, it.abbr);
       if (!row.domain_id && !('dom' in (it.after ?? {}))) problems.push({ key: it.key, msg: '도메인이 없음' });
     }
     return row;
@@ -380,10 +429,10 @@ async function writeKind(tx: DbTx, kind: CommonKind, items: readonly Item[], cur
     if (it.op === 'add') continue;
     const cur = current.get(`${kind}:${it.item_id}`)!;
     const set: Json = it.op === 'retire' ? { status: 'retired' } : setOf(it);
-    if (kind === 'term' && typeof set.abbr === 'string') set.word_ids = composeWordIds(str(cur.name), set.abbr, byAbbr);
+    if (kind === 'term' && typeof set.abbr === 'string') set.word_ids = wordIdsOf(it, str(cur.name), set.abbr);
     updates.push({ ...cur, ...set, ver: Number(cur.ver) + 1, edition_ver: ver, updated_at: now });
   }
-  if (problems.length) throw new RecheckFail(problems);
+  if (problems.length) throw new RecheckFail(problems, items);
   await putRows(tx, kind, inserts, 'insert');
   await putRows(tx, kind, updates, 'update');
 

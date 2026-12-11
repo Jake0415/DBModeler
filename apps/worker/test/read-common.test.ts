@@ -54,6 +54,10 @@ describe('공통표준 원본 읽기', () => {
     expect(codeValuesOf('').values).toEqual([]);
   });
 
+  it('코드값의 ‘(미사용)’ 상태를 지킨다', () => {
+    expect(codeValuesOf('01 : 가 (미사용), 02 : 나').values.map((v) => [v.value, v.meaning, v.status])).toEqual([['01', '가', 'retired'], ['02', '나', 'active']]);
+  });
+
   it('구성 단어 — 약어 조각과 이름이 함께 맞는 단어', () => {
     const m = new Map([['FAM', [{ id: 'W-1', name: '가족' }]], ['REL', [{ id: 'W-2', name: '관련' }, { id: 'W-3', name: '관계' }]]]);
     expect(composeWordIds('가족관계', 'FAM_REL', m)).toEqual(['W-1', 'W-3']);

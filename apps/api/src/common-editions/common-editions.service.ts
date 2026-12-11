@@ -24,6 +24,7 @@ import { attachment } from '../dict-batch/xlsx-write.js';
 import { filesDir, keyPath } from '../model-imports/access.js';
 import type { ReceivedEdition } from './common-editions-files.js';
 import { badFormat, encodeCursor, isUuid, parseList, parsePick, parseRows, parseSubmit, parseSupplement } from './common-editions-input.js';
+import { refProblems } from './common-editions-submit-check.js';
 import {
   CB, CR, LATEST, ORIGIN_KEY, batchDtos, commonToken, loadBasis, openCommonDoc, publicValues, rowDto, rowsOf, tarr, useCounts, usedRetired, usesPartial,
   type BatchRow, type CommonBatchDto, type CommonRowDto, type Q, type RowOrigin, type RowRow, type Viewer,
@@ -259,6 +260,8 @@ export class CommonEditionsService {
       if (b.token !== commonToken({ fileSha256: b.fileSha256, dictRev: basis.dictRev, baseVer: basis.current?.ver ?? null })) {
         throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: [] } });
       }
+      const bad = await refProblems(tx, rows);
+      if (bad.length) throw badFormat('keys', { reason: 'refs', n: bad.length, items: bad.slice(0, 20) });
       const items = toItems(rows), title = commonDocTitle({ round, ver: b.ver }, items.length);
       const doc = await this.approvals.createCommon(actor, { type: 'dict', basket: b.no, title, why, cc: [], area: null, items } as ApprovalCreateInput, origin, {
         batchId: b.id, before: new Map(rows.flatMap((r) => (r.change === 'change' ? [[r.key, sideOf(r.kind, r.fields as Fields, 'before')] as const] : []))), tx,

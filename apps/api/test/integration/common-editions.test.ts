@@ -6,6 +6,7 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { JUDGE_RULES_VER, judgeIdKey, type Role } from '@neodb/domain';
+import { splitWords } from '@neodb/rules';
 import { readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow } from '@neodb/db';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { loadCommonEdition } from '../../../../packages/db/src/dict-seed.js';
@@ -323,6 +324,43 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     await req('POST', `/common-batches/${b.id}/discard`, 'tda', { rev });
     expect(await q("select description, ver from dict.words where id = 'W-ORG1'")).toEqual([{ description: '바뀜', ver: 1 }]);
   }, 120_000);
+
+  it('신청 검사 — 없는 분류를 가리키는 변경, 구성 단어를 함께 폐기하는 새 용어는 신청하지 못한다', async () => {
+    const all = new Set(seed.words.filter((x) => x.status === 'active').map((x) => x.name));
+    const w = seed.words.find((x) => x.status === 'active' && !/폐기/.test(x.enactRound) && x.id !== CHANGE.id && x.name.length >= 2 && seed.words.filter((y) => y.name === x.name).length === 1
+      && splitWords(`${x.name}명`, (p) => p !== x.name && all.has(p)) === null && !seed.terms.some((y) => y.name === `${x.name}명`))!;
+    const b = await ready('tda', '2026.05', '차', (r) => {
+      r.word.find((x) => x[1] === CHANGE.name && x[2] === CHANGE.abbr)![6] = '없는분류';
+      const row = r.word.find((x) => x[1] === w.name)!;
+      row[0] = `${String(row[0])}(폐기)`;
+      r.term.push(['9차(2026-05)', `${w.name}명`, '', `${w.abbr}_NM`, seed.domains.find((d) => /^명V\d+$/.test(d.name))!.name, '', '-', '', '']);
+    });
+    const submit = async (keys: string[], at: number) => {
+      const rev = await pickOnly('tda', { id: b.id, rev: at }, keys);
+      return { rev, r: await req('POST', `/common-batches/${b.id}/submit`, 'tda', { rev, idem: randomUUID(), body: { round: 9, why: '반영' } }) };
+    };
+    const cls = await submit([`change:${CHANGE.id}`], b.rev);
+    expect([cls.r.status, cls.r.body.code]).toEqual([400, 'VALIDATION_FORMAT']);
+    expect(cls.r.raw).toContain('없는분류');
+    const term = await submit([`add:term:${w.name}명:${w.abbr}_NM`, `retire:${w.id}`], cls.rev);
+    expect([term.r.status, term.r.body.code]).toEqual([400, 'VALIDATION_FORMAT']);
+    expect(term.r.raw).toContain('구성 단어');
+    // 단어를 폐기하지 않으면 신청할 수 있다
+    const ok = await submit([`add:term:${w.name}명:${w.abbr}_NM`], term.rev);
+    expect(ok.r.status, ok.r.raw).toBe(201);
+    await act(ok.r.body.docId as string, 'withdraw', 'tda', { why: '시험 끝' });
+  }, 120_000);
+
+  it('[R-28] 충돌 상대는 사전 목록에서 이미 보이는 것과 같다 — 담당 밖 시스템 전용 도메인도 dict.view면 목록 · 상세에 그대로 나온다', async () => {
+    await q("insert into dict.domains (id, src, name, abbr, chosung, data_type, length, scope, target_system) values ('D-SYS1', 'org', '전용겹침C9', '', 'ㅈ', 'CHAR', 8, 'system', 'ERP')");
+    const b = await ready('tout', '2026.05', '카', (r) => { const d = r.domain[0]!; r.domain.push([...d.slice(0, 3), '전용겹침C9', '', 'CHAR', 9, ...d.slice(7)]); });
+    const hit = (await rows(b.id, 'tout')).find((x) => x.name === '전용겹침C9')!;
+    const found = ((await req('GET', `/dictionary/search?q=${encodeURIComponent('전용겹침C9')}&kind=domain`, 'tout')).body.items as Array<{ id: string; name: string; abbr: string }>).map((x) => ({ id: x.id, name: x.name, abbr: x.abbr, domain: null }));
+    expect(found).toEqual([{ id: 'D-SYS1', name: '전용겹침C9', abbr: '', domain: null }]);
+    expect(hit.issues).toEqual([{ code: 'same_name', level: 'block', n: 1, items: found }]);
+    expect((await req('GET', '/dictionary/domain/D-SYS1', 'tout')).body).toMatchObject({ name: '전용겹침C9', scope: 'system', targetSystem: 'ERP' });
+    await req('POST', `/common-batches/${b.id}/discard`, 'tout', { rev: b.rev });
+  }, 60_000);
 
   it('결재 — 최종 승인은 반영 대기만, 반영 중에는 409 applying, 실패하면 다시 승인 · 반영되면 문서가 끝나고 이전 판을 볼 수 있다', async () => {
     const b = await ready('tda', '2026.05', '아');

@@ -42,7 +42,7 @@ export function codeValuesOf(allowed: string): { values: CommonCodeValueIn[]; pa
   for (const v of r.values) {
     if (seen.has(v.value)) continue;
     seen.add(v.value);
-    values.push({ value: v.value, meaning: v.meaning, sort: values.length + 1, status: 'active' });
+    values.push({ value: v.value, meaning: v.meaning, sort: values.length + 1, status: v.status });
   }
   return { values, partial };
 }
