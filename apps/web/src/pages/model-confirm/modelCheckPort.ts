@@ -6,7 +6,7 @@
  * 작업본이 없으면(꽂는 자리가 items를 주지 않음) null — 패널은 ‘검증 규칙 준비 중’.
  */
 import { defaultCheckPolicy, type CheckPolicy, type ModelCheckItem } from '@neodb/domain';
-import { toDdlExtra, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
+import { physModelOf, toDdlExtra, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import { modelCheck as rulesModelCheck, type ModelCheckModel, type ModelCheckOptions, type StdJudgeMap } from '@neodb/rules';
 
 /** 검사할 작업본 — 살아 있는 항목(liveItems)만 */
@@ -25,6 +25,8 @@ export interface ModelCheckInput {
   dbms?: CheckDbms | null;
   /** 저장된 검수 기준(checkPolicyOf) — 없으면 기본값 */
   policy?: CheckPolicy | null;
+  /** 마지막 [물리에 반영] 본문(T-P3-015a) — 없으면 동기화 항목 없음 */
+  phys?: ModelCheckItems | null;
 }
 /** rules modelCheck가 받는 DBMS 값(시스템 응답의 dbms 그대로) */
 export type CheckDbms = NonNullable<ModelCheckOptions['dbms']>;
@@ -59,7 +61,7 @@ export function docOnlyItems(items: ModelCheckItems): ModelCheckItem[] {
 export const modelCheck: ModelCheckPort = (i) => {
   if (!i.items) return null;
   const model: ModelCheckModel = { entities: i.items.entities, relations: i.items.relations, extra: toDdlExtra(i.items) };
-  return [...rulesModelCheck(model, { policy: i.policy ?? DEFAULT_POLICY, judge: i.judge ?? null, phys: null, editing: true, ...(i.dbms ? { dbms: i.dbms } : {}) }).items, ...docOnlyItems(i.items)];
+  return [...rulesModelCheck(model, { policy: i.policy ?? DEFAULT_POLICY, judge: i.judge ?? null, phys: i.phys ? (physModelOf(i.phys) as unknown as ModelCheckModel) : null, editing: true, ...(i.dbms ? { dbms: i.dbms } : {}) }).items, ...docOnlyItems(i.items)];
 };
 
 /** 막음 · 경고 수 */

@@ -1,7 +1,7 @@
 // T-P1-22 — 오류 · 안내 화면(SC-57) 동작 E2E. 기대는 목업 docs/ux/mockups/error.html(26 ~ 58줄) + app.js(PRODUCT 26줄 · 셸 없는 화면 3510줄 · 로그아웃 3676줄)
 // 과 docs/impl/trace/behaviors/error.json 문장. 앱 주소는 목업 파일 → 앱 경로(home.html → / · mypage.html → /mypage · login.html → /login · error.html → /error).
 // 세션이 필요한 시험은 실제 로그인으로 만든 storageState(시험 계정 tview — 역할 없음 = ‘조회만’)를 쓴다. 로그아웃 시험만 따로 로그인한다(세션을 끝내므로).
-// D-027로 뒤 단계에 옮긴 행은 시험을 두지 않는다 — BH-_shell-019(P3 전체 검색 창, T-P1-07 · P3:알림). 옛 시험 본문은 커밋 605fe73.
+// 전체 검색 창 자체(BH-_shell-019 ~ 026)는 shell-p3.spec.ts · global-search.spec.ts가 본다 — 여기는 404 [검색으로 찾기](BH-error-008 · F-275)만.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { dirname, resolve } from 'node:path';
@@ -133,27 +133,32 @@ test.describe('세션 있음(tview)', () => {
     await expect(page).toHaveURL((u) => u.pathname === '/' && !u.search);
   });
 
-  // 전체 검색 창(BH-_shell-019 ~ 026)은 P1 앱에 없다(TopBar.tsx #gsearch 단추에 처리기 없음, ErrorPage.tsx [검색으로 찾기] = nav('/')).
-  // 그래서 P1 은 ‘쓸 수 없는 상태’만 시험한다 — 쓸 수 있는 상태(BH-_shell-019)는 파일 머리 주석대로 시험을 두지 않는다.
-
-  test('[BH-error-008] 404 [검색으로 찾기] — 전체 검색을 쓸 수 없는 상태(P1) → 홈으로', async ({ page }) => {
-    // 목업 error.html 56줄: window.gsearchOpen 이 없으면 home.html. 쓸 수 없음을 먼저 결정적으로 확인한 뒤 버튼을 누른다.
-    await page.goto('/error?code=404&what=REQ-2026-9999');
+  test('[BH-error-008] 404 [검색으로 찾기] → 전체 검색 창, what이 있으면 검색어로 채워져 결과가 바로 보임', async ({ page }) => {
+    await page.goto('/error?code=404&what=%EB%A7%88%EC%9D%B4%ED%8E%98%EC%9D%B4%EC%A7%80'); // 마이페이지
     await expect(err(page).locator('.code')).toHaveText('404 · 찾을 수 없음');
     const gs = page.getByRole('dialog', { name: '전체 검색' });
-    const entry = page.locator('#gsearch');
-    await expect(entry).toBeVisible();
-    // 진입점 두 곳(셸 단추 · Ctrl+K)을 모두 써 본 뒤, 화면이 두 번 그려질 때까지 기다려 창이 없음을 단언
-    await entry.click();
-    await page.keyboard.press('Control+K');
-    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(entry).not.toHaveAttribute('aria-expanded', 'true');
-    await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '404');
-    // 쓸 수 없는 상태 → [검색으로 찾기] = 홈(검색 창 없이)
-    await err(page).getByRole('button', { name: '검색으로 찾기', exact: true }).click();
-    await expect(page).toHaveURL((u) => u.pathname === '/' && !u.search);
+    const box = gs.getByRole('searchbox', { name: '검색어' });
+    const find = err(page).getByRole('button', { name: '검색으로 찾기', exact: true });
+    // 누르기 전에는 창이 없고, 셸의 진입점(검색 단추)은 쓸 수 있다(F-275)
     await expect(gs).toHaveCount(0);
+    await expect(page.locator('#gsearch')).toBeEnabled();
+    await find.click();
+    await expect(gs).toBeVisible();
+    await expect(box).toHaveValue('마이페이지');
+    await expect(box).toBeFocused();
+    await expect(gs.getByRole('option', { name: /^마이페이지/ })).toBeVisible();
+    await expect(page, '창만 열리고 화면은 그대로').toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '404');
+    await page.keyboard.press('Escape');
+    await expect(gs).toHaveCount(0);
+    // 셸의 단추로 열면 찾던 것을 채우지 않는다
+    await page.locator('#gsearch').click();
+    await expect(box).toHaveValue('');
+    await page.keyboard.press('Escape');
+    // what이 없으면 빈 칸
+    await page.goto('/error?code=404');
+    await find.click();
+    await expect(box).toHaveValue('');
+    await expect(gs).toContainText('검색어를 입력하세요');
   });
 
   test('[BH-error-009] 404 [이전 화면] → 브라우저 뒤로 가기', async ({ page }) => {

@@ -666,6 +666,13 @@ test('[S-18][BH-approvals-101] ⑧ 확정 신청 → DA 승인 → 최종 승인
   await openModel(p);
   await p.locator('#confirm-btn').click();
   const ck = p.locator('#pn-check');
+  // ①~⑦에서 고친 논리 변경이 아직 물리에 반영되지 않아 [확정 신청]은 모델 검증을 열고 [확정 신청 계속]은 보류된다(BH-model-501 · 502 · 525) → 화면의 [물리에 반영]을 누른다
+  await expect(ck, '물리 반영 대기 — 모델 검증이 열림').toBeVisible({ timeout: 30_000 });
+  await expect(p.locator('#ck-go-why'), '보류 이유').toContainText('물리에 반영하지 않은 논리 변경', { timeout: 30_000 });
+  note(`⑧ 확정 신청 보류 이유 = ${((await p.locator('#ck-go-why').textContent()) ?? '').trim()}`);
+  await ck.locator('details[data-g="sync"]').getByRole('button', { name: '물리에 반영', exact: true }).click();
+  await expect(p.locator('#toasts .toast').filter({ hasText: '물리에 반영했습니다' }).last()).toBeVisible({ timeout: 30_000 });
+  allow.push(['⑧', '물리에 반영(모델 검증 · 동기화 묶음)', '반영 토스트']);
   if (await ck.isVisible().catch(() => false)) {
     await expect(p.locator('#ck-go')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
     await p.locator('#ck-go').click();

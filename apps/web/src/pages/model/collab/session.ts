@@ -24,6 +24,7 @@
  */
 import * as Y from 'yjs';
 import { toSnapshot, transactAtomic, type DenyReason, type DocState, type RejectReason, type ServerNotice } from '@neodb/model-doc';
+import { COLLAB_ROLE_CHANGED } from '@neodb/domain';
 import type { ModelSaveState } from '../../model-confirm/types';
 import {
   LOCK_WHY,
@@ -569,6 +570,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     if (reason === 'session-revoked') {
       failWait(LOCK_WHY.revoked);
       end(lockNow('revoked'));
+      return;
+    }
+    if (reason === COLLAB_ROLE_CHANGED) {
+      // 역할 · 담당이 바뀌었지만 편집 역할은 남음(BH-model-427 · F-804) — 회수와 같이 편집을 멈추고 다시 붙지 않는다(다시 붙으면 세션 거부로 로그인 화면이 된다)
+      failWait(LOCK_WHY['role-changed']);
+      end(lockNow('role-changed'));
       return;
     }
     if (reason === 'not-found') {

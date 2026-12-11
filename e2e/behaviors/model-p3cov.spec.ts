@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
-import { addEntity, addRelation, addView, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { addEntity, addRelation, addView, attrsOf, liveItems, physBasisOf, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
 import { DEFAULT_TYPE_RULES } from '../../packages/domain/src/catalog';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { requestDict } from '../fixtures/p3cov-data';
@@ -98,6 +98,18 @@ async function serverItems(p: Page, area: string) {
   } finally {
     ws.destroy();
   }
+}
+/** 편집자가 작업본을 열어 물리 기준이 잡힐 때까지(목업 2764) */
+async function waitBasis(p: Page, area: string): Promise<void> {
+  const has = async () => {
+    const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${await editVer(p, area)}`, sid: await sidOf(p.context()) });
+    try {
+      return !!physBasisOf(ws.doc);
+    } finally {
+      ws.destroy();
+    }
+  };
+  await expect.poll(has, { timeout: 20_000, message: '물리 기준 잡힘' }).toBe(true);
 }
 function placeAll(d: Y.Doc, ids: string[]): void {
   const pos = ids.map((entity, i) => ({ entity, x: 60 + (i % 4) * 320, y: 60 + Math.floor(i / 4) * 280 }));
@@ -278,10 +290,14 @@ test.describe('DDL 출력', () => {
   });
 
   test('[BH-ddl-042] 작업본 미리보기(?src=work) — 물리에 반영하지 않은 논리 변경 n건이면 경고 띠 ‘논리 변경 n건이 물리에 반영되지 않았습니다 — 이 DDL에는 빠져 있습니다’ + [모델에서 반영](model.edit) · 머리 주석', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 실제 서버가 syncPending을 보내지 않아 작업본 DDL에 물리 미반영 경고 띠 · 머리 주석이 나오지 않음 — 2026-12-10 실행에서 #sync-banner 숨김(F-442 — apps/web/test/ddl-page.test.ts ‘[F-442][BH-ddl-042]’가 띠 없음을 확인)');
     const area = await mkArea('DDL작업본');
     const p = await newPage(browser, 'tmod');
-    await seedDoc(p, area, (d) => custOrd(d, 'DS'));
+    let ids = { c: '', o: '' };
+    await seedDoc(p, area, (d) => (ids = custOrd(d, 'DS')));
+    // 편집자가 모델을 열면 그때 내용이 물리 기준(목업 2764) — 그 뒤의 논리 변경이 ‘반영 전’
+    await openModel(p, area);
+    await waitBasis(p, area);
+    await seedDoc(p, area, (d) => void attrsOf(d, ids.c)!.get('a-DSc1')!.set('len', 33));
     await openDdl(p, `area=${area}&src=work`);
     const band = p.locator('#sync-banner');
     await expect(band).toBeVisible();
@@ -291,7 +307,6 @@ test.describe('DDL 출력', () => {
   });
 
   test('[BH-ddl-044] 작업본 DDL — 논리에서 지웠지만 [물리에 반영] 전인 엔터티는 남고 ‘-- 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)’ 주석', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 작업본 DDL이 마지막 [물리에 반영] 기준 물리 모델로 그려지지 않고(BH-ddl-042와 같은 원인) ‘논리에서 지움 — 물리에 반영 대기’ 주석이 서버 · 화면 어디에도 없음');
     const area = await mkArea('DDL지움대기');
     const p = await newPage(browser, 'tmod');
     const { o } = await (async () => {
@@ -299,15 +314,19 @@ test.describe('DDL 출력', () => {
       await seedDoc(p, area, (d) => (ids = custOrd(d, 'DW')));
       return ids;
     })();
-    await openModel(p, area, '&mode=P');
-    await p.getByRole('button', { name: '물리에 반영' }).first().click();
+    // 여는 순간의 내용이 물리 기준(목업 2764) — 그 뒤 논리 보기에서 지운다
     await openModel(p, area);
+    await waitBasis(p, area);
     await selectEntity(p, o);
+    await node(p, o).focus();
     await p.keyboard.press('Delete');
     await p.getByRole('dialog').getByRole('button', { name: /삭제/ }).last().click();
+    await expect(node(p, o)).toHaveCount(0);
+    await expect(p.locator('#savest')).toContainText('저장됨(서버)', { timeout: 30_000 });
+    await expect.poll(async () => (await serverItems(p, area)).entities.some((e) => e.id === o), { message: '지움이 서버에 저장됨' }).toBe(false);
     await openDdl(p, `area=${area}&src=work`);
     await expect(p.locator('#sql')).toContainText('DW_ORD');
-    await expect(p.locator('#sql')).toContainText('-- 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)');
+    await expect(p.locator('#sql')).toContainText('-- DW_ORD DW주문 · 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)'); // 목업 ddl.html 268 — 테이블 주석 줄 끝
   });
 });
 
@@ -402,7 +421,6 @@ test.describe('참조 엔터티(다른 영역 원본)', () => {
   });
 
   test('[BH-model-435] 참조 엔터티 고치기 시도(이름 · 속성 · 삭제 외 편집 — 제약·인덱스 탭 [+ 인덱스]) → 토스트 ‘‘공통코드’은(는) 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다’ · 인덱스 안 생김', async () => {
-    test.fixme(true, 'F-837 제품 결함: 참조 엔터티의 제약·인덱스 탭에서 [+ 인덱스](#ix-add)가 숨겨져(ConstraintTab ro = entity.ref) 누를 수 없어 차단 토스트가 나오지 않음 — 목업 model.html 1265는 버튼을 두고 누르면 refGuard 토스트(550). 제품의 다른 ‘이름 · 속성 · 삭제 외’ 편집 경로에도 참조 차단 토스트가 없음(2026-12-10 실행 확인)');
     await openModel(p, area, '&mode=P');
     await selectEntity(p, REF);
     await p.locator('#rp').getByRole('tab', { name: '제약·인덱스' }).click();

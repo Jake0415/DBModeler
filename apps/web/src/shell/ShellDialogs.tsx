@@ -2,7 +2,7 @@
  * 셸이 여는 창 셋 — 목업 buildShell #mo-about · #mo-keys(app.js 3622 ~ 3650줄) · 전체 검색 창(#gsearch → 명령 팔레트).
  * - 단축키 창(BH-_shell-043 · 051 · 052): 공통 · 모델 캔버스 단축키 표 + ‘한 글자 단축키(V·E·R·M) 사용’ 체크 — 저장 키 하나(prefs SINGLE_KEYS_KEY, F-675)
  * - 제품 정보 창(BH-_shell-045 ~ 048): 제품 · 버전 · 빌드 · 배포 환경 · 사전 기준 · 기관 · 릴리스 노트 · 오픈소스 라이선스 · 지원. 열면 본 버전으로 기록(새 기능 점 · 배지 사라짐)
- * - 전체 검색 창(BH-_shell-019 · 020): 열면 검색어 입력에 초점 · 빈 칸. 검색 결과(사전 · 결재 문서 · 모델 · 화면)는 T-P3-708(BH-_shell-021 ~ 026)
+ * - 전체 검색 창(BH-_shell-019 ~ 026): GlobalSearch — 열면 검색어 입력에 초점 · 빈 칸(404 [검색으로 찾기]는 찾던 것을 채워 연다 — BH-error-008)
  * 전역 단축키(Shell): ?(입력 칸 밖 · 화면 안내가 먼저 받지 않았을 때) → 단축키 창, Ctrl+K(Mac Cmd+K) → 전체 검색 창.
  */
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react';
@@ -10,13 +10,15 @@ import { useQuery } from '@tanstack/react-query';
 import { useApi, useMeData } from '../context';
 import { BUILD_INFO, ORG_NAME } from '../lib/buildInfo';
 import { Dialog } from './Dialog';
+import { GlobalSearch } from './GlobalSearch';
 import { Icon, Mark } from './icons';
 import { saveSeenVersion, saveSingleKeys, useSingleKeys } from './prefs';
 import { useToast } from './Toast';
 
 type Which = 'keys' | 'about' | 'search' | null;
 interface Api {
-  open: (w: Exclude<Which, null>, back?: () => HTMLElement | null) => void;
+  /** text = 전체 검색 창의 처음 검색어 */
+  open: (w: Exclude<Which, null>, back?: () => HTMLElement | null, text?: string) => void;
 }
 const Ctx = createContext<Api>({ open: () => {} });
 export const useShellDialogs = (): Api => useContext(Ctx);
@@ -24,15 +26,15 @@ export const useShellDialogs = (): Api => useContext(Ctx);
 const userBtn = () => document.getElementById('btn-user');
 
 export function ShellDialogsProvider({ children }: { children: ReactNode }) {
-  const [which, setWhich] = useState<{ w: Which; back?: () => HTMLElement | null }>({ w: null });
-  const api: Api = { open: (w, back) => setWhich({ w, back }) };
+  const [which, setWhich] = useState<{ w: Which; back?: () => HTMLElement | null; text?: string }>({ w: null });
+  const api: Api = { open: (w, back, text) => setWhich({ w, back, text }) };
   const close = () => setWhich({ w: null });
   return (
     <Ctx.Provider value={api}>
       {children}
       {which.w === 'keys' && <KeysDialog onClose={close} back={which.back} />}
       {which.w === 'about' && <AboutDialog onClose={close} back={which.back} />}
-      {which.w === 'search' && <SearchDialog onClose={close} back={() => document.getElementById('gsearch')} />}
+      {which.w === 'search' && <GlobalSearch initial={which.text} onClose={close} />}
     </Ctx.Provider>
   );
 }
@@ -202,28 +204,6 @@ export function AboutDialog({ onClose, back }: { onClose: () => void; back?: () 
       </div>
       <div className="section-t">지원</div>
       <div className="caption">데이터정책팀 · 내선 1234 · neodb@kda.go.kr</div>
-    </Dialog>
-  );
-}
-
-/** 전체 검색 창 — 열면 빈 검색어 입력에 초점. 결과 목록은 T-P3-708 */
-export function SearchDialog({ onClose, back }: { onClose: () => void; back?: () => HTMLElement | null }) {
-  const id = useId();
-  const [q, setQ] = useState('');
-  return (
-    <Dialog
-      labelledBy={`${id}-t`}
-      width={640}
-      onClose={onClose}
-      back={back}
-      head={<Head id={`${id}-t`} title="전체 검색" onClose={onClose} />}
-      foot={
-        <button type="button" className="btn" onClick={onClose}>
-          닫기
-        </button>
-      }
-    >
-      <input className="input" type="search" aria-label="검색어" placeholder="표준 사전 · 결재 문서 · 모델 · 화면 찾기" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '100%' }} />
     </Dialog>
   );
 }

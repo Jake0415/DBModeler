@@ -2,6 +2,7 @@
 // 기대 근거(목업 = 사양): docs/ux/mockups/assets/app.js drawNotif(3703 ~ 3718) · mypage.html 70 ~ 75 · approvals.html drawStats(276 ~ 342).
 // 알림은 결재 신청 · 반려(API)가 outbox에 쓰고 worker가 만든다 — DB 직접 쓰기 없음. Playwright webServer에는 worker가 없어 이 파일이 띄운다.
 import type { ChildProcess } from 'node:child_process';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { apiLogin, ok, pageAs, requestDict, type Doc } from '../fixtures/p3cov-data';
@@ -229,6 +230,119 @@ test.describe('SSE 구독 · 계정', () => {
     await bell(p).click();
     await expect(p.getByText('다른 탭에서 사용자가 바뀌었습니다').last()).toBeVisible();
     await expect(panel(p)).toBeHidden();
+  });
+});
+
+/** 웹 서버 앞의 TCP 중계기 — 열린 SSE를 실제로 끊는다(브라우저 오프라인 흉내는 이미 열린 연결을 끊지 않는다) */
+async function cutter() {
+  const socks = new Set<Socket>();
+  let up = true;
+  const srv = createServer((c) => {
+    if (!up) return void c.destroy();
+    const w = connect(Number(process.env.WEB_PORT || 5173), 'localhost');
+    for (const [a, b] of [[c, w], [w, c]] as const) {
+      socks.add(a);
+      a.on('error', () => undefined);
+      a.on('close', () => {
+        socks.delete(a);
+        b.destroy();
+      });
+      a.pipe(b);
+    }
+  });
+  await new Promise<void>((done) => srv.listen(0, 'localhost', done));
+  const cut = () => {
+    up = false;
+    for (const x of socks) x.destroy();
+  };
+  return { base: `http://localhost:${(srv.address() as AddressInfo).port}`, cut, restore: () => void (up = true), close: () => (cut(), srv.close()) };
+}
+
+test.describe('끊김 · 두 탭 · 로그아웃(T-P3-707)', () => {
+  test('SSE가 끊긴 사이에 온 알림 — 다시 이어지면 새로고침 없이 종 숫자와 열어 둔 패널에 보인다', async ({ browser }) => {
+    const net = await cutter();
+    try {
+      const p = await pageAs(browser, net.base, 'tda');
+      pages.push(p);
+      // 개발 서버의 HMR 소켓은 막는다 — 끊기면 vite가 화면을 새로고침해 알림 재연결을 가린다
+      await p.routeWebSocket(/.*/, () => undefined);
+      await p.goto('/');
+      const n0 = await unreadOf(p);
+      await expectUnread(p, n0);
+      await openPanel(p);
+      await expect(panel(p).locator('.nlist')).not.toHaveAttribute('aria-busy', 'true');
+      await p.evaluate(() => void ((window as unknown as { __mark?: number }).__mark = 1));
+      let tries = 0;
+      p.on('request', (r) => {
+        if (r.resourceType() === 'eventsource') tries++;
+      });
+      net.cut();
+      await expect.poll(() => tries, { ...LIVE, message: '끊긴 것을 알고 다시 붙으려 한다' }).toBeGreaterThan(0);
+      const d = await submit('알림 시험 끊김');
+      // 서버에는 알림이 생겼다(브라우저 밖 세션으로 확인) — 이 탭은 아직 모른다
+      const c = await apiLogin(BASE, 'tda');
+      try {
+        await expect.poll(async () => ((await (await c.get('/api/v1/notifications?limit=1')).json()) as { unread: number }).unread, LIVE).toBe(n0 + 1);
+      } finally {
+        await c.dispose();
+      }
+      await expect(bell(p)).toHaveAttribute('aria-label', `알림 ${n0}건`);
+      await expect(row(p, d.id)).toHaveCount(0);
+      net.restore();
+      await expect(bell(p)).toHaveAttribute('aria-label', `알림 ${n0 + 1}건`, { timeout: 70_000 }); // 다시 여는 간격은 최대 60초
+      await expect(row(p, `${d.id} 사전 신청`)).toHaveClass(/unread/, LIVE);
+      await expect(row(p, d.id)).toHaveCount(1);
+      expect(await p.evaluate(() => (window as unknown as { __mark?: number }).__mark), '새로고침하지 않음').toBe(1);
+    } finally {
+      net.close();
+    }
+  });
+
+  test('두 탭 — 한 탭에서 알림 하나를 누르면 다른 탭의 종 숫자가 줄고 열어 둔 패널의 그 줄만 읽음', async ({ browser }) => {
+    const p = await as(browser, 'tda');
+    const n0 = await unreadOf(p);
+    const a = await submit('두 탭 가');
+    const b = await submit('두 탭 나');
+    const q = await p.context().newPage();
+    await q.goto('/');
+    await expectUnread(p, n0 + 2);
+    await expectUnread(q, n0 + 2);
+    await openPanel(q);
+    await expect(row(q, a.id)).toHaveClass(/unread/);
+    await openPanel(p);
+    await row(p, a.id).click();
+    await expect(p).toHaveURL(/\/approvals\?/);
+    await expectUnread(p, n0 + 1);
+    await expectUnread(q, n0 + 1);
+    await expect(row(q, a.id)).not.toHaveClass(/unread/, LIVE);
+    await expect(row(q, b.id)).toHaveClass(/unread/);
+  });
+
+  test('로그아웃 → 같은 탭에서 다른 사람이 로그인 — 앞 사람의 알림 · 숫자가 남지 않고 앞 사람에게 온 새 알림도 오지 않는다', async ({ browser }) => {
+    const p = await as(browser, 'tda');
+    const d = await submit('로그아웃 앞', 'tmod');
+    await openPanel(p);
+    await expect(row(p, d.id)).toBeVisible(LIVE);
+    await p.keyboard.press('Escape');
+    await p.locator('#btn-user').click();
+    await p.getByRole('menuitem', { name: '로그아웃' }).click();
+    await expect(p).toHaveURL(/code=logout/);
+    // 화면 안 이동으로 로그인 화면에 간다 — 새로고침이 앞 사람 것을 대신 지우지 않게
+    await p.getByRole('link', { name: '다시 로그인' }).click();
+    await p.getByLabel('ID', { exact: true }).fill('tview');
+    await p.getByLabel('비밀번호', { exact: true }).fill(testPassword());
+    await p.getByRole('button', { name: '로그인', exact: true }).click();
+    await expect(p.locator('#btn-user')).toHaveAttribute('aria-label', /시험 조회만/);
+    await expectUnread(p, 0);
+    await openPanel(p);
+    await expect(panel(p)).toContainText('이 종류의 알림이 없습니다');
+    await expect(panel(p).locator('.ni')).toHaveCount(0);
+    const later = await submit('로그아웃 뒤', 'tmod');
+    const da = await as(browser, 'tda');
+    await openPanel(da);
+    await expect(row(da, later.id)).toBeVisible(LIVE);
+    await expectUnread(p, 0);
+    await expect(panel(p).locator('.ni')).toHaveCount(0);
   });
 });
 

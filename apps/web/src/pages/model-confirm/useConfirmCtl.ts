@@ -145,8 +145,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   // TPG6F02-02: 신청 가부에는 ready 판정만. 화면 표시는 끝까지 읽은 마지막 판정(만드는 중이 아니면)을 참고로 보여 준다 — 판정이 오면 행이 다시 그려진다(BH-model-453)
   const judgeState: JudgeState | 'off' = !judgeOn ? 'off' : jq.isPending && !judgeList ? 'pending' : judgeStateOf(judgeList, seq);
   const judge = useMemo(
-    () => (judgeList && judgeList.head.state !== 'building' && judgeList.complete !== false && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items) : null),
-    [judgeList, host.items],
+    () => (judgeList && judgeList.head.state !== 'building' && judgeList.complete !== false && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items, host.gone) : null),
+    [judgeList, host.items, host.gone],
   );
   const { data: saved, isError: policyError, refetch: readPolicy } = useRulePolicy();
   const policy = useMemo(() => (saved ? checkPolicyOf(saved) : DEFAULT_POLICY), [saved]);
@@ -154,8 +154,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const [nonce, setNonce] = useState(0);
   // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
   const portItems = useMemo(
-    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, policy }) : null),
-    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms, policy],
+    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy }) : null),
+    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms, host.sync?.base, policy],
   );
   // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
   const serverItems = server && server.rev === host.items ? server.items : null;
@@ -197,7 +197,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     setServerItems(null);
     setNonce((n) => n + 1);
     void readPolicy();
-    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, policy });
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy });
   };
   // 신청 직전 판정(TPG6F02-02 — 목업 1511: 패널과 제출 직전 판정이 같아야 한다): 지금 화면 값(영역 · 버전 · 순번 · 작업본)으로 다시 읽고,
   // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
@@ -213,7 +213,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
         const h = now.current.host;
         return h.areaId === target.areaId && h.ver === target.ver && h.save.serverSeq === target.seq;
       };
-      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: h0.items, judge: null, dbms: h0.dbms ?? null, policy: now.current.policy }), target };
+      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: h0.items, judge: null, dbms: h0.dbms ?? null, phys: h0.sync?.base ?? null, policy: now.current.policy }), target };
       let l: JudgeList | null = null;
       let state: JudgeState = 'failed';
       for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
@@ -228,8 +228,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
         if (state !== 'pending') break;
       }
       const h = now.current.host;
-      const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items) : null;
-      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, policy: now.current.policy }) : null, target };
+      const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items, h.gone) : null;
+      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: now.current.policy }) : null, target };
     },
     [api, qc],
   );
