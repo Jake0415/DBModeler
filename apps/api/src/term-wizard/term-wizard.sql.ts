@@ -6,6 +6,7 @@ import { docsVisibleTo } from '../approvals/approvals.sql.js';
 import { C, loadCands, textArr } from '../candidates/candidates.sql.js';
 import type { Db } from '../common/db.provider.js';
 import { rulesCtx } from '../model-imports/plan-context.js';
+import { foreignItem } from '../std-align/context.js';
 import { orderOpen } from './term-analysis-calc.js';
 
 type Q = Db | DbTx;
@@ -13,14 +14,18 @@ const rowsOf = async <T>(db: Q, q: ReturnType<typeof sql>): Promise<T[]> => (awa
 
 /* ---------- 분석 입력 ---------- */
 
-export interface TermSourceRows extends TermSource { domains: Array<{ id: string; name: string }> }
+export interface TermSourceRows extends TermSource {
+  domains: Array<{ id: string; name: string }>;
+  /** 볼 수 없는 문서에서 신청 중인 단어 — ‘신청 중’이라는 사실만 알린다(markHidden) */
+  hiddenWords: ReadonlySet<string>;
+}
 
 /**
  * 분해에 쓸 사전 — 기관 공통 + 이 시스템 전용만(R-28: 다른 시스템 전용 이름이 제안 · 근거에 나오지 않게). 연결 도메인도 볼 수 있는 것만.
- * 결재 중 신청의 번호는 볼 수 있는 문서만. hideUnseen = 볼 수 없는 문서의 신청은 아예 뺀다 —
- * 물리명 기준 분석은 약어로 이름을 찾으므로 볼 수 없는 신청의 이름이 나온다(논리명 기준은 자기 이름의 조각만 나온다).
+ * 결재 중 신청의 번호는 볼 수 있는 문서만. 볼 수 없는 단어 신청은 어휘에서 뺀다 — 약어가 제안에 실리고, 물리명 기준에서는 약어로 이름까지 찾아진다.
+ * (볼 수 없는 용어 신청은 이름이 같을 때 openHidden만 만든다.)
  */
-export async function loadTermSource(db: Q, actor: Actor, system: string, o: { hideUnseen: boolean }): Promise<TermSourceRows> {
+export async function loadTermSource(db: Q, actor: Actor, system: string): Promise<TermSourceRows> {
   const mine = sql`(scope = 'common' or target_system = ${system})`;
   type Word = { id: string; name: string; abbr: string; ver: string; status: 'active' | 'retired'; src: 'common' | 'org' };
   const words = await rowsOf<Word>(db, sql`select id, name, abbr, ver, status, src from dict.words where ${mine} order by id collate "C"`);
@@ -34,14 +39,15 @@ export async function loadTermSource(db: Q, actor: Actor, system: string, o: { h
     select d.id as "docId", i.key, i.kind, i.op, i.item_id as "itemId", i.name, i.abbr, i.after
     from appr.doc_items i join appr.documents d on d.id = i.doc_id
     where d.type = 'dict' and d.step = any(${textArr(APPR_REVIEW_STEPS)}) and i.status <> 'rejected' and i.op = 'add' and i.kind in ('word', 'term', 'entity-term')
-    order by d.created_at, d.id, i.seq`)).filter((r) => r.after?.scope !== 'system' || r.after.targetSystem === system);
+    order by d.created_at, d.id, i.seq`)).filter((r) => !foreignItem(r.after, system));
   const vis = await docsVisibleTo(db, actor.id, open.map((r) => r.docId));
   const isSeen = (r: { docId: string }) => vis.get(r.docId) === true;
   return {
     dict: words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: Number(w.ver), status: w.status, src: w.src })),
     terms: terms.map((t) => ({ ...t, domainId: t.domainId && seen.has(t.domainId) ? t.domainId : null })),
     domains,
-    open: orderOpen(o.hideUnseen ? open.filter(isSeen) : open, isSeen).map((r) => ({ doc: isSeen(r) ? r.docId : null, item: judgeOpenItem(r) })),
+    hiddenWords: new Set(open.filter((r) => r.kind === 'word' && !isSeen(r)).map((r) => judgeOpenItem(r).name)),
+    open: orderOpen(open.filter((r) => r.kind !== 'word' || isSeen(r)), isSeen).map((r) => ({ doc: isSeen(r) ? r.docId : null, item: judgeOpenItem(r) })),
   };
 }
 
@@ -83,5 +89,6 @@ export async function saveDraft(db: Q, userId: string, areaId: string, rev: numb
 /** 다시 열지 않은 것까지 — 지운 수 */
 export async function purgeDrafts(db: Q, limit: number): Promise<number> {
   const keys = db.select({ u: T.userId, a: T.areaId }).from(T).where(expired).limit(limit);
-  return (await db.delete(T).where(inArray(sql`(${T.userId}, ${T.areaId})`, keys)).returning({ u: T.userId })).length;
+  // 고르고 지우는 사이 다시 저장됐을 수 있다 — 지울 때도 만료를 본다
+  return (await db.delete(T).where(and(expired, inArray(sql`(${T.userId}, ${T.areaId})`, keys))).returning({ u: T.userId })).length;
 }

@@ -31,7 +31,7 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import {
-  alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
+  alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
 } from './context.js';
 import {
   ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
@@ -244,6 +244,16 @@ export class StdAlignService {
     return judgeRowsNow(model, j, { policy: await this.policy(q), dbms });
   }
 
+  /** 판정 입력 — 용어 자동분석은 그 분석과 같은 범위(다른 시스템 전용 항목 제외)로 본다 */
+  private inputFor(source: AlignSource, tx: DbTx, model: ModelCheckModel, area: AreaRow) {
+    return source === 'wizard' ? scopedJudgeInput(tx, model, area.systemCode) : judgeInput(tx, model);
+  }
+
+  /** 고른 행에 적힌 신청 문서 · 제안 도메인 중 호출자 · 이 시스템이 쓸 수 없는 것을 뺀다 */
+  private async checkPicks<P extends StdAlignWizardPick>(tx: DbTx, actor: Actor, model: ModelCheckModel, picks: readonly P[], area: AreaRow): Promise<P[]> {
+    return checkProposalDomains(tx, await checkWaitDocs(tx, model, picks, { actor, system: area.systemCode }), area.systemCode);
+  }
+
   async preview(actor: Actor, rawAreaId: string, rawVer: string, body: unknown, origin: WriteOrigin) {
     const area = await this.gate(actor, rawAreaId, 'model.edit', '표준 맞추기 미리보기');
     const ver = parseVer(rawVer);
@@ -254,11 +264,11 @@ export class StdAlignService {
       this.stateGate(await this.version(tx, actor, area.id, ver), '미리보기', false);
       const { model, seq } = await loadWorkModel(tx, area.id, ver);
       const basis = await basisNow(tx, seq);
-      const rows = await this.judge(tx, model, await judgeInput(tx, model), dbms);
-      const checked = await checkWaitDocs(tx, model, picks);
-      const changes = changesOf(source, rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
+      const rows = await this.judge(tx, model, await this.inputFor(source, tx, model, area), dbms);
+      const checked = await this.checkPicks(tx, actor, model, picks, area);
+      const changes = changesOf(source, rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms, source === 'wizard'), alignInputPicks(checked));
       const after = applyChanges(model, changes);
-      const ja = await judgeInput(tx, after);
+      const ja = await this.inputFor(source, tx, after, area);
       const left = judgeCounts(await this.judge(tx, after, ja, dbms)).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
       return { basis, changes, summary: summaryOf(changes, picks, left), review };
@@ -288,10 +298,10 @@ export class StdAlignService {
       const changed = alignBasisChanged(was, now);
       if (changed.length) throw basisChangedError(changed, now);
       const { review, keep: kept } = reviewPicks(model, picks);
-      const keep = await checkWaitDocs(tx, model, kept);
-      const ji = await judgeInput(tx, model);
+      const keep = await this.checkPicks(tx, actor, model, kept, area);
+      const ji = await this.inputFor(source, tx, model, area);
       const rows = await this.judge(tx, model, ji, dbms);
-      const mc = modelChangesOf(changesOf(source, rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
+      const mc = modelChangesOf(changesOf(source, rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms, source === 'wizard'), alignInputPicks(keep)));
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
       const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review, source });

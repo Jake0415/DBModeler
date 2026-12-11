@@ -3,6 +3,7 @@
  * 권한: 가드(@Can model.view) + 서비스 재검사(영역 열람 범위).
  */
 import { HttpException, Injectable } from '@nestjs/common';
+import type { DbTx } from '@neodb/db';
 import { TERM_LIMITS, type Actor, type StdAlignValue } from '@neodb/domain';
 import { dbmsKey, lookupDenyCode, termDomainIndex, termLexicon } from '@neodb/rules';
 import { parseIfMatch } from '../approvals/approvals-input.js';
@@ -14,10 +15,10 @@ import { rulesCtx } from '../model-imports/plan-context.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
-import { domainTypes, judgeInput, loadWorkModel, systemDbms, versionRow, type VersionRow } from '../std-align/context.js';
+import { domainTypes, loadWorkModel, scopedJudgeInput, systemDbms, versionRow, type VersionRow } from '../std-align/context.js';
 import { judgeRowsNow } from '../std-align/std-align-calc.js';
 import { areaIdOf, parseVer } from '../std-align/std-align-input.js';
-import { analyzeInChunks, judgeInChunks, parseAnalysisRequest, parseDraftBody, shortNames, targetsOf, unknownNames, usedDomainIds } from './term-analysis-calc.js';
+import { analyzeInChunks, judgeInChunks, markHidden, parseAnalysisRequest, parseDraftBody, shortNames, targetsOf, unknownNames, usedDomainIds } from './term-analysis-calc.js';
 import { deleteDraft, loadTermSource, readDraft, saveDraft, suggestedAbbrs, type DraftRow } from './term-wizard.sql.js';
 
 @Injectable()
@@ -32,10 +33,10 @@ export class TermWizardService {
   }
 
   /** 결재 중 버전의 제출본 — 그 문서를 볼 수 있는 사람만(표준 맞추기와 같은 판정). 여기서는 403(BH-term-wizard-081) */
-  private async reviewGate(actor: Actor, v: VersionRow): Promise<void> {
+  private async reviewGate(tx: DbTx, actor: Actor, v: VersionRow): Promise<void> {
     if (v.state !== 'review') return;
-    const { ctx, users } = await loadRulesCtx(this.db);
-    const docs = v.snapshotId ? (await docsOfSnapshots(this.db, [v.snapshotId])).get(v.snapshotId) ?? [] : [];
+    const { ctx, users } = await loadRulesCtx(tx);
+    const docs = v.snapshotId ? (await docsOfSnapshots(tx, [v.snapshotId])).get(v.snapshotId) ?? [] : [];
     if (!v.snapshotId || !snapshotDocAccess(ctx, users.get(actor.id), { snapshotId: v.snapshotId, version: v, docs })) throw fail('FORBIDDEN_SCOPE', { action: '용어 자동분석' });
   }
 
@@ -43,17 +44,17 @@ export class TermWizardService {
     const area = await this.area(actor, rawArea, '용어 자동분석');
     const ver = parseVer(rawVer);
     const req = parseAnalysisRequest(body);
-    const v = await versionRow(this.db, area.id, ver);
-    if (!v) throw notFound();
-    await this.reviewGate(actor, v);
-    // 읽기는 한 시점으로 묶고, 계산은 연결을 돌려준 뒤에 한다(행이 많으면 몇 초 걸린다)
+    // 상태 · 열람 판정 · 모델 · 사전은 한 시점에서 읽고, 계산은 연결을 돌려준 뒤에 한다(행이 많으면 몇 초 걸린다)
     const x = await this.db.transaction(async (tx) => {
+      const v = await versionRow(tx, area.id, ver);
+      if (!v) throw notFound();
+      await this.reviewGate(tx, actor, v);
       const work = await loadWorkModel(tx, area.id, ver).catch((e: unknown) => { throw e instanceof HttpException ? e : fail('SERVER_UNAVAILABLE'); });
       const policy = await loadCheckPolicy(tx);
       const dbms = dbmsKey(await systemDbms(tx, area.systemCode));
       const o = req.optionsWith(policy.naming.sep);
       const model = shortNames(work.model);
-      return { work, model, policy, dbms, o, ji: await judgeInput(tx, model), src: await loadTermSource(tx, actor, area.systemCode, { hideUnseen: o.basis === 'physical' }) };
+      return { v, work, model, policy, dbms, o, ji: await scopedJudgeInput(tx, model, area.systemCode), src: await loadTermSource(tx, actor, area.systemCode) };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 
     const judged = await judgeInChunks(x.model, (part) => judgeRowsNow(part, x.ji, { policy: x.policy, dbms: x.dbms }));
@@ -63,13 +64,13 @@ export class TermWizardService {
     const base = termLexicon(x.src, x.o.newWords);
     // 이 영역의 관례 — 고른 엔터티가 아니라 모델 전체의 표준 속성에서
     const ok = targetsOf(x.model, judged, { entities: null, rowKeys: null, entityRows: false }, seen).filter((t) => t.st === 'ok');
-    const rows = await analyzeInChunks(targets, x.o, { ...base, areaDomains: termDomainIndex(ok, base) }, req.chosen);
+    const rows = markHidden(await analyzeInChunks(targets, x.o, { ...base, areaDomains: termDomainIndex(ok, base) }, req.chosen), x.src.hiddenWords);
 
     const ids = usedDomainIds(rows);
     const types = await domainTypes(this.db, ids, area.systemCode, x.dbms);
     const name = new Map(x.src.domains.map((d) => [d.id, d.name]));
     return {
-      ver, srcSeq: x.work.seq, locked: v.state === 'edit' ? null : v.state, rows,
+      ver, srcSeq: x.work.seq, locked: x.v.state === 'edit' ? null : x.v.state, rows,
       domains: Object.fromEntries(ids.map((id) => [id, { name: name.get(id) ?? id, type: types[id]?.t ?? null, length: types[id]?.len ?? null, scale: types[id]?.scale ?? null } satisfies Record<string, StdAlignValue>])),
       suggest: await suggestedAbbrs(this.db, actor, unknownNames(rows)),
     };

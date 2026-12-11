@@ -4,11 +4,11 @@
  * 사전(stdJudge dict)은 602 loadStdJudgeInput을 그대로 쓴다(D-055 ③). 처리 계산 사전(rules StdAlignDict)은 여기서: 이름 · id로 고른 용어 · 엔터티 용어 + 도메인 → 모델 타입.
  */
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
-import { readJudgeGens, schema, type DbTx } from '@neodb/db';
+import { readCandWords, readJudgeDictRows, readJudgeGens, schema, type DbTx } from '@neodb/db';
 import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignWizardPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
-import { alignItemNow, canUserSeeDoc, type CheckCtxInput, type ModelCheckModel, type JudgeDictInput, type StdAlignDict, type StdAlignTerm } from '@neodb/rules';
+import { alignItemNow, canUserSeeDoc, judgeDictNames, judgeDictOf, type CheckCtxInput, type ModelCheckModel, type JudgeDictInput, type StdAlignDict, type StdAlignTerm } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadDoc, systemTypeMap } from '../model-imports/plan-context.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
@@ -43,8 +43,54 @@ export async function loadWorkModel(db: Q, areaId: string, ver: number): Promise
   }
 }
 
-/** 처리 계산 사전 — 이름(모델 · 고른 행 제안) · id(고른 용어 · 연결 용어)로 고른 용어 · 엔터티 용어, 그 도메인들의 모델 타입(시스템 매핑에 있는 논리 타입만) */
-export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readonly StdAlignWizardPick[], systemCode: string, dbms: string): Promise<StdAlignDict> {
+/* ---------- 시스템 범위(R-28) — 기관 공통 + 그 시스템 전용만 보인다 ---------- */
+
+/** 신청 값(after)의 적용 범위가 다른 시스템 전용인가 */
+export function foreignItem(after: Record<string, unknown> | null | undefined, system: string): boolean {
+  const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  return s(after?.scope) === 'system' && s(after?.targetSystem) !== system;
+}
+
+/** 다른 시스템 전용 사전 항목 — `종류:id`. 영구 삭제된 것은 결재 기록에 남은 범위로 본다 */
+async function foreignIds(db: Q, system: string): Promise<Set<string>> {
+  const of = (kind: string, table: string) => sql`select ${kind}::text as kind, id from ${sql.raw(`dict.${table}`)} where scope = 'system' and target_system <> ${system}`;
+  const gone = (col: string) => sql`${sql.raw(`i.${col}`)}->>'scope' = 'system' and btrim(${sql.raw(`i.${col}`)}->>'targetSystem') <> ${system}`;
+  const rows = rowsOf<{ kind: string; id: string }>(await db.execute(sql`
+    ${of('word', 'words')} union all ${of('term', 'terms')} union all ${of('entity-term', 'entity_terms')} union all ${of('domain', 'domains')}
+    union all select i.kind, i.item_id from appr.doc_items i join dict.purge_log p on p.kind = i.kind and p.item_id = i.item_id where i.status = 'applied' and ((${gone('before')}) or (${gone('after')}))`));
+  return new Set(rows.map((r) => `${r.kind}:${r.id}`));
+}
+
+/** 용어 자동분석의 판정 입력 — 다른 시스템 전용 항목 · 신청은 처음부터 없는 것으로 본다(있고 없음에 따라 판정이 달라지지 않게) */
+export async function scopedJudgeInput(db: Q, model: ModelCheckModel, system: string): Promise<JudgeDictInput> {
+  const r = await readJudgeDictRows(db, judgeDictNames(model));
+  const foreign = await foreignIds(db, system);
+  const mine = (kind: string) => (x: { id: string }) => !foreign.has(`${kind}:${x.id}`);
+  const item = (x: { after: Record<string, unknown> | null }) => !foreignItem(x.after, system);
+  return judgeDictOf({
+    words: r.words.filter(mine('word')), terms: r.terms.filter(mine('term')), entityTerms: r.entityTerms.filter(mine('entity-term')),
+    deleted: r.deleted.filter((d) => !foreign.has(`${d.kind}:${d.itemId}`)), open: r.open.filter(item), docs: r.docs.map((d) => ({ ...d, items: d.items.filter(item) })), cands: await readCandWords(db),
+  });
+}
+
+/** 제안 도메인 — 이 시스템에서 쓸 수 없는 것(다른 시스템 전용 · 없는 도메인)은 적지 않은 것으로 */
+export async function checkProposalDomains<P extends StdAlignWizardPick>(db: Q, picks: readonly P[], system: string): Promise<P[]> {
+  const ids = [...new Set(picks.map((p) => p.proposal?.domainId).filter((x): x is string => !!x))];
+  if (!ids.length) return [...picks];
+  const rows = rowsOf<{ id: string }>(await db.execute(sql`select id from dict.domains where id = any(${tarr(ids)}) and (scope = 'common' or target_system = ${system})`));
+  const ok = new Set(rows.map((r) => r.id));
+  return picks.map((p) => {
+    if (!p.proposal?.domainId || ok.has(p.proposal.domainId)) return p;
+    const { domainId: _drop, ...proposal } = p.proposal;
+    return { ...p, proposal };
+  });
+}
+
+/**
+ * 처리 계산 사전 — 이름(모델 · 고른 행 제안) · id(고른 용어 · 연결 용어)로 고른 용어 · 엔터티 용어, 그 도메인들의 모델 타입(시스템 매핑에 있는 논리 타입만).
+ * scoped(용어 자동분석) — 다른 시스템 전용 용어 · 그런 도메인에 이어진 용어는 뺀다.
+ */
+export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readonly StdAlignWizardPick[], systemCode: string, dbms: string, scoped = false): Promise<StdAlignDict> {
   const names = new Set<string>(), ids = new Set<string>(), domIds = new Set<string>();
   for (const e of model.entities) {
     if (e.name) names.add(e.name);
@@ -57,7 +103,11 @@ export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readon
     if (p.proposal?.name) names.add(p.proposal.name);
     if (p.proposal?.domainId) domIds.add(p.proposal.domainId);
   }
-  const terms = await alignTerms(db, [...names], [...ids]);
+  let terms = await alignTerms(db, [...names], [...ids]);
+  if (scoped) {
+    const foreign = await foreignIds(db, systemCode);
+    terms = terms.filter((t) => !foreign.has(`${t.kind}:${t.id}`) && !foreign.has(`domain:${t.domainId}`));
+  }
   for (const t of terms) if (t.domainId) domIds.add(t.domainId);
   return { terms, domainTypes: await domainTypes(db, [...domIds], systemCode, dbms) };
 }
@@ -101,14 +151,16 @@ export const ctxOf = (j: JudgeDictInput): CheckCtxInput => ({ dict: j.dict.entri
  * 신청 중 용어로 맞춤(wait_term)의 docId 확인(TP2503b-04 · D-055 ⑧) — 진행 중(APPR_REVIEW_STEPS) 사전 신청 문서이고, 대상 종류(속성 = term · 엔터티 = entity-term)의
  * 같은 이름(제안 이름, 없으면 대상의 지금 이름) 추가 항목을 반려되지 않은 채 품을 때만 인정한다. 아니면 그 고름의 docId를 빼서 rules alignChanges가 skip no_doc을 낸다.
  * 판정 기준은 602s 수정 1(D-057 ① — rules std-judge 연결 신청 확인)과 같다. 602s가 병합되면 그 공용 함수로 바꾼다(TODO 602s: rules 연결 신청 판정 함수).
+ * 호출자가 볼 수 없는 문서 · 다른 시스템 전용 항목도 없는 문서와 같게 본다(T-P3-602b 수정 1 — 요청의 source는 호출자가 고르므로 화면과 상관없이).
  */
-export async function checkWaitDocs<P extends StdAlignWizardPick>(db: Q, model: ModelCheckModel, picks: readonly P[]): Promise<P[]> {
+export async function checkWaitDocs<P extends StdAlignWizardPick>(db: Q, model: ModelCheckModel, picks: readonly P[], who: { actor: Actor; system: string }): Promise<P[]> {
   const ids = [...new Set(picks.filter((p) => p.action === 'wait_term' && p.docId).map((p) => p.docId!))];
   if (!ids.length) return [...picks];
-  const rows = rowsOf<{ doc_id: string; kind: string; name: string }>(await db.execute(sql`
-    select i.doc_id, i.kind, i.name from appr.doc_items i join appr.documents d on d.id = i.doc_id
+  const seen = await liveVisibleDocs(db, who.actor, ids);
+  const rows = rowsOf<{ doc_id: string; kind: string; name: string; after: Record<string, unknown> | null }>(await db.execute(sql`
+    select i.doc_id, i.kind, i.name, i.after from appr.doc_items i join appr.documents d on d.id = i.doc_id
     where d.id = any(${tarr(ids)}) and d.type = 'dict' and d.step = any(${tarr(APPR_REVIEW_STEPS)}) and i.op = 'add' and i.status <> 'rejected' and i.kind in ('term', 'entity-term')`));
-  const ok = new Set(rows.map((r) => JSON.stringify([r.doc_id, r.kind, r.name])));
+  const ok = new Set(rows.filter((r) => seen.has(r.doc_id) && !foreignItem(r.after, who.system)).map((r) => JSON.stringify([r.doc_id, r.kind, r.name])));
   return picks.map((p) => {
     if (p.action !== 'wait_term' || !p.docId) return p;
     // 재리뷰 04 — 엔터티는 적용 뒤에도 이름이 그대로(wait_term은 phys · doc만 씀)라 지금 이름으로, 속성은 제안 이름(없으면 지금 이름)으로 견준다

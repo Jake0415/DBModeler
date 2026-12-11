@@ -48,8 +48,8 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
   const attr = (id: string, name: string, phys: string) => ({ id, name, phys, type: 'V', len: 10, pk: false, nn: false, desc: '' });
   const word = (id: string, name: string, abbr: string, o: object = {}) => pg.owner.db.insert(schema.words).values({ id, src: 'org', name, abbr, chosung: '', ...o } as never);
   /** 결재 중 사전 신청(신청자 tda) */
-  const pending = (id: string, kind: 'word' | 'term', name: string, abbr: string, after: object | null = null) => pg.owner.db.transaction(async (tx) => {
-    await tx.insert(schema.documents).values({ id, type: 'dict', step: 'da', line: ['da'], req: 'tda', key: id, why: '신청' } as never);
+  const pending = (id: string, kind: 'word' | 'term', name: string, abbr: string, after: object | null = null, by = 'tda') => pg.owner.db.transaction(async (tx) => {
+    await tx.insert(schema.documents).values({ id, type: 'dict', step: 'da', line: ['da'], req: by, key: id, why: '신청' } as never);
     await tx.insert(schema.docItems).values({ docId: id, key: `${id}-1`, seq: 1, kind, op: 'add', name, abbr, after } as never);
   });
   const ONLY_RQ = { scope: 'system', targetSystem: 'RQMS' };
@@ -81,13 +81,19 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
     await pending('DOC-P', 'word', '거래', 'TRN');
     await pending('DOC-Q', 'term', '고객고객', 'CUST_CUST');
     await pending('DOC-X', 'word', '은밀', 'HDN', ONLY_RQ);
+    await pending('DOC-X2', 'term', '은밀고객', 'HDN_CUST', ONLY_RQ);
+    await pg.owner.db.insert(schema.entityTerms).values({ id: 'ET-X', src: 'org', name: '주문', abbr: 'TB_ORD', chosung: '', ...ONLY_RQ } as never);
     await pg.owner.db.insert(schema.candidates).values({ kind: 'word', name: '회원', nameKey: '회원', abbr: 'MBR', why: '', createdBy: 'tda' } as never);
     await edit(eHr, (d) => {
       initDoc(d, { systemCode: 'ERP', area: eHr, ver: 1 });
       addEntity(d, { id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', attrs: [
         attr('a1', '고객번호', 'SCRT_NO'), attr('a2', '비밀번호', 'X'), attr('a3', '거래번호', 'TRN_NO'), attr('a4', '고객고객', 'X'), attr('a5', '은밀번호', 'HDN_NO'), attr('a6', '회원번호', 'X'), attr('a7', '번호고객', 'X'), attr('a8', '등록일시', 'REG_DT'),
-        attr('a9', '가'.repeat(5000), 'A_'.repeat(2500)),
+        attr('a9', '가'.repeat(5000), 'A_'.repeat(2500)), attr('c1', '은밀고객', 'X'),
       ] });
+      // 다른 시스템 전용 용어 · 신청에 기댄 표시 — 이 시스템에서는 확인되지 않는 표시다
+      attrsOf(d, 'e1')!.get('a2')!.set('s', 'ok');
+      attrsOf(d, 'e1')!.get('c1')!.set('s', 'req');
+      attrsOf(d, 'e1')!.get('c1')!.set('reqDoc', 'DOC-X2');
       addEntity(d, { id: 'e2', name: '주문', phys: 'TB_ORD', desc: '', attrs: [attr('b1', '번호', 'NO')] });
       attrsOf(d, 'e1')!.get('a7')!.set('dom', 'D-X');
     });
@@ -137,7 +143,7 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
       const text = JSON.stringify(a);
       for (const x of ['T-X', 'D-X', '비밀도메인', 'DOC-X']) expect(text, `${basis} ${x}`).not.toContain(x);
       for (const r of a.rows) for (const alt of r.alts) for (const p of alt.parts) if (p.w.includes('비밀') || p.w.includes('은밀')) expect(p.kind, `${basis} ${p.w}`).toBe('unknown');
-      if (basis === 'physical') expect(text.match(/은밀/g) ?? []).toHaveLength(1); // 자기 속성 이름뿐
+      if (basis === 'physical') expect(text.match(/은밀/g) ?? []).toHaveLength(2); // 자기 속성 이름뿐(은밀번호 · 은밀고객)
     }
     const a = await ok('tmod', eHr);
     expect(rowOf(a, 'a2').alts.every((x) => x.termId === null)).toBe(true);
@@ -145,12 +151,98 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
     expect(rowOf(a, 'a7').alts[0]).toMatchObject({ termId: 'T-Y', domainId: null });
   });
 
+  it('[R-28] 다른 시스템 전용 항목이 있든 없든 판정 · 미준수 목록이 같다', async () => {
+    const all = async () => [await ok('tmod', eHr), await ok('tmod', eHr, { options: {} })].map((a) => a.rows);
+    const P = pg.owner.pool;
+    const rename = async (from: string, to: string) => {
+      for (const t of ['words', 'terms', 'entity_terms']) await P.query(`update dict.${t} set name = replace(name, $1, $2) where target_system = 'RQMS'`, [from, to]);
+      await P.query(`update appr.doc_items set name = replace(name, $1, $2) where doc_id in ('DOC-X', 'DOC-X2')`, [from, to]);
+    };
+    const there = await all();
+    for (const x of ['비밀', '은밀', '주문']) await rename(x, `${x}없음`);
+    try {
+      expect(await all()).toEqual(there);
+    } finally { for (const x of ['비밀', '은밀', '주문']) await rename(`${x}없음`, x); }
+    const [full, todo] = there as [TermRow[], TermRow[]];
+    for (const [id, code] of [['a2', 'W-UNREG'], ['a5', 'W-UNREG'], ['c1', 'W-UNREG'], ['e2', undefined]] as const) {
+      if (code) expect(full.find((r) => r.itemId === id), id).toMatchObject({ st: 'unreg', code });
+      expect(todo.map((r) => r.itemId), id).toContain(id);
+    }
+  });
+
+  it('[R-28] 이미 폐기 · 영구 삭제된 다른 시스템 전용 용어도 판정에 나타나지 않는다', async () => {
+    const before = rowOf(await ok('tmod', eHr), 'a2');
+    const P = pg.owner.pool;
+    await P.query(`insert into appr.documents (id, type, step, line, req, key, why, done_at) values ('DOC-D', 'dict', 'done', '{da}', 'tda', 'DOC-D', '삭제', now())`);
+    await P.query(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, status, before) values ('DOC-D', 'DOC-D-1', 1, 'term', 'delete', 'T-GONE-X', 1, '비밀번호', 'X', 'applied', $1)`, [ONLY_RQ]);
+    expect(rowOf(await ok('tmod', eHr), 'a2').code).toBe('T-GONE'); // 범위를 알 수 없으면 공통으로 본다 — 이 상태가 비교 기준
+    await P.query(`insert into dict.purge_log (kind, item_id, name, ver, who, who_name, why, doc_id) values ('term', 'T-GONE-X', '비밀번호', 1, 'tda', 'tda', '영구 삭제', 'DOC-D')`);
+    try { expect(rowOf(await ok('tmod', eHr), 'a2')).toEqual(before); } finally { await P.query(`delete from appr.doc_items where doc_id = 'DOC-D'`); }
+  });
+
+  it('상태 확인과 모델 읽기가 한 시점이다 — 확인한 뒤 들어온 변경은 보이지 않는다', async () => {
+    const was = await ok('tmod', eHr);
+    const hook = api.interleave('after', /model_versions/, () => edit(eHr, (d) => attrsOf(d, 'e2')!.get('b1')!.set('desc', '뒤늦은 저장')));
+    try {
+      expect((await ok('tmod', eHr)).srcSeq).toBe(was.srcSeq);
+      expect(hook.fired).toBe(true);
+    } finally { hook.off(); }
+  });
+
+  /* ---------- 모델 반영의 범위(미리보기 · 적용) ---------- */
+
+  const std = (who: string, op: 'preview' | 'apply', body: object, source?: string) => req('POST', `/areas/${eHr}/versions/1/std-align/${op}`, { who, headers: { 'idempotency-key': randomUUID() }, body: { ...(source ? { source } : {}), ...body } });
+  type Change = { itemId: string; fields: Record<string, { after: unknown }>; was: Record<string, unknown>; skip?: string };
+  /** 미리보기한 그대로 적용까지 — 바꿀 것이 없는 고름만 쓴다(collab을 부르지 않는다) */
+  async function both(picks: Array<Record<string, unknown>>, source?: string): Promise<Change[]> {
+    const p = await std('tmod', 'preview', { picks }, source);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const changes = p.body.changes as Change[];
+    const a = await std('tmod', 'apply', { basis: p.body.basis, picks: picks.map((x, i) => ({ ...x, was: changes[i]!.was })) }, source);
+    expect(a, JSON.stringify(a.body)).toMatchObject({ status: 200, body: { applied: 0 } });
+    return changes;
+  }
+
+  it('[R-28] 제안 도메인 — 다른 시스템 전용이면 없는 도메인과 같다(타입 · 길이 · 연결을 쓰지 않는다)', async () => {
+    const pick = (domainId: string) => [{ itemId: 'a6', kind: 'attr', action: 'name_only', proposal: { name: '회원번호', domainId } }];
+    expect((await both(pick('D-X'), 'wizard'))[0]!.fields).toEqual({});
+    expect((await both(pick('D-NONE'), 'wizard'))[0]!.fields).toEqual({});
+    const p = await std('tmod', 'preview', { picks: pick('D-1') }, 'wizard');
+    expect((p.body.changes as Change[])[0]!.fields).toEqual({ len: { before: 10, after: 20 } });
+  });
+
+  it('[R-28] 신청 중 용어로 맞춤 — 볼 수 없는 신청 · 다른 시스템 전용 신청은 없는 신청과 같다', async () => {
+    await pending('DOC-W1', 'term', '회원의번호', 'A');
+    await pending('DOC-W2', 'term', '회원의번호', 'B', ONLY_RQ, 'tmod');
+    await pending('DOC-W3', 'term', '회원의번호', 'C', null, 'tmod');
+    const pick = (docId: string, domainId = 'D-1') => [{ itemId: 'a6', kind: 'attr', action: 'wait_term', docId, proposal: { name: '회원의번호', domainId } }];
+    const none = (await both(pick('DOC-NONE'), 'wizard'))[0];
+    expect(none).toMatchObject({ skip: 'no_doc', fields: {} });
+    for (const id of ['DOC-W1', 'DOC-W2']) expect((await both(pick(id), 'wizard'))[0], id).toEqual(none);
+    // 화면 이름(source)을 빼고 불러도 마찬가지 — a4는 조합 가능 · 신청 중이라 표준 맞추기에서도 고를 수 있다
+    expect((await both([{ itemId: 'a4', kind: 'attr', action: 'wait_term', docId: 'DOC-Q' }]))[0]).toMatchObject({ skip: 'no_doc', fields: {} });
+    const p = await std('tmod', 'preview', { picks: pick('DOC-W3', 'D-X') }, 'wizard');
+    expect((p.body.changes as Change[])[0]!.fields).toMatchObject({ doc: { after: 'DOC-W3' }, name: { after: '회원의번호' } });
+    expect(p.raw).not.toContain('D-X');
+    expect((p.body.changes as Change[])[0]!.fields.len).toBeUndefined();
+  });
+
+  it('[R-28] 다른 시스템 전용 용어는 자동분석에서 없는 용어와 같다 · 판정도 분석과 같다', async () => {
+    const pick = (termId: string) => [{ itemId: 'a2', kind: 'attr', action: 'apply_term', termId }];
+    for (const id of ['T-NONE', 'T-X']) expect((await both(pick(id), 'wizard'))[0], id).toMatchObject({ skip: 'no_term', fields: {} });
+    const p = await std('tmod', 'preview', { picks: [{ itemId: 'c1', kind: 'attr', action: 'mark_na', why: '제외' }] }, 'wizard');
+    expect((p.body.changes as Change[])[0]!.skip).toBeUndefined();
+  });
+
   it('신청 중 — 볼 수 있는 문서만 번호를 준다. 물리명 기준에서는 볼 수 없는 신청의 이름도 나오지 않는다', async () => {
     const mine = await ok('tda', eHr);
     expect(rowOf(mine, 'a3').alts[0]!.parts[0]).toMatchObject({ w: '거래', kind: 'pending', doc: 'DOC-P' });
     expect(rowOf(mine, 'a4').alts[0]).toMatchObject({ openDoc: 'DOC-Q', openHidden: false });
     const other = await ok('tview', eHr);
-    expect(rowOf(other, 'a3').alts[0]!.parts[0]).toMatchObject({ w: '거래', kind: 'pending', doc: null });
+    // 단어 신청 — 약어 · 제안 물리명에 쓰지 않고, 신청 중이라는 사실만
+    expect(rowOf(other, 'a3').alts[0]).toMatchObject({ phys: '?_NO', openDoc: null, openHidden: true, parts: [{ w: '거래', abbr: '', kind: 'unknown', doc: null }, { w: '번호' }] });
+    expect(JSON.stringify(rowOf(other, 'a3').alts)).not.toContain('TRN');
+    expect(rowOf(other, 'a6').alts[0]!.openHidden).toBe(false);
     expect(rowOf(other, 'a4').alts[0]).toMatchObject({ openDoc: null, openHidden: true });
     expect(JSON.stringify(other)).not.toContain('DOC-');
     const phys = (who: string) => ok(who, eHr, { options: { range: 'all', basis: 'physical' }, rowKeys: ['attr:e1:a3'] });
@@ -282,6 +374,22 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
     const sweeper = api.app.get(TermDraftSweeper, { strict: false });
     expect(await sweeper.tick()).toBeGreaterThanOrEqual(2);
     expect([await count('taud', eHr), await count('tview', eHr), await count('tda', eHr)]).toEqual([0, 0, 1]);
+  });
+
+  it('정리하는 사이 다시 저장된 것은 지우지 않는다', async () => {
+    await put('tbiz', eRq, '0');
+    const whose = and(eq(T.userId, 'tbiz'), eq(T.areaId, eRq));
+    await pg.owner.db.update(T).set({ savedAt: sql`now() - interval '31 days'` }).where(whose);
+    const c = await pg.owner.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`update model.term_drafts set saved_at = now(), rev = rev + 1 where user_id = 'tbiz' and area_id = $1`, [eRq]);
+      const sweep = api.app.get(TermDraftSweeper, { strict: false }).tick(); // 행 잠금을 기다린다
+      await new Promise((r) => setTimeout(r, 400));
+      await c.query('commit');
+      expect(await sweep).toBe(0);
+    } finally { c.release(); }
+    expect(await count('tbiz', eRq)).toBe(1);
   });
 
   /* ---------- 복합어 경고 ---------- */

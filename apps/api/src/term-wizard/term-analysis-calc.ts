@@ -161,6 +161,10 @@ export async function analyzeInChunks(targets: readonly TermTarget[], o: TermOpt
   return out;
 }
 
+/** 볼 수 없는 문서에서 신청 중인 단어가 조각이면 ‘신청 중(번호 숨김)’으로 표시한다 — 약어 · 번호는 싣지 않는다 */
+export const markHidden = (rows: readonly TermRow[], words: ReadonlySet<string>): TermRow[] =>
+  rows.map((r) => ({ ...r, alts: r.alts.map((a) => (a.unknown.some((w) => words.has(w)) ? { ...a, openHidden: true } : a)) }));
+
 /** 행이 쓰는 도메인 id */
 export const usedDomainIds = (rows: readonly TermRow[]): string[] => [...new Set(rows.flatMap((r) => [r.domainId, ...r.alts.map((a) => a.domainId)]).filter((x): x is string => !!x))];
 /** 미등록 조각 이름 */
