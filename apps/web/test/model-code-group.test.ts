@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 // 모델 컬럼의 코드 그룹 연결(T-P3-903 · MD-32) — 후보 조회 · 연결/끊기(문서 칸) · 도메인 다름 경고 · 화면 검증(opts.codes)이 서버와 같은 판정
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, configure, fireEvent, waitFor } from '@testing-library/react';
-import { fromSnapshot, liveItems, setAttr } from '@neodb/model-doc';
+import * as Y from 'yjs';
+import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
+import { addEntity, fromSnapshot, liveItems, setAttr, transactAtomic } from '@neodb/model-doc';
+import { renderConfirm } from './modelConfirmHarness';
+import { AREA, fakeVersions, modelDoc, sentOf, type FakeVersions } from './modelVersionsServer';
 import type { ApiClient } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
@@ -86,14 +89,82 @@ describe('화면 검증 — opts.codes(서버 판정과 같게)', () => {
     expect((await codeItems({ codeId: 'C-X', dom: '코드C2' }))[0]!.msg).toContain('사용 중지');
     expect(await codeItems({ codeId: 'C-OWN', dom: '코드C2' })).toEqual([]);
   });
-  it('조회가 실패한 것(500)을 사라졌다고 하지 않는다', async () => {
-    expect(await codeItems({ codeId: 'C-1', dom: '여부C1' }, new Set(['C-1']))).toEqual([]);
-    expect(await codeItems({ codeId: 'C-1', dom: '여부C1', term: 'T-1' }, new Set(['T-1']))).toEqual([]);
+  it('조회가 실패하면(500) 사라졌다고도 통과라고도 하지 않는다 — 실패로 알린다(수정 1 · 04)', async () => {
+    await expect(codeItems({ codeId: 'C-1', dom: '여부C1' }, new Set(['C-1']))).rejects.toThrow();
+    await expect(codeItems({ codeId: 'C-1', dom: '여부C1', term: 'T-1' }, new Set(['T-1']))).rejects.toThrow();
   });
   it('연결한 코드 그룹이 없으면 사전을 묻지 않는다 — 검사하지 않음', async () => {
     const items = docWith({ dom: '여부C1' });
     expect(codeRefsOf(items)).toBeNull();
     expect(await loadCodeLookup(apiOf(), null)).toBeNull();
+  });
+});
+
+/* ---------- 모델 검증 패널 · 확정 신청(수정 1 · 04) ---------- */
+describe('코드 그룹 조회가 늦거나 실패하면 통과로 보이지 않는다', () => {
+  const doc = () => {
+    const d = new Y.Doc();
+    transactAtomic(d, (w) => addEntity(w, { id: 'e1', name: '고객', phys: 'TB_CUST', desc: '서비스를 쓰는 고객 정보', attrs: [{ id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true, desc: '고객을 구별하는 번호', dom: '여부C1', codeId: 'C-1' } as never] }));
+    return liveItems(d);
+  };
+  const setup = async (text: string) => {
+    const st = { fail: true, hold: null as Promise<void> | null };
+    const f = fakeVersions(meOf('tmod'), {}, async (url) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (p.endsWith('/cc-candidates')) return { status: 200, body: { items: [], defaultIds: [] } };
+      if (p.endsWith('/std-align')) return { status: 200, body: { head: { state: 'fresh', basis: { srcSeq: 1_000_000_000 }, stale: false }, items: [], nextCursor: null } };
+      if (p.startsWith('/api/v1/dictionary/')) await st.hold;
+      return dict(url, st.fail ? new Set(['C-1']) : new Set()) ?? { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
+    });
+    f.docs.push({ doc: modelDoc({ id: 'AP-2026-0031' }), visible: true });
+    return { st, f, go: async () => {
+      renderConfirm(meOf('tmod', '2026-12-08'), f.responder, { host: { items: doc() } });
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      fireEvent.click(screen.getByText(text));
+    } };
+  };
+  const posts = (f: FakeVersions) => sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`).length;
+  it('검증 패널 — 확인하는 중 · 실패를 알리고 [다시 시도]하면 경고가 나온다', async () => {
+    const x = await setup('모델 검증 열기');
+    let free!: () => void;
+    x.st.hold = new Promise((r) => (free = r));
+    await x.go();
+    await waitFor(() => expect(document.querySelector('#ck-codes')?.textContent).toContain('확인하는 중'));
+    expect(document.querySelector('#pn-check')!.textContent).not.toContain('막음이 없습니다');
+    free();
+    await waitFor(() => expect(document.querySelector('#ck-codes')?.textContent).toContain('확인하지 못했습니다'));
+    expect(document.querySelector('#pn-check')!.textContent).not.toContain('막음이 없습니다');
+    x.st.fail = false;
+    fireEvent.click(document.querySelector('#ck-codes button')!);
+    await waitFor(() => expect(document.querySelector('#ck-codes')).toBeNull());
+    expect(document.querySelector('#pn-check')!.textContent).toContain('도메인이 다름');
+  });
+  it('확정 신청 — 조회가 실패하면 보내지 않고 [다시 시도], 되면 보낸다', async () => {
+    const x = await setup('확정 신청 패널 열기');
+    await x.go();
+    await waitFor(() => expect(document.querySelector('#cf-why')).toBeTruthy());
+    fireEvent.change(document.querySelector('#cf-why')!, { target: { value: '사유' } });
+    fireEvent.click(document.querySelector('#cf-go')!);
+    const again = await screen.findByRole('button', { name: '다시 시도' });
+    expect(document.querySelector('#pn-confirm')!.textContent).toContain('컬럼 코드 그룹을 확인하지 못해 확정 신청하지 않았습니다');
+    expect(posts(x.f)).toBe(0);
+    x.st.fail = false;
+    fireEvent.click(again);
+    await waitFor(() => expect(posts(x.f)).toBe(1));
+  });
+  it('확정 신청 — 조회가 끝날 때까지 기다린다', async () => {
+    const x = await setup('확정 신청 패널 열기');
+    x.st.fail = false;
+    let free!: () => void;
+    x.st.hold = new Promise((r) => (free = r));
+    await x.go();
+    await waitFor(() => expect(document.querySelector('#cf-why')).toBeTruthy());
+    fireEvent.change(document.querySelector('#cf-why')!, { target: { value: '사유' } });
+    fireEvent.click(document.querySelector('#cf-go')!);
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(posts(x.f)).toBe(0);
+    free();
+    await waitFor(() => expect(posts(x.f)).toBe(1));
   });
 });
 

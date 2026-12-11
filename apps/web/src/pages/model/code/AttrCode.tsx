@@ -45,7 +45,7 @@ export function AttrCode({ ctx, e, a, ro }: { ctx: ModelCtx; e: EntitySnap; a: A
     const t = setTimeout(() => setQ(text.trim()), Q_MS);
     return () => clearTimeout(t);
   }, [text]);
-  const look = useCodeLookup(api, ctx.items, !!a.codeId);
+  const { look } = useCodeLookup(api, ctx.items, !!a.codeId);
   const query: CodeGroupQuery = { system: ctx.system.code, ...(a.term ? { term: a.term } : a.dom ? { domain: a.dom } : {}), ...(q ? { q } : {}) };
   const list = useQuery({
     queryKey: ['dict', 'code-groups', query],

@@ -380,7 +380,47 @@ test.describe('코드 · 코드값 탭', () => {
     await expect(statusOf(page, 0)).toContainText('오류');
   });
 
-  test('[BH-dict-grid-043][BH-dict-grid-057][BH-dict-grid-059][BH-dict-grid-060][BH-dict-grid-061] 값 표 — 빈 줄 3개 · 제목 · 줄 검사 · 키보드 · 추가 · 삭제', async ({ page, accountAuth }) => {
+  test('[BH-dict-grid-043] 행 번호 칸 클릭 · Enter · Space — 고른 코드의 값이 아래 표에 보이고, 다른 탭에서는 다시 눌러 해제', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, '/dict-grid?tab=code');
+    // 값이 서로 다른 두 코드
+    for (const [i, name, v, nm] of [[0, '첫째코드', '01', '문서'], [1, '둘째코드', '77', '그림']] as const) {
+      await setCell(page, i, '코드명(한글)', name);
+      await rowOf(page, i).locator('.c-no').click();
+      await val(page, '값', 1).fill(v);
+      await val(page, '이름', 1).fill(nm);
+    }
+    const no = (i: number) => rowOf(page, i).locator('.c-no');
+    const shows = async (i: number, name: string, v: string, nm: string) => {
+      await expect(title(page)).toContainText(name);
+      await expect(val(page, '값', 1)).toHaveValue(v);
+      await expect(val(page, '이름', 1)).toHaveValue(nm);
+      await expect(rowOf(page, i)).toHaveClass(/(^| )sel( |$)/);
+      await expect(page.locator('#gb tr.gr.sel')).toHaveCount(1);
+    };
+    await shows(1, '둘째코드', '77', '그림');
+    await no(0).focus();
+    await page.keyboard.press('Enter');
+    await shows(0, '첫째코드', '01', '문서');
+    await no(1).focus();
+    await page.keyboard.press('Space');
+    await shows(1, '둘째코드', '77', '그림');
+    await no(0).click();
+    await shows(0, '첫째코드', '01', '문서');
+    // 코드 탭은 값 표가 늘 한 코드를 보여 준다 — 다시 눌러도 그 코드가 남는다(목업 723줄)
+    await no(0).click();
+    await shows(0, '첫째코드', '01', '문서');
+    // 다른 탭은 Enter · Space로 고르고 다시 누르면 해제
+    await goTab(page, '단어');
+    for (const key of ['Enter', 'Space']) {
+      await no(0).focus();
+      await page.keyboard.press(key);
+      await expect(rowOf(page, 0)).toHaveClass(/(^| )sel( |$)/);
+      await page.keyboard.press(key);
+      await expect(rowOf(page, 0)).not.toHaveClass(/(^| )sel( |$)/);
+    }
+  });
+
+  test('[BH-dict-grid-057][BH-dict-grid-059][BH-dict-grid-060][BH-dict-grid-061] 값 표 — 빈 줄 3개 · 제목 · 줄 검사 · 키보드 · 추가 · 삭제', async ({ page, accountAuth }) => {
     await open(page, accountAuth, '/dict-grid?tab=code');
     await expect(page.locator('#vb tr.gr')).toHaveCount(3);
     await expect(title(page)).toHaveText('코드값 — (코드명 없음) · 도메인 미지정');

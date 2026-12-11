@@ -27,6 +27,8 @@ export interface CodeForm {
   sys: string;
   ctype: string;
   vals: string;
+  /** 다시 연 바구니 행의 코드값 — 줄 글에 없는 칸(상위 값 · 유효기간 · 순번)을 지킨다 */
+  base?: CodeVal[];
 }
 export const C0: CodeForm = { name: '', abbr: '', dom: '', ownType: 'CHAR', ownLen: '', scope: 'system', sys: '', ctype: '자체', vals: '' };
 
@@ -66,6 +68,36 @@ function specBy(dom: string, dict: readonly DomEntry[]): CodeSpec | null {
 }
 const domText = (f: Pick<CodeForm, 'dom' | 'ownType' | 'ownLen'>) => (f.dom === OWN_SPEC ? specText(f.ownType, t(f.ownLen)) : t(f.dom));
 
+/**
+ * 줄 순서로 매긴 순번(1, 2 …) 대신 앞 목록의 순번을 지킨다. 새 값은 앞 값 다음 번호(앞 목록이 순번 차례가 아니면 맨 뒤 번호).
+ * 있던 값의 차례를 바꿨거나 사이에 넣을 번호가 없으면 줄 순서대로 다시 매긴다.
+ */
+export function keepSorts(values: readonly DictCodeValueIn[], base: ReadonlyArray<{ value: string; sort: number }>): DictCodeValueIn[] {
+  const old = new Map(base.map((x) => [x.value, x.sort]));
+  const now = new Set(values.map((x) => x.value));
+  const was = base.filter((x) => now.has(x.value));
+  const kept = values.filter((x) => old.has(x.value));
+  if (!was.length || kept.length !== was.length || kept.some((x, i) => x.value !== was[i]!.value)) return [...values];
+  const inOrder = was.every((x, i) => !i || was[i - 1]!.sort <= x.sort);
+  let last = inOrder ? 0 : Math.max(...was.map((x) => x.sort));
+  const out: DictCodeValueIn[] = [];
+  for (const x of values) {
+    const s = old.get(x.value);
+    if (s !== undefined && inOrder && out.length && s < last) return [...values];
+    const sort = s ?? last + 1;
+    if (s === undefined || inOrder) last = sort;
+    out.push({ ...x, sort });
+  }
+  // 새 값의 번호가 다음 값과 겹치면 순서가 모호하다
+  const clash = inOrder && out.some((x, i) => i > 0 && x.sort === out[i - 1]!.sort && !(old.has(x.value) && old.has(out[i - 1]!.value)));
+  return clash ? [...values] : out;
+}
+/** 줄 글 → 코드값 + 꼴이 잘못된 줄의 문제. base = 고치기 전 목록 */
+function readLines(text: string, base: readonly DictCodeValueIn[] = []): { values: DictCodeValueIn[]; bad: string[] } {
+  const { values, bad } = parseCodeLines(text, ' ', base);
+  return { values: keepSorts(values, base), bad: bad.map((x) => `‘${x}’ — ‘값 이름’ 꼴이 아닙니다`) };
+}
+
 /* ---------- 새 코드 ---------- */
 
 const problemsOf = (vals: readonly DictCodeValueIn[], spec: CodeSpec | null) => codeValueProblems(vals.map((x) => ({ v: x.value, nm: x.meaning, parent: x.parentValue })), spec);
@@ -73,8 +105,8 @@ const problemsOf = (vals: readonly DictCodeValueIn[], spec: CodeSpec | null) => 
 /** 코드값 칸 아래 도움말(목업 chkCode) */
 export function codeHelp(f: CodeForm, dict: readonly DomEntry[] = []): { tone: '' | 'ok' | 'bad'; text: string } {
   if (!t(f.vals)) return { tone: '', text: '값을 입력하면 길이 · 중복을 바로 확인합니다 · 앞자리 0은 그대로 보존' };
-  const vals = parseCodeLines(f.vals).values;
-  const p = problemsOf(vals, specBy(domText(f), dict));
+  const { values: vals, bad } = readLines(f.vals, (f.base ?? []).map(full));
+  const p = [...bad, ...problemsOf(vals, specBy(domText(f), dict))];
   return p.length ? { tone: 'bad', text: p.join(' · ') } : { tone: 'ok', text: `코드값 ${vals.length}개 · 길이 · 중복 정상` };
 }
 
@@ -84,7 +116,8 @@ export function codeRow(f: CodeForm, systems: ReadonlyArray<{ code: string; name
   const why = codeSpecWhy(f);
   if (why) return { error: why, field: f.dom === OWN_SPEC ? 'cd-len' : 'cd-dom' };
   if (f.scope === 'system' && !t(f.sys)) return { error: '대상 시스템을 고르세요', field: 'cd-sys' };
-  const codeVals = parseCodeLines(f.vals).values;
+  const { values: codeVals, bad: badLines } = readLines(f.vals, (f.base ?? []).map(full));
+  if (badLines[0]) return { error: badLines[0], field: 'cd-vals' };
   if (!codeVals.length) return { error: '코드값을 한 줄에 하나씩 입력하세요', field: 'cd-vals' };
   const bad = problemsOf(codeVals, specBy(domText(f), dict))[0];
   if (bad) return { error: bad, field: 'cd-vals' };
@@ -120,11 +153,12 @@ export function codeFormOf(r: BasketRow): CodeForm {
     sys: r.scope?.code ?? '',
     ctype: v.ctype ?? C0.ctype,
     vals: codeValueLines(r),
+    ...(r.codeVals?.length ? { base: r.codeVals } : {}),
   };
 }
 
 /** 상세의 자체 규격 — 계약(T-P3-901) 칸이 아직 생성 타입에 없어 있을 때만 읽는다 */
-const ownOf = (d: DictItemDetail) => {
+export const ownOf = (d: DictItemDetail) => {
   const c = d.code as { ownType?: string | null; ownLength?: number | null } | null | undefined;
   return c?.ownType && c.ownLength ? { type: c.ownType, len: c.ownLength } : null;
 };
@@ -157,17 +191,24 @@ export function codeFormOfItem(d: DictItemDetail): CodeForm {
 
 /**
  * 바꾼 칸(칸 이름 → 새 값)의 코드값 검사 — 고치기 전 목록을 넘겨 줄에 없는 상위 값 · 유효기간을 지킨다.
- * rowVals = 이미 바구니에 담긴 그 행의 코드값(사전에 아직 없는 값의 칸). 코드값 · 도메인을 바꾸지 않았으면 보지 않는다
+ * rowVals = 이미 바구니에 담긴 그 행의 코드값 — 사전 원본보다 먼저다(mergeVals). 코드값 · 도메인을 바꾸지 않았으면 보지 않는다
  */
 export function codeChange(d: DictItemDetail, chg: Readonly<Record<string, string>>, dict: readonly DomEntry[] = [], rowVals: readonly CodeVal[] = []): { problems: string[]; codeVals?: DictCodeValueIn[] } {
   const dom = chg[DOM_LABEL] ?? domTextOfItem(d);
-  if (chg[DOM_LABEL] !== undefined && !dom.trim()) return { problems: [SPEC_WHY] };
   const lines = chg[VALS_LABEL];
   if (lines === undefined && chg[DOM_LABEL] === undefined) return { problems: [] };
+  // 바뀐 뒤에도 규격이 없으면 막는다 — 원래 규격이 없던 코드에 코드값만 더하는 것도(F-1184)
+  if (!dom.trim()) return { problems: [SPEC_WHY] };
   const old = d.code?.values ?? [];
-  const codeVals = lines === undefined ? undefined : parseCodeLines(lines, ' ', [...rowVals.map(full), ...old]).values;
-  const problems = problemsOf(codeVals ?? old.filter((x) => x.status === 'active'), specBy(dom, dict));
-  return codeVals ? { problems, codeVals } : { problems };
+  const read = lines === undefined ? null : readLines(lines, mergeVals(old, rowVals));
+  const problems = [...(read?.bad ?? []), ...problemsOf(read?.values ?? old.filter((x) => x.status === 'active'), specBy(dom, dict))];
+  return read ? { problems, codeVals: read.values } : { problems };
+}
+/** 사전의 코드값 위에 바구니의 코드값 — 바구니 행에 없는 칸(엑셀에서 온 행의 상위 값 등)만 사전 것. 바구니 순서, 그다음 바구니에 없는 사전 값 */
+export function mergeVals(old: readonly DictCodeValueIn[], row: readonly CodeVal[]): DictCodeValueIn[] {
+  const byVal = new Map(old.map((x) => [x.value, x]));
+  const mine = new Set(row.map((x) => x.value));
+  return [...row.map((x) => full({ ...byVal.get(x.value), ...x })), ...old.filter((x) => !mine.has(x.value))];
 }
 
 /** 코드값 전후(줄 글 둘) → 바뀐 줄 — 더함 · 고침 · 사용 중지. 순서만 바뀌면 ‘순서 변경’ 하나 */

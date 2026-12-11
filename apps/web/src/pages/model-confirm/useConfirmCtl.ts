@@ -10,7 +10,7 @@ import { useApi, useMeData, useToday } from '../../context';
 import type { Access } from '../../session/access';
 import { holdReason, submitAccess, type SnapView } from './confirmRules';
 import { useRulePolicy } from '../rules/policyPort';
-import { useCodeLookup } from '../model/code/codeLookup';
+import { codeRefsOf, loadCodeLookup, useCodeLookup, type CodeLookupState } from '../model/code/codeLookup';
 import { DEFAULT_POLICY, checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
@@ -48,6 +48,9 @@ export interface ConfirmCtl {
    * off = 판정을 읽지 않는 화면(작업본 없음 · 예시 · 사본). ready가 아니면 화면 표준 항목은 참고용(이전 판정)이다.
    */
   judgeState: JudgeState | 'off';
+  /** 컬럼 코드 그룹 조회 — loading · failed면 items에 코드 그룹 판정이 빠져 있다(통과가 아니다) */
+  codeState: CodeLookupState;
+  codeRetry(): void;
   /**
    * 판정을 지금 다시 읽는다(따라올 때까지 JUDGE_WAIT만큼) — 시작할 때의 영역 · 버전 · 저장 순번을 고정하고, 그사이 달라지면 결과를 버린다(state = moved).
    * alive가 false가 되면(패널 닫힘 · 대상 바뀜) 다시 읽기 · 캐시 쓰기를 멈춘다(TPG6F02-R1-02).
@@ -70,8 +73,8 @@ export interface ConfirmCtl {
 /** 판정한 대상 — 신청할 대상(submitTarget)과 같아야 보낸다 */
 export interface JudgeTarget { areaId: string; ver: number; seq: number }
 export interface JudgeNow {
-  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 · policy = 저장된 검수 기준을 읽지 못함 */
-  state: JudgeState | 'off' | 'moved' | 'stopped' | 'policy';
+  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 · policy = 저장된 검수 기준을 읽지 못함 · codes = 컬럼 코드 그룹을 읽지 못함 */
+  state: JudgeState | 'off' | 'moved' | 'stopped' | 'policy' | 'codes';
   /** 그 판정으로 계산한 검증 항목 — ready · off가 아니면 null */
   items: ModelCheckItem[] | null;
   /** 판정을 시작할 때 고정한 대상 */
@@ -91,7 +94,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const today = useToday();
   const qc = useQueryClient();
   // 컬럼 코드 그룹(T-P3-903 · MD-32) — 사전에서 읽은 코드 · 용어 도메인을 검증에 넘겨 서버와 같은 판정(codeDom · codeGone)을 낸다
-  const codes = useCodeLookup(api, host.items, !host.demo && host.snap === null);
+  const { look: codes, state: codeState, retry: codeRetry } = useCodeLookup(api, host.items, !host.demo && host.snap === null);
   const base = o.check ?? modelCheck;
   const check = useMemo<ModelCheckPort>(() => (codes ? (i) => base({ ...i, codes }) : base), [base, codes]);
   const vq = useQuery({
@@ -205,8 +208,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   };
   // 신청 직전 판정(TPG6F02-02 — 목업 1511: 패널과 제출 직전 판정이 같아야 한다): 지금 화면 값(영역 · 버전 · 순번 · 작업본)으로 다시 읽고,
   // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
-  const now = useRef({ host, judgeOn, judgeKey, check });
-  now.current = { host, judgeOn, judgeKey, check };
+  const now = useRef({ host, judgeOn, judgeKey, base });
+  now.current = { host, judgeOn, judgeKey, base };
   const judgeNow = useCallback(
     async (alive: () => boolean = () => true): Promise<JudgeNow> => {
       // 대상 고정 — 이 값으로 읽고, 이 값의 캐시 키에만 쓴다(순번 N의 결과를 N+1 키에 쓰지 않는다)
@@ -223,7 +226,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
       if (read.isError || !read.data) return { state: 'policy', items: null, target };
       if (!same()) return { state: 'moved', items: null, target };
       const pol = checkPolicyOf(read.data);
-      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: now.current.host.items, judge: null, dbms: h0.dbms ?? null, phys: now.current.host.sync?.base ?? null, policy: pol }), target };
+      if (!now.current.judgeOn) return { state: 'off', items: now.current.base({ areaId: h0.areaId, ver: h0.ver, items: now.current.host.items, judge: null, dbms: h0.dbms ?? null, phys: now.current.host.sync?.base ?? null, policy: pol }), target };
       let l: JudgeList | null = null;
       let state: JudgeState = 'failed';
       for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
@@ -237,9 +240,16 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
         if (l) qc.setQueryData(key0, l);
         if (state !== 'pending') break;
       }
+      // 컬럼 코드 그룹도 지금 문서로 다시 읽고 기다린다 — 읽지 못하면 판정하지 않는다(T-P3-903 수정 1)
+      const refs = codeRefsOf(now.current.host.items);
+      const look = await loadCodeLookup(api, refs).catch(() => undefined);
+      if (!alive()) return { state: 'stopped', items: null, target };
+      // 읽는 사이 연결이 바뀌었으면(저장 순번이 오르기 전 편집 포함) 그 결과로 판정하지 않는다
+      if (!same() || JSON.stringify(codeRefsOf(now.current.host.items)) !== JSON.stringify(refs)) return { state: 'moved', items: null, target };
+      if (look === undefined && state === 'ready') return { state: 'codes', items: null, target };
       const h = now.current.host;
       const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items, h.gone) : null;
-      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: pol }) : null, target };
+      return { state, items: state === 'ready' ? now.current.base({ ...(look ? { codes: look } : {}), areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: pol }) : null, target };
     },
     [api, qc, readPolicy],
   );
@@ -261,6 +271,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     checkRules: modelInputRulesOf(policy),
     policyFailed: policyError && !saved,
     judgeState,
+    codeState,
+    codeRetry,
     judgeNow,
     block: items ? checkCounts(items).block : null,
     hold: holdReason(host.save),

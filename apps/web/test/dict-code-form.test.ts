@@ -107,7 +107,7 @@ describe('새 코드 — 폼 → 바구니 행 → 신청 값', () => {
   it('바구니 행 ↔ 폼, 복사해서 신규', () => {
     const r = codeRow(f({ ctype: '기관' }), SYS);
     if (!('row' in r)) throw new Error(r.error);
-    expect(codeFormOf(r.row)).toEqual({ ...f({ abbr: 'ZQCD', ctype: '기관', scope: 'system' }), ownType: C0.ownType, ownLen: '' });
+    expect(codeFormOf(r.row)).toEqual({ ...f({ abbr: 'ZQCD', ctype: '기관', scope: 'system' }), ownType: C0.ownType, ownLen: '', base: r.row.codeVals });
     const own = codeRow(f({ dom: OWN_SPEC, ownType: 'CHAR', ownLen: '2' }), SYS);
     if (!('row' in own)) throw new Error(own.error);
     expect(codeFormOf(own.row)).toMatchObject({ dom: OWN_SPEC, ownType: 'CHAR', ownLen: '2' });

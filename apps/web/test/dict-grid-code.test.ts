@@ -34,7 +34,7 @@ const ctx = (domains: string[] = ['코드C2', '여부C1', '명V100']): ColCtx =>
 });
 const val = (v: string, nm: string, o: Partial<ValRow> = {}): ValRow => ({ ...vblank(), v, nm, ...o });
 const row = (v: Record<string, string> = {}, vals: ValRow[] = []): GridRow => ({ rid: 'r1', v: { scope: '공통', ctype: '자체', ...v }, vals });
-const msgs = (r: GridRow, c = ctx()) => codeProbs(r, [], c).map((p) => `${p.f}|${p.lvl}|${p.msg}`);
+const msgs = (r: GridRow) => codeProbs(r, []).map((p) => `${p.f}|${p.lvl}|${p.msg}`);
 
 describe('코드 탭 — 순수', () => {
   it('[SC-11][BH-dict-grid-030] 열 구성 · 선택지 — 대상 시스템은 시스템 코드일 때만, 값 수는 자동', () => {
@@ -56,12 +56,9 @@ describe('코드 탭 — 순수', () => {
     expect(msgs(row({ name: '가', dom: '명V100' }, ok))).toEqual(['dom|block|도메인 ‘명V100’이 사전에 없음 — 코드 · 여부 · 구분 도메인을 고르세요']);
     expect(msgs(row({ name: '가', dom: '코드C2' }, ok))).toEqual([]);
     // 같은 뜻의 서버 문구는 겹쳐 보이지 않는다
-    expect(codeProbs(row({ dom: '코드C9' }, ok), [{ f: 'dom', lvl: 'block', msg: "도메인 '코드C9'이 사전에 없음" }], ctx()).filter((p) => p.f === 'dom')).toHaveLength(1);
-    // 작성 중 도메인 · 아직 도메인 목록을 못 읽었을 때
-    const c = ctx([]);
-    c.rows.domain = [{ rid: 'd', v: { cls: '구분', ty: 'C', len: '2' } }];
-    expect(msgs(row({ dom: '구분C2' }, ok), c)).toEqual([]);
-    expect(msgs(row({ dom: '코드C2' }, ok), { ...c, lk: { ...c.lk, codeDomReady: false } })).toEqual([]);
+    expect(codeProbs(row({ dom: '코드C9' }, ok), [{ f: 'dom', lvl: 'block', msg: "도메인 '코드C9'이 사전에 없음" }]).filter((p) => p.f === 'dom')).toHaveLength(1);
+    // 읽어 둔 목록에 없는 도메인은 서버가 판정한다(수정 1 · 05)
+    expect(msgs(row({ dom: '구분C2' }, ok))).toEqual([]);
   });
   it('[SC-11][BH-dict-grid-033] 시스템 코드인데 대상 시스템이 없으면 막음', () => {
     expect(msgs(row({ dom: '코드C2', scope: '시스템' }, [val('01', '문서')]))).toEqual(['sys|block|시스템 코드인데 대상 시스템이 없음']);

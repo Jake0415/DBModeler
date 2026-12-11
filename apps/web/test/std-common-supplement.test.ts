@@ -22,7 +22,7 @@ const CODE = detailOf('code', {
 } as unknown as Partial<DictItemDetail>);
 
 describe('검사 — rules codeSupplementProblems', () => {
-  const problems = (t: string) => suppCheck(CODE, t).problems;
+  const problems = (t: string) => suppCheck(CODE, t, null).problems;
   it('지금과 같으면 · 길이 · 중복 · 꼴이 아니면 막는다', () => {
     expect(problems('01 : 본인\n02 : 배우자')).toEqual(['지금 코드값과 같습니다 — 소관기관 원본의 값을 더하세요']);
     expect(problems('')).toContain('코드값이 없음');
@@ -31,15 +31,17 @@ describe('검사 — rules codeSupplementProblems', () => {
     expect(problems('01 본인')).toContain('‘01 본인’ — ‘값 : 이름’ 꼴이 아닙니다');
   });
   it('새 값을 더하면 통과 — 기존 값의 유효기간을 지킨다', () => {
-    const r = suppCheck(CODE, '01 : 본인\n02 : 배우자\n03 : 자녀');
+    const r = suppCheck(CODE, '01 : 본인\n02 : 배우자\n03 : 자녀', null);
     expect(r.problems).toEqual([]);
     expect(r.preview).toBe('지금 2개 → 3개 (새 값 1개)');
     expect(r.values[0]).toMatchObject({ value: '01', validFrom: '2026-01-01' });
   });
 });
 
-const open = async (id: string) => {
-  const s = fakeDict(fakeAuth(meOf(id)), [searchItem({ id: 'C-S001', kind: 'code', src: 'common', name: '가족관계', abbr: 'FAM_REL' })], [CODE]);
+const DOM = detailOf('domain', { id: 'D-1', src: 'common', name: '코드C2' } as Partial<DictItemDetail>);
+Object.assign(DOM.domain!, { dataType: 'CHAR', length: 2, scale: null, allowed: '' });
+const open = async (id: string, o: { code?: DictItemDetail; doms?: DictItemDetail[] } = {}) => {
+  const s = fakeDict(fakeAuth(meOf(id)), [searchItem({ id: 'C-S001', kind: 'code', src: 'common', name: '가족관계', abbr: 'FAM_REL' })], [o.code ?? CODE, ...(o.doms ?? [DOM])]);
   renderApp('/std-common?sel=C-S001', s.responder);
   return within(await screen.findByRole('complementary', { name: '행정표준코드 상세' }));
 };
@@ -56,7 +58,7 @@ describe('화면', () => {
     const go = d.getByRole('button', { name: '새 판 반영에 담기' });
     expect(go.getAttribute('aria-disabled')).toBe('true');
     fireEvent.change(area, { target: { value: `${area.value}\n03 : 자녀` } });
-    expect(d.getByText('검사 통과 — 새 판 반영에 담을 수 있습니다')).toBeTruthy();
+    expect(await d.findByText('검사 통과 — 새 판 반영에 담을 수 있습니다')).toBeTruthy();
     fireEvent.click(go);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(p.getByText(/보완 코드값 3개를 새 판 반영에 담았습니다/)).toBeTruthy();
@@ -70,6 +72,30 @@ describe('화면', () => {
     fireEvent.click(screen.getByRole('tab', { name: /행정표준코드/ }));
     fireEvent.click(await screen.findByRole('button', { name: /코드값 보완 담기/ }));
     expect((within(await screen.findByRole('dialog')).getByRole('textbox') as HTMLTextAreaElement).value).toContain('03 : 자녀');
+  });
+  it('보완 창 — 도메인의 사전 값(허용 목록)으로 검사하고, 읽지 못하면 통과시키지 않는다', async () => {
+    const only = { ...DOM, domain: { ...DOM.domain!, allowed: '01, 02' } } as DictItemDetail;
+    const p = await open('tda', { doms: [only] });
+    fireEvent.click(await p.findByRole('button', { name: /코드값 보완 담기/ }));
+    const d = within(await screen.findByRole('dialog'));
+    fireEvent.change(d.getByRole('textbox'), { target: { value: '01 : 본인\n02 : 배우자\n03 : 자녀' } });
+    expect((await d.findAllByText(/허용값에 없는 값: 03/)).length).toBeGreaterThan(0);
+    cleanup();
+    const q = await open('tda', { doms: [] });
+    fireEvent.click(await q.findByRole('button', { name: /코드값 보완 담기/ }));
+    const e = within(await screen.findByRole('dialog'));
+    fireEvent.change(e.getByRole('textbox'), { target: { value: '01 : 본인\n02 : 배우자\n03 : 자녀' } });
+    expect((await e.findAllByText(/도메인 규격을 읽지 못해 검사하지 못했습니다/)).length).toBeGreaterThan(0);
+    expect(e.getByRole('button', { name: '새 판 반영에 담기' }).getAttribute('aria-disabled')).toBe('true');
+    expect(e.getByRole('button', { name: '다시 시도' })).toBeTruthy();
+  });
+  it('[BH-std-common-016] 이 코드의 공통표준 신청이 결재 중이면 흐리게 + 신청번호', async () => {
+    const p = await open('tda', { code: { ...CODE, pending: [{ docId: 'REQ-2026-0044' }] } });
+    const b = await p.findByRole('button', { name: /코드값 보완 담기/ });
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(p.getAllByText('공통표준 신청 REQ-2026-0044가 결재 중이라 새로 담을 수 없습니다').length).toBeGreaterThan(0);
+    fireEvent.click(b);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('dict.common이 없으면(tmod) 단추가 없고 조회 전용', async () => {
     const p = await open('tmod');

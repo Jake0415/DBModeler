@@ -5,9 +5,13 @@
  * 검사는 rules codeSupplementProblems. 고치기 전 목록을 넘겨 줄에 없는 상위 값 · 유효기간을 지킨다.
  */
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { DictItemDetail } from '@neodb/api-client';
 import type { DictCodeValueIn } from '@neodb/domain';
 import { codeSpecOf, codeSupplementProblems, formatCodeLines, parseCodeLines } from '@neodb/rules';
+import { useApi } from '../../context';
+import { ListError } from '../dictionary/fail';
+import { keepSorts, ownOf } from '../dictionary/request/codeForm';
 import { DimButton } from '../dictionary/request/RequestPanel';
 import { FormDialog } from '../system/FormDialog';
 
@@ -18,17 +22,37 @@ export interface Supplement {
 }
 export const SUPP_LATER = '공통표준 신청 기능이 준비 중이라 아직 신청을 올릴 수 없습니다';
 
-export function suppCheck(c: DictItemDetail, text: string): { values: DictCodeValueIn[]; problems: string[]; preview: string } {
+/** 도메인의 사전 값 — 이름만으로는 타입 · 허용 목록을 알 수 없다 */
+export type DomSpec = { dataType: string; length: number | null; allowed: string };
+export function suppCheck(c: DictItemDetail, text: string, domain: DomSpec | null): { values: DictCodeValueIn[]; problems: string[]; preview: string } {
   const base = c.code?.values ?? [];
-  const { values, bad } = parseCodeLines(text, ':', base);
-  const problems = [...bad.map((x) => `‘${x}’ — ‘값 : 이름’ 꼴이 아닙니다`), ...codeSupplementProblems(base, values, codeSpecOf({ dom: c.relations.domain?.name ?? '' }))];
+  const read = parseCodeLines(text, ':', base);
+  const values = keepSorts(read.values, base);
+  const own = ownOf(c);
+  const spec = codeSpecOf({ dom: c.relations.domain?.name ?? '', domain, ownType: own?.type ?? null, ownLength: own?.len ?? null });
+  const problems = [...read.bad.map((x) => `‘${x}’ — ‘값 : 이름’ 꼴이 아닙니다`), ...codeSupplementProblems(base, values, spec)];
   const added = values.filter((x) => !base.some((o) => o.value === x.value)).length;
   return { values, problems, preview: values.length ? `지금 ${base.length}개 → ${values.length}개 (새 값 ${added}개)` : '' };
 }
 
 export function SupplementDialog({ code, saved, onClose, onSave }: { code: DictItemDetail; saved: Supplement | undefined; onClose: () => void; onSave: (s: Supplement) => void }) {
   const [text, setText] = useState(() => formatCodeLines(saved?.values ?? code.code?.values ?? [], ':'));
-  const { values, problems, preview } = suppCheck(code, text);
+  const api = useApi();
+  const dom = code.relations.domain;
+  const dq = useQuery({
+    queryKey: ['dict', 'item', `domain/${dom?.id ?? ''}`],
+    enabled: !!dom,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionaryGetItem', { path: { kind: 'domain', id: dom!.id }, signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data;
+    },
+  });
+  const { values, problems: found, preview } = suppCheck(code, text, dq.data?.domain ?? null);
+  // 도메인 규격을 읽기 전에는 검사 결과를 내지 않는다 — 이름만으로 판정하면 틀린다
+  const wait = !dom || dq.data ? null : dq.isError ? '도메인 규격을 읽지 못해 검사하지 못했습니다' : '도메인 규격을 읽는 중입니다';
+  const problems = wait ? [wait] : found;
   return (
     <FormDialog
       id="mo-sv"
@@ -63,7 +87,16 @@ export function SupplementDialog({ code, saved, onClose, onSave }: { code: DictI
         {preview}
       </div>
       <div id="sv-probs">
-        {problems.length ? (
+        {wait ? (
+          <div className={dq.isError ? 'caption u-danger' : 'caption muted'}>
+            {wait}{' '}
+            {dq.isError ? (
+              <button className="btn sm ghost" type="button" onClick={() => void dq.refetch()}>
+                다시 시도
+              </button>
+            ) : null}
+          </div>
+        ) : problems.length ? (
           problems.map((m) => (
             <div className="caption u-danger" key={m}>
               막힘 · {m}

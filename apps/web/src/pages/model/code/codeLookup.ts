@@ -1,9 +1,9 @@
 /**
  * 컬럼에 연결한 코드 그룹의 사전 조회(T-P3-903 · MD-32) — 화면 모델 검증(rules modelCheck의 opts.codes)과 속성 상세의 경고가 같이 쓴다.
  * 문서가 가리키는 것만 묻는다: 코드 상세(이름 · 상태 · 도메인), 용어 상세(그 용어의 지금 도메인), 속성의 도메인 이름 → id.
- * 사라짐(codeGone)은 서버가 404로 답한 때만 — 조회 실패는 ‘모름’이라 문제를 만들지 않는다(신청 때 서버가 다시 본다).
+ * 사라짐(codeGone)은 서버가 404로 답한 때만. 하나라도 읽지 못하면 실패다 — 사라졌다고도 통과라고도 하지 않고, 부르는 쪽이 실패를 알린다.
  */
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiClient } from '@neodb/api-client';
 import type { EntitySnap } from '@neodb/model-doc';
@@ -28,7 +28,8 @@ export function codeRefsOf(items: { entities: readonly EntitySnap[] } | null | u
   return { codes: uniq(L.map((a) => a.codeId)), terms: uniq(L.map((a) => a.term)), doms: uniq(L.filter((a) => !a.term).map((a) => a.dom)) };
 }
 
-/** 사전에서 읽는다. 값 = 있음 · null = 사전에 없음(404) · 키 없음 = 읽지 못함 */
+const FAILED = '코드 그룹을 읽지 못했습니다';
+/** 사전에서 읽는다. 값 = 있음 · null = 사전에 없음(404). 하나라도 읽지 못하면 던진다 */
 export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, signal?: AbortSignal): Promise<CodeGroupLookup | null> {
   if (!refs) return null;
   const opt = signal ? { signal } : {};
@@ -41,27 +42,38 @@ export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, sign
       const r = await item('code', id);
       if (r?.ok) codes.set(id, { id, name: r.data.name, status: r.data.status === 'active' ? 'active' : 'retired', domainId: r.data.relations.domain?.id ?? null, domainName: r.data.relations.domain?.name ?? null });
       else if (r?.status === 404) codes.set(id, null);
+      else throw new Error(FAILED);
     }),
     ...refs.terms.map(async (id) => {
       const r = await item('term', id);
       if (r?.ok) terms.set(id, r.data.relations.domain ? { id: r.data.relations.domain.id, name: r.data.relations.domain.name } : null);
+      else if (r?.status !== 404) throw new Error(FAILED);
     }),
     ...refs.doms.map(async (name) => {
       const r = await api.call('dictionarySearchItems', { query: { q: name, kind: 'domain', limit: 50 }, ...opt }).catch(() => null);
-      const d = r?.ok ? r.data.items.find((x) => x.kind === 'domain' && (x.name === name || x.id === name)) : undefined;
+      if (!r?.ok) throw new Error(FAILED);
+      const d = r.data.items.find((x) => x.kind === 'domain' && (x.name === name || x.id === name));
       if (d) doms.set(name, { id: d.id, name: d.name });
     }),
   ]);
   return {
-    // 읽지 못한 코드는 문제를 만들지 않는 값(사용 중 · 도메인 모름)으로
+    // 조회한 뒤 새로 연결한 코드(아직 모름)는 문제를 만들지 않는 값(사용 중 · 도메인 모름)으로
     code: (id) => (codes.has(id) ? codes.get(id)! : { id, name: id, status: 'active', domainId: null, domainName: null }),
     domain: (dom) => doms.get(dom) ?? null,
     term: (id) => terms.get(id) ?? null,
   };
 }
 
-/** 문서의 코드 그룹 찾기 — 연결이 없거나 읽는 중이면 null(검사하지 않음) */
-export function useCodeLookup(api: ApiClient, items: { entities: readonly EntitySnap[] } | null | undefined, on: boolean): CodeGroupLookup | null {
+/** off = 연결이 없음(볼 것이 없음) */
+export type CodeLookupState = 'off' | 'loading' | 'ready' | 'failed';
+export interface CodeLookupResult {
+  /** ready일 때만 있다 */
+  look: CodeGroupLookup | null;
+  state: CodeLookupState;
+  retry: () => void;
+}
+/** 문서의 코드 그룹 찾기 */
+export function useCodeLookup(api: ApiClient, items: { entities: readonly EntitySnap[] } | null | undefined, on: boolean): CodeLookupResult {
   const refs = useMemo(() => (on ? codeRefsOf(items) : null), [items, on]);
   const key = refs ? JSON.stringify(refs) : '';
   const q = useQuery({
@@ -72,5 +84,9 @@ export function useCodeLookup(api: ApiClient, items: { entities: readonly Entity
     refetchOnWindowFocus: true,
     retry: false,
   });
-  return refs ? (q.data ?? null) : null;
+  const { refetch } = q;
+  const retry = useCallback(() => void refetch(), [refetch]);
+  // 다시 읽다 실패하면(isError) 앞서 읽은 값이 있어도 실패다 — 낡은 값으로 통과시키지 않는다
+  const state: CodeLookupState = !refs ? 'off' : q.isError && !q.isFetching ? 'failed' : q.data && !q.isError ? 'ready' : 'loading';
+  return { look: state === 'ready' ? (q.data ?? null) : null, state, retry };
 }

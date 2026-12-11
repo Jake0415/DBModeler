@@ -11,7 +11,7 @@ import { codeValueProblems, decomposeName, parseDomName, entitySuffixes, scaleSe
 import type { DictItemDetail } from '@neodb/api-client';
 import { orderRows, newRowKey, type BasketRow, type FieldChange } from '../dictionary/request/basket';
 import { chgFields, SEC_OPTIONS } from '../dictionary/request/change';
-import { domTextOfItem } from '../dictionary/request/codeForm';
+import { domTextOfItem, mergeVals } from '../dictionary/request/codeForm';
 import { filledCount, normVals, specOfDom, valRows, valsText, vFilled, type ValRow } from './codeValues';
 
 export type GridKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
@@ -139,8 +139,6 @@ export interface Lookup {
   fmtWords: ReadonlySet<string>;
   /** 사전 도메인 이름(찾아 둔 것) */
   domains: readonly string[];
-  /** 코드 · 여부 · 구분 도메인을 다 읽었나 — false면 코드의 도메인이 없다고 막지 않는다 */
-  codeDomReady?: boolean;
   /** 도메인 → 그 도메인을 쓰는 용어 수(도메인 상세 relations.terms.total — 찾아 둔 것) */
   domUse: ReadonlyMap<string, number>;
   /** 사용 중 도메인분류 — 이름 · 그룹 이름(도메인 그룹 · 분류 목록). 못 읽었으면 없음(아는 도메인 이름에서 짐작) */
@@ -493,10 +491,11 @@ export function domList(rows: Record<GridKind, GridRow[]>, lk: Lookup): Array<[s
   bkAdds(lk, 'domain').forEach((x) => add(x.name, '(바구니)'));
   return out;
 }
-/** 코드의 도메인 목록 — 코드 · 여부 · 구분 도메인만(목업 codeDomains) */
+const CODE_DOM = /^(코드|여부|구분)/;
+/** 코드의 도메인 목록 — 코드 · 여부 · 구분 도메인만(목업 codeDomains). 고르기 도움일 뿐 전부가 아니다 */
 export const codeDomList = (rows: Record<GridKind, GridRow[]>, lk: Lookup): Array<[string, string]> =>
   domList(rows, lk)
-    .filter(([d]) => /^(코드|여부|구분)/.test(d))
+    .filter(([d]) => CODE_DOM.test(d))
     .sort((a, b) => a[0].localeCompare(b[0], 'ko', { numeric: true }));
 /** 끝 단어의 분류 → 그 분류에서 용어가 가장 많이 쓰는 도메인(목업 sugDom — 쓰는 수가 같으면 목록 순서) */
 export function sugDom(name: string, rows: Record<GridKind, GridRow[]>, lk: Lookup): string {
@@ -573,11 +572,12 @@ function valsProbs(vals: readonly ValRow[] | undefined, base: readonly DictCodeV
     .map((msg) => ({ f: 'vals', lvl: 'block', msg }));
 }
 /** 새 코드 행(목업 codeProbs) — 규칙 결과 + 도메인 · 대상 시스템. 코드값은 서버 결과가 없을 때(ps에 vals 문제가 없을 때)만 화면에서 본다 */
-export function codeProbs(r: GridRow, ps: readonly Prob[], c: ColCtx): Prob[] {
+export function codeProbs(r: GridRow, ps: readonly Prob[]): Prob[] {
   const dom = t(r.v.dom);
   const out = ps.filter((p) => p.f !== 'dom');
+  // 사전에 있는지는 서버 판정만 믿는다 — 화면이 읽어 둔 목록은 앞부분뿐이라 뒤쪽 도메인을 없다고 하게 된다
   if (!dom) out.push({ f: 'dom', lvl: 'block', msg: '도메인이 비어 있음' });
-  else if (c.lk.codeDomReady !== false && !codeDomList(c.rows, c.lk).some(([d]) => d === dom)) out.push({ f: 'dom', lvl: 'block', msg: `도메인 ‘${dom}’이 사전에 없음 — 코드 · 여부 · 구분 도메인을 고르세요` });
+  else if (!CODE_DOM.test(dom) || ps.some((p) => p.f === 'dom' && p.lvl === 'block')) out.push({ f: 'dom', lvl: 'block', msg: `도메인 ‘${dom}’이 사전에 없음 — 코드 · 여부 · 구분 도메인을 고르세요` });
   out.push(...noSys(r.v.scope, r.v.sys));
   if (!ps.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, dom, ps));
   return out;
@@ -681,7 +681,7 @@ export function editRowOf(d: DictItemDetail): EditRow {
   for (const l of EDIT_FIELDS[k]) orig[l] = l === '적용 범위' ? '공통' : (have[l] ?? '');
   const valBase = d.code?.values ?? [];
   const vals = valRows(valBase);
-  if (k === 'code') Object.assign(orig, { '적용 범위': orig['대상 시스템'] ? SYS : COMMON, 코드값: valsText(vals) });
+  if (k === 'code') Object.assign(orig, { '적용 범위': orig['대상 시스템'] ? SYS : COMMON, 코드값: valsText(vals), [SORTS]: sortsOf(vals) });
   return {
     ...(k === 'code' ? { vals, valBase, spec: domTextOfItem(d) } : {}),
     rid: newRid(),
@@ -697,7 +697,20 @@ export function editRowOf(d: DictItemDetail): EditRow {
     cur: { ...orig },
   };
 }
-export const changed = (r: EditRow) => EDIT_FIELDS[r.k].filter((l) => (r.cur[l] ?? '') !== (r.orig[l] ?? ''));
+/** 코드값의 순번(칸 이름이 아니라 견주기만 하는 값) — 줄 글에는 순번이 없어 따로 본다(BH-dict-grid-059) */
+const SORTS = '코드값 순번';
+const sortsOf = (vals: readonly ValRow[] | undefined) =>
+  normVals(vals)
+    .map((x) => `${x.value}:${x.sort}`)
+    .sort()
+    .join('\n');
+/** 고칠 코드 행의 코드값을 넣는다 — 견주는 칸도 함께 */
+export function setEditVals(r: EditRow, vals: ValRow[]): void {
+  r.vals = vals;
+  r.cur['코드값'] = valsText(vals);
+  r.cur[SORTS] = sortsOf(vals);
+}
+export const changed = (r: EditRow) => EDIT_FIELDS[r.k].filter((l) => (r.cur[l] ?? '') !== (r.orig[l] ?? '') || (l === '코드값' && (r.cur[SORTS] ?? '') !== (r.orig[SORTS] ?? '')));
 export function chgOf(r: EditRow): Record<string, FieldChange> {
   const c: Record<string, FieldChange> = {};
   for (const l of changed(r)) c[l] = [r.orig[l] ?? '', l === '영문약어명' ? UP(t(r.cur[l])) : t(r.cur[l])];
@@ -712,7 +725,7 @@ export function chgOf(r: EditRow): Record<string, FieldChange> {
 }
 const codeScopeOf = (o: Record<string, string>) => (o['적용 범위'] === SYS ? t(o['대상 시스템']) : COMMON);
 /** 고칠 행 → 바구니 변경 행 */
-export const changeRowOf = (r: EditRow): BasketRow => ({ key: r.bkey ?? newRowKey(), kind: r.k, op: 'change', id: r.id, ver: r.ver, name: r.oname, ...(r.abbr ? { abbr: r.abbr } : {}), ...(r.dom ? { dom: r.dom } : {}), chg: chgOf(r), ...(r.k === 'code' && changed(r).includes('코드값') ? { codeVals: normVals(r.vals, r.valBase) } : {}) });
+export const changeRowOf = (r: EditRow): BasketRow => ({ key: r.bkey ?? newRowKey(), kind: r.k, op: 'change', id: r.id, ver: r.ver, name: r.oname, ...(r.abbr ? { abbr: r.abbr } : {}), ...(r.dom ? { dom: r.dom } : {}), chg: chgOf(r), ...(r.k === 'code' && changed(r).includes('코드값') ? { codeVals: normVals(r.vals, r.valBase).sort((a, b) => a.sort - b.sort) } : {}) });
 /** 서버 규칙 결과 → 바꾼 칸의 문제만(자기 이름 · 자기 동의어와의 겹침은 뺀다) + 이름 변경 경고 */
 export function editProbs(r: EditRow, ps: readonly Prob[]): Prob[] {
   const ch = changed(r);
@@ -735,6 +748,8 @@ export function editProbs(r: EditRow, ps: readonly Prob[]): Prob[] {
   });
   if (r.k === 'code') {
     out.push(...noSys(r.cur['적용 범위'], r.cur['대상 시스템']));
+    // 원래 규격이 없던 코드 — 이 표에는 규격 칸이 없다(F-1184)
+    if (ch.includes('코드값') && !(r.spec ?? r.dom)) out.push({ f: 'vals', lvl: 'block', msg: '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요' });
     if (ch.includes('코드값') && !out.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, r.spec ?? r.dom, out));
   }
   if (ch.includes(nameL) && t(r.cur[nameL])) out.push({ f: 'name', lvl: 'warn', msg: `과거 이름으로 남습니다 · 사용처 ${r.use}곳 재검토` });
@@ -772,11 +787,10 @@ export function withChanges(r: EditRow, chg: Record<string, FieldChange> | undef
     Object.assign(cur, { '적용 범위': sys ? SYS : COMMON, '대상 시스템': sys });
   }
   if (!codeVals) return { ...r, cur };
-  const vals = valRows(codeVals);
-  cur['코드값'] = valsText(vals);
   // 바구니의 값이 사전 값보다 새것이다 — 상위 값 · 유효기간도 바구니 쪽을 먼저 지킨다
-  const news = codeVals.map(fullVal);
-  return { ...r, cur, vals, valBase: [...(r.valBase ?? []).filter((x) => !news.some((n) => n.value === x.value)), ...news] };
+  const out: EditRow = { ...r, cur, valBase: mergeVals(r.valBase ?? [], codeVals) };
+  setEditVals(out, valRows(codeVals));
+  return out;
 }
 const fullVal = (x: NonNullable<BasketRow['codeVals']>[number]): DictCodeValueIn => ({ parentValue: null, status: 'active', ...x });
 

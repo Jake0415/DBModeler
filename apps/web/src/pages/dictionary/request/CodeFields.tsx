@@ -147,6 +147,13 @@ const DIFF_HEAD = { add: '추가', edit: '변경', stop: '사용 중지' } as co
 /** 코드값 전후(줄 글 둘) — 바뀐 줄만. 엑셀에서 온 행처럼 전 목록을 모르면 뒤 목록을 한 줄로 */
 export function CodeDiff({ before, after }: { before: string; after: string }): ReactNode {
   if (!before) return <div className="caption">{after.split('\n').join(' · ')}</div>;
+  // 값 · 이름은 같고 순번만 바뀐 변경(직접 등록 표)
+  if (before === after)
+    return (
+      <div className="caption">
+        <span className="badge b-info">{DIFF_HEAD.edit}</span> 순번 변경
+      </div>
+    );
   return codeDiffLines(before, after).map((x) => (
     <div className="caption" key={`${x.kind}:${x.text}`}>
       <span className={x.kind === 'stop' ? 'badge b-warning' : x.kind === 'add' ? 'badge b-success' : 'badge b-info'}>{DIFF_HEAD[x.kind]}</span> <span className="mono">{x.text}</span>

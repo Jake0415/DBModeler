@@ -971,7 +971,7 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
       return { status, body };
     };
   };
-  const verified = (total: number, diff: number, rows: unknown[] = []) => ({ total, diff, rows, batch: { id: 'b-7', no: 'UP-2026-0007', rev: 3, roundTripAt: null } });
+  const verified = (total: number, diff: number, rows: unknown[] = []) => ({ total, diff, rows, batch: { id: 'b-7', no: 'UP-2026-0007', rev: 3, roundTripAt: diff ? null : '2026-12-11T00:00:00Z' } });
 
   it('[BH-excel-import-131] ?verify= — 서버가 견준 결과를 보인다: 다르면 다른 행까지, 요청은 한 번', async () => {
     const calls: Array<string | null> = [];

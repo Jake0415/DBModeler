@@ -94,6 +94,16 @@ export function chgOf(fields: readonly ChgField[], values: Readonly<Record<strin
   return out;
 }
 
+/**
+ * 순번만 바꿔 담은 코드값 변경(줄 글은 같다 — 표 화면)을 폼에서 다시 열어도 잃지 않게 바뀐 칸에 남긴다.
+ * 코드값 칸을 고치지 않고 그대로 둔 때만(고쳤으면 chgOf가 본다).
+ */
+export function withSortOnly(changed: Record<string, FieldChange>, values: Readonly<Record<string, string>>, row: Pick<BasketRow, 'chg' | 'codeVals'> | undefined): Record<string, FieldChange> {
+  const was = row?.chg?.[VALS_LABEL];
+  if (!was || !row?.codeVals || changed[VALS_LABEL] || values[VALS_LABEL]?.trim() !== codeValueLines(row)) return changed;
+  return { ...changed, [VALS_LABEL]: was };
+}
+
 /** 대상 항목 → 바구니 행(변경 · 사용 중지 · 삭제). 지금 약어 · 도메인도 싣는다 — 검사(rules checkItem)는 바뀌지 않은 칸을 지금 값으로 본다(목업 mergedOf) */
 export function opRow(
   d: Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver'> & { abbr?: string; domainName?: string | null; use?: number; usageTotal?: number },

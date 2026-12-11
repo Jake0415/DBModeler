@@ -19,6 +19,7 @@ import { TabList, TabPanel } from '../../shell/Tabs';
 import { useDocTitle } from '../useDocTitle';
 import { CodeValues, DICT_NEED, Skeleton } from '../dictionary/DictionaryPage';
 import { codeValueRows } from '../dictionary/detail';
+import { DimButton } from '../dictionary/request/RequestPanel';
 import { FIRST_PAGE, PAGE_LIMIT, nextParam, searchQuery, type PageParam } from '../dictionary/cond';
 import { ListError, failText, retryNextPage } from '../dictionary/fail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd, type StdTab } from './edition';
@@ -431,6 +432,11 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
     );
   const partial = !!c.code?.partial;
   const org = c.code?.orgName || '';
+  // 공통 항목은 공통표준 신청으로만 바뀌므로 이 코드의 진행 중 신청 = 공통표준 신청(BH-std-common-016).
+  // 다른 항목만 실은 공통표준 신청이 열려 있는지는 아직 알 수 없다 — 그 조회는 T-P3-601 계약 뒤
+  const pend = c.pending[0];
+  const no = pend ? String(pend.docId ?? '') : '';
+  const inReview = !pend ? null : no ? `공통표준 신청 ${no}가 결재 중이라 새로 담을 수 없습니다` : '다른 공통표준 신청이 결재 중이라 새로 담을 수 없습니다';
   return (
     <aside className="rpanel wide open" id="pn-code" aria-label="행정표준코드 상세">
       <div className="rp-head">
@@ -504,10 +510,10 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
         ) : (
           <>
             <span className="grow" />
-            <button className="btn sm" type="button" id="b-sv" onClick={() => setSvOpen(true)}>
+            <DimButton id="b-sv" className="btn sm" reason={inReview} onClick={() => setSvOpen(true)}>
               <Icon name="plus" size={12} />
               코드값 보완 담기
-            </button>
+            </DimButton>
           </>
         )}
       </div>

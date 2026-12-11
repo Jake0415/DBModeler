@@ -27,7 +27,7 @@ import { addRows, BASKET_KIND_NAME, basketBlock, EMPTY_BASKET, newRowKey, OP_LAB
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { CodeDiff, CodeDomField, codeDomWhy, CodeFormFields, codeFormDefaults } from './CodeFields';
 import { C0, codeChange, codeDomains, codeFormOf, codeFormOfItem, codeRow, VALS_LABEL } from './codeForm';
-import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId } from './change';
+import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId, withSortOnly } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
 import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
@@ -473,7 +473,7 @@ function PanelBody(props: PanelProps) {
 
   // 변경 폼
   const fields = chg ? chgFields(chg) : [];
-  const changed = chg ? chgOf(fields, cv) : {};
+  const changed = chg ? withSortOnly(chgOf(fields, cv), cv, b.items.find((x) => x.id === chg.id && x.op === 'change')) : {};
   const nChanged = Object.keys(changed).length;
   const cascOpts = { sep: pol.naming.sep, ...(check.ready ? { analyze: (n: string, k: 'term' | 'entity-term') => check.analyze(n, k, []) } : {}) };
   const chgBusy = useRef(false);

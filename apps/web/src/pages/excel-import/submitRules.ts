@@ -6,6 +6,7 @@
 import { dictBatchStateLabel, type DictBatchKind, type DictBatchStateLabel } from '@neodb/domain';
 import { dictBatchPlan, type DictPlanRow } from '@neodb/rules';
 import { STEP_NAME } from '../approvals/apprRules';
+import { fmtAt } from '../audit/rows';
 import type { BasketRow } from '../dictionary/request/basket';
 import { RO_REASON } from './excelRules';
 import { rowName, rowNo } from './review';
@@ -247,14 +248,16 @@ export function entryBanner(e: Entry, modelEdit: boolean): EntryBanner | null {
     const head = (n: number) => `<b>반영본 재업로드 확인</b> — ${b.no}의 반영본(${d.id} 반영 ${n}행)을 현재 사전과 칸 단위로 비교했습니다.`;
     if (v?.st === 'ok') {
       const { total, diff, rows } = v.r;
+      // 모두 같아도 서버가 왕복 완료로 기록하지 않을 수 있다(볼 수 없는 행을 빼고 견준 때) — 완료라고 하지 않는다
+      if (!diff && !v.r.batch.roundTripAt) return { tone: 'warning', html: `${head(total)} 견준 ${total}행은 모두 같지만 <b>왕복 완료로 기록하지 않았습니다</b> — 볼 수 없는 행은 빼고 견줬습니다.`, links: [], model };
       if (!diff) return { tone: 'success', html: `${head(total)} <b>${total}행 모두 동일 → 왕복 완료.</b>`, links: [], model };
       const lines = rows.slice(0, VERIFY_ROWS).map((x) => `${x.r ?? x.n}행 ${x.name} — ${x.why}`);
       return { tone: 'warning', html: `${head(total)} <b>${diff}행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다.`, links: [], rows: diff > lines.length ? [...lines, `외 ${diff - lines.length}행`] : lines, model };
     }
     if (v?.st === 'wait') return { tone: 'info', html: `<b>${b.no}</b> — 반영본을 현재 사전과 견주는 중입니다.`, links: [], model };
     if (v?.st === 'fail') return { tone: 'danger', html: `<b>${b.no}</b> — ${v.text}`, links: [], model };
-    // 확인을 요청하지 않은 사람 — 서버가 앞서 기록한 왕복 완료만 보인다
-    if (!v && b.roundTripAt) return { tone: 'success', html: `${head(d.n)} <b>${d.n}행 모두 동일 → 왕복 완료.</b>`, links: [], model };
+    // 확인을 요청하지 않은 사람 — 서버가 앞서 기록한 시각만. 지금도 같은지 · 몇 행인지는 모른다
+    if (!v && b.roundTripAt) return { tone: 'info', html: `<b>${b.no}</b> — 지난 확인 ${fmtAt(b.roundTripAt)}에 왕복 완료로 기록했습니다. 지금 사전과 같은지는 이 묶음을 올린 사람이 다시 확인합니다.`, links: [], model };
     if (!v) return { tone: 'info', html: `<b>${b.no}</b> — 반영본 확인은 이 묶음을 올린 사람만 할 수 있습니다.`, links: [], model };
     return { tone: 'danger', html: `<b>${b.no}</b> — 연결 신청 ${d.id}에 제출 행 상세가 없어 행 단위로 비교할 수 없습니다. 왕복 완료로 기록하지 않습니다.`, links: [], model };
   }
