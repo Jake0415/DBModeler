@@ -873,6 +873,23 @@
               "string",
               "null"
             ]
+          },
+          "privacyKind": {
+            "type": "string",
+            "enum": [
+              "none",
+              "general",
+              "unique",
+              "sensitive"
+            ],
+            "description": "개인정보 구분(T-P3-801 · D-111, @neodb/domain PRIVACY_KINDS) — 없음 · 일반 개인정보 · 고유식별정보 · 민감정보. 칸이 없으면 옛 칸으로 읽는다(domainSecurityOf)"
+          },
+          "privacyBasis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "법정 근거 메모"
           }
         }
       },

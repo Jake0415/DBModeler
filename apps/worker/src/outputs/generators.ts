@@ -3,9 +3,9 @@
 // 준수 판정은 API 준수율(outputs.service judgedModel · complianceEntities)과 같은 계산 — 문서 표시(model-doc toDdlExtra)를 본문 extra 위에 덮고 rules complianceOf.
 // 선택한 테이블(entity_ids)이 있으면 pickModel로 먼저 거른다 — 모든 시트 · 행이 그 테이블만.
 import ExcelJS from 'exceljs';
-import { defaultCheckPolicy, type CheckPolicy, type Dbms } from '@neodb/domain';
+import { EXPORT_PRIVACY_HEADERS, defaultCheckPolicy, type CheckPolicy, type Dbms } from '@neodb/domain';
 import { toDdlExtra } from '@neodb/model-doc';
-import { complianceAttrOf, complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, typeStr, type CompliancePolicy, type DdlExtra, type DdlModel } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup } from '@neodb/rules';
 
 /* ---------- 입력 모양(스냅샷 본문의 구조적 부분집합) ---------- */
 
@@ -17,9 +17,8 @@ export interface GenCtx {
   dbms: 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
   /** 도메인 id · 이름 → 표시 이름(없으면 null) */
   domainName: (dom: string) => string | null;
-  /** 개인정보 도메인(id · 이름) · 암호화 도메인(id · 이름) → 암호화 방식(사전 encrypt_method, 없으면 null) */
-  personal: ReadonlySet<string>;
-  encrypted: ReadonlyMap<string, string | null>;
+  /** 도메인(id · 이름) → 보안 값(rules domainSecurityLookup — 기관 공통 + 이 시스템 전용, R-28) */
+  privacy: DomainSecurityLookup;
   /** 검수 기준 — 사본을 만든 때의 판(snapshots.check_ver). 없으면 기본 판 */
   policy?: CheckPolicy;
 }
@@ -30,13 +29,13 @@ export interface OutSheet { name: string; caption?: string; headers: readonly st
 export const GEN_HEADERS = {
   compliance: ['엔터티', '대상', '미준수', '예외', '비대상', '준수율'],
   term_usage: ['용어', '물리명', '도메인', '사용 위치 수'],
-  pii_cols: ['테이블.컬럼', '개인정보', '암호화', '출처'],
+  pii_cols: ['테이블.컬럼', ...EXPORT_PRIVACY_HEADERS],
   model_review: ['구분', '위치', '내용'],
   change_log: ['구분', '대상', '변경'],
 } as const;
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const liveEnts = (m: GenModel) => m.entities.filter((e) => !e.ref && !e.del).map((e) => ({ ...e, attrs: (e.attrs ?? []).filter((a) => !a.del) }));
+export const liveEnts =(m: GenModel) => m.entities.filter((e) => !e.ref && !e.del).map((e) => ({ ...e, attrs: (e.attrs ?? []).filter((a) => !a.del) }));
 const tbl = (e: GenEntity) => e.phys || e.name;
 
 /** 선택한 테이블로 거르기 — null이면 그대로. 관계는 양 끝을 모두 고른 것만 */
@@ -120,38 +119,9 @@ export function termUsageSheets(m: GenModel, c: GenCtx): OutSheet[] {
 
 /* ---------- 개인정보 컬럼 목록 ---------- */
 
-const ownOf = (a: object, k: string): unknown => (Object.hasOwn(a, k) ? (a as Record<string, unknown>)[k] : undefined);
-const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-
-/**
- * 개인정보 출처 판정(TP3502-02 — 목업 app.js secL: 도메인 상속 / 직접 지정) — 'dom' = 개인정보 도메인(id · 이름) 상속,
- * 'direct' = 속성 자체 지정(자기 키 sec가 비지 않은 글자 또는 true), 아니면 null. 도메인 상속이 먼저.
- * API 개인정보 집계(apps/api/src/outputs/outputs.sql.ts piiSourceOf · piiColumns)와 같은 규칙 — 두 쪽 시험이 같은 고정 입력(PII_SAME)으로 같은 열을 단언한다.
- */
-export function piiSourceOf(a: object, personal: ReadonlySet<string>): 'dom' | 'direct' | null {
-  const dom = ownOf(a, 'dom');
-  if (typeof dom === 'string' && dom && personal.has(dom)) return 'dom';
-  const sec = ownOf(a, 'sec');
-  return sec === true || text(sec) ? 'direct' : null;
-}
-
-/** 개인정보 컬럼(API piiColumns와 같은 판정 · 같은 이름 꼴 `<테이블>.<컬럼>`) — 암호화 = 도메인 방식(직접 지정은 속성 enc), 출처 = 도메인 상속 / 직접 지정 */
+/** 개인정보 컬럼 — 판정은 rules privacyColumns 하나(T-P3-804 — API pii_cols · 사유 판단과 같은 함수), 칸은 privacyCells */
 export function piiSheets(m: GenModel, c: GenCtx): OutSheet[] {
-  const rows: string[][] = [];
-  for (const e of liveEnts(m)) for (const a of e.attrs) {
-    const src = piiSourceOf(a, c.personal);
-    if (!src) continue;
-    const col = `${tbl(e)}.${a.phys || a.name}`;
-    const kind = text(ownOf(a, 'sec')) ?? '개인정보';
-    if (src === 'dom') {
-      const dom = a.dom as string;
-      const enc = c.encrypted.has(dom) ? (text(c.encrypted.get(dom)) ?? '암호화') : '없음';
-      rows.push([col, '개인정보', enc, `도메인 상속(${c.domainName(dom) ?? dom})`]);
-    } else {
-      const enc = text(ownOf(a, 'enc'));
-      rows.push([col, kind, enc && enc !== '없음' ? enc : '없음', text(ownOf(a, 'secReason')) ? '직접 지정 · 사유 있음' : '직접 지정']);
-    }
-  }
+  const rows = privacyColumns(liveEnts(m), c.privacy).map((p): string[] => [p.column, ...privacyCells(p)]);
   return [{ name: '개인정보 컬럼', caption: `개인정보 ${rows.length} · 암호화 ${rows.filter((r) => r[2] !== '없음').length}`, headers: GEN_HEADERS.pii_cols, rows }];
 }
 

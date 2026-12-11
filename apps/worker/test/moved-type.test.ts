@@ -17,7 +17,7 @@ describe('옮긴 축약명 읽기(worker)', () => {
 
   it('테이블 정의서 — 옛 축약명 컬럼에 새 타입의 물리 타입', () => {
     const model = { entities: [{ id: 'e', name: 'e', phys: 'E', attrs: [attr('JS')] }] };
-    const [s] = tableDefSheets(model as never, { dbms: 'Oracle', systemCode: 'ERP', types: TYPES, typeMap: MAP, domainName: () => null });
+    const [s] = tableDefSheets(model as never, { dbms: 'Oracle', systemCode: 'ERP', types: TYPES, typeMap: MAP, domainName: () => null, privacy: () => null });
     expect(s!.rows[0]![2]).toBe('XMLTYPE');
   });
 });

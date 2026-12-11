@@ -111,7 +111,7 @@ describe('사전 계약 조각 — 내용', () => {
   it('[ST-R10] 상세에 금칙어 · 이음동의어 · 제정차수 · 버전, 도메인 보안 속성이 있다', () => {
     const d = doc.components.schemas.DictItemDetail!.properties!;
     for (const k of ['forbidden', 'synonyms', 'enactRound', 'ver']) expect(d, k).toHaveProperty(k);
-    expect(Object.keys(doc.components.schemas.DictSecurity!.properties!)).toEqual(['personal', 'protectLevel', 'encrypted', 'encryptMethod']);
+    expect(Object.keys(doc.components.schemas.DictSecurity!.properties!)).toEqual(['personal', 'protectLevel', 'encrypted', 'encryptMethod', 'privacyKind', 'privacyBasis']);
   });
 
   it('[TP2101-01] 검색어 q 설명에 찾는 열(이름 · 약어 · 초성 + 3자 이상 영문 · 설명 · 이음동의어 · 금칙어 = search_extra)과 여러 단어 결합 규칙이 있다', () => {

@@ -459,7 +459,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const x = Object.fromEntries((await q<{ item_id: string; reason: string | null; s: string | null }>('select item_id, reason, s from model.attr_idx where area_id = $1', [a])).map((v) => [v.item_id, v]));
     expect([x.m1!.s, x.m2!.s]).toEqual(['req', 'ex']);
     // api 확정 신청 검증(602 runModelCheck — 같은 스냅샷 · 같은 변환 toDdlExtra)과 상태 · code · reason이 같다
-    const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy());
+    const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy(), undefined, { areaId: a });
     const api = Object.fromEntries(run.rows.filter((v) => v.ai).map((v) => [v.ai!, [v.st, v.code, stdReasonOf(v.code, false)]]));
     expect(api).toEqual(Object.fromEntries(['m1', 'm2', 'm3'].map((id) => [id, [r[id]!.st, r[id]!.code, x[id]!.reason]])));
   });
@@ -478,7 +478,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const r = await attrRows(a);
     expect([r.r1!.st, r.r1!.code]).toEqual(['ok', 'T-DONE']);
     expect([r.r2!.st, r.r2!.code]).toEqual(['comb', 'T-ENDED']);
-    const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy());
+    const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy(), undefined, { areaId: a });
     expect(Object.fromEntries(run.rows.filter((v) => v.ai).map((v) => [v.ai!, v.code]))).toEqual({ r1: 'T-DONE', r2: 'T-ENDED' });
   });
 

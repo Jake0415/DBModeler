@@ -8,17 +8,17 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readTypeRuleVer, schema, type Db } from '@neodb/db';
 import type { Browser } from 'playwright-core';
 import {
-  ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
+  ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, EXPORT_PRIVACY_HEADERS, exportKindSpec, exportNeedsReason, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
 } from '@neodb/domain';
-import { logicalTypeOf, physType } from '@neodb/rules';
+import { attrPrivacy, domainSecurityLookup, logicalTypeOf, physType, privacyCells, privacyColumns, type DomainSecurityLookup } from '@neodb/rules';
 import {
-  changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
+  changeLogSheets, complianceSheets, liveEnts, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
 import { erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, renderErd, workerErdSecret } from './erd-render.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
@@ -36,7 +36,7 @@ export const TABLE_DEF_CRON = '* * * * *';
  * 시작 시각 칸이 없어도(마이그레이션 없음) 오래 대기한 뒤 막 시작한 행을 다른 worker가 failed로 만들지 않는다.
  */
 export const TABLE_DEF_LEASE_CLASS = 7020;
-export const TABLE_DEF_HEADERS = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의'] as const;
+export const TABLE_DEF_HEADERS = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', ...EXPORT_PRIVACY_HEADERS] as const;
 export const TABLE_DEF_LIST_HEADERS = ['번호', '테이블명', '논리명', '컬럼 수', '설명'] as const;
 export const TABLE_DEF_LIST_SHEET = '목록';
 
@@ -47,7 +47,7 @@ const X = schema.outputExports, SNAP = schema.snapshots, SYS = schema.systems, L
 interface Attr { id: string; name: string; phys: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; dom?: string | null; desc: string; del?: unknown }
 interface Entity { id: string; name: string; phys: string; desc: string; ref?: unknown; del?: unknown; attrs: Attr[] }
 export interface TableDefModel { entities: Entity[]; extra?: { attrs?: Record<string, { def?: string }> } }
-export interface TableDefCtx { dbms: string; systemCode: string; types: readonly LogicalType[]; typeMap: Record<string, unknown>; domainName: (dom: string) => string | null }
+export interface TableDefCtx { dbms: string; systemCode: string; types: readonly LogicalType[]; typeMap: Record<string, unknown>; domainName: (dom: string) => string | null; /** 도메인 보안 값(개인정보 열 — T-P3-804) */ privacy: DomainSecurityLookup }
 export interface TableSheet { name: string; entityId: string; phys: string; logical: string; desc: string; rows: string[][] }
 
 /** 시트 이름 — ‘<물리명> <논리명>’, 엑셀 금지 글자([ ] : * ? / 역슬래시)는 _, 31자, 같은 이름은 (2) (3)… */
@@ -76,6 +76,7 @@ export function tableDefSheets(model: TableDefModel, c: TableDefCtx): TableSheet
       return [
         a.phys || '—', a.name, ty ?? (a.type ? `${a.type}${a.len != null ? `(${a.len}${a.scale != null ? `,${a.scale}` : ''})` : ''}` : '—'),
         a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', model.extra?.attrs?.[a.id]?.def ?? '', a.dom ? (c.domainName(a.dom) ?? a.dom) : '—', a.desc ?? '',
+        ...privacyCells(attrPrivacy(a, c.privacy)),
       ];
     }),
   }));
@@ -193,11 +194,15 @@ async function claimOn(c: pg.PoolClient, db: Db): Promise<typeof X.$inferSelect 
 
 /** 회수에 성공한 행의 파일 — 쓰던 .part와 이름을 바꾼 .xlsx 둘 다(TP2702R1-04: 이름을 바꾼 뒤 done 전에 죽은 경우) */
 const EXPORT_FAILED_TEXT = '산출물을 만들지 못했습니다. 산출물 화면에서 다시 만드세요';
+/** 접수 뒤 개인정보 컬럼이 생겼는데 사유가 없음(R-14) */
+const EXPORT_REASON_TEXT = '산출물을 만들지 않았습니다. 요청한 뒤 개인정보 컬럼이 생겼습니다. 산출물 화면에서 사유를 적어 다시 요청하세요';
+/** 알림에 글을 그대로 보여 줄 실패(그 밖의 오류는 EXPORT_FAILED_TEXT) */
+class ExportUserError extends Error {}
 
 /** running → failed + 끝남 알림 outbox — 한 트랜잭션(T-P3-702). 이미 running이 아니면 false(알림도 없음) */
-const markExportFailed = (db: Db, id: string): Promise<boolean> => db.transaction(async (tx) => {
+const markExportFailed = (db: Db, id: string, text = EXPORT_FAILED_TEXT): Promise<boolean> => db.transaction(async (tx) => {
   const [r] = await tx.update(X).set({ status: 'failed', renderNonce: null }).where(and(eq(X.id, id), eq(X.status, 'running'))).returning({ by: X.by, name: X.fileName });
-  if (r) await putJobDone(tx, { job: 'export', id, by: r.by, ok: false, name: r.name, run: 1, error: EXPORT_FAILED_TEXT });
+  if (r) await putJobDone(tx, { job: 'export', id, by: r.by, ok: false, name: r.name, run: 1, error: text });
   return !!r;
 });
 
@@ -268,21 +273,27 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     const [sys] = await d.db.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
     const [types, tm, doms] = await Promise.all([
       logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms),
-      d.db.select({ id: DOM.id, name: DOM.name, personal: DOM.personal, encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod }).from(DOM),
+      d.db.select({
+        id: DOM.id, name: DOM.name, scope: DOM.scope, targetSystem: DOM.targetSystem, personal: DOM.personal, protectLevel: DOM.protectLevel,
+        encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod, privacyKind: DOM.privacyKind, privacyBasis: DOM.privacyBasis,
+      }).from(DOM).orderBy(sql`${DOM.id} collate "C"`), // 같은 이름 동률 — API loadDomainSecurity와 같은 순서
     ]);
     // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 기관의 타입 규칙 판(D-110 3)이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
     // 규칙을 읽은 뒤에 본다 — 판은 오르기만 하므로 지금도 같으면 읽은 규칙이 그 판의 것이다
     const applied = await readTypeRuleVer(d.db);
     if (spec.inputs.includes('dbms') && applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
-    const both = (f: (x: (typeof doms)[number]) => boolean) => new Set(doms.filter(f).flatMap((x) => [x.id, x.name]));
-    const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null, personal: both((x) => x.personal),
-      encrypted: new Map(doms.filter((x) => x.encrypted).flatMap((x) => [[x.id, x.encryptMethod] as const, [x.name, x.encryptMethod] as const])),
+    const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null,
+      // R-28 — 남의 시스템 전용 도메인의 보안 값은 싣지 않는다(API dict/domain-security loadDomainSecurity와 같은 범위)
+      privacy: domainSecurityLookup(doms.filter((x) => (x.personal || x.encrypted) && (x.scope === 'common' || x.targetSystem === row.systemCode))),
       policy: await checkPolicyAt(d.db, s?.checkVer) };
     const ids = row.entityIds.length ? row.entityIds : null;
     const full = genModelOf(s.body as Record<string, unknown>);
     const model = pickModel(full, ids);
     const title = exportTitle(row, sys?.name);
+    const erdOpts = { ...ERD_RENDER_DEFAULTS, ...((row.options as { erd?: Partial<ErdRenderOptions> }).erd ?? {}) };
+    // R-14 — 접수 뒤 도메인이 개인정보로 바뀌었으면 사유 없이 내지 않는다(접수 때와 같은 판정 exportNeedsReason · privacyColumns)
+    if (!row.reason?.trim() && exportNeedsReason(row.kind, privacyColumns(liveEnts(model), ctx.privacy).length, erdOpts)) throw new ExportUserError(EXPORT_REASON_TEXT);
     await fs.mkdir(path.dirname(file), { recursive: true });
     let meta: ErdRenderMeta | null = null;
     let count = 0;
@@ -295,7 +306,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     };
     switch (row.kind) {
       case 'table_def': {
-        const sheets = tableDefSheets(model as unknown as TableDefModel, { dbms: row.dbms, systemCode: row.systemCode, types, typeMap: tm.map, domainName: ctx.domainName });
+        const sheets = tableDefSheets(model as unknown as TableDefModel, { dbms: row.dbms, systemCode: row.systemCode, types, typeMap: tm.map, domainName: ctx.domainName, privacy: ctx.privacy });
         count = sheets.length;
         if (format === 'pdf') await out(tableDefOutSheets(sheets));
         else await writeTableDefXlsx(tmp, { title, sheets, ...(row.basisKind === 'review' ? { mark: REVIEW_MARK } : {}) });
@@ -323,8 +334,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
         if (!secret) throw new Error('ERD_RENDER_SECRET이 없습니다 — 공식 ERD를 그릴 수 없습니다');
         const rt = issueErdRenderToken(row.id, row.renderNonce, secret);
         const url = d.erdUrl ? d.erdUrl(row.id, rt) : erdPrintUrl(d.env ?? process.env, row.id, rt);
-        const opts = { ...ERD_RENDER_DEFAULTS, ...((row.options as { erd?: Partial<ErdRenderOptions> }).erd ?? {}) };
-        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: opts });
+        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: erdOpts });
         await fs.writeFile(tmp, r.bytes);
         meta = r.meta;
         count = r.meta.pages;
@@ -348,7 +358,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
   } catch (e) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     await fs.rm(file, { force: true }).catch(() => {});
-    await markExportFailed(d.db, row.id).catch(() => {});
+    await markExportFailed(d.db, row.id, e instanceof ExportUserError ? e.message : undefined).catch(() => {});
     d.log?.warn(`${spec.title}을(를) 만들지 못했습니다`, { exportId: row.id, err: e instanceof Error ? e.message : String(e) });
     return 'failed';
   }

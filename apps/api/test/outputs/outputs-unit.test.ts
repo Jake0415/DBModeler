@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ddlFileName, SNAP_HASH_LABEL_RE } from '@neodb/domain';
-import { ddl, type DdlLine } from '@neodb/rules';
+import { ddl, domainSecurityLookup, type DdlLine } from '@neodb/rules';
 import { modelOfBody, type BasisModel } from '../../src/outputs/basis';
 import { complianceOf } from '@neodb/rules';
 import { badgeOf, complianceEntities, complianceInput, compliancePolicy, parseBasisQuery, parseDdlQuery, parseDownload } from '../../src/outputs/outputs.service';
@@ -79,10 +79,18 @@ describe('[R-14] 감사 문구 · 개인정보 컬럼', () => {
   });
 
   it('[R-14] 개인정보 컬럼 = 도메인 id · 이름이 개인정보인 속성(범위 안 · 참조 사본 제외), <테이블>.<컬럼>', () => {
-    const personal = new Set(['DOM_PII', '주민등록번호']);
-    expect(piiColumns(scopedEntities(MODEL, 'area', []), personal)).toEqual(['EMP.RRN']);
-    expect(piiColumns(scopedEntities(MODEL, 'pick', ['e2']), personal)).toEqual([]);
-    expect(piiColumns(scopedEntities(MODEL, 'area', []), new Set(['전화번호']))).toEqual(['EMP.TEL']);
+    const look = domainSecurityLookup([{ id: 'DOM_PII', name: '주민등록번호', personal: true, encrypted: false }]);
+    expect(piiColumns(scopedEntities(MODEL, 'area', []), look)).toEqual(['EMP.RRN']);
+    expect(piiColumns(scopedEntities(MODEL, 'pick', ['e2']), look)).toEqual([]);
+    expect(piiColumns(scopedEntities(MODEL, 'area', []), domainSecurityLookup([{ id: 'D-T', name: '전화번호', personal: true, encrypted: false }]))).toEqual(['EMP.TEL']);
+  });
+
+  it('[R-14] T-P3-804 — 암호화 표시만 있는 옛 속성 · 도메인은 세지 않고, 직접 지정(sec 객체)은 센다', () => {
+    const at = (id: string, phys: string, o: object) => ({ id, name: phys, phys, type: 'V', len: 1, scale: null, pk: false, nn: false, dom: null, desc: '', ...o });
+    const m = modelOfBody({ entities: [{ id: 'e', name: 'e', phys: 'E', desc: '', ref: null, attrs: [
+      at('a', 'A', { sec: '암호화 대상' }), at('b', 'B', { dom: 'D-E' }), at('c', 'C', { dom: 'D-E', sec: { kind: 'sensitive', enc: null, basis: null, why: '건강 정보' } }),
+    ] }], relations: [] });
+    expect(piiColumns(scopedEntities(m, 'area', []), domainSecurityLookup([{ id: 'D-E', name: '암호', personal: false, encrypted: true }]))).toEqual(['E.C']);
   });
 
   it('[R-14] TP3502-02 — 직접 지정(속성 자체 sec) · 도메인 상속을 같은 판정으로 센다(worker 개인정보 컬럼 목록과 같은 고정 입력 · 같은 결과)', () => {
@@ -98,7 +106,8 @@ describe('[R-14] 감사 문구 · 개인정보 컬럼', () => {
         { id: 'a7', name: '빈지정', phys: 'NOSEC', type: 'V', len: 1, scale: null, pk: false, nn: false, dom: null, desc: '', sec: '' },
       ] },
     ], relations: [] });
-    expect(piiColumns(scopedEntities(PII_SAME, 'area', []), new Set(['DOM_PII', '주민등록번호', 'DOM_NM', '성명'])))
+    const dom = (id: string, name: string) => ({ id, name, personal: true, encrypted: false });
+    expect(piiColumns(scopedEntities(PII_SAME, 'area', []), domainSecurityLookup([dom('DOM_PII', '주민등록번호'), dom('DOM_NM', '성명')])))
       .toEqual(['EMP.RRN', 'EMP.EMP_NM', 'EMP.REQ_CUST_NM', 'EMP.CARD_NO']);
   });
 });

@@ -380,7 +380,7 @@ export class ApprovalsService {
    */
   private async modelRecheck(q: Db | DbTx, snap: { areaId: string; body: Record<string, unknown>; dbms: string | null }): Promise<ApprovalRecheckDto> {
     const policy = await loadCheckPolicy(q);
-    const run =await runModelCheck(q, checkModelOf(snap.body), policy, (snap.dbms ?? undefined) as Dbms | undefined, { ...('rollback' in q ? { savepoint: true } : {}), phys: await physModelFor(q, snap.areaId, snap.body) });
+    const run = await runModelCheck(q, checkModelOf(snap.body), policy, (snap.dbms ?? undefined) as Dbms | undefined, { areaId: snap.areaId, ...('rollback' in q ? { savepoint: true } : {}), phys: await physModelFor(q, snap.areaId, snap.body) });
     const r = run.result;
     const groups = Object.fromEntries(MODEL_CHECK_GROUPS.map((g) => [g, { block: 0, warn: 0 }])) as Record<ModelCheckGroup, { block: number; warn: number }>;
     for (const i of r.items) groups[i.grp][i.lvl] += 1;

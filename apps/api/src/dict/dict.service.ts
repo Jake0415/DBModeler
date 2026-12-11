@@ -207,7 +207,7 @@ export class DictService {
         'select (select name from dict.domain_groups where id = $1) as g, (select name from dict.domain_classes where id = $2) as c', [r.group_id ?? null, r.class_id ?? null])).rows[0]!;
       domain = {
         group: names.g, domainClass: names.c, dataType: r.data_type, length: r.length ?? null, scale: r.scale ?? null, unit: r.unit, allowed: r.allowed, storeFmt: r.store_fmt, showFmt: r.show_fmt,
-        security: { personal: r.personal, protectLevel: r.protect_level ?? null, encrypted: r.encrypted, encryptMethod: r.encrypt_method ?? null },
+        security: { personal: r.personal, protectLevel: r.protect_level ?? null, encrypted: r.encrypted, encryptMethod: r.encrypt_method ?? null, privacyKind: r.privacy_kind, privacyBasis: r.privacy_basis ?? null },
       };
       rel.terms = await this.refs('term', 'domain_id = $1', id);
       rel.codes = await this.refs('code', 'domain_id = $1', id);

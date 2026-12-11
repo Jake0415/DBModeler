@@ -363,7 +363,7 @@ test.describe('개인정보 컬럼 목록 — 사유 창 · 역할 막음 · 403
     const x = await makeAndGet(p, /개인정보 컬럼 목록/, `${AREA}_개인정보 컬럼 목록_v2.xlsx`, why);
     const rows = (await sheetsOf(x.bytes))['개인정보 컬럼']!;
     expect(rows[0]!.join(' ')).toContain('개인정보 1 · 암호화 1');
-    expect(rows.slice(1)).toEqual([['테이블.컬럼', '개인정보', '암호화', '출처'], [`${CUST}.${PII.abbr}`, '개인정보', PII.method, `도메인 상속(${PII.dom})`]]);
+    expect(rows.slice(1)).toEqual([['테이블.컬럼', '개인정보 구분', '암호화', '출처'], [`${CUST}.${PII.abbr}`, '일반 개인정보', PII.method, `도메인 상속(${PII.dom})`]]);
 
     await p.locator('#o-fmt').selectOption('pdf');
     const d = await makeAndGet(p, /개인정보 컬럼 목록/, `${AREA}_개인정보 컬럼 목록_v2.pdf`, why);

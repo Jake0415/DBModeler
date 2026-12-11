@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { and, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
-import { appendTypeLog, readTypeRuleVer, schema } from '@neodb/db';
+import { appendTypeLog, readRulePolicy, readTypeRuleVer, saveRulePolicy, schema } from '@neodb/db';
 import {
-  COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, decodeModelVersionStateNotice, defaultCheckPolicy,
+  COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, decodeModelVersionStateNotice, defaultCheckPolicy, defaultPolicyBody,
   type ModelUnfreezeReason, type ModelVersionStateNotice, type Role,
 } from '@neodb/domain';
 import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot, attrsOf, physSnapshotOf, reflectToPhys } from '@neodb/model-doc';
@@ -1211,6 +1211,96 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(Object.getOwnPropertyNames(Object.prototype).filter((k) => ['d1', 'z0', 'z1', 'z2', 'req'].includes(k))).toEqual([]);
       expect(no.status, JSON.stringify(no.body)).toBe(422);
       expect((no.body.detail as { items: Array<{ code: string; lvl: string; e: string; ai?: string }> }).items.filter((i) => i.lvl === 'block').map((i) => [i.e, i.ai, i.code])).toEqual([['__proto__', 'd1', 'attrStd']]);
+    });
+  });
+
+  describe('개인정보 보호조치 검증(T-P3-804 · D-111)', () => {
+    /** 검수 기준의 ‘고유식별 · 민감인데 암호화 없음’ 등급을 새 판으로 저장 */
+    const setEnc = (lvl: 'block' | 'warn' | 'off') => pg.owner.db.transaction(async (tx) => {
+      const body = defaultPolicyBody();
+      const ver = (await readRulePolicy(tx))?.ver ?? 3;
+      const r = await saveRulePolicy(tx, { expectVer: ver, body: { ...body, modelInput: { ...body.modelInput, privacyEnc: lvl } } as unknown as Record<string, unknown>, changes: [{ k: 'input', f: 'privacyEnc', label: '암호화 없음', from: '-', to: lvl }], what: '시험', why: '시험 변경', by: 'tadm', byName: 'tadm' });
+      expect(r.ok).toBe(true);
+    });
+    const dom = (id: string, name: string, o: object) => pg.owner.db.insert(schema.domains).values({ id, src: 'org', name, chosung: '', dataType: 'DATETIME', ...o } as never).onConflictDoNothing();
+    const privModel = (a: string, d: string) => edit(a, 1, (doc) => {
+      goodModel(a, 1)(doc);
+      attrsOf(doc, 'e1')!.get('a2')!.set('dom', d);
+    });
+    type Row = { code: string; lvl: string; ai: string | null };
+    const priv = (xs: Row[]) => xs.filter((i) => i.code.startsWith('priv')).map((i) => [i.code, i.lvl, i.ai]);
+    const recheck = async (doc: string) => {
+      const r = await req('GET', `/approvals/${doc}`, { who: 'tda' });
+      return priv((r.body.recheck as { model: { rows: Row[] } }).model.rows);
+    };
+    const approve = async (doc: string) => {
+      const who: Record<string, string> = { da: 'tda', biz: 'tbiz', final: 'town' };
+      for (let i = 0; i < 4; i++) {
+        const [cur] = await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, doc));
+        if (!(cur!.step in who)) return null;
+        const r = await req('POST', `/approvals/${doc}/approve`, { who: who[cur!.step]!, ifMatch: Number(cur!.rev), body: {} });
+        if (r.status !== 200) return r;
+      }
+      return null;
+    };
+    beforeAll(async () => {
+      await dom('D-P1', '고유식별시험', { privacyKind: 'unique' });
+      await dom('D-P2', '남의시스템', { privacyKind: 'unique', scope: 'system', targetSystem: 'RQMS' });
+      await dom('D-P3', '우리시스템', { privacyKind: 'unique', scope: 'system', targetSystem: 'ERP' });
+    });
+
+    it('정책 막음 · 경고 · 끔 — 확정 신청 · 결재 조회 재검사 · 승인 재검사가 같은 결과(화면용 검증 수는 std-align 시험)', async () => {
+      const a = await mkArea('개인정보검증');
+      await privModel(a, '고유식별시험');
+      const codes = async () => priv(((await submit('tmod', a, 1, await body(a))).body.detail as { items: Row[] }).items);
+      await setEnc('block');
+      expect(await codes()).toEqual([['privEnc', 'block', 'a2']]);
+      await setEnc('warn');
+      const ok = await submit('tmod', a, 1, await body(a));
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+      const doc = ok.body.docId as string;
+      expect(await recheck(doc)).toEqual([['privEnc', 'warn', 'a2']]);
+      // 승인 전에 기준이 막음으로 바뀌면 마지막 승인 재검사가 막는다
+      await setEnc('block');
+      expect(await recheck(doc)).toEqual([['privEnc', 'block', 'a2']]);
+      const no = await approve(doc);
+      expect(no?.status, JSON.stringify(no?.body)).toBe(409);
+      expect(no!.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '사원정보.수정일시', message: '고유식별정보인데 암호화가 없음' }] } });
+      expect(await verRow(a)).toMatchObject({ state: 'review' });
+      await setEnc('off');
+      expect(await recheck(doc)).toEqual([]);
+      expect(await approve(doc)).toBeNull();
+      expect(await verRow(a)).toMatchObject({ state: 'confirmed' });
+    });
+
+    it('제출 사본의 속성 직접 지정(sec)에 사유가 없으면 조회 · 승인 재검사가 막는다(privDirect) — 사본에 sec 칸을 싣는 것은 T-P3-802', async () => {
+      await setEnc('warn');
+      const a = await mkArea('개인정보사유');
+      await edit(a, 1, goodModel(a, 1));
+      const snap = toSnapshot(await replay(a, 1)) as unknown as { entities: Array<{ attrs: Array<Record<string, unknown>> }> };
+      snap.entities[0]!.attrs[1]!.sec = { kind: 'general', enc: null, basis: null, why: '' };
+      const hash = createHash('sha256').update('priv-804').digest('hex');
+      const [s] = await pg.owner.db.insert(SNAP).values({ areaId: a, ver: 1, hash, body: snap as unknown as Record<string, unknown>, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver }).returning({ id: SNAP.id });
+      await pg.owner.db.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+      await pg.owner.db.insert(D).values({ id: 'REQ-2099-0804', type: 'model', step: 'final', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod', key: `model:${a}`, area: a, modelVer: 1, title: '확정', why: '확정 신청', snapshotId: s!.id, snapshotHash: hash, rev: 2 } as never);
+      await pg.owner.db.insert(H).values([{ docId: 'REQ-2099-0804', step: 'da', act: 'submit', who: 'tmod', why: '확정 신청' }, { docId: 'REQ-2099-0804', step: 'da', act: 'approve', who: 'tda', why: '' }]);
+      expect(await recheck('REQ-2099-0804')).toEqual([['privDirect', 'block', 'a2']]);
+      const no = await approve('REQ-2099-0804');
+      expect([no?.status, (no?.body.detail as { recheck: Array<{ key: string }> }).recheck.map((x) => x.key)]).toEqual([409, ['사원정보.수정일시']]);
+    });
+
+    it('[R-28] 남의 시스템 전용 도메인의 보안 값은 새지 않는다 · 이 시스템 전용 도메인은 본다', async () => {
+      await setEnc('block');
+      const run = async (d: string) => {
+        const a = await mkArea(`개인정보범위${d}`);
+        await privModel(a, d);
+        const r = await submit('tmod', a, 1, await body(a));
+        return [r.status, r.status === 422 ? priv((r.body.detail as { items: Row[] }).items) : []];
+      };
+      expect(await run('D-P2')).toEqual([201, []]);
+      expect(await run('남의시스템')).toEqual([201, []]);
+      expect(await run('D-P3')).toEqual([422, [['privEnc', 'block', 'a2']]]);
+      await setEnc('warn');
     });
   });
 });

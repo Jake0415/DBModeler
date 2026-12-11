@@ -117,6 +117,20 @@ export const DICT_CHANGES_SCHEMAS = {
         "maxLength": 64,
         "description": "도메인분류: 도메인 그룹 id"
       },
+      "privacyKind": {
+        "type": "string",
+        "enum": [
+          "none",
+          "general",
+          "unique",
+          "sensitive"
+        ],
+        "description": "도메인: 개인정보 구분(T-P3-801 · D-111) — 변경은 바뀐 뒤 값. 고유식별 · 민감인데 encrypted가 참이 아니면 검수 기준의 등급으로 알린다(f = security, rule = privacy.enc). 없으면 검사하지 않는다"
+      },
+      "encrypted": {
+        "type": "boolean",
+        "description": "도메인: 암호화 여부"
+      },
       "vals": {
         "type": "array",
         "maxItems": 1000,

@@ -3012,7 +3012,7 @@
           "model_review",
           "change_log"
         ],
-        "description": "산출물 종류(@neodb/domain EXPORT_KINDS — DDL + 목업 outputs.html 카드 순서): ddl DDL · table_def 테이블 정의서 · compliance 표준 준수검사 결과 · term_usage 용어 사용 현황 · pii_cols 개인정보 컬럼 목록 · erd ERD(공식, 서버 렌더) · model_review 모델 검토 결과 · change_log 변경 이력"
+        "description": "산출물 종류(@neodb/domain EXPORT_KINDS — DDL + 목업 outputs.html 카드 순서): ddl DDL · table_def 테이블 정의서 · compliance 표준 준수검사 결과 · term_usage 용어 사용 현황 · pii_cols 개인정보 컬럼 목록 · erd ERD(공식, 서버 렌더) · model_review 모델 검토 결과 · change_log 변경 이력. 개인정보 열(T-P3-801 — @neodb/domain EXPORT_PRIVACY_HEADERS · 값 @neodb/rules privacyCells): 개인정보 구분 · 암호화 · 출처 — pii_cols는 ‘테이블.컬럼’ 뒤에, table_def는 컬럼마다 더한다. 출처 = 도메인 상속(도메인명) · 직접 지정 · 직접 지정 · 사유 있음 · —"
       },
       "ExportFormat": {
         "type": "string",

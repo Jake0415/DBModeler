@@ -601,7 +601,7 @@ export const MODEL_VERSIONS_SCHEMAS = {
       "a",
       "msg"
     ],
-    "description": "모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend",
+    "description": "모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype · privEnc(고유식별 · 민감인데 암호화 없음 — 등급 = 검수 기준 modelInput.privacyEnc) · privDirect(속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감 — 막음, 예전 꼴의 지정은 경고) / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend",
     "properties": {
       "grp": {
         "type": "string",

@@ -6,37 +6,39 @@ import { EXPORT_PRIVACY_HEADERS, POLICY_LEVELS, PRIVACY_KINDS, PRIVACY_LIMITS } 
 import { securityAfter } from '@neodb/rules';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
-/** T-P3-801 — 개인정보 보호조치가 이미 있는 조각에 더할 칸(x-adds-to). 804가 그 조각 · 앱 문서로 옮긴다 */
-type Json = Record<string, unknown>;
-const file = (n: string) => resolve(PACKAGE_ROOT, `contract/fragments/${n}.openapi.json`);
-const schemas = (n: string) => (JSON.parse(readFileSync(file(n), 'utf8')) as { components: { schemas: Record<string, Json> } }).components.schemas;
-const NAMES = ['PrivacyKind', 'DictSecurityPrivacyFields', 'DictAfterDomainPrivacyFields', 'DictCheckItemPrivacyFields', 'ModelInputPrivacyFields', 'ModelCheckPrivacyCode', 'ExportPrivacyColumn'];
-const P = Object.fromEntries(NAMES.map((n) => [n, schemas('rules')[n]!]));
-const props = (n: string) => P[n]!.properties as Record<string, Json>;
+/** T-P3-801 · 804 — 개인정보 보호조치 칸이 실제 조각에 있다(804가 rules 조각의 x-adds-to에서 옮겼다) */
+interface Schema { required?: string[]; properties: Record<string, Schema>; type?: unknown; enum?: string[]; maxLength?: number; description?: string; items?: Schema }
+const schemas = (n: string) =>
+  (JSON.parse(readFileSync(resolve(PACKAGE_ROOT, `contract/fragments/${n}.openapi.json`), 'utf8')) as { components: { schemas: Record<string, Schema> } }).components.schemas;
+const security = schemas('dict').DictSecurity!;
+const after = schemas('approvals').DictAfterDomain!;
+const checkItem = schemas('dict-changes').DictCheckItem!;
+const inputs = [schemas('rules').PolicyBody!.properties.modelInput!, schemas('dict-check-context').DictCheckPolicy!.properties.modelInput!];
 
 describe('T-P3-801 개인정보 보호조치 계약 조각', () => {
-  it('값 · 상한이 domain과 같다', () => {
-    expect(P.PrivacyKind!.enum).toEqual(PRIVACY_KINDS);
-    expect(props('DictAfterDomainPrivacyFields').privacyBasis!.maxLength).toBe(PRIVACY_LIMITS.basis);
-    expect([...(props('ModelInputPrivacyFields').privacyEnc!.enum as string[])].sort()).toEqual([...POLICY_LEVELS].sort());
-    expect(P.ExportPrivacyColumn!.enum).toEqual(EXPORT_PRIVACY_HEADERS);
+  it('구분 값 · 근거 상한 · 정책 등급이 domain과 같다', () => {
+    for (const s of [security, after, checkItem]) expect(s.properties.privacyKind!.enum).toEqual(PRIVACY_KINDS);
+    for (const s of [security, after]) expect(s.properties.privacyBasis!.type).toEqual(['string', 'null']);
+    expect(after.properties.privacyBasis!.maxLength).toBe(PRIVACY_LIMITS.basis);
+    expect(checkItem.properties.encrypted!.type).toBe('boolean');
+    for (const s of inputs) expect([...s.properties.privacyEnc!.enum!].sort()).toEqual([...POLICY_LEVELS].sort());
   });
-  it('더하는 칸은 모두 선택이고, 실제 조각의 스키마를 가리킨다', () => {
-    const adds = Object.entries(P).filter(([, s]) => Array.isArray(s['x-adds-to']));
-    expect(adds).toHaveLength(6);
-    for (const [n, s] of adds) {
-      expect(s.required, n).toBeUndefined();
-      for (const t of s['x-adds-to'] as string[]) {
-        const [f, p] = t.split('.openapi.json#/components/schemas/') as [string, string];
-        const target = p.split('/').reduce<Json | undefined>((o, k) => o?.[k] as Json | undefined, schemas(f));
-        expect(target, `${n} → ${t}`).toBeDefined();
-      }
+  it('더한 칸은 모두 선택이다(옛 화면 · 판 3 본문 그대로)', () => {
+    for (const s of [security, after, checkItem, ...inputs]) for (const k of ['privacyKind', 'privacyBasis', 'encrypted', 'privacyEnc']) {
+      if (s === security && k === 'encrypted') continue; // 옛 칸
+      expect(s.required ?? []).not.toContain(k);
     }
   });
+  it('모델 검증 code · 산출물 열 설명이 실제 자리에 있다', () => {
+    const code = schemas('model-versions').ModelCheckItem!.description!;
+    for (const c of ['privEnc', 'privDirect']) expect(code).toContain(c);
+    expect(schemas('outputs').ExportKind!.description).toContain(EXPORT_PRIVACY_HEADERS.join(' · '));
+  });
+  it('옮긴 뒤 rules 조각에 개인정보 x-adds-to가 남지 않는다', () => {
+    expect(Object.keys(schemas('rules')).filter((n) => /Privacy/.test(n))).toEqual([]);
+  });
   it('rules securityAfter가 만든 신청 값을 받고, 모르는 구분은 거절한다', () => {
-    const ajv = new Ajv2020({ strict: false });
-    ajv.addSchema({ $id: 'f', components: { schemas: P } });
-    const ok = ajv.compile({ $ref: 'f#/components/schemas/DictAfterDomainPrivacyFields' });
+    const ok = new Ajv2020({ strict: false }).compile({ type: 'object', properties: { privacyKind: after.properties.privacyKind, privacyBasis: after.properties.privacyBasis } });
     expect(ok(securityAfter({ kind: 'unique', enc: 'one' }, '개인정보 보호법 제24조'))).toBe(true);
     expect(ok({ privacyKind: '민감정보' })).toBe(false);
   });

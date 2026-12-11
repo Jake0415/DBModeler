@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { inArray } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem, type CheckPolicy,
+  APPR_REVIEW_STEPS, domainSecurityOf, isPrivacyKind, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem, type CheckPolicy,
   type CheckProblem, type CheckType, type DictItemOp, type LineStep,
 } from '@neodb/domain';
 import { approversFor, canUserSeeDoc, checkCtxNarrower, checkItem, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
@@ -11,6 +11,7 @@ import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/app
 import { classFwSql } from '../approvals/class-items.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { KIND_TABLE } from './dict.sql.js';
+import { loadDomainSecurityOfSystem } from './domain-security.js';
 
 /**
  * 사전 신청 검사 ctx 조립 · 판정(T-P2-202b, D-036) — 미리 검사(dictionaryCheckItems) · 신청 재검사(approvalsCreate) · 반영 직전 재검사(203)가 같이 쓴다.
@@ -70,6 +71,8 @@ export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; i
   if (r.kind === 'domain') {
     const g = s(a.groupId)?.trim(), c = s(a.classId)?.trim();
     if (g || c) out.refIds = { ...(g ? { groupId: g } : {}), ...(c ? { classId: c } : {}) };
+    const sec = Object.fromEntries(SEC_KEYS.filter((k) => k in a).map((k) => [k, a[k]]));
+    if (Object.keys(sec).length) out.sec = sec;
   }
   if (r.kind === 'code') {
     if (Array.isArray(a.values)) {
@@ -123,7 +126,30 @@ export type CheckInput = CheckItem & {
   chg?: string[];
   /** 도메인 그룹 · 분류 id(F-398 — 반영 칸 groupId · classId). 사전에 없으면 막음 */
   refIds?: { groupId?: string; classId?: string };
+  /** 도메인 보안 칸(T-P3-804 — 신청이 실은 값 그대로, 원본이면 지금 보호등급). 바뀐 뒤 값은 securityOf가 만든다 */
+  sec?: SecIn;
 };
+
+const SEC_KEYS = ['personal', 'protectLevel', 'encrypted', 'privacyKind'] as const;
+type SecIn = Partial<Record<(typeof SEC_KEYS)[number], unknown>>;
+
+/**
+ * 도메인 보안 값의 바뀐 뒤 값(T-P3-804) — DB 트리거(0032 domains_privacy_sync)와 같은 규칙: 새 칸(구분)을 바꿨으면 새 칸이, 옛 칸만 바꿨으면 옛 칸이 기준.
+ * 옛 화면이 개인정보를 켠 채 다시 저장해도 고유식별 · 민감은 남고, 보호등급은 뜻하는 구분이 실제로 바뀔 때만 따라간다.
+ */
+function securityOf(sec: SecIn, orig: CheckInput | undefined): Pick<CheckItem, 'privacyKind' | 'encrypted'> {
+  const levelKind = (v: unknown) => domainSecurityOf({ personal: true, protectLevel: typeof v === 'string' ? v : null, encrypted: false }).kind;
+  const old = orig?.privacyKind ?? 'none';
+  const oldLevel = levelKind(orig ? orig.sec?.protectLevel : sec.protectLevel);
+  const level = 'protectLevel' in sec ? levelKind(sec.protectLevel) : oldLevel;
+  const personal = typeof sec.personal === 'boolean' && !isPrivacyKind(sec.privacyKind) ? sec.personal : null;
+  let kind: string = isPrivacyKind(sec.privacyKind) ? sec.privacyKind : old;
+  if (kind === old) {
+    if (personal !== null && personal !== (kind !== 'none')) kind = personal ? level : 'none';
+    else if (kind !== 'none' && level !== oldLevel && (level !== 'general' || kind === oldLevel)) kind = level;
+  }
+  return { privacyKind: kind, encrypted: typeof sec.encrypted === 'boolean' ? sec.encrypted : (orig?.encrypted ?? false) };
+}
 
 const nz = (v: string | null | undefined): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -131,10 +157,11 @@ const nz = (v: string | null | undefined): string | undefined => (typeof v === '
 export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise<Map<string, CheckItem>> {
   const out = new Map<string, CheckItem>();
   const ids = (k: CheckKind) => [...new Set(items.filter((it) => it.kind === k && opOf(it) === 'change' && it.id).map((it) => it.id!))];
-  type Row = { id: string; name: string; abbr: string; eng: string; description: string; synonyms?: string[]; forbidden?: string[]; is_format?: boolean; cls?: string | null; dg?: string | null; dom?: string | null; scope?: string; target_system?: string | null; grp?: string | null; fw?: string | null };
+  type Row = { id: string; name: string; abbr: string; eng: string; description: string; synonyms?: string[]; forbidden?: string[]; is_format?: boolean; cls?: string | null; dg?: string | null; dom?: string | null; scope?: string; target_system?: string | null; grp?: string | null; fw?: string | null; privacy_kind?: string; encrypted?: boolean; protect_level?: string | null };
   const put = (kind: CheckKind, r: Row) => {
-    const it: CheckItem = { kind, id: r.id, op: 'change', name: r.name, abbr: r.abbr, eng: r.eng, desc: r.description };
+    const it: CheckInput = { kind, id: r.id, op: 'change', name: r.name, abbr: r.abbr, eng: r.eng, desc: r.description };
     if (kind === 'word') Object.assign(it, { syn: r.synonyms ?? [], forbid: r.forbidden ?? [], isFormat: !!r.is_format, ...(r.cls ? { cls: r.cls } : {}) });
+    if (kind === 'domain') Object.assign(it, { privacyKind: r.privacy_kind, encrypted: r.encrypted, sec: { protectLevel: r.protect_level } });
     if (r.dg) it.dg = r.dg;
     if (r.dom) it.dom = r.dom;
     // 적용 범위 원본(다섯 종류 — 0022). 분류(class)는 범위가 없고 그룹 · 연결 형식단어를 싣는다(F-409)
@@ -151,7 +178,7 @@ export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise
     if (xs.length) for (const r of (await db.execute(text(tarr(xs)))).rows as Row[]) put(kind, r);
   };
   await q('word', (a) => sql`select w.id, w.name, w.abbr, w.eng, w.description, w.synonyms, w.forbidden, w.is_format, c.name as cls, w.scope, w.target_system from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id where w.id = any(${a})`);
-  await q('domain', (a) => sql`select d.id, d.name, d.abbr, d.eng, d.description, g.name as dg, d.scope, d.target_system from dict.domains d left join dict.domain_groups g on g.id = d.group_id where d.id = any(${a})`);
+  await q('domain', (a) => sql`select d.id, d.name, d.abbr, d.eng, d.description, g.name as dg, d.scope, d.target_system, d.privacy_kind, d.encrypted, d.protect_level from dict.domains d left join dict.domain_groups g on g.id = d.group_id where d.id = any(${a})`);
   await q('term', (a) => sql`select t.id, t.name, t.abbr, t.eng, t.description, m.name as dom, t.scope, t.target_system from dict.terms t left join dict.domains m on m.id = t.domain_id where t.id = any(${a})`);
   await q('entity-term', (a) => sql`select id, name, abbr, eng, description, scope, target_system from dict.entity_terms where id = any(${a})`);
   // 분류(F-409) — 그룹 id · 연결 형식단어(검사 문맥 classes와 같은 고르기)
@@ -214,7 +241,7 @@ async function loadCheckBase(db: Q) {
     await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls
       from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
   const domains = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
-    await db.execute(sql`select id, name, abbr, ver, status from dict.domains order by id`));
+    await db.execute(sql`select id, name, abbr, ver, status from dict.domains order by id collate "C"`));
   const dict: CheckDictEntry[] = [
     ...words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
     ...domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })),
@@ -289,8 +316,14 @@ export function hiddenCtxItem(it: CheckInput): { kind: CheckKind; name: string; 
 export async function loadCheckContext(db: Q, me: Actor, rctx: RulesCtx, system?: string): Promise<CheckContext> {
   const base = await loadCheckBase(db);
   const open = (await loadOpenItems(db, me, rctx)).map((x): CheckContextOpen => (x.seen ? { doc: x.docId, item: visibleCtxItem(x.item) } : { doc: null, item: hiddenCtxItem(x.item) }));
+  // 화면 모델 검증 입력(T-P3-804) — 서버 검증과 같은 범위의 도메인 보안 값
+  const look = await loadDomainSecurityOfSystem(db, system);
+  const dict = base.dict.map((e) => {
+    const d = e.kind === 'domain' ? look(e.id) : null;
+    return d?.id === e.id ? { ...e, privacyKind: d.kind, enc: d.enc } : e;
+  });
   return {
-    dict: base.dict, open, policy: await loadCheckPolicy(db), classes: base.classes, groups: base.groups,
+    dict, open, policy: await loadCheckPolicy(db), classes: base.classes, groups: base.groups,
     types: base.types.filter((t) => t.scope === '공통' || (!!system && t.scope === system)),
     sysName: system && base.sysName[system] !== undefined ? { [system]: base.sysName[system]! } : {},
     linePreview: linePreviewOf(rctx),
@@ -317,6 +350,8 @@ const CHG_PROP: Record<string, ReadonlyArray<keyof CheckItem>> = {
   dom: ['dom'], values: ['vals'], scope: ['codeScope'], targetSystem: ['sys'],
   // 미리 검사 바뀐 칸(F-409 — 계약 DictCheckItem.chg): 분류 그룹 · 연결 형식단어 · 도메인 그룹 · 분류
   group: ['group'], fw: ['fw'], dg: ['dg'], cls: ['cls'],
+  // 도메인 보안 값(T-P3-804) — 신청 검사는 securityOf가 최종값으로 덮는다, personal · protectLevel은 볼 칸(CHG_FIELDS)만 정한다
+  privacyKind: ['privacyKind'], encrypted: ['encrypted'], personal: [], protectLevel: [],
 };
 const PREVIEW_ONLY_CHG: ReadonlySet<string> = new Set(['group', 'fw', 'dg', 'cls']);
 /** 신청 값 칸 → 그 칸이 바뀌면 볼 문제 칸(rules CheckProblem.f) — 연동 칸 포함(도메인 → 코드값 길이, 동의어 · 금칙어 → 이름 겹침, 단어 구성 → 이름 · 약어) */
@@ -324,6 +359,7 @@ const CHG_FIELDS: Record<string, readonly string[]> = {
   name: ['name'], abbr: ['abbr'], eng: ['eng'], description: ['desc'], synonyms: ['syn'], forbidden: ['syn', 'name'], isFormat: ['fmt', 'name'],
   dom: ['dom', 'vals'], values: ['vals'], scope: ['scope'], targetSystem: ['scope'], parts: ['name', 'abbr'],
   group: ['group', 'dg'], fw: ['fw'], dg: ['dg', 'name'], cls: ['name', 'cls'],
+  privacyKind: ['security'], encrypted: ['security'], personal: ['security'], protectLevel: ['security'],
 };
 /** 목업 app.js 1336줄 sig — 같은 규칙 위반이면 약어 · 숫자가 달라도 같은 문제로 본다 */
 const sigOf = (p: CheckProblem) => `${p.f}|${p.msg.replace(/[A-Z0-9_]+/g, '#')}`;
@@ -398,7 +434,11 @@ const origOfIn = (env: CheckEnv) => (it: CheckInput): CheckItem | undefined =>
  */
 export function finalItems(items: readonly CheckInput[], env: CheckEnv): CheckItem[] {
   const origOf = origOfIn(env);
-  return items.map((it) => { const o = origOf(it); return o ? requestScope(mergeChange(o, it, it.chg!), it) : it; });
+  return items.map((it) => {
+    const o = origOf(it);
+    const m = o ? requestScope(mergeChange(o, it, it.chg!), it) : it;
+    return it.sec ? { ...m, ...securityOf(it.sec, o) } : m;
+  });
 }
 
 /** 분해 결과(F-373 — 용어 · 엔터티 용어 약어 자동 채움, 그 밖은 null): 검사와 같은 최종 행 · 같은 묶음 · 결재 중 단어(checkItem과 같은 분해 입력) */

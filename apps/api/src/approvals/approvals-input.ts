@@ -1,7 +1,7 @@
 import { APPR_BOXES, APPR_COMMENT_MAX, APPR_DOC_TYPES, APPR_REASON_MAX, ERRORS, apprCommentText, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, checkApprovalClassItem, type ApprAct, type ApprBox, type ApprItemKind, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 import type { CandLink } from '../candidates/candidate-links.js';
-import { pickAfter } from './apply.sql.js';
+import { normalizeSecurityAfter, pickAfter } from './apply.sql.js';
 import { classFields } from './class-items.js';
 
 /**
@@ -148,6 +148,8 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
   items.forEach((it, i) => {
     const bad = it.kind === 'class' ? undefined : pickAfter(it.kind, it.after).problems[0];
     if (bad) throw new AppError(400, 'VALIDATION_FORMAT', `신청 값 형식이 맞지 않습니다 — ${bad}`, `items[${i}].after.${bad}`);
+    // T-P3-804 — 도메인 보안 값: 새 칸(구분)을 옛 칸과 함께 남긴다(결재 화면의 전후 · 반영이 같은 값)
+    if (it.kind !== 'class' && it.after) it.after = normalizeSecurityAfter(it.kind, it.after, it.op);
   });
   // 업무 영역(F-729 · BH-approvals-163) — 선택 칸. 형식이 틀리면 범위 밖 · 없는 영역과 같은 400 VALIDATION_FORMAT(field area)
   if (o.area !== undefined && (typeof o.area !== 'string' || !AREA_UUID_RE.test(o.area))) throw badFormat('area');

@@ -1,5 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
-import type { ErrorCode } from '@neodb/domain';
+import { PRIVACY_KINDS, isPrivacyKind, type ErrorCode } from '@neodb/domain';
 import type { CheckInput } from './dict-check.ctx.js';
 import { PAGE_CAP_DETAIL } from './dict.query.js';
 import { parseDictChangeQuery, type DictChangeQuery } from '@neodb/rules';
@@ -19,7 +19,7 @@ const STR_MAX: Record<string, number> = {
   key: 64, id: 64, name: 200, abbr: 200, eng: 200, desc: 4000, dom: 100, cls: 100, scope: 64, dg: 100, fw: 100, group: 64, sys: 64,
 };
 const LIST_MAX: Record<string, [number, number]> = { syn: [50, 100], forbid: [50, 100] };
-const ITEM_KEYS = new Set([...Object.keys(STR_MAX), ...Object.keys(LIST_MAX), 'kind', 'op', 'isFormat', 'vals', 'codeScope', 'chg']);
+const ITEM_KEYS = new Set([...Object.keys(STR_MAX), ...Object.keys(LIST_MAX), 'kind', 'op', 'isFormat', 'vals', 'codeScope', 'chg', 'privacyKind', 'encrypted']);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export interface DictCheckInput { items: CheckInput[]; docId?: string }
@@ -45,6 +45,9 @@ function parseItem(v: unknown, i: number): CheckInput {
   }
   if (v.isFormat !== undefined && typeof v.isFormat !== 'boolean') throw fmt(`${p}.isFormat`, 'isFormat은 참 · 거짓입니다');
   if (v.codeScope !== undefined && v.codeScope !== 'common' && v.codeScope !== 'system') throw fmt(`${p}.codeScope`, 'codeScope는 common · system 중 하나입니다');
+  // 도메인 보안 값(T-P3-804 — 변경은 바뀐 뒤 값)
+  if (v.privacyKind !== undefined && !isPrivacyKind(v.privacyKind)) throw fmt(`${p}.privacyKind`, `개인정보 구분은 ${PRIVACY_KINDS.join(' · ')} 중 하나입니다`);
+  if (v.encrypted !== undefined && typeof v.encrypted !== 'boolean') throw fmt(`${p}.encrypted`, 'encrypted는 참 · 거짓입니다');
   // 바뀐 칸(F-409 — 계약 DictCheckItem.chg: 64자까지 글자 50개까지). 주면 원본 대비 새 위반만(신청 검사와 같은 기준)
   if (v.chg !== undefined && (!Array.isArray(v.chg) || v.chg.length > 50 || v.chg.some((e) => typeof e !== 'string' || e.length > 64))) throw fmt(`${p}.chg`, 'chg는 64자까지 글자 50개까지입니다');
   if (v.vals !== undefined) {

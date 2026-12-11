@@ -76,7 +76,7 @@ export class ModelEffectsService implements ModelEffectsPort {
     // 검수 기준은 최신(31 §5) — 조회 재검사(approvals modelRecheck)와 같은 판. 사본의 check_ver는 기록으로만
     const policy = await loadCheckPolicy(tx);
     // 사전 조회 SQL은 세이브포인트 안에서(TP2602-04) — 실패해도 트랜잭션이 살아 있어 부르는 쪽이 recheck_fail 이력 · 감사를 쓰고 409를 낸다
-    const run = await runModelCheck(tx, checkModelOf(s.body), policy, s.dbms ?? undefined, { savepoint: true, phys: await physModelFor(tx, s.area_id, s.body) });
+    const run = await runModelCheck(tx, checkModelOf(s.body), policy, s.dbms ?? undefined, { areaId: s.area_id, savepoint: true, phys: await physModelFor(tx, s.area_id, s.body) });
     if (!run.result.stdJudged) return { ok: false, problems: [{ key: 'std', message: '사전을 읽지 못해 표준 판정을 하지 못했습니다' }] };
     if (run.result.block === 0) return { ok: true, rulesVer: policy.ver };
     return {

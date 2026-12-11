@@ -1684,6 +1684,14 @@ export type DictAfterDomain = {
      */
     name?: string;
     personal?: boolean;
+    /**
+     * 법정 근거 메모 — 구분이 없음이면 저장하지 않는다
+     */
+    privacyBasis?: string | null;
+    /**
+     * 개인정보 구분(T-P3-801 · D-111, @neodb/domain PRIVACY_KINDS). @neodb/rules securityAfter가 옛 칸과 같이 만든다 — personal과 뜻이 어긋나면 400(dictAfterProblems)
+     */
+    privacyKind?: 'none' | 'general' | 'unique' | 'sensitive';
     protectLevel?: string | null;
     scale?: number | null;
     /**
@@ -2331,6 +2339,10 @@ export type DictCheckDictEntry = {
      */
     cls?: string;
     /**
+     * 도메인: 암호화(@neodb/domain ENCRYPT_KINDS) — 없음 · 양방향 · 단방향. privacyKind와 함께 싣는다
+     */
+    enc?: 'none' | 'two' | 'one';
+    /**
      * 단어: 금칙어
      */
     forbid?: Array<string>;
@@ -2341,6 +2353,10 @@ export type DictCheckDictEntry = {
     isFormat?: boolean;
     kind: DictKind;
     name: string;
+    /**
+     * 도메인: 개인정보 구분(T-P3-804 · D-111) — 화면 모델 검증(@neodb/rules modelCheck opts.privacy)의 입력. 기관 공통 + system 전용 도메인 중 구분이나 암호화가 있는 것만 싣는다 — 남의 시스템 전용은 서버 검증이 보지 않으므로(R-28) 칸이 없다
+     */
+    privacyKind?: 'none' | 'general' | 'unique' | 'sensitive';
     /**
      * archived = 삭제 보관(같은 이름 · 약어 판정에서 빠진다)
      */
@@ -2415,6 +2431,10 @@ export type DictCheckItem = {
      * 용어 · 코드: 도메인 이름
      */
     dom?: string;
+    /**
+     * 도메인: 암호화 여부
+     */
+    encrypted?: boolean;
     eng?: string;
     forbid?: Array<string>;
     /**
@@ -2446,6 +2466,10 @@ export type DictCheckItem = {
      * 비우면 id가 없을 때 추가
      */
     op?: 'add' | 'change' | 'retire' | 'delete';
+    /**
+     * 도메인: 개인정보 구분(T-P3-801 · D-111) — 변경은 바뀐 뒤 값. 고유식별 · 민감인데 encrypted가 참이 아니면 검수 기준의 등급으로 알린다(f = security, rule = privacy.enc). 없으면 검사하지 않는다
+     */
+    privacyKind?: 'none' | 'general' | 'unique' | 'sensitive';
     /**
      * 도메인: 적용 시스템 코드(비우면 공통)
      */
@@ -2540,6 +2564,10 @@ export type DictCheckPolicy = {
         defEmpty: 'block' | 'warn';
         defShort: 'block' | 'warn' | 'off';
         minLen: number;
+        /**
+         * 고유식별 · 민감정보인데 암호화 없음 — 막음 · 경고 · 끔, 없으면 경고
+         */
+        privacyEnc?: 'block' | 'warn' | 'off';
     };
     naming: {
         composeLvl: DictRuleLevel;
@@ -3183,6 +3211,14 @@ export type DictSecurity = {
     encryptMethod: string | null;
     encrypted: boolean;
     personal: boolean;
+    /**
+     * 법정 근거 메모
+     */
+    privacyBasis?: string | null;
+    /**
+     * 개인정보 구분(T-P3-801 · D-111, @neodb/domain PRIVACY_KINDS) — 없음 · 일반 개인정보 · 고유식별정보 · 민감정보. 칸이 없으면 옛 칸으로 읽는다(domainSecurityOf)
+     */
+    privacyKind?: 'none' | 'general' | 'unique' | 'sensitive';
     protectLevel: string | null;
 };
 
@@ -3711,7 +3747,7 @@ export type ExportCreate = {
 export type ExportFormat = 'sql' | 'xlsx' | 'pdf' | 'png' | 'svg' | 'html';
 
 /**
- * 산출물 종류(@neodb/domain EXPORT_KINDS — DDL + 목업 outputs.html 카드 순서): ddl DDL · table_def 테이블 정의서 · compliance 표준 준수검사 결과 · term_usage 용어 사용 현황 · pii_cols 개인정보 컬럼 목록 · erd ERD(공식, 서버 렌더) · model_review 모델 검토 결과 · change_log 변경 이력
+ * 산출물 종류(@neodb/domain EXPORT_KINDS — DDL + 목업 outputs.html 카드 순서): ddl DDL · table_def 테이블 정의서 · compliance 표준 준수검사 결과 · term_usage 용어 사용 현황 · pii_cols 개인정보 컬럼 목록 · erd ERD(공식, 서버 렌더) · model_review 모델 검토 결과 · change_log 변경 이력. 개인정보 열(T-P3-801 — @neodb/domain EXPORT_PRIVACY_HEADERS · 값 @neodb/rules privacyCells): 개인정보 구분 · 암호화 · 출처 — pii_cols는 ‘테이블.컬럼’ 뒤에, table_def는 컬럼마다 더한다. 출처 = 도메인 상속(도메인명) · 직접 지정 · 직접 지정 · 사유 있음 · —
  */
 export type ExportKind = 'ddl' | 'table_def' | 'compliance' | 'term_usage' | 'pii_cols' | 'erd' | 'model_review' | 'change_log';
 
@@ -4030,7 +4066,7 @@ export type ModelCheckBlockedError = {
 };
 
 /**
- * 모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend
+ * 모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype · privEnc(고유식별 · 민감인데 암호화 없음 — 등급 = 검수 기준 modelInput.privacyEnc) · privDirect(속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감 — 막음, 예전 꼴의 지정은 경고) / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend
  */
 export type ModelCheckItem = {
     /**
@@ -4900,6 +4936,10 @@ export type PolicyBody = {
         defEmpty: 'block' | 'warn';
         defShort: PolicyLevel;
         minLen: number;
+        /**
+         * 고유식별 · 민감정보인데 암호화 없음 — 막음 · 경고 · 끔, 없으면 경고. 선택 칸이라 판 3의 본문 · 지문이 바뀌지 않는다(T-P3-801)
+         */
+        privacyEnc?: 'block' | 'warn' | 'off';
     };
     naming: {
         composeLvl: PolicyLevel;

@@ -182,6 +182,16 @@ describe('통합: 사전 검사 문맥 GET /dictionary/check-context(T-P2-G6F11 
     expect((await req('GET', '/dictionary/check-context?system=NOPE1', { who: 'tda' })).body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
   });
 
+  it('T-P3-804 — 도메인의 개인정보 구분 · 암호화(화면 모델 검증 입력): 있는 것만 · 기관 공통 + 요청한 시스템 전용만, 남의 시스템 전용은 칸 없음(R-28)', async () => {
+    const dom = (id: string, o: J) => pg.owner.db.insert(schema.domains).values({ id, src: 'org', name: `문맥${id}`, chosung: '', dataType: 'VARCHAR', ...o } as never);
+    await dom('D-C1', { privacyKind: 'unique' });
+    await dom('D-C2', { privacyKind: 'sensitive', encrypted: true, encryptMethod: '단방향(SHA-256)', scope: 'system', targetSystem: 'ERP' });
+    await dom('D-C3', { privacyKind: 'unique', scope: 'system', targetSystem: 'RQMS' });
+    const sec = async (qs: string) => Object.fromEntries((await ctxOf('tmod', qs)).c.dict.filter((x) => /^D-(C\d|1)$/.test(String(x.id))).map((x) => [x.id, [x.privacyKind, x.enc]]));
+    expect(await sec('?system=ERP')).toEqual({ 'D-1': [undefined, undefined], 'D-C1': ['unique', 'none'], 'D-C2': ['sensitive', 'one'], 'D-C3': [undefined, undefined] });
+    expect(await sec('')).toMatchObject({ 'D-C1': ['unique', 'none'], 'D-C2': [undefined, undefined] });
+  });
+
   it('[TPG6F14-06][R-01] 권한 dict.request — 없는 역할(기관 담당자)은 403 FORBIDDEN, 로그인 없으면 401, 읽기만(문서 · 감사 기록 없음)', async () => {
     const audits = async () => (await pg.owner.pool.query<{ n: number }>('select count(*)::int as n from audit.events')).rows[0]!.n;
     const before = await audits();

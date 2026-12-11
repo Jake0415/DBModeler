@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { domainSecurityLookup } from '@neodb/rules';
 import {
   changeLogSheets, complianceSheets, GEN_HEADERS, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenModel,
 } from '../../src/outputs/generators.js';
@@ -21,7 +22,7 @@ const MODEL: GenModel = {
   relations: [{ id: 'r1', from: 'e2', to: 'e1', kind: 'mn', name: '', card: '', opt: '', onDelete: '', imp: null, fk: [] }],
   extra: { attrs: { a1: { s: 'ok', term: 't1' }, a2: { s: 'ex', exReason: '기관 예외' }, a3: { s: 'ok', term: 't2' }, b1: { s: 'unreg' }, b2: { s: 'ok', term: 't2' } } },
 };
-const ctx = { dbms: 'Oracle' as const, domainName: (d: string) => (d === 'DOM_PII' ? '주민등록번호' : null), personal: new Set(['DOM_PII']), encrypted: new Map<string, string | null>([['DOM_PII', null]]) };
+const ctx = { dbms: 'Oracle' as const, domainName: (d: string) => (d === 'DOM_PII' ? '주민등록번호' : null), privacy: domainSecurityLookup([{ id: 'DOM_PII', name: '주민등록번호', personal: true, encrypted: true }]) };
 
 let dir: string;
 beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-gen-')); });
@@ -31,7 +32,7 @@ describe('[OUT-R04] T-P3-502 산출물 생성기 — 목업 카드 열 순서', 
   it('[OUT-R04] 열 머리 = 목업 미리보기 열(준수 · 용어 · 개인정보 · 검토 · 변경)', () => {
     expect(GEN_HEADERS.compliance).toEqual(['엔터티', '대상', '미준수', '예외', '비대상', '준수율']);
     expect(GEN_HEADERS.term_usage).toEqual(['용어', '물리명', '도메인', '사용 위치 수']);
-    expect(GEN_HEADERS.pii_cols).toEqual(['테이블.컬럼', '개인정보', '암호화', '출처']);
+    expect(GEN_HEADERS.pii_cols).toEqual(['테이블.컬럼', '개인정보 구분', '암호화', '출처']);
     expect(GEN_HEADERS.model_review).toEqual(['구분', '위치', '내용']);
     expect(GEN_HEADERS.change_log).toEqual(['구분', '대상', '변경']);
   });
@@ -66,7 +67,7 @@ describe('[OUT-R04] T-P3-502 산출물 생성기 — 목업 카드 열 순서', 
   });
 
   it('[R-14] 개인정보 컬럼 목록 — 개인정보 도메인 컬럼, 암호화 · 출처(도메인 상속)', () => {
-    expect(piiSheets(MODEL, ctx)[0]!.rows).toEqual([['EMP.RRN', '개인정보', '암호화', '도메인 상속(주민등록번호)']]);
+    expect(piiSheets(MODEL, ctx)[0]!.rows).toEqual([['EMP.RRN', '일반 개인정보', '양방향', '도메인 상속(주민등록번호)']]);
   });
 
   it('[R-14] TP3502-02 — 직접 지정 · 도메인 상속 구분, 암호화 방식 그대로(목업 outputs.html 89 · 172줄) · API piiColumns와 같은 열', () => {
@@ -77,15 +78,27 @@ describe('[OUT-R04] T-P3-502 산출물 생성기 — 목업 카드 열 순서', 
       attr('a6', '지운칸', 'GONE', { sec: '개인정보', del: { at: 'x' } }), attr('a7', '빈지정', 'NOSEC', { sec: '' }),
     ] }], relations: [] };
     const c2 = { ...ctx, domainName: (d: string) => ({ DOM_PII: '주민등록번호', DOM_NM: '성명', 성명: '성명' } as Record<string, string>)[d] ?? null,
-      personal: new Set(['DOM_PII', '주민등록번호', 'DOM_NM', '성명']), encrypted: new Map<string, string | null>([['DOM_PII', '양방향(ARIA)'], ['주민등록번호', '양방향(ARIA)']]) };
+      privacy: domainSecurityLookup([{ id: 'DOM_PII', name: '주민등록번호', personal: true, encrypted: true, encryptMethod: '양방향(ARIA)' }, { id: 'DOM_NM', name: '성명', personal: true, encrypted: false }]) };
     const s = piiSheets(PII_SAME, c2)[0]!;
     expect(s.rows).toEqual([
-      ['EMP.RRN', '개인정보', '양방향(ARIA)', '도메인 상속(주민등록번호)'],
-      ['EMP.EMP_NM', '개인정보', '없음', '도메인 상속(성명)'],
-      ['EMP.REQ_CUST_NM', '개인정보', '없음', '직접 지정 · 사유 있음'],
-      ['EMP.CARD_NO', '개인정보', '단방향(SHA-256)', '직접 지정'],
+      ['EMP.RRN', '일반 개인정보', '양방향(ARIA)', '도메인 상속(주민등록번호)'],
+      ['EMP.EMP_NM', '일반 개인정보', '없음', '도메인 상속(성명)'],
+      ['EMP.REQ_CUST_NM', '일반 개인정보', '없음', '직접 지정 · 사유 있음'],
+      ['EMP.CARD_NO', '일반 개인정보', '단방향', '직접 지정'],
     ]);
     expect(s.caption).toBe('개인정보 4 · 암호화 2');
+  });
+
+  it('[R-14] T-P3-804 — 구분(고유식별 · 민감) · 속성 직접 지정(sec 객체)은 최종 값으로, 암호화 표시만 있는 옛 속성은 개인정보 컬럼이 아니다', () => {
+    const m: GenModel = { entities: [{ id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [
+      attr('a1', '주민번호', 'RRN', { dom: 'D1' }), attr('a2', '병력', 'HLTH', { dom: 'D2', sec: { kind: 'sensitive', enc: 'one', basis: null, why: '건강 정보' } }), attr('a3', '비밀번호', 'PWD', { sec: '암호화 대상' }),
+    ] }], relations: [] };
+    const privacy = domainSecurityLookup([
+      { id: 'D1', name: '주민', personal: true, encrypted: true, encryptMethod: '양방향(ARIA)', privacyKind: 'unique' }, { id: 'D2', name: '내용', personal: true, encrypted: false, privacyKind: 'general' },
+    ]);
+    expect(piiSheets(m, { ...ctx, privacy })[0]!.rows).toEqual([
+      ['EMP.RRN', '고유식별정보', '양방향(ARIA)', '도메인 상속(주민)'], ['EMP.HLTH', '민감정보', '단방향', '직접 지정 · 사유 있음'],
+    ]);
   });
 
   it('[OUT-R04] TP3502-03 — 모델 검토는 전체 사본으로 돌린 뒤 선택 엔터티 행만(범위 밖 테이블과의 관계를 ‘관계 없음’으로 보고하지 않는다)', () => {
