@@ -773,6 +773,8 @@ test('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 속성 �
   await ain.press('Enter');
   await p.keyboard.press('Escape');
   await expect(node(p, '적재').locator('[data-a]', { hasText: '창고아이디' })).toHaveCount(1);
+  // 속성 이름을 입력하면 왼쪽 열이 사전 탭으로 바뀐다(목업 model.html 690 openDictTab) — 트리 명령 전에 모델 탭으로
+  await p.locator('#lt-m').click();
   await runMenu(p, relRowOf(p, '창고', '적재'), 'FK 만들기');
   const dlg = dupDlg(p);
   await expect(dlg).toBeVisible();
