@@ -332,7 +332,8 @@ test.describe('사용 중지 · 옮기기', () => {
     await page.locator('#m-go').click();
     await expect(toastWith(page, /^ZA → ZD 옮겼습니다 — 도메인 1개 · 용어 0개 · 속성 0개를 함께 바꿨고, ZA는 사용 중지했습니다/)).toBeVisible();
     await expect(panel(page)).toContainText('코드ZD');
-    const log = await auditOf('ZD');
+    // 감사 2건 — 이름 변경 쪽 대상은 ‘도메인 n개’라 축약명이 아니라 사유로 찾는다
+    const log = await auditOf('이름 정리');
     expect(log).toContain('데이터 타입 — 새 축약명으로 옮기기');
     expect(log).toContain('사전 — 도메인 이름 변경(축약명 옮김)');
     await gotoIdle(page, '/datatypes?sel=ZA');
