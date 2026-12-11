@@ -19,6 +19,8 @@ const nodeTypes: NodeTypes = { entity: EntityNode, memo: MemoNode };
 const edgeTypes: EdgeTypes = { rel: RelationEdge };
 /** 이보다 엔터티가 많으면 보이는 것만 그린다 */
 export const VISIBLE_ONLY_OVER = 60;
+/** 캔버스가 이보다 좁으면 미니맵을 저절로 접는다(목업 applyFold 2046줄 — F-797 · BH-model-237) */
+const MINI_MIN_W = 900;
 const DEF_W = 240, DEF_H = 160;
 /** 도구 막대 높이(목업 #world margin-top 41px) */
 const TOP = 41;
@@ -124,7 +126,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
       p.onHint('더 넓게 보려면 [시스템 전체] — 영역 묶음 보기로 전체를 봅니다');
     }
   }, [lodZoom, p]);
-  // 캔버스 폭(미니맵 저절로 접기 — 760px 미만)
+  // 캔버스 폭(미니맵 저절로 접기 — MINI_MIN_W 미만)
   useEffect(() => {
     const el = wrap.current?.closest('#cv');
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -152,7 +154,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
       ro?.disconnect();
     };
   }, []);
-  const narrow = width > 0 && width < 760;
+  const narrow = width > 0 && width < MINI_MIN_W;
   const miniOn = mini && !narrow;
 
   const area = (): Box => {
@@ -573,7 +575,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
           onClick={() => {
             setMini(true);
             remember(`neodb-mini-${p.uid}`, true);
-            if (narrow) setWidth(760);
+            if (narrow) setWidth(MINI_MIN_W);
           }}
         >
           미니맵

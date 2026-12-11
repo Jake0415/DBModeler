@@ -712,8 +712,7 @@ test('[BH-model-406][F-785] 트리 ‘보기에서 빼기’ — 전체 보기 �
 /** 트리 관계 행(목업 트리 ‘관계’ 묶음 — app.js 3336 ~ 3338) */
 const relRowOf = (p: Page, a: string, b: string) => p.locator('#tr-obj [role="treeitem"]').filter({ hasText: new RegExp(`${rx(a)}\\s*(→|—|-)\\s*${rx(b)}`) });
 
-// P3로 미룸(D-091 덧붙임 2 · F-756 · F-497): 보기별 숨긴 관계선을 담을 계약 칸(ViewSnap)이 없다 — 계약 추가 뒤 fixme를 푼다.
-test.fixme('[BH-model-408] 트리 관계 ‘관계선만 숨기기’ · ‘관계선 다시 보이기’ — 지금 보기에서 그 선만 + 토스트 + [실행 취소]', async () => {
+test('[BH-model-408] 트리 관계 ‘관계선만 숨기기’ · ‘관계선 다시 보이기’ — 지금 보기에서 그 선만 + 토스트 + [실행 취소]', async () => {
   const p = page!;
   await openModel(p);
   const V = `보기D${TAG}`;
@@ -743,8 +742,8 @@ test.fixme('[BH-model-408] 트리 관계 ‘관계선만 숨기기’ · ‘관�
   await expect(node(p, '사원').locator('[data-a]', { hasText: '부서코드' })).toContainText('FK');
 });
 
-// P3로 미룸(D-091 덧붙임 11 · F-756): 트리 ‘FK 만들기’는 아직 흐림(MKFK_LATER) — 토스트 문구(→ 부모 물리명, 목업 model.html 3237)는 P3 구현 때 확인.
-test.fixme('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 속성 없으면 묻지 않고 FK 컬럼 추가 + 토스트 + [실행 취소]', async () => {
+// 토스트의 컬럼 · 부모는 물리명(목업 model.html 3263 now.cols · p.p — app.js fkOf cols = 컬럼 물리명)
+test('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 속성 없으면 묻지 않고 FK 컬럼 추가 + 토스트 + [실행 취소]', async () => {
   const p = page!;
   await openModel(p);
   // 준비: 적재의 FK 컬럼(창고아이디)을 속성 표에서 지운다 → 창고 → 적재는 FK 없는 관계
@@ -760,7 +759,7 @@ test.fixme('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 �
   await closeMenu(p);
   // 같은 이름 속성 없음 → 묻지 않고 FK 컬럼 추가 + 토스트 + [실행 취소](model.html 3228 ~ 3237)
   await runMenu(p, relRowOf(p, '창고', '적재'), 'FK 만들기');
-  const t = toastWith(p, /^FK .+를 만들었습니다 · .*창고아이디.* → 창고/);
+  const t = toastWith(p, /^FK \S+를 만들었습니다 · WH_ID → \S*WH/);
   await expect(t).toBeVisible();
   await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
   await expect(node(p, '적재').locator('[data-a]', { hasText: '창고아이디' })).toContainText('FK');
@@ -782,8 +781,7 @@ test.fixme('[BH-model-409] 트리 관계 ‘FK 만들기’ — 같은 이름 �
   await expect(dlg).toHaveCount(0);
 });
 
-// P3로 미룸(D-091 덧붙임 11 · F-756): 트리 ‘FK 만들기’는 아직 흐림(MKFK_LATER) — 토스트 문구(→ 부모 물리명, 목업 model.html 3237)는 P3 구현 때 확인.
-test.fixme('[BH-model-410] 트리 ‘FK 만들기’ — 만들 수 없는 경우의 토스트(이미 FK · M:N · 게이트 A)', async () => {
+test('[BH-model-410] 트리 ‘FK 만들기’ — 만들 수 없는 경우의 토스트(이미 FK · M:N · 게이트 A)', async () => {
   const p = page!;
   await openModel(p);
   // 준비: 하역장 PK를 끈다(FK만 끊김 — 하역장에 PK 없음 · 하역장 → 하역은 FK 없는 관계)

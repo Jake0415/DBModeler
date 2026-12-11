@@ -6,9 +6,10 @@ import { applyFkPlan, liveItems, type AttrSnap, type EntitySnap } from '@neodb/m
 import { LOCAL } from '../collabPort';
 import { deleteKeyAttr, dropPlain, kidsNote, pkKids, pkOff, pkOn, pkSeeds, type Kid } from '../keys';
 import { gateA } from '../phys/gateA';
-import { modeKey, type Mode, type PhysCtx } from '../phys/physView';
+import { fkNameOf, modeKey, physFkMissing, type Mode, type PhysCtx } from '../phys/physView';
 import type { ModelCtx } from '../registry';
-import { createOpts, createdToast, issueText, needRows, planFk, relationCreate, statsOf, toFkPlan, type RelType } from './relOps';
+import { applyCands, fkCandPlan } from './fkCand';
+import { createOpts, createdToast, issueText, needRows, planFk, relationCreate, statsOf, toFkPlan, type PlanRow, type RelType } from './relOps';
 import { XOR_BAD, XOR_HINT, XOR_NEXT, XOR_OFF, canXor, groupXor, ungroupXor } from './relEdits';
 import { relState, setRel, type DupSpec } from './relStore';
 
@@ -83,6 +84,96 @@ export function makeRel(ctx: ModelCtx, from: string, to: string, kind: RelType) 
       if (!r.ok) return r.issues;
       focusRel(ctx, o.rel.id);
       ctx.actions.edited(createdToast(pn, cn, statsOf(rows), o.rel.kind === 'id', kind === 'one' && o.rel.kind === 'one'));
+      return null;
+    },
+  });
+}
+
+/** 창을 연 뒤 계획의 기존 관계가 바뀌었나 — 사라짐 · 종류 바뀜 · 그사이 같은 부모 키의 짝이 생김(관계의 짝은 씨앗을 만든 때 값이라 다시 본다) */
+function relMoved(ctx: ModelCtx, rows: PlanRow[], made: ReadonlySet<string> = new Set()): boolean {
+  const now = liveItems(ctx.doc).relations;
+  return rows.some((w) => {
+    if (made.has(w.rel.id) || w.depth) return false;
+    const r = now.find((x) => x.id === w.rel.id);
+    return !r || r.kind !== w.rel.kind || !!r.noFk || r.fk.some((f) => f.parent === w.k.id);
+  });
+}
+const REL_MOVED = '관계가 그사이 바뀌어 만들지 않았습니다 — 다시 확인하세요';
+
+/** 트리 [FK 만들기](목업 makeFk 3253 ~ 3264줄 — BH-model-409 · 410): 부모 키 가운데 짝이 없는 것을 자식 FK로 */
+export function makeFk(ctx: ModelCtx, rid: string) {
+  if (!ctx.actions.guard()) return;
+  const items = liveItems(ctx.doc);
+  const r = items.relations.find((x) => x.id === rid);
+  const p = items.entities.find((e) => e.id === r?.from), c = items.entities.find((e) => e.id === r?.to);
+  if (!r || !p || !c) return ctx.actions.toast('관계를 찾지 못했습니다', 'danger');
+  if (r.kind === 'mn') return ctx.actions.toast('M:N 관계는 먼저 해소하세요', 'info');
+  if (r.noFk) return ctx.actions.toast('FK를 만들지 않기로 한 관계입니다', 'info');
+  if (physFkMissing(items, r) === null) return ctx.actions.toast('이미 FK가 있습니다', 'info');
+  if (c.ref) return ctx.actions.toast(`‘${c.name}’${josa(c.name, '은', '는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+  const bare = [p, c].find((e) => !e.phys || e.phys === '—');
+  if (bare) return ctx.actions.toast(`게이트 A: ${bare.name} 테이블 물리명이 없습니다 — 표준 맞추기에서 먼저 정하세요`, 'danger');
+  const pk = p.attrs.filter((a) => a.pk);
+  if (!pk.length) return ctx.actions.toast(`게이트 A: ${p.name}에 PK가 없습니다 — 부모의 식별자를 먼저 정하세요`, 'danger');
+  const notYet = (why: string | null) => `FK를 아직 만들 수 없습니다 — ${why ?? '관계를 찾지 못했습니다'}`;
+  const seeds = pk.filter((k) => !r.fk.some((f) => f.parent === k.id)).map((key) => ({ rel: r, key }));
+  // 짝은 다 있는데 컬럼 물리명이 없는 경우 등 — 만들 것이 없으니 쓰지 않고 이유만
+  if (!seeds.length) return ctx.actions.toast(notYet(physFkMissing(items, r)), 'danger');
+  startDup(ctx, {
+    seeds,
+    opts: {},
+    twin: null,
+    anchor: c.id,
+    back: c.id,
+    cancelLabel: 'FK 만들기 취소',
+    cancelMsg: 'FK 만들기를 취소했습니다 — 모델은 그대로입니다',
+    done: (rows) => {
+      if (!ctx.actions.guard()) return null;
+      if (relMoved(ctx, rows)) return void ctx.actions.toast(REL_MOVED, 'danger'), null;
+      const res = applyFkPlan(ctx.doc, toFkPlan(ctx.doc, rows), LOCAL);
+      if (!res.ok) return res.issues;
+      const now = liveItems(ctx.doc), r2 = now.relations.find((x) => x.id === rid)!;
+      const why = physFkMissing(now, r2);
+      const name = fkNameOf(now, r2, { dbms: ctx.system.dbms, naming: ctx.system.naming, map: null });
+      const undo = ctx.actions.undoAct?.() ?? null;
+      if (why || !name) return ctx.actions.toastActs(notYet(why), 'danger', [undo]), null;
+      const st = statsOf(rows);
+      // 컬럼은 부모 키 순서(목업 fkOf cols)
+      const cols = pk.map((k) => now.entities.find((e) => e.id === c.id)?.attrs.find((a) => a.id === r2.fk.find((f) => f.parent === k.id)?.child)?.phys);
+      ctx.actions.toastActs(`FK ${name}를 만들었습니다 · ${cols.join(', ')} → ${p.phys}${st.use ? ` · 기존 속성 사용 ${st.use}개` : ''}${st.neu ? ` · 새 이름 ${st.neu}개` : ''}`, 'success', [undo]);
+      return null;
+    },
+  });
+}
+
+/** 모델 검증 [관계 한 번에 만들기](목업 bulkFk — BH-model-482 · 483). onMiss = 처리하지 못한 후보의 이유, focus = 끝난 뒤 초점(패널 제목) */
+export function makeCandRels(ctx: ModelCtx, o: { onMiss(list: string[]): void; focus(): void }) {
+  if (!ctx.actions.guard()) return;
+  const plan = fkCandPlan(liveItems(ctx.doc));
+  const { miss } = plan;
+  o.onMiss(miss);
+  const skipped = plan.skipped ? `(이미 짝이 있어 건너뜀 ${plan.skipped}건 포함)` : '';
+  if (!plan.seeds.length) {
+    o.focus();
+    return ctx.actions.toast(miss.length ? `관계를 만들 수 있는 FK 후보가 없습니다 — ${miss.length}건을 처리하지 못했습니다${skipped} — 구조 묶음의 이유 목록` : 'FK 후보가 없습니다', 'info');
+  }
+  startDup(ctx, {
+    seeds: plan.seeds,
+    opts: { rels: plan.rels.map((r) => ({ ...r, kind: 'nonid' as const, fk: [] })) },
+    twin: null,
+    anchor: plan.seeds[0]!.rel.to,
+    back: '#ck-t',
+    cancelLabel: '관계 만들기 취소',
+    cancelMsg: '관계를 만들지 않았습니다 — 모델은 그대로입니다',
+    cancel: o.focus,
+    done: (rows) => {
+      if (!ctx.actions.guard()) return null;
+      if (relMoved(ctx, rows, new Set(plan.rels.map((r) => r.id)))) return void ctx.actions.toast(REL_MOVED, 'danger'), null;
+      const res = applyCands(ctx.doc, rows, plan.rels);
+      if (!res.ok) return res.issues;
+      o.focus();
+      const st = statsOf(rows), made = st.neu + st.auto;
+      ctx.actions.edited(`FK 후보 ${st.use}건을 FK로 지정했습니다 — 관계 ${plan.rels.length}개 새로${plan.reused ? ` · 기존 관계 ${plan.reused}개에 연결` : ''}${made ? ` · 새 컬럼 ${made}개` : ''}${miss.length ? ` · ${miss.length}건은 처리하지 못했습니다${skipped} — 이유 목록` : ''}`);
       return null;
     },
   });

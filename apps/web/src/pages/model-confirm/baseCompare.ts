@@ -29,8 +29,8 @@ export function itemsOfBody(body: Record<string, unknown> | null | undefined): M
   return { entities: arr(body?.entities), relations: arr(body?.relations) };
 }
 
-/** 토스트 문구 — 바뀐 곳이 없으면 ‘v<n> 확정본과 같습니다 — 바뀐 곳이 없습니다’, 있으면 ‘v<n> 확정본 대비: 엔터티 +n · 속성 … · 관계 … · 변경 n’ */
-export function baseCompareText(base: number, baseItems: ModelCheckItems, cur: ModelCheckItems): string {
+/** 토스트 문구 — 바뀐 곳이 없으면 ‘v<n> 확정본과 같습니다 — 바뀐 곳이 없습니다’, 있으면 ‘v<n> 확정본 대비: 엔터티 +n · 속성 … · 관계 … · 변경 n’. changed = 바뀐 곳이 있나 */
+export function baseCompare(base: number, baseItems: ModelCheckItems, cur: ModelCheckItems): { text: string; changed: boolean } {
   const n = modelDiffCount(modelOf(baseItems), modelOf(cur));
-  return n.total ? `v${base} 확정본 대비: ${modelDiffText(n)}` : `v${base} 확정본과 같습니다 — 바뀐 곳이 없습니다`;
+  return { changed: n.total > 0, text: n.total ? `v${base} 확정본 대비: ${modelDiffText(n)}` : `v${base} 확정본과 같습니다 — 바뀐 곳이 없습니다` };
 }

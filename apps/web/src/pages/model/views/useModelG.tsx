@@ -17,17 +17,20 @@ import { meToActor, rulesCtxFor } from '../../../session/access';
 import type { ToastAction } from '../../../shell/Toast';
 import { ENT_MIME } from '../../../shell/ModelObjTree';
 import { judgedByName, judgedKey, judgedWaiting, withJudged, type Judged } from '../../../shell/objTreeRows';
+import { noteRecent } from '../../../shell/recentEnts';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
 import { josa } from '../../system/areaRules';
 import type { CanvasHandle } from '../canvas/Canvas';
-import { unspreadPos, type Layout, type Spread } from '../canvas/toFlow';
+import { hiddenIn, unspreadPos, type Layout, type Spread } from '../canvas/toFlow';
 import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
 import { consOf, physFkMissing } from '../phys/physView';
+import { makeFk } from '../relations/flows';
 import { live as relLive, relState, setRel } from '../relations/relStore';
+import { refreshRef, useLatestOf } from '../refs/refs';
 import { startRelTool } from '../toolbar/RelTool';
 import { countText, delGroups } from '../trash/groups';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
@@ -103,6 +106,8 @@ export interface GDeps {
   guard(): boolean;
   toast(text: string, type?: 'success' | 'info' | 'danger', actions?: ToastAction[]): void;
   edited(text: string, more?: ToastAction[]): void;
+  /** 방금 한 편집의 [실행 취소](안내 토스트에 붙일 때) */
+  undoAct(): ToastAction;
   select(id: string | null): void;
   selectAttr(aid: string | null): void;
   openPanel(): void;
@@ -118,8 +123,8 @@ export interface GDeps {
 /** 트리 표준 판정 다시 읽기 — 판정 worker가 따라올 때까지(표 보기 JUDGE_POLL_MS · F-769와 같은 간격 · 횟수) */
 const TREE_JUDGE_POLL_MS = 3_000;
 const TREE_JUDGE_TRIES = 5;
-/** 트리 도메인 이름을 읽을 사전 도메인 수 상한(한 영역의 표준 용어 도메인 — 넘으면 나머지는 도메인 없이) */
-const TREE_DOM_MAX = 50;
+/** 트리 도메인 이름을 한꺼번에 읽는 수 — 넘으면 나눠 받는다(F-815) */
+const TREE_DOM_CHUNK = 20;
 
 /**
  * 트리 판정 재조회 간격 — 판정을 기다리는 속성이 있으면 3초, 아니면 멈춤.
@@ -192,18 +197,23 @@ export function useModelG(d: GDeps) {
           if (s !== undefined) raw.set(k, { s, dom: s === 'ok' ? (domOf.get(a.name) ?? null) : null, name: a.name });
         }
       }
-      const ids = [...new Set([...raw.values()].flatMap((x) => (x.dom ? [x.dom] : [])))].slice(0, TREE_DOM_MAX);
+      const ids = [...new Set([...raw.values()].flatMap((x) => (x.dom ? [x.dom] : [])))];
       const names = new Map<string, string>();
-      await Promise.all(
-        ids.map(async (id) => {
-          const g = await d.api.call('dictionaryGetItem', { path: { kind: 'domain', id } }).catch(() => null);
-          if (g?.ok && g.data.name) names.set(id, g.data.name);
-        }),
-      );
+      for (let i = 0; i < ids.length && !signal.aborted; i += TREE_DOM_CHUNK)
+        await Promise.all(
+          ids.slice(i, i + TREE_DOM_CHUNK).map(async (id) => {
+            const g = await d.api.call('dictionaryGetItem', { path: { kind: 'domain', id } }).catch(() => null);
+            if (g?.ok && g.data.name) names.set(id, g.data.name);
+          }),
+        );
       return new Map([...raw].map(([k, x]) => [k, { ...x, dom: x.dom ? (names.get(x.dom) ?? null) : null }] as const));
     },
   });
   const treeEnts = useMemo(() => withJudged(items.entities, stdQ.data, sigNow), [items, stdQ.data, sigNow]);
+  // 참조 사본의 원본 새 확정본(트리 ‘갱신 · 원본 v<n> 확정본으로’ — BH-model-407)
+  const refAreas = useMemo(() => [...new Set(items.entities.flatMap((e) => (e.ref ? [e.ref.area] : [])))].sort(), [items.entities]);
+  const refLatest = useLatestOf(refAreas);
+  const refKey = refAreas.map((a) => `${a}:${refLatest.get(a) ?? ''}`).join('|');
   const curName = views.find((v) => v.id === viewId)?.name ?? '';
 
   /* ----- 보기 ----- */
@@ -258,6 +268,16 @@ export function useModelG(d: GDeps) {
     vo.unplace(x.doc, x.viewId, eid);
     if (x.selected === eid) x.select(null);
     x.edited(`‘${e.name}’${jr(e.name, '을/를')} ‘${viewList(x.items).find((v) => v.id === x.viewId)?.name ?? ''}’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다`);
+  };
+
+  /** 관계선만 숨기기 · 다시 보이기(목업 hideLine 3250 ~ 3252줄 — BH-model-408). 편집 판정은 명령을 받은 쪽(runTreeCmd)이 했다 */
+  const hideLine = (rid: string) => {
+    const x = L.current;
+    const r = x.items.relations.find((y) => y.id === rid);
+    if (!r) return;
+    const nm = (id: string) => x.items.entities.find((e) => e.id === id)?.name ?? '';
+    const on = vo.toggleHide(x.doc, x.viewId, rid);
+    x.toast(`${nm(r.from)} → ${nm(r.to)} 관계선을 ‘${viewList(x.items).find((v) => v.id === x.viewId)?.name ?? ''}’ 보기에서 ${on ? '숨겼습니다 · 관계와 FK는 그대로입니다' : '다시 보입니다'}`, 'info', [x.undoAct()]);
   };
 
   /* ----- 표 보기 ----- */
@@ -378,9 +398,11 @@ export function useModelG(d: GDeps) {
       },
       relOp: (rid, op) => {
         const y = L.current;
+        if (op === 'hideline') return hideLine(rid);
         // 지금 보기에 양 끝 엔터티가 다 있지 않으면 전체 보기로 바꾼 뒤(목업 3352 — curView !== 'all' && !inView → setView('all'))
         const r = y.items.relations.find((z) => z.id === rid);
         if (r && y.viewId !== ALL && (!inView(y.items, y.viewId, r.from) || !inView(y.items, y.viewId, r.to))) setView(ALL);
+        if (op === 'mkfk') return void (relLive.ctx && makeFk(relLive.ctx, rid));
         y.select(rid);
         y.openPanel();
         // 관계 패널의 같은 확인 띠(관계 삭제 — relDel) · 유형 단추(식별 전환 미리보기)
@@ -397,6 +419,14 @@ export function useModelG(d: GDeps) {
       deleteView: (id) => openAsk({ kind: 'del', id }),
       placeIn: (eid) => openAsk({ kind: 'place', eid }),
       unplace,
+      refreshRef: (eid) => {
+        const y = L.current;
+        const e = y.items.entities.find((z) => z.id === eid);
+        if (!e?.ref) return;
+        y.select(eid);
+        y.openPanel();
+        refreshRef(e.ref, refLatest.get(e.ref.area) ?? null, y.toast);
+      },
     };
   };
   const onTree = (ev: TreeEvent): boolean => {
@@ -465,12 +495,14 @@ export function useModelG(d: GDeps) {
       area: d.area.id,
       areaName: d.area.name,
       entities: treeEnts,
-      rels: items.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, miss: physFkMissing(items, r), fkAttrs: r.fk.map((f) => f.child) })),
+      rels: items.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, miss: r.noFk ? null : physFkMissing(items, r), noFk: !!r.noFk, fkAttrs: r.fk.map((f) => f.child) })),
       mode: d.layout === 'P' ? 'P' : d.layout === 'A' ? 'A' : 'L',
       cons,
       trash: editWhy === 'hidden' ? null : delGroups(d.doc, { me: d.me.id }).map((g) => ({ grp: g.grp, label: g.label, count: countText(g.n), at: g.at })),
       views,
       viewId,
+      hiddenRels: hiddenIn(items, viewId),
+      refLatest,
       inView: ids,
       selected: d.selected,
       selectedAttr: d.selected && d.selAttr ? d.selAttr : null,
@@ -478,7 +510,13 @@ export function useModelG(d: GDeps) {
       user: d.me.id,
       system: d.area.systemCode,
     });
-  }, [items, treeEnts, viewId, d.selected, d.selAttr, editWhy, views, d.layout]);
+  }, [items, treeEnts, viewId, d.selected, d.selAttr, editWhy, views, d.layout, refKey]);
+  // 최근 연 엔터티(목업 model.html 819줄 showRP — 참조 · 사본 보기는 기록하지 않음, BH-model-137)
+  const recent = d.selected ? items.entities.find((e) => e.id === d.selected && !e.ref) : undefined;
+  const snapView = new URLSearchParams(useLocation().search).has('snap');
+  useEffect(() => {
+    if (recent && !snapView) noteRecent(d.me.id, { area: d.area.id, areaName: d.area.name, system: d.area.systemCode, id: recent.id, name: recent.name });
+  }, [recent?.id, snapView]);
   // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)
   useEffect(() => () => leaveTree(), []);
   // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 도착 즉시 꺼내(다른 영역 · 다른 사용자 명령은 그 자리에서 버림 — 목업 3367),
@@ -560,7 +598,7 @@ export function useModelG(d: GDeps) {
       )}
       {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} areaId={d.area.id} ver={d.area.version.ver} save={d.save} />}
       {ask && (
-        <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t, m) => L.current.edited(t, m)} openTrash={() => L.current.openTrash()} setView={setView} onClose={() => setAsk(null)} />
+        <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty, a) => L.current.toast(t, ty, a)} edited={(t) => L.current.edited(t)} undoAct={() => L.current.undoAct()} openTrash={() => L.current.openTrash()} setView={setView} onClose={() => setAsk(null)} />
       )}
       <div className="sr-only" aria-live="polite" id="view-live">
         {live}

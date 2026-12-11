@@ -22,6 +22,7 @@ import { ME_QUERY_KEY, useIdentityEpoch } from '../session/sessionIdentity';
 import { DropMenu } from './DropMenu';
 import { Icon } from './icons';
 import { ModelObjTree } from './ModelObjTree';
+import { RecentEnts } from './RecentEntList';
 import { setDictHost, setTreeTab, useTreeBridge } from './treeCmdBus';
 
 /** 메뉴를 열 때마다 새 번호 — 메뉴 전용 조회의 키(열 때마다 다른 키라 앞서 받은 목록을 다시 쓰지 않는다) */
@@ -157,7 +158,7 @@ export function ModelTree({ min, onToggle, pathname, curSys = null }: { min: boo
           <div className="tsec">
             <span>최근 연 엔터티</span>
           </div>
-          <div id="tr-rec" />
+          <RecentEnts />
         </div>
       </div>
       <div className="tmini" aria-label="접힌 모델 트리">

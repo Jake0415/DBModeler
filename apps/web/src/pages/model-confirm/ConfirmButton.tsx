@@ -14,7 +14,7 @@ import { useApi, useToday } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { useToast } from '../../shell/Toast';
 import { areaKey } from '../ddl/AreaHead';
-import { baseCompareText, comparableSnapshot, itemsOfBody } from './baseCompare';
+import { baseCompare, comparableSnapshot, itemsOfBody } from './baseCompare';
 import { buttonView, editAccess, nextOutcome } from './confirmRules';
 import { getSnapshot } from './modelVersionsPort';
 import type { ConfirmCtl } from './useConfirmCtl';
@@ -132,7 +132,9 @@ export function ConfirmMoreItems({ ctl, close }: { ctl: ConfirmCtl; close?: () =
     const cur = items;
     const r = cur ? await getSnapshot(api, areaId, base, { snapshotId: b.snapshot?.id ?? null }) : null;
     if (!cur || !r?.ok || !comparableSnapshot(r.data)) return void toast(`v${base} 확정본을 읽을 수 없습니다`, 'info');
-    toast(baseCompareText(base, itemsOfBody(r.data.body), cur), 'info');
+    const { text, changed } = baseCompare(base, itemsOfBody(r.data.body), cur);
+    const openCmp = ctl.host.onCompareBase;
+    toast(text, 'info', changed && openCmp ? [{ label: '시점 비교 열기', fn: openCmp }] : undefined);
   };
   return (
     <>

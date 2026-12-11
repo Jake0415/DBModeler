@@ -17,6 +17,7 @@ import {
   lastOrd,
   memosMap,
   newId,
+  nextEntitySeq,
   relationsMap,
   setEntityKeys,
   setEntityStd,
@@ -83,7 +84,8 @@ function posMap(w: Y.Doc, viewId: string): Y.Map<{ x: number; y: number }> {
 /* ---------- 엔터티 ---------- */
 export function createEntity(doc: Y.Doc, input: { name: string; phys?: string; x: number; y: number; view?: string }): string {
   return run(doc, (w) => {
-    const id = addEntity(w, { name: input.name, phys: input.phys ?? '' });
+    // 생성 순번(seq) — 화면 · 트리가 그린 순서로 낸다(F-821)
+    const id = addEntity(w, { name: input.name, phys: input.phys ?? '', seq: nextEntitySeq(w) });
     posMap(w, input.view ?? ALL_VIEW).set(id, { x: input.x, y: input.y });
     return id;
   });

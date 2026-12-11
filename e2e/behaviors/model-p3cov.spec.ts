@@ -460,7 +460,6 @@ test.describe('캔버스 — 미니맵 · 한 글자 단축키 · 숨긴 관계�
   });
 
   test('[BH-model-190] 보기에서 숨긴 관계선 — 그 보기에서는 선이 그려지지 않음(관계와 FK는 그대로)', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 관계선 숨기기 명령이 흐리게 + ‘관계선 숨기기는 아직 이 화면에서 할 수 없습니다 …’(objTreeRows HIDE_LATER) — 보기에 숨긴 선 칸이 없어 숨길 수 없음');
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     await expect(p.locator('#cv g[data-rel]')).toHaveCount(1);
@@ -735,7 +734,7 @@ test.describe('참조 가져오기', () => {
   });
 
   test('[BH-model-407] 트리 메뉴 ‘갱신 · 원본 v<n> 확정본으로’ — 엔터티 패널 [원본 v<n>로 갱신]과 같음', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 참조 엔터티 트리 메뉴에 ‘갱신 · 원본 v<n> 확정본으로’ 명령이 없음(objTreeRows 엔터티 메뉴 — 이름 바꾸기 · 속성 추가 · 배치 · 삭제만)');
+    test.fixme(true, '서버 결함: collab 쓰기 검증(apps/collab/src/doc-ctl.ts 468 newIssuesSince)이 refSources를 넘기지 않아 참조 갱신이 ref-modified로 거절됨 — 트리 메뉴는 있음(T-P3-015b), 실제 갱신은 서버 뒤');
     const p = await newPage(browser, 'tmod');
     await openModel(p, dst);
     await tree(p).getByRole('treeitem').filter({ hasText: 'RS고객' }).first().click({ button: 'right' });

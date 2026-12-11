@@ -4,7 +4,8 @@
  * - [입력] 정의 · 설명 저장(목업 saveDef — BH-model-449 · 453)
  * - PK 필수 자동 켜기(BH-model-466): 편집할 수 있는 작업본을 열면 PK인데 필수가 꺼진 속성을 켠다 — 사람의 되돌리기 대상이 아니게 별도 출처로
  */
-import { attrsOf, liveItems, setAttrStd, transactAtomic } from '@neodb/model-doc';
+import type { ModelCheckItem } from '@neodb/domain';
+import { attrsOf, entitiesMap, liveItems, setAttrStd, transactAtomic } from '@neodb/model-doc';
 import type * as Y from 'yjs';
 import { LOCAL } from '../model/collabPort';
 import * as ed from '../model/edits';
@@ -22,6 +23,36 @@ export function recordException(doc: Y.Doc, entityId: string, attrName: string, 
 /** 정의(엔터티) · 설명(속성) 저장 — 바뀌었나 */
 export function saveDesc(doc: Y.Doc, entityId: string, attrId: string | null, v: string): boolean {
   return attrId ? ed.setAttr(doc, entityId, attrId, { desc: v }) : ed.setEntityDesc(doc, entityId, v);
+}
+
+/** 정의 · 설명 여러 건을 갱신 하나로([표로 한 번에 입력] — BH-model-485). 그사이 없어진 대상은 건너뛴다. 저장한 수 */
+export function saveDescs(doc: Y.Doc, list: ReadonlyArray<{ e: string; ai: string | null; v: string }>): number {
+  return transactAtomic(
+    doc,
+    (w) => {
+      let n = 0;
+      for (const x of list) {
+        const e = entitiesMap(w).get(x.e);
+        const o = e && !e.get('del') ? (x.ai ? attrsOf(w, x.e)?.get(x.ai) : e) : undefined;
+        if (!o || o.get('del') || o.get('desc') === x.v) continue;
+        o.set('desc', x.v);
+        n++;
+      }
+      return n;
+    },
+    LOCAL,
+  );
+}
+
+/** [부모 키 타입으로 맞추기](BH-model-484) — 검증 항목의 관계가 짝지은 부모 키 그대로(이름으로 다시 찾지 않음). 바꾼 속성 수 */
+export function fixFkTypes(doc: Y.Doc, list: readonly ModelCheckItem[]): number {
+  const { entities, relations } = liveItems(doc);
+  const todo = list.flatMap((x) => {
+    const r = relations.find((y) => y.id === x.rel);
+    const k = r && entities.find((e) => e.id === r.from)?.attrs.find((a) => a.pk && a.id === r.fk.find((f) => f.child === x.ai)?.parent);
+    return r && k && x.ai ? [{ eid: r.to, aid: x.ai, patch: { type: k.type, len: k.len, scale: k.scale, dom: k.dom } }] : [];
+  });
+  return ed.setAttrs(doc, todo);
 }
 
 /** PK인데 필수가 꺼진 속성(참조 사본 · 지운 항목 제외) */

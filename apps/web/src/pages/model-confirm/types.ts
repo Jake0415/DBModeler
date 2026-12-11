@@ -91,4 +91,6 @@ export interface ModelConfirmHost {
   edit?: ConfirmEditHost | null;
   /** [관계 열기](목업 drawCheck data-ckrel — BH-model-465) → 그 관계 패널 */
   onOpenRelation?: (relId: string) => void;
+  /** ‘v<기준> 확정본과 비교’ 토스트의 [시점 비교 열기](BH-model-043 · F-817) — 작업본 시점 포트가 없으면 없음 */
+  onCompareBase?: () => void;
 }
