@@ -314,7 +314,8 @@ function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | 
   const bad = codeValueProblems([{ v, nm }], spec)[0];
   if (bad && v && spec && !codeValueFits(v, spec))
     return err(out, 'CV-LEN', 'v', spec.fit === 'exact' ? `코드값 '${v}'는 ${v.length}자리 — ${meta.dom ? `도메인 ${meta.dom}은` : '도메인 길이는'} ${spec.length}자리` : bad);
-  if (bad) return err(out, 'X-CHECK', v && !nm.trim() ? 'nm' : 'v', bad);
+  // 이름을 채워도 남는 문제면 값 칸, 아니면 이름 칸
+  if (bad) return err(out, 'X-CHECK', bad === codeValueProblems([{ v, nm: '-' }], spec)[0] ? 'v' : 'nm', bad);
   if (dupOf) return err(out, 'CV-DUP', 'v', `코드값 '${v}'가 ${dupOf.r ?? '—'}행(${dupOf.nm})에도 있음 — 한 코드 안에서 한 번만`);
   const stored = storedVals(meta).get(v);
   if (stored && String(stored.nm) !== nm) return { ...out, st: 'chg', old: { nm: stored.nm }, why: '코드값명 변경' };
@@ -620,14 +621,18 @@ const itemKeyOf = (kind: DictBatchKindR, x: DictPlanRow): string => (kind === 'c
 
 /**
  * 왕복 확인이 볼 행 — 묶음의 행에서 신청한 것(dictBatchPlan의 sub · unuse) 중 결재 항목이 반영된(applied = 마지막 문서의 status applied 항목 키) 것만.
- * 낸 칸: 변경은 바뀐 칸(행의 old), 신규는 채운 칸. 문서의 after(반영 뒤 행 · 병합한 코드값 목록)는 올리지 않은 값까지 담겨 있어 쓰지 않는다.
+ * 낸 칸: 변경은 바뀐 칸(행의 old), 신규는 채운 칸, 코드값은 거기에 함께 신청한 순서. 문서의 after(반영 뒤 행 · 병합한 코드값 목록)는 올리지 않은 값까지 담겨 있어 쓰지 않는다.
  */
 export function dictVerifySent(kind: DictBatchKindR, rows: ReadonlyArray<DictPlanRow & { old: DictRowValuesR | null }>, applied: ReadonlySet<string>): DictVerifySent[] {
   const p = dictBatchPlan(rows);
   const all: readonly DictRowFieldR[] = [...DICT_BATCH_CMP_R[kind], ...(kind === 'term' || kind === 'word' ? (['abbr'] as const) : [])];
+  const sentOf = (x: (typeof rows)[number]): DictRowFieldR[] => {
+    const fs = x.old ? (Object.keys(x.old) as DictRowFieldR[]) : [...new Set(all)].filter((f) => (x.values[f] ?? '').trim());
+    // 코드값의 순서는 이름만 바꾼 행도 함께 신청된다 — 0이 아닌 숫자일 때만(dictBatchItems ord)
+    return kind === 'code' ? [...fs.filter((f) => f !== 'ord'), ...(Number(x.values.ord) ? (['ord'] as const) : [])] : fs;
+  };
   const one = (x: (typeof rows)[number], retire: boolean): DictVerifySent => ({
-    n: x.n, r: x.r, key: itemKeyOf(kind, x), itemId: x.itemId, retire, values: x.values,
-    fields: retire ? [] : x.old ? (Object.keys(x.old) as DictRowFieldR[]) : [...new Set(all)].filter((f) => (x.values[f] ?? '').trim()),
+    n: x.n, r: x.r, key: itemKeyOf(kind, x), itemId: x.itemId, retire, values: x.values, fields: retire ? [] : sentOf(x),
   });
   return [...p.sub.map((x) => one(x, false)), ...p.unuse.map((x) => one(x, true))].filter((x) => applied.has(x.key));
 }
@@ -643,7 +648,7 @@ export function dictBatchVerify(kind: DictBatchKindR, rows: readonly DictVerifyR
     if (c && !x.retire)
       for (const field of x.fields) {
         const file = (v[field] ?? '').trim(), cur = (c.values[field] ?? '').trim();
-        if (file === cur) continue;
+        if (file === cur || (field === 'ord' && cur && Number(file) === Number(cur))) continue;
         const label = DICT_ROW_LABELS[kind][field] ?? field;
         fields.push({ field, label, file, cur });
         why.push(`${label}: 반영본 ${file || '(빈 값)'} · 현재 ${cur || '(빈 값)'}`);

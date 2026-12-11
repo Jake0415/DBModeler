@@ -160,6 +160,10 @@ describe('엑셀 일괄의 코드값 검사 — 신청과 같은 규격 · 같�
   it('[MD-31] 빈 값 · 빈 이름도 검증에서 알린다(신청에서 막히기 전에)', () => {
     expect(judge('', {})).toBe('err X-CHECK v 값이 빈 코드값이 있음');
     expect(judge('1', {}, ' ')).toBe('err X-CHECK nm 이름이 빈 코드값: 1');
+    expect(judge('', {}, '')).toBe('err X-CHECK v 값이 빈 코드값이 있음');
+  });
+  it('[MD-31] 허용값에 없는 값 + 빈 이름 — 알리는 오류(허용값)의 칸에 표시한다', () => {
+    expect(judge('C', { dom: '상태V5', len: 5, dataType: 'VARCHAR', allowed: 'A : 가, BB : 나' }, '')).toBe('err X-CHECK v 도메인 상태V5 허용값에 없는 값: C');
   });
 });
 
@@ -236,7 +240,19 @@ describe('엑셀 일괄 왕복 확인(MD-08)', () => {
   });
   it('[MD-08] 코드값은 올린 값 한 줄만 — 코드 하나의 항목이 반영됐으면 그 코드의 올린 행 모두', () => {
     const rows = [plan(1, 'new', { grp: '상태', v: '03', nm: '완료', ord: '3' }), plan(2, 'chg', { grp: '상태', v: '01', nm: '접수', ord: '1' }, { old: { nm: '신청' } }), plan(3, 'same', { grp: '상태', v: '02', nm: '진행' }), plan(4, 'new', { grp: '반려됨', v: '1', nm: '가' })];
-    expect(dictVerifySent('code', rows, new Set(['code:상태'])).map((x) => [x.n, x.key, x.fields])).toEqual([[1, 'code:상태', ['grp', 'v', 'nm', 'ord']], [2, 'code:상태', ['nm']]]);
+    expect(dictVerifySent('code', rows, new Set(['code:상태'])).map((x) => [x.n, x.key, x.fields])).toEqual([[1, 'code:상태', ['grp', 'v', 'nm', 'ord']], [2, 'code:상태', ['nm', 'ord']]]);
+  });
+  it('[MD-08] 코드값 — 함께 신청한 순서도 견준다(나중에 순서가 바뀌면 왕복 완료가 아니다), 내지 않은 순서는 보지 않는다', () => {
+    const go = (ord: string | undefined, cur: string, o: Parameters<typeof plan>[3] = { old: { nm: '신청' } }) => {
+      const values = { grp: '상태', v: '01', nm: '접수', ...(ord === undefined ? {} : { ord }) };
+      const [s] = dictVerifySent('code', [plan(1, o.old ? 'chg' : 'new', values, o)], new Set(['code:상태']));
+      return dictBatchVerify('code', [{ ...s!, current: { itemId: 'C1', retired: false, values: { ...values, ord: cur } } }]).rows.map((x) => x.why);
+    };
+    expect(go('1', '1')).toEqual([]);
+    expect(go('1', '2')).toEqual(['반영본과 다름 — 순서: 반영본 1 · 현재 2']);
+    expect(go('01', '1')).toEqual([]);
+    // 비었거나 0 · 숫자가 아닌 순서는 신청에 실리지 않는다(저장 값 · 자동 순번을 쓴다)
+    for (const ord of [undefined, '', '0', '가']) for (const o of [{ old: { nm: '신청' } }, {}]) expect(go(ord, '7', o), `${ord}`).toEqual([]);
   });
   it('[MD-08] 낸 칸이 아니면 달라도 세지 않고, 비운 칸을 냈으면 견준다', () => {
     const cur = { itemId: 'T1', retired: false, values: { name: '고객번호', dom: '번호V10', desc: '나중 설명' } };
