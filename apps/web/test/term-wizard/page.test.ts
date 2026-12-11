@@ -517,6 +517,7 @@ describe('⑤ 모델 반영', () => {
   });
   it('[BH-term-wizard-068][BH-term-wizard-086] 모델에 반영 — source wizard · was · 결과 · 다음 화면 · 저장한 분석 지움', async () => {
     const { f } = await APPLY();
+    await waitFor(() => expect(f.draft).not.toBeNull());
     click('#m-go');
     await waitFor(() => expect($('.tw-done')).not.toBeNull());
     const b = body<{ source: string; basis: unknown; picks: Array<{ itemId: string; action: string; was: unknown }> }>(f, 'wiz-apply');
@@ -681,10 +682,128 @@ describe('이어서 하기', () => {
     await waitFor(() => expect(f.draft).not.toBeNull());
     f.draft = { rev: 5, savedAt: '2026-12-11T02:00:00.000Z', draft: draft() };
     fireEvent.click(boxOf('attr:E1:a3'));
-    await has('다른 탭에서 이 분석을 먼저 저장했습니다');
+    await waitFor(() => expect($('#draft-conflict').textContent).toContain('다른 탭에서 이 분석을 먼저 저장했습니다'));
     fireEvent.click(boxOf('attr:E1:a4'));
-    await waitFor(() => expect(f.draft!.rev).toBe(6));
-    fireEvent.click(btn('저장한 분석 열기'));
+    await new Promise((r) => setTimeout(r, 900));
+    expect(f.draft!.rev).toBe(5);
+    fireEvent.click(btn('최신 분석 불러오기'));
     await onStep(3);
+    expect($('#draft-conflict')).toBeNull();
+  });
+  it('다른 탭이 먼저 저장했으면 [이 탭 것으로 저장]도 고를 수 있다', async () => {
+    const { f } = await analyzed();
+    await waitFor(() => expect(f.draft).not.toBeNull());
+    f.draft = { rev: 5, savedAt: '2026-12-11T02:00:00.000Z', draft: draft() };
+    fireEvent.click(boxOf('attr:E1:a3'));
+    await waitFor(() => expect($('#draft-conflict')).not.toBeNull());
+    fireEvent.click(btn('이 탭 것으로 저장'));
+    await waitFor(() => expect(f.draft!.rev).toBe(6));
+    expect(f.draft!.draft.rows['attr:E1:a3']).toEqual({ inc: false });
+    expect($('#draft-conflict')).toBeNull();
+  });
+  it('다른 탭이 지웠으면 되살리지 않고 알린다', async () => {
+    const { f } = await analyzed();
+    await waitFor(() => expect(f.draft).not.toBeNull());
+    f.draft = null;
+    fireEvent.click(boxOf('attr:E1:a3'));
+    await has('다른 탭에서 저장한 분석을 지웠습니다');
+    fireEvent.click(boxOf('attr:E1:a4'));
+    await new Promise((r) => setTimeout(r, 900));
+    expect(f.draft).toBeNull();
+  });
+  it('[새로 분석] — 그사이 다른 탭이 저장했으면 지우지 않고 알린다', async () => {
+    const { f } = await open('?area=a1', 'tmodin', saved());
+    await has('분석을 이어서 할까요?');
+    f.draft = { ...f.draft!, rev: 8 };
+    click('#resume-new');
+    await has('다른 탭에서 저장한 분석이 있어 지우지 않았습니다');
+    expect(sent(f, 'draftDELETE')).toHaveLength(0);
+  });
+  it('다른 화면으로 갈 때 저장이 끝난 뒤 옮긴다', async () => {
+    const { f, view } = await analyzed();
+    await waitFor(() => expect(f.draft).not.toBeNull());
+    fireEvent.click(boxOf('attr:E1:a3'));
+    f.holdPut = [];
+    view.go('/dictionary?basket=1');
+    await waitFor(() => expect(f.holdPut).toHaveLength(1));
+    expect(loc()).toContain('/term-wizard');
+    await act(async () => f.holdPut!.splice(0).forEach((x) => x()));
+    await waitFor(() => expect(loc()).toContain('/dictionary'));
+    expect(f.draft!.draft.rows['attr:E1:a3']).toEqual({ inc: false });
+  });
+});
+
+describe('다시 분석하는 동안 · 실패한 뒤', () => {
+  /** ③에서 대안을 바꿔 다시 분석을 시작한 뒤 [다음] */
+  async function editThen(prep: (f: FakeTerm) => void) {
+    const r = await analyzed();
+    fireEvent.click(trOf('attr:E1:a3').querySelector('button')!);
+    await onStep(3);
+    prep(r.f);
+    fireEvent.click($$('#d-box input[name=alt]')[1]!);
+    return r;
+  }
+  it('하는 동안 ④ · ⑤를 막고(이유) 미리보기도 하지 않는다 — 끝나면 최신 결과로', async () => {
+    const { f } = await editThen((x) => { x.hold = []; });
+    await to(4);
+    expect($('#g-req').getAttribute('aria-disabled')).toBe('true');
+    expect($('#g-why').textContent).toBe('다시 분석하는 중입니다 — 끝나면 할 수 있습니다');
+    click('#g-req');
+    expect($('#rq-why')).toBeNull();
+    await to(5);
+    expect($('#m-go').getAttribute('aria-disabled')).toBe('true');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent(f, 'wiz-preview')).toHaveLength(0);
+    const free = f.hold!;
+    f.hold = null;
+    await act(async () => free.forEach((x) => x()));
+    await waitFor(() => expect(sent(f, 'wiz-preview')).toHaveLength(1));
+    await waitFor(() => expect($('#m-go').getAttribute('aria-disabled')).toBeNull());
+  });
+  it('실패하면 막고 [다시 분석]으로 푼다', async () => {
+    const { f } = await editThen((x) => { x.termQueue.run = ['network']; });
+    await waitFor(() => expect($('#re-failed')).not.toBeNull());
+    await to(4);
+    expect($('#g-cand').getAttribute('aria-disabled')).toBe('true');
+    expect($('#g-why').textContent).toBe('다시 분석하지 못했습니다 — [다시 분석]을 누르세요');
+    fireEvent.click(btn('다시 분석'));
+    await waitFor(() => expect($('#re-failed')).toBeNull());
+    expect($('#g-cand').getAttribute('aria-disabled')).toBeNull();
+    expect(sent(f, 'run').length).toBeGreaterThan(2);
+  });
+});
+
+describe('반영 기준', () => {
+  it('판정 목록 순번이 분석과 다르면 타입 기준이 없으니 재검토로 보낸다', async () => {
+    const { f } = await analyzed('?area=a1', 'tmodin', (x) => { x.srcSeq = 129; });
+    await to(5);
+    await has('분석한 뒤에 바뀐 대상 1건 — 재검토');
+    expect(boxOf('attr:E1:a1').checked).toBe(false);
+    expect(trOf('attr:E1:a1').textContent).toContain('타입 분석 때 값 모름 → V(20)');
+    // 타입을 쓰지 않는 처리(비대상)는 그대로
+    expect(boxOf('attr:E1:a5').checked).toBe(true);
+    fireEvent.click(boxOf('attr:E1:a1'));
+    click('#m-go');
+    await waitFor(() => expect($('.tw-done')).not.toBeNull());
+    expect(body<{ picks: unknown[] }>(f, 'wiz-apply').picks).toHaveLength(2);
+  });
+  it('적용 0건(재검토도 없음)이면 반영한 것으로 적지 않고 저장한 분석을 남긴다', async () => {
+    const { f } = await analyzed('?area=a1', 'tmodin', (x) => { x.termQueue.wizApply = [{ status: 200, body: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review: [], counts: {} } }]; });
+    await to(5);
+    await waitFor(() => expect(($('#m-go') as HTMLButtonElement).disabled).toBe(false));
+    click('#m-go');
+    await has('모델에 반영된 것이 없습니다');
+    expect($('.tw-done')).toBeNull();
+    await new Promise((r) => setTimeout(r, 800));
+    expect(f.draft).not.toBeNull();
+    expect(sent(f, 'draftDELETE')).toHaveLength(0);
+  });
+  it('건수는 서버가 실제로 적용한 수', async () => {
+    await analyzed('?area=a1', 'tmodin', (x) => { x.termQueue.wizApply = [{ status: 200, body: { changeBatchId: 'cb', seqFrom: 1, seqTo: 2, checkpointId: null, applied: 1, review: [], counts: {} } }]; });
+    await to(5);
+    await waitFor(() => expect(($('#m-go') as HTMLButtonElement).disabled).toBe(false));
+    click('#m-go');
+    await has('용어 자동분석 — 반영 1건 · 재검토로 남김 0건');
+    expect($('.tw-done .mline').textContent).toContain('1반영(요청 2건)');
   });
 });

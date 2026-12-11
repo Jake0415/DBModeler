@@ -34,6 +34,10 @@ export interface FakeTerm extends FakeStd {
   termQueue: Partial<Record<'run' | 'draftPut' | 'wizPreview' | 'wizApply' | 'check', Canned[]>>;
   /** 분석 응답을 늦춘다(시험이 푼다) */
   hold: Array<() => void> | null;
+  /** 저장(PUT)을 늦춘다 */
+  holdPut: Array<() => void> | null;
+  /** 분석한 작업본 순번 — 판정 목록(BASIS.srcSeq)과 다르게 */
+  srcSeq: number;
   /** 서버 모델의 지금 값(itemId → 값) — 미리보기 was에 덮어쓴다(동료 편집 흉내) */
   now: Record<string, StdAlignValues>;
   gone: Set<string>;
@@ -49,7 +53,7 @@ export function fakeTerm(me: Me | null, o: { areas?: Parameters<typeof fakeStd>[
     rows: TARGETS.map((t) => row({ itemId: t.itemId, kind: t.kind, entityId: t.entityId, entityName: t.entityName, name: t.name, phys: t.phys, st: t.st, t: t.kind === 'entity' ? null : 'V', len: t.kind === 'entity' ? null : 20 })),
   });
   const f = std as FakeTerm;
-  Object.assign(f, { src: SRC, targets: TARGETS, suggest: { 수령자: 'RCPNT' }, draft: null, termQueue: {}, hold: null, now: {}, gone: new Set(), cands: [], entities: [{ entityId: 'E1', name: '고객기본', phys: 'CUST_BAS' }, { entityId: 'E2', name: '배송', phys: '' }, { entityId: 'E9', name: '빈테이블', phys: 'EMPTY' }] });
+  Object.assign(f, { src: SRC, targets: TARGETS, suggest: { 수령자: 'RCPNT' }, draft: null, termQueue: {}, hold: null, holdPut: null, srcSeq: BASIS.srcSeq, now: {}, gone: new Set(), cands: [], entities: [{ entityId: 'E1', name: '고객기본', phys: 'CUST_BAS' }, { entityId: 'E2', name: '배송', phys: '' }, { entityId: 'E9', name: '빈테이블', phys: 'EMPTY' }] });
   const inner = std.responder;
   const take = (k: keyof FakeTerm['termQueue']) => {
     const r = f.termQueue[k]?.shift();
@@ -86,7 +90,7 @@ export function fakeTerm(me: Me | null, o: { areas?: Parameters<typeof fakeStd>[
       const rows = analyzeTerms(f.targets.filter((t) => !b.entities || b.entities.includes(t.entityId)), opt.value, termLexicon(f.src, opt.value.newWords), b.chosen ?? {});
       const a = f.areas.find((x) => u.pathname.includes(`/areas/${x.id}/`))!;
       if (f.hold) await new Promise<void>((res) => f.hold!.push(res));
-      return q ?? { status: 200, body: { ver: a.version.ver, srcSeq: BASIS.srcSeq, locked: null, rows, domains: { D1: { name: '번호V20', type: 'V', length: 20, scale: null }, D2: { name: '명V100', type: 'V', length: 100, scale: null } }, suggest: f.suggest } };
+      return q ?? { status: 200, body: { ver: a.version.ver, srcSeq: f.srcSeq, locked: null, rows, domains: { D1: { name: '번호V20', type: 'V', length: 20, scale: null }, D2: { name: '명V100', type: 'V', length: 100, scale: null } }, suggest: f.suggest } };
     }
     if (/\/term-draft$/.test(u.pathname)) {
       log(`draft${method}`);
@@ -95,6 +99,7 @@ export function fakeTerm(me: Me | null, o: { areas?: Parameters<typeof fakeStd>[
         f.draft = null;
         return { status: 204 };
       }
+      if (f.holdPut) await new Promise<void>((res) => f.holdPut!.push(res));
       const q = take('draftPut');
       if (q) return q;
       if (headers.get('if-match') !== String(f.draft?.rev ?? 0)) return { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '그사이 바뀜' } };

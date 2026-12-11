@@ -114,6 +114,13 @@ describe('④ 용어 등록', () => {
     expect(L).toHaveLength(1);
     expect(L[0]).toMatchObject({ label: '엔터티 용어', where: '산출물.x, 산출물.테이블명' });
   });
+  it('[BH-term-wizard-048] 묶음의 종류 · 이름 · 약어 · 조각은 같은 대표 행(테이블명 행)의 분해에서', () => {
+    const a = alt([part('고객', 'CUST'), part('번호명', 'NONM')], { domainId: 'D1' });
+    const e = alt([part('고객번호', 'CSNO'), part('명', 'NM')]);
+    const L = regList([row('x', { alts: [a] }), row('E1', { kind: 'entity', key: 'entity:E1:E1', alts: [e] })], ctx);
+    expect(L).toHaveLength(1);
+    expect([L[0]!.kind, L[0]!.name, L[0]!.abbr, L[0]!.parts.map((p) => p.w)]).toEqual(['entity-term', '고객번호명', 'CSNO_NM', ['고객번호', '명']]);
+  });
   it('[BH-term-wizard-049] 신청 중은 고를 수 없음 · 바구니 · 후보에 있으면 처음에 해제', () => {
     expect(regList(R, ctx).map((x) => [x.open, x.on])).toEqual([[false, true], [false, false], [true, false], [false, false]]);
   });
@@ -147,6 +154,10 @@ describe('⑤ 모델 반영', () => {
     const d = staleOf(base, change('c', 'apply_term', {}, { was: { name: '거래처번호', phys: '', t: 'V', len: 30, scale: null, s: 'comb' } }))!;
     expect(d.fields.map((f) => [f.label, f.was, f.now])).toEqual([['논리명', '고객번호', '거래처번호'], ['길이', '20', '30']]);
     expect(staleOf(base, change('c', 'apply_term', {}, { skip: 'gone' }))).toMatchObject({ gone: true });
+    // 분석 때 타입을 모르면(판정 목록 순번이 다름) 바뀐 것으로 본다
+    const blind = baseOf([R[2]!], null).get(R[2]!.key)!;
+    expect(staleOf(blind, change('c', 'apply_term', { t: { before: 'V', after: 'C' } }, { was: { name: '고객번호', phys: '', t: 'V', len: 20, scale: null } }))!.fields.map((f) => [f.label, f.was, f.now])).toEqual([['타입', '분석 때 값 모름', 'V(20)']]);
+    expect(staleOf(blind, change('c', 'mark_na', {}, { was: { name: '고객번호' } }))).toBeNull();
     // 동료가 예외로 돌린 것도 바뀐 것
     expect(staleOf(base, change('c', 'apply_term', {}, { was: { name: '고객번호', s: 'ex' } }))!.fields.map((f) => f.now)).toEqual(['예외']);
   });

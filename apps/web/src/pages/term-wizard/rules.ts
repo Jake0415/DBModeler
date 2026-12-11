@@ -192,13 +192,17 @@ export function regList(rows: readonly TermRow[], ctx: RegCtx): RegItem[] {
   };
   return [
     ...q.words.map((w) => item({ key: w.key, kind: 'word', label: '단어', name: w.name, abbr: w.abbr, dom: '—', at: w.at })),
-    ...q.terms.map((t) =>
-      item({
-        key: t.key, kind: t.kind, label: t.kind === 'term' ? '용어' : '엔터티 용어', name: t.name, abbr: t.abbr, at: t.at,
-        dom: t.kind === 'entity-term' ? '엔터티 용어' : (t.domainId && ctx.domains[t.domainId]?.name) || '—',
-        parts: by.get(t.at[0]!)?.alts[0]?.parts ?? [], openTag: t.openDoc ? `신청 중 · ${t.openDoc}` : t.openHidden ? '신청 중' : null,
-      }),
-    ),
+    ...q.terms.map((t) => {
+      // 같은 이름이라도 행마다 나누기가 다를 수 있다 — 약어 · 도메인 · 조각을 대표 행 하나(엔터티 용어면 테이블명 행)의 분해에서
+      const at = t.at.flatMap((k) => by.get(k) ?? []);
+      const alt = (t.kind === 'entity-term' ? at.find((r) => r.kind === 'entity') : at[0])?.alts[0];
+      const domainId = alt ? alt.domainId : t.domainId;
+      return item({
+        key: t.key, kind: t.kind, label: t.kind === 'term' ? '용어' : '엔터티 용어', name: t.name, abbr: alt?.phys ?? t.abbr, at: t.at,
+        dom: t.kind === 'entity-term' ? '엔터티 용어' : (domainId && ctx.domains[domainId]?.name) || '—',
+        parts: alt?.parts ?? [], openTag: t.openDoc ? `신청 중 · ${t.openDoc}` : t.openHidden ? '신청 중' : null,
+      });
+    }),
     ...q.unknown.map((u) => item({ key: u.key, kind: 'word', label: '미등록 단어', name: u.name, abbr: ctx.suggest[u.name] ?? '', dom: '—', at: u.at })),
   ];
 }
@@ -287,12 +291,17 @@ export function modelSum(L: readonly ApplyRow[], on: (x: ApplyRow) => boolean, s
 const FIELD_LABEL: Readonly<Record<StdAlignField, string>> = { name: '논리명', phys: '물리명', t: '타입', len: '길이', scale: '소수점', domain: '도메인', term: '용어', s: '표준 상태', doc: '신청 문서', cand: '후보 연결', why: '사유' };
 const S_LABEL: Readonly<Record<string, string>> = { ok: '표준', ex: '예외', na: '비대상', req: '신청 중', comb: '조합 가능', unreg: '미등록' };
 /** 분석 때 본 값 */
-export interface Base { values: StdAlignValues; st: TermRow['st'] }
+export interface Base {
+  values: StdAlignValues;
+  st: TermRow['st'];
+  /** 분석 때의 타입을 안다 — 판정 목록 순번이 분석과 다르면 모른다 */
+  typed: boolean;
+}
 export interface Stale { gone: boolean; fields: Array<{ key: StdAlignField; label: string; was: string; now: string }>; sig: string }
 export function baseOf(rows: readonly TermRow[], types: ReadonlyMap<string, ItemType> | null): Map<string, Base> {
   return new Map(rows.map((r) => {
     const t = r.kind === 'attr' ? types?.get(r.itemId) : undefined;
-    return [r.key, { st: r.st, values: { name: r.name, phys: r.phys, ...(t ? { t: t.t, len: t.len, scale: t.scale } : {}) } }];
+    return [r.key, { st: r.st, typed: r.kind !== 'attr' || !!t, values: { name: r.name, phys: r.phys, ...(t ? { t: t.t, len: t.len, scale: t.scale } : {}) } }];
   }));
 }
 const norm = (v: StdAlignValue | undefined) => (v === '' || v === false || v === undefined ? null : v);
@@ -302,6 +311,11 @@ export function staleOf(base: Base, c: StdAlignWizardChange): Stale | null {
   if (c.skip === 'gone') return { gone: true, fields: [], sig: 'gone' };
   const keys = Object.keys(c.was) as StdAlignField[];
   const fields = keys.filter((k) => Object.hasOwn(base.values, k) && norm(base.values[k]) !== norm(c.was[k])).map((k) => ({ key: k, label: FIELD_LABEL[k], was: show(k, base.values[k]), now: show(k, c.was[k]) }));
+  // 분석 때 타입을 모르는데 타입을 덮어쓰면 — 확인하게 한다
+  if (!base.typed && (['t', 'len', 'scale'] as const).some((k) => c.fields[k])) {
+    const v = (k: 't' | 'len' | 'scale') => c.was[k] ?? c.fields[k]?.before;
+    fields.push({ key: 't', label: FIELD_LABEL.t, was: '분석 때 값 모름', now: typeLabel(str(v('t')), num(v('len')), num(v('scale'))) || '없음' });
+  }
   // 표준 상태는 처음에 판정으로만 안다 — 그사이 예외 · 비대상이 된 것을 잡는다
   const s = c.was.s;
   if (!Object.hasOwn(base.values, 's') && (s === 'ex' || s === 'na') && base.st !== s) fields.push({ key: 's', label: FIELD_LABEL.s, was: base.st === 'req' ? '신청 중' : '미준수', now: show('s', s) });

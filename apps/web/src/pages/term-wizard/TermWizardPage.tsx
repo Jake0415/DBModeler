@@ -5,18 +5,18 @@
  * - 이어서 하기 = termDraft(자동 저장 · If-Match · 이름 없음).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useBlocker, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canUser, josa as josaR, ruleProblems, termPicks } from '@neodb/rules';
 import { CAND_STATE_NAME, defaultCheckPolicy, type StdAlignResult, type StdAlignWizardChange, type TermAlt, type TermDraft, type TermOptions, type TermRow, type TermState } from '@neodb/domain';
-import type { Area, CandRegisterItem, ClientError } from '@neodb/api-client';
+import type { Area, CandRegisterItem, ClientError, Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { idemOutcome, newIdemKey, useIdempotency } from '../../lib/idempotency';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { actorRefused } from '../../session/actor';
 import { authRedirect } from '../../session/authRedirect';
 import { failureText } from '../../session/failure';
-import { identityEpochNow, ME_QUERY_KEY } from '../../session/sessionIdentity';
+import { identityEpochNow, ME_QUERY_KEY, useIdentityEpoch } from '../../session/sessionIdentity';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { readTree } from '../../shell/treeStore';
@@ -40,25 +40,29 @@ import { curSystemOf } from '../system/curSystem';
 import { josa } from '../system/areaRules';
 import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCatalog';
 import { ApplyPane, focusSoon, RegisterPane, RequestDialog, ResultPane, TargetPane, WordsPane, type Deny, type Ent } from './panes';
-import { applyWizard, deleteDraft, getDraft, itemKey, MAX_PICKS, previewWizard, runAnalysis, saveDraft, type TermAnalysis, type TermDraftSaved, type WizardApply, type WizardPreview } from './port';
+import { DraftSync, type DraftNotice } from './draftSync';
+import { applyWizard, itemKey, MAX_PICKS, previewWizard, runAnalysis, type TermAnalysis, type TermDraftSaved, type WizardApply, type WizardPreview } from './port';
 import { altList, applyRows, baseOf, draftOf, editWords, formFrom, formOf, handoffKeys, included, learnBase, modelSum, optionsOf, parseWizSearch, regList, staleOf, STEPS, wizBandSteps, wordsOf, type ApplyRow, type Base, type ItemType, type RegItem, type Stale, type Step, type WizForm } from './rules';
 import './term-wizard.css';
 
 const POLL = { ms: 3000, max: 10 };
 const SAVE_MS = 600;
+/** 다른 화면으로 갈 때 저장을 기다리는 한도 */
+const LEAVE_MS = 5000;
 const isTodo = (st: string) => ['okapply', 'comb', 'unreg', 'rule'].includes(st);
 
 export function TermWizardPage() {
   const loc = useLocation();
   const { area: id } = useMemo(() => parseWizSearch(loc.search), [loc.search]);
   const { area, system, error, retry } = useAreaSystem(id);
+  const epoch = useIdentityEpoch();
   // 주소의 영역이 없거나 잘못되면 기본 영역(BH-term-wizard-001) — 범위 밖(403)은 오류 화면
   const wrong = error instanceof CatalogError && (error.status === 404 || error.status === 400);
   if (!id || wrong) return <DefaultArea />;
   if (error) return <AreaFail error={error} onRetry={retry} what="용어 자동분석" />;
   if (!area || !system) return <div className="caption muted u-tc u-p-24">불러오는 중…</div>;
-  // 영역 · 작업 버전이 바뀌면 새로 시작한다(저장한 분석은 이어서 하기로)
-  return <Wizard key={`${area.id}:${area.version.ver}`} area={area} system={system} />;
+  // 영역 · 작업 버전 · 계정이 바뀌면 새로 시작한다(저장한 분석은 이어서 하기로)
+  return <Wizard key={`${area.id}:${area.version.ver}:${epoch}`} area={area} system={system} />;
 }
 
 /** 지금 보는 시스템의 첫 영역 — 편집할 수 있는 영역 먼저(목업 defArea) */
@@ -99,6 +103,8 @@ interface Edit {
 interface Done {
   rows: ApplyRow[];
   on: ReadonlySet<string>;
+  /** 서버가 실제로 적용한 수 */
+  applied: number;
   std: number;
   name: number;
   req: number;
@@ -157,7 +163,11 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
         ? `내 담당 시스템에 ${josa(system.name, '이/가')} 없어 등록·반영은 할 수 없습니다`
         : '용어 등록·모델 반영은 모델러 역할만 할 수 있습니다'
       : `${docNo ? `${docNo} ` : ''}${v.state === 'review' ? '확정 결재 중' : '확정본'}이라 모델을 고칠 수 없습니다`;
-  const deny: Deny = { hidden: !canEdit && !hasRole, why: roWhy };
+  /** 분석 상태 — 다시 분석하는 중 · 실패면 ④ · ⑤를 막는다(화면이 최신 결과가 아님) */
+  const [anState, setAnState] = useState<'ok' | 'run' | 'fail'>('ok');
+  const holdWhy = anState === 'run' ? '다시 분석하는 중입니다 — 끝나면 할 수 있습니다' : anState === 'fail' ? '다시 분석하지 못했습니다 — [다시 분석]을 누르세요' : null;
+  const denyWhy = roWhy ?? holdWhy;
+  const deny: Deny = { hidden: !canEdit && !hasRole, why: denyWhy };
 
   /* ---------- 테이블 목록(표준 맞추기와 같은 판정) ---------- */
   const polls = useRef<number | null>(null);
@@ -295,9 +305,14 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   /** 마지막 요청의 응답만 준다(아니면 null) */
   const call = async (o: Pick<Analyzed, 'options' | 'entities' | 'all'>, chosen: Edit['chosen']) => {
     const n = ++seq.current;
+    setAnState('run');
     const r = await runAnalysis(api, areaId, ver, { options: o.options, ...(o.all ? {} : { entities: o.entities }), ...(Object.keys(chosen).length ? { chosen } : {}) });
-    return n === seq.current ? r : null;
+    if (n !== seq.current) return null;
+    setAnState(r.ok ? 'ok' : 'fail');
+    return r;
   };
+  /** 실패한 분석을 다시(BH — ‘다시 분석하지 못했습니다’ 띠) */
+  const again = useRef<() => unknown>(() => {});
   /** 새로 분석 — 처음 · 조건을 바꿔 · 이어서 */
   const analyze = async (f: WizForm, entities: string[], e: Edit): Promise<TermRow[] | null> => {
     if (!entities.length) {
@@ -323,6 +338,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     setPreview(null);
     setStale({});
     setDone(null);
+    sync.renew();
     setAn(r.data.rows.length ? { ...o, data: r.data, types } : null);
     return r.data.rows;
   };
@@ -331,6 +347,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     const a = now.current.an;
     if (!a) return null;
     setEdit(e);
+    again.current = () => refine(e, check);
     const options = { ...a.options, newWords: e.newWords };
     const r = await call({ ...a, options }, e.chosen);
     if (!r) return null;
@@ -344,6 +361,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     }
     okEdit.current = e;
     lastData.current = r.data;
+    setPreview(null);
     setAn((x) => (x ? { ...x, options, data: r.data } : x));
     return r.data.rows;
   };
@@ -354,8 +372,13 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
       return;
     }
     if (!entsReady || hidden) return;
+    await start();
+  };
+  /** ① [분석] */
+  const start = async () => {
     if (!sel.length) return toast('분석할 테이블을 하나 이상 고르세요', 'danger');
     setResume(null);
+    again.current = start;
     const had = !!an;
     const got = await analyze(form, sel, { newWords: editRef.current.newWords, chosen: {} });
     if (!got) return;
@@ -384,76 +407,83 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   }, []);
 
   /* ---------- 이어서 하기 ---------- */
-  const rev = useRef(0);
-  const chain = useRef<Promise<unknown>>(Promise.resolve());
-  const pendingBody = useRef<TermDraft | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const onNotice = useRef<(n: DraftNotice) => void>(() => {});
+  onNotice.current = (n) => {
+    setConflict(n === 'conflict');
+    if (n === 'gone') toast('다른 탭에서 저장한 분석을 지웠습니다 — 여기서 더 고쳐도 저장하지 않습니다. 이어 쓰려면 ① 대상 선택에서 다시 [분석]을 누르세요', 'info');
+  };
+  const syncRef = useRef<DraftSync | null>(null);
+  if (!syncRef.current) {
+    const epoch = identityEpochNow();
+    const uid = me.id;
+    syncRef.current = new DraftSync(api, areaId, uid, () => identityEpochNow() === epoch && qc.getQueryData<Me>(ME_QUERY_KEY)?.id === uid, (n) => onNotice.current(n));
+  }
+  const sync = syncRef.current;
   const lastSig = useRef('');
-  const flush = () => {
-    const b = pendingBody.current;
-    pendingBody.current = null;
-    if (!b) return;
-    chain.current = chain.current
-      .then(async () => {
-        const r = await saveDraft(api, areaId, rev.current, b);
-        if (r.ok) rev.current = r.data.rev;
-        else if (r.status === 409 && r.error.code === 'CONFLICT_STALE_REVISION') {
-          // 다른 탭이 먼저 저장함 — 다시 읽어 그 판 위에 잇는다
-          const g = await getDraft(api, areaId);
-          rev.current = g.ok ? g.data.rev : 0;
-          if (g.ok) toast('다른 탭에서 이 분석을 먼저 저장했습니다 — 여기서 더 고치면 그 분석을 덮어씁니다', 'info', [{ label: '저장한 분석 열기', fn: () => void restore(g.data) }]);
-        }
-      })
-      .catch(() => {});
-  };
-  const dropDraft = () => {
-    pendingBody.current = null;
-    chain.current = chain.current
-      .then(() => deleteDraft(api, areaId))
-      .then(() => {
-        rev.current = 0;
-      })
-      .catch(() => {});
-  };
   useEffect(() => {
     if (hidden) return;
     let on = true;
-    void getDraft(api, areaId).then((r) => {
-      if (!on) return;
-      if (r.ok) rev.current = r.data.rev;
-      setSaved(r.ok ? r.data : null);
+    void sync.open().catch(() => null).then((s) => {
+      if (on) setSaved(s);
     });
     return () => {
       on = false;
     };
-  }, [api, areaId, hidden]);
+  }, [sync, hidden]);
+  const choose = async (mine: boolean) => {
+    const s = await (mine ? sync.keepMine() : sync.takeLatest()).catch(() => null);
+    if (!s) {
+      // 지워진 것 · 또 겹친 것은 따로 알린다
+      if (sync.dirty()) toast(failureText(mine ? '분석 저장' : '저장한 분석 조회'), 'danger');
+      return;
+    }
+    setConflict(false);
+    if (!mine) void restore(s);
+    else if (now.current.an) toast('이 탭의 분석으로 저장했습니다', 'success');
+    else setResume(s);
+  };
+  // 다른 화면 · 다른 영역으로 갈 때 저장을 먼저 끝낸다
+  const blocker = useBlocker(
+    ({ currentLocation: a, nextLocation: b }) => sync.dirty() && !/^\/(login|error)/.test(b.pathname) && (a.pathname !== b.pathname || parseWizSearch(a.search).area !== parseWizSearch(b.search).area),
+  );
+  const blockerRef = useRef(blocker);
+  blockerRef.current = blocker;
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    void Promise.race([sync.finish().catch(() => {}), new Promise((r) => setTimeout(r, LEAVE_MS))]).then(() => {
+      sync.stash();
+      if (blockerRef.current.state === 'blocked') blockerRef.current.proceed();
+    });
+  }, [blocker.state, sync]);
   const draft = useMemo(
     () => (an && !done && !busy ? draftOf({ step, maxStep, ver, options: an.options, entities: an.entities, rows, inc, chosen: edit.chosen, apply, requests, filter, listAll, current, docIds }) : null),
     [an, done, busy, step, maxStep, ver, rows, inc, edit.chosen, apply, requests, filter, listAll, current, docIds],
   );
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
   useEffect(() => {
     if (!draft) return;
     const sig = JSON.stringify(draft);
-    if (sig === lastSig.current) return;
+    if (sig !== lastSig.current) sync.set(draft);
     lastSig.current = sig;
-    pendingBody.current = draft;
-    const t = setTimeout(() => flushRef.current(), SAVE_MS);
+    // 같은 내용으로 다시 그려져도 앞 타이머는 지워졌으니 다시 건다(보낼 것이 없으면 아무 일도 없다)
+    const t = setTimeout(() => sync.flush(), SAVE_MS);
     return () => clearTimeout(t);
-  }, [draft]);
+  }, [draft, sync]);
   useEffect(() => {
-    const onHide = () => flushRef.current();
+    const onHide = () => sync.leave();
     window.addEventListener('pagehide', onHide);
     return () => {
       window.removeEventListener('pagehide', onHide);
-      onHide();
+      sync.stash();
+      sync.flush();
     };
-  }, []);
+  }, [sync]);
 
   const at = (s: TermDraftSaved) => new Date(s.savedAt).toLocaleString('ko-KR');
   const restore = async (s: TermDraftSaved) => {
     const d = s.draft;
     setResume(null);
+    again.current = () => restore(s);
     preUsed.current = true;
     const f = formFrom(d.options);
     setFormSet(f);
@@ -471,7 +501,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     const got = await analyze(f, ids, { newWords, chosen: pickRows((x) => x.words) });
     if (!got) return;
     if (!got.length) {
-      dropDraft();
+      void sync.drop();
       go(1, false);
       toast('저장한 분석의 항목이 모두 정리돼 이어서 할 것이 없습니다 — 옵션은 되살렸습니다', 'info');
       return;
@@ -593,8 +623,8 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const picked = items.filter(onReg);
   const reqable = picked.filter((x) => !x.unknown);
   const guard = () => {
-    if (roWhy) toast(roWhy, 'danger');
-    return !roWhy;
+    if (denyWhy) toast(denyWhy, roWhy ? 'danger' : 'info');
+    return !denyWhy;
   };
   const ctxQ = search.e ? `&e=${enc(search.e)}${search.a ? `&a=${enc(search.a)}` : ''}` : '';
   const ret = enc(`/term-wizard?area=${enc(areaId)}&from=${search.from}&resume=1${ctxQ}`);
@@ -643,6 +673,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const submit = async (why: string) => {
     if (!guard() || busy) return;
     if (!canRequest) return toast('사전 신청 권한이 없습니다 — [후보 큐로]를 쓰세요', 'danger');
+    const s0 = seq.current;
     const R = reqRows;
     const keys = reqable.map((x) => x.key);
     const nameOf = (k: string) => R.find((x) => x.key === k)?.name;
@@ -656,6 +687,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     const res = chk.ok ? readCheckResult(chk.data) : null;
     const bad = (res?.results ?? []).flatMap((x) => { const p = x.problems.find((y) => y.lvl === 'block'); const n = x.key && nameOf(x.key); return p && n ? [`${n}: ${p.msg}`] : []; });
     if (bad.length) return stop(`검사에서 ${bad.length}건이 막힙니다 — ${bad.join(' · ')}. 바구니에 담아 고친 뒤 올리세요`, true);
+    if (s0 !== seq.current) return stop('그사이 다시 분석해 신청을 멈췄습니다 — 목록을 확인하고 다시 신청하세요');
     const body = { ...requestBody(R, why, '', `auto:${areaId}:v${ver}:${hash(R.map((x) => `${x.kind}:${x.name}`).join(','))}`), title: `용어 자동분석 신청 ${R.length}건 (${area.name})`, area: areaId };
     const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(bodySig(body)) } });
     idem.settle(r);
@@ -696,10 +728,12 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   /** 지금 작업본으로 다시 계산 — 분석한 뒤 바뀐 대상은 빼 둔다(fresh = 새로 찾은 수). 실패 · 늦은 응답이면 null */
   const check = async (): Promise<{ basis: WizardPreview['basis'] | null; changes: ReadonlyMap<string, StdAlignWizardChange>; fresh: number; apply: Flags; stale: Record<string, Stale> } | null> => {
     const n = ++pvSeq.current;
+    const s0 = seq.current;
     setPvBusy(true);
     const r = picks.length ? await previewWizard(api, areaId, ver, picks.map((p) => p.pick)) : null;
     if (n !== pvSeq.current) return null;
     setPvBusy(false);
+    if (s0 !== seq.current) return null; // 그사이 다시 분석함 — 끝나면 새 결과로
     if (r && !r.ok) {
       failed(r.status, r.error, '모델 반영 미리보기', true);
       return null;
@@ -711,11 +745,12 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     for (const p of picks) {
       const c = changes.get(itemKey(p.pick));
       const b = base.current.get(p.key);
-      if (!c || !b) continue;
-      const s = staleOf(b, c);
+      if (!c) continue;
+      // 분석 때 값이 없는 행은 비교할 수 없으니 확인하게 한다
+      const s: Stale | null = b ? staleOf(b, c) : { gone: c.skip === 'gone', fields: [], sig: 'nobase' };
       const old = now.current.stale[p.key];
       if (!s) {
-        base.current.set(p.key, learnBase(b, c));
+        base.current.set(p.key, learnBase(b!, c));
         continue;
       }
       if (!old && !(ap[p.key] ?? p.on)) continue;
@@ -732,9 +767,9 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const checkRef = useRef(check);
   checkRef.current = check;
   useEffect(() => {
-    if (step === 5 && !readOnly && !done) void checkRef.current();
-    // ⑤에 들어갈 때 한 번 — 포함 · 나누기는 앞 단계에서만 바뀐다
-  }, [step]);
+    if (step === 5 && anState === 'ok' && !readOnly && !done) void checkRef.current();
+    // ⑤에 들어갈 때 · 다시 분석이 끝났을 때 — 포함 · 나누기는 앞 단계에서만 바뀐다
+  }, [step, anState]);
 
   const freshText = (n: number) => `반영하기 직전에 다시 보니 분석한 뒤에 바뀐 대상 ${n}건이 있습니다 — 빼 두었으니 ‘그사이 바뀜’ 행을 확인하고 다시 [모델에 반영]을 누르세요`;
   /** 결과를 모르는 반영 — 다음에 같은 본문 · 같은 키로 */
@@ -749,6 +784,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     }
   };
   const applyOnce = async () => {
+    const s0 = seq.current;
     let job = unclear.current?.epoch === identityEpochNow() ? unclear.current : null;
     if (!job) {
       // 누르는 순간의 잠금 · 작업 버전
@@ -761,8 +797,9 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
         toast(t.replace('적용할', '반영할').replace('. 선택은 그대로 두었습니다', ''), 'danger', [{ label: '새로고침', fn: refresh }]);
         return;
       }
+      if (s0 !== seq.current) return;
       const k = await check();
-      if (!k) return;
+      if (!k || s0 !== seq.current) return;
       if (k.fresh) {
         toast(freshText(k.fresh), 'info');
         focusSoon('#m-rev');
@@ -803,22 +840,27 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
       const fields = Object.entries(b.fields ?? {});
       const was = Object.fromEntries(fields.map(([f, c]) => [f, c!.before]));
       const nowV = Object.fromEntries(fields.map(([f, c]) => [f, c!.after]));
-      st[x.key] = staleOf({ values: was, st: x.row.st }, { ...x.change!, was: nowV, ...(b.why === 'gone' ? { skip: 'gone' } : {}) }) ?? { gone: b.why === 'gone', fields: [], sig: 'server' };
+      st[x.key] = staleOf({ values: was, st: x.row.st, typed: true }, { ...x.change!, was: nowV, ...(b.why === 'gone' ? { skip: 'gone' } : {}) }) ?? { gone: b.why === 'gone', fields: [], sig: 'server' };
     }
     const keys = new Set(job.rows.filter((x) => back.has(itemKey(x.pick))).map((x) => x.key));
     setStale(st);
     setApply((m) => ({ ...m, ...Object.fromEntries([...keys].map((k) => [k, false])) }));
-    if (!res.applied && keys.size) {
-      toast(freshText(keys.size), 'info');
-      focusSoon('#m-rev');
+    if (!res.applied) {
+      if (keys.size) {
+        toast(freshText(keys.size), 'info');
+        focusSoon('#m-rev');
+      } else {
+        toast('모델에 반영된 것이 없습니다 — 지금 모델로 다시 계산했습니다. 확인하고 다시 [모델에 반영]을 누르세요', 'info');
+        void checkRef.current();
+      }
       return;
     }
     const on = job.rows.filter((x) => !keys.has(x.key));
     const n = (k: ApplyRow['res']) => on.filter((x) => x.res === k).length;
     const ids = new Set(on.map((x) => x.key));
     const kept = job.all.filter((x) => st[x.key] && !ids.has(x.key)).length;
-    setDone({ rows: job.all, on: ids, std: n('ok'), name: n('name'), req: n('req'), na: n('na'), skip: job.all.length - on.length - kept, kept, conf: job.conf });
-    dropDraft();
+    setDone({ rows: job.all, on: ids, applied: res.applied, std: n('ok'), name: n('name'), req: n('req'), na: n('na'), skip: job.all.length - on.length - kept, kept, conf: job.conf });
+    void sync.drop();
     void qc.invalidateQueries({ queryKey: STD_KEY });
     counts.current = res.counts;
     const cp = res.checkpointId;
@@ -828,9 +870,9 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
       cp && cps && seqTo !== null
         ? [{ label: UNDO_LABEL, fn: () => void undoStdApply(cps, { area: areaId, ver, checkpointId: cp, baseSeq: seqTo, me: me.id }).then((u) => u.text && toast(u.text.replace('표준 맞추기', '용어 자동분석'), u.ok ? 'success' : u.type)) }]
         : undefined;
-    toast(`용어 자동분석 — 반영 ${on.length}건 · 재검토로 남김 ${kept}건${job.conf ? `(바뀐 대상 중 확인해 반영 ${job.conf}건)` : ''}${cp ? ' · 반영 직전 시점을 작업본 기록에 남겼습니다' : ''}`, kept ? 'info' : 'success', undo);
+    toast(`용어 자동분석 — 반영 ${res.applied}건 · 재검토로 남김 ${kept}건${job.conf ? `(바뀐 대상 중 확인해 반영 ${job.conf}건)` : ''}${cp ? ' · 반영 직전 시점을 작업본 기록에 남겼습니다' : ''}`, kept ? 'info' : 'success', undo);
     const doc = docIds.at(-1);
-    setNote(`모델에 반영했습니다 — ${on.length}건${doc ? ` · 신청 ${doc}` : ''}. 띠는 반영 뒤 기준입니다`);
+    setNote(`모델에 반영했습니다 — ${res.applied}건${doc ? ` · 신청 ${doc}` : ''}. 띠는 반영 뒤 기준입니다`);
     focusSoon('#m-view');
   };
   /** 반영한 뒤의 판정 수 — 모델 화면의 ‘남은 할 일’ 안내로 넘긴다 */
@@ -959,6 +1001,32 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
           </div>
         </div>
       )}
+      {conflict && !done && (
+        <div className="pad u-pb-0" id="draft-conflict">
+          <div className="banner warning" role="alert">
+            <Icon name="info" />
+            <div className="grow">
+              <b>다른 탭에서 이 분석을 먼저 저장했습니다</b> — 고르기 전까지 여기서 고친 것은 저장하지 않습니다.
+            </div>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void choose(false)}>
+              최신 분석 불러오기
+            </button>
+            <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void choose(true)}>
+              이 탭 것으로 저장
+            </button>
+          </div>
+        </div>
+      )}
+      {anState === 'fail' && an && (
+        <div className="pad u-pb-0" id="re-failed">
+          <div className="banner danger" role="alert">
+            <div className="grow">다시 분석하지 못했습니다 — 최신 결과가 아니어서 ④ 용어 등록 · ⑤ 모델 반영을 막아 두었습니다.</div>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void again.current()}>
+              다시 분석
+            </button>
+          </div>
+        </div>
+      )}
       {resume && rs && (
         <div className="pad u-pb-0" id="resume">
           <div className="banner info" role="status">
@@ -985,9 +1053,12 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
               id="resume-new"
               onClick={() => {
                 setResume(null);
-                dropDraft();
+                void sync.drop().then((r) => {
+                  if (r === 'kept') toast('다른 탭에서 저장한 분석이 있어 지우지 않았습니다 — 여기서 새로 분석하면 어느 것을 남길지 고를 수 있습니다', 'info');
+                  else if (r === 'failed') toast(failureText('저장한 분석 삭제'), 'danger');
+                  else if (!pre) toast('저장한 분석을 지웠습니다 — 대상을 고르고 [분석]을 누르세요', 'info');
+                });
                 if (pre) return void next();
-                toast('저장한 분석을 지웠습니다 — 대상을 고르고 [분석]을 누르세요', 'info');
                 focusSoon('#h-p1');
               }}
             >
@@ -1089,16 +1160,26 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
                       <b>모델에 반영했습니다</b>
                     </div>
                     <div className="mline">
-                      <span>
-                        <b>{done.std + done.name}</b>
-                        {`반영(표준 ${done.std} · 이름만 ${done.name})`}
-                      </span>
-                      <span>
-                        <b>{done.req}</b>신청 중
-                      </span>
-                      <span>
-                        <b>{done.na}</b>비대상 제외
-                      </span>
+                      {done.applied === done.on.size ? (
+                        <>
+                          <span>
+                            <b>{done.std + done.name}</b>
+                            {`반영(표준 ${done.std} · 이름만 ${done.name})`}
+                          </span>
+                          <span>
+                            <b>{done.req}</b>신청 중
+                          </span>
+                          <span>
+                            <b>{done.na}</b>비대상 제외
+                          </span>
+                        </>
+                      ) : (
+                        // 서버가 요청과 다르게 적용함 — 어느 행인지는 오지 않으니 수만
+                        <span>
+                          <b>{done.applied}</b>
+                          {`반영(요청 ${done.on.size}건)`}
+                        </span>
+                      )}
                       <span>
                         <b>{done.skip}</b>선택 안 함
                       </span>

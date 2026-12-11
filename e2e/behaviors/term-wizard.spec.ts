@@ -311,7 +311,7 @@ test('[BH-term-wizard-055][BH-term-wizard-056][BH-term-wizard-058][BH-term-wizar
   await expect(row.getByRole('checkbox')).toBeDisabled();
 });
 
-test('[BH-term-wizard-062][BH-term-wizard-063][BH-term-wizard-065][BH-term-wizard-066][BH-term-wizard-068][BH-term-wizard-086] ⑤ 모델 반영 — 목록 · 반영 · 모델 값', async ({ page, accountAuth }) => {
+test('[BH-term-wizard-062][BH-term-wizard-063][BH-term-wizard-065][BH-term-wizard-066][BH-term-wizard-068][BH-term-wizard-086] ⑤ 모델 반영 — 목록 · 반영 · 모델 값 · 반영 직전 기록 · [실행 취소]', async ({ page, accountAuth }) => {
   await analyzed(page, accountAuth);
   await to(page, 5);
   const m = (n: string) => page.locator('#m-rows tr').filter({ hasText: n });
@@ -323,16 +323,34 @@ test('[BH-term-wizard-062][BH-term-wizard-063][BH-term-wizard-065][BH-term-wizar
   await page.locator('#m-all').uncheck();
   await expect(page.locator('#m-go')).toBeDisabled();
   await page.getByRole('checkbox', { name: `${ENT}.${T.name} 반영` }).check();
-  await page.locator('#m-go').click();
-  await expect(page.locator('#m-done')).toContainText('1반영(표준 1 · 이름만 0)');
-  await expect(toastWith(page, '용어 자동분석 — 반영 1건 · 재검토로 남김 0건 · 반영 직전 시점을 작업본 기록에 남겼습니다')).toBeVisible();
-  await expect(page.locator('#m-view')).toBeFocused();
-  await expect(page.locator('#m-go')).toBeDisabled();
+  // 앞 시험이 신청한 용어를 쓰는 행도 함께 — ‘신청 중’으로 반영되고 되돌려도 신청 문서는 남는다
+  await page.getByRole('checkbox', { name: `${ENT}.${COMB.name} 반영` }).check();
+  const docId = /REQ-[0-9-]+/.exec((await m(COMB.name).textContent()) ?? '')?.[0];
+  expect(docId, '신청 중 행의 문서 번호').toBeTruthy();
   const ctx = await apiLogin(test.info().project.use.baseURL!, 'tmod');
   const ver = (await ok<{ version: { ver: number } }>(await ctx.get(`/api/v1/areas/${area1}`), '영역')).version.ver;
-  await expect
-    .poll(async () => (await ok<{ items: Array<{ name: string; phys: string; st: string }> }>(await ctx.get(`/api/v1/areas/${area1}/versions/${ver}/std-align?limit=500`), '목록')).items.find((x) => x.name === T.name), { timeout: 30_000 })
-    .toMatchObject({ phys: T.abbr, st: 'ok' });
+  const bulk = async () => (await ok<{ items: Array<{ id: string; kind: string }> }>(await ctx.get(`/api/v1/areas/${area1}/versions/${ver}/checkpoints`), '작업본 기록')).items.filter((x) => x.kind === 'before_bulk').map((x) => x.id);
+  const docStep = async () => (await ok<{ step: string }>(await ctx.get(`/api/v1/approvals/${docId!}`), '신청 문서')).step;
+  const itemOf = async (n: string) => (await ok<{ items: Array<{ name: string; phys: string; st: string }> }>(await ctx.get(`/api/v1/areas/${area1}/versions/${ver}/std-align?limit=500`), '목록')).items.find((x) => x.name === n);
+  const bulkBefore = await bulk();
+  const stepBefore = await docStep();
+  const combBefore = await itemOf(COMB.name);
+  await page.locator('#m-go').click();
+  await expect(page.locator('#m-done')).toContainText('1반영(표준 1 · 이름만 0)');
+  await expect(page.locator('#m-done')).toContainText('1신청 중');
+  const done = toastWith(page, '용어 자동분석 — 반영 2건 · 재검토로 남김 0건 · 반영 직전 시점을 작업본 기록에 남겼습니다');
+  await expect(done).toBeVisible();
+  await expect(page.locator('#m-view')).toBeFocused();
+  // 토스트가 사라지기 전에 붙잡아 둔다
+  await done.hover();
+  await expect(page.locator('#m-go')).toBeDisabled();
+  expect((await bulk()).filter((x) => !bulkBefore.includes(x)), '반영 직전 기록 하나').toHaveLength(1);
+  await expect.poll(() => itemOf(T.name), { timeout: 8_000 }).toMatchObject({ phys: T.abbr, st: 'ok' });
+  await done.getByRole('button', { name: '실행 취소' }).click();
+  await expect(toastWith(page, /용어 자동분석 실행 취소 — \d+개 항목을/)).toBeVisible();
+  await expect.poll(() => itemOf(T.name), { timeout: 30_000 }).toMatchObject({ phys: 'YGS_OLD' });
+  expect(await itemOf(COMB.name)).toMatchObject({ phys: combBefore!.phys });
+  expect(await docStep(), '되돌려도 신청 문서는 그대로').toBe(stepBefore);
   await ctx.dispose();
   await page.locator('#m-view').click();
   await expect(page).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === area1);
