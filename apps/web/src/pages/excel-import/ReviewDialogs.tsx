@@ -13,6 +13,8 @@ import { fieldLabel, frBlock, frCols, frEdits, frMatches, frRegExp, frScopeLine,
 export interface AutoItem {
   r: DictBatchRow;
   fix: Record<string, string>;
+  /** 실제로 보낼 값 — 계산 칸 제안이면 구성 칸(review.ts suggestFix) */
+  send?: Record<string, string>;
   /** 서버 미리보기 — 고친 뒤 판정 */
   sim: DictBatchRow;
 }

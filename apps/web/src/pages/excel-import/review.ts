@@ -160,9 +160,10 @@ export function preOk(kind: DictBatchKind, r: DictBatchRow, f: string, v: string
 
 /**
  * 오류 행의 수정 제안 — 화면이 규칙만 보고 만들 수 있는 것. 판정(‘검사’)은 서버 미리보기로.
- * auto = 자동 수정 미리보기의 대상(목업 r.auto). 제안이 없으면 null. pol = 저장된 검수 기준(도메인 소수점 기호 — 없으면 쉼표).
+ * auto = 자동 수정 미리보기의 대상(목업 r.auto). 제안이 없으면 null. values = 보일 값, send = 실제로 보낼 값(없으면 values) —
+ * 도메인명은 계산 칸이라 서버가 받지 않는다(‘계산 칸은 고치지 않습니다’). 구성 칸(분류 …)을 지금 값 그대로 보내면 다시 판정하며 이름을 계산해 저장한다. pol = 저장된 검수 기준(도메인 소수점 기호 — 없으면 쉼표).
  */
-export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<CheckPolicy, 'naming'>): { values: DictRowValues; auto: boolean } | null {
+export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<CheckPolicy, 'naming'>): { values: DictRowValues; send?: DictRowValues; auto: boolean } | null {
   if (r.st !== 'err' || !r.rule) return null;
   const name = val(r, 'name');
   if (r.rule === 'T-SPACE' && /\s/.test(name)) {
@@ -170,8 +171,11 @@ export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<Chec
     return to ? { values: { name: to }, auto: true } : null;
   }
   if (r.rule === 'D-NAMERULE' && kind === 'domain') {
+    // 이미 있는 항목이 쉼표로 만든 이름은 그대로 둔다(서버 판정과 같음)
+    if (r.itemId && name === domainNameOf(r.values)) return null;
     const to = domainNameOf(r.values, pol);
-    return to && to !== name ? { values: { name: to }, auto: true } : null;
+    const from = (['dg', 'type', 'len'] as const).find((k) => val(r, k));
+    return from && to !== name ? { values: { name: to }, send: { [from]: val(r, from) }, auto: true } : null;
   }
   if (r.rule === 'W-ABBRFMT') {
     const ab = val(r, 'abbr');

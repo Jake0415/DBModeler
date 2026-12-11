@@ -360,6 +360,27 @@ describe('저장', () => {
     // 결과를 모르는 요청은 같은 멱등 키로
     expect(st.impacts[2]!.key).toBe(st.impacts[1]!.key);
   });
+  it('영향 확인 — 앞 요청을 처리 중(409)이면 거절로 보지 않고 같은 키로 이어 간다', async () => {
+    const { st } = await open();
+    editMax('8');
+    st.next.impact.push({ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: '처리 중', detail: { reason: 'idempotency_in_progress' } } }, { status: 409, body: { code: 'CONFLICT_DUPLICATE', message: '처리 중', detail: { reason: 'idempotency_in_progress' } } });
+    await toDialog();
+    await ready();
+    expect(st.impacts).toHaveLength(3);
+    expect(new Set(st.impacts.map((x) => x.key)).size).toBe(1);
+    expect(st.impacts[2]!.body).toEqual(st.impacts[0]!.body);
+  });
+  it('영향 확인 — 결과를 모른 채 창을 닫았다 다시 열어도 같은 본문이면 같은 키', async () => {
+    const { st } = await open();
+    editMax('8');
+    st.next.impact.push('network');
+    await toDialog();
+    await screen.findByText('다시 시도');
+    click('#rc-no');
+    await toDialog();
+    await ready();
+    expect(st.impacts[1]!.key).toBe(st.impacts[0]!.key);
+  });
   it('그사이 다른 사람이 저장(409) — 고치던 값을 지우지 않고 알린 뒤 이어 간다', async () => {
     const b = await open();
     editMax('8');
@@ -385,6 +406,7 @@ describe('저장', () => {
     expect(text('#r-ver')).toBe('v4');
     expect(text('#row-word-abbr')).toContain('8자');
     expect($('[data-nlvl="composeLvl"][data-v="warn"]').getAttribute('aria-checked')).toBe('true');
+    await toast('둘 다 바꾼 규칙은 내 값으로 남겼습니다 — 단어 · 단어 영문약어명');
     await toDialog();
     await ready();
     click('#rc-ok');
@@ -490,8 +512,39 @@ describe('변경 제안', () => {
     type('#pp-y', 'b');
     st.next.propose.push('network');
     click('#pp-ok');
-    await toast(/제안을 보내지 않았습니다|보내지 못했습니다/);
+    await toast('제안 결과를 확인하지 못했습니다');
     expect($('#pp-w').value).toBe('a');
+    // 결과를 모르는 동안 입력을 잠그고, 다시 누르면 같은 본문 · 같은 키로
+    expect($('#pp-w').readOnly).toBe(true);
+    expect($('#pp-y').readOnly).toBe(true);
+    st.next.propose.push({ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: '처리 중', detail: { reason: 'idempotency_in_progress' } } });
+    click('#pp-ok');
+    await toast('처리하는 중입니다');
+    expect($('#pp-w').readOnly).toBe(true);
+    // 닫았다 다시 열어도 이어진다
+    click('#pp-no');
+    click('[data-prop="word-abbr"]');
+    expect($('#pp-w').value).toBe('a');
+    expect($('#pp-w').readOnly).toBe(true);
+    click('#pp-ok');
+    await toast('PP-001 제안을 보냈습니다');
+    expect(st.posts).toHaveLength(3);
+    expect(new Set(st.posts.map((x) => x.headers.get('idempotency-key'))).size).toBe(1);
+    expect(st.posts[2]!.body).toEqual(st.posts[0]!.body);
+  });
+  it('보내는 동안 입력을 잠그고, 거절이 확정되면 풀어 새 키로', async () => {
+    const { st } = await open({ who: 'tmod' });
+    click('[data-prop="word-abbr"]');
+    type('#pp-w', 'a');
+    type('#pp-y', 'b');
+    st.next.propose.push({ status: 400, body: { code: 'VALIDATION_FORMAT', message: '형식이 맞지 않습니다' } });
+    click('#pp-ok');
+    expect($('#pp-w').readOnly).toBe(true);
+    await toast('형식이 맞지 않습니다');
+    await waitFor(() => expect($('#pp-w').readOnly).toBe(false));
+    click('#pp-ok');
+    await toast('PP-001 제안을 보냈습니다');
+    expect(st.posts[1]!.headers.get('idempotency-key')).not.toBe(st.posts[0]!.headers.get('idempotency-key'));
   });
   it('DA — 규칙 열기 · 반영 완료 · 거절 · 이미 처리됨', async () => {
     const { st } = await open({ server: { props: [prop(), prop({ id: 2, no: 'PP-002', k: 'term', label: '용어 · 용어 영문약어명' })] } });

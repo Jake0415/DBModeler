@@ -446,9 +446,10 @@ export function ReviewStep(props: ReviewStepProps) {
    * 고친 뒤 토스트 + [실행 취소](목업 afterEdit — 그 작업 ID만 되돌린다, TP3105-R2-01).
    * 누를 때는 미리 판정하지 않는다 — 판정은 차례 줄 안 실행 직전 한 곳(undoNow, D-102 · TP3105-R4-01).
    */
-  const afterEdit = (msg: string) => {
+  const afterEdit = (msg: string, canUndo = true) => {
     const my = undoSeq.current;
     if (sel != null) focusReq.current = { n: sel };
+    if (!canUndo) return toast(msg, 'success');
     const act: ToastAction = { label: '실행 취소', fn: () => undo(my) };
     toast(msg, 'success', [act]);
   };
@@ -533,7 +534,7 @@ export function ReviewStep(props: ReviewStepProps) {
   useEffect(() => {
     if (!sugKey || !cur || !sug) return;
     let ok = true;
-    void preview('suggest', [{ n: cur.n, values: sug.values }]).then((m) => {
+    void preview('suggest', [{ n: cur.n, values: sug.send ?? sug.values }]).then((m) => {
       const row = m?.rows.get(cur.n);
       if (ok && row) setSugSim({ key: sugKey, row });
     });
@@ -544,9 +545,10 @@ export function ReviewStep(props: ReviewStepProps) {
   const applySug = async (r: DictBatchRow) => {
     const s = suggestFix(kind, r, props.policy);
     if (!s) return;
-    const done = await save('suggest', [{ n: r.n, values: s.values }], `${rowNo(r)}행 수정 제안 적용`);
+    // 다시 계산한 이름은 서버가 되돌려 받지 않는다 — 되돌리기 기록 · [실행 취소] 없이
+    const done = await save('suggest', [{ n: r.n, values: s.send ?? s.values }], s.send ? null : `${rowNo(r)}행 수정 제안 적용`);
     const row = done?.rows[0];
-    if (row) afterEdit(`${rowNo(r)}행을 보정했습니다 — ${afterVerdict(row, '아직 오류: ')}`);
+    if (row) afterEdit(`${rowNo(r)}행을 보정했습니다 — ${afterVerdict(row, '아직 오류: ')}`, !s.send);
   };
   /* ---- 선택(충돌 · 후보 · 빠짐) — 되돌리기 기록에 남는다(S6) ---- */
   const choose = async (r: DictBatchRow, edit: DictBatchEdit, label: string, source: DictBatchFixSource) => {
@@ -595,8 +597,11 @@ export function ReviewStep(props: ReviewStepProps) {
   const openAuto = async () => {
     if (!canWrite) return roToast();
     if (!autos.length) return toast('지금 보이는 행에는 자동 수정 대상이 없습니다 — 필터를 바꿔 보세요', 'info');
-    const list = autos.map((r) => ({ r, fix: suggestFix(kind, r, props.policy)!.values as Record<string, string> }));
-    const sims = await preview('auto', list.map((i) => ({ n: i.r.n, values: i.fix })));
+    const list = autos.map((r) => {
+      const s = suggestFix(kind, r, props.policy)!;
+      return { r, fix: s.values as Record<string, string>, ...(s.send ? { send: s.send as Record<string, string> } : {}) };
+    });
+    const sims = await preview('auto', list.map((i) => ({ n: i.r.n, values: i.send ?? i.fix })));
     if (!sims) return;
     // 서버가 건너뛰는 행은 고를 수 없게 뺀다 — 모두 빠지면 사유를 알린다
     const items = list.filter((i) => !sims.skipped.has(i.r.n));
@@ -606,12 +611,14 @@ export function ReviewStep(props: ReviewStepProps) {
   const applyAuto = async (picked: AutoItem[]) => {
     const total = autoItems?.length ?? 0;
     setAutoItems(null);
-    const done = await save('auto', picked.map((i) => ({ n: i.r.n, values: i.fix })), (a) => `자동 수정 ${a.length}건`);
+    const done = await save('auto', picked.map((i) => ({ n: i.r.n, values: i.send ?? i.fix })), picked.every((i) => i.send) ? null : (a) => `자동 수정 ${a.length}건`);
     if (!done) return;
     const n = done.rows.length;
     const still = done.rows.filter((r) => r.st === 'err').length;
+    // 되돌리기 기록이 없는 저장(다시 계산한 이름)도 ‘최근 바뀐 행’에는 든다
+    setLastRows(new Set(done.rows.map((r) => r.n)));
     if (n > 1) setVf({ st: '', rule: '', recent: true });
-    afterEdit(`자동 수정 ${n}건 적용${still ? ` · ${still}건은 아직 오류` : ''}${skipNote(done.skipped)}${total > picked.length ? ` · ${total - picked.length}건은 고르지 않아 그대로` : ''}`);
+    afterEdit(`자동 수정 ${n}건 적용${still ? ` · ${still}건은 아직 오류` : ''}${skipNote(done.skipped)}${total > picked.length ? ` · ${total - picked.length}건은 고르지 않아 그대로` : ''}`, !picked.every((i) => i.send));
   };
   const openFr = () => {
     if (!canWrite) return roToast();

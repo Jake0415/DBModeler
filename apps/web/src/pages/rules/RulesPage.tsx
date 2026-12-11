@@ -10,10 +10,12 @@ import { Link, Navigate, useBlocker, useLocation, useNavigate } from 'react-rout
 import { POLICY_RULE_FIELDS, defaultPolicyBody, policySavedText, type ApiError, type FieldRule, type PolicyBody, type PolicyRuleKind } from '@neodb/domain';
 import { POL_KIND_NAME, offRules, policyChanges, policyConflicts, policyRule, type PolicyChange, type RulePolicy } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
+import { useIdempotency } from '../../lib/idempotency';
 import { accessFor } from '../../session/access';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
+import { identityEpochNow } from '../../session/sessionIdentity';
 import { leaveNeedsConfirm } from '../../session/sessionExit';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { Icon } from '../../shell/icons';
@@ -21,7 +23,7 @@ import { DictTabs } from '../../shell/PageGuide';
 import { useToast } from '../../shell/Toast';
 import { DICT_NEED } from '../dictionary/DictionaryPage';
 import { useDocTitle } from '../useDocTitle';
-import { NO_EDIT, ProposeDialog, SaveDialog } from './Dialogs';
+import { NO_EDIT, ProposeDialog, SaveDialog, type SentProposal } from './Dialogs';
 import { RuleTable } from './RuleTable';
 import { Exclusions, History, ModelInput, Naming, Proposals, Suffixes } from './Sections';
 import { RP_KEY, currentKey, getVersion, unwrap, useRulePolicy, type PolicyError } from './policyPort';
@@ -125,6 +127,9 @@ function Body({ cur, onAuth }: { cur: RulePolicy; onAuth(r: { status: number; er
   const [secHl, setSecHl] = useState<string | null>(null);
   const [saving, setSaving] = useState<PolicyBody | null>(null);
   const [proposing, setProposing] = useState<{ k: PolicyRuleKind; f: string } | null>(null);
+  /** 창을 닫았다 다시 열어도 이어지게 — 영향 확인의 멱등 키 · 결과를 모르는 제안(규칙마다) */
+  const impactIdem = useIdempotency();
+  const sentProps = useRef(new Map<string, SentProposal>());
   /** 다음 그림 뒤에 할 일(포커스 · 스크롤) */
   const after = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
@@ -287,7 +292,11 @@ function Body({ cur, onAuth }: { cur: RulePolicy; onAuth(r: { status: number; er
                   <Changes list={policyChanges(base.body, newer.body)} />
                   {both.length ? <div>둘 다 바꾼 규칙: {both.join(', ')} — 이어서 고치면 내 값이 남습니다</div> : null}
                   <div className="flex u-gap-8 u-mt-8">
-                    <button type="button" className="btn sm" id="r-rebase" onClick={() => setHeld({ base: newer, draft: V.rebase(base.body, draft, newer.body) })}>
+                    <button type="button" className="btn sm" id="r-rebase" onClick={() => {
+                        setHeld({ base: newer, draft: V.rebase(base.body, draft, newer.body) });
+                        if (both.length) toast(`둘 다 바꾼 규칙은 내 값으로 남겼습니다 — ${both.join(', ')}`, 'info');
+                      }}
+                    >
                       v{newer.ver}에 이어서 고치기
                     </button>
                     <button type="button" className="btn sm ghost" id="r-drop" onClick={drop}>
@@ -473,6 +482,7 @@ function Body({ cur, onAuth }: { cur: RulePolicy; onAuth(r: { status: number; er
       ) : null}
       {saving ? (
         <SaveDialog
+          idem={impactIdem}
           base={base}
           body={saving}
           changes={policyChanges(base.body, saving)}
@@ -496,7 +506,7 @@ function Body({ cur, onAuth }: { cur: RulePolicy; onAuth(r: { status: number; er
           onAuth={onAuth}
         />
       ) : null}
-      {proposing ? <ProposeDialog {...proposing} body={cur.body} onClose={() => setProposing(null)} onAuth={onAuth} /> : null}
+      {proposing ? <ProposeDialog {...proposing} epoch={identityEpochNow()} sentBox={sentProps.current} body={cur.body} onClose={() => setProposing(null)} onAuth={onAuth} /> : null}
       {blocker.state === 'blocked' ? (
         <ConfirmDialog
           title="저장하지 않은 변경"

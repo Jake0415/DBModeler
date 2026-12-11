@@ -55,6 +55,44 @@ describe('본문 정리 · 이어 붙이기', () => {
     expect(R.bothChanged(base, mine, next)).toEqual(['단어 · 단어 영문약어명']);
     expect(base).toEqual(defaultPolicyBody());
   });
+  it('분류어는 행별로 — 다른 사람이 고치거나 더하거나 지운 행을 되돌리지 않는다', () => {
+    const base = defaultPolicyBody();
+    const sfx = (fn: (rows: Array<{ w: string; a: string }>) => Array<{ w: string; a: string }>) => bodyWith((x) => (x.model.entitySuffix = fn(x.model.entitySuffix)));
+    const mine = sfx((r) => [...r.map((x) => (x.w === '기본' ? { w: '기본', a: 'B' } : x)), { w: '집계', a: 'S' }]);
+    const next = sfx((r) => [...r.filter((x) => x.w !== '관계').map((x) => (x.w === '이력' ? { w: '이력', a: 'HS' } : x)), { w: '로그', a: 'L' }]);
+    expect(R.rebase(base, mine, next).model.entitySuffix).toEqual([
+      { w: '기본', a: 'B' }, { w: '내역', a: 'D' }, { w: '이력', a: 'HS' }, { w: '정보', a: 'I' }, { w: '로그', a: 'L' }, { w: '집계', a: 'S' },
+    ]);
+    expect(R.bothChanged(base, mine, next)).toEqual([]);
+    // 같은 행을 둘 다 바꿈 — 내 값을 남기고 그 행을 알린다
+    const other = sfx((r) => r.map((x) => (x.w === '기본' ? { w: '기본', a: 'Z' } : x)));
+    expect(R.rebase(base, mine, other).model.entitySuffix[0]).toEqual({ w: '기본', a: 'B' });
+    expect(R.bothChanged(base, mine, other)).toEqual(['엔터티 분류어 ‘기본’']);
+    // 내가 지운 행을 남이 고침 · 남이 지운 행을 내가 고침
+    const gone = sfx((r) => r.filter((x) => x.w !== '기본'));
+    expect(R.rebase(base, gone, other).model.entitySuffix.map((x) => x.w)).not.toContain('기본');
+    expect(R.bothChanged(base, gone, other)).toEqual(['엔터티 분류어 ‘기본’']);
+    expect(R.rebase(base, mine, gone).model.entitySuffix).toContainEqual({ w: '기본', a: 'B' });
+    expect(R.bothChanged(base, mine, gone)).toEqual(['엔터티 분류어 ‘기본’']);
+    // 둘이 똑같이 바꿨으면 충돌이 아니다 · 덜 쓴 줄은 남는다
+    expect(R.bothChanged(base, mine, mine)).toEqual([]);
+    expect(R.rebase(base, sfx((r) => [...r, { w: '', a: '' }]), next).model.entitySuffix.at(-1)).toEqual({ w: '', a: '' });
+  });
+  it('허용 문자 · 특수문자도 내가 켜고 끈 것만', () => {
+    const base = defaultPolicyBody();
+    const mine = bodyWith((x) => {
+      x.fields.term.abbr.special = ['_', '#'];
+      x.fields.word.abbr.chars = ['upper'];
+    });
+    const next = bodyWith((x) => {
+      x.fields.term.abbr.special = ['_', '-'];
+      x.fields.word.abbr.chars = ['upper', 'lower', 'digit'];
+    });
+    const out = R.rebase(base, mine, next);
+    expect(out.fields.term.abbr.special).toEqual(['_', '-', '#']);
+    expect(out.fields.word.abbr.chars).toEqual(['upper', 'lower']);
+    expect(R.bothChanged(base, mine, next)).toEqual([]);
+  });
   it('기본값에서 저장한 적이 없으면 시각 · 변경자 대신', () => {
     expect(R.whenText({ at: null, by: null })).toBe('적용 — · 공통표준 기본값');
     expect(R.whenText({ at: '2026-12-01T00:30:00Z', by: { id: 'x', name: '이데이터' } })).toMatch(/^적용 2026-\d\d-\d\d \d\d:\d\d · 이데이터$/);

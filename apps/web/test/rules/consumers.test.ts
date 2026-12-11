@@ -8,7 +8,7 @@ import { addEntity, liveItems, transactAtomic } from '@neodb/model-doc';
 import { policyOf } from '@neodb/rules';
 import { modelCheck } from '../../src/pages/model-confirm/modelCheckPort';
 import { preOk, suggestFix } from '../../src/pages/excel-import/review';
-import { COUNTS, batchOf, fakeBatches, rowOf } from '../dictBatchServer';
+import { COUNTS, batchOf, fakeBatches, rowOf, sentTo } from '../dictBatchServer';
 import { meOf } from '../fixtures';
 import { renderConfirm } from '../modelConfirmHarness';
 import { fakeVersions } from '../modelVersionsServer';
@@ -83,5 +83,45 @@ describe('사전 엑셀 검토 — 도메인 이름의 소수점 기호', () => 
     f.state.batch = batchOf({ kind: 'domain', status: 'ready', counts: { ...COUNTS, err: 1 } });
     renderApp('/excel-import?resume=b-new', withRules(f.responder, r));
     await waitFor(() => expect(document.body.textContent).toContain('금액N18_2'));
+  });
+  /** 서버처럼 — 계산 칸은 건너뛰고, 도메인명은 판정할 때 다시 계산한다 */
+  const openDomain = async () => {
+    const me = meOf('tmod');
+    const r = rulesServer(me, { policies: [pol(3), pol(4, bodyWith((b) => (b.naming.scaleSep = '_')))] });
+    const f = fakeBatches(me);
+    f.rows = [row()];
+    f.state.batch = batchOf({ kind: 'domain', status: 'ready', counts: { ...COUNTS, err: 1 } });
+    f.skip = (e) => (e.values && 'name' in e.values ? '계산 칸은 고치지 않습니다' : null);
+    f.judge = (n) => ({ ...n, values: { ...n.values, name: '금액N18_2' }, st: 'new', rule: null, bad: null, why: '신규' });
+    renderApp('/excel-import?resume=b-new', withRules(f.responder, r));
+    await waitFor(() => expect($('#pn-sug')?.textContent).toContain('금액N18_2'));
+    const bodies = () => sentTo(f, 'POST', /\/fixes$/).map((s) => s.body as { preview?: boolean; edits: unknown[] });
+    return { f, bodies };
+  };
+  it('[제안 적용] — 이름 칸이 아니라 이름을 다시 계산하는 칸을 보내 실제로 저장된다', async () => {
+    const { f, bodies } = await openDomain();
+    await waitFor(() => expect($('#pn-sug')!.textContent).toContain('검사: 통과'));
+    fireEvent.click($('#apply-fix')!);
+    await waitFor(() => expect($('#toasts')!.textContent).toContain('보정했습니다'));
+    const saved = bodies().filter((b) => !b.preview);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.edits).toEqual([{ n: 1, values: { dg: '금액' } }]);
+    expect(f.rows[0]!.values.name).toBe('금액N18_2');
+    await waitFor(() => expect($('#grid-body')!.textContent).toContain('금액N18_2'));
+    // 다시 계산한 이름은 되돌릴 수 없다 — [실행 취소]를 내지 않는다
+    expect($('#toasts')!.textContent).not.toContain('실행 취소');
+  });
+  it('자동 수정 — 미리보기 · 저장', async () => {
+    const { f, bodies } = await openDomain();
+    fireEvent.click($('#auto-all')!);
+    await waitFor(() => expect($('#auto-body')?.textContent).toContain('금액N18_2'));
+    fireEvent.click($('#auto-go')!);
+    await waitFor(() => expect($('#toasts')!.textContent).toContain('자동 수정 1건 적용'));
+    expect(bodies().filter((b) => !b.preview)[0]!.edits).toEqual([{ n: 1, values: { dg: '금액' } }]);
+    expect(f.rows[0]!.values.name).toBe('금액N18_2');
+  });
+  it('이미 있는 항목의 쉼표 이름은 바꾸라고 하지 않는다', () => {
+    const had = { ...row(), itemId: 'D-1', values: { ...row().values, name: '금액N18,2' } };
+    expect(suggestFix('domain', had, under)).toBeNull();
   });
 });

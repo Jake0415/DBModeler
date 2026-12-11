@@ -68,17 +68,51 @@ export function bodyError(b: PolicyBody): string | null {
 
 type Raw = Record<string, unknown>;
 const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
-function pick(base: unknown, mine: unknown, next: unknown): unknown {
-  if (isObj(base) && isObj(mine) && isObj(next)) return Object.fromEntries(Object.keys(next).map((k) => [k, pick(base[k], mine[k], next[k])]));
-  return JSON.stringify(mine) === JSON.stringify(base) ? next : mine;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+type Sfx = PolicyBody['model']['entitySuffix'];
+const abbrOf = (rows: Sfx, w: string): string | undefined => rows.find((x) => x.w === w)?.a;
+
+/** 분류어 — 행(분류어 이름)마다 내가 고치거나 더하거나 지운 것만 얹는다. 덜 쓴 줄 · 겹쳐 쓴 줄은 그대로 남긴다 */
+function pickSuffixes(base: Sfx, mine: Sfx, next: Sfx): Sfx {
+  const touched = (w: string) => abbrOf(base, w) !== abbrOf(mine, w);
+  const out = next.flatMap((x) => (touched(x.w) ? mine.filter((m) => m.w === x.w) : [x]));
+  for (const m of mine) if (!out.includes(m) && (!m.w || touched(m.w) || mine.filter((x) => x.w === m.w).length > 1) && !(abbrOf(out, m.w) === m.a && m.w)) out.push(m);
+  return out;
 }
-/** 다른 사람이 저장한 새 기준(next) 위에 내가 고친 칸(base → mine)만 얹는다 */
+/** 허용 문자 · 특수문자 — 내가 켠 것 · 끈 것만 */
+function pickSet(base: readonly unknown[], mine: readonly unknown[], next: readonly unknown[]): unknown[] {
+  const out = [...next.filter((x) => mine.includes(x) || !base.includes(x)), ...mine.filter((x) => !base.includes(x) && !next.includes(x))];
+  return out.every((x) => CHAR_ORDER.includes(x)) ? CHAR_ORDER.filter((x) => out.includes(x)) : out;
+}
+const CHAR_ORDER: readonly unknown[] = CHARS.map(([c]) => c);
+
+function pick(base: unknown, mine: unknown, next: unknown): unknown {
+  if (isObj(base) && isObj(mine) && isObj(next)) return Object.fromEntries(Object.keys(next).map((k) => [k, k === 'entitySuffix' ? pickSuffixes(base[k] as Sfx, mine[k] as Sfx, next[k] as Sfx) : pick(base[k], mine[k], next[k])]));
+  if (Array.isArray(base) && Array.isArray(mine) && Array.isArray(next)) return pickSet(base, mine, next);
+  return same(mine, base) ? next : mine;
+}
+/** 다른 사람이 저장한 새 기준(next) 위에 내가 고친 칸 · 행(base → mine)만 얹는다 */
 export const rebase = (base: PolicyBody, mine: PolicyBody, next: PolicyBody): PolicyBody => structuredClone(pick(base, mine, next)) as PolicyBody;
 
-/** 나와 다른 사람이 함께 고친 규칙 이름 */
+/** 같은 칸을 서로 다르게 고쳤나 */
+function clash(base: unknown, mine: unknown, next: unknown): boolean {
+  if (isObj(base) && isObj(mine) && isObj(next)) return Object.keys(next).some((k) => clash(base[k], mine[k], next[k]));
+  if (Array.isArray(base) && Array.isArray(mine) && Array.isArray(next)) return false;
+  return !same(base, mine) && !same(base, next) && !same(mine, next);
+}
+/** 나와 다른 사람이 같은 칸 · 같은 분류어 행을 서로 다르게 고친 규칙 이름 — 이어서 고치면 내 값이 남는다 */
 export function bothChanged(base: PolicyBody, mine: PolicyBody, next: PolicyBody): string[] {
-  const theirs = new Set(policyChanges(base, next).map((c) => c.label));
-  return policyChanges(base, mine).map((c) => c.label).filter((l) => theirs.has(l));
+  const theirs = policyChanges(base, next);
+  return policyChanges(base, mine).flatMap((c) => {
+    const t = theirs.find((x) => x.label === c.label);
+    if (!t) return [];
+    if (c.k === 'sfx') {
+      const [b, m, n] = [base, mine, next].map((p) => p.model.entitySuffix) as [Sfx, Sfx, Sfx];
+      return [...new Set([...b, ...m, ...n].map((x) => x.w))].filter((w) => w && clash(abbrOf(b, w), abbrOf(m, w), abbrOf(n, w))).map((w) => `엔터티 분류어 ‘${w}’`);
+    }
+    const hit = c.k === 'naming' || c.k === 'input' ? c.to !== t.to : clash(policyRule(base, c.k, c.f), policyRule(mine, c.k, c.f), policyRule(next, c.k, c.f));
+    return hit ? [c.label] : [];
+  });
 }
 
 /* ---------- 글 ---------- */

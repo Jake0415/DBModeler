@@ -69,8 +69,8 @@ export interface ConfirmCtl {
 /** 판정한 대상 — 신청할 대상(submitTarget)과 같아야 보낸다 */
 export interface JudgeTarget { areaId: string; ver: number; seq: number }
 export interface JudgeNow {
-  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 */
-  state: JudgeState | 'off' | 'moved' | 'stopped';
+  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 · policy = 저장된 검수 기준을 읽지 못함 */
+  state: JudgeState | 'off' | 'moved' | 'stopped' | 'policy';
   /** 그 판정으로 계산한 검증 항목 — ready · off가 아니면 null */
   items: ModelCheckItem[] | null;
   /** 판정을 시작할 때 고정한 대상 */
@@ -201,8 +201,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   };
   // 신청 직전 판정(TPG6F02-02 — 목업 1511: 패널과 제출 직전 판정이 같아야 한다): 지금 화면 값(영역 · 버전 · 순번 · 작업본)으로 다시 읽고,
   // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
-  const now = useRef({ host, judgeOn, judgeKey, check, policy });
-  now.current = { host, judgeOn, judgeKey, check, policy };
+  const now = useRef({ host, judgeOn, judgeKey, check });
+  now.current = { host, judgeOn, judgeKey, check };
   const judgeNow = useCallback(
     async (alive: () => boolean = () => true): Promise<JudgeNow> => {
       // 대상 고정 — 이 값으로 읽고, 이 값의 캐시 키에만 쓴다(순번 N의 결과를 N+1 키에 쓰지 않는다)
@@ -213,7 +213,13 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
         const h = now.current.host;
         return h.areaId === target.areaId && h.ver === target.ver && h.save.serverSeq === target.seq;
       };
-      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: h0.items, judge: null, dbms: h0.dbms ?? null, phys: h0.sync?.base ?? null, policy: now.current.policy }), target };
+      // 검수 기준을 지금 다시 읽는다 — 기본값 · 읽어 둔 값으로 신청을 판단하지 않는다
+      const read = await readPolicy();
+      if (!alive()) return { state: 'stopped', items: null, target };
+      if (read.isError || !read.data) return { state: 'policy', items: null, target };
+      if (!same()) return { state: 'moved', items: null, target };
+      const pol = checkPolicyOf(read.data);
+      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: now.current.host.items, judge: null, dbms: h0.dbms ?? null, phys: now.current.host.sync?.base ?? null, policy: pol }), target };
       let l: JudgeList | null = null;
       let state: JudgeState = 'failed';
       for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
@@ -229,9 +235,9 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
       }
       const h = now.current.host;
       const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items, h.gone) : null;
-      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: now.current.policy }) : null, target };
+      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: pol }) : null, target };
     },
-    [api, qc],
+    [api, qc, readPolicy],
   );
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });

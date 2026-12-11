@@ -4,7 +4,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { POLICY_LIMITS, type ApiError, type PolicyBody, type PolicyRuleKind } from '@neodb/domain';
 import { POL_FIELD_NAME, POL_KIND_NAME, policyChanges, policyConflicts, policyRule, ruleText, type PolicyChange, type PolicyConflict, type RulePolicy } from '@neodb/rules';
 import { useApi } from '../../context';
-import { useIdempotency } from '../../lib/idempotency';
+import { idemInProgress, idemOutcome, newIdemKey, type useIdempotency } from '../../lib/idempotency';
+import { actorRefused } from '../../session/actor';
+import { identityEpochNow } from '../../session/sessionIdentity';
 import { failureSentence } from '../../session/failure';
 import { Dialog } from '../../shell/Dialog';
 import { useToast } from '../../shell/Toast';
@@ -13,16 +15,21 @@ import { IMPACT_POLL, RP_KEY, getImpact, getPolicy, propose, savePolicy, startIm
 export const NO_EDIT = '저장하지 않았습니다. 검수 기준은 DA · Admin만 고칠 수 있습니다';
 /** 영향 작업을 읽다가 잠깐 끊겨도 다시 읽는 횟수 */
 const READ_TRIES = 3;
+/** 앞 요청이 처리 중일 때 같은 키로 다시 묻는 횟수 */
+const START_TRIES = 10;
 
 type Failure = { status: number; error: ApiError };
 /** 거절(4xx)은 서버 문구, 결과를 모르는 실패는 공통 문구 */
 export const failText = (head: string, r: Failure): string => (r.status >= 400 && r.status < 500 ? r.error.message : failureSentence(head, r.error));
 const IMPACT_FAIL = '영향을 확인하지 못했습니다';
 const SEND_FAIL = '제안을 보내지 못했습니다';
+const SEND_UNCLEAR = '제안 결과를 확인하지 못했습니다';
 
 /* ---------- 저장 확인 ---------- */
 
 export interface SaveDialogProps {
+  /** 영향 확인의 멱등 키 — 결과를 모르면 같은 본문에 같은 키(창을 닫아도 페이지가 든다) */
+  idem: ReturnType<typeof useIdempotency>;
   base: RulePolicy;
   /** 보낼 본문 */
   body: PolicyBody;
@@ -39,7 +46,7 @@ export interface SaveDialogProps {
 export function SaveDialog(p: SaveDialogProps) {
   const api = useApi();
   const toast = useToast();
-  const idem = useIdempotency();
+  const { idem } = p;
   const [imp, setImp] = useState<PolicyImpact | null>(null);
   const [fail, setFail] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -60,9 +67,19 @@ export function SaveDialog(p: SaveDialogProps) {
       const bad = (r: Failure) => {
         if (!ctl.signal.aborted && !props.current.onAuth(r)) setFail(failText(IMPACT_FAIL, r));
       };
-      const started = await startImpact(api, body, idem.key(JSON.stringify([base.ver, body])), ctl.signal);
-      idem.settle(started);
-      if (!started.ok) return bad(started);
+      const send = async () => {
+        const r = await startImpact(api, body, idem.key(JSON.stringify([base.ver, body])), ctl.signal);
+        idem.settle(r);
+        return r;
+      };
+      let started = await send();
+      // 앞 요청을 서버가 아직 처리 중 — 같은 키로 이어 받는다
+      for (let i = 1; i < START_TRIES && idemInProgress(started); i++) {
+        await new Promise((r) => setTimeout(r, IMPACT_POLL.ms));
+        if (ctl.signal.aborted) return;
+        started = await send();
+      }
+      if (!started.ok) return idemInProgress(started) ? setFail(failureSentence(IMPACT_FAIL)) : bad(started);
       let cur = started.data, misses = 0;
       while (!ctl.signal.aborted) {
         if (cur.baseVer !== base.ver) return props.current.onStale('그사이 다른 사람이 검수 기준을 저장했습니다');
@@ -276,18 +293,45 @@ function Impact({ r }: { r: PolicyImpactResult }) {
 
 /* ---------- 기준 변경 제안 ---------- */
 
-export function ProposeDialog({ k, f, body, onClose, onAuth }: { k: PolicyRuleKind; f: string; body: PolicyBody; onClose(): void; onAuth(r: Failure): boolean }) {
+/** 보냈지만 결과가 확정되지 않은 제안(처리 중 · 응답 유실) — 확정될 때까지 이 본문 · 이 키로만 다시 보낸다 */
+export interface SentProposal { epoch: number; body: { k: PolicyRuleKind; f: string; want: string; why: string }; key: string }
+
+interface ProposeProps {
+  k: PolicyRuleKind;
+  f: string;
+  body: PolicyBody;
+  /** 창을 연 계정 정체 — 바뀐 뒤 온 결과는 알리지 않는다 */
+  epoch: number;
+  /** 결과를 모르는 제안(규칙마다) — 페이지가 든다 */
+  sentBox: Map<string, SentProposal>;
+  onClose(): void;
+  onAuth(r: Failure): boolean;
+}
+
+export function ProposeDialog({ k, f, body, epoch, sentBox, onClose, onAuth }: ProposeProps) {
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
-  const idem = useIdempotency();
-  const [want, setWant] = useState('');
-  const [why, setWhy] = useState('');
+  const slot = `${k}-${f}`;
+  const kept = sentBox.get(slot);
+  const first = kept && kept.epoch === identityEpochNow() ? kept : null;
+  const [sent, setSent] = useState<SentProposal | null>(first);
+  const [want, setWant] = useState(first?.body.want ?? '');
+  const [why, setWhy] = useState(first?.body.why ?? '');
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const openRef = useRef(true);
+  useEffect(() => {
+    openRef.current = true;
+    return () => {
+      openRef.current = false;
+    };
+  }, []);
+  /** 보내기 시작할 때부터 결과가 확정될 때까지 입력을 잠근다 */
+  const locked = busy || !!sent;
   const send = async () => {
     if (running.current) return;
-    const b = { k, f, want: want.trim(), why: why.trim() };
+    const b = sent?.body ?? { k, f, want: want.trim(), why: why.trim() };
     if (!b.want || !b.why) {
       toast('요청 내용과 사유를 입력하세요', 'danger');
       document.getElementById(b.want ? 'pp-y' : 'pp-w')?.focus();
@@ -295,16 +339,23 @@ export function ProposeDialog({ k, f, body, onClose, onAuth }: { k: PolicyRuleKi
     }
     running.current = true;
     setBusy(true);
-    const r = await propose(api, b, idem.key(JSON.stringify(b))).catch(() => null);
+    const one: SentProposal = sent ?? { epoch, body: b, key: newIdemKey() };
+    sentBox.set(slot, one);
+    const r = await propose(api, one.body, one.key).catch(() => null);
     running.current = false;
     setBusy(false);
-    if (r) idem.settle(r);
-    if (!r) return toast(failureSentence(SEND_FAIL), 'danger');
+    const unclear = !r || idemOutcome(r) === 'unclear';
+    if (!unclear) sentBox.delete(slot);
+    setSent(unclear ? one : null);
+    if (one.epoch !== identityEpochNow()) return void sentBox.delete(slot); // 기다리는 사이 계정이 바뀜
+    if (!r) return toast(failureSentence(SEND_UNCLEAR), 'danger');
     if (!r.ok) {
-      if (!onAuth(r)) toast(failText(SEND_FAIL, r), 'danger');
+      if (onAuth(r) || actorRefused(r)) return; // 행위자 거절은 셸이 다시 확인 · 안내
+      if (idemInProgress(r)) toast('제안을 처리하는 중입니다 — 잠시 뒤 [제안 보내기]를 다시 누르면 결과를 받습니다', 'info');
+      else toast(unclear ? failureSentence(SEND_UNCLEAR, r.error) : failText(SEND_FAIL, r), 'danger');
       return;
     }
-    onClose();
+    if (openRef.current) onClose();
     void qc.invalidateQueries({ queryKey: [...RP_KEY, 'proposals'] });
     toast(`${r.data.no} 제안을 보냈습니다 — 변경 제안에서 상태를 확인하세요`);
   };
@@ -332,11 +383,11 @@ export function ProposeDialog({ k, f, body, onClose, onAuth }: { k: PolicyRuleKi
       <p className="caption u-mt-0">현재: {ruleText(policyRule(body, k, f)!)}</p>
       <div className="field">
         <label htmlFor="pp-w">요청 내용 *</label>
-        <input className="input" id="pp-w" maxLength={POLICY_LIMITS.want} placeholder="예: 특수문자 - 허용 / 최대 8자" value={want} onChange={(e) => setWant(e.target.value)} />
+        <input className="input" id="pp-w" maxLength={POLICY_LIMITS.want} placeholder="예: 특수문자 - 허용 / 최대 8자" value={want} readOnly={locked} onChange={(e) => setWant(e.target.value)} />
       </div>
       <div className="field">
         <label htmlFor="pp-y">사유 *</label>
-        <textarea className="input" id="pp-y" rows={3} maxLength={POLICY_LIMITS.why} placeholder="예: 연계 시스템 컬럼명이 CUST-NO 형식이라 맞춰야 합니다" value={why} onChange={(e) => setWhy(e.target.value)} />
+        <textarea className="input" id="pp-y" rows={3} maxLength={POLICY_LIMITS.why} placeholder="예: 연계 시스템 컬럼명이 CUST-NO 형식이라 맞춰야 합니다" value={why} readOnly={locked} onChange={(e) => setWhy(e.target.value)} />
       </div>
       <div className="caption muted">DA가 검토합니다. 반영되면 검수 기준 버전이 올라가고 변경 이력에 남습니다.</div>
     </Dialog>
