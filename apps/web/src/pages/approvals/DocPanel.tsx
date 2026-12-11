@@ -39,6 +39,7 @@ import {
   type Marks,
   batchLines,
   batchOf,
+  canSeeBatch,
 } from './apprRules';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apprKeys } from './useAppr';
@@ -320,6 +321,24 @@ function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: Appr
             그대로 둠
           </button>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** 엑셀 일괄 문서 머리의 업로드 링크(목업 721줄 · BH-approvals-049) — 묶음을 볼 수 없는 사람에게는 이유만 */
+function BatchLink({ d, me, today }: { d: ApprovalDetail; me: Me; today: string }) {
+  const b = batchOf(d);
+  if (!b) return null;
+  return (
+    <div className="linkrow">
+      {canSeeBatch(d, me, today) ? (
+        <Link to={`/uploads?sel=${encodeURIComponent(b.id)}`}>
+          <Icon name="upload" />
+          업로드 {b.no}
+        </Link>
+      ) : (
+        <span className="caption muted">업로드 {b.no}: 원본 파일은 올린 사람과 DA만 볼 수 있습니다</span>
       )}
     </div>
   );
@@ -902,6 +921,7 @@ export function DocPanel(p: DocPanelProps) {
           {d.cc.length > 0 && ` · 참조 ${d.cc.join(', ')}`}
         </div>
         {info && <ModelLinkRow d={d} info={info} onDiff={() => setDiffOpen(true)} />}
+        <BatchLink d={d} me={p.me} today={p.today} />
       </div>
       <div className="rp-body">
         {d.type === 'dict' && d.step === 'done' && d.area && areaEdit && (

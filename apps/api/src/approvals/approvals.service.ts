@@ -3,7 +3,7 @@ import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
   APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
-  type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type ErrorCode, type ModelCheckGroup, type ReservationKey, type Step,
+  type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type ErrorCode, type ModelCheckGroup, type ModelCheckItem, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
   apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeyText,
@@ -62,6 +62,9 @@ export type ApprovalRecheckDto =
   | { rulesVer: number; model: { block: number; warn: number; groups: Record<ModelCheckGroup, { block: number; warn: number }>; rows: Array<Record<string, unknown>>; stdJudged: boolean; syncBasis: string } };
 /** 조회 재검사에 싣는 모델 문제 줄 상한(수는 block · warn · groups가 기준 — 조각 ApprovalRecheckModel.rows) */
 export const RECHECK_ROWS_MAX = 200;
+/** 조회 재검사에 실을 문제 줄 — ‘표준 연결 끊김’(attrGone)을 앞에 둔다(화면이 이 줄로 ‘신청 뒤 삭제된 표준 n건’을 세므로 상한에 잘리지 않게, BH-approvals-173) */
+export const recheckRows = (items: readonly ModelCheckItem[]): ModelCheckItem[] =>
+  [...items.filter((i) => i.code === 'attrGone'), ...items.filter((i) => i.code !== 'attrGone')].slice(0, RECHECK_ROWS_MAX);
 /** 공통표준 신청 문서의 상세에 싣는 항목 수(수만 건 — 전체 수는 n, 나머지는 commonBatchesListRows) */
 export const COMMON_ITEMS_MAX = 1000;
 export interface ApprovalDetailDto extends ApprovalSummaryDto, Partial<ApprovalModelFields> {
@@ -406,7 +409,7 @@ export class ApprovalsService {
       rulesVer: policy.ver,
       model: {
         block: sum('block'), warn: sum('warn'), groups,
-        rows: r.items.slice(0, RECHECK_ROWS_MAX).map((i) => ({ grp: i.grp, code: i.code, lvl: i.lvl, e: i.e ?? null, en: i.en ?? null, ai: i.ai ?? null, a: i.a ?? null, msg: i.msg, ...(i.sync !== undefined ? { sync: i.sync } : {}), ...(i.rel !== undefined ? { rel: i.rel } : {}) })),
+        rows: recheckRows(r.items).map((i) => ({ grp: i.grp, code: i.code, lvl: i.lvl, e: i.e ?? null, en: i.en ?? null, ai: i.ai ?? null, a: i.a ?? null, msg: i.msg, ...(i.sync !== undefined ? { sync: i.sync } : {}), ...(i.rel !== undefined ? { rel: i.rel } : {}) })),
         stdJudged: r.stdJudged, syncBasis: r.syncBasis,
       },
     };

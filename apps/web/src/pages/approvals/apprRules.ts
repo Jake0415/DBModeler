@@ -26,6 +26,8 @@ export interface ApprBatchRef {
   sub: { new: number; chg: number; pick: number; conflict: number; unuse: number; hold: number; ex: number };
 }
 export const batchOf = (d: object | null | undefined): ApprBatchRef | null => (d ? ((d as { batch?: ApprBatchRef | null }).batch ?? null) : null);
+/** 업로드 묶음(원본 · 반영본)을 볼 수 있나 — 올린 사람(= 신청자) 또는 excel.viewall(DA). 서버 dict-batch.sql과 같은 조건(BH-approvals-049) */
+export const canSeeBatch = (d: Pick<ApprovalDetail, 'req'>, me: Me, today: string): boolean => d.req === me.id || canNow(me, 'excel.viewall', today);
 /** 보완해서 다시 신청 — 엑셀 일괄 문서는 그 묶음 [이어서 작업](목업 715 · 949줄), 바구니 문서는 사전 redo */
 export const dictRedoHref = (d: Pick<ApprovalDetail, 'id'> & object): string => {
   const b = batchOf(d);

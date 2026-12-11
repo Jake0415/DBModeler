@@ -4,19 +4,28 @@
 //   제품이 아직 못 하는 행은 단언을 약하게 바꾸지 않고 본문 첫 줄 test.fixme(이유)로 둔다(F-837 분류: ‘제품 결함’ / ‘P3 미룸’).
 // - 실제 API · 실제 DB. 파일 시작에 worktree DB를 시드 TEMPLATE으로 되돌린다(behaviors = chromium-db 프로젝트, 차례로).
 // - 시험 자료는 API로만 만든다(DB 직접 쓰기 없음): tmod 신청 → 결재선 승인 → 반영, 사용처는 엑셀 정의서 가져오기(새 영역).
-import type { ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
+import { readyBatch, submitApi } from '../fixtures/dict-batch-data';
+import { WORD_HEAD, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { acct, apiLogin, expect, gotoIdle, importModel, makeSystem, ok, pageAs, requestDict, search, toastWith, waitUsage, type Found, type Item } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
+import { collabEnvProblem, startFixedCollab } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 
 // afterAll은 등록 순서대로 돈다 — 워커 종료를 DB 복원(resetScenarioBeforeAll)보다 먼저 등록한다(ddl-ms-g6b15 방식, TP3031-04)
 let worker: ChildProcess | null = null;
-test.afterAll('가져오기 워커 끄기', () => {
+let collab: CollabHandle | null = null;
+test.afterAll('가져오기 워커 · collab 끄기', async () => {
+  const h = collab;
+  collab = null;
+  await stopCollab(h);
   stopImportWorker(worker);
   worker = null;
 });
@@ -35,6 +44,8 @@ const AREA1 = '삼공비사용처';
 const AREA2 = '삼공비확정';
 const AREA3 = '삼공비통계'; // 172 — 확정 신청 → DA 승인 → 업무 검토 단계
 const ENT = { phys: 'SGB_USE', name: '삼공비사용' };
+/** 확정 신청할 수 있게(모델 검증 — 정의 · 설명 · PK) 채우는 칸 */
+const DEF = { pk_yn: 'Y', required: 'Y', table_description: 'P3COVB 시험 엔터티', description: 'P3COVB 시험 속성' };
 const NS_N = 12; // 표준 맞추기 일괄 요약(10건 이상 — BH-standardize-056)
 const P3 = (why: string) => test.fixme(true, `F-837 P3 미룸: ${why}`);
 const DEFECT = (why: string) => test.fixme(true, `F-837 제품 결함: ${why}`);
@@ -43,6 +54,8 @@ let ids: Record<string, Found> = {};
 let area1 = '';
 let area2 = '';
 let area3 = '';
+let excelFinal = '';
+let excelDa = '';
 const find = (name: string) => {
   const f = ids[name];
   if (!f) throw new Error(`시험 자료 없음: ${name}`);
@@ -52,14 +65,18 @@ const base = () => test.info().project.use.baseURL!;
 
 test.beforeAll(async () => {
   test.setTimeout(300_000);
-  const dom = (await search(base(), '', '&kind=domain&src=common'))[0]?.name;
-  if (!dom) throw new Error('공통 도메인이 없다');
+  const dom = '명V20'; // 가져오는 컬럼(VARCHAR2 20)과 같은 규격 — 확정 신청의 표준 판정을 넘기려고
+  if (!(await search(base(), dom, '&kind=domain&src=common')).some((x) => x.name === dom)) throw new Error(`공통 도메인 ${dom}이 없다`);
   const word = (k: string, w: { name: string; abbr: string }): Item => ({ key: k, kind: 'word', op: 'add', name: w.name, abbr: w.abbr });
   const term = (k: string, t: { name: string; abbr: string }, parts: string[]): Item => ({ key: k, kind: 'term', op: 'add', name: t.name, abbr: t.abbr, dom, parts });
   await requestDict(base(), 'P3COVB 단어', [word('a', WA), word('g', WG), word('h', WH)]);
   await requestDict(base(), 'P3COVB 용어', [term('u', TU, [WG.name, WH.name]), term('v', TU2, [WH.name, WG.name]), term('w', TU3, [WA.name, WG.name])]);
   ids = Object.fromEntries((await search(base(), M, '&src=org')).map((f) => [f.name, f]));
   worker = await startImportWorker();
+  // 확정 신청은 공동 편집 서버(collab)에서 제출 사본을 받는다
+  const envProblem = collabEnvProblem();
+  expect(envProblem, envProblem ?? '').toBeNull();
+  collab = await startFixedCollab();
   await makeSystem(base(), SYS, '통합ERP');
   const col = (c: string, cl: string) => ({ table_name: ENT.phys, table_logical_name: ENT.name, column_name: c, column_logical_name: cl, data_type: 'VARCHAR2(20)' });
   area1 = await importModel(base(), SYS, AREA1, [
@@ -68,10 +85,33 @@ test.beforeAll(async () => {
     // 사전에 없는 이름(미준수) — 표준 맞추기 일괄 처리 대상
     ...Array.from({ length: NS_N }, (_, i) => col(`SGB_NS${String(i).padStart(2, '0')}`, `삼공비미등록${String.fromCharCode(0xac00 + i * 28)}값`)),
   ]);
-  area2 = await importModel(base(), SYS, AREA2, [{ table_name: 'SGB_CF', table_logical_name: '삼공비확정', column_name: TU2.abbr, column_logical_name: TU2.name, data_type: 'VARCHAR2(20)' }]);
-  area3 = await importModel(base(), SYS, AREA3, [{ table_name: 'SGB_ST', table_logical_name: '삼공비통계', column_name: TU3.abbr, column_logical_name: TU3.name, data_type: 'VARCHAR2(20)' }]);
+  area2 = await importModel(base(), SYS, AREA2, [{ table_name: 'SGB_CF', table_logical_name: '삼공비확정', column_name: TU2.abbr, column_logical_name: TU2.name, data_type: 'VARCHAR2', length: '20', ...DEF }]);
+  area3 = await importModel(base(), SYS, AREA3, [{ table_name: 'SGB_ST', table_logical_name: '삼공비통계', column_name: TU3.abbr, column_logical_name: TU3.name, data_type: 'VARCHAR2', length: '20', ...DEF }]);
   for (const t of [TU, TU2, TU3]) await waitUsage(base(), find(t.name));
+  // 엑셀 일괄 문서 둘 — tmod이 올려 신청. 최종 승인이 있는 것(049 — 결재선의 town도 본다) · 없는 것(122 — DA 승인으로 반영, 결재선은 낼 때 굳는다)
+  const m = await apiLogin(base(), 'tmod');
+  const excel = async (tail: string, abbr: string) => submitApi(m, (await readyBatch(m, 'word', `P3COVB-${abbr}.xlsx`, await smallXlsx(WORD_HEAD, [[`${M}${tail}`, abbr, `${abbr} word`, '엑셀로 올린 단어']]))).id, `P3COVB 엑셀 ${tail}`);
+  try {
+    await finalDict(true);
+    excelFinal = await excel('엑셀가', 'SGBX');
+    await finalDict(false);
+    excelDa = await excel('엑셀나', 'SGBY');
+  } finally {
+    await m.dispose();
+    await finalDict(true);
+  }
 });
+
+/** 사전 신청 최종 승인 사용(설정 › 기관) */
+async function finalDict(on: boolean): Promise<void> {
+  const adm = await apiLogin(base(), 'tadm');
+  try {
+    const p = await ok<{ ver: number; selfAppr: boolean }>(await adm.get('/api/v1/approval-policy'), '결재 정책');
+    await ok(await adm.put('/api/v1/approval-policy', { headers: { 'If-Match': String(p.ver) }, data: { finalDict: on, selfAppr: p.selfAppr, why: 'P3COVB 시험 준비' } }), '결재 정책 저장');
+  } finally {
+    await adm.dispose();
+  }
+}
 
 // ── 화면 도우미 ──
 type Login = { login: (a: ReturnType<typeof acct>) => Promise<unknown> };
@@ -89,18 +129,41 @@ async function docTab(p: Page, name: string | RegExp) {
   await expect(t).toHaveAttribute('aria-selected', 'true');
   return docPanel(p).getByRole('tabpanel');
 }
-/** 엑셀 일괄 문서(사전 엑셀 일괄 SC-13 신청) — 결재함 전체 상자에서 type = excel 문서 */
-async function excelDoc(req: APIRequestContext): Promise<{ id: string; upload: string; req: string }> {
-  const l = await ok<{ items: Array<{ id: string; type: string; upload?: string; req: string }> }>(await req.get('/api/v1/approvals?box=all&limit=100'), '결재 문서 목록');
-  const d = l.items.find((x) => x.type === 'excel');
-  if (!d?.upload) throw new Error('엑셀 일괄 문서 없음 — 사전 엑셀 일괄(SC-13) 신청을 먼저 만들어야 한다');
-  return { id: d.id, upload: d.upload, req: d.req };
+/** 엑셀 일괄 문서(사전 엑셀 일괄 SC-13 신청)의 신청자 · 업로드 묶음 */
+async function excelDoc(req: APIRequestContext, id: string): Promise<{ id: string; upload: string; uploadId: string; req: string }> {
+  const d = await ok<{ req: string; batch?: { id: string; no: string } | null }>(await req.get(`/api/v1/approvals/${id}`), '엑셀 일괄 문서');
+  if (!d.batch) throw new Error(`${id}: 업로드 묶음이 없다`);
+  return { id, upload: d.batch.no, uploadId: d.batch.id, req: d.req };
 }
 async function versionsOf(req: APIRequestContext, area: string): Promise<Array<{ ver: number; rev: number; state: string }>> {
   return (await ok<{ items: Array<{ ver: number; rev: number; state: string }> }>(await req.get(`/api/v1/areas/${area}/versions`), '버전 목록')).items;
 }
+/** 표준 맞추기(API) — 작업 버전의 ‘사전에 있음’(okapply) 속성에 그 용어를 적용(조회 → 미리보기 → 적용). 가져온 속성은 이걸 거쳐야 확정 검증의 표준 판정을 통과한다 */
+async function alignArea(req: APIRequestContext, area: string): Promise<void> {
+  const v = (await versionsOf(req, area)).find((x) => x.state === 'edit');
+  if (!v) throw new Error(`작업 버전 없음: ${area}`);
+  const path = `/api/v1/areas/${area}/versions/${v.ver}/std-align`;
+  type Row = { itemId: string; kind: string; st: string; termId: string | null; proposal?: { termId?: string } | null };
+  // 목록은 worker 판정 투영이 그 영역을 돈 뒤에 채워진다 — 행이 잡힐 때까지 기다린다(60초 상한)
+  let all: Row[] = [];
+  let rows: Row[] = [];
+  for (let i = 0; i < 60 && !rows.length; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1_000));
+    all = (await ok<{ items: Row[] }>(await req.get(`${path}?limit=200`), '표준 맞추기 목록')).items;
+    rows = all.filter((r) => r.kind === 'attr' && r.st === 'okapply');
+  }
+  if (!rows.length) throw new Error(`표준 맞추기: 60초 뒤에도 ‘사전에 있음’ 속성 없음(${area}) — ${JSON.stringify(all).slice(0, 600)}`);
+  const picks = rows.map((r) => ({ itemId: r.itemId, kind: r.kind, action: 'apply_term', termId: r.termId ?? r.proposal?.termId }));
+  const pv = await ok<{ basis: unknown; changes: Array<{ itemId: string; was: unknown }> }>(await req.post(`${path}/preview`, { data: { picks } }), '표준 맞추기 미리보기');
+  const was = new Map(pv.changes.map((c) => [c.itemId, c.was]));
+  await ok(
+    await req.post(`${path}/apply`, { headers: { 'idempotency-key': randomUUID() }, data: { basis: pv.basis, picks: picks.map((p) => ({ ...p, was: was.get(p.itemId) })) } }),
+    '표준 맞추기 적용',
+  );
+}
 /** 작업 버전 확정 신청(API) — 반환 = 결재 문서 id */
 async function submitArea(req: APIRequestContext, area: string, why: string): Promise<string> {
+  await alignArea(req, area);
   const post = async (seq: number) => {
     const v = (await versionsOf(req, area)).find((x) => x.state === 'edit')!;
     return req.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: why, why } });
@@ -116,7 +179,6 @@ async function submitArea(req: APIRequestContext, area: string, why: string): Pr
 // ─────────────────────────── 결재함 ───────────────────────────
 test.describe('결재함', () => {
   test('[BH-approvals-005] ‘집계’ 박스 — tda · town · tadm에게 보이고 tmod · taud · tview는 숨김, 그 사람의 box=stats는 ‘내 신청’으로 열림', async ({ page, accountAuth }) => {
-    P3('집계 박스 — g6b-ledger G6B10(01-task-list MD-37 P3) · ApprovalsPage 머리 주석 ‘만들지 않음: 집계(P3)’');
     for (const id of ['tda', 'town', 'tadm']) {
       await open(page, accountAuth, id, '/approvals');
       await expect(boxBtn(page, 'stats'), `${id}에게 집계`).toBeVisible();
@@ -130,12 +192,11 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-049] 엑셀 일괄 문서 상세 머리 — 올린 사람 · DA에게는 ‘업로드 UP-…’ 링크(/uploads), 그 밖의 사람에게는 ‘원본 파일은 올린 사람과 DA만 볼 수 있습니다’', async ({ page, accountAuth }) => {
-    P3('엑셀 일괄 문서 — g6b-ledger G6B10(사전 엑셀 일괄 S-23 P3)');
     const da = await apiLogin(base(), 'tda');
-    const doc = await excelDoc(da).finally(() => da.dispose());
+    const doc = await excelDoc(da, excelFinal).finally(() => da.dispose());
     for (const id of [doc.req, 'tda']) {
       await open(page, accountAuth, id, `/approvals?doc=${doc.id}`);
-      await expect(docPanel(page).getByRole('link', { name: `업로드 ${doc.upload}` })).toHaveAttribute('href', new RegExp(`^/uploads.*${doc.upload}`));
+      await expect(docPanel(page).getByRole('link', { name: `업로드 ${doc.upload}` })).toHaveAttribute('href', `/uploads?sel=${doc.uploadId}`);
     }
     await open(page, accountAuth, 'town', `/approvals?doc=${doc.id}`);
     await expect(docPanel(page).getByRole('link', { name: /업로드 UP-/ })).toHaveCount(0);
@@ -143,9 +204,9 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-075] 엑셀 일괄 문서 항목 탭 — 고정 요약 ‘신규 · 변경 · 후보 확정 · 사용 중지 · 보류 · 제외’ 수 · 업로드 링크 · ‘기준본 …’이 항목 카드 위에', async ({ page, accountAuth }) => {
-    P3('엑셀 일괄 문서 — g6b-ledger G6B10(사전 엑셀 일괄 S-23 P3)');
+    P3('‘기준본 …’ — 결재 응답의 묶음 칸(ApprovalBatchRef)에 기준본(baselineId)이 없어 화면이 보일 수 없다(계약 필요). 나머지(숫자 · 업로드 링크 · 항목 카드 위)는 있다');
     const da = await apiLogin(base(), 'tda');
-    const doc = await excelDoc(da).finally(() => da.dispose());
+    const doc = await excelDoc(da, excelFinal).finally(() => da.dispose());
     await open(page, accountAuth, 'tda', `/approvals?doc=${doc.id}`);
     const pane = await docTab(page, /^항목/);
     for (const k of ['신규', '변경', '후보 확정', '사용 중지', '보류', '제외']) await expect(pane).toContainText(new RegExp(`${k}\\s*\\d+`));
@@ -158,13 +219,13 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-122] 엑셀 일괄 문서 반영 — 업로드 묶음 ‘반영됨’ · 알림 [반영본 내려받기](‘반영본_UP-….xlsx. 새 버전·ID가 들어간 편집용 엑셀’) · 신청자 알림 ‘엑셀 원본을 반영본으로 맞추세요’', async ({ page, accountAuth, browser }) => {
-    P3('엑셀 일괄 문서 반영 · 업로드 이력 · 알림 — g6b-ledger G6B10(S-23 P3) · 알림 묶음 P3');
     const da = await apiLogin(base(), 'tda');
-    const doc = await excelDoc(da).finally(() => da.dispose());
+    const doc = await excelDoc(da, excelDa).finally(() => da.dispose());
     await open(page, accountAuth, 'tda', `/approvals?doc=${doc.id}`);
     await docPanel(page).getByRole('button', { name: '승인', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: '승인', exact: true }).click();
-    await expect(toastWith(page, '반영본 내려받기')).toBeVisible();
+    const [file] = await Promise.all([page.waitForEvent('download'), toastWith(page, '최종 승인. 사전에').getByRole('button', { name: '반영본 내려받기' }).click()]);
+    expect(file.suggestedFilename()).toBe(`반영본_${doc.upload}.xlsx`);
     await expect(toastWith(page, `반영본_${doc.upload}.xlsx. 새 버전·ID가 들어간 편집용 엑셀`)).toBeVisible();
     await gotoIdle(page, '/uploads');
     await expect(page.locator('main tr').filter({ hasText: doc.upload })).toContainText('반영됨');
@@ -179,7 +240,6 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-121] 사용 중인 기존 항목 변경이 반영되면 모델러 전원(tmod · tmodin)에게 문서당 한 건 ‘{문서} 사전 반영. 사용 중인 항목 1건 변경’ 알림(표준 맞추기 링크)', async ({ browser }) => {
-    P3('알림 — 서버 알림 통로 없음(apply.service outbox ‘W1 처리기 없음 = 전달 표시만’) · D-091 덧붙임 알림 묶음 P3');
     const t = find(TU3.name);
     const doc = await requestDict(base(), 'P3COVB 사용 중 변경', [{ key: 'c', kind: 'term', op: 'change', name: t.name, abbr: t.abbr, itemId: t.id, itemVer: t.ver, after: { description: '사용 중 항목 변경' } }]);
     for (const id of ['tmod', 'tmodin']) {
@@ -187,9 +247,11 @@ test.describe('결재함', () => {
       try {
         await gotoIdle(p, '/approvals');
         await p.locator('#btn-bell').click();
-        const n = p.getByText(`${doc.id} 사전 반영. 사용 중인 항목 1건 변경`);
-        await expect(n, `${id} 알림`).toHaveCount(1);
-        await expect(p.getByRole('link', { name: /표준 맞추기/ }).filter({ has: n }).or(p.locator('a[href^="/standardize"]').filter({ hasText: doc.id }))).toHaveCount(1);
+        // 알림 센터(PN-52) — 이 문서의 알림은 한 건, 누르면 표준 맞추기로
+        const n = p.getByRole('dialog', { name: '알림', exact: true }).locator('.ni').filter({ hasText: `${doc.id} 사전 반영. 사용 중인 항목 1건 변경` });
+        await expect(n, `${id} 알림`).toHaveCount(1, { timeout: 20_000 });
+        await n.click();
+        await expect(p).toHaveURL((u) => u.pathname === '/standardize');
       } finally {
         await p.context().close();
       }
@@ -197,23 +259,25 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-172] 결재 통계 — 단계별 대기에 ‘업무 검토 대기’(업무 검토 단계 문서가 있을 때) · 대기 일수 기준(업무 검토 = DA 승인부터 · 최종 = 앞 단계 승인부터)', async ({ page, accountAuth }) => {
-    P3('결재 통계(집계 박스) — g6b-ledger G6B10 집계 P3 · ApprovalsPage ‘만들지 않음: 집계(P3)’');
     // 업무 검토 단계는 모델 확정 문서에만 붙는다(결재선 line에 biz) — 확정 신청 → DA 승인
+    // 업무 담당자가 할당된 영역이어야 결재선에 업무 검토가 붙는다 — 할당 시드 명령(D-044, S-25와 같음)
+    execFileSync(process.execPath, ['scripts/e2e-seed-user-areas.mjs', '--user', 'tbiz', '--area', area3], { cwd: resolve(__dirname, '../..'), stdio: 'pipe' });
     const mod = await apiLogin(base(), 'tmod');
     const docId = await submitArea(mod, area3, 'P3COVB 업무 검토 대기').finally(() => mod.dispose());
     const da = await apiLogin(base(), 'tda');
     try {
-      const d0 = await ok<{ doc: { rev: number } }>(await da.get(`/api/v1/approvals/${docId}`), '문서');
-      const after = await ok<{ step: string }>(await da.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(d0.doc.rev) }, data: {} }), 'DA 승인');
+      const d0 = await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${docId}`), '문서');
+      const after = await ok<{ step: string }>(await da.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(d0.rev) }, data: {} }), 'DA 승인');
       expect(after.step, 'DA 승인 뒤 업무 검토 단계').toBe('biz');
     } finally {
       await da.dispose();
     }
     await open(page, accountAuth, 'tda', '/approvals?box=stats');
-    const stats = page.locator('main');
-    await expect(stats).toContainText(/업무 검토 대기\s*1/);
-    await expect(stats).toContainText('업무 검토 = DA 승인부터');
-    await expect(stats).toContainText('최종 = 앞 단계 승인부터');
+    // 목업 drawStats 307줄 — 단계 · 처리할 사람 · 건수 · 기한 넘김. 이 파일에서 업무 검토에 머문 문서는 이 한 건
+    const wait = page.getByRole('region', { name: '진행 중 — 어디서 기다리나' });
+    await expect(wait.getByRole('row').filter({ hasText: '업무 검토 대기' }).getByRole('cell')).toHaveText(['업무 검토 대기', '업무 담당자', '1', '0']);
+    // 대기 일수는 앞 단계(DA) 승인일부터 — 방금 승인했으므로 0일(날을 넘긴 계산은 rules appr-stats 단위 시험)
+    await expect(wait.locator('.st-old li').filter({ hasText: docId }).locator('.num')).toHaveText('0일');
   });
 
   test('[BH-approvals-174] 사전 신청 영향 탭 — 모델에서 쓰는 용어의 삭제 항목 아래 ‘삭제되면 작업본 1곳 · 결재 중 0건 · 확정본 0버전 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로’', async ({ page, accountAuth }) => {
@@ -234,7 +298,6 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-173] 모델 확정 문서 — 제출 사본이 신청 뒤 삭제된 용어를 쓰면 항목 탭 위 ‘신청 뒤 삭제된 표준 1건 — {엔터티.속성} … 표준 연결 끊김(미준수)’ 경고 · 재검사 미준수 수에 포함', async ({ page, accountAuth }) => {
-    P3('제품에 없음 — 결재 문서 화면에 ‘신청 뒤 삭제된 표준 n건’ 경고가 없다(apps/web · apps/api에 문구 없음, 2026-12-11 확인). 모델 화면의 연결 끊김은 T-P3-015a로 들어왔다 · F-809');
     const mod = await apiLogin(base(), 'tmod');
     const docId = await submitArea(mod, area2, 'P3COVB 확정 신청').finally(() => mod.dispose());
     const t = find(TU2.name);
@@ -242,7 +305,20 @@ test.describe('결재함', () => {
     await open(page, accountAuth, 'tda', `/approvals?doc=${docId}`);
     await expect(docPanel(page)).toContainText(new RegExp(`신청 뒤 삭제된 표준 1건 — .*삼공비확정\\.${TU2.name}`));
     await expect(docPanel(page)).toContainText('지금 기준으로 표준 연결 끊김(미준수)입니다 — 반려해 다시 맞추게 하거나, 승인하면 확정본에 그대로 남습니다');
-    await expect(docPanel(page)).toContainText(/미준수 [1-9]\d*/);
+    // 재검사 미준수 수에 포함 — 신청 때는 0건이던 막음이 1건(표준 묶음)
+    const check = await docTab(page, '검사 결과');
+    await expect(check.getByRole('row').filter({ hasText: '모델 검증 막음' }).getByRole('cell')).toHaveText(['모델 검증 막음', '0건', '1건']);
+    await expect(check.getByRole('row').filter({ hasText: '· 표준 막음' }).getByRole('cell').last()).toHaveText('1건');
+    await expect(check).toContainText(/신청 뒤 삭제된 표준 1건/);
+    // 승인은 막지 않는다 — 확정본에 그대로 남는다(FB-4 F4-03)
+    const da = await apiLogin(base(), 'tda');
+    try {
+      const cur = await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${docId}`), '문서');
+      const r = await da.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(cur.rev) }, data: {} });
+      expect(r.status(), await r.text()).toBe(200);
+    } finally {
+      await da.dispose();
+    }
   });
 });
 
@@ -251,7 +327,7 @@ test.describe('표준 맞추기', () => {
   const rowsSel = (p: Page) => p.locator('#rows input[type="checkbox"]:not([disabled])');
 
   test('[BH-standardize-035] 비대상으로 지정 창 — ‘표준 제외 규칙에 추가 신청’ 체크 후 지정 → ‘같은 이름 패턴의 표준 제외 규칙 추가도 함께 신청했습니다 — DA가 [설정 › 표준 제외 규칙]에서 검토합니다’', async ({ page, accountAuth }) => {
-    DEFECT('비대상 창의 ‘표준 제외 규칙에 추가 신청’ 체크가 흐림(‘준비 중’) — StdDialogs na-rule disabled');
+    DEFECT('표준 제외 규칙 신청을 받는 계약이 없다 — 검수 기준 제안(rulePolicyPropose)은 정해진 규칙 칸(POLICY_RULE_FIELDS)만 받고 제외 규칙은 설정 값이 아니다(rules STD_NA_RULES 고정)');
     await open(page, accountAuth, 'tmod', `/standardize?area=${area1}`);
     await rowsSel(page).first().check();
     await page.locator('#sd-more').click();
@@ -265,7 +341,6 @@ test.describe('표준 맞추기', () => {
   });
 
   test('[BH-standardize-056] 고른 행 중 용어 신청 묶음 · 후보 등록이 합쳐 10건 이상 — 요약 줄 ‘많을 때는 용어 자동분석이 … — [그쪽으로]’(마법사로) · 신청 · 후보 등록은 그대로 가능', async ({ page, accountAuth }) => {
-    P3('[그쪽으로] = 용어 자동분석 마법사(SC-35, 01-task-list P3 · T-P3-603) — 요약 줄 안내도 함께 없음');
     await open(page, accountAuth, 'tmod', `/standardize?area=${area1}`);
     // 사전에 없는 이름 12건을 후보 등록으로
     for (const s of await page.locator('#rows select[aria-label$="처리 방법"]').all()) {
@@ -274,17 +349,17 @@ test.describe('표준 맞추기', () => {
       if (cand) await s.selectOption({ label: cand });
     }
     await page.locator('#sd-all').check();
-    await page.locator('#sd-apply').click();
-    const dlg = page.getByRole('dialog', { name: '표준 맞추기 적용' });
-    await expect(dlg).toContainText(new RegExp(`${NS_N}\\s*후보 등록`));
-    await expect(dlg).toContainText('많을 때는 용어 자동분석이 단어 분해 · 새 단어 지정까지 한 번에 합니다 —');
-    await expect(dlg.getByRole('button', { name: '적용', exact: true })).toBeEnabled();
-    await dlg.getByRole('button', { name: '그쪽으로' }).click();
+    // 요약 줄 = 일괄 처리 줄의 숫자(목업 standardize.html 352줄 #sd-prev)
+    const sum = page.locator('#sd-prev');
+    await expect(sum).toContainText(new RegExp(`${NS_N}\\s*후보 등록`));
+    await expect(sum).toContainText('많을 때는 용어 자동분석이 단어 분해 · 새 단어 지정까지 한 번에 합니다 —');
+    await expect(page.locator('#sd-apply')).toBeEnabled();
+    await sum.getByRole('button', { name: '그쪽으로' }).click();
     await expect(page).toHaveURL((u) => u.pathname === '/term-wizard' && u.searchParams.get('area') === area1);
   });
 
   test('[BH-standardize-058] 용어 자동분석 결과가 아직 모델에 반영되지 않은 채 열면 — 경고 띠 ‘용어 자동분석 결과 N건이 아직 모델에 반영되지 않았습니다 — …’ + [모델에 반영](모델 화면으로)', async ({ page, accountAuth }) => {
-    P3('용어 자동분석 마법사(SC-35, 01-task-list P3 · T-P3-603) — 미반영 결과를 만들 화면이 없음');
+    P3('미반영 결과가 생기지 않는다 — 목업은 마법사가 브라우저에 결과를 남기고 모델 화면이 반영하지만, 제품의 [모델에 반영]은 서버가 그 자리에서 반영한다(stdAlignApply). 사양 판정 필요');
     await open(page, accountAuth, 'tmod', `/term-wizard?area=${area1}`);
     await page.getByRole('button', { name: /모델에 반영/ }).click();
     await gotoIdle(page, `/standardize?area=${area1}`);

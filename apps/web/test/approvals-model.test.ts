@@ -194,6 +194,36 @@ describe('항목 · 검사 결과 탭', () => {
   });
 });
 
+describe('[BH-approvals-173] 신청 뒤 삭제된 표준 경고(FB-4)', () => {
+  const G0 = { block: 0, warn: 0 };
+  const gone = (a: string, o: Record<string, unknown> = {}) => ({ grp: 'std', code: 'attrGone', lvl: 'block', e: 'e1', en: '사원', ai: `i-${a}`, a, msg: '표준 연결 끊김', ...o });
+  const recheck = (rows: unknown[]) => ({ rulesVer: 4, model: { block: rows.length, warn: 0, groups: { name: G0, std: { block: rows.length, warn: 0 }, struct: G0, sync: G0 }, rows } });
+  const band = () => $('#pn-doc [data-gone-std]');
+  const show = async (o: Record<string, unknown>) => {
+    const d = modelDoc({ id: 'AP-2026-0031', step: 'da', req: 'tmod', ...o } as never);
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: d, boxes: ['mine'] }]);
+    await waitFor(() => expect($('#pn-doc .mline')?.textContent).toContain('준수율(신청 시점)'));
+  };
+
+  it('[BH-approvals-173] 항목 탭 맨 위 · 검사 결과 탭 맨 위 — 건수 · 엔터티.속성 5개까지 · 그 밖은 ‘외 n건’', async () => {
+    await show({ recheck: recheck([...['가', '나', '다', '라', '마', '바', '사'].map((x) => gone(x)), gone('규칙', { code: 'attrRule' })]) });
+    const text = '신청 뒤 삭제된 표준 7건 — 사원.가, 사원.나, 사원.다, 사원.라, 사원.마 외 2건. 지금 기준으로 표준 연결 끊김(미준수)입니다 — 반려해 다시 맞추게 하거나, 승인하면 확정본에 그대로 남습니다.';
+    expect(band()?.textContent).toBe(text);
+    // 준수율 줄보다 위
+    expect(band()!.compareDocumentPosition($('#pn-doc .mline')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(tab('check')!);
+    expect($('#pn-doc [data-pane-model="check"]')!.firstElementChild!.textContent).toBe(text);
+  });
+
+  it('[BH-approvals-173] 끊긴 속성이 없거나 재검사가 없으면(끝난 문서) 경고도 없다', async () => {
+    await show({ recheck: recheck([gone('규칙', { code: 'attrRule' })]) });
+    expect(band()).toBeNull();
+    cleanup();
+    await show({});
+    expect(band()).toBeNull();
+  });
+});
+
 describe('[BH-approvals-166] 지우고 다시 만듦 — groupRows', () => {
   // 목업 approvals.html 566 ~ 591: id가 다른데 물리명이 같은 항목은 삭제 + 추가로 두고 추가 쪽에 경고(테이블 — 묶음 줄 문구, 컬럼 — ‘재추가’ 배지)
   it('[BH-approvals-166] 같은 테이블명 — 추가 묶음에 re, 같은 엔터티의 같은 컬럼명 추가 줄에 re', () => {

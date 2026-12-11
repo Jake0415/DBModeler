@@ -4,7 +4,7 @@
  */
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import type { ApprovalDetail } from '@neodb/api-client';
+import type { ApprovalDetail, ApprovalRecheckModelRow } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { Icon } from '../../../shell/icons';
 import { getSnapshot } from '../../model-confirm/modelVersionsPort';
@@ -87,12 +87,29 @@ function LinkedReqs({ d }: { d: ApprovalDetail }) {
   );
 }
 
+/** 신청 뒤 사전에서 삭제된 용어를 쓰는 표준 속성(목업 goneBan 543 ~ 544줄 · BH-approvals-173) — 진행 중 문서만(서버가 진행 중일 때만 재검사를 싣는다) */
+function GoneBand({ d }: { d: ApprovalDetail }) {
+  const rows: ApprovalRecheckModelRow[] = isLive(d.step) && d.recheck && 'model' in d.recheck ? (d.recheck.model.rows ?? []) : [];
+  const L = rows.filter((r) => r.code === 'attrGone').map((r) => [r.en, r.a].filter(Boolean).join('.'));
+  if (!L.length) return null;
+  return (
+    <div className="banner warning u-mb-8" role="status" data-gone-std="">
+      <Icon name="warn" />
+      <div>
+        <b>신청 뒤 삭제된 표준 {L.length}건</b> — {L.slice(0, 5).join(', ')}
+        {L.length > 5 ? ` 외 ${L.length - 5}건` : ''}. 지금 기준으로 표준 연결 끊김(미준수)입니다 — 반려해 다시 맞추게 하거나, 승인하면 확정본에 그대로 남습니다.
+      </div>
+    </div>
+  );
+}
+
 const dash = (v: number | undefined | null, suffix = '') => (v == null ? '—' : `${v}${suffix}`);
 
 export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInfo }) {
   const ex = d;
   return (
     <>
+      <GoneBand d={d} />
       <div className="mline">
         <span>
           <b>{dash(ex.rate, '%')}</b>준수율(신청 시점)
@@ -203,6 +220,7 @@ export function ModelChecksTab({ d, info = null }: { d: ApprovalDetail; info?: M
   const ended = (d.linkedReqs ?? []).filter((x) => x.docId && (x.step === 'rejected' || x.step === 'withdrawn')).map((x) => `${x.item}(${x.docId} ${STEP_NAME[x.step!]})`);
   return (
     <div data-pane-model="check">
+      <GoneBand d={d} />
       <div className="caption muted u-mb-8">
         검수 기준: 신청 시점 {atV ? `v${atV}` : '기록 없음'}
         {curV ? ` · 현재 v${curV}` : ''}
