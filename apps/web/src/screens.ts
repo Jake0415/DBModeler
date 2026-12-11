@@ -30,6 +30,7 @@ export const SCREENS: readonly Screen[] = [
   { path: '/system', mockup: 'system.html', title: '시스템 홈', family: 'model', tree: true },
   { path: '/model', mockup: 'model.html', title: '모델', family: 'model', tree: true },
   { path: '/standardize', mockup: 'standardize.html', title: '표준 맞추기', family: 'model', tree: true },
+  { path: '/term-wizard', mockup: 'term-wizard.html', title: '용어 자동분석', family: 'model', tree: true },
   { path: '/ddl', mockup: 'ddl.html', title: 'DDL 출력', family: 'model', tree: true },
   { path: '/outputs', mockup: 'outputs.html', title: '산출물', family: 'model', tree: true },
   { path: '/db-catalog', mockup: 'db-catalog.html', title: 'DB 카탈로그', family: 'model' },

@@ -35,6 +35,7 @@ import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
 import { applyPrimary, bandClosed, bandCur, bandEnts, bandShown, bandSteps, closeBand } from './band';
 import { FlowBand } from './FlowBand';
+import { NO_TARGET, noDictTargets, wizardHandoff } from '../term-wizard/handoff';
 import { getCompliance } from '../ddl/outputsPort';
 
 export const STD_KEY = ['std-align'] as const;
@@ -344,6 +345,12 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const anySelectable = rows.some(selectable) || recRows.length > 0;
   const ruleN = rows.filter((r) => r.st === 'rule').length;
   const noDictN = rows.filter((r) => r.st === 'comb' || r.st === 'unreg').length;
+  /** 사전에 없는 행을 용어 자동분석으로(BH-standardize-055 · 056) */
+  const toWizard = () => {
+    const list = noDictTargets(rows.filter(visible), chosenVis);
+    if (list.length) void nav(keepAudit(wizardHandoff(areaId, list), loc.search));
+    else toast(NO_TARGET, 'info');
+  };
   // 승인된 용어(T-DONE) — 서버는 표준(ok) 행이라 처리(actions)를 주지 않는다. 목업 467 ~ 470처럼 T-DONE 행이면 띠로 모아 ‘용어 적용’으로 반영(BH-068 · 057)
   const doneRows = rows.filter((r) => r.code === 'T-DONE');
 
@@ -1016,6 +1023,12 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           <button className={`btn sm${reBusy ? ' loading' : ''}`} id="reanalyze" aria-busy={reBusy || undefined} onClick={() => !reBusy && reanalyze()}>
             다시 분석
           </button>
+          <span className="u-flex u-gap-8 u-ai-c">
+            <span className="caption muted">미등록 단어 · 용어가 많을 때 한 번에 만듭니다</span>
+            <Link className="btn sm ghost" id="to-wiz" to={keepAudit(`/term-wizard?area=${encodeURIComponent(areaId)}&from=standardize${search.e ? `&e=${encodeURIComponent(search.e)}${search.a ? `&a=${encodeURIComponent(search.a)}` : ''}` : ''}`, loc.search)} title="이름을 단어로 나눠 대안을 비교하고 용어 등록·모델 반영까지 단계별로 진행(용어 자동분석)">
+              용어 자동분석
+            </Link>
+          </span>
         </div>
       </div>
       {readOnly && (
@@ -1181,6 +1194,16 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
             판정 갱신 중
           </span>
         )}
+        {noDictN > 0 && !readOnly && (
+          <span className="u-flex u-gap-8 u-ai-c u-ml-8" id="nodict">
+            <span className="caption">
+              사전에 없는 단어 · 용어 <b>{noDictN}</b>건 —
+            </span>
+            <button type="button" className="btn sm" id="to-wiz2" title="지금 고른 행(없으면 지금 필터의 행)을 용어 자동분석 ① 대상으로 넘깁니다" onClick={toWizard}>
+              용어 자동분석으로 한 번에
+            </button>
+          </span>
+        )}
         {!noDictN && ruleN > 0 && !readOnly && (
           <span className="u-flex u-gap-8 u-ai-c u-ml-8" id="ruleleft">
             <span className="caption">
@@ -1272,6 +1295,14 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
                 <span>
                   <b>{bar.left}</b>남는 미준수
                 </span>
+                {bar.req + bar.cand >= 10 && (
+                  <span className="caption">
+                    많을 때는 용어 자동분석이 단어 분해 · 새 단어 지정까지 한 번에 합니다 —{' '}
+                    <button type="button" className="linkbtn" data-to-wiz="" onClick={toWizard}>
+                      그쪽으로
+                    </button>
+                  </span>
+                )}
                 {hiddenN > 0 && (
                   <span className="caption muted" title="필터로 숨긴 행의 선택은 적용하지 않습니다">
                     숨긴 선택 {hiddenN}건 제외
