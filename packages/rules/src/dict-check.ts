@@ -302,6 +302,15 @@ export function parseDomName(n: string, types: readonly CheckType[]): { cls: str
   return cls ? { cls, ab, len: m[3] || '', sc: m[4] || '' } : null;
 }
 
+/** 정책의 도메인 소수점 기호 — 없으면 쉼표 */
+export const scaleSepOf = (pol: Pick<CheckPolicy, 'naming'> | undefined): ',' | '_' => pol?.naming.scaleSep ?? ',';
+/** 도메인명 만들기(목업 domName) — 분류 + 축약명 + 그 타입이 받는 길이[소수점]. 길이를 안 받는 타입 · 모르는 축약명이면 길이를 붙이지 않는다 */
+export function domainNameFrom(x: { cls: string; ab: string; len: string; sc: string }, types: ReadonlyArray<Pick<CheckType, 'ab' | 'arg'>>, pol?: Pick<CheckPolicy, 'naming'>): string {
+  const arg = types.find((t) => t.ab === x.ab)?.arg ?? '';
+  const len = arg === 'n' ? x.len : arg === 'p,s' ? x.len + (x.sc ? scaleSepOf(pol) + x.sc : '') : arg === 'f' && Number(x.len) > 0 ? x.len : '';
+  return x.cls + x.ab + len;
+}
+
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 /** 엔터티 분류어 목록 · 끝 맞춤 정규식(목업 entitySuffixes · entitySuffixRe) — 엔터티 용어 검사 · modelCheck entRule이 같이 쓴다 */
 export const entitySuffixes = (pol: CheckPolicy) => pol.model.entitySuffix.filter((x) => x.w);

@@ -46,6 +46,8 @@ export interface Seed {
   key: AttrSnap;
   /** key 타입 · 길이 · 소수 · 도메인의 출처 — 확정 때 같은 트랜잭션에서 key가 이 속성 값으로 바뀐다 */
   fit?: FitRef;
+  /** FK로 쓸 자식 속성을 정해 둠(FK 후보 — 목업 fkPlan seeds x). 걸리는 것이 없으면 창에서 묻지 않는다 */
+  x?: AttrSnap;
 }
 export interface Choice {
   choice?: 'use' | 'new';
@@ -136,12 +138,12 @@ export function planFk(items: LiveItems, seeds: Seed[], ch: ReadonlyMap<string, 
   const get = (id: string): EntitySnap | undefined => o.ents?.[id] ?? items.entities.find((e) => e.id === id);
   const rows: PlanRow[] = [];
   let fail: string | null = null;
-  const q: Array<{ rel: RelLike; k: KeyRef; depth: number; up: PlanRow | null; path: string[] }> = seeds.map((s) => ({ rel: s.rel, k: s.fit ? { ...keyOf(s.key), fit: s.fit } : keyOf(s.key), depth: 0, up: null, path: [s.rel.id] }));
+  const q: Array<{ rel: RelLike; k: KeyRef; fx?: string; depth: number; up: PlanRow | null; path: string[] }> = seeds.map((s) => ({ rel: s.rel, k: s.fit ? { ...keyOf(s.key), fit: s.fit } : keyOf(s.key), fx: s.x?.id, depth: 0, up: null, path: [s.rel.id] }));
   const seen = new Set<string>();
   const taken = new Map<string, Array<{ n: string; p: string }>>();
   const usedX = new Map<string, PlanRow>();
   while (q.length) {
-    const { rel, k, depth, up, path } = q.shift()!;
+    const { rel, k, fx, depth, up, path } = q.shift()!;
     const c = get(rel.to), p = get(rel.from);
     // G6F08: FK 제외 관계(602m noFk — ‘FK를 걸지 않음’)는 부모 키를 받지 않는다(BH-model-303 손자 영향 목록 · 304)
     if (!c || !p || c.ref || (rel as { noFk?: string | null }).noFk) continue;
@@ -158,7 +160,9 @@ export function planFk(items: LiveItems, seeds: Seed[], ch: ReadonlyMap<string, 
     if (k.id && rel.fk.some((f) => f.parent === k.id)) continue;
     if (!taken.has(c.id)) taken.set(c.id, []);
     const mine = taken.get(c.id)!;
-    const x = (self ? null : (kp && c.attrs.find((a) => a.id !== k.id && eqi(a.phys, k.phys))) || null) || c.attrs.find((a) => a.id !== k.id && eqi(a.name, k.name)) || null;
+    // 정해 둔 FK 후보(fx)가 먼저 — 재귀 관계의 역할 컬럼일 수도 있다(목업 fkPlan 887줄)
+    const cand = fx && fx !== k.id ? c.attrs.find((a) => a.id === fx) : undefined;
+    const x = cand ?? (self ? null : (kp && c.attrs.find((a) => a.id !== k.id && eqi(a.phys, k.phys))) || null) ?? c.attrs.find((a) => a.id !== k.id && eqi(a.name, k.name)) ?? null;
     const twin = !x && !self && mine.some((t) => eqi(t.n, k.name) || (kp && eqi(t.p, k.phys)));
     const clash = self || !!x || twin;
     const held = x ? usedX.get(x.id) : undefined;
@@ -182,7 +186,10 @@ export function planFk(items: LiveItems, seeds: Seed[], ch: ReadonlyMap<string, 
                   : '';
     const canUse = !!x && !why;
     const fam = !!x && (!tFam(x.type) || !tFam(k.type) || tFam(x.type) === tFam(k.type));
-    const def: 'use' | 'new' = canUse && kp && x && eqi(x.phys, k.phys) && fam ? 'use' : 'new';
+    const forced = !!cand && x === cand;
+    const def: 'use' | 'new' = canUse && x && (forced || (kp && eqi(x.phys, k.phys) && fam)) ? 'use' : 'new';
+    // 걸리는 것이 없는 FK 후보는 묻지 않는다(BH-model-482)
+    const quiet = forced && canUse && fam;
     const usedN = (n: string) => c.attrs.some((a) => eqi(a.name, n)) || mine.some((t) => eqi(t.n, n));
     const usedP = (pn: string) => hasPhys(pn) && (c.attrs.some((a) => eqi(a.phys, pn)) || mine.some((t) => eqi(t.p, pn)));
     const sug = (bn: string, bp: string): [string, string] => {
@@ -196,7 +203,7 @@ export function planFk(items: LiveItems, seeds: Seed[], ch: ReadonlyMap<string, 
     };
     const [sn, sp] = clash ? sug((self ? '상위' : '원') + k.name, kp ? (self ? 'UPR_' : 'ORG_') + k.phys : '') : [k.name, kp ? k.phys : ''];
     const st = ch.get(key) ?? {};
-    const choice: PlanRow['choice'] = !clash ? 'auto' : st.choice === 'use' && canUse ? 'use' : st.choice === 'new' ? 'new' : def;
+    const choice: PlanRow['choice'] = quiet ? 'use' : !clash ? 'auto' : st.choice === 'use' && canUse ? 'use' : st.choice === 'new' ? 'new' : def;
     const newN = st.newN ?? sn;
     let err = '';
     if (choice === 'new') {
@@ -205,7 +212,7 @@ export function planFk(items: LiveItems, seeds: Seed[], ch: ReadonlyMap<string, 
     }
     const res = choice === 'use' && x ? { name: x.name, phys: x.phys } : { name: choice === 'auto' ? k.name : newN.trim(), phys: choice === 'auto' ? (kp ? k.phys : '') : sp };
     if (choice !== 'use') mine.push({ n: res.name, p: res.phys });
-    const row: PlanRow = { key, rel, parent: p, child: c, k, x, self, idr, twin, clash, canUse, why, def, choice, newN, newP: sp, err, depth, up: up ? up.key : null, res };
+    const row: PlanRow = { key, rel, parent: p, child: c, k, x, self, idr, twin, clash: clash && !quiet, canUse, why, def, choice, newN, newP: sp, err, depth, up: up ? up.key : null, res };
     if (choice === 'use' && x) usedX.set(x.id, row);
     rows.push(row);
     if (idr) {

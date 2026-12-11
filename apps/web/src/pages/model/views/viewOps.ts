@@ -2,10 +2,10 @@
  * 보기 쓰기(T-P2-406g) — views 맵만 바꾼다(엔터티 · 관계는 그대로). 모든 쓰기는 transactAtomic(doc, fn, LOCAL) 한 번(406 쓰기 규칙).
  * - 보기 삭제 = del 표시(map.delete 금지 — §13.1).
  * - 배치 = pos(엔터티 id → { x, y })에 넣기, 보기에서 빼기 = pos에서 그 엔터티 키를 뺀다. pos는 항목 맵이 아니라 보기 안의 위치 표라
- *   del 표시 칸이 없다(model-doc 검사: 값은 점만) — 스스로 정한 것(보고). 복제는 위치를 그대로 복사(숨긴 선은 계약에 칸이 없어 복사하지 않음).
+ *   del 표시 칸이 없다(model-doc 검사: 값은 점만) — 스스로 정한 것(보고). 복제는 위치 · 숨긴 관계선을 그대로 복사.
  */
 import * as Y from 'yjs';
-import { addView, newId, transactAtomic, viewsMap, type LiveItems, type ViewPos, type YMap } from '@neodb/model-doc';
+import { addView, createView as mdCreateView, hiddenRelationsOf, newId, setRelationHidden, transactAtomic, viewsMap, type LiveItems, type ViewPos, type YMap } from '@neodb/model-doc';
 import { LOCAL } from '../collabPort';
 import { positionsOf, snap } from '../canvas/toFlow';
 import { ALL_VIEW, RESERVED_VIEWS } from '../edits';
@@ -19,8 +19,19 @@ function viewOf(w: Y.Doc, id: string): YMap {
 }
 const posOf = (v: YMap) => v.get('pos') as Y.Map<{ x: number; y: number }>;
 
-export function createView(doc: Y.Doc, name: string, pos: ViewPos[]): string {
-  return run(doc, (w) => addView(w, { name: name.trim(), pos }));
+/** 새 보기 — 순서 칸(ord)을 쓰는 문서면 맨 끝(F-694) */
+export function createView(doc: Y.Doc, name: string, pos: ViewPos[], hide: readonly string[] = []): string {
+  return run(doc, (w) => mdCreateView(w, { name: name.trim(), pos, hide }));
+}
+
+/** 관계선만 숨기기 · 다시 보이기(BH-model-408) — 돌려준 값 = 숨겼나 */
+export function toggleHide(doc: Y.Doc, viewId: string, relId: string): boolean {
+  return run(doc, (w) => {
+    if (viewId in RESERVED_VIEWS && !viewsMap(w).has(viewId)) addView(w, { id: viewId, name: RESERVED_VIEWS[viewId]! });
+    const on = !hiddenRelationsOf(w, viewId).includes(relId);
+    setRelationHidden(w, viewId, relId, on);
+    return on;
+  });
 }
 
 /** 복제 — 전체 보기면 모든 엔터티를 지금 위치로(BH-model-412) */
@@ -29,7 +40,7 @@ export function duplicateView(doc: Y.Doc, srcId: string, name: string, items: Li
     srcId === ALL_VIEW
       ? [...positionsOf(items, ALL_VIEW)].map(([entity, p]) => ({ entity, x: p.x, y: p.y }))
       : [...(items.views.find((v) => v.id === srcId)?.pos ?? [])];
-  return createView(doc, name, pos);
+  return createView(doc, name, pos, items.views.find((v) => v.id === srcId)?.hide);
 }
 
 /** 이름 바꾸기 — 같은 이름이면 쓰지 않고 false */

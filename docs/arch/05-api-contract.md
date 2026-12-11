@@ -193,6 +193,24 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **알림**은 새 outbox 토픽 없이 업무 트랜잭션에서 바로 쓴다(rules `cand…Notices` · `dictPublishedNotices` → `finishNotices` → db `writeNotifications`).
 - **재진단**은 `dict.applied` 본문의 `rediag`(바뀐 항목)로 worker가 다시 계산해 `dict.item_diags`에 둔다. 입력과 세대를 같은 스냅샷에서 읽고(db `readRediagInput`), 대상이 있고 세대가 그대로일 때만 저장한다(`saveItemDiag`).
 
+### 4-6. 검수 기준(정책 판) · 도메인 그룹 · 분류 — 조각 `rules.openapi.json` · `domain-groups.openapi.json`(T-P3-301)
+
+| operation | 경로 | 표시 | 핵심 규칙 |
+|---|---|---|---|
+| `rulePolicyGet` · `ListVersions` · `GetVersion` | `GET /api/v1/rule-policy` · `/versions` · `/versions/{ver}` | dict.view | 지금 판(ETag = 판) · 변경 이력 · 옛 판 본문. 저장한 적이 없으면 판 3 = 기본값 |
+| `rulePolicyStartImpact` · `GetImpact` | `POST /rule-policy/impacts` · `GET …/{id}` | rules.edit | 저장 전 영향 — worker 작업(202 → 폴링) |
+| `rulePolicySave` | `PUT /rule-policy` | rules.edit | If-Match = 판, `impactId` 필수. 409 `conflicts · same · impact · ack` |
+| `rulePolicyListProposals` · `Propose` | `GET · POST /rule-policy/proposals` | dict.view | 기준 변경 제안(결재 문서 아님). 남의 제안은 rules.edit만 본다 |
+| `rulePolicyDecideProposal` | `POST /rule-policy/proposals/{id}/decide` | rules.edit | 반영 · 거절 표시만 한다(규칙은 따로 저장) |
+| `domainGroupsList` · `Get` · `domainClassesGet` | `GET /domain-groups` · `/{id}` · `/domain-classes/{id}` | dict.view | 그룹 · 분류 전부 · 상세 · 변경 기록 |
+| `domainGroupsCreate` · `Update` · `SetStatus` | `POST` · `PATCH /{id}` · `POST /{id}/status` | dict.group | 결재 없이 바로. 사유 필수. 409 `common · name_locked · in_use · pending · same` |
+
+- **구현 전까지**: 두 조각은 서버 문서에 아직 없다(§4-4와 같은 방식). 분류의 추가 · 변경 · 사용 중지는 새 operation이 아니라 사전 신청(`approvalsCreate`)의 항목 종류 `class`다(`x-adds-to` — ApprovalClassItem). 사용 중지 항목은 사유가 필수다(`appr.doc_items.why`).
+- **기본값은 시드하지 않는다**: `policy.rule_policies`에 행이 없으면 판 3 = `defaultPolicyBody()`. 지금까지 실제로 검사한 기록(`check_ver`)이 3이라 그대로 맞고, 첫 저장이 판 4다. `check_ver`의 다른 값은 판이 아니다: **null = 기록 없음**(0022 전의 사전 신청 · 이전 판 스냅샷 · 모델 문서의 `documents.check_ver`), **0 = 아직 검증하지 않음**(엑셀 묶음의 기본값). 둘은 기본 정책으로 바꿔 읽지 않는다. 그래서 **판 3의 내용은 바꾸지 않는다**(본문 지문을 시험이 고정) — 기본값을 바꾸려면 새 판을 저장한다.
+- **판은 고정된다**: 고치기 · 지우기 · 번호 건너뛰기를 DB 트리거가 막는다(0030). 검사 기록이 판을 가리키는 자리는 이미 있다 — `appr.documents.check_ver`(사전 신청) · `model.snapshots.check_ver`(모델 사본) · `intake.dict_batches.check_ver`(엑셀 검증). 새 열을 더하지 않았다.
+- **재판정**: 판을 넣으면 트리거가 판정 세대 `policy`를 올리고 전체(`*`)를 바뀐 참조로 적는다(0013 `judge_touch` 재사용). 정책 판은 판정 입력 지문(rules `judgeInputSigs`)에 **넣지 않는다** — 지문은 문서 칸만, 문서 밖 입력은 세대가 맡는다. `JUDGE_RULES_VER`도 올리지 않는다(판정 코드가 바뀔 때만). 판정하는 쪽은 정책과 세대를 같은 스냅샷에서 읽는다.
+- **영향 미리보기가 작업인 까닭**: 사전 3만 건을 두 기준으로, 모든 모델의 속성 이름과 설명까지 판정한다(설명은 투영에 없어 모델 문서를 열어야 한다). 요청 안에서 돌리면 그동안 API가 다른 요청을 받지 못한다.
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -219,3 +237,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-011: 모델 · 판정 보강 · 전체 검색 조각(§4-4) — 허용 목록 · PERMS 변경 없음. 수정 1: 완전히 지우기 항목 키(`itemIds` → `itemKeys`) · 같은 키 재요청 근거(`fp`) · 지움 응답에서 항목 목록 뺌 · 검색 열람 필터 순서.
 - 2026-12-11 T-P3-201: 후보 큐 · 공표 차수 · 영구 삭제 · 재진단 조각(§4-5) — 허용 목록 · PERMS 변경 없음.
 - 2026-12-11 T-P3-701: 알림 · SSE · 결재 집계(§4-3) · 허용 목록 @session 5건 추가(`eventsSubscribe` · `notifyGetPrefs` · `notifyList` · `notifyMarkRead` · `notifySetPrefs` — 권한 영향 있음, PERMS 그대로).
+- 2026-12-11 T-P3-301: 검수 기준 · 도메인 그룹 조각(§4-6). 공개 · 세션 허용 목록과 PERMS는 그대로.

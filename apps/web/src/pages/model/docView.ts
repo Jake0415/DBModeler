@@ -1,86 +1,15 @@
 /**
  * Y.Doc → 화면 값(LiveItems) — 갱신마다 바뀐 항목만 다시 읽는다(300 엔터티 문서에서 편집 한 건에 전체를 다시 만들지 않게).
  * 결과는 model-doc liveItems(doc)와 같아야 한다(시험이 대조). 바뀌지 않은 엔터티는 같은 객체를 그대로 넘겨 노드가 다시 그려지지 않는다.
- * 관계 · 보기는 그 맵이나 엔터티가 바뀐 갱신에서(FK 짝 · 위치가 살아 있는 엔터티 · 속성에 따라 보이므로), 메모는 메모 맵이 바뀐 갱신에서만 다시 읽는다.
+ * 관계 · 보기는 그 맵이나 엔터티가 바뀐 갱신에서(FK 짝 · 위치가 살아 있는 엔터티 · 속성에 따라 보이므로 — 보기는 숨긴 관계선 때문에 관계가 바뀐 갱신에서도), 메모는 메모 맵이 바뀐 갱신에서만 다시 읽는다.
  */
 import * as Y from 'yjs';
-import { REL_KINDS, isDocStdStatus, entitiesMap, memosMap, relationsMap, viewsMap, type AttrSnap, type EntitySnap, type IndexSnap, type LiveItems, type MemoSnap, type RelKind, type RelationSnap, type ViewSnap, type YMap } from '@neodb/model-doc';
+import { REL_KINDS, byOrder, entitiesMap, entityOrder, hiddenRelationsOf, isOrderNum, memosMap, readEntity, relationsMap, sortEntities, viewOrder, viewsMap, type EntitySnap, type LiveItems, type MemoSnap, type RelKind, type RelationSnap, type ViewSnap, type YMap } from '@neodb/model-doc';
 
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const live = (m: unknown): m is YMap => m instanceof Y.Map && (m.get('del') === undefined || m.get('del') === null);
-
-/* ---- model-doc snapshot.ts 선택 칸(F-417 · 602m) 읽기와 같게 — G6F08: 표준 표시 s · 후보 · 기본값 · ix · uks · ref.ver가 화면 값에서 빠져 있었다 ---- */
-const filledStr = (v: unknown): v is string => typeof v === 'string' && v !== '';
-const idList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(filledStr);
-const strList = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...(v as string[])] : null);
-function attrExtra(a: YMap): Partial<AttrSnap> {
-  const out: Partial<AttrSnap> = {};
-  for (const k of ['reqDoc', 'exReason', 'term', 'naReason'] as const) {
-    const v = a.get(k);
-    if (filledStr(v)) out[k] = v;
-  }
-  if (a.get('cand') === true) out.cand = true;
-  const s = a.get('s');
-  if (isDocStdStatus(s)) out.s = s;
-  const dv = a.get('defaultValue');
-  if (filledStr(dv)) out.defaultValue = dv;
-  const fc = a.get('fkCand') as { table?: unknown; column?: unknown } | null | undefined;
-  if (fc && typeof fc === 'object' && typeof fc.table === 'string') out.fkCand = { table: fc.table, column: typeof fc.column === 'string' ? fc.column : null };
-  return out;
-}
-function entityExtra(e: YMap, alive: ReadonlySet<string>): Partial<EntitySnap> {
-  const out: Partial<EntitySnap> = {};
-  for (const k of ['reqDoc', 'term', 'exReason'] as const) {
-    const v = e.get(k);
-    if (filledStr(v)) out[k] = v;
-  }
-  if (e.get('ex') === true) out.ex = true;
-  const ix = e.get('ix');
-  if (Array.isArray(ix) && ix.every((x) => !!x && typeof x === 'object' && filledStr((x as IndexSnap).n) && idList((x as IndexSnap).c))) {
-    const list = (ix as IndexSnap[]).map((x) => ({ n: x.n, c: x.c.filter((id) => alive.has(id)) })).filter((x) => x.c.length > 0);
-    if (list.length) out.ix = list;
-  }
-  const uks = e.get('uks');
-  if (Array.isArray(uks) && uks.every(idList)) {
-    const list = (uks as string[][]).map((g) => g.filter((id) => alive.has(id))).filter((g) => g.length > 0);
-    if (list.length) out.uks = list;
-  }
-  const x = e.get('xDiff') as { n?: unknown; d?: unknown } | null | undefined;
-  if (x && typeof x === 'object') {
-    const n = strList(x.n), d = strList(x.d);
-    if (n && d && (n.length || d.length)) out.xDiff = { n, d };
-  }
-  return out;
-}
-
-/** model-doc snapshot.ts entitySnap과 같은 읽기 */
-function readEntity(e: YMap): EntitySnap {
-  const attrs = e.get('attrs');
-  const list: Array<EntitySnap['attrs'][number] & { ord: number }> = [];
-  if (attrs instanceof Y.Map)
-    (attrs as Y.Map<YMap>).forEach((a) => {
-      if (!live(a)) return;
-      list.push({
-        ...attrExtra(a),
-        id: str(a.get('id')), name: str(a.get('name')), phys: str(a.get('phys')),
-        type: strOrNull(a.get('type')), len: numOrNull(a.get('len')), scale: numOrNull(a.get('scale')),
-        pk: a.get('pk') === true, nn: a.get('nn') === true, dom: strOrNull(a.get('dom')), desc: str(a.get('desc')), imp: strOrNull(a.get('imp')),
-        ord: numOrNull(a.get('ord')) ?? 0,
-      });
-    });
-  list.sort((x, y) => x.ord - y.ord || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
-  const ref = e.get('ref') as { area?: unknown; id?: unknown; ver?: unknown } | null | undefined;
-  const ver = ref && typeof ref === 'object' && typeof ref.ver === 'number' && Number.isInteger(ref.ver) && ref.ver >= 1 ? ref.ver : null;
-  return {
-    id: str(e.get('id')), name: str(e.get('name')), phys: str(e.get('phys')), desc: str(e.get('desc')),
-    ref: ref && typeof ref === 'object' ? { area: str(ref.area), id: str(ref.id), ...(ver !== null ? { ver } : {}) } : null,
-    imp: strOrNull(e.get('imp')),
-    attrs: list.map(({ ord: _ord, ...rest }) => rest),
-    ...entityExtra(e, new Set(list.map((a) => a.id))),
-  };
-}
 
 const byId = <T extends { id: string }>(a: T, b: T): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const num = (v: unknown): number => numOrNull(v) ?? 0;
@@ -120,8 +49,9 @@ function readRelations(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): Relat
     })
     .sort(byId);
 }
+/** 보기 — 숨긴 관계선(hide)은 살아 있는 관계만(관계가 바뀌어도 다시 읽는다), 순서는 ord(없으면 앞에 id 순 — F-694) */
 function readViews(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): ViewSnap[] {
-  return liveOf(viewsMap(doc))
+  const list = liveOf(viewsMap(doc))
     .map((v) => {
       const pos: ViewSnap['pos'] = [];
       const pm = v.get('pos');
@@ -130,9 +60,13 @@ function readViews(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): ViewSnap[
           if (ents.has(entity) && p && typeof p === 'object') pos.push({ entity, x: num((p as { x: unknown }).x), y: num((p as { y: unknown }).y) });
         });
       pos.sort((x, y) => (x.entity < y.entity ? -1 : x.entity > y.entity ? 1 : 0));
-      return { id: str(v.get('id')), name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos };
+      const id = str(v.get('id')), ord = v.get('ord'), hide = hiddenRelationsOf(doc, id);
+      const s: ViewSnap = { id, name: str(v.get('name')), imp: strOrNull(v.get('imp')), pos, ...(hide.length ? { hide } : {}), ...(isOrderNum(ord) ? { ord } : {}) };
+      return { id, s, o: viewOrder(v) };
     })
-    .sort(byId);
+    .sort(byOrder((x) => x.o));
+  const out = list.some((x) => x.s.ord !== undefined);
+  return list.map(({ s, o }) => (out && s.ord === undefined && o !== null ? { ...s, ord: o } : s));
 }
 function readMemos(doc: Y.Doc): MemoSnap[] {
   return liveOf(memosMap(doc))
@@ -159,7 +93,16 @@ export function createDocView(doc: Y.Doc): DocView {
     });
   };
   fill();
-  const sorted = () => [...cache.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // 그린 순서(생성 순번 seq — 없으면 앞에 id 순, F-821). 순번 칸이 하나라도 있으면 자동 순번도 채운다(liveItems와 같은 규칙)
+  const sorted = () => {
+    if ([...cache.values()].some((x) => x.seq !== undefined))
+      for (const [id, x] of cache) {
+        const e = entitiesMap(doc).get(id);
+        const seq = x.seq === undefined && e ? entityOrder(e) : null;
+        if (seq !== null) cache.set(id, { ...x, seq });
+      }
+    return sortEntities(doc, [...cache.values()]);
+  };
   let items: LiveItems = { entities: sorted(), relations: readRelations(doc, cache), views: readViews(doc, cache), memos: readMemos(doc) };
   const subs = new Set<(i: LiveItems) => void>();
   const ents = entitiesMap(doc);
@@ -196,7 +139,7 @@ export function createDocView(doc: Y.Doc): DocView {
     items = {
       entities: entsChanged ? sorted() : items.entities,
       relations: relCh || entsChanged ? readRelations(doc, cache) : items.relations,
-      views: viewCh || entsChanged ? readViews(doc, cache) : items.views,
+      views: viewCh || relCh || entsChanged ? readViews(doc, cache) : items.views,
       memos: memoCh ? readMemos(doc) : items.memos,
     };
     subs.forEach((f) => f(items));

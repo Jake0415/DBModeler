@@ -534,7 +534,7 @@ describe('사전 탭(PN-32)', () => {
     expect($('#dict-wiz')!.getAttribute('href')).toBe('/term-wizard?area=a1&from=model');
     fireEvent.click(row('e:e-cust'));
     expect($('#dict-wiz')!.getAttribute('href')).toBe('/term-wizard?area=a1&from=model&ents=e-cust');
-    expect($('#dict-cand')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#dict-cand')!.getAttribute('aria-disabled')).toBeNull();
   });
   it.each(['tview', 'town', 'taud', 'tadm'])('[BH-model-082] %s = dict.request 없음 → 바구니 막음 토스트', async (who) => {
     await open('/model?area=a1', who);

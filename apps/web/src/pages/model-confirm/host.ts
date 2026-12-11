@@ -95,6 +95,8 @@ export interface HostInput {
   edit?: ConfirmEditHost | null;
   /** [관계 열기] → 관계 패널(BH-model-465) */
   onOpenRelation?: (relId: string) => void;
+  /** [시점 비교 열기] → 기준 확정본 상세 비교(F-817) */
+  onCompareBase?: () => void;
 }
 
 export function confirmHostOf(i: HostInput): ModelConfirmHost {
@@ -117,5 +119,6 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     demo: i.demo,
     edit: i.edit ?? null,
     ...(i.onOpenRelation ? { onOpenRelation: i.onOpenRelation } : {}),
+    ...(i.onCompareBase ? { onCompareBase: i.onCompareBase } : {}),
   };
 }

@@ -12,6 +12,8 @@ import type { DictItemDetail } from '@neodb/api-client';
 import { DICT_KIND_NAME, defaultCheckPolicy } from '@neodb/domain';
 import { lateGuard } from './late';
 import { useApi } from '../../../context';
+import { CAND_KEY } from '../../candidates/candPort';
+import { CAND_REFUSED, candBannerHead, candBannerRest, candLinkBlock, candReason, candRefused, dropCand, markCand, withCandLinks, type CandOpen } from './candLink';
 import { useIdempotency } from '../../../lib/idempotency';
 import { authRedirect } from '../../../session/authRedirect';
 import { exitState } from '../../../session/sessionExit';
@@ -53,6 +55,8 @@ export interface PanelOpen {
   name?: string;
   /** ?redo= 다시 신청 띠(목업 dictionary.html 832줄) */
   redo?: RedoBanner;
+  /** ?cand= 후보 전환(BH-dictionary-200) */
+  cand?: CandOpen;
   /** 바구니 먼저 보기(목업 basketFirst — ?basket=1 · [바구니 · 신청]): 바구니에 항목이 있으면 폼 · 종류 칩을 접고 [＋ 새 항목 쓰기] */
   first?: boolean;
   nonce: number;
@@ -93,6 +97,8 @@ const E0 = { name: '', abbr: '', desc: '' };
 
 interface PanelProps {
   uid: string;
+  /** 후보를 처리할 수 있는가(cand.decide) — 전환한 후보를 신청에 연결한다(D-109 1). 서버가 다시 검사 */
+  canLink?: boolean;
   open: PanelOpen;
   onClose: () => void;
   check?: DictCheckPort;
@@ -103,7 +109,7 @@ interface PanelProps {
  * 소유자는 여는 값에 적힌 ‘만든 계정’(o.by)이다 — 패널이 그 값을 받은 때의 계정이 아니다(TPG6F03-R4-01: 앞 계정의 늦은 응답이 만든 값 · 상위 화면에 남은 값을 다음 계정이 자기 것으로 받던 길).
  * uid = 지금 계정. 주소가 정하는 열기(폼 종류 · 바구니 먼저 보기)는 계정과 상관없으므로 그대로 둔다.
  */
-export const openForAccount = (o: PanelOpen, uid: string): PanelOpen => (o.by === uid || !(o.chg || o.copy || o.name || o.redo) ? o : { kind: 'term', nonce: o.nonce, by: o.by });
+export const openForAccount = (o: PanelOpen, uid: string): PanelOpen => (o.by === uid || !(o.chg || o.copy || o.name || o.redo || o.cand) ? o : { kind: 'term', nonce: o.nonce, by: o.by });
 
 function PanelBody(props: PanelProps) {
   const api = useApi();
@@ -196,6 +202,12 @@ function PanelBody(props: PanelProps) {
       if (o.kind === 'entity-term') setEn({ ...E0, name: c.name, abbr: c.abbr, desc: c.description });
       if (o.kind === 'domain' && c.domain) setDm({ ...D0, group: c.domain.group ?? '', cls: c.domain.domainClass ?? '', type: 'C', len: String(c.domain.length ?? ''), scale: c.domain.scale == null ? '' : String(c.domain.scale), allow: c.domain.allowed, desc: c.description });
       toast(`‘${c.name}’ 값으로 새 신청을 시작합니다 — 이름을 바꾸고 [바구니에 담기]를 누르세요`, 'info');
+    } else if (o.cand) {
+      const x = o.cand;
+      if (x.kind === 'word') setW({ ...W0, name: x.name, abbr: x.abbr });
+      else setTm({ ...T0, name: x.name, abbr: x.abbr, dom: domGuess(x.name) });
+      // 신청 사유 기본값 — 이미 쓴 사유는 덮지 않는다
+      upd((cur) => (cur.reason.trim() ? cur : { ...cur, reason: candReason(x) }));
     } else if (o.name) setTm({ ...T0, name: o.name, dom: domGuess(o.name) });
     setTimeout(() => {
       const f = bodyRef.current?.querySelector<HTMLInputElement>('.rq-form:not([hidden]) input:not([readonly])');
@@ -289,7 +301,7 @@ function PanelBody(props: PanelProps) {
       return;
     }
     const sysPick = systems.find((s) => s.code === scope);
-    const row: BasketRow = sysPick ? { ...r.row, scope: { code: sysPick.code, name: sysPick.name } } : r.row;
+    const row: BasketRow = markCand(sysPick ? { ...r.row, scope: { code: sysPick.code, name: sysPick.name } } : r.row, props.open.cand);
     const nameField = ({ word: 'wd-name', term: 'tm-name', 'entity-term': 'en-name', domain: 'dm-len' } as Record<string, string>)[row.kind] ?? '';
     // 같은 종류 · 이름이 이미 바구니에(목업 add — 막는 검사보다 먼저, 알림만)
     if (b.items.some((q) => q.name === row.name && q.kind === row.kind)) {
@@ -626,7 +638,8 @@ function PanelBody(props: PanelProps) {
 
   // 신청
   const dels = useDelStates(rows);
-  const block = basketBlock(rows) ?? ([...dels.values()].some((x) => x.block) ? DEL_BLOCK : null) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
+  const delWhy = [...dels.values()].some((x) => x.block) ? DEL_BLOCK : null;
+  const block = basketBlock(rows) ?? delWhy ?? candLinkBlock(rows, !!props.canLink) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
   const submitting = useRef(false);
   const submit = async () => {
     // 잠금(TP2204-02) — 검사 · 신청을 기다리는 동안 두 번째 누름은 무시한다(버튼도 비활성)
@@ -674,7 +687,7 @@ function PanelBody(props: PanelProps) {
     }
     const probsNow = P ?? local;
     const needDupNow = lrows.some((r) => (probsNow[r.key] ?? []).some(isDupWarn));
-    const blockNow = basketBlock(lrows) ?? checkReason(latest.reason) ?? (needDupNow && !latest.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
+    const blockNow = basketBlock(lrows) ?? candLinkBlock(lrows, !!props.canLink) ?? checkReason(latest.reason) ?? (needDupNow && !latest.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
     if (blockNow) {
       toast(blockNow, 'danger');
       return;
@@ -711,11 +724,14 @@ function PanelBody(props: PanelProps) {
       toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
       return;
     }
-    const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
+    // 후보 연결(candLinks)은 후보를 처리할 수 있는 사람이 이름을 바꾸지 않은 항목에만(D-109 1)
+    const send = withCandLinks(body, lrows, !!props.canLink);
+    const r = await api.call('approvalsCreate', { body: send, headers: { 'Idempotency-Key': idem.key(JSON.stringify(send)) } });
     idem.settle(r);
     // 신청이 끝났거나 사전 · 다른 신청과 부딪혔으면 문맥을 다음에 다시 읽는다(세션 동안 한 번만 읽는 캐시)
     if (r.ok || r.status === 409) invalidateDictCtx(qc);
     if (r.ok) {
+      if (send.candLinks) void qc.invalidateQueries({ queryKey: CAND_KEY });
       // 최신 바구니에서 실제로 올린 행 키만 뺀다 — 기다리는 사이 담은 행 · 고친 사유 칸은 남는다(TP2204-01 · R1-01)
       const sent = new Set(body.items.map((x) => x.key));
       upd((cur) => {
@@ -724,6 +740,12 @@ function PanelBody(props: PanelProps) {
       });
       setDirty(false);
       void nav(`/approvals?new=1&doc=${encodeURIComponent(r.data.id)}`);
+      return;
+    }
+    const badCand = send.candLinks ? candRefused(r.status, r.error) : null;
+    if (badCand) {
+      upd((cur) => dropCand(cur, badCand));
+      toast(CAND_REFUSED, 'danger');
       return;
     }
     const f = submitFailure(r.status, r.error, lrows);
@@ -968,6 +990,15 @@ function PanelBody(props: PanelProps) {
         >
           <Icon name="plus" size={14} />새 항목 쓰기 (단어 · 도메인 · 용어 · 엔터티 용어 · 코드)
         </button>
+        {props.open.cand ? (
+          <div className="banner info u-mb-12" id="cand-band">
+            <Icon name="info" size={14} />
+            <div className="grow">
+              <b>{candBannerHead(props.open.cand, eulReul)}</b>
+              {candBannerRest(props.open.cand, !!props.canLink)}
+            </div>
+          </div>
+        ) : null}
         {props.open.redo ? (
           <div className="banner warning u-mb-12" id="rq-redo">
             <Icon name="warn" size={14} />

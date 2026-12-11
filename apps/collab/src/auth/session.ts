@@ -77,7 +77,7 @@ export async function loadSession(pool: Pool, token: string): Promise<SessionRow
  * 한 문장 = 한 스냅샷(수정 3 TP2403-R1-02): 세션 유효성과 사용자 권한(회수 rev · 중지 · 기한 · 역할 · 담당)을 같은 시점으로 본다 —
  * 두 조회로 나누면 그 사이에 끝난 로그아웃(세션 행 삭제 · rev 그대로)을 놓친다.
  */
-export async function loadSessionById(pool: Pool, sessionId: string): Promise<SessionRow | null> {
+export async function loadSessionById(pool: Pick<Pool, 'query'>, sessionId: string): Promise<SessionRow | null> {
   const r = await pool.query(
     `select s.id as session_id, s.user_id, s.rev, s.pw_change_only, s.last_seen, s.expires_at, ${USER_COLUMNS}
        from iam.sessions s join iam.users u on u.id = s.user_id where s.id = $1`,

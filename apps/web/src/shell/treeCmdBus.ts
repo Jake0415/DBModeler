@@ -94,8 +94,10 @@ export interface TreeRel {
   id?: string;
   name?: string;
   kind?: string;
-  /** FK가 없는 이유(물리 성립 판정 — 없으면 null) */
+  /** FK가 없는 이유(물리 성립 판정 — 없으면 null · FK 제외 관계도 null) */
   miss?: string | null;
+  /** FK를 만들지 않기로 한 관계 */
+  noFk?: boolean;
   /** 자식 쪽 FK 속성 id(속성 메뉴 ‘식별자(PK)로 지정’ 흐림 — 목업 3331) */
   fkAttrs?: readonly string[];
 }
@@ -113,6 +115,10 @@ export interface TreeData {
   trash?: readonly { grp: string; label: string; count: string; at: string }[] | null;
   views: readonly { id: string; name: string; count: number }[];
   viewId: string;
+  /** 지금 보기에서 숨긴 관계(메뉴 ‘관계선 다시 보이기’ — BH-model-408) */
+  hiddenRels?: ReadonlySet<string>;
+  /** 참조 원본 영역 → 마지막 확정 판(메뉴 ‘갱신’ — BH-model-407) */
+  refLatest?: ReadonlyMap<string, number | null>;
   /** 엔터티 id → 들어 있는 보기 id */
   inView: ReadonlySet<string>;
   selected: string | null;

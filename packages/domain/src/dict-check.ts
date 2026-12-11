@@ -163,7 +163,14 @@ export interface CheckPolicy {
     entity?: { name: FieldRule; phys: FieldRule };
     attr?: { name: FieldRule; phys: FieldRule };
   };
-  naming: { sep: string; composeLvl: RuleLevel; endsWithFormatWordLvl: RuleLevel; splitSuspectLvl: RuleLevel };
+  naming: {
+    sep: string;
+    composeLvl: RuleLevel;
+    endsWithFormatWordLvl: RuleLevel;
+    splitSuspectLvl: RuleLevel;
+    /** 도메인 이름을 만들 때 쓰는 소수점 기호 — 없으면 쉼표(T-P3-301). 이름을 읽을 때는 두 기호를 모두 받는다 */
+    scaleSep?: ',' | '_';
+  };
   /** 모델 입력 규칙(M-6) — 없으면 MODEL_INPUT_RULES_DEFAULT(modelInputRulesOf로 읽는다) */
   modelInput?: ModelInputRules;
 }

@@ -8,7 +8,7 @@ import { MemoryRouter } from 'react-router';
 import { fromSnapshot, liveItems, toDdlExtra, type EntitySnap } from '@neodb/model-doc';
 import { complianceJudgeOf, complianceOf, defaultCompliancePolicy, mergeDdlExtra } from '@neodb/rules';
 import { sampleSnapshot } from './modelFixtures';
-import { FK_PK_WHY, HIDE_LATER, UNPLACE_ALL, UNPLACE_OUT, ariaOf, judgedByName, judgedKey, judgedWaiting, menuOf, stdOf, treeRows, withJudged, type Judged, type Row } from '../src/shell/objTreeRows';
+import { FK_PK_WHY, UNPLACE_ALL, UNPLACE_OUT, ariaOf, judgedByName, judgedKey, judgedWaiting, menuOf, stdOf, treeRows, withJudged, type Judged, type Row } from '../src/shell/objTreeRows';
 import type { TreeData } from '../src/shell/treeCmdBus';
 import { CompBar, NA_TITLE, attrBad, compOf, firstBad, hasBadAttr, jumpBad } from '../src/pages/model/CompBar';
 import { BannerBox, bannerName, bannerToggle } from '../src/pages/model/BannerBox';
@@ -123,8 +123,8 @@ describe('트리 행(objTreeRows) — 목업 drawTree', () => {
     const noDom = items().entities.map((e) => ({ ...e, attrs: e.attrs.map((a) => ({ ...a, dom: null })) }));
     const wd = withJudged(noDom, new Map<string, Judged>([[judgedKey('e-cust', 'a-cno'), { s: 'ok', dom: '번호V10' }]]));
     expect(stdOf(data({ entities: wd })).doms).toEqual([{ name: '번호V10', ents: ['e-cust', 'e-ord'] }]);
-    // 문서에 도메인이 있으면 문서 값 그대로
-    expect(withJudged(withStd(), new Map<string, Judged>([[judgedKey('e-cust', 'a-cnm'), { s: 'ok', dom: '다른도메인' }]]))[0]!.attrs.find((a) => a.id === 'a-cnm')!.dom).toBe('명V100');
+    // 문서의 옛 도메인보다 사전 값이 우선(F-815)
+    expect(withJudged(withStd(), new Map<string, Judged>([[judgedKey('e-cust', 'a-cnm'), { s: 'ok', dom: '다른도메인' }]]))[0]!.attrs.find((a) => a.id === 'a-cnm')!.dom).toBe('다른도메인');
     // 서버 판정이 문서 표시보다 우선(표 보기와 같은 기준 — AttrGrid)
     const over = withJudged(withStd(), new Map([[judgedKey('e-cust', 'a-cnm'), 'unreg']]));
     expect(stdOf(data({ entities: over })).terms.map((t) => t.name)).toEqual(['고객번호']);
@@ -175,12 +175,12 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
     expect(m('a:a-ocno').pk).toBe(FK_PK_WHY);
     expect(menuOf(data(), byKey(rows, 'a:a-cno')).find((x) => x.id === 'pk')!.label).toBe('식별자(PK)에서 빼기');
   });
-  it('[BH-model-400][BH-model-411][BH-model-416] 관계 묶음 ‘새 관계’ · 관계 행(식별 전환 · 관계선 숨기기 흐림 · FK 없을 때만 FK 만들기 · 삭제)', () => {
+  it('[BH-model-400][BH-model-411][BH-model-416] 관계 묶음 ‘새 관계’ · 관계 행(식별 전환 · 관계선 숨기기 · FK 없을 때만 FK 만들기 · 삭제)', () => {
     const rows = treeRows(data(), new Set());
     expect(ids(data(), byKey(rows, 'rgrp'))).toEqual(['newrel']);
     const rel = byKey(rows, 'r:r-co');
     expect(ids(data(), rel)).toEqual(['select', 'ident', 'hideline', 'delrel']);
-    expect(menuOf(data(), rel).find((x) => x.id === 'hideline')!.why).toBe(HIDE_LATER);
+    expect(menuOf(data(), rel).find((x) => x.id === 'hideline')!.why).toBeNull();
     expect(menuOf(data(), rel).find((x) => x.id === 'ident')!.label).toBe('식별로 전환');
     const miss = { ...(rel as RelRow), rel: { ...(rel as RelRow).rel, miss: '없음', kind: 'id' } };
     expect(ids(data(), miss)).toContain('mkfk');

@@ -231,15 +231,15 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const base = meCalls(view.calls);
     ctl.hold = true;
     await view.go('/db-catalog');
-    await view.go('/candidates');
+    await view.go('/rules');
     await flush();
     expect(meCalls(view.calls), '경로에 들어올 때마다 요청 1건').toBe(base + 2);
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="candidates.html"]'), 'B 확인의 늦은 성공으로 C가 열리면 안 된다').toBeNull();
+    expect(document.querySelector('[data-screen="rules.html"]'), 'B 확인의 늦은 성공으로 C가 열리면 안 된다').toBeNull();
     expect(document.querySelector('[data-screen="db-catalog.html"]')).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="candidates.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-screen="rules.html"]')).not.toBeNull());
     expect(meCalls(view.calls)).toBe(base + 2);
   });
 
@@ -291,15 +291,15 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     ctl.hold = true;
     const seen: string[] = [];
     const mo = new MutationObserver(() => {
-      if (document.querySelector('[data-screen="candidates.html"]')) seen.push('candidates');
+      if (document.querySelector('[data-screen="rules.html"]')) seen.push('rules');
     });
     mo.observe(document.body, { childList: true, subtree: true });
     await view.go('/db-catalog');
-    await view.go('/candidates');
+    await view.go('/rules');
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
     await act(async () => ctl.held[1]!(revoked));
-    await waitFor(() => expect(location()).toBe('/login?from=%2Fcandidates&revoked=1'));
+    await waitFor(() => expect(location()).toBe('/login?from=%2Frules&revoked=1'));
     mo.disconnect();
     expect(seen).toEqual([]);
   });
@@ -365,7 +365,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(flashed, '짧은 확인에서 스켈레톤이 깜빡이면 안 된다').toBe(false);
     // 늦은 확인 — 표시 지연 뒤 스켈레톤, 셸(메뉴)은 그대로
     ctl.hold = true;
-    await view.go('/candidates');
+    await view.go('/rules');
     expect(document.querySelector('#content .skel-ov')).toBeNull();
     await waitFor(() => expect(document.querySelector('#content .skel-ov')).not.toBeNull(), { timeout: 1000 });
     const ov = document.querySelector('#content .skel-ov')!;
@@ -373,9 +373,9 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(ov.querySelectorAll('.skel-r').length).toBe(6);
     expect(ov.closest('[aria-busy="true"]')).not.toBeNull();
     expect(screen.getByRole('navigation')).toBeTruthy();
-    expect(document.querySelector('[data-screen="candidates.html"]')).toBeNull();
+    expect(document.querySelector('[data-screen="rules.html"]')).toBeNull();
     await act(async () => ctl.held[0]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="candidates.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-screen="rules.html"]')).not.toBeNull());
     expect(document.querySelector('#content .skel-ov')).toBeNull();
   });
 });

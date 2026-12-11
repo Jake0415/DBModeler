@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, index, integer, pgSchema, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, index, integer, pgSchema, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 /**
  * dict 스키마 — 표준 사전(T-P2-101, 설계 §4.2 · 30-metadata-design §2.1). W1 ①에 필요한 표만:
@@ -107,8 +107,10 @@ export const domainGroups = dict.table(
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     status: text('status', { enum: STATUS }).notNull().default('active'),
+    /** 낙관적 잠금(T-P3-301 · 0030) — 고칠 때마다 +1 */
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
   },
-  (t) => [uniqueIndex('domain_groups_name_uq').on(t.name), check('domain_groups_src_ck', sql`${t.src} in ('common', 'org')`), check('domain_groups_status_ck', sql`${t.status} in ('active', 'retired')`)],
+  (t) => [uniqueIndex('domain_groups_name_uq').on(t.name), check('domain_groups_rev_ck', sql`${t.rev} >= 1`), check('domain_groups_src_ck', sql`${t.src} in ('common', 'org')`), check('domain_groups_status_ck', sql`${t.status} in ('active', 'retired')`)],
 );
 
 /** 도메인 분류 — 그룹 아래 */
@@ -120,9 +122,16 @@ export const domainClasses = dict.table(
     groupId: text('group_id').notNull().references(() => domainGroups.id),
     name: text('name').notNull(),
     status: text('status', { enum: STATUS }).notNull().default('active'),
+    /** T-P3-301 · 0030: 설명 · 항목 버전(변경 · 사용 중지 신청의 기대 버전) */
+    description: text('description').notNull().default(''),
+    ver: integer('ver').notNull().default(1),
+    /** 연결 형식단어 이름(0030) — null이면 이 분류를 가리키는 형식단어(words.domain_class_id)에서 찾는다. 공통 형식단어를 기관 분류에 이을 때 공통 단어 행을 바꾸지 않으려고 따로 둔다 */
+    formatWord: text('format_word'),
   },
   (t) => [
-    uniqueIndex('domain_classes_group_name_uq').on(t.groupId, t.name),
+    check('domain_classes_ver_ck', sql`${t.ver} >= 1`),
+    // 쓰는 중인 분류끼리만(T-P3-301 · 0030) — 사용 중지한 이름은 다시 추가할 수 있다(@neodb/rules classProblems)
+    uniqueIndex('domain_classes_group_name_uq').on(t.groupId, t.name).where(sql`${t.status} = 'active'`),
     index('domain_classes_name_idx').on(t.name),
     check('domain_classes_src_ck', sql`${t.src} in ('common', 'org')`),
     check('domain_classes_status_ck', sql`${t.status} in ('active', 'retired')`),
