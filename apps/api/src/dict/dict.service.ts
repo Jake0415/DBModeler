@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { apiError, type Actor, type DictKind, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, dictUsageSplit } from '@neodb/rules';
+import { apiError, type Actor, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
+import { canUser, capTotal, dictRelated, dictUsageSplit } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { DB, POOL, type Db } from '../common/db.provider.js';
@@ -9,6 +9,8 @@ import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE, type SearchEnv } from './dict.sql.js';
+import { deleteDocOf, loadLives } from './dict-life.js';
+import { readRelated } from './dict-related.sql.js';
 import { loadUsageRows, loadUseCounts, loadUsedRefKeys, USAGE_MAX } from './dict-usage.js';
 
 export interface DictSearchPage {
@@ -26,6 +28,8 @@ export interface DictSearchExtra {
   scope?: 'common' | 'system'; targetSystem?: string | null;
   /** 영문명(F-814) · 제정차수 원문(F-819) */
   eng?: string; enactRound?: string;
+  /** 생애(T-P3-202b) — 삭제 보관은 검색어가 있을 때만 목록에 나온다 */
+  life?: DictLife;
 }
 type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; enact_round: string | null; scope?: string | null; target_system?: string | null };
 /** 금칙어 비교(목업 has · dict.sql forbiddenSql과 같은 비교) — 대소문자 무시 · 공백을 지운 값 */
@@ -106,14 +110,15 @@ export class DictService {
         `select id, updated_at, name, abbr, eng, description, synonyms, forbidden, enact_round, scope, target_system from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
       for (const r of rows) base.set(`${kind}:${r.id}`, r);
     }
-    const [use, pend] = await Promise.all([loadUseCounts(this.db, ctx, me, items), pendingForItems(this.db, ctx, me, items)]);
+    const [use, pend, lives] = await Promise.all([loadUseCounts(this.db, ctx, me, items), pendingForItems(this.db, ctx, me, items), loadLives(this.db, items)]);
     return items.map((it) => {
       const k = `${it.kind}:${it.id}`;
       const b = base.get(k);
       const p = pend.get(k) ?? { pending: false, pendingDoc: null, pendingMine: false };
       // 적용 범위 — 다섯 종류 모두(0022 · F-693), 영문명 · 제정차수 원문(F-814 · F-819)
       const scope = b?.scope === 'common' || b?.scope === 'system' ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? b.target_system ?? null : null } : {};
-      const more = b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {};
+      const life = lives.get(k);
+      const more = { ...(b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {}), ...(life ? { life } : {}) };
       return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope, ...more };
     });
   }
@@ -232,7 +237,14 @@ export class DictService {
     const cols = ur.all.filter((u) => u.kind === (kind === 'entity-term' ? 'entity' : 'attr'));
     const vers = (s: string) => new Set(cols.filter((u) => u.state === s).map((u) => `${u.areaId}:${u.ver}`)).size;
     const usageSplit = dictUsageSplit(cols, { review: vers('review'), confirmed: vers('confirmed') });
+    // 생애 · 연관 건수 · 삭제 근거 문서(T-P3-202b)
+    const [lives, related] = await Promise.all([loadLives(this.db, [{ kind, id }]), readRelated(this.db, { kind, id })]);
+    const life = lives.get(`${kind}:${id}`);
+    if (!life || !related) throw fail('NOT_FOUND');
+    const delDoc = life === 'archived' ? await deleteDocOf(this.db, kind, id) : null;
+    const deleteDoc = delDoc === null ? null : { id: delDoc, visible: (await docsVisibleTo(this.db, actor.id, [delDoc])).get(delDoc) === true };
     return {
+      life, relatedTotal: dictRelated(related).total, deleteDoc,
       id: r.id, kind, src: r.src, editionVer: r.edition_ver ?? null, status: r.status, ver: r.ver, name: r.name, abbr: r.abbr, eng: r.eng, description: r.description,
       synonyms: r.synonyms ?? [], forbidden: r.forbidden ?? [], enactRound: r.enact_round, updatedAt: iso(r.updated_at),
       // 적용 범위(다섯 종류 모두 — 0022 · D-073 · F-693): 변경 신청 after.scope · targetSystem의 원본

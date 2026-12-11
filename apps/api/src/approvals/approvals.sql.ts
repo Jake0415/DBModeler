@@ -282,12 +282,12 @@ export async function handledAnyOf(db: Q, userId: string): Promise<boolean> {
 }
 
 /** 모델 문서의 제출 사본 — 본문 · 신청 시점 검수 기준 판 · 그 시스템 DBMS(조회 재검사 · rulesVerAtSubmit). 사본이 없으면 undefined */
-export async function loadDocSnapshot(db: Q, snapshotId: string | null): Promise<{ body: Record<string, unknown>; checkVer: number | null; dbms: string | null } | undefined> {
+export async function loadDocSnapshot(db: Q, snapshotId: string | null): Promise<{ areaId: string; body: Record<string, unknown>; checkVer: number | null; dbms: string | null } | undefined> {
   if (!snapshotId) return undefined;
-  const r = await db.execute(sql`select s.body, s.check_ver, y.dbms from model.snapshots s left join catalog.areas a on a.id = s.area_id
+  const r = await db.execute(sql`select s.area_id, s.body, s.check_ver, y.dbms from model.snapshots s left join catalog.areas a on a.id = s.area_id
     left join catalog.systems y on y.code = a.system_code where s.id = ${snapshotId}::uuid`);
-  const s = rowsOf<{ body: Record<string, unknown>; check_ver: number | null; dbms: string | null }>(r)[0];
-  return s ? { body: s.body, checkVer: s.check_ver === null ? null : Number(s.check_ver), dbms: s.dbms } : undefined;
+  const s = rowsOf<{ area_id: string; body: Record<string, unknown>; check_ver: number | null; dbms: string | null }>(r)[0];
+  return s ? { areaId: s.area_id, body: s.body, checkVer: s.check_ver === null ? null : Number(s.check_ver), dbms: s.dbms } : undefined;
 }
 
 /** 검색 목록 한 항목의 진행 중 신청(DictSearchItem pending · pendingDoc · pendingMine) */

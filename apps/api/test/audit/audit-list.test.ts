@@ -6,7 +6,6 @@ import { baseCtx } from '../../src/auth/guards.js';
 import {
   ACT_KIND,
   AUDIT_LIST_KINDS,
-  PURGE_ACT,
   actsOfKind,
   auditorVisibleAct,
   kindOfAct,
@@ -222,10 +221,11 @@ describe('act → 종류(kind 칩) 대응 — apps/api 한 곳', () => {
     for (const act of RECORDED_ACTS) expect(kindOfAct(act), act).toBe('role');
   });
 
-  it('표의 종류는 모두 목업 칩 값이고, 영구 삭제는 표에 없다(목록에서 빠짐 — purge는 영구 삭제 기록 표가 생기면)', () => {
+  it('[MD-24] 표의 종류는 모두 목업 칩 값이고, 영구 삭제 = purge · 사전 공표 = dict(목업 공표 행) · 사전 변경 내역 내려받기 = set(목업 F2 기본)', () => {
     for (const k of Object.values(ACT_KIND)) expect(AUDIT_LIST_KINDS).toContain(k);
-    expect(Object.keys(ACT_KIND)).not.toContain(PURGE_ACT);
-    expect(actsOfKind('purge')).toEqual([]);
+    expect(actsOfKind('purge')).toEqual(['영구 삭제']);
+    expect(kindOfAct('사전 공표')).toBe('dict');
+    expect(kindOfAct('내려받기 — 사전 변경 내역')).toBe('set');
     // [TPG6F11-03][BH-approvals-107] 자기 승인 = self 칩(목업 audit.html 29줄) — 결재(appr) 칩과 따로
     expect(actsOfKind('self')).toEqual(['자기 승인']);
     expect(actsOfKind('appr')).not.toContain('자기 승인');

@@ -90,7 +90,7 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
       await c.query('begin');
       const pid = (await c.query('select pg_backend_pid() as p')).rows[0].p as number;
       await c.query('select 1 from model.model_versions where area_id = $1 for update', [area]);
-      await c.query(`update model.model_versions set work_st = 'done', work_rev = 2, work_done_at = now(), work_done_by = 'mod2' where area_id = $1`, [area]);
+      await c.query(`update model.model_versions set work_st = 'done', work_rev = 2, work_done_at = greatest(now(), work_start_at), work_done_by = 'mod2' where area_id = $1`, [area]);
       const save = app.store.saveBatch(area, 1, [row(2)]);
       save.catch(() => undefined);
       const t0 = Date.now();

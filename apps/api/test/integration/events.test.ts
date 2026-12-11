@@ -187,6 +187,16 @@ describe('통합: SSE(T-P3-702)', () => {
       expect(s2.ended).toBe(false);
     });
 
+    it('[ARCH-13.6] 같은 브라우저의 새 로그인 → 옛 세션의 연결을 바로 끊는다(60초 확인을 기다리지 않음, 다른 기기는 그대로) — 다른 프로세스에 붙어 있어도', async () => {
+      const c1 = await login('tmod'), c2 = await login('tmod');
+      const s1 = await ready(c1, { api: 1 }), s2 = await ready(c2);
+      expect((await apis[0]!.login('tda', PW, c1)).status).toBe(200);
+      await until(() => s1.ended, '끊김', 5_000);
+      expect(s1.events.at(-1)).toEqual({ event: 'bye', data: { code: 'AUTH_REQUIRED', reconnect: false } });
+      await settle();
+      expect(s2.ended).toBe(false);
+    });
+
     it('[ARCH-13.6] 유휴 만료 → 보내기 직전 확인에서 SESSION_EXPIRED, 그 알림은 보내지 않는다', async () => {
       const c = await login('tmod');
       const s = await ready(c);

@@ -112,7 +112,7 @@ export function clearExclusive(doc: Y.Doc, xg: string): string[] {
  * 값이 하나도 없는 항목 · 묶음은 생략한다.
  * 속성 id는 엔터티 안에서만 고유하다(문서 검증) — 두 엔터티 이상에 같은 속성 id가 있으면 attrs[id]가 어느 속성 것인지 알 수 없으므로
  * 그 id의 표준 표시(s · exReason · reqDoc · term · domain · cand · naReason)는 넣지 않는다(TP2602s-04 · D-057 — 다른 엔터티 표시가 섞이지 않게, 표시 없이 이름으로 판정).
- * 기본값(def)은 그대로 넣는다(TP2602s-R1-03 — DDL DEFAULT 보존, 이전과 같은 동작).
+ * 기본값(def)도 같다 — 다른 엔터티 컬럼에 나가지 않게 빼고, rules ddl()이 속성 자신의 defaultValue를 읽는다(TP2602s-R1-03 · T-P3-014b R1-02).
  * 사전(attrs · entities · relations)은 프로토타입 없는 객체다(F-561 — `__proto__` · `constructor` 같은 id도 제 칸이 되고, 없는 id를 읽으면 undefined).
  */
 export interface DocDdlExtra {
@@ -141,7 +141,8 @@ export function toDdlExtra(snap: { entities: readonly EntitySnap[]; relations: r
     const em = pick({ uks: e.uks?.map((g) => [...g]), reqDoc: e.reqDoc, term: e.term, ex: e.ex, exReason: e.exReason });
     if (em) entities[e.id] = em;
     for (const a of e.attrs) {
-      const am = dup.has(a.id) ? pick({ def: a.defaultValue }) : pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term, domain: a.dom ?? undefined, cand: a.cand, naReason: a.naReason });
+      if (dup.has(a.id)) continue;
+      const am = pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term, domain: a.dom ?? undefined, cand: a.cand, naReason: a.naReason });
       if (am) attrs[a.id] = am;
     }
   }

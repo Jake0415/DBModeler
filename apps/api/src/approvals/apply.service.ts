@@ -1,9 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { insertAudit, schema, writeOutbox, type DbTx } from '@neodb/db';
-import { DICT_KIND_NAME, type DictBasketItem, type DictKind } from '@neodb/domain';
+import { DICT_KIND_NAME, type DictBasketItem, type DictKind, type DictRef, type OutboxWrite } from '@neodb/domain';
 import { basketOrder } from '@neodb/rules';
 import { fail } from '../common/errors.js';
+import { rediagOutboxes } from '../dict/rediag-events.js';
 import type { ApplyInput, ApplyItem, ApplyProblem, ApplyResult, ApprApplyPort } from './apply.port.js';
 import { computeFinals, factKey, itemCheckInputs, lockPlan, lockPlanCovers, mergeCheckProblems, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
@@ -11,6 +12,9 @@ import { AFTER_SERVER_KEYS, addValues, allocOrgIds, applyBizKey, changeSet, code
 
 const I = schema.docItems, R = schema.itemReservations, D = schema.documents, CV = schema.codeValues;
 const OP_NAME = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' } as const;
+
+/** 반영 outbox(dict.applied) — 반영 본문 + 다시 진단할 항목(T-P3-202b) */
+export const rediagEvents = (docId: string, items: readonly DictRef[], more: Record<string, unknown>): OutboxWrite[] => rediagOutboxes(applyBizKey(docId), items, more);
 
 export type ApplyOk = Extract<ApplyResult, { ok: true }>;
 
@@ -143,10 +147,8 @@ export class ApplyService implements ApprApplyPort {
     }
 
     // ⑦ outbox — 투영(502) · 알림이 받는다(W1 처리기 없음 = 전달 표시만). 같은 업무 키 두 번째는 무시(중복 억제)
-    await writeOutbox(tx, {
-      bizKey: applyBizKey(doc.id), topic: 'dict.applied',
-      payload: { docId: doc.id, rev: doc.rev + 1, by: actor.id, items: ordered.map((x, i) => ({ key: x.key, kind: x.kind, op: x.op, itemId: applied[i]!.itemId, ver: applied[i]!.ver })), ...(impacts.length ? { impacts } : {}) },
-    });
+    const body = { docId: doc.id, rev: doc.rev + 1, by: actor.id, items: ordered.map((x, i) => ({ key: x.key, kind: x.kind, op: x.op, itemId: applied[i]!.itemId, ver: applied[i]!.ver })), ...(impacts.length ? { impacts } : {}) };
+    for (const e of rediagEvents(doc.id, ordered.map((x, i) => ({ kind: x.kind, id: applied[i]!.itemId })), body)) await writeOutbox(tx, e);
     const ok: ApplyOk = { ok: true, applied, impacts };
     return ok;
   }

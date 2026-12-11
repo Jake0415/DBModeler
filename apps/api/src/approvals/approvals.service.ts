@@ -28,8 +28,10 @@ import { docImpact, type DocImpact } from './doc-impact.js';
 import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
 import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
+import { loadLives } from '../dict/dict-life.js';
 import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
-import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
+import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
@@ -92,6 +94,8 @@ export function submitClash(names: readonly string[], keys: readonly string[]): 
 }
 /** 섞인 막음(400) 안에서 예약만 겹친 항목의 이유 — 409 문구(목업 dictionary.html 702줄)와 같은 말 */
 export const RESERVED_CLASH_MSG = '다른 신청이 먼저 들어왔습니다 — 이 항목을 바구니에서 빼고 다시 신청하세요';
+/** 삭제 보관 항목의 변경 · 사용 중지 · 삭제 신청(T-P3-202b) */
+const ARCHIVED_PROBLEM = { f: 'name', msg: '삭제 보관된 항목이라 변경 · 사용 중지 · 삭제를 신청할 수 없음', lvl: 'block' as const };
 /** 의견 남기기 열람 권한 — 목록 · 상세와 같은 묶음(새 권한 id 없음, D-072) */
 const VIEW_PERMS: PermId[] = ['dict.view', 'model.view'];
 /** 결재함 집계를 볼 수 있는 권한(그중 하나 — 컨트롤러 @Can과 같은 묶음) */
@@ -353,9 +357,9 @@ export class ApprovalsService {
    * 모델 문서 조회 재검사(조각 ApprovalRecheckModelDoc) — 제출 사본(지금 작업본 아님)을 **오늘** 검수 기준으로 rules modelCheck에 넣은 결과.
    * 승인 재검사(model-effects recheckBeforeConfirm — 사본의 판)와 같은 변환 · 같은 함수(checkModelOf · runModelCheck)를 쓴다. 문제 줄은 RECHECK_ROWS_MAX까지.
    */
-  private async modelRecheck(q: Db | DbTx, snap: { body: Record<string, unknown>; dbms: string | null }): Promise<ApprovalRecheckDto> {
+  private async modelRecheck(q: Db | DbTx, snap: { areaId: string; body: Record<string, unknown>; dbms: string | null }): Promise<ApprovalRecheckDto> {
     const policy = defaultCheckPolicy();
-    const run = await runModelCheck(q, checkModelOf(snap.body), policy, (snap.dbms ?? undefined) as Dbms | undefined, 'rollback' in q ? { savepoint: true } : {});
+    const run = await runModelCheck(q, checkModelOf(snap.body), policy, (snap.dbms ?? undefined) as Dbms | undefined, { ...('rollback' in q ? { savepoint: true } : {}), phys: await physModelFor(q, snap.areaId, snap.body) });
     const r = run.result;
     const groups = Object.fromEntries(MODEL_CHECK_GROUPS.map((g) => [g, { block: 0, warn: 0 }])) as Record<ModelCheckGroup, { block: number; warn: number }>;
     for (const i of r.items) groups[i.grp][i.lvl] += 1;
@@ -384,8 +388,10 @@ export class ApprovalsService {
     if (!me || !canUser(baseCtx(), me, 'dict.request')) throw fail('FORBIDDEN_STALE_PERMISSION');
     // 신청 영역(F-735 · TPG6F19-01) — 재생 전에도 트랜잭션 안과 같은 검사. 열람 범위를 잃었거나 영역이 지워지거나 사용 중지면 저장된 201 대신 400(field area).
     // 본문이 형식에 맞지 않으면 여기서는 넘긴다(재생은 처음과 같은 본문만 — 처리기의 파서가 400)
-    let area: string | null = null;
-    try { area = parseApprovalCreate(raw).area; } catch { return; }
+    let input: ApprovalCreateInput;
+    try { input = parseApprovalCreate(raw); } catch { return; }
+    const { area } = input;
+    assertCandLinksAllowed(ctx, me, input.candLinks); // 후보 전환은 cand.decide(D-109 1) — 권한을 잃었으면 저장된 201도 다시 주지 않는다
     if (area) await this.assertRequestArea(this.db, ctx, me, area);
   }
 
@@ -424,8 +430,13 @@ export class ApprovalsService {
         // ① 업무 잠금 — 예약 키 · 바구니(버킷 번호 순서 — 교착 없음) → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
         await this.lockReservations(tx, keys.map(({ k }) => k), docKey);
         await this.lockText(tx, 'appr:doc-id');
-        // ② 실행자 재검사
+        // ①-1 전환할 후보 행(T-P3-202a) — 사전 행(⑤)보다 먼저 잡는다(후보 처리는 후보 → 문서 · 사전 행 순)
+        const links = input.candLinks ?? [];
+        await lockLinkedCands(tx, links);
+        // ② 실행자 재검사 — 후보 전환(candLinks)이면 cand.decide도(D-109 1 — 아니면 403이고 신청도 만들지 않는다)
         const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, ['dict.request']);
+        assertCandLinksAllowed(ctx, me, links);
+        const linked = await checkCandLinks(tx, links, input.items);
         // ②-1 업무 영역(F-729 · D-082) — 신청자가 그 영역을 볼 수 있어야 한다(model.view + 열람 범위). 없음 · 지움 · 사용 중지 · 범위 밖은 같은 400(존재를 드러내지 않음)
         if (input.area) await this.assertRequestArea(tx, ctx, me, input.area);
         // ③ 결재선 스냅샷 · 공백(R-06 — 자기 승인 정책 · 최종 독립성까지 lineGaps가 함께 본다)
@@ -451,7 +462,11 @@ export class ApprovalsService {
         // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
         //    막음이면 400 VALIDATION_FORMAT(field items, detail.items = 항목별 문제 — approvalsCreate x-errors 안, 새 코드 없음)
         //    단, 막음이 ‘다른 신청이 같은 이름을 먼저 올림’뿐인 항목은 형식 오류가 아니라 충돌 — 409 CONFLICT_DUPLICATE(BH-dictionary-198)
-        const checked = await this.itemCheck.checkAll(tx, me, ctx, input.items);
+        // 삭제 보관(V0) 항목은 복원 · 변경이 없다(T-P3-202b · MD-24) — 변경 · 사용 중지 · 삭제 신청을 막는다
+        const edits = input.items.flatMap((x) => (x.op !== 'add' && x.itemId ? [{ kind: x.kind, id: x.itemId }] : []));
+        const lives = await loadLives(tx, edits);
+        const archived = new Set(input.items.filter((x) => x.op !== 'add' && lives.get(`${x.kind}:${x.itemId}`) === 'archived').map((x) => x.key));
+        const checked = (await this.itemCheck.checkAll(tx, me, ctx, input.items)).map((r) => (archived.has(r.key) ? { ...r, problems: [...r.problems, ARCHIVED_PROBLEM] } : r));
         const blocked = checked.filter((r) => r.problems.some((p) => p.lvl === 'block'));
         // 형식 · 규칙 막음(‘같은 항목 신청 중’이 아닌 막음)이 하나라도 있으면 400 — 예약 겹침이 함께 있어도(TPG6F11-04)
         //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)
@@ -492,6 +507,7 @@ export class ApprovalsService {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
           after: { type: 'dict', basket: input.basket, items: ordered.length, line: line.join(' → '), policyVer: policy.ver },
         }, '신청');
+        await convertCands(tx, ctx, me, origin, id, input.why, linked);
         await putOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
         const d = (await loadDoc(tx, id))!;
         return this.detail(tx, ctx, me, d, names);

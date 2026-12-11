@@ -49,6 +49,8 @@ export function batchLines(b: ApprBatchRef): { top: Array<[number, string]>; bot
 
 /* ---------- 이름 ---------- */
 export type Box = 'queue' | 'mine' | 'cc' | 'all';
+/** 주소의 box= — 상자 목록 또는 집계(목업 drawBoxes 248줄) */
+export type BoxView = Box | 'stats';
 export const BOX_LABEL: Readonly<Record<Box, string>> = { queue: '대기함', mine: '내 신청', cc: '참조함', all: '전체' };
 /** box=all — 상자 버튼이 없어 무엇이 보이는지 말한다(목업 252 · 253줄) */
 export const BOX_HINT_ALL = '볼 수 있는 전체 문서 — 대기함 · 내 신청 · 참조함에 없는 문서도 함께 보입니다';
@@ -72,12 +74,13 @@ export function hasQueue(me: Me, today: string): boolean {
   return canNow(me, 'appr.da', today) || canNow(me, 'appr.biz', today) || canNow(me, 'appr.final', today);
 }
 export const defaultBox = (hq: boolean): Box => (hq ? 'queue' : 'mine');
-/** 상자 버튼 — all은 버튼이 없다(목업 247줄). 집계 · 확인 요청은 P3 · P4 */
+/** 상자 버튼 — all은 버튼이 없다(목업 247줄). 집계 버튼은 화면이 따로, 확인 요청은 P4 */
 export const boxesFor = (hq: boolean): Box[] => (hq ? ['queue', 'mine', 'cc'] : ['mine', 'cc']);
-/** 주소의 box= → 상자(목업 205 ~ 209줄): 대기함 권한 없음 · 집계 · 확인 요청(이 작업 밖) → 내 신청, 모르는 값 → 기본 상자 */
-export function resolveBox(param: string | null, hq: boolean): Box {
+/** 주소의 box= → 상자(목업 205 ~ 209줄): 대기함 권한 없음 · 집계 권한 없음 · 확인 요청(이 작업 밖) → 내 신청, 모르는 값 → 기본 상자 */
+export function resolveBox(param: string | null, hq: boolean, stats = false): BoxView {
   if (param === 'queue') return hq ? 'queue' : 'mine';
-  if (param === 'stats' || param === 'confirm') return 'mine';
+  if (param === 'stats') return stats ? 'stats' : 'mine';
+  if (param === 'confirm') return 'mine';
   if (param === 'mine' || param === 'cc' || param === 'all') return param;
   return defaultBox(hq);
 }
@@ -86,7 +89,7 @@ export function resolveBox(param: string | null, hq: boolean): Box {
 export type DocTypeFilter = '' | 'dict' | 'model';
 export type StepFilter = '' | ApprovalStep;
 export interface ApprUrl {
-  box: Box;
+  box: BoxView;
   q: string;
   type: DocTypeFilter;
   step: StepFilter;
@@ -96,12 +99,12 @@ export interface ApprUrl {
 }
 const TYPES: readonly string[] = ['dict', 'model'];
 const STEPS: readonly string[] = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'];
-export function readUrl(search: string, hq: boolean): ApprUrl {
+export function readUrl(search: string, hq: boolean, stats = false): ApprUrl {
   const p = new URLSearchParams(search);
   const t = p.get('type') ?? '';
   const s = p.get('step') ?? '';
   return {
-    box: resolveBox(p.get('box'), hq),
+    box: resolveBox(p.get('box'), hq, stats),
     q: p.get('q') ?? '',
     type: (TYPES.includes(t) ? t : '') as DocTypeFilter,
     step: (STEPS.includes(s) ? s : '') as StepFilter,

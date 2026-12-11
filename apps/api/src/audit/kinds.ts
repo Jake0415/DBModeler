@@ -5,9 +5,6 @@
 export const AUDIT_LIST_KINDS = ['self', 'purge', 'appr', 'role', 'set', 'dict', 'model'] as const;
 export type AuditListKind = (typeof AUDIT_LIST_KINDS)[number];
 
-/** 목록에 넣지 않는 act — 영구 삭제는 영구 삭제 기록 표(뒤 작업)에서 purge 종류로 따로 채운다(목업 63줄 `a.act !== '영구 삭제'`) */
-export const PURGE_ACT = '영구 삭제';
-
 /**
  * 감사 act → 종류 대응 — apps/api 한 곳(이 표). 지금 감사를 쓰는 곳 전부:
  * - apps/api auth.controller.ts: 로그인 · 로그인 실패 · 계정 잠김 · 비밀번호 변경(‘로그인 잠김’은 T-P1-27 전에 쌓인 옛 기록)
@@ -63,6 +60,12 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   // T-P2-406kb 작업본 되돌리기(@neodb/domain CHECKPOINT_AUDIT_ACTS — collab 묶음 트랜잭션이 api 문구로 쓴다)
   '작업본 되돌리기': 'model',
   '작업본 전체 되돌리기': 'model',
+  // T-P3-202b 사전 공표 · 영구 삭제(apps/api publications · dict) — 목업 audit.html: 공표 행 = dict, 영구 삭제 행 = purge.
+  // 목업은 영구 삭제를 별도 삭제 로그(dbm-purge)에서 합쳐 감사의 같은 줄을 뺐지만, 제품은 감사 행 하나뿐이라 그 행이 purge로 나온다
+  '사전 공표': 'dict',
+  '영구 삭제': 'purge',
+  // 목업 F2(62줄)의 기본값 = set
+  '내려받기 — 사전 변경 내역': 'set',
 });
 
 /** act의 종류 — 표에 없으면 null */

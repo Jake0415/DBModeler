@@ -1119,6 +1119,9 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
     }
     await expect.poll(async () => (await auditRows(mod, '작업본 전체 되돌리기')).filter((x) => x.act === '작업본 전체 되돌리기').length).toBeGreaterThanOrEqual(2);
   });
+
+  // 위 시험에서 뗀 알림 단언 — collab이 outbox model.restore_all을 아직 쓰지 않는다(T-P3-704). 들어오면 되살린다: 동료의 알림 패널에 그 글
+  test.fixme('[BH-model-522] 전체 되돌리기 — 공동 편집자에게 알림 ‘<모델> v<n> — 작업본 전체 되돌리기’', async () => {});
 });
 
 /* ═════════════ 10. 사전에서 삭제된 용어 (536 · 537) ═════════════ */

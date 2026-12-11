@@ -137,6 +137,20 @@ describe('통합: 결재 권고 잠금 버킷(T-P3-112)', () => {
     expect(await count()).toBe(N);
   }, 300_000);
 
+  it('[T-P3-114] 일괄 2,000항목 — 신청 → DA 승인 → 최종 승인이 모두 되고 사전에 2,000개가 반영 · 예약이 풀린다', async () => {
+    const N = 2000;
+    const { id } = await db.transaction((tx) => batch(tx, words(20_000, N)));
+    const step = async (who: string, rev: number) => {
+      const r = await post(`/approvals/${id}/approve`, who, {}, rev);
+      expect(r.status, r.raw.slice(0, 300)).toBe(200);
+      return r.body.step;
+    };
+    expect(await step('tda', 1)).toBe('final');
+    expect(await step('town', 2)).toBe('done');
+    const { rows } = await pg.owner.pool.query<{ n: number; r: number }>(`select (select count(*)::int from dict.words w join appr.doc_items i on i.name = w.name and i.doc_id = $1 where w.status = 'active' and w.src = 'org') as n, (select count(*)::int from dict.item_reservations where doc_id = $1) as r`, [id]);
+    expect(rows[0]).toEqual({ n: N, r: 0 });
+  }, 180_000);
+
   it('[T-P3-112][TP3112-02] 반영 재검사 사실 70,000항목 — 이름 · 수정 id · 단어 구성 · 도메인 목록이 매개변수 한도(65,535)를 넘지 않고 값도 그대로', async () => {
     await pg.owner.db.insert(schema.words).values({ id: 'W-FACT', src: 'org', name: '사실단어', abbr: 'FACTW', chosung: '' } as never);
     await pg.owner.db.insert(schema.domains).values({ id: 'D-FACT', src: 'org', name: '사실V10', chosung: '', dataType: 'V' } as never);

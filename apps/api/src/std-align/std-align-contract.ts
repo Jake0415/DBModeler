@@ -324,7 +324,8 @@ export const STD_ALIGN_SCHEMAS = {
       "basis",
       "counts",
       "builtAt",
-      "stale"
+      "stale",
+      "check"
     ],
     "description": "투영 머리(model.judge_heads). 투영이 아직 없으면 state building · basis null · counts 0 · stale true(화면 ‘판정 갱신 중’). stale = state가 building · stale이거나 머리 세대 < 지금 세대",
     "properties": {
@@ -353,6 +354,31 @@ export const STD_ALIGN_SCHEMAS = {
       },
       "stale": {
         "type": "boolean"
+      },
+      "check": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block",
+              "warn"
+            ],
+            "properties": {
+              "block": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "warn": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     }
   },
@@ -410,7 +436,10 @@ export const STD_ALIGN_SCHEMAS = {
       "gone",
       "xt",
       "actions",
-      "proposal"
+      "proposal",
+      "docId",
+      "candSt",
+      "rule"
     ],
     "description": "목록 한 행 = 투영 칸(attr_idx · entity_idx) + 고를 수 있는 처리(@neodb/rules alignActions — 목업 procOpts + 일괄 줄) + 제안. 목업 표 머리 51줄(상태 · 테이블 · 이름(현재/제안) · 물리명(현재 → 제안) · 도메인 · 처리 · 진단)",
     "properties": {
@@ -524,6 +553,43 @@ export const STD_ALIGN_SCHEMAS = {
       "doc": {
         "type": "string",
         "description": "(선택) 이 행에 이어진 진행 중 용어 신청 문서 id — 두 경로뿐이다. ① 처리에 wait_term(신청 중 용어로 맞춤)이 있는 행: 같은 종류(속성 = 용어 · 엔터티 = 엔터티 용어) · 같은 이름(속성은 제안 이름, 없으면 지금 이름)의 추가 항목을 반려되지 않은 채 품은 진행 중 사전 신청 가운데 호출자가 볼 수 있는 문서 중 가장 먼저 올린 문서. ② 이미 신청에 연결된 행(st req · 처리에 wait_term 없음 — F-740 · 목업 standardize.html 166 ~ 169): 모델에 기록된 연결 문서(reqDoc)가 D-057 §2 연결 판정(@neodb/rules stdJudge linkState — 그 문서에 행과 같은 이름 · 종류의 반려되지 않은 추가 항목이 있고 문서가 진행 중)을 통과하고 호출자가 볼 수 있을 때만. 볼 수 있음 = 결재 상세와 같은 열람 판정(§13.2 · canUserSeeDoc). 어느 쪽도 아니면 칸을 생략한다(문서 존재를 드러내지 않는다). 엔터티 T-DONE 행에 apply_term을 적용하면 신청 연결(reqDoc)을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750) 그 뒤 목록에서는 ② 경로의 doc이 사라진다. ① 경로의 doc만 미리보기 · 적용 pick.docId로 보낸다(F-610 — wait_term 처리의 신청 문서). ② 경로(이미 신청에 연결된 행)의 doc은 표시용(연결 문서 번호 · 링크)이고 pick.docId로 보내지 않는다"
+      },
+      "docId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "T-WAIT · W-PEND · T-ENDED · T-DONE의 신청 문서 번호 — 이 사람이 볼 수 있는 문서만(아니면 null)"
+      },
+      "candSt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "W-CAND 후보 상태(후보 큐가 생기기 전에는 null)"
+      },
+      "rule": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "msg"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "msg": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     }
   },

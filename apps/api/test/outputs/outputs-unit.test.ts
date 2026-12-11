@@ -3,7 +3,7 @@ import { DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ddlFileName, SNAP_HASH_
 import { ddl, type DdlLine } from '@neodb/rules';
 import { modelOfBody, type BasisModel } from '../../src/outputs/basis';
 import { complianceOf } from '@neodb/rules';
-import { badgeOf, complianceEntities, compliancePolicy, judgedModel, judgeOf, parseBasisQuery, parseDdlQuery, parseDownload } from '../../src/outputs/outputs.service';
+import { badgeOf, complianceEntities, complianceInput, compliancePolicy, parseBasisQuery, parseDdlQuery, parseDownload } from '../../src/outputs/outputs.service';
 import { parseCreate } from '../../src/outputs/exports.service';
 import {
   contentDisposition, exportAct, exportWhy, physLineCount, physLineEntities, piiColumns, safeFilePart, scopedEntities, tableDefFileName, toExport, type ExportRow,
@@ -103,6 +103,8 @@ describe('[R-14] 감사 문구 · 개인정보 컬럼', () => {
   });
 });
 
+/** 엔터티별 판정을 속성 id로 편 값(시험 자료는 속성 id가 겹치지 않는다) */
+const judgeOf = (m: BasisModel) => Object.assign({}, ...Object.values(complianceInput(m).byEnt)) as Record<string, { s: string }>;
 describe('[MD-55][ST-R08] 준수율 — 판정 출처 · 엔터티별', () => {
   it('[MD-55] 판정 = 사본 본문 extra.attrs[].s만(501 투영 전) — 없으면 빈 판정', () => {
     expect(judgeOf(MODEL)).toEqual({ a1: { s: 'ok' }, a2: { s: 'unreg' }, a3: { s: 'na' } });
@@ -121,16 +123,16 @@ describe('[MD-55][ST-R08] 준수율 — 판정 출처 · 엔터티별', () => {
     expect(judgeOf(snap)).toEqual({ k1: { s: 'ok' } });
     const pol = compliancePolicy({ code: 'ERP', name: 'ERP', dbms: 'Oracle', dbmsVersion: '', schemaName: 'ERP', namingTemplateId: 'default', namingTemplateVer: 1 });
     // 엔터티 용어 미지정(MD-54) + 속성 3(표준 1) → 1 / 4 = 25% · 미준수 3
-    expect(complianceOf(judgedModel(snap), judgeOf(snap), pol)).toMatchObject({ rate: 25, bad: 3, tot: 4 });
+    expect(complianceOf(complianceInput(snap).model, {}, pol, undefined, { byEnt: complianceInput(snap).byEnt })).toMatchObject({ rate: 25, bad: 3, tot: 4 });
     const linked = modelOfBody({ ...snap, entities: [{ ...snap.entities[0]!, term: 'et1' }] } as unknown as Record<string, unknown>);
-    expect(complianceOf(judgedModel(linked), judgeOf(linked), pol)).toMatchObject({ rate: 50, bad: 2 });
+    expect(complianceOf(complianceInput(linked).model, {}, pol, undefined, { byEnt: complianceInput(linked).byEnt })).toMatchObject({ rate: 50, bad: 2 });
     // 본문 extra가 있으면 문서 표시를 그 위에 덮는다(신청 검증 checkModelOf와 같은 병합)
     expect(judgeOf(MODEL)).toEqual({ a1: { s: 'ok' }, a2: { s: 'unreg' }, a3: { s: 'na' } });
   });
 
   it('[ST-R08] 엔터티별 대상 · 미준수 · 위반 바로가기(참조 사본 제외, 이름 순) — 속성만 센다', () => {
     const pol = compliancePolicy({ code: 'ERP', name: 'ERP', dbms: 'Oracle', dbmsVersion: '', schemaName: 'ERP', namingTemplateId: 'default', namingTemplateVer: 1 });
-    const ents = complianceEntities(MODEL, judgeOf(MODEL), pol);
+    const ents = complianceEntities(complianceInput(MODEL), pol);
     expect(ents.map((e) => e.name)).toEqual(['부서', '사원']);
     const emp = ents.find((e) => e.entityId === 'e1')!;
     expect(emp).toMatchObject({ phys: 'EMP', tot: 2, bad: 1, violations: [{ entityId: 'e1', attrId: 'a2' }] });

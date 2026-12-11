@@ -1,6 +1,6 @@
 // 판정 행 → 투영 행(T-P2-502). @neodb/rules stdJudge 행 + 모델 + 용어 → model.attr_idx · entity_idx 칸(judge-store JudgeAttrRow · JudgeEntityRow).
 // 영역 · 버전 · 기준 칸(src_seq · 세 세대)은 judge-store writeJudgeRows가 머리 입력에서 채운다.
-import { STD_JUDGE_TODO, stdReasonOf, type StdJudgeCounts } from '@neodb/domain';
+import { stdReasonOf } from '@neodb/domain';
 import type { JudgeAttrRow, JudgeEntityRow } from '@neodb/db';
 import { judgeInputSigs, type ModelCheckModel, type StdAlignTerm, type StdJudgeRow } from '@neodb/rules';
 
@@ -8,12 +8,6 @@ export interface ProjectedRows { attrs: JudgeAttrRow[]; entities: JudgeEntityRow
 
 const live = (t: StdAlignTerm) => t.ver > 0 && t.status === 'active';
 const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
-/** 물리명 → [줄기, 분류어 접미] — 마지막 '_' 뒤가 접미(없으면 접미 빈 값) */
-const stemOf = (phys: string): [string, string] => {
-  const p = phys.trim().toUpperCase();
-  const i = p.lastIndexOf('_');
-  return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)];
-};
 
 /**
  * 연결 기준 변경(MD-51) — **추정**이다(TPG6F11-06). 설계(MD-50)는 연결할 때 참조 서명(용어 · 단어 · 도메인 · 분류 · 그룹 id + 버전)을 저장하고 지금 서명과 견주지만,
@@ -28,42 +22,12 @@ function linkBasisChanged(code: string, linked: string | undefined, t: StdAlignT
   return code === 'OK' && !!linked && !!t && t.ver > 1 && !same(phys, t.abbr);
 }
 
-/**
- * 머리 건수(judge_heads.counts) — rules judgeCounts(판정 행)에 **투영이 더한 엔터티 행**(판정 행은 없지만 판정 칸이 찬 엔터티 — entityReasonOf)을 얹는다(TPG6F11-05).
- * 목록(std-align list — entity_idx.st is not null)과 같은 행을 세므로 엔터티 사유만 남아도 칩 · ‘처리할 항목’ 수가 0이 되지 않는다. 판정 행이 이미 있는 엔터티는 다시 세지 않는다.
- */
-export function countsWithEntities(base: StdJudgeCounts, rows: readonly StdJudgeRow[], entities: readonly JudgeEntityRow[]): StdJudgeCounts {
-  const judged = new Set(rows.filter((r) => r.entRow).map((r) => r.e));
-  const out = { ...base } as Record<string, number>;
-  for (const e of entities) {
-    const st = e.st;
-    if (!st || judged.has(e.itemId)) continue;
-    out[st] = (out[st] ?? 0) + 1;
-    out.total = (out.total ?? 0) + 1;
-    if ((STD_JUDGE_TODO as readonly string[]).includes(st)) out.todo = (out.todo ?? 0) + 1;
-    if (st === 'unreg' || st === 'comb' || st === 'rule') out.left = (out.left ?? 0) + 1;
-  }
-  return out as unknown as StdJudgeCounts;
-}
-
 type EntJudge = Pick<JudgeEntityRow, 'st' | 'code' | 'reason'>;
-/**
- * 테이블명이 있는 엔터티의 판정 사유(MD-54 ★ — 30-metadata-design 168 · 장부 G6B16 결정). rules stdJudge는 테이블명이 있으면 엔터티 행을 내지 않으므로 투영이 더한다:
- * 엔터티 용어 없음 = 엔터티 용어 미지정(E-NAME — 테이블명 없는 엔터티와 같은 코드) · 용어 물리명과 줄기가 다름 = 테이블명≠엔터티 용어 물리명 ·
- * 줄기는 같고 접미만 다름 = 분류어 접미 불일치(둘 다 규칙 위반 P-RULE). 물리명이 용어 약어와 같으면 사유 없음(판정 칸 null — 목록에 나오지 않는다).
- */
-export function entityReasonOf(phys: string, term: StdAlignTerm | undefined): EntJudge {
-  if (!term) return { st: 'comb', code: 'E-NAME', reason: 'entity_term_unset' };
-  if (same(phys, term.abbr)) return { st: null, code: null, reason: null };
-  const [ps, px] = stemOf(phys), [ts, tx] = stemOf(term.abbr);
-  return { st: 'rule', code: 'P-RULE', reason: ps === ts && px !== tx ? 'class_suffix_mismatch' : 'table_ne_entity_term' };
-}
-
 /**
  * 투영 행 — 살아 있는(지운 표시 없음 · 참조 아님) 엔터티마다 entity_idx 한 행, 그 아래 살아 있는 속성마다 attr_idx 한 행(§13.1 liveItems).
  * - 속성: st · code · cand · gone = 판정 행, reason = domain stdReasonOf(code, false), s = 저장된 표준 표시(extra s — 없으면 판정이 옮긴 값),
  *   term_id = extra 연결 용어, 없으면 같은 이름의 살아 있는 용어(judgeRefs와 같은 규칙) · domain_id = extra 도메인, 없으면 그 용어의 도메인. xt = null(F-482 — 602 몫).
- * - 엔터티: 테이블명이 있으면 판정 행이 없어 st · code · reason = null. term_id = extra 연결 엔터티 용어, 없으면 같은 이름의 살아 있는 엔터티 용어.
+ * - 엔터티: 판정 행(테이블명 없음 · 연결 신청 · MD-54 사유 — stdJudge entityTerms)이 있으면 그 값(사유는 행의 reason 먼저), 문제가 없어 행이 없으면 st · code · reason = null. term_id = extra 연결 엔터티 용어, 없으면 같은 이름의 살아 있는 엔터티 용어.
  */
 export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel, terms: readonly StdAlignTerm[], systemCode: string): ProjectedRows {
   // 판정은 (엔터티, 속성) 복합 키로 붙인다(TPG6F26-02 — 같은 속성 id가 두 엔터티에 있어도 마지막 판정이 다른 행에 붙지 않게)
@@ -87,9 +51,7 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
     const ej = byEnt.get(e.id);
     const etid = ex.entities?.[e.id]?.term;
     const et = termOf('entity-term', e.name, etid);
-    // 판정 행(테이블명 없음 · 연결 신청)이 있으면 그 판정, 없으면(테이블명 있음) 엔터티 용어와 견준 사유(MD-54)
-    const judge: EntJudge = ej ? { st: ej.st, code: ej.code, reason: stdReasonOf(ej.code, true) }
-      : (e.phys ?? '').trim() ? entityReasonOf(e.phys ?? '', et && live(et) ? et : undefined) : { st: null, code: null, reason: null };
+    const judge: EntJudge = ej ? { st: ej.st, code: ej.code, reason: ej.reason ?? stdReasonOf(ej.code, true) } : { st: null, code: null, reason: null };
     entities.push({ itemId: e.id, systemCode, name: e.name, phys: e.phys ?? '', termId: etid ?? et?.id ?? null, ...judge, sig: sigs.entities[e.id] ?? null });
     for (const a of e.attrs) {
       if (a.del != null) continue;

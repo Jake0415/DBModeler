@@ -261,12 +261,16 @@ export async function codeValueRows(tx: DbTx, codeId: string): Promise<Array<Rec
   return got.map(snap);
 }
 
-/** 새 기관 항목 id n개 — 종류별 권고 잠금(lockApply가 먼저 잡은 것 — 잠금 순서 규칙 ③) 뒤 최댓값 + 1부터 */
+/**
+ * 새 기관 항목 id n개 — 종류별 권고 잠금(lockApply가 먼저 잡은 것 — 잠금 순서 규칙 ③) 뒤 최댓값 + 1부터.
+ * 영구 삭제한 번호(dict.purge_log)까지 센다(T-P3-202b) — 지운 id는 DB가 다시 못 쓰게 막으므로(0029 dict_purged_id) 안 세면 가장 큰 번호를 지운 뒤의 신규 승인이 실패한다.
+ */
 export async function allocOrgIds(tx: DbTx, kind: DictKind, n: number): Promise<string[]> {
   if (n <= 0) return [];
   const { table, pattern, prefixLen } = nextOrgIdSql(kind);
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`dict.org_id:${kind}`}))`);
-  const [r] = await rowsOf<{ n: number }>(tx.execute(sql`select coalesce(max(substring(id from ${prefixLen + 1}::int)::int), 0)::int as n from ${ident(table)} where id ~ ${pattern}`));
+  const [r] = await rowsOf<{ n: number }>(tx.execute(sql`select coalesce(max(substring(id from ${prefixLen + 1}::int)::int), 0)::int as n
+    from (select id from ${ident(table)} union all select item_id from dict.purge_log where kind = ${kind}) x where id ~ ${pattern}`));
   const start = (r?.n ?? 0) + 1;
   return Array.from({ length: n }, (_, i) => orgId(kind, start + i));
 }

@@ -173,6 +173,19 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       expect(new Set(keys).size).toBe(1);
     });
 
+    it('collab이 감사를 남기지 못해 되돌리면(500 audit_failed) 500 SERVER_AUDIT_FAILED · 부르는 사이 보관된 영역(not_edit)은 409 CONFLICT_STATE', async () => {
+      answer = () => ({ status: 500, body: { code: 'audit_failed', message: '감사를 남기지 못해 되돌렸습니다' } });
+      const r = await purge('tmod', a, { key: 'key-audit' });
+      expect(err(r)).toEqual([500, 'SERVER_AUDIT_FAILED', null]);
+      expect(r.body.message).toBe('감사 로그를 남기지 못했습니다 — 바꾸지 않았습니다(원래대로 되돌렸습니다)');
+      answer = () => ({ status: 503, body: { code: 'audit_failed' } });
+      expect(err(await purge('tmod', a, { key: 'key-audit' }))).toEqual([503, 'SERVER_UNAVAILABLE', null]);
+      answer = () => ({ body: { ok: false, reason: 'not_edit' } });
+      expect(err(await purge('tmod', a, { key: 'key-audit' }))).toEqual([409, 'CONFLICT_STATE', { reason: 'not_edit', state: 'edit' }]);
+      answer = okReply;
+      expect((await purge('tmod', a, { key: 'key-audit' })).status).toBe(200);
+    });
+
     it('권한 — 로그인 안 함 401 · 열람자 403 FORBIDDEN · 담당 밖 403 FORBIDDEN_SCOPE(없는 · 지운 영역과 같은 응답)', async () => {
       answer = okReply;
       expect((await purge(null, a)).status).toBe(401);

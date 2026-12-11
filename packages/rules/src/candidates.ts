@@ -97,8 +97,11 @@ export type CandPlaceSeen = Omit<CandPlaceRow, 'systemCode' | 'ver' | 'entId'> &
 /** 보는 사람에게 주는 발생 위치 — 조회 범위 밖(또는 지워진 영역)이면 영역 · 시스템 · 위치 식별자(버전 · 엔터티 · 속성 id)를 싣지 않는다. 이름만 남는다(화면은 ‘다른 시스템 › 엔터티’ — BH-candidates-019 · D-109 3) */
 export function candPlaceView(ctx: RulesCtx, u: Actor, p: CandPlaceRow): CandPlaceSeen {
   const see = !!p.systemCode && canUser(ctx, u, 'model.view', { system: p.systemCode });
-  const { systemCode: _, ...all } = p;
-  return see ? all : { ...all, areaId: null, areaName: null, systemName: null, ver: null, entId: null, attrId: null };
+  // 칸을 이름으로 하나씩 — 부르는 쪽 행에 덧붙은 칸(내부 id 등)이 새어 나가지 않는다(R1-01)
+  const names = { entName: p.entName, attrName: p.attrName };
+  return see
+    ? { areaId: p.areaId, areaName: p.areaName, systemName: p.systemName, ver: p.ver, entId: p.entId, attrId: p.attrId, ...names }
+    : { areaId: null, areaName: null, systemName: null, ver: null, entId: null, attrId: null, ...names };
 }
 
 type CandRef = { id: string; kind: CandKind; name: string };
