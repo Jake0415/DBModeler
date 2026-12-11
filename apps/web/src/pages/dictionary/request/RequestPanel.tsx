@@ -1268,7 +1268,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: dmLen, scale: dmSc }, dty.all, dty.sysName), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: dmLen, scale: dmSc }, dty.all, dty.sysName, dty.types), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>

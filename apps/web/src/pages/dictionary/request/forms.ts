@@ -133,11 +133,19 @@ export interface DomainForm {
   sec: string;
   desc: string;
 }
-/** types · sysName = 폼이 고른 타입 목록 — 시스템 전용 타입이면 도메인도 그 시스템 전용이 된다(목업 799줄) */
-export function domainRow(f: DomainForm, types: readonly LogicalType[] = DOMAIN_TYPES, sysName: SysName = noName): FormResult {
+/** 담을 수 없는 타입 — 규격(길이)보다 먼저 본다. 사용 중지 글은 규칙(dict-check)의 글과 같다. fits = 지금 시스템에서 고를 수 있는 타입 */
+function typeError(ab: string, types: readonly LogicalType[], fits: readonly LogicalType[]): string | null {
+  const ty = types.find((x) => x.ab === ab);
+  if (!ty) return '논리 타입을 고르세요';
+  if (ty.status === '중지') return `축약명 ${ty.ab}(${ty.name})는 사용 중지된 타입입니다`;
+  return fits.some((x) => x.ab === ab) ? null : `${ty.ab} ${ty.name}: 지금 시스템에서 쓸 수 없는 타입입니다 — 논리 타입을 다시 고르세요`;
+}
+/** types · sysName = 이름 · 규격을 풀 타입 목록 — 시스템 전용 타입이면 도메인도 그 시스템 전용이 된다(목업 799줄) */
+export function domainRow(f: DomainForm, types: readonly LogicalType[] = DOMAIN_TYPES, sysName: SysName = noName, fits: readonly LogicalType[] = types): FormResult {
   if (!t(f.group)) return { error: '도메인 그룹을 입력하세요', field: 'dm-grp' };
   if (!t(f.cls)) return { error: '도메인분류를 입력하세요', field: 'dm-fw' };
-  if (!types.some((x) => x.ab === f.type)) return { error: '논리 타입을 고르세요', field: 'dm-type' };
+  const bad = typeError(f.type, types, fits);
+  if (bad) return { error: bad, field: 'dm-type' };
   const name = domainName(f, types);
   if (name === '—') return { error: '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수', field: 'dm-len' };
   const sys = onlySystem(types.find((x) => x.ab === f.type));
