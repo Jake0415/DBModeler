@@ -94,7 +94,7 @@ export function fakeTerm(me: Me | null, o: { areas?: Parameters<typeof fakeStd>[
     }
     if (/\/term-draft$/.test(u.pathname)) {
       log(`draft${method}`);
-      if (method === 'GET') return f.draft ? { status: 200, body: f.draft } : { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
+      if (method === 'GET') return f.draft ? { status: 200, body: f.draft } : { status: 204 };
       if (method === 'DELETE') {
         f.draft = null;
         return { status: 204 };

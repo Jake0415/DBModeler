@@ -168,8 +168,7 @@ describe('목업 상태 시험 생성', () => {
       for (const id of Object.keys(mockIds)) {
         const phase = row(id)?.phase;
         expect(phase, id).toMatch(/^P[23]$/);
-        // 용어 자동분석 두 상태는 계약 대기(term-draft 404)라 병합돼도 fixme
-        if (phase === 'P3') expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(phaseTasksMerged(row(id)) && !id.startsWith('MS-term-wizard-') ? /^test\("/ : /^test\.fixme\(.*"P3 배정/);
+        if (phase === 'P3') expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(phaseTasksMerged(row(id)) ? /^test\("/ : /^test\.fixme\(.*"P3 배정/);
       }
     });
 
@@ -184,8 +183,8 @@ describe('목업 상태 시험 생성', () => {
       expect(renderStateSpec(pending, ['tview'])).toMatch(/^test\.fixme\(.*T-P3-999/);
       // 그 단계 작업이 없으면(앞 단계 작업만) 병합으로 보지 않는다
       expect(phaseTasksMerged({ ...row('MS-dictionary-1'), tasks: ['T-P1-16'] })).toBe(false);
-      // stateOptions fixme(계약 대기 — term-draft 404)는 병합과 상관없이 fixme
-      for (const id of ['MS-term-wizard-1', 'MS-term-wizard-2']) expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(/^test\.fixme\(.*T-P3-603.*계약 대기/);
+      // F-238 — 두 영역을 준비해 실행(T-P3-054)
+      for (const id of ['MS-term-wizard-1', 'MS-term-wizard-2']) expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(/^test\("/);
       // T-P3-107 병합 — 편집용 내려받기 상태도 실행
       expect(renderStateSpec(row('MS-dictionary-3'), ['tmulti'])).toMatch(/^test\("\[MS-dictionary-3\]/);
     });
@@ -240,7 +239,7 @@ describe('목업 상태 시험 생성', () => {
     // 배정 작업(T-P3-009 · T-P3-107)이 모두 병합돼 실행한다(F-970 · T-P3-116)
     const lateAssigned = new Map([['MS-approvals-2', true], ['MS-dictionary-1', true], ['MS-dictionary-3', true]]);
     const isActive = (row: { id: string; phase: string; tasks: string[] }) =>
-      (activePhases.has(row.phase) || phaseTasksMerged(row)) && !row.id.startsWith('MS-term-wizard-'); // 계약 대기(term-draft 404)
+      activePhases.has(row.phase) || phaseTasksMerged(row);
     const msRows = rows.filter(({ kind }: { kind: string }) => kind === 'MS');
     for (const [id, active] of lateAssigned) {
       const row = msRows.find((r: { id: string }) => r.id === id);
@@ -249,8 +248,8 @@ describe('목업 상태 시험 생성', () => {
     }
     const activeCount = msRows.filter(isActive).reduce((n: number, row: { id: string }) => n + roles[row.id].length, 0);
     // P1 9 + P2 23 + 병합된 P3 23(MS-dictionary-1 2 + T-P3-116에서 풀린 14 + T-P3-303 MS-domain-groups 2 + T-P3-304 MS-rules 2 + T-P3-403 MS-datatypes 3) 실행(T-P2-G6F13 · G6F34 · F-970), 나머지 뒤 단계 fixme
-    // + T-P3-604 MS-std-common 1
-    expect(activeCount).toBe(56);
+    // + T-P3-604 MS-std-common 1 + T-P3-603 MS-term-wizard 2(F-238 — T-P3-054)
+    expect(activeCount).toBe(58);
     expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(84 - activeCount);
     for (const row of msRows) {
       for (const account of roles[row.id]) {

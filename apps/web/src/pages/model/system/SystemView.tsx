@@ -7,11 +7,11 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate } from 'react-router';
+import { useLocation, useNavigate, useNavigationType } from 'react-router';
 import { snapOf } from '../../model-confirm/host';
 import type { ModelCtx } from '../registry';
 import { useAreas } from '../../system/useCatalog';
-import { useRel } from '../relations/relStore';
+import { setRel, useRel } from '../relations/relStore';
 import { cardBox, commonBox, fitView, inFrame, miniOf, miniPoint, panTo, viewCenter, zoomAt, zoomBy, type View } from './sysLayout';
 
 /** 미니맵 방향키 — 화면의 10%(Shift 50%)씩(목업 32 B) */
@@ -21,8 +21,25 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = { ArrowLeft:
 const stateText = (v: { ver: number; state: string }): string => (v.state === 'review' ? '검토 중' : v.state === 'confirmed' ? '확정' : `v${v.ver} 작업 중`);
 export const SYS_RO = '시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요';
 
+/** 이미 연 모델 화면에서 ?sys=1 링크(트리 ‘시스템 전체 ERD’)를 누르면 열고, 그 값이 빠진 주소로 가면 닫는다 — 처음 열 때는 relations/register가 정한다 */
+function useSysParam() {
+  const loc = useLocation();
+  const type = useNavigationType();
+  const on = new URLSearchParams(loc.search).get('sys') === '1';
+  const was = useRef({ key: loc.key, on, search: loc.search });
+  useEffect(() => {
+    const p = was.current;
+    was.current = { key: loc.key, on, search: loc.search };
+    if (p.key === loc.key) return;
+    // 다른 값만 바꿔치기(REPLACE)한 주소는 사용자가 닫아 둔 보기를 다시 열지 않는다. 같은 주소의 링크를 다시 누르면 라우터가 REPLACE로 보낸다
+    if (on && (!p.on || type === 'PUSH' || p.search === loc.search)) setRel({ sys: true });
+    else if (!on && p.on) setRel({ sys: false });
+  }, [loc.key, loc.search, on, type]);
+}
+
 export function SystemView({ ctx }: { ctx: ModelCtx }) {
   const st = useRel();
+  useSysParam();
   if (!st.sys) return null;
   return <SysBody ctx={ctx} />;
 }

@@ -707,6 +707,25 @@ describe('시스템 전체 ERD', () => {
       mo.disconnect();
     }
   });
+  it('[BH-model-010] 모델 화면에서 트리의 ‘시스템 전체 ERD’를 눌러도 열린다 — 닫은 뒤 다시 눌러도, 그 영역을 누르면 닫힌다', async () => {
+    await open('/model?area=a1');
+    const link = await waitFor(() => {
+      const a = $<HTMLAnchorElement>('nav.mtree a[href*="sys=1"]');
+      expect(a).not.toBeNull();
+      return a!;
+    });
+    expect($('#sysview')).toBeNull();
+    fireEvent.click(link);
+    await waitFor(() => expect($('#sysview')).not.toBeNull());
+    expect(loc()).toContain('sys=1');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeNull());
+    fireEvent.click($<HTMLAnchorElement>('nav.mtree a[href*="sys=1"]')!);
+    await waitFor(() => expect($('#sysview')).not.toBeNull());
+    fireEvent.click(within($<HTMLElement>('#sysview [data-area="a1"]')!).getByRole('link', { name: '열기' }));
+    await waitFor(() => expect($('#sysview')).toBeNull());
+    expect(loc()).toBe('/model?area=a1');
+  });
   it('[F-665][BH-model-113] 시스템 전체 ERD에서는 미니맵이 하나 — 캔버스(영역) 미니맵 #cv-mini는 숨기고(#cv data-sys = 목업 cv.dataset.sys) 닫으면 되돌린다', async () => {
     const style = document.createElement('style');
     style.textContent = readFileSync(resolve(__dirname, '../src/styles/model.css'), 'utf8');

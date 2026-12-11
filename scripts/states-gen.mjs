@@ -98,8 +98,6 @@ const catalogPanels = {
   '표준 준수': ['columnheader', '표준 용어 · 도메인 타입'],
 };
 
-// 저장한 분석이 없으면 GET …/term-draft가 404(계약) — 브라우저가 콘솔 오류로 남겨 ‘콘솔 오류 없음’ 단언에 걸린다. 계약이 404 대신 빈 값을 주면 푼다(T-P3-054)
-const draft404 = '계약 대기 — 저장한 분석이 없을 때 term-draft 조회 404가 콘솔 오류로 남음';
 const docPanel =['complementary', '결재 문서'];
 const docGone = '문서를 찾을 수 없습니다';
 const stateOptions = {
@@ -110,8 +108,8 @@ const stateOptions = {
   'MS-db-catalog-6': { setup: 'catalog-without-snapshot', history: '아직 수집한 판이 없습니다' },
   'MS-db-catalog-9': { tab: '표준 준수' },
   // F-238 — 두 상태는 화면 경로의 영역 이름으로 가른다(준비한 두 영역 · 담당 ERP)
-  'MS-term-wizard-1': { scoped: [['#crumb-area', [MOCK.rq]]], fixme: draft404 },
-  'MS-term-wizard-2': { scoped: [['#crumb-area', [MOCK.hr]]], fixme: draft404 },
+  'MS-term-wizard-1': { scoped: [['#crumb-area', [MOCK.rq]]] },
+  'MS-term-wizard-2': { scoped: [['#crumb-area', [MOCK.hr]]] },
   'MS-login-2': { loginReturn: { screen: '모델', url: '/model?area=rq' } },
   'MS-error-1': { links: [['역할 변경 요청', `/mypage?${new URLSearchParams({ req: 'Admin', what: '설정' })}#profile`], ['홈으로', '/']] },
   'MS-error-2': { links: [['홈으로', '/']] },
