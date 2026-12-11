@@ -472,7 +472,8 @@
 | T-P3-602a | P3 ⑥ 공통표준 새 판 서버 | P3 | BE | L3 | 수정 2(b4219760) · 병합됨(5874e6bb) | 601 | claude-opus-5-5 · medium | [지시서](specs/T-P3-602a.md) |
 | T-P3-602b | P3 ⑥ 용어 자동분석 서버 | P3 | BE | L3 | 수정 2 · 병합됨 | 601 | claude-opus-5-5 · medium | [지시서](specs/T-P3-602b.md) |
 | T-P3-603 | P3 ⑥ 용어 자동분석 화면(SC-35) | P3 | FE | L3 | E2E 13건 통과 · 병합됨 | 601 · 602b | claude-opus-5-5 · medium | [지시서](specs/T-P3-603.md) |
-| T-P3-604 | P3 ⑥ 공통표준 새 판 화면 | P3 | FE | L2 | 재리뷰 1 남음 2 → 수정 2 · E2E 진행 | 602a | claude-opus-5-5 · medium | [지시서](specs/T-P3-604.md) |
+| T-P3-604 | P3 ⑥ 공통표준 새 판 화면 | P3 | FE | L2 | 수정 2 · E2E 8건 통과 · 병합됨 | 602a | claude-opus-5-5 · medium | [지시서](specs/T-P3-604.md) |
+| T-P3-605 | P3 ⑥ 시나리오 S-27(공통표준 새 판 → 용어 자동분석) | P3 | 역할 시나리오 | L2 | 진행 중 | 603 · 604 | claude-opus-5-5 · medium | [지시서](specs/T-P3-605.md) |
 | T-P3-706 | P3 ⑦ 공용 모델 트리(찾기 · 거르기 · 접기 · 최근 엔터티 · 끌기) | P3 | FE | L2 | 병합됨(70545005) — 재리뷰 2의 새 높음 1은 F-1194 | 015b | claude-opus-5-5 · medium | [지시서](specs/T-P3-706.md) · [리뷰](reviews/T-P3-706-review.md) · [수정 2](specs/T-P3-706-fix2.md) |
 | T-P3-801 | P3 ⑧ 개인정보 보호조치(R5) 계약(0032) | P3 | 계약 | L3 | 수정 1(d4a65725) · 병합됨(c1766f51) | D-111 | claude-opus-5-5 · medium | [지시서](specs/T-P3-801.md) · [리뷰](reviews/T-P3-801-review.md) |
 | T-P3-802 | P3 ⑧ model-doc 속성 칸(sec · codeId) | P3 | 공동 편집 | L3 | 병합됨(549dab3a) | 801 · 901 | claude-opus-5-5 · medium | [지시서](specs/T-P3-802.md) · [리뷰](reviews/T-P3-802-review.md) |
