@@ -10,8 +10,8 @@ const CREATE = { kind: 'add', dbms: null, scope: 'ERP', ab: 'JS', name: 'JSON �
 
 describe('요청 본문', () => {
   it('등록 — 앞뒤 공백을 떼고, 빈 물리 타입 칸은 싣지 않는다', () => {
-    expect(checkTypeCreateBody({ ...CREATE, name: ' JSON 문서 ', phys: { Oracle: ' CLOB ', MySQL: ' ' }, requestId: 'TR-2026-0001' })).toEqual({ ok: true, value: { ...CREATE, requestId: 'TR-2026-0001' } });
-    expect(checkTypeCreateBody(CREATE)).toEqual({ ok: true, value: { ...CREATE, requestId: null } });
+    expect(checkTypeCreateBody({ ...CREATE, name: ' JSON 문서 ', phys: { Oracle: ' CLOB ', MySQL: ' ' }, requestId: 'TR-2026-0001', requestRev: 2 })).toEqual({ ok: true, value: { ...CREATE, requestId: 'TR-2026-0001', requestRev: 2 } });
+    expect(checkTypeCreateBody(CREATE)).toEqual({ ok: true, value: { ...CREATE, requestId: null, requestRev: null } });
     expect(checkTypeCreateBody({ ...CREATE, kind: 'dbms', dbms: 'Oracle' }).ok).toBe(true);
   });
   it.each([
@@ -19,6 +19,9 @@ describe('요청 본문', () => {
     [{ ...CREATE, scope: 'erp' }, 'scope'], [{ ...CREATE, kind: 'std' }, 'scope'], [{ ...CREATE, ab: 'J1' }, 'ab'], [{ ...CREATE, ab: 'JSON' }, 'ab'], [{ ...CREATE, name: ' ' }, 'name'],
     [{ ...CREATE, arg: 'x' }, 'arg'], [{ ...CREATE, phys: { DB2: 'X' } }, 'phys'], [{ ...CREATE, phys: [] }, 'phys'], [{ ...CREATE, phys: { Oracle: 'A'.repeat(61) } }, 'phys'],
     [{ ...CREATE, description: 'x'.repeat(101) }, 'description'], [{ ...CREATE, why: '' }, 'why'], [{ ...CREATE, requestId: 'x' }, 'requestId'],
+    // 요청을 닫는 등록이면 본 요청의 rev가 있어야 하고, 아니면 없어야 한다
+    [{ ...CREATE, requestId: 'TR-2026-0001' }, 'requestRev'], [{ ...CREATE, requestId: 'TR-2026-0001', requestRev: null }, 'requestRev'], [{ ...CREATE, requestId: 'TR-2026-0001', requestRev: 0 }, 'requestRev'],
+    [{ ...CREATE, requestId: 'TR-2026-0001', requestRev: '1' }, 'requestRev'], [{ ...CREATE, requestRev: 1 }, 'requestRev'],
   ])('등록 거절 %#', (b, field) => expect(checkTypeCreateBody(b)).toEqual({ ok: false, field }));
 
   it('수정 — 종류 · 대상 DBMS · 적용 범위는 받지 않는다(BH-datatypes-022)', () => {

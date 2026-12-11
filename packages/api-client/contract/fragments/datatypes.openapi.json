@@ -13,7 +13,7 @@
           "types"
         ],
         "summary": "논리 타입 · 축약명 목록",
-        "description": "사용 중지 포함 전부(쪽 없음 — 화면이 검색 · 종류 · 상태로 거른다). 조회 범위 밖 시스템의 전용 타입은 빠진다(rules typeVisible). usage = 쓰는 도메인 · 속성 수 — 볼 수 있는 시스템만 센다(rules typeUsageOf, R-28). partial이 true면 화면은 ‘열람 범위 밖은 세지 않았습니다’를 보인다(계정 조회 범위로만 정한다 — 범위 밖에 쓰는 곳이 있는지 알리지 않는다). 목록의 ‘예’ 열은 화면이 rules typeSample(타입, 지금 시스템의 typesGetSystemMap)로 만든다.",
+        "description": "사용 중지 포함 전부(쪽 없음 — 화면이 검색 · 종류 · 상태로 거른다). 조회 범위 밖 시스템의 전용 타입은 빠진다(rules typeVisible). usage = 쓰는 도메인 · 속성 수 — 볼 수 있는 것만 센다(남의 시스템 전용 도메인도 뺀다)(rules typeUsageOf, R-28). partial이 true면 화면은 ‘열람 범위 밖은 세지 않았습니다’를 보인다(계정 조회 범위로만 정한다 — 범위 밖에 쓰는 곳이 있는지 알리지 않는다). 목록의 ‘예’ 열은 화면이 rules typeSample(타입, 지금 시스템의 typesGetSystemMap)로 만든다.",
         "x-perm": "dict.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -157,7 +157,7 @@
           "types"
         ],
         "summary": "타입 등록",
-        "description": "결재 없이 바로 반영한다. 권한은 가드(표시한 권한 가운데 하나) 뒤 서비스가 @neodb/rules typeDenyCode로 다시 본다 — **저장된** 타입의 종류(표준 = type.std, 그 밖 = type.add)와, 시스템 전용이면 그 시스템을 맡았는지(R-27 — 아니면 403 FORBIDDEN_SCOPE). 등록은 본문의 종류 · 적용 범위로 본다. 검사는 rules typeCreateProblems의 block(축약명 · 이름 겹침은 409 CONFLICT_DUPLICATE, 나머지는 400 — detail.reason = 그 글), 물리 타입이 빈 DBMS는 막지 않고 noMap으로 돌려준다. 타입 · 매핑 · 변경 기록(types.type_log, 판 +1) · 감사 한 줄(@neodb/domain typeAuditAct)을 한 트랜잭션에 쓴다. 매핑 표에는 행을 만들지 않아도 된다 — 저장된 칸이 없으면 defaultTypeRules가 phys를 쓴다. requestId가 있으면 같은 트랜잭션에서 그 요청을 ‘등록’으로 닫고 요청자에게 알린다(rules typeResultNotice): 그 요청의 시스템을 맡아야 하고(typeRequestHandleDenyCode), 적용 범위는 기관 공통이거나 그 시스템이어야 한다(request_system).",
+        "description": "결재 없이 바로 반영한다. 권한은 가드(표시한 권한 가운데 하나) 뒤 서비스가 @neodb/rules typeDenyCode로 다시 본다 — **저장된** 타입의 종류(표준 = type.std, 그 밖 = type.add)와, 시스템 전용이면 그 시스템을 맡았는지(R-27 — 아니면 403 FORBIDDEN_SCOPE). 등록은 본문의 종류 · 적용 범위로 본다. 검사는 rules typeCreateProblems의 block(축약명 · 이름 겹침은 409 CONFLICT_DUPLICATE, 나머지는 400 — detail.reason = 그 글), 물리 타입이 빈 DBMS는 막지 않고 noMap으로 돌려준다. 타입 · 매핑 · 변경 기록(types.type_log, 판 +1) · 감사 한 줄(@neodb/domain typeAuditAct)을 한 트랜잭션에 쓴다. 매핑 표에는 행을 만들지 않아도 된다 — 저장된 칸이 없으면 defaultTypeRules가 phys를 쓴다. requestId가 있으면 같은 트랜잭션에서 그 요청을 ‘등록’으로 닫고 요청자에게 알린다(rules typeResultNotice): 그 요청의 시스템을 맡아야 하고(typeRequestHandleDenyCode), 적용 범위는 기관 공통이거나 그 시스템이어야 한다(request_system). requestId가 있으면 requestRev(화면이 본 그 요청의 rev)도 필수다 — 타입을 만드는 같은 트랜잭션에서 요청 행을 잠그고 견줘 다르면 409 CONFLICT_STALE_REVISION(detail.rev = 그 요청의 지금 rev, 아무것도 만들지 않는다), 이미 끝난 요청이면 request_closed.",
         "x-perm": [
           "type.std",
           "type.add"
@@ -178,6 +178,7 @@
           "SERVER_INTERNAL",
           "SERVER_AUDIT_FAILED",
           "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
           "CONFLICT_DUPLICATE",
           "CONFLICT_STATE"
         ],
@@ -208,7 +209,8 @@
                 },
                 "description": "연계 원문",
                 "why": "TR-2026-0001 요청 — 원문 보관",
-                "requestId": "TR-2026-0001"
+                "requestId": "TR-2026-0001",
+                "requestRev": 1
               }
             }
           }
@@ -436,6 +438,15 @@
                       }
                     }
                   },
+                  "stale": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
+                      "detail": {
+                        "rev": 3
+                      }
+                    }
+                  },
                   "idem": {
                     "value": {
                       "code": "CONFLICT_DUPLICATE",
@@ -516,7 +527,7 @@
           "types"
         ],
         "summary": "타입 상세",
-        "description": "상세 패널 한 번에 쓸 값 — 시스템별 물리 타입(볼 수 있는 시스템만) · 쓰는 도메인 · 직접 고른 속성(앞 10개와 전체 수) · 변경 기록(최근 8줄). 버튼을 막는 이유는 화면이 rules typeActWhy로 만든다. 도메인 이름은 사전이라 기관 전체가 보고, 속성은 볼 수 있는 시스템만 센다(R-28).",
+        "description": "상세 패널 한 번에 쓸 값 — 시스템별 물리 타입(볼 수 있는 시스템만) · 쓰는 도메인 · 직접 고른 속성(앞 10개와 전체 수) · 변경 기록(최근 8줄). 버튼을 막는 이유는 화면이 rules typeActWhy로 만든다. 남의 시스템 전용 도메인 · 볼 수 없는 시스템의 속성은 이름도 수도 싣지 않는다(R-28, rules typeVisibleDomains).",
         "x-perm": "dict.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1782,7 +1793,7 @@
           "types"
         ],
         "summary": "사용 중지 · 다시 사용",
-        "description": "권한은 가드(표시한 권한 가운데 하나) 뒤 서비스가 @neodb/rules typeDenyCode로 다시 본다 — **저장된** 타입의 종류(표준 = type.std, 그 밖 = type.add)와, 시스템 전용이면 그 시스템을 맡았는지(R-27 — 아니면 403 FORBIDDEN_SCOPE). 사용 중지는 쓰는 곳이 하나라도 있으면 막는다(in_use) — **볼 수 없는 시스템 · 휴지통 영역까지 모두** 세고(되살렸을 때 타입이 없으면 안 된다), 응답에는 수를 싣지 않는다(R-28). 옮긴 축약명은 다시 쓸 수 없다(moved). 다시 쓸 때 같은 이름의 타입이 있으면 409 CONFLICT_DUPLICATE. 타입 · 매핑 · 변경 기록(types.type_log, 판 +1) · 감사 한 줄(@neodb/domain typeAuditAct)을 한 트랜잭션에 쓴다.",
+        "description": "권한은 가드(표시한 권한 가운데 하나) 뒤 서비스가 @neodb/rules typeDenyCode로 다시 본다 — **저장된** 타입의 종류(표준 = type.std, 그 밖 = type.add)와, 시스템 전용이면 그 시스템을 맡았는지(R-27 — 아니면 403 FORBIDDEN_SCOPE). 사용 중지는 쓰는 곳(이 타입으로 옮긴 옛 축약명을 쓰는 곳 포함 — rules logicalTypeOf)이 하나라도 있으면 막는다(in_use) — **볼 수 없는 시스템 · 휴지통 영역까지 모두** 세고(되살렸을 때 타입이 없으면 안 된다), 응답에는 수를 싣지 않는다(R-28). 옮긴 축약명은 다시 쓸 수 없다(moved). 다시 쓸 때 같은 이름의 타입이 있으면 409 CONFLICT_DUPLICATE. 타입 · 매핑 · 변경 기록(types.type_log, 판 +1) · 감사 한 줄(@neodb/domain typeAuditAct)을 한 트랜잭션에 쓴다.",
         "x-perm": [
           "type.std",
           "type.add"
@@ -2109,7 +2120,7 @@
           "types"
         ],
         "summary": "저장 전 영향 미리보기",
-        "description": "등록 · 수정 · 옮기기 · 올리기 · 사용 중지 전에 보이는 값 — 아무것도 쓰지 않는다(감사도 없음). 저장할 때 이 결과를 요구하지 않고 서버가 다시 검사한다. 쓰는 곳은 볼 수 있는 시스템만 센다(R-28 — partial). systems = 매핑 행이 생기거나 쓰이는 시스템(볼 수 있는 것만), blank = 그 시스템의 DBMS 물리 타입이 비어 ‘매핑 없음’. conflicts = 새 이름이 이미 있는 도메인.",
+        "description": "등록 · 수정 · 옮기기 · 올리기 · 사용 중지 전에 보이는 값 — 아무것도 쓰지 않는다(감사도 없음). 저장할 때 이 결과를 요구하지 않고 서버가 다시 검사한다. 쓰는 곳은 볼 수 있는 것만 센다(R-28 — partial) — domains · terms · renames · conflicts 모두 남의 시스템 전용 도메인을 뺀다(rules typeVisibleDomains). systems = 매핑 행이 생기거나 쓰이는 시스템(볼 수 있는 것만), blank = 그 시스템의 DBMS 물리 타입이 비어 ‘매핑 없음’. conflicts = 새 이름이 이미 있는 도메인.",
         "x-perm": [
           "type.std",
           "type.add"
@@ -4136,6 +4147,41 @@
             ],
             "pattern": "^TR-\\d{4}-\\d{4,}$",
             "description": "이 등록으로 닫을 타입 추가 요청"
+          },
+          "requestRev": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "화면이 본 그 요청의 rev — requestId가 있으면 필수"
+          }
+        },
+        "if": {
+          "required": [
+            "requestId"
+          ],
+          "properties": {
+            "requestId": {
+              "type": "string"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "requestRev"
+          ],
+          "properties": {
+            "requestRev": {
+              "type": "integer"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "requestRev": {
+              "type": "null"
+            }
           }
         }
       },
@@ -4883,6 +4929,9 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/IdempotencyKeyConflict"
+          },
+          {
+            "$ref": "#/components/schemas/TypeStaleConflict"
           },
           {
             "$ref": "#/components/schemas/TypeDuplicateConflict"

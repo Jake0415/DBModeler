@@ -5,7 +5,7 @@ import { DEFAULT_LOGICAL_TYPES, type Actor, type LogicalType, type Role } from '
 import {
   ddl, defaultSystemTypeMap, defaultTypeRules, domainPhysType, logicalTypeOf, remappedRules, typeAbbrError, typeActWhy, typeCreateProblems, typeKindText, typeScopeText, typeTargetText, typeDenyCode, typeMapRowCheck, typeMoveProblems, typePhysTargets, typePromoteDenyCode,
   typeRenames, typeRequestDenyCode, typeRequestHandleDenyCode, typeRequestNotices, typeRequestProblems, typeRequestWarning, typeRequestVisible, typeResultNotice, typeRulesError, typeRulesText, typeSample, typeStateOf, typeUsageOf,
-  typeVisible, type RulesCtx, type TypeSystem,
+  typeVisible, typeVisibleDomains, type RulesCtx, type TypeSystem,
 } from '@neodb/rules';
 
 // T-P3-401 데이터 타입 규칙 — 목업 app.js 484 ~ 620 · datatypes.html 과 같은 판정
@@ -148,13 +148,35 @@ describe('쓰는 곳 — 볼 수 있는 것만 센다(R-28)', () => {
     { system: 'ERP', areaName: '영업', entity: '주문', attr: '비고', type: 'V', domain: null },
     { system: null, areaName: '지움', entity: 'x', attr: 'y', type: 'JS', domain: null },
   ];
-  const run = (u: Actor, t: LogicalType) => typeUsageOf(ctx, u, t, { domains: ['내용JS', '명V100'], attrs, types: TYPES });
+  const run = (u: Actor, t: LogicalType) => typeUsageOf(ctx, u, t, { domains: [{ name: '내용JS', system: null }, { name: '명V100', system: null }], attrs, types: TYPES });
   it('기관 전체 열람', () => expect(run(LEE, JS)).toEqual({ domains: ['내용JS'], attrs: 3, direct: ['영업 · 주문.원문', '요구 · 요청.본문'], partial: false }));
   it('담당 시스템만 — 남의 것은 수에도 넣지 않고 ‘일부만 셌다’만 알린다(있는지 없는지와 상관없이 같은 값)', () => {
     expect(run(OUT, JS)).toEqual({ domains: ['내용JS'], attrs: 2, direct: ['영업 · 주문.원문'], partial: true });
     expect(run(OUT, T('C'))).toEqual({ domains: [], attrs: 0, direct: [], partial: true });
   });
   it('표준 타입을 바로 고른 것은 속성 수에는 들어가고 ‘표준 외’ 목록에는 없다', () => expect(run(LEE, T('V'))).toEqual({ domains: ['명V100'], attrs: 1, direct: [], partial: false }));
+  it('[R-28] 남의 시스템 전용 도메인은 이름도 수도 나오지 않는다 — 있든 없든 같은 값', () => {
+    const domains = [{ name: '내용JS', system: null }, { name: '영업JS', system: 'ERP' }, { name: '비밀JS', system: 'RQMS' }];
+    const at = (u: Actor, ds: typeof domains) => typeUsageOf(ctx, u, JS, { domains: ds, attrs: [], types: TYPES });
+    expect(at(LEE, domains).domains).toEqual(['내용JS', '영업JS', '비밀JS']);
+    expect(at(OUT, domains)).toEqual({ domains: ['내용JS', '영업JS'], attrs: 0, direct: [], partial: true });
+    expect(at(OUT, domains)).toEqual(at(OUT, domains.slice(0, 2)));
+    expect(typeVisibleDomains(ctx, OUT, domains)).toEqual(['내용JS', '영업JS']); // 미리보기의 바뀌는 이름 · 겹치는 이름도 이것으로 거른다
+  });
+  it('옮긴 축약명을 쓰는 곳은 새 타입이 쓰는 곳이다 — 새 타입의 [사용 중지]가 풀리지 않는다', () => {
+    const JN: LogicalType = { ...JS, ab: 'JN' }, JX: LogicalType = { ...JS, ab: 'JX' };
+    const types = [...TYPES.filter((t) => t.ab !== 'JS'), { ...JS, status: '중지' as const, movedTo: 'JN' }, { ...JN, status: '중지' as const, movedTo: 'JX' }, JX];
+    const src = { domains: [{ name: '내용JS', system: null }, { name: '본문JX', system: null }], attrs, types };
+    const now = typeUsageOf(ctx, LEE, JX, src);
+    expect(now).toEqual({ domains: ['내용JS', '본문JX'], attrs: 3, direct: ['영업 · 주문.원문', '요구 · 요청.본문'], partial: false });
+    expect(typeActWhy(ctx, LEE, JX, { domains: 0, attrs: typeUsageOf(ctx, LEE, JX, { ...src, domains: [] }).attrs }).stop).toBe('쓰는 곳(도메인 0 · 속성 3)이 있어 사용 중지할 수 없습니다');
+    expect(typeActWhy(ctx, LEE, JX, { domains: now.domains.length, attrs: now.attrs })).toMatchObject({ move: '', stop: '쓰는 곳(도메인 2 · 속성 3)이 있어 사용 중지할 수 없습니다' });
+    for (const ab of ['JS', 'JN']) { // 옛 타입은 쓰는 곳이 없고 다시 쓸 수 없다
+      const t = types.find((x) => x.ab === ab)!, u = typeUsageOf(ctx, LEE, t, src);
+      expect([u.domains, u.attrs]).toEqual([[], 0]);
+      expect(typeActWhy(ctx, LEE, t, { domains: 0, attrs: 0 }).reuse).toBe('옮긴 축약명은 다시 쓰지 않습니다');
+    }
+  });
   it('남의 시스템 전용 타입은 목록에 싣지 않는다', () => {
     expect([typeVisible(ctx, LEE, GEO), typeVisible(ctx, OUT, GEO), typeVisible(ctx, OUT, JS)]).toEqual([true, false, true]);
   });

@@ -114,6 +114,21 @@ describe('T-P3-401 데이터 타입 계약 조각', () => {
     }
   });
 
+  it('타입 요청을 닫는 등록 — 본 요청의 rev(requestRev)가 필수이고, 다르면 409 CONFLICT_STALE_REVISION', () => {
+    const op = opOf('typesCreate'), m = op.requestBody!.content['application/json']!;
+    const { requestId: _i, requestRev: _r, ...plain } = bodies(m)[0] as Json;
+    const ID = 'TR-2026-0001';
+    for (const ok of [plain, { ...plain, requestId: null, requestRev: null }, { ...plain, requestId: ID, requestRev: 3 }]) expect([valid(m.schema, ok), checkTypeCreateBody(ok).ok], JSON.stringify(ok)).toEqual([true, true]);
+    for (const bad of [{ ...plain, requestId: ID }, { ...plain, requestId: ID, requestRev: null }, { ...plain, requestId: ID, requestRev: 0 }, { ...plain, requestRev: 1 }]) {
+      expect(valid(m.schema, bad), JSON.stringify(bad)).not.toBe(true);
+      expect(checkTypeCreateBody(bad)).toEqual({ ok: false, field: 'requestRev' });
+    }
+    expect(op['x-errors']).toContain('CONFLICT_STALE_REVISION');
+    const ex = bodies(op.responses['409']!.content['application/json']!) as Array<{ code: string; detail: Json }>;
+    expect(ex.filter((b) => b.code === 'CONFLICT_STALE_REVISION').map((b) => b.detail)).toEqual([{ rev: 3 }]);
+    expect((op as unknown as { description: string }).description).toMatch(/requestRev.*같은 트랜잭션.*CONFLICT_STALE_REVISION/s);
+  });
+
   it('값 목록 · 글자 수가 domain과 같고, 409 문구는 domain의 것이다', () => {
     const S = D.components.schemas;
     expect(S.TypeArg!.enum).toEqual(TYPE_ARGS);

@@ -85,6 +85,8 @@ export interface TypeCreateBody extends TypeUpdateBody {
   scope: string;
   /** 타입 요청에서 [등록하기] — 같은 트랜잭션에서 요청을 닫는다 */
   requestId: string | null;
+  /** 화면이 본 그 요청의 rev — requestId가 있으면 필수, 없으면 null. 그사이 바뀌었으면 409 CONFLICT_STALE_REVISION */
+  requestRev: number | null;
 }
 export interface TypeMoveBody { to: string; why: string }
 export interface TypeStatusBody { status: TypeStatus; why: string }
@@ -135,7 +137,7 @@ const TARGET: Readonly<Record<string, Read>> = {
 
 /** POST /types 본문 — 축약명 길이 · 겹침은 rules typeCreateProblems */
 export const checkTypeCreateBody = (v: unknown): Check<TypeCreateBody> =>
-  readBody(v, { ...TARGET, ...UPDATE, requestId: (x) => (x == null ? null : typeof x === 'string' && TYPE_REQUEST_ID_RE.test(x) ? x : BAD) });
+  readBody(v, { ...TARGET, ...UPDATE, requestId: (x) => (x == null ? null : typeof x === 'string' && TYPE_REQUEST_ID_RE.test(x) ? x : BAD), requestRev: (x, o) => (o.requestId == null ? (x == null ? null : BAD) : Number.isSafeInteger(x) && (x as number) >= 1 ? x : BAD) });
 /** PUT /types/{ab} 본문 — 종류 · 대상 DBMS · 적용 범위는 바꿀 수 없다(BH-datatypes-022) */
 export const checkTypeUpdateBody = (v: unknown): Check<TypeUpdateBody> => readBody(v, UPDATE);
 /** POST /types/{ab}/move · /promote 본문 */

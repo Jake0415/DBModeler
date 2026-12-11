@@ -37,6 +37,11 @@ export const typeVisible = (ctx: RulesCtx, u: Actor, t: Pick<LogicalType, 'scope
 
 /* ---------- 쓰는 곳(R-28) ---------- */
 
+/** 도메인 한 줄 — system = 시스템 전용이면 그 코드(dict.domains.target_system), 기관 공통이면 null */
+export interface TypeUseDomain { name: string; system: string | null }
+/** 볼 수 있는 도메인 이름 — 남의 시스템 전용 도메인은 뺀다. 미리보기의 바뀌는 이름(renames) · 겹치는 이름(conflicts) · 옮긴 결과도 이것으로 거른 이름만 싣는다 */
+export const typeVisibleDomains = (ctx: RulesCtx, u: Actor, domains: readonly TypeUseDomain[]): string[] =>
+  domains.filter((d) => d.system === null || canViewSystem(ctx, u, d.system)).map((d) => d.name);
 /** 속성 한 줄 — system = 소속 시스템(지워진 영역이면 null), type = 모델 문서의 논리 타입, domain = 연결한 도메인 이름 */
 export interface TypeUseAttr { system: string | null; areaName: string; entity: string; attr: string; type: string | null; domain: string | null }
 export interface TypeUsage {
@@ -47,20 +52,26 @@ export interface TypeUsage {
   /** 조회 범위 안만 셌다 — 화면은 ‘열람 범위 밖은 세지 않았습니다’. 범위 밖에 쓰는 곳이 있는지와 상관없이 계정의 조회 범위로만 정한다 */
   partial: boolean;
 }
-type AbList = ReadonlyArray<Pick<LogicalType, 'ab'>>;
-const abOfDomain = (name: string, types: AbList): string | undefined => parseDomName(name, types)?.ab;
+type AbList = ReadonlyArray<Pick<LogicalType, 'ab' | 'movedTo'>>;
+/** 지금 쓰는 타입의 축약명 — 옮긴 축약명이면 새 축약명. 등록되지 않은 축약명(직접 입력 등)이면 undefined */
+const liveAb = (types: AbList, ab: string | null | undefined): string | undefined => (ab ? logicalTypeOf(types, ab)?.ab : undefined);
 
-export function typeUsageOf(ctx: RulesCtx, u: Actor, t: Pick<LogicalType, 'ab' | 'kind'>, src: { domains: readonly string[]; attrs: readonly TypeUseAttr[]; types: AbList }): TypeUsage {
+/**
+ * 쓰는 곳 — 볼 수 있는 것만. 옮긴 축약명을 쓰는 곳은 새 타입이 쓰는 곳으로 센다(문서는 고치지 않으므로 옛 축약명이 남아 있다).
+ * 사용 중지 · 축약명 변경을 막는 서버 판정도 같은 이음(logicalTypeOf)으로, 다만 조회 범위를 거르지 않고 모두 센다.
+ */
+export function typeUsageOf(ctx: RulesCtx, u: Actor, t: Pick<LogicalType, 'ab' | 'kind'>, src: { domains: readonly TypeUseDomain[]; attrs: readonly TypeUseAttr[]; types: AbList }): TypeUsage {
   let attrs = 0;
   const direct: string[] = [];
+  const ofDomain = (name: string) => liveAb(src.types, parseDomName(name, src.types)?.ab) === t.ab;
   for (const a of src.attrs) {
     if (!canViewSystem(ctx, u, a.system)) continue;
-    const picked = a.type === t.ab;
-    if (!picked && !(a.domain && abOfDomain(a.domain, src.types) === t.ab)) continue;
+    const picked = liveAb(src.types, a.type) === t.ab;
+    if (!picked && !(a.domain && ofDomain(a.domain))) continue;
     attrs++;
     if (picked && !a.domain && t.kind !== 'std') direct.push(`${a.areaName} · ${a.entity}.${a.attr}`);
   }
-  return { domains: src.domains.filter((n) => abOfDomain(n, src.types) === t.ab), attrs, direct, partial: viewScopeOf(u) !== 'org' };
+  return { domains: typeVisibleDomains(ctx, u, src.domains).filter(ofDomain), attrs, direct, partial: viewScopeOf(u) !== 'org' };
 }
 
 /* ---------- 옮긴 축약명 ---------- */
