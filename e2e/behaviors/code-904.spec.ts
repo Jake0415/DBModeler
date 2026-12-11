@@ -101,7 +101,7 @@ test.describe('코드 · 코드값 폼', () => {
     await expect(help).toHaveText('코드값 2개 · 길이 · 중복 정상');
     await expect(help.locator('.u-success')).toHaveCount(1);
     await p.locator('#cd-dom').selectOption('코드C3');
-    await expect(help).toContainText('와 다른 값: 01, 02'); // 문구 전체는 BH-dictionary-169가 본다
+    await expect(help).toHaveText('도메인 코드C3 길이 3자와 다른 값: 01, 02');
     await expect(help.locator('.u-danger')).toHaveCount(1);
     await p.locator('#cd-dom').selectOption('코드C2');
     await expect(help.locator('.u-success')).toHaveCount(1);
@@ -117,15 +117,15 @@ test.describe('코드 · 코드값 폼', () => {
     await fill(p, '01 문서\n01 코드\n02 기타');
     await blocked(p, '코드값 중복: 01');
   });
-  test('[BH-dictionary-169] 길이가 도메인과 다르면 ‘도메인 코드C2(길이 2자)와 다른 값: 1, 003’으로 막힘', async ({ browser }) => {
+  test('[BH-dictionary-169] 길이가 도메인과 다르면 ‘도메인 코드C2 길이 2자와 다른 값: 1, 003’으로 막힘(rules 문구)', async ({ browser }) => {
     const p = await form(browser);
     await fill(p, '1 문서\n02 코드\n003 기타');
-    await blocked(p, '도메인 코드C2(길이 2자)와 다른 값: 1, 003');
+    await blocked(p, '도메인 코드C2 길이 2자와 다른 값: 1, 003');
   });
-  test('[BH-dictionary-170] 이름 없는 코드값이 있으면 ‘이름이 없는 코드값이 있습니다’로 막힘', async ({ browser }) => {
+  test('[BH-dictionary-170] 이름 없는 코드값이 있으면 ‘이름이 빈 코드값: 02’로 막힘(rules 문구)', async ({ browser }) => {
     const p = await form(browser);
     await fill(p, '01 문서\n02');
-    await blocked(p, '이름이 없는 코드값이 있습니다');
+    await blocked(p, '이름이 빈 코드값: 02');
   });
   test('[BH-dictionary-171] 영문 코드명이 비면 ‘영문 코드명을 입력하세요’ + 그 칸 포커스', async ({ browser }) => {
     const p = await form(browser);

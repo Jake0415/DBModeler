@@ -73,7 +73,7 @@ const ENT_TERMS: DictSearchItem[] = [
   { id: 'et3', name: '배송폐기', abbr: 'DLV_X', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'retired', ver: 2 },
 ];
 const DOMAIN_OF: Record<string, string> = { t1: 'd-code2', t2: 'd-name100', t4: 'd-code2' };
-const DOMAINS: Record<string, { dataType: string; length: number | null; scale: number | null }> = { 'd-code2': { dataType: 'C', length: 2, scale: null }, 'd-name100': { dataType: 'V', length: 100, scale: null } };
+const DOMAINS: Record<string, { dataType: string; length: number | null; scale: number | null; security?: Record<string, unknown>; target?: string }> = { 'd-code2': { dataType: 'C', length: 2, scale: null }, 'd-name100': { dataType: 'V', length: 100, scale: null } };
 /** 속성 탭 도메인 목록(kind=domain 검색 — TPG6F08-04) */
 const DOM_ITEMS: DictSearchItem[] = [{ id: 'd-name100', name: '명V100', abbr: '', description: '', domainName: null, kind: 'domain', src: 'org', status: 'active', ver: 1 }];
 async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
@@ -109,7 +109,7 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
       if (seg[4] === 'domain' && o.failDomains?.has(id)) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
       if (seg[4] === 'term') return DOMAIN_OF[id] ? { status: 200, body: { id, kind: 'term', relations: { domain: { id: DOMAIN_OF[id], name: DOMAIN_OF[id], abbr: '', kind: 'domain' } } } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
       const d = DOMAINS[id];
-      return d ? { status: 200, body: { id, kind: 'domain', domain: d } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
+      return d ? { status: 200, body: { id, kind: 'domain', ...(d.target ? { scope: 'system', targetSystem: d.target } : { scope: 'common', targetSystem: null }), domain: d } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
     }
     return base(url, init);
   };
@@ -353,6 +353,50 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     fireEvent.keyDown(inp, { key: 'Escape' });
     expect(screen.queryByRole('combobox', { name: '속성 이름' })).toBeNull();
     expect(ord().attrs).toHaveLength(3);
+  });
+  describe('용어 적용 토스트의 도메인 보안 속성(목업 model.html 1716)', () => {
+    const PII = ' · 도메인 보안 속성(개인정보) 상속';
+    const sec = (o: Record<string, unknown>) => ({ personal: true, encrypted: false, encryptMethod: '', privacyKind: 'general', privacyBasis: '', ...o });
+    const base = { ...DOMAINS['d-code2']! };
+    afterEach(() => {
+      DOMAINS['d-code2'] = { ...base };
+    });
+    /** e-ord에 ‘고객등급’을 더하거나(at 없음) 속성 at의 이름을 바꿔 적용한 뒤의 토스트 */
+    async function apply(d: Partial<(typeof DOMAINS)[string]>, at?: string) {
+      DOMAINS['d-code2'] = { ...base, ...d };
+      await open('/model?area=a1');
+      await ready();
+      if (at) fireEvent.doubleClick(node('e-ord').querySelector(`[data-a="${at}"]`)!);
+      else {
+        fireEvent.click(node('e-ord'));
+        key('Enter');
+      }
+      const inp = screen.getByRole('combobox', { name: '속성 이름' });
+      fireEvent.change(inp, { target: { value: '고객등급' } });
+      await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
+      fireEvent.keyDown(inp, { key: 'Enter' });
+      await waitFor(() => expect(toasts().join('\n')).toContain('‘고객등급’ 용어를 적용했습니다'));
+      return toasts().join('\n');
+    }
+    it.each([
+      ['일반 개인정보(암호화 없음)', sec({})],
+      ['고유식별정보 · 양방향', sec({ privacyKind: 'unique', encrypted: true, encryptMethod: '양방향' })],
+      ['구분이 없는 옛 개인정보', sec({ privacyKind: undefined })],
+    ])('[BH-model-165] %s 도메인 — 약어 뒤에 ‘도메인 보안 속성(개인정보) 상속’', async (_n, security) => {
+      expect(await apply({ security })).toContain(`‘고객등급’ 용어를 적용했습니다 · CUST_GRD${PII} · C(2)`);
+    });
+    it.each([
+      ['보안 속성 없음', { security: sec({ personal: false, privacyKind: 'none' }) }],
+      ['개인정보가 아닌 암호화만', { security: sec({ personal: false, privacyKind: 'none', encrypted: true, encryptMethod: '양방향' }) }],
+      ['다른 시스템 전용 도메인(이 모델은 상속하지 않음)', { security: sec({}), target: 'RQMS' }],
+    ])('[BH-model-165] %s — 개인정보 문구 없음', async (_n, d) => {
+      const t = await apply(d);
+      expect(t).toContain('‘고객등급’ 용어를 적용했습니다 · CUST_GRD · C(2)');
+      expect(t).not.toContain('개인정보');
+    });
+    it('[BH-model-165][BH-model-166] FK 속성 — 개인정보 문구 다음에 ‘FK라 타입·도메인은 부모를 따릅니다’(목업 순서)', async () => {
+      expect(await apply({ security: sec({}) }, 'a-ocno')).toContain(`· CUST_GRD${PII} · FK라 타입·도메인은 부모를 따릅니다`);
+    });
   });
   it('[BH-model-169][BH-model-162][BH-model-173] 그대로 입력 = 미준수 토스트 · 행 두 번 클릭 = 이름 칸(바꾸지 않으면 그대로)', async () => {
     const { control } = await open('/model?area=a1');
