@@ -280,6 +280,82 @@ describe('통합: 도메인 그룹 · 분류(T-P3-302)', () => {
     expect((await cls(await classId('순번'))).class).toMatchObject({ fw: '순번', ver: 1 });
   });
 
+  /* ---------- 수정 1 ---------- */
+  const dom = (key: string, name: string, more: object = {}) => ({ key, kind: 'domain', op: 'add', name, after: { dataType: 'VARCHAR', length: 10, description: `${name} 도메인입니다`, ...more } });
+  const reject = (id: string, rev: number) => req('POST', `/approvals/${id}/reject`, { who: 'gda', ifMatch: rev, body: { why: '반려' } });
+  const undo = (id: string, rev: number) => req('POST', `/approvals/${id}/undo`, { who: 'gda', ifMatch: rev });
+  /** 바로 반영한 분류 */
+  async function liveClass(name: string, groupId: string): Promise<string> {
+    await applyAll(await submitOk([addCls(name, groupId)]));
+    return classId(name);
+  }
+
+  it('[수정 1 · 01] 한 신청 안의 도메인까지 반영한 뒤의 관계로 — 쓰는 도메인을 함께 추가 · 이름 변경하면 분류 사용 중지가 막히고, 함께 사용 중지하면 통과한다', async () => {
+    const g = await newGroup('관계그룹');
+    const c = await liveClass('관계', g.id);
+    const retire = { kind: 'class', op: 'retire', id: c, ver: 1, name: '관계', why: '정리' };
+    const blockedBy = (r: Reply) => {
+      expect([r.status, r.body.code], r.raw).toEqual([400, 'VALIDATION_FORMAT']);
+      const me = (r.body.detail as { items: Array<{ index?: number; problems: Array<{ msg: string }> }> }).items.find((x) => x.index === 0);
+      expect(me?.problems.some((p) => p.msg.includes('이 분류를 써서')), r.raw).toBe(true);
+    };
+    blockedBy(await submit([retire, dom('d', '관계V10')]));
+    // 이름으로는 다른 분류인데 분류 id로 이 분류를 고른 도메인도
+    blockedBy(await submit([retire, dom('d', '번호V88', { classId: c })]));
+    await q(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-R1', 'org', '관계V30', '', '', 'VARCHAR'), ('D-R2', 'org', '번호V31', '', '', 'VARCHAR')`);
+    blockedBy(await submit([retire, { key: 'x', kind: 'domain', op: 'retire', itemId: 'D-R1', itemVer: 1, name: '관계V30' }, { key: 'y', kind: 'domain', op: 'change', itemId: 'D-R2', itemVer: 1, name: '번호V31', after: { name: '관계V31' } }]));
+    const ok = await submit([retire, { key: 'x', kind: 'domain', op: 'retire', itemId: 'D-R1', itemVer: 1, name: '관계V30' }]);
+    expect(ok.status, ok.raw).toBe(201);
+    await applyAll(String(ok.body.id));
+    expect((await cls(c)).class.status).toBe('retired');
+  });
+
+  it('[수정 1 · 01] 다른 신청 — 분류 사용 중지와 그 분류를 쓰는 도메인 추가가 동시에 최종 승인되면 하나만 반영된다', async () => {
+    const g = await newGroup('차례그룹');
+    for (const name of ['차례가', '차례나', '차례다', '차례라']) {
+      const c = await liveClass(name, g.id);
+      const a = await submitOk([{ kind: 'class', op: 'retire', id: c, ver: 1, name, why: '정리' }]);
+      const b = await submitOk([dom('d', `${name}V10`)], 'gmod2');
+      for (const id of [a, b]) expect((await approve(id, 'gda', 1)).status).toBe(200);
+      const rs = await Promise.all([approve(a, 'gown', 2), approve(b, 'gown', 2)]);
+      expect(rs.map((r) => r.status).sort(), rs.map((r) => r.raw).join('\n')).toEqual([200, 409]);
+    }
+  });
+
+  it('[수정 1 · 02] 반려 취소 — 그사이 그룹이 사용 중지됐거나 다른 신청이 그 이름을 쓰면 409 UNDO_CHANGED(문서 · 예약 그대로), 그대로면 되살린다', async () => {
+    const g = await newGroup('취소그룹');
+    // 반려 뒤 다른 문서를 결정하면 실행 취소할 수 없으므로(UNDO_LATER) 먼저 만들어 둔다
+    const c = await liveClass('취소다른', g.id);
+    await q(`update dict.domain_classes set status = 'retired' where id = $1`, [c]);
+    const doc = await submitOk([addCls('취소분류', g.id)]);
+    expect((await reject(doc, 1)).status).toBe(200);
+    const off = await status(g, 'retired');
+    expect(off.status, off.raw).toBe(200);
+    const no = await undo(doc, 2);
+    expect([no.status, (no.body.detail as { undo?: string }).undo], no.raw).toEqual([409, 'UNDO_CHANGED']);
+    expect(await q('select 1 from dict.item_reservations where doc_id = $1', [doc])).toEqual([]);
+    expect((await req('GET', `/approvals/${doc}`, { who: 'gda' })).body).toMatchObject({ step: 'rejected', rev: 2 });
+    expect((await status({ id: g.id, rev: 2 }, 'active')).status).toBe(200);
+    // 다른 신청이 이름 변경으로 같은 이름을 쓴다(예약 키는 다르다)
+    await q(`update dict.domain_classes set status = 'active' where id = $1`, [c]);
+    const other = await submitOk([{ kind: 'class', op: 'change', id: c, ver: 1, name: '취소다른', after: { name: '취소분류' } }], 'gmod2');
+    expect((await undo(doc, 2)).status).toBe(409);
+    expect((await req('POST', `/approvals/${other}/withdraw`, { who: 'gmod2', ifMatch: 1, body: { why: '회수' } })).status).toBe(200);
+    const ok = await undo(doc, 2);
+    expect([ok.status, ok.body.step], ok.raw).toEqual([200, 'da']);
+    expect(await q('select kind from dict.item_reservations where doc_id = $1', [doc])).toEqual([{ kind: 'class' }]);
+  });
+
+  it('[수정 1 · 02] 반려 취소와 그룹 사용 중지가 동시에 오면 둘 다 성공하지 않는다', async () => {
+    for (let i = 0; i < 4; i++) {
+      const g = await newGroup(`취소경합${i}`);
+      const doc = await submitOk([addCls(`취소경합${['가', '나', '다', '라'][i]}`, g.id)]);
+      expect((await reject(doc, 1)).status).toBe(200);
+      const [s, u] = await Promise.all([status(g, 'retired'), undo(doc, 2)]);
+      expect([s.status, u.status].sort(), `${s.raw} ${u.raw}`).toEqual([200, 409]);
+    }
+  });
+
   it('그룹 사용 중지와 분류 신청이 동시에 오면 둘 다 성공하지 않는다', async () => {
     for (let i = 0; i < 4; i++) {
       const g = await newGroup(`경합${i}`);

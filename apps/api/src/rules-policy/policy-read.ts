@@ -27,10 +27,10 @@ export async function loadCheckPolicy(q: Q): Promise<CheckPolicy> {
 }
 
 /**
- * 검사 기록(check_ver)의 판 — 이미 낸 신청은 낸 때의 판으로 판정한다(05 §4-6).
- * null(기록 없음) · 0(검증 전)은 판이 아니므로 지금 판, exact = 그 판을 그대로 찾았는가.
+ * 검사 기록(check_ver)의 판 — 제출 사본으로 만드는 산출물이 낸 때의 기준을 다시 쓸 때. **승인 재검사 · 검사 결과는 최신 기준(loadCheckPolicy)이다**(31 §5).
+ * null(기록 없음) · 0(검증 전)은 판이 아니므로 지금 판.
  */
-export async function checkPolicyAt(q: Q, ver: number | null | undefined): Promise<{ policy: CheckPolicy; exact: boolean }> {
+export async function checkPolicyAt(q: Q, ver: number | null | undefined): Promise<CheckPolicy> {
   const at = ver ? await loadRulePolicyAt(q, ver) : null;
-  return at ? { policy: checkPolicyOf(at), exact: true } : { policy: await loadCheckPolicy(q), exact: false };
+  return at ? checkPolicyOf(at) : loadCheckPolicy(q);
 }

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, DICT_KIND_NAME, type ApprItemKind, type CheckProblem, type ClassFields, type DictBasketItem, type DictItemOp, type DictKind, type ReservationKey } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, DICT_KIND_NAME, type ApprItemKind, type CheckProblem, type CheckType, type ClassFields, type DictBasketItem, type DictItemOp, type DictKind, type ReservationKey } from '@neodb/domain';
 import { basketOrder, classProblems, parseDomName, reservationKeys, reserveNorm, type ClassCtx, type ClassEntry, type ClassRequest } from '@neodb/rules';
 import { fail } from '../common/errors.js';
 import type { CheckEnv } from '../dict/dict-check.ctx.js';
@@ -34,7 +34,35 @@ export function orderItems(items: readonly BasketItem[]): BasketItem[] {
 
 /** 이름이 생기거나 바뀌는 분류의 이름 잠금 — 이름은 기관 전체에서 겹치지 않아야 하는데 DB 고유 색인은 그룹 안만 막는다 */
 export const classNameLocks = (items: ReadonlyArray<{ kind: ApprItemKind; op: DictItemOp; name: string; after?: Record<string, unknown> | null }>): string[] =>
-  items.flatMap((x) => (x.kind !== 'class' || x.op === 'retire' ? [] : [`dict.class:${reserveNorm(classFields(x.after).name ?? x.name)}`]));
+  items.flatMap((x) => (x.kind !== 'class' || x.op === 'retire' ? [] : [nameLock(classFields(x.after).name ?? x.name)]));
+
+const nameLock = (name: string) => `dict.class:${reserveNorm(name)}`;
+const idLock = (id: string) => `dict.class-id:${id}`;
+const strOf = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/**
+ * 반영 · 승인 재검사의 분류 단위 잠금(수정 1 · 01) — 분류를 바꾸거나 사용 중지하는 문서와 그 분류를 쓰는 도메인을 만드는 문서가 차례로 판정하게.
+ * 분류 항목 = 지금 이름 · 새 이름 · id, 도메인 항목(추가 · 이름 변경) = 이름이 시작하는 분류 이름, 고른 분류(classId) = id. 잠금 전에 읽은 이름이 그사이 바뀌면 버전이 달라 prepareClassApply가 막는다.
+ */
+export async function classApplyLocks(tx: DbTx, items: readonly ClassItem[]): Promise<string[]> {
+  const keys = new Set(classNameLocks(items));
+  const ids = items.flatMap((x) => (x.kind === 'class' && x.itemId ? [x.itemId] : []));
+  if (ids.length) {
+    const { rows } = await tx.execute<{ id: string; name: string }>(sql`select id, name from dict.domain_classes where id = any(${sql.param(ids)}::text[])`);
+    for (const r of rows) keys.add(nameLock(r.name)).add(idLock(r.id));
+  }
+  const domains = items.filter((x) => x.kind === 'domain' && (x.op === 'add' || x.op === 'change'));
+  if (domains.length) {
+    const types = (await tx.execute<{ ab: string }>(sql`select ab from types.logical_types`)).rows as unknown as CheckType[];
+    for (const x of domains) {
+      const name = strOf(x.after?.name) ?? (x.op === 'add' ? x.name : undefined), cls = name && parseDomName(name, types)?.cls;
+      if (cls) keys.add(nameLock(cls));
+      const id = strOf(x.after?.classId);
+      if (id) keys.add(idLock(id));
+    }
+  }
+  return [...keys];
+}
 
 /** 신청 값에서 분류의 칸만(앞뒤 공백 없이) */
 export function classFields(after: Record<string, unknown> | null | undefined): Partial<ClassFields> {
@@ -76,17 +104,28 @@ export async function checkClassItems(tx: DbTx, items: readonly ClassItem[], env
   const words = [...dict.filter((w) => w.kind === 'word' && w.isFormat && w.status === 'active').map((w) => w.name),
     ...items.filter((x) => x.kind === 'word' && x.op === 'add' && x.after?.isFormat === true).map((x) => x.name.trim())];
   const types = env.ctx.types ?? [];
+  // 도메인은 이 신청까지 반영한 뒤의 것으로 본다(수정 1 · 01) — 사용 중지 · 삭제는 빠지고 이름 변경 · 추가는 새 이름
+  const domItems = items.filter((x) => x.kind === 'domain');
+  const gone = new Set(domItems.filter((x) => x.op === 'retire' || x.op === 'delete').map((x) => x.itemId));
+  const renamed = new Map(domItems.flatMap((x): Array<[string, string]> => { const n = strOf(x.after?.name); return x.op === 'change' && x.itemId && n ? [[x.itemId, n]] : []; }));
+  const domNames = [
+    ...dict.flatMap((d) => (d.kind !== 'domain' || d.status !== 'active' || gone.has(d.id) ? [] : [renamed.get(d.id) ?? d.name])),
+    ...domItems.filter((x) => x.op === 'add').map((x) => x.name.trim()),
+  ];
   const byClass = new Map<string, string[]>();
-  for (const d of dict) {
-    if (d.kind !== 'domain' || d.status !== 'active') continue;
-    const cls = parseDomName(d.name, types)?.cls;
-    if (cls) byClass.set(cls, [...(byClass.get(cls) ?? []), d.name]);
+  for (const name of domNames) {
+    const cls = parseDomName(name, types)?.cls;
+    if (!cls) continue;
+    const l = byClass.get(cls);
+    if (l) l.push(name); else byClass.set(cls, [name]);
   }
   for (const x of mine) {
+    // 이 신청의 도메인이 분류 id로 고른 것도 쓰는 것이다
+    const picked = domItems.filter((y) => !!x.itemId && (y.op === 'add' || y.op === 'change') && strOf(y.after?.classId) === x.itemId).map((y) => strOf(y.after?.name) ?? y.name.trim());
     const ctx: ClassCtx = {
       classes, groups: (env.ctx.groups ?? []).map((g) => ({ id: g.id, active: g.active })), formatWords: words,
       pending: [...open.map((o) => o.name), ...mine.filter((y) => y !== x).map(newName).filter((n): n is string => !!n)],
-      domainsOf: (n) => byClass.get(n) ?? [],
+      domainsOf: (n) => [...new Set([...(byClass.get(n) ?? []), ...picked])],
     };
     out.set(x.key, classProblems(requestOf(x), ctx));
   }

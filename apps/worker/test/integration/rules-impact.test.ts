@@ -11,6 +11,7 @@ import { policyBodyHash } from '@neodb/rules';
 import { RULE_IMPACT_CHANNEL as API_CHANNEL } from '../../../api/src/rules-policy/rules-policy.service.js';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { ensureArea } from '../../../../packages/db/test/integration/snapshot-fixture.js';
+import { releaseHoldsForDoc } from '../../src/jobs/dict-batch-holds.js';
 import { loadJudgeInput } from '../../src/judge/context.js';
 import { createRuleImpactJob, RULE_IMPACT_CHANNEL, runRuleImpacts } from '../../src/judge/rules-impact.js';
 
@@ -124,6 +125,28 @@ describe('[T-P3-302] 검수 기준 영향 미리보기 worker', () => {
   it('저장한 판으로 모델을 판정한다 — 판정 입력의 정책이 지금 판', async () => {
     const i = await loadJudgeInput(app.db, { entities: [], relations: [] }, 'IA');
     expect([i.opts.policy.ver, i.opts.policy.fields.code.valueName.max]).toEqual([4, 5]);
+  });
+
+  it('[수정 1 · 04] 보류 해제 — 검증한 판이 지금 판과 다르면 그 행만 다시 판정하지 않고 묶음 전체를 다시 검증한다(한 번만)', async () => {
+    const mk = async (ver: number) => {
+      const id = randomUUID();
+      const [c] = await q<{ n: number }>('select count(*)::int as n from intake.dict_batches');
+      await q(`insert into intake.dict_batches (id, no, kind, status, by, file_name, file_key, file_sha256, file_bytes, file_type, check_ver, rows_total, rows_done) values ($1, $2, 'word', 'ready', 'uda', 'a.xlsx', 'k', $3, 1, 'xlsx', $4, 1, 1)`, [id, `UP-2026-${String(c!.n + 1).padStart(4, '0')}`, 'a'.repeat(64), ver]);
+      await q(`insert into intake.dict_batch_rows (batch_id, n, r, st, why, name, abbr, eng, descr) values ($1, 1, 2, 'waitDiff', '대기', '보류어', 'HOLDW', 'Hold', '설명입니다')`, [id]);
+      await q(`insert into intake.dict_batch_holds (batch_id, n, reason, wait_doc) values ($1, 1, 'waitDiff', 'REQ-2')`, [id]);
+      return id;
+    };
+    const batch = async (id: string) => (await q<{ status: string; rev: string; rows_done: number }>('select status, rev, rows_done from intake.dict_batches where id = $1', [id]))[0]!;
+    const st = async (id: string) => (await q<{ st: string }>('select st from intake.dict_batch_rows where batch_id = $1', [id]))[0]!.st;
+    const old = await mk(3), now = await mk(4);
+    expect(await releaseHoldsForDoc(app.db, 'REQ-2')).toEqual({ batches: 1, rejudged: 1, released: 1 });
+    expect([await st(now), await st(old)]).toEqual(['new', 'waitDiff']);
+    expect(await batch(old)).toEqual({ status: 'reading', rev: '2', rows_done: 0 });
+    const sent = () => q('select topic, payload from outbox.events where biz_key like $1', [`dictbatch:${old}:read:%`]);
+    expect(await sent()).toEqual([{ topic: 'intake.read', payload: { dictBatchId: old } }]);
+    await releaseHoldsForDoc(app.db, 'REQ-2');
+    expect([await sent(), (await batch(old)).rev]).toEqual([[{ topic: 'intake.read', payload: { dictBatchId: old } }], '2']);
+    await q("update intake.dict_batches set status = 'discarded' where id in ($1, $2)", [old, now]);
   });
 
   it('모델 속성 — 영역마다 가장 새 버전, 참조 테이블 제외. 예시는 요청한 사람이 볼 수 있는 영역만(수는 전체)', async () => {

@@ -105,6 +105,7 @@ export class RulePolicyController {
   @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'SERVER_AUDIT_FAILED', 'CONFLICT_DUPLICATE')
   @op(OPS.rulePolicyPropose)
   @ApiHeader(OPS.rulePolicyPropose.params['Idempotency-Key'])
+  @IdempotencyScope(({ moduleRef, actor }) => moduleRef.get(RulesPolicyService, { strict: false }).assertViewer(actor))
   @ApiBody({ required: true, schema: ref('PolicyProposalRequest') })
   @conflict(OPS.rulePolicyPropose)
   @ok(OPS.rulePolicyPropose)

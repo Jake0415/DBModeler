@@ -149,6 +149,10 @@ export class RulesPolicyService {
   async assertEditor(actor: Actor): Promise<void> {
     await freshMe(this.db, actor, ['rules.edit']);
   }
+  /** 같은 것 — 변경 제안(로그인한 모두) */
+  async assertViewer(actor: Actor): Promise<void> {
+    await freshMe(this.db, actor, ['dict.view']);
+  }
 
   async startImpact(actor: Actor, raw: unknown, origin: WriteOrigin): Promise<PolicyImpactDto> {
     this.guard(actor, 'rules.edit');

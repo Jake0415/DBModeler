@@ -30,7 +30,7 @@ import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
 import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
 import { loadLives } from '../dict/dict-life.js';
-import { loadCheckPolicy } from '../rules-policy/policy-read.js';
+import { loadCheckPolicy, loadRulePolicy } from '../rules-policy/policy-read.js';
 import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
@@ -94,6 +94,7 @@ export const SELF_OFF_MSG = '자기 승인이 비허용으로 바뀌었습니다
 export function submitClash(names: readonly string[], keys: readonly string[]): AppError {
   return new AppError(ERRORS.CONFLICT_DUPLICATE.status, 'CONFLICT_DUPLICATE', `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, 'items', { items: [...keys] });
 }
+const versText = (v: { submit: number; now: number }) => `신청 v${v.submit} · 판정 v${v.now}`;
 /**
  * 분류 항목은 요청에 key가 없다(계약 ApprovalClassItem) — 항목 오류의 detail.items에서 그 항목만 key 대신 요청 items의 순번(0부터)을 싣는다.
  * 400 = { index, problems }(사전 항목은 { key, problems } 그대로), 409 = 순번 숫자(사전 항목은 key 글자 그대로).
@@ -366,7 +367,7 @@ export class ApprovalsService {
     // keys = 반려 표시 재검사(F-828)가 고른 항목(apprRecheckKeys — 반려되지 않고 제외 목록에 없는 항목, 문서 순서)
     const pick = keys ? new Set(keys) : null;
     const live = items.filter((x) => (pick ? pick.has(x.key) : x.status !== 'rejected'));
-    // 조회 재검사는 오늘의 검수 기준으로(조각 rulesVer) — 승인 재검사(apply.service)는 신청 때의 판
+    // 오늘의 검수 기준으로(조각 rulesVer) — 승인 재검사(apply.service)와 같은 판
     const pol = await loadCheckPolicy(q);
     const res = live.length ? await this.itemCheck.checkAll(q as DbTx, me, ctx, live.map(recheckInputOf), d.id, pol) : [];
     const by = new Map(res.map((r) => [r.key, r.problems]));
@@ -375,7 +376,7 @@ export class ApprovalsService {
 
   /**
    * 모델 문서 조회 재검사(조각 ApprovalRecheckModelDoc) — 제출 사본(지금 작업본 아님)을 **오늘** 검수 기준으로 rules modelCheck에 넣은 결과.
-   * 승인 재검사(model-effects recheckBeforeConfirm — 사본의 판)와 같은 변환 · 같은 함수(checkModelOf · runModelCheck)를 쓴다. 문제 줄은 RECHECK_ROWS_MAX까지.
+   * 승인 재검사(model-effects recheckBeforeConfirm — 같은 최신 판)와 같은 변환 · 같은 함수(checkModelOf · runModelCheck)를 쓴다. 문제 줄은 RECHECK_ROWS_MAX까지.
    */
   private async modelRecheck(q: Db | DbTx, snap: { areaId: string; body: Record<string, unknown>; dbms: string | null }): Promise<ApprovalRecheckDto> {
     const policy = await loadCheckPolicy(q);
@@ -770,13 +771,13 @@ export class ApprovalsService {
           .where(and(eq(D.id, d.id), eq(D.rev, Number(d.rev)))).returning({ rev: D.rev });
         if (!upd.length) throw undoError('UNDO_CHANGED');
         // ② 효과
-        if (r.effects.includes('reservations.restore')) await this.restoreReservations(tx, d.id, items);
+        if (r.effects.includes('reservations.restore')) await this.restoreReservations(tx, ctx, me, d.id, items);
         // 반려 표시와 함께 한 승인 되돌림(TP3004-02): 같은 처리에서 반려한 항목을 대기로(사유 · 사람 · 때 비움) + 그 항목 예약만 다시
         const back = r.restoredItems ?? [];
         if (r.effects.includes('items.restore') && back.length) {
           await tx.update(I).set({ status: 'pending', rejectWhy: null, rejectedBy: null, rejectedAt: null }).where(and(eq(I.docId, d.id), inArray(I.key, back)));
         }
-        if (r.effects.includes('reservations.restore_items') && back.length) await this.restoreReservations(tx, d.id, items, back);
+        if (r.effects.includes('reservations.restore_items') && back.length) await this.restoreReservations(tx, ctx, me, d.id, items, back);
         if (r.effects.includes('model.version_review') && !(await this.model.backToReview(tx, this.modelDoc(d)))) throw undoError('UNDO_CHANGED');
         // 사전 문서가 다시 진행 중 — 그 이름을 참조하는 영역 판정 투영을 stale로(반려 때와 같은 함수, F-704)
         if (d.type === 'dict' && (r.undone === 'reject' || back.length)) await markDictDocHeadsStale(tx, items);
@@ -832,13 +833,23 @@ export class ApprovalsService {
    * 반려로 풀린 예약을 다시 잡는다(반려되지 않은 항목만 — 항목별 반려된 항목은 그때 풀린 그대로). 다른 신청이 잡았으면 UNDO_CHANGED.
    * 권고 잠금은 undoLocks가 문서 행보다 먼저 잡았다(같은 트랜잭션 — 다시 부르면 바로 통과).
    */
-  private async restoreReservations(tx: DbTx, docId: string, items: readonly ItemRow[], only?: readonly string[]) {
-    const keys = items.filter((x) => (only ? only.includes(x.key) : x.status === 'pending')).map((x) => {
+  private async restoreReservations(tx: DbTx, ctx: RulesCtx, me: Actor, docId: string, items: readonly ItemRow[], only?: readonly string[]) {
+    const back = items.filter((x) => (only ? only.includes(x.key) : x.status === 'pending'));
+    const keys = back.map((x) => {
       const it = this.basketItem(x);
       return { it, k: itemReservation(it) };
     });
     if (!keys.length) return;
     if ((await this.reservedKeys(tx, keys)).length) throw undoError('UNDO_CHANGED');
+    // 분류는 예약만으로 모자라다(T-P3-302 수정 1 · 02) — 풀려 있던 동안 그룹이 사용 중지되거나 다른 신청이 그 이름을 쓸 수 있다(이름 변경은 예약 키가 다르다).
+    //   그룹 행을 잡고(사용 중지와 차례로) 신청 때와 같은 검사를 다시 한다
+    const classes = new Set(back.filter((x) => x.kind === 'class').map((x) => x.key));
+    if (classes.size) {
+      const live = items.filter((x) => x.status === 'pending' || only?.includes(x.key));
+      await lockClassGroups(tx, live);
+      const blocked = await this.itemCheck.check(tx, me, ctx, live.map(recheckInputOf), docId, await loadCheckPolicy(tx));
+      if (blocked.some((b) => classes.has(b.key))) throw undoError('UNDO_CHANGED');
+    }
     await this.writeReservations(tx, docId, keys);
   }
 
@@ -855,7 +866,7 @@ export class ApprovalsService {
     const rev = parseIfMatch(ifMatch);
     const body = parseActBody(act, raw);
     if (!id) throw notFound();
-    const out = await this.db.transaction(async (tx): Promise<{ ok: ApprovalDetailDto } | { recheck: ApplyProblem[] }> => {
+    const out = await this.db.transaction(async (tx): Promise<{ ok: ApprovalDetailDto } | { recheck: ApplyProblem[]; rulesVerAtSubmit?: number; rulesVer?: number }> => {
       // ① 업무 잠금 — §13.4 한 순서(클래스 주석): 모델 문서는 버전 행 → 문서 행(TP3005-R1-01 — 실행 취소 · 모델 확정 신청과 같은 쪽).
       //    문서 행을 먼저 잡고 모델 효과 포트에서 버전을 기다리면, 버전을 쥔 채 문서를 기다리는 실행 취소와 교착한다
       const pre = await loadDoc(tx, id);
@@ -882,13 +893,14 @@ export class ApprovalsService {
       if (body.opId && hist.some((h) => (h.act === 'approve' || h.act === 'reject') && h.opId === body.opId)) throw opIdUsedError();
       /** 재검사 실패 — 반영 · 전이 없이 이력(recheck_fail) · 감사만 남긴다(단계 · rev 그대로, 목업 ‘재검사 실패. 승인 취소’) */
       const recheckFail = async (problems: ApplyProblem[]) => {
-        const why = problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';
+        const vers = await this.rulesVers(tx, d);
+        const why = `${vers ? `${versText(vers)} — ` : ''}${problems.map((p) => `${p.key}: ${p.message}`).join(' · ') || '재검사 실패'}`.slice(0, 1000);
         await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
         await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why, forId: r.forId }, '재검사 기록');
-        return { recheck: problems };
+        return { recheck: problems, ...(vers ? { rulesVerAtSubmit: vers.submit, rulesVer: vers.now } : {}) };
       };
       const applyInput = () => ({
-        doc: { id: d.id, type: d.type, rev: Number(d.rev), req: d.req, policyVer: d.policyVer, checkVer: d.checkVer ?? null },
+        doc: { id: d.id, type: d.type, rev: Number(d.rev), req: d.req, policyVer: d.policyVer },
         items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, dep: [...x.dep], after: publicAfter(x.after), status: x.status, why: x.why })),
         actor: me, ctx, forId: r.forId, ip: origin.ip, now: new Date(),
       });
@@ -925,8 +937,15 @@ export class ApprovalsService {
       if (isDeadlock(e)) throw fail('CONFLICT_STALE_REVISION');
       throw e;
     });
-    if ('recheck' in out) throw fail('CONFLICT_STATE', { action: '승인' }, { detail: { recheck: out.recheck } });
+    if ('recheck' in out) throw fail('CONFLICT_STATE', { action: '승인' }, { detail: out });
     return out.ok;
+  }
+
+  /** 신청 때의 검수 기준 판과 지금 판(31 §5 ‘신청 vA · 판정 vB’) — 같거나 신청 때 기록이 없으면 null */
+  private async rulesVers(tx: DbTx, d: DocRow): Promise<{ submit: number; now: number } | null> {
+    const submit = d.type === 'dict' ? d.checkVer : (await loadDocSnapshot(tx, d.snapshotId))?.checkVer;
+    const now = (await loadRulePolicy(tx)).ver;
+    return submit && submit !== now ? { submit, now } : null;
   }
 
   private modelDoc(d: DocRow): ModelEffectDoc {
@@ -960,13 +979,14 @@ export class ApprovalsService {
     if (r.effects.includes('line.attach_final')) {
       await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });
     }
+    const vers = r.act === 'approve' ? await this.rulesVers(tx, d) : null;
     await this.audit(tx, me, origin, {
       // 자기 승인은 감사 종류를 따로(BH-approvals-107 — 목업 143줄). 이력 act는 approve 그대로(self 표시)
       act: r.act === 'approve' && r.self ? SELF_APPROVE_AUDIT : r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,
       before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
       after: {
         step: r.to, rev: r.rev, line: r.line.join(' → '),
-        ...(r.self ? { self: true } : {}), ...(r.effects.includes('line.attach_final') ? { attachFinal: apprActLabel('da', 'attach_final') } : {}),
+        ...(vers ? { rulesVer: versText(vers) } : {}), ...(r.self ? { self: true } : {}), ...(r.effects.includes('line.attach_final') ? { attachFinal: apprActLabel('da', 'attach_final') } : {}),
         ...(r.rejectedItems ? { items: r.rejectedItems.join(', ') } : {}), ...(recheck.length ? { recheck: recheck.join(', ') } : {}),
       },
     }, ACT_NAME[r.act as ActKind] ?? r.act);

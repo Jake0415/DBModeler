@@ -1,10 +1,11 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { readJudgeGens, schema } from '@neodb/db';
+import { readJudgeGens } from '@neodb/db';
 import { defaultPolicyBody, type PolicyBody, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { ensureArea } from '../../../../packages/db/test/integration/snapshot-fixture.js';
+import { ModelEffectsService } from '../../src/approvals/model-effects.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -182,7 +183,7 @@ describe('통합: 검수 기준 API(T-P3-302)', () => {
     expect([ctx.policy.ver, ctx.policy.naming.scaleSep]).toEqual([p.ver, '_']);
   });
 
-  it('이미 낸 신청은 낸 때의 판으로 승인 재검사한다 — 새 신청은 새 판', async () => {
+  it('승인 재검사는 최신 기준 — 상세 recheck와 같은 판, 막히면 반영 없이 이유 · 판을 돌려주고 이력에 신청 판 · 판정 판을 남긴다(31 §5)', async () => {
     const word = (name: string, abbr: string) => ({ key: name, kind: 'word', op: 'add', name, abbr, after: { eng: `Eng ${abbr}`, description: `${name} 설명입니다` } });
     const submit = (items: unknown[]) => req('POST', '/approvals', { who: 'rmod', body: { type: 'dict', basket: `rp-${++seq}`, title: `기준 신청 ${seq}`, why: '시험', items } });
     const was = await policy();
@@ -194,21 +195,41 @@ describe('통합: 검수 기준 API(T-P3-302)', () => {
     // 상세는 낸 때의 판과 오늘의 판을 함께 보여 준다(조각 ApprovalRecheckDict — 오늘 기준)
     expect([view.rulesVerAtSubmit, view.recheck.rulesVer]).toEqual([was.ver, now.ver]);
     expect(view.recheck.items[0]!.problems.some((p) => p.lvl === 'block')).toBe(true);
-    const ok = await req('POST', `/approvals/${id}/approve`, { who: 'rda', ifMatch: view.rev, body: {} });
-    expect(ok.status, ok.raw).toBe(200);
-    const last = await req('POST', `/approvals/${id}/approve`, { who: 'rown', ifMatch: view.rev + 1, body: {} });
-    expect([last.status, last.body.step], last.raw).toEqual([200, 'done']);
-    expect(await q("select abbr from dict.words where name = '가람말'")).toEqual([{ abbr: 'GARAMWORD' }]);
-    // 새 신청은 새 판으로 막힌다
-    const n = await submit([word('나람말', 'NARAMWORD')]);
-    expect([n.status, n.body.code]).toEqual([400, 'VALIDATION_FORMAT']);
-    // 기록이 없는 옛 문서(null)는 지금 판으로
-    const e = await submit([word('다람말', 'DARAM')]);
-    expect(e.status, e.raw).toBe(201);
-    await pg.owner.db.update(schema.documents).set({ checkVer: null }).where(eq(schema.documents.id, String(e.body.id)));
-    await q("update appr.doc_items set abbr = 'DARAMWORD' where doc_id = $1", [e.body.id]);
-    const no = await req('POST', `/approvals/${String(e.body.id)}/approve`, { who: 'rda', ifMatch: 1, body: {} });
-    expect([no.status, no.body.code]).toEqual([409, 'CONFLICT_STATE']);
+    const approve = (who: string, rev: number) => req('POST', `/approvals/${id}/approve`, { who, ifMatch: rev, body: {} });
+    const no = await approve('rda', view.rev);
+    expect([no.status, no.body.code], no.raw).toEqual([409, 'CONFLICT_STATE']);
+    const det = no.body.detail as { recheck: Array<{ key: string; message: string }>; rulesVerAtSubmit: number; rulesVer: number };
+    expect(det).toMatchObject({ recheck: [{ key: '가람말', message: expect.stringContaining(`검수 기준 v${now.ver}`) }], rulesVerAtSubmit: was.ver, rulesVer: now.ver });
+    const after = (await req('GET', `/approvals/${id}`, { who: 'rda' })).body as { step: string; rev: number; history: Array<{ act: string; why: string }> };
+    expect([after.step, after.rev]).toEqual(['da', view.rev]);
+    expect(after.history.at(-1)).toMatchObject({ act: 'recheck_fail', why: expect.stringContaining(`신청 v${was.ver} · 판정 v${now.ver}`) });
+    // 기준을 느슨하게 되돌리면 같은 신청이 승인된다 — 감사에 신청 판 · 판정 판
+    const loose = await save((x) => { x.fields.word.abbr.max = 12; });
+    expect(((await req('GET', `/approvals/${id}`, { who: 'rda' })).body.recheck as { rulesVer: number }).rulesVer).toBe(loose.ver);
+    expect((await approve('rda', view.rev)).status).toBe(200);
+    // 마지막 승인도 최신 기준
+    const tight = await save((x) => { x.fields.word.abbr.max = 6; });
+    const last = await approve('rown', view.rev + 1);
+    expect([last.status, (last.body.detail as { rulesVer?: number }).rulesVer], last.raw).toEqual([409, tight.ver]);
+    expect(await q("select 1 from dict.words where name = '가람말'")).toEqual([]);
+    const end = await save((x) => { x.fields.word.abbr.max = 12; });
+    const done = await approve('rown', view.rev + 1);
+    expect([done.status, done.body.step], done.raw).toEqual([200, 'done']);
+    const [a] = await q<{ after: Record<string, unknown> }>("select after from audit.events where target like $1 and after ? 'rulesVer' order by at desc limit 1", [`%(${id})`]);
+    expect(a!.after).toMatchObject({ rulesVer: `신청 v${was.ver} · 판정 v${end.ver}` });
+  });
+
+  it('모델 확정 — 승인 재검사는 제출 사본을 최신 기준으로 판정한다(사본의 판이 아니라)', async () => {
+    const area = await ensureArea(pg.owner.pool, { system: 'RPM' });
+    const body = { schemaVer: 1, entities: [{ id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', attrs: [] }], relations: [], views: [], memos: [] };
+    const [s] = await q<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 1, 'rmod', 3) returning id`, [area, 'c'.repeat(64), JSON.stringify(body)]);
+    const run = async () => {
+      const r = await pg.db.transaction((tx) => new ModelEffectsService().recheckBeforeConfirm(tx, { id: 'REQ-M', area, modelVer: 1, snapshotId: s!.id, snapshotHash: 'c'.repeat(64) }));
+      return r.ok ? [] : r.problems.map((p) => p.message);
+    };
+    expect(await run()).toContain('정의가 비어 있음'); // 기본 판 3 = 막음
+    await save((x) => { x.modelInput.defEmpty = 'warn'; });
+    expect(await run()).not.toContain('정의가 비어 있음');
   });
 
   it('변경 제안 — 누구나 보내고 자기 것만 본다, DA는 모두 보고 처리한다(한 번만) · 규칙은 바뀌지 않는다', async () => {
@@ -234,5 +255,17 @@ describe('통합: 검수 기준 API(T-P3-302)', () => {
     expect((await req('POST', '/rule-policy/proposals/99999/decide', { who: 'rda', ifMatch: 1, body: { state: 'applied' } })).status).toBe(404);
     expect((await policy()).ver).toBe(now.ver);
     expect((await q<{ act: string }>("select act from audit.events where act like '검수 기준 변경 제안' or act like '검수 기준 제안 %' order by at, id")).map((x) => x.act)).toEqual(['검수 기준 변경 제안', '검수 기준 제안 반영']);
+  });
+
+  it('[수정 1 · 06] 변경 제안의 멱등 재생 — 지금 계정이 볼 수 없으면 저장된 응답을 주지 않는다', async () => {
+    const key = `pp-${randomUUID()}`, body = { k: 'word', f: 'name', want: '10자', why: '재생 시험' };
+    expect((await req('POST', '/rule-policy/proposals', { who: 'rmod2', body, key })).status).toBe(201);
+    // 가드가 세션을 확인한 바로 뒤 계정이 중지된다 — 저장된 201을 돌려주기 전에 다시 본다
+    const cut = api.interleave('after', /from "[a-z]+"\."sessions"/, () => pg.owner.pool.query("update iam.users set status = 'stopped' where id = 'rmod2'"));
+    const again = await req('POST', '/rule-policy/proposals', { who: 'rmod2', body, key });
+    cut.off();
+    await q("update iam.users set status = 'active' where id = 'rmod2'");
+    expect(cut.fired).toBe(true);
+    expect([again.status, again.body.code], again.raw).toEqual([403, 'FORBIDDEN_STALE_PERMISSION']);
   });
 });

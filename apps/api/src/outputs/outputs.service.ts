@@ -216,7 +216,7 @@ export function judgedModel(model: BasisModel): BasisModel {
 async function basisPolicy(db: Q, b: Basis): Promise<CheckPolicy> {
   if (!b.snapshotId || (b.kind === 'work' && b.versionState === 'edit')) return loadCheckPolicy(db);
   const [s] = await db.select({ ver: schema.snapshots.checkVer }).from(schema.snapshots).where(eq(schema.snapshots.id, b.snapshotId));
-  return (await checkPolicyAt(db, s?.ver)).policy;
+  return checkPolicyAt(db, s?.ver);
 }
 
 /** 준수율 정책 — 검수 기준(없으면 기본 판) + 시스템 DBMS */

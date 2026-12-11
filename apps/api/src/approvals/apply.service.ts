@@ -4,10 +4,10 @@ import { insertAudit, schema, writeOutbox, type DbTx } from '@neodb/db';
 import { DICT_KIND_NAME, type DictRef, type OutboxWrite } from '@neodb/domain';
 import { fail } from '../common/errors.js';
 import { rediagOutboxes } from '../dict/rediag-events.js';
-import { checkPolicyAt } from '../rules-policy/policy-read.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import type { ApplyInput, ApplyItem, ApplyProblem, ApplyResult, ApprApplyPort } from './apply.port.js';
 import { computeFinals, factKey, itemCheckInputs, lockPlan, lockPlanCovers, mergeCheckProblems, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
-import { APPR_ITEM_KIND_NAME, CLASS_ID_LOCK, applyClassItem, classNameLocks, isDictItem, orderItems, prepareClassApply, type BasketItem } from './class-items.js';
+import { APPR_ITEM_KIND_NAME, CLASS_ID_LOCK, applyClassItem, classApplyLocks, isDictItem, orderItems, prepareClassApply, type BasketItem } from './class-items.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
 import type { DictRequestItemInput } from './approvals-input.js';
 import { AFTER_SERVER_KEYS, addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, lockRows, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
@@ -70,7 +70,7 @@ export class ApplyService implements ApprApplyPort {
     // 최종 값(이름 · 약어 · 참조 ID · scope · targetSystem)을 잠금 전 사실로 한 번 계산해 잠금 목록을 정하고, 잠근 뒤 다시 계산한 값이 그 잠금 안에 있어야 진행(R1 원칙 · R1-03)
     const pre = await loadFacts(tx, ordered);
     const held = lockPlan(ordered, computeFinals(ordered, pre.facts));
-    await lockApply(tx, [...held.keys, ...classNameLocks(classes), ...(classes.some((x) => x.op === 'add') ? [CLASS_ID_LOCK] : [])]);
+    await lockApply(tx, [...held.keys, ...(await classApplyLocks(tx, all)), ...(classes.some((x) => x.op === 'add') ? [CLASS_ID_LOCK] : [])]);
     // 그룹 → 분류 → 사전 행
     const cls = await prepareClassApply(tx, classes);
     await lockRows(tx, held.rows);
@@ -82,8 +82,8 @@ export class ApplyService implements ApprApplyPort {
     }
     const { problems: rechecked, impacts } = recheckApply(ordered, facts, finals);
     // 신청 검사(미리 검사 · 신청 검사와 같은 규칙 · 같은 문구) — 실행자 = 최종 승인자, ctx = 반영 시점 판정 입력, 이 문서는 결재 중 항목에서 뺀다(excludeDocId)
-    // 검수 기준은 신청 때의 판(check_ver) — 그 뒤 기준이 바뀌어도 낸 신청은 낸 때의 기준으로(05 §4-6)
-    const { policy } = await checkPolicyAt(tx, doc.checkVer);
+    // 검수 기준은 최신(31 §5) — 조회 재검사와 같은 판. 신청의 check_ver는 ‘신청 vA · 판정 vB’ 기록으로만
+    const policy = await loadCheckPolicy(tx);
     const blocked = await this.itemCheck.check(tx, actor, input.ctx, [...itemCheckInputs(ordered, finals, facts), ...classes.map(recheckInputOfClass)], doc.id, policy);
     return { all, rows, classRows: cls.rows, finals, impacts, problems: mergeCheckProblems([...cls.problems, ...rechecked], blocked) as ApplyProblem[] };
   }

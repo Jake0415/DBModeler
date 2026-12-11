@@ -4,7 +4,7 @@ import type { DbTx } from '@neodb/db';
 import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, type ModelVersionState, type ModelVersionStateEvent } from '@neodb/domain';
 import { versionTransition } from '@neodb/rules';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
-import { checkPolicyAt } from '../rules-policy/policy-read.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { fail } from '../common/errors.js';
 import type { ApplyProblem } from './apply.port.js';
 
@@ -60,19 +60,20 @@ const conflict = (reason: string, detail: Record<string, unknown> = {}) => fail(
 @Injectable()
 export class ModelEffectsService implements ModelEffectsPort {
   /**
-   * 마지막 승인 직전 재검사(T-P2-602 — 설계 §13.3 ‘원본에서 다시 계산’): 문서의 제출 사본 본문 + 그 사본 check_ver의 검수 기준 + **지금 사전**으로
+   * 마지막 승인 직전 재검사(T-P2-602 — 설계 §13.3 ‘원본에서 다시 계산’): 문서의 제출 사본 본문 + **지금 검수 기준 · 지금 사전**으로
    * rules stdJudge → modelCheck(editing false). 막음 > 0이거나 표준 판정을 못 하면(사전을 읽지 못함) 실패 — 부르는 쪽이 recheck_fail 이력 · 409(단계 · rev 그대로).
    * 사본 행이 없는 이전 판 문서(snapshot_legacy)는 다시 계산할 원본이 없어 통과(0009 이전 — 새 문서에는 생기지 않는다).
    */
   async recheckBeforeConfirm(tx: DbTx, doc: ModelEffectDoc): Promise<ModelRecheckResult> {
     if (!doc.snapshotId) return { ok: true };
-    const { rows } = await tx.execute<{ area_id: string; body: Record<string, unknown>; check_ver: number | null; dbms: Dbms | null }>(
-      sql`select s.area_id, s.body, s.check_ver, y.dbms from model.snapshots s left join catalog.areas a on a.id = s.area_id
+    const { rows } = await tx.execute<{ area_id: string; body: Record<string, unknown>; dbms: Dbms | null }>(
+      sql`select s.area_id, s.body, y.dbms from model.snapshots s left join catalog.areas a on a.id = s.area_id
         left join catalog.systems y on y.code = a.system_code where s.id = ${doc.snapshotId}::uuid`,
     );
     const s = rows[0];
     if (!s) return { ok: false, problems: [{ key: 'snapshot', message: '제출 사본을 찾지 못했습니다' }] };
-    const { policy } = await checkPolicyAt(tx, s.check_ver);
+    // 검수 기준은 최신(31 §5) — 조회 재검사(approvals modelRecheck)와 같은 판. 사본의 check_ver는 기록으로만
+    const policy = await loadCheckPolicy(tx);
     // 사전 조회 SQL은 세이브포인트 안에서(TP2602-04) — 실패해도 트랜잭션이 살아 있어 부르는 쪽이 recheck_fail 이력 · 감사를 쓰고 409를 낸다
     const run = await runModelCheck(tx, checkModelOf(s.body), policy, s.dbms ?? undefined, { savepoint: true, phys: await physModelFor(tx, s.area_id, s.body) });
     if (!run.result.stdJudged) return { ok: false, problems: [{ key: 'std', message: '사전을 읽지 못해 표준 판정을 하지 못했습니다' }] };
