@@ -1,34 +1,21 @@
 /**
- * 공통표준 새 판 API — 계약 조각 common-editions.openapi.json(T-P3-601)의 경로를 공용 클라이언트 request로 부른다.
- * 조각이 아직 서버 문서 · 생성 타입에 없어(T-P3-602a 병합 전) 응답 타입을 여기 한 곳에 적는다 — 병합 뒤 이 파일만 생성 타입으로 바꾼다.
- * 올리기는 FormData를 그대로 싣는다(F-435). 행위자 헤더 · 오류 모양은 공용 클라이언트가 붙이고 좁힌다.
+ * 공통표준 새 판 API(commonBatches* · commonEditions* — docs/arch/05-api-contract.md §4-10)를 부르는 한 곳. 타입은 생성 타입(@neodb/api-client).
+ * 올리기(multipart — F-435)와 보고서(글이 아니라 파일로 — responseType blob)는 api.call이 받지 못해 request로 부른다.
  */
-import type { ApiClient, ApiResult } from '@neodb/api-client';
-import type { CommonApplyState, CommonBatchStatus, CommonChange, CommonCounts, CommonIssue, CommonKind, DictCodeValueIn } from '@neodb/domain';
+import type { ApiClient, ApiResult, CommonBatch, CommonBatchesListRowsData, CommonChange, CommonKind } from '@neodb/api-client';
+import type { DictCodeValueIn } from '@neodb/domain';
 
-export interface CommonApply { state: CommonApplyState; done: number; error: string | null; at: string | null }
-export interface CommonDocRef { id: string; step: 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn'; title: string; n: number }
-export interface CommonBatch {
-  id: string; no: string; status: CommonBatchStatus; ver: string; baseVer: string | null; baseRound: number | null; round: number | null;
-  by: string; byName: string; mine: boolean; createdAt: string; submittedAt: string | null; expiresAt: string | null; fileName: string;
-  rowsTotal: number; rowsDone: number; counts: CommonCounts | null; picked: number; errorCode: string | null; errorMsg: string | null;
-  rev: number; stale: boolean; doc: CommonDocRef | null; apply: CommonApply;
-}
-export type CommonFields = Record<string, { before: unknown; after: unknown }>;
-export interface CommonRow {
-  n: number; key: string; change: CommonChange; kind: CommonKind; name: string; abbr: string; itemId: string | null; itemVer: number | null;
-  missing: boolean; supplement: boolean; fields: CommonFields; values: Record<string, unknown>; issues: CommonIssue[]; uses: number; usesPartial: boolean; picked: boolean;
-}
+export type { CommonApply, CommonBatch, CommonDocRef, CommonFields, CommonRow, CommonSubmitted, EditionCompare, EditionItem } from '@neodb/api-client';
+
 export interface Page<T> { items: T[]; nextCursor: string | null }
-export interface RowFilter { change?: CommonChange; kind?: CommonKind; level?: 'block' | 'warn'; picked?: boolean }
+type RowsQuery = NonNullable<CommonBatchesListRowsData['query']>;
+export type RowFilter = Pick<RowsQuery, 'change' | 'kind' | 'level' | 'picked'>;
 export type PickBody = { picked: boolean; keys: string[] } | { picked: boolean; all: { change?: CommonChange; kind?: CommonKind } };
-export interface CommonSubmitted { docId: string; title: string; n: number }
-export interface EditionItem { id: string; kind: CommonKind; name: string; abbr: string; retired: boolean; values: Record<string, unknown> }
-export interface EditionCompare { counts: { add: number; change: number; retire: number }; items: Array<{ change: CommonChange; kind: CommonKind; id: string; name: string; fields: CommonFields }>; nextCursor: string | null }
 
-const B = '/api/v1/common-batches';
-const E = '/api/v1/common-editions';
+const PAGE = 100;
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
+const at = (cursor: string | null) => (cursor ? { cursor } : {});
+const match = (rev: number) => ({ 'If-Match': String(rev) });
 
 /** 계약의 보완 코드값 — 유효기간 칸은 받지 않는다(서버가 지금 값을 지킨다) */
 export const supplementBody = (vs: readonly DictCodeValueIn[]) => ({
@@ -42,26 +29,21 @@ export function commonPort(api: ApiClient) {
       const fd = new FormData();
       fd.append('ver', ver);
       fd.append('file', file, file.name);
-      return api.request<CommonBatch>('POST', B, { body: fd, idempotencyKey });
+      return api.request<CommonBatch>('POST', '/api/v1/common-batches', { body: fd, idempotencyKey });
     },
-    list: (cursor: string | null, signal?: AbortSignal): Promise<ApiResult<Page<CommonBatch>>> => api.request('GET', B, { query: { limit: 50, cursor }, ...sig(signal) }),
-    get: (id: string, signal?: AbortSignal): Promise<ApiResult<CommonBatch>> => api.request('GET', `${B}/{id}`, { path: { id }, ...sig(signal) }),
-    rows: (id: string, f: RowFilter, cursor: string | null, limit: number, signal?: AbortSignal): Promise<ApiResult<Page<CommonRow>>> =>
-      api.request('GET', `${B}/{id}/rows`, { path: { id }, query: { ...f, cursor, limit }, ...sig(signal) }),
-    pick: (id: string, rev: number, body: PickBody): Promise<ApiResult<CommonBatch>> => api.request('PUT', `${B}/{id}/picks`, { path: { id }, ifMatch: rev, body }),
-    supplement: (id: string, rev: number, codeId: string, values: readonly DictCodeValueIn[]): Promise<ApiResult<CommonBatch>> =>
-      api.request('PUT', `${B}/{id}/supplements/{codeId}`, { path: { id, codeId }, ifMatch: rev, body: supplementBody(values) }),
-    submit: (id: string, rev: number, body: { round: number; why: string }, idempotencyKey: string): Promise<ApiResult<CommonSubmitted>> =>
-      api.request('POST', `${B}/{id}/submit`, { path: { id }, ifMatch: rev, body, idempotencyKey }),
-    discard: (id: string, rev: number): Promise<ApiResult<CommonBatch>> => api.request('POST', `${B}/{id}/discard`, { path: { id }, ifMatch: rev }),
+    list: (cursor: string | null, signal?: AbortSignal) => api.call('commonBatchesList', { query: { limit: 50, ...at(cursor) }, ...sig(signal) }),
+    get: (id: string, signal?: AbortSignal) => api.call('commonBatchesGet', { path: { id }, ...sig(signal) }),
+    rows: (id: string, f: RowFilter, cursor: string | null, limit: number, signal?: AbortSignal) => api.call('commonBatchesListRows', { path: { id }, query: { ...f, ...at(cursor), limit }, ...sig(signal) }),
+    pick: (id: string, rev: number, body: PickBody) => api.call('commonBatchesPick', { path: { id }, headers: match(rev), body }),
+    supplement: (id: string, rev: number, codeId: string, values: readonly DictCodeValueIn[]) => api.call('commonBatchesSetSupplement', { path: { id, codeId }, headers: match(rev), body: supplementBody(values) }),
+    submit: (id: string, rev: number, body: { round: number; why: string }, idempotencyKey: string) => api.call('commonBatchesSubmit', { path: { id }, headers: { ...match(rev), 'Idempotency-Key': idempotencyKey }, body }),
+    discard: (id: string, rev: number) => api.call('commonBatchesDiscard', { path: { id }, headers: match(rev) }),
     /** 충돌 검토 보고서 — 파일 이름은 Content-Disposition */
-    conflicts: (id: string): Promise<ApiResult<Blob>> => api.request<Blob>('GET', `${B}/{id}/conflicts`, { path: { id }, responseType: 'blob' }),
+    conflicts: (id: string): Promise<ApiResult<Blob>> => api.request<Blob>('GET', '/api/v1/common-batches/{id}/conflicts', { path: { id }, responseType: 'blob' }),
     /** 보관한 판의 항목(차수별 보기) */
-    editionItems: (ver: string, q: { kind: CommonKind; q?: string; enacted?: boolean; retired?: boolean }, cursor: string | null, signal?: AbortSignal): Promise<ApiResult<Page<EditionItem>>> =>
-      api.request('GET', `${E}/{ver}/items`, { path: { ver }, query: { ...q, cursor, limit: 100 }, ...sig(signal) }),
+    editionItems: (ver: string, q: { kind: CommonKind; q?: string; enacted?: boolean; retired?: boolean }, cursor: string | null, signal?: AbortSignal) =>
+      api.call('commonEditionsListItems', { path: { ver }, query: { ...q, ...at(cursor), limit: PAGE }, ...sig(signal) }),
     /** 두 판 비교(앞선 판 → 뒤 판) */
-    compare: (from: string, to: string, f: { kind?: CommonKind; change?: CommonChange }, cursor: string | null, signal?: AbortSignal): Promise<ApiResult<EditionCompare>> =>
-      api.request('GET', `${E}/compare`, { query: { from, to, ...f, cursor, limit: 100 }, ...sig(signal) }),
+    compare: (from: string, to: string, f: { kind?: CommonKind; change?: CommonChange }, cursor: string | null, signal?: AbortSignal) => api.call('commonEditionsCompare', { query: { from, to, ...f, ...at(cursor), limit: PAGE }, ...sig(signal) }),
   };
 }
-export type CommonPort = ReturnType<typeof commonPort>;

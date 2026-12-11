@@ -219,7 +219,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
   const uploadIdem = useIdempotency();
   /** 방금 올린 묶음 — 읽기가 끝나면 한 번 알린다 */
   const watch = useRef<{ id: string; again: boolean } | null>(null);
-  const block = uploadBlock({ ver: badVer, current: cur, open: openIn(open), curDoc: (o.current as { docId?: string | null } | undefined)?.docId ?? null });
+  const block = uploadBlock({ ver: badVer, current: cur, open: openIn(open), curDoc: o.current?.docId ?? null });
   const upload = async (file: File, ver: string) => {
     if (busy) return;
     const same = pinIdentity();

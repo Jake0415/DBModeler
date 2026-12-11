@@ -48,8 +48,8 @@ export function histRows(list: readonly CommonEdition[]): HistRow[] {
   });
 }
 
-/** 이 판을 반영한 결재 문서 — 계약 CommonEditionDocFields(602a 병합 뒤 생성 타입에 들어온다) */
-export const editionDoc = (e: CommonEdition | undefined): string | null => (e as { docId?: string | null } | undefined)?.docId ?? null;
+/** 이 판을 반영한 결재 문서 — 처음 적재한 판 · 볼 수 없는 문서는 null */
+export const editionDoc = (e: CommonEdition | undefined): string | null => e?.docId ?? null;
 /** 이 판의 다음 판(최신 판이 먼저인 목록) — 지금 판이면 없음 */
 export function nextEdition(list: readonly CommonEdition[], ver: string): CommonEdition | null {
   const i = list.findIndex((e) => e.ver === ver);

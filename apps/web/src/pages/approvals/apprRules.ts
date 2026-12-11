@@ -6,14 +6,13 @@
  * 문서별 버튼은 서버 상세의 actions(202가 apprTransition으로 계산)를 그대로 따른다 — 화면에서 전이 판정을 다시 하지 않는다.
  * 역할 판정(대기함 · ‘내 역할로는 조회만 가능’)은 canUser(@neodb/rules) 하나로(session/access canNow).
  */
-import type { ApiError, ApprovalDetail, ApprovalHistoryEntry, ApprovalLineStep, ApprovalStep, ApprovalSummary, Me } from '@neodb/api-client';
+import type { ApiError, ApprovalCommon, ApprovalDetail, ApprovalHistoryEntry, ApprovalLineStep, ApprovalStep, ApprovalSummary, Me } from '@neodb/api-client';
 import { APPR_REASON_MAX, APPR_REASON_MIN, ROLE_NAME, formatMessage } from '@neodb/domain';
 import { canNow } from '../../session/access';
 import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
 import { BASIS_LABEL, SEC_LABEL, secBeforeText, secShowText, secSides } from '../dictionary/request/change';
-import type { CommonApply } from '../std-common/port';
 
 /* ---------- 엑셀 일괄 문서(T-P3-101 · 107) ---------- */
 /** 계약 ApprovalBatchRef(approvals.openapi.json) — 엑셀 일괄 문서의 묶음 · 행 숫자. 바구니 문서는 null(칸 없음).
@@ -28,15 +27,8 @@ export interface ApprBatchRef {
 }
 export const batchOf = (d: object | null | undefined): ApprBatchRef | null => (d ? ((d as { batch?: ApprBatchRef | null }).batch ?? null) : null);
 /* ---------- 공통표준 신청 문서(T-P3-604) ---------- */
-/** 계약 ApprovalCommon(common-editions.openapi.json) — 공통표준 신청 문서의 판 · 반영 상태. 다른 문서는 null. 생성 타입에는 T-P3-602a가 들어온 뒤 실린다 */
-export interface ApprCommonRef {
-  batchId: string;
-  no: string;
-  ver: string;
-  round: number;
-  apply: CommonApply;
-}
-export const commonOf = (d: object | null | undefined): ApprCommonRef | null => (d ? ((d as { common?: ApprCommonRef | null }).common ?? null) : null);
+/** 공통표준 신청 문서의 판 · 반영 상태(계약 ApprovalCommon). 다른 문서는 null */
+export const commonOf = (d: object | null | undefined): ApprovalCommon | null => (d as Pick<ApprovalSummary, 'common'> | null | undefined)?.common ?? null;
 /** 승인한 공통표준을 반영하는 중 — 그동안 서버는 이 문서의 처리를 모두 막는다 */
 export const commonBusy = (d: object | null | undefined): boolean => ['queued', 'running'].includes(commonOf(d)?.apply.state ?? '');
 
