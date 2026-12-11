@@ -1,7 +1,7 @@
 /**
  * 트리 객체 명령 실행기(T-P2-406g · 목업 model.html runTreeCmd 3311 ~ 3358) — 순수: 명령 · 대상 → 화면 함수 호출.
  * 캔버스 · 속성 표와 같은 함수(같은 확인 · 같은 되돌리기)를 부르고, 대상은 실행 순간 이름으로 다시 찾는다(BH-model-416).
- * 관계 쪽 명령(관계선 숨기기 · FK 만들기 · 식별 전환 · 관계 삭제 · 참조 해제)과 영역 옮기기는 406c · 계약 몫 — 이 화면에서는 418 문구.
+ * 관계 쪽 명령(관계선 숨기기 · FK 만들기 · 식별 전환 · 관계 삭제)은 relOp 하나로. M:N 해소 · 영역 옮기기는 이 화면에서 418 문구.
  */
 import type { AttrSnap, EntitySnap, LiveItems } from '@neodb/model-doc';
 import type { TreeCmd } from '../../shell/treeCmdBus';
@@ -27,12 +27,14 @@ export interface TreeCmdDeps {
   deleteView(id: string): void;
   placeIn(eid: string): void;
   unplace(eid: string): void;
+  /** 참조를 원본 새 확정본으로(엔터티 패널 [원본 v<n>로 갱신]과 같음 — 407) */
+  refreshRef(eid: string): void;
   /** 속성 표의 같은 동작(위로 · 아래로 · PK · 삭제 — 같은 확인 띠 · 같은 되돌리기, BH-model-403 · 404) */
   attrOp(eid: string, aid: string, op: 'up' | 'down' | 'pk' | 'delete'): void;
   /** 관계 도구 켜기(트리 ‘관계’ 묶음 ‘새 관계’ — 400) */
   newRel(): void;
-  /** 관계 명령(식별 전환 · 관계 삭제 — 그 관계 패널의 같은 미리보기 · 확인, 411) */
-  relOp(rid: string, op: 'ident' | 'delrel'): void;
+  /** 관계 명령(식별 전환 · 관계 삭제 — 그 관계 패널의 같은 미리보기 · 확인, 411 / 관계선 숨기기 408 · FK 만들기 409) */
+  relOp(rid: string, op: RelOp): void;
   /** 지운 항목 패널 열기(트리 ‘지운 항목’ — 512 ~ 514) */
   openTrash(): void;
 }
@@ -69,9 +71,10 @@ function attrOf(e: EntitySnap, d: TreeCmd, arrived: boolean): AttrSnap | 'many' 
 
 export const NOT_HERE = '이 명령은 이 화면에서 실행할 수 없습니다';
 const NEW_ENT_HINT = '캔버스에서 엔터티를 놓을 곳을 클릭하세요 · Enter = 보이는 곳 가운데 · Esc 취소';
-/** 관계 쪽 명령 — 식별 전환 · 관계 삭제는 관계 패널로. 관계선 숨기기(보기의 숨긴 선 칸 계약 없음) · FK 만들기 · M:N 해소는 이 화면 밖 */
+/** 관계 쪽 명령 — 식별 전환 · 관계 삭제는 관계 패널로, 관계선 숨기기 · FK 만들기는 바로. M:N 해소는 이 화면 밖 */
 const REL_CMDS = new Set(['hideline', 'mkfk', 'ident', 'delrel', 'mn']);
-const REL_HERE = new Set(['ident', 'delrel']);
+export type RelOp = 'ident' | 'delrel' | 'hideline' | 'mkfk';
+const REL_HERE: ReadonlySet<string> = new Set<RelOp>(['ident', 'delrel', 'hideline', 'mkfk']);
 
 export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } = {}): void {
   // 보기 명령 — 엔터티가 필요 없다(편집 판정은 각 함수가 실행 순간에)
@@ -110,8 +113,9 @@ export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } 
     if (!r) return x.toast(o.arrived ? '작업본에서 그 관계를 찾지 못해 실행하지 않았습니다' : '그 관계를 찾지 못해 실행하지 않았습니다', 'danger');
     if (!REL_HERE.has(d.cmd)) return x.toast(NOT_HERE, 'info');
     if (!x.guard()) return;
-    x.closeGrid();
-    return x.relOp(r.id, d.cmd as 'ident' | 'delrel');
+    // 숨기기는 보기만 바꾼다 — 표 보기는 그대로(목업 3375)
+    if (d.cmd !== 'hideline') x.closeGrid();
+    return x.relOp(r.id, d.cmd as RelOp);
   }
   const e = d.id ? x.items.entities.find((y) => y.id === d.id) : undefined;
   if (d.id && !e) return x.toast('이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다', 'danger');
@@ -149,6 +153,9 @@ export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } 
       return x.placeIn(e.id);
     case 'unplace':
       return x.unplace(e.id);
+    case 'refresh':
+      if (!x.guard()) return;
+      return x.refreshRef(e.id);
   }
   x.toast(NOT_HERE, 'info');
 }

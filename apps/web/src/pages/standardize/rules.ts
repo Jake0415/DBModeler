@@ -92,12 +92,12 @@ export const ST_LOOK: Readonly<Record<StdJudgeState, { badge: string; row: strin
 /** 기본 체크(목업 288줄) — 사전에 있음 · 맞출 수 있는 신청 중 */
 export const defaultChecked = (r: StdAlignRow): boolean => r.actions.length > 0 && (r.st === 'okapply' || (r.st === 'req' && r.actions.includes('wait_term')));
 
-export const DIM_CAND = '후보 등록은 준비 중입니다';
+export const DIM_CAND = '후보 등록 권한이 없습니다';
 export const DIM_REQUEST = '용어 신청 권한이 없습니다';
 
-/** 처리 흐리게 이유 — 후보 큐 API는 P3(D-055 ③), 용어 신청은 dict.request */
+/** 처리 흐리게 이유 — 후보 등록 · 용어 신청은 dict.request */
 export function actionDim(a: StdAlignAction, canRequest: boolean): string | null {
-  if (a === 'cand_register' || a === 'wait_prior') return DIM_CAND;
+  if (a === 'cand_register' && !canRequest) return DIM_CAND;
   if ((a === 'request_term' || a === 'decompose_request') && !canRequest) return DIM_REQUEST;
   return null;
 }
@@ -228,12 +228,13 @@ export function emptyText(ex: ReadonlyArray<{ label: string; why: string }>): st
 export const HOLD_TEXT = '판정을 만드는 중이라 보내지 않았습니다 — 판정이 끝나면 다시 누르세요';
 
 /** 결과 flash(목업 463줄) — 빠진 행이 있으면 이름과 까닭을 3건까지(TP2504-03: 완료로 넘어가도 사유가 보이게) */
-export function applyFlash(o: { applied: number; kept: number; confirmed: number; requested: number; docId: string | null; excluded?: ReadonlyArray<{ label: string; why: string }> }): string {
+export function applyFlash(o: { applied: number; kept: number; confirmed: number; requested: number; docId: string | null; /** 후보로 등록한 발생 위치 수 */ cand?: number; excluded?: ReadonlyArray<{ label: string; why: string }> }): string {
   const ex = o.excluded ?? [];
   return (
     `표준 맞추기 — 적용 ${o.applied}건 · 재검토로 남김 ${o.kept}건${o.confirmed ? `(바뀐 대상 중 확인해 적용 ${o.confirmed}건)` : ''}` +
     (o.applied ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : '') +
     (o.requested ? ` · 용어 신청 ${o.requested}건은 접수됨${o.docId ? `(${o.docId})` : ''}` : '') +
+    (o.cand ? ` · 후보 발생 위치 ${o.cand}건 등록` : '') +
     (ex.length ? ` · 빠진 행: ${ex.slice(0, 3).map(excludedText).join(', ')}${ex.length > 3 ? ` 외 ${ex.length - 3}건` : ''}` : '')
   );
 }

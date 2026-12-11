@@ -32,7 +32,9 @@ function DupDialog({ ctx, spec }: { ctx: ModelCtx; spec: DupSpec }) {
   const [shown, setShown] = useState(() => new Set(N.map((w) => w.key)));
   const modal = shown.size > 1;
   const allSelf = N.length > 0 && N.every((w) => w.self);
-  const autoN = plan.rows.length - N.length;
+  // 묻지 않고 FK로 쓰는 후보(모델 검증 [관계 한 번에 만들기]) · 새로 추가하는 FK
+  const fxN = plan.rows.filter((w) => !w.clash && w.choice === 'use').length;
+  const autoN = plan.rows.length - N.length - fxN;
 
   useLayoutEffect(() => {
     box.current?.querySelector<HTMLInputElement>('.dw-row input[type=radio]:checked')?.focus();
@@ -109,7 +111,6 @@ function DupDialog({ ctx, spec }: { ctx: ModelCtx; spec: DupSpec }) {
   };
   const twin = spec.twin;
   const title = allSelf ? '재귀 관계 — 역할명을 정하세요' : twin ? '같은 두 엔터티의 두 번째 관계 — 역할명을 정하세요' : `자식 엔터티에 같은 이름의 속성이 있습니다 (${N.length}건)`;
-  const fxN = 0;
   const body = (
     <div ref={box} className="m-body" onKeyDown={onKey}>
       <b id={`${uid}-t`}>{title}</b>

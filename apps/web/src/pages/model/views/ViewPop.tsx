@@ -20,8 +20,10 @@ export interface ViewPopProps {
   doc: Y.Doc;
   uid: string;
   guard(): boolean;
-  toast(text: string, type?: 'success' | 'info' | 'danger'): void;
-  edited(text: string, more?: ToastAction[]): void;
+  toast(text: string, type?: 'success' | 'info' | 'danger', actions?: ToastAction[]): void;
+  edited(text: string): void;
+  /** 방금 한 편집의 [실행 취소] */
+  undoAct(): ToastAction;
   /** 지운 항목 패널 열기(보기 삭제 토스트 [지운 항목 보기] — 목업 model.html 3182) */
   openTrash(): void;
   setView(id: string): void;
@@ -138,7 +140,8 @@ export function ViewPop(p: ViewPopProps) {
       vo.deleteView(p.doc, cur.id, p.uid);
       p.onClose();
       if (p.viewId === cur.id) p.setView(ALL_VIEW);
-      p.edited(viewDelToast(cur.name), [{ label: '지운 항목 보기', fn: () => p.openTrash() }]);
+      // 안내 토스트 + 두 단추(목업 model.html 3209 — F-816)
+      p.toast(viewDelToast(cur.name), 'info', [p.undoAct(), { label: '지운 항목 보기', fn: () => p.openTrash() }]);
     };
     return (
       <Pop label="보기 삭제" onOk={ok} onClose={p.onClose}>

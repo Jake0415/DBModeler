@@ -626,7 +626,7 @@ describe('속성 표 · 자동완성 · 확대 — 더', () => {
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(within(lb()).getByText('＋ ‘고객등급x’ 그대로 입력(미준수로 집계)')).toBeTruthy());
     fireEvent.mouseDown(within(lb()).getByText('단어 후보 등록 — ‘고객등급x’'));
-    expect(toasts()).toContain('‘고객등급x’은(는) 사전 화면에서 단어 후보로 등록합니다');
+    await waitFor(() => expect(node('e-ord').textContent).toContain('고객등급x'));
   });
   it('[BH-model-223][BH-model-225][BH-model-232][BH-model-236] Shift+1 맞춤 · Ctrl+- 축소 · Ctrl+0 · 미니맵 다시 펼침', async () => {
     await open('/model?area=a1');
@@ -830,9 +830,9 @@ describe('자동 배치 · 표시 · 크기', () => {
     fireEvent.click($('#zl')!);
     expect($('#zl')!.textContent).toBe('100%');
   });
-  // F-470: 캔버스 폭을 시험에서 바꾼다(ResizeObserver 가짜 너비) — 760px 미만이면 미니맵이 저절로 접힌다
-  it('[F-470][BH-model-237] 캔버스 폭 700 = 미니맵 저절로 접힘 · [미니맵] 툴팁 · 눌러서 펼침', async () => {
-    setFlowSize({ width: 700, height: 800 });
+  // F-470: 캔버스 폭을 시험에서 바꾼다(ResizeObserver 가짜 너비) — 900px 미만이면 미니맵이 저절로 접힌다
+  it('[F-470][BH-model-237] 캔버스 폭 899 = 미니맵 저절로 접힘 · [미니맵] 툴팁 · 눌러서 펼침', async () => {
+    setFlowSize({ width: 899, height: 800 });
     await open('/model?area=a1');
     await ready();
     await waitFor(() => expect($('#mini-open')).toBeTruthy());
@@ -841,8 +841,8 @@ describe('자동 배치 · 표시 · 크기', () => {
     fireEvent.click($('#mini-open')!);
     expect($('#cv-mini')).toBeTruthy();
   });
-  it('[F-470][BH-model-237] 캔버스 폭 760(경계) = 미니맵 펼친 채', async () => {
-    setFlowSize({ width: 760, height: 800 });
+  it('[F-470][BH-model-237] 캔버스 폭 900(경계) = 미니맵 펼친 채', async () => {
+    setFlowSize({ width: 900, height: 800 });
     await open('/model?area=a1');
     await ready();
     expect($('#cv-mini')).toBeTruthy();

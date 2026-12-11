@@ -37,7 +37,7 @@ export const judgedKey = (entityId: string, attrId: string): string => `${entity
  * 가져온 모델은 문서에 표시가 없어 이것이 없으면 트리 ‘표준 용어 · 도메인’이 비었다(BH-model-389 · 390 — 목업 3088은 판정 s ok).
  */
 /**
- * 판정 하나 — 상태만(글자) 또는 상태 + 사전 도메인 이름(표준 용어의 도메인 — 문서에 도메인이 없을 때만 입힘).
+ * 판정 하나 — 상태만(글자) 또는 상태 + 사전 도메인 이름(표준 용어의 도메인 — 문서 값보다 우선).
  * sig · name = 그 판정을 낸 입력(TPG6F36-01) — sig = 서버 행의 판정 입력 지문(std-align sig), name = 판정한 속성 이름(sig 없는 행 · 이름 판정).
  * 입력이 달린 판정은 지금 문서 속성의 입력과 같을 때만 입힌다(이름을 바꾸면 옛 이름의 용어 · 도메인이 새 이름에 붙지 않게 — AttrGrid 지문 검사와 같은 원칙, 설계 §13.3).
  */
@@ -73,7 +73,8 @@ export function withJudged(ents: readonly EntitySnap[], judged: ReadonlyMap<stri
       // 입력이 지금과 다른 판정(이름을 바꾼 뒤 아직 다시 판정 전)은 입히지 않고 문서 표시로(TPG6F36-01)
       const j = judgedFresh(a, j0, sigs) ? j0 : undefined;
       const s = typeof j === 'string' ? j : j?.s;
-      const dom = typeof j === 'object' && j.dom && !a.dom ? j.dom : null;
+      // 사전 도메인이 문서의 (옛) 도메인보다 우선 — F-815
+      const dom = typeof j === 'object' && j.dom && j.dom !== a.dom ? j.dom : null;
       if (!isDocStdStatus(s) || (s === a.s && !dom)) return a;
       hit = true;
       return dom ? { ...a, s, dom } : { ...a, s };
@@ -139,7 +140,7 @@ export function treeRows(d: TreeData, open: ReadonlySet<string>): Row[] {
       const e = d.entities.find((x) => x.id === id);
       return e?.phys || e?.name || id;
     };
-    for (const r of pr) rows.push({ key: `pr:${r.id}`, kind: 'prel', rel: r, label: `${phys(r.from)} → ${phys(r.to)}`, meta: r.miss ? '누락' : '반영', lv: 2 });
+    for (const r of pr) rows.push({ key: `pr:${r.id}`, kind: 'prel', rel: r, label: `${phys(r.from)} → ${phys(r.to)}`, meta: r.noFk ? '제외' : r.miss ? '누락' : '반영', lv: 2 });
     const cons = d.cons ?? [];
     const cnt = (k: string) => cons.filter((c) => c.kind === k).length;
     rows.push({ key: 'cgrp', kind: 'folder', label: `제약조건 · PK ${cnt('PK')} · FK ${cnt('FK')} · UK ${cnt('UK')}`, count: String(cons.length), lv: 1 });
@@ -160,12 +161,12 @@ export function treeRows(d: TreeData, open: ReadonlySet<string>): Row[] {
 
 export const UNPLACE_ALL = '전체 보기에서는 뺄 수 없습니다 — 엔터티를 지우려면 [삭제]를 쓰세요';
 export const UNPLACE_OUT = '이 보기에 없습니다';
-export const HIDE_LATER = '관계선 숨기기는 아직 이 화면에서 할 수 없습니다 — 보기에서 엔터티를 빼서 정리하세요';
-export const MKFK_LATER = 'FK 만들기는 아직 트리에서 할 수 없습니다 — 관계 패널에서 FK 컬럼을 확인하세요';
+/** 모델 화면 밖의 트리 — 보기가 열려 있지 않다(목업 app.js 3393) */
+export const HIDE_OFF_PAGE = '모델 화면에서 보기를 열고 정합니다';
 export const FK_PK_WHY ='FK의 PK 여부는 관계 유형이 정합니다 — 관계에서 식별/비식별로 전환하세요';
 
-/** 행의 메뉴 — 목업 app.js 3300 ~ 3345(이 화면에서 실행하는 항목만) */
-export function menuOf(d: TreeData, r: Row): Item[] {
+/** 행의 메뉴 — 목업 app.js 3300 ~ 3345(이 화면에서 실행하는 항목만). onPage = 모델 화면이 열려 있나 */
+export function menuOf(d: TreeData, r: Row, o: { onPage?: boolean } = {}): Item[] {
   const editWhy = d.editWhy;
   const ed = (id: string, label: string, o: Partial<Item> = {}): Item | null => (editWhy === 'hidden' ? null : { id, label, edit: true, why: editWhy, ...o });
   const L: Array<Item | null> = [];
@@ -175,6 +176,11 @@ export function menuOf(d: TreeData, r: Row): Item[] {
     if (r.kind === 'entity') {
       const all = d.viewId === 'all';
       const unWhy = all ? UNPLACE_ALL : !d.inView.has(r.e.id) ? UNPLACE_OUT : (editWhy ?? null);
+      if (r.e.ref) {
+        // 참조 사본 — 원본의 새 확정본이 있을 때만 갱신(목업 app.js 3376 ~ 3378 · BH-model-407)
+        const ver = r.e.ref.ver ?? 0, last = d.refLatest?.get(r.e.ref.area) ?? null, st = last !== null && last > ver ? last : null;
+        L.push(ed('refresh', st ? `갱신 · 원본 v${st} 확정본으로` : '갱신', { why: editWhy ?? (st ? null : `원본 v${ver || '?'} 확정본과 같습니다 — 갱신할 것이 없습니다`) }));
+      }
       L.push({ id: 'used', label: '사용처 (관계)' });
       L.push(
         ed('rename', '이름 바꾸기', { key: 'F2', why: editWhy ?? ref }),
@@ -206,13 +212,12 @@ export function menuOf(d: TreeData, r: Row): Item[] {
     const x = r.rel;
     L.push({ id: 'select', label: '선택 · 관계 정보' });
     if (x.kind !== 'mn' && x.from !== x.to) L.push(ed('ident', x.kind === 'id' ? '비식별로 전환' : '식별로 전환'));
-    // 관계선만 숨기기 — 보기에 숨긴 선 칸(계약)이 없어 흐리게 + 이유(목업 3337은 늘 보임)
-    L.push(ed('hideline', '관계선만 숨기기', { why: editWhy ?? HIDE_LATER }));
-    if (x.miss) L.push(ed('mkfk', 'FK 만들기', { why: editWhy ?? MKFK_LATER }));
+    L.push(ed('hideline', x.id && d.hiddenRels?.has(x.id) ? '관계선 다시 보이기' : '관계선만 숨기기', { why: o.onPage === false ? HIDE_OFF_PAGE : editWhy }));
+    if (x.miss) L.push(ed('mkfk', 'FK 만들기'));
     L.push(ed('delrel', '관계 삭제', { key: 'Delete', danger: true }));
   } else if (r.kind === 'prel') {
     L.push({ id: 'select', label: '관계 선택' });
-    if (r.rel.miss) L.push(ed('mkfk', 'FK 만들기 (게이트 A)', { why: editWhy ?? MKFK_LATER }));
+    if (r.rel.miss) L.push(ed('mkfk', 'FK 만들기 (게이트 A)'));
   } else if (r.kind === 'cons') L.push({ id: 'select', label: '테이블 선택' });
   else if (r.kind === 'trash') L.push({ id: 'trashopen', label: '지운 항목 보기' });
   else if (r.kind === 'term') L.push({ id: 'dict', label: '사전에서 보기' }, { id: 'hl', label: '사용 엔터티 강조' });
