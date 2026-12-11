@@ -1,8 +1,8 @@
 // 데이터 타입 · 축약명(SC-19, T-P3-403) — 기대 = 목업 docs/ux/mockups/datatypes.html + docs/impl/trace/behaviors/datatypes.json 문장. 사전 도메인 폼 3행 · 가져오기 양식 포함.
 // - 실제 API · 실제 DB(서버 = T-P3-402). 자료는 화면 · API로만 만든다(DB 직접 insert 금지). 순서가 있다(serial): 보기 → 등록 → 요청 → 매핑 → 옮기기 → 사용 중지 → 이력.
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
-import { acct, apiLogin, expect, gotoIdle, makeSystem, ok, requestDict, toastWith } from '../fixtures/p3cov-data';
+import { acct, apiLogin, expect, gotoIdle, makeSystem, ok, pageAs, requestDict, toastWith } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -368,5 +368,141 @@ test.describe('변경 이력 · 양식', () => {
     expect((await down).suggestedFilename()).toBe('테이블설계_양식_ERP.xlsx');
     await expect(toastWith(page, '양식을 내려받았습니다 — ‘테이블 설계’ 시트에 한 행씩 쓰세요')).toBeVisible();
     await expect.poll(() => auditOf('테이블설계_양식_ERP')).toContain('테이블설계_양식_ERP.xlsx');
+  });
+});
+
+// 403이 실제 서버로 확인하지 못한 것(T-P3-405) — 다른 사람이 먼저 바꿔 생기는 409와 서버의 400. 화면은 요청을 보낸 뒤에만 알 수 있게 두 계정 창을 먼저 열어 둔다
+test.describe('두 계정이 함께 — 400 · 409', () => {
+  const STALE = '그사이 다른 사람이 먼저 바꿨습니다 — 입력한 값은 그대로 두었습니다. 지금 값을 확인하고 다시 하세요';
+  /** 등록 창을 열고 칸을 채운다 */
+  async function fillAdd(p: Page, ab: string, name: string) {
+    await gotoIdle(p, '/datatypes');
+    await p.locator('#b-add').click();
+    await p.locator('#t-ab').fill(ab);
+    await p.locator('#t-n').fill(name);
+    await p.locator('#tp-Oracle').fill(`X${ab}DOC`);
+    await p.locator('#t-why').fill('함께 등록');
+  }
+  /** 첫 [저장] — 영향만 보고 멈춘다 */
+  async function arm(p: Page) {
+    await p.locator('#t-go').click();
+    await expect(p.locator('#t-imp')).toBeVisible();
+  }
+  /** [확인하고 저장] → 응답 상태 · code */
+  async function confirm(p: Page, method: 'POST' | 'PUT', path: string): Promise<{ status: number; code?: string }> {
+    const [r] = await Promise.all([
+      p.waitForResponse((x) => x.request().method() === method && new URL(x.url()).pathname === path),
+      p.getByRole('button', { name: '확인하고 저장' }).click(),
+    ]);
+    return r.ok() ? { status: r.status() } : { status: r.status(), code: ((await r.json()) as { code: string }).code };
+  }
+  /** 두 사람 창(tda · 다른 계정)을 열어 주고 끝나면 닫는다 */
+  async function twoDas(browser: Browser, other: string, fn: (a: Page, b: Page) => Promise<void>) {
+    const [a, b] = [await pageAs(browser, base(), 'tda'), await pageAs(browser, base(), other)];
+    try {
+      await fn(a, b);
+    } finally {
+      await a.context().close();
+      await b.context().close();
+    }
+  }
+
+  test('[SC-19] 400 — 서버가 막으면 ‘저장하지 않았습니다 — <이유>’ · 창과 입력이 남고 고쳐 저장된다', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, 'tda');
+    await fillAdd(page, 'ZE', '막힌 문서');
+    await arm(page);
+    // 화면 검사를 지난 요청을 길에서 바꿔 서버 검사(1자는 표준 전용)를 실제로 걸리게 한다 — 응답은 실제 서버 것
+    await page.route('**/api/v1/types', (r) => (r.request().method() === 'POST' ? r.continue({ postData: JSON.stringify({ ...(r.request().postDataJSON() as object), ab: 'Q' }) }) : r.continue()));
+    expect(await confirm(page, 'POST', '/api/v1/types')).toEqual({ status: 400, code: 'VALIDATION_FORMAT' });
+    await expect(toastWith(page, '저장하지 않았습니다 — 추가 · DBMS 전용 축약명은 영문 대문자 2~3자입니다(1자는 표준 전용)')).toBeVisible();
+    await expect(page.locator('#t-ab')).toHaveValue('ZE');
+    await expect(page.locator('#t-n')).toHaveValue('막힌 문서');
+    await page.unroute('**/api/v1/types');
+    expect(await confirm(page, 'POST', '/api/v1/types')).toEqual({ status: 201 });
+    await expect(panel(page)).toContainText('ZE · 막힌 문서');
+  });
+
+  test('[SC-19] 409 겹침 — 다른 사람이 먼저 같은 축약명 · 같은 이름을 등록하면 이유를 알리고 입력이 남는다', async ({ browser }) => {
+    test.setTimeout(120_000);
+    await twoDas(browser, 'tda2', async (a, b) => {
+      await fillAdd(a, 'ZF', '내 문서');
+      await arm(a);
+      await fillAdd(b, 'ZF', '남의 문서');
+      await arm(b);
+      expect(await confirm(b, 'POST', '/api/v1/types')).toEqual({ status: 201 });
+      expect(await confirm(a, 'POST', '/api/v1/types')).toEqual({ status: 409, code: 'CONFLICT_DUPLICATE' });
+      await expect(toastWith(a, '‘ZF’는 이미 있습니다 — 남의 문서')).toBeVisible();
+      await expect(a.locator('#t-ab')).toHaveValue('ZF');
+      await expect(a.locator('#t-n')).toHaveValue('내 문서');
+      await expect(a.locator('#t-probs')).toContainText('‘ZF’는 이미 있습니다 — 남의 문서');
+
+      await fillAdd(a, 'ZG', '겹친 이름');
+      await arm(a);
+      await fillAdd(b, 'ZH', '겹친 이름');
+      await arm(b);
+      expect(await confirm(b, 'POST', '/api/v1/types')).toEqual({ status: 201 });
+      expect(await confirm(a, 'POST', '/api/v1/types')).toEqual({ status: 409, code: 'CONFLICT_DUPLICATE' });
+      await expect(toastWith(a, '같은 이름의 타입이 있습니다')).toBeVisible();
+      await expect(a.locator('#t-ab')).toHaveValue('ZG');
+      // 이름만 고치면 같은 창에서 저장된다
+      await a.locator('#t-n').fill('안 겹친 이름');
+      await arm(a);
+      expect(await confirm(a, 'POST', '/api/v1/types')).toEqual({ status: 201 });
+    });
+  });
+
+  test('[SC-19] 409 rev — 다른 사람이 먼저 고치면 안내 · 지금 값 · 입력 남음 → 다시 확인하고 저장', async ({ browser }) => {
+    test.setTimeout(120_000);
+    await twoDas(browser, 'tda2', async (a, b) => {
+      for (const [p, name] of [[a, '내가 고침'], [b, '남이 고침']] as const) {
+        await gotoIdle(p, '/datatypes?sel=ZE');
+        await p.locator('#d-edit').click();
+        await p.locator('#t-n').fill(name);
+        await p.locator('#t-why').fill('함께 고침');
+        await arm(p);
+      }
+      expect(await confirm(b, 'PUT', '/api/v1/types/ZE')).toEqual({ status: 200 });
+      expect(await confirm(a, 'PUT', '/api/v1/types/ZE')).toEqual({ status: 409, code: 'CONFLICT_STALE_REVISION' });
+      await expect(toastWith(a, STALE)).toBeVisible();
+      await expect(a.locator('#t-stale')).toContainText('지금 저장된 값: 남이 고침');
+      await expect(a.locator('#t-n')).toHaveValue('내가 고침');
+      await expect(a.locator('#t-go')).toHaveText('저장');
+      await arm(a);
+      expect(await confirm(a, 'PUT', '/api/v1/types/ZE')).toEqual({ status: 200 });
+      await expect(panel(a)).toContainText('ZE · 내가 고침');
+      await gotoIdle(b, '/datatypes?sel=ZE');
+      await expect(panel(b)).toContainText('ZE · 내가 고침');
+    });
+  });
+
+  test('[SC-19] 409 요청 — 다른 담당자가 먼저 거절한 요청은 등록되지 않는다(rev 안내 → 이미 끝난 요청)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const mod = await apiLogin(base(), 'tmod');
+    await ok(await mod.post('/api/v1/type-requests', { headers: { 'idempotency-key': 'e2e-405-zidoc' }, data: { system: 'ERP', phys: 'ZIDOC', where: '', why: '두 담당자 시험' } }), '타입 요청');
+    await mod.dispose();
+    // tmulti = 통합ERP를 함께 맡은 DA
+    await twoDas(browser, 'tmulti', async (a, b) => {
+      const req = (p: Page) => p.locator('#rq-rows tr').filter({ hasText: 'ZIDOC' });
+      await gotoIdle(a, '/datatypes#reqs');
+      await req(a).getByRole('button', { name: '등록하기' }).click();
+      await a.locator('#t-ab').fill('ZI');
+      await a.locator('#t-n').fill('늦은 등록');
+      await arm(a);
+      await gotoIdle(b, '/datatypes#reqs');
+      await req(b).getByRole('button', { name: '거절' }).click();
+      await b.locator('#j-why').fill('먼저 거절');
+      await b.locator('#j-go').click();
+      await expect(toastWith(b, /를 거절했습니다/)).toBeVisible();
+      expect(await confirm(a, 'POST', '/api/v1/types')).toEqual({ status: 409, code: 'CONFLICT_STALE_REVISION' });
+      await expect(toastWith(a, STALE)).toBeVisible();
+      await expect(a.locator('#t-ab')).toHaveValue('ZI');
+      await arm(a);
+      expect(await confirm(a, 'POST', '/api/v1/types')).toEqual({ status: 409, code: 'CONFLICT_STATE' });
+      await expect(toastWith(a, '처리하지 않았습니다. 이미 끝난 요청입니다. 목록을 새로고침하세요')).toBeVisible();
+      await dlg(a, '타입 등록').getByRole('button', { name: '취소' }).click();
+      await expect(req(a)).toContainText('먼저 거절');
+      await tab(a, '논리 타입 · 축약명').click();
+      await expect(row(a, 'ZI')).toHaveCount(0);
+    });
   });
 });
