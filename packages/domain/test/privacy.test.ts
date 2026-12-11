@@ -22,6 +22,7 @@ describe('도메인 보안 값 읽기 — 새 열이 있으면 새 열, 없으�
     ['아무것도 없음', row, 'none'],
     ['옛 값 개인정보', { ...row, personal: true }, 'general'],
     ['옛 값 · 보호등급 민감정보', { ...row, personal: true, protectLevel: ' 민감정보 ' }, 'sensitive'],
+    ['옛 값 · 보호등급 고유식별정보', { ...row, personal: true, protectLevel: '고유식별정보' }, 'unique'],
     ['보호등급만 있고 개인정보 아님', { ...row, protectLevel: '민감정보' }, 'none'],
     ['새 값이 옛 값보다 먼저', { ...row, personal: true, privacyKind: 'unique' }, 'unique'],
     ['모르는 새 값은 옛 값으로', { ...row, personal: true, privacyKind: 'x' }, 'general'],

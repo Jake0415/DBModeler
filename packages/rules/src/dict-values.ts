@@ -1,4 +1,4 @@
-import { PRIVACY_KINDS, PRIVACY_LIMITS, isPrivacyKind } from '@neodb/domain';
+import { PRIVACY_KINDS, PRIVACY_LIMITS, isPrivacyKind, privacyTextLen } from '@neodb/domain';
 import type { DictKindRule as DictKind } from './dict-search.js';
 
 /**
@@ -51,7 +51,7 @@ export function dictAfterFieldOk(t: DictAfterFieldType, v: unknown): boolean {
     case 'scope': return v === null || (typeof v === 'string' && ['', 'common', 'system'].includes(v.trim()));
     case 'structure': return v === 'flat' || v === 'tree';
     case 'privacy': return isPrivacyKind(v);
-    case 'basis': return v === null || (typeof v === 'string' && v.trim().length <= PRIVACY_LIMITS.basis);
+    case 'basis': return v === null || (typeof v === 'string' && privacyTextLen(v) <= PRIVACY_LIMITS.basis);
   }
 }
 

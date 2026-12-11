@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NO_SECURITY, checkPolicyBody, checkPolicyOf, defaultCheckPolicy, defaultPolicyBody, policyBodyFrom, privacyEncLevel, type DomainSecurity, type RuleLevel } from '@neodb/domain';
 import {
-  attrSecurityEdit, attrSecurityOf, checkItem, dictAfterProblems, dictChangeFields, domainSecurityLookup, finalSecurity, modelCheck, policyBodyHash, policyChanges,
+  attrPrivacy, attrSecurityEdit, attrSecurityOf, checkItem, dictAfterProblems, dictChangeFields, domainSecurityLookup, finalSecurity, modelCheck, policyBodyHash, policyChanges,
   privacyCells, privacyColumns, readSecurityText, securityAfter,
 } from '@neodb/rules';
 
@@ -51,10 +51,17 @@ describe('속성에서 고치기 — 더 강하게만 · 사유 필수', () => {
     ['사유 없음', S('none'), { kind: 'general', enc: 'none', why: '  ' }, ['why']],
     ['사유가 김', S('none'), { kind: 'general', enc: 'none', why: 'x'.repeat(501) }, ['why']],
     ['근거가 김', S('none'), { kind: 'general', enc: 'none', basis: 'x'.repeat(501), why }, ['basis']],
+    ['이모지 501자', S('none'), { kind: 'general', enc: 'none', basis: '😀'.repeat(501), why: '😀'.repeat(501) }, ['basis', 'why']],
   ])('%s — 막는다', (_n, d, want, fields) => {
     const r = attrSecurityEdit(d, want);
     expect(r.ok ? [] : r.problems.map((p) => p.field)).toEqual(fields);
     if (!r.ok) for (const p of r.problems) expect(p.msg).toMatch(/[가-힣]/);
+  });
+  it('[리뷰 04] 근거 · 사유 500자는 코드 포인트로 센다 — 이모지도 한 글자', () => {
+    const t = '😀'.repeat(500);
+    expect(attrSecurityEdit(S('none'), { kind: 'general', enc: 'none', basis: t, why: t }).ok).toBe(true);
+    expect(dictAfterProblems('domain', { privacyBasis: t })).toEqual([]);
+    expect(dictAfterProblems('domain', { privacyBasis: `${t}😀` }).map((p) => p.field)).toEqual(['privacyBasis']);
   });
 });
 
@@ -123,6 +130,11 @@ describe('개인정보 컬럼 판정 — 한 함수', () => {
     expect(attrSecurityOf({ sec: '내부 비밀', enc: '없음' })).toMatchObject({ kind: 'general', enc: null });
     expect([attrSecurityOf({}), attrSecurityOf({ sec: ' ' }), attrSecurityOf({ sec: false }), attrSecurityOf(Object.create({ sec: true }) as object)]).toEqual([null, null, null, null]);
   });
+  it('[리뷰 03] 옛 ‘암호화 대상’만 있는 속성은 개인정보 컬럼이 아니다 — 암호화 표시일 뿐이고, 도메인이 개인정보면 도메인 값으로 센다', () => {
+    const rows = privacyColumns([ent([attr('a1', { sec: '암호화 대상' }), attr('a2', { sec: '암호화(단방향)' }), attr('a3', { dom: 'D3', sec: { enc: 'two', why: '내부' } }), attr('a4', { dom: 'D2', sec: '암호화 대상' })])], look);
+    expect(rows.map((r) => [r.attrId, ...privacyCells(r)])).toEqual([['a4', '일반 개인정보', '양방향', '직접 지정']]);
+    expect(attrPrivacy({ sec: '암호화 대상' }, look).security).toMatchObject({ kind: 'none', enc: 'two', source: 'direct' });
+  });
 });
 
 describe('모델 검증 — 고유식별 · 민감 + 암호화 없음(D-111 4)', () => {
@@ -138,6 +150,14 @@ describe('모델 검증 — 고유식별 · 민감 + 암호화 없음(D-111 4)',
   });
   it('직접 지정의 사유 없음 · 서로 바꿀 수 없음은 정책과 무관하게 막음', () => {
     expect(run([attr('a1', { sec: { kind: 'general' } }), attr('a2', { dom: 'D1', sec: { kind: 'sensitive', why: 'x' } })], 'off')).toEqual([['std', 'privDirect', 'block', 'a1'], ['std', 'privDirect', 'block', 'a2']]);
+  });
+  it('[리뷰 02] 옛 꼴이고 사유가 없으면 막지 않고 경고(사유를 적으라는 글) — 새 꼴의 사유 없음은 그대로 막음', () => {
+    const old = [attr('a1', { sec: '개인정보' }), attr('a2', { sec: true }), attr('a3', { dom: 'D1', sec: '민감정보' }), attr('a4', { sec: '개인정보', secReason: '제휴' })];
+    expect(run([...old, attr('a5', { sec: { kind: 'general', why: ' ' } })], 'off')).toEqual([
+      ['std', 'privDirect', 'warn', 'a1'], ['std', 'privDirect', 'warn', 'a2'], ['std', 'privDirect', 'warn', 'a3'], ['std', 'privDirect', 'block', 'a5'],
+    ]);
+    const msg = modelCheck({ entities: [ent([old[0]!])], relations: [] }, { policy: pol(), privacy: look }).items.find((x) => x.code === 'privDirect')!.msg;
+    expect(msg).toContain('사유를 적으세요');
   });
   it('도메인 보안 값을 넘기지 않으면 검사하지 않는다(옛 호출자 그대로)', () => {
     expect(modelCheck({ entities: [ent(bad)], relations: [] }, { policy: pol() }).items.filter((x) => x.code.startsWith('priv'))).toEqual([]);

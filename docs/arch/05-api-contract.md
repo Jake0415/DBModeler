@@ -244,10 +244,11 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | `outputs` ExportKind | 개인정보 구분 · 암호화 · 출처 열 설명 |
 
 - **속성 직접 지정**: model-doc 속성의 선택 칸 `sec`에 값 하나(JSON `{ kind, enc, basis, why }` — domain `AttrSecurity`)로 둔다. 칸이 없으면 도메인 상속. 화면은 rules `attrSecurityEdit`로 검사(더 강하게만 · 사유 필수)하고 결과가 null이면 칸을 지운다. 도메인보다 약한 값이 남아 있어도 최종 값은 낮아지지 않는다(rules `finalSecurity`).
-- **개인정보 컬럼은 한 함수로 센다**: rules `privacyColumns`(API의 `pii_cols` · 산출물 사유 판단, worker의 목록 · 정의서). 사전 도메인 행은 `domainSecurityLookup`에 넘긴다.
+- **개인정보 컬럼은 한 함수로 센다**: rules `privacyColumns`(API의 `pii_cols` · 산출물 사유 판단, worker의 목록 · 정의서). 사전 도메인 행은 `domainSecurityLookup`에 넘긴다. **암호화 표시만 있는 속성(옛 ‘암호화 대상’)은 개인정보 컬럼이 아니다** — 구분이 ‘없음’이라 `pii_cols` · 사유 판단에 들어가지 않는다. 그 속성의 도메인이 개인정보면 도메인 값으로 센다.
+- **직접 지정의 사유**: 새로 쓰거나 고치는 값은 필수(`attrSecurityEdit`)이고 새 꼴에 사유가 없으면 `privDirect`가 막는다. 사유를 적을 곳이 없던 예전 꼴(`sec` 글자 · true)은 막지 않고 경고한다. 사유 · 근거 500자는 코드 포인트로 센다.
 - **모델 검증**은 호출자가 `opts.privacy`(도메인 보안 값)를 넘길 때만 개인정보를 본다 — 화면 · 신청 재검사 · 승인 재검사가 모두 넘겨야 같은 결과가 나온다.
 - **판 3은 그대로다**: `privacyEnc`는 기본 본문에 넣지 않았다(§4-6 — 지문 고정). 시드도 하지 않는다.
-- **옛 서버와 섞여도 된다**: `personal`만 쓰면 DB 트리거(0032 `domains_privacy_sync`)가 구분을 맞춘다. 개인정보를 켠 채 다시 저장해도 고유식별 · 민감은 남는다.
+- **옛 서버와 섞여도 된다**: `personal` · `protect_level`만 쓰면 DB 트리거(0032 `domains_privacy_sync`)가 구분을 맞춘다. 보호등급은 뜻하는 구분이 실제로 바뀔 때만 따라간다. 개인정보를 켠 채 다시 저장해도 고유식별 · 민감은 남는다.
 
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 

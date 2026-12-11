@@ -13,8 +13,10 @@ export const ENCRYPT_KINDS = ['none', 'two', 'one'] as const;
 export type EncryptKind = (typeof ENCRYPT_KINDS)[number];
 export const ENCRYPT_KIND_NAME: Readonly<Record<EncryptKind, string>> = { none: '없음', two: '양방향', one: '단방향' };
 
-/** 법정 근거 · 속성 직접 지정 사유의 글자 상한 */
+/** 법정 근거 · 속성 직접 지정 사유의 글자 상한 — 코드 포인트로 센다(DB char_length · JSON Schema maxLength와 같은 단위) */
 export const PRIVACY_LIMITS = Object.freeze({ basis: 500, why: 500 });
+/** 앞뒤 공백을 뺀 글자 수(코드 포인트) */
+export const privacyTextLen = (s: string): number => [...s.trim()].length;
 
 /** 산출물(테이블 정의서에 더하는 열 · 개인정보 컬럼 목록의 ‘테이블.컬럼’ 뒤 열) — 값은 @neodb/rules privacyCells */
 export const EXPORT_PRIVACY_HEADERS = ['개인정보 구분', '암호화', '출처'] as const;
@@ -33,8 +35,12 @@ export interface DomainSecurityRow { personal: boolean; protectLevel?: string | 
 /** 방법 글이 없거나 방향을 알 수 없으면 양방향(지금 화면의 읽기와 같다) */
 export const encryptKindOf = (encrypted: boolean, method: string | null | undefined): EncryptKind => (!encrypted ? 'none' : /단방향|one/i.test(method ?? '') ? 'one' : 'two');
 
-/** 옛 칸 → 구분(D-111 5 — 0032 옮기기와 같은 규칙) */
-const legacyKind = (r: Pick<DomainSecurityRow, 'personal' | 'protectLevel'>): PrivacyKind => (!r.personal ? 'none' : r.protectLevel?.trim() === '민감정보' ? 'sensitive' : 'general');
+/** 옛 칸 → 구분(D-111 5 — 0032 옮기기 · 트리거와 같은 규칙) */
+function legacyKind(r: Pick<DomainSecurityRow, 'personal' | 'protectLevel'>): PrivacyKind {
+  if (!r.personal) return 'none';
+  const level = r.protectLevel?.trim();
+  return level === '민감정보' ? 'sensitive' : level === '고유식별정보' ? 'unique' : 'general';
+}
 
 export function domainSecurityOf(r: DomainSecurityRow): DomainSecurity {
   return {

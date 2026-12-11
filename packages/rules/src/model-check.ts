@@ -133,9 +133,10 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
         if (j?.xt) add('std', 'xtype', 'warn', e, a, `${j.xt} · ${typeStr(a)} — 위반 아님 · 검수 보고서에서 따로 셈`);
       }
       if (opts.privacy) {
-        const p = attrPrivacy(a, opts.privacy).security;
-        if (p.issue === 'why') add('std', 'privDirect', 'block', e, a, '개인정보 보호조치를 도메인과 다르게 정한 사유가 없음');
-        else if (p.issue === 'conflict') add('std', 'privDirect', 'block', e, a, '고유식별정보와 민감정보는 속성에서 서로 바꿀 수 없음 — 도메인을 고치거나 직접 지정을 지우세요');
+        const { security: p, oldNoWhy } = attrPrivacy(a, opts.privacy);
+        const lvl = oldNoWhy ? 'warn' : 'block';
+        if (p.issue === 'why') add('std', 'privDirect', lvl, e, a, '개인정보 보호조치를 도메인과 다르게 정한 사유가 없음 — 사유를 적으세요');
+        else if (p.issue === 'conflict') add('std', 'privDirect', lvl, e, a, '고유식별정보와 민감정보는 속성에서 서로 바꿀 수 없음 — 도메인을 고치거나 직접 지정을 지우세요');
         if (encLvl !== 'off' && privacyNeedsEncryption(p)) add('std', 'privEnc', encLvl, e, a, privacyEncText(p.kind));
       }
       const ad = defOf(a.desc, a.name);

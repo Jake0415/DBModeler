@@ -1,5 +1,5 @@
 import {
-  ENCRYPT_KIND_NAME, NO_SECURITY, PRIVACY_KIND_NAME, PRIVACY_LIMITS, attrSecurityFrom, domainSecurityOf,
+  ENCRYPT_KIND_NAME, NO_SECURITY, PRIVACY_KIND_NAME, PRIVACY_LIMITS, attrSecurityFrom, domainSecurityOf, privacyTextLen,
   type AttrSecurity, type DomainSecurity, type DomainSecurityRow, type EncryptKind, type PrivacyKind,
 } from '@neodb/domain';
 import { ownGet } from './own-keys.js';
@@ -62,9 +62,9 @@ export function attrSecurityEdit(dom: DomainSecurity, v: AttrSecurityInput): { o
   if (clash(v.kind, dom.kind)) add('kind', `고유식별정보와 민감정보는 서로 바꿀 수 없습니다 — 도메인(${PRIVACY_KIND_NAME[dom.kind]})을 고치세요`);
   else if (RANK[v.kind] < RANK[dom.kind]) add('kind', `도메인보다 약하게 바꿀 수 없습니다 — 도메인 값: ${PRIVACY_KIND_NAME[dom.kind]}`);
   if (v.enc === 'none' && dom.enc !== 'none') add('enc', `도메인에서 정한 암호화를 없앨 수 없습니다 — 도메인 값: ${ENCRYPT_KIND_NAME[dom.enc]}`);
-  if (basis.length > PRIVACY_LIMITS.basis) add('basis', `법정 근거는 ${PRIVACY_LIMITS.basis}자까지입니다`);
+  if (privacyTextLen(basis) > PRIVACY_LIMITS.basis) add('basis', `법정 근거는 ${PRIVACY_LIMITS.basis}자까지입니다`);
   if ((kind || enc) && !why) add('why', '도메인과 다르게 정하는 사유를 적으세요');
-  else if (why.length > PRIVACY_LIMITS.why) add('why', `사유는 ${PRIVACY_LIMITS.why}자까지입니다`);
+  else if (privacyTextLen(why) > PRIVACY_LIMITS.why) add('why', `사유는 ${PRIVACY_LIMITS.why}자까지입니다`);
   if (problems.length) return { ok: false, problems };
   return { ok: true, value: kind || enc ? { kind, enc, basis: basis && basis !== dom.basis ? basis : null, why } : null };
 }
@@ -118,7 +118,10 @@ export function domainSecurityLookup(rows: ReadonlyArray<DomainSecurityRow & { i
   return (dom) => m.get(dom) ?? null;
 }
 
-/** 속성의 직접 지정 — `sec` 칸(domain AttrSecurity). 예전 꼴(sec 글자 · true + enc · secReason 글자)도 읽는다. 자기 키만 본다 */
+/**
+ * 속성의 직접 지정 — `sec` 칸(domain AttrSecurity). 예전 꼴(sec 글자 · true + enc · secReason 글자)도 읽는다. 자기 키만 본다.
+ * 예전 글이 ‘암호화 대상’처럼 암호화만 말하면 구분은 없음이다(개인정보 컬럼으로 세지 않는다 — privacyColumns). 뜻을 모르는 글은 일반 개인정보로 읽는다.
+ */
 export function attrSecurityOf(a: object): AttrSecurity | null {
   const own = (k: string) => ownGet(a as Record<string, unknown>, k);
   const str = (k: string) => { const v = own(k); return typeof v === 'string' ? v.trim() : ''; };
@@ -130,13 +133,15 @@ export function attrSecurityOf(a: object): AttrSecurity | null {
   return attrSecurityFrom({ kind: s === true ? 'general' : t.kind, enc, why: str('secReason') });
 }
 
-export interface AttrPrivacy { security: FinalSecurity; domain: { id: string; name: string } | null }
+/** oldNoWhy = 예전 꼴의 직접 지정인데 사유가 없다 — 예전에는 사유를 적을 곳이 없었으므로 모델 검증이 막지 않고 경고한다 */
+export interface AttrPrivacy { security: FinalSecurity; domain: { id: string; name: string } | null; oldNoWhy: boolean }
 
 /** 속성 하나의 최종 보안 값 */
 export function attrPrivacy(a: object, look: DomainSecurityLookup): AttrPrivacy {
-  const dom = ownGet(a as Record<string, unknown>, 'dom');
+  const { dom, sec } = { dom: ownGet(a as Record<string, unknown>, 'dom'), sec: ownGet(a as Record<string, unknown>, 'sec') };
   const d = typeof dom === 'string' && dom ? look(dom) : null;
-  return { security: finalSecurity(d ?? NO_SECURITY, attrSecurityOf(a)), domain: d && { id: d.id, name: d.name } };
+  const own = attrSecurityOf(a);
+  return { security: finalSecurity(d ?? NO_SECURITY, own), domain: d && { id: d.id, name: d.name }, oldNoWhy: !!own && !own.why && typeof sec !== 'object' };
 }
 
 export interface PrivacyEntityLike {
@@ -145,7 +150,7 @@ export interface PrivacyEntityLike {
 }
 export interface PrivacyColumn extends AttrPrivacy { entityId: string; attrId: string; /** ‘테이블.컬럼’(물리명이 없으면 논리명) — outputs.exports.pii_cols의 값 */ column: string }
 
-/** 개인정보 컬럼(최종 구분이 ‘없음’이 아닌 것) — 엔터티 · 속성 순. 참조 사본 · 지운 것은 뺀다 */
+/** 개인정보 컬럼(최종 구분이 ‘없음’이 아닌 것) — 엔터티 · 속성 순. 참조 사본 · 지운 것은 뺀다. 암호화 표시만 있는 컬럼(옛 ‘암호화 대상’)은 개인정보가 아니므로 세지 않는다 */
 export function privacyColumns(entities: readonly PrivacyEntityLike[], look: DomainSecurityLookup): PrivacyColumn[] {
   const out: PrivacyColumn[] = [];
   for (const e of entities) {
@@ -160,7 +165,7 @@ export function privacyColumns(entities: readonly PrivacyEntityLike[], look: Dom
 }
 
 /** 산출물 칸(domain EXPORT_PRIVACY_HEADERS 순서) — 구분 · 암호화(도메인에 적힌 방법 그대로) · 출처 */
-export function privacyCells(p: AttrPrivacy): [kind: string, enc: string, source: string] {
+export function privacyCells(p: Pick<AttrPrivacy, 'security' | 'domain'>):[kind: string, enc: string, source: string] {
   const s = p.security;
   const source = s.source === 'none' ? '—' : s.source === 'direct' ? (s.why ? '직접 지정 · 사유 있음' : '직접 지정') : p.domain ? `도메인 상속(${p.domain.name})` : '도메인 상속';
   return [PRIVACY_KIND_NAME[s.kind], s.enc === 'none' ? ENCRYPT_KIND_NAME.none : (s.method ?? ENCRYPT_KIND_NAME[s.enc]), source];

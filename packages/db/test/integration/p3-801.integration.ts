@@ -58,6 +58,25 @@ function cases(name: string, get: () => Conn) {
       await set(c, 'O1', { personal: true });
       expect(await sec(c, 'O1')).toEqual([true, 'general', null]);
     });
+    it('[리뷰 01] 옛 앱이 개인정보는 그대로 두고 보호등급만 바꿔도 구분이 따라온다 — 같은 등급을 다시 쓰면 새 구분을 지킨다', async () => {
+      const c = get();
+      const kind = async (o: Row) => { await set(c, 'L1', o); return (await sec(c, 'L1'))[1]; };
+      await add(c, 'L1', { personal: true });
+      expect(await kind({ protect_level: '민감정보' })).toBe('sensitive');
+      expect(await kind({ protect_level: '고유식별정보', personal: true })).toBe('unique');
+      expect(await kind({ protect_level: null })).toBe('general');
+      // 새 앱이 구분을 정한 뒤 — 같은 등급을 다시 쓰기 · 구분과 상관없는 등급은 구분을 바꾸지 않는다
+      await kind({ protect_level: '민감정보' });
+      expect(await kind({ privacy_kind: 'unique' })).toBe('unique');
+      expect(await kind({ protect_level: ' 민감정보 ', personal: true, description: '다시 저장' })).toBe('unique');
+      expect(await kind({ protect_level: '2등급' })).toBe('unique');
+      expect(await kind({ protect_level: '3등급' })).toBe('unique');
+      expect(await kind({ protect_level: '민감정보' })).toBe('sensitive');
+      // 구분과 등급을 함께 바꾸면 구분이 먼저, 개인정보가 아니면 등급을 바꿔도 없음
+      expect(await kind({ privacy_kind: 'general', protect_level: '고유식별정보' })).toBe('general');
+      expect(await kind({ personal: false })).toBe('none');
+      expect(await kind({ protect_level: '민감정보' })).toBe('none');
+    });
     it('새 칸을 쓰는 앱 — 옛 칸이 따라오고, 옛 앱이 같은 값을 다시 써도 구분이 남는다', async () => {
       const c = get();
       await add(c, 'K1', { privacy_kind: 'unique', privacy_basis: ' 개인정보 보호법 제24조 ' });
@@ -71,6 +90,7 @@ function cases(name: string, get: () => Conn) {
     });
     it('모르는 구분 · 긴 근거는 막는다', async () => {
       const c = get();
+      expect(await pgErr(add(c, 'X0', { privacy_kind: 'general', privacy_basis: '😀'.repeat(500) }))).toBe('ok');
       expect(await pgErr(add(c, 'X1', { privacy_kind: 'secret' }))).toBe('23514 domains_privacy_ck');
       expect(await pgErr(add(c, 'X2', { privacy_kind: null }))).toBe('23502');
       expect(await pgErr(add(c, 'X3', { privacy_kind: 'general', privacy_basis: 'x'.repeat(501) }))).toBe('23514 domains_privacy_basis_ck');
@@ -115,6 +135,7 @@ describe('0031 → 0032 업그레이드', () => {
     await add(app, 'U3', { personal: true, protect_level: ' 민감정보 ', encrypted: true, encrypt_method: '양방향(ARIA)' });
     await add(app, 'U4', { personal: false, protect_level: '민감정보' });
     await add(app, 'U5', { personal: true, protect_level: '2등급', encrypted: true, status: 'retired' });
+    await add(app, 'U6', { personal: true, protect_level: '고유식별정보' });
     before = await dump();
     await migrate(owner.db, { migrationsFolder: migrations });
     after = await dump();
@@ -126,12 +147,12 @@ describe('0031 → 0032 업그레이드', () => {
   });
 
   it('쓰던 값은 그대로 남는다(암호화 · 방법 · 보호등급 · 버전)', () => {
-    expect(before).toHaveLength(5);
+    expect(before).toHaveLength(6);
     expect(after).toEqual(before);
   });
-  it('개인정보 = 예 → 일반, 보호등급이 민감정보면 민감(D-111 5)', async () => {
-    const got = await Promise.all(['U1', 'U2', 'U3', 'U4', 'U5'].map(async (id) => (await sec(app, id))[1]));
-    expect(got).toEqual(['none', 'general', 'sensitive', 'none', 'general']);
+  it('개인정보 = 예 → 일반, 보호등급이 민감정보면 민감 · 고유식별정보면 고유식별(D-111 5)', async () => {
+    const got = await Promise.all(['U1', 'U2', 'U3', 'U4', 'U5', 'U6'].map(async (id) => (await sec(app, id))[1]));
+    expect(got).toEqual(['none', 'general', 'sensitive', 'none', 'general', 'unique']);
   });
   cases('올린 뒤 이어서 쓰기', () => app);
   it('다시 불러도 그대로다', async () => {

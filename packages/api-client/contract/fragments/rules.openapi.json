@@ -4808,7 +4808,7 @@
           "privEnc",
           "privDirect"
         ],
-        "description": "모델 검증의 새 code(묶음 std, 속성 항목) — privEnc 고유식별 · 민감인데 암호화 없음(등급 = modelInput.privacyEnc) · privDirect 속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감(늘 막음). 서버가 도메인 보안 값을 modelCheck의 opts.privacy로 넘길 때만 나온다",
+        "description": "모델 검증의 새 code(묶음 std, 속성 항목) — privEnc 고유식별 · 민감인데 암호화 없음(등급 = modelInput.privacyEnc) · privDirect 속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감(막음 — 예전 꼴의 지정에 사유가 없으면 경고). 서버가 도메인 보안 값을 modelCheck의 opts.privacy로 넘길 때만 나온다",
         "x-adds-to": [
           "model-versions.openapi.json#/components/schemas/ModelCheckItem/properties/code"
         ]
