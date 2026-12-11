@@ -125,10 +125,6 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
 });
 
 test('[T11][BH-excel-import-036][BH-excel-import-038][BH-excel-import-039] 새로 올린 3만 행 — 4단계 진행 막대가 검증 중에 보이고 오른다 · [취소]', async ({ page, accountAuth }, info) => {
-  test.fixme(
-    true,
-    '제품 결함: 새 업로드는 3단계 ‘머리글을 읽는 중…’에서 검증이 다 끝날 때까지 멈춰 4단계 진행 막대를 볼 수 없다 — worker가 header_map을 마감 때만 저장하고(apps/worker/src/jobs/dict-batch.ts ④) 화면은 그것을 기다리는 동안 [검증 시작]을 막는다(ExcelImportPage.tsx readHeaders · busy)',
-  );
   test.setTimeout(900_000);
   const file = info.outputPath('3만행.xlsx');
   await writeBigWordXlsx(file, ROWS);
