@@ -176,11 +176,16 @@ export const actorChangedToast = (name: string): string => `다른 탭에서 사
 /** 일괄 보정의 앞 요청은 저장되고 뒤 요청이 다른 탭 변경(409)으로 막힘 — 저장된 행 안내(head) + 충돌 안내(BH-125 · TP3106-R1-03) */
 export const tabChangedPartToast = (head: string, no: string, state: DictBatchStateLabel): string => `${head}. ${no}가 다른 탭에서 바뀌었습니다(${dictBatchStateLabel(state)}) — 새로고침하세요`;
 /** 일부만 저장된 뒤 충돌 — 하단 저장 표시 */
-export const savedPart = (n: number, why: '다른 탭 변경' | '사용자 바뀜'): string => `일부 저장(${n}행) · ${why}`;
+export const savedPart = (n: number, why: '다른 탭 변경' | '사용자 바뀜' | '검수 기준 바뀜'): string => `일부 저장(${n}행) · ${why}`;
 /** 사용자 바뀜 뒤 처리 막힘(조회 전용 사유 — 목업 liveCan: 새로고침할 때까지) */
 export const ACTOR_GONE = '다른 탭에서 사용자가 바뀌었습니다 — 새로고침한 뒤 다시 처리하세요';
 export const SAVED_TAB = '저장 안 함 · 다른 탭 변경';
 export const SAVED_ACTOR = '저장 안 함 · 사용자 바뀜';
+export const SAVED_POLICY = '저장 안 함 · 검수 기준 바뀜';
+/** 한 행 고치기 409 CONFLICT_STATE(detail.reason = policy) — 몇 행만 새 기준으로 판정하지 않는다. 묶음 전체를 다시 검증 */
+export const policyMovedToast = (d: { from?: number; to?: number }): string => `검증한 뒤 검수 기준이 v${d.from ?? '?'} → v${d.to ?? '?'}로 바뀌었습니다 — [다시 검증]한 뒤 고치세요`;
+/** 보류가 풀리며 서버가 묶음을 스스로 다시 읽는 중(detail.status = reading) */
+export const REREADING = '기준이 바뀌어 이 묶음을 다시 검증하고 있습니다 — 끝나면 새 결과를 보여 줍니다';
 export const REVALIDATED = '현재 기준으로 다시 검증했습니다 — 고친 값은 유지';
 
 /** 다시 검증 배너(목업 530줄) — 검수 기준 판은 서버 stale 문장에서(vX → vY) */

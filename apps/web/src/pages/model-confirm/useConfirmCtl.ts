@@ -5,11 +5,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiClient, ApprovalDetail, Me } from '@neodb/api-client';
-import type { ModelCheckItem } from '@neodb/domain';
+import { checkPolicyOf, modelInputRulesOf, type CheckPolicy, type ModelCheckItem, type ModelInputRules } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import type { Access } from '../../session/access';
 import { holdReason, submitAccess, type SnapView } from './confirmRules';
-import { checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
+import { useRulePolicy } from '../rules/policyPort';
+import { DEFAULT_POLICY, checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
 import { useSnapView } from './useSnapView';
@@ -35,6 +36,12 @@ export interface ConfirmCtl {
   items: ModelCheckItem[] | null;
   /** 표준 판정이 들어간 결과인가(투영 · 서버 422) — 아니면 표준 묶음 ‘표준 판정 준비 중’(G6F02) */
   judged: boolean;
+  /** 검증에 쓰는 검수 기준 — 저장된 판, 읽기 전 · 읽지 못하면 기본값(BH-model-450) */
+  policy: CheckPolicy;
+  /** 그 기준의 정의 · 설명 규칙 */
+  checkRules: ModelInputRules;
+  /** 저장된 기준을 읽지 못해 기본값을 쓰는 중 */
+  policyFailed: boolean;
   /**
    * 표준 판정 상태(TPG6F02-02) — ready = 지금 저장 순번과 맞고 끝까지 읽음(신청 가부에 씀) · pending = 따라오는 중 · failed = 읽지 못함 ·
    * off = 판정을 읽지 않는 화면(작업본 없음 · 예시 · 사본). ready가 아니면 화면 표준 항목은 참고용(이전 판정)이다.
@@ -62,8 +69,8 @@ export interface ConfirmCtl {
 /** 판정한 대상 — 신청할 대상(submitTarget)과 같아야 보낸다 */
 export interface JudgeTarget { areaId: string; ver: number; seq: number }
 export interface JudgeNow {
-  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 */
-  state: JudgeState | 'off' | 'moved' | 'stopped';
+  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 · policy = 저장된 검수 기준을 읽지 못함 */
+  state: JudgeState | 'off' | 'moved' | 'stopped' | 'policy';
   /** 그 판정으로 계산한 검증 항목 — ready · off가 아니면 null */
   items: ModelCheckItem[] | null;
   /** 판정을 시작할 때 고정한 대상 */
@@ -141,12 +148,14 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     () => (judgeList && judgeList.head.state !== 'building' && judgeList.complete !== false && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items, host.gone) : null),
     [judgeList, host.items, host.gone],
   );
+  const { data: saved, isError: policyError, refetch: readPolicy } = useRulePolicy();
+  const policy = useMemo(() => (saved ? checkPolicyOf(saved) : DEFAULT_POLICY), [saved]);
   const [server, setServer] = useState<{ items: ModelCheckItem[]; rev: unknown } | null>(null);
   const [nonce, setNonce] = useState(0);
   // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
   const portItems = useMemo(
-    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null }) : null),
-    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms, host.sync?.base],
+    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy }) : null),
+    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms, host.sync?.base, policy],
   );
   // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
   const serverItems = server && server.rev === host.items ? server.items : null;
@@ -158,8 +167,10 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     (name: ConfirmPanelName) => {
       setPanel(name);
       onOpenPanel(name);
+      // 패널을 여는 사이 바뀐 검수 기준을 따른다
+      if (name) void readPolicy();
     },
-    [onOpenPanel],
+    [onOpenPanel, readPolicy],
   );
   // TP2603w-01: 실시간 잠금이 바뀌면 버전 목록을 다시 읽는다 — 감지는 원본 사유 + 버전(lockKey), 문구(lock)는 표시용
   const lock = host.lock ?? null;
@@ -185,7 +196,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const recheck = () => {
     setServerItems(null);
     setNonce((n) => n + 1);
-    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null });
+    void readPolicy();
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy });
   };
   // 신청 직전 판정(TPG6F02-02 — 목업 1511: 패널과 제출 직전 판정이 같아야 한다): 지금 화면 값(영역 · 버전 · 순번 · 작업본)으로 다시 읽고,
   // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
@@ -201,7 +213,13 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
         const h = now.current.host;
         return h.areaId === target.areaId && h.ver === target.ver && h.save.serverSeq === target.seq;
       };
-      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: h0.items, judge: null, dbms: h0.dbms ?? null, phys: h0.sync?.base ?? null }), target };
+      // 검수 기준을 지금 다시 읽는다 — 기본값 · 읽어 둔 값으로 신청을 판단하지 않는다
+      const read = await readPolicy();
+      if (!alive()) return { state: 'stopped', items: null, target };
+      if (read.isError || !read.data) return { state: 'policy', items: null, target };
+      if (!same()) return { state: 'moved', items: null, target };
+      const pol = checkPolicyOf(read.data);
+      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: now.current.host.items, judge: null, dbms: h0.dbms ?? null, phys: now.current.host.sync?.base ?? null, policy: pol }), target };
       let l: JudgeList | null = null;
       let state: JudgeState = 'failed';
       for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
@@ -217,9 +235,9 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
       }
       const h = now.current.host;
       const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items, h.gone) : null;
-      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null }) : null, target };
+      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: pol }) : null, target };
     },
-    [api, qc],
+    [api, qc, readPolicy],
   );
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
@@ -235,6 +253,9 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     finalModel: sq.data ?? null,
     items,
     judged: !!judge || !!serverItems,
+    policy,
+    checkRules: modelInputRulesOf(policy),
+    policyFailed: policyError && !saved,
     judgeState,
     judgeNow,
     block: items ? checkCounts(items).block : null,

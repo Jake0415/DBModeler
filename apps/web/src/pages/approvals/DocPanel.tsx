@@ -510,8 +510,8 @@ function Checks({ d, marks, ck, onGoItem }: { d: ApprovalDetail; marks: Marks; c
   const rejected = new Set(d.items.filter((it) => !live.includes(it)).map((it) => it.key));
   const R = ck.R;
   const n = R ? R.filter((r) => r.problems.length).length : 0;
-  // 신청 시점 검수 기준 판 — 사전 문서 계약에 칸이 아직 없다(모델 문서의 check.rulesVer와 같은 칸이 오면 보인다). 없으면 목업의 ‘기록 없음’
-  const atV = d.check?.rulesVer ?? null;
+  // 신청 시점 검수 기준 판 — 기록이 없는 옛 문서는 ‘기록 없음’. 승인은 현재 기준으로 다시 판정한다
+  const atV = d.rulesVerAtSubmit ?? null;
   const curV = ck.policyVer;
   return (
     <>

@@ -1389,25 +1389,35 @@ test('[BH-model-450] 모델 검증 패널 아래 기준 안내 — 기본값(막
   await expect(p.getByRole('link', { name: '정책 › 모델 입력 규칙' })).toHaveAttribute('href', /rules(\.html)?#model-input/);
 });
 
-// P3로 미룸(D-091 덧붙임 3): 정책에 저장한 값을 따르는 부분 — /rules(검수 기준 rules.html, 01-task-list 35줄 P3 rules-policy)가 아직 빈 자리 화면이다.
-test.fixme('[BH-model-450] 모델 검증 패널 아래 기준 안내 — 정책 › 모델 입력 규칙에 저장한 값을 따른다', async ({ browser }) => {
+// 검수 기준 화면(T-P3-304) · 서버(T-P3-302)가 있어야 돈다 — 영향 확인은 worker 작업이라 이 시험 동안만 worker를 띄운다.
+test('[BH-model-450] 모델 검증 패널 아래 기준 안내 — 정책 › 모델 입력 규칙에 저장한 값을 따른다', async ({ browser }) => {
   const p = page!;
-  // 정책 › 모델 입력 규칙(rules.html 266 ~ 276)에 비기본값을 저장 → 패널 안내가 그 값을 따른다
   const d = await other(browser, 'tda');
-  await d.goto('/rules#model-input');
-  const empty = d.getByRole('radiogroup', { name: '정의 비어 있음' });
-  await expect(empty, '정책 › 모델 입력 규칙 — 정의 비어 있음').toBeVisible({ timeout: 20_000 });
-  const edit = d.getByRole('button', { name: /^편집/ });
-  if (await edit.isVisible().catch(() => false)) await edit.click();
-  await empty.getByRole('radio', { name: '경고' }).click();
-  await d.getByRole('radiogroup', { name: '이름과 같음 · 짧음' }).getByRole('radio', { name: '막음' }).click();
-  await d.getByRole('spinbutton').or(d.getByRole('textbox', { name: /글자/ })).first().fill('8');
-  await d.locator('#r-bar').getByRole('button', { name: /저장/ }).click();
-  const why = d.getByRole('dialog').getByRole('textbox').first();
-  if (await why.isVisible().catch(() => false)) await why.fill(`보강 ${TAG} 모델 입력 규칙 시험`);
-  await d.getByRole('dialog').getByRole('button', { name: /저장|확인/ }).last().click();
-  const panel2 = await openCheck(p);
-  await expect(panel2.locator('xpath=..')).toContainText('정의 · 설명 기준: 비어 있음 = 경고 · 이름과 같음 · 8자 미만 = 막음');
+  const worker = await startImportWorker();
+  const save = async () => {
+    await d.locator('#r-save').click();
+    const ack = d.locator('#rc-ack'), go = d.locator('#rc-ok');
+    await expect(go.and(d.locator(':enabled')).or(ack)).toBeVisible({ timeout: 60_000 });
+    if (await ack.isVisible()) await ack.check();
+    await go.click();
+    await expect(d.getByRole('dialog')).toBeHidden({ timeout: 20_000 });
+  };
+  try {
+    await d.goto('/rules#model-input');
+    await expect(d.locator('#sec-input')).toBeInViewport({ timeout: 20_000 });
+    await d.getByRole('radiogroup', { name: '정의 비어 있음' }).getByRole('radio', { name: '경고' }).click();
+    await d.getByRole('radiogroup', { name: '이름과 같음 · 짧음' }).getByRole('radio', { name: '막음' }).click();
+    await d.locator('#mi-len').fill('8');
+    await save();
+    const panel2 = await openCheck(p);
+    await expect(panel2.locator('#ck-basis')).toContainText('정의 · 설명 기준: 비어 있음 = 경고 · 이름과 같음 · 8자 미만 = 막음');
+  } finally {
+    // 뒤 시험은 기본 기준을 본다
+    await d.goto('/rules');
+    await d.locator('#t-def').click();
+    if (await d.locator('#r-bar').isVisible()) await save();
+    stopImportWorker(worker);
+  }
 });
 
 test('[BH-model-449] 모델 검증 패널 정의 항목 [입력] — 입력 칸 · 빈 값 문구 · 저장 토스트 + [실행 취소] · 항목 갱신', async () => {

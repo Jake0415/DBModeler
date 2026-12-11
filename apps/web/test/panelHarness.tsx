@@ -6,6 +6,8 @@ import { createApiClient } from '@neodb/api-client';
 import { AppProviders } from '../src/App';
 import { RequestPanel } from '../src/pages/dictionary/request/RequestPanel';
 import type { DictCheckPort } from '../src/pages/dictionary/request/check';
+import { MeContext } from '../src/context';
+import { meOf } from './fixtures';
 import type { Responder } from './render';
 
 export function renderPanel(uid: string, responder: Responder, check: DictCheckPort) {
@@ -18,7 +20,9 @@ export function renderPanel(uid: string, responder: Responder, check: DictCheckP
   return render(
     <AppProviders api={api} queryClient={new QueryClient()}>
       <MemoryRouter>
-        <RequestPanel uid={uid} open={{ kind: 'word', nonce: 1, by: uid }} onClose={() => {}} check={check} />
+        <MeContext value={meOf(uid)}>
+          <RequestPanel uid={uid} open={{ kind: 'word', nonce: 1, by: uid }} onClose={() => {}} check={check} />
+        </MeContext>
       </MemoryRouter>
     </AppProviders>,
   );

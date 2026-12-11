@@ -131,7 +131,7 @@ describe('칸 표시 · 판정 문구', () => {
 describe('수정 제안 · 되돌리기', () => {
   it('[BH-excel-import-057] 자동 수정 대상 — 공백 · 도메인명 재구성 · 약어 형식 · 전각', () => {
     expect(suggestFix('term', row({ n: 1, st: 'err', rule: 'T-SPACE', bad: 'name', values: { name: '산출물 검수 일자' } }))).toEqual({ values: { name: '산출물검수일자' }, auto: true });
-    expect(suggestFix('domain', row({ n: 1, st: 'err', rule: 'D-NAMERULE', bad: 'name', values: { name: '수량N', dg: '수량', type: 'N', len: '5' } }))).toEqual({ values: { name: '수량N5' }, auto: true });
+    expect(suggestFix('domain', row({ n: 1, st: 'err', rule: 'D-NAMERULE', bad: 'name', values: { name: '수량N', dg: '수량', type: 'N', len: '5' } }))).toEqual({ values: { name: '수량N5' }, send: { dg: '수량' }, auto: true });
     expect(suggestFix('word', row({ n: 1, st: 'err', rule: 'W-ABBRFMT', bad: 'abbr', values: { abbr: 'clvr-f' } }))).toEqual({ values: { abbr: 'CLVRF' }, auto: true });
     expect(suggestFix('term', row({ n: 1, st: 'err', rule: 'X-CHECK', bad: 'dom', values: { dom: '연월일Ｃ８' } }))).toEqual({ values: { dom: '연월일C8' }, auto: true });
     expect(suggestFix('term', row({ n: 1, st: 'err', rule: 'D-NOTFOUND', bad: 'dom', values: { dom: '연월일C9' } }))).toBeNull();

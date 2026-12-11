@@ -7,7 +7,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { checkPolicyOf, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
@@ -20,6 +20,7 @@ import { useIdempotency } from '../../lib/idempotency';
 import { useDocTitle } from '../useDocTitle';
 import { DICT_NEED } from '../dictionary/DictionaryPage';
 import { saveBlob } from '../ddl/outputsPort';
+import { useRulePolicy } from '../rules/policyPort';
 import { dictBatchPort } from './dictBatchPort';
 import {
   CANCELLED,
@@ -70,14 +71,17 @@ import { ReviewStep } from './ReviewStep';
 import { Rich, SubmitView, useSubmitData } from './SubmitStep';
 import {
   BASKET_EMPTY,
+  REREADING,
   REVALIDATED,
   SAVED_ACTOR,
+  SAVED_POLICY,
   SAVED_TAB,
   actorChangedToast,
   basketRows,
   basketToast,
   changedToast,
   entryBanner,
+  policyMovedToast,
   roReasonOf,
   staleBanner,
   submitBlock,
@@ -124,6 +128,8 @@ export function ExcelImportPage() {
   const toast = useToast();
   const loc = useLocation();
   const uploadIdem = useIdempotency();
+  const { data: rulePolicy } = useRulePolicy();
+  const checkPolicy = useMemo(() => (rulePolicy ? checkPolicyOf(rulePolicy) : undefined), [rulePolicy]);
   const sp = new URLSearchParams(loc.search);
 
   const navigate = useNavigate();
@@ -641,12 +647,28 @@ export function ExcelImportPage() {
         return;
       }
       setBatch(r.data);
-      const res = await poll(r.data.id, (x) => x.status !== 'reading', (x) => setBatch(x));
-      if (!res || res.b.status !== 'ready') return;
-      setStale(null);
-      setStaleHit(false);
-      setReload((n) => n + 1);
-      toast(REVALIDATED, 'success');
+      await untilRead(r.data.id);
+    } finally {
+      if (mounted.current) setRevalidating(false);
+    }
+  };
+  /** 다시 읽기가 끝날 때까지 기다려 새 결과(5단계 행 · 6단계 계획)를 보인다 */
+  const untilRead = async (id: string) => {
+    const res = await poll(id, (x) => x.status !== 'reading', (x) => setBatch(x));
+    if (!res || res.b.status !== 'ready') return;
+    setStale(null);
+    setStaleHit(false);
+    setSavedNote(null);
+    setReload((n) => n + 1);
+    toast(REVALIDATED, 'success');
+  };
+  /** 보류가 풀리며 서버가 묶음을 스스로 다시 읽는 중(T-P3-302 — worker dict-batch-holds) */
+  const followReading = async (id: string) => {
+    if (revalidating) return;
+    setRevalidating(true);
+    toast(REREADING, 'info');
+    try {
+      await untilRead(id);
     } finally {
       if (mounted.current) setRevalidating(false);
     }
@@ -771,7 +793,7 @@ export function ExcelImportPage() {
     setSavedNote(part ? savedPart(part.n, '다른 탭 변경') : SAVED_TAB);
   };
   /** 5단계 저장 충돌(행 저장 · 사용 중지 사유) — 사용자 바뀜 · 다른 탭 변경 안내와 하단 저장 표시(BH-125 · 126, TP3106-05) */
-  const saveConflict = (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }): boolean => {
+  const saveConflict = (r: { status: number; error: { code: string; message: string; detail?: unknown } }, part?: { n: number; head: string }): boolean => {
     if (actorRefused(r)) {
       // 사용자 바뀜 안내 · [새로고침]은 셸이 계정을 다시 확인한 뒤 이 화면이 낸다(holdActorChange). 여기서는 저장된 행만 알린다
       actorPart.current = part?.n ?? 0;
@@ -780,6 +802,20 @@ export function ExcelImportPage() {
       return true;
     }
     const code = String(r.error.code);
+    const det = (r.error.detail ?? {}) as { reason?: string; status?: string; from?: number; to?: number };
+    if (r.status === 409 && saved && code === 'CONFLICT_STATE' && det.reason === 'policy') {
+      // 검증한 뒤 검수 기준이 바뀜 — 몇 행만 고칠 수 없다. [다시 검증] 배너로(다른 탭 탓이 아니다)
+      const msg = policyMovedToast(det);
+      setStale({ what: 'policy', msg });
+      toast(part ? `${part.head}. ${msg}` : msg, 'danger');
+      setSavedNote(part ? savedPart(part.n, '검수 기준 바뀜') : SAVED_POLICY);
+      return true;
+    }
+    if (r.status === 409 && saved && code === 'CONFLICT_STATE' && det.status === 'reading') {
+      if (part) toast(part.head, 'danger');
+      void followReading(saved.id);
+      return true;
+    }
     if (r.status === 409 && saved && (code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE' || code === 'DICT_BATCH_CHANGED')) {
       void tabChanged(saved, part);
       return true;
@@ -1573,6 +1609,7 @@ export function ExcelImportPage() {
                 port={port}
                 canWrite={canWrite}
                 roReason={roWhy || RO_REASON}
+                policy={checkPolicy}
                 onBatch={takeReviewBatch}
                 onHint={setHint5}
                 handleAuth={handleAuth}
