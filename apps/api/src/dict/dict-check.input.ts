@@ -1,6 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
-import { PRIVACY_KINDS, isPrivacyKind, type ErrorCode } from '@neodb/domain';
-import type { CheckInput } from './dict-check.ctx.js';
+import { CODE_LIMITS, CODE_OWN_TYPES, PRIVACY_KINDS, isCodeOwnType, isPrivacyKind, type ErrorCode } from '@neodb/domain';
+import { domainSpecOf, type CheckInput } from './dict-check.ctx.js';
 import { PAGE_CAP_DETAIL } from './dict.query.js';
 import { parseDictChangeQuery, type DictChangeQuery } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
@@ -19,7 +19,7 @@ const STR_MAX: Record<string, number> = {
   key: 64, id: 64, name: 200, abbr: 200, eng: 200, desc: 4000, dom: 100, cls: 100, scope: 64, dg: 100, fw: 100, group: 64, sys: 64,
 };
 const LIST_MAX: Record<string, [number, number]> = { syn: [50, 100], forbid: [50, 100] };
-const ITEM_KEYS = new Set([...Object.keys(STR_MAX), ...Object.keys(LIST_MAX), 'kind', 'op', 'isFormat', 'vals', 'codeScope', 'chg', 'privacyKind', 'encrypted']);
+const ITEM_KEYS = new Set([...Object.keys(STR_MAX), ...Object.keys(LIST_MAX), 'kind', 'op', 'isFormat', 'vals', 'codeScope', 'chg', 'privacyKind', 'encrypted', 'ownType', 'ownLength', 'dataType', 'length', 'allowed']);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export interface DictCheckInput { items: CheckInput[]; docId?: string }
@@ -51,11 +51,21 @@ function parseItem(v: unknown, i: number): CheckInput {
   // 바뀐 칸(F-409 — 계약 DictCheckItem.chg: 64자까지 글자 50개까지). 주면 원본 대비 새 위반만(신청 검사와 같은 기준)
   if (v.chg !== undefined && (!Array.isArray(v.chg) || v.chg.length > 50 || v.chg.some((e) => typeof e !== 'string' || e.length > 64))) throw fmt(`${p}.chg`, 'chg는 64자까지 글자 50개까지입니다');
   if (v.vals !== undefined) {
-    const ok = Array.isArray(v.vals) && v.vals.length <= 1000 && v.vals.every((e) => isObj(e) && Object.keys(e).every((k) => k === 'v' || k === 'nm')
-      && typeof e.v === 'string' && e.v.length <= 100 && typeof e.nm === 'string' && e.nm.length <= 200);
-    if (!ok) throw fmt(`${p}.vals`, '코드값은 { v(100자) · nm(200자) } 1,000개까지입니다');
+    const ok = Array.isArray(v.vals) && v.vals.length <= 1000 && v.vals.every((e) => isObj(e) && Object.keys(e).every((k) => k === 'v' || k === 'nm' || k === 'parent')
+      && typeof e.v === 'string' && e.v.length <= 100 && typeof e.nm === 'string' && e.nm.length <= 200
+      && (e.parent === undefined || e.parent === null || (typeof e.parent === 'string' && e.parent.length <= 100)));
+    if (!ok) throw fmt(`${p}.vals`, '코드값은 { v(100자) · nm(200자) · parent(100자) } 1,000개까지입니다');
   }
-  return v as unknown as CheckInput;
+  // 코드 자체 규격(T-P3-902 — 변경은 바뀐 뒤 값)
+  if (v.ownType !== undefined && v.ownType !== null && !isCodeOwnType(v.ownType)) throw fmt(`${p}.ownType`, `자체 규격 타입은 ${CODE_OWN_TYPES.join(' · ')} 중 하나입니다`);
+  if (v.ownLength !== undefined && v.ownLength !== null && !(Number.isInteger(v.ownLength) && Number(v.ownLength) >= 1 && Number(v.ownLength) <= CODE_LIMITS.ownLength))
+    throw fmt(`${p}.ownLength`, `자체 규격 길이는 1 ~ ${CODE_LIMITS.ownLength} 정수입니다`);
+  // 도메인 규격(T-P3-902 수정 1 — 변경은 바뀐 뒤 값). 같이 낸 코드의 코드값 검사가 본다
+  for (const [k, max] of [['dataType', 30], ['allowed', 4000]] as const) if (v[k] !== undefined && (typeof v[k] !== 'string' || v[k].length > max)) throw fmt(`${p}.${k}`, `${k}는 ${max}자까지 글자입니다`);
+  if (v.length !== undefined && v.length !== null && !(Number.isInteger(v.length) && Number(v.length) >= 0 && Number(v.length) <= 2_147_483_647)) throw fmt(`${p}.length`, 'length는 0 이상 정수입니다');
+  const { dataType: _t, length: _l, allowed: _a, ...item } = v;
+  const spec = v.kind === 'domain' ? domainSpecOf(v) : undefined;
+  return { ...item, ...(spec ? { spec } : {}) } as unknown as CheckInput;
 }
 
 export function parseCheckRequest(body: unknown): DictCheckInput {

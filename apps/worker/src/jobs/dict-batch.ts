@@ -85,10 +85,13 @@ async function readRows(file: string, b: { fileType: string; encoding: string | 
   }
 }
 
-/** 판정 → 행 레코드(DB 칸 이름) */
-function rowRecord(batchId: string, j: DictRowJudgement, k: Keep | undefined): Record<string, unknown> {
+/**
+ * 판정 → 행 레코드(DB 칸 이름). code = 코드값 행의 판정에 쓴 코드 ID — 저장하는 항목은 늘 그 코드다(파일 숨김 ID가 다른 코드를 가리켜도).
+ * API가 저장된 항목으로 볼 수 없게 된 코드의 행을 가린다(R-28 규칙 A, apps/api dict-batch-visible — T-P3-902 수정 3). 버전은 같은 항목일 때만
+ */
+function rowRecord(batchId: string, j: DictRowJudgement, k: Keep | undefined, code: string | null): Record<string, unknown> {
   const r: Record<string, unknown> = {
-    batch_id: batchId, n: j.n, r: j.r, item_id: j.itemId, item_ver: j.itemVer, st: j.st, rule: j.rule, bad: j.bad, why: j.why, doc: j.doc, warn: j.warn, word: j.word,
+    batch_id: batchId, n: j.n, r: j.r, item_id: code ?? j.itemId, item_ver: code && code !== j.itemId ? null : j.itemVer, st: j.st, rule: j.rule, bad: j.bad, why: j.why, doc: j.doc, warn: j.warn, word: j.word,
     choice: k?.choice ?? null, pick: k?.pick ?? null, unuse_why: k?.unuseWhy ?? null, fixed: k?.fixed ?? null, old: j.old, three: packThree(j), cands: j.cands, probs: j.probs,
   };
   for (const f of DICT_ROW_FIELDS) { const v = (j.values as Record<string, string | undefined>)[f]; r[colOf(f)] = v === undefined ? null : v; }
@@ -244,7 +247,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       const take = (j: DictRowJudgement, k?: Keep) => {
         counts[j.st] += 1;
         if (j.st === 'waitDiff' || j.st === 'pre') holds.push({ n: j.n, reason: j.st, waitDoc: j.waitDoc, waitWord: j.word });
-        buf.push(rowRecord(batchId, j, k ?? (j.st === 'missing' ? (j.itemId ? keepMissing.get(j.itemId) : undefined) : keep.get(j.n))));
+        const code = kind === 'code' && j.st !== 'missing' ? env.ctx.codes?.[(j.values.grp ?? '').trim()]?.id ?? null : null;
+        buf.push(rowRecord(batchId, j, k ?? (j.st === 'missing' ? (j.itemId ? keepMissing.get(j.itemId) : undefined) : keep.get(j.n)), code));
       };
       const flush = async (force: boolean) => {
         if (!buf.length || (!force && buf.length < chunk)) return;

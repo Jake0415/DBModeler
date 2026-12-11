@@ -10,6 +10,7 @@ import { DictCheckService } from './dict-check.service.js';
 import { DICT_CHANGES_OPS as COPS } from './dict-changes-contract.js';
 import { DICT_CHECK_CONTEXT_OPS as XOPS } from './dict-check-context-contract.js';
 import { DICT_PUBLISH_OPS as POPS } from './dict-publish-contract.js';
+import { CODES_OPS as GOPS } from './codes-contract.js';
 import { DictHistoryService } from './dict-history.service.js';
 import { DictPurgeService } from './dict-purge.service.js';
 import { DictRelatedService } from './dict-related.service.js';
@@ -132,6 +133,20 @@ export class DictionaryController {
   @Get('common-editions')
   listCommonEditions(@CurrentActor() me: Actor) {
     return this.dict.listCommonEditions(me);
+  }
+
+  // 모델 컬럼의 코드 그룹 후보(T-P3-902) — 계약 조각 codes.openapi.json
+  @Can('dict.view')
+  @Errors('VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: GOPS.dictionaryListCodeGroups.summary, description: GOPS.dictionaryListCodeGroups.description })
+  @ApiQuery(GOPS.dictionaryListCodeGroups.params.system)
+  @ApiQuery(GOPS.dictionaryListCodeGroups.params.domain)
+  @ApiQuery(GOPS.dictionaryListCodeGroups.params.term)
+  @ApiQuery(GOPS.dictionaryListCodeGroups.params.q)
+  @ApiOkResponse({ description: '후보', schema: ref('CodeGroupList') })
+  @Get('code-groups')
+  listCodeGroups(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
+    return this.dict.listCodeGroups(me, query ?? {});
   }
 
   @Can('dict.view')

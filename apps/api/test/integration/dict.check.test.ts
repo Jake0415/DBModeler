@@ -100,7 +100,7 @@ describe('통합: 사전 미리 검사 · 변경 내역(T-P2-202b)', () => {
         { key: 'c', kind: 'term', name: '고객주소', abbr: 'CUST_ADDR', dom: '번호V20' },
         { key: 'd', kind: 'term', name: '고객번호', abbr: 'CUST_NUM', dom: '번호V20' },
         { key: 'e', kind: 'word', name: '넘버', abbr: 'NUMB' },
-        { key: 'f', kind: 'code', name: '성별코드', abbr: '' },
+        { key: 'f', kind: 'code', name: '성별코드', abbr: '', ownType: 'CHAR', ownLength: 1 }, // 규격 없는 신규 코드 막음은 서버 검사만의 규칙(T-P3-902, codes.test)
         { key: 'g', kind: 'term', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20' },
       ];
       const r = await check('tmod', items);
@@ -140,7 +140,7 @@ describe('통합: 사전 미리 검사 · 변경 내역(T-P2-202b)', () => {
 
     it('[F-362] 결재 중 항목은 검사 항목과 같은 종류만 — 다른 종류(못 보는 문서)의 번호 대신 같은 종류 문서 번호', async () => {
       // tmod는 못 보는 다른 종류(코드) 같은 이름 — 단어였다면 분해(TP2202b-01)에도 쓰여 약어 조합이 바뀌므로 코드로. 단어 섞임 순서는 단위 시험(openFor)
-      const a = await submit('tbiz', [{ key: 'c', kind: 'code', op: 'add', name: '고객번호', abbr: 'CUST_NO_CD', after: { values: [{ value: '1', meaning: '일' }] } }]);
+      const a = await submit('tbiz', [{ key: 'c', kind: 'code', op: 'add', name: '고객번호', abbr: 'CUST_NO_CD', after: { ownType: 'CHAR', ownLength: 1, values: [{ value: '1', meaning: '일' }] } }]);
       const b = await submit('tmod', [{ key: 't', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20' }]);
       const r = await check('tmod', [{ key: 't', kind: 'term', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20' }]);
       const ps = (r.body.results as Array<{ problems: Array<{ msg: string; lvl: string }> }>)[0]!.problems.filter((p) => p.lvl === 'block').map((p) => p.msg);

@@ -543,9 +543,57 @@
                 "nm": {
                   "type": "string",
                   "maxLength": 200
+                },
+                "parent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 100,
+                  "description": "상위 코드값"
                 }
               }
             }
+          },
+          "ownType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "CHAR",
+              "VARCHAR",
+              "NUMERIC",
+              null
+            ],
+            "description": "코드: 도메인이 없을 때의 자체 규격 타입 — 변경은 바뀐 뒤 값"
+          },
+          "ownLength": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 4000,
+            "description": "코드: 자체 규격 길이"
+          },
+          "dataType": {
+            "type": "string",
+            "maxLength": 30,
+            "description": "도메인: 데이터 타입 — 변경은 바뀐 뒤 값(생략하면 지금 값). 같이 낸 코드의 코드값을 이 규격으로 검사한다"
+          },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "도메인: 길이(dataType과 같은 쓰임)"
+          },
+          "allowed": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "도메인: 허용값(dataType과 같은 쓰임)"
           },
           "codeScope": {
             "type": "string",

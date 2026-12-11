@@ -14,7 +14,7 @@ import {
   APPR_REVIEW_STEPS, apprActLabel, isApprPartAct, type Actor, type ApprovalDoc, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckOpenItem,
   type CheckType, type DictItemOp, type LineStep, type Role, type Step,
 } from '@neodb/domain';
-import { canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, visibleSystems, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { loadCheckPolicy } from '../judge/policy.js';
 import { DictIndex } from './dict-batch-judge.js';
 
@@ -85,8 +85,8 @@ async function loadBase(db: Q) {
   const words = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null; eng: string; description: string }>(
     await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls, w.eng, w.description
       from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
-  const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; description: string }>(
-    await db.execute(sql`select id, name, abbr, ver, status, description from dict.domains order by id`));
+  const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; description: string; dataType: string; length: number | null; allowed: string }>(
+    await db.execute(sql`select id, name, abbr, ver, status, description, data_type as "dataType", length, allowed from dict.domains order by id`));
   const classes = rowsOf<{ name: string; fw: string; grp: string; active: boolean }>(
     await db.execute(sql`select c.name, coalesce(c.format_word, (select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
       c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`)).map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.grp, active: c.active }));
@@ -117,7 +117,7 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   const base = await loadBase(db);
   const dict: CheckDictEntry[] = [
     ...base.words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
-    ...base.domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })),
+    ...base.domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status, dataType: d.dataType, length: d.length, allowed: d.allowed })),
   ];
   const cur = new Map<string, DictRowCurrent>();
   if (b.kind === 'word') for (const w of base.words) cur.set(w.id, { id: w.id, ver: w.ver, values: { name: w.name, abbr: w.abbr, eng: w.eng, desc: w.description } });
@@ -132,17 +132,24 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   }
   let codes: Record<string, DictCodeMeta> | undefined;
   if (b.kind === 'code') {
-    const cs = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; dom: string | null; len: number | null }>(
-      await db.execute(sql`select c.id, c.name, c.abbr, c.ver, c.status, d.name as dom, d.length as len from dict.codes c left join dict.domains d on d.id = c.domain_id order by c.id`));
+    // 올린 사람이 지금 볼 수 없는 시스템 전용 코드는 읽지 않는다 — 없는 코드와 같다(R-28, API dict/code-groups hiddenCodeSystems와 같은 기준)
+    const all = rowsOf<{ s: string }>(await db.execute(sql`select distinct target_system as s from dict.codes where scope = 'system'`)).map((x) => x.s);
+    const { ctx: rctx, users } = await loadRulesCtx(db);
+    const seen = new Set(visibleSystems(rctx, users.get(b.by), 'model.view', all));
+    const mine = sql`not (c.scope = 'system' and c.target_system = any(${sql.param(all.filter((x) => !seen.has(x)))}::text[]))`;
+    const cs = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; dom: string | null; len: number | null; data_type: string | null; allowed: string | null; own_type: string | null; own_length: number | null }>(
+      await db.execute(sql`select c.id, c.name, c.abbr, c.ver, c.status, c.own_type, c.own_length, d.name as dom, d.length as len, d.data_type, d.allowed from dict.codes c left join dict.domains d on d.id = c.domain_id where ${mine} order by c.id`));
     const vals = rowsOf<{ code_id: string; value: string; meaning: string; sort: number }>(
-      await db.execute(sql`select code_id, value, meaning, sort from dict.code_values where status = 'active' order by code_id, sort, value`));
+      await db.execute(sql`select v.code_id, v.value, v.meaning, v.sort from dict.code_values v join dict.codes c on c.id = v.code_id where v.status = 'active' and ${mine} order by v.code_id, v.sort, v.value`));
     const byCode = new Map<string, Array<{ v: string; nm: string; ord: number }>>();
     for (const v of vals) { const a = byCode.get(v.code_id) ?? []; a.push({ v: v.value, nm: v.meaning, ord: v.sort }); byCode.set(v.code_id, a); }
     codes = {};
     for (const c of cs) {
       dict.push({ id: c.id, kind: 'code', name: c.name, abbr: c.abbr, ver: c.ver, status: c.status });
       cur.set(c.id, { id: c.id, ver: c.ver, values: { grp: c.name } });
-      if (c.status === 'active' && !codes[c.name]) codes[c.name] = { id: c.id, len: c.len ?? null, ...(c.dom ? { dom: c.dom } : {}), vals: byCode.get(c.id) ?? [] };
+      // 코드 규격(도메인 타입 · 허용값 또는 자체 규격 — API loadCodes와 같은 칸, T-P3-902)
+      if (c.status === 'active' && !codes[c.name])
+        codes[c.name] = { id: c.id, len: c.len ?? null, ...(c.dom ? { dom: c.dom, dataType: c.data_type ?? '', allowed: c.allowed ?? '' } : {}), ownType: c.own_type, ownLength: c.own_length, vals: byCode.get(c.id) ?? [] };
     }
   }
 
@@ -169,7 +176,8 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   if (b.baselineId) {
     const bl = rowsOf<{ item_id: string; ver: number }>(await db.execute(sql`select item_id, ver from intake.dict_baseline_items where baseline_id = ${b.baselineId} order by item_id`));
     const before = await baseValues(db, b.kind, b.baselineId, base.types);
-    baseline = bl.map((x) => {
+    // 볼 수 없는 코드는 ‘파일에서 빠짐’ 행으로도 내지 않는다
+    baseline = bl.filter((x) => b.kind !== 'code' || cur.has(x.item_id)).map((x) => {
       const c = cur.get(x.item_id);
       return { itemId: x.item_id, ver: x.ver, curVer: c?.ver ?? x.ver, values: before.get(`${x.item_id}:${x.ver}`) ?? c?.values ?? {} };
     });

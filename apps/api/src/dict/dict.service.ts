@@ -7,7 +7,8 @@ import { DB, POOL, type Db } from '../common/db.provider.js';
 import { docsVisibleTo, loadRulesCtx, pendingForItem, pendingForItems } from '../approvals/approvals.sql.js';
 import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
-import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
+import { hiddenCodeSystems, loadCodeGroups } from './code-groups.js';
+import { encodeDictCursor, parseCodeGroupsQuery, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE, type SearchEnv } from './dict.sql.js';
 import { deleteDocOf, loadLives } from './dict-life.js';
 import { readRelated } from './dict-related.sql.js';
@@ -76,7 +77,8 @@ export class DictService {
   async search(actor: Actor, q: DictSearchQuery): Promise<DictSearchPage> {
     this.recheck(actor);
     // 필터 문맥(T-P3-008) — 내 신청(st mine · needFix) · 변경일 기준 시각 · 안 씀(st unused)이면 볼 수 있는 사용 키
-    const env: SearchEnv = { me: actor.id, now: new Date(), used: q.cond.st === 'unused' ? await this.usedKeys(actor) : [] };
+    const hideCodes = q.kind === 'all' || q.kind === 'code' ? await this.hiddenSystems(actor) : [];
+    const env: SearchEnv = { me: actor.id, now: new Date(), used: q.cond.st === 'unused' ? await this.usedKeys(actor) : [], hideCodes };
     const { text, values } = buildSearchSql(q, env);
     const byIndex = q.plan.mode === 'all' && q.cond.sort === 'rank';
     const row = byIndex ? await this.sortedByIndex(text, values) : (await this.pool.query<SearchRow>(text, values)).rows[0]!;
@@ -149,6 +151,21 @@ export class DictService {
     }
   }
 
+  /** 이 사람에게 숨길 코드의 시스템(T-P3-902 · R-28) — 지금 DB의 계정으로 */
+  private async hiddenSystems(actor: Actor): Promise<string[]> {
+    const { ctx, users } = await loadRulesCtx(this.db);
+    return hiddenCodeSystems(this.db, ctx, users.get(actor.id));
+  }
+
+  /** 모델 컬럼의 코드 그룹 후보(MD-32) — 볼 수 없는 시스템 · 없는 시스템은 구별 없이 공통 코드만 */
+  async listCodeGroups(actor: Actor, query: Record<string, unknown>) {
+    this.recheck(actor);
+    const q = parseCodeGroupsQuery(query);
+    const { ctx, users } = await loadRulesCtx(this.db);
+    const sys = canUser(ctx, users.get(actor.id), 'model.view', { system: q.system }) ? q.system : null;
+    return { items: await loadCodeGroups(this.db, { ...q, sys }) };
+  }
+
   async listCommonEditions(actor: Actor) {
     this.recheck(actor);
     const { rows } = await this.pool.query<Record<string, unknown>>(
@@ -163,10 +180,10 @@ export class DictService {
   }
 
   /** 다른 항목 참조 목록 — 이름 · id 순 50건 + 전체 수. from = `dict.표 where 조건`(자리표시 $1 = 기준 id) */
-  private async refs(kind: DictKind, where: string, id: string): Promise<RefList> {
+  private async refs(kind: DictKind, where: string, id: string, hide: readonly string[] = []): Promise<RefList> {
     const { table } = KIND_TABLE[kind];
     const { rows } = await this.pool.query<{ id: string; name: string; abbr: string; n: number }>(
-      `select id, name, abbr, count(*) over ()::int as n from dict.${table} where ${where} order by name, id limit ${REL_MAX}`, [id]);
+      `select id, name, abbr, count(*) over ()::int as n from dict.${table} where ${where} and not (scope = 'system' and target_system = any($2::text[])) order by name, id limit ${REL_MAX}`, [id, hide]);
     return { items: rows.map((r) => ({ id: r.id, kind, name: r.name, abbr: r.abbr })), total: rows[0]?.n ?? 0 };
   }
   /** 두 종류(용어 + 엔터티 용어)를 한 목록으로 — 이름 · id 순 50건 */
@@ -174,9 +191,9 @@ export class DictService {
     const items = [...a.items, ...b.items].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0)).slice(0, REL_MAX);
     return { items, total: a.total + b.total };
   }
-  private async one(kind: DictKind, id: string | null): Promise<Ref | null> {
+  private async one(kind: DictKind, id: string | null, hide: readonly string[] = []): Promise<Ref | null> {
     if (!id) return null;
-    const { rows } = await this.pool.query<{ id: string; name: string; abbr: string }>(`select id, name, abbr from dict.${KIND_TABLE[kind].table} where id = $1`, [id]);
+    const { rows } = await this.pool.query<{ id: string; name: string; abbr: string }>(`select id, name, abbr from dict.${KIND_TABLE[kind].table} where id = $1 and not (scope = 'system' and target_system = any($2::text[]))`, [id, hide]);
     return rows[0] ? { id: rows[0].id, kind, name: rows[0].name, abbr: rows[0].abbr } : null;
   }
   /** 구성 단어 — word_ids 순서 그대로 */
@@ -193,6 +210,9 @@ export class DictService {
     const { rows } = await this.pool.query<Record<string, unknown>>(`select * from dict.${table} where id = $1`, [id]);
     const r = rows[0];
     if (!r) throw fail('NOT_FOUND');
+    // 남의 시스템 전용 코드(T-P3-902 · R-28) — 상세는 없는 것과 같고, 도메인 · 용어의 연관 코드에서도 뺀다
+    const hide = kind === 'code' || kind === 'domain' || kind === 'term' ? await this.hiddenSystems(actor) : [];
+    if (kind === 'code' && r.scope === 'system' && hide.includes(String(r.target_system))) throw fail('NOT_FOUND');
     const empty: RefList = { items: [], total: 0 };
     const rel: { words: RefList; terms: RefList; domain: Ref | null; codes: RefList; domains?: RefList } = { words: empty, terms: empty, domain: null, codes: empty };
     let word = null, domain = null, term = null, code = null;
@@ -210,13 +230,13 @@ export class DictService {
         security: { personal: r.personal, protectLevel: r.protect_level ?? null, encrypted: r.encrypted, encryptMethod: r.encrypt_method ?? null, privacyKind: r.privacy_kind, privacyBasis: r.privacy_basis ?? null },
       };
       rel.terms = await this.refs('term', 'domain_id = $1', id);
-      rel.codes = await this.refs('code', 'domain_id = $1', id);
+      rel.codes = await this.refs('code', 'domain_id = $1', id, hide);
     } else if (kind === 'term' || kind === 'entity-term') {
       rel.words = await this.wordsInOrder((r.word_ids as string[] | null) ?? []);
       if (kind === 'term') {
         term = { allowed: r.allowed, storeFmt: r.store_fmt, showFmt: r.show_fmt };
         rel.domain = await this.one('domain', r.domain_id as string | null);
-        const c = await this.one('code', r.code_id as string | null);
+        const c = await this.one('code', r.code_id as string | null, hide);
         rel.codes = c ? { items: [c], total: 1 } : empty;
       }
     } else {
@@ -224,6 +244,7 @@ export class DictService {
         'select value, meaning, parent_value, sort, valid_from::text as valid_from, valid_to::text as valid_to, status from dict.code_values where code_id = $1 order by sort, value', [id])).rows;
       code = {
         scope: r.scope, targetSystem: r.target_system ?? null, structure: r.structure, codeType: r.code_type, orgName: r.org_name, partial: r.partial,
+        ownType: r.own_type ?? null, ownLength: r.own_length ?? null,
         values: values.map((v) => ({ value: v.value, meaning: v.meaning, parentValue: v.parent_value ?? null, sort: v.sort, validFrom: ymd(v.valid_from), validTo: ymd(v.valid_to), status: v.status })),
       };
       rel.terms = await this.refs('term', 'code_id = $1', id);

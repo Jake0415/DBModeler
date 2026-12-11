@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { readJudgeGens, type DbTx } from '@neodb/db';
-import { JUDGE_RULES_VER, judgeIdKey, judgeNameKey, type DictKind } from '@neodb/domain';
+import { JUDGE_RULES_VER, attrCodeIdOf, judgeIdKey, judgeNameKey, type DictKind } from '@neodb/domain';
 import { judgeRefs, stdJudge, type DictRefCounts, type ModelCheckModel } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { checkModelOf, loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
@@ -59,7 +59,10 @@ async function refsInModel(q: Q, model: ModelCheckModel, kind: 'word' | 'domain'
   const names = [...live.map((e) => e.name), ...live.flatMap((e) => e.attrs.filter((a) => a.del == null).map((a) => a.name))];
   const ids = [...Object.values(model.extra?.attrs ?? {}), ...Object.values(model.extra?.entities ?? {})].flatMap((x) => (x?.term ? [x.term] : []));
   const refs = judgeRefs(stdJudge(model, dict, { policy: await loadCheckPolicy(q), docs }), model, dict, await alignTerms(q, names, ids));
-  return new Set(refs.filter((r) => r.refKind === kind && r.refKey === key).map((r) => r.itemId)).size;
+  const items = new Set(refs.filter((r) => r.refKind === kind && r.refKey === key).map((r) => r.itemId));
+  // 속성에 직접 연결한 코드 그룹(T-P3-902 — worker judge.build와 같은 역참조)
+  if (kind === 'code') for (const e of live) for (const a of e.attrs) if (a.del == null && key === judgeIdKey(attrCodeIdOf(a) ?? '')) items.add(a.id);
+  return items.size;
 }
 
 /** 모든 시스템의 최신 작업 모델에서 쓰는 곳 수 — 투영이 최신이면 투영에서, 아니면 원본에서 다시 계산한다 */
