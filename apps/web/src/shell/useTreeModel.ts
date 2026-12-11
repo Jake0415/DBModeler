@@ -107,13 +107,19 @@ export function useTreeModel(o: { curSys: string | null; min: boolean; q: string
     void qc.resetQueries({ queryKey: areaModelRoot(me.id, a), predicate: (x) => x.state.data !== undefined });
     void qc.invalidateQueries({ queryKey: areasKey(s) });
   }, [pageArea]);
-  const want = o.min ? [] : areas.filter((a) => a.id !== live?.area && (o.q.trim() || isOpen(a.id, 'area', a.id === cur)));
+  // DDL · 산출물 화면 — 그 화면이 올린 버전(basis)을 읽는다(BH-ddl-026). 아직 모르면(읽는 중 · 열람 제한) 그 영역은 읽지 않는다
+  const physPage = PHYS.includes(loc.pathname);
+  const physData = physPage && br.data && br.data.basis !== undefined && br.data.user === me.id && treeDataLive() && br.data.area === famArea ? br.data : null;
+  const basisOf = (id: string) => (physPage && id === famArea ? physData?.basis : null);
+  const want = o.min ? [] : areas.filter((a) => a.id !== live?.area && basisOf(a.id) !== undefined && (o.q.trim() || isOpen(a.id, 'area', a.id === cur)));
   const loads = useQueries({
-    queries: want.map((a) => ({ queryKey: areaModelKey(me.id, a, system), queryFn: ({ signal }: { signal: AbortSignal }) => loadAreaModel(api, a, system, me.id, signal), staleTime: STALE, retry: false, refetchOnWindowFocus: false })),
+    queries: want.map((a) => {
+      const basis = basisOf(a.id) ?? null;
+      return { queryKey: areaModelKey(me.id, a, system, basis), queryFn: ({ signal }: { signal: AbortSignal }) => loadAreaModel(api, a, system, me.id, basis, signal), staleTime: STALE, retry: false, refetchOnWindowFocus: false };
+    }),
   });
   const snap = qs.has('snap') && loc.pathname === '/model';
   // 물리 화면(DDL · 산출물)은 물리, 모델 화면은 그 화면의 보기(논리 · 물리 · 통합)를 모든 영역에(목업 pageMode)
-  const physPage = PHYS.includes(loc.pathname);
   const mode = live?.mode ?? (physPage ? 'P' : 'L');
   const list: TreeArea[] = areas.map((area) => {
     if (live && area.id === live.area) {
@@ -134,7 +140,7 @@ export function useTreeModel(o: { curSys: string | null; min: boolean; q: string
   });
 
   // 화면 선택(캔버스 · DDL의 강조 테이블) → 그 행이 보이게 펼친다(저장하지 않음 — 사용자가 접어 둔 것은 그대로, 목업 3486)
-  const screen = live ?? (physPage && br.data && br.data.user === me.id && treeDataLive() && br.data.area === cur ? br.data : null);
+  const screen = live ?? physData;
   const sel = screen?.selected ?? null;
   const selAttr = sel ? (screen?.selectedAttr ?? null) : null;
   const selRef = !!sel && !!list.find((x) => x.area.id === screen!.area)?.data?.entities.find((e) => e.id === sel)?.ref;

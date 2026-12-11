@@ -800,7 +800,7 @@ describe('기본 영역 · 이전 확정본 · 물리 트리(T-P2-G6F07)', () =>
     });
     onTestFinished(mp.restore);
     const f0 = fakeOutputs(meOf('tmodin'));
-    await openWith('/ddl?area=a1', (p) => (p === '/api/v1/systems' ? listOf([f0.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([f0.area]) : undefined));
+    await openWith('/ddl?area=a1&src=work', (p) => (p === '/api/v1/systems' ? listOf([f0.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([f0.area]) : undefined));
     const tree = await waitFor(() => {
       const t = document.querySelector<HTMLElement>('#tr-tree');
       expect(t?.textContent).toContain('DEPT');
@@ -818,5 +818,37 @@ describe('기본 영역 · 이전 확정본 · 물리 트리(T-P2-G6F07)', () =>
     fireEvent.contextMenu(row);
     await waitFor(() => expect(document.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0));
     expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent ?? '').some((t) => /이름 바꾸기|속성 추가/.test(t))).toBe(false);
+  });
+  const workSeed = () => {
+    const mp = useMemoryPort({ seed: sampleSnapshot({ entities: [{ id: 'e9', name: '작업전용', phys: 'WORK_T', desc: '', ref: null, imp: null, attrs: [] }], relations: [], views: [], memos: [] }) });
+    onTestFinished(mp.restore);
+  };
+  const lists: Extra = (p) => {
+    const f0 = fakeOutputs(meOf('tmodin'));
+    return p === '/api/v1/systems' ? listOf([f0.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([f0.area]) : undefined;
+  };
+  const treeText = () => document.querySelector('#tr-tree')?.textContent ?? '';
+  it('[BH-ddl-026] 트리는 이 화면이 고른 버전 — 확정본은 그 사본(버전 + 해시), 작업본으로 바꾸면 작업본, 화면을 떠나면 영역의 지금 모델', async () => {
+    workSeed();
+    const f = await openWith('/ddl?area=a1', lists);
+    await waitFor(() => expect(treeText()).toContain('EMP'));
+    expect(treeText()).not.toContain('WORK_T');
+    const snaps = f.sent.map((s) => new URL(s.url, 'http://x')).filter((u) => u.pathname.endsWith('/snapshot'));
+    expect(snaps.map((u) => [u.pathname, u.searchParams.get('hash')])).toEqual([['/api/v1/areas/a1/versions/3/snapshot', CONF.snapshotHash]]);
+    fireEvent.change($('#basis'), { target: { value: 'work' } });
+    await waitFor(() => expect(treeText()).toContain('WORK_T'));
+    expect(treeText()).not.toContain('EMP');
+    fireEvent.change($('#basis'), { target: { value: 'conf' } });
+    await waitFor(() => expect(treeText()).toContain('EMP'));
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+    await waitFor(() => expect(loc()).toBe('/'));
+    await waitFor(() => expect(treeText()).toContain('작업전용'));
+    expect(treeText()).not.toContain('사원');
+  });
+  it('[BH-ddl-026] 그 버전의 사본을 볼 수 없으면 다른 버전으로 바꿔 보이지 않는다', async () => {
+    workSeed();
+    await openWith('/ddl?area=a1', (p) => (p.endsWith('/snapshot') ? { status: 404, body: { code: 'NOT_FOUND', message: 'x' } } : lists(p)));
+    await waitFor(() => expect(treeText()).toContain('모델을 불러오지 못했습니다'));
+    expect(treeText()).not.toContain('WORK_T');
   });
 });

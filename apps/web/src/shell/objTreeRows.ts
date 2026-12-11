@@ -242,9 +242,16 @@ export function treeRows(d: TreeData, open: ReadonlySet<string>, o: RowOpts = {}
       const cons = (d.cons ?? []).filter((c) => c.kind !== 'IX'), ixs = (d.cons ?? []).filter((c) => c.kind === 'IX');
       const cnt = (k: string) => cons.filter((c) => c.kind === k).length;
       rows.push({ key: 'cgrp', kind: 'folder', label: `제약조건 · PK ${cnt('PK')} · FK ${cnt('FK')} · UK ${cnt('UK')}`, count: String(cons.length), lv: 1, ...(miss ? { warn: true } : {}) });
-      cons.forEach((c, i) => rows.push({ key: `c:${i}`, kind: 'cons', ck: c.kind, label: c.name, ent: c.ent, lv: 2 }));
+      // 행 열쇠 = 종류 · 테이블 · 이름 — 순번이면 앞 행이 지워질 때 다음 행이 열쇠를 이어받아 열린 메뉴의 대상이 바뀐다. 같은 것이 여럿이면(‘FK 제외’) 뒤에 번호
+      const dup = new Map<string, number>();
+      const ckey = (c: (typeof cons)[number]) => {
+        const k = `${c.kind}:${c.ent}:${c.name}`, n = (dup.get(k) ?? 0) + 1;
+        dup.set(k, n);
+        return n > 1 ? `${k}#${n}` : k;
+      };
+      cons.forEach((c) => rows.push({ key: `c:${ckey(c)}`, kind: 'cons', ck: c.kind, label: c.name, ent: c.ent, lv: 2 }));
       rows.push({ key: 'igrp', kind: 'folder', label: '인덱스', count: String(ixs.length), lv: 1 });
-      ixs.forEach((c, i) => rows.push({ key: `i:${i}`, kind: 'ix', ck: 'IX', label: c.name, ent: c.ent, lv: 2 }));
+      ixs.forEach((c) => rows.push({ key: `i:${ckey(c)}`, kind: 'ix', ck: 'IX', label: c.name, ent: c.ent, lv: 2 }));
     }
   }
   if (!q && d.trash && d.trash.length) {

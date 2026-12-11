@@ -73,7 +73,19 @@ describe('트리 행(objTreeRows) — 목업 drawTree', () => {
     expect([pr.label, pr.meta]).toEqual(['CUST → ORD', '반영']);
     expect((byKey(rows, 'pr:r-x') as RelRow).meta).toBe('누락');
     expect((byKey(rows, 'cgrp') as { label: string }).label).toBe('제약조건 · PK 1 · FK 1 · UK 0');
-    expect(keys(rows)).toContain('c:1');
+    expect(keys(rows)).toContain('c:FK:e-ord:ORD_CUST_FK1');
+  });
+  it('[BH-_shell-095] 제약 · 인덱스 행 열쇠는 순번이 아니다 — 앞 행이 지워져도 다음 행이 그 열쇠를 이어받지 않는다(열린 메뉴의 대상이 바뀌지 않게)', () => {
+    const cons = [
+      { kind: 'PK' as const, name: 'CUST_PK', ent: 'e-cust' }, { kind: 'PK' as const, name: 'ORD_PK', ent: 'e-ord' },
+      { kind: 'IX' as const, name: 'IX_1', ent: 'e-cust' }, { kind: 'IX' as const, name: 'IX_2', ent: 'e-ord' },
+      { kind: 'FK' as const, name: 'FK 제외', ent: 'e-ord' }, { kind: 'FK' as const, name: 'FK 제외', ent: 'e-ord' },
+    ];
+    const at = (c: typeof cons) => new Map(treeRows(data({ mode: 'P', cons: c }), new Set()).flatMap((r) => (r.kind === 'cons' || r.kind === 'ix' ? [[r.key, `${r.label}@${r.ent}`] as const] : [])));
+    const all = at(cons), after = at(cons.slice(1).filter((c) => c.name !== 'IX_1'));
+    expect(all.size).toBe(6);
+    expect(after.size).toBe(4);
+    for (const [k, v] of after) expect(all.get(k)).toBe(v);
   });
   it('[BH-model-512] 지운 항목 묶음 — 있으면 ‘지운 항목 n’(접근 이름) · 없거나 역할 없음(null)이면 없음', () => {
     const t = [{ grp: 'g1', label: '엔터티 삭제 · 상품', count: '엔터티 1', at: '2026-12-09T01:00:00Z' }];
@@ -208,7 +220,7 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
     const p = data({ mode: 'P', cons: [{ kind: 'PK', name: 'CUST_PK', ent: 'e-cust' }], rels: [{ from: 'e-cust', to: 'e-ord', id: 'r-co', kind: 'nonid', miss: 'x' }] });
     const pr = treeRows(p, new Set());
     expect(ids(p, byKey(pr, 'pr:r-co'))).toEqual(['select', 'ddl', 'mkfk']);
-    expect(ids(p, byKey(pr, 'c:0'))).toEqual(['select', 'ddl']);
+    expect(ids(p, byKey(pr, 'c:PK:e-cust:CUST_PK'))).toEqual(['select', 'ddl']);
     expect(ids(p, byKey(pr, 'egrp'))[0]).toBe('newent');
     expect(menuOf(p, byKey(pr, 'egrp'))[0]!.label).toBe('새 테이블');
   });

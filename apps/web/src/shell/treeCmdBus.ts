@@ -130,6 +130,11 @@ export interface TreeData {
   editWhy: string | null | 'hidden';
   /** 올린 사용자 — 모델 화면을 떠나도 남는 행은 이 사용자에게만 보인다 */
   user: string;
+  /**
+   * DDL · 산출물 화면이 지금 보이는 버전 — 사본(버전 + 해시) · null = 작업본. 트리가 그 버전을 서버에서 읽는다(BH-ddl-026).
+   * 다른 화면이 올린 자료에는 없다(undefined)
+   */
+  basis?: { ver: number; hash: string } | null;
   /** 영역의 시스템 코드 — 남은 행을 그릴 때 지금 조회 범위(model.view)를 다시 본다(TP2406g-R1-01) */
   system: string;
 }

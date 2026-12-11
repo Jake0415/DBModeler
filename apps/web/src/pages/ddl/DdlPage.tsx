@@ -200,9 +200,14 @@ function DdlScreen({ areaId }: { areaId: string }) {
   };
   const areaName = area?.name ?? '';
   const sysCode = system?.code ?? '';
+  // 트리가 읽을 버전 — 보이는 DDL의 기준(작업본 = null). 기준이 없으면(읽는 중 · 열람 제한) 앞 버전이 남지 않게 비운다
+  const treeVer = view && view.basis.kind !== 'work' ? view.basis.ver : null;
+  const treeHash = view && view.basis.kind !== 'work' ? view.basis.snapshotHash : null;
   useEffect(() => {
-    if (!tables) return;
+    if (!tables) return publishTree(null);
     publishTree({
+      // 사본인데 해시가 없으면 정하지 않는다(작업본으로 바꿔 보이지 않게)
+      basis: treeVer === null ? null : treeHash ? { ver: treeVer, hash: treeHash } : undefined,
       area: areaId,
       areaName,
       entities: tables.map((t) => ({ id: t.id, name: t.phys || t.name, phys: t.phys ?? '', desc: '', ref: null, imp: null, attrs: [] })),
@@ -217,7 +222,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
     });
     // 사전 탭은 모델 화면 전용 — 객체 행만 남긴다
     leaveTree();
-  }, [tables, areaId, areaName, sysCode, me.id, search.focus]);
+  }, [tables, areaId, areaName, sysCode, me.id, search.focus, treeVer, treeHash]);
   useEffect(() => {
     setTreeHandler((ev: TreeEvent) => {
       if (ev.type !== 'select' || ev.area !== areaId || ev.kind !== 'entity' || !ev.id) return false;

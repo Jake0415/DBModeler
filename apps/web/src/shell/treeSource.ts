@@ -28,8 +28,8 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
 
 const bodyItems = (b: Record<string, unknown>): LiveItems => ({ entities: [], relations: [], views: [], memos: [], ...(b as Partial<LiveItems>) });
 
-async function snapItems(api: ApiClient, areaId: string, ver: number, signal: AbortSignal): Promise<LiveItems | null> {
-  const r = await api.call('modelVersionsGetSnapshot', { path: { areaId, ver }, query: {}, signal });
+async function snapItems(api: ApiClient, areaId: string, ver: number, signal: AbortSignal, hash?: string): Promise<LiveItems | null> {
+  const r = await api.call('modelVersionsGetSnapshot', { path: { areaId, ver }, query: hash ? { hash } : {}, signal });
   if (r.ok) return bodyItems(r.data.body);
   if (r.status === 404) return null;
   throw new Error(r.error.message);
@@ -81,18 +81,28 @@ async function judgedOf(api: ApiClient, a: Area, signal: AbortSignal): Promise<M
 export type AreaModel = Pick<TreeData, 'entities' | 'rels' | 'views' | 'cons' | 'trash'>;
 /** 한 사용자 · 한 영역의 자료 전부 */
 export const areaModelRoot = (uid: string, areaId: string) => ['shell', 'tree-area', uid, areaId] as const;
-export const areaModelKey = (uid: string, a: Area, sys: System | null) => [...areaModelRoot(uid, a.id), a.version.ver, a.version.state, sys?.rev ?? null] as const;
+export const areaModelKey = (uid: string, a: Area, sys: System | null, basis: TreeBasis) => [...areaModelRoot(uid, a.id), a.version.ver, a.version.state, sys?.rev ?? null, basis?.ver ?? null, basis?.hash ?? null] as const;
+/** 읽을 사본(DDL · 산출물 화면이 고른 버전) — null = 영역의 지금 버전 */
+export type TreeBasis = NonNullable<TreeData['basis']> | null;
 
 /** sys = 영역의 시스템(물리 제약 이름의 DBMS · 명명 템플릿) */
-export function loadAreaModel(api: ApiClient, a: Area, sys: System | null, uid: string, signal: AbortSignal): Promise<AreaModel> {
+export function loadAreaModel(api: ApiClient, a: Area, sys: System | null, uid: string, basis: TreeBasis, signal: AbortSignal): Promise<AreaModel> {
   return limited(async () => {
+    const model = async (it: LiveItems, judged: Map<string, Judged> | null, trash: TreeData['trash']): Promise<AreaModel> => {
+      const [{ viewList }, { treeCons, treeRels }] = await Promise.all([import('../pages/model/views/viewModel'), import('../pages/model/phys/physView')]);
+      return { entities: withJudged(it.entities, judged), rels: treeRels(it), views: viewList(it), cons: sys ? treeCons(it, sys) : [], trash };
+    };
+    if (basis) {
+      // 고른 버전을 볼 수 없으면(404) 다른 버전으로 바꿔 보이지 않는다. 준수 표시는 그 사본에 든 것
+      const it = await snapItems(api, a.id, basis.ver, signal, basis.hash);
+      if (!it) throw new Error('closed');
+      return model(it, null, null);
+    }
     const v = a.version;
     const edit = v.state === 'edit';
     const { it, trash } = edit
       ? await workItems(a, uid, signal)
       : { it: (await snapItems(api, a.id, v.ver, signal)) ?? (v.baseVer ? await snapItems(api, a.id, v.baseVer, signal) : null) ?? bodyItems({}), trash: null };
-    const judged = it.entities.length ? await judgedOf(api, a, signal) : null;
-    const [{ viewList }, { treeCons, treeRels }] = await Promise.all([import('../pages/model/views/viewModel'), import('../pages/model/phys/physView')]);
-    return { entities: withJudged(it.entities, judged), rels: treeRels(it), views: viewList(it), cons: sys ? treeCons(it, sys) : [], trash };
+    return model(it, it.entities.length ? await judgedOf(api, a, signal) : null, trash);
   });
 }

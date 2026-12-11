@@ -185,8 +185,12 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const areaName = area!.name;
   const sysCode = system!.code;
   useEffect(() => {
-    if (!compQ.data) return;
+    // 기준을 읽는 중 · 읽지 못함 — 앞 버전이 트리에 남지 않게 비운다
+    if (!compQ.data) return publishTree(null);
+    const b = compQ.data.basis;
     publishTree({
+      // 트리가 읽을 버전 — 고른 기준(작업본 = null). 사본인데 해시가 없으면 정하지 않는다
+      basis: b.kind === 'work' ? null : b.snapshotHash ? { ver: b.ver, hash: b.snapshotHash } : undefined,
       area: areaId,
       areaName,
       entities: ents.map((e) => ({ id: e.entityId, name: e.phys || e.name, phys: e.phys ?? '', desc: '', ref: null, imp: null, attrs: [] })),

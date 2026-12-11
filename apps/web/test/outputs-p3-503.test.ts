@@ -3,12 +3,13 @@
 // 범위 ‘선택한 테이블’(F-808 · OUT-R04 — 트리 선택 pickEnt · entityIds) · 개인정보 사유 상자(R-14 · 목업 askReason) · 역할 밖 흐리게 + 이유(secBlocked).
 // 가짜 서버는 501 계약 조각(ExportCreate · Export) 응답 모양 — 업무 검사는 domain checkExportCreate · canExportKind · exportNeedsReason 그대로.
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { EXPORT_KIND_SPECS } from '@neodb/domain';
 import { renderApp } from './render';
 import { exportItem, fakeOutputs, installFetch, sentOf, uuidOf, type FakeOutputs } from './outputsServer';
 import { meOf } from './fixtures';
+import { sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { bridgeState, sendTree } from '../src/shell/treeCmdBus';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -342,5 +343,22 @@ describe('범위 ‘선택한 테이블’(F-808)', () => {
     fireEvent.click($('#o-go'));
     await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(2));
     expect(sentOf(f, 'POST', EXPORTS)[1]!.body).toMatchObject({ scope: 'pick', entityIds: ['e2'] });
+  });
+  it('[BH-ddl-026][OUT-R04] 왼쪽 트리는 고른 버전의 사본 — 확정본이면 확정본, 작업본으로 바꾸면 작업본', async () => {
+    const mp = useMemoryPort({ seed: sampleSnapshot({ entities: [{ id: 'e9', name: '작업전용', phys: 'WORK_T', desc: '', ref: null, imp: null, attrs: [] }], relations: [], views: [], memos: [] }) });
+    onTestFinished(mp.restore);
+    const f = fakeOutputs(meOf('tmodin'));
+    installFetch(f);
+    const list = (items: unknown[]) => ({ status: 200, body: { items, nextCursor: null } });
+    renderApp('/outputs?area=a1', (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      return p === '/api/v1/systems' ? list([f.system]) : p === '/api/v1/systems/ERP/areas' ? list([f.area]) : f.responder(url, init);
+    });
+    const text = () => document.querySelector('#tr-tree')?.textContent ?? '';
+    await waitFor(() => expect(text()).toContain('EMP'));
+    expect(text()).not.toContain('WORK_T');
+    fireEvent.change($('#o-ver'), { target: { value: 'work' } });
+    await waitFor(() => expect(text()).toContain('WORK_T'));
+    expect(text()).not.toContain('EMP');
   });
 });
