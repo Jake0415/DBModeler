@@ -286,7 +286,7 @@ export function decomposeName(
 }
 
 /** 도메인명 → 분류 · 축약명 · 길이 · 소수점(목업 parseDomName — 축약명은 등록된 타입 중 끝에서 3 ~ 1자, 소수점 구분 ',' 또는 '_') */
-export function parseDomName(n: string, types: readonly CheckType[]): { cls: string; ab: string; len: string; sc: string } | null {
+export function parseDomName(n: string, types: ReadonlyArray<Pick<CheckType, 'ab'>>): { cls: string; ab: string; len: string; sc: string } | null {
   const m = String(n || '').trim().match(/^(.*?)([A-Z]+)(\d*)(?:[,_](\d+))?$/u);
   if (!m) return null;
   const run = m[2]!;
