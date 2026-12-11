@@ -125,6 +125,37 @@ describe('그리는 행(T-P3-113)', () => {
 });
 
 describe('행 받기(T-P3-113)', () => {
+  it('[T-P3-117] 행을 받다가 닫혀 요청이 취소(AbortError)돼도 처리되지 않은 오류가 없다 — 취소가 아닌 예외는 그대로 드러난다', async () => {
+    const seen: unknown[] = [];
+    const on = (e: unknown) => seen.push(e);
+    const old = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    process.on('unhandledRejection', on);
+    const tick = () => new Promise((r) => setImmediate(r));
+    try {
+      const port = {
+        rowsPage: (_i: string, _c: string | null, _n: number, signal: AbortSignal) =>
+          new Promise((_ok, no) => signal.addEventListener('abort', () => no(new DOMException('취소', 'AbortError')))),
+      } as unknown as DictBatchPort;
+      const v = show(port, 3000);
+      await settle();
+      v.unmount();
+      await settle();
+      await tick();
+      await tick();
+      expect(seen).toEqual([]);
+      const boom = new Error('다른 오류');
+      show({ rowsPage: () => Promise.reject(boom) } as unknown as DictBatchPort, 3000);
+      await settle();
+      await tick();
+      await tick();
+      expect(seen).toEqual([boom]);
+    } finally {
+      process.removeListener('unhandledRejection', on);
+      for (const l of old) process.on('unhandledRejection', l);
+    }
+  });
+
   it('[SC-13] 3만 행 30쪽 — 행을 훑는 횟수가 쪽 수에 비례하지 않는다', async () => {
     const N = 30_000;
     let reads = 0;
