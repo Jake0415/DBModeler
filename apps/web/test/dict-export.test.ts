@@ -110,7 +110,7 @@ describe('[MS-dictionary-3] 사전 [내려받기 ▾] — 편집용 엑셀', () 
     exportServer(fileReply('x.xlsx', null));
     await open('tview', '/dictionary?src=common&all=1');
     expect(document.querySelector('#dl-n')!.textContent).toBe('이 검색 결과에는 편집할 기관 항목이 없습니다 — 공통표준은 기관에서 편집할 수 없습니다');
-    expect((item(/현재 검색 결과/) as HTMLButtonElement).disabled).toBe(true);
+    expect(item(/현재 검색 결과/).getAttribute('aria-disabled')).toBe('true');
     expect(document.activeElement).toBe(item(/기관 사전 전체/));
   });
 

@@ -570,7 +570,7 @@ describe('직접 등록(SC-11) — T-P2-G6F04', () => {
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
     fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '좋음\tGD\n나쁨\tBD\n' } });
     await waitFor(() => expect($('#b-paste-err')).not.toBeNull());
-    fireEvent.click(screen.getByRole('tab', { name: /^3용어/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^4용어/ }));
     await screen.findByLabelText('용어명 1행');
     expect($('#b-paste-err')).not.toBeNull();
     fireEvent.click($('#b-paste-err')!);
@@ -657,7 +657,7 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
     await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('단어명 1행').value).toBe(''));
     expect($('#paste-banner')).toBeNull();
     expect(toastText()).toContain('붙여넣기를 되돌렸습니다');
-    fireEvent.click(screen.getByRole('tab', { name: /^3용어/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^4용어/ }));
     fireEvent.keyDown(await screen.findByLabelText('용어명 1행'), { key: 'Enter', ctrlKey: true });
     await waitFor(() => expect(screen.getByLabelText('용어명 4행')).toBeTruthy());
     fireEvent.click($('#b-clear')!);

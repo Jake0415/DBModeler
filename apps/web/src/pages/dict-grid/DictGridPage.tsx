@@ -5,7 +5,7 @@
  * - 단어 분석 · 약어 채움: 표 · 바구니 단어 + 사전 단어 검색(dictionarySearchItems kind=word)으로 화면에서 분해, 추천 도메인 = 끝 단어 domainClass의 도메인 첫 건
  * - dict.request가 없으면 조회 전용 안내 · 칸 흐림 · 단추 흐림(aria-disabled + 누르면 이유), [사전 바구니]는 숨김(B-02)
  * - 작성 중인 표는 사용자별 자동 저장(이 브라우저)
- * - 코드 · 코드값 탭(T-P3-903): 고른 코드 행의 값을 아래 코드값 표(CodeValueTable)에서 쓴다. 도메인분류 탭(계약 없음)은 만들지 않는다
+ * - 코드 · 코드값 탭(T-P3-903): 고른 코드 행의 값을 아래 코드값 표(CodeValueTable)에서 쓴다. 도메인분류 탭(T-P3-048)은 새 분류만 쓴다(고치기는 도메인 그룹 · 분류 화면)
  */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -298,6 +298,11 @@ function DictGridInner() {
 
   // 코드 탭을 열 때: 도메인 고르기 목록에 코드 · 여부 · 구분 도메인을 더한다(위 목록은 앞 200건). 사전에 있는지는 서버 검사가 판정한다
   const isCode = S.tab === 'code';
+  // 검사 문맥 — 코드 탭(코드값이 지킬 도메인 규격) · 도메인분류 탭(사전 형식단어)
+  const dctx = useDictCtx(!(isCode || S.tab === 'class') || RO);
+  /** 사전 형식단어 — 검사 문맥의 형식단어 + 사용 중 분류가 잇는 단어. 문맥을 못 읽었으면 없음 */
+  const formatWords = useMemo(() => dctx && [...dctx.dict.filter((x) => x.kind === 'word' && x.isFormat && x.status === 'active').map((x) => x.name), ...(dctx.classes ?? []).filter((c) => c.active && c.fw).map((c) => c.fw)], [dctx]);
+  const dgroups = useMemo(() => dgItems?.filter((g) => g.status === 'active').map((g) => ({ id: g.id, name: g.name })), [dgItems]);
   const codeDomAsked = useRef(false);
   useEffect(() => {
     if (!isCode || codeDomAsked.current) return;
@@ -313,8 +318,8 @@ function DictGridInner() {
   const D: { rows: Record<GridKind, GridRow[]>; edit: EditRow[] } = isBk ? S.bk! : S;
   const isEdit = S.mode === 'edit' || (isBk && S.bk!.view === 'edit');
   const lk: Lookup = useMemo(
-    () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, ...(classes ? { classes } : {}), basket: isBk ? basket.items.filter((x) => x.kind === 'class') : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
-    [POL, words, wordCls, fmtWords, domains, domUse, classes, isBk, basket.items, systems.data],
+    () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, ...(classes ? { classes } : {}), ...(dgroups ? { groups: dgroups } : {}), ...(formatWords ? { formatWords } : {}), basket: isBk ? [] : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
+    [POL, words, wordCls, fmtWords, domains, domUse, classes, dgroups, formatWords, isBk, basket.items, systems.data],
   );
   const cctx: ColCtx = { lk, rows: D.rows };
 
@@ -425,7 +430,6 @@ function DictGridInner() {
     });
   }, [D, lk, isBk, basket.items]);
   // 코드 탭 — 코드값이 지킬 도메인 규격(타입 · 길이 · 허용값): 사전 값 위에 이 표 · 바구니의 도메인(T-P3-902)
-  const dctx = useDictCtx(!isCode || RO);
   const specDict = useMemo(() => withBasketDomains(dctx?.dict ?? [], checkList.map((x) => x.row)), [dctx, checkList]);
   const sigOf = (it: unknown) => JSON.stringify(it);
   /** 지금 표의 검사 목록 서명 — 판정을 기다린 뒤 표가 그대로인지 가린다(R1-06) */
@@ -1255,10 +1259,13 @@ function DictGridInner() {
     if (m === cur.mode && !(m === 'basket' && !cur.bk)) return;
     hidePaste();
     if (m === 'basket') return enterBasket(false);
+    // 도메인분류는 이 화면에서 고치지 않는다 — 고치기로 가면 단어 탭부터(목업 922)
+    const tab = m === 'edit' && cur.tab === 'class' ? 'word' : cur.tab;
     mutate((s) => { // 사용자 동작: 작성 방식 버튼
       s.mode = m;
+      s.tab = tab;
     });
-    if (m === 'edit') setQk(cur.tab === 'entity-term' ? 'entity' : cur.tab);
+    if (m === 'edit') setQk(tab === 'entity-term' ? 'entity' : tab);
   };
   const switchTab = (kk: GridKind) => {
     if (kk === S.tab) return;
@@ -1266,7 +1273,7 @@ function DictGridInner() {
     sysMutate((s) => {
       s.tab = kk;
     });
-    if (isEdit) setQk(kk === 'entity-term' ? 'entity' : kk);
+    if (isEdit && kk !== 'class') setQk(kk === 'entity-term' ? 'entity' : kk);
   };
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -1587,6 +1594,7 @@ function DictGridInner() {
                         v !== B.view &&
                         mutate((s) => { // 사용자 동작: 바구니 보기(추가 · 변경) 전환
                           s.bk!.view = v;
+                          if (v === 'edit' && s.tab === 'class') s.tab = 'word';
                         })
                       }
                     >
@@ -1887,7 +1895,13 @@ function DictGridInner() {
                 </tr>
               </thead>
               <tbody id="gb" ref={gbRef} onKeyDown={onKey} onFocus={onFocusIn} onBlur={onFocusOut} onPaste={onPaste} onClick={onClickGb} onMouseDown={() => (tabAnchor.current = null)}>
-                {isEdit && !rows.length ? (
+                {isEdit && k === 'class' ? (
+                  <tr className="er">
+                    <td colSpan={ncol}>
+                      도메인분류는 이 화면에서 고치지 않습니다 — <Link to="/domain-groups">도메인 그룹 · 분류</Link> 화면에서 고치세요.
+                    </td>
+                  </tr>
+                ) : isEdit && !rows.length ? (
                   <tr className="er">
                     <td colSpan={ncol}>
                       위에서 검색해 고칠 {josa(KN, '을/를')} 고르고 [고칠 항목 추가]를 누르세요. 사전 화면의 여러 항목 선택에서도 넘어옵니다.

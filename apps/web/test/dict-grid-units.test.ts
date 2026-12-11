@@ -88,7 +88,7 @@ describe('직접 등록 표 — 기본', () => {
     expect(tabOfParam('entity')).toBe('entity-term');
     expect(tabOfParam('domain')).toBe('domain');
     expect(tabOfParam('code')).toBe('code');
-    expect(tabOfParam('class')).toBeNull();
+    expect(tabOfParam('class')).toBe('class'); // 도메인분류 탭(T-P3-048)
     expect(tabOfParam(null)).toBeNull();
   });
   it('[SC-11][BH-dict-grid-010] 빈 행 — 기본값(형식단어 N · 적용 범위 공통)만 있으면 빈 행', () => {

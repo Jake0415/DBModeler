@@ -7,7 +7,7 @@ import type { BasketRow } from '../dictionary/request/basket';
  */
 export function batchExtras(items: readonly BasketRow[], isBk: boolean, editIds: readonly string[]): BasketRow[] {
   return items.filter((x) => {
-    if (x.kind === 'class') return x.op === 'add';
+    if (x.kind === 'class') return x.op === 'add' && !isBk;
     if (x.kind !== 'domain') return false;
     return x.op === 'add' ? !isBk : x.op === 'change' && !!x.id && !editIds.includes(x.id);
   });

@@ -9,7 +9,8 @@ import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { fakeDict, searchItem } from './dictServer';
 import { chgNote } from '../src/pages/dictionary/request/cascade';
-import { codeProbs, editProbs, type EditRow, type GridRow } from '../src/pages/dict-grid/grid';
+import { defaultCheckPolicy } from '@neodb/domain';
+import { bkSetOf, codeProbs, colsOf, editProbs, emptyRows, freshState, GRID_KINDS, groupOfRow, itemOf, optsOf, rowFromItem, sugDom, tabOfParam, withSel, type ColCtx, type EditRow, type GridRow } from '../src/pages/dict-grid/grid';
 import { vblank, valProbs } from '../src/pages/dict-grid/codeValues';
 import { batchExtras } from '../src/pages/dict-grid/batch';
 import { loadCodeLookup } from '../src/pages/model/code/codeLookup';
@@ -95,8 +96,40 @@ describe('표로 등록 — 코드값(F-1216)', () => {
     expect(batchExtras(items, false, []).map((x) => x.key)).toEqual(['chg', 'add', 'cls']);
     expect(batchExtras(items, false, ['D-1']).map((x) => x.key)).toEqual(['add', 'cls']);
     // 바구니 표 — 표에 올라온 행은 빼고, 표에 올리지 못한 변경은 넣는다
-    expect(batchExtras(items, true, ['D-1']).map((x) => x.key)).toEqual(['cls']);
-    expect(batchExtras(items, true, []).map((x) => x.key)).toEqual(['chg', 'cls']);
+    expect(batchExtras(items, true, ['D-1']).map((x) => x.key)).toEqual([]);
+    expect(batchExtras(items, true, []).map((x) => x.key)).toEqual(['chg']);
+  });
+});
+
+describe('표로 등록 — 도메인분류 탭', () => {
+  const cls: GridRow = { rid: 'c1', v: { name: '상태', group: 'G-A', fw: '상태', desc: '설명' } };
+  const ctx = (): ColCtx => ({
+    lk: { pol: defaultCheckPolicy(), words: new Map(), wordCls: new Map(), fmtWords: new Set(['코드', '번호']), groups: [{ id: 'G-A', name: '그룹가' }], domains: ['코드C2', '상태C1'], domUse: new Map(), classes: [], basket: [], scopes: [['공통', '기관 공통']] },
+    rows: { ...emptyRows(), class: [cls], word: [{ rid: 'w', v: { name: '상태', abbr: 'ST', fmt: 'Y' } }, { rid: 'w2', v: { name: '고객', abbr: 'CU', fmt: 'N' } }] },
+  });
+  it('[BH-dict-grid-013] 첫 탭 · 열 — 분류명 · 도메인그룹(사용 그룹) · 연결 형식단어(사전 + 작성 중) · 설명', () => {
+    expect(GRID_KINDS[0]).toEqual(['class', '도메인분류']);
+    expect(tabOfParam('class')).toBe('class');
+    expect(freshState().rows.class).toEqual([]);
+    const cols = colsOf('class', ctx());
+    expect(cols.map((c) => c.l)).toEqual(['분류명', '도메인그룹', '연결 형식단어', '설명']);
+    expect(optsOf(cols[1]!, null)).toEqual([['', '선택'], ['G-A', '그룹가']]);
+    expect(optsOf(cols[2]!, null)).toEqual([['', '선택'], ['번호', '번호'], ['코드', '코드'], ['상태', '상태 (작성 중)']]);
+  });
+  it('[BH-dict-grid-014] 형식단어가 아닌 단어는 ‘선택할 수 없는 값’이 아니라 검사 문구로 짚는다', () => {
+    const r: GridRow = { rid: 'x', v: { name: '가', group: '', fw: '고객' } };
+    const ps = [{ f: 'fw', lvl: 'block' as const, msg: "'고객'은 형식단어가 아님" }];
+    expect(withSel(colsOf('class', ctx()), r, false, ps, null)).toEqual(ps);
+  });
+  it('[BH-dict-grid-013] 분류 행 ↔ 바구니 행 · 도메인 표의 분류 고르기 · 그룹 · 추천 도메인이 작성 중인 분류를 안다', () => {
+    const c = ctx();
+    const it0 = itemOf('class', { ...cls, bkey: 'k1' }, c);
+    expect(it0).toMatchObject({ key: 'k1', kind: 'class', op: 'add', name: '상태', vals: { fw: '상태', gid: 'G-A', group: '그룹가', desc: '설명' } });
+    expect(rowFromItem(it0)!.v).toEqual(cls.v);
+    expect(bkSetOf([it0], 'x', undefined, new Map())).toMatchObject({ keys: ['k1'], skip: 0 });
+    expect(optsOf(colsOf('domain', c)[0]!, null)).toContainEqual(['상태', '상태 (작성 중)']);
+    expect(groupOfRow(c.lk, { rid: 'd', v: { cls: '상태' } }, c.rows.class)).toEqual({ group: '그룹가', gid: 'G-A' });
+    expect(sugDom('상태', c.rows, c.lk)).toBe('상태C1');
   });
 });
 

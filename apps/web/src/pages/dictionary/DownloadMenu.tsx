@@ -59,7 +59,7 @@ export function DownloadMenu({ cond }: { cond: Cond }) {
   };
   // 열면 첫 고를 수 있는 항목으로(목업 433줄)
   useEffect(() => {
-    if (open) menuRef.current?.querySelector<HTMLElement>('.mi:not([disabled])')?.focus();
+    if (open) menuRef.current?.querySelector<HTMLElement>('.mi:not([aria-disabled="true"])')?.focus();
   }, [open, c]);
   // 바깥 클릭 · Esc로 닫는다
   useEffect(() => {
@@ -136,7 +136,7 @@ export function DownloadMenu({ cond }: { cond: Cond }) {
         <Icon name="down" />
       </button>
       <div className={`menu${open ? ' open' : ''}`} id="dl-menu" role="menu" ref={menuRef} hidden={!open} style={{ width: 340 }}>
-        <button className="mi" role="menuitem" type="button" data-dl="filter" disabled={filterOff} onClick={() => void run('filter')} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, textAlign: 'left' }}>
+        <button className="mi" role="menuitem" type="button" data-dl="filter" aria-disabled={filterOff || undefined} onClick={() => !filterOff && void run('filter')} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, textAlign: 'left' }}>
           <b>편집용 엑셀 — 현재 검색 결과</b>
           <div className="caption muted" id="dl-n">
             {c ? filterNote(c.org, c.all) : ''}

@@ -287,9 +287,13 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
   it('[SC-11][BH-dict-grid-008][BH-dict-grid-012][BH-dict-grid-006] 종류 탭 ← → 순환 · 단축키 안내 열고 닫기 · 작성 방식 바꾸면 붙여넣기 안내 닫힘', async () => {
     open();
     await ready();
-    fireEvent.keyDown($('#ktabs')!, { key: 'ArrowLeft' });
+    fireEvent.keyDown($('#ktabs')!, { key: 'ArrowLeft' }); // 단어 → 도메인분류(첫 탭)
+    await waitFor(() => expect($('#ktabs [data-k="class"]')!.getAttribute('aria-selected')).toBe('true'));
+    fireEvent.keyDown($('#ktabs')!, { key: 'ArrowLeft' }); // 처음에서 ← 끝으로
     await waitFor(() => expect($('#ktabs [data-k="code"]')!.getAttribute('aria-selected')).toBe('true'));
     expect(document.activeElement).toBe($('#ktabs [data-k="code"]'));
+    fireEvent.keyDown($('#ktabs')!, { key: 'ArrowRight' }); // 끝에서 → 처음으로
+    await waitFor(() => expect($('#ktabs [data-k="class"]')!.getAttribute('aria-selected')).toBe('true'));
     fireEvent.keyDown($('#ktabs')!, { key: 'ArrowRight' });
     await waitFor(() => expect($('#ktabs [data-k="word"]')!.getAttribute('aria-selected')).toBe('true'));
     fireEvent.keyDown($('#ktabs')!, { key: 'a' });
