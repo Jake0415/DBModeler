@@ -5,24 +5,27 @@
 import { createHash } from 'node:crypto';
 import {
   STD_ALIGN_MODEL_ACTIONS, STD_JUDGE_STATES, STD_REASON_LABEL,
-  type AlignBasisPart, type CheckPolicy, type Dbms, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignItemKind,
-  type StdAlignPick, type StdAlignReviewItem, type StdAlignSummary, type StdAlignValue, type StdAlignValues, type StdJudgeCode, type StdJudgeCounts, type StdJudgeState, type StdReason,
+  type AlignBasisPart, type CheckPolicy, type Dbms, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignField, type StdAlignItemKind,
+  type StdAlignReviewItem, type StdAlignSummary, type StdAlignWizardAction, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignValue, type StdAlignValues, type StdJudgeCode, type StdJudgeCounts, type StdJudgeState, type StdReason,
   type StdStatus,
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import {
-  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type AlignFkPlan, type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
 import { collabFailureError } from '../model-imports/collab-apply.client.js';
 import type { BulkAlignItem, BulkAlignPayload } from './bulk-payload.js';
+import type { AlignSource } from './std-align-input.js';
 
 type Snap = { entities: readonly EntitySnap[]; relations: readonly RelationSnap[] };
 type Mut<T> = { -readonly [K in keyof T]: T[K] };
 
 /** 감사 동작 이름 — 결과 불명 복구가 이 이름 + after.requestKey로 커밋 여부를 찾는다 */
 export const ALIGN_AUDIT_ACT = '표준 맞추기 적용';
+/** 요청한 화면 → 감사 동작 이름(되돌릴 시점 이름도 이것으로 — ‘… 직전’) */
+export const ALIGN_ACTS: Readonly<Record<AlignSource, string>> = { align: ALIGN_AUDIT_ACT, wizard: '용어 자동분석 반영' };
 /** 502 깨우기 채널(apps/worker judge/scan.ts JUDGE_WAKE_CHANNEL과 같은 문자열 — 시험으로 고정) */
 export const JUDGE_WAKE_CHANNEL = 'neodb_judge_wake';
 export const wakePayload = (areaId: string, ver: number): string => `${areaId}:${ver}`;
@@ -128,12 +131,12 @@ export function proposalOf(
 }
 
 /** 바꿀 값(after)을 메모리 모델에 반영 — 요약 left(적용 뒤 다시 판정)용. 원본 모델은 바꾸지 않는다 */
-export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignChange[]): ModelCheckModel {
+export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignWizardChange[]): ModelCheckModel {
   const ex = model.extra ?? {};
   const xa: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.attrs ?? {}).map(([k, v]) => [k, { ...v }]));
   const xe: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.entities ?? {}).map(([k, v]) => [k, { ...v }]));
   // 한 항목에 변경이 둘일 수 있다(예외로 둔 자식 FK + 부모 다시 연결의 타입 맞춤 — F-052): 칸을 합친다
-  const by = new Map<string, Pick<StdAlignChange, 'fields'>>();
+  const by = new Map<string, Pick<StdAlignWizardChange, 'fields'>>();
   for (const c of changes) {
     if (c.skip || !Object.keys(c.fields).length) continue;
     const k = c.kind === 'attr' ? `attr:${c.entityId}:${c.itemId}` : `entity:${c.itemId}`;
@@ -178,16 +181,16 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
   return { ...model, entities, extra } as ModelCheckModel;
 }
 
-const isModelAction = (a: StdAlignAction) => (STD_ALIGN_MODEL_ACTIONS as readonly string[]).includes(a);
+const isModelAction = (a: StdAlignWizardAction) => a === 'name_only' || (STD_ALIGN_MODEL_ACTIONS as readonly string[]).includes(a);
 /** 모델을 실제로 바꾸는 변경(처리 계산됨 · 바뀌는 필드 있음 · 모델 바꾸는 처리) */
-export const modelChangesOf = (changes: readonly StdAlignChange[]): StdAlignChange[] =>
+export const modelChangesOf = (changes: readonly StdAlignWizardChange[]): StdAlignWizardChange[] =>
   changes.filter((c) => !c.skip && isModelAction(c.action) && Object.keys(c.fields).length > 0);
 
 /**
  * 요약(목업 352줄 · 417 ~ 431줄) — modelChanges = 바뀌는 필드가 있는 항목 · dictRequests = 용어 신청 묶음 · 분해 확인 후 용어 신청의 (이름 + 물리명) 중복 없는 수(같은 용어 두 곳 = 1, U-13) ·
  * candidates = 후보 등록 · physChanges = 물리명이 바뀌는 항목 · left = 적용 뒤 다시 판정한 남는 미준수(부르는 쪽이 계산해 넘긴다).
  */
-export function summaryOf(changes: readonly StdAlignChange[], picks: readonly StdAlignPick[], left: number): StdAlignSummary {
+export function summaryOf(changes: readonly StdAlignWizardChange[], picks: readonly StdAlignWizardPick[], left: number): StdAlignSummary {
   const pickOf = new Map(picks.map((p) => [`${p.kind}:${p.itemId}:${p.action}`, p]));
   const req = new Set<string>();
   let candidates = 0;
@@ -236,7 +239,7 @@ const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join
  * 변경값 계산(rules alignChanges) 입력 — 제안 물리명이 빈 값(약어 없는 단어 — proposalOf)이면 그 칸만 뺀 사본: afterOf가 지금 물리명을 유지한다(TP2505b-02).
  * 멱등 지문 · 재검토(was)는 받은 pick 그대로 쓴다(TP2505b-R1-01 — 빈 값과 생략은 다른 본문). 바꿀 것이 없는 pick은 같은 객체를 돌려준다.
  */
-export function alignInputPicks<T extends StdAlignPick>(picks: readonly T[]): T[] {
+export function alignInputPicks<T extends StdAlignWizardPick>(picks: readonly T[]): T[] {
   return picks.map((p) => {
     if (p.proposal?.phys !== '') return p;
     const { phys: _drop, ...rest } = p.proposal;
@@ -244,26 +247,33 @@ export function alignInputPicks<T extends StdAlignPick>(picks: readonly T[]): T[
   });
 }
 
-export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignPick[]): string {
-  return createHash('sha256').update(stable({ basis, picks })).digest('hex');
+export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignWizardPick[], source: AlignSource = 'align'): string {
+  // 표준 맞추기 지문은 예전 그대로(source를 넣지 않음) — 배포 전후 재시도가 어긋나지 않게
+  return createHash('sha256').update(stable({ basis, picks, ...(source === 'align' ? {} : { source }) })).digest('hex');
 }
 
+/** 자식 FK 변경 → 함께 적용돼야 하는 속성(rules alignFkPlan needs) */
+export type AlignNeeds = ReadonlyMap<StdAlignWizardChange, AlignAttrRef[]>;
+
 /** bulk payload — 바꿀 항목마다 was(pick 그대로) · set(after만) */
-export function bulkPayload(basis: JudgeBasis, changes: readonly StdAlignChange[], wasOf: (c: StdAlignChange) => StdAlignValues, needs: AlignFkPlan['needs'] = new Map()): BulkAlignPayload {
+export function bulkPayload(
+  basis: JudgeBasis, changes: readonly StdAlignWizardChange[], wasOf: (c: StdAlignWizardChange) => StdAlignValues, needs: AlignNeeds = new Map(), source: AlignSource = 'align',
+): BulkAlignPayload {
   const items: BulkAlignItem[] = changes.map((c) => ({
     itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: wasOf(c),
     set: Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])) as Partial<Record<StdAlignField, StdAlignValue>>,
     ...(needs.get(c)?.length ? { needs: needs.get(c)! } : {}),
   }));
-  return { label: `표준 맞추기 적용 직전 · ${items.length}건`, basis, items };
+  return { label: `${ALIGN_ACTS[source]} 직전 · ${items.length}건`, basis, items };
 }
 
 export interface BulkRequestInput {
   areaId: string; ver: number; areaName: string; sysCode: string; idemKey: string;
   actor: { id: string; name: string }; origin: { ip: string | null; rev: number | null; ua?: string | null; requestId?: string | null };
-  basis: JudgeBasis; changes: readonly StdAlignChange[]; wasOf: (c: StdAlignChange) => StdAlignValues;
+  basis: JudgeBasis; changes: readonly StdAlignWizardChange[]; wasOf: (c: StdAlignWizardChange) => StdAlignValues;
+  source?: AlignSource;
   /** 자식 FK 변경이 기대는 속성(rules alignFkPlan needs) */
-  needs?: AlignFkPlan['needs'];
+  needs?: AlignNeeds;
   /** 요청 지문 · API 재검토 — 감사 after에 함께 남겨 결과 불명 뒤 재응답(지문 대조 · 같은 review)에 쓴다 */
   fp: string; review: readonly StdAlignReviewItem[];
 }
@@ -271,13 +281,13 @@ export interface BulkRequestInput {
 /** collab 묶음 요청(kind bulk) — 기준 순번 = 미리보기 기준 순번, 업무 상태 기대값 없음, 감사 문구 · requestKey는 API가 만든다 */
 export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload> {
   const requestKey = alignRequestKey(o.areaId, o.ver, o.actor.id, o.idemKey);
-  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs);
+  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs, o.source);
   return {
     kind: 'bulk', requestKey, baseSeq: o.basis.srcSeq ?? 0,
     expect: { importBatchId: null, importBatchRev: null },
     actor: { id: o.actor.id, name: o.actor.name, sessRev: o.origin.rev ?? 0 },
     origin: { ip: o.origin.ip, ua: o.origin.ua ?? null, requestId: o.origin.requestId ?? null },
-    audit: { act: ALIGN_AUDIT_ACT, kind: 'work', target: `${o.areaName} v${o.ver}`, why: `모델 변경 ${payload.items.length}건`, sysCode: o.sysCode, after: { requestKey, fp: o.fp, n: payload.items.length, apiReview: o.review.map((r) => ({ ...r })) } as Record<string, unknown> },
+    audit: { act: ALIGN_ACTS[o.source ?? 'align'], kind: 'work', target: `${o.areaName} v${o.ver}`, why: `모델 변경 ${payload.items.length}건`, sysCode: o.sysCode, after: { requestKey, fp: o.fp, n: payload.items.length, apiReview: o.review.map((r) => ({ ...r })) } as Record<string, unknown> },
     payload,
   };
 }

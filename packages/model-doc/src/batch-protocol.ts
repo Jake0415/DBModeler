@@ -72,7 +72,7 @@ export const CHECKPOINT_REQUEST_KEY_PREFIX = 'checkpoint_restore:';
  * 표준 맞추기 적용 묶음(T-P2-503c · 지시서 T-P2-503 ‘공통 설계’) — @neodb/domain과 구조가 같은 형(model-doc은 @neodb/*에 의존하지 않으므로 복제 — collab 시험이 같음을 확인).
  * BULK_ALIGN_ACTIONS = domain STD_ALIGN_MODEL_ACTIONS(모델을 바꾸는 처리) · BULK_ALIGN_FIELDS = domain STD_ALIGN_FIELDS · basis = domain JudgeBasis.
  */
-export const BULK_ALIGN_ACTIONS = ['apply_term', 'wait_term', 'relink', 'keep_ex', 'mark_na'] as const;
+export const BULK_ALIGN_ACTIONS = ['apply_term', 'wait_term', 'relink', 'keep_ex', 'mark_na', 'name_only'] as const;
 export type BulkAlignAction = (typeof BULK_ALIGN_ACTIONS)[number];
 export const BULK_ALIGN_FIELDS = ['name', 'phys', 't', 'len', 'scale', 'domain', 'term', 's', 'doc', 'cand', 'why'] as const;
 export type BulkAlignField = (typeof BULK_ALIGN_FIELDS)[number];

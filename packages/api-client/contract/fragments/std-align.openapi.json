@@ -1925,6 +1925,11 @@
         ],
         "description": "@neodb/domain STD_ALIGN_ACTIONS — 목업 문구는 STD_ALIGN_ACTION_LABEL(용어 적용 · 신청 중 용어로 맞춤 · 다른 용어로 연결 · 예외로 유지 · 비대상 지정 · 용어 신청 묶음 · 분해 확인 후 용어 신청 · 후보 등록 · 선행 승인 대기)"
       },
+      "StdAlignWizardAction": {
+        "type": "string",
+        "enum": ["apply_term", "wait_term", "relink", "keep_ex", "mark_na", "request_term", "decompose_request", "cand_register", "wait_prior", "name_only"],
+        "description": "고른 처리 — name_only(‘이름만 맞춤’ — 이름 · 물리명 · 타입만 proposal대로, 도메인 연결은 그대로 · 다른 도메인이 이어져 있으면 타입도 그대로)는 source wizard에서만 받는다(아니면 400 VALIDATION_FORMAT). 속성의 was 열쇠 = name · phys · t · len · scale · domain · s, 엔터티 = name · phys(domain alignWatch). 목록 · 판정 응답의 StdAlignAction은 그대로다"
+      },
       "StdAlignItemKind": {
         "type": "string",
         "enum": [
@@ -2542,7 +2547,7 @@
             "$ref": "#/components/schemas/StdAlignItemKind"
           },
           "action": {
-            "$ref": "#/components/schemas/StdAlignAction"
+            "$ref": "#/components/schemas/StdAlignWizardAction"
           },
           "termId": {
             "type": "string",
@@ -2584,7 +2589,7 @@
             "$ref": "#/components/schemas/StdAlignItemKind"
           },
           "action": {
-            "$ref": "#/components/schemas/StdAlignAction"
+            "$ref": "#/components/schemas/StdAlignWizardAction"
           },
           "termId": {
             "type": "string",
@@ -3095,7 +3100,9 @@
                 }
               }
             }
-          }
+          },
+          { "if": { "required": ["kind", "action"], "properties": { "kind": { "const": "attr" }, "action": { "const": "name_only" } } }, "then": { "properties": { "was": { "required": ["name", "phys", "t", "len", "scale", "domain", "s"] } } } },
+          { "if": { "required": ["kind", "action"], "properties": { "kind": { "const": "entity" }, "action": { "const": "name_only" } } }, "then": { "properties": { "was": { "required": ["name", "phys"] } } } }
         ]
       },
       "StdAlignPreviewRequest": {
@@ -3105,6 +3112,11 @@
           "picks"
         ],
         "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["align", "wizard"],
+            "description": "요청이 온 화면 — 없으면 align. wizard(용어 자동분석 ⑤)면 rules alignChanges 대신 wizardChanges로 계산하고, 되돌릴 시점 · 감사에 ‘용어 자동분석 반영’으로 남긴다. 동료 편집 보호 · 잠금 · 멱등 · 한 묶음 저장은 그대로"
+          },
           "picks": {
             "type": "array",
             "minItems": 1,
@@ -3138,7 +3150,7 @@
             "type": "string"
           },
           "action": {
-            "$ref": "#/components/schemas/StdAlignAction"
+            "$ref": "#/components/schemas/StdAlignWizardAction"
           },
           "fields": {
             "$ref": "#/components/schemas/StdAlignFieldChanges"
@@ -3260,6 +3272,11 @@
         "properties": {
           "basis": {
             "$ref": "#/components/schemas/JudgeBasis"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["align", "wizard"],
+            "description": "요청이 온 화면 — 없으면 align. wizard(용어 자동분석 ⑤)면 rules alignChanges 대신 wizardChanges로 계산하고, 되돌릴 시점 · 감사에 ‘용어 자동분석 반영’으로 남긴다. 동료 편집 보호 · 잠금 · 멱등 · 한 묶음 저장은 그대로"
           },
           "picks": {
             "type": "array",

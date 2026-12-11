@@ -8,7 +8,7 @@ import {
   type JudgeBasis, type StdAlignAction, type StdAlignField, type StdAlignItemKind, type StdAlignValue, type StdAlignValues,
 } from '@neodb/domain';
 import {
-  BULK_ALIGN_ACTIONS, BULK_ALIGN_FIELDS, addAttr, addEntity, attrsOf, createDoc, deleteEntity, entitiesMap, toSnapshot,
+  BULK_ALIGN_ACTIONS, BULK_ALIGN_FIELDS, addAttr, addEntity, attrsOf, createDoc, deleteEntity, entitiesMap, parseBatchRequest, toSnapshot,
   type BatchRequest, type BulkAlignAction, type BulkAlignField, type BulkAlignItem, type BulkAlignPayload, type BulkAlignValue,
 } from '@neodb/model-doc';
 import { alignItemNow, alignStale } from '@neodb/rules';
@@ -61,7 +61,7 @@ describe('[MD-52] 등록표 · model-doc 형 ↔ domain 형', () => {
   });
 
   it('[MD-52] 복제 상수 = domain 값 · payload 형이 양방향으로 맞는다', () => {
-    expect([...BULK_ALIGN_ACTIONS]).toEqual([...STD_ALIGN_MODEL_ACTIONS]);
+    expect([...BULK_ALIGN_ACTIONS]).toEqual([...STD_ALIGN_MODEL_ACTIONS, 'name_only']); // name_only = 용어 자동분석(T-P3-602b)
     expect([...BULK_ALIGN_FIELDS]).toEqual([...STD_ALIGN_FIELDS]);
     // 컴파일 때 양방향 대입 — 모양이 달라지면 typecheck가 깨진다
     const f1: StdAlignField = 'why' satisfies BulkAlignField;
@@ -101,6 +101,22 @@ describe('[MD-52] build — 처리별로 바뀌는 칸(목업 model.html 2766 ~ 
     bulkKind.build(d, req([it0(d, 'attr', 'a-tel', 'e-cust', 'relink', { name: '전화번호', phys: 'TEL_NO', term: 't-tel', domain: 'd-tel' })]), CTX);
     const a = attrOf(d, 'e-cust', 'a-tel');
     expect(a).toMatchObject({ name: '전화번호', phys: 'TEL_NO', term: 't-tel', dom: 'd-tel', s: 'ok' });
+  });
+
+  it('[MD-56] 이름만 맞춤 — 요청을 받아 이름 · 물리명만 바꾸고, 동료가 먼저 고친 항목은 남긴다', () => {
+    const d = doc0();
+    // a-no는 표준(도메인 연결)으로 만들어 그대로 남는지 본다
+    for (const [k, v] of [['dom', 'd-no'], ['s', 'ok']] as const) attrsOf(d, 'e-cust')!.get('a-no')!.set(k, v);
+    const r = req([
+      it0(d, 'attr', 'a-no', 'e-cust', 'name_only', { name: '손님번호', phys: 'GST_NO' }), it0(d, 'entity', 'e-ord', 'e-ord', 'name_only', { phys: 'TB_ORDER' }), it0(d, 'attr', 'a-tel', 'e-cust', 'name_only', { name: '전화번호' }),
+    ]);
+    expect(parseBatchRequest(r)).not.toBeNull();
+    const before = attrOf(d, 'e-cust', 'a-no');
+    attrsOf(d, 'e-cust')!.get('a-tel')!.set('name', '휴대전화');
+    expect(bulkKind.build(d, r, CTX)).toMatchObject({ applied: 2, skipped: [{ id: 'a-tel', kind: 'attr', why: 'changed' }] });
+    expect(attrOf(d, 'e-cust', 'a-no')).toEqual({ ...before, name: '손님번호', phys: 'GST_NO' });
+    expect(entOf(d, 'e-ord')).toMatchObject({ name: '주문', phys: 'TB_ORDER' });
+    expect(attrOf(d, 'e-cust', 'a-tel').name).toBe('휴대전화');
   });
 
   it('[MD-52] 속성 예외로 유지 — s ex · 예외 사유 · 후보 지움', () => {

@@ -55,6 +55,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   it('operationId는 {모듈}{동사}{대상} — 지금 라우트 전부', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
+      'DELETE /api/v1/areas/{areaId}/term-draft termDraftDelete',
       'GET /api/v1/approval-policy approvalsGetPolicy',
       'GET /api/v1/approval-stats approvalsGetStats',
       'GET /api/v1/approvals approvalsList',
@@ -68,6 +69,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/exports exportsList',
       'GET /api/v1/areas/{areaId}/model-imports modelImportsListByArea',
       'GET /api/v1/areas/{areaId}/modeler-candidates areasListModelerCandidates',
+      'GET /api/v1/areas/{areaId}/term-draft termDraftGet',
       'GET /api/v1/areas/{areaId}/versions modelVersionsList',
       'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints modelCheckpointsList',
       'GET /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId} modelCheckpointGet',
@@ -148,6 +150,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/judge stdAlignJudgeNames',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/preview stdAlignPreview',
       'POST /api/v1/areas/{areaId}/versions/{ver}/submit modelVersionsSubmit',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/term-analysis termAnalysisRun',
       'POST /api/v1/areas/{areaId}/versions/{ver}/trash/purge modelVersionsPurgeTrash',
       'POST /api/v1/audit/client-events auditClientEvent',
       'POST /api/v1/auth/login authLogin',
@@ -198,6 +201,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/users/{id}/stop iamStopUser',
       'POST /api/v1/users/{id}/unlock iamUnlockUser',
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
+      'PUT /api/v1/areas/{areaId}/term-draft termDraftSave',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work modelVersionsSetWork',
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
@@ -295,7 +299,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(150);
+    expect(routes.filter((r) => !r.excluded).length).toBe(154);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -456,6 +460,10 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/judge': 'model.edit',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/preview': 'model.edit',
       'POST /api/v1/judge-projection/rebuild': 'settings',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/term-analysis': 'model.view',
+      'GET /api/v1/areas/{areaId}/term-draft': 'model.view',
+      'PUT /api/v1/areas/{areaId}/term-draft': 'model.view',
+      'DELETE /api/v1/areas/{areaId}/term-draft': 'model.view',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -548,7 +556,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(150);
+      expect(await writeOpenApiDocument(file)).toBe(154);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
