@@ -1246,3 +1246,4 @@
 | F-1238 | 엑셀 일괄 결재 문서 제목에 파일 이름이 들어가 fileName을 null로 가려도 결재선에게 보인다(결재 문서를 볼 수 있는 사람에게만) | 낮음 | UX 확인(P4) | T-P3-052 보고 |
 | F-1239 | 모델 편집 연결(collab)은 사용 기한 지남도 session-revoked로 닫는다 — 나누려면 packages/model-doc 계약 변경 | 낮음 | P4 | T-P3-053 보고 |
 | F-1240 | docs/arch/05-api-contract.md 273줄에 GET term-draft 204(저장한 분석 없음)를 적는다 | 낮음 | P4 | T-P3-054 보고 |
+| F-1241 | 엑셀 일괄 왕복 확인: 일부 행을 가린 첫 확인 뒤 열람권이 돌아오면 같은 키 재생이 partial 없이 오는데 화면은 roundTripAt이 비면 ‘볼 수 없는 행은 빼고’ 안내(TP3052-04) · 공통표준 묶음 목록에서 status ready와 open true가 함께 올 수 있음(TP3052-05) | 중간 | P4 | T-P3-052 리뷰 1 |
