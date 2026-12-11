@@ -40,7 +40,7 @@ const TABLES: Record<string, { order: string; added: string[] }> = {
   'dict.domain_groups': { order: 'id', added: ['rev'] },
   'dict.domain_classes': { order: 'id', added: ['description', 'ver', 'format_word'] },
   'dict.words': { order: 'id', added: [] },
-  'appr.documents': { order: 'id', added: [] },
+  'appr.documents': { order: 'id', added: ['common_batch_id'] }, // 0034(T-P3-601)
   'appr.doc_items': { order: 'doc_id, key', added: ['why'] },
   'appr.doc_history': { order: 'id', added: [] },
   'dict.item_reservations': { order: 'id', added: [] },
