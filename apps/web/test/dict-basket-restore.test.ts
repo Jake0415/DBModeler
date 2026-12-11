@@ -111,6 +111,61 @@ describe('한 번만 담기 · 사용자별', () => {
   });
 });
 
+describe('이미 다시 신청한 항목(T-P3-049 — 표지가 없는 다른 브라우저)', () => {
+  const again = (o: Partial<FakeDoc['doc']>) => doc({ id: 'REQ-2026-0060', req: 'tmod', step: 'da', createdAt: '2026-12-06T05:00:00.000Z', items: [item({ key: 'z1', name: '고객', abbr: 'CST' })], ...o });
+  const run = async (ds: FakeDoc['doc'][]) => {
+    const f = fakeAppr(meOf('tmod'), ds.map((d) => ({ doc: d, boxes: ['mine'] })));
+    const r = await restoreOnce(client(f), 'tmod', localStorage, NOW, () => true);
+    const gets = f.sent.filter((s) => s.method === 'GET' && /\/approvals\/REQ/.test(s.url)).map((s) => s.url.replace(/^.*\//, ''));
+    return { r, gets, names: basketSnapshot('tmod').items.map((x) => x.name) };
+  };
+  it('[BH-approvals-127] 더 나중에 올린 내 문서에 같은 신규(종류 + 이름)가 있으면 그 항목은 돌려받지 않는다 — 상세는 문서마다 한 번만', async () => {
+    const { r, gets, names } = await run([REJ, again({})]);
+    expect(r).toEqual({ n: 1, ids: ['REQ-2026-0050'] });
+    expect(names).toEqual(['고객번호']);
+    expect([...gets].sort()).toEqual(['REQ-2026-0050', 'REQ-2026-0060']);
+    // 돌려받지 않은 항목도 표지에 남는다(다시 읽지 않음)
+    expect(readRestored(localStorage, 'tmod')['REQ-2026-0050']).toEqual({ rev: 3, keys: ['k1', 'k2'] });
+  });
+  it('끝난 지 오래된(완료) 나중 문서도 본다 · 이름이 같아도 종류가 다르면 다른 항목', async () => {
+    const { names } = await run([REJ, again({ step: 'done', doneAt: '2026-10-01T00:00:00.000Z', items: [item({ key: 'z1', name: '고객' }), item({ key: 'z2', name: '고객번호', kind: 'domain' })] })]);
+    expect(names).toEqual(['고객번호']);
+  });
+  it('변경 · 중지는 종류 + 항목 ID로 본다(이름이 바뀌어도 같은 항목)', async () => {
+    const old = doc({ id: 'REQ-2026-0055', req: 'tmod', step: 'rejected', doneAt: '2026-12-06T01:00:00.000Z', items: [item({ key: 'c1', name: '부서', op: 'retire', itemId: 'w1', itemVer: 1 }), item({ key: 'c2', name: '직원', op: 'retire', itemId: 'w2', itemVer: 1 })] });
+    const { names } = await run([old, again({ items: [item({ key: 'z1', name: '새부서', op: 'change', itemId: 'w1', itemVer: 2 }), item({ key: 'z2', name: '직원', op: 'change', itemId: 'w9', itemVer: 1 })] })]);
+    expect(names).toEqual(['직원']);
+  });
+  it('회수한 나중 문서 · 먼저 올린 문서 · 모델 문서는 보지 않는다(읽지도 않음)', async () => {
+    const { r, gets } = await run([REJ, again({ step: 'withdrawn' }), again({ id: 'REQ-2026-0040', step: 'done', createdAt: '2026-12-01T00:00:00.000Z', doneAt: '2026-10-01T00:00:00.000Z' })]);
+    expect(r.n).toBe(2);
+    expect(gets).toEqual(['REQ-2026-0050']);
+  });
+  it('나중 문서도 반려됐으면 나중 문서에서만 돌려받는다', async () => {
+    const { r, names } = await run([REJ, again({ step: 'rejected', doneAt: '2026-12-06T06:00:00.000Z' })]);
+    expect(r.n).toBe(2);
+    expect(names).toEqual(['고객번호', '고객']);
+    expect(basketSnapshot('tmod').items.find((x) => x.name === '고객')?.backDoc).toBe('REQ-2026-0060');
+  });
+  it('반려가 없으면 나중 문서를 더 읽지 않는다', async () => {
+    const { gets } = await run([doc({ id: 'REQ-2026-0056', req: 'tmod', step: 'da' }), again({ step: 'done', doneAt: '2026-10-01T00:00:00.000Z' })]);
+    expect(gets).toEqual(['REQ-2026-0056']);
+  });
+  it('나중 문서를 읽지 못하면 이번에는 담지도 표지를 남기지도 않는다(다음에 다시)', async () => {
+    const f = fakeAppr(meOf('tmod'), [{ doc: REJ, boxes: ['mine'] }, { doc: again({ step: 'done', doneAt: '2026-10-01T00:00:00.000Z' }), boxes: ['mine'] }]);
+    const api = createApiClient({
+      fetch: async (u, init = {}) => {
+        if (String(u).endsWith('REQ-2026-0060')) return new Response('{"code":"INTERNAL","message":"x"}', { status: 500, headers: { 'content-type': 'application/json' } });
+        const r = await f.responder(String(u), init);
+        return r instanceof Response ? r : new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    expect((await restoreOnce(api, 'tmod', localStorage, NOW, () => true)).n).toBe(0);
+    expect(basketSnapshot('tmod').items).toEqual([]);
+    expect(readRestored(localStorage, 'tmod')).toEqual({});
+  });
+});
+
 describe('사전 화면', () => {
   it('[BH-approvals-127] 신청자(tmod)가 사전 화면을 열면 반려 항목이 바구니로 돌아오고 알림 한 번', async () => {
     const f = fakeAppr(meOf('tmod'), [{ doc: PART, boxes: ['mine'] }]);

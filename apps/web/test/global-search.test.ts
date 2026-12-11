@@ -107,7 +107,7 @@ describe('규칙', () => {
       '/': null, '/mypage': null, '/approvals': null,
       '/dictionary': 'dict.view', '/excel-import': 'dict.view', '/uploads': 'dict.view', '/dict-grid': 'dict.view', '/candidates': 'dict.view', '/dict-history': 'dict.view',
       '/domain-groups': 'dict.view', '/datatypes': 'dict.view', '/std-common': 'dict.view', '/rules': 'dict.view',
-      '/system': 'model.view', '/model': 'model.view', '/standardize': 'model.view', '/ddl': 'model.view', '/outputs': 'model.view',
+      '/system': 'model.view', '/model': 'model.view', '/standardize': 'model.view', '/term-wizard': 'model.view', '/ddl': 'model.view', '/outputs': 'model.view',
       '/db-catalog': 'dbcat.view', '/import-excel': 'model.edit', '/import': 'model.edit',
       '/settings': 'settings', '/audit': 'audit.view', '/ops-status': 'settings',
     };

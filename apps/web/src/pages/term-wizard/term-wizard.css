@@ -1,0 +1,61 @@
+/* 용어 자동분석 — 목업 term-wizard.html <style> 그대로(화면 이름 #tw 아래로 한정) */
+.tw-steps { list-style:none; margin:0; padding:0; }
+.tw-steps li { display:flex; align-items:center; }
+.tw-steps button.step { border:0; background:none; padding:4px 2px; font:inherit; color:inherit; cursor:pointer; display:flex; align-items:center; gap:6px; }
+.tw-steps button.step.done { color:var(--fg-2); }
+.tw-steps button.step.cur { color:var(--fg); font-weight:500; }
+.tw-steps button.step:disabled { cursor:default; color:var(--fg-3); }
+.tw-steps button.step:focus-visible { outline:2px solid var(--focus); outline-offset:2px; border-radius:4px; }
+.tw-h { font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.3px; margin:0 0 4px; }
+.tw-h:focus { outline:none; }
+/* ① 대상 선택 */
+.tw-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:16px; align-items:start; }
+.tw-ents { max-height:420px; overflow:auto; border:1px solid var(--ds-gray-400); border-radius:var(--r-md); padding:4px 12px; }
+.tw-ents label { display:flex; gap:8px; align-items:center; min-height:32px; font-size:14px; border-bottom:1px solid var(--border); }
+.tw-ents label:last-child { border-bottom:0; }
+.tw-ents .n { margin-left:auto; font-size:12px; color:var(--fg-3); font-variant-numeric:tabular-nums; }
+.tw-glabel { font-size:14px; color:var(--fg-2); }
+.tw-radios { display:flex; flex-wrap:wrap; gap:16px; min-height:32px; align-items:center; }
+.tw-radios label { display:flex; gap:6px; align-items:center; font-size:14px; }
+.tw-sub { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+/* ② 결과 표 */
+.tw-x { overflow-x:auto; max-width:100%; }
+.tw-tbl th, .tw-tbl td { padding-left:10px; padding-right:10px; }
+.tw-why { white-space:normal !important; min-width:220px; max-width:360px; font-size:12px; line-height:16px; color:var(--fg-2); padding-top:6px !important; padding-bottom:6px !important; }
+.tw-why .clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.tw-tbl td.tw-nm { max-width:150px; overflow:hidden; text-overflow:ellipsis; }
+.tw-tbl td.tw-ph { max-width:170px; overflow:hidden; text-overflow:ellipsis; }
+.tw-tbl tr[tabindex]:focus-visible td { box-shadow:inset 0 0 0 2px var(--focus); }
+.tw-cv { display:flex; flex-direction:column; line-height:18px; padding:6px 0; }
+.tw-cv s { color:var(--fg-3); }
+.tw-cv b { font-weight:600; }
+/* ③ 단어 구성 */
+.tw-words { display:grid; grid-template-columns:320px 1fr; height:100%; min-height:0; }
+.tw-list { border-right:1px solid var(--border); overflow:auto; min-height:0; display:flex; flex-direction:column; }
+.tw-list .tw-lhead { padding:12px 16px; border-bottom:1px solid var(--border); display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.tw-list ul { list-style:none; margin:0; padding:0; }
+.tw-list li > button.tw-li { display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:100%; border:0; border-bottom:1px solid var(--border); background:var(--surface); padding:8px 16px; text-align:left; font:400 14px/20px var(--font-sans); color:var(--fg); cursor:pointer; }
+.tw-list li > button.tw-li:hover { background:var(--surface-2); }
+.tw-list li > button.tw-li[aria-current="true"] { background:var(--ds-blue-100); box-shadow:inset 2px 0 0 var(--ds-blue-700); }
+.tw-list li > button.tw-li:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+.tw-list li .l2 { display:flex; gap:6px; align-items:center; font-size:12px; color:var(--fg-2); }
+.tw-detail { overflow:auto; min-height:0; padding:20px; }
+.tw-parts { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+.tw-parts .plus { color:var(--fg-3); font-size:12px; }
+.tw-alt { display:grid; grid-template-columns:20px 1fr auto; gap:4px 12px; align-items:start; padding:10px 12px; border:1px solid var(--ds-gray-400); border-radius:var(--r-md); margin-bottom:8px; cursor:pointer; }
+.tw-alt:hover { background:var(--surface-2); }
+.tw-alt.on { border-color:var(--ds-blue-700); box-shadow:inset 0 0 0 1px var(--ds-blue-700); }
+.tw-alt input { margin-top:4px; }
+.tw-alt .meta { font-size:12px; line-height:16px; color:var(--fg-2); }
+.tw-alt .sc { font:500 14px var(--font-mono); font-variant-numeric:tabular-nums; }
+button.badge.tw-pb { border:0; cursor:pointer; font:500 12px/16px var(--font-sans); }
+button.badge.tw-pb:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
+button.badge.tw-pb[aria-pressed="true"] { outline:2px solid var(--ds-gray-1000); outline-offset:1px; }
+.tw-unk { outline:1px dashed var(--ds-amber-700); outline-offset:-1px; }
+.tw-edit { border:1px solid var(--ds-gray-400); border-radius:var(--r-md); padding:12px; margin-top:8px; background:var(--surface-2); }
+.tw-edit .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.tw-edit .input { width:200px; }
+.tw-legend { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; color:var(--fg-2); }
+/* ④ · ⑤ */
+.tw-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:12px 0; }
+.tw-done { border:1px solid var(--ds-green-400); border-radius:var(--r-md); padding:16px; margin-top:16px; }

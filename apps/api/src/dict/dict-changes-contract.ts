@@ -403,7 +403,7 @@ export const DICT_CHANGES_SCHEMAS = {
         "description": "항목 ID(추가는 반영 때 정해진 ID — after.id)"
       },
       "kind": {
-        "$ref": "#/components/schemas/DictKind"
+        "$ref": "#/components/schemas/ApprovalItemKind"
       },
       "act": {
         "type": "string",

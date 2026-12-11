@@ -65,7 +65,7 @@
         "summary": "저장한 분석 지우기(‘새로 분석’)",
         "description": "권한: model.view. 자기 것만. 없어도 204. 열람 범위를 잃은 영역의 것도 지울 수 있다(범위를 묻지 않는다).",
         "x-perm": "model.view",
-        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "VALIDATION_FORMAT", "SERVER_INTERNAL"],
+        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/ActorId" }],
         "responses": {
           "204": { "description": "지움" },
@@ -152,23 +152,7 @@
           "docIds": { "type": "array", "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 64 } }
         }
       },
-      "TermDraftSaved": { "type": "object", "additionalProperties": false, "required": ["rev", "savedAt", "draft"], "properties": { "rev": { "type": "integer", "minimum": 1 }, "savedAt": { "type": "string", "format": "date-time" }, "draft": { "$ref": "#/components/schemas/TermDraft" } } },
-      "StdAlignSourceFields": {
-        "type": "object", "description": "요청이 온 화면 — 없으면 align. wizard(용어 자동분석 ⑤)면 rules alignChanges 대신 wizardChanges로 계산하고, 되돌릴 시점 · 감사에 ‘용어 자동분석 반영’으로 남긴다. 동료 편집 보호 · 잠금 · 멱등 · 한 묶음 저장은 그대로", "properties": { "source": { "type": "string", "enum": ["align", "wizard"] } },
-        "x-adds-to": ["std-align.openapi.json#/components/schemas/StdAlignPreviewRequest", "std-align.openapi.json#/components/schemas/StdAlignApplyRequest"]
-      },
-      "StdAlignWizardAction": {
-        "type": "string", "enum": ["apply_term", "wait_term", "relink", "keep_ex", "mark_na", "request_term", "decompose_request", "cand_register", "wait_prior", "name_only"], "description": "고른 처리 — name_only(‘이름만 맞춤’ — 이름 · 물리명 · 타입만 proposal대로, 도메인 연결은 그대로 · 다른 도메인이 이어져 있으면 타입도 그대로)는 source wizard에서만 받는다(아니면 400 VALIDATION_FORMAT). 속성의 was 열쇠 = name · phys · t · len · scale · domain · s, 엔터티 = name · phys(domain alignWatch). 목록 · 판정 응답의 StdAlignAction은 그대로다",
-        "x-adds-to": ["std-align.openapi.json#/components/schemas/StdAlignPick/properties/action", "std-align.openapi.json#/components/schemas/StdAlignApplyPick/properties/action", "std-align.openapi.json#/components/schemas/StdAlignChange/properties/action"]
-      },
-      "StdAlignWizardApplyPick": {
-        "type": "object", "description": "적용 요청 pick의 name_only — was에 비교 필드(domain alignWatch) 전부(값 null 허용, 빠지면 400 VALIDATION_REQUIRED_INPUT field picks[i].was). StdAlignApplyPick의 allOf에 더한다",
-        "allOf": [
-          { "if": { "required": ["kind", "action"], "properties": { "kind": { "const": "attr" }, "action": { "const": "name_only" } } }, "then": { "properties": { "was": { "required": ["name", "phys", "t", "len", "scale", "domain", "s"] } } } },
-          { "if": { "required": ["kind", "action"], "properties": { "kind": { "const": "entity" }, "action": { "const": "name_only" } } }, "then": { "properties": { "was": { "required": ["name", "phys"] } } } }
-        ],
-        "x-adds-to": ["std-align.openapi.json#/components/schemas/StdAlignApplyPick"]
-      }
+      "TermDraftSaved": { "type": "object", "additionalProperties": false, "required": ["rev", "savedAt", "draft"], "properties": { "rev": { "type": "integer", "minimum": 1 }, "savedAt": { "type": "string", "format": "date-time" }, "draft": { "$ref": "#/components/schemas/TermDraft" } } }
     }
   }
 }

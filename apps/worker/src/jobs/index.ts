@@ -18,6 +18,8 @@ import { createNotifyPurgeJob } from '../notify/purge.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
 import { createDictBatchDbs, createDictBatchJob, enqueueDictBatch } from './dict-batch.js';
 import { createDictHoldHandler } from './dict-batch-holds.js';
+import { createCommonApplyJob, createCommonWatchJob } from './common-apply.js';
+import { createCommonReadJob, enqueueCommon } from './common-read.js';
 import { createDictRediagHandler, createDictRediagJob } from './dict-rediag.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
@@ -74,6 +76,10 @@ const dictLog = createLogger();
 let dictDbs: ReturnType<typeof createDictBatchDbs> | undefined;
 const dictBatchDbs = () => (dictDbs ??= createDictBatchDbs(dbUrl(), tableDefPoolSize()));
 const dictBatch = createDictBatchJob(() => ({ db: dictBatchDbs().db, progressDb: dictBatchDbs().progressDb, filesDir: filesDir(), sigKey: process.env.DICT_ROW_SIG_KEY || null, log: dictLog }));
+/** 공통표준 새 판 읽기 · 반영 · 멈춘 반영 되살리기(T-P3-602a) — 긴 트랜잭션이라 엑셀 일괄 검증과 같은 풀(동시성) · 진행률 풀을 쓴다 */
+const commonRead = createCommonReadJob(() => ({ db: dictBatchDbs().db, filesDir: filesDir(), log: dictLog }));
+const commonApply = createCommonApplyJob(() => ({ db: dictBatchDbs().db, progressDb: dictBatchDbs().progressDb, log: dictLog }));
+const commonWatch = createCommonWatchJob(appDb, getSender, commonApply);
 const dictHolds = createDictHoldHandler(appDb);
 /** 연관 재진단(T-P3-202b) — outbox dict.applied의 rediag */
 const dictRediag = createDictRediagJob(() => ({ db: judgeDb() }));
@@ -89,7 +95,7 @@ const notify = createNotifyHandlers({ getDb: notifyDb });
 
 export const productionJobs: readonly JobDefinition<never>[] = [
   createOutboxDispatchJob(appPool, {
-    'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id) }),
+    'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id), common: (p) => enqueueCommon(getSender(), { read: commonRead, apply: commonApply }, p) }),
     // T-P2-502 — 사전 반영 뒤 판정 훑기를 깨우고, T-P3-202b — 바뀐 항목의 연관 재진단 작업을 만든다(둘 다 멱등)
     'dict.applied': chainHandlers(createJudgeOutboxHandler(getSender), createDictRediagHandler(getSender)),
     // T-P2-502 수정 1(TP2502-01) — 사전 신청 전이(등록 · 승인 · 반려 · 항목 반려 · 회수) → 영향 머리 stale + 훑기.
@@ -108,6 +114,9 @@ export const productionJobs: readonly JobDefinition<never>[] = [
   dictRediag as JobDefinition<never>,
   createNotifyPurgeJob(notifyDb) as JobDefinition<never>,
   ruleImpact as JobDefinition<never>,
+  commonRead as JobDefinition<never>,
+  commonApply as JobDefinition<never>,
+  commonWatch as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;

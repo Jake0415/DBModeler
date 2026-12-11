@@ -79,7 +79,7 @@ function SysItems({ cur, close }: { cur: string | null; close: () => void }) {
 
 const here = (pathname: string, to: string) => (pathname === to ? { className: 'on', 'aria-current': 'page' as const } : {});
 /** 폭을 조절할 수 있는 화면(목업 tresize — 모델 계열) */
-const MODEL_FAMILY = ['/model', '/standardize', '/ddl', '/outputs', '/import', '/import-excel'];
+const MODEL_FAMILY = ['/model', '/standardize', '/term-wizard','/ddl', '/outputs', '/import', '/import-excel'];
 /** 접힌 레일의 영역 글자 — 앞 두 글자 */
 const abbr2 = (name: string): string => [...name.replace(/\s/g, '')].slice(0, 2).join('');
 

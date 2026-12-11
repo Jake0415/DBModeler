@@ -117,6 +117,21 @@ async function reject(p: Page, id: string, why: string) {
   const r = await p.request.post(`/api/v1/approvals/${id}/reject`, { headers: { 'if-match': verOf(d) }, data: { why } });
   expect(r.status(), await r.text()).toBe(200);
 }
+/**
+ * 지금까지의 내 반려 항목을 이 브라우저가 이미 돌려받은 것으로 둔다(T-P3-049) — 시험마다 새 브라우저라, 준비로 만든 반려 문서의 항목이
+ * 사전 화면을 열 때마다 바구니로 돌아와(BH-approvals-127 — 제품 동작 그대로) 바구니 수를 세는 시험에 섞인다.
+ */
+async function markReturned(p: Page, uid: string) {
+  const r = await p.request.get('/api/v1/approvals?box=mine&type=dict&limit=200');
+  expect(r.status(), await r.text()).toBe(200);
+  const marks: Record<string, { rev: number; keys: string[] }> = {};
+  for (const { id } of ((await r.json()) as { items: Array<{ id: string }> }).items) {
+    const d = (await docOf(p, id)) as unknown as { rev: number; step: string; items: Array<{ key: string; status: string }> };
+    const keys = d.items.filter((x) => d.step === 'rejected' || x.status === 'rejected').map((x) => x.key);
+    if (keys.length) marks[id] = { rev: d.rev, keys };
+  }
+  await p.evaluate(([k, v]) => localStorage.setItem(k!, v!), [`neodb-basket-restored:${uid}`, JSON.stringify(marks)]);
+}
 async function findId(p: Page, kind: string, name: string): Promise<string> {
   const r = await p.request.get(`/api/v1/dictionary/search?q=${encodeURIComponent(name)}`);
   expect(r.status()).toBe(200);
@@ -1138,6 +1153,7 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
 
   test.beforeEach(async ({ page, accountAuth }) => {
     await loginAs(page, accountAuth, 'tmod');
+    await markReturned(page, 'tmod');
   });
 
   test('[BH-dictionary-130] 같은 이름이 기관 사전에 있으면 ‘이미 기관 사전에 있습니다({ID}) — [변경 담기]를 쓰세요’', async ({ page }) => {
@@ -1466,6 +1482,7 @@ test.describe('시스템 전용 적용 범위 · DBMS 전용 타입(tadm이 Orac
 
   test.beforeEach(async ({ page, accountAuth }) => {
     await loginAs(page, accountAuth, 'tmod');
+    await markReturned(page, 'tmod');
     await openPanel(page);
   });
 

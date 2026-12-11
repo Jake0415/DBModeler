@@ -9,6 +9,7 @@ import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.
 import { DICT_PUBLISH_SCHEMAS } from '../dict/dict-publish-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { DICT_BATCH_SCHEMAS } from '../dict-batch/dict-batch-contract.js';
+import { COMMON_EDITIONS_SCHEMAS } from '../common-editions/common-editions-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
 import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
 import { MODEL_P3_SCHEMAS } from '../model-versions/model-p3-contract.js';
@@ -22,6 +23,7 @@ import { TYPES_SCHEMAS } from '../types/types-contract.js';
 import { RULES_SCHEMAS } from '../rules-policy/rules-contract.js';
 import { DOMAIN_GROUPS_SCHEMAS } from '../dict/domain-groups-contract.js';
 import { CODES_SCHEMAS } from '../dict/codes-contract.js';
+import { TERM_WIZARD_SCHEMAS } from '../term-wizard/term-wizard-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -261,6 +263,10 @@ export const SCHEMAS = {
   ...DOMAIN_GROUPS_SCHEMAS,
   // 컬럼 코드 그룹 후보 · 엑셀 왕복 확인(T-P3-902)
   ...CODES_SCHEMAS,
+  // ---- 용어 자동분석(T-P3-602b) — 계약 조각 term-analysis.openapi.json 그대로
+  ...TERM_WIZARD_SCHEMAS,
+  // ---- 공통표준 새 판(T-P3-602a) — 계약 조각 common-editions.openapi.json 그대로(결재의 common 칸은 approvals 조각에)
+  ...COMMON_EDITIONS_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

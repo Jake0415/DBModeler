@@ -148,9 +148,18 @@ export function createIntakeOutboxHandler(o: {
   job: JobDefinition<ReadJobData>;
   /** 사전 엑셀 일괄(T-P3-102) — payload { dictBatchId }는 이 갈래로(같은 topic, 키로 가른다 — 조정자 결정) */
   dict?: (dictBatchId: string) => Promise<unknown>;
+  /** 공통표준 새 판(T-P3-602a) — payload { commonBatchId, rev } = 읽기 · { commonBatchId, run } = 반영 */
+  common?: (p: { commonBatchId: string; rev?: unknown; run?: unknown }) => Promise<unknown>;
 }): OutboxHandler {
   return async (e) => {
-    const p = e.payload as { batchId?: unknown; dictBatchId?: unknown };
+    const p = e.payload as { batchId?: unknown; dictBatchId?: unknown; commonBatchId?: unknown; rev?: unknown; run?: unknown };
+    if (p.commonBatchId !== undefined) {
+      const id = String(p.commonBatchId ?? '');
+      if (!UUID.test(id)) throw new Error(`intake.read payload의 공통표준 묶음 id가 틀렸습니다(${e.bizKey})`);
+      if (!o.common) throw new Error('공통표준 처리기가 연결되지 않았습니다');
+      await o.common({ commonBatchId: id, rev: p.rev, run: p.run });
+      return;
+    }
     if (p.dictBatchId !== undefined) {
       const id = String(p.dictBatchId ?? '');
       if (!UUID.test(id)) throw new Error(`intake.read payload의 사전 일괄 묶음 id가 틀렸습니다(${e.bizKey})`);

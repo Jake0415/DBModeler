@@ -3,15 +3,15 @@
  * 주인은 @neodb/model-doc batch-protocol.ts(공동 편집 — T-P2-503c)다. 503c가 병합되면 그 형(BulkAlignPayload · BatchReply.review · applied)으로 바꾸고 이 파일을 지운다.
  * 모양은 지시서 T-P2-503.md ‘공통 설계’ 그대로 — domain 형과 구조가 같다(StdAlignField · StdAlignValue · JudgeBasis).
  */
-import type { JudgeBasis, StdAlignAction, StdAlignField, StdAlignItemKind, StdAlignValue } from '@neodb/domain';
+import type { JudgeBasis, StdAlignField, StdAlignItemKind, StdAlignValue, StdAlignWizardAction } from '@neodb/domain';
 import type { BatchReply, BatchReviewItem } from '@neodb/model-doc';
 
 export interface BulkAlignItem {
   itemId: string;
   kind: StdAlignItemKind;
   entityId: string;
-  /** domain STD_ALIGN_MODEL_ACTIONS 중 하나 */
-  action: StdAlignAction;
+  /** domain STD_ALIGN_MODEL_ACTIONS 중 하나 또는 name_only(용어 자동분석) */
+  action: StdAlignWizardAction;
   /** pick.was 그대로(alignWatch 키 전부) — collab build가 최신 문서로 다시 견준다(필드 단위 · 최종) */
   was: Partial<Record<StdAlignField, StdAlignValue>>;
   /** alignChanges 결과 fields의 after만(실제로 바뀌는 필드) */

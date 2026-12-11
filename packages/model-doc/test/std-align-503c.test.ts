@@ -167,8 +167,8 @@ describe('[MD-52] bulk 묶음 프로토콜 — payloadOk · parseBatchRequest', 
     expect(parseBatchRequest(req({ payload: payload({ items: Array.from({ length: BULK_ALIGN_MAX_ITEMS }, () => item()) }) }))).not.toBeNull();
   });
 
-  it('상수 — 처리 다섯 · 필드 열하나', () => {
-    expect([...BULK_ALIGN_ACTIONS]).toEqual(['apply_term', 'wait_term', 'relink', 'keep_ex', 'mark_na']);
+  it('상수 — 처리 여섯 · 필드 열하나', () => {
+    expect([...BULK_ALIGN_ACTIONS]).toEqual(['apply_term', 'wait_term', 'relink', 'keep_ex', 'mark_na', 'name_only']);
     expect([...BULK_ALIGN_FIELDS]).toEqual(['name', 'phys', 't', 'len', 'scale', 'domain', 'term', 's', 'doc', 'cand', 'why']);
   });
 });
