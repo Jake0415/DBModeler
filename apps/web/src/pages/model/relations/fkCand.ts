@@ -204,6 +204,34 @@ export function fkCandPlan(items: LiveItems): FkCandPlan {
   return { rels, seeds, miss: [...miss, ...unsure, ...skip], skipped: skip.length, reused: used.size };
 }
 
+/**
+ * 적용 직전 다시 판정 — 해소 창이 열린 동안 후보의 부모 테이블 · 컬럼이 바뀌었으면 그 관계는 뺀다(관계 하나의 후보는 함께).
+ * bad = 뺄 관계 id, miss = 새 이유 목록(바뀐 것이 없으면 계획 그대로).
+ */
+export function recheckCands(items: LiveItems, plan: FkCandPlan): { bad: ReadonlySet<string>; miss: string[] } {
+  const now = fkCandPlan(items);
+  const made = new Set(plan.rels.map((r) => r.id)), madeNow = new Set(now.rels.map((r) => r.id));
+  /** 같은 후보가 지금도 같은 부모 키 · 같은(또는 똑같이 새) 관계로 가나 — 지금 판정의 관계 id */
+  const at = (s: Seed): string | null => {
+    const m = now.seeds.find((n) => n.x?.id === s.x?.id && n.key.id === s.key.id && n.rel.from === s.rel.from && n.rel.to === s.rel.to);
+    return m && (made.has(s.rel.id) ? madeNow.has(m.rel.id) : m.rel.id === s.rel.id) ? m.rel.id : null;
+  };
+  const bad = new Set<string>();
+  for (const id of new Set(plan.seeds.map((s) => s.rel.id))) {
+    const to = plan.seeds.filter((s) => s.rel.id === id).map(at);
+    if (to.includes(null) || new Set(to).size > 1) bad.add(id);
+  }
+  if (!bad.size) return { bad, miss: plan.miss };
+  const miss = [...now.miss];
+  for (const s of plan.seeds) {
+    if (!bad.has(s.rel.id) || !s.x) continue;
+    const e = items.entities.find((y) => y.id === s.rel.to);
+    const who = `${e?.name ?? '(지운 엔터티)'}.${e?.attrs.find((a) => a.id === s.x!.id)?.name ?? s.x.name}`;
+    if (!miss.some((t) => t.startsWith(`${who} — `))) miss.push(`${who} — 창을 연 사이에 후보의 부모 테이블 · 컬럼이 바뀌어 연결하지 않았습니다 — 다시 확인하세요`);
+  }
+  return { bad, miss };
+}
+
 /** 계획 적용 — 관계 만들기 · FK 짝 · 후보 표시 지움을 갱신 하나(되돌리기 한 번)로. 문서와 어긋나면 아무것도 바꾸지 않고 이유 */
 export function applyCands(doc: Y.Doc, rows: PlanRow[], rels: Array<RelationInput & { id: string }>): ApplyResult {
   try {

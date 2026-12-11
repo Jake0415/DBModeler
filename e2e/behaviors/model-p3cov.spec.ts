@@ -7,6 +7,7 @@
 //   이름에 ‘P3COV <RUN>’을 붙인다. DB는 이 파일 시작 때 시드로 다시 만든다(resetScenarioBeforeAll — 끝나면 정리됨).
 // 제품에 그 동작이 없어 실패하는 시험은 단언을 그대로 두고 test.fixme + ‘F-837 제품 결함: …’(D-091 — 단언 약화 금지).
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
 import { addEntity, addRelation, addView, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
@@ -918,7 +919,21 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
     const dl = p.waitForEvent('download');
     await dlg.getByRole('button', { name: '정의 채울 엑셀 받기' }).click();
     // 양식 파일은 CSV(목업 model.html 1432 — ‘…_정의입력_v<버전>.csv’)
-    expect((await dl).suggestedFilename()).toMatch(/_정의입력_v.+\.csv$/);
+    const file = await dl;
+    expect(file.suggestedFilename()).toMatch(/_정의입력_v.+\.csv$/);
+    // 내용 — 머리글 + 엔터티(속성 칸 빔) · 속성 행. 첫 글자는 엑셀이 UTF-8로 열게 하는 표식
+    const csv = readFileSync(await file.path(), 'utf8');
+    expect(csv.charCodeAt(0), 'UTF-8 표식').toBe(0xfeff);
+    const lines = csv.slice(1).split('\r\n');
+    expect(lines[0]).toBe('엔터티명,속성명,정의');
+    expect(lines.slice(1).sort()).toEqual(
+      [
+        'BK고객,,BK 고객 정보를 관리한다', 'BK고객,BK고객번호,BK고객번호을 나타내는 값입니다',
+        'BK주문,,BK 주문 정보를 관리한다', 'BK주문,BK주문번호,BK주문번호을 나타내는 값입니다',
+        'BK배송,,BK 배송을 관리한다', 'BK배송,BK배송번호,', 'BK배송,BK고객번호,', 'BK배송,없는부모번호,',
+        'BK반품,,BK 반품을 관리한다', 'BK반품,BK반품번호,BK반품번호을 나타내는 값입니다', 'BK반품,BK고객번호,BK고객번호을 나타내는 값입니다',
+      ].sort(),
+    );
     await expect(dlg).toContainText(/— \d+행을 받았습니다/);
   });
 

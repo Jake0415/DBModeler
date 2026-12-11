@@ -163,7 +163,12 @@ describe('FK 타입 맞춤 · 정의 저장', () => {
     const doc = docOf();
     let n = 0;
     doc.on('update', () => n++);
-    expect(saveDescs(doc, [{ e: 'e-ord', ai: null, v: '주문 기본' }, { e: 'e-cust', ai: 'a-cnm', v: '고객 이름' }, { e: 'gone', ai: null, v: 'x' }])).toBe(2);
+    const was = (e: string, ai: string) => liveItems(doc).entities.find((x) => x.id === e)!.attrs.find((a) => a.id === ai)!.desc;
+    // 본 값(was)과 다른 칸 · 없어진 칸은 쓰지 않고 돌려준다
+    expect(saveDescs(doc, [{ e: 'e-ord', ai: null, v: '주문 기본', was: '' }, { e: 'e-cust', ai: 'a-cnm', v: '고객 이름', was: was('e-cust', 'a-cnm') }, { e: 'e-cust', ai: null, v: '덮기', was: '예전 값' }, { e: 'gone', ai: null, v: 'x', was: '' }])).toEqual({
+      n: 2,
+      moved: [{ e: 'e-cust', ai: null, now: '고객 기본' }, { e: 'gone', ai: null, now: null }],
+    });
     expect(n).toBe(1);
     const it0 = liveItems(doc);
     expect(it0.entities.find((e) => e.id === 'e-ord')!.desc).toBe('주문 기본');
@@ -181,7 +186,7 @@ describe('정의 · 설명 표(붙여 넣기 · 양식)', () => {
     const L: DefTarget[] = [{ e: 'e-ord', ai: null }, { e: 'e-cust', ai: 'a-cnm' }];
     const r = matchRows([['엔터티명', '속성명', '정의'], ['주문', '', '주문 기본'], ['고객', '고객번호', '번호'], ['없음', '', 'x'], ['상품', '', '가'], ['상품', '', '나'], ['고객', '고객명', '']], items, L);
     expect(r.values).toEqual({ 0: '주문 기본' });
-    expect(r.extra).toEqual([{ e: 'e-cust', ai: 'a-cno', v: '번호' }]);
+    expect(r.extra).toEqual([{ e: 'e-cust', ai: 'a-cno', v: '번호', was: '' }]);
     expect(r.msg).toBe('올린 파일에서 정의 2건을 읽었습니다(목록 밖 1건 포함) · 못 찾은 행 3건: 없음, 상품(입력 중복), 상품(입력 중복) — [저장]하면 반영됩니다');
     const csv = defCsv(items);
     expect(csv.rows).toBe(8);
@@ -193,11 +198,11 @@ describe('엑셀 논리명 · 설명 불일치', () => {
   const doc = () => docOf({ entities: [ent('a', '고객', 'CUST', [], { xDiff: { n: ['거래처'], d: ['새 설명'] } }), ent('b', '거래처', 'BCNC', [])], relations: [], memos: [], views: [] });
   it('[BH-model-481] 고른 값이 새 위반을 만들면 막고, 아니면 이름 · 설명을 바꾸고 표시를 지운다(갱신 한 번)', () => {
     const d = doc();
-    expect(xdiffBad(liveItems(d), [{ e: 'a', name: '거래처', desc: '' }])).toContain('이 값으로는 정리할 수 없습니다 — 같은 이름의 엔터티가 이 영역에 또 있음');
-    expect(xdiffBad(liveItems(d), [{ e: 'a', name: '고객', desc: '새 설명' }])).toBeNull();
+    expect(xdiffBad(liveItems(d), [{ e: 'a', name: '거래처', seen: [] }])).toContain('이 값으로는 정리할 수 없습니다 — 같은 이름의 엔터티가 이 영역에 또 있음');
+    expect(xdiffBad(liveItems(d), [{ e: 'a', desc: '새 설명', seen: [] }])).toBeNull();
     let n = 0;
     d.on('update', () => n++);
-    expect(applyXdiff(d, [{ e: 'a', name: '고객', desc: '새 설명' }])).toBe(1);
+    expect(applyXdiff(d, [{ e: 'a', desc: '새 설명', seen: [] }])).toBe(1);
     expect(n).toBe(1);
     expect(liveItems(d).entities.find((e) => e.id === 'a')).toMatchObject({ desc: '새 설명' });
     expect(liveItems(d).entities.find((e) => e.id === 'a')!.xDiff).toBeUndefined();

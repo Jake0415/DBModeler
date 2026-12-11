@@ -9,7 +9,8 @@ export interface DefTarget {
   e: string;
   ai: string | null;
 }
-export type DefValue = DefTarget & { v: string };
+/** v = 적은 값 · was = 사용자가 본 값(창을 연 때 · 파일을 올린 때) — 저장 직전 지금 값과 다르면 덮지 않는다 */
+export type DefValue = DefTarget & { v: string; was: string };
 
 /** 엑셀이 UTF-8로 열게 하는 표식 */
 const BOM = String.fromCharCode(0xfeff);
@@ -107,7 +108,7 @@ export function matchRows(rows: readonly string[][], items: ModelCheckItems, L: 
     }
     const ai = a?.id ?? null, i = L.findIndex((x) => x.e === e.id && x.ai === ai);
     if (i >= 0) values[i] = v;
-    else if (v !== (a ?? e).desc) extra.push({ e: e.id, ai, v });
+    else if (v !== (a ?? e).desc) extra.push({ e: e.id, ai, v, was: (a ?? e).desc });
     hit++;
   });
   const msg = `${from} 정의 ${hit}건을 읽었습니다${extra.length ? `(목록 밖 ${extra.length}건 포함)` : ''}${miss.length ? ` · 못 찾은 행 ${miss.length}건: ${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' …' : ''}` : ''}${nlNote(nl)} — [저장]하면 반영됩니다`;

@@ -53,6 +53,10 @@ export interface ConfirmEditHost {
   writable(): boolean;
   /** 실행 취소 단추가 붙은 편집 토스트(406 edited) */
   edited(text: string): void;
+  /** 이 영역에 model.edit이 있나 — false(담당 시스템 밖 · 사용 중지 · 권한 회수)면 ‘한 번에 처리’를 숨긴다. 검토 중 · 확정은 true(흐리게 + 이유) */
+  canEditArea?: boolean;
+  /** 되돌리기 · 다시 실행한 횟수 — 바뀌면 ‘처리하지 못한 FK 후보’ 목록을 비운다(목업 undo · redoFn의 mcBulk = []) */
+  undoSeq?: number;
 }
 
 export interface ModelConfirmHost {

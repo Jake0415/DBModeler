@@ -7,8 +7,14 @@ import type { XdiffPick } from './xdiff';
 /** 지금 값 + 엑셀의 다른 값(같은 값은 한 번) */
 const optionsOf = (cur: string, alts: readonly string[]) => [cur, ...alts.filter((v) => v !== cur)];
 
-export function XdiffDialog(p: { rows: readonly EntitySnap[]; onClose(): void; /** 막는 문구 — 정리했으면 null */ onSave(plan: XdiffPick[]): string | null }) {
-  const [rows] = useState(() => [...p.rows]);
+/** 막은 이유 — rows = 다시 고를 행(동료가 그사이 바꿈) */
+export interface XdiffBlocked {
+  msg: string;
+  rows?: EntitySnap[];
+}
+
+export function XdiffDialog(p: { rows: readonly EntitySnap[]; onClose(): void; /** 다 정리했거나 쓸 수 없으면 null */ onSave(plan: XdiffPick[]): XdiffBlocked | null }) {
+  const [rows, setRows] = useState(() => [...p.rows]);
   const [sel, setSel] = useState<Record<string, number>>({});
   const [msg, setMsg] = useState('');
   const field = (e: EntitySnap, f: 'n' | 'd', cur: string, label: string) => {
@@ -30,14 +36,33 @@ export function XdiffDialog(p: { rows: readonly EntitySnap[]; onClose(): void; /
     );
   };
   const save = () => {
-    const plan = rows.map((e) => {
-      const at = (f: 'n' | 'd', cur: string) => optionsOf(cur, e.xDiff?.[f] ?? [])[sel[`${e.id}-${f}`] ?? 0] ?? cur;
+    const plan = rows.map((e): XdiffPick => {
+      // ‘지금 값’(0번)을 그대로 둔 칸은 쓰지 않는다 — 고른 칸만
+      const at = (f: 'n' | 'd', cur: string) => {
+        const j = sel[`${e.id}-${f}`] ?? 0;
+        return j ? optionsOf(cur, e.xDiff?.[f] ?? [])[j] : undefined;
+      };
+      const n = at('n', e.name), desc = at('d', e.desc);
       // 빈 논리명은 물리명으로(가져오기와 같은 규칙)
-      const name = at('n', e.name).trim() || (e.phys && e.phys !== '—' ? e.phys : e.name);
-      return { e: e.id, name, desc: at('d', e.desc) };
+      const name = n === undefined ? undefined : n.trim() || (e.phys && e.phys !== '—' ? e.phys : e.name);
+      return {
+        e: e.id,
+        ...(name === undefined ? {} : { name }),
+        ...(desc === undefined ? {} : { desc }),
+        seen: [
+          ...(e.xDiff?.n.length ? [{ e: e.id, ai: null, f: 'name' as const, was: e.name }] : []),
+          ...(e.xDiff?.d.length ? [{ e: e.id, ai: null, f: 'desc' as const, was: e.desc }] : []),
+        ],
+      };
     });
-    const bad = p.onSave(plan);
-    if (bad) setMsg(bad);
+    const r = p.onSave(plan);
+    if (!r) return;
+    if (r.rows) {
+      // 남은 행 = 동료가 바꾼 행 — 지금 값으로 다시 그리고 처음부터 고르게
+      setRows(r.rows);
+      setSel({});
+    }
+    setMsg(r.msg);
   };
   return (
     <Dialog

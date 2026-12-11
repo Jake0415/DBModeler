@@ -35,6 +35,8 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
   const headRef = useRef<HTMLHeadingElement>(null);
   const h = ctl.host;
   const edit = h.edit ?? null;
+  const undoSeq = edit?.undoSeq ?? 0;
+  useEffect(() => setMiss([]), [undoSeq]);
   const items = ctl.items;
   const c = items ? checkCounts(items) : null;
   const sOf = stdOfDoc(h.items);

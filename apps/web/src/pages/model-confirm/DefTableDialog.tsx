@@ -7,11 +7,12 @@ import type { ModelCheckItem } from '@neodb/domain';
 import { Dialog } from '../../shell/Dialog';
 import { useToast } from '../../shell/Toast';
 import { NL_MSG, csvRows, defCsv, fillColumn, matchRows, type DefValue } from './defTable';
+import type { DescMoved } from './checkWrites';
 import type { ModelCheckItems } from './modelCheckPort';
 
 const HELP = '받은 파일(엔터티명 · 속성명 · 정의)의 정의 칸만 채워 다시 올립니다 — 이름으로 짝짓고, 다른 칸은 읽지 않습니다.';
 
-export function DefTableDialog(p: { rows: readonly ModelCheckItem[]; items: ModelCheckItems; fileName: string; onClose(): void; onSave(list: DefValue[]): void }) {
+export function DefTableDialog(p: { rows: readonly ModelCheckItem[]; items: ModelCheckItems; fileName: string; onClose(): void; /** 저장 — 동료가 그사이 바꿔 저장하지 않은 칸(없으면 부르는 쪽이 창을 닫는다) · 쓸 수 없으면 null */ onSave(list: DefValue[]): DescMoved[] | null }) {
   const toast = useToast();
   // 창을 연 때의 목록 — 편집하는 동안 남이 고쳐도 칸 자리가 바뀌지 않게
   const [rows] = useState(() => p.rows.map((x) => ({ ...x, e: x.e!, ai: x.ai ?? null })));
@@ -19,7 +20,10 @@ export function DefTableDialog(p: { rows: readonly ModelCheckItem[]; items: Mode
     const ent = p.items.entities.find((x) => x.id === e);
     return (ai ? ent?.attrs.find((a) => a.id === ai)?.desc : ent?.desc) ?? '';
   };
-  const [first] = useState(() => rows.map((x) => descOf(x.e, x.ai)));
+  /** 사용자가 본 값 — 창을 연 때, 저장이 막힌 칸은 알린 때의 값 */
+  const [first, setFirst] = useState(() => rows.map((x) => descOf(x.e, x.ai)));
+  /** 창을 연 때의 속성 이름 — 그사이 지워진 칸을 알릴 때 */
+  const [names] = useState(() => new Map(p.items.entities.flatMap((x) => x.attrs.map((a) => [a.id, a.name] as const))));
   const [values, setValues] = useState(first);
   const [extra, setExtra] = useState<DefValue[]>([]);
   const [msg, setMsg] = useState(HELP);
@@ -64,11 +68,27 @@ export function DefTableDialog(p: { rows: readonly ModelCheckItem[]; items: Mode
   const save = () => {
     const list = rows.flatMap((x, i) => {
       const v = values[i]!.trim();
-      return v && v !== first[i] ? [{ e: x.e, ai: x.ai, v }] : [];
+      return v && v !== first[i] ? [{ e: x.e, ai: x.ai, v, was: first[i]! }] : [];
     });
     const all = [...list, ...extra];
     if (!all.length) return setMsg('바뀐 칸이 없습니다');
-    p.onSave(all);
+    const moved = p.onSave(all);
+    if (!moved?.length) return;
+    // 동료가 바꾼 칸만 남긴다 — 저장한 칸은 본 값 = 저장한 값, 남은 칸은 본 값 = 지금 값, 지워진 칸은 뺀다
+    const at = (x: { e: string; ai: string | null }) => moved.find((m) => m.e === x.e && m.ai === x.ai);
+    const seen = rows.map((x, i) => {
+      const m = at(x);
+      return m ? (m.now ?? values[i]!.trim()) : list.some((y) => y.e === x.e && y.ai === x.ai) ? values[i]!.trim() : first[i]!;
+    });
+    setFirst(seen);
+    setExtra((xs) => xs.flatMap((x) => (at(x)?.now != null ? [{ ...x, was: at(x)!.now! }] : [])));
+    const label = (m: DescMoved) => {
+      const r = rows.find((x) => x.e === m.e && x.ai === m.ai);
+      const ent = p.items.entities.find((x) => x.id === m.e);
+      const en = r?.en ?? ent?.name ?? '', an = m.ai ? (r?.a ?? ent?.attrs.find((a) => a.id === m.ai)?.name ?? names.get(m.ai) ?? '') : '';
+      return `${an ? `${en}.${an}` : en}(${m.now === null ? '지워짐' : `지금 ‘${m.now || '비어 있음'}’`})`;
+    };
+    setMsg(`그사이 다른 사람이 바꾼 ${moved.length}칸은 저장하지 않았습니다 — ${moved.slice(0, 3).map(label).join(', ')}${moved.length > 3 ? ' …' : ''}. 확인하고 다시 저장하면 입력한 값으로 바뀝니다`);
   };
   return (
     <Dialog

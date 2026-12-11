@@ -8,8 +8,8 @@ import { deleteKeyAttr, dropPlain, kidsNote, pkKids, pkOff, pkOn, pkSeeds, type 
 import { gateA } from '../phys/gateA';
 import { fkNameOf, modeKey, physFkMissing, type Mode, type PhysCtx } from '../phys/physView';
 import type { ModelCtx } from '../registry';
-import { applyCands, fkCandPlan } from './fkCand';
-import { createOpts, createdToast, issueText, needRows, planFk, relationCreate, statsOf, toFkPlan, type PlanRow, type RelType } from './relOps';
+import { applyCands, fkCandPlan, recheckCands } from './fkCand';
+import { createOpts, createdToast, issueText, needRows, planFk, rebaseSeeds, relationCreate, statsOf, toFkPlan, type PlanRow, type RelType } from './relOps';
 import { XOR_BAD, XOR_HINT, XOR_NEXT, XOR_OFF, canXor, groupXor, ungroupXor } from './relEdits';
 import { relState, setRel, type DupSpec } from './relStore';
 
@@ -150,13 +150,13 @@ export function makeFk(ctx: ModelCtx, rid: string) {
 export function makeCandRels(ctx: ModelCtx, o: { onMiss(list: string[]): void; focus(): void }) {
   if (!ctx.actions.guard()) return;
   const plan = fkCandPlan(liveItems(ctx.doc));
-  const { miss } = plan;
-  o.onMiss(miss);
+  o.onMiss(plan.miss);
   const skipped = plan.skipped ? `(이미 짝이 있어 건너뜀 ${plan.skipped}건 포함)` : '';
-  if (!plan.seeds.length) {
+  const none = (miss: string[]) => {
     o.focus();
-    return ctx.actions.toast(miss.length ? `관계를 만들 수 있는 FK 후보가 없습니다 — ${miss.length}건을 처리하지 못했습니다${skipped} — 구조 묶음의 이유 목록` : 'FK 후보가 없습니다', 'info');
-  }
+    ctx.actions.toast(miss.length ? `관계를 만들 수 있는 FK 후보가 없습니다 — ${miss.length}건을 처리하지 못했습니다${skipped} — 구조 묶음의 이유 목록` : 'FK 후보가 없습니다', 'info');
+  };
+  if (!plan.seeds.length) return none(plan.miss);
   startDup(ctx, {
     seeds: plan.seeds,
     opts: { rels: plan.rels.map((r) => ({ ...r, kind: 'nonid' as const, fk: [] })) },
@@ -166,14 +166,29 @@ export function makeCandRels(ctx: ModelCtx, o: { onMiss(list: string[]): void; f
     cancelLabel: '관계 만들기 취소',
     cancelMsg: '관계를 만들지 않았습니다 — 모델은 그대로입니다',
     cancel: o.focus,
-    done: (rows) => {
+    done: (asked) => {
       if (!ctx.actions.guard()) return null;
-      if (relMoved(ctx, rows, new Set(plan.rels.map((r) => r.id)))) return void ctx.actions.toast(REL_MOVED, 'danger'), null;
-      const res = applyCands(ctx.doc, rows, plan.rels);
+      // 창이 열린 동안 후보의 부모 테이블 · 컬럼이 바뀌었으면 그 후보는 빼고 이유를 남긴다
+      const items = liveItems(ctx.doc), { bad, miss } = recheckCands(items, plan);
+      const rels = plan.rels.filter((r) => !bad.has(r.id));
+      let rows = asked;
+      if (bad.size) {
+        o.onMiss(miss);
+        const seeds = plan.seeds.filter((s) => !bad.has(s.rel.id));
+        if (!seeds.length) return none(miss), null;
+        // 남은 후보만 다시 계획 — 사용자가 고른 답은 그대로. 새로 물을 것이 생기면 쓰지 않는다
+        const ch = new Map(asked.flatMap((w) => (w.choice === 'auto' ? [] : [[w.key, { choice: w.choice, newN: w.newN }] as const])));
+        const p = planFk(items, rebaseSeeds(items, seeds), ch, { rels: rels.map((r) => ({ ...r, kind: 'nonid' as const, fk: [] })) });
+        if (p.fail || needRows(p.rows).some((w) => w.err || !asked.some((y) => y.key === w.key))) return void ctx.actions.toast(REL_MOVED, 'danger'), null;
+        rows = p.rows;
+      }
+      if (relMoved(ctx, rows, new Set(rels.map((r) => r.id)))) return void ctx.actions.toast(REL_MOVED, 'danger'), null;
+      const res = applyCands(ctx.doc, rows, rels);
       if (!res.ok) return res.issues;
       o.focus();
       const st = statsOf(rows), made = st.neu + st.auto;
-      ctx.actions.edited(`FK 후보 ${st.use}건을 FK로 지정했습니다 — 관계 ${plan.rels.length}개 새로${plan.reused ? ` · 기존 관계 ${plan.reused}개에 연결` : ''}${made ? ` · 새 컬럼 ${made}개` : ''}${miss.length ? ` · ${miss.length}건은 처리하지 못했습니다${skipped} — 이유 목록` : ''}`);
+      const reused = bad.size ? new Set(plan.seeds.map((s) => s.rel.id).filter((id) => !bad.has(id) && !rels.some((r) => r.id === id))).size : plan.reused;
+      ctx.actions.edited(`FK 후보 ${st.use}건을 FK로 지정했습니다 — 관계 ${rels.length}개 새로${reused ? ` · 기존 관계 ${reused}개에 연결` : ''}${made ? ` · 새 컬럼 ${made}개` : ''}${miss.length ? ` · ${miss.length}건은 처리하지 못했습니다${skipped} — 이유 목록` : ''}`);
       return null;
     },
   });

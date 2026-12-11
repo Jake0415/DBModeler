@@ -9,13 +9,13 @@ import { useToast } from '../../shell/Toast';
 import { makeCandRels } from '../model/relations/flows';
 import { live } from '../model/relations/relStore';
 import { isDefItem } from './checkView';
-import { fixFkTypes, saveDescs } from './checkWrites';
+import { fixFkTypes, saveDescs, type DescMoved } from './checkWrites';
 import { DefTableDialog } from './DefTableDialog';
 import type { DefValue } from './defTable';
 import { checkCounts, modelCheck } from './modelCheckPort';
 import type { ConfirmCtl } from './useConfirmCtl';
-import { applyXdiff, xdiffBad, type XdiffPick } from './xdiff';
-import { XdiffDialog } from './XdiffDialog';
+import { applyXdiff, xdiffBad, xdiffMoved, type XdiffPick } from './xdiff';
+import { XdiffDialog, type XdiffBlocked } from './XdiffDialog';
 
 type Kind = 'fk' | 'type' | 'def' | 'xdiff';
 
@@ -23,7 +23,8 @@ export function BulkBar({ ctl, grp, items, miss, onMiss, focus }: { ctl: Confirm
   const toast = useToast();
   const [open, setOpen] = useState<'def' | 'xdiff' | null>(null);
   const h = ctl.host, edit = h.edit ?? null;
-  if (!edit || h.demo || (grp !== 'struct' && grp !== 'name')) return null;
+  // 이 영역에 model.edit이 없으면(역할 없음 · 담당 시스템 밖 · 사용 중지) 그리지 않는다(목업 308 · 1333 · 1334 viewOnly)
+  if (!edit || edit.canEditArea === false || h.demo || (grp !== 'struct' && grp !== 'name')) return null;
   const state = ctl.cur?.state;
   const why = edit.writable() ? '' : state === 'review' ? '검토 중이라 지금은 처리할 수 없습니다' : state === 'confirmed' ? '확정본입니다 — 다음 작업 버전에서 처리합니다' : '지금은 이 영역을 편집할 수 없습니다';
   const of = (code: string) => items.filter((x) => x.code === code);
@@ -45,24 +46,35 @@ export function BulkBar({ ctl, grp, items, miss, onMiss, focus }: { ctl: Confirm
     edit.edited(`FK ${n}개의 타입 · 길이 · 도메인을 부모 키에 맞췄습니다`);
   };
   const close = () => setOpen(null);
-  const saveDefs = (list: DefValue[]) => {
-    if (!edit.guard()) return;
-    const n = saveDescs(edit.doc, list);
-    close();
-    if (!n) return toast('바뀐 칸이 없습니다', 'info');
+  const saveDefs = (list: DefValue[]): DescMoved[] | null => {
+    if (!edit.guard()) return null;
+    const { n, moved } = saveDescs(edit.doc, list);
+    // 동료가 그사이 바꾼 칸이 있으면 창을 남긴다(저장한 칸은 저장됨)
+    if (!moved.length) close();
+    if (!n) {
+      if (!moved.length) toast('바뀐 칸이 없습니다', 'info');
+      return moved;
+    }
     // 저장한 문서로 다시 검사한 막음 수 — 표준 항목은 정의와 상관없으니 지금 판정 그대로
     const now = modelCheck({ areaId: h.areaId, ver: h.ver, items: liveItems(edit.doc), judge: null, dbms: h.dbms ?? null }) ?? [];
     const { block } = checkCounts([...(ctl.items ?? []).filter((x) => x.grp === 'std'), ...now.filter((x) => x.grp !== 'std')]);
     edit.edited(`정의 · 설명 ${n}건을 저장했습니다 — 모델 검증 막음 ${block}건 남음`);
-    requestAnimationFrame(focus);
+    if (!moved.length) requestAnimationFrame(focus);
+    return moved;
   };
-  const saveXdiff = (plan: XdiffPick[]): string | null => {
+  const saveXdiff = (plan: XdiffPick[]): XdiffBlocked | null => {
     if (!edit.guard()) return null;
-    const bad = xdiffBad(liveItems(edit.doc), plan);
-    if (bad) return bad;
-    const n = applyXdiff(edit.doc, plan);
-    close();
-    edit.edited(`엑셀 불일치 ${n}건을 고른 값으로 정리했습니다 — 논리명을 바꾼 속성은 표준 상태를 다시 판정했습니다`);
+    const now = liveItems(edit.doc);
+    const moved = new Set(xdiffMoved(now, plan).map((p) => p.e));
+    const ok = plan.filter((p) => !moved.has(p.e));
+    const bad = xdiffBad(now, ok);
+    if (bad) return { msg: bad };
+    const n = ok.length ? applyXdiff(edit.doc, ok) : 0;
+    const rest = now.entities.filter((e) => moved.has(e.id) && e.xDiff);
+    if (!rest.length) close();
+    if (n) edit.edited(`엑셀 불일치 ${n}건을 고른 값으로 정리했습니다 — 논리명을 바꾼 속성은 표준 상태를 다시 판정했습니다`);
+    else if (!rest.length) toast('고르는 동안 다른 사람이 이미 정리했습니다', 'info');
+    if (rest.length) return { rows: rest, msg: `그사이 다른 사람이 바꾼 ${rest.length}건은 정리하지 않았습니다 — 지금 값을 보고 다시 고르세요` };
     requestAnimationFrame(focus);
     return null;
   };

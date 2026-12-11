@@ -9,6 +9,7 @@ import { attrsOf, entitiesMap, liveItems, setAttrStd, transactAtomic } from '@ne
 import type * as Y from 'yjs';
 import { LOCAL } from '../model/collabPort';
 import * as ed from '../model/edits';
+import { fieldNow, movedField } from './fieldEdits';
 import type { ModelCheckItems } from './modelCheckPort';
 
 /** 예외로 둘 속성을 이름으로 다시 찾아 기록 — 쓴 속성 id, 못 찾으면 null */
@@ -25,23 +26,32 @@ export function saveDesc(doc: Y.Doc, entityId: string, attrId: string | null, v:
   return attrId ? ed.setAttr(doc, entityId, attrId, { desc: v }) : ed.setEntityDesc(doc, entityId, v);
 }
 
-/** 정의 · 설명 여러 건을 갱신 하나로([표로 한 번에 입력] — BH-model-485). 그사이 없어진 대상은 건너뛴다. 저장한 수 */
-export function saveDescs(doc: Y.Doc, list: ReadonlyArray<{ e: string; ai: string | null; v: string }>): number {
-  return transactAtomic(
-    doc,
-    (w) => {
-      let n = 0;
-      for (const x of list) {
-        const e = entitiesMap(w).get(x.e);
-        const o = e && !e.get('del') ? (x.ai ? attrsOf(w, x.e)?.get(x.ai) : e) : undefined;
-        if (!o || o.get('del') || o.get('desc') === x.v) continue;
-        o.set('desc', x.v);
-        n++;
-      }
-      return n;
-    },
-    LOCAL,
-  );
+/** 저장하지 않은 칸 — 동료가 그사이 바꿨다(now = 지금 값, 지워졌으면 null) */
+export interface DescMoved {
+  e: string;
+  ai: string | null;
+  now: string | null;
+}
+
+/** 정의 · 설명 여러 건을 갱신 하나로([표로 한 번에 입력] — BH-model-485). 사용자가 본 값(was)과 지금 값이 다르면 쓰지 않고 돌려준다 */
+export function saveDescs(doc: Y.Doc, list: ReadonlyArray<{ e: string; ai: string | null; v: string; was: string }>): { n: number; moved: DescMoved[] } {
+  const items = liveItems(doc);
+  const todo: typeof list[number][] = [], moved: DescMoved[] = [];
+  for (const x of list) {
+    const now = fieldNow(items, { ...x, f: 'desc' });
+    if (now === x.v) continue; // 동료가 같은 값을 적었다
+    if (movedField(items, { ...x, f: 'desc' })) moved.push({ e: x.e, ai: x.ai, now });
+    else todo.push(x);
+  }
+  if (todo.length)
+    transactAtomic(
+      doc,
+      (w) => {
+        for (const x of todo) (x.ai ? attrsOf(w, x.e)?.get(x.ai) : entitiesMap(w).get(x.e))?.set('desc', x.v);
+      },
+      LOCAL,
+    );
+  return { n: todo.length, moved };
 }
 
 /** [부모 키 타입으로 맞추기](BH-model-484) — 검증 항목의 관계가 짝지은 부모 키 그대로(이름으로 다시 찾지 않음). 바꾼 속성 수 */
