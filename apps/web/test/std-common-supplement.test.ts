@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 공통표준 코드값 보완 담기(T-P3-903 · BH-std-common-014 · F-350) — 검사 · 창 · 담은 뒤 새 판 반영 탭(제출은 T-P3-601 뒤)
+// 공통표준 코드값 보완 담기(T-P3-903 · BH-std-common-014 · F-350) — 검사 · 창 · 담은 뒤 새 판 반영 탭(보내기 · 신청은 std-common-new.test.ts)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictItemDetail } from '@neodb/api-client';
@@ -47,7 +47,7 @@ const open = async (id: string, o: { code?: DictItemDetail; doms?: DictItemDetai
 };
 
 describe('화면', () => {
-  it('[BH-std-common-014] tda — [코드값 보완 담기]가 켜져 있고, 담으면 새 판 반영 탭에 보인다. 제출은 아직이라고 알린다', async () => {
+  it('[BH-std-common-014] tda — [코드값 보완 담기]가 켜져 있고, 담으면 새 판 반영 탭에 보인다', async () => {
     const p = await open('tda');
     const b = await p.findByRole('button', { name: /코드값 보완 담기/ });
     expect(b.hasAttribute('disabled')).toBe(false);
@@ -66,7 +66,7 @@ describe('화면', () => {
     fireEvent.click(p.getByRole('button', { name: '새 판 반영 보기' }));
     const band = await screen.findByText(/행정표준코드 원본 보완/);
     expect(band.textContent).toContain('1건(가족관계)');
-    expect(band.textContent).toContain('아직 신청을 올릴 수 없습니다');
+    expect(band.textContent).toContain('같은 신청으로 올라갑니다');
     expect(band.textContent).toContain('이 화면을 떠나면 비워집니다');
     // 다시 열면 담은 값으로
     fireEvent.click(screen.getByRole('tab', { name: /행정표준코드/ }));

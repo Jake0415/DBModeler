@@ -40,6 +40,12 @@ describe('순수 함수', () => {
     expect(restoreCandidates([REJ, PART], 'tmod', { 'REQ-2026-0050': { rev: 3, keys: ['k1', 'k2'] } }, NOW).map((d) => d.id)).toEqual(['REQ-2026-0051']);
     expect(restoreCandidates([{ ...REJ, type: 'model' }], 'tmod', {}, NOW)).toEqual([]);
   });
+  it('공통표준 신청 문서는 반려돼도 바구니(기관 신청)로 돌려받지 않는다(T-P3-604)', () => {
+    const common = { ...REJ, common: { batchId: 'b1', no: 'CE-2026-0001', ver: '2026.05', round: 9, apply: { state: 'none' as const, done: 0, error: null, at: null } } };
+    expect(restoreCandidates([common, PART], 'tmod', {}, NOW).map((d) => d.id)).toEqual(['REQ-2026-0051']);
+    // 항목만 반려된(진행 중) 공통표준 문서도
+    expect(restoreCandidates([{ ...common, step: 'final' as const }], 'tmod', {}, NOW)).toEqual([]);
+  });
   it('[BH-approvals-123][BH-approvals-127] 돌려받을 항목 — 문서 반려는 전부(‘문서 반려 — 의견’), 진행 중은 반려된 항목만 · 이미 담은 key 제외', () => {
     expect(rejectedToReturn(REJ, []).items.map((x) => x.key)).toEqual(['k1', 'k2']);
     expect(rejectedToReturn(REJ, []).why).toBe('문서 반려 — 약어 확인 필요');

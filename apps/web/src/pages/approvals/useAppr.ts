@@ -8,7 +8,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ApiError, ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
 import { useApi, useMeData } from '../../context';
-import type { Box } from './apprRules';
+import { commonBusy, type Box } from './apprRules';
 
 const PAGE = 200;
 /** 유형 · 단계 필터(서버 질의) — 빈 값 = 거르지 않음 */
@@ -70,6 +70,8 @@ export function useDoc(id: string | null) {
   return useQuery<ApprovalDetail | null, ApprError>({
     queryKey: apprKeys.doc(me.id, id ?? ''),
     enabled: !!id,
+    // 공통표준을 반영하는 동안 진행을 다시 읽는다(T-P3-604)
+    refetchInterval: (q) => (commonBusy(q.state.data) ? 5000 : false),
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {

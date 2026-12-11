@@ -3,8 +3,8 @@
  * - 머리 배지 · 현재 판 카드: dictionaryListCommonEditions(edition.ts) · [사전에서 공통 항목 보기] → /dictionary?src=공통
  * - 행정표준코드 목록: dictionarySearchItems(kind=code · src=common · q, 서버 순서 그대로) — 계약 검색 결과에 없는 칸(코드값 수 · 소관기관 · 제정차수 · 연결 용어)은 ‘—’,
  *   소관기관 선택 · 원문 칩은 계약 질의 칸이 없어 만들지 않는다. 코드 상세는 dictionaryGetItem(code) — 코드값 표 · 연결 용어 · 원문 일부 경고
- * - 새 판 반영(dict.common)은 T-P3-604 — 지금은 탭 자리와 담아 둔 코드값 보완(supplement.tsx — BH-std-common-014)만. 신청은 아직 올릴 수 없다
- * - 적재 이력: 판 목록으로(초기 적재 · 보관 판). 주소 tab · q · sel(?code= 별칭)
+ * - 새 판 반영(T-P3-604): NewEditionTab + useNewEdition(탭을 오가도 남게 여기서 든다) + 담아 둔 코드값 보완(supplement.tsx — BH-std-common-014)
+ * - 적재 이력: 공통표준 신청(묶음 목록) + 판 목록(초기 적재 · 보관 판) + 이전 판 보기(EditionDialog). 주소 tab · q · sel(?code= 별칭)
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -12,6 +12,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
+import { useIdentityEpoch } from '../../session/sessionIdentity';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
@@ -22,10 +23,16 @@ import { codeValueRows } from '../dictionary/detail';
 import { DimButton } from '../dictionary/request/RequestPanel';
 import { FIRST_PAGE, PAGE_LIMIT, nextParam, searchQuery, type PageParam } from '../dictionary/cond';
 import { ListError, failText, retryNextPage } from '../dictionary/fail';
-import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd, type StdTab } from './edition';
+import { editionDoc, editionLabel, headBadge, histRows, nextEdition, prevEdition, readStd, writeStd, type StdTab } from './edition';
 import { DictTabs } from '../../shell/PageGuide';
 import { useToast } from '../../shell/Toast';
-import { SUPP_LATER, SupplementDialog, type Supplement } from './supplement';
+import { EditionDialog } from './EditionDialog';
+import { NewEditionTab } from './NewEditionTab';
+import { batchHist, docHref, type Ed } from './newEdition';
+import type { CommonDocRef } from './port';
+import { SupplementDialog, type Supplement } from './supplement';
+import { useNewEdition } from './useNewEdition';
+import './std-common.css';
 
 export const STD_WHAT = '공통표준 · 행정표준코드';
 const COLS = 7;
@@ -51,12 +58,14 @@ export function StdCommonPage() {
   const [sentinel, setSentinel] = useState<HTMLTableRowElement | null>(null);
   const canCommon = canNow(me, 'dict.common', today);
   const toast = useToast();
-  // 담아 둔 코드값 보완 — 화면을 떠나면 비워진다(BH-std-common-027). 계정이 바뀌면 앞 계정의 것을 보이지 않는다
-  const [suppBy, setSuppBy] = useState<{ uid: string; list: Supplement[] }>({ uid: me.id, list: [] });
-  const supps = canCommon && suppBy.uid === me.id ? suppBy.list : [];
+  // 담아 둔 코드값 보완 — 화면을 떠나면 비워진다(BH-std-common-027). 계정이나 그 역할 · 범위가 바뀌면(정체 epoch) 앞의 것을 버린다
+  const who = `${me.id}:${useIdentityEpoch()}`;
+  const [suppBy, setSuppBy] = useState<{ who: string; list: Supplement[] }>({ who, list: [] });
+  const supps = useMemo(() => (canCommon && suppBy.who === who ? suppBy.list : []), [canCommon, suppBy, who]);
+  const [viewEd, setViewEd] = useState<Ed | null>(null);
   const saveSupp = (s: Supplement) => {
-    setSuppBy({ uid: me.id, list: [...supps.filter((x) => x.id !== s.id), s] });
-    toast(`‘${s.name}’ 코드값 ${s.values.length}개를 새 판 반영에 담았습니다 — ${SUPP_LATER}`, 'success', [{ label: '새 판 반영 보기', fn: () => setTab('new') }]);
+    setSuppBy({ who, list: [...supps.filter((x) => x.id !== s.id), s] });
+    toast(`‘${s.name}’ 코드값 ${s.values.length}개를 새 판 반영에 담았습니다 — 일반 바구니가 아니라 공통표준 신청으로 올라갑니다`, 'success', [{ label: '새 판 반영 보기', fn: () => setTab('new') }]);
   };
 
   useEffect(() => {
@@ -150,16 +159,26 @@ export function StdCommonPage() {
   }, [sentinel, hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
 
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
-  for (const e of [list.error, editions.error, detail.error, all.error]) {
+  const edsNow = editions.data?.items ?? [];
+  const nv = useNewEdition({ me, canCommon, seesEnded: canNow(me, 'appr.viewall', today), current: edsNow.find((e) => e.current) ?? edsNow[0], supps, here: here ?? '/std-common' });
+  for (const e of [list.error, editions.error, detail.error, all.error, nv.list.error]) {
     if (!e) continue;
     const r = authRedirect(e.status, e.error, here, { need: DICT_NEED, what: STD_WHAT });
     if (r) return <Navigate to={r.to} replace state={r.state} />;
   }
 
-  const eds = editions.data?.items ?? [];
+  const eds = edsNow;
   const cur = eds.find((e) => e.current) ?? eds[0];
   const prev = prevEdition(eds);
-  const hist = histRows(eds);
+  const submitted = nv.batches.filter((b) => b.status === 'submitted');
+  // 반영한 신청 행이 있는 판은 판 목록에서 한 번 더 그리지 않는다
+  const applied = new Set(submitted.filter((b) => b.apply.state === 'done').map((b) => b.ver));
+  const editionRows = histRows(eds).map((h, i) => ({ ...h, e: eds[i]! })).filter((h) => !(h.e.current && h.kind === '새 판 반영' && applied.has(h.e.ver)));
+  const viewBtn = (e: Ed) => (
+    <button type="button" className="iconbtn u-w-28 u-h-28" aria-label={`${editionLabel(e)} 항목 보기`} title="이 판의 항목 보기" onClick={() => setViewEd({ ver: e.ver, round: e.round })}>
+      <Icon name="list" size={14} />
+    </button>
+  );
   const first = list.data?.pages[0];
   const clear = () => {
     setText('');
@@ -200,10 +219,18 @@ export function StdCommonPage() {
           <tr key={c.id} className={sel === c.id ? 'click sel' : 'click'} data-id={c.id} tabIndex={0} aria-selected={sel === c.id} onClick={() => setSel(c.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(c.id)}>
             <td>
               <b>{c.name}</b>
+              {c.pending ? (
+                <>
+                  {' '}
+                  <span className="badge b-info">신청 중</span>
+                </>
+              ) : null}
             </td>
             <td className="mono">{c.abbr}</td>
             <td className="mono">{c.domainName ?? ''}</td>
-            <td className="num faint">—</td>
+            <td className="num faint">
+              —{supps.some((s) => s.id === c.id) ? <> <span className="badge b-info">보완 담음</span></> : null}
+            </td>
             <td className="faint">—</td>
             <td className="faint">—</td>
             <td className="num faint">—</td>
@@ -231,8 +258,8 @@ export function StdCommonPage() {
 
   const tabs = [
     { id: 'codes', label: `행정표준코드 ${all.data !== undefined ? fmt(all.data) : ''}`.trim() },
-    { id: 'new', label: `새 판 반영 ${supps.length || ''}`.trim() },
-    { id: 'hist', label: `적재 이력 ${hist.length}` },
+    { id: 'new', label: `새 판 반영 ${nv.total !== null ? fmt(nv.total) : supps.length || ''}`.trim() },
+    { id: 'hist', label: `적재 이력 ${submitted.length + editionRows.length}` },
   ];
 
   return (
@@ -271,14 +298,14 @@ export function StdCommonPage() {
               <span className="ed-n">
                 적재 <b>{cur.loadedAt.slice(0, 10)}</b>
               </span>
-              <span className="ed-sub">{prev ? `이전 판 ${editionLabel(prev)}(적재 이력에 보관)` : '행정안전부 배포 원문을 시스템이 적재한 판입니다 · 행정표준코드는 용어 시트의 ‘행정표준코드명’ 열에서 뽑았습니다'}</span>
+              <span className="ed-sub">{prev ? <>이전 판 {editionLabel(prev)}(적재 이력에 보관) · 반영 문서 {editionDoc(cur) ? <Link to={docHref(editionDoc(cur)!)}>{editionDoc(cur)}</Link> : '—'}</> : '행정안전부 배포 원문을 시스템이 적재한 판입니다 · 행정표준코드는 용어 시트의 ‘행정표준코드명’ 열에서 뽑았습니다'}</span>
             </>
           ) : editions.isError ? (
             <span className="caption muted">{failText(editions.error)}</span>
           ) : null}
         </div>
       </div>
-      <div className="scope">
+      <div className="scope std18">
         <TabList scope="sc18" label="공통표준 화면" tabs={tabs} current={tab} onSelect={(t) => setTab(t as StdTab)} />
         {tab === 'codes' ? (
           <TabPanel scope="sc18" id="codes">
@@ -331,28 +358,13 @@ export function StdCommonPage() {
                   </table>
                 </div>
               </div>
-              {sel ? <CodePanel q={detail} canCommon={canCommon} supp={supps.find((s) => s.id === sel)} onSupp={saveSupp} onNew={() => setTab('new')} onClose={() => setSel('')} /> : null}
+              {sel ? <CodePanel q={detail} canCommon={canCommon} openDoc={nv.openDoc} openHidden={nv.openHidden} supp={supps.find((s) => s.id === sel)} onSupp={saveSupp} onNew={() => setTab('new')} onClose={() => setSel('')} /> : null}
             </div>
           </TabPanel>
         ) : null}
         {tab === 'new' ? (
           <TabPanel scope="sc18" id="new" className="sc">
-            <div className="wrap">
-              {!canCommon ? (
-                <div className="banner u-mb-12">
-                  <Icon name="info" size={14} />
-                  <div>공통표준 새 판 신청은 DA · Admin만 작성합니다(지금 {me.name}) — 내용은 읽기만 할 수 있습니다</div>
-                </div>
-              ) : null}
-              {supps.length ? (
-                <div className="banner info u-mb-8">
-                  <Icon name="info" size={14} />
-                  <div className="grow" id="supp-band">
-                    행정표준코드 원본 보완 <b>{supps.length}건</b>({supps.map((s) => s.name).join(', ')})이 담겨 있습니다 — {SUPP_LATER}. 이 화면을 떠나면 비워집니다.
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            <NewEditionTab nv={nv} me={me} canCommon={canCommon} current={cur} supps={supps} />
           </TabPanel>
         ) : null}
         {tab === 'hist' ? (
@@ -372,21 +384,54 @@ export function StdCommonPage() {
                   </tr>
                 </thead>
                 <tbody id="h-rows">
-                  {hist.map((h) => (
-                    <tr key={h.ver}>
-                      <td className="mono">{h.ver}</td>
-                      <td>{h.kind}</td>
-                      <td className="faint">—</td>
-                      <td>
-                        <span className={h.state === '현재 판' ? 'badge b-success' : 'badge'}>{h.state}</span>
-                      </td>
-                      <td className="muted">{h.at}</td>
-                      <td>{h.by}</td>
-                      <td className="wrapc">{h.content}</td>
-                    </tr>
-                  ))}
+                  {submitted.map((b) => {
+                    const h = batchHist(b);
+                    const e = b.apply.state === 'done' ? eds.find((x) => x.ver === b.ver) : undefined;
+                    return (
+                      <tr key={b.id}>
+                        <td className="mono">{h.ver}</td>
+                        <td>{h.kind}</td>
+                        <td className={h.docId ? undefined : 'faint'}>{h.docId ? <Link to={docHref(h.docId)}>{h.docId}</Link> : '—'}</td>
+                        <td>
+                          <span className={`badge ${h.cls}`}>{h.state}</span>
+                        </td>
+                        <td className="muted">{h.at}</td>
+                        <td>{h.by}</td>
+                        <td className="wrapc">
+                          {h.content} {e ? viewBtn(e) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {editionRows.map((h) => {
+                    const next = nextEdition(eds, h.e.ver);
+                    const doc = editionDoc(next ?? undefined);
+                    return (
+                      <tr key={h.ver}>
+                        <td className="mono">{h.ver}</td>
+                        <td>{h.kind}</td>
+                        <td className="faint">—</td>
+                        <td>
+                          <span className={h.state === '현재 판' ? 'badge b-success' : 'badge'}>{h.state}</span>
+                        </td>
+                        <td className="muted">{h.at}</td>
+                        <td>{h.by}</td>
+                        <td className="wrapc">
+                          {h.content}
+                          {next && doc ? (
+                            <>
+                              {' '}
+                              · <Link to={`/dict-history?per=all&q=${encodeURIComponent(doc)}`}>{`다음 판(${next.ver})에서 바뀐 것`}</Link>
+                            </>
+                          ) : null}{' '}
+                          {viewBtn(h.e)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
+              {viewEd ? <EditionDialog ed={viewEd} next={nextEdition(eds, viewEd.ver)} onClose={() => setViewEd(null)} /> : null}
             </div>
           </TabPanel>
         ) : null}
@@ -395,7 +440,7 @@ export function StdCommonPage() {
   );
 }
 
-function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error: ListError | null; refetch: () => unknown }; canCommon: boolean; supp: Supplement | undefined; onSupp: (s: Supplement) => void; onNew: () => void; onClose: () => void }) {
+function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error: ListError | null; refetch: () => unknown }; canCommon: boolean; openDoc: CommonDocRef | null; openHidden: boolean; supp: Supplement | undefined; onSupp: (s: Supplement) => void; onNew: () => void; onClose: () => void }) {
   const c = props.q.data;
   const [svOpen, setSvOpen] = useState(false);
   const close = (
@@ -433,9 +478,9 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
   const partial = !!c.code?.partial;
   const org = c.code?.orgName || '';
   // 공통 항목은 공통표준 신청으로만 바뀌므로 이 코드의 진행 중 신청 = 공통표준 신청(BH-std-common-016).
-  // 다른 항목만 실은 공통표준 신청이 열려 있는지는 아직 알 수 없다 — 그 조회는 T-P3-601 계약 뒤
-  const pend = c.pending[0];
-  const no = pend ? String(pend.docId ?? '') : '';
+  // 다른 항목만 실은 공통표준 신청이 열려 있어도 막는다 — 진행 중인 공통표준 신청은 하나뿐이다(F-1208)
+  const pend = !!c.pending[0] || !!props.openDoc || props.openHidden;
+  const no = String(c.pending[0]?.docId ?? props.openDoc?.id ?? '');
   const inReview = !pend ? null : no ? `공통표준 신청 ${no}가 결재 중이라 새로 담을 수 없습니다` : '다른 공통표준 신청이 결재 중이라 새로 담을 수 없습니다';
   return (
     <aside className="rpanel wide open" id="pn-code" aria-label="행정표준코드 상세">
@@ -477,7 +522,7 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
           <div className="banner info u-mb-12">
             <Icon name="info" size={14} />
             <div className="grow">
-              보완 코드값 {props.supp.values.length}개를 새 판 반영에 담았습니다 — {SUPP_LATER}.
+              보완 코드값 {props.supp.values.length}개를 새 판 반영에 담았습니다 — 신청을 올리면 결재 뒤 반영됩니다.
             </div>
             <button className="btn sm" type="button" id="go-new" onClick={props.onNew}>
               새 판 반영 보기
@@ -509,6 +554,11 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
           <span className="caption muted grow">조회 전용 — 공통표준 보완은 DA · Admin만 담을 수 있습니다</span>
         ) : (
           <>
+            {no ? (
+              <Link className="btn sm" to={docHref(no)}>
+                신청 보기
+              </Link>
+            ) : null}
             <span className="grow" />
             <DimButton id="b-sv" className="btn sm" reason={inReview} onClick={() => setSvOpen(true)}>
               <Icon name="plus" size={12} />

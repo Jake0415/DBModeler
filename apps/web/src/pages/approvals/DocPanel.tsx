@@ -30,6 +30,7 @@ import {
   fmtAt,
   footView,
   isLive,
+  itemTotal,
   lineView,
   newMarks,
   rejTotal,
@@ -47,6 +48,7 @@ import { useApi } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
 import { modelRecheckFails, useDictCheck, type DictCheckView } from './checkPort';
 import { ImpactTab, OP_CLS, OP_NAME, hasImpact } from './impact';
+import { CommonBand } from './common';
 import { DiffDialog } from './model/DiffDialog';
 import { ModelChecksTab, ModelDoneLinks, ModelItemsTab, ModelLinkRow } from './model/ModelDocParts';
 import { SnapItemsTab } from './model/SnapItemsTab';
@@ -924,6 +926,7 @@ export function DocPanel(p: DocPanelProps) {
             </Link>
           </div>
         )}
+        <CommonBand d={d} />
         <Line d={d} />
         <div className="section-t">신청 사유</div>
         <div>{d.why}</div>
@@ -1078,7 +1081,7 @@ export function DocPanel(p: DocPanelProps) {
 /** 승인 · 자기 승인 창 문구에 쓸 단계 글(목업 751줄 — ‘ID · DA (항목 n건 반려 · N건 승인)’) */
 export function selfStepText(d: ApprovalDetail, marks: Marks): string {
   const nm = newMarks(d, marks);
-  const okN = d.items.length - rejTotal(d, marks);
+  const okN = itemTotal(d) - rejTotal(d, marks);
   const role = isLive(d.step) ? STEP_ROLE[d.step] : STEP_NAME[d.step];
   return `${d.id} · ${role}${nm ? ` (항목 ${nm}건 반려 · ${okN}건 승인)` : ''}`;
 }

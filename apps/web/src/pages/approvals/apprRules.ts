@@ -6,7 +6,7 @@
  * 문서별 버튼은 서버 상세의 actions(202가 apprTransition으로 계산)를 그대로 따른다 — 화면에서 전이 판정을 다시 하지 않는다.
  * 역할 판정(대기함 · ‘내 역할로는 조회만 가능’)은 canUser(@neodb/rules) 하나로(session/access canNow).
  */
-import type { ApiError, ApprovalDetail, ApprovalHistoryEntry, ApprovalLineStep, ApprovalStep, ApprovalSummary, Me } from '@neodb/api-client';
+import type { ApiError, ApprovalCommon, ApprovalDetail, ApprovalHistoryEntry, ApprovalLineStep, ApprovalStep, ApprovalSummary, Me } from '@neodb/api-client';
 import { APPR_REASON_MAX, APPR_REASON_MIN, ROLE_NAME, formatMessage } from '@neodb/domain';
 import { canNow } from '../../session/access';
 import { isPwChangeOnly } from '../../session/authError';
@@ -26,8 +26,15 @@ export interface ApprBatchRef {
   sub: { new: number; chg: number; pick: number; conflict: number; unuse: number; hold: number; ex: number };
 }
 export const batchOf = (d: object | null | undefined): ApprBatchRef | null => (d ? ((d as { batch?: ApprBatchRef | null }).batch ?? null) : null);
-/** 보완해서 다시 신청 — 엑셀 일괄 문서는 그 묶음 [이어서 작업](목업 715 · 949줄), 바구니 문서는 사전 redo */
+/* ---------- 공통표준 신청 문서(T-P3-604) ---------- */
+/** 공통표준 신청 문서의 판 · 반영 상태(계약 ApprovalCommon). 다른 문서는 null */
+export const commonOf = (d: object | null | undefined): ApprovalCommon | null => (d as Pick<ApprovalSummary, 'common'> | null | undefined)?.common ?? null;
+/** 승인한 공통표준을 반영하는 중 — 그동안 서버는 이 문서의 처리를 모두 막는다 */
+export const commonBusy = (d: object | null | undefined): boolean => ['queued', 'running'].includes(commonOf(d)?.apply.state ?? '');
+
+/** 보완해서 다시 신청 — 엑셀 일괄 문서는 그 묶음 [이어서 작업](목업 715 · 949줄), 공통표준 문서는 새 판 반영, 바구니 문서는 사전 redo */
 export const dictRedoHref = (d: Pick<ApprovalDetail, 'id'> & object): string => {
+  if (commonOf(d)) return '/std-common?tab=new';
   const b = batchOf(d);
   return b ? `/excel-import?resume=${encodeURIComponent(b.id)}` : `/dictionary?redo=${encodeURIComponent(d.id)}`;
 };
@@ -179,6 +186,8 @@ export function stepTag(d: Pick<ApprovalSummary, 'step' | 'myTurn'>): { cls: str
   if (d.step === 'rejected') return { cls: 'b-danger', label: STEP_NAME.rejected };
   if (d.step === 'withdrawn') return { cls: 'b-end', label: STEP_NAME.withdrawn };
   if (d.step === 'done') return { cls: 'b-success', label: '완료' };
+  if (commonBusy(d)) return { cls: 'b-info', label: '반영 중' };
+  if (commonOf(d)?.apply.state === 'failed') return { cls: 'b-danger', label: '반영 실패' };
   return d.myTurn ? { cls: 'b-info', label: `${STEP_NAME[d.step]} · 내 차례` } : { cls: '', label: STEP_NAME[d.step] };
 }
 
@@ -250,8 +259,10 @@ export type Keeps = Readonly<Record<string, true>>;
 const isRej = (it: ApprovalDetail['items'][number], m: Marks) => it.status === 'rejected' || m[it.key] != null;
 export const rejTotal = (d: ApprovalDetail, m: Marks): number => d.items.filter((it) => isRej(it, m)).length;
 export const newMarks = (d: ApprovalDetail, m: Marks): number => d.items.filter((it) => it.status !== 'rejected' && m[it.key] != null).length;
-/** 모든 항목이 반려(표시)됨 — 문서 반려로 처리(목업 417줄) */
-export const allRejected = (d: ApprovalDetail, m: Marks): boolean => d.type === 'dict' && d.items.length > 0 && rejTotal(d, m) === d.items.length;
+/** 문서의 전체 항목 수 — 공통표준 문서는 상세에 앞 1,000건만 실려 전체 수(n)가 더 클 수 있다(T-P3-604) */
+export const itemTotal = (d: ApprovalDetail): number => (commonOf(d) ? Math.max(d.n ?? 0, d.items.length) : d.items.length);
+/** 모든 항목이 반려(표시)됨 — 문서 반려로 처리(목업 417줄). 실리지 않은 항목이 있으면 전부 반려가 아니다 */
+export const allRejected = (d: ApprovalDetail, m: Marks): boolean => d.type === 'dict' && d.items.length > 0 && rejTotal(d, m) === itemTotal(d);
 /** 항목 key에 기대는 이 문서의 추가 항목(아직 표시 · 반려 · 그대로 둠이 아닌 것) — 계약의 dep(먼저 판정할 항목 이름)으로(목업 depsOf 395줄) */
 export function depsOf(d: ApprovalDetail, key: string, m: Marks, keep: Keeps): ApprovalDetail['items'] {
   const base = d.items.find((x) => x.key === key);
@@ -319,10 +330,12 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
   const canApr = a.approve || noFinal;
   const decide = canApr || a.reject;
   const nm = newMarks(d, m);
-  const okN = d.items.length - rejTotal(d, m);
+  const okN = itemTotal(d) - rejTotal(d, m);
   let right: FootRight;
   const lv = liveLinked(d);
-  if (decide && a.approve && lv.n && confirmsModel(d, mine)) {
+  if (commonBusy(d)) {
+    right = { kind: 'text', text: '승인한 공통표준을 반영 중입니다 — 끝날 때까지 처리할 수 없습니다' };
+  } else if (decide && a.approve && lv.n && confirmsModel(d, mine)) {
     // 모델을 확정하는 단계(최종, 최종 없으면 그 앞 단계) — 연결 용어 신청이 모두 끝나야 한다(BH-approvals-095)
     right = { kind: 'blocked', text: `${lv.ids.join(', ')} 완료 전에는 확정할 수 없습니다`, reject: a.reject ? '반려' : null, approve: mine ? '자기 승인' : '승인', tip: LINK_TIP };
   } else if (decide && allRejected(d, m) && a.reject) {

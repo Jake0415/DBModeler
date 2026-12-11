@@ -1,6 +1,6 @@
 /**
  * 공통표준 · 행정표준코드(SC-18) — 판 표기 · 적재 이력 행 · 주소(tab · q · sel · code). 목업 std-common.html 208줄(drawHead) · 458줄(drawHist) · 472줄(탭).
- * 판 목록은 dictionaryListCommonEditions(최신 판이 먼저, current = true). 새 판 신청 문서 행은 P3(새 판 반영) 몫이라 그리지 않는다.
+ * 판 목록은 dictionaryListCommonEditions(최신 판이 먼저, current = true). 새 판 신청 문서 행은 newEdition.ts batchHist가 만든다.
  */
 import type { CommonEdition } from '@neodb/api-client';
 
@@ -48,7 +48,15 @@ export function histRows(list: readonly CommonEdition[]): HistRow[] {
   });
 }
 
-export type StdTab = 'codes' | 'new' | 'hist';
+/** 이 판을 반영한 결재 문서 — 처음 적재한 판 · 볼 수 없는 문서는 null */
+export const editionDoc = (e: CommonEdition | undefined): string | null => e?.docId ?? null;
+/** 이 판의 다음 판(최신 판이 먼저인 목록) — 지금 판이면 없음 */
+export function nextEdition(list: readonly CommonEdition[], ver: string): CommonEdition | null {
+  const i = list.findIndex((e) => e.ver === ver);
+  return i > 0 ? list[i - 1]! : null;
+}
+
+export type StdTab ='codes' | 'new' | 'hist';
 const TABS: readonly StdTab[] = ['codes', 'new', 'hist'];
 export interface StdState {
   tab: StdTab;
