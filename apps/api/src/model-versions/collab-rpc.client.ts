@@ -15,7 +15,8 @@ import {
 export const COLLAB_RPC = Symbol('COLLAB_RPC');
 
 export class CollabRpcError extends Error {
-  constructor(readonly outcome: CollabRpcOutcome) {
+  /** code = collab이 답한 오류 코드(200 아님 — 예: 500 audit_failed). 본문이 없거나 모양이 다르면 null */
+  constructor(readonly outcome: CollabRpcOutcome, readonly code: string | null = null) {
     super(`collab RPC 실패 — ${outcome.kind === 'refused' ? outcome.reason : outcome.kind === 'http' ? `HTTP ${outcome.status}` : outcome.kind}`);
   }
 }
@@ -81,7 +82,10 @@ export async function postCollabRpc(o: { url: string; secretFile: string; path: 
       body: JSON.stringify(body),
       signal: ac.signal,
     });
-    if (res.status !== 200) throw new CollabRpcError({ kind: 'http', status: res.status });
+    if (res.status !== 200) {
+      const b = (await res.json().catch(() => null)) as { code?: unknown } | null;
+      throw new CollabRpcError({ kind: 'http', status: res.status }, typeof b?.code === 'string' ? b.code : null);
+    }
     try {
       return await res.json();
     } catch {

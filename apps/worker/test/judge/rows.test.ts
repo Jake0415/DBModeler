@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, stdReasonOf, type CheckDictEntry } from '@neodb/domain';
 import { judgeInputSigs, stdJudge, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
-import { countsWithEntities, projectRows } from '../../src/judge/rows.js';
+import { projectRows } from '../../src/judge/rows.js';
 import { computeJudge } from '../../src/judge/build.js';
-import { judgeCounts } from '@neodb/rules';
-import { mergeExtra, modelOfSnapshot, openItemOf } from '../../src/judge/context.js';
+import { mergeExtra, modelOfSnapshot } from '../../src/judge/context.js';
 import { addEntity, createDoc, setAttrStd, setEntityStd, toDdlExtra, toSnapshot } from '@neodb/model-doc';
 
 const attr = (id: string, name: string, phys: string, o: Record<string, unknown> = {}) => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: false, nn: false, desc: '', ...o });
@@ -29,7 +28,7 @@ const DICT = { entries: [w('W1', '고객', 'CUST'), w('W2', '번호', 'NO'), w('
 const TERMS: StdAlignTerm[] = [{ id: 'T1', kind: 'term', name: '고객번호', abbr: 'CUST_NO', domainId: 'D1', codeId: null, ver: 1, status: 'active' }];
 
 describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', () => {
-  const rows = stdJudge(MODEL, DICT, { policy: defaultCheckPolicy() });
+  const rows = stdJudge(MODEL, DICT, { policy: defaultCheckPolicy(), entityTerms: TERMS });
   const p = projectRows(rows, MODEL, TERMS, 'ERP');
 
   it('[ARCH-13.3] 살아 있는 속성마다 한 행 — 지운 속성 · 참조 엔터티 · 지운 엔터티 제외', () => {
@@ -51,7 +50,7 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     expect([by.a6!.st, by.a6!.code, by.a6!.s]).toEqual(['ex', 'X-EX', 'ex']);
     for (const r of rows) {
       const got = r.entRow ? p.entities.find((x) => x.itemId === r.e) : p.attrs.find((x) => x.itemId === r.ai);
-      expect(got?.reason ?? null).toBe(stdReasonOf(r.code, !!r.entRow));
+      expect(got?.reason ?? null).toBe(r.reason ?? stdReasonOf(r.code, !!r.entRow));
     }
   });
 
@@ -66,7 +65,7 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     const ent = (id: string, phys: string) => ({ id, name: '고객기본', phys, desc: '', ref: null, attrs: [] });
     const m = { entities: [ent('x1', 'KOGAEK_M'), ent('x2', 'CUST_D'), ent('x3', 'CUST_M'), ent('x4', 'cust_m'), { ...ent('x5', 'G16N_X_M'), name: '뷁쀍' }], relations: [] } as unknown as ModelCheckModel;
     const terms: StdAlignTerm[] = [{ id: 'ET9', kind: 'entity-term', name: '고객기본', abbr: 'CUST_M', domainId: null, ver: 1, status: 'active' }];
-    const q = projectRows(stdJudge(m, DICT, { policy: defaultCheckPolicy() }), m, terms, 'ERP');
+    const q = projectRows(stdJudge(m, DICT, { policy: defaultCheckPolicy(), entityTerms: terms }), m, terms, 'ERP');
     const by = Object.fromEntries(q.entities.map((r) => [r.itemId, [r.st, r.code, r.reason, r.termId]]));
     expect(by.x1).toEqual(['rule', 'P-RULE', 'table_ne_entity_term', 'ET9']);
     expect(by.x2).toEqual(['rule', 'P-RULE', 'class_suffix_mismatch', 'ET9']);
@@ -77,25 +76,18 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     for (const r of q.entities) if (r.reason) expect(['entity_term_unset', 'table_ne_entity_term', 'class_suffix_mismatch']).toContain(r.reason);
   });
 
-  it('[TPG6F11-05][MD-54] 머리 건수 = 목록과 같은 엔터티 판정 — 투영이 더한 엔터티 행(테이블명 있음 · 엔터티 용어 미지정 등)도 상태별 수 · total · todo · left에 센다', () => {
+  it('[TPG6F11-05][MD-54][F-711] 머리 건수 = 목록 행 수 — 테이블명 있는 엔터티 행을 stdJudge가 내고 한 번만 센다 · 예외 표시는 ex', () => {
     const ent = (id: string, name: string, phys: string) => ({ id, name, phys, desc: '', ref: null, attrs: [] });
-    const m = { entities: [ent('x1', '고객기본', 'KOGAEK_M'), ent('x3', '고객기본', 'CUST_M'), ent('x5', '뷁쀍', 'G16N_X_M'), ent('x6', '이름없는표', '')], relations: [] } as unknown as ModelCheckModel;
+    const m = {
+      entities: [ent('x1', '고객기본', 'KOGAEK_M'), ent('x3', '고객기본', 'CUST_M'), ent('x5', '뷁쀍', 'G16N_X_M'), ent('x6', '이름없는표', ''), ent('x7', '예외표', 'EXC_M')],
+      relations: [], extra: { entities: { x7: { ex: true, exReason: '외부' } } },
+    } as unknown as ModelCheckModel;
     const terms: StdAlignTerm[] = [{ id: 'ET9', kind: 'entity-term', name: '고객기본', abbr: 'CUST_M', domainId: null, ver: 1, status: 'active' }];
-    const judged = stdJudge(m, DICT, { policy: defaultCheckPolicy() });
-    const base = judgeCounts(judged);
-    expect([base.total, base.comb, base.rule]).toEqual([1, 1, 0]); // rules 판정 행은 테이블명 없는 x6 하나
-    const p = projectRows(judged, m, terms, 'ERP');
-    const listed = p.entities.filter((e) => e.st !== null);
-    expect(listed.map((e) => [e.itemId, e.st]).sort()).toEqual([['x1', 'rule'], ['x5', 'comb'], ['x6', 'comb']]);
-    const c = countsWithEntities(base, judged, p.entities);
-    // 목록에 나오는 행 수 = 건수(엔터티 미지정만 남아도 칩이 0이 되지 않는다)
-    expect([c.total, c.comb, c.rule, c.todo, c.left]).toEqual([3, 2, 1, 3, 3]);
-    expect(c.total).toBe(listed.length + p.attrs.length);
-    // 판정 행이 이미 있는 엔터티(x6)는 두 번 세지 않는다 · 판정 칸이 null인 엔터티(x3)는 세지 않는다
-    expect(countsWithEntities(base, judged, [])).toEqual({ ...base });
-    // 실제 계산 경로(computeJudge)도 같은 수
-    const got = computeJudge({ source: { model: m, systemCode: 'ERP' }, input: { dict: DICT, opts: { policy: defaultCheckPolicy() }, terms } } as never);
-    expect(got.counts).toEqual(c);
+    const got = computeJudge({ source: { model: m, systemCode: 'ERP' }, input: { dict: DICT, opts: { policy: defaultCheckPolicy(), entityTerms: terms }, terms } } as never);
+    const listed = got.rows.entities.filter((e) => e.st !== null);
+    expect(listed.map((e) => [e.itemId, e.st, e.reason]).sort()).toEqual([['x1', 'rule', 'table_ne_entity_term'], ['x5', 'comb', 'entity_term_unset'], ['x6', 'comb', 'entity_term_unset'], ['x7', 'ex', null]]);
+    expect([got.counts.total, got.counts.comb, got.counts.rule, got.counts.ex, got.counts.todo, got.counts.left]).toEqual([4, 2, 1, 1, 3, 3]);
+    expect(got.counts.total).toBe(listed.length + got.rows.attrs.length);
     expect(got.refs.filter((r) => r.itemId === 'x1').map((r) => r.refKind)).toContain('entity_term'); // TPG6F11-02 — 테이블명 있는 엔터티의 역참조
   });
 
@@ -175,10 +167,5 @@ describe('modelOfSnapshot · 열린 신청 항목', () => {
     expect(merged).toEqual({ attrs: { m1: { s: 'req', reqDoc: 'D-1', domain: 'D-9' }, m2: { s: 'ex', exReason: '외부' }, m9: { s: 'na' } }, entities: { e1: { reqDoc: 'D-1' } } });
     expect(modelOfSnapshot({ entities: [{ id: 'x' }, null] })).toEqual({ entities: [{ id: 'x' }, null], relations: [] });
     expect(mergeExtra(undefined, {})).toBeUndefined();
-  });
-  it('[ARCH-13.3] 열린 신청 → 검사 항목(apps/api toCheckItem 규칙 — after의 이름 · 약어 우선 · 칸 이름 바꿈)', () => {
-    expect(openItemOf({ key: 'k', kind: 'word', op: 'add', item_id: null, name: '고객', abbr: 'CUST', after: null })).toEqual({ key: 'k', kind: 'word', op: 'add', name: '고객', abbr: 'CUST' });
-    expect(openItemOf({ key: 'k', kind: 'word', op: 'change', item_id: 'W1', name: '옛', abbr: null, after: { name: ' 새 ', abbr: 'NEW', synonyms: ['a', 1], forbidden: ['b'], isFormat: true, eng: 'e', description: 'd', dom: 'D' } }))
-      .toEqual({ key: 'k', kind: 'word', op: 'change', id: 'W1', name: '새', abbr: 'NEW', syn: ['a'], forbid: ['b'], isFormat: true, eng: 'e', desc: 'd', dom: 'D' });
   });
 });

@@ -22,6 +22,8 @@ export interface DdlAttr {
   /** 논리 타입 축약(예 V · N · D) — 물리 타입은 physType이 계산 */
   type: string | null; len: number | null; scale: number | null;
   pk: boolean; nn: boolean; desc: string;
+  /** 기본값(SQL 식 그대로 — model-doc AttrSnap.defaultValue). 있으면 extra.attrs[id].def보다 먼저 */
+  defaultValue?: string;
   del?: unknown;
 }
 export interface DdlEntity { id: string; name: string; phys: string; desc: string; ref?: { area: string; id: string } | null; attrs: DdlAttr[]; del?: unknown }
@@ -247,6 +249,8 @@ export function buildDdl(i: DdlInput): DdlResult {
     lines.push(entityId ? { text, kind, entityId } : { text, kind });
   };
   const ex = (a: DdlAttr, x: DdlExtra = M.extra) => x.attrs?.[a.id] ?? {};
+  /** 기본값 — 속성 자신의 값이 먼저. extra는 속성 id 열쇠라 두 엔터티가 같은 id를 쓰면 어느 쪽 값인지 모른다 */
+  const defOf = (a: DdlAttr, x: DdlExtra = M.extra) => a.defaultValue ?? ex(a, x).def;
 
   const typeCache = new Map<string, TypeOut>();
   const typeOf = (a: DdlAttr): TypeOut => {
@@ -439,11 +443,15 @@ export function buildDdl(i: DdlInput): DdlResult {
 
   /** comment = 이 컬럼 주석 글자(MySQL 정의 안 COMMENT 절) — null이면 절 없음 */
   const colDef = (a: DdlAttr, comment: string | null, pad = false) => {
-    const d = ex(a).def;
+    const d = defOf(a);
     const rest = `${tS(a)}${d ? ` DEFAULT ${d}` : ''}${a.nn || a.pk ? ' NOT NULL' : ''}${comment !== null && D.inlineComments ? D.inlineColumnComment(comment) : ''}`;
     const p = disp(a.phys);
     return pad ? `${p}${' '.repeat(Math.max(1, 20 - p.length))}${rest}` : `${p} ${rest}`;
   };
+
+  const pkNameOf = (e: DdlEntity) => physName(i.naming.pk, { tableName: e.phys, entityStdName: e.phys }).name;
+  /** 이미 쓴 제약 이름(대문자) — 모든 테이블의 PK 이름 + 만든 UK 이름 */
+  const consNames = new Set(target.filter((e) => e.attrs.some((a) => a.pk)).map((e) => U(pkNameOf(e))));
 
   /* 테이블마다 */
   for (const e of target) {
@@ -501,8 +509,8 @@ export function buildDdl(i: DdlInput): DdlResult {
           continue;
         }
         const o = ap.o;
-        const od = ex(o, B!.extra).def ?? '';
-        const ad = ex(a).def ?? '';
+        const od = defOf(o, B!.extra) ?? '';
+        const ad = defOf(a) ?? '';
         const typeCh = tS(o) !== tS(a);
         const defCh = od !== ad;
         const cmtCh = cm && !bad(a.phys) && (o.name !== a.name || (o.desc || '') !== (a.desc || ''));
@@ -529,15 +537,19 @@ export function buildDdl(i: DdlInput): DdlResult {
     const pk = e.attrs.filter((a) => a.pk).map((a) => a.phys);
     const tblOk = !bad(e.phys) && VALID.test(e.phys);
     if (pk.length) {
-      const pkName = physName(i.naming.pk, { tableName: e.phys, entityStdName: e.phys }).name;
+      const pkName = pkNameOf(e);
       if (tblOk) { lenCheck(pkName, e.name, 'model', { entityId: e.id }); identCheck(pkName, e.name, 'model', { entityId: e.id }); }
       els.push({ text: `  CONSTRAINT ${pkName} PRIMARY KEY (${pk.join(', ')})`, note: '' });
     }
     const colPhys = new Map(e.attrs.map((a) => [a.id, a.phys]));
-    (M.extra.entities?.[e.id]?.uks ?? []).forEach((u, k) => {
+    const uks = M.extra.entities?.[e.id]?.uks ?? [];
+    uks.forEach((u, k) => {
       const cols = u.map((id) => colPhys.get(id)).filter((p): p is string => !!p);
       if (!cols.length) return;
-      const ukName = `${e.phys}_UK${k + 1}`;
+      // PK 이름 패턴이 ‘테이블_UK1’ 꼴이면 겹친다 — 겹친 UK만 이 테이블 UK 개수 다음 번호로(다른 UK 이름은 그대로)
+      let ukName = `${e.phys}_UK${k + 1}`;
+      for (let n = uks.length + 1; consNames.has(U(ukName)); n++) ukName = `${e.phys}_UK${n}`;
+      consNames.add(U(ukName));
       if (tblOk) { lenCheck(ukName, e.name, 'model', { entityId: e.id }); identCheck(ukName, e.name, 'model', { entityId: e.id }); }
       els.push({ text: `  CONSTRAINT ${ukName} UNIQUE (${cols.join(', ')})`, note: '' });
     });

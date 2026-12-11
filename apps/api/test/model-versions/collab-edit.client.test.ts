@@ -66,6 +66,16 @@ describe('collab 편집 RPC 호출', () => {
     expect(await outcome(new HttpCollabEditRpc({ url: 'http://127.0.0.1:1', secretFile }).reflectPhys(REFLECT, 'r'))).toEqual({ kind: 'network' });
   });
 
+  it('오류 응답의 code(500 audit_failed)를 싣는다 — 본문이 없거나 JSON이 아니면 null', async () => {
+    const code = async () => { try { await rpc().purgeTrash(PURGE, 'r'); return 'ok'; } catch (e) { return (e as CollabRpcError).code; } };
+    handler = reply(500, { code: 'audit_failed', message: 'x' });
+    expect(await code()).toBe('audit_failed');
+    handler = reply(500, { code: 1 });
+    expect(await code()).toBeNull();
+    handler = (res) => { res.writeHead(500); res.end('<html>'); };
+    expect(await code()).toBeNull();
+  });
+
   it('거부 사유 → 오류 코드 · 상태 · detail(계약 TrashPurgeConflict · PhysReflectConflict)', () => {
     const of = (reason: Parameters<typeof collabRefusalError>[0], state: string | null = null, g: unknown = null) => {
       const e = collabRefusalError(reason, { action: '삭제', state, group: g as never });

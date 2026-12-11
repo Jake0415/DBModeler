@@ -12,7 +12,7 @@ import { defineJob, type JobDefinition } from '../jobs/registry.js';
 import { loadJudgeInput, readJudgeSource, type JudgeInput, type JudgeSource } from './context.js';
 import { lockJudgeDictShared } from './lock.js';
 import { headDirty, needsFull, type JudgeBuildMode, type ScanHead } from './plan.js';
-import { countsWithEntities, projectRows, type ProjectedRows } from './rows.js';
+import { projectRows, type ProjectedRows } from './rows.js';
 
 export const JUDGE_BUILD = 'judge.build';
 export interface JudgeBuildData { areaId: string; ver: number; mode: JudgeBuildMode }
@@ -100,8 +100,8 @@ export function computeJudge(r: JudgeRead): JudgeComputed {
   const { model } = r.source;
   const rows = stdJudge(model, r.input.dict, r.input.opts);
   const projected = projectRows(rows, model, r.input.terms, r.source.systemCode);
-  // 건수는 목록과 같은 행으로 — 투영이 더한 엔터티 판정(MD-54)도 센다(TPG6F11-05)
-  return { rows: projected, refs: judgeRefs(rows, model, r.input.dict, r.input.terms), counts: { ...countsWithEntities(judgeCounts(rows), rows, projected.entities) } };
+  // 건수 = 판정 행 — 테이블명 있는 엔터티 행(MD-54)도 stdJudge가 낸다(F-711)
+  return { rows: projected, refs: judgeRefs(rows, model, r.input.dict, r.input.terms), counts: { ...judgeCounts(rows) } };
 }
 
 export const basisOf = (s: Pick<JudgeSource, 'srcKind' | 'srcSeq' | 'snapHash'>, gens: JudgeGensNow, rulesVer: number = JUDGE_RULES_VER): JudgeBasisInput => ({ srcKind: s.srcKind, srcSeq: s.srcSeq, snapHash: s.snapHash, gens, rulesVer });
@@ -198,6 +198,16 @@ export function chunkRows(rows: ProjectedRows, refs: readonly JudgeRefInput[], s
 }
 
 /**
+ * 실패를 표시할 기준 — 보통 이 작업의 기준. 머리가 **옛 규칙 판**으로 지어졌으면(규칙 판을 올린 뒤 첫 재구축 — F-775) 그 머리 자신의 기준:
+ * markJudgeHead는 규칙 판이 다른 머리를 고치지 않아 실패가 남지 않는다. 표시는 상태만이라 기준 · 투영 행은 그대로이고, 더 새 판 머리는 건드리지 않는다.
+ */
+async function failedBasis(db: Db, d: JudgeBuildData, mine: JudgeBasisInput): Promise<JudgeBasisInput> {
+  const h = await readHead(db, d.areaId, d.ver);
+  if (!h || h.rulesVer >= mine.rulesVer) return mine;
+  return { srcKind: h.srcKind, srcSeq: h.srcSeq, snapHash: h.snapHash, gens: { dict: h.dictGen, type: h.typeGen, policy: h.policyGen }, rulesVer: h.rulesVer };
+}
+
+/**
  * 짓기 한 번 — 읽기 · 계산 · 쓰기. 오류면 머리를 failed(그 작업 기준 — 상태만, 투영 행은 그대로)로 표시하고 다시 던진다(pg-boss 재시도).
  * 사전을 못 읽으면 투영을 쓰지 않는다(빈 사전으로 판정해 전부 미등록으로 덮지 않음 — 할 일 6).
  */
@@ -218,7 +228,8 @@ export async function runJudgeBuild(deps: JudgeDeps, d: JudgeBuildData): Promise
   } catch (e) {
     if (part.source && part.gens) {
       const errorCode = e instanceof JudgeInputError ? JUDGE_ERRORS.input : JUDGE_ERRORS.build;
-      await markJudgeHead(deps.db, d.areaId, d.ver, { basis: basisOf(part.source, part.gens, deps.rulesVer ?? JUDGE_RULES_VER), state: 'failed', errorCode })
+      await failedBasis(deps.db, d, basisOf(part.source, part.gens, deps.rulesVer ?? JUDGE_RULES_VER))
+        .then((basis) => markJudgeHead(deps.db, d.areaId, d.ver, { basis, state: 'failed', errorCode }))
         .catch((m: unknown) => deps.log.warn('판정 투영 실패 표시 실패', { areaId: d.areaId, ver: d.ver, err: errText(m) }));
     }
     deps.log.warn('판정 투영 짓기 실패 — 재시도', { areaId: d.areaId, ver: d.ver, stage: part.stage, err: errText(e) });

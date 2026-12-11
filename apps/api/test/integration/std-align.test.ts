@@ -9,7 +9,7 @@ import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
 import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, JUDGE_RULES_VER, defaultCheckPolicy, type Role } from '@neodb/domain';
-import { BATCH_HTTP, SCHEMA_VER, addEntity, attrsOf, initDoc, parseBatchPath, parseBatchRequest, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
+import { BATCH_HTTP, SCHEMA_VER, addEntity, addRelation, attrsOf, initDoc, parseBatchPath, parseBatchRequest, physSnapshotOf, reflectToPhys, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
@@ -941,6 +941,97 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
       await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
       await pg.owner.db.delete(schema.entityTerms).where(eq(schema.entityTerms.id, 'ET-TRDR2'));
+    }
+  });
+
+  it('[F-711][MD-54] 테이블명이 있는 엔터티 행 — 미리보기 · 적용이 예외로 표시를 처리한다(건너뛰지 않음)', async () => {
+    const pick = { itemId: 'e2', kind: 'entity', action: 'keep_ex', why: '외부 연계 테이블' };
+    const p = await preview('tmod', eHr, [pick]);
+    expect(p.status, p.raw).toBe(200);
+    const c = (p.body.changes as Array<Record<string, unknown>>)[0]!;
+    expect(c.skip, p.raw).toBeUndefined();
+    expect(c.fields).toMatchObject({ s: { before: null, after: 'ex' }, why: { after: '외부 연계 테이블' } });
+    const none = await preview('tmod', eHr, [{ itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST' } }]);
+    expect((p.body.summary as { left: number }).left).toBe((none.body.summary as { left: number }).left - 1);
+    const n = calls.length;
+    const r = await apply('tmod', eHr, applyBody(p, [pick]));
+    expect(r.status, r.raw).toBe(200);
+    expect(r.body.applied).toBe(1);
+    expect(calls.slice(n).map((x) => x.payload.items.map((i) => [i.kind, i.itemId, i.set]))).toEqual([[['entity', 'e2', { s: 'ex', why: '외부 연계 테이블' }]]]);
+  });
+
+  it('[F-948][F-951] 목록 행의 신청 문서 번호(볼 수 있는 문서만) · 머리의 모델 검증 막음 · 경고 수', async () => {
+    const a = await stdArea();
+    const set = (code: string, st: string, cand: string | null = null) => pg.owner.pool.query("update model.attr_idx set code = $2, st = $3, cand = $4 where area_id = $1 and item_id = 'm5'", [a, code, st, cand]);
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'withdrawn', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청', doneAt: new Date() } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'X' } as never);
+      await tx.insert(schema.documents).values({ id: 'DOC-WORD', type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: 'DOC-WORD', why: '단어 신청' } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-WORD', key: 'DOC-WORD-1', seq: 1, kind: 'word', op: 'add', name: '배송', abbr: 'DLV' } as never);
+    });
+    const m5 = async (who: string) => { const r = await list(who, a); expect(r.status, r.raw).toBe(200); return rows(r).find((x) => x.itemId === 'm5')!; };
+    try {
+      await set('T-ENDED', 'comb');
+      expect(await m5('tmod')).toMatchObject({ docId: 'DOC-LINKED', candSt: null, rule: null });
+      expect((await m5('tmod'))).not.toHaveProperty('doc');
+      expect((await m5('tview')).docId).toBeNull(); // 문서를 볼 수 없는 계정
+      await set('W-PEND', 'unreg', '배송');
+      expect((await m5('tmod')).docId).toBe('DOC-WORD');
+      expect((await m5('tview')).docId).toBeNull();
+      await set('T-COMB', 'comb');
+      expect((await m5('tmod')).docId).toBeNull();
+      const head = (await list('tmod', a)).body.head as { check: { block: number; warn: number } };
+      expect(head.check).toEqual({ block: expect.any(Number), warn: expect.any(Number) });
+      expect(head.check.block).toBeGreaterThan(0); // PK 없음 · 표준 아님
+    } finally {
+      await set('T-WAIT', 'req');
+      for (const id of ['DOC-LINKED', 'DOC-WORD']) {
+        await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, id));
+        await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, id));
+      }
+    }
+  });
+
+  it('[F-637][F-481] 머리의 모델 검증 수 — [물리에 반영] 직후에는 반영 대기가 없고(관계의 개수 · 필수 표시 포함), 바꾸면 그만큼만 는다', async () => {
+    const r = await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '반영직후' } });
+    const a = r.body.id as string;
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'p1', name: '고객', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [{ ...A('k1', '고객번호', 'CUST_NO'), pk: true, nn: true }] });
+      addEntity(doc, { id: 'p2', name: '주문', phys: 'TB_ORD', desc: '주문의 기본 정보를 담는 엔터티', attrs: [{ ...A('k2', '번호', 'NO'), pk: true, nn: true }, A('k3', '고객번호', 'CUST_NO')] });
+      addRelation(doc, { id: 'r1', from: 'p1', to: 'p2', kind: 'nonid', card: '1n', opt: 'may', fk: [{ child: 'k3', parent: 'k1' }] });
+    });
+    await writeProjection(a);
+    const check = async () => { const x = await list('tmod', a); expect(x.status, x.raw).toBe(200); return (x.body.head as { check: { block: number; warn: number } }).check; };
+    const before = await check();
+    const doc = await replay(a, 1);
+    const snap = physSnapshotOf(doc), hash = createHash('sha256').update(JSON.stringify(snap)).digest('hex');
+    expect(snap.relations[0]).toMatchObject({ card: '1n', opt: 'may' });
+    await pg.owner.db.insert(schema.physBases).values({ areaId: a, ver: 1, hash, body: JSON.parse(JSON.stringify(snap)) as Record<string, unknown>, by: 'tmod' });
+    await edit(a, (d) => { reflectToPhys(d, { hash, by: 'tmod' }); });
+    expect(await check()).toEqual(before);
+    await edit(a, (d) => { attrsOf(d, 'p2')!.get('k2')!.set('phys', 'ORD_NO'); });
+    expect(await check()).toEqual({ ...before, block: before.block + 1 });
+  });
+
+  it('[F-637][MD-42] 후보 대기열 단어 행(W-CAND)의 candSt = 지금 후보 상태, 그 밖 행은 null', async () => {
+    const a = await stdArea();
+    const set = (code: string, st: string, cand: string | null) => pg.owner.pool.query("update model.attr_idx set code = $2, st = $3, cand = $4 where area_id = $1 and item_id = 'z9'", [a, code, st, cand]);
+    const [c] = await pg.owner.db.insert(schema.candidates).values({ kind: 'word', name: '거래처명', nameKey: '거래처명', abbr: 'X', why: '없음', createdBy: 'tmod' } as never).returning({ id: schema.candidates.id });
+    const get = async (who: string, id = 'z9') => rows(await list(who, a)).find((x) => x.itemId === id)!.candSt;
+    try {
+      await set('W-CAND', 'unreg', '거래처명');
+      expect(await get('tmod')).toBe('open');
+      expect(await get('tview')).toBe('open'); // 후보 큐는 모든 역할이 본다(dict.view)
+      expect(await get('tmod', 'a0')).toBeNull();
+      await pg.owner.db.delete(schema.candidates).where(eq(schema.candidates.id, c!.id));
+      expect(await get('tmod')).toBeNull();
+      // 같은 이름의 용어 후보는 단어 후보가 아니다
+      await pg.owner.db.insert(schema.candidates).values({ kind: 'term', name: '거래처명', nameKey: '거래처명', abbr: 'X', why: '없음', createdBy: 'tmod' } as never);
+      expect(await get('tmod')).toBeNull();
+    } finally {
+      await pg.owner.db.delete(schema.candidates).where(eq(schema.candidates.name, '거래처명'));
+      await set('W-UNREG', 'unreg', null);
     }
   });
 
