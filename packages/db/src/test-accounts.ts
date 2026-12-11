@@ -4,6 +4,7 @@ import { and, inArray, sql } from 'drizzle-orm';
 import { createDb, describeDbTarget, ownerDbUrl } from './index.js';
 import { ownerPreflight } from './roles.js';
 import { users, userRoles, userSystems, sessions, auditEvents } from './schema.js';
+import { seedTestTypes } from './type-seed.js';
 
 /**
  * 개발 · 시험 전용 계정을 만든다(npm run db:seed:test — 스크립트 src/scripts/seed-test.ts는 runSeedTest를 부르기만 한다).
@@ -95,6 +96,7 @@ export async function seedTestAccounts({ url, password, assertTarget = assertDev
         if (a.roles.length) await tx.insert(userRoles).values(a.roles.map((role) => ({ userId: a.id, role })));
         if (a.systems.length) await tx.insert(userSystems).values(a.systems.map((systemCode) => ({ userId: a.id, systemCode })));
       }
+      await seedTestTypes(tx); // 길이를 받는 표준 외 타입(F-673)
       await tx.insert(auditEvents).values({ actorId: SEED_ACTOR, actorName: '시험 시드', act: '시험 계정 재생성', target: ids.join(','), why: '개발 · 시험 전용 계정 초기화(db:seed:test)', kind: 'admin' });
     });
     return ids;

@@ -1242,7 +1242,21 @@ export type ClientAuditErdExport = {
 /**
  * 클라이언트 사건 — event가 사건 이름(@neodb/domain CLIENT_AUDIT_EVENTS 키). 감사 글은 서버가 만든다(clientAuditRow)
  */
-export type ClientAuditEvent = ClientAuditDiscardLeave | ClientAuditErdExport;
+export type ClientAuditEvent = ClientAuditDiscardLeave | ClientAuditErdExport | ClientAuditTemplateDownload;
+
+/**
+ * 가져오기 양식 내려받기(import.template_download) — 대상 시스템. 감사 글 · 파일 이름은 서버가 만든다(clientAuditRow)
+ */
+export type ClientAuditTemplateDownload = {
+    /**
+     * @neodb/domain CLIENT_AUDIT_EVENTS 키
+     */
+    event: 'import.template_download';
+    /**
+     * 시스템 코드
+     */
+    system: string;
+};
 
 export type CommonEdition = {
     baseDate: string;
