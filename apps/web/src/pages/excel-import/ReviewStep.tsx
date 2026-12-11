@@ -171,7 +171,7 @@ export function ReviewStep(props: ReviewStepProps) {
       }
     })().catch((e: unknown) => {
       // 화면이 닫히거나 다시 받으면 우리가 취소한 요청이 AbortError로 온다 — 그것만 조용히 넘긴다(T-P3-117)
-      if (!ac.signal.aborted) throw e;
+      if (!(ac.signal.aborted && (e as { name?: unknown } | null)?.name === 'AbortError')) throw e;
     });
   };
   useEffect(() => {

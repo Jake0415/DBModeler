@@ -448,21 +448,44 @@ export function ExcelImportPage() {
     toast(failureSentence('올리지 못했습니다', r.error), 'danger');
     return null;
   };
-  /** 묶음 조회 폴링 — 끝(until)이 맞거나 실패 · 화면 이동이면 멈춘다 */
+  /**
+   * 묶음 조회 폴링 — 끝(until)이 맞거나 실패 · 화면 이동이면 멈춘다.
+   * retries = 잇따른 일시 오류(네트워크 · 5xx)를 다시 물을 횟수(기본 0), signal = 진행 중인 요청까지 끊는다
+   */
   const poll = useCallback(
-    async (id: string, until: (b: DictBatch, h: HeaderMapLite | null) => boolean, onTick: (b: DictBatch, h: HeaderMapLite | null) => void): Promise<{ b: DictBatch; h: HeaderMapLite | null } | null> => {
+    async (
+      id: string,
+      until: (b: DictBatch, h: HeaderMapLite | null) => boolean,
+      onTick: (b: DictBatch, h: HeaderMapLite | null) => void,
+      o: { retries?: number; signal?: AbortSignal } = {},
+    ): Promise<{ b: DictBatch; h: HeaderMapLite | null } | null> => {
       const gen = ++pollGen.current;
+      const stop = () => !!o.signal?.aborted || gen !== pollGen.current || !live();
+      let fails = 0;
       for (;;) {
-        const r = await port.get(id);
-        if (gen !== pollGen.current || !live()) return null;
+        let r: Awaited<ReturnType<typeof port.get>>;
+        try {
+          r = await port.get(id, o.signal);
+        } catch (e) {
+          if (o.signal?.aborted && (e as { name?: unknown } | null)?.name === 'AbortError') return null;
+          throw e;
+        }
+        if (stop()) return null;
+        if (!r.ok && (r.status === 0 || r.status >= 500) && fails < (o.retries ?? 0)) {
+          fails++;
+          await sleep(DICT_BATCH_POLL_MS);
+          if (stop()) return null;
+          continue;
+        }
         if (!r.ok) {
           if (!handleAuthRef.current(r.status, r.error)) toast(failureSentence('검증 상태를 받지 못했습니다', r.error), 'danger');
           return null;
         }
+        fails = 0;
         onTick(r.data.batch, r.data.headerMap);
         if (r.data.batch.status === 'failed' || until(r.data.batch, r.data.headerMap)) return { b: r.data.batch, h: r.data.headerMap };
         await sleep(DICT_BATCH_POLL_MS);
-        if (gen !== pollGen.current || !live()) return null;
+        if (stop()) return null;
       }
     },
     [port, toast],
@@ -493,22 +516,31 @@ export function ExcelImportPage() {
   };
   /**
    * ③ 머리글을 받은 뒤에도 읽기가 끝날 때까지 지켜본다(T-P3-117) — 행 수 상한 · 파일 오류는 머리글 저장 뒤에 드러나므로 [검증 시작]을 누르지 않아도 바로 알린다.
-   * 단계를 옮기거나 다른 폴링이 시작되면 그쪽이 이어받는다(pollGen).
+   * 일시 오류는 3번까지 다시 묻고 그래도 안 되면 알린다. 단계를 옮기면 진행 중인 요청을 끊고, 다른 폴링이 시작되면 그쪽이 이어받는다(pollGen).
    */
   const watching = cur === 3 && !busy && !!hm && batch?.status === 'reading' ? batch.id : null;
   useEffect(() => {
     if (!watching) return;
+    const ac = new AbortController();
     // 머리글 조회가 방금 끝났으니 다음 조회는 한 간격 뒤에
     const t = setTimeout(() => {
-      void poll(watching, (x) => x.status !== 'reading', (x, h) => {
-        if (curRef.current !== 3) return;
-        setBatch(x);
-        if (h) setHm(h);
-      }).then((res) => {
+      void poll(
+        watching,
+        (x) => x.status !== 'reading',
+        (x, h) => {
+          if (curRef.current !== 3) return;
+          setBatch(x);
+          if (h) setHm(h);
+        },
+        { retries: 3, signal: ac.signal },
+      ).then((res) => {
         if (res?.b.status === 'failed' && curRef.current === 3) failed(res.b, res.h);
       });
     }, DICT_BATCH_POLL_MS);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
   }, [watching]);
   /** ④ 검증이 끝날 때까지 → ⑤. 서버가 확정한 머리글 매핑(고른 열 포함)도 받아 둔다 — 3단계로 돌아와도 그대로(TP3104-R1-01) */
   const validate = async (b: DictBatch) => {

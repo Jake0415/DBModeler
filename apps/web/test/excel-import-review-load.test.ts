@@ -150,6 +150,18 @@ describe('행 받기(T-P3-113)', () => {
       await tick();
       await tick();
       expect(seen).toEqual([boom]);
+      // 화면을 떠날 때와 진짜 오류가 겹치면 — 취소 신호가 있어도 AbortError가 아니면 드러난다(리뷰 1 · 03)
+      const late = new Error('떠날 때 겹친 오류');
+      const w = show(
+        { rowsPage: (_i: string, _c: string | null, _n: number, signal: AbortSignal) => new Promise((_ok, no) => signal.addEventListener('abort', () => no(late))) } as unknown as DictBatchPort,
+        3000,
+      );
+      await settle();
+      w.unmount();
+      await settle();
+      await tick();
+      await tick();
+      expect(seen).toEqual([boom, late]);
     } finally {
       process.removeListener('unhandledRejection', on);
       for (const l of old) process.on('unhandledRejection', l);

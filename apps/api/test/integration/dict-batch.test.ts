@@ -7,9 +7,9 @@ import { eq, like, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { type DictRowValues, type Role } from '@neodb/domain';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
-import { changedSince, currentBasis } from '../../src/dict-batch/dict-batch-ctx.js';
+import { changedSince, currentBasis, judgeBatchRows, loadBatchJudge } from '../../src/dict-batch/dict-batch-ctx.js';
 import { batchToken } from '../../src/dict-batch/dict-batch.service.js';
-import { countRows, valueCols } from '../../src/dict-batch/dict-batch.sql.js';
+import { countRows, freshMe, valueCols } from '../../src/dict-batch/dict-batch.sql.js';
 import { runDictBatch } from '../../../worker/src/jobs/dict-batch.js';
 import { releaseHoldsForDoc } from '../../../worker/src/jobs/dict-batch-holds.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
@@ -755,6 +755,22 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(await judge('code', [dup({ grp: '옛중복', v: 'A', nm: '가', ord: '1' }, 'C-117C'), dup({ grp: '옛중복', v: 'B', nm: '나', ord: '2' }, 'C-117C')])).toBe(1);
     await W('W-117', '겹침', 'DUPW');
     expect(await judge('word', [nw({ name: '새말이', abbr: 'NWML', eng: 'new', desc: '' }), dup({ name: '겹침', abbr: 'DUPW', eng: 'a', desc: '' }, 'W-117'), dup({ name: '겹침', abbr: 'DUPW', eng: 'b', desc: '' }, 'W-117')])).toBe(0);
+  });
+
+  it('[T-P3-117] 단어 · 용어 · 도메인은 같은 항목 ID 두 행이 재판정에서 계속 X-DUPID — 코드값만 아니다', async () => {
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-117D', src: 'org', name: '겹침코드', chosung: '' } as never);
+    const { me, rctx } = await freshMe(pg.db, { id: 'tmod' } as never, ['dict.request']);
+    // 저장된 규칙은 없다(st new) — 앞 판정을 이어 온 것이 아니라 재판정이 스스로 찾은 겹침만 본다
+    const rules = async (kind: 'word' | 'term' | 'domain' | 'code', itemId: string, a: DictRowValues, b: DictRowValues) => {
+      const rows = [a, b].map((values, i) => ({ n: i + 1, r: i + 2, itemId, itemVer: 1, values, st: 'new', rule: null, bad: null, why: '', pick: null, choice: null, unuseWhy: null }));
+      const { ctx, inputs, retired } = await loadBatchJudge(pg.db, me, rctx, kind, rows as never);
+      return judgeBatchRows(inputs, ctx, retired).map((j) => [j.st, j.rule, j.bad]);
+    };
+    const DUP = [['err', 'X-DUPID', 'id'], ['err', 'X-DUPID', 'id']];
+    expect(await rules('word', 'W-1', { name: '고객', abbr: 'CUST', eng: 'a', desc: '' }, { name: '고객', abbr: 'CUST', eng: 'b', desc: '' })).toEqual(DUP);
+    expect(await rules('term', 'T-117', { name: '고객번호', dom: '번호V20', abbr: 'CUST_NO', desc: 'a' }, { name: '고객번호', dom: '번호V20', abbr: 'CUST_NO', desc: 'b' })).toEqual(DUP);
+    expect(await rules('domain', 'D-1', { name: '번호V20', dg: '번호', type: 'V', len: '20', scale: '', desc: 'a' }, { name: '번호V20', dg: '번호', type: 'V', len: '20', scale: '', desc: 'b' })).toEqual(DUP);
+    expect(await rules('code', 'C-117D', { grp: '겹침코드', v: 'A', nm: '가', ord: '1' }, { grp: '겹침코드', v: 'B', nm: '나', ord: '2' })).toEqual([['new', null, null], ['new', null, null]]);
   });
 
   it('[T-P3-117][BH-excel-import-038] 검증 중 취소 — worker가 행을 넣는 중(커밋 전)이어도 기다리지 않고 바로 취소된다', async () => {
