@@ -1,0 +1,2317 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NeoDB API — 도메인 그룹 · 분류 계약 조각(T-P3-301)",
+    "version": "0.0.0",
+    "description": "도메인 그룹 · 분류(SC-17). 그룹은 DA가 결재 없이 바로 고치고(dict.group · 사유 필수 · 변경 기록), 분류는 사전 신청 결재로 바꾼다(dict.request — 새 operation 없이 신청 항목 종류 class). 보기는 로그인한 모두(dict.view). 서버 T-P3-302 · 화면 T-P3-303."
+  },
+  "paths": {
+    "/api/v1/domain-groups": {
+      "get": {
+        "operationId": "domainGroupsList",
+        "tags": [
+          "domain-groups"
+        ],
+        "summary": "도메인 그룹 · 분류 목록",
+        "description": "그룹(공통 먼저, 이름 순)과 그 아래 분류 전부. 검색 · 출처 · 상태는 화면이 거른다(그룹 수십 · 분류 수백이라 쪽을 나누지 않는다). 분류의 도메인 = 이름이 그 분류로 시작하는 사용 중 도메인(rules parseDomName). 머리 배지 수(공통 n · 기관 m)는 items의 src로 센다.",
+        "x-perm": "dict.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SERVER_INTERNAL"
+        ],
+        "responses": {
+          "200": {
+            "description": "성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroupList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "G-O001",
+                      "rev": 1,
+                      "src": "org",
+                      "name": "식별",
+                      "description": "번호 · 코드처럼 대상을 가리키는 값",
+                      "status": "active",
+                      "domainCount": 2,
+                      "termCount": 11,
+                      "classes": [
+                        {
+                          "id": "C-O001",
+                          "ver": 1,
+                          "src": "org",
+                          "groupId": "G-O001",
+                          "name": "번호",
+                          "fw": "번호",
+                          "description": "",
+                          "status": "active",
+                          "domainCount": 2,
+                          "termCount": 11,
+                          "request": null
+                        }
+                      ],
+                      "blocks": {
+                        "edit": null,
+                        "status": "사용 중인 분류 1개(번호)가 있어 사용 중지로 바꿀 수 없습니다 — 분류를 먼저 정리하세요",
+                        "name": "분류 1개 · 도메인 2개가 이 그룹 이름으로 묶여 있어 이름은 바꿀 수 없습니다(도메인의 도메인 그룹 값이 이름으로 저장됨) — 설명만 고칠 수 있습니다"
+                      }
+                    }
+                  ],
+                  "pending": [
+                    {
+                      "doc": "REQ-2026-0012",
+                      "groupId": "G-O001",
+                      "name": "순번",
+                      "fw": "순번",
+                      "description": ""
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류 · 감사 기록 실패(되돌림)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "domainGroupsCreate",
+        "tags": [
+          "domain-groups"
+        ],
+        "summary": "그룹 추가",
+        "description": "결재 없이 바로 만든다(기관 그룹). 변경 기록(act add) · 감사 한 줄(@neodb/domain DOMAIN_GROUP_ACT_NAME)을 같은 트랜잭션에 쓴다.",
+        "x-perm": "dict.group",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED",
+          "CONFLICT_DUPLICATE"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActorId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainGroupRequest"
+              },
+              "example": {
+                "name": "금액",
+                "description": "돈의 크기",
+                "why": "분류 정비"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "성공",
+            "headers": {
+              "ETag": {
+                "description": "새 rev",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroup"
+                },
+                "example": {
+                  "id": "G-O002",
+                  "rev": 1,
+                  "src": "org",
+                  "name": "금액",
+                  "description": "돈의 크기",
+                  "status": "active",
+                  "domainCount": 0,
+                  "termCount": 0,
+                  "classes": [],
+                  "blocks": {
+                    "edit": null,
+                    "status": null,
+                    "name": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "입력 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "요청을 입력하세요",
+                      "field": "Idempotency-Key"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 요청 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "name"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "DA만 도메인 그룹을 고칠 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroupCreateConflict"
+                },
+                "examples": {
+                  "actor_mismatch": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "actor_missing": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "missing"
+                      }
+                    }
+                  },
+                  "idem": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 요청이 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "Idempotency-Key",
+                      "detail": {
+                        "reason": "idempotency_key_reused"
+                      }
+                    }
+                  },
+                  "name": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "저장하지 않았습니다. 같은 이름의 그룹이 이미 있습니다. 다른 이름을 입력하세요",
+                      "field": "name",
+                      "detail": {
+                        "reason": "name"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류 · 감사 기록 실패(되돌림)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  },
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — 바꾸지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domain-groups/{id}": {
+      "get": {
+        "operationId": "domainGroupsGet",
+        "tags": [
+          "domain-groups"
+        ],
+        "summary": "그룹 상세",
+        "description": "그룹 · 속한 도메인 · 변경 기록. ETag = rev.",
+        "x-perm": "dict.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SERVER_INTERNAL",
+          "NOT_FOUND"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "성공",
+            "headers": {
+              "ETag": {
+                "description": "rev",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroupDetail"
+                },
+                "example": {
+                  "group": {
+                    "id": "G-O001",
+                    "rev": 1,
+                    "src": "org",
+                    "name": "식별",
+                    "description": "번호 · 코드처럼 대상을 가리키는 값",
+                    "status": "active",
+                    "domainCount": 2,
+                    "termCount": 11,
+                    "classes": [
+                      {
+                        "id": "C-O001",
+                        "ver": 1,
+                        "src": "org",
+                        "groupId": "G-O001",
+                        "name": "번호",
+                        "fw": "번호",
+                        "description": "",
+                        "status": "active",
+                        "domainCount": 2,
+                        "termCount": 11,
+                        "request": null
+                      }
+                    ],
+                    "blocks": {
+                      "edit": null,
+                      "status": "사용 중인 분류 1개(번호)가 있어 사용 중지로 바꿀 수 없습니다 — 분류를 먼저 정리하세요",
+                      "name": "분류 1개 · 도메인 2개가 이 그룹 이름으로 묶여 있어 이름은 바꿀 수 없습니다(도메인의 도메인 그룹 값이 이름으로 저장됨) — 설명만 고칠 수 있습니다"
+                    }
+                  },
+                  "domains": [
+                    {
+                      "id": "D-0101",
+                      "name": "번호V20"
+                    },
+                    {
+                      "id": "D-0102",
+                      "name": "번호C8"
+                    }
+                  ],
+                  "log": [
+                    {
+                      "at": "2026-12-11T00:00:00.000Z",
+                      "act": "add",
+                      "target": "금액",
+                      "detail": {},
+                      "why": "분류 정비",
+                      "by": {
+                        "id": "lee",
+                        "name": "이데이터"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류 · 감사 기록 실패(되돌림)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "domainGroupsUpdate",
+        "tags": [
+          "domain-groups"
+        ],
+        "summary": "그룹 이름 · 설명 고치기",
+        "description": "이름 · 설명 · 사유를 모두 보낸다. 서버가 rules domainGroupBlocks · domainGroupFormProblems로 다시 확인한다 — 공통 그룹, 분류 · 도메인이 묶인 그룹의 이름, 바뀐 것 없음은 409. 변경 기록(act edit) · 감사를 같은 트랜잭션에 쓴다.",
+        "x-perm": "dict.group",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "NOT_FOUND",
+          "CONFLICT_DUPLICATE"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupId"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainGroupRequest"
+              },
+              "example": {
+                "name": "식별",
+                "description": "대상을 가리키는 값",
+                "why": "설명 보완"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "성공",
+            "headers": {
+              "ETag": {
+                "description": "새 rev",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroup"
+                },
+                "example": {
+                  "id": "G-O001",
+                  "rev": 2,
+                  "src": "org",
+                  "name": "식별",
+                  "description": "대상을 가리키는 값",
+                  "status": "active",
+                  "domainCount": 2,
+                  "termCount": 11,
+                  "classes": [
+                    {
+                      "id": "C-O001",
+                      "ver": 1,
+                      "src": "org",
+                      "groupId": "G-O001",
+                      "name": "번호",
+                      "fw": "번호",
+                      "description": "",
+                      "status": "active",
+                      "domainCount": 2,
+                      "termCount": 11,
+                      "request": null
+                    }
+                  ],
+                  "blocks": {
+                    "edit": null,
+                    "status": "사용 중인 분류 1개(번호)가 있어 사용 중지로 바꿀 수 없습니다 — 분류를 먼저 정리하세요",
+                    "name": "분류 1개 · 도메인 2개가 이 그룹 이름으로 묶여 있어 이름은 바꿀 수 없습니다(도메인의 도메인 그룹 값이 이름으로 저장됨) — 설명만 고칠 수 있습니다"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "입력 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "요청을 입력하세요",
+                      "field": "If-Match"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 요청 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "name"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "DA만 도메인 그룹을 고칠 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroupConflict"
+                },
+                "examples": {
+                  "actor_mismatch": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "actor_missing": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "missing"
+                      }
+                    }
+                  },
+                  "stale": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
+                      "detail": {
+                        "rev": 2
+                      }
+                    }
+                  },
+                  "common": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "저장하지 않았습니다. 공통(행안부) 표준은 조회 전용입니다. 기관 그룹을 고르세요",
+                      "detail": {
+                        "reason": "common"
+                      }
+                    }
+                  },
+                  "name_locked": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "저장하지 않았습니다. 사용 중인 그룹은 이름을 바꿀 수 없습니다. 설명만 고치세요",
+                      "detail": {
+                        "reason": "name_locked"
+                      }
+                    }
+                  },
+                  "same": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "저장하지 않았습니다. 바뀐 내용이 없습니다. 고친 뒤 다시 저장하세요",
+                      "detail": {
+                        "reason": "same"
+                      }
+                    }
+                  },
+                  "name": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "저장하지 않았습니다. 같은 이름의 그룹이 이미 있습니다. 다른 이름을 입력하세요",
+                      "field": "name",
+                      "detail": {
+                        "reason": "name"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류 · 감사 기록 실패(되돌림)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  },
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — 바꾸지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domain-groups/{id}/status": {
+      "post": {
+        "operationId": "domainGroupsSetStatus",
+        "tags": [
+          "domain-groups"
+        ],
+        "summary": "그룹 사용 중지 · 다시 사용",
+        "description": "사용 중지는 사용 중인 분류와 이 그룹을 가리키는 진행 중 신청이 없을 때만. 이미 그 상태면 409 same. 변경 기록(act retire · reuse) · 감사를 같은 트랜잭션에 쓴다.",
+        "x-perm": "dict.group",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "NOT_FOUND"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupId"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainGroupStatusRequest"
+              },
+              "example": {
+                "status": "retired",
+                "why": "쓰지 않는 그룹 정리"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "성공",
+            "headers": {
+              "ETag": {
+                "description": "새 rev",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroup"
+                },
+                "example": {
+                  "id": "G-O002",
+                  "rev": 2,
+                  "src": "org",
+                  "name": "금액",
+                  "description": "돈의 크기",
+                  "status": "retired",
+                  "domainCount": 0,
+                  "termCount": 0,
+                  "classes": [],
+                  "blocks": {
+                    "edit": null,
+                    "status": null,
+                    "name": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "입력 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "요청을 입력하세요",
+                      "field": "If-Match"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 요청 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "status"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "DA만 도메인 그룹을 고칠 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainGroupConflict"
+                },
+                "examples": {
+                  "actor_mismatch": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "actor_missing": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "missing"
+                      }
+                    }
+                  },
+                  "stale": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
+                      "detail": {
+                        "rev": 2
+                      }
+                    }
+                  },
+                  "common": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "저장하지 않았습니다. 공통(행안부) 표준은 조회 전용입니다. 기관 그룹을 고르세요",
+                      "detail": {
+                        "reason": "common"
+                      }
+                    }
+                  },
+                  "in_use": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "저장하지 않았습니다. 사용 중인 분류가 있습니다. 분류를 먼저 정리하세요",
+                      "detail": {
+                        "reason": "in_use"
+                      }
+                    }
+                  },
+                  "pending": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "저장하지 않았습니다. 신청 중인 분류가 이 그룹을 가리킵니다. 결재가 끝난 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "pending"
+                      }
+                    }
+                  },
+                  "same": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "저장하지 않았습니다. 이미 그 상태입니다. 목록을 새로고침하세요",
+                      "detail": {
+                        "reason": "same"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류 · 감사 기록 실패(되돌림)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  },
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — 바꾸지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domain-classes/{id}": {
+      "get": {
+        "operationId": "domainClassesGet",
+        "tags": [
+          "domain-groups"
+        ],
+        "summary": "분류 상세",
+        "description": "분류 · 그룹 · 도메인 · 그 도메인을 쓰는 용어 · 변경 이력. 분류의 추가 · 변경 · 사용 중지는 사전 신청이다(approvalsCreate — ApprovalClassItem).",
+        "x-perm": "dict.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SERVER_INTERNAL",
+          "NOT_FOUND"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClassId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainClassDetail"
+                },
+                "example": {
+                  "class": {
+                    "id": "C-O001",
+                    "ver": 1,
+                    "src": "org",
+                    "groupId": "G-O001",
+                    "name": "번호",
+                    "fw": "번호",
+                    "description": "",
+                    "status": "active",
+                    "domainCount": 2,
+                    "termCount": 11,
+                    "request": null
+                  },
+                  "group": {
+                    "id": "G-O001",
+                    "name": "식별",
+                    "src": "org"
+                  },
+                  "domains": [
+                    {
+                      "id": "D-0101",
+                      "name": "번호V20"
+                    },
+                    {
+                      "id": "D-0102",
+                      "name": "번호C8"
+                    }
+                  ],
+                  "terms": [
+                    {
+                      "id": "T-0101",
+                      "name": "고객번호"
+                    }
+                  ],
+                  "history": [
+                    {
+                      "ver": 1,
+                      "op": "add",
+                      "doc": "REQ-2026-0003",
+                      "at": "2026-12-11T00:00:00.000Z",
+                      "by": {
+                        "id": "lee",
+                        "name": "이데이터"
+                      },
+                      "diff": [
+                        {
+                          "field": "name",
+                          "before": "",
+                          "after": "번호"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 권한 바뀜 · 출처 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류 · 감사 기록 실패(되돌림)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ActorId": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)"
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "description": "같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)"
+      },
+      "GroupId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": "그룹 id"
+      },
+      "ClassId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": "분류 id"
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "packages/domain ERROR_CODES 중 하나"
+          },
+          "message": {
+            "type": "string",
+            "description": "디자인 가이드 §11.2 형식 문구"
+          },
+          "field": {
+            "type": "string"
+          },
+          "detail": {}
+        }
+      },
+      "SessionActorMismatchError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "SESSION_ACTOR_MISMATCH"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "mismatch"
+                ]
+              }
+            }
+          }
+        },
+        "description": "409 SESSION_ACTOR_MISMATCH(F-721) — 쓰기 전에 거절"
+      },
+      "Person": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "사람 — 계정이 지워졌으면 name null"
+      },
+      "DomainClassRequestMark": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "doc",
+          "op"
+        ],
+        "description": "이 분류를 바꾸는 진행 중 신청",
+        "properties": {
+          "doc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "신청번호 — 볼 수 없는 문서면 null"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "change",
+              "retire"
+            ]
+          }
+        }
+      },
+      "DomainClass": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ver",
+          "src",
+          "groupId",
+          "name",
+          "fw",
+          "description",
+          "status",
+          "domainCount",
+          "termCount",
+          "request"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "src": {
+            "type": "string",
+            "enum": [
+              "common",
+              "org"
+            ]
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "fw": {
+            "type": "string",
+            "description": "연결 형식단어(없으면 빈 글자) — domain_classes.format_word, 비어 있으면 이 분류를 가리키는 형식단어"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "retired"
+            ],
+            "description": "active 유효 · retired 사용 중지"
+          },
+          "domainCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "termCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DomainClassRequestMark"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DomainGroupBlocks": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "edit",
+          "status",
+          "name"
+        ],
+        "description": "못 하는 이유(@neodb/rules domainGroupBlocks) — null이면 할 수 있다. 권한과 내 바구니는 화면이 더 본다",
+        "properties": {
+          "edit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DomainGroup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rev",
+          "src",
+          "name",
+          "description",
+          "status",
+          "domainCount",
+          "termCount",
+          "classes",
+          "blocks"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "src": {
+            "type": "string",
+            "enum": [
+              "common",
+              "org"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "retired"
+            ],
+            "description": "active 유효 · retired 사용 중지"
+          },
+          "domainCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "termCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainClass"
+            }
+          },
+          "blocks": {
+            "$ref": "#/components/schemas/DomainGroupBlocks"
+          }
+        }
+      },
+      "DomainClassPending": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "doc",
+          "groupId",
+          "name",
+          "fw",
+          "description"
+        ],
+        "description": "결재 중인 새 분류 — 볼 수 없는 문서면 doc null · fw · description 빈 글자. 내 바구니의 새 분류는 화면이 더한다",
+        "properties": {
+          "doc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "fw": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "DomainGroupList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "pending"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainGroup"
+            }
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainClassPending"
+            }
+          }
+        }
+      },
+      "DomainRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "DomainGroupLogRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "act",
+          "target",
+          "detail",
+          "why",
+          "by"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "act": {
+            "type": "string",
+            "enum": [
+              "add",
+              "edit",
+              "retire",
+              "reuse"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "바뀐 칸 [전, 후]"
+          },
+          "why": {
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/Person"
+          }
+        }
+      },
+      "DomainGroupDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "group",
+          "domains",
+          "log"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/DomainGroup"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainRef"
+            },
+            "maxItems": 200,
+            "description": "이름 순 200개까지 — 전체 수는 group.domainCount"
+          },
+          "log": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainGroupLogRow"
+            },
+            "maxItems": 100,
+            "description": "최근 순"
+          }
+        }
+      },
+      "DomainClassHistoryRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ver",
+          "op",
+          "doc",
+          "at",
+          "by",
+          "diff"
+        ],
+        "description": "반영된 신청 — 원천은 결재 문서 항목(appr.doc_items kind class)",
+        "properties": {
+          "ver": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "add",
+              "change",
+              "retire"
+            ]
+          },
+          "doc": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "$ref": "#/components/schemas/Person"
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "before",
+                "after"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "name",
+                    "fw",
+                    "group",
+                    "description"
+                  ]
+                },
+                "before": {
+                  "type": "string"
+                },
+                "after": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DomainClassDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "class",
+          "group",
+          "domains",
+          "terms",
+          "history"
+        ],
+        "properties": {
+          "class": {
+            "$ref": "#/components/schemas/DomainClass"
+          },
+          "group": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "src"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "src": {
+                "type": "string",
+                "enum": [
+                  "common",
+                  "org"
+                ]
+              }
+            }
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainRef"
+            },
+            "maxItems": 200
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainRef"
+            },
+            "maxItems": 20,
+            "description": "이 분류의 도메인을 쓰는 용어 — 전체 수는 class.termCount"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainClassHistoryRow"
+            },
+            "maxItems": 100
+          }
+        }
+      },
+      "DomainGroupRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "description",
+          "why"
+        ],
+        "description": "@neodb/domain checkDomainGroupBody — 셋 다 필수",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[^<>]*$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      },
+      "DomainGroupStatusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "why"
+        ],
+        "description": "@neodb/domain checkDomainGroupStatusBody",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "retired"
+            ],
+            "description": "active 유효 · retired 사용 중지"
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      },
+      "DomainGroupStaleConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_STALE_REVISION"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rev"
+            ],
+            "properties": {
+              "rev": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "description": "지금 rev"
+      },
+      "DomainGroupStateConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_STATE"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "common",
+                  "name_locked",
+                  "in_use",
+                  "pending",
+                  "same"
+                ]
+              }
+            }
+          }
+        },
+        "description": "common 공통 그룹 · name_locked 묶인 분류 · 도메인이 있어 이름 잠김 · in_use 사용 중인 분류 · pending 신청 중인 분류 · same 바뀐 것 없음"
+      },
+      "DomainGroupNameConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_DUPLICATE"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "const": "name"
+              }
+            }
+          }
+        },
+        "description": "같은 이름의 그룹(대소문자 무시) — field name"
+      },
+      "IdempotencyKeyConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "CONFLICT_DUPLICATE"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "const": "idempotency_key_reused"
+              }
+            }
+          }
+        },
+        "description": "같은 멱등 키 · 다른 본문"
+      },
+      "DomainGroupCreateConflict": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/IdempotencyKeyConflict"
+          },
+          {
+            "$ref": "#/components/schemas/DomainGroupNameConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
+          }
+        ]
+      },
+      "DomainGroupConflict": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DomainGroupStaleConflict"
+          },
+          {
+            "$ref": "#/components/schemas/DomainGroupStateConflict"
+          },
+          {
+            "$ref": "#/components/schemas/DomainGroupNameConflict"
+          },
+          {
+            "$ref": "#/components/schemas/SessionActorMismatchError"
+          }
+        ]
+      },
+      "ApprovalClassItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "op",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "class"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "add",
+              "change",
+              "retire"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "change · retire — 분류 id"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "change · retire — 읽을 때의 버전(DomainClass.ver)"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "after": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "description": "add = 네 칸 모두(description 빈 글자 가능), change = 바뀐 칸만, retire = 없음",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "fw": {
+                "type": "string",
+                "minLength": 1
+              },
+              "groupId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "description": "분류 신청 — 사전 신청(approvalsCreate)의 항목 종류 class(@neodb/domain ApprItemKind). 문서 종류는 그대로 dict, 결재선도 같다. 서버는 rules classProblems로 다시 검사하고(신청 · 승인 직전), 예약은 (class, id · ver) 또는 (class, 이름)으로 잡는다. 반영 순서 = 단어 → 분류 → 도메인 → 용어. 반영하면 domain_classes를 고치고 ver + 1(사용 중지는 status retired). 제정차수가 없어 공표 대상이 아니다. 결재 상세 · 변경 내역 응답의 항목 종류에도 class가 더해진다.",
+        "x-adds-to": [
+          "approvals.openapi.json — 신청 항목의 종류 · 결재 상세 항목의 종류",
+          "dict-changes.openapi.json — 변경 내역 줄의 종류"
+        ]
+      },
+      "DictCheckClassFields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "description": "검사 문맥의 분류에 id(F-969) — 신규 도메인 신청이 classId를 보낸다",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "x-adds-to": [
+          "dict-check-context.openapi.json#/components/schemas/DictCheckClass"
+        ]
+      }
+    }
+  }
+}

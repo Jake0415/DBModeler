@@ -24,6 +24,11 @@ export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'r
 export const APPR_DECISION_ACTS_DB = ['approve', 'reject'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
+/**
+ * 결재 항목 · 예약의 종류 — 사전 항목 + 도메인 분류(class · T-P3-301 · 0030, domain ApprItemKind). DB는 class를 받는다.
+ * 열의 형(DICT_KINDS_DB)은 아직 넓히지 않았다 — 넓히면 다섯 종류만 다루는 apps가 빌드되지 않는다. 분류 신청을 구현할 때(T-P3-302) 함께 넓힌다.
+ */
+export const APPR_ITEM_KINDS_DB = [...DICT_KINDS_DB, 'class'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
 export const OUTBOX_TOPICS_DB = ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done'] as const;
 
@@ -160,7 +165,7 @@ export const docItems = appr.table(
     primaryKey({ name: 'doc_items_pkey', columns: [t.docId, t.key] }),
     // F-366(T-P3-004 · 0025): 항목별 변경 내역 · 그 항목의 진행 중 신청 찾기 — (종류, 사전 항목 ID). 신규(add) 행은 item_id가 없어 뺀다
     index('doc_items_item_idx').on(t.kind, t.itemId).where(sql`${t.itemId} is not null`),
-    check('doc_items_kind_ck', sql`${t.kind} in ${list(DICT_KINDS_DB)}`),
+    check('doc_items_kind_ck', sql`${t.kind} in ${list(APPR_ITEM_KINDS_DB)}`),
     check('doc_items_op_ck', sql`${t.op} in ${list(DICT_ITEM_OPS_DB)}`),
     check('doc_items_status_ck', sql`${t.status} in ${list(APPR_ITEM_STATUS_DB)}`),
     check('doc_items_ref_ck', sql`(${t.op} = 'add') = (${t.itemId} is null) and (${t.op} = 'add') = (${t.itemVer} is null)`),
@@ -225,7 +230,7 @@ export const itemReservations = dict.table(
     uniqueIndex('item_reservations_doc_item_uq').on(t.docId, t.itemKey),
     uniqueIndex('item_reservations_edit_uq').on(t.kind, t.itemId).where(sql`${t.res} = 'edit'`),
     uniqueIndex('item_reservations_new_uq').on(t.kind, t.nameKey, t.abbrKey).where(sql`${t.res} = 'new'`),
-    check('item_reservations_kind_ck', sql`${t.kind} in ${list(DICT_KINDS_DB)}`),
+    check('item_reservations_kind_ck', sql`${t.kind} in ${list(APPR_ITEM_KINDS_DB)}`),
     check(
       'item_reservations_shape_ck',
       sql`(${t.res} = 'edit' and ${t.itemId} is not null and ${t.expectedVer} is not null and ${t.expectedVer} >= 1 and ${t.nameKey} is null and ${t.abbrKey} is null)

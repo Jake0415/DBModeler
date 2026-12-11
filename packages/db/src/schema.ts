@@ -153,3 +153,6 @@ export * from './schema-phys-basis.js';
 /** dict — 후보 큐 · 공표 차수 · 영구 삭제 로그 · 연관 재진단(T-P3-201) */
 export * from './schema-candidates.js';
 export * from './schema-publications.js';
+
+// 검수 기준 판 · 영향 · 제안 · 도메인 그룹 기록(T-P3-301)
+export * from './schema-policy.js';

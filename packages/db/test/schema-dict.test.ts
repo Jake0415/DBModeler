@@ -51,8 +51,8 @@ describe('dict 스키마 정의', () => {
     expect(cfg(commonEditions).checks.map((c) => c.name)).toEqual(['common_editions_counts_ck']);
     expect(cfg(domains).checks.map((c) => c.name)).toEqual(expect.arrayContaining(['domains_len_ck', 'domains_encrypt_ck']));
     expect(cfg(codes).checks.map((c) => c.name)).toEqual(expect.arrayContaining(['codes_scope_ck', 'codes_structure_ck']));
-    expect(cfg(domainGroups).checks.map((c) => c.name)).toEqual(['domain_groups_src_ck', 'domain_groups_status_ck']);
-    expect(cfg(domainClasses).checks.map((c) => c.name)).toEqual(['domain_classes_src_ck', 'domain_classes_status_ck']);
+    expect(cfg(domainGroups).checks.map((c) => c.name)).toEqual(['domain_groups_rev_ck', 'domain_groups_src_ck', 'domain_groups_status_ck']);
+    expect(cfg(domainClasses).checks.map((c) => c.name)).toEqual(['domain_classes_ver_ck', 'domain_classes_src_ck', 'domain_classes_status_ck']);
     expect(cfg(codeValues).checks.map((c) => c.name)).toEqual(['code_values_status_ck']);
     expect(cfg(codeValues).primaryKeys[0]!.columns.map((c) => c.name)).toEqual(['code_id', 'value']);
   });
