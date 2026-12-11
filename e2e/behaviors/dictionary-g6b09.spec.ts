@@ -413,8 +413,15 @@ test.describe('도메인 폼(tmod)', () => {
     await expect(page.locator('#dm-sc')).toBeDisabled();
   });
 
-  test('[BH-dictionary-158] 보안 속성 — 없음 · 개인정보 · 암호화(양방향) · 암호화(단방향) 중 고름 + 상속 안내', async ({ page }) => {
-    expect(await optTexts(page, 'dm-sec')).toEqual(['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)']);
+  // D-111 6 · T-P3-803: 목업의 한 목록(없음 · 개인정보 · 암호화 …)을 구분 넷 + 암호화로 나누고 법정 근거를 더했다
+  test('[BH-dictionary-158] 보안 속성 — 구분(없음 · 일반 · 고유식별 · 민감) · 암호화(없음 · 양방향 · 단방향) · 법정 근거 + 상속 안내, 고유식별인데 암호화가 없으면 경고', async ({ page }) => {
+    expect(await optTexts(page, 'dm-sec')).toEqual(['없음', '일반 개인정보', '고유식별정보', '민감정보']);
+    expect(await optTexts(page, 'dm-enc')).toEqual(['없음', '양방향', '단방향']);
+    await expect(formOf(page, 'domain').getByLabel('법정 근거')).toBeEditable();
+    await page.locator('#dm-sec').selectOption('unique');
+    await expect(page.locator('#dm-sec-w')).toHaveText('고유식별정보인데 암호화가 없음');
+    await page.locator('#dm-enc').selectOption('two');
+    await expect(page.locator('#dm-sec-w')).toHaveText('');
     await expect(formOf(page, 'domain')).toContainText('이 도메인을 쓰는 속성이 상속합니다');
   });
 
