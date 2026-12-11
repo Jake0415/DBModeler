@@ -138,7 +138,7 @@ test.describe('상단 바 · 주 메뉴', () => {
   });
 
   test('[BH-_shell-005] 판단 대기 후보가 있으면 ‘후보 큐’ 옆 대기 건수', async () => {
-    test.fixme(true, '후보 큐 계약 없음 — 후보 목록 · 대기 건수 API가 contract에 없다(사전 후보 큐 작업 몫, 후보 큐 화면 자리만). 칸이 생기면 메뉴 .mcount로 단언');
+    test.fixme(true, '제품에 없음 — 메뉴 ‘후보 큐’ 옆 대기 건수를 그리지 않는다(apps/web nav/menu.ts 32 · 셸). API는 있다(candidatesList counts.open, T-P3-202a). 셸이 그리면 푼다');
   });
 
   test('[BH-_shell-008][BH-_shell-010] 결재함 옆 내 차례 건수(읽기 이름 ‘결재함 내 차례 N건’), 화면 안에서 승인하면 새로고침 없이 숫자 · 기한 넘김 점을 다시 센다', async ({ browser, baseURL }) => {
@@ -358,7 +358,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
   });
 
   test('[BH-_shell-045] 사전 기준에 ‘기관 사전 제정 N차’', async () => {
-    test.fixme(true, '서버 칸 없음 — 기관 사전 제정 차수(공표 기록) 계약이 없다(사전 공표 작업 몫). 지금은 ‘공통표준 {n}차({판})’까지');
+    test.fixme(true, '제품에 없음 — 제품 정보 창의 사전 기준이 ‘공통표준 {n}차({판})’까지만 보인다(ShellDialogs useCommonEdition). 제정 차수 API는 있다(publicationsGetState, T-P3-202b). 창이 읽으면 푼다');
   });
 
   test('[BH-_shell-046][BH-_shell-047] 제품 정보 — ‘전문 보기’ → 토스트 ‘라이선스 전문을 엽니다’, ‘버전 정보 복사’ → 토스트 ‘버전 정보를 복사했습니다’', async ({ browser, baseURL }) => {
