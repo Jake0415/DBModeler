@@ -3,10 +3,11 @@ import {
   POLICY_BASE_VER, checkPolicyBody, checkPolicyOf, defaultCheckPolicy, defaultPolicyBody, policyBodyFrom, type CheckDictEntry, type CheckItem, type PolicyBody,
 } from '@neodb/domain';
 import {
-  abbrFor, checkItem, descLevel, impactShift, itemRuleProblems, joinAbbr, modelCheck, offRuleCount, offRules, policyBodyHash, policyChangeSummary, policyChanges, policyConflicts,
+  abbrFor, checkItem, descLevel, domainNameFrom, impactShift, itemRuleProblems, joinAbbr, modelCheck, offRuleCount, offRules, policyBodyHash, policyChangeSummary, policyChanges, policyConflicts,
   policyExempt, policyNeedsAck, policyOf, ruleCharsText, ruleExtraText, ruleProblems, separatorImpact, splitAbbr, stdJudge,
 } from '@neodb/rules';
-import { mockupPolicy } from './mockup-policy.js';
+import { mockupCheck } from './mockup-check.js';
+import { mockupDomName, mockupPolicy } from './mockup-policy.js';
 
 /** T-P3-301 검수 기준(정책 판) — 기대값은 목업 app.js 원본을 돌린 결과. 31번 문서 ‘일치 장치’ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -24,7 +25,8 @@ const mock = (b: PolicyBody, ver = POLICY_BASE_VER) => M.policyFrom({ ...structu
 describe('본문 — 기본값 · 옛 값', () => {
   it('기본 본문은 목업 POLICY_DEFAULT와 같고, 판 3의 검사 기준은 defaultCheckPolicy와 같다', () => {
     expect(defaultPolicyBody()).toEqual(M.POLICY_DEFAULT());
-    expect(C(defaultPolicyBody())).toEqual(defaultCheckPolicy());
+    const base = defaultCheckPolicy();
+    expect(C(defaultPolicyBody())).toEqual({ ...base, naming: { ...base.naming, scaleSep: ',' } });
     expect(POLICY_BASE_VER).toBe(defaultCheckPolicy().ver);
   });
   it('저장 전 판(v3)으로 검사한 기록이 남으므로 기본값은 바꾸지 않는다 — 지문 고정', () => {
@@ -164,6 +166,31 @@ describe('판정 — 목업과 같다', () => {
   it('약어 표기 — 소문자를 허용하지 않을 때만 대문자로', () => {
     const r = (chars: PolicyBody['fields']['word']['abbr']['chars']) => ({ ...P().fields.word.abbr, chars });
     expect([abbrFor('custNo', P().fields.word.abbr), abbrFor('custNo', r(['upper', 'lower'])), abbrFor('custNo', r(null)), abbrFor(null, r([]))]).toEqual(['CUSTNO', 'custNo', 'custNo', '']);
+  });
+  const TYPES = [
+    { ab: 'N', n: '숫자', arg: 'p,s', active: true, scope: '공통' },
+    { ab: 'V', n: '문자', arg: 'n', active: true, scope: '공통' },
+    { ab: 'T', n: '일시', arg: 'f', active: true, scope: '공통' },
+    { ab: 'D', n: '날짜', arg: '', active: true, scope: '공통' },
+  ] as const;
+  const scale = (scaleSep: ',' | '_', f: (b: PolicyBody) => void = () => undefined) => P((b) => { b.naming.scaleSep = scaleSep; f(b); });
+  it.each([',', '_'] as const)('도메인 이름 만들기 — 소수점 기호 %s를 정책에서 읽는다(목업 domName과 같다)', (sep) => {
+    const want = mockupDomName(TYPES, sep), pol = C(scale(sep), 4);
+    for (const ab of ['N', 'V', 'T', 'D', 'X']) for (const len of ['', '0', '18']) for (const sc of ['', '0', '2']) expect(domainNameFrom({ cls: '금액', ab, len, sc }, TYPES, pol), `${ab}${len}/${sc}`).toBe(want('금액', ab, len, sc));
+    expect(domainNameFrom({ cls: '금액', ab: 'N', len: '18', sc: '2' }, TYPES, pol)).toBe(`금액N18${sep}2`);
+  });
+  it('소수점 기호가 없는 정책(기본 검사 기준)은 쉼표', () => expect(domainNameFrom({ cls: '금액', ab: 'N', len: '18', sc: '2' }, TYPES, defaultCheckPolicy())).toBe('금액N18,2'));
+  it.each<[string, PolicyBody, string[]]>([
+    ['기본(,)', P(), []],
+    ['_만 바꿈 — 도메인명이 _를 허용하지 않아 목업도 막는다', scale('_'), ['domain.name.chars']],
+    ['_ + 도메인명에 _ 허용', scale('_', (b) => { b.fields.domain.name.special = ['_']; }), []],
+  ])('도메인 이름 검사 — %s', (_n, b, rules) => {
+    const pol = C(b);
+    const ctx = { dict: [], classes: [{ name: '금액', fw: '금액', group: 'g', active: true }], types: [...TYPES], policy: pol };
+    const it0: CheckItem = { kind: 'domain', name: domainNameFrom({ cls: '금액', ab: 'N', len: '18', sc: '2' }, TYPES, pol) };
+    const got = checkItem(it0, ctx);
+    expect(got).toEqual(mockupCheck(it0, ctx, pol));
+    expect(got.map((p) => p.rule)).toEqual(rules);
   });
   it('공통표준 항목은 기관 기준 예외', () => expect([policyExempt({ src: 'common' }), policyExempt({ src: 'org' }), policyExempt(null)]).toEqual([true, false, false]));
 });

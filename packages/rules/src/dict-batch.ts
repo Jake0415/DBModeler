@@ -8,8 +8,8 @@
  *
  * 10만 행: 파일 안 겹침(항목 ID · 이름 · 코드값)은 Map으로 한 번에 보고, checkItem에는 같이 작성 중 행(batch)을 넘기지 않는다(행마다 전체 행을 훑지 않게 — 첫 행이 이긴다).
  */
-import type { CheckDictEntry, CheckOpenItem, CheckProblem, DictItemOp } from '@neodb/domain';
-import { checkItem, decomposeName, type CheckCtxInput, type CheckItemP } from './dict-check.js';
+import type { CheckDictEntry, CheckOpenItem, CheckPolicy, CheckProblem, DictItemOp } from '@neodb/domain';
+import { checkItem, decomposeName, scaleSepOf, type CheckCtxInput, type CheckItemP } from './dict-check.js';
 
 /* ---------- domain 사본(시험이 비교) ---------- */
 
@@ -49,8 +49,11 @@ export const dictRowRuleField = (rule: string): string | undefined => RULE_FIELD
 
 /** 길이 · 소수점 두 열 → ‘18,2’(소수점 없으면 길이만) */
 export const domainLen = (len: string | undefined, scale: string | undefined): string => (scale && scale.trim() ? `${(len ?? '').trim()},${scale.trim()}` : (len ?? '').trim());
-/** 도메인명 = 분류 + 타입 + 길이(목업 derive — 계산 칸) */
-export const domainNameOf = (v: DictRowValuesR): string => `${(v.dg ?? '').trim()}${(v.type ?? '').trim()}${domainLen(v.len, v.scale)}`;
+/** 도메인명 = 분류 + 타입 + 길이(목업 derive — 계산 칸). 소수점 기호는 정책(pol)의 것, 없으면 쉼표 */
+export const domainNameOf = (v: DictRowValuesR, pol?: Pick<CheckPolicy, 'naming'>): string =>
+  `${(v.dg ?? '').trim()}${(v.type ?? '').trim()}${(v.len ?? '').trim()}${v.scale?.trim() ? scaleSepOf(pol) + v.scale.trim() : ''}`;
+/** 행의 도메인명 — 이미 있는 항목이 쉼표로 만든 같은 이름이면 그 이름 그대로(소수점 기호를 바꿔도 이미 있는 이름은 고치지 않는다 — 31 §6 Q3) */
+const rowDomainName = (v: DictRowValuesR, cur: string | undefined, pol: CheckPolicy | undefined): string => (cur !== undefined && cur === domainNameOf(v) ? cur : domainNameOf(v, pol));
 
 /* ---------- 짝짓기(07 E2) ---------- */
 
@@ -312,7 +315,7 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   };
   if (input.fileRule) return err(out, input.fileRule.rule, input.fileRule.bad, input.fileRule.why);
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
-  if (kind === 'domain') values.name = domainNameOf(values);
+  if (kind === 'domain') values.name = rowDomainName(values, cur?.values.name, ctx.policy);
   const name = (values.name ?? '').trim();
 
   // 용어 약어는 계산 값 — 이름이 저장된 것과 다르면 다시 나눈다. 쓴 분해는 결재 항목 parts로 실어 결재 재검사(checkItem)가 같은 분해로 판정한다(TP3101-02)
@@ -428,7 +431,7 @@ export function classifyDictRows(rows: readonly DictRowInput[], ctx: DictBatchCt
       out.push(j);
       continue;
     }
-    const nameKey = (x.kind === 'domain' ? domainNameOf(x.values) : (x.values.name ?? '')).trim();
+    const nameKey = (x.kind === 'domain' ? rowDomainName(x.values, x.cur?.values.name, ctx.policy) : (x.values.name ?? '')).trim();
     if (!fileRule && !x.cur && nameKey && names.has(nameKey)) {
       out.push(err({ ...classifyBase(x), values: { ...x.values } }, 'X-NAMEDUP', 'name', '같이 작성 중인 행과 이름이 겹침'));
       continue;

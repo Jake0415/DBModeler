@@ -4698,6 +4698,25 @@
             ]
           }
         }
+      },
+      "DictCheckPolicyFields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "description": "검사 문맥의 정책에 소수점 기호 — 직접 등록 · 엑셀 화면이 정책대로 도메인명을 만든다",
+        "properties": {
+          "scaleSep": {
+            "type": "string",
+            "enum": [
+              ",",
+              "_"
+            ],
+            "description": "도메인 이름을 만들 때 쓰는 소수점 기호(@neodb/rules domainNameFrom · domainNameOf) — 없으면 쉼표"
+          }
+        },
+        "x-adds-to": [
+          "dict-check-context.openapi.json#/components/schemas/DictCheckPolicy/properties/naming"
+        ]
       }
     }
   }

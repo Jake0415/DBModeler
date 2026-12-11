@@ -1,8 +1,9 @@
 -- T-P3-301 검수 기준 판(policy 스키마) · 변경 제안 · 저장 전 영향 + 도메인 그룹 변경 기록 · 분류 신청 자리. 지우는 변경 없음 —
---   스키마 하나 · 표 넷 · 열 넷을 더하고, 종류 제약 둘을 넓히고(class 추가 — 기존 행은 모두 새 제약을 만족), 예약 버전 검사 함수에 class를 더한다.
--- 검수 기준은 시드하지 않는다: 행이 없으면 판 3 = 기본값(@neodb/domain defaultPolicyBody). 지금까지의 검사 기록(check_ver)이 모두 3이라 그대로 맞는다.
--- 되돌리기: ① 종류가 class인 doc_items · item_reservations가 없을 때 두 제약을 다섯 종류로 다시 만든다 ② dict.item_reservations_check_ver를 0005의 것으로 되돌린다
---   ③ 판을 저장하기 전이면 policy 스키마 · dict.domain_group_log · 열 넷을 DROP(저장한 판이 있으면 그 판으로 검사한 기록을 읽을 수 없게 되므로 남긴다)
+--   스키마 하나 · 표 넷 · 열 다섯을 더하고, 종류 제약 둘을 넓히고(class 추가 — 기존 행은 모두 새 제약을 만족), 예약 버전 검사 함수에 class를 더하고,
+--   분류 이름의 고유 색인을 쓰는 중인 분류로 좁힌다(0003은 사용 중지한 것까지 막았다 — 좁히기라 기존 행은 모두 만족).
+-- 검수 기준은 시드하지 않는다: 행이 없으면 판 3 = 기본값(@neodb/domain defaultPolicyBody). 지금까지 실제로 검사한 기록의 check_ver가 3이라 그대로 맞는다(null = 기록 없음 · 엑셀 묶음의 0 = 검증 전).
+-- 되돌리기: ① 종류가 class인 doc_items · item_reservations가 없을 때 두 제약을 다섯 종류로 다시 만든다 ② dict.item_reservations_check_ver를 0005의 것으로, 이름이 겹치는 사용 중지 분류가 없으면 domain_classes_group_name_uq를 전체 색인으로 되돌린다
+--   ③ 판을 저장하기 전이면 policy 스키마 · dict.domain_group_log · 열 다섯을 DROP(저장한 판이 있으면 그 판으로 검사한 기록을 읽을 수 없게 되므로 남긴다)
 CREATE SCHEMA "policy";
 --> statement-breakpoint
 CREATE TABLE "dict"."domain_group_log" (
@@ -74,17 +75,21 @@ CREATE TABLE "policy"."rule_proposals" (
 --> statement-breakpoint
 ALTER TABLE "appr"."doc_items" DROP CONSTRAINT "doc_items_kind_ck";--> statement-breakpoint
 ALTER TABLE "dict"."item_reservations" DROP CONSTRAINT "item_reservations_kind_ck";--> statement-breakpoint
+DROP INDEX "dict"."domain_classes_group_name_uq";--> statement-breakpoint
 ALTER TABLE "dict"."domain_classes" ADD COLUMN "description" text DEFAULT '' NOT NULL;--> statement-breakpoint
 ALTER TABLE "dict"."domain_classes" ADD COLUMN "ver" integer DEFAULT 1 NOT NULL;--> statement-breakpoint
 ALTER TABLE "dict"."domain_classes" ADD COLUMN "format_word" text;--> statement-breakpoint
 ALTER TABLE "dict"."domain_groups" ADD COLUMN "rev" bigint DEFAULT 1 NOT NULL;--> statement-breakpoint
+ALTER TABLE "appr"."doc_items" ADD COLUMN "why" text;--> statement-breakpoint
 ALTER TABLE "dict"."domain_group_log" ADD CONSTRAINT "domain_group_log_group_fk" FOREIGN KEY ("group_id") REFERENCES "dict"."domain_groups"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "domain_group_log_group_idx" ON "dict"."domain_group_log" USING btree ("group_id","id");--> statement-breakpoint
 CREATE INDEX "rule_impacts_created_idx" ON "policy"."rule_impacts" USING btree ("created_at");--> statement-breakpoint
 CREATE INDEX "rule_proposals_state_idx" ON "policy"."rule_proposals" USING btree ("state","id");--> statement-breakpoint
 CREATE INDEX "rule_proposals_by_idx" ON "policy"."rule_proposals" USING btree ("created_by");--> statement-breakpoint
+CREATE UNIQUE INDEX "domain_classes_group_name_uq" ON "dict"."domain_classes" USING btree ("group_id","name") WHERE "dict"."domain_classes"."status" = 'active';--> statement-breakpoint
 ALTER TABLE "dict"."domain_classes" ADD CONSTRAINT "domain_classes_ver_ck" CHECK ("dict"."domain_classes"."ver" >= 1);--> statement-breakpoint
 ALTER TABLE "dict"."domain_groups" ADD CONSTRAINT "domain_groups_rev_ck" CHECK ("dict"."domain_groups"."rev" >= 1);--> statement-breakpoint
+ALTER TABLE "appr"."doc_items" ADD CONSTRAINT "doc_items_why_ck" CHECK (("appr"."doc_items"."why" is null or char_length(btrim("appr"."doc_items"."why")) between 1 and 1000) and ("appr"."doc_items"."kind" <> 'class' or ("appr"."doc_items"."op" <> 'delete' and ("appr"."doc_items"."op" = 'retire') = ("appr"."doc_items"."why" is not null))));--> statement-breakpoint
 ALTER TABLE "appr"."doc_items" ADD CONSTRAINT "doc_items_kind_ck" CHECK ("appr"."doc_items"."kind" in ('word', 'domain', 'term', 'entity-term', 'code', 'class'));--> statement-breakpoint
 ALTER TABLE "dict"."item_reservations" ADD CONSTRAINT "item_reservations_kind_ck" CHECK ("dict"."item_reservations"."kind" in ('word', 'domain', 'term', 'entity-term', 'code', 'class'));--> statement-breakpoint
 

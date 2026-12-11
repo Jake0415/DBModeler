@@ -1284,6 +1284,7 @@
                         "id": "lee",
                         "name": "이데이터"
                       },
+                      "why": null,
                       "diff": [
                         {
                           "field": "name",
@@ -1869,6 +1870,7 @@
           "doc",
           "at",
           "by",
+          "why",
           "diff"
         ],
         "description": "반영된 신청 — 원천은 결재 문서 항목(appr.doc_items kind class)",
@@ -1896,6 +1898,13 @@
           },
           "by": {
             "$ref": "#/components/schemas/Person"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "사용 중지 사유 — 그 밖은 null"
           },
           "diff": {
             "type": "array",
@@ -2229,13 +2238,81 @@
           }
         ]
       },
-      "ApprovalClassItem": {
+      "ClassFields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "fw",
+          "groupId",
+          "description"
+        ],
+        "description": "분류의 네 칸(@neodb/domain ClassFields)",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "\\S"
+          },
+          "fw": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S",
+            "description": "연결 형식단어"
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "ClassFieldsChanged": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "description": "바뀐 칸만(하나 이상)",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "\\S"
+          },
+          "fw": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "minProperties": 1
+      },
+      "ApprovalClassAdd": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "kind",
           "op",
-          "name"
+          "name",
+          "after"
         ],
         "properties": {
           "kind": {
@@ -2244,53 +2321,122 @@
           },
           "op": {
             "type": "string",
-            "enum": [
-              "add",
-              "change",
-              "retire"
-            ]
-          },
-          "id": {
-            "type": "string",
-            "description": "change · retire — 분류 id"
-          },
-          "ver": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "change · retire — 읽을 때의 버전(DomainClass.ver)"
+            "const": "add"
           },
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 20
+            "maxLength": 20,
+            "pattern": "\\S"
           },
           "after": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [],
-            "description": "add = 네 칸 모두(description 빈 글자 가능), change = 바뀐 칸만, retire = 없음",
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 20
-              },
-              "fw": {
-                "type": "string",
-                "minLength": 1
-              },
-              "groupId": {
-                "type": "string",
-                "minLength": 1
-              },
-              "description": {
-                "type": "string",
-                "maxLength": 500
-              }
-            }
+            "$ref": "#/components/schemas/ClassFields"
           }
-        },
-        "description": "분류 신청 — 사전 신청(approvalsCreate)의 항목 종류 class(@neodb/domain ApprItemKind). 문서 종류는 그대로 dict, 결재선도 같다. 서버는 rules classProblems로 다시 검사하고(신청 · 승인 직전), 예약은 (class, id · ver) 또는 (class, 이름)으로 잡는다. 반영 순서 = 단어 → 분류 → 도메인 → 용어. 반영하면 domain_classes를 고치고 ver + 1(사용 중지는 status retired). 제정차수가 없어 공표 대상이 아니다. 결재 상세 · 변경 내역 응답의 항목 종류에도 class가 더해진다.",
+        }
+      },
+      "ApprovalClassChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "op",
+          "id",
+          "ver",
+          "name",
+          "after"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "class"
+          },
+          "op": {
+            "type": "string",
+            "const": "change"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S",
+            "description": "분류 id"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "읽을 때의 버전(DomainClass.ver)"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "\\S"
+          },
+          "after": {
+            "$ref": "#/components/schemas/ClassFieldsChanged"
+          }
+        }
+      },
+      "ApprovalClassRetire": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "op",
+          "id",
+          "ver",
+          "name",
+          "why"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "class"
+          },
+          "op": {
+            "type": "string",
+            "const": "retire"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S",
+            "description": "분류 id"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "읽을 때의 버전(DomainClass.ver)"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "\\S"
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "pattern": "\\S",
+            "description": "사용 중지 사유(BH-domain-groups-054) — appr.doc_items.why에 저장하고 결재 상세 · 분류 변경 이력에 보인다. 신청 전체의 사유(documents.why)와 따로다"
+          }
+        }
+      },
+      "ApprovalClassItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ApprovalClassAdd"
+          },
+          {
+            "$ref": "#/components/schemas/ApprovalClassChange"
+          },
+          {
+            "$ref": "#/components/schemas/ApprovalClassRetire"
+          }
+        ],
+        "description": "분류 신청 — 사전 신청(approvalsCreate)의 항목 종류 class(@neodb/domain ApprovalClassItem · checkApprovalClassItem). 문서 종류는 그대로 dict, 결재선도 같다. 추가는 네 칸 모두, 변경은 바뀐 칸만, 사용 중지는 사유. 서버는 rules classProblems로 다시 검사하고(신청 · 승인 직전), 예약은 (class, id · ver) 또는 (class, 이름)으로 잡는다. 반영 순서 = 단어 → 분류 → 도메인 → 용어. 반영하면 domain_classes를 고치고 ver + 1(사용 중지는 status retired). 제정차수가 없어 공표 대상이 아니다. 결재 상세 · 변경 내역 응답의 항목 종류에도 class가 더해진다.",
         "x-adds-to": [
           "approvals.openapi.json — 신청 항목의 종류 · 결재 상세 항목의 종류",
           "dict-changes.openapi.json — 변경 내역 줄의 종류"

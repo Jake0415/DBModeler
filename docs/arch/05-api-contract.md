@@ -205,8 +205,8 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | `domainGroupsList` · `Get` · `domainClassesGet` | `GET /domain-groups` · `/{id}` · `/domain-classes/{id}` | dict.view | 그룹 · 분류 전부 · 상세 · 변경 기록 |
 | `domainGroupsCreate` · `Update` · `SetStatus` | `POST` · `PATCH /{id}` · `POST /{id}/status` | dict.group | 결재 없이 바로. 사유 필수. 409 `common · name_locked · in_use · pending · same` |
 
-- **구현 전까지**: 두 조각은 서버 문서에 아직 없다(§4-4와 같은 방식). 분류의 추가 · 변경 · 사용 중지는 새 operation이 아니라 사전 신청(`approvalsCreate`)의 항목 종류 `class`다(`x-adds-to` — ApprovalClassItem).
-- **기본값은 시드하지 않는다**: `policy.rule_policies`에 행이 없으면 판 3 = `defaultPolicyBody()`. 지금까지의 검사 기록(`check_ver`)이 모두 3이라 그대로 맞고, 첫 저장이 판 4다. 그래서 **판 3의 내용은 바꾸지 않는다**(본문 지문을 시험이 고정) — 기본값을 바꾸려면 새 판을 저장한다.
+- **구현 전까지**: 두 조각은 서버 문서에 아직 없다(§4-4와 같은 방식). 분류의 추가 · 변경 · 사용 중지는 새 operation이 아니라 사전 신청(`approvalsCreate`)의 항목 종류 `class`다(`x-adds-to` — ApprovalClassItem). 사용 중지 항목은 사유가 필수다(`appr.doc_items.why`).
+- **기본값은 시드하지 않는다**: `policy.rule_policies`에 행이 없으면 판 3 = `defaultPolicyBody()`. 지금까지 실제로 검사한 기록(`check_ver`)이 3이라 그대로 맞고, 첫 저장이 판 4다. `check_ver`의 다른 값은 판이 아니다: **null = 기록 없음**(0022 전의 사전 신청 · 이전 판 스냅샷 · 모델 문서의 `documents.check_ver`), **0 = 아직 검증하지 않음**(엑셀 묶음의 기본값). 둘은 기본 정책으로 바꿔 읽지 않는다. 그래서 **판 3의 내용은 바꾸지 않는다**(본문 지문을 시험이 고정) — 기본값을 바꾸려면 새 판을 저장한다.
 - **판은 고정된다**: 고치기 · 지우기 · 번호 건너뛰기를 DB 트리거가 막는다(0030). 검사 기록이 판을 가리키는 자리는 이미 있다 — `appr.documents.check_ver`(사전 신청) · `model.snapshots.check_ver`(모델 사본) · `intake.dict_batches.check_ver`(엑셀 검증). 새 열을 더하지 않았다.
 - **재판정**: 판을 넣으면 트리거가 판정 세대 `policy`를 올리고 전체(`*`)를 바뀐 참조로 적는다(0013 `judge_touch` 재사용). 정책 판은 판정 입력 지문(rules `judgeInputSigs`)에 **넣지 않는다** — 지문은 문서 칸만, 문서 밖 입력은 세대가 맡는다. `JUDGE_RULES_VER`도 올리지 않는다(판정 코드가 바뀔 때만). 판정하는 쪽은 정책과 세대를 같은 스냅샷에서 읽는다.
 - **영향 미리보기가 작업인 까닭**: 사전 3만 건을 두 기준으로, 모든 모델의 속성 이름과 설명까지 판정한다(설명은 투영에 없어 모델 문서를 열어야 한다). 요청 안에서 돌리면 그동안 API가 다른 요청을 받지 못한다.

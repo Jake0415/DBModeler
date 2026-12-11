@@ -160,8 +160,11 @@ export const docItems = appr.table(
     rejectWhy: text('reject_why'),
     rejectedBy: text('rejected_by'),
     rejectedAt: timestamp('rejected_at', { withTimezone: true }),
+    /** 항목의 사유(T-P3-301 · 0030) — 분류(class) 사용 중지에만 있다. 그 밖은 문서 사유(documents.why)를 쓰고 비운다 */
+    why: text('why'),
   },
   (t) => [
+    check('doc_items_why_ck', sql`(${t.why} is null or char_length(btrim(${t.why})) between 1 and 1000) and (${t.kind} <> 'class' or (${t.op} <> 'delete' and (${t.op} = 'retire') = (${t.why} is not null)))`),
     primaryKey({ name: 'doc_items_pkey', columns: [t.docId, t.key] }),
     // F-366(T-P3-004 · 0025): 항목별 변경 내역 · 그 항목의 진행 중 신청 찾기 — (종류, 사전 항목 ID). 신규(add) 행은 item_id가 없어 뺀다
     index('doc_items_item_idx').on(t.kind, t.itemId).where(sql`${t.itemId} is not null`),

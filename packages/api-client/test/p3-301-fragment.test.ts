@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
 import {
-  DOMAIN_GROUP_ACTS, DOMAIN_GROUP_CONFLICTS, DOMAIN_GROUP_LIMITS, ERROR_CODES, POLICY_CONFLICTS, POLICY_PROPOSAL_STATES, POLICY_RULE_FIELDS, POLICY_RULE_KINDS, checkDomainGroupBody,
+  DOMAIN_GROUP_ACTS, DOMAIN_GROUP_CONFLICTS, DOMAIN_GROUP_LIMITS, ERROR_CODES, POLICY_CONFLICTS, POLICY_PROPOSAL_STATES, POLICY_RULE_FIELDS, POLICY_RULE_KINDS, checkApprovalClassItem, checkDomainGroupBody,
   checkDomainGroupStatusBody, checkPolicyBody, checkPolicyDecideBody, checkPolicyImpactBody, checkPolicyProposalBody, checkPolicySaveBody, defaultPolicyBody, httpStatusOf, policyProposalNo,
 } from '@neodb/domain';
 import { PERM_IDS, PERMS, policyChanges, policyOf } from '@neodb/rules';
@@ -154,6 +154,23 @@ describe('T-P3-301 계약 조각', () => {
     expect(reasons(G.DomainGroupStateConflict!)).toEqual([...DOMAIN_GROUP_CONFLICTS]);
     expect(G.DomainGroupLogRow!.properties!.act!.enum).toEqual([...DOMAIN_GROUP_ACTS]);
     expect([G.DomainGroupRequest!.properties!.name!.maxLength, G.DomainGroupRequest!.properties!.description!.maxLength]).toEqual([DOMAIN_GROUP_LIMITS.name, DOMAIN_GROUP_LIMITS.description]);
+  });
+
+  it('분류 신청 — 추가 · 변경 · 사용 중지마다 필수 칸이 다르고, 스키마와 domain 파서가 같은 답을 낸다', () => {
+    const valid = validator(DOCS['domain-groups']), schema = { $ref: '#/components/schemas/ApprovalClassItem' };
+    const add = { kind: 'class', op: 'add', name: '순번', after: { name: '순번', fw: '순번', groupId: 'G1', description: '' } };
+    const chg = { kind: 'class', op: 'change', id: 'C1', ver: 1, name: '번호', after: { fw: '순번' } };
+    const ret = { kind: 'class', op: 'retire', id: 'C1', ver: 1, name: '번호', why: '쓰지 않는 분류 정리' };
+    const without = (o: Json, k: string) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+    const cases: Array<[boolean, string, unknown]> = [
+      [true, '추가', add], [true, '변경', chg], [true, '사용 중지', ret],
+      [false, '추가에 id', { ...add, id: 'C1' }], [false, '추가에 after 없음', without(add, 'after')], [false, '추가에 형식단어 없음', { ...add, after: without(add.after, 'fw') }],
+      [false, '변경에 id 없음', without(chg, 'id')], [false, '변경에 ver 없음', without(chg, 'ver')], [false, '변경에 바뀐 칸 없음', { ...chg, after: {} }], [false, '변경에 사유', { ...chg, why: 'x' }],
+      [false, '사용 중지에 사유 없음', without(ret, 'why')], [false, '사용 중지에 빈 사유', { ...ret, why: '' }], [false, '공백 사유', { ...ret, why: '  ' }], [false, '사유 1,001자', { ...ret, why: 'x'.repeat(1001) }], [false, '사용 중지에 after', { ...ret, after: { name: 'x' } }],
+      [false, '삭제', { ...ret, op: 'delete' }], [false, '다른 종류', { ...add, kind: 'word' }], [false, '이름 21자', { ...add, name: 'x'.repeat(21) }], [false, '모르는 칸', { ...add, zz: 1 }], [false, '버전 0', { ...ret, ver: 0 }], [false, '빈 값', null],
+    ];
+    for (const [ok, n, b] of cases) expect([valid(schema, b) === true, checkApprovalClassItem(b).ok], n).toEqual([ok, ok]);
+    expect(Object.keys(DOCS['domain-groups'].components.schemas.DomainClassHistoryRow!.properties!)).toContain('why');
   });
 
   it('이미 있는 사전 · 결재 조각과 operation · 경로가 겹치지 않는다', () => {

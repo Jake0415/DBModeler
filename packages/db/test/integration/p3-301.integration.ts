@@ -51,7 +51,8 @@ describe('0030 검수 기준 판 · 도메인 그룹', () => {
     it('저장한 적이 없으면 판 3 = 기본값', async () => {
       expect(await readRulePolicy(app.db)).toBeNull();
       expect([await readRulePolicyAt(app.db, 3), await readRulePolicyAt(app.db, 4)]).toEqual(['base', null]);
-      expect(checkPolicyOf(policyOf(await readRulePolicy(app.db) as null))).toEqual(defaultCheckPolicy());
+      const base = defaultCheckPolicy();
+      expect(checkPolicyOf(policyOf(await readRulePolicy(app.db) as null))).toEqual({ ...base, naming: { ...base.naming, scaleSep: ',' } });
     });
 
     it('첫 저장이 판 4 — 본문 · 차이가 남고 판정 세대가 오르며 전체를 다시 판정하게 한다', async () => {
@@ -125,6 +126,30 @@ describe('0030 검수 기준 판 · 도메인 그룹', () => {
     expect([await ins('edit', '정비'), await ins('edit', ' '), await ins('drop', '정비')]).toEqual(['ok', '23514 domain_group_log_why_ck', '23514 domain_group_log_act_ck']);
     expect(await pgErr(q("update dict.domain_group_log set why = 'x'"))).toBe('42501');
     expect(await pgErr(q('delete from dict.domain_group_log', [], owner))).toBe('23514 domain_group_log_fixed');
+  });
+
+  it('분류 이름 — 같은 그룹의 쓰는 중인 분류끼리만 겹치지 않는다. 사용 중지한 이름은 다시 추가할 수 있다', async () => {
+    const add = (id: string, o: { name?: string; group?: string; status?: string } = {}) =>
+      pgErr(q('insert into dict.domain_classes (id, src, group_id, name, status) values ($1, $2, $3, $4, $5)', [id, 'org', o.group ?? 'G1', o.name ?? '순번', o.status ?? 'active']));
+    const status = (id: string, s: string) => pgErr(q('update dict.domain_classes set status = $2, ver = ver + 1 where id = $1', [id, s]));
+    const dup = '23505 domain_classes_group_name_uq';
+    expect([await add('K1'), await add('K2')]).toEqual(['ok', dup]);
+    expect([await status('K1', 'retired'), await add('K2')]).toEqual(['ok', 'ok']);
+    expect(await add('K3')).toBe(dup);
+    expect(await add('K4', { status: 'retired' })).toBe('ok');
+    expect(await status('K1', 'active')).toBe(dup);
+    await q("insert into dict.domain_groups (id, src, name) values ('G2', 'org', '둘째')");
+    expect(await add('K5', { group: 'G2' })).toBe('ok');
+  });
+
+  it('분류 신청의 사유 — 사용 중지에만 있고 비울 수 없다. 사전 항목은 그대로', async () => {
+    await q("insert into appr.documents (id, type, line, req, key, why) values ('R0', 'dict', '{da}', 'kim', 'dict:R0', '사유')");
+    let n = 0;
+    const item = (kind: string, op: string, why: string | null) => pgErr(q(
+      "insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, why) values ('R0', $1, 1, $2, $3, $4, $5, '번호', $6)", [`i${++n}`, kind, op, op === 'add' ? null : 'C1', op === 'add' ? null : 1, why]));
+    const bad = '23514 doc_items_why_ck';
+    expect([await item('class', 'retire', '정리'), await item('class', 'add', null), await item('class', 'change', null), await item('word', 'retire', null)]).toEqual(['ok', 'ok', 'ok', 'ok']);
+    expect([await item('class', 'retire', null), await item('class', 'retire', ' '), await item('class', 'add', '정리'), await item('class', 'delete', null)]).toEqual([bad, bad, bad, bad]);
   });
 
   it('분류 신청 — 결재 항목 · 예약이 class를 받고, 기대 버전이 다르면 막는다. 반영돼도 공표 대상은 아니다', async () => {

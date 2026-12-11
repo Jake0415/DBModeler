@@ -1,5 +1,5 @@
 {
-  "id": "8332fb50-b390-4dc5-bc06-d05ecef3458e",
+  "id": "5d60b05f-9abf-475d-b7ce-6d78e804676a",
   "prevId": "f981efc8-0086-47b2-ac3f-aa36bcc06d5c",
   "version": "7",
   "dialect": "postgresql",
@@ -1135,6 +1135,7 @@
             }
           ],
           "isUnique": true,
+          "where": "\"dict\".\"domain_classes\".\"status\" = 'active'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3803,6 +3804,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "why": {
+          "name": "why",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3857,6 +3864,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "doc_items_why_ck": {
+          "name": "doc_items_why_ck",
+          "value": "(\"appr\".\"doc_items\".\"why\" is null or char_length(btrim(\"appr\".\"doc_items\".\"why\")) between 1 and 1000) and (\"appr\".\"doc_items\".\"kind\" <> 'class' or (\"appr\".\"doc_items\".\"op\" <> 'delete' and (\"appr\".\"doc_items\".\"op\" = 'retire') = (\"appr\".\"doc_items\".\"why\" is not null)))"
+        },
         "doc_items_kind_ck": {
           "name": "doc_items_kind_ck",
           "value": "\"appr\".\"doc_items\".\"kind\" in ('word', 'domain', 'term', 'entity-term', 'code', 'class')"

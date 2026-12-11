@@ -130,7 +130,8 @@ export const domainClasses = dict.table(
   },
   (t) => [
     check('domain_classes_ver_ck', sql`${t.ver} >= 1`),
-    uniqueIndex('domain_classes_group_name_uq').on(t.groupId, t.name),
+    // 쓰는 중인 분류끼리만(T-P3-301 · 0030) — 사용 중지한 이름은 다시 추가할 수 있다(@neodb/rules classProblems)
+    uniqueIndex('domain_classes_group_name_uq').on(t.groupId, t.name).where(sql`${t.status} = 'active'`),
     index('domain_classes_name_idx').on(t.name),
     check('domain_classes_src_ck', sql`${t.src} in ('common', 'org')`),
     check('domain_classes_status_ck', sql`${t.status} in ('active', 'retired')`),

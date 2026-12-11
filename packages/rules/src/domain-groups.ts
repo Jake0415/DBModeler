@@ -46,11 +46,11 @@ export function domainGroupFormProblems(x: { name: string; description: string }
 /* ---------- 분류 신청 ---------- */
 
 export interface ClassEntry { id: string; src: Src; name: string; fw: string; group: string; status: Status; desc?: string }
-/** 분류 신청 한 줄 — 추가 = 네 칸, 변경 = 바꿀 칸만, 사용 중지 = id만 */
+/** 분류 신청 한 줄 — 추가 = 네 칸, 변경 = 바꿀 칸만, 사용 중지 = 사유 */
 export type ClassRequest =
   | { op: 'add'; name: string; fw: string; group: string; desc?: string }
   | { op: 'change'; id: string; name?: string; fw?: string; group?: string; desc?: string }
-  | { op: 'retire'; id: string };
+  | { op: 'retire'; id: string; why: string };
 export interface ClassCtx {
   classes: readonly ClassEntry[];
   groups: ReadonlyArray<{ id: string; active: boolean }>;
@@ -104,6 +104,7 @@ export function classProblems(x: ClassRequest, c: ClassCtx): CheckProblem[] {
   const cls = self!, doms = c.domainsOf(cls.name);
   if (x.op === 'retire') {
     if (doms.length) B('name', `도메인 ${doms.length}개(${doms.slice(0, 4).join(', ')}${doms.length > 4 ? ' 외' : ''})가 이 분류를 써서 사용 중지로 바꿀 수 없습니다`);
+    if (!x.why.trim()) B('why', '사용 중지 사유를 입력해야 담을 수 있습니다');
     return out;
   }
   const changed = (v: string | undefined, was: string): v is string => v !== undefined && v.trim() !== was;

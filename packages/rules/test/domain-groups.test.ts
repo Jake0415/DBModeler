@@ -102,9 +102,10 @@ describe('분류 신청', () => {
     expect(msgs({ op: 'change', id: '없음', desc: 'x' })).toEqual(['block:분류가 사전에 없음']);
   });
   it('사용 중지 — 도메인이 쓰면 막는다', () => {
-    expect(msgs({ op: 'retire', id: 'C1' })).toEqual([]);
+    expect(msgs({ op: 'retire', id: 'C1', why: '정리' })).toEqual([]);
+    expect(msgs({ op: 'retire', id: 'C1', why: ' ' })).toEqual(['block:사용 중지 사유를 입력해야 담을 수 있습니다']);
     const five = ctx({ domainsOf: () => ['번호V1', '번호V2', '번호V3', '번호V4', '번호V5'] });
-    expect(msgs({ op: 'retire', id: 'C1' }, five)).toEqual(['block:도메인 5개(번호V1, 번호V2, 번호V3, 번호V4 외)가 이 분류를 써서 사용 중지로 바꿀 수 없습니다']);
-    expect(msgs({ op: 'retire', id: 'C2' })).toEqual(['block:공통 분류는 기관에서 바꿀 수 없음']);
+    expect(msgs({ op: 'retire', id: 'C1', why: '정리' }, five)).toEqual(['block:도메인 5개(번호V1, 번호V2, 번호V3, 번호V4 외)가 이 분류를 써서 사용 중지로 바꿀 수 없습니다']);
+    expect(msgs({ op: 'retire', id: 'C2', why: '정리' })).toEqual(['block:공통 분류는 기관에서 바꿀 수 없음']);
   });
 });

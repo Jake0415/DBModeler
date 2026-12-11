@@ -4,7 +4,7 @@ import { defaultCheckPolicy, type CheckPolicy, type FieldRule, type ModelInputRu
  * 검수 기준(정책 판) 계약(T-P3-301 · SC-43) — 형 · 옛 값 옮기기 · 본문 검증. 순수. 기준: 목업 app.js POLICY_DEFAULT · policyFrom, 31-inspection-policy-v2 §3.
  * 조각 = contract/fragments/rules.openapi.json, 판정 = @neodb/rules policy, 표 = @neodb/db policy.rule_policies(0030).
  *
- * 판: 저장한 적이 없으면 판 3 = 기본값(POLICY_BASE_VER — 지금까지의 검사 기록이 모두 3이다). 첫 저장이 판 4, 그 뒤 저장마다 +1.
+ * 판: 저장한 적이 없으면 판 3 = 기본값(POLICY_BASE_VER — 지금까지 실제로 검사한 기록의 check_ver. null · 0은 판이 아니라 ‘기록 없음’ · ‘검증 전’). 첫 저장이 판 4, 그 뒤 저장마다 +1.
  */
 type Raw = Record<string, unknown>;
 const obj = (v: unknown): Raw | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : null);
@@ -18,7 +18,7 @@ export const POLICY_SCHEMA_VERSION = 2;
 export const POLICY_LIMITS = Object.freeze({ len: 4000, special: 64, suffixes: 50, suffixWord: 20, suffixAbbr: 10, minLen: 100, want: 500, why: 1000, limit: 50, limitMax: 200 });
 
 type ModelRules = { name: FieldRule; phys: FieldRule };
-/** 정책 본문 — 저장하는 것 전부. 도메인 소수점 기호(scaleSep)는 이름을 만들 때만 쓰고 판정은 두 기호를 모두 읽는다 */
+/** 정책 본문 — 저장하는 것 전부. 도메인 소수점 기호(scaleSep)는 이름을 만들 때 쓰고, 이름을 읽을 때(parseDomName)는 두 기호를 모두 받는다 */
 export interface PolicyBody {
   schemaVersion: typeof POLICY_SCHEMA_VERSION;
   dbms: CheckPolicy['dbms'];
@@ -40,11 +40,10 @@ export function defaultPolicyBody(): PolicyBody {
   };
 }
 
-/** 판정 함수(checkItem · modelCheck · stdJudge …)에 넘기는 모양 — 판 3의 기본 본문이면 defaultCheckPolicy()와 같다 */
+/** 판정 함수(checkItem · modelCheck · stdJudge …)에 넘기는 모양 — 판 3의 기본 본문이면 defaultCheckPolicy() + 소수점 기호(쉼표) */
 export function checkPolicyOf(p: { ver: number; body: PolicyBody }): CheckPolicy {
   const { dbms, fields, model, naming, modelInput } = copy(p.body);
-  const { sep, composeLvl, endsWithFormatWordLvl, splitSuspectLvl } = naming;
-  return { ver: p.ver, dbms, fields, model, naming: { sep, composeLvl, endsWithFormatWordLvl, splitSuspectLvl }, modelInput };
+  return { ver: p.ver, dbms, fields, model, naming, modelInput };
 }
 
 /** 기본값 위에 저장된 칸을 덮는다 — 없는 칸은 기본값, 있는 칸은 null · [] · 'all'도 그대로(배열은 통째로). 모르는 칸은 버린다 */

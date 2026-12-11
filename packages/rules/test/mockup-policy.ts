@@ -23,6 +23,12 @@ export interface MockPolicy {
   joinAbbr(parts: string[], p: Any): string;
   splitAbbr(a: string, n: number, p: Any): string[] | null;
 }
+/** 목업 domName 원본 — types = 축약명 · 길이 인자, scaleSep = 지금 정책의 소수점 기호 */
+export function mockupDomName(types: ReadonlyArray<{ ab: string; arg: string }>, scaleSep: string): (cls: string, ab: string, len: string, sc: string) => string {
+  const win: Any = { typeOf: (ab: string) => types.find((t) => t.ab === ab), getPolicy: () => ({ naming: { scaleSep } }) };
+  new Function('window', `with (window) { ${cut('window.domName = ', '\n')} }`)(win);
+  return win.domName as (cls: string, ab: string, len: string, sc: string) => string;
+}
 export function mockupPolicy(): MockPolicy {
   const win: Any = {};
   const run = new Function('window', 'store', 'J', 'S', 'clone', `with (window) { ${SRC} }`);
