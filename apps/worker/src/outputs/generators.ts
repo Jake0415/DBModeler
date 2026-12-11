@@ -3,7 +3,7 @@
 // 준수 판정은 API 준수율(outputs.service judgedModel · complianceEntities)과 같은 계산 — 문서 표시(model-doc toDdlExtra)를 본문 extra 위에 덮고 rules complianceOf.
 // 선택한 테이블(entity_ids)이 있으면 pickModel로 먼저 거른다 — 모든 시트 · 행이 그 테이블만.
 import ExcelJS from 'exceljs';
-import { EXPORT_PRIVACY_HEADERS, defaultCheckPolicy, type CheckPolicy, type Dbms } from '@neodb/domain';
+import { ENCRYPT_KIND_NAME, EXPORT_PRIVACY_HEADERS, PRIVACY_KIND_NAME, attrSecurityFrom, defaultCheckPolicy, type CheckPolicy, type Dbms } from '@neodb/domain';
 import { toDdlExtra } from '@neodb/model-doc';
 import { complianceAttrOf, complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup } from '@neodb/rules';
 
@@ -149,11 +149,16 @@ export function modelReviewSheets(m: GenModel, c: GenCtx, ids: readonly string[]
 /* ---------- 변경 이력 ---------- */
 
 const ENT_F: [string, string][] = [['name', '논리명'], ['phys', '물리명'], ['desc', '설명']];
-const ATTR_F: [string, string][] = [['name', '논리명'], ['phys', '물리명'], ['type', '타입'], ['pk', 'PK'], ['nn', '필수'], ['dom', '도메인'], ['desc', '설명']];
+const ATTR_F: [string, string][] = [['name', '논리명'], ['phys', '물리명'], ['type', '타입'], ['pk', 'PK'], ['nn', '필수'], ['dom', '도메인'], ['desc', '설명'], ['sec', '개인정보 직접 지정'], ['codeId', '코드 그룹']];
 /** extra.attrs[id] 칸 중 변경 이력에 이름으로 적는 것(테이블 정의서 ‘기본값’ 열과 같은 칸) */
 const ATTR_XF: [string, string][] = [['def', '기본값']];
 const show = (v: unknown) => (v === true ? 'Y' : v === false ? 'N' : v == null || v === '' ? '—' : String(v));
-const attrVal = (a: GenAttr, k: string) => (k === 'type' ? (a.type == null ? null : typeStr(a)) : a[k]);
+/** 개인정보 직접 지정(T-P3-803) — 바꾼 구분 · 암호화 · 근거 · 사유. 지정이 없으면 null */
+const secText = (v: unknown): string | null => {
+  const s = attrSecurityFrom(v);
+  return s && [s.kind && PRIVACY_KIND_NAME[s.kind], s.enc && ENCRYPT_KIND_NAME[s.enc], s.basis && `근거: ${s.basis}`, s.why && `사유: ${s.why}`].filter(Boolean).join(' · ');
+};
+const attrVal = (a: GenAttr, k: string) => (k === 'type' ? (a.type == null ? null : typeStr(a)) : k === 'sec' ? secText(a.sec) : a[k]);
 type Sec = 'attrs' | 'entities' | 'relations';
 const xOf = (x: DdlExtra | undefined, sec: Sec, id: string) => ((x as Record<string, Record<string, Record<string, unknown>> | undefined> | undefined)?.[sec]?.[id]);
 const xOne = (x: DdlExtra | undefined, sec: Sec, id: string) => { const v = xOf(x, sec, id); return v ? { [sec]: { [id]: v } } : {}; };

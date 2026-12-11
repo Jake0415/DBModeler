@@ -154,8 +154,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const [nonce, setNonce] = useState(0);
   // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
   const portItems = useMemo(
-    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy }) : null),
-    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms, host.sync?.base, policy],
+    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy, privacy: host.privacy ?? null }) : null),
+    [check, host.areaId, host.ver, host.items, nonce, judge, host.dbms, host.sync?.base, policy, host.privacy],
   );
   // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
   const serverItems = server && server.rev === host.items ? server.items : null;
@@ -197,7 +197,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     setServerItems(null);
     setNonce((n) => n + 1);
     void readPolicy();
-    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy });
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge, dbms: host.dbms ?? null, phys: host.sync?.base ?? null, policy, privacy: host.privacy ?? null });
   };
   // 신청 직전 판정(TPG6F02-02 — 목업 1511: 패널과 제출 직전 판정이 같아야 한다): 지금 화면 값(영역 · 버전 · 순번 · 작업본)으로 다시 읽고,
   // 따라오지 못했으면 잠깐 기다리며 다시(JUDGE_WAIT). 읽은 판정은 화면 캐시에도 넣어 패널이 같은 결과를 그린다.
@@ -219,7 +219,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
       if (read.isError || !read.data) return { state: 'policy', items: null, target };
       if (!same()) return { state: 'moved', items: null, target };
       const pol = checkPolicyOf(read.data);
-      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: now.current.host.items, judge: null, dbms: h0.dbms ?? null, phys: now.current.host.sync?.base ?? null, policy: pol }), target };
+      if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: now.current.host.items, judge: null, dbms: h0.dbms ?? null, phys: now.current.host.sync?.base ?? null, policy: pol, privacy: now.current.host.privacy ?? null }), target };
       let l: JudgeList | null = null;
       let state: JudgeState = 'failed';
       for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
@@ -235,7 +235,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
       }
       const h = now.current.host;
       const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items, h.gone) : null;
-      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: pol }) : null, target };
+      return { state, items: state === 'ready' ? now.current.check({ areaId: h.areaId, ver: h.ver, items: h.items, judge: map, dbms: h.dbms ?? null, phys: h.sync?.base ?? null, policy: pol, privacy: h.privacy ?? null }) : null, target };
     },
     [api, qc, readPolicy],
   );

@@ -3,7 +3,8 @@
  * 칸 이름은 목업 EDIT_FIELDS(app.js 1100줄). 상세 응답에 없는 칸(적용 범위 · 물리 타입 · 보안 속성 상세)은 계약이 생기면.
  */
 import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
-import type { DictKind } from '@neodb/domain';
+import { ENCRYPT_KINDS, ENCRYPT_KIND_NAME, PRIVACY_KINDS, PRIVACY_KIND_NAME, domainSecurityOf, type DictKind, type EncryptKind, type PrivacyKind } from '@neodb/domain';
+import { readSecurityText } from '@neodb/rules';
 import { newRowKey, type BasketRow, type FieldChange } from './basket';
 
 export interface ChgField {
@@ -27,19 +28,29 @@ export const scopeOptions = (systems: ReadonlyArray<{ code: string; name: string
 
 const names: Readonly<Record<DictKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
 
-/** 보안 속성 고르기(목업 openChg 보안 속성 select) */
-export const SEC_OPTIONS = ['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)'] as const;
+/**
+ * 보안 속성(목업 dm-sec · openChg — T-P3-803에서 D-111 구분으로) — 칸 글 하나에 구분 · 암호화를 담는다: ‘고유식별정보 · 암호화(양방향)’.
+ * 화면은 둘로 나눠 고르고(SecFields), 바구니 · 표 편집은 글 하나로 들고 다닌다. 옛 글(‘개인정보 · 암호화(단방향)’)도 읽는다(rules readSecurityText).
+ */
+export const joinSec = (kind: PrivacyKind, enc: EncryptKind): string =>
+  [kind === 'none' ? '' : PRIVACY_KIND_NAME[kind], enc === 'none' ? '' : `암호화(${ENCRYPT_KIND_NAME[enc]})`].filter(Boolean).join(' · ') || PRIVACY_KIND_NAME.none;
+/** 칸 글 → 구분 · 암호화. 뜻을 모르는 글은 일반 개인정보로(약하게 읽지 않는다) */
+export const splitSec = (s: string): { kind: PrivacyKind; enc: EncryptKind } => readSecurityText(s) ?? { kind: 'general', enc: 'none' };
+/** 고를 수 있는 글 전부(표 편집의 목록) */
+export const SEC_OPTIONS: readonly string[] = PRIVACY_KINDS.flatMap((k) => ENCRYPT_KINDS.map((e) => joinSec(k, e)));
+/** 신청 값 · 응답의 보안 칸 → 칸 글(새 칸이 없으면 옛 칸으로) */
+export function secTextOf(a: Readonly<Record<string, unknown>>): string {
+  const str = (v: unknown) => (typeof v === 'string' ? v : null);
+  const s = domainSecurityOf({ personal: a.personal === true, protectLevel: str(a.protectLevel), encrypted: a.encrypted === true, encryptMethod: str(a.encryptMethod), privacyKind: str(a.privacyKind) });
+  return joinSec(s.kind, s.enc);
+}
+export const BASIS_LABEL = '법정 근거';
 const physOf = (d: DictItemDetail) => {
   const x = d.domain;
   if (!x) return '';
   return x.length == null ? x.dataType : `${x.dataType}(${x.length}${x.scale == null ? '' : `,${x.scale}`})`;
 };
-const secOf = (d: DictItemDetail) => {
-  const sc = d.domain?.security;
-  if (!sc?.personal) return '없음';
-  if (!sc.encrypted) return '개인정보';
-  return /단방향|one/i.test(sc.encryptMethod ?? '') ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)';
-};
+const secOf = (d: DictItemDetail) => secTextOf(d.domain?.security ?? {});
 
 export function chgFields(d: DictItemDetail): ChgField[] {
   const nm: ChgField = { l: names[d.kind], cur: d.name };
@@ -52,7 +63,7 @@ export function chgFields(d: DictItemDetail): ChgField[] {
     return [nm, abbr, eng, { l: '형식단어', cur: d.word?.isFormat ? 'Y' : 'N', ui: 'yn' }, scope, desc, { l: '이음동의어', cur: d.synonyms.join(', ') }, { l: '금칙어', cur: d.forbidden.join(', ') }];
   if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, scope, desc];
   if (d.kind === 'entity-term') return [nm, abbr, eng, scope, desc];
-  if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, scope, desc];
+  if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, { l: BASIS_LABEL, cur: d.domain?.security?.privacyBasis ?? '' }, scope, desc];
   // 코드(목업 EDIT_FIELDS code — 코드명 · 영문명 · 설명 · 적용 범위 · 대상 시스템, TP3009-03 · R1-01). 대상 시스템만 바꿔도 scope · targetSystem(values.ts)
   return [nm, eng, desc, scope, { l: SYS_LABEL, cur: d.scope === 'system' && d.targetSystem ? d.targetSystem : '', ui: 'sys' }];
 }

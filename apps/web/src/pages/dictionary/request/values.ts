@@ -6,8 +6,9 @@
  * 서버에 칸이 없는 폼 값(도메인그룹 · 도메인분류)은 보내지 않는다. 보안 속성 · 논리 타입 · 물리 타입 해석은 조정자 답(추천안 채택 — 그룹 · 분류 반영은 followups F-398).
  */
 import type { DictKind } from '@neodb/domain';
-import { dictDataTypeOfAb } from '@neodb/rules';
+import { dictDataTypeOfAb, securityAfter } from '@neodb/rules';
 import type { BasketRow } from './basket';
+import { BASIS_LABEL, splitSec } from './change';
 
 export type AfterValues = Record<string, unknown>;
 
@@ -27,13 +28,8 @@ export const DATA_TYPE_OF: Readonly<Record<string, string>> = Object.fromEntries
 /** 적용 범위 폼 값(‘공통’ · 시스템 코드 — change.ts scopeOptions) → after.scope · targetSystem(F-801 · D-073) */
 export const scopeAfter = (v: string): AfterValues => (v.trim() === '' || v.trim() === '공통' ? { scope: 'common', targetSystem: null } : { scope: 'system', targetSystem: v.trim() });
 
-/** 보안 속성 고르기 → personal · encrypted · encryptMethod(change.ts secOf의 역 — encryptMethod에 ‘단방향’ · ‘양방향’) */
-export function secAfter(s: string): AfterValues {
-  const v = s.trim();
-  if (!v || v === '없음') return { personal: false, encrypted: false, encryptMethod: null };
-  if (!v.includes('암호화')) return { personal: true, encrypted: false, encryptMethod: null };
-  return { personal: true, encrypted: true, encryptMethod: v.includes('단방향') ? '단방향' : '양방향' };
-}
+/** 보안 속성 칸 글 → 새 칸 privacyKind + 옛 칸 personal · encrypted · encryptMethod(@neodb/rules securityAfter — change.ts secTextOf의 역) */
+export const secAfter = (s: string): AfterValues => securityAfter(splitSec(s));
 
 /** 물리 타입 표기 ‘VARCHAR(100)’ · ‘NUMERIC(9,2)’ · ‘DATETIME’ → dataType · length · scale. 형식이 다르면 dataType 글 그대로 */
 export function physAfter(s: string): AfterValues {
@@ -69,6 +65,8 @@ export function fieldAfter(label: string, v: string): AfterValues {
       return { allowed: v };
     case '보안 속성':
       return secAfter(v);
+    case BASIS_LABEL:
+      return { privacyBasis: v.trim() || null };
     case '적용 범위':
     case '대상 시스템':
       // 대상 시스템(코드 — 빈 값 = 공통 코드)도 같은 scope · targetSystem(D-073 · R1-01)
@@ -102,6 +100,7 @@ function addAfter(kind: DictKind, vals: Readonly<Record<string, string>>): After
     if (sc !== undefined) o.scale = sc;
     if (v('allow')) o.allowed = v('allow');
     if (v('sec')) Object.assign(o, secAfter(v('sec')));
+    if (v('basis')) o.privacyBasis = v('basis');
   }
   return o;
 }

@@ -12,6 +12,7 @@ import { canNow } from '../../session/access';
 import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
+import { BASIS_LABEL, secTextOf } from '../dictionary/request/change';
 
 /* ---------- 엑셀 일괄 문서(T-P3-101 · 107) ---------- */
 /** 계약 ApprovalBatchRef(approvals.openapi.json) — 엑셀 일괄 문서의 묶음 · 행 숫자. 바구니 문서는 null(칸 없음).
@@ -542,9 +543,10 @@ const FIELD_LABEL: Readonly<Record<string, string>> = {
   targetSystem: '대상 시스템',
   values: '코드값',
   why: '사유',
+  privacyBasis: BASIS_LABEL,
 };
 const PHYS = ['dataType', 'length', 'scale'];
-const SEC = ['personal', 'encrypted', 'encryptMethod'];
+const SEC = ['personal', 'encrypted', 'encryptMethod', 'privacyKind'];
 const fv = (v: unknown): string => {
   if (v == null) return '';
   if (Array.isArray(v)) return v.map((x) => (x && typeof x === 'object' && 'value' in x ? `${String((x as { value: unknown }).value)}${(x as { meaning?: unknown }).meaning ? ` ${String((x as { meaning?: unknown }).meaning)}` : ''}` : String(x))).join(', ');
@@ -571,7 +573,8 @@ export function changedFields(it: Pick<ApprovalDetail['items'][number], 'op' | '
       if (!phys) put('물리 타입', physText(b), physText(a));
       phys = true;
     } else if (SEC.includes(k)) {
-      if (!sec) put('보안 속성', secText(b), secText(a));
+      // 새 신청(privacyKind — T-P3-803)은 구분 글로, 옛 신청은 예전 글 그대로
+      if (!sec) put('보안 속성', ...('privacyKind' in a ? ([SEC.some((x) => x in b) ? secTextOf(b) : '', secTextOf(a)] as const) : ([secText(b), secText(a)] as const)));
       sec = true;
     } else if (k === 'groupId' && groupName) put(FIELD_LABEL.groupId!, b[k] ? groupName(fv(b[k])) : '', a[k] ? groupName(fv(a[k])) : '');
     else put(k === 'name' ? (NAME_LABEL[it.kind] ?? '이름') : (FIELD_LABEL[k] ?? k), fv(b[k]), fv(a[k]));

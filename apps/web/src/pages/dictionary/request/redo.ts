@@ -6,7 +6,7 @@ import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import { newRowKey, type BasketKind, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
-import { SCOPE_COMMON, SCOPE_LABEL, SYS_LABEL } from './change';
+import { BASIS_LABEL, SCOPE_COMMON, SCOPE_LABEL, SEC_OPTIONS, SYS_LABEL, secTextOf } from './change';
 import { textsDiffer } from './drafts';
 
 /** 목업 STEP_NAME(app.js 209줄) */
@@ -36,12 +36,8 @@ const s = (v: unknown): string => (v == null ? '' : Array.isArray(v) ? v.map(Str
 const NAME_LABEL: Readonly<Record<DictKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
 const TYPE_LETTER = Object.fromEntries(Object.entries(DATA_TYPE_OF).map(([k, v]) => [v, k]));
 
-/** 보안 속성 칸 글(values.ts secAfter의 역) */
-function secText(a: Record<string, unknown>): string {
-  if (!a.personal) return '없음';
-  if (!a.encrypted) return '개인정보';
-  return /단방향/.test(s(a.encryptMethod)) ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)';
-}
+/** 보안 칸이 있나(새 칸 privacyKind — T-P3-803 · 옛 칸) */
+const hasSec = (a: Record<string, unknown>) => 'privacyKind' in a || 'personal' in a || 'encrypted' in a;
 const physText = (a: Record<string, unknown>) => (a.length == null ? s(a.dataType) : `${s(a.dataType)}(${s(a.length)}${a.scale == null ? '' : `,${s(a.scale)}`})`);
 
 /** 변경 after → 폼 칸(values.ts fieldAfter의 역). before에 같은 칸이 있으면 지금 값으로 */
@@ -51,7 +47,8 @@ function chgOf(kind: DictKind, before: Record<string, unknown>, after: Record<st
   const one: Readonly<Record<string, string>> = { name: NAME_LABEL[kind], abbr: '영문약어명', eng: '영문명', description: '설명', synonyms: '이음동의어', forbidden: '금칙어', isFormat: '형식단어', dom: '도메인', allowed: '허용 값' };
   for (const [k, l] of Object.entries(one)) if (k in after) put(l, s(before[k]), s(after[k]));
   if ('dataType' in after || 'length' in after || 'scale' in after) put('물리 타입', 'dataType' in before ? physText(before) : '', physText(after));
-  if ('personal' in after || 'encrypted' in after) put('보안 속성', 'personal' in before ? secText(before) : '', secText(after));
+  if (hasSec(after)) put('보안 속성', hasSec(before) ? secTextOf(before) : '', secTextOf(after));
+  if ('privacyBasis' in after) put(BASIS_LABEL, s(before.privacyBasis), s(after.privacyBasis));
   // 적용 범위 · 대상 시스템(코드값 — values.ts scopeAfter의 역, TP3006-02). 코드는 대상 시스템 칸(빈 값 = 공통 코드), 나머지는 적용 범위(‘공통’)
   if ('scope' in after || 'targetSystem' in after) {
     const has = (o: Record<string, unknown>) => 'scope' in o || 'targetSystem' in o;
@@ -84,7 +81,9 @@ function valsOf(after: Record<string, unknown>): Record<string, string> {
   put('len', after.length);
   put('scale', after.scale);
   put('allow', after.allowed);
-  if ('personal' in after && after.personal) o.sec = secText(after);
+  const sec = secTextOf(after);
+  if (sec !== SEC_OPTIONS[0]) o.sec = sec;
+  put('basis', after.privacyBasis);
   put('gid', after.groupId);
   return o;
 }

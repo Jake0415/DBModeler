@@ -34,10 +34,10 @@ describe('신청 값(after) 모양 — 서버 반영 칸 이름 · 형식(D-039)
     expect(afterOfKey('c')).toEqual({ description: '새 설명', isFormat: false, synonyms: [], forbidden: ['고갱', '손놈'], name: '고객님' });
   });
   it('[TP2204-03] 도메인 추가 — 논리 타입은 dataType 표기, 길이 정수, 보안 속성은 personal · encrypted · encryptMethod, 그룹 · 분류는 보내지 않음', () => {
-    expect(afterOfKey('d')).toEqual({ description: '이름', dataType: 'VARCHAR', length: 100, allowed: 'A,B', personal: true, encrypted: true, encryptMethod: '단방향', scope: 'common', targetSystem: null });
+    expect(afterOfKey('d')).toEqual({ description: '이름', dataType: 'VARCHAR', length: 100, allowed: 'A,B', privacyKind: 'general', personal: true, encrypted: true, encryptMethod: '단방향', scope: 'common', targetSystem: null });
   });
   it('[TP2204-03] 도메인 변경 — 물리 타입은 dataType · length · scale로, 보안 없음은 false · null, 도메인그룹은 보내지 않음', () => {
-    expect(afterOfKey('e')).toEqual({ dataType: 'NUMERIC', length: 12, scale: 3, personal: false, encrypted: false, encryptMethod: null, allowed: '0~' });
+    expect(afterOfKey('e')).toEqual({ dataType: 'NUMERIC', length: 12, scale: 3, privacyKind: 'none', personal: false, encrypted: false, encryptMethod: null, allowed: '0~' });
   });
   it('[TP2204-03] 용어 변경 — 도메인은 dom, 약어는 abbr(바뀐 뒤 값)', () => {
     expect(afterOfKey('t')).toEqual({ dom: '명V200', abbr: 'CSTMR_NM' });
@@ -59,7 +59,9 @@ describe('신청 값(after) 모양 — 서버 반영 칸 이름 · 형식(D-039)
       const fromCheck = pre.find((x) => x.key === r.key)!;
       const pick = (o: object) => {
         // dg = 화면 규칙 전용(서버 칸 없음) · chg(바뀐 칸 목록) · scopeRaw(범위 칸 원문) = 서버 판정 조립 전용(T-P2-203b 수정 1 · 2) — 검사 값 칸은 그대로 같아야 함
-        const { dg: _dg, chg: _chg, scopeRaw: _scopeRaw, ...rest } = o as Record<string, unknown>;
+        // 보안 값(T-P3-803): 서버 신청 쪽은 sec에 원문을 두었다가 securityOf로 같은 두 칸을 만든다 — 그 두 칸으로 펴서 견준다
+        const { dg: _dg, chg: _chg, scopeRaw: _scopeRaw, sec, ...rest } = o as Record<string, unknown> & { sec?: Record<string, unknown> };
+        if (sec) Object.assign(rest, { privacyKind: sec.privacyKind, encrypted: sec.encrypted });
         // 코드가 아닌 항목의 codeScope · sys는 화면 규칙 전용 — 서버 toCheckItem은 코드에서만 읽는다(신규 공통 명시 TP3009-09 뒤 비코드 행에도 생김)
         if (r.kind !== 'code') {
           delete rest.codeScope;
@@ -93,11 +95,11 @@ describe('값 해석 도우미', () => {
   it('논리 타입 매핑 표 — 표준 타입 7개', () => {
     expect(DATA_TYPE_OF).toEqual({ C: 'CHAR', V: 'VARCHAR', N: 'NUMERIC', D: 'DATETIME', T: 'TIMESTAMP', L: 'CLOB', B: 'BLOB' });
   });
-  it('secAfter — 고르기 4가지', () => {
-    expect(secAfter('없음')).toEqual({ personal: false, encrypted: false, encryptMethod: null });
-    expect(secAfter('개인정보')).toEqual({ personal: true, encrypted: false, encryptMethod: null });
-    expect(secAfter('개인정보 · 암호화(양방향)')).toEqual({ personal: true, encrypted: true, encryptMethod: '양방향' });
-    expect(secAfter('개인정보 · 암호화(단방향)')).toEqual({ personal: true, encrypted: true, encryptMethod: '단방향' });
+  it('secAfter — 옛 글 4가지도 읽는다(개인정보 = 일반 개인정보, T-P3-803)', () => {
+    expect(secAfter('없음')).toEqual({ privacyKind: 'none', personal: false, encrypted: false, encryptMethod: null });
+    expect(secAfter('개인정보')).toEqual({ privacyKind: 'general', personal: true, encrypted: false, encryptMethod: null });
+    expect(secAfter('개인정보 · 암호화(양방향)')).toEqual({ privacyKind: 'general', personal: true, encrypted: true, encryptMethod: '양방향' });
+    expect(secAfter('개인정보 · 암호화(단방향)')).toEqual({ privacyKind: 'general', personal: true, encrypted: true, encryptMethod: '단방향' });
   });
   it('physAfter — TYPE(n[,s]) · 길이 없음 · 형식이 틀리면 dataType 글 그대로', () => {
     expect(physAfter('VARCHAR(100)')).toEqual({ dataType: 'VARCHAR', length: 100, scale: null });
