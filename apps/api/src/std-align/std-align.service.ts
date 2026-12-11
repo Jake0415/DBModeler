@@ -162,7 +162,7 @@ export class StdAlignService {
       return { ...i, docId, candSt: i.code === 'W-CAND' && i.cand ? (candSt.get(i.cand) ?? null) : null };
     });
     // F-637 ⑤ 진행 띠 — 이 작업본의 모델 검증 막음 · 경고 수(확정 신청과 같은 변환 checkModelOf · 같은 검사 — 목록용 모델에는 관계의 개수 · 필수가 없다). 사전을 읽지 못하면 null
-    const run = await runModelCheck(this.db, checkModelOf(body), policy, dbms, { phys: await physModelFor(this.db, area.id, body) });
+    const run = await runModelCheck(this.db, checkModelOf(body), policy, dbms, { areaId: area.id, phys: await physModelFor(this.db, area.id, body) });
     const check = run.result.stdJudged ? { block: run.result.block, warn: run.result.warn } : null;
     return { head: { ...head, check }, items: out, nextCursor: more ? encodeCursor(q.offset + q.limit) : null, import: imp };
   }

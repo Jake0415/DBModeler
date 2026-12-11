@@ -11,6 +11,7 @@ import {
   type Actor, type ErdRenderInput, type ErdRenderModel, type ErdRenderOptions, type ErdRenderTokenReject, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope,
 } from '@neodb/domain';
 import { InjectDb, POOL, type Db } from '../common/db.provider.js';
+import { loadDomainSecurity } from '../dict/domain-security.js';
 import { erdRenderSecret, verifyErdRenderToken } from './render-token.js';
 import { fail } from '../common/errors.js';
 import { filesDir, keyPath, recheckActor } from '../model-imports/access.js';
@@ -19,7 +20,7 @@ import { canUserSeeDoc } from '@neodb/rules';
 import { REVIEW_STEPS, areaFor, basisCtx, resolveBasis, type BasisCtx, type BasisQuery } from './basis.js';
 import { badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
 import {
-  contentDisposition, exportWhy, insertExport, personalDomains, piiColumns, safeFilePart, scopedEntities, toExport, userNames, writeAudit, type AuditJsonObject, type ExportDto, type ExportRow,
+  contentDisposition, exportWhy, insertExport, piiColumns, safeFilePart, scopedEntities, toExport, userNames, writeAudit, type AuditJsonObject, type ExportDto, type ExportRow,
 } from './outputs.sql.js';
 
 type Q = Db | DbTx;
@@ -216,7 +217,7 @@ export class ExportsService {
         }
         // 개인정보 열을 싣는 산출물만 pii_cols를 적는다 — never 종류 · 논리 ERD는 비움(DB exports_pii_reason_ck · exportNeedsReason)
         const carries = spec.reason !== 'never' && !(kind === 'erd' && erd!.notation !== 'physical');
-        const pii = carries ? piiColumns(ents, await personalDomains(tx)) : [];
+        const pii = carries ? piiColumns(ents, await loadDomainSecurity(tx, area.id)) : [];
         if (exportNeedsReason(kind, pii.length, erd) && !input.reason) {
           throw deny(fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'reason', detail: { piiCount: pii.length } }), pii.length,
             `${exportWhy({ ...src, pii: 0, reason: null })}${pii.length ? ` · 개인정보 ${pii.length}개` : ''} · 거절: 사유 없음`);

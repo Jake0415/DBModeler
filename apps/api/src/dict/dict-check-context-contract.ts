@@ -762,6 +762,15 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
           },
           "minLen": {
             "type": "integer"
+          },
+          "privacyEnc": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "off"
+            ],
+            "description": "고유식별 · 민감정보인데 암호화 없음 — 막음 · 경고 · 끔, 없으면 경고"
           }
         }
       }

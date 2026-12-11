@@ -9,6 +9,7 @@ import {
 import { modelInvariants, toDdlExtra, type LiveItems } from '@neodb/model-doc';
 import { complianceJudgeByEnt, complianceOf, ddl, goneTermNames, lookupDenyCode, stdJudge, syncDiff, type ComplianceEntityTerms, type ComplianceJudge, type CompliancePolicy, type DdlExtra, type DdlResult, type ModelCheckModel, type StdAlignTerm } from '@neodb/rules';
 import { basisOfBody, checkModelOf, loadStdJudgeInput, mergeExtra } from '../model-versions/model-check.ctx.js';
+import { loadDomainSecurity } from '../dict/domain-security.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { deny, recheckActor } from '../model-imports/access.js';
@@ -16,7 +17,7 @@ import { systemTypeMap } from '../model-imports/plan-context.js';
 import { checkPolicyAt, loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { areaFor, baseModel, basisCtx, logicalTypes, modelOfBody, namingOf, resolveBasis, type AreaInfo, type Basis, type BasisCtx, type BasisModel, type BasisQuery, type SystemInfo } from './basis.js';
 import {
-  contentDisposition, exportAct, exportWhy, insertExport, personalDomains, physLineCount, physLineEntities, piiColumns, safeFilePart, scopedEntities, writeAudit,
+  contentDisposition, exportAct, exportWhy, insertExport, physLineCount, physLineEntities, piiColumns, safeFilePart, scopedEntities, writeAudit,
 } from './outputs.sql.js';
 import { pendingDdl, physicalModel, type PhysicalModel } from './phys-pending.js';
 
@@ -330,7 +331,7 @@ export class OutputsService {
     const { area, system, basis } = await this.view(tx, me, areaId, bq, 'DDL을 조회');
     const built = await buildDdl(tx, area, system, basis, opts);
     const scoped = scopedEntities(built.model, opts.scope, opts.tables);
-    const pii = piiColumns(scoped, await personalDomains(tx));
+    const pii = piiColumns(scoped, await loadDomainSecurity(tx, area.id));
     const tables = built.model.entities.filter((e) => !e.ref && !e.del).map((e) => ({ id: e.id, phys: e.phys, name: e.name })).sort(byPhysThenName)
       .map((e) => ({ id: e.id, phys: e.phys || null, name: e.name }));
     return {
@@ -383,7 +384,7 @@ export class OutputsService {
       const built = await buildDdl(tx, area, system, basis, input.opts);
       const blocks = built.result.gate.block.length;
       if (blocks > 0) throw fail('CONFLICT_GATE_BLOCKED', { count: blocks }, { detail: { block: blocks } });
-      const pii = piiColumns(scopedEntities(basis.model, input.opts.scope, input.opts.tables), await personalDomains(tx));
+      const pii = piiColumns(scopedEntities(basis.model, input.opts.scope, input.opts.tables), await loadDomainSecurity(tx, area.id));
       if (pii.length && !input.reason) throw fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'reason', detail: { piiCount: pii.length } });
       await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
       const kind = basis.kind as 'confirmed' | 'review';

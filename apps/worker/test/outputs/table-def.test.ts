@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_LOGICAL_TYPES } from '@neodb/domain';
+import { DEFAULT_LOGICAL_TYPES, EXPORT_PRIVACY_HEADERS } from '@neodb/domain';
+import { domainSecurityLookup } from '@neodb/rules';
 import { sheetName, tableDefSheets, TABLE_DEF_HEADERS, TABLE_DEF_LIST_SHEET, writeTableDefXlsx, type TableDefModel } from '../../src/outputs/table-def.js';
 
-const ctx = { dbms: 'Oracle', systemCode: 'ERP', types: DEFAULT_LOGICAL_TYPES, typeMap: {}, domainName: (d: string) => (d === 'DOM_PII' ? '주민등록번호' : null) };
+const ctx = { dbms: 'Oracle', systemCode: 'ERP', types: DEFAULT_LOGICAL_TYPES, typeMap: {}, domainName: (d: string) => (d === 'DOM_PII' ? '주민등록번호' : null),
+  privacy: domainSecurityLookup([{ id: 'DOM_PII', name: '주민등록번호', personal: true, encrypted: true, encryptMethod: '양방향(ARIA)', privacyKind: 'unique' }]) };
 const MODEL: TableDefModel = {
   entities: [
     { id: 'e2', name: '사원', phys: 'EMP', desc: '사원 기본', attrs: [
@@ -28,15 +30,16 @@ beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-tdef-')); }
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('[OUT-R04] 테이블 정의서 시트 구성(목업 outputs.html 167줄)', () => {
-  it('[OUT-R04] 테이블마다 시트 ‘<물리명> <논리명>’ — 참조 · 지운 항목 제외, 물리명 순(없는 것은 뒤), 열 8개 값', () => {
+  it('[OUT-R04] 테이블마다 시트 ‘<물리명> <논리명>’ — 참조 · 지운 항목 제외, 물리명 순(없는 것은 뒤), 열 8개 + 개인정보 열 3개 값', () => {
     const s = tableDefSheets(MODEL, ctx);
     expect(s.map((x) => x.name)).toEqual(['DEPT 부서', 'EMP 사원', '— 이름없음']);
     const emp = s[1]!;
     expect(emp.rows).toEqual([
-      ['EMP_NO', '사원번호', 'NUMBER(10)', 'Y', 'Y', '0', '—', '식별자'],
-      ['RRN', '주민번호', 'VARCHAR2(13)', '', 'Y', '', '주민등록번호', ''],
-      ['—', '메모', 'X', '', '', '', '모르는도메인', ''],
+      ['EMP_NO', '사원번호', 'NUMBER(10)', 'Y', 'Y', '0', '—', '식별자', '없음', '없음', '—'],
+      ['RRN', '주민번호', 'VARCHAR2(13)', '', 'Y', '', '주민등록번호', '', '고유식별정보', '양방향(ARIA)', '도메인 상속(주민등록번호)'],
+      ['—', '메모', 'X', '', '', '', '모르는도메인', '', '없음', '없음', '—'],
     ]);
+    expect(TABLE_DEF_HEADERS.slice(8)).toEqual([...EXPORT_PRIVACY_HEADERS]);
   });
 
   it('[OUT-R04] 시트 이름 — 엑셀 금지 글자는 _, 31자, 같은 이름은 (2)', () => {

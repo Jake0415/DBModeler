@@ -1,7 +1,7 @@
 import { eq, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import type { DictItemOp, DictKind } from '@neodb/domain';
-import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, reserveNorm, SEARCH_SPACE_CLASS } from '@neodb/rules';
+import { encryptKindOf, isPrivacyKind, type DictItemOp, type DictKind } from '@neodb/domain';
+import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, dictAfterProblems, reserveNorm, SEARCH_SPACE_CLASS, securityAfter } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { dupKey, factKey, finalNameAbbr, type ApplyFacts, type CurrentRow, type ItemFinal, type RecheckItem } from './apply-recheck.js';
@@ -76,7 +76,27 @@ export function pickAfter(kind: DictKind, after: Record<string, unknown> | null 
       }));
     } else out.problems.push('values');
   }
+  // 칸끼리 어긋남(T-P3-804 — 구분과 personal) · 도메인 보안 값 맞추기
+  for (const p of dictAfterProblems(kind, after)) if (!out.problems.includes(p.field)) out.problems.push(p.field);
+  out.fields = normalizeSecurityAfter(kind, out.fields)!;
   return out;
+}
+
+/**
+ * 도메인 보안 값 맞추기(T-P3-804 · D-111) — 개인정보 구분(privacyKind)이 있으면 옛 칸(personal · encryptMethod)을 rules securityAfter로 함께 만든다.
+ * 신청(approvals-input)과 반영(pickAfter)이 같은 함수를 쓴다. 암호화 여부가 없으면(구분만 바꿈) 암호화 칸은 건드리지 않고, 적힌 암호화 방법은 지킨다.
+ * 옛 칸만 보내는 옛 화면은 그대로 둔다 — DB 트리거(0032 domains_privacy_sync)가 구분을 맞춘다.
+ */
+export function normalizeSecurityAfter<T extends Record<string, unknown> | null | undefined>(kind: DictKind, after: T): T {
+  if (kind !== 'domain' || !after || !isPrivacyKind(after.privacyKind)) return after;
+  const basis = after.privacyBasis;
+  const hasEnc = typeof after.encrypted === 'boolean';
+  const method = typeof after.encryptMethod === 'string' && after.encryptMethod.trim() ? after.encryptMethod.trim() : null;
+  const { encrypted, encryptMethod, ...made } = securityAfter(
+    { kind: after.privacyKind, enc: encryptKindOf(after.encrypted === true, method) },
+    basis === null || typeof basis === 'string' ? (after.privacyKind === 'none' ? null : basis) : undefined,
+  );
+  return { ...after, ...made, ...(hasEnc ? { encrypted, encryptMethod: encrypted ? (method ?? encryptMethod) : null } : {}) };
 }
 
 export interface ApplyRefs { domainId: string | null; wordIds: string[] }

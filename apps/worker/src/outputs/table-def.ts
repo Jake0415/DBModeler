@@ -14,9 +14,9 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { readTypeRuleVer, schema, type Db } from '@neodb/db';
 import type { Browser } from 'playwright-core';
 import {
-  ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
+  ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, EXPORT_PRIVACY_HEADERS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
 } from '@neodb/domain';
-import { logicalTypeOf, physType } from '@neodb/rules';
+import { attrPrivacy, domainSecurityLookup, logicalTypeOf, physType, privacyCells, type DomainSecurityLookup } from '@neodb/rules';
 import {
   changeLogSheets, complianceSheets, modelReviewSheets, pickModel, piiSheets, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
@@ -36,7 +36,7 @@ export const TABLE_DEF_CRON = '* * * * *';
  * 시작 시각 칸이 없어도(마이그레이션 없음) 오래 대기한 뒤 막 시작한 행을 다른 worker가 failed로 만들지 않는다.
  */
 export const TABLE_DEF_LEASE_CLASS = 7020;
-export const TABLE_DEF_HEADERS = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의'] as const;
+export const TABLE_DEF_HEADERS = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', ...EXPORT_PRIVACY_HEADERS] as const;
 export const TABLE_DEF_LIST_HEADERS = ['번호', '테이블명', '논리명', '컬럼 수', '설명'] as const;
 export const TABLE_DEF_LIST_SHEET = '목록';
 
@@ -47,7 +47,7 @@ const X = schema.outputExports, SNAP = schema.snapshots, SYS = schema.systems, L
 interface Attr { id: string; name: string; phys: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; dom?: string | null; desc: string; del?: unknown }
 interface Entity { id: string; name: string; phys: string; desc: string; ref?: unknown; del?: unknown; attrs: Attr[] }
 export interface TableDefModel { entities: Entity[]; extra?: { attrs?: Record<string, { def?: string }> } }
-export interface TableDefCtx { dbms: string; systemCode: string; types: readonly LogicalType[]; typeMap: Record<string, unknown>; domainName: (dom: string) => string | null }
+export interface TableDefCtx { dbms: string; systemCode: string; types: readonly LogicalType[]; typeMap: Record<string, unknown>; domainName: (dom: string) => string | null; /** 도메인 보안 값(개인정보 열 — T-P3-804) */ privacy: DomainSecurityLookup }
 export interface TableSheet { name: string; entityId: string; phys: string; logical: string; desc: string; rows: string[][] }
 
 /** 시트 이름 — ‘<물리명> <논리명>’, 엑셀 금지 글자([ ] : * ? / 역슬래시)는 _, 31자, 같은 이름은 (2) (3)… */
@@ -76,6 +76,7 @@ export function tableDefSheets(model: TableDefModel, c: TableDefCtx): TableSheet
       return [
         a.phys || '—', a.name, ty ?? (a.type ? `${a.type}${a.len != null ? `(${a.len}${a.scale != null ? `,${a.scale}` : ''})` : ''}` : '—'),
         a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', model.extra?.attrs?.[a.id]?.def ?? '', a.dom ? (c.domainName(a.dom) ?? a.dom) : '—', a.desc ?? '',
+        ...privacyCells(attrPrivacy(a, c.privacy)),
       ];
     }),
   }));
@@ -268,16 +269,19 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     const [sys] = await d.db.select({ name: SYS.name }).from(SYS).where(eq(SYS.code, row.systemCode));
     const [types, tm, doms] = await Promise.all([
       logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms),
-      d.db.select({ id: DOM.id, name: DOM.name, personal: DOM.personal, encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod }).from(DOM),
+      d.db.select({
+        id: DOM.id, name: DOM.name, scope: DOM.scope, targetSystem: DOM.targetSystem, personal: DOM.personal, protectLevel: DOM.protectLevel,
+        encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod, privacyKind: DOM.privacyKind, privacyBasis: DOM.privacyBasis,
+      }).from(DOM),
     ]);
     // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 기관의 타입 규칙 판(D-110 3)이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
     // 규칙을 읽은 뒤에 본다 — 판은 오르기만 하므로 지금도 같으면 읽은 규칙이 그 판의 것이다
     const applied = await readTypeRuleVer(d.db);
     if (spec.inputs.includes('dbms') && applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
-    const both = (f: (x: (typeof doms)[number]) => boolean) => new Set(doms.filter(f).flatMap((x) => [x.id, x.name]));
-    const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null, personal: both((x) => x.personal),
-      encrypted: new Map(doms.filter((x) => x.encrypted).flatMap((x) => [[x.id, x.encryptMethod] as const, [x.name, x.encryptMethod] as const])),
+    const ctx: GenCtx = { dbms: row.dbms, domainName: (x) => domName.get(x) ?? null,
+      // R-28 — 남의 시스템 전용 도메인의 보안 값은 싣지 않는다(API dict/domain-security loadDomainSecurity와 같은 범위)
+      privacy: domainSecurityLookup(doms.filter((x) => (x.personal || x.encrypted) && (x.scope === 'common' || x.targetSystem === row.systemCode))),
       policy: await checkPolicyAt(d.db, s?.checkVer) };
     const ids = row.entityIds.length ? row.entityIds : null;
     const full = genModelOf(s.body as Record<string, unknown>);
@@ -295,7 +299,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     };
     switch (row.kind) {
       case 'table_def': {
-        const sheets = tableDefSheets(model as unknown as TableDefModel, { dbms: row.dbms, systemCode: row.systemCode, types, typeMap: tm.map, domainName: ctx.domainName });
+        const sheets = tableDefSheets(model as unknown as TableDefModel, { dbms: row.dbms, systemCode: row.systemCode, types, typeMap: tm.map, domainName: ctx.domainName, privacy: ctx.privacy });
         count = sheets.length;
         if (format === 'pdf') await out(tableDefOutSheets(sheets));
         else await writeTableDefXlsx(tmp, { title, sheets, ...(row.basisKind === 'review' ? { mark: REVIEW_MARK } : {}) });

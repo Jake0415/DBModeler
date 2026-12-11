@@ -362,6 +362,15 @@ export const RULES_SCHEMAS = {
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "privacyEnc": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "off"
+            ],
+            "description": "고유식별 · 민감정보인데 암호화 없음 — 막음 · 경고 · 끔, 없으면 경고. 선택 칸이라 판 3의 본문 · 지문이 바뀌지 않는다(T-P3-801)"
           }
         }
       }
