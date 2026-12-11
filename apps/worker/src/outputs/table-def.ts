@@ -11,7 +11,7 @@ import ExcelJS from 'exceljs';
 import { and, asc, eq } from 'drizzle-orm';
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { schema, type Db } from '@neodb/db';
+import { readTypeRuleVer, schema, type Db } from '@neodb/db';
 import type { Browser } from 'playwright-core';
 import {
   ERD_RENDER_DEFAULTS, ERD_RENDER_NONCE_BYTES, EXPORT_FORMATS, exportKindSpec, type ErdRenderMeta, type ErdRenderOptions, type ExportFormat, type LogicalType,
@@ -270,8 +270,9 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
       logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms),
       d.db.select({ id: DOM.id, name: DOM.name, personal: DOM.personal, encrypted: DOM.encrypted, encryptMethod: DOM.encryptMethod }).from(DOM),
     ]);
-    // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 타입 매핑 판이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
-    const applied = tm.rev ?? 0;
+    // TP2702-06 — 타입이 들어가는 산출물(입력 dbms): 행에 적힌 판 = 지금 기관의 타입 규칙 판(D-110 3)이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
+    // 규칙을 읽은 뒤에 본다 — 판은 오르기만 하므로 지금도 같으면 읽은 규칙이 그 판의 것이다
+    const applied = await readTypeRuleVer(d.db);
     if (spec.inputs.includes('dbms') && applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
     const both = (f: (x: (typeof doms)[number]) => boolean) => new Set(doms.filter(f).flatMap((x) => [x.id, x.name]));

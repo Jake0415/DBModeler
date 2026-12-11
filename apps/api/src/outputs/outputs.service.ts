@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
-import { readPhysBasis, schema, type DbTx } from '@neodb/db';
+import { readPhysBasis, readTypeRuleVer, schema, type DbTx } from '@neodb/db';
 import {
   DDL_BASIS_KINDS, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, DDL_RENDERER_VER, DDL_SCOPES, DEFAULT_NAMING_TEMPLATE, SNAP_HASH_LABEL_RE, ddlFileName, defaultCheckPolicy,
   type Actor, type CheckPolicy, type DdlBasisKind, type DdlPreset, type DdlScope, type NamingTemplate,
@@ -148,10 +148,16 @@ export interface BuiltDdl { result: DdlResult; sql: string; lineCount: number; l
   pending?: number }
 
 /**
- * 실제 적용한 타입 규칙 판(TP2702-06) — 타입 규칙 판 이력(P3)이 없어 사본의 판(type_rules_ver)으로 다시 계산할 수 없다.
- * 계산은 늘 지금 시스템 타입 매핑(type_maps.rev, 저장한 매핑이 없으면 기본 규칙 = 0)으로 하므로 기록 · 응답도 그 판을 쓴다.
+ * 타입 규칙과 그 판(TP2702-06 · T-P3-402 · D-110 3) — 계산은 늘 지금 타입 · 매핑으로 하므로 사본의 판이 아니라 지금 기관의 판(types.type_log)을 적는다.
+ * 타입 · 매핑을 저장할 때마다 판이 오른다. 읽는 사이 판이 바뀌면 다시 읽어 판과 규칙이 어긋나지 않게 한다.
  */
-export const appliedTypeRulesVer = (rev: number | null): number => rev ?? 0;
+async function typeRulesNow(db: Q, system: Pick<SystemInfo, 'code' | 'dbms'>) {
+  for (;;) {
+    const ver = await readTypeRuleVer(db);
+    const types = await logicalTypes(db), tm = await systemTypeMap(db, system.code, system.dbms);
+    if (await readTypeRuleVer(db) === ver) return { ver, types, map: tm.map };
+  }
+}
 
 /**
  * DDL 파일 이름 — 스키마 · 영역 조각 모두 경로 글자 정리(TP2702-08).
@@ -162,8 +168,8 @@ export const ddlName = (src: Pick<SystemInfo, 'schemaName'>, area: Pick<AreaInfo
 
 /** rules ddl() 입력을 모아 만든다 — 사본 행의 판(명명 템플릿)을 다시 읽고, 없으면 시스템의 지금 판(§13.7 — 보고) */
 export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Basis, opts: DdlOpts): Promise<BuiltDdl> {
-  const [types, tm, base, taken] = await Promise.all([
-    logicalTypes(db), systemTypeMap(db, system.code, system.dbms), opts.preset === 'alter' ? baseModel(db, area.id, b.base) : Promise.resolve(null), takenNames(db, area),
+  const [rules, base, taken] = await Promise.all([
+    typeRulesNow(db, system), opts.preset === 'alter' ? baseModel(db, area.id, b.base) : Promise.resolve(null), takenNames(db, area),
   ]);
   let naming: NamingTemplate | null = await namingOf(db, b.namingTemplate);
   let ref = b.namingTemplate, namingFallback = false;
@@ -177,7 +183,7 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
   const model = pend ? pend.phys.model : judgedModel(b.model);
   const live = { entities: model.entities, relations: model.relations, views: [], memos: [] } as unknown as LiveItems;
   const drawn = ddl({
-    model, base: base && judgedModel(base), dbms: system.dbms, schema: b.schemaName, types, typeMap: { code: system.code, rules: tm.map }, naming,
+    model, base: base && judgedModel(base), dbms: system.dbms, schema: b.schemaName, types: rules.types, typeMap: { code: system.code, rules: rules.map }, naming,
     opts: { preset: opts.preset, scope: opts.scope, tables: opts.tables, comments: opts.comments, fk: opts.fk },
     header: {
       system: system.name, area: area.name, badge: badgeOf(b),
@@ -192,7 +198,7 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
   const lineEntity = physLineEntities(result.lines);
   const lineCount = physLineCount(result.text);
   if (lineEntity.length !== lineCount) throw new Error(`물리 줄 수가 맞지 않습니다(${lineEntity.length} ≠ ${lineCount})`);
-  return { result, sql: result.text, lineCount, lineEntity, namingTemplate: ref, namingFallback, typeRulesVer: appliedTypeRulesVer(tm.rev), model, ...(pend ? { pending: pend.pending } : {}) };
+  return { result, sql: result.text, lineCount, lineEntity, namingTemplate: ref, namingFallback, typeRulesVer: rules.ver, model, ...(pend ? { pending: pend.pending } : {}) };
 }
 
 const byPhysThenName = (a: { phys: string; name: string; id: string }, b: { phys: string; name: string; id: string }) => {

@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
-import { consumeErdRenderNonce, schema, type DbTx } from '@neodb/db';
+import { consumeErdRenderNonce, readTypeRuleVer, schema, type DbTx } from '@neodb/db';
 import {
   DDL_BASIS_KINDS, DDL_RENDERER_VER, ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERD_RENDER_DEFAULTS, ERD_RENDER_TOKEN_REJECTS, ERD_RENDERER_VER, EXPORT_FORMATS, EXPORT_KINDS,
   EXPORT_QUEUE_CHANNEL, EXPORT_SCOPES, PII_EXPORT_ROLES, ROLE_NAME, canExportKind, checkExportCreate, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec,
@@ -17,8 +17,7 @@ import { filesDir, keyPath, recheckActor } from '../model-imports/access.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { canUserSeeDoc } from '@neodb/rules';
 import { REVIEW_STEPS, areaFor, basisCtx, resolveBasis, type BasisCtx, type BasisQuery } from './basis.js';
-import { systemTypeMap } from '../model-imports/plan-context.js';
-import { appliedTypeRulesVer, badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
+import { badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
 import {
   contentDisposition, exportWhy, insertExport, personalDomains, piiColumns, safeFilePart, scopedEntities, toExport, userNames, writeAudit, type AuditJsonObject, type ExportDto, type ExportRow,
 } from './outputs.sql.js';
@@ -224,10 +223,9 @@ export class ExportsService {
         }
         const fromVer = kind === 'change_log' ? await this.changeFromVer(tx, area.id, basis.ver, input.x.fromVer) : undefined;
         await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
-        // TP2702-06 — worker가 만들 때 쓰는 판 = 지금 시스템 타입 매핑 판(사본 판으로 다시 계산할 수 없다). worker는 그사이 판이 바뀌면 failed
-        const tm = await systemTypeMap(tx, system.code, system.dbms);
+        // TP2702-06 — worker가 만들 때 쓰는 판 = 지금 기관의 타입 규칙 판(D-110 3). worker는 그사이 판이 바뀌면 failed
         const row = await insertExport(tx, {
-          kind, system, areaId: area.id, basis: { ...basis, typeRulesVer: appliedTypeRulesVer(tm.rev) }, preset: null,
+          kind, system, areaId: area.id, basis: { ...basis, typeRulesVer: await readTypeRuleVer(tx) }, preset: null,
           options: { scope: pick ? 'pick' : 'area', ...(erd ? { erd } : {}), ...(fromVer !== undefined ? { fromVer } : {}) },
           fileName, fileSha256: null, bytes: null, lineCount: null, piiCols: pii, reason: input.reason, by: me.id, status: 'queued',
           rendererVer: kind === 'erd' ? ERD_RENDERER_VER : DDL_RENDERER_VER, format, entityIds: ids,
