@@ -26,6 +26,7 @@ export type DenyReason =
   | 'session-invalid' // 쿠키 없음 · 변경 전용 세션 — HTTP 401 AUTH_REQUIRED에 해당
   | 'session-expired' // 세션 행 없음 · 유휴 · 절대 만료
   | 'session-revoked' // 회수(rev) · 계정 중지 · 사용 기한 지남
+  | 'role-changed' // 역할 · 담당이 바뀌어 회수됐지만 이 시스템을 여전히 편집할 수 있음(F-804 · @neodb/domain COLLAB_ROLE_CHANGED) — 다시 로그인하면 이어서 편집
   | 'not-found' // 문서 이름 형식 밖 · 없는 영역 · 지운 영역 · 없는 버전 · 조회 범위 밖 — 모두 같은 답(존재 숨김 §13.2)
   | 'unsupported-sync-type' // 받지 않는 동기화 하위형
   | 'rate-limited' // 빈도 상한을 짧은 시간에 거듭 넘음

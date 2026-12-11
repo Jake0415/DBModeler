@@ -138,13 +138,13 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(canonicalize(liveItems(a.doc))).toBe(canonicalize(liveItems(b.doc)));
   });
 
-  it('[F-805] TPG6F39-02 영역의 첫 편집이 엑셀 가져오기면 — 작성 상태 기록을 만들지 않는다(목업 import-excel.html 635 · 645 직접 저장 · app.js 707)', async () => {
+  it('[F-805] 영역의 첫 편집이 엑셀 가져오기면 — 같은 커밋에 작성 상태 기록 doing · rev 1 · 시작일(T-P3-013에서 바뀜)', async () => {
     const areaId = await existingArea('가져오기 첫편집');
     const ib = await importBatch(areaId, ['WT_M']);
     const r = await post(areaId, await importReq(areaId, ib, { baseSeq: 0 }));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(await w.sql(`select work_st, work_start_at from model.model_versions where area_id = $1 and ver = 1`, [areaId]))
-      .toEqual([{ work_st: null, work_start_at: null }]);
+    expect(await w.sql(`select work_st, work_rev, work_start_at from model.model_versions where area_id = $1 and ver = 1`, [areaId]))
+      .toEqual([{ work_st: 'doing', work_rev: '1', work_start_at: expect.any(Date) }]);
   });
 
   it('[F-422] 같은 requestKey 두 번 → 묶음 하나 · 두 번째는 replayed(DB 근거)', async () => {
@@ -325,6 +325,28 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(del).toBe(rcb);
     // 같은 키로 다시 = replayed
     expect((await post(areaId, req)).body).toMatchObject({ replayed: true, changeBatchId: rcb });
+  });
+
+  it('[F-649] 가져오기 취소 재검토 이유 — 이미 있던 관계를 고쳤으면 changed, 그 뒤에 새로 이은 관계는 new-relation', async () => {
+    const areaId = await existingArea('취소 이유');
+    const ib = await importBatch(areaId, ['WHY_A'], { target: false });
+    const r = await post(areaId, await importReq(areaId, ib));
+    const c = await open('mod', areaId);
+    const ua = liveItems(c.doc).entities.find((e) => e.phys === 'WHY_A')!;
+    const rel = addRelation(c.doc, { from: `grd-${areaId}`, to: ua.id, kind: 'nonid' });
+    await waitFor(() => c.lastAckSeq === 2, 10_000, '관계 저장');
+    relationsMap(c.doc).get(rel)!.set('name', '고친 관계');
+    await waitFor(() => c.lastAckSeq === 3, 10_000, '관계 고침 저장');
+    const undo = async (baseSeq: number) => post(areaId, {
+      ...fixture, kind: 'restore', requestKey: batchRequestKey('restore', ib.id, 2), baseSeq, expect: { importBatchId: ib.id, importBatchRev: 2 },
+      actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') },
+      audit: { act: '모델 엑셀 가져오기 취소', kind: 'work', target: 't', why: 'w', sysCode: 'HR' },
+      payload: { changeBatchId: r.body!.changeBatchId as string, alsoRemove: [], removeIds: [ua.id, ...ua.attrs.map((a) => a.id)] },
+    });
+    expect(await undo(2)).toMatchObject({ status: 409, body: { code: 'plan_changed', review: [{ id: rel, kind: 'relation', why: 'changed' }] } });
+    const rel2 = addRelation(c.doc, { from: `grd-${areaId}`, to: ua.id, kind: 'nonid' });
+    await waitFor(() => c.lastAckSeq === 4, 10_000, '새 관계 저장');
+    expect(await undo(3)).toMatchObject({ status: 409, body: { review: [{ id: rel2, kind: 'relation', why: 'new-relation' }] } });
   });
 
   it('[F-501][26 §8-2][26 §8-1] 가져오기 → 취소 → 다시 가져오기(revive) — 관계 id · FK 짝 같음 · 중복 관계 0 · 다시 취소하면 같은 id로 제자리 지움', async () => {
