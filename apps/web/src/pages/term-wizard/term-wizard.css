@@ -1,4 +1,6 @@
 /* 용어 자동분석 — 목업 term-wizard.html <style> 그대로(화면 이름 #tw 아래로 한정) */
+/* 셸의 main.page 안에 들어가므로 남은 높이를 채워야 [이전] · [다음] 줄이 바닥에 붙는다 */
+.page.tw-page { flex:1; min-height:0; }
 .tw-steps { list-style:none; margin:0; padding:0; }
 .tw-steps li { display:flex; align-items:center; }
 .tw-steps button.step { border:0; background:none; padding:4px 2px; font:inherit; color:inherit; cursor:pointer; display:flex; align-items:center; gap:6px; }

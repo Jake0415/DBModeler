@@ -144,8 +144,9 @@ export async function judgeInChunks(model: ModelCheckModel, judge: (part: ModelC
 }
 
 /**
- * rules analyzeTerms를 조금씩 나눠 부른다. 결과는 한 번에 부른 것과 같다(행 순서 포함). 다른 점은 두 가지 —
- * 비대상 규칙은 여기서 맞춰 보고(globMatch) rules에는 ‘맞음(*)’ · ‘규칙 없음’만 넘긴다 · 200자를 넘는 이름은 나누지 않는다(대안 0개).
+ * rules analyzeTerms를 조금씩 나눠 부른다. 결과는 한 번에 부른 것과 같다(행 순서 포함). 다른 점은 세 가지 —
+ * 비대상 규칙은 여기서 맞춰 보고(globMatch) rules에는 ‘맞음(*)’ · ‘규칙 없음’만 넘긴다 · 200자를 넘는 이름은 나누지 않는다(대안 0개) ·
+ * ‘미준수만’이어도 신청 중인 항목은 남긴다(목업 491줄 — ④에서 신청하면 바로 이 판정이 되는데, 빼면 ⑤에서 문서에 잇지 못한다).
  */
 export async function analyzeInChunks(targets: readonly TermTarget[], o: TermOptions, lex: TermLexicon, chosen: Readonly<Record<string, readonly string[]>>): Promise<TermRow[]> {
   const rules = o.naRules ?? STD_NA_RULES;
@@ -155,7 +156,8 @@ export async function analyzeInChunks(targets: readonly TermTarget[], o: TermOpt
   for (const t of targets) {
     if (performance.now() - turn > TURN_MS) { await nextTurn(); turn = performance.now(); }
     const rule = t.kind === 'attr' ? naRuleOf(t, rules) : null;
-    const [row] = analyzeTerms([{ ...t, name: cut(t.name), phys: cut(t.phys) }], { ...o, naRules: rule === null ? [] : ['*'] }, lex, chosen);
+    const range = t.st === 'req' ? 'all' : o.range;
+    const [row] = analyzeTerms([{ ...t, name: cut(t.name), phys: cut(t.phys) }], { ...o, range, naRules: rule === null ? [] : ['*'] }, lex, chosen);
     if (row) out.push({ ...row, name: t.name, phys: t.phys, rule: row.rule === null ? null : rule });
   }
   return out;
