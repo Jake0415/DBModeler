@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq, like, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { type DictRowValues, type Role } from '@neodb/domain';
+import { ApprovalsService } from '../../src/approvals/approvals.service.js';
 import { changedSince, currentBasis } from '../../src/dict-batch/dict-batch-ctx.js';
 import { batchToken } from '../../src/dict-batch/dict-batch.service.js';
 import { countRows, valueCols } from '../../src/dict-batch/dict-batch.sql.js';
@@ -533,6 +534,37 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
     await finish(docIdOf(sb));
     expect((await pg.db.select({ abbr: schema.words.abbr }).from(schema.words).where(eq(schema.words.name, '가보류어')))[0]).toEqual({ abbr: 'QHAX' });
+  });
+
+  it('[T-P3-114][TP3114-03] 신청 재판정 뒤 · 커밋 전에 선행 문서가 끝나면 — 끝난 문서를 기다리는 보류를 저장하지 않고 409 DICT_BATCH_CHANGED(rows = 그 행), 되돌린 뒤 알림 처리가 그 행을 풀어 같이 신청된다', async () => {
+    const x = '마보류어', k = 'QHM';
+    const bk = await req('POST', '/approvals', { who: 'tmod2', idem: `bk-${k}`, body: { type: 'dict', basket: `bk-${k}`, title: x, why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: x, abbr: `${k}A`, after: { eng: 'first' } }] } });
+    expect(bk.status, JSON.stringify(bk.body)).toBe(201);
+    const doc = bk.body.id as string;
+    const u = await upload('tmod', { kind: 'word', mode: 'init' }, { name: `${k}.xlsx`, data: await xlsxOf(['단어명', '영문약어명', '영문명', '설명'], [[x, `${k}X`, 'second', ''], ['마나머지', `${k}Z`, 'other', '']]) });
+    const id = u.body.id as string;
+    expect(await work(id)).toBe('ready');
+    expect((await rowsOf(id)).items.map((r) => r.st)).toEqual(['waitDiff', 'new']);
+    // 재판정(양보)이 끝난 바로 뒤 — 결재 신청 잠금 전 — 에 선행 문서 반려 + 알림 처리(worker)가 끼어든다.
+    // 알림 처리는 신청이 잠근 묶음 행을 기다리므로(releaseBatch FOR UPDATE) 여기서 기다리지 않는다 — 신청이 되돌려진 뒤 이어진다
+    const orig = ApprovalsService.prototype.createDict;
+    let cut = 0;
+    let release: Promise<unknown> = Promise.resolve();
+    const spy = vi.spyOn(ApprovalsService.prototype, 'createDict').mockImplementationOnce(async function (this: ApprovalsService, ...a: Parameters<typeof orig>) {
+      cut = (await act('tda', doc, 'reject', { why: '반려' })).status;
+      release = releaseHoldsForDoc(pg.db as never, doc);
+      return orig.apply(this, a);
+    });
+    const sb = await submitNow(id, `s-${k}`).finally(() => spy.mockRestore());
+    expect(cut).toBe(200);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(409);
+    expect(sb.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [1] } });
+    expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(0);
+    await release;
+    expect((await rowsOf(id)).items.map((r) => r.st)).toEqual(['new', 'new']);
+    const sb2 = await submitNow(id, `s2-${k}`);
+    expect(sb2.status, JSON.stringify(sb2.body)).toBe(201);
+    expect((await pg.db.select().from(I).where(eq(I.docId, docIdOf(sb2)))).map((r) => r.name).sort()).toEqual(['마나머지', '마보류어']);
   });
 
   it('[T-P3-111] (나) 알림보다 먼저 누르면 — 새 묶음에 보류 행만(아직 결재 중이면 보류), 고친 값이 다시 검증 뒤에도 남는다', async () => {

@@ -809,6 +809,24 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 
+  it('[MD-42][ARCH-13.3] 후보 대기열 단어(T-P3-202a) — 대기 후보는 W-CAND, 닫힌 후보는 W-UNREG · 후보 변화만으로는 다시 판정하지 않는다(D-109 2)', async () => {
+    const a = await ensureArea(app.pool, { system: 'JK' });
+    await word('W-P3202', '후보판', 'HBP');
+    const cand = (name: string, closed: boolean) => owner.pool.query(
+      `insert into dict.candidates (kind, name, name_key, created_by, closed, closed_why, closed_by, closed_at) values ('word', $1, $1, 'kim', ${closed ? "'rejected', '중복', 'lee', now()" : 'null, null, null, null'})`, [name]);
+    await cand('대기말', false);
+    await cand('닫힌말', true);
+    await new Work(a, 'JK').entity('e1', '후보판', 'TB_HBP', [at('c1', '후보판대기말'), at('c2', '후보판닫힌말')]).save();
+    await scan();
+    const codes = () => q<{ item_id: string; code: string; cand: string | null }>("select item_id, code, cand from model.attr_idx where area_id = $1 and item_id in ('c1', 'c2') order by 1", [a]);
+    const want = [{ item_id: 'c1', code: 'W-CAND', cand: '대기말' }, { item_id: 'c2', code: 'W-UNREG', cand: '닫힌말' }];
+    expect(await codes()).toEqual(want);
+    await owner.pool.query("update dict.candidates set closed = 'rejected', closed_why = 'x', closed_by = 'lee', closed_at = now() where name = '대기말'");
+    await scan();
+    expect(await codes()).toEqual(want);
+    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+  });
+
   it('[BH-model-372][ARCH-13.3] 판정 입력 지문 sig(T-P2-G6F26) — 다시 판정한 행에 판정과 같은 원본(작업본 스냅샷 → modelOfSnapshot)의 지문 · 표시를 바꾸면 그 행만 바뀜 · 판 4(sig 없음) 투영은 전체 재구축', async () => {
     const a = await ensureArea(app.pool, { system: 'JS' });
     const w = new Work(a, 'JS').entity('e1', '지문', 'TB_SIG', [at('g1', '등록일시'), at('g2', '지문외부칸')]);

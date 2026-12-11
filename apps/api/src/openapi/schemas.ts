@@ -1,6 +1,7 @@
 import { ACTOR_HEADER, ACTOR_ID_MAX, ACTOR_MISMATCH_CODE, ACTOR_MISMATCH_REASONS, ERROR_CODES, ROLES } from '@neodb/domain';
 import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
 import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
+import { CANDIDATES_SCHEMAS } from '../candidates/candidates-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
@@ -242,6 +243,8 @@ export const SCHEMAS = {
   ...MODEL_P3_SCHEMAS,
   // ---- 전체 검색(T-P3-014a) — 계약 조각 search.openapi.json 그대로
   ...SEARCH_SCHEMAS,
+  // ---- 후보 큐(T-P3-202a) — 계약 조각 candidates.openapi.json 그대로(candLinks는 ApprovalCreate 사본에)
+  ...CANDIDATES_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

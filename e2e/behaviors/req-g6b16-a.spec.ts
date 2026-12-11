@@ -626,7 +626,7 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     await mod.context().close();
     await signIn(page, 'tda');
     await page.goto('/approvals');
-    await expect(page.locator('#boxes button')).toHaveText([/대기함 \d+/, /내 신청 \d+/, /참조함 \d+/]);
+    await expect(page.locator('#boxes button')).toHaveText([/대기함 \d+/, /내 신청 \d+/, /참조함 \d+/, /집계/]);
     await expect(page.locator('#boxes button.on')).toContainText('대기함');
     await expect(page.locator(`#rows tr[data-id="${id}"]`)).toBeVisible();
   });

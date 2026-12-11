@@ -41,6 +41,8 @@ export interface BuildResult {
   auditAfter?: Record<string, unknown>;
   /** (선택) batch 알림에 더할 칸(checkpoint_restore mode — BH-522) */
   notice?: { mode?: 'pick' | 'all' };
+  /** (선택 · checkpoint_restore mode all) 커밋과 함께 outbox model.restore_all — label = 되돌린 시점 이름(T-P3-704 F-811) */
+  restoreAll?: { label: string };
 }
 
 export interface BatchKindHandler {
@@ -50,16 +52,13 @@ export interface BatchKindHandler {
   batchKind: 'import_excel' | 'restore' | 'bulk';
   /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore · bulk) */
   recordRequestKey?: boolean;
-  /**
-   * 첫 편집 = 작업 중(T-P2-G6F39 · TPG6F39-02) — 이 묶음 커밋에서 작성 상태 기록이 없으면 doing + 시작일을 만든다(store touchWork와 같은 조건 · 감사 없음).
-   * 목업에서 saveData → workTouch를 타는 묶음만: 표준 맞추기 적용(model.html 2763 → 661 → 416). 엑셀 가져오기는 넣지 않는다(import-excel.html 635 · 645 직접 저장 — F-805).
-   */
-  touchWork?: boolean;
   replay(q: DbTx, req: BatchRequest): Promise<BatchReply | null>;
   prepare?(q: Db, req: BatchRequest, ctx: { areaId: string; ver: number }): Promise<unknown>;
   build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx, prepared?: unknown): BuildResult;
   check(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<void>;
   businessTx(tx: DbTx, req: BatchRequest, ctx: BatchCtx & { seqFrom: number; seqTo: number }): Promise<void>;
+  /** (선택) 동료 편집 보호에 걸린 항목의 이유를 DB 기록으로 다시 본다(restore — F-649) */
+  refineReview?(tx: DbTx, req: BatchRequest, ctx: BatchCtx, review: BatchReviewItem[]): Promise<BatchReviewItem[]>;
   /** (선택) 시스템 잠금 아래에서 문서 밖 최신 상태로 다시 판정(예: import_excel 시스템 전체 이름 충돌 — TP2403b-03). 항목이 있으면 409 plan_changed */
   guard?(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<BatchReviewItem[]>;
 }

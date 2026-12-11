@@ -14,6 +14,7 @@ import { ModelTree } from './ModelTree';
 import { OpenedSystemContext } from './openedSystem';
 import { FlashFromNav, ToastProvider, Toasts } from './Toast';
 import { ActorMismatchWatch } from '../session/ActorMismatchWatch';
+import { NotifyWatch } from '../notify/NotifyWatch';
 import { TopBar } from './TopBar';
 import { ShellDialogsProvider } from './ShellDialogs';
 import { CrossTabWatch, GlobalKeys, PrefsApply, ReturnBanner } from './ShellWatch';
@@ -52,6 +53,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
         <ActorMismatchWatch />
         <GlobalKeys />
         <CrossTabWatch />
+        <NotifyWatch />
         <PrefsApply />
       </div>
       </OpenedSystemContext.Provider>

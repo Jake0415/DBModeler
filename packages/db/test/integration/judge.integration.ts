@@ -340,6 +340,33 @@ describe('판정 투영(0013)', () => {
     expect(ms).toBeLessThan(10_000);
   }, 120_000);
 
+  it('[T-P3-114][F-704] 큰 사전 신청(이름 6만 개) — 영향 항목이 오류 없이 나오고, 단어 200개씩 정규식으로 찾은 결과와 같다', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const N = 60_000;
+    // 섞인 이름: 단어를 앞 · 가운데 · 끝에 품음 · 대소문자 다름 · 정규식 특수문자 · 안 품음 · 판정이 저장 표시로 정해진 행(OK)
+    const names = ['단어30150번호', '앞단어777뒤', '고객단어59999', 'BigWord명', 'ID번호', 'a.b값', 'aXb값', '아무것도', 'ＡＢ전각', '단어12'];
+    await tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), {
+      attrs: [...names.map((name, i) => attr(`L${i}`, { name })), attr('Lok', { name: '단어30150번호', st: 'ok', code: 'OK', s: 'ok' })],
+      entities: [{ itemId: 'LE1', systemCode: 'JG', name: '단어500기본', phys: '', st: 'unreg', code: 'W-UNREG' }, { itemId: 'LE2', systemCode: 'JG', name: '단어500원장', phys: '' }],
+    }, [{ itemId: 'Lok', refKind: 'term', refKey: 'name:용어9' }, { itemId: 'L7', refKind: 'domain', refKey: 'id:D-L' }], 'full'));
+    const words = [...Array.from({ length: N }, (_, i) => `단어${i}`), 'bigword', 'id', 'a.b', 'ａｂ', '(', '객단'];
+    const refs = words.map((w) => ({ refKind: 'word', refKey: judgeNameKey(w) }));
+    const mine = (xs: Array<{ areaId: string; itemId: string }>) => xs.filter((x) => x.areaId === a).map((x) => x.itemId).sort();
+    const t0 = Date.now();
+    const hits = mine(await affectedItems(app.db, refs));
+    console.log(`[judge] 이름 ${words.length}개 영향 범위 ${Date.now() - t0}ms · ${hits.length}건`);
+    const small = new Set<string>();
+    // 옛 방식(200개 이하 = 정규식 하나) — 이 자료에 걸릴 수 있는 단어만 나눠서
+    const near = refs.filter((r) => names.concat('단어500').some((n) => n.normalize('NFKC').toLowerCase().includes(r.refKey.slice(5).normalize('NFKC').toLowerCase())) || r.refKey.length < 10);
+    for (let i = 0; i < near.length; i += 200) for (const x of mine(await affectedItems(app.db, near.slice(i, i + 200)))) small.add(x);
+    expect(hits).toEqual([...small].sort());
+    expect(hits).toEqual(expect.arrayContaining(['L0', 'L1', 'L2', 'L3', 'L4', 'L5', 'L9', 'LE1']));
+    for (const no of ['L6', 'L7', 'Lok', 'LE2']) expect(hits).not.toContain(no);
+    // 단어가 아닌 참조도 6만 개 + 역참조 키 그대로
+    const other = [...Array.from({ length: N }, (_, i) => ({ refKind: 'term', refKey: `name:용어${i}` })), { refKind: 'domain', refKey: 'id:D-L' }];
+    expect(mine(await affectedItems(app.db, other))).toEqual(['L7', 'Lok']);
+  }, 180_000);
+
   // ── 수정 2(재리뷰 1 — TP2501-04 잠금 · TP2501-06 상태 필터 · TP2501-R1-01 표시가 기준을 올림) ──
   it('[ARCH-13.3][F-563] TP2501-04 markJudgeHead도 버전 행을 FOR SHARE로 잡는다 — 제출이 동시에 커밋되면 작업본 기준 머리 고침은 거부', async () => {
     const a = await ensureArea(app.pool, { system: 'JG' });

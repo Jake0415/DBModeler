@@ -1,4 +1,4 @@
-import { readJudgeDictRows, readPhysBasis, type DbTx } from '@neodb/db';
+import { readCandWords, readJudgeDictRows, readPhysBasis, type DbTx } from '@neodb/db';
 import {
   APPROVAL_SUBMIT_META_VER, MODEL_CHECK_GROUPS, defaultCheckPolicy, isSnapshotHash,
   type ApprovalExItem, type ApprovalModelCheckAt, type ApprovalLinkedReqAt, type ApprovalModelSubmitMeta, type CheckPolicy, type Dbms, type PhysBasisInfo,
@@ -59,7 +59,7 @@ export function policyForCheckVer(ver: number | null | undefined): { policy: Che
 
 /** 판정 입력 — worker(judge/context loadJudgeInput)와 같은 공용 함수(F-558). terms = 용어 · 엔터티 용어(stdJudge entityTerms) */
 export async function loadStdJudgeInput(db: Q, model: ModelCheckModel): Promise<JudgeDictInput> {
-  return judgeDictOf(await readJudgeDictRows(db, judgeDictNames(model)));
+  return judgeDictOf({ ...(await readJudgeDictRows(db, judgeDictNames(model))), cands: await readCandWords(db) });
 }
 
 /** 스냅샷 본문의 물리 반영 기준(pm) → 계약 PhysBasis. 없거나 모양이 계약과 다르면 null */

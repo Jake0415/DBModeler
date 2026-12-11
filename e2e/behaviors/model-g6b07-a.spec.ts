@@ -385,8 +385,8 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
     expect(ev.some((x) => x.act === '작업 완료 표시'), '감사 ‘작업 완료 표시’').toBe(true);
   });
 
-  // P3로 미룸(D-091 덧붙임 14): 작업 완료 표시의 참조 알림(DA · 영역 담당)은 서버 알림 통로가 없다 — 위 530 시험에서 뗀 알림 단언.
-  test.fixme('[BH-model-531] [작업 완료 표시] — DA · 영역 담당 참조 알림 ‘<영역> v1 작업 완료 — 확정 신청 전’', async ({ browser }) => {
+  // 위 530 시험에서 뗀 알림 단언(D-091 덧붙임 14) — 알림 통로(T-P3-702) · 알림 센터(T-P3-703)가 들어와 되살림
+  test('[BH-model-531] [작업 완료 표시] — DA · 영역 담당 참조 알림 ‘<영역> v1 작업 완료 — 확정 신청 전’', async ({ browser }) => {
     for (const who of ['tda', 'tmodin']) {
       const q = await newPage(browser, who);
       await q.goto('/');

@@ -62,6 +62,27 @@ export const restoreKind: BatchKindHandler = {
     };
   },
 
+  /**
+   * 관계가 baseSeq 뒤 처음 생겼을 때만 ‘새 관계’ — 이미 있던 관계를 고친 것은 ‘바뀜’(F-649). 앞 존재 = baseSeq까지의 항목 변경 기록,
+   * 또는 처음 상태(순번 0 체크포인트 — 확정본에서 시작한 버전 등은 항목 변경 기록이 없다).
+   */
+  async refineReview(tx, req, ctx, review) {
+    const ids = review.filter((r) => r.why === 'new-relation').map((r) => r.id);
+    if (ids.length === 0) return review;
+    const old = new Set(rowsOf<{ k: string }>(await tx.execute(sql`select distinct item_key as k from model.item_changes
+      where area_id = ${ctx.areaId} and ver = ${ctx.ver} and seq <= ${req.baseSeq} and item_key = any(${sql.param(ids)}::text[])`)).map((r) => r.k));
+    if (ids.some((id) => !old.has(id))) {
+      const [cp] = rowsOf<{ state: Buffer }>(await tx.execute(sql`select state from model.ydoc_checkpoints where area_id = ${ctx.areaId} and ver = ${ctx.ver} and seq = 0 limit 1`));
+      if (cp) {
+        const d = new Y.Doc();
+        Y.applyUpdate(d, new Uint8Array(cp.state));
+        for (const id of ids) if (relationsMap(d).has(id)) old.add(id);
+        d.destroy();
+      }
+    }
+    return review.map((r) => (r.why === 'new-relation' && old.has(r.id) ? { ...r, why: 'changed' as const } : r));
+  },
+
   async check(tx, req, ctx) {
     const p = payloadOf(req);
     const [b] = rowsOf<{ status: string; rev: string; change_batch_id: string | null }>(

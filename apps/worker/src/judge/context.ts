@@ -2,7 +2,7 @@
 // @neodb/rules stdJudge 입력으로 만든다. 사전 읽기는 api model-check.ctx loadStdJudgeInput과 같은 공용 함수(@neodb/db readJudgeDictRows + @neodb/rules judgeDictOf — F-558).
 import { sql } from 'drizzle-orm';
 import { defaultCheckPolicy, type Dbms } from '@neodb/domain';
-import { readJudgeDictRows, type Db, type DbTx } from '@neodb/db';
+import { readCandWords, readJudgeDictRows, type Db, type DbTx } from '@neodb/db';
 import { toDdlExtra, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { judgeDictNames, judgeDictOf, mergeDdlExtra, type DdlExtra, type ModelCheckModel, type StdAlignTerm, type StdJudgeDict, type StdJudgeOptions } from '@neodb/rules';
 import { loadDoc } from '../intake/plan-context.js';
@@ -76,6 +76,6 @@ export interface JudgeInput {
  */
 export async function loadJudgeInput(db: Q, model: ModelCheckModel, systemCode: string): Promise<JudgeInput> {
   const [sys] = rowsOf<{ dbms: Dbms }>(await db.execute(sql`select dbms from catalog.systems where code = ${systemCode}`));
-  const { dict, docs, terms } = judgeDictOf(await readJudgeDictRows(db, judgeDictNames(model)));
+  const { dict, docs, terms } = judgeDictOf({ ...(await readJudgeDictRows(db, judgeDictNames(model))), cands: await readCandWords(db) });
   return { dict, opts: { policy: defaultCheckPolicy(), ...(sys ? { dbms: sys.dbms } : {}), docs, entityTerms: terms }, terms };
 }

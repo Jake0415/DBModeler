@@ -8,10 +8,10 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, or, sql, type SQL } from 'drizzle-orm';
-import { writeOutbox, type DbTx } from '@neodb/db';
+import { and, desc, eq, gt, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
+  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
   type DictRowValues,
 } from '@neodb/domain';
 import {
@@ -22,7 +22,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
-import { changedSince, currentBasis, judgeBatchRows, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
+import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type StoredRow } from './dict-batch-ctx.js';
 import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
@@ -254,7 +254,7 @@ export class DictBatchService {
     const missing = rows.filter((r) => r.st === 'missing');
     const stored = live.map(toStored);
     const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
-    const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
+    const js = (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
     const plan: PlanRow[] = js.map((j, i) => ({
       n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
       choice: stored[i]!.choice, pick: stored[i]!.pick, unuseWhy: stored[i]!.unuseWhy, warn: j.warn, waitDoc: j.waitDoc, word: j.word,
@@ -360,9 +360,18 @@ export class DictBatchService {
         items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents),
       }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx, afterRowLock });
       // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
-      await tx.delete(HD).where(eq(HD.batchId, b.id));
       const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))
         .map((h) => ({ batchId: b.id, n: h.n, reason: h.st as 'waitDiff' | 'pre', waitDoc: h.waitDoc, waitWord: h.st === 'pre' ? h.word : null }));
+      // ④-1 재판정 뒤(양보 · 결재 신청 쓰기 사이) 선행 문서가 끝났으면 409 — 이미 끝난 문서를 기다리는 보류를 남기지 않는다(TP3114-03, ①-1과 같은 뜻).
+      //     되돌려진 묶음은 ready라 worker의 보류 해제(releaseHoldsForDoc) 또는 다시 검증이 그 행을 푼다
+      const waits = [...new Set(holds.map((h) => h.waitDoc).filter((x): x is string => !!x))];
+      const ended = new Set(waits.length
+        ? (await tx.select({ id: schema.documents.id }).from(schema.documents).where(and(inArray(schema.documents.id, waits), notInArray(schema.documents.step, [...APPR_REVIEW_STEPS])))).map((d) => d.id)
+        : []);
+      if (ended.size) {
+        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: holds.filter((h) => h.waitDoc && ended.has(h.waitDoc)).map((h) => h.n).sort((x, y) => x - y) } });
+      }
+      await tx.delete(HD).where(eq(HD.batchId, b.id));
       for (let i = 0; i < holds.length; i += 1000) await tx.insert(HD).values(holds.slice(i, i + 1000));
       const now = new Date();
       const [nb] = await tx.update(BT).set({ status: 'submitted', submittedAt: now, updatedAt: now, rev: Number(b.rev) + 1, lastStep: 6 }).where(eq(BT.id, b.id)).returning();
