@@ -260,9 +260,10 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | `dictBatchesVerify` POST `/dict-batches/{id}/verify` | dict.request(자기 묶음) | 반영본 확인 — `{ total, diff, rows, batch }`, 다름 0이면 `roundTripAt`(rules `dictBatchVerify`). 사전 · rev를 바꾸지 않아 If-Match 없음 |
 
 - **코드 규격(MD-30 · 0033)**: 도메인 또는 자체 규격(`ownType` · `ownLength`). 둘 다 있거나 반쪽이면 막음, 신규인데 둘 다 없으면 경고(`code.spec`). 변경에서 도메인을 고르면 두 칸을 null로 함께 보낸다(DB 제약 `codes_own_ck`).
-- **코드값(MD-31)**: 목록 전체를 보낸다. 검사는 rules `codeValueProblems` 한 곳(중복 · 길이 · 허용값 · 빈 값 · 이름 · 상위 값 · 순환) — 화면 · 신청 · 반영 재검사의 `checkItem`이 부른다. 읽기 `codeValuesFrom`(미사용 = `status: retired`), 줄 입력 `parseCodeLines` · `formatCodeLines`, 전후 `codeValuesDiff`.
+- **코드값(MD-31)**: 목록 전체를 보낸다. 검사는 rules `codeValueProblems` 한 곳(중복 · 길이 · 허용값 · 빈 값 · 이름 · 상위 값 · 순환) — 화면 · 신청 · 반영 재검사의 `checkItem`이 부른다. 읽기 `codeValuesFrom`(미사용 = `status: retired`), 줄 입력 `parseCodeLines` · `formatCodeLines`, 전후 `codeValuesDiff`. 줄로 고칠 때는 `parseCodeLines`에 **고치기 전 목록을 넘긴다** — 줄에 없는 상위 값 · 유효기간을 지킨다. 엑셀 일괄(`classifyDictRow`)도 같은 규격 · 같은 함수를 쓴다(호출자가 `DictCodeMeta`에 `dataType` · `allowed` · `ownType` · `ownLength`를 싣는다).
+- **왕복 확인**: 견주는 것은 실제로 신청해 반영된 제출 행(rules `dictVerifySent`)이 낸 칸뿐이다. 문서의 `after`는 병합한 값이라 쓰지 않는다. 나중 신청이 바꾼 값은 다름으로 센다.
 - **공통표준 코드값 보완(BH-std-common-014)**: 항목의 모양은 지금 신청과 같다 — `{ kind: code, op: change, itemId, itemVer, after: { values } }`. 화면 검사는 `codeSupplementProblems`(‘값 : 이름’ 줄은 `parseCodeLines(글, ':')`). 공통 항목을 담는 **공통표준 신청 문서**는 601이 정한다 — 그때까지 `approvalsCreate`는 공통 항목을 막는다(지금 그대로).
-- **컬럼 코드 그룹(MD-32)**: model-doc 속성의 선택 칸 `codeId`(글자 하나 = 코드 id). 칸이 없으면 연결 없음, 지울 때는 칸을 지운다(domain `attrCodeIdOf`). 모델 검증은 호출자가 `opts.codes`를 넘길 때만 본다 — `codeDom`(도메인 다름) · `codeGone`(없음 · 사용 중지), 등급은 검수 기준 `modelInput.codeGroup`(없으면 경고). 자체 규격 코드 · 도메인 없는 컬럼은 견주지 않는다.
+- **컬럼 코드 그룹(MD-32)**: model-doc 속성의 선택 칸 `codeId`(글자 하나 = 코드 id). 칸이 없으면 연결 없음, 지울 때는 칸을 지운다(domain `attrCodeIdOf`). 모델 검증은 호출자가 `opts.codes`를 넘길 때만 본다 — `codeDom`(도메인 다름) · `codeGone`(없음 · 사용 중지). 컬럼에 용어가 연결돼 있으면 컬럼의 `dom`이 아니라 **그 용어의 지금 도메인**(`opts.codes.term`)을 견준다. 등급은 검수 기준 `modelInput.codeGroup`(없으면 경고). 자체 규격 코드 · 도메인 없는 컬럼은 견주지 않는다.
 
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 

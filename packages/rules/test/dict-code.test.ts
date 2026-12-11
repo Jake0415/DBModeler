@@ -3,8 +3,8 @@ import {
   attrCodeIdOf, checkPolicyBody, checkPolicyOf, codeGroupLevel, defaultCheckPolicy, defaultPolicyBody, policyBodyFrom, type CheckDictEntry, type CheckItem, type RuleLevel,
 } from '@neodb/domain';
 import {
-  allowedValuesOf, checkItem, codeGroupCandidates, codeSpecOf, codeSupplementProblems, codeValueProblems, codeValuesDiff, codeValuesFrom, dictAfterProblems, dictBatchVerify,
-  dictChangeFields, formatCodeLines, modelCheck, parseCodeLines, policyBodyHash, policyChanges, type CodeGroupRow, type DictVerifyRow,
+  allowedValuesOf, checkItem, codeGroupCandidates, codeSpecOf, codeSupplementProblems, codeValueProblems, codeValuesDiff, codeValuesFrom, dictAfterProblems, classifyDictRow, dictBatchVerify,
+  dictChangeFields, dictVerifySent, formatCodeLines, modelCheck, parseCodeLines, policyBodyHash, policyChanges, type CodeGroupRow, type DictCodeMeta, type DictPlanRow, type DictVerifyRow,
 } from '@neodb/rules';
 
 /** T-P3-901 — 표준코드 · 코드값 신청(MD-30 · 31 · 33) · 모델 컬럼 코드 그룹(MD-32) · 엑셀 일괄 왕복 확인 */
@@ -57,9 +57,15 @@ describe('코드값 검사(MD-31)', () => {
   });
   it('[MD-31] 허용값 — 도메인의 값 목록에 없는 값', () => {
     expect(probs({ dom: '여부C1', vals: [{ v: 'Y', nm: '예' }, { v: 'X', nm: '모름' }] })).toEqual(['block vals 도메인 여부C1 허용값에 없는 값: X']);
-    expect(allowedValuesOf('Y : 여(예), N : 부(아니요)', 1)).toEqual(['Y', 'N']);
-    expect(allowedValuesOf('01, 02', 2)).toEqual(['01', '02']);
-    for (const raw of ['', 'YYYY : 0001~9999', 'MM : 01~12, DD : 01~31', 'M(복수여권) S(단수여권)', '001 : 본인, 002 : 처 …']) expect(allowedValuesOf(raw, 3), raw).toBeNull();
+    expect(allowedValuesOf('Y : 여(예), N : 부(아니요)')).toEqual(['Y', 'N']);
+    expect(allowedValuesOf('01, 02')).toEqual(['01', '02']);
+    for (const raw of ['', 'YYYY : 0001~9999', 'MM : 01~12, DD : 01~31', 'M(복수여권) S(단수여권)', '001 : 본인, 002 : 처 …', '영문대문자', '영문, 숫자', 'Y : 여, 예, N : 부']) expect(allowedValuesOf(raw), raw).toBeNull();
+  });
+  it('[MD-31] 허용값 — 길이가 제각각이어도 읽는다 · 길이 검사와 따로 · 길이를 몰라도 본다', () => {
+    const spec = (o: object) => codeSpecOf({ dom: '상태V5', domain: { dataType: 'VARCHAR', length: 5, allowed: 'A : 가, BB : 나, CCC : 다', ...o } });
+    expect(codeValueProblems(V('A', 'BB', 'CCC'), spec({}))).toEqual([]);
+    expect(codeValueProblems(V('A', 'D', 'TOOLONG'), spec({}))).toEqual(['도메인 상태V5 길이 5자를 넘는 값: TOOLONG', '도메인 상태V5 허용값에 없는 값: D, TOOLONG']);
+    expect(codeValueProblems(V('A', 'D'), codeSpecOf({ dom: '상태', domain: { dataType: 'VARCHAR', length: null, allowed: 'A : 가, BB : 나' } }))).toEqual(['도메인 상태 허용값에 없는 값: D']);
   });
   it('[MD-31] 중복 · 빈 값 · 이름 없음', () => {
     expect(codeValueProblems([{ v: '01', nm: '가' }, { v: '01', nm: '나' }, { v: '', nm: '다' }, { v: '02', nm: ' ' }], C2)).toEqual(['코드값 중복: 01', '값이 빈 코드값이 있음', '이름이 빈 코드값: 02']);
@@ -97,6 +103,16 @@ describe('코드값 줄 입력(MD-33)', () => {
     });
     expect(formatCodeLines(r.values)).toBe('01 문서\n02 코드 값 (미사용)\n03');
   });
+  it('[MD-33] 줄에 없는 칸(상위 값 · 유효기간)은 같은 값의 기존 행에서 지킨다', () => {
+    const base = [{ value: '02', meaning: '옛', sort: 7, parentValue: '01', status: 'retired' as const, validFrom: '2026-01-01', validTo: null }];
+    const r = parseCodeLines('01 문서\n02 코드', ' ', base).values;
+    expect(r).toEqual([{ value: '01', meaning: '문서', sort: 1, parentValue: null, status: 'active' }, { value: '02', meaning: '코드', sort: 2, parentValue: '01', status: 'active', validFrom: '2026-01-01', validTo: null }]);
+    expect(codeValuesFrom(r)).toEqual({ ok: true, values: r });
+    expect(codeValuesFrom([{ value: '1', meaning: 'x', validTo: '내일' }])).toEqual({ ok: false, index: 0 });
+    expect(codeValuesFrom([{ value: '1', meaning: 'x', validTo: '2026-02-30' }])).toEqual({ ok: false, index: 0 });
+    expect(codeValuesDiff(base, [{ ...base[0]!, validTo: '2026-12-31' }])[0]!.kind).toBe('edit');
+    expect(codeValuesDiff(base, [{ value: '02', meaning: '옛', sort: 7, parentValue: '01', status: 'retired' }])[0]!.kind).toBe('same');
+  });
   it('[BH-std-common-014] 공통표준 보완은 값 : 이름 — 한 줄에 여럿도, 꼴이 아니면 bad', () => {
     expect(parseCodeLines('001 : 본인, 002 : 처\n003', ':')).toMatchObject({ values: [{ value: '001', meaning: '본인' }, { value: '002', meaning: '처' }], bad: ['003'] });
     expect(formatCodeLines([{ value: '1', meaning: '가', status: 'active' }], ':')).toBe('1 : 가');
@@ -111,6 +127,11 @@ describe('코드값 줄 입력(MD-33)', () => {
     const a = [{ value: '01', meaning: '문서', status: 'active' }, { value: '02', meaning: '코드', status: 'retired' }];
     expect(dictChangeFields({ values: a.slice(0, 1) }, { values: a })).toEqual([{ field: 'values', label: '코드값', before: '01 문서', after: '01 문서, 02 코드 (미사용)' }]);
     expect(dictChangeFields({ values: a }, { values: a })).toEqual([]);
+    // 순서만 바뀐 것은 값이 바뀐 것처럼 보이지 않고 ‘순서’로 보인다
+    expect(dictChangeFields({ values: a }, { values: [a[1], a[0]] })).toEqual([{ field: 'values', label: '코드값 순서', before: '01, 02', after: '02, 01' }]);
+    const s = (x: number, y: number) => ({ values: [{ ...a[0], sort: x }, { ...a[1], sort: y }] });
+    expect(dictChangeFields(s(1, 2), s(2, 1))).toEqual([{ field: 'values', label: '코드값 순서', before: '01, 02', after: '02, 01' }]);
+    expect(dictChangeFields(s(1, 2), s(10, 20))).toEqual([]);
     expect(dictChangeFields({ ownType: null, ownLength: null }, { ownType: 'CHAR', ownLength: 2 }).map((x) => x.label)).toEqual(['자체 규격 타입', '자체 규격 길이']);
   });
   it('[BH-std-common-014] 보완 — 지금 값과 같으면 막고, 같은 값 검사를 쓴다', () => {
@@ -119,6 +140,26 @@ describe('코드값 줄 입력(MD-33)', () => {
     expect(codeSupplementProblems(base, base, spec)).toEqual(['지금 코드값과 같습니다 — 소관기관 원본의 값을 더하세요']);
     expect(codeSupplementProblems(base, [...base, { ...base[0]!, value: '02', meaning: '처' }], spec)).toEqual(['도메인 코드C3 길이 3자와 다른 값: 02']);
     expect(codeSupplementProblems(base, [...base, { ...base[0]!, value: '002', meaning: '처', sort: 2 }], spec)).toEqual([]);
+  });
+});
+
+describe('엑셀 일괄의 코드값 검사 — 신청과 같은 규격 · 같은 함수(MD-31)', () => {
+  const judge = (v: string, meta: Partial<DictCodeMeta>, nm = '이름') => {
+    const j = classifyDictRow({ kind: 'code', n: 1, r: 2, values: { grp: '상태', v, nm, ord: '1' } }, { dict: [], codes: { 상태: { id: 'C1', len: null, vals: [], ...meta } } });
+    return `${j.st} ${j.rule ?? ''} ${j.bad ?? ''} ${j.why}`;
+  };
+  it('[MD-31] VARCHAR 도메인 · 자체 규격 · 허용값', () => {
+    const V5 = { dom: '상태V5', len: 5, dataType: 'VARCHAR', allowed: 'A : 가, BB : 나' };
+    expect(judge('BB', V5)).toBe('new   새 코드값');
+    expect(judge('C', V5)).toBe('err X-CHECK v 도메인 상태V5 허용값에 없는 값: C');
+    expect(judge('ABCDEF', V5)).toBe('err CV-LEN v 도메인 상태V5 길이 5자를 넘는 값: ABCDEF');
+    expect(judge('12', { ownType: 'NUMERIC', ownLength: 2 })).toBe('new   새 코드값');
+    expect(judge('1A', { ownType: 'NUMERIC', ownLength: 2 })).toBe('err CV-LEN v 자체 규격 NUMERIC(2)에 맞지 않는 값(숫자 2자리까지): 1A');
+    expect(judge('1', { dom: '코드C2', len: 2 })).toBe(`err CV-LEN v 코드값 '1'는 1자리 — 도메인 코드C2은 2자리`);
+  });
+  it('[MD-31] 빈 값 · 빈 이름도 검증에서 알린다(신청에서 막히기 전에)', () => {
+    expect(judge('', {})).toBe('err X-CHECK v 값이 빈 코드값이 있음');
+    expect(judge('1', {}, ' ')).toBe('err X-CHECK nm 이름이 빈 코드값: 1');
   });
 });
 
@@ -142,7 +183,7 @@ describe('모델 컬럼 코드 그룹(MD-32)', () => {
   });
 
   const model = (a: Record<string, unknown>) => ({ entities: [{ id: 'e', name: '고객', phys: 'TB', desc: '고객 정보를 담는다', attrs: [{ id: 'a', name: '상태', phys: 'ST', type: 'C', len: 2, scale: null, pk: true, nn: true, desc: '상태를 나타낸다', ...a }] }], relations: [] }) as never;
-  const codes = { code: (id: string) => CODES.find((x) => x.id === id) ?? null, domain: (d: string) => DICT.find((x) => x.id === d || x.name === d) ?? null };
+  const codes = { code: (id: string) => CODES.find((x) => x.id === id) ?? null, domain: (d: string) => DICT.find((x) => x.id === d || x.name === d) ?? null, term: (id: string) => (id === 'T1' ? { id: 'D2', name: '여부C1' } : null) };
   const pol = (lvl?: RuleLevel) => { const p = defaultCheckPolicy(); if (lvl) p.modelInput!.codeGroup = lvl; return p; };
   const found = (a: Record<string, unknown>, lvl?: RuleLevel) => modelCheck(model(a), { policy: pol(lvl), codes }).items.filter((x) => x.code.startsWith('code')).map((x) => `${x.grp} ${x.code} ${x.lvl} ${x.msg}`);
 
@@ -155,6 +196,13 @@ describe('모델 컬럼 코드 그룹(MD-32)', () => {
   it('[MD-32] 같은 도메인(id · 이름) · 연결 없음 · 도메인 없음 · 자체 규격 코드는 말하지 않는다', () => {
     for (const a of [{ dom: 'D1', codeId: 'C1' }, { dom: '코드C2', codeId: 'C1' }, { dom: '여부C1' }, { codeId: 'C1' }, { dom: '없는것', codeId: 'C1' }, { dom: '여부C1', codeId: 'C6' }]) expect(found(a), JSON.stringify(a)).toEqual([]);
     expect(modelCheck(model({ dom: '여부C1', codeId: 'C1' }), { policy: pol() }).items.filter((x) => x.code === 'codeDom')).toEqual([]);
+  });
+  it('[MD-32] 용어가 연결돼 있으면 컬럼의 dom이 아니라 용어의 지금 도메인을 본다', () => {
+    expect(found({ term: 'T1', dom: '코드C2', codeId: 'C1' })).toEqual(['std codeDom warn 용어와 코드 그룹의 도메인이 다름 — 용어 여부C1 · 코드 그룹 상태(코드C2)']);
+    expect(found({ term: 'T1', dom: '코드C2', codeId: 'C2' })).toEqual([]);
+    expect(found({ term: 'T9', dom: '여부C1', codeId: 'C1' })).toEqual([]); // 사라진 용어는 attrGone이 알린다
+    const m = { ...(model({ dom: '코드C2', codeId: 'C1' }) as object), extra: { attrs: { a: { term: 'T1' } } } } as never;
+    expect(modelCheck(m, { policy: pol(), codes }).items.map((x) => x.code)).toContain('codeDom');
   });
   it('[MD-32] 사라진 · 사용 중지한 코드 그룹', () => {
     expect(found({ codeId: 'C9' })[0]).toMatch(/^std codeGone warn .*사전에 없음/);
@@ -176,12 +224,33 @@ describe('모델 컬럼 코드 그룹(MD-32)', () => {
 });
 
 describe('엑셀 일괄 왕복 확인(MD-08)', () => {
-  const row = (n: number, values: DictVerifyRow['values'], o: Partial<DictVerifyRow> = {}): DictVerifyRow => ({ n, r: n + 1, itemId: `T${n}`, retire: false, values, current: { itemId: `T${n}`, retired: false, values }, ...o });
+  const plan = (n: number, st: DictPlanRow['st'], values: DictPlanRow['values'], o: Partial<DictPlanRow & { old: DictPlanRow['values'] | null }> = {}) => ({ n, r: n + 1, st, itemId: null, itemVer: null, curVer: null, values, choice: null, pick: null, unuseWhy: null, old: null, ...o });
+  it('[MD-08] 견줄 행 — 신청해 반영된 행만, 그 행이 낸 칸만', () => {
+    const v = { name: '고객번호', abbr: 'CUST_NO', dom: '번호V20', desc: '' };
+    const rows = [
+      plan(1, 'new', v), plan(2, 'chg', v, { itemId: 'T2', old: { desc: '옛 설명' } }), plan(3, 'conflict', v, { itemId: 'T3', choice: 'file', old: { dom: '번호V10' } }),
+      plan(4, 'missing', v, { r: null, itemId: 'T4', choice: 'unuse' }), plan(5, 'same', v), plan(6, 'conflict', v, { choice: 'keep' }), plan(7, 'err', v), plan(8, 'waitDiff', v), plan(9, 'new', v),
+    ];
+    const got = dictVerifySent('term', rows, new Set(['r2', 'r3', 'r4', 'rn4', 'r6', 'r7']));
+    expect(got.map((x) => [x.key, x.retire, x.fields])).toEqual([['r2', false, ['name', 'dom', 'abbr']], ['r3', false, ['desc']], ['r4', false, ['dom']], ['rn4', true, []]]);
+  });
+  it('[MD-08] 코드값은 올린 값 한 줄만 — 코드 하나의 항목이 반영됐으면 그 코드의 올린 행 모두', () => {
+    const rows = [plan(1, 'new', { grp: '상태', v: '03', nm: '완료', ord: '3' }), plan(2, 'chg', { grp: '상태', v: '01', nm: '접수', ord: '1' }, { old: { nm: '신청' } }), plan(3, 'same', { grp: '상태', v: '02', nm: '진행' }), plan(4, 'new', { grp: '반려됨', v: '1', nm: '가' })];
+    expect(dictVerifySent('code', rows, new Set(['code:상태'])).map((x) => [x.n, x.key, x.fields])).toEqual([[1, 'code:상태', ['grp', 'v', 'nm', 'ord']], [2, 'code:상태', ['nm']]]);
+  });
+  it('[MD-08] 낸 칸이 아니면 달라도 세지 않고, 비운 칸을 냈으면 견준다', () => {
+    const cur = { itemId: 'T1', retired: false, values: { name: '고객번호', dom: '번호V10', desc: '나중 설명' } };
+    const go = (fields: DictVerifyRow['fields']) => dictBatchVerify('term', [{ n: 1, r: 2, itemId: 'T1', retire: false, values: { name: '고객번호', dom: '번호V20', desc: '' }, fields, current: cur }]);
+    expect(go(['name']).diff).toBe(0);
+    expect(go(['desc']).rows[0]!.fields).toEqual([{ field: 'desc', label: '설명', file: '', cur: '나중 설명' }]);
+    expect(go(['desc']).rows[0]!.why).toBe('반영본과 다름 — 설명: 반영본 (빈 값) · 현재 나중 설명');
+  });
+  const row = (n: number, values: DictVerifyRow['values'], o: Partial<DictVerifyRow> = {}): DictVerifyRow => ({ n, r: n + 1, itemId: `T${n}`, retire: false, values, fields: (Object.keys(values) as Array<keyof typeof values>).filter((f) => values[f]), current: { itemId: `T${n}`, retired: false, values }, ...o });
   const T = { name: '고객번호', abbr: 'CUST_NO', dom: '번호V20', desc: '고객의 번호' };
   it('[MD-08] 모두 같으면 다름 0', () => {
     expect(dictBatchVerify('term', [row(1, T), row(2, T, { retire: true, current: { itemId: 'T2', retired: true, values: T } })])).toEqual({ total: 2, diff: 0, rows: [] });
   });
-  it('[MD-08] 다른 칸마다 반영본 · 현재 값 — 파일의 빈 칸은 견주지 않는다', () => {
+  it('[MD-08] 다른 칸마다 반영본 · 현재 값', () => {
     const r = dictBatchVerify('term', [row(1, { ...T, desc: '' }, { current: { itemId: 'T1', retired: false, values: { ...T, dom: '번호V10', desc: '새 설명' } } }), row(2, T)]);
     expect(r).toEqual({
       total: 2, diff: 1,

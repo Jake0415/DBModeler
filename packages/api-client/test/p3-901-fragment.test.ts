@@ -70,9 +70,13 @@ describe('T-P3-901 코드 계약 조각', () => {
     for (const v of [ok, { value: '01', meaning: '문서' }]) { expect(errors(one, v)).toBeNull(); expect(codeValuesFrom([v]).ok).toBe(true); }
     for (const v of [{ ...ok, status: '미사용' }, { ...ok, value: 1 }, { ...ok, sort: -1 }, { value: '01' }]) { expect(errors(one, v)).not.toBeNull(); expect(codeValuesFrom([v]).ok).toBe(false); }
   });
+  it('검사 값 목록(vals)은 parent만 더한다 — 있던 상한 · 필수 칸을 갈아 끼우지 않는다', () => {
+    expect(Object.keys(S.DictCheckCodeFields!.properties!)).toEqual(['ownType', 'ownLength']);
+    expect(Object.keys(S.DictCheckCodeValueFields!.properties!)).toEqual(['parent']);
+  });
   it('더하는 칸은 실제 조각의 스키마를 가리키고, 칸은 모두 선택이다', () => {
     const adds = Object.entries(S).filter(([, s]) => Array.isArray(s['x-adds-to']));
-    expect(adds.map(([n]) => n)).toEqual(['DictCodeOwnSpecFields', 'DictAfterCodeValue', 'DictCheckCodeFields', 'DictCheckDomainSpecFields', 'ModelInputCodeFields', 'ModelCheckCodeGroupCode']);
+    expect(adds.map(([n]) => n)).toEqual(['DictCodeOwnSpecFields', 'DictAfterCodeValue', 'DictCheckCodeFields', 'DictCheckCodeValueFields', 'DictCheckDomainSpecFields', 'ModelInputCodeFields', 'ModelCheckCodeGroupCode']);
     for (const [n, s] of adds) {
       if (n !== 'DictAfterCodeValue') expect(s.required, n).toBeUndefined();
       for (const t of s['x-adds-to'] as string[]) {

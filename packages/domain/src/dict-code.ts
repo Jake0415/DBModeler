@@ -13,8 +13,11 @@ export const CODE_LIMITS = Object.freeze({ ownLength: 4000, candidates: 50 });
 /** 기관이 신청에서 고르는 코드 타입(목업 cd-type) — ‘행정표준’은 공통표준 적재에서만 온다 */
 export const CODE_TYPE_CHOICES = ['자체', '기관', '법정'] as const;
 
-/** 코드값 한 줄 — 신청 값 after.values · 반영(dict.code_values). retired = ‘(미사용)’. 값은 글자라 앞자리 0이 남는다 */
-export interface DictCodeValueIn { value: string; meaning: string; sort: number; parentValue: string | null; status: 'active' | 'retired' }
+/**
+ * 코드값 한 줄 — 신청 값 after.values · 반영(dict.code_values). retired = ‘(미사용)’. 값은 글자라 앞자리 0이 남는다.
+ * 유효기간(YYYY-MM-DD)은 칸이 없으면 지금 값을 그대로 둔다.
+ */
+export interface DictCodeValueIn { value: string; meaning: string; sort: number; parentValue: string | null; status: 'active' | 'retired'; validFrom?: string | null; validTo?: string | null }
 
 /**
  * 모델 컬럼에 연결한 코드 그룹 — model-doc 속성의 선택 칸 `codeId`(dict.codes.id 글자 하나). 칸이 없으면 연결 없음.

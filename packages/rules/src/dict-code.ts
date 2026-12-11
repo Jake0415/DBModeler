@@ -10,7 +10,7 @@ import { isStorableInt } from './dict-values.js';
 /* ---------- 규격 ---------- */
 
 /** 코드값이 지킬 규격 — 도메인 또는 자체 규격. fit: exact 길이 꼭 맞게 · max 길이까지 · digits 숫자만 길이까지 */
-export interface CodeSpec { label: string; length: number; fit: 'exact' | 'max' | 'digits'; allowed: readonly string[] | null }
+export interface CodeSpec { label: string; /** 모르면 null(길이를 보지 않는다) */ length: number | null; fit: 'exact' | 'max' | 'digits'; allowed: readonly string[] | null }
 export interface CodeSpecInput {
   /** 도메인 이름 — 타입 · 길이를 모르면 이름 끝 숫자를 길이로 본다(목업) */
   dom?: string;
@@ -22,23 +22,33 @@ export interface CodeSpecInput {
 const size = (s: string): number => [...s].length;
 const fitOf = (t: string | undefined): CodeSpec['fit'] => (t === 'VARCHAR' ? 'max' : t === 'NUMERIC' ? 'digits' : 'exact');
 
-/** 규격이 없거나 길이를 알 수 없으면 null(길이 · 허용값을 보지 않는다) */
+/** 길이도 허용값도 알 수 없으면 null */
 export function codeSpecOf(x: CodeSpecInput): CodeSpec | null {
   const dom = (x.dom ?? '').trim();
   if (dom) {
-    const length = x.domain?.length ?? Number(dom.match(/\d+$/u)?.[0] ?? 0);
-    return length ? { label: `도메인 ${dom}`, length, fit: fitOf(x.domain?.dataType), allowed: allowedValuesOf(x.domain?.allowed ?? '', length) } : null;
+    const length = x.domain?.length || Number(dom.match(/\d+$/u)?.[0] ?? 0) || null;
+    const allowed = allowedValuesOf(x.domain?.allowed ?? '');
+    return length || allowed ? { label: `도메인 ${dom}`, length, fit: fitOf(x.domain?.dataType), allowed } : null;
   }
   return isCodeOwnType(x.ownType) && x.ownLength ? { label: `자체 규격 ${x.ownType}(${x.ownLength})`, length: x.ownLength, fit: fitOf(x.ownType), allowed: null } : null;
 }
 
 /**
- * 도메인 허용값 글 → 값 목록. ‘Y : 예, N : 아니오’ · ‘01, 02’ 꼴이고 값마다 길이가 맞을 때만 — 범위(00~23) · 설명 · 일부(…)는 null(검사하지 않음).
+ * 도메인 허용값 글 → 값 목록. 모두 ‘값 : 이름’ 꼴이거나 영문 · 숫자 값이 둘 이상일 때만 — 범위(00~23) · 설명 글 · 일부(…)는 null(검사하지 않음).
+ * 길이는 보지 않는다 — 값마다 길이가 달라도 목록이고, 길이 검사는 codeValueFits가 따로 한다.
  */
-export function allowedValuesOf(raw: string, length: number): string[] | null {
+export function allowedValuesOf(raw: string): string[] | null {
   if (!raw.trim() || /[~…]/u.test(raw)) return null;
-  const vs = raw.split(',').map((s) => s.split(':')[0]!.trim());
-  return vs.every((v) => /^\S+$/u.test(v) && size(v) === length) ? vs : null;
+  const parts = raw.split(',').map((s) => s.trim());
+  const named = parts.map((s) => s.match(/^([^\s:]+)\s*:/u)?.[1]);
+  if (named.every((v): v is string => v !== undefined)) return named;
+  return parts.length > 1 && parts.every((v) => /^[\w-]+$/.test(v)) ? parts : null;
+}
+
+/** 값의 길이(NUMERIC은 숫자까지)가 규격에 맞나 */
+export function codeValueFits(v: string, { length: n, fit }: CodeSpec): boolean {
+  if (!n) return true;
+  return fit === 'exact' ? size(v) === n : size(v) <= n && (fit !== 'digits' || /^\d+$/u.test(v));
 }
 
 /* ---------- 코드값 검사 ---------- */
@@ -63,9 +73,9 @@ export function codeValueProblems(vals: readonly CodeValueRow[], spec: CodeSpec 
   put('코드값 중복', [...dup]);
   if (spec) {
     const { label, length: n, fit } = spec;
-    const bad = filled.map((x) => x.v).filter((v) => (fit === 'exact' ? size(v) !== n : size(v) > n || (fit === 'digits' && !/^\d+$/u.test(v))));
+    const bad = filled.map((x) => x.v).filter((v) => !codeValueFits(v, spec));
     put(fit === 'exact' ? `${label} 길이 ${n}자와 다른 값` : fit === 'max' ? `${label} 길이 ${n}자를 넘는 값` : `${label}에 맞지 않는 값(숫자 ${n}자리까지)`, bad);
-    if (spec.allowed) put(`${label} 허용값에 없는 값`, filled.map((x) => x.v).filter((v) => !spec.allowed!.includes(v) && !bad.includes(v)));
+    if (spec.allowed) put(`${label} 허용값에 없는 값`, filled.map((x) => x.v).filter((v) => !spec.allowed!.includes(v)));
   }
   if (filled.length < list.length) out.push('값이 빈 코드값이 있음');
   put('이름이 빈 코드값', filled.filter((x) => !x.nm).map((x) => x.v));
@@ -93,6 +103,13 @@ function cycles(parent: ReadonlyMap<string, string | null>): string[][] {
 
 /* ---------- 신청 값 · 줄 입력 ---------- */
 
+/** 달력에 있는 날 YYYY-MM-DD */
+const isDay = (v: unknown): boolean => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+};
+
 /** 신청 값 after.values 읽기(신청 · 반영이 같이 쓴다) — 모양이 틀리면 그 줄 번호(0부터, 목록이 아니면 -1) */
 export function codeValuesFrom(raw: unknown): { ok: true; values: DictCodeValueIn[] } | { ok: false; index: number } {
   if (!Array.isArray(raw)) return { ok: false, index: -1 };
@@ -102,22 +119,28 @@ export function codeValuesFrom(raw: unknown): { ok: true; values: DictCodeValueI
     const { value, meaning, sort = i + 1, parentValue = null, status = 'active' } = o;
     if (typeof value !== 'string' || typeof meaning !== 'string' || !isStorableInt(sort)) return { ok: false, index: i };
     if ((parentValue !== null && typeof parentValue !== 'string') || (status !== 'active' && status !== 'retired')) return { ok: false, index: i };
-    values.push({ value: value.trim(), meaning: meaning.trim(), sort, parentValue: parentValue?.trim() || null, status });
+    const dates = Object.fromEntries((['validFrom', 'validTo'] as const).filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+    if (Object.values(dates).some((d) => d !== null && !isDay(d))) return { ok: false, index: i };
+    values.push({ value: value.trim(), meaning: meaning.trim(), sort, parentValue: parentValue?.trim() || null, status, ...dates });
   }
   return { ok: true, values };
 }
 
 const STOP = /\(미사용\)\s*$/u;
 
-/** 한 줄에 하나 ‘값 이름 (미사용)’. sep ':' = ‘값 : 이름’(공통표준 보완 — 쉼표로 여럿도, 꼴이 아니면 bad) */
-export function parseCodeLines(text: string, sep: ' ' | ':' = ' '): { values: DictCodeValueIn[]; bad: string[] } {
+/**
+ * 한 줄에 하나 ‘값 이름 (미사용)’. sep ':' = ‘값 : 이름’(공통표준 보완 — 쉼표로 여럿도, 꼴이 아니면 bad).
+ * base = 고치기 전 목록 — 줄에 쓰지 않는 칸(상위 값 · 유효기간)을 같은 값의 행에서 지킨다. 변경 · 보완에서는 꼭 넘긴다.
+ */
+export function parseCodeLines(text: string, sep: ' ' | ':' = ' ', base: readonly DictCodeValueIn[] = []): { values: DictCodeValueIn[]; bad: string[] } {
   const values: DictCodeValueIn[] = [], bad: string[] = [];
+  const old = new Map(base.map((x) => [x.value, x]));
   const lines = text.split(sep === ':' ? /\n|,(?=\s*[^,:]+\s*:)/u : /\n/u).map((s) => s.trim()).filter(Boolean);
   for (const line of lines) {
     const body = line.replace(STOP, '').trim();
     const m = body.match(sep === ':' ? /^([^:]+?)\s*:\s*(.+)$/u : /^(\S+)(?:\s+(.+))?$/u);
     if (!m) { bad.push(line); continue; }
-    values.push({ value: m[1]!, meaning: m[2]?.trim() ?? '', sort: values.length + 1, parentValue: null, status: STOP.test(line) ? 'retired' : 'active' });
+    values.push({ parentValue: null, ...old.get(m[1]!), value: m[1]!, meaning: m[2]?.trim() ?? '', sort: values.length + 1, status: STOP.test(line) ? 'retired' : 'active' });
   }
   return { values, bad };
 }
@@ -129,7 +152,10 @@ export const codeValueText = (x: Shown, sep: ' ' | ':' = ' '): string =>
 export const formatCodeLines = (vs: readonly Shown[], sep: ' ' | ':' = ' '): string => vs.map((x) => codeValueText(x, sep)).join('\n');
 
 export interface CodeValueDiff { value: string; kind: 'same' | 'add' | 'edit' | 'stop'; before: DictCodeValueIn | null; after: DictCodeValueIn | null }
-const sameValue = (a: DictCodeValueIn, b: DictCodeValueIn) => a.meaning === b.meaning && a.sort === b.sort && a.parentValue === b.parentValue && a.status === b.status;
+/** 유효기간은 새 목록이 칸을 실었을 때만 견준다(없으면 그대로 두는 것) */
+const sameValue = (a: DictCodeValueIn, b: DictCodeValueIn) =>
+  a.meaning === b.meaning && a.sort === b.sort && a.parentValue === b.parentValue && a.status === b.status &&
+  (['validFrom', 'validTo'] as const).every((k) => b[k] === undefined || (a[k] ?? null) === b[k]);
 
 /** 목록 전체의 전후 — 새 목록 순서, 그다음 목록에서 빠져 사용 중지되는 값(이미 사용 중지한 값은 말하지 않는다) */
 export function codeValuesDiff(before: readonly DictCodeValueIn[], after: readonly DictCodeValueIn[]): CodeValueDiff[] {
@@ -177,18 +203,28 @@ export function codeGroupCandidates<T extends CodeGroupRow>(codes: readonly T[],
 export interface CodeGroupLookup {
   code(id: string): Pick<CodeGroupRow, 'id' | 'name' | 'status' | 'domainId' | 'domainName'> | null;
   domain(dom: string): { id: string; name: string } | null;
+  /** 용어 id → 그 용어의 지금 도메인(용어가 사전에 없으면 null) */
+  term(id: string): { id: string; name: string } | null;
 }
 
-/** 속성의 코드 그룹 문제 — 사라짐 · 사용 중지(codeGone), 도메인 다름(codeDom). 어느 쪽이든 도메인이 없으면(자체 규격 포함) 견주지 않는다 */
-export function attrCodeProblem(a: object, look: CodeGroupLookup): { code: 'codeDom' | 'codeGone'; msg: string } | null {
+const ownText = (a: object, k: string): string => {
+  const v = Object.hasOwn(a, k) ? (a as Record<string, unknown>)[k] : null;
+  return typeof v === 'string' ? v : '';
+};
+
+/**
+ * 속성의 코드 그룹 문제 — 사라짐 · 사용 중지(codeGone), 도메인 다름(codeDom). 용어가 연결돼 있으면(속성 `term` 칸 또는 termId) 그 용어의 지금 도메인을,
+ * 아니면 속성의 dom을 견준다. 어느 쪽이든 도메인이 없으면(자체 규격 · 사라진 용어 포함) 견주지 않는다.
+ */
+export function attrCodeProblem(a: object, look: CodeGroupLookup, termId?: string):{ code: 'codeDom' | 'codeGone'; msg: string } | null {
   const id = attrCodeIdOf(a);
   if (!id) return null;
   const c = look.code(id);
   const fix = '다른 코드 그룹으로 바꾸거나 연결을 지우세요';
   if (!c) return { code: 'codeGone', msg: `연결한 코드 그룹이 사전에 없음(${id}) — ${fix}` };
   if (c.status !== 'active') return { code: 'codeGone', msg: `연결한 코드 그룹 ‘${c.name}’ 사용 중지 — ${fix}` };
-  const dom = Object.hasOwn(a, 'dom') ? (a as { dom?: unknown }).dom : null;
-  const d = typeof dom === 'string' && dom ? look.domain(dom) : null;
+  const term = ownText(a, 'term') || termId, dom = ownText(a, 'dom');
+  const d = term ? look.term(term) : dom ? look.domain(dom) : null;
   if (!d || !c.domainId || d.id === c.domainId) return null;
-  return { code: 'codeDom', msg: `용어와 코드 그룹의 도메인이 다름 — 속성 ${d.name} · 코드 그룹 ${c.name}(${c.domainName ?? c.domainId})` };
+  return { code: 'codeDom', msg: `용어와 코드 그룹의 도메인이 다름 — ${term ? '용어' : '속성'} ${d.name} · 코드 그룹 ${c.name}(${c.domainName ?? c.domainId})` };
 }

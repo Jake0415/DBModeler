@@ -145,7 +145,7 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
         if (encLvl !== 'off' && privacyNeedsEncryption(p)) add('std', 'privEnc', encLvl, e, a, privacyEncText(p.kind));
       }
       if (opts.codes && codeLvl !== 'off') {
-        const p = attrCodeProblem(a, opts.codes);
+        const p = attrCodeProblem(a, opts.codes, ownGet(m.extra.attrs ?? {}, a.id)?.term);
         if (p) add('std', p.code, codeLvl, e, a, p.msg);
       }
       const ad = defOf(a.desc, a.name);
