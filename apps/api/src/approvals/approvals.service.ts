@@ -28,6 +28,7 @@ import { docImpact, type DocImpact } from './doc-impact.js';
 import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
 import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
+import { loadLives } from '../dict/dict-life.js';
 import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
 import { checkModelOf, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
@@ -93,6 +94,8 @@ export function submitClash(names: readonly string[], keys: readonly string[]): 
 }
 /** 섞인 막음(400) 안에서 예약만 겹친 항목의 이유 — 409 문구(목업 dictionary.html 702줄)와 같은 말 */
 export const RESERVED_CLASH_MSG = '다른 신청이 먼저 들어왔습니다 — 이 항목을 바구니에서 빼고 다시 신청하세요';
+/** 삭제 보관 항목의 변경 · 사용 중지 · 삭제 신청(T-P3-202b) */
+const ARCHIVED_PROBLEM = { f: 'name', msg: '삭제 보관된 항목이라 변경 · 사용 중지 · 삭제를 신청할 수 없음', lvl: 'block' as const };
 /** 의견 남기기 열람 권한 — 목록 · 상세와 같은 묶음(새 권한 id 없음, D-072) */
 const VIEW_PERMS: PermId[] = ['dict.view', 'model.view'];
 /** 결재함 집계를 볼 수 있는 권한(그중 하나 — 컨트롤러 @Can과 같은 묶음) */
@@ -459,7 +462,11 @@ export class ApprovalsService {
         // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
         //    막음이면 400 VALIDATION_FORMAT(field items, detail.items = 항목별 문제 — approvalsCreate x-errors 안, 새 코드 없음)
         //    단, 막음이 ‘다른 신청이 같은 이름을 먼저 올림’뿐인 항목은 형식 오류가 아니라 충돌 — 409 CONFLICT_DUPLICATE(BH-dictionary-198)
-        const checked = await this.itemCheck.checkAll(tx, me, ctx, input.items);
+        // 삭제 보관(V0) 항목은 복원 · 변경이 없다(T-P3-202b · MD-24) — 변경 · 사용 중지 · 삭제 신청을 막는다
+        const edits = input.items.flatMap((x) => (x.op !== 'add' && x.itemId ? [{ kind: x.kind, id: x.itemId }] : []));
+        const lives = await loadLives(tx, edits);
+        const archived = new Set(input.items.filter((x) => x.op !== 'add' && lives.get(`${x.kind}:${x.itemId}`) === 'archived').map((x) => x.key));
+        const checked = (await this.itemCheck.checkAll(tx, me, ctx, input.items)).map((r) => (archived.has(r.key) ? { ...r, problems: [...r.problems, ARCHIVED_PROBLEM] } : r));
         const blocked = checked.filter((r) => r.problems.some((p) => p.lvl === 'block'));
         // 형식 · 규칙 막음(‘같은 항목 신청 중’이 아닌 막음)이 하나라도 있으면 400 — 예약 겹침이 함께 있어도(TPG6F11-04)
         //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)

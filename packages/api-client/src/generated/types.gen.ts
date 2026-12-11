@@ -5,6 +5,8 @@ export type ClientOptions = {
     baseUrl: string;
 };
 
+export type ActorConflict = SessionActorMismatchError;
+
 export type AlignBasisChangedError = {
     code: 'ALIGN_BASIS_CHANGED';
     detail: {
@@ -2029,6 +2031,10 @@ export type DictChange = {
     req: string;
     reqName: string | null;
     /**
+     * 모델 사용처 수 — 호출자가 볼 수 있는 시스템만(DictSearchItem.use와 같은 규칙)
+     */
+    use?: number;
+    /**
      * 반영 뒤 항목 버전(after.ver, 없으면 추가 1 · 그 밖 기대 버전 + 1)
      */
     ver: number | null;
@@ -2049,7 +2055,28 @@ export type DictChangePage = {
      * 기간만 적용한 건수
      */
     base: number;
+    /**
+     * 쿼리 pub(정수 1 이상 — 새 매개변수, BH-dict-history-021)의 차수. 그런 차수가 없거나 pub이 없으면 null
+     */
+    focus?: {
+        at: string;
+        by: Person;
+        changes: number;
+        /**
+         * 공표 행이 지금 조건의 목록에 있는가
+         */
+        inList: boolean;
+        round: number;
+    } | null;
     items: Array<DictChange>;
+    /**
+     * 이 응답의 쪽 — 쿼리 pub을 주면 그 공표 행이 있는 쪽(@neodb/db dictChangePublishOffset)
+     */
+    page?: number;
+    /**
+     * 이 쪽의 공표 행 — items(변경)와 합쳐 시각 순으로 그린다. total · base · 쪽 나누기는 공표 행도 한 줄로 센다(@neodb/db listDictChanges). act=publish면 items는 비고 이것만 온다
+     */
+    publishRows?: Array<DictChangePublishRow>;
     /**
      * 기간 시작(null = 제한 없음)
      */
@@ -2058,6 +2085,19 @@ export type DictChangePage = {
      * 필터(검색어 · 종류)까지 적용한 건수
      */
     total: number;
+};
+
+export type DictChangePublishRow = {
+    at: string;
+    by: Person;
+    changes: number;
+    items: number;
+    /**
+     * 이 쪽에서 몇 번째 줄인가(0부터 — items와 합친 순서)
+     */
+    pos: number;
+    round: number;
+    why: string;
 };
 
 /**
@@ -2659,6 +2699,13 @@ export type DictItemDetail = {
      * kind = code일 때만
      */
     code: DictCodeFields | null;
+    /**
+     * 삭제 보관이면 삭제가 반영된 문서
+     */
+    deleteDoc?: {
+        id: string;
+        visible: boolean;
+    } | null;
     description: string;
     /**
      * kind = domain일 때만
@@ -2686,6 +2733,7 @@ export type DictItemDetail = {
     history: Array<DictHistoryEntry>;
     id: string;
     kind: DictKind;
+    life?: DictLife;
     name: string;
     /**
      * 진행 중 신청 · 예약 — 지금 빈 배열. T-P2-201(item_reservations · 결재 문서)이 채운다
@@ -2693,6 +2741,10 @@ export type DictItemDetail = {
     pending: Array<{
         [key: string]: unknown;
     }>;
+    /**
+     * 연관 탭 건수
+     */
+    relatedTotal?: number;
     relations: DictRelations;
     /**
      * 적용 범위(다섯 종류 모두 — BH-dictionary-069 · 105 · 118, D-073 · F-693). common = 기관 공통 · system = 시스템 전용. 코드는 code.scope와 같은 값. 변경 신청 after.scope · targetSystem의 원본(@neodb/rules finalDictScope). 선택 칸(T-P3-007)
@@ -2769,6 +2821,11 @@ export type DictItemRef = {
 export type DictKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
 
 /**
+ * 유효 · 사용 중지 · 삭제 보관(V0)
+ */
+export type DictLife = 'active' | 'retired' | 'archived';
+
+/**
  * 결재선 미리보기(신청 패널 — 목업 dictionary.html 481줄, BH-dictionary-191 · MD-20 · MD-41) — 수 · 여부만, 사람 이름 · 계정은 싣지 않는다. 화면 문구: ‘DA 승인 · 필수 · 템플릿 · DA 역할 {da}명 중 먼저 처리’, final이 true일 때만 ‘최종 승인 (기관 담당자) · 기관 설정 사용 중 · 기관 담당자 역할 {finalN}명’. 읽는 때의 값이다 — 실제 결재선은 신청할 때 서버가 @neodb/rules lineFor로 다시 정한다(자기 승인이면 최종 단계가 붙을 수 있다). 선택 칸(T-P2-G6F15)
  */
 export type DictLinePreview = {
@@ -2784,6 +2841,44 @@ export type DictLinePreview = {
      * 최종 승인을 처리할 수 있는 사람 수(appr.final — 쓸 수 있는 계정만). final이 false면 0
      */
     finalN: number;
+};
+
+export type DictRelated = {
+    /**
+     * 계산한 때
+     */
+    at: string;
+    /**
+     * 재검토 수
+     */
+    bad: number;
+    /**
+     * 용어의 도메인이 사전에 없을 때 같은 이름의 도메인 후보
+     */
+    domainCandidates: Array<{
+        id: string;
+        name: string;
+    }>;
+    items: Array<DictRelatedRow>;
+    total: number;
+};
+
+export type DictRelatedRow = {
+    abbr: string;
+    /**
+     * 사전에 없는 항목이면 null
+     */
+    id: string | null;
+    kind: DictKind;
+    name: string;
+    /**
+     * 관계(‘이 단어를 쓰는 용어’ · ‘구성 단어’ · ‘도메인’ …)
+     */
+    relation: string;
+    /**
+     * 재검토 사유 — null이면 정상
+     */
+    why: string | null;
 };
 
 export type DictRelationList = {
@@ -2895,6 +2990,10 @@ export type DictSearchItem = {
     forbidHit?: string | null;
     id: string;
     kind: DictKind;
+    /**
+     * 생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)
+     */
+    life?: DictLife;
     name: string;
     /**
      * 진행 중 신청(결재 중 문서 · 예약)이 이 항목에 걸려 있는지(‘신청 중’ 보조 글씨 · 체크 칸 흐림 — 목업 276 · 318줄, BH-dictionary-058 · 061). 문서를 볼 수 없어도 여부는 싣는다(같은 항목을 또 신청할 수 없다는 사실은 알려야 하므로 — BE 결정 TP2201b-01과 같음). 선택 칸(T-P2-G6F15)
@@ -4420,6 +4519,220 @@ export type PlanTable = {
      * 되살리기 후보가 있을 때 선택(revive = 원래 엔터티로 · new = 새로 추가), 후보 없으면 null
      */
     reviveChoice: 'revive' | 'new' | null;
+};
+
+export type Publication = {
+    adds: number;
+    at: string;
+    by: Person;
+    /**
+     * 변경 기록 수
+     */
+    changes: number;
+    chgs: number;
+    /**
+     * 항목 수(같은 항목의 여러 변경은 하나)
+     */
+    items: number;
+    /**
+     * 사용 중지(삭제 포함)
+     */
+    rets: number;
+    round: number;
+    why: string;
+};
+
+export type PublicationDetail = {
+    adds: number;
+    at: string;
+    by: Person;
+    changeItems: Array<PublicationItem>;
+    /**
+     * 변경 기록 수
+     */
+    changes: number;
+    chgs: number;
+    /**
+     * 항목 수(같은 항목의 여러 변경은 하나)
+     */
+    items: number;
+    nextCursor: string | null;
+    /**
+     * 사용 중지(삭제 포함)
+     */
+    rets: number;
+    round: number;
+    why: string;
+};
+
+export type PublicationItem = {
+    act: 'add' | 'change' | 'retire' | 'delete';
+    docId: string;
+    docVisible: boolean;
+    itemId: string | null;
+    itemKey: string;
+    kind: DictKind;
+    name: string;
+};
+
+export type PublicationPage = {
+    items: Array<Publication>;
+    nextCursor: string | null;
+};
+
+export type PublicationState = {
+    at: string | null;
+    by: Person | null;
+    pending: {
+        adds: number;
+        /**
+         * 변경 기록 수
+         */
+        changes: number;
+        chgs: number;
+        /**
+         * 항목 수(같은 항목의 여러 변경은 하나)
+         */
+        items: number;
+        /**
+         * 사용 중지(삭제 포함)
+         */
+        rets: number;
+        targetHash: string;
+    };
+    /**
+     * 지금 차수(0 = 공표 전)
+     */
+    round: number;
+    why: string | null;
+};
+
+export type PublishConflict = PublishStaleConflict | PublishEmptyConflict | IdempotencyKeyConflict | SessionActorMismatchError;
+
+/**
+ * 공표할 변경이 없음
+ */
+export type PublishEmptyConflict = {
+    code: 'CONFLICT_STATE';
+    detail: {
+        reason: 'empty';
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
+};
+
+export type PublishRequest = {
+    targetHash: string;
+    why: string;
+};
+
+/**
+ * round = 그사이 다른 공표 · targets = 확인한 뒤 대상이 바뀜
+ */
+export type PublishStaleConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        reason: 'round' | 'targets';
+        state: PublicationState;
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
+};
+
+/**
+ * not_archived = 삭제 보관이 아님 · pending = 진행 중 신청 · referenced = 참조가 남음
+ */
+export type PurgeBlockedConflict = {
+    code: 'CONFLICT_STATE';
+    detail: {
+        reason: 'not_archived' | 'pending' | 'referenced';
+        refs: PurgeRefs | null;
+        text: string;
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
+};
+
+export type PurgeCheck = {
+    block: {
+        reason: 'not_archived' | 'pending' | 'referenced';
+        refs: PurgeRefs | null;
+        /**
+         * 참조 글(‘모델 2곳 · 용어 3개’) — 다른 이유면 빈 문자열
+         */
+        text: string;
+    } | null;
+    /**
+     * 근거 결재 — 삭제가 반영된 문서
+     */
+    doc: {
+        id: string;
+        visible: boolean;
+    } | null;
+    impact: {
+        confirmed: number;
+        review: number;
+        work: number;
+    } | null;
+    name: string;
+    ver: number;
+};
+
+export type PurgeConflict = PurgeBlockedConflict | PurgeStaleConflict | SessionActorMismatchError;
+
+export type PurgeLogEntry = {
+    at: string;
+    doc: {
+        id: string;
+        visible: boolean;
+    } | null;
+    id: string;
+    itemId: string;
+    kind: DictKind;
+    name: string;
+    who: Person;
+    why: string;
+};
+
+export type PurgeLogPage = {
+    items: Array<PurgeLogEntry>;
+    nextCursor: string | null;
+    total: number;
+};
+
+/**
+ * 남은 참조 수(@neodb/rules DictRefCounts) — archived = 외래 키가 남은 삭제 보관 항목(먼저 영구 삭제)
+ */
+export type PurgeRefs = {
+    archived: number;
+    codes: number;
+    domains: number;
+    models: number;
+    terms: number;
+};
+
+export type PurgeRequest = {
+    /**
+     * 항목 이름과 글자 그대로 같아야 한다 — 다르면 400 VALIDATION_FORMAT(field confirmName)
+     */
+    confirmName: string;
+    why: string;
+};
+
+/**
+ * 지금 항목 버전
+ */
+export type PurgeStaleConflict = {
+    code: 'CONFLICT_STALE_REVISION';
+    detail: {
+        ver: number;
+    };
+    field?: string;
+    message: string;
+    requestId?: string;
 };
 
 export type RestorePlanChangedError = {
@@ -9376,6 +9689,10 @@ export type DictionaryListChangesData = {
          */
         page?: number;
         /**
+         * 공표 차수 — 그 공표 행이 있는 쪽을 준다(page 대신). 응답 focus에 그 차수의 정보
+         */
+        pub?: number;
+        /**
          * 기간 — 최근 7일 · 최근 30일(기본) · 직전 공표 이후 · 전체 기간. N일 = 한국 날짜로 N일 전 0시부터(@neodb/rules dictChangeSince)
          */
         per?: '7' | '30' | 'pub' | 'all';
@@ -9420,6 +9737,47 @@ export type DictionaryListChangesResponses = {
 };
 
 export type DictionaryListChangesResponse = DictionaryListChangesResponses[keyof DictionaryListChangesResponses];
+
+export type DictionaryExportChangesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        per?: '7' | '30' | 'pub' | 'all';
+        act?: 'all' | 'add' | 'change' | 'retire' | 'publish';
+        q?: string;
+    };
+    url: '/api/v1/dictionary/changes/export';
+};
+
+export type DictionaryExportChangesErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DictionaryExportChangesError = DictionaryExportChangesErrors[keyof DictionaryExportChangesErrors];
+
+export type DictionaryExportChangesResponses = {
+    /**
+     * 성공
+     */
+    200: string;
+};
+
+export type DictionaryExportChangesResponse = DictionaryExportChangesResponses[keyof DictionaryExportChangesResponses];
 
 export type DictionaryCheckItemsData = {
     body: DictCheckRequest;
@@ -9556,6 +9914,49 @@ export type DictionaryListCommonEditionsResponses = {
 };
 
 export type DictionaryListCommonEditionsResponse = DictionaryListCommonEditionsResponses[keyof DictionaryListCommonEditionsResponses];
+
+export type DictionaryListPurgedData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor. 첫 쪽은 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/dictionary/purge-log';
+};
+
+export type DictionaryListPurgedErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryListPurgedError = DictionaryListPurgedErrors[keyof DictionaryListPurgedErrors];
+
+export type DictionaryListPurgedResponses = {
+    /**
+     * 성공
+     */
+    200: PurgeLogPage;
+};
+
+export type DictionaryListPurgedResponse = DictionaryListPurgedResponses[keyof DictionaryListPurgedResponses];
 
 export type DictionarySearchItemsData = {
     body?: never;
@@ -9708,6 +10109,222 @@ export type DictionaryGetItemResponses = {
 };
 
 export type DictionaryGetItemResponse = DictionaryGetItemResponses[keyof DictionaryGetItemResponses];
+
+export type DictionaryCheckPurgeData = {
+    body?: never;
+    path: {
+        kind: DictKind;
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dictionary/{kind}/{id}/purge';
+};
+
+export type DictionaryCheckPurgeErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryCheckPurgeError = DictionaryCheckPurgeErrors[keyof DictionaryCheckPurgeErrors];
+
+export type DictionaryCheckPurgeResponses = {
+    /**
+     * 성공
+     */
+    200: PurgeCheck;
+};
+
+export type DictionaryCheckPurgeResponse = DictionaryCheckPurgeResponses[keyof DictionaryCheckPurgeResponses];
+
+export type DictionaryPurgeData = {
+    body: PurgeRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        kind: DictKind;
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dictionary/{kind}/{id}/purge';
+};
+
+export type DictionaryPurgeErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: PurgeConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DictionaryPurgeError = DictionaryPurgeErrors[keyof DictionaryPurgeErrors];
+
+export type DictionaryPurgeResponses = {
+    /**
+     * 성공
+     */
+    200: PurgeLogEntry;
+};
+
+export type DictionaryPurgeResponse = DictionaryPurgeResponses[keyof DictionaryPurgeResponses];
+
+export type DictionaryRediagnoseData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        kind: DictKind;
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dictionary/{kind}/{id}/rediagnose';
+};
+
+export type DictionaryRediagnoseErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ActorConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryRediagnoseError = DictionaryRediagnoseErrors[keyof DictionaryRediagnoseErrors];
+
+export type DictionaryRediagnoseResponses = {
+    /**
+     * 성공
+     */
+    200: DictRelated;
+};
+
+export type DictionaryRediagnoseResponse = DictionaryRediagnoseResponses[keyof DictionaryRediagnoseResponses];
+
+export type DictionaryGetRelatedData = {
+    body?: never;
+    path: {
+        kind: DictKind;
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dictionary/{kind}/{id}/related';
+};
+
+export type DictionaryGetRelatedErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryGetRelatedError = DictionaryGetRelatedErrors[keyof DictionaryGetRelatedErrors];
+
+export type DictionaryGetRelatedResponses = {
+    /**
+     * 성공
+     */
+    200: DictRelated;
+};
+
+export type DictionaryGetRelatedResponse = DictionaryGetRelatedResponses[keyof DictionaryGetRelatedResponses];
 
 export type EventsSubscribeData = {
     body?: never;
@@ -10576,6 +11193,194 @@ export type NotifySetPrefsResponses = {
 };
 
 export type NotifySetPrefsResponse = NotifySetPrefsResponses[keyof NotifySetPrefsResponses];
+
+export type PublicationsGetStateData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/publication-state';
+};
+
+export type PublicationsGetStateErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type PublicationsGetStateError = PublicationsGetStateErrors[keyof PublicationsGetStateErrors];
+
+export type PublicationsGetStateResponses = {
+    /**
+     * 성공
+     */
+    200: PublicationState;
+};
+
+export type PublicationsGetStateResponse = PublicationsGetStateResponses[keyof PublicationsGetStateResponses];
+
+export type PublicationsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor. 첫 쪽은 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/publications';
+};
+
+export type PublicationsListErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type PublicationsListError = PublicationsListErrors[keyof PublicationsListErrors];
+
+export type PublicationsListResponses = {
+    /**
+     * 성공
+     */
+    200: PublicationPage;
+};
+
+export type PublicationsListResponse = PublicationsListResponses[keyof PublicationsListResponses];
+
+export type PublicationsCreateData = {
+    body: PublishRequest;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 ETag. 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/publications';
+};
+
+export type PublicationsCreateErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: PublishConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type PublicationsCreateError = PublicationsCreateErrors[keyof PublicationsCreateErrors];
+
+export type PublicationsCreateResponses = {
+    /**
+     * 성공
+     */
+    201: Publication;
+};
+
+export type PublicationsCreateResponse = PublicationsCreateResponses[keyof PublicationsCreateResponses];
+
+export type PublicationsGetData = {
+    body?: never;
+    path: {
+        round: number;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor. 첫 쪽은 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/publications/{round}';
+};
+
+export type PublicationsGetErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type PublicationsGetError = PublicationsGetErrors[keyof PublicationsGetErrors];
+
+export type PublicationsGetResponses = {
+    /**
+     * 성공
+     */
+    200: PublicationDetail;
+};
+
+export type PublicationsGetResponse = PublicationsGetResponses[keyof PublicationsGetResponses];
 
 export type SearchGlobalData = {
     body?: never;

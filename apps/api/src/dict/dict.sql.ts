@@ -168,6 +168,8 @@ export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: 
     const byName = kind === 'term' || kind === 'entity-term' ? ` or '${rk}|name:' || ${nameKeySql(t)} = any(${u}::text[])` : '';
     out.push(`${t}.status = 'active' and not ('${rk}|id:' || ${t}.id = any(${u}::text[])${byName})`);
   }
+  // 삭제 보관(V0 — 폐기 행 + 반영된 삭제 항목, @neodb/rules dictLifeOf)은 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)
+  if (q.plan.mode === 'all') out.push(`not (${t}.status = 'retired' and exists (select 1 from appr.doc_items dx where dx.kind = '${kind}' and dx.item_id = ${t}.id and dx.op = 'delete' and dx.status = 'applied'))`);
   return out;
 }
 
