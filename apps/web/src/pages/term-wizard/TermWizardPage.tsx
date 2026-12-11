@@ -308,12 +308,13 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     setAnState('run');
     const r = await runAnalysis(api, areaId, ver, { options: o.options, ...(o.all ? {} : { entities: o.entities }), ...(Object.keys(chosen).length ? { chosen } : {}) });
     if (n !== seq.current) return null;
-    setAnState(r.ok ? 'ok' : 'fail');
+    // 성공은 부른 쪽이 결과와 선택을 화면에 넣은 뒤 ‘ok’로 — 먼저 풀면 이전 선택으로 ⑤ 미리보기가 나간다
+    if (!r.ok) setAnState('fail');
     return r;
   };
   /** 실패한 분석을 다시(BH — ‘다시 분석하지 못했습니다’ 띠) */
   const again = useRef<() => unknown>(() => {});
-  /** 새로 분석 — 처음 · 조건을 바꿔 · 이어서 */
+  /** 새로 분석 — 처음 · 조건을 바꿔 · 이어서. 행을 받았으면 부른 쪽이 선택을 넣고 setAnState('ok') */
   const analyze = async (f: WizForm, entities: string[], e: Edit): Promise<TermRow[] | null> => {
     if (!entities.length) {
       setAn(null);
@@ -321,9 +322,11 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     }
     const o = { options: optionsOf(f, e.newWords), entities, all: entities.length === ents.length };
     setBusy(true);
-    const [r, l] = await Promise.all([call(o, e.chosen), listQ.refetch()]);
+    const run = call(o, e.chosen);
+    const n = seq.current;
+    const [r, l] = await Promise.all([run, listQ.refetch()]);
     setBusy(false);
-    if (!r) return null;
+    if (!r || n !== seq.current) return null; // 판정 목록을 기다리는 사이 다시 분석함
     if (!r.ok) {
       failed(r.status, r.error, '용어 자동분석');
       return null;
@@ -353,6 +356,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     if (!r) return null;
     const no = r.ok ? check?.(r.data.rows) : null;
     if (!r.ok || no) {
+      if (no) setAnState('ok');
       setEdit(okEdit.current);
       setAn((x) => (x ? { ...x, data: lastData.current ?? x.data } : x));
       if (no) toast(no, 'danger');
@@ -363,6 +367,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     lastData.current = r.data;
     setPreview(null);
     setAn((x) => (x ? { ...x, options, data: r.data } : x));
+    setAnState('ok');
     return r.data.rows;
   };
   const next = async () => {
@@ -382,6 +387,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     const had = !!an;
     const got = await analyze(form, sel, { newWords: editRef.current.newWords, chosen: {} });
     if (!got) return;
+    setAnState('ok');
     if (!got.length) return toast(form.range === 'todo' ? '선택한 테이블에 미준수 항목이 없습니다 — 대상 범위를 [전체]로 바꿔 다시 분석하세요' : '분석할 속성이 없습니다', 'info');
     // 표준 맞추기에서 넘긴 행만 포함 — 처음 한 번(A-3)
     const only = pre && !preUsed.current ? new Set(pre) : null;
@@ -407,10 +413,10 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   }, []);
 
   /* ---------- 이어서 하기 ---------- */
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState<Exclude<DraftNotice, 'gone'> | null>(null);
   const onNotice = useRef<(n: DraftNotice) => void>(() => {});
   onNotice.current = (n) => {
-    setConflict(n === 'conflict');
+    setConflict(n === 'gone' ? null : n);
     if (n === 'gone') toast('다른 탭에서 저장한 분석을 지웠습니다 — 여기서 더 고쳐도 저장하지 않습니다. 이어 쓰려면 ① 대상 선택에서 다시 [분석]을 누르세요', 'info');
   };
   const syncRef = useRef<DraftSync | null>(null);
@@ -432,14 +438,17 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     };
   }, [sync, hidden]);
   const choose = async (mine: boolean) => {
+    const rec = sync.recovering;
     const s = await (mine ? sync.keepMine() : sync.takeLatest()).catch(() => null);
     if (!s) {
       // 지워진 것 · 또 겹친 것은 따로 알린다
       if (sync.dirty()) toast(failureText(mine ? '분석 저장' : '저장한 분석 조회'), 'danger');
+      else setConflict(null);
       return;
     }
-    setConflict(false);
-    if (!mine) void restore(s);
+    setConflict(null);
+    // 지난번 임시 초안을 저장했으면 화면(서버본)도 그것으로 — 아니면 자동 저장이 되돌려 덮는다
+    if (!mine || (rec && now.current.an)) void restore(s);
     else if (now.current.an) toast('이 탭의 분석으로 저장했습니다', 'success');
     else setResume(s);
   };
@@ -500,6 +509,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     const pickRows = <T,>(get: (x: TermDraft['rows'][string]) => T | undefined) => Object.fromEntries(Object.entries(d.rows).flatMap(([k, x]) => { const y = get(x); return y === undefined ? [] : [[k, y] as const]; })) as Record<string, T>;
     const got = await analyze(f, ids, { newWords, chosen: pickRows((x) => x.words) });
     if (!got) return;
+    setAnState('ok'); // 아래 선택들과 한 번에 그려진다
     if (!got.length) {
       void sync.drop();
       go(1, false);
@@ -769,7 +779,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   useEffect(() => {
     if (step === 5 && anState === 'ok' && !readOnly && !done) void checkRef.current();
     // ⑤에 들어갈 때 · 다시 분석이 끝났을 때 — 포함 · 나누기는 앞 단계에서만 바뀐다
-  }, [step, anState]);
+  }, [step, anState, an]);
 
   const freshText = (n: number) => `반영하기 직전에 다시 보니 분석한 뒤에 바뀐 대상 ${n}건이 있습니다 — 빼 두었으니 ‘그사이 바뀜’ 행을 확인하고 다시 [모델에 반영]을 누르세요`;
   /** 결과를 모르는 반영 — 다음에 같은 본문 · 같은 키로 */
@@ -1006,12 +1016,12 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
           <div className="banner warning" role="alert">
             <Icon name="info" />
             <div className="grow">
-              <b>다른 탭에서 이 분석을 먼저 저장했습니다</b> — 고르기 전까지 여기서 고친 것은 저장하지 않습니다.
+              <b>{conflict === 'unsaved' ? '저장하지 못한 분석이 이 탭에 남아 있습니다' : '다른 탭에서 이 분석을 먼저 저장했습니다'}</b> — 고르기 전까지 여기서 고친 것은 저장하지 않습니다.
             </div>
-            <button type="button" className="btn sm" disabled={busy} onClick={() => void choose(false)}>
+            <button type="button" className="btn sm" disabled={busy || !entsReady} onClick={() => void choose(false)}>
               최신 분석 불러오기
             </button>
-            <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void choose(true)}>
+            <button type="button" className="btn sm ghost" disabled={busy || !entsReady} onClick={() => void choose(true)}>
               이 탭 것으로 저장
             </button>
           </div>
@@ -1053,7 +1063,8 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
               id="resume-new"
               onClick={() => {
                 setResume(null);
-                void sync.drop().then((r) => {
+                setConflict(null);
+                void sync.drop(true).then((r) => {
                   if (r === 'kept') toast('다른 탭에서 저장한 분석이 있어 지우지 않았습니다 — 여기서 새로 분석하면 어느 것을 남길지 고를 수 있습니다', 'info');
                   else if (r === 'failed') toast(failureText('저장한 분석 삭제'), 'danger');
                   else if (!pre) toast('저장한 분석을 지웠습니다 — 대상을 고르고 [분석]을 누르세요', 'info');

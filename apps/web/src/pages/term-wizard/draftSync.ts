@@ -11,8 +11,8 @@ import { currentActor } from '../../session/actor';
 import { sigOf } from '../standardize/flow';
 import { deleteDraft, getDraft, saveDraft, type TermDraftSaved } from './port';
 
-/** conflict 다른 탭이 먼저 저장함 · gone 다른 탭이 지움 */
-export type DraftNotice = 'conflict' | 'gone';
+/** conflict 다른 탭이 먼저 저장함 · gone 다른 탭이 지움 · unsaved 지난번에 저장하지 못한 것을 이번에도 저장하지 못함 */
+export type DraftNotice = 'conflict' | 'gone' | 'unsaved';
 interface Stash {
   rev: number;
   draft: TermDraft;
@@ -29,6 +29,8 @@ export class DraftSync {
   private sending = false;
   private held = false;
   private gone = false;
+  /** 세션 저장소에서 되살리는 중 — body가 그 임시 초안이다. 저장되거나 사용자가 고를 때까지 화면의 저장본으로 바꾸지 않는다 */
+  private recover = false;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly key: string;
 
@@ -50,7 +52,7 @@ export class DraftSync {
 
   /* ---------- 세션 저장소 ---------- */
   stash(): void {
-    if (!this.body || this.gone || !this.same()) return;
+    if (!this.body || this.gone || this.recover || !this.same()) return; // 되살리는 중이면 이미 들어 있다(그때의 판 그대로)
     try {
       sessionStorage.setItem(this.key, JSON.stringify({ rev: this.rev, draft: this.body } satisfies Stash));
     } catch {
@@ -78,25 +80,47 @@ export class DraftSync {
       if (!this.same()) return null;
       const g = await getDraft(this.api, this.areaId);
       if (!this.same()) return null;
-      if (!g.ok && g.status !== 404) return null;
+      const s = this.readStash();
+      if (!g.ok && g.status !== 404) {
+        if (s) this.keep(s, 'unsaved');
+        return null;
+      }
       const saved = g.ok ? g.data : null;
       this.rev = saved?.rev ?? 0;
-      const s = this.readStash();
       if (!s) return saved;
       if (saved ? sigOf(saved.draft) === sigOf(s.draft) : s.rev > 0) {
         // 이미 닿았거나 · 그사이 지워짐(되살리지 않는다)
         this.clearStash();
         return saved;
       }
+      if (s.rev !== this.rev) {
+        this.keep(s, 'conflict');
+        return saved;
+      }
       this.body = s.draft;
-      if (s.rev === this.rev) return (await this.push()) ?? saved;
-      this.held = true;
-      this.notify('conflict');
+      this.recover = true;
+      const r = await this.push().catch(() => null);
+      if (r) return r;
+      if (!this.same()) return null;
+      // 409는 push가 알렸고, 다시 보내도 같은 실패면 본문이 비었다
+      if (this.body && !this.held) this.keep(s, 'unsaved');
       return saved;
     });
   }
+  /** 임시 초안을 지킨다 — 고를 때까지 저장을 멈춤 */
+  private keep(s: Stash, why: DraftNotice): void {
+    if (why === 'unsaved') this.rev = s.rev;
+    this.body = s.draft;
+    this.recover = true;
+    this.held = true;
+    this.notify(why);
+  }
+  /** 임시 초안을 지키는 중 */
+  get recovering(): boolean {
+    return this.recover;
+  }
   set(b: TermDraft): void {
-    if (!this.gone) this.body = b;
+    if (!this.gone && !this.recover) this.body = b;
   }
   /** 새로 분석 — 다른 탭이 지운 뒤라도 새 분석은 저장한다 */
   renew(): void {
@@ -140,6 +164,7 @@ export class DraftSync {
     } else if ([400, 403, 404, 413, 422].includes(r.status) && this.body === b) {
       // 다시 보내도 같다
       this.body = null;
+      this.recover = false;
       this.clearStash();
     }
     return null;
@@ -148,6 +173,7 @@ export class DraftSync {
     this.rev = s.rev;
     if (this.body === sent) {
       this.body = null;
+      this.recover = false;
       this.clearStash();
     }
     return s;
@@ -155,6 +181,7 @@ export class DraftSync {
   private lost(): void {
     this.gone = true;
     this.held = false;
+    this.recover = false;
     this.body = null;
     this.rev = 0;
     this.clearStash();
@@ -166,31 +193,45 @@ export class DraftSync {
   takeLatest(): Promise<TermDraftSaved | null> {
     return this.resolve((s) => {
       this.body = null;
+      this.recover = false;
       this.clearStash();
       return Promise.resolve(s);
     });
   }
   /** 이 탭 것을 최신 판 위에 저장 */
   keepMine(): Promise<TermDraftSaved | null> {
-    return this.resolve((s) => (this.body ? this.push() : Promise.resolve(s)));
+    return this.resolve(async (s) => {
+      if (!this.body) return s;
+      const r = await this.push().catch(() => null);
+      if (!r && this.recover) this.held = true; // 또 실패 — 계속 지킨다
+      return r;
+    });
   }
-  private resolve(then: (s: TermDraftSaved) => Promise<TermDraftSaved | null>): Promise<TermDraftSaved | null> {
+  private resolve(then: (s: TermDraftSaved | null) => Promise<TermDraftSaved | null>): Promise<TermDraftSaved | null> {
     return this.enqueue(async () => {
       if (!this.same()) return null;
       const g = await getDraft(this.api, this.areaId);
       if (!this.same()) return null;
-      if (!g.ok) {
+      // 임시 초안이 서버에 저장된 적 없으면(판 0) 404는 지워진 것이 아니다
+      const fresh = this.recover && this.rev === 0;
+      if (!g.ok && !(g.status === 404 && fresh)) {
         if (g.status === 404) this.lost();
         return null;
       }
-      this.rev = g.data.rev;
+      this.rev = g.ok ? g.data.rev : 0;
       this.held = false;
-      return then(g.data);
+      return then(g.ok ? g.data : null);
     });
   }
 
   /* ---------- 지우기 ---------- */
-  drop(): Promise<'deleted' | 'kept' | 'failed'> {
+  /** chosen = 사용자가 [새로 분석]을 골랐다 — 아니면 임시 초안을 지키는 동안 지우지 않는다 */
+  drop(chosen = false): Promise<'deleted' | 'kept' | 'failed'> {
+    if (this.recover && !chosen) return Promise.resolve('kept');
+    if (chosen) {
+      this.recover = false;
+      this.held = false;
+    }
     this.body = null;
     this.clearStash();
     return this.enqueue(async () => {

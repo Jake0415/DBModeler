@@ -8,7 +8,7 @@ import { DraftSync, stashKey, type DraftNotice } from '../../src/pages/term-wiza
 const draft = (o: Partial<TermDraft> = {}): TermDraft => ({ v: 2, step: 2, maxStep: 2, ver: 4, options: defaultTermOptions('_'), entities: ['E1'], rows: {}, requests: {}, filter: null, listAll: false, current: null, docIds: [], ...o });
 type Req = { method: string; ifMatch: string | undefined; body: unknown };
 function setup(rev = 0, saved: TermDraft | null = rev ? draft() : null) {
-  const f = { rev, draft: saved, reqs: [] as Req[], fail: [] as number[], hold: null as null | Array<() => void>, who: true, notices: [] as DraftNotice[] };
+  const f = { rev, draft: saved, reqs: [] as Req[], fail: [] as Array<number | undefined>, hold: null as null | Array<() => void>, who: true, notices: [] as DraftNotice[] };
   const api = {
     request: async (method: string, _u: string, o: { body?: TermDraft; headers?: Record<string, string> }) => {
       f.reqs.push({ method, ifMatch: o.headers?.['If-Match'], body: o.body });
@@ -221,6 +221,90 @@ describe('떠날 때(리뷰 04)', () => {
     expect((await sync.open())!.rev).toBe(3);
     expect(ops()).toEqual(['GET']);
     expect(f.notices).toEqual([]);
+  });
+  const put = (rev: number) => sessionStorage.setItem(stashKey('tmod', 'a1'), JSON.stringify({ rev, draft: draft({ step: 4, maxStep: 4 }) }));
+  const stashed = () => JSON.parse(sessionStorage.getItem(stashKey('tmod', 'a1'))!) as { rev: number; draft: TermDraft };
+  /** 서버본을 이어서 열어 고친 것처럼 — 자동 저장 · 탭 닫기까지 */
+  async function edits(sync: DraftSync) {
+    sync.set(draft({ step: 3, maxStep: 3 }));
+    sync.flush();
+    await sync.finish();
+    sync.leave();
+    sync.stash();
+  }
+  it('복구 저장이 일시 실패하면 고를 때까지 임시 초안을 지킨다 — 자동 저장이 서버본으로 덮지 않는다', async () => {
+    const fetchFn = vi.fn();
+    vi.stubGlobal('fetch', fetchFn);
+    const { f, sync, ops } = setup(2);
+    put(2);
+    f.fail = [undefined, 500];
+    expect((await sync.open())!.draft.step).toBe(2);
+    expect(f.notices).toEqual(['unsaved']);
+    expect(sync.recovering).toBe(true);
+    await edits(sync);
+    expect(ops()).toEqual(['GET', 'PUT']);
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(stashed()).toMatchObject({ rev: 2, draft: { step: 4 } });
+    // 저장을 골랐는데 또 실패해도 그대로 지킨다
+    f.fail = [undefined, 500];
+    expect(await sync.keepMine()).toBeNull();
+    await edits(sync);
+    expect(f.draft!.step).toBe(2);
+    expect(stashed()).toMatchObject({ rev: 2, draft: { step: 4 } });
+    expect((await sync.keepMine())!.draft.step).toBe(4);
+    expect([sync.recovering, sync.dirty(), sessionStorage.length]).toEqual([false, false, 0]);
+    sync.set(draft({ step: 5, maxStep: 5 }));
+    await sync.finish();
+    expect(f.draft!.step).toBe(5);
+  });
+  it('복구 저장이 실패한 뒤 서버 것을 고르면 임시 초안을 버린다', async () => {
+    const { f, sync } = setup(2);
+    put(2);
+    f.fail = [undefined, 0];
+    await sync.open();
+    expect((await sync.takeLatest())!.draft.step).toBe(2);
+    expect([sync.recovering, sync.dirty(), sessionStorage.length]).toEqual([false, false, 0]);
+  });
+  it('서버에 저장한 적이 없어도(판 0) 지키고, 다시 저장하거나 버릴 수 있다', async () => {
+    for (const mine of [true, false]) {
+      const { f, sync } = setup();
+      put(0);
+      f.fail = [undefined, 500];
+      expect(await sync.open()).toBeNull();
+      expect(f.notices).toEqual(['unsaved']);
+      expect((await (mine ? sync.keepMine() : sync.takeLatest()))?.draft.step).toBe(mine ? 4 : undefined);
+      expect(f.draft?.step).toBe(mine ? 4 : undefined);
+      expect([sync.recovering, sync.dirty(), sessionStorage.length, f.notices.length]).toEqual([false, false, 0, 1]);
+    }
+  });
+  it('저장한 분석을 읽지 못해도 · 겹쳤어도(409) 임시 초안을 지킨다', async () => {
+    const a = setup(2);
+    put(2);
+    a.f.fail = [500];
+    expect(await a.sync.open()).toBeNull();
+    expect(a.f.notices).toEqual(['unsaved']);
+    await edits(a.sync);
+    expect(stashed()).toMatchObject({ rev: 2, draft: { step: 4 } });
+    expect((await a.sync.keepMine())!.draft.step).toBe(4);
+    const b = setup(5, draft({ step: 5, maxStep: 5 }));
+    put(2);
+    await b.sync.open();
+    await edits(b.sync);
+    expect(b.f.notices).toEqual(['conflict']);
+    expect(stashed()).toMatchObject({ rev: 2, draft: { step: 4 } });
+  });
+  it('임시 초안을 고르기 전에는 화면이 저절로 지우지 않는다 — [새로 분석]은 고른 것으로 본다', async () => {
+    const { f, sync, ops } = setup(2);
+    put(2);
+    f.fail = [undefined, 500];
+    await sync.open();
+    expect(await sync.drop()).toBe('kept');
+    expect(stashed().draft.step).toBe(4);
+    expect(await sync.drop(true)).toBe('deleted');
+    expect([ops().at(-1), sync.recovering, sessionStorage.length]).toEqual(['DELETE', false, 0]);
+    sync.set(draft());
+    await sync.finish();
+    expect(f.draft).not.toBeNull();
   });
   it('저장하지 못한 것(네트워크)은 남겨 두었다가 다음에', async () => {
     const { f, sync } = setup();

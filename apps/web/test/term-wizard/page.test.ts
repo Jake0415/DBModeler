@@ -701,6 +701,34 @@ describe('이어서 하기', () => {
     expect(f.draft!.draft.rows['attr:E1:a3']).toEqual({ inc: false });
     expect($('#draft-conflict')).toBeNull();
   });
+  const stash = () => sessionStorage.setItem(`neodb-wiz-draft:${meOf('tmodin').id}:a1`, JSON.stringify({ rev: 7, draft: draft({ step: 4, rows: { 'attr:E1:a4': { inc: false } } }) }));
+  const failPut = (f: FakeTerm) => {
+    saved()(f);
+    f.termQueue.draftPut = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+  };
+  it('지난번에 저장하지 못한 것을 다시 저장하지 못했으면 — 서버본을 이어 열어도 덮지 않고, [이 탭 것으로 저장]이면 그 내용으로 연다', async () => {
+    stash();
+    const { f } = await open('?area=a1&resume=1', 'tmodin', failPut);
+    await waitFor(() => expect($('#draft-conflict').textContent).toContain('저장하지 못한 분석이 이 탭에 남아 있습니다'));
+    await onStep(3);
+    await new Promise((r) => setTimeout(r, 900));
+    expect([f.draft!.rev, sent(f, 'draftPUT').length]).toEqual([7, 1]);
+    fireEvent.click(btn('이 탭 것으로 저장'));
+    await onStep(4);
+    expect(f.draft!.draft.rows['attr:E1:a4']).toEqual({ inc: false });
+    expect($('#draft-conflict')).toBeNull();
+  });
+  it('지난번에 저장하지 못한 것을 두고 [최신 분석 불러오기]', async () => {
+    stash();
+    const { f } = await open('?area=a1', 'tmodin', failPut);
+    await waitFor(() => expect($('#draft-conflict')).not.toBeNull());
+    await ready();
+    fireEvent.click(btn('최신 분석 불러오기'));
+    await onStep(3);
+    expect($('#draft-conflict')).toBeNull();
+    expect(f.draft!.draft.rows['attr:E1:a1']).toEqual({ inc: false });
+    expect(sessionStorage.length).toBe(0);
+  });
   it('다른 탭이 지웠으면 되살리지 않고 알린다', async () => {
     const { f } = await analyzed();
     await waitFor(() => expect(f.draft).not.toBeNull());
@@ -718,6 +746,45 @@ describe('이어서 하기', () => {
     click('#resume-new');
     await has('다른 탭에서 저장한 분석이 있어 지우지 않았습니다');
     expect(sent(f, 'draftDELETE')).toHaveLength(0);
+  });
+  it.each(['정상', '실패'])('⑤에서 최신 분석을 불러올 때 — 판정 목록이 늦어도(%s) 이전 선택으로 미리보기하지 않는다', async (how) => {
+    const gate = { on: false, free: [] as Array<() => void> };
+    const { f } = await analyzed('?area=a1', 'tmodin', (x) => {
+      const inner = x.responder;
+      x.responder = async (url, init) => {
+        if (gate.on && /\/std-align(\?|$)/.test(url)) {
+          await new Promise<void>((r) => gate.free.push(r));
+          if (how === '실패') return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+        }
+        return inner(url, init);
+      };
+    });
+    await to(5);
+    await waitFor(() => expect(sent(f, 'wiz-preview')).toHaveLength(1));
+    await waitFor(() => expect(f.draft).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 700));
+    f.draft = { rev: 50, savedAt: '2026-12-11T02:00:00.000Z', draft: draft({ step: 5, maxStep: 5 }) };
+    fireEvent.click(boxOf('attr:E1:a1'));
+    await waitFor(() => expect($('#draft-conflict')).not.toBeNull());
+    gate.on = true;
+    f.hold = [];
+    fireEvent.click(btn('최신 분석 불러오기'));
+    await waitFor(() => expect(f.hold).toHaveLength(1));
+    await waitFor(() => expect(gate.free.length).toBeGreaterThan(0));
+    // 분석이 먼저 끝난다
+    const free = f.hold!;
+    f.hold = null;
+    await act(async () => free.forEach((x) => x()));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent(f, 'wiz-preview')).toHaveLength(1);
+    expect($('#m-go').getAttribute('aria-disabled')).toBe('true');
+    gate.on = false;
+    await act(async () => gate.free.splice(0).forEach((x) => x()));
+    await waitFor(() => expect(sent(f, 'wiz-preview')).toHaveLength(2));
+    expect(body<{ picks: Array<{ itemId: string }> }>(f, 'wiz-preview').picks.map((p) => p.itemId)).not.toContain('a1');
+    await waitFor(() => expect($('#m-go').getAttribute('aria-disabled')).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent(f, 'wiz-preview')).toHaveLength(2);
   });
   it('다른 화면으로 갈 때 저장이 끝난 뒤 옮긴다', async () => {
     const { f, view } = await analyzed();
