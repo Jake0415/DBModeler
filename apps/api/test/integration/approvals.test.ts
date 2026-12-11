@@ -8,7 +8,7 @@ import { ModuleRef, Reflector } from '@nestjs/core';
 import { ApprovalsController } from '../../src/approvals/approvals.controller.js';
 import { ApprovalsService, SELF_NO_FINAL_MSG, SELF_OFF_MSG } from '../../src/approvals/approvals.service.js';
 import { idempotencyScopeCheck } from '../../src/common/idempotency.interceptor.js';
-import type { ApplyInput, ApplyResult, ApprApplyPort } from '../../src/approvals/apply.port.js';
+import type { ApplyInput, ApplyRecheck, ApplyResult, ApprApplyPort } from '../../src/approvals/apply.port.js';
 import { loadDoc, loadHist, loadRulesCtx, toApprovalDoc } from '../../src/approvals/approvals.sql.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -42,7 +42,7 @@ class FakeApply implements ApprApplyPort {
   next: ApplyResult = { ok: true, applied: [], impacts: [] };
   async applyFinal(_tx: unknown, input: ApplyInput): Promise<ApplyResult> { this.calls.push(input); return this.next; }
   /** 마지막이 아닌 승인의 재검사(T-P2-G6F11) — 이 가짜는 늘 통과 */
-  async recheck(): Promise<[]> { return []; }
+  async recheck(): Promise<ApplyRecheck> { return { problems: [] }; }
 }
 
 describe('통합: 결재 API(T-P2-202)', () => {

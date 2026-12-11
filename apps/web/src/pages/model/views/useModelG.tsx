@@ -22,6 +22,7 @@ import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
 import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
 import { josa } from '../../system/areaRules';
+import { useAreas } from '../../system/useCatalog';
 import type { CanvasHandle } from '../canvas/Canvas';
 import { hiddenIn, unspreadPos, type Layout, type Spread } from '../canvas/toFlow';
 import { activeTerm, domainOfTerm } from '../dictPort';
@@ -30,7 +31,7 @@ import type { EditAccess } from '../modelRules';
 import { consOf, physFkMissing } from '../phys/physView';
 import { makeFk } from '../relations/flows';
 import { live as relLive, relState, setRel } from '../relations/relStore';
-import { refreshRef, useLatestOf } from '../refs/refs';
+import { areaNameOf, refreshRef, useLatestOf } from '../refs/refs';
 import { startRelTool } from '../toolbar/RelTool';
 import { countText, delGroups } from '../trash/groups';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
@@ -215,6 +216,7 @@ export function useModelG(d: GDeps) {
   // 참조 사본의 원본 새 확정본(트리 ‘갱신 · 원본 v<n> 확정본으로’ — BH-model-407)
   const refAreas = useMemo(() => [...new Set(items.entities.flatMap((e) => (e.ref ? [e.ref.area] : [])))].sort(), [items.entities]);
   const refLatest = useLatestOf(refAreas);
+  const refNames = useAreas(d.area.systemCode).data;
   const refKey = refAreas.map((a) => `${a}:${refLatest.get(a) ?? ''}`).join('|');
   const curName = views.find((v) => v.id === viewId)?.name ?? '';
 
@@ -427,7 +429,7 @@ export function useModelG(d: GDeps) {
         if (!e?.ref) return;
         y.select(eid);
         y.openPanel();
-        refreshRef(e.ref, refLatest.get(e.ref.area) ?? null, y.toast);
+        void refreshRef({ api: y.api, doc: y.doc, eid, me: y.me.id, src: areaNameOf(refNames, e.ref.area), toast: y.toast, guard: () => L.current.guard() });
       },
     };
   };
@@ -460,6 +462,12 @@ export function useModelG(d: GDeps) {
     const e = ev.id ? x.items.entities.find((y) => y.id === ev.id) : undefined;
     if (!e) return false;
     if (!inView(x.items, x.viewId, e.id)) {
+      // 최근 연 엔터티 · 패널 ‘미준수 엔터티’(BH-model-244)는 한 번에 — 전체 보기로 바꿔 연다(F-1138 · 목업 focusEnt 1651). 일반 트리(더블클릭 · ‘맞춤’)는 지금 보기를 지킨다(목업 2924)
+      if (ev.jump) {
+        focusEnt(e.id);
+        x.openPanel();
+        return true;
+      }
       x.select(e.id);
       x.openPanel();
       if (ev.aid) x.selectAttr(ev.aid);

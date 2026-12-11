@@ -21,15 +21,18 @@ export const MOCK = JSON.parse(readFileSync(resolve(here0, '../e2e/states/mock-n
 // 문자열 안 {doc} · {snap}은 준비한 문서 id로 바뀐다(state-check.ts fill).
 const screens = {
   home: ['홈', [['오늘 할 일'], ['내 신청'], ['내 결재']]],
-  dictionary: ['표준 사전', [['최근 변경', MOCK.doneWord], [], ['편집용 내려받기'], ['‘산출’ 검색', MOCK.doneWord]]],
-  'dict-history': ['표준 사전 변경 내역', [['전체'], ['미공표만']]],
-  'excel-import': ['사전 엑셀 일괄', [['가져오는 방식 · 종류 고르기'], ['신청'], ['UP-2026-0007'], ['반영본']]],
+  dictionary: ['표준 사전', [['최근 변경', MOCK.doneWord], [], [], ['‘산출’ 검색', MOCK.doneWord]]],
+  // 2 = ?unpub=1(목업 51 · 70줄): 기간이 ‘직전 공표 이후’로 바뀌고 목록 머리에 그 글이 나온다
+  'dict-history': ['표준 사전 변경 내역', [['전체'], ['직전 공표 이후 · 최근 순']]],
+  // 3 · 4는 준비한 신청된 묶음(DA 차례) — 3 신청된 묶음 열람 · 4 반영본 확인은 최종 승인 전이라 ‘아직 반영 완료 아님’(목업 예시 문서 REQ-2026-0016도 DA 차례, 519줄)
+  'excel-import': ['사전 엑셀 일괄', [['가져오는 방식 · 종류 고르기'], ['신청'], [`{resume} · ${MOCK.excelFile}`, '신청된 묶음은 조회 전용'],
+    ['{verify}는 아직 반영 완료된 묶음이 아닙니다', '반영본 확인은 최종 승인 뒤에 할 수 있습니다']]],
   'dict-grid': ['직접 등록', [['단어'], ['바구니']]],
   'domain-groups': ['도메인 그룹 · 분류', [['도메인 그룹 추가'], ['도메인분류']]],
   rules: ['검수 기준', [['현재 기준', '사전 규칙'], ['현재 기준', '조회 전용']]],
   datatypes: ['데이터 타입 · 축약명', [['타입 등록'], ['타입 추가 요청'], ['요청 처리']]],
   'std-common': ['공통표준 · 행정표준코드', [['행정표준코드']]],
-  uploads: ['업로드 이력', [['전체'], ['UP-2026-0007']]],
+  uploads: ['업로드 이력', [['전체'], []]],
   candidates: ['후보 큐', [['상태는 연결된 결재 문서를 따릅니다'], ['상태는 연결된 결재 문서를 따릅니다']]],
   // 2 ~ 5는 문서 상세 패널 안에서 확인한다(stateOptions.scoped — TPG6B15-07)
   approvals: ['결재함', [['대기함'], [], [], [], []]],
@@ -68,7 +71,8 @@ const errorHeadings = [
 // 권한 ID, 목업 액션 이름, 거부 시 표시 방식, 범위 순서다.
 export const actions = {
   dictionary: [['dict.request', '등록 신청', 'hidden'], ['dict.publish', '제정차수 공표', 'hidden']],
-  'dict-history': [['dict.publish', '공표', 'hidden']],
+  // 이름이 ‘공표 (미공표 n건)’으로 바뀌고 변경 종류 칩에도 ‘공표’가 있어 목업과 같은 id로 본다
+  'dict-history': [['dict.publish', '#b-pub', 'hidden']],
   'domain-groups': [['dict.group', '도메인 그룹 추가', 'hidden']],
   rules: [['rules.edit', '저장 영향 확인', 'hidden']],
   datatypes: [['type.add', '타입 등록', 'hidden'], ['type.request', '타입 추가 요청', 'hidden']],
@@ -118,6 +122,12 @@ const stateOptions = {
   // 결재 문서는 상세 패널(aside ‘결재 문서’) 안에서 종류 · 단계 · 상태를 본다. 없는 문서 안내에도 번호가 나오므로 그 안내가 없음도 본다(TPG6B15-07)
   // D-091 덧붙임 13 — P3 배정 기능을 보는 상태(사전 엑셀 일괄 · 편집용 내려받기)는 fixme — 최근 변경(MS-dictionary-1)은 T-P3-009 병합으로 실행(F-970)
   'MS-approvals-2': { scoped: [[docPanel, ['{doc}', '사전 신청', '엑셀 일괄']]], absent: [docGone] },
+  // #download로 열린 내려받기 메뉴(목업 dictionary.html 50 ~ 52 · 445줄)
+  'MS-dictionary-3': { scoped: [['#dl-menu', ['편집용 엑셀 — 현재 검색 결과', '편집용 엑셀 — 기관 사전 전체', '빈 양식']]] },
+  // 준비한 묶음의 상세 패널 — 번호 · 파일 이름
+  'MS-uploads-2': { scoped: [['#pn-up', ['{b}', MOCK.excelFile]]] },
+  'MS-excel-import-3': { absent: ['업로드를 찾을 수 없거나'] },
+  'MS-excel-import-4': { absent: ['업로드를 찾을 수 없거나'] },
   // 결재선의 현재 단계(aria-current="step")가 3은 DA 승인, 4는 최종 승인(TPG6F13-01)
   'MS-approvals-3': { scoped: [[docPanel, ['{doc}', '모델 확정', MOCK.risk, 'v2 모델 보기', '내 차례']]], currentStep: [docPanel, 'DA 승인'], absent: [docGone] },
   'MS-approvals-4': { scoped: [[docPanel, ['{doc}', '사전 신청', MOCK.finalDomain, '내 차례']]], currentStep: [docPanel, '최종 승인'], absent: [docGone] },
@@ -153,7 +163,9 @@ export const mockIds = {
   // 모델 엑셀 가져오기 — 담당 시스템(ERP)이 준비된 뒤에 연다(앞 상태 시험이 만든 시스템에 기대지 않음, D-091 덧붙임 21)
   'MS-import-excel-1': {}, 'MS-import-excel-2': {},
   // 목업 예시 자료(rq 영역)를 스스로 준비 — 앞 상태가 만든 영역에 기대지 않게(D-091 덧붙임 8)
-  'MS-ddl-1': { area: 'rq' },
+  'MS-ddl-1': { area: 'rq' }, 'MS-outputs-1': { area: 'rq' },
+  // 신청된 엑셀 일괄 묶음의 업로드 번호(UP-…)
+  'MS-excel-import-3': { resume: 'excel' }, 'MS-excel-import-4': { verify: 'excel' }, 'MS-uploads-2': { b: 'excel' },
 };
 
 const entry = {
@@ -201,10 +213,16 @@ export const activePhases = new Set(['P1', 'P2']);
 // 활성 단계가 아니어도 배정 작업(그 단계 작업)이 모두 main에 병합된 상태는 실행한다(F-970 · T-P3-038).
 // main에 병합된 P3 작업만 적는다 — 새 P3 작업이 병합되면 여기에 더하고 `npm run e2e:states:gen`으로 다시 만든다.
 export const mergedTasks = new Set([
-  'T-P3-001', 'T-P3-002', 'T-P3-003', 'T-P3-007', 'T-P3-008', 'T-P3-009', 'T-P3-010', 'T-P3-012',
-  'T-P3-016', 'T-P3-017', 'T-P3-018', 'T-P3-019', 'T-P3-020', 'T-P3-021', 'T-P3-022', 'T-P3-023',
-  'T-P3-024', 'T-P3-025', 'T-P3-027', 'T-P3-029', 'T-P3-030', 'T-P3-031', 'T-P3-032', 'T-P3-035',
-  'T-P3-036', 'T-P3-037', 'T-P3-705',
+  'T-P3-001', 'T-P3-002', 'T-P3-003', 'T-P3-004', 'T-P3-005', 'T-P3-006', 'T-P3-007', 'T-P3-008',
+  'T-P3-009', 'T-P3-010', 'T-P3-011', 'T-P3-012', 'T-P3-013', 'T-P3-014a', 'T-P3-014b', 'T-P3-015a',
+  'T-P3-015b', 'T-P3-016', 'T-P3-017', 'T-P3-018', 'T-P3-019', 'T-P3-020', 'T-P3-021', 'T-P3-022',
+  'T-P3-023', 'T-P3-024', 'T-P3-025', 'T-P3-027', 'T-P3-029', 'T-P3-030', 'T-P3-031', 'T-P3-032',
+  'T-P3-033', 'T-P3-035', 'T-P3-036', 'T-P3-037', 'T-P3-038', 'T-P3-039', 'T-P3-040', 'T-P3-041',
+  'T-P3-101', 'T-P3-102', 'T-P3-103', 'T-P3-104', 'T-P3-105', 'T-P3-106', 'T-P3-107', 'T-P3-108',
+  'T-P3-109', 'T-P3-110', 'T-P3-111', 'T-P3-112', 'T-P3-113', 'T-P3-114', 'T-P3-115',
+  'T-P3-201', 'T-P3-202a', 'T-P3-202b', 'T-P3-203', 'T-P3-204', 'T-P3-301',
+  'T-P3-502', 'T-P3-503', 'T-P3-504', 'T-P3-505', 'T-P3-506',
+  'T-P3-701', 'T-P3-702', 'T-P3-703', 'T-P3-705', 'T-P3-707', 'T-P3-708',
 ]);
 /** 상태 행의 배정 단계 작업이 하나 이상 있고 모두 병합됐는가(앞 단계 작업 — 예: T-P1-16 — 은 이미 끝난 단계라 보지 않는다) */
 export function phaseTasksMerged(row) {

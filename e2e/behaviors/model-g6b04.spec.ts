@@ -587,9 +587,7 @@ async function confirmedSource(browser: Browser): Promise<Model> {
   return src;
 }
 test.describe('참조 원본 갱신', () => {
-  // 서버 결함(T-P3-015b 확인): 계약(model-doc refreshRefCopy · validate refSources)은 있으나 collab 쓰기 검증(apps/collab/src/doc-ctl.ts 468 newIssuesSince)이
-  //   refSources(원본 확정본)를 넘기지 않아 갱신이 ref-modified로 거절된다 — 서버가 근거를 넘긴 뒤 화면 연결 + fixme 해제(F-757)
-  test.fixme('[BH-model-249] P3: [원본 v<m>로 갱신] = 참조를 새 확정본 속성으로 바꾸고 토스트 ‘‘<엔터티>’ 참조를 v<n> → v<m> 확정본으로 갱신했습니다’', async ({ browser }) => {
+  test('[BH-model-249] P3: [원본 v<m>로 갱신] = 참조를 새 확정본 속성으로 바꾸고 토스트 ‘‘<엔터티>’ 참조를 v<n> → v<m> 확정본으로 갱신했습니다’', async ({ browser }) => {
     test.setTimeout(300_000);
     const src = await confirmedSource(browser);
     const m = await mkModel(browser, '참조249', { entities: [refEntity(src.areaId, 1)], relations: [] });

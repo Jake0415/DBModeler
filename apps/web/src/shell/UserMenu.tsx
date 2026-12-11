@@ -8,10 +8,12 @@
  * 진행 상태는 finally에서 반드시 풀어 다시 시도할 수 있게 한다(이미 로그아웃됐으면 다시 시도가 401 → 로그아웃 안내).
  */
 import { useId, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { useApi, useMeData } from '../context';
 import { BUILD_INFO } from '../lib/buildInfo';
+import { docGroup } from '../pages/approvals/docGroup';
+import { useBoxList } from '../pages/approvals/useAppr';
 import { failureText } from '../session/failure';
 import { exitState } from '../session/sessionExit';
 import { DropMenu } from './DropMenu';
@@ -24,25 +26,13 @@ const THEMES: ReadonlyArray<[Theme, string]> = [
   ['dark', '다크'],
   ['system', '시스템'],
 ];
-const LIVE: ReadonlySet<string> = new Set(['da', 'biz', 'final']);
-const FIX: ReadonlySet<string> = new Set(['rejected', 'withdrawn']);
 
-/** 내 신청 건수 — 진행 중(결재 중) · 보완 필요(반려 · 회수) — 목업 docGroup(app.js 1447). 메뉴를 열 때 결재함 ‘내 신청’ 목록으로 센다 */
+/** 내 신청 건수 — 진행 중(결재 중) · 보완 필요(반려 · 회수). 메뉴를 열 때 결재함 ‘내 신청’ 목록으로 센다 — 마이페이지 ‘내 신청’과 같은 목록 · 같은 셈(docGroup) */
 function MineCount() {
-  const me = useMeData();
-  const api = useApi();
-  const q = useQuery({
-    queryKey: ['approvals', 'list', 'mine-count', me.id],
-    queryFn: async ({ signal }) => {
-      const r = await api.call('approvalsList', { query: { box: 'mine', limit: 200 }, signal });
-      if (!r.ok) throw new Error(String(r.status));
-      return r.data.items;
-    },
-    retry: false,
-  });
+  const q = useBoxList('mine');
   if (!q.data) return null;
-  const live = q.data.filter((d) => LIVE.has(d.step)).length;
-  const fix = q.data.filter((d) => FIX.has(d.step)).length;
+  const live = q.data.items.filter((d) => docGroup(d.step) === 'live').length;
+  const fix = q.data.items.filter((d) => docGroup(d.step) === 'fix').length;
   return (
     <span className="caption muted" style={{ marginLeft: 'auto' }}>
       진행 중 {live}
