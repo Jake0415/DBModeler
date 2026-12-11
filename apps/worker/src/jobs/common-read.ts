@@ -91,7 +91,11 @@ export async function runCommonRead(deps: CommonReadDeps, id: string, o: { rev: 
   try {
     const file = keyPath(deps.filesDir, b.file_key);
     if (!fs.existsSync(file)) throw unreadable;
-    const read = await readCommonFile(file, { limits: deps.limits ?? COMMON_READ_LIMITS, ...(o.signal ? { signal: o.signal } : {}) }).catch((e: unknown) => {
+    // 진행 건수(F-1220) — 아직 읽는 중이고 같은 회차일 때만
+    const onRows = async (n: number, total: number): Promise<void> => {
+      await db.execute(sql`update intake.common_batches set rows_total = ${total}, rows_done = ${Math.min(n, total)} where id = ${id} and status = 'reading' and rev = ${o.rev}`);
+    };
+    const read = await readCommonFile(file, { limits: deps.limits ?? COMMON_READ_LIMITS, onRows, ...(o.signal ? { signal: o.signal } : {}) }).catch((e: unknown) => {
       if (e instanceof CommonFileError) throw new ReadFail(e.code, e.message);
       if (e instanceof XlsxReadError) throw new ReadFail(e.code, IMPORT_ISSUE_CODES[e.code].msg);
       throw e;

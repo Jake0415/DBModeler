@@ -40,9 +40,13 @@ export type Resolved = { session: SessionInfo } | { reason: SessionDenied };
 export type LoginStart = { token: string } | { refused: 'locked'; lockUntil: Date } | { refused: 'stale' };
 
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
+/** 사람 단위 무효의 이유 — 중지 = 회수(목업 app.js 77줄 revoked=1), 기한만 지남 = 만료(126줄 expired=1). 유효하면 null */
+const userDenied = (u: { status: string; until: string | null }, today: string): 'SESSION_REVOKED' | 'SESSION_EXPIRED' | null =>
+  (u.status === 'stopped' ? 'SESSION_REVOKED' : u.until && u.until < today ? 'SESSION_EXPIRED' : null);
 /** 세션의 시각 값 — 절대 만료 · 마지막 사용(ms) */
 export interface PeekState { expiresAt: number; lastSeen: number }
-interface Seen extends PeekState { userId: string; rev: number }
+/** until = 이 프로세스가 마지막으로 읽은 그 계정의 사용 기한 — 빠른 거부가 ‘기한 지남’과 회수를 가르는 데만 쓴다 */
+interface Seen extends PeekState { userId: string; rev: number; until: string | null }
 /** 시각만으로 아직 살아 있을 수 있는 세션인가 — resolve의 만료 판정(절대 · 유휴)과 같은 식 */
 const liveAt = (k: Pick<Seen, 'expiresAt' | 'lastSeen'>, now: number) => k.expiresAt >= now && now - k.lastSeen <= IDLE_MIN * 60 * 1000;
 type UserRow = typeof U.$inferSelect;
@@ -113,7 +117,8 @@ export class SessionService {
    * 1) 회수 알림을 이미 받은 세션은 DB를 읽지 않고 거부한다(다른 프로세스의 회수가 바로 듣는다).
    * 2) 그 밖에는 DB로 확인한다 — 알림이 늦거나 수신 연결이 끊겨 있어도 DB가 최종 판정이다.
    *    세션 · 사용자 · 역할 · 담당 시스템을 **한 문장**으로 읽어, 세션이 유효한지와 무엇을 할 수 있는지를 같은 시점의 값으로 정한다.
-   * 거부면 이유(판정 ①): 쿠키 없음 AUTH_REQUIRED · 회수 · 중지 · 기한 지남 SESSION_REVOKED · 유휴 · 절대 만료 SESSION_EXPIRED.
+   * 거부면 이유(판정 ①): 쿠키 없음 AUTH_REQUIRED · 회수 · 중지 SESSION_REVOKED · 유휴 · 절대 만료 · 계정 사용 기한 지남(BH-_shell-060) SESSION_EXPIRED.
+   * 기한 지남도 그 사람의 세션을 모두 회수하는 것은 같다 — 이유만 다르다. 회수된 뒤 다시 온 요청은 기억한 사용 기한으로 이유를 가른다.
    * 세션 행이 없으면(만료 청소 · 위조 · 로그아웃 · 회수로 지워짐) 언제나 SESSION_EXPIRED — 지운 뒤의 사용자 rev로 삭제 원인을 짐작하지 않는다(판정 ① · TPF138-05).
    * 회수 알림을 받은 기억으로 거부하는 것도 그 세션이 시각으로 아직 살아 있을 때만이다 — 만료로 청소된 뒤에 온 회수를 회수로 답하지 않는다.
    * 행이 지워진 뒤에는 회수 · 만료를 구분할 수 없다(판정 ①에서 받아들인 한계 — F-176).
@@ -124,7 +129,7 @@ export class SessionService {
     const known = this.seen.get(id);
     if (known && this.revs.isRevoked(known.userId, known.rev) && liveAt(known, Date.now())) {
       // 세션 행은 회수 트랜잭션이 이미 지웠다. 기억은 남겨 둔다 — 같은 쿠키가 다시 와도 회수로 답한다(SEEN_MAX · 만료 시각으로 한정)
-      return { reason: 'SESSION_REVOKED' };
+      return { reason: known.until && known.until < todayStr() ? 'SESSION_EXPIRED' : 'SESSION_REVOKED' };
     }
     const [row] = await this.db.select({ s: schema.sessions, u: U, roles: ROLES_OF_USER, systems: SYSTEMS_OF_USER })
       .from(schema.sessions).innerJoin(U, eq(schema.sessions.userId, U.id)).where(eq(schema.sessions.id, id));
@@ -136,20 +141,23 @@ export class SessionService {
     this.revs.observe(u.id, u.sessRev); // 방금 읽은(커밋된) 값 — 수신 연결이 다시 붙을 때 이 사용자를 다시 읽는다
 
     // 사람 단위 무효(중지 · 기한 지남) — 이 세션만이 아니라 그 사람의 세션 전부다. 회수(증가)를 거쳐 모든 프로세스에 알린다
-    if (u.status === 'stopped' || (u.until && u.until < today)) {
-      this.remember(id, u.id, s); // 행이 지워진 뒤 같은 쿠키가 와도 회수로 답하게
+    const denied = userDenied(u, today);
+    if (denied) {
+      const until = denied === 'SESSION_EXPIRED' ? u.until : null; // 중지면 기한도 지났어도 회수로 답한다
+      this.remember(id, u.id, s, until); // 행이 지워진 뒤 같은 쿠키가 와도 같은 이유로 답하게
+      this.noteUntil(u.id, until); // 그 사람의 다른 세션도
       await this.db.transaction(async (tx) => {
         // 읽은 뒤에 상황이 바뀌었으면(재활성화 · 기한 연장 · 이미 회수됨) 회수하지 않는다 — 그 사이 새로 로그인한 세션을 지우면 안 된다.
         // 그때는 무효 상태에서 쓰인 이 세션 하나만 끝낸다(이 요청은 어느 쪽이든 401이다)
         if ((await this.revokeIfStill(tx, u.id, u.sessRev, today)) === null) await tx.delete(schema.sessions).where(eq(schema.sessions.id, id));
       });
-      return { reason: 'SESSION_REVOKED' }; // 목업 app.js 76 · 77줄 — 중지 · 회수는 revoked
+      return { reason: denied };
     }
     // 세션 단위 무효(절대 · 유휴 만료, 이미 회수된 rev) — 이 세션 행만 지운다
     const idleOver = now - s.lastSeen.getTime() > IDLE_MIN * 60 * 1000;
     const revoked = s.rev !== u.sessRev;
     if (s.expiresAt.getTime() < now || idleOver || revoked) {
-      if (revoked) this.remember(id, u.id, s); else this.seen.delete(id);
+      if (revoked) this.remember(id, u.id, s, u.until); else this.seen.delete(id);
       await this.db.delete(schema.sessions).where(eq(schema.sessions.id, id));
       return { reason: revoked ? 'SESSION_REVOKED' : 'SESSION_EXPIRED' };
     }
@@ -158,7 +166,7 @@ export class SessionService {
       lastSeen = new Date(now);
       await this.db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
     }
-    this.remember(id, u.id, { ...s, lastSeen });
+    this.remember(id, u.id, { ...s, lastSeen }, u.until);
     return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail } } };
   }
 
@@ -170,15 +178,21 @@ export class SessionService {
     const [row] = await this.db.select({ rev: U.sessRev, status: U.status, until: U.until, s: schema.sessions })
       .from(U).leftJoin(schema.sessions, eq(schema.sessions.id, c.sessionId)).where(eq(U.id, c.userId));
     const now = Date.now();
-    if (!row || row.status === 'stopped' || (row.until && row.until < todayStr()) || row.rev !== c.rev) return { reason: 'SESSION_REVOKED' };
+    const denied = row ? userDenied(row, todayStr()) : 'SESSION_REVOKED';
+    if (!row || denied || row.rev !== c.rev) return { reason: denied ?? 'SESSION_REVOKED' };
     if (!row.s) return { reason: known && !liveAt(known, now) ? 'SESSION_EXPIRED' : 'AUTH_REQUIRED' };
     const st: PeekState = { expiresAt: row.s.expiresAt.getTime(), lastSeen: row.s.lastSeen.getTime() };
     return liveAt(st, now) ? st : { reason: 'SESSION_EXPIRED' };
   }
 
-  private remember(id: string, userId: string, s: { rev: number; expiresAt: Date; lastSeen: Date }) {
+  /** 이 프로세스가 기억하는 그 사람의 모든 세션에 방금 읽은 사용 기한을 적는다 — 사람 단위 무효를 처음 볼 때 한 번 */
+  private noteUntil(userId: string, until: string | null) {
+    for (const k of this.seen.values()) if (k.userId === userId) k.until = until;
+  }
+
+  private remember(id: string, userId: string, s: { rev: number; expiresAt: Date; lastSeen: Date }, until: string | null) {
     this.seen.delete(id);
-    this.seen.set(id, { userId, rev: s.rev, expiresAt: s.expiresAt.getTime(), lastSeen: s.lastSeen.getTime() });
+    this.seen.set(id, { userId, rev: s.rev, until,expiresAt: s.expiresAt.getTime(), lastSeen: s.lastSeen.getTime() });
     if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.keys().next().value as string);
   }
 
@@ -271,13 +285,15 @@ export class SessionService {
    * 세션이 남은 사람만 고르므로 다시 불러도 더 오르지 않는다. 회수한 사용자 ID를 돌려준다.
    */
   async revokeExpired(today = todayStr()): Promise<string[]> {
-    const found = await this.db.select({ id: U.id, rev: U.sessRev }).from(U).where(and(
+    const found = await this.db.select({ id: U.id, rev: U.sessRev, status: U.status, until: U.until }).from(U).where(and(
       stateRevoked(today),
       exists(this.db.select({ one: sql`1` }).from(schema.sessions).where(eq(schema.sessions.userId, U.id))),
     ));
     const done: string[] = [];
     for (const f of found) {
-      if ((await this.db.transaction((tx) => this.revokeIfStill(tx, f.id, f.rev, today))) !== null) done.push(f.id);
+      if ((await this.db.transaction((tx) => this.revokeIfStill(tx, f.id, f.rev, today))) === null) continue;
+      this.noteUntil(f.id, userDenied(f, today) === 'SESSION_EXPIRED' ? f.until : null);
+      done.push(f.id);
     }
     return done;
   }

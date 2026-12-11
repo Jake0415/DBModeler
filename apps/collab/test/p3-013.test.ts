@@ -57,6 +57,19 @@ describe('지운 묶음(F-529)', () => {
     expect(checkStructure(d)).toEqual([]);
   });
 
+  it('[BH-model-516] 엔터티를 완전히 지우면 모든 보기에서 그 엔터티의 배치(pos)만 없앤다 — 속성 · 관계를 지울 때는 그대로', () => {
+    const d = doc();
+    const posOf = (v: string) => viewsMap(d).get(v)!.get('pos') as Y.Map<unknown> | undefined;
+    d.transact(() => { for (const v of ['v', 'v2']) for (const e of ['e1', 'e2', 'e3']) posOf(v)!.set(e, { x: 1, y: 2 }); });
+    addView(d, { id: 'v3', name: '배치 없음' });
+    purgeItems(d, trashGroupOf(d, 'ga')!.items);
+    purgeItems(d, trashGroupOf(d, 'gr')!.items);
+    expect([...posOf('v')!.keys()].sort()).toEqual(['e1', 'e2', 'e3']);
+    purgeItems(d, trashGroupOf(d, 'ge')!.items);
+    for (const v of ['v', 'v2']) expect([...posOf(v)!.keys()], v).toEqual(['e3']);
+    expect(checkStructure(d)).toEqual([]);
+  });
+
   it('[F-804] model-doc DenyReason이 domain 사유를 담는다', () => {
     const r: DenyReason = COLLAB_ROLE_CHANGED;
     expect(r).toBe('role-changed');

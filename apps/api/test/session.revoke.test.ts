@@ -79,7 +79,7 @@ describe('SessionService.revokeAll — 보내는 문장', () => {
 describe('SessionService.revokeExpired — 상태 기반 회수(중지 · 기한 지남)가 보내는 문장', () => {
   /** 대상 조회에는 kim(rev 3) 한 명, 조건부 UPDATE의 returning에는 bumped를 돌려준다 */
   const sweep = (bumped: unknown[][]) => setup((text) => {
-    if (/^select /i.test(text) && /from "iam"\."users"/i.test(text)) return [['kim', '3']];
+    if (/^select /i.test(text) && /from "iam"\."users"/i.test(text)) return [['kim', '3', 'active', '2020-01-31']];
     if (/returning/i.test(text)) return bumped;
     return [];
   });

@@ -50,14 +50,17 @@ export function trashGroupOf(doc: Y.Doc, grp: string): TrashGroup | null {
 
 /**
  * 묶음 항목을 맵에서 없앤다(한 Y 트랜잭션) — 되살릴 수 없다. 속성은 소속 엔터티 안에서만 찾는다(같은 id가 다른 엔터티에 있어도 건드리지 않는다).
- * 엔터티를 없애면 그 안의 속성(다른 묶음으로 지운 속성 포함)도 함께 사라진다. 없앤 관계를 숨기던 보기의 표시도 지운다(남으면 참조 손상).
+ * 엔터티를 없애면 그 안의 속성(다른 묶음으로 지운 속성 포함)과 모든 보기의 그 엔터티 배치(pos)도 함께 사라진다. 없앤 관계를 숨기던 보기의 표시도 지운다(남으면 참조 손상).
  */
 export function purgeItems(doc: Y.Doc, items: readonly TrashItem[]): void {
   const ents = entitiesMap(doc), rels = relationsMap(doc), views = viewsMap(doc), memos = memosMap(doc);
   doc.transact(() => {
     for (const it of items) {
       if (it.kind === 'A') attrsOf(ents.get(it.eid!))?.delete(it.id);
-      else if (it.kind === 'E') ents.delete(it.id);
+      else if (it.kind === 'E') {
+        ents.delete(it.id);
+        views.forEach((v) => { const pos = v instanceof Y.Map ? v.get('pos') : undefined; if (pos instanceof Y.Map && pos.has(it.id)) pos.delete(it.id); });
+      }
       else if (it.kind === 'M') memos.delete(it.id);
       else if (it.kind === 'V') views.delete(it.id);
       else {

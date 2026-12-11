@@ -38,6 +38,15 @@ describe('공통표준 원본 읽기', () => {
     expect(items[4]!.values).toEqual({ domain: '코드C2', enactRound: '9차(2026-05)', allowedRaw: '01 : 1인, 02 : 다인 …', orgName: '통계청', values: [{ value: '01', meaning: '1인', sort: 1, status: 'active' }, { value: '02', meaning: '다인', sort: 2, status: 'active' }] });
   });
 
+  it('읽는 동안 (읽은 행, 전체 행)을 알린다 — 처음은 0, 줄지 않고, 전체는 세 시트의 행 수(머리글 포함)', async () => {
+    const book = bookRows(seedEdition());
+    const got: Array<[number, number]> = [];
+    const r = await readCommonFile(await writeCommonBook(t.file(), book), { ...opt, onRows: (n, total) => { got.push([n, total]); } });
+    expect(got[0]).toEqual([0, r.rows + 3]);
+    expect(new Set(got.map(([, total]) => total)).size).toBe(1);
+    expect(got.map(([n]) => n)).toEqual(Array.from({ length: Math.floor(r.rows / 1000) + 1 }, (_, i) => i * 1000));
+  }, 60_000);
+
   it('시트 · 필수 열이 없으면 HEADER_MISSING, 행 상한을 넘으면 FILE_TOO_MANY_ROWS', async () => {
     const none = await writeBook(t.file(), { 단어: [['단어명']] });
     await expect(readCommonFile(none, opt)).rejects.toMatchObject({ code: 'HEADER_MISSING', message: expect.stringContaining('제정차수') });

@@ -584,8 +584,8 @@ test.describe('지운 항목 완전히 지우기', () => {
     purged = { p, area: a2, id: P };
   });
   let purged: { p: Page; area: string; id: string } | null = null;
-  // 서버 몫(T-P3-015a 보고): collab edit/trash.ts가 지운 엔터티의 보기 배치(views.pos)를 남긴다 — 위 시험에서 뗀 ‘보기 배치도 없앰’ 단언(앞 시험에 이어서)
-  test.fixme('[BH-model-516] 완전히 지운 엔터티의 보기 배치도 문서에서 없앰', async () => {
+  // 앞 시험에 이어서 — collab edit/trash.ts가 지운 엔터티의 보기 배치(views.pos)도 없앤다(T-P3-053)
+  test('[BH-model-516] 완전히 지운 엔터티의 보기 배치도 문서에서 없앰', async () => {
     expect(purged, '앞 시험의 완전히 지우기').toBeTruthy();
     const { p, area, id } = purged!;
     expect(await readDoc(p, area, (d) => !!(viewsMap(d).get('all')?.get('pos') as Y.Map<unknown> | undefined)?.get(id))).toBe(false);

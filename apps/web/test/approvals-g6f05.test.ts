@@ -323,6 +323,11 @@ describe('실행 · 알림', () => {
     expect(transitionFailure({ status: 409, error: e }, c)).toEqual({ kind: 'toast', text: '재검사 실패. 제출된 모델에 미준수 2건이 있어 승인하지 않았습니다. 이력에 남겼습니다', refetch: true });
     expect(transitionFailure({ status: 409, error: e }, { ...c, doc: A })).toEqual({ kind: 'toast', text: '재검사 실패 2건. 사전에 반영하지 않았습니다. [검사 결과] 탭과 이력을 확인하고 반려하세요', refetch: true });
   });
+  it('[BH-approvals-114] 미동기화 나눔은 검증 묶음(grp) — 이름에 sync가 든 엔터티의 미준수를 미동기화로 세지 않는다(F-1222)', () => {
+    const textOf = (recheck: unknown[]) => transitionFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: 'm', detail: { recheck } } as never }, { kind: 'approve', doc: M1, me: meOf('town'), nowStep: 'final' });
+    expect(textOf([{ key: 'SyncLog.sync_id', message: 'x', grp: 'std' }, { key: '부서.부서명', message: 'y', grp: 'sync' }])).toEqual({ kind: 'toast', text: '재검사 실패. 제출된 모델에 미준수 1건 · 논리 · 물리 미동기화 1건이 있어 승인하지 않았습니다. 이력에 남겼습니다', refetch: true });
+    expect(textOf([{ key: 'SyncLog', message: 'x', grp: 'struct' }, null])).toMatchObject({ text: expect.stringContaining('제출된 모델에 미준수 2건이 있어') });
+  });
   it('[BH-approvals-119][BH-approvals-123][BH-approvals-127][BH-approvals-129] 결과 알림 문구 · 단추', () => {
     const old = item({ key: 'o', name: '기존', op: 'change', itemId: 'W-9' });
     const d = doc({ ...A, items: [W1, old] });
