@@ -33,7 +33,8 @@ import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, ty
 import { DEL_BLOCK, useDelStates, type DelState } from './delState';
 import type { RedoBanner } from './redo';
 import { pendingDoc } from './sel';
-import { domainName, domainPhys, domainRow, domGuess, DOMAIN_TYPES, entityRow, groupsOf, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
+import { domainName, domainPhys, domainRow, domGuess, entityRow, groupsOf, onlySystem, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
+import { useDomainTypes } from './domainTypes';
 import { basketRequest, bodySig, checkReason, requestDenyText, requestSig, submitFailure, type SubmitSnap } from './submit';
 
 export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
@@ -301,7 +302,8 @@ function PanelBody(props: PanelProps) {
       return;
     }
     const sysPick = systems.find((s) => s.code === scope);
-    const row: BasketRow = markCand(sysPick ? { ...r.row, scope: { code: sysPick.code, name: sysPick.name } } : r.row, props.open.cand);
+    // 시스템 전용 타입의 도메인은 이미 그 시스템으로 정해져 있다(domainRow)
+    const row: BasketRow = markCand(sysPick && !r.row.scope ? { ...r.row, scope: { code: sysPick.code, name: sysPick.name } } : r.row, props.open.cand);
     const nameField = ({ word: 'wd-name', term: 'tm-name', 'entity-term': 'en-name', domain: 'dm-len' } as Record<string, string>)[row.kind] ?? '';
     // 같은 종류 · 이름이 이미 바구니에(목업 add — 막는 검사보다 먼저, 알림만)
     if (b.items.some((q) => q.name === row.name && q.kind === row.kind)) {
@@ -843,8 +845,11 @@ function PanelBody(props: PanelProps) {
     const g = gc.groups.find((x) => x.name === gname);
     return g ? gc.classes.filter((c) => c.group === g.id) : [];
   };
-  const tspec = typeSpec(dm.type);
-  const dmName = domainName({ ...dm, len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' });
+  const dty = useDomainTypes(kind === 'domain');
+  const tspec = typeSpec(dm.type, dty.types, dty.sysName);
+  const dmLen = tspec.lenOn ? dm.len : '';
+  const dmSc = tspec.scOn ? dm.scale : '';
+  const dmName = domainName({ ...dm, len: dmLen, scale: dmSc }, dty.types);
   const onForm = () => setDirty(true);
   // 배너의 항목 이름 링크(목업 rq-warn data-goq 683줄) — 그 바구니 줄로 스크롤 · 1.8초 강조 · [고치기](없으면 사유 칸)에 포커스
   const [flash, setFlash] = useState('');
@@ -860,10 +865,10 @@ function PanelBody(props: PanelProps) {
   // 도메인 입력 중 검사(목업 chkDom 806 ~ 810줄) — 막는 문제만, 문맥이 있을 때만. 배지: 통과 · 이미 있음 · 규칙 확인
   const dmLive = useMemo(() => {
     if (!check.ready || kind !== 'domain') return null;
-    const n = domainName({ ...dm, len: typeSpec(dm.type).lenOn ? dm.len : '', scale: typeSpec(dm.type).scOn ? dm.scale : '' });
-    if (n === '—') return null;
-    return check.check({ key: '_live', kind: 'domain', op: 'add', name: n, abbr: '', vals: { group: dm.group } }, b.items).filter((p) => p.lvl === 'block');
-  }, [check, kind, dm, b.items]);
+    if (dmName === '—') return null;
+    const sys = onlySystem(dty.types.find((x) => x.ab === dm.type));
+    return check.check({ key: '_live', kind: 'domain', op: 'add', name: dmName, abbr: '', vals: { group: dm.group }, ...(sys ? { scope: { code: sys, name: dty.sysName(sys) ?? sys } } : {}) }, b.items).filter((p) => p.lvl === 'block');
+  }, [check, kind, dm, dmName, dty, b.items]);
   const dmDup = !!dmLive?.some((p) => /사전에 있음|신청 중/.test(p.msg));
 
   return (
@@ -1185,9 +1190,9 @@ function PanelBody(props: PanelProps) {
             <div className="field">
               <label htmlFor="dm-type">논리 타입 *</label>
               <select className="input" id="dm-type" value={dm.type} onChange={(e) => setDm({ ...dm, type: e.target.value })}>
-                {DOMAIN_TYPES.map((t) => (
+                {dty.types.map((t) => (
                   <option key={t.ab} value={t.ab}>
-                    {typeLabel(t)}
+                    {typeLabel(t, dty.sysName)}
                   </option>
                 ))}
               </select>
@@ -1214,6 +1219,20 @@ function PanelBody(props: PanelProps) {
               <b className="mono" id="dm-name" style={{ fontSize: 15 }}>
                 {dmName}
               </b>
+              <span className="caption faint">
+                {dty.sysLabel ? (
+                  <>
+                    · <span id="dm-sysn">{dty.sysLabel}</span>{' '}
+                    <span className="mono" id="dm-phys">
+                      {dty.phys(dm.type, dmLen, dmSc)}
+                    </span>{' '}
+                  </>
+                ) : null}
+                · PostgreSQL 기본{' '}
+                <span className="mono" id="dm-pg">
+                  {dty.pg(dm.type, dmLen, dmSc)}
+                </span>
+              </span>
               <span className="grow" />
               {dmLive ? (
                 <span className={`badge ${dmLive.length ? (dmDup ? 'b-warning' : 'b-danger') : 'b-success'}`} id="dm-dup">
@@ -1246,7 +1265,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: tspec.lenOn ? dm.len : '', scale: tspec.scOn ? dm.scale : '' }), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: dmLen, scale: dmSc }, dty.types, dty.sysName), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>

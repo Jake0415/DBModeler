@@ -1,0 +1,231 @@
+/** 시스템별 매핑 탭 — 목업 datatypes.html 95 ~ 116 · 378 ~ 415줄. 초안(MapDraft)은 화면이 들고 있어 탭을 바꿔도 남는다 */
+import { useEffect, useState } from 'react';
+import type { System, SystemTypeMap } from '@neodb/api-client';
+import { TYPE_ARG_NAME, type TypeMap, type TypeRule } from '@neodb/domain';
+import { canUser, defaultSystemTypeMap, typeFits, typeMapRowCheck } from '@neodb/rules';
+import { useApi, useMeData, useToday } from '../../context';
+import { canNow, meToActor, rulesCtxFor } from '../../session/access';
+import { ConfirmDialog } from '../../shell/ConfirmDialog';
+import { Icon } from '../../shell/icons';
+import { useToast } from '../../shell/Toast';
+import { CatalogFail } from '../system/CatalogFail';
+import { useTypeMap } from '../system/useCatalog';
+import { KindTag } from './bits';
+import { logicalOf, mapOf, typesPort, type DataType } from './port';
+import { useSend, type Pins } from './send';
+import { addRule, changedAbs, dbmsText, editRule, mapBody, newDraft, rebase, setRules, type MapDraft } from './typeRules';
+
+export const LEAVE = { title: '저장하지 않은 매핑', body: '이 시스템에 저장하지 않은 매핑 변경이 있습니다. 버리면 되돌릴 수 없습니다.', ok: '버리고 이동' };
+const num = (n: number | null) => (n == null || Number.isNaN(n) ? '' : String(n));
+const inputId = (ab: string, i: number, k: keyof TypeRule) => `tm-${ab}-${i}-${k}`;
+
+interface Props {
+  sys: System;
+  systems: readonly System[];
+  types: readonly DataType[];
+  onPick: (code: string) => void;
+  draft: MapDraft | null;
+  setDraft: (d: MapDraft | null) => void;
+  pins: Pins;
+}
+export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: Props) {
+  const api = useApi();
+  const me = useMeData();
+  const today = useToday();
+  const toast = useToast();
+  const actor = meToActor(me);
+  const code = sys.code;
+  const q = useTypeMap(code);
+  const w = useSend<SystemTypeMap>(pins, `map/${code}`, '저장하지 않았습니다');
+  const [ask, setAsk] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const d = draft?.code === code ? draft : null;
+  const fits = types.filter((t) => typeFits(logicalOf(t), code, sys.dbms));
+  const logical = fits.map(logicalOf);
+  const changed = d ? changedAbs(d).filter((ab) => fits.some((t) => t.ab === ab)) : [];
+  const n = changed.length;
+
+  // 서버 값이 오면 초안을 연다. 고치던 것이 있으면 그 칸만 남기고 나머지는 새 값으로(저장 중 · 결과를 모르는 동안은 그대로)
+  const m = q.data;
+  useEffect(() => {
+    if (!m || m.systemCode !== code || w.locked) return;
+    if (!d) setDraft(newDraft(mapOf(m)));
+    else if (JSON.stringify(m.rules) !== JSON.stringify(d.saved) || m.rev !== d.rev) {
+      if (m.rev >= d.rev) setDraft(rebase(d, mapOf(m)));
+    }
+  }, [m, code, d, w.locked, setDraft]);
+  useEffect(() => {
+    if (!focus) return;
+    document.getElementById(focus)?.focus();
+    setFocus(null);
+  }, [focus]);
+
+  const ro = !canUser(rulesCtxFor(actor, today), actor, 'type.map', { system: code });
+  const canReq = canNow(me, 'type.request', today) && !canNow(me, 'type.add', today);
+  const off = ro || w.locked || !d;
+  const put = (ab: string, rules: TypeRule[]) => {
+    if (d && !off) setDraft(setRules(d, ab, rules));
+  };
+  const checks = logical.map((t) => ({ t, c: typeMapRowCheck(d?.work[t.ab] ?? [], t) }));
+  const bad = d ? checks.find((x) => x.c.level === 'block') : undefined;
+  const go = (to: string) => {
+    pins.delete(`map/${code}`);
+    setDraft(null);
+    onPick(to);
+  };
+  const save = async () => {
+    if (!d || ro) return;
+    const o = await w.send(
+      () => ({ body: mapBody(d, logical), rev: d.rev }),
+      (s) => typesPort.saveMap(api, code, s.body as { rules: TypeMap; reason: string }, s.rev),
+    );
+    if (o.k === 'ok') {
+      if (w.mounted.current) setDraft(newDraft(mapOf(o.data)));
+      toast(`${sys.name} 매핑 ${n}건을 저장했습니다 — 다음 DDL 만들기 · 옮기기부터 적용됩니다`, 'success');
+    } else if (o.k === 'conflict') toast(o.text, 'danger');
+  };
+
+  return (
+    <>
+      <div className="toolbar">
+        <select className="input sys-pick" id="sys-pick" aria-label="매핑을 볼 시스템" value={code} disabled={w.busy} onChange={(e) => (n ? setAsk(e.target.value) : go(e.target.value))}>
+          {systems.map((s) => (
+            <option key={s.code} value={s.code}>
+              {s.name} · {s.code}
+            </option>
+          ))}
+        </select>
+        <span className="caption muted" id="sys-db">
+          {`${dbmsText(sys)} · ${sys.dbms} 기본 규칙에서 시작`}
+        </span>
+        <span className="grow" />
+        <button
+          type="button"
+          className="btn sm"
+          id="tm-def"
+          disabled={off}
+          onClick={() => {
+            if (d) setDraft({ ...d, work: { ...d.work, ...defaultSystemTypeMap(code, sys.dbms, logical) } });
+            toast(`${sys.dbms} 기본 규칙을 불러왔습니다 — 저장해야 반영됩니다`, 'info');
+          }}
+        >
+          이 DBMS 기본값으로
+        </button>
+        <button
+          type="button"
+          className="btn sm"
+          id="tm-undo"
+          disabled={!n || w.locked}
+          onClick={() => {
+            if (d) setDraft(newDraft({ ...d, rules: d.saved }));
+            toast('저장하기 전 매핑으로 되돌렸습니다', 'info');
+          }}
+        >
+          되돌리기
+        </button>
+        <button type="button" className="btn sm primary" id="tm-save" disabled={ro || !n || !!bad || w.busy} onClick={() => void save()}>
+          {n ? `저장 (${n})` : '저장'}
+        </button>
+      </div>
+      <div id="tm-ro">
+        {ro ? (
+          <div className="banner u-mb-8">
+            <Icon name="info" />
+            <div>{`보기만 할 수 있습니다 — 매핑 수정은 ${sys.name}을(를) 담당 시스템으로 맡은 DA만 할 수 있습니다${canReq ? ' · 필요한 타입이 없으면 [타입 추가 요청]' : ''}`}</div>
+          </div>
+        ) : null}
+        {q.error ? <CatalogFail error={q.error} onRetry={() => void q.refetch()} /> : null}
+      </div>
+      <div className="scroll">
+        <table className="tbl" id="tm-tbl">
+          <thead>
+            <tr>
+              <th>축약명</th>
+              <th>논리 타입</th>
+              <th>종류</th>
+              <th>길이 범위 → 물리 타입</th>
+              <th>점검</th>
+            </tr>
+          </thead>
+          <tbody id="tm-rows">
+            {fits.map((t, x) => {
+              const rules = d?.work[t.ab] ?? [];
+              const chg = changed.includes(t.ab);
+              const c = checks[x]!.c;
+              return (
+                <tr key={t.ab} className={chg ? 'chg' : undefined} data-ab={t.ab}>
+                  <td className="ab">{t.ab}</td>
+                  <td>
+                    {t.name}
+                    <div className="caption muted">{TYPE_ARG_NAME[t.arg]}</div>
+                  </td>
+                  <td>
+                    <KindTag t={t} />
+                  </td>
+                  <td>
+                    <div className="trules">
+                      {rules.map((r, i) => (
+                        <div className="trule" key={i}>
+                          {t.arg === '' ? null : (
+                            <>
+                              <input className="input mono rng" id={inputId(t.ab, i, 'lo')} inputMode="numeric" value={num(r.lo)} aria-label={`${t.name} ${i + 1}번째 범위 시작`} disabled={off} onChange={(e) => put(t.ab, editRule(rules, i, 'lo', e.target.value))} />
+                              <span className="sep">~</span>
+                              <input className="input mono rng" id={inputId(t.ab, i, 'hi')} inputMode="numeric" value={num(r.hi)} placeholder="끝없음" aria-label={`${t.name} ${i + 1}번째 범위 끝`} disabled={off} onChange={(e) => put(t.ab, editRule(rules, i, 'hi', e.target.value))} />
+                              <span className="sep">→</span>
+                            </>
+                          )}
+                          <input className="input mono ty" id={inputId(t.ab, i, 't')} maxLength={60} value={r.t} aria-label={`${t.name} ${i + 1}번째 물리 타입`} disabled={off} onChange={(e) => put(t.ab, editRule(rules, i, 't', e.target.value))} />
+                          {!ro && t.arg !== '' && rules.length > 1 ? (
+                            <button type="button" className="iconbtn" aria-label={`${i + 1}번째 범위 빼기`} title="범위 빼기" disabled={off} onClick={() => put(t.ab, rules.filter((_, j) => j !== i))}>
+                              <Icon name="x" size={12} />
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                      {rules.length ? null : <span className="faint">—</span>}
+                      {!ro && (t.arg !== '' || !rules.length) ? (
+                        <button
+                          type="button"
+                          className="btn ghost sm"
+                          data-add={t.ab}
+                          disabled={off}
+                          onClick={() => {
+                            put(t.ab, addRule(rules, t.arg));
+                            setFocus(inputId(t.ab, rules.length, 't'));
+                          }}
+                        >
+                          <Icon name="plus" size={12} />
+                          {rules.length ? '범위 추가' : '물리 타입 넣기'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td>
+                    {d ? <span className={`tm-st${c.level === 'block' ? ' bad' : c.level === 'warn' ? ' wrn' : ''}`}>{c.level === 'ok' ? '✓' : `${c.level === 'block' ? '⛔' : '⚠'} ${c.text}`}</span> : null}
+                    {chg ? <span className="caption muted"> · 저장 안 함</span> : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="caption u-danger u-mt-4 set-note" id="tm-err" role="alert">
+        {bad ? `${bad.t.ab} ${bad.t.name}: ${bad.c.text} — 고쳐야 저장됩니다` : ''}
+      </div>
+      <div className="caption muted u-mt-8 set-note">
+        범위는 길이(숫자는 정밀도, 일시는 초 아래 자릿수) 기준입니다. 끝을 비우면 ‘끝없음’. 범위가 겹치거나 빈 구간이 있으면 저장되지 않습니다. 매핑이 빈 타입을 쓰는 컬럼은 DDL 전 점검에서 막습니다. 다른 시스템으로 옮기거나 복제할 때도 이 규칙으로 타입을 바꿉니다.
+      </div>
+      {ask ? (
+        <ConfirmDialog
+          {...LEAVE}
+          onCancel={() => setAsk(null)}
+          onOk={() => {
+            setAsk(null);
+            go(ask);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

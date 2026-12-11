@@ -2,7 +2,7 @@
  * 신청 폼 입력 형식(PN-12 — 목업 dictionary.html add 581줄의 필수 · 길이 부분만) — 단어 · 도메인 · 용어 · 엔터티 용어.
  * 같은 이름 · 금칙어 · 약어 겹침 · 분해 미등록 단어 같은 규칙 검사는 rules checkItem(T-P2-201b) 몫 — 포트 check.ts(D-036)로 받는다.
  */
-import { DEFAULT_LOGICAL_TYPES } from '@neodb/domain';
+import { DEFAULT_LOGICAL_TYPES, TYPE_SCOPE_COMMON, type LogicalType } from '@neodb/domain';
 import { physType } from '@neodb/rules';
 import { newRowKey, type BasketRow } from './basket';
 
@@ -30,20 +30,27 @@ export function wordRow(f: WordForm): FormResult {
 /** 도메인 논리 타입(문자 · 숫자 · 날짜 …) — domain DEFAULT_LOGICAL_TYPES의 사용 중 타입(표준 · 추가 · DBMS 전용 — 목업 dm-type 786줄) */
 export const DOMAIN_TYPES = DEFAULT_LOGICAL_TYPES.filter((x) => x.status === '사용');
 const TYPE_KIND: Readonly<Record<string, string>> = { std: '표준', add: '추가', dbms: 'DBMS 전용' };
-/** 논리 타입 선택지 글자(목업 786줄: ‘{이름} · {축약명}’, 표준이 아니면 ‘ ({종류})’) */
-export function typeLabel(t: (typeof DOMAIN_TYPES)[number]): string {
-  return `${t.name} · ${t.ab}${t.kind !== 'std' ? ` (${TYPE_KIND[t.kind] ?? t.kind})` : ''}`;
+/** 시스템 코드 → 이름(모르면 null) */
+type SysName = (code: string) => string | null;
+const noName: SysName = () => null;
+/** 시스템 전용 타입이면 그 시스템 코드 */
+export const onlySystem = (t: Pick<LogicalType, 'scope'> | undefined): string | null => (t && t.scope !== TYPE_SCOPE_COMMON ? t.scope : null);
+/** 논리 타입 선택지 글자(목업 786줄: ‘{이름} · {축약명}’, 표준이 아니면 ‘ ({종류}[ · {시스템} 전용])’) */
+export function typeLabel(t: LogicalType, sysName: SysName = noName): string {
+  const sys = onlySystem(t);
+  return `${t.name} · ${t.ab}${t.kind !== 'std' ? ` (${TYPE_KIND[t.kind] ?? t.kind}${sys ? ` · ${sysName(sys) ?? sys} 전용` : ''})` : ''}`;
 }
 /** 논리 타입별 길이 칸(목업 801 ~ 805줄) — 라벨 · 길이/소수점 쓸 수 있나 · 도움말 */
-export function typeSpec(ab: string): { lenLabel: string; lenOn: boolean; scOn: boolean; help: string } {
-  const t = DOMAIN_TYPES.find((x) => x.ab === ab);
+export function typeSpec(ab: string, types: readonly LogicalType[] = DOMAIN_TYPES, sysName: SysName = noName): { lenLabel: string; lenOn: boolean; scOn: boolean; help: string } {
+  const t = types.find((x) => x.ab === ab);
   const arg = t?.arg ?? 'n';
+  const sys = onlySystem(t);
   const dbms = t?.kind === 'dbms' ? String(t.dbms ?? 'Oracle').split(' ')[0] : '';
   return {
     lenLabel: arg === 'f' ? '초 아래 자릿수 (0~9)' : arg === 'p,s' ? '정밀도 *' : arg === '' ? '길이 — 쓰지 않음' : '길이 *',
     lenOn: arg !== '',
     scOn: arg === 'p,s',
-    help: arg === 'f' ? '0이면 초 단위(이름에 숫자 안 붙음) · 1~9면 밀리초 등' : dbms ? `${dbms} 전용 — 다른 DBMS 시스템에서는 변환 불가` : '',
+    help: arg === 'f' ? '0이면 초 단위(이름에 숫자 안 붙음) · 1~9면 밀리초 등' : sys ? `${sysName(sys) ?? sys} 전용 타입 — 이 도메인도 그 시스템 전용` : dbms ? `${dbms} 전용 — 다른 DBMS 시스템에서는 변환 불가` : '',
   };
 }
 
@@ -102,8 +109,8 @@ export function domainPhys(vals: Readonly<Record<string, string>> | undefined): 
 }
 
 /** 도메인 이름 — 도메인분류 + 타입 축약 + 길이(,소수)(목업 dm-name). 길이가 틀리면 ‘—’ */
-export function domainName(f: { cls: string; type: string; len: string; scale: string }): string {
-  const ty = DOMAIN_TYPES.find((x) => x.ab === f.type);
+export function domainName(f: { cls: string; type: string; len: string; scale: string }, types: readonly LogicalType[] = DOMAIN_TYPES): string {
+  const ty = types.find((x) => x.ab === f.type);
   if (!ty) return '—';
   const len = t(f.len);
   const sc = t(f.scale);
@@ -126,13 +133,16 @@ export interface DomainForm {
   sec: string;
   desc: string;
 }
-export function domainRow(f: DomainForm): FormResult {
+/** types · sysName = 폼이 고른 타입 목록 — 시스템 전용 타입이면 도메인도 그 시스템 전용이 된다(목업 799줄) */
+export function domainRow(f: DomainForm, types: readonly LogicalType[] = DOMAIN_TYPES, sysName: SysName = noName): FormResult {
   if (!t(f.group)) return { error: '도메인 그룹을 입력하세요', field: 'dm-grp' };
   if (!t(f.cls)) return { error: '도메인분류를 입력하세요', field: 'dm-fw' };
-  const name = domainName(f);
+  const name = domainName(f, types);
   if (name === '—') return { error: '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수', field: 'dm-len' };
+  const sys = onlySystem(types.find((x) => x.ab === f.type));
   return {
     row: {
+      ...(sys ? { scope: { code: sys, name: sysName(sys) ?? sys } } : {}),
       key: newRowKey(),
       kind: 'domain',
       op: 'add',

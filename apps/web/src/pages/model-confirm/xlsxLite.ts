@@ -1,6 +1,6 @@
 /**
  * 가장 작은 xlsx 쓰기(G6F02 — 모델 검증 결과 엑셀, 목업 #rev-xls). 웹에 엑셀 도구가 없어 한 장짜리 표를 직접 만든다:
- * OOXML 다섯 부분(인라인 문자열 셀) + 압축하지 않은(stored) ZIP. 숫자 · 서식 · 여러 장은 쓰지 않는다.
+ * OOXML 다섯 부분(인라인 문자열 셀) + 압축하지 않은(stored) ZIP. 숫자 · 서식은 쓰지 않는다. 여러 장(xlsxBook)은 가져오기 양식(T-P3-403)이 쓴다.
  */
 const enc = new TextEncoder();
 
@@ -49,12 +49,20 @@ function sheetXml(rows: readonly (readonly string[])[]): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`;
 }
 
+type Rows = readonly (readonly string[])[];
+export interface XlsxSheet {
+  name: string;
+  rows: Rows;
+}
 /** 표 한 장 → xlsx 바이트 */
-export function xlsxBytes(sheet: string, rows: readonly (readonly string[])[]): Uint8Array<ArrayBuffer> {
+export const xlsxBytes = (sheet: string, rows: Rows): Uint8Array<ArrayBuffer> => xlsxBook([{ name: sheet, rows }]);
+/** 표 여러 장 → xlsx 바이트 */
+export function xlsxBook(sheets: readonly XlsxSheet[]): Uint8Array<ArrayBuffer> {
+  const each = (f: (n: number, s: XlsxSheet) => string) => sheets.map((s, i) => f(i + 1, s)).join('');
   const files: Array<[string, string]> = [
     [
       '[Content_Types].xml',
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${each((n) => `<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`)}</Types>`,
     ],
     [
       '_rels/.rels',
@@ -62,13 +70,13 @@ export function xlsxBytes(sheet: string, rows: readonly (readonly string[])[]): 
     ],
     [
       'xl/workbook.xml',
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${esc(sheet.slice(0, 31))}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${each((n, s) => `<sheet name="${esc(s.name.slice(0, 31))}" sheetId="${n}" r:id="rId${n}"/>`)}</sheets></workbook>`,
     ],
     [
       'xl/_rels/workbook.xml.rels',
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${each((n) => `<Relationship Id="rId${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n}.xml"/>`)}</Relationships>`,
     ],
-    ['xl/worksheets/sheet1.xml', sheetXml(rows)],
+    ...sheets.map((s, i): [string, string] => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s.rows)]),
   ];
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
@@ -117,8 +125,9 @@ export function xlsxBytes(sheet: string, rows: readonly (readonly string[])[]): 
 }
 
 /** 브라우저 내려받기 */
-export function saveXlsx(fileName: string, sheet: string, rows: readonly (readonly string[])[]): void {
-  const blob = new Blob([xlsxBytes(sheet, rows) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+export const saveXlsx = (fileName: string, sheet: string, rows: Rows): void => saveBook(fileName, [{ name: sheet, rows }]);
+export function saveBook(fileName: string, sheets: readonly XlsxSheet[]): void {
+  const blob = new Blob([xlsxBook(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

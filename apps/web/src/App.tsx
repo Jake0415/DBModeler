@@ -19,6 +19,7 @@ import { UPLOADS_WHAT, UploadsPage } from './pages/uploads/UploadsPage';
 import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
 import { DictGridPage, GRID_WHAT } from './pages/dict-grid/DictGridPage';
+import { DatatypesPage, TYPES_WHAT } from './pages/datatypes/DatatypesPage';
 import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
@@ -118,6 +119,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={STD_WHAT}>
         <StdCommonPage />
+      </RequirePerm>
+    );
+  // 데이터 타입 · 축약명(SC-19) — 메뉴 · 경로 dict.view(역할 전원), 고치기는 화면이 type.*로
+  if (s.path === '/datatypes')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={TYPES_WHAT}>
+        <DatatypesPage />
       </RequirePerm>
     );
   return <ScreenPlaceholder screen={s} />;
