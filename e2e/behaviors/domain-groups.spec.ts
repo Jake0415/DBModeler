@@ -338,7 +338,8 @@ test('[BH-domain-groups-034] 사용 중지 창이 열린 사이 분류가 신청
   await p.locator('#s-why').fill('안 씀');
   await requestDict(BASE, '경합 분류', [addClass('시험경합', '감축량', g.id)], 'none');
   await p.locator('#s-go').click();
-  await expect(toastWith(p, '신청 중인 분류가 이 그룹을 가리킵니다')).toBeVisible();
+  // 앞부분은 서버 문구에 따라 다르다 — 계약 예시 ‘신청 중인 분류가 …’, rules ‘신청 중 · 바구니 분류 n개(이름)가 …’
+  await expect(toastWith(p, '이 그룹을 가리킵니다')).toBeVisible();
   await expect(p.getByRole('dialog')).toBeHidden();
   expect((await grp('시험경합그룹')).status).toBe('active');
   // 신청 중 분류가 가리키면 흐려진다
