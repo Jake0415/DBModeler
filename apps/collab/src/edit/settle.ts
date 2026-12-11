@@ -85,17 +85,16 @@ export async function settleEntityTerms(deps: EditDeps, ctl: DocCtl, c: Conn): P
   busy.add(userId);
   // 쓰는 길과 같은 메모리 판정 — 문서가 내려갔거나 · 조회 전용 · 고정 · 서버가 닫은 연결
   const live = () => !ctl.dead && ctl.closedReason(c) === null && ctl.blockReason(c.context, todayStr()) === null;
+  // 세션 행 — 로그아웃(행 삭제)은 rev를 바꾸지 않으므로 FOR SHARE로 잡아 커밋까지 지워지지 않게. 만료는 트랜잭션 시작(now())이 아니라 실제 시각으로 본다(잠금을 기다린 동안의 만료)
+  const sessionOk = async (tx: Q): Promise<boolean> =>
+    rowsOf(await tx.execute(sql`select 1 from iam.sessions where id = ${sessionId} and user_id = ${userId} and rev = ${rev} and expires_at > clock_timestamp() for share`)).length > 0;
   try {
     if (!live() || !(await visibleRows(deps.store.db, ctl.document, userId, false)).length) return 0;
     const { areaId, ver } = ctl;
     const n = await runEdit<number>(deps, { areaId, ver, actor: { id: userId, name: actor.name, sessRev: rev }, origin: { ip: null, ua: null, requestId: null } }, {
       auto: true,
       refuse: () => 0,
-      // 로그아웃(세션 행 삭제)은 rev를 바꾸지 않는다 — 행을 FOR SHARE로 잡아 커밋까지 지워지지 않게
-      async guard(tx) {
-        const s = rowsOf(await tx.execute(sql`select 1 from iam.sessions where id = ${sessionId} and user_id = ${userId} and rev = ${rev} and expires_at > now() for share`));
-        return s.length ? null : 'revoked';
-      },
+      guard: async (tx) => ((await sessionOk(tx)) ? null : 'revoked'),
       async plan(tx, doc, lastSeq) {
         const rows = await visibleRows(tx, doc, userId, true);
         if (!rows.length) return { reply: 0 };
@@ -108,9 +107,9 @@ export async function settleEntityTerms(deps: EditDeps, ctl: DocCtl, c: Conn): P
         return { write: {
           batchId: null,
           keys: [],
-          // 저장 직전 — 위에서 DB를 기다리는 사이 연결 · 권한 · 고정 · 쓰기 차례가 바뀌지 않았는지
-          async before() {
-            if (!live() || ctl.writeGate === null || ctl.lastSeq !== lastSeq) throw new EditError(503, '저장 직전 자격 또는 쓰기 차례가 바뀜');
+          // 저장 직전 — 위에서 DB를 기다리는 사이 세션 만료 · 연결 · 권한 · 고정 · 쓰기 차례가 바뀌지 않았는지
+          async before(t) {
+            if (!(await sessionOk(t)) || !live() || ctl.writeGate === null || ctl.lastSeq !== lastSeq) throw new EditError(503, '저장 직전 자격 또는 쓰기 차례가 바뀜');
           },
           async after(t, systemCode) {
             await insertAudit(t, {

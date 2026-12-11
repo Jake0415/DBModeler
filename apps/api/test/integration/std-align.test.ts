@@ -1291,14 +1291,23 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(calls[calls.length - 1]!.payload.items.map((x) => x.itemId)).toEqual(['hc']);
 
     // 수정 1 [05] 미리보기 뒤 FK 연결이 바뀌면(관계 삭제) 다시 연결한 부모 묶음 전체가 재검토 — collab에 보내지 않는다
-    await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('len', 5); });
+    await edit(a, (doc) => {
+      attrsOf(doc, 'h2')!.get('ho')!.set('len', 5);
+      addEntity(doc, { id: 'h5', name: '지울자식', phys: 'TB_Z', desc: '', attrs: [{ ...A('hz', '지울번호', 'Z_NO'), ...type }] });
+      addRelation(doc, { id: 'hr5', from: 'h2', to: 'h5', kind: 'nonid', fk: [{ child: 'hz', parent: 'ho' }] });
+    });
     const p3 = await preview('tmod', a, picks);
-    await edit(a, (doc) => { relationsMap(doc).get('hr2')!.set('del', { at: '2026-12-11T00:00:00.000Z', by: 'tmod', grp: 'x' }); });
+    // 수정 2 [05] 끊긴 자식(hd — 살아 있음)은 재검토에 남고, 지운 자식(hz)은 빠진다
+    await edit(a, (doc) => {
+      const del = { at: '2026-12-11T00:00:00.000Z', by: 'tmod', grp: 'x' };
+      relationsMap(doc).get('hr2')!.set('del', del);
+      attrsOf(doc, 'h5')!.get('hz')!.set('del', del);
+    });
     const n0 = calls.length;
     const moved = await apply('tmod', a, applyBody(p3, picks));
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect(moved.body).toMatchObject({ applied: 0, changeBatchId: null });
-    expect((moved.body.review as Array<{ itemId: string; why: string }>).map((x) => [x.itemId, x.why])).toEqual([['hc', 'changed'], ['ho', 'changed']]);
+    expect((moved.body.review as Array<{ itemId: string; why: string }>).map((x) => [x.itemId, x.why])).toEqual([['hc', 'changed'], ['ho', 'changed'], ['hd', 'changed']]);
     expect(calls.length).toBe(n0);
 
     // 수정 1 [04] 다른 부모가 물고 있어 목표가 갈리는 자식 — 미리보기 변경에 없고 재검토에 있다

@@ -29,17 +29,17 @@ export const wakePayload = (areaId: string, ver: number): string => `${areaId}:$
 
 /**
  * 스냅샷(지운 항목 없음) → rules 판정 입력 모델. 표준 칸은 model-doc toDdlExtra(602m)로 extra에 싣는다.
- * 속성 도메인(AttrSnap.dom)은 지금 toDdlExtra가 내보내지 않아(503c 몫) 여기서 extra.attrs[id].domain으로 더한다 — rules alignItemNow가 extra에서 읽는다.
+ * 속성 도메인은 toDdlExtra가 extra.attrs[id].domain으로 싣는다. 속성 id는 엔터티 안에서만 고유하므로(D-057 — 겹친 id는 toDdlExtra가 뺀다) 겹친 id의 도메인은
+ * 속성 자신의 domain 칸에 싣는다(F-052 — 다른 엔터티의 값이 섞이지 않게).
  */
 export function modelOfSnapshot(snap: Snap): ModelCheckModel {
   const extra = toDdlExtra(snap) as Mut<NonNullable<ModelCheckModel['extra']>>;
-  const attrs: Record<string, Record<string, unknown>> = { ...(extra.attrs as Record<string, Record<string, unknown>> | undefined) };
-  for (const e of snap.entities) for (const a of e.attrs) if (a.dom && attrs[a.id]?.domain === undefined) attrs[a.id] = { ...attrs[a.id], domain: a.dom };
-  if (Object.keys(attrs).length) extra.attrs = attrs as never;
+  const seen = new Set<string>(), dup = new Set<string>();
+  for (const e of snap.entities) for (const a of e.attrs) (seen.has(a.id) ? dup : seen).add(a.id);
   return {
     entities: snap.entities.map((e) => ({
       id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref ? { area: e.ref.area, id: e.ref.id } : null,
-      attrs: e.attrs.map((a) => ({ id: a.id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc })),
+      attrs: e.attrs.map((a) => ({ id: a.id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc, ...(dup.has(a.id) ? { domain: a.dom ?? null } : {}) })),
     })),
     relations: snap.relations.map((r) => ({ id: r.id, from: r.from, to: r.to, kind: r.kind, onDelete: r.onDelete, fk: r.fk.map((f) => ({ child: f.child, parent: f.parent })) })),
     ...(Object.keys(extra).length ? { extra } : {}),
@@ -162,7 +162,8 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
       if (f.t) a.type = (f.t.after as string | null) ?? null;
       if (f.len) a.len = (f.len.after as number | null) ?? null;
       if (f.scale) a.scale = (f.scale.after as number | null) ?? null;
-      if (f.domain) setX(m, 'domain', f.domain.after);
+      if (f.domain && a.domain !== undefined) a.domain = (f.domain.after as string | null) ?? null;
+      else if (f.domain) setX(m, 'domain', f.domain.after);
       if (f.term) setX(m, 'term', f.term.after);
       if (f.doc) setX(m, 'reqDoc', f.doc.after);
       if (f.cand) setX(m, 'cand', f.cand.after);

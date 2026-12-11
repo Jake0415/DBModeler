@@ -25,6 +25,8 @@ export interface DdlAttr {
   pk: boolean; nn: boolean; desc: string;
   /** 기본값(SQL 식 그대로 — model-doc AttrSnap.defaultValue). 있으면 extra.attrs[id].def보다 먼저 */
   defaultValue?: string;
+  /** 도메인 id — 있으면(null 포함) extra.attrs[id].domain보다 먼저. 속성 id가 엔터티끼리 겹쳐 extra(속성 id만)로 가릴 수 없을 때 싣는다(F-052) */
+  domain?: string | null;
   del?: unknown;
 }
 export interface DdlEntity { id: string; name: string; phys: string; desc: string; ref?: { area: string; id: string } | null; attrs: DdlAttr[]; del?: unknown }

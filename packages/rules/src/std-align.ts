@@ -62,7 +62,7 @@ export function alignItemNow(model: ModelCheckModel, kind: StdAlignItemKind, ite
 
 type ModelAttr = ModelCheckModel['entities'][number]['attrs'][number];
 const attrNow = (a: ModelAttr, x: NonNullable<NonNullable<ModelCheckModel['extra']>['attrs']>[string] | undefined): StdAlignValues => ({
-  name: norm(a.name), phys: norm(a.phys), t: norm(a.type), len: norm(a.len), scale: norm(a.scale), domain: norm(x?.domain), term: norm(x?.term),
+  name: norm(a.name), phys: norm(a.phys), t: norm(a.type), len: norm(a.len), scale: norm(a.scale), domain: norm(a.domain !== undefined ? a.domain : x?.domain), term: norm(x?.term),
   s: norm(x?.s), doc: norm(x?.reqDoc), cand: x?.cand ? true : null, why: norm(x?.s === 'na' ? x.naReason : x?.exReason),
 });
 
@@ -196,7 +196,7 @@ export interface AlignAttrRef { entityId: string; itemId: string }
 export interface AlignFkPlan {
   /** 자식 FK 변경(부모에 가까운 것부터) */
   changes: StdAlignChange[];
-  /** 자식 변경 → 함께 적용돼야 하는 위쪽 속성(다시 연결한 부모까지) — 하나라도 적용하지 못하면 이 자식도 적용하지 않는다 */
+  /** 자식 변경 → 함께 적용돼야 하는 바로 위의 바뀌는 속성 — 하나라도 적용하지 못하면 이 자식도(그 아래도 차례로) 적용하지 않는다 */
   needs: Map<StdAlignChange, AlignAttrRef[]>;
   /** 바꾸지 않고 재검토로 남길 자식 */
   review: AlignAttrRef[];
@@ -274,13 +274,21 @@ export function alignFkPlan(model: ModelCheckModel, changes: readonly StdAlignCh
       members: [...r.seen].map((k) => ({ entityId: g.attrs.get(k)!.entityId, itemId: g.attrs.get(k)!.itemId })),
     });
   }
-  const stop = new Set([...wants.keys()].filter((k) => clash.has(k) || hold(g.attrs.get(k)!)));
-  for (const k of stop) for (const c of g.kids.get(k) ?? []) if (wants.has(c)) stop.add(c); // Set은 도는 동안 더한 것도 돈다
+  /** 그 자식들과 닿은 아래 전부(Set은 도는 동안 더한 것도 돈다) */
+  const below = (from: Iterable<string>): Set<string> => {
+    const out = new Set(from);
+    for (const k of out) for (const c of g.kids.get(k) ?? []) if (wants.has(c)) out.add(c);
+    return out;
+  };
+  const split = below(clash);
+  const stop = below([...split, ...[...wants.keys()].filter((k) => hold(g.attrs.get(k)!))]);
+  const changed = new Set<string>();
   for (const [k, w] of wants) {
     const { entityId, itemId, now } = g.attrs.get(k)!;
     const cur = fkSig(fkValues(now));
     if (stop.has(k)) {
-      if ([...w.keys()].some((s) => s !== cur)) plan.review.push({ entityId, itemId });
+      // 부모끼리 갈린 자식과 그 아래는 지금 값과 상관없이 남긴다
+      if (split.has(k) || [...w.keys()].some((s) => s !== cur)) plan.review.push({ entityId, itemId });
       continue;
     }
     const [want] = w.values();
@@ -290,10 +298,18 @@ export function alignFkPlan(model: ModelCheckModel, changes: readonly StdAlignCh
     const was = Object.fromEntries(alignWatch('attr', 'relink').map((f) => [f, now[f] ?? null])) as StdAlignValues;
     const change: StdAlignChange = { itemId, kind: 'attr', entityId, action: 'relink', fields, was };
     plan.changes.push(change);
-    const up = new Set<string>([k]);
-    for (const x of up) for (const p of g.parents.get(x) ?? []) if (wants.has(p) || reach.has(p)) up.add(p);
-    up.delete(k);
-    plan.needs.set(change, [...up].map((x) => ({ entityId: g.attrs.get(x)!.entityId, itemId: g.attrs.get(x)!.itemId })));
+    changed.add(k);
+  }
+  // 바로 위의 바뀌는 속성만 담는다(전부 담으면 긴 경로에서 요청이 길이의 제곱으로 커진다 — 연쇄 보류는 collab이 한다). 바뀌지 않는 속성은 지나 올라간다
+  for (const c of plan.changes) {
+    const self = alignAttrKey(c), up = new Set<string>(), walk = new Set<string>([self]);
+    for (const x of walk) {
+      for (const p of g.parents.get(x) ?? []) {
+        if (p !== self && (reach.has(p) || changed.has(p))) up.add(p);
+        else if (wants.has(p)) walk.add(p);
+      }
+    }
+    plan.needs.set(c, [...up].map((x) => ({ entityId: g.attrs.get(x)!.entityId, itemId: g.attrs.get(x)!.itemId })));
   }
   return plan;
 }

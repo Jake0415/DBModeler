@@ -91,7 +91,13 @@ describe('alignFkPlan — 다시 연결의 자식 FK 전파(F-052)', () => {
     const p = plan(model());
     const ref = (entityId: string, itemId: string) => ({ entityId, itemId });
     expect(p.needs.get(p.changes[0]!)).toEqual([ref('c', 'c1')]);
-    expect(p.needs.get(p.changes[1]!)).toEqual([ref('o', 'o1'), ref('c', 'c1')]);
+    expect(p.needs.get(p.changes[1]!)).toEqual([ref('o', 'o1')]);
+    // 가운데 자식이 이미 같아 변경에 없으면 그 위의 변경되는 속성까지 올라간다(사슬이 끊기지 않게)
+    const mid = model();
+    Object.assign(mid.entities[1]!.attrs[0]!, { type: 'N', len: 12, scale: 0 });
+    mid.extra!.attrs!.o1 = { domain: 'D-NO' };
+    const pm = plan(mid);
+    expect(pm.changes.map((c) => [c.itemId, pm.needs.get(c)])).toEqual([['d1', [ref('c', 'c1')]]]);
     const sig = (m: ModelCheckModel) => [...plan(m).groups.values()].map((x) => x.sig);
     expect([...p.groups.values()][0]!.members).toEqual([ref('o', 'o1'), ref('d', 'd1')]);
     const cut = model();
@@ -100,6 +106,32 @@ describe('alignFkPlan — 다시 연결의 자식 FK 전파(F-052)', () => {
     const val = model();
     Object.assign(val.entities[2]!.attrs[0]!, { len: 99 });
     expect(sig(val)).toEqual(sig(model()));
+  });
+
+  it('[F-052] 수정 2 [08] 긴 FK 경로(900단계) — needs 크기가 경로 길이에 비례한다(자식마다 바로 위 하나)', () => {
+    const m = model();
+    const ents = m.entities as unknown[], rels = m.relations as unknown[];
+    let prev = { e: 'd', a: 'd1' };
+    for (let i = 0; i < 900; i++) {
+      const e = `n${i}`, a = `k${i}`;
+      ents.push({ id: e, name: e, phys: `TB_${e}`, desc: '', ref: null, attrs: [A(a, `이름${i}`)] });
+      rels.push({ id: `rn${i}`, from: prev.e, to: e, kind: 'nonid', fk: [{ child: a, parent: prev.a }] });
+      prev = { e, a };
+    }
+    const p = plan(m);
+    expect(p.changes).toHaveLength(902);
+    expect([...p.needs.values()].reduce((n, x) => n + x.length, 0)).toBe(902);
+  });
+
+  it('[F-052] 수정 2 [04] 부모끼리 목표가 갈리면 자식의 지금 값이 다시 연결한 부모의 목표와 같아도 그 자식과 아래 모두 재검토에 남는다', () => {
+    const m = model();
+    (m.entities as unknown[]).push({ id: 'x', name: 'x', phys: 'TB_x', desc: '', ref: null, attrs: [A('x1', '남의키', { pk: true })] });
+    (m.relations as unknown[]).push({ id: 'r8', from: 'x', to: 'o', kind: 'nonid', fk: [{ child: 'o1', parent: 'x1' }] });
+    for (const e of [m.entities[1]!, m.entities[2]!]) Object.assign(e.attrs[0]!, { type: 'N', len: 12, scale: 0 });
+    m.extra!.attrs!.o1 = { domain: 'D-NO' };
+    m.extra!.attrs!.d1 = { domain: 'D-NO' };
+    const p = plan(m);
+    expect([p.changes, p.review.map((r) => r.itemId)]).toEqual([[], ['o1', 'd1']]);
   });
 
   it('[F-052] 다시 연결이 아니거나 건너뛴 고름 · 타입과 도메인이 그대로면 자식을 바꾸지 않는다', () => {

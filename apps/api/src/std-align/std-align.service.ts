@@ -349,7 +349,9 @@ export class StdAlignService {
     for (const c of all) {
       if (c.kind !== 'attr' || !moved.has(alignAttrKey(c))) continue;
       leave(c.itemId);
-      for (const m of first.groups.get(alignAttrKey(c))!.members) leave(m.itemId);
+      // 지금 경로 + 미리보기 경로의 자식 모두(그사이 지운 것은 뺀다)
+      const k = alignAttrKey(c);
+      for (const m of [...first.groups.get(k)!.members, ...(before.get(k)?.members ?? [])]) if (alignAttrNow(model, m)) leave(m.itemId);
     }
     for (const c of alignFkPlan(model, picked).changes) {
       const seen = alignAttrNow(then, c);

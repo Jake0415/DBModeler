@@ -132,6 +132,30 @@ describe('통합: 끝난 엔터티 용어 신청 정리(T-P3-046 · F-943)', () 
     await waitFor(() => ent(c).phys === '', 10_000, '자격 있는 사람이 열어 정리');
   });
 
+  it.each([
+    ['버전 행', `select 1 from model.model_versions where area_id = $1::uuid and $2::text is not null for update`],
+    ['결재 문서 행(세션을 확인한 뒤)', `select 1 from appr.documents where $1::uuid is not null and id = $2 for update`],
+  ])('[F-943][ARCH-13.6] 수정 2 [02] %s 잠금을 기다리는 동안 세션이 만료되면 저장하지 않는다', async (_n, q) => {
+    const id = await doc('rejected');
+    const areaId = await area(id);
+    const keep = w.tok.mod!;
+    const lock = await w.pg.owner.pool.connect();
+    try {
+      await lock.query('begin');
+      await lock.query(q, [areaId, id]);
+      w.tok.mod = await w.newSession('mod', { expiresInMs: 2_500 });
+      await open('mod', areaId);
+      await pause(3_200);
+    } finally {
+      w.tok.mod = keep;
+      await lock.query('commit');
+      lock.release();
+    }
+    await pause();
+    expect(await seqs(areaId)).toEqual([]);
+    expect(await audits(areaId)).toEqual([]);
+  });
+
   it('[F-943][ARCH-13.2] 조회 전용 접속 · 고정 중 · 검토 중 판은 바꾸지 않는다 — 편집할 수 있는 사람이 열면 그때 정리', async () => {
     const areaId = await area(await doc('rejected'));
     const v = await open('viewer', areaId);

@@ -156,17 +156,21 @@ export const bulkKind: BatchKindHandler = {
     const keyOf = (x: { entityId: string; itemId: string }) => JSON.stringify([x.entityId, x.itemId]);
     const kept = new Set(todo.map((t) => t.it));
     const left = new Set(p.items.filter((it) => it.kind === 'attr' && !kept.has(it)).map(keyOf));
-    for (let more = left.size > 0; more;) {
-      more = false;
-      for (let i = todo.length - 1; i >= 0; i--) {
-        const { it } = todo[i]!;
-        if (!it.needs?.some((n) => left.has(keyOf(n)))) continue;
-        todo.splice(i, 1);
-        left.add(keyOf(it));
-        if (!skipped.has(it.itemId)) skipped.set(it.itemId, { id: it.itemId, kind: it.kind, why: 'changed' });
-        more = true;
+    const users = new Map<string, BulkAlignItem[]>();
+    for (const { it } of todo) {
+      for (const n of it.needs ?? []) {
+        const l = users.get(keyOf(n));
+        if (l) l.push(it); else users.set(keyOf(n), [it]);
       }
     }
+    for (const k of left) { // Set은 도는 동안 더한 것도 돈다
+      for (const it of users.get(k) ?? []) {
+        if (!kept.delete(it)) continue;
+        left.add(keyOf(it));
+        if (!skipped.has(it.itemId)) skipped.set(it.itemId, { id: it.itemId, kind: it.kind, why: 'changed' });
+      }
+    }
+    if (kept.size < todo.length) todo.splice(0, todo.length, ...todo.filter((t) => kept.has(t.it)));
     if (todo.length) {
       doc.transact(() => {
         for (const t of todo) {
