@@ -292,6 +292,11 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     expect((await q("select act from audit.events where target like $1", [`%${docId}%`])).map((x) => x.act).sort()).toEqual(['공통표준 새 판 신청', '신청']);
     expect((await upload('tmod', '2026.07', await book('바'))).body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'open' } });
     expect(((await upload('tmod', '2026.07', await book('바'))).body.detail as J).docId).toBeUndefined();
+    // F-1223 — 문서를 볼 수 없는 사람에게도 ‘진행 중’만 알린다(번호 없이)
+    const listed = async () => ((await req('GET', '/common-batches?limit=100', 'tmod')).body.items as J[]).find((x) => x.id === c.id)!;
+    expect(await listed()).toMatchObject({ open: true, doc: null });
+    expect(JSON.stringify(await listed())).not.toContain(docId);
+    expect((await req('GET', `/common-batches/${d.id}`, 'tda2')).body.open).toBe(false);
     const second = await req('POST', `/common-batches/${d.id}/submit`, 'tda2', { rev: dRev, idem: randomUUID(), body: { round: 10, why: '또' } });
     expect(second.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'open', docId } });
     expect((await req('POST', `/common-batches/${c.id}/discard`, 'tda', { rev: cRev + 1 })).body.code).toBe('CONFLICT_STATE');
@@ -301,6 +306,7 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     expect([lost.status, lost.body.docId]).toEqual([403, undefined]);
     await pg.owner.pool.query("insert into iam.user_roles (user_id, role) values ('tda', 'da')");
     await act(docId, 'withdraw', 'tda', { why: '시험 끝' });
+    expect(await listed()).toMatchObject({ open: false });
     await req('POST', `/common-batches/${d.id}/discard`, 'tda2', { rev: dRev });
   }, 240_000);
 

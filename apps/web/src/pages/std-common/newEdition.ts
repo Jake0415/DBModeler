@@ -22,16 +22,12 @@ export const isApplying = (a: Pick<CommonApply, 'state'>): boolean => a.state ==
 /** 진행 중인 공통표준 신청. doc null = 있지만 이 사람이 볼 수 없는 문서(번호 · 링크를 보이지 않는다) */
 export interface OpenRef { doc: CommonDocRef | null; batch: CommonBatch }
 /**
- * 신청한 묶음 가운데 결재 중인 것. 볼 수 없는 문서는 서버가 doc null로 주고 끝난 것인지는 알려 주지 않는다(묶음 status는 반려 · 회수 뒤에도 submitted) —
- * 그래서 확실할 때만 진행 중으로 본다: 진행 중인 신청은 하나뿐이니 가장 최근 신청이고, 반영 중이거나 seesEnded(끝난 사전 문서는 모두 보는 사람 — appr.viewall)일 때.
+ * 신청한 묶음 가운데 결재 중인 것(하나뿐이다). 묶음 status는 반려 · 회수 뒤에도 submitted라 문서 단계로 보고,
+ * 볼 수 없는 문서(doc null)는 서버가 주는 open으로 안다(F-1223).
  */
-export function openRef(list: readonly CommonBatch[], seesEnded: boolean): OpenRef | null {
-  const sent = list.filter((b) => b.status === 'submitted');
-  const seen = sent.find((b) => !!b.doc && ['da', 'biz', 'final'].includes(b.doc.step));
-  if (seen) return { doc: seen.doc, batch: seen };
-  const at = (b: CommonBatch) => b.submittedAt ?? b.createdAt;
-  const last = sent.reduce<CommonBatch | null>((m, b) => (!m || at(b) > at(m) ? b : m), null);
-  return last && !last.doc && last.apply.state !== 'done' && (isApplying(last.apply) || seesEnded) ? { doc: null, batch: last } : null;
+export function openRef(list: readonly CommonBatch[]): OpenRef | null {
+  const b = list.find((x) => x.status === 'submitted' && (x.doc ? ['da', 'biz', 'final'].includes(x.doc.step) : x.open === true));
+  return b ? { doc: b.doc, batch: b } : null;
 }
 
 /** 반영 작업 글 */

@@ -289,7 +289,20 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(list.status, JSON.stringify(list.body)).toBe(200);
     expect((list.body.items as J[]).find((x) => x.id === doc!.id)).toMatchObject({ batch: ref });
     const dt = await req('GET', `/approvals/${doc!.id}`, { who: 'tda' });
-    expect(dt.body).toMatchObject({ batch: ref, n: 2 });
+    expect(dt.body).toMatchObject({ batch: { ...ref, baselineId: null }, n: 2 });
+    // [BH-approvals-075] 기준본 번호(T-P3-052)
+    await pg.owner.db.insert(schema.dictBaselines).values({ id: 'BL-20260101-0905', kind: 'word', by: 'tmod', fileName: '단어.xlsx' });
+    await pg.owner.db.update(BT).set({ baselineId: 'BL-20260101-0905' }).where(eq(BT.id, id));
+    expect((await req('GET', `/approvals/${doc!.id}`, { who: 'tda' })).body.batch).toMatchObject({ baselineId: 'BL-20260101-0905' });
+    // 원본 파일명은 올린 사람 · excel.viewall(DA)에게만 — 결재 목록 · 상세. 묶음 id는 그대로
+    const seenBy = async (who: string) => {
+      const l = ((await req('GET', '/approvals?box=all&limit=50', { who })).body.items as J[]).find((x) => x.id === doc!.id);
+      const one = await req('GET', `/approvals/${doc!.id}`, { who });
+      expect(one.status, `${who} ${JSON.stringify(one.body)}`).toBe(200);
+      return [l, one.body].map((x) => { const b = (x as J).batch as J; return [b.id, b.fileName]; });
+    };
+    for (const who of ['tmod', 'tda']) expect(await seenBy(who), who).toEqual([[id, 'word_일괄.xlsx'], [id, 'word_일괄.xlsx']]);
+    expect(await seenBy('town')).toEqual([[id, null], [id, null]]);
     // 반영 — 기존 결재 경로(DA → 최종 승인)
     expect((await req('POST', `/approvals/${doc!.id}/approve`, { who: 'tda', ifMatch: 1, body: {} })).status).toBe(200);
     const fin = await req('POST', `/approvals/${doc!.id}/approve`, { who: 'town', ifMatch: 2, body: {} });
@@ -1465,12 +1478,20 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       }
       // 가려진 행이 있으면 나머지가 같아도 왕복 완료로 적지 않는다
       await O.query("update dict.code_values set meaning = '둘' where code_id = 'C-951' and value = '02'");
-      expect((await vf('sec-k3')).body).toMatchObject({ total: 1, diff: 0, batch: { roundTripAt: null } });
+      // F-1218 — 뺀 행이 있다는 표시(수는 싣지 않는다)
+      expect((await vf('sec-k3')).body).toMatchObject({ total: 1, diff: 0, partial: true, batch: { roundTripAt: null } });
+      expect((await vf('sec-k1')).body.partial).toBe(true);
       // 볼 수 있는 행이 없으면 재생도 409
       await O.query("update dict.codes set scope = 'system', target_system = 'RQMS' where id = 'C-951'");
-      for (const k of ['sec-k1', 'sec-k4']) expect((await vf(k)).body, k).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'noRows' } });
+      for (const k of ['sec-k1', 'sec-k4']) expect((await vf(k)).body, k).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'noRows', partial: true } });
       await grant();
-      expect((await vf('sec-k1')).body).toMatchObject({ total: 2, diff: 2 });
+      const all = (await vf('sec-k1')).body;
+      expect(all).toMatchObject({ total: 2, diff: 2 });
+      expect(all).not.toHaveProperty('partial');
+      // 뺀 채 저장된 응답은 다시 볼 수 있게 되면 새로 견준다
+      const full = (await vf('sec-k3')).body;
+      expect(full).toMatchObject({ total: 2 });
+      expect(full).not.toHaveProperty('partial');
     });
 
     describe('[R-28] 열람권을 잃은 전용 코드의 저장 행(T-P3-902 수정 2)', () => {

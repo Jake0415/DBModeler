@@ -290,6 +290,28 @@ describe('통합: outputs BE(T-P2-702)', () => {
     }
   });
 
+  it('[BH-model-108] 영역 목록 ?bad=true — 영역마다 미준수 수 = 준수율 조회와 같은 값, 결재 중 제출본을 못 보면 확정본 값, 묻지 않으면 칸 없음', async () => {
+    const list = async (who: string, qs = '?bad=true') => {
+      const r = await req('GET', `/systems/ERP/areas${qs}`, { who });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return new Map((r.body.items as Array<{ id: string; bad?: number }>).map((x) => [x.id, x.bad]));
+    };
+    const badOf = async (id: string, who: string, qs: string) => (await req('GET', `/areas/${id}/compliance?${qs}`, { who })).body.bad as number;
+    const mine = await list('tmod');
+    // A.a = v1 확정 · v2 결재 중(tmod가 신청) / A.c = 확정 / A.e = 결재 중만 / A.w = 작업본
+    expect(mine.get(A.a!)).toBe(await badOf(A.a!, 'tmod', 'basis=review'));
+    expect(mine.get(A.c!)).toBe(await badOf(A.c!, 'tmod', 'basis=confirmed&ver=1'));
+    expect(mine.get(A.e!)).toBe(await badOf(A.e!, 'tmod', 'basis=review'));
+    expect(mine.get(A.w!)).toBe(await badOf(A.w!, 'tmod', 'basis=work'));
+    for (const id of [A.a!, A.c!, A.w!]) expect(mine.get(id)).toEqual(expect.any(Number));
+    // 남의 결재 중 제출본을 볼 수 없는 사람 — 확정본 값, 확정본이 없으면 칸이 없다
+    const other = await list('tmod2');
+    expect(other.get(A.a!)).toBe(4);
+    expect(other.get(A.e!)).toBeUndefined();
+    expect([...(await list('tmod', '')).values()].every((x) => x === undefined)).toBe(true);
+    expect((await req('GET', '/systems/ERP/areas?bad=1', { who: 'tmod' })).body.code).toBe('VALIDATION_MALFORMED');
+  });
+
   it('[F-809][F-788][BH-ddl-042] 작업본 — 삭제된 용어는 준수율에서 연결 끊김 미준수(확정본은 그대로) · DDL은 마지막 [물리에 반영] 기준 + syncPending', async () => {
     const a = await area('ERP', '물리미반영');
     const d = createDoc({ systemCode: 'ERP', area: a, ver: 1 });

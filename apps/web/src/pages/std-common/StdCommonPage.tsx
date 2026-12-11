@@ -160,7 +160,7 @@ export function StdCommonPage() {
 
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   const edsNow = editions.data?.items ?? [];
-  const nv = useNewEdition({ me, canCommon, seesEnded: canNow(me, 'appr.viewall', today), current: edsNow.find((e) => e.current) ?? edsNow[0], supps, here: here ?? '/std-common' });
+  const nv = useNewEdition({ me, canCommon, current: edsNow.find((e) => e.current) ?? edsNow[0], supps, here: here ?? '/std-common' });
   for (const e of [list.error, editions.error, detail.error, all.error, nv.list.error]) {
     if (!e) continue;
     const r = authRedirect(e.status, e.error, here, { need: DICT_NEED, what: STD_WHAT });

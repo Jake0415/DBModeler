@@ -1511,7 +1511,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   // 실시간 결재 잠금(세션 lock review · confirmed)이 버전 목록 재조회보다 먼저 — 진행 띠 단추를 바로 흐리게(F-669 · BH-model-492)
   const lockState = state.lock && (state.lock.reason === 'review' || state.lock.reason === 'confirmed') && (state.lock.ver === undefined || state.lock.ver === area.version.ver) ? state.lock.reason : null;
   const verState = lockState ?? (confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state);
-  const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit, sync, gone };
+  const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm, attrEdit, sync, gone, bad: comp.bad };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   // 목업 BAN 순서(off · rec · lock · view · … · gate · imp · big — F-600) — 복구 띠 · 가져오기 띠도 같은 순번으로
   const banners = arrangeBanners([...regBanners, ...[{ id: 'rec', el: rec.band }, { id: 'left', el: cands.band }, { id: 'imp', el: impBand }].filter((b) => b.el)]);

@@ -309,6 +309,11 @@ export const CATALOG_SCHEMAS = {
         "minimum": 0,
         "description": "호출자가 열람할 수 있는 모델 기준의 살아 있는 엔터티 수 — 참조(ref) · 지운 것 제외(목업 system.html 115 sizeOf → app.js 1686 areaView). 작업 버전 · 확정본은 그 버전, 결재 중은 제출 사본을 볼 수 있는 사용자(신청자 · 결재선 — @neodb/rules canUserSeeDoc)에게만 제출 사본 기준이고 그 밖의 사용자에게는 마지막 확정본 기준(확정본이 없으면 0) — 설계 §13.2: 목록 · 집계에도 같은 열람 필터. 0이면 빈 영역(기록 없음 + 0 = 작업 전)"
       },
+      "bad": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "선택 칸(T-P3-052 · BH-model-108) — 미준수 수. areasList를 bad=true로 물었을 때만 싣는다. tables와 같은 기준의 모델을 준수율 조회(outputsGetCompliance)와 같은 계산으로 센 값이고, 호출자가 볼 수 있는 모델이 없으면 칸 없음"
+      },
       "ownerName": {
         "type": [
           "string",
@@ -838,6 +843,15 @@ export const CATALOG_OPS = {
           "minimum": 1,
           "maximum": 200,
           "default": 50
+        }
+      },
+      "bad": {
+        "name": "bad",
+        "in": "query",
+        "required": false,
+        "description": "true면 영역마다 미준수 수(Area.bad)를 함께 센다 — 모델을 모두 읽어 판정하므로 [시스템 전체] 화면만 쓴다(T-P3-052)",
+        "schema": {
+          "type": "boolean"
         }
       }
     }

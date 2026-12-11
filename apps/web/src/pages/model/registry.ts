@@ -39,6 +39,8 @@ export interface ModelCtx {
   sync?: PhysSync;
   /** 사전에서 삭제된 용어(BH-model-536 · 537) */
   gone?: { terms: ReadonlySet<string>; locked: boolean };
+  /** 지금 그린 모델의 미준수 수(준수율 막대와 같은 값) */
+  bad?: number;
   /** 자동 배치 계산 중 */
   layoutBusy: boolean;
   canUndo: boolean;

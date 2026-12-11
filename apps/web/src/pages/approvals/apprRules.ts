@@ -22,7 +22,10 @@ export interface ApprBatchRef {
   no: string;
   part: number;
   kind: 'word' | 'domain' | 'term' | 'code';
-  fileName: string;
+  /** 원본 파일 이름 — 올린 사람 · DA가 아니면 null */
+  fileName: string | null;
+  /** 기준본 번호 — 없이 올렸으면 null */
+  baselineId?: string | null;
   sub: { new: number; chg: number; pick: number; conflict: number; unuse: number; hold: number; ex: number };
 }
 export const batchOf = (d: object | null | undefined): ApprBatchRef | null => (d ? ((d as { batch?: ApprBatchRef | null }).batch ?? null) : null);

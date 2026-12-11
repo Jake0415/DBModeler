@@ -338,7 +338,7 @@ export class ApprovalsService {
       ? { warnAtSubmit: warnAtSubmitOf(items), ...(items.length && !common ? { impact:await docImpact(q, ctx, me, items) } : {}), rulesVerAtSubmit: d.checkVer ?? null }
       : { rulesVerAtSubmit: snap?.checkVer ?? null };
     return {
-      ...this.summary(ctx, me, d, hist, names, n, (await loadBatchRefs(q, [d])).get(d.id), common),
+      ...this.summary(ctx, me, d, hist, names, n, (await loadBatchRefs(q, me, [d])).get(d.id), common),
       ...(isApplying(common) ? { myTurn: false } : {}),
       ...model,
       ...extra,
@@ -673,7 +673,7 @@ export class ApprovalsService {
     if (q.box !== 'queue') {
       const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where, ...(q.cursor ? [afterCursor(q.cursor)] : []))).orderBy(...LIST_ORDER).limit(q.limit + 1)) as DocRow[];
       const page = rows.slice(0, q.limit);
-      const [hist, counts, refs, common] = await Promise.all([loadHist(this.db, page.map((r) => r.id)), docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page), loadCommonRefs(this.db, page)]);
+      const [hist, counts, refs, common] = await Promise.all([loadHist(this.db, page.map((r) => r.id)), docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, me, page), loadCommonRefs(this.db, page)]);
       const last = page[page.length - 1];
       return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id), common.get(d.id))), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
     }
@@ -690,7 +690,7 @@ export class ApprovalsService {
     }
     const page = mine.slice(from, from + q.limit);
     const last = page[page.length - 1];
-    const [counts, refs, common] = await Promise.all([docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, page), loadCommonRefs(this.db, page)]);
+    const [counts, refs, common] = await Promise.all([docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, me, page), loadCommonRefs(this.db, page)]);
     return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id), common.get(d.id))), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
   }
 

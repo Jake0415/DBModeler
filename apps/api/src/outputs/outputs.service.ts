@@ -288,6 +288,14 @@ async function dictLinksOf(db: Q, model: BasisModel): Promise<{ gone: ReadonlySe
   return { gone: goneTermNames(j.dict), terms: j.terms };
 }
 
+/** 기준 하나의 준수율 — 준수율 조회 · 영역 카드의 미준수 수가 같이 쓴다. 지금 사전은 편집 중 작업본에만 견준다 — 결재 중이면 작업본도 제출 사본과 같은 내용이라 당시 표준 그대로(BH-model-537) */
+export async function complianceAt(db: Q, system: SystemInfo, basis: Basis) {
+  const rules = await basisPolicy(db, basis);
+  const input = complianceInput(basis.model, basis.kind === 'work' && basis.versionState === 'edit' ? await dictLinksOf(db, basis.model) : undefined, rules);
+  const policy = compliancePolicy(system, rules);
+  return { input, policy, c: complianceOf(input.model, {}, policy, input.entityTerms, { byEnt: input.byEnt }) };
+}
+
 /** 작업본의 물리 기준(BH-ddl-042) — 마지막 [물리에 반영] 물리 모델 · 반영하지 않은 논리 변경 수. 작업본이 아니거나 반영한 적이 없으면 null */
 async function physOf(db: Q, area: AreaInfo, b: Basis): Promise<{ phys: PhysicalModel; pending: number } | null> {
   if (b.kind !== 'work') return null;
@@ -356,11 +364,7 @@ export class OutputsService {
     const bq = parseBasisQuery(q);
     return this.read(async (tx) => {
     const { system, basis } = await this.view(tx, me, areaId, bq, '준수율을 조회');
-    // 지금 사전은 편집 중 작업본에만 견준다 — 결재 중이면 작업본도 제출 사본과 같은 내용이라 당시 표준 그대로(BH-model-537)
-    const rules = await basisPolicy(tx, basis);
-    const input = complianceInput(basis.model, basis.kind === 'work' && basis.versionState === 'edit' ? await dictLinksOf(tx, basis.model) : undefined, rules);
-    const policy = compliancePolicy(system, rules);
-    const c = complianceOf(input.model, {}, policy, input.entityTerms, { byEnt: input.byEnt });
+    const { input, policy, c } = await complianceAt(tx, system, basis);
     return { basis: basisDto(basis), ...c, entities: complianceEntities(input, policy) };
     });
   }

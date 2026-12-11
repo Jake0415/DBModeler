@@ -1636,7 +1636,18 @@ export const APPROVALS_SCHEMAS = {
         ]
       },
       "fileName": {
-        "type": "string"
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "원본 파일 이름 — 올린 사람 · excel.viewall(DA)에게만, 그 밖에는 null(T-P3-052)"
+      },
+      "baselineId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "선택 칸(T-P3-052 · BH-approvals-075) — 올린 편집용 파일의 기준본 번호(BL-…). 기준본 없이 올렸으면 null(화면 ‘기준본 없음’)"
       },
       "sub": {
         "type": "object",

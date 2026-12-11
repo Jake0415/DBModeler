@@ -194,6 +194,16 @@ describe('들어온 길 배너 · 조회 전용 이유', () => {
     expect(diff.tone).toBe('warning');
     expect(diff.html).toContain('<b>1행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다.');
     expect(diff.rows).toEqual(['4행 고객번호 — 반영본과 다름 — 도메인명: 반영본 번호V20 · 현재 번호V10']);
+    // F-1218 — 볼 수 없어 뺀 행이 있으면(partial) 이미 왕복 완료로 적힌 묶음이라도 보이는 행만 견줬다고 말한다
+    const part = (total: number, d: number) => ({ st: 'ok', r: { total, diff: d, rows: [], partial: true, batch: { roundTripAt: '2026-12-11T00:00:00Z' } } });
+    expect(at(part(1, 0))).toMatchObject({ tone: 'warning', html: expect.stringContaining('볼 수 없는 행은 빼고 견줬습니다') });
+    expect(at(part(1, 0)).html).not.toContain('모두 동일');
+    expect(at(part(1, 0)).html).not.toContain('왕복 완료로 기록하지 않았습니다');
+    expect(at(part(2, 1)).html).toContain('볼 수 없는 행은 빼고 견줬습니다');
+    expect(diff.html).not.toContain('볼 수 없는 행');
+    const none = (partial: boolean) => at({ st: 'none', partial }).html;
+    expect(none(true)).toContain('볼 수 있는 행이 없어');
+    expect(none(false)).toContain('제출 행 상세가 없어');
     expect(at({ st: 'wait' })).toMatchObject({ tone: 'info', html: expect.stringContaining('견주는 중') });
     expect(at({ st: 'fail', text: '확인하지 못했습니다' })).toMatchObject({ tone: 'danger', html: expect.stringContaining('확인하지 못했습니다') });
     expect(at({ st: 'fail', text: 'x' }, { roundTripAt: '2026-11-20T00:00:00Z' }).tone).toBe('danger');

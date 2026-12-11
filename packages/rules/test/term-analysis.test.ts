@@ -101,10 +101,10 @@ describe('[BH-term-wizard-025] 상태', () => {
     expect(st(T('임시', { phys: 'X_TMP', st: 'ok', code: 'OK' })).state).toBe('std');
     expect(st(T('임시', { phys: 'X_TMP', kind: 'entity' })).state).not.toBe('na');
   });
-  it('[BH-term-wizard-015] 미준수만 — 표준 · 예외 · 비대상 · 신청 중을 빼고 규칙에 맞는 것은 남긴다 · [013] 테이블명 빼기', () => {
+  it('[BH-term-wizard-015] 미준수만 — 표준 · 예외 · 비대상을 빼고 신청 중 · 규칙에 맞는 것은 남긴다(목업 491줄 · F-1226) · [013] 테이블명 빼기', () => {
     const ts = [T('가', { st: 'ok', code: 'OK' }), T('나', { st: 'ex', code: 'X-EX' }), T('다', { st: 'req', code: 'T-WAIT' }), T('등록일시', { st: 'na', code: 'X-NA-RULE' }), T('라'), T('마', { kind: 'entity' })];
-    expect(analyzeTerms(ts, opt(), lex).map((r) => r.name)).toEqual(['등록일시', '라', '마']);
-    expect(analyzeTerms(ts, opt({ entityRows: false }), lex).map((r) => r.name)).toEqual(['등록일시', '라']);
+    expect(analyzeTerms(ts, opt(), lex).map((r) => r.name)).toEqual(['다', '등록일시', '라', '마']);
+    expect(analyzeTerms(ts, opt({ entityRows: false }), lex).map((r) => r.name)).toEqual(['다', '등록일시', '라']);
   });
   it('[BH-term-wizard-016] 대안은 최대 결과 수까지 · 고른 분해가 먼저', () => {
     const r = analyzeTerms([T('산출물제출')], opt({ max: 3 }), lex, { 'attr:E1:A-산출물제출': ['산출', '물', '제출'] })[0]!;

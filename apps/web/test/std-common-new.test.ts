@@ -504,16 +504,19 @@ describe('수정 1 — 계정 바뀜 · 앞선 쓰기 실패 · 진행 중 신�
     expect(sentTo(c, 'GET', '/common-batches')).toHaveLength(n);
   }, 25000);
   it('[TP3604-05] 볼 수 없는 신청(doc null) — 진행 중이 확실하면 번호 · 링크 없이 막는다', async () => {
-    open('tda', NEW, [{ status: 'submitted', round: 9, doc: null, submittedAt: '2026-12-10T00:00:00.000Z' }]);
-    await waitFor(() => expect($('#nv-block .banner.warning')?.textContent).toContain('진행 중인 공통표준 신청이 있습니다'));
-    expect(screen.queryByRole('link', { name: '신청 보기' })).toBeNull();
-    expect(screen.getByRole('button', { name: FIRST }).getAttribute('aria-disabled')).toBe('true');
-    cleanup();
-    open('tda', '/std-common?sel=C-S001', [{ status: 'submitted', round: 9, doc: null }]);
+    // F-1223 — 끝난 문서를 못 보는 사람(tmod)도 서버가 준 open으로 미리 안다
+    for (const who of ['tda', 'tmod']) {
+      open(who, NEW, [{ status: 'submitted', round: 9, doc: null, open: true, submittedAt: '2026-12-10T00:00:00.000Z' }]);
+      await waitFor(() => expect($('#nv-block .banner.warning')?.textContent).toContain('진행 중인 공통표준 신청이 있습니다'));
+      expect(screen.queryByRole('link', { name: '신청 보기' })).toBeNull();
+      expect(screen.getByRole('button', { name: FIRST }).getAttribute('aria-disabled')).toBe('true');
+      cleanup();
+    }
+    open('tda', '/std-common?sel=C-S001', [{ status: 'submitted', round: 9, doc: null, open: true }]);
     await waitFor(() => expect(screen.getByRole('button', { name: /코드값 보완 담기/ }).getAttribute('aria-disabled')).toBe('true'));
     expect(screen.queryByRole('link', { name: '신청 보기' })).toBeNull();
   });
-  it('[TP3604-05] 미리 알 수 없는 사람(tmod)은 올릴 때 서버 409 open으로 — 안내에 번호 · 링크가 없다', async () => {
+  it('[TP3604-05] 목록을 읽은 뒤 시작된 신청은 올릴 때 서버 409 open으로 — 안내에 번호 · 링크가 없다', async () => {
     const { c } = open('tmod', NEW, [{ status: 'submitted', round: 9, doc: null }], { set: (x) => { x.onUpload = { status: 409, body: { code: 'CONFLICT_STATE', message: '업로드하지 않았습니다. 진행 중인 신청이 있습니다. 확인하세요', detail: { reason: 'open', docId: 'REQ-2026-0031' } } }; } });
     await firstOpen();
     await waitFor(() => expect(sentTo(c, 'GET', '/common-batches').length).toBeGreaterThan(0));
@@ -522,16 +525,15 @@ describe('수정 1 — 계정 바뀜 · 앞선 쓰기 실패 · 진행 중 신�
     expect(document.body.textContent).not.toContain('REQ-2026-0031');
     expect(document.querySelector('a[href^="/approvals?doc="]')).toBeNull();
   });
-  it('[TP3604-05] 판정 — 끝난 문서를 볼 수 있는 사람의 doc null은 결재 중, 반영 중이면 누구나, 뒤에 새 신청이 있으면 끝난 것', () => {
-    const old = batch({ id: 'o', status: 'submitted', submittedAt: '2026-12-01T00:00:00.000Z' });
-    expect(openRef([old], true)).toEqual({ doc: null, batch: old });
-    expect(openRef([old], false)).toBeNull();
-    const run = { ...old, apply: { state: 'queued' as const, done: 0, error: null, at: null } };
-    expect(openRef([run], false)).toEqual({ doc: null, batch: run });
-    const newer = batch({ id: 'n', status: 'submitted', submittedAt: '2026-12-05T00:00:00.000Z', doc: { ...DOC, step: 'rejected' } });
-    expect(openRef([old, newer], true)).toBeNull();
-    expect(openRef([{ ...old, apply: DONE }], true)).toBeNull();
-    expect(openRef([{ ...old, doc: DOC }], false)?.doc).toEqual(DOC);
+  it('[TP3604-05] 판정 — 볼 수 없는 문서는 서버가 준 open으로만(F-1223), 볼 수 있으면 문서 단계로', () => {
+    const old = batch({ id: 'o', status: 'submitted', submittedAt: '2026-12-01T00:00:00.000Z', open: false });
+    const open = { ...old, id: 'p', open: true };
+    expect(openRef([open])).toEqual({ doc: null, batch: open });
+    expect(openRef([old])).toBeNull();
+    expect(openRef([old, open])).toEqual({ doc: null, batch: open });
+    expect(openRef([{ ...open, status: 'ready' as const }])).toBeNull();
+    expect(openRef([{ ...old, doc: { ...DOC, step: 'rejected' as const } }])).toBeNull();
+    expect(openRef([{ ...old, doc: DOC }])?.doc).toEqual(DOC);
   });
 });
 

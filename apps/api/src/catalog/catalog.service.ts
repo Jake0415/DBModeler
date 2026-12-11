@@ -8,11 +8,12 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { areaWorkFields } from '../model-versions/area-work.sql.js';
+import { areaBads } from '../outputs/area-bad.js';
 import { loadLogicalTypes } from '../types/type-rows.js';
 import { lockTypeRules } from '../types/types.sql.js';
 import { isModelerCandidate, modelerCandidatesOf } from './modeler-candidates.js';
 import {
-  areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
+  areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaListQuery, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
   parseSystemUpdate, parseTypeMapUpdate, schemaFormatFail, systemCodeOrNull, type ListQuery,
 } from './catalog-input.js';
 
@@ -37,6 +38,8 @@ export interface AreaDto {
   tables: number; ownerName: string | null; reviewStep: WorkReviewStep | null; submittedAt: string | null;
   /** 진행 중 확정 신청 문서 id — review이고 호출자가 그 문서를 볼 수 있을 때만(BH-system-076) */
   reviewDocId?: string;
+  /** 목록을 ?bad=true로 물었을 때만 — 미준수 수(준수율 조회와 같은 값). 볼 수 있는 모델이 없으면 칸 없음 */
+  bad?: number;
   /** areasCreate 201에만 — 만든 직후 이 시스템을 편집할 수 있는 활성 계정이 없음(BH-system-014) */
   noEditor?: boolean;
 }
@@ -356,12 +359,15 @@ export class CatalogService {
 
   async listAreas(actor: Actor, rawCode: string, raw: Record<string, unknown>): Promise<{ items: AreaDto[]; nextCursor: string | null }> {
     const code = await this.systemGate(actor, 'model.view', systemCodeOrNull(rawCode), '업무 영역 조회');
-    const q = parseListQuery(raw);
+    const q = parseAreaListQuery(raw);
     const rows = ((await this.db.select(AREA_COLS).from(AREA).where(and(eq(AREA.systemCode, code), isNull(AREA.deletedAt)))) as AreaRow[])
       .sort((a, b) => byName(a, b) || (a.id < b.id ? -1 : 1));
     // 읽기 칸은 이 쪽(page)에 실리는 영역만 묶어 읽는다
     const pg = page(rows, q, (r) => r.id);
-    return { items: await this.areasOut(this.db, actor, pg.items), nextCursor: pg.nextCursor };
+    const items = await this.areasOut(this.db, actor, pg.items);
+    if (!q.bad) return { items, nextCursor: pg.nextCursor };
+    const bads = await areaBads(this.db, actor, items);
+    return { items: items.map((a) => ({ ...a, ...(bads.has(a.id) ? { bad: bads.get(a.id)! } : {}) })), nextCursor: pg.nextCursor };
   }
 
   async getArea(actor: Actor, rawId: string): Promise<AreaDto> {

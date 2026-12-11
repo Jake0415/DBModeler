@@ -25,7 +25,7 @@ const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t
 const lastToast = () => toasts().at(-1);
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
 const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } });
-const R1 = area({ id: 'r1', name: '공통', systemCode: 'ERP', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1, work: null } });
+const R1 = area({ id: 'r1', name: '공통', systemCode: 'ERP', bad: 7, version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1, work: null } });
 
 async function open(path: string, who = 'tmod', seed: Snapshot = sampleSnapshot()) {
   const mp = useMemoryPort({ seed });
@@ -640,9 +640,9 @@ describe('시스템 전체 ERD', () => {
     expect($('#grid')).toBeNull();
     expect($('#b-grid')!.getAttribute('aria-pressed')).toBe('false');
     await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
-    // 지금 영역 = 작업본 라이브 엔터티 수(sampleSnapshot 3 · TP3024-01) · 다른 영역 = 서버 목록 tables
-    expect(sv.querySelector('[data-area="a1"] .caption')!.textContent).toBe('엔터티 3 · v3 작업 중');
-    expect(sv.querySelector('[data-area="r1"] .caption')!.textContent).toBe('엔터티 0 · 확정');
+    // 지금 영역 = 작업본 라이브 엔터티 수(sampleSnapshot 3 · TP3024-01) · 준수율 막대의 미준수 수, 다른 영역 = 서버 목록 tables · bad
+    expect(sv.querySelector('[data-area="a1"] .caption')!.textContent).toBe(`엔터티 3 · 미준수 ${$('#c-bad')!.textContent} · v3 작업 중`);
+    await waitFor(() => expect(sv.querySelector('[data-area="r1"] .caption')!.textContent).toBe('엔터티 0 · 미준수 7 · 확정'));
     const common = sv.querySelector('.sys-common')!;
     expect(common.textContent).toContain('공통');
     expect(common.textContent).toContain('여러 업무 영역이 함께 쓰는 엔터티');
@@ -668,20 +668,21 @@ describe('시스템 전체 ERD', () => {
     const chips = () => sv.querySelectorAll('[data-area="a1"] .sys-chip').length;
     const n0 = live(o);
     expect(n0).toBe(s.entities.length - 1);
-    expect(cap()).toBe(`엔터티 ${n0} · v3 작업 중`);
+    const bad = () => $('#c-bad')!.textContent;
+    expect(cap()).toBe(`엔터티 ${n0} · 미준수 ${bad()} · v3 작업 중`);
     expect(chips()).toBe(n0);
     // 다른 영역 카드는 서버 목록 그대로
-    expect(sv.querySelector('[data-area="r1"] .caption')!.textContent).toBe('엔터티 0 · 확정');
+    await waitFor(() => expect(sv.querySelector('[data-area="r1"] .caption')!.textContent).toBe('엔터티 0 · 미준수 7 · 확정'));
     act(() => {
       createEntity(o.doc(), { name: '배송', x: 10, y: 10 });
     });
-    await waitFor(() => expect(cap()).toBe(`엔터티 ${n0 + 1} · v3 작업 중`));
+    await waitFor(() => expect(cap()).toBe(`엔터티 ${n0 + 1} · 미준수 ${bad()} · v3 작업 중`));
     expect(chips()).toBe(n0 + 1);
     act(() => {
       deleteEntity(o.doc(), 'e-cust', { by: 'tmod' });
       deleteEntity(o.doc(), 'e-ord', { by: 'tmod' });
     });
-    await waitFor(() => expect(cap()).toBe(`엔터티 ${n0 - 1} · v3 작업 중`));
+    await waitFor(() => expect(cap()).toBe(`엔터티 ${n0 - 1} · 미준수 ${bad()} · v3 작업 중`));
     expect(chips()).toBe(n0 - 1);
   });
   it('[F-665][BH-model-113] ?sys=1로 바로 열어도 시스템 미니맵 · 확대 막대는 처음부터 캔버스(#cv) 안에 한 번만 그린다 — 다시 붙이며 바뀌지 않음', async () => {
@@ -733,7 +734,7 @@ describe('시스템 전체 ERD', () => {
     fireEvent.click($('#b-sys')!);
     const sv = await waitFor(() => $('#sysview')!);
     await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
-    expect(sv.querySelector('[data-area="r1"]')!.textContent).toContain('엔터티 0 · 확정'); // 목업 model.html 2713 — 엔터티 수 · 상태
+    await waitFor(() => expect(sv.querySelector('[data-area="r1"]')!.textContent).toContain('엔터티 0 · 미준수 7 · 확정')); // 목업 model.html 2717 — 엔터티 수 · 미준수 수 · 상태
     // [TP2406c-05] 카드는 겹치지 않는 격자 · 맞춤 = 모든 카드 경계 기준(2장 → 1.2 상한) · 미니맵 사각형 2 + 보이는 범위
     const [c1, c2] = [...sv.querySelectorAll<HTMLElement>('.sys-area')];
     expect([c1!.style.left, c1!.style.top]).toEqual(['60px', '130px']);

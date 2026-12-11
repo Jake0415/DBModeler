@@ -352,7 +352,8 @@ function BatchSum({ d }: { d: ApprovalDetail }) {
         <span>
           업로드 <Link to={`/uploads?sel=${encodeURIComponent(b.id)}`}>{b.no}</Link>
         </span>
-        <span className="caption muted">{b.fileName}</span>
+        <span>기준본 {b.baselineId ?? '없음'}</span>
+        {b.fileName !== null && <span className="caption muted">{b.fileName}</span>}
       </div>
     </div>
   );

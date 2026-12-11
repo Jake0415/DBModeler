@@ -209,6 +209,11 @@ export function parseListQuery(q: Record<string, unknown>): ListQuery {
   }
   return { limit, cursor };
 }
+/** 업무 영역 목록 질의 — bad = 미준수 수도 함께 */
+export function parseAreaListQuery({ bad, ...q }: Record<string, unknown>): ListQuery & { bad: boolean } {
+  if (bad !== undefined && bad !== 'true' && bad !== 'false') throw malformed('bad');
+  return { ...parseListQuery(q), bad: bad === 'true' };
+}
 export const encodeCursor = (key: string) => Buffer.from(JSON.stringify({ k: key }), 'utf8').toString('base64url');
 function decodeCursor(c: string): string {
   try {

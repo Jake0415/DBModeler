@@ -34,6 +34,7 @@ export const CODES_SCHEMAS = {
       total: { type: 'integer', minimum: 1, description: '견준 행 수(반영된 행)' },
       diff: { type: 'integer', minimum: 0, description: '지금 사전과 다른 행 수 — 0이면 왕복 완료' },
       rows: { type: 'array', maxItems: 200, items: { $ref: '#/components/schemas/DictBatchVerifyRow' }, description: '다른 행(파일 순서). 200건까지 — 수는 diff가 전부 센다' },
+      partial: { type: 'boolean', const: true, description: '선택 칸(T-P3-052 · F-1218) — 볼 수 없어 뺀 행이 있을 때만 true(몇 행인지는 싣지 않는다). total · diff는 볼 수 있는 행만 센 수이고, 모두 같아도 왕복 완료로 기록하지 않는다. 볼 수 있는 행이 없으면 409 CONFLICT_STATE detail { reason: noRows, partial: true }' },
       batch: { $ref: '#/components/schemas/DictBatch' },
     },
   },

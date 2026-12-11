@@ -34,12 +34,19 @@ describe('[MS-approvals-2] 엑셀 일괄 문서 — 상세 · 승인 · 보완 �
     const lines = [...$('#batch-sum')!.querySelectorAll('.mline')].map((m) => [...m.children].map((c) => c.textContent));
     expect(lines).toEqual([
       ['112신규', '4변경', '4후보 확정', '0사용 중지'],
-      ['2보류', '8제외', '업로드 UP-2026-0007', '요구사항_용어_1차.xlsx'],
+      ['2보류', '8제외', '업로드 UP-2026-0007', '기준본 없음', '요구사항_용어_1차.xlsx'],
     ]);
     const a = within($('#batch-sum')!).getByRole('link', { name: 'UP-2026-0007' });
     expect(a.getAttribute('href')).toBe(`/uploads?sel=${BATCH.id}`);
     fireEvent.click(a);
     await waitFor(() => expect(loc()).toBe(`/uploads?sel=${BATCH.id}`));
+  });
+
+  it('[BH-approvals-075] 기준본 번호를 보이고, 파일 이름을 받지 못한 사람(null)에게는 이름 자리가 없다', async () => {
+    const D = xdoc({ id: 'REQ-2026-0016', myTurn: true, actions: { ...DECIDE } }, { ...BATCH, fileName: null, baselineId: 'BL-20261116-0905' });
+    await open('/approvals?sel=REQ-2026-0016', 'tda', [{ doc: D, boxes: ['queue'] }]);
+    await waitFor(() => expect($('#batch-sum')).not.toBeNull());
+    expect([...$('#batch-sum')!.querySelectorAll('.mline')[1]!.children].map((c) => c.textContent)).toEqual(['2보류', '8제외', '업로드 UP-2026-0007', '기준본 BL-20261116-0905']);
   });
 
   it('[MS-approvals-2] 바구니 문서(batch 없음 · null)에는 두 줄이 없다', async () => {

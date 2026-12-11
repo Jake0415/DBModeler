@@ -627,7 +627,10 @@ export function ExcelImportPage() {
         verifyIdem.settle(r);
         if (!live()) return;
         if (r.ok) return setEntry({ kind: 'verify', b, v: { st: 'ok', r: r.data } });
-        if (r.status === 409 && r.error.code === 'CONFLICT_STATE') return setEntry({ kind: 'verify', b, v: { st: (r.error.detail as { reason?: string } | undefined)?.reason === 'noRows' ? 'none' : 'notDone' } });
+        if (r.status === 409 && r.error.code === 'CONFLICT_STATE') {
+          const dt = r.error.detail as { reason?: string; partial?: boolean } | undefined;
+          return setEntry({ kind: 'verify', b, v: dt?.reason === 'noRows' ? { st: 'none', partial: dt.partial === true } : { st: 'notDone' } });
+        }
         if (!actorRefused(r)) handleAuthRef.current(r.status, r.error);
         setEntry({ kind: 'verify', b, v: { st: 'fail', text: failureSentence('반영본을 확인하지 못했습니다', r.error) } });
         return;

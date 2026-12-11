@@ -83,7 +83,9 @@ const toPlanRow = (j: DictRowJudgement, s: StoredRow): PlanRow => ({
 const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
   b.status === 'ready' || (b.status === 'submitted' && ['rejected', 'withdrawn'].includes(docs[docs.length - 1]?.step ?? ''));
 
-const notVerified = (b: BatchRow, reason?: string) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}) } });
+const notVerified = (b: BatchRow, reason?: string, hidden = 0) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}), ...partialOf(hidden) } });
+/** 볼 수 없어 뺀 행이 있음(F-1218) — 몇 행인지는 알리지 않는다 */
+const partialOf = (hidden: number): { partial?: true } => (hidden ? { partial: true } : {});
 
 @Injectable()
 export class DictBatchService {
@@ -425,14 +427,14 @@ export class DictBatchService {
       const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
       const { result: r, hidden } = await this.verified(tx, me, rctx, b);
-      if (!r) throw notVerified(b, 'noRows');
+      if (!r) throw notVerified(b, 'noRows', hidden);
       let nb = b;
       // 볼 수 없어 뺀 행이 있으면 모두 같은지 알 수 없다 — 왕복 완료로 적지 않는다
       if (r.diff === 0 && !hidden && !b.roundTripAt) {
         nb = (await tx.update(BT).set({ roundTripAt: new Date() }).where(eq(BT.id, b.id)).returning())[0]!;
         await auditBatch(tx, me, origin, { act: '엑셀 일괄 왕복 확인', target: `${b.no}(${b.fileName})`, why: `${r.total}행 모두 동일 → 왕복 완료` });
       }
-      return { ...r, batch: await batchDto(tx, nb) };
+      return { ...r, ...partialOf(hidden), batch: await batchDto(tx, nb) };
     });
   }
 
@@ -450,9 +452,10 @@ export class DictBatchService {
     const b = await batchFor(this.db, me, id, 'own');
     if (b.kind !== 'code') return body;
     const { result, hidden } = await this.verified(this.db, me, rctx, b);
-    if (!hidden) return body;
-    if (!result) throw notVerified(b, 'noRows');
-    return { ...result, batch: await batchDto(this.db, b) };
+    // 저장한 응답이 행을 빼고 견준 것인데 지금은 다 볼 수 있으면 그것도 다시 견준다
+    if (!hidden && !(body as { partial?: boolean }).partial) return body;
+    if (!result) throw notVerified(b, 'noRows', hidden);
+    return { ...result, ...partialOf(hidden), batch: await batchDto(this.db, b) };
   }
 
   /* ---------- 다시 검증 · 바구니 · 버리기 ---------- */
