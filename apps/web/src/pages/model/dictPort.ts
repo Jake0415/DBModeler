@@ -4,6 +4,7 @@
  * - 용어 → 도메인 상세의 타입 · 길이 · 소수점(용어를 적용할 때 — BH-model-165 · TP2406-07)
  */
 import type { ApiClient, DictSearchItem } from '@neodb/api-client';
+import { domainSecurityOf } from '@neodb/domain';
 
 /**
  * match — 'contains'면 길이와 상관없이 용어명 · 약어 포함 일치(D-085 · 목업 model.html 217 사전 탭), 'name'이면 용어명 포함 일치만
@@ -60,22 +61,35 @@ export interface DomainType {
   type: string | null;
   len: number | null;
   scale: number | null;
+  /** 속성이 상속할 개인정보 구분이 있는 도메인(적용 토스트 — BH-model-165). 없으면 칸도 없다 */
+  personal?: true;
 }
 
 /**
  * 용어의 도메인 타입 — 용어 상세의 연관 도메인 → 도메인 상세(TP2406R1-03).
  * - ok + dt: 도메인 타입 · ok + null: 용어에 연관 도메인이 없음(정상 응답)
  * - ok false: 용어 · 도메인 상세를 읽지 못함(네트워크 · 서버 오류) — 부르는 쪽은 아무것도 바꾸지 않는다
+ * system = 모델의 시스템 — 다른 시스템 전용 도메인의 보안 속성은 상속하지 않는다(privacy/domainSecurity와 같게)
  */
 export type DomainResult = { ok: true; dt: DomainType | null } | { ok: false };
-export async function domainOfTerm(api: ApiClient, term: DictSearchItem): Promise<DomainResult> {
+export async function domainOfTerm(api: ApiClient, term: DictSearchItem, system?: string): Promise<DomainResult> {
   const t = await api.call('dictionaryGetItem', { path: { kind: 'term', id: term.id } }).catch(() => null);
   if (!t || !t.ok) return { ok: false };
   const ref = t.data.relations?.domain;
   if (!ref) return { ok: true, dt: null };
   const d = await api.call('dictionaryGetItem', { path: { kind: 'domain', id: ref.id } }).catch(() => null);
-  const f = d && d.ok ? d.data.domain : null;
-  return f ? { ok: true, dt: { type: logicalOf(f.dataType), len: f.length, scale: f.scale } } : { ok: false };
+  if (!d || !d.ok || !d.data.domain) return { ok: false };
+  const f = d.data.domain;
+  const inherits = d.data.scope !== 'system' || d.data.targetSystem === system;
+  const personal = inherits && !!f.security && domainSecurityOf(f.security).kind !== 'none';
+  return { ok: true, dt: { type: logicalOf(f.dataType), len: f.length, scale: f.scale, ...(personal ? { personal } : {}) } };
+}
+
+/** 용어를 속성에 적용한 토스트(목업 model.html 1716 — 약어 · 개인정보 상속 · FK 안내). FK가 아니면 적용한 타입 */
+export function termAppliedText(t: Pick<DictSearchItem, 'name' | 'abbr'>, d: DomainType | null, isFk: boolean): string {
+  const size = !d || d.len === null ? '' : `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})`;
+  const tail = isFk ? ' · FK라 타입·도메인은 부모를 따릅니다' : d?.type ? ` · ${d.type}${size}` : '';
+  return `‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${d?.personal ? ' · 도메인 보안 속성(개인정보) 상속' : ''}${tail}`;
 }
 /**
  * 결재 중인 엔터티 용어(새 용어 신청 — 아직 사전에 없음)인가(G6F08 BH-model-152 — 목업 1717 t.st !== '사용').

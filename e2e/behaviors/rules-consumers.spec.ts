@@ -3,6 +3,7 @@
 // - 근거: docs/ux/31-inspection-policy-v2.md §5 — 검사 탭 · 승인 재검사는 최신 기준, 신청 때 판을 함께 보인다.
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { approveAll, readyBatch, rowAt, submitApi } from '../fixtures/dict-batch-data';
 import { WORD_HEAD, headerOf, smallXlsx } from '../fixtures/dict-batch-xlsx';
@@ -39,12 +40,14 @@ const pg = async (browser: Browser, id: string) => {
   if (!pages.has(id)) pages.set(id, await pageAs(browser, BASE, id));
   return pages.get(id)!;
 };
-/** DA가 검수 기준을 저장 — 영향 작업이 끝난 뒤 PUT */
+/** DA가 검수 기준을 저장(바뀔 때만) — 영향 작업이 끝난 뒤 PUT. 지금 판 번호를 돌려준다 */
 async function saveRules(fn: (b: Body) => void): Promise<number> {
   const c = await as('tda');
   const cur = await ok<Policy>(await c.get('/api/v1/rule-policy'), '검수 기준');
   const body = structuredClone(cur.body);
   fn(body);
+  // 앞 시험이 이미 저장한 기준이면 다시 저장하지 않는다 — 서버는 같은 본문을 409(same)로 거절한다
+  if (isDeepStrictEqual(body, cur.body)) return cur.ver;
   let imp = await ok<{ id: string; state: string }>(await c.post('/api/v1/rule-policy/impacts', { headers: { 'Idempotency-Key': randomUUID() }, data: { body } }), '영향 시작');
   for (let i = 0; i < 60 && imp.state !== 'done'; i++) {
     expect(imp.state, '영향 작업').not.toBe('failed');

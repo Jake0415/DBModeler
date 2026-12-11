@@ -33,7 +33,7 @@ import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, REF_REFRESH, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
-import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, searchTermsForAttr, type DomainType } from './dictPort';
+import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, searchTermsForAttr, termAppliedText, type DomainType } from './dictPort';
 import { PhysPreviewOn } from './dict/physPreview';
 import { PrivacyContext, useDomainSecurity } from './privacy/domainSecurity';
 import { createDocView, type DocView } from './docView';
@@ -1090,7 +1090,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
           }
           if (o.cand && !t) regCand((aid ?? added)!);
           if (quiet) return changed ? 'written' : 'same';
-          if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${isFk ? ' · FK라 타입·도메인은 부모를 따릅니다' : d?.type ? ` · ${d.type}${d.len !== null ? `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})` : ''}` : ''}`, 'success');
+          if (t) toast(termAppliedText(t, d, isFk), 'success');
           else if (aid === null && !o.cand) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
           if (kids) setTimeout(() => toast(`자식 FK ${kids}개도 ${kidPhys}(으)로 맞췄습니다`, 'info'), 50);
           return 'written';
@@ -1105,7 +1105,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
             run: async (settled) => {
               // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 용어가 없으면 기다리지 않고 그 자리에서 쓴다
               if (t && look.s === 'wait') {
-                const r = await domainOfTerm(api, t);
+                const r = await domainOfTerm(api, t, system.code);
                 look = r.ok ? { s: 'ok', dt: r.dt } : { s: 'fail' };
               }
               if (settled()) return; // 기다리는 사이 화면을 떠나 이미 반영됨 — 닫힌 문서에 다시 쓰지 않는다(TP2406R2-01)
