@@ -69,6 +69,18 @@ describe('작업본 DDL — 마지막 [물리에 반영] 기준', () => {
     expect(fk.find((x) => x.includes('ERP.DEPT') && x.includes('(EMP_NO) REFERENCES'))!.endsWith(';')).toBe(true);
     expect(lines.join('\n')).not.toContain('NEW_T');
   });
+
+  it('[BH-ddl-042] 두 엔터티가 같은 속성 id를 쓰면 기본값은 제 컬럼에만 — 작업본 · 확정본(judgedModel) · 반영본(physicalModel) 모두', () => {
+    const m = modelOfBody({ entities: [
+      ent('e1', '가', 'T_A', [at('x', '값', 'C_A', { defaultValue: "'A'" })]), ent('e2', '나', 'T_B', [at('x', '값', 'C_B', { defaultValue: "'B'" })]), ent('e3', '다', 'T_C', [at('x', '값', 'C_C')]),
+    ], relations: [] });
+    for (const x of [m, physicalModel(m, m).model]) {
+      const t = draw(judgedModel(x)).text;
+      expect(t).toMatch(/C_A +\S+ DEFAULT 'A'/);
+      expect(t).toMatch(/C_B +\S+ DEFAULT 'B'/);
+      expect(t).not.toMatch(/C_C +\S+ DEFAULT/);
+    }
+  });
 });
 
 const T = (id: string, abbr: string, status: StdAlignTerm['status'] = 'active'): StdAlignTerm => ({ id, kind: 'entity-term', name: id, abbr, domainId: null, ver: 1, status });

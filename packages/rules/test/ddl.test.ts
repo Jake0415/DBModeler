@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DBMS_LIST, type Dbms } from '@neodb/domain';
+import { DBMS_LIST, DEFAULT_NAMING_TEMPLATE, type Dbms } from '@neodb/domain';
 import { ddl, provenanceLine, type DdlInput } from '../src/index.js';
 import { A, E, HEADER, base, input, model } from './fixtures/ddl/model.js';
 
@@ -132,6 +132,45 @@ describe('결정성 · 입력 순서 · 제외', () => {
     expect(r.text).toContain('  bad name            VARCHAR2(10) -- 오류: 물리명 없음·무효');
     expect(r.text).toContain('  -- PK 없음\n);');
     expect(r.lines.find((l) => l.text.includes('-- 오류:'))!.kind).toBe('error');
+  });
+
+  it('[OUT-R02][BH-ddl-010] 두 엔터티가 같은 속성 id를 쓰면 기본값은 각 속성의 defaultValue — CREATE · ALTER 모두 서로 섞이지 않는다', () => {
+    const at = (phys: string, defaultValue?: string) => ({ ...A('x1', '값', phys, 'V', 10), ...(defaultValue === undefined ? {} : { defaultValue }) });
+    const m = (a?: string, b?: string) => ({ entities: [E('e1', '가', 'T_A', [at('C_A', a)]), E('e2', '나', 'T_B', [at('C_B', b)]), E('e3', '다', 'T_C', [at('C_C')])], relations: [] });
+    for (const d of DBMS_LIST) {
+      const t = ddl(input(d, { model: m("'A'", "'B'") })).text;
+      expect(t).toMatch(/C_A +\S+ DEFAULT 'A'/);
+      expect(t).toMatch(/C_B +\S+ DEFAULT 'B'/);
+      expect(t).not.toMatch(/C_C +\S+ DEFAULT/);
+    }
+    const alter = stmts(ddl(input('Oracle', { model: m("'A'", "'Z'"), base: m("'A'", "'B'"), opts: { preset: 'alter', comments: true, fk: true, scope: 'area' } })));
+    expect(alter).toEqual(["ALTER TABLE ERP.T_B MODIFY (C_B DEFAULT 'Z');"]);
+  });
+
+  it('[OUT-R02][BH-ddl-010] UK 이름이 PK 이름(대소문자 무시 · 다른 테이블 것도)과 겹치면 다음 번호, 겹치지 않는 UK는 그대로', () => {
+    const cons = (uks: string[][], pk: string) => {
+      const m = model();
+      m.entities = [
+        E('e1', '가', 'T_A', [A('k1', '번호', 'NO', 'N', 5, { pk: true }), A('k2', '이름', 'NM', 'V', 10), A('k3', '코드', 'CD', 'V', 10)]),
+        E('e2', '나', 'T_A_X', [A('k9', '번호', 'NO', 'N', 5, { pk: true })]),
+      ];
+      m.relations = [];
+      m.extra = { entities: { e1: { uks } } };
+      return [...ddl(input('Oracle', { model: m, naming: { ...DEFAULT_NAMING_TEMPLATE, pk } })).text.matchAll(/CONSTRAINT (\S+) (PRIMARY KEY|UNIQUE)/g)].map((x) => x[1]);
+    };
+    expect(cons([['k2']], '%(TableName)_UK1')).toEqual(['T_A_UK1', 'T_A_UK2', 'T_A_X_UK1']);
+    expect(cons([['k2'], ['k3']], '%(TableName)_uk1')).toEqual(['T_A_uk1', 'T_A_UK3', 'T_A_UK2', 'T_A_X_uk1']);
+    expect(cons([['k2'], ['k3']], '%(TableName)_PK')).toEqual(['T_A_PK', 'T_A_UK1', 'T_A_UK2', 'T_A_X_PK']);
+  });
+
+  it('[OUT-R02][BH-ddl-010] 다른 테이블의 PK 이름 · UK 이름과도 겹치지 않는다', () => {
+    const m = model();
+    m.entities = [E('e1', '가', 'T_A', [A('k1', '이름', 'NM', 'V', 10)]), E('e2', '나', 'T_A_UK1', [A('k9', '번호', 'NO', 'N', 5, { pk: true })])];
+    m.relations = [];
+    m.extra = { entities: { e1: { uks: [['k1']] } } };
+    const t = ddl(input('Oracle', { model: m, naming: { ...DEFAULT_NAMING_TEMPLATE, pk: '%(TableName)' } })).text;
+    expect(t).toContain('CONSTRAINT T_A_UK1 PRIMARY KEY');
+    expect(t).toContain('CONSTRAINT T_A_UK2 UNIQUE (NM)');
   });
 });
 

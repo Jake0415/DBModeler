@@ -419,7 +419,7 @@ export type ExportStatus = (typeof EXPORT_STATUSES)[number];
  * DDL 렌더러 판(§13.7) — 같은 확정본 · 같은 타입 규칙 판 · 같은 명명 템플릿 판 · 같은 렌더러 판이면 같은 결과.
  * @neodb/rules ddl()의 출력이 바뀌면(골든 파일 갱신) 올린다.
  */
-export const DDL_RENDERER_VER = 1;
+export const DDL_RENDERER_VER = 2;
 
 /** 반려 · 회수 사본의 단계 이름(머리 주석 ‘<단계> 제출 사본’ — 목업 STEP_NAME) */
 export const DDL_ENDED_STEP_NAME = { rejected: '반려됨', withdrawn: '회수됨' } as const;

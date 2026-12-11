@@ -143,7 +143,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect(v.body.basis).toEqual({ kind: 'confirmed', ver: 1, docId: 'AP-A1', snapshotHash: `sha256:${HASH.a1}`, official: true });
     expect(v.body.basis).toHaveProperty('snapshotHash', expect.stringMatching(SNAP_HASH_LABEL_RE));
     // typeRulesVer = 실제 적용한 판(TP2702-06) — 시스템을 만들면 타입 매핑 행이 rev 1로 생긴다(사본 행 type_rules_ver 0과 다름)
-    expect(v.body.provenance).toEqual({ snapshotHash: `sha256:${HASH.a1}`, typeRulesVer: 1, namingTemplate: { id: 'default', ver: 1 }, rendererVer: 1 });
+    expect(v.body.provenance).toEqual({ snapshotHash: `sha256:${HASH.a1}`, typeRulesVer: 1, namingTemplate: { id: 'default', ver: 1 }, rendererVer: 2 });
     expect(v.body.fileName).toBe('ERP_주문관리_v1.sql');
     const sqlText = v.body.sql as string;
     expect(sqlText).toContain(`-- 공식 DDL · 기준 v1 확정본 · 결재 AP-A1 · 스냅숏 sha256:${HASH.a1}`);

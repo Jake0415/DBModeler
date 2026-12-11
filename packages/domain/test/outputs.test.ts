@@ -34,7 +34,7 @@ describe('outputs 상수(T-P2-701)', () => {
     expect(STD_STATUSES).toEqual(['ok', 'ex', 'req', 'comb', 'unreg', 'na']);
     expect(STD_COMPLIANT).toEqual(['ok', 'ex', 'req']);
     expect(EXPORT_KINDS).toEqual(['ddl', 'table_def', 'compliance', 'term_usage', 'pii_cols', 'erd', 'model_review', 'change_log']);
-    expect(Number.isInteger(DDL_RENDERER_VER) && DDL_RENDERER_VER >= 1).toBe(true);
+    expect(DDL_RENDERER_VER).toBe(2);
   });
 
   it('[OUT-R02] 내려받기 파일 이름 <스키마>_<영역>_v<버전>(_REVIEW)(_ALTER).sql', () => {
