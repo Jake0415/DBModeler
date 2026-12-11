@@ -22,6 +22,15 @@ export interface DomainTypes {
   pg: (ab: string, len: string, scale: string) => string;
 }
 
+/** 선택지 순서 — 기본 타입은 목업 차례(app.js TYPES0 = DEFAULT_LOGICAL_TYPES), 나머지는 받은 차례로 뒤에. 서버 목록은 축약명 순이다 */
+export function typeOrder<T extends { ab: string }>(list: readonly T[]): T[] {
+  const at = (t: T) => {
+    const i = DEFAULT_LOGICAL_TYPES.findIndex((x) => x.ab === t.ab);
+    return i < 0 ? DEFAULT_LOGICAL_TYPES.length : i;
+  };
+  return [...list].sort((a, b) => at(a) - at(b));
+}
+
 /** known = 신청 검사 문맥의 타입 — 목록을 못 읽었을 때도 사용 중지된 타입을 알아본다 */
 export function useDomainTypes(on: boolean, known?: CheckCtx['types']): DomainTypes {
   const list = useTypes(on).data;
@@ -29,7 +38,7 @@ export function useDomainTypes(on: boolean, known?: CheckCtx['types']): DomainTy
   const map = useTypeMap(on ? (cur?.code ?? null) : null).data;
   return useMemo(() => {
     const read = list?.items.map(logicalOf);
-    const base = read ?? DEFAULT_LOGICAL_TYPES;
+    const base = typeOrder(read ?? DEFAULT_LOGICAL_TYPES);
     const more = (known ?? [])
       .filter((k) => !base.some((t) => t.ab === k.ab))
       .map((k): LogicalType => ({ ab: k.ab, name: k.n, arg: k.arg as LogicalType['arg'], kind: 'add', scope: k.scope ?? TYPE_SCOPE_COMMON, status: k.active === false ? '중지' : '사용' }));

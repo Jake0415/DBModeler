@@ -9,6 +9,7 @@
  * 3. 오래된 문서는 보지 않는다: 끝난 문서는 끝난 지 RESTORE_DAYS일 안만(처음 쓰는 계정이 옛 반려를 한꺼번에 받지 않게).
  * 4. 같은 항목이 이미 바구니에 있으면(결재자 = 신청자 본인이 결재함에서 돌려보냄 · ?redo) 바구니 규칙(addRows)이 합친다 — 새로 담은 수만 알린다.
  * 5. 바구니 저장이 실패하면(용량) 담았다고 표시하지 않는다(다음에 다시 시도).
+ * 6. 표지는 이 브라우저에만 있다 — 다른 브라우저에서 이미 다시 신청한 항목(더 나중에 올린 내 문서에 같은 항목 · 회수 제외)은 담지 않고 표지만 남긴다(T-P3-049).
  */
 import { useEffect } from 'react';
 import type { ApprovalDetail, ApprovalItem, ApprovalSummary } from '@neodb/api-client';
@@ -68,23 +69,59 @@ export function rejectedToReturn(d: Pick<ApprovalDetail, 'step' | 'items' | 'his
   return { items, why };
 }
 
-/** 한 번 돌기 — 담은 행 수 · 그 문서 번호. 계정이 바뀌었거나(alive false) 중간에 실패하면 그때까지 담은 것만 표지에 남긴다 */
+/** 이 문서보다 나중에 올린 내 사전 문서(회수 제외) — 먼저 올린 것부터 */
+export function laterDocs(list: readonly ApprovalSummary[], uid: string, d: Pick<ApprovalSummary, 'createdAt'>): ApprovalSummary[] {
+  const at = Date.parse(d.createdAt);
+  return list
+    .filter((x) => x.type === 'dict' && x.req === uid && x.step !== 'withdrawn' && Date.parse(x.createdAt) > at)
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+/** 같은 항목 — 종류 + 항목 ID, 신규는 종류 + 이름 */
+const itemId = (it: ApprovalItem) => JSON.stringify(it.op === 'add' || !it.itemId ? [it.kind, 'add', it.name] : [it.kind, 'id', it.itemId]);
+
+/** 한 번 돌기 —담은 행 수 · 그 문서 번호. 계정이 바뀌었거나(alive false) 중간에 실패하면 그때까지 담은 것만 표지에 남긴다 */
 export async function restoreOnce(api: ReturnType<typeof useApi>, uid: string, s: Storage, now: Date, alive: () => boolean): Promise<{ n: number; ids: string[] }> {
   const L = await api.call('approvalsList', { query: { box: 'mine', type: 'dict', limit: 200 } });
   if (!L.ok || !alive()) return { n: 0, ids: [] };
   const seen = readRestored(s, uid);
   let n = 0;
   const ids: string[] = [];
+  // 상세는 문서마다 한 번만 읽는다(나중 문서 확인과 같이 씀)
+  const read = new Map<string, ApprovalDetail>();
+  const get = async (id: string): Promise<ApprovalDetail | null> => {
+    const had = read.get(id);
+    if (had) return had;
+    const r = await api.call('approvalsGet', { path: { id } });
+    if (!r.ok) return null;
+    read.set(id, r.data);
+    return r.data;
+  };
   for (const sum of restoreCandidates(L.data.items, uid, seen, now)) {
-    const r = await api.call('approvalsGet', { path: { id: sum.id } });
+    const d = await get(sum.id);
     if (!alive()) break;
-    if (!r.ok) continue;
+    if (!d) continue;
     const done = seen[sum.id]?.keys ?? [];
-    const { items, why } = rejectedToReturn(r.data, done);
-    if (items.length) {
+    const { items, why } = rejectedToReturn(d, done);
+    // 규칙 6 — 더 나중 내 문서에 다시 올린 항목은 뺀다(남은 항목이 없으면 더 읽지 않는다)
+    let back = items;
+    let failed = false;
+    for (const l of laterDocs(L.data.items, uid, sum)) {
+      if (!back.length) break;
+      const ld = await get(l.id);
+      if (!ld) {
+        failed = true;
+        break;
+      }
+      const again = new Set(ld.items.map(itemId));
+      back = back.filter((it) => !again.has(itemId(it)));
+    }
+    if (!alive()) break;
+    // 다시 올렸는지 모르면 담지 않는다 — 표지도 남기지 않아 다음에 다시 본다
+    if (failed) continue;
+    if (back.length) {
       let added = 0;
       const out = updateBasketNow(uid, (cur) => {
-        const a = addRows(cur, redoRows(items, why, r.data.id));
+        const a = addRows(cur, redoRows(back, why, d.id));
         added = a.added;
         return a.basket;
       });
@@ -93,10 +130,10 @@ export async function restoreOnce(api: ReturnType<typeof useApi>, uid: string, s
       if (saved.at !== out.at) continue;
       if (added) {
         n += added;
-        ids.push(r.data.id);
+        ids.push(d.id);
       }
     }
-    seen[sum.id] = { rev: r.data.rev, keys: [...done, ...items.map((it) => it.key)] };
+    seen[sum.id] = { rev: d.rev,keys: [...done, ...items.map((it) => it.key)] };
     writeRestored(s, uid, seen);
   }
   return { n, ids };
