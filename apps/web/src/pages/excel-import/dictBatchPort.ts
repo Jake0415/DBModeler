@@ -6,7 +6,7 @@
  */
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import type { DictBatchKind, DictBatchMode } from '@neodb/domain';
-import type { DictBatch, DictBatchDetail, DictBatchFixes, DictBatchFixResult, DictBatchPage, DictBatchPlan, DictBatchRowPage, DictBatchSubmit, DictBatchSubmitResult } from './types';
+import type { DictBatch, DictBatchDetail, DictBatchFixes, DictBatchFixResult, DictBatchPage, DictBatchPlan, DictBatchRowPage, DictBatchSubmit, DictBatchSubmitResult, DictBatchVerifyResult } from './types';
 
 const BASE = '/api/v1/dict-batches';
 
@@ -70,6 +70,10 @@ export function dictBatchPort(api: ApiClient) {
     /** POST /dict-batches/{id}/submit(201) — 엑셀 일괄 결재 문서를 만든다. token = plan의 token(다르면 409 DICT_BATCH_CHANGED) */
     submit(id: string, rev: number, body: DictBatchSubmit, idempotencyKey: string): Promise<ApiResult<DictBatchSubmitResult>> {
       return api.request<DictBatchSubmitResult>('POST', `${BASE}/{id}/submit`, { path: { id }, ifMatch: rev, body, idempotencyKey });
+    },
+    /** POST /dict-batches/{id}/verify — 반영본 확인(왕복 완료). 사전 · rev를 바꾸지 않아 If-Match가 없다(T-P3-901) */
+    verify(id: string, idempotencyKey: string): Promise<ApiResult<DictBatchVerifyResult>> {
+      return api.request<DictBatchVerifyResult>('POST', `${BASE}/{id}/verify`, { path: { id }, idempotencyKey });
     },
     /** POST /dict-batches/{id}/revalidate(202) — 현재 기준으로 다시 검증(고친 값 유지) */
     revalidate(id: string, rev: number, idempotencyKey: string): Promise<ApiResult<DictBatch>> {

@@ -261,6 +261,26 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
     }
   });
 
+  it('[R-28][T-P3-902] 컬럼이 다른 시스템 전용 코드 그룹에 이어져 있어도 분석 · 미리보기는 같고 그 코드는 나오지 않는다', async () => {
+    const see = async () => {
+      const { rows, domains, suggest } = await ok('tmod', eHr);
+      const p = await std('tmod', 'preview', { picks: [{ itemId: 'a6', kind: 'attr', action: 'apply_term', termId: 'T-1' }] }, 'wizard');
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      return { rows, domains, suggest, changes: p.body.changes, summary: p.body.summary };
+    };
+    const before = await see();
+    await pg.owner.db.insert(schema.codes).values({ id: 'CG-X', src: 'org', name: '비밀코드', chosung: '', domainId: 'D-X', ...ONLY_RQ } as never);
+    await edit(eHr, (d) => { for (const a of ['a2', 'a6', 'a7']) attrsOf(d, 'e1')!.get(a)!.set('codeId', 'CG-X'); });
+    try {
+      const after = await see();
+      expect(after).toEqual(before);
+      expect(JSON.stringify(after)).not.toMatch(/CG-X|비밀코드/);
+    } finally {
+      await edit(eHr, (d) => { for (const a of ['a2', 'a6', 'a7']) attrsOf(d, 'e1')!.get(a)!.delete('codeId'); });
+      await pg.owner.db.delete(schema.codes).where(eq(schema.codes.id, 'CG-X'));
+    }
+  });
+
   it('신청 중 — 볼 수 있는 문서만 번호를 준다. 물리명 기준에서는 볼 수 없는 신청의 이름도 나오지 않는다', async () => {
     const mine = await ok('tda', eHr);
     expect(rowOf(mine, 'a3').alts[0]!.parts[0]).toMatchObject({ w: '거래', kind: 'pending', doc: 'DOC-P' });

@@ -3,6 +3,8 @@
  * 값은 dictionaryGetItem 응답 그대로 글자로만 그린다. 연관 탭의 행은 dictionaryGetRelated(Related.tsx)가 그린다.
  */
 import type { DictItemDetail } from '@neodb/api-client';
+import { ENCRYPT_KIND_NAME, PRIVACY_KIND_NAME, domainSecurityOf } from '@neodb/domain';
+import { BASIS_LABEL } from './request/change';
 
 const dash = (s: string | null | undefined) => (s && s.trim() ? s : '—');
 
@@ -28,6 +30,13 @@ export function kvRows(d: DictItemDetail): Array<{ k: string; v: string; mono: b
     { k: '도메인 / 형식', v: domainCell(d), mono: true },
   ];
   if (allowed) rows.push({ k: '허용 값', v: allowed, mono: true });
+  // 도메인 보안 속성(T-P3-803) — 암호화는 사전에 적힌 방법 그대로
+  if (d.domain?.security) {
+    const s = domainSecurityOf(d.domain.security);
+    const parts = [s.kind === 'none' ? '' : PRIVACY_KIND_NAME[s.kind], s.enc === 'none' ? '' : `${s.kind === 'none' ? '암호화 ' : ''}${s.method ?? ENCRYPT_KIND_NAME[s.enc]}`];
+    rows.push({ k: '보안 속성', v: parts.filter(Boolean).join(' · ') || PRIVACY_KIND_NAME.none, mono: false });
+    if (s.basis) rows.push({ k: BASIS_LABEL, v: s.basis, mono: false });
+  }
   rows.push(
     { k: '이음동의어', v: dash(d.synonyms.join(', ')), mono: false },
     { k: '금칙어', v: dash(d.forbidden.join(', ')), mono: false },

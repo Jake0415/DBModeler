@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "e3a0a322a7f40eefdebd58f91d4cc837caab639fbbbaaa12539b397980ef98b9",
+ "inputsHash": "4b447977b02d78c70c8e8821ed8fc3b79a8002be2783bb8f7233bc8d08d7413a",
  "rows": [
   {
    "id": "DG-R01",
@@ -54324,7 +54324,7 @@
   {
    "id": "BH-uploads-018",
    "kind": "BH",
-   "title": "상세 패널 · 볼 권한 없는 다른 사람의 묶음 ID로 열기 → 내용 없이 ‘다른 사람이 올린 업로드입니다 — 올린 사람과 DA만 볼 수 있습니다.’",
+   "title": "상세 패널 · 볼 권한 없는 다른 사람의 묶음 ID로 열기 → 내용 없이 ‘{ID} 업로드를 찾을 수 없습니다. 다른 사람이 올린 업로드는 올린 사람과 DA만 볼 수 있습니다.’ — 없는 번호와 같은 문구(있는지 알리지 않음, T-P3-045)",
    "screen": "uploads.html",
    "roles": "excel.viewall 없음",
    "refs": [

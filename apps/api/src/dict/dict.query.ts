@@ -58,6 +58,22 @@ function one(raw: Record<string, unknown>, key: string): string | undefined {
  */
 export const keepWords = (q: string): string => q.split(' ').slice(0, SEARCH_WORDS_MAX).join(' ');
 
+/** 컬럼 코드 그룹 후보 질의(T-P3-902 — 조각 dictionaryListCodeGroups). 칸 · 길이가 틀리면 400 VALIDATION_FORMAT(field = 칸) */
+export function parseCodeGroupsQuery(raw: Record<string, unknown>): { system: string; domain?: string; term?: string; q?: string } {
+  const bad = (k: string) => new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION_FORMAT', '목록을 불러오지 않았습니다. 요청 형식이 맞지 않습니다. 조건을 고쳐 다시 불러오세요', k);
+  const max = { system: 64, domain: 128, term: 128, q: 100 } as const;
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(raw)) if (!(k in max)) throw bad(k);
+  for (const [k, n] of Object.entries(max)) {
+    const v = raw[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'string' || [...v].length > n || v.includes(String.fromCharCode(0))) throw bad(k);
+    if (v.trim()) out[k] = v.trim();
+  }
+  if (!out.system) throw bad('system');
+  return out as { system: string };
+}
+
 /** 검색 질의(문자열) → 계획. 틀리면 400(VALIDATION_FORMAT · VALIDATION_MALFORMED + field). 05 계약 dictionarySearchItems */
 export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery {
   const n = normalizeSearchQuery(one(raw, 'q'));

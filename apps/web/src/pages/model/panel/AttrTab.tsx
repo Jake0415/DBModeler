@@ -22,12 +22,15 @@ import { useTypeMap } from '../../system/useCatalog';
 import { ExceptionDialog } from '../../model-confirm/ExceptionDialog';
 import { recordException } from '../../model-confirm/checkWrites';
 import * as ed from '../edits';
+import { AttrCode } from '../code/AttrCode';
 import { normalizeDefault, parseLength } from '../modelRules';
 import { physTypeOf } from '../phys/physView';
 import { hooks, type ModelCtx } from '../registry';
 import { logicalOf } from '../dictPort';
 import { wizardHref } from '../dict/dictModel';
 import { stdUrl, useEntityJudge } from '../../standardize/pn33';
+import { AttrLock } from '../privacy/privacyView';
+import { AttrSecLine } from '../privacy/AttrSecLine';
 import type { StdAlignRow } from '../../standardize/port';
 
 const jr = (w: string, p: '을/를' | '이/가' | '은/는') => josa(w, p).slice(w.length);
@@ -103,12 +106,13 @@ export function stdSentence(a: AttrSnap, s: string | undefined): string {
   }
 }
 
-/** 물리 타입 글자(예 VARCHAR2(100)) — 매핑이 없으면 null */
-function physFull(a: AttrSnap, map: SystemTypeMap | null | undefined): string | null {
+/** 물리 타입 글자(예 VARCHAR2(100))와 범위 경고 — 매핑이 없으면 null */
+function physOfAttr(a: AttrSnap, map: SystemTypeMap | null | undefined): { full: string; warn: string } | null {
   if (!map) return null;
   const t = physTypeOf(a, { dbms: map.dbms, naming: {} as never, map });
-  return t.missing ? null : t.full;
+  return t.missing ? null : t;
 }
+const physFull = (a: AttrSnap, map: SystemTypeMap | null | undefined): string | null => physOfAttr(a, map)?.full ?? null;
 
 const LockIcon = () => (
   <svg className="lock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -344,7 +348,7 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
                 </td>
                 <td className="ag-n">
                   <span className={isFk ? 'fkm' : ''}>{L ? a.name : a.phys}</span>
-                  {isFk && <span className="faint"> (FK)</span>}
+                  {isFk && <span className="faint"> (FK)</span>} <AttrLock a={a} />
                   {a.cand && <span className="caption muted"> · 후보</span>}
                   <span className="s2">{L ? a.phys : `${a.name} · ${physFull(a, tmap) ?? a.type ?? ''}`}</span>
                 </td>
@@ -492,6 +496,8 @@ function AttrDetail(p: {
   const ld = domLock(a, p.isFk, p.s);
   const L = ctx.layout !== 'P';
   const xt = a.type ? p.types.find((t) => t.ab === a.type && t.kind !== 'std') : undefined;
+  /** 길이 칸 이름 — 인자가 초 아래 자릿수(f)인 표준 외 타입은 다르다(BH-model-279 · 목업 1071) */
+  const lenLabel = xt?.arg === 'f' ? '초 아래 자릿수' : '길이';
   const saveLen = (f: 'len' | 'scale', raw: string, reset: () => void) => {
     const r = parseLength(raw);
     if (!r.ok) {
@@ -500,8 +506,10 @@ function AttrDetail(p: {
     }
     if (r.value === a[f] || !ctx.actions.guard()) return;
     ed.setAttr(ctx.doc, e.id, a.id, { [f]: r.value });
-    const phys = physFull({ ...a, [f]: r.value }, p.tmap) ?? a.type ?? '';
-    p.onLive(`${f === 'len' ? '길이' : '소수점'} ${r.value ?? '없음'} · ${phys}`);
+    const t = physOfAttr({ ...a, [f]: r.value }, p.tmap);
+    // 범위 경고(‘DBMS 상한 4000(으)로 줄임’ 등) — 화면 읽기에도 알림에도(BH-model-281 · 목업 model.html 1104)
+    p.onLive(`${f === 'scale' ? '소수점' : lenLabel} ${r.value ?? '없음'} · ${t?.full ?? a.type ?? ''}${t?.warn ? ` · ${t.warn}` : ''}`);
+    if (t?.warn && (xt || r.value !== null)) ctx.actions.toast(t.warn, 'info');
   };
   const saveDef = (raw: string) => {
     const r = normalizeDefault(raw, a.type);
@@ -627,6 +635,7 @@ function AttrDetail(p: {
             <dd>{parents.length ? parents.map((n) => `${n}에서 받은 FK`).join(', ') : <span className="faint">연결된 관계 없음</span>}</dd>
           </>
         )}
+        <AttrSecLine a={a} />
         {ro && a.desc && (
           <>
             <dt>정의</dt>
@@ -667,7 +676,7 @@ function AttrDetail(p: {
                         .map((t) => (
                           <option key={t.ab} value={`@${t.ab}`}>
                             {t.ab} · {t.name}
-                            {t.kind === 'dbms' ? ` (${t.dbms ?? 'DBMS'} 전용)` : t.scope && t.scope !== '공통' ? ' (시스템 전용)' : ' (DBMS 전용)'}
+                            {t.kind === 'dbms' ? ` (${t.dbms ?? 'DBMS'} 전용)` : t.scope && t.scope !== '공통' ? ' (시스템 전용)' : ''}
                           </option>
                         ))}
                     </optgroup>
@@ -702,7 +711,7 @@ function AttrDetail(p: {
           {(!xt || !!xt.arg) && (
             <div className="flex u-gap-8 u-mt-4">
               <label className="caption" htmlFor="ag-len">
-                길이
+                {lenLabel}
               </label>
               <input className="input mono u-w-130" id="ag-len" value={len} onChange={(ev) => setLen(ev.target.value)} onBlur={() => saveLen('len', len, () => setLen(a.len === null ? '' : String(a.len)))} onKeyDown={(ev) => ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()} />
               {!xt && (
@@ -774,6 +783,7 @@ function AttrDetail(p: {
           </div>
         </>
       )}
+      <AttrCode ctx={ctx} e={e} a={a} ro={ro} />
       {exOpen && <ExceptionDialog target={{ entityId: e.id, entityName: e.name, attrName: a.name }} onClose={() => setExOpen(false)} onSave={saveEx} />}
     </div>
   );

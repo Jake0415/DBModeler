@@ -5,9 +5,10 @@ import {
 } from '@neodb/domain';
 import {
   complianceJudgeByEnt, complianceOf, judgeDictNames, judgeDictOf, modelCheck, modelDiffCount, stdJudge, stdJudgeMap,
-  type DdlExtra, type DomainSecurityLookup, type JudgeDictInput, type ModelCheckModel, type ModelCheckResult, type StdJudgeRow,
+  type CodeGroupLookup, type DdlExtra, type DomainSecurityLookup, type JudgeDictInput, type ModelCheckModel, type ModelCheckResult, type StdJudgeRow,
 } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
+import { loadCodeLookup } from '../dict/code-groups.js';
 import { loadDomainSecurity } from '../dict/domain-security.js';
 import { modelOfBody } from '../outputs/basis.js';
 import { isPhysBasis, toDdlExtra } from '@neodb/model-doc';
@@ -76,23 +77,25 @@ export interface ModelCheckRun { result: ModelCheckResult; rows: StdJudgeRow[]; 
 /**
  * 재검사 한 번 — 사전을 읽지 못하면(오류) 표준 판정 없이(judge null → stdJudged false) 결과를 돌려준다. 막을지는 부르는 쪽(신청: 503 · 승인: 재검사 실패).
  * editing false(신청 · 승인 — sync 항목은 block).
- * areaId(T-P3-804) — 개인정보 검사(privEnc · privDirect)에 쓸 도메인 보안 값의 범위. 빠뜨리면 신청 · 조회 · 승인의 결과가 달라지므로 필수다.
+ * areaId(T-P3-804 · 902) — 개인정보 검사(privEnc · privDirect)의 도메인 보안 값과 코드 그룹 검사(codeDom · codeGone)의 사전 범위. 빠뜨리면 신청 · 조회 · 승인의 결과가 달라지므로 필수다.
  */
 export async function runModelCheck(db: Q, model: ModelCheckModel, policy: CheckPolicy, dbms: Dbms | undefined, o: { areaId: string; savepoint?: boolean; phys?: ModelCheckModel | null }): Promise<ModelCheckRun> {
   let rows: StdJudgeRow[] = [];
   let judged = false;
   let privacy: DomainSecurityLookup | null = null;
+  let codes: CodeGroupLookup | null = null;
   try {
     // savepoint — 바깥 트랜잭션 안에서 부를 때(승인 재검사): 문장 오류가 트랜잭션 전체를 실패 상태로 두지 않게 세이브포인트로 되돌린다(TP2602-04)
-    const load = async (q: Q) => ({ ...(await loadStdJudgeInput(q, model)), look: await loadDomainSecurity(q, o.areaId) });
-    const { dict, docs, look } = o.savepoint ? await (db as DbTx).transaction(load) : await load(db);
+    const load = async (q: Q) => ({ ...(await loadStdJudgeInput(q, model)), look: await loadDomainSecurity(q, o.areaId), codeLook: await loadCodeLookup(q, o.areaId, model) });
+    const { dict, docs, look, codeLook } = o.savepoint ? await (db as DbTx).transaction(load) : await load(db);
     privacy = look;
+    codes = codeLook;
     rows = stdJudge(model, dict, { policy, ...(dbms ? { dbms } : {}), docs });
     judged = true;
   } catch {
     judged = false;
   }
-  const result = modelCheck(model, { policy, judge: judged ? stdJudgeMap(rows) : null, phys: o.phys ?? null, privacy, editing: false,...(dbms ? { dbms } : {}) });
+  const result = modelCheck(model, { policy, judge: judged ? stdJudgeMap(rows) : null, phys: o.phys ?? null, privacy, codes, editing: false, ...(dbms ? { dbms } : {}) });
   return { result, rows, policy };
 }
 

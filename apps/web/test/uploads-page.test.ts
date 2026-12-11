@@ -384,7 +384,7 @@ describe('[SC-15] 상세 패널', () => {
   it('[BH-uploads-017] 없는 업로드 번호 — 끝까지 찾아도 없으면 ‘찾을 수 없습니다’(상세 요청 없음)', async () => {
     const s = server(meOf('tmod'));
     renderApp('/uploads?b=UP-2026-0999', s.responder);
-    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('UP-2026-0999 업로드를 찾을 수 없습니다.'));
+    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('UP-2026-0999 업로드를 찾을 수 없습니다. 다른 사람이 올린 업로드는 올린 사람과 DA만 볼 수 있습니다.'));
     expect(s.gets).toEqual([]);
   });
 
@@ -418,7 +418,7 @@ describe('[SC-15] 상세 패널', () => {
   it('[BH-uploads-017][BH-uploads-018] 없는(또는 볼 수 없는 — 서버는 404로 숨김) 업로드 ID → ‘{ID} 업로드를 찾을 수 없습니다.’', async () => {
     const s = server(meOf('tmod'));
     renderApp('/uploads?sel=nope', s.responder);
-    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('nope 업로드를 찾을 수 없습니다.'));
+    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('nope 업로드를 찾을 수 없습니다. 다른 사람이 올린 업로드는 올린 사람과 DA만 볼 수 있습니다.'));
     expect(s.gets).toContain('nope');
     expect(panel().className).toContain('open');
   });
@@ -438,6 +438,26 @@ describe('[SC-15] 상세 패널', () => {
     await waitFor(() => expect(panel().textContent).toContain('검증 뒤 검수 기준 또는 사전이 바뀌었습니다 — [이어서 작업]에서 다시 검증해야 신청할 수 있습니다. 화면에서 고친 값은 유지됩니다.'));
     const b = [...document.querySelectorAll('#ub .badge.b-warning')].find((x) => x.textContent === '재검증 필요')!;
     expect(b.getAttribute('title')).toBe('검증 뒤 검수 기준·사전이 바뀜');
+  });
+
+  it('[BH-uploads-011] 목록 응답의 stale — 상세를 열지 않아도 재검증 필요한 행마다 배지, 아닌 행 · 신청한 행에는 없음', async () => {
+    const stale = { what: 'dict' as const, msg: '사전이 바뀌었습니다' };
+    const items = [draft({ id: 'l1', stale }), draft({ id: 'l2', stale }), draft({ id: 'l3', stale: null }), batch({ id: 'l4', stale })];
+    const s = server(meOf('tmod'), { list: () => ({ status: 200, body: { items, nextCursor: null } }) });
+    renderApp('/uploads', s.responder);
+    await waitFor(() => expect(document.querySelectorAll('#ub tr[data-b]')).toHaveLength(4)); // 불러오는 중 자리 줄은 세지 않는다
+    expect(rows().map((r) => [...r.querySelectorAll('.badge.b-warning')].some((x) => x.textContent === '재검증 필요'))).toEqual([true, true, false, false]);
+    expect(panel()?.textContent ?? '').not.toContain('검증 뒤 검수 기준 또는 사전이 바뀌었습니다');
+  });
+
+  it('[BH-uploads-011] 고른 행은 새로 받은 상세의 stale을 따른다 — 목록이 낡았어도', async () => {
+    const s = server(meOf('tmod'), {
+      list: () => ({ status: 200, body: { items: [draft({ stale: { what: 'dict', msg: 'x' } })], nextCursor: null } }),
+      get: () => ({ status: 200, body: { batch: draft(), headerMap: null, stale: null } }),
+    });
+    renderApp('/uploads?sel=b8-id', s.responder);
+    await waitFor(() => expect(panel()?.textContent ?? '').toContain('단어_2차.xlsx'));
+    await waitFor(() => expect(document.querySelector('#ub')!.textContent).not.toContain('재검증 필요'));
   });
 
   it('[BH-uploads-025][BH-uploads-033] 반려·회수 묶음 — 경고 배너 · 올린 사람에게 [이어서 작업] → /excel-import?resume=', async () => {
@@ -492,7 +512,7 @@ describe('[SC-15] 상세 패널', () => {
   it('[BH-uploads-018] excel.viewall 없는 사람이 실제로 있는 남의 묶음 ID로 열면 — 서버 404 → ‘찾을 수 없습니다’(내용 없음)', async () => {
     const s = server(meOf('tmod'), { list: () => ({ status: 200, body: { items: [batch()], nextCursor: null } }) });
     renderApp('/uploads?sel=b9-id', s.responder);
-    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('b9-id 업로드를 찾을 수 없습니다.'));
+    await waitFor(() => expect(panel().querySelector('.banner.danger')?.textContent).toBe('b9-id 업로드를 찾을 수 없습니다. 다른 사람이 올린 업로드는 올린 사람과 DA만 볼 수 있습니다.'));
     expect(s.gets).toEqual(['b9-id']);
     expect(panel().textContent).not.toContain('남의파일.xlsx');
     expect(panel().textContent).not.toContain('박업무');
@@ -512,7 +532,7 @@ describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => 
     const s = server(meOf('tmod'), {
       list: () => ({ status: 200, body: { items: [held()], nextCursor: null } }),
       get: (id) => (id === ID7 ? { status: 200, body: { batch: held(), headerMap: null, stale: null } } : { status: 200, body: { batch: nb, headerMap: null, stale: null } }),
-      revalidate: () => ({ status: 202, body: nb }),
+      revalidate: () => ({ status: 202, body: { ...nb, holdResult: { ready: 2, waiting: 1 } } }),
     });
     renderApp('/uploads?sel=' + ID7, s.responder);
     await waitFor(() => expect(panel().textContent).toContain('보류 3행 — 앞선 신청이 끝나면 다시 검증해 새 업로드 묶음으로 이어서 신청합니다.'));
@@ -521,7 +541,7 @@ describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => 
     expect(s.posts[0]!.body).toEqual({ holds: true });
     expect(s.posts[0]!.headers.get('if-match')).toBe('3');
     expect(s.posts[0]!.headers.get('idempotency-key')).toBeTruthy();
-    await waitFor(() => expect(toastText()).toContain('보류 3행 다시 검증 — 새 묶음 UP-2026-0011에서 이어서 신청하세요'));
+    await waitFor(() => expect(toastText()).toContain('보류 3행 다시 검증 — 신청 가능 2 · 아직 대기 1. 새 묶음 UP-2026-0011에서 이어서 신청하세요'));
     await waitFor(() => expect(location()).toBe('/uploads?sel=nb-id'));
     fireEvent.click(screen.getByRole('button', { name: '이어서 작업' }));
     await waitFor(() => expect(location()).toBe('/excel-import?resume=nb-id'));

@@ -12,6 +12,7 @@ import { canNow } from '../../session/access';
 import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
+import { BASIS_LABEL, SEC_LABEL, secBeforeText, secShowText, secSides } from '../dictionary/request/change';
 
 /* ---------- 엑셀 일괄 문서(T-P3-101 · 107) ---------- */
 /** 계약 ApprovalBatchRef(approvals.openapi.json) — 엑셀 일괄 문서의 묶음 · 행 숫자. 바구니 문서는 null(칸 없음).
@@ -542,9 +543,10 @@ const FIELD_LABEL: Readonly<Record<string, string>> = {
   targetSystem: '대상 시스템',
   values: '코드값',
   why: '사유',
+  privacyBasis: BASIS_LABEL,
 };
 const PHYS = ['dataType', 'length', 'scale'];
-const SEC = ['personal', 'encrypted', 'encryptMethod'];
+const SEC = ['personal', 'encrypted', 'encryptMethod', 'privacyKind'];
 const fv = (v: unknown): string => {
   if (v == null) return '';
   if (Array.isArray(v)) return v.map((x) => (x && typeof x === 'object' && 'value' in x ? `${String((x as { value: unknown }).value)}${(x as { meaning?: unknown }).meaning ? ` ${String((x as { meaning?: unknown }).meaning)}` : ''}` : String(x))).join(', ');
@@ -554,6 +556,11 @@ const fv = (v: unknown): string => {
 };
 const physText = (a: Record<string, unknown>) => (a.dataType == null && a.length == null ? '' : a.length == null ? fv(a.dataType) : `${fv(a.dataType)}(${fv(a.length)}${a.scale == null ? '' : `,${fv(a.scale)}`})`);
 const secText = (a: Record<string, unknown>) => (!('personal' in a) ? '' : !a.personal ? '없음' : !a.encrypted ? '개인정보' : /단방향/.test(fv(a.encryptMethod)) ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)');
+/** 새 신청의 보안 속성 전후 글 — 신청한 쪽(구분 · 암호화)만 말한다(TP3803-03). 암호화만 바꾼 신청의 ‘없음’은 ‘암호화 없음’으로 */
+function secTexts(b: Record<string, unknown>, a: Record<string, unknown>): readonly [string, string] {
+  const name = (s: string) => (s === '없음' && !secSides(a).kind ? '암호화 없음' : s);
+  return [name(secBeforeText(b, a)), name(secShowText(a))];
+}
 
 /** 변경 항목의 바뀐 칸(칸 이름 · 지금 값 · 바꿀 값) — 물리 타입 · 보안 속성은 한 칸으로 묶는다. 모르는 칸은 키 그대로. groupName = 도메인 그룹 id → 이름(없으면 id 그대로) */
 export function changedFields(it: Pick<ApprovalDetail['items'][number], 'op' | 'kind' | 'before' | 'after'>, groupName?: (id: string) => string): Array<{ label: string; before: string; after: string }> {
@@ -571,7 +578,8 @@ export function changedFields(it: Pick<ApprovalDetail['items'][number], 'op' | '
       if (!phys) put('물리 타입', physText(b), physText(a));
       phys = true;
     } else if (SEC.includes(k)) {
-      if (!sec) put('보안 속성', secText(b), secText(a));
+      // 새 신청(privacyKind — T-P3-803)은 구분 글로, 옛 신청은 예전 글 그대로
+      if (!sec) put(SEC_LABEL, ...('privacyKind' in a || !('personal' in a) ? secTexts(b, a) : ([secText(b), secText(a)] as const)));
       sec = true;
     } else if (k === 'groupId' && groupName) put(FIELD_LABEL.groupId!, b[k] ? groupName(fv(b[k])) : '', a[k] ? groupName(fv(a[k])) : '');
     else put(k === 'name' ? (NAME_LABEL[it.kind] ?? '이름') : (FIELD_LABEL[k] ?? k), fv(b[k]), fv(a[k]));

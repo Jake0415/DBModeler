@@ -72,6 +72,10 @@ export interface DictBatch {
   basketN: number | null;
   roundTripAt: string | null;
   docs: BatchDoc[];
+  /** 재검증 필요 — 목록 응답에만 실린다(상세는 DictBatchDetail.stale) */
+  stale?: { what: string; msg: string } | null;
+  /** 보류 행 다시 검증 응답에만 — 지금 신청할 수 있는 행 · 아직 앞선 신청을 기다리는 행 수 */
+  holdResult?: { ready: number; waiting: number };
 }
 export interface DictBatchPage {
   items: DictBatch[];

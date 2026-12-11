@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type ErrorCode, type ModelCheckGroup, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
@@ -762,7 +762,8 @@ export class ApprovalsService {
         const me = fresh;
         const last = undoTargetOf(hist);
         const later = last && last.whoId === me.id ? await laterDecisionOf(tx, me.id, d.id, last.id) : false;
-        const r = apprUndo(ctx, flow, last, { rev }, me, { now: await dbNow(tx), laterDecision: later });
+        const decided = hist.some((h) => h.who === me.id && (APPR_UNDO_ACTS as readonly string[]).includes(h.act));
+        const r = apprUndo(ctx, flow, last, { rev }, me, { now: await dbNow(tx), laterDecision: later, decided });
         if (!r.ok) throw undoError(r.reason);
         // 잠그기 전에 읽은 문서와 지금이 달라 필요한 업무 잠금을 잡지 않았으면(잠금 사이 결정이 바뀜) 그사이 바뀜 — 순서를 거스르는 늦은 잠금은 하지 않는다
         if (r.effects.includes('model.version_review') && !held.version) throw undoError('UNDO_CHANGED');

@@ -163,6 +163,25 @@ describe('판정 — 목업과 같다', () => {
     expect(of('구분자 -')).toContain('block');
     expect(of('구분자 - · 용어 허용')).toEqual(['warn', 'warn']);
   });
+  // F-1186 — 목업에는 없는 충돌(소수점 기호 × 도메인명 허용 기호). 막는 값은 아래 ‘도메인 이름 검사’가 실제로 domain.name.chars로 걸리는 값과 같다
+  it.each<[string, (b: PolicyBody) => void, Array<'block' | 'warn'>]>([
+    ['기본(,)', () => undefined, []],
+    ['_만 바꿈', (b) => { b.naming.scaleSep = '_'; }, ['block']],
+    ['_ + 도메인명 _ 허용', (b) => { b.naming.scaleSep = '_'; b.fields.domain.name.special = ['_']; }, []],
+    ['_ + 도메인명 모든 기호', (b) => { b.naming.scaleSep = '_'; b.fields.domain.name.special = 'all'; }, []],
+    [', + 도메인명 기호 없음', (b) => { b.fields.domain.name.special = []; }, ['block']],
+    ['_ + 도메인명 경고', (b) => { b.naming.scaleSep = '_'; b.fields.domain.name.lvl = 'warn'; }, ['warn']],
+    ['_ + 도메인명 검사 안 함', (b) => { b.naming.scaleSep = '_'; b.fields.domain.name.lvl = 'off'; }, []],
+  ])('소수점 기호를 도메인명이 허용하지 않으면 충돌 — %s', (_n, f, want) => {
+    const got = policyConflicts(P(f));
+    expect(got.map((c) => c.lvl)).toEqual(want);
+    for (const c of got) expect([c.k, c.f]).toEqual(['domain', 'name']);
+  });
+  it('소수점 기호 충돌 문구', () => {
+    const msg = (lvl: 'block' | 'warn') => policyConflicts(P((b) => { b.naming.scaleSep = '_'; b.fields.domain.name.lvl = lvl; }))[0]?.msg;
+    expect(msg('block')).toBe('도메인 소수점 구분자 ‘_’를 도메인명이 허용하지 않습니다 — 소수점이 있는 도메인이 모두 차단됩니다');
+    expect(msg('warn')).toBe('도메인 소수점 구분자 ‘_’를 도메인명이 허용하지 않습니다 — 소수점이 있는 도메인마다 경고가 나옵니다');
+  });
   it('약어 표기 — 소문자를 허용하지 않을 때만 대문자로', () => {
     const r = (chars: PolicyBody['fields']['word']['abbr']['chars']) => ({ ...P().fields.word.abbr, chars });
     expect([abbrFor('custNo', P().fields.word.abbr), abbrFor('custNo', r(['upper', 'lower'])), abbrFor('custNo', r(null)), abbrFor(null, r([]))]).toEqual(['CUSTNO', 'custNo', 'custNo', '']);

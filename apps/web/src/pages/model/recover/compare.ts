@@ -326,7 +326,7 @@ export function reconcilePick(prev: Picked, prevRows: readonly Row[], nowRows: r
 
 /* ---------- 적용 ---------- */
 const ENT_OPT = ['xDiff', 'reqDoc', 'term', 'ix', 'uks'] as const;
-const ATTR_OPT = ['defaultValue', 'fkCand', 's', 'reqDoc', 'exReason', 'term'] as const;
+const ATTR_OPT = ['defaultValue', 'fkCand', 's', 'reqDoc', 'exReason', 'term', 'sec', 'codeId'] as const;
 const REL_OPT = ['xg', 'noFk'] as const;
 
 function setFields(m: YMap, v: Record<string, unknown>, fixed: readonly string[], optional: readonly string[]) {

@@ -144,7 +144,7 @@ describe('[T-P2-203] 사전 반영 값(apply.sql)', () => {
     });
     expect(pickAfter('domain', { dataType: 'VARCHAR', length: 10, personal: true, encrypted: 'Y' }).problems).toEqual(['encrypted']);
     expect(pickAfter('code', { scope: 'system', targetSystem: 'ERP', values: [{ value: '1', meaning: '하나', sort: 2 }] })).toEqual({
-      fields: { scope: 'system', targetSystem: 'ERP' }, values: [{ value: '1', meaning: '하나', sort: 2, parentValue: null }], problems: [],
+      fields: { scope: 'system', targetSystem: 'ERP' }, values: [{ value: '1', meaning: '하나', sort: 2, parentValue: null, status: 'active' }], problems: [],
     });
     expect(pickAfter('code', { values: [{ value: 1 }] }).problems).toEqual(['values']);
     expect(pickAfter('term', null)).toEqual({ fields: {}, problems: [] });
@@ -174,7 +174,7 @@ describe('[T-P2-203] 사전 반영 값(apply.sql)', () => {
     expect(cs('domain', { name: 'd', abbr: '', after: { length: 20 } })).toEqual({ length: 20 });
     expect(cs('term', { name: 't', abbr: 'T', after: { dom: '번호V10', parts: ['고객'] } })).toEqual({ domainId: 'D-O001', wordIds: ['W-O0001', 'W-C0002'] });
     expect(cs('entity-term', { name: 'e', abbr: 'E', after: { parts: ['고객'] } })).toEqual({ wordIds: ['W-O0001', 'W-C0002'] });
-    expect(cs('code', { name: 'c', abbr: 'C', after: { orgName: '기관', dom: '코드C2' } })).toEqual({ orgName: '기관', domainId: 'D-O001' });
+    expect(cs('code', { name: 'c', abbr: 'C', after: { orgName: '기관', dom: '코드C2' } })).toEqual({ orgName: '기관', domainId: 'D-O001', ownType: null, ownLength: null });
   });
 
   it('[ARCH-13.4] retire · delete × 종류 5개 — 상태만 사용 중지(물리 삭제 없음 · 영구 삭제는 P3)', () => {

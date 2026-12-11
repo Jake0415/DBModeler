@@ -10,12 +10,12 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { insertAudit, markJudgeHead, schema, type DbTx } from '@neodb/db';
 import {
   JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
-  type Actor, type JudgeBasis, type StdAlignPick, type StdAlignResult, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignReviewItem, type StdJudgeCounts,
+  type Actor, type JudgeBasis, type StdAlignChange, type StdAlignPick, type StdAlignResult, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignReviewItem, type StdJudgeCounts,
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, wizardChanges,
-  type ModelCheckModel, type PermId, type StdJudgeRow,
+  alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, wizardChanges,
+  type AlignFkPlan, type ModelCheckModel, type PermId, type StdJudgeRow,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -31,7 +31,7 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import {
-  alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type AlignDict, type VersionRow,
+  alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, loadWorkModelAt, openDocKey, openTermDocs, systemDbms, versionRow, type AlignDict, type VersionRow,
 } from './context.js';
 import {
   ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
@@ -266,11 +266,15 @@ export class StdAlignService {
       const basis = await basisNow(tx, seq);
       const rows = await this.judge(tx, model, await this.inputFor(source, tx, model, area), dbms);
       const checked = await this.checkPicks(tx, actor, model, picks, area);
-      const changes = changesOf(source, rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms, source === 'wizard'), alignInputPicks(checked));
+      const picked = changesOf(source, rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms, source === 'wizard'), alignInputPicks(checked));
+      // F-052 — 다시 연결로 타입 · 도메인이 바뀌는 키의 자식 FK도 영향 목록에 함께(고른 행 뒤에 붙는다). 부모끼리 목표가 갈리는 자식은 바꾸지 않고 재검토로
+      const fk = alignFkPlan(model, forFk(picked));
+      const changes = [...picked, ...fk.changes];
       const after = applyChanges(model, changes);
       const ja = await this.inputFor(source, tx, after, area);
       const left = judgeCounts(await this.judge(tx, after, ja, dbms)).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
+      for (const r of fk.review) review.push({ itemId: r.itemId, kind: 'attr', why: 'changed' });
       return { basis, changes, summary: summaryOf(changes, picks, left), review };
     }, RR);
   }
@@ -301,10 +305,14 @@ export class StdAlignService {
       const keep = await this.checkPicks(tx, actor, model, kept, area);
       const ji = await this.inputFor(source, tx, model, area);
       const rows = await this.judge(tx, model, ji, dbms);
-      const mc = modelChangesOf(changesOf(source, rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms, source === 'wizard'), alignInputPicks(keep)));
+      const picked = changesOf(source, rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms, source === 'wizard'), alignInputPicks(keep));
+      const fk = await this.fkChanges(tx, area.id, ver, model, seq, was.srcSeq, picked, review);
+      const mc = modelChangesOf([...fk.picked, ...fk.changes]);
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
+      // 자식 FK 변경은 요청 pick이 없다 — 방금 읽은 최신본의 값(c.was)을 collab이 다시 견준다
+      const fkSet = new Set<StdAlignWizardChange>(fk.changes);
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review, source });
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;
@@ -325,6 +333,45 @@ export class StdAlignService {
       throw await this.failure(o.status, o.failure, was, area.id, ver);
     }
     return this.resultOf(res, out.review, out.n, area, ver, dbms);
+  }
+
+  /**
+   * 적용에 더할 자식 FK 변경(F-052) — 미리보기 기준 순번(srcSeq)의 작업본과 지금을 견준다(§13.1). review에는 남기는 것을 더한다.
+   *  ① 전파 경로(FK 연결 · 부모끼리의 충돌)가 미리보기와 다르면 그 부모 묶음 전체(다시 연결한 부모 + 자식들)를 재검토로 — picked에서도 뺀다.
+   *  ② 경로가 같으면 자식 값을 같은 비교 필드로 견줘 그사이 바뀐 자식(바뀐 필드와 함께)과 그 아래만 재검토로. 요청에서 이미 재검토로 빠진 자식도 같다.
+   *  ③ 부모끼리 목표가 갈리는 자식과 그 아래는 재검토로.
+   */
+  private async fkChanges(
+    tx: DbTx, areaId: string, ver: number, model: ModelCheckModel, seq: number, srcSeq: number | null, chosen: readonly StdAlignWizardChange[], review: StdAlignReviewItem[],
+  ): Promise<{ picked: StdAlignWizardChange[]; changes: StdAlignChange[]; needs: AlignFkPlan['needs'] }> {
+    const all = forFk(chosen);
+    const first = alignFkPlan(model, all);
+    if (!first.groups.size) return { picked: [...all], changes: [], needs: first.needs };
+    const then = srcSeq === null || srcSeq >= seq ? model : await loadWorkModelAt(tx, areaId, ver, srcSeq);
+    const held = new Set(review.map((r) => r.itemId));
+    const leave = (itemId: string, fields?: StdAlignReviewItem['fields']) => {
+      if (held.has(itemId)) return;
+      held.add(itemId);
+      review.push({ itemId, kind: 'attr', why: 'changed', ...(fields ? { fields } : {}) });
+    };
+    const before = alignFkPlan(then, all).groups;
+    const moved = new Set([...first.groups].filter(([k, x]) => before.get(k)?.sig !== x.sig).map(([k]) => k));
+    const picked = all.filter((c) => !(c.kind === 'attr' && moved.has(alignAttrKey(c))));
+    for (const c of all) {
+      if (c.kind !== 'attr' || !moved.has(alignAttrKey(c))) continue;
+      leave(c.itemId);
+      // 지금 경로 + 미리보기 경로의 자식 모두(그사이 지운 것은 뺀다)
+      const k = alignAttrKey(c);
+      for (const m of [...first.groups.get(k)!.members, ...(before.get(k)?.members ?? [])]) if (alignAttrNow(model, m)) leave(m.itemId);
+    }
+    for (const c of alignFkPlan(model, picked).changes) {
+      const seen = alignAttrNow(then, c);
+      const fields = seen ? alignStaleFields(Object.fromEntries(Object.keys(c.was).map((k) => [k, seen[k as keyof typeof seen] ?? null])), c.was) : undefined;
+      if (!fields || Object.keys(fields).length) leave(c.itemId, fields);
+    }
+    const plan = alignFkPlan(model, picked, (r) => held.has(r.itemId));
+    for (const r of plan.review) leave(r.itemId);
+    return { picked, changes: plan.changes, needs: plan.needs };
   }
 
   /**
@@ -500,6 +547,9 @@ const changesOf = (source: AlignSource, rows: readonly StdJudgeRow[], model: Mod
     return { ...c, fields };
   });
 };
+
+/** 자식 FK 전파(rules alignFkPlan)에 넘길 변경 — 다시 연결(relink)만 전파를 일으키고 그것은 표준 맞추기에만 있다(wizardActions). 용어 자동분석의 변경은 그대로 지나간다 */
+const forFk = (changes: readonly StdAlignWizardChange[]) => changes as readonly StdAlignChange[];
 
 /** 적용 직전 재검토(§13.1 316줄) — 최신본에서 안정 id로 찾은 지금 값과 pick.was(그 행의 비교 필드만) */
 export function reviewPicks(model: ModelCheckModel, picks: readonly ApplyPick[]): { review: StdAlignReviewItem[]; keep: ApplyPick[] } {

@@ -15,6 +15,7 @@ import type { Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docSubs, EMPTY_SUB } from './dict-batch.refs.js';
+import { shownOnly, shownSt, type HiddenRows } from './dict-batch-visible.js';
 
 export const BT = schema.dictBatches, RW = schema.dictBatchRows, HD = schema.dictBatchHolds, BL = schema.dictBaselines, BLI = schema.dictBaselineItems;
 const D = schema.documents, U = schema.users;
@@ -153,8 +154,9 @@ export function toRowDto(r: RowRow): DictBatchRowDto {
 }
 
 /** 분류별 행 수(묶음 counts — 결과 화면 · 이력 · 문서가 같은 값) */
-export async function countRows(q: Q, batchId: string): Promise<DictBatchCounts> {
-  const rs = await q.select({ st: RW.st, n: sql<number>`count(*)::int` }).from(RW).where(eq(RW.batchId, batchId)).groupBy(RW.st);
+export async function countRows(q: Q, batchId: string, h: HiddenRows | null = null): Promise<DictBatchCounts> {
+  // h = 보는 사람에게 가릴 행(dict-batch-visible) — 주면 보이는 분류로 센다. 저장하는 집계는 주지 않는다. 1 = 첫 열(보이는 분류)로 묶는다
+  const rs = await q.select({ st: shownSt(h), n: sql<number>`count(*)::int` }).from(RW).where(and(eq(RW.batchId, batchId), shownOnly(h))).groupBy(sql`1`);
   const c = { new: 0, chg: 0, same: 0, waitSame: 0, waitDiff: 0, conflict: 0, pick: 0, pre: 0, err: 0, missing: 0 } as DictBatchCounts;
   for (const x of rs) c[x.st] = Number(x.n);
   return c;

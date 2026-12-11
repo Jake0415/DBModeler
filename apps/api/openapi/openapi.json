@@ -3572,6 +3572,108 @@
         ],
         "type": "object"
       },
+      "CodeGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "abbr": {
+            "description": "영문 코드명",
+            "type": "string"
+          },
+          "domain": {
+            "description": "코드의 도메인 — 자체 규격 코드는 null(컬럼 도메인과 견주지 않는다)",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "description": "코드 id — 모델 속성의 codeId 칸에 그대로 둔다",
+            "type": "string"
+          },
+          "match": {
+            "description": "domain 같은 도메인 · term 용어에 연결된 코드 · other 나머지",
+            "enum": [
+              "domain",
+              "term",
+              "other"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "common",
+              "system"
+            ],
+            "type": "string"
+          },
+          "src": {
+            "enum": [
+              "common",
+              "org"
+            ],
+            "type": "string"
+          },
+          "targetSystem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valueCount": {
+            "description": "사용 중인 코드값 수",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "abbr",
+          "src",
+          "scope",
+          "targetSystem",
+          "domain",
+          "valueCount",
+          "match"
+        ],
+        "type": "object"
+      },
+      "CodeGroupList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CodeGroup"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CommonEdition": {
         "properties": {
           "baseDate": {
@@ -4300,6 +4402,27 @@
           "orgName": {
             "type": "string"
           },
+          "ownLength": {
+            "maximum": 4000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ownType": {
+            "description": "코드의 자체 규격(MD-30 · 0033) — 도메인(dom)을 고르지 않은 코드만. 타입 · 길이는 함께 있거나 함께 null. CHAR 길이 꼭 맞게 · VARCHAR 길이까지 · NUMERIC 숫자만. 변경 신청에서 도메인을 고르면 두 칸을 null로 함께 보낸다(빠뜨려도 서버가 비운다). 도메인도 자체 규격도 없는 신규 코드는 막는다",
+            "enum": [
+              "CHAR",
+              "VARCHAR",
+              "NUMERIC",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "scope": {
             "description": "적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)",
             "pattern": "^\\s*(common|system)?\\s*$",
@@ -4331,6 +4454,57 @@
             "description": "코드값(참조 — 서버가 따로 푼다)",
             "items": {
               "additionalProperties": true,
+              "description": "코드값 한 줄(MD-31) — values는 목록 전체를 보낸다. 목록에서 빠진 값은 사용 중지, 하나라도 걸리면 신청 · 반영 전체를 막는다. 읽기 = @neodb/rules codeValuesFrom. 공통표준 코드값 보완(BH-std-common-014)도 항목의 모양은 같다 — { kind: code, op: change, itemId, itemVer, after: { values } }",
+              "properties": {
+                "meaning": {
+                  "type": "string"
+                },
+                "parentValue": {
+                  "description": "상위 코드값 — 같은 목록 안, 순환 금지",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sort": {
+                  "description": "없으면 목록 순서(1부터)",
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "status": {
+                  "description": "retired = ‘(미사용)’. 없으면 active",
+                  "enum": [
+                    "active",
+                    "retired"
+                  ],
+                  "type": "string"
+                },
+                "validFrom": {
+                  "description": "유효 시작일 — 칸이 없으면 지금 값 그대로",
+                  "format": "date",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "validTo": {
+                  "description": "유효 종료일 — 칸이 없으면 지금 값 그대로",
+                  "format": "date",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value": {
+                  "description": "코드값 — 글자(앞자리 0 보존)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "meaning"
+              ],
               "type": "object"
             },
             "type": "array"
@@ -4785,6 +4959,25 @@
               "null"
             ]
           },
+          "holdResult": {
+            "additionalProperties": false,
+            "description": "선택 칸(T-P3-045 · BH-uploads-027) — 보류 행 다시 검증(dictBatchesRevalidate holds = true)의 202에만 싣는다. ready = 지금 신청할 수 있는 보류 행 수, waiting = 아직 앞선 신청을 기다리는 행 수",
+            "properties": {
+              "ready": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "waiting": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ready",
+              "waiting"
+            ],
+            "type": "object"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -4837,6 +5030,17 @@
             "maximum": 100000,
             "minimum": 0,
             "type": "integer"
+          },
+          "stale": {
+            "description": "선택 칸(T-P3-045 · BH-uploads-011) — 목록(dictBatchesList) 항목에만 싣는다. 재검증 필요(검증 뒤 검수 기준 · 사전이 바뀜), 상세 stale과 같은 판정 · 아니면 null",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictBatchStale"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/DictBatchState"
@@ -5790,6 +5994,125 @@
         ],
         "type": "object"
       },
+      "DictBatchVerifyResult": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "$ref": "#/components/schemas/DictBatch"
+          },
+          "diff": {
+            "description": "지금 사전과 다른 행 수 — 0이면 왕복 완료",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "다른 행(파일 순서). 200건까지 — 수는 diff가 전부 센다",
+            "items": {
+              "$ref": "#/components/schemas/DictBatchVerifyRow"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "total": {
+            "description": "견준 행 수(반영된 행)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "diff",
+          "rows",
+          "batch"
+        ],
+        "type": "object"
+      },
+      "DictBatchVerifyRow": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "다른 칸 — 사전에 없거나 사용상태만 다르면 빈 배열(why에 적는다)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cur": {
+                  "description": "지금 사전 값(빈 값은 빈 글)",
+                  "type": "string"
+                },
+                "field": {
+                  "enum": [
+                    "name",
+                    "abbr",
+                    "eng",
+                    "dom",
+                    "dg",
+                    "type",
+                    "len",
+                    "scale",
+                    "desc",
+                    "grp",
+                    "v",
+                    "nm",
+                    "ord"
+                  ],
+                  "type": "string"
+                },
+                "file": {
+                  "description": "반영본(올린 값)",
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "field",
+                "label",
+                "file",
+                "cur"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "itemId": {
+            "description": "사전 항목 id(코드값 행은 코드 id)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "n": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "이름 — 코드값 행은 ‘코드 값’",
+            "type": "string"
+          },
+          "r": {
+            "description": "파일 행 번호",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "why": {
+            "description": "화면 글 ‘반영본과 다름 — …’",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "r",
+          "itemId",
+          "name",
+          "fields",
+          "why"
+        ],
+        "type": "object"
+      },
       "DictChange": {
         "properties": {
           "act": {
@@ -6219,6 +6542,22 @@
             ],
             "type": "string"
           },
+          "ownLength": {
+            "description": "코드: 자체 규격 길이",
+            "maximum": 4000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ownType": {
+            "description": "코드: 도메인이 없을 때의 자체 규격 타입(@neodb/domain CODE_OWN_TYPES — CheckItem과 같이 글자)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "scope": {
             "description": "도메인: 적용 시스템 코드(비우면 공통)",
             "type": "string"
@@ -6239,6 +6578,14 @@
               "properties": {
                 "nm": {
                   "type": "string"
+                },
+                "parent": {
+                  "description": "상위 코드값",
+                  "maxLength": 100,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "v": {
                   "type": "string"
@@ -6266,8 +6613,16 @@
           "abbr": {
             "type": "string"
           },
+          "allowed": {
+            "description": "도메인: 허용값 원문",
+            "type": "string"
+          },
           "cls": {
             "description": "단어: 연결 도메인분류 이름",
+            "type": "string"
+          },
+          "dataType": {
+            "description": "도메인: 데이터 타입 — 코드값의 길이 · 허용값 검사(@neodb/domain CheckDictEntry). 없으면 도메인 이름 끝 숫자를 길이로만 본다",
             "type": "string"
           },
           "enc": {
@@ -6295,6 +6650,13 @@
           },
           "kind": {
             "$ref": "#/components/schemas/DictKind"
+          },
+          "length": {
+            "description": "도메인: 길이",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -6429,6 +6791,11 @@
             "maxLength": 200,
             "type": "string"
           },
+          "allowed": {
+            "description": "도메인: 허용값(dataType과 같은 쓰임)",
+            "maxLength": 4000,
+            "type": "string"
+          },
           "chg": {
             "description": "바뀐 칸(F-409 — 변경 항목만, 신청 값 키: name · abbr · eng · description · synonyms · forbidden · dom · parts · scope · targetSystem · isFormat · group · fw 등). 주면 원본 대비 새 위반만 막음으로 본다(신청 검사와 같은 기준 — 분류(class) 변경도). 비우면 전체 검사. 선택 칸(T-P3-007)",
             "items": {
@@ -6449,6 +6816,11 @@
               "common",
               "system"
             ],
+            "type": "string"
+          },
+          "dataType": {
+            "description": "도메인: 데이터 타입 — 변경은 바뀐 뒤 값(생략하면 지금 값). 같이 낸 코드의 코드값을 이 규격으로 검사한다",
+            "maxLength": 30,
             "type": "string"
           },
           "desc": {
@@ -6509,6 +6881,14 @@
           "kind": {
             "$ref": "#/components/schemas/DictCheckKind"
           },
+          "length": {
+            "description": "도메인: 길이(dataType과 같은 쓰임)",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "description": "비어 있으면 결과에 ‘이름이 비어 있음’(막음) — 400이 아니다",
             "maxLength": 200,
@@ -6523,6 +6903,28 @@
               "delete"
             ],
             "type": "string"
+          },
+          "ownLength": {
+            "description": "코드: 자체 규격 길이",
+            "maximum": 4000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ownType": {
+            "description": "코드: 도메인이 없을 때의 자체 규격 타입 — 변경은 바뀐 뒤 값",
+            "enum": [
+              "CHAR",
+              "VARCHAR",
+              "NUMERIC",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "privacyKind": {
             "description": "도메인: 개인정보 구분(T-P3-801 · D-111) — 변경은 바뀐 뒤 값. 고유식별 · 민감인데 encrypted가 참이 아니면 검수 기준의 등급으로 알린다(f = security, rule = privacy.enc). 없으면 검사하지 않는다",
@@ -6559,6 +6961,14 @@
                 "nm": {
                   "maxLength": 200,
                   "type": "string"
+                },
+                "parent": {
+                  "description": "상위 코드값",
+                  "maxLength": 100,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "v": {
                   "maxLength": 100,
@@ -6815,6 +7225,15 @@
           "modelInput": {
             "additionalProperties": false,
             "properties": {
+              "codeGroup": {
+                "description": "컬럼의 용어와 코드 그룹의 도메인이 다름 — 막음 · 경고 · 끔, 없으면 경고",
+                "enum": [
+                  "block",
+                  "warn",
+                  "off"
+                ],
+                "type": "string"
+              },
               "defEmpty": {
                 "enum": [
                   "block",
@@ -7057,6 +7476,27 @@
           "orgName": {
             "description": "관리 기관",
             "type": "string"
+          },
+          "ownLength": {
+            "maximum": 4000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ownType": {
+            "description": "코드의 자체 규격(MD-30 · 0033) — 도메인을 고르지 않은 코드만. 타입 · 길이는 함께 있거나 함께 null. CHAR 길이 꼭 맞게 · VARCHAR 길이까지 · NUMERIC 숫자만",
+            "enum": [
+              "CHAR",
+              "VARCHAR",
+              "NUMERIC",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "partial": {
             "description": "원본이 코드값 일부만 실음",
@@ -10812,7 +11252,15 @@
               "null"
             ]
           },
+          "mail": {
+            "description": "선택 칸(T-P3-045 · BH-_shell-039) — 내 메일",
+            "type": "string"
+          },
           "name": {
+            "type": "string"
+          },
+          "org": {
+            "description": "선택 칸(T-P3-045 · BH-_shell-039) — 내 소속(부서). 적지 않았으면 빈 글자",
             "type": "string"
           },
           "pwChangeRequired": {
@@ -10930,7 +11378,7 @@
       },
       "ModelCheckItem": {
         "additionalProperties": false,
-        "description": "모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype · privEnc(고유식별 · 민감인데 암호화 없음 — 등급 = 검수 기준 modelInput.privacyEnc) · privDirect(속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감 — 막음, 예전 꼴의 지정은 경고) / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend",
+        "description": "모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype · privEnc(고유식별 · 민감인데 암호화 없음 — 등급 = 검수 기준 modelInput.privacyEnc) · privDirect(속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감 — 막음, 예전 꼴의 지정은 경고) · codeDom(용어 — 없으면 컬럼 — 와 연결한 코드 그룹의 도메인이 다름) · codeGone(연결한 코드 그룹이 사전에 없거나 사용 중지 — 두 코드의 등급 = 검수 기준 modelInput.codeGroup) / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend",
         "properties": {
           "a": {
             "description": "속성 이름",
@@ -13680,6 +14128,15 @@
           "modelInput": {
             "additionalProperties": false,
             "properties": {
+              "codeGroup": {
+                "description": "컬럼의 용어와 코드 그룹의 도메인이 다름 — 막음 · 경고 · 끔, 없으면 경고. 선택 칸이라 판 3의 본문 · 지문이 바뀌지 않는다(T-P3-901)",
+                "enum": [
+                  "block",
+                  "warn",
+                  "off"
+                ],
+                "type": "string"
+              },
               "defEmpty": {
                 "enum": [
                   "block",
@@ -36406,7 +36863,7 @@
     },
     "/api/v1/dict-batches/{id}/revalidate": {
       "post": {
-        "description": "권한: dict.request(자기 묶음). holds = false: 같은 묶음을 현재 사전 · 검수 기준으로 다시 판정(고친 값 유지 — 목업 revalidate) → 202 묶음(reading). holds = true: 보류 행(dict_batch_holds 중 풀리지 않은 것)을 새 묶음(parentId = 이 묶음)으로 옮겨 검증하고 이 묶음 holdNext를 채운다 → 202 새 묶음. 앞선 신청이 끝나면 worker가 wait_doc으로 찾아 알림을 보낸다(07 E2). 보류 행이 없으면 409 CONFLICT_STATE.",
+        "description": "권한: dict.request(자기 묶음). holds = false: 같은 묶음을 현재 사전 · 검수 기준으로 다시 판정(고친 값 유지 — 목업 revalidate) → 202 묶음(reading). holds = true: 보류 행(dict_batch_holds 중 풀리지 않은 것)을 새 묶음(parentId = 이 묶음)으로 옮겨 검증하고 이 묶음 holdNext를 채운다 → 202 새 묶음. 앞선 신청이 끝나면 worker가 wait_doc으로 찾아 알림을 보낸다(07 E2). 보류 행이 없으면 409 CONFLICT_STATE. 보류 행이 모두 아직 앞선 신청을 기다리면 새 묶음을 만들지 않고 409 CONFLICT_STATE(detail { holds: 보류 행 수, ready: 0 }).",
         "operationId": "dictBatchesRevalidate",
         "parameters": [
           {
@@ -37430,6 +37887,241 @@
         "x-perm": "dict.request"
       }
     },
+    "/api/v1/dict-batches/{id}/verify": {
+      "post": {
+        "description": "권한: dict.request(자기 묶음 — 남의 묶음은 404). 목업 excel-import 5단계 ?verify. 마지막 연결 문서가 완료(done)인 묶음만 — 아니면 409 CONFLICT_STATE(화면 ‘아직 반영 완료된 묶음이 아닙니다’). 어느 행: 이 묶음의 행(intake.dict_batch_rows) 중 신청했고 그 문서에서 반영된(doc_items status applied) 행만 — @neodb/rules dictVerifySent(동일 · 보류 · 제외 · 반려 행은 뺀다). 하나도 없으면 409 CONFLICT_STATE(‘제출 행 상세가 없어 비교할 수 없습니다’). 무엇과: 그 행이 낸 칸(변경은 바뀐 칸, 신규는 채운 칸, 코드값은 그 값 한 줄)만 지금 사전 값과 — @neodb/rules dictBatchVerify. 사용 중지 행은 사용상태만 본다. 문서의 after(after.values는 올리지 않은 기존 값까지 합친 목록)는 견주는 데 쓰지 않고, 신규 행의 사전 id를 찾는 데만 쓴다. 이 묶음 뒤의 다른 신청이 바꾼 값도 다름으로 센다. diff 0이면 같은 트랜잭션에서 묶음의 roundTripAt을 적는다(이미 있으면 그대로). diff가 있으면 적지 않고, 예전에 적은 시각을 지우지도 않는다. 사전과 묶음의 다른 칸 · rev는 바꾸지 않으므로 If-Match가 없다. 화면 글: diff 0 ‘{total}행 모두 동일 → 왕복 완료.’ · 아니면 ‘{diff}행이 현재 사전과 다릅니다 — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다.’",
+        "operationId": "dictBatchesVerify",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictBatchVerifyResult"
+                }
+              }
+            },
+            "description": "견준 결과"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "반영본 확인 — 반영된 값과 지금 사전을 견준다(왕복 완료)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_DUPLICATE",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.request"
+      }
+    },
     "/api/v1/dict-exports": {
       "post": {
         "description": "권한: dict.view. 07 E1: 시트 안내 · 종류 · 목록, 각 행에 숨김 · 보호 열(항목 ID · 버전 · 기준본 · 행 서명 — domain DICT_BATCH_HIDDEN_KEYS · dictRowSigBody의 HMAC), 계산 칸 잠금, 진행 중 신청은 승인된 값 + ‘진행 중 신청 REQ-…’ 열. 기관 사전만(공통은 참고 시트). scope filter · org면 intake.dict_baselines + dict_baseline_items(항목 ID · 버전)에 기록하고 X-Baseline-Id 헤더 · 파일 이름에 기준 시각(KDA표준사전_용어_20261118-0930_기준.xlsx), blank(빈 양식)는 기록 없음.",
@@ -38424,6 +39116,171 @@
           "SERVER_INTERNAL"
         ],
         "x-perm": "dict.request"
+      }
+    },
+    "/api/v1/dictionary/code-groups": {
+      "get": {
+        "description": "권한: dict.view. 사용 중이고 공통이거나 그 시스템의 코드만. 순서 · 거르기 = @neodb/rules codeGroupCandidates — 같은 도메인의 코드가 먼저(그중 용어에 연결된 코드가 맨 앞), 그다음 용어에 연결된 코드, 그다음 나머지. 나머지는 q를 줄 때나 domain이 없을 때만 낸다. 50건까지. 없는 도메인 · 용어 · 시스템은 오류가 아니라 맞는 코드가 없는 것으로 본다.",
+        "operationId": "dictionaryListCodeGroups",
+        "parameters": [
+          {
+            "description": "코드명 · 영문 코드명 찾기",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "description": "컬럼에 연결한 용어 id — 있으면 domain 대신 그 용어의 지금 도메인으로 고르고, 그 용어에 연결된 코드를 앞에 둔다",
+            "in": "query",
+            "name": "term",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "컬럼의 도메인 — 도메인 id 또는 이름(속성 dom 칸 그대로)",
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "모델의 시스템 코드",
+            "in": "query",
+            "name": "system",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeGroupList"
+                }
+              }
+            },
+            "description": "후보"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "모델 컬럼에 연결할 코드 그룹 후보(MD-32)",
+        "tags": [
+          "dictionary"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "VALIDATION_FORMAT",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
       }
     },
     "/api/v1/dictionary/common-editions": {

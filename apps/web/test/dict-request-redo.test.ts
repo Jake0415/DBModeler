@@ -244,7 +244,7 @@ describe('redoRows — 문서 항목 → 바구니 행', () => {
     ]);
     expect(rows[0]).toMatchObject({ kind: 'term', op: 'change', id: 'T-1', ver: 3, name: '고객번호', abbr: 'CUST_NO', chg: { 설명: ['옛 설명', '새 설명'], 영문약어명: ['', 'CNO'] } });
     expect(rows[1]).toMatchObject({ op: 'retire', id: 'W-1', ver: 2, why: '안 씀' });
-    expect(rows[2]!.vals).toEqual({ dataType: 'N', len: '15', scale: '2', allow: '0~', sec: '개인정보 · 암호화(단방향)' });
+    expect(rows[2]!.vals).toEqual({ dataType: 'N', len: '15', scale: '2', allow: '0~', sec: '일반 개인정보 · 암호화(단방향)' });
     expect(rows[3]).toMatchObject({ dom: '금액N15', parts: ['고객', '금액'] });
     expect(rows[3]!.id).toBeUndefined();
   });

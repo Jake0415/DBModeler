@@ -21,6 +21,7 @@ import { NOTIFY_SCHEMAS } from '../notify/notify-contract.js';
 import { TYPES_SCHEMAS } from '../types/types-contract.js';
 import { RULES_SCHEMAS } from '../rules-policy/rules-contract.js';
 import { DOMAIN_GROUPS_SCHEMAS } from '../dict/domain-groups-contract.js';
+import { CODES_SCHEMAS } from '../dict/codes-contract.js';
 import { TERM_WIZARD_SCHEMAS } from '../term-wizard/term-wizard-contract.js';
 
 /**
@@ -89,6 +90,8 @@ export const SCHEMAS = {
       until: { ...strOrNull, description: '사용 기한(YYYY-MM-DD)' },
       pwChangeRequired: bool,
       can: { type: 'array', items: str, description: '할 수 있는 권한 id(packages/rules PERMS)' },
+      org: { ...str, description: '선택 칸(T-P3-045 · BH-_shell-039) — 내 소속(부서). 적지 않았으면 빈 글자' },
+      mail: { ...str, description: '선택 칸(T-P3-045 · BH-_shell-039) — 내 메일' },
     },
   },
   AuditListItem: {
@@ -257,6 +260,8 @@ export const SCHEMAS = {
   // ---- 검수 기준 · 도메인 그룹(T-P3-302) — 계약 조각 rules · domain-groups.openapi.json 그대로(Person은 candidates 것, x-adds-to 칸은 가리킨 조각 사본에 옮김)
   ...RULES_SCHEMAS,
   ...DOMAIN_GROUPS_SCHEMAS,
+  // 컬럼 코드 그룹 후보 · 엑셀 왕복 확인(T-P3-902)
+  ...CODES_SCHEMAS,
   // ---- 용어 자동분석(T-P3-602b) — 계약 조각 term-analysis.openapi.json 그대로
   ...TERM_WIZARD_SCHEMAS,
 } as const;

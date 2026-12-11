@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { DdlBasisKind } from '@neodb/domain';
+import { EXPORT_PRIVACY_HEADERS, type DdlBasisKind } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { idemOutcome, newIdemKey } from '../../lib/idempotency';
 import { authRedirect } from '../../session/authRedirect';
@@ -25,7 +25,8 @@ import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import type { ExportCreate } from '@neodb/api-client';
 import type { EntitySnap } from '@neodb/model-doc';
-import { typeStr } from '@neodb/rules';
+import { attrPrivacy, privacyCells, privacyColumns, typeStr, type DomainSecurityLookup } from '@neodb/rules';
+import { useDomainSecurity } from '../model/privacy/domainSecurity';
 import { getSnapshot } from '../model-confirm/modelVersionsPort';
 import { meToActor } from '../../session/access';
 import { leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
@@ -170,13 +171,20 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const sheetBasis = compQ.data?.basis ?? null;
   const sheetQ = useQuery({
     queryKey: ['outputs', 'sheet', areaId, sheetBasis?.ver ?? 0, sheetBasis?.snapshotHash ?? ''],
-    enabled: card === 'tbl' && !!sheet && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
+    enabled: ((card === 'tbl' && !!sheet) || card === 'sec') && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
     queryFn: async () => {
       const r = await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash });
       if (!r.ok) throw new OutputsError(r.status, r.error);
       return (r.data.body as { entities?: EntitySnap[] }).entities ?? [];
     },
   });
+  // 개인정보 열(T-P3-803) — 파일(worker)과 같은 판정. 사본과 도메인 보안 값을 다 읽은 뒤에만 그린다(모르는 값을 ‘없음’으로 보이지 않게)
+  const { look, error: lookError, retry: retryLook } = useDomainSecurity(system?.code ?? '', sheetQ.data ?? null);
+  const sheetSrc = sheetBasis?.kind === 'work' ? 'work' : sheetQ.error || lookError ? 'error' : sheetQ.data && look ? { ents: sheetQ.data, look } : 'loading';
+  const retrySheet = () => {
+    if (sheetQ.error) void sheetQ.refetch();
+    if (lookError) retryLook();
+  };
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
   const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
   const why = snapPending ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
@@ -517,7 +525,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' ? sheetLabelOf(ents, sheet) : ''} cols={card === 'tbl' && sheetLabelOf(ents, sheet) ? sheetColsOf(sheetBasis?.kind === 'work' ? 'work' : sheetQ.data ? sheetQ.data : sheetQ.error ? 'error' : 'loading', sheet!) : null} onColsRetry={() => void sheetQ.refetch()} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' ? sheetLabelOf(ents, sheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && sheetLabelOf(ents, sheet) ? sheetColsOf(sheetSrc, sheet!) : null} onColsRetry={retrySheet} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -586,15 +594,32 @@ function sheetLabelOf(ents: ReadonlyArray<{ entityId: string; name: string; phys
   return `시트 ${i + 1}/${ents.length} · ${e.phys ? `${e.phys} ` : ''}${e.name}`;
 }
 
-/** 시트 본문 칸(목업 P.tbl 머리) */
-const SHEET_HEAD = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의'] as const;
-type SheetCols = 'work' | 'loading' | 'error' | string[][];
+/** 시트 본문 칸(목업 P.tbl 머리 + 개인정보 열 — T-P3-803, 파일과 같은 열) */
+const SHEET_HEAD: readonly string[] = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', ...EXPORT_PRIVACY_HEADERS];
+/** 개인정보 컬럼 목록 칸(목업 P.sec — 열은 파일과 같게) */
+const PII_HEAD: readonly string[] = ['테이블.컬럼', ...EXPORT_PRIVACY_HEADERS];
+type SheetState = 'work' | 'loading' | 'error';
+type SheetCols = SheetState | { head: readonly string[]; rows: string[][]; none: string; caption?: string };
+type SheetSrc = SheetState | { ents: readonly EntitySnap[]; look: DomainSecurityLookup };
 
-/** 고른 테이블의 컬럼 줄(목업 P.tbl — 6개까지: 컬럼명 · 논리명 · 타입 · PK · 필수(PK면 Y) · 기본값 · 도메인 · 정의) */
-function sheetColsOf(src: 'work' | 'loading' | 'error' | ReadonlyArray<EntitySnap>, id: string): SheetCols {
+/** 고른 테이블의 컬럼 줄(목업 P.tbl — 6개까지: 컬럼명 · 논리명 · 타입 · PK · 필수(PK면 Y) · 기본값 · 도메인 · 정의 · 개인정보 구분 · 암호화 · 출처) */
+function sheetColsOf(src: SheetSrc, id: string): SheetCols {
   if (typeof src === 'string') return src;
-  const e = src.find((x) => x.id === id);
-  return (e?.attrs ?? []).slice(0, 6).map((a) => [a.phys || '—', a.name, typeStr(a) || '—', a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', a.defaultValue ?? '', a.dom || '—', a.desc || '']);
+  const e = src.ents.find((x) => x.id === id);
+  const rows = (e?.attrs ?? []).slice(0, 6).map((a) => [a.phys || '—', a.name, typeStr(a) || '—', a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', a.defaultValue ?? '', a.dom || '—', a.desc || '', ...privacyCells(attrPrivacy(a, src.look))]);
+  return { head: SHEET_HEAD, rows, none: '컬럼 없음' };
+}
+
+/** 개인정보 컬럼 목록(목업 P.sec — 6줄까지, 개수는 전부) — ids = 선택한 테이블(null = 전체) */
+function piiColsOf(src: SheetSrc, ids: readonly string[] | null): SheetCols {
+  if (typeof src === 'string') return src;
+  const all = privacyColumns(ids ? src.ents.filter((e) => ids.includes(e.id)) : src.ents, src.look);
+  return {
+    head: PII_HEAD,
+    rows: all.slice(0, 6).map((p) => [p.column, ...privacyCells(p)]),
+    none: '개인정보 컬럼 없음',
+    caption: `개인정보 ${all.length} · 암호화 ${all.filter((p) => p.security.enc !== 'none').length}`,
+  };
 }
 
 function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; cols?: SheetCols | null; onColsRetry?: () => void; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
@@ -665,9 +690,10 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
       <div className="ph">
         {p.title} · {p.verLabel}
         {p.sheet ? ` · ${p.sheet}` : ''}
+        {p.cols && typeof p.cols !== 'string' && p.cols.caption ? ` · ${p.cols.caption}` : ''}
       </div>
       {p.cols ? (
-        <SheetBody cols={p.cols} onRetry={p.onColsRetry} />
+        <SheetBody cols={p.cols} head={p.card === 'sec' ? PII_HEAD : SHEET_HEAD} onRetry={p.onColsRetry} />
       ) : (
         <table>
           <tbody>
@@ -682,13 +708,13 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
 }
 
 /** 트리에서 누른 테이블의 시트 본문(목업 P.tbl) — 불러오는 중 · 실패([다시 시도]) · 작업본 안내 · 컬럼 줄 */
-function SheetBody(p: { cols: SheetCols; onRetry?: (() => void) | undefined }) {
+function SheetBody(p: { cols: SheetCols; head: readonly string[]; onRetry?: (() => void) | undefined }) {
   const c = p.cols;
   return (
     <table>
       <thead>
         <tr>
-          {SHEET_HEAD.map((h) => (
+          {p.head.map((h) => (
             <th key={h}>{h}</th>
           ))}
         </tr>
@@ -696,13 +722,13 @@ function SheetBody(p: { cols: SheetCols; onRetry?: (() => void) | undefined }) {
       <tbody>
         {c === 'loading' ? (
           <tr className="er none">
-            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc">
+            <td colSpan={p.head.length} className="caption muted u-tc">
               불러오는 중…
             </td>
           </tr>
         ) : c === 'error' ? (
           <tr className="er none">
-            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc" role="alert">
+            <td colSpan={p.head.length} className="caption muted u-tc" role="alert">
               {failureSentence('컬럼을 불러오지 못했습니다')}{' '}
               <button type="button" className="btn sm ghost" onClick={p.onRetry}>
                 다시 시도
@@ -711,21 +737,21 @@ function SheetBody(p: { cols: SheetCols; onRetry?: (() => void) | undefined }) {
           </tr>
         ) : c === 'work' ? (
           <tr className="er none">
-            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc">
+            <td colSpan={p.head.length} className="caption muted u-tc">
               작업본은 컬럼 미리보기가 없습니다 — 컬럼은 모델 화면에서 확인하고, [만들기]로 만든 파일에서 확인하세요
             </td>
           </tr>
-        ) : c.length === 0 ? (
+        ) : c.rows.length === 0 ? (
           <tr className="er none">
-            <td colSpan={SHEET_HEAD.length} className="caption muted u-tc">
-              컬럼 없음
+            <td colSpan={p.head.length} className="caption muted u-tc">
+              {c.none}
             </td>
           </tr>
         ) : (
-          c.map((r, i) => (
+          c.rows.map((r, i) => (
             <tr key={`${r[0]}-${i}`}>
               {r.map((v, j) => (
-                <td key={SHEET_HEAD[j]}>{v}</td>
+                <td key={p.head[j]}>{v}</td>
               ))}
             </tr>
           ))

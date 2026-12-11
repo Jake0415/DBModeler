@@ -2,10 +2,11 @@
  * 사전 신청 바구니(MD-13 · DX-02 · 03 · 09) — 사용자별 브라우저 저장(목업 app.js 1126 ~ 1127줄 getBasket · saveBasket — 서버 바구니 계약 없음).
  * 담은 것이 그대로 결재 문서가 된다. 순서는 rules basketOrder(목업 orderItems — 단어 → 도메인 → 용어 → 코드, 그다음 변경 · 미사용 · 삭제).
  */
-import type { DictBasketItem, DictItemOp, DictKind } from '@neodb/domain';
+import type { DictBasketItem, DictCodeValueIn, DictItemOp, DictKind } from '@neodb/domain';
 import { DICT_KIND_NAME, DICT_KINDS, DICT_ITEM_OPS } from '@neodb/domain';
 import { basketOrder } from '@neodb/rules';
 import type { CandMark } from './candLink';
+import { SEC_LABEL, secDelta } from './change';
 
 /** 바뀐 칸 — 목업 chg[칸 이름] = [지금, 바꿀 값] */
 export type FieldChange = readonly [string, string];
@@ -31,8 +32,10 @@ export interface BasketRow {
   vals?: Record<string, string>;
   /** 변경: 바꾼 칸만 */
   chg?: Record<string, FieldChange>;
+  /** 다시 신청(redo)한 도메인의 원래 신청 보안 칸 — 칸 글로는 못 담는 값(암호화 방법 등)을 그대로 지킨다(TP3803-R1-03) */
+  sec?: Record<string, unknown>;
   /** 코드 그룹(kind code)의 코드값 · 순번 — 신청 값 after.values(apps/api apply.sql.ts pickAfter)로 그대로 간다(엑셀 일괄 TP3106-04) */
-  codeVals?: Array<{ value: string; meaning: string; sort: number }>;
+  codeVals?: Array<Pick<DictCodeValueIn, 'value' | 'meaning' | 'sort'> & Partial<DictCodeValueIn>>;
   /** 사용 중지 · 삭제 사유 */
   why?: string;
   /** 사용 중지 · 삭제: 담을 때 이 항목을 쓰는 모델 컬럼 수(검색 use · 상세 usageTotal) — 용어 삭제 ‘연결 끊김 경고’(FB-4) */
@@ -130,8 +133,13 @@ function setGid(row: BasketRow, gid: string | undefined): BasketRow {
 
 /** 기존 변경 행을 폼으로 다시 고침 — 바뀐 칸은 폼 값 전체(next.chg)로 바꾸고 그룹 id도 next 것으로(그룹 변경이 빠졌으면 이전 id도 뺀다 — R1-02). 행 key · 자동 표시 등은 그대로 */
 export function replaceChg(row: BasketRow, next: BasketRow): BasketRow {
-  const chg = next.chg ?? {};
-  return setGid({ ...row, chg }, chg['도메인그룹'] ? next.vals?.gid : undefined);
+  // 암호화 방법만 바꾼 행은 폼에 보이지 않으므로(구분 · 방향이 같음) 폼 값에 없어도 지킨다(TP3803-R1-03)
+  const sec = row.sec ? row.chg?.[SEC_LABEL] : undefined;
+  const keep = sec && !next.chg?.[SEC_LABEL] && !Object.keys(secDelta(sec)).length;
+  const chg: Record<string, FieldChange> = { ...(keep ? { [SEC_LABEL]: sec } : {}), ...next.chg };
+  // 코드값은 바뀐 칸(코드값)과 한 몸 — 새 폼에서 빠졌으면 함께 뺀다
+  const { codeVals: _old, ...base } = row;
+  return setGid({ ...base, chg, ...(next.codeVals ? { codeVals: next.codeVals } : {}) }, chg['도메인그룹'] ? next.vals?.gid : undefined);
 }
 
 /** 같은 저장값(after.scope · targetSystem — values.ts scopeAfter)을 바꾸는 칸 짝(D-073 · R1-01) */
@@ -158,7 +166,7 @@ export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket
     if (same && r.id && same.op === 'change' && r.op === 'change') {
       // 코드 그룹의 코드값 · 순번은 바뀐 칸(코드값)과 한 몸 — 뒤 변경이 코드값을 가지면 함께 이긴다(DX-16 · TP3106-R1-01)
       const codeVals = r.codeVals ?? same.codeVals;
-      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg), ...(codeVals ? { codeVals: codeVals.map((v) => ({ ...v })) } : {}) }, r);
+      items[items.indexOf(same)] = withGid({ ...same, chg: mergeChg(same.chg, r.chg), ...(r.sec ? { sec: r.sec } : {}), ...(codeVals ? { codeVals: codeVals.map((v) => ({ ...v })) } : {}) }, r);
       merged++;
     } else if (same) skipped++;
     else {
@@ -193,10 +201,16 @@ export function orderRows(rows: readonly BasketRow[]): BasketRow[] {
   return [...adds.filter((r) => r.kind === 'word'), ...rows.filter((r) => r.kind === 'class' && r.op === 'add'), ...adds.filter((r) => r.kind !== 'word'), ...rows.filter((r) => r.op !== 'add')];
 }
 
+/** 규격이 없는 코드 — 새 코드에 도메인도 자체 규격도 없거나, 변경이 도메인을 비운다(F-1184) */
+const codeNoSpec = (r: BasketRow): boolean =>
+  r.kind === 'code' && (r.op === 'add' ? !r.dom?.trim() && !(r.vals?.ownType && r.vals.ownLen) : r.op === 'change' && r.chg?.['도메인'] !== undefined && !r.chg['도메인'][1].trim());
+
 /** 신청을 막는 이유(목업 queueBlock) — 없으면 null. 규칙 검사(checkItem)는 포트(check.ts — D-036) */
 export function basketBlock(rows: readonly BasketRow[]): string | null {
   if (!rows.length) return '바구니가 비어 있습니다';
   if (rows.some((r) => r.op === 'change' && !Object.keys(r.chg ?? {}).length)) return '변경 행에 바꾼 칸이 없습니다 — [고치기]로 값을 바꾸세요';
   if (rows.some((r) => (r.op === 'retire' || r.op === 'delete') && !(r.why ?? '').trim())) return '사용 중지 · 삭제 사유를 입력하세요';
+  const noSpec = rows.find(codeNoSpec);
+  if (noSpec) return `코드 ‘${noSpec.name}’에 도메인도 자체 규격(타입 · 길이)도 없습니다 — [고치기]로 정하세요`;
   return null;
 }

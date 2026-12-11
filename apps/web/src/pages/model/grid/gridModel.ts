@@ -1,11 +1,11 @@
 /**
  * 속성 표 보기(PN-31G · T-P2-406g) 순수 판정 — 목업 model.html renderGrid 1546 ~ 1582 · 일괄 편집 1592 ~ 1631.
  * - 표준 상태 = 서버 판정(std-align 행의 s)이 있으면 그것, 없으면 문서의 표시(AttrSnap.s — 602m). 미준수 = comb · unreg, 비대상 = na(목업 gpass 1542).
- * - 보안 칸은 아직 AttrSnap에 없다 — [보안] 칩은 누를 수 있고(목업) 맞는 행이 없다.
+ * - 보안 = 최종 보안 값(rules attrPrivacy — 도메인 상속 · 직접 지정)이 있는 속성(T-P3-803).
  * - 선택은 속성 id를 따라간다(행이 옮겨져도 다른 속성으로 바뀌지 않음 — BH-model-378).
  */
 import { toDdlExtra, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
-import { judgeInputSigs, mergeDdlExtra, type DdlExtra, type ModelCheckModel } from '@neodb/rules';
+import { attrPrivacy, judgeInputSigs, mergeDdlExtra, type DdlExtra, type DomainSecurityLookup, type ModelCheckModel } from '@neodb/rules';
 import type { Layout } from '../canvas/toFlow';
 import type { AttrPatch } from '../edits';
 
@@ -203,10 +203,10 @@ export function freshJudge(jd: JudgeData, st: StdMarks, now: ReadonlyMap<string,
 export const waitSig = (st: StdMarks): string =>
   [...st.marks].filter(([id]) => !st.jd?.sigs?.has(id)).map(([id, m]) => `${id}:${st.seen.get(id) ?? ''}:${m.need === null ? '-' : typeof m.need === 'number' ? m.need : `a${m.need.after}`}`).sort().join('|');
 /** 거르기 통과(목업 gpass 1542) */
-export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf, eid?: string): boolean {
+export function gridPass(a: AttrSnap, filter: GridFilter, judge?: StdOf, eid?: string, look?: DomainSecurityLookup | null): boolean {
   const s = stdOf(a, judge, eid);
   if (filter === 'bad') return s === 'comb' || s === 'unreg';
-  if (filter === 'sec') return !!(a as AttrSnap & { sec?: string }).sec;
+  if (filter === 'sec') return attrPrivacy(a, look ?? (() => null)).security.source !== 'none';
   if (filter === 'na') return s === 'na';
   return true;
 }
@@ -217,12 +217,12 @@ export interface GridRow {
 }
 
 /** 거르기 · 찾기를 지난 행 전부(그리는 것은 앞 limit행) */
-export function gridRows(items: LiveItems, o: { filter: GridFilter; find: string; layout: Layout; judge?: StdOf }): GridRow[] {
+export function gridRows(items: LiveItems, o: { filter: GridFilter; find: string; layout: Layout; judge?: StdOf; /** 도메인 보안 값 — 아직 모르면 직접 지정만 본다 */ look?: DomainSecurityLookup | null }): GridRow[] {
   const fk = new Set(items.relations.flatMap((r) => r.fk.map((p) => p.child)));
   const f = o.find, F = f.toUpperCase();
   const out: GridRow[] = [];
   for (const e of items.entities)
-    for (const a of e.attrs) if (gridPass(a, o.filter, o.judge, e.id) && (!f || a.name.includes(f) || (o.layout === 'A' && a.phys.includes(F)))) out.push({ e, a, fk: fk.has(a.id) });
+    for (const a of e.attrs) if (gridPass(a, o.filter, o.judge, e.id, o.look) && (!f || a.name.includes(f) || (o.layout === 'A' && a.phys.includes(F)))) out.push({ e, a, fk: fk.has(a.id) });
   return out;
 }
 

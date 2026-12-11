@@ -15,6 +15,7 @@ import { hooks, usePhysOf } from '../registry';
 import { PhysPreview } from '../dict/physPreview';
 import { NameAssist } from './NameAssist';
 import { badCount, entityCls } from '../panel/entityCls';
+import { AttrLock } from '../privacy/privacyView';
 
 const ST_NAME: Record<string, string> = { ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' };
 const ST_WORD: Record<string, string> = { comb: '조합', unreg: '미등록', ex: '예외', req: '신청 중' };
@@ -183,6 +184,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
           <span className="c6" title={`속성명 ${a.name}`}>
             <span className="ln">{a.name}</span>
             {stw}
+            <AttrLock a={a} />
           </span>
         </div>
       );
@@ -202,6 +204,7 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
           {isFk ? ' (FK)' : ''}
         </span>
         {stw}
+        <AttrLock a={a} />
         {A && (
           <span className={`pp${a.phys ? '' : ' um'}`} title={a.phys || '물리명 없음'}>
             {a.phys || '— 미매핑'}

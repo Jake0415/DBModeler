@@ -91,6 +91,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dictionary/changes dictionaryListChanges',
       'GET /api/v1/dictionary/changes/export dictionaryExportChanges',
       'GET /api/v1/dictionary/check-context dictionaryGetCheckContext',
+      'GET /api/v1/dictionary/code-groups dictionaryListCodeGroups',
       'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
       'GET /api/v1/dictionary/purge-log dictionaryListPurged',
       'GET /api/v1/dictionary/search dictionarySearchItems',
@@ -166,6 +167,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/dict-batches/{id}/fixes dictBatchesFix',
       'POST /api/v1/dict-batches/{id}/revalidate dictBatchesRevalidate',
       'POST /api/v1/dict-batches/{id}/submit dictBatchesSubmit',
+      'POST /api/v1/dict-batches/{id}/verify dictBatchesVerify',
       'POST /api/v1/dict-exports dictExportsCreate',
       'POST /api/v1/dictionary/check dictionaryCheckItems',
       'POST /api/v1/dictionary/{kind}/{id}/purge dictionaryPurge',
@@ -297,7 +299,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(152);
+    expect(routes.filter((r) => !r.excluded).length).toBe(154);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -311,6 +313,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/audit/events': 'audit.view',
       'POST /api/v1/audit/client-events': ['model.edit', 'out.export', 'model.view'],
       'GET /api/v1/dictionary/search': 'dict.view',
+      'GET /api/v1/dictionary/code-groups': 'dict.view',
       'GET /api/v1/dictionary/common-editions': 'dict.view',
       'GET /api/v1/dictionary/changes': 'dict.view',
       'POST /api/v1/dictionary/check': 'dict.request',
@@ -404,6 +407,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/dict-batches/{id}/fixes': 'dict.request',
       'GET /api/v1/dict-batches/{id}/plan': 'dict.view',
       'POST /api/v1/dict-batches/{id}/submit': 'dict.request',
+      'POST /api/v1/dict-batches/{id}/verify': 'dict.request',
       'POST /api/v1/dict-batches/{id}/revalidate': 'dict.request',
       'POST /api/v1/dict-batches/{id}/basket': 'dict.request',
       'POST /api/v1/dict-batches/{id}/discard': 'dict.view',
@@ -552,7 +556,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(152);
+      expect(await writeOpenApiDocument(file)).toBe(154);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

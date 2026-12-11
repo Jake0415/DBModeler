@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ERRORS, defaultCheckPolicy, type CheckDictEntry, type JudgeBasis, type StdAlignApplyPick, type StdAlignPick } from '@neodb/domain';
 import type { BatchFailure, BatchReviewItem, EntitySnap } from '@neodb/model-doc';
-import { alignChanges, alignActions, judgeCounts, lookupDenyCode, stdJudge, type ModelCheckModel, type StdAlignDict } from '@neodb/rules';
+import { alignAttrNow, alignChanges, alignActions, judgeCounts, lookupDenyCode, stdJudge, type ModelCheckModel, type StdAlignDict } from '@neodb/rules';
 import { AppError } from '../../src/common/errors.js';
 import { rulesCtx } from '../../src/model-imports/plan-context.js';
 import {
@@ -264,6 +264,19 @@ describe('[MD-52][ST-R07] 권한 판정표 — 9계정 × 다섯 operation(조�
 });
 
 describe('[MD-52] 투영 · 문서 → 계산 입력', () => {
+  it('[F-052] T-P3-046 수정 2 [03] 같은 속성 id를 가진 무관한 엔터티가 있어도 도메인은 (엔터티, 속성) 짝의 것 — 적용 뒤 모델에서도 섞이지 않는다', () => {
+    const attr = (dom: string | null) => ({ ...at('k', '번호', 'NO'), dom, ord: 1 });
+    const m = modelOfSnapshot({ entities: [
+      { id: 'z', name: '무관', phys: 'TB_Z', desc: '', ord: 1, attrs: [attr('D-Z')] },
+      { id: 'n', name: '없음', phys: 'TB_N', desc: '', ord: 2, attrs: [attr(null)] },
+      { id: 'o', name: '주문', phys: 'TB_O', desc: '', ord: 3, attrs: [attr('D-O')] },
+    ] as unknown as EntitySnap[], relations: [] });
+    const dom = (x: ModelCheckModel) => ['z', 'n', 'o'].map((entityId) => alignAttrNow(x, { entityId, itemId: 'k' })?.domain);
+    expect(dom(m)).toEqual(['D-Z', null, 'D-O']);
+    const after = applyChanges(m, [{ itemId: 'k', kind: 'attr', entityId: 'o', action: 'relink', was: {}, fields: { domain: { before: 'D-O', after: 'D-NEW' } } }]);
+    expect(dom(after)).toEqual(['D-Z', null, 'D-NEW']);
+  });
+
   const P = (o: Partial<ProjRow>): ProjRow => ({
     kind: 'attr', itemId: 'a1', entityId: 'e1', entityName: '고객', name: '고객번호', phys: 'X1', t: 'V', len: 10, scale: null, domainId: null, termId: null,
     st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, s: 'comb', gone: false, xt: null, ...o,

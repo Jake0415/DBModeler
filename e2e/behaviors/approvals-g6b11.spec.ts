@@ -29,6 +29,15 @@ async function as(browser: Browser, baseURL: string | undefined, ids: Id[]): Pro
     const ctx = await browser.newContext({ baseURL, viewport: { width: 1600, height: 1000 } });
     const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
     expect(r.status(), `${id} 로그인`).toBe(200);
+    // 앞 시험에서 반려된 항목이 새 브라우저의 바구니로 돌아와(basketRestore — 표지가 브라우저 저장소에만 있음) 이 시험의 신청에 섞이지 않게,
+    // 이미 있던 내 신청은 ‘돌려받음’으로 표시해 둔다. 이 시험 안에서 반려되는 문서는 그대로 돌아온다.
+    const mine = await ctx.request.get('/api/v1/approvals?box=mine&type=dict&limit=200');
+    expect(mine.status(), `${id} 내 신청 목록`).toBe(200);
+    const list = ((await mine.json()) as { items: Array<{ id: string; rev: number }> }).items;
+    const mark = JSON.stringify(Object.fromEntries(list.map((d) => [d.id, { rev: d.rev, keys: [] }])));
+    await ctx.addInitScript(([k, v]) => {
+      if (localStorage.getItem(k!) === null) localStorage.setItem(k!, v!);
+    }, [`neodb-basket-restored:${id}`, mark]);
     const p = await ctx.newPage();
     opened.push(p);
     out[id] = p;
@@ -79,13 +88,17 @@ async function submitDoc(page: Page, why: string): Promise<string> {
   /** 다시 눌러야 하는 상태 — 빈 중복 사유 칸이 떴거나 버튼이 ‘경고 확인 …’으로 바뀜 */
   const needsClick = async (before: string) => {
     if (res) return false;
-    if ((await dup.isVisible().catch(() => false)) && !(await dup.inputValue().catch(() => 'x'))) return true;
-    const t = (await go.textContent().catch(() => '')) ?? '';
-    return t !== before && /경고 확인/.test(t) && (await go.isEnabled().catch(() => false));
+    // 그 사이 신청이 끝나 결재함으로 넘어가면 칸 · 버튼이 사라진다 — 오래 기다리지 않고 다음 확인에서 주소로 판정한다
+    if ((await dup.isVisible().catch(() => false)) && !(await dup.inputValue({ timeout: 1_000 }).catch(() => 'x'))) return true;
+    const t = (await go.textContent({ timeout: 1_000 }).catch(() => '')) ?? '';
+    return t !== before && /경고 확인/.test(t) && (await go.isEnabled({ timeout: 1_000 }).catch(() => false));
   };
   for (let i = 0; i < 3 && !res; i++) {
-    if ((await dup.isVisible()) && !(await dup.inputValue())) await dup.fill('시험용 새 단어');
-    await expect(go).toBeEnabled({ timeout: 15_000 });
+    // 서버 미리 검사가 늦게 와서 중복 사유 칸이 나중에 뜰 수 있다 — 누를 수 있을 때까지 빈 칸이면 채운다
+    await expect(async () => {
+      if ((await dup.isVisible()) && !(await dup.inputValue())) await dup.fill('시험용 새 단어', { timeout: 2_000 });
+      await expect(go).toBeEnabled({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     const before = (await go.textContent()) ?? '';
     await go.click();
     // 응답이 오거나 · 다시 눌러야 하는 상태가 될 때까지
@@ -651,8 +664,7 @@ test('[BH-approvals-112] 다른 탭에서 로그인 사용자가 바뀐 뒤 실�
 });
 
 // ── 대기함 연속 처리 ──
-// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
-test.fixme('[BH-approvals-131] 대기함 연속 처리 — 다음 문서 자동 열기 · 합친 알림 ‘(결과) · 다음 문서(ID)를 열었습니다’ + 실행 취소 · 포커스 선택 행', async ({ browser, baseURL }) => {
+test('[BH-approvals-131] 대기함 연속 처리 — 다음 문서 자동 열기 · 합친 알림 ‘(결과) · 다음 문서(ID)를 열었습니다’ + 실행 취소 · 포커스 선택 행', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('연속가')], '연속 가');
@@ -670,8 +682,7 @@ test.fixme('[BH-approvals-131] 대기함 연속 처리 — 다음 문서 자동 
   await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
 });
 
-// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
-test.fixme('[BH-approvals-131] 대기함 — 필터에 맞는 마지막 문서 처리 — ‘… · 필터에 맞는 대기 문서가 없습니다 · 남은 대기 n건’(또는 ‘대기함을 모두 처리했습니다’) + 실행 취소', async ({ browser, baseURL }) => {
+test('[BH-approvals-131] 대기함 — 필터에 맞는 마지막 문서 처리 — ‘… · 필터에 맞는 대기 문서가 없습니다 · 남은 대기 n건’(또는 ‘대기함을 모두 처리했습니다’) + 실행 취소', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('마지막')], '마지막');
@@ -684,8 +695,7 @@ test.fixme('[BH-approvals-131] 대기함 — 필터에 맞는 마지막 문서 �
   await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
 });
 
-// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
-test.fixme('[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 결정 전 상태로 되돌리고 그 문서를 다시 엶', async ({ browser, baseURL }) => {
+test('[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 결정 전 상태로 되돌리고 그 문서를 다시 엶', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('취소')], '실행 취소');
@@ -698,8 +708,7 @@ test.fixme('[BH-approvals-132] 대기함 알림의 ‘실행 취소’ — 그 �
   await expect(panelOf(da)).toContainText(a);
 });
 
-// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
-test.fixme('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처리함 — ‘이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다’ · 앞 결정 그대로', async ({ browser, baseURL }) => {
+test('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재를 처리함 — ‘이후에 다른 결재를 처리해 이 결정은 되돌릴 수 없습니다’ · 앞 결정 그대로', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tmodin', 'tda']);
   await policy(P.tadm, { finalDict: true });
   const a = await request(P.tmod, [W('후속가')], '실행 취소 후속 가');
@@ -709,8 +718,9 @@ test.fixme('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재�
   expect(await approveUi(da, a)).toBe(200);
   const first = toastOf(da, 'DA 승인').first();
   await expect(first).toBeVisible();
-  // 이어서 다른 결재(b)를 처리
-  await da.goto(`/approvals?box=queue&doc=${b}`);
+  // 이어서 다른 결재(b)를 처리 — 화면 안에서 고른다(주소로 다시 열면 앞 결정의 알림이 사라진다. 목업 948 ~ 958줄의 알림은 같은 화면에 남은 것)
+  await da.locator(`#rows tr[data-id="${b}"]`).click();
+  await expect(panelOf(da)).toContainText(b);
   expect(await approveUi(da, b)).toBe(200);
   // 앞 결정(a)의 알림 [실행 취소]
   await da.locator('.toast', { hasText: 'DA 승인' }).first().getByRole('button', { name: '실행 취소' }).click();
@@ -719,7 +729,8 @@ test.fixme('[BH-approvals-132] 실행 취소 거부 · 이후에 다른 결재�
   expect((await getDoc(da, b)).doc!.step, '뒤 결정 그대로').toBe('final');
 });
 
-// D-092 덧붙임 3 — 실행 취소 API 없음 — T-P3-004(계약) · 005(BE) · 006(FE)에서 해제(F-690). 단언은 목업 그대로 둔다
+// 계약(packages/rules) 필요: 다른 사람이 같은 문서를 이어서 처리하면 apprUndo가 UNDO_NOT_DECIDER(‘이 결정을 처리한 사람만 …’)를 UNDO_CHANGED보다 먼저 낸다
+// (appr-undo.ts 117 ↔ 125). 목업 approvals.html 834줄은 ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ — If-Match가 지금 rev와 다르면 UNDO_CHANGED를 먼저 주어야 푼다
 test.fixme('[BH-approvals-132] 실행 취소 거부 · 그사이 다른 화면에서 같은 데이터가 바뀜 — ‘그사이 다른 화면에서 바뀐 내용이 있어 되돌리지 않았습니다’ · 최신 상태 그대로', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tadm', 'tmod', 'tda', 'town']);
   await policy(P.tadm, { finalDict: true });

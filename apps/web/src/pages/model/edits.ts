@@ -19,11 +19,14 @@ import {
   newId,
   nextEntitySeq,
   relationsMap,
+  setAttr as docSetAttr,
+  setAttrs as docSetAttrs,
   setEntityKeys,
   setEntityStd,
   transactAtomic,
   viewsMap,
   type AttrInput,
+  type AttrPatch as DocAttrPatch,
   type DelMark,
   type DeleteResult,
   type IndexSnap,
@@ -125,6 +128,9 @@ export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'typ
   cand?: true;
   naReason?: string;
   defaultValue?: string;
+  /** T-P3-803 개인정보 직접 지정 · 코드 그룹 연결 — null이면 칸을 지운다 */
+  sec?: DocAttrPatch['sec'];
+  codeId?: DocAttrPatch['codeId'];
 };
 
 /** 속성 추가 — 끝 순번(lastOrd + 1) */
@@ -136,23 +142,14 @@ export function addAttribute(doc: Y.Doc, eid: string, input: AttrInput): string 
   });
 }
 
-/** 속성 칸 쓰기 — 바뀐 칸이 없으면 갱신 없이 false */
+/** 속성 칸 쓰기 — 바뀐 칸이 없으면 갱신 없이 false. model-doc 것을 쓴다(sec · codeId는 null이면 칸을 지우고 형식이 틀리면 던진다) */
 export function setAttr(doc: Y.Doc, eid: string, aid: string, p: AttrPatch): boolean {
-  return run(doc, (w) => patch(attrOf(w, eid, aid), p as Record<string, unknown>));
+  return docSetAttr(doc, eid, aid, p as DocAttrPatch, LOCAL);
 }
 
 /** 여러 속성 칸 쓰기 — 한 transactAtomic(한 갱신 · 한 되돌리기 단위 — T-P2-406g 표 보기 바꾸기 · 일괄 편집). 없거나 지운 속성은 건너뛴다. 돌려준 값 = 바뀐 속성 수 */
 export function setAttrs(doc: Y.Doc, list: ReadonlyArray<{ eid: string; aid: string; patch: AttrPatch }>): number {
-  if (!list.length) return 0;
-  return run(doc, (w) => {
-    let n = 0;
-    for (const x of list) {
-      const a = attrsOf(w, x.eid)?.get(x.aid);
-      if (!(a instanceof Y.Map) || a.get('del') || entitiesMap(w).get(x.eid)?.get('del')) continue;
-      if (patch(a, x.patch as Record<string, unknown>)) n += 1;
-    }
-    return n;
-  });
+  return docSetAttrs(doc, list as ReadonlyArray<{ eid: string; aid: string; patch: DocAttrPatch }>, LOCAL);
 }
 
 /** 같은 묶음(식별자끼리 · 일반끼리) 안에서 한 칸 위/아래 — 순번을 맞바꾼다. 끝이면 'edge'(BH-model-266) */

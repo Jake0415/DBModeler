@@ -35,6 +35,7 @@ import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, searchTermsForAttr, type DomainType } from './dictPort';
 import { PhysPreviewOn } from './dict/physPreview';
+import { PrivacyContext, useDomainSecurity } from './privacy/domainSecurity';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
@@ -1438,7 +1439,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   // F-817: ‘v<기준> 확정본과 비교’ 토스트 [시점 비교 열기] → 작업본 기록의 시점 탭에서 확정본 비교를 연다
   const [openBase, setOpenBase] = useState(false);
   const onCompareBase = () => (closeConfirm.current(), setWork('cps'), setOpenBase(true));
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, sync: { base: sync.base, seq: sync.seq, n: sync.list.length, why: sync.why, apply: sync.apply }, gone: gone.locked ? undefined : gone.terms, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
+  // 도메인 보안 값(T-P3-803) — 속성 표 · 보안 탭 · 표 보기 · ERD · 모델 검증이 같은 값을 본다
+  const privacy = useDomainSecurity(system.code, perf || demo ? null : items.entities);
+  const confirm = useConfirmCtl(confirmHostOf({ privacy: privacy.look, privacyWait: privacy.look ? null : { state: privacy.error ? 'failed' : 'pending', retry: privacy.retry }, area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, sync: { base: sync.base, seq: sync.seq, n: sync.list.length, why: sync.why, apply: sync.apply }, gone: gone.locked ? undefined : gone.terms, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
   const snapVer = confirm.view.kind === 'snap' ? confirm.view.ver : confirm.view.kind === 'reviewHidden' ? confirm.view.base : null;
   useEffect(() => setCopyVer(snapVer), [snapVer]);
   closeConfirm.current = () => {
@@ -1518,6 +1521,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const empty = !items.entities.length && !pending;
 
   return (
+    <PrivacyContext.Provider value={privacy}>
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
       <ModelHead demo={demo} bad={comp.bad} me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} workHead={workHead} erd={erd} />
       <div className="compbar">
@@ -1755,7 +1759,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
                   <b>—</b>미준수
                 </span>
                 <span>
-                  <b className={ck.block ? 'u-danger' : ''}>{ck.block}</b>확정 신청 때 막는 항목
+                  <b className={ck.block ? 'u-danger' : ''}>{confirm.privacyWait && !ck.block ? '—' : ck.block}</b>확정 신청 때 막는 항목
                 </span>
               </div>
               <div className="caption muted u-mt-8">{workDoneText(area.version.ver, ck.block)}</div>
@@ -1778,5 +1782,6 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
         />
       )}
     </div>
+    </PrivacyContext.Provider>
   );
 }

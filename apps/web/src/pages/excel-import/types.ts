@@ -185,3 +185,5 @@ export interface DictBatchSubmitResult {
   batch: DictBatch;
   docs: DictBatchDoc[];
 }
+/** POST /dict-batches/{id}/verify — 반영된 행을 지금 사전과 견준 결과. 다른 행은 200건까지, 수는 diff가 전부 센다 */
+export type { DictBatchVerifyResult } from '@neodb/api-client';

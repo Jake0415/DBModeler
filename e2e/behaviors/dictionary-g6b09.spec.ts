@@ -208,8 +208,8 @@ test.describe('입력 폼 공통 · 단어 폼(tmod)', () => {
     await expect(rowsOf(page)).toHaveCount(0);
   });
 
-  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼은 P3 배정(assign.json · 원장 G6B08 117 · G6B16 PN-12). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-127] 코드명이 비면 ‘코드명을 입력하세요’ + 코드명 칸 오류 표시 · 포커스(목업 코드 폼 cd-name)', async ({ page }) => {
+  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼(T-P3-903에서 fixme를 풀었다)
+  test('[BH-dictionary-127] 코드명이 비면 ‘코드명을 입력하세요’ + 코드명 칸 오류 표시 · 포커스(목업 코드 폼 cd-name)', async ({ page }) => {
     await expect(panelOf(page).locator('button.chip[data-rq="code"]')).toBeVisible(); // 목업 ‘코드 · 코드값’ 종류
     await panelOf(page).locator('button.chip[data-rq="code"]').click();
     await page.locator('#add-code').click();
@@ -413,8 +413,19 @@ test.describe('도메인 폼(tmod)', () => {
     await expect(page.locator('#dm-sc')).toBeDisabled();
   });
 
-  test('[BH-dictionary-158] 보안 속성 — 없음 · 개인정보 · 암호화(양방향) · 암호화(단방향) 중 고름 + 상속 안내', async ({ page }) => {
-    expect(await optTexts(page, 'dm-sec')).toEqual(['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)']);
+  // D-111 6 · T-P3-803: 목업의 한 목록(없음 · 개인정보 · 암호화 …)을 구분 넷 + 암호화로 나누고 법정 근거를 더했다
+  test('[BH-dictionary-158] 보안 속성 — 구분(없음 · 일반 · 고유식별 · 민감) · 암호화(없음 · 양방향 · 단방향) · 법정 근거 + 상속 안내, 고유식별인데 암호화가 없으면 경고', async ({ page }) => {
+    expect(await optTexts(page, 'dm-sec')).toEqual(['없음', '일반 개인정보', '고유식별정보', '민감정보']);
+    expect(await optTexts(page, 'dm-enc')).toEqual(['없음', '양방향', '단방향']);
+    // 구분이 ‘없음’이면 법정 근거는 흐리게 + 이유(TP3803-04)
+    const basis = formOf(page, 'domain').getByLabel('법정 근거');
+    await expect(basis).toHaveAttribute('aria-disabled', 'true');
+    await expect(basis).toHaveAccessibleDescription(/개인정보 구분이 ‘없음’이면/);
+    await page.locator('#dm-sec').selectOption('unique');
+    await expect(basis).toBeEditable();
+    await expect(page.locator('#dm-sec-w')).toHaveText('고유식별정보인데 암호화가 없음');
+    await page.locator('#dm-enc').selectOption('two');
+    await expect(page.locator('#dm-sec-w')).toHaveText('');
     await expect(formOf(page, 'domain')).toContainText('이 도메인을 쓰는 속성이 상속합니다');
   });
 
@@ -640,8 +651,8 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await expect(row).toContainText('CUST_CNPT_NM · 명V100');
   });
 
-  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼은 P3 배정(assign.json · 원장 G6B08 117 · G6B16 PN-12). P3에서 fixme를 푼다
-  test.fixme('[BH-dictionary-174] 신규 코드 행 — ‘신규 · 코드’ · ‘{약어} · 코드값 {n}개’', async ({ page }) => {
+  // D-091 덧붙임 13 — 코드 · 코드값 신청 폼(T-P3-903에서 fixme를 풀었다)
+  test('[BH-dictionary-174] 신규 코드 행 — ‘신규 · 코드’ · ‘{약어} · 코드값 {n}개’', async ({ page }) => {
     await expect(panelOf(page).locator('button.chip[data-rq="code"]')).toBeVisible(); // 목업 ‘코드 · 코드값’ 종류
     await panelOf(page).locator('button.chip[data-rq="code"]').click();
     await page.locator('#cd-name').fill('시험코드');

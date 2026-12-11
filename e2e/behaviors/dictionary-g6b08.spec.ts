@@ -448,7 +448,7 @@ test.describe('체크 칸 · 일괄 처리 막대(MD-16)', () => {
     const EDIT = {
       word: ['단어명', '영문약어명', '영문명', '형식단어', '적용 범위', '설명', '이음동의어', '금칙어'],
       term: ['용어명', '영문약어명', '도메인', '영문명', '적용 범위', '설명'],
-      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '적용 범위', '설명'],
+      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '법정 근거', '적용 범위', '설명'],
     };
     const inter = (...sets: string[][]) => sets[0]!.filter((f) => sets.every((s) => s.includes(f))).sort();
     const cases: Array<{ names: string[]; sub: string; want: string[] }> = [
@@ -918,7 +918,7 @@ test.describe('변경 폼(MD-15)', () => {
 
 // ─────────────────────────── 바구니 · 신청 패널 ───────────────────────────
 test.describe('바구니 · 신청 패널(PN-12)', () => {
-  test('[BH-dictionary-116][BH-dictionary-117] tmod — 117은 P2 칩(단어 · 도메인 · 용어 · 엔터티 용어)만(코드 · 코드값 칩은 P3 배정 재검토) — ?basket=1: 제목 · [× 닫기] 풍선 · 비었을 때 ‘바구니가 비어 있습니다’ · 담은 뒤 ‘자동 저장됨 · {시각} …’, 종류 칩(처음은 용어)', async ({ page, accountAuth }) => {
+  test('[BH-dictionary-116][BH-dictionary-117] tmod — ?basket=1: 제목 · [× 닫기] 풍선 · 비었을 때 ‘바구니가 비어 있습니다’ · 담은 뒤 ‘자동 저장됨 · {시각} …’, 종류 칩(처음은 용어)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', '/dictionary?basket=1');
     const p = panel(page);
     await expect(p).toBeVisible();
@@ -928,8 +928,7 @@ test.describe('바구니 · 신청 패널(PN-12)', () => {
     await expect(page.locator('#bk-saved')).toHaveText('바구니가 비어 있습니다');
     // 종류 칩 — 처음은 용어, 누르면 그 폼
     const kinds = p.getByRole('group', { name: '새 항목 종류' });
-    // 코드 · 코드값 칩은 P3(코드 · 코드값 신청 MD-30 · 31 · 33 — 01-task-list §5) — P2 칩만 본다
-    for (const k of ['단어', '도메인', '용어', '엔터티 용어']) await expect(kinds.getByRole('button', { name: k, exact: true })).toBeVisible();
+    for (const k of ['단어', '도메인', '용어', '엔터티 용어', '코드 · 코드값']) await expect(kinds.getByRole('button', { name: k, exact: true })).toBeVisible();
     await expect(kinds.getByRole('button', { name: '용어', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#tm-name')).toBeVisible();
     await kinds.getByRole('button', { name: '단어', exact: true }).click();
@@ -939,6 +938,8 @@ test.describe('바구니 · 신청 패널(PN-12)', () => {
     await expect(page.locator('#en-name')).toBeVisible();
     await kinds.getByRole('button', { name: '도메인', exact: true }).click();
     await expect(page.locator('#dm-name')).toBeVisible();
+    await kinds.getByRole('button', { name: '코드 · 코드값', exact: true }).click();
+    await expect(page.locator('#cd-name')).toBeVisible();
     // 하나 담으면 저장 상태
     await kinds.getByRole('button', { name: '단어', exact: true }).click();
     await page.locator('#wd-name').fill(`${M}새말`);
