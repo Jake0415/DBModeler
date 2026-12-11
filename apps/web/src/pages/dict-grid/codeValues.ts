@@ -63,11 +63,11 @@ export function specOfDom(dom: string, dict: readonly CheckDictEntry[] = []): Co
   return codeSpecOf({ dom, domain: p ? { dataType: p.ab === 'V' ? 'VARCHAR' : p.ab === 'N' ? 'NUMERIC' : 'CHAR', length: Number(p.len) || null } : null });
 }
 
-/** 줄마다의 문제(행 rid → 칸 문제). 빈 줄은 보지 않는다 */
-export function valProbs(L: readonly ValRow[], dom: string, dict?: readonly CheckDictEntry[]): Map<string, ValProb[]> {
+/** 줄마다의 문제(행 rid → 칸 문제). 빈 줄은 보지 않는다. passed = 서버가 이 값들을 통과시켰다 — 화면이 읽어 둔 규격으로 다시 막지 않는다(F-1216) */
+export function valProbs(L: readonly ValRow[], dom: string, dict?: readonly CheckDictEntry[], passed = false): Map<string, ValProb[]> {
   const out = new Map<string, ValProb[]>();
   const rows = L.filter(vFilled);
-  const spec = dom ? specOfDom(dom, dict) : null;
+  const spec = dom && !passed ? specOfDom(dom, dict) : null;
   const cnt = new Map<string, number>();
   for (const x of rows) if (t(x.v)) cnt.set(t(x.v), (cnt.get(t(x.v)) ?? 0) + 1);
   for (const x of rows) {

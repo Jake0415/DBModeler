@@ -96,6 +96,7 @@ import {
   type RowState,
 } from './grid';
 import { CodeValueTable } from './CodeValueTable';
+import { batchExtras } from './batch';
 import { vblank, type ValRow } from './codeValues';
 import './dict-grid.css';
 import { DictTabs } from '../../shell/PageGuide';
@@ -412,9 +413,9 @@ function DictGridInner() {
     const L: Array<{ rid: string; row: BasketRow }> = [];
     for (const k of KINDS) D.rows[k].forEach((r) => !isEmpty(k, r) && L.push({ rid: r.rid, row: itemOf(k, r, cctx) }));
     for (const r of D.edit) if (changed(r).length) L.push({ rid: r.rid, row: changeRowOf(r) });
-    // 바구니에 담은 새 분류 · 새 도메인은 도메인 · 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
+    // 바구니에 담은 새 분류 · 새 도메인 · 도메인 변경은 도메인 · 용어 검사에서 있는 것으로(목업 ctxB) — 결과는 쓰지 않는다
     // 바구니 표에서는 도메인이 표에 있고, 새 분류는 표에 없다
-    basket.items.filter((x) => (x.kind === 'class' || (!isBk && x.kind === 'domain')) && x.op === 'add').forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
+    batchExtras(basket.items, isBk, D.edit.filter((r) => changed(r).length).map((r) => r.id)).forEach((x) => L.push({ rid: `bk:${x.key}`, row: x }));
     return L.map((x) => {
       // 고치기 행은 바뀐 칸(chg — F-409)도 보낸다: 서버가 원본 대비 새 위반만 막음으로 본다
       const chg = chgKeysOf(x.row);
@@ -460,8 +461,11 @@ function DictGridInner() {
   }, [checkList]);
 
   /* ---- 행 판정(목업 compute) ---- */
+  /** 지금 입력에 대한 서버 판정이 와 있는 행 */
+  const judgedIn = (sv: ReadonlyMap<string, SrvRes>): ReadonlySet<string> => new Set(checkList.filter((x) => sv.get(x.rid)?.sig === sigOf(x.it)).map((x) => x.rid));
   const buildProbs = (sv: ReadonlyMap<string, SrvRes>) => {
     const P = new Map<string, Prob[]>();
+    const judged = judgedIn(sv);
     const rules = rulesCheckPort(null, POL);
     const items = new Map(checkList.map((x) => [x.rid, x]));
     const base = (rid: string): Prob[] => {
@@ -486,12 +490,12 @@ function DictGridInner() {
         const it = items.get(r.rid)!.row;
         if (k === 'term' || k === 'entity-term') ps = fixTerm(k, it, ps, cctx);
         if (k === 'word') ps = fixFmt(ps);
-        if (k === 'code') ps = codeProbs(r, ps, specDict);
+        if (k === 'code') ps = codeProbs(r, ps, specDict, judged.has(r.rid));
         if (k === 'term' && r.dsug) ps.push({ f: 'dom', lvl: 'warn', msg: `추천 도메인 ${r.dsug}(끝 단어의 분류) — 도메인 칸에서 Tab · Enter로 확정하거나 다른 값을 쓰세요` });
         P.set(r.rid, withSel(cols, r, false, ps, focus));
       }
     }
-    for (const r of D.edit) P.set(r.rid, withSel(editColsOf(r.k, cctx), r, true, editProbs(r, base(r.rid), specDict), focus));
+    for (const r of D.edit) P.set(r.rid, withSel(editColsOf(r.k, cctx), r, true, editProbs(r, base(r.rid), specDict, judged.has(r.rid)), focus));
     return P;
   };
   const PROBS = useMemo(() => buildProbs(srv), [checkList, srv, D, focus, lk, specDict]);
@@ -1922,6 +1926,7 @@ function DictGridInner() {
               name={codeRow ? (isEdit ? (codeRow as EditRow).cur['코드명'] : (codeRow as GridRow).v.name) ?? '' : ''}
               dom={codeRow ? t(isEdit ? (codeRow as EditRow).spec : (codeRow as GridRow).v.dom) : ''}
               dict={specDict}
+              passed={!!codeRow && judgedIn(srv).has(codeRow.rid) && !probsOf(codeRow.rid).some((p) => p.f === 'vals' && p.lvl === 'block')}
               lock={codeLock}
               edited={isEdit && !!codeRow && changed(codeRow as EditRow).includes('코드값')}
               onChange={setVals}

@@ -80,7 +80,7 @@ export function chgNote(
   d: { kind: DictKind; name: string; abbr: string },
   label: string,
   v: string,
-  opts: { clash: boolean; terms: readonly TermRef[]; eunNeun: (w: string) => string; cascade?: CascadeOpts; /** 참조 용어 총수 — 읽은 것(terms)보다 많으면 잘린 것 */ total?: number },
+  opts: { clash: boolean; terms: readonly TermRef[]; eunNeun: (w: string) => string; cascade?: CascadeOpts; /** 참조 용어 총수 — 읽은 것(terms)보다 많으면 잘린 것 */ total?: number; /** 이 항목을 쓰는 모델 사용처 수(상세 usageTotal) */ use?: number },
 ): string {
   const nameLabel = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' }[d.kind];
   const cut = d.kind === 'word' && (opts.total ?? 0) > opts.terms.length ? ` · 쓰는 용어 ${opts.total}건 중 ${opts.terms.length}건만 읽었습니다 — 나머지는 함께 담기지 않으니 직접 확인하세요` : '';
@@ -106,6 +106,8 @@ export function chgNote(
       : '';
     return [auto, man, cut.slice(3)].filter(Boolean).join(' · ');
   }
+  // 타입이 바뀌는 칸(목업 dictionary.html 552 · BH-dictionary-109)
+  if (label === '물리 타입' || label === '도메인') return opts.use ? `사용처 ${opts.use}곳의 타입이 바뀝니다 — 승인 뒤 모델에서 재검토` : '';
   if (label === '형식단어') return v === 'Y' ? '형식단어가 되면 도메인분류와 연결할 수 있습니다(도메인 그룹 · 분류 화면)' : '형식단어를 해제하면 이 단어로 끝나는 용어는 ‘형식단어로 끝나지 않음’ 경고를 받습니다';
   return '';
 }

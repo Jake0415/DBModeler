@@ -1130,6 +1130,7 @@ function PanelBody(props: PanelProps) {
                             clash: !!dctx?.dict.some((x) => x.id !== chg.id && x.kind === chg.kind && x.name === v.trim() && x.ver > 0),
                             terms: chg.relations.terms.items,
                             total: chg.relations.terms.total,
+                            use: chg.usageTotal,
                             cascade: cascOpts,
                             eunNeun,
                           })

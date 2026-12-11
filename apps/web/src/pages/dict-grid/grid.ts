@@ -571,15 +571,15 @@ function valsProbs(vals: readonly ValRow[] | undefined, base: readonly DictCodeV
     .filter((msg) => !ps.some((p) => p.f === 'vals' && p.msg === msg))
     .map((msg) => ({ f: 'vals', lvl: 'block', msg }));
 }
-/** 새 코드 행(목업 codeProbs) — 규칙 결과 + 도메인 · 대상 시스템. 코드값은 서버 결과가 없을 때(ps에 vals 문제가 없을 때)만 화면에서 본다. dict = 사전 도메인의 규격 */
-export function codeProbs(r: GridRow, ps: readonly Prob[], dict?: readonly CheckDictEntry[]): Prob[] {
+/** 새 코드 행(목업 codeProbs) — 규칙 결과 + 도메인 · 대상 시스템. 코드값은 서버 판정이 오기 전(judged 아님)에만 화면에서 본다 — 서버가 통과시킨 값을 화면이 읽어 둔 규격으로 다시 막지 않는다(F-1216). dict = 사전 도메인의 규격 */
+export function codeProbs(r: GridRow, ps: readonly Prob[], dict?: readonly CheckDictEntry[], judged = false): Prob[] {
   const dom = t(r.v.dom);
   const out = ps.filter((p) => p.f !== 'dom');
   // 사전에 있는지는 서버 판정만 믿는다 — 화면이 읽어 둔 목록은 앞부분뿐이라 뒤쪽 도메인을 없다고 하게 된다
   if (!dom) out.push({ f: 'dom', lvl: 'block', msg: '도메인이 비어 있음' });
   else if (!CODE_DOM.test(dom) || ps.some((p) => p.f === 'dom' && p.lvl === 'block')) out.push({ f: 'dom', lvl: 'block', msg: `도메인 ‘${dom}’이 사전에 없음 — 코드 · 여부 · 구분 도메인을 고르세요` });
   out.push(...noSys(r.v.scope, r.v.sys));
-  if (!ps.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, dom, ps, dict));
+  if (!judged && !ps.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, dom, ps, dict));
   return out;
 }
 /** 목록 칸에 목록에 없는 값 — 그 칸을 막음(입력 중인 칸은 떠날 때 판정, 목업 C1) */
@@ -727,7 +727,7 @@ const codeScopeOf = (o: Record<string, string>) => (o['적용 범위'] === SYS ?
 /** 고칠 행 → 바구니 변경 행 */
 export const changeRowOf = (r: EditRow): BasketRow => ({ key: r.bkey ?? newRowKey(), kind: r.k, op: 'change', id: r.id, ver: r.ver, name: r.oname, ...(r.abbr ? { abbr: r.abbr } : {}), ...(r.dom ? { dom: r.dom } : {}), chg: chgOf(r), ...(r.k === 'code' && changed(r).includes('코드값') ? { codeVals: normVals(r.vals, r.valBase).sort((a, b) => a.sort - b.sort) } : {}) });
 /** 서버 규칙 결과 → 바꾼 칸의 문제만(자기 이름 · 자기 동의어와의 겹침은 뺀다) + 이름 변경 경고 */
-export function editProbs(r: EditRow, ps: readonly Prob[], dict?: readonly CheckDictEntry[]): Prob[] {
+export function editProbs(r: EditRow, ps: readonly Prob[], dict?: readonly CheckDictEntry[], judged = false): Prob[] {
   const ch = changed(r);
   if (!ch.length) return [];
   const nameL = NAME_L[r.k];
@@ -750,7 +750,7 @@ export function editProbs(r: EditRow, ps: readonly Prob[], dict?: readonly Check
     out.push(...noSys(r.cur['적용 범위'], r.cur['대상 시스템']));
     // 원래 규격이 없던 코드 — 이 표에는 규격 칸이 없다(F-1184)
     if (ch.includes('코드값') && !(r.spec ?? r.dom)) out.push({ f: 'vals', lvl: 'block', msg: '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요' });
-    if (ch.includes('코드값') && !out.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, r.spec ?? r.dom, out, dict));
+    if (!judged && ch.includes('코드값') && !out.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, r.spec ?? r.dom, out, dict));
   }
   if (ch.includes(nameL) && t(r.cur[nameL])) out.push({ f: 'name', lvl: 'warn', msg: `과거 이름으로 남습니다 · 사용처 ${r.use}곳 재검토` });
   return out;
