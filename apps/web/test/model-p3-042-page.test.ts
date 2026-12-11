@@ -56,6 +56,20 @@ describe('최근 연 엔터티 — 지금 보기에 없는 것', () => {
     expect($('#sel-info')!.textContent).toBe('선택: 고객');
     expect(toasts().some((t) => t?.includes('지금 보기'))).toBe(false);
   });
+  it('[BH-model-388] 일반 트리 더블클릭 · ‘맞춤’은 지금 보기와 속성 선택을 그대로 두고 안내한다(목업 model.html 2924)', async () => {
+    await openModel('/model?area=a1&view=v9', viewSeed());
+    await waitFor(() => expect(viewNow()).toBe('v9'));
+    const row = (k: string) => $(`#tr-obj [data-k="${k}"]`)!;
+    fireEvent.click(within(await waitFor(() => row('e:e-cust'))).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.doubleClick(row('a:a-cnm'));
+    await waitFor(() => expect(toasts().at(-1)).toMatch(/^‘고객’은 지금 보기\(주문만\)에 없습니다/));
+    expect(viewNow()).toBe('v9');
+    expect($('#sel-info')!.textContent).toBe('선택: 고객');
+    await waitFor(() => expect($('.rpanel tr[data-a="a-cnm"]')?.className).toBe('hl'));
+    fireEvent.contextMenu(row('e:e-cust'));
+    fireEvent.click(await waitFor(() => $('#tr-ctx [data-cmd="fit"]')!));
+    expect(viewNow()).toBe('v9');
+  });
   it('[F-1138][BH-model-009] 다른 화면에서 ?focus=로 와도 기억한 보기에 없으면 전체 보기로 바꿔 연다', async () => {
     await openModel('/model?area=a1&view=v9&focus=e-cust', viewSeed());
     await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 고객'));

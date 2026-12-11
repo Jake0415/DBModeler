@@ -867,27 +867,37 @@ test.describe('참조 가져오기', () => {
     const at = await mkArea('갱신대상');
     await seedDoc(p, at, (d) => seedEntities(d, [{ id, name: 'RF부모', phys: 'RF_PRNT', desc: 'RF 부모 정보를 관리한다', ref: { area: origin, id, ver: 1 }, attrs: [A('a-RFp1', 'RF부모번호', 'RF_PRNT_NO', 'V', 10, { pk: true, nn: true })] }]));
     await openModel(p, at);
+    // 갱신 전 편집 하나 — 되돌리기 기록을 만든다. E → Enter(보이는 영역 가운데) → 이름(g6b02 150과 같은 키보드 경로)
+    const names = async () => (await serverItems(p, at)).entities.map((e) => e.name);
+    const addOne = async (name: string) => {
+      await p.locator('#cv').focus();
+      await p.keyboard.press('e');
+      await p.keyboard.press('Enter');
+      const ren = p.locator('#cv .ren-in');
+      await expect(ren).toBeVisible();
+      await ren.fill(name);
+      await ren.press('Enter');
+      await expect.poll(names, { timeout: 20_000, message: `${name} 저장됨` }).toContain(name);
+    };
+    await addOne('갱신앞편집');
     await openTree(p);
     await p.locator('#tr-obj [role="treeitem"]').filter({ hasText: 'RF부모' }).first().click({ button: 'right' });
     await p.getByRole('menuitem', { name: /갱신 · 원본 v2 확정본으로/ }).click();
     const t = toast(p, '‘RF부모’ 참조를 v1 → v2 확정본으로 갱신했습니다');
     await expect(t).toBeVisible();
     await expect(t.getByRole('button', { name: '실행 취소' }), '갱신은 되돌리기 대상이 아님(F-1144)').toHaveCount(0);
-    const server = async () => (await serverItems(p, at)).entities.map((e) => [e.name, e.ref?.ver, e.attrs.map((a) => a.name)]);
+    const copy = async () => (await serverItems(p, at)).entities.filter((e) => e.ref).map((e) => [e.name, e.ref!.ver, e.attrs.map((a) => a.name)]);
     const v2 = [['RF부모', 2, ['RF부모번호', 'RF부모명']]];
-    await expect.poll(server, { timeout: 20_000 }).toEqual(v2);
-    // F-1144 — Ctrl+Z로도 옛 판으로 돌아가지 않고 편집이 계속된다(옛 판으로 되돌리면 서버가 거절해 조회 전용이 된다)
+    await expect.poll(copy, { timeout: 20_000 }).toEqual(v2);
+    // F-1144 — Ctrl+Z는 갱신이 아니라 그 앞 편집을 되돌리고, Ctrl+Shift+Z로 다시 실행되며, 모두 서버에 저장된다(참조는 v2 그대로)
     await p.locator('#cv').focus();
     await p.keyboard.press('Control+z');
-    // 새 엔터티 하나 — E → Enter(보이는 영역 가운데) → 이름(g6b02 150과 같은 키보드 경로)
-    await p.keyboard.press('e');
-    await p.keyboard.press('Enter');
-    const ren = p.locator('#cv .ren-in');
-    await expect(ren).toBeVisible();
-    await ren.fill('갱신뒤편집');
-    await ren.press('Enter');
-    await expect.poll(async () => (await serverItems(p, at)).entities.map((e) => e.name), { timeout: 20_000, message: '갱신 · Ctrl+Z 뒤에도 편집이 저장됨' }).toContain('갱신뒤편집');
-    expect((await server()).find((e) => e[0] === 'RF부모'), '참조는 v2 그대로').toEqual(v2[0]);
+    await expect.poll(names, { timeout: 20_000, message: '되돌리기가 저장됨' }).not.toContain('갱신앞편집');
+    expect(await copy(), '되돌린 뒤 참조').toEqual(v2);
+    await p.keyboard.press('Control+Shift+z');
+    await expect.poll(names, { timeout: 20_000, message: '다시 실행이 저장됨' }).toContain('갱신앞편집');
+    expect(await copy(), '다시 실행한 뒤 참조').toEqual(v2);
+    await addOne('갱신뒤편집');
   });
 });
 

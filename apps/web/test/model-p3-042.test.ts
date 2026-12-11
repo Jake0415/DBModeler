@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ApiClient } from '@neodb/api-client';
-import { addEntity, addRelation, entitiesMap, liveItems, relationsMap, transactAtomic } from '@neodb/model-doc';
+import { addEntity, addRelation, attrsOf, entitiesMap, liveItems, relationsMap, transactAtomic, validateUpdate } from '@neodb/model-doc';
 import { LOCAL, REF_REFRESH, isMine } from '../src/pages/model/collabPort';
 import { createEntity, createUndo, remoteGuard, setEntityDesc } from '../src/pages/model/edits';
 import { refSource, refreshRef } from '../src/pages/model/refs/refs';
@@ -107,6 +107,100 @@ describe('갱신은 되돌리기 대상이 아님(F-1144)', () => {
     await setup({ doc, attrs: [at('s1', '새코드', 'NEW_CD', { pk: true })] }).run();
     expect(rg.check('undo')).toBe('refresh');
     rg.destroy();
+  });
+  /** 서버 흉내 — 이 탭이 보낸 갱신마다 실제 쓰기 검증(validateUpdate)을 거쳐 저장한다. 거절되면 탭은 읽기 전용이 된다 */
+  function saving(doc: Y.Doc, v2: unknown[] = V2) {
+    const server = new Y.Doc();
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(doc));
+    const rejects: string[] = [];
+    const refSources = [{ area: 'src', id: 'e-src', ver: 2, entity: refSource({ entities: [{ id: 'e-src', name: '공통코드', phys: 'CMN_CD', desc: '새 설명', attrs: v2 }] }, 'e-src')! }];
+    doc.on('update', (u: Uint8Array) => {
+      const r = validateUpdate(server, u, { refSources });
+      if (r.ok) Y.applyUpdate(server, u);
+      else rejects.push(...r.issues.map((i) => i.code));
+    });
+    const fk = () => liveItems(server).relations[0]?.fk ?? [];
+    return { server, rejects, fk };
+  }
+  const PAIR = [{ child: 'o2', parent: 'c1' }];
+  const GONE = [at('s1', '새코드', 'NEW_CD', { pk: true, nn: true })];
+  /** FK 짝 떼기 — 화면(relEdits dropPairs)은 짝 맵을 통째 바꾼다 · 갱신 함수는 칸만 지운다 */
+  const UNLINK: Array<[string, (w: Y.Doc) => void]> = [
+    ['짝 맵을 바꿈', (w) => void relationsMap(w).get('r-1')!.set('fk', new Y.Map())],
+    ['짝 칸을 지움', (w) => (relationsMap(w).get('r-1')!.get('fk') as Y.Map<string>).delete('o2')],
+  ];
+  it.each(UNLINK)('[F-1144] FK 해제(%s) → 부모 속성이 빠진 판으로 갱신 → 되돌리기는 막고, 편집은 계속 저장된다', async (_n, unlink) => {
+    const doc = model();
+    const um = createUndo(doc);
+    const rg = remoteGuard(doc, um);
+    const s = saving(doc, GONE);
+    transactAtomic(doc, unlink, LOCAL);
+    expect(rg.check('undo')).toBe('ok');
+    await setup({ doc, attrs: GONE }).run();
+    expect(rg.check('undo')).toBe('refresh');
+    setEntityDesc(doc, 'e-o', '갱신 뒤 편집');
+    expect(rg.check('undo')).toBe('ok');
+    um.undo();
+    expect(rg.check('redo')).toBe('ok');
+    um.redo();
+    expect(s.rejects).toEqual([]);
+    expect(liveItems(s.server).entities.find((e) => e.id === 'e-o')!.desc).toBe('갱신 뒤 편집');
+    expect(s.fk()).toEqual([]);
+    // 막지 않았다면 실제로 거절된다(이 시험이 결함을 잡는지 확인)
+    um.undo();
+    um.undo();
+    expect(s.rejects).toContain('dangling-fk');
+  });
+  it.each(UNLINK)('[F-1144] FK 해제(%s) → 부모 속성이 남은 판으로 갱신 → 되돌리기 · 다시 실행이 되고 저장된다', async (_n, unlink) => {
+    const doc = model();
+    const um = createUndo(doc);
+    const rg = remoteGuard(doc, um);
+    const s = saving(doc);
+    transactAtomic(doc, unlink, LOCAL);
+    await setup({ doc }).run();
+    for (let i = 0; i < 2; i++) {
+      expect(rg.check('undo')).toBe('ok');
+      um.undo();
+      expect(s.fk()).toEqual(PAIR);
+      expect(rg.check('redo')).toBe('ok');
+      um.redo();
+      expect(s.fk()).toEqual([]);
+    }
+    expect(s.rejects).toEqual([]);
+    expect(liveItems(s.server).entities.find((e) => e.id === 'e-ref')!.ref!.ver).toBe(2);
+  });
+  it('[F-1144] FK를 걸었다 되돌린 뒤 부모 속성이 빠진 판으로 갱신 → 다시 실행을 막는다', async () => {
+    const doc = model();
+    transactAtomic(doc, UNLINK[1]![1]);
+    const um = createUndo(doc);
+    const rg = remoteGuard(doc, um);
+    const s = saving(doc, GONE);
+    transactAtomic(doc, (w) => void (relationsMap(w).get('r-1')!.get('fk') as Y.Map<string>).set('o2', 'c1'), LOCAL);
+    um.undo();
+    expect(rg.check('redo')).toBe('ok');
+    await setup({ doc, attrs: GONE }).run();
+    expect(rg.check('redo')).toBe('refresh');
+    expect(s.rejects).toEqual([]);
+  });
+  it('[F-1144] 속성과 FK 짝을 한 번에 지운 편집은 함께 되살아나므로 막지 않는다 — 다시 실행까지 저장', () => {
+    const doc = model();
+    const um = createUndo(doc);
+    const rg = remoteGuard(doc, um);
+    const s = saving(doc);
+    const both = (w: Y.Doc) => {
+      UNLINK[0]![1](w);
+      attrsOf(w, 'e-o')!.get('o2')!.set('del', { at: '2026-12-11T00:00:00Z', by: 'tmod', grp: 'g2' });
+    };
+    transactAtomic(doc, both, LOCAL);
+    for (let i = 0; i < 2; i++) {
+      expect(rg.check('undo')).toBe('ok');
+      um.undo();
+      expect(s.fk()).toEqual(PAIR);
+      expect(rg.check('redo')).toBe('ok');
+      um.redo();
+      expect(s.fk()).toEqual([]);
+    }
+    expect(s.rejects).toEqual([]);
   });
   it('[F-1144] 갱신과 상관없는 다른 사람 편집은 그대로 remote', () => {
     const doc = model();
