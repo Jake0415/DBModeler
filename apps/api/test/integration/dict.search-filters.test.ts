@@ -140,6 +140,51 @@ describe('통합: 사전 검색 필터 · 최근 변경 순(T-P3-008)', () => {
     expect(un).toEqual(['W-1', 'W-2', 'W-C1', 'W-C2', 'W-C3']);
   });
 
+  it('[F-1043 · BH-dictionary-039] 내 신청 중 — 진행 중 추가 신청의 새 이름도(나만 · 검색어 · 종류 · 출처 · 적용 범위 · 쪽 · 최근 순), 신청 중 · 전체에는 안 나온다', async () => {
+    const r = await req('POST', '/approvals', 'tmod', {
+      type: 'dict', basket: 'b-f2', title: '새 이름', why: '추가',
+      items: [
+        { key: 'a', kind: 'word', op: 'add', name: '새싹', abbr: 'SPRT', after: { name: '새싹', abbr: 'SPRT', eng: 'Sprout', description: '새로 돋는 싹', scope: 'common' } },
+        { key: 'b', kind: 'word', op: 'add', name: '새벽', abbr: 'DAWN', after: { name: '새벽', abbr: 'DAWN', eng: 'Dawn', description: '이른 아침', scope: 'system', targetSystem: 'ERP' } },
+      ],
+    });
+    expect(r.status, r.raw).toBe(201);
+    const docId = (r.body as { id: string }).id;
+    const names = async (qs: Record<string, string>, who = 'tmod') => (await search({ st: 'mine', kind: 'word', ...qs }, who)).items.map((x) => x.name);
+    const p = await search({ st: 'mine', q: '새싹' });
+    expect(p.total).toBe(1);
+    expect(p.items[0]).toMatchObject({ kind: 'word', src: 'org', name: '새싹', abbr: 'SPRT', eng: 'Sprout', ver: 0, pending: true, pendingMine: true, pendingDoc: docId, use: 0, scope: 'common' });
+    expect(await names({ q: '새싹' }, 'tmod2')).toEqual([]);
+    expect(await names({})).toEqual(expect.arrayContaining(['새싹', '새벽', '고객']));
+    expect(await names({ q: 'dawn' })).toEqual(['새벽']);
+    expect(await names({ q: 'ㅅㅆ' })).toEqual(['새싹']);
+    expect(await names({ src: 'common' })).toEqual([]);
+    expect(await names({ kind: 'term' })).toEqual([]);
+    expect(await names({ fscope: 'only-sys' })).toEqual(['새벽']);
+    expect(await names({ since: '7', sort: 'recent', src: 'org' })).toEqual(expect.arrayContaining(['새싹', '새벽']));
+    expect(await names({ dg: 'G-A' })).toEqual([]);
+    // 쪽 넘김 — 한 건씩 넘겨도 빠짐 · 겹침 없음
+    const all = (await search({ st: 'mine' })).items.map((x) => x.id).sort();
+    const seen: string[] = [];
+    for (let cursor: string | null = ''; cursor !== null; ) {
+      const pg1: Page = await search({ st: 'mine', limit: '1', ...(cursor ? { cursor } : {}) });
+      seen.push(...pg1.items.map((x) => x.id));
+      cursor = pg1.nextCursor;
+    }
+    expect(seen.sort()).toEqual(all);
+    // 새 이름은 다른 조건에는 나오지 않는다(남에게 이름이 새지 않게)
+    expect((await search({ st: 'pending', q: '새싹' }, 'tmod2')).items).toEqual([]);
+    expect((await search({ q: '새싹' })).items).toEqual([]);
+    await owner(`update appr.documents set step = 'withdrawn', done_at = now() where id = $1`, [docId]);
+    expect(await names({ q: '새싹' })).toEqual([]);
+  });
+
+  it('[BH-dictionary-043] 도메인 행의 형식(domainFormat) — ‘{그룹} · 타입(길이)’, 도메인이 아닌 행에는 없다', async () => {
+    const p = await search({ kind: 'domain', flen: '11-100' });
+    expect(p.items.map((x) => (x as Item & { domainFormat?: string }).domainFormat)).toEqual(['그룹나 · NUMERIC(50)']);
+    expect((await search({ kind: 'word', q: '계좌' })).items.every((x) => !('domainFormat' in x))).toBe(true);
+  });
+
   it('[F-767] match=contains 순위 — 정확(약어 CUST · 대소문자만 다른 이름 Cust) → 앞부분(Custom) → 포함(xCust)', async () => {
     const p = await search({ q: 'cust', match: 'contains', kind: 'word' });
     // 고치기 전: Custom(앞부분 · 6자)이 포함 순위로 내려가 xCust(5자) 뒤였다

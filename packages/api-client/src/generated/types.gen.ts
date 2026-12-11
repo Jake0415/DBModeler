@@ -3532,6 +3532,10 @@ export type DictSearchItem = {
     abbr: string;
     description: string;
     /**
+     * 도메인 행의 형식 — ‘{그룹} · 타입(길이)’(목록 ‘도메인 / 형식’ 열, BH-dictionary-043). 도메인 행에만 있다. 선택 칸(T-P3-048)
+     */
+    domainFormat?: string;
+    /**
      * 용어 · 코드의 도메인 이름(그 밖은 null)
      */
     domainName: string | null;
@@ -3547,6 +3551,9 @@ export type DictSearchItem = {
      * 검색어가 이 항목의 금칙어와 일치하면 그 금칙어, 아니면 null(검색어 없음 포함) — 화면 문구 ‘‘{금칙어}’ 대신 이 표준을 쓰세요’(빨간 글씨), 일치한 표준은 목록 맨 위(목업 318줄 m.t === 금칙어, BH-dictionary-025 · MD-01). 선택 칸(T-P2-G6F15)
      */
     forbidHit?: string | null;
+    /**
+     * 사전 항목 ID. 승인 전 새 이름(내 신청 중 st=mine의 추가 신청 — ver 0)은 사전 항목이 아니라 ‘add:{문서번호}:{항목 key}’(F-1043)
+     */
     id: string;
     kind: DictKind;
     /**
@@ -3585,7 +3592,7 @@ export type DictSearchItem = {
      */
     use?: number;
     /**
-     * 항목 버전
+     * 항목 버전. 0 = 승인 전(내 신청 중 st=mine의 추가 신청 — F-1043)
      */
     ver: number;
 };

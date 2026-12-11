@@ -110,7 +110,14 @@ const kindsOf = (q: DictSearchQuery): readonly DictKind[] => (q.kind === 'all' ?
  * 검색 문맥(T-P3-008) — 필터 조건 중 호출자 · 시각 · 사용처에 따라 갈리는 값.
  * me = 내 신청(st mine · needFix) · now = 변경일(since) 기준 시각 · used = 호출자가 볼 수 있는 모델에서 쓰는 참조 키(‘역참조 종류|키’ — st unused, dict-usage loadUsedRefKeys)
  */
-export interface SearchEnv { me: string; now: Date; used: readonly string[]; /** 이 사람에게 숨길 시스템 전용 코드의 시스템(T-P3-902 · R-28) — 없으면 모두 보인다 */ hideCodes?: readonly string[] }
+/** 진행 중 추가 신청의 항목 하나 — 아직 사전에 없어 검색 행의 칸을 신청 값에서 만든다(F-1043) */
+export interface PendingAdd {
+  id: string; kind: DictKind; name: string; abbr: string; chosung: string; eng: string; description: string; synonyms: string[]; forbidden: string[];
+  domain_id: string | null; scope: 'common' | 'system'; target_system: string | null; updated_at: string;
+  /** 신청 문서 — 검색 항목 pendingDoc */
+  doc: string;
+}
+export interface SearchEnv { me: string; now: Date; used: readonly string[]; /** 이 사람에게 숨길 시스템 전용 코드의 시스템(T-P3-902 · R-28) — 없으면 모두 보인다 */ hideCodes?: readonly string[]; /** 내 신청 중(st mine)에 함께 보일 새 이름 — 내가 올린 진행 중 추가 신청(F-1043) */ adds?: readonly PendingAdd[] }
 export const NO_SEARCH_ENV: SearchEnv = { me: '', now: new Date(0), used: [] };
 
 /** 결재 중 단계(상수 — SQL 글자로 넣는다) */
@@ -172,6 +179,24 @@ export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: 
   // 삭제 보관(V0 — 폐기 행 + 반영된 삭제 항목, @neodb/rules dictLifeOf)은 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)
   if (q.plan.mode === 'all') out.push(`not (${t}.status = 'retired' and exists (select 1 from appr.doc_items dx where dx.kind = '${kind}' and dx.item_id = ${t}.id and dx.op = 'delete' and dx.status = 'applied'))`);
   return out;
+}
+
+/**
+ * 내 신청 중(st mine)의 새 이름(F-1043 · BH-dictionary-039) — 사전 표와 같은 칸의 행. 검색어 · 출처(기관) · 적용 범위 · 변경일(신청 시각) 조건을 건다.
+ * 도메인 그룹 · 길이 · 도메인 연결 · 제정 차수는 승인 전이라 값이 정해지지 않았다 — 그 조건이면 넣지 않는다.
+ */
+function addsOf(kind: DictKind, q: DictSearchQuery, env: SearchEnv, where: string[], ph: Ph, rankCols = false, updated = false): string | null {
+  const c = q.cond;
+  if (c.st !== 'mine' || q.src === 'common' || c.dg || c.flen || c.fdom || c.fcha !== null) return null;
+  const L = (env.adds ?? []).filter((x) => x.kind === kind);
+  if (!L.length) return null;
+  const w = [...where];
+  if (c.fscope) w.push(c.fscope === 'only-sys' ? `scope = 'system'` : `(scope = 'common' or target_system = ${ph(c.fscope)})`);
+  if (c.since) w.push(`updated_at >= ${ph(dictChangeSince(String(c.since) as '7' | '30', env.now)!.toISOString(), 'timestamptz')}::timestamptz`);
+  const extra = (rankCols ? ', eng, synonyms, search_extra' : '') + (updated ? ', updated_at' : '');
+  return `select '${kind}'::text as kind, id, 'org'::text as src, 'active'::text as status, name, abbr, chosung, forbidden${extra}, domain_id, description, 0 as ver from (
+    select j.*, dict.search_extra_of(j.eng, j.description, j.synonyms, j.forbidden) as search_extra from jsonb_to_recordset(${ph(JSON.stringify(L), 'jsonb')}::jsonb)
+      as j(id text, name text, abbr text, chosung text, eng text, description text, synonyms text[], forbidden text[], domain_id text, scope text, target_system text, updated_at timestamptz)) a${w.length ? ` where ${w.join(' and ')}` : ''}`;
 }
 
 /** 표 하나의 행 — 목록 칸 + 순위에 쓰는 칸(초성 · 금칙어) · 최근 변경 순이면 변경일 */
@@ -260,20 +285,22 @@ export function buildSearchSql(q: DictSearchQuery, env: SearchEnv = NO_SEARCH_EN
   if (!picked.length) return { text: `select 0 as counted, '[]'::json as rows`, values: [] };
   const kinds = picked.map(([k]) => k);
   const condOf = new Map(picked);
-  if (q.cond.sort === 'recent') return recentSql(q, picked, srcCond, values, ph);
+  if (q.cond.sort === 'recent') return recentSql(q, env, picked, srcCond, values, ph);
   if (q.plan.mode === 'all') {
-    const count = kinds.map((k) => {
+    const countOf = kinds.map((k) => {
       const w = [...srcCond, ...condOf.get(k)!];
       return `select 1 from dict.${KIND_TABLE[k].table}${w.length ? ` where ${w.join(' and ')}` : ''}`;
-    }).join(' union all ');
+    });
+    const count = [...countOf, ...kinds.flatMap((k) => addsOf(k, q, env, [], ph) ?? []).map((s) => `select 1 from (${s}) a`)].join(' union all ');
     const after = q.after;
     const branches = kinds.map((k) => selectOf(k, [...srcCond, ...condOf.get(k)!, ...(after ? [keysetOf(k, after, ph)] : [])]));
-    const inner = pageWindow(branches,q.page.kind === 'offset' ? q.page.offset : 0, q.page.limit + 1, kinds.length, ph);
+    branches.push(...kinds.flatMap((k) => addsOf(k, q, env, after ? [keysetOf(k, after, ph)] : [], ph) ?? []));
+    const inner = pageWindow(branches, q.page.kind === 'offset' ? q.page.offset : 0, q.page.limit + 1, branches.length, ph);
     return { text: `select (select count(*)::int from (${count}) c) as counted, ${pageRows(inner, 'x.name, x.id, x.kind')} as rows`, values };
   }
   const plan = q.plan;
   const where = planWhere(plan, ph);
-  const union = kinds.map((k) => selectOf(k, [`(${where})`, ...srcCond, ...condOf.get(k)!], true)).join('\n  union all ');
+  const union = [...kinds.map((k) => selectOf(k, [`(${where})`, ...srcCond, ...condOf.get(k)!], true)), ...kinds.flatMap((k) => addsOf(k, q, env, [`(${where})`], ph, true) ?? [])].join('\n  union all ');
   const offset = q.page.kind === 'offset' ? q.page.offset : 0;
   // 총건수 상한 안에서만 넘긴다 — 상한 뒤 쪽은 빈 목록(D-032)
   const limit = Math.max(0, Math.min(q.page.limit, plan.countCap - offset));
@@ -292,10 +319,10 @@ const planWhere = (plan: Extract<SearchPlan, { anyOf: unknown }>, ph: (v: unknow
  * 최근 변경 순(sort=recent — T-P3-008, 목업 빈 검색 ‘최근 변경’ · BH-dictionary-031 · 032): 변경일 내림차순 · id · 종류, OFFSET 쪽(cursor 없음 — nextCursor null).
  * 건수 = 빈 검색은 정확히 · 검색어가 있으면 상한 + 1건까지(순위 검색과 같음). 필터 · 출처 조건은 같은 것을 쓴다.
  */
-function recentSql(q: DictSearchQuery, picked: ReadonlyArray<readonly [DictKind, string[]]>, srcCond: string[], values: unknown[], ph: (v: unknown) => string): SqlText {
+function recentSql(q: DictSearchQuery, env: SearchEnv, picked: ReadonlyArray<readonly [DictKind, string[]]>, srcCond: string[], values: unknown[], ph: Ph): SqlText {
   const plan = q.plan.mode === 'all' ? null : q.plan;
   const where = plan ? [`(${planWhere(plan, ph)})`] : [];
-  const union = picked.map(([k, cond]) => selectOf(k, [...where, ...srcCond, ...cond], false, true)).join('\n  union all ');
+  const union = [...picked.map(([k, cond]) => selectOf(k, [...where, ...srcCond, ...cond], false, true)), ...picked.flatMap(([k]) => addsOf(k, q, env, where, ph, false, true) ?? [])].join('\n  union all ');
   const offset = q.page.kind === 'offset' ? q.page.offset : 0;
   const limit = plan ? Math.max(0, Math.min(q.page.limit, plan.countCap - offset)) : q.page.limit;
   const counted = plan ? `select 1 from hits limit ${ph(plan.countCap + 1)}` : 'select 1 from hits';

@@ -9396,6 +9396,10 @@
           "description": {
             "type": "string"
           },
+          "domainFormat": {
+            "description": "도메인 행의 형식 — ‘{그룹} · 타입(길이)’(목록 ‘도메인 / 형식’ 열, BH-dictionary-043). 도메인 행에만 있다. 선택 칸(T-P3-048)",
+            "type": "string"
+          },
           "domainName": {
             "description": "용어 · 코드의 도메인 이름(그 밖은 null)",
             "type": [
@@ -9419,6 +9423,7 @@
             ]
           },
           "id": {
+            "description": "사전 항목 ID. 승인 전 새 이름(내 신청 중 st=mine의 추가 신청 — ver 0)은 사전 항목이 아니라 ‘add:{문서번호}:{항목 key}’(F-1043)",
             "type": "string"
           },
           "kind": {
@@ -9478,8 +9483,8 @@
             "type": "integer"
           },
           "ver": {
-            "description": "항목 버전",
-            "minimum": 1,
+            "description": "항목 버전. 0 = 승인 전(내 신청 중 st=mine의 추가 신청 — F-1043)",
+            "minimum": 0,
             "type": "integer"
           }
         },
