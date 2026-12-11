@@ -15,6 +15,8 @@ type Selector = {
   name: string;
 };
 type Surface = {
+  /** 다른 시험 파일이 도는 칸(T-P3-951 — p3-matrix · p3-approvals) */
+  spec?: string;
   api: { method: string; path: string; body?: Record<string, unknown> };
   screen: Selector & {
     entry?: Selector;
@@ -25,7 +27,7 @@ type Surface = {
 type Mapping = { phase: string; surface: Surface | null };
 type Cell = { account: string; allow: boolean; reason?: string };
 
-const mappings = surfaceMap as {
+const mappings = surfaceMap as unknown as {
   perms: Record<string, Mapping>;
   acts: Record<string, Mapping>;
 };
@@ -174,7 +176,7 @@ function auditCell(title: string, cell: Cell, surface: Surface, target: string) 
 
 for (const cell of matrix.perms) {
   const { surface } = mappings.perms[cell.perm];
-  if (!surface) continue;
+  if (!surface || surface.spec) continue;
   validateApi(surface.api, cell.perm);
   const trace = cell.perm === 'audit.view' ? '[R-15] ' : '';
   auditCell(`${trace}${cell.account} · ${cell.perm} · ${cell.target}`, cell, surface, cell.target);
@@ -182,7 +184,7 @@ for (const cell of matrix.perms) {
 
 for (const cell of matrix.acts) {
   const { surface } = mappings.acts[cell.case];
-  if (!surface) continue;
+  if (!surface || surface.spec) continue;
   validateApi(surface.api);
   auditCell(`${cell.account} · ${cell.case}`, cell, surface, cell.case);
 }
