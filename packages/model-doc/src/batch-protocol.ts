@@ -92,6 +92,8 @@ export interface BulkAlignItem {
   was: BulkAlignValues;
   /** 쓸 값(rules alignChanges fields의 after만) */
   set: BulkAlignValues;
+  /** (선택 · F-052) 함께 적용돼야 하는 속성 — 그중 이 묶음에서 재검토로 남는 것이 있으면 이 항목도 적용하지 않고 재검토(changed)로 */
+  needs?: Array<{ entityId: string; itemId: string }>;
 }
 export interface BulkAlignPayload {
   /** before_bulk 시점 이름 — ‘표준 맞추기 적용 직전 · n건’ */
@@ -181,7 +183,8 @@ function bulkOk(o: O): boolean {
   return o.items.every((it) => {
     const x = obj(it);
     return !!x && isStr(x.itemId, 200) && isStr(x.entityId, 200) && (x.kind === 'entity' || x.kind === 'attr')
-      && (BULK_ALIGN_ACTIONS as readonly unknown[]).includes(x.action) && alignValues(x.was) && alignValues(x.set);
+      && (BULK_ALIGN_ACTIONS as readonly unknown[]).includes(x.action) && alignValues(x.was) && alignValues(x.set)
+      && (x.needs === undefined || (Array.isArray(x.needs) && x.needs.length <= BULK_ALIGN_MAX_ITEMS && x.needs.every((n) => { const y = obj(n); return !!y && isStr(y.entityId, 200) && isStr(y.itemId, 200); })));
   });
 }
 

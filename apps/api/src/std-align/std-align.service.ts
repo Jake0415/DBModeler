@@ -14,8 +14,8 @@ import {
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignChanges, alignFkChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge,
-  type ModelCheckModel, type PermId,
+  alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge,
+  type AlignFkPlan, type ModelCheckModel, type PermId,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -257,12 +257,14 @@ export class StdAlignService {
       const rows = await this.judge(tx, model, await judgeInput(tx, model), dbms);
       const checked = await checkWaitDocs(tx, model, picks);
       const picked = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
-      // F-052 — 다시 연결로 타입 · 도메인이 바뀌는 키의 자식 FK도 영향 목록에 함께(고른 행 뒤에 붙는다)
-      const changes = [...picked, ...alignFkChanges(model, picked)];
+      // F-052 — 다시 연결로 타입 · 도메인이 바뀌는 키의 자식 FK도 영향 목록에 함께(고른 행 뒤에 붙는다). 부모끼리 목표가 갈리는 자식은 바꾸지 않고 재검토로
+      const fk = alignFkPlan(model, picked);
+      const changes = [...picked, ...fk.changes];
       const after = applyChanges(model, changes);
       const ja = await judgeInput(tx, after);
       const left = judgeCounts(await this.judge(tx, after, ja, dbms)).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
+      for (const r of fk.review) review.push({ itemId: r.itemId, kind: 'attr', why: 'changed' });
       return { basis, changes, summary: summaryOf(changes, picks, left), review };
     }, RR);
   }
@@ -295,12 +297,12 @@ export class StdAlignService {
       const rows = await this.judge(tx, model, ji, dbms);
       const picked = alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep));
       const fk = await this.fkChanges(tx, area.id, ver, model, seq, was.srcSeq, picked, review);
-      const mc = modelChangesOf([...picked, ...fk]);
+      const mc = modelChangesOf([...fk.picked, ...fk.changes]);
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
       // 자식 FK 변경은 요청 pick이 없다 — 방금 읽은 최신본의 값(c.was)을 collab이 다시 견준다
-      const fkSet = new Set(fk);
+      const fkSet = new Set(fk.changes);
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), fp, review });
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;
@@ -324,25 +326,39 @@ export class StdAlignService {
   }
 
   /**
-   * 적용에 더할 자식 FK 변경(F-052) — 미리보기 기준 순번(srcSeq)의 자식 값과 지금 값을 같은 비교 필드로 견줘(§13.1 — 고른 행의 was와 같은 보호), 그사이 바뀐 자식은
-   * review(changed · 바뀐 필드)에 더하고 그 아래도 보내지 않는다. 요청에서 이미 재검토로 빠진 자식도 같다. 미리보기 때 없던 자식은 changed(본 적 없는 영향).
+   * 적용에 더할 자식 FK 변경(F-052) — 미리보기 기준 순번(srcSeq)의 작업본과 지금을 견준다(§13.1). review에는 남기는 것을 더한다.
+   *  ① 전파 경로(FK 연결 · 부모끼리의 충돌)가 미리보기와 다르면 그 부모 묶음 전체(다시 연결한 부모 + 자식들)를 재검토로 — picked에서도 뺀다.
+   *  ② 경로가 같으면 자식 값을 같은 비교 필드로 견줘 그사이 바뀐 자식(바뀐 필드와 함께)과 그 아래만 재검토로. 요청에서 이미 재검토로 빠진 자식도 같다.
+   *  ③ 부모끼리 목표가 갈리는 자식과 그 아래는 재검토로.
    */
   private async fkChanges(
-    tx: DbTx, areaId: string, ver: number, model: ModelCheckModel, seq: number, srcSeq: number | null, picked: readonly StdAlignChange[], review: StdAlignReviewItem[],
-  ): Promise<StdAlignChange[]> {
-    const all = alignFkChanges(model, picked);
-    if (!all.length) return [];
+    tx: DbTx, areaId: string, ver: number, model: ModelCheckModel, seq: number, srcSeq: number | null, all: readonly StdAlignChange[], review: StdAlignReviewItem[],
+  ): Promise<{ picked: StdAlignChange[]; changes: StdAlignChange[]; needs: AlignFkPlan['needs'] }> {
+    const first = alignFkPlan(model, all);
+    if (!first.groups.size) return { picked: [...all], changes: [], needs: first.needs };
     const then = srcSeq === null || srcSeq >= seq ? model : await loadWorkModelAt(tx, areaId, ver, srcSeq);
     const held = new Set(review.map((r) => r.itemId));
+    const leave = (itemId: string, fields?: StdAlignReviewItem['fields']) => {
+      if (held.has(itemId)) return;
+      held.add(itemId);
+      review.push({ itemId, kind: 'attr', why: 'changed', ...(fields ? { fields } : {}) });
+    };
+    const before = alignFkPlan(then, all).groups;
+    const moved = new Set([...first.groups].filter(([k, x]) => before.get(k)?.sig !== x.sig).map(([k]) => k));
+    const picked = all.filter((c) => !(c.kind === 'attr' && moved.has(alignAttrKey(c))));
     for (const c of all) {
-      if (held.has(c.itemId)) continue;
-      const seen = alignItemNow(then, 'attr', c.itemId);
-      const fields = seen ? alignStaleFields(Object.fromEntries(Object.keys(c.was).map((k) => [k, seen[k as keyof typeof seen] ?? null])), c.was) : {};
-      if (seen && !Object.keys(fields).length) continue;
-      held.add(c.itemId);
-      review.push({ itemId: c.itemId, kind: 'attr', why: 'changed', ...(seen ? { fields } : {}) });
+      if (c.kind !== 'attr' || !moved.has(alignAttrKey(c))) continue;
+      leave(c.itemId);
+      for (const m of first.groups.get(alignAttrKey(c))!.members) leave(m.itemId);
     }
-    return held.size ? alignFkChanges(model, picked, (id) => held.has(id)) : all;
+    for (const c of alignFkPlan(model, picked).changes) {
+      const seen = alignAttrNow(then, c);
+      const fields = seen ? alignStaleFields(Object.fromEntries(Object.keys(c.was).map((k) => [k, seen[k as keyof typeof seen] ?? null])), c.was) : undefined;
+      if (!fields || Object.keys(fields).length) leave(c.itemId, fields);
+    }
+    const plan = alignFkPlan(model, picked, (r) => held.has(r.itemId));
+    for (const r of plan.review) leave(r.itemId);
+    return { picked, changes: plan.changes, needs: plan.needs };
   }
 
   /**

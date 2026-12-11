@@ -18,7 +18,7 @@ describe('통합: 끝난 엔터티 용어 신청 정리(T-P3-046 · F-943)', () 
   const open = async (who: string, areaId: string) => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok[who]! }); clients.push(c); return c; };
   const ent = (c: TestClient, id = 'e1') => toSnapshot(c.doc).entities.find((x) => x.id === id)!;
   const pause = (ms = 700) => new Promise((r) => setTimeout(r, ms));
-  const audits = (areaId: string) => w.sql<{ actor_id: string | null; after: unknown; before: unknown }>(`select actor_id, before, after from audit.events where act = $1 and target = $2`, [SETTLE_AUDIT_ACT, `${areaId}:1`]);
+  const audits = (areaId: string) => w.sql<{ actor_id: string | null; actor_name: string | null; after: unknown; before: unknown }>(`select actor_id, actor_name, before, after from audit.events where act = $1 and target = $2`, [SETTLE_AUDIT_ACT, `${areaId}:1`]);
   const seqs = async (areaId: string) => (await w.sql<{ seq: string; user_id: string | null }>(`select seq, user_id from model.ydoc_updates where area_id = $1 order by seq`, [areaId]));
 
   async function doc(step: string, o: { item?: string; kind?: string; name?: string; abbr?: string } = {}): Promise<string> {
@@ -66,7 +66,8 @@ describe('통합: 끝난 엔터티 용어 신청 정리(T-P3-046 · F-943)', () 
       expect(s).toEqual([{ seq: '1', user_id: null }]);
       const a = await audits(areaId);
       expect(a).toHaveLength(1);
-      expect(a[0]).toMatchObject({ actor_id: null, before: { entities: [{ id: 'e1', phys: 'DLV_M', reqDoc: id }] } });
+      // 수정 1 [07] 자동 처리 + 시작한 접속 계정
+      expect(a[0]).toMatchObject({ actor_id: 'mod', actor_name: '시험 mod', after: { auto: true }, before: { entities: [{ id: 'e1', phys: 'DLV_M', reqDoc: id }] } });
       // 작성 상태는 사람이 편집한 것이 아니므로 바뀌지 않는다
       expect((await w.sql<{ work_st: string | null }>(`select work_st from model.model_versions where area_id = $1`, [areaId]))[0]!.work_st).toBeNull();
     });
@@ -90,6 +91,47 @@ describe('통합: 끝난 엔터티 용어 신청 정리(T-P3-046 · F-943)', () 
     }
   });
 
+  it('[F-943][ARCH-13.2] 수정 1 [01] 신청 문서를 볼 수 없는 편집자(신청자 · 참조 · 결재선 아님)가 열면 아무것도 하지 않는다 — 볼 수 있는 사람(참조자)이 열면 정리', async () => {
+    const id = await doc('rejected');
+    const areaId = await area(id);
+    const c = await open('mod2', areaId);
+    await pause();
+    expect(ent(c)).toMatchObject({ phys: 'DLV_M', reqDoc: id });
+    expect(await seqs(areaId)).toEqual([]);
+    expect(await audits(areaId)).toEqual([]);
+    await w.sql(`update appr.documents set cc = array['mod2'] where id = $1`, [id]);
+    const c2 = await open('mod2', areaId);
+    await waitFor(() => ent(c2).phys === '', 10_000, '참조자가 열어 정리');
+  });
+
+  it.each([
+    ['세션이 지워짐', `delete from iam.sessions where user_id = 'mod3'`],
+    ['편집 권한이 없어짐', `delete from iam.user_systems where user_id = 'mod3'`],
+  ])('[F-943][ARCH-13.6] 수정 1 [02] 저장 직전 재확인 — 여는 사이 %s → 저장하지 않는다', async (_n, change) => {
+    const id = await doc('rejected');
+    await w.sql(`update appr.documents set cc = array['mod3'] where id = $1`, [id]);
+    const areaId = await area(id);
+    w.tok.mod3 = await w.newSession('mod3');
+    // 정리 트랜잭션이 버전 행에서 기다리게 붙든다
+    const lock = await w.pg.owner.pool.connect();
+    try {
+      await lock.query('begin');
+      await lock.query('select 1 from model.model_versions where area_id = $1 for update', [areaId]);
+      await open('mod3', areaId);
+      await pause();
+      await w.sql(change);
+    } finally {
+      await lock.query('commit');
+      lock.release();
+    }
+    await pause();
+    expect(await seqs(areaId)).toEqual([]);
+    expect(await audits(areaId)).toEqual([]);
+    // 자격이 그대로면 같은 상황에서도 정리된다(위 결과가 잠금 탓이 아님)
+    const c = await open('mod', areaId);
+    await waitFor(() => ent(c).phys === '', 10_000, '자격 있는 사람이 열어 정리');
+  });
+
   it('[F-943][ARCH-13.2] 조회 전용 접속 · 고정 중 · 검토 중 판은 바꾸지 않는다 — 편집할 수 있는 사람이 열면 그때 정리', async () => {
     const areaId = await area(await doc('rejected'));
     const v = await open('viewer', areaId);
@@ -103,7 +145,7 @@ describe('통합: 끝난 엔터티 용어 신청 정리(T-P3-046 · F-943)', () 
     await w.sql(`update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null where area_id = $1`, [areaId]);
     await w.sql(`select pg_notify('model_version_state', $1)`, [JSON.stringify({ areaId, ver: 1, event: 'unfrozen', state: 'edit', seq: null, hash: null, docId: null, at: new Date().toISOString() })]);
     await pause(400);
-    const m2 = await open('mod2', areaId);
+    const m2 = await open('mod', areaId);
     await waitFor(() => ent(m2).phys === '', 10_000, '고정 해제 뒤 정리');
     // 확정 판
     const fixed = await area(await doc('rejected'));

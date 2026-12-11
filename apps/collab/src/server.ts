@@ -442,7 +442,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       c.sendStateless(notice(ctl.stateNotice(c)));
       // 편집할 수 있는 사람이 열었다 — 반려 · 회수로 끝난 엔터티 용어 신청의 미승인 물리명을 정리한다(F-943). 접속은 기다리지 않는다(실패는 로그만)
       if (!c.readOnly && !shuttingDown) {
-        const p = settleEntityTerms(edits, ctl).finally(() => { settling.delete(p); });
+        const p = settleEntityTerms(edits, ctl, c).finally(() => { settling.delete(p); });
         settling.add(p);
       }
     },

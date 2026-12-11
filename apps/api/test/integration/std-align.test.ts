@@ -9,7 +9,7 @@ import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
 import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, JUDGE_RULES_VER, defaultCheckPolicy, type Role } from '@neodb/domain';
-import { BATCH_HTTP, SCHEMA_VER, addEntity, addRelation, attrsOf, initDoc, parseBatchPath, parseBatchRequest, physSnapshotOf, reflectToPhys, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
+import { BATCH_HTTP, SCHEMA_VER, addEntity, addRelation, attrsOf, initDoc, parseBatchPath, parseBatchRequest, physSnapshotOf, reflectToPhys, relationsMap, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
@@ -1280,13 +1280,34 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(ok.body).toMatchObject({ applied: 3, review: [] });
     const sent = calls[calls.length - 1]!.payload.items;
     expect(sent.map((x) => [x.entityId, x.itemId, x.action])).toEqual([['h1', 'hc', 'relink'], ['h2', 'ho', 'relink'], ['h3', 'hd', 'relink']]);
-    expect(sent[1]).toMatchObject({ was: { name: '주문고객번호', t: 'N', len: 5 }, set: { t: 'V', len: 20, domain: 'D-1' } });
+    expect(sent[1]).toMatchObject({ was: { name: '주문고객번호', t: 'N', len: 5 }, set: { t: 'V', len: 20, domain: 'D-1' }, needs: [{ entityId: 'h1', itemId: 'hc' }] });
+    expect(sent[0]).not.toHaveProperty('needs');
     // 가짜 collab은 문서를 바꾸지 않는다 — 미리보기 뒤 동료가 자식의 길이를 바꾼 경우
     const p2 = await preview('tmod', a, picks);
     await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('len', 9); });
     const held = await apply('tmod', a, applyBody(p2, picks));
     expect(held.status, JSON.stringify(held.body)).toBe(200);
-    expect(held.body.review).toEqual([{ itemId: 'ho', kind: 'attr', why: 'changed', fields: { len: { before: 5, after: 9 } } }]);
+    expect(held.body.review).toEqual([{ itemId: 'ho', kind: 'attr', why: 'changed', fields: { len: { before: 5, after: 9 } } }, { itemId: 'hd', kind: 'attr', why: 'changed' }]);
     expect(calls[calls.length - 1]!.payload.items.map((x) => x.itemId)).toEqual(['hc']);
+
+    // 수정 1 [05] 미리보기 뒤 FK 연결이 바뀌면(관계 삭제) 다시 연결한 부모 묶음 전체가 재검토 — collab에 보내지 않는다
+    await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('len', 5); });
+    const p3 = await preview('tmod', a, picks);
+    await edit(a, (doc) => { relationsMap(doc).get('hr2')!.set('del', { at: '2026-12-11T00:00:00.000Z', by: 'tmod', grp: 'x' }); });
+    const n0 = calls.length;
+    const moved = await apply('tmod', a, applyBody(p3, picks));
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ applied: 0, changeBatchId: null });
+    expect((moved.body.review as Array<{ itemId: string; why: string }>).map((x) => [x.itemId, x.why])).toEqual([['hc', 'changed'], ['ho', 'changed']]);
+    expect(calls.length).toBe(n0);
+
+    // 수정 1 [04] 다른 부모가 물고 있어 목표가 갈리는 자식 — 미리보기 변경에 없고 재검토에 있다
+    await edit(a, (doc) => {
+      addEntity(doc, { id: 'h4', name: '다른부모', phys: 'TB_X', desc: '', attrs: [{ ...A('hx', '다른번호', 'X_NO'), ...type, pk: true, nn: true }] });
+      addRelation(doc, { id: 'hr4', from: 'h4', to: 'h2', kind: 'nonid', fk: [{ child: 'ho', parent: 'hx' }] });
+    });
+    const p4 = await preview('tmod', a, picks);
+    expect((p4.body.changes as Array<{ itemId: string }>).map((c) => c.itemId)).toEqual(['hc']);
+    expect(p4.body.review).toEqual([{ itemId: 'ho', kind: 'attr', why: 'changed' }]);
   });
 });

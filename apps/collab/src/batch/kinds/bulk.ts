@@ -152,6 +152,21 @@ export const bulkKind: BatchKindHandler = {
       }
       todo.push({ it, target: target!, nowS: now!.s ?? null, nowWhy: now!.why ?? null });
     }
+    // F-052 — 묶음 단위: 재검토로 남은 속성에 기대는 항목(자식 FK)은 함께 남긴다. 더 남길 것이 없을 때까지(항목 순서와 무관)
+    const keyOf = (x: { entityId: string; itemId: string }) => JSON.stringify([x.entityId, x.itemId]);
+    const kept = new Set(todo.map((t) => t.it));
+    const left = new Set(p.items.filter((it) => it.kind === 'attr' && !kept.has(it)).map(keyOf));
+    for (let more = left.size > 0; more;) {
+      more = false;
+      for (let i = todo.length - 1; i >= 0; i--) {
+        const { it } = todo[i]!;
+        if (!it.needs?.some((n) => left.has(keyOf(n)))) continue;
+        todo.splice(i, 1);
+        left.add(keyOf(it));
+        if (!skipped.has(it.itemId)) skipped.set(it.itemId, { id: it.itemId, kind: it.kind, why: 'changed' });
+        more = true;
+      }
+    }
     if (todo.length) {
       doc.transact(() => {
         for (const t of todo) {

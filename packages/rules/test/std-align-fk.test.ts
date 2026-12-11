@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry, type StdAlignChange, type StdAlignPick } from '@neodb/domain';
-import { alignChanges, alignFkChanges, stdJudge, type ModelCheckAttr, type ModelCheckModel, type StdAlignDict } from '@neodb/rules';
+import { alignChanges, alignFkPlan, stdJudge, type AlignFkPlan, type ModelCheckAttr, type ModelCheckModel, type StdAlignDict } from '@neodb/rules';
 
 /** T-P3-046 · F-052(D-005 F4-05-N2) — PK를 다른 도메인 용어로 다시 연결하면 자식 FK(여러 단계)의 타입 · 도메인도 함께 바꾼다 */
 const A = (id: string, name: string, o: Partial<ModelCheckAttr> = {}): ModelCheckAttr => ({ id, name, phys: id.toUpperCase(), type: 'V', len: 10, scale: null, pk: false, nn: false, desc: '', ...o });
@@ -22,9 +22,11 @@ function model(): ModelCheckModel {
 }
 const relink: StdAlignPick = { itemId: 'c1', kind: 'attr', action: 'relink', termId: 't-고객번호' };
 const run = (m: ModelCheckModel, picks: StdAlignPick[] = [relink], hold?: (id: string) => boolean): StdAlignChange[] =>
-  alignFkChanges(m, alignChanges(stdJudge(m, { entries, open: [] }, { policy: defaultCheckPolicy() }), m, dict, picks), hold);
+  plan(m, picks, hold).changes;
+const plan = (m: ModelCheckModel, picks: StdAlignPick[] = [relink], hold?: (id: string) => boolean, d = dict): AlignFkPlan =>
+  alignFkPlan(m, alignChanges(stdJudge(m, { entries, open: [] }, { policy: defaultCheckPolicy() }), m, d, picks), hold && ((r) => hold(r.itemId)));
 
-describe('alignFkChanges — 다시 연결의 자식 FK 전파(F-052)', () => {
+describe('alignFkPlan — 다시 연결의 자식 FK 전파(F-052)', () => {
   it('[F-052] 자식 · 손자 FK의 타입 · 길이 · 소수 · 도메인이 부모 키와 같아지고 이름 · 물리명 · 용어는 그대로', () => {
     const out = run(model());
     expect(out.map((c) => [c.entityId, c.itemId, c.action, c.skip])).toEqual([['o', 'o1', 'relink', undefined], ['d', 'd1', 'relink', undefined]]);
@@ -56,6 +58,48 @@ describe('alignFkChanges — 다시 연결의 자식 FK 전파(F-052)', () => {
     m4.entities[1]!.attrs[0]!.name = '옛번호';
     expect(run(m4, [relink, { ...relink, itemId: 'o1' }]).map((c) => c.itemId)).toEqual(['d1']);
     expect(run(model(), [relink], (id) => id === 'o1')).toEqual([]);
+  });
+
+  it('[F-052] 수정 1 [03] 속성 id는 엔터티 안에서만 고유하다 — 같은 id의 다른 엔터티 속성은 건드리지 않고 관계가 가리키는 엔터티의 자식만 · 값 비교도 그 짝으로', () => {
+    const m = model();
+    // 주문(o)의 자식 FK와 같은 id를 관계 없는 엔터티(z — 먼저 나온다)가 쓴다. z의 속성은 이미 새 타입이라 id만 보면 ‘바꿀 것 없음’이 된다
+    (m.entities as unknown[]).unshift({ id: 'z', name: 'z', phys: 'TB_z', desc: '', ref: null, attrs: [A('o1', '남의속성', { type: 'N', len: 12, scale: 0 })] });
+    (m.relations as unknown[]).push({ id: 'r9', from: 'z', to: 'd', kind: 'nonid', fk: [{ child: 'd9', parent: 'o1' }] });
+    (m.entities.find((e) => e.id === 'd')!.attrs as unknown[]).push(A('d9', '남의자식'));
+    delete m.extra!.attrs!.o1;
+    const out = run(m);
+    expect(out.map((c) => [c.entityId, c.itemId])).toEqual([['o', 'o1'], ['d', 'd1']]);
+    expect(out[0]!.was).toMatchObject({ name: '주문고객', t: 'V', len: 10 });
+  });
+
+  it('[F-052] 수정 1 [04] 한 자식을 물고 있는 다른 부모와 목표 타입 · 도메인이 다르면 그 자식과 아래는 바꾸지 않는다(안 바뀌는 부모 · 다시 연결하는 부모 둘 다)', () => {
+    const m = model();
+    (m.entities as unknown[]).push({ id: 'x', name: 'x', phys: 'TB_x', desc: '', ref: null, attrs: [A('x1', '옛번호', { pk: true })] });
+    (m.relations as unknown[]).push({ id: 'r8', from: 'x', to: 'o', kind: 'nonid', fk: [{ child: 'o1', parent: 'x1' }] });
+    m.extra!.attrs!.x1 = { s: 'ok', term: 't-옛번호', domain: 'D-OLD' };
+    expect(run(m)).toEqual([]);
+    expect(plan(m).review).toEqual([{ entityId: 'o', itemId: 'o1' }, { entityId: 'd', itemId: 'd1' }]);
+    // 두 부모를 같은 용어로 다시 연결하면 목표가 같다 → 바꾼다
+    expect(run(m, [relink, { ...relink, itemId: 'x1' }]).map((c) => c.itemId)).toEqual(['o1', 'd1']);
+    // 서로 다른 용어
+    const d2: StdAlignDict = { terms: [...dict.terms, { ...dict.terms[0]!, id: 't-다른', name: '다른번호', domainId: 'D-V' }], domainTypes: { ...dict.domainTypes, 'D-V': { t: 'V', len: 3, scale: null } } };
+    const p = plan(m, [relink, { ...relink, itemId: 'x1', termId: 't-다른' }], undefined, d2);
+    expect([p.changes, p.review.map((r) => r.itemId)]).toEqual([[], ['o1', 'd1']]);
+  });
+
+  it('[F-052] 수정 1 [05] 묶음 — 자식마다 함께 적용돼야 할 위쪽 속성 · 경로 서명은 FK 연결 · 충돌이 바뀌면 달라지고 값만 바뀌면 그대로', () => {
+    const p = plan(model());
+    const ref = (entityId: string, itemId: string) => ({ entityId, itemId });
+    expect(p.needs.get(p.changes[0]!)).toEqual([ref('c', 'c1')]);
+    expect(p.needs.get(p.changes[1]!)).toEqual([ref('o', 'o1'), ref('c', 'c1')]);
+    const sig = (m: ModelCheckModel) => [...plan(m).groups.values()].map((x) => x.sig);
+    expect([...p.groups.values()][0]!.members).toEqual([ref('o', 'o1'), ref('d', 'd1')]);
+    const cut = model();
+    (cut.relations as unknown[]).pop();
+    expect(sig(cut)).not.toEqual(sig(model()));
+    const val = model();
+    Object.assign(val.entities[2]!.attrs[0]!, { len: 99 });
+    expect(sig(val)).toEqual(sig(model()));
   });
 
   it('[F-052] 다시 연결이 아니거나 건너뛴 고름 · 타입과 도메인이 그대로면 자식을 바꾸지 않는다', () => {

@@ -99,6 +99,29 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     await w?.stop();
   });
 
+  it('[F-052][ARCH-13.1] 자식 FK는 부모와 한 묶음 — 부모가 재검토면 needs로 이어진 자식 · 손자도 적용하지 않고 재검토, 나머지는 적용', async () => {
+    const areaId = await area('맞추기-FK묶음');
+    const a = await open('mod', areaId);
+    const pre = {
+      root: item(a.doc, 'attr', 'a-no', 'e-cust', 'relink', { t: 'N', len: 12 }),
+      kid: { ...item(a.doc, 'attr', 'o-cust', 'e-ord', 'relink', { t: 'N', len: 12 }), needs: [{ entityId: 'e-cust', itemId: 'a-no' }] },
+      grand: { ...item(a.doc, 'attr', 'o-no', 'e-ord', 'relink', { len: 12 }), needs: [{ entityId: 'e-ord', itemId: 'o-cust' }] },
+      other: item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: '감사 열' }),
+    };
+    // 미리보기 뒤 부모 이름이 바뀜 → 부모 재검토
+    a.doc.transact(() => { attrsOf(a.doc, 'e-cust')!.get('a-no')!.set('name', '고객번호2'); });
+    await waitFor(() => a.of('seq').length > 0, 10_000, '저장');
+    // 순서와 상관없이(손자 · 자식이 앞)
+    const r = await post(areaId, await bulkReq(areaId, [pre.grand, pre.kid, pre.root, pre.other]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ applied: 1, review: [{ id: 'a-no', kind: 'attr', why: 'changed' }, { id: 'o-cust', kind: 'attr', why: 'changed' }, { id: 'o-no', kind: 'attr', why: 'changed' }] });
+    await waitFor(() => attr(a.doc, 'e-cust', 'a-tel')?.s === 'na', 10_000, '나머지 적용');
+    expect(attr(a.doc, 'e-ord', 'o-cust')).toMatchObject({ type: 'V', len: 10 });
+    // 부모가 그대로면 함께 적용
+    const ok = await post(areaId, await bulkReq(areaId, [{ ...item(a.doc, 'attr', 'o-cust', 'e-ord', 'relink', { t: 'N', len: 12 }), needs: pre.kid.needs }, item(a.doc, 'attr', 'a-no', 'e-cust', 'relink', { t: 'N', len: 12 })]));
+    expect(ok.body, JSON.stringify(ok.body)).toMatchObject({ applied: 2, review: [] });
+  });
+
   it('[MD-52] 속성 3 · 엔터티 1 적용 — 갱신 1 · before_bulk(label) · change_batches bulk + request_key · 감사 1(after applied · review) · 접속자 알림 · 문서 반영', async () => {
     const areaId = await area('맞추기-적용');
     const a = await open('mod', areaId), b = await open('mod2', areaId);

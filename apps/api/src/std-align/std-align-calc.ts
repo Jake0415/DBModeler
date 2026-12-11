@@ -11,7 +11,7 @@ import {
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import {
-  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type AlignFkPlan, type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
@@ -136,7 +136,7 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
   const by = new Map<string, Pick<StdAlignChange, 'fields'>>();
   for (const c of changes) {
     if (c.skip || !Object.keys(c.fields).length) continue;
-    const k = `${c.kind}:${c.itemId}`;
+    const k = c.kind === 'attr' ? `attr:${c.entityId}:${c.itemId}` : `entity:${c.itemId}`;
     by.set(k, { fields: { ...by.get(k)?.fields, ...c.fields } });
   }
   const setX = (m: Record<string, unknown>, k: string, v: StdAlignValue) => { if (v === null || v === '' || v === false) delete m[k]; else m[k] = v; };
@@ -153,7 +153,7 @@ export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignC
       if (f.why) setX(m, 'exReason', f.why.after);
     }
     for (const a of ne.attrs) {
-      const c = by.get(`attr:${a.id}`);
+      const c = by.get(`attr:${e.id}:${a.id}`);
       if (!c) continue;
       const f = c.fields;
       const m = (xa[a.id] ??= {});
@@ -248,10 +248,11 @@ export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignPick
 }
 
 /** bulk payload — 바꿀 항목마다 was(pick 그대로) · set(after만) */
-export function bulkPayload(basis: JudgeBasis, changes: readonly StdAlignChange[], wasOf: (c: StdAlignChange) => StdAlignValues): BulkAlignPayload {
+export function bulkPayload(basis: JudgeBasis, changes: readonly StdAlignChange[], wasOf: (c: StdAlignChange) => StdAlignValues, needs: AlignFkPlan['needs'] = new Map()): BulkAlignPayload {
   const items: BulkAlignItem[] = changes.map((c) => ({
     itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: wasOf(c),
     set: Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])) as Partial<Record<StdAlignField, StdAlignValue>>,
+    ...(needs.get(c)?.length ? { needs: needs.get(c)! } : {}),
   }));
   return { label: `표준 맞추기 적용 직전 · ${items.length}건`, basis, items };
 }
@@ -260,6 +261,8 @@ export interface BulkRequestInput {
   areaId: string; ver: number; areaName: string; sysCode: string; idemKey: string;
   actor: { id: string; name: string }; origin: { ip: string | null; rev: number | null; ua?: string | null; requestId?: string | null };
   basis: JudgeBasis; changes: readonly StdAlignChange[]; wasOf: (c: StdAlignChange) => StdAlignValues;
+  /** 자식 FK 변경이 기대는 속성(rules alignFkPlan needs) */
+  needs?: AlignFkPlan['needs'];
   /** 요청 지문 · API 재검토 — 감사 after에 함께 남겨 결과 불명 뒤 재응답(지문 대조 · 같은 review)에 쓴다 */
   fp: string; review: readonly StdAlignReviewItem[];
 }
@@ -267,7 +270,7 @@ export interface BulkRequestInput {
 /** collab 묶음 요청(kind bulk) — 기준 순번 = 미리보기 기준 순번, 업무 상태 기대값 없음, 감사 문구 · requestKey는 API가 만든다 */
 export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload> {
   const requestKey = alignRequestKey(o.areaId, o.ver, o.actor.id, o.idemKey);
-  const payload = bulkPayload(o.basis, o.changes, o.wasOf);
+  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs);
   return {
     kind: 'bulk', requestKey, baseSeq: o.basis.srcSeq ?? 0,
     expect: { importBatchId: null, importBatchRev: null },

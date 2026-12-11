@@ -16,6 +16,8 @@ export interface BulkAlignItem {
   was: Partial<Record<StdAlignField, StdAlignValue>>;
   /** alignChanges 결과 fields의 after만(실제로 바뀌는 필드) */
   set: Partial<Record<StdAlignField, StdAlignValue>>;
+  /** (선택 · F-052) 자식 FK가 기대는 위쪽 속성 — collab이 그중 하나라도 재검토로 남기면 이 항목도 남긴다(묶음 단위) */
+  needs?: Array<{ entityId: string; itemId: string }>;
 }
 
 export interface BulkAlignPayload {
