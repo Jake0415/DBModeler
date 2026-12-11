@@ -162,8 +162,12 @@ export function trackStd(prev: StdMarks | null, items: LiveItems, inp: StdInput)
   const mine = !!prev && inp.localNo !== prev.localNo;
   const seen = new Map<string, string | undefined>();
   const marks = new Map<string, StdMark>();
+  // F-778: 같은 속성 id를 두 엔터티가 쓰면 서버 판정은 첫 엔터티 행 하나뿐이다(attrOwners — 투영 규칙) — 둘째 행의 변경은 그 판정의 신선도와 상관없다
+  const owner = attrOwners(items);
   for (const e of items.entities)
     for (const a of e.attrs) {
+      const own = owner.get(a.id);
+      if (own && own.eid !== e.id) continue;
       const fp = fpOf(a);
       seen.set(a.id, fp);
       const old = prev?.marks.get(a.id);

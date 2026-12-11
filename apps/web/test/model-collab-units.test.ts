@@ -723,11 +723,16 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     const rv = go('session-revoked');
     expect(rv.st().lock).toEqual({ reason: 'revoked' });
     expect(rv.st().save).toMatchObject({ kind: 'err', why: '권한 변경' });
+    // F-804 · BH-model-427: 역할이 바뀌었지만 편집 역할은 남음 — 로그인으로 가지 않고 멈춘다
+    const rc = go('role-changed');
+    expect(rc.st().lock).toEqual({ reason: 'role-changed' });
+    expect(rc.st().save).toMatchObject({ kind: 'err', why: '권한 변경' });
+    expect(rc.events).toEqual([]);
     const gone = go('not-found');
     expect(gone.st().lock).toEqual({ reason: 'area-gone' });
     expect(gone.st().save.why).toBe('영역 정리됨');
     expect(go('not-found', true).events).toEqual([{ t: 'gone' }]);
-    for (const r of ['session-invalid', 'session-expired', 'session-revoked', 'not-found']) {
+    for (const r of ['session-invalid', 'session-expired', 'session-revoked', 'role-changed', 'not-found']) {
       const t = go(r);
       vi.advanceTimersByTime(60_000);
       expect(t.conn().connects).toBe(1);

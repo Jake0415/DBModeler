@@ -7,18 +7,19 @@ import type { Area, System } from '@neodb/api-client';
 import { liveItems } from '@neodb/model-doc';
 import type { SessionState } from '../model/collabPort';
 import type { CheckDbms, ModelCheckItems } from './modelCheckPort';
-import type { ConfirmEditHost, ConfirmPanelName, ModelConfirmHost, ModelSaveState } from './types';
+import type { ConfirmEditHost, ConfirmPanelName, ConfirmSyncHost, ModelConfirmHost, ModelSaveState } from './types';
 
 /** 세션 저장 상태 → 신청 보류 판정 입력(목업 submitHold 2212줄) */
-export function saveStateOf(st: SessionState): ModelSaveState {
+export function saveStateOf(st: SessionState, syncPending: number | null = null, seq = 0): ModelSaveState {
   const waiting = st.unsaved > 0 || (st.pending ?? 0) > 0 || st.save.kind === 'run';
   return {
-    serverSeq: st.ackSeq ?? 0,
+    // seq = 이 화면이 부른 물리 반영의 저장 순번(내 쓰기 — ACK 없이 응답으로 안다)
+    serverSeq: Math.max(st.ackSeq ?? 0, seq),
     // 저장 실패 = ‘저장 안 됨’, 보냈지만 ACK 전 = ''(holdReason이 ‘저장 대기’로 씀)
     unsaved: st.save.kind === 'err' ? '저장 안 됨' : waiting ? '' : null,
     // 406w는 보관본 수를 모른다 — 보관 여부(kept)만 있어 1개로 센다(406r이 저장소를 붙이면 수로 바꾼다)
     localCopies: st.kept || st.save.kind === 'kept' ? 1 : 0,
-    syncPending: null,
+    syncPending,
     offline: st.conn !== 'online',
   };
 }
@@ -39,6 +40,8 @@ export function lockReasonOf(lock: SessionState['lock'], ver: number): string | 
       return '다른 탭에서 이 버전을 먼저 저장했습니다 — 새로고침한 뒤 신청하세요';
     case 'revoked':
       return '편집 권한이 바뀌었습니다 — 새로고침한 뒤 확인하세요';
+    case 'role-changed':
+      return '다른 탭에서 계정 · 역할이 바뀌었습니다 — 새로고침한 뒤 신청하세요';
     case 'area-gone':
       return '이 업무 영역이 삭제되거나 사용 중지되었습니다 — 확정 신청할 수 없습니다';
   }
@@ -95,6 +98,10 @@ export interface HostInput {
   edit?: ConfirmEditHost | null;
   /** [관계 열기] → 관계 패널(BH-model-465) */
   onOpenRelation?: (relId: string) => void;
+  /** 물리 기준(T-P3-015a — 마지막 [물리에 반영]) */
+  sync?: ConfirmSyncHost | null;
+  /** 사전에서 삭제된 용어 이름(작업 버전만 — BH-model-536) */
+  gone?: ReadonlySet<string>;
   /** [시점 비교 열기] → 기준 확정본 상세 비교(F-817) */
   onCompareBase?: () => void;
 }
@@ -109,7 +116,9 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     dbms: (i.system.dbms as CheckDbms | undefined) ?? null,
     items: checkInputOf(i.doc, i.items),
     entityCount: i.entities.filter((e) => !e.ref).length,
-    save: saveStateOf(i.state),
+    save: saveStateOf(i.state, i.sync?.n ?? null, i.sync?.seq ?? 0),
+    sync: i.sync ?? null,
+    ...(i.gone ? { gone: i.gone } : {}),
     lock: lockReasonOf(i.state.lock, i.area.version.ver),
     lockKey: lockKeyOf(i.state.lock),
     snap: snapOf(i.search),

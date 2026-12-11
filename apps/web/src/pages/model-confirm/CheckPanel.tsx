@@ -219,6 +219,24 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
             <Link to={stdHref(h.areaId)}>표준 맞추기에서 한꺼번에</Link>
           </div>
         )}
+        {g === 'sync' && h.sync && edit && all.length > 0 && (
+          // 목업 bulkBar('sync') 1336 — BH-model-501
+          <div className="mc-bulk" role="group" aria-label="한 번에 처리">
+            <span className="mc-b1">
+              <span>
+                물리에 반영 대기 <b>{all.length}</b>건
+              </span>
+              <button type="button" className={`btn sm${h.sync.why ? ' disabled' : ''}`} data-mcb="sync" {...(h.sync.why ? { 'aria-disabled': true, 'aria-describedby': 'mcb-why-sync' } : {})} onClick={() => (h.sync!.why ? toast(h.sync!.why, 'info') : h.sync!.apply())}>
+                물리에 반영
+              </button>
+            </span>
+            {h.sync.why && (
+              <span className="caption muted" id="mcb-why-sync">
+                {h.sync.why}
+              </span>
+            )}
+          </div>
+        )}
         {g === 'sync' && (
           <div className="caption muted">
             {all.length

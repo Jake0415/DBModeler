@@ -1540,29 +1540,6 @@ test('[BH-model-430] 확정본 — 편집 시도 토스트 ‘확정본은 고�
   await expect(toastWith(p, `확정본은 고칠 수 없습니다 — [v${conf.ver + 1} 작업 시작]으로 다음 작업 버전을 여세요`)).toBeVisible();
 });
 
-// P3로 미룸(D-091 덧붙임 13 · F-804): 역할 변경 시 서버가 세션을 통째로 회수해 웹이 427(편집 역할 남음)과 428(회수)을 가를 수 없다 — 계약 DenyReason role-changed + collab 필요.
-test.fixme('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) → 편집 시도 역할 변경 안내 토스트(새로고침 요청)', async ({ browser }) => {
-  // 큰 영역(작업 중)에서. 역할 · 담당을 늘리는 계정 수정은 기관 담당자 확인이 필요해(409 needs_owner_confirm) 줄이는 쪽만 쓴다(파일 끝 DB 복원).
-  const patch = async (id: string, data: Record<string, unknown>) => {
-    const r = await adm!.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data });
-    expect(r.status(), `${id} 수정 — ${await r.text()}`).toBe(200);
-  };
-  const ready = async (x: Page) => {
-    await x.goto(`/model?area=${areaId}&view=all`);
-    await expect(node(x, '지점')).toBeVisible({ timeout: 30_000 });
-    await expect(x.locator('#savest')).toHaveText(/저장됨/, { timeout: 30_000 });
-  };
-  // 427: 겸임(tmulti — 모델러 + DA)의 역할이 바뀜(DA를 뺌, 모델러는 그대로 = 편집은 여전히 가능) → 역할 변경 안내(새로고침 요청)
-  const mu = await other(browser, 'tmulti');
-  await ready(mu);
-  await patch('tmulti', { roles: ['modeler'] });
-  await mu.waitForTimeout(3_000);
-  await tryEdit(mu, '지점');
-  await expect(toastWith(mu, /역할이 바뀌었습니다 — 새로고침/)).toBeVisible({ timeout: 15_000 });
-  // 알림과 함께 편집하지 않는다 — F2 이름 입력 칸이 열리지 않음
-  await expect(node(mu, '지점').locator('input')).toHaveCount(0);
-});
-
 test('[BH-model-428] 다른 탭에서 담당 시스템이 회수됨 → 편집 시도 토스트 ‘편집 권한이 바뀌었습니다(…)’ + [새로고침]', async ({ browser }) => {
   const patch = async (id: string, data: Record<string, unknown>) => {
     const r = await adm!.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data });
@@ -1578,12 +1555,44 @@ test('[BH-model-428] 다른 탭에서 담당 시스템이 회수됨 → 편집 �
   const m = await other(browser, 'tmulti');
   await ready(m);
   await patch('tmulti', { roles: ['da'] });
-  await m.waitForTimeout(3_000);
+  // 회수 순간 알림 + 편집 시도 때 같은 문구 — 마지막(편집 시도) 것을 본다(427과 같이 바로 편집 — 곧 로그인 화면으로 보내짐, T-P3-703)
+  const told = toastWith(m, '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다');
+  await expect(told.first(), '회수 순간 알림').toBeVisible({ timeout: 15_000 });
+  const n = await told.count();
   await tryEdit(m, '지점');
-  // 회수 순간 알림 + 편집 시도 때 같은 문구 — 마지막(편집 시도) 것을 본다
-  const t = toastWith(m, '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다').last();
-  await expect(t).toBeVisible({ timeout: 15_000 });
+  await expect(told, '편집 시도로 새로 뜬 안내').toHaveCount(n + 1);
+  const t = told.last();
   await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
   // 알림과 함께 편집하지 않는다 — F2 이름 입력 칸이 열리지 않음
   await expect(node(m, '지점').locator('input')).toHaveCount(0);
 });
+
+// 428 뒤에 둔다 — 427이 DA를 빼면 다시 줄 수 없어(높은 역할 = 409 needs_owner_confirm) 428이 겸임으로 시작하지 못한다
+test('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) → 편집 시도 역할 변경 안내 토스트(새로고침 요청)', async ({ browser }) => {
+  // 큰 영역(작업 중)에서. 역할 · 담당을 늘리는 계정 수정은 기관 담당자 확인이 필요해(409 needs_owner_confirm) 줄이는 쪽만 쓴다(파일 끝 DB 복원).
+  const patch = async (id: string, data: Record<string, unknown>) => {
+    const r = await adm!.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data });
+    expect(r.status(), `${id} 수정 — ${await r.text()}`).toBe(200);
+  };
+  const ready = async (x: Page) => {
+    await x.goto(`/model?area=${areaId}&view=all`);
+    await expect(node(x, '지점')).toBeVisible({ timeout: 30_000 });
+    await expect(x.locator('#savest')).toHaveText(/저장됨/, { timeout: 30_000 });
+  };
+  // 427: 겸임(tmulti — 모델러 + DA)의 역할이 바뀜(DA를 뺌, 모델러는 그대로 = 편집은 여전히 가능) → 역할 변경 안내(새로고침 요청)
+  // 428이 남긴 DA에 모델러(높은 역할 아님)를 다시 더해 겸임으로
+  await patch('tmulti', { roles: ['modeler', 'da'] });
+  const mu = await other(browser, 'tmulti');
+  await ready(mu);
+  await patch('tmulti', { roles: ['modeler'] });
+  // 바뀐 순간의 알림과 별개로, 편집 시도(F2)가 안내를 하나 더 띄운다.
+  // 기다리지 않고 바로 편집한다 — 역할이 바뀌면 세션이 회수되어 알림 연결(SSE bye, T-P3-703)이 곧 로그인 화면으로 보낸다
+  const told = toastWith(mu, /역할이 바뀌었습니다 — 새로고침/);
+  await expect(told.first(), '바뀐 순간 알림').toBeVisible({ timeout: 15_000 });
+  const n = await told.count();
+  await tryEdit(mu, '지점');
+  await expect(told, 'F2 편집 시도로 새로 뜬 안내').toHaveCount(n + 1);
+  // 알림과 함께 편집하지 않는다 — F2 이름 입력 칸이 열리지 않음
+  await expect(node(mu, '지점').locator('input')).toHaveCount(0);
+});
+

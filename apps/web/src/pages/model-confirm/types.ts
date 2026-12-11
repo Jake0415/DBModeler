@@ -9,6 +9,7 @@
  *  ctl = useConfirmCtl(host). 603 시험은 고정 값(fixture host)으로 그린다.
  */
 import type * as Y from 'yjs';
+import type { EntitySnap, RelationSnap } from '@neodb/model-doc';
 import type { CheckDbms, ModelCheckItems } from './modelCheckPort';
 
 /** 저장 상태 — 제출 직전 검사 · 보류 이유(목업 submitHold 2212줄) */
@@ -59,7 +60,24 @@ export interface ConfirmEditHost {
   undoSeq?: number;
 }
 
+/** 물리 기준(T-P3-015a · BH-model-500 · 501 · 525) */
+export interface ConfirmSyncHost {
+  /** 마지막 [물리에 반영] 본문 — 없으면(반영한 적 없음 · 읽는 중) null */
+  base: { entities: readonly EntitySnap[]; relations: readonly RelationSnap[] } | null;
+  /** 반영 대기 건수 */
+  n: number;
+  /** 이 화면이 부른 물리 반영의 저장 순번 — 없으면 0 */
+  seq?: number;
+  /** 지금 반영할 수 없는 이유 */
+  why: string | null;
+  /** [물리에 반영] */
+  apply(): void;
+}
+
 export interface ModelConfirmHost {
+  sync?: ConfirmSyncHost | null;
+  /** 사전에서 삭제된 용어 이름(작업 버전만 — BH-model-536) */
+  gone?: ReadonlySet<string>;
   areaId: string;
   systemCode: string;
   systemName: string;
