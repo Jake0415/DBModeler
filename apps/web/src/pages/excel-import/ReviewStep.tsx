@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, type DictBatchKind, type DictRowState } from '@neodb/domain';
+import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, type CheckPolicy, type DictBatchKind, type DictRowState } from '@neodb/domain';
 import { Icon } from '../../shell/icons';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { failureSentence } from '../../session/failure';
@@ -93,6 +93,8 @@ export interface ReviewStepProps {
   port: DictBatchPort;
   canWrite: boolean;
   roReason: string;
+  /** 저장된 검수 기준(도메인 소수점 기호) — 읽기 전에는 없음 */
+  policy?: CheckPolicy | undefined;
   /** 서버가 고친 뒤 묶음(rev · fixRev · counts · 저장 시각) */
   onBatch: (b: DictBatch) => void;
   onHint: (t: string) => void;
@@ -100,7 +102,7 @@ export interface ReviewStepProps {
   handleAuth: (status: number, error: { code: string; message: string }) => boolean;
   /** 저장 충돌(409 다른 탭 변경 · 행위자 거절) — 페이지가 처리했으면 true(BH-125 · 126) */
   /** part = 앞 요청에서 이미 저장된 행(n) · 부분 저장 안내(head) — 충돌 안내와 함께 보이고 저장 표시도 일부 저장으로(TP3106-R1-03) */
-  onConflict?: (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => boolean;
+  onConflict?: (r: { status: number; error: { code: string; message: string; detail?: unknown } }, part?: { n: number; head: string }) => boolean;
   chipsRef: RefObject<HTMLDivElement | null>;
   /**
    * 쓰기를 멈췄나(사용자 바뀜 — 새로고침 전, BH-126) — 요청을 보내기 직전에 다시 읽는다. true면 기다리던 입력(사용 중지 사유)을 보내지 않고 버린다.
@@ -169,7 +171,10 @@ export function ReviewStep(props: ReviewStepProps) {
         if (!r.data.nextCursor) return;
         cursor = r.data.nextCursor;
       }
-    })();
+    })().catch((e: unknown) => {
+      // 화면이 닫히거나 다시 받으면 우리가 취소한 요청이 AbortError로 온다 — 그것만 조용히 넘긴다(T-P3-117)
+      if (!(ac.signal.aborted && (e as { name?: unknown } | null)?.name === 'AbortError')) throw e;
+    });
   };
   useEffect(() => {
     live.current = true;
@@ -218,7 +223,7 @@ export function ReviewStep(props: ReviewStepProps) {
   // 전체 행을 훑는 값은 행이 바뀔 때(ver)만 다시 센다 — 스크롤 · 진행 문구로 다시 그릴 때는 훑지 않는다(T-P3-113)
   const errs = useMemo(() => rows.filter((r) => r.st === 'err'), [rows, ver]);
   const rules = useMemo(() => errRules(errs), [errs]);
-  const autos = useMemo(() => errs.filter((r) => rowVis(r, vf, lastRows) && suggestFix(kind, r)?.auto), [errs, vf, lastRows, kind]);
+  const autos = useMemo(() => errs.filter((r) => rowVis(r, vf, lastRows) && suggestFix(kind, r, props.policy)?.auto), [errs, vf, lastRows, kind, props.policy]);
   const errN = counts?.err ?? errs.length;
   const left = useMemo(() => (counts ? leftText(rows, counts) : ''), [rows, ver, counts]);
   useEffect(() => {
@@ -246,8 +251,10 @@ export function ReviewStep(props: ReviewStepProps) {
     const h = scroller.current?.clientHeight;
     return h ? Math.min(h, window.innerHeight) : VIEW_ROWS * rowH;
   };
-  const first = Math.max(0, Math.floor(top / rowH) - OVERSCAN);
-  const last = Math.min(vis.length, Math.floor(top / rowH) + Math.ceil(viewH() / rowH) + OVERSCAN);
+  // 거르기 · 검색으로 행이 줄면 앞서 내린 스크롤이 남은 행을 넘는다 — 끝 행까지로 묶는다(T-P3-117). 높이가 줄면 브라우저가 실제 스크롤도 맞춘다
+  const topRow = Math.floor(Math.min(top, Math.max(0, head + vis.length * rowH - viewH())) / rowH);
+  const first = Math.max(0, topRow - OVERSCAN);
+  const last = Math.min(vis.length, topRow + Math.ceil(viewH() / rowH) + OVERSCAN);
   /** 고른 행이 보이게 스크롤(머리 고정 높이만큼 빼고) */
   const reveal = (i: number) => {
     const el = scroller.current;
@@ -316,7 +323,7 @@ export function ReviewStep(props: ReviewStepProps) {
     batchRef.current = b;
     propsRef.current.onBatch(b);
   };
-  const fail = (head0: string, r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => {
+  const fail = (head0: string, r: { status: number; error: { code: string; message: string; detail?: unknown } }, part?: { n: number; head: string }) => {
     // 저장 충돌(다른 탭 변경 · 사용자 바뀜)은 페이지가 안내하고 하단 저장 표시를 바꾼다(BH-125 · 126 — TP3106-05).
     // 앞 요청이 저장된 부분 저장이면 저장된 행 수도 함께 넘겨 충돌 안내가 부분 저장 안내를 삼키지 않게 한다(TP3106-R1-03)
     if (propsRef.current.onConflict?.(r, part)) return;
@@ -444,9 +451,10 @@ export function ReviewStep(props: ReviewStepProps) {
    * 고친 뒤 토스트 + [실행 취소](목업 afterEdit — 그 작업 ID만 되돌린다, TP3105-R2-01).
    * 누를 때는 미리 판정하지 않는다 — 판정은 차례 줄 안 실행 직전 한 곳(undoNow, D-102 · TP3105-R4-01).
    */
-  const afterEdit = (msg: string) => {
+  const afterEdit = (msg: string, canUndo = true) => {
     const my = undoSeq.current;
     if (sel != null) focusReq.current = { n: sel };
+    if (!canUndo) return toast(msg, 'success');
     const act: ToastAction = { label: '실행 취소', fn: () => undo(my) };
     toast(msg, 'success', [act]);
   };
@@ -473,7 +481,7 @@ export function ReviewStep(props: ReviewStepProps) {
     }
     committing.current = true;
     try {
-      let msg = preOk(kind, r, f, v);
+      let msg = preOk(kind, r, f, v, props.policy);
       if (!msg) {
         const sim = await preview('cell', [{ n, values: { [f]: v } }]);
         if (!sim) return;
@@ -525,13 +533,13 @@ export function ReviewStep(props: ReviewStepProps) {
   };
 
   /* ---- 수정 제안(BH-086) ---- */
-  const sug = cur ? suggestFix(kind, cur) : null;
+  const sug = cur ? suggestFix(kind, cur, props.policy) : null;
   const [sugSim, setSugSim] = useState<{ key: string; row: DictBatchRow } | null>(null);
   const sugKey = cur && sug ? `${cur.n}|${ver}|${JSON.stringify(sug.values)}` : '';
   useEffect(() => {
     if (!sugKey || !cur || !sug) return;
     let ok = true;
-    void preview('suggest', [{ n: cur.n, values: sug.values }]).then((m) => {
+    void preview('suggest', [{ n: cur.n, values: sug.send ?? sug.values }]).then((m) => {
       const row = m?.rows.get(cur.n);
       if (ok && row) setSugSim({ key: sugKey, row });
     });
@@ -540,11 +548,12 @@ export function ReviewStep(props: ReviewStepProps) {
     };
   }, [sugKey]);
   const applySug = async (r: DictBatchRow) => {
-    const s = suggestFix(kind, r);
+    const s = suggestFix(kind, r, props.policy);
     if (!s) return;
-    const done = await save('suggest', [{ n: r.n, values: s.values }], `${rowNo(r)}행 수정 제안 적용`);
+    // 다시 계산한 이름은 서버가 되돌려 받지 않는다 — 되돌리기 기록 · [실행 취소] 없이
+    const done = await save('suggest', [{ n: r.n, values: s.send ?? s.values }], s.send ? null : `${rowNo(r)}행 수정 제안 적용`);
     const row = done?.rows[0];
-    if (row) afterEdit(`${rowNo(r)}행을 보정했습니다 — ${afterVerdict(row, '아직 오류: ')}`);
+    if (row) afterEdit(`${rowNo(r)}행을 보정했습니다 — ${afterVerdict(row, '아직 오류: ')}`, !s.send);
   };
   /* ---- 선택(충돌 · 후보 · 빠짐) — 되돌리기 기록에 남는다(S6) ---- */
   const choose = async (r: DictBatchRow, edit: DictBatchEdit, label: string, source: DictBatchFixSource) => {
@@ -593,8 +602,11 @@ export function ReviewStep(props: ReviewStepProps) {
   const openAuto = async () => {
     if (!canWrite) return roToast();
     if (!autos.length) return toast('지금 보이는 행에는 자동 수정 대상이 없습니다 — 필터를 바꿔 보세요', 'info');
-    const list = autos.map((r) => ({ r, fix: suggestFix(kind, r)!.values as Record<string, string> }));
-    const sims = await preview('auto', list.map((i) => ({ n: i.r.n, values: i.fix })));
+    const list = autos.map((r) => {
+      const s = suggestFix(kind, r, props.policy)!;
+      return { r, fix: s.values as Record<string, string>, ...(s.send ? { send: s.send as Record<string, string> } : {}) };
+    });
+    const sims = await preview('auto', list.map((i) => ({ n: i.r.n, values: i.send ?? i.fix })));
     if (!sims) return;
     // 서버가 건너뛰는 행은 고를 수 없게 뺀다 — 모두 빠지면 사유를 알린다
     const items = list.filter((i) => !sims.skipped.has(i.r.n));
@@ -604,12 +616,14 @@ export function ReviewStep(props: ReviewStepProps) {
   const applyAuto = async (picked: AutoItem[]) => {
     const total = autoItems?.length ?? 0;
     setAutoItems(null);
-    const done = await save('auto', picked.map((i) => ({ n: i.r.n, values: i.fix })), (a) => `자동 수정 ${a.length}건`);
+    const done = await save('auto', picked.map((i) => ({ n: i.r.n, values: i.send ?? i.fix })), picked.every((i) => i.send) ? null : (a) => `자동 수정 ${a.length}건`);
     if (!done) return;
     const n = done.rows.length;
     const still = done.rows.filter((r) => r.st === 'err').length;
+    // 되돌리기 기록이 없는 저장(다시 계산한 이름)도 ‘최근 바뀐 행’에는 든다
+    setLastRows(new Set(done.rows.map((r) => r.n)));
     if (n > 1) setVf({ st: '', rule: '', recent: true });
-    afterEdit(`자동 수정 ${n}건 적용${still ? ` · ${still}건은 아직 오류` : ''}${skipNote(done.skipped)}${total > picked.length ? ` · ${total - picked.length}건은 고르지 않아 그대로` : ''}`);
+    afterEdit(`자동 수정 ${n}건 적용${still ? ` · ${still}건은 아직 오류` : ''}${skipNote(done.skipped)}${total > picked.length ? ` · ${total - picked.length}건은 고르지 않아 그대로` : ''}`, !picked.every((i) => i.send));
   };
   const openFr = () => {
     if (!canWrite) return roToast();

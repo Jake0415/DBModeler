@@ -4,10 +4,10 @@
  * 순서: 영역 열람 범위(403 FORBIDDEN_SCOPE) → ① snap(결재 문서 id) → ② basis=confirmed&ver → ③ basis=work → ④ 기본값.
  * 결재 문서 열람은 @neodb/rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위 결재 역할 · 참조자 · 참여자).
  */
-import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
-  snapHashLabel, type Actor, type DdlBasisKind, type DdlEndedStep, type LogicalType, type NamingTemplate, type Step,
+  snapHashLabel, type Actor, type DdlBasisKind, type DdlEndedStep, type NamingTemplate, type Step,
 } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
 import { canUserSeeDoc, lookupDenyCode, type DdlAttr, type DdlEntity, type DdlExtra, type DdlRelation, type PermId, type RulesCtx } from '@neodb/rules';
@@ -18,7 +18,7 @@ import { deny } from '../model-imports/access.js';
 import { loadDoc } from '../model-imports/plan-context.js';
 
 type Q = Db | DbTx;
-const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, NT = schema.namingTemplates, LT = schema.logicalTypes;
+const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, NT = schema.namingTemplates;
 
 export const REVIEW_STEPS: readonly Step[] = ['da', 'biz', 'final'];
 const isReview = (s: Step) => REVIEW_STEPS.includes(s);
@@ -268,10 +268,5 @@ export async function namingOf(db: Q, ref: { id: string; ver: number }): Promise
   return r ?? null;
 }
 
-/** 논리 타입 목록(types.logical_types — plan-context systemTypeMap과 같은 모양) */
-export async function logicalTypes(db: Q): Promise<LogicalType[]> {
-  return (await db.select().from(LT).orderBy(asc(LT.ab))).map((r) => ({
-    ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
-    ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description,
-  })) as LogicalType[];
-}
+/** 논리 타입 목록(types.logical_types) — 옮긴 축약명을 잇도록 movedTo까지(D-110) */
+export { loadLogicalTypes as logicalTypes } from '../types/type-rows.js';

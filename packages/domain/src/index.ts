@@ -125,4 +125,5 @@ export * from './idempotency.js';
 export * from './candidates.js';
 export * from './dict-publish.js';
 export * from './policy.js';
+export * from './privacy.js';
 export * from './domain-group.js';

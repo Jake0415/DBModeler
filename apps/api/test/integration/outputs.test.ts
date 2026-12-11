@@ -7,7 +7,7 @@ import ExcelJS from 'exceljs';
 import { and, eq, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createDb, schema } from '@neodb/db';
+import { appendTypeLog, createDb, schema } from '@neodb/db';
 import { defaultCheckPolicy, SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
 import { addEntity, attrsOf, createDoc, physSnapshotOf, reflectToPhys, SCHEMA_VER, setAttrStd, setEntityKeys } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
@@ -142,7 +142,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect(v.status, JSON.stringify(v.body)).toBe(200);
     expect(v.body.basis).toEqual({ kind: 'confirmed', ver: 1, docId: 'AP-A1', snapshotHash: `sha256:${HASH.a1}`, official: true });
     expect(v.body.basis).toHaveProperty('snapshotHash', expect.stringMatching(SNAP_HASH_LABEL_RE));
-    // typeRulesVer = 실제 적용한 판(TP2702-06) — 시스템을 만들면 타입 매핑 행이 rev 1로 생긴다(사본 행 type_rules_ver 0과 다름)
+    // typeRulesVer = 실제 적용한 판(TP2702-06 · T-P3-402) — 아무것도 바꾸지 않은 타입 규칙 판은 1(사본 행 type_rules_ver 0과 다름)
     expect(v.body.provenance).toEqual({ snapshotHash: `sha256:${HASH.a1}`, typeRulesVer: 1, namingTemplate: { id: 'default', ver: 1 }, rendererVer: 2 });
     expect(v.body.fileName).toBe('ERP_주문관리_v1.sql');
     const sqlText = v.body.sql as string;
@@ -517,18 +517,27 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect(k.body.basis).toMatchObject({ kind: 'confirmed', docId: null });
   });
 
-  it('[OUT-R04] 수정 1 TP2702-06 — 실제 적용한 타입 규칙 판(지금 매핑 판)을 응답 · 산출물 행에 기록, worker는 그사이 판이 바뀌면 failed', async () => {
+  it('[OUT-R04] 수정 1 TP2702-06 — 실제 적용한 타입 규칙 판(기관의 판 — 시스템 매핑 rev가 아님, D-110 3)을 응답 · 산출물 행에 기록, worker는 그사이 판이 바뀌면 failed', async () => {
+    // 타입만 고쳐도(매핑 rev 그대로) 판이 오른다
+    const bump = () => pg.owner.db.transaction((tx) => appendTypeLog(tx, { act: 'edit', abs: ['V'], systemCode: null, target: 'V · 문자(가변)', why: '시험', who: 'tda', whoName: '시험' }));
     await pg.owner.db.insert(TM).values({ systemCode: 'ERP', rules: {}, rev: 5 }).onConflictDoUpdate({ target: TM.systemCode, set: { rev: 5 } });
     try {
+      const ver = await bump();
+      expect(ver).not.toBe(5);
+      const run = () => runTableDefQueue({ db: pg.db, filesDir: files });
       const v = await req('GET', `/areas/${A.a}/ddl`, { who: 'tmod' });
-      expect((v.body.provenance as { typeRulesVer: number }).typeRulesVer).toBe(5);
+      expect((v.body.provenance as { typeRulesVer: number }).typeRulesVer).toBe(ver);
       const r = await dl('tmod', A.a, { expectedHash: `sha256:${HASH.a1}` });
       expect(r.status).toBe(200);
-      expect((await pg.db.select({ t: X.typeRulesVer }).from(X).where(eq(X.id, r.headers['x-export-id']!)))[0]!.t).toBe(5);
+      expect((await pg.db.select({ t: X.typeRulesVer }).from(X).where(eq(X.id, r.headers['x-export-id']!)))[0]!.t).toBe(ver);
+      // 판이 그대로면 만든다 — api가 적은 판과 worker가 견주는 판이 같다
+      const same = await req('POST', `/areas/${A.a}/exports`, { who: 'tmod', body: { kind: 'table_def' }, idem: 'td-tr0' });
+      expect(same.body.typeRulesVer).toBe(ver);
+      expect(await run()).toMatchObject({ done: 1, failed: 0 });
       const c = await req('POST', `/areas/${A.a}/exports`, { who: 'tmod', body: { kind: 'table_def' }, idem: 'td-tr' });
-      expect(c.body.typeRulesVer).toBe(5);
-      await pg.owner.db.update(TM).set({ rev: 6 }).where(eq(TM.systemCode, 'ERP'));
-      expect(await runTableDefQueue({ db: pg.db, filesDir: files })).toMatchObject({ done: 0, failed: 1 });
+      expect(c.body.typeRulesVer).toBe(ver);
+      await bump();
+      expect(await run()).toMatchObject({ done: 0, failed: 1 });
       expect((await req('GET', `/exports/${c.body.id}`, { who: 'tmod' })).body.status).toBe('failed');
     } finally {
       await pg.owner.db.update(TM).set({ rev: 1 }).where(eq(TM.systemCode, 'ERP'));

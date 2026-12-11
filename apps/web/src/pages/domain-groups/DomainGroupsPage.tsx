@@ -25,6 +25,7 @@ import { DICT_NEED } from '../dictionary/DictionaryPage';
 import { addRows, newRowKey, replaceChg, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, updateBasketNow, useBasket } from '../dictionary/request/basketStore';
 import { invalidateDictCtx, useDictCtx } from '../dictionary/request/ctx';
+import { useCheckPolicy } from '../rules/policyPort';
 import { useDocTitle } from '../useDocTitle';
 import { ChgTag, ClassPanel, GroupPanel, PendPanel, PendTag, SrcTag, StTag, type Mode } from './DetailPanel';
 import { DG_KEY, dgCreate, dgList, dgSetStatus, dgUpdate, type DomainClass, type DomainGroup, type DomainGroupList, type GroupBody } from './dgPort';
@@ -102,7 +103,10 @@ function PageBody() {
   });
   const [basket] = useBasket(me.id);
   // 사전 문맥(형식단어 · 같은 이름 검사)은 무거워 폼을 열었을 때만
-  const dictCtx = useDictCtx(request.state !== 'show' || !(mode === 'chg' || dlg?.k === 'class'));
+  const dictCtx0 = useDictCtx(request.state !== 'show' || !(mode === 'chg' || dlg?.k === 'class'));
+  // 저장된 지금 검수 기준이 세션에 한 번 읽은 문맥의 기준보다 앞선다(사전 · 직접 등록 화면과 같다)
+  const saved = useCheckPolicy();
+  const dictCtx = dictCtx0 && saved ? { ...dictCtx0, policy: saved } : dictCtx0;
 
   const v = list.data ? R.viewOf(list.data, basket.items) : null;
   const trimmed: R.Cond = { ...cond, q: cond.q.trim() };

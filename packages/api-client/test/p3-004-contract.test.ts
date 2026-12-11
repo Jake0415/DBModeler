@@ -158,7 +158,9 @@ describe('ApprovalCreate area(F-729) · after 종류별 스키마(F-387)', () =>
   it('[F-387] 종류별 after 스키마의 칸 = @neodb/rules DICT_AFTER_FIELDS(반영 칸 표)', () => {
     const name = { word: 'DictAfterWord', domain: 'DictAfterDomain', term: 'DictAfterTerm', 'entity-term': 'DictAfterEntityTerm', code: 'DictAfterCode' } as const;
     for (const [k, s] of Object.entries(name)) {
-      const props = Object.keys(A.components.schemas[s]!.properties!);
+      // T-P3-801 — 더할 칸(x-adds-to)은 804가 approvals 조각 · 앱 문서로 옮길 때까지 rules 조각에 있다
+      const added = load('rules').components.schemas[`${s}PrivacyFields`]?.properties ?? {};
+      const props = Object.keys({ ...A.components.schemas[s]!.properties!, ...added });
       for (const f of Object.keys(DICT_AFTER_FIELDS[k as keyof typeof name])) expect(props, `${s}.${f}`).toContain(f);
     }
   });

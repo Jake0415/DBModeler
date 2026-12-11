@@ -13,7 +13,7 @@ import { AREA, fakeVersions, modelDoc, sentOf, type FakeVersions } from './model
 import type { Responder } from './render';
 import type { ConfirmEditHost, ModelConfirmHost } from '../src/pages/model-confirm/types';
 import { JUDGE_IDLE_MS, judgeBehind, judgeMapOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
-import { CHECK_RULES, modelCheck } from '../src/pages/model-confirm/modelCheckPort';
+import { DEFAULT_POLICY, modelCheck } from '../src/pages/model-confirm/modelCheckPort';
 import { checkFileName, checkSheet, codeBlocks, remainingStd, reviewHead, rowAct, stdHref, stdOfDoc } from '../src/pages/model-confirm/checkView';
 import { colName, crc32, xlsxBytes } from '../src/pages/model-confirm/xlsxLite';
 import { AUTO_FIX, fixPkNn, pkNnOff, recordException, saveDesc } from '../src/pages/model-confirm/checkWrites';
@@ -103,7 +103,7 @@ describe('표준 판정 입력 — 서버 판정 투영 → StdJudgeMap(G6F02 ·
       ['entPhys', '가맹점', null, '엔터티 용어 신청 중'],
     ]);
     expect(modelCheck({ areaId: AREA, ver: 4, items })!.some((x) => x.grp === 'std')).toBe(false);
-    expect(CHECK_RULES.minLen).toBe(5);
+    expect(DEFAULT_POLICY.modelInput!.minLen).toBe(5);
   });
 });
 

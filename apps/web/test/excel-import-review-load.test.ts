@@ -89,6 +89,25 @@ describe('그리는 행(T-P3-113)', () => {
     expect(drawn().length).toBeLessThanOrEqual(Math.ceil(window.innerHeight / 36) + 10);
   });
 
+  it('[T-P3-117][BH-excel-import-041] 아래로 스크롤한 뒤 거르면 행이 줄어도 표가 비지 않고 끝 행을 그린다 — 풀면 다시 전체', async () => {
+    const f = fakePort(rowsOf(3000));
+    show(f.port, 3000);
+    await settle();
+    const box = $('#grid-scroll')!;
+    box.scrollTop = 2900 * 36;
+    fireEvent.scroll(box);
+    expect(drawn()).toContain(2905);
+    fireEvent.click($('#chips [data-f="err"]')!);
+    expect(inTable()).toBe(60);
+    expect(drawn()).toContain(3000);
+    // 위 자리 + 그린 행이 걸러진 전체 높이를 넘지 않는다(브라우저가 스크롤을 줄여 맞춘다)
+    const pad = [...document.querySelectorAll<HTMLElement>('#grid-body tr.vpad')].reduce((s, t) => s + parseInt(t.style.height, 10), 0);
+    expect(pad + drawn().length * 36).toBe(60 * 36);
+    fireEvent.click($('#chips [data-f=""]')!);
+    expect(inTable()).toBe(3000);
+    expect(drawn().length).toBeGreaterThan(20);
+  });
+
   it('[BH-excel-import-058] 화면 감싸개(.xi2)가 본문 높이에 묶인다 — 5단계는 표만, 나머지 단계는 단계 안에서 스크롤', () => {
     const style = document.createElement('style');
     style.textContent = readFileSync(resolve(__dirname, '../src/pages/excel-import/excel-import.css'), 'utf8');
@@ -106,6 +125,49 @@ describe('그리는 행(T-P3-113)', () => {
 });
 
 describe('행 받기(T-P3-113)', () => {
+  it('[T-P3-117] 행을 받다가 닫혀 요청이 취소(AbortError)돼도 처리되지 않은 오류가 없다 — 취소가 아닌 예외는 그대로 드러난다', async () => {
+    const seen: unknown[] = [];
+    const on = (e: unknown) => seen.push(e);
+    const old = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    process.on('unhandledRejection', on);
+    const tick = () => new Promise((r) => setImmediate(r));
+    try {
+      const port = {
+        rowsPage: (_i: string, _c: string | null, _n: number, signal: AbortSignal) =>
+          new Promise((_ok, no) => signal.addEventListener('abort', () => no(new DOMException('취소', 'AbortError')))),
+      } as unknown as DictBatchPort;
+      const v = show(port, 3000);
+      await settle();
+      v.unmount();
+      await settle();
+      await tick();
+      await tick();
+      expect(seen).toEqual([]);
+      const boom = new Error('다른 오류');
+      show({ rowsPage: () => Promise.reject(boom) } as unknown as DictBatchPort, 3000);
+      await settle();
+      await tick();
+      await tick();
+      expect(seen).toEqual([boom]);
+      // 화면을 떠날 때와 진짜 오류가 겹치면 — 취소 신호가 있어도 AbortError가 아니면 드러난다(리뷰 1 · 03)
+      const late = new Error('떠날 때 겹친 오류');
+      const w = show(
+        { rowsPage: (_i: string, _c: string | null, _n: number, signal: AbortSignal) => new Promise((_ok, no) => signal.addEventListener('abort', () => no(late))) } as unknown as DictBatchPort,
+        3000,
+      );
+      await settle();
+      w.unmount();
+      await settle();
+      await tick();
+      await tick();
+      expect(seen).toEqual([boom, late]);
+    } finally {
+      process.removeListener('unhandledRejection', on);
+      for (const l of old) process.on('unhandledRejection', l);
+    }
+  });
+
   it('[SC-13] 3만 행 30쪽 — 행을 훑는 횟수가 쪽 수에 비례하지 않는다', async () => {
     const N = 30_000;
     let reads = 0;

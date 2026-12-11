@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import * as Y from 'yjs';
 import type { ApiClient } from '@neodb/api-client';
+import { defaultPolicyBody } from '@neodb/domain';
 import { addEntity, liveItems, transactAtomic } from '@neodb/model-doc';
 import { meOf } from './fixtures';
 import { renderConfirm } from './modelConfirmHarness';
@@ -174,6 +175,53 @@ describe('[TPG6F02-R1-02] 판정한 대상 = 신청할 대상', () => {
     s.judgeGate = undefined;
     release();
     await waitFor(() => expect(toastText()).toContain(T.judgeMoved));
+    expect(posts(f)).toHaveLength(0);
+  });
+  it('검수 기준을 읽는 동안은 보내지 않고, 다 읽은 그 기준으로 판단한다(T-P3-304)', async () => {
+    let release!: () => void;
+    let gate: Promise<void> | null = null;
+    const f = fakeVersions(meOf('tmod'), {}, server());
+    const strict = { ver: 4, at: null, by: null, body: { ...defaultPolicyBody(), modelInput: { defEmpty: 'block', defShort: 'block', minLen: 90 } } };
+    const base = f.responder;
+    f.responder = async (u, i) => {
+      if (!u.endsWith('/rule-policy') || !gate) return base(u, i);
+      await gate;
+      return { status: 200, body: strict };
+    };
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    gate = new Promise<void>((r) => (release = r));
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(posts(f)).toHaveLength(0);
+    release();
+    // 새 기준으로는 막음 — 보내지 않는다
+    await waitFor(() => expect(toastText()).toContain('막음'));
+    expect(posts(f)).toHaveLength(0);
+  });
+  it('검수 기준을 읽지 못하면 이유를 알리고 보내지 않는다 — 읽히면 보낸다(T-P3-304)', async () => {
+    const f = fakeVersions(meOf('tmod'), {}, server());
+    let fail = true;
+    const base = f.responder;
+    f.responder = async (u, i) => (u.endsWith('/rule-policy') && fail ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } } : base(u, i));
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    fireEvent.click($('#cf-go')!);
+    await waitFor(() => expect(toastText()).toContain('검수 기준을 읽지 못해 확정 신청하지 않았습니다'));
+    expect(posts(f)).toHaveLength(0);
+    fail = false;
+    fireEvent.click($('#cf-go')!);
+    await waitFor(() => expect(posts(f)).toHaveLength(1));
+  });
+  it('읽어 둔 기준이 있어도 신청 직전 다시 읽기가 실패하면 보내지 않는다(T-P3-304)', async () => {
+    const f = fakeVersions(meOf('tmod'), {}, server());
+    await openConfirm(f, { items: liveItems(docOf()) });
+    typeWhy();
+    f.queue.policy = ['network'];
+    fireEvent.click($('#cf-go')!);
+    await waitFor(() => expect(toastText()).toContain('검수 기준을 읽지 못해 확정 신청하지 않았습니다'));
     expect(posts(f)).toHaveLength(0);
   });
   it('패널을 닫으면 판정 다시 읽기(JUDGE_WAIT)를 멈춘다', async () => {

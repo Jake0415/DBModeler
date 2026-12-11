@@ -74,7 +74,7 @@ async function open(path: string, who = 'tmod', seed = clean(), tweak?: (fv: Ret
     const ap = new URL(url, 'http://x').pathname;
     if (areaHold && (ap.startsWith('/api/v1/areas/a1') || ap.startsWith('/api/v1/systems')) && !ap.includes('/versions')) await areaHold;
     const p = new URL(url, 'http://x').pathname;
-    if (/^\/api\/v1\/areas\/[^/]+\/versions/.test(p) || p.startsWith('/api/v1/approvals')) return fv.responder(url, init);
+    if (/^\/api\/v1\/areas\/[^/]+\/versions/.test(p) || p.startsWith('/api/v1/approvals') || p === '/api/v1/rule-policy') return fv.responder(url, init);
     return cat.responder(url, init);
   };
   const view = renderApp(path, responder);

@@ -6,7 +6,7 @@
  * - 코드 · 코드값 탭(P3)과 도메인분류 탭(계약 없음)은 만들지 않는다.
  */
 import { DEFAULT_LOGICAL_TYPES, type CheckPolicy } from '@neodb/domain';
-import { decomposeName, parseDomName, entitySuffixes } from '@neodb/rules';
+import { decomposeName, parseDomName, entitySuffixes, scaleSepOf } from '@neodb/rules';
 import type { DictItemDetail } from '@neodb/api-client';
 import { orderRows, newRowKey, type BasketRow, type FieldChange } from '../dictionary/request/basket';
 import { chgFields, SEC_OPTIONS } from '../dictionary/request/change';
@@ -280,10 +280,11 @@ export const headOf = (k: GridKind, name: string, pol: CheckPolicy) => {
 /* ---------- 도메인 칸(목업 domName · physOf) ---------- */
 
 const PHYS: Readonly<Record<string, string>> = { C: 'CHAR', V: 'VARCHAR2', N: 'NUMBER', D: 'DATE', T: 'TIMESTAMP' };
-export function domName(v: Record<string, string>): string {
+/** 소수점 기호는 검수 기준(pol)을 따른다 */
+export function domName(v: Record<string, string>, pol?: Pick<CheckPolicy, 'naming'>): string {
   const ty = v.ty ?? '';
   if (!t(v.cls) && !ty) return '';
-  return t(v.cls) + ty + ('CVN'.includes(ty || 'x') || !ty ? t(v.len) : '') + (ty === 'N' && t(v.sc) ? `,${t(v.sc)}` : '');
+  return t(v.cls) + ty + ('CVN'.includes(ty || 'x') || !ty ? t(v.len) : '') + (ty === 'N' && t(v.sc) ? `${scaleSepOf(pol)}${t(v.sc)}` : '');
 }
 export function physOf(v: Record<string, string>): string {
   const ty = v.ty ?? '';
@@ -362,7 +363,7 @@ export function colsOf(k: GridKind, c: ColCtx): GridCol[] {
       { f: 'ty', l: '타입', sel: true, w: 's', opts: () => TY_OPTS },
       { f: 'len', l: '길이', w: 'xs', mono: true, dis: (r) => r.v.ty === 'D' || r.v.ty === 'T' },
       { f: 'sc', l: '소수점', w: 'xs', mono: true, dis: (r) => r.v.ty !== 'N' },
-      { f: 'name', l: '도메인명', calc: (r) => domName(r.v), w: 's', mono: true },
+      { f: 'name', l: '도메인명', calc: (r) => domName(r.v, c.lk.pol), w: 's', mono: true },
       { f: 'phys', l: '물리 타입', calc: (r) => physOf(r.v), w: 's', mono: true },
       { f: 'dg', l: '도메인그룹', calc: (r) => groupOfRow(c.lk, r).group ?? '', w: 's' },
       { f: 'allow', l: '허용 값', w: 'm', mono: true },
@@ -452,7 +453,7 @@ export function domList(rows: Record<GridKind, GridRow[]>, lk: Lookup): Array<[s
     out.push([d, h]);
   };
   lk.domains.filter((d) => !/^엔터티/.test(d)).forEach((d) => add(d, ''));
-  rows.domain.map((r) => domName(r.v)).forEach((d) => add(d, '(작성 중)'));
+  rows.domain.map((r) => domName(r.v, lk.pol)).forEach((d) => add(d, '(작성 중)'));
   bkAdds(lk, 'domain').forEach((x) => add(x.name, '(바구니)'));
   return out;
 }
@@ -485,7 +486,7 @@ export function itemOf(k: GridKind, r: GridRow, c: ColCtx): BasketRow {
     return row;
   }
   if (k === 'entity-term') return { key, kind: 'entity-term', op: 'add', name: t(v.name), abbr: entAbbr(v.name ?? '', batchWords(c.rows.word), c.lk), dom: '엔터티 용어', vals: valsOf({ desc: t(v.desc), scope }), from: '직접 등록' };
-  return { key, kind: 'domain', op: 'add', name: domName(v), abbr: '', dom: physOf(v), vals: valsOf({ ...groupOfRow(c.lk, r), cls: t(v.cls), dataType: v.ty, len: t(v.len), scale: t(v.sc), allow: t(v.allow), sec: v.sec, desc: t(v.desc), scope }), from: '직접 등록' };
+  return { key, kind: 'domain', op: 'add', name: domName(v, c.lk.pol), abbr: '', dom: physOf(v), vals: valsOf({ ...groupOfRow(c.lk, r), cls: t(v.cls), dataType: v.ty, len: t(v.len), scale: t(v.sc), allow: t(v.allow), sec: v.sec, desc: t(v.desc), scope }), from: '직접 등록' };
 }
 
 /* ---------- 화면 보정(목업 fixTerm · fixFmt · withSel) ---------- */

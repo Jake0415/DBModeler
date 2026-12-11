@@ -1,3 +1,4 @@
+import { PRIVACY_KINDS, PRIVACY_LIMITS, isPrivacyKind, privacyTextLen } from '@neodb/domain';
 import type { DictKindRule as DictKind } from './dict-search.js';
 
 /**
@@ -11,7 +12,7 @@ export const PG_INT_MAX = 2147483647;
 /** 저장 가능한 0 이상 정수인가(integer 열 — 넘으면 반영 때 DB 오류가 나므로 신청 때 막는다, F-402) */
 export const isStorableInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= PG_INT_MAX;
 
-export type DictAfterFieldType = 'str' | 'strN' | 'int' | 'bool' | 'strArr' | 'scope' | 'structure';
+export type DictAfterFieldType = 'str' | 'strN' | 'int' | 'bool' | 'strArr' | 'scope' | 'structure' | 'privacy' | 'basis';
 
 const COMMON = { eng: 'str', description: 'str', synonyms: 'strArr', forbidden: 'strArr', scope: 'scope', targetSystem: 'strN' } as const satisfies Record<string, DictAfterFieldType>;
 
@@ -20,7 +21,7 @@ export const DICT_AFTER_FIELDS: Readonly<Record<DictKind, Readonly<Record<string
   word: { ...COMMON, isFormat: 'bool', entityWord: 'bool', entitySuffix: 'strN', dupReason: 'strN' },
   domain: {
     ...COMMON, groupId: 'strN', classId: 'strN', dataType: 'str', length: 'int', scale: 'int', unit: 'str', allowed: 'str', storeFmt: 'str', showFmt: 'str',
-    personal: 'bool', protectLevel: 'strN', encrypted: 'bool', encryptMethod: 'strN',
+    personal: 'bool', protectLevel: 'strN', encrypted: 'bool', encryptMethod: 'strN', privacyKind: 'privacy', privacyBasis: 'basis',
   },
   term: { ...COMMON, allowed: 'str', storeFmt: 'str', showFmt: 'str' },
   'entity-term': { ...COMMON },
@@ -35,6 +36,8 @@ const REASON: Readonly<Record<DictAfterFieldType, string>> = {
   strArr: '문자열 배열',
   scope: "'common' · 'system' · 빈 값 · null",
   structure: "'flat' · 'tree'",
+  privacy: PRIVACY_KINDS.map((k) => `'${k}'`).join(' · '),
+  basis: `${PRIVACY_LIMITS.basis}자까지의 문자열 또는 null`,
 };
 
 /** 칸 형식 판정 — scope는 공백 · 빈 값 · null을 허용한다(최종 값에서 기본값으로 정규화 — finalDictScope) */
@@ -47,6 +50,8 @@ export function dictAfterFieldOk(t: DictAfterFieldType, v: unknown): boolean {
     case 'strArr': return Array.isArray(v) && v.every((x) => typeof x === 'string');
     case 'scope': return v === null || (typeof v === 'string' && ['', 'common', 'system'].includes(v.trim()));
     case 'structure': return v === 'flat' || v === 'tree';
+    case 'privacy': return isPrivacyKind(v);
+    case 'basis': return v === null || (typeof v === 'string' && privacyTextLen(v) <= PRIVACY_LIMITS.basis);
   }
 }
 
@@ -57,6 +62,9 @@ export function dictAfterProblems(kind: DictKind, after: Record<string, unknown>
   for (const [k, v] of Object.entries(after)) {
     const t = F[k];
     if (t !== undefined && !dictAfterFieldOk(t, v)) out.push({ field: k, reason: REASON[t] });
+  }
+  if (kind === 'domain' && typeof after.personal === 'boolean' && isPrivacyKind(after.privacyKind) && after.personal !== (after.privacyKind !== 'none')) {
+    out.push({ field: 'privacyKind', reason: '개인정보 여부(personal)와 같은 뜻이어야 함' });
   }
   return out;
 }

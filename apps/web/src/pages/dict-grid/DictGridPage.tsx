@@ -21,7 +21,8 @@ import { useSystems } from '../system/useCatalog';
 import { useDomainGroups } from '../domain-groups/useDomainGroups';
 import { addRows as addToBasket, orderRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, useBasket } from '../dictionary/request/basketStore';
-import { chgKeysOf, DEFAULT_CHECK, toCheckItem } from '../dictionary/request/check';
+import { chgKeysOf, rulesCheckPort, toCheckItem } from '../dictionary/request/check';
+import { useCheckPolicy } from '../rules/policyPort';
 import {
   GRID_KINDS,
   KIND_NAME,
@@ -102,7 +103,7 @@ const KINDS = GRID_KINDS.map(([k]) => k);
 const gridKey = (uid: string) => `neodb-grid-${uid}`;
 const t = (s: unknown) => String(s ?? '').trim();
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
-const POL = defaultCheckPolicy();
+const DEF_POL = defaultCheckPolicy();
 /** 찾기 결과 표시 상한(목록 표준 L-7) */
 const CAPP = 50;
 /** 추천 도메인: 한 분류에서 쓰는 수를 읽어 볼 도메인 상한 */
@@ -187,6 +188,8 @@ function DictGridInner() {
   // 사용 중 도메인분류 · 그룹 이름(도메인분류 고르기 · 도메인그룹 칸) — 못 읽으면 아는 도메인 이름에서
   const dgItems = useDomainGroups();
   const classes = useMemo(() => dgItems?.flatMap((g) => g.classes.filter((c) => c.status === 'active').map((c) => ({ name: c.name, group: g.name, gid: g.id }))), [dgItems]);
+  /** 저장된 검수 기준 — 읽기 전 · 못 읽으면 기본값(담기 · 신청은 서버가 저장된 기준으로 다시 판정한다) */
+  const POL = useCheckPolicy() ?? DEF_POL;
 
   /* ---- 상태(목업 S) ---- */
   const [S, setS] = useState<GridState>(() => {
@@ -293,7 +296,7 @@ function DictGridInner() {
   const isEdit = S.mode === 'edit' || (isBk && S.bk!.view === 'edit');
   const lk: Lookup = useMemo(
     () => ({ pol: POL, words, wordCls, fmtWords, domains, domUse, ...(classes ? { classes } : {}), basket: isBk ? basket.items.filter((x) => x.kind === 'class') : basket.items, scopes: [['공통', '기관 공통'] as const, ...(systems.data ?? []).map((s) => [s.code, s.name] as const)] }),
-    [words, wordCls, fmtWords, domains, domUse, classes, isBk, basket.items, systems.data],
+    [POL, words, wordCls, fmtWords, domains, domUse, classes, isBk, basket.items, systems.data],
   );
   const cctx: ColCtx = { lk, rows: D.rows };
 
@@ -439,6 +442,7 @@ function DictGridInner() {
   /* ---- 행 판정(목업 compute) ---- */
   const buildProbs = (sv: ReadonlyMap<string, SrvRes>) => {
     const P = new Map<string, Prob[]>();
+    const rules = rulesCheckPort(null, POL);
     const items = new Map(checkList.map((x) => [x.rid, x]));
     const base = (rid: string): Prob[] => {
       const x = items.get(rid);
@@ -447,7 +451,7 @@ function DictGridInner() {
       const s = sv.get(rid);
       if (s && s.sig === sigOf(x.it)) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
       // 서버 결과 전 — 정책 칸 규칙 + 같은 표 이름 겹침
-      const ps: Prob[] = DEFAULT_CHECK.check(x.row, []).map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg }));
+      const ps: Prob[] = rules.check(x.row, []).map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg }));
       if (x.row.op === 'add' && checkList.some((o) => o.rid !== rid && !o.rid.startsWith('bk:') && o.row.op === 'add' && o.row.kind === x.row.kind && o.row.name && o.row.name === x.row.name)) ps.push({ f: 'name', lvl: 'block', msg: '같이 작성 중인 행과 이름이 겹침' });
       return ps;
     };

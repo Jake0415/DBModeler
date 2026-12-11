@@ -340,9 +340,10 @@ export async function loadBatchJudge(
   }), env.ctx.types ?? [], o.baselineId ?? null);
   const inputs = rows.map((r, i): DictRowInput => {
     const c = paired[i] ? curById.get(paired[i]!.id) ?? null : null;
-    const keepRule = r.rule && (r.rule === 'X-ZERO' || r.rule === 'X-DUPID') && !(r.bad && o.changed?.get(r.n)?.has(r.bad));
+    const keepRule = r.rule && (r.rule === 'X-ZERO' || (r.rule === 'X-DUPID' && kind !== 'code')) && !(r.bad && o.changed?.get(r.n)?.has(r.bad));
     return resumeMerged({
-      kind, n: r.n, r: r.r, values: r.values, itemId: r.itemId, itemVer: r.itemVer, cur: c,
+      // 코드값 행의 항목 ID는 코드 그룹 ID라 한 그룹의 행이 모두 같다 — X-DUPID로 보지 않게 비운다(worker 1차 읽기와 같은 규칙, T-P3-117). 같은 그룹 · 같은 값은 CV-DUP가 잡는다
+      kind, n: r.n, r: r.r, values: r.values, itemId: kind === 'code' ? null : r.itemId, itemVer: r.itemVer, cur: c,
       base: c && r.itemVer != null ? bases.get(`${c.id}:${r.itemVer}`) ?? null : null,
       choice: r.choice, pick: r.pick, fileRule: keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
     }, r.three);

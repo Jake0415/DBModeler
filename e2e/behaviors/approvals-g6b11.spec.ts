@@ -303,8 +303,8 @@ test('[BH-approvals-079][BH-approvals-080][BH-approvals-083] 검사 결과 탭 �
   await expect(panelOf(P.tda).getByRole('button', { name: new RegExp(`${f.name} 항목 반려`) })).toBeFocused();
 });
 
-// D-092 덧붙임 3 — 신청 시점 검수 기준 판 저장 P4 — F-842(계약 rulesVerAtSubmit: 사전 문서는 아직 싣지 않음 → 화면 ‘신청 시점 기록 없음’)
-test.fixme('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 vA · 현재 vB’ 같은 판이면 두 값이 같다', async ({ browser, baseURL }) => {
+// F-842: 사전 문서도 신청 시점 판을 싣는다(T-P3-302). 두 판이 다른 갈래는 rules-consumers.spec.ts
+test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 vA · 현재 vB’ 같은 판이면 두 값이 같다', async ({ browser, baseURL }) => {
   const P = await as(browser, baseURL, ['tmod', 'tda']);
   const d = await request(P.tmod, [W('기준판')], '검수 기준 판');
   await openDoc(P.tda, d);

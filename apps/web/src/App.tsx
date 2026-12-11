@@ -16,6 +16,7 @@ import { AuditPage } from './pages/audit/AuditPage';
 import { DictHistoryPage, HISTORY_WHAT } from './pages/dict-history/DictHistoryPage';
 import { CAND_WHAT, CandidatesPage } from './pages/candidates/CandidatesPage';
 import { DG_WHAT, DomainGroupsPage } from './pages/domain-groups/DomainGroupsPage';
+import { RULES_WHAT, RulesPage } from './pages/rules/RulesPage';
 import { UPLOADS_WHAT, UploadsPage } from './pages/uploads/UploadsPage';
 import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
@@ -113,6 +114,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={DG_WHAT}>
         <DomainGroupsPage />
+      </RequirePerm>
+    );
+  // 검수 기준(SC-43) — 메뉴 · 경로 dict.view(역할 전원), 고치기는 화면이 rules.edit로
+  if (s.path === '/rules')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={RULES_WHAT}>
+        <RulesPage />
       </RequirePerm>
     );
   // 업로드 이력(SC-15) — 메뉴 · 경로 dict.view(역할 전원), 남의 묶음은 화면이 excel.viewall로 묻는다

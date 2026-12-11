@@ -204,9 +204,9 @@ describe('[MD-27] 모델 · 작업 알림', () => {
     const add = async (name: string, rulesVer: number, status = 'queued') => (await app.pool.query<{ id: string }>(`insert into outputs.exports (kind, system_code, area_id, ver, basis_kind, snapshot_id, snapshot_hash, dbms, type_rules_ver, naming_template_id, naming_template_ver, renderer_ver, file_name, by, status, format)
       values ('table_def', 'ERP', $1, 1, 'confirmed', $2, $3, 'Oracle', $4, 'default', 1, 1, $5, 'tmod', $6, 'xlsx') returning id`, [AREA, snap.id, snap.hash, rulesVer, name, status])).rows[0]!.id;
     const deps = { db: app.db, filesDir: mkdtempSync(join(tmpdir(), 'neodb-notify-')) };
-    const ok = await add('성공.xlsx', 0), bad = await add('실패.xlsx', 99);
+    const ok = await add('성공.xlsx', 1), bad = await add('실패.xlsx', 99);
     expect(await runTableDefQueue(deps)).toEqual({ done: 1, failed: 1, stale: 0 });
-    const dead = await add('죽음.xlsx', 0);
+    const dead = await add('죽음.xlsx', 1);
     await app.pool.query("update outputs.exports set status = 'running' where id = $1", [dead]);
     expect(await reclaimStale(deps)).toBe(1);
     expect(await reclaimStale(deps)).toBe(0);
