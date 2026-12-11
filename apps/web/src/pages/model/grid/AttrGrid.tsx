@@ -4,7 +4,7 @@
  * - 찾기 칸은 비제어 입력 — 한글 조합 중에는 다시 그리지 않고 조합이 끝나면 거른다(BH-model-373).
  * - 편집(바꾸기 · 일괄)은 406 edits.setAttrs 한 번(한 갱신 · 한 되돌리기) · 실행 순간 guard. 조회 전용이면 확인란 · 바꾸기 · 일괄 줄을 그리지 않는다(386).
  * - 표준 상태 = 서버 판정(std-align 목록 — 영역 · 버전을 받았을 때) 우선, 없으면 문서 표시(AttrSnap.s). 거르기 칩 넷 모두 누를 수 있다(G6F08 · 목업 1567).
- * - 일괄 편집의 ‘표준’(대상 · 비대상 + 사유 — 목업 1575 · 1613 · 1618)은 문서 표시 s · naReason에 쓴다. 보안 칸은 아직 문서에 없어 ‘—’.
+ * - 일괄 편집의 ‘표준’(대상 · 비대상 + 사유 — 목업 1575 · 1613 · 1618)은 문서 표시 s · naReason에 쓴다. 보안 = 최종 구분 · 암호화 배지(T-P3-803).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Transaction } from 'yjs';
@@ -15,6 +15,8 @@ import type { ApiClient, DictSearchItem } from '@neodb/api-client';
 import type { Layout } from '../canvas/toFlow';
 import * as ed from '../edits';
 import { logicalOf } from '../dictPort';
+import { usePrivacy } from '../privacy/domainSecurity';
+import { encText, hasPrivacy, kindText, lockLabel, privacyOf } from '../privacy/privacyView';
 import { useQuery } from '@tanstack/react-query';
 import { JUDGE_NAMES_MAX } from '@neodb/domain';
 import { judgeNames, listStdAll } from '../../standardize/port';
@@ -181,7 +183,8 @@ export function AttrGrid(p: AttrGridProps) {
     };
   }, [canEdit]);
 
-  const all = useMemo(() => gridRows(items, { filter, find, layout, ...(judge ? { judge } : {}) }), [items, filter, find, layout, judge]);
+  const { look } = usePrivacy();
+  const all = useMemo(() => gridRows(items, { filter, find, layout, look, ...(judge ? { judge } : {}) }), [items, filter, find, layout, judge, look]);
   const total = useMemo(() => items.entities.reduce((n, e) => n + e.attrs.length, 0), [items]);
   const rows = all.slice(0, limit);
   const more = all.length - rows.length;
@@ -457,7 +460,10 @@ export function AttrGrid(p: AttrGridProps) {
                 <td className="mono">{r.a.len ?? ''}</td>
                 <td className="mono">{r.a.scale ?? ''}</td>
                 <td>{r.a.nn || r.a.pk ? '예' : <span className="faint">아니오</span>}</td>
-                <td className="faint">—</td>
+                <td>{(() => {
+                  const s = privacyOf(r.a, look);
+                  return hasPrivacy(s) && <span className="badge b-danger" title={lockLabel(s)}>{[s.security.kind === 'none' ? '' : kindText(s), s.security.enc === 'none' ? '' : `암호화 ${encText(s)}`].filter(Boolean).join(' · ')}</span>;
+                })()}</td>
               </tr>
             ))}
             {!rows.length && (

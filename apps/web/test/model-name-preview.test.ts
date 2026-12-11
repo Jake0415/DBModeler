@@ -48,7 +48,9 @@ function open(first: CtxAnswer, who = 'tmod') {
   const f = fakeCatalog(meOf(who), [ERP], [A1]);
   const n = { ctx: 0 };
   const responder: Responder = (url, init) => {
-    if (new URL(url, 'http://x').pathname !== CTX_PATH) return f.responder(url, init);
+    const u = new URL(url, 'http://x');
+    // ?system= 이 붙은 조회는 도메인 보안 값(T-P3-803)이 읽는 것 — 여기서 세는 이름 미리보기 문맥이 아니다
+    if (u.pathname !== CTX_PATH || u.searchParams.has('system')) return f.responder(url, init);
     n.ctx++;
     if (answer === 'network') throw new TypeError('Failed to fetch');
     return answer;

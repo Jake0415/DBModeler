@@ -7,7 +7,7 @@
  */
 import { defaultCheckPolicy, type CheckPolicy, type ModelCheckItem } from '@neodb/domain';
 import { physModelOf, toDdlExtra, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
-import { modelCheck as rulesModelCheck, type CodeGroupLookup, type ModelCheckModel, type ModelCheckOptions, type StdJudgeMap } from '@neodb/rules';
+import { modelCheck as rulesModelCheck, type CodeGroupLookup, type DomainSecurityLookup, type ModelCheckModel, type ModelCheckOptions, type StdJudgeMap } from '@neodb/rules';
 
 /** 검사할 작업본 — 살아 있는 항목(liveItems)만 */
 export interface ModelCheckItems {
@@ -29,6 +29,8 @@ export interface ModelCheckInput {
   phys?: ModelCheckItems | null;
   /** 코드 그룹 · 도메인 · 용어 찾기(T-P3-903 — model/code/codeLookup) — 없으면 코드 그룹을 검사하지 않음 */
   codes?: CodeGroupLookup | null;
+  /** 도메인 보안 값(T-P3-803) — 서버 검증과 같은 범위. 아직 모르면 개인정보 항목 없음(신청 때 서버가 다시 본다) */
+  privacy?: DomainSecurityLookup | null;
 }
 /** rules modelCheck가 받는 DBMS 값(시스템 응답의 dbms 그대로) */
 export type CheckDbms = NonNullable<ModelCheckOptions['dbms']>;
@@ -63,7 +65,7 @@ export function docOnlyItems(items: ModelCheckItems): ModelCheckItem[] {
 export const modelCheck: ModelCheckPort = (i) => {
   if (!i.items) return null;
   const model: ModelCheckModel = { entities: i.items.entities, relations: i.items.relations, extra: toDdlExtra(i.items) };
-  return [...rulesModelCheck(model, { policy: i.policy ?? DEFAULT_POLICY, judge: i.judge ?? null, phys: i.phys ? (physModelOf(i.phys) as unknown as ModelCheckModel) : null, editing: true, codes: i.codes ?? null, ...(i.dbms ? { dbms: i.dbms } : {}) }).items, ...docOnlyItems(i.items)];
+  return [...rulesModelCheck(model, { policy: i.policy ?? DEFAULT_POLICY, judge: i.judge ?? null, phys: i.phys ? (physModelOf(i.phys) as unknown as ModelCheckModel) : null, privacy: i.privacy ?? null, codes: i.codes ?? null, editing: true, ...(i.dbms ? { dbms: i.dbms } : {}) }).items, ...docOnlyItems(i.items)];
 };
 
 /** 막음 · 경고 수 */

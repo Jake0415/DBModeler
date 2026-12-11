@@ -19,7 +19,9 @@ import { authRedirect, withFrom } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
+import { usePageGuide } from '../../shell/PageGuide';
 import { useToast } from '../../shell/Toast';
+import { useCurSystemEdit } from '../system/curSystem';
 import { useDocTitle } from '../useDocTitle';
 import {
   BOX_HINT_ALL,
@@ -69,7 +71,7 @@ import {
   dictRedoHref,
 } from './apprRules';
 import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprDialogs';
-import { DocPanel, dropStored, readStored, selfStepText, writeStored, type PanelAct } from './DocPanel';
+import { DocPanel, dropStored, readStored, selfStepText, useAreaEdit, writeStored, type PanelAct } from './DocPanel';
 import { ApprError, apprKeys, postUndo, useBoxList, useDoc, type BoxList } from './useAppr';
 import { StatsBox, canStats } from './StatsBox';
 import { StepCell } from './StepCell';
@@ -103,6 +105,37 @@ function useLiveCount(text: string | null) {
     return () => clearTimeout(t);
   }, [text]);
   return said;
+}
+
+/**
+ * 새 신청 띠의 다음 단계(목업 nextStepHtml 676 ~ 684줄 · 1013줄, BH-approvals-162) — 사전 엑셀 일괄 문서 또는 업무 영역에서 낸 용어 신청이고
+ * 모델을 고칠 수 있을 때만.
+ */
+function NextStep({ d }: { d: ApprovalDetail }) {
+  const me = useMeData();
+  const today = useToday();
+  const areaEdit = useAreaEdit(d, me, today, true);
+  const batch = d.type === 'dict' && !!batchOf(d);
+  const sysEdit = useCurSystemEdit(me, today, batch);
+  if (batch && sysEdit)
+    return (
+      <div className="u-mt-8">
+        사전이 준비되면(승인 뒤) 모델을 가져오세요.{' '}
+        <Link className="btn sm" to="/import-excel">
+          모델 엑셀 가져오기
+        </Link>
+      </div>
+    );
+  if (!batch && d.area && areaEdit)
+    return (
+      <div className="u-mt-8">
+        승인되면 표준 맞추기에서 모델에 반영합니다.{' '}
+        <Link className="btn sm" to={`/standardize?area=${encodeURIComponent(d.area)}&f=todo`}>
+          표준 맞추기에서 반영
+        </Link>
+      </div>
+    );
+  return null;
 }
 
 const failText = (e: unknown) => failureSentence('불러오지 못했습니다', e instanceof ApprError && e.status < 500 ? e.error : undefined);
@@ -155,6 +188,9 @@ export function ApprovalsPage() {
 
   // 새 신청 띠 — 처음 연 문서의 상세로 한 번 정한다
   const [banner, setBanner] = useState<NewBanner>(null);
+  // 방금 낸(또는 이미 낸) 내 신청 — 띠의 다음 단계(BH-approvals-162). 다른 문서를 골라도 띠와 함께 남는다
+  const [newDoc, setNewDoc] = useState<ApprovalDetail | null>(null);
+  const guide = usePageGuide('approvals.html');
   const bannerDone = useRef(!init.isNew || !init.sel);
   // 주소로 연 문서가 지금 상자에 없으면 그 문서가 속한 상자로(목업 boxFor 198줄) — 처음 한 번 · 막다른 곳 찾기
   const boxFix = useRef<string | null>(init.sel && !init.isNew && !statsOn ? init.sel : null);
@@ -163,6 +199,7 @@ export function ApprovalsPage() {
       bannerDone.current = true;
       const b = newBanner({ id: init.sel!, dup: init.dup, doc: doc ?? null, meId: me.id });
       setBanner(b);
+      if (b?.tone === 'ok' && doc) setNewDoc(doc);
       if (b?.box) set({ box: b.box });
       return;
     }
@@ -589,14 +626,19 @@ export function ApprovalsPage() {
             </button>
           )}
         </div>
+        {guide?.button}
       </div>
+      {guide?.panel}
       <div className="page-body">
         <div className="main">
           {banner && (
             <div className="pad u-pb-0" id="new-banner">
               <div className={`banner${banner.tone === 'danger' ? ' danger' : ''}`}>
                 <Icon name={banner.tone === 'ok' ? 'check' : banner.tone === 'danger' ? 'err' : 'info'} />
-                <div className="grow">{banner.text}</div>
+                <div className="grow">
+                  {banner.text}
+                  {newDoc && <NextStep d={newDoc} />}
+                </div>
               </div>
             </div>
           )}

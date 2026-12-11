@@ -17,6 +17,7 @@ import {
 } from '@neodb/domain';
 import { privacyEncText, privacyNeedsEncryption } from './privacy.js';
 import { codeSpecOf, codeValueProblems } from './dict-code.js';
+import { compoundOf } from './word-split.js';
 import { dictScopeProblems, finalDictScope, type DictScope } from './dict-scope.js';
 
 /**
@@ -59,6 +60,8 @@ export interface CheckCtxInput {
    * 항목은 신청이 실은 칸만(codeScope · sys — 원본을 합친 값이 아니라). 없으면 원본에 따라 갈리는 판정은 반영 쪽에 맡긴다.
    */
   orig?: { scope?: DictScope; targetSystem?: string | null };
+  /** 공통표준 새 판 신청의 검사(T-P3-601) — 기관 규칙을 빼고 본다 */
+  common?: boolean;
 }
 
 /* ---------- 문구 도우미 ---------- */
@@ -385,6 +388,9 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
         if (sim) Wn('abbr', `비슷한 약어 ${sim.name} ${sim.abbr} — 다르면 중복 허용 사유`);
       }
     }
+    // MD-07 복합어 중복 경고(T-P3-601) — 새 단어가 사용 중인 단어 조합으로 나뉘면 기존 표기를 알린다(막지 않음)
+    const combo = opOf(it) === 'add' ? compoundOf(name, (w) => words.get(w)?.ok === true) : null;
+    if (combo) LV('warn', 'name', `이미 있는 단어 조합으로 나뉨: ${combo.join(' + ')}(${combo.map((w) => words.get(w)!.abbr).join(pol.naming.sep)}) — 새 단어 대신 기존 단어를 쓰세요`, 'word.compound');
     if (it.isFormat && !it.cls && !classOfFw(name)) Wn('fmt', '형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다');
     for (const s of [...(it.syn ?? []), ...(it.forbid ?? [])])
       if (dict.some((x) => isWordEntry(x) && live(x) && (x.name === s || (x.syn ?? []).includes(s) || (x.forbid ?? []).includes(s)))) B('syn', `동의어 · 금칙어 '${s}'가 다른 단어와 겹침`);
@@ -417,11 +423,22 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
   }
 
   if (k === 'domain') {
+    const domainClass = (cls: string | undefined): void => {
+      if (!cls) return;
+      const c: { group?: string } | undefined = classes.find((x) => x.name === cls && x.active) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
+      if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
+      else if (it.dg && c.group) {
+        const g = groups.find((x) => x.id === c.group);
+        if (g && g.name !== it.dg) B('dg', `분류 '${cls}'의 그룹은 '${g.name}'`);
+      }
+    };
     if (isPrivacyKind(it.privacyKind) && privacyNeedsEncryption({ kind: it.privacyKind, enc: it.encrypted ? 'two' : 'none' })) {
       LV(privacyEncLevel(pol), 'security', privacyEncText(it.privacyKind), 'privacy.enc');
     }
-    const pd = parseDomName(name, types);
-    if (!pd) B('name', '도메인명은 분류명 + 축약명(데이터 타입 · 축약명에 등록된 것) + 길이[,소수점] — 예: 금액N15, 금액N18,2, 일시T3');
+    // 공통표준 신청(T-P3-601) — 도메인명 형식 · 타입은 원본(행안부)이 정한 대로 두고, 분류는 이름에서 뽑지 않고 실린 값(cls)의 참조만 본다
+    const pd = ctx.common ? null : parseDomName(name, types);
+    if (ctx.common) domainClass(it.cls);
+    else if (!pd) B('name', '도메인명은 분류명 + 축약명(데이터 타입 · 축약명에 등록된 것) + 길이[,소수점] — 예: 금액N15, 금액N18,2, 일시T3');
     else {
       const { cls, ab: ty, len, sc } = pd;
       const tt: Partial<CheckType> = types.find((t) => t.ab === ty) ?? {};
@@ -431,12 +448,7 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
       if (tt.arg === '' && len) B('name', `${ty} 타입은 길이를 쓰지 않음`);
       if (tt.arg === 'f' && len && +len > 9) B('name', `${ty} 타입의 길이는 초 아래 자릿수 0~9`);
       if (tt.scope && tt.scope !== '공통' && ((it.codeScope === 'system' ? it.sys : undefined) || it.scope || '공통') !== tt.scope) B('name', `${ty}는 ${ctx.sysName?.[tt.scope] ?? tt.scope} 전용 타입 — 도메인도 같은 시스템 전용으로만 만들 수 있음`);
-      const c: { group?: string } | undefined = classes.find((x) => x.name === cls && x.active) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
-      if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
-      else if (it.dg && c.group) {
-        const g = groups.find((x) => x.id === c.group);
-        if (g && g.name !== it.dg) B('dg', `분류 '${cls}'의 그룹은 '${g.name}'`);
-      }
+      domainClass(cls);
     }
   }
 
@@ -475,7 +487,8 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
       } else if (it.codeScope !== undefined) out.push(...dictScopeProblems({ scope: it.codeScope, targetSystem: it.sys?.trim() || null }, { kind: k }));
     }
   }
-  return out;
+  // 공통표준 신청(BH-std-common-044) — 기관의 형식 · 명명 규칙(rule이 붙은 줄)은 보지 않는다. 중복 · 참조 · 진행 중 신청은 그대로
+  return ctx.common ? out.filter((p) => !p.rule) : out;
 }
 
 /**
@@ -591,6 +604,8 @@ export function checkCtxNarrower<D extends CheckDictEntry, O extends CheckOpenIt
         for (let n = 0; n <= Math.min(4, abbr.length); n++) add(ds, dAbbr4.get(abbr.slice(0, n)));
         if (abbr.length === 3) add(ds, dAbbr3.get(abbr));
       }
+      // 복합어 경고(MD-07) — 이름의 부분 글자와 같은 사전 단어
+      for (let i = 0; i < name.length; i++) for (let j = i + 1; j <= Math.min(name.length, i + maxLen); j++) add(ds, dName.get(name.slice(i, j)));
     }
     const dm = (it.dom || '').trim();
     if (dm) addName(dm);

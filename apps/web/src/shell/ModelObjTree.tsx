@@ -8,7 +8,7 @@
  * - 명령은 먼저 화면에(sendTree) — 받지 않으면 이 탭에 한 번 쓰는 표를 남기고 모델 화면으로(BH-model-417).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { useMeData, useToday } from '../context';
 import { josa } from '../pages/system/areaRules';
 import { useToast } from './Toast';
@@ -47,6 +47,17 @@ const FHELP: Record<string, string> = {
 };
 const REL_KIND: Record<string, string> = { nonid: '1:N 비식별', id: '1:N 식별', one: '1:1', mn: 'M:N' };
 const E = encodeURIComponent;
+/**
+ * 이동 주소에 덧붙일 지금 고른 기준(F-1194 — 목업 app.js 3420 ‘sn’). 지금 화면(모델 · DDL · 산출물)이 그 영역을 보고 있을 때만.
+ * 사본(snap)은 세 화면 모두, 이전 확정본(ver) · 작업본(src=work)은 그 둘을 읽는 DDL에서 DDL로 갈 때만
+ */
+export function basisQuery(loc: { pathname: string; search: string }, areaId: string, to: 'model' | 'ddl' | 'outputs'): string {
+  if (!['/model', '/ddl', '/outputs'].includes(loc.pathname)) return '';
+  const q = new URLSearchParams(loc.search);
+  if (q.get('area') !== areaId) return '';
+  const keep = to === 'ddl' && loc.pathname === '/ddl' ? ['snap', 'ver', 'src'] : ['snap'];
+  return keep.map((k) => (q.get(k) ? `&${k}=${E(q.get(k)!)}` : '')).join('');
+}
 const areaSig = (n: TreeNode) => `${n.area.id}/${n.area.version.ver}/${n.area.version.state}`;
 const entOf = (r: Row): string | null => (r.kind === 'entity' || r.kind === 'attr' ? r.e.id : r.kind === 'rel' || r.kind === 'prel' ? r.rel.to : r.kind === 'cons' || r.kind === 'ix' ? r.ent : null);
 const isFk = (d: TreeData, r: Extract<Row, { kind: 'attr' }>) => d.rels.some((x) => x.to === r.e.id && x.fkAttrs?.includes(r.aid));
@@ -73,6 +84,7 @@ export function ModelObjTree(p: ObjTreeProps) {
   const today = useToday();
   const toast = useToast();
   const nav = useNavigate();
+  const loc = useLocation();
   const onPageOf = (n: TreeNode) => p.onPage && n.area.id === data?.area;
   const menuOf = (n: TreeNode): Item[] => (n.row.kind === 'area' ? areaMenu(n.row.area, { me, today, sysName: p.sysName }) : n.data ? rowMenu(n.data, n.row, { onPage: onPageOf(n) }) : []);
   const [focus, setFocus] = useState<string | null>(null);
@@ -175,13 +187,13 @@ export function ModelObjTree(p: ObjTreeProps) {
     const a = E(n.area.id), r = n.row, ent = entOf(r);
     switch (c) {
       case 'open':
-        return `/model?area=${a}`;
+        return `/model?area=${a}${basisQuery(loc, n.area.id, 'model')}`;
       case 'std':
         return `/standardize?area=${a}&f=todo`;
       case 'ddl':
-        return `/ddl?area=${a}${ent ? `&focus=${E(ent)}` : ''}`;
+        return `/ddl?area=${a}${basisQuery(loc, n.area.id, 'ddl')}${ent ? `&focus=${E(ent)}` : ''}`;
       case 'outputs':
-        return `/outputs?area=${a}`;
+        return `/outputs?area=${a}${basisQuery(loc, n.area.id, 'outputs')}`;
       case 'hist':
         return '/approvals';
       case 'areaedit':

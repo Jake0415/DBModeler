@@ -3,7 +3,8 @@
  * 칸 이름은 목업 EDIT_FIELDS(app.js 1100줄). 상세 응답에 없는 칸(적용 범위 · 물리 타입 · 보안 속성 상세)은 계약이 생기면.
  */
 import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
-import type { DictKind } from '@neodb/domain';
+import { ENCRYPT_KINDS, ENCRYPT_KIND_NAME, PRIVACY_KINDS, PRIVACY_KIND_NAME, domainSecurityOf, type DictKind, type EncryptKind, type PrivacyKind } from '@neodb/domain';
+import { readSecurityText } from '@neodb/rules';
 import { codeValueLines, DOM_LABEL, domTextOfItem, VALS_LABEL, valueLinesOfItem } from './codeForm';
 import { newRowKey, type BasketRow, type FieldChange } from './basket';
 
@@ -29,19 +30,63 @@ export const scopeOptions = (systems: ReadonlyArray<{ code: string; name: string
 
 const names: Readonly<Record<DictKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
 
-/** 보안 속성 고르기(목업 openChg 보안 속성 select) */
-export const SEC_OPTIONS = ['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)'] as const;
+/**
+ * 보안 속성(목업 dm-sec · openChg — T-P3-803에서 D-111 구분으로) — 칸 글 하나에 구분 · 암호화를 담는다: ‘고유식별정보 · 암호화(양방향)’.
+ * 화면은 둘로 나눠 고르고(SecFields), 바구니 · 표 편집은 글 하나로 들고 다닌다. 옛 글(‘개인정보 · 암호화(단방향)’)도 읽는다(rules readSecurityText).
+ */
+export const joinSec = (kind: PrivacyKind, enc: EncryptKind): string =>
+  [kind === 'none' ? '' : PRIVACY_KIND_NAME[kind], enc === 'none' ? '' : `암호화(${ENCRYPT_KIND_NAME[enc]})`].filter(Boolean).join(' · ') || PRIVACY_KIND_NAME.none;
+/** 방법까지 적은 글(secShowText — ‘암호화(양방향(ARIA))’)의 뒷부분 */
+const METHOD_TAIL = /암호화\((양방향|단방향)(?!\)).*$/;
+/** 칸 글 → 구분 · 암호화. 뜻을 모르는 글은 일반 개인정보로(약하게 읽지 않는다) */
+export const splitSec = (s: string): { kind: PrivacyKind; enc: EncryptKind } => readSecurityText(s.replace(METHOD_TAIL, '암호화($1)')) ?? { kind: 'general', enc: 'none' };
+/** 고를 수 있는 글 전부(표 편집의 목록) */
+export const SEC_OPTIONS: readonly string[] = PRIVACY_KINDS.flatMap((k) => ENCRYPT_KINDS.map((e) => joinSec(k, e)));
+/** 신청 값 · 응답의 보안 칸 → 칸 글(새 칸이 없으면 옛 칸으로) */
+export function secTextOf(a: Readonly<Record<string, unknown>>): string {
+  const str = (v: unknown) => (typeof v === 'string' ? v : null);
+  const s = domainSecurityOf({ personal: a.personal === true, protectLevel: str(a.protectLevel), encrypted: 'encrypted' in a ? a.encrypted === true : !!str(a.encryptMethod)?.trim(), encryptMethod: str(a.encryptMethod), privacyKind: str(a.privacyKind) });
+  return joinSec(s.kind, s.enc);
+}
+/** 보안 칸 → 방법까지 적은 글(‘암호화(양방향(ARIA))’) — 방법만 바뀐 신청도 전후가 달라 보이게(TP3803-R1-03). splitSec이 그대로 읽는다 */
+export function secShowText(a: Readonly<Record<string, unknown>>): string {
+  const t = secTextOf(a);
+  const m = typeof a.encryptMethod === 'string' ? a.encryptMethod.trim() : '';
+  return !m ? t : t.replace(/암호화\((양방향|단방향)\)$/, (_, n: string) => `암호화(${m.startsWith(n) ? m : `${n}(${m})`})`);
+}
+export const KIND_KEYS: readonly string[] = ['privacyKind', 'personal', 'protectLevel'];
+export const ENC_KEYS: readonly string[] = ['encrypted', 'encryptMethod'];
+/** 신청한 보안 칸만 골라 낸 원래 값 — 없으면 null */
+export function secRaw(after: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+  const got = Object.entries(after).filter(([k]) => KIND_KEYS.includes(k) || ENC_KEYS.includes(k));
+  return got.length ? Object.fromEntries(got) : null;
+}
+/** 신청(after)에 든 쪽(구분 · 암호화)만 — 신청하지 않은 쪽을 ‘없음’으로 읽지 않게(TP3803-03) */
+export function secSides(after: Readonly<Record<string, unknown>>): { kind: boolean; enc: boolean } {
+  return { kind: KIND_KEYS.some((k) => k in after), enc: ENC_KEYS.some((k) => k in after) };
+}
+/** 이전 값 → 신청한 쪽만 남긴 칸 글. 보안 칸이 없으면 빈 글 */
+export function secBeforeText(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string {
+  const s = secSides(after);
+  const keep = Object.entries(before).filter(([k]) => (s.kind && KIND_KEYS.includes(k)) || (s.enc && ENC_KEYS.includes(k)));
+  return keep.length ? secShowText(Object.fromEntries(keep)) : '';
+}
+/** 칸 글 전후 → 실제로 바뀐 쪽만(TP3803-02). 이전 값을 모르면(빈 글) 둘 다 없던 것으로 본다 */
+export function secDelta([before, after]: readonly [string, string]): { kind?: PrivacyKind; enc?: EncryptKind } {
+  const b = splitSec(before), a = splitSec(after);
+  return { ...(a.kind !== b.kind ? { kind: a.kind } : {}), ...(a.enc !== b.enc ? { enc: a.enc } : {}) };
+}
+export const SEC_LABEL = '보안 속성';
+/** 개인정보 구분이 ‘없음’ — 법정 근거를 적지 않는다(TP3803-04). 서버도 구분 ‘없음’이면 근거를 비운다 */
+export const noPrivacy = (sec: string): boolean => splitSec(sec).kind === 'none';
+export const NO_BASIS_WHY = '개인정보 구분이 ‘없음’이면 법정 근거를 적지 않습니다 — 구분을 먼저 고르세요';
+export const BASIS_LABEL = '법정 근거';
 const physOf = (d: DictItemDetail) => {
   const x = d.domain;
   if (!x) return '';
   return x.length == null ? x.dataType : `${x.dataType}(${x.length}${x.scale == null ? '' : `,${x.scale}`})`;
 };
-const secOf = (d: DictItemDetail) => {
-  const sc = d.domain?.security;
-  if (!sc?.personal) return '없음';
-  if (!sc.encrypted) return '개인정보';
-  return /단방향|one/i.test(sc.encryptMethod ?? '') ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)';
-};
+const secOf = (d: DictItemDetail) => secTextOf(d.domain?.security ?? {});
 
 export function chgFields(d: DictItemDetail): ChgField[] {
   const nm: ChgField = { l: names[d.kind], cur: d.name };
@@ -54,7 +99,7 @@ export function chgFields(d: DictItemDetail): ChgField[] {
     return [nm, abbr, eng, { l: '형식단어', cur: d.word?.isFormat ? 'Y' : 'N', ui: 'yn' }, scope, desc, { l: '이음동의어', cur: d.synonyms.join(', ') }, { l: '금칙어', cur: d.forbidden.join(', ') }];
   if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, scope, desc];
   if (d.kind === 'entity-term') return [nm, abbr, eng, scope, desc];
-  if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, scope, desc];
+  if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, { l: BASIS_LABEL, cur: d.domain?.security?.privacyBasis ?? '' }, scope, desc];
   // 코드(목업 EDIT_FIELDS code — 코드명 · 영문명 · 설명 · 적용 범위 · 대상 시스템, TP3009-03 · R1-01). 대상 시스템만 바꿔도 scope · targetSystem(values.ts)
   // 도메인(또는 자체 규격) · 코드값 — T-P3-903
   return [
@@ -80,9 +125,17 @@ export function withGroupId(r: BasketRow, groups: ReadonlyArray<{ id: string; na
 }
 
 /** 바구니에 담긴 변경 행의 바뀐 값 → 폼 값(다시 열면 앞서 담은 변경을 그대로 — TP2204-06) */
-export const valuesOfRow = (r: Pick<BasketRow, 'chg' | 'codeVals'> | undefined): Record<string, string> =>
+/** d = 지금 항목 — 보안 속성은 지금 값 위에 바뀐 쪽만 얹는다(구분만 바꾼 행을 다시 열어 암호화가 ‘없음’이 되지 않게 — TP3803-03) */
+export function valuesOfRow(r: Pick<BasketRow, 'chg' | 'codeVals'> | undefined, d?: DictItemDetail): Record<string, string> {
   // 코드값은 줄 글로 — 엑셀 일괄에서 온 행은 칸 글이 쉼표로 이은 글이라 codeVals에서 만든다
-  Object.fromEntries(Object.entries(r?.chg ?? {}).map(([l, v]) => [l, l === VALS_LABEL && r?.codeVals ? codeValueLines(r) : v[1]]));
+  const out = Object.fromEntries(Object.entries(r?.chg ?? {}).map(([l, v]) => [l, l === VALS_LABEL && r?.codeVals ? codeValueLines(r) : v[1]]));
+  const sec = r?.chg?.[SEC_LABEL];
+  if (sec && d?.kind === 'domain') {
+    const s = { ...splitSec(secOf(d)), ...secDelta(sec) };
+    out[SEC_LABEL] = joinSec(s.kind, s.enc);
+  }
+  return out;
+}
 
 /** 바뀐 칸만 — 값은 앞뒤 공백 제외로 비교 */
 export function chgOf(fields: readonly ChgField[], values: Readonly<Record<string, string>>): Record<string, FieldChange> {
@@ -91,6 +144,8 @@ export function chgOf(fields: readonly ChgField[], values: Readonly<Record<strin
     const v = (values[f.l] ?? f.cur).trim();
     if (v !== f.cur.trim()) out[f.l] = [f.cur, v];
   }
+  const sec = fields.find((f) => f.ui === 'sec');
+  if (sec && noPrivacy(values[sec.l] ?? sec.cur)) delete out[BASIS_LABEL];
   return out;
 }
 

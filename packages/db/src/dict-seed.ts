@@ -315,6 +315,7 @@ async function loadInTx(db: Db, d: CommonEditionData): Promise<LoadResult> {
     await put(words, d.words);
     await put(terms, d.terms);
     await put(entityTerms, d.entityTerms);
+    await tx.execute(sql`select dict.archive_edition(${ver})`); // 판 보관(T-P3-601)
     return { status: 'loaded', ver, counts };
   });
 }

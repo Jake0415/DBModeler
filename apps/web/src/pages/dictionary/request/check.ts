@@ -5,9 +5,10 @@
  *   사전이 필요한 판정(같은 이름 · 금칙어 · 약어 겹침 · 미등록 단어 · 도메인 · 분류)은 빈 사전으로 돌리면 틀린 막음이 나오므로 돌리지 않는다 — 신청 때 서버 재검사가 막는다.
  * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
  */
-import { defaultCheckPolicy, type CheckItem, type CheckPolicy, type CheckProblem } from '@neodb/domain';
+import { defaultCheckPolicy, isPrivacyKind, type CheckItem, type CheckPolicy, type CheckProblem } from '@neodb/domain';
 import { checkItem, decomposeName, itemRuleProblems, josa, openForKind, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
+import { SEC_LABEL, splitSec } from './change';
 import { afterOf } from './values';
 
 export type { CheckProblem };
@@ -73,6 +74,16 @@ export function toCheckItem(r: BasketRow): CheckItem {
   if (r.kind === 'domain') {
     const dg = r.chg?.['도메인그룹']?.[1] ?? r.vals?.group;
     if (dg) o.dg = dg;
+    // 개인정보 구분 · 암호화(T-P3-803) — 고유식별 · 민감인데 암호화가 없으면 security 칸 경고
+    if (isPrivacyKind(a.privacyKind)) o.privacyKind = a.privacyKind;
+    if (typeof a.encrypted === 'boolean') o.encrypted = a.encrypted;
+    // 변경은 바뀐 쪽만 신청에 실으므로(TP3803-02) 판정은 폼의 최종 값으로 — 이미 암호화된 도메인에 경고하지 않는다
+    const sec = r.op === 'change' ? r.chg?.[SEC_LABEL]?.[1] : undefined;
+    if (sec !== undefined) {
+      const f = splitSec(sec);
+      o.privacyKind = f.kind;
+      o.encrypted = f.enc !== 'none';
+    }
   }
   if (r.kind === 'code') {
     if (r.codeVals?.length) o.vals = r.codeVals.map((x) => ({ v: x.value, nm: x.meaning, ...(x.parentValue ? { parent: x.parentValue } : {}) }));

@@ -50,11 +50,17 @@ function attrOf(a: YMap): PlanAttr {
   return { id: str(a.get('id')), phys: str(a.get('phys')), name: str(a.get('name')), type: typeof a.get('type') === 'string' ? (a.get('type') as string) : null, len: num(a.get('len')), scale: num(a.get('scale')), pk: a.get('pk') === true, nn: a.get('nn') === true, desc: str(a.get('desc')) };
 }
 
+/** 살아 있는 엔터티의 속성 — 계획 판정 칸 + 확정본에서 되살릴 때 지킬 값(개인정보 직접 지정 · 코드 그룹, T-P3-803. model-doc ImportSourceEntity가 읽는다) */
+export interface DocPlanEntity extends PlanEntity { attrs: Array<PlanAttr & { sec?: unknown; codeId?: unknown }> }
+
 /** 문서 → 살아 있는 엔터티 · 지운 엔터티(지운 표식 del = { at, by, grp }) */
-export function docEntities(doc: Y.Doc): { entities: PlanEntity[]; deleted: PlanDeletedEntity[] } {
-  const entities: PlanEntity[] = liveItems(doc).entities.map((e) => ({
+export function docEntities(doc: Y.Doc): { entities: DocPlanEntity[]; deleted: PlanDeletedEntity[] } {
+  const entities: DocPlanEntity[] = liveItems(doc).entities.map((e) => ({
     id: e.id, phys: e.phys, name: e.name, desc: e.desc, ref: !!e.ref,
-    attrs: e.attrs.map((a) => ({ id: a.id, phys: a.phys, name: a.name, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc })),
+    attrs: e.attrs.map((a) => ({
+      id: a.id, phys: a.phys, name: a.name, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc,
+      ...(a.sec ? { sec: a.sec } : {}), ...(a.codeId ? { codeId: a.codeId } : {}),
+    })),
   }));
   const deleted: PlanDeletedEntity[] = [];
   entitiesMap(doc).forEach((m) => {

@@ -24,6 +24,7 @@ const ACCOUNTS: Record<string, { roles: Role[]; systems: string[] }> = {
   tmod: { roles: ['modeler'], systems: ['ERP'] },
   tnew: { roles: ['modeler'], systems: ['ERP'] }, // 어떤 문서에도 참여하지 않은 계정
   town: { roles: ['owner'], systems: ['ERP'] },
+  tbiz: { roles: ['biz'], systems: ['ERP'] }, // 승인 권한(업무 검토)은 있지만 사전 문서의 결재선이 아닌 계정
   tmulti: { roles: ['modeler', 'da'], systems: ['ERP'] },
 };
 type Doc = { id: string; rev: number; step: string; doneAt: string | null; line: { steps: string[] }; history: Array<{ act: string; label: string; why: string; who: string; step: string }>; items: Array<{ key: string }> };
@@ -122,6 +123,9 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       for (const bad of [1, 'abc']) expect((await undo('tda', d.id, bad)).body, String(bad)).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { undo: 'UNDO_CHANGED' } });
       // 결재선의 다른 단계 승인자(최종 승인 권한)도 그 결정을 한 사람이 아니면 403
       expect((await undo('town', d.id, 2)).status).toBe(403);
+      // 결정한 적이 없으면 본 rev가 낡았어도 403(그사이 바뀜이 아니다)
+      const stale = await undo('tda2', d.id, 1);
+      expect([stale.status, stale.body.code, stale.body.detail]).toEqual([403, 'FORBIDDEN', { undo: 'UNDO_NOT_DECIDER' }]);
       // 5분 지남 — 결정 시각을 옮긴다(시험 준비)
       await pg.owner.db.update(H).set({ at: new Date(Date.now() - 6 * 60_000) }).where(eq(H.docId, d.id));
       expect((await undo('tda', d.id, 2)).body).toMatchObject({ code: 'CONFLICT_STATE', message: APPR_UNDO_MSG.UNDO_EXPIRED, detail: { undo: 'UNDO_EXPIRED' } });
@@ -134,6 +138,24 @@ describe('통합: 결재 고도화(T-P3-005)', () => {
       expect((await undo('tdal', b.id, 2)).status).toBe(200);
       // 되돌린 뒤 다시 되돌리기 = 결정 없음
       expect((await undo('tdal', b.id, 3)).body).toMatchObject({ code: 'CONFLICT_STATE', detail: { undo: 'UNDO_NONE' } });
+    });
+
+    it('[BH-approvals-132] 내가 승인한 뒤 다른 사람이 처리했으면 — 409 ‘그사이 바뀜’이고 문서는 최신 상태 그대로, 승인 권한이 있어도 열람 범위 밖이면 404', async () => {
+      await setPolicy(true, true);
+      const d = await submit('tmod', [word('이어처리')]);
+      await act('tda', d.id, 'approve');
+      // 승인 권한(업무 검토)은 있지만 이 문서의 결재선이 아닌 사람 — 낡은 rev · 지금 rev 모두 같은 404
+      for (const rev of [1, 2]) {
+        const hidden = await undo('tbiz', d.id, rev);
+        expect([hidden.status, hidden.body.code], `rev ${rev}`).toEqual([404, 'NOT_FOUND']);
+        expect(hidden.raw).not.toContain('UNDO_');
+      }
+      await act('town', d.id, 'reject', { why: '이어서 반려' });
+      const before = await getDoc('tda', d.id);
+      expect([before.step, before.rev]).toEqual(['rejected', 3]);
+      const r = await undo('tda', d.id, 2);
+      expect([r.status, r.body.code, r.body.message, r.body.detail]).toEqual([409, 'CONFLICT_STALE_REVISION', APPR_UNDO_MSG.UNDO_CHANGED, { undo: 'UNDO_CHANGED' }]);
+      expect(await getDoc('tda', d.id)).toEqual(before);
     });
 
     it('[D-097] 최종 승인으로 반영된 문서(done)는 409 UNDO_APPLIED — 반영 · 단계 그대로', async () => {

@@ -591,9 +591,10 @@ test.describe('직접 등록 · 검색 · 사전 보기(SC-11 · MD-36 · ST-R01
     await expect(w).toContainText('이음동의어');
     await expect(w).toContainText(/V\d|버전/);
     await expect(w).toContainText('항목 버전');
-    // 도메인 보안 속성(목업 151 — 도메인 신청 칸 ‘보안 속성’: 없음 · 개인정보 · 암호화 양방향 · 단방향)
+    // 도메인 보안 속성(목업 151을 D-111 6 · T-P3-803에서 구분 · 암호화로 나눔)
     const f = await chip(page, 'domain');
-    await expect(f.locator('#dm-sec option')).toHaveText(['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)']);
+    await expect(f.locator('#dm-sec option')).toHaveText(['없음', '일반 개인정보', '고유식별정보', '민감정보']);
+    await expect(f.locator('#dm-enc option')).toHaveText(['없음', '양방향', '단방향']);
   });
 
   test('[SC-18] 공통표준 · 행정표준코드 — 탭(행정표준코드 · 새 판 반영 · 적재 이력) · 코드 검색 · 코드 상세(코드값)', async ({ page }) => {

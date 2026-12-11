@@ -1834,6 +1834,13 @@ export type DictBatch = {
      */
     holdLeft: number;
     holdNext: string | null;
+    /**
+     * 선택 칸(T-P3-045 · BH-uploads-027) — 보류 행 다시 검증(dictBatchesRevalidate holds = true)의 202에만 싣는다. ready = 지금 신청할 수 있는 보류 행 수, waiting = 아직 앞선 신청을 기다리는 행 수
+     */
+    holdResult?: {
+        ready: number;
+        waiting: number;
+    };
     id: string;
     kind: DictBatchKind;
     lastStep: number;
@@ -1851,6 +1858,10 @@ export type DictBatch = {
     roundTripAt: string | null;
     rowsDone: number;
     rowsTotal: number;
+    /**
+     * 선택 칸(T-P3-045 · BH-uploads-011) — 목록(dictBatchesList) 항목에만 싣는다. 재검증 필요(검증 뒤 검수 기준 · 사전이 바뀜), 상세 stale과 같은 판정 · 아니면 null
+     */
+    stale?: DictBatchStale | null;
     state: DictBatchState;
     status: DictBatchStatus;
     submittedAt: string | null;
@@ -4027,7 +4038,15 @@ export type Me = {
     can: Array<string>;
     id: string;
     kind: 'in' | 'out' | 'aud' | null;
+    /**
+     * 선택 칸(T-P3-045 · BH-_shell-039) — 내 메일
+     */
+    mail?: string;
     name: string;
+    /**
+     * 선택 칸(T-P3-045 · BH-_shell-039) — 내 소속(부서). 적지 않았으면 빈 글자
+     */
+    org?: string;
     pwChangeRequired: boolean;
     roleNames: Array<string>;
     roles: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;

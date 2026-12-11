@@ -33,11 +33,28 @@ function MenuItems({ items, pathname, close }: { items: ResolvedEntry[]; pathnam
         ) : (
           <Link className={`mi${pathname === e.to ? ' on' : ''}`} to={e.to} aria-current={pathname === e.to ? 'page' : undefined} onClick={close} key={e.to}>
             {e.label}
+            {e.to === '/candidates' && <CandCount />}
           </Link>
         ),
       )}
     </>
   );
+}
+
+/** ‘후보 큐’ 옆 판단 대기 건수(BH-_shell-005 — 목업 app.js 3585 candOpenCount) — 메뉴를 열 때 센다. 0건 · 못 읽음이면 없음 */
+function CandCount() {
+  const me = useMeData();
+  const api = useApi();
+  const q = useQuery({
+    queryKey: ['candidates', 'top-count', me.id],
+    queryFn: async ({ signal }) => {
+      const r = await api.call('candidatesList', { query: { state: 'open', limit: 1 }, signal });
+      if (!r.ok) throw new Error(String(r.status));
+      return r.data.counts.open;
+    },
+    retry: false,
+  });
+  return q.data ? <span className="mcount">{q.data}</span> : null;
 }
 
 /** 결재함 내 차례 건수 · 기한 넘김 — 목업 queueCount · myQueue(…).some(docLate)(app.js 3575줄) */

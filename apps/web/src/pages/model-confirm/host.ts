@@ -104,6 +104,9 @@ export interface HostInput {
   gone?: ReadonlySet<string>;
   /** [시점 비교 열기] → 기준 확정본 상세 비교(F-817) */
   onCompareBase?: () => void;
+  /** 도메인 보안 값(T-P3-803) — 화면 모델 검증의 개인정보 항목 */
+  privacy?: ModelConfirmHost['privacy'];
+  privacyWait?: ModelConfirmHost['privacyWait'];
 }
 
 export function confirmHostOf(i: HostInput): ModelConfirmHost {
@@ -119,6 +122,8 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     save: saveStateOf(i.state, i.sync?.n ?? null, i.sync?.seq ?? 0),
     sync: i.sync ?? null,
     ...(i.gone ? { gone: i.gone } : {}),
+    privacy: i.privacy ?? null,
+    privacyWait: i.privacyWait ?? null,
     lock: lockReasonOf(i.state.lock, i.area.version.ver),
     lockKey: lockKeyOf(i.state.lock),
     snap: snapOf(i.search),

@@ -2,9 +2,10 @@
  * 신청 폼 입력 형식(PN-12 — 목업 dictionary.html add 581줄의 필수 · 길이 부분만) — 단어 · 도메인 · 용어 · 엔터티 용어.
  * 같은 이름 · 금칙어 · 약어 겹침 · 분해 미등록 단어 같은 규칙 검사는 rules checkItem(T-P2-201b) 몫 — 포트 check.ts(D-036)로 받는다.
  */
-import { DEFAULT_LOGICAL_TYPES, TYPE_SCOPE_COMMON, type CheckPolicy, type LogicalType } from '@neodb/domain';
+import { DEFAULT_LOGICAL_TYPES, PRIVACY_LIMITS, TYPE_SCOPE_COMMON, privacyTextLen, type CheckPolicy, type LogicalType } from '@neodb/domain';
 import { physType, scaleSepOf } from '@neodb/rules';
 import { newRowKey, type BasketRow } from './basket';
+import { noPrivacy } from './change';
 
 export type FormResult = { row: BasketRow } | { error: string; field: string };
 
@@ -131,8 +132,12 @@ export interface DomainForm {
   scale: string;
   allow: string;
   sec: string;
+  /** 법정 근거 메모(T-P3-803) */
+  basis?: string;
   desc: string;
 }
+/** 법정 근거가 너무 길다 — null = 괜찮음 */
+export const basisError = (v: string): string | null => (privacyTextLen(v) > PRIVACY_LIMITS.basis ? `법정 근거는 ${PRIVACY_LIMITS.basis}자까지입니다` : null);
 /** 담을 수 없는 타입 — 규격(길이)보다 먼저 본다. 사용 중지 글은 규칙(dict-check)의 글과 같다. fits = 지금 시스템에서 고를 수 있는 타입 */
 function typeError(ab: string, types: readonly LogicalType[], fits: readonly LogicalType[]): string | null {
   const ty = types.find((x) => x.ab === ab);
@@ -148,6 +153,9 @@ export function domainRow(f: DomainForm, pol?: Pick<CheckPolicy, 'naming'>, type
   if (bad) return { error: bad, field: 'dm-type' };
   const name = domainName(f, pol, types);
   if (name === '—') return { error: '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수', field: 'dm-len' };
+  const basis = noPrivacy(f.sec) ? '' : t(f.basis);
+  const long = basisError(basis);
+  if (long) return { error: long, field: 'dm-basis' };
   const sys = onlySystem(types.find((x) => x.ab === f.type));
   return {
     row: {
@@ -157,7 +165,7 @@ export function domainRow(f: DomainForm, pol?: Pick<CheckPolicy, 'naming'>, type
       op: 'add',
       name,
       abbr: '',
-      vals: valsOf({ group: t(f.group), gid: t(f.gid ?? ''), cls: t(f.cls), dataType: f.type, len: t(f.len), scale: t(f.scale), allow: t(f.allow), sec: f.sec === '없음' ? '' : f.sec, desc: t(f.desc) }),
+      vals: valsOf({ group: t(f.group), gid: t(f.gid ?? ''), cls: t(f.cls), dataType: f.type, len: t(f.len), scale: t(f.scale), allow: t(f.allow), sec: f.sec === '없음' ? '' : f.sec, basis, desc: t(f.desc) }),
     },
   };
 }

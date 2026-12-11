@@ -182,6 +182,12 @@ export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<Chec
     const to = ab.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9_]/g, '');
     return to && to !== ab && !/^\d/.test(to) ? { values: { abbr: to }, auto: true } : null;
   }
+  // 소문자 · 전각 약어는 허용 문자(P-CHARS)로 먼저 잡힌다 — 대소문자 · 전각만 고쳐 맞는 꼴이 될 때만(다른 문자는 지어내 지우지 않는다)
+  if (r.rule === 'P-CHARS' && r.bad === 'abbr') {
+    const ab = val(r, 'abbr');
+    const to = ab.normalize('NFKC').trim().toUpperCase();
+    return to !== ab && /^[A-Z][A-Z0-9_]*$/.test(to) ? { values: { abbr: to }, auto: true } : null;
+  }
   // 전각 · 앞뒤 공백 — 문제 칸(bad)만
   if (r.bad && r.bad !== 'id') {
     const cur = val(r, r.bad);

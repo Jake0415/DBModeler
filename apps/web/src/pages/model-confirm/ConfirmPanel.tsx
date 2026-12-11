@@ -185,7 +185,7 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
           return;
         }
         if (j.state !== 'ready' && j.state !== 'off') {
-          const text = j.state === 'moved' ? T.judgeMoved : T.judgeWait;
+          const text = j.state === 'moved' ? T.judgeMoved : j.state === 'privacy' ? T.privacyWait : T.judgeWait;
           toast(text, 'danger', [{ label: '모델 검증 열기', fn: () => live.current.ctl.open('check') }]);
           setProblem({ text, action: 'check' });
           return;

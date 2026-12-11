@@ -176,7 +176,7 @@ describe('표 보기 열기 · 닫기(PN-31G)', () => {
 });
 
 describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
-  it('[BH-model-371][BH-model-457] 열 · PK 글자 · (FK) · 타입 세 열 · 상태/보안 ‘—’ · 개수', async () => {
+  it('[BH-model-371][BH-model-457] 열 · PK 글자 · (FK) · 타입 세 열 · 상태 ‘—’ · 보안 빈 칸(목업 1604) · 개수', async () => {
     await open('/model?area=a1');
     fireEvent.click($('#b-grid')!);
     await waitFor(() => expect($('#grid')).toBeTruthy());
@@ -186,7 +186,7 @@ describe('표 보기 — 열 · 찾기 · 거르기 · 300행', () => {
     expect(within(cno).getByText('PK').className).toBe('kc');
     expect($('#grid tr[data-a="a-ocno"]')!.textContent).toContain('(FK)');
     const amt = [...$('#grid tr[data-a="a-amt"]')!.querySelectorAll('td')].map((t) => t.textContent);
-    expect(amt).toEqual(['', '—', '고객', '누적금액', 'ACC_AMT', 'N', '15', '2', '아니오', '—']);
+    expect(amt).toEqual(['', '—', '고객', '누적금액', 'ACC_AMT', 'N', '15', '2', '아니오', '']);
   });
   it('[BH-model-373][BH-model-374][BH-model-372] 찾기(한글 조합 중 그리지 않음) · 강조 · 찾은 행 · 없음 + [거르기 해제] · 계약 없는 칩은 흐리게', async () => {
     await open('/model?area=a1');

@@ -88,6 +88,8 @@ export const SCHEMAS = {
       until: { ...strOrNull, description: '사용 기한(YYYY-MM-DD)' },
       pwChangeRequired: bool,
       can: { type: 'array', items: str, description: '할 수 있는 권한 id(packages/rules PERMS)' },
+      org: { ...str, description: '선택 칸(T-P3-045 · BH-_shell-039) — 내 소속(부서). 적지 않았으면 빈 글자' },
+      mail: { ...str, description: '선택 칸(T-P3-045 · BH-_shell-039) — 내 메일' },
     },
   },
   AuditListItem: {

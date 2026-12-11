@@ -96,6 +96,7 @@ export function UserMenu() {
         <>
           <div className="who">
             <b>{me.name}</b>
+            {(me.org || me.mail) && <div className="caption muted">{[me.org, me.mail].filter(Boolean).join(' · ')}</div>}
             <div className="role-tag u-mt-4">
               {(me.roleNames.length ? me.roleNames : ['조회만']).map((r) => (
                 <span className="badge" key={r}>

@@ -30,6 +30,7 @@ import type { BatchKindHandler } from './batch/types.js';
 import { readSecrets, startRpc, type RpcServer } from './rpc/server.js';
 import { editRoutes } from './edit/route.js';
 import type { EditDeps } from './edit/run.js';
+import { settleEntityTerms } from './edit/settle.js';
 import { freezeRoutes } from './freeze/route.js';
 import { FreezeService } from './freeze/service.js';
 import { StateListener } from './freeze/listener.js';
@@ -125,6 +126,18 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   // ── 확정 신청 고정 · 버전 상태 알림 · 만료 정리(T-P2-602c) ──
   const freeze = new FreezeService({ store, cfg, ctls, log, openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx) });
   const stateListener = new StateListener(pool, (p) => freeze.onNotice(p), () => { void freeze.resyncAll(); });
+
+  // 정상 종료 기한을 넘긴 묶음 취소(TP2403b-08) — 차례 · 쓰기 문 대기와 트랜잭션 단계 사이에서 되돌린다
+  const batchAbort = new AbortController();
+  /** 진행 중인 용어 신청 정리(F-943) — 정상 종료가 문서 · 풀을 정리하기 전에 끝나기를 기다린다 */
+  const settling = new Set<Promise<number>>();
+  /** 작업본을 고치는 서버 명령(묶음 · 완전히 지우기 · 물리에 반영 · 용어 신청 정리)이 함께 쓰는 것 */
+  const edits: EditDeps = {
+    store, cfg, ctls, log,
+    isShuttingDown: () => shuttingDown,
+    signal: batchAbort.signal,
+    openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx),
+  };
 
   /**
    * 등록 전 재판정(수정 2 TP2403-R1-02 · 수정 3) — onAuthenticate 안에서 문서를 먼저 적재한 **뒤** 세션 유효성과 사용자 권한(회수 rev · 중지 · 기한 · 역할 · 담당)을
@@ -427,6 +440,11 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if (ctl.state !== ctx0.state) await freeze.resync(documentName);
       c.readOnly = ctl.blockReason(c.context, todayStr()) !== null;
       c.sendStateless(notice(ctl.stateNotice(c)));
+      // 편집할 수 있는 사람이 열었다 — 반려 · 회수로 끝난 엔터티 용어 신청의 미승인 물리명을 정리한다(F-943). 접속은 기다리지 않는다(실패는 로그만)
+      if (!c.readOnly && !shuttingDown) {
+        const p = settleEntityTerms(edits, ctl, c).finally(() => { settling.delete(p); });
+        settling.add(p);
+      }
     },
 
     // ── 메시지마다 자격 확인(§13.6 · 권한 영향 ④) — 메모리만 본다 ──
@@ -655,19 +673,11 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
 
   // ── 내부 RPC(T-P2-403b 묶음 적용 · 602c freeze가 같은 서버에 경로를 더한다) ──
   const kinds = defaultBatchKinds();
-  // 정상 종료 기한을 넘긴 묶음 취소(TP2403b-08) — 차례 · 쓰기 문 대기와 트랜잭션 단계 사이에서 되돌린다
-  const batchAbort = new AbortController();
   for (const k of opts.kinds ?? []) kinds.set(k.kind, k);
   // 비밀 파일이 없으면 RPC를 띄우지 않는다(infra 98 · 211 — 운영 설정 누락을 숨기지 않음: /healthz rpc false + 로그). 편집 연결은 그대로
   if (readSecrets(cfg.rpcSecretFile).length === 0) {
     log(`[collab] 내부 RPC 비밀 파일을 읽을 수 없습니다(${cfg.rpcSecretFile}) — 내부 RPC(묶음 적용 · 확정 신청 고정)를 띄우지 않습니다`);
   } else {
-    const edits: EditDeps = {
-      store, cfg, ctls, log,
-      isShuttingDown: () => shuttingDown,
-      signal: batchAbort.signal,
-      openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx),
-    };
     rpc = await startRpc({
       host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
       routes: [batchRoute({ ...edits, kinds }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
@@ -691,6 +701,9 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       await stopBatches(rpc, () => batchAbort.abort(), left(), log, cfg.batchTimeoutMs + cfg.loadTimeoutMs + 5_000);
       await rpc.close(0);
     }
+    // 용어 신청 정리(F-943)도 커밋 · 반영 또는 되돌림까지 기다린다 — 취소하면 차례 대기는 바로 빠지고, 시작한 트랜잭션은 문장 기한 안에 끝난다
+    batchAbort.abort();
+    await Promise.all(settling);
     const today = todayStr();
     for (const ctl of ctls.values()) { ctl.shuttingDown = true; ctl.sweep(today); }
     const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), Math.max(left(), 1_000));

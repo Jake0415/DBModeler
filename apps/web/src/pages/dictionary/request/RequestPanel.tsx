@@ -27,7 +27,8 @@ import { addRows, BASKET_KIND_NAME, basketBlock, EMPTY_BASKET, newRowKey, OP_LAB
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { CodeDiff, CodeDomField, codeDomWhy, CodeFormFields, codeFormDefaults } from './CodeFields';
 import { C0, codeChange, codeDomains, codeFormOf, codeFormOfItem, codeRow, VALS_LABEL } from './codeForm';
-import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId, withSortOnly } from './change';
+import { BASIS_LABEL, chgFields, chgOf, delWarn, noPrivacy, opRow, SCOPE_COMMON, SEC_LABEL, scopeOptions, secTextOf, sysOptions, valuesOfRow, withGroupId, withSortOnly } from './change';
+import { BasisInput, EncSelect, KindSelect } from './SecFields';
 import { josa, ruleCharsText } from '@neodb/rules';
 import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
@@ -36,7 +37,7 @@ import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, ty
 import { DEL_BLOCK, useDelStates, type DelState } from './delState';
 import type { RedoBanner } from './redo';
 import { pendingDoc } from './sel';
-import { domainName, domainPhys, domainRow, domGuess, entityRow, groupsOf, onlySystem, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
+import { basisError, domainName, domainPhys, domainRow, domGuess, entityRow, groupsOf, onlySystem, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
 import { useDomainTypes } from './domainTypes';
 import { useGroupName } from '../../domain-groups/useDomainGroups';
 import { basketRequest, bodySig, checkReason, requestDenyText, requestSig, submitFailure, type SubmitSnap } from './submit';
@@ -97,7 +98,7 @@ export function DimButton(props: { id?: string; className: string; reason: strin
 }
 
 const W0 = { name: '', abbr: '', eng: '', fmt: 'N', syn: '', forbid: '', desc: '' };
-const D0 = { group: '코드', cls: '코드', type: 'C', len: '3', scale: '', allow: '', sec: '없음', desc: '' };
+const D0 = { group: '코드', cls: '코드', type: 'C', len: '3', scale: '', allow: '', sec: '없음', basis: '', desc: '' };
 const T0 = { name: '', abbr: '', dom: '', desc: '' };
 const E0 = { name: '', abbr: '', desc: '' };
 
@@ -201,7 +202,7 @@ function PanelBody(props: PanelProps) {
     if (!o.chg) setKind(o.kind);
     setChg(o.chg ?? null);
     // 이미 담긴 같은 항목의 변경 행이 있으면 그 값으로(TP2204-06)
-    setCv(o.chg ? valuesOfRow(basketSnapshot(props.uid).items.find((x) => x.id === o.chg!.id && x.op === 'change')) : {});
+    setCv(o.chg ? valuesOfRow(basketSnapshot(props.uid).items.find((x) => x.id === o.chg!.id && x.op === 'change'), o.chg) : {});
     setErr(null);
     // 여는 쪽이 초안을 보관했을 수 있다(?redo= 자동 보관)
     setDrafts(readDrafts(localStorage, props.uid));
@@ -211,7 +212,7 @@ function PanelBody(props: PanelProps) {
       if (o.kind === 'term') setTm({ ...T0, name: c.name, abbr: c.abbr, dom: c.relations.domain?.name ?? domGuess(c.name), desc: c.description });
       if (o.kind === 'entity-term') setEn({ ...E0, name: c.name, abbr: c.abbr, desc: c.description });
       if (o.kind === 'code') setCd(codeFormOfItem(c));
-      if (o.kind === 'domain' && c.domain) setDm({ ...D0, group: c.domain.group ?? '', cls: c.domain.domainClass ?? '', type: 'C', len: String(c.domain.length ?? ''), scale: c.domain.scale == null ? '' : String(c.domain.scale), allow: c.domain.allowed, desc: c.description });
+      if (o.kind === 'domain' && c.domain) setDm({ ...D0, group: c.domain.group ?? '', cls: c.domain.domainClass ?? '', type: 'C', len: String(c.domain.length ?? ''), scale: c.domain.scale == null ? '' : String(c.domain.scale), allow: c.domain.allowed, sec: secTextOf(c.domain.security ?? {}), basis: c.domain.security?.privacyBasis ?? '', desc: c.description });
       toast(`‘${c.name}’ 값으로 새 신청을 시작합니다 — 이름을 바꾸고 [바구니에 담기]를 누르세요`, 'info');
     } else if (o.cand) {
       const x = o.cand;
@@ -494,6 +495,11 @@ function PanelBody(props: PanelProps) {
       toast('바뀐 칸이 없습니다', 'info');
       return;
     }
+    const long = basisError(changed[BASIS_LABEL]?.[1] ?? '');
+    if (long) {
+      toast(long, 'danger');
+      return;
+    }
     const other = b.items.find((x) => x.id === d0.id && x.op !== 'change');
     if (other) {
       toast(`‘${d0.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
@@ -600,7 +606,7 @@ function PanelBody(props: PanelProps) {
         return;
       }
       setChg(d.data);
-      setCv(valuesOfRow(r));
+      setCv(valuesOfRow(r, d.data));
       // 바구니 먼저 보기에서 접힌 폼을 펼치고 첫 편집 칸으로(목업 840 ~ 842줄)
       setFirst(false);
       focusSel.current = '#chg-body input, #chg-body textarea, #chg-body select';
@@ -622,7 +628,7 @@ function PanelBody(props: PanelProps) {
     if (k === 'term') setTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
     if (k === 'entity-term') setEn({ name: r.name, abbr: r.abbr ?? '', desc: v.desc ?? '' });
     if (k === 'code') setCd(codeFormOf(r));
-    if (k === 'domain') setDm({ group: v.group ?? '', cls: v.cls ?? '', type: v.dataType ?? 'C', len: v.len ?? '', scale: v.scale ?? '', allow: v.allow ?? '', sec: v.sec || '없음', desc: v.desc ?? '' });
+    if (k === 'domain') setDm({ group: v.group ?? '', cls: v.cls ?? '', type: v.dataType ?? 'C', len: v.len ?? '', scale: v.scale ?? '', allow: v.allow ?? '', sec: v.sec || '없음', basis: v.basis ?? '', desc: v.desc ?? '' });
     setDirty(true);
     toast(`‘${r.name}’${eulReul(r.name)} 폼으로 불러왔습니다 — 고친 뒤 [바구니에 담기]`, 'info');
   };
@@ -898,12 +904,15 @@ function PanelBody(props: PanelProps) {
     tr.querySelector<HTMLElement>('[data-edit], input')?.focus();
   };
   // 도메인 입력 중 검사(목업 chkDom 806 ~ 810줄) — 막는 문제만, 문맥이 있을 때만. 배지: 통과 · 이미 있음 · 규칙 확인
-  const dmLive = useMemo(() => {
+  const dmProbs = useMemo(() => {
     if (!check.ready || kind !== 'domain') return null;
     if (dmName === '—') return null;
     const sys = onlySystem(dty.all.find((x) => x.ab === dm.type));
-    return check.check({ key: '_live', kind: 'domain', op: 'add', name: dmName, abbr: '', vals: { group: dm.group }, ...(sys ? { scope: { code: sys, name: dty.sysName(sys) ?? sys } } : {}) }, b.items).filter((p) => p.lvl === 'block');
+    return check.check({ key: '_live', kind: 'domain', op: 'add', name: dmName, abbr: '', vals: { group: dm.group, sec: dm.sec }, ...(sys ? { scope: { code: sys, name: dty.sysName(sys) ?? sys } } : {}) }, b.items);
   }, [check, kind, dm, dmName, dty, b.items]);
+  const dmLive = useMemo(() => dmProbs?.filter((p) => p.lvl === 'block') ?? null, [dmProbs]);
+  /** 보안 속성 경고(고유식별 · 민감인데 암호화 없음 — T-P3-803). 막음이면 dm-err에 나온다 */
+  const dmSecWarn = dmProbs?.find((p) => p.f === 'security' && p.lvl === 'warn')?.msg ?? '';
   const dmDup = !!dmLive?.some((p) => /사전에 있음|신청 중/.test(p.msg));
 
   return (
@@ -1080,11 +1089,12 @@ function PanelBody(props: PanelProps) {
                     ) : f.ui === 'area' ? (
                       <textarea className="input" id={`cf-${i}`} rows={2} value={v} onFocus={selAll} onChange={(e) => on(e.target.value)} />
                     ) : f.ui === 'sec' ? (
-                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
-                        {SEC_OPTIONS.map((o) => (
-                          <option key={o}>{o}</option>
-                        ))}
-                      </select>
+                      <div className="field-row">
+                        <KindSelect id={`cf-${i}`} value={v} onChange={on} />
+                        <EncSelect id={`cf-${i}-e`} label="암호화" value={v} onChange={on} />
+                      </div>
+                    ) : f.l === BASIS_LABEL ? (
+                      <BasisInput id={`cf-${i}`} value={v} off={noPrivacy(cv[SEC_LABEL] ?? fields.find((x) => x.l === SEC_LABEL)?.cur ?? '')} onChange={on} />
                     ) : f.ui === 'scope' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
                         {(systems.some((s) => s.code === v) || v === SCOPE_COMMON ? scopeOptions(systems) : [...scopeOptions(systems), [v, v] as [string, string]]).map(([val, t]) => (
@@ -1307,13 +1317,20 @@ function PanelBody(props: PanelProps) {
             </div>
             <div className="field">
               <label htmlFor="dm-sec">보안 속성</label>
-              <select className="input" id="dm-sec" value={dm.sec} onChange={(e) => setDm({ ...dm, sec: e.target.value })}>
-                {['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)'].map((o) => (
-                  <option key={o}>{o}</option>
-                ))}
-              </select>
+              <KindSelect id="dm-sec" value={dm.sec} onChange={(sec) => setDm({ ...dm, sec })} />
               <span className="help">이 도메인을 쓰는 속성이 상속합니다</span>
             </div>
+            <div className="field">
+              <label htmlFor="dm-enc">암호화</label>
+              <EncSelect id="dm-enc" value={dm.sec} onChange={(sec) => setDm({ ...dm, sec })} />
+              <span className="help u-warning" id="dm-sec-w" role="status">
+                {dmSecWarn}
+              </span>
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="dm-basis">법정 근거</label>
+            <BasisInput id="dm-basis" invalid={inv('dm-basis')} value={dm.basis} off={noPrivacy(dm.sec)} onChange={(basis) => setDm({ ...dm, basis })} />
           </div>
           <div className="field">
             <label htmlFor="dm-desc">설명</label>

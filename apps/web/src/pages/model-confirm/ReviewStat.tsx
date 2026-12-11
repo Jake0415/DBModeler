@@ -14,7 +14,10 @@ export function ReviewStat({ ctl }: { ctl: ConfirmCtl }) {
   const locked = ctl.view.kind !== 'work' || !!ctl.lock;
   const { block } = checkCounts(items);
   const r = reviewHead(items);
-  const n = locked ? block : r.todo;
+  // TP3803-01: 개인정보 검사가 끝나기 전에는 0건이라고 말하지 않는다
+  const wait = ctl.privacyWait ? ' — 개인정보 검사를 마치지 못했습니다' : '';
+  const count = locked ? block : r.todo;
+  const n = wait && !count ? '—' : count;
   const warn = locked ? items.length - block : r.warn;
   const label = locked
     ? `모델 검증 열기 — 막음 ${block}건 · 경고 ${warn}건`
@@ -27,7 +30,7 @@ export function ReviewStat({ ctl }: { ctl: ConfirmCtl }) {
     ctl.open('check');
   };
   return (
-    <a className="stat" href="#" id="b-review" aria-label={label} title={title} onClick={open}>
+    <a className="stat" href="#" id="b-review" aria-label={label + wait} title={title + wait} onClick={open}>
       <span className="dot-i" style={{ background: 'var(--fg-3)' }} />
       모델 검증 <span className="mc-w">{locked ? '막음' : '신청 전 풀 것'}</span> <b id="c-rev">{n}</b>
       <span className="mc-w" id="c-warn">

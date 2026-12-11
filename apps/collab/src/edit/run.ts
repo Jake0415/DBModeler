@@ -33,6 +33,10 @@ export interface EditWrite<R> {
 }
 export interface EditOp<R> {
   refuse(reason: EditRefusal): R;
+  /** 서버가 스스로 하는 일(용어 신청 정리) — 갱신 · 항목 변경의 사용자는 null, 작성 상태를 기록하지 않는다. 실행자는 자격 판정에만 쓴다 */
+  auto?: boolean;
+  /** 실행자 판정 뒤 더 볼 것(예: 세션 행) — 거절 이유 또는 null. 판정할 때마다(문서 적재 전 · 저장 트랜잭션) 부른다 */
+  guard?(tx: DbTx): Promise<EditRefusal | null>;
   /** 같은 요청의 첫 결과 — 실행자 확인 뒤, 버전 상태 · 묶음을 보기 전에 */
   replay?(tx: DbTx): Promise<R | null>;
   /** doc = 작업용 사본(여기서 고친다). 쓸 것이 없으면 { reply } */
@@ -110,6 +114,8 @@ export async function runEdit<R>(deps: EditDeps, q: EditTarget, op: EditOp<R>): 
       await step();
       const head = await judge(tx, step);
       if (typeof head === 'string') return { reply: op.refuse(head) };
+      const no = await op.guard?.(tx);
+      if (no) return { reply: op.refuse(no) };
       const replay = await op.replay?.(tx);
       if (replay) return { reply: replay };
       const { v } = head;
@@ -137,11 +143,12 @@ export async function runEdit<R>(deps: EditDeps, q: EditTarget, op: EditOp<R>): 
         const seq = ctl.lastSeq + 1;
         await step();
         await w.before(tx, seq);
-        await appendYdocUpdates(tx, [{ areaId: q.areaId, ver: q.ver, seq, userId: q.actor.id, batchId: w.batchId, update: Buffer.from(update) }]);
-        const items = [...keys].map((itemKey) => ({ areaId: q.areaId, ver: q.ver, itemKey, seq, userId: q.actor.id, batchId: w.batchId }));
+        const userId = op.auto ? null : q.actor.id;
+        await appendYdocUpdates(tx, [{ areaId: q.areaId, ver: q.ver, seq, userId, batchId: w.batchId, update: Buffer.from(update) }]);
+        const items = [...keys].map((itemKey) => ({ areaId: q.areaId, ver: q.ver, itemKey, seq, userId, batchId: w.batchId }));
         for (let i = 0; i < items.length; i += ITEM_CHUNK) await tx.insert(schema.itemChanges).values(items.slice(i, i + ITEM_CHUNK));
         await step();
-        await recordWork(tx, q.areaId, q.ver, v, { id: q.actor.id, name: q.actor.name, ip: q.origin.ip });
+        if (!op.auto) await recordWork(tx, q.areaId, q.ver, v, { id: q.actor.id, name: q.actor.name, ip: q.origin.ip });
         await w.after(tx, v.area.systemCode);
         await step();
         const out = { update, seq, reply: w.reply(seq) };

@@ -448,7 +448,7 @@ test.describe('체크 칸 · 일괄 처리 막대(MD-16)', () => {
     const EDIT = {
       word: ['단어명', '영문약어명', '영문명', '형식단어', '적용 범위', '설명', '이음동의어', '금칙어'],
       term: ['용어명', '영문약어명', '도메인', '영문명', '적용 범위', '설명'],
-      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '적용 범위', '설명'],
+      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '법정 근거', '적용 범위', '설명'],
     };
     const inter = (...sets: string[][]) => sets[0]!.filter((f) => sets.every((s) => s.includes(f))).sort();
     const cases: Array<{ names: string[]; sub: string; want: string[] }> = [
