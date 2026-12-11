@@ -10,6 +10,7 @@ import { useApi, useMeData, useToday } from '../../context';
 import type { Access } from '../../session/access';
 import { holdReason, submitAccess, type SnapView } from './confirmRules';
 import { useRulePolicy } from '../rules/policyPort';
+import { useCodeLookup } from '../model/code/codeLookup';
 import { DEFAULT_POLICY, checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
@@ -89,7 +90,10 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const me = useMeData();
   const today = useToday();
   const qc = useQueryClient();
-  const check = o.check ?? modelCheck;
+  // 컬럼 코드 그룹(T-P3-903 · MD-32) — 사전에서 읽은 코드 · 용어 도메인을 검증에 넘겨 서버와 같은 판정(codeDom · codeGone)을 낸다
+  const codes = useCodeLookup(api, host.items, !host.demo && host.snap === null);
+  const base = o.check ?? modelCheck;
+  const check = useMemo<ModelCheckPort>(() => (codes ? (i) => base({ ...i, codes }) : base), [base, codes]);
   const vq = useQuery({
     queryKey: versionsKey(host.areaId),
     queryFn: () => fetchVersions(api, host.areaId),

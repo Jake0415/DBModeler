@@ -22,6 +22,7 @@ import { useTypeMap } from '../../system/useCatalog';
 import { ExceptionDialog } from '../../model-confirm/ExceptionDialog';
 import { recordException } from '../../model-confirm/checkWrites';
 import * as ed from '../edits';
+import { AttrCode } from '../code/AttrCode';
 import { normalizeDefault, parseLength } from '../modelRules';
 import { physTypeOf } from '../phys/physView';
 import { hooks, type ModelCtx } from '../registry';
@@ -774,6 +775,7 @@ function AttrDetail(p: {
           </div>
         </>
       )}
+      <AttrCode ctx={ctx} e={e} a={a} ro={ro} />
       {exOpen && <ExceptionDialog target={{ entityId: e.id, entityName: e.name, attrName: a.name }} onClose={() => setExOpen(false)} onSave={saveEx} />}
     </div>
   );
