@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 // DDL 출력 화면(SC-37 · M-7) — 가짜 outputs 서버로 기준 4종 · 띠 · 기준 선택 · 범위 칩 · 프리셋 · 옵션 · SQL 미리보기 · 출력 전 점검(게이트 B) ·
 // 고칠 곳 링크 · 복사 · 내려받기(200 · 409 · 403 · 네트워크) · 권한(흐리게 + 이유) · 403 범위 밖 · 401 · 물리 미반영 띠 · ?focus= 강조.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { provenanceLine } from '@neodb/rules';
 import { renderApp } from './render';
 import { CONF, ENDED, MODEL_BLOCK, MODEL_OK, REVIEW, WORK, fakeOutputs, hash64 as hashOf, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
 import { sys } from './catalogServer';
 import { meOf } from './fixtures';
+import { sampleSnapshot, useMemoryPort } from './modelFixtures';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const loc = () => screen.getByTestId('location').textContent;
@@ -784,13 +785,32 @@ describe('기본 영역 · 이전 확정본 · 물리 트리(T-P2-G6F07)', () =>
     expect(loc()).toBe('/ddl?system=RQMS');
   });
   it('[BH-ddl-026] 왼쪽 모델 트리 — 이 영역 테이블을 물리명 · 읽기 전용(편집 명령 없음)으로, 고르면 그 테이블 첫 줄 강조(?focus=)', async () => {
-    await openWith('/ddl?area=a1', () => undefined);
+    // 트리는 서버 모델(작업본)을 읽는다 — DDL 화면의 요약(이름만)이 아니라 컬럼 · 관계 (FK) · 제약조건까지(T-P3-706 수정 1 [04])
+    const at = (id: string, name: string, phys: string, pk = false) => ({ id, name, phys, type: 'N', len: 4, scale: null, pk, nn: pk, dom: null, desc: '', imp: null });
+    const mp = useMemoryPort({
+      seed: sampleSnapshot({
+        entities: [
+          { id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, imp: null, attrs: [at('a11', '사원번호', 'EMP_NO', true), at('a13', '부서번호', 'DEPT_NO')] },
+          { id: 'e2', name: '부서', phys: 'DEPT', desc: '', ref: null, imp: null, attrs: [at('a21', '부서번호', 'DEPT_NO', true)] },
+        ],
+        relations: [{ ...sampleSnapshot().relations[0]!, id: 'r1', from: 'e2', to: 'e1', fk: [{ child: 'a13', parent: 'a21' }] }],
+        views: [],
+        memos: [],
+      }),
+    });
+    onTestFinished(mp.restore);
+    const f0 = fakeOutputs(meOf('tmodin'));
+    await openWith('/ddl?area=a1&src=work', (p) => (p === '/api/v1/systems' ? listOf([f0.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([f0.area]) : undefined));
     const tree = await waitFor(() => {
       const t = document.querySelector<HTMLElement>('#tr-tree');
       expect(t?.textContent).toContain('DEPT');
       return t!;
     });
+    const folders = [...tree.querySelectorAll('.k-folder')].map((x) => x.getAttribute('aria-label'));
+    expect(folders).toEqual(expect.arrayContaining(['테이블 2', '관계 (FK) 1', expect.stringMatching(/^제약조건 · PK 2 · FK 1/), '인덱스 1']));
     const row = [...tree.querySelectorAll<HTMLElement>('.tn1')].find((x) => x.textContent === 'DEPT')!;
+    fireEvent.click(row.closest('[role="treeitem"]')!.querySelector('.ttw')!);
+    expect(tree.querySelector('.k-attr')!.textContent).toContain('DEPT_NO');
     fireEvent.click(row);
     await waitFor(() => expect(loc()).toContain('focus=e2'));
     await waitFor(() => expect(document.querySelector('#sql .ln.thl')?.textContent).toContain('DEPT'));
@@ -798,5 +818,37 @@ describe('기본 영역 · 이전 확정본 · 물리 트리(T-P2-G6F07)', () =>
     fireEvent.contextMenu(row);
     await waitFor(() => expect(document.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0));
     expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent ?? '').some((t) => /이름 바꾸기|속성 추가/.test(t))).toBe(false);
+  });
+  const workSeed = () => {
+    const mp = useMemoryPort({ seed: sampleSnapshot({ entities: [{ id: 'e9', name: '작업전용', phys: 'WORK_T', desc: '', ref: null, imp: null, attrs: [] }], relations: [], views: [], memos: [] }) });
+    onTestFinished(mp.restore);
+  };
+  const lists: Extra = (p) => {
+    const f0 = fakeOutputs(meOf('tmodin'));
+    return p === '/api/v1/systems' ? listOf([f0.system]) : p === '/api/v1/systems/ERP/areas' ? listOf([f0.area]) : undefined;
+  };
+  const treeText = () => document.querySelector('#tr-tree')?.textContent ?? '';
+  it('[BH-ddl-026] 트리는 이 화면이 고른 버전 — 확정본은 그 사본(버전 + 해시), 작업본으로 바꾸면 작업본, 화면을 떠나면 영역의 지금 모델', async () => {
+    workSeed();
+    const f = await openWith('/ddl?area=a1', lists);
+    await waitFor(() => expect(treeText()).toContain('EMP'));
+    expect(treeText()).not.toContain('WORK_T');
+    const snaps = f.sent.map((s) => new URL(s.url, 'http://x')).filter((u) => u.pathname.endsWith('/snapshot'));
+    expect(snaps.map((u) => [u.pathname, u.searchParams.get('hash')])).toEqual([['/api/v1/areas/a1/versions/3/snapshot', CONF.snapshotHash]]);
+    fireEvent.change($('#basis'), { target: { value: 'work' } });
+    await waitFor(() => expect(treeText()).toContain('WORK_T'));
+    expect(treeText()).not.toContain('EMP');
+    fireEvent.change($('#basis'), { target: { value: 'conf' } });
+    await waitFor(() => expect(treeText()).toContain('EMP'));
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+    await waitFor(() => expect(loc()).toBe('/'));
+    await waitFor(() => expect(treeText()).toContain('작업전용'));
+    expect(treeText()).not.toContain('사원');
+  });
+  it('[BH-ddl-026] 그 버전의 사본을 볼 수 없으면 다른 버전으로 바꿔 보이지 않는다', async () => {
+    workSeed();
+    await openWith('/ddl?area=a1', (p) => (p.endsWith('/snapshot') ? { status: 404, body: { code: 'NOT_FOUND', message: 'x' } } : lists(p)));
+    await waitFor(() => expect(treeText()).toContain('모델을 불러오지 못했습니다'));
+    expect(treeText()).not.toContain('WORK_T');
   });
 });

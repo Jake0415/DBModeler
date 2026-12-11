@@ -42,7 +42,12 @@ async function open(path: string, seed: Snapshot = sampleSnapshot(), who = 'tmod
   await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
   return { items: () => liveItems(mp.control.session!.doc) };
 }
-const row = (k: string) => $(`#tr-obj [data-k="${k}"]`)!;
+/** 접힌 묶음(다이어그램 · 관계 · 용어 — T-P3-706)을 펼치고 행을 찾는다 */
+const row = (k: string) => {
+  const find = () => $(`#tr-obj [data-k="${k}"]`);
+  for (let i = 0; i < 3 && !find(); i++) document.querySelectorAll<HTMLElement>('#tr-obj .k-folder[aria-expanded="false"]').forEach((x) => fireEvent.click(x));
+  return find()!;
+};
 async function cmd(k: string, id: string) {
   await waitFor(() => expect(row(k)).toBeTruthy());
   fireEvent.contextMenu(row(k));
@@ -113,6 +118,18 @@ describe('트리 관계 명령', () => {
     await waitFor(() => expect(row('r:r-co')).toBeTruthy());
     fireEvent.contextMenu(row('r:r-co'));
     expect($('#tr-ctx [data-cmd="mkfk"]')).toBeNull();
+  });
+  it('[BH-_shell-095] 메뉴를 열기 전의 스크롤이 늦게 알려 와도 메뉴는 열린 채 — 연 뒤 스크롤하면 닫힌다', async () => {
+    await open('/model?area=a1');
+    await waitFor(() => expect(row('r:r-co')).toBeTruthy());
+    const full = $('#tr-full')!;
+    full.scrollTop = 40;
+    fireEvent.contextMenu(row('r:r-co'));
+    fireEvent.scroll(full);
+    expect($('#tr-ctx')).toBeTruthy();
+    full.scrollTop = 80;
+    fireEvent.scroll(full);
+    expect($('#tr-ctx')).toBeNull();
   });
 });
 

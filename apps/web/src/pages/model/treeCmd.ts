@@ -1,7 +1,7 @@
 /**
  * 트리 객체 명령 실행기(T-P2-406g · 목업 model.html runTreeCmd 3311 ~ 3358) — 순수: 명령 · 대상 → 화면 함수 호출.
  * 캔버스 · 속성 표와 같은 함수(같은 확인 · 같은 되돌리기)를 부르고, 대상은 실행 순간 이름으로 다시 찾는다(BH-model-416).
- * 관계 쪽 명령(관계선 숨기기 · FK 만들기 · 식별 전환 · 관계 삭제)은 relOp 하나로. M:N 해소 · 영역 옮기기는 이 화면에서 418 문구.
+ * 관계 쪽 명령(관계선 숨기기 · FK 만들기 · 식별 전환 · 관계 삭제 · M:N 해소)은 relOp 하나로. 영역 옮기기는 이 화면에서 418 문구.
  */
 import type { AttrSnap, EntitySnap, LiveItems } from '@neodb/model-doc';
 import type { TreeCmd } from '../../shell/treeCmdBus';
@@ -37,6 +37,8 @@ export interface TreeCmdDeps {
   relOp(rid: string, op: RelOp): void;
   /** 지운 항목 패널 열기(트리 ‘지운 항목’ — 512 ~ 514) */
   openTrash(): void;
+  /** 지운 항목 묶음 되살리기 · 완전히 지우기(지운 항목 패널의 같은 단추 — 같은 확인 창) */
+  trashOp(grp: string, op: 'trestore' | 'tpurge'): void;
 }
 
 /**
@@ -71,10 +73,9 @@ function attrOf(e: EntitySnap, d: TreeCmd, arrived: boolean): AttrSnap | 'many' 
 
 export const NOT_HERE = '이 명령은 이 화면에서 실행할 수 없습니다';
 const NEW_ENT_HINT = '캔버스에서 엔터티를 놓을 곳을 클릭하세요 · Enter = 보이는 곳 가운데 · Esc 취소';
-/** 관계 쪽 명령 — 식별 전환 · 관계 삭제는 관계 패널로, 관계선 숨기기 · FK 만들기는 바로. M:N 해소는 이 화면 밖 */
-const REL_CMDS = new Set(['hideline', 'mkfk', 'ident', 'delrel', 'mn']);
-export type RelOp = 'ident' | 'delrel' | 'hideline' | 'mkfk';
-const REL_HERE: ReadonlySet<string> = new Set<RelOp>(['ident', 'delrel', 'hideline', 'mkfk']);
+/** 관계 쪽 명령 — 식별 전환 · 관계 삭제 · M:N 해소는 관계 패널로, 관계선 숨기기 · FK 만들기는 바로 */
+export type RelOp = 'ident' | 'delrel' | 'hideline' | 'mkfk' | 'mn';
+const REL_CMDS: ReadonlySet<string> = new Set<RelOp>(['ident', 'delrel', 'hideline', 'mkfk', 'mn']);
 
 export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } = {}): void {
   // 보기 명령 — 엔터티가 필요 없다(편집 판정은 각 함수가 실행 순간에)
@@ -91,6 +92,9 @@ export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } 
       return x.openGrid();
     case 'trashopen':
       return x.openTrash();
+    case 'trestore':
+    case 'tpurge':
+      return d.grp && x.guard() ? x.trashOp(d.grp, d.cmd) : undefined;
     case 'newrel':
       if (!x.guard()) return;
       x.closeGrid();
@@ -111,7 +115,7 @@ export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } 
     if (cand.length > 1) return x.toast(`${o.arrived ? '작업본에 ' : ''}같은 두 엔터티를 잇는 관계가 둘 이상이라 실행하지 않았습니다 — 트리에서 다시 고르세요`, 'danger');
     const r = byId ?? cand[0];
     if (!r) return x.toast(o.arrived ? '작업본에서 그 관계를 찾지 못해 실행하지 않았습니다' : '그 관계를 찾지 못해 실행하지 않았습니다', 'danger');
-    if (!REL_HERE.has(d.cmd)) return x.toast(NOT_HERE, 'info');
+    if (!REL_CMDS.has(d.cmd)) return x.toast(NOT_HERE, 'info');
     if (!x.guard()) return;
     // 숨기기는 보기만 바꾼다 — 표 보기는 그대로(목업 3375)
     if (d.cmd !== 'hideline') x.closeGrid();

@@ -9,3 +9,9 @@
 /* 모델 트리 폭 — 목업 drawTree TREE_W(app.js 3447줄, 2026-12-02 결정 #4 개정): 창 1900 이상 380px, 그보다 좁으면 280px. 접으면 56px(neodb.css #app.treemin) */
 #app { --nav:380px; }
 @media (max-width:1899px) { #app { --nav:280px; } }
+/* 모델 트리(T-P3-706) — 목업은 span · a인 자리를 제품은 단추로 둔다(펼침 화살표 · ⋯ · 트리 보는 법) */
+button.ttw, button.tadd { padding:0; border:0; background:transparent; }
+button.tadd { color:var(--fg-2); cursor:pointer; }
+button.tadd:hover, button.tadd[aria-expanded="true"] { background:var(--ds-gray-100); color:var(--fg); }
+.tresize[hidden] { display:none; }
+.tresize { touch-action:none; }

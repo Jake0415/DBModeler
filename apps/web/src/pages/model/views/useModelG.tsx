@@ -28,7 +28,7 @@ import { hiddenIn, unspreadPos, type Layout, type Spread } from '../canvas/toFlo
 import { activeTerm, domainOfTerm } from '../dictPort';
 import * as ed from '../edits';
 import type { EditAccess } from '../modelRules';
-import { consOf, physFkMissing } from '../phys/physView';
+import { treeCons, treeRels } from '../phys/physView';
 import { makeFk } from '../relations/flows';
 import { live as relLive, relState, setRel } from '../relations/relStore';
 import { areaNameOf, refreshRef, useLatestOf } from '../refs/refs';
@@ -59,6 +59,7 @@ const openTab = (id: string) => whenReady(() => document.getElementById(`rpt-${i
 const ALL = ed.ALL_VIEW;
 export const REF_LATER = '다른 업무 영역 엔터티는 아직 참조로 가져올 수 없습니다';
 export const HL_MS = 2400;
+const TRASH_GONE = '지운 항목을 찾지 못했습니다 — 이미 되살렸거나 완전히 지웠습니다';
 
 const readStore = (k: string): string | null => {
   try {
@@ -411,12 +412,21 @@ export function useModelG(d: GDeps) {
         y.openPanel();
         // 관계 패널의 같은 확인 띠(관계 삭제 — relDel) · 유형 단추(식별 전환 미리보기)
         if (op === 'delrel') return setRel({ relDel: rid });
+        // M:N 해소 — 관계 패널의 [교차 엔터티로 해소]로(목업 model.html 3383 — 초점만, 실행은 사용자가)
+        if (op === 'mn') return whenReady(() => document.querySelector<HTMLElement>('#rp #mn-go'), (b) => b.focus());
         whenReady(
           () => document.querySelector<HTMLElement>('#rp [data-rk][aria-pressed="false"]'),
           (b) => b.click(),
         );
       },
       openTrash: () => L.current.openTrash(),
+      trashOp: (grp, op) => {
+        const y = L.current;
+        if (!delGroups(y.doc, { me: y.me.id }).some((g) => g.grp === grp)) return y.toast(TRASH_GONE, 'info');
+        y.openTrash();
+        // 지운 항목 패널의 그 묶음 단추 — 편집 판정 · 확인 창 · 문구가 패널과 한 곳
+        whenReady(() => document.querySelector<HTMLElement>(`[data-wt${op === 'trestore' ? 'r' : 'p'}="${CSS.escape(grp)}"]`), (b) => b.click());
+      },
       setView,
       newView: (copyOf) => openAsk({ kind: 'new', copyOf }),
       renameView: (id) => openAsk({ kind: 'ren', id }),
@@ -495,17 +505,12 @@ export function useModelG(d: GDeps) {
     const ids = new Set(itemsInView(items, viewId).entities.map((e) => e.id));
     // 물리 보기 제약 행 — 이름은 제약 탭과 같은 consOf(명명 템플릿)
     const sys = relLive.ctx?.system;
-    const cons =
-      d.layout === 'P' && sys
-        ? items.entities.flatMap((e) =>
-            e.ref ? [] : consOf(items, e, { dbms: sys.dbms, naming: sys.naming, map: null, ready: true }).rows.filter((c) => (c.kind === 'PK' || c.kind === 'FK' || c.kind === 'UK') && !c.warn).map((c) => ({ kind: c.kind as 'PK' | 'FK' | 'UK', name: c.name, ent: e.id })),
-          )
-        : [];
+    const cons = d.layout === 'P' && sys ? treeCons(items, sys) : [];
     publishTree({
       area: d.area.id,
       areaName: d.area.name,
       entities: treeEnts,
-      rels: items.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, miss: r.noFk ? null : physFkMissing(items, r), noFk: !!r.noFk, fkAttrs: r.fk.map((f) => f.child) })),
+      rels: treeRels(items),
       mode: d.layout === 'P' ? 'P' : d.layout === 'A' ? 'A' : 'L',
       cons,
       trash: editWhy === 'hidden' ? null : delGroups(d.doc, { me: d.me.id }).map((g) => ({ grp: g.grp, label: g.label, count: countText(g.n), at: g.at })),

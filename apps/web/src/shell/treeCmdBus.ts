@@ -26,6 +26,8 @@ export interface TreeCmd {
   /** 관계 id(같은 작업본 — 두 끝이 같은 관계가 여럿일 때) */
   rid?: string | null;
   view?: string | null;
+  /** 지운 항목 묶음(되살리기 · 완전히 지우기) */
+  grp?: string | null;
 }
 interface Stashed extends TreeCmd {
   at: number;
@@ -110,7 +112,7 @@ export interface TreeData {
   /** 논리 · 물리 · 통합(물리 보기는 ‘관계 (FK)’ · ‘제약조건’ 묶음 — app.js 3067 ~ 3075) */
   mode?: 'L' | 'P' | 'A';
   /** 물리 보기 제약 행(PK · FK · UK — 이름은 명명 템플릿) */
-  cons?: readonly { kind: 'PK' | 'FK' | 'UK'; name: string; ent: string }[];
+  cons?: readonly { kind: 'PK' | 'FK' | 'UK' | 'IX'; name: string; ent: string }[];
   /** 지운 항목 묶음(편집 역할이 없으면 null — 목업 3079 · R-17) */
   trash?: readonly { grp: string; label: string; count: string; at: string }[] | null;
   views: readonly { id: string; name: string; count: number }[];
@@ -128,6 +130,11 @@ export interface TreeData {
   editWhy: string | null | 'hidden';
   /** 올린 사용자 — 모델 화면을 떠나도 남는 행은 이 사용자에게만 보인다 */
   user: string;
+  /**
+   * DDL · 산출물 화면이 지금 보이는 버전 — 사본(버전 + 해시) · null = 작업본. 트리가 그 버전을 서버에서 읽는다(BH-ddl-026).
+   * 다른 화면이 올린 자료에는 없다(undefined)
+   */
+  basis?: { ver: number; hash: string } | null;
   /** 영역의 시스템 코드 — 남은 행을 그릴 때 지금 조회 범위(model.view)를 다시 본다(TP2406g-R1-01) */
   system: string;
 }

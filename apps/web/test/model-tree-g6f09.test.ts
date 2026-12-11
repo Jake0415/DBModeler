@@ -67,14 +67,25 @@ describe('트리 행(objTreeRows) — 목업 drawTree', () => {
       }),
       new Set(),
     );
-    expect(ariaOf(byKey(rows, 'egrp'))).toBeUndefined();
-    expect((byKey(rows, 'egrp') as { label: string }).label).toBe('테이블 3');
+    expect(ariaOf(byKey(rows, 'egrp'))).toBe('테이블 3');
     expect(keys(rows).filter((k) => k.startsWith('pr:'))).toEqual(['pr:r-co', 'pr:r-x']);
     const pr = byKey(rows, 'pr:r-co') as RelRow;
     expect([pr.label, pr.meta]).toEqual(['CUST → ORD', '반영']);
     expect((byKey(rows, 'pr:r-x') as RelRow).meta).toBe('누락');
     expect((byKey(rows, 'cgrp') as { label: string }).label).toBe('제약조건 · PK 1 · FK 1 · UK 0');
-    expect(keys(rows)).toContain('c:1');
+    expect(keys(rows)).toContain('c:FK:e-ord:ORD_CUST_FK1');
+  });
+  it('[BH-_shell-095] 제약 · 인덱스 행 열쇠는 순번이 아니다 — 앞 행이 지워져도 다음 행이 그 열쇠를 이어받지 않는다(열린 메뉴의 대상이 바뀌지 않게)', () => {
+    const cons = [
+      { kind: 'PK' as const, name: 'CUST_PK', ent: 'e-cust' }, { kind: 'PK' as const, name: 'ORD_PK', ent: 'e-ord' },
+      { kind: 'IX' as const, name: 'IX_1', ent: 'e-cust' }, { kind: 'IX' as const, name: 'IX_2', ent: 'e-ord' },
+      { kind: 'FK' as const, name: 'FK 제외', ent: 'e-ord' }, { kind: 'FK' as const, name: 'FK 제외', ent: 'e-ord' },
+    ];
+    const at = (c: typeof cons) => new Map(treeRows(data({ mode: 'P', cons: c }), new Set()).flatMap((r) => (r.kind === 'cons' || r.kind === 'ix' ? [[r.key, `${r.label}@${r.ent}`] as const] : [])));
+    const all = at(cons), after = at(cons.slice(1).filter((c) => c.name !== 'IX_1'));
+    expect(all.size).toBe(6);
+    expect(after.size).toBe(4);
+    for (const [k, v] of after) expect(all.get(k)).toBe(v);
   });
   it('[BH-model-512] 지운 항목 묶음 — 있으면 ‘지운 항목 n’(접근 이름) · 없거나 역할 없음(null)이면 없음', () => {
     const t = [{ grp: 'g1', label: '엔터티 삭제 · 상품', count: '엔터티 1', at: '2026-12-09T01:00:00Z' }];
@@ -169,7 +180,7 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
   it('[BH-model-404] 속성 — 위로 · 아래로(같은 무리 끝이면 이유) · PK 지정(FK면 이유) · 삭제', () => {
     const rows = treeRows(data(), new Set(['e-cust', 'e-ord']));
     const m = (k: string) => Object.fromEntries(menuOf(data(), byKey(rows, k)).map((x) => [x.id, x.why ?? null]));
-    expect(m('a:a-cnm')).toEqual({ fit: null, rename: null, up: '이미 일반 속성 중 맨 위입니다', down: null, pk: null, delete: null });
+    expect(m('a:a-cnm')).toEqual({ select: null, fit: null, rename: null, up: '이미 일반 속성 중 맨 위입니다', down: null, pk: null, dict: null, delete: null });
     expect(m('a:a-amt').down).toBe('이미 일반 속성 중 맨 아래입니다');
     expect(m('a:a-cno').up).toBe('이미 식별자 중 맨 위입니다');
     expect(m('a:a-ocno').pk).toBe(FK_PK_WHY);
@@ -177,9 +188,9 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
   });
   it('[BH-model-400][BH-model-411][BH-model-416] 관계 묶음 ‘새 관계’ · 관계 행(식별 전환 · 관계선 숨기기 · FK 없을 때만 FK 만들기 · 삭제)', () => {
     const rows = treeRows(data(), new Set());
-    expect(ids(data(), byKey(rows, 'rgrp'))).toEqual(['newrel']);
+    expect(ids(data(), byKey(rows, 'rgrp'))).toEqual(['newrel', 'expand', 'collapse']);
     const rel = byKey(rows, 'r:r-co');
-    expect(ids(data(), rel)).toEqual(['select', 'ident', 'hideline', 'delrel']);
+    expect(ids(data(), rel)).toEqual(['select', 'fit', 'ident', 'hideline', 'delrel']);
     expect(menuOf(data(), rel).find((x) => x.id === 'hideline')!.why).toBeNull();
     expect(menuOf(data(), rel).find((x) => x.id === 'ident')!.label).toBe('식별로 전환');
     const miss = { ...(rel as RelRow), rel: { ...(rel as RelRow).rel, miss: '없음', kind: 'id' } };
@@ -188,27 +199,28 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
   });
   it('[R-17][BH-model-386] 편집 역할 없음(hidden) = 편집 항목 숨김 · 지금 못 함 = 흐리게 + 그 이유', () => {
     const rows = treeRows(data(), new Set());
-    expect(ids(data({ editWhy: 'hidden' }), byKey(rows, 'e:e-ord'))).toEqual(['fit', 'used', 'grid']);
-    expect(ids(data({ editWhy: 'hidden' }), byKey(rows, 'rgrp'))).toEqual([]);
+    expect(ids(data({ editWhy: 'hidden' }), byKey(rows, 'e:e-ord'))).toEqual(['select', 'fit', 'std', 'ddl', 'used', 'grid']);
+    expect(ids(data({ editWhy: 'hidden' }), byKey(rows, 'rgrp'))).toEqual(['expand', 'collapse']);
     const dim = menuOf(data({ editWhy: '결재 중' }), byKey(rows, 'e:e-ord'));
     expect(dim.filter((x) => x.edit).every((x) => x.why === '결재 중')).toBe(true);
   });
   it('[BH-model-389][BH-model-390][BH-model-514] 용어 · 도메인(사전에서 보기 · 사용 엔터티 강조) · 지운 항목 · 보기 · 묶음', () => {
     const d = data({ entities: withStd(), trash: [{ grp: 'g1', label: 'x', count: '엔터티 1', at: '' }] });
     const rows = treeRows(d, new Set());
-    expect(ids(d, byKey(rows, 't:고객명'))).toEqual(['dict', 'hl']);
+    expect(ids(d, byKey(rows, 't:고객명'))).toEqual(['dict', 'hl', 'std', 'dreq']);
     expect(ids(d, byKey(rows, 'd:명V100'))).toEqual(['dict', 'hl']);
-    expect(ids(d, byKey(rows, 'x:g1'))).toEqual(['trashopen']);
-    expect(ids(d, byKey(rows, 'xgrp'))).toEqual(['trashopen']);
-    expect(ids(d, byKey(rows, 'vgrp'))).toEqual(['vnew']);
-    expect(ids(d, byKey(rows, 'egrp'))).toEqual(['newent', 'grid']);
-    expect(ids(d, byKey(rows, 'sgrp'))).toEqual([]);
+    expect(ids(d, byKey(rows, 'x:g1'))).toEqual(['trashopen', 'trestore', 'tpurge']);
+    const fold = ['expand', 'collapse'];
+    expect(ids(d, byKey(rows, 'xgrp'))).toEqual(['trashopen', ...fold]);
+    expect(ids(d, byKey(rows, 'vgrp'))).toEqual(['vnew', ...fold]);
+    expect(ids(d, byKey(rows, 'egrp'))).toEqual(['newent', 'grid', ...fold]);
+    expect(ids(d, byKey(rows, 'sgrp'))).toEqual(['dictopen', 'cand', ...fold]);
     expect(menuOf(d, byKey(rows, 'v:all')).find((x) => x.id === 'delete')!.why).toBe('전체 보기는 지울 수 없습니다');
     expect(menuOf(d, byKey(rows, 'v:v1'))[0]!.label).toBe('열기 · 보는 중');
     const p = data({ mode: 'P', cons: [{ kind: 'PK', name: 'CUST_PK', ent: 'e-cust' }], rels: [{ from: 'e-cust', to: 'e-ord', id: 'r-co', kind: 'nonid', miss: 'x' }] });
     const pr = treeRows(p, new Set());
-    expect(ids(p, byKey(pr, 'pr:r-co'))).toEqual(['select', 'mkfk']);
-    expect(ids(p, byKey(pr, 'c:0'))).toEqual(['select']);
+    expect(ids(p, byKey(pr, 'pr:r-co'))).toEqual(['select', 'ddl', 'mkfk']);
+    expect(ids(p, byKey(pr, 'c:PK:e-cust:CUST_PK'))).toEqual(['select', 'ddl']);
     expect(ids(p, byKey(pr, 'egrp'))[0]).toBe('newent');
     expect(menuOf(p, byKey(pr, 'egrp'))[0]!.label).toBe('새 테이블');
   });

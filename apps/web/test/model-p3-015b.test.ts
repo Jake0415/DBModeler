@@ -70,7 +70,7 @@ describe('트리 메뉴 — 관계', () => {
     const p = data({ mode: 'P' });
     expect(menuOf(p, rows(p).find((x) => x.key === 'pr:r-co')!).find((x) => x.id === 'mkfk')).toMatchObject({ label: 'FK 만들기 (게이트 A)', why: null });
     expect(menuOf(data({ editWhy: '결재 중' }), r).find((x) => x.id === 'mkfk')!.why).toBe('결재 중');
-    expect(menuOf(data({ editWhy: 'hidden' }), r).map((x) => x.id)).toEqual(['select']);
+    expect(menuOf(data({ editWhy: 'hidden' }), r).map((x) => x.id)).toEqual(['select', 'fit']);
   });
   it('[BH-model-408][BH-model-409] 명령 — 숨기기는 표를 닫지 않고, FK 만들기는 표를 닫고 실행 · 막히면 아무것도 안 함', () => {
     const calls: string[] = [];

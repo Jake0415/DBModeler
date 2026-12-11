@@ -101,7 +101,13 @@ async function open(path: string, who = 'tmod', o: GridOpen = {}) {
 const docOf = (c: { session: { doc: import('yjs').Doc } | null }) => c.session!.doc;
 const itemsOf = (c: Parameters<typeof docOf>[0]) => liveItems(docOf(c));
 const nodeIds = () => $$('#world .react-flow__node [id^="n-"]').map((n) => n.id.slice(2));
-const row = (k: string) => $(`#tr-obj [data-k="${k}"]`)!;
+/** 접힌 묶음(다이어그램 · 관계 · 지운 항목 · 용어 — T-P3-706)을 펼치고 행을 찾는다 */
+const unfold = () => $$('#tr-obj .k-folder[aria-expanded="false"]').forEach((x) => fireEvent.click(x));
+const row = (k: string) => {
+  const find = () => $(`#tr-obj [data-k="${k}"]`);
+  for (let i = 0; i < 3 && !find(); i++) unfold();
+  return find()!;
+};
 const menuCmd = (k: string, cmd: string) => {
   fireEvent.contextMenu(row(k));
   return $(`#tr-ctx [data-cmd="${cmd}"]`)!;
@@ -673,7 +679,7 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
     fireEvent.click(row('e:e-ord'));
     expect($('#sel-info')!.textContent).toBe('선택: 주문');
     expect(row('e:e-ord').getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(row('e:e-cust').querySelector('.ttw')!);
     fireEvent.click(row('a:a-cnm'));
     await waitFor(() => expect($('.rpanel tr[data-a="a-cnm"]')?.className).toBe('hl'));
     expect(row('a:a-cnm').getAttribute('aria-selected')).toBe('true');
@@ -762,6 +768,7 @@ describe('트리 객체 명령 · 이어받기(R-17)', () => {
     const dlg = await waitFor(() => screen.getByRole('dialog'));
     fireEvent.click(within(dlg).getByRole('button', { name: '삭제' }));
     await waitFor(() => expect(row('xgrp').getAttribute('aria-label')).toBe('지운 항목 1'));
+    unfold();
     const x = $$('#tr-obj .k-trash')[0]!;
     expect(x.getAttribute('aria-label')).toContain('엔터티 삭제 · 상품');
     fireEvent.click(x);
@@ -788,7 +795,7 @@ describe('트리 객체 명령 · 이어받기(R-17)', () => {
     fireEvent.click(menuCmd('e:e-prod', 'delete'));
     await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /취소/ }));
-    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(row('e:e-cust').querySelector('.ttw')!);
     fireEvent.click(menuCmd('a:a-amt', 'delete'));
     await waitFor(() => expect(toasts()).toContain('‘누적금액’을 삭제했습니다'));
     expect(itemsOf(control).entities[0]!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-cnm']);
@@ -903,7 +910,7 @@ describe('수정 1 — 리뷰 지적(TP2406g-01 ~ 05)', () => {
     const cust = seed.entities.find((e) => e.id === 'e-cust')!;
     cust.attrs.push({ ...cust.attrs.find((a) => a.id === 'a-cnm')!, id: 'a-dup' });
     const { control } = await openC('/model?area=a1', 'tmod', { port: { seed } });
-    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(row('e:e-cust').querySelector('.ttw')!);
     fireEvent.click(menuCmd('a:a-dup', 'delete'));
     await waitFor(() => expect(toasts()).toContain('‘고객명’을 삭제했습니다'));
     expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-cnm', 'a-amt']);
@@ -1056,7 +1063,7 @@ describe('G6F09 수정 1 — 리뷰 지적(TPG6F09-01 · 04)', () => {
     const { control } = await openC('/model?area=a1');
     act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'trashopen', area: 'a1', kind: 'trash' } }));
     await waitFor(() => expect($('#pn-work')).toBeTruthy());
-    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(row('e:e-cust').querySelector('.ttw')!);
     fireEvent.click(menuCmd('a:a-amt', 'up'));
     await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
     expect($('#pn-work')).toBeNull();
@@ -1065,7 +1072,7 @@ describe('G6F09 수정 1 — 리뷰 지적(TPG6F09-01 · 04)', () => {
   it('[F-763][BH-model-404] 모델 검증 패널이 열린 채 트리 속성 ‘위로’ = 검증 패널을 닫고(목업 showRP) 속성 표의 같은 동작으로 실행', async () => {
     const { control } = await openC('/model?area=a1&check=1');
     await waitFor(() => expect($('#pn-check')).toBeTruthy());
-    fireEvent.click(within(row('e:e-cust')).getByRole('button', { name: '속성 펼치기' }));
+    fireEvent.click(row('e:e-cust').querySelector('.ttw')!);
     fireEvent.click(menuCmd('a:a-amt', 'up'));
     await waitFor(() => expect(itemsOf(control).entities.find((e) => e.id === 'e-cust')!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-amt', 'a-cnm']));
     expect($('#pn-check')).toBeNull();

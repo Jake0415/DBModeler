@@ -23,6 +23,16 @@ export function listRecent(uid: string): RecentEnt[] {
   }
 }
 
+/** 그 영역들의 기록을 지운다 */
+export function dropRecent(uid: string, areas: readonly string[]): void {
+  try {
+    localStorage.setItem(recentKey(uid), JSON.stringify(listRecent(uid).filter((x) => !areas.includes(x.area))));
+  } catch {
+    return; // 지우지 못해도 그릴 때마다 거른다
+  }
+  window.dispatchEvent(new Event(RECENT_EVENT));
+}
+
 /** 기록 — 맨 위가 이미 그 엔터티면 그대로 */
 export function noteRecent(uid: string, r: RecentEnt): void {
   const was = listRecent(uid);

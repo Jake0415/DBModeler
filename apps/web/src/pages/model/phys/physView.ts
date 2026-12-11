@@ -117,6 +117,15 @@ export function consOf(items: LiveItems, e: EntitySnap, ctx: PhysCtx): { warn: s
   return { warn: null, rows };
 }
 
+/** 모델 트리의 물리 제약 행(PK · FK · UK · 인덱스) — 이름은 제약 탭과 같은 consOf(명명 템플릿) */
+export const treeCons = (items: LiveItems, sys: Pick<PhysCtx, 'dbms' | 'naming'>) =>
+  items.entities.flatMap((e) =>
+    e.ref ? [] : consOf(items, e, { dbms: sys.dbms, naming: sys.naming, map: null, ready: true }).rows.filter((c) => !c.warn).map((c) => ({ kind: c.kind, name: c.name, ent: e.id })),
+  );
+/** 모델 트리의 관계 행 */
+export const treeRels = (items: LiveItems) =>
+  items.relations.map((r) => ({ from: r.from, to: r.to, id: r.id, name: r.name, kind: r.kind, miss: r.noFk ? null : physFkMissing(items, r), noFk: !!r.noFk, fkAttrs: r.fk.map((f) => f.child) }));
+
 /** 관계의 FK 제약 이름(관계 패널 · 통합 관계선) — 없으면 null */
 export function fkNameOf(items: LiveItems, r: RelationSnap, ctx: PhysCtx): string | null {
   const c = items.entities.find((x) => x.id === r.to);

@@ -5,7 +5,7 @@
  * 토스트 자리(#toasts)는 #app 안 하나 — 화면은 useToast()로 띄운다(목업 app.js 3512줄).
  * 셸 창(단축키 · 제품 정보 · 전체 검색 — ShellDialogs) · 전역 단축키 · 다른 탭 알림 · 테마/밀도 · 돌아가기 배너(ShellWatch) — T-P3-705.
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { useMeData, useToday } from '../context';
 import { screenOf } from '../screens';
@@ -34,7 +34,11 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
     () => !!screen?.tree && defaultTreeMin({ mockup: screen.mockup, canEditModel, treeParam, width: viewportWidth() }),
     [screen, canEditModel, treeParam],
   );
-  const [min, setMin] = useTreeMin(me.id, showTree, fallback);
+  // 캔버스 760 + 트리 240이 들어가지 않아 저절로 접힌 화면(들어올 때마다 새로 — location.pathname). 사용자가 펼치면 다시 잰다
+  const [noRoom, setNoRoom] = useState<string | null>(null);
+  const clearNoRoom = useCallback(() => setNoRoom(null), []);
+  const [min, setMin] = useTreeMin(me.id, showTree, fallback, noRoom === pathname, clearNoRoom);
+  useEffect(() => setNoRoom((v) => (v === pathname ? v : null)), [pathname]);
   const [openedSys, setOpenedSys] = useState<string | null>(null);
   const cls = ['ready', showTree ? (min ? 'treemin' : '') : 'notree'].filter(Boolean).join(' ');
   return (
@@ -43,7 +47,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
       <OpenedSystemContext.Provider value={setOpenedSys}>
       <div id="app" className={cls}>
         <TopBar family={screen?.family} pathname={pathname} />
-        {showTree && <ModelTree min={min} onToggle={() => setMin(!min)} pathname={pathname} curSys={openedSys} />}
+        {showTree && <ModelTree min={min} onToggle={() => setMin(!min)} onNoRoom={() => setNoRoom(pathname)} pathname={pathname} curSys={openedSys} />}
         <main id="content" className="page">
           <ReturnBanner />
           {children ?? <Outlet />}
