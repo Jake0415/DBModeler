@@ -34,6 +34,7 @@ import { DEL_BLOCK, useDelStates, type DelState } from './delState';
 import type { RedoBanner } from './redo';
 import { pendingDoc } from './sel';
 import { domainName, domainPhys, domainRow, domGuess, DOMAIN_TYPES, entityRow, groupsOf, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
+import { useGroupName } from '../../domain-groups/useDomainGroups';
 import { basketRequest, bodySig, checkReason, requestDenyText, requestSig, submitFailure, type SubmitSnap } from './submit';
 
 export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
@@ -1668,12 +1669,19 @@ export function ReadOnlyBasket(props: { uid: string; onClose: () => void }) {
   );
 }
 
+/** 도메인 그룹 id → 이름(도메인분류 줄에서만 목록을 읽는다) */
+function GroupName({ id }: { id: string }) {
+  return <>{useGroupName(true)(id)}</>;
+}
+
 function QueueRow({ r, del, mark, flash, problems, onDel, onEdit, onWhy }: { r: BasketRow; del?: DelState | undefined; mark?: string; flash?: boolean; problems: CheckProblem[]; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
   const bad = blocking(problems);
   const ws = warnings(problems);
   const auto = r.op === 'change' && !!r.auto;
   const tag = auto ? '변경 · 자동' : `${OP_LABEL[r.op]} · ${BASKET_KIND_NAME[r.kind]}`;
   const ks = Object.keys(r.chg ?? {});
+  // 다시 신청으로 돌아온 도메인분류 행은 그룹이 id뿐이다 — 이름으로 보인다(id가 아닌 글은 그대로)
+  const chgText = (k: string, v: string): ReactNode => (r.kind === 'class' && k === '도메인그룹' && v ? <GroupName id={v} /> : v || '(빈 값)');
   let sub: ReactNode;
   let st: ReactNode;
   if (r.op === 'retire' || r.op === 'delete') {
@@ -1694,7 +1702,7 @@ function QueueRow({ r, del, mark, flash, problems, onDel, onEdit, onWhy }: { r: 
     sub = ks.length ? (
       ks.map((k) => (
         <div className="caption" key={k}>
-          <b>{k}</b> <span className="old-v">{r.chg![k]![0] || '(빈 값)'}</span> → {r.chg![k]![1] || '(빈 값)'}
+          <b>{k}</b> <span className="old-v">{chgText(k, r.chg![k]![0])}</span> → {chgText(k, r.chg![k]![1])}
         </div>
       ))
     ) : (
@@ -1714,7 +1722,21 @@ function QueueRow({ r, del, mark, flash, problems, onDel, onEdit, onWhy }: { r: 
     sub = (
       <>
         <div className="caption">
-          <span className="mono">{r.kind === 'class' ? [r.vals?.fw, r.vals?.group].filter(Boolean).join(' · ') : (r.abbr ?? '')}</span>
+          <span className="mono">
+            {r.kind === 'class' ? (
+              <>
+                {[r.vals?.fw, r.vals?.group].filter(Boolean).join(' · ')}
+                {!r.vals?.group && r.vals?.gid ? (
+                  <>
+                    {r.vals.fw ? ' · ' : ''}
+                    <GroupName id={r.vals.gid} />
+                  </>
+                ) : null}
+              </>
+            ) : (
+              (r.abbr ?? '')
+            )}
+          </span>
           {r.dom || (r.kind === 'domain' && domainPhys(r.vals)) ? (
             <>
               {' '}

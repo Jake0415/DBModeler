@@ -6,9 +6,10 @@
  * - F-367: 사전 상세 history 항목과 목록 DictChange를 한 보기 모델(ChangeView)로 — 행 그리기는 하나
  */
 import type { DictChange, DictChangePage, DictChangePublishRow, DictHistoryEntry, DictionaryListChangesData, DictKind } from '@neodb/api-client';
-import { DICT_CHANGE_LIMIT_DEFAULT, DICT_CHANGE_PERIOD_NAME, DICT_KIND_NAME, SEARCH_OFFSET_MAX, type DictChangeField, type DictChangePeriod } from '@neodb/domain';
+import { DICT_CHANGE_LIMIT_DEFAULT, DICT_CHANGE_PERIOD_NAME, SEARCH_OFFSET_MAX, type DictChangeField, type DictChangePeriod } from '@neodb/domain';
 import { dictChangeFields } from '@neodb/rules';
 import { fmtAt } from '../audit/rows';
+import { BASKET_KIND_NAME, type BasketKind } from '../dictionary/request/basket';
 
 export type Act = '' | '추가' | '변경' | '미사용' | '공표';
 export type Per = DictChangePeriod;
@@ -130,7 +131,8 @@ export interface ChangeView {
   act: DictChange['act'];
   item: string;
   itemId: string | null;
-  kind: DictKind | null;
+  /** 사전 항목 종류 + 도메인분류(class — 서버는 주지만 OpenAPI 형에는 아직 없다) */
+  kind: BasketKind | null;
   origin: DictChange['origin'] | null;
   ver: number | null;
   fields: DictChangeField[];
@@ -220,21 +222,24 @@ function beforeText(raw: Record<string, unknown> | null | undefined, f: DictChan
   return f.before === '' ? EMPTY_VALUE : f.before;
 }
 
-/** 보기 모델 → 화면 칸. 값은 바꾸지 않고 글자로만(BH-022 — 그리는 쪽도 JSX 글자) */
-export function toRow(v: ChangeView): HistoryRowView {
+/** 보기 모델 → 화면 칸. 값은 바꾸지 않고 글자로만(BH-022 — 그리는 쪽도 JSX 글자). 도메인분류의 그룹 id만 groupName으로 이름을 찾는다 */
+export function toRow(v: ChangeView, groupName?: (id: string) => string): HistoryRowView {
+  const isClass = v.kind === 'class';
+  const shown = (f: DictChangeField): DictChangeField => (isClass && groupName && f.field === 'groupId' ? { ...f, before: f.before && groupName(f.before), after: f.after && groupName(f.after) } : f);
   return {
     at: v.at ? fmtAt(v.at) : '—',
     item: v.item,
     itemId: v.itemId,
-    kind: v.kind ? DICT_KIND_NAME[v.kind] : '—',
+    kind: v.kind ? BASKET_KIND_NAME[v.kind] : '—',
     badge: BADGE[v.act],
     origin: v.origin ? ORIGIN[v.origin] : '—',
     ver: v.ver === null ? '—' : `V${v.ver}`,
-    fields: v.fields.map((f) => ({ label: f.label, before: beforeText(v.rawBefore, f), after: f.after === '' ? EMPTY_VALUE : f.after })),
+    fields: v.fields.map(shown).map((f) => ({ label: f.label, before: beforeText(v.rawBefore, f), after: f.after === '' ? EMPTY_VALUE : f.after })),
     empty: '—',
     doc: v.docId ? { text: v.docId, href: `/approvals?doc=${encodeURIComponent(v.docId)}` } : { text: '—', href: null },
     by: v.byName ?? v.by ?? '—',
-    pub: v.pub ? `${v.pub}차` : '미공표',
+    // 도메인분류는 공표 대상이 아니다(서버 CSV도 빈 칸)
+    pub: isClass ? '—' : v.pub ? `${v.pub}차` : '미공표',
     why: v.why ?? '',
   };
 }

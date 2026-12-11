@@ -3,7 +3,9 @@
 .dg .tw:hover { background:var(--ds-gray-100); color:var(--fg); }
 .dg .tw.sp { visibility:hidden; }
 .dg .tw[aria-expanded="false"] svg { transform:rotate(-90deg); }
-.dg tr.grp:not(.sel) td { background:var(--surface-2); }
+/* 모델 화면의 .grp(model.css — 절대 위치 상자)가 그룹 행에 걸려 행이 겹치지 않게 되돌린다 */
+.dg tr.grp { position:static; border:0; border-radius:0; padding:0; }
+.dg tr.grp:not(.sel) td {background:var(--surface-2); }
 .dg tr.grp .gname { font-weight:600; }
 .dg td.cn { padding-left:44px; }
 .dg tr.pend td { color:var(--fg-2); }

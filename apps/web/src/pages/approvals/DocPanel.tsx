@@ -10,7 +10,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { ApprovalDetail, ApprovalItem, Me } from '@neodb/api-client';
-import { DICT_KIND_NAME, apprActLabel } from '@neodb/domain';
+import { apprActLabel } from '@neodb/domain';
+import { BASKET_KIND_NAME, type BasketKind } from '../dictionary/request/basket';
+import { useGroupName } from '../domain-groups/useDomainGroups';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import {
@@ -203,7 +205,9 @@ function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: Appr
   }, [editing]);
   const marked = p.marks[it.key] != null;
   const rej = it.status === 'rejected';
-  const kind = DICT_KIND_NAME[it.kind] ?? '항목';
+  const isClass = (it.kind as BasketKind) === 'class';
+  const kind = BASKET_KIND_NAME[it.kind] ?? '항목';
+  const groupName = useGroupName(isClass);
   const confirm = () => {
     const w = why.trim();
     if (!w) {
@@ -226,12 +230,14 @@ function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: Appr
     }
   };
   // 바뀐 칸 이름은 목업 칸 이름(한글 — F-820)
-  const fields = changedFields(it).map((c) => (
+  const fields = changedFields(it, isClass ? groupName : undefined).map((c) => (
     <div key={c.label}>
       <span className="fk">{c.label}</span> <span className="diff-old">{c.before || '(빈 값)'}</span> → <b className="diff-new">{c.after}</b>
     </div>
   ));
-  const spec = [it.abbr, show(it.after?.dom ?? it.after?.domain), show(it.after?.eng)].filter(Boolean).join(' · ');
+  // 도메인분류 추가는 연결 형식단어 · 그룹 · 설명, 사용 중지는 그 항목의 사유
+  const g = show(it.after?.groupId);
+  const spec = isClass ? [show(it.after?.fw), g && groupName(g), show(it.after?.description)].filter(Boolean).join(' · ') : [it.abbr, show(it.after?.dom ?? it.after?.domain), show(it.after?.eng)].filter(Boolean).join(' · ');
   // 반려자 · 단계 — 서버 칸을 따로 두지 않고 처리 이력의 항목 반려 행에서 만든다(목업 447 rejBy · rejStep, BH-approvals-057)
   const rejH = rej ? [...p.d.history].reverse().find((h) => h.act === 'reject_items' && h.items.includes(it.key)) : undefined;
   const rejBy = rejH ? `${rejH.whoName || rejH.who}${isLive(rejH.step) ? ` · ${STEP_ROLE[rejH.step]}` : ''}` : '';
@@ -250,7 +256,7 @@ function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: Appr
         </span>
         <span className="it-nm">{it.name}</span>
         {it.itemId && (
-          <Link className="mono faint caption" to={`/dictionary?sel=${encodeURIComponent(it.itemId)}`}>
+          <Link className="mono faint caption" to={`${isClass ? '/domain-groups' : '/dictionary'}?sel=${encodeURIComponent(it.itemId)}`}>
             {it.itemId}
           </Link>
         )}
@@ -268,7 +274,13 @@ function ItemCard({ it, i, p, editing, setEditing, flash, onCancel }: { it: Appr
           </button>
         )}
       </div>
-      {(fields.length > 0 || spec) && <div className="it-l2">{fields.length ? fields : <div className="mono">{spec}</div>}</div>}
+      {it.why ? (
+        <div className="it-l2">
+          <span className="fk">사유</span> {it.why}
+        </div>
+      ) : (
+        (fields.length > 0 || spec) && <div className="it-l2">{fields.length ? fields : <div className="mono">{spec}</div>}</div>
+      )}
       {rej ? (
         <div className="it-l3 caption">
           <span className="badge b-danger">반려</span> <span className="rej-why">{it.rejectWhy ?? ''}</span>

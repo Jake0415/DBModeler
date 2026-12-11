@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { testPassword } from '../fixtures/dict-data';
-import { apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Item } from '../fixtures/p3cov-data';
+import { APPROVER, apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Item } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -63,6 +63,12 @@ const row = (p: Page, id: string) => p.locator(`#rows tr[data-id="${id}"]`);
 const panel = (p: Page) => p.locator('#pn-detail');
 const foot = (p: Page) => panel(p).locator('.rp-foot');
 const q = (p: Page) => new URL(p.url()).searchParams;
+/** 결재함에 열린 문서 번호 — 결재함은 ?doc=을 ?sel=로 바꾼다(목업 approvals.html 966줄) */
+const openedDoc = (p: Page): string => {
+  const id = q(p).get('doc') ?? q(p).get('sel');
+  expect(id).toMatch(/^REQ-/);
+  return id!;
+};
 const go = async (p: Page, search = '') => {
   await gotoIdle(p, URL_ + search);
   await expect(p.locator('#rows tr[data-t="g"]').first()).toBeVisible();
@@ -445,8 +451,12 @@ test('[BH-domain-groups-038][BH-domain-groups-042][BH-domain-groups-043][BH-doma
   await expect(toastWith(p, `분류 ‘${C_FREE}’의 변경(분류명)을 바구니에 담았습니다`)).toBeVisible();
   await expect(panel(p)).toContainText('바구니에 변경으로 담김 — 아직 신청 전');
   await expect(panel(p)).toContainText('[변경 담기]로 다시 고치면 바구니의 변경 내용이 바뀝니다.');
-  await expect(panel(p).locator('.diff')).toContainText(`분류명: ${C_FREE} → 시험할인`);
+  // 변경 이력(#c-hist)의 .diff는 뺀다 — 바구니에 담긴 변경만
+  await expect(panel(p).locator(':not(#c-hist *).diff')).toHaveText(`분류명: ${C_FREE} → 시험할인`);
   await expect(foot(p)).toContainText('바구니에 변경으로 담겨 있습니다 — 바구니에서 빼야 사용 중지를 담을 수 있습니다');
+  // 오른쪽 아래 알림이 패널 하단 단추를 가린다(목업과 같은 자리) — 닫고 누른다
+  await p.locator('#toasts .tclose').first().click();
+  await expect(p.locator('#toasts .toast')).toHaveCount(0);
   await p.locator('#c-chg').click();
   await expect(p.locator('#cf-name')).toHaveValue('시험할인');
   await p.locator('#cf-name').fill(C_FREE);
@@ -593,7 +603,7 @@ test('[BH-domain-groups-038][BH-domain-groups-039][BH-domain-groups-063] 바구�
   await p.locator('#rq-why').fill('분류 정비');
   await p.locator('#rq-go').click();
   await expect(p).toHaveURL(/\/approvals\?/, { timeout: 30_000 });
-  const doc = new URL(p.url()).searchParams.get('doc')!;
+  const doc = openedDoc(p);
   await go(p, `?sel=${c.id}`);
   await expect(p.locator('#bk-n')).toHaveCount(0);
   await expect(row(p, c.id)).toContainText(`신청 중 ${doc} · 변경`);
@@ -601,4 +611,65 @@ test('[BH-domain-groups-038][BH-domain-groups-039][BH-domain-groups-063] 바구�
   await expect(foot(p)).toContainText(`${doc}에서 이 분류를 신청 중(변경) — 결재가 끝난 뒤 다시 담으세요`);
   await expect(p.locator('#c-chg')).toBeDisabled();
   await expect(p.locator('#rows tr.pend').filter({ hasText: '시험가산' })).toContainText(doc);
+});
+
+test('분류 항목 — 결재함 · 다시 신청 · 변경 내역에 이름과 사유가 보인다', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await pg(browser, 'tmod');
+  await emptyBasket(p);
+  await requestDict(BASE, '중지할 분류', [addClass('시험되돌림', '가산금', (await grp(USE)).id)]);
+  const [use, off, to] = [await cls(C_USE), await cls('시험되돌림'), await grp(EMPTY)];
+  const doc = await requestDict(
+    BASE,
+    '분류 세 가지',
+    [
+      addClass('시험새분류', '가산금', to.id),
+      { kind: 'class', op: 'change', id: use.id, ver: use.ver, name: C_USE, after: { groupId: to.id } },
+      { kind: 'class', op: 'retire', id: off.id, ver: off.ver, name: off.name, why: '쓰지 않는 분류' },
+    ] as unknown as Item[],
+    'none',
+  );
+  const card = (name: string) => p.locator('.it-row').filter({ has: p.locator('.it-nm', { hasText: name }) });
+  await gotoIdle(p, `/approvals?doc=${doc.id}`);
+  await p.getByRole('tab', { name: /^항목/ }).click();
+  await expect(card('시험새분류')).toContainText('도메인분류 추가');
+  await expect(card('시험새분류')).toContainText(`가산금 · ${EMPTY} · 시험새분류 설명`);
+  await expect(card(C_USE)).toContainText('도메인분류 변경');
+  await expect(card(C_USE)).toContainText(`도메인그룹 ${USE} → ${EMPTY}`);
+  await expect(card('시험되돌림')).toContainText('도메인분류 사용 중지');
+  await expect(card('시험되돌림')).toContainText('사유 쓰지 않는 분류');
+  await expect(card('시험되돌림').getByRole('link')).toHaveAttribute('href', `/domain-groups?sel=${off.id}`);
+
+  await ok(await (await as('tmod')).post(`/api/v1/approvals/${doc.id}/withdraw`, { headers: { 'If-Match': String(doc.rev) }, data: { why: '다시 낼 신청' } }), '회수');
+  await gotoIdle(p, `/dictionary?redo=${doc.id}`);
+  const line = (name: string) => p.locator('#q-body tr[data-key]').filter({ hasText: name });
+  await expect(p.locator('#q-body tr[data-key]')).toHaveCount(3);
+  await expect(line('시험새분류')).toContainText(`가산금 · ${EMPTY}`);
+  await expect(line(C_USE)).toContainText(`도메인그룹 ${USE} → ${EMPTY}`);
+  await expect(line('시험되돌림').locator('input[data-why]')).toHaveValue('쓰지 않는 분류');
+  await p.locator('#rq-why').fill('다시 신청');
+  await p.locator('#rq-go').click();
+  // 경고(이미 연결된 형식단어)가 있으면 한 번 더 확인한다
+  const confirm = p.getByRole('button', { name: '경고 확인 후 신청하기' });
+  await expect(confirm.or(p.locator('#pn-detail, .it-row').first())).toBeVisible({ timeout: 30_000 });
+  if (await confirm.isVisible()) await confirm.click();
+  await expect(p).toHaveURL(/\/approvals\?/, { timeout: 30_000 });
+  const again = openedDoc(p);
+  expect(again).not.toBe(doc.id);
+  await p.getByRole('tab', { name: /^항목/ }).click();
+  await expect(card('시험되돌림')).toContainText('사유 쓰지 않는 분류');
+
+  // 반영까지 승인하면 변경 내역에 남는다
+  for (let i = 0; i < 4; i++) {
+    const d = await ok<{ step: string; rev: number }>(await (await as('tda')).get(`/api/v1/approvals/${again}`), '문서');
+    if (d.step === 'done') break;
+    const who = APPROVER[d.step as keyof typeof APPROVER];
+    await ok(await (await as(who)).post(`/api/v1/approvals/${again}/approve`, { headers: { 'If-Match': String(d.rev) }, data: {} }), `${d.step} 승인`);
+  }
+  await gotoIdle(p, '/dict-history');
+  const tr = p.locator('tr').filter({ hasText: again });
+  await expect(tr).toHaveCount(3);
+  await expect(tr.filter({ hasText: C_USE })).toContainText(`도메인 그룹: ${USE}${EMPTY}`);
+  await expect(tr.filter({ hasText: '시험되돌림' })).toContainText('도메인분류');
+  await expect(tr.filter({ hasText: '시험되돌림' })).toContainText('사용 중지');
 });

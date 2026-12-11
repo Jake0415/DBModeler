@@ -5,7 +5,7 @@
  */
 import { Link } from 'react-router';
 import type { ApprovalDetail, ApprovalImpactItem, ApprovalItem } from '@neodb/api-client';
-import { DICT_KIND_NAME } from '@neodb/domain';
+import { BASKET_KIND_NAME } from '../dictionary/request/basket';
 import { Icon } from '../../shell/icons';
 
 export const OP_NAME: Readonly<Record<ApprovalItem['op'], string>> = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' };
@@ -51,7 +51,7 @@ export function ImpactTab({ d }: { d: ApprovalDetail }) {
               <div className="it-l1">
                 <span className="no mono">{i + 1}</span>
                 <span className={`badge ${OP_CLS[it.op]}`}>
-                  {DICT_KIND_NAME[it.kind] ?? '항목'} {OP_NAME[it.op]}
+                  {BASKET_KIND_NAME[it.kind] ?? '항목'} {OP_NAME[it.op]}
                 </span>
                 <span className="it-nm">{it.name}</span>
               </div>

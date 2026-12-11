@@ -101,7 +101,7 @@ export function dgServer(me: Me | null, list: DomainGroupList = sample()) {
     const old = st.list.items.find((x) => x.id === id)!;
     const g: DomainGroup = m[2] ? { ...old, rev: old.rev + 1, status: body.status as 'active' } : { ...old, rev: old.rev + 1, name: body.name!, description: body.description! };
     st.list = { ...st.list, items: st.list.items.map((x) => (x.id === id ? g : x)) };
-    const detail: Record<string, string[]> = {};
+    const detail: DomainGroupLogRow['detail'] = {};
     if (old.name !== g.name) detail.name = [old.name, g.name];
     if (old.description !== g.description) detail.description = [old.description, g.description];
     st.log = [{ at, act: m[2] ? (g.status === 'retired' ? 'retire' : 'reuse') : 'edit', target: g.name, detail, why: body.why!, by }];

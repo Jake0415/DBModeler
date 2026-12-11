@@ -20,3 +20,9 @@ export function useDomainGroups(enabled = true): readonly DomainGroup[] | undefi
     staleTime: 60_000,
   }).data?.items;
 }
+
+/** 그룹 id → 이름(결재함 · 변경 내역 · 바구니의 분류 줄). 모르거나 아직 못 읽었으면 id 그대로 */
+export function useGroupName(enabled: boolean): (id: string) => string {
+  const groups = useDomainGroups(enabled);
+  return (id) => groups?.find((g) => g.id === id)?.name ?? id;
+}

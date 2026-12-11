@@ -48,6 +48,8 @@ import {
   type Per,
 } from './historyRules';
 import { DictTabs } from '../../shell/PageGuide';
+import type { BasketKind } from '../dictionary/request/basket';
+import { useGroupName } from '../domain-groups/useDomainGroups';
 
 export const HISTORY_WHAT = '표준 사전 변경 내역';
 
@@ -328,6 +330,8 @@ export function DictHistoryPage() {
     setFilters((x) => ({ ...x, q: '' }));
   };
 
+  // 도메인분류 줄의 그룹 id → 이름
+  const groupName = useGroupName(rows.some((x) => (x.change?.kind as BasketKind | undefined) === 'class'));
   const fchips: Array<['q' | 'a', string]> = [];
   if (filters.q.trim()) fchips.push(['q', searchChip(filters.q)]);
   if (filters.a) fchips.push(['a', `종류: ${filters.a}`]);
@@ -353,7 +357,7 @@ export function DictHistoryPage() {
         ) : null}
         {rows.map((row, i) => {
           if (row.pub) return <PublishTr key={`pub-${row.pub.round}`} p={row.pub} on={row.pub.round === hl} />;
-          const r = toRow(fromListChange(row.change));
+          const r = toRow(fromListChange(row.change), groupName);
           const mark = !!focus && !hit && row.change.pub === hl;
           return (
             <tr key={`${r.doc.text}-${i}`} {...(mark ? { className: 'sel', 'data-hl': '1' } : {})}>

@@ -49,8 +49,8 @@ export const FIELD_KEY: Readonly<Record<string, string>> = {
 };
 
 /**
- * 도메인분류 항목 — 계약 ApprovalClassItem(domain-groups 조각) 그대로: 항목 키 없이 id · ver, 사용 중지는 사유.
- * 생성 클라이언트의 신청 항목 형에는 서버(T-P3-302)가 병합된 뒤 들어온다.
+ * 도메인분류 항목 — 계약 ApprovalClassItem 그대로: 항목 키 없이 id · ver, 사용 중지는 사유.
+ * 서버는 받지만 OpenAPI의 ApprovalCreate.items 형에는 아직 없어 형만 바꿔 넣는다.
  */
 function classItem(r: BasketRow): DictRequestItem {
   const ref = r.op === 'add' ? {} : { id: r.id, ver: r.ver };
@@ -121,27 +121,42 @@ const STALE_TEXT = '신청하지 않았습니다. 그사이 사전 항목이 바
 const GAP_TEXT = '신청하지 않았습니다. 다른 DA가 없어 결재가 멈춥니다. 기관 담당자에게 DA 지정을 요청하세요';
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const detailItems = (e: ApiError): string[] => (isRec(e.detail) && Array.isArray(e.detail.items) ? e.detail.items.filter((x): x is string => typeof x === 'string') : []);
+/**
+ * 실패한 항목 [행 키, 이유] — 사전 항목은 key, 도메인분류는 요청 items의 순번(계약에 key가 없다 — 요청 순서 = orderRows).
+ * 409 = key 글자 · 순번 숫자, 400 = { key 또는 index, problems }
+ */
+function failedItems(e: ApiError, rows: readonly BasketRow[]): Array<[string, string?]> {
+  if (!isRec(e.detail) || !Array.isArray(e.detail.items)) return [];
+  const sent = orderRows(rows);
+  return e.detail.items.flatMap((x: unknown): Array<[string, string?]> => {
+    const at = isRec(x) ? (x.key ?? x.index) : x;
+    const key = typeof at === 'number' ? sent[at]?.key : at;
+    if (typeof key !== 'string') return [];
+    const ps: unknown[] = isRec(x) && Array.isArray(x.problems) ? x.problems : [];
+    const p = ps.find((y) => isRec(y) && y.lvl !== 'warn' && typeof y.msg === 'string') as { msg: string } | undefined;
+    return [p ? [key, p.msg] : [key]];
+  });
+}
 const cause = (msg: string) => {
   const p = msg.split(/\.\s+/);
   return p.length >= 3 ? p[1]! : msg;
 };
 
 export function submitFailure(status: number, e: ApiError, rows: readonly BasketRow[]): SubmitFailure {
-  const marksOf = (keys: string[], m: string) => Object.fromEntries(keys.filter((k) => rows.some((r) => r.key === k)).map((k) => [k, m]));
+  const failed = failedItems(e, rows).filter(([k]) => rows.some((r) => r.key === k));
+  const marksOf = (m: string, own = false) => Object.fromEntries(failed.map(([k, msg]) => [k, (own && msg) || m]));
   if (status === 0 || status >= 500) return { text: failureText('신청', e), marks: {}, retry: true };
   if (status === 401) return { text: '', marks: {}, retry: false, auth: true };
   // 업무 409(중복 · 낡은 리비전 · 상태)보다 앞에서
   if (actorRefused({ status, error: e })) return { text: '', marks: {}, retry: false, quiet: true };
   if (status === 403) return { text: requestDenyText(), marks: {}, retry: false };
   if (status === 409 && e.code === 'CONFLICT_DUPLICATE') {
-    const keys = detailItems(e);
-    if (!keys.length) return { text: e.message, marks: {}, retry: false, ...(e.field ? { field: e.field } : {}) };
-    const names = rows.filter((r) => keys.includes(r.key)).map((r) => r.name);
-    return { text: `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, marks: marksOf(keys, MARK_DUP), retry: false };
+    if (!failed.length) return { text: e.message, marks: {}, retry: false, ...(e.field ? { field: e.field } : {}) };
+    const names = rows.filter((r) => failed.some(([k]) => k === r.key)).map((r) => r.name);
+    return { text: `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, marks: marksOf(MARK_DUP), retry: false };
   }
-  if (status === 409 && e.code === 'CONFLICT_STALE_REVISION') return { text: STALE_TEXT, marks: marksOf(detailItems(e), MARK_STALE), retry: false };
+  if (status === 409 && e.code === 'CONFLICT_STALE_REVISION') return { text: STALE_TEXT, marks: marksOf(MARK_STALE), retry: false };
   if (status === 409 && e.code === 'CONFLICT_STATE') return { text: GAP_TEXT, marks: {}, retry: false };
-  if (status === 400) return { text: e.message, marks: marksOf(detailItems(e), cause(e.message)), retry: false, ...(e.field ? { field: e.field } : {}) };
+  if (status === 400) return { text: e.message, marks: marksOf(cause(e.message), true), retry: false, ...(e.field ? { field: e.field } : {}) };
   return { text: failureText('신청', e), marks: {}, retry: false };
 }
