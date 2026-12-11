@@ -29,17 +29,15 @@ export const DICT_FETCH = 50;
 const DICT_MAX = 6;
 const SCREEN_MAX = 4;
 
-/** 표준 사전 — 이름 · 약어 일치만, 정확 → 앞부분 → 나머지 · 짧은 이름 먼저, 삭제 보관 제외, 최대 6 */
+/** 표준 사전 — 이름 · 약어 일치만(서버는 여러 단어를 붙여 쓴 말 · 단어마다로도 찾지만 목업은 공백을 포함한 그대로),정확 → 앞부분 → 나머지 · 짧은 이름 먼저, 삭제 보관 제외, 최대 6 */
 export function dictHits(q: string, items: readonly DictSearchItem[]): Hit[] {
   const u = q.trim().toUpperCase();
-  // 여러 단어는 서버가 붙여 쓴 말 · 단어마다로도 찾는다 — 한 단어일 때만 화면이 다시 거른다
-  const single = !/\s/.test(u);
   const rank = (x: DictSearchItem): number => {
     const vs = [x.name.toUpperCase(), x.abbr.toUpperCase()];
     return vs.includes(u) ? 0 : vs.some((v) => v.startsWith(u)) ? 1 : 2;
   };
   return items
-    .filter((x) => x.life !== 'archived' && (!single || globalSearchMatches(q, x.name) || globalSearchMatches(q, x.abbr)))
+    .filter((x) => x.life !== 'archived' && (globalSearchMatches(q, x.name) || globalSearchMatches(q, x.abbr)))
     .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length)
     .slice(0, DICT_MAX)
     .map((x) => ({
@@ -109,17 +107,28 @@ const SCREEN_IDS: Readonly<Record<string, string>> = {
 const MENU_PERMS: ReadonlyMap<string, Perms> = new Map(
   [...TOP_MENU, ...DICT_MENU, ...ADMIN_MENU].flatMap((e) => (e !== 'sep' && e.to ? [[e.to, e.perm] as const] : [])),
 );
-/** 메뉴에 없는 화면 — 모델 묶음은 보기 권한, 가져오기는 편집 권한(역할이 없으면 화면이 조작을 숨긴다), 홈 · 마이페이지는 세션만 */
-const permsOf = (s: Screen): Perms => {
-  const p = MENU_PERMS.get(s.path);
-  if (p !== undefined) return p;
-  if (s.path === '/import-excel' || s.path === '/import') return 'model.edit';
-  return s.family === 'model' ? 'model.view' : null;
+/** 메뉴에 없거나 메뉴와 다른 화면 — 라우트 · 화면 안의 보기 권한. 가져오기는 편집 권한(역할이 없으면 화면이 조작을 숨긴다), null = 세션만 */
+const SCREEN_PERMS: Readonly<Record<string, Perms>> = {
+  '/': null,
+  '/mypage': null,
+  '/model': 'model.view',
+  '/standardize': 'model.view',
+  '/ddl': 'model.view',
+  '/outputs': 'model.view',
+  '/db-catalog': 'dbcat.view',
+  '/import-excel': 'model.edit',
+  '/import': 'model.edit',
+  '/settings': 'settings',
+};
+/** 권한을 정하지 않은 화면은 열 수 있는 것으로 보지 않는다 */
+const canOpen = (s: Screen, me: Me, today: string): boolean => {
+  const p = s.path in SCREEN_PERMS ? SCREEN_PERMS[s.path] : MENU_PERMS.get(s.path);
+  return p !== undefined && accessFor(me, p, today).state === 'show';
 };
 
 /** 화면 — 이름 · 화면 번호 일치, 지금 열 수 있는 것만, 최대 4 */
 export const screenHits = (q: string, me: Me, today: string): Hit[] =>
-  SCREENS.filter((s) => (globalSearchMatches(q, s.title) || globalSearchMatches(q, SCREEN_IDS[s.path])) && accessFor(me, permsOf(s), today).state === 'show')
+  SCREENS.filter((s) => (globalSearchMatches(q, s.title) || globalSearchMatches(q, SCREEN_IDS[s.path])) && canOpen(s, me, today))
     .slice(0, SCREEN_MAX)
     .map((s) => ({ group: '화면', key: `screen:${s.path}`, text: s.title, sub: SCREEN_IDS[s.path] ?? '', to: s.path }));
 

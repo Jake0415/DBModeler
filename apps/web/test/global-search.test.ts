@@ -6,6 +6,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DictSearchItem, GlobalSearchResult, Me } from '@neodb/api-client';
+import { canUser, type PermId } from '@neodb/rules';
+import { SCREENS } from '../src/screens';
+import { meToActor, rulesCtxFor } from '../src/session/access';
 import { renderApp, type Responder } from './render';
 import { meOf, TODAY } from './fixtures';
 import { dictHits, docHits, modelHits, openTarget, screenHits } from '../src/shell/globalSearchRules';
@@ -20,14 +23,15 @@ const qOf = (url: string) => new URL(url, 'http://x').searchParams.get('q') ?? '
 interface Opt {
   me?: Me;
   dict?: (q: string) => ReturnType<Responder>;
-  global?: (q: string) => ReturnType<Responder>;
+  global?: (q: string, group: string | null) => ReturnType<Responder>;
 }
+const groupOf = (url: string) => new URL(url, 'http://x').searchParams.get('group');
 const dictPage = (items: DictSearchItem[]) => ({ status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } });
 function server(o: Opt = {}): Responder {
   return (url) => {
     if (url.endsWith('/api/v1/auth/me')) return { status: 200, body: o.me ?? meOf('tda') };
     if (url.includes('/api/v1/dictionary/search') && qOf(url)) return o.dict ? o.dict(qOf(url)) : dictPage([dict('W-1', '고객', 'CUST')]);
-    if (url.includes('/api/v1/search?')) return o.global ? o.global(qOf(url)) : { status: 200, body: result(docs(1), [model(1), model(1, true)]) };
+    if (url.includes('/api/v1/search?')) return o.global ? o.global(qOf(url), groupOf(url)) :{ status: 200, body: result(docs(1), [model(1), model(1, true)]) };
     return { status: 404 };
   };
 }
@@ -97,6 +101,36 @@ describe('규칙', () => {
     expect(names('tview', 'DDL 출력')).toEqual(['/ddl']);
   });
 
+  it('화면 목록 전체 — 계정마다 그 화면의 권한이 있을 때만 나온다(권한을 안 정한 화면이 없다)', () => {
+    // 기대 = 화면마다 라우트 · 화면 안의 보기 권한(구현 표를 베끼지 않고 따로 적는다). null = 세션만
+    const need: Record<string, PermId | null> = {
+      '/': null, '/mypage': null, '/approvals': null,
+      '/dictionary': 'dict.view', '/excel-import': 'dict.view', '/uploads': 'dict.view', '/dict-grid': 'dict.view', '/candidates': 'dict.view', '/dict-history': 'dict.view',
+      '/domain-groups': 'dict.view', '/datatypes': 'dict.view', '/std-common': 'dict.view', '/rules': 'dict.view',
+      '/system': 'model.view', '/model': 'model.view', '/standardize': 'model.view', '/ddl': 'model.view', '/outputs': 'model.view',
+      '/db-catalog': 'dbcat.view', '/import-excel': 'model.edit', '/import': 'model.edit',
+      '/settings': 'settings', '/audit': 'audit.view', '/ops-status': 'settings',
+    };
+    expect(Object.keys(need).sort()).toEqual(SCREENS.map((s) => s.path).sort());
+    const expired = { ...meOf('tmod'), until: '2026-01-01' };
+    for (const me of [...['tadm', 'tda', 'tmod', 'tmodin', 'tbiz', 'town', 'taud', 'tview'].map((x) => meOf(x)), expired]) {
+      const a = meToActor(me);
+      for (const s of SCREENS) {
+        const p = need[s.path]!;
+        const want = p === null || canUser(rulesCtxFor(a, TODAY), a, p);
+        expect(screenHits(s.title, me, TODAY).some((x) => x.to === s.path), `${me.id} ${s.path}`).toBe(want);
+      }
+    }
+    expect(screenHits('DB 카탈로그', meOf('tview'), TODAY)).toEqual([]);
+    expect(screenHits('DB 카탈로그', meOf('taud'), TODAY).map((x) => x.to)).toEqual(['/db-catalog']);
+  });
+
+  it('사전 — 공백이 있는 검색어도 그대로 이름 · 약어와 견준다', () => {
+    const items = [dict('W-1', '고객번호', 'CUST_NO'), dict('W-2', '신규 고객 번호', 'NCUST'), dict('W-3', '번호고객', 'NO_CUST')];
+    expect(dictHits('고객 번호', items).map((x) => x.text)).toEqual(['신규 고객 번호']);
+    expect(dictHits(' 고객번호 ', items).map((x) => x.text)).toEqual(['고객번호']);
+  });
+
   it('같은 모델 영역 안의 이동인지 가린다', () => {
     expect(openTarget('/model?area=ar-1&focus=e-2', '/model', '?area=ar-1')).toEqual({ area: 'ar-1', id: 'e-2' });
     expect(openTarget('/model?area=ar-1&focus=e-2', '/model', '?area=ar-9')).toBeNull();
@@ -121,13 +155,15 @@ describe('전체 검색 창', () => {
   });
 
   it('결과 없음 문구 — 모든 묶음의 답이 온 뒤에만', async () => {
-    let release!: (v: { status: number; body: unknown }) => void;
-    renderApp('/', server({ dict: () => dictPage([]), global: () => new Promise((r) => (release = r)) }));
+    const wait: Array<(v: { status: number; body: unknown }) => void> = [];
+    renderApp('/', server({ dict: () => dictPage([]), global: () => new Promise((r) => wait.push(r)) }));
     const { dlg, q } = await open();
     type(q, '없는말');
-    await waitFor(() => expect(release).toBeTruthy());
+    await waitFor(() => expect(wait).toHaveLength(2));
     expect(dlg.textContent).not.toContain('결과가 없습니다');
-    await act(async () => release({ status: 200, body: result([], []) }));
+    await act(async () => wait[0]!({ status: 200, body: result([], []) }));
+    expect(dlg.textContent, '한 묶음의 답이 아직 없다').not.toContain('결과가 없습니다');
+    await act(async () => wait[1]!({ status: 200, body: result([], []) }));
     await waitFor(() => expect(dlg.querySelector('.gs-empty')!.textContent).toBe('‘없는말’ 결과가 없습니다. 사전에 없는 단어면 모델에서 후보 등록을 하세요.'));
     expect(dlg.querySelector('.gs-empty b')!.textContent).toBe('후보 등록');
   });
@@ -146,7 +182,21 @@ describe('전체 검색 창', () => {
     const { dlg, q } = await open();
     type(q, '고객');
     await waitFor(() => expect(groups(dlg)).toEqual(['표준 사전']));
-    await waitFor(() => expect(dlg.textContent).toContain('결재 문서 · 모델을 찾지 못했습니다'));
+    await waitFor(() => expect(dlg.textContent).toContain('결재 문서를 찾지 못했습니다'));
+    expect(dlg.textContent).toContain('모델을 찾지 못했습니다');
+  });
+
+  it.each([
+    ['doc', '결재 문서를', ['표준 사전', '모델']],
+    ['model', '모델을', ['표준 사전', '결재 문서']],
+  ])('결재 문서 · 모델은 따로 묻는다 — %s만 실패하면 그 묶음만 안내하고 나머지는 보인다', async (bad, name, shown) => {
+    const { calls } = renderApp('/', server({ global: (_q, g) => (g === bad ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } } : { status: 200, body: result(docs(1), [model(1)]) }) }));
+    const { dlg, q } = await open();
+    type(q, '고객');
+    await waitFor(() => expect(dlg.textContent).toContain(`${name} 찾지 못했습니다`));
+    await waitFor(() => expect(groups(dlg)).toEqual(shown));
+    expect(dlg.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(calls.filter((c) => c.url.includes('/api/v1/search?')).map((c) => groupOf(c.url)).sort()).toEqual(['doc', 'model']);
   });
 
   it('늦게 온 옛 검색어의 결과는 새 결과를 덮지 않는다', async () => {

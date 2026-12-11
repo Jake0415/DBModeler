@@ -7,6 +7,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
+import { GLOBAL_SEARCH_LIMITS } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../context';
 import { accessFor } from '../session/access';
 import { DICT_FETCH, dictHits, docHits, modelHits, openTarget, screenHits, type Hit } from './globalSearchRules';
@@ -45,13 +46,20 @@ function useHits(v: string): { hits: Hit[]; busy: boolean; failed: string[] } {
     enabled: canDict && !!asked,
     retry: false,
   });
-  const global = useQuery({
-    queryKey: ['gsearch', 'global', me.id, asked],
-    queryFn: async ({ signal }) => {
-      const r = await api.call('searchGlobal', { query: { q: asked }, signal });
-      if (!r.ok) throw new Error(String(r.status));
-      return r.data;
-    },
+  const ask = async (group: 'doc' | 'model', signal: AbortSignal) => {
+    const r = await api.call('searchGlobal', { query: { q: asked, group, limit: GLOBAL_SEARCH_LIMITS[group] }, signal });
+    if (!r.ok) throw new Error(String(r.status));
+    return r.data;
+  };
+  const doc = useQuery({
+    queryKey: ['gsearch', 'doc', me.id, asked],
+    queryFn: async ({ signal }) => (await ask('doc', signal)).docs?.items ?? [],
+    enabled: canModel && !!asked,
+    retry: false,
+  });
+  const model = useQuery({
+    queryKey: ['gsearch', 'model', me.id, asked],
+    queryFn: async ({ signal }) => (await ask('model', signal)).models?.items ?? [],
     enabled: canModel && !!asked,
     retry: false,
   });
@@ -61,11 +69,11 @@ function useHits(v: string): { hits: Hit[]; busy: boolean; failed: string[] } {
   return {
     hits: [
       ...(fresh && canDict && dict.data ? dictHits(v, dict.data) : []),
-      ...(fresh && canModel && global.data ? [...docHits(global.data.docs?.items ?? []), ...modelHits(global.data.models?.items ?? [])] : []),
+      ...(fresh && canModel ? [...docHits(doc.data ?? []), ...modelHits(model.data ?? [])] : []),
       ...screenHits(v, me, today),
     ],
-    busy: (canDict && (!fresh || dict.isPending)) || (canModel && (!fresh || global.isPending)),
-    failed: fresh ? [...(dict.isError ? ['표준 사전'] : []), ...(global.isError ? ['결재 문서 · 모델'] : [])] : [],
+    busy: (canDict && (!fresh || dict.isPending)) || (canModel && (!fresh || doc.isPending || model.isPending)),
+    failed: fresh ? [...(dict.isError ? ['표준 사전을'] : []), ...(doc.isError ? ['결재 문서를'] : []), ...(model.isError ? ['모델을'] : [])] : [],
   };
 }
 
@@ -202,7 +210,7 @@ export function GlobalSearch({ initial = '', onClose }: { initial?: string; onCl
           {!!v && busy && <div className="caption muted gs-empty">찾는 중…</div>}
           {failed.map((f) => (
             <div className="caption muted gs-empty" role="status" key={f}>
-              {f === '표준 사전' ? '표준 사전을' : `${f}을`} 찾지 못했습니다. 잠시 후 다시 검색하세요.
+              {f} 찾지 못했습니다. 잠시 후 다시 검색하세요.
             </div>
           ))}
         </div>
