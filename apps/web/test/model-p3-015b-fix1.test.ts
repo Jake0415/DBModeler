@@ -87,6 +87,23 @@ describe('값 고르기 — 동료의 편집을 덮지 않음(02)', () => {
     await waitFor(() => expect(o.ent('e-prod').name).toBe('상품기본'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('[BH-model-489] 창을 연 뒤 엑셀의 다른 값(후보)만 바뀌어도 쓰지 않고 새 후보로 다시 고르게 한다(재리뷰 02)', async () => {
+    const s = xSnap();
+    delete s.entities[1]!.xDiff;
+    const o = await open(s);
+    let dlg = await openX();
+    fireEvent.click(within(dlg).getByRole('radio', { name: '상품기본' }));
+    o.peer(setEnt('e-prod', 'xDiff', { n: ['상품마스터'], d: ['파는 물건'] }));
+    ok(dlg);
+    expect(o.ent('e-prod').name).toBe('상품');
+    expect(o.ent('e-prod').xDiff).toEqual({ n: ['상품마스터'], d: ['파는 물건'] });
+    expect($('#xd-msg')!.textContent).toContain('그사이 다른 사람이 바꾼 1건은 정리하지 않았습니다');
+    dlg = screen.getByRole('dialog', { name: /값 고르기 \(1건\)$/ });
+    expect(within(dlg).queryByRole('radio', { name: '상품기본' })).toBeNull();
+    fireEvent.click(within(dlg).getByRole('radio', { name: '상품마스터' }));
+    ok(dlg);
+    await waitFor(() => expect(o.ent('e-prod').name).toBe('상품마스터'));
+  });
   it('[BH-model-489] 동료가 이미 정리한 항목은 지금 값을 되돌려 놓지 않고 창을 닫는다', async () => {
     const s = xSnap();
     delete s.entities[1]!.xDiff;
@@ -105,6 +122,8 @@ describe('정의 한 번에 입력 — 동료의 편집을 덮지 않음(03)', (
     fireEvent.click(await bulk('def'));
     return waitFor(() => screen.getByRole('dialog', { name: /^정의 · 설명 한 번에 입력/ }));
   };
+  /** 저장하지 않은 칸 목록 — 칸마다 지금 값 */
+  const movedList = () => [...document.querySelectorAll('#dt-moved li')].map((x) => x.textContent);
   const save = (dlg: HTMLElement) => fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
 
   it('[BH-model-485] 적는 동안 동료가 바꾼 칸은 저장하지 않고 알린다 — 나머지는 저장, 확인하고 다시 저장하면 내 값', async () => {
@@ -115,11 +134,29 @@ describe('정의 한 번에 입력 — 동료의 편집을 덮지 않음(03)', (
     o.peer(setEnt('e-ord', 'desc', '동료 주문 정의'));
     save(dlg);
     expect([o.ent('e-ord').desc, o.ent('e-prod').desc]).toEqual(['동료 주문 정의', '내 상품 정의']);
-    expect($('#dt-msg')!.textContent).toBe('그사이 다른 사람이 바꾼 1칸은 저장하지 않았습니다 — 주문(지금 ‘동료 주문 정의’). 확인하고 다시 저장하면 입력한 값으로 바뀝니다');
+    expect($('#dt-msg')!.textContent).toBe('그사이 다른 사람이 바꾼 1칸은 저장하지 않았습니다 — 지금 값을 확인하고 다시 저장하면 입력한 값으로 바뀝니다');
+    expect(movedList()).toEqual(['주문 — 지금 ‘동료 주문 정의’']);
     expect(toasts().at(-1)).toContain('정의 · 설명 1건을 저장했습니다');
     save(dlg);
     expect(o.ent('e-ord').desc).toBe('내 주문 정의');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('[BH-model-485] 바뀐 칸이 4건 이상이어도 모두 지금 값을 보여 준다 — 보지 못한 값을 다시 저장으로 덮지 않는다(재리뷰 03)', async () => {
+    const s = sampleSnapshot();
+    s.entities[2]!.attrs = [1, 2, 3, 4, 5].map((n) => ({ id: `p${n}`, name: `속성${n}`, phys: `C${n}`, type: 'V', len: 10, scale: null, pk: n === 1, nn: n === 1, dom: null, desc: '', imp: null }));
+    const o = await open(s);
+    const dlg = await openD();
+    for (const n of [1, 2, 3, 4, 5]) fireEvent.change(within(dlg).getByRole('textbox', { name: `상품.속성${n} 설명` }), { target: { value: `내 설명 ${n}` } });
+    o.peer((d) => [1, 2, 3, 4, 5].forEach((n) => setAt('e-prod', `p${n}`, 'desc', `동료 설명 ${n}`)(d)));
+    save(dlg);
+    expect(movedList()).toEqual([1, 2, 3, 4, 5].map((n) => `상품.속성${n} — 지금 ‘동료 설명 ${n}’`));
+    // 알린 뒤 또 바뀐 칸은 다시 막는다
+    o.peer(setAt('e-prod', 'p5', 'desc', '동료 설명 5-2'));
+    save(dlg);
+    expect(o.ent('e-prod').attrs.map((a) => a.desc)).toEqual(['내 설명 1', '내 설명 2', '내 설명 3', '내 설명 4', '동료 설명 5-2']);
+    expect(movedList()).toEqual(['상품.속성5 — 지금 ‘동료 설명 5-2’']);
+    save(dlg);
+    expect(o.ent('e-prod').attrs[4]!.desc).toBe('내 설명 5');
   });
   it('[BH-model-488] 올린 파일의 목록 밖 칸도 올린 때의 값과 다르면 덮지 않는다 · 없어진 칸은 뺀다', async () => {
     const o = await open(sampleSnapshot());
@@ -130,8 +167,7 @@ describe('정의 한 번에 입력 — 동료의 편집을 덮지 않음(03)', (
     save(dlg);
     expect(o.ent('e-cust').desc).toBe('동료 고객 정의');
     expect($('#dt-msg')!.textContent).toContain('그사이 다른 사람이 바꾼 2칸은 저장하지 않았습니다 — ');
-    expect($('#dt-msg')!.textContent).toContain('고객(지금 ‘동료 고객 정의’)');
-    expect($('#dt-msg')!.textContent).toContain('주문.고객번호(지워짐)');
+    expect(movedList()).toEqual(['주문.고객번호 — 지워짐', '고객 — 지금 ‘동료 고객 정의’']);
     save(dlg);
     expect(o.ent('e-cust').desc).toBe('올린 고객 정의');
     expect(screen.queryByRole('dialog')).toBeNull();

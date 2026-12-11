@@ -9,17 +9,27 @@ import { LOCAL } from '../model/collabPort';
 import { movedField, type SeenField } from './fieldEdits';
 import type { ModelCheckItems } from './modelCheckPort';
 
-/** 행 하나의 고른 값 — name · desc는 사용자가 바꾸기로 고른 칸만, seen = 창에 보인 칸의 값 */
+/** 엑셀의 다른 값(후보) — 창에 보인 것 */
+export interface XdiffAlts {
+  n: readonly string[];
+  d: readonly string[];
+}
+/** 행 하나의 고른 값 — name · desc는 사용자가 바꾸기로 고른 칸만, seen · alts = 창에 보인 칸의 값 · 후보 목록 */
 export interface XdiffPick {
   e: string;
   name?: string;
   desc?: string;
   seen: SeenField[];
+  alts: XdiffAlts;
 }
 
-/** 쓰기 직전 — 그사이 동료가 정리했거나(표시 없음) 창에 보인 값이 바뀐 행 */
+const altsKey = (x: XdiffAlts) => JSON.stringify([x.n, x.d]);
+/** 쓰기 직전 — 그사이 동료가 정리했거나(표시 없음) 창에 보인 값 · 후보 목록이 바뀐 행 */
 export const xdiffMoved = (items: ModelCheckItems, plan: readonly XdiffPick[]): XdiffPick[] =>
-  plan.filter((p) => !items.entities.find((e) => e.id === p.e)?.xDiff || p.seen.some((x) => movedField(items, x)));
+  plan.filter((p) => {
+    const x = items.entities.find((e) => e.id === p.e)?.xDiff;
+    return !x || altsKey(x) !== altsKey(p.alts) || p.seen.some((s) => movedField(items, s));
+  });
 
 const trim = (v: unknown) => String(v ?? '').trim();
 const up = (v: unknown) => trim(v).toUpperCase();

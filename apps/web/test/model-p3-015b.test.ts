@@ -198,11 +198,11 @@ describe('엑셀 논리명 · 설명 불일치', () => {
   const doc = () => docOf({ entities: [ent('a', '고객', 'CUST', [], { xDiff: { n: ['거래처'], d: ['새 설명'] } }), ent('b', '거래처', 'BCNC', [])], relations: [], memos: [], views: [] });
   it('[BH-model-481] 고른 값이 새 위반을 만들면 막고, 아니면 이름 · 설명을 바꾸고 표시를 지운다(갱신 한 번)', () => {
     const d = doc();
-    expect(xdiffBad(liveItems(d), [{ e: 'a', name: '거래처', seen: [] }])).toContain('이 값으로는 정리할 수 없습니다 — 같은 이름의 엔터티가 이 영역에 또 있음');
-    expect(xdiffBad(liveItems(d), [{ e: 'a', desc: '새 설명', seen: [] }])).toBeNull();
+    expect(xdiffBad(liveItems(d), [{ e: 'a', name: '거래처', seen: [], alts: { n: [], d: [] } }])).toContain('이 값으로는 정리할 수 없습니다 — 같은 이름의 엔터티가 이 영역에 또 있음');
+    expect(xdiffBad(liveItems(d), [{ e: 'a', desc: '새 설명', seen: [], alts: { n: [], d: [] } }])).toBeNull();
     let n = 0;
     d.on('update', () => n++);
-    expect(applyXdiff(d, [{ e: 'a', desc: '새 설명', seen: [] }])).toBe(1);
+    expect(applyXdiff(d, [{ e: 'a', desc: '새 설명', seen: [], alts: { n: [], d: [] } }])).toBe(1);
     expect(n).toBe(1);
     expect(liveItems(d).entities.find((e) => e.id === 'a')).toMatchObject({ desc: '새 설명' });
     expect(liveItems(d).entities.find((e) => e.id === 'a')!.xDiff).toBeUndefined();

@@ -49,6 +49,7 @@ export function XdiffDialog(p: { rows: readonly EntitySnap[]; onClose(): void; /
         e: e.id,
         ...(name === undefined ? {} : { name }),
         ...(desc === undefined ? {} : { desc }),
+        alts: e.xDiff ?? { n: [], d: [] },
         seen: [
           ...(e.xDiff?.n.length ? [{ e: e.id, ai: null, f: 'name' as const, was: e.name }] : []),
           ...(e.xDiff?.d.length ? [{ e: e.id, ai: null, f: 'desc' as const, was: e.desc }] : []),

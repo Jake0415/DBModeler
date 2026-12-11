@@ -27,6 +27,8 @@ export function DefTableDialog(p: { rows: readonly ModelCheckItem[]; items: Mode
   const [values, setValues] = useState(first);
   const [extra, setExtra] = useState<DefValue[]>([]);
   const [msg, setMsg] = useState(HELP);
+  /** 동료가 바꿔 저장하지 않은 칸 — 칸마다 지금 값 */
+  const [blocked, setBlocked] = useState<string[]>([]);
   const file = useRef<HTMLInputElement>(null);
 
   const take = (list: string[][], from?: string) => {
@@ -86,9 +88,11 @@ export function DefTableDialog(p: { rows: readonly ModelCheckItem[]; items: Mode
       const r = rows.find((x) => x.e === m.e && x.ai === m.ai);
       const ent = p.items.entities.find((x) => x.id === m.e);
       const en = r?.en ?? ent?.name ?? '', an = m.ai ? (r?.a ?? ent?.attrs.find((a) => a.id === m.ai)?.name ?? names.get(m.ai) ?? '') : '';
-      return `${an ? `${en}.${an}` : en}(${m.now === null ? '지워짐' : `지금 ‘${m.now || '비어 있음'}’`})`;
+      return `${an ? `${en}.${an}` : en} — ${m.now === null ? '지워짐' : `지금 ‘${m.now || '비어 있음'}’`}`;
     };
-    setMsg(`그사이 다른 사람이 바꾼 ${moved.length}칸은 저장하지 않았습니다 — ${moved.slice(0, 3).map(label).join(', ')}${moved.length > 3 ? ' …' : ''}. 확인하고 다시 저장하면 입력한 값으로 바뀝니다`);
+    // 다시 저장하면 덮이므로 막힌 칸은 모두 지금 값을 보여 준다(줄이지 않음)
+    setBlocked(moved.map(label));
+    setMsg(`그사이 다른 사람이 바꾼 ${moved.length}칸은 저장하지 않았습니다 — 지금 값을 확인하고 다시 저장하면 입력한 값으로 바뀝니다`);
   };
   return (
     <Dialog
@@ -162,6 +166,13 @@ export function DefTableDialog(p: { rows: readonly ModelCheckItem[]; items: Mode
           {msg}
         </span>
       </div>
+      {blocked.length > 0 && (
+        <ul className="caption mc-miss" id="dt-moved" aria-label={`저장하지 않은 칸 ${blocked.length}개`}>
+          {blocked.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ul>
+      )}
     </Dialog>
   );
 }
