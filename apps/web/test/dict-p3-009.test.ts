@@ -140,7 +140,8 @@ describe('적용 범위 · 도메인 신청 값(F-801 · F-693 · F-398)', () =>
     expect(chgFields(det({ kind: 'entity-term' })).map((f) => f.l)).toEqual(['엔터티명', '영문약어명', '영문명', '적용 범위', '설명']);
     expect(chgFields(det({ kind: 'domain' })).map((f) => f.l)).toEqual(['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '법정 근거', '적용 범위', '설명']);
     // TP3009-03 · R1-01: 코드는 적용 범위 + 대상 시스템(목업 app.js 1104 code — 코드명 · 영문명 · 설명 · 적용 범위 · 대상 시스템, dictionary.html 541)
-    expect(chgFields(det({ kind: 'code' })).map((f) => f.l)).toEqual(['코드명', '영문명', '설명', '적용 범위', '대상 시스템']);
+    // T-P3-903: 도메인(자체 규격) · 코드값 칸이 더해진다(목업 EDIT_FIELDS code의 코드값 + MD-30 규격)
+    expect(chgFields(det({ kind: 'code' })).map((f) => f.l)).toEqual(['코드명', '영문명', '설명', '도메인', '적용 범위', '대상 시스템', '코드값']);
     expect(chgFields(det({ kind: 'code', scope: 'system', targetSystem: 'ERP' })).find((f) => f.l === '적용 범위')).toMatchObject({ cur: 'ERP', ui: 'scope' });
     expect(chgFields(det({ kind: 'code', scope: 'system', targetSystem: 'ERP' })).find((f) => f.l === '대상 시스템')).toMatchObject({ cur: 'ERP', ui: 'sys' });
     expect(chgFields(det({ kind: 'code' })).find((f) => f.l === '대상 시스템')!.cur).toBe('');

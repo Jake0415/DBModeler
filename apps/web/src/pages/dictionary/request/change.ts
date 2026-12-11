@@ -5,6 +5,7 @@
 import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
 import { ENCRYPT_KINDS, ENCRYPT_KIND_NAME, PRIVACY_KINDS, PRIVACY_KIND_NAME, domainSecurityOf, type DictKind, type EncryptKind, type PrivacyKind } from '@neodb/domain';
 import { readSecurityText } from '@neodb/rules';
+import { codeValueLines, DOM_LABEL, domTextOfItem, VALS_LABEL, valueLinesOfItem } from './codeForm';
 import { newRowKey, type BasketRow, type FieldChange } from './basket';
 
 export interface ChgField {
@@ -13,7 +14,8 @@ export interface ChgField {
   /** 여러 줄 입력 · 고르기 */
   /** scope = 적용 범위 고르기(기관 공통 · 시스템 — 목업 SCOPES) */
   /** sys = 코드 대상 시스템 고르기(‘(없음 — 공통 코드)’ · 시스템 — 목업 dictionary.html 541) */
-  ui?: 'area' | 'yn' | 'sec' | 'scope' | 'sys';
+  /** codedom = 코드의 도메인 · 자체 규격 고르기, codevals = 코드값 줄 입력 */
+  ui?: 'area' | 'yn' | 'sec' | 'scope' | 'sys' | 'codedom' | 'codevals';
 }
 
 export const SYS_LABEL = '대상 시스템';
@@ -99,7 +101,16 @@ export function chgFields(d: DictItemDetail): ChgField[] {
   if (d.kind === 'entity-term') return [nm, abbr, eng, scope, desc];
   if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, { l: BASIS_LABEL, cur: d.domain?.security?.privacyBasis ?? '' }, scope, desc];
   // 코드(목업 EDIT_FIELDS code — 코드명 · 영문명 · 설명 · 적용 범위 · 대상 시스템, TP3009-03 · R1-01). 대상 시스템만 바꿔도 scope · targetSystem(values.ts)
-  return [nm, eng, desc, scope, { l: SYS_LABEL, cur: d.scope === 'system' && d.targetSystem ? d.targetSystem : '', ui: 'sys' }];
+  // 도메인(또는 자체 규격) · 코드값 — T-P3-903
+  return [
+    nm,
+    eng,
+    desc,
+    { l: DOM_LABEL, cur: domTextOfItem(d), ui: 'codedom' },
+    scope,
+    { l: SYS_LABEL, cur: d.scope === 'system' && d.targetSystem ? d.targetSystem : '', ui: 'sys' },
+    { l: VALS_LABEL, cur: valueLinesOfItem(d), ui: 'codevals' },
+  ];
 }
 
 /**
@@ -115,8 +126,9 @@ export function withGroupId(r: BasketRow, groups: ReadonlyArray<{ id: string; na
 
 /** 바구니에 담긴 변경 행의 바뀐 값 → 폼 값(다시 열면 앞서 담은 변경을 그대로 — TP2204-06) */
 /** d = 지금 항목 — 보안 속성은 지금 값 위에 바뀐 쪽만 얹는다(구분만 바꾼 행을 다시 열어 암호화가 ‘없음’이 되지 않게 — TP3803-03) */
-export function valuesOfRow(r: Pick<BasketRow, 'chg'> | undefined, d?: DictItemDetail): Record<string, string> {
-  const out = Object.fromEntries(Object.entries(r?.chg ?? {}).map(([l, v]) => [l, v[1]]));
+export function valuesOfRow(r: Pick<BasketRow, 'chg' | 'codeVals'> | undefined, d?: DictItemDetail): Record<string, string> {
+  // 코드값은 줄 글로 — 엑셀 일괄에서 온 행은 칸 글이 쉼표로 이은 글이라 codeVals에서 만든다
+  const out = Object.fromEntries(Object.entries(r?.chg ?? {}).map(([l, v]) => [l, l === VALS_LABEL && r?.codeVals ? codeValueLines(r) : v[1]]));
   const sec = r?.chg?.[SEC_LABEL];
   if (sec && d?.kind === 'domain') {
     const s = { ...splitSec(secOf(d)), ...secDelta(sec) };
@@ -135,6 +147,16 @@ export function chgOf(fields: readonly ChgField[], values: Readonly<Record<strin
   const sec = fields.find((f) => f.ui === 'sec');
   if (sec && noPrivacy(values[sec.l] ?? sec.cur)) delete out[BASIS_LABEL];
   return out;
+}
+
+/**
+ * 순번만 바꿔 담은 코드값 변경(줄 글은 같다 — 표 화면)을 폼에서 다시 열어도 잃지 않게 바뀐 칸에 남긴다.
+ * 코드값 칸을 고치지 않고 그대로 둔 때만(고쳤으면 chgOf가 본다).
+ */
+export function withSortOnly(changed: Record<string, FieldChange>, values: Readonly<Record<string, string>>, row: Pick<BasketRow, 'chg' | 'codeVals'> | undefined): Record<string, FieldChange> {
+  const was = row?.chg?.[VALS_LABEL];
+  if (!was || !row?.codeVals || changed[VALS_LABEL] || values[VALS_LABEL]?.trim() !== codeValueLines(row)) return changed;
+  return { ...changed, [VALS_LABEL]: was };
 }
 
 /** 대상 항목 → 바구니 행(변경 · 사용 중지 · 삭제). 지금 약어 · 도메인도 싣는다 — 검사(rules checkItem)는 바뀌지 않은 칸을 지금 값으로 본다(목업 mergedOf) */
@@ -175,7 +197,9 @@ export const sameCur = (x: Pick<DictSearchItem, 'description' | 'abbr'>, f: stri
 export function sameFieldsOf(L: readonly DictItemDetail[]): string[] {
   if (!L.length) return [];
   const sets = L.map((d) => new Set(chgFields(d).map((x) => x.l)));
-  return chgFields(L[0]!).map((x) => x.l).filter((l) => sets.every((s) => s.has(l)));
+  // 코드의 규격 · 코드값은 항목마다 달라 같은 값으로 한꺼번에 바꾸지 않는다
+  const own = (l: string) => l === VALS_LABEL || (l === DOM_LABEL && L.some((d) => d.kind === 'code'));
+  return chgFields(L[0]!).map((x) => x.l).filter((l) => sets.every((s) => s.has(l)) && !own(l));
 }
 /** 그 칸의 지금 값(상세 기준) */
 export const sameCurOf = (d: DictItemDetail, f: string): string => chgFields(d).find((x) => x.l === f)?.cur ?? '';

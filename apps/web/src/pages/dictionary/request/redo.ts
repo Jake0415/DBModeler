@@ -4,6 +4,8 @@
  */
 import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
+import { codeValuesFrom, formatCodeLines } from '@neodb/rules';
+import { DOM_LABEL, specText, VALS_LABEL } from './codeForm';
 import { newRowKey, type BasketKind, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
 import { BASIS_LABEL, SCOPE_COMMON, SCOPE_LABEL, SEC_LABEL, SEC_OPTIONS, SYS_LABEL, secBeforeText, secRaw, secShowText, secSides, secTextOf } from './change';
@@ -55,8 +57,21 @@ function chgOf(kind: DictKind, before: Record<string, unknown>, after: Record<st
     put(kind === 'code' ? SYS_LABEL : SCOPE_LABEL, has(before) ? scopeText(kind, before) : '', scopeText(kind, after));
   }
   // 도메인 그룹 id(F-398 — values.ts afterOf가 vals.gid로 싣는다. 칸 글은 id 그대로 — 한글 이름은 F-1057)
+  // 코드의 규격 · 코드값(values.ts의 역)
+  if (kind === 'code') {
+    const spec = (o: Record<string, unknown>) => (o.ownType ? specText(s(o.ownType), s(o.ownLength)) : s(o.dom));
+    if (after.ownType) put(DOM_LABEL, spec(before), spec(after));
+    const text = (o: Record<string, unknown>) => formatCodeLines(codeValsOf(o) ?? []);
+    if (codeValsOf(after)) put(VALS_LABEL, text(before), text(after));
+  }
   if ('groupId' in after) put('도메인그룹', s(before.groupId), s(after.groupId));
   return out;
+}
+
+/** 신청 값의 코드값 목록 — 없거나 모양이 틀리면 null */
+function codeValsOf(a: Record<string, unknown>) {
+  const r = codeValuesFrom(a.values);
+  return r.ok ? r.values : null;
 }
 
 /** 저장값 scope · targetSystem → 폼 값(change.ts scopeOptions · sysOptions 값) */
@@ -85,6 +100,9 @@ function valsOf(after: Record<string, unknown>): Record<string, string> {
   if (sec !== SEC_OPTIONS[0]) o.sec = sec;
   put('basis', after.privacyBasis);
   put('gid', after.groupId);
+  put('ctype', after.codeType);
+  put('ownType', after.ownType);
+  put('ownLen', after.ownLength);
   return o;
 }
 
@@ -129,6 +147,8 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = '', docId?: st
         r.chg = chgOf(it.kind, (it.before ?? {}) as Record<string, unknown>, after);
         if (typeof after.groupId === 'string' && after.groupId) r.vals = { gid: after.groupId };
       } else r.why = s(after.why);
+      const cv = it.kind === 'code' && (it.op === 'add' || it.op === 'change') ? codeValsOf(after) : null;
+      if (cv) r.codeVals = cv;
       const sec = it.kind === 'domain' && (it.op === 'add' || it.op === 'change') ? secRaw(after) : null;
       if (sec) r.sec = sec;
       const back = it.rejectWhy || rejWhy;

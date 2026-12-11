@@ -177,10 +177,27 @@ describe('들어온 길 배너 · 조회 전용 이유', () => {
     expect(entryBanner({ kind: 'verify', b: b({ docs: [doc('da')] }) }, false)!.html).toBe('<b>UP-2026-0007</b>는 아직 반영 완료된 묶음이 아닙니다(DA 승인) — 반영본 확인은 최종 승인 뒤에 할 수 있습니다.');
     expect(entryBanner({ kind: 'verify', b: b() }, false)!.html).toContain('(신청 없음)');
     const ok = entryBanner({ kind: 'verify', b: b({ docs: [doc('done')], roundTripAt: '2026-11-20T00:00:00Z' }) }, true)!;
-    expect(ok.tone).toBe('success');
-    expect(ok.html).toBe('<b>반영본 재업로드 확인</b> — UP-2026-0007의 반영본(REQ-2026-0031 반영 12행)을 현재 사전과 칸 단위로 비교했습니다. <b>12행 모두 동일 → 왕복 완료.</b>');
+    // 수정 1(09) — 지난 기록은 시각으로만
+    expect(ok.tone).toBe('info');
+    expect(ok.html).toBe('<b>UP-2026-0007</b> — 지난 확인 2026-11-20 09:00에 왕복 완료로 기록했습니다. 지금 사전과 같은지는 이 묶음을 올린 사람이 다시 확인합니다.');
     expect(ok.model).toBe('사전이 준비됐습니다 — 이제 모델을 가져오세요.');
-    expect(entryBanner({ kind: 'verify', b: b({ docs: [doc('done')] }) }, false)!.html).toBe('<b>UP-2026-0007</b> — 연결 신청 REQ-2026-0031에 제출 행 상세가 없어 행 단위로 비교할 수 없습니다. 왕복 완료로 기록하지 않습니다.');
+    expect(entryBanner({ kind: 'verify', b: b({ docs: [doc('done')] }), v: { st: 'none' } }, false)!.html).toBe('<b>UP-2026-0007</b> — 연결 신청 REQ-2026-0031에 제출 행 상세가 없어 행 단위로 비교할 수 없습니다. 왕복 완료로 기록하지 않습니다.');
+  });
+  it('[BH-excel-import-131] 반영본 확인 — 서버가 견준 결과(T-P3-903): 모두 동일 · 다름 · 확인 중 · 실패 · 올린 사람만', () => {
+    const at = (v: unknown, o = {}) => entryBanner({ kind: 'verify', b: b({ docs: [doc('done')], ...o }), v } as never, true)!;
+    const res = (total: number, diff: number, rows: unknown[] = []) => ({ st: 'ok', r: { total, diff, rows, batch: { roundTripAt: diff ? null : '2026-12-11T00:00:00Z' } } });
+    const same = at(res(7, 0));
+    expect(same.tone).toBe('success');
+    expect(same.html).toBe('<b>반영본 재업로드 확인</b> — UP-2026-0007의 반영본(REQ-2026-0031 반영 7행)을 현재 사전과 칸 단위로 비교했습니다. <b>7행 모두 동일 → 왕복 완료.</b>');
+    // 예전에 왕복 완료였어도 지금 다르면 다르다고 한다
+    const diff = at(res(7, 1, [{ n: 3, r: 4, name: '고객번호', why: '반영본과 다름 — 도메인명: 반영본 번호V20 · 현재 번호V10' }]), { roundTripAt: '2026-11-20T00:00:00Z' });
+    expect(diff.tone).toBe('warning');
+    expect(diff.html).toContain('<b>1행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다.');
+    expect(diff.rows).toEqual(['4행 고객번호 — 반영본과 다름 — 도메인명: 반영본 번호V20 · 현재 번호V10']);
+    expect(at({ st: 'wait' })).toMatchObject({ tone: 'info', html: expect.stringContaining('견주는 중') });
+    expect(at({ st: 'fail', text: '확인하지 못했습니다' })).toMatchObject({ tone: 'danger', html: expect.stringContaining('확인하지 못했습니다') });
+    expect(at({ st: 'fail', text: 'x' }, { roundTripAt: '2026-11-20T00:00:00Z' }).tone).toBe('danger');
+    expect(at(undefined)).toMatchObject({ tone: 'info', html: expect.stringContaining('올린 사람') });
   });
   it('조회 전용 이유 — 찾을 수 없음 · 예시 · 신청됨 · 다른 사람 것 · 권한 없음', () => {
     expect(roReasonOf({ kind: 'missing', id: 'x' }, true)).toBe('찾을 수 없는 업로드');

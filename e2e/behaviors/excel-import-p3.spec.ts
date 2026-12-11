@@ -431,7 +431,6 @@ test('[BH-excel-import-015][BH-excel-import-016][BH-excel-import-055][BH-excel-i
 });
 
 test('[BH-excel-import-131] 반영본 확인 — 현재 사전과 같으면 ‘n행 모두 동일 → 왕복 완료’', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '서버 · 계약 필요(F-1066 ②): 반영본을 현재 사전과 칸 단위로 비교하는 operation이 없고 DictBatch.roundTripAt을 채우는 서버 코드도 없다 — 반영 완료 묶음의 ?verify= 는 늘 ‘행 단위로 비교할 수 없습니다’ 배너다. 필요한 칸 = 비교 결과(같은 행 수 · 다른 행 목록) + roundTripAt 기록');
   const c = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(c, 'word', '왕복.xlsx', await smallXlsx(WORD_HEAD, [[`${M}왕복`, 'WKGA', 'round word', '왕복']]));
   await approveAll(baseURL!, await submitApi(c, b.id, '왕복'));
@@ -439,6 +438,9 @@ test('[BH-excel-import-131] 반영본 확인 — 현재 사전과 같으면 ‘n
   await login(page, accountAuth, 'tmodin');
   await page.goto(`/excel-import?verify=${b.id}`);
   await expect(page.locator('#resume-banner')).toContainText('1행 모두 동일 → 왕복 완료.');
+  // 서버가 왕복 완료로 기록했다 — 업로드 이력에도 보인다
+  await page.goto(`/uploads?sel=${b.id}`);
+  await expect(page.getByText('왕복 완료 — 반영본 재업로드 1행 모두 동일')).toBeVisible();
 });
 
 test('[BH-excel-import-047][BH-excel-import-092][BH-excel-import-094][BH-excel-import-135] 조회만 — 검증 결과는 보지만 고치기 · 신청은 화면과 API 모두 막힌다', async ({ page, accountAuth, baseURL }) => {

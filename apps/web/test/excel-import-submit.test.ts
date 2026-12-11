@@ -961,8 +961,61 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
     expect($('#saved')!.textContent).toBe('예시 · 저장 안 함');
   });
 
+  /** 반영본 확인(POST verify) 응답을 끼운다 — calls에 보낸 멱등 키를 남긴다 */
+  const withVerify = (status: number, body: unknown, calls: Array<string | null> = [], o: Partial<DictBatch> = {}) => (f: FakeBatches) => {
+    f.state.batch = ready({ status: 'submitted', state: '반영됨', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 12, sub: {} } as never], ...o });
+    const next = f.responder;
+    f.responder = (url, init) => {
+      if (!new URL(url, 'http://x').pathname.endsWith('/b-7/verify')) return next(url, init);
+      calls.push(new Headers(init?.headers).get('idempotency-key'));
+      return { status, body };
+    };
+  };
+  const verified = (total: number, diff: number, rows: unknown[] = []) => ({ total, diff, rows, batch: { id: 'b-7', no: 'UP-2026-0007', rev: 3, roundTripAt: diff ? null : '2026-12-11T00:00:00Z' } });
+
+  it('[BH-excel-import-131] ?verify= — 서버가 견준 결과를 보인다: 다르면 다른 행까지, 요청은 한 번', async () => {
+    const calls: Array<string | null> = [];
+    setup('tmod', '/excel-import?verify=b-7', withVerify(200, verified(12, 1, [{ n: 3, r: 4, itemId: 'T-1', name: '고객번호', fields: [], why: '반영본과 다름 — 사전에 없음' }]), calls));
+    await waitFor(() => expect(banner()).toContain('1행이 현재 사전과 다릅니다'));
+    expect($('#resume-banner .banner')!.className).toContain('warning');
+    expect($('#verify-rows')!.textContent).toBe('4행 고객번호 — 반영본과 다름 — 사전에 없음');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBeTruthy();
+  });
+  it('[BH-excel-import-131] ?verify= — 비교할 행이 없으면(409) · 서버 오류면 왕복 완료라고 하지 않는다', async () => {
+    setup('tmod', '/excel-import?verify=b-7', withVerify(409, { code: 'CONFLICT_STATE', message: '확인하지 않았습니다', detail: { status: 'submitted', reason: 'noRows' } }));
+    await waitFor(() => expect(banner()).toContain('제출 행 상세가 없어 행 단위로 비교할 수 없습니다'));
+    cleanup();
+    setup('tmod', '/excel-import?verify=b-7', withVerify(500, { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' }, [], { roundTripAt: '2026-11-20T00:00:00Z' }));
+    await waitFor(() => expect(banner()).toContain('반영본을 확인하지 못했습니다'));
+    expect(banner()).not.toContain('왕복 완료.');
+  });
+  it('[BH-excel-import-131] ?verify= — 못 보는 행을 빼고 모두 같으면(roundTripAt null) 왕복 완료라고 하지 않는다(T-P3-902)', async () => {
+    const r = verified(12, 0);
+    setup('tmod', '/excel-import?verify=b-7', withVerify(200, { ...r, batch: { ...r.batch, roundTripAt: null } }));
+    await waitFor(() => expect(banner()).toContain('왕복 완료로 기록하지 않았습니다'));
+    expect($('#resume-banner .banner')!.className).toContain('warning');
+    expect(banner()).not.toContain('→ 왕복 완료');
+  });
+  it('[BH-excel-import-131] ?verify= 409 — 견줄 행이 없음(noRows)과 반영 완료가 아님을 나눠 알린다(T-P3-902)', async () => {
+    const no = (detail: object) => withVerify(409, { code: 'CONFLICT_STATE', message: '확인하지 않았습니다', detail });
+    setup('tmod', '/excel-import?verify=b-7', no({ status: 'submitted', reason: 'noRows' }));
+    await waitFor(() => expect(banner()).toContain('제출 행 상세가 없어 행 단위로 비교할 수 없습니다'));
+    cleanup();
+    setup('tmod', '/excel-import?verify=b-7', no({ status: 'ready' }));
+    await waitFor(() => expect(banner()).toContain('아직 반영 완료된 묶음이 아닙니다'));
+    expect(banner()).not.toContain('제출 행 상세가 없어');
+    expect(banner()).not.toContain('최종 승인 완료');
+  });
+  it('[BH-excel-import-131] 남의 묶음(전체 보기) — 확인을 요청하지 않는다', async () => {
+    const calls: Array<string | null> = [];
+    setup('tda', '/excel-import?verify=b-7', withVerify(200, verified(12, 0), calls));
+    await waitFor(() => expect(banner()).toContain('올린 사람만 할 수 있습니다'));
+    expect(calls).toEqual([]);
+  });
+
   it('[MS-excel-import-4] ?verify={반영 완료 · 왕복 완료 기록} — 성공 배너 + 다음 단계 안내', async () => {
-    setup('tmod', '/excel-import?verify=b-7', (f) => (f.state.batch = ready({ status: 'submitted', state: '반영됨', roundTripAt: '2026-11-20T00:00:00Z', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 12, sub: {} }] })));
+    setup('tmod', '/excel-import?verify=b-7', withVerify(200, verified(12, 0)));
     await waitFor(() => expect(banner()).toContain('반영본 재업로드 확인 — UP-2026-0007의 반영본(REQ-2026-0031 반영 12행)을 현재 사전과 칸 단위로 비교했습니다. 12행 모두 동일 → 왕복 완료.'));
     expect($('#resume-banner .banner')!.className).toContain('success');
     expect(banner()).toContain('사전이 준비됐습니다 — 이제 모델을 가져오세요.');

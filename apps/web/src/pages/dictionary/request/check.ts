@@ -5,7 +5,7 @@
  *   사전이 필요한 판정(같은 이름 · 금칙어 · 약어 겹침 · 미등록 단어 · 도메인 · 분류)은 빈 사전으로 돌리면 틀린 막음이 나오므로 돌리지 않는다 — 신청 때 서버 재검사가 막는다.
  * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
  */
-import { defaultCheckPolicy, isPrivacyKind, type CheckItem, type CheckPolicy, type CheckProblem } from '@neodb/domain';
+import { defaultCheckPolicy, isPrivacyKind, type CheckDictEntry, type CheckItem, type CheckPolicy, type CheckProblem } from '@neodb/domain';
 import { checkItem, decomposeName, itemRuleProblems, josa, openForKind, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
 import { SEC_LABEL, splitSec } from './change';
@@ -41,13 +41,45 @@ export type CheckCtx = Omit<CheckCtxInput, 'batch' | 'self'>;
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
 
+/** 도메인 규격(타입 · 길이 · 허용값) — 같이 낸 코드의 코드값 검사가 본다(T-P3-902) */
+type DomainSpec = Partial<Pick<CheckDictEntry, 'dataType' | 'length' | 'allowed'>>;
+/** 신청 값에 실린 규격 칸만. 검사 요청의 형식 상한을 넘는 값은 뺀다 — 한 칸 때문에 묶음 전체가 400이 되지 않게 */
+function domainSpecOf(a: Readonly<Record<string, unknown>>): DomainSpec {
+  const len = a.length;
+  return {
+    ...(typeof a.dataType === 'string' && a.dataType.length <= 30 ? { dataType: a.dataType } : {}),
+    ...(len === null || (typeof len === 'number' && Number.isInteger(len) && len >= 0 && len <= 2_147_483_647) ? { length: len } : {}),
+    ...(typeof a.allowed === 'string' && a.allowed.length <= 4000 ? { allowed: a.allowed } : {}),
+  };
+}
+/**
+ * 사전 항목 + 바구니에서 더하거나 바꾸는 도메인의 최종 규격 — 코드값 검사가 지금 사전 값 대신 이것을 본다(서버 batchDomains와 같게).
+ * 이름을 바꾸는 도메인은 옛 이름으로 적은 코드도 새 규격.
+ */
+export function withBasketDomains(dict: readonly CheckDictEntry[], rows: readonly BasketRow[]): CheckDictEntry[] {
+  const out = new Map<string, CheckDictEntry>();
+  for (const r of rows) {
+    if (r.kind !== 'domain' || (r.op !== 'add' && r.op !== 'change')) continue;
+    const orig = r.op === 'change' ? dict.find((x) => x.kind === 'domain' && x.id === r.id) : undefined;
+    const { name, dataType, length, allowed } = toCheckItem(r);
+    const e: CheckDictEntry = {
+      ...(orig ?? { abbr: '' }),
+      id: r.id ?? `new:${r.key}`, kind: 'domain', name, ver: 1, status: 'active',
+      ...(dataType !== undefined ? { dataType } : {}), ...(length !== undefined ? { length } : {}), ...(allowed !== undefined ? { allowed } : {}),
+    };
+    if (orig && orig.name !== name) out.set(orig.name, { ...e, name: orig.name });
+    out.set(name, e);
+  }
+  return out.size ? [...out.values(), ...dict.filter((x) => x.kind !== 'domain' || !out.has(x.name))] : [...dict];
+}
+
 /**
  * 바구니 행 → 검사 입력(CheckItem). 신청 본문과 같은 값(values.ts afterOf — 변경은 바뀐 뒤 값)에서 만든다 — 서버 toCheckItem(dict-check.ctx.ts)이 신청 after를 읽는 방식 그대로.
  * 바뀌지 않은 약어 · 도메인은 지금 값(행 칸)을 싣는다(rules mergedOf). 도메인그룹(dg)은 서버 칸이 없어 신청에는 없고 화면 규칙 검사에만 쓴다.
  */
-export function toCheckItem(r: BasketRow): CheckItem {
+export function toCheckItem(r: BasketRow): CheckItem & DomainSpec {
   const a = (r.op === 'change' || r.op === 'add' ? afterOf(r) : undefined) ?? {};
-  const o: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: str(a.name)?.trim() || r.name };
+  const o: CheckItem & DomainSpec = { key: r.key, kind: r.kind, op: r.op, name: str(a.name)?.trim() || r.name };
   if (r.id) o.id = r.id;
   if (r.kind === 'class') {
     const fw = str(a.fw);
@@ -74,6 +106,7 @@ export function toCheckItem(r: BasketRow): CheckItem {
   if (r.kind === 'domain') {
     const dg = r.chg?.['도메인그룹']?.[1] ?? r.vals?.group;
     if (dg) o.dg = dg;
+    Object.assign(o, domainSpecOf(a));
     // 개인정보 구분 · 암호화(T-P3-803) — 고유식별 · 민감인데 암호화가 없으면 security 칸 경고
     if (isPrivacyKind(a.privacyKind)) o.privacyKind = a.privacyKind;
     if (typeof a.encrypted === 'boolean') o.encrypted = a.encrypted;
@@ -84,6 +117,11 @@ export function toCheckItem(r: BasketRow): CheckItem {
       o.privacyKind = f.kind;
       o.encrypted = f.enc !== 'none';
     }
+  }
+  if (r.kind === 'code') {
+    if (r.codeVals?.length) o.vals = r.codeVals.map((x) => ({ v: x.value, nm: x.meaning, ...(x.parentValue ? { parent: x.parentValue } : {}) }));
+    if (typeof a.ownType === 'string') o.ownType = a.ownType;
+    if (typeof a.ownLength === 'number') o.ownLength = a.ownLength;
   }
   return o;
 }
@@ -114,7 +152,9 @@ export function rulesCheckPort(ctx0: CheckCtx | null, saved?: CheckPolicy | null
       const it = toCheckItem(row);
       const others = batch.filter((b) => b.key !== row.key).map(toCheckItem);
       // TPG6F34-03: 결재 중 항목은 서버와 같은 종류 필터(openForKind)로 — 동명 다른 종류 문서의 신청번호를 고르지 않는다
-      return checkItem(it, { ...ctx, ...(ctx.open ? { open: openForKind(ctx.open, it.kind) } : {}), batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+      const ps = checkItem(it, { ...ctx, ...(it.kind === 'code' ? { dict: withBasketDomains(ctx.dict, batch) } : {}), ...(ctx.open ? { open: openForKind(ctx.open, it.kind) } : {}), batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+      // 코드값을 바꾸지 않는 코드 변경 — 지금 값은 서버가 채워 검사한다. 화면에는 목록이 없으므로 ‘코드값이 없음’으로 막지 않는다
+      return it.kind === 'code' && row.op === 'change' && it.vals === undefined ? ps.filter((p) => p.f !== 'vals') : ps;
     },
     analyze(name, kind, batch) {
       const n = name.trim();

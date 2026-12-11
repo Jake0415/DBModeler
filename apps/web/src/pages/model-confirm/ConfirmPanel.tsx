@@ -22,7 +22,8 @@ import { identityEpochNow } from '../../session/sessionIdentity';
 import { useRequestToken } from './requestToken';
 import { fetchVersions, versionsKey, type ConfirmCtl } from './useConfirmCtl';
 
-type Problem = { text: string; action: 'check' | 'reload' } | null;
+/** retry = 같은 신청을 다시 누른 것과 같다(컬럼 코드 그룹을 읽지 못했을 때) */
+type Problem = { text: string; action: 'check' | 'reload' | 'retry' } | null;
 
 /**
  * TPG6F02-R3-01 ①(D-056): 패널의 계정별 상태(사유 · 참조자 고름 · 간직한 신청 · 멱등 키 · 진행 표시 · 안내 띠)는 계정 하나의 것이다.
@@ -178,6 +179,11 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
           setProblem({ text: T.policyFail, action: 'check' });
           return;
         }
+        if (j.state === 'codes') {
+          toast(T.codesFail, 'danger');
+          setProblem({ text: T.codesFail, action: 'retry' });
+          return;
+        }
         if (j.state !== 'ready' && j.state !== 'off') {
           const text = j.state === 'moved' ? T.judgeMoved : j.state === 'privacy' ? T.privacyWait : T.judgeWait;
           toast(text, 'danger', [{ label: '모델 검증 열기', fn: () => live.current.ctl.open('check') }]);
@@ -283,6 +289,7 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
   };
   const onProblem = () => {
     if (problem?.action === 'check') ctl.open('check');
+    else if (problem?.action === 'retry') void go();
     else if (h.onReload) h.onReload();
     else window.location.reload();
   };
@@ -463,7 +470,7 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
             <Icon name="err" />
             <div className="grow">{problem.text}</div>
             <button type="button" className="btn sm" onClick={onProblem}>
-              {problem.action === 'check' ? '모델 검증 열기' : '새로고침'}
+              {problem.action === 'check' ? '모델 검증 열기' : problem.action === 'retry' ? '다시 시도' : '새로고침'}
             </button>
           </div>
         )}

@@ -87,7 +87,8 @@ describe('직접 등록 표 — 기본', () => {
   it('[SC-11][BH-dict-grid-075] ?tab= 값 → 탭(entity = 엔터티 용어, 모르는 값은 없음)', () => {
     expect(tabOfParam('entity')).toBe('entity-term');
     expect(tabOfParam('domain')).toBe('domain');
-    expect(tabOfParam('code')).toBeNull();
+    expect(tabOfParam('code')).toBe('code');
+    expect(tabOfParam('class')).toBeNull();
     expect(tabOfParam(null)).toBeNull();
   });
   it('[SC-11][BH-dict-grid-010] 빈 행 — 기본값(형식단어 N · 적용 범위 공통)만 있으면 빈 행', () => {
@@ -384,7 +385,9 @@ describe('직접 등록 표 — 고칠 행', () => {
     expect(editable({ src: 'org', ver: 1, kind: 'word', pending: [] })).toBe(true);
     expect(editable({ src: 'common', ver: 1, kind: 'word', pending: [] })).toBe(false);
     expect(editable({ src: 'org', ver: 0, kind: 'word', pending: [] })).toBe(false);
-    expect(editable({ src: 'org', ver: 1, kind: 'code', pending: [] })).toBe(false);
+    // 코드 — 기관 코드는 고치고(T-P3-903), 공통(행정표준) 코드는 원문이라 못 고친다
+    expect(editable({ src: 'org', ver: 1, kind: 'code', pending: [] })).toBe(true);
+    expect(editable({ src: 'common', ver: 1, kind: 'code', pending: [] })).toBe(false);
     expect(editable({ src: 'org', ver: 1, kind: 'word', pending: P })).toBe(false);
     // [TPG6F04-07] 뺀 사유(목업 addEditIds why)
     expect(whyNot(null, '원문')).toBe('없음');
@@ -393,7 +396,7 @@ describe('직접 등록 표 — 고칠 행', () => {
     expect(whyNot({ src: 'common', ver: 1, kind: 'code', pending: [] }, '원문')).toBe('원문');
     expect(whyNot({ src: 'common', ver: 1, kind: 'word', pending: [] }, '원문')).toBe('공통 표준');
     expect(whyNot({ src: 'org', ver: 0, kind: 'word', pending: [] }, '원문')).toBe('승인 전');
-    expect(whyNot({ src: 'org', ver: 1, kind: 'code', pending: [] }, '원문')).toBe('이 화면에서 고치지 않는 종류');
+    expect(whyNot({ src: 'org', ver: 1, kind: '새종류' as never, pending: [] }, '원문')).toBe('이 화면에서 고치지 않는 종류');
   });
   it('[SC-11][BH-dict-grid-071] 바꾼 칸의 지적만 — 자기 이름 · 자기 동의어 겹침은 빼고, 이름을 바꾸면 과거 이름 경고', () => {
     const r = word();
@@ -446,13 +449,13 @@ describe('직접 등록 표 — 바구니 표', () => {
     expect(rowFromItem({ key: 'h', kind: 'domain', op: 'add', name: '자유이름', abbr: '' })!.v.cls).toBe('자유이름');
     expect(rowFromItem({ key: 'i', kind: 'domain', op: 'add', name: '', abbr: '', vals: { cls: '금액', dataType: 'N', len: '15', scale: '2' } })!.v).toMatchObject({ cls: '금액', ty: 'N', len: '15', sc: '2' });
     expect(rowFromItem(items[2]!)).toBeNull();
-    expect(rowFromItem(items[5]!)).toBeNull();
+    expect(rowFromItem(items[5]!)).toMatchObject({ bkey: 'f', v: { name: '상태코드', scope: '공통', ctype: '자체' }, vals: [] });
   });
   it('[SC-11][BH-dict-grid-081][BH-dict-grid-082] 바구니 → 표: 추가 행 = 신규 표, 변경 행 = 고칠 행(바꾼 값 얹음), 나머지는 건너뜀', () => {
     const det = new Map([['W-1', detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST' })]]);
     const B = bkSetOf(items, '2026-12-09T00:00:00Z', undefined, det);
-    expect(B.keys).toEqual(['a', 'b', 'c', 'e']);
-    expect(B.skip).toBe(3);
+    expect(B.keys).toEqual(['a', 'b', 'c', 'e', 'f']);
+    expect(B.skip).toBe(2);
     expect(B.view).toBe('new');
     expect([B.rows.word.length, B.rows.domain.length, B.rows.term.length]).toEqual([1, 1, 1]);
     expect(B.edit[0]).toMatchObject({ id: 'W-1', bkey: 'c', cur: { 설명: '손님' }, orig: { 설명: '고객을 구별하는 번호' } });

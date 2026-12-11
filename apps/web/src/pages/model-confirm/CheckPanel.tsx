@@ -39,6 +39,8 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
   useEffect(() => setMiss([]), [undoSeq]);
   const items = ctl.items;
   const c = items ? checkCounts(items) : null;
+  /** 코드 그룹 검사가 빠진 결과인가 */
+  const codesOut = ctl.codeState === 'loading' || ctl.codeState === 'failed';
   const sOf = stdOfDoc(h.items);
   // BH-model-342: 열면 첫 항목 버튼에 초점(없으면 제목)
   useLayoutEffect(() => {
@@ -315,6 +317,17 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
           </div>
         ) : (
           <>
+            {codesOut && (
+              <div className={`banner ${ctl.codeState === 'failed' ? 'danger' : 'info'} u-mt-8`} id="ck-codes" role="status">
+                <Icon name={ctl.codeState === 'failed' ? 'err' : 'info'} />
+                <div className="grow">{ctl.codeState === 'failed' ? '컬럼 코드 그룹을 확인하지 못했습니다 — 아래 결과에 코드 그룹 검사가 빠져 있습니다.' : '컬럼 코드 그룹을 확인하는 중입니다 — 끝나면 결과가 바뀔 수 있습니다.'}</div>
+                {ctl.codeState === 'failed' && (
+                  <button type="button" className="btn sm" onClick={ctl.codeRetry}>
+                    다시 시도
+                  </button>
+                )}
+              </div>
+            )}
             {ctl.privacyWait && (
               <div className="banner info u-mt-8" id="ck-privacy-wait" role="status">
                 <Icon name="info" />
@@ -330,7 +343,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
                 )}
               </div>
             )}
-            {!c!.block && !ctl.privacyWait && (
+            {!c!.block && !codesOut && !ctl.privacyWait && (
               <div className="banner success u-mt-8">
                 <Icon name="check" />
                 <div>
