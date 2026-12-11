@@ -52,7 +52,8 @@ const LIVE = new Set(['da', 'biz', 'final']);
 /** 상세를 읽어 볼 내 신청 — 사전 문서 · 내 것 · rev가 바뀐 것 · 끝난 지 RESTORE_DAYS일 안(회수 문서 제외 — 돌려받을 반려가 없다) */
 export function restoreCandidates(list: readonly ApprovalSummary[], uid: string, seen: Restored, now: Date): ApprovalSummary[] {
   return list.filter((d) => {
-    if (d.type !== 'dict' || d.req !== uid || d.step === 'withdrawn') return false;
+    // 공통표준 신청의 항목은 바구니(기관 신청)로 다시 올릴 수 없다 — 새 판 반영에서 다시 신청한다(T-P3-604)
+    if (d.type !== 'dict' || d.req !== uid || d.step === 'withdrawn' || d.common) return false;
     if (seen[d.id]?.rev === d.rev) return false;
     if (LIVE.has(d.step)) return true;
     const end = Date.parse(d.doneAt ?? d.createdAt);
