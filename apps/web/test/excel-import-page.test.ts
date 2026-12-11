@@ -308,6 +308,38 @@ describe('2단계 — 올리기', () => {
     expect($('#filecard')).toBeNull();
   });
 
+  it('[T-P3-117][BH-excel-import-023] 머리글이 먼저 저장된 뒤 상한을 넘은 것이 드러나도 — 3단계에서 [검증 시작]을 누르지 않아도 바로 상한 배너', async () => {
+    const { f } = setup('tmod', '/excel-import', (x) => {
+      x.readSteps = 2;
+      x.fail = { code: 'FILE_TOO_MANY_ROWS', msg: '올릴 수 없습니다 — 120,000행 · 상한 10만 행을 넘었습니다(파일 6.1MB). 시트를 나누거나 필터로 범위를 줄여 다시 내려받은 편집용 파일을 쓰세요.' };
+    });
+    await toMapping();
+    expect(f.state.batch!.status).toBe('reading');
+    const b = await waitFor(() => {
+      const el = $('#big-err');
+      if (!el) throw new Error('배너 없음');
+      return el;
+    }, { timeout: 4000 });
+    expect(b.querySelector('b')!.textContent).toBe('올릴 수 없습니다 — 120,000행');
+    expect(onStep()).toBe('2');
+    expect($('#filecard')).toBeNull();
+  }, 10000);
+
+  it('[T-P3-117] 3단계에서 기다리는 동안 검증이 끝나도 3단계에 머물고, 끝난 뒤에는 더 묻지 않는다 — [검증 시작]으로 5단계', async () => {
+    const { f } = setup('tmod', '/excel-import', (x) => {
+      x.readSteps = 2;
+    });
+    await toMapping();
+    await waitFor(() => expect(f.state.batch!.status).toBe('ready'), { timeout: 4000 });
+    const gets = () => sentTo(f, 'GET', /\/dict-batches\/b-new$/).length;
+    const n = gets();
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(gets()).toBe(n);
+    expect(onStep()).toBe('3');
+    next();
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 4000 });
+  }, 12000);
+
   it('[BH-excel-import-024] 올바른 파일 — 파일 카드(형식 배지 · 이름 · 크기) · 기준본 배너 · 토스트 · 다음 사용 가능', async () => {
     setup();
     await findEl('#next');

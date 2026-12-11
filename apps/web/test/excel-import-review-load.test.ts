@@ -89,6 +89,25 @@ describe('그리는 행(T-P3-113)', () => {
     expect(drawn().length).toBeLessThanOrEqual(Math.ceil(window.innerHeight / 36) + 10);
   });
 
+  it('[T-P3-117][BH-excel-import-041] 아래로 스크롤한 뒤 거르면 행이 줄어도 표가 비지 않고 끝 행을 그린다 — 풀면 다시 전체', async () => {
+    const f = fakePort(rowsOf(3000));
+    show(f.port, 3000);
+    await settle();
+    const box = $('#grid-scroll')!;
+    box.scrollTop = 2900 * 36;
+    fireEvent.scroll(box);
+    expect(drawn()).toContain(2905);
+    fireEvent.click($('#chips [data-f="err"]')!);
+    expect(inTable()).toBe(60);
+    expect(drawn()).toContain(3000);
+    // 위 자리 + 그린 행이 걸러진 전체 높이를 넘지 않는다(브라우저가 스크롤을 줄여 맞춘다)
+    const pad = [...document.querySelectorAll<HTMLElement>('#grid-body tr.vpad')].reduce((s, t) => s + parseInt(t.style.height, 10), 0);
+    expect(pad + drawn().length * 36).toBe(60 * 36);
+    fireEvent.click($('#chips [data-f=""]')!);
+    expect(inTable()).toBe(3000);
+    expect(drawn().length).toBeGreaterThan(20);
+  });
+
   it('[BH-excel-import-058] 화면 감싸개(.xi2)가 본문 높이에 묶인다 — 5단계는 표만, 나머지 단계는 단계 안에서 스크롤', () => {
     const style = document.createElement('style');
     style.textContent = readFileSync(resolve(__dirname, '../src/pages/excel-import/excel-import.css'), 'utf8');

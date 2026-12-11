@@ -720,6 +720,69 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(plan).toMatchObject({ sub: { new: 1, ex: 1 }, blocks: [], items: [{ name: '있는상태', op: 'change' }] });
   });
 
+  it('[T-P3-117][MD-38] 이미 있는 코드 그룹 2개 × 값 5개 — 검증 · 계획이 같은 판정(같은 그룹 ID는 겹침이 아님), 신청 · 승인 · 반영까지. 같은 그룹 · 같은 값은 계속 CV-DUP', async () => {
+    await pg.owner.db.insert(schema.codes).values([{ id: 'C-117A', src: 'org', name: '진행상태', chosung: '' }, { id: 'C-117B', src: 'org', name: '접수경로', chosung: '' }] as never);
+    await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-117A', value: 'A', meaning: '옛이름', sort: 1 }, { codeId: 'C-117B', value: 'A', meaning: '경로A', sort: 1 }]);
+    const V = ['A', 'B', 'C', 'D', 'E'];
+    const lines = [...V.map((v, i) => `진행상태,${v},상태${v},${i + 1}`), ...V.map((v, i) => `접수경로,${v},경로${v},${i + 1}`), '접수경로,E,또E,6'];
+    const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name: 'code117.csv', data: Buffer.from(`코드명,코드값,코드값명,순서\n${lines.join('\n')}\n`) });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    const id = u.body.id as string;
+    expect(await work(id)).toBe('ready');
+    const N4 = ['new', 'new', 'new', 'new'];
+    expect((await rowsOf(id)).items.map((r) => r.st)).toEqual(['chg', ...N4, 'same', ...N4, 'err']);
+    // 실제 검증이 남긴 행 — 한 그룹의 행이 모두 그룹 ID를 갖는다(이 결함의 조건)
+    expect((await pg.db.select({ x: RW.itemId }).from(RW).where(eq(RW.batchId, id)).orderBy(RW.n)).slice(0, 10).map((r) => r.x)).toEqual([...V.map(() => 'C-117A'), ...V.map(() => 'C-117B')]);
+    const plan = (await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body;
+    expect(plan).toMatchObject({ sub: { new: 8, chg: 1 }, blocks: [] });
+    const sb = await submitNow(id, `s117-${id}`);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    await finish(docIdOf(sb));
+    const vs = await pg.db.select({ c: schema.codeValues.codeId, v: schema.codeValues.value, nm: schema.codeValues.meaning }).from(schema.codeValues)
+      .where(sql`${schema.codeValues.codeId} in ('C-117A', 'C-117B')`).orderBy(schema.codeValues.codeId, schema.codeValues.value);
+    expect(vs.map((x) => `${x.c}:${x.v}:${x.nm}`)).toEqual([...V.map((v) => `C-117A:${v}:상태${v}`), ...V.map((v) => `C-117B:${v}:경로${v}`)]);
+  });
+
+  it('[T-P3-117] 코드값 — 고치기 전 검증이 남긴 X-DUPID는 이어 가지 않고, 다른 종류의 X-DUPID는 그대로', async () => {
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-117C', src: 'org', name: '옛중복', chosung: '' } as never);
+    const dup = (v: DictRowValues, itemId: string): Fx => ({ v, st: 'err', rule: 'X-DUPID', bad: 'id', why: '같은 항목 ID', itemId });
+    const judge = async (kind: 'code' | 'word', rows: Fx[]) => {
+      const { id } = await readyBatch('tmod', kind, rows);
+      const b = (await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body.blocks as string[];
+      return b.filter((x) => x.includes('판정이 바뀐 행')).length;
+    };
+    // 코드값은 이제 신규로 판정돼 저장된 오류와 달라진다(다시 검증 안내), 단어는 여전히 겹침이라 달라지지 않는다
+    expect(await judge('code', [dup({ grp: '옛중복', v: 'A', nm: '가', ord: '1' }, 'C-117C'), dup({ grp: '옛중복', v: 'B', nm: '나', ord: '2' }, 'C-117C')])).toBe(1);
+    await W('W-117', '겹침', 'DUPW');
+    expect(await judge('word', [nw({ name: '새말이', abbr: 'NWML', eng: 'new', desc: '' }), dup({ name: '겹침', abbr: 'DUPW', eng: 'a', desc: '' }, 'W-117'), dup({ name: '겹침', abbr: 'DUPW', eng: 'b', desc: '' }, 'W-117')])).toBe(0);
+  });
+
+  it('[T-P3-117][BH-excel-import-038] 검증 중 취소 — worker가 행을 넣는 중(커밋 전)이어도 기다리지 않고 바로 취소된다', async () => {
+    const u = await upload('tmod', { kind: 'word', mode: 'init' }, { name: 'cancel117.xlsx', data: await xlsxOf(['단어명', '영문약어명'], [['취소', 'CNCL']]) });
+    const id = u.body.id as string;
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => { release = ok; });
+    let locked!: () => void;
+    const ready = new Promise<void>((ok) => { locked = ok; });
+    // worker 검증 트랜잭션의 묶음 INSERT — 외래 키가 묶음 행에 FOR KEY SHARE를 건다
+    const writing = pg.owner.db.transaction(async (tx) => {
+      await tx.insert(RW).values({ batchId: id, n: 1, r: 2, st: 'new', why: '' } as never);
+      locked();
+      await gate;
+    });
+    await ready;
+    const asked = req('POST', `/dict-batches/${id}/discard`, { who: 'tmod', ifMatch: 1 });
+    try {
+      const r = await Promise.race([asked, new Promise<null>((ok) => setTimeout(() => ok(null), 3000))]);
+      expect(r?.status ?? '3초 넘게 기다림').toBe(200);
+      expect(r!.body.status).toBe('discarded');
+    } finally {
+      release();
+      await writing;
+      await asked;
+    }
+  });
+
   it('[T-P3-111] 충돌에서 파일 값을 고른 뒤 — 분류는 충돌 그대로, 다시 검증 · 계획 값은 변경, 현재 값 유지로 되돌리면 신청에서 빠진다', async () => {
     await W('W-111', '충돌어', 'CNFLT', { ver: 2, description: '현재', eng: 'e' });
     const hist = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-cf', body: { type: 'dict', basket: 'bk-cf', title: 'x', why: 'x', items: [{ key: 'a', kind: 'word', op: 'add', name: '이력어', abbr: 'HSTWD', after: { eng: 'x' } }] } });
