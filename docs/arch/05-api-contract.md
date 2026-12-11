@@ -265,6 +265,26 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **공통표준 코드값 보완(BH-std-common-014)**: 항목의 모양은 지금 신청과 같다 — `{ kind: code, op: change, itemId, itemVer, after: { values } }`. 화면 검사는 `codeSupplementProblems`(‘값 : 이름’ 줄은 `parseCodeLines(글, ':')`). 공통 항목을 담는 **공통표준 신청 문서**는 601이 정한다 — 그때까지 `approvalsCreate`는 공통 항목을 막는다(지금 그대로).
 - **컬럼 코드 그룹(MD-32)**: model-doc 속성의 선택 칸 `codeId`(글자 하나 = 코드 id). 칸이 없으면 연결 없음, 지울 때는 칸을 지운다(domain `attrCodeIdOf`). 모델 검증은 호출자가 `opts.codes`를 넘길 때만 본다 — `codeDom`(도메인 다름) · `codeGone`(없음 · 사용 중지). 컬럼에 용어가 연결돼 있으면 컬럼의 `dom`이 아니라 **그 용어의 지금 도메인**(`opts.codes.term`)을 견준다. 등급은 검수 기준 `modelInput.codeGroup`(없으면 경고). 자체 규격 코드 · 도메인 없는 컬럼은 견주지 않는다.
 
+### 4-10. 용어 자동분석 · 공통표준 새 판 · 복합어 경고 — 조각 `term-analysis.openapi.json` · `common-editions.openapi.json`(T-P3-601)
+
+| operation | 권한 | 하는 일 |
+|---|---|---|
+| `termAnalysisRun` POST `/areas/{areaId}/versions/{ver}/term-analysis` | model.view | 분해 · 점수 · 제안(저장하지 않음). 조각을 고치면 `chosen` · `options.newWords`로 다시 부른다 |
+| `termDraftGet` · `Save` · `Delete` `/areas/{areaId}/term-draft` | model.view | 저장한 분석 — 자기 것만. 볼 수 없게 된 영역의 것은 읽을 때 지우고 403 |
+| `commonBatchesUpload` · `List` · `Get` · `ListRows` · `Discard` · `ExportConflicts` `/common-batches…` | dict.view | 원본 올리기(worker가 읽고 비교) · 적재 이력 · 비교 행 · 취소 · 충돌 CSV. 신청 전 묶음은 올린 사람만 |
+| `commonBatchesPick` · `SetSupplement` · `Submit` | dict.common | 고르기 · 코드값 보완 · 공통표준 신청 |
+| `commonEditionsListItems` · `Compare` `/common-editions…` | dict.view | 차수별 보기 · 차수 사이 비교(dict.edition_items) |
+
+- **새 쓰기 길은 없다**: ④ 신청은 `approvalsCreate`(area) · `candidatesRegister`, ⑤ 모델 반영은 `stdAlignPreview` → `stdAlignApply`에 `source: wizard`를 싣는다(rules `wizardChanges` — 같은 필드 · 같은 동료 편집 보호). 더 고를 수 있는 처리는 `name_only`(이름만 맞춤) 하나이고 표준 맞추기 화면의 목록에는 나오지 않는다.
+- **저장한 분석에는 이름이 없다**(R-28): 항목은 `attr:<엔터티>:<속성>` · `entity:…` 열쇠로만 가리킨다. 본문 검사 domain `parseTermDraft`가 모르는 칸을 받지 않는다.
+- **공통 항목을 바꾸는 유일한 길은 `commonBatchesSubmit`이 만든 문서다.** 조건(rules `commonLocked`): 문서에 `common_batch_id`가 있고(출처 common) 대상이 공통이며 삭제가 아닐 때. 그 문서에서 기관 항목은 바꾸지 못하고, 다른 문서에서 공통 항목은 지금처럼 막힌다(F-365). 권한은 dict.common(da · admin) 그대로. 신청 · 반영 검사는 `checkItem`의 `ctx.common`(기관 형식 규칙을 빼고 중복 · 참조 · 진행 중 신청만).
+- **진행 중인 공통표준 신청은 하나**: 문서 key가 늘 domain `COMMON_DOC_KEY`라 있던 고유 색인이 막는다.
+- **반영은 worker가 한다**: 최종 승인 트랜잭션은 이력과 `apply_state queued`만 쓰고 문서 단계는 그대로 둔다. worker가 한 트랜잭션으로 재검사 → 사전 → `common_editions` → `dict.archive_edition(판)` → 문서 done. 실패하면 전부 되돌리고 `failed`(다시 승인 또는 반려). 그동안 문서 처리는 409 `applying`. 낡은 작업은 읽기 = `(id, rev)`, 반영 = `apply_run`으로 막는다.
+- **비교**(rules `commonDiff`): 파일에 있는 칸만 견준다. 폐기 표시 없이 빠진 항목은 `missing` — 원본이 덜 온 것일 수 있어 처음에 고르지 않는다. 폐기는 사용 중지이고 지우지 않는다. 코드값은 지금 값 + 새 값(`commonCodeValues`)이고 보완이 있으면 보완 목록 그대로. 충돌 ①②는 고를 수 없다(DB 제약까지).
+- **판 보관**: `dict.edition_items`는 추가만(트리거). 업그레이드(0034)는 지금 공통 사전을 지금 판으로, 새 설치는 시드가 넣는다. 지금 판 = `common_editions.round`가 가장 큰 것.
+- **복합어 경고(MD-07)**: `checkItem`의 단어 추가에 `word.compound`(경고 · 막지 않음). 모든 나누기를 보고(앞에서 가장 긴 단어만이 아니라) 1음절 조각은 빼되 뒤의 ‘명’ · ‘자’는 본다.
+- **결재 종류에 분류**: `ApprovalItem.kind` · `DictChange.kind` · `ApprovalCreate.items`에 class를 더한다 — `x-adds-to`(ApprovalItemKind · ApprovalCreateClassItem). 조각을 바로 고치면 앱 문서 대조 시험이 깨지므로 602가 앱 문서와 함께 옮긴다.
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -294,4 +314,5 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-301: 검수 기준 · 도메인 그룹 조각(§4-6). 공개 · 세션 허용 목록과 PERMS는 그대로.
 - 2026-12-11 T-P3-401: 데이터 타입 · 타입 추가 요청 조각(§4-7) · 화면 사건 감사에 양식 내려받기(`import.template_download` — x-perm에 model.view 추가). 공개 · 세션 허용 목록과 PERMS는 그대로.
 - 2026-12-11 T-P3-801: 개인정보 보호조치 조각(§4-8 — 이미 있는 조각에 더할 선택 칸). 새 operation · 허용 목록 · PERMS 변경 없음.
+- 2026-12-11 T-P3-601: 용어 자동분석 · 공통표준 새 판 · 복합어 경고 조각(§4-10). 허용 목록 · PERMS 변경 없음.
 - 2026-12-11 T-P3-901: 표준코드 · 컬럼 코드 그룹 · 왕복 확인 조각(§4-9). 허용 목록 · PERMS 변경 없음.

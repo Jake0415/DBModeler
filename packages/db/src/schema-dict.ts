@@ -39,6 +39,8 @@ export const commonEditions = dict.table(
     /** 원본 파일(줄 끝 LF로 맞춤)의 SHA-256 — 같은 판을 다시 적재하면 건너뛰고, 내용이 다르면 멈춘다 */
     sourceHash: text('source_hash').notNull(),
     loadedAt: timestamp('loaded_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 이 판을 반영한 결재 문서(T-P3-601 · 0034) — 처음 적재한 판은 null. 지금 판 = round가 가장 큰 것 */
+    docId: text('doc_id'),
   },
   (t) => [check('common_editions_counts_ck', sql`${t.words} >= 0 and ${t.terms} >= 0 and ${t.entityTerms} >= 0 and ${t.domains} >= 0 and ${t.codes} >= 0`)],
 );

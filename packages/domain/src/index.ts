@@ -128,3 +128,5 @@ export * from './policy.js';
 export * from './privacy.js';
 export * from './domain-group.js';
 export * from './dict-code.js';
+export * from './common-edition.js';
+export * from './term-analysis.js';

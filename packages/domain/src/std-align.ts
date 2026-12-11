@@ -171,7 +171,13 @@ export const STD_ALIGN_ACTION_LABEL: Readonly<Record<StdAlignAction, string>> = 
   wait_prior: '선행 승인 대기',
 };
 
-export const STD_ALIGN_MODEL_ACTIONS = ['apply_term', 'wait_term', 'relink', 'keep_ex', 'mark_na'] as const satisfies readonly StdAlignAction[];
+/**
+ * 용어 자동분석 ⑤(요청 source wizard)에서만 더 고를 수 있는 처리(T-P3-601) — name_only ‘이름만 맞춤’: 아직 표준이 아닌 항목의 이름 · 물리명 · 타입만 제안값으로.
+ * 표준 맞추기 화면의 목록(STD_ALIGN_ACTIONS)에는 넣지 않는다.
+ */
+export type StdAlignWizardAction = StdAlignAction | 'name_only';
+
+export const STD_ALIGN_MODEL_ACTIONS =['apply_term', 'wait_term', 'relink', 'keep_ex', 'mark_na'] as const satisfies readonly StdAlignAction[];
 
 /**
  * 표준 맞추기가 읽고 쓰는 항목 필드 — name 이름 · phys 물리명 · t 논리 타입 · len · scale · domain 도메인 id · term 연결 용어 id(엔터티 = 엔터티 용어) ·
@@ -185,15 +191,17 @@ export type StdAlignValues = Partial<Record<StdAlignField, StdAlignValue>>;
 export type StdAlignItemKind = 'entity' | 'attr';
 
 /** 처리 방법이 쓰는 필드(목업 model.html dbm-apply — 그 처리가 실제로 바꾸는 칸). 순서는 STD_ALIGN_FIELDS 순서 */
-const WRITES: Readonly<Record<StdAlignItemKind, Partial<Record<StdAlignAction, readonly StdAlignField[]>>>> = {
+const WRITES: Readonly<Record<StdAlignItemKind, Partial<Record<StdAlignWizardAction, readonly StdAlignField[]>>>> = {
   attr: {
     apply_term: ['name', 'phys', 't', 'len', 'scale', 'domain', 'term', 's', 'doc', 'cand'],
     wait_term: ['name', 'phys', 't', 'len', 'scale', 'domain', 's', 'doc', 'cand'],
     relink: ['name', 'phys', 't', 'len', 'scale', 'domain', 'term'],
     keep_ex: ['s', 'cand', 'why'],
     mark_na: ['s', 'why'],
+    name_only: ['name', 'phys', 't', 'len', 'scale', 'domain'],
   },
   entity: {
+    name_only: ['phys'],
     apply_term: ['phys', 'term', 'doc'], // 승인 완료(T-DONE) 행 반영은 신청 연결도 지운다(목업 model.html 2750 delete e.reqDoc · TPG6F19-04 · D-082 덧붙임 2)
     wait_term: ['phys', 'doc'],
     keep_ex: ['s', 'why'],
@@ -201,7 +209,7 @@ const WRITES: Readonly<Record<StdAlignItemKind, Partial<Record<StdAlignAction, r
 };
 
 /** 그 항목 종류 · 처리 방법이 쓰는 필드(모델을 안 바꾸는 처리 · 엔터티에 없는 처리는 []) */
-export function alignWrites(kind: StdAlignItemKind, action: StdAlignAction): StdAlignField[] {
+export function alignWrites(kind: StdAlignItemKind, action: StdAlignWizardAction): StdAlignField[] {
   return [...(WRITES[kind][action] ?? [])];
 }
 
@@ -209,7 +217,7 @@ export function alignWrites(kind: StdAlignItemKind, action: StdAlignAction): Std
  * 동료 편집 보호 비교 필드(목업 wcF) = 쓰는 필드 + 판정 근거 이름(속성은 + 표준 상태). 이 필드만 미리보기 당시 값과 지금 값을 견준다 —
  * 다른 필드 · 다른 항목의 저장은 재검토로 보내지 않는다(WR-16). 순서는 STD_ALIGN_FIELDS 순서.
  */
-export function alignWatch(kind: StdAlignItemKind, action: StdAlignAction): StdAlignField[] {
+export function alignWatch(kind: StdAlignItemKind, action: StdAlignWizardAction): StdAlignField[] {
   const f = new Set<StdAlignField>([...alignWrites(kind, action), 'name', ...(kind === 'attr' ? (['s'] as const) : [])]);
   return STD_ALIGN_FIELDS.filter((x) => f.has(x));
 }
@@ -218,7 +226,7 @@ export function alignWatch(kind: StdAlignItemKind, action: StdAlignAction): StdA
  * 적용 요청 pick.was에서 빠진 비교 필드(TP2501-07) — alignWatch(kind, action) 중 was에 키가 없는 것(값 null은 있는 것). 하나라도 있으면
  * 적용 요청은 400 VALIDATION_REQUIRED_INPUT(field picks[i].was) — 빠진 필드는 동료 편집을 견줄 수 없다. 조각 StdAlignApplyPick 스키마도 같은 키를 요구한다.
  */
-export function alignWasMissing(pick: { kind: StdAlignItemKind; action: StdAlignAction; was?: StdAlignValues }): StdAlignField[] {
+export function alignWasMissing(pick: { kind: StdAlignItemKind; action: StdAlignWizardAction; was?: StdAlignValues }): StdAlignField[] {
   return alignWatch(pick.kind, pick.action).filter((k) => !pick.was || !Object.hasOwn(pick.was, k));
 }
 
@@ -263,6 +271,10 @@ export interface StdAlignPick {
   why?: string;
   was?: StdAlignValues;
 }
+
+/** 용어 자동분석 ⑤의 고름 · 계산 결과(T-P3-601) — 모양은 표준 맞추기와 같고 처리에 name_only가 더 있다 */
+export type StdAlignWizardPick = Omit<StdAlignPick, 'action'> & { action: StdAlignWizardAction };
+export type StdAlignWizardChange = Omit<StdAlignChange, 'action'> & { action: StdAlignWizardAction };
 
 /** 재검토로 남긴 대상 — changed 그사이 비교 필드가 바뀜 · gone 지워짐(403b BatchReviewItem why 중 같은 두 값) */
 export const STD_ALIGN_REVIEW_WHY = ['changed', 'gone'] as const;

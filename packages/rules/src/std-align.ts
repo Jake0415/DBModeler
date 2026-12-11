@@ -1,7 +1,7 @@
 import {
   STD_ALIGN_FIELDS, STD_JUDGE_STATES, STD_JUDGE_TODO, alignWasMissing, alignWatch, alignWrites, judgeIdKey, judgeNameKey,
   type JudgeItemRefKind, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignFieldChange, type StdAlignItemKind, type StdAlignPick,
-  type StdAlignSkip, type StdAlignValue, type StdAlignValues, type StdJudgeCounts, type StdJudgeState,
+  type StdAlignSkip, type StdAlignWizardAction, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignValue, type StdAlignValues, type StdJudgeCounts, type StdJudgeState,
 } from '@neodb/domain';
 import { decomposeName } from './dict-check.js';
 import type { ModelCheckModel } from './model-check.js';
@@ -103,7 +103,7 @@ const entityOf = (model: ModelCheckModel, kind: StdAlignItemKind, itemId: string
   kind === 'entity' ? itemId : (model.entities.find((e) => e.attrs.some((a) => a.id === itemId))?.id ?? '');
 
 /** 처리 방법 → 쓸 값(after). 계산하지 못하면 까닭 */
-function afterOf(p: StdAlignPick, now: StdAlignValues, dict: StdAlignDict): StdAlignValues | StdAlignSkip {
+function afterOf(p: StdAlignWizardPick, now: StdAlignValues, dict: StdAlignDict): StdAlignValues | StdAlignSkip {
   const termKind = p.kind === 'entity' ? 'entity-term' : 'term';
   const typeOf = (domainId: string | null | undefined): Partial<StdAlignType> => (domainId && dict.domainTypes[domainId]) || {};
   const term = (): StdAlignTerm | undefined =>
@@ -134,6 +134,14 @@ function afterOf(p: StdAlignPick, now: StdAlignValues, dict: StdAlignDict): StdA
         domain: dom ?? now.domain, s: 'req', doc: p.docId, cand: null,
       };
     }
+    case 'name_only': {
+      if (!p.proposal) return 'no_term';
+      const ty = typeOf(p.proposal.domainId);
+      return {
+        name: p.proposal.name, phys: p.proposal.phys ?? now.phys, t: ty.t ?? now.t, len: ty.t !== undefined ? ty.len : now.len, scale: ty.t !== undefined ? ty.scale : now.scale,
+        domain: p.proposal.domainId ?? now.domain,
+      };
+    }
     case 'keep_ex':
       if (!why) return 'no_why';
       return p.kind === 'entity' ? { s: 'ex', why } : { s: 'ex', cand: null, why };
@@ -151,16 +159,38 @@ function afterOf(p: StdAlignPick, now: StdAlignValues, dict: StdAlignDict): StdA
  * 계산하지 못한 고름은 skip(gone · not_allowed · no_term · no_doc · no_why)을 달고 fields는 빈 객체 — 적용하지 않는다.
  */
 export function alignChanges(rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdAlignDict, picks: readonly StdAlignPick[]): StdAlignChange[] {
+  // 승인 완료(T-DONE) 행은 목록 처리가 없지만 띠 [반영]이 ‘용어 적용’으로 보낸다(목업 standardize.html 467 ~ 480 · D-082) — 그 조합만 허용
+  return changesOf(rows, model, dict, picks, (row, p) => (row.code === 'T-DONE' && p.action === 'apply_term') || (alignActions(row, model) as readonly StdAlignWizardAction[]).includes(p.action));
+}
+
+/**
+ * 용어 자동분석 ⑤에서 그 행에 할 수 있는 처리(T-P3-601) — 사용자가 분해를 골라 용어를 정했으므로, 지금 이름으로는 사전에 없는 행도 고른 용어 · 신청으로 맞출 수 있다.
+ * 표준 · 예외 · 직접 지정한 비대상 · 연결된 신청 중은 [](판정이 바뀌었으면 적용하지 않는다).
+ */
+export function wizardActions(row: StdJudgeRow, model: ModelCheckModel): StdAlignWizardAction[] {
+  if (row.code === 'T-DONE') return ['apply_term'];
+  // 규칙으로만 비대상인 행(X-NA-RULE)은 분석 조건에서 규칙을 바꿔 다룰 수 있다(BH-term-wizard-021)
+  if (!(['comb', 'okapply', 'unreg', 'rule'] as StdJudgeState[]).includes(row.st) && row.code !== 'X-NA-RULE' && !toWait(row, model)) return [];
+  return ['apply_term', 'wait_term', 'name_only', ...(row.entRow ? [] : (['mark_na'] as const))];
+}
+
+/** 용어 자동분석 ⑤의 변경 — alignChanges와 같은 계산 · 같은 필드, 허용 판단만 wizardActions. 용어 적용은 고른 용어(termId)가 있어야 한다 */
+export function wizardChanges(rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdAlignDict, picks: readonly StdAlignWizardPick[]): StdAlignWizardChange[] {
+  return changesOf(rows, model, dict, picks, (row, p) => wizardActions(row, model).includes(p.action), (p) => (p.action === 'apply_term' && p.termId === undefined ? 'no_term' : null));
+}
+
+function changesOf<P extends StdAlignWizardPick>(
+  rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdAlignDict, picks: readonly P[],
+  allow: (row: StdJudgeRow, p: P) => boolean, need: (p: P) => StdAlignSkip | null = () => null,
+): Array<Omit<StdAlignChange, 'action'> & { action: P['action'] }> {
   return picks.map((p) => {
     const base = { itemId: p.itemId, kind: p.kind, entityId: entityOf(model, p.kind, p.itemId), action: p.action };
     const now = alignItemNow(model, p.kind, p.itemId);
     if (!now) return { ...base, fields: {}, was: {}, skip: 'gone' as const };
     const was = Object.fromEntries(alignWatch(p.kind, p.action).map((k) => [k, now[k] ?? null])) as StdAlignValues;
     const row = findRow(rows, p.kind, p.itemId);
-    // 승인 완료(T-DONE) 행은 목록 처리가 없지만 띠 [반영]이 ‘용어 적용’으로 보낸다(목업 standardize.html 467 ~ 480 · D-082) — 그 조합만 허용
-    const doneApply = row?.code === 'T-DONE' && p.action === 'apply_term';
-    if (!row || (!doneApply && !alignActions(row, model).includes(p.action))) return { ...base, fields: {}, was, skip: 'not_allowed' as const };
-    const after = afterOf(p, now, dict);
+    if (!row || !allow(row, p)) return { ...base, fields: {}, was, skip: 'not_allowed' as const };
+    const after = need(p) ?? afterOf(p, now, dict);
     if (typeof after === 'string') return { ...base, fields: {}, was, skip: after };
     const fields: Partial<Record<StdAlignField, StdAlignFieldChange>> = {};
     for (const k of alignWrites(p.kind, p.action)) {
@@ -190,7 +220,7 @@ export function alignStaleFields(was: StdAlignValues | undefined, current: StdAl
  * 처리 방법을 아는 변경(kind · action — 미리보기 change · 적용 pick)은 비교 필드(alignWatch) 전체를 견준다: was에서 빠진 필드가 있으면 견줄 수 없으므로 changed(TP2501-07 —
  * 적용 요청은 그 전에 alignWasMissing으로 400을 돌려준다, 이 판정은 그래도 지나온 값에 대한 안전장치).
  */
-export function alignStale(change: { kind?: StdAlignItemKind; action?: StdAlignAction; was?: StdAlignValues }, current: StdAlignValues | null): 'ok' | 'changed' | 'gone' {
+export function alignStale(change: { kind?: StdAlignItemKind; action?: StdAlignWizardAction; was?: StdAlignValues }, current: StdAlignValues | null): 'ok' | 'changed' | 'gone' {
   if (!current) return 'gone';
   if (change.kind && change.action && alignWasMissing({ kind: change.kind, action: change.action, was: change.was }).length) return 'changed';
   return Object.keys(alignStaleFields(change.was, current)).length ? 'changed' : 'ok';

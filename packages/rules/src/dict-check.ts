@@ -17,6 +17,7 @@ import {
 } from '@neodb/domain';
 import { privacyEncText, privacyNeedsEncryption } from './privacy.js';
 import { codeSpecOf, codeValueProblems } from './dict-code.js';
+import { compoundOf } from './word-split.js';
 import { dictScopeProblems, finalDictScope, type DictScope } from './dict-scope.js';
 
 /**
@@ -59,6 +60,8 @@ export interface CheckCtxInput {
    * 항목은 신청이 실은 칸만(codeScope · sys — 원본을 합친 값이 아니라). 없으면 원본에 따라 갈리는 판정은 반영 쪽에 맡긴다.
    */
   orig?: { scope?: DictScope; targetSystem?: string | null };
+  /** 공통표준 새 판 신청의 검사(T-P3-601) — 기관 규칙을 빼고 본다 */
+  common?: boolean;
 }
 
 /* ---------- 문구 도우미 ---------- */
@@ -385,6 +388,9 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
         if (sim) Wn('abbr', `비슷한 약어 ${sim.name} ${sim.abbr} — 다르면 중복 허용 사유`);
       }
     }
+    // MD-07 복합어 중복 경고(T-P3-601) — 새 단어가 사용 중인 단어 조합으로 나뉘면 기존 표기를 알린다(막지 않음)
+    const combo = opOf(it) === 'add' ? compoundOf(name, (w) => words.get(w)?.ok === true) : null;
+    if (combo) LV('warn', 'name', `이미 있는 단어 조합으로 나뉨: ${combo.join(' + ')}(${combo.map((w) => words.get(w)!.abbr).join(pol.naming.sep)}) — 새 단어 대신 기존 단어를 쓰세요`, 'word.compound');
     if (it.isFormat && !it.cls && !classOfFw(name)) Wn('fmt', '형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다');
     for (const s of [...(it.syn ?? []), ...(it.forbid ?? [])])
       if (dict.some((x) => isWordEntry(x) && live(x) && (x.name === s || (x.syn ?? []).includes(s) || (x.forbid ?? []).includes(s)))) B('syn', `동의어 · 금칙어 '${s}'가 다른 단어와 겹침`);
@@ -475,7 +481,8 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
       } else if (it.codeScope !== undefined) out.push(...dictScopeProblems({ scope: it.codeScope, targetSystem: it.sys?.trim() || null }, { kind: k }));
     }
   }
-  return out;
+  // 공통표준 신청(BH-std-common-044) — 기관의 형식 · 명명 규칙(rule이 붙은 줄)은 보지 않는다. 중복 · 참조 · 진행 중 신청은 그대로
+  return ctx.common ? out.filter((p) => !p.rule) : out;
 }
 
 /**
@@ -591,6 +598,8 @@ export function checkCtxNarrower<D extends CheckDictEntry, O extends CheckOpenIt
         for (let n = 0; n <= Math.min(4, abbr.length); n++) add(ds, dAbbr4.get(abbr.slice(0, n)));
         if (abbr.length === 3) add(ds, dAbbr3.get(abbr));
       }
+      // 복합어 경고(MD-07) — 이름의 부분 글자와 같은 사전 단어
+      for (let i = 0; i < name.length; i++) for (let j = i + 1; j <= Math.min(name.length, i + maxLen); j++) add(ds, dName.get(name.slice(i, j)));
     }
     const dm = (it.dom || '').trim();
     if (dm) addName(dm);
