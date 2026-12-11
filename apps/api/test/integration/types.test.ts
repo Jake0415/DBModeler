@@ -359,8 +359,30 @@ describe('통합: 데이터 타입 API(T-P3-402)', () => {
       expect((await get('JN')).type.usage).toEqual({ domains: 2, attrs: 3 });
       const logRaw = (await req('GET', '/type-log', { who: 'tdao' })).raw;
       expect(logRaw).not.toMatch(/비밀/);
+      expect((await get('JN', 'tdao')).log.map((l) => l.act)).toEqual(['rename', 'move']);
       conflict(await req('POST', '/types/JS/status', { who: 'tda', ifMatch: 2, body: { status: '사용', why: 'x' } }), 'moved');
       conflict(await req('POST', '/types/JN/status', { who: 'tda', ifMatch: 1, body: { status: '중지', why: 'x' } }), 'in_use');
+    });
+
+    it('[R-28] 볼 수 없는 도메인만 이름이 바뀌었으면 rename 줄도 보이지 않는다 — 목록 · 상세', async () => {
+      await add('RN', { name: '이름 바꿀 타입' });
+      await domain('D-RN', '비공개RN', { scope: 'system', targetSystem: 'HR' });
+      const r = await req('POST', '/types/RN/move', { who: 'tdao', ifMatch: 1, body: { to: 'RM', why: '정비' } });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body).toMatchObject({ renames: [], counts: { domains: 0 } });
+      const acts = async (who: string) => {
+        const items = (await req('GET', '/type-log?limit=10', { who })).body.items as Array<{ act: string; abs: string[] }>;
+        return [items.filter((x) => x.abs.includes('RM')).map((x) => x.act), (await get('RM', who)).log.map((x) => x.act)];
+      };
+      expect(await acts('tda')).toEqual([['rename', 'move'], ['rename', 'move']]);
+      expect(await acts('tdao')).toEqual([['move'], ['move']]);
+      // 그때는 기관 공통이던 도메인이 지금 남의 시스템 전용이면 역시 보이지 않는다
+      await q("update dict.domains set scope = 'system', target_system = 'HR' where id = 'D-J1'");
+      try {
+        expect((await get('JN', 'tdao')).log.map((x) => x.act)).toEqual(['move']);
+      } finally {
+        await q("update dict.domains set scope = 'common', target_system = null where id = 'D-J1'");
+      }
     });
 
     it('[D-110] 옛 축약명을 읽는 곳 — 산출물 기준 · 테이블 정의서 · 가져오기 판정이 새 타입으로 잇는다', async () => {
@@ -484,6 +506,54 @@ describe('통합: 데이터 타입 API(T-P3-402)', () => {
       expect(ok.body).toMatchObject({ request: { id: x.id, state: 'registered', ab: 'RQ', rev: 2 } });
       expect((await notes(x.id)).filter((n) => n.user_id === 'tmod').map((n) => n.title)).toEqual([`타입 추가 요청 ${x.id} 등록됨 — RQ 요청 타입`]);
       conflict(await req('POST', '/types', { who: 'tda', body: draft('RR', { requestId: x.id, requestRev: 2 }) }), 'request_closed');
+    });
+
+    const account = async (id: string, roles: Role[], systems: string[], kind?: 'out') => {
+      await addUser(pg.db, { id, roles });
+      if (kind) await pg.owner.db.update(schema.users).set({ kind, until: '2099-12-31' }).where(eq(schema.users.id, id));
+      for (const systemCode of systems) await pg.db.insert(schema.userSystems).values({ userId: id, systemCode });
+      ck[id] = (await api.login(id, PW)).cookie!;
+    };
+
+    it('[R-27] 멱등 재생 — 요청한 시스템의 담당을 잃으면 저장된 응답(요청 정보)을 다시 주지 않는다(기관 공통 타입이어도)', async () => {
+      await account('tre', ['da'], ['ERP', 'HR']);
+      const x = await ask('tmod', { phys: 'INET' });
+      const key = `k-${randomUUID()}`, body = draft('RE', { requestId: x.id, requestRev: 1 });
+      expect((await req('POST', '/types', { who: 'tre', body, key })).status).toBe(201);
+      expect((await req('POST', '/types', { who: 'tre', body, key })).body).toMatchObject({ request: { id: x.id } });
+      await q("delete from iam.user_systems where user_id = 'tre' and system_code = 'ERP'");
+      const again = await req('POST', '/types', { who: 'tre', body, key });
+      expect(again.status, again.raw).toBe(403);
+      expect(again.body.code).toMatch(/^FORBIDDEN/);
+      expect(again.raw).not.toMatch(/TR-|ERP 시스템/);
+    });
+
+    it('멱등 재생 — 타입 요청 보내기도 담당을 잃으면 403', async () => {
+      await account('tra', ['modeler'], ['ERP']);
+      const key = `k-${randomUUID()}`, body = { system: 'ERP', phys: 'POINT', where: '', why: 'x' };
+      expect((await req('POST', '/type-requests', { who: 'tra', body, key })).status).toBe(201);
+      await q("delete from iam.user_systems where user_id = 'tra'");
+      expect((await req('POST', '/type-requests', { who: 'tra', body, key })).status).toBe(403);
+    });
+
+    it('[R-28] 멱등 재생 — 조회 범위가 좁아졌으면 볼 수 없는 시스템 코드 · 쓰는 곳 수를 뺀다', async () => {
+      await account('trv', ['da'], ['ERP']);
+      await domain('D-RV', '숨김RV', { scope: 'system', targetSystem: 'HR' });
+      const key = `k-${randomUUID()}`, body = draft('RV');
+      expect((await req('POST', '/types', { who: 'trv', body, key })).body).toMatchObject({ noMap: ['HR'], type: { usage: { domains: 1, attrs: 0 } } });
+      await pg.owner.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' }).where(eq(schema.users.id, 'trv'));
+      expect((await req('POST', '/types', { who: 'trv', body, key })).body).toMatchObject({ noMap: [], type: { ab: 'RV', usage: { domains: 0, attrs: 0 } } });
+    });
+
+    it('[R-28] 결과 알림 — 요청자가 그 시스템을 볼 수 없게 됐으면 시스템 · 타입 이름 없는 글로', async () => {
+      await account('tno', ['modeler'], ['ERP'], 'out');
+      const a = await ask('tno', { phys: 'SDO_A' }), b = await ask('tno', { phys: 'SDO_B' });
+      await q("delete from iam.user_systems where user_id = 'tno'");
+      expect((await req('POST', '/types', { who: 'tda', body: draft('NO', { name: '가릴 타입', requestId: a.id, requestRev: 1 }) })).status).toBe(201);
+      expect((await req('POST', `/type-requests/${b.id}/reject`, { who: 'tda', ifMatch: 1, body: { why: 'ERP 시스템은 L로 충분' } })).status).toBe(200);
+      const rows = await q<{ title: string; body: string }>("select title, body from notify.notifications where user_id = 'tno' order by id");
+      expect(rows.map((r) => r.title)).toEqual([`타입 추가 요청 ${a.id} 등록됨`, `타입 추가 요청 ${b.id} 거절`]);
+      expect(JSON.stringify(rows)).not.toMatch(/ERP|가릴 타입|NO |SDO/);
     });
   });
 });

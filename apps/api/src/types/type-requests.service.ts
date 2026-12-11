@@ -2,13 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { nextTypeRequestId, schema, type DbTx } from '@neodb/db';
 import { TYPE_REQUEST_ID_RE, checkTypeRequestBody, checkTypeWhyBody, type Actor } from '@neodb/domain';
-import { canUser, typeRequestDenyCode, typeRequestHandleDenyCode, typeRequestNotices, typeResultNotice, type RulesCtx } from '@neodb/rules';
+import { canUser, typeRequestDenyCode, typeRequestHandleDenyCode, typeRequestNotices, type RulesCtx } from '@neodb/rules';
 import { parseIfMatch } from '../approvals/approvals-input.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { assertCan, badFormat, conflict, notFound, parsed, record, stale, viewer, writer } from './types.base.js';
 import { R, closeRequest, lockRequest, requestDto, type RequestRow, type TypeRequestDto } from './type-requests.sql.js';
-import { auditType, lockTypeRules, notifyRequest, type Q, type WriteOrigin } from './types.sql.js';
+import { auditType, lockTypeRules, notifyRequest, resultNotice, type Q, type WriteOrigin } from './types.sql.js';
 
 const SYS = schema.systems;
 const LIST_MAX = 200;
@@ -68,7 +68,7 @@ export class TypeRequestsService {
       const done = await closeRequest(tx, r, me, { state: 'rejected', rejectWhy: why });
       await record(tx, me, origin, { act: 'reject', abs: [], system: r.systemCode, target: target(r), why });
       const name = await this.sysName(tx, r.systemCode);
-      await notifyRequest(tx, ctx, done, [typeResultNotice({ ...done, system: done.systemCode }, { why }, name)]);
+      await notifyRequest(tx, ctx, done, [resultNotice(ctx, done, { why }, name)]);
       return requestDto(ctx, me, done, name);
     });
   }

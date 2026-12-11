@@ -6,16 +6,16 @@ import {
   type Actor, type Dbms, type LogicalType, type TypeCreateBody, type TypeLogAct, type TypeMap, type TypeRule,
 } from '@neodb/domain';
 import {
-  chosungOf, defaultTypeRules, remappedRules, reserveNorm, typeAbbrError, typeCreateProblems, typeDenyCode, typeFits, typeMoveProblems, typePromoteDenyCode, typeRenames, typeRequestHandleDenyCode, typeResultNotice,
+  chosungOf, defaultTypeRules, remappedRules, reserveNorm, typeAbbrError, typeCreateProblems, typeDenyCode, typeFits, typeMoveProblems, typePromoteDenyCode, typeRenames, typeRequestHandleDenyCode,
   typeStateOf, typeTargetText, typeVisible, type TypeDraft, type TypeState,
 } from '@neodb/rules';
 import { parseIfMatch } from '../approvals/approvals-input.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { assertCan, auditValues, badFormat, conflict, duplicate, notFound, parsed, record, sceneOf, stale, systemOf, typeDto, viewer, writer, type DataTypeDto } from './types.base.js';
-import { closeRequest, lockRequest, requestDto, type TypeRequestDto } from './type-requests.sql.js';
+import { R, closeRequest, lockRequest, requestDto, type TypeRequestDto } from './type-requests.sql.js';
 import { toLogicalType } from './type-rows.js';
 import {
-  LT, changeMaps, countTerms, domainsOf, liveSystems, loadDomains, loadScene, loadUsage, lockTypeRules, notifyRequest, seenDomains, seenSystems, sysNameOf, textArr, usedAnywhere,
+  LT, changeMaps, countTerms, domainsOf, liveSystems, loadDomains, loadScene, loadUsage, lockTypeRules, notifyRequest, resultNotice, seenDomains, seenSystems, sysNameOf, textArr, usedAnywhere,
   type DomRow, type Q, type Scene, type SysRow, type TypeRow, type WriteOrigin,
 } from './types.sql.js';
 
@@ -75,10 +75,16 @@ export class TypesService {
     });
   }
 
-  /** 변경 기록 — 한 시스템의 일은 그 시스템을 볼 수 있을 때만(R-28) */
+  /**
+   * 변경 기록 — 한 시스템의 일은 그 시스템을 볼 수 있을 때만(R-28). 도메인 이름 변경(rename)은 바뀐 도메인을 하나라도 볼 수 있을 때만:
+   * 바꿀 때의 전용 시스템과 지금 사전의 전용 시스템 둘 다 기관 공통이거나 볼 수 있어야 한다.
+   */
   private async logs(s: W, limit: number, where?: SQL): Promise<TypeLogDto[]> {
     const codes = s.systems.map((x) => x.code).filter((c) => sysNameOf(s)(c) !== null);
-    return (await s.tx.select().from(L).where(and(or(isNull(L.systemCode), inArray(L.systemCode, codes)), where)).orderBy(desc(L.id)).limit(limit)).map(logDto);
+    const renameSeen = sql`(${L.act} <> 'rename' or exists (
+      select 1 from jsonb_array_elements(${L.detail} -> 'renames') x left join dict.domains d on d.id = x ->> 'id'
+      where x ? 'system' and (x ->> 'system' is null or x ->> 'system' = any(${textArr(codes)})) and (d.target_system is null or d.target_system = any(${textArr(codes)}))))`;
+    return (await s.tx.select().from(L).where(and(or(isNull(L.systemCode), inArray(L.systemCode, codes)), renameSeen, where)).orderBy(desc(L.id)).limit(limit)).map(logDto);
   }
 
   async listLog(actor: Actor, raw: Record<string, unknown>): Promise<{ ver: number; items: TypeLogDto[]; nextCursor: string | null }> {
@@ -172,6 +178,20 @@ export class TypesService {
     if (!c.ok) return; // 형식 오류는 처리기가 400으로
     const { ctx, me } = await viewer(this.db, actor);
     assertCan((u) => typeDenyCode(ctx, u, c.value), me, actor, '타입을 등록');
+    if (c.value.requestId === null) return;
+    // 응답에 요청 정보가 들어 있다 — 기관 공통 타입이어도 저장된 요청의 시스템을 지금 맡고 있어야 한다(R-27). 없는 요청은 처리기가 404로
+    const [r] = await this.db.select({ system: R.systemCode }).from(R).where(eq(R.id, c.value.requestId));
+    if (r) assertCan((u) => typeRequestHandleDenyCode(ctx, u, r.system), me, actor, '요청을 처리');
+  }
+  /** 멱등 재생 본문 — 그사이 조회 범위가 좁아졌으면 볼 수 없는 시스템의 코드 · 쓰는 곳 수를 뺀다(R-28) */
+  async replayCreated(actor: Actor, body: unknown): Promise<TypeSavedDto> {
+    const r = body as TypeSavedDto;
+    return this.read(actor, async (s) => {
+      const seen = new Set(seenSystems(s).map((x) => x.code));
+      const u = s.types.some((t) => t.ab === r.type.ab) ? (await loadUsage(s.tx, s)).of(r.type.ab) : null;
+      const usage = !u ? { domains: 0, attrs: 0 } : u.partial ? { domains: u.domains.length, attrs: u.attrs } : r.type.usage;
+      return { ...r, type: { ...r.type, usage }, noMap: r.noMap.filter((c) => seen.has(c)), remapped: r.remapped.filter((c) => seen.has(c)) };
+    });
   }
 
   async create(actor: Actor, raw: unknown, origin: WriteOrigin): Promise<TypeSavedDto> {
@@ -190,7 +210,7 @@ export class TypesService {
       if (ask) {
         const closed = await closeRequest(s.tx, ask, s.me, { state: 'registered', ab: b.ab });
         const sysName = s.systems.find((x) => x.code === ask.systemCode)?.name ?? ask.systemCode;
-        await notifyRequest(s.tx, s.ctx, closed, [typeResultNotice({ ...closed, system: closed.systemCode }, { ab: b.ab, name: b.name }, sysName)]);
+        await notifyRequest(s.tx, s.ctx, closed, [resultNotice(s.ctx, closed, { ab: b.ab, name: b.name }, sysName)]);
         request = requestDto(s.ctx, s.me, closed, sysName);
       }
       return this.saved(s, b.ab, ver, [], request);
@@ -300,7 +320,7 @@ export class TypesService {
       if (moved.length) {
         // 변경 기록의 글에는 이름도 수도 싣지 않는다 — 남의 시스템 전용 도메인이 섞일 수 있다(R-28). 전부는 감사에 남는다
         await record(s.tx, s.me, origin, {
-          act: 'rename', abs: [ab, to], system: systemOf(row), target: typeTargetText(row, to), why, detail: { renames: moved.map((m) => ({ id: m.id, from: m.from, to: m.to })) },
+          act: 'rename', abs: [ab, to], system: systemOf(row), target: typeTargetText(row, to), why, detail: { renames: moved.map((m) => ({ id: m.id, from: m.from, to: m.to, system: m.system })) },
           auditTarget: `도메인 ${moved.length}개`, after: { renames: moved.map((m) => `${m.from} → ${m.to}`).join(' · ').slice(0, 2000) },
         });
       }

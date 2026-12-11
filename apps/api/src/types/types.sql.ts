@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { insertAudit, schema, writeNotifications, type DbTx } from '@neodb/db';
-import type { Actor, AuditValues, Dbms, LogicalType, NotifyPrefs, TypeMap } from '@neodb/domain';
-import { canUser, finishNotices, logicalTypeOf, parseDomName, typeUsageOf, typeVisibleDomains, type NotifyDraft, type RulesCtx, type TypeSystem, type TypeUsage, type TypeUseAttr, type TypeUseDomain } from '@neodb/rules';
+import { TYPE_REQUEST_STATE_NAME, type Actor, type AuditValues, type Dbms, type LogicalType, type NotifyPrefs, type TypeMap } from '@neodb/domain';
+import { canUser, finishNotices, logicalTypeOf, parseDomName, typeResultNotice, typeUsageOf, typeVisibleDomains, type NotifyDraft, type RulesCtx, type TypeSystem, type TypeUsage, type TypeUseAttr, type TypeUseDomain } from '@neodb/rules';
 import { entitiesMap } from '@neodb/model-doc';
 import * as Y from 'yjs';
 import type { Db } from '../common/db.provider.js';
@@ -73,7 +73,7 @@ async function loadUseAttrs(q: Q, s: Scene, domains: readonly DomRow[]): Promise
     select a.area_id, e.name as ent, a.name, a.t, a.domain_id from model.attr_idx a join vis on vis.area_id = a.area_id and vis.ver = a.ver
       left join model.entity_idx e on e.area_id = a.area_id and e.ver = a.ver and e.item_id = a.ent_id
     where a.t is not null or a.domain_id is not null
-    order by a.area_id, ent, a.name, a.item_id`));
+    order by (select ar.name from catalog.areas ar where ar.id = a.area_id), a.area_id, ent, a.name, a.item_id`));
   return rows.map((r) => {
     const v = newest.get(r.area_id)!;
     return { system: v.systemCode, areaName: v.areaName, entity: r.ent ?? '', attr: r.name, type: r.t, domain: r.domain_id ? names.get(r.domain_id) ?? r.domain_id : null };
@@ -168,6 +168,13 @@ export async function notifyRequest(tx: DbTx, ctx: RulesCtx, r: { id: string; re
   const prefs = new Map((await tx.select({ id: P.userId, appOff: P.appOff, mailOff: P.mailOff }).from(P).where(inArray(P.userId, ids)))
     .map((x) => [x.id, { appOff: x.appOff as NotifyPrefs['appOff'], mailOff: x.mailOff as NotifyPrefs['mailOff'] }]));
   await writeNotifications(tx, finishNotices(ctx, drafts, `type-req:${r.id}:${r.rev}`, prefs));
+}
+
+/** 결과 알림(등록 · 거절) — 요청자가 지금 그 시스템을 볼 수 없으면 시스템 · 타입 이름도 사유도 없는 글로(R-28) */
+export function resultNotice(ctx: RulesCtx, r: typeof schema.typeRequests.$inferSelect, x: { ab: string; name: string } | { why: string }, sysName: string): NotifyDraft {
+  const full = typeResultNotice({ ...r, system: r.systemCode }, x, sysName);
+  if (canUser(ctx, ctx.users.find((u) => u.id === r.by), 'model.view', { system: r.systemCode })) return full;
+  return { ...full, title: `타입 추가 요청 ${r.id} ${TYPE_REQUEST_STATE_NAME[r.state]}${r.state === 'registered' ? '됨' : ''}`, body: '지금은 볼 수 없는 시스템의 요청이라 내용을 싣지 않았습니다' };
 }
 
 /** 시스템 매핑 칸 바꾸기 — fn이 새 매핑을 돌려준 시스템만 rev +1. 행은 코드 순으로 잡는다 */

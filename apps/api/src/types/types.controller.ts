@@ -4,7 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
-import { IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { IdempotencyReplay, IdempotencyScope } from '../common/idempotency.interceptor.js';
 import type { TypeRequestDto } from './type-requests.sql.js';
 import { TypeRequestsService } from './type-requests.service.js';
 import { TYPES_OPS as OPS } from './types-contract.js';
@@ -53,6 +53,7 @@ export class TypesController {
   @Errors(...EDIT)
   @op(OPS.typesCreate)
   @IdempotencyScope(({ moduleRef, req, actor }) => moduleRef.get(TypesService, { strict: false }).assertCreateScope(actor, req.body))
+  @IdempotencyReplay(({ moduleRef, actor, body }) => moduleRef.get(TypesService, { strict: false }).replayCreated(actor, body))
   @Post('types')
   create(@CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply): Promise<TypeSavedDto> {
     return withEtag(reply, this.svc.create(me, body, origin(req)), (r) => r.type.rev);
