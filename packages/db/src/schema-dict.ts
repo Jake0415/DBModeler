@@ -192,6 +192,9 @@ export const domains = dict.table(
   ],
 );
 
+/** 코드 자체 규격의 타입 — @neodb/domain CODE_OWN_TYPES와 같다(시험이 확인) */
+export const CODE_OWN_TYPES_DB = ['CHAR', 'VARCHAR', 'NUMERIC'] as const;
+
 export const codes = dict.table(
   'codes',
   {
@@ -209,8 +212,19 @@ export const codes = dict.table(
     /** 원본이 코드값 일부만 싣고 있음(…) */
     partial: boolean('partial').notNull().default(false),
     allowedRaw: text('allowed_raw').notNull().default(''),
+    /** 자체 규격(T-P3-901 · 0033) — 도메인이 없는 코드만. 타입 · 길이는 함께 있거나 함께 없다 */
+    ownType: text('own_type', { enum: CODE_OWN_TYPES_DB }),
+    ownLength: integer('own_length'),
   },
-  (t) => [...itemExtras('codes', t), check('codes_scope_ck', sql`${t.scope} in ('common', 'system') and (${t.scope} = 'system') = (${t.targetSystem} is not null)`), check('codes_structure_ck', sql`${t.structure} in ('flat', 'tree')`)],
+  (t) => [
+    ...itemExtras('codes', t),
+    check('codes_scope_ck', sql`${t.scope} in ('common', 'system') and (${t.scope} = 'system') = (${t.targetSystem} is not null)`),
+    check('codes_structure_ck', sql`${t.structure} in ('flat', 'tree')`),
+    check(
+      'codes_own_ck',
+      sql`(${t.ownType} is null) = (${t.ownLength} is null) and (${t.ownType} is null or (${t.ownType} in ('CHAR', 'VARCHAR', 'NUMERIC') and ${t.ownLength} between 1 and 4000 and ${t.domainId} is null))`,
+    ),
+  ],
 );
 
 export const codeValues = dict.table(

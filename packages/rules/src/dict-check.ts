@@ -16,6 +16,7 @@ import {
   type RuleLevel,
 } from '@neodb/domain';
 import { privacyEncText, privacyNeedsEncryption } from './privacy.js';
+import { codeSpecOf, codeValueProblems } from './dict-code.js';
 import { dictScopeProblems, finalDictScope, type DictScope } from './dict-scope.js';
 
 /**
@@ -448,15 +449,16 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
 
   if (k === 'code') {
     const vals = it.vals ?? [];
-    const len = +(String(it.dom || '').match(/\d+$/u) ?? [0])[0]!;
+    const dm = (it.dom || '').trim();
+    const domain = dict.find((x) => x.kind === 'domain' && x.name === dm && okEntry(x));
+    const ownType = it.ownType || null, ownLength = it.ownLength || null;
     if (!abbr) B('abbr', '영문 코드명이 비어 있음');
-    if (!vals.length) B('vals', '코드값이 없음');
-    const dup = vals.map((v) => v.v).filter((v, i, a) => a.indexOf(v) !== i);
-    if (dup.length) B('vals', `코드값 중복: ${[...new Set(dup)].join(', ')}`);
-    if (len) {
-      const bad = vals.filter((v) => String(v.v).length !== len);
-      if (bad.length) B('vals', `도메인 ${it.dom} 길이 ${len}자와 다른 값: ${bad.map((v) => v.v).join(', ')}`);
-    }
+    // 규격(MD-30 · T-P3-901) — 도메인 아니면 자체 규격. 코드값 검사는 규격과 함께 dict-code 한 곳에서(MD-31)
+    if (dm && (ownType || ownLength)) B('dom', '도메인을 고르면 자체 규격은 비우세요');
+    else if (!!ownType !== !!ownLength) B('dom', '자체 규격은 타입과 길이를 함께 정하세요');
+    else if (dm && !domain && !batch.some((b) => b.kind === 'domain' && b.name === dm)) B('dom', `도메인 '${dm}'이 사전에 없음`);
+    else if (!dm && !ownType && opOf(it) === 'add') out.push({ f: 'dom', msg: '도메인도 자체 규격(타입 · 길이)도 없음 — 코드값 길이를 검사하지 않음', lvl: 'warn', rule: 'code.spec' });
+    for (const msg of codeValueProblems(vals, codeSpecOf({ dom: dm, domain, ownType, ownLength }))) B('vals', msg);
   }
   if (k !== 'class') {
     // 적용 범위(F-414 · F-801 · TP3007-01) — 반영 재검사와 같은 판정(dict-scope): finalDictScope(신청 칸, 원본) → dictScopeProblems.

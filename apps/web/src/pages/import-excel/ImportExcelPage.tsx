@@ -27,6 +27,7 @@ import { DoneCard, History } from './Done';
 import { MapSum } from './MapSum';
 import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
+import { TemplateButton } from './Template';
 import { uploadModelImport } from './uploadPort';
 import { useImportFail, type Failed } from './useImportFail';
 
@@ -667,13 +668,14 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
             ) : null}
             <div className="xi-grid">
               <div className="xi-card">
-                <h3 className="card-t">1. 양식</h3>
+                <h3 className="card-t">1. 양식 내려받기</h3>
                 <p className="caption muted u-lh-20">
                   시트 <b>‘테이블 설계’</b> 한 장에 <b>한 행 = 한 컬럼</b>으로 씁니다. 테이블 물리명 · 논리명 · 설명은 모든 행에 반복합니다. 필수 열: 테이블 물리명 · 컬럼 물리명 · 컬럼 논리명 · 컬럼 타입.
                 </p>
                 <p className="caption muted u-lh-20">
                   관계는 <b>참조 테이블 · 참조 컬럼</b>으로 적습니다(부모 PK 전체). 관계명은 가져온 뒤 ERD에서 입력합니다. 인덱스는 엑셀로 받지 않습니다.
                 </p>
+                <TemplateButton key={system.code} system={system} />
               </div>
               {edit.state === 'hidden' ? null : (
                 <div className="xi-card">

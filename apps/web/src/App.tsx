@@ -15,11 +15,13 @@ import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
 import { DictHistoryPage, HISTORY_WHAT } from './pages/dict-history/DictHistoryPage';
 import { CAND_WHAT, CandidatesPage } from './pages/candidates/CandidatesPage';
+import { DG_WHAT, DomainGroupsPage } from './pages/domain-groups/DomainGroupsPage';
 import { RULES_WHAT, RulesPage } from './pages/rules/RulesPage';
 import { UPLOADS_WHAT, UploadsPage } from './pages/uploads/UploadsPage';
 import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
 import { DictGridPage, GRID_WHAT } from './pages/dict-grid/DictGridPage';
+import { DatatypesPage, TYPES_WHAT } from './pages/datatypes/DatatypesPage';
 import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
@@ -108,6 +110,13 @@ function screenElement(s: Screen): ReactNode {
         <CandidatesPage />
       </RequirePerm>
     );
+  // 도메인 그룹 · 분류(SC-17) — 메뉴 · 경로 dict.view(역할 전원), 그룹 관리 dict.group · 분류 신청 dict.request는 화면이
+  if (s.path === '/domain-groups')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={DG_WHAT}>
+        <DomainGroupsPage />
+      </RequirePerm>
+    );
   // 검수 기준(SC-43) — 메뉴 · 경로 dict.view(역할 전원), 고치기는 화면이 rules.edit로
   if (s.path === '/rules')
     return (
@@ -126,6 +135,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={STD_WHAT}>
         <StdCommonPage />
+      </RequirePerm>
+    );
+  // 데이터 타입 · 축약명(SC-19) — 메뉴 · 경로 dict.view(역할 전원), 고치기는 화면이 type.*로
+  if (s.path === '/datatypes')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={TYPES_WHAT}>
+        <DatatypesPage />
       </RequirePerm>
     );
   return <ScreenPlaceholder screen={s} />;

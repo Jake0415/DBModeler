@@ -1,0 +1,32 @@
+/* 데이터 타입 · 축약명(SC-19) — 목업 datatypes.html <style> 그대로(다른 화면과 섞이지 않게 .dt 안으로) */
+.dt { display:flex; flex-direction:column; flex:1; min-height:0; }
+.dt .dt-main { overflow:auto; }
+.dt tr.off td { color:var(--fg-3); }
+.dt .ab { font:600 14px/20px var(--font-mono); }
+.dt .cnt-n { font-variant-numeric:tabular-nums; }
+.dt .trules { display:flex; flex-direction:column; gap:4px; }
+.dt .trule { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.dt .trule .rng { width:84px; }
+.dt .trule .ty { width:150px; }
+.dt .trule .sep { color:var(--fg-3); font-size:12px; }
+.dt .trule .iconbtn { width:24px; height:24px; }
+.dt .tm-st { font-size:12px; }
+.dt .tm-st.bad { color:var(--danger-deep); }
+.dt .tm-st.wrn { color:var(--ds-amber-900); }
+.dt tr.chg td:first-child { box-shadow:inset 3px 0 0 var(--success); }
+.dt .logl { list-style:none; margin:0; padding:0; }
+.dt .logl li { padding:8px 0; border-bottom:1px solid var(--border); font-size:14px; }
+.dt .logl li:last-child { border-bottom:0; }
+.dt .logl .meta { font-size:12px; color:var(--fg-3); }
+.dt .dlist { display:flex; flex-wrap:wrap; gap:6px; }
+.dt .dlist span { font:500 12px/22px var(--font-mono); padding:0 8px; border-radius:9999px; box-shadow:inset 0 0 0 1px var(--ds-gray-400); }
+.dt .probs { list-style:none; margin:8px 0 0; padding:0; font-size:12px; }
+.dt .probs li { padding:2px 0; }
+.dt .probs .blk { color:var(--danger-deep); } .dt .probs .wrn { color:var(--ds-amber-900); } .dt .probs .okk { color:var(--success); }
+.dt .ren { font:500 12px/20px var(--font-mono); }
+.dt .ren .ar { color:var(--fg-3); padding:0 4px; }
+.dt .phys-grid { display:grid; grid-template-columns:110px 1fr; gap:6px 8px; align-items:center; }
+.dt .set-note, .dt .logl.set-note { max-width:1200px; padding-left:20px; padding-right:20px; }
+.dt .sys-pick { width:240px; }
+.dt .fs { border:0; padding:0; margin:0; min-width:0; }
+.dt .rp-foot { flex-wrap:wrap; }

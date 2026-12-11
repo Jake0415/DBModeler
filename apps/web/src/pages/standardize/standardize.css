@@ -15,6 +15,8 @@
 .sbulk .mline { margin:0 0 0 8px; }
 .sbulk .mi { border:0; background:none; width:100%; font:inherit; cursor:pointer; text-align:left; }
 .sbulk .mi:disabled { color:var(--fg-3); cursor:default; }
+/* 모델 화면의 .grp(model.css — 절대 위치 상자)가 요약 행에 걸리지 않게 되돌린다 */
+#ap-sum tr.grp { position:static; border:0; border-radius:0; padding:0; }
 #ap-sum tr.grp td { background:var(--surface-2); }
 .sd-more { width:200px; top:auto; bottom:36px; }
 #mo-apply .modal { width:620px; }

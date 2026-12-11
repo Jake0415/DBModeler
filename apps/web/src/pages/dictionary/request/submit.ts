@@ -4,11 +4,11 @@
  */
 import { ROLE_NAME, type Role } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
-import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError } from '@neodb/domain';
+import { APPR_REASON_MAX, APPR_REASON_MIN, type ApiError } from '@neodb/domain';
 import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
 import { actorRefused } from '../../../session/actor';
-import { orderRows, type Basket, type BasketRow } from './basket';
+import { BASKET_KIND_NAME, orderRows, type Basket, type BasketRow } from './basket';
 import { afterOf } from './values';
 
 /** 사유 — 앞뒤 공백 제외 1 ~ 1,000자. 통과면 null */
@@ -24,7 +24,7 @@ export function checkReason(s: string): string | null {
 export function requestTitle(rows: readonly BasketRow[]): string {
   const L = orderRows(rows);
   if (!L.length) return '';
-  const kinds = [...new Set(L.map((r) => DICT_KIND_NAME[r.kind]))].join('·');
+  const kinds = [...new Set(L.map((r) => BASKET_KIND_NAME[r.kind]))].join('·');
   const act = L.every((r) => r.op === 'change') ? '변경' : L.every((r) => r.op === 'add') ? '등록' : '등록 · 변경';
   return `${kinds} ${L[0]!.name}${L.length > 1 ? ` 외 ${L.length - 1}건` : ''} ${act}`;
 }
@@ -48,11 +48,21 @@ export const FIELD_KEY: Readonly<Record<string, string>> = {
   '보안 속성': 'security',
 };
 
+/**
+ * 도메인분류 항목 — 계약 ApprovalClassItem 그대로: 항목 키 없이 id · ver, 사용 중지는 사유.
+ * 서버는 받지만 OpenAPI의 ApprovalCreate.items 형에는 아직 없어 형만 바꿔 넣는다.
+ */
+function classItem(r: BasketRow): DictRequestItem {
+  const ref = r.op === 'add' ? {} : { id: r.id, ver: r.ver };
+  return { kind: 'class', op: r.op, ...ref, name: r.name, ...(r.op === 'retire' ? { why: (r.why ?? '').trim() } : { after: afterOf(r) }) } as unknown as DictRequestItem;
+}
+
 /** 신청 본문(계약 ApprovalCreate) — 의존 순서, 변경은 바뀐 칸만, 약어 중복 사유는 새 단어에 */
 /** dupKeys = 약어 중복 사유를 실을 행(비슷한 약어 경고가 있는 행 — F-374). 없으면 새 단어 모두 */
 export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: string, basket: string, dupKeys?: ReadonlySet<string>): ApprovalCreate {
   const dup = dupWhy.trim();
   const items = orderRows(rows).map((r): DictRequestItem => {
+    if (r.kind === 'class') return classItem(r);
     const o: DictRequestItem = { key: r.key, kind: r.kind, op: r.op, name: r.name };
     if (r.op !== 'add') {
       if (r.id !== undefined) o.itemId = r.id;
@@ -111,27 +121,42 @@ const STALE_TEXT = '신청하지 않았습니다. 그사이 사전 항목이 바
 const GAP_TEXT = '신청하지 않았습니다. 다른 DA가 없어 결재가 멈춥니다. 기관 담당자에게 DA 지정을 요청하세요';
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const detailItems = (e: ApiError): string[] => (isRec(e.detail) && Array.isArray(e.detail.items) ? e.detail.items.filter((x): x is string => typeof x === 'string') : []);
+/**
+ * 실패한 항목 [행 키, 이유] — 사전 항목은 key, 도메인분류는 요청 items의 순번(계약에 key가 없다 — 요청 순서 = orderRows).
+ * 409 = key 글자 · 순번 숫자, 400 = { key 또는 index, problems }
+ */
+function failedItems(e: ApiError, rows: readonly BasketRow[]): Array<[string, string?]> {
+  if (!isRec(e.detail) || !Array.isArray(e.detail.items)) return [];
+  const sent = orderRows(rows);
+  return e.detail.items.flatMap((x: unknown): Array<[string, string?]> => {
+    const at = isRec(x) ? (x.key ?? x.index) : x;
+    const key = typeof at === 'number' ? sent[at]?.key : at;
+    if (typeof key !== 'string') return [];
+    const ps: unknown[] = isRec(x) && Array.isArray(x.problems) ? x.problems : [];
+    const p = ps.find((y) => isRec(y) && y.lvl !== 'warn' && typeof y.msg === 'string') as { msg: string } | undefined;
+    return [p ? [key, p.msg] : [key]];
+  });
+}
 const cause = (msg: string) => {
   const p = msg.split(/\.\s+/);
   return p.length >= 3 ? p[1]! : msg;
 };
 
 export function submitFailure(status: number, e: ApiError, rows: readonly BasketRow[]): SubmitFailure {
-  const marksOf = (keys: string[], m: string) => Object.fromEntries(keys.filter((k) => rows.some((r) => r.key === k)).map((k) => [k, m]));
+  const failed = failedItems(e, rows).filter(([k]) => rows.some((r) => r.key === k));
+  const marksOf = (m: string, own = false) => Object.fromEntries(failed.map(([k, msg]) => [k, (own && msg) || m]));
   if (status === 0 || status >= 500) return { text: failureText('신청', e), marks: {}, retry: true };
   if (status === 401) return { text: '', marks: {}, retry: false, auth: true };
   // 업무 409(중복 · 낡은 리비전 · 상태)보다 앞에서
   if (actorRefused({ status, error: e })) return { text: '', marks: {}, retry: false, quiet: true };
   if (status === 403) return { text: requestDenyText(), marks: {}, retry: false };
   if (status === 409 && e.code === 'CONFLICT_DUPLICATE') {
-    const keys = detailItems(e);
-    if (!keys.length) return { text: e.message, marks: {}, retry: false, ...(e.field ? { field: e.field } : {}) };
-    const names = rows.filter((r) => keys.includes(r.key)).map((r) => r.name);
-    return { text: `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, marks: marksOf(keys, MARK_DUP), retry: false };
+    if (!failed.length) return { text: e.message, marks: {}, retry: false, ...(e.field ? { field: e.field } : {}) };
+    const names = rows.filter((r) => failed.some(([k]) => k === r.key)).map((r) => r.name);
+    return { text: `다른 신청이 먼저 들어왔습니다 — ${names.join(', ')}. 그 항목을 바구니에서 빼고 다시 신청하세요`, marks: marksOf(MARK_DUP), retry: false };
   }
-  if (status === 409 && e.code === 'CONFLICT_STALE_REVISION') return { text: STALE_TEXT, marks: marksOf(detailItems(e), MARK_STALE), retry: false };
+  if (status === 409 && e.code === 'CONFLICT_STALE_REVISION') return { text: STALE_TEXT, marks: marksOf(MARK_STALE), retry: false };
   if (status === 409 && e.code === 'CONFLICT_STATE') return { text: GAP_TEXT, marks: {}, retry: false };
-  if (status === 400) return { text: e.message, marks: marksOf(detailItems(e), cause(e.message)), retry: false, ...(e.field ? { field: e.field } : {}) };
+  if (status === 400) return { text: e.message, marks: marksOf(cause(e.message), true), retry: false, ...(e.field ? { field: e.field } : {}) };
   return { text: failureText('신청', e), marks: {}, retry: false };
 }

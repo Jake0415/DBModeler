@@ -369,3 +369,12 @@ export interface DictBatchDocSub {
  */
 export const dictBatchDocTitle = (kind: DictBatchKind, n: number, file: string, items: number = n): string =>
   `엑셀 일괄 — ${DICT_BATCH_KIND_NAME[kind]} ${n}건${items !== n ? `(항목 ${items})` : ''} (${file})`;
+
+/* ---------- 왕복 확인(T-P3-117 · 07 E4 · 목업 5단계 ?verify) ---------- */
+
+/** 응답에 싣는 다른 행의 상한 — 수(diff)는 전부 센다 */
+export const DICT_BATCH_VERIFY_ROWS_MAX = 200;
+export interface DictBatchVerifyField { field: DictRowField; label: string; /** 반영본(올린 값) */ file: string; /** 지금 사전 값 */ cur: string }
+export interface DictBatchVerifyDiff { n: number; r: number | null; itemId: string | null; name: string; fields: DictBatchVerifyField[]; /** 화면 문구 ‘반영본과 다름 — …’ */ why: string }
+/** total = 반영된 행 수 · diff = 지금 사전과 다른 행 수(0이면 왕복 완료) · rows = 다른 행 */
+export interface DictBatchVerify { total: number; diff: number; rows: DictBatchVerifyDiff[] }

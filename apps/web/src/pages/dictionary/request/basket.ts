@@ -3,17 +3,21 @@
  * 담은 것이 그대로 결재 문서가 된다. 순서는 rules basketOrder(목업 orderItems — 단어 → 도메인 → 용어 → 코드, 그다음 변경 · 미사용 · 삭제).
  */
 import type { DictBasketItem, DictItemOp, DictKind } from '@neodb/domain';
-import { DICT_KINDS, DICT_ITEM_OPS } from '@neodb/domain';
+import { DICT_KIND_NAME, DICT_KINDS, DICT_ITEM_OPS } from '@neodb/domain';
 import { basketOrder } from '@neodb/rules';
 import type { CandMark } from './candLink';
 
 /** 바뀐 칸 — 목업 chg[칸 이름] = [지금, 바꿀 값] */
 export type FieldChange = readonly [string, string];
 
+/** 바구니 줄의 종류 — 사전 항목 + 도메인분류(도메인 그룹 · 분류 화면 SC-17이 담는다. 추가 vals = fw · gid · group · desc, 변경 chg = 분류명 · 연결 형식단어 · 도메인그룹 · 설명) */
+export type BasketKind = DictKind | 'class';
+export const BASKET_KIND_NAME: Readonly<Record<BasketKind, string>> = { ...DICT_KIND_NAME, class: '도메인분류' };
+
 /** 바구니 한 줄 — DictBasketItem(판정 칸) + 화면이 들고 있는 신청 값 */
 export interface BasketRow {
   key: string;
-  kind: DictKind;
+  kind: BasketKind;
   op: DictItemOp;
   /** 변경 · 미사용 · 삭제: 대상 항목 ID · 읽을 때 버전 */
   id?: string;
@@ -75,7 +79,7 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 function rowOf(v: unknown): BasketRow | null {
   if (!isRec(v) || typeof v.key !== 'string' || typeof v.name !== 'string') return null;
-  if (!(DICT_KINDS as readonly unknown[]).includes(v.kind) || !(DICT_ITEM_OPS as readonly unknown[]).includes(v.op)) return null;
+  if ((v.kind !== 'class' && !(DICT_KINDS as readonly unknown[]).includes(v.kind)) || !(DICT_ITEM_OPS as readonly unknown[]).includes(v.op)) return null;
   return v as unknown as BasketRow;
 }
 
@@ -106,8 +110,8 @@ export function writeBasket(storage: Storage, uid: string, b: Basket, now: Date)
 
 export const newRowKey = () => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** 같은 항목 — 같은 id, 신규끼리는 같은 종류 + 이름(목업 addToBasket) */
-const sameRow = (a: BasketRow, b: BasketRow) => (a.id ? a.id === b.id : !b.id && a.kind === b.kind && a.name === b.name);
+/** 같은 항목 — 같은 id(도메인분류와 사전 항목은 id 체계가 따로다), 신규끼리는 같은 종류 + 이름(목업 addToBasket) */
+const sameRow = (a: BasketRow, b: BasketRow) => (a.kind === 'class') === (b.kind === 'class') && (a.id ? a.id === b.id : !b.id && a.kind === b.kind && a.name === b.name);
 
 /**
  * 도메인그룹 id(vals.gid — after.groupId)를 새 변경(src)에 맞춘다 — src가 도메인그룹을 바꾸면 src의 gid로(없으면 이전 id를 버린다),
@@ -167,7 +171,7 @@ export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket
 
 export const removeRow = (b: Basket, key: string): Basket => ({ ...b, items: b.items.filter((x) => x.key !== key) });
 
-const toItem = (r: BasketRow): DictBasketItem => {
+const toItem = (r: BasketRow & { kind: DictKind }): DictBasketItem => {
   const o: DictBasketItem = { key: r.key, kind: r.kind, op: r.op, name: r.name };
   if (r.id !== undefined) o.id = r.id;
   if (r.ver !== undefined) o.ver = r.ver;
@@ -177,13 +181,16 @@ const toItem = (r: BasketRow): DictBasketItem => {
   return o;
 };
 
-/** 의존 순서 — rules basketOrder로 정렬하고 dep를 채운다. 화면 칸(vals · chg · why …)은 그대로 */
+/** 의존 순서 — rules basketOrder로 정렬하고 dep를 채운다. 화면 칸(vals · chg · why …)은 그대로. 새 도메인분류는 새 단어 다음 · 도메인 앞(목업 orderItems) */
 export function orderRows(rows: readonly BasketRow[]): BasketRow[] {
   const byKey = new Map(rows.map((r) => [r.key, r]));
-  return basketOrder(rows.map(toItem)).map((o) => {
+  const out = basketOrder(rows.filter((r): r is BasketRow & { kind: DictKind } => r.kind !== 'class').map(toItem)).map((o) => {
     const { dep: _old, ...r } = byKey.get(o.key)!;
     return o.dep ? { ...r, dep: o.dep } : r;
   });
+  if (out.length === rows.length) return out;
+  const adds = out.filter((r) => r.op === 'add');
+  return [...adds.filter((r) => r.kind === 'word'), ...rows.filter((r) => r.kind === 'class' && r.op === 'add'), ...adds.filter((r) => r.kind !== 'word'), ...rows.filter((r) => r.op !== 'add')];
 }
 
 /** 신청을 막는 이유(목업 queueBlock) — 없으면 null. 규칙 검사(checkItem)는 포트(check.ts — D-036) */

@@ -29,6 +29,7 @@ export * from './snapshot-hash.js';
 export * from './checkpoint-restore.js';
 export * from './work-state.js';
 export * from './model-rules.js';
+export * from './dict-code.js';
 export * from './std-judge.js';
 export * from './judge-sig.js';
 export * from './std-align.js';

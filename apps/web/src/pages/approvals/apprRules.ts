@@ -524,10 +524,12 @@ export const docChangedText = (id: string) => `${id} 문서가 바뀌어 처리�
 
 /* ---------- 바뀐 칸 한글 이름(F-820 — 목업 approvals.html 441줄 it.chg의 칸 이름) ---------- */
 
-const NAME_LABEL: Readonly<Record<string, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
+const NAME_LABEL: Readonly<Record<string, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명', class: '분류명' };
 /** 신청 after 칸 → 목업 칸 이름(사전 신청 화면 EDIT_FIELDS — app.js 1100줄, dictionary/request values.ts fieldAfter의 역) */
 const FIELD_LABEL: Readonly<Record<string, string>> = {
   abbr: '영문약어명',
+  fw: '연결 형식단어',
+  groupId: '도메인그룹',
   eng: '영문명',
   description: '설명',
   synonyms: '이음동의어',
@@ -553,8 +555,8 @@ const fv = (v: unknown): string => {
 const physText = (a: Record<string, unknown>) => (a.dataType == null && a.length == null ? '' : a.length == null ? fv(a.dataType) : `${fv(a.dataType)}(${fv(a.length)}${a.scale == null ? '' : `,${fv(a.scale)}`})`);
 const secText = (a: Record<string, unknown>) => (!('personal' in a) ? '' : !a.personal ? '없음' : !a.encrypted ? '개인정보' : /단방향/.test(fv(a.encryptMethod)) ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)');
 
-/** 변경 항목의 바뀐 칸(칸 이름 · 지금 값 · 바꿀 값) — 물리 타입 · 보안 속성은 한 칸으로 묶는다. 모르는 칸은 키 그대로 */
-export function changedFields(it: Pick<ApprovalDetail['items'][number], 'op' | 'kind' | 'before' | 'after'>): Array<{ label: string; before: string; after: string }> {
+/** 변경 항목의 바뀐 칸(칸 이름 · 지금 값 · 바꿀 값) — 물리 타입 · 보안 속성은 한 칸으로 묶는다. 모르는 칸은 키 그대로. groupName = 도메인 그룹 id → 이름(없으면 id 그대로) */
+export function changedFields(it: Pick<ApprovalDetail['items'][number], 'op' | 'kind' | 'before' | 'after'>, groupName?: (id: string) => string): Array<{ label: string; before: string; after: string }> {
   if (it.op !== 'change' || !it.before || !it.after) return [];
   const b = it.before as Record<string, unknown>;
   const a = it.after as Record<string, unknown>;
@@ -571,7 +573,8 @@ export function changedFields(it: Pick<ApprovalDetail['items'][number], 'op' | '
     } else if (SEC.includes(k)) {
       if (!sec) put('보안 속성', secText(b), secText(a));
       sec = true;
-    } else put(k === 'name' ? (NAME_LABEL[it.kind] ?? '이름') : (FIELD_LABEL[k] ?? k), fv(b[k]), fv(a[k]));
+    } else if (k === 'groupId' && groupName) put(FIELD_LABEL.groupId!, b[k] ? groupName(fv(b[k])) : '', a[k] ? groupName(fv(a[k])) : '');
+    else put(k === 'name' ? (NAME_LABEL[it.kind] ?? '이름') : (FIELD_LABEL[k] ?? k), fv(b[k]), fv(a[k]));
   }
   return out;
 }
