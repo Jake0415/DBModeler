@@ -40,17 +40,24 @@ export interface MapDraft {
   rev: number;
   saved: TypeMap;
   work: TypeMap;
+  /** 나와 다른 사람이 서로 다르게 바꾼 칸(축약명) — 값을 고를 때까지 저장하지 않는다 */
+  both: string[];
 }
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 const copy = (m: TypeMap): TypeMap => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.map((r) => ({ ...r }))]));
-export const newDraft = (m: { code: string; rev: number; rules: TypeMap }): MapDraft => ({ code: m.code, rev: m.rev, saved: copy(m.rules), work: copy(m.rules) });
+export const newDraft = (m: { code: string; rev: number; rules: TypeMap }): MapDraft => ({ code: m.code, rev: m.rev, saved: copy(m.rules), work: copy(m.rules), both: [] });
 export const changedAbs = (d: MapDraft): string[] => [...new Set([...Object.keys(d.saved), ...Object.keys(d.work)])].filter((ab) => !same(d.saved[ab], d.work[ab]));
 /** 서버 값이 바뀌었을 때 — 내가 고친 칸만 남기고 나머지는 새 값으로(안 고친 칸까지 옛 값으로 덮어쓰지 않게) */
 export function rebase(d: MapDraft, m: { code: string; rev: number; rules: TypeMap }): MapDraft {
   const next = newDraft(m);
-  for (const ab of changedAbs(d)) next.work[ab] = (d.work[ab] ?? []).map((r) => ({ ...r }));
+  for (const ab of changedAbs(d)) {
+    next.work[ab] = (d.work[ab] ?? []).map((r) => ({ ...r }));
+    if (!same(next.work[ab], next.saved[ab]) && (d.both.includes(ab) || !same(d.saved[ab], next.saved[ab]))) next.both.push(ab);
+  }
   return next;
 }
+/** 양쪽이 바꾼 칸 — 저장된 값(mine = false) 또는 내 값을 쓴다 */
+export const choose = (d: MapDraft, ab: string, mine: boolean): MapDraft => ({ ...d, work: mine ? d.work : { ...d.work, [ab]: d.saved[ab] ?? [] }, both: d.both.filter((x) => x !== ab) });
 export const setRules = (d: MapDraft, ab: string, rules: TypeRule[]): MapDraft => ({ ...d, work: { ...d.work, [ab]: rules } });
 /** 칸 하나 — 물리 타입 글 · 시작(비우면 NaN — 검사에 걸린다) · 끝(비우면 끝없음) */
 export function editRule(rules: readonly TypeRule[], i: number, k: keyof TypeRule, v: string): TypeRule[] {

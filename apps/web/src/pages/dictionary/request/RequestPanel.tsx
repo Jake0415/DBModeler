@@ -845,11 +845,13 @@ function PanelBody(props: PanelProps) {
     const g = gc.groups.find((x) => x.name === gname);
     return g ? gc.classes.filter((c) => c.group === g.id) : [];
   };
-  const dty = useDomainTypes(kind === 'domain');
-  const tspec = typeSpec(dm.type, dty.types, dty.sysName);
+  const dty = useDomainTypes(kind === 'domain', dctx?.types);
+  const tspec = typeSpec(dm.type, dty.all, dty.sysName);
+  /** 불러온 항목의 타입이 고를 수 있는 목록에 없으면(사용 중지 등) 그것도 보인다 — 첫 타입을 고른 것처럼 보이지 않게 */
+  const dmOff = dty.types.some((x) => x.ab === dm.type) ? null : (dty.all.find((x) => x.ab === dm.type) ?? { ab: dm.type });
   const dmLen = tspec.lenOn ? dm.len : '';
   const dmSc = tspec.scOn ? dm.scale : '';
-  const dmName = domainName({ ...dm, len: dmLen, scale: dmSc }, dty.types);
+  const dmName = domainName({ ...dm, len: dmLen, scale: dmSc }, dty.all);
   const onForm = () => setDirty(true);
   // 배너의 항목 이름 링크(목업 rq-warn data-goq 683줄) — 그 바구니 줄로 스크롤 · 1.8초 강조 · [고치기](없으면 사유 칸)에 포커스
   const [flash, setFlash] = useState('');
@@ -866,7 +868,7 @@ function PanelBody(props: PanelProps) {
   const dmLive = useMemo(() => {
     if (!check.ready || kind !== 'domain') return null;
     if (dmName === '—') return null;
-    const sys = onlySystem(dty.types.find((x) => x.ab === dm.type));
+    const sys = onlySystem(dty.all.find((x) => x.ab === dm.type));
     return check.check({ key: '_live', kind: 'domain', op: 'add', name: dmName, abbr: '', vals: { group: dm.group }, ...(sys ? { scope: { code: sys, name: dty.sysName(sys) ?? sys } } : {}) }, b.items).filter((p) => p.lvl === 'block');
   }, [check, kind, dm, dmName, dty, b.items]);
   const dmDup = !!dmLive?.some((p) => /사전에 있음|신청 중/.test(p.msg));
@@ -1190,6 +1192,7 @@ function PanelBody(props: PanelProps) {
             <div className="field">
               <label htmlFor="dm-type">논리 타입 *</label>
               <select className="input" id="dm-type" value={dm.type} onChange={(e) => setDm({ ...dm, type: e.target.value })}>
+                {dmOff ? <option value={dmOff.ab}>{'name' in dmOff ? `${typeLabel(dmOff, dty.sysName)}${dmOff.status === '중지' ? ' — 사용 중지' : ''}` : dmOff.ab}</option> : null}
                 {dty.types.map((t) => (
                   <option key={t.ab} value={t.ab}>
                     {typeLabel(t, dty.sysName)}
@@ -1265,7 +1268,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: dmLen, scale: dmSc }, dty.types, dty.sysName), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow({ ...dm, gid: gc.groups.find((g) => g.name === dm.group)?.id ?? '', len: dmLen, scale: dmSc }, dty.all, dty.sysName), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>

@@ -57,7 +57,14 @@ export function MoveDialog({ t, mode, types, sysName, pins, onClose, onSaved }: 
   const toast = useToast();
   const now = useTypeNow();
   const promo = mode === 'promote';
-  const w = useSend<TypeMoved>(pins, `${mode}/${t.ab}`, promo ? '표준으로 올리지 않았습니다' : '옮기지 않았습니다');
+  const w = useSend<TypeMoved>(pins, `${mode}/${t.ab}`, promo ? '표준으로 올리지 않았습니다' : '옮기지 않았습니다', (o, live) => {
+    if (o.k === 'ok') {
+      const c = o.data.counts;
+      toast(`${t.ab} → ${o.data.type.ab} ${promo ? '표준으로 올렸습니다' : '옮겼습니다'} — 도메인 ${c.domains}개 · 용어 ${c.terms}개 · 속성 ${c.attrs}개를 함께 바꿨고, ${t.ab}는 사용 중지했습니다`, 'success');
+      if (live) onSaved(o.data.type.ab);
+    } else if (o.k === 'conflict') toast(o.text, 'danger');
+    else if (live) setRev(now(t.ab)?.rev ?? rev);
+  });
   const body = w.sent?.body as TypeMoveBody | undefined;
   const [rev, setRev] = useState(t.rev);
   const [to, setTo] = useState(body?.to ?? '');
@@ -75,16 +82,10 @@ export function MoveDialog({ t, mode, types, sysName, pins, onClose, onSaved }: 
 
   const go = async () => {
     if (!w.sent && probs[0]) return toast(`진행하지 않았습니다 — ${probs[0].text}`, 'danger');
-    const o = await w.send(
+    await w.send(
       () => ({ body: { to, why: why.trim() }, rev }),
       (s) => typesPort.move(api, t.ab, mode, s.body as TypeMoveBody, s.rev),
     );
-    if (o.k === 'ok') {
-      const c = o.data.counts;
-      toast(`${t.ab} → ${o.data.type.ab} ${promo ? '표준으로 올렸습니다' : '옮겼습니다'} — 도메인 ${c.domains}개 · 용어 ${c.terms}개 · 속성 ${c.attrs}개를 함께 바꿨고, ${t.ab}는 사용 중지했습니다`, 'success');
-      if (w.mounted.current) onSaved(o.data.type.ab);
-    } else if (o.k === 'conflict') toast(o.text, 'danger');
-    else if (o.k === 'stale') setRev(now(t.ab)?.rev ?? rev);
   };
   return (
     <FormDialog id="mo-move" wide title={promo ? `표준으로 올리기 — ${t.ab}` : `새 축약명으로 옮기기 — ${t.ab}`} focusId="m-ab" onClose={onClose} foot={<Foot id="m-go" label={promo ? '표준으로 올리기' : '옮기기'} busy={w.busy} onClose={onClose} go={go} />}>
@@ -131,7 +132,16 @@ export function StatusDialog({ t, reuse, pins, onClose }: { t: DataType; reuse: 
   const api = useApi();
   const toast = useToast();
   const now = useTypeNow();
-  const w = useSend<TypeSaved>(pins, `${reuse ? 'reuse' : 'stop'}/${t.ab}`, reuse ? '다시 사용하지 않았습니다' : '사용 중지하지 않았습니다');
+  const w = useSend<TypeSaved>(pins, `${reuse ? 'reuse' : 'stop'}/${t.ab}`, reuse ? '다시 사용하지 않았습니다' : '사용 중지하지 않았습니다', (o, live) => {
+    if (o.k === 'stale') return live ? setRev(now(t.ab)?.rev ?? rev) : undefined;
+    if (o.k === 'ok') toast(`${t.ab} ${reuse ? '다시 사용합니다' : '사용 중지했습니다'}`, 'success');
+    else {
+      // 다시 읽어 쓰는 곳이 보이면 그사이 생긴 것(목업 글), 보이지 않으면 열람 범위 밖의 쓰는 곳 — 규칙의 글
+      const u = now(t.ab)?.usage;
+      toast(o.reason === 'in_use' && u && u.domains + u.attrs > 0 ? '그사이 쓰는 곳이 생겨 사용 중지하지 않았습니다' : o.text, 'danger');
+    }
+    if (live) onClose();
+  });
   const [rev, setRev] = useState(t.rev);
   const [why, setWhy] = useState((w.sent?.body as TypeStatusBody | undefined)?.why ?? '');
   const [bad, setBad] = useState(false);
@@ -140,18 +150,10 @@ export function StatusDialog({ t, reuse, pins, onClose }: { t: DataType; reuse: 
       setBad(true);
       return toast('변경 사유를 입력하세요', 'danger');
     }
-    const o = await w.send(
+    await w.send(
       () => ({ body: { status: reuse ? '사용' : '중지', why: why.trim() }, rev }),
       (s) => typesPort.status(api, t.ab, s.body as TypeStatusBody, s.rev),
     );
-    if (o.k === 'stale') return setRev(now(t.ab)?.rev ?? rev);
-    if (o.k === 'ok') toast(`${t.ab} ${reuse ? '다시 사용합니다' : '사용 중지했습니다'}`, 'success');
-    else if (o.k === 'conflict') {
-      // 다시 읽어 쓰는 곳이 보이면 그사이 생긴 것(목업 글), 보이지 않으면 열람 범위 밖의 쓰는 곳 — 규칙의 글
-      const u = now(t.ab)?.usage;
-      toast(o.reason === 'in_use' && u && u.domains + u.attrs > 0 ? '그사이 쓰는 곳이 생겨 사용 중지하지 않았습니다' : o.text, 'danger');
-    } else return;
-    if (w.mounted.current) onClose();
   };
   return (
     <FormDialog id="mo-st" title={reuse ? `다시 사용 — ${t.ab}` : `사용 중지 — ${t.ab}`} focusId="s-why" onClose={onClose} foot={<Foot id="s-go" label="저장" busy={w.busy} onClose={onClose} go={go} />}>
@@ -195,7 +197,12 @@ export function RequestDialog({ pre, systems, types, pins, back, onClose, onSent
   const nav = useNavigate();
   const actor = meToActor(me);
   const ctx = rulesCtxFor(actor, today);
-  const w = useSend<TypeRequest>(pins, 'request', '보내지 않았습니다');
+  const w = useSend<TypeRequest>(pins, 'request', '보내지 않았습니다', (o, live) => {
+    if (o.k === 'ok') {
+      toast(`${o.data.id} 요청을 보냈습니다 — 등록되면 알림으로 알려 드립니다`, 'success', back ? [{ label: '모델로 돌아가기', fn: () => void nav(back) }] : undefined);
+      if (live) onSent();
+    } else if (o.k === 'conflict') toast(o.text, 'danger');
+  });
   const mine = systems.filter((s) => typeRequestDenyCode(ctx, actor, s.code) === null);
   const [f, setF] = useState<TypeRequestBody>(
     () =>
@@ -213,14 +220,10 @@ export function RequestDialog({ pre, systems, types, pins, back, onClose, onSent
   const hit = map && sys && map.systemCode === sys.code ? typeRequestWarning(f.phys, { ...sys, rules: map.rules }, sys.name, types.map(logicalOf)) : '';
   const go = async () => {
     if (!w.sent && probs[0]) return toast(`보내지 않았습니다 — ${probs[0]}`, 'danger');
-    const o = await w.send(
+    await w.send(
       () => ({ body: { system: f.system, phys: f.phys.trim(), where: f.where.trim(), why: f.why.trim() }, rev: 0 }),
       (s) => typesPort.request(api, s.body as TypeRequestBody, s.key),
     );
-    if (o.k === 'ok') {
-      toast(`${o.data.id} 요청을 보냈습니다 — 등록되면 알림으로 알려 드립니다`, 'success', back ? [{ label: '모델로 돌아가기', fn: () => void nav(back) }] : undefined);
-      if (w.mounted.current) onSent();
-    } else if (o.k === 'conflict') toast(o.text, 'danger');
   };
   return (
     <FormDialog id="mo-req" title="타입 추가 요청" focusId={pre.phys ? 'r-why' : 'r-phys'} backTo="#b-req" onClose={onClose} foot={<Foot id="r-go" icon label="요청 보내기" busy={w.busy} onClose={onClose} go={go} />}>
@@ -255,7 +258,16 @@ export function RequestDialog({ pre, systems, types, pins, back, onClose, onSent
 export function RejectDialog({ r, pins, onClose }: { r: TypeRequest; pins: Pins; onClose: () => void }) {
   const api = useApi();
   const toast = useToast();
-  const w = useSend<TypeRequest>(pins, `reject/${r.id}`, '거절하지 않았습니다');
+  const w = useSend<TypeRequest>(pins, `reject/${r.id}`, '거절하지 않았습니다', (o, live) => {
+    if (o.k === 'stale') return live ? void reread() : undefined;
+    if (o.k === 'ok') toast(`${r.id}를 거절했습니다 — 요청자에게 알렸습니다`, 'info');
+    else toast(o.text, 'danger');
+    if (live) onClose();
+  });
+  const reread = async () => {
+    const l = await typesPort.requests(api);
+    if (l.ok) setRev(l.data.items.find((x) => x.id === r.id)?.rev ?? rev);
+  };
   const [rev, setRev] = useState(r.rev);
   const [why, setWhy] = useState((w.sent?.body as { why: string } | undefined)?.why ?? '');
   const [bad, setBad] = useState(false);
@@ -264,20 +276,10 @@ export function RejectDialog({ r, pins, onClose }: { r: TypeRequest; pins: Pins;
       setBad(true);
       return toast('거절 사유를 입력하세요', 'danger');
     }
-    const o = await w.send(
+    await w.send(
       () => ({ body: { why: why.trim() }, rev }),
       (s) => typesPort.reject(api, r.id, s.body as { why: string }, s.rev),
     );
-    if (o.k === 'ok') toast(`${r.id}를 거절했습니다 — 요청자에게 알렸습니다`, 'info');
-    else if (o.k === 'conflict') toast(o.text, 'danger');
-    else {
-      if (o.k === 'stale') {
-        const l = await typesPort.requests(api);
-        if (l.ok) setRev(l.data.items.find((x) => x.id === r.id)?.rev ?? rev);
-      }
-      return;
-    }
-    if (w.mounted.current) onClose();
   };
   return (
     <FormDialog id="mo-rej" title="요청 거절" focusId="j-why" onClose={onClose} foot={<Foot id="j-go" danger label="요청 거절" busy={w.busy} onClose={onClose} go={go} />}>

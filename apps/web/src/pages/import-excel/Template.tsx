@@ -1,16 +1,22 @@
 /**
  * [양식 내려받기 (.xlsx)] — 목업 import-excel.html 60 ~ 63 · 162 ~ 190 · 224 ~ 231줄(BH-import-excel-005).
- * 파일은 화면이 만들고(‘테이블 설계’ · ‘작성가이드’ 두 시트), 내려받은 뒤 감사 사건 import.template_download를 한 번 보낸다(F-1135) — 감사 실패(횟수 제한 · 통신)는 내려받기를 막지 않는다.
+ * 파일은 화면이 만든다(‘테이블 설계’ · ‘작성가이드’ 두 시트). 감사 사건 import.template_download가 저장된 뒤에만 내보내고(F-1135 — 인쇄 · ERD 내보내기와 같은 차례), 실패하면 알리고 [다시 시도].
  */
+import { useEffect, useRef } from 'react';
 import type { System } from '@neodb/api-client';
 import { DEFAULT_LOGICAL_TYPES, importTemplateFileName } from '@neodb/domain';
 import { defaultTypeRules } from '@neodb/rules';
 import { useApi } from '../../context';
+import { actorRefused } from '../../session/actor';
+import { identityEpochNow } from '../../session/sessionIdentity';
 import { useToast } from '../../shell/Toast';
 import { dbmsText } from '../datatypes/typeRules';
+import { ListError, failText } from '../dictionary/fail';
+import { useAuthExit } from '../dictionary/publication';
 import { saveBook, type XlsxSheet } from '../model-confirm/xlsxLite';
 import { useTypeMap } from '../system/useCatalog';
 
+const FAILED = '양식을 내려받지 못했습니다';
 const HEAD = ['테이블 물리명', '테이블 논리명', '테이블 설명', '컬럼 물리명', '컬럼 논리명', '컬럼 타입', '길이', '소수점 자리수', 'PK', '필수', '기본값', '컬럼 설명', '참조 테이블', '참조 컬럼'];
 export type SampleTypes = Record<'V' | 'N' | 'T' | 'C', string>;
 
@@ -73,14 +79,45 @@ export function TemplateButton({ system }: { system: System }) {
   };
   const t: SampleTypes = { V: of('V'), N: of('N'), T: of('T'), C: of('C') };
   const db = dbmsText(system);
-  const down = () => {
-    saveBook(importTemplateFileName(system.code), templateSheets(db, t));
-    toast('양식을 내려받았습니다 — ‘테이블 설계’ 시트에 한 행씩 쓰세요', 'success');
-    void api.call('auditClientEvent', { body: { event: 'import.template_download', system: system.code } }).catch(() => undefined);
+  const exit = useAuthExit();
+  const busy = useRef(false);
+  /** 화면을 떠났거나 다른 시스템으로 바뀜 — 늦게 온 답으로 파일을 내보내지 않는다 */
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
+  const down = async () => {
+    if (busy.current || gone.current) return;
+    busy.current = true;
+    const epoch = identityEpochNow();
+    const left = () => gone.current || epoch !== identityEpochNow();
+    const fail = (text: string) => toast(text, 'danger', [{ label: '다시 시도', fn: () => void latest.current() }]);
+    try {
+      const sheets = templateSheets(db, t);
+      const r = await api.call('auditClientEvent', { body: { event: 'import.template_download', system: system.code } });
+      if (left()) return;
+      if (!r.ok) {
+        if (exit(r) || actorRefused(r)) return;
+        return r.status === 403 ? toast(r.error.message, 'danger') : fail(failText(new ListError(r.status, r.error), FAILED));
+      }
+      saveBook(importTemplateFileName(system.code), sheets);
+      toast('양식을 내려받았습니다 — ‘테이블 설계’ 시트에 한 행씩 쓰세요', 'success');
+    } catch {
+      if (!left()) fail(FAILED);
+    } finally {
+      busy.current = false;
+    }
   };
+  const latest = useRef(down);
+  useEffect(() => {
+    latest.current = down;
+  });
   return (
     <div className="flex u-gap-8 u-mt-8">
-      <button type="button" className="btn" id="xi-tpl" disabled={map.isLoading} onClick={down}>
+      <button type="button" className="btn" id="xi-tpl" disabled={map.isLoading} onClick={() => void down()}>
         양식 내려받기 (.xlsx)
       </button>
       <span className="caption muted" id="xi-tpl-note">

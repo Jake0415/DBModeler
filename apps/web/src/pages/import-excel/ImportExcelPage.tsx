@@ -675,7 +675,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                 <p className="caption muted u-lh-20">
                   관계는 <b>참조 테이블 · 참조 컬럼</b>으로 적습니다(부모 PK 전체). 관계명은 가져온 뒤 ERD에서 입력합니다. 인덱스는 엑셀로 받지 않습니다.
                 </p>
-                <TemplateButton system={system} />
+                <TemplateButton key={system.code} system={system} />
               </div>
               {edit.state === 'hidden' ? null : (
                 <div className="xi-card">

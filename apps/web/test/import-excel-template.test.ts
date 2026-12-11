@@ -9,7 +9,8 @@ import { renderApp, type Responder } from './render';
 
 const saved: Array<{ name: string; blob: Blob }> = [];
 let audits: unknown[] = [];
-function setup(id = 'tmod', audit: () => { status: number; body?: unknown } = () => ({ status: 204 })) {
+type Audit = { status: number; body?: unknown };
+function setup(id = 'tmod', audit: () => Audit | Promise<Audit> =() => ({ status: 204 })) {
   const cat = fakeCatalog(meOf(id), [sys({ code: 'ERP', name: '통합ERP' })]);
   cat.maps.ERP = typeMap('ERP', { rules: { V: [{ lo: 1, hi: null, t: 'NVARCHAR2(n)' }], N: [{ lo: 1, hi: 38, t: 'NUMBER(p,s)' }], T: [{ lo: 0, hi: 0, t: 'DATE' }] } });
   const imp = fakeImports(cat.responder);
@@ -55,12 +56,38 @@ describe('양식 내려받기', () => {
     expect(audits).toEqual([{ event: 'import.template_download', system: 'ERP' }]);
     expect(document.querySelector('#toasts')!.textContent).toContain('양식을 내려받았습니다 — ‘테이블 설계’ 시트에 한 행씩 쓰세요');
   });
-  it('조회만 하는 사람도 내려받고, 감사가 실패해도 파일은 받는다', async () => {
-    setup('tview', () => ({ status: 429, body: { code: 'RATE_LIMITED', message: 'x' } }));
+  it('감사가 저장된 뒤에만 파일이 나간다 — 실패하면 알리고 [다시 시도]로 받는다(조회만 하는 사람도)', async () => {
+    let n = 0;
+    setup('tview', () => (++n === 1 ? { status: 503, body: { code: 'SERVER_INTERNAL', message: 'x' } } : { status: 204 }));
     const b = await button();
     await waitFor(() => expect(b.hasAttribute('disabled')).toBe(false));
     fireEvent.click(b);
+    const again = await screen.findByRole('button', { name: '다시 시도' });
+    expect(document.querySelector('#toasts')!.textContent).toContain('양식을 내려받지 못했습니다');
+    expect(saved).toHaveLength(0);
+    fireEvent.click(again);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(audits).toHaveLength(2);
+  });
+  it('감사 답을 기다리는 동안은 파일이 없고, 두 번 눌러도 한 번만 보낸다', async () => {
+    let answer!: (x: { status: number }) => void;
+    setup('tmod', () => new Promise((r) => (answer = r)));
+    const b = await button();
+    await waitFor(() => expect(b.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(b);
+    fireEvent.click(b);
+    await waitFor(() => expect(audits).toHaveLength(1));
+    expect(saved).toHaveLength(0);
+    answer({ status: 204 });
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(audits).toHaveLength(1);
+  });
+  it('감사가 거절되면(403) 서버 글을 알리고 파일은 나가지 않는다', async () => {
+    setup('tmod', () => ({ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '담당 시스템 밖이라 할 수 없습니다' } }));
+    const b = await button();
+    await waitFor(() => expect(b.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(b);
+    await waitFor(() => expect(document.querySelector('#toasts')!.textContent).toContain('담당 시스템 밖이라 할 수 없습니다'));
+    expect(saved).toHaveLength(0);
   });
 });

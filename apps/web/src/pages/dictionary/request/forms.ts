@@ -137,6 +137,7 @@ export interface DomainForm {
 export function domainRow(f: DomainForm, types: readonly LogicalType[] = DOMAIN_TYPES, sysName: SysName = noName): FormResult {
   if (!t(f.group)) return { error: '도메인 그룹을 입력하세요', field: 'dm-grp' };
   if (!t(f.cls)) return { error: '도메인분류를 입력하세요', field: 'dm-fw' };
+  if (!types.some((x) => x.ab === f.type)) return { error: '논리 타입을 고르세요', field: 'dm-type' };
   const name = domainName(f, types);
   if (name === '—') return { error: '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수', field: 'dm-len' };
   const sys = onlySystem(types.find((x) => x.ab === f.type));

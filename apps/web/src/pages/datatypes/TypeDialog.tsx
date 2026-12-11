@@ -59,7 +59,26 @@ export function TypeDialog({ t, pre, types, systems, pins, back, onClose, onSave
   const exit = useAuthExit();
   const actor = meToActor(me);
   const ctx = rulesCtxFor(actor, today);
-  const w = useSend<TypeSaved>(pins, t ? `edit/${t.ab}` : `add/${pre.req?.id ?? ''}`, '저장하지 않았습니다');
+  const w = useSend<TypeSaved>(pins, t ? `edit/${t.ab}` : `add/${pre.req?.id ?? ''}`, '저장하지 않았습니다', (o, live) => {
+    if (o.k === 'ok') {
+      const d = o.data.type;
+      const what = t ? `${d.ab} ${d.name} 수정` : `${d.ab} ${d.name} 등록 (${TYPE_KIND_NAME[d.kind]} · ${typeScopeText(d, (c) => d.scopeName ?? sysName(c))})`;
+      const miss = o.data.noMap.length;
+      toast(`${what} — 타입 규칙 v${o.data.ver}${miss ? ` · 매핑 없음 ${miss}곳은 [시스템별 매핑]에서 채우세요` : ''}`, 'success', back ? [{ label: '모델로 돌아가기', fn: () => void nav(back) }] : undefined);
+      if (live) onSaved(d.ab);
+    } else if (o.k === 'conflict') toast(o.text, 'danger');
+    else if (live) void reread();
+  });
+  /** rev 충돌 뒤 — 지금 rev로 다시 확인받는다 */
+  const reread = async () => {
+    setArmed(null);
+    setStale(true);
+    if (t) setRev(qc.getQueryData<TypeList>(typesListKey(identityEpochNow()))?.items.find((x) => x.ab === t.ab)?.rev ?? rev);
+    else if (pre.req) {
+      const r = await typesPort.requests(api);
+      if (r.ok) setRev(r.data.items.find((x) => x.id === pre.req!.id)?.rev ?? rev);
+    }
+  };
   const sysList = typeSystemsOf(systems);
   const old = t ? logicalOf(t) : undefined;
   const [rev, setRev] = useState(t?.rev ?? pre.req?.rev ?? 0);
@@ -124,26 +143,10 @@ export function TypeDialog({ t, pre, types, systems, pins, back, onClose, onSave
       if (bad) return toast(`저장하지 않았습니다 — ${bad.text}`, 'danger');
       if (!ready) return askImpact();
     }
-    const o = await w.send(
+    await w.send(
       () => ({ body: t ? updateBody() : createBody(), rev }),
       (s) => (t ? typesPort.update(api, t.ab, s.body as TypeUpdateBody, s.rev) : typesPort.create(api, s.body as TypeCreateBody, s.key)),
     );
-    if (o.k === 'ok') {
-      const d = o.data.type;
-      const what = t ? `${d.ab} ${d.name} 수정` : `${d.ab} ${d.name} 등록 (${TYPE_KIND_NAME[d.kind]} · ${typeScopeText(d, (c) => d.scopeName ?? sysName(c))})`;
-      const miss = o.data.noMap.length;
-      toast(`${what} — 타입 규칙 v${o.data.ver}${miss ? ` · 매핑 없음 ${miss}곳은 [시스템별 매핑]에서 채우세요` : ''}`, 'success', back ? [{ label: '모델로 돌아가기', fn: () => void nav(back) }] : undefined);
-      if (w.mounted.current) onSaved(d.ab);
-    } else if (o.k === 'conflict') toast(o.text, 'danger');
-    else if (o.k === 'stale') {
-      setArmed(null);
-      setStale(true);
-      if (t) setRev(qc.getQueryData<TypeList>(typesListKey(identityEpochNow()))?.items.find((x) => x.ab === t.ab)?.rev ?? rev);
-      else if (pre.req) {
-        const r = await typesPort.requests(api);
-        if (r.ok) setRev(r.data.items.find((x) => x.id === pre.req!.id)?.rev ?? rev);
-      }
-    }
   };
 
   return (

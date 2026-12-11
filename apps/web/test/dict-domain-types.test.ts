@@ -3,9 +3,10 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultCheckPolicy } from '@neodb/domain';
-import { rulesCheckPort } from '../src/pages/dictionary/request/check';
+import { readBasket, type BasketRow } from '../src/pages/dictionary/request/basket';
 import { BASE_CTX } from '../src/pages/dictionary/request/ctx';
-import { domainName, typeLabel, typeSpec } from '../src/pages/dictionary/request/forms';
+import { writeDrafts } from '../src/pages/dictionary/request/drafts';
+import { domainName, domainRow, typeLabel, typeSpec } from '../src/pages/dictionary/request/forms';
 import { fakeTypes } from './datatypesServer';
 import { fakeDict } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
@@ -20,7 +21,7 @@ async function open(prep: (s: ReturnType<typeof fakeTypes>) => void = () => {}) 
   prep(types);
   const rest = fakeRequest(fakeDict({ responder: types.responder }, [], []).responder);
   // 신청 검사 문맥 — 서버가 아는 타입에 시스템 전용 타입(GE)이 들어 있다
-  const ctx = { ...BASE_CTX, types: [...BASE_CTX.types!, { ab: 'GE', n: '공간 정보', arg: '', active: true, scope: 'ERP' }], dict: [], open: [], policy: defaultCheckPolicy(), sysName: { ERP: '통합ERP' } };
+  const ctx = { ...BASE_CTX, types: [...BASE_CTX.types!, { ab: 'GE', n: '공간 정보', arg: '', active: true, scope: 'ERP' }, { ab: 'OLD', n: '옛 타입', arg: '', active: false, scope: '공통' }], dict: [], open: [], policy: defaultCheckPolicy(), sysName: { ERP: '통합ERP' } };
   const responder: Responder = (url, init) => url.includes('/dictionary/check-context') ? { status: 200, body: ctx } : (/^\/api\/v1\/(types|systems)/.test(new URL(url, 'http://x').pathname) ? types.responder(url, init) : rest.responder(url, init));
   renderApp('/dictionary?all=1&req=domain', responder);
   await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
@@ -40,7 +41,36 @@ describe('도메인 폼 — 논리 타입', () => {
     expect($('#dm-type-h')!.textContent).toBe('통합ERP 전용 타입 — 이 도메인도 그 시스템 전용');
     expect($('#dm-name')!.textContent).toBe('코드GE');
     fireEvent.click($('#add-domain')!);
-    await waitFor(() => expect(`${$('#q-body tr[data-key]')?.textContent} / ${$('#toasts')?.textContent} / ${$('#dm-err')?.textContent}`).toContain('통합ERP 전용'));
+    const row = await waitFor(() => {
+      const trs = document.querySelectorAll('#q-body tr[data-key]');
+      expect(trs).toHaveLength(1);
+      return trs[0]!;
+    });
+    expect(row.querySelector('b')!.textContent).toBe('코드GE');
+    expect(row.querySelector('.caption')!.textContent).toMatch(/ · 통합ERP 전용$/);
+    expect(readBasket(localStorage, 'tmod').items.map((x) => [x.name, x.vals?.dataType, x.scope])).toEqual([['코드GE', 'GE', { code: 'ERP', name: '통합ERP' }]]);
+  });
+  it('[BH-dictionary-150] 사용 중지된 타입이 든 초안을 다시 고치면 사용 중지라고 막는다(타입 목록을 못 읽어도)', async () => {
+    for (const fail of [false, true]) {
+      localStorage.clear();
+      const items: BasketRow[] = [{ key: 'b1', kind: 'domain', op: 'add', name: '코드OLD', abbr: '', vals: { group: '코드', cls: '코드', dataType: 'OLD' } }];
+      writeDrafts(localStorage, 'tmod', [{ id: 'd1', name: '옛 초안', at: '2026-12-01T00:00:00.000Z', items, reason: '' }]);
+      await open((s) => {
+        if (fail) s.queue['GET /api/v1/types'] = Array(5).fill({ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } });
+      });
+      fireEvent.click($('#dr-open')!);
+      fireEvent.click(screen.getByRole('button', { name: '불러오기' }));
+      fireEvent.click(await screen.findByRole('button', { name: /코드OLD.*고치기/ }));
+      const msg = '축약명 OLD(옛 타입)는 사용 중지된 타입입니다';
+      await waitFor(() => expect($('#dm-err')!.textContent).toBe(msg));
+      expect([$('#dm-name')!.textContent, $<HTMLSelectElement>('#dm-type')!.value, $<HTMLInputElement>('#dm-len')!.disabled]).toEqual(['코드OLD', 'OLD', true]);
+      fireEvent.click($('#add-domain')!);
+      await waitFor(() => expect($('#toasts')!.textContent).toContain(msg));
+      expect(document.querySelectorAll('#q-body tr[data-key]')).toHaveLength(0);
+      set('dm-type', 'C');
+      expect(options().join()).not.toContain('OLD');
+      cleanup();
+    }
   });
   it('[BH-dictionary-147] 자동 생성 이름과 이 시스템 · PostgreSQL 기본 물리 타입이 함께 바뀐다', async () => {
     await open();
@@ -61,14 +91,12 @@ describe('도메인 폼 — 논리 타입', () => {
     expect(options()).toContain('문자(고정) · C');
     expect($('#dm-name')!.textContent).toBe('코드C3');
   });
-  it('[BH-dictionary-150] 사용 중지된 타입의 축약명은 막는다', () => {
-    const port = rulesCheckPort({ ...BASE_CTX, dict: [], types: [...BASE_CTX.types!, { ab: 'OLD', n: '옛 타입', arg: '', active: false, scope: '공통' }] });
-    expect(port.check({ key: 'k', kind: 'domain', op: 'add', name: '코드OLD', abbr: '', vals: {} }, []).filter((p) => p.lvl === 'block').map((p) => p.msg)).toContain('축약명 OLD(옛 타입)는 사용 중지된 타입입니다');
-  });
   it('순수 함수 — 넘긴 타입 목록으로', () => {
     const types = [{ ab: 'JS', name: 'JSON', arg: '', kind: 'add', scope: 'ERP', status: '사용' }] as const;
     expect(typeLabel(types[0], () => '통합ERP')).toBe('JSON · JS (추가 · 통합ERP 전용)');
     expect(typeSpec('JS', types, () => '통합ERP')).toMatchObject({ lenOn: false, help: '통합ERP 전용 타입 — 이 도메인도 그 시스템 전용' });
     expect(domainName({ cls: '코드', type: 'JS', len: '', scale: '' }, types)).toBe('코드JS');
+    // 모르는 타입은 길이 탓으로 돌리지 않는다
+    expect(domainRow({ group: '코드', cls: '코드', type: 'QQ', len: '', scale: '', allow: '', sec: '', desc: '' }, types)).toEqual({ error: '논리 타입을 고르세요', field: 'dm-type' });
   });
 });

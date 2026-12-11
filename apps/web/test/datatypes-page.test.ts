@@ -277,6 +277,64 @@ describe('타입 등록 · 수정', () => {
     }
     expect(new Set(s.of('POST', '/api/v1/types').map((x) => x.headers.get('idempotency-key'))).size).toBe(3);
   });
+  it('보내는 중에 창을 닫았다 열어도 같은 보내기를 잇는다 — 다시 보낼 수 없고, 성공하면 다시 연 창이 닫힌다', async () => {
+    const s = await add();
+    fillAdd();
+    click('#t-go');
+    await waitFor(() => expect(text('#t-go')).toBe('확인하고 저장'));
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue['POST /api/v1/types'] = [new Promise((r) => (answer = r))];
+    click('#t-go');
+    await waitFor(() => expect(s.of('POST', '/api/v1/types')).toHaveLength(1));
+    fireEvent.click(within($('#mo-type')!).getByText('취소'));
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled, $<HTMLInputElement>('#t-n')!.closest('fieldset')!.disabled]).toEqual(['새 타입', true, true]);
+    click('#t-go');
+    const z = dt({ ab: 'ZZ', name: '새 타입' });
+    s.st.types.push(z);
+    await act(async () => answer({ status: 201, body: { type: z, ver: 5, noMap: [], remapped: [], request: null } }));
+    await waitFor(() => expect($('#mo-type')).toBeNull());
+    await waitFor(() => expect(text('#pn-detail')).toContain('ZZ · 새 타입'));
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled]).toEqual(['', false]);
+    expect(s.of('POST', '/api/v1/types')).toHaveLength(1);
+  });
+  it('보내는 중에 닫았다 연 창에도 실패가 반영된다 — rev 충돌이면 새 rev로 다시 낸다', async () => {
+    const s = fakeTypes('tda');
+    renderApp('/datatypes?sel=JS', s.responder);
+    await waitFor(() => expect($('#d-stop')).toBeTruthy());
+    click('#d-stop');
+    set('s-why', '안 씀');
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue['POST /api/v1/types/JS/status'] = [new Promise((r) => (answer = r))];
+    click('#s-go');
+    await waitFor(() => expect(s.of('POST', '/api/v1/types/JS/status')).toHaveLength(1));
+    fireEvent.click(within($('#mo-st')!).getByText('취소'));
+    click('#d-stop');
+    expect($<HTMLButtonElement>('#s-go')!.disabled).toBe(true);
+    s.st.types.find((t) => t.ab === 'JS')!.rev = 4;
+    await act(async () => answer({ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { rev: 4 } } }));
+    await waitFor(() => expect($<HTMLButtonElement>('#s-go')!.disabled).toBe(false));
+    expect($<HTMLInputElement>('#s-why')!.value).toBe('안 씀');
+    click('#s-go');
+    await waitFor(() => expect($('#mo-st')).toBeNull());
+    expect(s.of('POST', '/api/v1/types/JS/status').map((x) => x.headers.get('if-match'))).toEqual(['1', '4']);
+  });
+  it('[D-056] 계정이 바뀌면 앞 계정이 열던 주소(req · sys · where)를 다시 읽지 않고 지운다', async () => {
+    const s = fakeTypes('tmod');
+    const v = renderApp(`/datatypes?req=1&sys=ERP&where=${encodeURIComponent('비밀영역 · 비밀엔터티.속성')}&sel=V#types`, s.responder);
+    await waitFor(() => expect($<HTMLInputElement>('#r-where')?.value).toContain('비밀영역'));
+    s.cat.me = meOf('tmodin');
+    act(() => {
+      applyIdentity(v.queryClient, meOf('tmodin'));
+      v.queryClient.setQueryData(ME_QUERY_KEY, meOf('tmodin'));
+    });
+    await waitFor(() => expect(loc()).toBe('/datatypes#types'));
+    await ready();
+    expect([$('#mo-req'), $('#pn-detail')]).toEqual([null, null]);
+    click('#b-req');
+    expect($<HTMLInputElement>('#r-where')!.value).toBe('');
+  });
   it('[D-056] 계정이 바뀌면 열린 창을 버리고, 늦게 온 앞 계정의 응답은 알리지 않는다', async () => {
     const s = fakeTypes('tda');
     const v = renderApp('/datatypes?add=1', s.responder);
@@ -475,6 +533,27 @@ describe('시스템별 매핑', () => {
     await waitFor(() => expect(s.cat.maps.ERP!.rev).toBe(8));
     const sent = s.of('PUT', '/api/v1/systems/ERP/type-map');
     expect([sent[1]!.headers.get('if-match'), sent[1]!.body.rules]).toEqual(['7', { D: [{ lo: null, hi: null, t: 'DATE2' }] }]);
+  });
+  it('rev 충돌에서 양쪽이 바꾼 행은 두 값을 함께 보이고, 고르기 전에는 저장하지 못한다', async () => {
+    const s = await open();
+    set('tm-D-0-t', 'DATE2');
+    set('tm-L-0-t', 'LONG');
+    set('tm-B-0-t', 'RAW');
+    const m = s.cat.maps.ERP!;
+    const one = (t: string) => [{ lo: null, hi: null, t }];
+    s.cat.maps.ERP = { ...m, rev: 7, rules: { ...m.rules, D: one('TIMESTAMP'), L: one('NCLOB'), B: one('RAW') } };
+    click('#tm-save');
+    await waitFor(() => expect(text('#tm-D-both')).toContain('그사이 저장된 값 TIMESTAMP · 내 값 DATE2'));
+    expect(text('#tm-L-both')).toContain('그사이 저장된 값 NCLOB · 내 값 LONG');
+    expect($('#tm-B-both')).toBeNull(); // 둘이 같은 값으로 바꿈
+    expect([$<HTMLButtonElement>('#tm-save')!.disabled, text('#tm-err')]).toEqual([true, '그사이 다른 사람도 바꾼 행이 2개 있습니다 — 값을 골라야 저장됩니다']);
+    fireEvent.click(within($('#tm-D-both')!).getByText('저장된 값 쓰기'));
+    expect($<HTMLInputElement>('#tm-D-0-t')!.value).toBe('TIMESTAMP');
+    fireEvent.click(within($('#tm-L-both')!).getByText('내 값 쓰기'));
+    expect([$('#tm-D-both'), $('#tm-L-both'), text('#tm-err'), text('#tm-save')]).toEqual([null, null, '', '저장 (1)']);
+    click('#tm-save');
+    await waitFor(() => expect(s.cat.maps.ERP!.rev).toBe(8));
+    expect(s.of('PUT', '/api/v1/systems/ERP/type-map')[1]!.body.rules).toEqual({ L: one('LONG') });
   });
   it('결과를 모르는 저장은 고정한 본문으로 다시 보낸다', async () => {
     const s = await open();

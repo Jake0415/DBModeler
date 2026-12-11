@@ -3,14 +3,17 @@
  * 목록을 아직 못 읽었으면 기본 타입(DOMAIN_TYPES)으로 — 신청 때 서버 검사가 다시 막는다.
  */
 import { useMemo } from 'react';
-import { TYPE_SCOPE_COMMON, type LogicalType } from '@neodb/domain';
+import { DEFAULT_LOGICAL_TYPES, TYPE_SCOPE_COMMON, type LogicalType } from '@neodb/domain';
 import { physType, typeFits } from '@neodb/rules';
 import { logicalOf, useCurSystem, useTypes } from '../../datatypes/port';
 import { useTypeMap } from '../../system/useCatalog';
+import type { CheckCtx } from './check';
 import { DOMAIN_TYPES } from './forms';
 
 export interface DomainTypes {
   types: readonly LogicalType[];
+  /** 고를 수 없는 것(사용 중지 · 다른 시스템 전용)까지 — 이미 적힌 타입의 이름 · 규격 풀이용 */
+  all: readonly LogicalType[];
   sysName: (code: string) => string | null;
   /** ‘{시스템}({DBMS})’ — 볼 수 있는 시스템이 없으면 null */
   sysLabel: string | null;
@@ -20,16 +23,23 @@ export interface DomainTypes {
   pg: (ab: string, len: string, scale: string) => string;
 }
 
-export function useDomainTypes(on: boolean): DomainTypes {
+/** known = 신청 검사 문맥의 타입 — 목록을 못 읽었을 때도 사용 중지된 타입을 알아본다 */
+export function useDomainTypes(on: boolean, known?: CheckCtx['types']): DomainTypes {
   const list = useTypes(on).data;
   const { systems, cur } = useCurSystem(on);
   const map = useTypeMap(on ? (cur?.code ?? null) : null).data;
   return useMemo(() => {
-    const all = list?.items.map(logicalOf);
-    const types = !all ? DOMAIN_TYPES : all.filter((t) => (cur ? typeFits(t, cur.code, cur.dbms) : t.status === '사용' && t.scope === TYPE_SCOPE_COMMON));
-    const of = (ab: string) => types.find((t) => t.ab === ab);
+    const read = list?.items.map(logicalOf);
+    const base = read ?? DEFAULT_LOGICAL_TYPES;
+    const more = (known ?? [])
+      .filter((k) => !base.some((t) => t.ab === k.ab))
+      .map((k): LogicalType => ({ ab: k.ab, name: k.n, arg: k.arg as LogicalType['arg'], kind: 'add', scope: k.scope ?? TYPE_SCOPE_COMMON, status: k.active === false ? '중지' : '사용' }));
+    const all = [...base, ...more];
+    const types = !read ? DOMAIN_TYPES : read.filter((t) => (cur ? typeFits(t, cur.code, cur.dbms) : t.status === '사용' && t.scope === TYPE_SCOPE_COMMON));
+    const of = (ab: string) => all.find((t) => t.ab === ab);
     return {
       types,
+      all,
       sysName: (c) => systems.find((s) => s.code === c)?.name ?? list?.items.find((t) => t.scope === c)?.scopeName ?? null,
       sysLabel: cur ? `${cur.name}(${cur.dbms})` : null,
       phys: (ab, len, scale) => {
@@ -43,5 +53,5 @@ export function useDomainTypes(on: boolean): DomainTypes {
         return (t && physType(t, len, scale, 'PostgreSQL').type) || '—';
       },
     };
-  }, [list, systems, cur, map]);
+  }, [list, systems, cur, map, known]);
 }

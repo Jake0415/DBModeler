@@ -1,8 +1,8 @@
 /** 시스템별 매핑 탭 — 목업 datatypes.html 95 ~ 116 · 378 ~ 415줄. 초안(MapDraft)은 화면이 들고 있어 탭을 바꿔도 남는다 */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import type { System, SystemTypeMap } from '@neodb/api-client';
 import { TYPE_ARG_NAME, type TypeMap, type TypeRule } from '@neodb/domain';
-import { canUser, defaultSystemTypeMap, typeFits, typeMapRowCheck } from '@neodb/rules';
+import { canUser, defaultSystemTypeMap, typeFits, typeMapRowCheck, typeRulesText } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
@@ -13,7 +13,7 @@ import { useTypeMap } from '../system/useCatalog';
 import { KindTag } from './bits';
 import { logicalOf, mapOf, typesPort, type DataType } from './port';
 import { useSend, type Pins } from './send';
-import { addRule, changedAbs, dbmsText, editRule, mapBody, newDraft, rebase, setRules, type MapDraft } from './typeRules';
+import { addRule, changedAbs, choose, dbmsText, editRule, mapBody, newDraft, rebase, setRules, type MapDraft } from './typeRules';
 
 export const LEAVE = { title: '저장하지 않은 매핑', body: '이 시스템에 저장하지 않은 매핑 변경이 있습니다. 버리면 되돌릴 수 없습니다.', ok: '버리고 이동' };
 const num = (n: number | null) => (n == null || Number.isNaN(n) ? '' : String(n));
@@ -25,7 +25,7 @@ interface Props {
   types: readonly DataType[];
   onPick: (code: string) => void;
   draft: MapDraft | null;
-  setDraft: (d: MapDraft | null) => void;
+  setDraft: Dispatch<SetStateAction<MapDraft | null>>;
   pins: Pins;
 }
 export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: Props) {
@@ -36,7 +36,13 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
   const actor = meToActor(me);
   const code = sys.code;
   const q = useTypeMap(code);
-  const w = useSend<SystemTypeMap>(pins, `map/${code}`, '저장하지 않았습니다');
+  const w = useSend<SystemTypeMap>(pins, `map/${code}`, '저장하지 않았습니다', (o, _live, sent) => {
+    if (o.k === 'ok') {
+      // 탭을 옮긴 사이에 저장됐어도 화면이 든 초안은 저장된 값으로
+      setDraft((cur) => (cur?.code === code ? newDraft(mapOf(o.data)) : cur));
+      toast(`${sys.name} 매핑 ${Object.keys((sent.body as { rules: TypeMap }).rules).length}건을 저장했습니다 — 다음 DDL 만들기 · 옮기기부터 적용됩니다`, 'success');
+    } else if (o.k === 'conflict') toast(o.text, 'danger');
+  });
   const [ask, setAsk] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const d = draft?.code === code ? draft : null;
@@ -44,6 +50,7 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
   const logical = fits.map(logicalOf);
   const changed = d ? changedAbs(d).filter((ab) => fits.some((t) => t.ab === ab)) : [];
   const n = changed.length;
+  const both = changed.filter((ab) => d!.both.includes(ab));
 
   // 서버 값이 오면 초안을 연다. 고치던 것이 있으면 그 칸만 남기고 나머지는 새 값으로(저장 중 · 결과를 모르는 동안은 그대로)
   const m = q.data;
@@ -69,20 +76,16 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
   const checks = logical.map((t) => ({ t, c: typeMapRowCheck(d?.work[t.ab] ?? [], t) }));
   const bad = d ? checks.find((x) => x.c.level === 'block') : undefined;
   const go = (to: string) => {
-    pins.delete(`map/${code}`);
+    pins.drop(`map/${code}`);
     setDraft(null);
     onPick(to);
   };
   const save = async () => {
     if (!d || ro) return;
-    const o = await w.send(
+    await w.send(
       () => ({ body: mapBody(d, logical), rev: d.rev }),
       (s) => typesPort.saveMap(api, code, s.body as { rules: TypeMap; reason: string }, s.rev),
     );
-    if (o.k === 'ok') {
-      if (w.mounted.current) setDraft(newDraft(mapOf(o.data)));
-      toast(`${sys.name} 매핑 ${n}건을 저장했습니다 — 다음 DDL 만들기 · 옮기기부터 적용됩니다`, 'success');
-    } else if (o.k === 'conflict') toast(o.text, 'danger');
   };
 
   return (
@@ -123,7 +126,7 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
         >
           되돌리기
         </button>
-        <button type="button" className="btn sm primary" id="tm-save" disabled={ro || !n || !!bad || w.busy} onClick={() => void save()}>
+        <button type="button" className="btn sm primary" id="tm-save" disabled={ro || !n || (!w.sent && (!!bad || both.length > 0)) || w.busy} onClick={() => void save()}>
           {n ? `저장 (${n})` : '저장'}
         </button>
       </div>
@@ -198,6 +201,17 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
                           {rules.length ? '범위 추가' : '물리 타입 넣기'}
                         </button>
                       ) : null}
+                      {d && both.includes(t.ab) ? (
+                        <div className="trule caption u-danger" id={`tm-${t.ab}-both`}>
+                          <span>{`그사이 저장된 값 ${typeRulesText(logical[x]!, d.saved[t.ab] ?? [])} · 내 값 ${typeRulesText(logical[x]!, rules)}`}</span>
+                          <button type="button" className="btn ghost sm" disabled={off} onClick={() => setDraft(choose(d, t.ab, false))}>
+                            저장된 값 쓰기
+                          </button>
+                          <button type="button" className="btn ghost sm" disabled={off} onClick={() => setDraft(choose(d, t.ab, true))}>
+                            내 값 쓰기
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   </td>
                   <td>
@@ -211,7 +225,7 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
         </table>
       </div>
       <div className="caption u-danger u-mt-4 set-note" id="tm-err" role="alert">
-        {bad ? `${bad.t.ab} ${bad.t.name}: ${bad.c.text} — 고쳐야 저장됩니다` : ''}
+        {both.length ? `그사이 다른 사람도 바꾼 행이 ${both.length}개 있습니다 — 값을 골라야 저장됩니다` : bad ? `${bad.t.ab} ${bad.t.name}: ${bad.c.text} — 고쳐야 저장됩니다` : ''}
       </div>
       <div className="caption muted u-mt-8 set-note">
         범위는 길이(숫자는 정밀도, 일시는 초 아래 자릿수) 기준입니다. 끝을 비우면 ‘끝없음’. 범위가 겹치거나 빈 구간이 있으면 저장되지 않습니다. 매핑이 빈 타입을 쓰는 컬럼은 DDL 전 점검에서 막습니다. 다른 시스템으로 옮기거나 복제할 때도 이 규칙으로 타입을 바꿉니다.

@@ -3,7 +3,7 @@
  * 탭 = 해시(#types · #map · #reqs · #log). 주소: ?sel=축약명 · ?sys=시스템(매핑) · ?add=1 · ?req=1(&sys · phys · where · back — 모델 화면에서 옴).
  * 계정 · 역할이 바뀌면(D-056 정체 epoch) 화면을 처음부터 다시 만든다 — 열린 창 · 초안 · 보내던 것이 다음 사람에게 남지 않게.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useBlocker, useLocation, useNavigate } from 'react-router';
 import { TYPE_ARG_NAME, TYPE_KIND_NAME, type Dbms, type TypeKind } from '@neodb/domain';
 import { typeSample, typeScopeText } from '@neodb/rules';
@@ -25,7 +25,7 @@ import { MoveDialog, RejectDialog, RequestDialog, StatusDialog, type ReqPre } fr
 import { LEAVE, MapTab } from './MapTab';
 import { LogTab, ReqsTab } from './OtherTabs';
 import { logicalOf, useCurSystem, useTypeRequests, useTypes, type DataType, type TypeRequest } from './port';
-import type { Pins } from './send';
+import { Pins } from './send';
 import { TypeDialog, type TypePre } from './TypeDialog';
 import { PARTIAL, changedAbs, typeMatch, type MapDraft } from './typeRules';
 import './datatypes.css';
@@ -35,7 +35,17 @@ export const TYPES_WHAT = '데이터 타입 · 축약명';
 type Open = { k: 'add'; pre: TypePre } | { k: Act; t: DataType } | { k: 'request'; pre: ReqPre } | { k: 'reject'; r: TypeRequest };
 
 export function DatatypesPage() {
-  return <Body key={useIdentityEpoch()} />;
+  const epoch = useIdentityEpoch();
+  const loc = useLocation();
+  const nav = useNavigate();
+  const [mine, setMine] = useState(epoch);
+  // 계정이 바뀌면 주소에 남은 앞 사람의 것(요청 · 시스템 · 쓰려는 곳 …)을 지운 뒤에 그린다
+  useLayoutEffect(() => {
+    if (mine === epoch) return;
+    if (loc.search) void nav({ pathname: loc.pathname, search: '', hash: loc.hash }, { replace: true });
+    else setMine(epoch);
+  }, [mine, epoch, loc, nav]);
+  return mine === epoch ? <Body key={epoch} /> : <main className="content" aria-busy="true" />;
 }
 
 function Body() {
@@ -64,7 +74,7 @@ function Body() {
   const [open, setOpen] = useState<Open | null>(null);
   const [pickSys, setPickSys] = useState<string | null>(null);
   const [draft, setDraft] = useState<MapDraft | null>(null);
-  const [pins] = useState<Pins>(() => new Map());
+  const [pins] = useState(() => new Pins());
 
   const tabs = [{ id: 'types', label: '논리 타입 · 축약명' }, { id: 'map', label: '시스템별 매핑' }, ...(showReqs ? [{ id: 'reqs', label: '타입 추가 요청' }] : []), { id: 'log', label: '변경 이력' }];
   const tab = tabFromHash(loc.hash, tabs);
