@@ -12,7 +12,7 @@ import { canNow } from '../../session/access';
 import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
-import { BASIS_LABEL, SEC_LABEL, secBeforeText, secSides, secTextOf } from '../dictionary/request/change';
+import { BASIS_LABEL, SEC_LABEL, secBeforeText, secShowText, secSides } from '../dictionary/request/change';
 
 /* ---------- 엑셀 일괄 문서(T-P3-101 · 107) ---------- */
 /** 계약 ApprovalBatchRef(approvals.openapi.json) — 엑셀 일괄 문서의 묶음 · 행 숫자. 바구니 문서는 null(칸 없음).
@@ -559,7 +559,7 @@ const secText = (a: Record<string, unknown>) => (!('personal' in a) ? '' : !a.pe
 /** 새 신청의 보안 속성 전후 글 — 신청한 쪽(구분 · 암호화)만 말한다(TP3803-03). 암호화만 바꾼 신청의 ‘없음’은 ‘암호화 없음’으로 */
 function secTexts(b: Record<string, unknown>, a: Record<string, unknown>): readonly [string, string] {
   const name = (s: string) => (s === '없음' && !secSides(a).kind ? '암호화 없음' : s);
-  return [name(secBeforeText(b, a)), name(secTextOf(a))];
+  return [name(secBeforeText(b, a)), name(secShowText(a))];
 }
 
 /** 변경 항목의 바뀐 칸(칸 이름 · 지금 값 · 바꿀 값) — 물리 타입 · 보안 속성은 한 칸으로 묶는다. 모르는 칸은 키 그대로. groupName = 도메인 그룹 id → 이름(없으면 id 그대로) */

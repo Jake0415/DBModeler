@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // T-P3-803 개인정보 보호조치 화면 — 모델(속성 표 · 상세 · 보안 탭 · 표 보기 · ERD · 타입 칸) · 산출물 미리보기 · 사전 도메인 폼. 가짜 catalog + 메모리 포트.
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { liveItems, type Snapshot } from '@neodb/model-doc';
@@ -31,7 +32,16 @@ const toasts = () => $$('#toasts .toast').map((t) => t.textContent ?? '').join('
 
 /** 도메인: 주민C13(D-1) = 고유식별 · 암호화 없음, 명V100(D-2) = 지정 없음 */
 const SECURITY = { personal: true, encrypted: false, encryptMethod: null, protectLevel: null, privacyKind: 'unique', privacyBasis: null };
-const withDict = (next: Responder, fail: { on: boolean; detail?: boolean } = { on: false }): Responder => (url, init) => {
+const withDict = (next: Responder, fail: { on: boolean; detail?: boolean; gone?: boolean } = { on: false }): Responder => {
+  let ctx = 0;
+  return (url, init) => {
+    // gone = 후보(검사 문맥)를 읽은 뒤 도메인이 지워짐 — 첫 문맥에는 있고 상세는 404, 다시 읽은 문맥에는 없다
+    if (fail.gone && new URL(url, 'http://x').pathname === '/api/v1/dictionary/domain/D-1') return { status: 404, body: { code: 'NOT_FOUND', message: 'x. y. z' } };
+    if (fail.gone && new URL(url, 'http://x').pathname === '/api/v1/dictionary/check-context' && new URL(url, 'http://x').searchParams.has('system') && ctx++) return { status: 200, body: { dict: [], open: [], classes: [], groups: [], types: [] } };
+    return dictOf(next, fail)(url, init);
+  };
+};
+const dictOf = (next: Responder, fail: { on: boolean; detail?: boolean }): Responder => (url, init) => {
   const p = new URL(url, 'http://x').pathname;
   if (p === '/api/v1/dictionary/domain/D-1' && fail.detail) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } };
   if (p === '/api/v1/dictionary/check-context' && fail.on) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } };
@@ -48,7 +58,7 @@ function seed(): Snapshot {
   Object.assign(s.entities[0]!.attrs[1]!, { name: '주민번호', phys: 'RRN', dom: '주민C13' });
   return s;
 }
-async function openModel(who = 'tmod', path = '/model?area=a1&focus=e-cust', fail?: { on: boolean; detail?: boolean }) {
+async function openModel(who = 'tmod', path = '/model?area=a1&focus=e-cust', fail?: { on: boolean; detail?: boolean; gone?: boolean }) {
   const mp = useMemoryPort({ seed: seed() });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [sys({ code: 'ERP', name: '통합ERP' })], [area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } })]);
@@ -123,6 +133,14 @@ describe('모델 — 도메인 조회가 끝나지 않았을 때(TP3803-01 · 05
     fail.detail = false;
     fireEvent.click(within($('#rpp-sec')!).getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(within($('#rpp-sec')!).queryByRole('button', { name: /주민번호 보안 속성 변경/ })).not.toBeNull());
+  });
+  it('[TP3803-R1-01] 후보를 읽은 뒤 도메인이 지워졌으면(상세 404) 없는 도메인으로 — 오류도 신청 보류도 없다', async () => {
+    await openModel('tmod', undefined, { on: false, gone: true });
+    openSec();
+    await waitFor(() => expect(within($('#rpp-sec')!).queryByRole('button', { name: /주민번호 보안 속성 변경/ })).not.toBeNull());
+    expect($('#rpp-sec [role="alert"]')).toBeNull();
+    expect(cells('주민번호')[1]).toBe('—');
+    expect($('#b-review')!.getAttribute('title')).not.toContain('개인정보 검사');
   });
   it('[BH-model-525] 머리 ‘모델 검증’도 개인정보 검사가 끝나기 전에는 0건이라고 말하지 않는다 → 다시 조회하면 건수', async () => {
     const fail = { on: true };
@@ -204,6 +222,10 @@ describe('사전 — 도메인 신청 폼', () => {
     const basis = $<HTMLInputElement>('#dm-basis')!;
     expect(basis.getAttribute('aria-disabled')).toBe('true');
     expect(basis.readOnly).toBe(true);
+    // TP3803-R1-04: 흐린 모양(디자인 기준 ‘비활성 = gray-100 바탕 · gray-700 글자’) — .input 색보다 우선하는 규칙이 이 칸에 걸린다
+    const lockCss = readFileSync('apps/web/src/styles/pages.css', 'utf8').split('\n').find((l) => l.includes('.input[aria-disabled="true"]')) ?? '';
+    expect(lockCss).toMatch(/background:var\(--ds-gray-100\).*color:var\(--ds-gray-700\)/);
+    expect(basis.matches('.input[aria-disabled="true"]')).toBe(true);
     expect(document.getElementById(basis.getAttribute('aria-describedby')!)!.textContent).toContain('개인정보 구분이 ‘없음’');
     fireEvent.change($('#dm-sec')!, { target: { value: 'unique' } });
     expect(basis.getAttribute('aria-disabled')).toBeNull();

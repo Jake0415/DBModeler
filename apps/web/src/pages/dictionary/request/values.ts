@@ -8,7 +8,7 @@
 import type { DictKind } from '@neodb/domain';
 import { dictDataTypeOfAb, securityAfter } from '@neodb/rules';
 import type { BasketRow } from './basket';
-import { BASIS_LABEL, SEC_LABEL, secDelta, splitSec } from './change';
+import { BASIS_LABEL, ENC_KEYS, KIND_KEYS, SEC_LABEL, secDelta, secSides, secTextOf, splitSec } from './change';
 
 export type AfterValues = Record<string, unknown>;
 
@@ -47,6 +47,20 @@ function secChange(before: string, v: string): AfterValues {
   const d = secDelta([before, v]);
   if (!before && !d.kind && !d.enc) return all;
   return { ...(d.kind ? { privacyKind: all.privacyKind, personal: all.personal } : {}), ...(d.enc ? { encrypted: all.encrypted, encryptMethod: all.encryptMethod } : {}) };
+}
+
+/**
+ * 다시 신청한 도메인의 보안 칸(TP3803-R1-03) — raw = 원래 신청의 칸 · 값. 지금 칸 글(v)이 원래 신청과 같은 쪽(구분 · 암호화)은 원래 칸 · 원래 값 그대로,
+ * 그 뒤 고친 쪽(d에 있음)만 새 값
+ */
+function secKept(raw: Record<string, unknown>, v: string, d: ReturnType<typeof secDelta>): AfterValues {
+  const now = splitSec(v), was = splitSec(secTextOf(raw)), side = secSides(raw);
+  const full = secAfter(v);
+  const pick = (o: Record<string, unknown>, keys: readonly string[]): AfterValues => Object.fromEntries(Object.entries(o).filter(([k]) => keys.includes(k)));
+  return {
+    ...(side.kind && now.kind === was.kind ? pick(raw, KIND_KEYS) : d.kind ? pick(full, KIND_KEYS) : {}),
+    ...(side.enc && now.enc === was.enc ? pick(raw, ENC_KEYS) : d.enc ? pick(full, ENC_KEYS) : {}),
+  };
 }
 
 /** 변경 폼 칸 하나(목업 EDIT_FIELDS 칸 이름 · 바뀐 뒤 값 · 지금 값) → after 칸. 서버에 칸이 없는 것(도메인그룹)은 빈 객체 */
@@ -132,7 +146,7 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
   if (r.kind === 'class') return classAfter(r);
   let o: AfterValues = {};
   if (r.op === 'change') {
-    for (const [l, [b, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v, b) };
+    for (const [l, [b, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...(l === SEC_LABEL && r.sec ? secKept(r.sec, v, secDelta([b, v])) : fieldAfter(l, v, b)) };
     // 한 폼에서 적용 범위와 대상 시스템을 함께 바꾸면 대상 시스템이 정한다(목업: 시스템 코드의 그 시스템 — R1-01).
     // 변경을 합칠 때는 basket.ts mergeChg가 앞 변경의 짝 칸을 버려 나중에 고른 값만 남긴다(R2-01)
     const sys = r.chg?.['대상 시스템'];
@@ -141,6 +155,11 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
     if (r.chg?.['도메인그룹'] && r.vals?.gid) o.groupId = r.vals.gid;
   } else if (r.op === 'add') {
     o = addAfter(r.kind, r.vals ?? {});
+    if (r.sec) {
+      const sec = r.vals?.sec ?? '';
+      for (const k of [...KIND_KEYS, ...ENC_KEYS]) delete o[k];
+      o = { ...o, ...secKept(r.sec, sec, splitSec(sec)) };
+    }
     // 새 항목 적용 범위(rq-scope) — 시스템이면 scope=system · targetSystem, 기관 공통이면 scope=common · targetSystem=null을 명시(D-073 · TP3009-09)
     o = { ...o, ...scopeAfter(r.scope?.code ?? '') };
   } else if ((r.why ?? '').trim()) o.why = r.why!.trim();

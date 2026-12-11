@@ -34,18 +34,31 @@ const names: Readonly<Record<DictKind, string>> = { word: '단어명', term: '�
  */
 export const joinSec = (kind: PrivacyKind, enc: EncryptKind): string =>
   [kind === 'none' ? '' : PRIVACY_KIND_NAME[kind], enc === 'none' ? '' : `암호화(${ENCRYPT_KIND_NAME[enc]})`].filter(Boolean).join(' · ') || PRIVACY_KIND_NAME.none;
+/** 방법까지 적은 글(secShowText — ‘암호화(양방향(ARIA))’)의 뒷부분 */
+const METHOD_TAIL = /암호화\((양방향|단방향)(?!\)).*$/;
 /** 칸 글 → 구분 · 암호화. 뜻을 모르는 글은 일반 개인정보로(약하게 읽지 않는다) */
-export const splitSec = (s: string): { kind: PrivacyKind; enc: EncryptKind } => readSecurityText(s) ?? { kind: 'general', enc: 'none' };
+export const splitSec = (s: string): { kind: PrivacyKind; enc: EncryptKind } => readSecurityText(s.replace(METHOD_TAIL, '암호화($1)')) ?? { kind: 'general', enc: 'none' };
 /** 고를 수 있는 글 전부(표 편집의 목록) */
 export const SEC_OPTIONS: readonly string[] = PRIVACY_KINDS.flatMap((k) => ENCRYPT_KINDS.map((e) => joinSec(k, e)));
 /** 신청 값 · 응답의 보안 칸 → 칸 글(새 칸이 없으면 옛 칸으로) */
 export function secTextOf(a: Readonly<Record<string, unknown>>): string {
   const str = (v: unknown) => (typeof v === 'string' ? v : null);
-  const s = domainSecurityOf({ personal: a.personal === true, protectLevel: str(a.protectLevel), encrypted: a.encrypted === true, encryptMethod: str(a.encryptMethod), privacyKind: str(a.privacyKind) });
+  const s = domainSecurityOf({ personal: a.personal === true, protectLevel: str(a.protectLevel), encrypted: 'encrypted' in a ? a.encrypted === true : !!str(a.encryptMethod)?.trim(), encryptMethod: str(a.encryptMethod), privacyKind: str(a.privacyKind) });
   return joinSec(s.kind, s.enc);
 }
-const KIND_KEYS = ['privacyKind', 'personal', 'protectLevel'];
-const ENC_KEYS = ['encrypted', 'encryptMethod'];
+/** 보안 칸 → 방법까지 적은 글(‘암호화(양방향(ARIA))’) — 방법만 바뀐 신청도 전후가 달라 보이게(TP3803-R1-03). splitSec이 그대로 읽는다 */
+export function secShowText(a: Readonly<Record<string, unknown>>): string {
+  const t = secTextOf(a);
+  const m = typeof a.encryptMethod === 'string' ? a.encryptMethod.trim() : '';
+  return !m ? t : t.replace(/암호화\((양방향|단방향)\)$/, (_, n: string) => `암호화(${m.startsWith(n) ? m : `${n}(${m})`})`);
+}
+export const KIND_KEYS: readonly string[] = ['privacyKind', 'personal', 'protectLevel'];
+export const ENC_KEYS: readonly string[] = ['encrypted', 'encryptMethod'];
+/** 신청한 보안 칸만 골라 낸 원래 값 — 없으면 null */
+export function secRaw(after: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+  const got = Object.entries(after).filter(([k]) => KIND_KEYS.includes(k) || ENC_KEYS.includes(k));
+  return got.length ? Object.fromEntries(got) : null;
+}
 /** 신청(after)에 든 쪽(구분 · 암호화)만 — 신청하지 않은 쪽을 ‘없음’으로 읽지 않게(TP3803-03) */
 export function secSides(after: Readonly<Record<string, unknown>>): { kind: boolean; enc: boolean } {
   return { kind: KIND_KEYS.some((k) => k in after), enc: ENC_KEYS.some((k) => k in after) };
@@ -54,7 +67,7 @@ export function secSides(after: Readonly<Record<string, unknown>>): { kind: bool
 export function secBeforeText(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string {
   const s = secSides(after);
   const keep = Object.entries(before).filter(([k]) => (s.kind && KIND_KEYS.includes(k)) || (s.enc && ENC_KEYS.includes(k)));
-  return keep.length ? secTextOf(Object.fromEntries(keep)) : '';
+  return keep.length ? secShowText(Object.fromEntries(keep)) : '';
 }
 /** 칸 글 전후 → 실제로 바뀐 쪽만(TP3803-02). 이전 값을 모르면(빈 글) 둘 다 없던 것으로 본다 */
 export function secDelta([before, after]: readonly [string, string]): { kind?: PrivacyKind; enc?: EncryptKind } {

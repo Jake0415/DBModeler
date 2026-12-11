@@ -6,7 +6,7 @@
  * - 읽지 못하면 오류 — ‘지정 없음’으로 보이면 틀린 안내가 된다.
  */
 import { createContext, useContext, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiClient, DictSearchPage } from '@neodb/api-client';
 import type { DomainSecurityRow } from '@neodb/domain';
 import { canUser, domainSecurityLookup, type DomainSecurityLookup } from '@neodb/rules';
@@ -52,12 +52,17 @@ export async function loadCandidates(api: ApiClient, system: string, canCtx: boo
 export const usedDomains = (list: readonly Candidate[], doms: ReadonlySet<string>): Candidate[] => list.filter((c) => doms.has(c.id) || doms.has(c.name));
 
 /** 상세 → 보안 값 행(id 바이트 순 — 같은 이름이 여럿일 때 서버 domainSecurityLookup과 같은 것을 고른다) */
-export async function loadSecurityRows(api: ApiClient, system: string, list: readonly Candidate[], signal?: AbortSignal): Promise<SecurityRow[]> {
+export async function loadSecurityRows(api: ApiClient, system: string, list: readonly Candidate[], signal?: AbortSignal, gone: string[] = []): Promise<SecurityRow[]> {
   const out: SecurityRow[] = [];
   let next = 0;
   const work = async () => {
     for (let c = list[next++]; c; c = list[next++]) {
       const r = await api.call('dictionaryGetItem', { path: { kind: 'domain', id: c.id }, ...(signal ? { signal } : {}) });
+      // 없는 도메인(지워짐) — 부른 쪽이 후보부터 새로 읽는다(readSecurity)
+      if (!r.ok && r.status === 404) {
+        gone.push(c.id);
+        continue;
+      }
       // TP3803-05: 하나라도 못 읽으면 오류 — 방법 · 근거가 빠진 값으로 폼을 열지 않는다
       if (!r.ok) throw new Error('domain-security');
       const v = r.data.domain?.security;
@@ -68,6 +73,25 @@ export async function loadSecurityRows(api: ApiClient, system: string, list: rea
   };
   await Promise.all(Array.from({ length: Math.min(WORKERS, list.length) }, work));
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * 상세 읽기 — 404가 있으면(후보를 읽은 뒤 도메인이 지워짐) 후보부터 새로 읽어(onFresh = 화면 캐시에 넣기) 다시 읽는다. 그래도 404면 없는 도메인(보안 값 없음)으로 본다
+ * (TP3803-R1-01 — 지워진 도메인 때문에 확정 신청이 영영 막히지 않게. 신청 때 서버가 다시 검사한다)
+ */
+export async function readSecurity(
+  api: ApiClient,
+  o: { system: string; canCtx: boolean; doms: ReadonlySet<string> },
+  list: readonly Candidate[],
+  onFresh: (fresh: Candidate[]) => void,
+  signal?: AbortSignal,
+): Promise<SecurityRow[]> {
+  const gone: string[] = [];
+  const rows = await loadSecurityRows(api, o.system, list, signal, gone);
+  if (!gone.length) return rows;
+  const fresh = await loadCandidates(api, o.system, o.canCtx, signal);
+  onFresh(fresh);
+  return loadSecurityRows(api, o.system, usedDomains(fresh, o.doms), signal);
 }
 
 /** look = null이면 아직 모름(읽는 중 · 실패) */
@@ -89,6 +113,7 @@ export function useDomainSecurity(system: string, entities: Ents | null): Privac
   const api = useApi();
   const me = useMeData();
   const today = useToday();
+  const qc = useQueryClient();
   const epoch = useIdentityEpoch();
   const canCtx = useMemo(() => {
     const actor = meToActor(me);
@@ -107,7 +132,7 @@ export function useDomainSecurity(system: string, entities: Ents | null): Privac
   const ids = useMemo(() => (cands ?? []).map((c) => c.id).sort().join(','), [cands]);
   const rq = useQuery({
     queryKey: ['domain-security', epoch, system, canCtx, 'rows', ids],
-    queryFn: ({ signal }) => loadSecurityRows(api, system, cands!, signal),
+    queryFn: ({ signal }) => readSecurity(api, { system, canCtx, doms }, cands!, (fresh) => qc.setQueryData(['domain-security', epoch, system, canCtx], fresh), signal),
     enabled: need && !!cands?.length,
     staleTime: 60_000,
     retry: false,

@@ -6,7 +6,7 @@ import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import { newRowKey, type BasketKind, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
-import { BASIS_LABEL, SCOPE_COMMON, SCOPE_LABEL, SEC_LABEL, SEC_OPTIONS, SYS_LABEL, secBeforeText, secSides, secTextOf } from './change';
+import { BASIS_LABEL, SCOPE_COMMON, SCOPE_LABEL, SEC_LABEL, SEC_OPTIONS, SYS_LABEL, secBeforeText, secRaw, secShowText, secSides, secTextOf } from './change';
 import { textsDiffer } from './drafts';
 
 /** 목업 STEP_NAME(app.js 209줄) */
@@ -47,7 +47,7 @@ function chgOf(kind: DictKind, before: Record<string, unknown>, after: Record<st
   const one: Readonly<Record<string, string>> = { name: NAME_LABEL[kind], abbr: '영문약어명', eng: '영문명', description: '설명', synonyms: '이음동의어', forbidden: '금칙어', isFormat: '형식단어', dom: '도메인', allowed: '허용 값' };
   for (const [k, l] of Object.entries(one)) if (k in after) put(l, s(before[k]), s(after[k]));
   if ('dataType' in after || 'length' in after || 'scale' in after) put('물리 타입', 'dataType' in before ? physText(before) : '', physText(after));
-  if (hasSec(after)) put(SEC_LABEL, secBeforeText(before, after), secTextOf(after));
+  if (hasSec(after)) put(SEC_LABEL, secBeforeText(before, after), secShowText(after));
   if ('privacyBasis' in after) put(BASIS_LABEL, s(before.privacyBasis), s(after.privacyBasis));
   // 적용 범위 · 대상 시스템(코드값 — values.ts scopeAfter의 역, TP3006-02). 코드는 대상 시스템 칸(빈 값 = 공통 코드), 나머지는 적용 범위(‘공통’)
   if ('scope' in after || 'targetSystem' in after) {
@@ -129,6 +129,8 @@ export function redoRows(items: readonly ApprovalItem[], rejWhy = '', docId?: st
         r.chg = chgOf(it.kind, (it.before ?? {}) as Record<string, unknown>, after);
         if (typeof after.groupId === 'string' && after.groupId) r.vals = { gid: after.groupId };
       } else r.why = s(after.why);
+      const sec = it.kind === 'domain' && (it.op === 'add' || it.op === 'change') ? secRaw(after) : null;
+      if (sec) r.sec = sec;
       const back = it.rejectWhy || rejWhy;
       if (back) r.back = back;
       if (docId) r.backDoc = docId;

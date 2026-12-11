@@ -7,7 +7,7 @@ export function BasisInput({ id, value, off, invalid, onChange }: Props & { off:
   return (
     <>
       <input
-        className={off ? 'input faint' : 'input'}
+        className="input"
         id={id}
         value={value}
         aria-invalid={invalid}
