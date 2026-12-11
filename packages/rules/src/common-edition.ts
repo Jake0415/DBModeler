@@ -3,7 +3,7 @@ import {
   type ApprDictSource, type CommonCounts, type CommonCurrentItem, type CommonDeny, type CommonDiffRow, type CommonFileItem, type CommonIssue, type CommonIssueCode, type CommonValue,
   type DictCodeValueIn, type DictItemOp,
 } from '@neodb/domain';
-import { codeValuesDiff } from './dict-code.js';
+import { codeValuesDiff, codeValuesFrom, parseCodeLines } from './dict-code.js';
 import { splitWords } from './word-split.js';
 
 /**
@@ -16,6 +16,7 @@ import { splitWords } from './word-split.js';
 /** 빈 글자 · 없음 · 빈 목록 · false는 같은 값, 목록은 순서를 보지 않는다 */
 const norm = (v: CommonValue | undefined): string => {
   if (v === undefined || v === null || v === '' || v === false) return '';
+  if (Array.isArray(v) && v.some((x) => typeof x === 'object')) return JSON.stringify(v);
   if (Array.isArray(v)) return v.length ? JSON.stringify([...(v as readonly string[])].sort()) : '';
   return String(v);
 };
@@ -34,37 +35,80 @@ function group<T>(xs: readonly T[], key: (x: T) => string): Map<string, T[]> {
 function pairItems(cur: readonly CommonCurrentItem[], file: readonly CommonFileItem[]): { of: Map<CommonFileItem, CommonCurrentItem>; left: CommonCurrentItem[] } {
   const of = new Map<CommonFileItem, CommonCurrentItem>();
   const used = new Set<CommonCurrentItem>();
-  const byName = group(cur, nameKey);
-  for (const fs of group(file, nameKey).values()) {
-    const cs = byName.get(nameKey(fs[0]!)) ?? [];
-    const tests: Array<(c: CommonCurrentItem, f: CommonFileItem) => boolean> = [(c, f) => c.abbr === f.abbr && c.retired === f.retired, (c, f) => c.abbr === f.abbr, () => true];
-    for (const fits of tests) {
-      for (const f of fs) {
-        if (of.has(f)) continue;
-        const c = cs.find((x) => !used.has(x) && fits(x, f));
-        if (c) { of.set(f, c); used.add(c); }
-      }
+  const passes: Array<(x: CommonFileItem) => string> = [(x) => `${nameKey(x)}\u0000${x.abbr}\u0000${x.retired}`, (x) => `${nameKey(x)}\u0000${x.abbr}`, nameKey];
+  for (const key of passes) {
+    // 남은 것끼리 열쇠가 같은 줄을 차례로 — 같은 이름이 몰려도 한 번씩만 본다
+    const queue = group(cur.filter((c) => !used.has(c)), key);
+    const next = new Map<string, number>();
+    for (const f of file) {
+      if (of.has(f)) continue;
+      const k = key(f), i = next.get(k) ?? 0;
+      const c = queue.get(k)?.[i];
+      if (!c) continue;
+      next.set(k, i + 1);
+      of.set(f, c);
+      used.add(c);
     }
   }
   return { of, left: cur.filter((c) => !used.has(c)) };
 }
 
-/** 약어 + 파일에 있는 칸의 전후(+ 중지했던 항목이면 status) */
-function changedFields(c: CommonCurrentItem, f: CommonFileItem): CommonDiffRow['fields'] {
+/** 코드값 목록으로 읽기 — 목록 객체 또는 ‘값 : 이름’ · ‘값 이름’ 줄 글(base = 줄에 없는 상위 값을 이어받을 목록). 아니면 null */
+function codeList(v: CommonValue | undefined, base: readonly DictCodeValueIn[] = []): DictCodeValueIn[] | null {
+  if (v === undefined || v === null || v === '') return [];
+  if (typeof v !== 'string') {
+    const r = codeValuesFrom(v);
+    return r.ok ? r.values : null;
+  }
+  const r = parseCodeLines(v, v.split('\n').every((l) => !l.trim() || /^\s*[^\s:]+\s*:/u.test(l)) ? ':' : ' ', base);
+  return r.bad.length ? null : r.values;
+}
+/** 순서를 1부터 다시 매긴다 — 판마다 순번의 간격이 달라도 차례가 같으면 같다 */
+const ordered = (vs: readonly DictCodeValueIn[]): DictCodeValueIn[] => [...vs].sort((a, b) => a.sort - b.sort).map((x, i) => ({ ...x, sort: i + 1 }));
+const sameCodes = (a: readonly DictCodeValueIn[], b: readonly DictCodeValueIn[]): boolean => codeValuesDiff(ordered(a), ordered(b)).every((x) => x.kind === 'same');
+
+/** 기관 항목과 견줄 값 — 원본이 준 칸만(용어 = 도메인 · 도메인 = 타입과 길이 · 코드 = 코드값) */
+const SAME_KEYS: Readonly<Record<CommonFileItem['kind'], readonly string[]>> = { word: [], domain: ['dataType', 'length', 'scale'], term: ['domain'], code: ['values'] };
+/** 값까지 같은 기관 항목이 있는가(이미 충족) — 색인을 한 번만 만든다 */
+function satisfier(org: readonly CommonCurrentItem[]): (f: CommonFileItem) => boolean {
+  const codes = (v: CommonValue | undefined) => {
+    const l = codeList(v);
+    return l ? JSON.stringify(ordered(l).map((x) => [x.value, x.meaning, x.parentValue, x.status])) : norm(v);
+  };
+  const sig = (x: CommonFileItem, keys: readonly string[]) => JSON.stringify([x.kind, x.name, x.abbr, ...keys.map((k) => (k === 'values' ? codes(x.values[k]) : norm(x.values[k])))]);
+  const index = new Map<string, Set<string>>();
+  return (f) => {
+    const keys = SAME_KEYS[f.kind].filter((k) => f.values[k] !== undefined);
+    const id = [f.kind, ...keys].join();
+    let set = index.get(id);
+    if (!set) index.set(id, (set = new Set(org.filter((o) => o.kind === f.kind && !o.retired).map((o) => sig(o, keys)))));
+    return set.has(sig(f, keys));
+  };
+}
+
+/** 약어 + 파일에 있는 칸의 전후(+ 중지했던 항목이면 status). 코드값은 merge면 새 판을 얹은 목록(commonCodeValues), 아니면 두 목록 그대로 */
+function changedFields(c: CommonCurrentItem, f: CommonFileItem, merge: boolean): CommonDiffRow['fields'] {
   const out: CommonDiffRow['fields'] = {};
   if (c.abbr !== f.abbr) out.abbr = { before: c.abbr, after: f.abbr };
-  for (const [k, after] of Object.entries(f.values)) if (norm(c.values[k]) !== norm(after)) out[k] = { before: c.values[k] ?? null, after };
+  for (const [k, after] of Object.entries(f.values)) {
+    const a = f.kind === 'code' && k === 'values' ? codeList(c.values[k]) : null;
+    const b = a && codeList(after, a);
+    if (a && b) {
+      const next = merge ? commonCodeValues(a, b) : sameCodes(a, b) ? null : b;
+      if (next) out[k] = { before: a, after: next };
+    } else if (norm(c.values[k]) !== norm(after)) out[k] = { before: c.values[k] ?? null, after };
+  }
   if (c.retired && !f.retired) out.status = { before: 'retired', after: 'active' };
   return out;
 }
 
 /**
  * 지금 공통 사전(cur) ↔ 새 판 파일(file) — 바뀌는 행만(BH-std-common-037). 파일 순서, 그다음 파일에 없는 항목(missing 폐기).
- * org = 기관 항목: 값까지 같은 기관 항목이 있는 신규는 이미 충족으로 보고 뺀다(satisfied). 코드값은 values 칸의 글(JSON)로 견준다.
+ * org = 기관 항목: 값까지 같은 기관 항목이 있는 신규는 이미 충족으로 보고 뺀다(satisfied). 값이 다른 같은 이름은 행으로 남아 충돌 ①이 된다. 코드값은 codeValuesDiff로 견주고 행에는 새 판을 얹은 목록을 싣는다.
  */
 export function commonDiff(cur: readonly CommonCurrentItem[], file: readonly CommonFileItem[], org: readonly CommonCurrentItem[]): { rows: CommonDiffRow[]; satisfied: number } {
   const { of, left } = pairItems(cur, file);
-  const orgBy = group(org.filter((x) => !x.retired), nameKey);
+  const isSatisfied = satisfier(org);
   const rows: CommonDiffRow[] = [];
   let satisfied = 0;
   for (const f of file) {
@@ -72,14 +116,14 @@ export function commonDiff(cur: readonly CommonCurrentItem[], file: readonly Com
     const base = { kind: f.kind, name: f.name, abbr: f.abbr, missing: false, fields: {}, values: f.values };
     if (!c) {
       if (f.retired) continue;
-      const same = orgBy.get(nameKey(f))?.some((o) => o.abbr === f.abbr && (f.kind !== 'term' || norm(o.values.domain) === norm(f.values.domain)));
-      if (same) satisfied++;
+      if (isSatisfied(f)) satisfied++;
       else rows.push({ ...base, key: `add:${f.kind}:${f.name}:${f.abbr}`, change: 'add', itemId: null, itemVer: null });
     } else if (f.retired) {
       if (!c.retired) rows.push({ ...base, key: `retire:${c.id}`, change: 'retire', itemId: c.id, itemVer: c.ver, values: {} });
     } else {
-      const fields = changedFields(c, f);
-      if (Object.keys(fields).length) rows.push({ ...base, key: `change:${c.id}`, change: 'change', itemId: c.id, itemVer: c.ver, fields });
+      const fields = changedFields(c, f, true);
+      const values = f.kind === 'code' && fields.values ? { ...f.values, values: fields.values.after } : f.values;
+      if (Object.keys(fields).length) rows.push({ ...base, key: `change:${c.id}`, change: 'change', itemId: c.id, itemVer: c.ver, fields, values });
     }
   }
   for (const c of left) if (!c.retired) rows.push({ key: `retire:${c.id}`, change: 'retire', kind: c.kind, name: c.name, abbr: c.abbr, itemId: c.id, itemVer: c.ver, missing: true, fields: {}, values: {} });
@@ -90,9 +134,15 @@ export function commonDiff(cur: readonly CommonCurrentItem[], file: readonly Com
 export function commonCodeValues(base: readonly DictCodeValueIn[], file: readonly DictCodeValueIn[], supplement?: readonly DictCodeValueIn[]): DictCodeValueIn[] | null {
   const byValue = new Map(file.map((x) => [x.value, x]));
   const have = new Set(base.map((x) => x.value));
-  const merged = supplement ?? [...base.map((x) => (byValue.has(x.value) ? { ...x, meaning: byValue.get(x.value)!.meaning } : x)), ...file.filter((x) => !have.has(x.value))];
+  const now = ordered(base);
+  // 원본에는 상위 값이 없을 때가 많다 — 없으면 지금 상위 값을 지킨다
+  const over = (x: DictCodeValueIn): DictCodeValueIn => {
+    const f = byValue.get(x.value);
+    return f ? { ...x, ...f, parentValue: f.parentValue ?? x.parentValue, sort: x.sort } : x;
+  };
+  const merged = supplement ?? [...now.map(over), ...file.filter((x) => !have.has(x.value))];
   const out = merged.map((x, i) => ({ ...x, sort: i + 1 }));
-  return codeValuesDiff(base.map((x, i) => ({ ...x, sort: i + 1 })), out).every((x) => x.kind === 'same') ? null : out;
+  return codeValuesDiff(now, out).every((x) => x.kind === 'same') ? null : out;
 }
 
 export interface CommonCompareRow { change: 'add' | 'change' | 'retire'; kind: CommonCurrentItem['kind']; id: string; name: string; fields: CommonDiffRow['fields'] }
@@ -105,7 +155,7 @@ export function commonCompare(from: readonly CommonCurrentItem[], to: readonly C
   for (const b of to) {
     const a = old.get(b.id);
     if (!a) { out.push(row(b, 'add')); continue; }
-    const fields = changedFields(a, b);
+    const fields = changedFields(a, b, false);
     if (a.name !== b.name) fields.name = { before: a.name, after: b.name };
     if (!a.retired && b.retired) out.push(row(b, 'retire', { ...fields, status: { before: 'active', after: 'retired' } }));
     else if (Object.keys(fields).length) out.push(row(b, 'change', fields));
@@ -116,46 +166,71 @@ export function commonCompare(from: readonly CommonCurrentItem[], to: readonly C
 
 /* ---------- 충돌 검토(BH-std-common-038 · 054) ---------- */
 
-type IssueRow = Pick<CommonDiffRow, 'change' | 'kind' | 'name' | 'abbr' | 'itemId'>;
+/** 걸린 수 + 앞 몇 건 */
+interface Hits { n: number; items: readonly CommonCurrentItem[] }
+type IssueRow =Pick<CommonDiffRow, 'change' | 'kind' | 'name' | 'abbr' | 'itemId'>;
 /**
  * 충돌 검토 — 기관 사전의 색인을 한 번 만들고 행마다 부른다(2만 행). org = 기관 항목(용어는 values.domain = 도메인 이름) · words = 사전 단어 이름 전부(공통 · 기관 · 새 판)
- * uses = 그 항목을 쓰는 모델 곳 수. 담당 밖 모델까지 모두 센 수이므로 응답에 실을 때 호출자가 볼 수 있는 범위로 다시 센다(R-28).
+ * 모델에서 쓰는 곳 수는 여기서 세지 않는다 — 저장 · 집계에 담당 밖 모델이 섞이지 않게 응답 때 commonSeen · commonCountsSeen으로 더한다(R-28).
  */
-export function commonIssuer(x: { org: readonly CommonCurrentItem[]; words: ReadonlyArray<{ name: string }>; uses: (itemId: string) => number }): (r: IssueRow) => CommonIssue[] {
+export function commonIssuer(x: { org: readonly CommonCurrentItem[]; words: ReadonlyArray<{ name: string }> }): (r: IssueRow) => CommonIssue[] {
   const org = x.org.filter((o) => !o.retired);
   const terms = org.filter((o) => o.kind === 'term');
   const byName = group(org, nameKey);
-  const byAbbr = group(org.filter((o) => o.abbr), (o) => `${o.kind}\u0000${o.abbr}`);
+  // 열쇠 → 이름 → 항목. 같은 이름을 뺀 적중을 전체를 훑지 않고 센다
+  const named = (xs: readonly CommonCurrentItem[], key: (o: CommonCurrentItem) => string) => new Map([...group(xs, key)].map(([k, os]) => [k, { n: os.length, names: group(os, (o) => o.name) }]));
+  const others = (m: ReturnType<typeof named>, key: string, name: string): Hits => {
+    const g = m.get(key);
+    if (!g) return { n: 0, items: [] };
+    const items: CommonCurrentItem[] = [];
+    for (const [k, os] of g.names) {
+      if (k === name) continue;
+      items.push(...os.slice(0, COMMON_LIMITS.issueItems));
+      if (items.length >= COMMON_LIMITS.issueItems) break;
+    }
+    return { n: g.n - (g.names.get(name)?.length ?? 0), items };
+  };
+  const byAbbr = named(org.filter((o) => o.abbr), (o) => `${o.kind}\u0000${o.abbr}`);
   const byDomain = group(terms, (o) => norm(o.values.domain));
   const wordSet = new Set(x.words.map((w) => w.name));
   const split = (name: string) => splitWords(name, (w) => wordSet.has(w));
   const mix = (name: string) => split(name)?.sort().join('\u0000') ?? '';
-  const byMix = group(terms, (o) => mix(o.name));
-  const byWord = group(terms.flatMap((o) => [...new Set(split(o.name) ?? [])].map((w) => ({ w, o }))), (y) => y.w);
-  const issue = (code: CommonIssueCode, hits: readonly CommonCurrentItem[], uses?: number): CommonIssue => ({
-    code, level: COMMON_ISSUES[code].level, n: hits.length, ...(uses === undefined ? {} : { uses }),
-    items: hits.slice(0, COMMON_LIMITS.issueItems).map((o) => ({ id: o.id, name: o.name, abbr: o.abbr, domain: o.kind === 'term' ? norm(o.values.domain) || null : null })),
+  const byMix = named(terms, (o) => mix(o.name));
+  const byWord = new Map<string, CommonCurrentItem[]>();
+  for (const o of terms) for (const w of new Set(split(o.name) ?? [])) {
+    const l = byWord.get(w);
+    if (l) l.push(o);
+    else byWord.set(w, [o]);
+  }
+  const all = (os: readonly CommonCurrentItem[] = []): Hits => ({ n: os.length, items: os });
+  const issue = (code: CommonIssueCode, hits: Hits): CommonIssue => ({
+    code, level: COMMON_ISSUES[code].level, n: hits.n,
+    items: hits.items.slice(0, COMMON_LIMITS.issueItems).map((o) => ({ id: o.id, name: o.name, abbr: o.abbr, domain: o.kind === 'term' ? norm(o.values.domain) || null : null })),
   });
   return (r) => {
     const out: CommonIssue[] = [];
+    const hit = (code: CommonIssueCode, hits: Hits) => { if (hits.n) out.push(issue(code, hits)); };
     if (r.change === 'add') {
-      const same = byName.get(nameKey(r)) ?? [];
-      if (same.length) out.push(issue('same_name', same));
-      const abbr = r.abbr ? (byAbbr.get(`${r.kind}\u0000${r.abbr}`) ?? []).filter((o) => o.name !== r.name) : [];
-      if (abbr.length) out.push(issue('same_abbr', abbr));
+      hit('same_name', all(byName.get(nameKey(r))));
+      if (r.abbr) hit('same_abbr', others(byAbbr, `${r.kind}\u0000${r.abbr}`, r.name));
       const key = r.kind === 'term' ? mix(r.name) : '';
-      const words = key ? (byMix.get(key) ?? []).filter((o) => o.name !== r.name) : [];
-      if (words.length) out.push(issue('same_words', words));
-    } else if (r.change === 'retire') {
-      const hits = r.kind === 'domain' ? (byDomain.get(r.name) ?? []) : r.kind === 'word' ? (byWord.get(r.name) ?? []).map((y) => y.o) : [];
-      const uses = r.itemId ? x.uses(r.itemId) : 0;
-      if (hits.length || uses) out.push(issue('retired_used', hits, uses));
-    } else if (r.kind === 'domain') {
-      const hits = byDomain.get(r.name) ?? [];
-      if (hits.length) out.push(issue('domain_used', hits));
-    }
+      if (key) hit('same_words', others(byMix, key, r.name));
+    } else if (r.change === 'retire') hit('retired_used', all(r.kind === 'domain' ? byDomain.get(r.name) : r.kind === 'word' ? byWord.get(r.name) : []));
+    else if (r.kind === 'domain') hit('domain_used', all(byDomain.get(r.name)));
     return out;
   };
+}
+
+/** 응답에 싣는 행 — 저장한 충돌에 보는 사람의 범위로 센 모델 사용 수(uses)를 더한다. 폐기 행이 그 범위에서 쓰이면 ④ 경고가 된다(R-28) */
+export function commonSeen(r: { change: CommonDiffRow['change']; issues: readonly CommonIssue[] }, uses: number): { issues: CommonIssue[]; level: 'block' | 'warn' | null; uses: number } {
+  const issues = r.issues.map((i) => (i.code === 'retired_used' && uses > 0 ? { ...i, uses } : i));
+  if (r.change === 'retire' && uses > 0 && !issues.some((i) => i.code === 'retired_used')) issues.push({ code: 'retired_used', level: COMMON_ISSUES.retired_used.level, n: 0, uses, items: [] });
+  return { issues, level: blocked({ issues }) ? 'block' : issues.length ? 'warn' : null, uses };
+}
+/** 응답에 싣는 집계 — 저장한 집계 + 저장한 충돌은 없지만 보는 사람의 범위에서 쓰이는 폐기 행. retireRows = 그 묶음의 폐기 행 전부 */
+export function commonCountsSeen(counts: CommonCounts, retireRows: ReadonlyArray<{ itemId: string | null; issues: readonly CommonIssue[] }>, uses: (itemId: string) => number): CommonCounts {
+  const more = retireRows.filter((r) => !r.issues.length && r.itemId !== null && uses(r.itemId) > 0).length;
+  return { ...counts, warn: counts.warn + more };
 }
 
 const blocked = (r: { issues: readonly CommonIssue[] }) => r.issues.some((i) => i.level === 'block');

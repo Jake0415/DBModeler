@@ -1068,6 +1068,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "archived_n": {
+          "name": "archived_n",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

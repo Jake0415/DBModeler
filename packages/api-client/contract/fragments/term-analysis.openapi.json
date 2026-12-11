@@ -53,7 +53,7 @@
         "x-perm": "model.view",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "NOT_FOUND", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "VALIDATION_REQUIRED_INPUT", "CONFLICT_STALE_REVISION", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/IfMatch" }, { "$ref": "#/components/parameters/ActorId" }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TermDraft" }, "example": { "v": 2, "step": 3, "ver": 4, "options": { "max": 5 }, "entities": ["E1"], "rows": { "attr:E1:A1": { "inc": true, "words": ["제출", "일자"] } }, "docIds": [] } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TermDraft" }, "example": { "v": 2, "step": 3, "maxStep": 4, "ver": 4, "options": { "max": 5 }, "entities": ["E1"], "rows": { "attr:E1:A1": { "inc": true, "words": ["제출", "일자"] } }, "requests": { "term:attr:E1:A1": true }, "filter": "comb", "listAll": false, "current": "attr:E1:A1", "docIds": [] } } } },
         "responses": {
           "200": { "description": "저장함", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TermDraftSaved" } } } },
           "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "500": { "$ref": "#/components/responses/ServerError" }
@@ -140,11 +140,15 @@
         }
       },
       "TermDraft": {
-        "type": "object", "additionalProperties": false, "required": ["v", "step", "ver", "options", "entities", "rows", "docIds"], "description": "저장할 분석(domain TermDraft) — 항목은 id로만, 이름을 싣지 않는다",
+        "type": "object", "additionalProperties": false, "required": ["v", "step", "maxStep", "ver", "options", "entities", "rows", "requests", "filter", "listAll", "current", "docIds"], "description": "저장할 분석(domain TermDraft) — 항목은 id로만, 이름을 싣지 않는다",
         "properties": {
-          "v": { "type": "integer", "const": 2 }, "step": { "type": "integer", "minimum": 1, "maximum": 5 }, "ver": { "type": "integer", "minimum": 1 }, "options": { "$ref": "#/components/schemas/TermOptions" },
+          "v": { "type": "integer", "const": 2 }, "step": { "type": "integer", "minimum": 1, "maximum": 5 }, "maxStep": { "type": "integer", "minimum": 1, "maximum": 5, "description": "지금까지 간 가장 뒤 단계 — step보다 작으면 400 VALIDATION_FORMAT(field maxStep)" }, "ver": { "type": "integer", "minimum": 1 }, "options": { "$ref": "#/components/schemas/TermOptions" },
           "entities": { "type": "array", "maxItems": 5000, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
-          "rows": { "type": "object", "maxProperties": 5000, "propertyNames": { "pattern": "^(attr|entity):[^:]{1,64}:[^:]{1,64}$" }, "additionalProperties": { "type": "object", "additionalProperties": false, "properties": { "inc": { "type": "boolean" }, "words": { "type": "array", "maxItems": 30, "items": { "type": "string", "minLength": 1, "maxLength": 100 } }, "apply": { "type": "boolean" }, "request": { "type": "boolean" } } } },
+          "rows": { "type": "object", "maxProperties": 5000, "propertyNames": { "pattern": "^(attr|entity):[^:]{1,64}:[^:]{1,64}$" }, "additionalProperties": { "type": "object", "additionalProperties": false, "properties": { "inc": { "type": "boolean" }, "words": { "type": "array", "maxItems": 30, "items": { "type": "string", "minLength": 1, "maxLength": 100 } }, "apply": { "type": "boolean" } } }, "description": "행 열쇠 → inc 포함 · words 고른 분해 · apply ⑤ 체크" },
+          "requests": { "type": "object", "maxProperties": 5000, "propertyNames": { "pattern": "^(term:(attr|entity):[^:]{1,64}:[^:]{1,64}|(word|unknown):(attr|entity):[^:]{1,64}:[^:]{1,64}:\\d{1,2})$" }, "additionalProperties": { "type": "boolean" }, "description": "④ 체크 — rules termRequests가 준 key → 고름(이름 없이 처음 나온 자리로)" },
+          "filter": { "type": ["string", "null"], "enum": ["std", "req", "comb", "unknown", "suspect", "na", "ex", null], "description": "③ 상태 필터(null = 전체)" },
+          "listAll": { "type": "boolean", "description": "③ 목록을 펼쳐 모두 보기" },
+          "current": { "type": ["string", "null"], "pattern": "^(attr|entity):[^:]{1,64}:[^:]{1,64}$", "description": "③에서 연 행" },
           "docIds": { "type": "array", "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 64 } }
         }
       },
@@ -154,8 +158,16 @@
         "x-adds-to": ["std-align.openapi.json#/components/schemas/StdAlignPreviewRequest", "std-align.openapi.json#/components/schemas/StdAlignApplyRequest"]
       },
       "StdAlignWizardAction": {
-        "type": "string", "enum": ["apply_term", "wait_term", "relink", "keep_ex", "mark_na", "request_term", "decompose_request", "cand_register", "wait_prior", "name_only"], "description": "고른 처리 — name_only(‘이름만 맞춤’ — 이름 · 물리명 · 타입만 proposal대로)는 source wizard에서만 받는다(아니면 400 VALIDATION_FORMAT). 속성의 was 열쇠 = name · phys · t · len · scale · domain · s, 엔터티 = name · phys(domain alignWatch). 목록 · 판정 응답의 StdAlignAction은 그대로다",
-        "x-adds-to": ["std-align.openapi.json#/components/schemas/StdAlignPick/properties/action", "std-align.openapi.json#/components/schemas/StdAlignChange/properties/action"]
+        "type": "string", "enum": ["apply_term", "wait_term", "relink", "keep_ex", "mark_na", "request_term", "decompose_request", "cand_register", "wait_prior", "name_only"], "description": "고른 처리 — name_only(‘이름만 맞춤’ — 이름 · 물리명 · 타입만 proposal대로, 도메인 연결은 그대로 · 다른 도메인이 이어져 있으면 타입도 그대로)는 source wizard에서만 받는다(아니면 400 VALIDATION_FORMAT). 속성의 was 열쇠 = name · phys · t · len · scale · domain · s, 엔터티 = name · phys(domain alignWatch). 목록 · 판정 응답의 StdAlignAction은 그대로다",
+        "x-adds-to": ["std-align.openapi.json#/components/schemas/StdAlignPick/properties/action", "std-align.openapi.json#/components/schemas/StdAlignApplyPick/properties/action", "std-align.openapi.json#/components/schemas/StdAlignChange/properties/action"]
+      },
+      "StdAlignWizardApplyPick": {
+        "type": "object", "description": "적용 요청 pick의 name_only — was에 비교 필드(domain alignWatch) 전부(값 null 허용, 빠지면 400 VALIDATION_REQUIRED_INPUT field picks[i].was). StdAlignApplyPick의 allOf에 더한다",
+        "allOf": [
+          { "if": { "required": ["kind", "action"], "properties": { "kind": { "const": "attr" }, "action": { "const": "name_only" } } }, "then": { "properties": { "was": { "required": ["name", "phys", "t", "len", "scale", "domain", "s"] } } } },
+          { "if": { "required": ["kind", "action"], "properties": { "kind": { "const": "entity" }, "action": { "const": "name_only" } } }, "then": { "properties": { "was": { "required": ["name", "phys"] } } } }
+        ],
+        "x-adds-to": ["std-align.openapi.json#/components/schemas/StdAlignApplyPick"]
       }
     }
   }

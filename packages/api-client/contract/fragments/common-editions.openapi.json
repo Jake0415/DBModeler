@@ -65,7 +65,7 @@
         "tags": ["common-batches"],
         "operationId": "commonBatchesListRows",
         "summary": "판 비교 행 — 구분 · 종류 · 충돌로 거르기",
-        "description": "권한: dict.view(신청 전 묶음은 올린 사람만 — 404). 순번(n) 키셋. 공통표준 신청 문서의 항목도 여기서 본다(picked=true) — approvalsGet은 이 문서의 items를 앞 1,000건만 싣는다. 모델 사용 수(uses)는 저장한 값이 아니라 보는 사람의 열람 범위로 다시 세고, 일부만 셌으면 usesPartial(R-28 — 실제로 빠진 것이 있는지가 아니라 계정의 범위로 정한다).",
+        "description": "권한: dict.view(신청 전 묶음은 올린 사람만 — 404). 순번(n) 키셋. 공통표준 신청 문서의 항목도 여기서 본다(picked=true) — approvalsGet은 이 문서의 items를 앞 1,000건만 싣는다. 모델 사용 수(uses)는 저장하지 않고 보는 사람의 열람 범위로 세며, 폐기 행의 ④ 경고(retired_used) · level=warn 걸러 보기도 저장한 충돌에 rules commonSeen(행, uses)을 거친 결과로 낸다(저장한 level만 보면 범위 안에서만 쓰이는 폐기 행이 빠진다). 충돌 CSV · 묶음 집계(commonCountsSeen)도 같다. 일부만 셌으면 usesPartial(R-28 — 실제로 빠진 것이 있는지가 아니라 계정의 범위로 정한다).",
         "x-perm": "dict.view",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "NOT_FOUND", "VALIDATION_FORMAT", "SERVER_INTERNAL"],
         "parameters": [
@@ -258,7 +258,7 @@
           "by": { "type": "string" }, "byName": { "type": "string" }, "mine": { "type": "boolean" },
           "createdAt": { "type": "string", "format": "date-time" }, "submittedAt": { "type": ["string", "null"], "format": "date-time" }, "expiresAt": { "type": ["string", "null"], "format": "date-time" },
           "fileName": { "type": "string" }, "rowsTotal": { "type": "integer", "minimum": 0 }, "rowsDone": { "type": "integer", "minimum": 0 },
-          "counts": { "oneOf": [{ "$ref": "#/components/schemas/CommonCounts" }, { "type": "null" }] }, "picked": { "type": "integer", "minimum": 0 },
+          "counts": { "oneOf": [{ "$ref": "#/components/schemas/CommonCounts" }, { "type": "null" }], "description": "warn은 저장한 집계 + 보는 사람의 범위에서 쓰이는 폐기 행(rules commonCountsSeen)" }, "picked": { "type": "integer", "minimum": 0 },
           "errorCode": { "type": ["string", "null"] }, "errorMsg": { "type": ["string", "null"] }, "rev": { "type": "integer", "minimum": 1 },
           "stale": { "type": "boolean", "description": "비교한 뒤 사전이나 판이 바뀜 — 다시 올려야 신청할 수 있다" },
           "doc": { "oneOf": [{ "$ref": "#/components/schemas/CommonDocRef" }, { "type": "null" }] },

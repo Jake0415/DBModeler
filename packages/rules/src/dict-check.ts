@@ -423,11 +423,22 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
   }
 
   if (k === 'domain') {
+    const domainClass = (cls: string | undefined): void => {
+      if (!cls) return;
+      const c: { group?: string } | undefined = classes.find((x) => x.name === cls && x.active) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
+      if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
+      else if (it.dg && c.group) {
+        const g = groups.find((x) => x.id === c.group);
+        if (g && g.name !== it.dg) B('dg', `분류 '${cls}'의 그룹은 '${g.name}'`);
+      }
+    };
     if (isPrivacyKind(it.privacyKind) && privacyNeedsEncryption({ kind: it.privacyKind, enc: it.encrypted ? 'two' : 'none' })) {
       LV(privacyEncLevel(pol), 'security', privacyEncText(it.privacyKind), 'privacy.enc');
     }
-    const pd = parseDomName(name, types);
-    if (!pd) B('name', '도메인명은 분류명 + 축약명(데이터 타입 · 축약명에 등록된 것) + 길이[,소수점] — 예: 금액N15, 금액N18,2, 일시T3');
+    // 공통표준 신청(T-P3-601) — 도메인명 형식 · 타입은 원본(행안부)이 정한 대로 두고, 분류는 이름에서 뽑지 않고 실린 값(cls)의 참조만 본다
+    const pd = ctx.common ? null : parseDomName(name, types);
+    if (ctx.common) domainClass(it.cls);
+    else if (!pd) B('name', '도메인명은 분류명 + 축약명(데이터 타입 · 축약명에 등록된 것) + 길이[,소수점] — 예: 금액N15, 금액N18,2, 일시T3');
     else {
       const { cls, ab: ty, len, sc } = pd;
       const tt: Partial<CheckType> = types.find((t) => t.ab === ty) ?? {};
@@ -437,12 +448,7 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
       if (tt.arg === '' && len) B('name', `${ty} 타입은 길이를 쓰지 않음`);
       if (tt.arg === 'f' && len && +len > 9) B('name', `${ty} 타입의 길이는 초 아래 자릿수 0~9`);
       if (tt.scope && tt.scope !== '공통' && ((it.codeScope === 'system' ? it.sys : undefined) || it.scope || '공통') !== tt.scope) B('name', `${ty}는 ${ctx.sysName?.[tt.scope] ?? tt.scope} 전용 타입 — 도메인도 같은 시스템 전용으로만 만들 수 있음`);
-      const c: { group?: string } | undefined = classes.find((x) => x.name === cls && x.active) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
-      if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
-      else if (it.dg && c.group) {
-        const g = groups.find((x) => x.id === c.group);
-        if (g && g.name !== it.dg) B('dg', `분류 '${cls}'의 그룹은 '${g.name}'`);
-      }
+      domainClass(cls);
     }
   }
 

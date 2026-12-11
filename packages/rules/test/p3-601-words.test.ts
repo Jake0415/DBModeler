@@ -38,6 +38,17 @@ describe('[MD-07] 복합어 중복 경고', () => {
 });
 
 describe('[BH-std-common-044] 공통표준 신청의 검사', () => {
+  it('[02] 도메인명 등 기관 형식은 보지 않고, 분류 참조 · 중복은 본다', () => {
+    const dom = (name: string, o: Partial<CheckItem> = {}): CheckItem => ({ kind: 'domain', op: 'add', name, ...o });
+    const ctx = { dict: [{ id: 'D1', kind: 'domain' as const, name: '금액N15', abbr: '', ver: 1, status: 'active' as const }], classes: [{ name: '금액', fw: '금액', group: 'g1', active: true }], groups: [{ id: 'g1', name: '금액', active: true }], types: [{ ab: 'N', n: '숫자', arg: 'p,s' as const, active: false, scope: 'SYS' }] };
+    for (const n of ['금액', '금액N', '금액N18,2', '모름N3']) {
+      expect(checkItem(dom(n), ctx).some((p) => p.lvl === 'block'), n).toBe(true);
+      expect(checkItem(dom(n, { cls: '금액', dg: '금액' }), { ...ctx, common: true }), n).toEqual([]);
+    }
+    expect(checkItem(dom('금액N15'), { ...ctx, common: true }).map((p) => p.f)).toEqual(['name']);
+    expect(checkItem(dom('금액N18', { cls: '없음' }), { ...ctx, common: true }).map((p) => p.msg)).toEqual(["도메인분류 '없음'가 없음 — 분류를 같이 작성하세요"]);
+    expect(checkItem(dom('금액N18', { cls: '금액', dg: '딴것' }), { ...ctx, common: true }).map((p) => p.f)).toEqual(['dg']);
+  });
   it('기관 규칙(rule이 붙은 줄)은 빼고 중복 · 참조는 남긴다', () => {
     const it0 = word('요구', { abbr: 'too_long_abbr_1' });
     const all = checkItem(it0, { dict: DICT });

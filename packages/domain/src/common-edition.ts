@@ -3,6 +3,7 @@
  * 올리기(worker가 읽고 비교) → 충돌 검토 · 고르기 → 공통표준 신청(결재 문서 key = COMMON_DOC_KEY) → 최종 승인 뒤 worker가 반영.
  * 저장 = packages/db schema-common.ts, 판정 = @neodb/rules common-edition.ts. 조각 = common-editions.openapi.json.
  */
+import type { DictCodeValueIn } from './dict-code.js';
 import type { HeaderSpec } from './intake.js';
 
 /** 묶음 상태 — 엑셀 일괄(DICT_BATCH_STATUSES)과 같은 뜻: 읽는 중 → 비교 끝(임시 저장) → 신청함. 실패 · 취소 */
@@ -29,7 +30,7 @@ export const COMMON_CHANGE_NAME: Readonly<Record<CommonChange, string>> = { add:
 
 /** 충돌 검토(BH-std-common-054) — 막음은 이번 신청에서 빠진다 */
 export const COMMON_ISSUES = {
-  same_name: { mark: '①', level: 'block', label: '같은 이름의 기관 항목이 약어 · 도메인을 다르게 씀' },
+  same_name: { mark: '①', level: 'block', label: '같은 이름의 기관 항목이 약어 · 도메인 · 값을 다르게 씀' },
   same_abbr: { mark: '②', level: 'block', label: '같은 약어를 기관 항목이 이미 씀' },
   same_words: { mark: '③', level: 'warn', label: '같은 단어 조합의 기관 용어' },
   retired_used: { mark: '④', level: 'warn', label: '폐기 항목을 쓰는 곳이 있음' },
@@ -59,7 +60,8 @@ export const commonEditionLabel = (e: { round: number; ver: string }): string =>
 /** 신청 문서 제목 */
 export const commonDocTitle = (e: { round: number; ver: string }, n: number): string => `공통표준 ${commonEditionLabel(e)} 반영 — ${n}건`;
 
-export type CommonValue = string | number | boolean | null | readonly string[];
+/** 코드값(code의 values)만 목록 객체 — ‘값 : 이름’ 줄 글도 받는다(rules가 같은 것으로 견준다) */
+export type CommonValue = string | number | boolean | null | readonly string[] | readonly DictCodeValueIn[];
 export type CommonValues = Readonly<Record<string, CommonValue>>;
 /** 파일에서 읽은 항목. values = 파일에 있는 칸만(COMMON_VALUE_KEYS) — 없는 칸은 견주지 않는다 */
 export interface CommonFileItem { kind: CommonKind; name: string; abbr: string; /** 제정차수에 ‘(폐기)’ */ retired: boolean; values: CommonValues }
@@ -91,7 +93,7 @@ export interface CommonDiffRow {
   values: CommonValues;
 }
 export interface CommonIssueItem { id: string; name: string; abbr: string; domain: string | null }
-/** n = 걸린 기관 항목 수 · uses = 모델에서 쓰는 곳(retired_used만) · items = 앞 몇 건 */
+/** n = 걸린 기관 항목 수 · uses = 모델에서 쓰는 곳(retired_used만 — 저장하지 않고 보는 사람의 범위로 rules commonSeen이 더한다) · items = 앞 몇 건 */
 export interface CommonIssue { code: CommonIssueCode; level: 'block' | 'warn'; n: number; uses?: number; items: CommonIssueItem[] }
 
 export interface CommonCounts {

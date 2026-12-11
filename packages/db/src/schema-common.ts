@@ -95,7 +95,7 @@ export const commonBatchRows = intake.table(
     supplement: boolean('supplement').notNull().default(false),
     fields: jsonb('fields').$type<Record<string, unknown>>().notNull().default({}),
     values: jsonb('values').$type<Record<string, unknown>>().notNull().default({}),
-    /** domain CommonIssue[] — uses(모델 곳 수)는 저장만 하고 응답에는 볼 수 있는 범위로 다시 센다(R-28) */
+    /** domain CommonIssue[] — 모델 곳 수(uses)는 저장하지 않는다. 응답 때 보는 사람의 범위로 세어 rules commonSeen으로 더한다(R-28) */
     issues: jsonb('issues').$type<unknown[]>().notNull().default([]),
     level: text('level', { enum: ['block', 'warn'] }),
     picked: boolean('picked').notNull(),
@@ -113,7 +113,7 @@ export const commonBatchRows = intake.table(
 );
 
 /**
- * 판 보관(FB-6) — 판마다 그때의 공통 항목 전부. 함수 dict.archive_edition(판)이 넣고(시드 · 업그레이드 · worker 반영), 고치기 · 지우기는 트리거가 막는다.
+ * 판 보관(FB-6) — 판마다 그때의 공통 항목 전부. 함수 dict.archive_edition(판)만 넣고(시드 · 업그레이드 · worker 반영 — 앱 계정은 읽기만), 고치기 · 지우기는 트리거가 막는다.
  * data = domain COMMON_VALUE_KEYS의 값(코드는 values = 코드값 목록).
  */
 export const editionItems = dict.table(

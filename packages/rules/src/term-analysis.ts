@@ -234,11 +234,12 @@ export function analyzeTerms(targets: readonly TermTarget[], o: TermOptions, lex
 /* ---------- ④ 용어 등록 ---------- */
 
 export interface TermRequests {
-  words: Array<{ name: string; abbr: string; at: string[] }>;
+  /** key = 저장한 분석(TermDraft.requests)의 열쇠 — 그 조각 · 용어가 처음 나온 자리(이름 없이) */
+  words: Array<{ key: string; name: string; abbr: string; at: string[] }>;
   /** openDoc 신청 중 문서 · openHidden 신청 중이지만 번호를 볼 수 없음 — 둘 다 고를 수 없다 */
-  terms: Array<{ kind: 'term' | 'entity-term'; name: string; abbr: string; domainId: string | null; parts: string[]; openDoc: string | null; openHidden: boolean; at: string[] }>;
+  terms: Array<{ key: string; kind: 'term' | 'entity-term'; name: string; abbr: string; domainId: string | null; parts: string[]; openDoc: string | null; openHidden: boolean; at: string[] }>;
   /** 후보 큐로 보낼 미등록 조각 */
-  unknown: Array<{ name: string; at: string[] }>;
+  unknown: Array<{ key: string; name: string; at: string[] }>;
 }
 /** 포함한 행의 고른 분해로 신청할 것을 모은다 — 같은 제안명에 테이블명이 하나라도 있으면 엔터티 용어(BH-term-wizard-048). 사전에 있는 용어는 뺀다 */
 export function termRequests(rows: readonly TermRow[]): TermRequests {
@@ -252,12 +253,12 @@ export function termRequests(rows: readonly TermRow[]): TermRequests {
   for (const r of rows) {
     const a = r.alts[0];
     if (!a || !r.actionable || r.state === 'na') continue;
-    for (const p of a.parts) {
-      if (p.kind === 'new') add(words, p.w, () => ({ name: p.w, abbr: p.abbr, at: [] }), r.key);
-      if (p.kind === 'unknown') add(unknown, p.w, () => ({ name: p.w, at: [] }), r.key);
+    for (const [i, p] of a.parts.entries()) {
+      if (p.kind === 'new') add(words, p.w, () => ({ key: `word:${r.key}:${i}`, name: p.w, abbr: p.abbr, at: [] }), r.key);
+      if (p.kind === 'unknown') add(unknown, p.w, () => ({ key: `unknown:${r.key}:${i}`, name: p.w, at: [] }), r.key);
     }
     if (a.termId || a.unknown.length || a.parts.some((p) => p.kind === 'bad')) continue;
-    const t = add(terms, a.term, (): TermRequests['terms'][number] => ({ kind: 'term', name: a.term, abbr: a.phys, domainId: a.domainId, parts: a.parts.map((p) => p.w), openDoc: a.openDoc, openHidden: a.openHidden, at: [] }), r.key);
+    const t = add(terms, a.term, (): TermRequests['terms'][number] => ({ key: `term:${r.key}`, kind: 'term', name: a.term, abbr: a.phys, domainId: a.domainId, parts: a.parts.map((p) => p.w), openDoc: a.openDoc, openHidden: a.openHidden, at: [] }), r.key);
     if (r.kind === 'entity' && t.kind === 'term') Object.assign(t, { kind: 'entity-term', abbr: a.phys, domainId: null, openDoc: a.openDoc, openHidden: a.openHidden });
   }
   return { words: [...words.values()], terms: [...terms.values()], unknown: [...unknown.values()] };

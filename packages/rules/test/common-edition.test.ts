@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { commonEditionLabel, emptyCommonCounts, type CommonCurrentItem, type CommonFileItem } from '@neodb/domain';
-import { commonCodeValues, commonCompare, commonCounts, commonDefaultPick, commonDiff, commonIssuer, commonLocked, commonPickDeny, commonReportCsv, commonRoundProblem, commonSubmitDeny, commonUploadDeny } from '@neodb/rules';
+import { commonCodeValues, commonCompare, commonCounts, commonCountsSeen, commonSeen, commonDefaultPick, commonDiff, commonIssuer, commonLocked, commonPickDeny, commonReportCsv, commonRoundProblem, commonSubmitDeny, commonUploadDeny } from '@neodb/rules';
 
 // T-P3-601 ② 공통표준 새 판 — 비교 · 충돌 검토 · 막는 조건
 const cur = (kind: CommonCurrentItem['kind'], id: string, name: string, o: Partial<CommonCurrentItem> = {}): CommonCurrentItem =>
@@ -54,6 +54,65 @@ describe('[BH-std-common-037] 판 비교', () => {
   });
 });
 
+describe('수정 1 — 충족 · 코드값 · 시간', () => {
+  const V = (value: string, meaning: string, o = {}) => ({ value, meaning, sort: 1, parentValue: null, status: 'active' as const, ...o });
+  const one = (o: CommonCurrentItem, f: CommonFileItem) => { const d = commonDiff([], [f], [o]); return [d.satisfied, d.rows.length]; };
+  it('[03] 원본이 준 값까지 같을 때만 충족 — 도메인 규격 · 코드값이 다르면 충돌로 보인다', () => {
+    const d = cur('domain', 'DO', '금액N15', { values: { dataType: 'NUMERIC', length: 15, scale: null } });
+    expect(one(d, file('domain', '금액N15', { values: { dataType: 'NUMERIC', length: '15' } }))).toEqual([1, 0]);
+    for (const v of [{ dataType: 'CHAR' }, { length: 18 }, { scale: 2 }]) expect(one(d, file('domain', '금액N15', { values: { dataType: 'NUMERIC', length: 15, ...v } })), JSON.stringify(v)).toEqual([0, 1]);
+    const c = cur('code', 'CO', '성별', { abbr: 'SEX', values: { values: [V('1', '남'), V('2', '여', { sort: 2 })] } });
+    expect(one(c, file('code', '성별', { abbr: 'SEX', values: { values: [V('1', '남', { sort: 10 }), V('2', '여', { sort: 20 })] } }))).toEqual([1, 0]);
+    expect(one(c, file('code', '성별', { abbr: 'SEX', values: { values: [V('1', '남자'), V('2', '여')] } }))).toEqual([0, 1]);
+    const f = file('code', '성별', { abbr: 'SEX', values: { values: [V('1', '남')] } });
+    expect(commonIssuer({ org: [c], words: [] })(commonDiff([], [f], [c]).rows[0]!)[0]).toMatchObject({ code: 'same_name', level: 'block' });
+  });
+  it('[04] 코드값 — 이름만 바뀐 것도 잡고, 순서 번호만 다른 것은 같다 · 글과 목록을 견준다', () => {
+    const c = cur('code', 'C1', '성별', { values: { values: [V('1', '남'), V('2', '여', { sort: 2, parentValue: '1' })] } });
+    const at = (values: unknown) => commonDiff([c], [file('code', '성별', { values: { values } as never })], []).rows;
+    expect(at([V('1', '남', { sort: 5 }), V('2', '여', { sort: 9, parentValue: '1' })])).toEqual([]);
+    expect(at([V('1', '남')])).toEqual([]); // 빠진 값은 지우지 않는다
+    expect(at('1 : 남\n2 : 여')).toEqual([]);
+    expect(at('1 남\n2 여')).toEqual([]);
+    const [r] = at([V('2', '여성'), V('3', '모름')]);
+    expect((r!.fields.values!.after as Array<{ value: string; meaning: string }>).map((x) => [x.value, x.meaning])).toEqual([['1', '남'], ['2', '여성'], ['3', '모름']]);
+    expect(r!.values.values).toEqual(r!.fields.values!.after);
+    expect(at('1 : 남자\n2 : 여')).toHaveLength(1);
+  });
+  it('[04] 차수 비교 — 빠진 값 · 바뀐 이름', () => {
+    const k = (values: unknown) => cur('code', 'C1', '성별', { values: { values } as never });
+    expect(commonCompare([k([V('1', '남'), V('2', '여')])], [k([V('1', '남')])])).toHaveLength(1);
+    expect(commonCompare([k([V('1', '남')])], [k([V('1', '남자')])])).toHaveLength(1);
+    expect(commonCompare([k([V('1', '남')])], [k([{ status: 'active', parentValue: null, sort: 3, meaning: '남', value: '1' }])])).toEqual([]);
+  });
+  it('[05] 같은 종류 · 이름이 3만 행 몰려도 5초 안', () => {
+    const N = 30_000;
+    const cs = Array.from({ length: N }, (_x, i) => cur('word', `W${i}`, '가', { abbr: `A${i}` })), fs = Array.from({ length: N }, (_x, i) => file('word', '가', { abbr: `B${N - i}` }));
+    const org = Array.from({ length: N }, (_x, i) => cur('word', `O${i}`, '가', { abbr: `C${i}` }));
+    const at = Date.now();
+    expect(commonDiff(cs, fs, org).rows).toHaveLength(N);
+    const add = commonDiff([], fs, org).rows;
+    const issue = commonIssuer({ org: [...org, ...org.map((o) => ({ ...o, id: `${o.id}x`, abbr: 'SAME' }))], words: [{ name: '가' }] });
+    add.forEach((r) => issue(r));
+    add.forEach((r) => issue({ ...r, abbr: 'SAME' }));
+    expect(Date.now() - at).toBeLessThan(5000);
+  });
+  it('[09] 모델 사용 수는 보는 사람의 범위로 — 경고 · 집계가 거기서 나온다(R-28)', () => {
+    const r = { change: 'retire' as const, kind: 'domain' as const, name: '없음V1', abbr: '', itemId: 'D1' };
+    const base = commonIssuer({ org: [], words: [] })(r);
+    expect(base).toEqual([]);
+    expect(commonSeen({ ...r, issues: base }, 2)).toEqual({ issues: [{ code: 'retired_used', level: 'warn', n: 0, uses: 2, items: [] }], level: 'warn', uses: 2 });
+    expect(commonSeen({ ...r, issues: base }, 0)).toEqual({ issues: [], level: null, uses: 0 });
+    const hit = [{ code: 'retired_used' as const, level: 'warn' as const, n: 1, items: [] }];
+    expect(commonSeen({ ...r, issues: hit }, 3).issues).toEqual([{ ...hit[0], uses: 3 }]);
+    expect(commonSeen({ ...r, change: 'change', issues: [] }, 3)).toMatchObject({ issues: [], level: null, uses: 3 });
+    const c = { ...emptyCommonCounts(), retire: 3, warn: 1 };
+    const rows = [{ itemId: 'D1', issues: [] }, { itemId: 'D2', issues: hit }, { itemId: 'D3', issues: [] }];
+    expect(commonCountsSeen(c, rows, (id) => (id === 'D3' ? 0 : 5)).warn).toBe(2);
+    expect(commonCountsSeen(c, rows, () => 0)).toEqual(c);
+  });
+});
+
 describe('코드값', () => {
   const v = (value: string, meaning: string, sort = 1) => ({ value, meaning, sort, parentValue: null, status: 'active' as const });
   it('[BH-std-common-037] 지금 값 + 새 값 — 빠진 값은 지우지 않고 이름은 새 판대로', () => {
@@ -72,7 +131,7 @@ describe('[BH-std-common-038][BH-std-common-054] 충돌 검토', () => {
     cur('term', 'TO9', '고객중지명', { abbr: 'X', retired: true, values: { domain: '명V100' } }),
   ];
   const words = ['요청', '고객', '명', '부서', '산출물'].map((name, i) => ({ id: `W${i}`, name }));
-  const issue = commonIssuer({ org, words, uses: (id) => (id === 'D1' ? 2 : 0) });
+  const issue = commonIssuer({ org, words });
   const of = (curs: CommonCurrentItem[], files: CommonFileItem[]) => issue(commonDiff(curs, files, org).rows[0]!);
   it('① 같은 이름 · 다른 약어/도메인 — 막음', () => expect(of([], [file('term', '요청부서명', { abbr: 'REQ_DEPT_NM', values: { domain: '명V200' } })])).toEqual([{ code: 'same_name', level: 'block', n: 1, items: [{ id: 'TO2', name: '요청부서명', abbr: 'REQ_DEPT_NM', domain: '명V100' }] }]));
   it('② 같은 약어 · 다른 이름 — 막음(같은 종류끼리)', () => {
@@ -82,7 +141,6 @@ describe('[BH-std-common-038][BH-std-common-054] 충돌 검토', () => {
   it('③ 같은 단어 조합의 기관 용어 — 경고(순서 무관)', () => expect(of([], [file('term', '고객요청명', { abbr: 'CUST_REQ_NM' })])[0]).toMatchObject({ code: 'same_words', level: 'warn', n: 1, items: [{ id: 'TO1' }] }));
   it('④ 폐기인데 기관 용어 · 모델에서 씀 — 경고', () => {
     expect(of([cur('word', 'W0', '요청')], [file('word', '요청', { retired: true })])[0]).toMatchObject({ code: 'retired_used', level: 'warn', n: 2 });
-    expect(of([cur('domain', 'D1', '없음V1')], [file('domain', '없음V1', { retired: true })])[0]).toMatchObject({ code: 'retired_used', n: 0, uses: 2 });
     expect(of([cur('word', 'W8', '전혀')], [file('word', '전혀', { retired: true })])).toEqual([]);
   });
   it('⑤ 공통 도메인 변경 — 그 도메인의 기관 용어에 영향(사용 중만)', () => expect(of([cur('domain', 'D2', '명V100')], [file('domain', '명V100', { values: { length: 200 } })])[0]).toMatchObject({ code: 'domain_used', level: 'warn', n: 2 }));

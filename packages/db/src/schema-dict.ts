@@ -39,8 +39,10 @@ export const commonEditions = dict.table(
     /** 원본 파일(줄 끝 LF로 맞춤)의 SHA-256 — 같은 판을 다시 적재하면 건너뛰고, 내용이 다르면 멈춘다 */
     sourceHash: text('source_hash').notNull(),
     loadedAt: timestamp('loaded_at', { withTimezone: true }).notNull().defaultNow(),
-    /** 이 판을 반영한 결재 문서(T-P3-601 · 0034) — 처음 적재한 판은 null. 지금 판 = round가 가장 큰 것 */
+    /** 이 판을 반영한 결재 문서(T-P3-601 · 0034) — 처음 적재한 판은 null. 지금 판 = round가 가장 큰 것. 외래 키(appr.documents)는 0034 SQL에만 — 순환 import */
     docId: text('doc_id'),
+    /** 보관한 항목 수 — 함수 dict.archive_edition만 적는다. null = 아직 보관하지 않음 */
+    archivedN: integer('archived_n'),
   },
   (t) => [check('common_editions_counts_ck', sql`${t.words} >= 0 and ${t.terms} >= 0 and ${t.entityTerms} >= 0 and ${t.domains} >= 0 and ${t.codes} >= 0`)],
 );

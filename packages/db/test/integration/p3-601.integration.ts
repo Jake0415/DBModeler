@@ -66,6 +66,20 @@ describe('새 설치 — 시드가 판을 보관한다', () => {
     expect(await q(`select dict.archive_edition('2025.11') as n`)).toEqual([{ n: 0 }]);
     expect(await err(q(`select dict.archive_edition('1999.01')`))).toContain('23503');
   });
+  it('[01] 앱은 판에 직접 넣을 수 없다 · 일부만 남은 판은 보관됐다고 하지 않는다 · 지난 판은 보관하지 않는다', async () => {
+    expect(await err(q(`insert into dict.edition_items (edition_ver, kind, item_id, name, abbr, retired, data) values ('2025.11', 'word', 'X', 'x', '', false, '{}')`))).toBe('42501');
+    const ed = (ver: string, round: number) => q(`insert into dict.common_editions (ver, round, base_date, words, terms, entity_terms, domains, codes, source_hash) values ($1, $2, '2026-05-01', 0, 0, 0, 0, 0, $1)`, [ver, round]);
+    expect((await q(`select archived_n from dict.common_editions where ver = '2025.11'`))[0]).toEqual({ archived_n: 16648 });
+    await ed('2026.05', 9);
+    // 소유 계정이 한 건만 넣은 판 — 보관됐다고 하지 않고 멈춘다
+    await x.owner.pool.query(`insert into dict.edition_items (edition_ver, kind, item_id, name, abbr, retired, data) values ('2026.05', 'word', 'X', 'x', '', false, '{}')`);
+    expect(await err(q(`select dict.archive_edition('2026.05')`))).toBe('55000');
+    await ed('2026.06', 10);
+    expect(await err(q(`select dict.archive_edition('2026.05')`))).toBe('55000');
+    expect(await q(`select dict.archive_edition('2026.06') as n`)).toEqual([{ n: 16648 }]);
+    expect(await err(q(`update dict.common_editions set archived_n = 1 where ver = '2026.06'; select dict.archive_edition('2026.06')`))).toBe('55000');
+  });
+  it('[11] 판의 문서는 있는 결재 문서여야 한다', async () => expect(await err(q(`update dict.common_editions set doc_id = 'NO' where ver = '2025.11'`))).toBe('23503 common_editions_doc_fk'));
 
   const batch = (o: Record<string, unknown> = {}) => {
     const r: Record<string, unknown> = { id: randomUUID(), no: `CE-2026-${String(Math.floor(Math.random() * 1e8)).padStart(4, '0')}`, status: 'ready', ver: '2026.05', base_ver: '2025.11', by: 'da', file_name: 'a.xlsx', file_key: 'k', file_sha256: 'a'.repeat(64), file_bytes: 1, ...o };

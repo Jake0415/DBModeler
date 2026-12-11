@@ -136,11 +136,9 @@ function afterOf(p: StdAlignWizardPick, now: StdAlignValues, dict: StdAlignDict)
     }
     case 'name_only': {
       if (!p.proposal) return 'no_term';
-      const ty = typeOf(p.proposal.domainId);
-      return {
-        name: p.proposal.name, phys: p.proposal.phys ?? now.phys, t: ty.t ?? now.t, len: ty.t !== undefined ? ty.len : now.len, scale: ty.t !== undefined ? ty.scale : now.scale,
-        domain: p.proposal.domainId ?? now.domain,
-      };
+      // 도메인 연결은 건드리지 않는다 — 다른 도메인이 이어져 있으면 타입도 그대로(그 도메인과 어긋나지 않게)
+      const ty = typeOf(now.domain && now.domain !== p.proposal.domainId ? undefined : p.proposal.domainId);
+      return { name: p.proposal.name, phys: p.proposal.phys ?? now.phys, t: ty.t ?? now.t, len: ty.t !== undefined ? ty.len : now.len, scale: ty.t !== undefined ? ty.scale : now.scale };
     }
     case 'keep_ex':
       if (!why) return 'no_why';

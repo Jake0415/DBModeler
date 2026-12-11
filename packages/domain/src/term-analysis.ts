@@ -101,13 +101,25 @@ export interface TermRow extends TermTarget {
 export interface TermDraft {
   v: 2;
   step: 1 | 2 | 3 | 4 | 5;
+  /** 지금까지 간 가장 뒤 단계(단계 표시에서 다시 눌러 갈 수 있는 곳) — step 이상 */
+  maxStep: 1 | 2 | 3 | 4 | 5;
   /** 저장할 때의 작업 버전 — 지금과 다르면 options만 되살린다 */
   ver: number;
   options: TermOptions;
   entities: string[];
-  rows: Record<string, { inc?: boolean; words?: string[]; apply?: boolean; request?: boolean }>;
+  /** 행 열쇠 → inc 포함 · words 고른 분해 · apply ⑤ 체크 */
+  rows: Record<string, { inc?: boolean; words?: string[]; apply?: boolean }>;
+  /** ④ 체크 — rules termRequests의 key → 고름 */
+  requests: Record<string, boolean>;
+  /** ③ 목록의 상태 필터(null = 전체) · 펼쳐 모두 보기 · 오른쪽에 연 행 */
+  filter: TermState | null;
+  listAll: boolean;
+  current: string | null;
   docIds: string[];
 }
+
+/** ④ 고르기 열쇠 — term:<그 용어가 처음 나온 행> · word | unknown:<그 조각이 처음 나온 행>:<조각 번호>. 이름을 저장하지 않으려고 자리로 가리킨다 */
+export const TERM_REQUEST_KEY_RE = /^(term:(attr|entity):[^:]{1,64}:[^:]{1,64}|(word|unknown):(attr|entity):[^:]{1,64}:[^:]{1,64}:\d{1,2})$/;
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; field: string };
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -135,13 +147,19 @@ export function parseTermOptions(raw: unknown, sep = '_'): Parsed<TermOptions> {
 }
 
 const ROW_OK = (v: unknown): boolean =>
-  isObj(v) && Object.entries(v).every(([k, x]) => (k === 'words' ? strs(x, TERM_LIMITS.parts, 100) : ['inc', 'apply', 'request'].includes(k) && typeof x === 'boolean'));
+  isObj(v) && Object.entries(v).every(([k, x]) => (k === 'words' ? strs(x, TERM_LIMITS.parts, 100) : ['inc', 'apply'].includes(k) && typeof x === 'boolean'));
+const isStep = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 5;
 const DRAFT_OK: { [K in Exclude<keyof TermDraft, 'options'>]: (v: unknown) => boolean } = {
   v: (v) => v === 2,
-  step: (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 5,
+  step: isStep,
+  maxStep: isStep,
   ver: (v) => Number.isInteger(v) && (v as number) >= 1,
   entities: (v) => strs(v, TERM_DRAFT_LIMITS.rows, 64),
   rows: (v) => isObj(v) && Object.keys(v).length <= TERM_DRAFT_LIMITS.rows && Object.entries(v).every(([k, x]) => TERM_ROW_KEY_RE.test(k) && ROW_OK(x)),
+  requests: (v) => isObj(v) && Object.keys(v).length <= TERM_DRAFT_LIMITS.rows && Object.entries(v).every(([k, x]) => TERM_REQUEST_KEY_RE.test(k) && typeof x === 'boolean'),
+  filter: (v) => v === null || (TERM_STATES as readonly unknown[]).includes(v),
+  listAll: (v) => typeof v === 'boolean',
+  current: (v) => v === null || (typeof v === 'string' && TERM_ROW_KEY_RE.test(v)),
   docIds: (v) => strs(v, TERM_DRAFT_LIMITS.docs, 64),
 };
 /** 저장할 분석 — 모르는 칸(이름 등)은 받지 않는다 */
@@ -149,6 +167,7 @@ export function parseTermDraft(raw: unknown): Parsed<TermDraft> {
   if (!isObj(raw)) return { ok: false, field: 'body' };
   for (const k of Object.keys(raw)) if (k !== 'options' && !Object.hasOwn(DRAFT_OK, k)) return { ok: false, field: k };
   for (const [k, ok] of Object.entries(DRAFT_OK)) if (!ok(raw[k])) return { ok: false, field: k };
+  if ((raw.maxStep as number) < (raw.step as number)) return { ok: false, field: 'maxStep' };
   const o = parseTermOptions(raw.options);
   return o.ok ? { ok: true, value: { ...(raw as unknown as TermDraft), options: o.value } } : { ok: false, field: raw.options === undefined ? 'options' : `options.${o.field}` };
 }

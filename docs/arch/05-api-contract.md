@@ -276,12 +276,14 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | `commonEditionsListItems` · `Compare` `/common-editions…` | dict.view | 차수별 보기 · 차수 사이 비교(dict.edition_items) |
 
 - **새 쓰기 길은 없다**: ④ 신청은 `approvalsCreate`(area) · `candidatesRegister`, ⑤ 모델 반영은 `stdAlignPreview` → `stdAlignApply`에 `source: wizard`를 싣는다(rules `wizardChanges` — 같은 필드 · 같은 동료 편집 보호). 더 고를 수 있는 처리는 `name_only`(이름만 맞춤) 하나이고 표준 맞추기 화면의 목록에는 나오지 않는다.
-- **저장한 분석에는 이름이 없다**(R-28): 항목은 `attr:<엔터티>:<속성>` · `entity:…` 열쇠로만 가리킨다. 본문 검사 domain `parseTermDraft`가 모르는 칸을 받지 않는다.
+- **저장한 분석에는 이름이 없다**(R-28): 항목은 `attr:<엔터티>:<속성>` · `entity:…` 열쇠로만 가리킨다. ④ 체크(`requests`)도 이름 대신 처음 나온 자리(rules `termRequests`의 key)로. 본문 검사 domain `parseTermDraft`가 모르는 칸을 받지 않는다. `name_only` 적용의 `was`는 `StdAlignWizardApplyPick`.
 - **공통 항목을 바꾸는 유일한 길은 `commonBatchesSubmit`이 만든 문서다.** 조건(rules `commonLocked`): 문서에 `common_batch_id`가 있고(출처 common) 대상이 공통이며 삭제가 아닐 때. 그 문서에서 기관 항목은 바꾸지 못하고, 다른 문서에서 공통 항목은 지금처럼 막힌다(F-365). 권한은 dict.common(da · admin) 그대로. 신청 · 반영 검사는 `checkItem`의 `ctx.common`(기관 형식 규칙을 빼고 중복 · 참조 · 진행 중 신청만).
 - **진행 중인 공통표준 신청은 하나**: 문서 key가 늘 domain `COMMON_DOC_KEY`라 있던 고유 색인이 막는다.
 - **반영은 worker가 한다**: 최종 승인 트랜잭션은 이력과 `apply_state queued`만 쓰고 문서 단계는 그대로 둔다. worker가 한 트랜잭션으로 재검사 → 사전 → `common_editions` → `dict.archive_edition(판)` → 문서 done. 실패하면 전부 되돌리고 `failed`(다시 승인 또는 반려). 그동안 문서 처리는 409 `applying`. 낡은 작업은 읽기 = `(id, rev)`, 반영 = `apply_run`으로 막는다.
 - **비교**(rules `commonDiff`): 파일에 있는 칸만 견준다. 폐기 표시 없이 빠진 항목은 `missing` — 원본이 덜 온 것일 수 있어 처음에 고르지 않는다. 폐기는 사용 중지이고 지우지 않는다. 코드값은 지금 값 + 새 값(`commonCodeValues`)이고 보완이 있으면 보완 목록 그대로. 충돌 ①②는 고를 수 없다(DB 제약까지).
-- **판 보관**: `dict.edition_items`는 추가만(트리거). 업그레이드(0034)는 지금 공통 사전을 지금 판으로, 새 설치는 시드가 넣는다. 지금 판 = `common_editions.round`가 가장 큰 것.
+  ‘이미 충족’은 원본이 준 값(용어 = 도메인, 도메인 = 타입 · 길이, 코드 = 코드값)까지 기관 항목과 같을 때만 — 다르면 충돌 ①로 남는다. 코드값은 `codeValuesDiff`로 견준다(목록 객체 · ‘값 : 이름’ 글 모두).
+- **모델 사용 수는 저장하지 않는다**(R-28): `common_batch_rows.issues · level` · `common_batches.counts`에는 기관 사전에서 나온 충돌만 넣는다. 602는 응답(행 · level=warn 걸러 보기 · 집계 · CSV) 때 보는 사람의 열람 범위로 센 수를 rules `commonSeen(행, uses)` · `commonCountsSeen(집계, 폐기 행, uses)`에 넣는다.
+- **판 보관**: `dict.edition_items`에 앱은 넣지 못한다(읽기만). 함수 `dict.archive_edition`(소유 계정 권한)만 넣고 같은 트랜잭션에서 `common_editions.archived_n`(넣은 수)을 적는다 — 수가 맞지 않으면 55000, 지난 판도 55000. 업그레이드(0034)는 지금 공통 사전을 지금 판으로, 새 설치는 시드가 넣는다. 지금 판 = `common_editions.round`가 가장 큰 것.
 - **복합어 경고(MD-07)**: `checkItem`의 단어 추가에 `word.compound`(경고 · 막지 않음). 모든 나누기를 보고(앞에서 가장 긴 단어만이 아니라) 1음절 조각은 빼되 뒤의 ‘명’ · ‘자’는 본다.
 - **결재 종류에 분류**: `ApprovalItem.kind` · `DictChange.kind` · `ApprovalCreate.items`에 class를 더한다 — `x-adds-to`(ApprovalItemKind · ApprovalCreateClassItem). 조각을 바로 고치면 앱 문서 대조 시험이 깨지므로 602가 앱 문서와 함께 옮긴다.
 
@@ -315,4 +317,5 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-401: 데이터 타입 · 타입 추가 요청 조각(§4-7) · 화면 사건 감사에 양식 내려받기(`import.template_download` — x-perm에 model.view 추가). 공개 · 세션 허용 목록과 PERMS는 그대로.
 - 2026-12-11 T-P3-801: 개인정보 보호조치 조각(§4-8 — 이미 있는 조각에 더할 선택 칸). 새 operation · 허용 목록 · PERMS 변경 없음.
 - 2026-12-11 T-P3-601: 용어 자동분석 · 공통표준 새 판 · 복합어 경고 조각(§4-10). 허용 목록 · PERMS 변경 없음.
+- 2026-12-11 T-P3-601 수정 1: 판 보관은 함수로만 · 충족 · 코드값 비교 · 모델 사용 수는 응답 때 · 저장한 분석의 칸(maxStep · requests · filter · listAll · current) · name_only의 was(§4-10).
 - 2026-12-11 T-P3-901: 표준코드 · 컬럼 코드 그룹 · 왕복 확인 조각(§4-9). 허용 목록 · PERMS 변경 없음.

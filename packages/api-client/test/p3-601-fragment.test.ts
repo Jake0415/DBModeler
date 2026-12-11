@@ -90,10 +90,28 @@ describe('T-P3-601 계약 조각', () => {
   });
   it('[BH-term-wizard-070] 저장 본문 — 계약과 domain이 같은 것을 받고 거절한다(이름 칸 없음)', () => {
     const check = validator(docs['term-analysis']);
-    const ok = { v: 2, step: 3, ver: 4, options: {}, entities: ['E1'], rows: { 'attr:E1:A1': { inc: true, words: ['제출'] } }, docIds: ['REQ-1'] };
+    const ok = { v: 2, step: 3, maxStep: 4, ver: 4, options: {}, entities: ['E1'], rows: { 'attr:E1:A1': { inc: true, words: ['제출'] } }, requests: { 'word:attr:E1:A1:0': true }, filter: 'comb', listAll: false, current: 'attr:E1:A1', docIds: ['REQ-1'] };
     const no = [{ ...ok, name: '산출물' }, { ...ok, v: 1 }, { ...ok, step: 6 }, { ...ok, rows: { '산출물.제출': {} } }, { ...ok, rows: { 'attr:E1:A1': { name: 'x' } } }, { ...ok, options: { max: 4 } }, { ...ok, options: { strip: ['가나'] } }, { ...ok, options: { newWords: { 가: '1' } } }];
     for (const v of [ok, { ...ok, options: { naRules: null, newWords: { 가: 'GA' } } }]) { expect(check(ref('TermDraft'), v)).toBeNull(); expect(parseTermDraft(v).ok).toBe(true); }
     for (const v of no) { expect(check(ref('TermDraft'), v), JSON.stringify(v)).not.toBeNull(); expect(parseTermDraft(v).ok).toBe(false); }
+  });
+  it('[06] 이름만 맞춤 적용 — was에 비교 필드가 다 있어야 한다(domain alignWatch와 같은 열쇠)', () => {
+    const check = validator(docs['term-analysis']);
+    for (const kind of ['attr', 'entity'] as const) {
+      const keys = alignWatch(kind, 'name_only');
+      const pick = (ks: readonly string[], action = 'name_only') => ({ itemId: 'A1', kind, action, was: Object.fromEntries(ks.map((k) => [k, null])) });
+      expect(check(ref('StdAlignWizardApplyPick'), pick(keys))).toBeNull();
+      for (const k of keys) expect(check(ref('StdAlignWizardApplyPick'), pick(keys.filter((x) => x !== k))), `${kind} ${k}`).not.toBeNull();
+      expect(check(ref('StdAlignWizardApplyPick'), pick([], 'mark_na'))).toBeNull();
+    }
+    expect(T.StdAlignWizardAction!['x-adds-to']).toContain('std-align.openapi.json#/components/schemas/StdAlignApplyPick/properties/action');
+  });
+  it('[10] 저장 본문의 빠진 칸 · 틀린 칸', () => {
+    const check = validator(docs['term-analysis']);
+    const ok: Json = { v: 2, step: 3, maxStep: 3, ver: 4, options: {}, entities: [], rows: {}, requests: {}, filter: null, listAll: false, current: null, docIds: [] };
+    expect(check(ref('TermDraft'), ok)).toBeNull();
+    for (const k of Object.keys(ok)) { const v = { ...ok }; delete v[k]; expect(check(ref('TermDraft'), v), k).not.toBeNull(); expect(parseTermDraft(v).ok, k).toBe(false); }
+    for (const o of [{ maxStep: 6 }, { filter: '전체' }, { requests: { '산출물': true } }, { current: '산출물' }, { rows: { 'attr:E1:A1': { request: true } } }]) { expect(check(ref('TermDraft'), { ...ok, ...o }), JSON.stringify(o)).not.toBeNull(); expect(parseTermDraft({ ...ok, ...o }).ok).toBe(false); }
   });
   it('고르기 — 열쇠 목록이나 전체 중 하나만', () => {
     const check = validator(docs['common-editions']);
@@ -102,7 +120,7 @@ describe('T-P3-601 계약 조각', () => {
   });
   it('더하는 칸은 실제 조각의 자리를 가리킨다 — 결재 종류에 분류 세 곳', () => {
     const adds = Object.values(docs).flatMap((d) => Object.entries(d.components.schemas)).filter(([, s]) => Array.isArray(s['x-adds-to']));
-    expect(adds.map(([n]) => n)).toEqual(['CommonEditionDocFields', 'ApprovalCommonRef', 'ApprovalItemKind', 'ApprovalCreateClassItem', 'StdAlignSourceFields', 'StdAlignWizardAction']);
+    expect(adds.map(([n]) => n)).toEqual(['CommonEditionDocFields', 'ApprovalCommonRef', 'ApprovalItemKind', 'ApprovalCreateClassItem', 'StdAlignSourceFields', 'StdAlignWizardAction', 'StdAlignWizardApplyPick']);
     for (const [n, s] of adds) for (const t of s['x-adds-to'] as string[]) {
       const [f, p] = t.split('.openapi.json#/components/schemas/') as [string, string];
       expect(p.split('/').reduce<Json | undefined>((o, k) => o?.[k] as Json | undefined, load(f).components.schemas), `${n} → ${t}`).toBeDefined();

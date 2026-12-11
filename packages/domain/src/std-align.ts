@@ -198,7 +198,7 @@ const WRITES: Readonly<Record<StdAlignItemKind, Partial<Record<StdAlignWizardAct
     relink: ['name', 'phys', 't', 'len', 'scale', 'domain', 'term'],
     keep_ex: ['s', 'cand', 'why'],
     mark_na: ['s', 'why'],
-    name_only: ['name', 'phys', 't', 'len', 'scale', 'domain'],
+    name_only: ['name', 'phys', 't', 'len', 'scale'],
   },
   entity: {
     name_only: ['phys'],
@@ -214,11 +214,11 @@ export function alignWrites(kind: StdAlignItemKind, action: StdAlignWizardAction
 }
 
 /**
- * 동료 편집 보호 비교 필드(목업 wcF) = 쓰는 필드 + 판정 근거 이름(속성은 + 표준 상태). 이 필드만 미리보기 당시 값과 지금 값을 견준다 —
+ * 동료 편집 보호 비교 필드(목업 wcF) = 쓰는 필드 + 판정 근거 이름(속성은 + 표준 상태, name_only는 + 타입을 정할 때 본 도메인 연결). 이 필드만 미리보기 당시 값과 지금 값을 견준다 —
  * 다른 필드 · 다른 항목의 저장은 재검토로 보내지 않는다(WR-16). 순서는 STD_ALIGN_FIELDS 순서.
  */
 export function alignWatch(kind: StdAlignItemKind, action: StdAlignWizardAction): StdAlignField[] {
-  const f = new Set<StdAlignField>([...alignWrites(kind, action), 'name', ...(kind === 'attr' ? (['s'] as const) : [])]);
+  const f = new Set<StdAlignField>([...alignWrites(kind, action), 'name', ...(kind === 'attr' ? (['s'] as const) : []), ...(kind === 'attr' && action === 'name_only' ? (['domain'] as const) : [])]);
   return STD_ALIGN_FIELDS.filter((x) => f.has(x));
 }
 

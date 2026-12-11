@@ -121,9 +121,10 @@ describe('[BH-term-wizard-048] ④ 신청 묶음', () => {
     const l = termLexicon(SRC, { 바나: 'BNN' });
     const rows = analyzeTerms([T('바나제출'), T('바나제출', { kind: 'entity', itemId: 'E1' }), T('제출일자', { st: 'okapply', code: 'T-HAVE' }), T('검수일자', { st: 'req', code: 'T-WAIT' }), T('쿠키제출')], opt({ range: 'all' }), l);
     const g = termRequests(rows);
-    expect(g.words).toEqual([{ name: '바나', abbr: 'BNN', at: ['attr:E1:A-바나제출', 'entity:E1:E1'] }]);
+    expect([g.words[0]!.key, ...g.terms.map((x) => x.key), g.unknown[0]!.key]).toEqual(['word:attr:E1:A-바나제출:0', 'term:attr:E1:A-바나제출', 'term:attr:E1:A-검수일자', 'unknown:attr:E1:A-쿠키제출:0']);
+    expect(g.words).toEqual([{ key: expect.any(String), name: '바나', abbr: 'BNN', at: ['attr:E1:A-바나제출', 'entity:E1:E1'] }]);
     expect(g.terms).toEqual([expect.objectContaining({ kind: 'entity-term', name: '바나제출', abbr: 'BNN_SBMT', domainId: null, parts: ['바나', '제출'], openDoc: null }), expect.objectContaining({ kind: 'term', name: '검수일자', openDoc: 'REQ-2' })]);
-    expect(g.unknown).toEqual([{ name: '쿠키', at: ['attr:E1:A-쿠키제출'] }]);
+    expect(g.unknown).toEqual([{ key: expect.any(String), name: '쿠키', at: ['attr:E1:A-쿠키제출'] }]);
   });
 });
 
@@ -157,6 +158,14 @@ describe('표준 맞추기 적용 경로 다시 쓰기', () => {
     expect(alignStale(b!, { ...b!.was, phys: 'ZZ' })).toBe('changed');
     expect(alignStale({ ...b!, was: { name: '쿠키 제출' } }, b!.was)).toBe('changed');
   });
+  it('[07] 이름만 맞춤 — 있던 도메인 연결을 덮지 않고, 타입을 그 도메인과 어긋나게 하지 않는다', () => {
+    const run = (domain: string | undefined, domainId: string) =>
+      wizardChanges(rows, { ...model, extra: { attrs: { A2: domain ? { domain } : {} } } } as unknown as ModelCheckModel, D, [{ itemId: 'A2', kind: 'attr', action: 'name_only', proposal: { name: '쿠키제출', phys: 'CK2', domainId } }])[0]!;
+    expect(Object.keys(run('D9', 'D1').fields)).toEqual(['name', 'phys']);
+    expect(Object.keys(run('D1', 'D1').fields)).toEqual(['name', 'phys', 't', 'len']);
+    expect(Object.keys(run(undefined, 'D1').fields)).toEqual(['name', 'phys', 't', 'len']);
+    expect(run('D9', 'D1').was.domain).toBe('D9'); // 그사이 도메인이 이어지면 재검토로
+  });
   it('용어를 고르지 않은 적용 · 제안 없는 이름만 맞춤 · 문서 없는 신청 중은 하지 않는다', () => {
     const c = wizardChanges(rows, model, D, [{ itemId: 'A1', kind: 'attr', action: 'apply_term' }, { itemId: 'A1', kind: 'attr', action: 'name_only' }, { itemId: 'A1', kind: 'attr', action: 'wait_term', proposal: { name: 'x' } }, { itemId: 'NO', kind: 'attr', action: 'name_only' }, { itemId: 'A1', kind: 'attr', action: 'cand_register' }]);
     expect(c.map((x) => x.skip)).toEqual(['no_term', 'no_term', 'no_doc', 'gone', 'not_allowed']);
@@ -180,8 +189,11 @@ describe('입력 검사 · 저장한 분석', () => {
       expect(parseTermOptions(o), JSON.stringify(o)).toEqual({ ok: false, field: f });
   });
   it('[BH-term-wizard-070][BH-term-wizard-082] 저장 — id로만, 이름 칸은 받지 않는다(R-28)', () => {
-    const ok = { v: 2, step: 3, ver: 4, options: {}, entities: ['E1'], rows: { 'attr:E1:A1': { inc: true, words: ['산출', '제출'], apply: false } }, docIds: ['REQ-1'] };
+    const ok = { v: 2, step: 3, maxStep: 4, ver: 4, options: {}, entities: ['E1'], rows: { 'attr:E1:A1': { inc: true, words: ['산출', '제출'], apply: false } }, requests: { 'term:attr:E1:A1': true, 'word:entity:E1:E1:0': false }, filter: 'comb', listAll: false, current: 'attr:E1:A1', docIds: ['REQ-1'] };
     expect(parseTermDraft(ok).ok).toBe(true);
+    expect(parseTermDraft({ ...ok, filter: null, current: null }).ok).toBe(true);
+    for (const [o, f] of [[{ ...ok, maxStep: 2 }, 'maxStep'], [{ ...ok, filter: '전체' }, 'filter'], [{ ...ok, filter: undefined }, 'filter'], [{ ...ok, current: '산출물' }, 'current'], [{ ...ok, listAll: 1 }, 'listAll'], [{ ...ok, requests: { 'term:산출물': true } }, 'requests'], [{ ...ok, requests: { 'term:attr:E1:A1': 'x' } }, 'requests'], [{ ...ok, rows: { 'attr:E1:A1': { request: true } } }, 'rows']] as const)
+      expect(parseTermDraft(o), f).toEqual({ ok: false, field: f });
     for (const [o, f] of [[{ ...ok, v: 1 }, 'v'], [{ ...ok, step: 6 }, 'step'], [{ ...ok, name: 'x' }, 'name'], [{ ...ok, rows: { '산출물.제출': {} } }, 'rows'], [{ ...ok, rows: { 'attr:E1:A1': { name: 'x' } } }, 'rows'], [{ ...ok, entities: [1] }, 'entities'], [{ ...ok, docIds: 'x' }, 'docIds'], [{ ...ok, options: { max: 1 } }, 'options.max']] as const)
       expect(parseTermDraft(o), f).toEqual({ ok: false, field: f });
     expect(parseTermDraft({ ...ok, entities: Array.from({ length: TERM_DRAFT_LIMITS.rows + 1 }, (_x, i) => `E${i}`) })).toEqual({ ok: false, field: 'entities' });

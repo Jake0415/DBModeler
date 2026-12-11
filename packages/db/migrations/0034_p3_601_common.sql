@@ -1,7 +1,7 @@
 -- T-P3-601 공통표준 새 판 올리기(SC-18 · FB-6) · 용어 자동분석의 저장한 분석(SC-35). 지우는 변경 없음 — 표 넷 · 열 둘(null) · 시퀀스 · 함수 · 트리거를 더한다.
 -- 쓰던 DB의 값은 바꾸지 않고, 지금 공통 사전을 지금 판으로 한 번 옮겨 적는다(dict.edition_items — 약 1.7만 행).
 -- 되돌리기: ① 공통표준 신청(appr.documents.common_batch_id)이 없을 때 제약 documents_common_ck · documents_common_fk와 열 common_batch_id를 DROP ② 트리거 edition_items_fixed · 함수 dict.archive_edition ·
---   표 넷 · 시퀀스 intake.common_batch_no_seq · 열 common_editions.doc_id를 DROP(저장한 분석 · 올린 묶음 · 이전 판 보관을 잃는다 — 새 판을 반영하기 전에만).
+--   표 넷 · 시퀀스 intake.common_batch_no_seq · 열 common_editions.doc_id(외래 키 common_editions_doc_fk) · archived_n을 DROP(저장한 분석 · 올린 묶음 · 이전 판 보관을 잃는다 — 새 판을 반영하기 전에만).
 CREATE TABLE "intake"."common_batch_rows" (
 	"batch_id" uuid NOT NULL,
 	"n" integer NOT NULL,
@@ -87,6 +87,9 @@ CREATE TABLE "model"."term_drafts" (
 );
 --> statement-breakpoint
 ALTER TABLE "dict"."common_editions" ADD COLUMN "doc_id" text;--> statement-breakpoint
+ALTER TABLE "dict"."common_editions" ADD COLUMN "archived_n" integer;--> statement-breakpoint
+-- drizzle 스키마에는 없다 — schema-dict가 schema-appr를 import하면 순환이라 여기서만 건다
+ALTER TABLE "dict"."common_editions" ADD CONSTRAINT "common_editions_doc_fk" FOREIGN KEY ("doc_id") REFERENCES "appr"."documents"("id");--> statement-breakpoint
 ALTER TABLE "appr"."documents" ADD COLUMN "common_batch_id" uuid;--> statement-breakpoint
 ALTER TABLE "intake"."common_batch_rows" ADD CONSTRAINT "common_batch_rows_batch_fk" FOREIGN KEY ("batch_id") REFERENCES "intake"."common_batches"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "intake"."common_batches" ADD CONSTRAINT "common_batches_base_ver_common_editions_ver_fk" FOREIGN KEY ("base_ver") REFERENCES "dict"."common_editions"("ver") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -106,11 +109,21 @@ ALTER TABLE "appr"."documents" ADD CONSTRAINT "documents_common_ck" CHECK (("app
 CREATE SEQUENCE intake.common_batch_no_seq START WITH 1;--> statement-breakpoint
 -- 판 보관 — 지금 공통 항목 전부를 그 판으로 옮겨 적는다(넣은 행 수). 이미 보관한 판이면 아무것도 하지 않는다. 부르는 곳: 이 마이그레이션 · 시드(dict-seed) · worker 반영(판을 넣고 항목을 바꾼 뒤 같은 트랜잭션).
 -- 공통 항목은 공통표준 신청으로만 바뀌므로 업그레이드 때의 지금 값이 곧 지금 판의 내용이다.
-CREATE FUNCTION dict.archive_edition(p_ver text) RETURNS integer LANGUAGE plpgsql
+-- 앱은 edition_items에 직접 넣지 못하고(권한 없음) 이 함수(소유 계정 권한)로만 넣는다. 다 넣은 수를 같은 트랜잭션에서 common_editions.archived_n에 적는다 —
+-- archived_n이 비어 있으면 아직 보관 전이고, 적힌 수와 실제 행 수가 다르거나 비어 있는데 행이 있으면(일부만 남은 판) 멈춘다(55000). 지금 판(차수가 가장 큰 판)만 보관한다.
+CREATE FUNCTION dict.archive_edition(p_ver text) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER
   SET search_path = pg_catalog, dict AS $$
-DECLARE n integer;
+DECLARE
+  n integer;
+  v_done integer;
+  v_round integer;
 BEGIN
-  IF EXISTS (SELECT 1 FROM dict.edition_items WHERE edition_ver = p_ver) THEN RETURN 0; END IF;
+  SELECT archived_n, round INTO v_done, v_round FROM dict.common_editions WHERE ver = p_ver FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION '없는 판입니다: %', p_ver USING ERRCODE = '23503'; END IF;
+  SELECT count(*) INTO n FROM dict.edition_items WHERE edition_ver = p_ver;
+  IF n > 0 AND n = v_done THEN RETURN 0; END IF;
+  IF n > 0 OR coalesce(v_done, 0) <> 0 THEN RAISE EXCEPTION '판 %의 보관이 온전하지 않습니다(적힌 수 %, 있는 수 %)', p_ver, v_done, n USING ERRCODE = '55000'; END IF;
+  IF EXISTS (SELECT 1 FROM dict.common_editions WHERE round > v_round) THEN RAISE EXCEPTION '지난 판은 보관할 수 없습니다: %', p_ver USING ERRCODE = '55000'; END IF;
   INSERT INTO dict.edition_items (edition_ver, kind, item_id, name, abbr, retired, data)
     SELECT p_ver, 'word', w.id, w.name, w.abbr, w.status = 'retired',
       jsonb_build_object('eng', w.eng, 'description', w.description, 'isFormat', w.is_format, 'domainClass', k.name, 'synonyms', to_jsonb(w.synonyms), 'forbidden', to_jsonb(w.forbidden), 'enactRound', w.enact_round)
@@ -129,17 +142,18 @@ BEGIN
         coalesce((SELECT jsonb_agg(jsonb_build_object('value', v.value, 'meaning', v.meaning, 'sort', v.sort, 'parentValue', v.parent_value, 'status', v.status) ORDER BY v.sort, v.value) FROM dict.code_values v WHERE v.code_id = c.id), '[]'::jsonb))
       FROM dict.codes c LEFT JOIN dict.domains d ON d.id = c.domain_id WHERE c.src = 'common';
   GET DIAGNOSTICS n = ROW_COUNT;
+  UPDATE dict.common_editions SET archived_n = n WHERE ver = p_ver;
   RETURN n;
 END $$;--> statement-breakpoint
 -- 쓰던 DB: 지금 판(차수가 가장 큰 판)을 보관한다. 새 설치는 판이 없어 아무것도 하지 않는다(시드가 부른다)
 SELECT dict.archive_edition(e.ver) FROM (SELECT ver FROM dict.common_editions ORDER BY round DESC, ver DESC LIMIT 1) e;--> statement-breakpoint
 CREATE TRIGGER edition_items_fixed BEFORE UPDATE OR DELETE ON dict.edition_items FOR EACH ROW EXECUTE FUNCTION dict.fixed_row();--> statement-breakpoint
--- 역할 권한(0029 방식 — REVOKE 뒤 좁힌 GRANT): 묶음 = 지우지 않음(취소도 상태로) · 행 = 다시 읽을 때 갈아 끼움 · 판 보관 = 추가만 · 저장한 분석 = 본인 것을 지운다.
+-- 역할 권한(0029 방식 — REVOKE 뒤 좁힌 GRANT): 묶음 = 지우지 않음(취소도 상태로) · 행 = 다시 읽을 때 갈아 끼움 · 판 보관 = 앱은 읽기만(넣기는 함수로) · 저장한 분석 = 본인 것을 지운다.
 -- 저장한 분석은 개인 자료라 읽기 전용 역할에 주지 않는다.
 REVOKE ALL ON intake.common_batches, intake.common_batch_rows, dict.edition_items, model.term_drafts FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE ON intake.common_batches TO neodb_app;--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON intake.common_batch_rows, model.term_drafts TO neodb_app;--> statement-breakpoint
-GRANT SELECT, INSERT ON dict.edition_items TO neodb_app;--> statement-breakpoint
+GRANT SELECT ON dict.edition_items TO neodb_app;--> statement-breakpoint
 GRANT SELECT ON intake.common_batches, intake.common_batch_rows, dict.edition_items TO neodb_ro;--> statement-breakpoint
 REVOKE ALL ON FUNCTION dict.archive_edition(text) FROM PUBLIC;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION dict.archive_edition(text) TO neodb_app;--> statement-breakpoint
