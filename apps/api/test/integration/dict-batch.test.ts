@@ -1475,6 +1475,106 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         await grant();
         expect(await ns('?st=chg')).toEqual([1, [[1, 'chg']]]);
       });
+
+      /* ---------- 수정 3 — 규칙 A(저장된 item_id가 못 보는 코드면 이름이 무엇이든 가린다) · 규칙 B(앞 판정은 그룹이 그대로이고 가려지지 않는 행에서만) ---------- */
+
+      /** 묶음 파일(가이드 · 보정본)의 모든 칸 글 */
+      const fileText = async (id: string, variant: string): Promise<string> => {
+        const res = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/${variant}`, cookies: { neodb_sid: ck.tout! } });
+        expect(res.statusCode, variant).toBe(200);
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(res.rawPayload as never);
+        const out: string[] = [];
+        wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((c) => out.push(c.text))));
+        return out.join('|');
+      };
+
+      it('[R-28] 08(수정 3 · 규칙 A) — 같은 이름의 공개 코드가 있어도 저장된 항목이 못 보는 전용 코드면 목록 · 거르기 · 집계 · 고치기 · 계획 · 파일 모두 가린다', async () => {
+        await O().query(`insert into dict.codes (id, src, name, abbr, chosung, domain_id, own_type, own_length, scope, target_system) values
+          ('C-973', 'org', '같은이름코드', 'HID_C', '', 'D-971', null, null, 'system', 'RQMS'), ('C-974', 'org', '같은이름코드', 'HID_D', '', null, 'VARCHAR', 10, 'common', null)`);
+        await O().query("insert into dict.code_values (code_id, value, meaning, sort) values ('C-973', '01', '비밀이름', 1)");
+        await grant();
+        const id = await upX([['같은이름코드', 1, '하나', 1], ['같은이름코드', '01', '딴이름', 1], ['없는자릿', '01', '하나', 1], ['자릿공개', '02', '둘', 2]]);
+        await pg.owner.db.insert(RW).values({ batchId: id, n: 5, r: null, st: 'missing', itemId: 'C-973', itemVer: 1, grp: '같은이름코드', why: '파일에서 빠짐' } as never);
+        const before = (await list(id)).items;
+        expect(before[0]).toMatchObject({ st: 'err', rule: 'X-ZERO', itemId: 'C-973' });
+        expect(before[1]).toMatchObject({ st: 'chg', old: { nm: '비밀이름' }, itemId: 'C-973' });
+        await revoke();
+        const leak = /비밀이름|X-ZERO|C-973|엑셀이/;
+        const same = async (when: string) => {
+          const l = await list(id);
+          expect([l.total, l.items.map((r) => r.n)], when).toEqual([4, [1, 2, 3, 4]]);
+          expect(shown(l.items[0]!), when).toEqual(shown(l.items[2]!));
+          expect(shown(l.items[1]!), when).toEqual(shown(l.items[2]!));
+        };
+        await same('목록');
+        for (const [st, ns] of [['chg', []], ['missing', []], ['err', [1, 2, 3]], ['new', [4]]] as const) {
+          const l = await list(id, `?st=${st}`);
+          expect([l.total, l.items.map((r) => r.n)], st).toEqual([ns.length, ns]);
+        }
+        expect(((await req('GET', `/dict-batches/${id}`, { who: 'tout' })).body.batch as J).counts).toMatchObject({ err: 3, new: 1, chg: 0, missing: 0 });
+        const pl = await req('GET', `/dict-batches/${id}/plan`, { who: 'tout' });
+        expect([(pl.body.items as J[]).map((i) => i.name), leak.test(pl.raw)], pl.raw).toEqual([['자릿공개'], false]);
+        for (const v of ['guide', 'fixed']) expect(await fileText(id, v), v).not.toMatch(leak);
+        // 가려진 행은 파일 안 겹침(같은 코드값)의 상대도 아니다 — 보이는 분류가 err이므로
+        expect(((await fix(id, [{ n: 3, values: { grp: '같은이름코드' } }])).body.rows as J[])[0]).toMatchObject({ st: 'new', itemId: 'C-974' });
+        for (const preview of [true, false]) {
+          const f = await fix(id, [1, 2, 3].map((n) => ({ n, values: { nm: '또' } })), preview);
+          const [a, b, c] = f.body.rows as J[];
+          expect([shown(a!), shown(b!), leak.test(f.raw)], f.raw).toEqual([shown(c!), shown(c!), false]);
+        }
+        await same('고친 뒤');
+      });
+
+      it('[R-28] 01(수정 3 · 규칙 B) — X-ZERO가 저장된 행의 코드를 바꾸면 앞 판정을 버리고 새 코드로 처음부터 판정한다(볼 수 있어도 · 없어도), 되돌리면 다시 없는 코드', async () => {
+        await O().query("insert into dict.codes (id, src, name, abbr, chosung, own_type, own_length, scope) values ('C-975', 'org', '자유공개', 'HID_E', '', 'VARCHAR', 10, 'common')");
+        await grant();
+        const id = await upX([['자릿전용', 1, '하나', 1], ['없는자릿', 2, '하나', 1]]);
+        expect((await list(id)).items[0]).toMatchObject({ rule: 'X-ZERO', itemId: 'C-971' });
+        const to = (grp: string) => [1, 2].map((n) => ({ n, values: { grp } }));
+        const open = ['new', null, null, '새 코드값', null, 'C-975'];
+        expect(((await fix(id, to('자유공개'))).body.rows as J[]).map(shown)).toEqual([open, open]);
+        await revoke();
+        for (const preview of [true, false]) {
+          const f = await fix(id, to('자유공개'), preview);
+          expect((f.body.rows as J[]).map(shown), f.raw).toEqual([open, open]);
+          expect(f.raw).not.toMatch(/'01'|X-ZERO|C-971/);
+        }
+        expect((await list(id)).items.map(shown)).toEqual([open, open]);
+        const pl = await req('GET', `/dict-batches/${id}/plan`, { who: 'tout' });
+        expect(pl.body, pl.raw).toMatchObject({ blocks: [], items: [{ name: '자유공개', id: 'C-975' }] });
+        const back = (await fix(id, [{ n: 1, values: { grp: '자릿전용' } }, { n: 2, values: { grp: '없는자릿' } }], false)).body.rows as J[];
+        expect(shown(back[0]!)).toEqual(shown(back[1]!));
+        expect(back[0]).toMatchObject({ st: 'err', rule: 'X-CHECK', itemId: null });
+      });
+
+      it('[R-28] 규칙 A의 바탕(수정 3) — 고치기가 저장하는 항목은 그 판정에 쓴 코드라, 나중에 생긴 전용 코드로 판정한 행도 범위를 잃으면 가린다', async () => {
+        await grant();
+        const id = await upX([['나중코드', '01', '딴이름', 1]]);
+        expect((await list(id)).items[0]).toMatchObject({ st: 'err', itemId: null });
+        await O().query(`insert into dict.codes (id, src, name, abbr, chosung, domain_id, scope, target_system) values
+          ('C-976', 'org', '나중코드', 'HID_F', '', 'D-971', 'system', 'RQMS'), ('C-977', 'org', '나중코드', 'HID_G', '', 'D-971', 'common', null)`);
+        await O().query("insert into dict.code_values (code_id, value, meaning, sort) values ('C-976', '01', '비밀이름', 1)");
+        expect(((await fix(id, [{ n: 1, values: { ord: '2' } }], false)).body.rows as J[])[0]).toMatchObject({ st: 'chg', old: { nm: '비밀이름' }, itemId: 'C-976' });
+        await revoke();
+        const l = await list(id);
+        expect(l.items[0]).toMatchObject({ st: 'err', rule: 'X-CHECK', old: null, itemId: null });
+        expect(JSON.stringify(l)).not.toContain('비밀이름');
+      });
+
+      it('[R-28][MD-13] 왕복 확인도 규칙 A(수정 3) — 저장된 항목이 못 보는 전용 코드인 행은 공개 코드에 반영됐어도 뺀다', async () => {
+        await grant();
+        const id = await upX([['자릿공개', '05', '다섯', 5], ['자릿공개', '06', '여섯', 6]]);
+        const p = await req('GET', `/dict-batches/${id}/plan`, { who: 'tout' });
+        const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tout', ifMatch: String((await stored(id)).rev), idem: 'hid-sub3', body: { token: p.body.token, why: '신청', ackWarn: true } });
+        expect(sb.status, sb.raw).toBe(201);
+        await finish(docIdOf(sb));
+        await pg.owner.db.update(RW).set({ itemId: 'C-971' }).where(sql`${RW.batchId} = ${id} and ${RW.n} = 1`);
+        expect((await verify(id, 'tout')).body).toMatchObject({ total: 2, diff: 0 });
+        await pg.owner.db.update(BT).set({ roundTripAt: null }).where(eq(BT.id, id));
+        await revoke();
+        expect((await verify(id, 'tout')).body).toMatchObject({ total: 1, diff: 0, batch: { roundTripAt: null } });
+      });
     });
 
     it('[MD-13] 도메인(수정 1 · 03) — 이름이 아니라 저장된 타입 · 길이 · 소수 길이 · 그룹과 견준다', async () => {

@@ -9,6 +9,7 @@ import { dictBatchVerify, dictDataTypeOfAb, dictVerifySent, parseDomName, type D
 import type { Db } from '../common/db.provider.js';
 import { loadLives } from '../dict/dict-life.js';
 import { loadCurrent } from './dict-batch-ctx.js';
+import { hiddenCodeIds, isHiddenRow, type HiddenRows } from './dict-batch-visible.js';
 import { allRows, rowValues, type BatchRow } from './dict-batch.sql.js';
 
 type Q = Db | DbTx;
@@ -18,18 +19,20 @@ type Current = DictVerifyRow['current'];
 
 /**
  * result = 견준 결과(견줄 행이 하나도 없으면 null), hidden = 볼 수 없어 뺀 행 수.
- * hide = 이 사람에게 숨길 코드의 시스템(R-28) — 그 시스템 전용이 된 코드의 행은 값도 수도 내지 않는다.
+ * hide = 이 사람에게 숨길 코드의 시스템(R-28) — 그 시스템 전용이 된 코드에 반영된 행은 값도 수도 내지 않는다. h = 저장된 행의 가림(규칙 A) — 그 행도 같다.
  */
-export async function verifyBatch(q: Q, b: BatchRow, docId: string, hide: readonly string[]): Promise<{ result: DictBatchVerify | null; hidden: number }> {
+export async function verifyBatch(q: Q, b: BatchRow, docId: string, hide: readonly string[], h: HiddenRows | null): Promise<{ result: DictBatchVerify | null; hidden: number }> {
   // 신규 항목은 doc_items에 item_id가 없고 반영이 after.id에 사전 id를 남긴다(apply.service markApplied)
   const items = rowsOf<{ key: string; id: string | null }>(await q.execute(sql`select key, coalesce(item_id, after->>'id') as id from appr.doc_items where doc_id = ${docId} and status = 'applied'`));
   const idOf = new Map(items.map((x) => [x.key, x.id]));
-  const rows = (await allRows(q, b.id)).map((r) => ({
+  const saved = await allRows(q, b.id);
+  const gone = new Set(saved.filter((r) => isHiddenRow(h, r)).map((r) => r.n));
+  const rows = saved.map((r) => ({
     n: r.n, r: r.r, st: r.st, itemId: r.itemId, itemVer: r.itemVer, curVer: null, values: rowValues(r), choice: r.choice, pick: r.pick, unuseWhy: r.unuseWhy, old: (r.old as Record<string, string> | null) ?? null,
   }));
   const all = dictVerifySent(b.kind, rows, new Set(idOf.keys())).map((x): DictVerifySent => ({ ...x, itemId: idOf.get(x.key) ?? x.itemId }));
-  const off = hide.length ? new Set(rowsOf<{ id: string }>(await q.execute(sql`select id from dict.codes where scope = 'system' and target_system = any(${tarr(hide)}) and id = any(${tarr(idsOf(all))})`)).map((x) => x.id)) : new Set<string>();
-  const sent = all.filter((x) => !x.itemId || !off.has(x.itemId));
+  const off = await hiddenCodeIds(q, hide, idsOf(all));
+  const sent = all.filter((x) => !gone.has(x.n) && (!x.itemId || !off.has(x.itemId)));
   const hidden = all.length - sent.length;
   if (!sent.length) return { result: null, hidden };
   const now = b.kind === 'code' ? await codeValuesNow(q, sent) : b.kind === 'domain' ? await domainsNow(q, sent) : await itemsNow(q, b.kind, sent);

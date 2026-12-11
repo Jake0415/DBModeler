@@ -15,6 +15,7 @@ import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/app
 import { hiddenCodeSystems } from '../dict/code-groups.js';
 import { loadCheckEnv } from '../dict/dict-check.ctx.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
+import { NO_CODE, hiddenCodeIds } from './dict-batch-visible.js';
 import { schema } from '@neodb/db';
 import { inArray } from 'drizzle-orm';
 
@@ -349,6 +350,7 @@ export async function loadBatchJudge(
   const curById = new Map(curRows.map((c) => [c.id, { id: c.id, ver: c.ver, values: c.values } satisfies DictRowCurrent]));
   const owner = o.by && o.by !== me.id ? rctx.users.find((u) => u.id === o.by) : me;
   const hide = kind === 'code' ? [...new Set([...(await hiddenCodeSystems(q, rctx, me)), ...(owner === me ? [] : await hiddenCodeSystems(q, rctx, owner))])] : [];
+  const hidden = await hiddenCodeIds(q, hide, rows.map((r) => r.itemId));
   const { codes, ids: codeIds, parents: codeParents, kept: codeKept, retired } = kind === 'code'
     ? await loadCodes(q, [...new Set(rows.map((r) => (r.values.grp ?? '').trim()).filter(Boolean))], hide)
     : { codes: {}, ids: {}, parents: {}, kept: {}, retired: new Map() as RetiredVals };
@@ -360,14 +362,17 @@ export async function loadBatchJudge(
   }), env.ctx.types ?? [], o.baselineId ?? null);
   const inputs = rows.map((r, i): DictRowInput => {
     const c = paired[i] ? curById.get(paired[i]!.id) ?? null : null;
-    // 앞 판정의 문구는 지금 볼 수 있는 코드일 때만 다시 쓴다 — X-ZERO 문구에는 코드의 자릿수가 들어 있다(R-28 · T-P3-902 수정 2). 못 보는(없는) 코드는 judgeCode의 ‘없는 코드’ 문구로
-    const seen = kind !== 'code' || !!codes[(r.values.grp ?? '').trim()];
+    // 규칙 B(R-28 · T-P3-902 수정 3) — 코드값 행의 앞 판정 문구(X-ZERO에는 코드의 자릿수가 들어 있다)는 코드 칸이 그대로이고 규칙 A(dict-batch-visible)로 가려지지 않는 행에서만 다시 쓴다.
+    // 코드 칸을 바꿨으면 앞 판정은 버리고 처음부터, 가려지는 행(저장된 항목이 못 보는 코드)은 이름이 같은 공개 코드가 있어도 없는 코드로. 이름만 못 보는 행은 codes에 없어 judgeCode가 없는 코드로 판정한다
+    const regrouped = kind === 'code' && !!o.changed?.get(r.n)?.has('grp');
+    const gone = !regrouped && r.itemId !== null && hidden.has(r.itemId);
+    const seen = kind !== 'code' || (!regrouped && !gone && !!codes[(r.values.grp ?? '').trim()]);
     const keepRule = seen && r.rule && (r.rule === 'X-ZERO' || (r.rule === 'X-DUPID' && kind !== 'code')) && !(r.bad && o.changed?.get(r.n)?.has(r.bad));
     return resumeMerged({
       // 코드값 행의 항목 ID는 코드 그룹 ID라 한 그룹의 행이 모두 같다 — X-DUPID로 보지 않게 비운다(worker 1차 읽기와 같은 규칙, T-P3-117). 같은 그룹 · 같은 값은 CV-DUP가 잡는다
       kind, n: r.n, r: r.r, values: r.values, itemId: kind === 'code' ? null : r.itemId, itemVer: r.itemVer, cur: c,
       base: c && r.itemVer != null ? bases.get(`${c.id}:${r.itemVer}`) ?? null : null,
-      choice: r.choice, pick: r.pick, fileRule: keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
+      choice: r.choice, pick: r.pick, fileRule: gone ? NO_CODE : keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
     }, r.three);
   });
   const known = new Set(env.ctx.dict.map((d) => `${d.kind}:${d.id}`));
