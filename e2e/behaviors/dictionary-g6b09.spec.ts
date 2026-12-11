@@ -417,8 +417,12 @@ test.describe('도메인 폼(tmod)', () => {
   test('[BH-dictionary-158] 보안 속성 — 구분(없음 · 일반 · 고유식별 · 민감) · 암호화(없음 · 양방향 · 단방향) · 법정 근거 + 상속 안내, 고유식별인데 암호화가 없으면 경고', async ({ page }) => {
     expect(await optTexts(page, 'dm-sec')).toEqual(['없음', '일반 개인정보', '고유식별정보', '민감정보']);
     expect(await optTexts(page, 'dm-enc')).toEqual(['없음', '양방향', '단방향']);
-    await expect(formOf(page, 'domain').getByLabel('법정 근거')).toBeEditable();
+    // 구분이 ‘없음’이면 법정 근거는 흐리게 + 이유(TP3803-04)
+    const basis = formOf(page, 'domain').getByLabel('법정 근거');
+    await expect(basis).toHaveAttribute('aria-disabled', 'true');
+    await expect(basis).toHaveAccessibleDescription(/개인정보 구분이 ‘없음’이면/);
     await page.locator('#dm-sec').selectOption('unique');
+    await expect(basis).toBeEditable();
     await expect(page.locator('#dm-sec-w')).toHaveText('고유식별정보인데 암호화가 없음');
     await page.locator('#dm-enc').selectOption('two');
     await expect(page.locator('#dm-sec-w')).toHaveText('');
