@@ -110,7 +110,7 @@ export interface TreeData {
   /** 논리 · 물리 · 통합(물리 보기는 ‘관계 (FK)’ · ‘제약조건’ 묶음 — app.js 3067 ~ 3075) */
   mode?: 'L' | 'P' | 'A';
   /** 물리 보기 제약 행(PK · FK · UK — 이름은 명명 템플릿) */
-  cons?: readonly { kind: 'PK' | 'FK' | 'UK'; name: string; ent: string }[];
+  cons?: readonly { kind: 'PK' | 'FK' | 'UK' | 'IX'; name: string; ent: string }[];
   /** 지운 항목 묶음(편집 역할이 없으면 null — 목업 3079 · R-17) */
   trash?: readonly { grp: string; label: string; count: string; at: string }[] | null;
   views: readonly { id: string; name: string; count: number }[];

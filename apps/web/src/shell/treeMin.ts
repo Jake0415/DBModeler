@@ -45,7 +45,8 @@ export function viewportWidth(): number {
  * 접힘 상태 + Ctrl+B(트리가 있는 화면에서만, 입력 칸 제외 — app.js 3479).
  * fallback = 저장된 선택이 없을 때의 값(defaultTreeMin). 바꾸면 그때부터 사용자 선택으로 저장한다.
  */
-export function useTreeMin(userId: string, active: boolean, fallback: boolean): [boolean, (v: boolean) => void] {
+/** auto = 자리가 없어 저절로 접힘(기억하지 않음 — BH-_shell-110). 저장된 선택보다 앞선다 */
+export function useTreeMin(userId: string, active: boolean, fallback: boolean, auto = false, onUser?: () => void): [boolean, (v: boolean) => void] {
   // 저장값은 사용자마다 — 같은 셸에서 사용자가 바뀌면(로그아웃 뒤 다른 계정) 그 사용자의 값을 다시 읽는다(F-159)
   const [cur, setCur] = useState(() => ({ userId, stored: readStored(userId) }));
   let stored = cur.stored;
@@ -53,17 +54,18 @@ export function useTreeMin(userId: string, active: boolean, fallback: boolean): 
     stored = readStored(userId);
     setCur({ userId, stored });
   }
-  const min = stored ?? fallback;
+  const min = auto || (stored ?? fallback);
   const setMin = useCallback(
     (v: boolean) => {
       setCur({ userId, stored: v });
+      onUser?.();
       try {
         localStorage.setItem(storeKey(userId), v ? '1' : '0');
       } catch {
         /* 저장 못 해도 화면은 바뀐다 */
       }
     },
-    [userId],
+    [userId, onUser],
   );
   useEffect(() => {
     if (!active) return;

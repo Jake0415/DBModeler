@@ -723,7 +723,7 @@ describe('시스템 바꾸기 · 시스템 홈 — 수정 4(D-056: 계정 정체
     expect(h.sent('/api/v1/auth/me')).toBe(me0 + 1);
     expect(inflight.signal?.aborted ?? false).toBe(false);
     expect(h.sent(AREAS_PATH)).toBe(a0 + 1);
-    expect(view.queryClient.getQueryData(['catalog', 'systems'])).toBeUndefined(); // /system?system=은 목록을 쓰지 않음 — 그대로
+    expect(view.queryClient.getQueryData(['catalog', 'systems'])).toBeTruthy(); // 모델 트리(T-P3-706)가 읽은 시스템 목록 — 지우지 않음
     expect(view.queryClient.getQueryData(['catalog', 'system', 'ERP'])).toBeTruthy(); // 지우지 않음
     h.release(AREAS_PATH);
     await waitFor(() => expect(document.querySelector('#areas tr')).not.toBeNull());

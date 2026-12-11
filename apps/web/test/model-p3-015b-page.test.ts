@@ -42,7 +42,12 @@ async function open(path: string, seed: Snapshot = sampleSnapshot(), who = 'tmod
   await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
   return { items: () => liveItems(mp.control.session!.doc) };
 }
-const row = (k: string) => $(`#tr-obj [data-k="${k}"]`)!;
+/** 접힌 묶음(다이어그램 · 관계 · 용어 — T-P3-706)을 펼치고 행을 찾는다 */
+const row = (k: string) => {
+  const find = () => $(`#tr-obj [data-k="${k}"]`);
+  for (let i = 0; i < 3 && !find(); i++) document.querySelectorAll<HTMLElement>('#tr-obj .k-folder[aria-expanded="false"]').forEach((x) => fireEvent.click(x));
+  return find()!;
+};
 async function cmd(k: string, id: string) {
   await waitFor(() => expect(row(k)).toBeTruthy());
   fireEvent.contextMenu(row(k));

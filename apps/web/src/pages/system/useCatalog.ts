@@ -3,7 +3,7 @@
  * 목록은 커서를 끝까지 따라가 한 번에 받는다(시스템 · 영역은 수십 개 규모 — 화면이 칩 · 고르기로 거른다).
  * 실패는 CatalogError(상태 · 오류)로 던지고, 화면이 authRedirect(401 · 403) · 404 · 실패 문구로 나눈다.
  */
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { Area, System, SystemTypeMap } from '@neodb/api-client';
 import type { ApiError } from '@neodb/domain';
 import { useApi } from '../../context';
@@ -60,11 +60,12 @@ export function putSystemInList(qc: QueryClient, s: System, startEpoch: number):
   qc.setQueryData<System[]>(systemsKey(), (xs) => (xs ? (xs.some((x) => x.code === s.code) ? xs.map((x) => (x.code === s.code ? s : x)) : [...xs, s]) : [s]));
 }
 
-export function useSystems(enabled = true) {
+export function useSystems(enabled = true, o: { passive?: boolean } = {}) {
   const api = useApi();
   return useQuery({
     queryKey: systemsKey(),
     enabled,
+    ...(o.passive ? { retryOnMount: false, refetchOnMount: false as const } : {}),
     queryFn: ({ signal }): Promise<System[]> => fetchSystems(api, signal),
   });
 }
@@ -82,11 +83,14 @@ export function useSystem(code: string | null) {
   });
 }
 
-export function useAreas(code: string | null) {
+/** passive = 곁에서 같이 보기(모델 트리) — 이미 받았거나 실패한 목록을 다시 부르지 않는다(화면의 실패 · [다시 시도]를 건드리지 않게) */
+export function useAreas(code: string | null, o: { passive?: boolean } = {}) {
   const api = useApi();
+  const failed = useQueryClient().getQueryState(areasKey(code ?? ''))?.status === 'error';
   return useQuery({
     queryKey: areasKey(code ?? ''),
-    enabled: !!code,
+    enabled: !!code && !(o.passive && failed),
+    ...(o.passive ? { retryOnMount: false, refetchOnMount: false as const } : {}),
     queryFn: async ({ signal }): Promise<Area[]> => {
       return allPages(async (cursor) => {
         const r = await api.call('areasList', { path: { code: code! }, query: pageQuery(cursor), signal });

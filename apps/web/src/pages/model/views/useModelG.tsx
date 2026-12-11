@@ -490,7 +490,7 @@ export function useModelG(d: GDeps) {
     const cons =
       d.layout === 'P' && sys
         ? items.entities.flatMap((e) =>
-            e.ref ? [] : consOf(items, e, { dbms: sys.dbms, naming: sys.naming, map: null, ready: true }).rows.filter((c) => (c.kind === 'PK' || c.kind === 'FK' || c.kind === 'UK') && !c.warn).map((c) => ({ kind: c.kind as 'PK' | 'FK' | 'UK', name: c.name, ent: e.id })),
+            e.ref ? [] : consOf(items, e, { dbms: sys.dbms, naming: sys.naming, map: null, ready: true }).rows.filter((c) => !c.warn).map((c) => ({ kind: c.kind, name: c.name, ent: e.id })),
           )
         : [];
     publishTree({

@@ -101,7 +101,13 @@ async function open(path: string, who = 'tmod', o: GridOpen = {}) {
 const docOf = (c: { session: { doc: import('yjs').Doc } | null }) => c.session!.doc;
 const itemsOf = (c: Parameters<typeof docOf>[0]) => liveItems(docOf(c));
 const nodeIds = () => $$('#world .react-flow__node [id^="n-"]').map((n) => n.id.slice(2));
-const row = (k: string) => $(`#tr-obj [data-k="${k}"]`)!;
+/** 접힌 묶음(다이어그램 · 관계 · 지운 항목 · 용어 — T-P3-706)을 펼치고 행을 찾는다 */
+const unfold = () => $$('#tr-obj .k-folder[aria-expanded="false"]').forEach((x) => fireEvent.click(x));
+const row = (k: string) => {
+  const find = () => $(`#tr-obj [data-k="${k}"]`);
+  for (let i = 0; i < 3 && !find(); i++) unfold();
+  return find()!;
+};
 const menuCmd = (k: string, cmd: string) => {
   fireEvent.contextMenu(row(k));
   return $(`#tr-ctx [data-cmd="${cmd}"]`)!;
@@ -762,6 +768,7 @@ describe('트리 객체 명령 · 이어받기(R-17)', () => {
     const dlg = await waitFor(() => screen.getByRole('dialog'));
     fireEvent.click(within(dlg).getByRole('button', { name: '삭제' }));
     await waitFor(() => expect(row('xgrp').getAttribute('aria-label')).toBe('지운 항목 1'));
+    unfold();
     const x = $$('#tr-obj .k-trash')[0]!;
     expect(x.getAttribute('aria-label')).toContain('엔터티 삭제 · 상품');
     fireEvent.click(x);
