@@ -13,8 +13,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
+import { canUser } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
-import { canNow } from '../../session/access';
+import { meToActor, rulesCtxFor } from '../../session/access';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect, withFrom } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
@@ -22,6 +23,8 @@ import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
 import { usePageGuide } from '../../shell/PageGuide';
 import { useToast } from '../../shell/Toast';
+import { readTree } from '../../shell/treeStore';
+import { useSystems } from '../system/useCatalog';
 import { useDocTitle } from '../useDocTitle';
 import {
   BOX_HINT_ALL,
@@ -116,7 +119,12 @@ function NextStep({ d }: { d: ApprovalDetail }) {
   const today = useToday();
   const areaEdit = useAreaEdit(d, me, today, true);
   const batch = d.type === 'dict' && !!batchOf(d);
-  if (batch && canNow(me, 'model.edit', today))
+  // 지금 보는 시스템(목업 678줄 curSys) — 모델 트리가 기억한 마지막 시스템, 없거나 볼 수 없으면 첫 시스템. 목록을 읽기 전에는 보이지 않는다
+  const systems = useSystems(batch, { passive: true }).data;
+  const last = readTree(me.id).sys;
+  const system = (systems?.find((s) => s.code === last) ?? systems?.[0])?.code;
+  const actor = meToActor(me);
+  if (batch && system && canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system }))
     return (
       <div className="u-mt-8">
         사전이 준비되면(승인 뒤) 모델을 가져오세요.{' '}

@@ -658,7 +658,7 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
   });
 
   test('[BH-_shell-060] 계정 사용 기한이 지났으면 login?expired=1로, 모든 권한 거부', async () => {
-    test.fixme(true, '서버 판정 필요 — 기한 지난 계정의 세션을 서버가 SESSION_REVOKED(→ login?revoked=1)로 돌려준다(apps/api auth/session.service.ts 114 · 144 · 171). 이 행은 expired=1인데 BH-system-013 · 032 시험(system-g6b12, 결정 (가))은 같은 상황을 revoked 문구로 확인한다 — 두 행 중 하나를 정해야 한다');
+    test.fixme(true, '서버 판정 필요 — 기한 지난 계정의 세션을 서버가 SESSION_REVOKED(→ login?revoked=1)로 돌려준다(apps/api auth/session.service.ts 114 · 144 · 171). 목업 app.js 126줄은 기한 지남 = expired=1, 77줄은 중지 · 권한 회수 = revoked=1로 나눈다(조정자 결정 — 목업대로). 서버가 기한 지남을 회수와 나누어 답하면 푼다');
   });
 
   test('[BH-_shell-061] 30분 입력 없음 → 세션 만료 뒤 error?code=expired, 5분 전 알림', async () => {

@@ -714,4 +714,13 @@ test('[BH-excel-import-057] 소문자 영문약어 — 자동 수정(대문자�
   await login(page, accountAuth, 'tmodin');
   await toReview(page, '단어', '소문자.xlsx', await smallXlsx(WORD_HEAD, [[`${M}소문자`, 'wkza', 'lower word', '소문자']]));
   await expect(page.locator('#auto-all')).toHaveText('자동 수정 제안 1건 미리보기');
+  // 미리보기 — 그 행의 영문약어명이 파일 값 wkza → 바뀔 값 WKZA
+  await page.locator('#auto-all').click();
+  const rows = page.locator('#auto-body tr');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('td.num')).toHaveText('2');
+  await expect(rows).toContainText('영문약어명');
+  await expect(rows.locator('td.from')).toHaveText('wkza');
+  await expect(rows.locator('td.to')).toHaveText('WKZA');
+  await expect(rows.locator('td.chk')).toContainText('통과 · 신규');
 });

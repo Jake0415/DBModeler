@@ -4,14 +4,15 @@
  * F-857(시스템 홈 세션 회수) · F-1194(트리 DDL 이동이 고른 사본 유지) · 셸(후보 큐 대기 건수 · 제정 차수) · 결재함(화면 안내 · 빈 칸 표시 · 건수 알림 · 다음 단계) ·
  * 업로드 이력 검색 빠른 입력 · 엑셀 일괄 소문자 약어 제안.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ApprovalDetail } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { DECIDE, doc, fakeAppr, item, type FakeDoc } from './apprServer';
 import { fakeAuth } from './authServer';
-import { fakeOutputs, installFetch } from './outputsServer';
+import { CONF, MODEL_OK, WORK, fakeOutputs, hash64, installFetch, queryOf, sentOf } from './outputsServer';
+import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { meOf } from './fixtures';
 import { basisQuery } from '../src/shell/ModelObjTree';
 import { suggestFix } from '../src/pages/excel-import/review';
@@ -21,6 +22,7 @@ import { publishTree } from '../src/shell/treeCmdBus';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const loc = () => screen.getByTestId('location').textContent ?? '';
 
+beforeAll(() => installFlowFakes());
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
@@ -103,20 +105,38 @@ describe('F-1194 모델 트리 이동 — 지금 고른 기준을 주소에 남�
     expect(basisQuery({ pathname: '/ddl', search: '?area=a1' }, 'a1', 'ddl')).toBe('');
     expect(basisQuery({ pathname: '/standardize', search: '?area=a1&ver=2' }, 'a1', 'ddl')).toBe('');
   });
-  it('[BH-_shell-095] DDL에서 사본을 고른 채 트리 메뉴 DDL → 주소에 그 사본이 남는다', async () => {
-    const f = fakeOutputs(meOf('tmodin'));
+  // 옛 사본(v2)에만 있는 테이블 e9 — 지금 확정본(v3)에는 없다. [DDL 미리보기]를 누르면 focus가 붙고 기준과 그 테이블이 그대로여야 한다
+  it.each([
+    ['사본', '&snap=AP-OLD', 'e9'],
+    ['이전 확정본', '&ver=2', 'e9'],
+    ['작업본', '&src=work', 'e-cust'],
+  ])('[BH-_shell-095] DDL에서 %s(%s)을 고른 채 트리 엔터티의 [DDL 미리보기] → 기준 유지 + focus, 그 테이블이 남는다', async (_n, basis, ent) => {
+    const old = { basis: { ...CONF, ver: 2, docId: 'AP-OLD', snapshotHash: hash64('old') }, model: { ...MODEL_OK, entities: [...MODEL_OK.entities, { ...MODEL_OK.entities[0]!, id: 'e9', name: '옛테이블', phys: 'OLD_TB' }] } };
+    const f = fakeOutputs(meOf('tmodin'), { copies: { conf: { basis: CONF, model: MODEL_OK }, 'snap:AP-OLD': old, 'ver:2': old, work: { basis: WORK, model: MODEL_OK } } });
+    f.extras = true;
     installFetch(f);
-    renderApp('/ddl?area=a1&snap=AP-2026-0012', (url, init) => {
-      const p = new URL(url, 'http://x').pathname;
-      if (p === '/api/v1/systems') return { status: 200, body: { items: [f.system] } };
-      if (p === `/api/v1/systems/${f.system.code}/areas`) return { status: 200, body: { items: [f.area] } };
-      return f.responder(url, init);
-    });
-    await waitFor(() => expect($('#tr-obj [data-k="area:a1"]')).not.toBeNull());
-    fireEvent.contextMenu($('#tr-obj [data-k="area:a1"]')!);
-    fireEvent.click($('#tr-ctx [data-cmd="ddl"]')!);
-    await waitFor(() => expect($('#tr-ctx')).toBeNull());
-    expect(loc()).toBe('/ddl?area=a1&snap=AP-2026-0012');
+    const port = useMemoryPort({ seed: sampleSnapshot() });
+    try {
+      renderApp(`/ddl?area=a1${basis}`, (url, init) => {
+        const p = new URL(url, 'http://x').pathname;
+        if (p === '/api/v1/systems') return { status: 200, body: { items: [f.system] } };
+        if (p === `/api/v1/systems/${f.system.code}/areas`) return { status: 200, body: { items: [f.area] } };
+        return f.responder(url, init);
+      });
+      const row = () => $(`#tr-obj [data-k="e:${ent}"]`);
+      await waitFor(() => expect(row()).not.toBeNull());
+      fireEvent.contextMenu(row()!);
+      fireEvent.click($('#tr-ctx [data-cmd="ddl"]')!);
+      await waitFor(() => expect(loc()).toBe(`/ddl?area=a1${basis}&focus=${ent}`));
+      await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+      expect(row(), '고른 기준의 테이블이 트리에 남는다').not.toBeNull();
+      if (ent === 'e9') expect($('#sql')!.textContent).toContain('OLD_TB');
+      const last = sentOf(f, 'GET', '/api/v1/areas/a1/ddl').at(-1)!;
+      if (ent === 'e9') expect(JSON.stringify(queryOf(last))).toMatch(/AP-OLD|"ver":"?2/);
+      else expect(queryOf(last)).toMatchObject({ basis: 'work' });
+    } finally {
+      port.restore();
+    }
   });
 });
 
@@ -162,7 +182,8 @@ describe('결재함 — 화면 안내 · 빈 필수 칸 · 건수 알림 · 다�
   const open = async (path: string, who: string, docs: FakeDoc[], setup?: (f: ReturnType<typeof fakeAppr>) => void) => {
     const f = fakeAppr(meOf(who), docs);
     setup?.(f);
-    renderApp(path, f.responder, '2026-12-07');
+    const systems = [sys({ code: 'ERP', name: '통합ERP' }), sys({ code: 'RQMS', name: '요구사항관리' })];
+    renderApp(path, (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/systems' ? { status: 200, body: { items: systems } } : f.responder(url, init)), '2026-12-07');
     await waitFor(() => expect($('#boxes')?.children.length).toBeGreaterThan(0));
     return f;
   };
@@ -204,6 +225,14 @@ describe('결재함 — 화면 안내 · 빈 필수 칸 · 건수 알림 · 다�
     await waitFor(() => expect($('#new-banner')?.textContent).toContain('사전이 준비되면(승인 뒤) 모델을 가져오세요.'));
     expect(within($('#new-banner')!).getByRole('link', { name: '모델 엑셀 가져오기' }).getAttribute('href')).toBe('/import-excel');
   });
+  it('[BH-approvals-162] 지금 보는 시스템이 담당이 아니면(model.edit 없음) [모델 엑셀 가져오기]를 보이지 않는다(목업 678줄)', async () => {
+    expect(meOf('tmod').systems, '전제').toEqual(['ERP']);
+    localStorage.setItem(`neodb-tree3-${meOf('tmod').id}`, JSON.stringify({ sys: 'RQMS' }));
+    await open(path, 'tmod', [{ doc: NEW({}, BATCH), boxes: ['mine'] }]);
+    await waitFor(() => expect($('#new-banner')?.textContent).toContain('신청됨'));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect($('#new-banner a')).toBeNull();
+  });
   it('[BH-approvals-162] 업무 영역에서 낸 용어 신청 — ‘승인되면 표준 맞추기에서 모델에 반영합니다.’ + [표준 맞추기에서 반영]', async () => {
     await open(path, 'tmod', [{ doc: NEW({ area: 'a1' }), boxes: ['mine'] }], (f) => {
       f.queue.area = [{ status: 200, body: area({ id: 'a1', name: '인사', systemCode: meOf('tmod').systems[0]! }) }];
@@ -239,6 +268,27 @@ describe('업로드 이력 검색 · 엑셀 일괄 제안', () => {
       expect(q.value).toBe('abcdefghij');
       await waitFor(() => expect(loc()).toBe('/uploads?q=abcdefghij'));
     }
+  });
+  it('[BH-uploads-004] 빠른 입력의 주소 바꾸기가 남은 채 뒤로 가기 — 뒤로 간 주소가 대기 중이던 값과 같아도 그 주소의 검색어 · 필터 · 선택을 되살린다', async () => {
+    const auth = fakeAuth(meOf('tmod'));
+    const view = renderApp('/uploads?q=a', (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/dict-batches' ? { status: 200, body: { items: [], nextCursor: null } } : auth.responder(url, init)));
+    const q = (await screen.findByRole('textbox', { name: '파일명, 업로드 번호, 신청번호 찾기' })) as HTMLInputElement;
+    view.go('/uploads?q=b');
+    await waitFor(() => expect(q.value).toBe('b'));
+    // 입력의 주소 바꾸기가 아직 화면에 나타나지 않은 동안 뒤로 — 라우터의 replace를 붙잡아 같은 상황을 만든다
+    const real = view.router.navigate.bind(view.router);
+    const hold = vi.spyOn(view.router, 'navigate').mockImplementation((async (to: never, o: { replace?: boolean } | undefined) => (o?.replace ? undefined : real(to, o as never))) as never);
+    fireEvent.change(q, { target: { value: 'a' } });
+    fireEvent.change(q, { target: { value: 'ab' } });
+    expect(hold.mock.calls.length, '전제 — 대기 중인 자체 바꾸기').toBeGreaterThanOrEqual(2);
+    expect(loc()).toBe('/uploads?q=b');
+    hold.mockRestore();
+    view.go(-1);
+    await waitFor(() => expect(q.value).toBe('a'));
+    expect(loc()).toBe('/uploads?q=a');
+    // 그 뒤의 입력은 다시 주소에 반영된다
+    fireEvent.change(q, { target: { value: 'ac' } });
+    await waitFor(() => expect(loc()).toBe('/uploads?q=ac'));
   });
   it('[BH-excel-import-057] 소문자 · 전각 약어(P-CHARS)는 대문자 제안 · 다른 금지 문자나 이름 칸은 제안 없음', () => {
     const r = (o: object) => ({ n: 1, st: 'err', rule: 'P-CHARS', bad: 'abbr', values: {}, ...o }) as never;

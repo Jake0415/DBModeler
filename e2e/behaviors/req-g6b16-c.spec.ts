@@ -685,12 +685,28 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
 
   // 최종 결정(resolution-rbac-r2 80줄)은 ‘검수 기준을 표준 사전 › 검수 기준 화면으로 옮긴다, 설정은 Admin 화면’이다. 목업도 같다 —
   // settings.html 161(검수 기준을 설정에서 삭제) · 203(settings 권한 없으면 403), rules.html 12(DA · Admin 수정, 모두 조회), app.js 83(DA의 영역 만들기)
-  test('[R-19] DA는 담당 시스템에 업무 영역을 만들고 표준 사전 › 검수 기준을 고칠 수 있다 — 조회만은 읽기 전용, 설정은 DA에게 403', async ({ browser }) => {
+  test('[R-19] DA에게 area.create(담당 시스템). 검수 기준은 ‘표준 사전 › 검수 기준’ 화면(DA · Admin 고침, 모두 읽기). 설정은 Admin 화면', async ({ browser }) => {
+    test.setTimeout(120_000);
     const p = await openAs(browser, BASE, 'tda');
     await p.goto('/rules');
     await expect(p.getByRole('heading', { level: 1, name: '검수 기준' })).toBeVisible();
     await expect(p.locator('#r-who')).toBeVisible();
     await expect(p.locator('#r-ro'), 'DA는 조회 전용이 아니다').toHaveCount(0);
+    // 실제 규칙 값(단어 영문약어명 최대 길이)을 7자로 바꾸면 [저장 영향 확인]에 그 변경 전 → 후가 나온다(저장은 하지 않고 되돌린다)
+    await p.locator('[data-tog="word-abbr"]').click();
+    await p.locator('#ex-word-abbr [data-maxnull]').setChecked(false);
+    const max = p.locator('#ex-word-abbr [data-max]');
+    await expect(max, '전제 — 지금 값은 7자가 아니다').not.toHaveValue('7');
+    await max.fill('7');
+    await p.locator('#r-save').click();
+    const dlg = p.getByRole('dialog', { name: /^검수 기준 v\d+ 저장$/ });
+    await expect(dlg).toContainText('② 변경 규칙 1건');
+    const change = dlg.getByRole('listitem').filter({ hasText: /^단어 · 단어 영문약어명: .+ → 7자 · / });
+    await expect(change).toHaveCount(1);
+    await dlg.locator('#rc-no').click();
+    await expect(dlg).toBeHidden();
+    await p.locator('#r-reset').click();
+    await expect(p.locator('#r-bar')).toHaveCount(0);
     await p.goto('/settings');
     await expect(p).toHaveURL(/\/error\?code=403/);
     await p.goto('/system?system=ERP');
