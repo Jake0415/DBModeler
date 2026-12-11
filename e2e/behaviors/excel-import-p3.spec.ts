@@ -431,7 +431,7 @@ test('[BH-excel-import-015][BH-excel-import-016][BH-excel-import-055][BH-excel-i
 });
 
 test('[BH-excel-import-131] 반영본 확인 — 현재 사전과 같으면 ‘n행 모두 동일 → 왕복 완료’', async ({ page, accountAuth, baseURL }) => {
-  test.fixme(true, '제품 결함(F-1066 ②): 반영본 비교 결과가 계약 · 서버에 없어 반영 완료 묶음의 ?verify= 가 늘 ‘행 단위로 비교할 수 없습니다’ 배너다');
+  test.fixme(true, '서버 · 계약 필요(F-1066 ②): 반영본을 현재 사전과 칸 단위로 비교하는 operation이 없고 DictBatch.roundTripAt을 채우는 서버 코드도 없다 — 반영 완료 묶음의 ?verify= 는 늘 ‘행 단위로 비교할 수 없습니다’ 배너다. 필요한 칸 = 비교 결과(같은 행 수 · 다른 행 목록) + roundTripAt 기록');
   const c = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(c, 'word', '왕복.xlsx', await smallXlsx(WORD_HEAD, [[`${M}왕복`, 'WKGA', 'round word', '왕복']]));
   await approveAll(baseURL!, await submitApi(c, b.id, '왕복'));
@@ -596,8 +596,7 @@ test('[BH-excel-import-089][BH-excel-import-090][BH-excel-import-118] 파일에�
 });
 
 test('[BH-excel-import-080] 버전 충돌 — 현재 값 유지(기본) / 파일 값으로 변경 신청', async ({ page, accountAuth, baseURL }) => {
-  // 행 서명 키(DICT_ROW_SIG_KEY)가 있어야 파일의 항목 ID · 버전을 믿고 3방향 비교를 한다(F-991). 관문 환경(.env)에 키가 없으면 만들 수 없는 상태다.
-  test.fixme(!process.env.DICT_ROW_SIG_KEY, '환경: DICT_ROW_SIG_KEY 없음 — 버전 충돌을 만들 수 없음(F-991, .env에 키를 넣어야 한다)');
+  // 행 서명 키(DICT_ROW_SIG_KEY)가 있어야 파일의 항목 ID · 버전을 믿고 3방향 비교를 한다(F-991). 값이 없으면 playwright.config.ts가 시험 전용 키를 넣는다.
   const c = await apiLogin(baseURL!, 'tmodin');
   const ex = await c.post('/api/v1/dict-exports', { data: { kind: 'word', scope: 'org' } });
   const sheet = (await readXlsx(await ex.body()))['단어']!;
@@ -712,8 +711,16 @@ test('[BH-excel-import-013][BH-excel-import-014][BH-excel-import-018][BH-excel-i
 });
 
 test('[BH-excel-import-057] 소문자 영문약어 — 자동 수정(대문자로) 제안이 나온다', async ({ page, accountAuth }) => {
-  test.fixme(true, '제품 결함: 07 E3은 대소문자 정규화를 자동 수정에 넣지만, 소문자 약어는 검수 기준 P-CHARS로 잡혀 W-ABBRFMT에만 걸린 제안이 나오지 않는다(apps/web/src/pages/excel-import/review.ts suggestFix)');
   await login(page, accountAuth, 'tmodin');
   await toReview(page, '단어', '소문자.xlsx', await smallXlsx(WORD_HEAD, [[`${M}소문자`, 'wkza', 'lower word', '소문자']]));
   await expect(page.locator('#auto-all')).toHaveText('자동 수정 제안 1건 미리보기');
+  // 미리보기 — 그 행의 영문약어명이 파일 값 wkza → 바뀔 값 WKZA
+  await page.locator('#auto-all').click();
+  const rows = page.locator('#auto-body tr');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('td.num')).toHaveText('2');
+  await expect(rows).toContainText('영문약어명');
+  await expect(rows.locator('td.from')).toHaveText('wkza');
+  await expect(rows.locator('td.to')).toHaveText('WKZA');
+  await expect(rows.locator('td.chk')).toContainText('통과 · 신규');
 });

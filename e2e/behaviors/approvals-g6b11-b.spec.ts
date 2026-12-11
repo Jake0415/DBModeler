@@ -667,8 +667,7 @@ async function expectRecheckFail(p: Page, id: string, wantStep: string): Promise
   await expect(line, '이력도 알림과 같은 나눔').not.toContainText('미동기화');
 }
 
-// D-092 덧붙임 3 — 처리 이력 재검사 사유 나눔 BE — T-P3-005 · F-841. 단언은 목업 approvals.html 895줄 그대로
-test.fixme('[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA 승인 뒤 연결 신청이 반려된 제출 사본을 최종 승인에서도 재검사 → 실패 알림 · 이력(같은 나눔)', async () => {
+test('[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA 승인 뒤 연결 신청이 반려된 제출 사본을 최종 승인에서도 재검사 → 실패 알림 · 이력(같은 나눔)', async () => {
   await ensureC();
   expect(await step(P.town, S.mC!), 'C 최종 승인 단계').toBe('final');
   await openDoc(P.town, S.mC!);
@@ -679,8 +678,7 @@ test.fixme('[BH-approvals-114] 승인 실행 · 모델 · 최종 단계 — DA �
   await expectRecheckFail(P.town, S.mC!, 'final');
 });
 
-// D-092 덧붙임 3 — 처리 이력 재검사 사유 나눔 BE — T-P3-005 · F-841. 단언은 목업 approvals.html 895줄 그대로
-test.fixme('[BH-approvals-114] 승인 실행 · 모델 · DA 단계 — 반려된 연결 신청이 있는 제출 사본 재검사 실패 → 이력 ‘재검사 실패. 승인 취소’ + 오류(같은 나눔)', async () => {
+test('[BH-approvals-114] 승인 실행 · 모델 · DA 단계 — 반려된 연결 신청이 있는 제출 사본 재검사 실패 → 이력 ‘재검사 실패. 승인 취소’ + 오류(같은 나눔)', async () => {
   await ensureV2();
   if ((await step(P.tda, S.t2!)) === 'da') {
     const d = (await getDoc(P.tda, S.t2!)).doc!;

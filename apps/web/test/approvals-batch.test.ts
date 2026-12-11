@@ -5,6 +5,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import type { ApprovalDetail } from '@neodb/api-client';
 import { renderApp } from './render';
 import { DECIDE, doc, fakeAppr, hist, type FakeDoc } from './apprServer';
+import { sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { batchLines, batchOf, dictRedoHref, type ApprBatchRef } from '../src/pages/approvals/apprRules';
 
@@ -19,7 +20,8 @@ const BATCH: ApprBatchRef = { id: '5b2f0c1e-8a7d-4c3b-9e21-6d4f8a0b7c19', no: 'U
 const xdoc = (o: Partial<ApprovalDetail> & { id: string }, batch: ApprBatchRef | null = BATCH): ApprovalDetail => ({ ...doc({ title: '엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)', n: 120, ...o }), batch } as ApprovalDetail);
 const open = async (path: string, who: string, docs: FakeDoc[]) => {
   const f = fakeAppr(meOf(who), docs);
-  renderApp(path, f.responder, '2026-12-07');
+  // [모델 엑셀 가져오기]는 지금 보는 시스템의 model.edit로 판정한다(T-P3-044 수정 2) — 시스템 목록을 준다
+  renderApp(path, (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/systems' ? { status: 200, body: { items: [sys({ code: 'ERP' })], nextCursor: null } } : f.responder(url, init)), '2026-12-07');
   await waitFor(() => expect($('#boxes')?.children.length).toBeGreaterThan(0));
   return f;
 };

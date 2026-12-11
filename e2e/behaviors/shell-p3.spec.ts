@@ -137,8 +137,34 @@ test.describe('상단 바 · 주 메뉴', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-005] 판단 대기 후보가 있으면 ‘후보 큐’ 옆 대기 건수', async () => {
-    test.fixme(true, '제품에 없음 — 메뉴 ‘후보 큐’ 옆 대기 건수를 그리지 않는다(apps/web nav/menu.ts 32 · 셸). API는 있다(candidatesList counts.open, T-P3-202a). 셸이 그리면 푼다');
+  test('[BH-_shell-005] 판단 대기 후보가 있으면 ‘후보 큐’ 옆 대기 건수', async ({ browser, baseURL }) => {
+    // 목업 app.js 3585줄 ‘후보 큐’ 항목 안 .mcount = 대기 후보 수(0이면 없음). 후보는 모델러가 API로 등록한다
+    const adm = await apiAs(baseURL!, 'tadm');
+    const post = async (c: APIRequestContext, url: string, data: object) => {
+      const r = await c.post(url, { headers: { 'Idempotency-Key': randomUUID() }, data });
+      const t = await r.text();
+      expect(r.status(), `${url} — ${t}`).toBeLessThan(300);
+      return JSON.parse(t) as { id: string };
+    };
+    if (!(await adm.get('/api/v1/systems/ERP')).ok()) await post(adm, '/api/v1/systems', { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' });
+    const { id: areaId } = await post(adm, '/api/v1/systems/ERP/areas', { name: `셸후보${Date.now() % 100000}` });
+    const p = await pageAs(browser, baseURL, 'tda');
+    await open(p, '/');
+    const btn = mainMenu(p).getByRole('button', { name: '표준 사전' });
+    const link = mainMenu(p).getByRole('link', { name: /^후보 큐/ });
+    const openCount = async () => ((await (await p.request.get('/api/v1/candidates?state=open&limit=1')).json()) as { counts: { open: number } }).counts.open;
+    expect(await openCount(), '전제 — 처음에는 대기 후보 없음').toBe(0);
+    await Promise.all([p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/candidates'), btn.click()]);
+    await expect(link).toHaveText('후보 큐');
+    await p.keyboard.press('Escape');
+    const tmod = await apiAs(baseURL!, 'tmod');
+    const items = ['가', '나'].map((x) => ({ kind: 'word', name: `셸후보${x}`, places: [{ areaId, ver: 1, entId: 'e-s', entName: '셸', attrId: `a-${x}`, attrName: `셸후보${x}` }] }));
+    await post(tmod, '/api/v1/candidates', { items });
+    expect(await openCount()).toBe(2);
+    await btn.click();
+    await expect(link.locator('.mcount')).toHaveText('2');
+    await Promise.all([adm.dispose(), tmod.dispose()]);
+    await closePages(p);
   });
 
   test('[BH-_shell-008][BH-_shell-010] 결재함 옆 내 차례 건수(읽기 이름 ‘결재함 내 차례 N건’), 화면 안에서 승인하면 새로고침 없이 숫자 · 기한 넘김 점을 다시 센다', async ({ browser, baseURL }) => {
@@ -357,8 +383,15 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-045] 사전 기준에 ‘기관 사전 제정 N차’', async () => {
-    test.fixme(true, '제품에 없음 — 제품 정보 창의 사전 기준이 ‘공통표준 {n}차({판})’까지만 보인다(ShellDialogs useCommonEdition). 제정 차수 API는 있다(publicationsGetState, T-P3-202b). 창이 읽으면 푼다');
+  test('[BH-_shell-045] 사전 기준에 ‘기관 사전 제정 N차’', async ({ browser, baseURL }) => {
+    const p = await pageAs(browser, baseURL, 'tda');
+    const st = (await (await p.request.get('/api/v1/publication-state')).json()) as { round: number };
+    expect(Number.isInteger(st.round), '제정 차수').toBe(true);
+    await open(p, '/');
+    await (await openUserMenu(p)).getByRole('menuitem', { name: /^제품 정보/ }).click();
+    const dd = p.getByRole('dialog', { name: '제품 정보' }).locator('dl.kv dd').nth(4);
+    await expect(dd).toHaveText(new RegExp(`^공통표준 \\d+차\\(\\d{4}\\.\\d{2}\\) · 기관 사전 제정 ${st.round}차$`));
+    await closePages(p);
   });
 
   test('[BH-_shell-046][BH-_shell-047] 제품 정보 — ‘전문 보기’ → 토스트 ‘라이선스 전문을 엽니다’, ‘버전 정보 복사’ → 토스트 ‘버전 정보를 복사했습니다’', async ({ browser, baseURL }) => {
@@ -446,7 +479,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
   });
 
   test('[BH-_shell-077] 마이페이지에서 고른 표 밀도(촘촘 32 · 기본 36 · 넓게 44)가 모든 화면에', async () => {
-    test.fixme(true, '화면 없음 — 마이페이지 ‘환경’ 탭(표 밀도 고르기)이 아직 없다(마이페이지 작업 몫). 셸은 저장 값(neodb-density)을 문서 data-density로 단다(prefs · PrefsApply)');
+    test.fixme(true, 'P4 배정 화면 필요 — 표 밀도를 고르는 마이페이지 ‘환경’ 탭은 BH-mypage-052(P4)다. 셸은 저장 값(neodb-density)을 문서 data-density로 이미 단다(prefs · PrefsApply). 환경 탭이 생기면 푼다');
   });
 
   test('[BH-_shell-043][BH-_shell-052][BH-_shell-048] ‘단축키 ?’ → 메뉴 닫고 단축키 창, ‘한 글자 단축키(V·E·R·M) 사용’을 끄면 저장(키 하나), 닫기', async ({ browser, baseURL }) => {
@@ -558,8 +591,22 @@ test.describe('화면 안내 · 사전 화면 탭 줄', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-053] 결재함 화면 안내 단추', async () => {
-    test.fixme(true, "동시 작업 파일 — 결재함 화면(apps/web/src/pages/approvals)은 T-P3-018 작업 중이라 화면 안내(usePageGuide('approvals.html'))를 달지 않았다. 셸 부품은 준비됨");
+  test('[BH-_shell-053] 결재함 화면 안내 단추', async ({ browser, baseURL }) => {
+    const p = await pageAs(browser, baseURL, 'tda');
+    await open(p, '/approvals');
+    const btn = p.locator('#content .page-header').getByRole('button', { name: '화면 안내', exact: true });
+    await expect(btn).toHaveAttribute('aria-expanded', 'false');
+    // 머리 오른쪽 끝(목업 app.js 3618 ~ 3621줄 — 머리의 마지막 요소)
+    const [h, b] = await Promise.all([p.locator('#content .page-header').boundingBox(), btn.boundingBox()]);
+    expect(h!.x + h!.width - (b!.x + b!.width), '머리 오른쪽 끝').toBeLessThan(40);
+    await btn.click();
+    const panel = p.getByRole('region', { name: '결재함 화면 안내' });
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.pg-steps li').first()).toBeVisible();
+    // 펼친 화면만 펼친 채 유지
+    await p.reload();
+    await expect(panel).toBeVisible();
+    await closePages(p);
   });
 
   test('[BH-_shell-056] 사전 계열 화면 — 머리 아래 사전 화면 탭 줄(구분선 묶음), 지금 화면 강조, 업로드 이력은 사전 엑셀 일괄 묶음', async ({ browser, baseURL }) => {
@@ -611,7 +658,7 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
   });
 
   test('[BH-_shell-060] 계정 사용 기한이 지났으면 login?expired=1로, 모든 권한 거부', async () => {
-    test.fixme(true, '서버 칸 다름 — 기한 지난 계정의 세션을 서버가 SESSION_REVOKED(→ login?revoked=1)로 돌려준다(apps/api auth/session.service — 사양은 expired=1). 서버 판정 코드가 갈라지면 단언');
+    test.fixme(true, '서버 판정 필요 — 기한 지난 계정의 세션을 서버가 SESSION_REVOKED(→ login?revoked=1)로 돌려준다(apps/api auth/session.service.ts 114 · 144 · 171). 목업 app.js 126줄은 기한 지남 = expired=1, 77줄은 중지 · 권한 회수 = revoked=1로 나눈다(조정자 결정 — 목업대로). 서버가 기한 지남을 회수와 나누어 답하면 푼다');
   });
 
   test('[BH-_shell-061] 30분 입력 없음 → 세션 만료 뒤 error?code=expired, 5분 전 알림', async () => {
@@ -789,8 +836,21 @@ test.describe('공용 부품 — 대화 상자 · 탭 · 칩 · 표 행 · 작�
     await closePages(p);
   });
 
-  test('[BH-_shell-070] 비어 있는 필수 칸은 aria-invalid', async () => {
-    test.fixme(true, '동시 작업 파일 — 결재함 반려 창(approvals ApprDialogs)의 의견 칸에 aria-invalid가 없다(목업 updateNeeds는 빈 칸에 aria-invalid=true). 결재함 화면은 T-P3-018 작업 중이라 손대지 않음');
+  test('[BH-_shell-070] 비어 있는 필수 칸은 aria-invalid', async ({ browser, baseURL }) => {
+    const tmod = await apiAs(baseURL!, 'tmodin');
+    const d = await mkDoc(tmod, '셸 빈 칸 표시 시험');
+    const p = await pageAs(browser, baseURL, 'tda');
+    await p.goto(`/approvals?doc=${d.id}`);
+    const pn = p.getByRole('complementary', { name: '결재 문서' });
+    await pn.locator('.rp-foot').getByRole('button', { name: /^반려/ }).first().click();
+    const why = p.getByRole('dialog', { name: new RegExp(`^반려 · ${d.id}`) }).getByRole('textbox').first();
+    await expect(why).toHaveAttribute('aria-invalid', 'true');
+    await why.fill('   ');
+    await expect(why, '공백만도 빈 값').toHaveAttribute('aria-invalid', 'true');
+    await why.fill('셸 시험 반려 사유');
+    await expect(why).toHaveAttribute('aria-invalid', 'false');
+    await tmod.dispose();
+    await closePages(p);
   });
 
   test('[BH-_shell-071][BH-_shell-072] 밑줄 탭 — ← → Home End로 이웃 탭 포커스 · 바로 열림, 주소 #탭이름이면 그 탭으로 시작', async ({ browser, baseURL }) => {
@@ -836,8 +896,19 @@ test.describe('공용 부품 — 대화 상자 · 탭 · 칩 · 표 행 · 작�
     await closePages(p);
   });
 
-  test('[BH-_shell-073] 거른 결과 건수를 화면 낭독기에 ‘N건’으로 알림', async () => {
-    test.fixme(true, '동시 작업 파일 — 결재 문서 항목 칩(approvals DocPanel)에 건수 알림(L-5 liveCount)이 없다. 결재함 화면은 T-P3-018 작업 중이라 손대지 않음');
+  test('[BH-_shell-073] 거른 결과 건수를 화면 낭독기에 ‘N건’으로 알림', async ({ browser, baseURL }) => {
+    const tmod = await apiAs(baseURL!, 'tmodin');
+    const d = await mkDoc(tmod, '셸 건수 알림 시험', 2);
+    const p = await pageAs(browser, baseURL, 'tda');
+    await p.goto(`/approvals?doc=${d.id}`);
+    const pn = p.getByRole('complementary', { name: '결재 문서' });
+    const grp = pn.getByRole('group', { name: '항목 거르기' });
+    await grp.getByRole('button', { name: /^변경/ }).click();
+    await expect(pn.getByRole('status').filter({ hasText: /^0건$/ })).toHaveCount(1);
+    await grp.getByRole('button', { name: /^추가/ }).click();
+    await expect(pn.getByRole('status').filter({ hasText: /^2건$/ })).toHaveCount(1);
+    await tmod.dispose();
+    await closePages(p);
   });
 
   test('[BH-_shell-074] 클릭 가능한 표 행 — 클릭 = 선택 강조 + 오른쪽 패널, ↓ = 이웃 행, Enter = 클릭, 표 하나는 Tab 멈춤 하나', async ({ browser, baseURL }) => {
