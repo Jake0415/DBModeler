@@ -9,7 +9,7 @@ import { STEP_NAME } from '../approvals/apprRules';
 import type { BasketRow } from '../dictionary/request/basket';
 import { RO_REASON } from './excelRules';
 import { rowName, rowNo } from './review';
-import type { DictBatch, DictBatchItem, DictBatchRow } from './types';
+import type { DictBatch, DictBatchItem, DictBatchRow, DictBatchVerifyResult } from './types';
 
 /* ---------- 6단계 요약(목업 drawSubmit 951줄) ---------- */
 
@@ -198,7 +198,11 @@ export function staleBanner(s: { what: 'policy' | 'dict'; msg: string }): string
 /* ---------- 들어온 길(목업 466 ~ 529줄) ---------- */
 
 /** new = 새 업로드 · demo = ?step= 예시 · missing = 없는 · 볼 수 없는 · 빈 ID · resume = ?resume= · verify = ?verify= */
-export type Entry = { kind: 'new' } | { kind: 'demo' } | { kind: 'missing'; id: string } | { kind: 'resume'; b: DictBatch; mine: boolean } | { kind: 'verify'; b: DictBatch };
+export type Entry = { kind: 'new' } | { kind: 'demo' } | { kind: 'missing'; id: string } | { kind: 'resume'; b: DictBatch; mine: boolean } | { kind: 'verify'; b: DictBatch; v?: VerifyState };
+/** 반영본 확인 상태 — 서버가 견준 결과(ok) · 견주는 중 · 비교할 행 없음(409) · 실패. 없으면 확인을 요청하지 않음(올린 사람이 아님 · 신청 권한 없음) */
+export type VerifyState = { st: 'wait' } | { st: 'ok'; r: DictBatchVerifyResult } | { st: 'none' } | { st: 'fail'; text: string };
+/** 배너에 적는 다른 행 수 */
+const VERIFY_ROWS = 10;
 
 const lastDoc = (b: DictBatch) => b.docs[b.docs.length - 1] ?? null;
 const LIVE = ['da', 'biz', 'final', 'done'];
@@ -219,6 +223,8 @@ export interface EntryBanner {
   html: string;
   /** 찾을 수 없음: [업로드 이력] · [새 업로드] */
   links: Array<'uploads' | 'new'>;
+  /** 반영본 확인에서 다른 행(글 그대로) */
+  rows?: string[];
   /** 다음 단계 안내(모델 엑셀 가져오기 — model.edit 있을 때만, BH-139) */
   model: string | null;
 }
@@ -236,9 +242,20 @@ export function entryBanner(e: Entry, modelEdit: boolean): EntryBanner | null {
     const done = d?.step === 'done';
     const model = done && modelEdit ? ready : null;
     if (!done) return { tone: 'danger', html: `<b>${b.no}</b>는 아직 반영 완료된 묶음이 아닙니다(${d ? STEP_NAME[d.step] : '신청 없음'}) — 반영본 확인은 최종 승인 뒤에 할 수 있습니다.`, links: [], model };
-    // 왕복 완료는 서버가 기록한 것(roundTripAt)만 — 화면이 비교를 지어내지 않는다(계약에 칸 단위 비교 결과가 없음)
-    if (b.roundTripAt)
-      return { tone: 'success', html: `<b>반영본 재업로드 확인</b> — ${b.no}의 반영본(${d.id} 반영 ${d.n}행)을 현재 사전과 칸 단위로 비교했습니다. <b>${d.n}행 모두 동일 → 왕복 완료.</b>`, links: [], model };
+    // 견준 결과는 서버 것(dictBatchVerify — T-P3-903)만 — 화면이 비교를 지어내지 않는다
+    const v = e.v;
+    const head = (n: number) => `<b>반영본 재업로드 확인</b> — ${b.no}의 반영본(${d.id} 반영 ${n}행)을 현재 사전과 칸 단위로 비교했습니다.`;
+    if (v?.st === 'ok') {
+      const { total, diff, rows } = v.r;
+      if (!diff) return { tone: 'success', html: `${head(total)} <b>${total}행 모두 동일 → 왕복 완료.</b>`, links: [], model };
+      const lines = rows.slice(0, VERIFY_ROWS).map((x) => `${x.r ?? x.n}행 ${x.name} — ${x.why}`);
+      return { tone: 'warning', html: `${head(total)} <b>${diff}행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다.`, links: [], rows: diff > lines.length ? [...lines, `외 ${diff - lines.length}행`] : lines, model };
+    }
+    if (v?.st === 'wait') return { tone: 'info', html: `<b>${b.no}</b> — 반영본을 현재 사전과 견주는 중입니다.`, links: [], model };
+    if (v?.st === 'fail') return { tone: 'danger', html: `<b>${b.no}</b> — ${v.text}`, links: [], model };
+    // 확인을 요청하지 않은 사람 — 서버가 앞서 기록한 왕복 완료만 보인다
+    if (!v && b.roundTripAt) return { tone: 'success', html: `${head(d.n)} <b>${d.n}행 모두 동일 → 왕복 완료.</b>`, links: [], model };
+    if (!v) return { tone: 'info', html: `<b>${b.no}</b> — 반영본 확인은 이 묶음을 올린 사람만 할 수 있습니다.`, links: [], model };
     return { tone: 'danger', html: `<b>${b.no}</b> — 연결 신청 ${d.id}에 제출 행 상세가 없어 행 단위로 비교할 수 없습니다. 왕복 완료로 기록하지 않습니다.`, links: [], model };
   }
   if (frozenOf(b)) {

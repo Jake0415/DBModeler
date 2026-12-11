@@ -3,7 +3,7 @@
  * - 머리 배지 · 현재 판 카드: dictionaryListCommonEditions(edition.ts) · [사전에서 공통 항목 보기] → /dictionary?src=공통
  * - 행정표준코드 목록: dictionarySearchItems(kind=code · src=common · q, 서버 순서 그대로) — 계약 검색 결과에 없는 칸(코드값 수 · 소관기관 · 제정차수 · 연결 용어)은 ‘—’,
  *   소관기관 선택 · 원문 칩은 계약 질의 칸이 없어 만들지 않는다. 코드 상세는 dictionaryGetItem(code) — 코드값 표 · 연결 용어 · 원문 일부 경고
- * - 새 판 반영(dict.common · 코드값 보완 포함)은 P3 — 탭 자리 · 건수 칸만 두고(BH-std-common-003) 내용은 만들지 않는다
+ * - 새 판 반영(dict.common)은 T-P3-604 — 지금은 탭 자리와 담아 둔 코드값 보완(supplement.tsx — BH-std-common-014)만. 신청은 아직 올릴 수 없다
  * - 적재 이력: 판 목록으로(초기 적재 · 보관 판). 주소 tab · q · sel(?code= 별칭)
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -23,6 +23,8 @@ import { FIRST_PAGE, PAGE_LIMIT, nextParam, searchQuery, type PageParam } from '
 import { ListError, failText, retryNextPage } from '../dictionary/fail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd, type StdTab } from './edition';
 import { DictTabs } from '../../shell/PageGuide';
+import { useToast } from '../../shell/Toast';
+import { SUPP_LATER, SupplementDialog, type Supplement } from './supplement';
 
 export const STD_WHAT = '공통표준 · 행정표준코드';
 const COLS = 7;
@@ -47,6 +49,14 @@ export function StdCommonPage() {
   // F-314: 표 끝 행은 탭 왕복 · 다시 그리기로 바뀐다 — 콜백 ref로 상태에 두어 바뀔 때마다 감시를 다시 건다(이전 감시는 정리 함수가 해제)
   const [sentinel, setSentinel] = useState<HTMLTableRowElement | null>(null);
   const canCommon = canNow(me, 'dict.common', today);
+  const toast = useToast();
+  // 담아 둔 코드값 보완 — 화면을 떠나면 비워진다(BH-std-common-027). 계정이 바뀌면 앞 계정의 것을 보이지 않는다
+  const [suppBy, setSuppBy] = useState<{ uid: string; list: Supplement[] }>({ uid: me.id, list: [] });
+  const supps = canCommon && suppBy.uid === me.id ? suppBy.list : [];
+  const saveSupp = (s: Supplement) => {
+    setSuppBy({ uid: me.id, list: [...supps.filter((x) => x.id !== s.id), s] });
+    toast(`‘${s.name}’ 코드값 ${s.values.length}개를 새 판 반영에 담았습니다 — ${SUPP_LATER}`, 'success', [{ label: '새 판 반영 보기', fn: () => setTab('new') }]);
+  };
 
   useEffect(() => {
     if (text.trim() === q) return;
@@ -220,7 +230,7 @@ export function StdCommonPage() {
 
   const tabs = [
     { id: 'codes', label: `행정표준코드 ${all.data !== undefined ? fmt(all.data) : ''}`.trim() },
-    { id: 'new', label: '새 판 반영' },
+    { id: 'new', label: `새 판 반영 ${supps.length || ''}`.trim() },
     { id: 'hist', label: `적재 이력 ${hist.length}` },
   ];
 
@@ -320,7 +330,7 @@ export function StdCommonPage() {
                   </table>
                 </div>
               </div>
-              {sel ? <CodePanel q={detail} canCommon={canCommon} onClose={() => setSel('')} /> : null}
+              {sel ? <CodePanel q={detail} canCommon={canCommon} supp={supps.find((s) => s.id === sel)} onSupp={saveSupp} onNew={() => setTab('new')} onClose={() => setSel('')} /> : null}
             </div>
           </TabPanel>
         ) : null}
@@ -331,6 +341,14 @@ export function StdCommonPage() {
                 <div className="banner u-mb-12">
                   <Icon name="info" size={14} />
                   <div>공통표준 새 판 신청은 DA · Admin만 작성합니다(지금 {me.name}) — 내용은 읽기만 할 수 있습니다</div>
+                </div>
+              ) : null}
+              {supps.length ? (
+                <div className="banner info u-mb-8">
+                  <Icon name="info" size={14} />
+                  <div className="grow" id="supp-band">
+                    행정표준코드 원본 보완 <b>{supps.length}건</b>({supps.map((s) => s.name).join(', ')})이 담겨 있습니다 — {SUPP_LATER}. 이 화면을 떠나면 비워집니다.
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -376,8 +394,9 @@ export function StdCommonPage() {
   );
 }
 
-function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error: ListError | null; refetch: () => unknown }; canCommon: boolean; onClose: () => void }) {
+function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error: ListError | null; refetch: () => unknown }; canCommon: boolean; supp: Supplement | undefined; onSupp: (s: Supplement) => void; onNew: () => void; onClose: () => void }) {
   const c = props.q.data;
+  const [svOpen, setSvOpen] = useState(false);
   const close = (
     <button className="iconbtn close u-w-28 u-h-28" type="button" aria-label="상세 닫기 — 코드는 그대로" title="상세 닫기 — 코드는 그대로" onClick={props.onClose}>
       <Icon name="x" size={16} />
@@ -448,6 +467,17 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
             </div>
           </div>
         ) : null}
+        {props.supp ? (
+          <div className="banner info u-mb-12">
+            <Icon name="info" size={14} />
+            <div className="grow">
+              보완 코드값 {props.supp.values.length}개를 새 판 반영에 담았습니다 — {SUPP_LATER}.
+            </div>
+            <button className="btn sm" type="button" id="go-new" onClick={props.onNew}>
+              새 판 반영 보기
+            </button>
+          </div>
+        ) : null}
         <div className="section-t">
           코드값 <span className="badge">{c.code?.values.length ?? 0}</span>
         </div>
@@ -468,7 +498,31 @@ function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error:
           <div className="caption muted">연결된 용어가 없습니다.</div>
         )}
       </div>
-      <div className="rp-foot">{!props.canCommon ? <span className="caption muted grow">조회 전용 — 공통표준 보완은 DA · Admin만 담을 수 있습니다</span> : <span className="grow" />}</div>
+      <div className="rp-foot">
+        {!props.canCommon ? (
+          <span className="caption muted grow">조회 전용 — 공통표준 보완은 DA · Admin만 담을 수 있습니다</span>
+        ) : (
+          <>
+            <span className="grow" />
+            <button className="btn sm" type="button" id="b-sv" onClick={() => setSvOpen(true)}>
+              <Icon name="plus" size={12} />
+              코드값 보완 담기
+            </button>
+          </>
+        )}
+      </div>
+      {svOpen && props.canCommon ? (
+        <SupplementDialog
+          key={c.id}
+          code={c}
+          saved={props.supp}
+          onClose={() => setSvOpen(false)}
+          onSave={(s) => {
+            setSvOpen(false);
+            props.onSupp(s);
+          }}
+        />
+      ) : null}
     </aside>
   );
 }

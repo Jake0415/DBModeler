@@ -135,6 +135,7 @@ export function ExcelImportPage() {
   const navigate = useNavigate();
   const submitIdem = useIdempotency();
   const revalIdem = useIdempotency();
+  const verifyIdem = useIdempotency();
 
   /* ---- 들어온 길(새 업로드 · 예시 · 이어서 작업 · 반영본 확인) ---- */
   const [entry, setEntry] = useState<Entry | null>(() => entryOfUrl(sp));
@@ -617,8 +618,18 @@ export function ExcelImportPage() {
       setMode(b.mode);
       if (d.headerMap) setHm(d.headerMap);
       if (verify) {
-        setEntry({ kind: 'verify', b });
+        // 반영 완료된 내 묶음 — 서버가 반영본을 지금 사전과 견준다(T-P3-903). 남의 묶음은 서버가 404라 묻지 않는다
+        const ask = b.docs[b.docs.length - 1]?.step === 'done' && b.by === me.id && canReq;
+        setEntry(ask ? { kind: 'verify', b, v: { st: 'wait' } } : { kind: 'verify', b });
         setCur(5);
+        if (!ask) return;
+        const r = await port.verify(b.id, verifyIdem.key(b.id));
+        verifyIdem.settle(r);
+        if (!live()) return;
+        if (r.ok) return setEntry({ kind: 'verify', b, v: { st: 'ok', r: r.data } });
+        if (r.status === 409 && r.error.code === 'CONFLICT_STATE') return setEntry({ kind: 'verify', b, v: { st: 'none' } });
+        if (!actorRefused(r)) handleAuthRef.current(r.status, r.error);
+        setEntry({ kind: 'verify', b, v: { st: 'fail', text: failureSentence('반영본을 확인하지 못했습니다', r.error) } });
         return;
       }
       setEntry({ kind: 'resume', b, mine: b.by === me.id });
@@ -1195,6 +1206,13 @@ export function ExcelImportPage() {
                   <Icon name={eb.tone === 'danger' ? 'warn' : 'info'} />
                   <div className="grow">
                     <Rich text={eb.html} />
+                    {eb.rows?.length ? (
+                      <ul className="caption" id="verify-rows">
+                        {eb.rows.map((x) => (
+                          <li key={x}>{x}</li>
+                        ))}
+                      </ul>
+                    ) : null}
                     {eb.model ? (
                       <div className="u-mt-8">
                         {eb.model}{' '}

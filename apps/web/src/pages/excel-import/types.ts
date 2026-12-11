@@ -185,3 +185,18 @@ export interface DictBatchSubmitResult {
   batch: DictBatch;
   docs: DictBatchDoc[];
 }
+/** POST /dict-batches/{id}/verify — 반영된 행을 지금 사전과 견준 결과(T-P3-901 DictBatchVerifyResult). 다른 행은 200건까지, 수는 diff가 전부 센다 */
+export interface DictBatchVerifyRow {
+  n: number;
+  r: number | null;
+  itemId: string | null;
+  name: string;
+  fields: Array<{ field: string; label: string; file: string; cur: string }>;
+  why: string;
+}
+export interface DictBatchVerifyResult {
+  total: number;
+  diff: number;
+  rows: DictBatchVerifyRow[];
+  batch: Pick<DictBatch, 'id' | 'no' | 'rev' | 'roundTripAt'>;
+}
