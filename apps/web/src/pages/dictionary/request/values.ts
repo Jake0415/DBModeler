@@ -5,9 +5,10 @@
  *
  * 서버에 칸이 없는 폼 값(도메인그룹 · 도메인분류)은 보내지 않는다. 보안 속성 · 논리 타입 · 물리 타입 해석은 조정자 답(추천안 채택 — 그룹 · 분류 반영은 followups F-398).
  */
-import type { DictKind } from '@neodb/domain';
+import { isCodeOwnType, type DictKind } from '@neodb/domain';
 import { dictDataTypeOfAb } from '@neodb/rules';
 import type { BasketRow } from './basket';
+import { specOf } from './codeForm';
 
 export type AfterValues = Record<string, unknown>;
 
@@ -103,6 +104,12 @@ function addAfter(kind: DictKind, vals: Readonly<Record<string, string>>): After
     if (v('allow')) o.allowed = v('allow');
     if (v('sec')) Object.assign(o, secAfter(v('sec')));
   }
+  if (kind === 'code') {
+    if (v('ctype')) o.codeType = v('ctype');
+    // 도메인 없이 자체 규격(MD-30)
+    const ownLength = intOf(vals.ownLen);
+    if (isCodeOwnType(v('ownType')) && ownLength) Object.assign(o, { ownType: v('ownType'), ownLength });
+  }
   return o;
 }
 
@@ -120,6 +127,16 @@ function classAfter(r: BasketRow): AfterValues | undefined {
   return o;
 }
 
+/** 코드값 한 줄 — 상위 값 · 미사용 · 유효기간은 있을 때만(유효기간 칸이 없으면 서버가 지금 값을 그대로 둔다) */
+function codeValueAfter(v: NonNullable<BasketRow['codeVals']>[number]): AfterValues {
+  const o: AfterValues = { value: v.value, meaning: v.meaning, sort: v.sort };
+  if (v.parentValue) o.parentValue = v.parentValue;
+  if (v.status === 'retired') o.status = 'retired';
+  if (v.validFrom !== undefined) o.validFrom = v.validFrom;
+  if (v.validTo !== undefined) o.validTo = v.validTo;
+  return o;
+}
+
 /** 행 → 신청 값. 변경은 바뀐 칸만(빈 값으로 바꾼 칸도 — 지우기), 신규는 빈 값 제외, 사용 중지 · 삭제는 사유(why — 서버는 모르는 칸이라 반영하지 않고 신청 기록에 남는다) */
 export function afterOf(r: BasketRow): AfterValues | undefined {
   if (r.kind === 'class') return classAfter(r);
@@ -132,12 +149,18 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
     if (sys) o = { ...o, ...scopeAfter(sys[1]) };
     // 도메인그룹 변경 — 고른 그룹 id(change.ts withGroupId가 vals.gid에 싣는다, F-398 · TP3009-04)
     if (r.chg?.['도메인그룹'] && r.vals?.gid) o.groupId = r.vals.gid;
+    // 코드의 규격(MD-30) — 자체 규격이면 도메인을 비우고, 도메인을 고르면 자체 규격 두 칸을 null로 함께 보낸다
+    const dom = r.kind === 'code' ? r.chg?.['도메인']?.[1] : undefined;
+    if (dom !== undefined) {
+      const own = specOf(dom);
+      o = { ...o, ...(own ? { dom: '', ...own } : { dom, ownType: null, ownLength: null }) };
+    }
   } else if (r.op === 'add') {
     o = addAfter(r.kind, r.vals ?? {});
     // 새 항목 적용 범위(rq-scope) — 시스템이면 scope=system · targetSystem, 기관 공통이면 scope=common · targetSystem=null을 명시(D-073 · TP3009-09)
     o = { ...o, ...scopeAfter(r.scope?.code ?? '') };
   } else if ((r.why ?? '').trim()) o.why = r.why!.trim();
   // 코드 그룹의 코드값 · 순번(신규 · 변경) — 반영 pickAfter가 읽는 values: [{ value, meaning, sort }]
-  if (r.kind === 'code' && (r.op === 'add' || r.op === 'change') && r.codeVals?.length) o.values = r.codeVals.map((v) => ({ value: v.value, meaning: v.meaning, sort: v.sort }));
+  if (r.kind === 'code' && (r.op === 'add' || r.op === 'change') && r.codeVals?.length) o.values = r.codeVals.map(codeValueAfter);
   return Object.keys(o).length ? o : undefined;
 }

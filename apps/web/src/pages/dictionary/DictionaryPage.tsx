@@ -74,7 +74,7 @@ const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사�
 const lifeOf = (it: Pick<DictSearchItem, 'life' | 'status'>) => (it.life === 'archived' ? ST.archived : ST[it.status]);
 
 let opened = 0;
-const formKind = (k: DictKind): FormKind => (k === 'code' ? 'term' : k);
+const formKind = (k: DictKind): FormKind => k;
 const gridHref = (L: ReadonlyArray<{ kind: DictKind; id: string }>) => `/dict-grid?mode=edit&ids=${L.map((d) => encodeURIComponent(d.id)).join(',')}`;
 /** 주소 → 패널: ?req=<종류>(screen-manifest) · ?basket=1(상단 바 바구니). by = 이 여는 값을 만든 계정(TPG6F03-R4-01) */
 function reqOf(search: string, nonce: number, by: string): PanelOpen | null {
@@ -1471,14 +1471,13 @@ function DetailPanel(props: {
       </aside>
     );
   const common = d.src === 'common';
-  // 복사해서 신규(MD-19 · BH-dictionary-099) — 코드 · 코드값 폼은 P3라 코드는 없음
-  const copyBtn =
-    d.kind !== 'code' ? (
-      <button className="btn sm" type="button" id="copy-new" title="이 항목 값으로 새 기관 항목 신청을 시작합니다" onClick={() => props.onCopy(d)}>
-        <Icon name="copy" size={12} />
-        복사해서 신규
-      </button>
-    ) : null;
+  // 복사해서 신규(MD-19 · BH-dictionary-099)
+  const copyBtn = (
+    <button className="btn sm" type="button" id="copy-new" title="이 항목 값으로 새 기관 항목 신청을 시작합니다" onClick={() => props.onCopy(d)}>
+      <Icon name="copy" size={12} />
+      복사해서 신규
+    </button>
+  );
   const vals = codeValueRows(d);
   return (
     <aside className="rpanel open" id="pn-detail" aria-label="항목 상세">
@@ -1621,11 +1620,9 @@ function DetailPanel(props: {
                 사용 중지 담기
               </button>
             ) : null}
-            {d.kind !== 'code' ? (
-              <button className="btn primary sm" type="button" id="chg-req" onClick={() => props.onChg(d)}>
-                변경 담기
-              </button>
-            ) : null}
+            <button className="btn primary sm" type="button" id="chg-req" onClick={() => props.onChg(d)}>
+              변경 담기
+            </button>
           </span>
         )}
       </div>

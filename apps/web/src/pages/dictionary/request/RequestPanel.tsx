@@ -1,6 +1,6 @@
 /**
  * 바구니 · 신청 패널(PN-12 — 목업 dictionary.html 104줄 ~ #pn-request): 새 항목 폼(단어 · 도메인 · 용어 · 엔터티 용어) · 변경 폼 ·
- * 바구니 목록 · 신청 사유 · 결재선 · [n건 신청하기](approvalsCreate) · 초안. 코드 · 코드값 폼은 P3.
+ * 바구니 목록 · 신청 사유 · 결재선 · [n건 신청하기](approvalsCreate) · 초안. 코드 · 코드값 폼은 CodeFields(T-P3-903).
  * - 바구니는 사용자별 브라우저 저장(basketStore) — 다른 화면 · 탭에서 담은 것도 모인다
  * - 규칙 검사는 포트(check.ts — D-036). 제출 실패는 submitFailure로 항목별 표시
  * - Idempotency-Key(F-318): 결과가 불명확한 재시도는 같은 키 · 같은 본문(바구니 ID가 본문에 있어 같은 바구니 = 같은 본문)
@@ -25,6 +25,8 @@ import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, BASKET_KIND_NAME, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, replaceChg, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
+import { CodeDiff, CodeDomField, codeDomWhy, CodeFormFields, codeFormDefaults } from './CodeFields';
+import { C0, codeChange, codeDomains, codeFormOf, codeFormOfItem, codeRow, VALS_LABEL } from './codeForm';
 import { chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, SEC_OPTIONS, sysOptions, valuesOfRow, withGroupId } from './change';
 import { josa, ruleCharsText } from '@neodb/rules';
 import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
@@ -39,15 +41,16 @@ import { useDomainTypes } from './domainTypes';
 import { useGroupName } from '../../domain-groups/useDomainGroups';
 import { basketRequest, bodySig, checkReason, requestDenyText, requestSig, submitFailure, type SubmitSnap } from './submit';
 
-export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
+export type FormKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
 export const FORM_KINDS: ReadonlyArray<[FormKind, string]> = [
   ['word', '단어'],
   ['domain', '도메인'],
   ['term', '용어'],
   ['entity-term', '엔터티 용어'],
+  ['code', '코드 · 코드값'],
 ];
 /** 주소 ?req=<종류> — screen-manifest(dictionary ?req=domain 등) */
-export const REQ_PARAM: Readonly<Record<string, FormKind>> = { word: 'word', domain: 'domain', term: 'term', entity: 'entity-term', 'entity-term': 'entity-term' };
+export const REQ_PARAM: Readonly<Record<string, FormKind>> = { word: 'word', domain: 'domain', term: 'term', entity: 'entity-term', 'entity-term': 'entity-term', code: 'code' };
 
 /** 패널을 여는 사람이 정하는 것 — 어떤 폼, 변경 대상, 복사해서 신규 값. nonce가 바뀌면 다시 적용 */
 export interface PanelOpen {
@@ -149,6 +152,7 @@ function PanelBody(props: PanelProps) {
   const [dm, setDm] = useState(D0);
   const [tm, setTm] = useState(T0);
   const [en, setEn] = useState(E0);
+  const [cd, setCd] = useState(C0);
   const [err, setErr] = useState<{ field: string; text: string } | null>(null);
   /** 담기 때 단어 폼 오류가 생긴 그때의 폼 값 — 값을 고치면 그 필수 입력 오류는 지난 것(F-382) */
   const [errW, setErrW] = useState<typeof w | null>(null);
@@ -206,6 +210,7 @@ function PanelBody(props: PanelProps) {
       if (o.kind === 'word') setW({ ...W0, name: c.name, abbr: c.abbr, eng: c.eng });
       if (o.kind === 'term') setTm({ ...T0, name: c.name, abbr: c.abbr, dom: c.relations.domain?.name ?? domGuess(c.name), desc: c.description });
       if (o.kind === 'entity-term') setEn({ ...E0, name: c.name, abbr: c.abbr, desc: c.description });
+      if (o.kind === 'code') setCd(codeFormOfItem(c));
       if (o.kind === 'domain' && c.domain) setDm({ ...D0, group: c.domain.group ?? '', cls: c.domain.domainClass ?? '', type: 'C', len: String(c.domain.length ?? ''), scale: c.domain.scale == null ? '' : String(c.domain.scale), allow: c.domain.allowed, desc: c.description });
       toast(`‘${c.name}’ 값으로 새 신청을 시작합니다 — 이름을 바꾸고 [바구니에 담기]를 누르세요`, 'info');
     } else if (o.cand) {
@@ -289,7 +294,7 @@ function PanelBody(props: PanelProps) {
   };
   // 담기 실행은 한 번만(TPG6F03-04) — 기다리는 동안 다시 누르면 무시. 응답을 반영하기 전에 폼 · 계정이 요청 때와 같은지 본다
   const formSig = useRef('');
-  formSig.current = JSON.stringify([kind, w, dm, tm, en, scope]);
+  formSig.current = JSON.stringify([kind, w, dm, tm, en, cd, scope]);
   const addBusy = useRef(false);
   const add = async (r: FormResult, reset: () => void) => {
     if (addBusy.current) return;
@@ -308,9 +313,9 @@ function PanelBody(props: PanelProps) {
       return;
     }
     const sysPick = systems.find((s) => s.code === scope);
-    // 시스템 전용 타입의 도메인은 이미 그 시스템으로 정해져 있다(domainRow)
-    const row: BasketRow = markCand(sysPick && !r.row.scope ? { ...r.row, scope: { code: sysPick.code, name: sysPick.name } } : r.row, props.open.cand);
-    const nameField = ({ word: 'wd-name', term: 'tm-name', 'entity-term': 'en-name', domain: 'dm-len' } as Record<string, string>)[row.kind] ?? '';
+    // 시스템 전용 타입의 도메인은 이미 그 시스템으로 정해져 있다(domainRow). 코드는 폼의 적용 범위 칸이 정한다(목업 596줄)
+    const row: BasketRow = markCand(sysPick && !r.row.scope && r.row.kind !== 'code' ? { ...r.row, scope: { code: sysPick.code, name: sysPick.name } } : r.row, props.open.cand);
+    const nameField = ({ word: 'wd-name', term: 'tm-name', 'entity-term': 'en-name', domain: 'dm-len', code: 'cd-name' } as Record<string, string>)[row.kind] ?? '';
     // 같은 종류 · 이름이 이미 바구니에(목업 add — 막는 검사보다 먼저, 알림만)
     if (b.items.some((q) => q.name === row.name && q.kind === row.kind)) {
       toast(`‘${row.name}’${eunNeun(row.name)} 이미 바구니에 있습니다`, 'info');
@@ -336,7 +341,9 @@ function PanelBody(props: PanelProps) {
     }
     const probs = ck.check(row, b.items).filter((p) => p.lvl === 'block');
     if (probs.length) {
-      fail(addBlockText(row.name, probs[0]!.msg), probs[0]!.f === 'abbr' && row.kind === 'word' ? 'wd-abbr' : nameField);
+      const pf = probs[0]!.f;
+      const codeField = row.kind === 'code' ? ({ abbr: 'cd-abbr', dom: 'cd-dom', vals: 'cd-vals' } as Record<string, string>)[pf] : undefined;
+      fail(addBlockText(row.name, probs[0]!.msg), codeField ?? (pf === 'abbr' && row.kind === 'word' ? 'wd-abbr' : nameField));
       return;
     }
     // 담을 때 서버 검사(사전 · 열린 신청까지) — 답하지 못해도 문맥으로 판정했으면 담고 신청 때 서버 재검사에 맡긴다
@@ -492,8 +499,15 @@ function PanelBody(props: PanelProps) {
       toast(`‘${d0.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
       return;
     }
+    // 코드 — 규격 · 코드값을 담기 전에 본다(rules). 고치기 전 목록을 넘겨 줄에 없는 상위 값 · 유효기간을 지킨다(T-P3-903)
+    const code = d0.kind === 'code' ? codeChange(d0, Object.fromEntries(Object.entries(changed).map(([l, x]) => [l, x[1]])), dctx?.dict, b.items.find((x) => x.id === d0.id)?.codeVals) : null;
+    const codeBad = code && ((changed['도메인'] && codeDomWhy(changed['도메인'][1])) || code.problems[0]);
+    if (codeBad) {
+      toast(codeBad, 'danger');
+      return;
+    }
     // 도메인그룹을 바꾸면 고른 그룹 id도(after.groupId — F-398 · TP3009-04)
-    const nrow = withGroupId(opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed), groupsOf(dctx).groups);
+    const nrow: BasketRow = { ...withGroupId(opRow({ ...d0, domainName: d0.relations.domain?.name ?? null }, 'change', changed), groupsOf(dctx).groups), ...(code?.codeVals ? { codeVals: code.codeVals } : {}) };
     // 단어 이름 · 약어 변경 → 쓰는 용어 변경 행 자동(목업 wordCascade · syncCascade — ‘변경 · 자동’). 구성 단어 기준이라 문맥을 기다린다
     let casc: CascadeRow[] = [];
     let manual: TermRef[] = [];
@@ -607,6 +621,7 @@ function PanelBody(props: PanelProps) {
     if (k === 'word') setW({ name: r.name, abbr: r.abbr ?? '', eng: v.eng ?? '', fmt: v.fmt ?? 'N', syn: v.syn ?? '', forbid: v.forbid ?? '', desc: v.desc ?? '' });
     if (k === 'term') setTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
     if (k === 'entity-term') setEn({ name: r.name, abbr: r.abbr ?? '', desc: v.desc ?? '' });
+    if (k === 'code') setCd(codeFormOf(r));
     if (k === 'domain') setDm({ group: v.group ?? '', cls: v.cls ?? '', type: v.dataType ?? 'C', len: v.len ?? '', scale: v.scale ?? '', allow: v.allow ?? '', sec: v.sec || '없음', desc: v.desc ?? '' });
     setDirty(true);
     toast(`‘${r.name}’${eulReul(r.name)} 폼으로 불러왔습니다 — 고친 뒤 [바구니에 담기]`, 'info');
@@ -867,6 +882,9 @@ function PanelBody(props: PanelProps) {
   const dmLen = tspec.lenOn ? dm.len : '';
   const dmSc = tspec.scOn ? dm.scale : '';
   const dmName = domainName({ ...dm, len: dmLen, scale: dmSc }, pol, dty.all);
+  // 코드 폼 — 고를 수 있는 도메인 · 처음 값(T-P3-903)
+  const cdDoms = useMemo(() => codeDomains(dctx?.dict ?? [], b.items), [dctx, b.items]);
+  const cdv = codeFormDefaults(cd, cdDoms, systems);
   const onForm = () => setDirty(true);
   // 배너의 항목 이름 링크(목업 rq-warn data-goq 683줄) — 그 바구니 줄로 스크롤 · 1.8초 강조 · [고치기](없으면 사유 칸)에 포커스
   const [flash, setFlash] = useState('');
@@ -1055,7 +1073,11 @@ function PanelBody(props: PanelProps) {
                     <label htmlFor={`cf-${i}`} className="caption">
                       {f.l}
                     </label>
-                    {f.ui === 'area' ? (
+                    {f.ui === 'codedom' ? (
+                      <CodeDomField id={`cf-${i}`} value={v} doms={cdDoms} onChange={on} />
+                    ) : f.ui === 'codevals' ? (
+                      <textarea className="input mono" id={`cf-${i}`} rows={5} value={v} onChange={(e) => on(e.target.value)} />
+                    ) : f.ui === 'area' ? (
                       <textarea className="input" id={`cf-${i}`} rows={2} value={v} onFocus={selAll} onChange={(e) => on(e.target.value)} />
                     ) : f.ui === 'sec' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
@@ -1087,9 +1109,11 @@ function PanelBody(props: PanelProps) {
                     ) : (
                       <input className={/영문약어명|도메인명/.test(f.l) ? 'input mono' : 'input'} id={`cf-${i}`} value={v} onFocus={selAll} onChange={(e) => on(e.target.value)} />
                     )}
-                    <div className="cur">지금: {f.cur || '(빈 값)'}</div>
+                    <div className="cur">지금: {f.cur.replace(/\n/g, ' · ') || '(빈 값)'}</div>
                     <div className="cur u-warning" data-msg={i}>
-                      {mod
+                      {mod && f.ui === 'codevals' ? (
+                        <CodeDiff before={f.cur} after={v} />
+                      ) : mod
                         ? chgNote(chg, f.l, v.trim(), {
                             clash: !!dctx?.dict.some((x) => x.id !== chg.id && x.kind === chg.kind && x.name === v.trim() && x.ver > 0),
                             terms: chg.relations.terms.items,
@@ -1117,6 +1141,9 @@ function PanelBody(props: PanelProps) {
             </div>
           </div>
         ) : null}
+        <div className="rq-form" data-rq="code" hidden={!showForm('code')} onInput={onForm}>
+          <CodeFormFields v={cdv} set={setCd} doms={cdDoms} systems={systems} dict={dctx?.dict} inv={inv} onAdd={() => void add(codeRow(cdv, systems, dctx?.dict), () => setCd(C0))} />
+        </div>
         <div className="rq-form" data-rq="entity" hidden={!showForm('entity-term')} onInput={onForm}>
           <div className="field">
             <label htmlFor="en-name">엔터티명 *</label>
@@ -1726,7 +1753,12 @@ function QueueRow({ r, del, mark, flash, problems, onDel, onEdit, onWhy }: { r: 
     );
   } else if (r.op === 'change') {
     sub = ks.length ? (
-      ks.map((k) => (
+      ks.map((k) => r.kind === 'code' && k === VALS_LABEL ? (
+        <div key={k}>
+          <b className="caption">{k}</b>
+          <CodeDiff before={r.chg![k]![0]} after={r.chg![k]![1]} />
+        </div>
+      ) : (
         <div className="caption" key={k}>
           <b>{k}</b> <span className="old-v">{chgText(k, r.chg![k]![0])}</span> → {chgText(k, r.chg![k]![1])}
         </div>
@@ -1763,13 +1795,15 @@ function QueueRow({ r, del, mark, flash, problems, onDel, onEdit, onWhy }: { r: 
               (r.abbr ?? '')
             )}
           </span>
-          {r.dom || (r.kind === 'domain' && domainPhys(r.vals)) ? (
+          {r.kind === 'code' ? (
+            ` · 코드값 ${r.codeVals?.length ?? 0}개`
+          ) : r.dom || (r.kind === 'domain' && domainPhys(r.vals)) ? (
             <>
               {' '}
               · <span className="mono">{r.dom || domainPhys(r.vals)}</span>
             </>
           ) : null}
-          {r.scope ? ` · ${r.scope.name} 전용` : null}
+          {r.scope && r.kind !== 'code' ? ` · ${r.scope.name} 전용` : null}
         </div>
         {r.dep?.length ? <div className="caption muted">함께 올린 {r.dep.join(' · ')} 다음에 판정</div> : null}
         {r.from ? <div className="caption faint">{r.from}</div> : null}

@@ -74,6 +74,11 @@ export function toCheckItem(r: BasketRow): CheckItem {
     const dg = r.chg?.['도메인그룹']?.[1] ?? r.vals?.group;
     if (dg) o.dg = dg;
   }
+  if (r.kind === 'code') {
+    if (r.codeVals?.length) o.vals = r.codeVals.map((x) => ({ v: x.value, nm: x.meaning, ...(x.parentValue ? { parent: x.parentValue } : {}) }));
+    if (typeof a.ownType === 'string') o.ownType = a.ownType;
+    if (typeof a.ownLength === 'number') o.ownLength = a.ownLength;
+  }
   return o;
 }
 
@@ -103,7 +108,9 @@ export function rulesCheckPort(ctx0: CheckCtx | null, saved?: CheckPolicy | null
       const it = toCheckItem(row);
       const others = batch.filter((b) => b.key !== row.key).map(toCheckItem);
       // TPG6F34-03: 결재 중 항목은 서버와 같은 종류 필터(openForKind)로 — 동명 다른 종류 문서의 신청번호를 고르지 않는다
-      return checkItem(it, { ...ctx, ...(ctx.open ? { open: openForKind(ctx.open, it.kind) } : {}), batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+      const ps = checkItem(it, { ...ctx, ...(ctx.open ? { open: openForKind(ctx.open, it.kind) } : {}), batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+      // 코드값을 바꾸지 않는 코드 변경 — 지금 값은 서버가 채워 검사한다. 화면에는 목록이 없으므로 ‘코드값이 없음’으로 막지 않는다
+      return it.kind === 'code' && row.op === 'change' && it.vals === undefined ? ps.filter((p) => p.f !== 'vals') : ps;
     },
     analyze(name, kind, batch) {
       const n = name.trim();
