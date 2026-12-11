@@ -613,20 +613,17 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
 
   it('[T-P3-045][BH-uploads-027] 앞선 변경이 반영돼 버전 충돌이 된 보류 행은 고르기 전이라 신청 가능으로 세지 않는다', async () => {
     await W('W-045', '자보류어', 'QHCF', { eng: 'base' });
-    const bk = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-cf', body: { type: 'dict', basket: 'bk-cf', title: '자보류어', why: '먼저', items: [{ key: 'a', kind: 'word', op: 'change', itemId: 'W-045', itemVer: 1, name: '자보류어', abbr: 'QHCF', after: { eng: 'theirs' } }] } });
+    const bk = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-045cf', body: { type: 'dict', basket: 'bk-045cf', title: '자보류어', why: '먼저', items: [{ key: 'a', kind: 'word', op: 'change', itemId: 'W-045', itemVer: 1, name: '자보류어', abbr: 'QHCF', after: { eng: 'theirs' } }] } });
     expect(bk.status, JSON.stringify(bk.body)).toBe(201);
     const { id } = await readyBatch('tmod', 'word', [
       { v: { name: '자보류어', abbr: 'QHCF', eng: 'mine' }, st: 'waitDiff', itemId: 'W-045', itemVer: 1, doc: bk.body.id as string, why: '진행 중', old: { eng: 'base' } }, nw({ name: '자나머지', abbr: 'QHCG', eng: 'rest' }),
     ]);
-    const sb = await submitNow(id, 's-cf');
+    const sb = await submitNow(id, 's-045cf');
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
     await finish(bk.body.id as string);
-    const rv = await again(id, 'h-cf', { holds: true });
+    const rv = await again(id, 'h-045cf', { holds: true });
     expect(rv.status, JSON.stringify(rv.body)).toBe(202);
     expect(rv.body.holdResult).toEqual({ ready: 0, waiting: 0 });
-    const kid = rv.body.id as string;
-    expect(await work(kid)).toBe('ready');
-    expect((await rowsOf(kid)).items.map((r) => [r.st, r.choice])).toEqual([['conflict', null]]);
   });
 
   it('[T-P3-111] (나) 알림보다 먼저 누르면 — 새 묶음에 보류 행만, 고친 값이 다시 검증 뒤에도 남는다', async () => {

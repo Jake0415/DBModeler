@@ -11,7 +11,7 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, gt, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HELD_STATES, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
+  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
   type DictRowValues,
 } from '@neodb/domain';
 import {
@@ -70,8 +70,10 @@ export const judgedCols = (j: DictRowJudgement) => ({
 /** 계획 행(판정 + 저장 선택) */
 type PlanRow = DictPlanRow & { warn: string | null; waitDoc: string | null; word: string | null };
 
-/** 다시 검증하면 이어서 신청할 수 있는 분류 — 오류 · 동일 · 보류는 아니다 */
-const SUBMITTABLE: ReadonlySet<string> = new Set(['new', 'chg', 'conflict', 'pick']);
+const toPlanRow = (j: DictRowJudgement, s: StoredRow): PlanRow => ({
+  n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
+  choice: s.choice, pick: s.pick, unuseWhy: s.unuseWhy, warn: j.warn, waitDoc: j.waitDoc, word: j.word,
+});
 
 /** 바꿀 수 있는 묶음 — 임시 저장(ready), 또는 신청 뒤 마지막 문서가 반려 · 회수(보완 — 고쳐 다시 신청, MD-21) */
 const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
@@ -269,10 +271,7 @@ export class DictBatchService {
     const stored = live.map(toStored);
     const { ctx, inputs, codeIds, codeParents, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
     const js = (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
-    const plan: PlanRow[] = js.map((j, i) => ({
-      n: j.n, r: j.r, st: j.st, itemId: j.itemId, itemVer: j.itemVer, curVer: j.curVer, parts: j.parts, values: j.values,
-      choice: stored[i]!.choice, pick: stored[i]!.pick, unuseWhy: stored[i]!.unuseWhy, warn: j.warn, waitDoc: j.waitDoc, word: j.word,
-    }));
+    const plan: PlanRow[] = js.map((j, i) => toPlanRow(j, stored[i]!));
     for (const r of missing) {
       plan.push({
         n: r.n, r: null, st: 'missing', itemId: r.itemId, itemVer: r.itemVer, curVer: (r.itemId ? cur.get(r.itemId)?.ver : undefined) ?? r.itemVer, parts: null,
@@ -423,10 +422,10 @@ export class DictBatchService {
       if (!holds.length || b.holdNext) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status, reason: 'noHolds' } });
       const rows = await rowsByN(tx, b.id, holds.map((h) => h.n));
       // 보류 행을 지금 사전 · 결재로 다시 판정 — 모두 아직 앞선 신청을 기다리면 새 묶음을 만들지 않는다(BH-uploads-028). 아니면 수를 답한다(027)
-      const js = await this.judgeRows(tx, me, rctx, b, rows);
-      const waiting = js.filter((j) => (DICT_BATCH_HELD_STATES as readonly string[]).includes(j.st)).length;
-      if (waiting === rows.length) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { holds: rows.length, ready: 0 } });
-      const holdResult = { ready: js.filter((j) => SUBMITTABLE.has(j.st)).length, waiting };
+      // 신청 계획과 같은 조건(dictBatchPlan) — 고르지 않은 충돌 · 후보는 신청 가능이 아니다
+      const plan = await this.planRows(tx, me, rctx, b, rows);
+      if (plan.hold.length === rows.length) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { holds: rows.length, ready: 0 } });
+      const holdResult = { ready: plan.sub.length, waiting: plan.hold.length };
       const nid = randomUUID();
       const no = await nextBatchNo(tx);
       const now = new Date();
@@ -449,11 +448,12 @@ export class DictBatchService {
     });
   }
 
-  /** 저장 행 몇 개만 다시 판정(보류 행) */
-  private async judgeRows(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, rows: readonly RowRow[]): Promise<DictRowJudgement[]> {
+  /** 저장 행 몇 개만(보류 행) 지금 기준으로 다시 판정한 신청 계획 */
+  private async planRows(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, rows: readonly RowRow[]) {
     const stored = rows.map(toStored);
     const { ctx, inputs, retired } = await loadBatchJudge(q, me, rctx, b.kind, stored, { baselineId: b.baselineId });
-    return (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, rows[i]!.cands));
+    const js = await judgeBatchRowsYielding(inputs, ctx, retired);
+    return dictBatchPlan(js.map((j, i) => toPlanRow(keepPick(j, stored[i]!.pick, rows[i]!.cands), stored[i]!)));
   }
 
   async markBasket(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<DictBatchDto> {

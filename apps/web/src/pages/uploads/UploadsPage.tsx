@@ -282,7 +282,8 @@ export function UploadsPage() {
         return;
       }
       const nb = r.data;
-      toast(`보류 ${n}행 다시 검증 — 새 묶음 ${nb.no}에서 이어서 신청하세요`, 'success', [{ label: '이어서 작업', fn: () => void nav(`/excel-import?resume=${encodeURIComponent(nb.id)}`) }]);
+      const hr = nb.holdResult;
+      toast(`보류 ${n}행 다시 검증 — ${hr ? `신청 가능 ${hr.ready} · 아직 대기 ${hr.waiting}. ` : ''}새 묶음 ${nb.no}에서 이어서 신청하세요`, 'success', [{ label: '이어서 작업', fn: () => void nav(`/excel-import?resume=${encodeURIComponent(nb.id)}`) }]);
       setF('');
       setText('');
       setSel(nb.id);
