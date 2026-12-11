@@ -13,8 +13,8 @@ import { useMeData, useToday } from '../context';
 import { meToActor, rulesCtxFor } from '../session/access';
 import { josa } from '../pages/system/areaRules';
 import { useToast } from './Toast';
-import { ariaOf, menuOf, treeRows, type Item, type Row } from './objTreeRows';
-import { sendTree, stashTreeCmd, treeDataLive, type TreeCmd, type TreeData } from './treeCmdBus';
+import { ariaOf, menuOf as rowMenu, treeRows, type Item, type Row } from './objTreeRows';
+import { sendTree, stashTreeCmd, treeDataLive, useTreeBridge, type TreeCmd, type TreeData } from './treeCmdBus';
 
 export const ENT_MIME = 'application/x-neodb-ent';
 
@@ -23,6 +23,8 @@ export function ModelObjTree({ data }: { data: TreeData }) {
   const today = useToday();
   const toast = useToast();
   const nav = useNavigate();
+  const { onPage } = useTreeBridge();
+  const menuOf = (d: TreeData, r: Row) => rowMenu(d, r, { onPage });
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [focus, setFocus] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ row: Row; x: number; y: number } | null>(null);

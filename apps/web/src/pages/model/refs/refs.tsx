@@ -2,13 +2,13 @@
  * 참조 엔터티(DG-R01 참조 몫 · T-P2-406c · G6F08) — 노드 태그 ‘<원본 영역> v<n> · 참조’(180) · 선택하면 안내 띠 + [원본 열기](248).
  * - 원본 판 = 문서 EntityRef.ver(602m). 원본 영역의 마지막 확정본(modelVersionsList.latestConfirmed — 601)이 더 새것이면
  *   태그 ‘· 원본 v<m> 확정 — 갱신’ · 패널 띠 경고 + [원본 v<m>로 갱신](편집할 수 있을 때만 — 목업 panel 1225 · refreshRef 3215).
- * - 갱신: collab 쓰기 검증이 참조 사본 고침을 막는다(model-doc validate ‘ref-modified’ — 보내면 탭이 읽기 전용이 됨). 서버 갱신 경로가 생길 때까지
+ * - 갱신: collab 쓰기 검증이 참조 사본 고침을 막는다(collab doc-ctl trial이 newIssuesSince에 refSources를 넘기지 않아 ‘ref-modified’ — 보내면 탭이 읽기 전용이 됨). 서버가 근거를 넘길 때까지
  *   [원본 v<m>로 갱신]은 이유 토스트만 띄운다(G6F08 보고 — 계약 공백). 이미 같은 판이면 목업 문구 ‘이미 원본 v<m> 확정본과 같습니다’.
  * - 참조 해제(217)는 406 엔터티 지움 창이 ‘참조 해제’로 나온다.
  */
 import { Link } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
-import type { Area } from '@neodb/api-client';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import type { ApiClient, Area } from '@neodb/api-client';
 import type { AttrInput, EntityRef, EntitySnap } from '@neodb/model-doc';
 import { useApi } from '../../../context';
 import type { ModelCtx } from '../registry';
@@ -21,19 +21,24 @@ export const selectedRef = (ctx: ModelCtx): EntitySnap | null => {
 };
 export const areaNameOf = (areas: Area[] | undefined, id: string) => areas?.find((a) => a.id === id)?.name ?? id;
 
+const latestQuery = (api: ApiClient, area: string | null) => ({
+  queryKey: ['model-versions', area ?? ''],
+  enabled: !!area,
+  staleTime: 30_000,
+  queryFn: async (): Promise<number | null> => {
+    const r = await api.call('modelVersionsList', { path: { areaId: area! } }).catch(() => null);
+    return r && r.ok ? r.data.latestConfirmed : null;
+  },
+});
 /** 원본 영역의 마지막 확정 판(없거나 못 읽으면 null) */
 export function useLatestConfirmed(area: string | null): number | null {
+  return useQuery(latestQuery(useApi(), area)).data ?? null;
+}
+/** 여러 원본 영역의 마지막 확정 판(모델 트리 ‘갱신’ 메뉴 — BH-model-407) */
+export function useLatestOf(areas: readonly string[]): ReadonlyMap<string, number | null> {
   const api = useApi();
-  const q = useQuery({
-    queryKey: ['model-versions', area ?? ''],
-    enabled: !!area,
-    staleTime: 30_000,
-    queryFn: async () => {
-      const r = await api.call('modelVersionsList', { path: { areaId: area! } }).catch(() => null);
-      return r && r.ok ? r.data.latestConfirmed : null;
-    },
-  });
-  return q.data ?? null;
+  const qs = useQueries({ queries: areas.map((a) => latestQuery(api, a)) });
+  return new Map(areas.map((a, i) => [a, qs[i]?.data ?? null]));
 }
 
 /** 새 확정본 판(참조 판보다 새것일 때만) */
@@ -70,6 +75,11 @@ export function refSource(body: Record<string, unknown>, id: string): { name: st
 
 /** 패널 안 참조 띠(248 · 249 — 목업 panel 1225 ~ 1227) */
 export const REF_UP_BLOCKED = '참조 사본은 이 영역에서 바꿀 수 없어 갱신하지 않았습니다 — 원본 열기로 새 확정본을 확인하세요';
+/** [원본 v<m>로 갱신] · 트리 ‘갱신’ 한 동작(BH-model-249 · 407) — 편집 판정은 부르는 쪽이 먼저 */
+export function refreshRef(ref: EntityRef, latest: number | null, toast: (text: string, type: 'info') => void): void {
+  if (latest === null || (ref.ver ?? 0) >= latest) return toast(`이미 원본 v${latest ?? ref.ver ?? '?'} 확정본과 같습니다`, 'info');
+  toast(REF_UP_BLOCKED, 'info');
+}
 export function RefPanelBanner({ ctx, e }: { ctx: ModelCtx; e: EntitySnap }) {
   const areas = useAreas(ctx.system.code).data;
   const latest = useLatestConfirmed(e.ref?.area ?? null);
@@ -80,8 +90,7 @@ export function RefPanelBanner({ ctx, e }: { ctx: ModelCtx; e: EntitySnap }) {
   const canEdit = ctx.access.state === 'show';
   const refresh = () => {
     if (!ctx.actions.guard()) return;
-    if (latest === null || (ref.ver ?? 0) >= latest) return ctx.actions.toast(`이미 원본 v${latest ?? ref.ver ?? '?'} 확정본과 같습니다`, 'info');
-    ctx.actions.toast(REF_UP_BLOCKED, 'info');
+    refreshRef(ref, latest, ctx.actions.toast);
   };
   return (
     <div className={`banner${st ? ' warning' : ''} u-mb-12`} id="rp-ref">

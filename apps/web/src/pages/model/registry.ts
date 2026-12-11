@@ -67,6 +67,8 @@ export interface ModelActions {
   toastActs(text: string, type: 'success' | 'info' | 'danger', acts: Array<{ label: string; fn(): void } | null>): void;
   /** 실행 취소 + 단추 토스트(406c) */
   editedActs(text: string, acts: Array<{ label: string; fn(): void } | null>): void;
+  /** 방금 한 편집의 [실행 취소](성공이 아닌 토스트에 붙일 때 — 트리 FK 만들기) */
+  undoAct?(): { label: string; fn(): void };
   /** 캔버스 안내(#hint — 406c 관계 도구) */
   setHint(text: string): void;
   /** 우측 패널 열기(406c 게이트 A 점검) */

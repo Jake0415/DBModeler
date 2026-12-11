@@ -4,7 +4,7 @@
  * 지움은 del 표시(map.delete 금지), FK 짝 빼기는 남은 짝으로 새 맵을 넣는다. 목업 relSetKind/relSetCard/relSetOpt/relSetDel/relMap 3037 ~ 3104 · relDelete/doRelDel 3105 ~ 3141 · mnPlan 2148.
  */
 import * as Y from 'yjs';
-import { addEntity, applyFkPlan, attrExpect, attrsOf, lastOrd, newId, relationsMap, setRelationMarks, transactAtomic, type ApplyResult, type LiveItems, type RelationInput, type RelationSnap, type YMap } from '@neodb/model-doc';
+import { addEntity, applyFkPlan, attrExpect, attrsOf, lastOrd, newId, nextEntitySeq, relationsMap, setRelationMarks, transactAtomic, type ApplyResult, type LiveItems, type RelationInput, type RelationSnap, type YMap } from '@neodb/model-doc';
 import { LOCAL } from '../collabPort';
 import * as ed from '../edits';
 import { PlanFail } from '../keys';
@@ -42,7 +42,7 @@ function dropPairs(r: YMap, pred: (child: string, parent: string) => boolean) {
   r.set('fk', m);
 }
 /** 사본 안에서 계획 적용 — 어긋나면 사본을 버린다 */
-function applyIn(w: Y.Doc, rows: PlanRow[], relations: Array<RelationInput & { id: string }> = []): ApplyResult {
+export function applyIn(w: Y.Doc, rows: PlanRow[], relations: Array<RelationInput & { id: string }> = []): ApplyResult {
   if (!rows.length && !relations.length) return { ok: true, relations: [], used: [], made: [] };
   const r = applyFkPlan(w, toFkPlan(w, rows, relations));
   if (!r.ok) throw new PlanFail(r);
@@ -272,7 +272,7 @@ export function resolveMn(
 ): ApplyResult {
   return atomic(doc, (w) => {
     relY(w, mn.id).set('del', mark(by, newId()));
-    addEntity(w, { id: cross.id, name: cross.name, phys: cross.phys });
+    addEntity(w, { id: cross.id, name: cross.name, phys: cross.phys, seq: nextEntitySeq(w) });
     ed.setPositions(w, cross.view, new Map([[cross.id, { x: cross.x, y: cross.y }]]));
     applyIn(w, rows, rels);
   });

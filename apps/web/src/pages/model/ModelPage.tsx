@@ -339,6 +339,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: snapRO ?? (demo ? DEMO_RO : null) ?? st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
   const access = accessOf(state);
   const canEdit = access.state === 'show';
+  /** 되돌리기 · 다시 실행한 횟수(검증 패널의 일괄 처리 결과 목록이 따라 비워진다) */
+  const [undoSeq, setUndoSeq] = useState(0);
 
   const [tool, setToolRaw] = useState<Tool>('select');
   const [selected, setSelected] = useState<string | null>(null);
@@ -566,6 +568,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     }
     if (kind === 'undo') um.undo();
     else um.redo();
+    setUndoSeq((n) => n + 1);
     return true;
   };
   /** 실행 취소 단추가 붙은 편집 토스트 — 그 편집이 아직 마지막일 때만 되돌린다(BH-model-120) */
@@ -1256,6 +1259,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     toast: (t, type) => toast(t, type),
     toastActs: (t, type, acts) => toast(t, type, acts.filter((a): a is ToastAction => !!a)),
     editedActs: (t, acts) => edited(t, acts.filter((a): a is ToastAction => !!a)),
+    undoAct,
     setHint,
     openPanel: () => setPanel((p) => ({ ...p, open: true })),
     undo,
@@ -1274,7 +1278,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const closeConfirm = useRef<() => void>(() => {});
   const G = useModelG({
     // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
-    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
+    me, today, area, api, doc, items, layout, spread, save: gridSave, access, selected, selAttr, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, undoAct, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     // 트리 명령이 쓰는 우측 패널 — 그 자리를 가리는 작업 패널(지운 항목 · 체크포인트)은 닫는다(목업 showRP · TPG6F09-04)
@@ -1349,7 +1353,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     [narrow, selected],
   );
   // G6F02: 검증 패널 쓰기 손잡이(예외 · 정의 · PK 필수) · 항목 → 보기에 없으면 전체 보기로 · 가운데로(343) · [관계 열기](465)
-  const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited } : null;
+  const canEditArea = hasRole && !(access.state === 'dim' && (access.cause === 'scope' || access.cause === 'off')) && state.lock?.reason !== 'revoked';
+  const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited, canEditArea, undoSeq } : null;
   const confirmFocus = (eid: string, aid?: string) => {
     if (!shown.entities.some((e) => e.id === eid)) setViewId(ed.ALL_VIEW);
     select(eid);
@@ -1358,7 +1363,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   };
   // TPG6F02-09: 작업 패널(지운 항목 · 체크포인트)이 열려 있었으면 닫는다 — 그 자리에 관계 패널이 보이게(목업 1474줄 showRP)
   const confirmRel = (rid: string) => (setWork(null), setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
+  // F-817: ‘v<기준> 확정본과 비교’ 토스트 [시점 비교 열기] → 작업본 기록의 시점 탭에서 확정본 비교를 연다
+  const [openBase, setOpenBase] = useState(false);
+  const onCompareBase = () => (closeConfirm.current(), setWork('cps'), setOpenBase(true));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
   closeConfirm.current = () => {
     if (confirm.panel) confirm.open(null);
   };
@@ -1600,6 +1608,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
             reload={batchTick}
             toast={toast}
             undoAct={undoAct}
+            openBase={openBase}
+            onBaseOpened={() => setOpenBase(false)}
           />
         ) : panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
       </div>
