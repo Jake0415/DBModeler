@@ -281,9 +281,9 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **진행 중인 공통표준 신청은 하나**: 문서 key가 늘 domain `COMMON_DOC_KEY`라 있던 고유 색인이 막는다.
 - **반영은 worker가 한다**: 최종 승인 트랜잭션은 이력과 `apply_state queued`만 쓰고 문서 단계는 그대로 둔다. worker가 한 트랜잭션으로 재검사 → 사전 → `common_editions` → `dict.archive_edition(판)` → 문서 done. 실패하면 전부 되돌리고 `failed`(다시 승인 또는 반려). 그동안 문서 처리는 409 `applying`. 낡은 작업은 읽기 = `(id, rev)`, 반영 = `apply_run`으로 막는다.
 - **비교**(rules `commonDiff`): 파일에 있는 칸만 견준다. 폐기 표시 없이 빠진 항목은 `missing` — 원본이 덜 온 것일 수 있어 처음에 고르지 않는다. 폐기는 사용 중지이고 지우지 않는다. 코드값은 지금 값 + 새 값(`commonCodeValues`)이고 보완이 있으면 보완 목록 그대로. 충돌 ①②는 고를 수 없다(DB 제약까지).
-  ‘이미 충족’은 원본이 준 값(용어 = 도메인, 도메인 = 타입 · 길이, 코드 = 코드값)까지 기관 항목과 같을 때만 — 다르면 충돌 ①로 남는다. 코드값은 `codeValuesDiff`로 견준다(목록 객체 · ‘값 : 이름’ 글 모두).
+  ‘이미 충족’은 원본이 준 값(용어 = 도메인, 도메인 = 타입 · 길이, 코드 = 코드값)까지 기관 항목과 같을 때만 — 다르면 충돌 ①로 남는다. 코드값은 `codeValuesDiff`로 견준다(목록 객체 · ‘값 : 이름’ 글 모두). 코드값의 상위 값 · 유효기간은 원본이 준 칸만 견준다 — null은 ‘없음으로 바꿈’, 칸 생략은 ‘견주지 않음’(원본에 그 열이 없으면 602가 칸을 생략해 넘긴다).
 - **모델 사용 수는 저장하지 않는다**(R-28): `common_batch_rows.issues · level` · `common_batches.counts`에는 기관 사전에서 나온 충돌만 넣는다. 602는 응답(행 · level=warn 걸러 보기 · 집계 · CSV) 때 보는 사람의 열람 범위로 센 수를 rules `commonSeen(행, uses)` · `commonCountsSeen(집계, 폐기 행, uses)`에 넣는다.
-- **판 보관**: `dict.edition_items`에 앱은 넣지 못한다(읽기만). 함수 `dict.archive_edition`(소유 계정 권한)만 넣고 같은 트랜잭션에서 `common_editions.archived_n`(넣은 수)을 적는다 — 수가 맞지 않으면 55000, 지난 판도 55000. 업그레이드(0034)는 지금 공통 사전을 지금 판으로, 새 설치는 시드가 넣는다. 지금 판 = `common_editions.round`가 가장 큰 것.
+- **판 보관**: `dict.edition_items`에 앱은 넣지 못한다(읽기만). 함수 `dict.archive_edition`(소유 계정 권한)만 넣고 같은 트랜잭션에서 `common_editions.archived_n`(넣은 수)을 적는다 — 수가 맞지 않으면 55000, 지난 판도 55000. 앱은 `archived_n` · `ver`를 UPDATE할 수 없다(42501). 업그레이드(0034)는 지금 공통 사전을 지금 판으로, 새 설치는 시드가 넣는다. 지금 판 = `common_editions.round`가 가장 큰 것.
 - **복합어 경고(MD-07)**: `checkItem`의 단어 추가에 `word.compound`(경고 · 막지 않음). 모든 나누기를 보고(앞에서 가장 긴 단어만이 아니라) 1음절 조각은 빼되 뒤의 ‘명’ · ‘자’는 본다.
 - **결재 종류에 분류**: `ApprovalItem.kind` · `DictChange.kind` · `ApprovalCreate.items`에 class를 더한다 — `x-adds-to`(ApprovalItemKind · ApprovalCreateClassItem). 조각을 바로 고치면 앱 문서 대조 시험이 깨지므로 602가 앱 문서와 함께 옮긴다.
 

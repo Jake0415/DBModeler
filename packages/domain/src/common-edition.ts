@@ -61,7 +61,9 @@ export const commonEditionLabel = (e: { round: number; ver: string }): string =>
 export const commonDocTitle = (e: { round: number; ver: string }, n: number): string => `공통표준 ${commonEditionLabel(e)} 반영 — ${n}건`;
 
 /** 코드값(code의 values)만 목록 객체 — ‘값 : 이름’ 줄 글도 받는다(rules가 같은 것으로 견준다) */
-export type CommonValue = string | number | boolean | null | readonly string[] | readonly DictCodeValueIn[];
+export type CommonValue = string | number | boolean | null | readonly string[] | readonly CommonCodeValueIn[];
+/** 파일에서 읽은 코드값 — 상위 값 · 유효기간은 null = 없음으로 바꿈, 칸 생략 = 원본에 없어 견주지 않음 */
+export type CommonCodeValueIn = Omit<DictCodeValueIn, 'parentValue'> & Partial<Pick<DictCodeValueIn, 'parentValue'>>;
 export type CommonValues = Readonly<Record<string, CommonValue>>;
 /** 파일에서 읽은 항목. values = 파일에 있는 칸만(COMMON_VALUE_KEYS) — 없는 칸은 견주지 않는다 */
 export interface CommonFileItem { kind: CommonKind; name: string; abbr: string; /** 제정차수에 ‘(폐기)’ */ retired: boolean; values: CommonValues }

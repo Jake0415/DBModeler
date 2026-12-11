@@ -77,7 +77,21 @@ describe('새 설치 — 시드가 판을 보관한다', () => {
     await ed('2026.06', 10);
     expect(await err(q(`select dict.archive_edition('2026.05')`))).toBe('55000');
     expect(await q(`select dict.archive_edition('2026.06') as n`)).toEqual([{ n: 16648 }]);
-    expect(await err(q(`update dict.common_editions set archived_n = 1 where ver = '2026.06'; select dict.archive_edition('2026.06')`))).toBe('55000');
+    await x.owner.pool.query(`update dict.common_editions set archived_n = 1 where ver = '2026.06'`);
+    expect(await err(q(`select dict.archive_edition('2026.06')`))).toBe('55000');
+  });
+  it('[01] 앱은 보관한 수(archived_n) · 판 표기(ver)를 고칠 수 없고 다른 칸은 고친다 · 함수의 search_path는 pg_temp로 끝난다', async () => {
+    expect(await err(q(`update dict.common_editions set archived_n = 1 where ver = '2025.11'`))).toBe('42501');
+    expect(await err(q(`update dict.common_editions set archived_n = null where ver = '2025.11'`))).toBe('42501');
+    expect(await err(q(`update dict.common_editions set ver = '2025.12' where ver = '2025.11'`))).toBe('42501');
+    expect(
+      await err(q(`update dict.common_editions set round = round, base_date = base_date, words = words, terms = terms, entity_terms = entity_terms, domains = domains, codes = codes, source_hash = source_hash, loaded_at = loaded_at, doc_id = doc_id where ver = '2025.11'`)),
+    ).toBe('ok');
+    expect(await q(`select proconfig from pg_proc where oid = 'dict.archive_edition(text)'::regprocedure`)).toEqual([{ proconfig: ['search_path=pg_catalog, dict, pg_temp'] }]);
+  });
+  it('[03] 보관한 코드값에 유효기간이 있다', async () => {
+    const [r] = await q(`select data->'values'->0 as v from dict.edition_items where kind = 'code' and jsonb_array_length(data->'values') > 0 order by item_id limit 1`);
+    expect(r!.v).toMatchObject({ validFrom: null, validTo: null });
   });
   it('[11] 판의 문서는 있는 결재 문서여야 한다', async () => expect(await err(q(`update dict.common_editions set doc_id = 'NO' where ver = '2025.11'`))).toBe('23503 common_editions_doc_fk'));
 

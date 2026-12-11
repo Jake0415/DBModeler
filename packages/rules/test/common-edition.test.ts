@@ -79,6 +79,39 @@ describe('수정 1 — 충족 · 코드값 · 시간', () => {
     expect(r!.values.values).toEqual(r!.fields.values!.after);
     expect(at('1 : 남자\n2 : 여')).toHaveLength(1);
   });
+  it('수정 2 [03] 유효기간 — 원본이 줬을 때만 견준다(충족 · 변경 · 차수 비교)', () => {
+    const A = V('1', '남', { validFrom: '2026-01-01', validTo: null });
+    const c = (id: string, vs: unknown) => cur('code', id, '성별', { abbr: 'SEX', values: { values: vs } as never }), f = (vs: unknown) => file('code', '성별', { abbr: 'SEX', values: { values: vs } as never });
+    expect(one(c('CO', [A]), f([V('1', '남')]))).toEqual([1, 0]);
+    expect(one(c('CO', [A]), f([A]))).toEqual([1, 0]);
+    expect(one(c('CO', [V('1', '남')]), f([V('1', '남', { validTo: null })]))).toEqual([1, 0]);
+    for (const o of [{ validFrom: '2026-02-01' }, { validTo: '2027-01-01' }, { validFrom: null }]) {
+      expect(one(c('CO', [A]), f([V('1', '남', o)])), JSON.stringify(o)).toEqual([0, 1]);
+      const [r] = commonDiff([c('C1', [A])], [f([V('1', '남', o)])], []).rows;
+      expect((r!.fields.values!.after as unknown[])[0]).toEqual({ ...A, ...o });
+    }
+    expect(commonDiff([c('C1', [A])], [f([V('1', '남')])], []).rows).toEqual([]);
+    expect(commonCompare([c('C1', [A])], [c('C1', [{ ...A, validTo: '2027-01-01' }])])).toHaveLength(1);
+    expect(commonCompare([c('C1', [A])], [c('C1', [A])])).toEqual([]);
+  });
+  it('수정 2 [04] 상위 값 — null은 상위 없음으로 바꿈, 생략은 견주지 않음', () => {
+    const none = ({ parentValue: _p, ...x }: ReturnType<typeof V>) => x;
+    const A = [V('1', '가'), V('2', '나', { sort: 2, parentValue: '1' })];
+    const c = (id: string, vs: unknown) => cur('code', id, '구분', { abbr: 'SE', values: { values: vs } as never }), f = (vs: unknown) => file('code', '구분', { abbr: 'SE', values: { values: vs } as never });
+    const cleared = [V('1', '가'), V('2', '나', { sort: 2, parentValue: null })], omitted = cleared.map(none);
+    const [r] = commonDiff([c('C1', A)], [f(cleared)], []).rows;
+    expect(r!.fields.values).toEqual({ before: A, after: cleared });
+    expect(commonDiff([c('C1', A)], [f(omitted)], []).rows).toEqual([]);
+    expect(one(c('CO', A), f(cleared))).toEqual([0, 1]);
+    expect(one(c('CO', A), f(omitted))).toEqual([1, 0]);
+    expect(one(c('CO', A), f('1 : 가\n2 : 나'))).toEqual([1, 0]);
+    expect(commonCompare([c('C1', A)], [c('C1', cleared)])).toHaveLength(1);
+    expect(commonCompare([c('C1', A)], [c('C1', omitted)])).toEqual([]);
+    // 새 값은 생략하면 상위 없음
+    expect(commonDiff([c('C1', A)], [f([...omitted, none(V('3', '다', { sort: 3 }))])], []).rows[0]!.fields.values!.after).toEqual([...A, V('3', '다', { sort: 3 })]);
+    expect(commonCodeValues(A, cleared)).toEqual(cleared);
+    expect(commonCodeValues(A, omitted)).toBeNull();
+  });
   it('[04] 차수 비교 — 빠진 값 · 바뀐 이름', () => {
     const k = (values: unknown) => cur('code', 'C1', '성별', { values: { values } as never });
     expect(commonCompare([k([V('1', '남'), V('2', '여')])], [k([V('1', '남')])])).toHaveLength(1);

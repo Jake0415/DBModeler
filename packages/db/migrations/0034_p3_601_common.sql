@@ -112,7 +112,7 @@ CREATE SEQUENCE intake.common_batch_no_seq START WITH 1;--> statement-breakpoint
 -- 앱은 edition_items에 직접 넣지 못하고(권한 없음) 이 함수(소유 계정 권한)로만 넣는다. 다 넣은 수를 같은 트랜잭션에서 common_editions.archived_n에 적는다 —
 -- archived_n이 비어 있으면 아직 보관 전이고, 적힌 수와 실제 행 수가 다르거나 비어 있는데 행이 있으면(일부만 남은 판) 멈춘다(55000). 지금 판(차수가 가장 큰 판)만 보관한다.
 CREATE FUNCTION dict.archive_edition(p_ver text) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER
-  SET search_path = pg_catalog, dict AS $$
+  SET search_path = pg_catalog, dict, pg_temp AS $$
 DECLARE
   n integer;
   v_done integer;
@@ -139,7 +139,7 @@ BEGIN
     UNION ALL
     SELECT p_ver, 'code', c.id, c.name, c.abbr, c.status = 'retired',
       jsonb_build_object('domain', d.name, 'orgName', c.org_name, 'enactRound', c.enact_round, 'allowedRaw', c.allowed_raw, 'values',
-        coalesce((SELECT jsonb_agg(jsonb_build_object('value', v.value, 'meaning', v.meaning, 'sort', v.sort, 'parentValue', v.parent_value, 'status', v.status) ORDER BY v.sort, v.value) FROM dict.code_values v WHERE v.code_id = c.id), '[]'::jsonb))
+        coalesce((SELECT jsonb_agg(jsonb_build_object('value', v.value, 'meaning', v.meaning, 'sort', v.sort, 'parentValue', v.parent_value, 'status', v.status, 'validFrom', v.valid_from, 'validTo', v.valid_to) ORDER BY v.sort, v.value) FROM dict.code_values v WHERE v.code_id = c.id), '[]'::jsonb))
       FROM dict.codes c LEFT JOIN dict.domains d ON d.id = c.domain_id WHERE c.src = 'common';
   GET DIAGNOSTICS n = ROW_COUNT;
   UPDATE dict.common_editions SET archived_n = n WHERE ver = p_ver;
@@ -154,6 +154,9 @@ REVOKE ALL ON intake.common_batches, intake.common_batch_rows, dict.edition_item
 GRANT SELECT, INSERT, UPDATE ON intake.common_batches TO neodb_app;--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON intake.common_batch_rows, model.term_drafts TO neodb_app;--> statement-breakpoint
 GRANT SELECT ON dict.edition_items TO neodb_app;--> statement-breakpoint
+-- 0003이 준 표 전체 UPDATE를 거두고 열마다 다시 준다 — archived_n(함수만 쓴다) · ver(판 표기)는 뺀다
+REVOKE UPDATE ON dict.common_editions FROM neodb_app;--> statement-breakpoint
+GRANT UPDATE (round, base_date, words, terms, entity_terms, domains, codes, source_hash, loaded_at, doc_id) ON dict.common_editions TO neodb_app;--> statement-breakpoint
 GRANT SELECT ON intake.common_batches, intake.common_batch_rows, dict.edition_items TO neodb_ro;--> statement-breakpoint
 REVOKE ALL ON FUNCTION dict.archive_edition(text) FROM PUBLIC;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION dict.archive_edition(text) TO neodb_app;--> statement-breakpoint

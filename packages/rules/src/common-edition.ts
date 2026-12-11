@@ -1,6 +1,6 @@
 import {
   COMMON_CHANGE_NAME, COMMON_ISSUES, COMMON_KIND_NAME, COMMON_LIMITS, emptyCommonCounts,
-  type ApprDictSource, type CommonCounts, type CommonCurrentItem, type CommonDeny, type CommonDiffRow, type CommonFileItem, type CommonIssue, type CommonIssueCode, type CommonValue,
+  type ApprDictSource, type CommonCounts, type CommonCurrentItem, type CommonDeny, type CommonDiffRow, type CommonCodeValueIn, type CommonFileItem, type CommonIssue, type CommonIssueCode, type CommonValue,
   type DictCodeValueIn, type DictItemOp,
 } from '@neodb/domain';
 import { codeValuesDiff, codeValuesFrom, parseCodeLines } from './dict-code.js';
@@ -53,19 +53,27 @@ function pairItems(cur: readonly CommonCurrentItem[], file: readonly CommonFileI
   return { of, left: cur.filter((c) => !used.has(c)) };
 }
 
-/** 코드값 목록으로 읽기 — 목록 객체 또는 ‘값 : 이름’ · ‘값 이름’ 줄 글(base = 줄에 없는 상위 값을 이어받을 목록). 아니면 null */
-function codeList(v: CommonValue | undefined, base: readonly DictCodeValueIn[] = []): DictCodeValueIn[] | null {
+/** 코드값 목록으로 읽기 — 목록 객체 또는 ‘값 : 이름’ · ‘값 이름’ 줄 글. 원본이 상위 값을 주지 않았으면 그 칸이 없다(null = 상위 없음과 다르다). 아니면 null */
+function codeList(v: CommonValue | undefined): CommonCodeValueIn[] | null {
   if (v === undefined || v === null || v === '') return [];
+  const bare = ({ parentValue: _p, ...x }: DictCodeValueIn): CommonCodeValueIn => x;
   if (typeof v !== 'string') {
     const r = codeValuesFrom(v);
-    return r.ok ? r.values : null;
+    const raw = v as ReadonlyArray<Partial<CommonCodeValueIn>>;
+    return r.ok ? r.values.map((x, i) => (raw[i]!.parentValue === undefined ? bare(x) : x)) : null;
   }
-  const r = parseCodeLines(v, v.split('\n').every((l) => !l.trim() || /^\s*[^\s:]+\s*:/u.test(l)) ? ':' : ' ', base);
-  return r.bad.length ? null : r.values;
+  const r = parseCodeLines(v, v.split('\n').every((l) => !l.trim() || /^\s*[^\s:]+\s*:/u.test(l)) ? ':' : ' ');
+  return r.bad.length ? null : r.values.map(bare);
+}
+/** 빠진 상위 값은 견줄 목록(base)의 같은 값에서, 거기도 없으면 상위 없음 */
+function filled(vs: readonly CommonCodeValueIn[], base: readonly DictCodeValueIn[] = []): DictCodeValueIn[] {
+  const old = new Map(base.map((x) => [x.value, x]));
+  return vs.map((x) => ({ ...x, parentValue: x.parentValue === undefined ? (old.get(x.value)?.parentValue ?? null) : x.parentValue }));
 }
 /** 순서를 1부터 다시 매긴다 — 판마다 순번의 간격이 달라도 차례가 같으면 같다 */
-const ordered = (vs: readonly DictCodeValueIn[]): DictCodeValueIn[] => [...vs].sort((a, b) => a.sort - b.sort).map((x, i) => ({ ...x, sort: i + 1 }));
-const sameCodes = (a: readonly DictCodeValueIn[], b: readonly DictCodeValueIn[]): boolean => codeValuesDiff(ordered(a), ordered(b)).every((x) => x.kind === 'same');
+const ordered = <T extends { sort: number }>(vs: readonly T[]): T[] => [...vs].sort((a, b) => a.sort - b.sort).map((x, i) => ({ ...x, sort: i + 1 }));
+/** b가 준 칸만 견준다(codeValuesDiff — 유효기간, filled — 상위 값) */
+const sameCodes = (a: readonly DictCodeValueIn[], b: readonly CommonCodeValueIn[]): boolean => codeValuesDiff(ordered(a), ordered(filled(b, a))).every((x) => x.kind === 'same');
 
 /** 기관 항목과 견줄 값 — 원본이 준 칸만(용어 = 도메인 · 도메인 = 타입과 길이 · 코드 = 코드값) */
 const SAME_KEYS: Readonly<Record<CommonFileItem['kind'], readonly string[]>> = { word: [], domain: ['dataType', 'length', 'scale'], term: ['domain'], code: ['values'] };
@@ -73,16 +81,22 @@ const SAME_KEYS: Readonly<Record<CommonFileItem['kind'], readonly string[]>> = {
 function satisfier(org: readonly CommonCurrentItem[]): (f: CommonFileItem) => boolean {
   const codes = (v: CommonValue | undefined) => {
     const l = codeList(v);
-    return l ? JSON.stringify(ordered(l).map((x) => [x.value, x.meaning, x.parentValue, x.status])) : norm(v);
+    return l ? JSON.stringify(ordered(l).map((x) => [x.value, x.meaning, x.status])) : norm(v);
+  };
+  // 상위 값 · 유효기간은 원본이 줬을 때만 견주므로 열쇠에 넣지 않고, 열쇠가 같은 것끼리 sameCodes로 마저 본다
+  const full = (x: CommonFileItem, o: CommonCurrentItem): boolean => {
+    const a = codeList(o.values.values), b = codeList(x.values.values);
+    return !a || !b || sameCodes(filled(a), b);
   };
   const sig = (x: CommonFileItem, keys: readonly string[]) => JSON.stringify([x.kind, x.name, x.abbr, ...keys.map((k) => (k === 'values' ? codes(x.values[k]) : norm(x.values[k])))]);
-  const index = new Map<string, Set<string>>();
+  const index = new Map<string, Map<string, CommonCurrentItem[]>>();
   return (f) => {
     const keys = SAME_KEYS[f.kind].filter((k) => f.values[k] !== undefined);
     const id = [f.kind, ...keys].join();
-    let set = index.get(id);
-    if (!set) index.set(id, (set = new Set(org.filter((o) => o.kind === f.kind && !o.retired).map((o) => sig(o, keys)))));
-    return set.has(sig(f, keys));
+    let map = index.get(id);
+    if (!map) index.set(id, (map = group(org.filter((o) => o.kind === f.kind && !o.retired), (o) => sig(o, keys))));
+    const hits = map.get(sig(f, keys)) ?? [];
+    return keys.includes('values') ? hits.some((o) => full(f, o)) : hits.length > 0;
   };
 }
 
@@ -91,10 +105,11 @@ function changedFields(c: CommonCurrentItem, f: CommonFileItem, merge: boolean):
   const out: CommonDiffRow['fields'] = {};
   if (c.abbr !== f.abbr) out.abbr = { before: c.abbr, after: f.abbr };
   for (const [k, after] of Object.entries(f.values)) {
-    const a = f.kind === 'code' && k === 'values' ? codeList(c.values[k]) : null;
-    const b = a && codeList(after, a);
-    if (a && b) {
-      const next = merge ? commonCodeValues(a, b) : sameCodes(a, b) ? null : b;
+    const now = f.kind === 'code' && k === 'values' ? codeList(c.values[k]) : null;
+    const b = now && codeList(after);
+    if (now && b) {
+      const a = filled(now);
+      const next = merge ? commonCodeValues(a, b) : sameCodes(a, b) ? null : filled(b, a);
       if (next) out[k] = { before: a, after: next };
     } else if (norm(c.values[k]) !== norm(after)) out[k] = { before: c.values[k] ?? null, after };
   }
@@ -130,17 +145,20 @@ export function commonDiff(cur: readonly CommonCurrentItem[], file: readonly Com
   return { rows, satisfied };
 }
 
-/** 코드값 — 지금 값 + 새 판의 새 값(이름은 새 판대로, 빠진 값은 지우지 않음). 보완(supplement)이 있으면 그 목록 그대로. 바뀌는 것이 없으면 null */
-export function commonCodeValues(base: readonly DictCodeValueIn[], file: readonly DictCodeValueIn[], supplement?: readonly DictCodeValueIn[]): DictCodeValueIn[] | null {
-  const byValue = new Map(file.map((x) => [x.value, x]));
+/**
+ * 코드값 — 지금 값 + 새 판의 새 값(이름은 새 판대로, 빠진 값은 지우지 않음). 보완(supplement)이 있으면 그 목록 그대로. 바뀌는 것이 없으면 null.
+ * file의 상위 값 · 유효기간: null = 없음으로 바꿈, 칸 생략 = 지금 값을 지킨다 — 원본에 그 열이 없으면 null이 아니라 생략해서 넘긴다.
+ */
+export function commonCodeValues(base: readonly DictCodeValueIn[], file: readonly CommonCodeValueIn[], supplement?: readonly DictCodeValueIn[]): DictCodeValueIn[] | null {
+  const next = filled(file, base);
+  const byValue = new Map(next.map((x) => [x.value, x]));
   const have = new Set(base.map((x) => x.value));
   const now = ordered(base);
-  // 원본에는 상위 값이 없을 때가 많다 — 없으면 지금 상위 값을 지킨다
   const over = (x: DictCodeValueIn): DictCodeValueIn => {
     const f = byValue.get(x.value);
-    return f ? { ...x, ...f, parentValue: f.parentValue ?? x.parentValue, sort: x.sort } : x;
+    return f ? { ...x, ...f, sort: x.sort } : x;
   };
-  const merged = supplement ?? [...now.map(over), ...file.filter((x) => !have.has(x.value))];
+  const merged = supplement ?? [...now.map(over), ...next.filter((x) => !have.has(x.value))];
   const out = merged.map((x, i) => ({ ...x, sort: i + 1 }));
   return codeValuesDiff(now, out).every((x) => x.kind === 'same') ? null : out;
 }
