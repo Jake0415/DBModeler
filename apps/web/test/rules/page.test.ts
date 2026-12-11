@@ -260,9 +260,16 @@ describe('설정 충돌 · 저장 막대', () => {
     click('[data-fix="domain-name"]');
     await waitFor(() => expect($('#ex-domain-name')).toBeTruthy());
     expect(text('#row-domain-name')).toContain('충돌');
-    click('[data-nsc][value=","]');
+    // 그 규칙에서 _ 를 허용하면 충돌이 사라지고 저장할 수 있다
+    const under = $<HTMLButtonElement>('#ex-domain-name [data-sym="_"]');
+    expect([under.disabled, under.getAttribute('aria-pressed')]).toEqual([false, 'false']);
+    fireEvent.click(under);
+    expect($('#ex-domain-name [data-sym="_"]').getAttribute('aria-pressed')).toBe('true');
     expect($('#conf')).toBeNull();
-    expect($('#r-bar')).toBeNull();
+    expect(text('#row-domain-name')).not.toContain('충돌');
+    expect($('#r-save').getAttribute('aria-disabled')).not.toBe('true');
+    await toDialog();
+    await ready();
   });
   it('되돌리기 · 기본값 복원', async () => {
     await open({ server: { policies: [pol(3), pol(4, bodyWith((b) => (b.fields.word.abbr.max = 8)))] } });

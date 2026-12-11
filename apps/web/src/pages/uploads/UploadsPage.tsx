@@ -9,7 +9,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useNavigationType } from 'react-router';
 import type { ApiError } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { accessFor, canNow } from '../../session/access';
@@ -106,21 +106,31 @@ export function UploadsPage() {
 
   // L-3: 이 화면 키만 replace로 맞춘다(b=는 sel로 옮김).
   // 주소가 밖에서 바뀌면(상세의 원 묶음 · 후속 묶음 링크 — BH-uploads-031, 뒤로 가기) 덮어쓰지 않고 그 주소를 상태로 받는다
-  const synced = useRef(loc.search);
+  // 이 화면이 보냈지만 아직 주소에 나타나지 않은 값(wrote)은 밖에서 바뀐 것이 아니다 — 글자를 잇달아 넣으면 이동이 입력보다 늦게 끝난다(T-P3-044)
+  // 뒤로 · 앞으로(POP)는 늘 밖의 이동이다 — 주소가 대기 중이던 값과 같아도 그 주소를 받는다(이동이 대기 중이던 replace를 취소한다)
+  const navType = useNavigationType();
+  const seen = useRef({ key: loc.key, search: loc.search });
+  const wrote = useRef<string[]>([]);
   useEffect(() => {
-    if (loc.search !== synced.current) {
-      synced.current = loc.search;
-      const a = readAddr(loc.search);
-      setText(a.q);
-      setF(a.f);
-      setSel(a.sel);
-      return;
+    const pop = navType === 'POP' && loc.key !== seen.current.key;
+    const moved = pop || loc.search !== seen.current.search;
+    seen.current = { key: loc.key, search: loc.search };
+    if (moved) {
+      const mine = navType === 'REPLACE' ? wrote.current.indexOf(loc.search) : -1;
+      wrote.current = mine < 0 ? [] : wrote.current.slice(mine + 1);
+      if (mine < 0) {
+        const a = readAddr(loc.search);
+        setText(a.q);
+        setF(a.f);
+        setSel(a.sel);
+        return;
+      }
     }
     const next = writeAddr(loc.search, { q: text, f, sel });
-    if (next === loc.search) return;
-    synced.current = next;
+    if (next === (wrote.current.at(-1) ?? loc.search)) return;
+    wrote.current.push(next);
     void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
-  }, [text, f, sel, loc.pathname, loc.search, loc.hash, nav]);
+  }, [text, f, sel, loc.key, loc.pathname, loc.search, loc.hash, nav, navType]);
 
   const list = useInfiniteQuery<DictBatchPage, LoadError>({
     queryKey: ['dict-batches', 'list', me.id, who, visit],

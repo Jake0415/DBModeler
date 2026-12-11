@@ -3,6 +3,7 @@ import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, p
 import { dict } from './schema-dict.js';
 import { snapshots } from './schema-snapshots.js';
 import { dictBatches } from './schema-dict-batch.js';
+import { commonBatches } from './schema-common.js';
 
 /**
  * appr · outbox 스키마 + dict.item_reservations(T-P2-201, 설계 §4.2 appr 표 · §13.4 전이표 · 사전 항목 예약 · §13.5 outbox · MD-41 결재 정책).
@@ -110,8 +111,13 @@ export const documents = appr.table(
      */
     batchId: uuid('batch_id'),
     batchPart: smallint('batch_part'),
+    /** 공통표준 새 판 신청(T-P3-601 · 0034) — 있으면 출처 common(APPR_DICT_SOURCES). key는 늘 domain COMMON_DOC_KEY라 진행 중인 것이 하나뿐이다 */
+    commonBatchId: uuid('common_batch_id'),
   },
   (t) => [
+    foreignKey({ name: 'documents_common_fk', columns: [t.commonBatchId], foreignColumns: [commonBatches.id] }),
+    index('documents_common_idx').on(t.commonBatchId).where(sql`${t.commonBatchId} is not null`),
+    check('documents_common_ck', sql`(${t.commonBatchId} is not null) = (${t.key} = 'common:edition') and (${t.commonBatchId} is null or (${t.type} = 'dict' and ${t.batchId} is null))`),
     foreignKey({ name: 'documents_batch_fk', columns: [t.batchId], foreignColumns: [dictBatches.id] }),
     index('documents_batch_idx').on(t.batchId),
     check('documents_batch_ck', sql`(${t.batchId} is null) = (${t.batchPart} is null) and (${t.batchId} is null or (${t.type} = 'dict' and ${t.batchPart} >= 0))`),

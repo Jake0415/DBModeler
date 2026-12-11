@@ -137,7 +137,7 @@ export function SelfDialog(p: { stepText: string; ack?: string; busy: boolean; o
           </div>
           <div className="field">
             <label htmlFor="self-why">자기 승인 사유 *</label>
-            <textarea className="input" id="self-why" rows={3} ref={ref} value={why} onChange={(e) => setWhy(e.target.value)} />
+            <textarea className="input" id="self-why" rows={3} aria-invalid={!!reasonError(why)} ref={ref} value={why} onChange={(e) => setWhy(e.target.value)} />
           </div>
           {p.ack && <AckBox id="self-ack" text={p.ack} on={acked} set={setAcked} />}
         </>
@@ -156,7 +156,7 @@ export function RejectDialog(p: { docId: string; prefill?: string; busy: boolean
           <label htmlFor="rej-why">
             반려 의견 * <span className="faint">신청자에게 앱 알림으로 전달됩니다</span>
           </label>
-          <textarea className="input" id="rej-why" rows={3} placeholder="보완할 내용을 적어 주세요" ref={ref} value={why} onChange={(e) => setWhy(e.target.value)} />
+          <textarea className="input" id="rej-why" rows={3} placeholder="보완할 내용을 적어 주세요" aria-invalid={!!reasonError(why)} ref={ref} value={why} onChange={(e) => setWhy(e.target.value)} />
         </div>
       )}
     </ApprModal>
@@ -173,7 +173,7 @@ export function WithdrawDialog(p: { docId: string; busy: boolean; onOk: (why: st
           <div className="caption muted u-mb-8">회수하면 결재가 취소되고, 모델 확정이면 업무 영역 잠금이 풀려 다시 편집할 수 있습니다.</div>
           <div className="field">
             <label htmlFor="wd-why">회수 사유 *</label>
-            <textarea className="input" id="wd-why" rows={2} ref={ref} value={why} onChange={(e) => setWhy(e.target.value)} />
+            <textarea className="input" id="wd-why" rows={2} aria-invalid={!!reasonError(why)} ref={ref} value={why} onChange={(e) => setWhy(e.target.value)} />
           </div>
         </>
       )}

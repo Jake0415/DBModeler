@@ -12,9 +12,11 @@ import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { ApiClient, Area, Me, System, UserItem } from '@neodb/api-client';
+import type { ApiError } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
+import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { DropMenu } from '../../shell/DropMenu';
@@ -67,12 +69,13 @@ const safeDecode = (v: string): string | null => {
 /**
  * 다른 탭에서 사용자가 바뀌었나(같은 세션 쿠키 — 목업 liveRoleChanged app.js 1424) — 실행 직전 나를 다시 묻는다.
  * same = 같은 사용자, other = 바뀜(지금 사용자), unknown = 확인 실패 — 확인 실패를 같은 사용자로 보지 않는다(TPG6F07-01: 쓰기를 보내지 않고 다시 누르게)
+ * session = 로그인이 끝남(401 · 비밀번호 변경 전용 세션) — 다시 눌러도 같으니 로그인 화면으로 보낸다(F-857)
  */
-type UserCheck = { kind: 'same' } | { kind: 'other'; now: Me } | { kind: 'unknown' };
+type UserCheck = { kind: 'same' } | { kind: 'other'; now: Me } | { kind: 'unknown' } | { kind: 'session'; status: number; error: ApiError };
 async function checkUser(api: ApiClient, me: Pick<Me, 'id'>): Promise<UserCheck> {
   try {
     const r = await api.call('authGetMe', {});
-    if (!r.ok) return { kind: 'unknown' };
+    if (!r.ok) return r.status === 401 || isPwChangeOnly(r.status, r.error) ? { kind: 'session', status: r.status, error: r.error } : { kind: 'unknown' };
     return r.data.id !== me.id ? { kind: 'other', now: r.data } : { kind: 'same' };
   } catch {
     return { kind: 'unknown' };
@@ -191,7 +194,8 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
     if (!alive.current) return; // 확인 중 취소 · 닫힘 — 결과를 버린다
     if (who.kind !== 'same') {
       hold(false);
-      if (who.kind === 'other') toast(staleUserText(who.now), 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      if (who.kind === 'session') onFail(who, who);
+      else if (who.kind === 'other') toast(staleUserText(who.now), 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
       else toast(USER_UNKNOWN, 'danger');
       return;
     }
@@ -340,7 +344,8 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
     if (!alive.current) return;
     if (who.kind !== 'same') {
       setBusy(false);
-      toast(who.kind === 'other' ? ROLE_CHANGED : USER_UNKNOWN, 'danger');
+      if (who.kind === 'session') onFail(who, who);
+      else toast(who.kind === 'other' ? ROLE_CHANGED : USER_UNKNOWN, 'danger');
       return;
     }
     const r = await api.call('areasUpdateInfo', { path: { areaId: area.id }, body: patch, headers: { 'If-Match': String(base.rev) } });
@@ -490,6 +495,7 @@ function SystemHome({ system }: { system: System }) {
   const q = useAreas(system.code);
   const [dlg, setDlg] = useState<{ kind: 'new' } | { kind: 'edit'; id: string } | null>(null);
   useDocTitle(sysDocTitle(system.name));
+  const onFail = useFailHandler();
   const add = addAreaAccess(me, system, today);
   const actor = meToActor(me);
   const ctx = rulesCtxFor(actor, today);
@@ -550,7 +556,9 @@ function SystemHome({ system }: { system: System }) {
   /** 영역 항목 실행 — 다른 탭에서 사용자가 바뀌었으면 열지 않고 이유 토스트 · ⋯로 초점(BH-system-026 · 목업 areaActWhy 288) */
   const startEdit = async (id: string) => {
     // 열 때는 바뀜만 막는다 — 확인 실패면 열고, 저장 직전에 다시 확인(TPG6F07-01)
-    if ((await checkUser(api, me)).kind === 'other') {
+    const who = await checkUser(api, me);
+    if (who.kind === 'session') return void onFail(who, who);
+    if (who.kind === 'other') {
       toast(ROLE_CHANGED, 'info');
       document.querySelector<HTMLElement>(`#area-${CSS.escape(id)} [data-menu-btn]`)?.focus();
       return;

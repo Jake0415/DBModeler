@@ -532,7 +532,7 @@ describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => 
     const s = server(meOf('tmod'), {
       list: () => ({ status: 200, body: { items: [held()], nextCursor: null } }),
       get: (id) => (id === ID7 ? { status: 200, body: { batch: held(), headerMap: null, stale: null } } : { status: 200, body: { batch: nb, headerMap: null, stale: null } }),
-      revalidate: () => ({ status: 202, body: nb }),
+      revalidate: () => ({ status: 202, body: { ...nb, holdResult: { ready: 2, waiting: 1 } } }),
     });
     renderApp('/uploads?sel=' + ID7, s.responder);
     await waitFor(() => expect(panel().textContent).toContain('보류 3행 — 앞선 신청이 끝나면 다시 검증해 새 업로드 묶음으로 이어서 신청합니다.'));
@@ -541,7 +541,7 @@ describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => 
     expect(s.posts[0]!.body).toEqual({ holds: true });
     expect(s.posts[0]!.headers.get('if-match')).toBe('3');
     expect(s.posts[0]!.headers.get('idempotency-key')).toBeTruthy();
-    await waitFor(() => expect(toastText()).toContain('보류 3행 다시 검증 — 새 묶음 UP-2026-0011에서 이어서 신청하세요'));
+    await waitFor(() => expect(toastText()).toContain('보류 3행 다시 검증 — 신청 가능 2 · 아직 대기 1. 새 묶음 UP-2026-0011에서 이어서 신청하세요'));
     await waitFor(() => expect(location()).toBe('/uploads?sel=nb-id'));
     fireEvent.click(screen.getByRole('button', { name: '이어서 작업' }));
     await waitFor(() => expect(location()).toBe('/excel-import?resume=nb-id'));

@@ -9,6 +9,7 @@ import { createContext, useContext, useEffect, useId, useState, type ReactNode }
 import { useQuery } from '@tanstack/react-query';
 import { useApi, useMeData } from '../context';
 import { BUILD_INFO, ORG_NAME } from '../lib/buildInfo';
+import { usePublication } from '../pages/dictionary/publication';
 import { Dialog } from './Dialog';
 import { GlobalSearch } from './GlobalSearch';
 import { Icon, Mark } from './icons';
@@ -122,7 +123,7 @@ export function KeysDialog({ onClose, back }: { onClose: () => void; back?: () =
   );
 }
 
-/** 사전 기준 — 지금 쓰는 공통표준 판(제정 차수 · 판). 기관 사전 제정 차수는 공표 기록 계약(P3 공표)이 생기면 붙인다 — 지금 계약에 없음 */
+/** 사전 기준 — 지금 쓰는 공통표준 판(제정 차수 · 판) */
 function useCommonEdition(): string {
   const api = useApi();
   const q = useQuery({
@@ -145,6 +146,7 @@ export function AboutDialog({ onClose, back }: { onClose: () => void; back?: () 
   const me = useMeData();
   const toast = useToast();
   const common = useCommonEdition();
+  const pub = usePublication().data;
   const b = BUILD_INFO;
   // 열면 이 버전을 본 것으로 기록 — 새 기능 점 · 배지가 사라진다(목업 openAbout)
   useEffect(() => saveSeenVersion(me.id, b.version), [me.id, b.version]);
@@ -178,7 +180,7 @@ export function AboutDialog({ onClose, back }: { onClose: () => void; back?: () 
         <dt>배포 환경</dt>
         <dd>{b.env}</dd>
         <dt>사전 기준</dt>
-        <dd>공통표준 {common}</dd>
+        <dd>{`공통표준 ${common}${pub ? ` · 기관 사전 제정 ${pub.round}차` : ''}`}</dd>
         <dt>기관</dt>
         <dd>{ORG_NAME}</dd>
       </dl>

@@ -13,6 +13,7 @@ import type { ApprovalDetail, ApprovalItem, Me } from '@neodb/api-client';
 import { apprActLabel } from '@neodb/domain';
 import { BASKET_KIND_NAME, type BasketKind } from '../dictionary/request/basket';
 import { useGroupName } from '../domain-groups/useDomainGroups';
+import { useCurSystemEdit } from '../system/curSystem';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import {
@@ -500,7 +501,22 @@ function Items(p: ItemsProps) {
           </div>
         )}
       </div>
+      <ItemCount text={`${rows.length}건`} />
     </>
+  );
+}
+
+/** 거른 항목 건수를 화면 낭독기에(BH-_shell-073 — 목업 408줄 liveCount) — 숨은 status 칸, 바뀐 뒤 500ms에 한 번 */
+function ItemCount({ text }: { text: string }) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setSaid(text), 500);
+    return () => clearTimeout(t);
+  }, [text]);
+  return (
+    <div className="sr-only" id="itf-live" role="status">
+      {said}
+    </div>
   );
 }
 
@@ -670,11 +686,12 @@ function HistTable({ rows }: { rows: ApprovalDetail['history'] }) {
 /**
  * 문서의 업무 영역을 지금 편집할 수 있나(목업 679줄 can('model.edit', { area })) — 영역의 시스템을 읽어 canUser로 판정한다.
  * 영역을 읽지 못하면(범위 밖 403 · 없음 · 통신) false — 띠의 동작을 보이지 않는다(TPG6F05-10).
+ * anyStep = 끝나지 않은 문서도(새 신청 띠의 다음 단계 — BH-approvals-162). 기본은 완료 문서만
  */
 export const AREA_FRESH_MS = 5 * 60_000;
-function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string): boolean {
+export function useAreaEdit(d: ApprovalDetail | null | undefined, me: Me, today: string, anyStep = false): boolean {
   const api = useApi();
-  const areaId = d && d.type === 'dict' && d.step === 'done' && d.area && d.req === me.id && canNow(me, 'model.edit', today) ? d.area : null;
+  const areaId = d && d.type === 'dict' && (anyStep || d.step === 'done') && d.area && d.req === me.id && canNow(me, 'model.edit', today) ? d.area : null;
   const q = useQuery({
     queryKey: ['approvals', 'area', me.id, areaId ?? ''],
     enabled: !!areaId,
@@ -742,6 +759,8 @@ export function DocPanel(p: DocPanelProps) {
   const live = useRef(p);
   live.current = p;
   const areaEdit = useAreaEdit(p.doc, p.me, p.today);
+  const batchDone = p.doc?.type === 'dict' && p.doc.step === 'done' && p.doc.req === p.me.id && !!batchOf(p.doc);
+  const sysEdit = useCurSystemEdit(p.me, p.today, batchDone);
   const d = p.doc;
   if (d === null) return <DeadEnd id={p.id} hq={p.hq} onClose={p.onClose} onFind={p.onFind} onBox={p.onBox} />;
   if (!d) {
@@ -895,8 +914,8 @@ export function DocPanel(p: DocPanelProps) {
             </Link>
           </div>
         )}
-        {d.type === 'dict' && d.step === 'done' && d.req === p.me.id && batchOf(d) && canNow(p.me, 'model.edit', p.today) && (
-          // 엑셀 일괄 문서가 끝남 — 모델을 고칠 수 있는 신청자에게 다음 할 일(목업 nextStepHtml 678 ~ 680줄 · 724줄)
+        {batchDone && sysEdit && (
+          // 엑셀 일괄 문서가 끝남 — 지금 보는 시스템의 모델을 고칠 수 있는 신청자에게 다음 할 일(목업 nextStepHtml 678 ~ 680줄 · 724줄)
           <div className="banner success u-mb-12" id="batch-next">
             <Icon name="check" />
             <div className="grow">사전이 준비됐습니다 — 이제 모델을 가져오세요.</div>

@@ -55,7 +55,7 @@ describe('intake 스키마(0008)', () => {
     const { rows } = await owner.pool.query<{ t: string; o: string }>(
       `select n.nspname || '.' || c.relname as t, pg_get_userbyid(c.relowner) as o from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where n.nspname = 'intake' and c.relkind = 'r' order by 1`);
-    expect(rows.map((x) => x.t)).toEqual(['intake.batch_issues', 'intake.batches', 'intake.dict_baseline_items', 'intake.dict_baselines', 'intake.dict_batch_holds', 'intake.dict_batch_rows', 'intake.dict_batches', 'intake.model_drafts']);
+    expect(rows.map((x) => x.t)).toEqual(['intake.batch_issues', 'intake.batches', 'intake.common_batch_rows', 'intake.common_batches', 'intake.dict_baseline_items', 'intake.dict_baselines', 'intake.dict_batch_holds', 'intake.dict_batch_rows', 'intake.dict_batches', 'intake.model_drafts']);
     expect(new Set(rows.map((x) => x.o))).toEqual(new Set(['neodb_owner']));
     const journal = JSON.parse(readFileSync(`${migrations}/meta/_journal.json`, 'utf8')) as { entries: Array<{ tag: string }> };
     expect(journal.entries.map((e) => e.tag)).toContain('0008_intake'); // 0009 이후(T-P2-601 스냅샷 · 산출물)가 더해져도 0008은 있다
