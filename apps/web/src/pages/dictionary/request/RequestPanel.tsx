@@ -30,6 +30,7 @@ import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBod
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
+import { DEL_BLOCK, useDelStates, type DelState } from './delState';
 import type { RedoBanner } from './redo';
 import { pendingDoc } from './sel';
 import { domainName, domainPhys, domainRow, domGuess, DOMAIN_TYPES, entityRow, groupsOf, termRow, TERM_DOMAINS, typeLabel, typeSpec, wordRow, type FormResult } from './forms';
@@ -636,7 +637,9 @@ function PanelBody(props: PanelProps) {
   }, [rowsSig]);
 
   // 신청
-  const block = basketBlock(rows) ?? candLinkBlock(rows, !!props.canLink) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
+  const dels = useDelStates(rows);
+  const delWhy = [...dels.values()].some((x) => x.block) ? DEL_BLOCK : null;
+  const block = basketBlock(rows) ?? delWhy ?? candLinkBlock(rows, !!props.canLink) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
   const submitting = useRef(false);
   const submit = async () => {
     // 잠금(TP2204-02) — 검사 · 신청을 기다리는 동안 두 번째 누름은 무시한다(버튼도 비활성)
@@ -1452,7 +1455,7 @@ function PanelBody(props: PanelProps) {
           </thead>
           <tbody id="q-body">
             {rows.length ? (
-              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} flash={flash === r.key} problems={probs[r.key] ?? []} onDel={() => upd((cur) => ({ ...removeRow(cur, r.key), items: cur.items.filter((x) => x.key !== r.key && (!r.id || x.auto !== r.id)) }))} onEdit={() => void editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
+              rows.map((r) => <QueueRow key={r.key} r={r} del={dels.get(r.key)} mark={marks[r.key]} flash={flash === r.key} problems={probs[r.key] ?? []} onDel={() => upd((cur) => ({ ...removeRow(cur, r.key), items: cur.items.filter((x) => x.key !== r.key && (!r.id || x.auto !== r.id)) }))} onEdit={() => void editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
             ) : (
               <tr className="er">
                 <td colSpan={3} className="caption muted u-tc u-p-16">
@@ -1641,7 +1644,7 @@ export function ReadOnlyBasket(props: { uid: string; onClose: () => void }) {
   );
 }
 
-function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: BasketRow; mark?: string; flash?: boolean; problems: CheckProblem[]; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
+function QueueRow({ r, del, mark, flash, problems, onDel, onEdit, onWhy }: { r: BasketRow; del?: DelState | undefined; mark?: string; flash?: boolean; problems: CheckProblem[]; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
   const bad = blocking(problems);
   const ws = warnings(problems);
   const auto = r.op === 'change' && !!r.auto;
@@ -1651,13 +1654,17 @@ function QueueRow({ r, mark, flash, problems, onDel, onEdit, onWhy }: { r: Baske
   let st: ReactNode;
   if (r.op === 'retire' || r.op === 'delete') {
     sub = <input className="input u-mt-4" data-why={r.key} aria-label={`${r.name} ${OP_LABEL[r.op]} 사유`} placeholder={`${OP_LABEL[r.op]} 사유 *`} value={r.why ?? ''} onChange={(e) => onWhy(e.target.value)} />;
-    const dw = delWarn(r);
-    st = dw ? (
+    const dw = del?.warn ?? delWarn(r);
+    st = del?.block ? (
+      <span className="badge b-danger" title={del.block}>
+        삭제 불가
+      </span>
+    ) : dw ? (
       <span className="badge b-warning" title={`모델 사용처 ${r.use}곳 — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로`}>
         {dw}
       </span>
     ) : (
-      <span className="caption muted">사유 필수</span>
+      <span className="caption muted">{r.use === undefined ? '사유 필수' : `사용처 ${r.use}곳`}</span>
     );
   } else if (r.op === 'change') {
     sub = ks.length ? (

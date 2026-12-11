@@ -7,6 +7,15 @@ import type { ReactNode } from 'react';
 const LU = {
   down: <path d="m6 9 6 6 6-6" />,
   up: <path d="m18 15-6-6-6 6" />,
+  // 재진단(목업 app.js 2667줄)
+  refresh: (
+    <>
+      <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+      <path d="M21 3v5h-5" />
+      <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+      <path d="M8 16H3v5" />
+    </>
+  ),
   // 목록 도구줄 [필터] · [저장한 검색] (목업 app.js 2585 · 2613줄)
   filter: <path d="M22 3H2l8 9.46V19l4 2v-8.54z" />,
   // 최근 연 엔터티(목업 app.js 2640줄)

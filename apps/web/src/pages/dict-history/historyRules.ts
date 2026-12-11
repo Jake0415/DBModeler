@@ -5,7 +5,7 @@
  * - 화면은 거르지 않는다(검색 정규화 · 종류 · 기간 모두 서버) — q는 앞뒤 공백만 뗀다
  * - F-367: 사전 상세 history 항목과 목록 DictChange를 한 보기 모델(ChangeView)로 — 행 그리기는 하나
  */
-import type { DictChange, DictChangePage, DictHistoryEntry, DictionaryListChangesData, DictKind } from '@neodb/api-client';
+import type { DictChange, DictChangePage, DictChangePublishRow, DictHistoryEntry, DictionaryListChangesData, DictKind } from '@neodb/api-client';
 import { DICT_CHANGE_LIMIT_DEFAULT, DICT_CHANGE_PERIOD_NAME, DICT_KIND_NAME, SEARCH_OFFSET_MAX, type DictChangeField, type DictChangePeriod } from '@neodb/domain';
 import { dictChangeFields } from '@neodb/rules';
 import { fmtAt } from '../audit/rows';
@@ -87,13 +87,39 @@ export function emptyKind(p: Pick<DictChangePage, 'total'>, f: HistoryFilters): 
   return f.per === 'all' ? 'first' : 'period';
 }
 
-/** 다음 쪽 — 받은 쪽 수 + 1, 받은 행 ≥ total이거나 빈 쪽이면 끝. 다음 쪽이 1만 건 상한을 넘으면 요청하지 않고 capped */
-export function nextPageOf(pages: ReadonlyArray<Pick<DictChangePage, 'items' | 'total'>>, limit = PAGE_LIMIT): { next: number | undefined; capped: boolean } {
+/** 강조할 공표 차수 — ?pub=<차수> 또는 #pub-<차수>(감사 로그 등에서, BH-dict-history-021). 없거나 1 이상 정수가 아니면 0 */
+export function pubOf(search: string, hash: string): number {
+  const v = new URLSearchParams(search).get('pub') ?? /^#pub-(\d+)$/.exec(hash)?.[1] ?? '';
+  const n = /^\d{1,10}$/.test(v) ? Number(v) : 0;
+  return n <= 2147483647 ? n : 0;
+}
+
+/** 화면 행 — 변경 또는 공표 */
+export type PageRow = { change: DictChange; pub?: undefined } | { pub: DictChangePublishRow; change?: undefined };
+/** 한 쪽의 변경(items)과 공표 행(publishRows — pos 자리)을 시각 순 한 줄로 합친다 */
+export function mergeRows(p: Pick<DictChangePage, 'items' | 'publishRows'>): PageRow[] {
+  const pubs = new Map((p.publishRows ?? []).map((r) => [r.pos, r]));
+  const rest = [...p.items];
+  const out: PageRow[] = [];
+  const n = p.items.length + pubs.size;
+  for (let i = 0; i < n; i++) {
+    const pub = pubs.get(i);
+    const change = pub ? undefined : rest.shift();
+    if (pub) out.push({ pub });
+    else if (change) out.push({ change });
+  }
+  return out;
+}
+
+/** 다음 쪽 — 첫 쪽(page — 공표 행으로 열면 가운데 쪽일 수 있다) + 받은 쪽 수, 받은 행(공표 행 포함) ≥ total이거나 빈 쪽이면 끝. 다음 쪽이 1만 건 상한을 넘으면 요청하지 않고 capped */
+export function nextPageOf(pages: ReadonlyArray<Pick<DictChangePage, 'items' | 'total' | 'publishRows' | 'page'>>, limit = PAGE_LIMIT): { next: number | undefined; capped: boolean } {
   const lastPage = pages[pages.length - 1];
   if (!lastPage) return { next: 1, capped: false };
-  const got = pages.reduce((n, p) => n + p.items.length, 0);
-  if (got >= lastPage.total || lastPage.items.length === 0) return { next: undefined, capped: false };
-  const next = pages.length + 1;
+  const before = (pages[0]?.page ?? 1) - 1;
+  const count = (p: (typeof pages)[number]) => p.items.length + (p.publishRows?.length ?? 0);
+  const got = before * limit + pages.reduce((n, p) => n + count(p), 0);
+  if (got >= lastPage.total || count(lastPage) === 0) return { next: undefined, capped: false };
+  const next = before + pages.length + 1;
   if ((next - 1) * limit + limit > SEARCH_OFFSET_MAX) return { next: undefined, capped: true };
   return { next, capped: false };
 }

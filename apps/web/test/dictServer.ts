@@ -174,6 +174,14 @@ export function fakeDict(auth: { responder: Responder; me?: Me | null }, items: 
         };
         return { status: 200, body: page };
       }
+      // 연관(dictionaryGetRelated) — 상세 relations로 만든다(재검토 사유 없음)
+      const rm = /^\/api\/v1\/dictionary\/([^/]+)\/([^/]+)\/related$/.exec(path);
+      const rd = rm && f.details[`${rm[1]}/${decodeURIComponent(rm[2]!)}`];
+      if (rd) {
+        const R = rd.relations;
+        const rows = [...R.words.items.map((x) => ['구성 단어', x] as const), ...R.terms.items.map((x) => ['이 항목을 쓰는 용어', x] as const), ...(R.domain ? [['도메인', R.domain] as const] : [])];
+        return { status: 200, body: { items: rows.map(([relation, x]) => ({ relation, id: x.id, kind: x.kind, name: x.name, abbr: x.abbr, why: null })), total: rows.length, bad: 0, domainCandidates: [], at: '2026-12-01T00:00:00.000Z' } };
+      }
       const m = /^\/api\/v1\/dictionary\/([^/]+)\/([^/]+)$/.exec(path);
       if (m) {
         const key = `${m[1]}/${decodeURIComponent(m[2]!)}`;

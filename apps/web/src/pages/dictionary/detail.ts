@@ -1,8 +1,8 @@
 /**
  * 사전 항목 상세(PN-11) 칸 — 목업 dictionary.html 374줄 ~(detail): 기본 칸(kv) · 연관(related) · 코드값 표.
- * 값은 dictionaryGetItem 응답 그대로 글자로만 그린다. 연관의 ‘재검토 사유’는 계약에 없어 그리지 않는다.
+ * 값은 dictionaryGetItem 응답 그대로 글자로만 그린다. 연관 탭의 행은 dictionaryGetRelated(Related.tsx)가 그린다.
  */
-import type { DictItemDetail, DictItemRef } from '@neodb/api-client';
+import type { DictItemDetail } from '@neodb/api-client';
 
 const dash = (s: string | null | undefined) => (s && s.trim() ? s : '—');
 
@@ -39,19 +39,7 @@ export function kvRows(d: DictItemDetail): Array<{ k: string; v: string; mono: b
   return rows;
 }
 
-/** 연관 행 — 목업 related: 단어 → 이 단어를 쓰는 용어 · 도메인 → 이 도메인의 용어 · 코드 → 같은 도메인의 코드 용어 · 용어 → 구성 단어 · 도메인 */
-export function relationRows(d: DictItemDetail): Array<{ rel: string; ref: DictItemRef }> {
-  const r = d.relations;
-  const termRel = d.kind === 'word' ? '이 단어를 쓰는 용어' : d.kind === 'domain' ? '이 도메인의 용어' : d.kind === 'code' ? '같은 도메인의 코드 용어' : '관련 용어';
-  const out: Array<{ rel: string; ref: DictItemRef }> = [];
-  for (const ref of r.words.items) out.push({ rel: '구성 단어', ref });
-  for (const ref of r.terms.items) out.push({ rel: termRel, ref });
-  if (r.domain) out.push({ rel: '도메인', ref: r.domain });
-  for (const ref of r.codes.items) out.push({ rel: '코드', ref });
-  return out;
-}
-
-/** 연관 탭 건수 — 목록마다 서버 총건수(50건까지만 싣는다) + 도메인 */
+/** 연관 탭 건수 — 탭을 열기 전(dictionaryGetRelated 전)의 값: 목록마다 서버 총건수 + 도메인 */
 export const relationTotal = (d: DictItemDetail): number => d.relations.words.total + d.relations.terms.total + d.relations.codes.total + (d.relations.domain ? 1 : 0);
 
 /** 코드값 표 — 값 · 이름 · 순서 · 상태(코드값의 사용 · 미사용은 값 자체의 상태 — BH-dictionary-214) */
