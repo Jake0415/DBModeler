@@ -68,6 +68,56 @@ describe('[TPG6F34-07] 동시 요청 상한', () => {
     expect(ran).toEqual(['a', 'c']); // 취소된 b는 시작하지 않았다
   });
 
+  // T-P3-115: 취소된 대기를 하나씩 되부르면(재귀) 대기열 길이만큼 호출 스택이 깊어져 RangeError로 멈춘다
+  it('[T-P3-115] makeLimit — 줄을 선 1만 건이 한꺼번에 취소돼도 모두 AbortError로 끝나고, 뒤에 남은 일이 이어서 시작한다', async () => {
+    const COUNT = 10_000;
+    const limit = makeLimit(1);
+    let release: () => void = () => {};
+    const first = limit(() => new Promise<string>((r) => (release = () => r('a'))));
+    const ac = new AbortController();
+    let started = 0;
+    const names: Record<string, number> = {};
+    for (let i = 0; i < COUNT; i++) {
+      limit(async () => void started++, ac.signal).catch((e: unknown) => {
+        const n = (e as Error).name;
+        names[n] = (names[n] ?? 0) + 1;
+      });
+    }
+    const ran: string[] = [];
+    void limit(async () => ran.push('b'));
+    void limit(async () => ran.push('c'));
+    const thrown: unknown[] = [];
+    const onThrown = (e: unknown) => thrown.push(e);
+    process.on('unhandledRejection', onThrown);
+    try {
+      ac.abort();
+      release();
+      expect(await first).toBe('a');
+      await tick(50);
+    } finally {
+      process.off('unhandledRejection', onThrown);
+    }
+    expect(thrown).toEqual([]);
+    expect(names).toEqual({ AbortError: COUNT });
+    expect(started).toBe(0);
+    expect(ran).toEqual(['b', 'c']);
+  });
+
+  it('[T-P3-115] makeLimit — 일이 동기로 던져도 그 일만 실패하고 자리가 새지 않아 뒤 일이 이어서 시작한다', async () => {
+    const limit = makeLimit(1);
+    const boom = (m: string) => () => {
+      throw new Error(m);
+    };
+    const msg = (e: unknown) => (e as Error).message;
+    const out: string[] = [];
+    const put = (v: string) => out.push(v);
+    void limit<string>(boom('x')).then(put, (e: unknown) => put(msg(e))); // 바로 시작
+    void limit<string>(boom('y')).then(put, (e: unknown) => put(msg(e))); // 줄을 섰다가 시작
+    void limit(async () => 'z').then(put, (e: unknown) => put(msg(e)));
+    await tick(50);
+    expect(out).toEqual(['x', 'y', 'z']);
+  });
+
   it('[BH-dictionary-076] 머리 체크로 단어 40건을 고르면 상세 요청은 동시 6건 이하로 나가고 모두 받는다', async () => {
     const words = Array.from({ length: 40 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
     const d = fakeDict(fakeAuth(meOf('tmod')), words, []);
