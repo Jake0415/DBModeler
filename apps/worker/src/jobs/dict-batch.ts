@@ -152,6 +152,12 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
   const kind = b.kind as DictBatchKindR;
   const spec = DICT_BATCH_HEADER_SPECS[kind];
   const t0 = now();
+  /** 검증 중 취소 확인(T-P3-117) — 묶음이 더는 reading이 아니면 멈춘다. 판정 트랜잭션 안이면 넣은 행이 모두 되돌려진다 */
+  const stillReading = async (q: Db | DbTx): Promise<void> => {
+    const [x] = (await q.execute(sql`select status from intake.dict_batches where id = ${batchId}`)).rows as Array<{ status: string }>;
+    if (x?.status !== 'reading') throw new NotReading();
+  };
+  let checkedAt = t0;
   try {
     const carried = b.parentId != null;
     const file = keyPath(deps.filesDir, b.fileKey);
@@ -166,7 +172,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     if (carried) {
       const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
       total = ids.length;
-      for (const x of ids) if (x.item_id) dup.add(x.item_id, x.n, x.r);
+      if (kind !== 'code') for (const x of ids) if (x.item_id) dup.add(x.item_id, x.n, x.r);
       const [m] = (await db.execute(sql`select count(*)::int as c from intake.dict_batch_rows where batch_id = ${batchId} and st = 'missing'`)).rows as Array<{ c: number }>;
       keptMissing = m?.c ?? 0;
     } else {
@@ -187,7 +193,11 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         total += 1;
         const picked = pickRow(r.cells, map);
         const h = trustedHidden(picked, deps.sigKey);
-        if (h.itemId) { dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
+        // 코드값 행의 항목 ID는 코드 그룹 ID — 한 그룹의 행이 모두 같으므로 겹침(X-DUPID)으로 모으지 않는다(T-P3-117). 같은 값은 CV-DUP가 잡는다
+        if (h.itemId) { if (kind !== 'code') dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
+        if (now() - checkedAt < 1000) return;
+        checkedAt = now();
+        return stillReading(db);
       });
       if (!map) throw new BatchFail('HEADER_MISSING', fill(IMPORT_ISSUE_CODES.HEADER_MISSING.msg, { label: (spec.labels as Record<string, string>)[spec.required[0]!] ?? '' }));
       hm = map as HeaderMap;
@@ -195,6 +205,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         throw new BatchFail('FILE_TOO_MANY_ROWS', fill(IMPORT_ISSUE_CODES.FILE_TOO_MANY_ROWS.msg, { rows: total.toLocaleString('en-US'), size: `${(Number(b.fileBytes) / MB).toFixed(1)}MB` }));
       }
     }
+    await stillReading(db);
     const readMs = now() - t0;
 
     // ② 기준본(TP3102-02) · 문맥(한 스냅샷 — TP3102-04) · 이어 받을 사용자 입력
@@ -239,6 +250,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         const out = buf;
         buf = [];
         await insertRows(tx, out);
+        await stillReading(tx);
         const pct = total ? Math.floor((n / total) * 100) : 100;
         if (force || (pct - lastPct >= every.pct && now() - lastAt >= every.ms)) {
           lastPct = pct; lastAt = now(); writes += 1;
@@ -322,6 +334,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     deps.log?.info('사전 엑셀 일괄 검증', { batchId, kind, rows: total, missing: counts.missing, holds: holds.length, readMs, totalMs: now() - t0, progressWrites: writes });
     return done ? 'ready' : 'skipped';
   } catch (e) {
+    if (e instanceof NotReading) return 'skipped';
     if (e instanceof BatchFail) {
       deps.log?.warn('사전 엑셀 일괄 — 파일 오류', { batchId, code: e.code });
       return (await markFailed(db, batchId, e)) ? 'failed' : 'skipped';

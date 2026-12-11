@@ -491,6 +491,25 @@ export function ExcelImportPage() {
     );
     if (res?.b.status === 'failed') failed(res.b, res.h);
   };
+  /**
+   * ③ 머리글을 받은 뒤에도 읽기가 끝날 때까지 지켜본다(T-P3-117) — 행 수 상한 · 파일 오류는 머리글 저장 뒤에 드러나므로 [검증 시작]을 누르지 않아도 바로 알린다.
+   * 단계를 옮기거나 다른 폴링이 시작되면 그쪽이 이어받는다(pollGen).
+   */
+  const watching = cur === 3 && !busy && !!hm && batch?.status === 'reading' ? batch.id : null;
+  useEffect(() => {
+    if (!watching) return;
+    // 머리글 조회가 방금 끝났으니 다음 조회는 한 간격 뒤에
+    const t = setTimeout(() => {
+      void poll(watching, (x) => x.status !== 'reading', (x, h) => {
+        if (curRef.current !== 3) return;
+        setBatch(x);
+        if (h) setHm(h);
+      }).then((res) => {
+        if (res?.b.status === 'failed' && curRef.current === 3) failed(res.b, res.h);
+      });
+    }, DICT_BATCH_POLL_MS);
+    return () => clearTimeout(t);
+  }, [watching]);
   /** ④ 검증이 끝날 때까지 → ⑤. 서버가 확정한 머리글 매핑(고른 열 포함)도 받아 둔다 — 3단계로 돌아와도 그대로(TP3104-R1-01) */
   const validate = async (b: DictBatch) => {
     const res = await poll(
