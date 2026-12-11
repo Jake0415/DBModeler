@@ -3,7 +3,7 @@
   "info": {
     "title": "NeoDB API — 표준코드 · 코드 그룹 · 왕복 확인 계약 조각(T-P3-901)",
     "version": "0.0.0",
-    "description": "MD-30 ~ 33. 코드 목록은 dictionarySearchItems(kind=code), 상세 · 코드값 · 연결 용어 · 쓰는 모델 컬럼은 dictionaryGetItem(code.values · relations.terms · usages), 신청은 approvalsCreate(kind code, after = DictAfterCode)를 그대로 쓴다. 여기에는 새 operation 둘(컬럼 코드 그룹 후보 · 엑셀 일괄 왕복 확인)과 이미 있는 조각에 더할 선택 칸(x-adds-to)만 둔다 — 서버 T-P3-902 · 117이 앱 문서와 함께 옮긴다."
+    "description": "MD-30 ~ 33. 코드 목록은 dictionarySearchItems(kind=code), 상세 · 코드값 · 연결 용어 · 쓰는 모델 컬럼은 dictionaryGetItem(code.values · relations.terms · usages), 신청은 approvalsCreate(kind code, after = DictAfterCode)를 그대로 쓴다. 여기에는 새 operation 둘(컬럼 코드 그룹 후보 · 엑셀 일괄 왕복 확인)만 둔다 — 이미 있는 조각에 더한 선택 칸은 T-P3-902가 그 조각으로 옮겼다."
   },
   "paths": {
     "/api/v1/dictionary/code-groups": {
@@ -218,63 +218,8 @@
       "DictBatchVerified": {
         "type": "object",
         "required": ["id", "no", "rev", "roundTripAt"],
-        "description": "묶음 — dict-batch.openapi.json의 DictBatch 전체를 그대로 돌려준다(이 조각에는 왕복 확인이 읽는 칸만 적었다. 117이 앱 문서에 옮길 때 DictBatch를 가리킨다)",
+        "description": "묶음 — dict-batch.openapi.json의 DictBatch 전체를 그대로 돌려준다(이 조각에는 왕복 확인이 읽는 칸만 적었다 — 앱 문서는 DictBatch를 가리킨다)",
         "properties": { "id": { "type": "string", "format": "uuid" }, "no": { "type": "string" }, "rev": { "type": "integer", "minimum": 1 }, "roundTripAt": { "type": ["string", "null"], "format": "date-time" } }
-      },
-      "DictCodeOwnSpecFields": {
-        "type": "object",
-        "description": "코드의 자체 규격(MD-30 · 0033) — 도메인(dom)을 고르지 않은 코드만. 타입 · 길이는 함께 있거나 함께 null. CHAR 길이 꼭 맞게 · VARCHAR 길이까지 · NUMERIC 숫자만. 변경 신청에서 도메인을 고르면 두 칸을 null로 함께 보낸다",
-        "properties": { "ownType": { "type": ["string", "null"], "enum": ["CHAR", "VARCHAR", "NUMERIC", null] }, "ownLength": { "type": ["integer", "null"], "minimum": 1, "maximum": 4000 } },
-        "x-adds-to": ["dict.openapi.json#/components/schemas/DictCodeFields", "approvals.openapi.json#/components/schemas/DictAfterCode"]
-      },
-      "DictAfterCodeValue": {
-        "type": "object",
-        "additionalProperties": true,
-        "required": ["value", "meaning"],
-        "description": "코드값 한 줄(MD-31) — values는 목록 전체를 보낸다. 목록에서 빠진 값은 사용 중지, 하나라도 걸리면 신청 · 반영 전체를 막는다. 읽기 = @neodb/rules codeValuesFrom. 공통표준 코드값 보완(BH-std-common-014)도 항목의 모양은 같다 — { kind: code, op: change, itemId, itemVer, after: { values } }",
-        "properties": {
-          "value": { "type": "string", "description": "코드값 — 글자(앞자리 0 보존)" },
-          "meaning": { "type": "string" },
-          "sort": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "없으면 목록 순서(1부터)" },
-          "parentValue": { "type": ["string", "null"], "description": "상위 코드값 — 같은 목록 안, 순환 금지" },
-          "status": { "type": "string", "enum": ["active", "retired"], "description": "retired = ‘(미사용)’. 없으면 active" },
-          "validFrom": { "type": ["string", "null"], "format": "date", "description": "유효 시작일 — 칸이 없으면 지금 값 그대로" },
-          "validTo": { "type": ["string", "null"], "format": "date", "description": "유효 종료일 — 칸이 없으면 지금 값 그대로" }
-        },
-        "x-adds-to": ["approvals.openapi.json#/components/schemas/DictAfterCode/properties/values/items"]
-      },
-      "DictCheckCodeFields": {
-        "type": "object",
-        "description": "코드 신청 검사 — 변경은 바뀐 뒤 값(@neodb/domain CheckItem)",
-        "properties": {
-          "ownType": { "type": ["string", "null"], "enum": ["CHAR", "VARCHAR", "NUMERIC", null] },
-          "ownLength": { "type": ["integer", "null"], "minimum": 1, "maximum": 4000 }
-        },
-        "x-adds-to": ["dict-changes.openapi.json#/components/schemas/DictCheckItem", "dict-check-context.openapi.json#/components/schemas/DictCheckCtxItem"]
-      },
-      "DictCheckCodeValueFields": {
-        "type": "object",
-        "description": "vals의 한 줄에 parent만 더한다 — 이미 있는 정의(v · nm 필수, 1000줄 · 값 100자 · 이름 200자 상한)는 그대로 둔다",
-        "properties": { "parent": { "type": ["string", "null"], "maxLength": 100, "description": "상위 코드값" } },
-        "x-adds-to": ["dict-changes.openapi.json#/components/schemas/DictCheckItem/properties/vals/items", "dict-check-context.openapi.json#/components/schemas/DictCheckCtxItem/properties/vals/items"]
-      },
-      "DictCheckDomainSpecFields": {
-        "type": "object",
-        "description": "검사 ctx의 도메인 행에만 — 코드값의 길이 · 허용값 검사(@neodb/domain CheckDictEntry). 없으면 도메인 이름 끝 숫자를 길이로만 본다",
-        "properties": { "dataType": { "type": "string" }, "length": { "type": ["integer", "null"] }, "allowed": { "type": "string" } },
-        "x-adds-to": ["dict-check-context.openapi.json#/components/schemas/DictCheckDictEntry"]
-      },
-      "ModelInputCodeFields": {
-        "type": "object",
-        "description": "검수 기준 모델 입력 — 선택 칸이라 판 3의 본문 · 지문이 바뀌지 않는다",
-        "properties": { "codeGroup": { "type": "string", "enum": ["block", "warn", "off"], "description": "컬럼의 용어와 코드 그룹의 도메인이 다름 — 막음 · 경고 · 끔, 없으면 경고" } },
-        "x-adds-to": ["rules.openapi.json#/components/schemas/PolicyBody/properties/modelInput", "dict-check-context.openapi.json#/components/schemas/DictCheckPolicy/properties/modelInput"]
-      },
-      "ModelCheckCodeGroupCode": {
-        "type": "string",
-        "enum": ["codeDom", "codeGone"],
-        "description": "모델 검증의 새 code(묶음 std, 속성 항목, 등급 = modelInput.codeGroup) — codeDom 용어와 코드 그룹의 도메인이 다름 · codeGone 연결한 코드 그룹이 사전에 없거나 사용 중지. 컬럼에 용어가 연결돼 있으면 그 용어의 지금 도메인을, 아니면 컬럼의 도메인을 견준다. 호출자가 modelCheck의 opts.codes(코드 · 도메인 · 용어 찾기)를 넘길 때만 나온다",
-        "x-adds-to": ["model-versions.openapi.json#/components/schemas/ModelCheckItem/properties/code"]
       }
     }
   }

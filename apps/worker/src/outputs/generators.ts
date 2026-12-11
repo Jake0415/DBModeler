@@ -5,7 +5,7 @@
 import ExcelJS from 'exceljs';
 import { ENCRYPT_KIND_NAME, EXPORT_PRIVACY_HEADERS, PRIVACY_KIND_NAME, attrSecurityFrom, defaultCheckPolicy, type CheckPolicy, type Dbms } from '@neodb/domain';
 import { toDdlExtra } from '@neodb/model-doc';
-import { complianceAttrOf, complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CodeGroupLookup, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup, type ModelCheckModel } from '@neodb/rules';
 
 /* ---------- 입력 모양(스냅샷 본문의 구조적 부분집합) ---------- */
 
@@ -21,6 +21,8 @@ export interface GenCtx {
   privacy: DomainSecurityLookup;
   /** 검수 기준 — 사본을 만든 때의 판(snapshots.check_ver). 없으면 기본 판 */
   policy?: CheckPolicy;
+  /** 코드 그룹 찾기(모델 검토 결과 — T-P3-902) */
+  codes?: CodeGroupLookup;
 }
 /** 시트 하나 — 이름 · 열 머리 · 행(글자). caption은 표지 줄 뒤에 붙는 설명 */
 export interface OutSheet { name: string; caption?: string; headers: readonly string[]; rows: string[][] }
@@ -130,13 +132,16 @@ export function piiSheets(m: GenModel, c: GenCtx): OutSheet[] {
 const GRP_LABEL: Record<string, string> = { std: '표준', name: '명칭', struct: '구조', sync: '동기화' };
 const CODE_LABEL: Record<string, string> = { mn: '관계', fkMiss: '관계', fkType: '관계', noPk: '식별자', phys: '물리 정보', xtype: '물리 정보', noRel: '관계', entDef: '미입력', attrDef: '미입력' };
 
+/** 검토할 모델 — 문서의 표준 표시(judgedExtra)까지 얹은 것. 코드 그룹 사전도 이 모델의 연결만 읽는다 */
+export const reviewModelOf = (m: GenModel): ModelCheckModel => ({ ...(ddlOf(m, judgedExtra(m)) as object), relations: m.relations }) as unknown as ModelCheckModel;
+
 /**
  * rules modelCheck(검수 기준 기본값 — 표준 판정 · 동기화 없이) 항목 → [구분, 위치, 내용].
  * TP3502-03 — 검토는 **거르지 않은 전체 사본**으로 돌리고, 선택한 테이블(ids)이 있으면 결과 행을 그 엔터티(item.e)로 거른다
  * (먼저 거르면 범위 밖 테이블과의 관계가 잘려 ‘관계 없음’으로 잘못 보고된다).
  */
 export function modelReviewSheets(m: GenModel, c: GenCtx, ids: readonly string[] | null = null): OutSheet[] {
-  const r = modelCheck({ ...(ddlOf(m, judgedExtra(m)) as object), relations: m.relations } as never, { policy: c.policy ?? defaultCheckPolicy() });
+  const r = modelCheck(reviewModelOf(m), { policy: c.policy ?? defaultCheckPolicy(), codes: c.codes ?? null });
   const want = ids ? new Set(ids) : null;
   const rows = r.items.filter((i) => !want || (i.e != null && want.has(i.e))).map((i) => [
     CODE_LABEL[i.code] ?? GRP_LABEL[i.grp] ?? i.grp,

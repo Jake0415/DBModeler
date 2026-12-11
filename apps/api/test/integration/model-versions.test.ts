@@ -16,7 +16,8 @@ import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot, attrsOf, physS
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { NEXT_VERSION_ACT, freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
-import { PW, addUser, appUrl, startApi, until, type Reply, type TestApi } from './api.js';
+import { countRefs } from '../../src/dict/dict-refs.sql.js';
+import { PW, addUser,appUrl, startApi, until, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 /*
@@ -1301,6 +1302,57 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(await run('남의시스템')).toEqual([201, []]);
       expect(await run('D-P3')).toEqual([422, [['privEnc', 'block', 'a2']]]);
       await setEnc('warn');
+    });
+
+    it('[MD-32][R-28] 컬럼 코드 그룹(T-P3-902) — 조회 · 승인 재검사가 도메인 다름(codeDom) · 사용 중지 · 남의 시스템 전용(codeGone, 이름 없이)을 같이 본다. 작업본 → 사본에 codeId를 싣는 것은 T-P3-802', async () => {
+      const O = pg.owner.db;
+      const mk = async (n: number, codeId: string) => {
+        const a = await mkArea(`코드그룹${codeId}`);
+        await edit(a, 1, goodModel(a, 1));
+        const snap = toSnapshot(await replay(a, 1)) as unknown as { entities: Array<{ attrs: Array<Record<string, unknown>> }> };
+        Object.assign(snap.entities[0]!.attrs[1]!, { dom: 'D-C1', codeId });
+        const hash = createHash('sha256').update(`code-902-${codeId}`).digest('hex');
+        const [s] = await O.insert(SNAP).values({ areaId: a, ver: 1, hash, body: snap as unknown as Record<string, unknown>, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver }).returning({ id: SNAP.id });
+        await O.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+        const id = `REQ-2099-09${n}`;
+        await O.insert(D).values({ id, type: 'model', step: 'final', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod', key: `model:${a}`, area: a, modelVer: 1, title: '확정', why: '확정 신청', snapshotId: s!.id, snapshotHash: hash, rev: 2 } as never);
+        await O.insert(H).values([{ docId: id, step: 'da', act: 'submit', who: 'tmod', why: '확정 신청' }, { docId: id, step: 'da', act: 'approve', who: 'tda', why: '' }]);
+        return id;
+      };
+      const rows = async (id: string) => ((await req('GET', `/approvals/${id}`, { who: 'tda' })).body.recheck as { model: { rows: Array<Row & { msg: string }> } }).model.rows.filter((i) => i.code.startsWith('code'));
+      await dom('D-C1', '컬럼도메인', {});
+      await dom('D-C2', '코드도메인', {});
+      const code = (id: string, name: string, o: object) => O.insert(schema.codes).values({ id, src: 'org', name, abbr: id.replace('-', '_'), chosung: '', ...o } as never);
+      await code('C-901', '다른도메인코드', { domainId: 'D-C2' });
+      await code('C-902', '같은도메인코드', { domainId: 'D-C1' });
+      await code('C-903', '멈춘코드', { domainId: 'D-C1', status: 'retired' });
+      await code('C-904', '남의비밀코드', { domainId: 'D-C1', scope: 'system', targetSystem: 'RQMS' });
+      const got: Record<string, unknown> = {};
+      const raws: Record<string, string> = {};
+      const ids: Record<string, string> = {};
+      for (const [i, c] of ['C-901', 'C-902', 'C-903', 'C-904'].entries()) {
+        ids[c] = await mk(i, c);
+        const r = await rows(ids[c]!);
+        got[c] = r.map((x) => [x.code, x.ai]);
+        raws[c] = JSON.stringify(r);
+      }
+      expect(got).toEqual({ 'C-901': [['codeDom', 'a2']], 'C-902': [], 'C-903': [['codeGone', 'a2']], 'C-904': [['codeGone', 'a2']] });
+      expect(raws['C-904']).not.toContain('남의비밀코드');
+      // 영구 삭제의 남은 참조 — 투영이 없는(원본 재계산) 길도 컬럼에 직접 연결한 코드를 센다
+      expect((await countRefs(pg.db, 'code', 'C-901', '다른도메인코드')).models).toBe(1);
+      expect((await countRefs(pg.db, 'code', 'C-999', '없는코드')).models).toBe(0);
+      // 기준이 막음이면 마지막 승인이 막힌다(경고면 통과 — 기본 등급)
+      await pg.owner.db.transaction(async (tx) => {
+        const pb = defaultPolicyBody();
+        const ver = (await readRulePolicy(tx))!.ver;
+        const r = await saveRulePolicy(tx, { expectVer: ver, body: { ...pb, modelInput: { ...pb.modelInput, codeGroup: 'block' } } as unknown as Record<string, unknown>, changes: [{ k: 'input', f: 'codeGroup', label: '코드 그룹', from: 'warn', to: 'block' }], what: '시험', why: '시험 변경', by: 'tadm', byName: 'tadm' });
+        expect(r.ok).toBe(true);
+      });
+      const no = await approve(ids['C-901']!);
+      expect([no?.status, (no?.body.detail as { recheck: Array<{ key: string; message: string }> }).recheck]).toEqual([409, [{ key: '사원정보.수정일시', message: expect.stringContaining('도메인이 다름') }]]);
+      expect(await approve(ids['C-902']!)).toBeNull();
+      await setEnc('warn'); // 기준을 기본 등급(codeGroup 경고)으로 되돌린다
+      expect(await approve(ids['C-901']!)).toBeNull();
     });
   });
 });

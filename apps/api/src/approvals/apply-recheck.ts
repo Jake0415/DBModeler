@@ -320,6 +320,8 @@ export function itemCheckInputs(items: readonly RecheckItem[], finals: ReadonlyM
     if (it.itemVer !== null) out.itemVer = it.itemVer;
     const d = fin?.domName ?? strOf(dom);
     if (d) out.dom = d;
+    // 코드의 도메인 비움(자체 규격으로 바꿈 — T-P3-902)도 신청 검사와 같은 입력으로 남긴다
+    else if (change && it.kind === 'code' && 'dom' in src) after.dom = '';
     if (Array.isArray(parts)) out.parts = listOf(parts);
     const why = strOf(dupReason);
     if (why) out.dupReason = why;
