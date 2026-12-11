@@ -622,6 +622,33 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect((await owner(`select scope, target_system, org_name from dict.codes where id = 'C-X1102'`)).rows[0]).toEqual({ scope: 'system', target_system: 'ERP', org_name: '기관3' });
   });
 
+  it('[ST-R10] T-P3-804 — 도메인 보안 값: 새 칸(구분 · 근거)을 옛 칸과 같이 저장 · 구분만 바꾸면 암호화 유지 · 옛 칸만 보내는 옛 화면도 그대로 · 상세 응답', async () => {
+    const sec = async (name: string) => (await owner(`select personal, protect_level, encrypted, encrypt_method, privacy_kind, privacy_basis from dict.domains where name = $1`, [name])).rows[0] as J;
+    const add = await flow([
+      { key: 'n', kind: 'domain', op: 'add', name: '시험C81', abbr: '', after: { dataType: 'CHAR', length: 81, privacyKind: 'unique', encrypted: true, encryptMethod: '양방향(ARIA)', privacyBasis: '개인정보 보호법 제24조' } },
+      { key: 'o', kind: 'domain', op: 'add', name: '시험C82', abbr: '', after: { dataType: 'CHAR', length: 82, personal: true, encrypted: true, encryptMethod: '단방향' } },
+    ]);
+    expect(add.f.status, JSON.stringify(add.f.body)).toBe(200);
+    expect(await sec('시험C81')).toEqual({ personal: true, protect_level: null, encrypted: true, encrypt_method: '양방향(ARIA)', privacy_kind: 'unique', privacy_basis: '개인정보 보호법 제24조' });
+    expect(await sec('시험C82')).toMatchObject({ personal: true, encrypted: true, encrypt_method: '단방향', privacy_kind: 'general' });
+    const id = (await owner(`select id from dict.domains where name = '시험C81'`)).rows[0]!.id as string;
+    expect((await req('GET', `/dictionary/domain/${id}`, { who: 'tmod' })).body).toMatchObject({ domain: { security: { personal: true, encrypted: true, privacyKind: 'unique', privacyBasis: '개인정보 보호법 제24조' } } });
+    const chg = (ver: number, after: J) => flow([{ key: 'c', kind: 'domain', op: 'change', itemId: id, itemVer: ver, name: '시험C81', abbr: '', after }]);
+    expect((await chg(1, { privacyKind: 'sensitive' })).f.status).toBe(200);
+    expect(await sec('시험C81')).toMatchObject({ privacy_kind: 'sensitive', encrypted: true, encrypt_method: '양방향(ARIA)' });
+    // 옛 화면이 개인정보를 켠 채 다시 저장 — 민감은 남는다
+    const old = await chg(2, { personal: true, encrypted: false, encryptMethod: null });
+    expect(old.f.status).toBe(200);
+    expect(await sec('시험C81')).toMatchObject({ privacy_kind: 'sensitive', encrypted: false, encrypt_method: null });
+    expect((await chg(3, { privacyKind: 'none', privacyBasis: '' })).f.status).toBe(200);
+    expect(await sec('시험C81')).toMatchObject({ personal: false, privacy_kind: 'none', privacy_basis: null });
+    // 신청 시점 경고 — 고유식별 · 민감인데 암호화 없음(기준 없으면 경고 — 신청은 된다)
+    const warned = (await itemsOf(old.id))[0]!.after as J;
+    expect(JSON.stringify(warned.warnAtSubmit)).toContain('민감정보인데 암호화가 없음');
+    const bad = await submitRaw('b-804', [{ key: 'x', kind: 'domain', op: 'add', name: '시험C83', abbr: '', after: { dataType: 'CHAR', length: 83, privacyKind: 'unique', personal: false } }]);
+    expect([bad.status, bad.body.field]).toEqual([400, 'items[0].after.privacyKind']);
+  });
+
   it('[F-693 · F-801 · F-952 · F-398][T-P3-008] 적용 범위(단어 · 도메인) · 도메인 그룹 · 분류 반영 — 신청 검사와 같은 최종값(finalDictScope)으로 쓴다', async () => {
     await orgWord('W-X1201', '범위단어');
     const { f } = await flow([

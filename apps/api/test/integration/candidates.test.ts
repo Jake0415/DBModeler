@@ -491,7 +491,7 @@ describe('통합: 후보 큐 API(T-P3-202a)', () => {
     expect((await judgeInput(pg.db as never, model)).dict.cands).toContain('판정어');
     // 모델 확정 신청 검사도 worker 판정과 같은 W-CAND
     const one = { entities: [{ id: 'e1', name: '표', phys: 'TB', desc: '', attrs: [{ id: 'a1', name: '판정어', phys: 'X', type: 'V', len: 1, pk: false, nn: false, desc: '' }] }], relations: [] } as never;
-    const codes = async () => (await runModelCheck(pg.db as never, one, defaultCheckPolicy())).rows.filter((r) => r.ai === 'a1').map((r) => [r.code, r.cand]);
+    const codes = async () => (await runModelCheck(pg.db as never, one, defaultCheckPolicy(), undefined, { areaId: '00000000-0000-4000-8000-000000000804' })).rows.filter((r) => r.ai === 'a1').map((r) => [r.code, r.cand]);
     expect(await codes()).toEqual([['W-CAND', '판정어']]);
     expect((await act('cda', c.id, 'reject', 1, { why: 'x' })).status).toBe(200);
     expect((await judgeInput(pg.db as never, model)).dict.cands).not.toContain('판정어');

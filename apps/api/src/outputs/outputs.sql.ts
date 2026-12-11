@@ -7,12 +7,12 @@ import { exportKindSpec, snapHashLabel, type Actor, type DdlBasisKind, type ErdR
 
 /** 감사 before · after 칸 모양(@neodb/db AuditRowInput) */
 export type AuditJsonObject = NonNullable<Parameters<typeof insertAudit>[1]['after']>;
-import type { DdlLine } from '@neodb/rules';
+import { privacyColumns, type DdlLine, type DomainSecurityLookup } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { REVIEW_STEPS, type Basis, type BasisModel, type SystemInfo } from './basis.js';
 
 type Q = Db | DbTx;
-const X = schema.outputExports, SNAP = schema.snapshots, D = schema.documents, MV = schema.modelVersions, DOM = schema.domains, U = schema.users;
+const X = schema.outputExports, SNAP = schema.snapshots, D = schema.documents, MV = schema.modelVersions, U = schema.users;
 export type ExportRow = typeof X.$inferSelect;
 
 /* ---------- 물리 줄(F-413) ---------- */
@@ -50,34 +50,12 @@ export function scopedEntities(model: BasisModel, scope: 'area' | 'pick' | 'sys'
   return scope === 'pick' ? live.filter((e) => tables.includes(e.id)) : live;
 }
 
-/** 개인정보 도메인(사전 도메인 보안 속성 personal) — 속성 dom은 도메인 id 또는 이름 */
-export async function personalDomains(db: Q): Promise<Set<string>> {
-  const rows = await db.select({ id: DOM.id, name: DOM.name }).from(DOM).where(eq(DOM.personal, true));
-  return new Set(rows.flatMap((r) => [r.id, r.name]));
-}
-
 /**
- * 개인정보 출처 판정(TP3502-02 — 목업 app.js secL: 도메인 상속 / 직접 지정) — 'dom' = 개인정보 도메인(id · 이름) 상속,
- * 'direct' = 속성 자체 지정(자기 키 sec가 비지 않은 글자 또는 true), 아니면 null. 도메인 상속이 먼저.
- * worker 개인정보 컬럼 목록(apps/worker/src/outputs/generators.ts piiSourceOf)과 같은 규칙 — 두 쪽 시험이 같은 고정 입력으로 같은 결과를 단언한다.
+ * 개인정보 컬럼 — `<테이블 물리명>.<컬럼 물리명>`(물리명이 없으면 논리명) 목록, 테이블 · 컬럼 순.
+ * 판정은 @neodb/rules privacyColumns 하나(T-P3-804 — worker의 개인정보 컬럼 목록 · 정의서와 같은 함수). look = dict loadDomainSecurity(R-28 — 이 영역이 볼 도메인만).
  */
-export function piiSourceOf(a: object, personal: ReadonlySet<string>): 'dom' | 'direct' | null {
-  const own = (k: string) => (Object.hasOwn(a, k) ? (a as Record<string, unknown>)[k] : undefined);
-  const dom = own('dom');
-  if (typeof dom === 'string' && dom && personal.has(dom)) return 'dom';
-  const sec = own('sec');
-  return sec === true || (typeof sec === 'string' && sec.trim() !== '') ? 'direct' : null;
-}
-
-/** 개인정보 컬럼 — `<테이블 물리명>.<컬럼 물리명>`(물리명이 없으면 논리명) 목록, 테이블 · 컬럼 순 */
-export function piiColumns(entities: readonly BasisModel['entities'][number][], personal: ReadonlySet<string>): string[] {
-  const out: string[] = [];
-  for (const e of entities) for (const a of e.attrs) {
-    if (a.del) continue;
-    if (piiSourceOf(a, personal)) out.push(`${e.phys || e.name}.${a.phys || a.name}`);
-  }
-  return out;
-}
+export const piiColumns = (entities: readonly BasisModel['entities'][number][], look: DomainSecurityLookup): string[] =>
+  privacyColumns(entities, look).map((c) => c.column);
 
 /* ---------- 감사 문구(R-14 · 목업 ddl.html 337줄 · outputs.html 205줄) ---------- */
 

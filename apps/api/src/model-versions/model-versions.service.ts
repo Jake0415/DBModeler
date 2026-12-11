@@ -338,7 +338,7 @@ export class ModelVersionsService {
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
       check: async (p, _f, b) => {
-        const run = await runModelCheck(this.db, b.model, await loadCheckPolicy(this.db), p.system.dbms, { phys: await physModelFor(this.db, p.area.id, b.body) });
+        const run = await runModelCheck(this.db, b.model, await loadCheckPolicy(this.db), p.system.dbms, { areaId: p.area.id, phys: await physModelFor(this.db, p.area.id, b.body) });
         return { detail: blockedDetailOf(run.result), stdJudged: run.result.stdJudged, run };
       },
       commit: (p, f, b, c) => this.commitSubmit(p, f, b, c),

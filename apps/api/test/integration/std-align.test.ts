@@ -1014,6 +1014,25 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(await check()).toEqual({ ...before, block: before.block + 1 });
   });
 
+  it('[F-637] T-P3-804 — 머리의 모델 검증 수에 개인정보 경고(고유식별 도메인인데 암호화 없음)가 든다 · 남의 시스템 전용 도메인은 보지 않는다(R-28)', async () => {
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '개인정보머리' } })).body.id as string;
+    const dom = (id: string, name: string, o: object) => pg.owner.db.insert(schema.domains).values({ id, src: 'org', name, chosung: '', dataType: 'VARCHAR', privacyKind: 'unique', ...o } as never);
+    await dom('D-804H', '고유식별머리', {});
+    await dom('D-804X', '남의머리', { scope: 'system', targetSystem: 'NOSYS' });
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'p1', name: '고객', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [{ ...A('k1', '고객번호', 'CUST_NO'), pk: true, nn: true }] });
+    });
+    await writeProjection(a);
+    const check = async () => { const x = await list('tmod', a); expect(x.status, x.raw).toBe(200); return (x.body.head as { check: { block: number; warn: number } }).check; };
+    const set = (d: string | null) => edit(a, (doc) => { attrsOf(doc, 'p1')!.get('k1')!.set('dom', d); });
+    const none = await check();
+    await set('D-804X');
+    expect(await check()).toEqual(none);
+    await set('D-804H');
+    expect(await check()).toEqual({ ...none, warn: none.warn + 1 });
+  });
+
   it('[F-637][MD-42] 후보 대기열 단어 행(W-CAND)의 candSt = 지금 후보 상태, 그 밖 행은 null', async () => {
     const a = await stdArea();
     const set = (code: string, st: string, cand: string | null) => pg.owner.pool.query("update model.attr_idx set code = $2, st = $3, cand = $4 where area_id = $1 and item_id = 'z9'", [a, code, st, cand]);

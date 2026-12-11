@@ -1846,6 +1846,24 @@ export const APPROVALS_SCHEMAS = {
           "null"
         ]
       },
+      "privacyKind": {
+        "type": "string",
+        "enum": [
+          "none",
+          "general",
+          "unique",
+          "sensitive"
+        ],
+        "description": "개인정보 구분(T-P3-801 · D-111, @neodb/domain PRIVACY_KINDS). @neodb/rules securityAfter가 옛 칸과 같이 만든다 — personal과 뜻이 어긋나면 400(dictAfterProblems)"
+      },
+      "privacyBasis": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500,
+        "description": "법정 근거 메모 — 구분이 없음이면 저장하지 않는다"
+      },
       "name": {
         "type": "string",
         "description": "변경: 바뀐 이름"

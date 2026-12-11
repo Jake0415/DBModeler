@@ -235,7 +235,7 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect(denied.every((d) => /거절: (역할 제한|사유 없음)/.test(d.why))).toBe(true);
     const ok = await made('tda', A.p, { kind: 'pii_cols', reason: '감리 제출' });
     expect(ok.dto).toMatchObject({ piiCols: 2, reason: '감리 제출' });
-    expect(rowsOf(await sheets(ok.file.raw), '개인정보 컬럼')).toEqual([['CUST.RRN', '개인정보', '양방향(ARIA)', '도메인 상속(주민등록번호)'], ['CUST.REQ_NM', '개인정보', '없음', '직접 지정 · 사유 있음']]);
+    expect(rowsOf(await sheets(ok.file.raw), '개인정보 컬럼')).toEqual([['CUST.RRN', '일반 개인정보', '양방향(ARIA)', '도메인 상속(주민등록번호)'], ['CUST.REQ_NM', '일반 개인정보', '없음', '직접 지정 · 사유 있음']]);
     const okAudit = (await auditRows(ok.dto.fileName as string)).filter((x) => x.result === 'ok' && x.act.startsWith('산출물 만들기'));
     expect(okAudit).toHaveLength(1);
     expect(okAudit[0]!.why.split('감리 제출').length - 1).toBe(1); // 사유는 why에 한 번
@@ -249,6 +249,28 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect((await create('tmod', A.p, { kind: 'table_def', format: 'pdf' })).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'reason' });
     const tp = await made('tmod', A.p, { kind: 'table_def', format: 'pdf', scope: 'pick', entityIds: ['p2'] });
     expect([tp.dto.piiCols, tp.file.raw.subarray(0, 5).toString()]).toEqual([0, '%PDF-']);
+  }, 120_000);
+
+  it('[R-14][R-28] T-P3-804 — 남의 시스템 전용 도메인의 보안 값은 새지 않는다 · 이 시스템 전용 · 공통만 (DDL 미리보기 · pii_cols · 정의서 열)', async () => {
+    const dom = (id: string, name: string, o: object) => pg.owner.db.insert(schema.domains).values({ id, src: 'org', name, chosung: '', dataType: 'VARCHAR', length: 13, ...o } as never);
+    await dom('D-804A', '타시스템비밀', { scope: 'system', targetSystem: 'HRX', privacyKind: 'unique' });
+    await dom('D-804B', '우리전용', { scope: 'system', targetSystem: 'ERP', privacyKind: 'sensitive', encrypted: true, encryptMethod: '단방향' });
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '개인정보804' }, idem: 'a-804' })).body.id as string;
+    const b = body([ent('z1', 'T804', [attr('z0', 'T_NO', { type: 'N', pk: true }), attr('z1', 'BY_ID', { dom: 'D-804A' }), attr('z2', 'BY_NAME', { dom: '타시스템비밀' }), attr('z3', 'OURS', { dom: 'D-804B' })])]);
+    const hash = createHash('sha256').update(randomUUID()).digest('hex');
+    const [x] = await pg.owner.db.insert(SNAP).values({ areaId: a, ver: 1, hash, body: b as Record<string, unknown>, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: CHECK_VER, by: 'tmod', baseVer: null, baseHash: null }).returning();
+    await pg.owner.db.insert(MV).values({ areaId: a, ver: 1, state: 'edit' }).onConflictDoNothing();
+    await pg.owner.db.update(MV).set({ state: 'confirmed', snapshotId: x!.id }).where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+    const ddl = await req('GET', `/areas/${a}/ddl`, { who: 'tda' });
+    expect([ddl.status, ddl.body.piiCount], JSON.stringify(ddl.body).slice(0, 300)).toEqual([200, 1]);
+    const pii = await made('tda', a, { kind: 'pii_cols', reason: '감리 제출' });
+    expect(pii.dto.piiCols).toBe(1);
+    expect(rowsOf(await sheets(pii.file.raw), '개인정보 컬럼')).toEqual([['T804.OURS', '민감정보', '단방향', '도메인 상속(우리전용)']]);
+    const def = await made('tda', a, { kind: 'table_def', reason: '감리 제출' });
+    const t = rowsOf(await sheets(def.file.raw), 'T804 T804표');
+    expect(t.map((r) => [r[0], ...r.slice(8)])).toEqual([
+      ['T_NO', '없음', '없음', '—'], ['BY_ID', '없음', '없음', '—'], ['BY_NAME', '없음', '없음', '—'], ['OURS', '민감정보', '단방향', '도메인 상속(우리전용)'],
+    ]);
   }, 120_000);
 
   it('[R-14] 렌더 입력 API — 토큰 없음 · 위조(행 조회 전) · 경로 id 다름 401, 없는 산출물 404', async () => {
