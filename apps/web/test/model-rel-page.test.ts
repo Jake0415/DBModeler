@@ -756,6 +756,33 @@ describe('시스템 전체 ERD', () => {
     expect($('#sys-zl')!.textContent).toBe('108%');
     fireEvent.keyDown($('#sys-mini')!, { key: 'Home' });
     expect($('#sys-zl')!.textContent).toBe('120%');
+    // [F-517] 테두리를 잡으면 그대로, 끈 만큼 따라오고 놓으면 멈춘다 · 방향키 = 화면의 10%
+    const mm = $('#sys-mini')!;
+    const fr = () => ['x', 'y'].map((a) => Number($('#sys-mini rect[data-frame]')!.getAttribute(a)));
+    const f0 = fr();
+    const at = (x: number, y: number) => ({ clientX: f0[0]! + 4 + x, clientY: f0[1]! + 4 + y, button: 0, pointerId: 1, bubbles: true });
+    fireEvent.pointerDown(mm, at(0, 0));
+    expect(fr()).toEqual(f0);
+    expect(document.activeElement).toBe(mm);
+    fireEvent.pointerMove(mm, at(6, 4));
+    expect(fr()[0]).toBeCloseTo(f0[0]! + 6);
+    expect(fr()[1]).toBeCloseTo(f0[1]! + 4);
+    fireEvent.pointerUp(mm, at(6, 4));
+    const f1 = fr();
+    fireEvent.pointerMove(mm, at(20, 20));
+    expect(fr()).toEqual(f1);
+    // 테두리 밖을 누르면 그 점이 가운데로, 오른쪽 단추는 무시
+    fireEvent.pointerDown(mm, { ...at(-20, 0), button: 2 });
+    expect(fr()).toEqual(f1);
+    fireEvent.pointerDown(mm, at(-20, 0));
+    expect(fr()[0]).toBeLessThan(f1[0]!);
+    fireEvent.pointerUp(mm, at(-20, 0));
+    fireEvent.keyDown(mm, { key: 'Home' });
+    expect(fr()).toEqual(f0);
+    fireEvent.keyDown(mm, { key: 'ArrowRight' });
+    fireEvent.keyDown(mm, { key: 'a' });
+    expect(fr()[0]).toBeGreaterThanOrEqual(f0[0]!);
+    fireEvent.keyDown(mm, { key: 'Home' });
     fireEvent.keyDown(sv.querySelector('[data-area="a1"]')!, { key: 'Enter' });
     fireEvent.click($('#b-sys')!);
     expect($('#sysview')).toBeNull();

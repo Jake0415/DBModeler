@@ -30,7 +30,7 @@ export const MOCK = names;
 
 /** 주소 자리 이름 → 준비한 id. excel은 만들 수 없으면 null + 이유 */
 export interface MockIds {
-  area: { rq: string; risk: string };
+  area: { rq: string; risk: string; hr: string };
   doc: { 'risk-v2': string | null; 'final-turn': string; done: string; excel: string | null };
   snap: { 'rq-v4': string };
   /** 업로드 번호(UP-…) — ?resume= · ?verify= · ?b= 자리 */
@@ -314,6 +314,7 @@ export async function prepareMockData(): Promise<MockIds> {
     await ensureSystem(adm, 'RQMS', '요구사항관리');
     const rq = await ensureArea(adm, MOCK.rq);
     const risk = await ensureArea(adm, MOCK.risk);
+    const hr = await ensureArea(adm, MOCK.hr);
     const mod = await as('tmod');
 
     // 리스크: v1 확정 → v2 확정 신청(DA 차례 — 목업 REQ-2026-0011 · 신청 박설계 = tmod)
@@ -346,7 +347,7 @@ export async function prepareMockData(): Promise<MockIds> {
       problems.excel = `사전 엑셀 일괄 문서를 만들지 못함 — ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`;
     }
 
-    return { area: { rq, risk }, doc: { 'risk-v2': riskV2.id, 'final-turn': finalTurn, done, excel: excel?.doc ?? null }, snap: { 'rq-v4': rqV4 },
+    return { area: { rq, risk, hr }, doc: { 'risk-v2': riskV2.id, 'final-turn': finalTurn, done, excel: excel?.doc ?? null }, snap: { 'rq-v4': rqV4 },
       resume: { excel: excel?.no ?? null }, verify: { excel: excel?.no ?? null }, b: { excel: excel?.no ?? null }, problems };
   } finally {
     for (const c of ctxs.values()) await c.dispose();

@@ -672,6 +672,7 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await panelOf(page).locator('button.chip[data-rq="code"]').click();
     await page.locator('#cd-name').fill('시험코드');
     await page.locator('#cd-abbr').fill('ZQCD');
+    await page.locator('#cd-dom').selectOption('코드C2'); // 목업 127줄 ‘도메인 *’ — 코드값 길이를 정한다(규격 없이는 담지 못함, F-1184)
     await page.locator('#cd-vals').fill('01 하나\n02 둘');
     await page.locator('#add-code').click();
     const row = rowOf(page, '시험코드');

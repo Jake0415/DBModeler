@@ -492,6 +492,32 @@ describe('④ 용어 등록', () => {
     expect($('#rq-why')).toBeNull();
     expect(sent(f, 'request')).toHaveLength(0);
   });
+  it.each([
+    ['서버 실패', { status: 500, body: { code: 'SERVER_INTERNAL', message: '하지 않았습니다. 일시적인 문제가 생겼습니다. 잠시 뒤 다시 하세요' } }, /사전 검사를 하지 못했습니다\. 일시적인 문제가 생겼습니다/],
+    ['잘못된 요청', { status: 400, body: { code: 'VALIDATION_FORMAT', message: '검사하지 않았습니다. 값이 맞지 않습니다. 확인하세요' } }, /사전 검사를 하지 못했습니다\. 값이 맞지 않습니다/],
+    ['읽지 못하는 답', { status: 200, body: { results: 'x' } }, /검사 결과를 읽지 못했습니다/],
+    ['항목을 알 수 없는 막힘', { status: 200, body: { policyVer: 3, blocking: true, results: [{ key: 'w1', problems: [] }] } }, /검사 결과를 읽지 못했습니다/],
+  ])('[BH-term-wizard-058][F-1219-10] 사전 검사가 실패하면(%s) 신청을 보내지 않고 창 · 사유를 그대로 둔다', async (_n, reply, text) => {
+    const { f } = await REG((x) => { x.termQueue.check = [reply]; });
+    click('#g-req');
+    fireEvent.change($('#rq-why'), { target: { value: '사유' } });
+    click('#rq-go');
+    await has(text);
+    expect(sent(f, 'request')).toHaveLength(0);
+    expect(($('#rq-why') as HTMLTextAreaElement).value).toBe('사유');
+    // 다시 누르면 검사부터 다시 — 통과하면 보낸다
+    click('#rq-go');
+    await waitFor(() => expect(sent(f, 'request')).toHaveLength(1));
+    expect(sent(f, 'check')).toHaveLength(2);
+  });
+  it('[F-1219-10] 사전 검사에서 로그인이 끊겼으면 신청하지 않고 로그인으로', async () => {
+    const { f } = await REG((x) => { x.termQueue.check = [{ status: 401, body: { code: 'AUTH_REQUIRED', message: 'x' } }]; });
+    click('#g-req');
+    fireEvent.change($('#rq-why'), { target: { value: '사유' } });
+    click('#rq-go');
+    await waitFor(() => expect(loc()).toContain('/login'));
+    expect(sent(f, 'request')).toHaveLength(0);
+  });
   it('[BH-term-wizard-059] 진행 중인 신청과 겹치면 목록과 함께 알린다', async () => {
     await REG((x) => { x.stdQueue.request = [{ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: '겹침', detail: { items: ['w1'] } } }]; });
     click('#g-req');
