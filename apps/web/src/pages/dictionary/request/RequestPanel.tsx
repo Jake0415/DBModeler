@@ -25,8 +25,8 @@ import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, BASKET_KIND_NAME, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, replaceChg, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
-import { BASIS_LABEL, chgFields, chgOf, delWarn, opRow, SCOPE_COMMON, scopeOptions, secTextOf, sysOptions, valuesOfRow, withGroupId } from './change';
-import { EncSelect, KindSelect } from './SecFields';
+import { BASIS_LABEL, chgFields, chgOf, delWarn, noPrivacy, opRow, SCOPE_COMMON, SEC_LABEL, scopeOptions, secTextOf, sysOptions, valuesOfRow, withGroupId } from './change';
+import { BasisInput, EncSelect, KindSelect } from './SecFields';
 import { josa, ruleCharsText } from '@neodb/rules';
 import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
@@ -198,7 +198,7 @@ function PanelBody(props: PanelProps) {
     if (!o.chg) setKind(o.kind);
     setChg(o.chg ?? null);
     // 이미 담긴 같은 항목의 변경 행이 있으면 그 값으로(TP2204-06)
-    setCv(o.chg ? valuesOfRow(basketSnapshot(props.uid).items.find((x) => x.id === o.chg!.id && x.op === 'change')) : {});
+    setCv(o.chg ? valuesOfRow(basketSnapshot(props.uid).items.find((x) => x.id === o.chg!.id && x.op === 'change'), o.chg) : {});
     setErr(null);
     // 여는 쪽이 초안을 보관했을 수 있다(?redo= 자동 보관)
     setDrafts(readDrafts(localStorage, props.uid));
@@ -592,7 +592,7 @@ function PanelBody(props: PanelProps) {
         return;
       }
       setChg(d.data);
-      setCv(valuesOfRow(r));
+      setCv(valuesOfRow(r, d.data));
       // 바구니 먼저 보기에서 접힌 폼을 펼치고 첫 편집 칸으로(목업 840 ~ 842줄)
       setFirst(false);
       focusSel.current = '#chg-body input, #chg-body textarea, #chg-body select';
@@ -1071,6 +1071,8 @@ function PanelBody(props: PanelProps) {
                         <KindSelect id={`cf-${i}`} value={v} onChange={on} />
                         <EncSelect id={`cf-${i}-e`} label="암호화" value={v} onChange={on} />
                       </div>
+                    ) : f.l === BASIS_LABEL ? (
+                      <BasisInput id={`cf-${i}`} value={v} off={noPrivacy(cv[SEC_LABEL] ?? fields.find((x) => x.l === SEC_LABEL)?.cur ?? '')} onChange={on} />
                     ) : f.ui === 'scope' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
                         {(systems.some((s) => s.code === v) || v === SCOPE_COMMON ? scopeOptions(systems) : [...scopeOptions(systems), [v, v] as [string, string]]).map(([val, t]) => (
@@ -1301,7 +1303,7 @@ function PanelBody(props: PanelProps) {
           </div>
           <div className="field">
             <label htmlFor="dm-basis">법정 근거</label>
-            <input className="input" id="dm-basis" aria-invalid={inv('dm-basis')} value={dm.basis} onFocus={selAll} onChange={(e) => setDm({ ...dm, basis: e.target.value })} />
+            <BasisInput id="dm-basis" invalid={inv('dm-basis')} value={dm.basis} off={noPrivacy(dm.sec)} onChange={(basis) => setDm({ ...dm, basis })} />
           </div>
           <div className="field">
             <label htmlFor="dm-desc">설명</label>

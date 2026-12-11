@@ -56,7 +56,7 @@ export function BulkBar({ ctl, grp, items, miss, onMiss, focus }: { ctl: Confirm
       return moved;
     }
     // 저장한 문서로 다시 검사한 막음 수 — 표준 항목은 정의와 상관없으니 지금 판정 그대로
-    const now = modelCheck({ areaId: h.areaId, ver: h.ver, items: liveItems(edit.doc), judge: null, dbms: h.dbms ?? null, policy: ctl.policy }) ?? [];
+    const now = modelCheck({ areaId: h.areaId, ver: h.ver, items: liveItems(edit.doc), judge: null, dbms: h.dbms ?? null, policy: ctl.policy, privacy: h.privacy ?? null }) ?? [];
     const { block } = checkCounts([...(ctl.items ?? []).filter((x) => x.grp === 'std'), ...now.filter((x) => x.grp !== 'std')]);
     edit.edited(`정의 · 설명 ${n}건을 저장했습니다 — 모델 검증 막음 ${block}건 남음`);
     if (!moved.length) requestAnimationFrame(focus);

@@ -31,8 +31,9 @@ const toasts = () => $$('#toasts .toast').map((t) => t.textContent ?? '').join('
 
 /** 도메인: 주민C13(D-1) = 고유식별 · 암호화 없음, 명V100(D-2) = 지정 없음 */
 const SECURITY = { personal: true, encrypted: false, encryptMethod: null, protectLevel: null, privacyKind: 'unique', privacyBasis: null };
-const withDict = (next: Responder, fail: { on: boolean } = { on: false }): Responder => (url, init) => {
+const withDict = (next: Responder, fail: { on: boolean; detail?: boolean } = { on: false }): Responder => (url, init) => {
   const p = new URL(url, 'http://x').pathname;
+  if (p === '/api/v1/dictionary/domain/D-1' && fail.detail) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } };
   if (p === '/api/v1/dictionary/check-context' && fail.on) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } };
   if (p === '/api/v1/dictionary/check-context')
     return { status: 200, body: { dict: [{ id: 'D-1', kind: 'domain', name: '주민C13', abbr: '', ver: 1, status: 'active', privacyKind: 'unique', enc: 'none' }], open: [], classes: [], groups: [], types: [], sysName: {}, policy: {} } };
@@ -47,7 +48,7 @@ function seed(): Snapshot {
   Object.assign(s.entities[0]!.attrs[1]!, { name: '주민번호', phys: 'RRN', dom: '주민C13' });
   return s;
 }
-async function openModel(who = 'tmod', path = '/model?area=a1&focus=e-cust', fail?: { on: boolean }) {
+async function openModel(who = 'tmod', path = '/model?area=a1&focus=e-cust', fail?: { on: boolean; detail?: boolean }) {
   const mp = useMemoryPort({ seed: seed() });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [sys({ code: 'ERP', name: '통합ERP' })], [area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1, work: null } })]);
@@ -109,6 +110,29 @@ describe('모델 — 보안 탭(목업 secRows 1219 ~ 1223)', () => {
     fail.on = false;
     fireEvent.click(within($('#rpp-sec')!).getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(cells('주민번호')[1]).toBe('고유식별정보'));
+  });
+});
+
+describe('모델 — 도메인 조회가 끝나지 않았을 때(TP3803-01 · 05)', () => {
+  it('[BH-model-295] 도메인 상세만 실패해도 [변경]을 열지 않고 안내 + [다시 시도]', async () => {
+    const fail = { on: false, detail: true };
+    await openModel('tmod', undefined, fail);
+    openSec();
+    await waitFor(() => expect($('#rpp-sec [role="alert"]')!.textContent).toContain('도메인의 보안 속성을 불러오지 못했습니다'));
+    expect(within($('#rpp-sec')!).queryByRole('button', { name: /보안 속성 변경/ })).toBeNull();
+    fail.detail = false;
+    fireEvent.click(within($('#rpp-sec')!).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(within($('#rpp-sec')!).queryByRole('button', { name: /주민번호 보안 속성 변경/ })).not.toBeNull());
+  });
+  it('[BH-model-525] 머리 ‘모델 검증’도 개인정보 검사가 끝나기 전에는 0건이라고 말하지 않는다 → 다시 조회하면 건수', async () => {
+    const fail = { on: true };
+    await openModel('tmod', undefined, fail);
+    await waitFor(() => expect($('#b-review')!.getAttribute('title')).toContain('개인정보 검사를 마치지 못했습니다'));
+    fail.on = false;
+    fireEvent.click($('#b-review')!);
+    fireEvent.click(await waitFor(() => $('#ck-reprivacy')!));
+    await waitFor(() => expect($('#b-review')!.getAttribute('title')).not.toContain('개인정보 검사'));
+    expect($('#ck-privacy-wait')).toBeNull();
   });
 });
 
@@ -176,7 +200,14 @@ describe('사전 — 도메인 신청 폼', () => {
     expect(texts('#dm-sec')).toEqual(['없음', '일반 개인정보', '고유식별정보', '민감정보']);
     expect(texts('#dm-enc')).toEqual(['없음', '양방향', '단방향']);
     expect(form.textContent).toContain('이 도메인을 쓰는 속성이 상속합니다');
+    // TP3803-04: 구분이 ‘없음’이면 법정 근거는 흐리게 + 이유
+    const basis = $<HTMLInputElement>('#dm-basis')!;
+    expect(basis.getAttribute('aria-disabled')).toBe('true');
+    expect(basis.readOnly).toBe(true);
+    expect(document.getElementById(basis.getAttribute('aria-describedby')!)!.textContent).toContain('개인정보 구분이 ‘없음’');
     fireEvent.change($('#dm-sec')!, { target: { value: 'unique' } });
+    expect(basis.getAttribute('aria-disabled')).toBeNull();
+    expect(basis.readOnly).toBe(false);
     await waitFor(() => expect($('#dm-sec-w')!.textContent).toBe('고유식별정보인데 암호화가 없음'));
     fireEvent.change($('#dm-enc')!, { target: { value: 'two' } });
     await waitFor(() => expect($('#dm-sec-w')!.textContent).toBe(''));

@@ -6,7 +6,7 @@ import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import { newRowKey, type BasketKind, type BasketRow, type FieldChange } from './basket';
 import { DATA_TYPE_OF } from './values';
-import { BASIS_LABEL, SCOPE_COMMON, SCOPE_LABEL, SEC_OPTIONS, SYS_LABEL, secTextOf } from './change';
+import { BASIS_LABEL, SCOPE_COMMON, SCOPE_LABEL, SEC_LABEL, SEC_OPTIONS, SYS_LABEL, secBeforeText, secSides, secTextOf } from './change';
 import { textsDiffer } from './drafts';
 
 /** 목업 STEP_NAME(app.js 209줄) */
@@ -37,7 +37,7 @@ const NAME_LABEL: Readonly<Record<DictKind, string>> = { word: '단어명', term
 const TYPE_LETTER = Object.fromEntries(Object.entries(DATA_TYPE_OF).map(([k, v]) => [v, k]));
 
 /** 보안 칸이 있나(새 칸 privacyKind — T-P3-803 · 옛 칸) */
-const hasSec = (a: Record<string, unknown>) => 'privacyKind' in a || 'personal' in a || 'encrypted' in a;
+const hasSec = (a: Record<string, unknown>) => secSides(a).kind || secSides(a).enc;
 const physText = (a: Record<string, unknown>) => (a.length == null ? s(a.dataType) : `${s(a.dataType)}(${s(a.length)}${a.scale == null ? '' : `,${s(a.scale)}`})`);
 
 /** 변경 after → 폼 칸(values.ts fieldAfter의 역). before에 같은 칸이 있으면 지금 값으로 */
@@ -47,7 +47,7 @@ function chgOf(kind: DictKind, before: Record<string, unknown>, after: Record<st
   const one: Readonly<Record<string, string>> = { name: NAME_LABEL[kind], abbr: '영문약어명', eng: '영문명', description: '설명', synonyms: '이음동의어', forbidden: '금칙어', isFormat: '형식단어', dom: '도메인', allowed: '허용 값' };
   for (const [k, l] of Object.entries(one)) if (k in after) put(l, s(before[k]), s(after[k]));
   if ('dataType' in after || 'length' in after || 'scale' in after) put('물리 타입', 'dataType' in before ? physText(before) : '', physText(after));
-  if (hasSec(after)) put('보안 속성', hasSec(before) ? secTextOf(before) : '', secTextOf(after));
+  if (hasSec(after)) put(SEC_LABEL, secBeforeText(before, after), secTextOf(after));
   if ('privacyBasis' in after) put(BASIS_LABEL, s(before.privacyBasis), s(after.privacyBasis));
   // 적용 범위 · 대상 시스템(코드값 — values.ts scopeAfter의 역, TP3006-02). 코드는 대상 시스템 칸(빈 값 = 공통 코드), 나머지는 적용 범위(‘공통’)
   if ('scope' in after || 'targetSystem' in after) {

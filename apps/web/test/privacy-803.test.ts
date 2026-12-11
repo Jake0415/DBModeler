@@ -11,7 +11,7 @@ import { applyRows, checkpointRows } from '../src/pages/model/recover/compare';
 import { modelCheck } from '../src/pages/model-confirm/modelCheckPort';
 import { codeBlocks } from '../src/pages/model-confirm/checkView';
 import { loadCandidates, loadSecurityRows, usedDomains } from '../src/pages/model/privacy/domainSecurity';
-import { chgFields, SEC_OPTIONS, joinSec, splitSec } from '../src/pages/dictionary/request/change';
+import { chgFields, chgOf, SEC_OPTIONS, joinSec, splitSec, valuesOfRow } from '../src/pages/dictionary/request/change';
 import { afterOf } from '../src/pages/dictionary/request/values';
 import { domainRow } from '../src/pages/dictionary/request/forms';
 import { redoRows } from '../src/pages/dictionary/request/redo';
@@ -130,10 +130,9 @@ describe('도메인 보안 값 읽기', () => {
     expect(rows.map((r) => r.id)).toEqual(['D-1']);
     expect(calls).not.toContain('dictionaryGetCheckContext:ERP');
   });
-  it('상세를 못 읽으면 문맥 값으로, 문맥 값도 없으면 오류(‘지정 없음’으로 보이지 않게)', async () => {
+  it('[TP3803-05] 상세를 못 읽으면 오류 — 암호화 방법 · 법정 근거가 빠진 문맥 값으로 대신하지 않는다', async () => {
     const a = fake({ fail: ['D-1'] });
-    const rows = await loadSecurityRows(a.api, 'ERP', await loadCandidates(a.api, 'ERP', true));
-    expect(domainSecurityLookup(rows)('D-1')).toMatchObject({ kind: 'unique', enc: 'two' });
+    await expect(loadSecurityRows(a.api, 'ERP', await loadCandidates(a.api, 'ERP', true))).rejects.toThrow();
     await expect(loadSecurityRows(a.api, 'ERP', await loadCandidates(a.api, 'ERP', false))).rejects.toThrow();
     const b = fake({ ctx: 500 });
     await expect(loadCandidates(b.api, 'ERP', true)).rejects.toThrow();
@@ -153,13 +152,49 @@ describe('사전 도메인 신청 값', () => {
   it('[BH-dictionary-158] 신청 값에 새 칸(privacyKind · privacyBasis)과 옛 칸을 함께', () => {
     expect(afterOf(add({ sec: '고유식별정보 · 암호화(양방향)', basis: ' 개인정보 보호법 제24조 ' }))).toMatchObject({ privacyKind: 'unique', personal: true, encrypted: true, encryptMethod: '양방향', privacyBasis: '개인정보 보호법 제24조' });
     const chg = (c: BasketRow['chg']): BasketRow => ({ key: 'k', kind: 'domain', op: 'change', id: 'D-1', ver: 1, name: '주민C13', chg: c! });
-    expect(afterOf(chg({ '보안 속성': ['없음', '민감정보'], '법정 근거': ['', '법'] }))).toEqual({ privacyKind: 'sensitive', personal: true, encrypted: false, encryptMethod: null, privacyBasis: '법' });
+    expect(afterOf(chg({ '보안 속성': ['없음', '민감정보'], '법정 근거': ['', '법'] }))).toEqual({ privacyKind: 'sensitive', personal: true, privacyBasis: '법' });
     expect(afterOf(chg({ '법정 근거': ['법', ''] }))).toEqual({ privacyBasis: null });
+  });
+  it('[TP3803-02] 구분 · 암호화 가운데 실제로 바뀐 것만 보낸다(방법 ‘양방향(ARIA)’을 덮지 않는다)', () => {
+    const sec = (a: string, b: string) => afterOf({ key: 'k', kind: 'domain', op: 'change', id: 'D-1', ver: 1, name: '주민C13', chg: { '보안 속성': [a, b] } });
+    expect(sec('일반 개인정보 · 암호화(양방향)', '고유식별정보 · 암호화(양방향)')).toEqual({ privacyKind: 'unique', personal: true });
+    expect(sec('고유식별정보', '고유식별정보 · 암호화(단방향)')).toEqual({ encrypted: true, encryptMethod: '단방향' });
+    expect(sec('고유식별정보 · 암호화(양방향)', '고유식별정보')).toEqual({ encrypted: false, encryptMethod: null });
+    expect(sec('없음', '민감정보 · 암호화(양방향)')).toEqual({ privacyKind: 'sensitive', personal: true, encrypted: true, encryptMethod: '양방향' });
+    expect(sec('고유식별정보', '없음')).toEqual({ privacyKind: 'none', personal: false });
+    // 구분만 바꿔도 화면 미리 검사는 폼의 최종 값으로 — 이미 암호화된 도메인에 ‘암호화 없음’ 경고가 붙지 않는다
+    expect(toCheckItem({ key: 'k', kind: 'domain', op: 'change', id: 'D-1', ver: 1, name: '주민C13', chg: { '보안 속성': ['일반 개인정보 · 암호화(양방향)', '고유식별정보 · 암호화(양방향)'] } })).toMatchObject({ privacyKind: 'unique', encrypted: true });
+  });
+  it('[TP3803-03] 반려 문서 다시 신청 — 원래 신청에 있던 키만, 폼을 다시 열면 지금 값 위에 그 변경만 얹는다', () => {
+    const it0 = { key: 'x', seq: 1, kind: 'domain', name: '주민C13', state: 'ok', op: 'change', itemId: 'D-1', itemVer: 1 };
+    const kindOnly = { privacyKind: 'unique', personal: true };
+    const [k] = redoRows([{ ...it0, before: { privacyKind: 'general', personal: true }, after: kindOnly }] as never);
+    expect(afterOf(k!)).toEqual(kindOnly);
+    const encOnly = { encrypted: true, encryptMethod: '단방향' };
+    const [e] = redoRows([{ ...it0, before: { encrypted: false, encryptMethod: null }, after: encOnly }] as never);
+    expect(afterOf(e!)).toEqual(encOnly);
+    const [n] = redoRows([{ ...it0, before: null, after: kindOnly }] as never);
+    expect(afterOf(n!), '이전 값을 모르는 문서').toEqual(kindOnly);
+    const d = detailOf('domain');
+    d.domain!.security = { personal: true, protectLevel: null, encrypted: true, encryptMethod: '양방향(ARIA)', privacyKind: 'general', privacyBasis: null };
+    const v = valuesOfRow(k!, d);
+    expect(v['보안 속성']).toBe('고유식별정보 · 암호화(양방향)');
+    expect(afterOf({ ...k!, chg: chgOf(chgFields(d), v) })).toEqual(kindOnly);
+  });
+  it('[TP3803-04] 구분이 ‘없음’이면 법정 근거를 신청에 싣지 않는다', () => {
+    const f = { group: '코드', cls: '코드', type: 'C', len: '3', scale: '', allow: '', desc: '', basis: '법 제24조' };
+    expect((domainRow({ ...f, sec: '없음' }) as { row: BasketRow }).row.vals).not.toHaveProperty('basis');
+    expect((domainRow({ ...f, sec: '암호화(양방향)' }) as { row: BasketRow }).row.vals).not.toHaveProperty('basis');
+    expect((domainRow({ ...f, sec: '민감정보' }) as { row: BasketRow }).row.vals).toMatchObject({ basis: '법 제24조' });
+    const d = detailOf('domain');
+    d.domain!.security = { personal: false, protectLevel: null, encrypted: false, encryptMethod: null, privacyKind: 'none', privacyBasis: null };
+    expect(chgOf(chgFields(d), { '법정 근거': '법' })).toEqual({});
+    expect(Object.keys(chgOf(chgFields(d), { '법정 근거': '법', '보안 속성': '민감정보' }))).toEqual(['보안 속성', '법정 근거']);
   });
   it('[BH-dictionary-158] 법정 근거 500자(코드 포인트)까지', () => {
     const f = { group: '코드', cls: '코드', type: 'C', len: '3', scale: '', allow: '', sec: '없음', desc: '' };
-    expect(domainRow({ ...f, basis: '😀'.repeat(500) })).toMatchObject({ row: { vals: { basis: '😀'.repeat(500) } } });
-    expect(domainRow({ ...f, basis: '가'.repeat(501) })).toEqual({ error: '법정 근거는 500자까지입니다', field: 'dm-basis' });
+    expect(domainRow({ ...f, sec: '민감정보', basis: '😀'.repeat(500) })).toMatchObject({ row: { vals: { basis: '😀'.repeat(500) } } });
+    expect(domainRow({ ...f, sec: '민감정보', basis: '가'.repeat(501) })).toEqual({ error: '법정 근거는 500자까지입니다', field: 'dm-basis' });
   });
   it('[BH-dictionary-158] 미리 검사 입력에 구분 · 암호화 — 고유식별인데 암호화가 없으면 security 칸 경고', () => {
     const r = add({ dataType: 'C', sec: '고유식별정보' });
@@ -192,6 +227,10 @@ describe('결재함 — 도메인 변경 내용 글', () => {
       { label: '법정 근거', before: '', after: '법' },
     ]);
     expect(diff({ personal: false }, { personal: true, encrypted: true, encryptMethod: '단방향' })).toEqual([{ label: '보안 속성', before: '없음', after: '개인정보 · 암호화(단방향)' }]);
+    // [TP3803-03] 한쪽만 바꾼 신청 — 신청하지 않은 쪽을 ‘없음’으로 말하지 않는다
+    expect(diff({ privacyKind: 'general', personal: true }, { privacyKind: 'unique', personal: true })).toEqual([{ label: '보안 속성', before: '일반 개인정보', after: '고유식별정보' }]);
+    expect(diff({ personal: true, encrypted: true, encryptMethod: '양방향', privacyKind: 'general' }, { privacyKind: 'unique', personal: true })).toEqual([{ label: '보안 속성', before: '일반 개인정보', after: '고유식별정보' }]);
+    expect(diff({ encrypted: false, encryptMethod: null }, { encrypted: true, encryptMethod: '단방향' })).toEqual([{ label: '보안 속성', before: '암호화 없음', after: '암호화(단방향)' }]);
     // 신청 전 항목에 구분 칸이 없던 때 — 옛 칸으로 읽는다
     expect(diff({ personal: false, encrypted: false }, { privacyKind: 'general', personal: true, encrypted: false })[0]).toEqual({ label: '보안 속성', before: '없음', after: '일반 개인정보' });
   });

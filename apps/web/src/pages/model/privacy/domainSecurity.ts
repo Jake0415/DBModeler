@@ -8,7 +8,7 @@
 import { createContext, useContext, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiClient, DictSearchPage } from '@neodb/api-client';
-import { ENCRYPT_KIND_NAME, type DomainSecurityRow } from '@neodb/domain';
+import type { DomainSecurityRow } from '@neodb/domain';
 import { canUser, domainSecurityLookup, type DomainSecurityLookup } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../../context';
 import { meToActor, rulesCtxFor } from '../../../session/access';
@@ -17,8 +17,6 @@ import { useIdentityEpoch } from '../../../session/sessionIdentity';
 export interface Candidate {
   id: string;
   name: string;
-  /** 검사 문맥의 값 — 상세를 읽지 못할 때만 쓴다 */
-  known?: DomainSecurityRow;
 }
 export type SecurityRow = DomainSecurityRow & { id: string; name: string };
 
@@ -34,8 +32,7 @@ export async function loadCandidates(api: ApiClient, system: string, canCtx: boo
     if (!r.ok) throw new Error('domain-security');
     return r.data.dict.flatMap((e): Candidate[] => {
       if (e.kind !== 'domain' || !e.privacyKind) return [];
-      const enc = e.enc ?? 'none';
-      return [{ id: e.id, name: e.name, known: { personal: e.privacyKind !== 'none', privacyKind: e.privacyKind, encrypted: enc !== 'none', encryptMethod: enc === 'none' ? null : ENCRYPT_KIND_NAME[enc] } }];
+      return [{ id: e.id, name: e.name }];
     });
   }
   const out: Candidate[] = [];
@@ -61,11 +58,8 @@ export async function loadSecurityRows(api: ApiClient, system: string, list: rea
   const work = async () => {
     for (let c = list[next++]; c; c = list[next++]) {
       const r = await api.call('dictionaryGetItem', { path: { kind: 'domain', id: c.id }, ...(signal ? { signal } : {}) });
-      if (!r.ok) {
-        if (!c.known) throw new Error('domain-security');
-        out.push({ id: c.id, name: c.name, ...c.known });
-        continue;
-      }
+      // TP3803-05: 하나라도 못 읽으면 오류 — 방법 · 근거가 빠진 값으로 폼을 열지 않는다
+      if (!r.ok) throw new Error('domain-security');
       const v = r.data.domain?.security;
       if (!v || (!v.personal && !v.encrypted)) continue;
       if (r.data.scope === 'system' && r.data.targetSystem !== system) continue;
@@ -119,7 +113,8 @@ export function useDomainSecurity(system: string, entities: Ents | null): Privac
     retry: false,
   });
   const look = useMemo(() => (!need ? EMPTY : !cands ? null : !cands.length ? EMPTY : rq.data ? domainSecurityLookup(rq.data) : null), [need, cands, rq.data]);
-  const error = need && !look && (cq.isError || rq.isError);
+  // 다시 읽는 동안은 오류가 아니라 ‘읽는 중’
+  const error = need && !look && ((cq.isError && !cq.isFetching) || (rq.isError && !rq.isFetching));
   const { refetch: again } = cq, { refetch: rows } = rq;
   return useMemo(() => ({ look, error, retry: () => void (cands ? rows() : again()) }), [look, error, cands, rows, again]);
 }

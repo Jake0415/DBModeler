@@ -1441,7 +1441,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const onCompareBase = () => (closeConfirm.current(), setWork('cps'), setOpenBase(true));
   // 도메인 보안 값(T-P3-803) — 속성 표 · 보안 탭 · 표 보기 · ERD · 모델 검증이 같은 값을 본다
   const privacy = useDomainSecurity(system.code, perf || demo ? null : items.entities);
-  const confirm = useConfirmCtl(confirmHostOf({ privacy: privacy.look, area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, sync: { base: sync.base, seq: sync.seq, n: sync.list.length, why: sync.why, apply: sync.apply }, gone: gone.locked ? undefined : gone.terms, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
+  const confirm = useConfirmCtl(confirmHostOf({ privacy: privacy.look, privacyWait: privacy.look ? null : { state: privacy.error ? 'failed' : 'pending', retry: privacy.retry }, area, system, state, entities: items.entities, items, doc, search: loc.search, demo: perf || !!demo, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel, sync: { base: sync.base, seq: sync.seq, n: sync.list.length, why: sync.why, apply: sync.apply }, gone: gone.locked ? undefined : gone.terms, ...(cps && !perf && !demo ? { onCompareBase } : {}) }));
   const snapVer = confirm.view.kind === 'snap' ? confirm.view.ver : confirm.view.kind === 'reviewHidden' ? confirm.view.base : null;
   useEffect(() => setCopyVer(snapVer), [snapVer]);
   closeConfirm.current = () => {
@@ -1759,7 +1759,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
                   <b>—</b>미준수
                 </span>
                 <span>
-                  <b className={ck.block ? 'u-danger' : ''}>{ck.block}</b>확정 신청 때 막는 항목
+                  <b className={ck.block ? 'u-danger' : ''}>{confirm.privacyWait && !ck.block ? '—' : ck.block}</b>확정 신청 때 막는 항목
                 </span>
               </div>
               <div className="caption muted u-mt-8">{workDoneText(area.version.ver, ck.block)}</div>

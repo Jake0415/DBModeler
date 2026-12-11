@@ -44,6 +44,27 @@ export function secTextOf(a: Readonly<Record<string, unknown>>): string {
   const s = domainSecurityOf({ personal: a.personal === true, protectLevel: str(a.protectLevel), encrypted: a.encrypted === true, encryptMethod: str(a.encryptMethod), privacyKind: str(a.privacyKind) });
   return joinSec(s.kind, s.enc);
 }
+const KIND_KEYS = ['privacyKind', 'personal', 'protectLevel'];
+const ENC_KEYS = ['encrypted', 'encryptMethod'];
+/** 신청(after)에 든 쪽(구분 · 암호화)만 — 신청하지 않은 쪽을 ‘없음’으로 읽지 않게(TP3803-03) */
+export function secSides(after: Readonly<Record<string, unknown>>): { kind: boolean; enc: boolean } {
+  return { kind: KIND_KEYS.some((k) => k in after), enc: ENC_KEYS.some((k) => k in after) };
+}
+/** 이전 값 → 신청한 쪽만 남긴 칸 글. 보안 칸이 없으면 빈 글 */
+export function secBeforeText(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string {
+  const s = secSides(after);
+  const keep = Object.entries(before).filter(([k]) => (s.kind && KIND_KEYS.includes(k)) || (s.enc && ENC_KEYS.includes(k)));
+  return keep.length ? secTextOf(Object.fromEntries(keep)) : '';
+}
+/** 칸 글 전후 → 실제로 바뀐 쪽만(TP3803-02). 이전 값을 모르면(빈 글) 둘 다 없던 것으로 본다 */
+export function secDelta([before, after]: readonly [string, string]): { kind?: PrivacyKind; enc?: EncryptKind } {
+  const b = splitSec(before), a = splitSec(after);
+  return { ...(a.kind !== b.kind ? { kind: a.kind } : {}), ...(a.enc !== b.enc ? { enc: a.enc } : {}) };
+}
+export const SEC_LABEL = '보안 속성';
+/** 개인정보 구분이 ‘없음’ — 법정 근거를 적지 않는다(TP3803-04). 서버도 구분 ‘없음’이면 근거를 비운다 */
+export const noPrivacy = (sec: string): boolean => splitSec(sec).kind === 'none';
+export const NO_BASIS_WHY = '개인정보 구분이 ‘없음’이면 법정 근거를 적지 않습니다 — 구분을 먼저 고르세요';
 export const BASIS_LABEL = '법정 근거';
 const physOf = (d: DictItemDetail) => {
   const x = d.domain;
@@ -80,7 +101,16 @@ export function withGroupId(r: BasketRow, groups: ReadonlyArray<{ id: string; na
 }
 
 /** 바구니에 담긴 변경 행의 바뀐 값 → 폼 값(다시 열면 앞서 담은 변경을 그대로 — TP2204-06) */
-export const valuesOfRow = (r: Pick<BasketRow, 'chg'> | undefined): Record<string, string> => Object.fromEntries(Object.entries(r?.chg ?? {}).map(([l, v]) => [l, v[1]]));
+/** d = 지금 항목 — 보안 속성은 지금 값 위에 바뀐 쪽만 얹는다(구분만 바꾼 행을 다시 열어 암호화가 ‘없음’이 되지 않게 — TP3803-03) */
+export function valuesOfRow(r: Pick<BasketRow, 'chg'> | undefined, d?: DictItemDetail): Record<string, string> {
+  const out = Object.fromEntries(Object.entries(r?.chg ?? {}).map(([l, v]) => [l, v[1]]));
+  const sec = r?.chg?.[SEC_LABEL];
+  if (sec && d?.kind === 'domain') {
+    const s = { ...splitSec(secOf(d)), ...secDelta(sec) };
+    out[SEC_LABEL] = joinSec(s.kind, s.enc);
+  }
+  return out;
+}
 
 /** 바뀐 칸만 — 값은 앞뒤 공백 제외로 비교 */
 export function chgOf(fields: readonly ChgField[], values: Readonly<Record<string, string>>): Record<string, FieldChange> {
@@ -89,6 +119,8 @@ export function chgOf(fields: readonly ChgField[], values: Readonly<Record<strin
     const v = (values[f.l] ?? f.cur).trim();
     if (v !== f.cur.trim()) out[f.l] = [f.cur, v];
   }
+  const sec = fields.find((f) => f.ui === 'sec');
+  if (sec && noPrivacy(values[sec.l] ?? sec.cur)) delete out[BASIS_LABEL];
   return out;
 }
 

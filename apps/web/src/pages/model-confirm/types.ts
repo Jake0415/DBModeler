@@ -81,6 +81,8 @@ export interface ModelConfirmHost {
   gone?: ReadonlySet<string>;
   /** 도메인 보안 값(T-P3-803 — 화면 모델 검증의 privEnc · privDirect). 아직 모르면 null */
   privacy?: DomainSecurityLookup | null;
+  /** 도메인 보안 값을 아직 다 읽지 못함(TP3803-01) — 통과 표시 · 신청을 보류한다. 없으면(null) 다 읽음 */
+  privacyWait?: { state: 'pending' | 'failed'; retry(): void } | null;
   areaId: string;
   systemCode: string;
   systemName: string;

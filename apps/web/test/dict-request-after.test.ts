@@ -11,7 +11,7 @@ const domAdd: BasketRow = {
   key: 'd', kind: 'domain', op: 'add', name: '명V100', abbr: '',
   vals: { group: '명칭', cls: '명', dataType: 'V', len: '100', scale: '', allow: 'A,B', sec: '개인정보 · 암호화(단방향)', desc: '이름' },
 };
-const domChg: BasketRow = { key: 'e', kind: 'domain', op: 'change', id: 'D-1', ver: 1, name: '가격N9,2', chg: { '물리 타입': ['NUMERIC(9,2)', 'NUMERIC(12,3)'], '보안 속성': ['개인정보', '없음'], 도메인그룹: ['금액', '수량'], '허용 값': ['', '0~'] } };
+const domChg: BasketRow = { key: 'e', kind: 'domain', op: 'change', id: 'D-1', ver: 1, name: '가격N9,2', chg: { '물리 타입': ['NUMERIC(9,2)', 'NUMERIC(12,3)'], '보안 속성': ['개인정보 · 암호화(양방향)', '없음'], 도메인그룹: ['금액', '수량'], '허용 값': ['', '0~'] } };
 const termChg: BasketRow = { key: 't', kind: 'term', op: 'change', id: 'T-1', ver: 3, name: '고객명', abbr: 'CUST_NM', dom: '명V100', chg: { 도메인: ['명V100', '명V200'], 영문약어명: ['CUST_NM', 'CSTMR_NM'] } };
 /* 서버 판정 함수를 그대로 불러 비교한다(사본 금지). apps/api는 데코레이터 설정이 달라 웹 tsc가 따라가지 않게 경로를 값으로 넘긴다 — 형식은 아래 선언 */
 type Kind = 'word' | 'term' | 'entity-term' | 'domain' | 'code';

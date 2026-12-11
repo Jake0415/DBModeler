@@ -8,7 +8,7 @@
 import type { DictKind } from '@neodb/domain';
 import { dictDataTypeOfAb, securityAfter } from '@neodb/rules';
 import type { BasketRow } from './basket';
-import { BASIS_LABEL, splitSec } from './change';
+import { BASIS_LABEL, SEC_LABEL, secDelta, splitSec } from './change';
 
 export type AfterValues = Record<string, unknown>;
 
@@ -41,8 +41,16 @@ export function physAfter(s: string): AfterValues {
 
 const NAME_LABELS = new Set(['단어명', '용어명', '엔터티명', '도메인명', '코드명']);
 
-/** 변경 폼 칸 하나(목업 EDIT_FIELDS 칸 이름 · 바뀐 뒤 값) → after 칸. 서버에 칸이 없는 것(도메인그룹)은 빈 객체 */
-export function fieldAfter(label: string, v: string): AfterValues {
+/** 보안 속성 변경 → 실제로 바뀐 쪽(구분 · 암호화)의 칸만(TP3803-02). 이전 값을 모르고 바꿀 값이 ‘없음’이면 둘 다 */
+function secChange(before: string, v: string): AfterValues {
+  const all = secAfter(v) as { privacyKind: unknown; personal: unknown; encrypted: unknown; encryptMethod: unknown };
+  const d = secDelta([before, v]);
+  if (!before && !d.kind && !d.enc) return all;
+  return { ...(d.kind ? { privacyKind: all.privacyKind, personal: all.personal } : {}), ...(d.enc ? { encrypted: all.encrypted, encryptMethod: all.encryptMethod } : {}) };
+}
+
+/** 변경 폼 칸 하나(목업 EDIT_FIELDS 칸 이름 · 바뀐 뒤 값 · 지금 값) → after 칸. 서버에 칸이 없는 것(도메인그룹)은 빈 객체 */
+export function fieldAfter(label: string, v: string, before = ''): AfterValues {
   if (NAME_LABELS.has(label)) return { name: v };
   switch (label) {
     case '영문약어명':
@@ -63,8 +71,8 @@ export function fieldAfter(label: string, v: string): AfterValues {
       return physAfter(v);
     case '허용 값':
       return { allowed: v };
-    case '보안 속성':
-      return secAfter(v);
+    case SEC_LABEL:
+      return secChange(before, v);
     case BASIS_LABEL:
       return { privacyBasis: v.trim() || null };
     case '적용 범위':
@@ -124,7 +132,7 @@ export function afterOf(r: BasketRow): AfterValues | undefined {
   if (r.kind === 'class') return classAfter(r);
   let o: AfterValues = {};
   if (r.op === 'change') {
-    for (const [l, [, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v) };
+    for (const [l, [b, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v, b) };
     // 한 폼에서 적용 범위와 대상 시스템을 함께 바꾸면 대상 시스템이 정한다(목업: 시스템 코드의 그 시스템 — R1-01).
     // 변경을 합칠 때는 basket.ts mergeChg가 앞 변경의 짝 칸을 버려 나중에 고른 값만 남긴다(R2-01)
     const sys = r.chg?.['대상 시스템'];

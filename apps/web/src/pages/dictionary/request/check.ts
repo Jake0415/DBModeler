@@ -8,6 +8,7 @@
 import { defaultCheckPolicy, isPrivacyKind, type CheckItem, type CheckPolicy, type CheckProblem } from '@neodb/domain';
 import { checkItem, decomposeName, itemRuleProblems, josa, openForKind, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
+import { SEC_LABEL, splitSec } from './change';
 import { afterOf } from './values';
 
 export type { CheckProblem };
@@ -76,6 +77,13 @@ export function toCheckItem(r: BasketRow): CheckItem {
     // 개인정보 구분 · 암호화(T-P3-803) — 고유식별 · 민감인데 암호화가 없으면 security 칸 경고
     if (isPrivacyKind(a.privacyKind)) o.privacyKind = a.privacyKind;
     if (typeof a.encrypted === 'boolean') o.encrypted = a.encrypted;
+    // 변경은 바뀐 쪽만 신청에 실으므로(TP3803-02) 판정은 폼의 최종 값으로 — 이미 암호화된 도메인에 경고하지 않는다
+    const sec = r.op === 'change' ? r.chg?.[SEC_LABEL]?.[1] : undefined;
+    if (sec !== undefined) {
+      const f = splitSec(sec);
+      o.privacyKind = f.kind;
+      o.encrypted = f.enc !== 'none';
+    }
   }
   return o;
 }

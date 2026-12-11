@@ -53,6 +53,8 @@ export interface ConfirmCtl {
    */
   judgeNow(alive?: () => boolean): Promise<JudgeNow>;
   block: number | null;
+  /** 도메인 보안 값을 아직 다 읽지 못함(TP3803-01) — 화면 항목에 개인정보 검사가 빠져 있다. 다 읽었으면 null */
+  privacyWait: NonNullable<ModelConfirmHost['privacyWait']> | null;
   hold: string | null;
   /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
   lock: string | null;
@@ -69,8 +71,8 @@ export interface ConfirmCtl {
 /** 판정한 대상 — 신청할 대상(submitTarget)과 같아야 보낸다 */
 export interface JudgeTarget { areaId: string; ver: number; seq: number }
 export interface JudgeNow {
-  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 · policy = 저장된 검수 기준을 읽지 못함 */
-  state: JudgeState | 'off' | 'moved' | 'stopped' | 'policy';
+  /** moved = 읽는 사이 대상이 바뀌어 버림 · stopped = alive가 꺼져 멈춤 · policy = 저장된 검수 기준을 읽지 못함 · privacy = 도메인 보안 값을 다 읽지 못함(TP3803-01) */
+  state: JudgeState | 'off' | 'moved' | 'stopped' | 'policy' | 'privacy';
   /** 그 판정으로 계산한 검증 항목 — ready · off가 아니면 null */
   items: ModelCheckItem[] | null;
   /** 판정을 시작할 때 고정한 대상 */
@@ -160,6 +162,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
   const serverItems = server && server.rev === host.items ? server.items : null;
   const items = serverItems ?? portItems;
+  // 서버 422 항목에는 개인정보 항목이 이미 들어 있다
+  const privacyWait = serverItems ? null : (host.privacyWait ?? null);
   const setServerItems = (list: ModelCheckItem[] | null, rev: unknown = host.items) => setServer(list ? { items: list, rev } : null);
   const access = useMemo(() => submitAccess(me, host.systemCode, today), [me, host.systemCode, today]);
   const { onOpenPanel } = host;
@@ -219,6 +223,22 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
       if (read.isError || !read.data) return { state: 'policy', items: null, target };
       if (!same()) return { state: 'moved', items: null, target };
       const pol = checkPolicyOf(read.data);
+      // TP3803-01: 도메인 보안 값을 다 읽을 때까지 잠깐 기다린다 — 끝나지 않거나 실패면 개인정보 검사 없이 판정하지 않는다(null = 다 읽음)
+      const privacyStop = async (): Promise<JudgeNow | null> => {
+        for (let i = 0; i < Math.max(1, JUDGE_WAIT.tries); i++) {
+          if (i > 0) await new Promise((r) => setTimeout(r, JUDGE_WAIT.ms));
+          if (!alive()) return { state: 'stopped', items: null, target };
+          if (!same()) return { state: 'moved', items: null, target };
+          const w = now.current.host.privacyWait;
+          if (!w) return null;
+          if (w.state === 'failed') break;
+        }
+        return { state: 'privacy', items: null, target };
+      };
+      if (!now.current.judgeOn) {
+        const stop = await privacyStop();
+        if (stop) return stop;
+      }
       if (!now.current.judgeOn) return { state: 'off', items: now.current.check({ areaId: h0.areaId, ver: h0.ver, items: now.current.host.items, judge: null, dbms: h0.dbms ?? null, phys: now.current.host.sync?.base ?? null, policy: pol, privacy: now.current.host.privacy ?? null }), target };
       let l: JudgeList | null = null;
       let state: JudgeState = 'failed';
@@ -232,6 +252,10 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
         state = judgeStateOf(l, target.seq);
         if (l) qc.setQueryData(key0, l);
         if (state !== 'pending') break;
+      }
+      if (state === 'ready') {
+        const stop = await privacyStop();
+        if (stop) return stop;
       }
       const h = now.current.host;
       const map = state === 'ready' && l && h.items ? overlayDoc(judgeMapOf(l.items), h.items, h.gone) : null;
@@ -258,7 +282,9 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     policyFailed: policyError && !saved,
     judgeState,
     judgeNow,
-    block: items ? checkCounts(items).block : null,
+    // 개인정보 검사가 끝나지 않았으면 0건이라고 말하지 않는다(TP3803-01)
+    block: items ? checkCounts(items).block || (privacyWait ? null : 0) : null,
+    privacyWait,
     hold: holdReason(host.save),
     lock,
     panel,

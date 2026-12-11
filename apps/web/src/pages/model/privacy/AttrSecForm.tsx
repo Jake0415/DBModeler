@@ -4,6 +4,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { ENCRYPT_KINDS, ENCRYPT_KIND_NAME, PRIVACY_KINDS, PRIVACY_KIND_NAME, type AttrSecurity, type DomainSecurity, type EncryptKind, type PrivacyKind } from '@neodb/domain';
+import { NO_BASIS_WHY } from '../../dictionary/request/change';
 import { attrSecurityEdit, finalSecurity, type AttrSecurityProblem } from '@neodb/rules';
 
 export interface AttrSecFormProps {
@@ -24,8 +25,10 @@ export function AttrSecForm({ name, dom, own, onSave, onCancel }: AttrSecFormPro
   const [bad, setBad] = useState<readonly AttrSecurityProblem[]>([]);
   const first = useRef<HTMLSelectElement>(null);
   useEffect(() => first.current?.focus(), []);
+  // 구분이 ‘없음’이면 법정 근거를 적지 않는다(TP3803-04)
+  const noKind = v.kind === 'none';
   const save = () => {
-    const r = attrSecurityEdit(dom, v);
+    const r = attrSecurityEdit(dom, noKind ? { ...v, basis: '' } : v);
     if (!r.ok) return setBad(r.problems);
     onSave(r.value);
   };
@@ -71,7 +74,12 @@ export function AttrSecForm({ name, dom, own, onSave, onCancel }: AttrSecFormPro
       </div>
       <div className="field">
         <label htmlFor={`${id}-b`}>법정 근거</label>
-        <input className="input" id={`${id}-b`} value={v.basis} {...aria('basis')} onChange={(ev) => setV({ ...v, basis: ev.target.value })} />
+        <input className="input" id={`${id}-b`} value={v.basis} {...aria('basis')} {...(noKind ? { readOnly: true, 'aria-disabled': true, 'aria-describedby': `${id}-b-why`, title: NO_BASIS_WHY } : {})} onChange={(ev) => setV({ ...v, basis: ev.target.value })} />
+        {noKind && (
+          <span className="help" id={`${id}-b-why`}>
+            {NO_BASIS_WHY}
+          </span>
+        )}
         {err('basis')}
       </div>
       <div className="field">

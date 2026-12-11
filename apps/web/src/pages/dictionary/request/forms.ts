@@ -5,6 +5,7 @@
 import { DEFAULT_LOGICAL_TYPES, PRIVACY_LIMITS, TYPE_SCOPE_COMMON, privacyTextLen, type CheckPolicy, type LogicalType } from '@neodb/domain';
 import { physType, scaleSepOf } from '@neodb/rules';
 import { newRowKey, type BasketRow } from './basket';
+import { noPrivacy } from './change';
 
 export type FormResult = { row: BasketRow } | { error: string; field: string };
 
@@ -152,7 +153,8 @@ export function domainRow(f: DomainForm, pol?: Pick<CheckPolicy, 'naming'>, type
   if (bad) return { error: bad, field: 'dm-type' };
   const name = domainName(f, pol, types);
   if (name === '—') return { error: '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수', field: 'dm-len' };
-  const long = basisError(f.basis ?? '');
+  const basis = noPrivacy(f.sec) ? '' : t(f.basis);
+  const long = basisError(basis);
   if (long) return { error: long, field: 'dm-basis' };
   const sys = onlySystem(types.find((x) => x.ab === f.type));
   return {
@@ -163,7 +165,7 @@ export function domainRow(f: DomainForm, pol?: Pick<CheckPolicy, 'naming'>, type
       op: 'add',
       name,
       abbr: '',
-      vals: valsOf({ group: t(f.group), gid: t(f.gid ?? ''), cls: t(f.cls), dataType: f.type, len: t(f.len), scale: t(f.scale), allow: t(f.allow), sec: f.sec === '없음' ? '' : f.sec, basis: t(f.basis), desc: t(f.desc) }),
+      vals: valsOf({ group: t(f.group), gid: t(f.gid ?? ''), cls: t(f.cls), dataType: f.type, len: t(f.len), scale: t(f.scale), allow: t(f.allow), sec: f.sec === '없음' ? '' : f.sec, basis, desc: t(f.desc) }),
     },
   };
 }
