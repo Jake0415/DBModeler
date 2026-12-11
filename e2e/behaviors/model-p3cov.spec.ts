@@ -12,6 +12,7 @@ import type * as Y from 'yjs';
 import { addEntity, addRelation, addView, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
 import { DEFAULT_TYPE_RULES } from '../../packages/domain/src/catalog';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, startFixedCollab, testPassword } from '../scenarios/support';
@@ -117,6 +118,11 @@ async function openDdl(p: Page, query: string): Promise<void> {
   await p.goto(`/ddl?${query}`);
   await expect(p.getByRole('heading', { name: 'DDL 출력', exact: true })).toBeAttached({ timeout: 20_000 });
   await expect(p.locator('#sql')).not.toHaveAttribute('aria-busy', 'true', { timeout: 20_000 });
+}
+async function openDict(p: Page): Promise<void> {
+  if ((await p.locator('#tr-col').getAttribute('aria-expanded')) === 'false') await p.locator('#tr-exp').click();
+  await p.locator('#lt-d').click();
+  await expect(p.locator('#dict-q')).toBeVisible();
 }
 const toast = (p: Page, t: string | RegExp): Locator => p.locator('#toasts .toast').filter({ hasText: t }).last();
 const node = (p: Page, eid: string): Locator => p.locator(`#cv [id="n-${eid}"]`);
@@ -553,7 +559,7 @@ test.describe('이미지 내보내기(ERD)', () => {
   });
 });
 
-/* ═════════════ 6. 단어 후보 · 사전 패널 · 표준 맞추기 결과 · 용어 신청 결과 — 제품에 없음 ═════════════ */
+/* ═════════════ 6. 단어 후보 · 사전 패널(T-P3-203) · 표준 맞추기 결과 · 용어 신청 결과(제품에 없음) ═════════════ */
 test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () => {
   let area = '';
   let ids = { c: '', o: '' };
@@ -564,38 +570,44 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
   });
 
   test('[BH-model-067] 준수율 막대 ‘후보 대기 <n>’ 클릭 → candidates 화면(이 영역에서 나온 처리 대기 후보 수)', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 준수율 막대에 ‘후보 대기 <n>’(목업 53 #c-cand)이 없음');
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     const st = p.getByRole('link', { name: /후보 대기/ });
-    await expect(st).toContainText(/후보 대기 \d+/);
+    const r = await p.request.get(`/api/v1/candidates?area=${area}`);
+    expect(r.status()).toBe(200);
+    await expect(st).toHaveText(`후보 대기 ${((await r.json()) as { counts: { open: number } }).counts.open}`);
     await st.click();
     await expect(p).toHaveURL(/\/candidates/);
+    await expect(p.locator('h1')).toHaveText('후보 큐');
   });
 
   test('[BH-model-078] 사전 패널 [후보 등록] — 검색창이 비었을 때 토스트 ‘후보로 올릴 단어를 검색창에 입력하세요’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 사전 패널(PN-32)에 [후보 등록](#dict-cand)이 없음');
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
+    await openDict(p);
     await p.getByRole('textbox', { name: '사전 용어 검색' }).fill('');
     await p.getByRole('button', { name: '후보 등록' }).click();
     await expect(toast(p, '후보로 올릴 단어를 검색창에 입력하세요')).toBeVisible();
   });
 
   test('[BH-model-080] 사전 패널 [후보 등록] — 검색어를 단어 후보로 등록 · 토스트 ‘‘<단어>’을 단어 후보로 등록했습니다 — 발생 위치 <n>곳 · DA가 후보 큐에서 처리합니다’ + [후보 큐 열기]', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 모델 사전 패널(PN-32)에 [후보 등록](#dict-cand)이 없음');
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     await selectEntity(p, ids.c);
+    await openDict(p);
+    await expect(p.locator('#c-cand')).toHaveText(/^\d+$/);
+    const before = Number(await p.locator('#c-cand').textContent());
     await p.getByRole('textbox', { name: '사전 용어 검색' }).fill('P3후보');
     await p.getByRole('button', { name: '후보 등록' }).click();
-    const t = toast(p, /‘P3후보’을 단어 후보로 등록했습니다 — 발생 위치 \d+곳 · DA가 후보 큐에서 처리합니다/);
+    const t = toast(p, '‘P3후보’을 단어 후보로 등록했습니다 — 발생 위치 1곳 · DA가 후보 큐에서 처리합니다');
     await expect(t).toBeVisible();
-    await expect(t.getByRole('button', { name: '후보 큐 열기' })).toBeVisible();
+    await expect(p.locator('#c-cand')).toHaveText(String(before + 1));
+    await t.getByRole('button', { name: '후보 큐 열기' }).click();
+    await expect(p.locator('#cd-name')).toHaveText('P3후보');
+    await expect(p.locator('#cd-places')).toContainText('CD고객번호');
   });
 
   test('[BH-model-170] 자동완성 ‘단어 후보 등록 — ‘<단어>’’ 고르기 → 속성은 입력대로 남고 후보 등록 · 토스트 ‘… ‘<엔터티.속성>’은 승인될 때까지 대기(미준수로 집계)’ + [후보 큐 열기]', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 자동완성 ‘단어 후보 등록’이 후보를 등록하지 않고 ‘사전 화면에서 단어 후보로 등록합니다’ 토스트로 사전 화면에 넘김(ModelPage candidate) — 속성 대기 · 행 토스트 없음');
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     await selectEntity(p, ids.c);
@@ -607,21 +619,38 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
     const t = toast(p, /‘삼텐후보값’을 단어 후보로 등록했습니다 — ‘CD고객\.삼텐후보값’은 승인될 때까지 대기\(미준수로 집계\)/);
     await expect(t).toBeVisible();
     await expect(t.getByRole('button', { name: '후보 큐 열기' })).toBeVisible();
+    // 속성은 입력한 대로 남고, 서버의 후보에 그 속성이 발생 위치로 있다
+    await expect(node(p, ids.c)).toContainText('삼텐후보값');
+    const r = await p.request.get(`/api/v1/candidates?area=${area}`);
+    const c = ((await r.json()) as { items: Array<{ name: string; here: Array<{ entId: string; attrName: string }> }> }).items.find((x) => x.name === '삼텐후보값');
+    expect(c?.here).toMatchObject([{ entId: ids.c, attrName: '삼텐후보값' }]);
   });
 
   test('[BH-model-125][BH-model-126] 단어 승인 대기 띠 ‘단어 승인 대기 <n> — …’ + 안내 문장 · 띠의 속성 이름 클릭 → 그 속성 하나의 ‘표준 예외로 유지’ 창', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 단어 후보를 기다리는 속성을 만들 경로가 없음(후보 등록이 모델 화면에 없음 — BH-model-080 · 170) — 띠 안내 문장 ‘승인되면 표준이 됩니다. … 예외로 유지하세요.’도 없음');
     const p = await newPage(browser, 'tmod');
     await openModel(p, area);
     await selectEntity(p, ids.c);
+    await openDict(p);
     await p.getByRole('textbox', { name: '사전 용어 검색' }).fill('P3대기');
     await p.getByRole('button', { name: '후보 등록' }).click();
+    await expect(toast(p, '‘P3대기’을 단어 후보로 등록했습니다')).toBeVisible();
     await openModel(p, area);
     const band = p.locator('.banner').filter({ hasText: '단어 승인 대기' });
-    await expect(band).toContainText(/단어 승인 대기 \d+ — 단어 ‘P3대기’ 후보/);
+    await expect(band).toContainText(/단어 승인 대기 \d+ — /);
+    await expect(band).toContainText(/단어 ‘P3대기’ 후보 대기: CD고객\./);
     await expect(band).toContainText('승인되면 표준이 됩니다. 기다리지 않고 확정 신청하려면 속성을 눌러 건마다 사유를 남기고 예외로 유지하세요.');
-    await band.getByRole('button', { name: /CD고객\./ }).first().click();
-    await expect(p.getByRole('dialog', { name: /표준 예외로 유지/ })).toBeVisible();
+    const more = p.locator('#ban-toggle');
+    if ((await more.count()) && (await more.getAttribute('aria-expanded')) === 'false') await more.click();
+    const link = band.getByRole('button', { name: /^CD고객\./ }).last();
+    const name = (await link.textContent())!;
+    await link.click();
+    const dlg = p.getByRole('dialog', { name: /표준 예외로 유지/ });
+    await expect(dlg).toContainText(name);
+    await dlg.getByLabel('사유 *').fill('P3COV 예외');
+    await dlg.getByRole('button', { name: '예외 기록' }).click();
+    await expect(toast(p, '예외로 기록했습니다')).toBeVisible();
+    // 그 속성은 더는 기다리지 않는다
+    await expect(p.locator('#ban-left').getByRole('button', { name, exact: true })).toHaveCount(0);
   });
 
   test('[BH-model-015] 표준 맞추기 결과를 가지고 도착 — 다른 영역 결과면 반영하지 않고 위험 토스트 ‘… 결과를 반영하지 않았습니다 —다른 업무 영역. 선택은 보존돼 있으니 표준 맞추기에서 다시 적용하세요’', async ({ browser }) => {
@@ -654,10 +683,37 @@ test.describe('단어 후보 · 표준 맞추기 · 용어 신청 결과', () =>
   });
 
   test('[BH-model-017] 열 때 — 기다리던 단어 후보가 승인되면 토스트 ‘후보 ‘<단어>’ 승인 — 속성 <n>건을 표준 맞추기에서 다시 판정하세요’', async ({ browser }) => {
-    test.fixme(true, 'F-837 제품 결함: 단어 후보를 기다리는 속성이 없고(BH-model-080 · 170) 후보 승인 알림 토스트도 없음');
     const p = await newPage(browser, 'tmod');
-    await openModel(p, area);
-    await expect(toast(p, /후보 ‘.+’ 승인 — 속성 \d+건을 표준 맞추기에서 다시 판정하세요/)).toBeVisible();
+    const a017 = await mkArea('후보승인');
+    let e017 = '';
+    await seedDoc(p, a017, (d) => (e017 = custOrd(d, 'CE').c));
+    const ver = await editVer(p, a017);
+    const word = '승인시험말';
+    const attr = (await serverItems(p, a017)).entities.find((e) => e.id === e017)!.attrs[0]!;
+    const reg = await p.request.post('/api/v1/candidates', { headers: { 'idempotency-key': randomUUID() }, data: { items: [{ kind: 'word', name: word, places: [{ areaId: a017, ver, entId: e017, entName: 'CE고객', attrId: attr.id, attrName: attr.name }] }] } });
+    expect(reg.status(), await reg.text()).toBe(200);
+    const cand = ((await reg.json()) as { items: Array<{ candidate: { id: string; rev: number } }> }).items[0]!.candidate;
+    // 신청 → DA가 후보를 그 신청에 연결 → 결재선 승인(실제 API)
+    let doc = await requestDict(BASE, `${word} 신청`, [{ key: 'i1', kind: 'word', op: 'add', name: word, abbr: 'ZQAP', after: { eng: 'ZQ approve', description: '시험 단어' } }], 'none');
+    const da = await apiAs(BASE, 'tda');
+    const own = await apiAs(BASE, 'town');
+    try {
+      const l = await da.post(`/api/v1/candidates/${cand.id}/link`, { headers: { 'if-match': String(cand.rev) }, data: { docId: doc.id, itemKey: 'i1' } });
+      expect(l.status(), await l.text()).toBe(200);
+      for (let i = 0; i < 4 && doc.step !== 'done'; i++) {
+        const r = await (doc.step === 'da' ? da : own).post(`/api/v1/approvals/${doc.id}/approve`, { headers: { 'if-match': String(doc.rev) }, data: {} });
+        expect(r.status(), await r.text()).toBe(200);
+        doc = (await r.json()) as typeof doc;
+      }
+    } finally {
+      await da.dispose();
+      await own.dispose();
+    }
+    expect(doc.step).toBe('done');
+    await openModel(p, a017);
+    await expect(toast(p, `후보 ‘${word}’ 승인 — 속성 1건을 표준 맞추기에서 다시 판정하세요`)).toBeVisible();
+    // 속성은 ‘조합 가능’이 된다
+    await expect.poll(async () => (await serverItems(p, a017)).entities.find((e) => e.id === e017)!.attrs[0]!.s, { timeout: 20_000 }).toBe('comb');
   });
 });
 

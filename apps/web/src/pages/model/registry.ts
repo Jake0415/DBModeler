@@ -197,7 +197,7 @@ const add = <T extends { id: string; order: number }>(list: T[], item: T) => {
  * 안내 띠 순서 — 목업 model.html BAN(2637): off · rec · lock · view · sync · gate · left · imp · big(F-600).
  * rec · imp는 등록 띠가 아니라 화면이 그리는 띠라 여기 순번으로 끼운다. ref(참조 엔터티 띠 — 목업 BAN 밖)는 gate 앞.
  */
-export const BAN_ORDER = { off: 10, rec: 15, lock: 20, view: 30, ref: 50, gate: 60, imp: 80, big: 90 } as const;
+export const BAN_ORDER = { off: 10, rec: 15, lock: 20, view: 30, ref: 50, gate: 60, left: 70, imp: 80, big: 90 } as const;
 const banRank = (id: string) => (BAN_ORDER as Record<string, number>)[id] ?? bannerItems.find((b) => b.id === id)?.order ?? 1000;
 /** 띠 목록을 목업 순서로(같은 순번이면 들어온 순서 그대로) */
 export const arrangeBanners = <T extends { id: string }>(list: readonly T[]): T[] => list.map((b, i) => ({ b, i })).sort((x, y) => banRank(x.b.id) - banRank(y.b.id) || x.i - y.i).map((x) => x.b);

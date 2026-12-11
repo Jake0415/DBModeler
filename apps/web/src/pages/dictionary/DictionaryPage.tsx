@@ -43,6 +43,7 @@ import { useBasketRestore } from './request/basketRestore';
 import { opRow, sameFieldsOf, withGroupId } from './request/change';
 import { groupsOf } from './request/forms';
 import { DimButton, ReadOnlyBasket, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
+import { candIdOf, useCandOpen } from './request/candLink';
 import { SameDialog } from './request/SameDialog';
 import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
 import { useVirtualRows } from './virtual';
@@ -187,6 +188,8 @@ export function DictionaryPage() {
     if (r) setRq(r);
     if (!canRequest && new URLSearchParams(loc.search).get('basket') === '1') setRoBasket(true);
   }, [loc.search, canRequest]);
+  // ?cand=<후보 ID> — 후보 큐에서 전환(BH-dictionary-200)
+  useCandOpen({ api, candId: canRequest ? candIdOf(loc.search) : null, onOpen: (c) => setRq({ kind: c.kind, cand: c, nonce: Date.now(), by: me.id }), toast });
   // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다.
   // TP2206-02: 지금 주소의 redo 문서에 대한 응답만 반영한다 — redo가 바뀌거나 화면을 떠나면 그 요청은 취소 · 무시하고, 지울 때도 라우터의 지금 주소에서 그 redo만 지운다.
   const redoId = canRequest ? new URLSearchParams(loc.search).get('redo') : null;
@@ -553,8 +556,9 @@ export function DictionaryPage() {
     setRq(null);
     setRoBasket(false);
     const p = new URLSearchParams(loc.search);
-    if (p.has('req') || p.has('basket')) {
+    if (p.has('req') || p.has('basket') || p.has('cand')) {
       p.delete('req');
+      p.delete('cand');
       p.delete('basket');
       const next = p.toString() ? `?${p.toString()}` : '';
       reqSeen.current = reqSig(next);
@@ -1281,7 +1285,7 @@ export function DictionaryPage() {
           </div>
         </div>
         {rq && canRequest ? (
-          <RequestPanel uid={me.id} open={rq} onClose={closeReq} />
+          <RequestPanel uid={me.id} canLink={canNow(me, 'cand.decide', today)} open={rq} onClose={closeReq} />
         ) : sel && (selKey || !isBareSel(sel) || resolved === null) ? (
           <DetailPanel
             sel={sel}

@@ -107,14 +107,14 @@ describe('선택 · 처리 · 일괄 막대', () => {
     expect($('#sd-prev').textContent).toContain('0결재 신청');
     expect($('#sd-prev').textContent).toContain('3남는 미준수');
   });
-  it('[BH-standardize-015][SC-34] 처리 선택지 = 서버 actions · 후보 등록은 흐리게 + 이유 · 바꾸면 체크되고 줄 숫자 반영', async () => {
+  it('[BH-standardize-015][SC-34] 처리 선택지 = 서버 actions · 미등록의 기본 처리 = 후보 등록 · 바꾸면 체크되고 줄 숫자 반영', async () => {
     await open('/standardize?area=a1');
     const sel = trOf('E2').querySelector<HTMLSelectElement>('select')!;
     expect([...sel.options].map((o) => o.textContent)).toEqual(['용어 신청 묶음', '예외로 유지']);
     const s3 = trOf('at3').querySelector<HTMLSelectElement>('select')!;
-    expect(s3.options[0]!.disabled).toBe(true);
-    expect(s3.options[0]!.textContent).toBe('후보 등록 — 후보 등록은 준비 중입니다');
-    expect(s3.value).toBe('keep_ex');
+    expect(s3.options[0]!.disabled).toBe(false);
+    expect(s3.options[0]!.textContent).toBe('후보 등록');
+    expect(s3.value).toBe('cand_register');
     fireEvent.change(sel, { target: { value: 'request_term' } });
     expect(box('E2').checked).toBe(true);
     expect($('#sd-prev').textContent).toContain('1결재 신청 (용어 1)');

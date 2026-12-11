@@ -626,7 +626,7 @@ describe('속성 표 · 자동완성 · 확대 — 더', () => {
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(within(lb()).getByText('＋ ‘고객등급x’ 그대로 입력(미준수로 집계)')).toBeTruthy());
     fireEvent.mouseDown(within(lb()).getByText('단어 후보 등록 — ‘고객등급x’'));
-    expect(toasts()).toContain('‘고객등급x’은(는) 사전 화면에서 단어 후보로 등록합니다');
+    await waitFor(() => expect(node('e-ord').textContent).toContain('고객등급x'));
   });
   it('[BH-model-223][BH-model-225][BH-model-232][BH-model-236] Shift+1 맞춤 · Ctrl+- 축소 · Ctrl+0 · 미니맵 다시 펼침', async () => {
     await open('/model?area=a1');
