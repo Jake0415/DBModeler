@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { appendYdocUpdates, insertAudit, latestCheckpoint, schema, updatesAfter, type Db, type DbTx, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
 import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type CheckpointStats, type ModelCheckpointKind } from '@neodb/domain';
 import type { DocTarget } from './access.js';
+import { sourceEntity, type FoundSource, type RefWant } from './ref-source.js';
 import { isDoing, touchWork } from './work.js';
 
 /** 버전 행 + 고정 칸(0009) */
@@ -75,6 +76,29 @@ export class Store {
       [areaId, ver],
     );
     return (r.rows[0]?.body as Record<string, unknown> | undefined) ?? null;
+  }
+
+  /**
+   * 참조 사본 갱신의 근거(T-P3-041) — 원본 확정본의 그 엔터티 + 원본 영역의 시스템. 지운 영역 · 없는 판 · 확정본 아님 · 그 판에 없는 엔터티는 빠진다.
+   * 본문 전체가 아니라 그 엔터티만 읽는다. 열람 판정은 부르는 쪽(적용 직전).
+   */
+  async refSources(wants: readonly RefWant[]): Promise<FoundSource[]> {
+    if (wants.length === 0) return [];
+    const r = await this.pool.query(
+      `select q.area, q.id, q.ver, a.system_code, x.e from unnest($1::uuid[], $2::text[], $3::int[]) as q(area, id, ver)
+         join catalog.areas a on a.id = q.area and a.deleted_at is null
+         join model.model_versions v on v.area_id = q.area and v.ver = q.ver and v.state = 'confirmed'
+         join model.snapshots s on s.id = v.snapshot_id
+         cross join lateral jsonb_path_query(s.body, '$.entities[*]') as x(e)
+        where x.e->>'id' = q.id`,
+      [wants.map((w) => w.area), wants.map((w) => w.id), wants.map((w) => w.ver)],
+    );
+    return r.rows.flatMap((x: { id: string; ver: number; system_code: string; area: string; e: unknown }) => {
+      const entity = sourceEntity(x.e);
+      // 영역 id는 문서에 적힌 글자 그대로(uuid 칸은 소문자로 돌아온다)
+      const area = wants.find((w) => w.id === x.id && w.ver === x.ver && w.area.toLowerCase() === x.area)?.area;
+      return entity && area ? [{ systemCode: x.system_code, source: { area, id: x.id, ver: x.ver, entity } }] : [];
+    });
   }
 
   /** 만료된 고정(state edit · freeze_expires_at < now()) — 정리 후보 */

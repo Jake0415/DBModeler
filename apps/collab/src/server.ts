@@ -21,6 +21,7 @@ import { SESSION_COOKIE, judgeSession, loadSession, loadSessionById, parseCookie
 import { dbUrlWithTimeout, type CollabConfig } from './config.js';
 import { hasPending } from './complete.js';
 import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
+import type { FoundSource, RefWant } from './ref-source.js';
 import { Store } from './store.js';
 import { batchRoute } from './batch/route.js';
 import { stopBatches } from './batch/shutdown.js';
@@ -468,53 +469,83 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         ctl.countReject('unsupported-sync-type');
         throw deny('unsupported-sync-type', 4400);
       }
-      // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
-      // 기다렸으면 세션 행을 다시 본다(알림 없는 로그아웃 — TP3013-02). 그 조회 동안 다음 묶음이 문을 닫았으면 다시 기다린다
-      while (ctl.writeGate !== null) {
-        await ctl.writeGate;
-        if (ctl.dead) throw deny('owner-conflict', 4409);
-        if (!(await sessionStillThere(ctx.sessionId, ctx.userId))) throw deny(ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, todayStr()) ?? 'session-revoked', 4401);
-      }
-      if (ctl.dead) throw deny('owner-conflict', 4409);
-      const entering = ctl.enter(c);
-      const hold = entering instanceof Promise ? await entering : entering;
-      today = todayStr();
-      try {
-        if (!ctl.keep(hold, document)) throw deny('load-failed', 4500);
-        assertLive(ctl, c, ctx, today); // 마지막 기다림 뒤 — 여기부터 적용까지 기다림이 없다
-        // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다 — 판정 · 빈도에 세지 않는다
-        if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) {
-          c.readOnly = ctl.blockReason(ctx, today) !== null;
-          if (!c.readOnly) hold.accepted = true;
-          return;
-        }
-        // 1) 재검사(권한 ③ ④)
-        const blocked = ctl.blockReason(ctx, today);
-        if (blocked !== null) return refuse(blocked); // read-only · frozen(고정 중 — T-P2-602c)
-        // 2) 크기 상한
-        if (payload.byteLength > cfg.maxUpdateBytes) return refuse('update-too-large');
-        // 3) 빈도 상한
-        const rate = ctl.rateOf(c).take();
-        if (rate === 'close') { ctl.countReject('rate-limited'); throw deny('rate-limited', 4429); }
-        if (rate === 'limited') return refuse('rate-limited');
-        // 4) 통째 반영 · 5) 쓰기 검증(작업용 사본)
-        const t = ctl.trial(payload);
-        if (!t.ok) return refuse(t.reason, t.issues);
-        if (t.changed) ctl.markDailyFirst(today);
-        if (t.fix.length > 0) ctl.stage(); // 사용자 갱신 + 보정을 한 저장으로(수정 1 TP2403-04)
-        c.readOnly = false;
-        hold.accepted = true;
-        hold.changed = t.changed;
-        hold.fix = t.fix;
-      } catch (e) {
-        ctl.leave(hold);
-        throw e;
-      }
-
       /** 이 메시지만 받지 않는다 — readOnly라 Hocuspocus가 반영하지 않는다(반영 · 저장 · 방송 · ACK 없음). afterHandleMessage가 되돌린다 */
-      function refuse(reason: Parameters<DocCtl['reject']>[1], issues?: Parameters<DocCtl['reject']>[2]): void {
+      const refuse = (reason: Parameters<DocCtl['reject']>[1], issues?: Parameters<DocCtl['reject']>[2]): void => {
         c.readOnly = true;
-        ctl!.reject(c, reason, issues);
+        ctl.reject(c, reason, issues);
+      };
+      const sessionGone = async (): Promise<boolean> => !(await sessionStillThere(ctx.sessionId, ctx.userId));
+      const goneDeny = () => deny(ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, todayStr()) ?? 'session-revoked', 4401);
+      // 참조 사본을 원본 새 판으로 바꾸는 갱신(T-P3-041)만 두 번 돈다 — 첫 판정이 알려 준 원본을 쓰기 구간 **밖에서** 읽고 처음부터 다시 판정한다.
+      // 그동안 다른 연결의 쓰기는 지나가고, 이 연결의 뒤 메시지는 Hocuspocus가 이 메시지를 끝낼 때까지 기다린다(한 사람의 편집 차례는 그대로).
+      let found: FoundSource[] | null = null;
+      try {
+        for (;;) {
+          // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
+          // 기다렸으면 세션 행을 다시 본다(알림 없는 로그아웃 — TP3013-02). 그 조회 동안 다음 묶음이 문을 닫았으면 다시 기다린다
+          while (ctl.writeGate !== null) {
+            await ctl.writeGate;
+            if (ctl.dead) throw deny('owner-conflict', 4409);
+            if (await sessionGone()) throw goneDeny();
+          }
+          if (ctl.dead) throw deny('owner-conflict', 4409);
+          const entering = ctl.enter(c);
+          const hold = entering instanceof Promise ? await entering : entering;
+          today = todayStr();
+          let wants: RefWant[];
+          try {
+            if (!ctl.keep(hold, document)) throw deny('load-failed', 4500);
+            assertLive(ctl, c, ctx, today); // 마지막 기다림 뒤 — 여기부터 적용까지 기다림이 없다
+            // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다 — 판정 · 빈도에 세지 않는다
+            if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) {
+              c.readOnly = ctl.blockReason(ctx, today) !== null;
+              if (!c.readOnly) hold.accepted = true;
+              return;
+            }
+            // 1) 재검사(권한 ③ ④)
+            const blocked = ctl.blockReason(ctx, today);
+            if (blocked !== null) return refuse(blocked); // read-only · frozen(고정 중 — T-P2-602c)
+            // 2) 크기 상한
+            if (payload.byteLength > cfg.maxUpdateBytes) return refuse('update-too-large');
+            // 3) 빈도 상한 — 메시지마다 한 번(원본을 읽고 다시 도는 것은 세지 않는다)
+            if (found === null) {
+              const rate = ctl.rateOf(c).take();
+              if (rate === 'close') { ctl.countReject('rate-limited'); throw deny('rate-limited', 4429); }
+              if (rate === 'limited') return refuse('rate-limited');
+            }
+            // 4) 통째 반영 · 5) 쓰기 검증(작업용 사본) — 원본 영역을 지금 볼 수 있는 원본만 근거로 쓴다
+            const t = ctl.trial(payload, found?.filter((f) => canView(ctx.actor, f.systemCode, today)).map((f) => f.source));
+            if (t.ok) {
+              if (t.changed) ctl.markDailyFirst(today);
+              if (t.fix.length > 0) ctl.stage(); // 사용자 갱신 + 보정을 한 저장으로(수정 1 TP2403-04)
+              c.readOnly = false;
+              hold.accepted = true;
+              hold.changed = t.changed;
+              hold.fix = t.fix;
+              return;
+            }
+            if (!t.wants) return refuse(t.reason, t.issues);
+            wants = t.wants;
+          } catch (e) {
+            ctl.leave(hold);
+            throw e;
+          }
+          if (found === null) document.addDirectConnection(); // 읽는 동안 문서를 붙든다(편집자가 나가도 내리지 않게)
+          found = [];
+          ctl.leave(hold);
+          try {
+            found = await store.refSources(wants);
+          } catch {
+            ctl.countReject('load-failed');
+            throw deny('load-failed', 4500);
+          }
+          if (await sessionGone()) throw goneDeny();
+        }
+      } finally {
+        if (found !== null) {
+          document.removeDirectConnection();
+          setImmediate(() => unloadIfUnused(document)); // 적용이 끝난 뒤 — 쓰는 연결이 없으면 내린다
+        }
       }
     },
 
