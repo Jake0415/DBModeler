@@ -102,7 +102,7 @@ export interface ReviewStepProps {
   handleAuth: (status: number, error: { code: string; message: string }) => boolean;
   /** 저장 충돌(409 다른 탭 변경 · 행위자 거절) — 페이지가 처리했으면 true(BH-125 · 126) */
   /** part = 앞 요청에서 이미 저장된 행(n) · 부분 저장 안내(head) — 충돌 안내와 함께 보이고 저장 표시도 일부 저장으로(TP3106-R1-03) */
-  onConflict?: (r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => boolean;
+  onConflict?: (r: { status: number; error: { code: string; message: string; detail?: unknown } }, part?: { n: number; head: string }) => boolean;
   chipsRef: RefObject<HTMLDivElement | null>;
   /**
    * 쓰기를 멈췄나(사용자 바뀜 — 새로고침 전, BH-126) — 요청을 보내기 직전에 다시 읽는다. true면 기다리던 입력(사용 중지 사유)을 보내지 않고 버린다.
@@ -318,7 +318,7 @@ export function ReviewStep(props: ReviewStepProps) {
     batchRef.current = b;
     propsRef.current.onBatch(b);
   };
-  const fail = (head0: string, r: { status: number; error: { code: string; message: string } }, part?: { n: number; head: string }) => {
+  const fail = (head0: string, r: { status: number; error: { code: string; message: string; detail?: unknown } }, part?: { n: number; head: string }) => {
     // 저장 충돌(다른 탭 변경 · 사용자 바뀜)은 페이지가 안내하고 하단 저장 표시를 바꾼다(BH-125 · 126 — TP3106-05).
     // 앞 요청이 저장된 부분 저장이면 저장된 행 수도 함께 넘겨 충돌 안내가 부분 저장 안내를 삼키지 않게 한다(TP3106-R1-03)
     if (propsRef.current.onConflict?.(r, part)) return;

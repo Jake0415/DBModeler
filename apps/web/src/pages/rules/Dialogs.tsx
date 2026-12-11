@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { POLICY_LIMITS, type ApiError, type PolicyBody, type PolicyRuleKind } from '@neodb/domain';
-import { POL_FIELD_NAME, POL_KIND_NAME, policyChanges, policyConflicts, policyRule, ruleText, type PolicyChange, type PolicyConflict, type RulePolicy } from '@neodb/rules';
+import { POL_FIELD_NAME, POL_KIND_NAME, policyChanges, policyConflicts, policyRule, ruleText, type PolicyChange, type PolicyConflict } from '@neodb/rules';
 import { useApi } from '../../context';
 import { idemInProgress, idemOutcome, newIdemKey, type useIdempotency } from '../../lib/idempotency';
 import { actorRefused } from '../../session/actor';
@@ -10,7 +10,7 @@ import { identityEpochNow } from '../../session/sessionIdentity';
 import { failureSentence } from '../../session/failure';
 import { Dialog } from '../../shell/Dialog';
 import { useToast } from '../../shell/Toast';
-import { IMPACT_POLL, RP_KEY, getImpact, getPolicy, propose, savePolicy, startImpact, type PolicyImpact, type PolicyImpactResult } from './policyPort';
+import { IMPACT_POLL, RP_KEY, getImpact, getPolicy, propose, savePolicy, startImpact, type PolicyImpact, type PolicyImpactResult, type RulePolicy } from './policyPort';
 
 export const NO_EDIT = '저장하지 않았습니다. 검수 기준은 DA · Admin만 고칠 수 있습니다';
 /** 영향 작업을 읽다가 잠깐 끊겨도 다시 읽는 횟수 */

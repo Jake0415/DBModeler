@@ -1466,7 +1466,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const own = items.entities.filter((e) => !e.ref);
   // 준수율 막대 · 영역 메뉴 ‘표준 맞추기’ 배지(목업 updateComp 459 · areaNavBad 1818)
   // TPG6F29-02: 사본 화면은 본문 extra(snapshotExtraOf)를 산출물과 같은 우선순위로 병합
-  const comp = useMemo(() => compOf(items, system.dbms, snapshotExtraOf(doc), gone.locked ? undefined : gone.terms), [items, system.dbms, doc, gone]);
+  const comp = useMemo(() => compOf(items, system.dbms, snapshotExtraOf(doc), gone.locked ? undefined : gone.terms, confirm.policy), [items, system.dbms, doc, gone, confirm.policy]);
   // TP705f-01: 판정(std-align)에 쓰이는 문서 값 — 바뀌면 띠가 판정 머리를 다시 읽는다
   const bandSig = useMemo(
     () => JSON.stringify(items.entities.filter((e) => !e.ref).map((e) => [e.id, e.name, e.phys, e.attrs.map((a) => [a.id, a.name, a.phys, a.dom, a.type, a.len, a.scale])])),
@@ -1531,6 +1531,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
               items,
               dbms: system.dbms,
               base: snapshotExtraOf(doc),
+              policy: confirm.policy,
               inView: (id) => shown.entities.some((e) => e.id === id),
               showAll: () => G.g.setView(ed.ALL_VIEW),
               select,

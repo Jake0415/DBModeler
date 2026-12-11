@@ -2,8 +2,8 @@
  * 신청 폼 입력 형식(PN-12 — 목업 dictionary.html add 581줄의 필수 · 길이 부분만) — 단어 · 도메인 · 용어 · 엔터티 용어.
  * 같은 이름 · 금칙어 · 약어 겹침 · 분해 미등록 단어 같은 규칙 검사는 rules checkItem(T-P2-201b) 몫 — 포트 check.ts(D-036)로 받는다.
  */
-import { DEFAULT_LOGICAL_TYPES } from '@neodb/domain';
-import { physType } from '@neodb/rules';
+import { DEFAULT_LOGICAL_TYPES, type CheckPolicy } from '@neodb/domain';
+import { physType, scaleSepOf } from '@neodb/rules';
 import { newRowKey, type BasketRow } from './basket';
 
 export type FormResult = { row: BasketRow } | { error: string; field: string };
@@ -101,8 +101,8 @@ export function domainPhys(vals: Readonly<Record<string, string>> | undefined): 
   return physType(ty, vals?.len ?? '', vals?.scale ?? '', 'PostgreSQL').type || '(매핑 없음)';
 }
 
-/** 도메인 이름 — 도메인분류 + 타입 축약 + 길이(,소수)(목업 dm-name). 길이가 틀리면 ‘—’ */
-export function domainName(f: { cls: string; type: string; len: string; scale: string }): string {
+/** 도메인 이름 — 도메인분류 + 타입 축약 + 길이(,소수 — 기호는 검수 기준 pol의 소수점 기호)(목업 dm-name). 길이가 틀리면 ‘—’ */
+export function domainName(f: { cls: string; type: string; len: string; scale: string }, pol?: Pick<CheckPolicy, 'naming'>): string {
   const ty = DOMAIN_TYPES.find((x) => x.ab === f.type);
   if (!ty) return '—';
   const len = t(f.len);
@@ -110,7 +110,7 @@ export function domainName(f: { cls: string; type: string; len: string; scale: s
   if (ty.arg === '') return `${t(f.cls)}${ty.ab}`;
   if (ty.arg === 'f') return isInt(len, 0) ? `${t(f.cls)}${ty.ab}${len}` : '—';
   if (!isInt(len, 1)) return '—';
-  if (ty.arg === 'p,s' && sc) return isInt(sc, 0) ? `${t(f.cls)}${ty.ab}${len},${sc}` : '—';
+  if (ty.arg === 'p,s' && sc) return isInt(sc, 0) ? `${t(f.cls)}${ty.ab}${len}${scaleSepOf(pol)}${sc}` : '—';
   return `${t(f.cls)}${ty.ab}${len}`;
 }
 
@@ -126,10 +126,10 @@ export interface DomainForm {
   sec: string;
   desc: string;
 }
-export function domainRow(f: DomainForm): FormResult {
+export function domainRow(f: DomainForm, pol?: Pick<CheckPolicy, 'naming'>): FormResult {
   if (!t(f.group)) return { error: '도메인 그룹을 입력하세요', field: 'dm-grp' };
   if (!t(f.cls)) return { error: '도메인분류를 입력하세요', field: 'dm-fw' };
-  const name = domainName(f);
+  const name = domainName(f, pol);
   if (name === '—') return { error: '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수', field: 'dm-len' };
   return {
     row: {

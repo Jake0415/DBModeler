@@ -1,83 +1,34 @@
 /**
- * 검수 기준 API(계약 조각 rules.openapi.json — T-P3-301) + 저장된 기준 읽기(검수 기준 · 모델 · 엑셀 검토 화면이 같이 쓴다).
- * 서버(T-P3-302)가 병합되기 전이라 생성 클라이언트(call)에 아직 없다 — 형과 주소를 조각 그대로 여기 둔다.
- * 302가 병합돼 생성물에 들어오면 이 파일의 형 · request를 생성물로 바꾼다.
+ * 검수 기준 API(생성 클라이언트 rulePolicy*) + 저장된 기준 읽기(검수 기준 · 모델 · 사전 신청 · 직접 등록 · 엑셀 검토 화면이 같이 쓴다).
  */
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ApiClient } from '@neodb/api-client';
-import type { ApiError, PolicyBody, PolicyProposalBody, PolicyProposalState, PolicyRuleKind, PolicySaveBody } from '@neodb/domain';
-import type { PolicyChange, PolicyConflict, RulePolicy } from '@neodb/rules';
+import type { ApiClient, PolicyBody as ContractBody, PolicyProposal, RulePolicy } from '@neodb/api-client';
+import { checkPolicyOf, type ApiError, type CheckPolicy, type PolicyBody, type PolicyProposalBody, type PolicySaveBody } from '@neodb/domain';
 import { useApi, useMeData } from '../../context';
 
-type Person = { id: string; name: string | null };
-
-export interface PolicyImpactResult {
-  dict: { block: number; warn: number; pass: number; exempt: number; examples: Array<{ kind: string; id: string; name: string; abbr: string }> };
-  separator: { terms: number; clashes: number; examples: Array<{ abbr: string; a: string; b: string }> } | null;
-  openItems: number;
-  attrs: { block: number; examples: string[] };
-  batches: number;
-  modelInput: { block: number; warn: number; ease: number; examples: string[] } | null;
-}
-export interface PolicyImpact {
-  id: string;
-  baseVer: number;
-  state: 'queued' | 'running' | 'done' | 'failed';
-  createdAt: string;
-  doneAt: string | null;
-  changes: PolicyChange[];
-  conflicts: PolicyConflict[];
-  needsAck: boolean | null;
-  result: PolicyImpactResult | null;
-  errorCode: string | null;
-}
-export interface RulePolicyVersion {
-  ver: number;
-  at: string | null;
-  by: Person | null;
-  what: string;
-  why: string;
-  changes: PolicyChange[];
-  current: boolean;
-}
-export interface PolicyProposal {
-  id: number;
-  no: string;
-  rev: number;
-  k: PolicyRuleKind;
-  f: string;
-  label: string;
-  baseVer: number;
-  want: string;
-  why: string;
-  state: PolicyProposalState;
-  by: Person;
-  at: string;
-  doneBy: Person | null;
-  doneAt: string | null;
-}
+export type { PolicyImpact, PolicyImpactResult, PolicyProposal, RulePolicy, RulePolicyVersion, RulePolicyVersionPage } from '@neodb/api-client';
 
 /** 영향 작업을 다시 읽는 간격 — 계약 ‘약 1초마다’ */
 export const IMPACT_POLL = { ms: 1000 };
 
-const BASE = '/api/v1/rule-policy';
 export const RP_KEY = ['rule-policy'] as const;
 export const currentKey = (uid: string) => [...RP_KEY, 'current', uid] as const;
 
+/** 화면의 본문 → 계약 본문 — 단어 구분자(naming.sep)만 domain에서 string이라 좁힌다(값은 checkPolicyBody가 검사) */
+const wire = (b: PolicyBody) => b as ContractBody;
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
-export const getPolicy = (api: ApiClient, signal?: AbortSignal) => api.request<RulePolicy>('GET', BASE, sig(signal));
-export const getVersion = (api: ApiClient, ver: number, signal?: AbortSignal) => api.request<RulePolicy>('GET', `${BASE}/versions/{ver}`, { path: { ver }, ...sig(signal) });
-export const listVersions = (api: ApiClient, cursor: string | null, signal?: AbortSignal) =>
-  api.request<{ items: RulePolicyVersion[]; nextCursor: string | null }>('GET', `${BASE}/versions`, { query: { cursor }, ...sig(signal) });
-export const savePolicy = (api: ApiClient, ver: number, body: Omit<PolicySaveBody, 'why'>) =>
-  api.request<{ policy: RulePolicy; what: string; changes: PolicyChange[] }>('PUT', BASE, { ifMatch: ver, body });
+export const getPolicy = (api: ApiClient, signal?: AbortSignal) => api.call('rulePolicyGet', sig(signal));
+export const getVersion = (api: ApiClient, ver: number, signal?: AbortSignal) => api.call('rulePolicyGetVersion', { path: { ver }, ...sig(signal) });
+export const listVersions = (api: ApiClient, cursor: string | null, signal?: AbortSignal) => api.call('rulePolicyListVersions', { query: cursor === null ? {} : { cursor }, ...sig(signal) });
+export const savePolicy = (api: ApiClient, ver: number, body: Omit<PolicySaveBody, 'why'>) => api.call('rulePolicySave', { headers: { 'If-Match': String(ver) }, body: { ...body, body: wire(body.body) } });
 export const startImpact = (api: ApiClient, body: PolicyBody, idempotencyKey: string, signal?: AbortSignal) =>
-  api.request<PolicyImpact>('POST', `${BASE}/impacts`, { body: { body }, idempotencyKey, ...sig(signal) });
-export const getImpact = (api: ApiClient, id: string, signal?: AbortSignal) => api.request<PolicyImpact>('GET', `${BASE}/impacts/{id}`, { path: { id }, ...sig(signal) });
-export const listProposals = (api: ApiClient, signal?: AbortSignal) => api.request<{ items: PolicyProposal[] }>('GET', `${BASE}/proposals`, sig(signal));
-export const propose = (api: ApiClient, body: PolicyProposalBody, idempotencyKey: string) => api.request<PolicyProposal>('POST', `${BASE}/proposals`, { body, idempotencyKey });
+  api.call('rulePolicyStartImpact', { headers: { 'Idempotency-Key': idempotencyKey }, body: { body: wire(body) }, ...sig(signal) });
+export const getImpact = (api: ApiClient, id: string, signal?: AbortSignal) => api.call('rulePolicyGetImpact', { path: { id }, ...sig(signal) });
+export const listProposals = (api: ApiClient, signal?: AbortSignal) => api.call('rulePolicyListProposals', sig(signal));
+export const propose = (api: ApiClient, body: PolicyProposalBody, idempotencyKey: string) => api.call('rulePolicyPropose', { headers: { 'Idempotency-Key': idempotencyKey }, body });
 export const decideProposal = (api: ApiClient, p: Pick<PolicyProposal, 'id' | 'rev'>, state: 'applied' | 'rejected') =>
-  api.request<PolicyProposal>('POST', `${BASE}/proposals/{id}/decide`, { path: { id: p.id }, ifMatch: p.rev, body: { state } });
+  api.call('rulePolicyDecideProposal', { path: { id: p.id }, headers: { 'If-Match': String(p.rev) }, body: { state } });
 
 /** 읽기 실패 — 상태와 오류(로그인 이동 판정에 쓴다) */
 export class PolicyError extends Error {
@@ -103,4 +54,10 @@ export function useRulePolicy() {
     staleTime: 0,
     retry: false,
   });
+}
+
+/** 저장된 지금 기준을 판정 입력(CheckPolicy)으로 — 읽기 전 · 못 읽으면 null(부르는 쪽이 기본값으로 판정하고, 저장 · 신청은 서버가 다시 판정한다) */
+export function useCheckPolicy(): CheckPolicy | null {
+  const { data } = useRulePolicy();
+  return useMemo(() => (data ? checkPolicyOf(data) : null), [data]);
 }

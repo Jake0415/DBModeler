@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useBlocker, useLocation, useNavigate } from 'react-router';
 import { POLICY_RULE_FIELDS, defaultPolicyBody, policySavedText, type ApiError, type FieldRule, type PolicyBody, type PolicyRuleKind } from '@neodb/domain';
-import { POL_KIND_NAME, offRules, policyChanges, policyConflicts, policyRule, type PolicyChange, type RulePolicy } from '@neodb/rules';
+import { POL_KIND_NAME, offRules, policyChanges, policyConflicts, policyRule, type PolicyChange } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { accessFor } from '../../session/access';
@@ -26,7 +26,7 @@ import { useDocTitle } from '../useDocTitle';
 import { NO_EDIT, ProposeDialog, SaveDialog, type SentProposal } from './Dialogs';
 import { RuleTable } from './RuleTable';
 import { Exclusions, History, ModelInput, Naming, Proposals, Suffixes } from './Sections';
-import { RP_KEY, currentKey, getVersion, unwrap, useRulePolicy, type PolicyError } from './policyPort';
+import { RP_KEY, currentKey, getVersion, unwrap, useRulePolicy, type PolicyError, type RulePolicy } from './policyPort';
 import * as V from './rulesView';
 import './rules.css';
 

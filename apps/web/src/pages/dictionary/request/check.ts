@@ -5,7 +5,7 @@
  *   사전이 필요한 판정(같은 이름 · 금칙어 · 약어 겹침 · 미등록 단어 · 도메인 · 분류)은 빈 사전으로 돌리면 틀린 막음이 나오므로 돌리지 않는다 — 신청 때 서버 재검사가 막는다.
  * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
  */
-import { defaultCheckPolicy, type CheckItem, type CheckProblem } from '@neodb/domain';
+import { defaultCheckPolicy, type CheckItem, type CheckPolicy, type CheckProblem } from '@neodb/domain';
 import { checkItem, decomposeName, itemRuleProblems, josa, openForKind, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
 import { afterOf } from './values';
@@ -71,9 +71,13 @@ export function toCheckItem(r: BasketRow): CheckItem {
   return o;
 }
 
-/** 사전 문맥으로 검사 — ctx가 null이면 정책 필드 규칙만(위 설명) */
-export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
-  const pol = ctx?.policy ?? defaultCheckPolicy();
+/**
+ * 사전 문맥으로 검사 — ctx가 null이면 정책 필드 규칙만(위 설명).
+ * saved = 저장된 지금 검수 기준(useCheckPolicy) — 문맥의 기준은 세션에 한 번만 읽은 값이라 이것이 앞선다. 둘 다 없을 때만 기본값
+ */
+export function rulesCheckPort(ctx0: CheckCtx | null, saved?: CheckPolicy | null): DictCheckPort {
+  const pol = saved ?? ctx0?.policy ?? defaultCheckPolicy();
+  const ctx = ctx0 && { ...ctx0, policy: pol };
   if (!ctx)
     return {
       ready: false,

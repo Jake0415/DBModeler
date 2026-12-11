@@ -2,7 +2,8 @@
  * 검수 기준 화면의 순수 규칙 — 목업 rules.html의 예시 · 값 검사 · 직접 입력. 판정 · 충돌 · 차이는 @neodb/rules 그대로 쓴다.
  */
 import { checkPolicyBody, checkPolicyOf, type PolicyBody, type PolicyRuleKind, type RuleCharClass } from '@neodb/domain';
-import { modelRuleProblems, policyChanges, policyRule, ruleProblems, type RulePolicy } from '@neodb/rules';
+import type { RulePolicy } from '@neodb/api-client';
+import { modelRuleProblems, policyChanges, policyRule, ruleProblems } from '@neodb/rules';
 
 export const DICT_KINDS = ['word', 'domain', 'term', 'code'] as const;
 export const MODEL_KINDS = ['entity', 'attr'] as const;

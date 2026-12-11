@@ -104,7 +104,8 @@ test('[BH-rules-001][BH-rules-003][BH-rules-007] 머리 · 현재 기준 · 규�
   await expect(row(p, 'term-abbr').getByText('충돌', { exact: true })).toHaveAttribute('title', /용어 영문약어명은 허용하지 않습니다/);
   await p.locator('[data-nlvl="splitSuspectLvl"][data-v="off"]').click();
   await expect(p.locator('#pol-head')).toContainText('미적용 규칙 1개');
-  await expect(p.locator('#pol-head')).toContainText('3건 변경');
+  // 같은 칸(단어 영문약어명)의 길이 · 글자 변경은 한 건
+  await expect(p.locator('#pol-head')).toContainText('2건 변경');
 });
 
 test('[BH-rules-002][BH-rules-009][BH-rules-054] 모델러 — 조회 전용 · [제안] · 흐린 입력', async ({ browser }) => {
