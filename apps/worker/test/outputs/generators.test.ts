@@ -116,6 +116,14 @@ describe('[OUT-R04] T-P3-502 산출물 생성기 — 목업 카드 열 순서', 
     expect(modelReviewSheets(M, ctx, null)[0]!.rows.some((r) => r[1] === '주문상품.상품번호')).toBe(true);
   });
 
+  it('[MD-32] 모델 검토 결과에 컬럼 코드 그룹 문제(T-P3-902) — 사전을 넘길 때만', () => {
+    const M: GenModel = { entities: [{ id: 'q1', name: '주문', phys: 'ORD', desc: '주문 정보', ref: null, attrs: [{ ...attr('x1', '상태', 'ST', { desc: '상태' }), codeId: 'C-없음' } as never] }], relations: [] };
+    const look = { code: () => null, domain: () => null, term: () => null };
+    const hit = (c: object) => modelReviewSheets(M, { ...ctx, ...c })[0]!.rows.filter((r) => r[2]!.includes('코드 그룹'));
+    expect(hit({ codes: look }).map((r) => r[1])).toEqual(['주문.상태']);
+    expect(hit({})).toEqual([]);
+  });
+
   it('[OUT-R04] TP3502-04 — 변경 이력: 기본값(extra.attrs[].def)만 바뀐 속성도 변경으로(rules model-diff 공용 기준)', () => {
     const base: GenModel = { entities: [{ id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [attr('a1', '사원번호', 'EMP_NO', { pk: true, nn: true }), attr('a2', '상태', 'ST_CD')] }], relations: [], extra: { attrs: { a2: { def: "'Y'" } } } };
     const cur: GenModel = { ...base, extra: { attrs: { a2: { def: "'N'" } } } };

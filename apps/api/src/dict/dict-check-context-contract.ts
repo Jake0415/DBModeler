@@ -128,6 +128,21 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
       "cls": {
         "type": "string",
         "description": "단어: 연결 도메인분류 이름"
+      },
+      "dataType": {
+        "type": "string",
+        "description": "도메인: 데이터 타입 — 코드값의 길이 · 허용값 검사(@neodb/domain CheckDictEntry). 없으면 도메인 이름 끝 숫자를 길이로만 본다"
+      },
+      "length": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "description": "도메인: 길이"
+      },
+      "allowed": {
+        "type": "string",
+        "description": "도메인: 허용값 원문"
       }
     }
   },
@@ -330,9 +345,33 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
             },
             "nm": {
               "type": "string"
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 100,
+              "description": "상위 코드값"
             }
           }
         }
+      },
+      "ownType": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "코드: 도메인이 없을 때의 자체 규격 타입(@neodb/domain CODE_OWN_TYPES — CheckItem과 같이 글자)"
+      },
+      "ownLength": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "maximum": 4000,
+        "description": "코드: 자체 규격 길이"
       },
       "codeScope": {
         "type": "string",
@@ -771,6 +810,15 @@ export const DICT_CHECK_CONTEXT_SCHEMAS = {
               "off"
             ],
             "description": "고유식별 · 민감정보인데 암호화 없음 — 막음 · 경고 · 끔, 없으면 경고"
+          },
+          "codeGroup": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "off"
+            ],
+            "description": "컬럼의 용어와 코드 그룹의 도메인이 다름 — 막음 · 경고 · 끔, 없으면 경고"
           }
         }
       }

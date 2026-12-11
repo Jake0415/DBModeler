@@ -543,9 +543,39 @@
                 "nm": {
                   "type": "string",
                   "maxLength": 200
+                },
+                "parent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 100,
+                  "description": "상위 코드값"
                 }
               }
             }
+          },
+          "ownType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "CHAR",
+              "VARCHAR",
+              "NUMERIC",
+              null
+            ],
+            "description": "코드: 도메인이 없을 때의 자체 규격 타입 — 변경은 바뀐 뒤 값"
+          },
+          "ownLength": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 4000,
+            "description": "코드: 자체 규격 길이"
           },
           "codeScope": {
             "type": "string",

@@ -110,7 +110,7 @@ const kindsOf = (q: DictSearchQuery): readonly DictKind[] => (q.kind === 'all' ?
  * 검색 문맥(T-P3-008) — 필터 조건 중 호출자 · 시각 · 사용처에 따라 갈리는 값.
  * me = 내 신청(st mine · needFix) · now = 변경일(since) 기준 시각 · used = 호출자가 볼 수 있는 모델에서 쓰는 참조 키(‘역참조 종류|키’ — st unused, dict-usage loadUsedRefKeys)
  */
-export interface SearchEnv { me: string; now: Date; used: readonly string[] }
+export interface SearchEnv { me: string; now: Date; used: readonly string[]; /** 이 사람에게 숨길 시스템 전용 코드의 시스템(T-P3-902 · R-28) — 없으면 모두 보인다 */ hideCodes?: readonly string[] }
 export const NO_SEARCH_ENV: SearchEnv = { me: '', now: new Date(0), used: [] };
 
 /** 결재 중 단계(상수 — SQL 글자로 넣는다) */
@@ -132,6 +132,7 @@ export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: 
   const out: string[] = [];
   // 원본 폐기(목업 fdisc · it.disc = 공통표준 원본에서 미사용 — 공통 항목의 retired) — 기본은 뺀다(계약 disc 0 · 생략)
   if (!c.disc) out.push(`not (${t}.src = 'common' and ${t}.status = 'retired')`);
+  if (kind === 'code' && env.hideCodes?.length) out.push(`not (${t}.scope = 'system' and ${t}.target_system = any(${ph(env.hideCodes)}::text[]))`);
   const viaDomain = (cond: string): string | null =>
     kind === 'domain' ? cond.replaceAll('dd.', `${t}.`) : domainCol ? `exists (select 1 from dict.domains dd where dd.id = ${t}.${domainCol} and ${cond})` : null;
   if (c.dg) {

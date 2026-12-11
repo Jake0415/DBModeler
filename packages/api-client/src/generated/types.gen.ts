@@ -1330,6 +1330,40 @@ export type ClientAuditTemplateDownload = {
     system: string;
 };
 
+export type CodeGroup = {
+    /**
+     * 영문 코드명
+     */
+    abbr: string;
+    /**
+     * 코드의 도메인 — 자체 규격 코드는 null(컬럼 도메인과 견주지 않는다)
+     */
+    domain: {
+        id: string;
+        name: string;
+    } | null;
+    /**
+     * 코드 id — 모델 속성의 codeId 칸에 그대로 둔다
+     */
+    id: string;
+    /**
+     * domain 같은 도메인 · term 용어에 연결된 코드 · other 나머지
+     */
+    match: 'domain' | 'term' | 'other';
+    name: string;
+    scope: 'common' | 'system';
+    src: 'common' | 'org';
+    targetSystem: string | null;
+    /**
+     * 사용 중인 코드값 수
+     */
+    valueCount: number;
+};
+
+export type CodeGroupList = {
+    items: Array<CodeGroup>;
+};
+
 export type CommonEdition = {
     baseDate: string;
     codes: number;
@@ -1641,6 +1675,11 @@ export type DictAfterCode = {
      */
     name?: string;
     orgName?: string;
+    ownLength?: number | null;
+    /**
+     * 코드의 자체 규격(MD-30 · 0033) — 도메인(dom)을 고르지 않은 코드만. 타입 · 길이는 함께 있거나 함께 null. CHAR 길이 꼭 맞게 · VARCHAR 길이까지 · NUMERIC 숫자만. 변경 신청에서 도메인을 고르면 두 칸을 null로 함께 보낸다(빠뜨려도 서버가 비운다). 도메인도 자체 규격도 없는 신규 코드는 막는다
+     */
+    ownType?: 'CHAR' | 'VARCHAR' | 'NUMERIC' | null;
     /**
      * 적용 범위 — 'common' · 'system' · 빈 값 · null(최종 값 = @neodb/rules finalDictScope)
      */
@@ -1652,6 +1691,31 @@ export type DictAfterCode = {
      * 코드값(참조 — 서버가 따로 푼다)
      */
     values?: Array<{
+        meaning: string;
+        /**
+         * 상위 코드값 — 같은 목록 안, 순환 금지
+         */
+        parentValue?: string | null;
+        /**
+         * 없으면 목록 순서(1부터)
+         */
+        sort?: number;
+        /**
+         * retired = ‘(미사용)’. 없으면 active
+         */
+        status?: 'active' | 'retired';
+        /**
+         * 유효 시작일 — 칸이 없으면 지금 값 그대로
+         */
+        validFrom?: string | null;
+        /**
+         * 유효 종료일 — 칸이 없으면 지금 값 그대로
+         */
+        validTo?: string | null;
+        /**
+         * 코드값 — 글자(앞자리 0 보존)
+         */
+        value: string;
         [key: string]: unknown;
     }>;
     /**
@@ -2116,6 +2180,57 @@ export type DictBatchUpload = {
     mode?: DictBatchMode;
 };
 
+export type DictBatchVerifyResult = {
+    batch: DictBatch;
+    /**
+     * 지금 사전과 다른 행 수 — 0이면 왕복 완료
+     */
+    diff: number;
+    /**
+     * 다른 행(파일 순서). 200건까지 — 수는 diff가 전부 센다
+     */
+    rows: Array<DictBatchVerifyRow>;
+    /**
+     * 견준 행 수(반영된 행)
+     */
+    total: number;
+};
+
+export type DictBatchVerifyRow = {
+    /**
+     * 다른 칸 — 사전에 없거나 사용상태만 다르면 빈 배열(why에 적는다)
+     */
+    fields: Array<{
+        /**
+         * 지금 사전 값(빈 값은 빈 글)
+         */
+        cur: string;
+        field: 'name' | 'abbr' | 'eng' | 'dom' | 'dg' | 'type' | 'len' | 'scale' | 'desc' | 'grp' | 'v' | 'nm' | 'ord';
+        /**
+         * 반영본(올린 값)
+         */
+        file: string;
+        label: string;
+    }>;
+    /**
+     * 사전 항목 id(코드값 행은 코드 id)
+     */
+    itemId: string | null;
+    n: number;
+    /**
+     * 이름 — 코드값 행은 ‘코드 값’
+     */
+    name: string;
+    /**
+     * 파일 행 번호
+     */
+    r: number | null;
+    /**
+     * 화면 글 ‘반영본과 다름 — …’
+     */
+    why: string;
+};
+
 export type DictChange = {
     act: 'add' | 'change' | 'retire' | 'delete';
     /**
@@ -2315,6 +2430,14 @@ export type DictCheckCtxItem = {
     name: string;
     op?: 'add' | 'change' | 'retire' | 'delete';
     /**
+     * 코드: 자체 규격 길이
+     */
+    ownLength?: number | null;
+    /**
+     * 코드: 도메인이 없을 때의 자체 규격 타입(@neodb/domain CODE_OWN_TYPES — CheckItem과 같이 글자)
+     */
+    ownType?: string | null;
+    /**
      * 도메인: 적용 시스템 코드(비우면 공통)
      */
     scope?: string;
@@ -2325,6 +2448,10 @@ export type DictCheckCtxItem = {
     sys?: string;
     vals?: Array<{
         nm: string;
+        /**
+         * 상위 코드값
+         */
+        parent?: string | null;
         v: string;
     }>;
 };
@@ -2335,9 +2462,17 @@ export type DictCheckCtxItem = {
 export type DictCheckDictEntry = {
     abbr: string;
     /**
+     * 도메인: 허용값 원문
+     */
+    allowed?: string;
+    /**
      * 단어: 연결 도메인분류 이름
      */
     cls?: string;
+    /**
+     * 도메인: 데이터 타입 — 코드값의 길이 · 허용값 검사(@neodb/domain CheckDictEntry). 없으면 도메인 이름 끝 숫자를 길이로만 본다
+     */
+    dataType?: string;
     /**
      * 단어: 금칙어
      */
@@ -2348,6 +2483,10 @@ export type DictCheckDictEntry = {
      */
     isFormat?: boolean;
     kind: DictKind;
+    /**
+     * 도메인: 길이
+     */
+    length?: number | null;
     name: string;
     /**
      * archived = 삭제 보관(같은 이름 · 약어 판정에서 빠진다)
@@ -2459,6 +2598,14 @@ export type DictCheckItem = {
      */
     op?: 'add' | 'change' | 'retire' | 'delete';
     /**
+     * 코드: 자체 규격 길이
+     */
+    ownLength?: number | null;
+    /**
+     * 코드: 도메인이 없을 때의 자체 규격 타입 — 변경은 바뀐 뒤 값
+     */
+    ownType?: 'CHAR' | 'VARCHAR' | 'NUMERIC' | null;
+    /**
      * 도메인: 개인정보 구분(T-P3-801 · D-111) — 변경은 바뀐 뒤 값. 고유식별 · 민감인데 encrypted가 참이 아니면 검수 기준의 등급으로 알린다(f = security, rule = privacy.enc). 없으면 검사하지 않는다
      */
     privacyKind?: 'none' | 'general' | 'unique' | 'sensitive';
@@ -2473,6 +2620,10 @@ export type DictCheckItem = {
     sys?: string;
     vals?: Array<{
         nm: string;
+        /**
+         * 상위 코드값
+         */
+        parent?: string | null;
         v: string;
     }>;
 };
@@ -2553,6 +2704,10 @@ export type DictCheckPolicy = {
         entitySuffixLvl: DictRuleLevel;
     };
     modelInput?: {
+        /**
+         * 컬럼의 용어와 코드 그룹의 도메인이 다름 — 막음 · 경고 · 끔, 없으면 경고
+         */
+        codeGroup?: 'block' | 'warn' | 'off';
         defEmpty: 'block' | 'warn';
         defShort: 'block' | 'warn' | 'off';
         minLen: number;
@@ -2664,6 +2819,11 @@ export type DictCodeFields = {
      * 관리 기관
      */
     orgName: string;
+    ownLength?: number | null;
+    /**
+     * 코드의 자체 규격(MD-30 · 0033) — 도메인을 고르지 않은 코드만. 타입 · 길이는 함께 있거나 함께 null. CHAR 길이 꼭 맞게 · VARCHAR 길이까지 · NUMERIC 숫자만
+     */
+    ownType?: 'CHAR' | 'VARCHAR' | 'NUMERIC' | null;
     /**
      * 원본이 코드값 일부만 실음
      */
@@ -4058,7 +4218,7 @@ export type ModelCheckBlockedError = {
 };
 
 /**
- * 모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype · privEnc(고유식별 · 민감인데 암호화 없음 — 등급 = 검수 기준 modelInput.privacyEnc) · privDirect(속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감 — 막음, 예전 꼴의 지정은 경고) / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend
+ * 모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype · privEnc(고유식별 · 민감인데 암호화 없음 — 등급 = 검수 기준 modelInput.privacyEnc) · privDirect(속성 직접 지정의 사유 없음 또는 고유식별 ↔ 민감 — 막음, 예전 꼴의 지정은 경고) · codeDom(용어 — 없으면 컬럼 — 와 연결한 코드 그룹의 도메인이 다름) · codeGone(연결한 코드 그룹이 사전에 없거나 사용 중지 — 두 코드의 등급 = 검수 기준 modelInput.codeGroup) / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend
  */
 export type ModelCheckItem = {
     /**
@@ -4925,6 +5085,10 @@ export type PolicyBody = {
         entitySuffixLvl: PolicyLevel;
     };
     modelInput: {
+        /**
+         * 컬럼의 용어와 코드 그룹의 도메인이 다름 — 막음 · 경고 · 끔, 없으면 경고. 선택 칸이라 판 3의 본문 · 지문이 바뀌지 않는다(T-P3-901)
+         */
+        codeGroup?: 'block' | 'warn' | 'off';
         defEmpty: 'block' | 'warn';
         defShort: PolicyLevel;
         minLen: number;
@@ -10658,6 +10822,71 @@ export type DictBatchesSubmitResponses = {
 
 export type DictBatchesSubmitResponse = DictBatchesSubmitResponses[keyof DictBatchesSubmitResponses];
 
+export type DictBatchesVerifyData = {
+    body?: never;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dict-batches/{id}/verify';
+};
+
+export type DictBatchesVerifyErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBatchesVerifyError = DictBatchesVerifyErrors[keyof DictBatchesVerifyErrors];
+
+export type DictBatchesVerifyResponses = {
+    /**
+     * 견준 결과
+     */
+    200: DictBatchVerifyResult;
+};
+
+export type DictBatchesVerifyResponse = DictBatchesVerifyResponses[keyof DictBatchesVerifyResponses];
+
 export type DictExportsCreateData = {
     body: DictExportRequest;
     headers: {
@@ -10919,6 +11148,60 @@ export type DictionaryGetCheckContextResponses = {
 };
 
 export type DictionaryGetCheckContextResponse = DictionaryGetCheckContextResponses[keyof DictionaryGetCheckContextResponses];
+
+export type DictionaryListCodeGroupsData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * 코드명 · 영문 코드명 찾기
+         */
+        q?: string;
+        /**
+         * 컬럼에 연결한 용어 id — 있으면 domain 대신 그 용어의 지금 도메인으로 고르고, 그 용어에 연결된 코드를 앞에 둔다
+         */
+        term?: string;
+        /**
+         * 컬럼의 도메인 — 도메인 id 또는 이름(속성 dom 칸 그대로)
+         */
+        domain?: string;
+        /**
+         * 모델의 시스템 코드
+         */
+        system: string;
+    };
+    url: '/api/v1/dictionary/code-groups';
+};
+
+export type DictionaryListCodeGroupsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryListCodeGroupsError = DictionaryListCodeGroupsErrors[keyof DictionaryListCodeGroupsErrors];
+
+export type DictionaryListCodeGroupsResponses = {
+    /**
+     * 후보
+     */
+    200: CodeGroupList;
+};
+
+export type DictionaryListCodeGroupsResponse = DictionaryListCodeGroupsResponses[keyof DictionaryListCodeGroupsResponses];
 
 export type DictionaryListCommonEditionsData = {
     body?: never;

@@ -1284,6 +1284,76 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(r.m).toMatchObject({ 'D-3031': '단계V3' });
   });
 
+  describe('[MD-13] 왕복 확인(T-P3-902)', () => {
+    const verify = (id: string, who = 'tmod') => req('POST', `/dict-batches/${id}/verify`, { who, idem: `vf-${Math.random()}` });
+    const stored = async (id: string) => (await pg.db.select({ at: BT.roundTripAt, rev: BT.rev }).from(BT).where(eq(BT.id, id)))[0]!;
+    /** 실제 파일 → worker 판정 → 신청 */
+    async function submitted(kind: string, head: string[], rows: string[][], k: string): Promise<{ id: string; doc: string }> {
+      const u = await upload('tmod', { kind, mode: 'init' }, { name: `${k}.csv`, data: Buffer.from([head, ...rows].map((r) => r.join(',')).join('\n') + '\n') });
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      expect(await work(id)).toBe('ready');
+      const sb = await submitNow(id, `vs-${k}`);
+      expect(sb.status, sb.raw).toBe(201);
+      return { id, doc: docIdOf(sb) };
+    }
+
+    it('[MD-13] 신규 단어 — 반영 전 409 · 남의 묶음 404 · 권한 없는 역할 403 · 반영 뒤 모두 같으면 왕복 완료(시각 · 감사, rev 그대로), 사전이 바뀌면 다른 행 · 시각 유지', async () => {
+      await W('W-901', '왕복있던', 'RTOLD', { eng: 'old' });
+      const { id, doc } = await submitted('word', ['단어명', '영문약어명', '영문명', '설명'], [['왕복가', 'RTGA', 'rt ga', '설명가'], ['왕복있던', 'RTOLD', 'new eng', '설명나']], 'rt1');
+      const early = await verify(id);
+      expect([early.status, early.body.code], early.raw).toEqual([409, 'CONFLICT_STATE']);
+      await finish(doc);
+      expect((await verify(id, 'tmod2')).status).toBe(404);
+      for (const who of ['town', 'tadm']) expect((await verify(id, who)).status, who).toBe(403);
+      expect((await req('POST', `/dict-batches/${id}/verify`, { idem: 'vf-anon' })).status).toBe(401);
+      const before = await stored(id);
+      expect(before.at).toBeNull();
+      const v = await verify(id);
+      expect(v.status, v.raw).toBe(200);
+      expect(v.body).toMatchObject({ total: 2, diff: 0, rows: [], batch: { id, rev: Number(before.rev), roundTripAt: expect.any(String) } });
+      const done = await stored(id);
+      expect([done.at instanceof Date, done.rev]).toEqual([true, before.rev]);
+      const acts = async () => (await pg.db.select({ act: AE.act, why: AE.why }).from(AE).where(eq(AE.act, '엑셀 일괄 왕복 확인')));
+      expect(await acts()).toEqual([{ act: '엑셀 일괄 왕복 확인', why: '2행 모두 동일 → 왕복 완료' }]);
+      // 다시 확인해도 시각 · 감사는 한 번
+      expect((await verify(id)).body).toMatchObject({ diff: 0 });
+      expect([(await stored(id)).at, (await acts()).length]).toEqual([done.at, 1]);
+      // 그 뒤 사전이 바뀌었다 — 파일이 낸 칸만 견준다(다른 칸은 달라도 같은 것)
+      await pg.owner.db.update(schema.words).set({ isFormat: true }).where(eq(schema.words.id, 'W-901'));
+      expect((await verify(id)).body).toMatchObject({ diff: 0 });
+      await pg.owner.db.update(schema.words).set({ eng: 'changed' }).where(eq(schema.words.id, 'W-901'));
+      const d = await verify(id);
+      expect(d.body).toMatchObject({ total: 2, diff: 1, rows: [{ itemId: 'W-901', name: '왕복있던', fields: [{ field: 'eng', file: 'new eng', cur: 'changed' }] }] });
+      expect((await stored(id)).at).toEqual(done.at);
+    });
+
+    it('[MD-13][MD-31] 코드값 — 앞자리 0까지 같으면 완료, 값 이름이 다르거나 값이 사용 중지면 다른 행(시각 없음)', async () => {
+      await pg.owner.db.insert(schema.codes).values({ id: 'C-901', src: 'org', name: '왕복코드', abbr: 'RT_CD', chosung: '', ownType: 'CHAR', ownLength: 2 } as never);
+      const { id, doc } = await submitted('code', ['코드명', '코드값', '코드값명', '순서'], [['왕복코드', '01', '하나', '1'], ['왕복코드', '02', '둘', '2']], 'rt2');
+      await finish(doc);
+      const CV = schema.codeValues;
+      await pg.owner.db.update(CV).set({ meaning: '이름바뀜' }).where(sql`${CV.codeId} = 'C-901' and ${CV.value} = '01'`);
+      await pg.owner.db.update(CV).set({ status: 'retired' }).where(sql`${CV.codeId} = 'C-901' and ${CV.value} = '02'`);
+      const d = await verify(id);
+      expect(d.status, d.raw).toBe(200);
+      expect(d.body).toMatchObject({ total: 2, diff: 2 });
+      expect((d.body.rows as Array<{ fields: J[] }>)[0]!.fields).toEqual([expect.objectContaining({ field: 'nm', file: '하나', cur: '이름바뀜' })]);
+      expect((await stored(id)).at).toBeNull();
+      await pg.owner.db.update(CV).set({ meaning: '하나', status: 'active' }).where(sql`${CV.codeId} = 'C-901' and ${CV.value} = '01'`);
+      await pg.owner.db.update(CV).set({ status: 'active' }).where(sql`${CV.codeId} = 'C-901' and ${CV.value} = '02'`);
+      expect((await verify(id)).body).toMatchObject({ total: 2, diff: 0, batch: { roundTripAt: expect.any(String) } });
+    });
+
+    it('[MD-13] 모든 항목이 빠진 문서는 반영본이 없어 409(noRows)', async () => {
+      const { id, doc } = await submitted('word', ['단어명', '영문약어명', '영문명', '설명'], [['왕복빈', 'RTBIN', 'rt bin', '설명']], 'rt3');
+      await finish(doc);
+      await pg.owner.db.update(I).set({ status: 'rejected', rejectWhy: '뺌', rejectedBy: 'tda', rejectedAt: new Date() }).where(eq(I.docId, doc));
+      const r = await verify(id);
+      expect([r.status, r.body.detail], r.raw).toEqual([409, expect.objectContaining({ reason: 'noRows' })]);
+    });
+  });
+
   // 이 파일의 마지막 — 검수 기준을 저장한다
   it('[T-P3-302 수정 1 · 04] 검증한 뒤 검수 기준이 바뀌면 한 행만 고칠 수 없다(미리보기 포함) — 다시 검증한 뒤에는 된다', async () => {
     const fx = [nw({ name: '기준가', abbr: 'GAA', eng: 'ga' }), nw({ name: '기준나', abbr: 'NAA', eng: 'na' })];

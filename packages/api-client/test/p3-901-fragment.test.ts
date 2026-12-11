@@ -8,7 +8,7 @@ import { DICT_BATCH_CMP_R, codeValuesFrom } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
-/** T-P3-901 — 코드 그룹 후보 · 왕복 확인 operation과 이미 있는 조각에 더할 칸(x-adds-to). 902 · 117이 앱 문서로 옮긴다 */
+/** T-P3-901 · 902 — 코드 그룹 후보 · 왕복 확인 operation과, 902가 이미 있는 조각으로 옮긴 선택 칸 */
 type Json = Record<string, unknown>;
 type Media = { schema: Json; example?: unknown; examples?: Record<string, { value: unknown }> };
 type Op = { operationId: string; 'x-perm': string; 'x-errors': string[]; parameters: Array<{ $ref?: string; name?: string }>; responses: Record<string, { content: Record<string, Media> }> };
@@ -18,6 +18,12 @@ const file = (n: string) => resolve(PACKAGE_ROOT, `contract/fragments/${n}.opena
 const load = (n: string) => JSON.parse(readFileSync(file(n), 'utf8')) as Doc;
 const F = load('codes');
 const S = F.components.schemas;
+const of = (f: string, n: string) => load(f).components.schemas[n]!;
+/** 902가 칸을 옮긴 자리 */
+const T = {
+  codeFields: of('dict', 'DictCodeFields'), afterCode: of('approvals', 'DictAfterCode'), checkItem: of('dict-changes', 'DictCheckItem'), ctxItem: of('dict-check-context', 'DictCheckCtxItem'),
+  dictEntry: of('dict-check-context', 'DictCheckDictEntry'), modelInputs: [of('rules', 'PolicyBody').properties!.modelInput!, of('dict-check-context', 'DictCheckPolicy').properties!.modelInput!],
+};
 const ops = Object.fromEntries(Object.entries(F.paths).flatMap(([path, o]) => Object.entries(o).map(([m, op]) => [op.operationId, { ...op, at: `${m.toUpperCase()} ${path}` }])));
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -54,36 +60,36 @@ describe('T-P3-901 코드 계약 조각', () => {
     expect(n).toBeGreaterThan(15);
   });
   it('값 목록 · 상한이 domain · rules와 같다', () => {
-    const own = S.DictCodeOwnSpecFields!.properties!;
-    expect(own.ownType!.enum).toEqual([...CODE_OWN_TYPES, null]);
-    expect(own.ownLength!.maximum).toBe(CODE_LIMITS.ownLength);
+    for (const own of [T.codeFields, T.afterCode, T.checkItem, T.ctxItem]) {
+      // 검사 문맥은 domain CheckItem(글자)과 서로 대입돼야 해서 값 목록이 없다
+      expect(own.properties!.ownType!.enum).toEqual(own === T.ctxItem ? undefined : [...CODE_OWN_TYPES, null]);
+      expect(own.properties!.ownLength!.maximum).toBe(CODE_LIMITS.ownLength);
+    }
     expect(S.CodeGroupList!.properties!.items!.maxItems).toBe(CODE_LIMITS.candidates);
     expect(S.DictBatchVerifyResult!.properties!.rows!.maxItems).toBe(DICT_BATCH_VERIFY_ROWS_MAX);
-    expect(S.ModelInputCodeFields!.properties!.codeGroup!.enum).toEqual(['block', 'warn', 'off']);
+    for (const i of T.modelInputs) expect(i.properties!.codeGroup!.enum).toEqual(['block', 'warn', 'off']);
     expect([...POLICY_LEVELS].sort()).toEqual(['block', 'off', 'warn']);
     const fields = S.DictBatchVerifyRow!.properties!.fields!.items!.properties!.field!.enum as string[];
     for (const f of Object.values(DICT_BATCH_CMP_R).flat()) expect(fields).toContain(f);
   });
   it('[MD-31] 코드값 신청 값 — 계약이 받는 것은 rules도 받고, 미사용 · 상위 값을 싣는다', () => {
-    const one = { $ref: '#/components/schemas/DictAfterCodeValue' };
+    const one = T.afterCode.properties!.values!.items!;
     const ok = { value: '01', meaning: '문서', sort: 1, parentValue: null, status: 'retired' };
     for (const v of [ok, { value: '01', meaning: '문서' }]) { expect(errors(one, v)).toBeNull(); expect(codeValuesFrom([v]).ok).toBe(true); }
     for (const v of [{ ...ok, status: '미사용' }, { ...ok, value: 1 }, { ...ok, sort: -1 }, { value: '01' }]) { expect(errors(one, v)).not.toBeNull(); expect(codeValuesFrom([v]).ok).toBe(false); }
   });
-  it('검사 값 목록(vals)은 parent만 더한다 — 있던 상한 · 필수 칸을 갈아 끼우지 않는다', () => {
-    expect(Object.keys(S.DictCheckCodeFields!.properties!)).toEqual(['ownType', 'ownLength']);
-    expect(Object.keys(S.DictCheckCodeValueFields!.properties!)).toEqual(['parent']);
-  });
-  it('더하는 칸은 실제 조각의 스키마를 가리키고, 칸은 모두 선택이다', () => {
-    const adds = Object.entries(S).filter(([, s]) => Array.isArray(s['x-adds-to']));
-    expect(adds.map(([n]) => n)).toEqual(['DictCodeOwnSpecFields', 'DictAfterCodeValue', 'DictCheckCodeFields', 'DictCheckCodeValueFields', 'DictCheckDomainSpecFields', 'ModelInputCodeFields', 'ModelCheckCodeGroupCode']);
-    for (const [n, s] of adds) {
-      if (n !== 'DictAfterCodeValue') expect(s.required, n).toBeUndefined();
-      for (const t of s['x-adds-to'] as string[]) {
-        const [f, p] = t.split('.openapi.json#/components/schemas/') as [string, string];
-        const target = p.split('/').reduce<Json | undefined>((o, k) => o?.[k] as Json | undefined, load(f).components.schemas);
-        expect(target, `${n} → ${t}`).toBeDefined();
-      }
+  it('검사 값 목록(vals)은 parent만 더했다 — 있던 상한 · 필수 칸을 갈아 끼우지 않는다', () => {
+    for (const it0 of [T.checkItem, T.ctxItem]) {
+      const v = it0.properties!.vals!.items!;
+      expect(Object.keys(v.properties!)).toEqual(['v', 'nm', 'parent']);
+      expect(v.required).toEqual(['v', 'nm']);
     }
+    expect(T.checkItem.properties!.vals!.maxItems).toBe(1000);
+  });
+  it('[T-P3-902] 더할 칸은 실제 조각으로 옮겼고(x-adds-to 없음) 모두 선택이다', () => {
+    expect(Object.keys(S).filter((n) => S[n]!['x-adds-to'])).toEqual([]);
+    for (const s of [T.codeFields, T.afterCode, T.checkItem, T.ctxItem, T.dictEntry, ...T.modelInputs]) for (const k of ['ownType', 'ownLength', 'dataType', 'length', 'allowed', 'codeGroup']) expect(s.required ?? []).not.toContain(k);
+    for (const k of ['dataType', 'length', 'allowed']) expect(T.dictEntry.properties).toHaveProperty(k);
+    for (const c of ['codeDom', 'codeGone']) expect(load('model-versions').components.schemas.ModelCheckItem!.description).toContain(c);
   });
 });

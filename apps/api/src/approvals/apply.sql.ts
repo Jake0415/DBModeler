@@ -1,7 +1,7 @@
 import { eq, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import { encryptKindOf, isPrivacyKind, type DictItemOp, type DictKind } from '@neodb/domain';
-import { chosungOf, DICT_AFTER_FIELDS, dictAfterFieldOk, dictAfterProblems, reserveNorm, SEARCH_SPACE_CLASS, securityAfter } from '@neodb/rules';
+import { encryptKindOf, isPrivacyKind, type DictCodeValueIn, type DictItemOp, type DictKind } from '@neodb/domain';
+import { chosungOf, codeValuesFrom, DICT_AFTER_FIELDS, dictAfterFieldOk, dictAfterProblems, reserveNorm, SEARCH_SPACE_CLASS, securityAfter } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
 import { dupKey, factKey, finalNameAbbr, type ApplyFacts, type CurrentRow, type ItemFinal, type RecheckItem } from './apply-recheck.js';
@@ -52,8 +52,7 @@ const okType = dictAfterFieldOk;
 /** 참조 id 칸 — 빈 값은 참조 없음(null, FK) */
 const REF_ID_FIELDS: ReadonlySet<string> = new Set(['groupId', 'classId']);
 
-export interface CodeValueIn { value: string; meaning: string; sort: number; parentValue: string | null }
-export interface PickedAfter { fields: Record<string, unknown>; values?: CodeValueIn[]; problems: string[] }
+export interface PickedAfter { fields: Record<string, unknown>; values?: DictCodeValueIn[]; problems: string[] }
 
 /** 신청 값에서 그 종류가 아는 칸만 고른다 — 형식이 틀린 칸은 problems(재검사가 막는다), 모르는 칸은 무시(신청 기록 after에는 남는다) */
 export function pickAfter(kind: DictKind, after: Record<string, unknown> | null | undefined): PickedAfter {
@@ -66,15 +65,9 @@ export function pickAfter(kind: DictKind, after: Record<string, unknown> | null 
     else out.problems.push(k);
   }
   if (kind === 'code' && 'values' in after) {
-    const vs = after.values;
-    const good = Array.isArray(vs) && vs.every((x) => !!x && typeof x === 'object' && typeof (x as Record<string, unknown>).value === 'string' && typeof (x as Record<string, unknown>).meaning === 'string'
-      && ((x as Record<string, unknown>).sort === undefined || Number.isInteger((x as Record<string, unknown>).sort)));
-    if (good) {
-      out.values = (vs as Array<Record<string, unknown>>).map((x, i) => ({
-        value: String(x.value).trim(), meaning: String(x.meaning).trim(), sort: (x.sort as number | undefined) ?? i + 1,
-        parentValue: typeof x.parentValue === 'string' && x.parentValue.trim() ? x.parentValue.trim() : null,
-      }));
-    } else out.problems.push('values');
+    const vs = codeValuesFrom(after.values);
+    if (vs.ok) out.values = vs.values;
+    else out.problems.push('values');
   }
   // 칸끼리 어긋남(T-P3-804 — 구분과 personal) · 도메인 보안 값 맞추기
   for (const p of dictAfterProblems(kind, after)) if (!out.problems.includes(p.field)) out.problems.push(p.field);
@@ -138,7 +131,11 @@ export function changeSet(kind: DictKind, after: Record<string, unknown> | null,
   // 적용 범위 — 다섯 종류 모두, 범위 · 대상 시스템 중 하나라도 신청에 있으면 둘 다 최종 값으로 쓴다(finalDictScope — *_scope_ck: 범위 = system ⇔ 대상 있음).
   // F-383 · F-952 — 범위만 common으로 바꾸고 대상을 생략하면 최종 대상 = 없음 → null도 함께 쓴다
   if ('scope' in a || 'targetSystem' in a) Object.assign(set, { scope: fin.scope, targetSystem: fin.targetSystem ?? null });
-  if ((kind === 'term' || kind === 'code') && typeof a.dom === 'string' && a.dom.trim()) set.domainId = refs.domainId;
+  if ((kind === 'term' || kind === 'code') && typeof a.dom === 'string' && a.dom.trim()) {
+    set.domainId = refs.domainId;
+    // 코드가 도메인을 고르면 자체 규격은 비운다(MD-30 · codes_own_ck — 신청 검사 finalItems와 같은 규칙)
+    if (kind === 'code') Object.assign(set, { ownType: null, ownLength: null });
+  } else if (kind === 'code' && 'dom' in a) set.domainId = null;
   if ((kind === 'term' || kind === 'entity-term') && Array.isArray(a.parts)) set.wordIds = refs.wordIds;
   return set;
 }

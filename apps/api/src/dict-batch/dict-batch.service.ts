@@ -26,6 +26,7 @@ import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loa
 import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
+import { verifyBatch } from './dict-batch-verify.js';
 import {
   BT, HD, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowValues, rowsByN, toBatchDto, toRowDto,
   valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
@@ -387,6 +388,27 @@ export class DictBatchService {
       });
       const batch = await batchDto(tx, nb!);
       return { batch, docs: batch.docs };
+    });
+  }
+
+  /* ---------- 왕복 확인(T-P3-902) ---------- */
+
+  /** 반영본 확인 — 마지막 문서가 끝난 묶음의 반영된 행을 지금 사전과 견준다. 다름 0이면 roundTripAt(처음 한 번). rev · 다른 칸은 그대로라 If-Match가 없다 */
+  async verify(actor: Actor, id: string, origin: WriteOrigin) {
+    return this.db.transaction(async (tx) => {
+      const { me } = await freshWriter(tx, actor, origin, ['dict.request']);
+      const b = await batchFor(tx, me, id, 'own', true);
+      const doc = ((await loadDocs(tx, [b.id])).get(b.id) ?? []).at(-1);
+      const no = (reason?: string) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}) } });
+      if (b.status !== 'submitted' || doc?.step !== 'done') throw no();
+      const r = await verifyBatch(tx, b, doc.id);
+      if (!r) throw no('noRows');
+      let nb = b;
+      if (r.diff === 0 && !b.roundTripAt) {
+        nb = (await tx.update(BT).set({ roundTripAt: new Date() }).where(eq(BT.id, b.id)).returning())[0]!;
+        await auditBatch(tx, me, origin, { act: '엑셀 일괄 왕복 확인', target: `${b.no}(${b.fileName})`, why: `${r.total}행 모두 동일 → 왕복 완료` });
+      }
+      return { ...r, batch: await batchDto(tx, nb) };
     });
   }
 

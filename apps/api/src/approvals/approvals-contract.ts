@@ -2070,11 +2070,83 @@ export const APPROVALS_SCHEMAS = {
         "type": "string",
         "description": "미사용 · 삭제 사유 메모(반영 칸 아님)"
       },
+      "ownType": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "CHAR",
+          "VARCHAR",
+          "NUMERIC",
+          null
+        ],
+        "description": "코드의 자체 규격(MD-30 · 0033) — 도메인(dom)을 고르지 않은 코드만. 타입 · 길이는 함께 있거나 함께 null. CHAR 길이 꼭 맞게 · VARCHAR 길이까지 · NUMERIC 숫자만. 변경 신청에서 도메인을 고르면 두 칸을 null로 함께 보낸다(빠뜨려도 서버가 비운다). 도메인도 자체 규격도 없는 신규 코드는 막는다"
+      },
+      "ownLength": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "maximum": 4000
+      },
       "values": {
         "type": "array",
         "items": {
           "type": "object",
-          "additionalProperties": true
+          "additionalProperties": true,
+          "required": [
+            "value",
+            "meaning"
+          ],
+          "description": "코드값 한 줄(MD-31) — values는 목록 전체를 보낸다. 목록에서 빠진 값은 사용 중지, 하나라도 걸리면 신청 · 반영 전체를 막는다. 읽기 = @neodb/rules codeValuesFrom. 공통표준 코드값 보완(BH-std-common-014)도 항목의 모양은 같다 — { kind: code, op: change, itemId, itemVer, after: { values } }",
+          "properties": {
+            "value": {
+              "type": "string",
+              "description": "코드값 — 글자(앞자리 0 보존)"
+            },
+            "meaning": {
+              "type": "string"
+            },
+            "sort": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647,
+              "description": "없으면 목록 순서(1부터)"
+            },
+            "parentValue": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "상위 코드값 — 같은 목록 안, 순환 금지"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "active",
+                "retired"
+              ],
+              "description": "retired = ‘(미사용)’. 없으면 active"
+            },
+            "validFrom": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date",
+              "description": "유효 시작일 — 칸이 없으면 지금 값 그대로"
+            },
+            "validTo": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date",
+              "description": "유효 종료일 — 칸이 없으면 지금 값 그대로"
+            }
+          }
         },
         "description": "코드값(참조 — 서버가 따로 푼다)"
       }

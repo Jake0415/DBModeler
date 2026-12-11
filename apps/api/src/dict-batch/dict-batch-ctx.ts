@@ -80,7 +80,7 @@ export const domainValues = (name: string, desc: string, types: readonly CheckTy
 };
 
 /** 종류별 현재 사전 행 → 비교 칸 값 */
-async function loadCurrent(q: Q, kind: DictBatchKindR, ids: readonly string[], names: readonly string[], types: readonly CheckType[]): Promise<Array<DictRowCurrent & { name: string; abbr: string; status: string }>> {
+export async function loadCurrent(q: Q, kind: DictBatchKindR, ids: readonly string[], names: readonly string[], types: readonly CheckType[]): Promise<Array<DictRowCurrent & { name: string; abbr: string; status: string }>> {
   if (!ids.length && !names.length) return [];
   const where = sql`(t.id = any(${tarr(ids)}) or t.name = any(${tarr(names)}))`;
   type R = { id: string; ver: number; name: string; abbr: string; status: string; eng?: string; description?: string; dom?: string | null };
@@ -107,8 +107,8 @@ async function loadCodes(q: Q, grps: readonly string[]): Promise<{ codes: Record
   const parents: Record<string, Record<string, string | null>> = {};
   const retired = new Map<string, Map<string, string>>();
   if (!grps.length) return { codes, ids, parents, retired };
-  const cs = rowsOf<{ id: string; ver: number; name: string; dom: string | null; len: number | null }>(await q.execute(
-    sql`select c.id, c.ver, c.name, m.name as dom, m.length as len from dict.codes c left join dict.domains m on m.id = c.domain_id where c.name = any(${tarr(grps)}) and c.status = 'active' order by c.id`));
+  const cs = rowsOf<{ id: string; ver: number; name: string; dom: string | null; len: number | null; data_type: string | null; allowed: string | null; own_type: string | null; own_length: number | null }>(await q.execute(
+    sql`select c.id, c.ver, c.name, c.own_type, c.own_length, m.name as dom, m.length as len, m.data_type, m.allowed from dict.codes c left join dict.domains m on m.id = c.domain_id where c.name = any(${tarr(grps)}) and c.status = 'active' order by c.id`));
   // 미사용 값도 읽는다(TP3103-R1-02) — 판정 저장 값(vals)에는 사용 중인 값만, 미사용 값은 retired로 따로(judgeBatchRows가 신규로 두지 않는다)
   const vals = cs.length
     ? rowsOf<{ code_id: string; value: string; meaning: string; sort: number; parent_value: string | null; status: string }>(await q.execute(
@@ -120,7 +120,7 @@ async function loadCodes(q: Q, grps: readonly string[]): Promise<{ codes: Record
     if (codes[c.name]) continue;
     const all = byCode.get(c.id) ?? [];
     const vs = all.filter((v) => v.status === 'active');
-    codes[c.name] = { id: c.id, len: c.len ?? null, ...(c.dom ? { dom: c.dom } : {}), vals: vs.map((v) => ({ v: v.value, nm: v.meaning, ord: Number(v.sort) })) };
+    codes[c.name] = { id: c.id, len: c.len ?? null, ...(c.dom ? { dom: c.dom, dataType: c.data_type ?? '', allowed: c.allowed ?? '' } : {}), ownType: c.own_type, ownLength: c.own_length, vals: vs.map((v) => ({ v: v.value, nm: v.meaning, ord: Number(v.sort) })) };
     ids[c.name] = { id: c.id, ver: Number(c.ver) };
     parents[c.name] = Object.fromEntries(vs.map((v) => [v.value, v.parent_value ?? null]));
     const off = all.filter((v) => v.status !== 'active');

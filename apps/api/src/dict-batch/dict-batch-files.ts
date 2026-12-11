@@ -28,6 +28,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { filesDir, keyPath } from '../model-imports/access.js';
+import { hiddenCodeSystems } from '../dict/code-groups.js';
 import { currentBasis } from './dict-batch-ctx.js';
 import { badFormat, malformed, parseExport, required, DOWNLOAD_VARIANTS, type DownloadVariant, type ExportInput } from './dict-batch-input.js';
 import { nextBatchNo, queueRead } from './dict-batch.service.js';
@@ -332,7 +333,9 @@ async function loadOrgItems(db: Db, me: Actor, kind: DictBatchKind, q: string | 
     only ? sql`t.id = any(${sql.param([...only])}::text[])` : sql`true`,
   ], sql` and `);
   type R = { id: string; ver: number; name: string; abbr: string; eng?: string; description?: string; dom?: string | null; did?: string | null; dg?: string | null; data_type?: string; length?: number | null; scale?: number | null; v?: string; nm?: string; ord?: number };
-  const base = sql`t.src = 'org' and t.status = 'active'`;
+  // 코드는 남의 시스템 전용을 뺀다(T-P3-902 · R-28 — 사전 목록 · 상세와 같은 기준)
+  const hide = kind === 'code' ? await hiddenCodeSystems(db, (await freshMe(db, me, ['dict.view'])).rctx, me) : [];
+  const base = sql`t.src = 'org' and t.status = 'active' and not (t.scope = 'system' and t.target_system = any(${sql.param(hide)}::text[]))`;
   const qq = kind === 'word' ? sql`select t.id, t.ver, t.name, t.abbr, t.eng, t.description from dict.words t where ${base} and ${nameCond('t.name')} order by t.name, t.id`
     : kind === 'domain' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, g.name as dg, t.data_type, t.length, t.scale from dict.domains t left join dict.domain_groups g on g.id = t.group_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`
       : kind === 'term' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, m.name as dom, t.domain_id as did from dict.terms t left join dict.domains m on m.id = t.domain_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`

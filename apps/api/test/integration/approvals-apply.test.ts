@@ -94,7 +94,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
       { key: 'd-일자D', kind: 'domain', op: 'add', name: '일자D', abbr: '', after: { dataType: 'DATE', description: '날짜' } },
       { key: 't-리스크대응일자', kind: 'term', op: 'add', name: '리스크대응일자', abbr: 'RISK_RSPNS_DT', dom: '일자D', parts: ['리스크', '대응'] },
       { key: 'e-리스크대응', kind: 'entity-term', op: 'add', name: '리스크대응', abbr: 'RISK_RSPNS', parts: ['리스크', '대응'] },
-      { key: 'c-대응상태', kind: 'code', op: 'add', name: '대응상태', abbr: 'RSPNS_STTS', after: { values: [{ value: '01', meaning: '접수' }, { value: '02', meaning: '완료' }] } },
+      { key: 'c-대응상태', kind: 'code', op: 'add', name: '대응상태', abbr: 'RSPNS_STTS', after: { ownType: 'CHAR', ownLength: 2, values: [{ value: '01', meaning: '접수' }, { value: '02', meaning: '완료' }] } },
     ]);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect(f.body).toMatchObject({ step: 'done', rev: 3 });
@@ -346,7 +346,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect(r.body).toMatchObject({ detail: { recheck: [{ key: 'c', message: '시스템 코드인데 대상 시스템이 없음' }] } });
     const h = await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, id)).orderBy(H.id);
     expect(h.at(-1)).toEqual({ act: 'recheck_fail' });
-    const id2 = await approved([{ key: 'n', kind: 'code', op: 'add', name: '대상없는코드', abbr: 'NOSYS_CD', after: { scope: 'system', targetSystem: 'ERP', values: [{ value: '1', meaning: '하나' }] } }]);
+    const id2 = await approved([{ key: 'n', kind: 'code', op: 'add', name: '대상없는코드', abbr: 'NOSYS_CD', after: { ownType: 'CHAR', ownLength: 1, scope: 'system', targetSystem: 'ERP', values: [{ value: '1', meaning: '하나' }] } }]);
     await patchItem(id2, 'n', `after = after - 'targetSystem'`); // 신청 검사는 대상 시스템 없는 시스템 코드를 막는다 — 반영 재검사를 보려고 저장 뒤 지움
     expect((await act('town', id2, 2)).status).toBe(409);
   });
@@ -433,7 +433,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
   });
 
   it('[R1-04] 공통 코드에 대상 시스템 공백 입력 → 500 없이 반영 · 대상 시스템 null', async () => {
-    const { f } = await flow([{ key: 'c', kind: 'code', op: 'add', name: '공백대상코드', abbr: 'BLANK_SYS_CD', after: { scope: 'common', targetSystem: '   ', values: [{ value: '1', meaning: '하나' }] } }]);
+    const { f } = await flow([{ key: 'c', kind: 'code', op: 'add', name: '공백대상코드', abbr: 'BLANK_SYS_CD', after: { ownType: 'CHAR', ownLength: 1, scope: 'common', targetSystem: '   ', values: [{ value: '1', meaning: '하나' }] } }]);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect((await owner(`select scope, target_system from dict.codes where name = '공백대상코드'`)).rows[0]).toEqual({ scope: 'common', target_system: null });
   });
@@ -478,8 +478,8 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
   it('[R2-01] 코드 scope 공백 · 빈 문자열 → 500 없이 기본값(신규 common · 변경은 사전 값), 앞뒤 공백 scope는 다듬어 저장', async () => {
     const vals = [{ value: '1', meaning: '하나' }];
     const { f } = await flow([
-      { key: 'a', kind: 'code', op: 'add', name: 'R2공백범위코드', abbr: 'R2_BS_CD', after: { scope: '  ', values: vals } },
-      { key: 'b', kind: 'code', op: 'add', name: 'R2시스템범위코드', abbr: 'R2_SS_CD', after: { scope: ' system ', targetSystem: ' ERP ', values: vals } },
+      { key: 'a', kind: 'code', op: 'add', name: 'R2공백범위코드', abbr: 'R2_BS_CD', after: { ownType: 'CHAR', ownLength: 1, scope: '  ', values: vals } },
+      { key: 'b', kind: 'code', op: 'add', name: 'R2시스템범위코드', abbr: 'R2_SS_CD', after: { ownType: 'CHAR', ownLength: 1, scope: ' system ', targetSystem: ' ERP ', values: vals } },
     ]);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect((await owner(`select name, scope, target_system from dict.codes where name like 'R2%범위코드' order by name`)).rows).toEqual([

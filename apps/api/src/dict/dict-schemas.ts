@@ -478,6 +478,27 @@ export const DICT_SCHEMAS = {
         "type": "boolean",
         "description": "원본이 코드값 일부만 실음"
       },
+      "ownType": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "CHAR",
+          "VARCHAR",
+          "NUMERIC",
+          null
+        ],
+        "description": "코드의 자체 규격(MD-30 · 0033) — 도메인을 고르지 않은 코드만. 타입 · 길이는 함께 있거나 함께 null. CHAR 길이 꼭 맞게 · VARCHAR 길이까지 · NUMERIC 숫자만"
+      },
+      "ownLength": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "maximum": 4000
+      },
       "values": {
         "type": "array",
         "items": {

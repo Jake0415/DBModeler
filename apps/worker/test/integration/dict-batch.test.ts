@@ -176,6 +176,18 @@ describe('사전 일괄 검증 — 다른 종류 · 파일 오류', () => {
     expect((await rows(id)).map((x) => [x.st, x.rule, x.v])).toEqual([['same', null, '01'], ['chg', null, '02'], ['err', 'X-ZERO', '3'], ['new', null, '04'], ['err', 'CV-DUP', '04']]);
   });
 
+  it('[MD-31] 코드값(T-P3-902) — 자체 규격 · VARCHAR 도메인 길이 · 허용값을 worker 판정도 본다', async () => {
+    await q("insert into dict.domains (id, src, name, chosung, data_type, length, allowed) values ('D-91', 'org', '상태V3', '', 'VARCHAR', 3, ''), ('D-92', 'org', '여부C1', '', 'CHAR', 1, 'Y:예, N:아니오')");
+    await q("insert into dict.codes (id, src, name, abbr, chosung, domain_id, own_type, own_length) values ('C-91', 'org', '자체코드', 'OWN_CD', '', null, 'CHAR', 2), ('C-92', 'org', '상태코드', 'V3_CD', '', 'D-91', null, null), ('C-93', 'org', '허용코드', 'YN_CD', '', 'D-92', null, null)");
+    const csv = t.file('.csv');
+    fs.writeFileSync(csv, ['코드,코드값,코드값명,순서', '자체코드,01,하나,1', '자체코드,001,셋,2', '상태코드,1,하나,1', '상태코드,1234,넷,2', '허용코드,Y,예,1', '허용코드,Z,모름,2'].join('\n'));
+    const id = await newBatch(csv, { kind: 'code', fileType: 'csv', mode: 'init' });
+    expect(await runDictBatch(deps(), id)).toBe('ready');
+    const r = await rows(id);
+    expect(r.map((x) => [x.v, x.st])).toEqual([['01', 'new'], ['001', 'err'], ['1', 'new'], ['1234', 'err'], ['Y', 'new'], ['Z', 'err']]);
+    expect([r[1]!.why, r[3]!.why, r[5]!.why].every((w) => String(w).length > 0)).toBe(true);
+  });
+
   it('[T-P3-102] CSV(CP949) 단어 파일 — 인코딩대로 읽고 판정', async () => {
     const f = t.file('.csv');
     // CP949 바이트 — 시험 안에서 euc-kr 디코더를 뒤집어 만든다(한글 2바이트)

@@ -5,6 +5,7 @@ import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { CODES_OPS as COPS } from '../dict/codes-contract.js';
 import { DICT_BATCH_OPS as OPS } from './dict-batch-contract.js';
 import { DictBatchFilesService, DictUploadReceiver, dictUploadOf, type FileOut } from './dict-batch-files.js';
 import { DictBatchService } from './dict-batch.service.js';
@@ -155,6 +156,20 @@ export class DictBatchesController {
   @Post('dict-batches/:id/revalidate')
   revalidate(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     return withEtag(reply, this.svc.revalidate(me, id, ifMatch, body, origin(req)), (r) => r.rev);
+  }
+
+  // 왕복 확인(T-P3-902) — 계약 조각 codes.openapi.json
+  @Can('dict.request')
+  @Errors(...WRITE_ERR, 'CONFLICT_STATE', 'CONFLICT_DUPLICATE')
+  @IdempotencyScope(async ({ actor, moduleRef }) => { await moduleRef.get(DictBatchFilesService, { strict: false }).assertScope(actor, ['dict.request']); })
+  @op(COPS.dictBatchesVerify)
+  @ApiParam(COPS.dictBatchesVerify.params.id)
+  @ApiHeader(COPS.dictBatchesVerify.params['Idempotency-Key'])
+  @ok(COPS.dictBatchesVerify)
+  @HttpCode(200)
+  @Post('dict-batches/:id/verify')
+  verify(@CurrentActor() me: Actor, @Param('id') id: string, @Req() req: FastifyRequest) {
+    return this.svc.verify(me, id, origin(req));
   }
 
   @Can('dict.request')

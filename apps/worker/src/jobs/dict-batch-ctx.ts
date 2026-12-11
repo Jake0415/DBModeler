@@ -85,8 +85,8 @@ async function loadBase(db: Q) {
   const words = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null; eng: string; description: string }>(
     await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls, w.eng, w.description
       from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
-  const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; description: string }>(
-    await db.execute(sql`select id, name, abbr, ver, status, description from dict.domains order by id`));
+  const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; description: string; dataType: string; length: number | null; allowed: string }>(
+    await db.execute(sql`select id, name, abbr, ver, status, description, data_type as "dataType", length, allowed from dict.domains order by id`));
   const classes = rowsOf<{ name: string; fw: string; grp: string; active: boolean }>(
     await db.execute(sql`select c.name, coalesce(c.format_word, (select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
       c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`)).map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.grp, active: c.active }));
@@ -117,7 +117,7 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   const base = await loadBase(db);
   const dict: CheckDictEntry[] = [
     ...base.words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
-    ...base.domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status })),
+    ...base.domains.map((d) => ({ id: d.id, kind: 'domain' as const, name: d.name, abbr: d.abbr, ver: d.ver, status: d.status, dataType: d.dataType, length: d.length, allowed: d.allowed })),
   ];
   const cur = new Map<string, DictRowCurrent>();
   if (b.kind === 'word') for (const w of base.words) cur.set(w.id, { id: w.id, ver: w.ver, values: { name: w.name, abbr: w.abbr, eng: w.eng, desc: w.description } });
@@ -132,8 +132,8 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
   }
   let codes: Record<string, DictCodeMeta> | undefined;
   if (b.kind === 'code') {
-    const cs = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; dom: string | null; len: number | null }>(
-      await db.execute(sql`select c.id, c.name, c.abbr, c.ver, c.status, d.name as dom, d.length as len from dict.codes c left join dict.domains d on d.id = c.domain_id order by c.id`));
+    const cs = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; dom: string | null; len: number | null; data_type: string | null; allowed: string | null; own_type: string | null; own_length: number | null }>(
+      await db.execute(sql`select c.id, c.name, c.abbr, c.ver, c.status, c.own_type, c.own_length, d.name as dom, d.length as len, d.data_type, d.allowed from dict.codes c left join dict.domains d on d.id = c.domain_id order by c.id`));
     const vals = rowsOf<{ code_id: string; value: string; meaning: string; sort: number }>(
       await db.execute(sql`select code_id, value, meaning, sort from dict.code_values where status = 'active' order by code_id, sort, value`));
     const byCode = new Map<string, Array<{ v: string; nm: string; ord: number }>>();
@@ -142,7 +142,9 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
     for (const c of cs) {
       dict.push({ id: c.id, kind: 'code', name: c.name, abbr: c.abbr, ver: c.ver, status: c.status });
       cur.set(c.id, { id: c.id, ver: c.ver, values: { grp: c.name } });
-      if (c.status === 'active' && !codes[c.name]) codes[c.name] = { id: c.id, len: c.len ?? null, ...(c.dom ? { dom: c.dom } : {}), vals: byCode.get(c.id) ?? [] };
+      // 코드 규격(도메인 타입 · 허용값 또는 자체 규격 — API loadCodes와 같은 칸, T-P3-902)
+      if (c.status === 'active' && !codes[c.name])
+        codes[c.name] = { id: c.id, len: c.len ?? null, ...(c.dom ? { dom: c.dom, dataType: c.data_type ?? '', allowed: c.allowed ?? '' } : {}), ownType: c.own_type, ownLength: c.own_length, vals: byCode.get(c.id) ?? [] };
     }
   }
 

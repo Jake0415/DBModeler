@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { insertAudit, schema, writeOutbox, type DbTx } from '@neodb/db';
-import { DICT_KIND_NAME, type DictRef, type OutboxWrite } from '@neodb/domain';
+import { DICT_KIND_NAME, type DictCodeValueIn, type DictRef, type OutboxWrite } from '@neodb/domain';
 import { fail } from '../common/errors.js';
 import { rediagOutboxes } from '../dict/rediag-events.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
@@ -136,7 +136,7 @@ export class ApplyService implements ApprApplyPort {
       // 코드값 이력(TP2203-05) — before = 반영 직전 코드값 전체(사용 중지 포함), after = 반영 뒤 실제 행(upsert · 사용 중지 결과)
       const values = it.kind === 'code' && it.op !== 'retire' && it.op !== 'delete' ? pickAfter('code', it.after).values : undefined;
       const valuesBefore = values && it.op !== 'add' ? await codeValueRows(tx, String(row.id)) : undefined;
-      if (values) await this.codeValues(tx, String(row.id), values);
+      if (values) await this.codeValues(tx, String(row.id), values, valuesBefore ?? []);
       const valuesAfter = values ? await codeValueRows(tx, String(row.id)) : undefined;
       const snapAfter = { ...snap(row), ...(valuesAfter ? { values: valuesAfter } : {}) };
       if (before && valuesBefore) before = { ...before, values: valuesBefore };
@@ -178,11 +178,17 @@ export class ApplyService implements ApprApplyPort {
     await tx.update(I).set({ status: 'applied', before, after: keep as unknown as Record<string, unknown>, ...(it.op === 'add' ? {} : { itemVer: ver }) }).where(and(eq(I.docId, docId), eq(I.key, it.key)));
   }
 
-  /** 코드값 — 신청 목록대로 넣거나 고치고(사용), 목록에 없는 기존 값은 사용 중지(물리 삭제 없음) */
-  private async codeValues(tx: DbTx, codeId: string, values: ReadonlyArray<{ value: string; meaning: string; sort: number; parentValue: string | null }>) {
+  /** 코드값 — 신청 목록대로 넣거나 고치고(상태도 신청 값 그대로), 목록에 없는 기존 값은 사용 중지(물리 삭제 없음). 유효기간은 칸이 있을 때만 바꾼다(old = 반영 직전 값) */
+  private async codeValues(tx: DbTx, codeId: string, values: readonly DictCodeValueIn[], old: ReadonlyArray<Record<string, unknown>>) {
     if (values.length) {
-      await tx.insert(CV).values(values.map((v) => ({ codeId, value: v.value, meaning: v.meaning, sort: v.sort, parentValue: v.parentValue, status: 'active' as const })))
-        .onConflictDoUpdate({ target: [CV.codeId, CV.value], set: { meaning: sql`excluded.meaning`, sort: sql`excluded.sort`, parentValue: sql`excluded.parent_value`, status: 'active' } });
+      const was = new Map(old.map((x) => [String(x.value), x]));
+      const day = (v: DictCodeValueIn, k: 'validFrom' | 'validTo') => (v[k] !== undefined ? v[k] : (was.get(v.value)?.[k] as string | null | undefined)) ?? null;
+      await tx.insert(CV).values(values.map((v) => ({
+        codeId, value: v.value, meaning: v.meaning, sort: v.sort, parentValue: v.parentValue, status: v.status, validFrom: day(v, 'validFrom'), validTo: day(v, 'validTo'),
+      }))).onConflictDoUpdate({
+        target: [CV.codeId, CV.value],
+        set: { meaning: sql`excluded.meaning`, sort: sql`excluded.sort`, parentValue: sql`excluded.parent_value`, status: sql`excluded.status`, validFrom: sql`excluded.valid_from`, validTo: sql`excluded.valid_to` },
+      });
     }
     const keep = values.map((v) => v.value);
     await tx.update(CV).set({ status: 'retired' }).where(keep.length ? and(eq(CV.codeId, codeId), notInArray(CV.value, keep)) : eq(CV.codeId, codeId));
