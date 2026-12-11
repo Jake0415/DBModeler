@@ -274,6 +274,47 @@ function touchedKeys(doc: Y.Doc, changed: Map<Y.AbstractType<unknown>, unknown>)
   return out;
 }
 
+/** 맵 칸의 마지막 값 — 지워진 맵(되돌리기가 되살릴 관계)도 읽는다 */
+const lastValue = (t: Y.Map<unknown>, key: string): unknown => t._map.get(key)?.content.getContent().at(-1);
+const RESTORE_PEEK = { tab: 'undo-peek' };
+
+/**
+ * 이 되돌리기(다시 실행) 항목이 지운 속성을 가리키는 FK 짝을 되살리나(F-1144) — 서버가 끊어진 FK로 거절하면 탭이 읽기 전용이 된다.
+ * 항목이 되살릴 것(deletions)에서 FK 짝 칸을, 되살아날 관계(del 표시를 지우는 항목)에서 지금 FK 짝을 모아, 양 끝 속성이 지운 채로 남는지 본다.
+ * 같은 항목이 속성의 del 표시도 지우면 함께 되살아나므로 괜찮다. 문서는 바꾸지 않는다.
+ */
+function revivesBrokenFk(doc: Y.Doc, top: Y.UndoManager['undoStack'][number]): boolean {
+  /** 이 항목이 지울 칸(되돌리면 사라질 삽입) — 되살아난 적이 있으면 마지막 것 */
+  const undone = new Set<Y.Item>();
+  const pairs: Array<{ rel: Y.Map<unknown>; child: string; parent: string }> = [];
+  doc.transact((tx) => {
+    Y.iterateDeletedStructs(tx, top.insertions, (s) => {
+      if (!(s instanceof Y.Item)) return;
+      let it: Y.Item = s;
+      while (it.redone) it = Y.getItem(doc.store, it.redone) as Y.Item;
+      undone.add(it);
+    });
+    Y.iterateDeletedStructs(tx, top.deletions, (s) => {
+      // 같은 편집 안에서 만들고 지운 칸은 Yjs가 되살리지 않는다
+      if (!(s instanceof Y.Item) || !s.parentSub || !(s.parent instanceof Y.Map) || Y.isDeleted(top.insertions, s.id)) return;
+      const fkItem = s.parent._item;
+      if (fkItem?.parentSub !== 'fk' || !(fkItem.parent instanceof Y.Map)) return;
+      pairs.push({ rel: fkItem.parent, child: s.parentSub, parent: String(s.content.getContent().at(-1)) });
+    });
+  }, RESTORE_PEEK);
+  relationsMap(doc).forEach((r) => {
+    const del = r._map.get('del');
+    const fk = r.get('fk');
+    if (del && !del.deleted && undone.has(del) && fk instanceof Y.Map) fk.forEach((parent, child) => pairs.push({ rel: r, child, parent: String(parent) }));
+  });
+  const staysDeleted = (eid: unknown, aid: string): boolean => {
+    const a = typeof eid === 'string' ? attrsOf(doc, eid)?.get(aid) : undefined;
+    const del = a instanceof Y.Map && a.get('del') ? a._map.get('del') : undefined;
+    return !!del && !undone.has(del);
+  };
+  return pairs.some((p) => staysDeleted(lastValue(p.rel, 'from'), p.parent) || staysDeleted(lastValue(p.rel, 'to'), p.child));
+}
+
 /**
  * 되돌리기 항목마다 닿은 키 · 시점을 적고, 내 편집 · 되돌리기가 아닌(다른 사람) 변경이 닿은 키의 시점을 따로 적는다.
  * 되돌리기는 Yjs가 그 항목의 삽입을 통째로 지우므로, 그 뒤 다른 사람이 같은 항목에 더한 것까지 지워질 수 있다 — 그럴 때는 되돌리지 않는다.
@@ -295,18 +336,6 @@ export function remoteGuard(doc: Y.Doc, um: Y.UndoManager): RemoteGuard {
     if (tx.origin === REF_REFRESH) {
       for (const k of touchedKeys(doc, tx.changed as unknown as Map<Y.AbstractType<unknown>, unknown>)) {
         refreshAt.set(k, seq);
-        if (!k.startsWith('e:')) continue;
-        // 갱신이 지운 속성을 FK로 가리키는 (지운) 관계 — 되살리면 끊어진 FK라 서버가 거절한다
-        const eid = k.slice(2);
-        const attrs = attrsOf(doc, eid);
-        relationsMap(doc).forEach((r, rid) => {
-          const fk = r.get('fk');
-          if (!(fk instanceof Y.Map)) return;
-          fk.forEach((parent, child) => {
-            const gone = (id: string) => !!(attrs?.get(id) as YMap | undefined)?.get('del');
-            if ((r.get('from') === eid && gone(String(parent))) || (r.get('to') === eid && gone(child))) refreshAt.set(`r:${rid}`, seq);
-          });
-        });
       }
       return;
     }
@@ -330,6 +359,7 @@ export function remoteGuard(doc: Y.Doc, um: Y.UndoManager): RemoteGuard {
       const at = (top.meta.get('seq') as number | undefined) ?? 0;
       for (const k of keys) if ((remoteAt.get(k) ?? -1) > at) return 'remote';
       for (const k of keys) if ((refreshAt.get(k) ?? -1) > at) return 'refresh';
+      if (revivesBrokenFk(doc, top)) return 'refresh';
       return 'ok';
     },
     destroy() {

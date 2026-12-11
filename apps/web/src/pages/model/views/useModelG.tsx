@@ -462,8 +462,8 @@ export function useModelG(d: GDeps) {
     const e = ev.id ? x.items.entities.find((y) => y.id === ev.id) : undefined;
     if (!e) return false;
     if (!inView(x.items, x.viewId, e.id)) {
-      // 가운데로 옮기라는 이동(최근 연 엔터티 · 전체 검색 · 패널 이동)은 한 번에 — 전체 보기로 바꿔 연다(F-1138 · 목업 focusEnt 1651)
-      if (ev.fit) {
+      // 최근 연 엔터티만 한 번에 — 전체 보기로 바꿔 연다(F-1138 · 목업 focusEnt 1651). 일반 트리(더블클릭 · ‘맞춤’)는 지금 보기를 지킨다(목업 2924)
+      if (ev.jump) {
         focusEnt(e.id);
         x.openPanel();
         return true;

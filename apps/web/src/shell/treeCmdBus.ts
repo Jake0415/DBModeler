@@ -73,7 +73,7 @@ export function takeTreeCmd(o: { user: string; area: string; now?: number }, sto
 
 /* ---------- 트리 → 화면 ---------- */
 export type TreeEvent =
-  | { type: 'select'; area: string; kind: 'entity' | 'attr' | 'view' | 'term' | 'dom' | 'rel' | 'cons'; id: string | null; aid?: string | null; view?: string | null; term?: string | null; rel?: string | null; fit?: boolean }
+  | { type: 'select'; area: string; kind: 'entity' | 'attr' | 'view' | 'term' | 'dom' | 'rel' | 'cons'; id: string | null; aid?: string | null; view?: string | null; term?: string | null; rel?: string | null; fit?: boolean; /** 지금 보기에 없으면 전체 보기로 바꿔 연다(최근 연 엔터티 — F-1138) */ jump?: boolean }
   | { type: 'cmd'; cmd: TreeCmd }
   | { type: 'highlight'; area: string; ents: string[]; msg: string; whole?: boolean }
   | { type: 'drag'; on: boolean };
