@@ -7,9 +7,9 @@
  * - 주소 q · kind · src · sel(L-3 · MD-36): sel = ‘{종류}/{id}’(상세 경로 /dictionary/{kind}/{id}의 열쇠) — 다른 키는 그대로 둔다
  * - 필터 팝오버는 계약이 있는 출처(공통 · 기관)만 — 상태 · 그룹 · 변경일 등은 계약이 없어 만들지 않는다(보고 ‘미구현(계약 없음)’)
  * - 저장한 검색: 사용자별 브라우저 저장(saved.ts) · 상세 하단은 dict.request가 없으면 ‘조회 전용’ 안내, 있으면 버튼 자리(동작은 T-P2-204)
- * - 401 · 403은 공통 갈래(session/authRedirect). 공표는 다른 작업 몫이라 그리지 않는다. [내려받기 ▾](편집용 엑셀)는 DownloadMenu(T-P3-107).
+ * - 401 · 403은 공통 갈래(session/authRedirect). 공표 = Publish · 연관 탭 = Related · 영구 삭제 = Purge(T-P3-204). [내려받기 ▾](편집용 엑셀)는 DownloadMenu(T-P3-107).
  */
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
@@ -20,6 +20,10 @@ import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
 import { DownloadMenu } from './DownloadMenu';
+import { PublishButton } from './Publish';
+import { orgRoundText, usePublication } from './publication';
+import { usePurge } from './Purge';
+import { RelatedTab, useRelated } from './Related';
 import { TabList, TabPanel, type TabDef } from '../../shell/Tabs';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
@@ -29,7 +33,7 @@ import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
 import { FDOM_OPTS, FLEN_OPTS, SINCE_OPTS, ST_KEYS, ST_LABEL, clearKey, clearToAll, condChips, fchaText, filterCount, fscopeText, isRecent, recentQuery, type ChipKey } from './cond';
 import { BASE_CTX, ensureDictCtx, useDictCtx } from './request/ctx';
-import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
+import { codeValueRows, kvRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
 import { fromDetailHistory, toRow } from '../dict-history/historyRules';
@@ -64,7 +68,9 @@ const CHIPS: ReadonlyArray<['' | DictKind, string]> = [
 ];
 const COLS = 10;
 /** 상태 이름 — 저장 값 사용 · 미사용을 화면에서 유효 · 사용 중지로(BH-dictionary-214) */
-const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사용 중지', c: 'badge' } } as const;
+const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사용 중지', c: 'badge' }, archived: { t: 'V0 삭제 보관', c: 'badge b-danger' } } as const;
+/** 생애 — 삭제 보관(life)이 먼저, 없으면 저장 상태 */
+const lifeOf = (it: Pick<DictSearchItem, 'life' | 'status'>) => (it.life === 'archived' ? ST.archived : ST[it.status]);
 
 let opened = 0;
 const formKind = (k: DictKind): FormKind => (k === 'code' ? 'term' : k);
@@ -156,6 +162,7 @@ export function DictionaryPage() {
   const sentinel = useRef<HTMLTableRowElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const canRequest = canNow(me, 'dict.request', today);
+  const publication = usePublication();
   // 반려된 내 신청 항목을 바구니로 한 번 돌려받는다(F-782 · D-072 — 신청자 쪽 복원은 사전 화면 몫)
   useBasketRestore(api, me.id, canRequest, (t) => toast(t, 'info'));
   const [basket, , updateBasket] = useBasket(me.id);
@@ -878,7 +885,7 @@ export function DictionaryPage() {
                     <span className="badge b-info">내 신청</span>{' '}
                   </>
                 ) : null}
-                <span className={ST[it.status].c}>{ST[it.status].t}</span>
+                <span className={lifeOf(it).c}>{lifeOf(it).t}</span>
                 {it.pending ? (
                   <>
                     {' '}
@@ -940,9 +947,10 @@ export function DictionaryPage() {
       <div className="page-header">
         <h1>표준 사전</h1>
         <span className="badge" id="dictver">
-          {editions.data ? headBadge(editions.data.items) : ''}
+          {editions.data ? headBadge(editions.data.items) + orgRoundText(publication.data) : ''}
         </span>
         <div className="actions">
+          <PublishButton />
           {/* [내려받기 ▾] 편집용 엑셀 · 빈 양식 — dict.view(역할 전원, T-P3-107 · 07 E1) */}
           <DownloadMenu cond={cond} />
           {canRequest ? (
@@ -1292,6 +1300,7 @@ export function DictionaryPage() {
             known={!!selKey}
             q={detail}
             canRequest={canRequest}
+            canPurge={canNow(me, 'dict.purge', today)}
             onClose={() => setSel('')}
             onGo={(r) => open(r)}
             onAct={(d, op) => void basketAct([d], op, false)}
@@ -1306,9 +1315,9 @@ export function DictionaryPage() {
   );
 }
 
-const TABS = (d: DictItemDetail): TabDef[] => [
+const TABS = (d: DictItemDetail, relN: number): TabDef[] => [
   { id: 'hist', label: `이력 ${d.history.length}` },
-  { id: 'rel', label: `연관 ${relationTotal(d)}` },
+  { id: 'rel', label: `연관 ${relN}` },
   { id: 'use', label: `사용처 ${d.usages.length}` },
   { id: 'req', label: `진행 중 신청 ${d.pending.length}` },
 ];
@@ -1392,6 +1401,7 @@ function DetailPanel(props: {
   known: boolean;
   q: { data?: DictItemDetail; error: ListError | null; isError: boolean; refetch: () => unknown };
   canRequest: boolean;
+  canPurge: boolean;
   onClose: () => void;
   onGo: (r: { kind: DictKind; id: string }) => void;
   onAct: (d: DictItemDetail, op: 'retire' | 'delete') => void;
@@ -1401,6 +1411,8 @@ function DetailPanel(props: {
   const [tab, setTab] = useState('hist');
   const { data: d } = props.q;
   useEffect(() => setTab('hist'), [props.sel]);
+  const rel = useRelated(props.known ? parseSel(props.sel) : null, tab === 'rel');
+  const purge = usePurge(props.sel, props.canPurge, props.onClose);
   // 용어 [삭제 담기] — 모델에서 쓰면 영향 확인 창 먼저(목업 397줄 · FB-4 · F-802)
   const [imp, setImp] = useState<TermImpact | null>(null);
   useEffect(() => setImp(null), [props.sel]);
@@ -1465,19 +1477,14 @@ function DetailPanel(props: {
         복사해서 신규
       </button>
     ) : null;
-  const rel = relationRows(d);
   const vals = codeValueRows(d);
-  const go = (r: { kind: DictKind; id: string }) => (e: MouseEvent) => {
-    e.preventDefault();
-    props.onGo(r);
-  };
   return (
     <aside className="rpanel open" id="pn-detail" aria-label="항목 상세">
       <div className="rp-head">
         <div className="t">
           <span className={common ? 'badge b-common' : 'badge b-org'}>{DICT_SRC_NAME[d.src]}</span>
           <span className="badge">{DICT_KIND_NAME[d.kind]}</span>
-          <span className={d.status === 'active' ? 'badge b-success' : 'badge'}>{ST[d.status].t}</span>
+          <span className={lifeOf(d).c}>{lifeOf(d).t}</span>
           {close}
         </div>
         <h2 className="u-mt-8">{d.name}</h2>
@@ -1486,6 +1493,7 @@ function DetailPanel(props: {
         </div>
       </div>
       <div className="rp-body">
+        {purge.box}
         {common ? (
           <div className="banner u-mb-12">
             <Icon name="info" size={14} />
@@ -1543,36 +1551,10 @@ function DetailPanel(props: {
             <CodeValues vals={vals} />
           </>
         ) : null}
-        <TabList scope="pn11" label="항목 상세" tabs={TABS(d)} current={tab} onSelect={setTab} />
+        <TabList scope="pn11" label="항목 상세" tabs={TABS(d, rel.data?.total ?? d.relatedTotal ?? relationTotal(d))} current={tab} onSelect={setTab} />
         <TabPanel scope="pn11" id={tab}>
           {tab === 'hist' ? d.history.length ? <HistTimeline d={d} /> : <div className="caption muted">이력이 없습니다.</div> : null}
-          {tab === 'rel' ? (
-            rel.length ? (
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>관계</th>
-                    <th>항목</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rel.map((r, i) => (
-                    <tr key={`${r.ref.kind}/${r.ref.id}/${i}`}>
-                      <td className="caption">{r.rel}</td>
-                      <td>
-                        <a href={`?sel=${encodeURIComponent(`${r.ref.kind}/${r.ref.id}`)}`} data-goto={`${r.ref.kind}/${r.ref.id}`} onClick={go(r.ref)}>
-                          {r.ref.name}
-                        </a>{' '}
-                        <span className="caption muted">{DICT_KIND_NAME[r.ref.kind]}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="caption muted">연관 항목이 없습니다.</div>
-            )
-          ) : null}
+          {tab === 'rel' ? <RelatedTab key={props.sel} item={d} q={rel} onGo={props.onGo} /> : null}
           {tab === 'use' ? <div className="caption muted">{d.usages.length ? `사용처 ${d.usages.length}곳` : '저장된 작업 모델에서 쓰지 않습니다(안 씀).'}</div> : null}
           {tab === 'req' ? (
             d.pending.length ? (
@@ -1599,7 +1581,19 @@ function DetailPanel(props: {
         </TabPanel>
       </div>
       <div className="rp-foot">
-        {!props.canRequest ? (
+        {d.life === 'archived' ? (
+          props.canPurge ? (
+            <>
+              <span className="caption muted">V0 삭제 보관 — 복원 없음</span>
+              <span className="grow" />
+              <button className="btn sm danger" type="button" id="purge" onClick={() => purge.start(d)}>
+                영구 삭제
+              </button>
+            </>
+          ) : (
+            <span className="caption muted">V0 삭제 보관 — 영구 삭제는 DA만</span>
+          )
+        ) : !props.canRequest ? (
           <span className="caption muted">{RO_FOOT}</span>
         ) : common ? (
           <>

@@ -15,13 +15,16 @@ export function dbmsKey(d: string | null | undefined): Dbms {
 
 const clone = (rules: readonly TypeRule[]): TypeRule[] => rules.map((r) => ({ ...r }));
 
-/** DBMS 기본 규칙 — 기본 표(DEFAULT_TYPE_RULES)에 있으면 그것, 없으면 타입의 DBMS별 물리 타입(Tibero는 Oracle 값) 한 줄, 없으면 [] */
+/**
+ * DBMS 기본 규칙 — 기본 표(DEFAULT_TYPE_RULES)에 있으면 그것, 없으면 타입의 DBMS별 물리 타입(Tibero는 Oracle 값) 한 줄, 없으면 [].
+ * 길이를 받는 타입은 시작 값이 0이다(T-P3-401) — 목업은 비워 두는데, 그러면 매핑 표의 규칙 검사(typeRulesError)에 걸려 저장이 막힌다.
+ */
 export function defaultTypeRules(dbms: string, t: LogicalType): TypeRule[] {
   const d = dbmsKey(dbms);
   const base = DEFAULT_TYPE_RULES[d][t.ab];
   if (base) return clone(base);
   const p = t.phys?.[d] ?? (d === 'Tibero' ? t.phys?.Oracle : undefined);
-  return p ? [{ lo: null, hi: null, t: p }] : [];
+  return p ? [{ lo: t.arg === '' ? null : 0, hi: null, t: p }] : [];
 }
 
 const dbmsFits = (t: LogicalType, dbms: string): boolean => t.kind !== 'dbms' || dbmsKey(t.dbms) === dbmsKey(dbms);
@@ -40,7 +43,7 @@ export function defaultTypeMap(dbms: string, types: readonly LogicalType[]): Typ
 const PH_RE = /^[A-Za-z][A-Za-z0-9_ ]*(\((n|p|p,s|\d+)\))?$/;
 
 /** 규칙 목록 검사(목업 typeRulesErr) — 문제없으면 '' */
-export function typeRulesError(rules: readonly TypeRule[], t?: LogicalType): string {
+export function typeRulesError(rules: readonly TypeRule[], t?: Pick<LogicalType, 'arg'>): string {
   if (!rules.length) return '';
   const arg = t ? t.arg : '';
   for (const r of rules) {

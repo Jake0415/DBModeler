@@ -345,7 +345,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
     renderApp('/dictionary?all=1&sel=term%2FT-1', s.responder);
     const tab = await screen.findByRole('tab', { name: '연관 3' });
     fireEvent.click(tab);
-    expect(panel().textContent).toContain('구성 단어고객');
+    await waitFor(() => expect(panel().textContent).toContain('구성 단어고객'));
     fireEvent.click(within(panel()).getByRole('link', { name: '고객' }));
     await waitFor(() => expect(s.gets).toContain('word/W-1'));
     await waitFor(() => expect(location()).toBe('/dictionary?all=1&sel=word%2FW-1'));

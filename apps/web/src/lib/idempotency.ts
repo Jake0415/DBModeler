@@ -23,10 +23,17 @@ export function idemKeyFor(state: IdemState, sig: string, gen: () => string = ne
   return { state: { key, sig, epoch }, key };
 }
 
-/** 응답 → 결과 확정 여부. status 0 = 네트워크 실패(api-client), 5xx = 서버가 처리했는지 모름 */
-export function idemOutcome(r: { ok: boolean; status: number }): IdemOutcome {
+/** 판정에 쓰는 응답 — api-client ApiResult가 그대로 맞는다 */
+export type IdemReply = { ok: boolean; status: number; error?: { code: string; detail?: unknown } };
+
+/** 같은 키의 앞 요청을 서버가 아직 처리 중(409 CONFLICT_DUPLICATE · idempotency_in_progress) */
+export const idemInProgress = (r: IdemReply): boolean =>
+  r.status === 409 && r.error?.code === 'CONFLICT_DUPLICATE' && (r.error.detail as { reason?: unknown } | undefined)?.reason === 'idempotency_in_progress';
+
+/** 응답 → 결과 확정 여부. status 0 = 네트워크 실패(api-client), 5xx = 서버가 처리했는지 모름, 처리 중 409 = 아직 끝나지 않음 */
+export function idemOutcome(r: IdemReply): IdemOutcome {
   if (r.ok) return 'done';
-  return r.status === 0 || r.status >= 500 ? 'unclear' : 'done';
+  return r.status === 0 || r.status >= 500 || idemInProgress(r) ? 'unclear' : 'done';
 }
 
 /** 결과를 받은 뒤 — 불명확하면 키를 그대로 들고 있고, 확정이면 버린다 */
@@ -35,14 +42,14 @@ export function idemSettle(state: IdemState, outcome: IdemOutcome): IdemState {
 }
 
 /** 화면용 — key(본문 서명)로 키를 받고, 응답을 settle에 넘긴다 */
-export function useIdempotency(): { key: (sig: string) => string; settle: (r: { ok: boolean; status: number }) => void } {
+export function useIdempotency(): { key: (sig: string) => string; settle: (r: IdemReply) => void } {
   const st = useRef<IdemState>(null);
   const key = useCallback((sig: string) => {
     const r = idemKeyFor(st.current, sig);
     st.current = r.state;
     return r.key;
   }, []);
-  const settle = useCallback((r: { ok: boolean; status: number }) => {
+  const settle = useCallback((r: IdemReply) => {
     // 계정 정체가 바뀐 뒤 도착한 앞 계정 요청의 응답은 키를 되살리지 않는다 — 버리기만 한다(TP3003-03)
     const cur = st.current;
     st.current = cur && cur.epoch !== identityEpochNow() ? null : idemSettle(cur, idemOutcome(r));

@@ -4,7 +4,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { SEARCH_WORDS_MAX, searchCapMessage, type DictItemRef } from '@neodb/domain';
 import { DEFAULT_COND, PAGE_LIMIT, nextParam, condCount, condParams, contextText, countText, highlight, isFiltered, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond } from '../src/pages/dictionary/cond';
 import { SAVED_MAX, addSaved, loadSaved, nowStr, removeSaved, savedKey, savedLink, storeSaved } from '../src/pages/dictionary/saved';
-import { codeValueRows, domainFormat, kvRows, relationRows, relationTotal } from '../src/pages/dictionary/detail';
+import { codeValueRows, domainFormat, kvRows, relationTotal } from '../src/pages/dictionary/detail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd } from '../src/pages/std-common/edition';
 import { commonEdition, detailOf } from './dictServer';
 import { ListError, retryNextPage } from '../src/pages/dictionary/fail';
@@ -172,23 +172,12 @@ describe('상세 칸(PN-11)', () => {
     expect(domainFormat({ dataType: 'VARCHAR', length: 20, scale: null })).toBe('VARCHAR(20)');
     expect(domainFormat({ dataType: 'NUMERIC', length: 15, scale: 2 })).toBe('NUMERIC(15,2)');
   });
-  it('[BH-dictionary-087] 연관 — 종류별 관계 이름, 총건수는 목록 총합(+도메인 1)', () => {
+  it('연관 탭 건수 — 탭을 열기 전에는 목록 총합(+도메인 1)', () => {
     const term = detailOf('term');
-    const rows = relationRows(term);
-    expect(rows.map((r) => [r.rel, r.ref.name])).toEqual([
-      ['구성 단어', '고객'],
-      ['구성 단어', '번호'],
-      ['도메인', '번호V20'],
-    ]);
     expect(relationTotal(term)).toBe(3);
     const ref = (name: string): DictItemRef => ({ id: name, kind: 'term', name, abbr: '' });
     const word = { ...detailOf('word'), relations: { words: { items: [], total: 0 }, terms: { items: [ref('고객번호')], total: 120 }, domain: null, codes: { items: [], total: 0 } } };
-    expect(relationRows(word).map((r) => r.rel)).toEqual(['이 단어를 쓰는 용어']);
     expect(relationTotal(word)).toBe(120);
-    const dom = { ...detailOf('domain'), relations: { words: { items: [], total: 0 }, terms: { items: [ref('금액')], total: 1 }, domain: null, codes: { items: [ref('통화코드')], total: 1 } } };
-    expect(relationRows(dom).map((r) => r.rel)).toEqual(['이 도메인의 용어', '코드']);
-    const code = { ...detailOf('code'), relations: { words: { items: [], total: 0 }, terms: { items: [ref('성별코드')], total: 1 }, domain: null, codes: { items: [], total: 0 } } };
-    expect(relationRows(code).map((r) => r.rel)).toEqual(['같은 도메인의 코드 용어']);
   });
   it('[BH-dictionary-083] 코드값 표 — 값 · 이름 · 순서 · 상태(사용 · 미사용)', () => {
     expect(codeValueRows(detailOf('code'))).toEqual([

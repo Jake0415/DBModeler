@@ -211,6 +211,25 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **재판정**: 판을 넣으면 트리거가 판정 세대 `policy`를 올리고 전체(`*`)를 바뀐 참조로 적는다(0013 `judge_touch` 재사용). 정책 판은 판정 입력 지문(rules `judgeInputSigs`)에 **넣지 않는다** — 지문은 문서 칸만, 문서 밖 입력은 세대가 맡는다. `JUDGE_RULES_VER`도 올리지 않는다(판정 코드가 바뀔 때만). 판정하는 쪽은 정책과 세대를 같은 스냅샷에서 읽는다.
 - **영향 미리보기가 작업인 까닭**: 사전 3만 건을 두 기준으로, 모든 모델의 속성 이름과 설명까지 판정한다(설명은 투영에 없어 모델 문서를 열어야 한다). 요청 안에서 돌리면 그동안 API가 다른 요청을 받지 못한다.
 
+### 4-7. 데이터 타입 · 타입 추가 요청 — 조각 `datatypes.openapi.json`(T-P3-401)
+
+| operation | 경로 | 표시 | 핵심 규칙 |
+|---|---|---|---|
+| `typesList` · `typesGet` · `typesListLog` | `GET /api/v1/types` · `/types/{ab}` · `/type-log` | dict.view | 목록(사용 중지 포함) · 상세(시스템별 물리 타입 · 쓰는 곳 · 변경 기록) · 변경 이력 |
+| `typesCreate` · `typesUpdate` | `POST /types` · `PUT /types/{ab}` | type.std · type.add | 결재 없이 바로. 종류 · 범위는 바꿀 수 없다. 409 `in_use_ab · in_use_arg · retired · request_*` |
+| `typesMove` · `typesPromote` | `POST /types/{ab}/move` · `/promote` | type.std · type.add / type.std | 새 축약명 + 도메인 이름 바꾸기 + 옛 타입 사용 중지 |
+| `typesSetStatus` | `POST /types/{ab}/status` | type.std · type.add | 쓰는 곳이 있으면 사용 중지 막음(409 `in_use`) |
+| `typesPreviewImpact` | `POST /type-impacts` | type.std · type.add | 저장 전 영향 — 쓰지 않는다 |
+| `typeRequestsList` · `Create` · `Reject` · `Withdraw` | `/type-requests` · `/{id}/reject` · `/{id}/withdraw` | type.request · type.add | 등록으로 닫는 것은 `typesCreate`의 `requestId` |
+
+- **구현 전까지**: 서버 문서에 아직 없다(§4-4와 같은 방식). 시스템별 매핑 읽기 · 저장은 이미 있는 `typesGetSystemMap` · `typesUpdateSystemMap`(catalog 조각)이다 — 다시 만들지 않았다.
+- **시스템 전용 타입의 권한(R-27)**: PERMS의 `type.std` · `type.add`는 기관 범위라 가드만으로는 담당 밖 시스템의 타입도 고칠 수 있다. 서비스가 rules `typeDenyCode`(등록 = 본문의 범위, 나머지 = **저장된** 범위) · `typeRequestDenyCode` · `typeRequestHandleDenyCode`(요청한 시스템)로 다시 본다 → 403 `FORBIDDEN_SCOPE`. PERMS는 그대로다.
+- **쓰는 곳은 볼 수 있는 것만 센다(R-28)**: 이름도 건수도 조회 범위 밖은 싣지 않고 `partial`(‘열람 범위 밖은 세지 않았습니다’)만 준다. `partial`은 계정의 조회 범위로만 정한다 — 실제로 빠진 것이 있는지로 정하면 그 값이 존재를 알린다. 예외: 사용 중지 · 축약명 변경을 막는 서버 판정은 **모두** 세야 한다(막지 않으면 남의 모델이 깨진다). 그때 409는 이유만 주고 수는 싣지 않는다. 남의 시스템 전용 도메인(`dict.domains.target_system`)도 이름 · 건수에서 뺀다(rules `typeVisibleDomains` — 미리보기의 바뀌는 이름 · 겹치는 이름까지).
+- **옮긴 축약명은 문서를 고치지 않고 이어 읽는다**: 확정 사본은 불변이라 속성의 옛 축약명을 바꿀 수 없다. 옛 타입에 `moved_to`를 남기고 rules `logicalTypeOf`가 새 타입으로 잇는다(DDL은 이미 이것을 쓴다). 타입을 축약명으로 찾는 다른 곳도 같은 함수를 쓴다. **쓰는 곳을 셀 때도** 옛 축약명을 쓰는 곳은 새 타입의 것이다 — 그러지 않으면 새 타입의 사용 중지가 풀린다(화면 `typeUsageOf` · 서버의 막는 판정 모두).
+- **요청을 닫는 등록**: `typesCreate`에 `requestId`를 실으면 `requestRev`도 필수다. 타입을 만드는 트랜잭션에서 요청 행을 잠그고 견줘, 다르면 409 `CONFLICT_STALE_REVISION`(아무것도 만들지 않음), 이미 끝났으면 `request_closed`.
+- **타입 규칙 판**: `types.type_log`의 가장 큰 `ver`(행이 없으면 1). 매핑 저장도 판을 올린다 — 산출물에 적은 판이 같으면 결과도 같아야 한다(설계 §13.7). 빈틈 · 고치기 · 지우기는 트리거가 막는다(0031).
+- **알림**: 종류 `dict`를 그대로 쓰고 새 outbox 토픽은 없다 — 요청 트랜잭션에서 `finishNotices` · `writeNotifications`로 바로 쓴다(후보 큐와 같은 길, 업무 키 `type-req:<id>:<rev>`).
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -238,3 +257,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-201: 후보 큐 · 공표 차수 · 영구 삭제 · 재진단 조각(§4-5) — 허용 목록 · PERMS 변경 없음.
 - 2026-12-11 T-P3-701: 알림 · SSE · 결재 집계(§4-3) · 허용 목록 @session 5건 추가(`eventsSubscribe` · `notifyGetPrefs` · `notifyList` · `notifyMarkRead` · `notifySetPrefs` — 권한 영향 있음, PERMS 그대로).
 - 2026-12-11 T-P3-301: 검수 기준 · 도메인 그룹 조각(§4-6). 공개 · 세션 허용 목록과 PERMS는 그대로.
+- 2026-12-11 T-P3-401: 데이터 타입 · 타입 추가 요청 조각(§4-7) · 화면 사건 감사에 양식 내려받기(`import.template_download` — x-perm에 model.view 추가). 공개 · 세션 허용 목록과 PERMS는 그대로.

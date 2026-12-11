@@ -1,7 +1,7 @@
 // 표준 사전 변경 내역 E2E(T-P2-205b) — SC-16 · 목업 docs/ux/mockups/dict-history.html + docs/impl/trace/behaviors/dict-history.json.
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll).
 // - 시드에는 반영된 사전 변경이 없다 — 빈 상태(018 · 020)를 먼저 보고, 표지 자료(e2e/fixtures/dict-changes-data.ts — 실제 결재 신청 → 승인 → 반영)를 만든 뒤 목록을 본다.
-// - 공표 · 영구 삭제 · 내려받기는 P3 — 어느 계정에도 그리지 않는다(조정자 결정 2026-12-08).
+// - 공표 · 영구 삭제 로그 · 내려받기는 dict-publish.spec.ts(T-P3-204).
 // - 기대와 구현이 다르면 실패로 둔다(skip · fixme 없음).
 import { expect, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
@@ -204,15 +204,11 @@ test.describe('[SC-16] 표준 사전 변경 내역', () => {
     await expect(page.getByText(`${MARK} 변경`).first()).toBeVisible();
   });
 
-  test('[SC-16] tview(조회만) · taud도 같은 목록, [공표] · [영구 삭제 로그] · [내려받기] · 제정 차수 배지는 어느 계정에도 없다(P3)', async ({ page, accountAuth }) => {
+  test('[SC-16] tview(조회만) · taud도 같은 목록 네 행', async ({ page, accountAuth }) => {
     for (const id of ['tview', 'taud', 'tda']) {
       await page.context().clearCookies();
       await open(page, accountAuth, id, '/dict-history');
       await expect(rows(page), id).toHaveCount(4);
-      await expect(page.getByRole('button', { name: /영구 삭제 로그|내려받기/ }), id).toHaveCount(0);
-      await expect(page.locator('.page-header').getByRole('link', { name: /공표/ }), id).toHaveCount(0);
-      await expect(page.locator('.page-header').getByRole('button', { name: /공표/ }), id).toHaveCount(0);
-      await expect(page.locator('.page-header .badge'), id).toHaveCount(0);
     }
   });
 });

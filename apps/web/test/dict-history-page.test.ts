@@ -93,18 +93,6 @@ describe('[SC-16] 화면 틀 · 목록', () => {
     expect(listhead()).toContain('이력은 추가만 되고 지워지지 않습니다');
   });
 
-  it('[SC-16] tview(조회만)도 같은 목록 · [공표] · [영구 삭제 로그] · [내려받기] · 제정 배지는 어느 계정에도 없다(P3)', async () => {
-    for (const id of ['tview', 'tda', 'taud']) {
-      const s = server(meOf(id));
-      renderApp('/dict-history', s.responder);
-      await waitFor(() => expect(rowsText()[0], id).toContain('고객번호'));
-      for (const name of [/공표 \(/, /영구 삭제 로그/, /내려받기/]) expect(screen.queryByRole('button', { name }), id).toBeNull();
-      expect(screen.queryByRole('link', { name: /^공표/ }), id).toBeNull();
-      expect(document.querySelector('.page-header .badge'), id).toBeNull();
-      cleanup();
-    }
-  });
-
   it('[BH-dict-history-022] 기호 값은 글자 그대로(HTML로 해석하지 않음)', async () => {
     const s = server(meOf('tda'), () => ok(page([change({ item: '<img src=x>&"', byName: '<b>처리</b>', fields: [{ field: 'name', label: '이름', before: '<i>a</i>', after: 'b&c' }] })])));
     renderApp('/dict-history', s.responder);

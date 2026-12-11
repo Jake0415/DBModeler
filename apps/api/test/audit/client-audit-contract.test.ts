@@ -54,6 +54,6 @@ describe('[F-642][R-14] client-audit 계약 조각 ↔ 앱 OpenAPI 문서', () =
       expect(okStatus(g)).toBe(okStatus(o.op));
       expect(body(g)).toEqual(body(o.op));
     }
-    for (const s of ['ClientAuditEvent', 'ClientAuditDiscardLeave', 'ClientAuditErdExport']) expect(comps(doc).schemas[s], s).toEqual(comps(fragment).schemas[s]);
+    for (const s of ['ClientAuditEvent', 'ClientAuditDiscardLeave', 'ClientAuditErdExport', 'ClientAuditTemplateDownload']) expect(comps(doc).schemas[s], s).toEqual(comps(fragment).schemas[s]);
   });
 });

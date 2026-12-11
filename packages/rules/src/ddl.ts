@@ -6,6 +6,7 @@ import {
 import { DDL_DIALECTS, onDeleteClause, type DdlDialect } from './ddl-dialects.js';
 import { isDbmsReserved, modelRuleProblems } from './dict-check.js';
 import { physName } from './naming.js';
+import { logicalTypeOf } from './datatype.js';
 import { physType, type SystemTypeMap } from './type-map.js';
 
 /**
@@ -260,7 +261,7 @@ export function buildDdl(i: DdlInput): DdlResult {
     let r: TypeOut;
     if (!a.type) r = { t: null, why: 'none' };
     else {
-      const lt = i.types.find((t) => t.ab === a.type);
+      const lt = logicalTypeOf(i.types, a.type);
       const p = lt ? physType(lt, a.len, a.scale, i.dbms, i.typeMap) : null;
       r = !p || p.type === null ? { t: null, why: 'nomap' } : { t: p.type, why: p.reason === 'NO_LENGTH' ? 'nolen' : '' };
     }
