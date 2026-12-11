@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { STD_NA_RULES, stdNaMatch, termLexicon, type ModelCheckModel, type StdJudgeRow } from '@neodb/rules';
 import { TERM_DRAFT_LIMITS, TERM_LIMITS, defaultTermOptions, type TermTarget } from '@neodb/domain';
 import { analyzeInChunks, judgeInChunks, naRuleOf, orderOpen, parseAnalysisRequest, parseDraftBody, shortNames, targetsOf, unknownNames, usedDomainIds } from '../../src/term-wizard/term-analysis-calc.js';
@@ -97,11 +97,14 @@ describe('나눠 계산', () => {
     expect(r.map((x) => [x.name.length, x.alts.length > 0])).toEqual([[100_000, false], [2, true]]);
   });
   it('계산 중에도 다른 일이 돈다', async () => {
-    let ticks = 0;
-    const timer = setInterval(() => ticks++, 1);
-    await analyzeInChunks(Array.from({ length: 1500 }, (_, i) => t(`바나제출모름${i}`)), opt(), lex, {});
-    clearInterval(timer);
-    expect(ticks).toBeGreaterThan(0);
+    // 기계 속도와 상관없게 — 시계를 볼 때마다 1초가 지난 것으로 한다(대상마다 양보)
+    let now = 0, ticks = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+    try {
+      setImmediate(() => ticks++);
+      await analyzeInChunks([t('바나제출'), t('바나'), t('제출')], opt(), lex, {});
+    } finally { clock.mockRestore(); }
+    expect(ticks).toBe(1);
   });
   it('판정도 나눠 부른다 — 큰 엔터티는 따로, 결과 · 순서는 한 번에 부른 것과 같다', async () => {
     const m = model({ entities: [3, 400, 2, 1].map((n, i) => ({ id: `E${i}`, name: `엔터티${i}`, phys: 'P', attrs: Array.from({ length: n }, (_, k) => ({ id: `A${i}_${k}`, name: '가', phys: 'A' })) })) });

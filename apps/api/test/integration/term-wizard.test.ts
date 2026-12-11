@@ -6,6 +6,8 @@ import { schema } from '@neodb/db';
 import { type Role, type TermRow } from '@neodb/domain';
 import { addEntity, attrsOf, initDoc } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import type { ModelApplyPort } from '../../src/model-imports/apply.js';
+import { StdAlignService } from '../../src/std-align/std-align.service.js';
 import { TermDraftSweeper } from '../../src/term-wizard/term-draft.sweeper.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -232,6 +234,31 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
     for (const id of ['T-NONE', 'T-X']) expect((await both(pick(id), 'wizard'))[0], id).toMatchObject({ skip: 'no_term', fields: {} });
     const p = await std('tmod', 'preview', { picks: [{ itemId: 'c1', kind: 'attr', action: 'mark_na', why: '제외' }] }, 'wizard');
     expect((p.body.changes as Change[])[0]!.skip).toBeUndefined();
+  });
+
+  it('[R-28] 분석이 제안한 용어는 반영도 받는다 — 도메인이 다른 시스템 전용이면 이름 · 물리명만, 타입 · 도메인 연결은 그대로', async () => {
+    const proposed = rowOf(await ok('tmod', eHr), 'a7').alts[0]!;
+    expect(proposed).toMatchObject({ termId: 'T-Y', domainId: null });
+    const pick = (itemId: string) => ({ itemId, kind: 'attr', action: 'apply_term', termId: proposed.termId });
+    // a1 = 이미 다른 도메인에 이어진 속성 — 그 연결을 끊지 않는다
+    await edit(eHr, (d) => attrsOf(d, 'e1')!.get('a1')!.set('dom', 'D-1'));
+    const sent: Array<{ payload: { items: Array<{ itemId: string; set: Record<string, unknown> }> } }> = [];
+    const svc = api.app.get(StdAlignService, { strict: false }) as unknown as { port: ModelApplyPort | null };
+    const port = svc.port;
+    svc.port = { send: async (_a, _v, r) => { sent.push(r as never); return { kind: 'failed', status: 409, failure: null }; } };
+    try {
+      const picks = [pick('a7'), pick('a1')];
+      const p = await std('tmod', 'preview', { picks }, 'wizard');
+      const changes = p.body.changes as Change[];
+      const set = (c: Change) => Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v.after]));
+      expect(changes.map((c) => c.skip ?? null)).toEqual([null, null]);
+      expect(changes.map(set)).toEqual([{ phys: 'NO_CUST', term: 'T-Y', s: 'ok' }, { name: '번호고객', phys: 'NO_CUST', term: 'T-Y', s: 'ok' }]);
+      await std('tmod', 'apply', { basis: p.body.basis, picks: picks.map((x, i) => ({ ...x, was: changes[i]!.was })) }, 'wizard');
+      expect(sent[0]!.payload.items.map((x) => x.set)).toEqual(changes.map(set));
+    } finally {
+      svc.port = port;
+      await edit(eHr, (d) => attrsOf(d, 'e1')!.get('a1')!.set('dom', null));
+    }
   });
 
   it('신청 중 — 볼 수 있는 문서만 번호를 준다. 물리명 기준에서는 볼 수 없는 신청의 이름도 나오지 않는다', async () => {

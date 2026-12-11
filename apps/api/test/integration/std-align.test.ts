@@ -859,6 +859,44 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect((p.body.changes as Array<Record<string, unknown>>)[0]!.skip).toBeUndefined();
   });
 
+  it('[F-610][R-28] 목록이 준 신청 문서는 미리보기 · 적용도 받는다 — 다른 시스템 전용 항목은 셋 다 없는 문서와 같다', async () => {
+    const a = await stdArea();
+    const names = { a0: '주문고객', g1: '거래처' } as const;
+    await pg.owner.db.transaction(async (tx) => {
+      // 목록 시험이 남긴 신청보다 먼저 올린 것들 — 앞의 둘은 다른 시스템 전용, 셋째가 이 시스템 전용, 넷째가 기관 공통
+      for (const [i, sys] of ['RQMS', 'RQMS', 'ERP', null].entries()) {
+        const id = `DOC-SC${i}`;
+        await tx.insert(schema.documents).values({ id, type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: id, why: '용어 신청', createdAt: new Date(Date.UTC(2026, 10, 1, i)) } as never);
+        await tx.insert(schema.docItems).values([{ docId: id, key: `${id}-1`, seq: 1, kind: 'term', op: 'add', name: names.a0, abbr: 'X' }, { docId: id, key: `${id}-2`, seq: 2, kind: 'entity-term', op: 'add', name: names.g1, abbr: 'X' }]
+          .map((x) => ({ ...x, after: sys ? { scope: 'system', targetSystem: sys } : null })) as never);
+      }
+    });
+    const kindOf = (id: string) => (id === 'g1' ? 'entity' : 'attr');
+    const skipOf = async (itemId: string, docId: string, source?: string) => {
+      const picks = [{ itemId, kind: kindOf(itemId), action: 'wait_term', docId }];
+      const p = await req('POST', `/areas/${a}/versions/1/std-align/preview`, { who: 'tmod', body: { picks, ...(source ? { source } : {}) } });
+      const skip = (p.body.changes as Array<{ skip?: string }>)[0]!.skip ?? null;
+      const n0 = calls.length;
+      expect((await apply('tmod', a, { ...applyBody(p, picks), ...(source ? { source } : {}) })).status).toBe(200);
+      expect(calls.length - n0, '적용도 미리보기와 같다').toBe(skip ? 0 : 1);
+      return skip;
+    };
+    const docs = ['DOC-SC0', 'DOC-SC1', 'DOC-SC2', 'DOC-SC3'];
+    try {
+      for (const id of ['a0', 'g1'] as const) {
+        // 목록이 고른 것 = 미리보기 · 적용이 받는 것 중 가장 먼저 올린 것
+        const taken: string[] = [];
+        for (const d of docs) if ((await skipOf(id, d)) === null) taken.push(d);
+        expect(taken, id).toEqual(['DOC-SC2', 'DOC-SC3']);
+        expect(rows(await list('tmod', a)).find((x) => x.itemId === id)!.doc, id).toBe('DOC-SC2');
+      }
+      expect([await skipOf('a0', 'DOC-SC0', 'wizard'), await skipOf('a0', 'DOC-SC2', 'wizard')]).toEqual(['no_doc', null]);
+      // 다른 시스템 전용뿐이면 목록에 문서가 없다
+      await pg.owner.pool.query(`delete from appr.doc_items where doc_id in ('DOC-SC2', 'DOC-SC3') or (doc_id like 'DOC-F610-%' and name = any($1))`, [Object.values(names)]);
+      for (const id of ['a0', 'g1']) expect(rows(await list('tmod', a)).find((x) => x.itemId === id), id).not.toHaveProperty('doc');
+    } finally { await pg.owner.pool.query(`delete from appr.doc_items where doc_id = any($1)`, [docs]); }
+  });
+
   it('[BH-standardize-015][F-740][TPG6F19-03] 신청에 연결된 행(st req · 처리 없음 — 신청자 자기 행)의 doc = 연결 문서(reqDoc)가 진행 중 · 볼 수 있고 · 행과 같은 이름 · 종류의 반려 안 된 추가 항목을 품을 때만(D-057 §2 — rules stdJudge 연결 판정) · 끝나면 · 볼 수 없으면 없음', async () => {
     const a = await stdArea();
     const I = schema.docItems;
@@ -1123,7 +1161,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       await tx.insert(schema.docItems).values({ docId: 'DOC-R1-01', key: 'DOC-R1-01-1', seq: 1, kind: 'term', op: 'add', name: '고스트용어', abbr: 'X' } as never);
     });
     expect((await pg.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, 'tghost'))).length).toBe(0);
-    const got = await openTermDocs(pg.db as never, ghost, [{ kind: 'term', name: '고스트용어' }]);
+    const got = await openTermDocs(pg.db as never, { actor: ghost, system: 'ERP' }, [{ kind: 'term', name: '고스트용어' }]);
     expect(got.size).toBe(0);
   });
 

@@ -3,7 +3,7 @@
  * 미리보기 · 적용은 이 모든 것을 **한 REPEATABLE READ 트랜잭션**에서 읽는다(502와 같은 이유 — 기준과 데이터가 어긋나지 않게, 설계 §13.3 ‘원본에서 다시 계산’).
  * 사전(stdJudge dict)은 602 loadStdJudgeInput을 그대로 쓴다(D-055 ③). 처리 계산 사전(rules StdAlignDict)은 여기서: 이름 · id로 고른 용어 · 엔터티 용어 + 도메인 → 모델 타입.
  */
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { readCandWords, readJudgeDictRows, readJudgeGens, schema, type DbTx } from '@neodb/db';
 import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignWizardPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
@@ -88,9 +88,10 @@ export async function checkProposalDomains<P extends StdAlignWizardPick>(db: Q, 
 
 /**
  * 처리 계산 사전 — 이름(모델 · 고른 행 제안) · id(고른 용어 · 연결 용어)로 고른 용어 · 엔터티 용어, 그 도메인들의 모델 타입(시스템 매핑에 있는 논리 타입만).
- * scoped(용어 자동분석) — 다른 시스템 전용 용어 · 그런 도메인에 이어진 용어는 뺀다.
+ * scoped(용어 자동분석) — 분석(loadTermSource)과 같은 용어: 다른 시스템 전용 용어는 빼고, 그런 도메인에 이어진 용어는 도메인만 가린다(noDomain = 그 용어 id).
  */
-export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readonly StdAlignWizardPick[], systemCode: string, dbms: string, scoped = false): Promise<StdAlignDict> {
+export interface AlignDict extends StdAlignDict { noDomain: ReadonlySet<string> }
+export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readonly StdAlignWizardPick[], systemCode: string, dbms: string, scoped = false): Promise<AlignDict> {
   const names = new Set<string>(), ids = new Set<string>(), domIds = new Set<string>();
   for (const e of model.entities) {
     if (e.name) names.add(e.name);
@@ -104,12 +105,17 @@ export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readon
     if (p.proposal?.domainId) domIds.add(p.proposal.domainId);
   }
   let terms = await alignTerms(db, [...names], [...ids]);
+  const noDomain = new Set<string>();
   if (scoped) {
     const foreign = await foreignIds(db, systemCode);
-    terms = terms.filter((t) => !foreign.has(`${t.kind}:${t.id}`) && !foreign.has(`domain:${t.domainId}`));
+    terms = terms.filter((t) => !foreign.has(`${t.kind}:${t.id}`)).map((t) => {
+      if (!foreign.has(`domain:${t.domainId}`)) return t;
+      noDomain.add(t.id);
+      return { ...t, domainId: null };
+    });
   }
   for (const t of terms) if (t.domainId) domIds.add(t.domainId);
-  return { terms, domainTypes: await domainTypes(db, [...domIds], systemCode, dbms) };
+  return { terms, noDomain, domainTypes: await domainTypes(db, [...domIds], systemCode, dbms) };
 }
 
 export async function alignTerms(db: Q, names: readonly string[], ids: readonly string[]): Promise<StdAlignTerm[]> {
@@ -147,20 +153,34 @@ export async function basisNow(db: Q, srcSeq: number | null): Promise<JudgeBasis
 export const judgeInput = (db: Q, model: ModelCheckModel): Promise<JudgeDictInput> => loadStdJudgeInput(db, model);
 export const ctxOf = (j: JudgeDictInput): CheckCtxInput => ({ dict: j.dict.entries, open: j.dict.open ?? [] });
 
+/** 문서를 보는 사람 · 모델의 시스템 */
+export interface WaitScope { actor: Actor; system: string }
+
+/**
+ * 이어질 수 있는 신청 항목 — 목록(openTermDocs) · 미리보기 · 적용(checkWaitDocs)이 같이 쓰는 조건 하나(T-P3-602b 수정 2).
+ * 진행 중(APPR_REVIEW_STEPS) 사전 신청 · 추가(op add) · 반려 안 된 항목 · 호출자가 볼 수 있는 문서(TPCB1-01 · 설계 §13.2 — 결재 상세와 같은 canUserSeeDoc) ·
+ * 다른 시스템 전용이 아닌 용어(단어는 이어지지 않고 번호만 보이므로 범위를 묻지 않는다). 먼저 올린 순(created_at, id — loadStdJudgeInput 열린 신청 순서와 같음).
+ */
+async function waitItems(db: Q, who: WaitScope, where: SQL): Promise<Array<{ docId: string; kind: OpenDocKind; name: string }>> {
+  const D = schema.documents, I = schema.docItems;
+  const rows = await db.select({ docId: D.id, kind: I.kind, name: I.name, after: I.after }).from(I).innerJoin(D, eq(D.id, I.docId))
+    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), eq(I.op, 'add'), ne(I.status, 'rejected'), inArray(I.kind, ['term', 'entity-term', 'word']), where))
+    .orderBy(D.createdAt, D.id);
+  // TPCB1-R1-01 — 지금 DB의 계정으로만 판정. 인증 뒤 계정이 사라졌으면 아무것도 보이지 않는다
+  const seen = await liveVisibleDocs(db, who.actor, rows.map((r) => r.docId));
+  return rows.filter((r) => seen.has(r.docId) && (r.kind === 'word' || !foreignItem(r.after, who.system))).map((r) => ({ docId: r.docId, kind: r.kind as OpenDocKind, name: r.name }));
+}
+
 /**
  * 신청 중 용어로 맞춤(wait_term)의 docId 확인(TP2503b-04 · D-055 ⑧) — 진행 중(APPR_REVIEW_STEPS) 사전 신청 문서이고, 대상 종류(속성 = term · 엔터티 = entity-term)의
  * 같은 이름(제안 이름, 없으면 대상의 지금 이름) 추가 항목을 반려되지 않은 채 품을 때만 인정한다. 아니면 그 고름의 docId를 빼서 rules alignChanges가 skip no_doc을 낸다.
  * 판정 기준은 602s 수정 1(D-057 ① — rules std-judge 연결 신청 확인)과 같다. 602s가 병합되면 그 공용 함수로 바꾼다(TODO 602s: rules 연결 신청 판정 함수).
  * 호출자가 볼 수 없는 문서 · 다른 시스템 전용 항목도 없는 문서와 같게 본다(T-P3-602b 수정 1 — 요청의 source는 호출자가 고르므로 화면과 상관없이).
  */
-export async function checkWaitDocs<P extends StdAlignWizardPick>(db: Q, model: ModelCheckModel, picks: readonly P[], who: { actor: Actor; system: string }): Promise<P[]> {
+export async function checkWaitDocs<P extends StdAlignWizardPick>(db: Q, model: ModelCheckModel, picks: readonly P[], who: WaitScope): Promise<P[]> {
   const ids = [...new Set(picks.filter((p) => p.action === 'wait_term' && p.docId).map((p) => p.docId!))];
   if (!ids.length) return [...picks];
-  const seen = await liveVisibleDocs(db, who.actor, ids);
-  const rows = rowsOf<{ doc_id: string; kind: string; name: string; after: Record<string, unknown> | null }>(await db.execute(sql`
-    select i.doc_id, i.kind, i.name, i.after from appr.doc_items i join appr.documents d on d.id = i.doc_id
-    where d.id = any(${tarr(ids)}) and d.type = 'dict' and d.step = any(${tarr(APPR_REVIEW_STEPS)}) and i.op = 'add' and i.status <> 'rejected' and i.kind in ('term', 'entity-term')`));
-  const ok = new Set(rows.filter((r) => seen.has(r.doc_id) && !foreignItem(r.after, who.system)).map((r) => JSON.stringify([r.doc_id, r.kind, r.name])));
+  const ok = new Set((await waitItems(db, who, inArray(schema.documents.id, ids))).map((r) => JSON.stringify([r.docId, r.kind, r.name])));
   return picks.map((p) => {
     if (p.action !== 'wait_term' || !p.docId) return p;
     // 재리뷰 04 — 엔터티는 적용 뒤에도 이름이 그대로(wait_term은 phys · doc만 씀)라 지금 이름으로, 속성은 제안 이름(없으면 지금 이름)으로 견준다
@@ -177,32 +197,16 @@ export type OpenDocKind = 'term' | 'entity-term' | 'word';
 export const openDocKey = (kind: OpenDocKind, name: string): string => JSON.stringify([kind, name]);
 
 /**
- * 진행 중 용어 신청 문서(F-610 — 목록 wait_term 행의 doc). checkWaitDocs와 같은 기준 — 진행 중(APPR_REVIEW_STEPS) 사전 신청 · 추가(op add) · 반려 안 된 항목 ·
- * 같은 종류 · 같은 이름. 호출자가 볼 수 있는 문서만(TPCB1-01 · 설계 §13.2 — 결재 상세 approvals.service get과 같은 canUserSeeDoc) 그중 먼저 올린 것
- * (created_at, id 순 — loadStdJudgeInput 열린 신청 순서와 같음). 볼 수 있는 문서가 없으면 그 키는 비운다(존재 숨김). 키 = openDocKey
+ * 진행 중 용어 신청 문서(F-610 — 목록 wait_term 행의 doc) — 같은 종류 · 같은 이름의 이어질 수 있는 신청(waitItems) 중 먼저 올린 것.
+ * 없으면 그 키는 비운다(존재 숨김). 키 = openDocKey
  */
-export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ kind: OpenDocKind; name: string }>): Promise<Map<string, string>> {
+export async function openTermDocs(db: Q, who: WaitScope, keys: ReadonlyArray<{ kind: OpenDocKind; name: string }>): Promise<Map<string, string>> {
   const names = [...new Set(keys.map((k) => k.name).filter(Boolean))];
   if (!names.length) return new Map();
-  const D = schema.documents, I = schema.docItems;
-  const rows = (await db.select({ ...DOC_COLS, itemKind: I.kind, itemName: I.name }).from(I).innerJoin(D, eq(D.id, I.docId))
-    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), eq(I.op, 'add'), ne(I.status, 'rejected'), inArray(I.kind, ['term', 'entity-term', 'word']), inArray(I.name, names)))
-    .orderBy(D.createdAt, D.id)) as Array<DocRow & { itemKind: string; itemName: string }>;
-  if (!rows.length) return new Map();
-  const { ctx, users } = await loadRulesCtx(db);
-  // TPCB1-R1-01 — 지금 DB의 계정으로만 판정(결재 상세 approvals.service get과 같음). 인증 뒤 행이 사라졌으면 요청 시작 때 값으로 판정하지 않고 doc 생략
-  const me = users.get(actor.id);
-  if (!me) return new Map();
-  const hist = await loadHist(db, [...new Set(rows.map((r) => r.id))]);
-  const seen = new Map<string, boolean>();
-  const visible = (r: DocRow) => {
-    if (!seen.has(r.id)) seen.set(r.id, canUserSeeDoc(ctx, me, toApprovalDoc(r, hist.get(r.id) ?? [])));
-    return seen.get(r.id)!;
-  };
   const out = new Map<string, string>();
-  for (const r of rows) {
-    const k = openDocKey(r.itemKind as OpenDocKind, r.itemName);
-    if (!out.has(k) && visible(r)) out.set(k, r.id);
+  for (const r of await waitItems(db, who, inArray(schema.docItems.name, names))) {
+    const k = openDocKey(r.kind, r.name);
+    if (!out.has(k)) out.set(k, r.docId);
   }
   return out;
 }

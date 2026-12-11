@@ -15,7 +15,7 @@ import {
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
   alignChanges, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, wizardChanges,
-  type ModelCheckModel, type PermId, type StdAlignDict, type StdJudgeRow,
+  type ModelCheckModel, type PermId, type StdJudgeRow,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -31,7 +31,7 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import {
-  alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
+  alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type AlignDict, type VersionRow,
 } from './context.js';
 import {
   ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
@@ -132,7 +132,7 @@ export class StdAlignService {
       ? { kind: 'entity-term' as const, name: i.name } : { kind: 'term' as const, name: i.proposal?.name || i.name };
     const waits = items.filter((i) => i.actions.includes('wait_term'));
     const pends = items.filter((i) => i.code === 'W-PEND' && i.cand).map((i) => ({ kind: 'word' as const, name: i.cand! }));
-    const docs = await openTermDocs(this.db, actor, [...waits.map(waitKey), ...pends]);
+    const docs = await openTermDocs(this.db, { actor, system: area.systemCode }, [...waits.map(waitKey), ...pends]);
     // F-740(BH-standardize-015) — 이미 신청에 연결된 행(st req · 처리 없음, 신청자 자기 행)은 연결 문서(reqDoc)가 진행 중이고 호출자가 볼 수 있으면 그 문서(목업 standardize.html 166 ~ 169 wait = d.id)
     const reqDocOf = (i: (typeof items)[number]) => (i.kind === 'entity' ? model.extra?.entities?.[i.itemId]?.reqDoc : model.extra?.attrs?.[i.itemId]?.reqDoc) || null;
     const linkedAll = items.filter((i) => i.st === 'req' && !i.actions.includes('wait_term') && reqDocOf(i));
@@ -491,8 +491,15 @@ export class StdAlignService {
 }
 
 /** 요청한 화면의 변경 계산 — 용어 자동분석은 고른 분해로 맞춘다(rules wizardChanges). 표준 맞추기 고름에는 name_only가 없다(parsePick이 거른다) */
-const changesOf = (source: AlignSource, rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: StdAlignDict, picks: readonly StdAlignWizardPick[]): StdAlignWizardChange[] =>
-  source === 'wizard' ? wizardChanges(rows, model, dict, picks) : alignChanges(rows, model, dict, picks as readonly StdAlignPick[]);
+const changesOf = (source: AlignSource, rows: readonly StdJudgeRow[], model: ModelCheckModel, dict: AlignDict, picks: readonly StdAlignWizardPick[]): StdAlignWizardChange[] => {
+  if (source === 'align') return alignChanges(rows, model, dict, picks as readonly StdAlignPick[]);
+  // 도메인을 가린 용어 — 도메인을 적지 않은 것이지 ‘연결 끊기’가 아니다: 지금 연결을 그대로 둔다(타입은 도메인이 없어 rules가 이미 그대로 둔다)
+  return wizardChanges(rows, model, dict, picks).map((c, i) => {
+    if (!dict.noDomain.has(picks[i]!.termId ?? '') || !c.fields.domain) return c;
+    const { domain: _keep, ...fields } = c.fields;
+    return { ...c, fields };
+  });
+};
 
 /** 적용 직전 재검토(§13.1 316줄) — 최신본에서 안정 id로 찾은 지금 값과 pick.was(그 행의 비교 필드만) */
 export function reviewPicks(model: ModelCheckModel, picks: readonly ApplyPick[]): { review: StdAlignReviewItem[]; keep: ApplyPick[] } {
