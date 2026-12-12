@@ -865,11 +865,23 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(rows[0]!.why).toMatch(/^기존 코드값 'B'\(파일에 없음\) — 코드값명에 허용되지 않은 문자 - — /);
     const plan = (await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body;
     expect(plan).toMatchObject({ items: [], blocks: ['신청할 행이 없습니다'] });
-    // ② 칸 고치기(API 재판정 — 묶음의 다른 행도 본다): C 행을 B로 바꿔 '옛 0-B'를 덮으면 두 행 모두 풀린다(고친 행 = 변경, 다른 행은 다시 판정 전까지 그대로)
+    // ② 칸 고치기(API 재판정 — 묶음의 다른 행도 본다): C 행을 B로 바꿔 '옛 0-B'를 덮으면 두 행 모두 풀린다 — 같은 코드 그룹의 A 행도 함께 다시 판정(07 E3 · 재리뷰 1 · G6F1-05)
     const rev = Number((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch.rev);
     const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { source: 'cell', edits: [{ n: 2, values: { v: 'B', nm: '옛 비' } }] } });
     expect(fx.status, JSON.stringify(fx.body)).toBe(200);
-    expect((await rowsOf(id)).items.map((r) => [r.values.v, r.st])).toEqual([['A', 'err'], ['B', 'chg']]);
+    expect((fx.body.rows as Array<{ n: number; st: string }>).map((r) => [r.n, r.st])).toEqual([[2, 'chg'], [1, 'chg']]);
+    expect((await rowsOf(id)).items.map((r) => [r.values.v, r.st])).toEqual([['A', 'chg'], ['B', 'chg']]);
+    // 신청 준비도 같은 판정 — ‘판정이 바뀐 행’으로 다시 검증을 요구하지 않는다
+    expect((await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body).toMatchObject({ blocks: [] });
+    // ②-2 다시 B 행을 자기 오류(코드값명 위반)로 고치면 B가 신청에서 빠져 '옛 0-B'가 남는다 — A 행도 다시 그룹 오류
+    const rev1 = Number((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch.rev);
+    const fx1 = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev1, body: { source: 'cell', edits: [{ n: 2, values: { nm: '옛 0-비' } }] } });
+    expect(fx1.status, JSON.stringify(fx1.body)).toBe(200);
+    expect((await rowsOf(id)).items.map((r) => [r.values.v, r.st, r.bad])).toEqual([['A', 'err', 'grp'], ['B', 'err', 'nm']]);
+    expect((await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body).toMatchObject({ items: [], blocks: ['신청할 행이 없습니다'] });
+    // ①-2 파일의 B 행이 자기 오류면(검증 — worker) 덮지 못한다: A 행도 그룹 오류(재리뷰 1 · G6F1-01)
+    const id3 = await up('g6f1c.csv', ['글자상태,A,가가,1', '글자상태,B,옛 0-비,2']);
+    expect((await rowsOf(id3)).items.map((r) => [r.st, r.bad])).toEqual([['err', 'grp'], ['err', 'nm']]);
     // ③ 모두 덮은 파일 — 검증 통과 · 계획 막음 없음 · 신청 201(신청 검사와 같은 판정)
     const id2 = await up('g6f1b.csv', ['글자상태,A,가가,1', '글자상태,B,옛 비,2']);
     expect((await rowsOf(id2)).items.map((r) => r.st)).toEqual(['chg', 'chg']);

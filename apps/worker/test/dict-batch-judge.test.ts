@@ -117,16 +117,22 @@ describe('흘려 판정 = rules classifyDictRows', () => {
   it('[S-23][T-P3-G6F1] 코드값 — 파일 밖 저장 값의 검수 기준 위반(그룹 오류)도 흘려 판정이 setCodeFileVals로 rules classifyDictRows와 같다', () => {
     const meta = () => ({ id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 10, vals: [{ v: '0009', nm: '기존 0-9', ord: 9 }, { v: '0008', nm: '기존 0-8', ord: 8 }] });
     const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp: '상태', v, nm, ord: String(n) } });
-    for (const rows of [[code(1, '0001', '하나'), code(2, '0009', '아홉')], [code(1, '0009', '아홉'), code(2, '0008', '여덟')]]) {
+    // 셋째 묶음: 0008 행이 자기 오류(코드값명 위반)라 신청에서 빠진다 — 0008은 덮지 못해 0009 행도 그룹 오류(재리뷰 1 · G6F1-01)
+    for (const rows of [[code(1, '0001', '하나'), code(2, '0009', '아홉')], [code(1, '0009', '아홉'), code(2, '0008', '여덟')], [code(1, '0009', '아홉'), code(2, '0008', '여덟 0-8')]]) {
       const want = classifyDictRows(rows, { ...CTX, codes: { 상태: meta() }, baseline: [] });
       const ctx: DictBatchCtx = { ...CTX, codes: { 상태: meta() }, baseline: [] };
-      setCodeFileVals(ctx.codes!, rows.map((x) => [x.values.grp!, x.values.v!] as const));
+      setCodeFileVals(ctx, rows.map((x) => ({ grp: x.values.grp!, v: x.values.v!, nm: x.values.nm! })));
       const s = new DictJudgeStream(ctx, new Map());
       expect(rows.map((x) => s.judge(x))).toEqual(want);
     }
     // 첫 묶음: 0008(파일에 없음)이 막혀 두 행 모두 그룹 오류, 둘째 묶음: 둘 다 덮어 통과
     expect(classifyDictRows([code(1, '0001', '하나'), code(2, '0009', '아홉')], { ...CTX, codes: { 상태: meta() }, baseline: [] }).map((j) => [j.st, j.bad])).toEqual([['err', 'grp'], ['err', 'grp']]);
     expect(classifyDictRows([code(1, '0009', '아홉'), code(2, '0008', '여덟')], { ...CTX, codes: { 상태: meta() }, baseline: [] }).map((j) => j.st)).toEqual(['chg', 'chg']);
+    expect(classifyDictRows([code(1, '0009', '아홉'), code(2, '0008', '여덟 0-8')], { ...CTX, codes: { 상태: meta() }, baseline: [] }).map((j) => [j.st, j.bad])).toEqual([['err', 'grp'], ['err', 'nm']]);
+    // 엑셀이 앞자리 0을 지운 값(X-ZERO — 숫자 칸)은 자기 오류라 덮지 못한다
+    const z: DictBatchCtx = { ...CTX, codes: { 상태: { ...meta(), len: 4 } }, baseline: [] };
+    setCodeFileVals(z, [{ grp: '상태', v: '0009', nm: '아홉' }, { grp: '상태', v: '8', nm: '여덟', numV: true }]);
+    expect([...z.codes!['상태']!.fileVals!]).toEqual(['0009']);
   });
 
   it('[T-P3-102] TP3102-01 3방향 병합 뒤 값(지금 사전의 이름 · 약어)도 색인 후보에 — 병합된 이름의 금칙어 · 비슷한 약어 · 이름 안 단어가 전체 사전 판정과 같다', () => {

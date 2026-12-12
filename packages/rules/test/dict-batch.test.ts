@@ -269,6 +269,13 @@ describe('파일 단위 판정(classifyDictRows)', () => {
     expect(blocksOf(merged(file2))).toEqual([]);
     expect(classifyDictRows(file2.map((x, i) => code(i + 1, x.v, x.nm)), ctx).map((x) => x.st)).toEqual(['new', 'chg']);
 
+    // ②-2 파일의 0009 행이 자기 오류(코드값명 위반)로 신청에서 빠지면 저장 값 0009가 목록에 남는다 — 같은 그룹 정상 행도 그룹 오류(재리뷰 1 · G6F1-01)
+    const file3 = [{ v: '0001', nm: '하나' }, { v: '0009', nm: '아홉 0-9' }];
+    expect(blocksOf(merged(file3.slice(0, 1))).map((p) => p.field)).toEqual(['valueName']);
+    const out3 = classifyDictRows(file3.map((x, i) => code(i + 1, x.v, x.nm)), ctx);
+    expect(out3.map((x) => [x.st, x.bad])).toEqual([['err', 'grp'], ['err', 'nm']]);
+    expect(out3[0]!.why).toBe(`기존 코드값 '0009'(파일에 없음) — ${b1[0]!.msg}`);
+
     // ③ 흘려 판정(worker · API — 한 행씩): 코드의 fileVals가 파일 값을 알려 준다. 없으면 이 행 값만 덮는 것으로 본다
     const meta = { id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 10, vals: stored };
     expect(classifyDictRow(code(1, '0001', '하나'), { ...CTX, codes: { 상태: { ...meta, fileVals: new Set(['0001', '0009']) } } }).st).toBe('new');
