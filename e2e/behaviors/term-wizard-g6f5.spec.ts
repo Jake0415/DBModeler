@@ -36,7 +36,8 @@ const COMB = { name: `${C.name}${B.name}`, abbr: `${C.abbr}_${B.abbr}` };
 /** 바로 신청이 통과하는 세 단어 조합(끝 단어 나 → 도메인 관례) */
 const COMB3 = { name: `${A.name}${C.name}${B.name}`, abbr: `${A.abbr}_${C.abbr}_${B.abbr}` };
 const UNKNOWN = '빙긋퐁';
-const ENT = '육공오표';
+/** 테이블 논리명 = 같은 이름 속성(YGO_ENTN) — 단어 둘의 조합이라 두 행 모두 체크할 수 있고 ⑤에 따로 나온다(BH-term-wizard-082) */
+const ENT = `${B.name}${C.name}`;
 const AREA1 = '육공오영역';
 const AREA_S = '육공오표준';
 const AREA_R = '육공오잠금';
@@ -57,7 +58,8 @@ test.beforeAll(async () => {
   dom = (await search(base, '', '&kind=domain&src=common'))[0]?.name ?? '';
   if (!dom) throw new Error('공통 도메인이 없다');
   // 1음절 단어 — 사전에 있는 한 글자 단어(‘명’ · ‘자’는 1음절 의심에서 빠지므로 제외)
-  for (const w of ['수', '값', '일', '량', '율', '액', '번']) {
+  // ‘일’은 분류어 보정(일 → 일자) 대안이 앞서 점수 계산이 달라지므로 쓰지 않는다
+  for (const w of ['수', '값', '량', '율', '액', '번']) {
     if ((await search(base, w, '&kind=word')).some((f) => f.name === w)) {
       one = w;
       break;
@@ -214,39 +216,50 @@ test('[BH-term-wizard-016] ① ‘항목당 최대 결과 수’(3 · 5 · 10, �
 });
 
 test('[BH-term-wizard-025][BH-term-wizard-026] ② 판정 · 점수 · 근거 — 이미 표준 · 조합 가능 · 미등록 · 비대상 · 1음절 의심, 점수순 · 근거 문구', async ({ page, accountAuth }) => {
-  await analyzed(page, accountAuth);
-  // 판정
+  expect(one, '사전에 1음절 단어가 있어야 한다(1음절 의심 판정 · 감점)').not.toBe('');
+  // 점수 계산의 우선순위 — 기본 ‘긴 단어 우선’(조각 수 감점 3 · 출처 가점 없음)
+  await analyzed(page, accountAuth, { before: async (p) => expect(p.locator('#o-prio')).toHaveValue('long') });
+  // 025 판정
   await expect(resRow(page, T.name)).toContainText('이미 표준');
   await expect(resRow(page, T.name)).toContainText('사전에 있음 · 모델 반영 필요');
   await expect(resRow(page, COMB.name)).toContainText('조합 가능');
   await expect(resRow(page, `${A.name}${UNKNOWN}`)).toContainText('미등록 단어 포함');
   await expect(resRow(page, `${B.name}임시`)).toContainText('비대상');
-  if (one) await expect(resRow(page, `${A.name}${one}`)).toContainText('1음절 의심');
-  // 근거 — 사전 용어 · 모두 일치 · 끝 단어 도메인 관례 · 미등록
+  await expect(resRow(page, `${A.name}${one}`)).toContainText('1음절 의심');
+  // 026 근거 — 사전 용어 · 모두 일치 · 끝 단어 도메인 관례 · 미등록 · 1음절
   await expect(resRow(page, T.name)).toContainText(/사전 용어/);
   await expect(resRow(page, COMB.name)).toContainText('단어 2개 모두 일치');
   await expect(resRow(page, COMB.name)).toContainText(new RegExp(`끝 단어 ${B.name}→\\S+\\((이 영역 표준 속성 \\d+개|사전 용어) 관례\\)`));
   await expect(resRow(page, `${A.name}${UNKNOWN}`)).toContainText(`미등록 ‘${UNKNOWN}’`);
-  // 점수 — 0 ~ 100, 모두 일치(조합 가능)가 미등록보다 높다
-  const score = async (n: string) => Number(await resRow(page, n).locator('td.num').innerText());
-  const sComb = await score(COMB.name), sUnk = await score(`${A.name}${UNKNOWN}`);
-  for (const s of [sComb, sUnk]) expect(s >= 0 && s <= 100).toBe(true);
-  expect(sComb).toBeGreaterThan(sUnk);
-  // ③ 대안 — 점수순(높은 것부터) · 같은 분해는 하나만
+  await expect(resRow(page, `${A.name}${one}`)).toContainText(`1음절 ‘${one}’ 의심`);
+  // 026 점수 — 100 − 미등록 조각 30(+글자당 4) − 1음절 15 − 조각 수 감점(긴 단어 우선 3 × (조각 − 1))
+  const score = (n: string) => resRow(page, n).locator('td.num');
+  await expect(score(COMB.name)).toHaveText('97'); // 단어 2개: 100 − 3
+  await expect(score(`${A.name}${one}`)).toHaveText('82'); // 1음절 하나: 100 − 15 − 3
+  await expect(score(`${A.name}${UNKNOWN}`)).toHaveText(String(100 - (30 + 4 * (UNKNOWN.length - 1)) - 3)); // 미등록 3글자: 100 − 38 − 3 = 59
+  // ③ 대안 — 점수순(높은 것부터) · 같은 분해는 하나만, 이름 전체를 미등록 한 조각으로 본 대안도 정확한 점수
   await resRow(page, `${A.name}${UNKNOWN}`).getByRole('button', { name: /^대안/ }).click();
   const labels = await page.locator('#d-box input[name="alt"]').evaluateAll((xs) => xs.map((x) => x.getAttribute('aria-label') ?? ''));
+  expect(labels[0]).toBe(`대안 1: ${A.name} + 미등록 ${UNKNOWN} · 점수 59`);
   const scores = labels.map((l) => Number(/점수 (\d+)/.exec(l)![1]));
   expect([...scores].sort((a, b) => b - a)).toEqual(scores);
   const splits = labels.map((l) => l.replace(/ · 점수 \d+$/, '').replace(/^대안 \d+: /, ''));
   expect(new Set(splits).size).toBe(splits.length);
-  // 대안 선택이 바뀌면 판정도 — 미등록 행에서 다른 대안을 골라도 ‘미등록’ 조각이 있으면 그대로
+  // 025 — 대안 라디오를 실제로 바꾸면 판정 · 점수가 바뀐다: 조합 가능 행(단어 2개)에서 ‘이름 전체 미등록’ 대안 → 미등록 단어 포함, 되돌리면 조합 가능
+  const whole = 100 - (30 + 4 * (COMB.name.length - 1));
   await page.locator('#steps [data-go="2"]').click();
-  await expect(resRow(page, `${A.name}${UNKNOWN}`)).toContainText('미등록 단어 포함');
-  if (one) {
-    await expect(resRow(page, `${A.name}${one}`)).toContainText(`1음절 ‘${one}’ 의심`);
-    await resRow(page, `${A.name}${one}`).getByRole('button', { name: /^대안/ }).click();
-    await expect(page.locator('#d-box')).toContainText(`1음절 ‘${one}’ 의심`);
-  }
+  await resRow(page, COMB.name).getByRole('button', { name: /^대안/ }).click();
+  await expect(page.locator('#d-box input[name="alt"]').first()).toHaveAttribute('aria-label', `대안 1: ${C.name} + ${B.name} · 점수 97`);
+  await page.locator('#d-box').getByRole('radio', { name: `미등록 ${COMB.name} · 점수 ${whole}` }).check();
+  await page.locator('#steps [data-go="2"]').click();
+  await expect(resRow(page, COMB.name)).toContainText('미등록 단어 포함');
+  await expect(resRow(page, COMB.name)).toContainText(`미등록 ‘${COMB.name}’`);
+  await expect(score(COMB.name)).toHaveText(String(whole));
+  await resRow(page, COMB.name).getByRole('button', { name: /^대안/ }).click();
+  await page.locator('#d-box').getByRole('radio', { name: `${C.name} + ${B.name} · 점수 97` }).check();
+  await page.locator('#steps [data-go="2"]').click();
+  await expect(resRow(page, COMB.name)).toContainText('조합 가능');
+  await expect(score(COMB.name)).toHaveText('97');
 });
 
 test('[BH-term-wizard-082] ② · ⑤ 행 키 = 종류 + id — 테이블명 행과 같은 이름 속성은 따로 체크 · 저장 · 되살리기', async ({ page, accountAuth }) => {
@@ -256,35 +269,54 @@ test('[BH-term-wizard-082] ② · ⑤ 행 키 = 종류 + id — 테이블명 행
   const entRow = page.locator('#r-rows tr').filter({ hasText: '· 테이블명' });
   const attrRow = resRows(page, ENT).filter({ hasNotText: '· 테이블명' });
   const entBox = entRow.getByRole('checkbox'), attrBox = attrRow.getByRole('checkbox');
-  // 처리할 수 있는 행만 바꿔 본다
-  if (await entBox.isEnabled()) {
-    const before = await attrBox.isChecked();
-    await entBox.setChecked(!(await entBox.isChecked()));
-    await expect(attrBox).toBeChecked({ checked: before });
-  }
-  if (await attrBox.isEnabled()) {
-    const entBefore = await entBox.isChecked();
-    const want = !(await attrBox.isChecked());
-    const put = saved(page);
-    await attrBox.setChecked(want);
-    await expect(entBox).toBeChecked({ checked: entBefore });
-    await put;
-    // 저장 → 다시 열기(이어서) — 두 행이 각자 값으로 되살아난다
-    await page.waitForTimeout(1_200);
-    await gotoIdle(page, `/term-wizard?area=${area1}`);
-    await page.locator('#resume-go').click();
-    await expect(page.locator('#p2')).toBeVisible();
-    await expect(page.locator('#r-rows tr').filter({ hasText: '· 테이블명' }).getByRole('checkbox')).toBeChecked({ checked: entBefore });
-    await expect(resRows(page, ENT).filter({ hasNotText: '· 테이블명' }).getByRole('checkbox')).toBeChecked({ checked: want });
-  }
-  // ⑤ — 테이블명 행과 속성 행이 따로 반영 대상
+  // 두 행 모두 조합 가능(단어 2개) — 체크할 수 있다
+  await expect(entRow).toContainText('조합 가능');
+  await expect(attrRow).toContainText('조합 가능');
+  await expect(entBox).toBeEnabled();
+  await expect(attrBox).toBeEnabled();
+  // 테이블명 행만 끈다 — 속성 행은 그대로
+  const attrBefore = await attrBox.isChecked();
+  expect(attrBefore, '속성 행은 처음에 포함').toBe(true);
+  let put = saved(page);
+  await entBox.setChecked(false);
+  await put;
+  await expect(entBox).not.toBeChecked();
+  await expect(attrBox).toBeChecked();
+  // 속성 행만 끄고 테이블명 행을 다시 켠다 — 서로 바뀌지 않는다
+  put = saved(page);
+  await attrBox.setChecked(false);
+  await put;
+  await expect(entBox).not.toBeChecked();
+  put = saved(page);
+  await entBox.setChecked(true);
+  await put;
+  await expect(entBox).toBeChecked();
+  await expect(attrBox).not.toBeChecked();
+  // 저장 → 다시 열기(이어서) — 두 행이 각자 값으로 되살아난다(테이블명 켬 · 속성 끔)
+  await page.waitForTimeout(1_200);
+  await gotoIdle(page, `/term-wizard?area=${area1}`);
+  await page.locator('#resume-go').click();
+  await expect(page.locator('#p2')).toBeVisible();
+  await expect(page.locator('#r-rows tr').filter({ hasText: '· 테이블명' }).getByRole('checkbox')).toBeChecked();
+  await expect(resRows(page, ENT).filter({ hasNotText: '· 테이블명' }).getByRole('checkbox')).not.toBeChecked();
+  // 속성 행도 다시 켠다 → ⑤에서 테이블명 행과 속성 행이 따로 반영 대상(각자 체크 상자)
+  put = saved(page);
+  await resRows(page, ENT).filter({ hasNotText: '· 테이블명' }).getByRole('checkbox').setChecked(true);
+  await put;
   await to(page, 5);
   const m = page.locator('#m-rows tr').filter({ has: page.getByRole('checkbox', { name: new RegExp(`^${ENT}\\.${ENT} 반영`) }) });
-  const n = await m.count();
-  if (n === 2) {
-    await expect(m.filter({ hasText: '· 테이블명' })).toHaveCount(1);
-    await expect(m.filter({ hasNotText: '· 테이블명' })).toHaveCount(1);
-  }
+  await expect(m).toHaveCount(2);
+  const mEnt = m.filter({ hasText: '· 테이블명' }), mAttr = m.filter({ hasNotText: '· 테이블명' });
+  await expect(mEnt).toHaveCount(1);
+  await expect(mAttr).toHaveCount(1);
+  // 반영 선택도 행마다 — 하나를 바꿔도 다른 하나는 그대로
+  const eOn = mEnt.getByRole('checkbox'), aOn = mAttr.getByRole('checkbox');
+  const aBefore = await aOn.isChecked();
+  await eOn.setChecked(!(await eOn.isChecked()));
+  await expect(aOn).toBeChecked({ checked: aBefore });
+  const eNow = await eOn.isChecked();
+  await aOn.setChecked(!aBefore);
+  await expect(eOn).toBeChecked({ checked: eNow });
 });
 
 test('[BH-term-wizard-077] 머리 아래 진행 띠 — 가져오기로 만든 영역은 ‘처음 표준화’ 띠, ③이면 ‘아래에서 용어를 만들어 신청합니다’, [닫기] → 다시 안 보임 · 초점은 단계 줄', async ({ page, accountAuth }) => {
@@ -315,10 +347,21 @@ test('[BH-term-wizard-059] ④ 바로 신청 — 그사이 같은 항목을 진�
   await page.getByRole('checkbox', { name: `${COMB.name} 선택`, exact: true }).check();
   await page.locator('#g-req').click();
   await page.locator('#rq-why').fill('겹침 시험');
-  // 창을 연 사이 다른 신청이 같은 용어를 올린다(진행 중으로 둠)
-  await requestDict(base, 'G6F5 겹침', [{ key: 'x', kind: 'term', op: 'add', name: COMB.name, abbr: COMB.abbr, dom, parts: [C.name, B.name] }], 'none', 'tmodin');
+  // 미리 검사가 끝난 뒤 · 신청을 만들기 직전에 다른 사람이 같은 용어를 올린다(진행 중으로 둠) — 서버가 신청을 겹침(409 CONFLICT_DUPLICATE)으로 막는다
+  let raced = false;
+  await page.route((u) => u.pathname === '/api/v1/approvals', async (route) => {
+    if (route.request().method() === 'POST' && !raced) {
+      raced = true;
+      await requestDict(base, 'G6F5 겹침', [{ key: 'x', kind: 'term', op: 'add', name: COMB.name, abbr: COMB.abbr, dom, parts: [C.name, B.name] }], 'none', 'tmodin');
+    }
+    await route.continue();
+  });
+  const created = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST');
   await page.locator('#rq-go').click();
-  await expect(toastWith(page, new RegExp(`(이미 진행 중인 신청과 겹칩니다 — ${COMB.name}\\. 그 항목은 선택에서 빼고 다시 신청하세요|검사에서 1건이 막힙니다 — ${COMB.name}: .*신청)`))).toBeVisible();
+  expect((await created).status(), '겹침 — 서버가 막음').toBe(409);
+  // 059 — 겹침 안내만(검사 막힘 문구가 아님), 창이 닫힌다
+  await expect(toastWith(page, `이미 진행 중인 신청과 겹칩니다 — ${COMB.name}. 그 항목은 선택에서 빼고 다시 신청하세요`)).toBeVisible();
+  await expect(toastWith(page, '검사에서')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
@@ -342,7 +385,9 @@ test('[BH-term-wizard-080] ④ 바로 신청 뒤 — 띠를 다시 그리고 아
   await expect(note.getByRole('link', { name: '모델에서 보기' })).toBeVisible();
 });
 
-test('[BH-term-wizard-069] ⑤ 처리 — 다른 탭에서 로그인 사용자가 바뀐 뒤 [모델에 반영] → 처리하지 않고 바뀐 계정 안내', async ({ page, accountAuth, browser }) => {
+// 용어 마법사 069행 태그는 뗐다(G6F5-10): 행은 화면 문구 ‘다른 탭에서 사용자가 바뀌었습니다(지금 <이름>) — 새로고침 …’ + [새로고침]인데
+// 제품은 행위자 거절을 셸 공통 안내(D-077 — ‘로그인한 계정이 바뀌었습니다(지금 계정: …)’)로 보인다. 아래는 처리하지 않음만 지키는 회귀 시험
+test('⑤ 처리 — 다른 탭에서 로그인 사용자가 바뀐 뒤 [모델에 반영] → 처리하지 않고 바뀐 계정 안내(회귀)', async ({ page, accountAuth, browser }) => {
   await analyzed(page, accountAuth);
   await to(page, 5);
   await expect(page.locator('#m-go')).toBeEnabled({ timeout: 20_000 });

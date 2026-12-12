@@ -162,7 +162,7 @@ const toast = (p: Page, t: string | RegExp) => p.locator('#toasts .toast').filte
 const card = (p: Page, k: string) => p.locator(`#cards button.ocard[data-k="${k}"]`);
 const tree = (p: Page) => p.getByRole('navigation', { name: '모델 트리' });
 
-test('[BH-outputs-002][BH-outputs-003][BH-outputs-004][BH-outputs-007][BH-outputs-011][BH-outputs-012][BH-outputs-015][BH-outputs-017][BH-outputs-025][BH-outputs-032] 확정본 기준 — 머리 · 메뉴 · 카드 · 범위 · 정의서 시트 · ERD · 안내 · 빈 최근 목록 · 기호 그대로', async ({ browser }) => {
+test('[BH-outputs-002][BH-outputs-003][BH-outputs-004][BH-outputs-007][BH-outputs-011][BH-outputs-012][BH-outputs-015][BH-outputs-017][BH-outputs-025] 확정본 기준 — 머리 · 메뉴 · 카드 · 범위 · 정의서 시트 · ERD · 안내 · 빈 최근 목록', async ({ browser }) => {
   const p = await openOut(browser, 'tmod', `area=${area}&snap=${doc1}`);
   // 002 — 경로: 시스템 · 영역(시스템 홈 그 영역), 배지 → 설정
   await expect(p.locator('#crumb-sys')).toHaveText('통합ERP');
@@ -184,14 +184,11 @@ test('[BH-outputs-002][BH-outputs-003][BH-outputs-004][BH-outputs-007][BH-output
   // 011 — 범위 ‘업무 영역 · <영역> (테이블 수)’ · ‘선택한 테이블’
   await expect(p.locator('#o-scope option').first()).toHaveText(`업무 영역 · ${AREA} (2)`);
   await expect(p.locator('#o-scope option').nth(1)).toHaveText('선택한 테이블');
-  // 012 · 032 — 첫 시트 머리 · 열 · 정의 기호 그대로
+  // 012 — 첫 시트 머리 · 열 전체(목업 머리 8칸 + 개인정보 열 3칸 — T-P3-803, 파일과 같은 열) · 첫 6개 컬럼
   const prev = p.locator('#o-prev');
   await expect(prev.locator('.ph')).toHaveText(/^테이블 정의서 · v1 확정본 · 시트 \d\/2 · G6F5_(CUST|ORD)_M (고객|주문)$/);
-  await expect(prev.locator('thead th')).toHaveText(['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', '개인정보 구분', '암호화', '출처'].slice(0, await prev.locator('thead th').count()));
-  if (/고객/.test(await prev.locator('.ph').innerText())) {
-    await expect(prev).toContainText(DEF);
-    await expect(prev.locator('i')).toHaveCount(0);
-  }
+  await expect(prev.locator('thead th')).toHaveText(['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', '개인정보 구분', '암호화', '출처']);
+  await expect(prev.locator('tbody tr').first().locator('td')).toHaveCount(11);
   // 017 — 확정본 안내
   await expect(p.locator('#o-note')).toHaveText('공식 산출물은 확정본으로만 만듭니다.');
   // 025 — 최근 만든 산출물 없음
@@ -225,7 +222,7 @@ test('[BH-outputs-002][BH-outputs-003][BH-outputs-004][BH-outputs-007][BH-output
 test('[BH-outputs-010][BH-outputs-029][BH-outputs-017][BH-outputs-015] 기준 버전 → 작업본 — 미리보기 · 트리 다시, 만들기 흐리게 + 이유, 눌러도 알림만', async ({ browser }) => {
   test.setTimeout(120_000);
   const p = await openOut(browser, 'tmod', `area=${area}`);
-  await expect(p.locator('#o-ver option')).toHaveText(['v1 확정본 (공식)', 'v2 작업본 — 미리보기(승인 전)']);
+  await expect(p.locator('#o-ver option')).toHaveText([`v1 확정본 (공식) · ${doc1}`, 'v2 작업본 — 미리보기(승인 전)'], { timeout: 30_000 });
   await expect(p.locator('#o-prev .ph')).toContainText('v1 확정본');
   // 트리 · 미리보기가 고른 기준을 다시 읽는다(준수율 · 테이블 목록 — 작업본 기준)
   const again = p.waitForResponse((r) => r.url().includes('/compliance') && r.url().includes('basis=work') && r.ok(), { timeout: 30_000 });
@@ -256,7 +253,7 @@ test('[BH-outputs-010][BH-outputs-029][BH-outputs-017][BH-outputs-015] 기준 �
   await p.context().close();
 });
 
-test('[BH-outputs-018][BH-outputs-025][BH-outputs-027] 만들기 — 흐리게(aria-busy) + ‘만드는 중… (v1 확정본)’, 다시 눌러도 하나, 끝나면 알림 · 최근 맨 위 · 내려받기는 이동 없이', async ({ browser }) => {
+test('[BH-outputs-018][BH-outputs-025][BH-outputs-027][BH-outputs-032] 만들기 — 흐리게(aria-busy) + ‘만드는 중… (v1 확정본)’, 다시 눌러도 하나, 끝나면 알림 · 최근 맨 위 · 내려받기는 이동 없이 · 기호 그대로(시트 · 최근 · 토스트 파일명)', async ({ browser }) => {
   test.setTimeout(180_000);
   const p = await openOut(browser, 'tmod', `area=${area}`);
   let posted = 0;
@@ -269,6 +266,11 @@ test('[BH-outputs-018][BH-outputs-025][BH-outputs-027] 만들기 — 흐리게(a
     while (hold) await new Promise((r) => setTimeout(r, 200));
     await route.continue();
   });
+  // 032 — 기호가 든 정의(고객 시트)는 글자 그대로(마크업으로 해석하지 않음)
+  await tree(p).getByRole('treeitem').filter({ hasText: CUST }).first().click();
+  await expect(p.locator('#o-prev .ph')).toHaveText(/^테이블 정의서 · v1 확정본 · 시트 \d\/2 · G6F5_CUST_M 고객$/, { timeout: 30_000 });
+  await expect(p.locator('#o-prev tbody tr').filter({ hasText: 'CUST_NO' }).locator('td').nth(7)).toHaveText(DEF);
+  await expect(p.locator('#o-prev i')).toHaveCount(0);
   const go = p.locator('#o-go');
   await expect(go).not.toHaveAttribute('aria-disabled', 'true');
   await go.click();
@@ -281,14 +283,18 @@ test('[BH-outputs-018][BH-outputs-025][BH-outputs-027] 만들기 — 흐리게(a
   await expect(p.locator('#o-prog')).toHaveText('만드는 중… (v1 확정본)');
   expect(posted, '만드는 동안 다시 눌러도 시작하지 않음').toBe(1);
   hold = false;
-  const done = toast(p, /^.*_v1\.xlsx을\(를\) 만들었습니다 — 최근 만든 산출물에서 내려받으세요/);
+  // 032 — 토스트의 파일 이름: 파일 이름에 못 쓰는 글자(< > ")만 서버가 _로 바꾸고(safeFilePart) 나머지 기호(& ')는 글자 그대로
+  const fname = `G6F5 산출 _b_&_'_테이블 정의서_v1.xlsx`;
+  const done = toast(p, `${fname}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요`);
   await expect(done).toBeVisible({ timeout: 120_000 });
   expect(posted, '다시 눌러도 한 번만').toBe(1);
   await expect(go).not.toHaveAttribute('aria-busy', 'true');
   await expect(p.locator('#o-prog')).toHaveText('');
   const top = p.locator('#recent tr').first();
   await expect(top).toContainText('테이블 정의서');
-  await expect(top).toContainText(`${AREA} · v1 확정본`);
+  await expect(top.locator('td').nth(2)).toHaveText(`${AREA} · v1 확정본`);
+  await expect(p.locator('#recent b')).toHaveCount(0);
+  await expect(done.locator('b')).toHaveCount(0);
   await expect(top).toContainText('시험 모델러(외주)');
   await expect(p.locator('#recent')).not.toContainText('이 업무 영역에서 만든 산출물이 아직 없습니다');
   // 027 — 내려받기: 이동 없음 · 받은 파일 알림
@@ -302,9 +308,9 @@ test('[BH-outputs-018][BH-outputs-025][BH-outputs-027] 만들기 — 흐리게(a
   await p.context().close();
 });
 
-test('[BH-outputs-028][BH-outputs-016][BH-outputs-014] 트리에서 테이블 → 테이블 정의서 그 시트, 개인정보 미리보기 머리 · 실을 항목 없음', async ({ browser }) => {
+test('[BH-outputs-028][BH-outputs-016] 트리에서 테이블 → 테이블 정의서 그 시트, 개인정보 미리보기 머리 · 실을 항목 없음', async ({ browser }) => {
   const p = await openOut(browser, 'tda', `area=${area}&k=sec`);
-  // 014 · 016 — 개인정보 지정 컬럼이 없으면 머리 ‘개인정보 0 · 암호화 0’ + ‘이 산출물에 실을 항목이 없습니다’
+  // 016 — 개인정보 지정 컬럼이 없으면 머리 ‘개인정보 0 · 암호화 0’ + ‘이 산출물에 실을 항목이 없습니다’
   await expect(p.locator('#o-prev .ph')).toHaveText('개인정보 컬럼 목록 · v1 확정본 · 개인정보 0 · 암호화 0', { timeout: 30_000 });
   await expect(p.locator('#o-prev tbody')).toHaveText('이 산출물에 실을 항목이 없습니다');
   // 028 — 트리(물리 · 고른 버전)에서 주문 테이블
@@ -323,8 +329,26 @@ test('[BH-outputs-030][BH-outputs-008][BH-outputs-017][BH-outputs-009][BH-output
   // 030 — 신청자: 제출 사본 선택 · 검토용 안내 · 만들기 가능
   const p = await openOut(browser, 'tmod', `area=${area}&snap=${doc2}`);
   const ver = p.locator('#o-ver');
-  await expect(ver.locator('option')).toHaveText(['v1 확정본 (공식)', 'v2 제출 사본 — 검토용(결재 중)'], { timeout: 30_000 });
+  // 목업 123줄 — 확정본은 ‘vN 확정본 (공식) · <결재 문서>’(신청자는 그 문서를 볼 수 있다), 결재 중 제출 사본
+  await expect(ver.locator('option')).toHaveText([`v1 확정본 (공식) · ${doc1}`, 'v2 제출 사본 — 검토용(결재 중)'], { timeout: 30_000 });
   await expect(ver).toHaveValue(`snap:${doc2}`);
+  // G6F5-03 — 주소에 snap이 없어도 신청자에게는 결재 중 제출 사본 선택지(기본 선택은 확정본)
+  const p0 = await openOut(browser, 'tmod', `area=${area}`);
+  await expect(p0.locator('#o-ver option')).toHaveText([`v1 확정본 (공식) · ${doc1}`, 'v2 제출 사본 — 검토용(결재 중)'], { timeout: 30_000 });
+  await expect(p0.locator('#o-ver')).toHaveValue('conf');
+  await p0.locator('#o-ver').selectOption(`snap:${doc2}`);
+  await expect(p0.locator('#o-prev .ph')).toContainText('테이블 정의서 · v2 제출 사본 — 검토용');
+  await expect(p0.locator('#o-note')).toContainText(`결재 중인 제출 사본(${doc2})입니다.`);
+  // G6F5-02 — 만들기가 사본 열람 거절(403 detail.reason snapshot — 결재선에서 빠짐)이면 열람 제한 문구, 권한 문구가 아님 · 그 사본을 빼고 확정본으로
+  await p0.route((u) => /\/exports$/.test(u.pathname), (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: '신청자 · 결재 담당자만 이 제출 사본을 열람할 수 있습니다', detail: { reason: 'snapshot' } }) })
+      : route.continue(),
+  );
+  await p0.locator('#o-go').click();
+  await expect(toast(p0, '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다')).toBeVisible({ timeout: 20_000 });
+  await expect(toast(p0, '내려받기 권한이 바뀌어')).toHaveCount(0);
+  await p0.context().close();
   await expect(p.locator('#o-prev .ph')).toContainText('테이블 정의서 · v2 제출 사본 — 검토용');
   await expect(p.locator('#o-note')).toHaveText(`검토용 — 승인 전. 결재 중인 제출 사본(${doc2})입니다. 신청자와 결재 담당자만 보고 내려받을 수 있고, 모든 시트에 ‘검토용 — 승인 전’ 표시가 붙습니다. 승인되면 이 사본이 확정본(공식)이 됩니다.`);
   await expect(p.locator('#o-go')).not.toHaveAttribute('aria-disabled', 'true');
@@ -390,5 +414,64 @@ test('[BH-outputs-021] 담당 시스템 밖 모델러 — 만들기 흐리게 + 
   await expect(toast(p, '담당 시스템의 산출물만 내려받을 수 있습니다 — 미리보기는 볼 수 있습니다')).toBeVisible();
   // 미리보기는 볼 수 있다
   await expect(p.locator('#o-prev .ph')).toContainText('테이블 정의서 · v1 확정본');
+  await p.context().close();
+});
+
+test('[BH-outputs-031] 만들기 403 out.export 회수(가드 detail.perm) — 권한 문구 · 계정 정보를 다시 읽어 [만들기] 흐리게 + 조회 전용 이유(G6F5-02)', async ({ browser }) => {
+  // 역할을 실제로 빼면 서버가 세션을 끊는다(401 — 로그인으로) — 그사이 바뀐 권한으로 가드가 막은 응답(403 detail.perm)과 다시 읽은 계정 정보는 경로로 흉내 낸다
+  const p = await openOut(browser, 'tmod', `area=${area}`);
+  const go = p.locator('#o-go');
+  await expect(go).not.toHaveAttribute('aria-disabled', 'true');
+  let revoked = false;
+  let meReads = 0;
+  await p.route((u) => u.pathname === '/api/v1/auth/me', async (route) => {
+    if (!revoked) return route.continue();
+    meReads++;
+    const r = await route.fetch();
+    const me = (await r.json()) as Record<string, unknown>;
+    await route.fulfill({ response: r, json: { ...me, roles: ['biz'], roleNames: ['업무 담당자'] } });
+  });
+  await p.route((u) => /\/exports$/.test(u.pathname), (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    revoked = true;
+    return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: '모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — DDL · ERD · 산출물 내려받기', detail: { perm: 'out.export' } }) });
+  });
+  await go.click();
+  await expect(toast(p, '내려받기 권한이 바뀌어 만들지 않았습니다 — 지금 권한으로 다시 열었습니다')).toBeVisible({ timeout: 20_000 });
+  await expect(toast(p, '결재 중인 제출 사본은')).toHaveCount(0);
+  await expect.poll(() => meReads, { message: '계정 정보를 다시 읽음' }).toBeGreaterThan(0);
+  await expect(go).toHaveAttribute('aria-disabled', 'true');
+  await expect(go).toHaveAttribute('title', '조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리');
+  await p.context().close();
+});
+
+test('[BH-outputs-008][BH-outputs-017] 여러 확정본 — 확정본마다 ‘vN 확정본 (공식) · 결재 문서’, 완료 문서 주소로 열면 그 확정본(검토용 아님)(G6F5-03)', async ({ browser }) => {
+  test.setTimeout(300_000);
+  // v2를 다시 신청해 승인 → v1 · v2 확정본(각자 결재 문서)
+  await applyStd(browser, area);
+  const doc3 = await submit(area);
+  await approveAll(doc3);
+  if (!(await versions(area)).some((x) => x.state === 'edit')) {
+    const mod = await apiAs('tmod');
+    const n = await mod.post(`/api/v1/areas/${area}/versions/2/next`, { headers: key() });
+    expect([200, 201], await n.text()).toContain(n.status());
+    await mod.dispose();
+  }
+  const p = await openOut(browser, 'tmod', `area=${area}`);
+  const ver = p.locator('#o-ver');
+  await expect(ver.locator('option')).toHaveText([`v2 확정본 (공식) · ${doc3}`, `v1 확정본 (공식) · ${doc1}`, 'v3 작업본 — 미리보기(승인 전)'], { timeout: 30_000 });
+  await expect(ver).toHaveValue('conf');
+  await expect(p.locator('#o-prev .ph')).toContainText('테이블 정의서 · v2 확정본');
+  // 이전 확정본을 고르면 그 버전으로 미리보기 · DDL 링크
+  await ver.selectOption('ver:1');
+  await expect(p.locator('#o-prev .ph')).toContainText('테이블 정의서 · v1 확정본');
+  await expect(p.locator('#o-note')).toHaveText('공식 산출물은 확정본으로만 만듭니다.');
+  // 완료 문서(이전 확정본의 결재 문서) 주소 — ‘검토용(결재 중)’이 아니라 그 확정본으로
+  await p.goto(`/outputs?area=${area}&snap=${doc1}`);
+  await expect(ver.locator('option')).toHaveText([`v2 확정본 (공식) · ${doc3}`, `v1 확정본 (공식) · ${doc1}`, 'v3 작업본 — 미리보기(승인 전)'], { timeout: 30_000 });
+  await expect(ver).toHaveValue('ver:1');
+  await expect(ver.locator('option', { hasText: '검토용' })).toHaveCount(0);
+  await expect(p.locator('#o-prev .ph')).toContainText('테이블 정의서 · v1 확정본');
+  await expect(p.locator('#o-note')).toHaveText('공식 산출물은 확정본으로만 만듭니다.');
   await p.context().close();
 });
