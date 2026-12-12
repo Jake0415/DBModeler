@@ -808,12 +808,18 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       entering.current = false;
     }
   };
-  /** 후보 등록 — 등록한 발생 위치 수. 일부만 성공하면 그만큼 바로 반영하고 나머지는 이유와 [다시 시도](실패한 묶음만) */
+  /**
+   * 후보 등록 — 등록한 발생 위치 수. 일부만 성공하면 그만큼 바로 반영하고 나머지는 이유와 [다시 시도](실패한 묶음만).
+   * 성공 처리는 최초 등록 · [다시 시도]가 같이 쓴다 — 후보 목록과 판정(STD_KEY — D-129 읽을 때 W-CAND로 겹침)을 다시 읽는다(TP4004b-03)
+   */
   const registerCands = async (list: readonly StdAlignRow[]): Promise<number> => {
     const reg = candRegistration(api, candItems(list, areaId, ver));
     const run = async (): Promise<number> => {
       const r = await reg.run();
-      if (r.done) void qc.invalidateQueries({ queryKey: CAND_KEY });
+      if (r.done) {
+        void qc.invalidateQueries({ queryKey: CAND_KEY });
+        void qc.invalidateQueries({ queryKey: STD_KEY });
+      }
       if (!r.failed || actorRefused(r.failed)) return r.done;
       const retry = async () => {
         const n = await run();

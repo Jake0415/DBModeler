@@ -80,6 +80,8 @@ export function useModelCands(p: ModelCandDeps): ModelCands {
         return;
       }
       void qc.invalidateQueries({ queryKey: CAND_KEY });
+      // MD-42 · D-129: 서버가 읽을 때 후보 상태(W-CAND)를 겹쳐 주므로 속성 판정을 다시 읽는다(새로고침 없이)
+      void qc.invalidateQueries({ queryKey: ['std-align'] });
       const c = r.items[0]!.candidate;
       toast(text(c.placeCount), 'success', [{ label: '후보 큐 열기', fn: () => void nav(`/candidates?c=${encodeURIComponent(c.id)}`) }]);
     };

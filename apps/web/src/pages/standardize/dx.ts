@@ -1,12 +1,14 @@
 /**
  * 표준 맞추기 판정 칸 진단 문구(BH-standardize-012 · 013 — T-P2-505w). 목업 standardize.html 행 만들기 156 ~ 181줄 · 공용 판정 문구 DXT 187줄.
  * 판정 사유 라벨(domain STD_REASON_LABEL — 투영 보조 칸)과는 다른 문구라 화면 안에 둔다(PN-33 · 속성 칸은 사유 라벨 그대로).
- * 목업이 문서 id · 후보 상태 · 규칙 이름을 덧붙이는 자리는 행에 그 값이 없어 목업의 값 없는 문구(DXT)로 보인다.
+ * 목업이 문서 id · 규칙 이름을 덧붙이는 자리는 행에 그 값이 없어 목업의 값 없는 문구(DXT)로 보인다.
+ * 후보 상태(W-CAND ‘후보 {상태}[ · 신청번호]’ — MD-42 · F-1312)는 판정 행의 candSt(서버가 읽을 때 겹쳐 줌 — D-129, 다른 영역에서 생긴 후보도),
+ * 신청번호는 서버가 열람을 확인한 docId만 붙인다(목업 181줄 candState · c.doc · dc.pending[0].doc — TP4004b-02 · 04).
  */
-import type { StdJudgeCode } from '@neodb/domain';
+import { CAND_STATE_NAME, type CandState, type StdJudgeCode } from '@neodb/domain';
 import type { StdAlignRow } from './port';
 
-type DxRow = Pick<StdAlignRow, 'code' | 'name' | 'cand' | 'proposal' | 'st' | 'doc'>;
+type DxRow = Pick<StdAlignRow, 'code' | 'name' | 'cand' | 'proposal' | 'st' | 'doc' | 'docId' | 'candSt'>;
 
 /** 미등록 단어(목업 181줄 word) — 승인 대기 · 후보 단어는 서버 cand, 없으면 이름 전체(w = … || nm). 미등록 행이 아니면 null */
 export function unregWord(r: DxRow): string | null {
@@ -14,6 +16,15 @@ export function unregWord(r: DxRow): string | null {
 }
 
 const word = (r: DxRow): string => r.cand ?? r.name;
+
+/** 볼 수 있는 신청번호 꼬리 ‘ · 번호’(서버가 볼 수 없으면 null) */
+const docTail = (r: DxRow): string => (r.docId ? ` · ${r.docId}` : '');
+
+/** ‘단어 ‘w’ 후보 {상태}[ · 신청번호]’ — candSt가 없거나 모르는 값이면 상태 없이 */
+const candText = (r: DxRow): string => {
+  const name = r.candSt ? CAND_STATE_NAME[r.candSt as CandState] : undefined;
+  return `단어 ‘${word(r)}’ 후보${name ? ` ${name}${docTail(r)}` : ''}`;
+};
 
 /** 코드 → 진단 문구(목업 줄은 각 항목 끝) */
 const DX: Readonly<Record<StdJudgeCode, (r: DxRow) => string>> = {
@@ -26,8 +37,8 @@ const DX: Readonly<Record<StdJudgeCode, (r: DxRow) => string>> = {
   'T-COMB': () => '단어 조합 가능 — 용어 신청', // 178
   'T-SUS': () => '1음절 단어 포함 — 분해 확인', // 178
   'E-NAME': () => '테이블명 미정 — 엔터티 용어 신청', // 156
-  'W-PEND': (r) => `단어 ‘${word(r)}’ 승인 대기`, // 181
-  'W-CAND': (r) => `단어 ‘${word(r)}’ 후보`, // 181
+  'W-PEND': (r) => `단어 ‘${word(r)}’ 승인 대기${docTail(r)}`, // 181
+  'W-CAND': candText, // 181
   'W-UNREG': (r) => `미등록 단어 ‘${word(r)}’`, // 181
   'P-RULE': () => '검수 기준 위반', // 161(규칙 문구 없음 — 칩 이름)
   'X-EX': () => '예외 — 사유 기록', // 165
