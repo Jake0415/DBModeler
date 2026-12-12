@@ -9,7 +9,7 @@ import { schema, type DbTx } from '@neodb/db';
 import {
   snapHashLabel, type Actor, type DdlBasisKind, type DdlEndedStep, type NamingTemplate, type Step,
 } from '@neodb/domain';
-import { toSnapshot } from '@neodb/model-doc';
+import { docFromBase, toSnapshot } from '@neodb/model-doc';
 import { canUserSeeDoc, lookupDenyCode, type DdlAttr, type DdlEntity, type DdlExtra, type DdlRelation, type PermId, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
@@ -164,7 +164,8 @@ async function confirmedBasis(db: Q, b: BasisCtx, sys: SystemInfo, ver: number, 
 
 /**
  * 아직 열지 않은 작업 버전의 본문 — apps/collab store.baseSnapshot · area-work baseSnaps와 같은 규칙: base_ver, 없으면 그보다 앞선 마지막 확정 버전의 사본.
- * 기준이 없으면(첫 버전) null
+ * 해석도 공동 편집이 처음 열 때와 **같은 함수**(docFromBase → toSnapshot — T-P3-052 수정 2): 확정본에만 있는 칸(extra 등)은 작업본에 없다. 그래서 열기 전 · 연 뒤 DDL이 같다.
+ * 기준이 없으면(첫 버전) null · 공동 편집이 열지 못하는 본문(모양이 틀림 · 지원하지 않는 schemaVer)도 null(빈 모델)
  */
 async function unopenedBody(db: Q, areaId: string, ver: number): Promise<BasisModel | null> {
   const r = await db.execute<{ body: Record<string, unknown> }>(sql`
@@ -174,7 +175,18 @@ async function unopenedBody(db: Q, areaId: string, ver: number): Promise<BasisMo
       join ${SNAP} s on s.id = b.snapshot_id
      where v.area_id = ${areaId} and v.ver = ${ver}`);
   const row = (r.rows ?? (r as unknown as Array<{ body: Record<string, unknown> }>))[0];
-  return row ? modelOfBody(row.body) : null;
+  if (!row) return null;
+  let d: ReturnType<typeof docFromBase>;
+  try {
+    d = docFromBase(row.body, { systemCode: '', area: areaId, ver });
+  } catch {
+    return null;
+  }
+  try {
+    return toSnapshot(d) as unknown as BasisModel;
+  } finally {
+    d.destroy();
+  }
 }
 
 /** 작업본 — 문서(체크포인트 + 갱신) → toSnapshot. 결재 중 버전이면 그 문서를 볼 수 있는 사람만(§13.2 — 고정된 작업본 = 제출 사본 내용) */
