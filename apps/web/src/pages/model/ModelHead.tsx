@@ -151,7 +151,7 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
             </>
           )}
         </DropMenu>
-        {erd && <ExportMenu ctl={erd} area={area} system={system} versions={confirm?.versions ?? null} open={expOpen} setOpen={setExpOpen} />}
+        {erd && <ExportMenu ctl={erd} area={area} system={system} versions={confirm?.versions ?? null} open={expOpen} setOpen={setExpOpen} snap={snap} />}
         {wbtn && (
           <button
             type="button"

@@ -178,7 +178,7 @@ export function ModelTree({ min, onToggle, onNoRoom = () => {}, pathname, curSys
             <button type="button" role="tab" id="lt-m" aria-controls="tp-model" data-lt="m" aria-selected={tab === 'm'} tabIndex={tab === 'm' ? 0 : -1} onClick={() => (setTreeTab('m'), requestAnimationFrame(() => qRef.current?.focus()))}>
               모델
             </button>
-            <button type="button" role="tab" id="lt-d" aria-controls="tp-dict" data-lt="d" aria-selected={tab === 'd'} tabIndex={tab === 'd' ? 0 : -1} onClick={() => setTreeTab('d')}>
+            <button type="button" role="tab" id="lt-d" aria-controls="tp-dict" data-lt="d" aria-selected={tab === 'd'} tabIndex={tab === 'd' ? 0 : -1} onClick={() => (setTreeTab('d'), requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#tp-dict #dict-q')?.focus()))}>
               사전
             </button>
           </div>

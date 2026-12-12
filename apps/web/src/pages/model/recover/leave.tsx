@@ -40,8 +40,15 @@ export const keptFlash = (n: number, place: string) => `서버에 저장되지 �
 export const keptGo = { label: '복구 사본 보기', to: '/mypage#recovery' };
 
 type Loc = Pick<Location, 'pathname' | 'search'>;
-/** 문서 식별자 — 모델 화면이면 영역(버전은 영역의 지금 작업 버전), 아니면 경로 */
-const docOf = (l: Loc) => (l.pathname === '/model' ? `model:${new URLSearchParams(l.search).get('area') ?? ''}` : l.pathname);
+/**
+ * 문서 식별자 — 모델 화면이면 영역(버전은 영역의 지금 작업 버전), 아니면 경로.
+ * 시스템 전체 ERD(?sys=1)는 영역을 함께 실어도(트리 링크 — 지금 시스템을 고르려고) 그 영역의 편집 문서가 아니다(BH-model-503 · S-19 ④)
+ */
+const docOf = (l: Loc) => {
+  if (l.pathname !== '/model') return l.pathname;
+  const q = new URLSearchParams(l.search);
+  return q.get('sys') === '1' ? 'model:sys' : `model:${q.get('area') ?? ''}`;
+};
 /** 이 이동을 가로채야 하나 — 서버 미저장 편집이 있고, 이 문서를 벗어나고, 세션 종료 이동이 아닐 때 */
 export function leaveBlocks(pending: boolean, a: { currentLocation: Loc; nextLocation: Loc & { state?: unknown }; historyAction: string }): boolean {
   return pending && docOf(a.currentLocation) !== docOf(a.nextLocation) && !isSessionExitNav(a.nextLocation.state, a.historyAction);

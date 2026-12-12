@@ -47,9 +47,11 @@ export interface ExportMenuProps {
   versions: ModelVersionList | null;
   open: boolean;
   setOpen(v: boolean): void;
+  /** 사본(?snap=<문서>)으로 연 화면이면 그 문서 — [산출물] 링크도 그 사본 기준(BH-model-053 · 목업 3405) */
+  snap?: string | null;
 }
 
-export function ExportMenu({ ctl, area, system, versions, open, setOpen }: ExportMenuProps) {
+export function ExportMenu({ ctl, area, system, versions, open, setOpen, snap = null }: ExportMenuProps) {
   const [scope, setScope] = useState<ErdImageScope>('view');
   const [format, setFormat] = useState<ErdImageFormat>('png');
   const [checked, setChecked] = useState(false);
@@ -140,7 +142,7 @@ export function ExportMenu({ ctl, area, system, versions, open, setOpen }: Expor
               </div>
             )}
             <div className="caption muted u-mb-12">
-              테이블 정의서·준수검사 엑셀은 <Link to={`/outputs?area=${encodeURIComponent(area.id)}`}>[산출물]</Link>에서 만듭니다.
+              테이블 정의서·준수검사 엑셀은 <Link to={`/outputs?area=${encodeURIComponent(area.id)}${snap ? `&snap=${encodeURIComponent(snap)}` : ''}`}>[산출물]</Link>에서 만듭니다.
             </div>
             <div className="flex">
               <span className="grow" />

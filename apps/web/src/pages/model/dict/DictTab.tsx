@@ -23,7 +23,8 @@ export interface DictTabProps {
   uid: string;
   areaId: string;
   areaName: string;
-  selected: { id: string; name: string } | null;
+  /** 선택한 엔터티(attr = 고른 속성 id — 용어 자동분석 문맥 &a) */
+  selected: { id: string; name: string; attr?: string | null } | null;
   canRequest: boolean;
   /** 검색어 요청(트리 용어 · 도메인 행 — 번호가 바뀌면 받는다) */
   request: { q: string | null; focus: boolean; n: number };
@@ -195,7 +196,7 @@ export function DictTab(p: DictTabProps) {
           <Link className="btn sm grow" to="/excel-import" title="표준 사전(단어 · 용어 · 도메인)을 엑셀로 한꺼번에 신청합니다 — 모델 엑셀 가져오기(정의서)와 다른 화면입니다">
             사전 엑셀 일괄
           </Link>
-          <a className="btn sm grow" id="dict-wiz" href={wizardHref(p.areaId, p.selected?.id ?? null)}>
+          <a className="btn sm grow" id="dict-wiz" href={wizardHref(p.areaId, p.selected?.id ?? null, p.selected?.attr ?? null)}>
             용어 자동분석
           </a>
         </div>

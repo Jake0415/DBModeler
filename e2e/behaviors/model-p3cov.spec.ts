@@ -883,6 +883,11 @@ test.describe('참조 가져오기', () => {
     };
     await addOne('갱신앞편집');
     await openTree(p);
+    // 참조 엔터티는 ‘다른 영역에서 참조’ 묶음 안에 있고 그 묶음은 처음에 접혀 있다(목업 app.js 3113 f:refs def:false) — 펼친 뒤 고른다(g6b02 157과 같은 경로)
+    const refGrp = p.locator('#tr-obj [role="treeitem"]').filter({ hasText: '다른 영역에서 참조' }).first();
+    await expect(refGrp, '참조 묶음 처음엔 접힘(목업 def:false)').toHaveAttribute('aria-expanded', 'false');
+    await refGrp.click();
+    await expect(refGrp, '참조 묶음 펼침').toHaveAttribute('aria-expanded', 'true');
     await p.locator('#tr-obj [role="treeitem"]').filter({ hasText: 'RF부모' }).first().click({ button: 'right' });
     await p.getByRole('menuitem', { name: /갱신 · 원본 v2 확정본으로/ }).click();
     const t = toast(p, '‘RF부모’ 참조를 v1 → v2 확정본으로 갱신했습니다');

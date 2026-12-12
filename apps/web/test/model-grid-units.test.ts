@@ -176,7 +176,10 @@ describe('사전 칸(PN-32)', () => {
     expect(basketRowOf('배송일자', '인사관리', '고객')).toMatchObject({ kind: 'term', op: 'add', name: '배송일자', from: '모델 인사관리 › 고객' });
     expect(basketRowOf('배송일자', '인사관리', null).from).toBe('모델 인사관리');
     expect(wizardHref('a1', null)).toBe('/term-wizard?area=a1&from=model');
-    expect(wizardHref('a 1', 'e-cust')).toBe('/term-wizard?area=a%201&from=model&ents=e-cust');
+    // 엔터티가 선택돼 있으면 &ents + 문맥 &e(고른 속성이 있으면 &a) — 목업 wizUrl · ctxQ(model.html 262 · 266)
+    expect(wizardHref('a 1', 'e-cust')).toBe('/term-wizard?area=a%201&from=model&ents=e-cust&e=e-cust');
+    expect(wizardHref('a1', 'e-cust', 'at-1')).toBe('/term-wizard?area=a1&from=model&ents=e-cust&e=e-cust&a=at-1');
+    expect(wizardHref('a1', null, 'at-1')).toBe('/term-wizard?area=a1&from=model');
   });
 });
 

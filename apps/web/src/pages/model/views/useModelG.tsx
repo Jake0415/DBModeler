@@ -628,7 +628,7 @@ export function useModelG(d: GDeps) {
         uid={d.me.id}
         areaId={d.area.id}
         areaName={d.area.name}
-        selected={selEnt ? { id: selEnt.id, name: selEnt.name } : null}
+        selected={selEnt ? { id: selEnt.id, name: selEnt.name, attr: d.selAttr ?? null } : null}
         canRequest={canRequest}
         request={br.dictQ}
         toast={(t, ty, a) => L.current.toast(t, ty, a)}

@@ -9,19 +9,42 @@ export const showSync = (ctx: ModelCtx): boolean => ctx.layout !== 'L' && !relSt
 /** 모델 검증 패널의 동기화 묶음 제목 */
 export const syncSummary = (): HTMLElement | null => document.querySelector<HTMLElement>('#pn-check details[data-g="sync"] summary');
 
+/** 묶음 제목을 기다리는 최대 시간 — 패널 항목(검증 결과)은 서버 판정을 받은 뒤 그려질 수 있다(G6 1회차 BH-model-501 실패) */
+const SYNC_WAIT_MS = 5000;
+const SYNC_STEP_MS = 50;
+
+/**
+ * 동기화 묶음 제목을 열고 초점(BH-model-500 · 501). 패널이 열리며 첫 항목에 초점을 준 뒤에 하고,
+ * 묶음이 아직 그려지지 않았으면 그려질 때까지(최대 5초) 기다린다. 끝내 없으면 fallback(있으면)에 초점.
+ */
+export function focusSyncSummary(fallback?: () => HTMLElement | null): void {
+  let waited = 0;
+  const step = () => {
+    // 기다리는 사이 사용자가 다른 곳(패널 · 띠 밖)으로 초점을 옮겼으면 빼앗지 않는다
+    const a = document.activeElement;
+    if (a && a !== document.body && !a.closest('#pn-check, #ban-sync')) return;
+    const t = syncSummary();
+    if (t) {
+      const d = t.closest('details');
+      if (d) d.open = true;
+      t.scrollIntoView?.({ block: 'start' });
+      t.focus({ preventScroll: true });
+      return;
+    }
+    waited += SYNC_STEP_MS;
+    if (waited < SYNC_WAIT_MS) setTimeout(step, SYNC_STEP_MS);
+    else fallback?.()?.focus();
+  };
+  setTimeout(step, SYNC_STEP_MS);
+}
+
 export function SyncBanner({ ctx }: { ctx: ModelCtx }) {
   const s = ctx.sync!;
   const [b, rest] = pendingText(s.list);
   const view = () => {
     ctx.confirm?.open('check');
-    // 패널이 열리며 첫 항목에 초점을 준 뒤
-    setTimeout(() => {
-      const t = syncSummary();
-      const d = t?.closest('details');
-      if (d) d.open = true;
-      t?.scrollIntoView?.({ block: 'start' });
-      t?.focus({ preventScroll: true });
-    }, 50);
+    // 패널이 열리며 첫 항목에 초점을 준 뒤 — 묶음이 늦게 그려지면 그려질 때까지
+    focusSyncSummary();
   };
   return (
     <div className="banner info" id="ban-sync" style={{ display: 'flex' }}>

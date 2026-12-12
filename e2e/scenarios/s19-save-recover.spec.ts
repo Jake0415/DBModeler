@@ -329,9 +329,16 @@ test('[S-19][BH-model-503] ④ 이동 — tmod: 트리 링크 ‘시스템 전�
   await shot(p, '04-moved-tmod');
   // 급여 영역으로 — 시스템 ERD 화면(/model?sys=1)에 영역 상자(.sys-area)가 없어(첫 실행 관찰) 그 화면의 영역 링크(/model?area=급여)로 간다
   note(`④ 시스템 ERD 화면 영역 상자(.sys-area) 수 = ${await p.locator('.sys-area').count()} · 머리 = ${(await p.locator('h1.crumb').innerText().catch(() => '')).trim()}`);
-  const pay = p.locator(`a[href="/model?area=${payId}"]`).first();
+  // 급여 = 모델 트리의 영역 항목 메뉴(Shift+F10) ‘모델 열기’를 Enter로(영역 항목의 Enter는 펼치기 · 접기 — 공용 트리 T-P3-706).
+  // 같은 주소의 아이콘 줄 링크(.tm-i — 트리를 접었을 때만 보임)는 고르지 않는다
+  const pay = p.locator('#tr-obj .k-area').filter({ hasText: PAY }).first();
   await expect(pay).toBeVisible();
-  await pay.click();
+  await pay.focus();
+  await p.keyboard.press('Shift+F10');
+  const open = p.locator('#tr-ctx').getByRole('menuitem', { name: /^모델 열기/ });
+  await expect(open).toBeVisible();
+  await open.focus();
+  await p.keyboard.press('Enter');
   await expect(p).toHaveURL(new RegExp(`/model\\?area=${payId}`));
   await sx(p.locator('h1.crumb'), '④ 급여 모델 화면').toHaveText(PAY);
   await sx(p.getByRole('alertdialog'), '④ 급여로 갈 때도 확인 창 없음').toHaveCount(0);

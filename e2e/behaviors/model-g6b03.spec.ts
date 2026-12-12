@@ -12,7 +12,8 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
-import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
+import { addEntity, addView, transactAtomic } from '../../packages/model-doc/src/index';
+import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { openAs, submitBasket } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'only-on-failure', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -1204,14 +1205,28 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     // 그 점의 맨 위 요소가 새 선인지(겹친 다른 선 · 엔터티가 아닌지) 확인한 뒤 그 점을 실제로 누른다(TP3024-02 · D-091 — 강제 클릭 금지)
     const hit = e.locator('path.hit');
     await expect(hit).toHaveCount(1);
-    const at = await hit.evaluate((el) => {
+    // 가운데 점이 앞 시험들이 남긴 다른 선과 겹칠 수 있다(파일 전체 실행 — G6 1회차 실패: 쀍상품 → 왼쪽 엔터티 선이 주문 → 쀍상품 선과 거의 같은 높이로 지나감).
+    // 선을 따라 가운데부터 바깥으로, 점마다 선에 수직으로 0 · ±3 · ±5px(새 선의 누르는 폭 안)까지 훑어 새 선이 맨 위인 첫 점을 고른다(없으면 가운데 점 — 아래 단언이 실패)
+    const at = await hit.evaluate((el, id) => {
       const path = el as SVGPathElement;
       const m = path.getScreenCTM()!;
-      const q = path.getPointAtLength(path.getTotalLength() / 2);
-      const x = m.a * q.x + m.c * q.y + m.e;
-      const y = m.b * q.x + m.d * q.y + m.f;
-      return { x, y, top: document.elementFromPoint(x, y)?.closest('g[data-rel]')?.getAttribute('data-rel') ?? null };
-    });
+      const len = path.getTotalLength();
+      const ptAt = (t: number, off: number) => {
+        const q = path.getPointAtLength(len * t);
+        const q2 = path.getPointAtLength(Math.min(len, len * t + 1));
+        const dx = q2.x - q.x, dy = q2.y - q.y, n = Math.hypot(dx, dy) || 1;
+        const lx = q.x - (dy / n) * off, ly = q.y + (dx / n) * off;
+        const x = m.a * lx + m.c * ly + m.e;
+        const y = m.b * lx + m.d * ly + m.f;
+        return { x, y, top: document.elementFromPoint(x, y)?.closest('g[data-rel]')?.getAttribute('data-rel') ?? null };
+      };
+      for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8])
+        for (const off of [0, 3, -3, 5, -5]) {
+          const r = ptAt(t, off);
+          if (r.top === id) return r;
+        }
+      return ptAt(0.5, 0);
+    }, newId);
     expect(at.top, '누를 점의 맨 위 요소 = 새 관계선').toBe(newId);
     await p.mouse.click(at.x, at.y);
     await expect(p.locator('#sel-info'), '엔터티 선택 풀림').toHaveText('선택 없음');
@@ -1851,22 +1866,33 @@ test.describe('엔터티 용어 신청 중인 엔터티(181)', () => {
   });
 });
 
-/* ═════════ 11. 확정 직전 실행 시점 확인(174) — tmod 세션을 끝내므로 파일 맨 끝 ═════════ */
+/* ═════════ 11. 확정 직전 실행 시점 확인(174) — 영역을 확정 신청 상태로 바꾸므로 파일 맨 끝 ═════════ */
 test.describe('확정 직전 실행 시점 확인(174)', () => {
   let area = '';
   test.beforeAll(async () => {
     test.setTimeout(180_000);
     area = await mkArea('G6B03 실행시점');
-    await openModel(mod!, area);
-    await draw(mod!, { name: '고객', x: 150, y: 140, pk: { name: '고객번호', term: true } });
-    await savedServer(mod!);
-  });
-  test.afterAll(async () => {
-    // tmod 다시 사용(파일 끝 DB 복원과 별개로 바로 되돌림)
-    await adm?.post('/api/v1/users/tmod/resume', { headers: { 'idempotency-key': randomUUID() } });
+    // 확정 신청이 모델 검증에 막히지 않게(막음 0) — 엔터티 정의 · 테이블명 · 속성 설명 · PK(표준 예외)를 공동 편집 쓰기로 넣는다(p3cov cleanModel과 같은 꼴)
+    const vr = (await (await mod!.request.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Array<{ ver: number; state: string }> };
+    const ver = vr.items.find((x) => x.state === 'edit')!.ver;
+    const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${ver}`, sid: await sidOf(mod!.context()) });
+    try {
+      const before = ws.acked;
+      const eid = `e-g6b03-174-${randomUUID().slice(0, 8)}`;
+      transactAtomic(ws.doc, (d) => {
+        addEntity(d, { id: eid, name: '고객', phys: 'CUST', desc: '고객 정보를 관리한다', attrs: [{ id: `a-${eid}`, name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '고객번호를 나타내는 값입니다', s: 'ex', exReason: 'G6B03 시험 — 표준 예외' }] });
+        addView(d, { id: 'all', name: '전체', pos: [{ entity: eid, x: 150, y: 140 }] });
+      });
+      await waitUntil(() => ws.acked > before || ws.of('reject').length > 0, 20_000, '공동 편집 저장 ACK');
+      expect(ws.of('reject').map((x) => x.reason), '공동 편집 쓰기 거부 없음').toEqual([]);
+    } finally {
+      ws.destroy();
+    }
   });
 
-  test('[BH-model-174] 입력 중 편집 권한이 끊긴 뒤(관리자가 계정 사용 중지 — 세션 회수) 확정 → 입력을 되돌리고(새 행 삭제) 이유 토스트', async () => {
+  // 실행 시점 조건을 바꾸는 방법 = 다른 탭(같은 사용자 · API)에서 확정 신청(목업 model.html 327 guard — ‘another tab may have submitted’).
+  // 계정 사용 중지(세션 회수)는 알림 연결(SSE bye — T-P3-703)이 곧바로 로그인 화면으로 보내 입력 자체가 사라지므로 이 행의 조건이 아니다(G6 1회차 실패 원인).
+  test('[BH-model-174] 입력 중 다른 탭에서 확정 신청돼 편집할 수 없게 된 뒤 확정 → 입력을 되돌리고(새 행 삭제) 이유 토스트', async () => {
     const p = mod!;
     await openModel(p, area);
     const e = ent(p, '고객');
@@ -1874,12 +1900,20 @@ test.describe('확정 직전 실행 시점 확인(174)', () => {
     await cvKey(p, 'Enter');
     await attrIn(p).fill('쀍확정직전');
     await expect(opts(p).filter({ hasText: '그대로 입력' })).toHaveCount(1, { timeout: 15_000 });
-    // 입력하는 사이 실행 시점 조건이 바뀜 — tadm이 tmod 사용 중지(열린 세션 회수)
-    const r = await adm!.post('/api/v1/users/tmod/stop', { headers: { 'idempotency-key': randomUUID() }, data: { why: 'G6B03 실행 시점 확인 시험' } });
-    expect(r.status(), `사용 중지 — ${await r.text()}`).toBe(200);
-    const why = p.locator('#toasts .toast').filter({ hasText: /권한|세션|로그인|편집할 수 없|조회/ });
-    // 회수가 화면에 닿을 시간(collab 연결 종료 알림) — 여기서 통과 여부를 정하지 않는다
-    await p.waitForTimeout(15_000);
+    // 입력하는 사이 실행 시점 조건이 바뀜 — 같은 사용자가 다른 탭(API)에서 v1 확정 신청
+    const vs = async () => ((await (await p.request.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Array<{ ver: number; rev: number; state: string }> }).items;
+    const v = (await vs()).find((x) => x.state === 'edit')!;
+    const post = (seq: number) => p.request.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: 'G6B03 실행 시점 신청', why: 'G6B03 실행 시점 확인 시험' } });
+    let r = await post(0);
+    if (r.status() === 409) {
+      const b = (await r.json()) as { detail?: { frozenSeq?: number } };
+      if (typeof b.detail?.frozenSeq === 'number') r = await post(b.detail.frozenSeq);
+    }
+    expect(r.status(), `확정 신청 — ${await r.text()}`).toBe(201);
+    await expect.poll(async () => (await vs()).some((x) => x.state === 'review')).toBe(true);
+    const why = p.locator('#toasts .toast').filter({ hasText: /상태가 바뀌었습니다|검토 중이라 편집할 수 없/ });
+    // 바뀐 상태가 화면(공동 편집 연결)에 닿을 때까지 — 바뀐 순간 알림이 뜨면 닿은 것(뜨지 않아도 아래 확정 순간 토스트로 판정)
+    await why.first().waitFor({ timeout: 15_000 }).catch(() => undefined);
     // 입력 칸이 먼저 사라지는 경로로 통과하지 않는다(TPG6B03-06): 확정 동작 직전까지 입력은 열려 있어야 한다(model.html 1683 — 확정 직전에 다시 확인)
     await expect(attrIn(p), '확정 직전까지 입력 칸이 열려 있음').toBeVisible();
     await expect(attrIn(p)).toHaveValue('쀍확정직전');

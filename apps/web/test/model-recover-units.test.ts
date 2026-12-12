@@ -765,6 +765,15 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     expect(leaveBlocks(false, { currentLocation: cur, nextLocation: nx('?area=a2'), historyAction: 'PUSH' })).toBe(false);
   });
 
+  it('[BH-model-503] 이동 판정 — 시스템 전체 ERD(?sys=1&area=<지금 영역>)는 영역이 같아도 다른 문서라 가로챔(S-19 ④ 트리 링크)', () => {
+    const cur = { pathname: '/model', search: '?area=a1' };
+    const nx = (search: string) => ({ pathname: '/model', search, state: null });
+    expect(leaveBlocks(true, { currentLocation: cur, nextLocation: nx('?sys=1&area=a1'), historyAction: 'PUSH' })).toBe(true);
+    expect(leaveBlocks(true, { currentLocation: cur, nextLocation: nx('?sys=1'), historyAction: 'PUSH' })).toBe(true);
+    // 시스템 ERD 화면에서 영역으로 돌아오는 이동은 편집 문서가 없어 원래 가로채지 않음(pending false) — 판정만: 다른 문서
+    expect(leaveBlocks(true, { currentLocation: { pathname: '/model', search: '?sys=1&area=a1' }, nextLocation: nx('?area=a1'), historyAction: 'PUSH' })).toBe(true);
+  });
+
   it('[TP2406r-07][BH-model-506] 사본이 지운 엔터티에 동료가 새로 이은 관계 = 삭제 영향에 포함 · 기본 해제(확인 전 적용 안 함)', () => {
     const base = sampleSnapshot();
     const copy = clone(base);
