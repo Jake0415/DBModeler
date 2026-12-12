@@ -94,3 +94,24 @@
 ```
 
 - R1 · R2 고침(F-1321 닫음). **R21(높음, 이번 수정의 회귀)** → 수정 3(high, [지시서](../specs/T-P4-005-fix3.md)).
+
+## 재리뷰 3 — 3572d568 · gpt-6.2-sol high
+
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  T-P4-005 재리뷰 3 (3572d568) 통과.
+  • TP4005-R21 · 고침. 서버 표준 판정은 용어 사용 현황에만 반영됩니다. 작업본과 직전 확정본의 속성이 같고 작업본에만 서버
+    판정 ok가 있을 때 변경 이력은 0건, 모델 검토 결과는 동일, 용어 사용 위치 수는 1로 표시됨을 회귀 테스트로 확인했습니
+    다. workModel.ts:14  ·
+    outputs-p4-005-work.test.ts:49 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/web/test/outputs-p4-005-
+    work.test.ts:49)
+  • 확정본과 제출 사본의 용어 사용 현황과 변경 이력은 기존대로 사본의 entities를 사용합니다. useMemo는 termEntities를 포
+    함한 모델 객체에 의존하므로 서버 판정만 바뀌어도 용어 사용 현황을 다시 계산합니다. OutputsPage.tsx:785 (/C:/Users/
+    ysh/orca/workspaces/DBModeler/t-p3-102/apps/web/src/pages/outputs/OutputsPage.tsx:785) · previewRows.ts:39 (/C:/
+    Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/web/src/pages/outputs/previewRows.ts:39) · OutputsPage.tsx:306 (/
+    C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/web/src/pages/outputs/OutputsPage.tsx:306)
+  관련 Vitest 3개 파일에서 35개 테스트가 통과했습니다. 기본 프로세스 풀은 EPERM으로 시작하지 못해 스레드 풀로 실행했습니
+  다.
+```
+
+- **통과** — R21 고침. main 병합 5b47704c. E2E 019 · 008은 002 병합 뒤.
