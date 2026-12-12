@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import { sql } from 'drizzle-orm';
 import { createDb, schema, type Db, type DbTx } from '@neodb/db';
 import {
-  DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
+  DICT_BASELINE_OUT_STATUS, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, dictBaselineNarrowed, isOutsideBaseline, type DictBaselineScopeRaw, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
 } from '@neodb/domain';
 import { fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
 import { keyPath } from '../intake/read-model-def.js';
@@ -96,6 +96,28 @@ function rowRecord(batchId: string, j: DictRowJudgement, k: Keep | undefined, co
   };
   for (const f of DICT_ROW_FIELDS) { const v = (j.values as Record<string, string | undefined>)[f]; r[colOf(f)] = v === undefined ? null : v; }
   return r;
+}
+
+/**
+ * 좁힌 기준본의 항목 ID(T-P4-002 · applyScope — BH-excel-import-052). 기준본이 없거나 좁히지 않았으면 null(모든 행이 범위 안).
+ * 좁힘 판정 = @neodb/domain dictBaselineNarrowed(실제 적용 조건 — 예전 기록은 파일 이름으로 반영본인지 확인)
+ */
+export async function narrowedItems(db: Db, baselineId: string | null): Promise<Set<string> | null> {
+  if (!baselineId) return null;
+  const [bl] = (await db.execute(sql`select scope, file_name from intake.dict_baselines where id = ${baselineId}`)).rows as Array<{ scope: DictBaselineScopeRaw; file_name: string }>;
+  if (!bl || !dictBaselineNarrowed(bl.scope, { fileName: bl.file_name })) return null;
+  const ids = (await db.execute(sql`select item_id from intake.dict_baseline_items where baseline_id = ${baselineId}`)).rows as Array<{ item_id: string }>;
+  return new Set(ids.map((x) => x.item_id));
+}
+
+/** 기준본 범위 밖 행(st 'out' — 0035) — 판정하지 않고 파일 값 그대로 남긴다(보정본에만 쓰인다) */
+function outRecord(batchId: string, n: number, r: number, itemId: string | null, itemVer: number | null, values: DictRowValuesR): Record<string, unknown> {
+  const rec: Record<string, unknown> = {
+    batch_id: batchId, n, r, item_id: itemId, item_ver: itemVer, st: 'out', rule: null, bad: null, why: DICT_BASELINE_OUT_STATUS, doc: null, warn: null, word: null,
+    choice: null, pick: null, unuse_why: null, fixed: null, old: null, three: null, cands: null, probs: null,
+  };
+  for (const f of DICT_ROW_FIELDS) { const v = (values as Record<string, string | undefined>)[f]; rec[colOf(f)] = v === undefined ? null : v; }
+  return rec;
 }
 
 async function insertRows(db: Db | DbTx, recs: readonly Record<string, unknown>[]): Promise<void> {
@@ -182,7 +204,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     // 이어 간 묶음의 빠진 행 — 새로 만들지 않고 있는 것만 그대로 둔다(보류 행만 옮기므로 보통 0)
     let keptMissing = 0;
     if (carried) {
-      const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
+      const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out') order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
       total = ids.length;
       if (kind !== 'code') for (const x of ids) if (x.item_id) dup.add(x.item_id, x.n, x.r);
       const [m] = (await db.execute(sql`select count(*)::int as c from intake.dict_batch_rows where batch_id = ${batchId} and st = 'missing'`)).rows as Array<{ c: number }>;
@@ -236,7 +258,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     }
     if (kind === 'code' && env.ctx.codes) {
       if (carried) {
-        const rs = (await db.execute(sql`select n, grp, v, nm from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing'`)).rows as Array<{ n: number; grp: string | null; v: string | null; nm: string | null }>;
+        const rs = (await db.execute(sql`select n, grp, v, nm from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out')`)).rows as Array<{ n: number; grp: string | null; v: string | null; nm: string | null }>;
         for (const x of rs) codeKeys[Number(x.n) - 1] = { grp: (x.grp ?? '').trim(), v: (x.v ?? '').trim(), nm: x.nm ?? '' };
       } else {
         for (const [kn, k] of keep) {
@@ -256,6 +278,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     //    중간 실패면 되돌려 신규 묶음엔 행이 남지 않고 다시 검증 묶음엔 이전 결과 · 보정 값이 그대로 남는다. 진행률은 트랜잭션 밖(progressDb — 다른 풀, TP3102-R1-01)에서 써 보인다.
     //    잠금 순서(TP3102-R1-02): 이 트랜잭션은 행 → 묶음(마감) 순서지만, 보류 해제는 묶음을 잠근 뒤 reading이면 행을 건드리지 않고 빠지므로 두 경로가 행에서 만나지 않는다.
     const baseOf = new Map((env.ctx.baseline ?? []).map((x) => [x.itemId, x] as const));
+    // applyScope(T-P4-002) — 좁힌 기준본이면 항목 ID가 기준본 항목에 없는 파일 행은 판정 · 집계 · 신청에서 뺀다(항목 ID 없는 새 행은 늘 범위 안)
+    const scopeIds = carried ? null : await narrowedItems(db, baselineId);
     const stream = new DictJudgeStream(env.ctx, dup.map, (x) => ({ ...env.ctx, dict: rowDictFor(env.index, x) }));
     const counts = Object.fromEntries((['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'missing'] as DictRowStateR[]).map((s) => [s, 0])) as Record<DictRowStateR, number>;
     const holds: Array<{ n: number; reason: 'waitDiff' | 'pre'; waitDoc: string | null; waitWord: string | null }> = [];
@@ -290,7 +314,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       if (carried) {
         // 이어 간 묶음 — 복사해 온 행만(쪽으로 나눠 읽는다). 값은 행 칸(고친 값 포함)이라 다시 덮지 않는다
         for (let after = 0; ;) {
-          const page = (await tx.execute(sql`select * from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' and n > ${after} order by n limit ${chunk}`)).rows as Array<Record<string, unknown>>;
+          const page = (await tx.execute(sql`select * from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out') and n > ${after} order by n limit ${chunk}`)).rows as Array<Record<string, unknown>>;
           if (!page.length) break;
           after = Number(page[page.length - 1]!.n);
           for (const r of page) {
@@ -316,6 +340,11 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다
           if (k?.fixed) for (const f of Object.keys(k.fixed)) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
           const h = trustedHidden(picked, deps.sigKey);
+          if (scopeIds && isOutsideBaseline({ narrowed: true, itemIds: scopeIds }, h.itemId)) {
+            buf.push(outRecord(batchId, n, r.n, h.itemId, h.itemVer, values));
+            await flush(false);
+            return;
+          }
           const e = pairWithIndex(env.index, kind, h.itemId, values);
           const cur = e ? env.cur.get(e.id) ?? null : null;
           const numeric = new Set<string>();
