@@ -5,7 +5,7 @@
  * - 규칙 검사는 포트(check.ts — D-036). 제출 실패는 submitFailure로 항목별 표시
  * - Idempotency-Key(F-318): 결과가 불명확한 재시도는 같은 키 · 같은 본문(바구니 ID가 본문에 있어 같은 바구니 = 같은 본문)
  */
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DictItemDetail } from '@neodb/api-client';
@@ -382,6 +382,12 @@ function PanelBody(props: PanelProps) {
 
   // 용어 분석(목업 analyse — 입력이 0.5초 멈춘 뒤, 그 사이는 ‘분석 중…’ · 약어 빈칸). 끝나면 끝 단어로 도메인 추천(setTmDom(domGuess))
   const [tmDone, setTmDone] = useState('');
+  /** 분석이 끝난 이름의 요청 회차 — 이름이 바뀌어 분석이 다시 끝날 때마다 하나 늘린다. 서버 분해는 이 회차의 응답만 쓴다(G6F5-R2-02) */
+  const [tmReq, setTmReq] = useState({ name: '', id: 0 });
+  const tmDoneAs = useCallback((n: string) => {
+    setTmDone(n);
+    setTmReq((r) => (r.name === n ? r : { name: n, id: r.id + 1 }));
+  }, []);
   /** 1음절 분해 의심 후보를 눌러 확인한 이름(목업 susHold — F-798) */
   const [susOk, setSusOk] = useState('');
   const tmName = tm.name.trim();
@@ -389,19 +395,21 @@ function PanelBody(props: PanelProps) {
     // 분석이 새로 시작된다(이름 바꿈 · 되돌림 · 바구니 행 다시 편집) — 앞서 확인한 의심 후보는 다시 확인해야 한다(G6F5-04)
     setSusOk('');
     if (!tmName) {
-      setTmDone('');
+      tmDoneAs('');
       return;
     }
     const t = setTimeout(() => {
-      setTmDone(tmName);
+      tmDoneAs(tmName);
       setTm((x) => (x.name.trim() === tmName ? { ...x, dom: domGuess(tmName) } : x));
     }, 500);
     return () => clearTimeout(t);
-  }, [tmName]);
+  }, [tmName, tmDoneAs]);
   const tmBusy = !!tmName && tmDone !== tmName;
   /** 사전 문맥 없이 서버 미리 검사가 돌려준 분해(F-373) — 그 이름의 1음절 의심 분해만 확인할 후보로 보인다(G6F5-05). 그 밖은 예전처럼 약어 자동 채움만 */
-  const [tmSrv, setTmSrv] = useState<{ name: string; a: Analysis | null } | null>(null);
-  const srvAnalysis = !check.ready && !tmBusy && tmName && tmSrv?.name === tmName && tmSrv.a?.ok && tmSrv.a.sus ? tmSrv.a : null;
+  const [tmSrv, setTmSrv] = useState<{ name: string; id: number; a: Analysis | null } | null>(null);
+  /** 지금 이름 · 지금 요청 회차의 서버 응답을 받았다(G6F5-R2-02) */
+  const tmSrvNow = tmReq.name === tmName && tmSrv?.id === tmReq.id;
+  const srvAnalysis = !check.ready && !tmBusy && tmName && tmSrvNow && tmSrv?.a?.ok && tmSrv.a.sus ? tmSrv.a : null;
   const analysis = !tmBusy && tmName ? (check.ready ? check.analyze(tmName, 'term', b.items) : srvAnalysis) : null;
   /** 의심이면 후보를 고르지 않은 채 두고 약어를 비운다 — 분해 결과를 눌러 확인하면 채운다(목업 648 · 660줄). 서버 분해도 같다(G6F5-05) */
   const susHold = susHoldOf(analysis, tmName, susOk);
@@ -410,17 +418,18 @@ function PanelBody(props: PanelProps) {
   // 1음절 의심이면 채우지 않는다(앞서 자동으로 채운 값은 비운다) — 분해 결과를 눌러 확인하면 채운다(F-798 · G6F5-05)
   const tmAuto = useRef('');
   useEffect(() => {
-    if (check.ready || !tmDone) return;
+    const { name: tmQ, id: tmQid } = tmReq;
+    if (check.ready || !tmQ) return;
     let live = true;
     void api
-      .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmDone, abbr: '' }] } })
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmQ, abbr: '' }] } })
       .then((r) => {
         if (!live) return;
         const sa = r.ok ? decompAnalysis(r.data, '_tm') : null;
-        setTmSrv({ name: tmDone, a: sa });
+        setTmSrv({ name: tmQ, id: tmQid, a: sa });
         const a = sa?.ok && !sa.sus ? sa.abbr : null;
         setTm((x) => {
-          if (x.name.trim() !== tmDone) return x;
+          if (x.name.trim() !== tmQ) return x;
           const n = autoAbbr(x.abbr, tmAuto.current, a);
           tmAuto.current = n.auto;
           return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
@@ -428,14 +437,15 @@ function PanelBody(props: PanelProps) {
       })
       // 못 받아도 ‘받음(분해 없음)’으로 둔다 — 기다림이 끝나야 직접 쓴 약어로 담을 수 있다(G6F5-R1-05)
       .catch(() => {
-        if (live) setTmSrv({ name: tmDone, a: null });
+        if (live) setTmSrv({ name: tmQ, id: tmQid, a: null });
       });
     return () => {
       live = false;
     };
-  }, [tmDone, check.ready, api]);
-  /** 사전 문맥 없이 지금 이름의 서버 분해를 아직 기다리는 중 — 의심 여부를 모르니 담지 않는다(G6F5-R1-05) */
-  const tmSrvWait = !check.ready && !!tmName && (tmBusy || tmSrv?.name !== tmName);
+  }, [tmReq, check.ready, api]);
+  /** 사전 문맥 없이 지금 이름의 서버 분해를 아직 기다리는 중 — 의심 여부를 모르니 담지 않는다(G6F5-R1-05).
+   *  이름이 같아도 지금 요청 회차의 응답이어야 한다 — A → B → A로 돌아오면 옛 A 응답으로 풀지 않는다(G6F5-R2-02) */
+  const tmSrvWait = !check.ready && !!tmName && (tmBusy || !tmSrvNow);
   // 엔터티 용어 분석(목업 anEntity — 0.4초)
   const [enDone, setEnDone] = useState('');
   const enName = en.name.trim();
@@ -1474,7 +1484,7 @@ function PanelBody(props: PanelProps) {
                 const n = renameAbbr(tm.abbr, tmAuto.current);
                 tmAuto.current = n.auto;
                 setTm({ ...tm, name: e.target.value, abbr: n.abbr });
-                setTmDone(''); // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
+                tmDoneAs(''); // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
               }}
             />
             <span className="help">입력을 멈추면 자동으로 분석합니다</span>

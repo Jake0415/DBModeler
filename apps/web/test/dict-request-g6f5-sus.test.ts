@@ -142,4 +142,41 @@ describe('새 용어 폼 — 1음절 분해 의심 확인', () => {
     await waitFor(() => expect(toastText()).toContain(SUS_ADD));
     expect(qRows()).toHaveLength(0);
   });
+
+  it('[G6F5-R2-02][BH-dictionary-221] A 분석이 끝난 뒤 B를 요청하다 A로 돌아오면 — 새 A 응답 전에는 옛 A 결과로 담기를 풀지 않는다(요청 회차로 판정)', async () => {
+    const m = mount(rulesCheckPort(null));
+    // A(고객층) 첫 응답은 의심 아님 · 다시 요청한 A는 늦게 오고 의심 분해 · B는 오지 않는다
+    let aCount = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    const base = m.f.check!;
+    m.f.check = async (body) => {
+      const t = body.items.find((x) => x.key === '_tm');
+      if (t?.name === '고객층') {
+        aCount += 1;
+        if (aCount === 1) return { status: 200, body: { policyVer: 1, blocking: false, results: [{ key: '_tm', problems: [], decomp: { ...DECOMP, sus: false } }] } };
+        await held;
+        return base(body);
+      }
+      if (t) await new Promise<void>(() => undefined);
+      return base(body);
+    };
+    name('고객층');
+    await waitFor(() => expect(abbr()).toBe('CUST_FLR'));
+    name('고객');
+    await waitFor(() => expect(m.f.checks.some((c) => c.items.some((x) => x.key === '_tm' && x.name === '고객'))).toBe(true));
+    name('고객층');
+    await waitFor(() => expect(aCount).toBe(2));
+    fireEvent.change($('#tm-abbr')!, { target: { value: 'CUST_FLR' } });
+    m.pickDom();
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain('분석이 끝나지 않았'));
+    expect(qRows()).toHaveLength(0);
+    // 새 A 응답(의심 분해)이 도착 — 확인 전에는 여전히 막는다
+    release();
+    await waitFor(() => expect(cand()).not.toBeNull());
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain(SUS_ADD));
+    expect(qRows()).toHaveLength(0);
+  });
 });

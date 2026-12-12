@@ -74,7 +74,10 @@ describe('산출물 만들기 403 — 사본 열람 거절과 권한 회수 구�
       const base = g.responder;
       g.responder = (url, init) => {
         const u = new URL(url, 'http://x');
-        if (u.pathname === '/api/v1/areas/a1/versions' && (init.method ?? 'GET') === 'GET') return { status: 200, body: { items: [ver(4, 'review', REVIEW.docId), ver(3, 'confirmed', 'AP-2026-0012')] } };
+        if (u.pathname === '/api/v1/areas/a1/versions' && (init.method ?? 'GET') === 'GET') {
+          g.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
+          return { status: 200, body: { items: [ver(4, 'review', REVIEW.docId), ver(3, 'confirmed', 'AP-2026-0012')] } };
+        }
         if (deny.on && u.pathname === '/api/v1/areas/a1/compliance' && u.searchParams.get('snap') === REVIEW.docId) {
           g.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
           return SNAP_DENY;
@@ -113,5 +116,32 @@ describe('산출물 만들기 403 — 사본 열람 거절과 권한 회수 구�
     await waitFor(() => expect(toastText()).toContain('신청자와 결재 담당자만'));
     await new Promise((r) => setTimeout(r, 300));
     expect(document.querySelector('#o-ver')).not.toBeNull();
+  });
+
+  it('[G6F5-R2-01][BH-outputs-031] 403으로 뺀 사본 — 그 사본은 다시 묻지 않지만, 같은 화면에서 권한이 돌아와 서버 목록이 새로 그 사본을 주면 다시 고를 수 있다', async () => {
+    const { f, deny } = await openListed();
+    deny.on = true;
+    fireEvent.change($<HTMLSelectElement>('#o-ver'), { target: { value: `snap:${REVIEW.docId}` } });
+    await waitFor(() => expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`));
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    // 뺀 사본은 다시 묻지 않는다(재조회 억제)
+    const denied = snapReads(f);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(snapReads(f)).toBe(denied);
+    expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`);
+    // 권한이 돌아온 뒤 같은 화면에서 서버 목록을 새로 읽는다(확정본 만들기 409 → 산출물 조회 다시 읽기)
+    deny.on = false;
+    const versReads = sentOf(f, 'GET', '/api/v1/areas/a1/versions').length;
+    f.queue.createExport = [{ status: 409, body: { code: 'CONFLICT', message: '영역 상태가 바뀌었습니다. 다시 확인하세요. 새로 고칩니다' } }];
+    await waitFor(() => expect($('#o-go').hasAttribute('disabled') || $('#o-go').getAttribute('aria-disabled') === 'true').toBe(false));
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'GET', '/api/v1/areas/a1/versions').length).toBeGreaterThan(versReads));
+    // 서버 목록이 다시 그 사본을 주므로 선택지에 돌아오고, 고르면 새로 읽어 그대로 쓴다(옛 403으로 다시 빼지 않는다)
+    await waitFor(() => expect(opts().map((o) => o[0])).toContain(`snap:${REVIEW.docId}`));
+    fireEvent.change($<HTMLSelectElement>('#o-ver'), { target: { value: `snap:${REVIEW.docId}` } });
+    await waitFor(() => expect(snapReads(f)).toBeGreaterThan(denied));
+    await new Promise((r) => setTimeout(r, 300));
+    expect($<HTMLSelectElement>('#o-ver').value).toBe(`snap:${REVIEW.docId}`);
+    expect(opts().map((o) => o[0])).toContain(`snap:${REVIEW.docId}`);
   });
 });

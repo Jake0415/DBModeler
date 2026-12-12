@@ -34,7 +34,7 @@ describe('산출물 규칙 — G6F5', () => {
   it('[BH-outputs-009] 고를 기준이 없는 열람 제한 — ‘vN 결재 중 · 열람 제한.’ + 신청자와 결재 담당자만', () => {
     expect(hiddenNoteOf(2)).toEqual({ tone: 'info', head: 'v2 결재 중 · 열람 제한.', text: '결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다.' });
   });
-  it('[BH-outputs-008][BH-outputs-030] 제출 사본 선택지 — 서버가 결재 중이라고 한 사본만 ‘vN 제출 사본 — 검토용(결재 중)’(DDL 화면과 같은 이름)', () => {
+  it('[BH-outputs-030] 제출 사본 선택지 — 서버가 결재 중이라고 한 사본만 ‘vN 제출 사본 — 검토용(결재 중)’(DDL 화면과 같은 이름)', () => {
     const v = { ver: 2, state: 'review', baseVer: 1 } as unknown as Parameters<typeof verOptionsOf>[0];
     expect(verOptionsOf(v, null, { id: 'REQ-1', kind: 'review', ver: 2 }).at(-1)).toEqual(['snap:REQ-1', 'v2 제출 사본 — 검토용(결재 중)']);
   });

@@ -342,6 +342,11 @@ test('[BH-term-wizard-082] ② · ⑤ 행 키 = 종류 + id — 테이블명 행
   const attrBefore0 = [...before.entries()].filter(([k, v]) => !k.startsWith('entity') && JSON.parse(v)[0] === ENT && JSON.parse(v)[1] === ENT);
   expect(attrBefore0, '같은 이름 속성 하나').toHaveLength(1);
   const [aK, aV] = attrBefore0[0]!;
+  // 고른 속성 행이 보이는 변경값(용어명 · 물리명 칸의 굵은 ‘바뀜’ 값) — 반영 뒤 모델 값과 맞춘다(G6F5-R2-04)
+  const nextOf = (td: number) =>
+    mAttr.locator('td').nth(td).locator('b').evaluateAll((bs) => bs.map((b) => [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent ?? '').join('').trim()).find(Boolean) ?? null);
+  const nextName = await nextOf(2), nextPhys = await nextOf(3);
+  expect(nextName ?? nextPhys, '속성 행에 바뀔 값(용어명 또는 물리명)이 보인다').toBeTruthy();
   await page.locator('#m-go').click();
   await expect(page.locator('#m-done')).toContainText('모델에 반영했습니다', { timeout: 30_000 });
   await expect(page.locator('#m-done')).toContainText(/(^|\D)1반영\(표준 \d · 이름만 \d\)/);
@@ -349,6 +354,13 @@ test('[BH-term-wizard-082] ② · ⑤ 행 키 = 종류 + id — 테이블명 행
   // 모델에서 고른 속성만 바뀌었다 — 테이블명(엔터티) 행과 그 밖의 대상은 그대로
   await expect.poll(async () => (await model()).get(aK), { timeout: 60_000, message: '고른 속성이 바뀜' }).not.toBe(aV);
   const after = await model();
+  // 같은 id의 속성이 남아 있고(지워져 undefined로 통과하지 않게) 고른 변경값으로 바뀌었다(G6F5-R2-04)
+  const aNow = after.get(aK);
+  expect(aNow, '같은 id의 속성이 모델에 남아 있다').toBeDefined();
+  const [, nameNow, physNow] = JSON.parse(aNow!) as [string, string, string];
+  const [, nameWas, physWas] = JSON.parse(aV) as [string, string, string];
+  expect(nameNow, '용어명 = 고른 변경값(없으면 그대로)').toBe(nextName ?? nameWas);
+  expect(physNow, '물리명 = 고른 변경값(없으면 그대로)').toBe(nextPhys ?? physWas);
   for (const [k, v] of before) if (k !== aK) expect(after.get(k), `${k} 그대로`).toBe(v);
 });
 
