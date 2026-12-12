@@ -1282,3 +1282,11 @@
 | F-1275 | [속도] BH-outputs-008 결재 문서 없는 이전 확정본 표시 · 선택 — 그런 확정본을 화면 · API로 만들 수 없어 E2E 없음(시드 또는 시험용 계약 필요) | 높음 | P4 G6 | T-P3-G6F5 재리뷰 1 |
 | F-1276 | BH-outputs-032 기호 정의: 논리명 · 물리명 · 기본값 칸의 기호 자료 · 단언 없음(G6F5-R1-12) | 중간 | P4 | T-P3-G6F5 재리뷰 1 |
 | F-1277 | 사전 [복사해서 신규] E2E(dictionary-g6b08 755)가 분석 완료 전에 도메인을 확인 — 추천값과 다른 원본 도메인으로 분석 뒤 값을 단언(G6F5-R5-01) | 중간 | P4 | T-P3-G6F5 재리뷰 5 |
+| F-1278 | [속도] 성능 시험(dict-search-perf 271 · 422, dict-30k-perf 519)이 관문 실행에서 `@neodb/domain`의 ALL_SYSTEMS를 찾지 못함 — G6F1 작업 공간에서는 통과, 관문(main) 실행 경로에서 재현(SC-10 · ST-R03 실패) | 높음 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1279 | [속도] dict-batch-perf 453 [T11] 3만 행 검증 중 화면 진행 막대 표본이 0 → 40 하나뿐(0과 100 사이 값 둘 이상 기대) — 막대 갱신 주기 또는 표본 방식 | 높음 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1280 | [속도] BH-model-300 관계 패널 제목(#rp-title) 불일치 · BH-model-368 회수 창 [회수] 클릭 시간 초과(model-g6b04 1411 · g6b05 927) | 높음 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1281 | [속도] BH-system-076 시스템 홈 상태 열 ‘검토 중’ 완료일 표시 불일치(system-g6b12 518) | 높음 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1282 | [속도] BH-uploads-030 시험 준비 단계의 변경 신청이 409 CONFLICT_STALE_REVISION(uploads-p3 241) — 시험 자료 순서 또는 제품 rev | 높음 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1283 | [속도] fixme 13행: BH-_shell-089 · 103, BH-approvals-049 · 100 · 122 · 162 · 163, BH-excel-import-139, BH-uploads-011 · 024 · 025 · 036 · 037 | 높음 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1284 | [속도] 단위만 · 시험 없음(새): BH-candidates-022 · BH-std-common-034 · BH-term-wizard-069(D-077 셸 공통 문구) · BH-excel-import-085(태그 뺌) · BH-outputs-014(F-1268) | 중간 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1285 | [속도] 태그 없는 시험 10개 통과 안 함: playwright.json에 결과가 있는데 ‘실행 사실 없음’으로 나온 6파일(dictionary-p3cov · -b, model-p3cov, shell-p3, system-p3cov · -b — trace 결과 연결 확인) · uploads-p3 354 건너뜀 등 | 중간 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |

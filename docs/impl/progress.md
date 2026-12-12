@@ -128,9 +128,11 @@
 | [D-114](decisions/D-114-p3-excluded-rows.md) | P3 동작 행 3개를 P4 · P6로 미루고 3개를 제외(시험할 수 없는 행) | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-120](decisions/D-120-p3-g6f-adoption.md) | P3 G6 수정 묶음: G6F2 높음 3 채택 · G6F1 원인 점검(그룹 전체 재판정) · G6F5 기각 2 · G6F4 못 덮은 행 P4로 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-121](decisions/D-121-p3-g6f-decisions.md) | G6F 작업자 판단: 성능 DB 몫 기록 · 취소 시험 99,999행 · 057 제외 · outputs-019 P4 · 빈 양식 파일명 · MD-06 새 목업 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| [D-122](decisions/D-122-p3-g6-run2-close.md) | P3 G6 2회차 실패(통과 2067 · 실패 6 · fixme 13) → 3회째 없이 P3 마감 · 남은 실패 F-1278 ~ 1285 [속도] P4 G6 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
+- **지금(2026-12-13 03:00) — P3 마감([D-122](decisions/D-122-p3-g6-run2-close.md)) → P4 시작**: G6 2회차 P1 ~ P3 2170행 중 통과 2067 · 실패 6 · fixme 13 · 단위만 18 · 없음 19. 남은 실패는 F-1278 ~ 1285(+ 기존 F-1260 · 1262 · 1271 ~ 1275) [속도] P4 G6. main .env = 개발 DB(관문 .env는 .env.gate-p3r2). **다음**: P4 작업 나눔 `p4-task-list.md`(01-task-list의 P4 행 · followups 처리 시점 P4 · P4 G6) → 계약부터 배정. worktree t-p3-108 ~ 112는 다시 쓸 수 있음.
 - **지금(2026-12-12 17:30) — P3 G6 1회차 실패 → 수정 묶음 T-P3-G6F1 ~ F5([D-119](decisions/D-119-p3-g6-run1.md))**: playwright 실패 20 · 추적 P1 ~ P3 2171행 중 통과 1948(남은 177). worktree t-p3-108 ~ 112 다시 씀(ff main). 다 병합 · G4 뒤 G6 2회차(마지막, $TEMP/g6p3.sh — 결과 파일 이름만 바꿔) → P4. main .env는 지금 neodb_gate(백업 .env.gate-backup-20261212-134238).
 - **지금(2026-12-12) — P3 작업 모두 병합 → P3 G6 1회차**: 마지막 = T-P3-056(98c604b0, 재리뷰 2 통과). 남은 fixme는 면제(058 · 015 · 526 · 110)와 P5(089 · 103, F-1245)만. G6 = `$TEMP/g6p3.sh`(관문 DB neodb_gate · --write-env — 끝나면 .env 되돌림). G6에서 볼 미룬 항목: F-1250 · F-1251 · F-1258. 관문 최대 2회 → 그 뒤 P4.
 - **지금(2026-12-10 저녁) — P2 마감 · P3 시작**: G6 2회차 실패(Playwright 예상 밖 63 · vitest 2, 추적 P1 ~ P2 1331행 중 통과 1072) → 속도 규칙 5로 3회째 없이 P2 마감([D-093](decisions/D-093-p2-g6-run2-close.md), followups F-831 ~ F-837 [속도] P3). P3 작업 나눔 [p3-task-list.md](p3-task-list.md) 78건 · 확인 항목 결정 [D-092](decisions/D-092-p3-start.md). P2 정리: worktree 98 · worktree DB 모두 삭제. **첫 묶음**: T-P3-001(계약) · 012(공동 편집) · 019(UX) · 023(FE 결재 E2E) · 025(QA 남은 실패). 다음 차례: 016 · 017 → 그 뒤 p3-task-list 1-2 순서. 단계 시작 일: assign.json의 `P3:` 이름을 작업 ID로 바꾸기(목록 2-1). .env = 개발 DB(관문 .env는 .env.gate-g6r2).
