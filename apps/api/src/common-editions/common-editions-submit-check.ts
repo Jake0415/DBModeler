@@ -42,5 +42,34 @@ export async function refProblems(q: Q, rows: readonly RowRow[]): Promise<Array<
       out.push({ key: r.key, name: r.name, msg: '구성 단어가 사전에 없거나 사용 중지됨' });
     }
   }
+  out.push(...(await retireInUse(q, rows, live)));
+  return out;
+}
+
+/**
+ * 같은 묶음에서 폐기하는 단어 · 도메인을 계속 쓰는 공통 용어(F-1225) — 묶음에 없는(바뀌지 않은) 용어와, 설명처럼 다른 칸만 바뀌어 도메인 · 구성 단어가 그대로인 용어.
+ * 반영이 끝난 뒤 사용 중지 단어 · 도메인을 가리키는 용어가 남지 않게 신청 때 막는다. 같은 묶음에서 그 용어도 폐기하거나, 도메인(domain) · 영문약어(abbr — 구성 단어를 다시 나눔)를 바꾸면 통과.
+ * 문제는 폐기 행에 단다(바뀌지 않은 용어는 묶음 행이 없다).
+ */
+async function retireInUse(q: Q, rows: readonly RowRow[], live: ReadonlyArray<{ r: RowRow; a: Record<string, unknown> }>): Promise<Array<{ key: string; name: string; msg: string }>> {
+  const ret = (kind: CommonKind) => rows.filter((r) => r.change === 'retire' && r.kind === kind && r.itemId);
+  const words = ret('word'), domains = ret('domain');
+  if (!words.length && !domains.length) return [];
+  const goneTerms = new Set(rows.filter((r) => r.change === 'retire' && r.kind === 'term').map((r) => r.itemId));
+  const changed = new Map(live.filter(({ r }) => r.kind === 'term' && r.change === 'change' && r.itemId).map(({ r, a }) => [r.itemId!, a]));
+  const terms = rowsOf<{ id: string; name: string; domain_id: string | null; word_ids: string[] }>(await q.execute(sql`
+    select id, name, domain_id, word_ids from dict.terms where src = 'common' and status = 'active'
+      and (domain_id = any(${tarr(domains.map((r) => r.itemId!))}) or word_ids && ${tarr(words.map((r) => r.itemId!))}) order by name, id`));
+  const out: Array<{ key: string; name: string; msg: string }> = [];
+  for (const t of terms) {
+    if (goneTerms.has(t.id)) continue;
+    const a = changed.get(t.id);
+    for (const d of domains) {
+      if (t.domain_id === d.itemId && typeof a?.domain !== 'string') out.push({ key: d.key, name: d.name, msg: `용어 '${t.name}'이(가) 이 도메인을 쓰고 있어 폐기할 수 없음 — 용어도 폐기하거나 도메인을 바꾸세요` });
+    }
+    for (const w of words) {
+      if (t.word_ids.includes(w.itemId!) && typeof a?.abbr !== 'string') out.push({ key: w.key, name: w.name, msg: `용어 '${t.name}'이(가) 이 단어로 구성돼 폐기할 수 없음 — 용어도 폐기하거나 고치세요` });
+    }
+  }
   return out;
 }

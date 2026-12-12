@@ -378,6 +378,33 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     await act(ok.r.body.docId as string, 'withdraw', 'tda', { why: '시험 끝' });
   }, 120_000);
 
+  it('[F-1225] 신청 검사 — 바뀌지 않은 공통 용어가 쓰는 단어를 같은 묶음에서 폐기하면 신청하지 못한다(그 용어도 폐기하면 된다)', async () => {
+    const [x] = await q<{ tid: string; tname: string; wid: string; wname: string }>(`select t.id as tid, t.name as tname, w.id as wid, w.name as wname
+      from dict.terms t join dict.words w on w.id = any(t.word_ids)
+      where t.src = 'common' and t.status = 'active' and w.src = 'common' and w.status = 'active' and t.id <> $1 and w.id <> $2
+        and (select count(*) from dict.words y where y.name = w.name) = 1 and (select count(*) from dict.terms y where y.name = t.name) = 1
+        and (select count(*) from dict.terms y where y.status = 'active' and y.src = 'common' and w.id = any(y.word_ids)) = 1
+      order by t.id limit 1`, [RETIRE.id, CHANGE.id]);
+    expect(x, '시드에 공통 용어 · 구성 단어가 있어야 한다').toBeDefined();
+    const b = await ready('tda', '2026.05', '구성', (r) => {
+      const row = r.word.find((y) => y[1] === x!.wname)!;
+      row[0] = `${String(row[0])}(폐기)`;
+      const t = r.term.find((y) => y[1] === x!.tname)!;
+      t[0] = `${String(t[0])}(폐기)`;
+    });
+    const submit = async (keys: string[], at: number) => {
+      const rev = await pickOnly('tda', { id: b.id, rev: at }, keys);
+      return { rev, r: await req('POST', `/common-batches/${b.id}/submit`, 'tda', { rev, idem: randomUUID(), body: { round: 9, why: '반영' } }) };
+    };
+    const bad = await submit([`retire:${x!.wid}`], b.rev);
+    expect([bad.r.status, bad.r.body.code], bad.r.raw).toEqual([400, 'VALIDATION_FORMAT']);
+    expect(bad.r.raw).toContain(`용어 '${x!.tname}'이(가) 이 단어로 구성돼 폐기할 수 없음`);
+    // 그 용어도 같은 묶음에서 폐기하면 통과
+    const ok = await submit([`retire:${x!.wid}`, `retire:${x!.tid}`], bad.rev);
+    expect(ok.r.status, ok.r.raw).toBe(201);
+    await act(ok.r.body.docId as string, 'withdraw', 'tda', { why: '시험 끝' });
+  }, 120_000);
+
   it('신청 검사 — 다른 문서에서 승인 대기 중인 단어 · 분류 · 코드는 접수하고(checkItem과 같다), 대기 중인 도메인 · 도메인의 분류와 어디에도 없는 단어는 막는다', async () => {
     await q("insert into appr.documents (id, type, title, line, req, key, why) values ('DR-WAIT', 'dict', '대기 신청', '{da}', 'tmod', 'wait:1', '시험')");
     await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after) values ('DR-WAIT', 'w', 1, 'word', 'add', '쀍뷁', 'QPW', '{}'), ('DR-WAIT', 'c', 2, 'class', 'add', '대기분류', '', '{}'),
