@@ -71,6 +71,7 @@ import {
   type ExportStyle,
 } from './outputsRules';
 import { CHANGE_HEAD, REVIEW_HEAD, TERM_HEAD, changeLogOf, modelReviewOf, prevConfirmedOf, termUsageOf, type PreviewModel, type PreviewRows } from './previewRows';
+import { readWorkModel } from './workModel';
 import { denySnap, forgetSnaps, goneSplit, listSnapIdsOf, type GoneSnaps } from './goneSnaps';
 
 export function OutputsPage() {
@@ -271,8 +272,21 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     enabled: wantsSnap && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
     queryFn: async () => modelOfSnap(await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash })),
   });
-  /** 변경 이력의 비교 기준 — 고른 기준보다 앞선 마지막 확정본(버전 목록의 사본 해시로 그 사본을 읽는다). 없으면 ‘비교할 이전 확정본 없음’ */
-  const prev = card === 'chg' && sheetBasis && sheetBasis.kind !== 'work' ? prevConfirmedOf(versions, sheetBasis.ver, confVer) : null;
+  /** 작업본의 용어 · 검토 · 변경 이력 미리보기 자료 — 공동 편집 문서를 한 번 읽는다(TP4005-01 · BH-outputs-014 · 목업 compute 173 ~ 178줄) */
+  const wantsModel = card === 'term' || card === 'rev' || card === 'chg';
+  const workQ = useQuery({
+    queryKey: ['outputs', 'workmodel', areaId, sheetBasis?.ver ?? 0],
+    enabled: wantsModel && sheetBasis?.kind === 'work',
+    retry: false,
+    queryFn: ({ signal }) => readWorkModel(area!, signal),
+  });
+  /**
+   * 변경 이력의 비교 기준 — 고른 기준(작업본 포함)보다 앞선 마지막 확정본(버전 목록의 사본 해시로 그 사본을 읽는다). 없으면 ‘비교할 이전 확정본 없음’.
+   * 버전 목록을 못 읽어 앞선 확정본이 있는지 모르면 ‘없음’이라 하지 않는다 — 읽는 중이면 불러오는 중, 실패면 [다시 시도](TP4005-05)
+   */
+  const prevBasis = card === 'chg' && sheetBasis ? sheetBasis : null;
+  const prev = prevBasis ? prevConfirmedOf(versions, prevBasis.ver, confVer) : null;
+  const prevUnknown = !!prevBasis && !prev && !versions && prevBasis.ver > 1;
   const prevQ = useQuery({
     queryKey: ['outputs', 'prevsheet', areaId, prev?.ver ?? 0, prev?.hash ?? ''],
     enabled: !!prev,
@@ -280,13 +294,19 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   });
   // 개인정보 열(T-P3-803) — 파일(worker)과 같은 판정. 사본과 도메인 보안 값을 다 읽은 뒤에만 그린다(모르는 값을 ‘없음’으로 보이지 않게)
   const { look, error: lookError, retry: retryLook } = useDomainSecurity(system?.code ?? '', sheetQ.data?.entities ?? null);
-  const sheetSrc: SheetSrc = sheetBasis?.kind === 'work' ? 'work' : sheetQ.error || lookError ? 'error' : sheetQ.data && look ? { ents: sheetQ.data.entities, look } : 'loading';
-  /** 용어 · 검토 · 변경 이력 미리보기의 자료 — 도메인 보안 값은 쓰지 않는다. 변경 이력은 비교 기준 사본까지 읽은 뒤 */
-  const modelSrc: ModelSrc =
-    sheetBasis?.kind === 'work' ? 'work' : sheetQ.error || prevQ.error ? 'error' : sheetQ.data && (!prev || prevQ.data) ? { cur: sheetQ.data, prev: prev ? prevQ.data! : null } : 'loading';
+  /** 기준(준수율 조회)을 읽지 못함 — 사본 조회가 시작되지 않으니 불러오는 중에 머물지 않고 [다시 시도](TP4005-05) */
+  const basisFailed = !sheetBasis && !!compQ.error && !compSnapDenied;
+  const sheetSrc: SheetSrc = basisFailed ? 'error' : sheetBasis?.kind === 'work' ? 'work' : sheetQ.error || lookError ? 'error' : sheetQ.data && look ? { ents: sheetQ.data.entities, look } : 'loading';
+  /** 용어 · 검토 · 변경 이력 미리보기의 자료 — 도메인 보안 값은 쓰지 않는다. 작업본은 공동 편집 문서, 변경 이력은 비교 기준 사본까지 읽은 뒤 */
+  const curQ = sheetBasis?.kind === 'work' ? workQ : sheetQ;
+  const prevFailed = prevUnknown && !versQ.isFetching;
+  const modelSrc: ModelSrc = basisFailed || curQ.error || prevQ.error || prevFailed ? 'error' : curQ.data && !prevUnknown && (!prev || prevQ.data) ? { cur: curQ.data, prev: prev ? prevQ.data! : null } : 'loading';
   const retrySheet = () => {
+    if (basisFailed) void compQ.refetch();
     if (sheetQ.error) void sheetQ.refetch();
+    if (workQ.error) void workQ.refetch();
     if (prevQ.error) void prevQ.refetch();
+    if (prevFailed) void versQ.refetch();
     if (lookError) retryLook();
   };
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
@@ -684,7 +704,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer, endedStep), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, step: endedStep, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -761,14 +781,14 @@ const PREVIEW_ROWS = 6;
 /** 사본 조회 결과 → 미리보기 모델(엔터티 · 관계) — 실패는 오류로(화면이 [다시 시도]) */
 function modelOfSnap(r: Awaited<ReturnType<typeof getSnapshot>>): PreviewModel {
   if (!r.ok) throw new OutputsError(r.status, r.error);
-  const b = r.data.body as { entities?: EntitySnap[]; relations?: RelationSnap[] };
-  return { entities: b.entities ?? [], relations: b.relations ?? [] };
+  const b = r.data.body as { entities?: EntitySnap[]; relations?: RelationSnap[]; extra?: Record<string, unknown> };
+  return { entities: b.entities ?? [], relations: b.relations ?? [], ...(b.extra ? { extra: b.extra } : {}) };
 }
 
 /** 용어 사용 현황 · 모델 검토 · 변경 이력 미리보기(목업 compute — BH-outputs-014) — ids = 선택한 테이블(null = 전체) */
 function modelColsOf(card: 'term' | 'rev' | 'chg', src: ModelSrc, ids: readonly string[] | null): SheetCols {
   if (typeof src === 'string') return src;
-  const r: PreviewRows = card === 'term' ? termUsageOf(src.cur, ids) : card === 'rev' ? modelReviewOf(src.cur, ids) : changeLogOf(src.prev, src.cur);
+  const r: PreviewRows = card === 'term' ? termUsageOf(src.cur, ids) : card === 'rev' ? modelReviewOf(src.cur, ids) : changeLogOf(src.prev, src.cur, ids);
   return { head: r.head, rows: r.rows.slice(0, PREVIEW_ROWS), none: NO_ROWS, caption: r.caption };
 }
 

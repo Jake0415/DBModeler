@@ -3,10 +3,14 @@
 // 양식 · 표지(BH-outputs-019 — 목업 72 ~ 73줄 · 209줄 토스트), 미리보기 자료(BH-outputs-014 · F-1302 — 목업 compute 173 ~ 178줄),
 // 회수된 제출 사본의 미리보기 머리 · 안내(F-1268), 고를 버전 없음(F-1270), 기호 칸 글자 그대로(BH-outputs-032 · F-1276).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from './render';
 import { CONF, ENDED, MODEL_OK, fakeOutputs, hash64, installFetch, sentOf, type FakeOutputs } from './outputsServer';
 import { meOf } from './fixtures';
+import { readWorkModel } from '../src/pages/outputs/workModel';
+
+// 작업본은 공동 편집 문서에만 있다 — 화면 시험은 작업본 읽기(workModel)를 가짜로 바꾼다(TP4005-01)
+vi.mock('../src/pages/outputs/workModel', () => ({ readWorkModel: vi.fn() }));
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const EXPORTS = '/api/v1/areas/a1/exports';
@@ -168,8 +172,134 @@ describe('[BH-outputs-014] 미리보기 자료 — 고른 기준의 사본에서
   });
 });
 
+describe('[BH-outputs-014] 작업본 미리보기 — 작업본 자료로 계산, 변경 이력은 앞선 확정본과 비교(TP4005-01)', () => {
+  const V4: Body = {
+    entities: [
+      E({ id: 'e1', name: '사원', phys: 'EMP', attrs: [A({ id: 'a11', name: '사원번호', phys: 'EMP_NO', type: 'N', len: 12, pk: true, nn: true, dom: '번호N10', s: 'ok' }), A({ id: 'a12', name: '등록일시', phys: 'REG_DT', type: 'T', dom: '일시T', s: 'ok' })] }),
+      E({ id: 'e2', name: '부서', phys: 'DEPT', attrs: [A({ id: 'a21', name: '등록일시', phys: 'REG_DT', type: 'T', dom: '일시T', s: 'ok' }), A({ id: 'a22', name: '비고', phys: '', type: null })] }),
+    ],
+    relations: [],
+  };
+  const pickWork = async () => {
+    await waitFor(() => expect([...$<HTMLSelectElement>('#o-ver').options].some((o) => o.value === 'work')).toBe(true));
+    fireEvent.change($('#o-ver'), { target: { value: 'work' } });
+  };
+  beforeEach(() => {
+    vi.mocked(readWorkModel).mockReset().mockResolvedValue(V4 as never);
+  });
+
+  it('[BH-outputs-014] 용어 사용 현황 · 모델 검토 — 작업본 자료로(‘컬럼 미리보기가 없습니다’로 막지 않는다)', async () => {
+    await open('/outputs?area=a1&k=term', (g) => withSnapshots(g, { 3: V3, 2: V2 }));
+    await pickWork();
+    await waitFor(() => expect(prevText()).toContain('용어 사용 현황 · v4 작업본 · 표준 용어 2'));
+    expect(prevText()).not.toContain('컬럼 미리보기가 없습니다');
+    expect(prevRows()[0]).toEqual(['등록일시', 'REG_DT', '일시T', '2']);
+    fireEvent.click(card('rev'));
+    await waitFor(() => expect(prevText()).toContain('모델 검토 결과 · v4 작업본 · 확인 필요 2'));
+    expect(vi.mocked(readWorkModel)).toHaveBeenCalled();
+  });
+
+  it('[BH-outputs-014] 변경 이력 — 작업본을 앞선 확정본(v3) 사본과 비교', async () => {
+    const f = await open('/outputs?area=a1&k=chg', (g) => withSnapshots(g, { 3: V3, 2: V2 }));
+    await pickWork();
+    await waitFor(() => expect(prevText()).toContain('변경 이력 · v4 작업본 · 직전 확정본 대비 2건'));
+    expect(prevRows()).toEqual([
+      ['변경', '사원.사원번호', '타입 N(10) → N(12)'],
+      ['삭제', '사원 → 부서', '관계 삭제'],
+    ]);
+    expect(sentOf(f, 'GET', '/api/v1/areas/a1/versions/3/snapshot').some((s) => new URL(s.url, 'http://x').searchParams.get('hash') === CONF.snapshotHash)).toBe(true);
+  });
+
+  it('[BH-outputs-014] 작업본을 못 읽으면 [다시 시도] — 다시 읽으면 보인다', async () => {
+    vi.mocked(readWorkModel).mockReset().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(V4 as never);
+    await open('/outputs?area=a1&k=term', (g) => withSnapshots(g, { 3: V3, 2: V2 }));
+    await pickWork();
+    await waitFor(() => expect(prevText()).toContain('컬럼을 불러오지 못했습니다'));
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(prevText()).toContain('용어 사용 현황 · v4 작업본 · 표준 용어 2'));
+  });
+});
+
+describe('[BH-outputs-014] 변경 이력 — 파일과 같은 범위 · 변경 판정, 관계의 이전 → 이후 값(TP4005-02)', () => {
+  const rel = (o: Record<string, unknown>) => ({ id: 'r1', from: 'e2', to: 'e1', kind: 'nonid', name: '', card: '0n', opt: 'may', onDelete: 'none', imp: null, fk: [], ...o });
+  const P2: Body = {
+    entities: [E({ id: 'e1', name: '사원', phys: 'EMP', attrs: [A({ id: 'a11', name: '사원번호', phys: 'EMP_NO', type: 'N', len: 10, pk: true })] }), E({ id: 'e2', name: '부서', phys: 'DEPT', attrs: [A({ id: 'a21', name: '부서명', phys: 'DEPT_NM' })] })],
+    relations: [rel({})],
+  };
+  const P3: Body = {
+    entities: [
+      E({ id: 'e1', name: '사원', phys: 'EMP', attrs: [A({ id: 'a11', name: '사원번호', phys: 'EMP_NO', type: 'N', len: 10, pk: true, sec: { kind: 'unique', enc: 'two', basis: '법 제24조', why: '' } })] }),
+      E({ id: 'e2', name: '부서', phys: 'DEPT', attrs: [A({ id: 'a21', name: '부서명칭', phys: 'DEPT_NM' })] }),
+    ],
+    relations: [rel({ name: '소속', onDelete: 'cascade' })],
+  };
+
+  it('[BH-outputs-014] 관계명 · 삭제 동작의 이전 → 이후, 개인정보 직접 지정 변경도 한 줄', async () => {
+    await open('/outputs?area=a1&k=chg', (g) => withSnapshots(g, { 3: P3, 2: P2 }));
+    await waitFor(() => expect(prevText()).toContain('변경 이력 · v3 확정본 · 직전 확정본 대비 3건'));
+    expect(prevRows()).toEqual([
+      ['변경', '사원.사원번호', '개인정보 직접 지정 — → 고유식별정보 · 양방향 · 근거: 법 제24조'],
+      ['변경', '부서.부서명칭', '논리명 부서명 → 부서명칭'],
+      ['변경', '부서 → 사원 (소속)', '관계명 — → 소속 · 부모 행 삭제 시 막기 → CASCADE'],
+    ]);
+  });
+
+  it('[BH-outputs-014] 선택한 테이블 범위 — 범위 밖 변경은 세지 않는다(파일 pickModel과 같게)', async () => {
+    await open('/outputs?area=a1&k=chg', (g) => withSnapshots(g, { 3: P3, 2: P2 }));
+    await waitFor(() => expect(prevText()).toContain('직전 확정본 대비 3건'));
+    fireEvent.change($('#o-scope'), { target: { value: 'pick' } });
+    await waitFor(() => expect(document.querySelectorAll('#o-pick input[type="checkbox"]')).toHaveLength(2));
+    fireEvent.click(within($('#o-pick')).getByText('EMP', { exact: true }));
+    await waitFor(() => expect(prevText()).toContain('직전 확정본 대비 1건'));
+    expect(prevRows()).toEqual([['변경', '사원.사원번호', '개인정보 직접 지정 — → 고유식별정보 · 양방향 · 근거: 법 제24조']]);
+  });
+});
+
+describe('[BH-outputs-014] 선행 조회 실패 — 불러오는 중에 머물지 않고, 모르는 비교 기준을 ‘없음’이라 하지 않는다(TP4005-05)', () => {
+  it('[BH-outputs-014] 준수율(기준) 조회가 5xx면 미리보기 [다시 시도] — 다시 읽으면 보인다', async () => {
+    await open('/outputs?area=a1&k=term', (g) => {
+      withSnapshots(g, { 3: V3, 2: V2 });
+      g.queue.compliance = [{ status: 500, body: { code: 'INTERNAL', message: 'x' } }];
+    });
+    await waitFor(() => expect(prevText()).toContain('컬럼을 불러오지 못했습니다'));
+    fireEvent.click(within($('#o-prev')).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(prevText()).toContain('용어 사용 현황 · v3 확정본 · 표준 용어 2'));
+  });
+
+  it('[BH-outputs-014] 버전 목록을 못 읽으면 최신 확정본의 변경 이력에 ‘비교할 이전 확정본 없음’ 대신 [다시 시도]', async () => {
+    let failVers = true;
+    await open('/outputs?area=a1&k=chg', (g) => {
+      withSnapshots(g, { 3: V3, 2: V2 });
+      const base = g.responder;
+      g.responder = async (url, init) => {
+        if (failVers && new URL(url, 'http://x').pathname === '/api/v1/areas/a1/versions') {
+          failVers = false;
+          return { status: 500, body: { code: 'INTERNAL', message: 'x' } };
+        }
+        return base(url, init);
+      };
+    });
+    await waitFor(() => expect(prevText()).toContain('컬럼을 불러오지 못했습니다'));
+    expect(prevText()).not.toContain('비교할 이전 확정본 없음');
+    fireEvent.click(within($('#o-prev')).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(prevText()).toContain('변경 이력 · v3 확정본 · 직전 확정본 대비 5건'));
+  });
+});
+
+describe('[F-1268] 회수된 제출 사본의 ERD — 머리 · 표제란도 그 사본(TP4005-03)', () => {
+  it('[F-1268] ERD 카드 — 머리 ‘v4 제출 사본 배치(회수됨 — 공식 아님)’, 표제란 버전 ‘v4 제출 사본 · 문서 — 회수됨 · 공식 아님’(작업 중 아님)', async () => {
+    await open(`/outputs?area=a1&snap=${ENDED.docId}&k=erd`, (g) => {
+      g.copies[`snap:${ENDED.docId}`] = { basis: ENDED, model: MODEL_OK };
+    });
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe(`snap:${ENDED.docId}`));
+    await waitFor(() => expect(prevText()).toContain('논리 ERD · v4 제출 사본 배치(회수됨 — 공식 아님) · A3 가로 1쪽'));
+    expect(prevText()).toContain(`v4 제출 사본 · ${ENDED.docId} — 회수됨 · 공식 아님`);
+    expect(prevText()).not.toContain('작업 중');
+  });
+});
+
 describe('[F-1268] 회수된 제출 사본을 고른 채 — 미리보기 머리 · 안내가 그 사본 상태', () => {
-  it('[F-1268][BH-outputs-031] 회수된 제출 사본 주소 — 머리 ‘v4 제출 사본 · 문서 (회수됨)’, 안내 ‘회수됨 제출 사본(문서) — 공식 산출물이 아닙니다’(작업본 아님)', async () => {
+  it('[F-1268] 회수된 제출 사본 주소 — 머리 ‘v4 제출 사본 · 문서 (회수됨)’, 안내 ‘회수됨 제출 사본(문서) — 공식 산출물이 아닙니다’(작업본 아님)', async () => {
     await open(`/outputs?area=a1&snap=${ENDED.docId}`, (g) => {
       g.copies[`snap:${ENDED.docId}`] = { basis: ENDED, model: MODEL_OK };
     });
@@ -205,6 +335,10 @@ describe('[F-1270] 고를 기준 버전이 없음 — 읽지 않고, 불러오�
     // 기준이 없으니 준수율 · 사본은 읽지 않는다
     expect(sentOf(f, 'GET', '/api/v1/areas/a1/compliance')).toHaveLength(0);
     expect(f.sent.filter((s) => /\/snapshot/.test(s.url))).toHaveLength(0);
+    // [만들기] — ‘기준 버전을 고르세요’ 토스트, 만들기 요청은 보내지 않는다(BH-outputs-020)
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect([...document.querySelectorAll('.toast')].map((t) => t.textContent ?? '').join(' | ')).toContain('기준 버전을 고르세요'));
+    expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(0);
   });
 });
 

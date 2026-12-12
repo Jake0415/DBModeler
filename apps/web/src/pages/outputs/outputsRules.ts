@@ -251,17 +251,21 @@ export function exportStyleOf(options: Record<string, unknown> | undefined, sent
 
 const ORIENT_KO = { landscape: '가로', portrait: '세로' } as const;
 const NOTATION_KO = { logical: '논리', physical: '물리' } as const;
+/** 반려 · 회수 단계 이름 — 모르면 ‘반려 · 회수됨’ */
+const endedName = (step: EndedStep) => (step ? DDL_ENDED_STEP_NAME[step] : '반려 · 회수됨');
 
 /** ERD 미리보기 머리(목업 show — P.erd[1]) — 기본 렌더 옵션(ERD_RENDER_DEFAULTS) 기준 */
-export function erdCaptionOf(kind: DdlBasisKind, ver: number): string {
+export function erdCaptionOf(kind: DdlBasisKind, ver: number, step: EndedStep = null): string {
   const d = ERD_RENDER_DEFAULTS;
-  const lay = kind === 'confirmed' ? `v${ver} 확정본 배치` : kind === 'review' ? `v${ver} 제출 사본 배치(검토용 — 승인 전)` : '작업 중 배치(미리보기 — 승인 전)';
+  // 반려 · 회수된 제출 사본(F-1268 · 목업 ddl.html 132 · 148줄 mode 'old') — 작업 중 배치가 아니라 그 사본의 배치 · 상태
+  const lay = kind === 'ended' ? `v${ver} 제출 사본 배치(${endedName(step)} — 공식 아님)` : kind === 'confirmed' ? `v${ver} 확정본 배치` : kind === 'review' ? `v${ver} 제출 사본 배치(검토용 — 승인 전)` : '작업 중 배치(미리보기 — 승인 전)';
   return `${NOTATION_KO[d.notation]} ERD · ${lay} · ${d.paper} ${ORIENT_KO[d.orient]} 1쪽`;
 }
 
 /** ERD 표제란(목업 erdTitle) — 승인자는 서버 렌더가 채운다(화면은 ‘—’) */
-export function erdTitleOf(o: { system: string; area: string; kind: DdlBasisKind; ver: number; docId: string | null }): Array<[string, string]> {
+export function erdTitleOf(o: { system: string; area: string; kind: DdlBasisKind; ver: number; docId: string | null; step?: EndedStep }): Array<[string, string]> {
   const where: [string, string] = ['시스템 › 영역', `${o.system} › ${o.area}`];
+  if (o.kind === 'ended') return [where, ['버전', `v${o.ver} 제출 사본 · ${o.docId ?? ''} — ${endedName(o.step ?? null)} · 공식 아님`], ['승인', '—']];
   if (o.kind === 'review') return [where, ['버전', `v${o.ver} 제출 사본 · ${o.docId ?? ''} — 검토용 · 승인 전(공식 아님)`], ['승인', '—']];
   if (o.kind !== 'confirmed') return [where, ['버전', `v${o.ver} 작업 중 — 초안(공식 아님)`], ['승인', '—']];
   return [where, ['버전', `v${o.ver} 확정본${o.docId ? ` · ${o.docId}` : ''}`], ['승인', '—']];

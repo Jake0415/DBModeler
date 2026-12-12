@@ -37,7 +37,18 @@ async function snapItems(api: ApiClient, areaId: string, ver: number, signal: Ab
 
 /** 작업본(모델 · 지운 항목)을 한 번 읽는다 */
 async function workItems(area: Area, uid: string, signal: AbortSignal): Promise<{ it: LiveItems; trash: TreeData['trash'] }> {
-  const [{ collabPort, sessionName }, { countText, delGroups }] = await Promise.all([import('../pages/model/collabPort'), import('../pages/model/trash/groups')]);
+  const { countText, delGroups } = await import('../pages/model/trash/groups');
+  return withWorkDoc(area, signal, (doc) => ({ it: liveItems(doc), trash: delGroups(doc, { me: uid }).map((g) => ({ grp: g.grp, label: g.label, count: countText(g.n), at: g.at })) }));
+}
+
+/** 작업본 모델만 한 번 읽는다(산출물 미리보기 — TP4005-01). 동시에 읽는 수는 트리와 함께 센다 */
+export function readWorkItems(area: Area, signal: AbortSignal): Promise<LiveItems> {
+  return limited(() => withWorkDoc(area, signal, (doc) => liveItems(doc)));
+}
+
+/** 공동 편집 문서에 잠깐 붙어(사용자 정보 없이) 받은 뒤 take로 읽고 바로 끊는다 */
+async function withWorkDoc<T>(area: Area, signal: AbortSignal, take: (doc: Parameters<typeof liveItems>[0]) => T): Promise<T> {
+  const { collabPort, sessionName } = await import('../pages/model/collabPort');
   if (signal.aborted) throw new Error('aborted');
   const s = collabPort().open(sessionName(area.id, area.version.ver), { systemCode: area.systemCode, area: area.id, ver: area.version.ver }, null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -55,7 +66,7 @@ async function workItems(area: Area, uid: string, signal: AbortSignal): Promise<
       offs.push(() => signal.removeEventListener('abort', abort), s.subscribe(look), s.onEvent((e) => (e.t === 'gone' || e.t === 'login') && rej(new Error(e.t))));
       look();
     });
-    return { it: liveItems(s.doc), trash: delGroups(s.doc, { me: uid }).map((g) => ({ grp: g.grp, label: g.label, count: countText(g.n), at: g.at })) };
+    return take(s.doc);
   } finally {
     clearTimeout(timer);
     offs.forEach((f) => f());
