@@ -3,6 +3,7 @@
 // 응답 SQL · 점검은 이 안에서 @neodb/rules ddl()로 만든다. 파일 내려받기는 화면이 같은 출처 fetch를 쓰므로 installFetch로 전역 fetch를 이 서버로 돌린다.
 import { vi } from 'vitest';
 import type { Area, DdlBasis, DdlView, Export, Me, System } from '@neodb/api-client';
+import { EXPORT_COVER_DEFAULT, EXPORT_TEMPLATES, EXPORT_TEMPLATE_DEFAULT, type ExportTemplate } from '@neodb/domain';
 import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ERD_RENDER_TOKEN_REJECTS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_SCOPES, canExportKind, checkExportCreate, ddlFileName, defaultCheckPolicy, exportFileName, exportKindSpec, exportNeedsReason, type DdlBasisKind, type DdlPreset, type DdlScope, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope } from '@neodb/domain';
 import { complianceOf, ddl, denyCodeOf, type CompliancePolicy, type DdlModel } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../src/session/access';
@@ -330,9 +331,12 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
        * 702 parseCreate + 501 계약(ExportCreate — kind 7종 · format · scope · entityIds · fromVer · erd). 모양(타입 · 모르는 칸)은 MALFORMED,
        * 업무 검사는 @neodb/domain checkExportCreate 그대로(첫 문제 하나 → 400)
        */
-      const parseCreate = (v: unknown): Reply | { kind: ExportKind; format: ExportFormat; basis: DdlBasisKind | null; ver: number | null; snap: string | null; reason: string | null; entityIds: string[] | null; erd: ExportCreateInput['erd'] } => {
+      const parseCreate = (v: unknown): Reply | { kind: ExportKind; format: ExportFormat; basis: DdlBasisKind | null; ver: number | null; snap: string | null; reason: string | null; entityIds: string[] | null; erd: ExportCreateInput['erd']; template: ExportTemplate; cover: boolean } => {
         if (!isObj(v)) return malformed();
-        for (const k of Object.keys(v)) if (!['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd'].includes(k)) return malformed(k);
+        for (const k of Object.keys(v)) if (!['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd', 'template', 'cover'].includes(k)) return malformed(k);
+        // T-P4-001 계약 — 양식 org · basic, 표지 boolean(빠지면 기본값 org · true)
+        if (v.template !== undefined && !(EXPORT_TEMPLATES as readonly unknown[]).includes(v.template)) return badFormat('template');
+        if (v.cover !== undefined && typeof v.cover !== 'boolean') return badFormat('cover');
         if (v.kind === undefined || v.kind === null) return malformed('kind');
         if (typeof v.kind !== 'string' || !(EXPORT_KINDS as readonly string[]).includes(v.kind) || v.kind === 'ddl') return badFormat('kind');
         if (v.format !== undefined && (typeof v.format !== 'string' || !(EXPORT_FORMATS as readonly string[]).includes(v.format))) return badFormat('format');
@@ -356,6 +360,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         return {
           kind: input.kind, format: input.format ?? exportKindSpec(input.kind).formats[0]!, basis: (v.basis as DdlBasisKind | undefined) ?? null, ver: (v.ver as number | undefined) ?? null,
           snap: typeof v.snap === 'string' && v.snap ? v.snap : null, reason: reasonOf(v.reason), entityIds: input.entityIds ? [...input.entityIds] : null, erd: input.erd,
+          template: (v.template as ExportTemplate | undefined) ?? EXPORT_TEMPLATE_DEFAULT, cover: (v.cover as boolean | undefined) ?? EXPORT_COVER_DEFAULT,
         };
       };
       /** 내려받기 · 만들기 기준 — 확정본 · 결재 중 제출 사본만(M-7). 작업본 · 반려 · 회수는 409 CONFLICT_STATE detail { reason, step? } */
@@ -501,6 +506,8 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         const x = exportItem({
           id: uuidOf(f.exports.length + 1), kind: b.kind, format: b.format, entityIds: b.entityIds, ver: c.basis.ver, basisKind: c.basis.kind as 'confirmed' | 'review', docId: c.basis.docId, snapshotHash: c.basis.snapshotHash!, status: 'queued',
           fileName: exportFileName({ model: safeFilePart(f.area.name), kind: b.kind, ver: c.basis.ver, basis: c.basis.kind as 'confirmed' | 'review', format: b.format }), piiCols: pii, reason: b.reason,
+          // 만든 행은 template · cover를 늘 싣는다(T-P4-001 계약 Export.options)
+          options: { template: b.template, cover: b.cover },
         });
         f.exports.unshift(f.autoDone ? { ...x, status: 'done', fileSha256: 'b'.repeat(64), bytes: 4 } : x);
         return { status: 202, body: x };
