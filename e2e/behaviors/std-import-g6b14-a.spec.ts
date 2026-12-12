@@ -209,8 +209,10 @@ async function makeEntityTerm(page: Page, name: string, phys: string): Promise<v
   const go = page.locator('#rq-go');
   await expect(go).toBeEnabled({ timeout: 15_000 });
   await go.click();
-  await page.waitForTimeout(500);
-  if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
+  // 신청이 나가거나(POST) 버튼이 ‘경고 확인 후 신청하기’로 바뀔 때까지 기다린다 — 예전 ‘0.5초 뒤 확인’은 경고가 늦게 뜨면
+  // 두 번째 누름을 건너뛰어 신청이 나가지 않고 30초 초과로 실패했다(G6 1회차 BH-standardize-061)
+  const first = await Promise.race([created.then(() => 'sent' as const), expect(go).toContainText('경고 확인', { timeout: 30_000 }).then(() => 'warn' as const, () => 'none' as const)]);
+  if (first === 'warn') await go.click();
   const res = await created;
   expect(res.status(), `엔터티 용어 신청 — ${await res.text()}`).toBe(201);
   await approveAll(((await res.json()) as { id: string }).id);
