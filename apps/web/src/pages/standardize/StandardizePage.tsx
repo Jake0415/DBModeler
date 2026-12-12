@@ -32,7 +32,8 @@ import { bridgeState, leaveTree, publishTree, setTreeHandler, type TreeEvent } f
 import type { EntitySnap } from '@neodb/model-doc';
 import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
 import { candItems } from './candReg';
-import { CAND_KEY, candRegistration, registerFailText } from '../candidates/candPort';
+import { CAND_KEY, areaCandKey, areaCands, candRegistration, registerFailText } from '../candidates/candPort';
+import { candByWord } from './dx';
 import { CHIPS, HOLD_TEXT, analyzedText, applyFlash, barSummary, chipCount, chipCountsWith, keepAudit, lockText, verTopic, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
@@ -264,6 +265,10 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const rows = useMemo(() => data?.items ?? [], [data]);
   const head = data?.head;
   const rowsById = useMemo(() => new Map(rows.map((r) => [r.itemId, r])), [rows]);
+  // MD-42: 후보 단어 행(W-CAND)의 문구 ‘후보 {상태}’ — 그런 행이 있을 때만 영역 후보를 읽는다(후보 등록 · 처리 뒤 CAND_KEY로 다시 읽힘)
+  const hasCand = rows.some((r) => r.code === 'W-CAND');
+  const candQ = useQuery({ queryKey: areaCandKey(me.id, areaId), queryFn: ({ signal }) => areaCands(api, areaId, signal), enabled: hasCand, staleTime: 0, retry: false });
+  const candLook = useMemo(() => (candQ.data ? candByWord(candQ.data.items) : undefined), [candQ.data]);
 
   // ---- 화면 상태(처리 고르기 — 서버에 저장하지 않음) ----
   const [chip, setChip] = useState<ChipKey>(search.f);
@@ -1269,6 +1274,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           <div className="scroll">
             <StdTable
               rows={rows}
+              {...(candLook ? { cands: candLook } : {})}
               chip={chip}
               readOnly={readOnly}
               canRequest={canRequest}

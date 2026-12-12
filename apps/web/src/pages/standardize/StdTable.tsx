@@ -4,7 +4,7 @@
  */
 import { Link } from 'react-router';
 import { STD_ALIGN_ACTION_LABEL, STD_JUDGE_LABEL, type StdAlignAction } from '@neodb/domain';
-import { dxText, unregWord } from './dx';
+import { dxText, unregWord, type CandByWord } from './dx';
 import type { StdAlignRow } from './port';
 import { ST_LOOK, actionDim, firstAction, isTodo, type ChipKey } from './rules';
 import './standardize.css';
@@ -47,6 +47,8 @@ function Two({ cur, next, note }: { cur: string; next?: string | null; note?: st
 
 export interface StdTableProps {
   rows: readonly StdAlignRow[];
+  /** 영역 단어 후보의 상태(W-CAND 문구 ‘후보 {상태}’ — MD-42). 아직 못 읽었으면 없음 */
+  cands?: CandByWord;
   chip: ChipKey;
   readOnly: boolean;
   canRequest: boolean;
@@ -186,7 +188,7 @@ export function StdTable(p: StdTableProps) {
                 </td>
               )}
               <td className="dx">
-                <b>{r.code}</b> {dxText(r)}
+                <b>{r.code}</b> {dxText(r, p.cands)}
               </td>
             </tr>
           );

@@ -86,6 +86,15 @@ export function pkFollow(items: LiveItems, eid: string, aid: string, old: PkInhe
   });
 }
 
+/**
+ * 속성 이름 옆 ‘· 후보’(목업 model.html 1023줄 a.cand · MD-42 · D-129) — 서버 판정이 후보 단어(W-CAND)이거나,
+ * 모델에서 등록해 문서에 표지가 있고 판정이 아직 없거나 미등록(W-UNREG · W-PEND)일 때. 예외 · 표준 등 미등록이 아닌 판정이면 없음(목업 예외 기록 때 delete a.cand)
+ */
+export function candMark(a: { cand?: boolean | null | undefined }, jrow: Pick<StdAlignRow, 'st' | 'code'> | undefined): boolean {
+  if (jrow?.code === 'W-CAND') return true;
+  return !!a.cand && (!jrow || jrow.st === 'unreg');
+}
+
 /** 표준 상태 문장(목업 agDetail 1038) */
 export function stdSentence(a: AttrSnap, s: string | undefined): string {
   switch (s) {
@@ -349,7 +358,7 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
                 <td className="ag-n">
                   <span className={isFk ? 'fkm' : ''}>{L ? a.name : a.phys}</span>
                   {isFk && <span className="faint"> (FK)</span>} <AttrLock a={a} />
-                  {a.cand && <span className="caption muted"> · 후보</span>}
+                  {candMark(a, jrow) && <span className="caption muted"> · 후보</span>}
                   <span className="s2">{L ? a.phys : `${a.name} · ${physFull(a, tmap) ?? a.type ?? ''}`}</span>
                 </td>
                 <td className="ag-d">

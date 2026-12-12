@@ -1,19 +1,30 @@
 // @vitest-environment jsdom
 // 표준 맞추기 — 후보 등록을 골라 [선택 적용](BH-standardize-060): 적용 뒤 실제 등록 · 실패하면 [다시 시도]가 같은 키로(T-P3-203)
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { meOf } from '../fixtures';
 import { renderApp, type Responder } from '../render';
-import { fakeStd, ROWS } from './stdServer';
+import type { Candidate } from '@neodb/api-client';
+import { fakeStd, ROWS, type FakeStd } from './stdServer';
+import { cand } from '../candidates/server';
 
 afterEach(cleanup);
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as unknown as T;
 
-async function run(answers: Array<{ status: number; body: unknown }>, rows = ROWS) {
+/** 영역 후보 목록(GET /candidates?area=) — 등록(POST)과 따로 */
+const list = (items: Candidate[]) => {
+  const n = (s: string) => items.filter((x) => x.state === s).length;
+  return { status: 200, body: { items, nextCursor: null, total: items.length, counts: { all: items.length, open: n('open'), converting: n('converting'), done: n('done'), rejected: n('rejected'), guided: n('guided') } } };
+};
+
+/** onPost = 등록을 받은 서버가 바꾸는 것(D-129 읽을 때 겹치기 흉내) · cands = 그때그때 영역 후보 목록 */
+async function run(answers: Array<{ status: number; body: unknown }>, rows = ROWS, o: { onPost?: (f: FakeStd) => void; cands?: () => Candidate[] } = {}) {
   const f = fakeStd(meOf('tmodin'), { rows });
   const sent: Array<{ key: string | null; body: { items: Array<{ name: string; places: unknown[] }> } }> = [];
   const responder: Responder = (url, init) => {
     if (!new URL(url, 'http://x').pathname.endsWith('/api/v1/candidates')) return f.responder(url, init);
+    if (init.method !== 'POST') return list(o.cands?.() ?? []);
+    o.onPost?.(f);
     sent.push({ key: new Headers(init.headers).get('Idempotency-Key'), body: JSON.parse(String(init.body)) as never });
     return answers.shift() ?? { status: 200, body: { items: [] } };
   };
@@ -36,6 +47,22 @@ describe('후보 등록 [선택 적용]', () => {
     expect(await screen.findByText(/후보 발생 위치 1건 등록/)).toBeTruthy();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body.items).toEqual([{ kind: 'word', name: '수령자', places: [{ areaId: 'a1', ver: 4, entId: 'E1', entName: '고객기본', attrId: 'at3', attrName: '고객수령자명' }] }]);
+  });
+  it('[MD-42] 등록 뒤 새로고침 없이 판정을 다시 읽어 그 행이 ‘단어 ‘수령자’ 후보 대기’(W-CAND)로 바뀐다', async () => {
+    let cands: Candidate[] = [];
+    const sent = await run([], ROWS, {
+      cands: () => cands,
+      onPost: (f) => {
+        // 서버(D-129): 저장 판정은 W-UNREG 그대로, 살아 있는 후보가 있으면 읽을 때 W-CAND로 겹쳐 준다
+        f.rows = f.rows.map((r) => (r.itemId === 'at3' ? { ...r, code: 'W-CAND' as const } : r));
+        cands = [cand({ id: 'c9', name: '수령자', state: 'open', here: [{ ver: 4, entId: 'E1', entName: '고객기본', attrId: 'at3', attrName: '고객수령자명' }] })];
+      },
+    });
+    expect(await screen.findByText(/후보 발생 위치 1건 등록/)).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    fireEvent.click(within(screen.getByRole('group', { name: '판정 상태' })).getByRole('button', { name: /^전체/ }));
+    const at3 = () => [...document.querySelectorAll<HTMLTableRowElement>('#rows tr')].find((r) => r.textContent!.includes('고객수령자명'));
+    await waitFor(() => expect(at3()?.textContent).toContain('W-CAND 단어 ‘수령자’ 후보 대기'));
   });
   it('등록이 실패하면 따로 알리고 [다시 시도]가 같은 키 · 같은 본문으로 보낸다', async () => {
     const sent = await run([{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }]);
