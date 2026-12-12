@@ -382,4 +382,55 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     const [row] = await pg.db.select({ nonce: X.renderNonce }).from(X).where(eq(X.id, c.body.id as string));
     expect(row!.nonce).toBeNull();
   }, 120_000);
+
+  /** 결재 중 제출 사본(v1 review + 문서 step) 하나를 가진 새 영역 */
+  async function reviewArea(name: string, docId: string, step: 'da' | 'done' | 'withdrawn'): Promise<string> {
+    const id = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name }, idem: `a-${randomUUID()}` })).body.id as string;
+    const hash = createHash('sha256').update(randomUUID()).digest('hex');
+    const [x] = await pg.owner.db.insert(SNAP).values({ areaId: id, ver: 1, hash, body: M_V2 as unknown as Record<string, unknown>, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: CHECK_VER, by: 'tmod', baseVer: null, baseHash: null }).returning();
+    await pg.owner.db.insert(MV).values({ areaId: id, ver: 1, state: 'edit' }).onConflictDoNothing();
+    await pg.owner.db.update(MV).set({ state: step === 'done' ? 'confirmed' : 'review', snapshotId: x!.id }).where(and(eq(MV.areaId, id), eq(MV.ver, 1)));
+    await pg.owner.db.insert(D).values({
+      id: docId, type: 'model', step, line: ['da'], systemCode: 'ERP', req: 'tmod', key: `model:${id}:${docId}`, area: id, modelVer: 1, why: '확정 신청',
+      doneAt: step === 'da' ? null : new Date(), snapshotId: x!.id, snapshotHash: x!.hash,
+    });
+    return id;
+  }
+
+  it('[BH-outputs-031][F-1269] 제출 사본을 연 뒤 승인이 완료 · 회수되면 같은 사본을 확정본 · 끝난 사본으로 만들지 않는다 — 409 CONFLICT_STATE detail.step, 행 · 감사 없음', async () => {
+    const done = await reviewArea('승인됨', 'RQ-F1', 'done');
+    const r = await create('tmod', done, { kind: 'table_def', basis: 'review', snap: 'RQ-F1' });
+    expect(r.status, JSON.stringify(r.body)).toBe(409);
+    expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { basis: 'review', reason: 'state_changed', step: 'done' } });
+    const wd = await reviewArea('회수됨', 'RQ-F2', 'withdrawn');
+    const w = await create('tmod', wd, { kind: 'table_def', basis: 'review', snap: 'RQ-F2' });
+    expect(w.status).toBe(409);
+    expect(w.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { basis: 'review', reason: 'state_changed', step: 'withdrawn' } });
+    const rows = await pg.db.select({ id: X.id }).from(X).where(eq(X.areaId, done));
+    expect(rows).toEqual([]);
+    // 결재 중 그대로면 만든다(검토용) · 기준을 적지 않고 완료 문서를 고르면 지금처럼 확정본
+    const live = await reviewArea('결재중', 'RQ-F3', 'da');
+    const ok = await create('tmod', live, { kind: 'table_def', basis: 'review', snap: 'RQ-F3' });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(202);
+    expect(ok.body).toMatchObject({ basisKind: 'review', docId: 'RQ-F3' });
+    const plain = await create('tmod', done, { kind: 'table_def', snap: 'RQ-F1' });
+    expect(plain.status, JSON.stringify(plain.body)).toBe(202);
+    expect(plain.body).toMatchObject({ basisKind: 'confirmed' });
+  });
+
+  it('[BH-outputs-019] 양식 · 표지 — 만든 행 options에 template · cover(없으면 org · true), 모르는 값은 400', async () => {
+    const def = await create('tmod', A.a, { kind: 'table_def' });
+    expect(def.status, JSON.stringify(def.body)).toBe(202);
+    expect((def.body.options as Record<string, unknown>)).toMatchObject({ template: 'org', cover: true });
+    const basic = await create('tmod', A.a, { kind: 'table_def', template: 'basic', cover: false });
+    expect(basic.status).toBe(202);
+    expect((basic.body.options as Record<string, unknown>)).toMatchObject({ template: 'basic', cover: false });
+    const [row] = await pg.db.select({ options: X.options }).from(X).where(eq(X.id, basic.body.id as string));
+    expect(row!.options).toMatchObject({ template: 'basic', cover: false });
+    const bad = await create('tmod', A.a, { kind: 'table_def', template: 'fancy' });
+    expect(bad.status).toBe(400);
+    expect(bad.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'template' });
+    const badCover = await create('tmod', A.a, { kind: 'table_def', cover: 'yes' });
+    expect(badCover.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'cover' });
+  });
 });
