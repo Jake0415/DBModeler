@@ -33,7 +33,7 @@ describe('판정 · 문구', () => {
   });
   it('올릴 수 없는 까닭 — rules commonUploadDeny의 done · open을 목업 문구로', () => {
     expect(uploadBlock({ ver: '2026.05', current: CUR, open: null })).toBeNull();
-    expect(uploadBlock({ ver: '2025.11', current: CUR, open: null, curDoc: 'REQ-1' })).toMatchObject({ kind: 'done', msg: '공통표준 2025.11는 이미 현재 판입니다(반영 문서 REQ-1).' });
+    expect(uploadBlock({ ver: '2025.11', current: CUR, open: null, curDoc: 'REQ-1' })).toMatchObject({ kind: 'done', msg: '공통표준 2025.11는 이미 현재 판입니다(반영 문서 REQ-1) — 더 새 판 파일을 다시 고르세요.' });
     expect(uploadBlock({ ver: '2025.05', current: CUR, open: null })!.msg).toContain('지금 판 2025.11보다 앞선 판');
     expect(uploadBlock({ ver: null, current: CUR, open: DOC })).toMatchObject({ kind: 'open', msg: '공통표준 신청 REQ-2026-0031(DA 승인 차례)가 진행 중입니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.' });
   });
@@ -137,19 +137,38 @@ describe('1 원본 올리기', () => {
     expect(sentTo(c, 'POST', '/b1/discard')).toHaveLength(1);
     expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(1);
   });
-  it('[BH-std-common-028] 지금 판과 같은 판은 올리지 않고 안내하며 [원본 파일 고르기]를 같은 이유로 흐린다(목업 blockedWhy · pickWhy)', async () => {
+  it('[BH-std-common-028] 지금 판과 같은 판은 올리지 않고 경고 · ✕ 판 표기 줄 · 같은 문구 알림, [원본 파일 고르기]는 흐리지 않고 [다시 고르기]로 더 새 판을 고른다(T-P4-010 · F-1263)', async () => {
     const { c } = open('tda', NEW);
     await firstOpen();
     await waitFor(() => expect($('#ed-card')!.textContent).toContain('8차(2025.11)'));
-    pickFile('공통표준(2025.11월).xlsx');
-    const msg = '공통표준 2025.11는 이미 현재 판입니다(반영 문서 —).';
+    const OLD = '공통표준(2025.11월).xlsx';
+    pickFile(OLD);
+    const msg = '공통표준 2025.11는 이미 현재 판입니다(반영 문서 —) — 더 새 판 파일을 다시 고르세요.';
     await waitFor(() => expect($('#nv-block .banner.warning')!.textContent).toBe(msg));
+    expect(await screen.findByText(`${OLD} — ${msg}`)).toBeTruthy();
     expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(0);
+    expect($('#fname')!.textContent).toBe(OLD);
+    expect($('#hchk li')!.textContent).toBe('✕판 표기 2025.11 — 지금 판 2025.11보다 새 판이 아님(신청할 수 없음 · 다시 고르기)');
     const pick = $('#b-pick')!;
-    expect(pick.getAttribute('aria-disabled')).toBe('true');
-    expect(pick.getAttribute('title')).toBe(msg);
-    fireEvent.click(pick);
-    expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(0);
+    expect(pick.getAttribute('aria-disabled')).not.toBe('true');
+    expect(pick.textContent).toBe('다시 고르기');
+    // 더 새 판 파일을 다시 고르면 파일 이름이 바뀌고 ‘머리글 검사 통과 · 판 비교를 새로 만들었습니다’
+    pickFile();
+    await ready();
+    expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(1);
+    expect(await screen.findByText(`${XLSX} — 머리글 검사 통과 · 판 비교를 새로 만들었습니다`)).toBeTruthy();
+    expect($('#fname')!.textContent).toBe(XLSX);
+    expect($('#nv-block .banner.warning')).toBeNull();
+    expect($('#hchk li')!.textContent).toContain('판 표기 2026.05 — 지금 판 2025.11보다 새 판');
+  });
+  it('[BH-std-common-030] 권한을 판 상태보다 먼저 본다 — dict.common이 없으면 이미 현재 판 파일이어도 경고 대신 조회 전용 안내만', async () => {
+    open('tmod', NEW);
+    await firstOpen();
+    await waitFor(() => expect($('#ed-card')!.textContent).toContain('8차(2025.11)'));
+    pickFile('공통표준(2025.11월).xlsx');
+    await waitFor(() => expect($('#nv-block .banner.violet')!.textContent).toContain('공통표준 새 판 신청은 DA · Admin만 작성합니다'));
+    expect($('#nv-block .banner.warning')).toBeNull();
+    expect(screen.queryByRole('button', { name: '신청하기' })).toBeNull();
   });
   it('파일 이름에 판이 없으면 판 표기를 묻고, xlsx가 아니면 올리지 않는다', async () => {
     const { c } = open('tda', NEW);
@@ -183,6 +202,13 @@ describe('1 원본 올리기', () => {
     await waitFor(() => expect($('#nv-block .banner.warning')?.textContent).toContain('공통표준 신청 REQ-2026-0031(DA 승인 차례)가 진행 중입니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.'));
     expect(screen.getByRole('link', { name: '신청 보기' }).getAttribute('href')).toBe('/approvals?doc=REQ-2026-0031');
     expect(screen.getByRole('button', { name: FIRST }).getAttribute('aria-disabled')).toBe('true');
+    // 흐린 이유 — 새 원본을 고를 수 없음, 역할과 상관없이(T-P4-010 수정 1 TP4010-02)
+    expect(screen.getByRole('button', { name: FIRST }).getAttribute('title')).toBe('공통표준 신청 REQ-2026-0031(DA 승인 차례)가 진행 중입니다 — 끝날 때까지 새 원본을 고를 수 없습니다.');
+    cleanup();
+    open('tmod', NEW, [{ status: 'submitted', round: 9, doc: DOC }]);
+    await waitFor(() => expect(screen.getByRole('button', { name: FIRST }).getAttribute('aria-disabled')).toBe('true'));
+    expect($('#nv-block .banner.violet')).toBeTruthy();
+    expect($('#nv-block .banner.warning')).toBeNull();
   });
   it('반영 중 · 실패를 보인다', async () => {
     open('tda', NEW, [{ status: 'submitted', round: 9, doc: { ...DOC, step: 'final' }, apply: { state: 'running', done: 10, error: null, at: null } }]);
@@ -510,9 +536,12 @@ describe('수정 1 — 계정 바뀜 · 앞선 쓰기 실패 · 진행 중 신�
     // F-1223 — 끝난 문서를 못 보는 사람(tmod)도 서버가 준 open으로 미리 안다
     for (const who of ['tda', 'tmod']) {
       open(who, NEW, [{ status: 'submitted', round: 9, doc: null, open: true, submittedAt: '2026-12-10T00:00:00.000Z' }]);
-      await waitFor(() => expect($('#nv-block .banner.warning')?.textContent).toContain('진행 중인 공통표준 신청이 있습니다'));
+      // 권한을 먼저 본다(T-P4-010 수정 1 TP4010-02) — tmod는 경고 대신 조회 전용 안내, 고르기는 같은 이유로 흐림
+      if (who === 'tda') await waitFor(() => expect($('#nv-block .banner.warning')?.textContent).toContain('진행 중인 공통표준 신청이 있습니다'));
+      else await waitFor(() => expect($('#nv-block .banner.violet')).toBeTruthy());
       expect(screen.queryByRole('link', { name: '신청 보기' })).toBeNull();
-      expect(screen.getByRole('button', { name: FIRST }).getAttribute('aria-disabled')).toBe('true');
+      await waitFor(() => expect(screen.getByRole('button', { name: FIRST }).getAttribute('aria-disabled')).toBe('true'));
+      expect(screen.getByRole('button', { name: FIRST }).getAttribute('title')).toBe('진행 중인 공통표준 신청이 있습니다 — 끝날 때까지 새 원본을 고를 수 없습니다.');
       cleanup();
     }
     open('tda', '/std-common?sel=C-S001', [{ status: 'submitted', round: 9, doc: null, open: true }]);

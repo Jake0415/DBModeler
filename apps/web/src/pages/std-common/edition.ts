@@ -3,6 +3,7 @@
  * 판 목록은 dictionaryListCommonEditions(최신 판이 먼저, current = true). 새 판 신청 문서 행은 newEdition.ts batchHist가 만든다.
  */
 import type { CommonEdition } from '@neodb/api-client';
+import { COMMON_CODE_ORG_MAX, COMMON_CODE_PARTS, type CommonCodePart } from '@neodb/domain';
 
 /** 판 = 제정 차수 — ‘8차(2025.11)’(FB-6) */
 export const editionLabel = (e: Pick<CommonEdition, 'round' | 'ver'>): string => `${e.round}차(${e.ver})`;
@@ -62,21 +63,34 @@ export interface StdState {
   tab: StdTab;
   q: string;
   sel: string;
+  /** 소관기관 고르기(BH-std-common-006 — '-' = 표기 없음, 빈 값 = 전체) */
+  org?: string;
+  /** 원문 칩(BH-std-common-007 — p 원문 일부 · f 원문 전체, 빈 값 = 전체) */
+  part?: '' | CommonCodePart;
 }
 
 /** 주소 → 상태. ?code=는 사전 상세 [원문 보기]의 sel 별칭(sel이 있으면 sel) */
 export function readStd(search: string): StdState {
   const p = new URLSearchParams(search);
   const t = p.get('tab');
-  return { tab: (TABS as readonly string[]).includes(t ?? '') ? (t as StdTab) : 'codes', q: p.get('q') ?? '', sel: p.get('sel') ?? p.get('code') ?? '' };
+  const part = p.get('part') ?? '';
+  return {
+    tab: (TABS as readonly string[]).includes(t ?? '') ? (t as StdTab) : 'codes',
+    q: p.get('q') ?? '',
+    sel: p.get('sel') ?? p.get('code') ?? '',
+    org: (p.get('org') ?? '').trim().slice(0, COMMON_CODE_ORG_MAX),
+    part: (COMMON_CODE_PARTS as readonly string[]).includes(part) ? (part as CommonCodePart) : '',
+  };
 }
 
-/** 상태 → 주소. 이 화면 키(tab · q · sel · code)만 다시 쓰고 다른 키는 둔다 — code는 sel로 옮겨 적는다 */
+/** 상태 → 주소. 이 화면 키(tab · q · org · part · sel · code)만 다시 쓰고 다른 키는 둔다 — code는 sel로 옮겨 적는다 */
 export function writeStd(search: string, s: StdState): string {
   const p = new URLSearchParams(search);
-  for (const k of ['tab', 'q', 'sel', 'code']) p.delete(k);
+  for (const k of ['tab', 'q', 'org', 'part', 'sel', 'code']) p.delete(k);
   if (s.tab !== 'codes') p.set('tab', s.tab);
   if (s.q.trim()) p.set('q', s.q.trim());
+  if (s.org) p.set('org', s.org);
+  if (s.part) p.set('part', s.part);
   if (s.sel) p.set('sel', s.sel);
   const out = p.toString();
   return out ? `?${out}` : '';

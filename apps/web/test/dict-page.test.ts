@@ -255,7 +255,7 @@ describe('많은 행 — 검색어가 있을 때(D-032)', () => {
     await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(loadedRows()).toBe(250));
-    expect(last(listCalls(s))).toEqual({ kind: 'code', src: 'common', limit: '200', q: '코드', page: '2' });
+    expect(last(listCalls(s))).toEqual({ kind: 'code', src: 'common', limit: '200', q: '코드', match: 'list', page: '2' });
   });
 });
 

@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
+import { COMMON_CODE_ORG_NONE, commonCodeResultLine, type CommonCodePart, type CommonCodeSummary } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { useIdentityEpoch } from '../../session/sessionIdentity';
@@ -36,6 +37,10 @@ import './std-common.css';
 
 export const STD_WHAT = '공통표준 · 행정표준코드';
 const COLS = 7;
+/** 공통표준 코드 목록 응답(T-P4-001 계약 — 생성 타입에 아직 없는 칸: 행의 목록 칸 · 머리 집계) */
+type CodeRow = DictSearchItem & { codeValueCount?: number; partial?: boolean; orgName?: string | null; linkedTermCount?: number; supplemented?: boolean };
+type CodePage = Omit<DictSearchPage, 'items'> & { items: CodeRow[]; commonCodeSummary?: CommonCodeSummary };
+const orgText = (o: string) => (o === COMMON_CODE_ORG_NONE ? '표기 없음' : o);
 const fmt = (n: number) => n.toLocaleString('en-US');
 
 export function StdCommonPage() {
@@ -51,6 +56,8 @@ export function StdCommonPage() {
   const [text, setText] = useState(init.q);
   const [q, setQ] = useState(init.q.trim());
   const [sel, setSel] = useState(init.sel);
+  const [org, setOrg] = useState(init.org ?? '');
+  const [part, setPart] = useState<'' | CommonCodePart>(init.part ?? '');
   const searchRef = useRef<HTMLInputElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const focusAfter = useRef(false);
@@ -88,15 +95,17 @@ export function StdCommonPage() {
         setText(r.q);
         setQ(r.q.trim());
         setSel(r.sel);
+        setOrg(r.org ?? '');
+        setPart(r.part ?? '');
         return;
       }
     }
-    const next = writeStd(loc.search, { tab, q, sel });
+    const next = writeStd(loc.search, { tab, q, sel, org, part });
     if (next !== loc.search) {
       wrote.current = next;
       void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
     }
-  }, [tab, q, sel, loc.pathname, loc.search, loc.hash, nav]);
+  }, [tab, q, sel, org, part, loc.pathname, loc.search, loc.hash, nav]);
   useEffect(() => {
     if (!focusAfter.current) return;
     focusAfter.current = false;
@@ -114,16 +123,19 @@ export function StdCommonPage() {
     staleTime: 60_000,
   });
   const condOf = (qq: string) => ({ q: qq, kind: 'code' as const, src: 'common' as const });
-  const search = async (qq: string, at: PageParam, limit: number, signal: AbortSignal) => {
-    const r = await api.call('dictionarySearchItems', { query: { ...searchQuery(condOf(qq), at), limit }, signal });
+  // BH-std-common-005 ~ 007: 검색어는 목록 표준 name 갈래(match=list — 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어), 소관기관 · 원문 조건은 서버가 거른다.
+  // 새 질의 칸(match=list · org · part)이 생성 타입에 아직 없어 request로 부른다(계약 dict.openapi.json — T-P4-001)
+  const search = async (qq: string, at: PageParam, limit: number, signal: AbortSignal, f: { org: string; part: string } = { org: '', part: '' }) => {
+    const query = { ...searchQuery(condOf(qq), at), ...(qq.trim() ? { match: 'list' } : {}), ...(f.org ? { org: f.org } : {}), ...(f.part ? { part: f.part } : {}), limit };
+    const r = await api.request<CodePage>('GET', '/api/v1/dictionary/search', { query, signal });
     if (!r.ok) throw new ListError(r.status, r.error);
     return r.data;
   };
-  const listKey = ['std', 'codes', q];
-  const list = useInfiniteQuery<DictSearchPage, ListError>({
+  const listKey = ['std', 'codes', q, org, part];
+  const list = useInfiniteQuery<CodePage, ListError>({
     queryKey: listKey,
     initialPageParam: FIRST_PAGE as PageParam,
-    queryFn: ({ pageParam, signal }) => search(q, pageParam as PageParam, PAGE_LIMIT, signal),
+    queryFn: ({ pageParam, signal }) => search(q, pageParam as PageParam, PAGE_LIMIT, signal, { org, part }),
     // D-032: 빈 검색은 nextCursor, 검색어가 있으면 page + 1
     getNextPageParam: (p, pages, at) => nextParam(condOf(q), p, at as PageParam, pages.reduce((n, x) => n + x.items.length, 0)),
     placeholderData: (prev) => prev,
@@ -144,7 +156,7 @@ export function StdCommonPage() {
     refetchOnWindowFocus: false,
   });
 
-  const rows = useMemo<DictSearchItem[]>(() => (list.data?.pages ?? []).flatMap((p) => p.items), [list.data]);
+  const rows = useMemo<CodeRow[]>(() => (list.data?.pages ?? []).flatMap((p) => p.items), [list.data]);
   const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
   useEffect(() => {
     const el = sentinel;
@@ -180,11 +192,24 @@ export function StdCommonPage() {
     </button>
   );
   const first = list.data?.pages[0];
-  const clear = () => {
-    setText('');
-    setQ('');
+  // 조건 칩 × · [모두 지우기](BH-std-common-008) — 지운 뒤 다음 칩(없으면 검색칸)으로 포커스
+  const clear = (k: 'all' | 'q' | 'org' | 'part' = 'all') => {
+    if (k === 'all' || k === 'q') {
+      setText('');
+      setQ('');
+    }
+    if (k === 'all' || k === 'org') setOrg('');
+    if (k === 'all' || k === 'part') setPart('');
     focusAfter.current = true;
   };
+  // 머리 집계(BH-std-common-006 ~ 008) — 조건과 상관없는 전체 기준. 서버가 아직 싣지 않으면(002 병합 전) 빈 검색 총건수로 ‘n종’만
+  const summary = first?.commonCodeSummary;
+  const codesN = summary?.codes ?? all.data;
+  const filtered = !!(q || org || part);
+  const chips: Array<['q' | 'org' | 'part', string]> = [];
+  if (q) chips.push(['q', `검색: ${q}`]);
+  if (org) chips.push(['org', `소관기관: ${orgText(org)}`]);
+  if (part) chips.push(['part', part === 'p' ? '원문 일부' : '원문 전체']);
 
   let body: ReactNode;
   if (list.isError && !list.isFetchNextPageError)
@@ -204,8 +229,8 @@ export function StdCommonPage() {
       <tr className="er none">
         <td colSpan={COLS} className="caption muted u-tc u-p-32">
           <span className="et">필터에 맞는 행정표준코드가 없습니다</span>
-          {q ? (
-            <button className="btn sm ghost" type="button" data-sclr="all" onClick={clear}>
+          {filtered ? (
+            <button className="btn sm ghost" type="button" data-sclr="all" onClick={() => clear()}>
               모두 지우기
             </button>
           ) : null}
@@ -228,12 +253,25 @@ export function StdCommonPage() {
             </td>
             <td className="mono">{c.abbr}</td>
             <td className="mono">{c.domainName ?? ''}</td>
-            <td className="num faint">
-              —{supps.some((s) => s.id === c.id) ? <> <span className="badge b-info">보완 담음</span></> : null}
+            {/* BH-std-common-004: 코드값 수(원문 일부 · 보완 담음) · 소관기관(없으면 —) · 제정차수 · 연결 용어 수 — 계약 칸이 없으면(002 병합 전) — */}
+            <td className={c.codeValueCount !== undefined ? 'num cnt-n' : 'num faint'}>
+              {c.codeValueCount !== undefined ? fmt(c.codeValueCount) : '—'}
+              {c.partial ? (
+                <>
+                  {' '}
+                  <span className="badge b-warning">원문 일부</span>
+                </>
+              ) : null}
+              {c.supplemented || supps.some((s) => s.id === c.id) ? (
+                <>
+                  {' '}
+                  <span className="badge b-info">보완 담음</span>
+                </>
+              ) : null}
             </td>
-            <td className="faint">—</td>
-            <td className="faint">—</td>
-            <td className="num faint">—</td>
+            <td>{c.orgName ? c.orgName : <span className="faint">—</span>}</td>
+            <td className="muted">{c.enactRound || '—'}</td>
+            <td className={c.linkedTermCount !== undefined ? 'num cnt-n' : 'num faint'}>{c.linkedTermCount !== undefined ? fmt(c.linkedTermCount) : '—'}</td>
           </tr>
         ))}
         {list.isFetchNextPageError ? (
@@ -316,23 +354,59 @@ export function StdCommonPage() {
                     <Icon name="search" size={14} />
                     <input ref={searchRef} className="input" id="q" type="search" placeholder="코드명 · 영문 · 연결 용어 검색" aria-label="코드명 · 영문 · 연결 용어 검색" value={text} onChange={(e) => setText(e.target.value)} />
                   </div>
+                  {/* BH-std-common-006: 소관기관 전체 · ‘{기관} · {건수}’ · 끝에 ‘(소관기관 표기 없음)’(머리 집계 orgs — 가나다 순, 표기 없음은 서버가 맨 끝에) */}
+                  <select className="input u-w-200" id="f-org" aria-label="소관기관" value={org} onChange={(e) => setOrg(e.target.value)}>
+                    <option value="">소관기관 전체</option>
+                    {(summary?.orgs ?? []).map((o) => (
+                      <option key={o.org ?? COMMON_CODE_ORG_NONE} value={o.org ?? COMMON_CODE_ORG_NONE}>
+                        {`${o.org ?? '(소관기관 표기 없음)'} · ${fmt(o.count)}`}
+                      </option>
+                    ))}
+                    {org && !(summary?.orgs ?? []).some((o) => (o.org ?? COMMON_CODE_ORG_NONE) === org) ? <option value={org}>{org === COMMON_CODE_ORG_NONE ? '(소관기관 표기 없음)' : org}</option> : null}
+                  </select>
+                  {/* BH-std-common-007: 원문 칩 — 칩에 건수 */}
+                  <span className="flex u-gap-8" id="f-part" role="group" aria-label="원문 코드값">
+                    {(
+                      [
+                        ['', '전체', null],
+                        ['p', '원문 일부', summary?.partial],
+                        ['f', '원문 전체', summary?.full],
+                      ] as const
+                    ).map(([v, l, n]) => (
+                      <button key={v} type="button" className={part === v ? 'chip on' : 'chip'} data-v={v} aria-pressed={part === v} onClick={() => setPart(v)}>
+                        {l}
+                        {v ? (
+                          <>
+                            {' '}
+                            <span className="n">{n !== undefined ? fmt(n) : ''}</span>
+                          </>
+                        ) : null}
+                      </button>
+                    ))}
+                  </span>
                 </div>
                 <div className="listhead" id="lh" ref={headRef}>
-                  {q ? (
+                  {filtered ? (
                     <>
                       <b className="u-fg">
-                        {all.data !== undefined ? `${fmt(all.data)}종 중 ` : ''}
-                        {first ? fmt(first.total) : '—'}종
+                        {first && codesN !== undefined && summary ? commonCodeResultLine(summary, first.total, true) : `${codesN !== undefined ? `${fmt(codesN)}종 중 ` : ''}${first ? fmt(first.total) : '—'}종`}
                       </b>{' '}
                       <span className="fchips">
-                        <button type="button" className="fchip" data-sclr="q" aria-label={`검색: ${q} 필터 지우기`} onClick={clear}>
-                          검색: {q}
-                          <Icon name="x" size={12} />
-                        </button>
-                        <button type="button" className="btn ghost sm" data-sclr="all" onClick={clear}>
+                        {chips.map(([k, l]) => (
+                          <button key={k} type="button" className="fchip" data-sclr={k} aria-label={`${l} 필터 지우기`} onClick={() => clear(k)}>
+                            {l}
+                            <Icon name="x" size={12} />
+                          </button>
+                        ))}
+                        <button type="button" className="btn ghost sm" data-sclr="all" onClick={() => clear()}>
                           모두 지우기
                         </button>
                       </span>
+                    </>
+                  ) : summary ? (
+                    <>
+                      <b className="u-fg">행정표준코드 {fmt(summary.codes)}종</b>
+                      {commonCodeResultLine(summary, summary.codes, false).slice(`행정표준코드 ${fmt(summary.codes)}종`.length)}
                     </>
                   ) : (
                     <b className="u-fg">행정표준코드 {first ? fmt(first.total) : '—'}종</b>
