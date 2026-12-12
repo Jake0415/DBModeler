@@ -77,6 +77,7 @@ describe('[R1-01] 바구니 쓰기는 최신 바구니 위에', () => {
   it('[TP2204-01][SC-11] 직접 등록 신규 담기 — 그리기 시점 바구니로 덮지 않는다', async () => {
     page('/dict-grid', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '제출\tSBMT\n' } });
     await waitFor(() => expect($('#b-send-t')!.textContent).toBe('정상 행 바구니에 담기 (1)'));
     silentWrite([word('x', '엑스')]);

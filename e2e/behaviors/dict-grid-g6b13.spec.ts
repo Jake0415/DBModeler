@@ -36,6 +36,12 @@ async function open(page: Page, auth: Login, url = '/dict-grid', id = 'tmod') {
   await page.waitForLoadState('networkidle');
   await expect(page.getByRole('heading', { name: '직접 등록', level: 1 })).toBeVisible();
   await expect(page.locator('#gb')).toBeAttached();
+  // 주소에 작성 방식 · 탭이 없으면 첫 탭은 도메인분류(목업 fresh() — F-1325 · F-1236) — 확인한 뒤 단어 탭에서 시작한다
+  if (!url.includes('?')) {
+    await expect(page.locator('#ktabs [role="tab"][aria-selected="true"]')).toHaveAttribute('data-k', 'class');
+    await page.locator('#ktabs [data-k="word"]').click();
+    await expect(page.locator('#ktabs [data-k="word"]')).toHaveAttribute('aria-selected', 'true');
+  }
 }
 
 // ── 표 도우미 ─────────────────────────────────────────────
@@ -277,6 +283,7 @@ test.describe('자동 저장 · 비우기', () => {
     await page.waitForLoadState('networkidle');
     await page.locator('#b-restore-clear').click();
     await expect(page.locator('#restore-banner')).toBeHidden();
+    await goTab(page, '단어'); // [비우기]는 처음 상태로 — 첫 탭 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await expect(statusOf(page, 0)).toHaveText('빈 행');
     expect(await cellValue(page, 0, '단어명')).toBe('');
     await expect(toast(page, '이전에 쓰던 행을 비웠습니다')).toBeVisible();
@@ -316,7 +323,9 @@ test.describe('종류 탭', () => {
     await expect(tabOf(page, '엔터티 용어')).toHaveAttribute('aria-selected', 'true');
     expect(await isFocused(tabOf(page, '엔터티 용어'))).toBe(true);
     const tabs = page.locator('#ktabs [role="tab"]');
-    await tabs.last().focus();
+    // ← · →는 보고 있는 탭 기준(목업 ktabs 930 · F-1236) — 끝 탭을 골라(보고) 포커스를 둔 뒤
+    await tabs.last().click();
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('ArrowRight'); // 끝에서 → 처음으로
     await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('ArrowLeft'); // 처음에서 ← 끝으로
@@ -1066,6 +1075,7 @@ test.describe('바구니 표', () => {
     await expect(page.locator('#bk-t')).toContainText('바구니가 비어 있습니다 — 표에 새로 쓴 뒤 [바구니에 반영]하면 담깁니다');
     await page.goto('/dict-grid');
     await page.waitForLoadState('networkidle');
+    await goTab(page, '단어'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await writeWord(page, 0, '격자바구', 'QGBG');
     await sendBtn(page).click();
     await page.locator('#mode').getByRole('button', { name: '바구니 열기' }).click();
