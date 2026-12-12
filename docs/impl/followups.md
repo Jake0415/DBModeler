@@ -1325,3 +1325,4 @@
 | F-1318 | TP4005-05 apps/web/src/pages/outputs/OutputsPage.tsx:127 · 286 — 준수율 5xx면 사본 조회가 안 시작돼 새 미리보기 3종이 재시도 없이 '불러오는 중'에 머묾, 버전 목록 조회 실패 시 '비교할 이전 확정본 없음' 오표시. 선행 조회 실패와 기준 없음 구분 · 재시도 | 중간 | P4 G6 | T-P4-005 리뷰 1([리뷰](reviews/T-P4-005-review.md)) |
 | F-1319 | TP4005-06 apps/web/src/pages/outputs/previewRows.ts:42 — 모델 검토 미리보기는 BH-outputs-014의 세 검사만 하는데 '확인할 항목 없음'으로 단정(파일에는 정의 누락 · FK 문제 나올 수 있음). 미리보기 검사 범위를 밝힌다 | 중간 | P4 G6 | T-P4-005 리뷰 1([리뷰](reviews/T-P4-005-review.md)) |
 | F-1320 | TP4008-R3a e2e/fixtures/import-worker.ts — 종료 대기 기본 15초에 taskkill 실행 시간 불포함, 비 Windows는 7.5초 뒤 SIGKILL 후 다시 최대 15초. 종료 요청부터 exit 확인까지 한 제한 시간 | 중간 | P4 G6 | T-P4-008 재리뷰 3([리뷰](reviews/T-P4-008-review.md)) |
+| F-1321 | TP4005-R2 apps/web/src/pages/outputs/OutputsPage.tsx:791 — 변경 이력 미리보기가 렌더마다 전체 속성 동기 비교(3만 속성 1회 300 ~ 470ms, D-108). 모델 · 범위 · 기준 같으면 결과 재사용 | 중간 | P4 G6 | T-P4-005 재리뷰 1([리뷰](reviews/T-P4-005-review.md)) |
