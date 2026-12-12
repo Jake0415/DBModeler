@@ -62,3 +62,19 @@
 ```
 
 - R1(이번 수정이 만든 회귀, 높음) → 수정 2. R2(중간) → F-1305.
+
+## 재리뷰 2(gpt-6.2-sol · medium) — 3fc7b80f
+
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  TP4001-R1 — 고침. 커밋 3fc7b80f는 예전 기록의 filters.ids를 scope=filter이고 저장된 파일명이 _반영본.xlsx로 끝날 때
+  만 적용합니다. 서버는 반영본에 이 접미사를 붙이고 일반 편집용 기준본에는 _기준.xlsx를 붙이므로 두 경로가 구분됩니다.
+  검색어 적용과 새 기록의 applied 우선 처리도 유지됩니다. 범위 판정 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-108/
+  packages/domain/src/dict-batch.ts:432) · 서버 파일명 생성 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-108/apps/
+  api/src/dict-batch/dict-batch-files.ts:275)
+  기본 Vitest 워커가 EPERM으로 시작하지 못해 스레드 풀로 재실행했고, 일반 기준본과 반영본의 회귀 사례를 포함한 p4-
+  001.test.ts 10개가 모두 통과했습니다. 재리뷰 범위에서 새 지적은 없습니다. 회귀 시험 (/C:/Users/ysh/orca/workspaces/
+  DBModeler/t-p3-108/packages/domain/test/p4-001.test.ts:76)
+```
+
+- 통과 → 병합.
