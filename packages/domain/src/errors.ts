@@ -4,6 +4,7 @@
  * 근거(basis)는 코드마다 문서 · 줄로 남긴다. 추측으로 늘리지 않는다 — 새 코드는 근거와 함께 계약 담당이 더한다.
  */
 import { formatMessage, type MessageKey, type MessageParams } from './messages.js';
+import { SYSTEM_CODE_RE } from './catalog.js';
 
 /** 영역 — 인증 · 세션 · 권한 · 입력 검증 · 찾을 수 없음 · 충돌 · 잠금(고정 중) · 서버 */
 export const ERROR_AREAS = ['auth', 'session', 'permission', 'validation', 'not_found', 'conflict', 'lock', 'server'] as const;
@@ -116,4 +117,15 @@ export function apiError(code: ErrorCode, params?: MessageParams, extra: { field
   if (extra.field !== undefined) out.field = extra.field;
   if (extra.detail !== undefined) out.detail = extra.detail;
   return out;
+}
+
+/**
+ * 범위 거부(403 FORBIDDEN_SCOPE)의 detail(F-1260 · D-123 ⑤) — 존재 숨김을 지키는 모양.
+ * 요청 경로 · 질의에 사용자가 넣은 시스템 코드를 그대로 되돌릴 때만 { systemCode }를 싣는다(꼴이 맞지 않으면 싣지 않음).
+ * 입력 하나로만 정해지므로 조회 범위 밖 시스템과 없는 시스템의 응답이 같다 — 이름 · 존재 여부 · 담당자 같은 새 정보는 싣지 않는다.
+ * 업무 영역(areaId)으로 거부할 때는 시스템 코드를 싣지 않는다(영역 → 시스템 연결이 새 정보). 되돌리기: 이 칸을 빼면 이전 응답(코드 없음).
+ */
+export interface ScopeDeniedDetail { systemCode: string }
+export function scopeDeniedDetail(input: unknown): ScopeDeniedDetail | undefined {
+  return typeof input === 'string' && SYSTEM_CODE_RE.test(input) ? { systemCode: input } : undefined;
 }

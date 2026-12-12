@@ -1893,7 +1893,7 @@
         ],
         "operationId": "dictBatchesSubmit",
         "summary": "엑셀 일괄 신청 — 결재 문서(엑셀 일괄 종류)를 만든다",
-        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, file, 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
+        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, no(묶음 번호 — 파일 이름이 아님, F-1294), 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
         "x-perm": "dict.request",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -3459,6 +3459,144 @@
           }
         }
       }
+    },
+    "/api/v1/dict-baselines/latest": {
+      "get": {
+        "operationId": "dictBaselinesGetLatest",
+        "summary": "올리기 전 기준본 — 내가 내려받은 편집용 파일 기록 중 가장 최근 하나(T-P4-001 · F-1272, BH-excel-import-003)",
+        "description": "권한: dict.view. 엑셀 가져오기 1 ~ 2단계(묶음을 만들기 전)의 기준본 배너. intake.dict_baselines에서 내가 내려받은 기록(by = 호출자 — 다른 사람의 기준본은 보지 않는다) 중 kind가 같은 가장 최근(at 내림차순 · id 내림차순) 하나. 기록이 없으면 204(본문 없음 — 화면은 ‘편집용 파일을 먼저 내려받으세요’ 안내). 묶음을 만든 뒤에는 DictBatch.baseline(이 묶음이 고정한 기준본)을 본다. 빈 양식(scope blank)은 기록이 없어 여기 나오지 않는다. 읽기만 — 감사 기록 없음.",
+        "x-perm": "dict.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "VALIDATION_FORMAT",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DictBatchKind"
+            },
+            "description": "가져올 종류(1단계 종류 카드) — 없거나 모르는 값은 400 VALIDATION_FORMAT field kind"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "가장 최근 기준본",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictBaseline"
+                },
+                "example": {
+                  "id": "BL-20261116-0905",
+                  "kind": "term",
+                  "at": "2026-11-16T00:05:00Z",
+                  "by": "kim",
+                  "byName": "김데이터",
+                  "itemsN": 13,
+                  "scopeLabel": "용어 · 검색 결과(요구사항)",
+                  "narrowed": true
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "내가 내려받은 이 종류의 기준본이 없음"
+          },
+          "400": {
+            "description": "입력 오류 — VALIDATION_FORMAT(kind 없음 · 모르는 값)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "기준본을 불러오지 않았습니다. 종류는 word · domain · term · code 중 하나입니다. 종류를 고른 뒤 다시 시도하세요",
+                      "field": "kind"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 — FORBIDDEN(사전 보기 dict.view 없음)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "…만 …할 수 있습니다"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4059,6 +4197,22 @@
               }
             },
             "description": "선택 칸(T-P3-045 · BH-uploads-027) — 보류 행 다시 검증(dictBatchesRevalidate holds = true)의 202에만 싣는다. ready = 지금 신청할 수 있는 보류 행 수, waiting = 아직 앞선 신청을 기다리는 행 수"
+          },
+          "baseline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictBaseline"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 묶음이 고정한 기준본(baselineId의 기록 — 배너 ‘기준본 {id} — 이 묶음이 고정한 편집용 파일 기준입니다({scopeLabel})’). 초기 적재 · 기준본 없음은 null. 선택 칸(T-P4-001 · F-1271)"
+          },
+          "outOfScope": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "기준본 범위 밖 행 수(applyScope — BH-excel-import-052 · 목업 excel-import 498줄): 좁힌 기준본(baseline.narrowed)에서 항목 ID가 기준본 항목(dict_baseline_items)에 없는 파일 행(@neodb/domain isOutsideBaseline — 항목 ID 없는 새 행은 늘 범위 안). 이 행들은 비교 · 신청에서 뺀다 — 행 목록(dictBatchesListRows) · 집계(counts) · 신청(plan · submit)에 없고, 보정본 파일(files/fixed)에만 상태 ‘기준본 범위 밖 — 비교·신청 안 함’으로 남는다. ‘파일에서 빠짐’(missing) 판정은 기준본 항목 안에서만. 화면 안내 ‘기준본 {id} 범위({scopeLabel}) 밖 n행은 비교·신청에서 뺐습니다’(@neodb/domain dictBaselineOutNote) — 0이면 안내 없음. 선택 칸(T-P4-001 · F-1271)"
           }
         }
       },
@@ -4883,6 +5037,55 @@
           "filters": {
             "type": "object",
             "additionalProperties": true
+          }
+        }
+      },
+      "DictBaseline": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "at",
+          "by",
+          "byName",
+          "itemsN",
+          "scopeLabel",
+          "narrowed"
+        ],
+        "description": "기준본 한 건(편집용 내려받기 기록 intake.dict_baselines — @neodb/domain DictBaseline). 2단계 기준본 배너 ‘기준본 {id} — {at} {byName}이 내려받은 편집용 파일 기준입니다({scopeLabel} · {itemsN}건)’(BH-excel-import-003)",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^BL-\\d{8}-\\d{4}(-[0-9a-z]{1,8})?$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictBatchKind"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "내려받은 시각"
+          },
+          "by": {
+            "type": "string",
+            "description": "내려받은 사람 id"
+          },
+          "byName": {
+            "type": "string"
+          },
+          "itemsN": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "내려받은 항목 수"
+          },
+          "scopeLabel": {
+            "type": "string",
+            "description": "범위 이름(@neodb/domain dictBaselineScopeLabel — ‘용어 · 검색 결과(요구사항)’ · ‘용어 · 필터(조건 n개)’ · ‘용어 · 기관 사전 전체’)"
+          },
+          "narrowed": {
+            "type": "boolean",
+            "description": "검색어 · 필터로 좁혀 내려받음(@neodb/domain dictBaselineNarrowed) — true면 이 기준본으로 올린 묶음의 범위 밖 행을 비교 · 신청에서 뺀다(DictBatch.outOfScope)"
           }
         }
       }

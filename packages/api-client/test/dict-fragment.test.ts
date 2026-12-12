@@ -93,11 +93,11 @@ describe('사전 계약 조각 — 내용', () => {
   it('[ST-R01 · D-085] 검색 매개변수 = q · kind · src · match · 필터 팝오버 조건(T-P3-007 · F-305) · page · limit · cursor — 사용자 · 프로젝트 사전을 고르는 값이 없다', () => {
     const s = ops.find((o) => o.operationId === 'dictionarySearchItems')!;
     const names = s.parameters!.map((p) => p.name ?? p.$ref!.split('/').pop()!.toLowerCase());
-    expect(names).toEqual(['q', 'kind', 'src', 'match', 'st', 'dg', 'fscope', 'fcha', 'since', 'flen', 'fdom', 'disc', 'sort', 'page', 'limit', 'cursor']);
+    expect(names).toEqual(['q', 'kind', 'src', 'match', 'st', 'dg', 'fscope', 'fcha', 'since', 'flen', 'fdom', 'disc', 'sort', 'org', 'part', 'page', 'limit', 'cursor']); // org · part = 공통 코드 목록(T-P4-001)
     for (const n of names) expect(n, n).not.toMatch(/user|project|owner/);
     const match = s.parameters!.find((p) => p.name === 'match')!;
-    expect(match).toMatchObject({ in: 'query', required: false, schema: { type: 'string', enum: ['auto', 'contains', 'name'], default: 'auto' } });
-    expect(Object.keys(doc.components.schemas.DictSearchPage!.properties!)).toEqual(['items', 'total', 'totalCapped', 'nextCursor', 'mode']);
+    expect(match).toMatchObject({ in: 'query', required: false, schema: { type: 'string', enum: ['auto', 'contains', 'name', 'list'], default: 'auto' } });
+    expect(Object.keys(doc.components.schemas.DictSearchPage!.properties!)).toEqual(['items', 'total', 'totalCapped', 'nextCursor', 'mode', 'commonCodeSummary']);
   });
 
   it('[ST-R06] 상세 종류에 엔터티 용어(entity-term)가 따로 있고 · 상세의 속성 용어 칸(term)은 엔터티 용어에 null', () => {

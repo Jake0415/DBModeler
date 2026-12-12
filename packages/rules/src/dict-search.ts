@@ -11,7 +11,7 @@ type DictKind = DictKindRule;
 type DictSearchKind = 'all' | DictKind;
 type DictSearchSrc = 'all' | (typeof DICT_SRC)[number];
 /** 검색 match(@neodb/domain DICT_SEARCH_MATCH 사본, D-085) — auto = 길이로 앞부분 · 부분, contains = 이름 · 약어 포함 일치, name = 이름 포함 일치(TPG6F24-02) */
-const DICT_SEARCH_MATCH = ['auto', 'contains', 'name'] as const;
+const DICT_SEARCH_MATCH = ['auto', 'contains', 'name', 'list'] as const;
 export type DictSearchMatchRule = (typeof DICT_SEARCH_MATCH)[number];
 export const SEARCH_RULE_NUMBERS = {
   countCap: 1000,
@@ -167,7 +167,8 @@ const modeOf = (s: string): 'prefix' | 'contains' => (lenOf(s) <= SEARCH_PREFIX_
  * match=name(TPG6F24-02, 목업 1659 속성 이름 자동완성 · 1660 비슷한 용어): 이름 포함 일치만.
  */
 export function planSearch(q: string, opts: { match?: DictSearchMatchRule } = {}): SearchPlan {
-  if (q === '') return { mode: 'all', countCap: null };
+  // match=list(공통 행정표준코드 목록 — T-P4-001 · F-1262): SQL 갈래 없이 목록 전체를 읽고 칸별 일치(listMatchName)로 거른다(총건수 상한 없음)
+  if (q === '' || opts.match === 'list') return { mode: 'all', countCap: null };
   const split = q.split(' ').filter(Boolean);
   const words = split.length > SEARCH_WORDS_MAX ? [...split.slice(0, SEARCH_WORDS_MAX - 1), split.slice(SEARCH_WORDS_MAX - 1).join('')] : split;
   const joined = words.join('');
@@ -281,8 +282,74 @@ export function parseSearchFilters(p: { kind?: string; src?: string; match?: str
   if (src !== 'all' && !(DICT_SRC as readonly string[]).includes(src)) return fail('VALIDATION_FORMAT', 'src', '출처는 all · common · org 중 하나입니다');
   // 생략만 기본값 auto — 빈 값(match=)은 400(F-766)
   const match = p.match === undefined ? 'auto' : p.match;
-  if (!(DICT_SEARCH_MATCH as readonly string[]).includes(match)) return fail('VALIDATION_FORMAT', 'match', '일치 방식은 auto · contains · name 중 하나입니다');
+  if (!(DICT_SEARCH_MATCH as readonly string[]).includes(match)) return fail('VALIDATION_FORMAT', 'match', '일치 방식은 auto · contains · name · list 중 하나입니다');
+  if (match === 'list' && !isCommonCodeList(kind, src)) return fail('VALIDATION_FORMAT', 'match', '일치 방식 list는 공통 행정표준코드 목록(kind=code · src=common)에서만 씁니다');
   return { ok: true, kind: kind as DictSearchKind, src: src as DictSearchSrc, match: match as DictSearchMatchRule };
+}
+
+/* ---------- 공통표준 코드 목록(std-common.html 행정표준코드 탭 — T-P4-001 · F-1262, BH-std-common-004 ~ 008) ---------- */
+
+/** @neodb/domain COMMON_CODE_ORG_NONE · COMMON_CODE_ORG_MAX · COMMON_CODE_PARTS 사본(파일 머리 주석과 같은 이유) — p4-001 시험이 같은지 본다 */
+export const COMMON_CODE_RULE = { orgNone: '-', orgMax: 100, parts: ['p', 'f'] as const } as const;
+export type CommonCodePartRule = (typeof COMMON_CODE_RULE.parts)[number];
+const isCommonCodeList = (kind: string | undefined, src: string | undefined): boolean => kind === 'code' && src === 'common';
+
+/**
+ * 공통 코드 목록 질의 — org = 소관기관(‘-’ = 표기 없음, 100자까지) · part = 원문 칩(p 일부 · f 전체). 빈 값은 생략과 같다.
+ * 두 칸은 kind=code · src=common 검색에만 — 다른 조합에 값을 주면 VALIDATION_FORMAT(그 칸).
+ */
+export function parseCommonCodeFilters(p: { kind?: string; src?: string; org?: string; part?: string }): { ok: true; org: string | null; part: CommonCodePartRule | null } | RuleFail {
+  const F = (field: string, reason: string) => fail('VALIDATION_FORMAT', field, reason);
+  const org = p.org ? p.org.normalize('NFC').trim() : '';
+  const part = p.part || '';
+  const list = isCommonCodeList(p.kind, p.src);
+  if (org && !list) return F('org', '소관기관 조건은 공통 행정표준코드 목록(kind=code · src=common)에서만 씁니다');
+  if (part && !list) return F('part', '원문 조건은 공통 행정표준코드 목록(kind=code · src=common)에서만 씁니다');
+  if ([...org].length > COMMON_CODE_RULE.orgMax) return F('org', `소관기관은 ${COMMON_CODE_RULE.orgMax}자까지입니다`);
+  if (part && !(COMMON_CODE_RULE.parts as readonly string[]).includes(part)) return F('part', '원문 조건은 p(원문 일부) · f(원문 전체) 중 하나입니다');
+  return { ok: true, org: org || null, part: (part || null) as CommonCodePartRule | null };
+}
+
+/** 전각 공백(U+3000) */
+const IDEO_SPACE = String.fromCharCode(0x3000);
+/** 목업 listMatch normQ — NFC · 전각 영숫자 · 기호 → 반각 · 전각 공백 → 공백 · 소문자 · 앞뒤 공백 제거(NFKC는 초성 자모가 바뀌어 쓰지 않는다) */
+const normList = (s: string | null | undefined): string =>
+  String(s ?? '').normalize('NFC').replace(/[！-～]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replaceAll(IDEO_SPACE, ' ').toLowerCase().trim();
+const JAMO_ONLY = /^[ㄱ-ㅎ]+$/u;
+
+/**
+ * 목록 표준 L-2 ‘name’ 갈래(목업 app.js listMatch(q, fields, 'name')) — 단어(공백으로 나눔)마다 한 칸 안에서 일치, 모든 단어 AND,
+ * 여러 단어면 붙여 쓴 검색어가 한 칸에 맞아도 일치. 단어 비교: 초성만이면 칸의 초성에 포함 · 한 단어 2글자 이하면 앞 두 칸(이름 · 약어)의 앞부분 ·
+ * 그 밖은 칸(또는 칸의 공백을 지운 값)에 포함. 공통 코드 목록 칸 = 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어(BH-std-common-005).
+ */
+export function listMatchName(q: string, fields: ReadonlyArray<string | null | undefined>): boolean {
+  const words = normList(q).split(/\s+/u).filter(Boolean);
+  if (!words.length) return true;
+  const fs = fields.map(normList), fsNs = fs.map((f) => f.replace(/\s+/gu, ''));
+  const one = (w: string): boolean => {
+    if (JAMO_ONLY.test(w)) return fs.some((f) => chosungOf(f).includes(w));
+    if (words.length === 1 && [...w].length <= 2) return fs.slice(0, 2).some((f) => f.startsWith(w));
+    return fs.some((f, i) => f.includes(w) || fsNs[i]!.includes(w));
+  };
+  if (words.length > 1 && one(words.join(''))) return true;
+  return words.every(one);
+}
+
+/** 목록 머리 집계(@neodb/domain CommonCodeSummary 모양) — 공통 행정표준코드 전체로 센다. 소관기관 빈 값 · null = 표기 없음(org null, 맨 끝) */
+export function commonCodeSummary(codes: ReadonlyArray<{ orgName: string | null; partial: boolean; linkedTermCount: number }>): {
+  codes: number; partial: number; full: number; linkedTerms: number; orgs: Array<{ org: string | null; count: number }>;
+} {
+  const by = new Map<string | null, number>();
+  let partial = 0, linkedTerms = 0;
+  for (const c of codes) {
+    const org = c.orgName && c.orgName.trim() ? c.orgName.trim() : null;
+    by.set(org, (by.get(org) ?? 0) + 1);
+    if (c.partial) partial++;
+    linkedTerms += c.linkedTermCount;
+  }
+  const orgs = [...by.entries()].map(([org, count]) => ({ org, count }))
+    .sort((a, b) => (a.org === null ? 1 : b.org === null ? -1 : a.org.localeCompare(b.org, 'ko')));
+  return { codes: codes.length, partial, full: codes.length - partial, linkedTerms, orgs };
 }
 
 /* ---------- 필터 팝오버 조건(T-P3-007 · F-305 · F-819) — 목업 dictionary.html f-pop · condState 키 그대로 ---------- */

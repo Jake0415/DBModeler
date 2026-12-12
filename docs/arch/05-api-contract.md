@@ -270,7 +270,7 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | operation | 권한 | 하는 일 |
 |---|---|---|
 | `termAnalysisRun` POST `/areas/{areaId}/versions/{ver}/term-analysis` | model.view | 분해 · 점수 · 제안(저장하지 않음). 조각을 고치면 `chosen` · `options.newWords`로 다시 부른다 |
-| `termDraftGet` · `Save` · `Delete` `/areas/{areaId}/term-draft` | model.view | 저장한 분석 — 자기 것만. 볼 수 없게 된 영역의 것은 읽을 때 지우고 403 |
+| `termDraftGet` · `Save` · `Delete` `/areas/{areaId}/term-draft` | model.view | 저장한 분석 — 자기 것만. 볼 수 없게 된 영역의 것은 읽을 때 지우고 403. **GET은 저장한 분석이 없으면 204(본문 없음)** — 404가 아니다(T-P3-054 · F-1240) |
 | `commonBatchesUpload` · `List` · `Get` · `ListRows` · `Discard` · `ExportConflicts` `/common-batches…` | dict.view | 원본 올리기(worker가 읽고 비교) · 적재 이력 · 비교 행 · 취소 · 충돌 CSV. 신청 전 묶음은 올린 사람만 |
 | `commonBatchesPick` · `SetSupplement` · `Submit` | dict.common | 고르기 · 코드값 보완 · 공통표준 신청 |
 | `commonEditionsListItems` · `Compare` `/common-editions…` | dict.view | 차수별 보기 · 차수 사이 비교(dict.edition_items) |
@@ -286,6 +286,24 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **판 보관**: `dict.edition_items`에 앱은 넣지 못한다(읽기만). 함수 `dict.archive_edition`(소유 계정 권한)만 넣고 같은 트랜잭션에서 `common_editions.archived_n`(넣은 수)을 적는다 — 수가 맞지 않으면 55000, 지난 판도 55000. 앱은 `archived_n` · `ver`를 UPDATE할 수 없다(42501). 업그레이드(0034)는 지금 공통 사전을 지금 판으로, 새 설치는 시드가 넣는다. 지금 판 = `common_editions.round`가 가장 큰 것.
 - **복합어 경고(MD-07)**: `checkItem`의 단어 추가에 `word.compound`(경고 · 막지 않음). 모든 나누기를 보고(앞에서 가장 긴 단어만이 아니라) 1음절 조각은 빼되 뒤의 ‘명’ · ‘자’는 본다.
 - **결재 종류에 분류**: `ApprovalItem.kind` · `DictChange.kind` · `ApprovalCreate.items`에 class를 더한다 — `x-adds-to`(ApprovalItemKind · ApprovalCreateClassItem). 조각을 바로 고치면 앱 문서 대조 시험이 깨지므로 602가 앱 문서와 함께 옮긴다.
+
+### 4-11. P3에서 넘어온 계약 묶음 — 이미 있는 조각에 더함(T-P4-001)
+
+새 operation은 `dictBaselinesGetLatest` 하나다. 나머지는 모두 **선택 칸 · 질의 칸 · 설명**이라 옛 응답 · 요청이 그대로 스키마를 지킨다. 권한 id · 허용 목록(`open-operations.json`) · PERMS · 오류 코드 변경 없음. 마이그레이션 없음 — 필요한 저장 칸이 이미 있다(`dict.codes.org_name · partial` · `intake.dict_baselines(+items)` · `appr.documents.check_ver`(0022) · `outputs.exports.options`).
+
+| 조각 | 바뀐 것 | 행 · followups |
+|---|---|---|
+| `dict` | `dictionarySearchItems` 질의 `org`(‘-’ = 소관기관 표기 없음) · `part`(p · f) · `match=list` — 셋 다 `kind=code · src=common`에서만(다른 조합 400 VALIDATION_FORMAT, rules `parseSearchFilters` · `parseCommonCodeFilters`). 항목 선택 칸 `codeValueCount` · `partial` · `orgName` · `linkedTermCount` · `supplemented`(‘신청 중’은 기존 `pending`). 쪽 선택 칸 `commonCodeSummary`(머리 집계 — 조건과 상관없이 전체 기준, rules `commonCodeSummary`) | BH-std-common-004 ~ 008 · F-1262 |
+| `outputs` | `ExportCreate.template`(org 기관 양식 기본 · basic) · `cover`(기본 true) → `Export.options`에 남음 | BH-outputs-019 · F-1266 |
+| `dict-batch` | **`dictBaselinesGetLatest` GET `/dict-baselines/latest?kind=`**(dict.view — 내가 내려받은 그 종류의 가장 최근 기준본, 없으면 204) · `DictBaseline` · `DictBatch.baseline` · `DictBatch.outOfScope` | BH-excel-import-003 · 052 · F-1271 · F-1272 |
+| `approvals` | `rulesVerAtSubmit` — 사전 문서 = `appr.documents.check_ver`, 기록 없는 옛 문서는 null(설명만) | BH-approvals-081 · F-842 · F-938 |
+| `catalog` · `model-imports` · `dict-check-context` | `ScopeDeniedDetail` + 시스템 코드를 받는 8개 operation의 403 FORBIDDEN_SCOPE 예에 `detail.systemCode` | BH-error-021 · 022 · F-1260 · D-123 ⑤ |
+
+- **범위 거부의 시스템 코드(D-123 ⑤ — 보안)**: 조회 범위 밖 시스템과 없는 시스템은 **같은 403 FORBIDDEN_SCOPE 모양**이다(판정 순서는 rules `lookupDenyCode` 그대로 — 범위 밖이면 존재를 보기 전에 403). `detail.systemCode`는 **요청 경로 · 질의에 사용자가 넣은 값을 그대로 되돌릴 때만** 싣는다(domain `scopeDeniedDetail(입력)` — 입력 하나로만 정해짐, `SYSTEM_CODE_RE`에 맞지 않으면 싣지 않음). 이름 · 존재 여부 · 담당자는 싣지 않는다. 업무 영역(areaId)으로 거부할 때는 싣지 않는다(영역 → 시스템 연결이 새 정보). 되돌리기: 칸을 빼면 이전 응답.
+- **기준본 범위 밖 행(applyScope)**: 좁힌 기준본(domain `dictBaselineNarrowed` — 검색어 · 필터로 내려받음)에서 파일 행의 항목 ID가 기준본 항목에 없으면 범위 밖(domain `isOutsideBaseline`, 새 행은 늘 범위 안). 범위 밖 행은 행 목록 · 집계 · 계획 · 신청에 없고 보정본 파일에만 ‘기준본 범위 밖 — 비교·신청 안 함’으로 남는다. 저장 칸을 새로 두지 않는다 — 묶음의 `baseline_id`와 `dict_baseline_items`로 읽을 때 가린다.
+- **`match=list`**: 서버 계획은 목록 전체(rules `planSearch` → mode all)이고 칸별 일치는 rules `listMatchName`(목업 listMatch ‘name’ 갈래 — 칸 = 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어)으로 거른다. 총건수 상한 없음.
+- **판정 문맥 읽기 공용화(F-999)**: 읽기 = `@neodb/db` `loadJudgeActors` · `loadJudgeOrgRows` · `loadJudgeBaseRows`, 조립 = `@neodb/rules` `rulesCtxFrom` · `checkBaseFrom`. apps/api(approvals.sql `loadUsers` · `loadRulesCtx`, dict-check.ctx `loadCheckBase`)와 apps/worker(dict-batch-ctx `loadRulesCtx` · `loadBase`)는 BE 작업에서 이 함수로 바꾼다(‘오늘’은 부르는 쪽이 준다 — worker는 지금 UTC 날짜라 api의 기관 날짜와 어긋난다).
+- **BE · FE가 이어받을 것**: 조각을 앱 문서(`apps/api/openapi`)로 옮기고 구현 → `npm run api:generate`. 002(BE) = 검색 칸 · 집계 · 기준본 operation · applyScope · 사전 문서 `rulesVerAtSubmit` 응답 · `detail.systemCode` · 판정 문맥 함수 바꾸기 · exports options. 003(FE) = 공통표준 코드 목록 · 엑셀 가져오기 배너 · 범위 밖 안내. 005(FE) = 산출물 양식 · 표지. 006(FE) = 결재함 검수 기준 vA(사전 문서).
 
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
@@ -319,3 +337,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-601: 용어 자동분석 · 공통표준 새 판 · 복합어 경고 조각(§4-10). 허용 목록 · PERMS 변경 없음.
 - 2026-12-11 T-P3-601 수정 1: 판 보관은 함수로만 · 충족 · 코드값 비교 · 모델 사용 수는 응답 때 · 저장한 분석의 칸(maxStep · requests · filter · listAll · current) · name_only의 was(§4-10).
 - 2026-12-11 T-P3-901: 표준코드 · 컬럼 코드 그룹 · 왕복 확인 조각(§4-9). 허용 목록 · PERMS 변경 없음.
+- 2026-12-13 T-P4-001: P3에서 넘어온 계약 묶음(§4-11 — 공통 코드 목록 칸 · 산출물 양식 · 표지 · 기준본 조회 · applyScope · 사전 문서 rulesVerAtSubmit · 범위 거부의 시스템 코드 · 판정 문맥 공용화) · GET term-draft 204(§4-10, F-1240). 새 operation 1개, 허용 목록 · PERMS · 마이그레이션 변경 없음.

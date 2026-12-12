@@ -273,7 +273,7 @@ describe('종류 · 출처 필터', () => {
     expect(parseSearchFilters({ src: 'user' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'src' });
   });
   it('[D-085] 일치 방식 match = auto(기본) | contains — 모르는 값은 VALIDATION_FORMAT field match', () => {
-    expect(DICT_SEARCH_MATCH).toEqual(['auto', 'contains', 'name']);
+    expect(DICT_SEARCH_MATCH).toEqual(['auto', 'contains', 'name', 'list']); // list = 공통 코드 목록(T-P4-001 · F-1262)
     expect(parseSearchFilters({ match: 'contains' })).toEqual({ ok: true, kind: 'all', src: 'all', match: 'contains' });
     // 빈 값은 생략과 다르다 — 400(F-766 · T-P3-007, 생략만 기본값 auto)
     expect(parseSearchFilters({ match: '' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'match' });

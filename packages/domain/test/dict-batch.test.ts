@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DICT_BATCH_FILE_EXTS, DICT_BATCH_HEADER_SPECS, DICT_BATCH_HELD_STATES, DICT_BATCH_KINDS, DICT_BATCH_LIMITS, DICT_BATCH_MODES, DICT_BATCH_ROWS_LIMIT,
   DICT_BATCH_RULES, DICT_BATCH_STATUSES, DICT_ROW_STATES, DICT_ROW_STATE_META, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_POLL_MS, ERRORS, IMPORT_ISSUE_CODES, IMPORT_NOREL,
-  MESSAGES, MODEL_DEF_LIMITS, apprDocKey, baselineId, dictBatchDocTitle, dictBatchGuideRows, dictBatchHoldLeft, dictBatchNo, dictBatchProgress, dictBatchStale,
+  DICT_BATCH_NO_RE, MESSAGES, MODEL_DEF_LIMITS, apprDocKey, baselineId, dictBatchDocTitle, dictBatchGuideRows, dictBatchHoldLeft, dictBatchNo, dictBatchProgress, dictBatchStale,
   dictBatchState, dictBatchStateLabel, dictBatchTokenBody, dictBatchUploadFingerprintBody, dictRowSigBody, dictUploadLimitMessage, decodeRowsCursor, encodeRowsCursor,
   importIssueParams, isDictBatchRule, isOverRowLimit, emptyDictBatchCounts,
 } from '../src/index.js';
@@ -194,9 +194,12 @@ describe('엑셀 일괄 결재 문서 종류', () => {
     expect(apprDocKey({ type: 'dict', batch: 'UP-2026-0007', part: 0 })).toBe('dict:batch:UP-2026-0007:0');
     expect(apprDocKey({ type: 'dict', basket: 'b1' })).toBe('dict:b1');
   });
-  it('[MD-08] 문서 제목 — 목업 seed REQ-2026-0016 모양', () => {
-    expect(dictBatchDocTitle('term', 120, '요구사항_용어_1차.xlsx')).toBe('엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)');
-    expect(dictBatchDocTitle('code', 3, 'a.csv')).toBe('엑셀 일괄 — 코드값 3건 (a.csv)');
+  it('[MD-08] 문서 제목 — 파일 이름이 아니라 묶음 번호(목업 excel-import 1026 · T-P4-010 정정 · F-1294)', () => {
+    expect(dictBatchDocTitle('term', 120, 'UP-2026-0012')).toBe('엑셀 일괄 — 용어 120건 (UP-2026-0012)');
+    expect(dictBatchDocTitle('code', 5, 'UP-2026-0013', 2)).toBe('엑셀 일괄 — 코드값 5건(항목 2) (UP-2026-0013)');
+    // 원본 열람 권한 없는 결재자에게 파일명(개인정보가 들 수 있음)을 드러내지 않게 — 괄호 안은 묶음 번호 꼴
+    expect(dictBatchDocTitle('word', 2, dictBatchNo(2026, 7))).toMatch(/\(UP-2026-0007\)$/);
+    expect(dictBatchDocTitle('word', 2, dictBatchNo(2026, 7)).match(/\(([^)]+)\)$/)![1]).toMatch(DICT_BATCH_NO_RE);
   });
   it('[TP3101-04] 코드값은 한 문서 안에서 코드 그룹 하나 = 결재 항목 하나 — 행 수와 항목 수가 다르면 제목에 (항목 m)(목업 1025)', () => {
     expect(dictBatchDocTitle('code', 5, 'a.csv', 2)).toBe('엑셀 일괄 — 코드값 5건(항목 2) (a.csv)');
