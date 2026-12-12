@@ -75,8 +75,8 @@ async function withWorkDoc<T>(area: Area, signal: AbortSignal, take: (doc: Param
   }
 }
 
-/** 서버 판정 — 실패하면 없음 */
-async function judgedOf(api: ApiClient, a: Area, signal: AbortSignal): Promise<Map<string, Judged> | null> {
+/** 서버 판정 — 실패하면 없음(모델 트리와 산출물 작업본 미리보기가 같은 판정을 쓴다 — TP4005-R1) */
+export async function judgedOf(api: ApiClient, a: Area, signal: AbortSignal): Promise<Map<string, Judged> | null> {
   const out = new Map<string, Judged>();
   let cursor: string | undefined;
   for (let i = 0; i < 20; i++) {

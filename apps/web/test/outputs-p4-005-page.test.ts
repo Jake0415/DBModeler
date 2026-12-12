@@ -8,9 +8,15 @@ import { renderApp } from './render';
 import { CONF, ENDED, MODEL_OK, fakeOutputs, hash64, installFetch, sentOf, type FakeOutputs } from './outputsServer';
 import { meOf } from './fixtures';
 import { readWorkModel } from '../src/pages/outputs/workModel';
+import { changeLogOf } from '../src/pages/outputs/previewRows';
 
 // 작업본은 공동 편집 문서에만 있다 — 화면 시험은 작업본 읽기(workModel)를 가짜로 바꾼다(TP4005-01)
 vi.mock('../src/pages/outputs/workModel', () => ({ readWorkModel: vi.fn() }));
+// 변경 이력 계산 횟수를 센다(TP4005-R2) — 계산은 원래 함수 그대로
+vi.mock('../src/pages/outputs/previewRows', async (orig) => {
+  const m = await orig<typeof import('../src/pages/outputs/previewRows')>();
+  return { ...m, changeLogOf: vi.fn(m.changeLogOf) };
+});
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const EXPORTS = '/api/v1/areas/a1/exports';
@@ -242,6 +248,16 @@ describe('[BH-outputs-014] 변경 이력 — 파일과 같은 범위 · 변경 �
       ['변경', '부서.부서명칭', '논리명 부서명 → 부서명칭'],
       ['변경', '부서 → 사원 (소속)', '관계명 — → 소속 · 부모 행 삭제 시 막기 → CASCADE'],
     ]);
+  });
+
+  it('[BH-outputs-014] TP4005-R2: 모델 · 범위 · 비교 기준이 같으면 다시 그려도 변경 이력을 다시 비교하지 않는다(D-108 3만 행)', async () => {
+    await open('/outputs?area=a1&k=chg', (g) => withSnapshots(g, { 3: P3, 2: P2 }));
+    await waitFor(() => expect(prevText()).toContain('직전 확정본 대비 3건'));
+    vi.mocked(changeLogOf).mockClear();
+    fireEvent.change($('#o-tpl'), { target: { value: 'basic' } });
+    await waitFor(() => expect($<HTMLSelectElement>('#o-tpl').value).toBe('basic'));
+    expect(prevText()).toContain('직전 확정본 대비 3건');
+    expect(vi.mocked(changeLogOf)).not.toHaveBeenCalled();
   });
 
   it('[BH-outputs-014] 선택한 테이블 범위 — 범위 밖 변경은 세지 않는다(파일 pickModel과 같게)', async () => {

@@ -278,7 +278,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     queryKey: ['outputs', 'workmodel', areaId, sheetBasis?.ver ?? 0],
     enabled: wantsModel && sheetBasis?.kind === 'work',
     retry: false,
-    queryFn: ({ signal }) => readWorkModel(area!, signal),
+    queryFn: ({ signal }) => readWorkModel(api, area!, signal),
   });
   /**
    * 변경 이력의 비교 기준 — 고른 기준(작업본 포함)보다 앞선 마지막 확정본(버전 목록의 사본 해시로 그 사본을 읽는다). 없으면 ‘비교할 이전 확정본 없음’.
@@ -300,7 +300,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   /** 용어 · 검토 · 변경 이력 미리보기의 자료 — 도메인 보안 값은 쓰지 않는다. 작업본은 공동 편집 문서, 변경 이력은 비교 기준 사본까지 읽은 뒤 */
   const curQ = sheetBasis?.kind === 'work' ? workQ : sheetQ;
   const prevFailed = prevUnknown && !versQ.isFetching;
-  const modelSrc: ModelSrc = basisFailed || curQ.error || prevQ.error || prevFailed ? 'error' : curQ.data && !prevUnknown && (!prev || prevQ.data) ? { cur: curQ.data, prev: prev ? prevQ.data! : null } : 'loading';
+  const modelState: SheetState | 'ready' = basisFailed || curQ.error || prevQ.error || prevFailed ? 'error' : curQ.data && !prevUnknown && (!prev || prevQ.data) ? 'ready' : 'loading';
+  const curModel = curQ.data, prevModel = prev ? (prevQ.data ?? null) : null;
+  /** 모델 · 비교 기준 사본이 같으면 같은 자료(아래 미리보기 계산을 다시 하지 않게 — TP4005-R2 · D-108 3만 행) */
+  const modelSrc = useMemo<ModelSrc>(() => (modelState === 'ready' ? { cur: curModel!, prev: prevModel } : modelState), [modelState, curModel, prevModel]);
   const retrySheet = () => {
     if (basisFailed) void compQ.refetch();
     if (sheetQ.error) void sheetQ.refetch();
@@ -311,6 +314,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   };
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
   const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
+  /** 용어 · 검토 · 변경 이력 미리보기 — 자료 · 카드 · 선택 범위가 같으면 다시 계산하지 않는다(변경 이력은 전체 속성 비교 — TP4005-R2) */
+  const modelCols = useMemo(() => (card === 'term' || card === 'rev' || card === 'chg' ? modelColsOf(card, modelSrc, pickIds) : null), [card, modelSrc, pickIds]);
   const why = snapPending ? '사본 열람을 확인하는 중' : noVer ? dlWhyOf({ kind: 'hidden', ended: false }, access, '산출물') : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
 
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
@@ -520,9 +525,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
           : compQ.data
             ? { head: SHEET_HEAD, rows: [], none: NO_ROWS }
             : null
-        : card === 'term' || card === 'rev' || card === 'chg'
-          ? modelColsOf(card, modelSrc, pickIds)
-          : null;
+        : modelCols;
   const fileWhy = access === 'scope' ? '담당 시스템의 산출물만 내려받을 수 있습니다' : access === 'role' ? '조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리' : '';
 
   return (
