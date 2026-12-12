@@ -420,4 +420,39 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
       { key: 'r', isNew: false, use: 0, deps: [], warn: ['사용 중지 대상인데 아직 쓰는 곳이 있음'] },
     ]);
   });
+
+  it('[T-P3-118][BH-dictionary-058][BH-dictionary-097] 검색 한 쪽의 use = 상세 usageTotal — 계정마다(범위 밖 시스템 · 지운 영역 · 남의 결재 중 사본 · 새 버전에서 빠진 참조 제외가 같다)', async () => {
+    // 앞 시험들이 만든 영역 전부(인사관리 · 요구사항 · 지운영역 · 결재중영역 · 확정뒤결재영역 · 이전엔터티영역 …) 위에서 잰다
+    const items: Array<[kind: string, id: string, q: string]> = [
+      ['word', 'W-1', '고객'], ['word', 'W-2', '번호'], ['word', 'W-9', '안씀'], ['domain', 'D-1', '번호V20'],
+      ['term', 'T-1', '고객번호'], ['term', 'T-9', '안씀번호'], ['entity-term', 'ET-1', '고객기본'], ['entity-term', 'ET-9', '이전고객'],
+    ];
+    const seen: string[] = [];
+    for (const who of Object.keys(ACCOUNTS)) {
+      for (const [kind, id, q] of items) {
+        const s = await req('GET', `/dictionary/search?limit=200&q=${encodeURIComponent(q)}`, who);
+        expect(s.status, s.raw).toBe(200);
+        const row = (s.body.items as Array<{ kind: string; id: string; use?: number }>).find((x) => x.kind === kind && x.id === id);
+        expect(row, `${who} ${kind}/${id} 검색 결과`).toBeDefined();
+        const d = await req('GET', `/dictionary/${kind}/${id}`, who);
+        expect(d.status, d.raw).toBe(200);
+        expect(row!.use, `${who} ${kind}/${id} use = usageTotal`).toBe(d.body.usageTotal);
+        seen.push(`${who}:${id}=${row!.use}`);
+      }
+    }
+    // 값 자체도 고정 — 고친 뒤에도 같은 수(지운 영역 · 결재 중 사본 · 범위 밖은 세지 않음)
+    expect(seen).toEqual(EXPECTED_USE_118);
+  });
 });
+
+/** T-P3-118 고치기 전 실행에서 읽은 값(계정:항목=use) — 사용 수 질의를 바꿔도 같아야 한다 */
+const EXPECTED_USE_118: string[] = [
+  // 결재선(DA) — 결재 중 사본까지 본다
+  'tda:W-1=7', 'tda:W-2=12', 'tda:W-9=0', 'tda:D-1=5', 'tda:T-1=5', 'tda:T-9=0', 'tda:ET-1=8', 'tda:ET-9=0',
+  // 신청자(모델러)
+  'tmod:W-1=7', 'tmod:W-2=11', 'tmod:W-9=0', 'tmod:D-1=5', 'tmod:T-1=5', 'tmod:T-9=0', 'tmod:ET-1=7', 'tmod:ET-9=0',
+  // RQMS만 보는 계정 — ERP 영역은 세지 않는다
+  'tviewx:W-1=0', 'tviewx:W-2=1', 'tviewx:W-9=0', 'tviewx:D-1=0', 'tviewx:T-1=0', 'tviewx:T-9=0', 'tviewx:ET-1=1', 'tviewx:ET-9=0',
+  // ERP 열람만 — 결재 중 사본 제외(마지막 확정본 · 작업본만)
+  'tviewe:W-1=5', 'tviewe:W-2=6', 'tviewe:W-9=0', 'tviewe:D-1=3', 'tviewe:T-1=3', 'tviewe:T-9=0', 'tviewe:ET-1=4', 'tviewe:ET-9=0',
+];
