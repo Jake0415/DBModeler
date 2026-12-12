@@ -238,7 +238,8 @@ export function fakeBatches(me: Me): FakeBatches {
 
       if (p === '/api/v1/dict-exports' && method === 'POST') {
         const k = (body as { kind?: DictBatchKind } | undefined)?.kind ?? 'term';
-        const name = `빈 양식_${({ term: '표준용어', word: '표준단어', domain: '표준도메인', code: '코드값' } as const)[k]}_양식v2.xlsx`;
+        // 서버 이름 규칙(apps/api dict-batch-files — KDA표준사전_{종류}_{KST 시각}_빈양식.xlsx, T-P4-010 F-1267)
+        const name = `KDA표준사전_${({ term: '용어', word: '단어', domain: '도메인', code: '코드값' } as const)[k]}_20261118-0930_빈양식.xlsx`;
         return new Response(new Blob(['PK']), {
           status: 200,
           headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` },

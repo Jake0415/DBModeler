@@ -97,13 +97,21 @@ describe('[MS-dictionary-3] 사전 [내려받기 ▾] — 편집용 엑셀', () 
     expect(sent[0]!.body).toEqual({ kind: 'term', scope: 'org' });
   });
 
-  it('[BH-dictionary-018] 빈 양식 → scope blank(기준본 기록 없음) · ‘안내·단어·도메인·용어·코드·목록 시트’', async () => {
+  it('[BH-dictionary-018] 빈 양식 → scope blank(기준본 기록 없음) · 서버 파일 이름 ‘KDA표준사전_{종류}_{시각}_빈양식.xlsx — 안내·{종류}·목록 시트’(T-P4-010 F-1267 · F-1294)', async () => {
     const sent = exportServer(fileReply('KDA표준사전_용어_20261203-0932_빈양식.xlsx', null));
     await open('tview');
     fireEvent.click(item(/빈 양식/));
-    await waitFor(() => expect(toastText()).toContain('KDA표준사전_용어_20261203-0932_빈양식.xlsx — 안내·단어·도메인·용어·코드·목록 시트'));
+    await waitFor(() => expect(toastText()).toContain('KDA표준사전_용어_20261203-0932_빈양식.xlsx — 안내·용어·목록 시트'));
     expect(sent[0]!.body).toEqual({ kind: 'term', scope: 'blank' });
     expect(toastText()).not.toContain('기준본');
+    expect(toastText()).not.toContain('안내·단어·도메인·용어·코드·목록');
+    cleanup();
+    // 종류 칩이 단어면 단어 한 종류 양식
+    const sent2 = exportServer(fileReply('KDA표준사전_단어_20261203-0933_빈양식.xlsx', null));
+    await open('tview', '/dictionary?kind=word');
+    fireEvent.click(item(/빈 양식/));
+    await waitFor(() => expect(toastText()).toContain('KDA표준사전_단어_20261203-0933_빈양식.xlsx — 안내·단어·목록 시트'));
+    expect(sent2[0]!.body).toEqual({ kind: 'word', scope: 'blank' });
   });
 
   it('[BH-dictionary-016] 공통만 보는 중 — 현재 검색 결과는 고를 수 없고 이유 안내', async () => {

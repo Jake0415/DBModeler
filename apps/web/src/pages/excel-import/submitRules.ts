@@ -252,7 +252,13 @@ export function entryBanner(e: Entry, modelEdit: boolean): EntryBanner | null {
       const { total, diff, rows, partial } = v.r;
       // 모두 같아도 볼 수 없는 행을 빼고 견준 것이면 완료라고 하지 않는다 — 앞서 왕복 완료로 적힌 묶음도(F-1218)
       if (!diff && (partial || !v.r.batch.roundTripAt))
-        return { tone: 'warning', html: `${head(total)} 견준 ${total}행은 모두 같지만 <b>${v.r.batch.roundTripAt ? '나머지 행이 지금도 같은지는 알 수 없습니다' : '왕복 완료로 기록하지 않았습니다'}</b> — 볼 수 없는 행은 빼고 견줬습니다.`, links: [], model };
+        return {
+          tone: 'warning',
+          // F-1241(TP3052-04): partial 없이 기록도 없으면 같은 키 재생(앞선 확인의 응답) — 볼 수 없는 행을 뺐다고 하지 않고 다시 확인하게 한다
+          html: `${head(total)} 견준 ${total}행은 모두 같지만 <b>${v.r.batch.roundTripAt ? '나머지 행이 지금도 같은지는 알 수 없습니다' : '왕복 완료로 기록하지 않았습니다'}</b> — ${partial ? '볼 수 없는 행은 빼고 견줬습니다.' : '앞선 확인 결과를 다시 보였습니다 — 화면을 다시 열어 다시 확인하세요.'}`,
+          links: [],
+          model,
+        };
       if (!diff) return { tone: 'success', html: `${head(total)} <b>${total}행 모두 동일 → 왕복 완료.</b>`, links: [], model };
       const lines = rows.slice(0, VERIFY_ROWS).map((x) => `${x.r ?? x.n}행 ${x.name} — ${x.why}`);
       return { tone: 'warning', html: `${head(total)} <b>${diff}행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다. 최신 편집용 엑셀을 다시 내려받으세요.${partial ? ' 볼 수 없는 행은 빼고 견줬습니다.' : ''}`, links: [], rows: diff > lines.length ? [...lines, `외 ${diff - lines.length}행`] : lines, model };

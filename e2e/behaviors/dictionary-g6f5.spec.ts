@@ -64,16 +64,16 @@ async function policy(): Promise<Policy> {
   return p;
 }
 
-test('[BH-dictionary-018] 내려받기 메뉴 · ‘빈 양식’ — 기준본 기록 없이 ‘<빈 양식 파일> — 안내·단어·도메인·용어·코드·목록 시트’ 알림 · 파일 내려받음', async ({ page, accountAuth }) => {
+test('[BH-dictionary-018] 내려받기 메뉴 · ‘빈 양식’ — 기준본 기록 없이 종류 칩의 한 종류(전체면 용어) ‘KDA표준사전_용어_{시각}_빈양식.xlsx — 안내·용어·목록 시트’ 알림 · 파일 내려받음', async ({ page, accountAuth }) => {
   await open(page, accountAuth, '/dictionary');
   await page.locator('main').getByRole('button', { name: '내려받기' }).click();
   const dl = page.waitForEvent('download');
   await page.locator('#dl-menu [data-dl="blank"]').click();
   const f = await dl;
-  // 파일 이름은 서버 내려받기 이름 규칙(KDA표준사전_<종류>_<시각>_빈양식.xlsx — dict-export 단위 시험과 같음, 목업은 고정 이름 ‘빈양식_표준사전_양식v2.xlsx’)
+  // 파일 이름은 서버 내려받기 이름 규칙(KDA표준사전_<종류>_<시각>_빈양식.xlsx — dict-export 단위 시험과 같음, T-P4-010 목업 정정 F-1267 · 한 파일 한 종류)
   const name = f.suggestedFilename();
-  expect(name.endsWith('_빈양식.xlsx'), name).toBe(true);
-  const t = toastWith(page, `${name} — 안내·단어·도메인·용어·코드·목록 시트`);
+  expect(name, name).toMatch(/^KDA표준사전_용어_\d{8}-\d{4}_빈양식\.xlsx$/);
+  const t = toastWith(page, `${name} — 안내·용어·목록 시트`);
   await expect(t).toBeVisible();
   await expect(t).not.toContainText('기준본');
 });

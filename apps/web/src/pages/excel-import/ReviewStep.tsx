@@ -1142,7 +1142,7 @@ function RowPanel(props: {
             </tr>
           </thead>
           <tbody>
-            {cmpFields(kind).map((f) => {
+            {cmpFields(kind, r).map((f) => {
               const fx = fixV(f);
               const old = r.old ? (r.old as Record<string, string | undefined>)[f] : undefined;
               return (

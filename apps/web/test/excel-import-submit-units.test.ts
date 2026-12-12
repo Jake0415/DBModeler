@@ -201,6 +201,12 @@ describe('들어온 길 배너 · 조회 전용 이유', () => {
     expect(at(part(1, 0)).html).not.toContain('왕복 완료로 기록하지 않았습니다');
     expect(at(part(2, 1)).html).toContain('볼 수 없는 행은 빼고 견줬습니다');
     expect(diff.html).not.toContain('볼 수 없는 행');
+    // F-1241(TP3052-04) — 같은 키 재생: partial 없이 모두 같은데 왕복 완료 기록이 없으면 앞선 확인을 다시 보인 것 — ‘볼 수 없는 행은 빼고’라고 하지 않는다
+    const replay = at({ st: 'ok', r: { total: 3, diff: 0, rows: [], batch: { roundTripAt: null } } });
+    expect(replay.tone).toBe('warning');
+    expect(replay.html).toContain('견준 3행은 모두 같지만 <b>왕복 완료로 기록하지 않았습니다</b>');
+    expect(replay.html).not.toContain('볼 수 없는 행');
+    expect(replay.html).toContain('앞선 확인 결과를 다시 보였습니다 — 화면을 다시 열어 다시 확인하세요.');
     const none = (partial: boolean) => at({ st: 'none', partial }).html;
     expect(none(true)).toContain('볼 수 있는 행이 없어');
     expect(none(false)).toContain('제출 행 상세가 없어');

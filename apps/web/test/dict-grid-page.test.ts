@@ -284,6 +284,18 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
     fireEvent.click(toastBtn('실행 취소'));
     await waitFor(() => expect(cell('단어명').value).toBe('저장'));
   });
+  it('[F-1236][BH-dict-grid-008] ← · →는 보고 있는 탭 기준(포커스가 다른 탭에 있어도) — 목업 ktabs(02-flows 변경 기록 2026-12-13)', async () => {
+    localStorage.clear();
+    open();
+    await ready();
+    await waitFor(() => expect($('#ktabs [data-k="word"]')!.getAttribute('aria-selected')).toBe('true'));
+    // 보고 있는 탭은 단어, 포커스는 용어 탭 — → 는 단어 다음(도메인)
+    const term = $('#ktabs [data-k="term"]')!;
+    term.focus();
+    fireEvent.keyDown(term, { key: 'ArrowRight' });
+    await waitFor(() => expect($('#ktabs [data-k="domain"]')!.getAttribute('aria-selected')).toBe('true'));
+    expect(document.activeElement).toBe($('#ktabs [data-k="domain"]'));
+  });
   it('[SC-11][BH-dict-grid-008][BH-dict-grid-012][BH-dict-grid-006] 종류 탭 ← → 순환 · 단축키 안내 열고 닫기 · 작성 방식 바꾸면 붙여넣기 안내 닫힘', async () => {
     open();
     await ready();

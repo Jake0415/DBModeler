@@ -95,9 +95,10 @@ describe('방식 · 종류', () => {
     expect(blText('roundtrip', null, null)).toContain('편집용 파일의 숨김 열(항목 ID·버전·기준본)');
   });
 
-  it('[BH-excel-import-014] 빈 양식 파일 이름 = 빈 양식_{시트}_양식v2.xlsx', () => {
-    expect(blankFormName('term')).toBe('빈 양식_표준용어_양식v2.xlsx');
-    expect(blankFormName('code')).toBe('빈 양식_코드값_양식v2.xlsx');
+  it('[BH-excel-import-014] 빈 양식 파일 이름 = 서버 규칙 KDA표준사전_{종류}_{yyyymmdd-hhmm}_빈양식.xlsx(T-P4-010 F-1267 — 응답에 이름이 없을 때)', () => {
+    const at = new Date(2026, 10, 18, 9, 30);
+    expect(blankFormName('term', at)).toBe('KDA표준사전_용어_20261118-0930_빈양식.xlsx');
+    expect(blankFormName('code', at)).toBe('KDA표준사전_코드값_20261118-0930_빈양식.xlsx');
   });
 });
 

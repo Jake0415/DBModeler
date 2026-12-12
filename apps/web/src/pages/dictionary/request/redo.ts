@@ -15,11 +15,19 @@ import { textsDiffer } from './drafts';
 export const REDO_STEP_NAME: Readonly<Record<string, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
 
 /** 다시 신청할 수 있나 — 내가 올린 사전 문서이고 반려 · 회수로 끝났을 때만 */
-export const canRedo = (d: Pick<ApprovalDetail, 'type' | 'req' | 'step'>, meId: string): boolean =>
-  d.type === 'dict' && d.req === meId && (d.step === 'rejected' || d.step === 'withdrawn');
+// 공통표준 새 판(common) · 엑셀 일괄(batch) 문서는 사전 바구니로 다시 열지 않는다 — 손으로 친 주소도 막는다(F-1228). 각자 공통표준 화면 · 업로드 묶음에서 다시 한다
+type RedoDoc = Pick<ApprovalDetail, 'type' | 'req' | 'step'> & { common?: unknown; batch?: unknown };
+const otherFlow = (d: { common?: unknown; batch?: unknown }): 'common' | 'batch' | null => (d.common ? 'common' : d.batch ? 'batch' : null);
+export const canRedo = (d: RedoDoc, meId: string): boolean =>
+  d.type === 'dict' && !otherFlow(d) && d.req === meId && (d.step === 'rejected' || d.step === 'withdrawn');
 
-/** 막힐 때 안내 — 목업 문구 그대로 */
-export const redoDenyText = (d: Pick<ApprovalDetail, 'id' | 'step'>) => `${d.id}는 내가 보완할 수 있는 상태가 아닙니다(${REDO_STEP_NAME[d.step] ?? d.step})`;
+/** 막힐 때 안내 — 목업 문구 그대로(공통표준 · 엑셀 일괄 문서는 다시 할 곳을 알린다) */
+export const redoDenyText = (d: Pick<ApprovalDetail, 'id' | 'step'> & { common?: unknown; batch?: unknown }) => {
+  const o = otherFlow(d);
+  if (o === 'common') return `${d.id}는 공통표준 새 판 신청이라 여기서 다시 신청할 수 없습니다 — 공통표준 화면에서 원본을 다시 고르세요`;
+  if (o === 'batch') return `${d.id}는 엑셀 일괄 신청이라 여기서 다시 신청할 수 없습니다 — 업로드 이력에서 그 묶음을 이어서 고치세요`;
+  return `${d.id}는 내가 보완할 수 있는 상태가 아닙니다(${REDO_STEP_NAME[d.step] ?? d.step})`;
+};
 /** 못 찾음 · 볼 권한 없음(404) — 사전 상세(BH-dictionary-060)와 같은 꼴 */
 export const redoMissingText = (id: string) => `${id} 문서를 찾을 수 없거나 볼 권한이 없습니다`;
 

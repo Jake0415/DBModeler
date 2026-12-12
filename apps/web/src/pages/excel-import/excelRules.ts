@@ -22,6 +22,7 @@ import {
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { HeaderMapLite } from './types';
 import { fmtAt } from '../uploads/uploadsRules';
+import { blankFileName } from '../dictionary/exportPort';
 
 /* ---------- 열 매핑(3단계) ---------- */
 
@@ -120,7 +121,8 @@ export const kindFromParam = (p: string | null): DictBatchKind => KINDS.find((x)
 export const modeFromParam = (p: string | null): DictBatchMode => (p === 'init' ? 'init' : 'roundtrip');
 /** 머리 배지 — ‘기관 사전 · 표준{종류}’ + 묶음 번호 */
 export const crumbText = (k: DictBatchKind, no?: string | null): string => `기관 사전 · ${kindDef(k).label}${no ? ` · ${no}` : ''}`;
-export const blankFormName = (k: DictBatchKind): string => `빈 양식_${kindDef(k).sheet}_양식v2.xlsx`;
+/** 빈 양식 파일 이름(응답에 이름이 없을 때) — 서버 규칙 KDA표준사전_{종류}_{yyyymmdd-hhmm}_빈양식.xlsx(T-P4-010 F-1267, 사전 내려받기와 같은 함수) */
+export const blankFormName = (k: DictBatchKind, at: Date = new Date()): string => blankFileName(k, at);
 
 /** 받침이 있으면 ‘이’, 없으면 ‘가’(한글이 아니면 ‘이’) */
 const iGa = (w: string): string => {
