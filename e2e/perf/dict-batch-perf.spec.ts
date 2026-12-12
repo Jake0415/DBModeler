@@ -5,15 +5,18 @@
 // - 메모리: worker(직접 띄운 프로세스) · api(API_PORT를 듣는 프로세스)의 최대 작업 집합(프로세스 시작 뒤 최대값)을 시험 앞 · 뒤로 잰다.
 import type { ChildProcess } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
+import pg from 'pg';
 import { DICT_BATCH_LIMITS } from '../../packages/domain/src/dict-batch';
 import { test } from '../fixtures/account-auth';
-import { chip, getBatch, getRows, step } from '../fixtures/dict-batch-data';
-import { bigErrors, writeBigWordXlsx } from '../fixtures/dict-batch-xlsx';
+import { approveAll, chip, getBatch, getRows, step, submitApi } from '../fixtures/dict-batch-data';
+import { BIG_ERR_EVERY, bigAbbr, bigErrors, bigName, writeBigWordXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
-import { acct, apiLogin } from '../fixtures/p3cov-data';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { defXlsx, XLSX_MIME, type DefRow } from '../fixtures/model-def-data';
+import { acct, apiLogin, makeSystem, ok } from '../fixtures/p3cov-data';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
@@ -91,6 +94,28 @@ async function upload(page: Page, file: string): Promise<{ id: string; ms: numbe
 }
 
 let batchId = '';
+/** 첫 시험이 잰 화면 진행 막대(aria-valuenow) 표본 */
+const uiProgress: number[] = [];
+
+async function sql<T extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values: unknown[] = []): Promise<T[]> {
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    return (await c.query<T>(text, values)).rows;
+  } finally {
+    await c.end();
+  }
+}
+const dictGen = async () => Number((await sql<{ gen: string }>(`select gen from model.judge_gens where kind = 'dict'`))[0]?.gen ?? 0);
+/** 영역 판정 머리가 사전 세대 gen 이상 · fresh가 될 때까지(from부터 ms) */
+async function judgeFresh(areaId: string, gen: number, from: number, limitMs = 600_000): Promise<number> {
+  for (;;) {
+    const h = await sql<{ state: string; dict_gen: string }>(`select state, dict_gen from model.judge_heads where area_id = $1 order by ver desc limit 1`, [areaId]);
+    if (h[0] && h[0].state === 'fresh' && Number(h[0].dict_gen) >= gen) return Date.now() - from;
+    expect(Date.now() - from, `판정 ${limitMs / 1000}초 이내 — ${JSON.stringify(h[0] ?? null)} · 세대 ${gen}`).toBeLessThan(limitMs);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
 
 test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제로 오른다', async ({ page, accountAuth, baseURL }, info) => {
   test.setTimeout(900_000);
@@ -102,17 +127,26 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
   const c = await apiLogin(baseURL!, 'tmodin');
   const up = await upload(page, file);
   batchId = up.id;
+  // 화면 — 열 매핑 확인 → 3단계 검증 · 비교(진행 막대). T-P3-952: 화면 진행률이 움직이는지도 함께 본다
+  await expect(page.locator('#map-ok')).toBeVisible({ timeout: 30_000 });
+  await page.locator('#next').click();
+  await expect(step(page)).toContainText('검증·비교');
+  const bar = () => page.locator('#prog-bar').getAttribute('aria-valuenow').then((v) => Number(v ?? NaN)).catch(() => NaN);
   // 서버 진행률 표본 — 묶음이 ready가 될 때까지
   const t0 = Date.now();
   const samples: number[] = [];
+  const ui: number[] = [];
   let b = await getBatch(c, up.id);
   while (b.status === 'reading') {
     expect(Date.now() - t0, '검증이 10분 안에 끝나야 한다').toBeLessThan(600_000);
     if (b.rowsDone !== samples.at(-1)) samples.push(b.rowsDone);
+    const v = await bar();
+    if (Number.isFinite(v) && v !== ui.at(-1)) ui.push(v);
     await new Promise((r) => setTimeout(r, 250));
     b = await getBatch(c, up.id);
   }
   const ms = Date.now() - t0;
+  note('화면 진행률', `진행 막대 aria-valuenow 표본 ${ui.join(' → ')}`);
   await c.dispose();
   const mem1 = { worker: peakMb(worker?.pid ?? null), api: peakMb(api) };
   note('3만 행',`파일 ${(size / 1024 / 1024).toFixed(1)}MB · 올리기(202) ${secs(up.ms)} · 검증 · 분류 ${secs(ms)} · 진행률 표본 ${samples.join(' → ')}`);
@@ -124,6 +158,8 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
   const mid = samples.filter((n) => n > 0 && n < ROWS);
   expect(mid.length, `중간 진행률 표본 ${samples.join(' → ')}`).toBeGreaterThanOrEqual(2);
   expect([...samples].sort((x, y) => x - y), '줄지 않음').toEqual(samples);
+  // 화면 진행 막대 판정은 맨 끝 시험이 한다(뒤 시험이 이 묶음을 쓰므로 여기서 멈추지 않게)
+  uiProgress.push(...ui);
 });
 
 test('[T11][BH-excel-import-036][BH-excel-import-038][BH-excel-import-039] 새로 올린 큰 파일 — 4단계 진행 막대가 검증 중에 보이고 오른다 · 판정 중 [취소]는 묶음을 버리고 worker를 멈춘다', async ({ page, accountAuth, baseURL }, info) => {
@@ -221,6 +257,77 @@ test('[T11][BH-excel-import-058] 결과 표 3만 행 — 그리는 행 약 40개
   expect(max, `DOM 결과 행 최대 ${max} — 가상화(23 §6 #3 약 40행 · ≤ ${DOM_MAX})`).toBeLessThanOrEqual(DOM_MAX);
 });
 
+test('[T11][F-1126] 3만 행 신청 → DA · 최종 승인 → 반영, 영향받는 모델 컬럼 3,000개 재판정 시간', async ({ baseURL }) => {
+  test.setTimeout(3_600_000);
+  expect(batchId, '앞 시험의 3만 행 묶음').not.toBe('');
+  const base = baseURL!;
+  // 영향받을 모델 — 이 묶음의 새 단어를 이름으로 쓰는 컬럼 3,000개(30 테이블 × 100). 반영 전에는 미등록 단어
+  const COLS = 3_000;
+  const rows: DefRow[] = [];
+  for (let i = 1; rows.length < COLS; i++) {
+    if (i % BIG_ERR_EVERY === 0) continue;
+    const t = Math.floor(rows.length / 100) + 1;
+    rows.push({ table_name: `PF_T${String(t).padStart(2, '0')}`, table_logical_name: `성능 표 ${t}`, column_name: bigAbbr(i), column_logical_name: bigName(i), data_type: 'VARCHAR2(100)' });
+  }
+  await makeSystem(base, 'ERP', '통합ERP');
+  const mod = await apiLogin(base, 'tmod');
+  let area = '';
+  const ti = Date.now();
+  try {
+    const up = await mod.post('/api/v1/systems/ERP/model-imports', {
+      headers: { 'idempotency-key': randomUUID() },
+      multipart: { target: 'new_area', areaName: '성능 영향 3000', file: { name: '영향3000.xlsx', mimeType: XLSX_MIME, buffer: await defXlsx(rows) } },
+      timeout: 120_000,
+    });
+    expect(up.status(), await up.text()).toBe(202);
+    const id = ((await up.json()) as { id: string }).id;
+    let b = { status: 'reading', rev: 0, errorMsg: null as string | null };
+    while (b.status === 'reading') {
+      expect(Date.now() - ti, '가져오기 읽기 10분 이내').toBeLessThan(600_000);
+      await new Promise((r) => setTimeout(r, 1_000));
+      b = (await ok<{ batch: typeof b }>(await mod.get(`/api/v1/model-imports/${id}`), '가져오기')).batch;
+    }
+    expect(b.status, b.errorMsg ?? '').toBe('ready');
+    const plan = await ok<{ planSeq: number }>(await mod.get(`/api/v1/model-imports/${id}/plan`), '계획');
+    const cm = await mod.post(`/api/v1/model-imports/${id}/commit`, { headers: { 'if-match': String(b.rev), 'idempotency-key': randomUUID() }, data: { planSeq: plan.planSeq }, timeout: 300_000 });
+    expect(cm.status(), await cm.text()).toBe(200);
+    area = (await ok<{ items: Array<{ id: string; name: string }> }>(await mod.get('/api/v1/systems/ERP/areas'), '영역')).items.find((x) => x.name === '성능 영향 3000')?.id ?? '';
+    expect(area).not.toBe('');
+  } finally {
+    await mod.dispose();
+  }
+  const importMs = Date.now() - ti;
+  const j0 = await judgeFresh(area, await dictGen(), Date.now());
+  // 신청(tmodin) — 계획 → 신청
+  const c = await apiLogin(base, 'tmodin');
+  let docs: string[] = [];
+  const tp = Date.now();
+  try {
+    const b = await getBatch(c, batchId);
+    const p = await ok<{ token: string; blocks: string[]; sub: unknown }>(await c.get(`/api/v1/dict-batches/${batchId}/plan`, { timeout: 300_000 }), '신청 계획');
+    expect(p.blocks).toEqual([]);
+    const planMs = Date.now() - tp;
+    const ts = Date.now();
+    const r = await c.post(`/api/v1/dict-batches/${batchId}/submit`, { headers: { 'If-Match': String(b.rev), 'idempotency-key': randomUUID() }, data: { token: p.token, why: 'T-P3-952 3만 행 성능', ackWarn: true }, timeout: 600_000 });
+    expect(r.status(), await r.text()).toBe(201);
+    docs = ((await r.json()) as { docs: Array<{ id: string }> }).docs.map((d) => d.id);
+    note('3만 행 신청', `계획 ${secs(planMs)} · 신청 ${secs(Date.now() - ts)} · 문서 ${docs.length}개`);
+  } finally {
+    await c.dispose();
+  }
+  // 승인 — 문서마다 결재선 끝까지(DA tda → 업무 tbiz → 최종 town). 최종 승인 응답 = 사전 반영(같은 트랜잭션)
+  const ta = Date.now();
+  for (const d of docs) await approveAll(base, d);
+  const fin = Date.now();
+  const approveMs = fin - ta;
+  const n = Number((await sql<{ n: string }>(`select count(*) n from dict.words where name like '큰표본%' and status = 'active'`))[0]!.n);
+  expect(n, '반영된 새 단어').toBe(ROWS - bigErrors(ROWS));
+  const g = await dictGen();
+  const j1 = await judgeFresh(area, g, fin);
+  const counts = (await sql<{ counts: unknown }>(`select counts from model.judge_heads where area_id = $1 order by ver desc limit 1`, [area]))[0]?.counts;
+  note('3만 행 반영', `승인(DA → 최종, 반영 포함) ${secs(approveMs)} · 최종 승인 → 영향 컬럼 ${COLS.toLocaleString('en-US')}개 재판정 fresh ${secs(j1)} · (참고) 가져오기 ${secs(importMs)} · 첫 판정 ${secs(j0)} · 판정 집계 ${JSON.stringify(counts)}`);
+});
+
 test('[T11][BH-excel-import-023] 10만 1행 — 상한 초과 안내, 묶음을 쓸 수 없다', async ({ page, accountAuth, baseURL }, info) => {
   test.setTimeout(300_000);
   const file = info.outputPath('10만1행.xlsx');
@@ -240,4 +347,11 @@ test('[T11][BH-excel-import-023] 10만 1행 — 상한 초과 안내, 묶음을 
   expect([b.status, b.errorCode]).toEqual(['failed', 'FILE_TOO_MANY_ROWS']);
   expect(b.counts, '저장한 결과 없음').toBeNull();
   await c.dispose();
+});
+
+test('[T11] 3만 행 검증 중 화면 진행 막대가 오른다(첫 시험 표본 판정)', () => {
+  expect(uiProgress.length, '첫 시험이 화면 진행 막대를 쟀다').toBeGreaterThan(0);
+  const mid = uiProgress.filter((n) => n > 0 && n < 100);
+  expect(mid.length, `화면 진행 막대 표본 ${uiProgress.join(' → ')} — 0과 100 사이 값이 둘 이상`).toBeGreaterThanOrEqual(2);
+  expect([...uiProgress].sort((x, y) => x - y), '줄지 않음').toEqual(uiProgress);
 });
