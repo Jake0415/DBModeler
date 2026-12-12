@@ -20,7 +20,7 @@ import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { OutputsError } from '../ddl/DdlPage';
-import { confirmedVerOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
+import { confirmedVerOf, dlWhyOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import type { ExportCreate } from '@neodb/api-client';
@@ -51,6 +51,14 @@ import {
   reasonTitleOf,
   recentRowOf,
   verOptionsOf,
+  NO_ROWS,
+  NO_VER,
+  chgDescOf,
+  hiddenNoteOf,
+  scopeAreaLabel,
+  sheetHeadOf,
+  sheetIdOf,
+  snapChangedOf,
   type CardKey,
 } from './outputsRules';
 
@@ -97,7 +105,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   });
   // 재확인이 실패하면(5xx · 네트워크) 캐시된 허용을 믿지 않는다 — 확정본으로, [다시 시도] 성공 뒤 다시 사본(F-446 ③)
   const verified = snap && deniedSnap !== snap && snapQ.data && !snapQ.isError ? snap : null;
-  const verOpts = useMemo(() => verOptionsOf(area!.version, verified), [area, verified]);
+  const snapVer = verified ? (snapQ.data?.basis.ver ?? null) : null;
+  const verOpts = useMemo(() => verOptionsOf(area!.version, verified, snapVer), [area, verified, snapVer]);
+  /** 고를 기준 버전이 없음 — 결재 중 제출본을 볼 수 없고 확정본도 없음(목업 kind hidden · BH-outputs-009 · 020) */
+  const noVer = !verOpts.length;
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
   const [ver, setVer] = useState<string>(() => verOptionsOf(area!.version, null)[0]?.[0] ?? '');
   const [making, setMaking] = useState<{ id: string; label: string; card: CardKey; kind: DdlBasisKind } | null>(null);
@@ -144,7 +155,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const access = exportAccessOf(me, today, system!.code);
   const roles = useMemo(() => meToActor(me).roles, [me]);
   const cardInfo = OUT_CARDS.find((c) => c.k === card)!;
-  const verLabel = kind === 'confirmed' ? `v${confVer} 확정본` : kind === 'review' ? `${snap ?? ''} 제출 사본 — 검토용` : `v${area!.version.ver} 작업본`;
+  const verLabel = kind === 'confirmed' ? `v${confVer} 확정본` : kind === 'review' ? (snapVer ? `v${snapVer} 제출 사본 — 검토용` : `${snap ?? ''} 제출 사본 — 검토용`) : `v${area!.version.ver} 작업본`;
 
   const listQ = useQuery({
     queryKey: ['outputs', 'exports', areaId],
@@ -157,6 +168,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   /** 준수율(준수검사 카드 미리보기) + 고른 기준의 테이블 목록(entities — 범위 ‘선택한 테이블’ 목록 · 왼쪽 트리, F-808) */
   const compQ = useQuery({
     queryKey: ['outputs', 'compliance', areaId, JSON.stringify(basisQ)],
+    // 고를 기준이 없으면(결재 중 · 열람 제한 · 확정본 없음) 읽지 않는다
+    enabled: !noVer,
     queryFn: async ({ signal }) => {
       const r = await getCompliance(api, areaId, basisQ, signal);
       if (!r.ok) throw new OutputsError(r.status, r.error);
@@ -169,9 +182,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
    * 작업본은 사본이 없어(공동 편집 문서) 조회하지 않고 안내만 보인다
    */
   const sheetBasis = compQ.data?.basis ?? null;
+  /** 테이블 정의서 시트 — 트리에서 고른 테이블, 없으면 첫 테이블(목업 pickEnt || E[0]) */
+  const tblSheet = sheetIdOf(ents, sheet);
   const sheetQ = useQuery({
     queryKey: ['outputs', 'sheet', areaId, sheetBasis?.ver ?? 0, sheetBasis?.snapshotHash ?? ''],
-    enabled: ((card === 'tbl' && !!sheet) || card === 'sec') && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
+    enabled: ((card === 'tbl' && !!tblSheet) || card === 'sec') && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
     queryFn: async () => {
       const r = await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash });
       if (!r.ok) throw new OutputsError(r.status, r.error);
@@ -187,7 +202,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   };
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
   const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
-  const why = snapPending ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
+  const why = snapPending ? '사본 열람을 확인하는 중' : noVer ? dlWhyOf({ kind: 'hidden', ended: false }, access, '산출물') : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
 
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
   const areaName = area!.name;
@@ -285,6 +300,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
 
   const onGo = async (reason?: string) => {
     if (busy || making) return;
+    if (!verNow) {
+      toast(NO_VER, 'info');
+      return;
+    }
     if (why) {
       toast(why === PII_ROLE_WHY || why === PICK_WHY || why === PICK_MAX_WHY || snapPending ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
       return;
@@ -321,6 +340,16 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       }
       if (actorRefused(r)) return; // 행위자 거절 — 상태 충돌(409) 아님 · 셸이 안내(TP3003-02)
       const known = r.status > 0 && r.status < 500;
+      // 제출 사본으로 만들다 막힘 — 사본을 다시 읽어 바뀐 상태 · 권한으로 알리고 그 상태로 다시 연다(BH-outputs-031)
+      if ((r.status === 409 || r.status === 403) && kind === 'review' && snap) {
+        // 다시 읽은 사본 결과를 그대로 쓴다(확인 실패면 [다시 시도] 안내 — 사본 확인은 또 부르지 않는다)
+        const again = await snapQ.refetch();
+        const denied = r.status === 403 && r.error.code !== 'CONFLICT_STATE';
+        const said = denied ? snapChangedOf(snap, null, 403) : again.isError ? null : snapChangedOf(snap, again.data?.basis ?? null, 409);
+        toast(said ?? r.error.message, 'danger');
+        void qc.invalidateQueries({ queryKey: ['outputs'], predicate: (q) => q.queryKey[1] !== 'snapcheck' });
+        return;
+      }
       toast(r.status === 409 || r.status === 403 ? r.error.message : failureSentence('산출물을 만들지 않았습니다', known ? r.error : undefined), 'danger');
       if (r.status === 409 || r.status === 403) void qc.invalidateQueries({ queryKey: ['outputs'] });
     } finally {
@@ -346,7 +375,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (r.status === 409 || r.status === 403) void qc.invalidateQueries({ queryKey: ['outputs'] });
   };
 
-  const note = noteOf(kind, confVer, snap);
+  const note = noVer ? hiddenNoteOf(area!.version.ver) : noteOf(kind, confVer, snap);
   const fileWhy = access === 'scope' ? '담당 시스템의 산출물만 내려받을 수 있습니다' : access === 'role' ? '조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리' : '';
 
   return (
@@ -368,7 +397,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                 {OUT_CARDS.map((c) => (
                   <button key={c.k} type="button" className={`ocard${card === c.k ? ' on' : ''}`} data-k={c.k} aria-pressed={card === c.k} onClick={() => show(c.k)}>
                     <b>{c.title}</b>
-                    <div className="caption muted">{c.desc}</div>
+                    <div className="caption muted">{c.k === 'chg' ? chgDescOf(confVer, area!.version.ver) : c.desc}</div>
                     <div className="f">
                       {c.fmts.map((f) => (
                         <span key={f} className="badge">
@@ -451,7 +480,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             <div className="field">
               <label htmlFor="o-scope">범위</label>
               <select className="input" id="o-scope" value={scope} onChange={(e) => setScope(e.target.value === 'pick' ? 'pick' : 'area')}>
-                <option value="area">업무 영역 · {area!.name}</option>
+                <option value="area">{scopeAreaLabel(area!.name, compQ.data ? ents.length : null)}</option>
                 <option value="pick">선택한 테이블</option>
               </select>
             </div>
@@ -525,7 +554,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' ? sheetLabelOf(ents, sheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && sheetLabelOf(ents, sheet) ? sheetColsOf(sheetSrc, sheet!) : null} onColsRetry={retrySheet} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && compQ.data ? sheetHeadOf(ents, tblSheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && tblSheet ? sheetColsOf(sheetSrc, tblSheet) : card === 'tbl' && compQ.data ? { head: SHEET_HEAD, rows: [], none: NO_ROWS } : null} onColsRetry={retrySheet} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -586,14 +615,6 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   );
 }
 
-/** 트리에서 누른 테이블의 시트(목업 P.tbl ‘시트 i/N · 물리명 이름’) — 지금 기준 목록에 없으면 표시 안 함 */
-function sheetLabelOf(ents: ReadonlyArray<{ entityId: string; name: string; phys?: string | null }>, id: string | null): string {
-  const i = id ? ents.findIndex((e) => e.entityId === id) : -1;
-  if (i < 0) return '';
-  const e = ents[i]!;
-  return `시트 ${i + 1}/${ents.length} · ${e.phys ? `${e.phys} ` : ''}${e.name}`;
-}
-
 /** 시트 본문 칸(목업 P.tbl 머리 + 개인정보 열 — T-P3-803, 파일과 같은 열) */
 const SHEET_HEAD: readonly string[] = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', ...EXPORT_PRIVACY_HEADERS];
 /** 개인정보 컬럼 목록 칸(목업 P.sec — 열은 파일과 같게) */
@@ -607,7 +628,7 @@ function sheetColsOf(src: SheetSrc, id: string): SheetCols {
   if (typeof src === 'string') return src;
   const e = src.ents.find((x) => x.id === id);
   const rows = (e?.attrs ?? []).slice(0, 6).map((a) => [a.phys || '—', a.name, typeStr(a) || '—', a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', a.defaultValue ?? '', a.dom || '—', a.desc || '', ...privacyCells(attrPrivacy(a, src.look))]);
-  return { head: SHEET_HEAD, rows, none: '컬럼 없음' };
+  return { head: SHEET_HEAD, rows, none: NO_ROWS };
 }
 
 /** 개인정보 컬럼 목록(목업 P.sec — 6줄까지, 개수는 전부) — ids = 선택한 테이블(null = 전체) */
@@ -617,7 +638,7 @@ function piiColsOf(src: SheetSrc, ids: readonly string[] | null): SheetCols {
   return {
     head: PII_HEAD,
     rows: all.slice(0, 6).map((p) => [p.column, ...privacyCells(p)]),
-    none: '개인정보 컬럼 없음',
+    none: NO_ROWS,
     caption: `개인정보 ${all.length} · 암호화 ${all.filter((p) => p.security.enc !== 'none').length}`,
   };
 }

@@ -4,7 +4,7 @@
  * 종류 · 제목 · 형식은 @neodb/domain EXPORT_KIND_SPECS 한 곳(T-P3-503), 카드 설명 문구는 목업 outputs.html 그대로.
  */
 import type { ExportCreate, ModelVersion } from '@neodb/api-client';
-import { ERD_RENDER_DEFAULTS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind } from '@neodb/domain';
+import { DDL_ENDED_STEP_NAME, ERD_RENDER_DEFAULTS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind } from '@neodb/domain';
 import { confirmedVerOf, dlWhyOf, type ExportAccess } from '../ddl/ddlRules';
 import type { BasisQuery, Compliance, ExportItem } from '../ddl/outputsPort';
 
@@ -43,13 +43,46 @@ export const PICK_MAX_WHY = `선택한 테이블은 ${EXPORT_PICK_MAX.toLocaleSt
 /** 트리에서 고른 테이블이 지금 기준에 없음(목업 dbm-tree-select) */
 export const PICK_GONE = '이 테이블은 지금 고른 버전에 없습니다';
 
+/** 변경 이력 카드 설명(목업 115줄) — 최신 확정본 → 작업 버전, 확정본이 없으면 만들 수 있는 때를 알린다 */
+export const chgDescOf = (confVer: number, ver: number): string => `${CARD_DESC.chg}${confVer ? ` (v${confVer} → v${ver})` : ' — 이전 확정본이 생기면 만듭니다'}`;
+/** 범위 선택지 ‘업무 영역’(목업 118줄) — 테이블 수는 고른 기준으로 읽은 뒤에만 붙인다(null = 아직 모름) */
+export const scopeAreaLabel = (name: string, n: number | null): string => `업무 영역 · ${name}${n === null ? '' : ` (${n})`}`;
+/** 미리보기에 실을 행이 없을 때(목업 186줄) */
+export const NO_ROWS = '이 산출물에 실을 항목이 없습니다';
+/** 기준 버전 선택지가 비었는데 [만들기](목업 198줄) */
+export const NO_VER = '기준 버전을 고르세요';
+/** 고를 기준이 없는 열람 제한 — 결재 중 제출본을 볼 수 없고 확정본도 없음(목업 145줄) */
+export const hiddenNoteOf = (ver: number): { tone: 'info'; head: string; text: string } => ({ tone: 'info', head: `v${ver} 결재 중 · 열람 제한.`, text: '결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다.' });
+
+/**
+ * 제출 사본으로 만들다 막혔을 때(409 · 403) — 다시 읽은 사본 기준으로 바뀐 까닭(목업 o-go ‘상태가 바뀌어 … 다시 열었습니다’ · BH-outputs-031).
+ * 권한 거절(403)은 권한 문구, 반려 · 회수(ended) · 승인 완료(confirmed)는 상태 이름. 아직 결재 중이면 null(서버 문구를 그대로)
+ */
+export function snapChangedOf(docId: string, now: { kind: DdlBasisKind; step?: 'rejected' | 'withdrawn' | null } | null, status: number): string | null {
+  if (status === 403) return '내려받기 권한이 바뀌어 만들지 않았습니다 — 지금 권한으로 다시 열었습니다';
+  const st = now?.kind === 'ended' ? (now.step ? DDL_ENDED_STEP_NAME[now.step] : '회수됨') : now?.kind === 'confirmed' ? '완료' : null;
+  return st ? `${docId}의 상태가 바뀌어(${st}) 만들지 않았습니다 — 지금 상태로 다시 열었습니다` : null;
+}
+
+type SheetEnt ={ entityId: string; name: string; phys?: string | null };
+/** 테이블 정의서 시트(목업 compute — pickEnt || E[0]) — 고른 테이블이 지금 목록에 있으면 그것, 아니면 첫 테이블 */
+export const sheetIdOf = (ents: readonly SheetEnt[], picked: string | null): string | null => (picked && ents.some((e) => e.entityId === picked) ? picked : (ents[0]?.entityId ?? null));
+/** 시트 머리 ‘시트 i/N · <물리명> <논리명>’ — 테이블이 없으면 ‘테이블 없음’ */
+export function sheetHeadOf(ents: readonly SheetEnt[], id: string | null): string {
+  const i = id ? ents.findIndex((e) => e.entityId === id) : -1;
+  if (i < 0) return ents.length ? '' : '테이블 없음';
+  const e = ents[i]!;
+  return `시트 ${i + 1}/${ents.length} · ${e.phys ? `${e.phys} ` : ''}${e.name}`;
+}
+
 /** 기준 버전 선택지 — 최신 확정본 · 작업본(작업 중일 때) · 주소로 연 제출 사본(조정자 결정 ③ — 이전 확정본은 601 · 602 뒤) */
-export function verOptionsOf(v: ModelVersion, snap: string | null): Array<[string, string]> {
+/** snapVer = 열람을 확인한 사본의 버전(모르면 문서 번호로) — 이름은 DDL 화면과 같게(‘vN 제출 사본 — 검토용(결재 중)’) */
+export function verOptionsOf(v: ModelVersion, snap: string | null, snapVer: number | null = null): Array<[string, string]> {
   const confVer = confirmedVerOf(v);
   const opts: Array<[string, string]> = [];
   if (confVer) opts.push(['conf', `v${confVer} 확정본 (공식)`]);
   if (v.state === 'edit') opts.push(['work', `v${v.ver} 작업본 — 미리보기(승인 전)`]);
-  if (snap) opts.push([`snap:${snap}`, `제출 사본 · ${snap}`]);
+  if (snap) opts.push([`snap:${snap}`, snapVer ? `v${snapVer} 제출 사본 — 검토용(결재 중)` : `제출 사본 · ${snap}`]);
   return opts;
 }
 
