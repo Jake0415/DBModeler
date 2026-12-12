@@ -591,7 +591,7 @@ describe('⑤ 모델 반영', () => {
     expect(localStorage.getItem('neodb-basket-tmodin')).toBeNull();
     expect(screen.queryByText(/바구니에 \d+건 담았습니다/)).toBeNull();
   });
-  it('[BH-term-wizard-069] 계정 확인을 기다리는 동안 다시 눌러도 — 처리는 한 번만 시작한다(TP4003-05)', async () => {
+  it('계정 확인을 기다리는 동안 다시 눌러도 — 처리는 한 번만 시작한다(TP4003-05)', async () => {
     let me = 0;
     let armed = false; // 셸이 처음 묻는 /auth/me는 막지 않는다
     let release: () => void = () => {};

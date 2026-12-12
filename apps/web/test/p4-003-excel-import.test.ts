@@ -185,16 +185,31 @@ describe('검증 진행 막대 표본(F-1279)', () => {
     const EVERY = { ms: 1000, pct: 5 };
     let t0 = 0;
     const inner = f.responder;
-    // 서버 흉내 — worker(apps/worker jobs/dict-batch.ts flush)는 2,000행을 넣을 때마다 보고, 앞 기록보다 5%p 이상 · 1초 이상 지났을 때만 rows_done을 쓴다.
-    // 판정이 시간에 고르게 간다고 보고, 조회 시점(el)에 DB에 남아 있는 값 = 마지막 기록 시점의 값이다(조회마다 새 값을 만들지 않는다)
-    const written = (el: number) => {
-      let last = { at: 0, rows: 0 };
-      for (let at = 0; at <= el; at += 1) {
-        const rows = Math.floor((TOTAL * at) / VERIFY_MS / CHUNK) * CHUNK;
-        if (rows > last.rows && Math.floor((100 * rows) / TOTAL) - Math.floor((100 * last.rows) / TOTAL) >= EVERY.pct && at - last.at >= EVERY.ms) last = { at, rows };
+    // 서버 흉내 — worker(apps/worker jobs/dict-batch.ts 160 · 161 · 277 ~ 288 flush)와 같은 판정: 2,000행(chunkRows)을 넣은 시점에만 검사하고,
+    // 앞 기록보다 5%p 이상(pct = floor(n / total × 100)) · 1초 이상(lastAt 처음 = 시작 시각) 지났을 때만 rows_done을 쓴다. 마지막 조각은 늘 쓴다(force).
+    // 판정이 시간에 고르게 간다고 보면(2,000행 = 240ms) 기록 시점이 정해진다 — 조회 시점(el)에 DB에 남은 값 = 그 전 마지막 기록 값
+    const records: Array<{ at: number; rows: number }> = [];
+    {
+      let lastAt = 0;
+      let lastPct = 0;
+      for (let n = CHUNK; n <= TOTAL; n += CHUNK) {
+        const at = (n / TOTAL) * VERIFY_MS;
+        const pct = Math.floor((n / TOTAL) * 100);
+        const force = n === TOTAL;
+        if (force || (pct - lastPct >= EVERY.pct && at - lastAt >= EVERY.ms)) {
+          lastPct = pct;
+          lastAt = at;
+          records.push({ at, rows: Math.min(n, TOTAL) });
+        }
       }
-      return last.rows;
-    };
+    }
+    // worker 판정 그대로면 첫 기록은 1.2초 10,000행, 다음은 2.4초 20,000행, 끝 3.6초 30,000행(마감)
+    expect(records).toEqual([
+      { at: 1200, rows: 10000 },
+      { at: 2400, rows: 20000 },
+      { at: 3600, rows: 30000 },
+    ]);
+    const written = (el: number) => records.filter((r) => r.at <= el).at(-1)?.rows ?? 0;
     f.responder = async (url, init) => {
       const r = await inner(url, init);
       const u = new URL(url, 'http://x');
