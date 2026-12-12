@@ -11,8 +11,8 @@ import { useApi } from '../../../context';
 import { josa } from '../../system/areaRules';
 import { LOCAL } from '../collabPort';
 import type { ModelCtx } from '../registry';
-import { candidateArgs, clip, linkedName } from './attrCodeRules';
-import { useCodeLookup } from './codeLookup';
+import { candidateArgs, clip, codeGoneOf, linkedName } from './attrCodeRules';
+import { useCodeGone, useCodeLookup } from './codeLookup';
 
 /** 찾기 글의 길이 상한(계약) */
 const Q_MAX = 100;
@@ -44,8 +44,9 @@ export function AttrCode({ ctx, e, a, ro }: { ctx: ModelCtx; e: EntitySnap; a: A
       return r.data.items;
     },
   });
-  // 확인해 보니 없는(못 보는) 코드는 후보 캐시에 남아 있어도 이름을 보이지 않는다(F-1217)
-  const gone = !!a.codeId && !!look && !look.code(a.codeId);
+  // 확인해 보니 없는(못 보는) 코드는 후보 캐시에 남아 있어도 이름을 보이지 않는다(F-1217) — 전체 조회가 실패해도 이 코드만 따로 확인한 결과로(F-1233)
+  const own = useCodeGone(api, a.codeId, ctx.system.code);
+  const gone = codeGoneOf(a.codeId, look, own);
   const items = (unknown && !q ? [] : (list.data ?? [])).filter((x) => !(gone && x.id === a.codeId));
   const name = a.codeId ? linkedName(a.codeId, look, items) : '';
   const bad = look ? attrCodeProblem(a, look) : null;

@@ -607,11 +607,40 @@ test('[BH-_shell-102] 관계 FK 메뉴의 목업 표시 항목 ‘이름 규칙 
   await expect(it).toBeVisible();
   await expect(it).toHaveAttribute('title', MOCK);
   await expect(it).not.toHaveAttribute('aria-disabled', 'true');
+  // 목업 3445 — 항목 끝에 ‘목업’ 표지(.tctx-m), 다른 항목에는 없음(F-1261 08)
+  await expect(it.locator('.tctx-m'), '목업 표지').toHaveText('목업');
+  await expect(ctx(m).locator('.tctx-m'), '목업 표지는 그 항목에만').toHaveCount(1);
   await it.click();
   await expect(toast(m, MOCK)).toBeVisible();
   await expect(ctx(m), '메뉴 닫힘').toBeHidden();
   expect(m.url(), '주소 그대로(다른 화면으로 가지 않음)').toBe(url);
   await expect(m.locator('#savest'), '모델을 바꾸지 않음').not.toContainText('저장 중');
+});
+
+test('[F-1229] 알림 두 개가 함께 뜨면 위아래로 쌓이고 서로 겹치거나 글이 잘리지 않는다(목업 .toasts 세로 쌓기 · 간격 8)', async ({ browser }) => {
+  const MOCK = '제약조건 이름을 명명 템플릿대로 다시 만듭니다(목업) — 시스템 설정 › 명명 템플릿';
+  const m = await model(browser);
+  await m.locator('#lp [data-v="P"]').click();
+  await expandRow(folder(m, '관계 \\(FK\\)'));
+  const fk = m.locator('#tr-obj .k-prel').first();
+  for (let i = 0; i < 2; i++) {
+    await menuOn(m, fk);
+    await mi(m, '이름 규칙 다시 적용').click();
+  }
+  const ts = m.locator('#toasts .toast', { hasText: MOCK });
+  await expect(ts).toHaveCount(2);
+  const [a, b] = [(await ts.nth(0).boundingBox())!, (await ts.nth(1).boundingBox())!];
+  expect(b.y, '둘째는 첫째 아래').toBeGreaterThanOrEqual(a.y + a.height + 7);
+  for (const t of [ts.nth(0), ts.nth(1)]) {
+    // 글 칸이 잘리지 않음(안 보이는 넘침 없음) · 알림 안에 들어 있음
+    const fit = await t.evaluate((el) => {
+      const tx = el.querySelector('.tx') as HTMLElement;
+      const r = el.getBoundingClientRect(), q = tx.getBoundingClientRect();
+      return { over: tx.scrollHeight - tx.clientHeight, inside: q.top >= r.top - 0.5 && q.bottom <= r.bottom + 0.5 };
+    });
+    expect(fit, '글이 알림 안에 다 보임').toEqual({ over: 0, inside: true });
+    await expect(t).toBeInViewport({ ratio: 1 });
+  }
 });
 
 /* ───────── 모델 화면 연동 ───────── */

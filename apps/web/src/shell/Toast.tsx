@@ -14,6 +14,8 @@ export type ToastType = 'success' | 'info' | 'danger';
 export interface ToastAction {
   label: string;
   fn: () => void;
+  /** 누른 뒤에도 토스트를 닫지 않는다 — 동작이 결과를 확인한 뒤 스스로 닫는다(세션 [계속 쓰기] — 서버 확인 뒤 · TP4004-01) */
+  stay?: boolean;
 }
 interface ToastItem {
   id: number;
@@ -35,6 +37,12 @@ const ListContext = createContext<{ items: ToastItem[]; dismiss: (id: number) =>
 
 /** 토스트 띄우기 — 셸 밖(로그인 · 오류 화면)에서는 아무것도 하지 않는다 */
 export const useToast = (): Show => useContext(ShowContext);
+/** 셸 안에서 띄운 토스트를 직접 닫아야 하는 쪽(세션 만료 알림 — BH-_shell-061) — 띄우기(번호를 돌려줌) · 닫기 */
+export function useToastCtl(): { show: ShowId; dismiss: (id: number) => void } {
+  const show = useContext(ShowContext);
+  const { dismiss } = useContext(ListContext);
+  return { show, dismiss };
+}
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
@@ -184,7 +192,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
           type="button"
           className="btn sm"
           onClick={() => {
-            onClose();
+            if (!a.stay) onClose();
             a.fn();
           }}
         >

@@ -704,8 +704,126 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
     }
   });
 
-  test('[BH-_shell-061] 30분 입력 없음 → 세션 만료 뒤 error?code=expired, 5분 전 알림', async () => {
-    test.fixme(true, '사양 확인 · 서버 칸 없음 — 목업에 시간 측정이 없고(행 ‘목업에서 확인 필요’), 서버 유휴 만료는 SESSION_EXPIRED → login?expired=1. 만료 5분 전 알림을 낼 만료 시각 칸이 /auth/me에 없음');
+  test('[BH-_shell-061] 입력 없이 25분 → 닫힐 때까지 남는 만료 5분 전 알림 + [계속 쓰기](누르거나 아무 입력 → ‘세션을 이어 갑니다’), 30분 → error?code=expired&from=<만료 순간 주소>', async ({ browser, baseURL }) => {
+    const WARN = '5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).';
+    const KEEP = '세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다';
+    const p = await pageAs(browser, baseURL, 'tda');
+    try {
+      // 브라우저 시계만 앞으로 돌린다(서버 세션 시간은 그대로) — 목업 시연 ?idle= 대신
+      await p.clock.install();
+      await open(p, '/dictionary');
+      const warn = p.getByRole('alert').filter({ hasText: WARN });
+      // 세션 만료 알림이 붙는 순간을 문구와 상관없이 모두 기록한다 — 잠깐 떴다가 응답과 함께 닫힌 이른 알림(D-127)도 잡는다(R33)
+      await p.evaluate(() => {
+        const box = window as unknown as { __idleWarns: string[] };
+        box.__idleWarns = [];
+        new MutationObserver((ms) => {
+          for (const m of ms)
+            m.addedNodes.forEach((n) => {
+              const t = n.textContent ?? '';
+              if (t.includes('세션이 끝납니다')) box.__idleWarns.push(t);
+            });
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      const warnsSeen = () => p.evaluate(() => (window as unknown as { __idleWarns: string[] }).__idleWarns);
+      const anyWarn = p.getByRole('alert').filter({ hasText: '세션이 끝납니다' });
+      // 입력 기준 25분 전에는 알림 없음 — 확인되지 않은 활동(화면을 연 요청)은 연 뒤 75초 무렵 한 번 조용히 서버에 확인한다(R21 · R31)
+      // 재기가 제때 돌게(15초마다) 처음 1분 30초는 시계를 흘린다 — 늦게 돈 타이머(입력 + 5분 뒤)는 자동 확인을 보내지 않는다(R31)
+      const confirm = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
+      await p.clock.runFor('01:30');
+      expect(await warnsSeen(), '확인 요청을 보내는 동안 — 문구와 상관없이 알림 없음').toEqual([]);
+      expect((await confirm).status(), '확인되지 않은 활동 → 서버 세션 확인').toBe(200);
+      await expect(anyWarn, '확인 응답 뒤 — 알림 없음').toHaveCount(0);
+      await p.clock.fastForward('23:20');
+      await expect(anyWarn, '24분 50초 — 문구와 상관없이 알림 없음').toHaveCount(0);
+      expect(await warnsSeen(), '24분 50초까지 한 번도 뜨지 않음(잠깐 떴다 닫힌 알림 포함)').toEqual([]);
+      await p.clock.fastForward('00:30');
+      await expect(warn).toHaveCount(1);
+      // 닫힐 때까지 남는다 — 몇 분이 더 지나도(만료 전)
+      await p.clock.fastForward('02:00');
+      await expect(warn).toHaveCount(1);
+      // [계속 쓰기] = 서버 세션 활동을 갱신하는 인증 요청(나 조회)을 보내고, 성공한 뒤에만 이어 간다고 안내한다(TP4004-01)
+      const meOk = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
+      await warn.getByRole('button', { name: '계속 쓰기' }).click();
+      expect((await meOk).status(), '[계속 쓰기] → 서버 세션 확인').toBe(200);
+      await expect(warn).toHaveCount(0);
+      await expect(p.locator('#toasts .toast', { hasText: KEEP })).toHaveCount(1);
+      // 다시 25분을 센다 — 아무 키 입력도 [계속 쓰기]와 같다
+      await p.clock.fastForward('25:10');
+      await expect(warn).toHaveCount(1);
+      const meKey = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
+      await p.keyboard.press('Shift');
+      expect((await meKey).status(), '알림 중 키 입력 → 서버 세션 확인').toBe(200);
+      await expect(warn).toHaveCount(0);
+      // 화면 안에서 쿼리 · #이 바뀐 뒤 30분 — 복귀 주소는 만료 순간의 주소
+      await p.evaluate(() => history.replaceState(history.state, '', '/dictionary?all=1&q=%EA%B3%A0%EA%B0%9D#more'));
+      const at = await p.evaluate(() => location.pathname + location.search + location.hash);
+      await p.clock.fastForward('30:10');
+      await expect(p).toHaveURL(`/error?code=expired&from=${encodeURIComponent(at)}`, { timeout: 15_000 });
+      await expect(p.getByRole('heading', { name: '30분 동안 입력이 없어 세션이 만료됐습니다' })).toBeVisible();
+      await expect(p.getByRole('link', { name: '다시 로그인하고 이어서 작업' })).toHaveAttribute('href', `/login?${new URLSearchParams({ expired: '1', from: at }).toString()}`);
+      // 서버 세션도 끝났다
+      const me = await p.request.get('/api/v1/auth/me');
+      expect(me.status(), '만료 뒤 /auth/me').toBe(401);
+    } finally {
+      await closePages(p);
+    }
+  });
+
+  test('[BH-_shell-061] 서버 쪽 유휴 만료(401) — [계속 쓰기]의 서버 확인이 401이면 이어 간다는 안내 없이 error?code=expired&from=<그 주소>', async ({ browser, baseURL }) => {
+    const WARN = '5분 뒤 세션이 끝납니다';
+    const KEEP = '세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다';
+    const p = await pageAs(browser, baseURL, 'tda');
+    try {
+      await p.clock.install();
+      await open(p, '/dictionary');
+      await p.clock.fastForward('25:10');
+      const warn = p.getByRole('alert').filter({ hasText: WARN });
+      await expect(warn).toHaveCount(1);
+      // 서버는 마지막 사용 시각으로 이미 세션을 끝냈다 — 그 뒤의 인증 요청은 401 SESSION_EXPIRED(session.service resolve)
+      let meCalls = 0;
+      await p.route((u) => u.pathname === '/api/v1/auth/me', (route) => {
+        meCalls++;
+        return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ code: 'SESSION_EXPIRED', message: '세션이 만료됐습니다' }) });
+      });
+      await warn.getByRole('button', { name: '계속 쓰기' }).click();
+      await expect(p).toHaveURL(`/error?code=expired&from=${encodeURIComponent('/dictionary')}`, { timeout: 15_000 });
+      expect(meCalls, '[계속 쓰기] → 서버 세션 확인').toBeGreaterThan(0);
+      await expect(p.getByRole('heading', { name: '30분 동안 입력이 없어 세션이 만료됐습니다' })).toBeVisible();
+      await expect(p.locator('#toasts .toast', { hasText: KEEP }), '연장되지 않았으니 이어 간다는 안내 없음').toHaveCount(0);
+    } finally {
+      await closePages(p);
+    }
+  });
+
+  test('[BH-_shell-061] 같은 세션의 탭들은 마지막 활동을 공유 — 다른 탭에서 작업 중이면 입력 없는 탭이 알리거나 로그아웃하지 않는다(TP4004-02)', async ({ browser, baseURL }) => {
+    const WARN = '5분 뒤 세션이 끝납니다';
+    const a = await pageAs(browser, baseURL, 'tda');
+    try {
+      // 두 탭은 같은 브라우저 문맥(같은 세션 쿠키 · 같은 저장소 · 같은 시계)
+      await a.clock.install();
+      await open(a, '/dictionary');
+      const b = await a.context().newPage();
+      await open(b, '/');
+      // 20분 뒤 a 탭에서만 작업
+      await a.clock.fastForward('20:00');
+      await a.keyboard.press('Shift');
+      // b 탭 기준으로는 입력 없이 26분 · 31분 — a의 활동이 있으니 알림도 만료도 없다
+      await a.clock.fastForward('06:00');
+      await expect(b.getByRole('alert').filter({ hasText: WARN }), '26분 — 다른 탭에서 작업 중이면 알림 없음').toHaveCount(0);
+      await a.clock.fastForward('05:00');
+      await b.waitForTimeout(500);
+      await expect(b).toHaveURL('/');
+      await expect(a).toHaveURL('/dictionary');
+      const me = await a.request.get('/api/v1/auth/me');
+      expect(me.status(), '서버 세션 유지').toBe(200);
+      // 공유 시각(a의 마지막 입력)에서 25분이면 두 탭 모두 알림
+      await a.clock.fastForward('14:30');
+      await expect(b.getByRole('alert').filter({ hasText: WARN })).toHaveCount(1);
+      await expect(a.getByRole('alert').filter({ hasText: WARN })).toHaveCount(1);
+    } finally {
+      await closePages(a);
+    }
   });
 
   test('[BH-_shell-062][BH-_shell-064] 다른 탭에서 사용자가 바뀜 → 오류 토스트(닫기 전까지 남음 · [닫기] · [새로고침]) 한 번만', async ({ browser, baseURL }) => {

@@ -21,6 +21,7 @@ import { useApi } from '../context';
 import { Icon, Mark } from '../shell/icons';
 import { flashState } from '../shell/Toast';
 import { clearTree } from '../shell/treeCmdBus';
+import { startSession } from '../shell/idleRules';
 import { ME_QUERY_KEY } from '../session/SessionGate';
 import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError';
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
@@ -154,6 +155,8 @@ export function LoginPage() {
       // 서버 세션이 이 계정으로 바뀌었다 — 갈래(변경 단계 · 이동)보다 먼저 이전 세션의 캐시를 비운다(TP108-01)
       qc.clear();
       clearTree(); // 이전 세션의 모델 트리 자료 · 이어받을 명령도(TP2406g-R1-01)
+      // 새 세션 표지 · 지난 세션의 공유 유휴 시각 비우기(TP4004-R1 · R2 — 다른 탭의 지난 세션이 이 세션을 로그아웃하지 않게)
+      startSession(window.localStorage);
       if (r.data.pwChangeRequired) {
         secret.set(pw);
         // 변경 단계의 비밀번호 변경(쓰기)에 붙일 계정 — /auth/me 전이라 로그인한 ID(= 사용자 id)를 화면이 안다(F-721 · session/actor)
