@@ -253,6 +253,13 @@
       "when": 1797106843394,
       "tag": "0035_p4_002_row_out",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797108478470,
+      "tag": "0036_p4_002_cand_judge",
+      "breakpoints": true
     }
   ]
 }
