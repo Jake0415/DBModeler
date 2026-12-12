@@ -78,9 +78,26 @@ describe('T-P4-001 엑셀 가져오기 기준본 범위(F-1271 · F-1272)', () =
     expect(dictBaselineScopeLabel('term', { scope: 'org', q: '요구사항' })).toBe('용어 · 검색 결과(요구사항)');
     expect(dictBaselineNarrowed({ scope: 'filter', q: '', filters: { st: 'pending', dg: 'DG01' } })).toBe(false);
     expect(dictBaselineScopeLabel('word', { scope: 'filter', q: '', filters: { st: 'pending', dg: 'DG01' } })).toBe('단어 · 기관 사전 전체');
-    expect(dictBaselineNarrowed({ scope: 'filter', q: null, filters: { ids: ['C-1'] } })).toBe(true);
-    expect(dictBaselineScopeLabel('code', { scope: 'filter', q: '고객', filters: { ids: ['C-1', 'C-2'], st: 'pending' } })).toBe('코드값 · 검색 결과(고객) · 반영 항목(2건)');
+    // 반영본(파일 이름 ‘…_반영본.xlsx’ — dict-batch-files 반영본 내려받기)으로 확인될 때만 filters.ids를 적용 조건으로 본다
+    const reflected = { fileName: '용어_일괄_반영본.xlsx' };
+    expect(dictBaselineNarrowed({ scope: 'filter', q: null, filters: { ids: ['C-1'] } }, reflected)).toBe(true);
+    expect(dictBaselineScopeLabel('code', { scope: 'filter', q: null, filters: { ids: ['C-1', 'C-2'] } }, reflected)).toBe('코드값 · 반영 항목(2건)');
     expect(dictBaselineNarrowed({ scope: 'blank', q: '고객' })).toBe(false);
+  });
+
+  it('[BH-excel-import-052] TP4001-R1 — 일반 편집용 내려받기가 무시한 filters.ids는 예전 기록에서도 적용 조건이 아니다(narrowed=false)', () => {
+    const general = { fileName: 'KDA표준사전_용어_202612131200_기준.xlsx' };
+    expect(dictBaselineNarrowed({ scope: 'org', q: null, filters: { ids: ['T-1', 'T-2'] } }, general)).toBe(false);
+    expect(dictBaselineScopeLabel('term', { scope: 'org', q: null, filters: { ids: ['T-1', 'T-2'] } }, general)).toBe('용어 · 기관 사전 전체');
+    expect(dictBaselineNarrowed({ scope: 'filter', q: null, filters: { ids: ['T-1'] } }, general)).toBe(false);
+    // 반영본인지 알 수 없으면(파일 이름을 넘기지 않음) ids를 적용하지 않는다 — 수정 전과 같이
+    expect(dictBaselineNarrowed({ scope: 'org', q: null, filters: { ids: ['T-1'] } })).toBe(false);
+    expect(dictBaselineNarrowed({ scope: 'filter', q: null, filters: { ids: ['T-1'] } })).toBe(false);
+    // 반영본 이름이어도 반영본 꼴(scope filter)이 아니면 ids를 적용하지 않는다. 검색어는 그대로 적용
+    expect(dictBaselineNarrowed({ scope: 'org', q: null, filters: { ids: ['T-1'] } }, { fileName: 'x_반영본.xlsx' })).toBe(false);
+    expect(dictBaselineScopeLabel('code', { scope: 'org', q: '고객', filters: { ids: ['C-1', 'C-2'], st: 'pending' } }, general)).toBe('코드값 · 검색 결과(고객)');
+    // applied가 있는 새 기록은 파일 이름과 상관없이 applied를 따른다
+    expect(dictBaselineNarrowed({ scope: 'filter', q: null, filters: { ids: ['T-1'] }, applied: { q: null, ids: 1 } }, general)).toBe(true);
   });
 });
 

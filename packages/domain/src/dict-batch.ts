@@ -424,30 +424,39 @@ export function dictBaselineScopeRecord(
   return { scope: input.scope, q: input.q, filters: input.filters, applied: { q: q || null, ids: !blank && appliedIds ? appliedIds.length : null } };
 }
 
+/** 기준본 행의 기록 밖 정보(intake.dict_baselines) — 예전 기록이 반영본인지 확인할 때 쓴다(TP4001-R1) */
+export interface DictBaselineMeta { fileName?: string | null }
+/** 반영본 내려받기의 파일 이름 꼬리(dict-batch-files 반영본 — title ‘{묶음 파일}_반영본’). 일반 편집용 내려받기는 ‘…_기준.xlsx’ */
+export const DICT_BASELINE_REFLECTED_SUFFIX = '_반영본.xlsx';
+/** 예전 기록(applied 없음)이 반영본으로 확인되는가 — 반영본 꼴(scope filter) + 파일 이름 꼬리. 확인할 수 없으면 false(TP4001-R1) */
+const isReflectedLegacy = (s: DictBaselineScopeRaw, meta?: DictBaselineMeta | null): boolean =>
+  s.scope === 'filter' && typeof meta?.fileName === 'string' && meta.fileName.endsWith(DICT_BASELINE_REFLECTED_SUFFIX);
+
 /**
  * 기준본이 실제로 적용한 조건. applied가 있으면 그 값, 없으면(예전 기록) 당시 다운로드 동작 — 검색어는 scope와 상관없이 적용(dict-batch-files loadOrgItems),
- * filters는 반영본이 넘긴 ids(배열)만 적용하고 다른 키는 적용하지 않았다. 빈 양식 · 기록 없음 = 아무것도 적용하지 않음
+ * filters.ids는 **반영본으로 확인될 때만**(meta.fileName — TP4001-R1) 적용 조건이다. 일반 편집용 내려받기는 요청의 filters(ids 포함)를 기록만 하고 적용하지 않았다.
+ * 빈 양식 · 기록 없음 = 아무것도 적용하지 않음
  */
-export function dictBaselineApplied(s: DictBaselineScopeRaw | null | undefined): DictBaselineApplied {
+export function dictBaselineApplied(s: DictBaselineScopeRaw | null | undefined, meta?: DictBaselineMeta | null): DictBaselineApplied {
   if (!s || s.scope === 'blank') return { q: null, ids: null };
   if (isObj(s.applied)) {
     const a = s.applied;
     return { q: qOf(a.q) || null, ids: typeof a.ids === 'number' && Number.isInteger(a.ids) && a.ids >= 0 ? a.ids : null };
   }
-  const ids = isObj(s.filters) && Array.isArray(s.filters.ids) ? s.filters.ids.length : null;
+  const ids = isReflectedLegacy(s, meta) && isObj(s.filters) && Array.isArray(s.filters.ids) ? s.filters.ids.length : null;
   return { q: qOf(s.q) || null, ids };
 }
 
 /** 실제로 좁혀 내려받은 기준본인가(TP4001-03) — 적용된 검색어나 항목 ID 거르기가 있을 때만. 적용하지 않은 filters 키 · 기관 사전 전체 · 빈 양식은 좁히지 않음 */
-export function dictBaselineNarrowed(s: DictBaselineScopeRaw | null | undefined): boolean {
-  const a = dictBaselineApplied(s);
+export function dictBaselineNarrowed(s: DictBaselineScopeRaw | null | undefined, meta?: DictBaselineMeta | null): boolean {
+  const a = dictBaselineApplied(s, meta);
   return a.q !== null || a.ids !== null;
 }
 
 /** 범위 이름 — 적용된 조건으로 ‘{종류} · 검색 결과({q})’ · ‘{종류} · 반영 항목(n건)’ · 둘 다면 이어서, 좁히지 않았으면 ‘{종류} · 기관 사전 전체’ */
-export function dictBaselineScopeLabel(kind: DictBatchKind, s: DictBaselineScopeRaw | null | undefined): string {
+export function dictBaselineScopeLabel(kind: DictBatchKind, s: DictBaselineScopeRaw | null | undefined, meta?: DictBaselineMeta | null): string {
   const k = DICT_BATCH_KIND_NAME[kind];
-  const a = dictBaselineApplied(s);
+  const a = dictBaselineApplied(s, meta);
   if (a.q === null && a.ids === null) return `${k} · 기관 사전 전체`;
   return [k, a.q !== null ? `검색 결과(${a.q})` : '', a.ids !== null ? `반영 항목(${a.ids}건)` : ''].filter(Boolean).join(' · ');
 }
