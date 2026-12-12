@@ -1290,3 +1290,4 @@
 | F-1283 | [속도] fixme 13행: BH-_shell-089 · 103, BH-approvals-049 · 100 · 122 · 162 · 163, BH-excel-import-139, BH-uploads-011 · 024 · 025 · 036 · 037 | 높음 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
 | F-1284 | [속도] 단위만 · 시험 없음(새): BH-candidates-022 · BH-std-common-034 · BH-term-wizard-069(D-077 셸 공통 문구) · BH-excel-import-085(태그 뺌) · BH-outputs-014(F-1268) | 중간 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
 | F-1285 | [속도] 태그 없는 시험 10개 통과 안 함: playwright.json에 결과가 있는데 ‘실행 사실 없음’으로 나온 6파일(dictionary-p3cov · -b, model-p3cov, shell-p3, system-p3cov · -b — trace 결과 연결 확인) · uploads-p3 354 건너뜀 등 | 중간 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1286 | [속도] 표 밀도 · 테마 · 시작 화면을 서버(사용자 환경 설정)에 저장 — W1은 브라우저 저장(D-123 ⑧, BH-_shell-077) | 낮음 | P6 | P4 시작([D-123](decisions/D-123-p4-start.md)) |

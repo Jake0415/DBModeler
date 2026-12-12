@@ -24,7 +24,7 @@
                                       "phase":  "P4",
                                       "tasks":  [
                                                     "T-P1-09",
-                                                    "P4:사업 · 두 사람 확인"
+                                                    "T-P4-107"
                                                 ]
                                   },
                     "mypage.html":  {
@@ -32,7 +32,8 @@
                                         "tasks":  [
                                                       "T-P1-09",
                                                       "T-P3-703",
-                                                      "P4:위임 · 조회 범위 · 감리"
+                                                      "T-P4-203",
+                                                      "T-P4-204"
                                                   ]
                                     },
                     "settings.html":  {
@@ -41,14 +42,16 @@
                                                         "T-P1-09",
                                                         "T-P2-205",
                                                         "T-P2-405",
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-103",
+                                                        "T-P4-104",
+                                                        "T-P4-105"
                                                     ]
                                       },
                     "audit.html":  {
                                        "phase":  "P4",
                                        "tasks":  [
                                                      "T-P1-10",
-                                                     "P4:위임 · 조회 범위 · 감리"
+                                                     "T-P4-206"
                                                  ]
                                    },
                     "std-common.html":  {
@@ -226,7 +229,7 @@
         "BH-model-488":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
         "BH-model-489":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
         "BH-term-wizard-057":  { "verify":  "exempt", "decision":  "D-121", "exemptReason":  "현재 권한표(PERMS)에서 model.edit를 가진 역할은 모두 dict.request도 가져 생기지 않는 상황(코드 분기 · 단위 시험은 유지)" },
-        "BH-outputs-019":  { "phase":  "P4", "tasks":  [ "P4:산출물 양식 · 표지 계약" ], "note":  "D-121 — 만들기 계약(ExportCreate)에 양식 · 표지 칸이 없음(F-1266)" },
+        "BH-outputs-019":  { "phase":  "P4", "tasks":  [ "T-P4-005" ], "note":  "D-121 — 만들기 계약(ExportCreate)에 양식 · 표지 칸이 없음(F-1266)" },
         "BH-model-015":  { "verify":  "exempt", "decision":  "D-070", "exemptReason":  "구조 차이 — 목업은 sessionStorage(dbm-apply)로 결과를 넘기지만 구현은 서버 적용(std-align apply · BH-standardize-057)" },
         "BH-model-526":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "구조 차이 — dbm-apply 넘김은 표준 맞추기 서버 적용(T-P2-503 · standardize/flow.ts)으로 바뀜, 같은 동작은 standardize 행이 덮음(D-070과 같은 근거, 장부 G6B07)" },
         "BH-model-016":  { "phase":  "P3", "tasks":  [ "T-P3-018" ], "note":  "D-094 덧붙임 1 — 열 때 신청 결과 반영(F-860)" },
@@ -287,7 +290,30 @@
         "BH-system-072":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
         "BH-system-073":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "D-094 결정 2 · 4 — 시스템 영역 정리 · 시스템 삭제(장부 G6B12)" },
         "BH-system-025":  { "phase":  "P6", "tasks":  [ "P6:영역 · 시스템 정리(D-094)" ], "note":  "장부 G6B12 수정 1 — 보관함 · 사용 중지 요청(D-094 결정 2와 같은 묶음)" },
-        "BH-login-041":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ], "note":  "D-094 덧붙임 1 — 마이페이지 시작 화면(결정 2의 P6를 P4로 고침)" },
+        "BH-login-041":  { "phase":  "P4", "tasks":  [ "T-P4-204" ], "note":  "D-094 덧붙임 1 — 마이페이지 시작 화면(결정 2의 P6를 P4로 고침)" },
+        "BH-approvals-001":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-205" ], "note":  "단계를 R-08(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-004":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-106" ], "note":  "단계를 R-01(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-009":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-109" ], "note":  "단계를 N-04(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-033":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-205" ], "note":  "단계를 R-08(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-041":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-205" ], "note":  "단계를 R-12(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-089":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-205" ], "note":  "단계를 R-08(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-091":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-205" ], "note":  "단계를 R-08(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-111":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-205" ], "note":  "단계를 R-08(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-124":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-205" ], "note":  "단계를 R-08(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-approvals-164":  { "phase":  "P4", "tasks":  [ "T-P2-205", "T-P2-603", "T-P4-109" ], "note":  "단계를 R-01(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-ddl-002":  { "phase":  "P4", "tasks":  [ "T-P2-703", "T-P4-109" ], "note":  "단계를 N-05(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-ddl-010":  { "phase":  "P4", "tasks":  [ "T-P2-703", "T-P4-109" ], "note":  "단계를 R-01(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-ddl-012":  { "phase":  "P4", "tasks":  [ "T-P2-703", "T-P4-109" ], "note":  "단계를 N-02(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-ddl-033":  { "phase":  "P4", "tasks":  [ "T-P2-703", "T-P4-109" ], "note":  "단계를 N-05(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-ddl-040":  { "phase":  "P4", "tasks":  [ "T-P2-703", "T-P4-109" ], "note":  "단계를 N-02(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-ddl-041":  { "phase":  "P4", "tasks":  [ "T-P2-703", "T-P4-109" ], "note":  "단계를 N-03(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-import-excel-080":  { "phase":  "P4", "tasks":  [ "T-P2-303", "T-P4-109" ], "note":  "단계를 N-04(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-import-excel-082":  { "phase":  "P4", "tasks":  [ "T-P2-303", "T-P4-109" ], "note":  "단계를 N-04(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-import-excel-083":  { "phase":  "P4", "tasks":  [ "T-P2-303", "T-P4-109" ], "note":  "단계를 N-04(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-model-497":  { "phase":  "P4", "tasks":  [ "T-P2-406", "T-P2-504", "T-P2-603", "T-P4-109" ], "note":  "단계를 N-01(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-outputs-006":  { "phase":  "P4", "tasks":  [ "T-P2-703", "T-P3-503", "T-P4-109" ], "note":  "단계를 N-05(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-standardize-063":  { "phase":  "P4", "tasks":  [ "T-P2-504", "T-P4-109" ], "note":  "단계를 R-01(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
+        "BH-term-wizard-083":  { "phase":  "P4", "tasks":  [ "T-P3-603", "T-P4-109" ], "note":  "단계를 N-04(P4)에 맞춤 · D-123 — 행별 배정(끌려온 행 · 대리 · 확인 요청)" },
         "BH-model-030":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
         "BH-model-032":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
         "BH-model-034":  { "verify":  "unit", "decision":  "D-094", "note":  "D-094 덧붙임 1 — unit 유지(E2E로 상황을 만들 수 없음 · 032 · 429는 collab 병합이라 의도된 차이)" },
@@ -441,20 +467,20 @@
         "BH-standardize-035":  { "verify": "exempt", "decision": "D-114", "exemptReason": "구조 차이 — 표준 제외 규칙은 rules의 고정 규칙(STD_NA_RULES)이라 추가 신청을 받을 곳이 없음(목업 행도 ‘목업에서 확인 필요’)" },
         "BH-dict-grid-013":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
         "BH-dict-grid-014":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
-        "BH-ddl-024":  { "phase":  "P4", "tasks":  [ "P4:사업 · 두 사람 확인" ], "note":  "장부 G6B15 — 담당 시스템 밖 모델러(담당 넓히기 두 사람 확인)" },
-        "MS-mypage-1":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
-        "MS-mypage-2":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
-        "MS-mypage-3":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
-        "BH-login-004":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-019":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-020":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-023":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-024":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-025":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-026":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-027":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-029":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
-        "BH-login-038":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ], "note":  "D-094 덧붙임 1 — 마이페이지 시작 화면(결정 2의 P6를 P4로 고침)" },
+        "BH-ddl-024":  { "phase":  "P4", "tasks":  [ "T-P4-109" ], "note":  "장부 G6B15 — 담당 시스템 밖 모델러(담당 넓히기 두 사람 확인)" },
+        "MS-mypage-1":  { "phase":  "P4", "tasks":  [ "T-P4-203" ] },
+        "MS-mypage-2":  { "phase":  "P4", "tasks":  [ "T-P4-204" ] },
+        "MS-mypage-3":  { "phase":  "P4", "tasks":  [ "T-P4-204" ] },
+        "BH-login-004":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-019":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-020":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-023":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-024":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-025":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-026":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-027":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-029":  { "phase":  "P4", "tasks":  [ "T-P4-304" ] },
+        "BH-login-038":  { "phase":  "P4", "tasks":  [ "T-P4-204" ], "note":  "D-094 덧붙임 1 — 마이페이지 시작 화면(결정 2의 P6를 P4로 고침)" },
         "BH-login-018":  { "phase":  "P2", "tasks":  [ "T-P1-08", "T-P2-406" ] },
         "BH-_shell-114":  { "decision":  "Q-4" },
         "BH-_shell-115":  { "decision":  "Q-4" },
@@ -1379,7 +1405,7 @@
                  "R-01":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-02":  {
@@ -1391,7 +1417,7 @@
                  "R-03":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-04":  {
@@ -1422,19 +1448,19 @@
                  "R-08":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:위임 · 조회 범위 · 감리"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-09":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-10":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-11":  {
@@ -1446,13 +1472,13 @@
                  "R-12":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:위임 · 조회 범위 · 감리"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-13":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-14":  {
@@ -1471,7 +1497,7 @@
                  "R-16":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-17":  {
@@ -1501,25 +1527,25 @@
                  "R-21":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:위임 · 조회 범위 · 감리"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-22":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-23":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "R-26":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ],
                               "note":  "제목을 원본(claude-r2rbac-agree)에서 확인해 채울 것"
                           },
@@ -1538,43 +1564,43 @@
                  "N-01":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-104"
                                         ]
                           },
                  "N-02":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-102"
                                         ]
                           },
                  "N-03":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-103"
                                         ]
                           },
                  "N-04":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:위임 · 조회 범위 · 감리"
+                                            "T-P4-107"
                                         ]
                           },
                  "N-05":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-102"
                                         ]
                           },
                  "N-06":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-104"
                                         ]
                           },
                  "N-07":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:SSO · 메일 · 기한 만료"
+                                            "T-P4-303"
                                         ]
                           },
                  "ARCH-13.1":  {
@@ -1741,25 +1767,25 @@
                  "S-10":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:위임 · 조회 범위 · 감리"
+                                            "T-P4-207"
                                         ]
                           },
                  "S-11":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-108"
                                         ]
                           },
                  "S-12":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-108"
                                         ]
                           },
                  "S-17":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:위임 · 조회 범위 · 감리"
+                                            "T-P4-207"
                                         ]
                           },
                  "S-23":  {
@@ -1814,8 +1840,8 @@
                  "S-26":  { "phase":  "P3", "tasks":  [ "T-P3-405" ] },
                  "S-27":  { "phase":  "P3", "tasks":  [ "T-P3-605" ] },
                  "S-28":  { "phase":  "P3", "tasks":  [ "T-P3-707" ] },
-                 "BH-_shell-077":  { "phase":  "P4", "tasks":  [ "P4:마이페이지" ], "note":  "D-114 — 표 밀도를 고르는 화면(BH-mypage-052)이 P4" },
-                 "BH-_shell-061":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ], "note":  "D-114 — 만료 5분 전 알림은 서버 칸 필요" },
+                 "BH-_shell-077":  { "phase":  "P4", "tasks":  [ "T-P4-204" ], "note":  "D-114 — 표 밀도를 고르는 화면(BH-mypage-052)이 P4" },
+                 "BH-_shell-061":  { "phase":  "P4", "tasks":  [ "T-P4-304" ], "note":  "D-114 — 만료 5분 전 알림은 서버 칸 필요" },
                  "BH-_shell-110":  { "verify": "exempt", "decision": "D-114", "exemptReason": "구조 차이 — 캔버스 760 + 트리 240이 안 들어가는 폭은 제품 최소 폭보다 좁음" },
                  "BH-dict-grid-058":  { "verify":  "exempt", "decision":  "D-114", "exemptReason":  "구조 차이 — 목업도 제품도 코드 탭에 빈 행을 늘 채워, 코드 행이 하나도 없는 작성 표를 화면으로 만들 수 없음(T-P3-904 확인)" },
                  "S-21":  {
@@ -1921,7 +1947,7 @@
                  "BH-settings-047":  {
                                          "phase":  "P4",
                                          "tasks":  [
-                                                       "P4:사업 · 두 사람 확인"
+                                                       "T-P4-105"
                                                    ],
                                          "note":  "목업은 (목업) 문구만 — 실제 기능, 범위는 UX · 계약 판단",
                                          "verify":  "test"
@@ -1929,7 +1955,7 @@
                  "BH-settings-051":  {
                                          "phase":  "P4",
                                          "tasks":  [
-                                                       "P4:사업 · 두 사람 확인"
+                                                       "T-P4-105"
                                                    ],
                                          "note":  "목업은 (목업) 문구만 — 실제 기능, 범위는 UX · 계약 판단",
                                          "verify":  "test"
@@ -1979,14 +2005,14 @@
                  "BH-login-022":  {
                                       "phase":  "P4",
                                       "tasks":  [
-                                                    "P4:SSO · 메일 · 기한 만료"
+                                                    "T-P4-304"
                                                 ],
                                       "note":  "SSO 로그인 — P4"
                                   },
                  "MS-login-3":  {
                                     "phase":  "P4",
                                     "tasks":  [
-                                                  "P4:SSO · 메일 · 기한 만료",
+                                                  "T-P4-304",
                                                   "T-P1-16"
                                               ],
                                     "note":  "SSO 실패 상태 — P4"
@@ -2093,7 +2119,7 @@
                  "R-25":  {
                               "phase":  "P4",
                               "tasks":  [
-                                            "P4:사업 · 두 사람 확인"
+                                            "T-P4-951"
                                         ]
                           },
                  "BH-approvals-138":  {
@@ -2135,98 +2161,98 @@
                  "BH-approvals-143":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-144":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-145":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-146":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-147":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-148":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-149":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-150":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-151":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-152":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-153":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-154":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-155":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       },
                  "BH-approvals-156":  {
                                           "phase":  "P4",
                                           "tasks":  [
-                                                        "P4:사업 · 두 사람 확인"
+                                                        "T-P4-106"
                                                     ],
                                           "note":  "결재함 › 확인 요청(R-01 · R-03) — P4"
                                       }
