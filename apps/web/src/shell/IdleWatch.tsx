@@ -13,7 +13,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context';
 import { exitState } from '../session/sessionExit';
 import { useToastCtl } from './Toast';
-import { FIRST_TICK_MS, KEEP_LABEL, KEEP_TEXT, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
+import { AUTO_KEY, FIRST_TICK_MS, KEEP_LABEL, claimOnce, KEEP_TEXT, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
 
 const INPUTS = ['keydown', 'pointerdown', 'wheel'] as const;
 
@@ -54,6 +54,23 @@ export function IdleWatch() {
       readTouched: () => readShared(window.localStorage, TOUCH_KEY),
       writeTouched: (t) => writeShared(window.localStorage, t, TOUCH_KEY),
       session: () => readSession(window.localStorage),
+      // 자동 확인은 탭 사이에서도 입력마다 한 번(R31) — 공유 기록 확인 · 쓰기를 Web Locks 안에서(없으면 바로)
+      confirmOnce: (key, send) => {
+        const claim = () => {
+          if (claimOnce(window.localStorage, key)) send();
+        };
+        const locks = 'locks' in navigator ? navigator.locks : undefined;
+        if (!locks?.request) return claim();
+        let ran = false;
+        locks
+          .request(AUTO_KEY, () => {
+            ran = true;
+            claim();
+          })
+          .catch(() => {
+            if (!ran) claim();
+          });
+      },
       expire: (reason) => {
         const to = expiredPath(window.location);
         const { api: a, qc: q, nav: n } = L.current;

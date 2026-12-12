@@ -22,14 +22,15 @@ function rig() {
 }
 
 describe('세션 만료 감시(BH-_shell-061)', () => {
-  it('[BH-_shell-061] 문구 — 목업 그대로(남은 시간 = 만료 시각(마지막 입력 + 30분)까지 올림, 1분 안이면 초 — 수정 4 R32)', () => {
+  it('[BH-_shell-061] 문구 — 목업 그대로(남은 시간 = 만료 시각(마지막 입력 + 30분)까지 분 올림, 최소 1분 — 목업 app.js Math.max(1, …) · 수정 5 R42)', () => {
     expect(IDLE_MS).toBe(30 * 60e3);
     expect(WARN_MS).toBe(25 * 60e3);
     expect(warnText(WARN_MS)).toBe('5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).');
     expect(warnText(IDLE_MS - 61e3)).toMatch(/^2분 뒤/);
     expect(warnText(IDLE_MS - 60e3)).toMatch(/^1분 뒤/);
-    expect(warnText(IDLE_MS - 15e3), '타이머가 늦어 29분 45초에 뜬 알림').toMatch(/^15초 뒤 세션이 끝납니다 — 25분 동안/);
-    expect(warnText(IDLE_MS - 1)).toMatch(/^1초 뒤/);
+    expect(warnText(IDLE_MS - 15e3), '타이머가 늦어 29분 45초에 뜬 알림도 목업처럼 최소 1분').toMatch(/^1분 뒤 세션이 끝납니다 — 25분 동안/);
+    expect(warnText(IDLE_MS - 1)).toMatch(/^1분 뒤/);
+    expect(warnText(IDLE_MS - 15e3)).not.toMatch(/초 뒤/);
     expect(KEEP_TEXT).toBe('세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다');
   });
 

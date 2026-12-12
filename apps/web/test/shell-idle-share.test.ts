@@ -14,6 +14,8 @@ import {
   CONFIRM_MS,
   CONFIRM_UNTIL_MS,
   WAIT_MS,
+  AUTO_KEY,
+  claimOnce,
   endSession,
   idleWatch,
   readSession,
@@ -24,7 +26,8 @@ import {
 } from '../src/shell/idleRules';
 
 const T0 = 1_000_000;
-function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string } } = {}) {
+const mapStore = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) });
+function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string }; auto?: Map<string, string> } = {}) {
   let t = T0;
   const log: string[] = [];
   const texts: string[] = [];
@@ -39,6 +42,8 @@ function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v
     kept: () => log.push(`kept:${KEEP_TEXT}`),
     expire: (why) => log.push(why === 'server' ? 'expire:server' : 'expire'),
     ...(o.session ? { session: () => o.session!.v } : {}),
+    // 탭 사이 자동 확인 한 번(R31) — 공유 저장소 모의(잠금 안 = 동기 실행)
+    ...(o.auto ? { confirmOnce: (key: string, send: () => void) => void (claimOnce(mapStore(o.auto!), key) && send()) } : {}),
     touch: () => {
       log.push('touch');
       return new Promise<TouchResult>((res) => pend.push(res));
@@ -641,12 +646,12 @@ describe('세션 만료 감시 — 서버 확인 시각 공유(F-393과 겹치�
 
 const TAIL = '계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).';
 describe('세션 만료 감시 — 고정 규칙(수정 4 — TP4004-R32 · R31 · 01)', () => {
-  it('[BH-_shell-061] R32 — 만료 시각은 하나(마지막 입력 + 30분): 타이머가 늦어 29분 45초에 첫 경고를 띄워도 30분에 만료 · 안내도 같은 시각 기준(‘15초 뒤’)', () => {
+  it('[BH-_shell-061] R32 — 만료 시각은 하나(마지막 입력 + 30분): 타이머가 늦어 29분 45초에 첫 경고를 띄워도 30분에 만료 · 안내는 목업대로 최소 ‘1분 뒤’(R42)', () => {
     const { w, log, texts, at } = opened();
     at(IDLE_MS - 15e3);
     w.tick();
     expect(log).toEqual(['warn']);
-    expect(texts[0]).toBe(`15초 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${TAIL}`);
+    expect(texts[0]).toBe(`1분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${TAIL}`);
     at(IDLE_MS - 1);
     w.tick();
     expect(log).toEqual(['warn']);
@@ -778,5 +783,95 @@ describe('세션 만료 감시 — 고정 규칙(수정 4 — TP4004-R32 · R31 
     expect(c.log).toEqual(['warn', 'touch', 'expire']);
     await c.answer('ok'); // 늦은 성공은 아무것도 하지 않는다
     expect(c.log).toEqual(['warn', 'touch', 'expire']);
+  });
+});
+
+describe('세션 만료 감시 — 수정 5(TP4004-R31 탭 사이 · R41 절대 마감)', () => {
+  it('[BH-_shell-061] R31 — 같은 세션의 두 탭이 첫 응답 전에 같은 공유 입력 시각을 보아도 자동 확인 요청은 1건(세션 표지 + 마지막 공유 입력 시각)', async () => {
+    const shared = { v: 0 };
+    const touched = { v: 0 };
+    const session = { v: 's1' };
+    const auto = new Map<string, string>();
+    const a = rig({ shared, touched, session, auto });
+    const b = rig({ shared, touched, session, auto });
+    a.at(CONFIRM_MS);
+    b.at(CONFIRM_MS);
+    a.w.tick();
+    b.w.tick(); // A의 답이 오기 전
+    const touches = () => [...a.log, ...b.log].filter((x) => x === 'touch').length;
+    expect(touches(), '두 탭 합쳐 한 번').toBe(1);
+    expect(auto.get(AUTO_KEY)).toBe(`s1:${T0}`);
+    await a.answer('fail');
+    for (let ms = CONFIRM_MS + TICK_MS; ms < CONFIRM_UNTIL_MS; ms += TICK_MS) {
+      a.at(ms);
+      b.at(ms);
+      a.w.tick();
+      b.w.tick();
+    }
+    expect(touches(), '실패 뒤에도 다른 탭이 같은 입력으로 다시 보내지 않음').toBe(1);
+    // 새 입력(B) — 그 입력의 자동 확인은 다시 한 번(두 탭 합쳐). 1분 전 공유 확인이 있어 입력 자체는 PING_MS 확인을 보내지 않는다
+    touched.v = T0 + 9 * 60e3;
+    b.at(10 * 60e3);
+    b.w.input();
+    const next = 10 * 60e3 + CONFIRM_MS;
+    a.at(next);
+    b.at(next);
+    b.w.tick();
+    a.w.tick();
+    expect(touches(), '새 입력에 한 번').toBe(2);
+    expect(auto.get(AUTO_KEY)).toBe(`s1:${T0 + 10 * 60e3}`);
+    // 다시 로그인(표지가 바뀜) — 같은 입력 시각이어도 새 세션의 한 번은 보낸다
+    expect(claimOnce(mapStore(auto), `s2:${T0 + 10 * 60e3}`)).toBe(true);
+    expect(claimOnce(mapStore(auto), `s2:${T0 + 10 * 60e3}`)).toBe(false);
+    // 저장소를 못 쓰면 이 탭만으로(보낸다)
+    const bad = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('full'); } };
+    expect(claimOnce(bad, 'x')).toBe(true);
+  });
+
+  it('[BH-_shell-061] R31 — 로그인 · 로그아웃은 자동 확인 기록도 지운다', () => {
+    const m = new Map<string, string>([[AUTO_KEY, 's0:1']]);
+    const st = { ...mapStore(m), removeItem: (k: string) => void m.delete(k) };
+    startSession(st, 's1');
+    expect(m.has(AUTO_KEY)).toBe(false);
+    m.set(AUTO_KEY, 's1:2');
+    endSession(st);
+    expect(m.has(AUTO_KEY)).toBe(false);
+  });
+
+  it('[BH-_shell-061] R41 — 대기 마감은 확인을 보내는 순간의 절대 시각(만료 시각 + 10초): 만료 후 10.001초의 성공 답을 타이머보다 먼저 처리해도 만료', async () => {
+    const { w, log, at, answer } = opened();
+    at(WARN_AT);
+    w.tick();
+    at(IDLE_MS - 1000);
+    w.input();
+    expect(log).toEqual(['warn', 'touch']);
+    // 재기 · 대기 타이머가 늦어 아무것도 돌지 않은 채 성공 답이 먼저 온다
+    at(IDLE_MS + WAIT_MS + 1);
+    await answer('ok');
+    expect(log, '마감을 넘긴 성공 답 — 이어 가지 않고 만료').toEqual(['warn', 'touch', 'expire']);
+  });
+
+  it('[BH-_shell-061] R41 — 대기 타이머는 요청과 함께 마감 시각에 맞춰 건다: 15초 재기가 늦어 만료 시각에 돌지 않아도 마감에 만료', async () => {
+    const { w, log, at, wakes } = opened();
+    at(WARN_AT);
+    w.tick();
+    at(IDLE_MS - 1000);
+    w.input();
+    expect(wakes, '확인을 보내는 순간 — 마감(만료 시각 + 10초)까지').toEqual([WAIT_MS + 1000]);
+    // 만료 시각의 재기 없이 마감 타이머만 돈다
+    at(IDLE_MS + WAIT_MS);
+    w.tick();
+    expect(log).toEqual(['warn', 'touch', 'expire']);
+  });
+
+  it('[BH-_shell-061] R41 — 마감 전 성공 답은 그대로 이어 간다(마감 1ms 전)', async () => {
+    const { w, log, at, answer } = opened();
+    at(WARN_AT);
+    w.tick();
+    at(IDLE_MS - 1000);
+    w.input();
+    at(IDLE_MS + WAIT_MS - 1);
+    await answer('ok');
+    expect(log).toEqual(['warn', 'touch', 'drop', `kept:${KEEP_TEXT}`]);
   });
 });

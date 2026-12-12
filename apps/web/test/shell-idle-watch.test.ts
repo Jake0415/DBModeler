@@ -2,7 +2,7 @@
 // BH-_shell-061 · TP4004-01 · 02 — 셸의 세션 만료 감시 컴포넌트: 서버 확인 뒤에만 이어 감 · 401이면 만료 화면 · 다른 탭 활동이면 알림을 닫음
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IDLE_MS, KEEP_TEXT, SESSION_KEY, SHARED_KEY, TOUCH_KEY, WAIT_MS, WARN_MS } from '../src/shell/idleRules';
+import { AUTO_KEY, IDLE_MS, KEEP_TEXT, SESSION_KEY, SHARED_KEY, TOUCH_KEY, WAIT_MS, WARN_MS } from '../src/shell/idleRules';
 import { mountIdle as mount } from './idleWatchHarness';
 
 const WARN = '5분 뒤 세션이 끝납니다';
@@ -137,5 +137,40 @@ describe('IdleWatch(BH-_shell-061)', () => {
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(calls).toContain('POST /api/v1/auth/logout');
     expect(screen.getByTestId('where').textContent).toMatch(/^\/error\?code=expired&from=/);
+  });
+
+  // 수정 5 — R31: 자동 확인은 Web Locks(AUTO_KEY) 안에서 공유 기록(세션 표지:마지막 공유 입력 시각)을 차지한 탭만 보낸다
+  const withLocks = (request: (name: string, cb: () => unknown) => Promise<unknown>) => {
+    const spy = vi.fn(request);
+    Object.defineProperty(navigator, 'locks', { value: { request: spy }, configurable: true });
+    return spy;
+  };
+  const me = (calls: string[]) => calls.filter((c) => c === 'GET /api/v1/auth/me').length;
+  afterEach(() => {
+    delete (navigator as { locks?: unknown }).locks;
+  });
+  it('[BH-_shell-061] R31 — 자동 확인은 잠금 안에서 공유 기록을 쓰고 보낸다 · 다른 탭이 같은 입력으로 이미 보냈으면 보내지 않는다', async () => {
+    localStorage.setItem(SESSION_KEY, 's1');
+    const spy = withLocks(async (_n, cb) => cb());
+    const opened = Date.now();
+    const calls = mount(meOk);
+    await act(() => vi.advanceTimersByTimeAsync(90e3));
+    expect(spy).toHaveBeenCalledWith(AUTO_KEY, expect.any(Function));
+    expect(me(calls)).toBe(1);
+    expect(localStorage.getItem(AUTO_KEY)).toBe(`s1:${opened}`);
+    cleanup();
+    // 두 번째 탭 — 같은 세션 · 같은 공유 입력 시각을 다른 탭이 이미 차지했다
+    localStorage.setItem(SHARED_KEY, String(Date.now()));
+    localStorage.setItem(AUTO_KEY, `s1:${Date.now()}`);
+    const calls2 = mount(meOk);
+    await act(() => vi.advanceTimersByTimeAsync(90e3));
+    expect(me(calls2), '다른 탭이 보냈다 — 보내지 않음').toBe(0);
+  });
+  it('[BH-_shell-061] R31 — 잠금 요청이 실패하면(콜백 없이 거절) 이 탭에서 공유 기록만으로 한 번 보낸다', async () => {
+    withLocks(() => Promise.reject(new Error('denied')));
+    const calls = mount(meOk);
+    await act(() => vi.advanceTimersByTimeAsync(90e3));
+    expect(me(calls)).toBe(1);
+    expect(localStorage.getItem(AUTO_KEY)).toMatch(/^:\d+$/);
   });
 });
