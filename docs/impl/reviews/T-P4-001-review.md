@@ -33,3 +33,32 @@
 ```
 
 판정: 01 · 02 · 03 → 수정 1. 04 · 05 → F-1297 · F-1298.
+
+## 재리뷰 1(gpt-6.2-sol · medium) — ac1b9b08
+
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  ac1b9b08 재리뷰 결과입니다.
+  • TP4001-01 고침. planSearch가 list.q에 검색어를 보존합니다. 현재 API의 기본 파서는 match=list를 VALIDATION_FORMAT으로
+    거부하며, 계약에 칸별 검색을 총건수 계산과 페이지 분할 전에 적용하도록 명시했습니다. dict-search.ts (packages/rules/
+    src/dict-search.ts:178) · dict.query.ts (apps/api/src/dict/dict.query.ts:81) · API 계약 §4-11 (docs/arch/05-api-
+    contract.md:304)
+  • TP4001-02 일부. 행에 범위 정보가 있으면 숨긴 시스템의 전용 코드가 모든 집계에서 빠집니다. 입력 타입에서 범위 정보를
+    생략할 수 있는 문제는 아래 후속 지적에 남겼습니다. dict-search.ts (packages/rules/src/dict-search.ts:359)
+  • TP4001-03 일부. 새 applied 기록은 실제 적용 조건을 반영하고, 예전 기록의 scope=org 검색어도 올바르게 해석합니다. 예전
+    기록의 filters.ids 해석에 회귀가 있습니다. dict-batch.ts (packages/domain/src/dict-batch.ts:418)
+  [TP4001-R1] 높음 · packages/domain/src/dict-batch.ts:437
+  일반 편집용 다운로드는 요청의 filters를 기준본에 저장하지만 항목 ID 필터는 적용하지 않습니다. 수정 후에는 예전
+  scope=org 기준본에도 filters.ids 배열만 있으면 narrowed=true가 됩니다. 수정 전에는 같은 기록이 false였습니다. 이 기준본
+  에 applyScope를 적용하면 실제로 기관 사전 전체를 내려받았어도 기준본에 없는 기존 항목이 비교·신청에서 제외될 수 있습니
+  다. 예전 기록은 반영본으로 확인되는 경우에만 filters.ids를 적용 조건으로 해석하고, 일반 다운로드에서 무시한 ids 배열을
+  회귀 테스트에 추가하세요. 범위 판정 (packages/domain/src/dict-batch.ts:437) · 일반 다운로드 경로 (apps/api/src/dict-
+  batch/dict-batch-files.ts:281) · BH-excel-import-052 (docs/impl/trace/behaviors/excel-import.json:519)
+  [TP4001-R2] 중간 · 후속 · packages/rules/src/dict-search.ts:360
+  hideSystems는 필수지만 행의 scope와 targetSystem은 선택입니다. 후속 BE에서 집계용 조회에 이 두 칸을 빠뜨려도 타입 검사
+  를 통과하며, 도우미는 해당 행을 열람 가능한 코드로 집계합니다. 현재 제품 호출부는 없습니다. 계약의 열람 범위를 보장하도
+  록 행의 범위를 필수로 받고, 시스템 전용 행에는 시스템 코드도 필수로 받으세요. 집계 함수 (packages/rules/src/dict-
+  search.ts:359) · [응답 계약]
+```
+
+- R1(이번 수정이 만든 회귀, 높음) → 수정 2. R2(중간) → F-1305.
