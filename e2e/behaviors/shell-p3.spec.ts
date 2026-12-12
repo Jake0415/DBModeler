@@ -704,8 +704,43 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
     }
   });
 
-  test('[BH-_shell-061] 30분 입력 없음 → 세션 만료 뒤 error?code=expired, 5분 전 알림', async () => {
-    test.fixme(true, '사양 확인 · 서버 칸 없음 — 목업에 시간 측정이 없고(행 ‘목업에서 확인 필요’), 서버 유휴 만료는 SESSION_EXPIRED → login?expired=1. 만료 5분 전 알림을 낼 만료 시각 칸이 /auth/me에 없음');
+  test('[BH-_shell-061] 입력 없이 25분 → 닫힐 때까지 남는 만료 5분 전 알림 + [계속 쓰기](누르거나 아무 입력 → ‘세션을 이어 갑니다’), 30분 → error?code=expired&from=<만료 순간 주소>', async ({ browser, baseURL }) => {
+    const WARN = '5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).';
+    const KEEP = '세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다';
+    const p = await pageAs(browser, baseURL, 'tda');
+    try {
+      // 브라우저 시계만 앞으로 돌린다(서버 세션 시간은 그대로) — 목업 시연 ?idle= 대신
+      await p.clock.install();
+      await open(p, '/dictionary');
+      const warn = p.getByRole('alert').filter({ hasText: WARN });
+      await p.clock.fastForward('24:50');
+      await expect(warn, '25분 전에는 알림 없음').toHaveCount(0);
+      await p.clock.fastForward('00:30');
+      await expect(warn).toHaveCount(1);
+      // 닫힐 때까지 남는다 — 몇 분이 더 지나도(만료 전)
+      await p.clock.fastForward('02:00');
+      await expect(warn).toHaveCount(1);
+      await warn.getByRole('button', { name: '계속 쓰기' }).click();
+      await expect(warn).toHaveCount(0);
+      await expect(p.locator('#toasts .toast', { hasText: KEEP })).toHaveCount(1);
+      // 다시 25분을 센다 — 아무 키 입력도 [계속 쓰기]와 같다
+      await p.clock.fastForward('25:10');
+      await expect(warn).toHaveCount(1);
+      await p.keyboard.press('Shift');
+      await expect(warn).toHaveCount(0);
+      // 화면 안에서 쿼리 · #이 바뀐 뒤 30분 — 복귀 주소는 만료 순간의 주소
+      await p.evaluate(() => history.replaceState(history.state, '', '/dictionary?all=1&q=%EA%B3%A0%EA%B0%9D#more'));
+      const at = await p.evaluate(() => location.pathname + location.search + location.hash);
+      await p.clock.fastForward('30:10');
+      await expect(p).toHaveURL(`/error?code=expired&from=${encodeURIComponent(at)}`, { timeout: 15_000 });
+      await expect(p.getByRole('heading', { name: '30분 동안 입력이 없어 세션이 만료됐습니다' })).toBeVisible();
+      await expect(p.getByRole('link', { name: '다시 로그인하고 이어서 작업' })).toHaveAttribute('href', `/login?${new URLSearchParams({ expired: '1', from: at }).toString()}`);
+      // 서버 세션도 끝났다
+      const me = await p.request.get('/api/v1/auth/me');
+      expect(me.status(), '만료 뒤 /auth/me').toBe(401);
+    } finally {
+      await closePages(p);
+    }
   });
 
   test('[BH-_shell-062][BH-_shell-064] 다른 탭에서 사용자가 바뀜 → 오류 토스트(닫기 전까지 남음 · [닫기] · [새로고침]) 한 번만', async ({ browser, baseURL }) => {

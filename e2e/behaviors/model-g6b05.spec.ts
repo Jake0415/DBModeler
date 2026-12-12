@@ -939,7 +939,15 @@ test.describe('확정 신청 회수 창', () => {
     // 회수 직후 다시 연 화면 — 흐리게면 그 이유를 실패 메시지에 남긴다(F-1280: G6에서 [확정 신청 계속]이 10초 넘게 흐렸음)
     const go = p.locator('#pn-check #ck-go');
     await expect
-      .poll(async () => ((await go.getAttribute('aria-disabled')) === 'true' ? `흐림: ${await p.locator('#ck-go-why').textContent()}` : '누를 수 있음'), { message: '회수 뒤 [확정 신청 계속]', timeout: 30_000 })
+      .poll(
+        async () => {
+          if ((await go.getAttribute('aria-disabled')) !== 'true') return '누를 수 있음';
+          // 흐린 이유 + 서버 판정 투영 머리(F-1280 — 판정을 기다리는 중인지 · 투영이 멈췄는지)
+          const h = await p.request.get(`/api/v1/areas/${area}/versions/1/std-align?limit=1`);
+          return `흐림: ${await p.locator('#ck-go-why').textContent()} · 투영 ${h.status()} ${JSON.stringify(((await h.json()) as { head?: unknown }).head ?? null)}`;
+        },
+        { message: '회수 뒤 [확정 신청 계속]', timeout: 30_000 },
+      )
       .toBe('누를 수 있음');
     await go.click();
     await p.locator('#pn-confirm #cf-why').fill('회수 시험 재신청');

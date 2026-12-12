@@ -82,7 +82,8 @@ export function judgeBehind(l: JudgeList | null | undefined, serverSeq: number):
   if (!l) return false;
   if (l.head.state === 'building' || l.head.state === 'stale' || l.head.stale) return true;
   const seq = l.head.basis?.srcSeq;
-  return seq != null && seq < serverSeq;
+  // 원본 순번이 없으면 judgeStateOf가 pending(기다림)으로 보므로 다시 읽는다 — 읽지 않으면 기다림이 풀리지 않는다(F-1280)
+  return seq == null || seq < serverSeq;
 }
 
 /** 판정 상태 — ready만 신청 가부에 쓴다. pending = 따라오는 중(다시 읽으면 됨) · failed = 읽지 못함 · 끝까지 못 읽음 */

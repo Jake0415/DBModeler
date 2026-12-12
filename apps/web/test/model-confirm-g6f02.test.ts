@@ -12,7 +12,7 @@ import { renderConfirm } from './modelConfirmHarness';
 import { AREA, fakeVersions, modelDoc, sentOf, type FakeVersions } from './modelVersionsServer';
 import type { Responder } from './render';
 import type { ConfirmEditHost, ModelConfirmHost } from '../src/pages/model-confirm/types';
-import { JUDGE_IDLE_MS, judgeBehind, judgeMapOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
+import { JUDGE_IDLE_MS, judgeBehind, judgeMapOf, judgeStateOf, overlayDoc, type JudgeList, type JudgeRow } from '../src/pages/model-confirm/stdJudgePort';
 import { DEFAULT_POLICY, modelCheck } from '../src/pages/model-confirm/modelCheckPort';
 import { checkFileName, checkSheet, codeBlocks, remainingStd, reviewHead, rowAct, stdHref, stdOfDoc } from '../src/pages/model-confirm/checkView';
 import { colName, crc32, xlsxBytes } from '../src/pages/model-confirm/xlsxLite';
@@ -90,6 +90,14 @@ describe('표준 판정 입력 — 서버 판정 투영 → StdJudgeMap(G6F02 ·
     expect(judgeBehind(list({ state: 'building' }), 5)).toBe(true);
     expect(judgeBehind(list({ stale: true }), 5)).toBe(true);
     expect(judgeBehind(list({ basis: { srcSeq: 3 } }), 5)).toBe(true);
+    expect(judgeBehind(list({ basis: { srcSeq: 9 } }), 5)).toBe(false);
+  });
+  it('[F-1280] 판정 상태가 ‘기다림(pending)’이면 언제나 다시 읽는다 — 원본 순번이 비어 있는 fresh 투영도(다시 읽지 않으면 [확정 신청 계속]이 계속 흐림)', () => {
+    for (const l of [list({ basis: null }), list({ basis: { srcSeq: null } }), list({ basis: { srcSeq: 3 } }), list({ state: 'stale' })]) {
+      expect(judgeStateOf(l, 5)).toBe('pending');
+      expect(judgeBehind(l, 5)).toBe(true);
+    }
+    expect(judgeStateOf(list({ basis: { srcSeq: 9 } }), 5)).toBe('ready');
     expect(judgeBehind(list({ basis: { srcSeq: 9 } }), 5)).toBe(false);
   });
   it('[BH-model-330][BH-model-338][BH-model-453] judge가 들어가면 표준 항목(attrStd · entPhys ‘엔터티 용어 신청 중’), 없으면 표준 항목 없음', () => {

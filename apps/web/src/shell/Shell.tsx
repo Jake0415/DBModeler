@@ -13,6 +13,7 @@ import { canNow } from '../session/access';
 import { ModelTree } from './ModelTree';
 import { OpenedSystemContext } from './openedSystem';
 import { FlashFromNav, ToastProvider, Toasts } from './Toast';
+import { IdleWatch } from './IdleWatch';
 import { ActorMismatchWatch } from '../session/ActorMismatchWatch';
 import { NotifyWatch } from '../notify/NotifyWatch';
 import { TopBar } from './TopBar';
@@ -59,6 +60,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
         <CrossTabWatch />
         <NotifyWatch />
         <PrefsApply />
+        <IdleWatch />
       </div>
       </OpenedSystemContext.Provider>
       </ShellDialogsProvider>

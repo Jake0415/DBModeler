@@ -394,8 +394,10 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
       expect(t).toContain('‘고객등급’ 용어를 적용했습니다 · CUST_GRD · C(2)');
       expect(t).not.toContain('개인정보');
     });
-    it('[BH-model-165][BH-model-166] FK 속성 — 개인정보 문구 다음에 ‘FK라 타입·도메인은 부모를 따릅니다’(목업 순서)', async () => {
-      expect(await apply({ security: sec({}) }, 'a-ocno')).toContain(`· CUST_GRD${PII} · FK라 타입·도메인은 부모를 따릅니다`);
+    it('[BH-model-165][BH-model-166] FK 속성 — 용어의 보안 속성을 상속하지 않으므로 개인정보 문구 없이 ‘FK라 타입·도메인·보안 속성은 부모를 따릅니다’(목업 1717 — F-1294)', async () => {
+      const t = await apply({ security: sec({}) }, 'a-ocno');
+      expect(t).toContain('· CUST_GRD · FK라 타입·도메인·보안 속성은 부모를 따릅니다');
+      expect(t).not.toContain(PII);
     });
   });
   it('[BH-model-169][BH-model-162][BH-model-173] 그대로 입력 = 미준수 토스트 · 행 두 번 클릭 = 이름 칸(바꾸지 않으면 그대로)', async () => {
@@ -1654,7 +1656,7 @@ describe('G6F08 — 속성 이름을 용어로(FK · PK)', () => {
     await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!.attrs.find((a) => a.id === 'a-ocno')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: before.type, len: before.len, dom: before.dom }));
-    await waitFor(() => expect(toasts().join('|')).toContain('· FK라 타입·도메인은 부모를 따릅니다'));
+    await waitFor(() => expect(toasts().join('|')).toContain('· FK라 타입·도메인·보안 속성은 부모를 따릅니다'));
   });
 });
 

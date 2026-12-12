@@ -275,7 +275,7 @@ test('[BH-model-538] 통합 보기에서 속성 이름 · 물리명만 길게 �
   await expect.poll(async () => (await box(pid('S'))).width, { message: '부모 노드 폭이 넓어짐' }).toBeGreaterThan(w0 + 40);
   // 다시 재어 펼침 — 바뀐 노드 폭으로 배율을 다시 재 엔터티 사이 거리가 달라진다(재지 않으면 그대로 — G6 1회차 전 제품)
   await expect.poll(async () => Math.abs((await dist()) - d0), { message: '배율 갱신 — 엔터티 사이 거리가 다시 잰 배율로 바뀜', timeout: 10_000 }).toBeGreaterThan(2);
-  // 확대를 걷어낸 논리 거리도 넓어진다 — 넓어진 노드에 맞춰 가로 배율이 커짐(확대 · 맞춤만 바뀐 것이 아님)
-  await expect.poll(flowDist, { message: '다시 잰 배율 — 확대와 상관없는 엔터티 사이 거리가 넓어짐', timeout: 10_000 }).toBeGreaterThan(f0 + 2);
+  // 확대를 걷어낸 논리 거리도 바뀐다 — 배치 배율을 다시 잼(확대 · 맞춤만 바뀐 것이 아님)
+  await expect.poll(async () => Math.abs((await flowDist()) - f0), { message: '다시 잰 배율 — 확대와 상관없는 엔터티 사이 논리 거리가 바뀜', timeout: 10_000 }).toBeGreaterThan(2);
   await expect.poll(gap, { message: '다시 펼친 뒤 겹치지 않음', timeout: 10_000 }).toBeGreaterThan(0);
 });

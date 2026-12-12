@@ -88,7 +88,9 @@ export async function domainOfTerm(api: ApiClient, term: DictSearchItem, system?
 /** 용어를 속성에 적용한 토스트(목업 model.html 1716 — 약어 · 개인정보 상속 · FK 안내). FK가 아니면 적용한 타입 */
 export function termAppliedText(t: Pick<DictSearchItem, 'name' | 'abbr'>, d: DomainType | null, isFk: boolean): string {
   const size = !d || d.len === null ? '' : `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})`;
-  const tail = isFk ? ' · FK라 타입·도메인은 부모를 따릅니다' : d?.type ? ` · ${d.type}${size}` : '';
+  // FK는 부모의 도메인을 따르므로 보안 속성도 부모 것 — 용어의 개인정보 상속 문구를 붙이지 않는다(목업 1717 · F-1294 — T-P4-010 F-1234)
+  if (isFk) return `‘${t.name}’ 용어를 적용했습니다 · ${t.abbr} · FK라 타입·도메인·보안 속성은 부모를 따릅니다`;
+  const tail = d?.type ? ` · ${d.type}${size}` : '';
   return `‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${d?.personal ? ' · 도메인 보안 속성(개인정보) 상속' : ''}${tail}`;
 }
 /**

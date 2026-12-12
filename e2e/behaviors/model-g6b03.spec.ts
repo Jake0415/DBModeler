@@ -616,7 +616,7 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
     return { phys, type, dom };
   }
 
-  test('[BH-model-166] FK 속성 이름을 용어로 → 새 용어의 이름 · 물리명은 적용, 타입 · 도메인 · 부모 키 짝은 부모를 따름 + 토스트 끝 ‘· FK라 타입·도메인은 부모를 따릅니다’(model.html 576 · 1688–1694)', async () => {
+  test('[BH-model-166] FK 속성 이름을 용어로 → 새 용어의 이름 · 물리명은 적용, 타입 · 도메인 · 보안 속성 · 부모 키 짝은 부모를 따름 + 토스트 끝 ‘· FK라 타입·도메인·보안 속성은 부모를 따릅니다’(model.html 576 · 1688–1694)', async () => {
     const p = mod!;
     await openModel(p, area);
     const child = ent(p, '주문');
@@ -629,7 +629,7 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
     await attrIn(p).fill('고객명');
     await expect(opts(p).filter({ hasText: /^고객명 / }).first()).toBeVisible({ timeout: 15_000 });
     await attrIn(p).press('Enter');
-    await expect.soft(toast(p, '· FK라 타입·도메인은 부모를 따릅니다'), '토스트 끝 문구').toBeVisible({ timeout: 15_000 });
+    await expect.soft(toast(p, '· FK라 타입·도메인·보안 속성은 부모를 따릅니다'), '토스트 끝 문구').toBeVisible({ timeout: 15_000 });
     const renamed = attr(child, '고객명');
     await expect(renamed, '이름은 새 용어').toHaveCount(1);
     await expect(renamed, '부모 키 짝 그대로(FK)').toContainText('(FK)');
