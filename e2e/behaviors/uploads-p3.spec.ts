@@ -8,7 +8,7 @@ import { test } from '../fixtures/account-auth';
 import { M, W, approveAll, changeWord, getBatch, getRows, readyBatch, seedWords, settled, submitApi, type Batch, type Seed } from '../fixtures/dict-batch-data';
 import { WORD_HEAD, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
-import { acct, apiLogin, gotoIdle, makeSystem, ok, toastWith } from '../fixtures/p3cov-data';
+import { acct, apiLogin, gotoIdle, makeSystem, ok, search, toastWith, type Found } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { testPassword } from '../fixtures/dict-data';
 
@@ -203,7 +203,7 @@ test('[BH-uploads-027] [보류 행 다시 검증] 새 묶음에는 보류 행만
 
 test('[BH-uploads-027][BH-uploads-031] 앞선 신청이 끝난 뒤 [보류 행 다시 검증]으로 새 묶음을 이어 받는다', async ({ page, accountAuth, baseURL }) => {
   // 앞 시험이 seed.waitDoc을 끝냈으니 앞선 신청을 새로 낸다. 신청된 묶음의 보류 수는 이력으로 남는다(T-P3-111)
-  const waitDoc = await changeWord(baseURL!, seed.found.wait, '다시 먼저 신청한 설명', 'none', 'tmodin');
+  const waitDoc = await changeWord(baseURL!, await curWait(baseURL!), '다시 먼저 신청한 설명', 'none', 'tmodin');
   const a = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(a, 'word', '이어받기.xlsx', await withHold('이어', 'WJL'));
   expect(b.counts?.waitDiff).toBe(1);
@@ -222,13 +222,20 @@ test('[BH-uploads-027][BH-uploads-031] 앞선 신청이 끝난 뒤 [보류 행 �
   await a.dispose();
 });
 
+/** 보류 단어의 지금 판(ver) — 앞 시험이 변경을 승인해 반영하면 시드 때 받은 ver는 낡아 변경 신청이 409(F-1282) */
+async function curWait(baseURL: string): Promise<Found> {
+  const f = (await search(baseURL, W.wait.name)).find((x) => x.kind === 'word' && x.name === W.wait.name);
+  if (!f) throw new Error(`보류 단어 없음: ${W.wait.name}`);
+  return f;
+}
+
 /** 보류 1행이 이제 신청 가능해진(앞선 신청 완료) 신청된 묶음 — 029 · 030 준비 */
 async function readyHeld(baseURL: string, file: string, p: string, ab: string): Promise<Batch> {
   // 앞선 신청: 시드의 대기 문서가 아직 결재 중이면 그것을(이 시험만 돌릴 때), 끝났으면 새로 낸다
   const d = await apiLogin(baseURL, 'tda');
   const sd = await ok<{ step: string }>(await d.get(`/api/v1/approvals/${seed.waitDoc.id}`), seed.waitDoc.id);
   await d.dispose();
-  const waitDoc = ['done', 'rejected', 'withdrawn'].includes(sd.step) ? await changeWord(baseURL, seed.found.wait, `${p} 먼저 신청한 설명`, 'none', 'tmodin') : seed.waitDoc;
+  const waitDoc = ['done', 'rejected', 'withdrawn'].includes(sd.step) ? await changeWord(baseURL, await curWait(baseURL), `${p} 먼저 신청한 설명`, 'none', 'tmodin') : seed.waitDoc;
   const a = await apiLogin(baseURL, 'tmodin');
   const b = await readyBatch(a, 'word', file, await withHold(p, ab));
   expect(b.counts?.waitDiff).toBe(1);
