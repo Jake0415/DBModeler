@@ -590,6 +590,16 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
       for (const k of ['j', 'k', 'a', 'r']) {
         await row(page, mid).focus();
         await page.keyboard.press(`${mod}+${k}`);
+        if (mod === 'Control' && k === 'k') {
+          // Ctrl+K는 셸 전체 검색(목업 app.js 2999 · buildShell #gsearch 3594) — 결재함 K(이전 문서)는 동작하지 않고, 열린 창은 전체 검색 하나뿐
+          await page.waitForTimeout(250);
+          expect(qp(page, 'sel'), 'Control+K — 선택 그대로').toBe(mid);
+          await expect(dlg, 'Control+K — 전체 검색 창 하나만').toHaveCount(1);
+          await expect(page.getByRole('dialog', { name: '전체 검색' })).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(dlg, 'Control+K — Esc로 닫힘').toHaveCount(0);
+          continue;
+        }
         await still(`${mod}+${k.toUpperCase()}`);
       }
     }
@@ -1321,17 +1331,17 @@ test.describe('모델 확정 문서 상세(G6B10-4)', () => {
     const page = await pageAs(browser, baseURL, 'tda');
     const p = await openDoc(page, docId, 'G6B10 모델 확정');
     // 기대는 제출 자료에서: 신청 때 문서에 고정된 값(준수율 rate · 미준수 bad · 예외 exList · 사본 해시 snapshotHash),
-    // 엔터티 없는 메모 하나 → 미준수 0 · 예외 0, 첫 버전 → ‘없음 · v0 대비 변경’(목업 518 df.rows 없으면 ‘없음’)
+    // 엔터티 없는 메모 하나 → 평가 대상 없음이라 준수율 미산정(null — F-792, 화면 ‘—’) · 미준수 0 · 예외 0, 첫 버전 → ‘첫 판 · 비교할 직전 판 없음’(목업 518 · F-677)
     const da = await apiAs(baseURL!, 'tda');
     const rec = await okJson<{ ver: number; rate: number | null; bad: number | null; exList: unknown[] | null; snapshotHash?: string }>(await da.get(`/api/v1/approvals/${docId}`), '모델 문서');
     await da.dispose();
     expect(rec.ver, '첫 버전').toBe(1);
-    expect(typeof rec.rate, '신청 시점 준수율이 문서에 있음').toBe('number');
+    expect(rec.rate, '평가 대상 없음 — 신청 시점 준수율 미산정(F-792)').toBeNull();
     expect(rec.bad ?? 0, '엔터티 없음 — 미준수 0').toBe(0);
     expect(rec.exList ?? [], '예외 없음').toEqual([]);
     expect(rec.snapshotHash, '사본 해시').toBeTruthy();
     const pane = p.getByRole('tabpanel');
-    await expect(pane).toContainText(new RegExp(`${rec.rate}%\\s*준수율\\(신청 시점\\)`));
+    await expect(pane.locator('.mline'), '준수율(신청 시점) 칸 — 미산정은 ‘—’').toContainText(/—\s*준수율\(신청 시점\)/);
     await expect(pane).toContainText(/(^|[^0-9])0\s*미준수/);
     await expect(pane).toContainText(/(^|[^0-9])0\s*예외/);
     await expect(pane).toContainText(/승인은 제출 사본\(.+\)으로 판정합니다\./);
@@ -1343,8 +1353,9 @@ test.describe('모델 확정 문서 상세(G6B10-4)', () => {
     await expect(pane.getByRole('link', { name: '제출 사본 보기' })).toBeVisible();
     await expect(pane).toContainText('표준 예외 목록');
     await expect(pane).toContainText('예외 없음');
-    // 비교 줄 이름은 목업 518 `v${d.ver - 1} 대비 변경`(첫 버전 → ‘v0 대비 변경’, 비교 행 없으면 값 ‘없음’)
-    await expect(pane).toContainText(/없음\s*v0 대비 변경/);
+    // 비교 칸은 목업 518 — v1 문서는 ‘첫 판 · 비교할 직전 판 없음’(F-677), ‘v0’(없는 판)을 쓰지 않는다
+    await expect(pane.locator('.mline')).toContainText(/첫 판\s*비교할 직전 판 없음/);
+    await expect(pane, '없는 판 v0 표시 없음').not.toContainText('v0 대비 변경');
     await closePages(page);
   });
 

@@ -98,6 +98,16 @@ describe('항목 · 검사 결과 탭', () => {
     expect(panel()).toContain('결재 중에는 이 업무 영역의 편집 · 가져오기 취소 · 작업본 되돌리기가 막힙니다. 회수 · 반려되면 다시 할 수 있습니다.');
     expect(panel()).toContain('표준 예외 목록');
   });
+  it('[BH-approvals-076] 첫 판(v1) 문서 — 비교 칸은 ‘첫 판 · 비교할 직전 판 없음’(없는 판 v0을 쓰지 않음 — 목업 518 · F-677)', async () => {
+    const S1 = meta({ ver: 1, id: 'dddddddd-1f0e-4d9c-8b7a-000000000001', baseVer: null, baseHash: null });
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, ver: 1 }, boxes: ['mine'] }], {
+      versions: [ver({ ver: 1, state: 'review', docId: 'AP-2026-0031', snapshot: S1 })],
+      latestConfirmed: null,
+      snapshots: [{ snap: snapshot({ meta: S1, docId: 'AP-2026-0031' }) }],
+    });
+    await waitFor(() => expect($('#pn-doc .mline')?.textContent).toContain('첫 판비교할 직전 판 없음'));
+    expect($('#pn-doc .mline')!.textContent).not.toMatch(/v0|대비 변경/);
+  });
   it('[BH-approvals-078] 이전 판(legacy) 사본 — ‘제출 사본 없음(이전 판)’', async () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, snapshotLegacy: true } as never, boxes: ['mine'] }]);
     await waitFor(() => expect(panel()).toContain('제출 사본 없음(이전 판)'));

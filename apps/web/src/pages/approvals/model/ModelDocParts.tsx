@@ -121,10 +121,17 @@ export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocIn
         <span>
           <b>{ex.exList ? ex.exList.length : '—'}</b>예외
         </span>
-        <span>
-          <b>{info.changed == null ? '—' : info.changed || '없음'}</b>
-          v{(info.ver ?? d.ver ?? 1) - 1} 대비 변경
-        </span>
+        {(info.ver ?? d.ver ?? 1) > 1 ? (
+          <span>
+            <b>{info.changed == null ? '—' : info.changed || '없음'}</b>
+            v{(info.ver ?? d.ver ?? 1) - 1} 대비 변경
+          </span>
+        ) : (
+          // 첫 판(v1)은 없는 판 ‘v0’ 대신(목업 518 · F-677)
+          <span>
+            <b>첫 판</b>비교할 직전 판 없음
+          </span>
+        )}
       </div>
       <LinkedReqs d={d} />
       <div className="caption muted" style={{ margin: '6px 0 8px' }}>

@@ -30,6 +30,8 @@ export interface Item {
   danger?: boolean;
   key?: string;
   why?: string | null;
+  /** 목업 표시 항목 — 누르면 이 안내만 토스트(목업 app.js 3407 · 3445 툴팁) */
+  mock?: string;
 }
 
 const nameOf = (d: TreeData, id: string) => d.entities.find((e) => e.id === id)?.name ?? id;
@@ -444,6 +446,7 @@ export function menuOf(d: TreeData, r: Row, o: { onPage?: boolean } = {}): Item[
   } else if (r.kind === 'prel') {
     L.push({ id: 'select', label: '관계 선택' }, { id: 'ddl', label: 'DDL 미리보기' });
     if (r.rel.miss) L.push(ed('mkfk', 'FK 만들기 (게이트 A)'));
+    L.push({ id: 'rule', label: '이름 규칙 다시 적용', mock: RULE_MOCK });
   } else if (r.kind === 'cons' || r.kind === 'ix') L.push({ id: 'select', label: '테이블 선택' }, { id: 'ddl', label: 'DDL 미리보기' });
   else if (r.kind === 'trash') L.push({ id: 'trashopen', label: '지운 항목 보기' }, ed('trestore', '되살리기 (같은 id)'), ed('tpurge', '완전히 지우기…', { danger: true }));
   else if (r.kind === 'term') L.push({ id: 'dict', label: '사전에서 보기' }, { id: 'hl', label: '사용 엔터티 강조' }, { id: 'std', label: '모델에 최신 표준 다시 적용' }, { id: 'dreq', label: '사전 변경 신청' });
@@ -464,7 +467,9 @@ export const UNPLACE_OFF_PAGE = '모델 화면에서 보기를 열고 뺍니다'
 /** 아직 없는 기능(P5 · P6) — 흐리게 + 이유 */
 export const MOVE_LATER = '다른 영역으로 옮기기는 아직 준비 중입니다';
 export const AREA_LATER = '영역 옮기기 · 복제 · 사용 중지 · 삭제는 아직 준비 중입니다';
-export const ADMIN_ONLY = 'Admin만 할 수 있습니다';
+/** 관계 FK ‘이름 규칙 다시 적용’ — 목업 표시 항목(app.js 3396 · BH-_shell-102) */
+export const RULE_MOCK = '제약조건 이름을 명명 템플릿대로 다시 만듭니다(목업) — 시스템 설정 › 명명 템플릿';
+export const ADMIN_ONLY ='Admin만 할 수 있습니다';
 
 export interface AreaCtx {
   me: Me;

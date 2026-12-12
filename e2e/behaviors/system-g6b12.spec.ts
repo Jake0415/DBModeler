@@ -516,8 +516,8 @@ test.describe('작성 · 결재 상태 배지 · 칩', () => {
   });
 
   test('[BH-system-076] 상태 열 — 작성 · 결재 상태를 한 배지로(작업 전 · 작업 중 · 검토 중(단계) · 확정 v1), 검토 중이면 문서 번호, 아래에 완료 {월-일}', async ({ browser, baseURL }) => {
-    // 문서 번호는 그 결재 문서를 볼 수 있는 사람에게만 온다(계약 reviewDocId — rules canUserSeeDoc: 결재 중 = 신청자 · 결재선) — 신청자 tmod로 본다
-    const p = await as(browser, baseURL, 'tmod');
+    // 문서 번호는 그 결재 문서를 볼 수 있는 사람에게만 온다(계약 reviewDocId — rules canUserSeeDoc: 결재 중 = 신청자 · 결재선) — 먼저 결재선 밖 tadm으로, 다음에 신청자 tmod로 본다
+    const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const cell = (a: string) => row(p, a).locator('td').nth(1);
     await expect.soft(cell(id.hr).locator('.badge'), '빈 영역 = 작업 전').toHaveText('작업 전');
