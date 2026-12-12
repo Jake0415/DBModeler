@@ -331,7 +331,8 @@ test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: … · 현재 v
   const d = await request(P.tmod, [W('기준')], '검수 기준');
   await openDoc(P.tda, d);
   const pane = await tab(P.tda, '검사 결과');
-  await expect(pane).toContainText(/검수 기준: 신청 시점 .+ · 현재 v\d+/);
+  // F-862: 신청 시점 판은 ‘기록 없음’(옛 문서) 또는 현재 판과 같은 vN만 — 임의 문구 허용 안 함
+  await expect(pane).toContainText(/검수 기준: 신청 시점 (?:기록 없음 · 현재 v\d+|v(\d+) · 현재 v\1)(?!\d)/);
   await expect(pane).not.toContainText('신청 뒤 기준이 바뀌어');
   await expect(pane.getByRole('link', { name: '무엇이 바뀌었나' })).toHaveCount(0);
   await expect(pane.getByRole('link', { name: '기준 보기' })).toHaveAttribute('href', /\/rules(\?|$)/);
