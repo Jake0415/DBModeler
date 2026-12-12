@@ -175,6 +175,21 @@ async function periodStats(page: Page, p: Period): Promise<Stats> {
   return readStats(page);
 }
 
+/** 목업 approvals.html 278줄 dur — 평균 처리 시간 표시(분 · 시간 · 일) */
+const dur = (ms: number) => (ms < 36e5 ? `${Math.max(1, Math.round(ms / 6e4))}분` : ms < 48 * 36e5 ? `${(ms / 36e5).toFixed(1)}시간` : `${(ms / 864e5).toFixed(1)}일`);
+const PERIOD_Q: Record<Period, string> = { '이번 주': 'week', '이번 달': 'month', 전체: 'all' };
+/** 그 사람 · 그 기간의 끝난 문서 수와 평균(ms) — 기준값(신청 전)으로만 쓴다 */
+async function rawAvg(baseURL: string, id: string): Promise<Record<Period, { ended: number; avgMs: number | null }>> {
+  const c = await apiLogin(baseURL, id);
+  const out = {} as Record<Period, { ended: number; avgMs: number | null }>;
+  for (const p of ['이번 주', '이번 달', '전체'] as const) {
+    const s = await ok<{ ended: number; avgMs: number | null }>(await c.get(`/api/v1/approval-stats?period=${PERIOD_Q[p]}&type=dict`), `${id} ${p} 집계`);
+    out[p] = { ended: s.ended, avgMs: s.avgMs };
+  }
+  await c.dispose();
+  return out;
+}
+
 test('[MD-37] 신청 · 결재 집계 — 결재함 ‘집계’(DA · 기관 담당자 · Admin): 기간별 상태 건수 · 처리 항목 수 · 평균 처리 시간 · 반려 사유 · 신청자별이 실제 문서대로, Admin은 볼 수 있는 사전 문서가 없어 0건', async ({ page, accountAuth, baseURL }) => {
   const VIEWERS = ['tda', 'town'] as const;
   // 신청 전 — 각 기간의 값
@@ -183,13 +198,22 @@ test('[MD-37] 신청 · 결재 집계 — 결재함 ‘집계’(DA · 기관 �
     await openStats(page, accountAuth, id);
     before.set(id, { '이번 주': await periodStats(page, '이번 주'), '이번 달': await periodStats(page, '이번 달'), 전체: await periodStats(page, '전체') });
   }
+  const avgBefore = new Map<string, Awaited<ReturnType<typeof rawAvg>>>();
+  for (const id of VIEWERS) avgBefore.set(id, await rawAvg(baseURL!, id));
   // 알려진 문서 둘 — 진행 중(항목 2) · 반려(항목 1, 사유)
   const word = (c: string) => ({ key: `k${c}`, kind: 'word' as const, op: 'add' as const, name: `집계시험${c}`, abbr: `ZQJ${c}`, after: { eng: 'stats test' } });
   await requestDict(baseURL!, '집계 진행 중', [word('A'), word('C')], 'none', 'tmodin');
   const rj: Doc = await requestDict(baseURL!, '집계 반려', [word('B')], 'none', 'tmodin');
   const da: APIRequestContext = await apiLogin(baseURL!, 'tda');
+  // 경과 시간을 시험이 만든다 — 신청 뒤 6초 기다렸다 반려(처리 시간 ≥ 6초인 끝난 문서)
+  await page.waitForTimeout(6_000);
   await ok(await da.post(`/api/v1/approvals/${rj.id}/reject`, { headers: { 'If-Match': String(rj.rev) }, data: { why: 'MD-37 집계 반려 사유' } }), '반려');
+  // 이 문서의 처리 시간 = 신청(createdAt) → 마지막 처리(doneAt)
+  const rjDoc = await ok<{ createdAt: string; doneAt: string | null; step: string }>(await da.get(`/api/v1/approvals/${rj.id}`), '반려 문서');
   await da.dispose();
+  expect(rjDoc.step).toBe('rejected');
+  const took = Date.parse(rjDoc.doneAt!) - Date.parse(rjDoc.createdAt);
+  expect(took, '반려 문서 처리 시간(ms)').toBeGreaterThanOrEqual(6_000);
 
   // DA · 기관 담당자 — 기간마다 두 문서만큼 늘어난다(진행 중 +1 · 반려 +1 · 항목 +3 · 끝난 문서 +1 · 신청자 행)
   for (const id of VIEWERS) {
@@ -208,7 +232,24 @@ test('[MD-37] 신청 · 결재 집계 — 결재함 ‘집계’(DA · 기관 �
         // 신청자별 — tmodin 행: 전체 +2 · 진행 중 +1 · 기한 넘김 같음 · 완료 같음 · 반려 +1 · 회수 같음 · 항목 +3
         const d = [2, 1, 0, 0, 1, 0, 3];
         expect(a.byReq, `${id} ${p} 요청자별 ${acct('tmodin').name}`).toEqual(x.byReq.map((v, i) => String(Number(v) + d[i]!)));
+        // 평균 처리 시간 — 기존 끝난 문서 n건의 합 + 이 반려 문서의 처리 시간을 n+1로 나눈 값(목업 표시 dur). 기존 평균의 반올림(±0.5ms × n)만 허용
+        const v = avgBefore.get(id)![p];
+        const sum = (v.avgMs ?? 0) * v.ended + took;
+        const lo = (sum - 0.5 * v.ended) / (v.ended + 1) - 0.5;
+        const hi = (sum + 0.5 * v.ended) / (v.ended + 1) + 0.5;
+        const shown = await page.locator('#stats .kpi').nth(3).locator('.kpi-n').innerText();
+        expect([dur(Math.ceil(lo)), dur(Math.floor(hi))], `${id} ${p} 평균 처리 시간 — 기존 ${v.ended}건 평균 ${v.avgMs}ms + 반려 ${took}ms`).toContain(shown.trim());
+        if (v.ended === 0) expect(shown.trim(), `${id} ${p} 끝난 문서가 이 반려 하나`).toBe(dur(took));
       }).toPass({ timeout: 30_000 });
+    }
+    // 화면은 분 단위라 값 자체도 — 기간마다 끝난 문서 n+1건 · 평균(ms)이 위 계산 범위 안
+    const after = await rawAvg(baseURL!, id);
+    for (const p of ['이번 주', '이번 달', '전체'] as const) {
+      const v = avgBefore.get(id)![p];
+      const sum = (v.avgMs ?? 0) * v.ended + took;
+      expect(after[p].ended, `${id} ${p} 끝난 문서`).toBe(v.ended + 1);
+      expect(after[p].avgMs!, `${id} ${p} 평균(ms)`).toBeGreaterThanOrEqual((sum - 0.5 * v.ended) / (v.ended + 1) - 0.5);
+      expect(after[p].avgMs!, `${id} ${p} 평균(ms)`).toBeLessThanOrEqual((sum + 0.5 * v.ended) / (v.ended + 1) + 0.5);
     }
     await expect(page.locator('#stats .kpi').nth(3).locator('.kpi-s')).toHaveText(`끝난 문서 ${b['전체'].ended + 1}건 기준`);
     await expect(page.locator('#stats .kpi').nth(4).locator('.kpi-s')).toHaveText(`문서 ${total}건에 든 항목`);

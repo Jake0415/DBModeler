@@ -126,8 +126,12 @@ test('[MD-38] 도메인 · 코드값도 같은 단계 — 올리기 → 매핑 �
     await expect(page.locator('#map-ok')).toBeVisible({ timeout: 60_000 });
   };
   // 검증 · 진행률 — 검증 응답(묶음 조회)을 ‘2행 중 1행 · 50%’ 진행 중으로 잡아 두면 진행률 · 단계 · [취소]가 보이고, [취소]는 열 매핑으로 돌아간다
+  // 취소가 실제 검증 상태와 겨루지 않게(TP4008-R1): 열 매핑까지 온 뒤 worker를 끈다 — 서버 묶음은 reading · 같은 리비전에 머물고
+  // (worker가 마감해 ready · rev+1이 되는 일 없음) 화면이 본 리비전으로 보낸 취소가 그 상태에 그대로 닿는다. 화면에 보이는 진행률만 응답에서 바꾼다.
   await upToMap();
-  const held = /\/api\/v1\/dict-batches\/[^/?]+(\?[^/]*)?$/;
+  stopImportWorker(worker);
+  worker = null;
+  const held =/\/api\/v1\/dict-batches\/[^/?]+(\?[^/]*)?$/;
   await page.route(held, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const res = await route.fetch();
@@ -141,12 +145,15 @@ test('[MD-38] 도메인 · 코드값도 같은 단계 — 올리기 → 매핑 �
   await expect(bar).toHaveAttribute('aria-valuenow', '50', { timeout: 30_000 });
   await expect(page.locator('#prog-t')).toHaveText('1 / 2행 확인 · 50% · 기준본·현재 사전 비교');
   await expect(page.locator('#stages span.on')).toHaveText('기준본·현재 사전 비교');
-  await page.locator('#cancel-val').click();
+  const [cancelRes] = await Promise.all([page.waitForResponse((r) => /\/api\/v1\/dict-batches\/[^/]+\/discard$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST'), page.locator('#cancel-val').click()]);
+  expect(cancelRes.status(), '취소(버림) 요청 — 화면이 본 리비전 그대로 받아들여진다').toBe(200);
+  expect(((await cancelRes.json()) as { status: string }).status, '취소된 묶음').toBe('discarded');
   await expect(toastWith(page, '검증을 취소했습니다 — 열 매핑으로 돌아왔습니다(저장한 것 없음)')).toBeVisible({ timeout: 30_000 });
   await expect(step(page)).toContainText('열 매핑');
   await expect(bar).toBeHidden();
   await page.unroute(held);
-  // 다시 올려 끝까지 검증
+  // 취소된 묶음은 그 뒤 worker가 다시 떠도 건드리지 않는다(reading이 아니면 건너뜀) — 다시 띄워 끝까지 검증
+  worker = await startImportWorker();
   await upToMap();
   await page.locator('#next').click();
   await expect(step(page)).toContainText('결과 검토', { timeout: 60_000 });
