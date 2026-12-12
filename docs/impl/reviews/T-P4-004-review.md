@@ -154,3 +154,44 @@
 ```
 
 - R21 · R2 · R22 고침(F-1317 닫음), 01 일부. **R31 · R32(높음, 이번 수정의 회귀)** → 수정 4(high, [지시서](../specs/T-P4-004-fix4.md)). 조정자 원인 점검: 클라이언트 만료 추정 타이머 경계 사례 — 세 고정 규칙(만료 시각 하나 · 자동 확인 입력당 1회 · 진행 중 확인 대기)으로 좁힘. 수정 5 뒤에도 남으면 범위 축소 결정. R33(중간) → 수정 4에서 함께, 아니면 F-1322.
+
+## 재리뷰 4 — ade0a1ac · gpt-6.2-sol high
+
+```
+• 치명 0 · 높음 2 · 중간 1 · 낮음 0
+  T-P4-004 재리뷰 4 (ade0a1ac) — 수정 필요.
+  • TP4004-R31 일부 · 높음. 한 탭에서는 마지막 입력마다 자동 확인을 한 번만 보내고, 실패해도 재시도하지 않으며, 5분이
+    지나면 전송하지 않습니다. 다만 시도 기록인 confirmedFor는 탭마다 따로 관리됩니다. 같은 세션의 두 탭이 첫 응답 전에
+    같은 공유 입력 시각을 확인하면 각각 요청을 보냅니다. 가상 시계로 요청 2건을 확인했습니다. 수정 4 규칙 2에 맞게 세
+    션과 마지막 입력을 기준으로 탭 사이에서도 전송을 한 번으로 제한해야 합니다. idleRules.ts:164 (/C:/Users/ysh/orca/
+    workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:164) · 수정 4 지시서:13 (/D:/project/DBModeler/docs/
+    impl/specs/T-P4-004-fix4.md:13)
+  • TP4004-R32 고침. 경고가 29분 45초에 처음 뜨면 15초 뒤로 표시하고, 미결 확인이 없으면 마지막 입력 + 30분에 만료합니
+    다. 기존 시험이 만료 경계를 마지막 입력 + 30분으로 옮긴 것은 사양 변경을 반영한 것입니다. 재기 오프셋별 만료 직전
+    연장과 직후 종료 단언도 유지됩니다. idleRules.ts:184 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/
+    src/shell/idleRules.ts:184) · shell-idle-share.test.ts:233 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/
+    web/test/shell-idle-share.test.ts:233)
+  • TP4004-01 일부. 제한 시간 안의 성공 응답은 세션을 이어 가고, 실패와 401은 만료 처리합니다. 10초 상한은 아래 R41에
+    서 여전히 열려 있습니다. idleRules.ts:215 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/shell/
+    idleRules.ts:215) · shell-idle-share.test.ts:754 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/test/
+    shell-idle-share.test.ts:754)
+  • TP4004-R33 고침. E2E는 확인 요청 전에 경고 기록을 시작하고, 24분 50초까지 남은 시간과 유휴 시간 문구가 달라도 잠깐
+    나타났다가 닫힌 경고를 잡습니다. shell-p3.spec.ts:717 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/e2e/
+    behaviors/shell-p3.spec.ts:717)
+  [TP4004-R41] 높음 · 만료 후 10초를 넘긴 성공 응답으로 세션이 이어집니다. 타이머 콜백이 지연되면 settle()이 대기 마감
+  시각을 확인하기 전에 보류 입력을 활동 시각으로 반영합니다. 가상 시계에서 만료 후 10.001초에 성공 응답을 타이머보다
+  먼저 처리하자 만료 대신 ‘세션을 이어 갑니다’가 기록됐습니다. 또한 대기 타이머는 만료를 감지한 뒤에만 등록하므로, 15
+  초 주기 재기가 늦게 걸리면 만료 후 10초 시점에 재기 자체가 없을 수 있습니다. 수정 4 규칙 3의 절대 마감 시각을 타이머
+  와 응답 처리 양쪽에 적용해야 합니다. idleRules.ts:188 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/
+  src/shell/idleRules.ts:188) · idleRules.ts:232 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/shell/
+  idleRules.ts:232) · 수정 4 지시서:14 
+  [TP4004-R42] 중간 · 후속 · 1분 미만 경고의 단위가 목업과 다릅니다. 목업은 최소 1분 뒤로 표시하고 구현은 15초 뒤처럼
+  표시합니다. 초 단위는 수정 4 지시서가 명시한 동작이므로, 목업 문구와 지시서를 맞추는 후속 사항입니다.
+  idleRules.ts:66  · 목업
+  app.js:3848  · 수정 4 지시서:16 (/D:/project/DBModeler/
+  docs/impl/specs/T-P4-004-fix4.md:16)
+  검증은 변경된 Vitest 3개 파일에서 40건 통과했습니다. 기본 프로세스 실행이 EPERM으로 막혀 스레드 풀로 재실행했습니다.
+  git diff --check는 통과했고 Playwright E2E는 실행하지 않았습니다.
+```
+
+- R32 · R33 고침(F-1322 닫음). R31 일부 · **R41(높음)** → 수정 5(마지막, high, [지시서](../specs/T-P4-004-fix5.md)). 둘 다 상한이 있는 경계(탭 수만큼 자동 확인 1회씩 · 만료 뒤 10초 근처 늦은 성공) — 세션 무기한 연장 경로 없음(재리뷰 3 확인). R42(중간) → 수정 5에서 목업대로 '1분 뒤'(D-127 덧붙임). 수정 5 뒤 남은 막는 실패는 조정자 결정(D-xxx).
