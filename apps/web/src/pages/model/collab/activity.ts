@@ -31,10 +31,11 @@ export function createActivity(o: { touch?: OpenLocal['touch']; now: () => numbe
       const t = touched.read();
       if (now - Math.max(last, t <= now ? t : 0) < gap) return;
       last = now;
-      touched.write(now);
       o.touch().then(
         (r) => {
-          if (stopped || r.ok || r.status !== 401) return;
+          // 공유 확인 시각은 성공한 요청만(보낸 시각) — 실패한 요청이 셸의 재확인 · 만료 계산을 막지 않게(TP4004-01)
+          if (r.ok) return touched.write(now);
+          if (stopped || r.status !== 401) return;
           const code = r.error.code === 'SESSION_EXPIRED' || r.error.code === 'SESSION_REVOKED' ? r.error.code : 'AUTH_REQUIRED';
           o.onDenied(code);
         },

@@ -15,6 +15,8 @@ function rig() {
     touch: () => Promise.resolve('ok' as const),
     readShared: () => 0,
     writeShared: () => undefined,
+    // 서버는 늘 방금 확인했다 — 여기서는 브라우저 입력 기준 규칙만 본다(서버 lastSeen 지연은 shell-idle-share.test.ts의 서버 모의)
+    readTouched: () => t,
   });
   return { w, log, at: (ms: number) => (t = 1_000_000 + ms) };
 }

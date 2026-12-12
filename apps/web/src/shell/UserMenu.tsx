@@ -17,6 +17,7 @@ import { useBoxList } from '../pages/approvals/useAppr';
 import { failureText } from '../session/failure';
 import { exitState } from '../session/sessionExit';
 import { DropMenu } from './DropMenu';
+import { endSession } from './idleRules';
 import { applyTheme, saveTheme, useSeenVersion, useTheme, type Theme } from './prefs';
 import { backToUserButton, useShellDialogs } from './ShellDialogs';
 import { useToast } from './Toast';
@@ -68,6 +69,7 @@ export function UserMenu() {
     }
     if (r && (r.ok || r.status === 401)) {
       qc.clear();
+      endSession(window.localStorage); // 세션 표지 · 공유 유휴 시각 지우기(TP4004-R2)
       // 세션 종료 표지 — 미저장 입력 확인을 건너뛴다(TP109-14 — 경로가 아니라 표지로)
       void nav('/error?code=logout', { replace: true, state: exitState(null) });
       return;

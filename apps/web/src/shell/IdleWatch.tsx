@@ -4,6 +4,8 @@
  * 잇기는 서버 확인(나 조회 — 인증 요청이 서버 세션의 마지막 사용 시각을 갱신한다)이 성공한 뒤에만 안내한다(TP4004-01).
  * 서버가 401이면(서버 쪽 유휴 만료 등) 같은 만료 화면으로. 마지막 활동 시각은 같은 브라우저의 탭들이 공유한다(TP4004-02 — idleRules).
  * 30분이면 서버 세션을 끝내고(authLogout — 결과와 상관없이) 만료 화면으로, 복귀 주소는 그 순간의 주소.
+ * - TP4004-R1: 서버가 401로 답했으면 세션은 이미 끝났다 — 추가 로그아웃 없이 만료 화면만(늦게 온 지난 세션의 401이 다른 탭이 새로 로그인한 쿠키로 로그아웃하지 않게).
+ *   30분으로 스스로 끝낼 때도 그 사이 다른 탭이 다시 로그인했으면(세션 표지가 바뀜) 로그아웃하지 않는다.
  */
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
@@ -11,7 +13,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context';
 import { exitState } from '../session/sessionExit';
 import { useToastCtl } from './Toast';
-import { FIRST_TICK_MS, KEEP_LABEL, KEEP_TEXT, SHARED_KEY, TICK_MS, TOUCH_KEY, expiredPath, idleWatch, readShared, writeShared, type TouchResult } from './idleRules';
+import { FIRST_TICK_MS, KEEP_LABEL, KEEP_TEXT, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
 
 const INPUTS = ['keydown', 'pointerdown', 'wheel'] as const;
 
@@ -25,6 +27,8 @@ export function IdleWatch() {
   L.current = { show, dismiss, api, qc, nav };
   useEffect(() => {
     let warnId: number | null = null;
+    // 이 화면이 열린 세션의 표지 — 스스로 로그아웃하기 전에 다른 탭이 다시 로그인했는지 본다
+    const mine = readSession(window.localStorage);
     const w = idleWatch({
       now: () => Date.now(),
       warn: (text) => {
@@ -43,22 +47,28 @@ export function IdleWatch() {
       writeShared: (t) => writeShared(window.localStorage, t),
       readTouched: () => readShared(window.localStorage, TOUCH_KEY),
       writeTouched: (t) => writeShared(window.localStorage, t, TOUCH_KEY),
-      expire: () => {
+      expire: (reason) => {
         const to = expiredPath(window.location);
         const { api: a, qc: q, nav: n } = L.current;
+        const leave = () => {
+          q.clear();
+          void n(to, { replace: true, state: exitState(null) });
+        };
+        // 서버가 이미 끝냈다(401) · 다른 탭이 새로 로그인했다 — 지금 쿠키는 다른 세션일 수 있으니 로그아웃하지 않는다
+        if (reason === 'server' || readSession(window.localStorage) !== mine) return leave();
         void a
           .call('authLogout', {})
           .catch(() => null)
           .then(() => {
-            q.clear();
-            void n(to, { replace: true, state: exitState(null) });
+            if (readSession(window.localStorage) === mine) endSession(window.localStorage);
+            leave();
           });
       },
     });
     const on = () => w.input();
     // 다른 탭이 공유 시각을 바꿈 → 바로 다시 잰다(알림을 닫는 등)
     const onStore = (e: StorageEvent) => {
-      if (e.key === SHARED_KEY) w.tick();
+      if (e.key === SHARED_KEY || e.key === TOUCH_KEY) w.tick();
     };
     INPUTS.forEach((e) => document.addEventListener(e, on, true));
     window.addEventListener('storage', onStore);
