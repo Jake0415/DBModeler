@@ -13,7 +13,7 @@ import { idemOutcome, newIdemKey } from '../../lib/idempotency';
 import { authRedirect } from '../../session/authRedirect';
 import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
-import { identityEpochNow } from '../../session/sessionIdentity';
+import { identityEpochNow, ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
 import { useToast } from '../../shell/Toast';
@@ -51,6 +51,9 @@ import {
   reasonTitleOf,
   recentRowOf,
   verOptionsOf,
+  goRefusedOf,
+  snapValueOf,
+  type OpenedSnap,
   NO_ROWS,
   NO_VER,
   chgDescOf,
@@ -74,7 +77,7 @@ export function OutputsPage() {
 
 type ExportBody = ExportCreate;
 
-const kindOfValue = (v: string): DdlBasisKind => (v === 'conf' ? 'confirmed' : v.startsWith('snap:') ? 'review' : 'work');
+const kindOfValue = (v: string): DdlBasisKind => (v === 'conf' || v.startsWith('ver:') ? 'confirmed' : v.startsWith('snap:') ? 'review' : 'work');
 
 function OutputsScreen({ areaId }: { areaId: string }) {
   const api = useApi();
@@ -86,7 +89,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const qc = useQueryClient();
   const qp = useMemo(() => new URLSearchParams(loc.search), [loc.search]);
   const snap = qp.get('snap');
-  const { area, system } = useAreaSystem(areaId);
+  // 계정 정보를 다시 읽는 사이(권한 회수 — G6F5-02) 영역 조회가 잠깐 비면 바깥(OutputsPage)이 다시 판정할 때까지 마지막 영역으로 그린다
+  const live = useAreaSystem(areaId);
+  const lastArea = useRef(live);
+  if (live.area && live.system) lastArea.current = live;
+  const { area, system } = lastArea.current;
   const confVer = confirmedVerOf(area!.version);
   /**
    * 주소의 사본(?snap=)은 서버가 열람을 허용한 것만 선택지 · 기준 · DDL 링크에 넣는다(TP2703-02 · R1-02). 확인과 선택은 같은 사본 id에 묶는다 —
@@ -105,8 +112,23 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   });
   // 재확인이 실패하면(5xx · 네트워크) 캐시된 허용을 믿지 않는다 — 확정본으로, [다시 시도] 성공 뒤 다시 사본(F-446 ③)
   const verified = snap && deniedSnap !== snap && snapQ.data && !snapQ.isError ? snap : null;
-  const snapVer = verified ? (snapQ.data?.basis.ver ?? null) : null;
-  const verOpts = useMemo(() => verOptionsOf(area!.version, verified, snapVer), [area, verified, snapVer]);
+  // 영역 버전 목록(G6F5-03 · 목업 123줄) — 확정본마다(이전 확정본 · 결재 문서 기록 없음) · 주소 없이도 볼 수 있는 결재 중 제출 사본. 못 읽으면 최신 확정본만
+  const versQ = useQuery({
+    queryKey: ['outputs', 'versions', areaId],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('modelVersionsList', { path: { areaId }, signal });
+      return r.ok ? r.data.items : null;
+    },
+  });
+  const versions = versQ.data ?? null;
+  const openedBasis = verified ? (snapQ.data?.basis ?? null) : null;
+  /** 주소로 연 사본을 서버가 본 상태 — 완료 문서면 확정본으로, 결재 중이면 검토용, 반려 · 회수면 그 상태로(G6F5-03) */
+  const opened: OpenedSnap | null = useMemo(
+    () => (verified && openedBasis ? { id: verified, kind: openedBasis.kind, ver: openedBasis.ver, step: openedBasis.step ?? null, doc: openedBasis.docId } : null),
+    [verified, openedBasis],
+  );
+  const verOpts = useMemo(() => verOptionsOf(area!.version, versions, opened), [area, versions, opened]);
   /** 고를 기준 버전이 없음 — 결재 중 제출본을 볼 수 없고 확정본도 없음(목업 kind hidden · BH-outputs-009 · 020) */
   const noVer = !verOpts.length;
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
@@ -125,19 +147,26 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   useDocTitle('산출물');
   // 확인된 사본은 한 번 고른다 · 선택된 사본이 지금 확인된 사본이 아니면(주소가 바뀜 · 아직 확인 전) 확정본으로
   useEffect(() => {
-    if (verified && pickedSnap !== verified) {
-      setPickedSnap(verified);
-      setVer(`snap:${verified}`);
+    // 주소로 연 사본은 서버가 본 상태의 선택지로 한 번 고른다(완료 문서면 그 확정본 — G6F5-03)
+    if (opened && pickedSnap !== opened.id) {
+      setPickedSnap(opened.id);
+      setVer(snapValueOf(opened, confVer));
       return;
     }
     // 확인된 사본이 없어지면(주소가 바뀜 · 확인 실패) 고른 기록도 지운다 — 같은 사본으로 돌아오면 다시 고른다(F-446 ②)
     if (!verified && pickedSnap !== null) setPickedSnap(null);
-    if (ver.startsWith('snap:') && ver.slice(5) !== verified) setVer(verOptionsOf(area!.version, null)[0]?.[0] ?? '');
-  }, [verified, pickedSnap, ver, area]);
+    // 고른 값이 지금 선택지에 없으면(확인되지 않은 사본 · 버전이 바뀜) 첫 선택지로(목업 159줄)
+    if (!verOpts.some((o) => o[0] === ver)) setVer(verOpts[0]?.[0] ?? '');
+  }, [opened, verified, pickedSnap, ver, verOpts, confVer]);
 
-  const isSnap = ver.startsWith('snap:') && ver.slice(5) === verified;
-  /** 지금 쓰는 기준 값 — 확인되지 않은 사본은 쓰지 않는다(효과가 고치기 전 한 번의 그리기에도) */
-  const verNow = isSnap || !ver.startsWith('snap:') ? ver : 'conf';
+  /** 지금 쓰는 기준 값 — 선택지에 있는 것만(확인되지 않은 사본은 쓰지 않는다 — 효과가 고치기 전 한 번의 그리기에도) */
+  const verNow = verOpts.some((o) => o[0] === ver) ? ver : (verOpts[0]?.[0] ?? '');
+  const isSnap = verNow.startsWith('snap:');
+  /** 고른 사본 문서 — 주소로 연 사본이거나 버전 목록의 결재 중 제출 사본 */
+  const selSnap = isSnap ? verNow.slice(5) : null;
+  const selRow = selSnap && selSnap !== verified ? (versions?.find((x) => x.docId === selSnap) ?? null) : null;
+  /** 고른 기준의 버전 — 확정본(최신 · 이전) · 사본 · 작업본 */
+  const selVer = verNow === 'conf' ? confVer : verNow.startsWith('ver:') ? Number(verNow.slice(4)) : selSnap ? (selSnap === verified ? (openedBasis?.ver ?? area!.version.ver) : (selRow?.ver ?? area!.version.ver)) : area!.version.ver;
   const basisQ = exportBasisOf(verNow, confVer);
   const snapErr = snapQ.error instanceof OutputsError ? snapQ.error : null;
   /** 열람 거절(403 FORBIDDEN detail.reason 'snapshot') · 없음(404) — 다시 묻지 않는다 */
@@ -151,11 +180,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     toast(snapErr!.status === 404 ? snapErr!.error.message : hiddenOf(snap, snapDenied?.step, area!.version.ver).toast, 'info');
   }, [snapRefused, snapDenied, deniedSnap, snapErr, snap, area, toast]);
   const snapPending = !!snap && deniedSnap !== snap && !snapQ.data && !snapQ.error;
-  const kind: DdlBasisKind = isSnap ? (snapQ.data?.basis.kind ?? 'review') : kindOfValue(ver.startsWith('snap:') ? 'conf' : ver);
+  const kind: DdlBasisKind = selSnap && selSnap === verified ? (openedBasis?.kind ?? 'review') : kindOfValue(verNow);
   const access = exportAccessOf(me, today, system!.code);
   const roles = useMemo(() => meToActor(me).roles, [me]);
   const cardInfo = OUT_CARDS.find((c) => c.k === card)!;
-  const verLabel = kind === 'confirmed' ? `v${confVer} 확정본` : kind === 'review' ? (snapVer ? `v${snapVer} 제출 사본 — 검토용` : `${snap ?? ''} 제출 사본 — 검토용`) : `v${area!.version.ver} 작업본`;
+  const verLabel = kind === 'confirmed' ? `v${selVer} 확정본` : kind === 'review' ? `v${selVer} 제출 사본 — 검토용` : `v${area!.version.ver} 작업본`;
 
   const listQ = useQuery({
     queryKey: ['outputs', 'exports', areaId],
@@ -340,13 +369,26 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       }
       if (actorRefused(r)) return; // 행위자 거절 — 상태 충돌(409) 아님 · 셸이 안내(TP3003-02)
       const known = r.status > 0 && r.status < 500;
-      // 제출 사본으로 만들다 막힘 — 사본을 다시 읽어 바뀐 상태 · 권한으로 알리고 그 상태로 다시 연다(BH-outputs-031)
-      if ((r.status === 409 || r.status === 403) && kind === 'review' && snap) {
-        // 다시 읽은 사본 결과를 그대로 쓴다(확인 실패면 [다시 시도] 안내 — 사본 확인은 또 부르지 않는다)
-        const again = await snapQ.refetch();
-        const denied = r.status === 403 && r.error.code !== 'CONFLICT_STATE';
-        const said = denied ? snapChangedOf(snap, null, 403) : again.isError ? null : snapChangedOf(snap, again.data?.basis ?? null, 409);
-        toast(said ?? r.error.message, 'danger');
+      // 403(G6F5-02 · 목업 liveGoBlock 135 ~ 138줄) — 사본 열람만 거절(결재선에서 빠짐)이면 그 사본을 선택지에서 빼고,
+      // 권한 거절(out.export 회수 · 범위 · 역할)이면 계정 정보(권한 근거)와 영역을 다시 읽어 버튼을 다시 판정한다
+      const refused = goRefusedOf(r.status, r.error, selSnap);
+      if (refused) {
+        toast(refused.text, 'danger');
+        if (refused.reMe) void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        // 주소로 연 사본의 열람이 거절됐으면 다시 묻지 않는다(사본 확인 알림이 겹치지 않게)
+        const snapOut = snapshotDenied(r.status, r.error) && selSnap && selSnap === verified;
+        if (snapOut) setDeniedSnap(selSnap);
+        void qc.invalidateQueries({ queryKey: ['outputs'], predicate: (q) => !snapOut || q.queryKey[1] !== 'snapcheck' });
+        return;
+      }
+      // 제출 사본으로 만들다 막힘(409) — 사본을 다시 읽어 바뀐 상태로 알리고 그 상태로 다시 연다(BH-outputs-031)
+      if (r.status === 409 && kind === 'review' && selSnap) {
+        // 다시 읽은 사본 결과를 그대로 쓴다(확인 실패면 [다시 시도] 안내 — 사본 확인은 또 부르지 않는다). 버전 목록에서 고른 사본은 그 사본을 직접 읽는다
+        const again =
+          selSnap === verified
+            ? await snapQ.refetch().then((x) => (x.isError ? null : (x.data?.basis ?? null)))
+            : await getCompliance(api, areaId, { snap: selSnap }).then((x) => (x.ok ? x.data.basis : null));
+        toast(snapChangedOf(selSnap, again, 409) ?? r.error.message, 'danger');
         void qc.invalidateQueries({ queryKey: ['outputs'], predicate: (q) => q.queryKey[1] !== 'snapcheck' });
         return;
       }
@@ -375,7 +417,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (r.status === 409 || r.status === 403) void qc.invalidateQueries({ queryKey: ['outputs'] });
   };
 
-  const note = noVer ? hiddenNoteOf(area!.version.ver) : noteOf(kind, confVer, snap);
+  const note = noVer ? hiddenNoteOf(area!.version.ver) : noteOf(kind, confVer, selSnap);
   const fileWhy = access === 'scope' ? '담당 시스템의 산출물만 내려받을 수 있습니다' : access === 'role' ? '조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리' : '';
 
   return (
@@ -554,7 +596,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && compQ.data ? sheetHeadOf(ents, tblSheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && tblSheet ? sheetColsOf(sheetSrc, tblSheet) : card === 'tbl' && compQ.data ? { head: SHEET_HEAD, rows: [], none: NO_ROWS } : null} onColsRetry={retrySheet} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, selVer), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && compQ.data ? sheetHeadOf(ents, tblSheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && tblSheet ? sheetColsOf(sheetSrc, tblSheet) : card === 'tbl' && compQ.data ? { head: SHEET_HEAD, rows: [], none: NO_ROWS } : null} onColsRetry={retrySheet} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>

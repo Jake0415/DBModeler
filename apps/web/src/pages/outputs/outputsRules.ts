@@ -3,7 +3,7 @@
  * 기준별 안내(#o-note), 만들기를 못 하는 이유(개인정보 역할 → 기준 → 권한 → 선택한 테이블), 만들기 본문, 준수율 · ERD 미리보기, 최근 만든 산출물 행.
  * 종류 · 제목 · 형식은 @neodb/domain EXPORT_KIND_SPECS 한 곳(T-P3-503), 카드 설명 문구는 목업 outputs.html 그대로.
  */
-import type { ExportCreate, ModelVersion } from '@neodb/api-client';
+import type { ExportCreate, ModelVersion, ModelVersionSummary } from '@neodb/api-client';
 import { DDL_ENDED_STEP_NAME, ERD_RENDER_DEFAULTS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind } from '@neodb/domain';
 import { confirmedVerOf, dlWhyOf, type ExportAccess } from '../ddl/ddlRules';
 import type { BasisQuery, Compliance, ExportItem } from '../ddl/outputsPort';
@@ -59,10 +59,42 @@ export const hiddenNoteOf = (ver: number): { tone: 'info'; head: string; text: s
  * 권한 거절(403)은 권한 문구, 반려 · 회수(ended) · 승인 완료(confirmed)는 상태 이름. 아직 결재 중이면 null(서버 문구를 그대로)
  */
 export function snapChangedOf(docId: string, now: { kind: DdlBasisKind; step?: 'rejected' | 'withdrawn' | null } | null, status: number): string | null {
-  if (status === 403) return '내려받기 권한이 바뀌어 만들지 않았습니다 — 지금 권한으로 다시 열었습니다';
+  if (status === 403) return EXPORT_PERM_CHANGED;
   const st = now?.kind === 'ended' ? (now.step ? DDL_ENDED_STEP_NAME[now.step] : '회수됨') : now?.kind === 'confirmed' ? '완료' : null;
   return st ? `${docId}의 상태가 바뀌어(${st}) 만들지 않았습니다 — 지금 상태로 다시 열었습니다` : null;
 }
+
+/** out.export 회수 · 담당 범위 · 역할이 바뀌어 막힘(목업 liveGoBlock 136줄) */
+const EXPORT_PERM_CHANGED = '내려받기 권한이 바뀌어 만들지 않았습니다 — 지금 권한으로 다시 열었습니다';
+/**
+ * 만들기 403(G6F5-02 · 목업 liveGoBlock 135 ~ 138줄) — 사본 열람만 거절(403 FORBIDDEN detail.reason 'snapshot' — 결재선에서 빠짐)과
+ * 권한 거절(가드 detail.perm · 범위 FORBIDDEN_SCOPE · 역할 제한 piiRole)을 구분한다. 열람 거절에 step이 있으면 문서가 반려 · 회수된 것 — 상태 문구.
+ * reMe = 계정 정보(권한 근거)를 다시 읽어 버튼을 다시 판정한다. 403이 아니면 null
+ */
+export function goRefusedOf(status: number, e: { code?: string; message?: string; detail?: unknown }, docId: string | null): { text: string; reMe: boolean } | null {
+  if (status !== 403) return null;
+  const d = e.detail && typeof e.detail === 'object' ? (e.detail as { reason?: unknown; step?: unknown }) : null;
+  if (e.code === 'FORBIDDEN' && d?.reason === 'snapshot') {
+    const step = d.step === 'rejected' || d.step === 'withdrawn' ? d.step : null;
+    if (step && docId) return { text: `${docId}의 상태가 바뀌어(${DDL_ENDED_STEP_NAME[step]}) 만들지 않았습니다 — 지금 상태로 다시 열었습니다`, reMe: false };
+    return { text: '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다', reMe: false };
+  }
+  // 역할 제한(개인정보 — 그사이 역할이 바뀜)은 서버 문구(어느 역할만 되는지)를 그대로
+  if (d?.reason === 'piiRole' && e.message) return { text: e.message, reMe: true };
+  return { text: EXPORT_PERM_CHANGED, reMe: true };
+}
+
+/** 주소로 연 사본을 서버가 본 상태(getCompliance basis) — 선택지 이름 · 값은 이 상태로 정한다(G6F5-03) */
+export interface OpenedSnap {
+  id: string;
+  kind: DdlBasisKind;
+  ver: number;
+  step?: 'rejected' | 'withdrawn' | null;
+  /** 이름에 보일 문서 번호 — 서버 basis.docId(열람할 수 있을 때만 채움). 생략하면 id */
+  doc?: string | null;
+}
+/** 연 사본이 고를 값 — 완료 문서면 그 확정본(최신이면 conf · 이전이면 ver:N), 그 밖은 snap:<문서> */
+export const snapValueOf = (s: OpenedSnap, confVer: number): string => (s.kind === 'confirmed' ? (s.ver === confVer ? 'conf' : `ver:${s.ver}`) : `snap:${s.id}`);
 
 type SheetEnt ={ entityId: string; name: string; phys?: string | null };
 /** 테이블 정의서 시트(목업 compute — pickEnt || E[0]) — 고른 테이블이 지금 목록에 있으면 그것, 아니면 첫 테이블 */
@@ -75,20 +107,39 @@ export function sheetHeadOf(ents: readonly SheetEnt[], id: string | null): strin
   return `시트 ${i + 1}/${ents.length} · ${e.phys ? `${e.phys} ` : ''}${e.name}`;
 }
 
-/** 기준 버전 선택지 — 최신 확정본 · 작업본(작업 중일 때) · 주소로 연 제출 사본(조정자 결정 ③ — 이전 확정본은 601 · 602 뒤) */
-/** snapVer = 열람을 확인한 사본의 버전(모르면 문서 번호로) — 이름은 DDL 화면과 같게(‘vN 제출 사본 — 검토용(결재 중)’) */
-export function verOptionsOf(v: ModelVersion, snap: string | null, snapVer: number | null = null): Array<[string, string]> {
+type VerRow = Pick<ModelVersionSummary, 'ver' | 'state' | 'docId' | 'docVisible'>;
+/**
+ * 기준 버전 선택지(목업 123줄 · G6F5-03) — 서버 기준 상태 · 문서 정보로 만든다.
+ * ① 확정본마다(최신부터) ‘vN 확정본 (공식) · <문서 번호 | 결재 문서 기록 없음>’ — 버전 목록(modelVersionsList)을 받은 뒤에만 이전 확정본 · 문서 표시.
+ *    문서 번호는 서버가 열람을 허락한 것만(docVisible — F-449). 최신 = conf, 이전 = ver:N.
+ * ② 작업 중이면 작업본. ③ 결재 중이면 서버가 실어 준(신청자 · 결재선만) 제출 사본 — 주소에 snap이 없어도.
+ * ④ 주소로 연 사본(opened — 서버가 본 상태): 완료 문서면 그 확정본으로(검토용이라 하지 않음), 결재 중이면 ③, 반려 · 회수면 그 상태 이름으로.
+ */
+export function verOptionsOf(v: ModelVersion, versions: ReadonlyArray<VerRow> | null, opened: OpenedSnap | null = null): Array<[string, string]> {
   const confVer = confirmedVerOf(v);
   const opts: Array<[string, string]> = [];
-  if (confVer) opts.push(['conf', `v${confVer} 확정본 (공식)`]);
+  const confs = versions ? versions.filter((x) => x.state === 'confirmed').map((x) => x.ver) : confVer ? [confVer] : [];
+  if (opened?.kind === 'confirmed' && !confs.includes(opened.ver)) confs.push(opened.ver);
+  for (const n of [...new Set(confs)].sort((a, b) => b - a)) {
+    const row = versions?.find((x) => x.ver === n && x.state === 'confirmed');
+    const doc = opened?.kind === 'confirmed' && opened.ver === n ? (opened.doc === undefined ? opened.id : opened.doc) : row?.docId && row.docVisible !== false ? row.docId : null;
+    const tail = doc ? ` · ${doc}` : row && !row.docId ? ' · 결재 문서 기록 없음' : '';
+    opts.push([n === confVer ? 'conf' : `ver:${n}`, `v${n} 확정본 (공식)${tail}`]);
+  }
   if (v.state === 'edit') opts.push(['work', `v${v.ver} 작업본 — 미리보기(승인 전)`]);
-  if (snap) opts.push([`snap:${snap}`, snapVer ? `v${snapVer} 제출 사본 — 검토용(결재 중)` : `제출 사본 · ${snap}`]);
+  const rev = versions?.find((x) => x.state === 'review' && x.docId);
+  if (rev?.docId && !(opened && opened.id !== rev.docId && opened.kind === 'review')) opts.push([`snap:${rev.docId}`, `v${rev.ver} 제출 사본 — 검토용(결재 중)`]);
+  if (opened && opened.kind !== 'confirmed' && !opts.some((o) => o[0] === `snap:${opened.id}`)) {
+    const step = opened.step ? DDL_ENDED_STEP_NAME[opened.step] : '반려 · 회수';
+    opts.push([`snap:${opened.id}`, opened.kind === 'review' ? `v${opened.ver} 제출 사본 — 검토용(결재 중)` : `v${opened.ver} 제출 사본 · ${opened.id} (${step})`]);
+  }
   return opts;
 }
 
-/** 선택 값 → 서버 기준(확정본은 버전을 함께 — 버전 없는 confirmed는 400) */
+/** 선택 값 → 서버 기준(확정본은 버전을 함께 — 버전 없는 confirmed는 400 · 이전 확정본 ver:N) */
 export function exportBasisOf(value: string, confVer: number): BasisQuery {
   if (value === 'conf') return { basis: 'confirmed', ver: confVer };
+  if (value.startsWith('ver:')) return { basis: 'confirmed', ver: Number(value.slice(4)) };
   if (value.startsWith('snap:')) return { snap: value.slice(5) };
   return { basis: 'work' };
 }
@@ -97,6 +148,7 @@ export function exportBasisOf(value: string, confVer: number): BasisQuery {
 export function ddlCardHref(areaId: string, value: string, confVer: number): string {
   const base = `/ddl?area=${encodeURIComponent(areaId)}`;
   if (value === 'conf') return `${base}&ver=${confVer}`;
+  if (value.startsWith('ver:')) return `${base}&ver=${encodeURIComponent(value.slice(4))}`;
   if (value.startsWith('snap:')) return `${base}&snap=${encodeURIComponent(value.slice(5))}`;
   return `${base}&src=work`;
 }

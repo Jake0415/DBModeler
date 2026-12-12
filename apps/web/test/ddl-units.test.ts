@@ -219,7 +219,7 @@ describe('산출물(SC-38 최소분)', () => {
       ['work', 'v4 작업본 — 미리보기(승인 전)'],
     ]);
     expect(verOptionsOf({ ...edit, baseVer: null }, null)).toEqual([['work', 'v4 작업본 — 미리보기(승인 전)']]);
-    expect(verOptionsOf({ ...edit, state: 'review' }, 'REQ-1').at(-1)).toEqual(['snap:REQ-1', '제출 사본 · REQ-1']);
+    expect(verOptionsOf({ ...edit, state: 'review' }, null, { id: 'REQ-1', kind: 'review', ver: 4 }).at(-1)).toEqual(['snap:REQ-1', 'v4 제출 사본 — 검토용(결재 중)']);
     expect(exportBasisOf('conf', 3)).toEqual({ basis: 'confirmed', ver: 3 });
     expect(exportBasisOf('work', 3)).toEqual({ basis: 'work' });
     expect(exportBasisOf('snap:REQ-1', 3)).toEqual({ snap: 'REQ-1' });

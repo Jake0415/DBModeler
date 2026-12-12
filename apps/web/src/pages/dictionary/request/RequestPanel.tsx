@@ -30,7 +30,7 @@ import { C0, codeChange, codeDomains, codeFormOf, codeFormOfItem, codeRow, VALS_
 import { BASIS_LABEL, chgFields, chgOf, delWarn, noPrivacy, opRow, SCOPE_COMMON, SEC_LABEL, scopeOptions, secTextOf, sysOptions, valuesOfRow, withGroupId, withSortOnly } from './change';
 import { BasisInput, EncSelect, KindSelect } from './SecFields';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { SUS_ADD, SUS_HELP, abbrCase, susHoldOf, addBlockText, autoAbbr, renameAbbr, blocking, CHECK_FAIL_TEXT, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, withBasketDomains, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { SUS_ADD, SUS_HELP, abbrCase, susHoldOf, addBlockText, autoAbbr, renameAbbr, blocking, CHECK_FAIL_TEXT, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, decompAnalysis, problemsByKey, readCheckResult, rulesCheckPort, warnings, withBasketDomains, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -386,6 +386,8 @@ function PanelBody(props: PanelProps) {
   const [susOk, setSusOk] = useState('');
   const tmName = tm.name.trim();
   useEffect(() => {
+    // 분석이 새로 시작된다(이름 바꿈 · 되돌림 · 바구니 행 다시 편집) — 앞서 확인한 의심 후보는 다시 확인해야 한다(G6F5-04)
+    setSusOk('');
     if (!tmName) {
       setTmDone('');
       return;
@@ -397,11 +399,15 @@ function PanelBody(props: PanelProps) {
     return () => clearTimeout(t);
   }, [tmName]);
   const tmBusy = !!tmName && tmDone !== tmName;
-  const analysis = !tmBusy && tmName ? check.analyze(tmName, 'term', b.items) : null;
-  /** 의심이면 후보를 고르지 않은 채 두고 약어를 비운다 — 분해 결과를 눌러 확인하면 채운다(목업 648 · 660줄) */
-  const susHold = check.ready && susHoldOf(analysis, tmName, susOk);
+  /** 사전 문맥 없이 서버 미리 검사가 돌려준 분해(F-373) — 그 이름의 1음절 의심 분해만 확인할 후보로 보인다(G6F5-05). 그 밖은 예전처럼 약어 자동 채움만 */
+  const [tmSrv, setTmSrv] = useState<{ name: string; a: Analysis | null } | null>(null);
+  const srvAnalysis = !check.ready && !tmBusy && tmName && tmSrv?.name === tmName && tmSrv.a?.ok && tmSrv.a.sus ? tmSrv.a : null;
+  const analysis = !tmBusy && tmName ? (check.ready ? check.analyze(tmName, 'term', b.items) : srvAnalysis) : null;
+  /** 의심이면 후보를 고르지 않은 채 두고 약어를 비운다 — 분해 결과를 눌러 확인하면 채운다(목업 648 · 660줄). 서버 분해도 같다(G6F5-05) */
+  const susHold = susHoldOf(analysis, tmName, susOk);
   // F-373: 사전 문맥을 못 읽어 화면 분석이 없으면(check.ready false) 서버 미리 검사의 분해 결과(decomp)로 약어를 채운다 —
-  // 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로일 때만, 이름을 고치면 지금 이름의 분해로 다시(TP3009-05 · autoAbbr)
+  // 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로일 때만, 이름을 고치면 지금 이름의 분해로 다시(TP3009-05 · autoAbbr).
+  // 1음절 의심이면 채우지 않는다(앞서 자동으로 채운 값은 비운다) — 분해 결과를 눌러 확인하면 채운다(F-798 · G6F5-05)
   const tmAuto = useRef('');
   useEffect(() => {
     if (check.ready || !tmDone) return;
@@ -410,7 +416,9 @@ function PanelBody(props: PanelProps) {
       .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmDone, abbr: '' }] } })
       .then((r) => {
         if (!live) return;
-        const a = r.ok ? decompAbbr(r.data, '_tm') : null;
+        const sa = r.ok ? decompAnalysis(r.data, '_tm') : null;
+        setTmSrv({ name: tmDone, a: sa });
+        const a = sa?.ok && !sa.sus ? sa.abbr : null;
         setTm((x) => {
           if (x.name.trim() !== tmDone) return x;
           const n = autoAbbr(x.abbr, tmAuto.current, a);
@@ -1465,7 +1473,15 @@ function PanelBody(props: PanelProps) {
           <div className="section-t">
             분석 결과 <span className="badge" id="tm-n">{!tmName ? '—' : tmBusy ? '분석 중…' : analysis ? (analysis.ok ? '후보 1' : '확인 필요') : '—'}</span>
           </div>
-          <div id="tm-cands">{analysis ? <TermCand a={analysis} hold={susHold} onPick={() => setSusOk(tmName)} /> : null}</div>
+          <div id="tm-cands">{analysis ? <TermCand a={analysis} hold={susHold} onPick={() => {
+                setSusOk(tmName);
+                // 문맥 없을 때(서버 분해) — 확인한 분해의 약어로 채운다(사람이 고쳐 쓴 약어는 둔다 — autoAbbr)
+                if (!check.ready && analysis.ok) {
+                  const n = autoAbbr(tm.abbr, tmAuto.current, analysis.abbr);
+                  tmAuto.current = n.auto;
+                  setTm({ ...tm, abbr: n.abbr });
+                }
+              }} /> : null}</div>
           <div className="field-row u-mt-12">
             <div className="field">
               <label htmlFor="tm-abbr">용어 영문약어명{check.ready ? '' : ' *'}</label>
@@ -1479,10 +1495,10 @@ function PanelBody(props: PanelProps) {
                 onChange={(e) => setTm({ ...tm, abbr: e.target.value })}
               />
               <span className="help" id="tm-abbr-h">
-                {!check.ready
-                  ? '자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)'
-                  : susHold
-                    ? SUS_HELP
+                {susHold
+                  ? SUS_HELP
+                  : !check.ready
+                    ? '자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)'
                     : analysis
                     ? analysis.ok
                       ? `구성 단어 약어를 _로 결합 · ${analysis.abbr.length}/30자`
@@ -1527,7 +1543,7 @@ function PanelBody(props: PanelProps) {
                   termRow({
                     ...tm,
                     abbr: check.ready ? (analysis?.ok ? analysis.abbr : '') : tm.abbr,
-                    ...(analysis ? { parts: analysis.parts.map((p) => p.w), from: `분해: ${analysis.parts.map((p) => p.w).join(' + ')}` } : {}),
+                    ...(check.ready && analysis ? { parts: analysis.parts.map((p) => p.w), from: `분해: ${analysis.parts.map((p) => p.w).join(' + ')}` } : {}),
                   }),
                   () => setTm(T0),
                 );

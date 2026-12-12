@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+// T-P3-G6F5 수정 1 — 1음절 분해 의심 확인(F-798 · MD-06 · 목업 dictionary.html 648 ~ 662줄):
+// G6F5-04 분석이 새로 시작되면(이름 바꿈 · 되돌림 · 바구니 행 다시 편집) 확인값을 초기화한다.
+// G6F5-05 사전 문맥 없이 서버 미리 검사가 의심 분해를 돌려줘도 자동으로 채우지 않고, 확인 전 담기를 막는다.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, configure, fireEvent, waitFor } from '@testing-library/react';
+import type { CheckDictEntry } from '@neodb/domain';
+import type { DictCheckRequest } from '@neodb/api-client';
+import { renderPanel } from './panelHarness';
+import { SUS_ADD, SUS_HELP, rulesCheckPort, type DictCheckPort } from '../src/pages/dictionary/request/check';
+import { meOf } from './fixtures';
+import { fakeRequest } from './dictRequestServer';
+
+configure({ asyncUtilTimeout: 4000 });
+afterEach(() => cleanup());
+beforeEach(() => localStorage.clear());
+
+const DICT: CheckDictEntry[] = [
+  { id: 'W-1', kind: 'word', name: '고객', abbr: 'CUST', ver: 1, status: 'active' },
+  { id: 'W-2', kind: 'word', name: '층', abbr: 'FLR', ver: 1, status: 'active' },
+  { id: 'D-1', kind: 'domain', name: '연월일C8', abbr: '', ver: 1, status: 'active' },
+];
+const DECOMP = { abbr: 'CUST_FLR', parts: [{ w: '고객', abbr: 'CUST', ok: true }, { w: '층', abbr: 'FLR', ok: true }], sus: true, unknown: [] };
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const abbr = () => $<HTMLInputElement>('#tm-abbr')!.value;
+const cand = () => $('#tm-cands .cand');
+const qRows = () => [...document.querySelectorAll('#q-body tr[data-key]')];
+const toastText = () => [...document.querySelectorAll('.toast')].map((t) => t.textContent ?? '').join(' | ');
+const name = (v: string) => fireEvent.change($('#tm-name')!, { target: { value: v } });
+
+function mount(check: DictCheckPort) {
+  const f = fakeRequest((url) => (new URL(url, 'http://x').pathname === '/api/v1/auth/me' ? { status: 200, body: meOf('tmod') } : { status: 404, body: { code: 'NOT_FOUND', message: 'x. y. z' } }));
+  // 미리 검사 — 용어 이름 분해(_tm)에는 1음절 의심 분해를 싣는다(서버 rules decompSummary와 같은 꼴)
+  f.check = (body: DictCheckRequest) => ({ status: 200, body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [], ...(x.key === '_tm' ? { decomp: DECOMP } : {}) })) } });
+  renderPanel('tmod', f.responder, check, { toasts: true });
+  fireEvent.click($('button.chip[data-rq="term"]')!);
+  const dom = $<HTMLSelectElement>('#tm-dom')!;
+  return { f, pickDom: () => fireEvent.change(dom, { target: { value: dom.options[1]!.value } }) };
+}
+
+describe('새 용어 폼 — 1음절 분해 의심 확인', () => {
+  it('[G6F5-04][BH-dictionary-220] 확인한 뒤 이름을 바꿨다 되돌리면 · 담은 행을 다시 편집하면 다시 확인해야 한다', async () => {
+    const m = mount(rulesCheckPort({ dict: DICT }));
+    name('고객층');
+    await waitFor(() => expect(cand()).not.toBeNull());
+    expect(cand()!.className).toBe('cand');
+    expect(abbr()).toBe('');
+    expect($('#tm-abbr-h')!.textContent).toBe(SUS_HELP);
+    fireEvent.click(cand()!);
+    expect(abbr()).toBe('CUST_FLR');
+    // 이름 바꿈 → 되돌림: 분석이 새로 시작되니 확인값이 풀린다
+    name('고객층층');
+    await waitFor(() => expect(cand()?.textContent).toContain('층 + 층'));
+    name('고객층');
+    await waitFor(() => expect(cand()?.textContent).not.toContain('층 + 층'));
+    expect(cand()!.className).toBe('cand');
+    expect(abbr()).toBe('');
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain(SUS_ADD));
+    expect(qRows()).toHaveLength(0);
+    // 확인 → 담기 → 그 행 [고치기]: 같은 이름이어도 다시 확인
+    fireEvent.click(cand()!);
+    m.pickDom();
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(qRows()).toHaveLength(1));
+    fireEvent.click($('#q-body [data-edit]')!);
+    await waitFor(() => expect($<HTMLInputElement>('#tm-name')!.value).toBe('고객층'));
+    await waitFor(() => expect(cand()).not.toBeNull());
+    expect(cand()!.className).toBe('cand');
+    expect(abbr()).toBe('');
+    expect($('#tm-abbr-h')!.textContent).toBe(SUS_HELP);
+  });
+
+  it('[G6F5-05][BH-dictionary-220][BH-dictionary-221] 사전 문맥 없이 서버 미리 검사가 의심 분해를 주면 — 자동으로 채우지 않고 확인 전 담기를 막는다, 확인하면 채워 담는다', async () => {
+    const m = mount(rulesCheckPort(null));
+    name('고객층');
+    await waitFor(() => expect(m.f.checks.some((c) => c.items.some((x) => x.key === '_tm' && x.name === '고객층'))).toBe(true));
+    await waitFor(() => expect(cand()).not.toBeNull());
+    expect(cand()!.className).toBe('cand');
+    expect(cand()!.textContent).toContain('? 의심 · 1음절');
+    expect(abbr()).toBe('');
+    expect($('#tm-abbr-h')!.textContent).toBe(SUS_HELP);
+    m.pickDom();
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain(SUS_ADD));
+    expect(qRows()).toHaveLength(0);
+    // 분해 결과를 눌러 확인 → 그 약어로 채우고 담을 수 있다
+    fireEvent.click(cand()!);
+    await waitFor(() => expect(abbr()).toBe('CUST_FLR'));
+    expect(cand()!.className).toBe('cand on');
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(qRows()).toHaveLength(1));
+    expect(qRows()[0]!.textContent).toContain('CUST_FLR');
+  });
+});

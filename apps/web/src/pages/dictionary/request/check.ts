@@ -234,11 +234,27 @@ export const susHoldOf = (a: Analysis | null, name: string, confirmed: string): 
 
 /**
  * 미리 검사 분해 결과(F-373 — 계약 results[].decomp)의 결합 약어 — 용어 · 엔터티 약어 자동 채움(MD-06 · ST-R05).
- * 모르는 조각이 있으면 null(채우지 않음). 1음절 의심(sus)이어도 채운다 — 목업 dictionary.html 649줄 기준(F-798 · D-091 덧붙임 9)
+ * 모르는 조각이 있으면 null(채우지 않음). 엔터티 용어가 쓴다 — 용어는 1음절 의심을 확인 절차로 거르는 decompAnalysis(F-798 · D-121 ⑥ · G6F5-05)
  */
 export function decompAbbr(res: DictCheckResult, key: string): string | null {
   const d = res.results.find((r) => r.key === key)?.decomp;
   return d && !d.unknown.length && d.abbr ? d.abbr : null;
+}
+/**
+ * 미리 검사 분해 결과를 화면 분석 꼴로(G6F5-05) — 사전 문맥이 없을 때도 1음절 의심이면 후보 확인 절차(자동 채움 안 함 · 확인 전 담기 막음)를 쓰려고.
+ * 분해가 없으면 null. ok = 모르는 조각이 없고 결합 약어가 있다
+ */
+export function decompAnalysis(res: DictCheckResult, key: string): Analysis | null {
+  const d = res.results.find((r) => r.key === key)?.decomp;
+  if (!d) return null;
+  return {
+    parts: d.parts.map((p) => ({ w: p.w, abbr: p.abbr, ok: p.ok, ...(d.unknown.includes(p.w) ? { unknown: true } : {}) })),
+    abbr: d.abbr,
+    ok: !d.unknown.length && !!d.abbr,
+    unknown: [...d.unknown],
+    pending: [],
+    sus: d.sus,
+  };
 }
 /**
  * 분해 약어 자동 채움(TP3009-05 — 목업 615 · 649: 이름이 바뀌면 지금 이름의 분해로). 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로면
