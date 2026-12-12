@@ -463,7 +463,7 @@
 | T-P3-055 | P3 권한 감사 발견 고침(A-1 치명 · A-2 높음 · F-1215) | P3 | 계약 | L2 | 수정 5 · 재리뷰 5 → D-118 채택 · 병합됨 | 052 · 951 | claude-opus-5-5 · medium | [지시서](specs/T-P3-055.md) · [결정](decisions/D-115-p3-rbac-audit.md) |
 | T-P3-057 | BH-model-157 참조 엔터티 시험(접힌 참조 묶음) | P3 | FE | L1 | 병합됨(c0f0fc1c) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-057.md) |
 | T-P3-952 | T11 성능 — 3만 행(D-108) | P3 | QA | L2 | 수정 2 · 리뷰 1 → D-118 채택 · 병합됨 | 109 · 015 | claude-opus-5-5 · medium | [지시서](specs/T-P3-952.md) |
-| T-P3-056 | P3 관문 전 마지막 계약 — 표준 제외 규칙 추가 신청 · 사전 항목 한 버전 엑셀(D-116) | P3 | 계약 | L3 | 수정 1(91361878) · 재리뷰 1 중 | 052 · 055 | claude-opus-5-5 · medium | [지시서](specs/T-P3-056.md) · [수정 1](specs/T-P3-056-fix1.md) · [리뷰](reviews/T-P3-056-review.md) |
+| T-P3-056 | P3 관문 전 마지막 계약 — 표준 제외 규칙 추가 신청 · 사전 항목 한 버전 엑셀(D-116) | P3 | 계약 | L3 | 재리뷰 1 높음 1 → 수정 2 진행(+075 fixme 해제) | 052 · 055 | claude-opus-5-5 · medium | [지시서](specs/T-P3-056.md) · [수정 1](specs/T-P3-056-fix1.md) · [리뷰](reviews/T-P3-056-review.md) |
 | T-P3-953 | P3 관문 전 성능 시험 보강(F-1255 · F-1256 03 · 06) | P3 | QA | L2 | 리뷰 1 통과(중간 4 → F-1258) · 병합됨 | 952 | claude-opus-5-5 · medium | [지시서](specs/T-P3-953.md) · [리뷰](reviews/T-P3-953-review.md) |
 | T-P3-118 | P3 ② 사전 검색 목록 사용 수 질의 느림(검색 API p95 0.7 ~ 1.6초, D-117) | P3 | 계약(API) | L3 | 리뷰 1 통과(중간 2 → F-1251 · 1252) · 병합됨 | 952 | claude-opus-5-5 · medium | [지시서](specs/T-P3-118.md) · [리뷰](reviews/T-P3-118-review.md) |
 | T-P3-046 | P3 관문 전 — 반려 뒤 물리명 정리(F-943) · 자식 FK(F-052) | P3 | BE · 공동 편집 | L3 | 재리뷰 2 · 병합됨(5bf41160) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-046.md) · [수정 1](specs/T-P3-046-fix1.md) · [수정 2](specs/T-P3-046-fix2.md) · [리뷰](reviews/T-P3-046-review.md) |
