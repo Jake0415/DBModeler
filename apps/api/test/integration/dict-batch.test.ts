@@ -2128,6 +2128,21 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       if (before!.values.abbr !== undefined && before!.values.abbr !== after!.values.abbr) expect(after!.fixed!.abbr).toBe(before!.values.abbr);
     });
 
+    it('[BH-excel-import-076][F-1300] 용어명을 고친 재판정 — 미등록 단어가 생기면 처음부터 같은 이름이던 행과 같은 사유(T-UNKWORD · 미등록 단어명)', async () => {
+      const u = await upload('tmod', { kind: 'term' }, { name: 'fix076.csv', data: Buffer.from('용어명,도메인명,설명\n고객 번호,번호V20,이름 고칠 용어\n고객쀍말,번호V20,처음부터 미등록\n') });
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      expect(await work(id)).toBe('ready');
+      const [r1, r2] = (await rowsOf(id)).items as Array<J & { n: number; st: string; rule: string | null; why: string }>;
+      expect(r2).toMatchObject({ st: 'err', rule: 'T-UNKWORD' });
+      expect(r2!.why).toMatch(/미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요/);
+      const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: await batchRev(id), body: { source: 'cell', edits: [{ n: r1!.n, values: { name: '고객쀍말' } }] } });
+      expect(fx.status, fx.raw).toBe(200);
+      const after = ((await rowsOf(id)).items as Array<J & { n: number; rule: string | null; why: string }>).find((r) => r.n === r1!.n)!;
+      expect(after.rule).toBe('T-UNKWORD');
+      expect(after.why).toBe(r2!.why);
+    });
+
     it('[MD-31] 미사용 상위 값 아래 사용 중 값이 있는 코드(수정 1 · 05) — 값을 더해도 신청되고 상위 값은 미사용 그대로 남는다', async () => {
       const O = pg.owner.pool;
       await O.query("insert into dict.codes (id, src, name, abbr, chosung, own_type, own_length) values ('C-961', 'org', '계층왕복', 'TREE_RT', '', 'CHAR', 2), ('C-962', 'org', '어긋난계층', 'TREE_BAD', '', 'CHAR', 2)");
