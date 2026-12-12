@@ -2,7 +2,7 @@
  * 사전 엑셀 일괄 응답 모양 — 계약 조각 packages/api-client/contract/fragments/dict-batch.openapi.json(T-P3-101) 그대로.
  * 이 조각은 서버 문서(T-P3-103) 병합 뒤 api:generate로 생성 타입이 된다 — 그때 이 파일을 생성 타입(@neodb/api-client)으로 바꾼다.
  */
-import type { DictBatchCounts, DictBatchKind, DictBatchMode, DictBatchStateLabel, DictBatchStatus, DictRowChoice, DictRowField, DictRowState, DictRowValues } from '@neodb/domain';
+import type { DictBaseline, DictBatchCounts, DictBatchKind, DictBatchMode, DictBatchStateLabel, DictBatchStatus, DictRowChoice, DictRowField, DictRowState, DictRowValues } from '@neodb/domain';
 
 export interface DictBatchDoc {
   id: string;
@@ -49,6 +49,10 @@ export interface DictBatch {
   basketN: number | null;
   roundTripAt: string | null;
   docs: DictBatchDoc[];
+  /** 이 묶음이 고정한 기준본(T-P4-001 계약 — 초기 적재 · 기준본 없음은 null, 서버가 아직 싣지 않으면 없음) */
+  baseline?: DictBaseline | null;
+  /** 기준본 범위 밖 행 수(BH-excel-import-052 — 좁힌 기준본에서 비교·신청에서 뺀 행, 0이면 안내 없음) */
+  outOfScope?: number;
 }
 
 export interface HeaderColumn {

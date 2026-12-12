@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, type CheckPolicy, type DictBatchKind, type DictRowState } from '@neodb/domain';
+import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, dictBaselineOutNote, type CheckPolicy, type DictBatchKind, type DictRowState } from '@neodb/domain';
 import { Icon } from '../../shell/icons';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { failureSentence } from '../../session/failure';
@@ -780,6 +780,12 @@ export function ReviewStep(props: ReviewStepProps) {
           <Icon name="down" />
           보정본 (CSV)
         </button>
+        {/* BH-excel-import-052: 좁힌 기준본 범위 밖 행은 비교·신청에서 뺐다(서버 applyScope — 보정본 파일에만 남음) */}
+        {props.batch.baseline && props.batch.outOfScope ? (
+          <div className="caption muted scope-note">
+            <Icon name="info" size={12} /> {dictBaselineOutNote(props.batch.baseline.id, props.batch.baseline.scopeLabel, props.batch.outOfScope)}
+          </div>
+        ) : null}
       </div>
       <div className="errbar" id="errbar">
         {errN ? (

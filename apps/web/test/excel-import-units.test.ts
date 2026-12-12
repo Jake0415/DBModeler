@@ -91,8 +91,8 @@ describe('방식 · 종류', () => {
   });
 
   it('[BH-excel-import-003] 왕복 방식 기준본 배너 — 기준본 ID가 있으면 그 기준', () => {
-    expect(blText('roundtrip', 'BL-20261116-0905')).toBe('<b>기준본 BL-20261116-0905</b> — 이 묶음이 고정한 편집용 파일 기준입니다. 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.');
-    expect(blText('roundtrip', null)).toContain('편집용 파일의 숨김 열(항목 ID·버전·기준본)');
+    expect(blText('roundtrip', { baselineId: 'BL-20261116-0905' })).toBe('<b>기준본 BL-20261116-0905</b> — 이 묶음이 고정한 편집용 파일 기준입니다. 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.');
+    expect(blText('roundtrip', null, null)).toContain('편집용 파일의 숨김 열(항목 ID·버전·기준본)');
   });
 
   it('[BH-excel-import-014] 빈 양식 파일 이름 = 빈 양식_{시트}_양식v2.xlsx', () => {
