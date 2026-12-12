@@ -1759,6 +1759,55 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         expect([sm.status, sm.body.code, sm.body.detail], sm.raw).toEqual([404, 'NOT_FOUND', undefined]);
         await grant();
       });
+
+      it('[TP3055-02 · R-28] 선행 열람권 검사는 저장된 판정의 코드 ID 기준(재리뷰 3 신규 02) — 저장된 공개 코드가 미사용이 되면 동명 전용 코드가 있든 없든 응답 · 보이는 행이 같다', async () => {
+        await grant();
+        await O().query(`insert into dict.codes (id, src, name, abbr, chosung, domain_id, scope, target_system) values
+          ('C-981', 'org', '동명없음', 'SAME_A', '', 'D-971', 'common', null), ('C-982', 'org', '동명있음', 'SAME_B', '', 'D-971', 'common', null)`);
+        // 두 묶음을 같은 사전 세대에서 검증 — 1행은 각 공개 코드의 새 값(신청 대상)
+        const a = await upX([['동명없음', '21', '스물하나', 1]]);
+        const c = await upX([['동명있음', '21', '스물하나', 1]]);
+        expect([(await list(a)).items[0], (await list(c)).items[0]]).toMatchObject([{ st: 'new', itemId: 'C-981' }, { st: 'new', itemId: 'C-982' }]);
+        // 두 공개 코드를 미사용으로, 한쪽 이름에만 못 보게 될 전용 코드를 만든다
+        await O().query("update dict.codes set status = 'retired' where id in ('C-981', 'C-982')");
+        await O().query("insert into dict.codes (id, src, name, abbr, chosung, domain_id, scope, target_system) values ('C-983', 'org', '동명있음', 'SAME_H', '', 'D-971', 'system', 'RQMS')");
+        await O().query("insert into dict.code_values (code_id, value, meaning, sort) values ('C-983', '21', '비밀스물', 1)");
+        await revoke();
+        // 보이는 행(목록) — 저장된 항목이 공개 코드라 둘 다 저장 판정 그대로
+        const la = (await list(a)).items[0]!, lc = (await list(c)).items[0]!;
+        expect([la.st, la.rule, la.bad, la.why, la.itemId], JSON.stringify(la)).toEqual(['new', null, null, la.why, 'C-981']);
+        expect([lc.st, lc.rule, lc.bad, lc.why, lc.itemId], JSON.stringify(lc)).toEqual([la.st, la.rule, la.bad, la.why, 'C-982']);
+        const pa = await req('GET', `/dict-batches/${a}/plan`, { who: 'tout' });
+        const pc = await req('GET', `/dict-batches/${c}/plan`, { who: 'tout' });
+        expect([pa.status, pc.status, pc.body.blocks], pc.raw).toEqual([200, 200, pa.body.blocks]);
+        expect(pc.raw).not.toMatch(/C-983|비밀스물/);
+        const sub = async (bid: string, token: unknown, idem: string) => req('POST', `/dict-batches/${bid}/submit`, { who: 'tout', ifMatch: String((await stored(bid)).rev), idem, body: { token, why: '신청', ackWarn: true } });
+        const sa = await sub(a, pa.body.token, 'same-name-a');
+        const sc = await sub(c, pc.body.token, 'same-name-c');
+        // 기대: 둘 다 사전이 바뀐 409(신청 당시 고른 공개 코드가 미사용) — 동명 전용 코드의 유무로 갈리지 않는다
+        const body = (r: { status: number; body: J }) => ({ status: r.status, code: r.body.code, message: r.body.message, field: r.body.field, detail: r.body.detail });
+        expect(body(sa), sa.raw).toMatchObject({ status: 409, code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [1] } });
+        expect(body(sc), sc.raw).toEqual(body(sa));
+        expect(sc.raw).not.toMatch(/C-983|비밀스물/);
+        await grant();
+      });
+
+      it('[TP3055-02 · R-28] 신청하지 않는 숨긴 행은 바뀐 행이 아니다(재리뷰 3 신규 03) — 못 보게 된 코드의 동일 행이 재판정에서 오류가 돼도 공개 행 신청은 201, 응답 · 계획에 그 행 번호가 없다', async () => {
+        await grant();
+        // 1행: 공개 코드 C-972의 새 값(신청 대상). 2행: 전용 코드 C-971의 기존 값 그대로(동일 — 계획에서 빠짐)
+        const id = await upX([['자릿공개', '13', '열셋', 13], ['자릿전용', '01', '비밀이름', 1]]);
+        expect((await list(id)).items.map((x) => [x.n, x.st, x.itemId])).toEqual([[1, 'new', 'C-972'], [2, 'same', 'C-971']]);
+        await revoke();
+        const p = await req('GET', `/dict-batches/${id}/plan`, { who: 'tout' });
+        expect([p.status, (p.body.items as J[]).map((x) => x.id), p.body.blocks], p.raw).toEqual([200, ['C-972'], []]);
+        const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tout', ifMatch: String((await stored(id)).rev), idem: 'hid-same-1', body: { token: p.body.token, why: '신청', ackWarn: true } });
+        expect(sb.status, sb.raw).toBe(201);
+        expect(sb.raw).not.toMatch(/C-971|자릿전용|비밀이름/);
+        const items = await pg.owner.db.select({ id: I.itemId }).from(I).where(eq(I.docId, docIdOf(sb)));
+        expect(items.map((x) => x.id)).toEqual(['C-972']);
+        await finish(docIdOf(sb));
+        await grant();
+      });
     });
 
     it('[MD-13] 도메인(수정 1 · 03) — 이름이 아니라 저장된 타입 · 길이 · 소수 길이 · 그룹과 견준다', async () => {

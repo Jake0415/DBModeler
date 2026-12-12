@@ -92,6 +92,8 @@ const partialOf = (hidden: number): { partial?: true } => (hidden ? { partial: t
  * 고른 행(신청 · 미사용 신청 · 보류)만 본다. 제외(오류 · 고르지 않은 후보 · 동일 · 무시한 빠짐 …)는 계획에서 빠지므로 보지 않는다 — 고르는 조건을 여기 따로 적지 않아
  * 계획과 어긋나지 않는다. 행 모양은 재판정(judgeAll)과 같다: 못 보는 코드의 ‘빠짐’ 행은 없는 행(shownRows), 파일에 있는 행은 저장 판정 그대로. 가리는 조건은 규칙 A(isHiddenRow).
  * 재판정은 못 보는 행을 오류로 바꿔 바뀐 행 번호(409)를 주므로 그보다 먼저 이 판정으로 공용 404.
+ * 판정 기준은 저장된 판정의 코드 ID(신청 당시 고른 코드 — 규칙 A, 재리뷰 3 신규 02)다. 이름으로 다시 찾지 않으므로 고른 공개 코드가 미사용이 돼도 같은 이름의
+ * 전용 코드가 있든 없든 여기를 지나 같은 409(사전이 바뀜)가 된다. 계획에서 빠진 가려진 행은 재판정의 바뀐 행에서도 빠진다(judgeAll hid — 신규 03).
  */
 async function plansHiddenCode(q: DbTx, rctx: RulesCtx, me: Actor, b: BatchRow): Promise<boolean> {
   const h = await hiddenRows(q, rctx, me, b);
@@ -299,7 +301,8 @@ export class DictBatchService {
   private async judgeAll(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, excludeDocId?: string) {
     const rows = await allRows(q, b.id);
     const live = rows.filter((r) => r.st !== 'missing');
-    const missing = shownRows(await hiddenRows(q, rctx, me, b), rows.filter((r) => r.st === 'missing'));
+    const h = await hiddenRows(q, rctx, me, b);
+    const missing = shownRows(h, rows.filter((r) => r.st === 'missing'));
     const stored = live.map(toStored);
     const { ctx, inputs, codeIds, codeParents, codeKept, retired, cur } = await loadBatchJudge(q, me, rctx, b.kind, stored, { by: b.by, baselineId: b.baselineId, excludeDocId, extraIds: missing.map((r) => r.itemId!).filter(Boolean) });
     const js = (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, stored[i]!.pick, live[i]!.cands));
@@ -312,7 +315,10 @@ export class DictBatchService {
     }
     plan.sort((a, c) => a.n - c.n);
     // 저장 판정(검증 · 보정 때)과 지금 재판정이 다른 행(TP3103-04 · 05) — 분류 · 신청 값(병합 값 포함) · 현재 사전 값(old — 현재 버전이 바뀌면 달라진다)
-    const changedRows = live.filter((r, i) => judgementChanged(b.kind, r, js[i]!)).map((r) => r.n).sort((a, c) => a - c);
+    //   가려진 행(규칙 A — 못 보는 코드의 행)은 빼고 센다(TP3055 재리뷰 3 신규 03): 저장 판정은 볼 수 있을 때 한 것이라 재판정(없는 코드 = 오류)과 늘 다르고,
+    //   신청 대상이면 선행 검사(plansHiddenCode)가 이미 404로 막았다 — 남는 것은 신청하지 않는 행이라 신청을 막거나 409 rows에 번호를 남기면 숨긴 코드가 드러난다
+    const hid = new Set(live.filter((r) => isHiddenRow(h, r)).map((r) => r.n));
+    const changedRows = live.filter((r, i) => !hid.has(r.n) && judgementChanged(b.kind, r, js[i]!)).map((r) => r.n).sort((a, c) => a - c);
     // 행마다 짝지은 사전 항목 ID(TP3103-R1-04 — 검증 세대 뒤 버전이 바뀐 행 찾기): 코드값은 코드 그룹의 코드 ID, 빠짐 행은 저장 항목 ID
     const itemOf = new Map<number, string>();
     live.forEach((r, i) => {
@@ -320,18 +326,20 @@ export class DictBatchService {
       if (id) itemOf.set(r.n, id);
     });
     for (const r of missing) if (r.itemId) itemOf.set(r.n, r.itemId);
-    return { plan, js, codeIds, codeParents, codeKept, ctx, changedRows, itemOf };
+    return { plan, js, codeIds, codeParents, codeKept, ctx, changedRows, itemOf, hid };
   }
 
   /**
    * 사전이 바뀌어 409일 때 rows(TP3103-R1-04) — 저장 판정과 재판정이 다른 행 + 검증 세대(b.dictRev) 뒤 짝지은 항목(또는 이름)이 바뀐 행.
    * 값이 그대로여도 현재 버전(결재 기대 버전)이 바뀌면 신청 내용이 달라지므로 담는다. 파일에서 빠진 행도 저장 항목 ID로 본다.
+   * 가려진 행(hid — 규칙 A)은 담지 않는다(TP3055 재리뷰 3 신규 03): 그 이름 · 코드가 바뀌었는지가 숨긴 코드의 변경을 드러낸다.
    */
-  private async staleRows(q: Db | DbTx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string> }): Promise<number[]> {
-    const names = [...new Set(judged.plan.filter((r) => !judged.itemOf.has(r.n)).map((r) => rowName(b.kind, r.values)).filter(Boolean))];
-    const dirty = await changedSince(q, b.kind, Number(b.dictRev), [...new Set(judged.itemOf.values())], names);
+  private async staleRows(q: Db | DbTx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string>; hid: ReadonlySet<number> }): Promise<number[]> {
+    const shown = judged.plan.filter((r) => !judged.hid.has(r.n));
+    const names = [...new Set(shown.filter((r) => !judged.itemOf.has(r.n)).map((r) => rowName(b.kind, r.values)).filter(Boolean))];
+    const dirty = await changedSince(q, b.kind, Number(b.dictRev), [...new Set(shown.flatMap((r) => judged.itemOf.get(r.n) ?? []))], names);
     const out = new Set(judged.changedRows);
-    for (const r of judged.plan) {
+    for (const r of shown) {
       const id = judged.itemOf.get(r.n);
       if (dirty === null || (id ? dirty.ids.has(id) : dirty.names.has(rowName(b.kind, r.values)))) out.add(r.n);
     }
