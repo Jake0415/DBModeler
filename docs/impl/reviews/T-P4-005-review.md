@@ -70,3 +70,27 @@
 ```
 
 - 02 · 03 · 04 · 05 고침, 01 일부. **R1(높음, 이번 수정의 회귀)** → 수정 2([지시서](../specs/T-P4-005-fix2.md)). R2(중간, 3만 속성 성능) → F-1321(수정 2에서 함께 고치면 닫음). 낮음 1은 화면 캡처에서 잃음.
+
+## 재리뷰 2 — a627edb9 · gpt-6.2-sol medium
+
+(첫 시도에서 리뷰어가 '지정 모델 확인 불가'로 리뷰를 하지 않음 → 조정자가 상태줄 모델을 알려 다시 지시)
+
+```
+• 치명 0 · 높음 1 · 중간 0 · 낮음 0
+  a627edb9 재리뷰 2에서 이전 지적 두 건의 수정은 확인했습니다. 작업본 변경 이력에서 새 회귀가 재현됐습니다.
+  • TP4005-R1 · 고침. 문서에 s가 없는 속성도 서버 판정이 ok면 표준 용어 행과 사용 위치 수에 포함됩니다. judgedOf는 공
+    개 범위만 바뀌어 모델 트리와 기본 트리의 기존 동작을 유지합니다. workModel.ts:12 (apps/web/src/pages/outputs/
+    workModel.ts:12) · treeSource.ts:79 (apps/web/src/shell/treeSource.ts:79)
+  • TP4005-R2 · 고침. 모델·비교 사본·선택 범위가 같으면 계산을 재사용합니다. 기준이나 범위를 바꾸거나 편집한 작업본을
+    다시 읽어 입력 데이터가 달라지면 재계산하는 의존성을 확인했습니다. OutputsPage.tsx:306 (apps/web/src/pages/
+    outputs/OutputsPage.tsx:306) · OutputsPage.tsx:318 (apps/web/src/pages/outputs/OutputsPage.tsx:318)
+  [TP4005-R21] 높음 · workModel.ts:13
+  작업본과 직전 확정본의 속성이 같아도, 작업본에만 서버 표준 판정 ok를 입히면 변경 이력이 0건에서 1건으로 늘고 속성 변
+  경 행이 표시됩니다. 동일한 모델 두 개를 실제 비교 함수에 전달해 재현했습니다. BH-outputs-014는 작업본 자료를 직전 확
+  정본과 비교하도록 요구합니다. 서버 판정은 용어 사용 현황을 계산할 때 적용하고, 변경 이력에는 작업본 문서의 값을 전달
+  해야 합니다. workModel.ts:13 (apps/web/src/pages/outputs/workModel.ts:13) · previewRows.ts:174 (apps/web/src/pages/
+  outputs/previewRows.ts:174) · T-P4-005-fix1.md:12 
+  관련 Vitest 8개 파일에서 112개가 통과했습니다. 위 회귀는 별도 입력으로 재현했습니다.
+```
+
+- R1 · R2 고침(F-1321 닫음). **R21(높음, 이번 수정의 회귀)** → 수정 3(high, [지시서](../specs/T-P4-005-fix3.md)).

@@ -124,3 +124,29 @@
 ```
 
 - R2a 일부(높음) → 수정 4(high, [지시서](../specs/T-P4-008-fix4.md)). 조정자 원인 점검: 시험 고정물 수명 주기 경계 사례(사양 · 계약 문제 아님) — 두 경로만 닫고, 재리뷰 4에서도 새 높음이면 조정자 결정. R3a(중간) → F-1320(수정 4에서 함께 고치면 닫음). 작업자가 import 한 줄을 sed -i로 바꿈(규칙 위반, 결과는 Edit와 같음) — 수정 4 지시서에 다시 금지.
+
+## 재리뷰 4 — 7636b143 · gpt-6.2-sol high
+
+```
+• 치명 0 · 높음 0 · 중간 1 · 낮음 0
+  T-P4-008 재리뷰 4 통과. 커밋 7636b143에 후속 지적 1건이 있습니다.
+  • TP4008-R2a · 고침. 정리가 시작된 뒤에는 worker:install과 spawn 직전에 재기동을 차단합니다. 정리 훅은 등록된 worker가
+    모두 종료될 때까지 기다립니다. 종료 확인이 실패하면 같은 afterAll에서 오류를 보고하고 DB 복원을 건너뜁니다.
+    beforeRestore를 넘기지 않는 호출의 초기화·복원 순서와 오류 처리는 기존과 같습니다. import-worker.ts:17 (/C:/Users/
+    ysh/orca/workspaces/DBModeler/t-p3-107/e2e/fixtures/import-worker.ts:17) · p4-008-excel-import.spec.ts:34 (/C:/Users/
+    ysh/orca/workspaces/DBModeler/t-p3-107/e2e/behaviors/p4-008-excel-import.spec.ts:34) · scenario-db.ts:226 (/C:/Users/
+    ysh/orca/workspaces/DBModeler/t-p3-107/e2e/fixtures/scenario-db.ts:226)
+  • TP4008-R3a · 고침. Windows의 taskkill 실행과 비 Windows의 SIGKILL 이후 대기에 모두 같은 종료 시한의 남은 시간을 적용
+    합니다. import-worker.ts:64 
+  [TP4008-R4a] 중간 · 후속 · scenario-db.ts:251. 종료를 확인하지 못해도 DB 잠금
+  다음 시험 파일의 beforeAll이 같은 DB를 다시 만들 때 그 worker가 재접속해 후속 시험에 영향을 줄 수 있습니다. 이번 수정
+  전에도 종료 실패 뒤 잠금이 해제되던 경로입니다. 현재 실행의 관문은 Playwright의 비정상 종료 코드를 실패로 집계합니다.
+  후속으로는 종료를 확인하지 못한 DB를 다음 시나리오에서 사용하기 전에 실행을 중단하는 처리가 필요합니다. 잠금 해제 (/C:/
+  Users/ysh/orca/workspaces/DBModeler/t-p3-107/e2e/fixtures/scenario-db.ts:251) · 다음 파일의 초기화 (/C:/Users/ysh/orca/
+  workspaces/DBModeler/t-p3-107/e2e/fixtures/scenario-db.ts:196) · 관문 판정 (/C:/Users/ysh/orca/workspaces/DBModeler/t-
+  p3-107/scripts/trace-runner.mjs:113)
+  git diff --check를 통과했고, 모의 worker와 DB로 재기동 차단, 복원 생략, 잠금 해제, 종료 시한을 확인했습니다. 실제 E2E는
+  재실행하지 않았습니다.
+```
+
+- **통과** — R2a · R3a 고침. R4a(중간) → F-1323. main 병합 6a4ccebc. 남은 E2E 실패 3(033 · 075 · 076)은 제품 결함: 075 · 076은 002 · 003 병합 뒤 확인, 033은 T-P4-101 계약 뒤.
