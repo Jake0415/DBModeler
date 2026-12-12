@@ -79,6 +79,7 @@ describe('직접 등록 — 용어 단어 분석', () => {
   it('[SC-11][BH-dict-grid-028] 이미 단어 탭에 있는 조각이면 그 알림', async () => {
     open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '가');
     tab('term');
     type('용어명', '가나');
@@ -196,6 +197,7 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
   it('[SC-11][BH-dict-grid-038][BH-dict-grid-039][BH-dict-grid-042] Tab · Shift+Tab 이동, Enter는 Tab을 시작한 열의 다음 행, 형식단어 한 글자', async () => {
     open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await screen.findByLabelText('단어명 3행');
     act(() => cell('단어명').focus());
     fireEvent.keyDown(cell('단어명'), { key: 'Tab' });
@@ -218,6 +220,7 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
   it('[SC-11][BH-dict-grid-043][BH-dict-grid-044] 행 번호 칸 — 클릭 · Enter · Space로 선택/해제, Delete는 빈 행만 지움', async () => {
     open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await screen.findByLabelText('단어명 3행');
     const no = (i: number) => $(`#gb .c-no[data-no="${i}"]`)!;
     fireEvent.click(no(0));
@@ -237,6 +240,7 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
   it('[SC-11][BH-dict-grid-046][BH-dict-grid-047][BH-dict-grid-048] 행 삭제 + 실행 취소 · 담긴 행 잠금 · [다시 고치기]', async () => {
     open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '제출');
     type('영문약어명', 'SBMT');
     fireEvent.click(screen.getAllByRole('button', { name: '행 삭제' })[0]!);
@@ -265,6 +269,7 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
   it('[SC-11][BH-dict-grid-004][BH-dict-grid-005][BH-dict-grid-080] 자동 저장 복원 안내 · [비우기] · [모두 지우기] — 실행 취소로 되살림', async () => {
     const a = open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '저장');
     fireEvent.click($('#b-clear')!);
     expect(toastText()).toContain('작성 중인 행을 모두 지웠습니다');
@@ -280,6 +285,11 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
     fireEvent.click($('#b-restore-clear')!);
     await waitFor(() => expect($('#restore-banner')).toBeNull());
     expect(toastText()).toContain('이전에 쓰던 행을 비웠습니다');
+    // 복원은 단어 탭에서 열렸으므로(위 단어명 단언) [비우기]가 첫 탭 도메인분류를 고르는지 먼저 확인(TP4003b-02)
+    await waitFor(() => expect($('#ktabs [data-k="class"]')!.getAttribute('aria-selected')).toBe('true'));
+    expect($('#ktabs [data-k="word"]')!.getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByLabelText('분류명 1행')).toBeTruthy();
+    tab('word'); // [비우기]는 새 상태로 — 첫 탭 도메인분류(목업 b-restore-clear → fresh())
     await waitFor(() => expect(cell('단어명').value).toBe(''));
     fireEvent.click(toastBtn('실행 취소'));
     await waitFor(() => expect(cell('단어명').value).toBe('저장'));
@@ -288,6 +298,7 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
     localStorage.clear();
     open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await waitFor(() => expect($('#ktabs [data-k="word"]')!.getAttribute('aria-selected')).toBe('true'));
     // 보고 있는 탭은 단어, 포커스는 용어 탭 — → 는 단어 다음(도메인)
     const term = $('#ktabs [data-k="term"]')!;
@@ -299,6 +310,7 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
   it('[SC-11][BH-dict-grid-008][BH-dict-grid-012][BH-dict-grid-006] 종류 탭 ← → 순환 · 단축키 안내 열고 닫기 · 작성 방식 바꾸면 붙여넣기 안내 닫힘', async () => {
     open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.keyDown($('#ktabs')!, { key: 'ArrowLeft' }); // 단어 → 도메인분류(첫 탭)
     await waitFor(() => expect($('#ktabs [data-k="class"]')!.getAttribute('aria-selected')).toBe('true'));
     fireEvent.keyDown($('#ktabs')!, { key: 'ArrowLeft' }); // 처음에서 ← 끝으로
@@ -337,6 +349,7 @@ describe('직접 등록 — 조회 전용', () => {
   it('[SC-11][BH-dict-grid-003] 권한 이름은 PERMS에서 · 흐린 버튼을 누르면 이유 알림 · 붙여넣기 무시', async () => {
     open('/dict-grid', 'tview');
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     const why = `조회 전용 — 사전 신청 권한(${permOf('dict.request').n})이 없습니다`;
     for (const id of ['#b-add1', '#b-add5', '#b-clear', '#b-send']) {
       expect($(id)!.getAttribute('aria-disabled')).toBe('true');
@@ -359,6 +372,7 @@ describe('직접 등록 — 붙여넣기 안내', () => {
   it('[SC-11][BH-dict-grid-050][BH-dict-grid-051][BH-dict-grid-053][BH-dict-grid-056] 목록 값 변환 · 넘친 칸 · 노란 안내 · [× 닫기]', async () => {
     open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     paste(cell('형식단어'), 'y\n아니오\n모름');
     await waitFor(() => expect($('#paste-t')!.textContent).toBe('3행 붙임 · 선택 값 오류 1칸 — 목록에 없는 값은 그대로 두고 오류로 표시했습니다'));
     expect($('#paste-banner')!.className).toBe('banner warning');
@@ -400,6 +414,7 @@ describe('직접 등록 — 바구니 표', () => {
     expect($('#bk-t')!.textContent).toBe('바구니가 비어 있습니다 — 표에 새로 쓴 뒤 [바구니에 반영]하면 담깁니다');
     expect($('#b-send-t')!.textContent).toBe('바구니에 반영 (0)');
     expect($('#b-send')!.getAttribute('aria-disabled')).toBeNull();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await screen.findByLabelText('단어명 1행'); // 빈 표에는 빈 행 3개가 곧 붙는다
     type('단어명', '제출');
     type('영문약어명', 'SBMT');
@@ -433,6 +448,7 @@ describe('직접 등록 — 바구니 표', () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('k1', '에이'), word('k2', '비'), { key: 'k9', kind: 'word', op: 'retire', id: 'W-2', ver: 1, name: '번호' }] }, new Date());
     open('/dict-grid?mode=basket', 'tmod', (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: it.name === '나쁨' ? [{ f: 'name', lvl: 'block', msg: '허용되지 않은 문자' }] : [] })) } }));
     await screen.findByText('바구니 2건을 표로 열었습니다');
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     expect($('#bk-t')!.textContent).toContain('표에 보이지 않는 1건(사용 중지 · 삭제 · 자동 연쇄 용어 변경 등)은 그대로 둡니다');
     fireEvent.click(screen.getAllByRole('button', { name: '행 삭제' })[1]!);
     expect(toastText()).toContain('2행을 지웠습니다 — [바구니에 반영]하면 바구니에서도 빠집니다');

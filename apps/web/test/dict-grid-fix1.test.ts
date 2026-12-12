@@ -49,6 +49,7 @@ const cell = (label: string, row = 1) => screen.getByLabelText<HTMLInputElement>
 const type = (label: string, v: string, row = 1) => fireEvent.change(cell(label, row), { target: { value: v } });
 const toastText = () => $$('.toast').map((x) => x.textContent ?? '').join(' | ');
 const ready = () => screen.findByRole('heading', { level: 1, name: '직접 등록' });
+const tab = (k: string) => fireEvent.click(document.querySelector(`#ktabs [data-k="${k}"]`)!);
 const bk = (id = 'tmod') => readBasket(localStorage, id).items;
 const word = (key: string, name: string, abbr = 'AB'): BasketRow => ({ key, kind: 'word', op: 'add', name, abbr });
 const stored = (id: string) => localStorage.getItem(`neodb-grid-${id}`) ?? '';
@@ -59,10 +60,14 @@ describe('[TPG6F04-02] 계정이 바뀌면 초안이 새 계정 키로 넘어가
     let who = 'tmod';
     const { view } = open('/dict-grid', { meNow: () => who });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '비밀초안');
     await waitFor(() => expect(stored('tmod')).toContain('비밀초안'));
     who = 'tda';
     await act(() => view.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY }));
+    // 새 계정 = 새 상태 — 첫 탭 도메인분류(목업 fresh — F-1325) → 단어 탭으로
+    await waitFor(() => expect($('#ktabs [data-k="class"]')!.getAttribute('aria-selected')).toBe('true'));
+    tab('word');
     await waitFor(() => expect(cell('단어명').value).toBe(''));
     await tick(50);
     expect(stored('tda')).not.toContain('비밀초안');
@@ -86,6 +91,7 @@ describe('[TPG6F04-03] 바구니 반영은 표에서 실제로 고친 행만', (
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('k1', '에이'), word('k2', '비')] }, new Date());
     open('/dict-grid?mode=basket');
     await screen.findByText('바구니 2건을 표로 열었습니다');
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     // 다른 탭이 k1의 약어를 고쳤다
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('k1', '에이', 'ZZ'), word('k2', '비')] }, new Date());
     type('영문명', 'Bee', 2);
@@ -104,6 +110,7 @@ describe('[TPG6F04-04] 늦게 온 응답이 지금 화면을 바꾸지 않는다
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k3', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', chg: { 설명: ['a', '손님'] } }] }, new Date());
     const { d } = open();
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await screen.findByLabelText('단어명 3행');
     const slow = later<Ans>();
     d.queue.item = [slow.p];
@@ -149,10 +156,12 @@ describe('[TPG6F04-04] 늦게 온 응답이 지금 화면을 바꾸지 않는다
     r.check = PASS;
     renderApp('/dict-grid?mode=basket', r.responder);
     await ready();
-    await screen.findByLabelText('단어명 3행');
+    // 첫 탭은 도메인분류(목업 fresh — F-1325) — 읽는 동안 잠금은 지금 보이는 표(도메인분류)에서 확인
+    await screen.findByLabelText('분류명 3행');
     expect($$<HTMLInputElement>('#gb .gi').every((x) => x.disabled)).toBe(true);
     await act(async () => slow.open({ status: 200, body: DETAILS[0] }));
     await screen.findByText('바구니 1건을 표로 열었습니다');
+    tab('word'); // 담긴 단어 행은 단어 탭에
     expect(cell('설명').disabled).toBe(false);
   });
 });
@@ -165,6 +174,7 @@ describe('[TPG6F04-05] 조회 전용 — 저장 초안을 바꾸지 못하고 �
     const { r } = open('/dict-grid', { id: 'tview' });
     await ready();
     expect($('#restore-t')!.textContent).toContain('이전에 쓰던 1행을 불러왔습니다');
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     const b = $('#b-restore-clear')!;
     expect(b.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(b);
@@ -182,6 +192,7 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     const slow = later<Ans>();
     const { r } = open('/dict-grid', { check: () => slow.p });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '제출');
     type('영문약어명', 'SBMT');
     fireEvent.click($('#b-send')!);
@@ -198,6 +209,7 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     const slow = later<Ans>();
     const { r } = open('/dict-grid', { check: () => slow.p });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '제출');
     type('영문약어명', 'SBMT');
     fireEvent.click($('#b-send')!);
@@ -217,6 +229,7 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     const slow = later<Ans>();
     const { r } = open('/dict-grid', { check: () => slow.p });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '제출');
     type('영문약어명', 'SBMT');
     fireEvent.click($('#b-send')!);
@@ -230,6 +243,7 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
   it('[TPG6F04-06][SC-11][BH-dict-grid-078] 검사 요청이 실패하면 담지 않고 알린다', async () => {
     open('/dict-grid', { check: () => ({ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }) });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '제출');
     type('영문약어명', 'SBMT');
     fireEvent.click($('#b-send')!);
@@ -241,6 +255,7 @@ describe('[TPG6F04-06] 담기 · 반영은 최신 입력에 대한 서버 판정
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('k1', '에이')] }, new Date());
     open('/dict-grid?mode=basket', { check: () => ({ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }) });
     await screen.findByText('바구니 1건을 표로 열었습니다');
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('영문약어명', 'NEW');
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(toastText()).toContain('사전 검사를 하지 못했습니다 — 다시 시도하세요'));

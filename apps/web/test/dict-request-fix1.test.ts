@@ -213,6 +213,7 @@ describe('[TP2204-09] 바구니 표 편집', () => {
     );
     page('/dict-grid?mode=basket', { check: (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: [] })) } }) });
     await screen.findByText(/바구니 3건을 표로 열었습니다/);
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.click(screen.getAllByRole('button', { name: '행 삭제' })[1]!);
     fireEvent.click(screen.getByRole('button', { name: '변경 항목 1' }));
     fireEvent.change(await screen.findByLabelText('설명 1행'), { target: { value: '고객님' } });

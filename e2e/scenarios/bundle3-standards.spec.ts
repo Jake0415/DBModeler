@@ -246,6 +246,7 @@ test('[BH-rules-036][BH-rules-055] 검수 기준을 화면에서 좁히면 준�
   expect(await refused.text()).toContain('5자');
   // 직접 등록
   await gotoIdle(mod, '/dict-grid');
+  await mod.locator('#ktabs [data-k="word"]').click(); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
   await mod.getByLabel('단어명 1행').fill(WORD.name);
   await mod.getByLabel('영문약어명 1행').fill(WORD.abbr);
   await expect(mod.locator('#gb tr.mrow .msg.er')).toContainText('5자');

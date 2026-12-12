@@ -513,6 +513,7 @@ describe('직접 등록(SC-11)', () => {
   it('[SC-11][BH-dict-grid-049][BH-dict-grid-077][BH-dict-grid-078][BH-dict-grid-002] 붙여넣기 → 행 채움 · 결과 알림 · 정상 행 바구니에 담기', async () => {
     renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     const cell = screen.getByLabelText('단어명 1행');
     fireEvent.paste(cell, { clipboardData: { getData: () => '제출\tSBMT\n일자\tDT\n' } });
     await waitFor(() => expect($('#paste-t')!.textContent).toBe('2행 붙임 · 칸마다 바로 검사했습니다'));
@@ -528,6 +529,7 @@ describe('직접 등록(SC-11)', () => {
     s.r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: it.kind === 'word' && !it.abbr ? [{ f: 'abbr', lvl: 'block', msg: '영문약어명이 비어 있음' }] : [] })) } });
     renderApp('/dict-grid', s.responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.change(screen.getByLabelText('단어명 1행'), { target: { value: '제출' } });
     await waitFor(() => expect(screen.getByLabelText('영문약어명 1행').getAttribute('aria-invalid')).toBe('true'));
     expect($('#gb tr.gr td.c-st')!.textContent).toBe('오류 1');
@@ -541,6 +543,7 @@ describe('직접 등록(SC-11)', () => {
   it('[SC-11][BH-dict-grid-010][BH-dict-grid-039][BH-dict-grid-041][BH-dict-grid-045] 키보드 — Enter 다음 행(마지막이면 새 행) · 빈 행 Delete 삭제', async () => {
     renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.keyDown(await screen.findByLabelText('단어명 3행'), { key: 'Enter' });
     await waitFor(() => expect(screen.getByLabelText('단어명 4행')).toBeTruthy());
     fireEvent.keyDown(screen.getByLabelText('단어명 4행'), { key: 'Delete' });
@@ -554,6 +557,7 @@ describe('직접 등록(SC-11)', () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k1', kind: 'word', op: 'add', name: '제출', abbr: 'SB' }] }, new Date());
     renderApp('/dict-grid?mode=basket', gridServer().responder);
     await screen.findByText(/바구니 1건을 표로 열었습니다/);
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     expect($('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집');
     expect($('#b-clear')).toBeNull();
     fireEvent.change(screen.getByLabelText('영문약어명 1행'), { target: { value: 'SBMT' } });
@@ -568,6 +572,7 @@ describe('직접 등록(SC-11) — T-P2-G6F04', () => {
     s.r.check = (b) => ({ status: 200, body: { results: b.items.map((it) => ({ key: it.key, problems: it.name === '나쁨' ? [{ f: 'name', lvl: 'block', msg: '허용되지 않은 문자' }] : [] })) } });
     renderApp('/dict-grid', s.responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '좋음\tGD\n나쁨\tBD\n' } });
     await waitFor(() => expect($('#b-paste-err')).not.toBeNull());
     fireEvent.click(screen.getByRole('tab', { name: /^4용어/ }));
@@ -649,6 +654,7 @@ describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 �
   it('[SC-11][BH-dict-grid-011][BH-dict-grid-055][BH-dict-grid-040][BH-dict-grid-008] 5행 추가 · 붙여넣기 되돌리기 · Ctrl+Enter · 종류 탭', async () => {
     renderApp('/dict-grid', gridServer().responder);
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.click($('#b-add5')!);
     await waitFor(() => expect(screen.getByLabelText('단어명 8행')).toBeTruthy());
     fireEvent.paste(screen.getByLabelText('단어명 1행'), { clipboardData: { getData: () => '가\tGA\n' } });

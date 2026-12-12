@@ -91,6 +91,7 @@ test('사전 신청 · 직접 등록이 저장된 기준을 따른다', async ({
   await p.locator('#dm-sc').fill('3');
   await expect(p.locator('#dm-name')).toHaveText(/N17_3$/);
   await gotoIdle(p, '/dict-grid');
+  await p.locator('#ktabs [data-k="word"]').click(); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
   await p.getByLabel('단어명 1행').fill('삼공사표');
   await p.getByLabel('영문약어명 1행').fill('ZQXWVK');
   await expect(p.locator('#gb tr.mrow .msg.er')).toContainText('5자');
