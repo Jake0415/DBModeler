@@ -806,7 +806,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
   });
 
   it('[TP2602s-05][ARCH-13.3] JUDGE_RULES_VER = 2(문서 표시 확인 규칙) — 이전 판(1) fresh 투영을 기본 훑기가 새 판정으로 다시 짓는다', async () => {
-    expect(JUDGE_RULES_VER).toBe(6); // 3 = F-636 W-UNREG cand(T-P2-CB1) · 4 = 엔터티 역참조 · 엔터티 사유 건수(TPG6F11-R1-03) · 5 = 판정 입력 지문 sig(T-P2-G6F26) — 판 2 규칙(문서 표시 확인)은 그대로 포함
+    expect(JUDGE_RULES_VER).toBe(7); // 7 = G6F4 테이블명 엔터티 행 T-HAVE · T-WAIT · 3 = F-636 W-UNREG cand(T-P2-CB1) · 4 = 엔터티 역참조 · 엔터티 사유 건수(TPG6F11-R1-03) · 5 = 판정 입력 지문 sig(T-P2-G6F26) — 판 2 규칙(문서 표시 확인)은 그대로 포함
     const a = await ensureArea(app.pool, { system: 'JV' });
     const w = new Work(a, 'JV').entity('e1', '판올림', 'TB_RV2', [at('v1', '판올림칸'), at('v2', '판올림예외')]);
     setAttrStd(w.doc, 'e1', 'v1', { s: 'ok' }); // 같은 이름 용어 없음 → 판 2에서는 표준 아님
@@ -892,7 +892,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await owner.pool.query('update model.judge_heads set rules_ver = 4 where area_id = $1', [a]);
     expect(await scan().then((s) => s.of(a))).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
     expect((await sigs()).a).toEqual(want().byEnt.e1);
-    expect(JUDGE_RULES_VER).toBe(6);
+    expect(JUDGE_RULES_VER).toBe(7);
     await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 

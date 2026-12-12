@@ -28,8 +28,10 @@ const entRow = (rs: readonly StdJudgeRow[], id: string) => rs.find((r) => r.entR
 
 describe('[F-711][MD-54] 표준 맞추기 — 테이블명이 있는 엔터티 행', () => {
   it('[TPG6F11-05] 판정 행 — 미지정 · 물리명 다름 · 접미 다름 · 예외, 같은 물리명 · 지운 · 참조 엔터티는 행 없음', () => {
+    // x1 · x2 — 물리명 ≠ 테이블명이지만 사전에 같은 이름 사용 중 엔터티 용어(고객기본)가 있어 목업 app.js 1899 ~ 1901 순서대로 ‘사전에 있음’(T-HAVE — G6F4-02).
+    // x7 — 연결 용어(주문기본)와 물리명이 다르고 같은 이름(연결표) 용어 · 신청이 없어 검수 기준 위반 그대로
     expect(rows.map((r) => [r.e, r.st, r.reason ?? null]).sort()).toEqual([
-      ['x1', 'rule', 'table_ne_entity_term'], ['x2', 'rule', 'class_suffix_mismatch'], ['x5', 'comb', 'entity_term_unset'], ['x6', 'comb', 'entity_term_unset'],
+      ['x1', 'okapply', null], ['x2', 'okapply', null], ['x5', 'comb', 'entity_term_unset'], ['x6', 'comb', 'entity_term_unset'],
       ['x7', 'rule', 'class_suffix_mismatch'], ['x8', 'comb', 'entity_term_unset'], ['x9', 'ex', null],
     ]);
   });
@@ -44,12 +46,14 @@ describe('[F-711][MD-54] 표준 맞추기 — 테이블명이 있는 엔터티 �
 
   it('미리보기 — 물리명이 다른 · 용어가 없는 엔터티의 예외로 표시가 계산되고, 반영 뒤 다시 판정하면 예외가 된다', () => {
     expect(alignActions(entRow(rows, 'x1')!, MODEL)).toContain('keep_ex');
-    // x1 · x2는 검수 기준 위반 행이라 용어 적용은 고를 수 없다(rules alignActions) — 예외만
+    // x1은 사전에 있음(T-HAVE — G6F4-02)이라 용어 적용도 고를 수 있지만 여기서는 예외로
     const ch = alignChanges(rows, MODEL, { terms: TERMS, domainTypes: {} }, [{ itemId: 'x1', kind: 'entity', action: 'keep_ex', why: '옛 이름' }, { itemId: 'x5', kind: 'entity', action: 'keep_ex', why: '외부 규격' }]);
     expect(ch.map((c) => [c.itemId, c.skip ?? null])).toEqual([['x1', null], ['x5', null]]);
     const after = judgeRowsNow(applyChanges(MODEL, ch), INPUT, { policy });
     expect([entRow(after, 'x1')!.st, entRow(after, 'x5')!.st]).toEqual(['ex', 'ex']);
-    expect(judgeCounts(after).left).toBe(judgeCounts(rows).left - 2);
+    // x1은 ‘사전에 있음’(G6F4-02 — 남는 미준수 left에 세지 않는 상태)이라 예외로 바꿔도 left는 x5 한 건만 준다
+    expect(judgeCounts(rows).okapply).toBe(2);
+    expect(judgeCounts(after).left).toBe(judgeCounts(rows).left - 1);
   });
 
   it('[F-951][F-637] 목록 행 rule — 속성은 어긴 검수 기준, 엔터티는 테이블명 사유, 비대상 규칙은 이름만, 그 밖은 null', () => {

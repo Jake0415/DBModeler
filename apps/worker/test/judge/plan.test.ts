@@ -34,6 +34,9 @@ describe('[ARCH-13.3] 할 일 고르기(judge.scan)', () => {
   it('[ARCH-13.3] rules_ver가 JUDGE_RULES_VER보다 낮음 → full', () => {
     expect(decide(work({ head: head({ rulesVer: JUDGE_RULES_VER - 1 }) }))).toMatchObject({ mode: 'full', reason: 'rules' });
   });
+  it('[G6F4-03] 엔터티 행 판정이 바뀌어(테이블명 있는 엔터티의 T-HAVE · T-WAIT · 시스템 범위) rules_ver 6으로 지은 기존 투영은 전체 재구축', () => {
+    expect(decide(work({ head: head({ rulesVer: 6 }) }))).toMatchObject({ action: 'build', mode: 'full', reason: 'rules' });
+  });
   it('[ARCH-13.3][MD-51] 세대 앞섬 + 영향 항목 있음 → items(머리 stale 표시) · 영향 0 → 세대만 올림(mark)', () => {
     const t = work({ head: head({ dictGen: 4 }) });
     const dirty = [d('dict', 5, 'word', 'name:고객')];

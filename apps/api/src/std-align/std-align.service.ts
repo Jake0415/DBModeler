@@ -246,7 +246,7 @@ export class StdAlignService {
 
   /** 판정 입력 — 용어 자동분석은 그 분석과 같은 범위(다른 시스템 전용 항목 제외)로 본다 */
   private inputFor(source: AlignSource, tx: DbTx, model: ModelCheckModel, area: AreaRow) {
-    return source === 'wizard' ? scopedJudgeInput(tx, model, area.systemCode) : judgeInput(tx, model);
+    return source === 'wizard' ? scopedJudgeInput(tx, model, area.systemCode) : judgeInput(tx, model, area.systemCode);
   }
 
   /** 고른 행에 적힌 신청 문서 · 제안 도메인 중 호출자 · 이 시스템이 쓸 수 없는 것을 뺀다 */
@@ -456,7 +456,7 @@ export class StdAlignService {
   private async countsNow(area: AreaRow, ver: number, dbms: Dbms): Promise<StdJudgeCounts> {
     return this.db.transaction(async (tx) => {
       const { model } = await loadWorkModel(tx, area.id, ver);
-      const j = await judgeInput(tx, model);
+      const j = await judgeInput(tx, model, area.systemCode);
       return judgeCounts(await this.judge(tx, model, j, dbms));
     }, RR);
   }
@@ -479,7 +479,7 @@ export class StdAlignService {
         entities: items.map((x, i) => ({ id: `_e${i}`, name: entName(x.entityId), phys: '_', desc: '', attrs: [{ id: `_a${i}`, name: x.name, phys: x.phys ?? '', type: null, len: null, scale: null, pk: false, nn: false, desc: '' }] })),
         relations: [],
       } as unknown as ModelCheckModel;
-      const j = await judgeInput(tx, model);
+      const j = await judgeInput(tx, model, area.systemCode);
       const rows = await this.judge(tx, model, j, dbms);
       const terms = await alignTerms(tx, items.map((x) => x.name), []);
       const ctx = ctxOf(j);
