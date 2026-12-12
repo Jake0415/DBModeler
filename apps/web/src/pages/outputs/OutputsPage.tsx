@@ -4,7 +4,7 @@
  * 기준별 안내(#o-note). 나머지 카드(용어 · 개인정보 · ERD · 검토 · 변경 이력)는 P3 — [만들기] 흐리게 + 이유.
  * 권한: 보기 model.view(서버 403 FORBIDDEN_SCOPE → 오류 화면), 만들기 · 받기 out.export(못 하면 흐리게 + 이유 — 기준 먼저, 그다음 권한).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { EXPORT_PRIVACY_HEADERS, type DdlBasisKind } from '@neodb/domain';
@@ -13,14 +13,14 @@ import { idemOutcome, newIdemKey } from '../../lib/idempotency';
 import { authRedirect } from '../../session/authRedirect';
 import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
-import { identityEpochNow } from '../../session/sessionIdentity';
+import { identityEpochNow, ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { OutputsError } from '../ddl/DdlPage';
-import { confirmedVerOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
+import { confirmedVerOf, dlWhyOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import type { ExportCreate } from '@neodb/api-client';
@@ -51,8 +51,20 @@ import {
   reasonTitleOf,
   recentRowOf,
   verOptionsOf,
+  goRefusedOf,
+  snapValueOf,
+  type OpenedSnap,
+  NO_ROWS,
+  NO_VER,
+  chgDescOf,
+  hiddenNoteOf,
+  scopeAreaLabel,
+  sheetHeadOf,
+  sheetIdOf,
+  snapChangedOf,
   type CardKey,
 } from './outputsRules';
+import { denySnap, forgetSnaps, goneSplit, listSnapIdsOf, type GoneSnaps } from './goneSnaps';
 
 export function OutputsPage() {
   const loc = useLocation();
@@ -66,7 +78,10 @@ export function OutputsPage() {
 
 type ExportBody = ExportCreate;
 
-const kindOfValue = (v: string): DdlBasisKind => (v === 'conf' ? 'confirmed' : v.startsWith('snap:') ? 'review' : 'work');
+const kindOfValue = (v: string): DdlBasisKind => (v === 'conf' || v.startsWith('ver:') ? 'confirmed' : v.startsWith('snap:') ? 'review' : 'work');
+
+/** 그 사본의 준수율 조회 캐시인가(['outputs', 'compliance', 영역, JSON 기준]) */
+const snapCompKey = (q: { queryKey: readonly unknown[] }, id: string) => q.queryKey[1] === 'compliance' && String(q.queryKey[3] ?? '').includes(`"snap":"${id}"`);
 
 function OutputsScreen({ areaId }: { areaId: string }) {
   const api = useApi();
@@ -78,7 +93,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const qc = useQueryClient();
   const qp = useMemo(() => new URLSearchParams(loc.search), [loc.search]);
   const snap = qp.get('snap');
-  const { area, system } = useAreaSystem(areaId);
+  // 계정 정보를 다시 읽는 사이(권한 회수 — G6F5-02) 영역 조회가 잠깐 비면 바깥(OutputsPage)이 다시 판정할 때까지 마지막 영역으로 그린다
+  const live = useAreaSystem(areaId);
+  const lastArea = useRef(live);
+  if (live.area && live.system) lastArea.current = live;
+  const { area, system } = lastArea.current;
   const confVer = confirmedVerOf(area!.version);
   /**
    * 주소의 사본(?snap=)은 서버가 열람을 허용한 것만 선택지 · 기준 · DDL 링크에 넣는다(TP2703-02 · R1-02). 확인과 선택은 같은 사본 id에 묶는다 —
@@ -97,7 +116,52 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   });
   // 재확인이 실패하면(5xx · 네트워크) 캐시된 허용을 믿지 않는다 — 확정본으로, [다시 시도] 성공 뒤 다시 사본(F-446 ③)
   const verified = snap && deniedSnap !== snap && snapQ.data && !snapQ.isError ? snap : null;
-  const verOpts = useMemo(() => verOptionsOf(area!.version, verified), [area, verified]);
+  // 영역 버전 목록(G6F5-03 · 목업 123줄) — 확정본마다(이전 확정본 · 결재 문서 기록 없음) · 주소 없이도 볼 수 있는 결재 중 제출 사본. 못 읽으면 최신 확정본만
+  const versQ = useQuery({
+    queryKey: ['outputs', 'versions', areaId],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('modelVersionsList', { path: { areaId }, signal });
+      return r.ok ? r.data.items : null;
+    },
+  });
+  const versions = versQ.data ?? null;
+  const openedBasis = verified ? (snapQ.data?.basis ?? null) : null;
+  /** 주소로 연 사본을 서버가 본 상태 — 완료 문서면 확정본으로, 결재 중이면 검토용, 반려 · 회수면 그 상태로(G6F5-03) */
+  const opened: OpenedSnap | null = useMemo(
+    () => (verified && openedBasis ? { id: verified, kind: openedBasis.kind, ver: openedBasis.ver, step: openedBasis.step ?? null, doc: openedBasis.docId } : null),
+    [verified, openedBasis],
+  );
+  /**
+   * 열람이 거절된 사본(만들기 · 준수율 조회 403 detail.reason snapshot) — 주소로 열었든 목록에서 골랐든 선택지에서 빼고 다시 묻지 않는다(G6F5-R1-02).
+   * 상태 모델 하나(goneSnaps.ts — G6F5-R3-01): 값 = 403을 받은 시각. 그 시각 **뒤에** 받은 버전 목록이 그 사본을 다시 주면(권한이 돌아옴) 다시 고를 수 있다(G6F5-R2-01).
+   * 거절 전에 받은 목록(만들기 요청 중 먼저 도착한 목록 포함)으로는 되살리지 않고, 거절 때 아직 오는 중인 목록 요청은 거절 전 상태일 수 있어 취소한다(denyNow)
+   */
+  const [goneSnaps, setGoneSnaps] = useState<GoneSnaps>(() => new Map());
+  const versAt = versQ.dataUpdatedAt;
+  const gone = useMemo(() => goneSplit(goneSnaps, versions ? { at: versAt, ids: listSnapIdsOf(versions) } : null), [goneSnaps, versions, versAt]);
+  const goneNow = gone.hidden;
+  useEffect(() => {
+    // 거절 뒤 받은 목록이 다시 준 사본 — 뺀 기록을 지우고, 그 사본의 옛 403 조회 결과도 버린다(다시 고르면 새로 읽는다 — 옛 거절로 다시 빼지 않게)
+    const back = gone.back;
+    if (!back.length) return;
+    qc.removeQueries({ queryKey: ['outputs', 'compliance', areaId], predicate: (q) => back.some(([id]) => snapCompKey(q, id)) });
+    setGoneSnaps((m) => forgetSnaps(m, back));
+  }, [gone, qc, areaId]);
+  /** 사본 열람 거절을 기록한다 — 받은 시각으로. 오는 중인 버전 목록 요청(거절 전에 보냄)은 취소해 그 응답으로 되살리지 않는다 */
+  const denyNow = useCallback(
+    (id: string) => {
+      void qc.cancelQueries({ queryKey: ['outputs', 'versions', areaId] });
+      setGoneSnaps((m) => denySnap(m, id, Date.now()));
+    },
+    [qc, areaId],
+  );
+  const verOpts = useMemo(
+    () => verOptionsOf(area!.version, versions, opened).filter((o) => !(o[0].startsWith('snap:') && goneNow.has(o[0].slice(5)))),
+    [area, versions, opened, goneNow],
+  );
+  /** 고를 기준 버전이 없음 — 결재 중 제출본을 볼 수 없고 확정본도 없음(목업 kind hidden · BH-outputs-009 · 020) */
+  const noVer = !verOpts.length;
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
   const [ver, setVer] = useState<string>(() => verOptionsOf(area!.version, null)[0]?.[0] ?? '');
   const [making, setMaking] = useState<{ id: string; label: string; card: CardKey; kind: DdlBasisKind } | null>(null);
@@ -114,19 +178,26 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   useDocTitle('산출물');
   // 확인된 사본은 한 번 고른다 · 선택된 사본이 지금 확인된 사본이 아니면(주소가 바뀜 · 아직 확인 전) 확정본으로
   useEffect(() => {
-    if (verified && pickedSnap !== verified) {
-      setPickedSnap(verified);
-      setVer(`snap:${verified}`);
+    // 주소로 연 사본은 서버가 본 상태의 선택지로 한 번 고른다(완료 문서면 그 확정본 — G6F5-03)
+    if (opened && pickedSnap !== opened.id) {
+      setPickedSnap(opened.id);
+      setVer(snapValueOf(opened, confVer));
       return;
     }
     // 확인된 사본이 없어지면(주소가 바뀜 · 확인 실패) 고른 기록도 지운다 — 같은 사본으로 돌아오면 다시 고른다(F-446 ②)
     if (!verified && pickedSnap !== null) setPickedSnap(null);
-    if (ver.startsWith('snap:') && ver.slice(5) !== verified) setVer(verOptionsOf(area!.version, null)[0]?.[0] ?? '');
-  }, [verified, pickedSnap, ver, area]);
+    // 고른 값이 지금 선택지에 없으면(확인되지 않은 사본 · 버전이 바뀜) 첫 선택지로(목업 159줄)
+    if (!verOpts.some((o) => o[0] === ver)) setVer(verOpts[0]?.[0] ?? '');
+  }, [opened, verified, pickedSnap, ver, verOpts, confVer]);
 
-  const isSnap = ver.startsWith('snap:') && ver.slice(5) === verified;
-  /** 지금 쓰는 기준 값 — 확인되지 않은 사본은 쓰지 않는다(효과가 고치기 전 한 번의 그리기에도) */
-  const verNow = isSnap || !ver.startsWith('snap:') ? ver : 'conf';
+  /** 지금 쓰는 기준 값 — 선택지에 있는 것만(확인되지 않은 사본은 쓰지 않는다 — 효과가 고치기 전 한 번의 그리기에도) */
+  const verNow = verOpts.some((o) => o[0] === ver) ? ver : (verOpts[0]?.[0] ?? '');
+  const isSnap = verNow.startsWith('snap:');
+  /** 고른 사본 문서 — 주소로 연 사본이거나 버전 목록의 결재 중 제출 사본 */
+  const selSnap = isSnap ? verNow.slice(5) : null;
+  const selRow = selSnap && selSnap !== verified ? (versions?.find((x) => x.docId === selSnap) ?? null) : null;
+  /** 고른 기준의 버전 — 확정본(최신 · 이전) · 사본 · 작업본 */
+  const selVer = verNow === 'conf' ? confVer : verNow.startsWith('ver:') ? Number(verNow.slice(4)) : selSnap ? (selSnap === verified ? (openedBasis?.ver ?? area!.version.ver) : (selRow?.ver ?? area!.version.ver)) : area!.version.ver;
   const basisQ = exportBasisOf(verNow, confVer);
   const snapErr = snapQ.error instanceof OutputsError ? snapQ.error : null;
   /** 열람 거절(403 FORBIDDEN detail.reason 'snapshot') · 없음(404) — 다시 묻지 않는다 */
@@ -140,11 +211,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     toast(snapErr!.status === 404 ? snapErr!.error.message : hiddenOf(snap, snapDenied?.step, area!.version.ver).toast, 'info');
   }, [snapRefused, snapDenied, deniedSnap, snapErr, snap, area, toast]);
   const snapPending = !!snap && deniedSnap !== snap && !snapQ.data && !snapQ.error;
-  const kind: DdlBasisKind = isSnap ? (snapQ.data?.basis.kind ?? 'review') : kindOfValue(ver.startsWith('snap:') ? 'conf' : ver);
+  const kind: DdlBasisKind = selSnap && selSnap === verified ? (openedBasis?.kind ?? 'review') : kindOfValue(verNow);
   const access = exportAccessOf(me, today, system!.code);
   const roles = useMemo(() => meToActor(me).roles, [me]);
   const cardInfo = OUT_CARDS.find((c) => c.k === card)!;
-  const verLabel = kind === 'confirmed' ? `v${confVer} 확정본` : kind === 'review' ? `${snap ?? ''} 제출 사본 — 검토용` : `v${area!.version.ver} 작업본`;
+  const verLabel = kind === 'confirmed' ? `v${selVer} 확정본` : kind === 'review' ? `v${selVer} 제출 사본 — 검토용` : `v${area!.version.ver} 작업본`;
 
   const listQ = useQuery({
     queryKey: ['outputs', 'exports', areaId],
@@ -157,21 +228,34 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   /** 준수율(준수검사 카드 미리보기) + 고른 기준의 테이블 목록(entities — 범위 ‘선택한 테이블’ 목록 · 왼쪽 트리, F-808) */
   const compQ = useQuery({
     queryKey: ['outputs', 'compliance', areaId, JSON.stringify(basisQ)],
+    // 고를 기준이 없으면(결재 중 · 열람 제한 · 확정본 없음) 읽지 않는다
+    enabled: !noVer,
     queryFn: async ({ signal }) => {
       const r = await getCompliance(api, areaId, basisQ, signal);
       if (!r.ok) throw new OutputsError(r.status, r.error);
       return r.data;
     },
   });
+  /** 고른 사본의 준수율 조회가 열람 거절(403 snapshot) — 오류 화면이 아니라 그 사본을 빼고 확정본으로(G6F5-R1-02 · 목업 liveGoBlock 135 ~ 138줄) */
+  const compErr = compQ.error instanceof OutputsError ? compQ.error : null;
+  const compSnapDenied = compErr && selSnap ? snapshotDenied(compErr.status, compErr.error) : null;
+  useEffect(() => {
+    if (!compSnapDenied || !selSnap || goneNow.has(selSnap)) return;
+    denyNow(selSnap);
+    if (selSnap === verified) setDeniedSnap(selSnap);
+    toast(hiddenOf(selSnap, compSnapDenied.step, area!.version.ver).toast, 'info');
+  }, [compSnapDenied, selSnap, goneNow, denyNow, verified, area, toast]);
   const ents = useMemo(() => compQ.data?.entities ?? [], [compQ.data]);
   /**
    * 트리에서 누른 테이블의 시트 본문(목업 P.tbl — 컬럼 6개까지) — 고른 기준의 사본(기존 조회 modelVersionsGetSnapshot · 버전 + 해시, TP3503-R1-02).
    * 작업본은 사본이 없어(공동 편집 문서) 조회하지 않고 안내만 보인다
    */
   const sheetBasis = compQ.data?.basis ?? null;
+  /** 테이블 정의서 시트 — 트리에서 고른 테이블, 없으면 첫 테이블(목업 pickEnt || E[0]) */
+  const tblSheet = sheetIdOf(ents, sheet);
   const sheetQ = useQuery({
     queryKey: ['outputs', 'sheet', areaId, sheetBasis?.ver ?? 0, sheetBasis?.snapshotHash ?? ''],
-    enabled: ((card === 'tbl' && !!sheet) || card === 'sec') && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
+    enabled: ((card === 'tbl' && !!tblSheet) || card === 'sec') && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
     queryFn: async () => {
       const r = await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash });
       if (!r.ok) throw new OutputsError(r.status, r.error);
@@ -187,7 +271,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   };
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
   const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
-  const why = snapPending ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
+  const why = snapPending ? '사본 열람을 확인하는 중' : noVer ? dlWhyOf({ kind: 'hidden', ended: false }, access, '산출물') : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
 
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
   const areaName = area!.name;
@@ -277,7 +361,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     toast(x.status === 'done' ? `${x.fileName}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요` : `${x.fileName}을(를) 만들지 못했습니다 — 다시 만들어 보세요`, x.status === 'done' ? 'success' : 'danger');
   }, [progQ.data, making, qc, areaId, toast]);
 
-  const fail = [listQ.error, compQ.error, snapRefused ? null : snapQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
+  const fail = [listQ.error, compSnapDenied ? null : compQ.error, snapRefused ? null : snapQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
   if (fail) {
     const to = authRedirect(fail.status, fail.error, safeReturnTo(loc.pathname + loc.search), fail.error.code === 'FORBIDDEN_SCOPE' ? { need: NEED_VIEW, what: `${system!.name} 산출물` } : undefined);
     if (to) return <Navigate to={to.to} state={to.state} replace />;
@@ -285,6 +369,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
 
   const onGo = async (reason?: string) => {
     if (busy || making) return;
+    if (!verNow) {
+      toast(NO_VER, 'info');
+      return;
+    }
     if (why) {
       toast(why === PII_ROLE_WHY || why === PICK_WHY || why === PICK_MAX_WHY || snapPending ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
       return;
@@ -321,6 +409,39 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       }
       if (actorRefused(r)) return; // 행위자 거절 — 상태 충돌(409) 아님 · 셸이 안내(TP3003-02)
       const known = r.status > 0 && r.status < 500;
+      // 403(G6F5-02 · 목업 liveGoBlock 135 ~ 138줄) — 사본 열람만 거절(결재선에서 빠짐)이면 그 사본을 선택지에서 빼고,
+      // 권한 거절(out.export 회수 · 범위 · 역할)이면 계정 정보(권한 근거)와 영역을 다시 읽어 버튼을 다시 판정한다
+      const refused = goRefusedOf(r.status, r.error, selSnap);
+      if (refused) {
+        toast(refused.text, 'danger');
+        if (refused.reMe) void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        // 사본 열람이 거절됐으면 주소로 열었든 목록에서 골랐든 바로 선택지에서 빼고 확정본으로(G6F5-R1-02). 그 사본은 다시 묻지 않는다 —
+        // 사본 확인 · 그 사본의 준수율 재조회가 다시 403을 받아 오류 화면으로 가거나 알림이 겹치지 않게
+        const out = snapshotDenied(r.status, r.error) && selSnap ? selSnap : null;
+        if (out) {
+          denyNow(out);
+          if (out === verified) setDeniedSnap(out);
+          const conf = verOpts.find((o) => !o[0].startsWith('snap:') && o[0] !== 'work');
+          setVer(conf?.[0] ?? '');
+        }
+        void qc.invalidateQueries({
+          queryKey: ['outputs'],
+          // 버전 목록도 지금은 다시 읽지 않는다 — 거절 직후 받은 목록으로 뺀 사본을 되살리지 않게(G6F5-R2-01). 다음에 목록을 새로 받으면 그때 판정한다
+          predicate: (q) => !out || (q.queryKey[1] !== 'snapcheck' && q.queryKey[1] !== 'versions' && !snapCompKey(q, out)),
+        });
+        return;
+      }
+      // 제출 사본으로 만들다 막힘(409) — 사본을 다시 읽어 바뀐 상태로 알리고 그 상태로 다시 연다(BH-outputs-031)
+      if (r.status === 409 && kind === 'review' && selSnap) {
+        // 다시 읽은 사본 결과를 그대로 쓴다(확인 실패면 [다시 시도] 안내 — 사본 확인은 또 부르지 않는다). 버전 목록에서 고른 사본은 그 사본을 직접 읽는다
+        const again =
+          selSnap === verified
+            ? await snapQ.refetch().then((x) => (x.isError ? null : (x.data?.basis ?? null)))
+            : await getCompliance(api, areaId, { snap: selSnap }).then((x) => (x.ok ? x.data.basis : null));
+        toast(snapChangedOf(selSnap, again, 409) ?? r.error.message, 'danger');
+        void qc.invalidateQueries({ queryKey: ['outputs'], predicate: (q) => q.queryKey[1] !== 'snapcheck' });
+        return;
+      }
       toast(r.status === 409 || r.status === 403 ? r.error.message : failureSentence('산출물을 만들지 않았습니다', known ? r.error : undefined), 'danger');
       if (r.status === 409 || r.status === 403) void qc.invalidateQueries({ queryKey: ['outputs'] });
     } finally {
@@ -346,7 +467,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (r.status === 409 || r.status === 403) void qc.invalidateQueries({ queryKey: ['outputs'] });
   };
 
-  const note = noteOf(kind, confVer, snap);
+  const note = noVer ? hiddenNoteOf(area!.version.ver) : noteOf(kind, confVer, selSnap);
   const fileWhy = access === 'scope' ? '담당 시스템의 산출물만 내려받을 수 있습니다' : access === 'role' ? '조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리' : '';
 
   return (
@@ -368,7 +489,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                 {OUT_CARDS.map((c) => (
                   <button key={c.k} type="button" className={`ocard${card === c.k ? ' on' : ''}`} data-k={c.k} aria-pressed={card === c.k} onClick={() => show(c.k)}>
                     <b>{c.title}</b>
-                    <div className="caption muted">{c.desc}</div>
+                    <div className="caption muted">{c.k === 'chg' ? chgDescOf(confVer, area!.version.ver) : c.desc}</div>
                     <div className="f">
                       {c.fmts.map((f) => (
                         <span key={f} className="badge">
@@ -451,7 +572,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             <div className="field">
               <label htmlFor="o-scope">범위</label>
               <select className="input" id="o-scope" value={scope} onChange={(e) => setScope(e.target.value === 'pick' ? 'pick' : 'area')}>
-                <option value="area">업무 영역 · {area!.name}</option>
+                <option value="area">{scopeAreaLabel(area!.name, compQ.data ? ents.length : null)}</option>
                 <option value="pick">선택한 테이블</option>
               </select>
             </div>
@@ -525,7 +646,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, kind === 'confirmed' ? confVer : area!.version.ver), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: kind === 'confirmed' ? confVer : area!.version.ver, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : snap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' ? sheetLabelOf(ents, sheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && sheetLabelOf(ents, sheet) ? sheetColsOf(sheetSrc, sheet!) : null} onColsRetry={retrySheet} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, selVer), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && compQ.data ? sheetHeadOf(ents, tblSheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && tblSheet ? sheetColsOf(sheetSrc, tblSheet) : card === 'tbl' && compQ.data ? { head: SHEET_HEAD, rows: [], none: NO_ROWS } : null} onColsRetry={retrySheet} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -586,14 +707,6 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   );
 }
 
-/** 트리에서 누른 테이블의 시트(목업 P.tbl ‘시트 i/N · 물리명 이름’) — 지금 기준 목록에 없으면 표시 안 함 */
-function sheetLabelOf(ents: ReadonlyArray<{ entityId: string; name: string; phys?: string | null }>, id: string | null): string {
-  const i = id ? ents.findIndex((e) => e.entityId === id) : -1;
-  if (i < 0) return '';
-  const e = ents[i]!;
-  return `시트 ${i + 1}/${ents.length} · ${e.phys ? `${e.phys} ` : ''}${e.name}`;
-}
-
 /** 시트 본문 칸(목업 P.tbl 머리 + 개인정보 열 — T-P3-803, 파일과 같은 열) */
 const SHEET_HEAD: readonly string[] = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의', ...EXPORT_PRIVACY_HEADERS];
 /** 개인정보 컬럼 목록 칸(목업 P.sec — 열은 파일과 같게) */
@@ -607,7 +720,7 @@ function sheetColsOf(src: SheetSrc, id: string): SheetCols {
   if (typeof src === 'string') return src;
   const e = src.ents.find((x) => x.id === id);
   const rows = (e?.attrs ?? []).slice(0, 6).map((a) => [a.phys || '—', a.name, typeStr(a) || '—', a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', a.defaultValue ?? '', a.dom || '—', a.desc || '', ...privacyCells(attrPrivacy(a, src.look))]);
-  return { head: SHEET_HEAD, rows, none: '컬럼 없음' };
+  return { head: SHEET_HEAD, rows, none: NO_ROWS };
 }
 
 /** 개인정보 컬럼 목록(목업 P.sec — 6줄까지, 개수는 전부) — ids = 선택한 테이블(null = 전체) */
@@ -617,7 +730,7 @@ function piiColsOf(src: SheetSrc, ids: readonly string[] | null): SheetCols {
   return {
     head: PII_HEAD,
     rows: all.slice(0, 6).map((p) => [p.column, ...privacyCells(p)]),
-    none: '개인정보 컬럼 없음',
+    none: NO_ROWS,
     caption: `개인정보 ${all.length} · 암호화 ${all.filter((p) => p.security.enc !== 'none').length}`,
   };
 }

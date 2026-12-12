@@ -294,15 +294,18 @@ test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 ·
     await expect(f.locator('#tm-abbr')).toHaveAttribute('readonly', '');
   });
 
-  test('[MD-06] tmod — 분해 의심: 등록 단어로만 분해되지만 1음절(층)을 품으면 ‘? 의심 · 1음절’ 배지 · 결합 약어(CUST_FLR)는 채운다(dictionary.html 649)', async ({ page }) => {
+  test('[MD-06] tmod — 분해 의심: 등록 단어로만 분해되지만 1음절(층)을 품으면 ‘? 의심 · 1음절’ 배지 · 자동으로 채우지 않고, 분해 결과를 눌러 확인하면 결합 약어(CUST_FLR)', async ({ page }) => {
     await signIn(page, 'tmod');
     const f = await chip(page, 'term');
     // 고객(CUST) + 층(공통 1음절 단어) — 둘 다 공통표준 단어
     await f.locator('#tm-name').fill('고객층');
     await expect(page.locator('#tm-cands')).toContainText('고객', { timeout: 10_000 });
     await expect(page.locator('#tm-cands')).toContainText('의심 · 1음절');
-    // D-091 덧붙임 9: 목업 dictionary.html 649(`$('tm-abbr').value = dc.ok ? dc.abbr : ''`)를 따른다 — 의심이어도 분해가 되면 약어 칸은 결합값,
-    // 의심은 배지로 알린다(설계 MD-06 ‘자동 적용 안 함’과의 차이 = F-798 UX)
+    // F-798 UX 판단(목업 dictionary.html 648 · 660줄, 2026-12-10 변경 — 설계 MD-06과 같아짐): 의심이면 후보를 고르지 않은 채 두고 약어를 비운다,
+    // 분해 결과를 눌러 확인하면 결합값으로 채운다(D-091 덧붙임 9의 옛 목업 649줄 기준은 이 변경으로 바뀜)
+    await expect(f.locator('#tm-abbr')).toHaveValue('');
+    await expect(page.locator('#tm-cands .cand.on')).toHaveCount(0);
+    await page.locator('#tm-cands .cand').click();
     await expect(f.locator('#tm-abbr')).toHaveValue('CUST_FLR');
     await expect(page.locator('#tm-cands .cand.on .mono')).toHaveText('CUST_FLR');
   });

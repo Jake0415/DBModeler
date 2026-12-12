@@ -34,7 +34,8 @@ import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
 import { FDOM_OPTS, FLEN_OPTS, SINCE_OPTS, ST_KEYS, ST_LABEL, clearKey, clearToAll, condChips, fchaText, filterCount, fscopeText, isRecent, recentQuery, type ChipKey } from './cond';
 import { BASE_CTX, ensureDictCtx, useDictCtx } from './request/ctx';
-import { codeValueRows, kvRows, relationTotal } from './detail';
+import { codeValueRows, exemptWhyOf, kvRows, relationTotal } from './detail';
+import { useCheckPolicy } from '../rules/policyPort';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
 import { fromDetailHistory, toRow } from '../dict-history/historyRules';
@@ -1474,6 +1475,8 @@ function DetailPanel(props: {
 }) {
   const [tab, setTab] = useState('hist');
   const { data: d } = props.q;
+  /** 기관 검수 기준(읽은 뒤에만 판정 — 기본값으로 짐작하지 않는다) */
+  const pol = useCheckPolicy();
   useEffect(() => setTab('hist'), [props.sel]);
   const rel = useRelated(props.known ? parseSel(props.sel) : null, tab === 'rel');
   const purge = usePurge(props.sel, props.canPurge, props.onClose);
@@ -1533,6 +1536,8 @@ function DetailPanel(props: {
       </aside>
     );
   const common = d.src === 'common';
+  // 공통 항목이 기관 검수 기준의 막는 규칙에 걸림 — 배지 + 걸린 규칙 문구(목업 dictionary.html 378 · BH-dictionary-079)
+  const exempt = pol ? exemptWhyOf(d, pol) : null;
   // 복사해서 신규(MD-19 · BH-dictionary-099)
   const copyBtn = (
     <button className="btn sm" type="button" id="copy-new" title="이 항목 값으로 새 기관 항목 신청을 시작합니다" onClick={() => props.onCopy(d)}>
@@ -1546,6 +1551,11 @@ function DetailPanel(props: {
       <div className="rp-head">
         <div className="t">
           <span className={common ? 'badge b-common' : 'badge b-org'}>{DICT_SRC_NAME[d.src]}</span>
+          {exempt ? (
+            <span className="badge" title={exempt}>
+              기관 기준 예외
+            </span>
+          ) : null}
           <span className="badge">{DICT_KIND_NAME[d.kind]}</span>
           <span className={lifeOf(d).c}>{lifeOf(d).t}</span>
           {close}

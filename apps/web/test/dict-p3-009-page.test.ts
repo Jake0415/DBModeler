@@ -248,11 +248,11 @@ describe('신청 패널 — 적용 범위 폼 · 분해 약어 채움(F-801 · F
     expect(it.chg).toEqual({ '적용 범위': ['공통', 'ERP'] });
     expect(afterOf(it)).toEqual({ scope: 'system', targetSystem: 'ERP' });
   });
-  it('[MD-06][ST-R05] 사전 문맥을 못 읽으면 미리 검사 분해 결과(decomp)의 결합 약어로 용어 약어를 채운다(F-373 · F-798 — 의심이어도)', async () => {
+  it('[MD-06][ST-R05] 사전 문맥을 못 읽으면 미리 검사 분해 결과(decomp)의 결합 약어로 용어 약어를 채운다(F-373 — 의심 분해는 확인 전 비워 둔다: dict-request-g6f5-sus G6F5-05)', async () => {
     const s = reqServer({ ctxFail: true });
     s.r.check = (body: DictCheckRequest) => ({
       status: 200,
-      body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [], decomp: { abbr: 'CUST_NO', parts: [{ w: '고객', abbr: 'CUST', ok: true }, { w: '번호', abbr: 'NO', ok: true }], sus: true, unknown: [] } })) },
+      body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [], decomp: { abbr: 'CUST_NO', parts: [{ w: '고객', abbr: 'CUST', ok: true }, { w: '번호', abbr: 'NO', ok: true }], sus: false, unknown: [] } })) },
     });
     renderApp('/dictionary?all=1&req=term', s.responder);
     const name = await waitFor(() => {

@@ -220,13 +220,41 @@ export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
   return { items: rows.filter(checkable).map(checkEntry) as DictCheckRequest['items'] };
 }
 
+/** 영문약어명을 기준대로(목업 app.js abbrCase) — 그 칸이 소문자를 허용하지 않을 때만 대문자로(허용 문자 제한이 없으면 그대로) */
+export function abbrCase(v: string, pol: CheckPolicy, k: 'word' | 'term' | 'code'): string {
+  const chars = pol.fields[k]?.abbr?.chars;
+  return chars && !chars.includes('lower') ? v.toUpperCase() : v;
+}
+
+/** 1음절 분해 의심 — 자동으로 채우지 않을 때 약어 도움말 · 확인 전 담기 막음(목업 dictionary.html 650 · 662줄, F-798 · MD-06) */
+export const SUS_HELP = '1음절 분해 의심 — 자동으로 채우지 않습니다. 분해 결과가 맞으면 눌러 확인하고, 아니면 단어부터 신청하세요';
+export const SUS_ADD = '1음절 분해 의심 — 분해 결과를 눌러 확인한 뒤 담으세요(맞지 않으면 단어부터 신청)';
+/** 의심 후보를 아직 확인하지 않음(목업 susHold) — 분해가 되고 의심인데, 지금 이름으로 분해 결과를 눌러 확인하지 않았다 */
+export const susHoldOf = (a: Analysis | null, name: string, confirmed: string): boolean => !!a && a.ok && a.sus && confirmed !== name;
+
 /**
  * 미리 검사 분해 결과(F-373 — 계약 results[].decomp)의 결합 약어 — 용어 · 엔터티 약어 자동 채움(MD-06 · ST-R05).
- * 모르는 조각이 있으면 null(채우지 않음). 1음절 의심(sus)이어도 채운다 — 목업 dictionary.html 649줄 기준(F-798 · D-091 덧붙임 9)
+ * 모르는 조각이 있으면 null(채우지 않음). 엔터티 용어가 쓴다 — 용어는 1음절 의심을 확인 절차로 거르는 decompAnalysis(F-798 · D-121 ⑥ · G6F5-05)
  */
 export function decompAbbr(res: DictCheckResult, key: string): string | null {
   const d = res.results.find((r) => r.key === key)?.decomp;
   return d && !d.unknown.length && d.abbr ? d.abbr : null;
+}
+/**
+ * 미리 검사 분해 결과를 화면 분석 꼴로(G6F5-05) — 사전 문맥이 없을 때도 1음절 의심이면 후보 확인 절차(자동 채움 안 함 · 확인 전 담기 막음)를 쓰려고.
+ * 분해가 없으면 null. ok = 모르는 조각이 없고 결합 약어가 있다
+ */
+export function decompAnalysis(res: DictCheckResult, key: string): Analysis | null {
+  const d = res.results.find((r) => r.key === key)?.decomp;
+  if (!d) return null;
+  return {
+    parts: d.parts.map((p) => ({ w: p.w, abbr: p.abbr, ok: p.ok, ...(d.unknown.includes(p.w) ? { unknown: true } : {}) })),
+    abbr: d.abbr,
+    ok: !d.unknown.length && !!d.abbr,
+    unknown: [...d.unknown],
+    pending: [],
+    sus: d.sus,
+  };
 }
 /**
  * 분해 약어 자동 채움(TP3009-05 — 목업 615 · 649: 이름이 바뀌면 지금 이름의 분해로). 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로면

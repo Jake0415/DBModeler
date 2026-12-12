@@ -229,7 +229,8 @@ test('[LG-R10] 산출물 미리보기 — 테이블 정의서에 개인정보 �
   await approveAll(doc);
   const p = await as(browser, 'tda');
   await p.goto(`/outputs?area=${conf.id}`);
-  await expect(p.locator('#o-ver option:checked')).toHaveText('v1 확정본 (공식)', { timeout: 30_000 });
+  // 목업 123줄 — 확정본 선택지는 ‘vN 확정본 (공식) · <결재 문서 | 결재 문서 기록 없음>’(열람 못 하는 문서면 번호 없이 — G6F5-03)
+  await expect(p.locator('#o-ver option:checked')).toHaveText(/^v1 확정본 \(공식\)( · .+)?$/, { timeout: 30_000 });
   const prev = p.locator('#o-prev');
   const rows = async () => (await prev.locator('tbody tr').all()).length ? Promise.all((await prev.locator('tbody tr').all()).map(async (r) => (await r.locator('td').allInnerTexts()).map((s) => s.trim()))) : [];
   await p.locator('#cards button.ocard').filter({ has: p.locator('b', { hasText: /^개인정보 컬럼 목록$/ }) }).click();

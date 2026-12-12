@@ -121,6 +121,12 @@ export const split = (s: string | undefined) =>
 export const isEmpty = (k: GridKind, r: GridRow) => Object.entries(r.v).every(([f, v]) => !t(v) || DEF[k][f] === v) && !(k === 'code' && r.vals?.some(vFilled));
 /** 영문약어명 — 대문자(정책이 소문자를 허용하지 않을 때, 목업 abbrCase) */
 export const UP = (v: string) => v.toUpperCase();
+/** 문제의 검수 기준 링크(목업 app.js ruleLink — ‘기준 보기’): 이름 규칙은 이름 절, 칸 규칙은 종류 · 칸. 규칙이 없으면 null */
+export function ruleRefHref(rule: string | undefined): string | null {
+  if (!rule) return null;
+  const [k, f] = rule.split('.');
+  return k === 'naming' ? '/rules?sec=naming' : `/rules?k=${k}&f=${f ?? ''}`;
+}
 
 /* ---------- 사전 지식(화면이 아는 것) ---------- */
 
