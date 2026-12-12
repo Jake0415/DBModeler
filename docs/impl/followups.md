@@ -1320,3 +1320,4 @@
 | F-1313 | TP4009a-01 scripts/test/temp-repo-deps.ts:30 — 접합 끊기 실패(권한 오류 등)를 무시하고 재귀 삭제 시작. ENOENT만 허용, 그 밖은 삭제 전에 던짐 | 중간 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
 | F-1314 | TP4009a-02 temp-repo-deps.test.ts:38 — 단언 실패 시 임시 폴더 정리 안 됨. try/finally | 낮음 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
 | F-1315 | BH-excel-import-033 ‘설명에 덧붙이기’ 열 매핑 처리 없음 — 서버 002 · 화면 003에 추가 배정(계약 값이 필요하면 ask) | 높음 | P4(002 · 003) | T-P4-008 수정 1 보고 |
+| F-1316 | TP4008-R2b e2e/fixtures/import-worker.ts:39 — Windows 외에서 stopImportWorker가 SIGTERM 직후 반환, worker 비동기 정리 중 검증 작업을 가져가 MD-38 취소 경합 재발 가능. 검증 요청 전 자식 종료 확인 | 중간 | P4 G6 | T-P4-008 재리뷰 2([리뷰](reviews/T-P4-008-review.md)) |

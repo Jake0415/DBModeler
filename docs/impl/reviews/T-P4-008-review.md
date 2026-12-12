@@ -72,3 +72,30 @@
 ```
 
 - 05 일부 · R1(회귀) → 수정 2. 06 세트 귀속은 계약 칸이 없어 [D-126](../decisions/D-126-p4-wave2.md) ② → F-1311. 02(중간) → F-1310. 제품 결함 실패 4건(033 · 075 · 076a · MD-42)은 002 · 003 · F-1312로.
+
+## 재리뷰 2(gpt-6.2-sol · medium) — dab9eb3b
+
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  • TP4008-R1 · 일부. Windows에서 worker를 종료한 뒤 검증을 시작하고, 취소 API의 200과 discarded, 화면의 열 매핑 복귀를
+    확인한다. 정상 경로에서는 worker를 다시 띄운다. 재기동 도중 시험이 시간 초과되면 종료 훅이 새 worker를 놓칠 수 있다.
+    취소 단언 (e2e/behaviors/p4-008-excel-import.spec.ts:148) · 재기동 (e2e/behaviors/p4-008-excel-import.spec.ts:156)
+  • TP4008-05 · 고침. 반려 문서의 createdAt부터 doneAt까지 실측해 DA와 기관 담당자의 기간별 기대 평균을 계산한다. 화면 표
+    시와 API의 평균 밀리초 및 종료 문서 수를 확인한다. G6는 E2E 파일을 순차 실행하고 이 파일은 시작 시 DB를 복원하므로,
+    다른 시험이 같은 기간에 만든 문서가 집계에 섞이는 경로는 확인되지 않았다. 처리 시간 측정 (e2e/behaviors/p4-008-
+    flow.spec.ts:209) · 화면·API 단언 (e2e/behaviors/p4-008-flow.spec.ts:235) · G6 러너 (scripts/trace-runner.mjs:100) ·
+    순차 실행 설정 (playwright.config.ts:57)
+  [TP4008-R2a] 높음 · e2e/behaviors/p4-008-excel-import.spec.ts:156
+  재기동한 자식 프로세스는 준비 완료 후에야 worker에 저장된다. 그 전에 시험의 150초 제한이 끝나면 afterAll은 null을 받아
+  DB 복원으로 넘어간다. 새 worker가 이후 준비에 성공하면 시작 실패 처리도 실행되지 않아, 다음 G6 시험이 같은 DB에서 검증
+  을 시작할 때 남은 worker가 작업을 가져갈 수 있다. 자식 프로세스를 생성 즉시 정리 훅에서 접근할 수 있게 등록하고, 시간
+  초과 시 종료를 확인한 뒤 DB를 복원해야 한다. G6는 파일별 시험이 같은 관문 DB를 순차 사용한다. [종료 훅]
+  [TP4008-R2b] 중간 · 후속 · e2e/behaviors/p4-008-excel-import.spec.ts:132
+  Windows 외 환경에서는 stopImportWorker가 SIGTERM을 보낸 직후 반환한다. worker는 비동기 정리를 거쳐 큐 소비를 멈추므로,
+  그 사이 검증 작업을 가져가면 MD-38의 취소 경합이 재발할 수 있다. 검증 요청 전에 자식 프로세스 종료를 확인하면 이 경합을
+  닫을 수 있다. 종료 대상은 해당 파일이 띄운 자식 PID로 한정된다. 종료 헬퍼 (e2e/fixtures/import-worker.ts:39) · worker
+  종료 순서 (apps/worker/src/runtime.ts:131)
+  dab9eb3b를 정적 검토했다. 커밋에 MD-38 3회 통과와 MD-37 통과가 기록돼 있으며, 이번 리뷰에서 E2E를 재실행하지 않았다.
+```
+
+- R2a(회귀, 높음) → 수정 3(high). R2b(중간) → F-1316.
