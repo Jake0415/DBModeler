@@ -462,7 +462,8 @@
 | T-P3-054 | P3 관문 전 — 화면 남은 것(F-1219 · F-1224 · F-517 · 사용처 목록 · 049) | P3 | FE | L2 | 병합됨(3e655a70) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-054.md) · [수정 1](specs/T-P3-054-fix1.md) · [리뷰](reviews/T-P3-054-review.md) |
 | T-P3-055 | P3 권한 감사 발견 고침(A-1 치명 · A-2 높음 · F-1215) | P3 | 계약 | L2 | 재리뷰 3 회귀 치명 1 · 높음 1 → 수정 4(high) 진행 | 052 · 951 | claude-opus-5-5 · medium | [지시서](specs/T-P3-055.md) · [결정](decisions/D-115-p3-rbac-audit.md) |
 | T-P3-057 | BH-model-157 참조 엔터티 시험(접힌 참조 묶음) | P3 | FE | L1 | 병합됨(c0f0fc1c) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-057.md) |
-| T-P3-952 | T11 성능 — 3만 행(D-108) | P3 | QA | L2 | 진행 중 | 109 · 015 | claude-opus-5-5 · medium | [지시서](specs/T-P3-952.md) |
+| T-P3-952 | T11 성능 — 3만 행(D-108) | P3 | QA | L2 | 측정 완료 · D-117 판정 → 참고선 처리 뒤 병합 | 109 · 015 | claude-opus-5-5 · medium | [지시서](specs/T-P3-952.md) |
+| T-P3-118 | P3 ② 사전 검색 목록 사용 수 질의 느림(검색 API p95 0.7 ~ 1.6초, D-117) | P3 | 계약(API) | L3 | 진행 중 | 952 | claude-opus-5-5 · medium | [지시서](specs/T-P3-118.md) |
 | T-P3-046 | P3 관문 전 — 반려 뒤 물리명 정리(F-943) · 자식 FK(F-052) | P3 | BE · 공동 편집 | L3 | 재리뷰 2 · 병합됨(5bf41160) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-046.md) · [수정 1](specs/T-P3-046-fix1.md) · [수정 2](specs/T-P3-046-fix2.md) · [리뷰](reviews/T-P3-046-review.md) |
 | T-P3-047 | main 점검에서 깨진 모델 화면 시험 2건 | P3 | FE | L1 | 병합됨(4eed0026) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-047.md) |
 | T-P3-041 | P3 ⓪ 참조 사본 갱신을 공동 편집 서버가 거절하는 결함(015b에서 나옴) | P3 | 공동 편집 | L2 | 재리뷰 1(06 하향) · 병합됨(9acbf153) | 013 | claude-opus-5-5 · medium | [지시서](specs/T-P3-041.md) · [수정 1](specs/T-P3-041-fix1.md) · [리뷰](reviews/T-P3-041-review.md) |
