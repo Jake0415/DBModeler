@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { apiError, APPR_REVIEW_STEPS, DICT_KIND_NAME, DICT_KINDS, type Actor, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, chosungOf, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
+import { apiError, APPR_REVIEW_STEPS, DICT_KIND_NAME, DICT_KINDS, type Actor, type CommonCodeSummary, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
+import { canUser, capTotal, chosungOf, commonCodeSummary, listMatchName, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
 import { insertAudit, type DbTx } from '@neodb/db';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
@@ -28,8 +28,17 @@ export interface DictSearchPage {
   totalCapped: boolean;
   nextCursor: string | null;
   mode: 'all' | 'prefix' | 'contains';
+  /** 공통 행정표준코드 목록 머리 집계(T-P4-002 · F-1262) — kind=code · src=common 응답에만 */
+  commonCodeSummary?: CommonCodeSummary;
 }
-type SearchRow = { counted: number; rows: DictSearchItem[] };
+/** 공통 행정표준코드 한 줄(목록 칸 · 집계 · 칸별 일치 입력) — scope · targetSystem은 늘 채운다(F-1305: 열람 범위 집계) */
+export interface CommonCodeRow {
+  id: string; name: string; abbr: string; orgName: string | null; partial: boolean; scope: 'common' | 'system'; targetSystem: string | null;
+  valueCount: number; terms: Array<{ name: string; abbr: string }>; linkedTermCount: number;
+}
+/** 소관기관 표기 — 앞뒤 공백을 지우고 NFC, 빈 값은 표기 없음(null — 질의 org ‘-’) */
+const normalizeOrg = (v: string | null | undefined): string | null => (v ?? '').normalize('NFC').trim() || null;
+type SearchRow ={ counted: number; rows: DictSearchItem[] };
 /** 검색 항목의 선택 칸(조각 DictSearchItem — T-P2-G6F15) */
 export interface DictSearchExtra {
   updatedAt: string; use: number; pending: boolean; pendingDoc: string | null; pendingMine: boolean; forbidHit: string | null;
@@ -95,8 +104,16 @@ export class DictService {
     // 필터 문맥(T-P3-008) — 내 신청(st mine · needFix) · 변경일 기준 시각 · 안 씀(st unused)이면 볼 수 있는 사용 키
     const hideCodes = q.kind === 'all' || q.kind === 'code' ? await this.hiddenSystems(actor) : [];
     const env: SearchEnv = { me: actor.id, now: new Date(), used: q.cond.st === 'unused' ? await this.usedKeys(actor) : [], hideCodes, ...(q.cond.st === 'mine' ? { adds: await this.pendingAdds(actor) } : {}) };
+    // 공통 행정표준코드 목록(T-P4-002 · F-1262): 열람할 수 있는 공통 코드 전체로 머리 집계 · match=list 칸별 일치(총건수 · 쪽 나누기 전 — TP4001-01)
+    const commonList = q.kind === 'code' && q.src === 'common';
+    const listMode = q.plan.mode === 'all' && !!q.plan.list;
+    const ccRows = commonList ? await this.commonCodeRows(hideCodes) : [];
+    if (listMode && q.plan.mode === 'all' && q.plan.list?.q) {
+      const lq = q.plan.list.q;
+      env.listIds = ccRows.filter((c) => listMatchName(lq, [c.name, c.abbr, c.orgName, ...c.terms.flatMap((t) => [t.name, t.abbr])])).map((c) => c.id);
+    }
     const { text, values } = buildSearchSql(q, env);
-    const byIndex = q.plan.mode === 'all' && q.cond.sort === 'rank';
+    const byIndex = q.plan.mode === 'all' && q.cond.sort === 'rank' && !listMode;
     const row = byIndex ? await this.sortedByIndex(text, values) : (await this.pool.query<SearchRow>(text, values)).rows[0]!;
     const { total, totalCapped } = capTotal(row.counted, q.plan.countCap);
     let items = row.rows;
@@ -108,8 +125,46 @@ export class DictService {
         const last = items[items.length - 1]!;
         nextCursor = encodeDictCursor({ name: last.name, kind: last.kind, id: last.id });
       }
-    }
-    return { items: await this.withExtras(actor, items, q.plan.mode === 'all' ? '' : q.plan.q, env.adds), total, totalCapped, nextCursor, mode: q.plan.mode };
+    } else if (listMode) items = items.slice(0, q.page.limit); // match=list는 쪽(page)으로만 — 한 쪽 + 1건 중 넘친 1건은 버리고 cursor 없음
+    const out: DictSearchPage = { items: await this.withExtras(actor, items, q.plan.mode === 'all' ? '' : q.plan.q, env.adds), total, totalCapped, nextCursor, mode: q.plan.mode };
+    if (!commonList) return out;
+    // 공통 코드 행 칸(BH-std-common-004) · 머리 집계(006 ~ 008 — 열람 범위 적용, 검색 조건과 무관)
+    const byId = new Map(ccRows.map((c) => [c.id, c]));
+    const supp = await this.suppOf(actor, out.items.filter((x) => x.kind === 'code').map((x) => x.id));
+    out.items = out.items.map((it) => {
+      const c = it.kind === 'code' && it.src === 'common' ? byId.get(it.id) : undefined;
+      return c ? { ...it, codeValueCount: c.valueCount, partial: c.partial, orgName: c.orgName, linkedTermCount: c.linkedTermCount, supplemented: supp.has(c.id) } : it;
+    });
+    out.commonCodeSummary = commonCodeSummary(ccRows, { hideSystems: hideCodes });
+    return out;
+  }
+
+  /**
+   * 열람할 수 있는 공통 행정표준코드 전체(원본 폐기 제외 — 목록 기본과 같음) — 칸 · 집계 · 칸별 일치 입력. 숨길 시스템 전용 코드는 읽지 않고,
+   * 집계에도 scope · targetSystem을 넘겨 rules commonCodeSummary가 한 번 더 뺀다(F-1305)
+   */
+  private async commonCodeRows(hide: readonly string[]): Promise<CommonCodeRow[]> {
+    const { rows } = await this.pool.query<{ id: string; name: string; abbr: string; org_name: string; partial: boolean; scope: 'common' | 'system'; target_system: string | null; value_count: number; terms: Array<{ name: string; abbr: string }> | null }>(
+      `select c.id, c.name, c.abbr, c.org_name, c.partial, c.scope, c.target_system,
+         (select count(*)::int from dict.code_values v where v.code_id = c.id) as value_count,
+         (select json_agg(json_build_object('name', t.name, 'abbr', t.abbr) order by t.name, t.id) from dict.terms t where t.code_id = c.id and t.status = 'active') as terms
+       from dict.codes c
+       where c.src = 'common' and c.status = 'active' and not (c.scope = 'system' and c.target_system = any($1::text[]))
+       order by c.name, c.id`, [[...hide]]);
+    return rows.map((r) => {
+      const org = normalizeOrg(r.org_name);
+      const terms = r.terms ?? [];
+      return { id: r.id, name: r.name, abbr: r.abbr, orgName: org, partial: r.partial, scope: r.scope, targetSystem: r.target_system, valueCount: r.value_count, terms, linkedTermCount: terms.length };
+    });
+  }
+
+  /** 호출자가 고르는 중인(제출 · 버림 전) 공통표준 묶음에 코드값 보완을 담은 코드(‘보완 담음’ — 다른 사람의 묶음은 보지 않는다) */
+  private async suppOf(actor: Actor, ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const { rows } = await this.pool.query<{ item_id: string }>(
+      `select distinct r.item_id from intake.common_batch_rows r join intake.common_batches b on b.id = r.batch_id
+       where b.by = $1 and b.status in ('reading', 'ready', 'failed') and r.supplement and r.item_id = any($2::text[])`, [actor.id, ids]);
+    return new Set(rows.map((r) => r.item_id));
   }
 
   /**

@@ -282,7 +282,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
     expect(sb.body).toMatchObject({ batch: { status: 'submitted', state: '신청됨', rev: rev2 + 1 } });
     const docs = sb.body.docs as Array<J & { id: string }>;
-    expect(docs).toEqual([{ id: docs[0]!.id, step: 'da', title: `엑셀 일괄 — 단어 2건 (word_일괄.xlsx)`, part: 0, n: 2, sub: { new: 2, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 1 } }]);
+    expect(docs).toEqual([{ id: docs[0]!.id, step: 'da', title: `엑셀 일괄 — 단어 2건 (${no})`, part: 0, n: 2, sub: { new: 2, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 1 } }]);
     const [doc] = await pg.db.select().from(D).where(eq(D.id, docs[0]!.id));
     expect(doc).toMatchObject({ type: 'dict', batchId: id, batchPart: 0, key: `dict:batch:${no}:0`, why: '단어 일괄 신청', req: 'tmod' });
     expect((await pg.db.select().from(schema.itemReservations).where(eq(schema.itemReservations.docId, doc!.id))).length).toBe(2);
@@ -841,7 +841,9 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     const sb = await submitNow(id, `s117-${id}`);
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
     // [T-P3-G6F1] 연결 문서의 n = 신청 행 수(제목의 n건 — 목업 excel-import createDoc n) · 결재 항목은 코드 그룹 2개
-    expect((sb.body.docs as Array<{ n: number; title: string }>).at(-1)).toMatchObject({ n: 9, title: '엑셀 일괄 — 코드값 9건(항목 2) (code117.csv)' });
+    const no117 = ((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch as { no: string }).no;
+    // F-1294 — 제목 괄호 안 = 묶음 번호(파일 이름 아님)
+    expect((sb.body.docs as Array<{ n: number; title: string }>).at(-1)).toMatchObject({ n: 9, title: `엑셀 일괄 — 코드값 9건(항목 2) (${no117})` });
     expect(((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch.docs as Array<{ n: number }>).at(-1)!.n).toBe(9);
     await finish(docIdOf(sb));
     const vs = await pg.db.select({ c: schema.codeValues.codeId, v: schema.codeValues.value, nm: schema.codeValues.meaning }).from(schema.codeValues)
@@ -2057,7 +2059,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         const a = await upX([['공개W1', '51', '공개값', 1], ['없는코드WA', '01', '하나', 1]]);
         const c = await upX([['공개W2', '51', '공개값', 1], ['없는코드WB', '01', '하나', 1]]);
         // 두 묶음의 차이(공개 코드 · 없는 코드 이름 · 묶음 · 문서 식별자)만 지운 모양
-        const norm = (s: string, bid: string) => s.replaceAll(bid, 'B').replaceAll(/C-98[78]/g, 'C-OPEN').replaceAll(/공개W[12]/g, '공개W').replaceAll(/OPEN_W[12]/g, 'OPEN_W')
+        const norm = (s: string, bid: string) => s.replaceAll(bid, 'B').replaceAll(/UP-\d{4}-\d{4,}/g, 'UP-N') /* 결재 제목의 묶음 번호(F-1294) */.replaceAll(/C-98[78]/g, 'C-OPEN').replaceAll(/공개W[12]/g, '공개W').replaceAll(/OPEN_W[12]/g, 'OPEN_W')
           .replaceAll(/없는코드W[AB]/g, '없는코드W').replaceAll(/"(no|fileName|docId|id|at|createdAt|updatedAt|submittedAt|uploadedAt|verifiedAt|lastAt|expiresAt|fileSha256)":"[^"]*"/g, '"$1":"-"').replaceAll(/"fileBytes":\d+/g, '"fileBytes":0');
         const pj = (s: string, bid: string) => JSON.parse(norm(s, bid)) as unknown;
         const canon = (x: unknown): unknown => (Array.isArray(x) ? x.map(canon) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as J)[k])])) : x);
@@ -2105,6 +2107,40 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         expect.objectContaining({ field: 'dg', file: '왕복액', cur: '딴그룹' }), expect.objectContaining({ field: 'type', file: 'N', cur: 'VARCHAR' }),
         expect.objectContaining({ field: 'len', file: '18', cur: '10' }), expect.objectContaining({ field: 'scale', file: '2', cur: '4' }),
       ]);
+    });
+
+    it('[BH-excel-import-075][F-1300] 도메인 길이를 고치면 다시 계산된 도메인명 · 영문약어명도 고친 칸(fixed = 파일 값)으로 남는다', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
+      await O.query("insert into dict.domain_groups (id, src, name) values ('G-93', 'org', '고침수치') on conflict do nothing");
+      await O.query("insert into dict.domain_classes (id, src, group_id, name) values ('DC-93', 'org', 'G-93', '고침액') on conflict do nothing");
+      const u = await upload('tmod', { kind: 'domain', mode: 'init' }, { name: 'fix075.csv', data: Buffer.from('도메인그룹,데이터 타입,길이,소수점 길이,설명\n고침액,N,9,,고칠 도메인\n') });
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      expect(await work(id)).toBe('ready');
+      const [before] = (await rowsOf(id)).items as Array<J & { n: number; values: Record<string, string>; fixed: Record<string, string> | null }>;
+      expect(before!.values.name, '계산된 도메인명').toMatch(/^고침액N9/);
+      const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: await batchRev(id), body: { source: 'cell', edits: [{ n: before!.n, values: { len: '11' } }] } });
+      expect(fx.status, fx.raw).toBe(200);
+      const [after] = (await rowsOf(id)).items as Array<J & { values: Record<string, string>; fixed: Record<string, string> | null }>;
+      expect(after!.values.name).toMatch(/^고침액N11/);
+      expect(after!.fixed).toMatchObject({ len: '9', name: before!.values.name });
+      if (before!.values.abbr !== undefined && before!.values.abbr !== after!.values.abbr) expect(after!.fixed!.abbr).toBe(before!.values.abbr);
+    });
+
+    it('[BH-excel-import-076][F-1300] 용어명을 고친 재판정 — 미등록 단어가 생기면 처음부터 같은 이름이던 행과 같은 사유(T-UNKWORD · 미등록 단어명)', async () => {
+      const u = await upload('tmod', { kind: 'term' }, { name: 'fix076.csv', data: Buffer.from('용어명,도메인명,설명\n고객 번호,번호V20,이름 고칠 용어\n고객쀍말,번호V20,처음부터 미등록\n') });
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      expect(await work(id)).toBe('ready');
+      const [r1, r2] = (await rowsOf(id)).items as Array<J & { n: number; st: string; rule: string | null; why: string }>;
+      expect(r2).toMatchObject({ st: 'err', rule: 'T-UNKWORD' });
+      expect(r2!.why).toMatch(/미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요/);
+      const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: await batchRev(id), body: { source: 'cell', edits: [{ n: r1!.n, values: { name: '고객쀍말' } }] } });
+      expect(fx.status, fx.raw).toBe(200);
+      const after = ((await rowsOf(id)).items as Array<J & { n: number; rule: string | null; why: string }>).find((r) => r.n === r1!.n)!;
+      expect(after.rule).toBe('T-UNKWORD');
+      expect(after.why).toBe(r2!.why);
     });
 
     it('[MD-31] 미사용 상위 값 아래 사용 중 값이 있는 코드(수정 1 · 05) — 값을 더해도 신청되고 상위 값은 미사용 그대로 남는다', async () => {

@@ -770,6 +770,20 @@ export const OUTPUTS_SCHEMAS = {
       "erd": {
         "$ref": "#/components/schemas/ErdRenderOptions",
         "description": "ERD(erd)만 — 다른 종류에 보내면 400 VALIDATION_FORMAT(field erd)"
+      },
+      "template": {
+        "type": "string",
+        "enum": [
+          "org",
+          "basic"
+        ],
+        "default": "org",
+        "description": "양식(T-P4-001 · F-1266, BH-outputs-019 — 목업 outputs.html 72줄 o-tpl) — org = 기관 양식(설정의 기관 산출물 양식) · basic = 기본 양식. 없으면 org(@neodb/domain EXPORT_TEMPLATE_DEFAULT). 만든 행의 options.template에 남는다"
+      },
+      "cover": {
+        "type": "boolean",
+        "default": true,
+        "description": "표지에 버전 · 확정일 · 승인자 넣기(목업 73줄 o-cover — 기본 켬, @neodb/domain EXPORT_COVER_DEFAULT). 만든 행의 options.cover에 남는다. 표지가 없는 형식(png · svg)은 값을 남기되 그리지 않는다"
       }
     }
   },
@@ -863,7 +877,21 @@ export const OUTPUTS_SCHEMAS = {
       },
       "options": {
         "type": "object",
-        "description": "scope · tables · comments · fk 등 만든 옵션"
+        "description": "scope · tables · comments · fk 등 만든 옵션. 만들기(exportsCreate)로 만든 행은 template · cover를 늘 싣는다(요청에 없으면 기본값 org · true — 만들기 결과 토스트 ‘{양식 이름}{ · 표지 포함}’, BH-outputs-019 · T-P4-001). DDL 내려받기 행에는 없다",
+        "properties": {
+          "template": {
+            "type": "string",
+            "enum": [
+              "org",
+              "basic"
+            ],
+            "description": "양식 — org 기관 양식 · basic 기본 양식(@neodb/domain EXPORT_TEMPLATE_NAME)"
+          },
+          "cover": {
+            "type": "boolean",
+            "description": "표지 포함"
+          }
+        }
       },
       "typeRulesVer": {
         "type": "integer",

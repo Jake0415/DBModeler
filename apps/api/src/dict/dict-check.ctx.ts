@@ -1,11 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { inArray } from 'drizzle-orm';
-import { schema, type DbTx } from '@neodb/db';
+import { loadJudgeBaseRows, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, domainSecurityOf, isPrivacyKind, type Actor, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckKind, type CheckOpenItem, type CheckPolicy,
-  type CheckProblem, type CheckType, type DictItemOp, type LineStep,
+  APPR_REVIEW_STEPS, domainSecurityOf, isPrivacyKind, type Actor, type CheckDictEntry, type CheckItem, type CheckKind, type CheckOpenItem, type CheckPolicy,
+  type CheckProblem, type DictItemOp, type LineStep,
 } from '@neodb/domain';
-import { approversFor, canUserSeeDoc, checkCtxNarrower, checkItem, codeValuesFrom, commonLocked, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
+import { approversFor, canUserSeeDoc, checkBaseFrom, checkCtxNarrower, checkItem, codeValuesFrom, commonLocked, decompSummary, openForKind, type CheckCtxInput, type DecompSummary, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { classFwSql } from '../approvals/class-items.js';
@@ -256,28 +256,8 @@ const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 
 /** 이름과 상관없는 검사 입력 — 단어 · 도메인 전부(id 순 — 같은 사전이면 같은 순서, ETag) · 도메인분류 · 그룹 · 타입 · 시스템 이름. loadCheckEnv · loadCheckContext가 함께 쓴다 */
 async function loadCheckBase(db: Q) {
-  const rows = rowsOf;
-  const words = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null }>(
-    await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls
-      from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
-  const domains = rows<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; dataType: string; length: number | null; allowed: string }>(
-    await db.execute(sql`select id, name, abbr, ver, status, data_type as "dataType", length, allowed from dict.domains order by id collate "C"`));
-  const dict: CheckDictEntry[] = [
-    ...words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: w.ver, status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
-    // 타입 · 길이 · 허용값 — 코드값 검사(T-P3-902)
-    ...domains.map((d) => ({ ...d, kind: 'domain' as const })),
-  ];
-
-  const classes = rows<{ id: string; name: string; fw: string; grp: string; active: boolean }>(
-    await db.execute(sql`select c.id, c.name, ${classFwSql} as fw, c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`))
-    .map((c): CheckClass & { id: string } => ({ id: c.id, name: c.name, fw: c.fw, group: c.grp, active: c.active }));
-  const groups = rows<{ id: string; name: string; active: boolean }>(
-    await db.execute(sql`select id, name, status = 'active' as active from dict.domain_groups order by id`)).map((g): CheckGroup => ({ id: g.id, name: g.name, active: g.active }));
-  const types = rows<{ ab: string; n: string; arg: CheckType['arg']; active: boolean; scope: string }>(
-    await db.execute(sql`select ab, name as n, arg, status = '사용' as active, scope from types.logical_types order by ab`));
-  const sysRows = rows<{ code: string; name: string }>(await db.execute(sql`select code, name from catalog.systems where deleted_at is null`));
-  const sysName: Record<string, string> = Object.fromEntries(sysRows.map((r) => [r.code, r.name]));
-  return { dict, classes, groups, types, sysName };
+  // 판정 입력 조립은 공용(F-999 · T-P4-001 — @neodb/db loadJudgeBaseRows 읽기 + @neodb/rules checkBaseFrom, worker dict-batch-ctx와 같은 함수)
+  return checkBaseFrom(await loadJudgeBaseRows(db));
 }
 
 /**

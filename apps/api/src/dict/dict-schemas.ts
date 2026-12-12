@@ -68,10 +68,6 @@ export const DICT_SCHEMAS = {
       "ver"
     ],
     "properties": {
-      "life": {
-        "$ref": "#/components/schemas/DictLife",
-        "description": "생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)"
-      },
       "id": {
         "type": "string",
         "description": "사전 항목 ID. 승인 전 새 이름(내 신청 중 st=mine의 추가 신청 — ver 0)은 사전 항목이 아니라 ‘add:{문서번호}:{항목 key}’(F-1043)"
@@ -164,6 +160,35 @@ export const DICT_SCHEMAS = {
           "null"
         ],
         "description": "적용 범위가 system일 때 대상 시스템 코드, common이면 null(다섯 종류 모두 — target_system). 선택 칸(T-P2-G6F15 · T-P3-007)"
+      },
+      "codeValueCount": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "코드값 수(목업 std-common.html 230줄 vals.length — 사용 중지 코드값 포함 전체) — 공통 행정표준코드 행(kind=code · src=common)에만. 선택 칸(T-P4-001 · F-1262, BH-std-common-004)"
+      },
+      "partial": {
+        "type": "boolean",
+        "description": "원문이 코드값 일부만 실음(‘원문 일부’ 배지 — dict.codes.partial) — 공통 행정표준코드 행에만. 선택 칸(T-P4-001)"
+      },
+      "orgName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "소관기관(dict.codes.org_name) — 표기 없으면 null(화면 ‘—’) · 공통 행정표준코드 행에만. 선택 칸(T-P4-001)"
+      },
+      "linkedTermCount": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "연결 용어 수 — 이 코드를 쓰는 용어(사용 중지 제외) 수(목업 c.terms.length) · 공통 행정표준코드 행에만. 선택 칸(T-P4-001)"
+      },
+      "supplemented": {
+        "type": "boolean",
+        "description": "보완 담음 — 호출자가 고르는 중인(제출 · 버림 전) 공통표준 묶음에 이 코드의 코드값 보완(commonBatchesSetSupplement)이 있음(목업 supp[c.id] ‘보완 담음’ 배지). 다른 사람의 묶음은 보지 않는다 · 공통 행정표준코드 행에만. ‘신청 중’ 표시는 기존 pending 칸. 선택 칸(T-P4-001)"
+      },
+      "life": {
+        "$ref": "#/components/schemas/DictLife",
+        "description": "생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)"
       }
     }
   },
@@ -207,6 +232,10 @@ export const DICT_SCHEMAS = {
           "contains"
         ],
         "description": "적용한 검색 모드(planSearch) — 화면 안내용"
+      },
+      "commonCodeSummary": {
+        "$ref": "#/components/schemas/CommonCodeSummary",
+        "description": "목록 머리 집계(T-P4-001 · F-1262, BH-std-common-006 ~ 008) — kind=code · src=common 응답에만(다른 검색에는 없음). 모집단 = **호출자가 열람할 수 있는** 공통 행정표준코드 전체(TP4001-02 — 열람할 수 없는 시스템의 시스템 전용 코드는 사전 목록 · 상세와 같은 기준으로 빼고 센다. 숨긴 코드는 codes · partial · full · linkedTerms · orgs 어디에도 들어가지 않는다 — @neodb/rules commonCodeSummary(codes, { hideSystems })). 그 결과를 검색어 · 소관기관 · 원문 조건과 상관없이 집계하므로 같은 열람 범위면 늘 같은 값(소관기관 고르기 건수 · 원문 칩 건수 · ‘행정표준코드 n종 · 원문 일부 m종 · 연결 용어 k건’ · 조건이 있으면 ‘{codes}종 중 {total}종’). 선택 칸"
       }
     }
   },
@@ -925,7 +954,10 @@ export const DICT_SCHEMAS = {
         "description": "지금 쓰는 판"
       },
       "docId": {
-        "type": ["string", "null"],
+        "type": [
+          "string",
+          "null"
+        ],
         "description": "이 판을 반영한 결재 문서(T-P3-601) — 처음 적재한 판 · 볼 수 없는 문서는 null"
       }
     }
@@ -1044,6 +1076,64 @@ export const DICT_SCHEMAS = {
       "docVisible": {
         "type": "boolean",
         "description": "(선택 · T-P3-004 · F-437) 호출자가 그 결재 문서(docId)를 열람할 수 있는가(@neodb/rules canUserSeeDoc). false면 신청번호만 보이고 링크하지 않는다"
+      }
+    }
+  },
+  "CommonCodeSummary": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "codes",
+      "partial",
+      "full",
+      "linkedTerms",
+      "orgs"
+    ],
+    "description": "공통 행정표준코드 목록 머리 집계(@neodb/domain CommonCodeSummary · @neodb/rules commonCodeSummary — 호출자의 열람 범위를 적용한 전체 기준, 검색 조건과 무관)",
+    "properties": {
+      "codes": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "공통 행정표준코드 수"
+      },
+      "partial": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "원문 일부 코드 수(원문 칩 ‘원문 일부’)"
+      },
+      "full": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "원문 전체 코드 수(원문 칩 ‘원문 전체’)"
+      },
+      "linkedTerms": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "연결 용어 수 합"
+      },
+      "orgs": {
+        "type": "array",
+        "description": "소관기관별 건수 — 기관 이름 가나다 순, 표기 없음(org null — 질의 org ‘-’)은 맨 끝",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "org",
+            "count"
+          ],
+          "properties": {
+            "org": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
       }
     }
   }

@@ -180,7 +180,8 @@ export const dictBatchRows = intake.table(
   (t) => [
     primaryKey({ name: 'dict_batch_rows_pkey', columns: [t.batchId, t.n] }),
     foreignKey({ name: 'dict_batch_rows_batch_fk', columns: [t.batchId], foreignColumns: [dictBatches.id] }).onDelete('cascade'),
-    check('dict_batch_rows_st_ck', sql`${t.st} in ${inList(DICT_ROW_STATES_DB)}`),
+    // 'out' = 기준본 범위 밖 행(T-P4-002 · 0035 · BH-excel-import-052 applyScope) — 목록 · 집계 · 신청에 없고 보정본에만 남는다(계약 DictRowState에는 없음)
+    check('dict_batch_rows_st_ck', sql`${t.st} in ${inList([...DICT_ROW_STATES_DB, 'out'])}`),
     check('dict_batch_rows_choice_ck', sql`${t.choice} is null or ${t.choice} in ${inList(DICT_ROW_CHOICES_DB)}`),
     check('dict_batch_rows_n_ck', sql`${t.n} >= 1 and (${t.r} is null or ${t.r} >= 1)`),
     check('dict_batch_rows_pick_ck', sql`${t.pick} is null or ${t.pick} >= 0`),

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { apiError, type Actor, type ApprItemKind, type DictChangeRow } from '@neodb/domain';
+import { apiError, scopeDeniedDetail, type Actor, type ApprItemKind, type DictChangeRow } from '@neodb/domain';
 import { listDictChanges } from '@neodb/db';
 import { canUser, dictChangeFields, dictChangeSince, hasBlocking, type PermId } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -9,6 +9,9 @@ import { AppError, fail } from '../common/errors.js';
 import { docsVisibleTo, loadRulesCtx } from '../approvals/approvals.sql.js';
 import { checkDecomps, loadCheckContext, loadCheckEnv, runChecks, type CheckContext } from './dict-check.ctx.js';
 import { parseChangesQuery, parseCheckRequest } from './dict-check.input.js';
+
+/** 범위 거부 detail.systemCode(D-123 ⑤ · F-1297) — 질의에 넣은 시스템 코드 그대로(있는 · 없는 시스템 같은 모양) */
+const scopeDetail = (system: string): { detail?: { systemCode: string } } => { const detail = scopeDeniedDetail(system); return detail ? { detail } : {}; };
 
 const forbidden = (code: 'FORBIDDEN' | 'FORBIDDEN_STALE_PERMISSION', perm: PermId, roles: string, action: string) => {
   const e = apiError(code, { roles, action });
@@ -68,9 +71,9 @@ export class DictCheckService {
     const me = users.get(actor.id);
     if (!me || !canUser(rctx, me, 'dict.request')) throw forbidden('FORBIDDEN_STALE_PERMISSION', 'dict.request', '모델러 · 업무 담당자 · DA', '사전 신청');
     // 범위 판정이 먼저(범위 밖이면 있는지 보지 않는다) — 범위 안인데 없는 코드도 같은 403
-    if (system && !canUser(rctx, me, 'model.view', { system })) throw fail('FORBIDDEN_SCOPE', { action: '사전 검사 문맥 조회' });
+    if (system && !canUser(rctx, me, 'model.view', { system })) throw fail('FORBIDDEN_SCOPE', { action: '사전 검사 문맥 조회' }, scopeDetail(system));
     const body = await loadCheckContext(this.db, me, rctx, system);
-    if (system && body.sysName[system] === undefined) throw fail('FORBIDDEN_SCOPE', { action: '사전 검사 문맥 조회' });
+    if (system && body.sysName[system] === undefined) throw fail('FORBIDDEN_SCOPE', { action: '사전 검사 문맥 조회' }, scopeDetail(system));
     const etag = contextEtag(body);
     return { etag, body: etagMatches(ifNoneMatch, etag) ? null : body };
   }

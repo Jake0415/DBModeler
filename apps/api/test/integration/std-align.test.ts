@@ -1090,6 +1090,89 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     }
   });
 
+  it('[MD-42][D-129][F-1312] 판정 투영을 읽을 때 후보 상태를 겹친다 — 후보 등록 직후 재판정 없이 W-CAND · 반려 뒤 W-UNREG, 저장 값 · 판정 세대는 그대로(엑셀 검증 무효 없음)', async () => {
+    expect((await writeProjection(eHr)).written).toBeGreaterThan(0);
+    await pg.owner.pool.query("update model.attr_idx set cand = '회원' where area_id = $1 and item_id = 'a3'", [eHr]);
+    const a3 = async (who = 'tmod') => { const r = await list(who, eHr); expect(r.status, r.raw).toBe(200); return (r.body.items as Array<Record<string, unknown>>).find((x) => x.itemId === 'a3')!; };
+    const stored = async () => (await pg.owner.pool.query<{ code: string; st: string }>("select code, st from model.attr_idx where area_id = $1 and item_id = 'a3'", [eHr])).rows[0];
+    const gens0 = await readJudgeGens(pg.owner.db);
+    expect(await a3()).toMatchObject({ st: 'unreg', code: 'W-UNREG', cand: '회원', candSt: null, actions: expect.arrayContaining(['cand_register']) });
+    let candId = '', docId = '';
+    const candRev = async () => Number((await req('GET', `/candidates/${candId}`, { who: 'tda' })).body.rev);
+    const docAct = async (id: string, kind: string, body: unknown) => {
+      const rv = Number((await req('GET', `/approvals/${id}`, { who: 'tda' })).body.rev);
+      const r = await api.app.inject({ method: 'POST', url: `/api/v1/approvals/${id}/${kind}`, headers: { 'if-match': String(rv) }, cookies: { neodb_sid: ck.tda! }, payload: body as object });
+      expect(r.statusCode, r.body).toBe(200);
+    };
+    try {
+      const reg = await api.app.inject({ method: 'POST', url: '/api/v1/candidates', headers: { 'idempotency-key': `k-${randomUUID()}` }, cookies: { neodb_sid: ck.tmod! },
+        payload: { items: [{ kind: 'word', name: '회원', abbr: '', why: '', places: [{ areaId: eHr, ver: 1, entId: 'e1', entName: '고객', attrId: 'a3', attrName: '회원번호' }] }] } });
+      expect(reg.statusCode, reg.body).toBe(200);
+      candId = (reg.json() as { items: Array<{ candidate: { id: string } }> }).items[0]!.candidate.id;
+      // ① 후보 발생 위치가 다른 영역에만 있어도 이름으로 찾은 후보 상태를 싣는다(발생 위치를 다른 영역으로 옮겨 둔다)
+      await pg.owner.pool.query('update dict.candidate_places set area_id = $2 where cand_id = $1', [candId, eRq]);
+      // 등록 직후 — 재판정 없이(머리 fresh 그대로) W-CAND · 후보 상태(대기)
+      const after = await list('tmod', eHr);
+      expect(after.body.head).toMatchObject({ stale: false });
+      expect(await a3()).toMatchObject({ st: 'unreg', code: 'W-CAND', cand: '회원', candSt: 'open', docId: null });
+      // ?st=unreg 거르기는 그대로(W-CAND도 st unreg)
+      expect(ids(await list('tmod', eHr, '?st=unreg'))).toEqual(['a3']);
+      // 저장 값 · 세대는 바뀌지 않는다(D-109 ② — 엑셀 검증 무효 없음)
+      expect(await stored()).toEqual({ code: 'W-UNREG', st: 'unreg' });
+      expect(await readJudgeGens(pg.owner.db)).toEqual(gens0);
+      // ②③ 신청 전환 중 — W-PEND · candSt = 후보 상태(converting — 화면 ‘· 후보’) · docId는 볼 수 있는 사람에게만
+      const sb = await req('POST', '/approvals', { who: 'tda', key: `k-${randomUUID()}`, body: { type: 'dict', basket: `d129-${randomUUID().slice(0, 8)}`, title: '후보 전환', why: '후보 전환',
+        items: [{ key: 'w-회원', kind: 'word', op: 'add', name: '회원', abbr: 'MBR', after: { eng: 'Member', description: '회원 설명' } }], candLinks: [{ candId, itemKey: 'w-회원' }] } });
+      expect(sb.status, sb.raw).toBe(201);
+      docId = sb.body.id as string;
+      expect(await a3('tda')).toMatchObject({ st: 'unreg', code: 'W-PEND', cand: '회원', candSt: 'converting', docId });
+      expect((await a3('tview')).docId).toBeNull();
+      expect(await stored()).toEqual({ code: 'W-UNREG', st: 'unreg' });
+      // 회수하면 후보는 다시 대기 → W-CAND
+      await docAct(docId, 'withdraw', { why: '회수' });
+      expect(await a3('tda')).toMatchObject({ code: 'W-CAND', candSt: 'open', docId: null });
+      // 반려 — 살아 있는 후보가 없으니 다시 W-UNREG
+      const rj = await api.app.inject({ method: 'POST', url: `/api/v1/candidates/${candId}/reject`, headers: { 'if-match': String(await candRev()) }, cookies: { neodb_sid: ck.tda! }, payload: { why: '쓰지 않는 말' } });
+      expect(rj.statusCode, rj.body).toBe(200);
+      expect(await a3()).toMatchObject({ st: 'unreg', code: 'W-UNREG', cand: '회원', candSt: null, actions: expect.arrayContaining(['cand_register']) });
+      expect(await stored()).toEqual({ code: 'W-UNREG', st: 'unreg' });
+    } finally {
+      await pg.owner.pool.query("update model.attr_idx set cand = null where area_id = $1 and item_id = 'a3'", [eHr]);
+      if (candId) {
+        await pg.owner.pool.query('delete from dict.candidate_places where cand_id = $1', [candId]);
+        await pg.owner.pool.query('delete from dict.candidates where id = $1', [candId]);
+      }
+    }
+  });
+
+  it('[TP4002-R11][D-129] 후보에서 온 W-PEND의 docId는 후보에 연결된 문서 — 신청 항목의 원문 표기가 달라도(대소문자 — 정규화로 같음, 전각은 단어명 검사가 막음) 볼 수 있는 사람에게 나오고 못 보는 사람에게는 null', async () => {
+    expect((await writeProjection(eHr)).written).toBeGreaterThan(0);
+    const raw = 'ab회원', other = 'AB회원';
+    await pg.owner.pool.query('update model.attr_idx set cand = $2 where area_id = $1 and item_id = \'a3\'', [eHr, raw]);
+    const a3 = async (who: string) => { const r = await list(who, eHr); expect(r.status, r.raw).toBe(200); return (r.body.items as Array<Record<string, unknown>>).find((x) => x.itemId === 'a3')!; };
+    let candId = '';
+    try {
+      const reg = await api.app.inject({ method: 'POST', url: '/api/v1/candidates', headers: { 'idempotency-key': `k-${randomUUID()}` }, cookies: { neodb_sid: ck.tmod! },
+        payload: { items: [{ kind: 'word', name: raw, abbr: '', why: '', places: [{ areaId: eHr, ver: 1, entId: 'e1', entName: '고객', attrId: 'a3', attrName: '회원번호' }] }] } });
+      expect(reg.statusCode, reg.body).toBe(200);
+      candId = (reg.json() as { items: Array<{ candidate: { id: string } }> }).items[0]!.candidate.id;
+      const sb = await req('POST', '/approvals', { who: 'tda', key: `k-${randomUUID()}`, body: { type: 'dict', basket: `r11-${randomUUID().slice(0, 8)}`, title: '후보 전환', why: '후보 전환',
+        items: [{ key: 'w-r11', kind: 'word', op: 'add', name: other, abbr: 'ABMBR', after: { eng: 'AbMember', description: '표기 다른 신청' } }], candLinks: [{ candId, itemKey: 'w-r11' }] } });
+      expect(sb.status, sb.raw).toBe(201);
+      const docId = sb.body.id as string;
+      // 후보는 그 문서에 연결되어 전환 중
+      expect((await pg.owner.pool.query<{ doc_id: string }>('select doc_id from dict.candidates where id = $1', [candId])).rows[0]!.doc_id).toBe(docId);
+      expect(await a3('tda')).toMatchObject({ code: 'W-PEND', cand: raw, candSt: 'converting', docId });
+      expect((await a3('tview')).docId).toBeNull();
+    } finally {
+      await pg.owner.pool.query("update model.attr_idx set cand = null where area_id = $1 and item_id = 'a3'", [eHr]);
+      if (candId) {
+        await pg.owner.pool.query('delete from dict.candidate_places where cand_id = $1', [candId]);
+        await pg.owner.pool.query('delete from dict.candidates where id = $1', [candId]);
+      }
+    }
+  });
+
   it('[F-637][F-481] 머리의 모델 검증 수 — [물리에 반영] 직후에는 반영 대기가 없고(관계의 개수 · 필수 표시 포함), 바꾸면 그만큼만 는다', async () => {
     const r = await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '반영직후' } });
     const a = r.body.id as string;

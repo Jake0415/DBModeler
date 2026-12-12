@@ -351,6 +351,34 @@ export function headOf(h: HeadRow | null, gens: JudgeGens, rulesVer: number) {
   };
 }
 
+/** 후보 상태를 겹쳐 볼 투영 행 — 미등록 · 후보 단어 행(W-UNREG · W-CAND)이고 단어(cand)가 있을 때만(D-129) */
+export const candOverlayName = (r: Pick<ProjRow, 'kind' | 'code' | 'cand'>): string | null => (r.kind === 'attr' && (r.code === 'W-UNREG' || r.code === 'W-CAND') && r.cand ? r.cand : null);
+
+/**
+ * D-129 · MD-42 — 판정 투영을 읽을 때 그 단어의 지금 후보 상태를 겹친다(저장 값 · 판정 세대는 그대로 — D-109 ②, 엑셀 검증 무효 없음).
+ * 신청 전환 중(converting) → W-PEND · 대기(open) → W-CAND(worker 판정 stdJudge와 같은 순서 — 승인 대기 먼저) ·
+ * 등록 완료(done)만 있으면 저장 값 그대로(사전이 바뀌어 곧 다시 판정한다) · 후보 없음 · 반려 · 기존 표준어 안내 → W-UNREG.
+ * st(unreg) · reason(셋 다 term_missing)은 바뀌지 않는다
+ */
+export function overlayCand<R extends ProjRow>(r: R, states: ReadonlyMap<string, ReadonlySet<string>>): R {
+  const name = candOverlayName(r);
+  if (!name) return r;
+  const s = states.get(name);
+  const code: StdJudgeCode = s?.has('converting') ? 'W-PEND' : s?.has('open') ? 'W-CAND' : s?.has('done') ? r.code : 'W-UNREG';
+  return code === r.code ? r : { ...r, code };
+}
+
+/**
+ * 응답 후보 상태 칸(candSt) — W-CAND = 그 이름 후보의 상태(대기가 있으면 대기) · W-PEND = 후보가 신청 전환 중일 때만 그 상태(후보에서 온 승인 대기 — 화면 ‘· 후보’),
+ * 그 밖의 판정 · 후보 없음은 null(D-129 · T-P4-004b TP4004b-02 · 04)
+ */
+export function candStOf(code: StdJudgeCode, states: ReadonlySet<string> | undefined): string | null {
+  if (!states?.size) return null;
+  if (code === 'W-CAND') return states.has('open') ? 'open' : [...states][0]!;
+  if (code === 'W-PEND') return states.has('converting') ? 'converting' : null;
+  return null;
+}
+
 export interface ProjRow {
   kind: StdAlignItemKind; itemId: string; entityId: string; entityName: string; name: string; phys: string;
   t: string | null; len: number | null; scale: number | null; domainId: string | null; termId: string | null;

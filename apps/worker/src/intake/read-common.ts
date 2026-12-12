@@ -89,21 +89,25 @@ export async function readCommonFile(file: string, o: { limits: ReadLimits; sign
   const all = o.onRows ? await countXlsxRows(file, { ...base, sheets: (names) => COMMON_SHEETS.map((x) => sheetAt(names, x)) }) : 0;
   await o.onRows?.(0, all);
   let total = 0;
+  // 진행 분자(F-1243 · TP3053-02) — 분모(all)와 같은 기준: 세 시트에서 지나간 행(머리글 · 빈 행 포함). total은 이름 있는 데이터 행(상한 · 결과 rows)
+  let visited = 0;
   for (const sheet of COMMON_SHEETS) {
     const spec = commonHeaderSpec(sheet);
     let map: HeaderMap | null = null, best: HeaderMap | null = null, tried = 0;
     await streamXlsxRows(file, { ...base, sheet: (names) => sheetAt(names, sheet) }, (r) => {
+      visited += 1;
+      const tick = visited % PROGRESS_ROWS === 0 ? o.onRows?.(Math.min(visited, all), all) : undefined;
       if (!map) {
-        if (tried >= HEAD_ROWS) return undefined;
+        if (tried >= HEAD_ROWS) return tick;
         tried += 1;
         const m = mapHeaders(r.cells, spec);
         if (!m.missing.length) map = m;
         else if (!best || m.missing.length < best.missing.length) best = m;
-        return undefined;
+        return tick;
       }
       const row = pickRow(r.cells, map);
       const name = (row.name ?? '').trim();
-      if (!name) return undefined;
+      if (!name) return tick;
       total += 1;
       if (total > maxRows) throw new CommonFileError('FILE_TOO_MANY_ROWS', fill(IMPORT_ISSUE_CODES.FILE_TOO_MANY_ROWS.msg, { rows: `${maxRows.toLocaleString('en-US')}+`, size: '—' }));
       const abbr = text(row.abbr), retired = retiredRound(row.enactRound ?? '');
@@ -114,7 +118,7 @@ export async function readCommonFile(file: string, o: { limits: ReadLimits; sign
         seen.add(key);
         items.push({ kind: sheet, name, abbr, retired, values: valuesOf(sheet, row) });
       }
-      return total % PROGRESS_ROWS === 0 ? o.onRows?.(total, all) : undefined;
+      return tick;
     });
     if (!map) throw missing(best ? spec.labels[(best as HeaderMap).missing[0]!] ?? SHEET_NAME[sheet] : `${SHEET_NAME[sheet]} 시트`);
   }

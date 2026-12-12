@@ -296,6 +296,13 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     const listed = async () => ((await req('GET', '/common-batches?limit=100', 'tmod')).body.items as J[]).find((x) => x.id === c.id)!;
     expect(await listed()).toMatchObject({ open: true, doc: null });
     expect(JSON.stringify(await listed())).not.toContain(docId);
+    // [F-1241 · TP3052-05] open은 신청한 묶음에만 — 묶음 행이 ready로 보이는 순간에는 결재 중 문서가 있어도 open이 함께 오지 않는다
+    const st0 = (await q<{ submitted_at: Date; round: number; token: string }>('select submitted_at, round, token from intake.common_batches where id = $1', [c.id]))[0]!;
+    await pg.owner.pool.query("update intake.common_batches set status = 'ready', submitted_at = null where id = $1", [c.id]);
+    const one = async () => (await req('GET', `/common-batches/${c.id}`, 'tda')).body;
+    expect(await one()).toMatchObject({ status: 'ready', open: false });
+    await pg.owner.pool.query("update intake.common_batches set status = 'submitted', submitted_at = $2, round = $3, token = $4 where id = $1", [c.id, st0.submitted_at, st0.round, st0.token]);
+    expect(await one()).toMatchObject({ status: 'submitted', open: true });
     expect((await req('GET', `/common-batches/${d.id}`, 'tda2')).body.open).toBe(false);
     const second = await req('POST', `/common-batches/${d.id}/submit`, 'tda2', { rev: dRev, idem: randomUUID(), body: { round: 10, why: '또' } });
     expect(second.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'open', docId } });
@@ -374,6 +381,33 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     expect(term.r.raw).toContain('구성 단어');
     // 단어를 폐기하지 않으면 신청할 수 있다
     const ok = await submit([`add:term:${w.name}명:${w.abbr}_NM`], term.rev);
+    expect(ok.r.status, ok.r.raw).toBe(201);
+    await act(ok.r.body.docId as string, 'withdraw', 'tda', { why: '시험 끝' });
+  }, 120_000);
+
+  it('[F-1225] 신청 검사 — 바뀌지 않은 공통 용어가 쓰는 단어를 같은 묶음에서 폐기하면 신청하지 못한다(그 용어도 폐기하면 된다)', async () => {
+    const [x] = await q<{ tid: string; tname: string; wid: string; wname: string }>(`select t.id as tid, t.name as tname, w.id as wid, w.name as wname
+      from dict.terms t join dict.words w on w.id = any(t.word_ids)
+      where t.src = 'common' and t.status = 'active' and w.src = 'common' and w.status = 'active' and t.id <> $1 and w.id <> $2
+        and (select count(*) from dict.words y where y.name = w.name) = 1 and (select count(*) from dict.terms y where y.name = t.name) = 1
+        and (select count(*) from dict.terms y where y.status = 'active' and y.src = 'common' and w.id = any(y.word_ids)) = 1
+      order by t.id limit 1`, [RETIRE.id, CHANGE.id]);
+    expect(x, '시드에 공통 용어 · 구성 단어가 있어야 한다').toBeDefined();
+    const b = await ready('tda', '2026.05', '구성', (r) => {
+      const row = r.word.find((y) => y[1] === x!.wname)!;
+      row[0] = `${String(row[0])}(폐기)`;
+      const t = r.term.find((y) => y[1] === x!.tname)!;
+      t[0] = `${String(t[0])}(폐기)`;
+    });
+    const submit = async (keys: string[], at: number) => {
+      const rev = await pickOnly('tda', { id: b.id, rev: at }, keys);
+      return { rev, r: await req('POST', `/common-batches/${b.id}/submit`, 'tda', { rev, idem: randomUUID(), body: { round: 9, why: '반영' } }) };
+    };
+    const bad = await submit([`retire:${x!.wid}`], b.rev);
+    expect([bad.r.status, bad.r.body.code], bad.r.raw).toEqual([400, 'VALIDATION_FORMAT']);
+    expect(bad.r.raw).toContain(`용어 '${x!.tname}'이(가) 이 단어로 구성돼 폐기할 수 없음`);
+    // 그 용어도 같은 묶음에서 폐기하면 통과
+    const ok = await submit([`retire:${x!.wid}`, `retire:${x!.tid}`], bad.rev);
     expect(ok.r.status, ok.r.raw).toBe(201);
     await act(ok.r.body.docId as string, 'withdraw', 'tda', { why: '시험 끝' });
   }, 120_000);

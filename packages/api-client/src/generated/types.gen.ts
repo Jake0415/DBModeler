@@ -281,7 +281,7 @@ export type ApprovalDetail = {
     reqName?: string;
     rev: number;
     /**
-     * 신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서는 신청 시점 판을 저장하는 자리가 아직 없어 이 칸을 싣지 않는다(화면 ‘신청 시점 기록 없음’ — 검수 기준 저장 표는 P4, 그때 채운다). 선택 칸(T-P2-G6F15)
+     * 신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서 = 신청 때 저장한 검수 기준 판(appr.documents.check_ver — 0022, 신청 · 엑셀 일괄 · 공통표준 신청이 그때의 검사 정책 판을 남긴다). 사전 문서도 늘 싣는다: 판을 남기지 않은 문서(0022 이전에 신청한 사전 문서)는 null — 화면 ‘신청 시점 기록 없음’. 두 종류 모두 recheck.rulesVer(오늘 판)와 다르면 ‘신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다’ + ‘무엇이 바뀌었나’(rules.html?from=vA). 선택 칸(T-P2-G6F15 · 사전 문서 T-P4-001 · F-842 · F-938)
      */
     rulesVerAtSubmit?: number | null;
     /**
@@ -1468,6 +1468,35 @@ export type CommonBatchUpload = {
 export type CommonChange = 'add' | 'change' | 'retire';
 
 /**
+ * 공통 행정표준코드 목록 머리 집계(@neodb/domain CommonCodeSummary · @neodb/rules commonCodeSummary — 호출자의 열람 범위를 적용한 전체 기준, 검색 조건과 무관)
+ */
+export type CommonCodeSummary = {
+    /**
+     * 공통 행정표준코드 수
+     */
+    codes: number;
+    /**
+     * 원문 전체 코드 수(원문 칩 ‘원문 전체’)
+     */
+    full: number;
+    /**
+     * 연결 용어 수 합
+     */
+    linkedTerms: number;
+    /**
+     * 소관기관별 건수 — 기관 이름 가나다 순, 표기 없음(org null — 질의 org ‘-’)은 맨 끝
+     */
+    orgs: Array<{
+        count: number;
+        org: string | null;
+    }>;
+    /**
+     * 원문 일부 코드 수(원문 칩 ‘원문 일부’)
+     */
+    partial: number;
+};
+
+/**
  * domain CommonCounts
  */
 export type CommonCounts = {
@@ -2109,7 +2138,40 @@ export type DictAfterWord = {
     [key: string]: unknown;
 };
 
+/**
+ * 기준본 한 건(편집용 내려받기 기록 intake.dict_baselines — @neodb/domain DictBaseline). 2단계 기준본 배너 ‘기준본 {id} — {at} {byName}이 내려받은 편집용 파일 기준입니다({scopeLabel} · {itemsN}건)’(BH-excel-import-003)
+ */
+export type DictBaseline = {
+    /**
+     * 내려받은 시각
+     */
+    at: string;
+    /**
+     * 내려받은 사람 id
+     */
+    by: string;
+    byName: string;
+    id: string;
+    /**
+     * 내려받은 항목 수
+     */
+    itemsN: number;
+    kind: DictBatchKind;
+    /**
+     * 다운로드에 **실제 적용된** 조건으로 좁혀 내려받음(@neodb/domain dictBaselineNarrowed · TP4001-03) — 적용된 검색어(scope org · filter 모두 — 편집용 내려받기는 scope와 상관없이 q를 건다)나 항목 ID 거르기(반영본)가 있을 때만 true. 일반 편집용 내려받기가 적용하지 않는 filters 키는 좁힌 범위가 아니다. 기준본 기록은 domain dictBaselineScopeRecord(applied — 실제 적용 조건)로 남기고, applied가 없는 예전 기록은 당시 다운로드 동작으로 해석한다(dictBaselineApplied — q는 적용 · filters는 ids만). true면 이 기준본으로 올린 묶음의 범위 밖 행을 비교 · 신청에서 뺀다(DictBatch.outOfScope)
+     */
+    narrowed: boolean;
+    /**
+     * 범위 이름(@neodb/domain dictBaselineScopeLabel — ‘용어 · 검색 결과(요구사항)’ · ‘용어 · 필터(조건 n개)’ · ‘용어 · 기관 사전 전체’)
+     */
+    scopeLabel: string;
+};
+
 export type DictBatch = {
+    /**
+     * 이 묶음이 고정한 기준본(baselineId의 기록 — 배너 ‘기준본 {id} — 이 묶음이 고정한 편집용 파일 기준입니다({scopeLabel})’). 초기 적재 · 기준본 없음은 null. 선택 칸(T-P4-001 · F-1271)
+     */
+    baseline?: DictBaseline | null;
     baselineId: string | null;
     basketN: number | null;
     by: string;
@@ -2148,6 +2210,10 @@ export type DictBatch = {
     lastStep: number;
     mode: DictBatchMode;
     no: string;
+    /**
+     * 기준본 범위 밖 행 수(applyScope — BH-excel-import-052 · 목업 excel-import 498줄): 좁힌 기준본(baseline.narrowed)에서 항목 ID가 기준본 항목(dict_baseline_items)에 없는 파일 행(@neodb/domain isOutsideBaseline — 항목 ID 없는 새 행은 늘 범위 안). 이 행들은 비교 · 신청에서 뺀다 — 행 목록(dictBatchesListRows) · 집계(counts) · 신청(plan · submit)에 없고, 보정본 파일(files/fixed)에만 상태 ‘기준본 범위 밖 — 비교·신청 안 함’으로 남는다. ‘파일에서 빠짐’(missing) 판정은 기준본 항목 안에서만. 화면 안내 ‘기준본 {id} 범위({scopeLabel}) 밖 n행은 비교·신청에서 뺐습니다’(@neodb/domain dictBaselineOutNote) — 0이면 안내 없음. 선택 칸(T-P4-001 · F-1271)
+     */
+    outOfScope?: number;
     /**
      * 보류 행 다시 검증으로 만든 묶음이면 원래 묶음
      */
@@ -3549,6 +3615,10 @@ export type DictRuleLevel = 'block' | 'warn' | 'off';
 
 export type DictSearchItem = {
     abbr: string;
+    /**
+     * 코드값 수(목업 std-common.html 230줄 vals.length — 사용 중지 코드값 포함 전체) — 공통 행정표준코드 행(kind=code · src=common)에만. 선택 칸(T-P4-001 · F-1262, BH-std-common-004)
+     */
+    codeValueCount?: number;
     description: string;
     /**
      * 도메인 행의 형식 — ‘{그룹} · 타입(길이)’(목록 ‘도메인 / 형식’ 열, BH-dictionary-043). 도메인 행에만 있다. 선택 칸(T-P3-048)
@@ -3579,7 +3649,19 @@ export type DictSearchItem = {
      * 생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)
      */
     life?: DictLife;
+    /**
+     * 연결 용어 수 — 이 코드를 쓰는 용어(사용 중지 제외) 수(목업 c.terms.length) · 공통 행정표준코드 행에만. 선택 칸(T-P4-001)
+     */
+    linkedTermCount?: number;
     name: string;
+    /**
+     * 소관기관(dict.codes.org_name) — 표기 없으면 null(화면 ‘—’) · 공통 행정표준코드 행에만. 선택 칸(T-P4-001)
+     */
+    orgName?: string | null;
+    /**
+     * 원문이 코드값 일부만 실음(‘원문 일부’ 배지 — dict.codes.partial) — 공통 행정표준코드 행에만. 선택 칸(T-P4-001)
+     */
+    partial?: boolean;
     /**
      * 진행 중 신청(결재 중 문서 · 예약)이 이 항목에 걸려 있는지(‘신청 중’ 보조 글씨 · 체크 칸 흐림 — 목업 276 · 318줄, BH-dictionary-058 · 061). 문서를 볼 수 없어도 여부는 싣는다(같은 항목을 또 신청할 수 없다는 사실은 알려야 하므로 — BE 결정 TP2201b-01과 같음). 선택 칸(T-P2-G6F15)
      */
@@ -3599,6 +3681,10 @@ export type DictSearchItem = {
     src: DictSrc;
     status: DictStatus;
     /**
+     * 보완 담음 — 호출자가 고르는 중인(제출 · 버림 전) 공통표준 묶음에 이 코드의 코드값 보완(commonBatchesSetSupplement)이 있음(목업 supp[c.id] ‘보완 담음’ 배지). 다른 사람의 묶음은 보지 않는다 · 공통 행정표준코드 행에만. ‘신청 중’ 표시는 기존 pending 칸. 선택 칸(T-P4-001)
+     */
+    supplemented?: boolean;
+    /**
      * 적용 범위가 system일 때 대상 시스템 코드, common이면 null(다섯 종류 모두 — target_system). 선택 칸(T-P2-G6F15 · T-P3-007)
      */
     targetSystem?: string | null;
@@ -3617,6 +3703,10 @@ export type DictSearchItem = {
 };
 
 export type DictSearchPage = {
+    /**
+     * 목록 머리 집계(T-P4-001 · F-1262, BH-std-common-006 ~ 008) — kind=code · src=common 응답에만(다른 검색에는 없음). 모집단 = **호출자가 열람할 수 있는** 공통 행정표준코드 전체(TP4001-02 — 열람할 수 없는 시스템의 시스템 전용 코드는 사전 목록 · 상세와 같은 기준으로 빼고 센다. 숨긴 코드는 codes · partial · full · linkedTerms · orgs 어디에도 들어가지 않는다 — @neodb/rules commonCodeSummary(codes, { hideSystems })). 그 결과를 검색어 · 소관기관 · 원문 조건과 상관없이 집계하므로 같은 열람 범위면 늘 같은 값(소관기관 고르기 건수 · 원문 칩 건수 · ‘행정표준코드 n종 · 원문 일부 m종 · 연결 용어 k건’ · 조건이 있으면 ‘{codes}종 중 {total}종’). 선택 칸
+     */
+    commonCodeSummary?: CommonCodeSummary;
     items: Array<DictSearchItem>;
     /**
      * 적용한 검색 모드(planSearch) — 화면 안내용
@@ -4150,10 +4240,17 @@ export type Export = {
     lineCount: number | null;
     namingTemplate: NamingTemplateRef;
     /**
-     * scope · tables · comments · fk 등 만든 옵션
+     * scope · tables · comments · fk 등 만든 옵션. 만들기(exportsCreate)로 만든 행은 template · cover를 늘 싣는다(요청에 없으면 기본값 org · true — 만들기 결과 토스트 ‘{양식 이름}{ · 표지 포함}’, BH-outputs-019 · T-P4-001). DDL 내려받기 행에는 없다
      */
     options: {
-        [key: string]: unknown;
+        /**
+         * 표지 포함
+         */
+        cover?: boolean;
+        /**
+         * 양식 — org 기관 양식 · basic 기본 양식(@neodb/domain EXPORT_TEMPLATE_NAME)
+         */
+        template?: 'org' | 'basic';
     };
     /**
      * 개인정보 컬럼 수(사유 필수 판단)
@@ -4178,6 +4275,10 @@ export type ExportCreate = {
      * work · ended는 409 CONFLICT_STATE(내려받기와 같은 규칙)
      */
     basis?: 'confirmed' | 'review' | 'work' | 'ended';
+    /**
+     * 표지에 버전 · 확정일 · 승인자 넣기(목업 73줄 o-cover — 기본 켬, @neodb/domain EXPORT_COVER_DEFAULT). 만든 행의 options.cover에 남는다. 표지가 없는 형식(png · svg)은 값을 남기되 그리지 않는다
+     */
+    cover?: boolean;
     /**
      * 선택한 테이블의 엔터티 id(model-doc 안정 id — model-doc은 id 길이를 묶지 않으므로 여기서도 길이 상한 없음, 빈 문자열만 거절. 요청 크기는 API 본문 상한이 묶는다) — scope = pick일 때만, 1 ~ 2,000개(@neodb/domain EXPORT_PICK_MAX). 빠지면 400 VALIDATION_REQUIRED_SELECT(field entityIds) · 상한 넘음 · 중복 · 빈 문자열 id는 400 VALIDATION_FORMAT(detail.reason tooMany · duplicate · blank) · 고른 사본에 없거나 참조(ref) 엔터티면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'unknownEntities', ids: [없는 id] }
      */
@@ -4207,6 +4308,10 @@ export type ExportCreate = {
      */
     scope?: 'area' | 'pick';
     snap?: string;
+    /**
+     * 양식(T-P4-001 · F-1266, BH-outputs-019 — 목업 outputs.html 72줄 o-tpl) — org = 기관 양식(설정의 기관 산출물 양식) · basic = 기본 양식. 없으면 org(@neodb/domain EXPORT_TEMPLATE_DEFAULT). 만든 행의 options.template에 남는다
+     */
+    template?: 'org' | 'basic';
     ver?: number;
 };
 
@@ -5961,6 +6066,16 @@ export type RulePolicyVersion = {
 export type RulePolicyVersionPage = {
     items: Array<RulePolicyVersion>;
     nextCursor: string | null;
+};
+
+/**
+ * 범위 거부(403 FORBIDDEN_SCOPE)의 detail(F-1260 · D-123 ⑤ · @neodb/domain scopeDeniedDetail) — 요청 경로 · 질의에 사용자가 넣은 시스템 코드를 그대로 되돌릴 때만 싣는다(꼴이 SYSTEM_CODE_RE에 맞을 때). 입력 하나로만 정해지므로 조회 범위 밖 시스템과 없는 시스템에 존재 여부와 상관없이 같은 모양이다 — 이름 · 존재 여부 · 담당자 같은 새 정보는 싣지 않는다. 업무 영역(areaId)으로 거부할 때는 시스템 코드를 싣지 않는다(영역 → 시스템 연결이 새 정보). 화면(403 · 조회 범위 밖)은 이 값으로 범위 문구 · [담당 시스템 추가 요청](mypage.html?req=sys&sys=)을 채운다(BH-error-021 · 022). 되돌리기: 이 칸을 빼면 이전 응답(코드 없음).
+ */
+export type ScopeDeniedDetail = {
+    /**
+     * 요청에 넣은 시스템 코드 그대로
+     */
+    systemCode: string;
 };
 
 /**
@@ -11498,6 +11613,52 @@ export type CommonEditionsListItemsResponses = {
 
 export type CommonEditionsListItemsResponse = CommonEditionsListItemsResponses[keyof CommonEditionsListItemsResponses];
 
+export type DictBaselinesGetLatestData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * 가져올 종류(1단계 종류 카드) — 없거나 모르는 값은 400 VALIDATION_FORMAT field kind
+         */
+        kind: DictBatchKind;
+    };
+    url: '/api/v1/dict-baselines/latest';
+};
+
+export type DictBaselinesGetLatestErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictBaselinesGetLatestError = DictBaselinesGetLatestErrors[keyof DictBaselinesGetLatestErrors];
+
+export type DictBaselinesGetLatestResponses = {
+    /**
+     * 가장 최근 기준본
+     */
+    200: DictBaseline;
+    /**
+     * 내가 내려받은 이 종류의 기준본이 없음
+     */
+    204: void;
+};
+
+export type DictBaselinesGetLatestResponse = DictBaselinesGetLatestResponses[keyof DictBaselinesGetLatestResponses];
+
 export type DictBatchesListData = {
     body?: never;
     path?: never;
@@ -12667,6 +12828,14 @@ export type DictionarySearchItemsData = {
          */
         page?: number;
         /**
+         * 원문 칩(T-P4-001 · F-1262, BH-std-common-007 — 목업 f-part) — p = 원문이 코드값 일부만 싣는 코드(dict.codes.partial) · f = 전부 싣는 코드. 빈 값은 생략과 같다(전체). 그 밖의 값은 400 VALIDATION_FORMAT field part. kind=code · src=common 검색에만 — 다른 조합에 값을 주면 400 VALIDATION_FORMAT field part(@neodb/rules parseCommonCodeFilters)
+         */
+        part?: 'p' | 'f';
+        /**
+         * 소관기관(T-P4-001 · F-1262, BH-std-common-006 — 목업 std-common.html f-org) — 그 기관 코드만(dict.codes.org_name과 같음, 앞뒤 공백을 지우고 NFC). ‘-’ = 소관기관 표기 없는 코드만(목업 ‘(소관기관 표기 없음)’). 빈 값은 생략과 같다(전체). 100자를 넘으면 400 VALIDATION_FORMAT field org. kind=code · src=common 검색에만 — 다른 조합에 값을 주면 400 VALIDATION_FORMAT field org(@neodb/rules parseCommonCodeFilters)
+         */
+        org?: string;
+        /**
          * 정렬 — rank(기본) = 검색 순위(검색어가 없으면 이름 · 종류 · id 순) · recent = 최근 변경 순(updatedAt 내림차순 · id — 목업 빈 검색 ‘최근 변경’ 8건, BH-dictionary-031 · 032: 화면은 sort=recent&src=org&limit=8). recent는 cursor를 쓰지 않는다(page로 — cursor와 함께면 VALIDATION_FORMAT field cursor). 모르는 값 = VALIDATION_FORMAT field sort
          */
         sort?: 'rank' | 'recent';
@@ -12703,9 +12872,9 @@ export type DictionarySearchItemsData = {
          */
         st?: 'pending' | 'mine' | 'needFix' | 'retired' | 'unused';
         /**
-         * 일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters)
+         * 일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters) list(T-P4-001 · F-1262 — 공통 행정표준코드 목록 std-common.html) = 목록 표준 L-2 ‘name’ 갈래(목업 app.js listMatch · @neodb/rules listMatchName) — 칸 = 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어, 단어마다 한 칸 안에서(초성만이면 칸의 초성 · 한 단어 2글자 이하면 코드명 · 영문 앞부분 · 그 밖은 포함 — 칸의 띄어쓰기 무시), 여러 단어 AND(붙여 쓴 검색어로도 맞음), 금칙어 순위 없음. 서버 계획은 목록 전체(planSearch mode all · 검색어는 계획의 list.q에 남음)를 읽고, **칸별 일치를 총건수 계산 · 쪽 나누기 전에** 건다(TP4001-01 — 거르지 않은 전체 목록 · 건수를 돌려주면 안 된다. BE T-P4-002의 구현 조건: total · items · page는 모두 거른 뒤의 값) — 총건수 상한 없음(total 정확 · totalCapped false · mode all · nextCursor null, 쪽은 page). 서버가 이 거르기를 구현하기 전에는 받지 않는다 — @neodb/rules parseSearchFilters는 두 번째 인자 { list: true }로 켜야 list를 통과시키고, 켜지 않으면 400 VALIDATION_FORMAT field match. kind=code · src=common이 아니면 400 VALIDATION_FORMAT field match(@neodb/rules parseSearchFilters).
          */
-        match?: 'auto' | 'contains' | 'name';
+        match?: 'auto' | 'contains' | 'name' | 'list';
         /**
          * 출처 필터 — 공통 · 기관(모르는 값 = VALIDATION_FORMAT field src)
          */

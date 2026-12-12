@@ -1,10 +1,10 @@
-import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { latestApprovalPolicy, schema, type DbTx } from '@neodb/db';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { latestApprovalPolicy, loadJudgeActors, loadJudgeOrgRows, schema, type DbTx } from '@neodb/db';
 import {
   APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemKind, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
-import { apprLiveHist, canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
+import { apprLiveHist, canUserSeeDoc, rulesCtxFrom, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
 import { todayStr } from '../auth/session.service.js';
 import type { Db } from '../common/db.provider.js';
 
@@ -92,7 +92,11 @@ export interface PolicyRow extends ApprovalPolicy { updatedAt: Date | null; upda
 
 /** 지금 결재 정책(최신 판, 없으면 ver 0 기본 — @neodb/domain DEFAULT_APPROVAL_POLICY · 조각 approvalsGetPolicy) */
 export async function loadPolicy(db: Q): Promise<PolicyRow> {
-  const p = await latestApprovalPolicy(db);
+  return policyRowOf(db, await latestApprovalPolicy(db));
+}
+
+/** 이미 읽은 정책 판에 작성 시각 · 작성자만 붙인다(판은 다시 고르지 않는다 — TP4002-02) */
+async function policyRowOf(db: Q, p: ApprovalPolicy | undefined): Promise<PolicyRow> {
   if (!p) return { ver: 0, finalDict: true, selfAppr: true, updatedAt: null, updatedBy: null };
   const [m] = await db.select({ at: schema.orgPolicies.createdAt, by: schema.orgPolicies.createdBy }).from(schema.orgPolicies).where(eq(schema.orgPolicies.ver, p.ver));
   return { ...p, updatedAt: m?.at ?? null, updatedBy: m?.by ?? null };
@@ -100,15 +104,12 @@ export async function loadPolicy(db: Q): Promise<PolicyRow> {
 
 /** RulesCtx — 오늘 · 결재 정책(+ 시스템별 모델 최종 승인) · 사용자 전체 · 영역 → 시스템 */
 export async function loadRulesCtx(db: Q): Promise<{ ctx: RulesCtx; policy: PolicyRow; users: Map<string, Actor & { sessRev: number }> }> {
-  const [policy, users, systems, areas] = await Promise.all([
-    loadPolicy(db),
-    loadUsers(db),
-    db.select({ code: schema.systems.code, finalModel: schema.systems.finalModel }).from(schema.systems).where(isNull(schema.systems.deletedAt)),
-    db.select({ id: schema.areas.id, systemCode: schema.areas.systemCode }).from(schema.areas),
-  ]);
-  const areaSys = new Map(areas.map((a) => [a.id, a.systemCode]));
-  const ctx: RulesCtx = { today: todayStr(), org: orgPolicyOf(policy, systems), users, systemOfArea: (a) => areaSys.get(a) ?? null };
-  return { ctx, policy, users: new Map(users.map((u) => [u.id, u])) };
+  // 판정 문맥 조립은 공용(F-999 · T-P4-001 — @neodb/db loadJudge* 읽기 + @neodb/rules rulesCtxFrom 조립, worker와 같은 함수)
+  // 결재선 계산(ctx.org)과 문서 · 감사의 policyVer는 같은 조회에서 얻은 정책 판 하나(설계 §13.4 결재선 스냅샷 · TP4002-02) — 정책을 따로 다시 읽지 않는다
+  const [org, actors] = await Promise.all([loadJudgeOrgRows(db), loadJudgeActors(db)]);
+  const policy = await policyRowOf(db, org.policy);
+  const { ctx, users } = rulesCtxFrom(todayStr(), org, actors);
+  return { ctx, policy, users };
 }
 
 /* ---------- 문서 ---------- */

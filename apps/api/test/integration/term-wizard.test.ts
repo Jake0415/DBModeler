@@ -232,6 +232,15 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
   it('[R-28] 다른 시스템 전용 용어는 자동분석에서 없는 용어와 같다 · 판정도 분석과 같다', async () => {
     const pick = (termId: string) => [{ itemId: 'a2', kind: 'attr', action: 'apply_term', termId }];
     for (const id of ['T-NONE', 'T-X']) expect((await both(pick(id), 'wizard'))[0], id).toMatchObject({ skip: 'no_term', fields: {} });
+    // [F-1209][R-28] 표준 맞추기(source 없음 — align)도 같다: termId에 다른 시스템 전용 용어를 직접 적어도 없는 용어(T-NONE)와 같은 응답
+    {
+      // a1(고객번호 — 표준 맞추기에서 용어 적용 대상)에 남의 시스템 전용 용어 T-X를 골라도 없는 용어와 같다
+      const none = await std('tmod', 'preview', { picks: [{ itemId: 'a1', kind: 'attr', action: 'apply_term', termId: 'T-NONE' }] });
+      const x = await std('tmod', 'preview', { picks: [{ itemId: 'a1', kind: 'attr', action: 'apply_term', termId: 'T-X' }] });
+      expect(x.status, x.raw).toBe(200);
+      expect((x.body.changes as Change[])[0]).toMatchObject({ skip: 'no_term', fields: {} });
+      expect((x.body.changes as Change[])[0]).toEqual((none.body.changes as Change[])[0]);
+    }
     const p = await std('tmod', 'preview', { picks: [{ itemId: 'c1', kind: 'attr', action: 'mark_na', why: '제외' }] }, 'wizard');
     expect((p.body.changes as Change[])[0]!.skip).toBeUndefined();
   });

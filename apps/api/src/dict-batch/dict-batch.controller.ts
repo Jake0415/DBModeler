@@ -228,3 +228,23 @@ export class DictExportsController {
     return sendFile(reply, await this.files.createExport(me, body, origin(req)));
   }
 }
+
+/** 올리기 전 기준본(T-P4-002 · F-1272 — 조각 dictBaselinesGetLatest). 권한 dict.view(가드 + 서비스 재검사) */
+@Controller()
+export class DictBaselinesController {
+  constructor(private readonly files: DictBatchFilesService) {}
+
+  // 올리기 전 기준본(T-P4-002 · F-1272) — 내가 내려받은 이 종류의 가장 최근 기록, 없으면 204
+  @Can('dict.view')
+  @Errors('VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @op(OPS.dictBaselinesGetLatest)
+  @ApiQuery(OPS.dictBaselinesGetLatest.params.kind)
+  @ok(OPS.dictBaselinesGetLatest)
+  @ApiResponse({ status: OPS.dictBaselinesGetLatest.noContent.status, description: OPS.dictBaselinesGetLatest.noContent.description })
+  @Get('dict-baselines/latest')
+  async getLatest(@CurrentActor() me: Actor, @Query('kind') kind: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    const bl = await this.files.latestBaseline(me, kind);
+    if (!bl) { void reply.status(204); return undefined; }
+    return bl;
+  }
+}

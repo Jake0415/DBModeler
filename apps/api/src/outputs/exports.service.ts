@@ -7,8 +7,8 @@ import { consumeErdRenderNonce, readTypeRuleVer, schema, type DbTx } from '@neod
 import {
   DDL_BASIS_KINDS, DDL_RENDERER_VER, ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERD_RENDER_DEFAULTS, ERD_RENDER_TOKEN_REJECTS, ERD_RENDERER_VER, EXPORT_FORMATS, EXPORT_KINDS,
   EXPORT_QUEUE_CHANNEL, EXPORT_SCOPES, PII_EXPORT_ROLES, ROLE_NAME, canExportKind, checkExportCreate, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec,
-  exportNeedsReason, snapHashLabel,
-  type Actor, type ErdRenderInput, type ErdRenderModel, type ErdRenderOptions, type ErdRenderTokenReject, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope,
+  exportNeedsReason, snapHashLabel, EXPORT_COVER_DEFAULT, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATES,
+  type Actor, type ErdRenderInput, type ErdRenderModel, type ErdRenderOptions, type ErdRenderTokenReject, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope, type ExportTemplate,
 } from '@neodb/domain';
 import { InjectDb, POOL, type Db } from '../common/db.provider.js';
 import { loadDomainSecurity } from '../dict/domain-security.js';
@@ -27,7 +27,7 @@ type Q = Db | DbTx;
 const X = schema.outputExports, D = schema.documents, SYS = schema.systems, MV = schema.modelVersions, SNAP = schema.snapshots;
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-export interface CreateInput { basis: BasisQuery; x: ExportCreateInput; reason: string | null }
+export interface CreateInput { basis: BasisQuery; x: ExportCreateInput; reason: string | null; /** 양식 · 표지(T-P4-001 · BH-outputs-019) — 없으면 기본값(org · true) */ template: ExportTemplate; cover: boolean }
 
 /** 거절 감사 한 줄(업무 트랜잭션 밖에서 result denied로) */
 interface DeniedAudit { act: string; target: string; why: string; sysCode: string; after: AuditJsonObject | null }
@@ -57,9 +57,9 @@ export function erdModelOf(body: Record<string, unknown>): ErdRenderModel {
   return { entities: arr(body.entities), relations: arr(body.relations), views: arr(body.views), extra };
 }
 
-const CREATE_KEYS = ['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd'];
+const CREATE_KEYS = ['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd', 'template', 'cover'];
 const ERD_KEYS: Record<string, readonly string[]> = { paper: ERD_PAPERS, orient: ERD_ORIENTS, notation: ERD_NOTATIONS };
-const PROBLEM_LABEL: Record<string, string> = { entityIds: '선택한 테이블', reason: '사유', format: '파일 형식', kind: '산출물 종류', fromVer: '비교 기준 버전', erd: 'ERD 옵션' };
+const PROBLEM_LABEL: Record<string, string> = { entityIds: '선택한 테이블', reason: '사유', format: '파일 형식', kind: '산출물 종류', fromVer: '비교 기준 버전', erd: 'ERD 옵션', template: '양식', cover: '표지' };
 const isInt1 = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 1;
 
 /**
@@ -82,6 +82,8 @@ export function parseCreate(v: unknown): CreateInput {
   if (o.entityIds !== undefined && (!Array.isArray(o.entityIds) || o.entityIds.some((x) => typeof x !== 'string'))) throw badFormat('entityIds');
   if (o.reason !== undefined && o.reason !== null && typeof o.reason !== 'string') throw badFormat('reason');
   if (o.fromVer !== undefined && !isInt1(o.fromVer)) throw badFormat('fromVer');
+  if (o.template !== undefined && (typeof o.template !== 'string' || !(EXPORT_TEMPLATES as readonly string[]).includes(o.template))) throw badFormat('template');
+  if (o.cover !== undefined && typeof o.cover !== 'boolean') throw badFormat('cover');
   if (o.erd !== undefined) {
     if (!o.erd || typeof o.erd !== 'object' || Array.isArray(o.erd)) throw badFormat('erd');
     // 허용 목록의 자체 키만(TP3502-01) — __proto__ · constructor · toString 같은 상속 이름은 400
@@ -108,6 +110,7 @@ export function parseCreate(v: unknown): CreateInput {
   return {
     basis: { ...(o.basis ? { basis: o.basis as BasisQuery['basis'] } : {}), ...(o.ver !== undefined ? { ver: o.ver as number } : {}), ...(o.snap ? { snap: o.snap as string } : {}) },
     x, reason,
+    template: (o.template as ExportTemplate | undefined) ?? EXPORT_TEMPLATE_DEFAULT, cover: (o.cover as boolean | undefined) ?? EXPORT_COVER_DEFAULT,
   };
 }
 
@@ -186,6 +189,11 @@ export class ExportsService {
         const { area, system } = await areaFor(tx, b, areaId, 'model.view', '산출물을 만들기');
         exportGate(b, area, '산출물을 만들기');
         const basis = await resolveBasis(tx, b, area, system, input.basis, true);
+        // F-1269 · BH-outputs-031 — 요청 당시 기준 상태(basis=review — 제출 사본)를 같은 트랜잭션의 지금 문서 상태(문서 행 FOR SHARE)와 대조한다.
+        // 그사이 승인 완료 · 회수 · 반려되면 같은 사본을 확정본(공식)이나 끝난 사본으로 바꿔 만들지 않는다 — 409 CONFLICT_STATE detail.step = 지금 단계
+        if (input.basis.basis === 'review' && basis.kind !== 'review') {
+          throw fail('CONFLICT_STATE', { action: '산출물을 만들기' }, { detail: { basis: 'review', reason: 'state_changed', step: basis.kind === 'ended' && basis.step ? basis.step : 'done' } });
+        }
         checkDownloadable(basis, '산출물을 만들기');
         const bk = basis.kind as 'confirmed' | 'review';
         const format = input.x.format ?? spec.formats[0]!;
@@ -227,7 +235,7 @@ export class ExportsService {
         // TP2702-06 — worker가 만들 때 쓰는 판 = 지금 기관의 타입 규칙 판(D-110 3). worker는 그사이 판이 바뀌면 failed
         const row = await insertExport(tx, {
           kind, system, areaId: area.id, basis: { ...basis, typeRulesVer: await readTypeRuleVer(tx) }, preset: null,
-          options: { scope: pick ? 'pick' : 'area', ...(erd ? { erd } : {}), ...(fromVer !== undefined ? { fromVer } : {}) },
+          options: { scope: pick ? 'pick' : 'area', ...(erd ? { erd } : {}), ...(fromVer !== undefined ? { fromVer } : {}), template: input.template, cover: input.cover },
           fileName, fileSha256: null, bytes: null, lineCount: null, piiCols: pii, reason: input.reason, by: me.id, status: 'queued',
           rendererVer: kind === 'erd' ? ERD_RENDERER_VER : DDL_RENDERER_VER, format, entityIds: ids,
         });

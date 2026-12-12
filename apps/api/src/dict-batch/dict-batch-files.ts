@@ -20,7 +20,7 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
   BASELINE_ID_RE, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_FILE_EXTS, DICT_BATCH_HEADER_SPECS, DICT_BATCH_KINDS, DICT_BATCH_KIND_NAME, DICT_BATCH_LIMITS, DICT_BATCH_MODES,
-  baselineId as makeBaselineId, dictBatchGuideRows, dictBatchUploadFingerprintBody, dictRowSigBody, isFileSha256, type Actor, type DictBatchKind, type DictBatchMode,
+  DICT_BASELINE_OUT_STATUS, baselineId as makeBaselineId, dictBaselineOutNote, dictBaselineScopeRecord, dictBatchGuideRows, type DictBaseline, dictBatchUploadFingerprintBody, dictRowSigBody, isFileSha256, type Actor, type DictBatchKind, type DictBatchMode,
   type DictRowValues,
 } from '@neodb/domain';
 import { canUser, canUserSeeDoc } from '@neodb/rules';
@@ -34,7 +34,7 @@ import { currentBasis } from './dict-batch-ctx.js';
 import { hiddenRows, shownRows } from './dict-batch-visible.js';
 import { badFormat, malformed, parseExport, required, DOWNLOAD_VARIANTS, type DownloadVariant, type ExportInput } from './dict-batch-input.js';
 import { nextBatchNo, queueRead } from './dict-batch.service.js';
-import { BL, BLI, BT, allRows, auditBatch, batchDto, batchFor, freshMe, freshWriter, loadDocs, rowValues, type DictBatchDto, type WriteOrigin } from './dict-batch.sql.js';
+import { BL, BLI, BT, allRows, auditBatch, baselineDto, batchDto, batchFor, freshMe, freshWriter, latestBaselineDto, loadDocs, outRows, rowValues, type DictBatchDto, type WriteOrigin } from './dict-batch.sql.js';
 import { XLSX_TYPE, attachment, writeXlsx, type XlsxSheet } from './xlsx-write.js';
 
 /* ---------- 받기 ---------- */
@@ -257,13 +257,18 @@ export class DictBatchFilesService {
     }
     if (variant === 'fixed') {
       // 보정본 — 고친 값 + 변경점 시트(파일 값 → 보정 값), 숨김 열은 파일 값 그대로(기준본 · 버전 — 07 E4)
-      const live = rows.filter((r) => r.r !== null);
+      // 기준본 범위 밖 행(st 'out' — applyScope, BH-excel-import-052)은 비교 · 신청에서 뺐지만 보정본에는 파일 값 그대로 남기고 상태를 적는다
+      const out = await outRows(this.db, b.id);
+      const live = [...rows.filter((r) => r.r !== null), ...out].sort((x, y) => x.n - y.n);
       const sheet = editSheet(b.kind, live.map((r) => ({ values: rowValues(r), id: r.itemId, ver: r.itemVer })), b.baselineId);
+      const outSheet: XlsxSheet[] = out.length
+        ? [{ name: '기준본 범위 밖', rows: [[dictBaselineOutNote(b.baselineId ?? '', (await baselineDto(this.db, b.baselineId))?.scopeLabel ?? '', out.length)], ['원본 행', '상태'], ...out.map((r) => [r.r ?? '', DICT_BASELINE_OUT_STATUS])] }]
+        : [];
       const changes: XlsxSheet = {
         name: '변경점',
         rows: [['원본 행', '칸', '파일 값', '보정 값'], ...live.flatMap((r) => Object.entries((r.fixed as Record<string, string> | null) ?? {}).map(([k, v]) => [r.r ?? '', label(b.kind, k), v, (rowValues(r) as Record<string, string>)[k] ?? '']))],
       };
-      const body = writeXlsx([sheet, changes]);
+      const body = writeXlsx([sheet, changes, ...outSheet]);
       return { body, contentType: XLSX_TYPE, disposition: attachment(`${stem(b.fileName)}_보정본.xlsx`), bytes: body.length };
     }
     // applied — 반영본: 연결 문서가 완료일 때만, 반영된 항목의 지금 ID · 버전으로 새 기준본(왕복 다음 차례)
@@ -274,6 +279,17 @@ export class DictBatchFilesService {
     const ids = await appliedItemIds(this.db, docs[docs.length - 1]!.id);
     const out = await this.exportFile(me, { kind: b.kind, scope: 'filter', q: null, filters: { ids } }, { ids, title: `${stem(b.fileName)}_반영본` });
     return out;
+  }
+
+  /* ---------- 올리기 전 기준본(GET /dict-baselines/latest — T-P4-002 · F-1272, BH-excel-import-003) ---------- */
+
+  /** 내가 내려받은 이 종류의 가장 최근 기준본 — 없으면 null(204). 다른 사람의 기준본은 보지 않는다. 읽기만(감사 없음) */
+  async latestBaseline(actor: Actor, kindRaw: unknown): Promise<DictBaseline | null> {
+    if (typeof kindRaw !== 'string' || !(DICT_BATCH_KINDS as readonly string[]).includes(kindRaw)) {
+      throw new AppError(400, 'VALIDATION_FORMAT', '기준본을 불러오지 않았습니다. 종류는 word · domain · term · code 중 하나입니다. 종류를 고른 뒤 다시 시도하세요', 'kind');
+    }
+    const { me } = await freshMe(this.db, actor, ['dict.view']);
+    return latestBaselineDto(this.db, me.id, kindRaw as DictBatchKind);
   }
 
   /* ---------- 편집용 내려받기(POST /dict-exports) ---------- */
@@ -298,7 +314,7 @@ export class DictBatchFilesService {
         // 기준본 항목 = 항목 ID · 버전(코드값 파일은 코드 단위 — 같은 코드의 값 행은 한 번). 기준본 행은 앱 계정이 고칠 수 없다(0023 — INSERT만) → 건수를 먼저 센다
         const uniq = new Map(items.filter((r) => r.id && r.ver != null).map((r) => [r.id!, r.ver!]));
         const list = [...uniq.entries()];
-        const id = await insertBaseline(tx, now, { kind: input.kind, scope: { scope: input.scope, q: input.q, filters: input.filters, ...basis, ...(domNames ? { domNames } : {}) }, by: me.id, itemsN: list.length, fileName: file });
+        const id = await insertBaseline(tx, now, { kind: input.kind, scope: { ...dictBaselineScopeRecord({ scope: input.scope, q: input.q, filters: input.filters }, o.ids ?? null), ...basis, ...(domNames ? { domNames } : {}) }, by: me.id, itemsN: list.length, fileName: file });
         for (let i = 0; i < list.length; i += 1000) await tx.insert(BLI).values(list.slice(i, i + 1000).map(([itemId, ver]) => ({ baselineId: id, itemId, ver })));
         if (o.origin) await auditBatch(tx, me, o.origin, { act: '사전 편집용 내려받기', target: `${kindName} ${list.length}건(${id})`, why: input.scope, after: { baselineId: id, scope: input.scope, q: input.q } });
         return id;

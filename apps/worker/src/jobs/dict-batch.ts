@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import { sql } from 'drizzle-orm';
 import { createDb, schema, type Db, type DbTx } from '@neodb/db';
 import {
-  DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
+  DICT_BASELINE_OUT_STATUS, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, dictBaselineNarrowed, isOutsideBaseline, type DictBaselineScopeRaw, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
 } from '@neodb/domain';
 import { fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
 import { keyPath } from '../intake/read-model-def.js';
@@ -98,6 +98,28 @@ function rowRecord(batchId: string, j: DictRowJudgement, k: Keep | undefined, co
   return r;
 }
 
+/**
+ * 좁힌 기준본의 항목 ID(T-P4-002 · applyScope — BH-excel-import-052). 기준본이 없거나 좁히지 않았으면 null(모든 행이 범위 안).
+ * 좁힘 판정 = @neodb/domain dictBaselineNarrowed(실제 적용 조건 — 예전 기록은 파일 이름으로 반영본인지 확인)
+ */
+export async function narrowedItems(db: Db, baselineId: string | null): Promise<Set<string> | null> {
+  if (!baselineId) return null;
+  const [bl] = (await db.execute(sql`select scope, file_name from intake.dict_baselines where id = ${baselineId}`)).rows as Array<{ scope: DictBaselineScopeRaw; file_name: string }>;
+  if (!bl || !dictBaselineNarrowed(bl.scope, { fileName: bl.file_name })) return null;
+  const ids = (await db.execute(sql`select item_id from intake.dict_baseline_items where baseline_id = ${baselineId}`)).rows as Array<{ item_id: string }>;
+  return new Set(ids.map((x) => x.item_id));
+}
+
+/** 기준본 범위 밖 행(st 'out' — 0035) — 판정하지 않고 파일 값 그대로 남긴다(보정본에만 쓰인다) */
+function outRecord(batchId: string, n: number, r: number, itemId: string | null, itemVer: number | null, values: DictRowValuesR): Record<string, unknown> {
+  const rec: Record<string, unknown> = {
+    batch_id: batchId, n, r, item_id: itemId, item_ver: itemVer, st: 'out', rule: null, bad: null, why: DICT_BASELINE_OUT_STATUS, doc: null, warn: null, word: null,
+    choice: null, pick: null, unuse_why: null, fixed: null, old: null, three: null, cands: null, probs: null,
+  };
+  for (const f of DICT_ROW_FIELDS) { const v = (values as Record<string, string | undefined>)[f]; rec[colOf(f)] = v === undefined ? null : v; }
+  return rec;
+}
+
 async function insertRows(db: Db | DbTx, recs: readonly Record<string, unknown>[]): Promise<void> {
   if (!recs.length) return;
   await db.execute(sql`insert into intake.dict_batch_rows (${sql.raw(ROW_COLS.join(', '))})
@@ -178,11 +200,13 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     const fileBls = new Set<string>();
     // 코드값 파일: 행 순번별 (코드, 값) — 보정 값을 덮은 뒤 코드마다 파일에 있는 값(rules DictCodeMeta.fileVals, T-P3-G6F1)
     const codeKeys: CodeFileKey[] = [];
+    // 코드값 파일 행의 항목 ID(코드 그룹 ID) — 기준본 범위 밖 행을 판정 입력(fileVals)에서 빼려고(TP4002-01)
+    const codeIds: Array<string | null> = [];
     const overrides = storedOverrides(b.headerMap);
     // 이어 간 묶음의 빠진 행 — 새로 만들지 않고 있는 것만 그대로 둔다(보류 행만 옮기므로 보통 0)
     let keptMissing = 0;
     if (carried) {
-      const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
+      const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out') order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
       total = ids.length;
       if (kind !== 'code') for (const x of ids) if (x.item_id) dup.add(x.item_id, x.n, x.r);
       const [m] = (await db.execute(sql`select count(*)::int as c from intake.dict_batch_rows where batch_id = ${batchId} and st = 'missing'`)).rows as Array<{ c: number }>;
@@ -206,6 +230,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         const picked = pickRow(r.cells, map);
         if (kind === 'code') codeKeys[total - 1] = { grp: (picked.grp ?? '').trim(), v: (picked.v ?? '').trim(), nm: picked.nm ?? '', numV: [...(r.num ?? [])].some((i) => numCol(map!, i) === 'v') };
         const h = trustedHidden(picked, deps.sigKey);
+        if (kind === 'code') codeIds[total - 1] = h.itemId;
         // 코드값 행의 항목 ID는 코드 그룹 ID — 한 그룹의 행이 모두 같으므로 겹침(X-DUPID)으로 모으지 않는다(T-P3-117). 같은 값은 CV-DUP가 잡는다
         if (h.itemId) { if (kind !== 'code') dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
         if (now() - checkedAt < 1000) return;
@@ -234,9 +259,12 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       if (k.st !== 'missing') keep.set(Number(k.n), one);
       else if (k.item_id) keepMissing.set(String(k.item_id), one);
     }
+    // applyScope(T-P4-002) — 좁힌 기준본이면 항목 ID가 기준본 항목에 없는 파일 행은 판정 · 집계 · 신청에서 뺀다(항목 ID 없는 새 행은 늘 범위 안).
+    // 코드값 판정 입력(fileVals)을 만들기 전에 정한다(TP4002-01)
+    const scopeIds = carried ? null : await narrowedItems(db, baselineId);
     if (kind === 'code' && env.ctx.codes) {
       if (carried) {
-        const rs = (await db.execute(sql`select n, grp, v, nm from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing'`)).rows as Array<{ n: number; grp: string | null; v: string | null; nm: string | null }>;
+        const rs = (await db.execute(sql`select n, grp, v, nm from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out')`)).rows as Array<{ n: number; grp: string | null; v: string | null; nm: string | null }>;
         for (const x of rs) codeKeys[Number(x.n) - 1] = { grp: (x.grp ?? '').trim(), v: (x.v ?? '').trim(), nm: x.nm ?? '' };
       } else {
         for (const [kn, k] of keep) {
@@ -247,7 +275,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           if ('nm' in k.fixed) ck.nm = k.vals.nm ?? '';
         }
       }
-      setCodeFileVals(env.ctx, codeKeys);
+      // 범위 밖 행(st 'out')은 신청에서 빠지므로 저장 값을 덮는 파일 값으로 보지 않는다 — API 계획(신청 목록 재판정)과 같은 입력(TP4002-01)
+      setCodeFileVals(env.ctx, scopeIds ? codeKeys.map((k, i) => (isOutsideBaseline({ narrowed: true, itemIds: scopeIds }, codeIds[i] ?? null) ? undefined : k)) : codeKeys);
     }
     await db.execute(sql`update intake.dict_batches set rows_total = ${total}, rows_done = 0, updated_at = now() where id = ${batchId} and status = 'reading'`);
     deps.onProgressWrite?.(0, total);
@@ -290,7 +319,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       if (carried) {
         // 이어 간 묶음 — 복사해 온 행만(쪽으로 나눠 읽는다). 값은 행 칸(고친 값 포함)이라 다시 덮지 않는다
         for (let after = 0; ;) {
-          const page = (await tx.execute(sql`select * from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing' and n > ${after} order by n limit ${chunk}`)).rows as Array<Record<string, unknown>>;
+          const page = (await tx.execute(sql`select * from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out') and n > ${after} order by n limit ${chunk}`)).rows as Array<Record<string, unknown>>;
           if (!page.length) break;
           after = Number(page[page.length - 1]!.n);
           for (const r of page) {
@@ -316,6 +345,11 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다
           if (k?.fixed) for (const f of Object.keys(k.fixed)) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
           const h = trustedHidden(picked, deps.sigKey);
+          if (scopeIds && isOutsideBaseline({ narrowed: true, itemIds: scopeIds }, h.itemId)) {
+            buf.push(outRecord(batchId, n, r.n, h.itemId, h.itemVer, values));
+            await flush(false);
+            return;
+          }
           const e = pairWithIndex(env.index, kind, h.itemId, values);
           const cur = e ? env.cur.get(e.id) ?? null : null;
           const numeric = new Set<string>();

@@ -1,6 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { SEARCH_OFFSET_MAX, SEARCH_WORDS_MAX, type DictKind, type DictSearchKind, type DictSearchSrc, type ErrorCode } from '@neodb/domain';
-import { encodeSearchCursor, normalizeSearchQuery, parseDictKind, parseSearchConditions, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchConditions, type SearchPlan } from '@neodb/rules';
+import { encodeSearchCursor, normalizeSearchQuery, parseCommonCodeFilters, parseDictKind, parseSearchConditions, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchConditions, type SearchPlan } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 
 /** 검색 입력을 판정한 결과 — 규칙(@neodb/rules)의 계획을 그대로 담는다(규칙을 다시 만들지 않는다) */
@@ -11,6 +11,8 @@ export interface DictSearchQuery {
   page: Extract<PagePlan, { ok: true }>;
   /** 필터 팝오버 조건(T-P3-008 · F-305 · F-819 — @neodb/rules parseSearchConditions 결과) */
   cond: Omit<SearchConditions, 'ok'>;
+  /** 공통 행정표준코드 목록 조건(T-P4-002 · F-1262, @neodb/rules parseCommonCodeFilters) — org '-' = 소관기관 표기 없음. kind=code · src=common 밖에서는 늘 null */
+  common: { org: string | null; part: 'p' | 'f' | null };
   /** 빈 검색 키셋 위치 — cursor를 줬을 때만(TP2102-02: 정렬 키 (name, id, kind)) */
   after: DictCursorKey | null;
 }
@@ -78,8 +80,12 @@ export function parseCodeGroupsQuery(raw: Record<string, unknown>): { system: st
 export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery {
   const n = normalizeSearchQuery(one(raw, 'q'));
   if (!n.ok) throw fromRule(n);
-  const f = parseSearchFilters({ kind: one(raw, 'kind'), src: one(raw, 'src'), match: one(raw, 'match') });
+  // match=list(TP4001-01) — 칸별 일치를 총건수 · 쪽 나누기 전에 거는 서버(dict.service search · listIds)라 켠다
+  const f = parseSearchFilters({ kind: one(raw, 'kind'), src: one(raw, 'src'), match: one(raw, 'match') }, { list: true });
   if (!f.ok) throw fromRule(f);
+  // 공통 행정표준코드 목록 조건(T-P4-002 · F-1262) — 소관기관 · 원문(kind=code · src=common에만)
+  const cc = parseCommonCodeFilters({ kind: one(raw, 'kind'), src: one(raw, 'src'), org: one(raw, 'org'), part: one(raw, 'part') });
+  if (!cc.ok) throw fromRule(cc);
   // 필터 팝오버 조건(T-P3-008) — 규칙(parseSearchConditions)이 판정한다. disc 빈 값은 계약(0 · 1 · 생략만 — F-934)대로 여기서 400
   const disc = one(raw, 'disc');
   if (disc === '') throw searchFail('VALIDATION_FORMAT', 'disc', '원본 폐기 포함은 1 · 0 중 하나입니다');
@@ -102,7 +108,7 @@ export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery 
     if (!after) throw searchFail('VALIDATION_MALFORMED', 'cursor', '목록 위치(cursor)를 읽을 수 없습니다');
   }
   // D-085 — match=contains(모델 화면 사전 탭 · 자동완성)는 길이와 상관없이 이름 · 약어 포함 일치. auto는 지금 계획 그대로(사전 화면)
-  return { plan: planSearch(keepWords(n.q), { match: f.match }), kind: f.kind, src: f.src, cond, page, after };
+  return { plan: planSearch(keepWords(n.q), { match: f.match }), kind: f.kind, src: f.src, cond, common: { org: cc.org, part: cc.part }, page, after };
 }
 
 const ID_MAX = 64;

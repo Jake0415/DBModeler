@@ -9,12 +9,12 @@
 //   baseline = 기준본 항목(기준본 버전 · 지금 버전 · 기준본 값 — 반영 이력 doc_items.before, 없으면 지금 값)
 //   dictRev = model.judge_gens(dict) 세대, checkVer = 지금 검수 기준의 판(judge/policy.ts — 같은 스냅샷) — 103 신청 토큰과 같은 값(조정자 결정)
 import { sql } from 'drizzle-orm';
-import { latestApprovalPolicy, type Db, type DbTx } from '@neodb/db';
+import { loadJudgeActors, loadJudgeBaseRows, loadJudgeOrgRows, type Db, type DbTx } from '@neodb/db';
 import {
   APPR_REVIEW_STEPS, apprActLabel, isApprPartAct, type Actor, type ApprovalDoc, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckOpenItem,
-  type CheckType, type DictItemOp, type LineStep, type Role, type Step,
+  type CheckType, type DictItemOp, type LineStep, type Step,
 } from '@neodb/domain';
-import { canUser, canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, visibleSystems, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUser, canUserSeeDoc, openForKind, parseDomName, rulesCtxFrom, visibleSystems, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { loadCheckPolicy } from '../judge/policy.js';
 import { DictIndex } from './dict-batch-judge.js';
 
@@ -35,25 +35,14 @@ export interface DictBatchJudgeEnv {
 /* ---------- 열람 판정(approvals.sql loadRulesCtx · toApprovalDoc과 같은 조립) ---------- */
 
 export async function loadRulesCtx(db: Q): Promise<{ ctx: RulesCtx; users: Map<string, Actor> }> {
-  const users = rowsOf<{ id: string; name: string; status: Actor['status']; kind: Actor['kind']; until: string | null; view_scope: Actor['viewScope'] | null; pw_temp: boolean; roles: Role[]; systems: string[]; areas: string[] }>(
-    await db.execute(sql`select u.id, u.name, u.status, u.kind, u.until::text as until, u.view_scope, u.pw_temp,
-      coalesce((select array_agg(r.role) from iam.user_roles r where r.user_id = u.id), '{}') as roles,
-      coalesce((select array_agg(y.system_code) from iam.user_systems y where y.user_id = u.id), '{}') as systems,
-      coalesce((select array_agg(a.area_id::text order by a.area_id) from iam.user_areas a where a.user_id = u.id), '{}') as areas
-      from iam.users u`),
-  ).map((u): Actor => ({ id: u.id, name: u.name, roles: u.roles, systems: u.systems, areas: u.areas, status: u.status, kind: u.kind, until: u.until ?? undefined, viewScope: u.view_scope ?? undefined, pwTemp: u.pw_temp }));
-  const policy = await latestApprovalPolicy(db);
-  const systems = rowsOf<{ code: string; final_model: boolean }>(await db.execute(sql`select code, final_model from catalog.systems where deleted_at is null`));
-  const areas = rowsOf<{ id: string; system_code: string }>(await db.execute(sql`select id::text as id, system_code from catalog.areas`));
-  const areaSys = new Map(areas.map((a) => [a.id, a.system_code]));
-  const ctx: RulesCtx = {
-    today: new Date().toISOString().slice(0, 10),
-    org: orgPolicyOf(policy ?? { ver: 0, finalDict: true, selfAppr: true }, systems.map((x) => ({ code: x.code, finalModel: x.final_model }))),
-    users,
-    systemOfArea: (a) => areaSys.get(a) ?? null,
-  };
-  return { ctx, users: new Map(users.map((u) => [u.id, u])) };
+  // 판정 문맥 조립은 공용(F-999 · T-P4-001 — @neodb/db loadJudge* 읽기 + @neodb/rules rulesCtxFrom 조립, api approvals.sql과 같은 함수).
+  // ‘오늘’은 api(todayStr — 서버 지역 날짜)와 같은 값으로 준다(두 벌일 때 UTC 날짜로 어긋나 있었다)
+  const [org, actors] = await Promise.all([loadJudgeOrgRows(db), loadJudgeActors(db)]);
+  return rulesCtxFrom<Actor>(localToday(), org, actors);
 }
+
+/** 서버 지역 날짜 YYYY-MM-DD(api auth todayStr와 같은 식) */
+const localToday = (d = new Date()): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /** 문서 ID들 → 올린 사람이 볼 수 있는가(canUserSeeDoc — 판정용 이력은 결재 행위만) */
 export async function seenDocs(db: Q, viewerId: string, ids: readonly string[]): Promise<Map<string, boolean>> {
@@ -82,20 +71,12 @@ export async function seenDocs(db: Q, viewerId: string, ids: readonly string[]):
 
 /** 검사 입력 — loadCheckBase와 같은 칸(단어 · 도메인 · 분류 · 그룹 · 타입 · 시스템 이름) */
 async function loadBase(db: Q) {
-  const words = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null; eng: string; description: string }>(
-    await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls, w.eng, w.description
-      from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id order by w.id`));
-  const domains = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; description: string; dataType: string; length: number | null; allowed: string }>(
-    await db.execute(sql`select id, name, abbr, ver, status, description, data_type as "dataType", length, allowed from dict.domains order by id`));
-  const classes = rowsOf<{ name: string; fw: string; grp: string; active: boolean }>(
-    await db.execute(sql`select c.name, coalesce(c.format_word, (select w.name from dict.words w where w.domain_class_id = c.id and w.is_format and w.status = 'active' order by w.name, w.id limit 1), '') as fw,
-      c.group_id as grp, c.status = 'active' as active from dict.domain_classes c order by c.name, c.id`)).map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.grp, active: c.active }));
-  const groups = rowsOf<{ id: string; name: string; active: boolean }>(
-    await db.execute(sql`select id, name, status = 'active' as active from dict.domain_groups order by id`)).map((g): CheckGroup => ({ id: g.id, name: g.name, active: g.active }));
-  const types = rowsOf<{ ab: string; n: string; arg: CheckType['arg']; active: boolean; scope: string }>(
-    await db.execute(sql`select ab, name as n, arg, status = '사용' as active, scope from types.logical_types order by ab`));
-  const sysRows = rowsOf<{ code: string; name: string }>(await db.execute(sql`select code, name from catalog.systems where deleted_at is null`));
-  return { words, domains, classes, groups, types, sysName: Object.fromEntries(sysRows.map((r) => [r.code, r.name])) as Record<string, string> };
+  // 읽기는 공용(@neodb/db loadJudgeBaseRows — api dict-check.ctx와 같은 문장). 아래 조립이 쓰는 칸 이름으로만 옮긴다
+  const r = await loadJudgeBaseRows(db);
+  const words = r.words.map((w) => ({ ...w, is_format: w.isFormat }));
+  const classes = r.classes.map((c): CheckClass => ({ name: c.name, fw: c.fw, group: c.group, active: c.active }));
+  const groups = r.groups.map((g): CheckGroup => ({ id: g.id, name: g.name, active: g.active }));
+  return { words, domains: [...r.domains], classes, groups, types: [...r.types], sysName: Object.fromEntries(r.systems.map((x) => [x.code, x.name])) as Record<string, string> };
 }
 
 /** 도메인 지금 값 — 이름을 분류 · 타입 · 길이 · 소수점으로(rules parseDomName — 엑셀 칸과 같은 모양) */

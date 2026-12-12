@@ -136,6 +136,8 @@ export class DictionaryController {
   @ApiQuery(DICT_OPS.search.params.fdom)
   @ApiQuery(DICT_OPS.search.params.disc)
   @ApiQuery(DICT_OPS.search.params.sort)
+  @ApiQuery(DICT_OPS.search.params.org)
+  @ApiQuery(DICT_OPS.search.params.part)
   @ApiQuery(DICT_OPS.search.params.page)
   @ApiQuery(DICT_OPS.search.params.limit)
   @ApiQuery(DICT_OPS.search.params.cursor)

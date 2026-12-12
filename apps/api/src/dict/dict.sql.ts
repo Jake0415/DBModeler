@@ -1,5 +1,5 @@
 import { APPR_REVIEW_STEPS, DICT_KINDS, type DictKind } from '@neodb/domain';
-import { compactSpaces, dictChangeSince, escapeLike, SEARCH_SPACE_CLASS, type SearchClause, type SearchMatch, type SearchPlan } from '@neodb/rules';
+import { COMMON_CODE_RULE, compactSpaces, dictChangeSince, escapeLike, SEARCH_SPACE_CLASS, type SearchClause, type SearchMatch, type SearchPlan } from '@neodb/rules';
 import type { DictCursorKey, DictSearchQuery } from './dict.query.js';
 
 /**
@@ -117,7 +117,7 @@ export interface PendingAdd {
   /** 신청 문서 — 검색 항목 pendingDoc */
   doc: string;
 }
-export interface SearchEnv { me: string; now: Date; used: readonly string[]; /** 이 사람에게 숨길 시스템 전용 코드의 시스템(T-P3-902 · R-28) — 없으면 모두 보인다 */ hideCodes?: readonly string[]; /** 내 신청 중(st mine)에 함께 보일 새 이름 — 내가 올린 진행 중 추가 신청(F-1043) */ adds?: readonly PendingAdd[] }
+export interface SearchEnv { me: string; now: Date; used: readonly string[]; /** match=list(T-P4-002 · TP4001-01) — 칸별 일치(@neodb/rules listMatchName)로 거른 공통 코드 id. 있으면 코드 표만 이 id로 거르고 다른 표는 고르지 않는다 */ listIds?: readonly string[]; /** 이 사람에게 숨길 시스템 전용 코드의 시스템(T-P3-902 · R-28) — 없으면 모두 보인다 */ hideCodes?: readonly string[]; /** 내 신청 중(st mine)에 함께 보일 새 이름 — 내가 올린 진행 중 추가 신청(F-1043) */ adds?: readonly PendingAdd[] }
 export const NO_SEARCH_ENV: SearchEnv = { me: '', now: new Date(0), used: [] };
 
 /** 결재 중 단계(상수 — SQL 글자로 넣는다) */
@@ -140,6 +140,13 @@ export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: 
   // 원본 폐기(목업 fdisc · it.disc = 공통표준 원본에서 미사용 — 공통 항목의 retired) — 기본은 뺀다(계약 disc 0 · 생략)
   if (!c.disc) out.push(`not (${t}.src = 'common' and ${t}.status = 'retired')`);
   if (kind === 'code' && env.hideCodes?.length) out.push(`not (${t}.scope = 'system' and ${t}.target_system = any(${ph(env.hideCodes)}::text[]))`);
+  // 공통 행정표준코드 목록(T-P4-002 · F-1262 — kind=code · src=common에만 값이 온다): 소관기관('-' = 표기 없음) · 원문 일부/전체 · 칸별 일치(match=list — 쪽 · 건수 전에)
+  if (kind === 'code') {
+    const cc = q.common;
+    if (cc?.org) out.push(cc.org === COMMON_CODE_RULE.orgNone ? `btrim(${t}.org_name) = ''` : `btrim(normalize(${t}.org_name, NFC)) = ${ph(cc.org)}`);
+    if (cc?.part) out.push(cc.part === 'p' ? `${t}.partial` : `not ${t}.partial`);
+    if (env.listIds) out.push(`${t}.id = any(${ph(env.listIds)}::text[])`);
+  } else if (env.listIds) return null;
   const viaDomain = (cond: string): string | null =>
     kind === 'domain' ? cond.replaceAll('dd.', `${t}.`) : domainCol ? `exists (select 1 from dict.domains dd where dd.id = ${t}.${domainCol} and ${cond})` : null;
   if (c.dg) {

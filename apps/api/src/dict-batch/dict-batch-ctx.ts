@@ -359,7 +359,7 @@ export async function loadBatchJudge(
   // (fileOf = 묶음 ID면) 묶음의 다른 행(파일에서 빠짐 행 빼고) — 코드값 fileVals에 넣는다(아래, 판정 입력을 만든 뒤)
   const fileRows = kind === 'code' && o.fileOf && Object.keys(codes).length
     ? rowsOf<{ n: number; grp: string | null; v: string | null; nm: string | null; rule: string | null; bad: string | null; why: string | null; item_id: string | null }>(await q.execute(sql`select n, grp, v, nm, rule, bad, why, item_id
-        from intake.dict_batch_rows where batch_id = ${o.fileOf} and st <> 'missing' and n <> all(${sql.param(rows.map((r) => r.n))}::int[]) and grp = any(${tarr(Object.keys(codes))})`))
+        from intake.dict_batch_rows where batch_id = ${o.fileOf} and st not in ('missing', 'out') and n <> all(${sql.param(rows.map((r) => r.n))}::int[]) and grp = any(${tarr(Object.keys(codes))})`))
     : [];
   const hiddenFile = fileRows.length ? await hiddenCodeIds(q, hide, fileRows.map((x) => x.item_id)) : new Set<string>();
   const edits = await loadEdits(q, me, rctx, kind, [...curById.keys()], o.excludeDocId);
