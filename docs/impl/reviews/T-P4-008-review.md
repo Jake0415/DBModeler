@@ -99,3 +99,28 @@
 ```
 
 - R2a(회귀, 높음) → 수정 3(high). R2b(중간) → F-1316.
+
+## 재리뷰 3 — 7905baef · gpt-6.2-sol high
+
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  TP4008-R2a · 일부 · 높음. 준비 대기 중 이미 생성된 worker는 onSpawn으로 등록되고, 종료를 확인한 뒤 DB 복원이 시작됩
+  니다. 두 경로에서는 worker가 살아 있는 상태로 DB 복원이 시작될 수 있습니다. import-worker.ts (/C:/Users/ysh/orca/
+  workspaces/DBModeler/t-p3-107/e2e/fixtures/import-worker.ts:18)
+  • 정리 시작 뒤 재기동. 정리 훅은 spawned를 한 번만 복사해 기다립니다. 그 뒤 재기동이 이어지면 worker:install과 spawn
+    이 먼저 실행되고, track은 종료를 요청한 뒤 exit를 기다리지 않습니다. 재기동 진입점에서 closing을 확인해 설치 전에
+    중단해야 합니다. p4-008-excel-import.spec.ts (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/e2e/behaviors/p4-
+    008-excel-import.spec.ts:26) · import-worker.ts (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/e2e/fixtures/
+    import-worker.ts:10)
+  • 종료 실패. taskkill이 실패하고 종료 대기가 오류를 던져도 Playwright 1.65.2는 다음 afterAll을 실행합니다. DB 복원
+    훅이 worker 종료 확인에 성공한 경우에만 진행하도록 연결해야 합니다. workerProcessEntry.js (/C:/Users/ysh/orca/
+    workspaces/DBModeler/t-p3-107/node_modules/playwright/lib/worker/workerProcessEntry.js:1775) · scenario-db.ts (/
+    C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/e2e/fixtures/scenario-db.ts:215)
+  [TP4008-R3a] 중간 · 후속 — 종료 대기 함수의 기본 15초 제한에 taskkill 실행 시간은 포함되지 않습니다. Windows 외 환경
+  에서는 7.5초 후 SIGKILL을 보내고 다시 최대 15초를 기다립니다. 종료 요청부터 exit 확인까지 하나의 제한 시간을 적용해
+  야 합니다. import-worker.ts 
+  taskkill /T /F는 이 테스트 파일이 생성해 등록한 자식 PID를 대상으로 호출됩니다. 위 세 경로는 Playwright의 훅 실행 코
+  드와 모의 프로세스로 확인했습니다. 실제 MD-38 E2E는 재실행하지 않았습니다.
+```
+
+- R2a 일부(높음) → 수정 4(high, [지시서](../specs/T-P4-008-fix4.md)). 조정자 원인 점검: 시험 고정물 수명 주기 경계 사례(사양 · 계약 문제 아님) — 두 경로만 닫고, 재리뷰 4에서도 새 높음이면 조정자 결정. R3a(중간) → F-1320(수정 4에서 함께 고치면 닫음). 작업자가 import 한 줄을 sed -i로 바꿈(규칙 위반, 결과는 Edit와 같음) — 수정 4 지시서에 다시 금지.
