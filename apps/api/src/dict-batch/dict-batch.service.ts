@@ -335,7 +335,7 @@ export class DictBatchService {
     // 행마다 짝지은 사전 항목 ID(TP3103-R1-04 — 검증 세대 뒤 버전이 바뀐 행 찾기): 코드값은 코드 그룹의 코드 ID, 빠짐 행은 저장 항목 ID
     const itemOf = new Map<number, string>();
     live.forEach((r, i) => {
-      const id = b.kind === 'code' ? codeIds[(r.grp ?? '').trim()]?.id : inputs[i]!.cur?.id;
+      const id = b.kind === 'code' ? codeIds[grpKey(r.grp)]?.id : inputs[i]!.cur?.id;
       if (id) itemOf.set(r.n, id);
     });
     for (const r of missing) if (r.itemId) itemOf.set(r.n, r.itemId);
@@ -618,6 +618,20 @@ const pickOf = (w: { row: RowRow; edit: FixEdit; changed: Set<string> }): number
   w.edit.pick !== undefined ? w.edit.pick : w.changed.has('name') ? null : w.row.pick;
 
 /**
+ * 코드 그룹 키 — 신청 준비(rules classifyDictRow · loadBatchJudge)가 그룹을 묶는 것과 같은 JS trim(유니코드 공백 · 줄 끝 문자 포함, T-P3-G6F1 수정 4 · 08)
+ */
+export const grpKey = (g: string | null | undefined): string => (g ?? '').trim();
+
+/**
+ * JS String.prototype.trim이 지우는 문자 전부(ECMAScript WhiteSpace + LineTerminator — BMP 밖에는 없다). SQL btrim의 두 번째 인자로 써서
+ * DB에서 거른 그룹 키가 grpKey와 같게 한다(인자 없는 btrim은 U+0020만 지운다). 단위 시험이 U+0000 ~ U+FFFF 전부를 trim과 맞춰 본다
+ */
+export const JS_TRIM_CHARS = String.fromCharCode(
+  0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+  0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+);
+
+/**
  * 고친 코드값 행에 저장할 항목(R-28 규칙 A의 바탕 — T-P3-902 수정 3): 그 판정에 쓴 코드. 없는 코드면 저장된 항목 그대로, 코드 칸을 바꿨으면 앞 짝도 버린다(null).
  * 가려진 행은 코드 칸을 바꾸기 전에는 그대로 둔다 — 계속 가려지게. 버전(파일 숨김 열)은 같은 항목일 때만
  */
@@ -625,7 +639,7 @@ function codeItemOf(w: { row: RowRow; values: DictRowValues; changed: ReadonlySe
   const { itemId: was, itemVer } = w.row;
   const regrouped = w.changed.has('grp');
   if (hidden && !regrouped) return { itemId: was, itemVer };
-  const itemId = codeIds[(w.values.grp ?? '').trim()]?.id ?? (regrouped ? null : was);
+  const itemId = codeIds[grpKey(w.values.grp)]?.id ?? (regrouped ? null : was);
   return { itemId, itemVer: itemId === was ? itemVer : null };
 }
 
@@ -667,9 +681,11 @@ function assertSameCheck(b: BatchRow, ctx: DictBatchCtx): void {
  * all = 판정한 행(행 번호 순 — 적용한 편집 행은 live의 그 작업, 나머지는 저장 값), js = 그 판정, skipped = 건너뛴 편집(행 번호 → 이유)
  */
 async function judgeCodeGroups(tx: DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, live: readonly FixWork[], skipOff: boolean) {
-  const gs = [...new Set(live.flatMap((w) => [(w.values.grp ?? '').trim(), (w.row.grp ?? '').trim()]))];
-  const rest = await tx.select().from(RW).where(and(eq(RW.batchId, b.id), sql`${RW.st} <> 'missing'`,
-    sql`coalesce(btrim(${RW.grp}), '') = any(${sql.param(gs)}::text[])`, sql`${RW.n} <> all(${sql.param(live.map((w) => w.row.n))}::int[])`)).orderBy(RW.n);
+  const gs = new Set(live.flatMap((w) => [grpKey(w.values.grp), grpKey(w.row.grp)]));
+  // SQL btrim은 JS trim과 같은 문자 집합(JS_TRIM_CHARS)으로 거르고, 남은 행도 같은 grpKey로 한 번 더 묶는다(T-P3-G6F1 수정 4 · 08)
+  const rest = (await tx.select().from(RW).where(and(eq(RW.batchId, b.id), sql`${RW.st} <> 'missing'`,
+    sql`coalesce(btrim(${RW.grp}, ${JS_TRIM_CHARS}::text), '') = any(${sql.param([...gs])}::text[])`, sql`${RW.n} <> all(${sql.param(live.map((w) => w.row.n))}::int[])`)).orderBy(RW.n))
+    .filter((r) => gs.has(grpKey(r.grp)));
   const skipped = new Map<number, string>();
   for (let checked = false; ; checked = true) {
     const all = [...live.map((w) => (skipped.has(w.row.n) ? keepWork(w.row) : w)), ...rest.map(keepWork)].sort((a, c) => a.row.n - c.row.n);

@@ -997,6 +997,38 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(await changedOf(id)).toEqual([]);
   });
 
+  // ---- T-P3-G6F1 수정 4(재리뷰 3 · 08): 보정의 코드 그룹 묶기 = 신청 준비와 같은 그룹 키(JS trim — U+00A0 · U+3000 · 탭 등 유니코드 공백) ----
+  // 파일 셀은 읽을 때 잘리고(cellText) 사전에 있는 값(same · chg) 행은 그룹 칸을 못 고치므로, 앞뒤 공백이 남은 그룹명은 신규 행의 그룹 칸 고치기로 저장된다
+  const ch = (...cps: number[]) => String.fromCharCode(...cps);
+  it('[S-23][T-P3-G6F1] 수정 4 · 08 불변식 — 앞 행 그룹명 앞에 U+00A0을 넣고 뒤 행 값을 A로 고치면 보정도 신청 준비처럼 같은 그룹으로 묶어 뒤 행이 CV-DUP · 저장 판정 = 신청 준비 재판정', async () => {
+    const id = await codeCase('C-G6F1-08', '글자공백', [['Z', '지']], 'g6f1-08.csv', ['글자공백,Z,지,1', '글자공백,A,가,2', '글자공백,D,라,3']);
+    expect((await rowsOf(id)).items.map((r) => r.st)).toEqual(['same', 'new', 'new']);
+    await fixNow(id, 'cell', [{ n: 2, values: { grp: `${ch(0xa0)}글자공백` } }]);
+    expect((await rowsOf(id)).items.map((r) => [r.values.grp, r.st])).toEqual([['글자공백', 'same'], [`${ch(0xa0)}글자공백`, 'new'], ['글자공백', 'new']]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    await fixNow(id, 'cell', [{ n: 3, values: { v: 'A', nm: '가' } }]);
+    const after = (await rowsOf(id)).items;
+    expect(after.map((r) => [r.values.v, r.st, r.rule ?? null, r.bad ?? null])).toEqual([['Z', 'same', null, null], ['A', 'new', null, null], ['A', 'err', 'CV-DUP', 'v']]);
+    expect(after[2]!.why).toMatch(/^코드값 'A'가 3행\(가\)에도 있음/); // 엑셀 행 번호(머리글 포함) — 둘째 데이터 행
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    expect(await changedOf(id)).toEqual([]);
+  });
+
+  it('[S-23][T-P3-G6F1] 수정 4 · 08 불변식 — 다른 공백류(전각 공백 U+3000 · 탭 · U+2003 · U+FEFF · U+2028)로 감싼 그룹명도 보정과 신청 준비가 같은 그룹으로 묶는다', async () => {
+    const id = await codeCase('C-G6F1-08B', '글자공백비', [['Z', '지']], 'g6f1-08b.csv', ['글자공백비,Z,지,1', '글자공백비,A,가,2', '글자공백비,D,라,3', '글자공백비,E,마,4']);
+    await fixNow(id, 'cell', [{ n: 2, values: { grp: `${ch(0x3000)}글자공백비${ch(9)}` } }]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    // 셋째 행도 다른 공백으로 감싸며 값을 A로 — 저장된 둘째(U+3000 · 탭)와 같은 그룹이라 CV-DUP
+    await fixNow(id, 'cell', [{ n: 3, values: { grp: `${ch(0x2003)}글자공백비${ch(0xfeff, 0x2028)}`, v: 'A', nm: '가' } }]);
+    expect((await rowsOf(id)).items.map((r) => [r.st, r.rule ?? null])).toEqual([['same', null], ['new', null], ['err', 'CV-DUP'], ['new', null]]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    // 넷째 값을 A로 — 저장된 둘째 · 셋째(둘 다 앞뒤 공백)와 같은 그룹
+    await fixNow(id, 'cell', [{ n: 4, values: { v: 'A', nm: '가' } }]);
+    expect((await rowsOf(id)).items.map((r) => [r.st, r.rule ?? null])).toEqual([['same', null], ['new', null], ['err', 'CV-DUP'], ['err', 'CV-DUP']]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    expect(await changedOf(id)).toEqual([]);
+  });
+
   it('[T-P3-G6F1] 수정 3 · 측정 — 3만 행 코드 그룹 하나에서 한 행 칸 고치기(그룹 전체 재판정) 시간', async () => {
     await pg.owner.db.insert(schema.codes).values({ id: 'C-G6F1-BIG', src: 'org', name: '큰그룹', chosung: '' } as never);
     const N = 30_000;
