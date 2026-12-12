@@ -257,7 +257,8 @@ test('[T11][F-1220] 공통표준 새 판 3만 행(코드값 포함) — 올리�
   test.setTimeout(3_600_000);
   base = baseURL!;
   // 모델 3개 — 사전 1.66만(시드)에서 먼저 가져온다(반영 뒤 재판정 대상)
-  await makeSystem(base, 'ERP', '통합ERP');
+  // 시드에 ERP가 이미 있으면(main 시드) 그대로 쓴다
+  await makeSystem(base, 'ERP', '통합ERP').catch((e: Error) => { if (!e.message.includes('CONFLICT_DUPLICATE')) throw e; });
   const imp: string[] = [];
   for (const [k, a] of Object.entries(areas)) {
     const r = await importArea(base, 'ERP', a, colRows(k.toUpperCase(), a.cols, 10));
@@ -539,7 +540,23 @@ test('[T11][SC-10][F-372] 사전 검색 — 공통 용어 2.58만 · 단어 4천
   const second = await searchPass(api, cookie, smp).finally(() => { on = false; });
   await sampler;
   const top = [...prof.entries()].filter(([q]) => !q.includes('explain (analyze')).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  note('검색 API 표본', `표본 ${ticks}번 중 실행 중 SQL 없음 ${idleTicks}번 — 많이 보인 SQL: ${top.map(([q, n]) => `[${n}] ${q}`).join(' | ')}`);
+  // API 왕복 가르기 — 인증만(/auth/me) · 같은 검색어 limit 1 대 200(쪽 항목마다 붙는 부가 정보 몫) · 응답 크기(직렬화)
+  const timed = async (u: string) => { const t = performance.now(); const r = await fetch(u, { headers: { cookie } }); const b = await r.arrayBuffer(); return { ms: performance.now() - t, bytes: b.byteLength }; };
+  const meMs: number[] = [];
+  for (let i = 0; i < 30; i++) meMs.push((await timed(`${api}/api/v1/auth/me`)).ms);
+  const split: string[] = [];
+  for (const kind of ['ch3', 'p2', 'cap'] as const) {
+    const qs = smp[kind].slice(0, 20);
+    const one: number[] = [], full: number[] = [], bytes: number[] = [];
+    for (const q of qs) {
+      one.push((await timed(`${api}/api/v1/dictionary/search?${new URLSearchParams({ limit: '1', q })}`)).ms);
+      const f = await timed(`${api}/api/v1/dictionary/search?${new URLSearchParams({ limit: '200', q })}`);
+      full.push(f.ms); bytes.push(f.bytes);
+    }
+    split.push(`${kind}: limit 1 p50 ${r1(pct(one, 0.5))} · limit 200 p50 ${r1(pct(full, 0.5))}ms · 응답 p50 ${(pct(bytes, 0.5) / 1024).toFixed(0)}KB`);
+  }
+  note('검색 API 가르기', `인증만(/auth/me) p50 ${r1(pct(meMs, 0.5))} · p95 ${r1(pct(meMs, 0.95))}ms / ${split.join(' / ')}`);
+  note('검색 API 표본',`표본 ${ticks}번 중 실행 중 SQL 없음 ${idleTicks}번 — 많이 보인 SQL: ${top.map(([q, n]) => `[${n}] ${q}`).join(' | ')}`);
   const lines: string[] = [];
   const bad: string[] = [];
   for (const k of KINDS) {
@@ -607,12 +624,6 @@ test('[T11][SC-10] 가상화 표 — 사전 3만 건 [전체 보기]를 끝까�
   expect(max, `DOM 결과 행 최대 ${max} — 가상화(23 §6 #3 약 40행 · ≤ ${DOM_MAX})`).toBeLessThanOrEqual(DOM_MAX);
 });
 
-
-test('[T11][SC-10][F-372] 판정 — 사전 검색 23 §6 #1(DB 몫 p95, 두 번 중 낮은 값)', () => {
-  expect(judged.search, '검색을 쟀다').not.toBeNull();
-  expect(judged.search).toEqual([]);
-});
-
 test('[T11][F-1213] 판정 — 용어 자동분석 참고선(300 컬럼 3초 · 1,000 컬럼 10초, 넘으면 P6 결정 후보)', () => {
   expect(judged.f1213, '분석을 쟀다').not.toBeNull();
   expect(judged.f1213).toEqual([]);
@@ -623,4 +634,9 @@ test('[T11][F-1220] 공통표준 새 판을 읽는 동안 진행 건수가 오�
   const mid = readSamples.filter((n) => n > 0 && n < ROWS);
   expect(mid.length, `읽는 동안 받은 진행 건수 표본 ${readSamples.join(' → ')} — 0과 전체 사이 값이 둘 이상`).toBeGreaterThanOrEqual(2);
   expect([...readSamples].sort((x, y) => x - y), '줄지 않음').toEqual(readSamples);
+});
+
+test('[T11][SC-10][F-372] 판정 — 사전 검색 23 §6 #1(DB 몫 p95, 두 번 중 낮은 값)', () => {
+  expect(judged.search, '검색을 쟀다').not.toBeNull();
+  expect(judged.search).toEqual([]);
 });

@@ -269,7 +269,8 @@ test('[T11][F-1126] 3만 행 신청 → DA · 최종 승인 → 반영, 영향�
     const t = Math.floor(rows.length / 100) + 1;
     rows.push({ table_name: `PF_T${String(t).padStart(2, '0')}`, table_logical_name: `성능 표 ${t}`, column_name: bigAbbr(i), column_logical_name: bigName(i), data_type: 'VARCHAR2(100)' });
   }
-  await makeSystem(base, 'ERP', '통합ERP');
+  // 시드에 ERP가 이미 있으면(main 시드) 그대로 쓴다
+  await makeSystem(base, 'ERP', '통합ERP').catch((e: Error) => { if (!e.message.includes('CONFLICT_DUPLICATE')) throw e; });
   const mod = await apiLogin(base, 'tmod');
   let area = '';
   const ti = Date.now();
