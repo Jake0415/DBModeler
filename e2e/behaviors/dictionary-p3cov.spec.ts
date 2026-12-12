@@ -7,6 +7,7 @@
 // - 시험 자료는 API로만 만든다(DB 직접 쓰기 없음): tmod 신청 → 결재선 승인 → 반영, 사용처는 엑셀 정의서 가져오기(새 영역).
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
@@ -458,11 +459,14 @@ test.describe('결과 줄 · 필터 팝오버', () => {
 
 // ─────────────────────────── 이력 탭 ───────────────────────────
 test('[BH-dictionary-086] 이력 탭 — 버전의 [이 버전 엑셀] 클릭 → ‘{이름}_{버전}.xlsx — 그 버전의 값’ 알림', async ({ page, accountAuth }) => {
-  P3('버전 엑셀 — g6b-ledger G6B08(사전 엑셀 SC-13 P3)');
+  // T-P3-056 — 사전 항목 한 버전 엑셀 API(dictionaryExportVersion). 맨 위 줄 = 지금 버전, 파일 = 그 버전의 반영 값
   const w = find(WA.name);
   await open(page, accountAuth, 'tmod', sel(w));
   await detailOf(page).getByRole('tab', { name: /^이력/ }).click();
-  await detailOf(page).getByRole('button', { name: '이 버전 엑셀' }).first().click();
+  const [dl] = await Promise.all([page.waitForEvent('download'), detailOf(page).getByRole('button', { name: '이 버전 엑셀' }).first().click()]);
+  expect(dl.suggestedFilename(), '내려받은 파일 이름 = {이름}_V{버전}.xlsx').toBe(`${WA.name}_V${w.ver}.xlsx`);
+  const bytes = readFileSync((await dl.path())!);
+  expect(bytes.subarray(0, 2).toString('latin1'), 'xlsx(zip) 파일').toBe('PK');
   await expect(toastWith(page, new RegExp(`^${WA.name}_V${w.ver}\\.xlsx — 그 버전의 값`))).toBeVisible();
 });
 

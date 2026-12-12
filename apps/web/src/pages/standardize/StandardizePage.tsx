@@ -7,13 +7,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { canUser, inScope } from '@neodb/rules';
-import type { StdAlignAction, StdAlignValues } from '@neodb/domain';
+import { canUser, inScope, naPatternOf } from '@neodb/rules';
+import { POLICY_NA_FIELD, type StdAlignAction, type StdAlignValues } from '@neodb/domain';
+import { newIdemKey } from '../../lib/idempotency';
+import { propose } from '../rules/policyPort';
 import type { Area } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
-import { failureText } from '../../session/failure';
+import { failureSentence, failureText } from '../../session/failure';
 import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
@@ -83,6 +85,9 @@ function useForcedRO(): ForcedRO {
     [],
   );
 }
+
+/** 표준 제외 규칙 추가 신청을 못 할 때(검수 기준 제안 권한 dict.view 없음)의 흐리게 이유 */
+const NA_RULE_OFF = '검수 기준 제안 권한이 없어 신청할 수 없습니다';
 
 export function StandardizePage() {
   const loc = useLocation();
@@ -194,6 +199,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const canEditPerm = canUser(ctx, actor, 'model.edit', target);
   const hasEditRole = canUser(ctx, actor, 'model.edit');
   const canRequest = canUser(ctx, actor, 'dict.request', target);
+  // 표준 제외 규칙 추가 신청 = 검수 기준 제안(rulePolicyPropose — dict.view, BH-standardize-035)
+  const canPropose = canUser(ctx, actor, 'dict.view');
   const forcedRO = forced.gen(areaId) !== undefined;
   const readOnly = !canEditPerm || v.state !== 'edit' || ver !== v.ver || forcedRO;
   // 검토 모드(&audit=1&as=)는 모델로 가는 링크에도 유지(BH-standardize-051 · 목업 101 ~ 102줄)
@@ -964,7 +971,16 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     }
   };
 
-  const record = (st: 'ex' | 'na', why: string) => {
+  /** 비대상 지정의 ‘같은 이름 패턴을 표준 제외 규칙에 추가 신청’ — 고른 컬럼 이름 패턴으로 검수 기준 제안(속성 · naPattern). 비대상 기록은 제안 결과와 상관없이 남는다 */
+  const proposeNaRule = (list: readonly StdAlignRow[], why: string) => {
+    const want = naPatternOf(list);
+    if (!want) return;
+    void propose(api, { k: 'attr', f: POLICY_NA_FIELD, want, why }, newIdemKey()).then((r) => {
+      if (r.ok) toast('같은 이름 패턴의 표준 제외 규칙 추가도 함께 신청했습니다 — DA가 [설정 › 표준 제외 규칙]에서 검토합니다', 'info');
+      else toast(failureSentence('표준 제외 규칙 추가 신청을 보내지 못했습니다', r.error), 'danger');
+    });
+  };
+  const record = (st: 'ex' | 'na', why: string, rule = false) => {
     const act: StdAlignAction = st === 'ex' ? 'keep_ex' : 'mark_na';
     const list = chosenVis.filter((r) => r.actions.includes(act));
     setDlg(null);
@@ -986,6 +1002,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         },
       },
     ]);
+    if (st === 'na' && rule) proposeNaRule(list, why);
   };
 
   /** [다시 분석] 진행 표시(목업 app.js 2628 — aria-busy · loading, BH-standardize-004) — 누른 뒤 다시 읽기가 끝날 때까지 */
@@ -1348,7 +1365,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         </div>
       </div>
       {dlg === 'ex' && <ExDialog rows={chosenVis} onClose={() => setDlg(null)} onGo={(w) => record('ex', w)} />}
-      {dlg === 'na' && <NaDialog rows={chosenVis} onClose={() => setDlg(null)} onGo={(w) => record('na', w)} />}
+      {dlg === 'na' && <NaDialog rows={chosenVis} ruleOff={canPropose ? null : NA_RULE_OFF} onClose={() => setDlg(null)} onGo={(w, rule) => record('na', w, rule)} />}
       {preview && (
         <ApplyDialog
           preview={preview}

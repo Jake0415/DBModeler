@@ -23,8 +23,27 @@ export const POL_FIELD_NAME: Readonly<Record<PolicyRuleKind, Readonly<Record<str
   term: { name: '용어명', abbr: '용어 영문약어명', desc: '설명' },
   code: { abbr: '영문 코드명', name: '코드명', value: '코드값', valueName: '코드값명' },
   entity: { name: '엔터티명', phys: '테이블명(물리)' },
-  attr: { name: '속성명', phys: '컬럼명(물리)' },
+  // naPattern = 표준 제외 규칙 이름 패턴(제안만 받는 칸 — @neodb/domain POLICY_NA_FIELD, T-P3-056)
+  attr: { name: '속성명', phys: '컬럼명(물리)', naPattern: '표준 제외 규칙 이름 패턴' },
 };
+
+/**
+ * 비대상 지정 창의 ‘같은 이름 패턴을 표준 제외 규칙에 추가 신청’(BH-standardize-035) — 고른 컬럼의 물리명(없으면 논리명)을 대문자로, 겹치지 않게 쉼표로.
+ * 제안 값(want) 한도 500자 안까지만 싣는다. 와일드카드(*)로 넓히는 것은 DA가 [설정 › 표준 제외 규칙]에서 정한다.
+ */
+export function naPatternOf(rows: ReadonlyArray<{ phys: string | null; name: string }>, max = 500): string {
+  const out: string[] = [];
+  let len = 0;
+  for (const r of rows) {
+    const p = (r.phys?.trim() || r.name.trim()).toUpperCase();
+    if (!p || out.includes(p)) continue;
+    const add = (out.length ? 2 : 0) + p.length;
+    if (len + add > max) break;
+    out.push(p);
+    len += add;
+  }
+  return out.join(', ');
+}
 export const POL_LVL_NAME: Readonly<Record<RuleLevel, string>> = { block: '차단', warn: '경고', off: '미적용' };
 /** 모델 입력 규칙의 등급 이름 */
 export const POL_INPUT_LVL_NAME: Readonly<Record<RuleLevel, string>> = { block: '막음', warn: '경고', off: '끔' };

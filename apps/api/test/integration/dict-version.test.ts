@@ -1,0 +1,143 @@
+import 'reflect-metadata';
+import { inflateRawSync } from 'node:zlib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import type { Role } from '@neodb/domain';
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { PW, addUser, appUrl, startApi, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+/*
+ * T-P3-056 통합 — 사전 항목 한 버전 엑셀(GET /dictionary/{kind}/{id}/versions/{ver}/xlsx, BH-dictionary-086 · F-1235):
+ * 그 버전의 반영 값 · 파일 이름 ‘{이름}_V{버전}.xlsx’ · 권한(상세와 같은 404 — 없는 항목 · 남의 시스템 전용 코드 · 기록 없는 버전) · 내려받기 감사.
+ */
+const ACCOUNTS: Record<string, { roles: Role[]; systems: string[] }> = {
+  vda: { roles: ['da'], systems: ['ERP'] },
+  vmod: { roles: ['modeler'], systems: ['ERP'] },
+  vout: { roles: ['modeler'], systems: [] }, // 외주(담당 시스템만 본다) · 담당 없음 — ERP 전용 코드를 못 본다
+};
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** xlsx(zip) 안 파일 하나를 글자로 — 쓰는 쪽(xlsx-write)은 deflate 또는 저장만 쓴다 */
+function zipText(buf: Buffer, name: string): string {
+  for (let o = 0; o + 30 <= buf.length && buf.readUInt32LE(o) === 0x04034b50;) {
+    const method = buf.readUInt16LE(o + 8), size = buf.readUInt32LE(o + 18), nl = buf.readUInt16LE(o + 26), xl = buf.readUInt16LE(o + 28);
+    const n = buf.subarray(o + 30, o + 30 + nl).toString('utf8'), at = o + 30 + nl + xl, data = buf.subarray(at, at + size);
+    if (n === name) return (method === 8 ? inflateRawSync(data) : data).toString('utf8');
+    o = at + size;
+  }
+  throw new Error(`zip에 ${name}이 없다`);
+}
+/** 시트의 글자 셀을 줄마다 */
+const sheetRows = (xml: string): string[][] =>
+  [...xml.matchAll(/<row [^>]*>(.*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<t[^>]*>(.*?)<\/t>|<v>(.*?)<\/v>/g)].map((c) => c[1] ?? c[2]!));
+
+describe('통합: 사전 항목 한 버전 엑셀(T-P3-056)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  const ck: Record<string, string> = {};
+  let seq = 0;
+
+  async function req(method: 'GET' | 'POST' | 'PUT', url: string, o: { who?: string; body?: unknown; ifMatch?: number } = {}) {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (method === 'POST' && (url === '/approvals' || url.startsWith('/systems'))) headers['idempotency-key'] = `k-${Math.random()}`;
+    const res = await api.app.inject({ method, url: `/api/v1${url}`, headers, ...(o.body !== undefined ? { payload: o.body as object } : {}), ...(o.who ? { cookies: { neodb_sid: ck[o.who]! } } : {}) });
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = {}; }
+    return { status: res.statusCode, body, headers: res.headers as Record<string, string>, raw: res.body, buf: res.rawPayload };
+  }
+  async function approved(items: unknown[]): Promise<string> {
+    const r = await req('POST', '/approvals', { who: 'vmod', body: { type: 'dict', basket: `p3056-${++seq}`, title: `신청 ${seq}`, why: '버전 엑셀 시험', items } });
+    expect(r.status, r.raw).toBe(201);
+    const id = String(r.body.id);
+    const d = await req('GET', `/approvals/${id}`, { who: 'vda' });
+    const a = await req('POST', `/approvals/${id}/approve`, { who: 'vda', ifMatch: Number(d.body.rev), body: {} });
+    expect([a.status, a.body.step], a.raw).toEqual([200, 'done']);
+    return id;
+  }
+  const xlsx = (who: string, kind: string, id: string, ver: number | string) => req('GET', `/dictionary/${kind}/${encodeURIComponent(id)}/versions/${ver}/xlsx`, { who });
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    api = await startApi(appUrl(pg));
+    await addUser(pg.db, { id: 'vadm', roles: ['admin'] });
+    ck.vadm = (await api.login('vadm', PW)).cookie!;
+    const s = await req('POST', '/systems', { who: 'vadm', body: { code: 'ERP', name: 'ERP 시스템', dbms: 'Oracle', dbmsVersion: '19c', schema: 'erp' } });
+    expect(s.status, s.raw).toBe(201);
+    for (const [id, o] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles: o.roles });
+      await pg.db.update(schema.users).set({ name: `시험 ${id}` }).where(eq(schema.users.id, id));
+      if (id === 'vout') await pg.owner.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' }).where(eq(schema.users.id, id));
+      for (const systemCode of o.systems) await pg.db.insert(schema.userSystems).values({ userId: id, systemCode });
+      ck[id] = (await api.login(id, PW)).cookie!;
+    }
+    // 사전 결재는 DA 한 번에 끝나게(최종 결재 없음)
+    const p = (await req('GET', '/approval-policy', { who: 'vadm' })).body as { ver: number; finalDict: boolean; selfAppr: boolean };
+    if (p.finalDict) expect((await req('PUT', '/approval-policy', { who: 'vadm', ifMatch: p.ver, body: { finalDict: false, selfAppr: p.selfAppr, why: '시험 정책' } })).status).toBe(200);
+  }, 180_000);
+
+  afterAll(async () => {
+    await api?.close();
+    await pg?.stop();
+  });
+
+  it('[BH-dictionary-086] 버전마다 그 버전의 값 — 파일 이름 {이름}_V{버전}.xlsx · 머리 · 칸 · 값, 내려받기 감사', async () => {
+    const doc1 = await approved([{ key: 'w', kind: 'word', op: 'add', name: '버전엑셀', abbr: 'VXL', after: { eng: 'Version Excel', description: '처음 설명' } }]);
+    const hist = async () => {
+      const r = await req('GET', '/dictionary/changes?per=all&limit=200', { who: 'vmod' });
+      return (r.body.items as Array<{ docId: string; itemId: string }>).find((x) => x.docId === doc1)!;
+    };
+    const id = (await hist()).itemId;
+    await approved([{ key: 'c', kind: 'word', op: 'change', itemId: id, itemVer: 1, name: '버전엑셀', abbr: 'VXL', after: { description: '바뀐 설명' } }]);
+    const detail = await req('GET', `/dictionary/word/${id}`, { who: 'vmod' });
+    expect((detail.body.history as Array<{ ver: number }>).map((h) => h.ver)).toEqual([2, 1]);
+
+    const v1 = await xlsx('vmod', 'word', id, 1);
+    expect(v1.status, v1.raw).toBe(200);
+    expect(v1.headers['content-type']).toContain(XLSX);
+    expect(v1.headers['content-disposition']).toContain(`filename*=UTF-8''${encodeURIComponent('버전엑셀_V1.xlsx')}`);
+    expect(v1.headers['cache-control']).toBe('no-store');
+    const rows1 = sheetRows(zipText(v1.buf, 'xl/worksheets/sheet1.xml'));
+    expect(rows1[0]).toEqual(['항목 ID', id]);
+    expect(rows1).toContainEqual(['버전', 'V1']);
+    expect(rows1).toContainEqual(['결재 문서', doc1]);
+    expect(rows1).toContainEqual(['칸', '값']);
+    expect(rows1).toContainEqual(['이름', '버전엑셀']);
+    expect(rows1).toContainEqual(['설명', '처음 설명']);
+    expect(rows1).toContainEqual(['영문명', 'Version Excel']);
+    const rows2 = sheetRows(zipText((await xlsx('vmod', 'word', id, 2)).buf, 'xl/worksheets/sheet1.xml'));
+    expect(rows2).toContainEqual(['버전', 'V2']);
+    expect(rows2).toContainEqual(['설명', '바뀐 설명']);
+    expect(rows2).not.toContainEqual(['설명', '처음 설명']);
+
+    const audits = await pg.owner.pool.query<{ act: string; target: string; actor_id: string }>("select act, target, actor_id from audit.events where act = '내려받기 — 사전 항목 버전' order by id");
+    expect(audits.rows.map((a) => [a.target, a.actor_id])).toEqual([[`버전엑셀(${id}) V1`, 'vmod'], [`버전엑셀(${id}) V2`, 'vmod']]);
+  });
+
+  it('[BH-dictionary-086] 상세와 같은 404 — 없는 항목 · 기록 없는 버전 · 남의 시스템 전용 코드, 형식 오류는 400', async () => {
+    expect((await xlsx('vmod', 'word', 'W-NONE', 1)).status).toBe(404);
+    const doc = await approved([{ key: 'w', kind: 'word', op: 'add', name: '버전없음', abbr: 'VNO', after: { eng: 'No', description: '설명' } }]);
+    const r = await req('GET', '/dictionary/changes?per=all&limit=200', { who: 'vmod' });
+    const id = (r.body.items as Array<{ docId: string; itemId: string }>).find((x) => x.docId === doc)!.itemId;
+    expect((await xlsx('vmod', 'word', id, 1)).status).toBe(200);
+    expect((await xlsx('vmod', 'word', id, 9)).body).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await xlsx('vmod', 'term', id, 1)).toMatchObject({ status: 404 });
+    expect((await xlsx('vmod', 'nope', id, 1)).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'kind' });
+    expect((await xlsx('vmod', 'word', id, 0)).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'ver' });
+    expect((await xlsx('vmod', 'word', id, 'x')).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'ver' });
+    expect((await req('GET', `/dictionary/word/${id}/versions/1/xlsx`)).status).toBe(401);
+
+    // ERP 전용 코드 — ERP를 보는 계정은 받고, 범위 밖 계정은 상세처럼 404
+    const cdoc = await approved([{ key: 'c', kind: 'code', op: 'add', name: '버전전용코드', abbr: 'VSYS_CD', after: { ownType: 'CHAR', ownLength: 1, scope: 'system', targetSystem: 'ERP', values: [{ value: 'A', meaning: '가', sort: 1 }] } }]);
+    const cr = await req('GET', '/dictionary/changes?per=all&limit=200', { who: 'vmod' });
+    const cid = (cr.body.items as Array<{ docId: string; itemId: string }>).find((x) => x.docId === cdoc)!.itemId;
+    expect((await req('GET', `/dictionary/code/${cid}`, { who: 'vout' })).status).toBe(404);
+    expect((await xlsx('vout', 'code', cid, 1)).status).toBe(404);
+    const ok = await xlsx('vmod', 'code', cid, 1);
+    expect(ok.status, ok.raw).toBe(200);
+    expect(sheetRows(zipText(ok.buf, 'xl/worksheets/sheet1.xml'))).toContainEqual(['코드값', 'A 가']);
+  });
+});

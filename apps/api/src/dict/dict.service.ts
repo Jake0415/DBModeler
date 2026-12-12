@@ -1,18 +1,25 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { apiError, APPR_REVIEW_STEPS, DICT_KINDS, type Actor, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, chosungOf, dictRelated, dictUsageSplit } from '@neodb/rules';
+import { apiError, APPR_REVIEW_STEPS, DICT_KIND_NAME, DICT_KINDS, type Actor, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
+import { canUser, capTotal, chosungOf, dictRelated, dictUsageSplit, dictVersionFields } from '@neodb/rules';
+import { insertAudit } from '@neodb/db';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { DB, POOL, type Db } from '../common/db.provider.js';
 import { docsVisibleTo, loadRulesCtx, pendingForItem, pendingForItems } from '../approvals/approvals.sql.js';
 import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
+import { attachment, writeXlsx } from '../dict-batch/xlsx-write.js';
 import { hiddenCodeSystems, loadCodeGroups } from './code-groups.js';
 import { encodeDictCursor, parseCodeGroupsQuery, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE, type PendingAdd, type SearchEnv } from './dict.sql.js';
 import { deleteDocOf, loadLives } from './dict-life.js';
 import { readRelated } from './dict-related.sql.js';
 import { loadUsageRows, loadUseCounts, loadUsedRefKeys, USAGE_MAX } from './dict-usage.js';
+
+/** 사전 항목 한 버전 엑셀 감사 이름(T-P3-056) */
+export const DICT_VERSION_EXPORT_ACT = '내려받기 — 사전 항목 버전';
+/** 한국 시각 ‘2026-12-11 09:30’ */
+const kstMinute = (iso: string): string => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 16).replace('T', ' ');
 
 export interface DictSearchPage {
   items: DictSearchItem[];
@@ -238,15 +245,47 @@ export class DictService {
     return { items: rows.map((r) => ({ id: r.id, kind: 'word' as const, name: r.name, abbr: r.abbr })), total: ids.length };
   }
 
-  async getItem(actor: Actor, kind: DictKind, id: string) {
-    this.recheck(actor);
+  /** 상세를 볼 수 있는 행 — 없는 항목 · 남의 시스템 전용 코드(T-P3-902 · R-28)는 없는 것과 같다(404). hide = 연관 코드에서 뺄 시스템 */
+  private async visibleRow(actor: Actor, kind: DictKind, id: string): Promise<{ r: Record<string, unknown>; hide: string[] }> {
     const { table } = KIND_TABLE[kind];
     const { rows } = await this.pool.query<Record<string, unknown>>(`select * from dict.${table} where id = $1`, [id]);
     const r = rows[0];
     if (!r) throw fail('NOT_FOUND');
-    // 남의 시스템 전용 코드(T-P3-902 · R-28) — 상세는 없는 것과 같고, 도메인 · 용어의 연관 코드에서도 뺀다
+    // 남의 시스템 전용 코드 — 상세는 없는 것과 같고, 도메인 · 용어의 연관 코드에서도 뺀다
     const hide = kind === 'code' || kind === 'domain' || kind === 'term' ? await this.hiddenSystems(actor) : [];
     if (kind === 'code' && r.scope === 'system' && hide.includes(String(r.target_system))) throw fail('NOT_FOUND');
+    return { r, hide };
+  }
+
+  /**
+   * 사전 항목 한 버전 엑셀(T-P3-056 · BH-dictionary-086) — 그 버전 반영 기록의 after(반영 뒤 실제 행)를 칸 · 값 표로. 권한 · 404는 상세와 같고,
+   * 반영 기록이 없는 버전도 404. 내려받기 감사를 남기지 못하면 파일을 주지 않는다(변경 내역 내려받기와 같은 규칙).
+   */
+  async exportVersion(actor: Actor, kind: DictKind, id: string, ver: number, ip: string | null): Promise<{ body: Buffer; disposition: string }> {
+    this.recheck(actor);
+    const { r } = await this.visibleRow(actor, kind, id);
+    const life = (await loadLives(this.db, [{ kind, id }])).get(`${kind}:${id}`);
+    if (!life) throw fail('NOT_FOUND');
+    const h = (await appliedHistory(this.db, kind, id)).find((x) => x.ver === ver && x.after);
+    if (!h) throw fail('NOT_FOUND');
+    const name = String(r.name ?? ''), label = `V${ver}`;
+    const rows: Array<Array<string | null>> = [
+      ['항목 ID', id], ['종류', DICT_KIND_NAME[kind]], ['버전', label], ['반영 시각', kstMinute(h.at)], ['결재 문서', h.docId], ['처리자', h.byName ?? h.by],
+      [], ['칸', '값'], ...dictVersionFields(h.after).map((f) => [f.label, f.value]),
+    ];
+    try {
+      await this.db.transaction((tx) => insertAudit(tx, {
+        actor: { id: actor.id, name: actor.name }, ip, kind: 'work', act: DICT_VERSION_EXPORT_ACT, target: `${name}(${id}) ${label}`, why: '', sysCode: null, before: null, after: { kind, id, ver, doc: h.docId },
+      }));
+    } catch {
+      throw fail('SERVER_AUDIT_FAILED', { verb: '내려받기' });
+    }
+    return { body: writeXlsx([{ name: `${name}_${label}`, rows }]), disposition: attachment(`${name}_${label}.xlsx`) };
+  }
+
+  async getItem(actor: Actor, kind: DictKind, id: string) {
+    this.recheck(actor);
+    const { r, hide } = await this.visibleRow(actor, kind, id);
     const empty: RefList = { items: [], total: 0 };
     const rel: { words: RefList; terms: RefList; domain: Ref | null; codes: RefList; domains?: RefList } = { words: empty, terms: empty, domain: null, codes: empty };
     let word = null, domain = null, term = null, code = null;

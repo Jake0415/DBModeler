@@ -332,7 +332,7 @@ test.describe('표준 맞추기', () => {
   const rowsSel = (p: Page) => p.locator('#rows input[type="checkbox"]:not([disabled])');
 
   test('[BH-standardize-035] 비대상으로 지정 창 — ‘표준 제외 규칙에 추가 신청’ 체크 후 지정 → ‘같은 이름 패턴의 표준 제외 규칙 추가도 함께 신청했습니다 — DA가 [설정 › 표준 제외 규칙]에서 검토합니다’', async ({ page, accountAuth }) => {
-    DEFECT('표준 제외 규칙 신청을 받는 계약이 없다 — 검수 기준 제안(rulePolicyPropose)은 정해진 규칙 칸(POLICY_RULE_FIELDS)만 받고 제외 규칙은 설정 값이 아니다(rules STD_NA_RULES 고정)');
+    // T-P3-056 — 검수 기준 제안이 속성 · 표준 제외 규칙 이름 패턴(naPattern) 칸을 받는다
     await open(page, accountAuth, 'tmod', `/standardize?area=${area1}`);
     await rowsSel(page).first().check();
     await page.locator('#sd-more').click();
@@ -343,6 +343,20 @@ test.describe('표준 맞추기', () => {
     await dlg.locator('#na-rule').check();
     await dlg.locator('#na-go').click();
     await expect(toastWith(page, '같은 이름 패턴의 표준 제외 규칙 추가도 함께 신청했습니다 — DA가 [설정 › 표준 제외 규칙]에서 검토합니다')).toBeVisible();
+    // 검수 기준 제안이 실제로 만들어졌다 — 신청자 · DA 모두 목록에서 본다(속성 · 표준 제외 규칙 이름 패턴, 검토 대기)
+    type Prop = { k: string; f: string; label: string; want: string; why: string; state: string; by: { id: string } };
+    const mine = (who: APIRequestContext) => who.get('/api/v1/rule-policy/proposals').then((r) => ok<{ items: Prop[] }>(r, '제안 목록')).then((x) => x.items.filter((p) => p.f === 'naPattern' && p.why.endsWith('P3COVB 코드성 칸')));
+    const [m, da] = [await apiLogin(base(), 'tmod'), await apiLogin(base(), 'tda')];
+    try {
+      const got = await mine(m);
+      expect(got, '신청자 목록에 제안 하나').toHaveLength(1);
+      expect(got[0]).toMatchObject({ k: 'attr', f: 'naPattern', label: '속성(모델) · 표준 제외 규칙 이름 패턴', state: 'open', by: { id: 'tmod' }, why: '연계·이관용 임시 컬럼 · P3COVB 코드성 칸' });
+      expect(got[0]!.want, '이름 패턴 = 고른 컬럼 물리명(대문자)').toMatch(/^[A-Z0-9_가-힣]+(, [A-Z0-9_가-힣]+)*$/);
+      expect((await mine(da)).map((p) => p.want), 'DA도 같은 제안을 본다').toEqual([got[0]!.want]);
+    } finally {
+      await m.dispose();
+      await da.dispose();
+    }
   });
 
   test('[BH-standardize-056] 고른 행 중 용어 신청 묶음 · 후보 등록이 합쳐 10건 이상 — 요약 줄 ‘많을 때는 용어 자동분석이 … — [그쪽으로]’(마법사로) · 신청 · 후보 등록은 그대로 가능', async ({ page, accountAuth }) => {

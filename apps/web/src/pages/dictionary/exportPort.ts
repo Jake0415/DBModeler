@@ -4,8 +4,8 @@
  * 행 서명(숨김 열) · 파일 이름 · 기준본 기록은 서버 몫 — 화면은 받은 파일을 그대로 저장한다.
  * 행위자 헤더 = 화면이 아는 계정(session/actor), 거절(409 SESSION_ACTOR_MISMATCH)은 셸에 알린다(uploadPort와 같은 방식).
  */
-import { actorHeaders, fileNameOf, toApiError, type ClientError } from '@neodb/api-client';
-import { apiError, DICT_BATCH_KINDS, type DictBatchKind } from '@neodb/domain';
+import { actorHeaders, fileNameOf, toApiError, type ApiClient, type ApiResult, type ClientError } from '@neodb/api-client';
+import { apiError, DICT_BATCH_KINDS, type DictBatchKind, type DictKind } from '@neodb/domain';
 import { currentActor, watchActorFetch } from '../../session/actor';
 
 export type ExportScope = 'filter' | 'org' | 'blank';
@@ -49,3 +49,10 @@ export async function createDictExport(input: ExportInput, fetchFn: typeof fetch
   }
   return { ok: false, status: res.status, error: toApiError(res.status, parsed, res.headers.get('x-request-id')) };
 }
+
+/**
+ * 사전 항목 한 버전 엑셀(GET /api/v1/dictionary/{kind}/{id}/versions/{ver}/xlsx — 계약 조각 dict-version.openapi.json dictionaryExportVersion, T-P3-056 · BH-dictionary-086).
+ * 권한 · 404는 상세와 같다. 파일 이름(‘{이름}_V{버전}.xlsx’)은 서버의 Content-Disposition
+ */
+export const downloadItemVersion = (api: ApiClient, kind: DictKind, id: string, ver: number): Promise<ApiResult<Blob>> =>
+  api.request<Blob>('GET', '/api/v1/dictionary/{kind}/{id}/versions/{ver}/xlsx', { path: { kind, id, ver }, responseType: 'blob' });

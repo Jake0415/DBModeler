@@ -2,6 +2,7 @@
 // 표준 맞추기 화면(SC-34) — 가짜 std-align 서버로 머리 · 칩 · 표 · 기본 선택 · 일괄 막대 · 예외/비대상 창 · 미리보기 → 적용 창 · 적용 순서 ·
 // 머리 상태(building · stale · failed) · 권한별 화면(편집 / 조회 전용 / 범위 밖 403) · 맥락 띠 · 가져오기 띠 · 보완 띠.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { naPatternOf } from '@neodb/rules';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from '../render';
 import { meOf } from '../fixtures';
@@ -170,12 +171,46 @@ describe('선택 · 처리 · 일괄 막대', () => {
     fireEvent.click($('#sd-more'));
     fireEvent.click($('#sd-na'));
     expect($('#na-go').getAttribute('aria-disabled')).toBe('true');
-    expect($<HTMLInputElement>('#na-rule').disabled).toBe(true);
+    expect($<HTMLInputElement>('#na-rule').disabled).toBe(false);
     fireEvent.change($('#na-kind'), { target: { value: '외부 시스템 소유 컬럼' } });
     fireEvent.change($('#na-why'), { target: { value: '타 시스템' } });
     fireEvent.click($('#na-go'));
     expect(await screen.findByText(/2건을 비대상으로 지정했습니다/)).toBeTruthy();
     expect(trOf('at1').textContent).toContain('사유: 외부 시스템 소유 컬럼 · 타 시스템');
+  });
+  it('[BH-standardize-035] 비대상 창 — ‘같은 이름 패턴을 표준 제외 규칙에 추가 신청’ 체크 후 지정 → 검수 기준 제안(속성 · naPattern) + 안내 토스트, 체크 안 하면 제안 없음', async () => {
+    const { f } = await open('/standardize?area=a1');
+    fireEvent.click($('#sd-more'));
+    fireEvent.click($('#sd-na'));
+    fireEvent.change($('#na-why'), { target: { value: '적재용' } });
+    fireEvent.click($('#na-go'));
+    expect(await screen.findByText(/비대상으로 지정했습니다/)).toBeTruthy();
+    expect(stdSentOf(f, 'propose')).toEqual([]);
+    cleanup();
+    const o = await open('/standardize?area=a1');
+    fireEvent.click($('#sd-more'));
+    fireEvent.click($('#sd-na'));
+    fireEvent.change($('#na-why'), { target: { value: '적재용' } });
+    fireEvent.click($('#na-rule'));
+    fireEvent.click($('#na-go'));
+    expect(await screen.findByText('같은 이름 패턴의 표준 제외 규칙 추가도 함께 신청했습니다 — DA가 [설정 › 표준 제외 규칙]에서 검토합니다')).toBeTruthy();
+    const sent = stdSentOf(o.f, 'propose');
+    expect(sent).toHaveLength(1);
+    const marked = o.f.rows.filter((r) => trOf(r.itemId)?.textContent?.includes('사유: 연계·이관용 임시 컬럼 · 적재용'));
+    expect(marked.length).toBeGreaterThan(0);
+    expect(sent[0]!.body).toEqual({ k: 'attr', f: 'naPattern', want: naPatternOf(marked), why: '연계·이관용 임시 컬럼 · 적재용' });
+    expect(sent[0]!.headers.get('idempotency-key')).toBeTruthy();
+  });
+  it('[BH-standardize-035] 제외 규칙 제안이 실패하면 — 비대상 기록은 그대로, 실패 알림', async () => {
+    const { f } = await open('/standardize?area=a1', 'tmodin', (x) => (x.stdQueue.propose = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' } }]));
+    fireEvent.click($('#sd-more'));
+    fireEvent.click($('#sd-na'));
+    fireEvent.change($('#na-why'), { target: { value: '적재용' } });
+    fireEvent.click($('#na-rule'));
+    fireEvent.click($('#na-go'));
+    expect(await screen.findByText(/표준 제외 규칙 추가 신청을 보내지 못했습니다/)).toBeTruthy();
+    expect(stdSentOf(f, 'propose')).toHaveLength(1);
+    expect(f.rows.some((r) => trOf(r.itemId)?.textContent?.includes('사유: 연계·이관용 임시 컬럼 · 적재용')), '비대상 기록은 남는다').toBe(true);
   });
 });
 

@@ -165,6 +165,21 @@ export function dictChangeFields(before: Record<string, unknown> | null | undefi
     .filter((f) => f.before !== f.after);
 }
 
+/** 한 버전의 칸 · 값(T-P3-056 · BH-dictionary-086 — 이력 [이 버전 엑셀]) */
+export interface DictVersionField { field: string; label: string; value: string }
+/**
+ * 사전 항목 한 버전의 값 — 그 버전 반영 기록의 after(반영 뒤 실제 행). 칸 이름 · 값 글자는 변경 내역과 같은 규칙(DICT_FIELD_LABEL · text),
+ * 식별 · 버전 · 시각 칸(META)과 빈 값은 뺀다. 참/거짓은 예 · 아니오.
+ */
+export function dictVersionFields(after: Record<string, unknown> | null | undefined): DictVersionField[] {
+  if (!after) return [];
+  const a = 'privacyKind' in after ? privacyMerged(after) : after;
+  return Object.keys(a)
+    .filter((k) => !META.has(k))
+    .map((field) => ({ field, label: DICT_FIELD_LABEL[field] ?? field, value: typeof a[field] === 'boolean' ? (a[field] ? '예' : '아니오') : text(field, a[field]) }))
+    .filter((f) => f.value !== '');
+}
+
 type CodeValueSnap = Parameters<typeof codeValueText>[0] & { parentValue?: string | null; sort?: number };
 const inOrder = (v: readonly CodeValueSnap[]): CodeValueSnap[] => [...v].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
 /** 코드값의 순서만 바뀌었으면 ‘코드값 순서’ 한 줄로(값이 바뀐 것으로 보이지 않게). 값이 달라졌으면 null */

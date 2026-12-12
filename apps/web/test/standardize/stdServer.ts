@@ -71,7 +71,7 @@ export interface FakeStd extends FakeCatalog {
    * 승인 용어(T-DONE) 행의 기본 원본 = 신청에 연결된 상태(s 'req' · doc `REQ-<itemId>` · cand 없음 — 실제 서버 alignWatch apply_term 형태)
    */
   raw: Record<string, StdAlignValues>;
-  stdQueue: Partial<Record<'list' | 'preview' | 'apply' | 'judge' | 'request', Canned[]>>;
+  stdQueue: Partial<Record<'list' | 'preview' | 'apply' | 'judge' | 'request' | 'propose', Canned[]>>;
   stdSent: Array<{ op: string; url: string; body: unknown; headers: Headers }>;
   /** 적용 요청을 받은 뒤 부르는 시험 갈고리(그사이 바뀜 흉내) */
   onApply?: () => void;
@@ -189,6 +189,12 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
     if (dom && method === 'GET') {
       const name = f.domains[decodeURIComponent(dom[1]!)];
       return name ? { status: 200, body: { id: dom[1], kind: 'domain', name, abbr: '', description: '' } } : { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
+    }
+    // 검수 기준 제안(표준 제외 규칙 추가 신청 — BH-standardize-035)
+    if (u.pathname === '/api/v1/rule-policy/proposals' && method === 'POST') {
+      f.stdSent.push({ op: 'propose', url, body, headers });
+      const b = body as { k: string; f: string; want: string; why: string };
+      return take('propose') ?? { status: 201, body: { id: 7, no: 'PP-007', rev: 1, ...b, label: '속성(모델) · 표준 제외 규칙 이름 패턴', baseVer: 3, state: 'open', by: { id: 'tmodin', name: '김모델' }, at: '2026-12-12T00:00:00.000Z', doneBy: null, doneAt: null } };
     }
     if (u.pathname.startsWith('/api/v1/approvals') && method === 'GET') f.apprReads += 1;
     if (u.pathname === '/api/v1/approvals' && method === 'POST') {

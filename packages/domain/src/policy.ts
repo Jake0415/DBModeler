@@ -220,6 +220,14 @@ export const POLICY_PROPOSAL_STATE_NAME: Readonly<Record<PolicyProposalState, st
 /** 화면 번호 — 목업 PP-001 */
 export const policyProposalNo = (id: number): string => `PP-${String(id).padStart(3, '0')}`;
 
+/**
+ * 표준 제외 규칙 이름 패턴(T-P3-056 · BH-standardize-035) — 제안만 받는 칸. 목업 rules.html ‘표준 제외 규칙 › 속성 · 컬럼 › 이름 패턴’.
+ * 규칙 칸(POLICY_RULE_FIELDS)이 아니다 — 규칙 표 · 변경 비교는 이 칸을 돌지 않는다. DA가 [설정 › 표준 제외 규칙]에서 검토한다.
+ */
+export const POLICY_NA_FIELD = 'naPattern';
+/** 제안할 수 있는 칸 — 규칙 칸 + 속성 종류의 표준 제외 규칙 이름 패턴 */
+export const policyProposalFields = (k: PolicyRuleKind): readonly string[] => (k === 'attr' ? [...POLICY_RULE_FIELDS.attr, POLICY_NA_FIELD] : POLICY_RULE_FIELDS[k]);
+
 export interface PolicyProposalBody { k: PolicyRuleKind; f: string; want: string; why: string }
 export function checkPolicyProposalBody(v: unknown): Check<PolicyProposalBody> {
   const o = obj(v);
@@ -228,7 +236,7 @@ export function checkPolicyProposalBody(v: unknown): Check<PolicyProposalBody> {
   if (x) return { ok: false, field: x };
   const k = POLICY_RULE_KINDS.find((y) => y === o.k);
   if (!k) return { ok: false, field: 'k' };
-  if (!oneOf(POLICY_RULE_FIELDS[k], o.f)) return { ok: false, field: 'f' };
+  if (!oneOf(policyProposalFields(k), o.f)) return { ok: false, field: 'f' };
   for (const c of ['want', 'why'] as const) {
     const t = o[c];
     if (typeof t !== 'string' || !t.trim() || t.length > POLICY_LIMITS[c]) return { ok: false, field: c };

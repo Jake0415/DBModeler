@@ -340,6 +340,52 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
     ]));
     expect(ev.textContent).not.toContain('(빈 값)');
   });
+  it('[BH-dictionary-086] 이력 탭 — 버전의 [이 버전 엑셀] → 그 버전 엑셀 API를 받아 저장 + ‘{이름}_{버전}.xlsx — 그 버전의 값’ 알림, 실패는 오류 알림', async () => {
+    const H = [
+      { docId: 'REQ-2', title: '설명 변경', op: 'change' as const, ver: 2, at: '2026-12-02T01:00:00.000Z', by: 'tda', byName: '이데이터', why: null, before: { name: '고객', description: '옛 설명' }, after: { name: '고객', description: '새 설명' } },
+      { docId: 'REQ-1', title: '단어 추가', op: 'add' as const, ver: 1, at: '2026-12-01T01:00:00.000Z', by: 'tda', byName: '이데이터', why: null, before: null, after: { name: '고객', abbr: 'CUST' } },
+    ];
+    const s = fakeDict(fakeAuth(meOf('tda')), ITEMS, [detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2, history: H })]);
+    const got: string[] = [];
+    let fail = false;
+    const responder: typeof s.responder = (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      if (!/\/versions\/\d+\/xlsx$/.test(p)) return s.responder(url, init);
+      got.push(`${init.method ?? 'GET'} ${p}`);
+      if (fail) return { status: 404, body: { code: 'NOT_FOUND', message: '요청을 처리하지 않았습니다. 찾는 대상이 없습니다' } };
+      const ver = /versions\/(\d+)/.exec(p)![1];
+      return new Response(new Blob(['PK']), { status: 200, headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`고객_V${ver}.xlsx`)}` } });
+    };
+    const created: Blob[] = [];
+    const U = URL as unknown as Record<string, unknown>;
+    U.createObjectURL = (b: Blob) => (created.push(b), 'blob:x');
+    U.revokeObjectURL = () => {};
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+    try {
+      renderApp('/dictionary?all=1&sel=word%2FW-1', responder);
+      fireEvent.click(await screen.findByRole('tab', { name: '이력 2' }));
+      const ev = panel().querySelectorAll<HTMLElement>('.tl .ev');
+      expect(ev.length).toBe(2);
+      expect(within(ev[1]!).getAllByRole('button', { name: '이 버전 엑셀' })).toHaveLength(1);
+      fireEvent.click(within(ev[1]!).getByRole('button', { name: '이 버전 엑셀' }));
+      expect(await screen.findByText('고객_V1.xlsx — 그 버전의 값')).toBeTruthy();
+      expect(got).toEqual(['GET /api/v1/dictionary/word/W-1/versions/1/xlsx']);
+      expect(saved).toEqual(['고객_V1.xlsx']);
+      expect(created).toHaveLength(1);
+      fail = true;
+      fireEvent.click(within(ev[0]!).getByRole('button', { name: '이 버전 엑셀' }));
+      expect(await screen.findByText(/이 버전 엑셀을 내려받지 못했습니다/)).toBeTruthy();
+      expect(got[1]).toBe('GET /api/v1/dictionary/word/W-1/versions/2/xlsx');
+      expect(saved).toEqual(['고객_V1.xlsx']);
+    } finally {
+      delete U.createObjectURL;
+      delete U.revokeObjectURL;
+      vi.restoreAllMocks();
+    }
+  });
   it('[BH-dictionary-087][BH-dictionary-088] 연관 탭 — 관계 · 항목, 이름을 누르면 그 항목 상세로', async () => {
     const s = server();
     renderApp('/dictionary?all=1&sel=term%2FT-1', s.responder);
