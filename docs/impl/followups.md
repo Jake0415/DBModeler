@@ -1344,3 +1344,4 @@
 | F-1337 | TP4002-05 apps/worker/test/read-common.test.ts:49 — F-1243 시험 입력이 두 집계 방식 모두 같은 알림 수(16)라 RED를 보이지 못함. 머리글 · 빈 행 포함일 때만 1,000행 경계를 넘는 입력으로 | 중간 | P4 G6 | T-P4-002 리뷰 1([리뷰](reviews/T-P4-002-review.md)) |
 | F-1338 | TP4004b-06 apps/web/src/pages/model/cand/useModelCands.tsx:84 — 캐시가 빈 첫 판정 조회 중 후보 등록이 성공하면 TanStack Query가 진행 중인 등록 전 요청을 재사용해 표지가 갱신되지 않을 수 있음. 진행 중 요청 취소 뒤 다시 읽기 + 지연 응답 시험 | 중간 | P4 G6 | T-P4-004b 리뷰 1([리뷰](reviews/T-P4-004b-review.md)) |
 | F-1339 | TP4003-R21 apps/web/test/p4-003-excel-import.test.ts:198 — 진행 기록 모의의 마지막 조건(n === TOTAL 강제 기록)이 worker(마지막 청크 flush(false) → 완료 처리 flush(true))와 다름. 청크 기록과 완료 처리를 worker 조건대로 | 낮음 | P4 G6 | T-P4-003 재리뷰 2([리뷰](reviews/T-P4-003-review.md)) |
+| F-1340 | TP4004b-R11 apps/web/src/pages/standardize/StandardizePage.tsx:821 · 880 — 최초 후보 등록 성공 때 공용 성공 처리와 적용 완료 처리가 STD_KEY를 두 번 무효화해 첫 재조회를 취소하고 다시 시작할 수 있음. 갱신 요청 한 번으로 | 중간 | P4 G6 | T-P4-004b 재리뷰 1([리뷰](reviews/T-P4-004b-review.md)) |
