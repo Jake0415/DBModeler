@@ -85,7 +85,8 @@ export async function batchDtos(q: Q, v: Viewer, batches: readonly BatchRow[]): 
       counts: b.counts ? commonCountsSeen(b.counts as unknown as CommonCounts, mine.map((r) => ({ itemId: r.itemId, issues: [] })), (id) => uses.get(useKey(kindOf.get(id)!, id)) ?? 0) : null,
       picked: picked.get(b.id) ?? 0, errorCode: b.errorCode, errorMsg: b.errorMsg, rev: Number(b.rev),
       stale: b.status === 'ready' && b.token !== commonToken({ fileSha256: b.fileSha256, dictRev: basis.dictRev, baseVer: basis.current?.ver ?? null }),
-      doc: docOf.get(b.id) ?? null, open: open.has(b.id), apply: applyDto(b),
+      // open은 신청한 묶음(submitted)에만(F-1241 · TP3052-05) — 묶음 행과 문서를 따로 읽어 사이에 바뀌어도 ready + open이 함께 오지 않게
+      doc: docOf.get(b.id) ?? null, open: b.status === 'submitted' && open.has(b.id), apply: applyDto(b),
     };
   });
 }

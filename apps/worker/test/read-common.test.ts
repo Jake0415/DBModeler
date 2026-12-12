@@ -38,13 +38,16 @@ describe('공통표준 원본 읽기', () => {
     expect(items[4]!.values).toEqual({ domain: '코드C2', enactRound: '9차(2026-05)', allowedRaw: '01 : 1인, 02 : 다인 …', orgName: '통계청', values: [{ value: '01', meaning: '1인', sort: 1, status: 'active' }, { value: '02', meaning: '다인', sort: 2, status: 'active' }] });
   });
 
-  it('읽는 동안 (읽은 행, 전체 행)을 알린다 — 처음은 0, 줄지 않고, 전체는 세 시트의 행 수(머리글 포함)', async () => {
+  it('[F-1243] 읽는 동안 (지나간 행, 전체 행)을 알린다 — 처음은 0, 줄지 않고, 분자 · 분모 모두 세 시트의 행 수(머리글 포함)', async () => {
     const book = bookRows(seedEdition());
     const got: Array<[number, number]> = [];
     const r = await readCommonFile(await writeCommonBook(t.file(), book), { ...opt, onRows: (n, total) => { got.push([n, total]); } });
     expect(got[0]).toEqual([0, r.rows + 3]);
     expect(new Set(got.map(([, total]) => total)).size).toBe(1);
-    expect(got.map(([n]) => n)).toEqual(Array.from({ length: Math.floor(r.rows / 1000) + 1 }, (_, i) => i * 1000));
+    // [F-1243] 분자도 분모와 같은 기준(지나간 행 — 머리글 · 빈 행 포함)이라 분모를 넘지 않고 같은 눈금으로 오른다
+    const all = r.rows + 3;
+    expect(got.map(([n]) => n)).toEqual(Array.from({ length: Math.floor(all / 1000) + 1 }, (_, i) => i * 1000));
+    expect(got.every(([n, total]) => n <= total)).toBe(true);
   }, 60_000);
 
   it('시트 · 필수 열이 없으면 HEADER_MISSING, 행 상한을 넘으면 FILE_TOO_MANY_ROWS', async () => {

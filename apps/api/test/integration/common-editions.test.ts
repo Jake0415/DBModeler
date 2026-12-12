@@ -296,6 +296,13 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     const listed = async () => ((await req('GET', '/common-batches?limit=100', 'tmod')).body.items as J[]).find((x) => x.id === c.id)!;
     expect(await listed()).toMatchObject({ open: true, doc: null });
     expect(JSON.stringify(await listed())).not.toContain(docId);
+    // [F-1241 · TP3052-05] open은 신청한 묶음에만 — 묶음 행이 ready로 보이는 순간에는 결재 중 문서가 있어도 open이 함께 오지 않는다
+    const st0 = (await q<{ submitted_at: Date; round: number; token: string }>('select submitted_at, round, token from intake.common_batches where id = $1', [c.id]))[0]!;
+    await pg.owner.pool.query("update intake.common_batches set status = 'ready', submitted_at = null where id = $1", [c.id]);
+    const one = async () => (await req('GET', `/common-batches/${c.id}`, 'tda')).body;
+    expect(await one()).toMatchObject({ status: 'ready', open: false });
+    await pg.owner.pool.query("update intake.common_batches set status = 'submitted', submitted_at = $2, round = $3, token = $4 where id = $1", [c.id, st0.submitted_at, st0.round, st0.token]);
+    expect(await one()).toMatchObject({ status: 'submitted', open: true });
     expect((await req('GET', `/common-batches/${d.id}`, 'tda2')).body.open).toBe(false);
     const second = await req('POST', `/common-batches/${d.id}/submit`, 'tda2', { rev: dRev, idem: randomUUID(), body: { round: 10, why: '또' } });
     expect(second.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'open', docId } });
