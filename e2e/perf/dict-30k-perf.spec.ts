@@ -251,7 +251,14 @@ let base = '';
 const readSamples: number[] = [];
 let editionReady = false;
 /** 기준 · 참고선 판정 — 측정 시험은 재기만 하고(순차 실행이 멈추지 않게) 맨 끝 시험들이 판정한다. null = 재지 못함 */
-const judged: Record<'f1213' | 'search', string[] | null> = { f1213: null, search: null };
+const judged: Record<'f1213' | 'search' | 'api', string[] | null> = { f1213: null, search: null, api: null };
+/**
+ * D-117 — 사전 검색 DB 몫이 기준을 넘어도 막지 않는 종류(약어 3자 · 이름 1자 · 1,000건 캡 — P6 계약 작업 F-1250, G6에서 조용할 때 다시 잰다).
+ * 값은 annotations · 콘솔에 남기고 경고 주석만 단다. 나머지 종류는 23 §6 #1 판정 그대로.
+ */
+const DEFERRED_KINDS: ReadonlySet<string> = new Set(['abbr3', 'p1', 'cap']);
+/** 검색 API 왕복(limit 200) p95 기준 — 화면 응답(D-117). 지금은 사용 수 질의(loadUseCounts)로 넘는다 → T-P3-118이 고친다 */
+const API_P95_MS = 300;
 
 test('[T11][F-1220] 공통표준 새 판 3만 행(코드값 포함) — 올리기 · 읽기 · 비교 · 신청 · 승인 · 반영 시간, 반영 뒤 모델 재판정', async ({ baseURL }) => {
   test.setTimeout(3_600_000);
@@ -559,13 +566,21 @@ test('[T11][SC-10][F-372] 사전 검색 — 공통 용어 2.58만 · 단어 4천
   note('검색 API 표본',`표본 ${ticks}번 중 실행 중 SQL 없음 ${idleTicks}번 — 많이 보인 SQL: ${top.map(([q, n]) => `[${n}] ${q}`).join(' | ')}`);
   const lines: string[] = [];
   const bad: string[] = [];
+  const slowApi: string[] = [];
   for (const k of KINDS) {
     const a = first.find((x) => x.kind === k.kind)!, b = second.find((x) => x.kind === k.kind)!;
     const best = Math.min(a.db95, b.db95);
-    const v = Math.min(a.p95, b.p95) < k.limitMs ? '통과' : best < k.limitMs ? '통과(DB 몫 기준 안)' : '실패';
+    const deferred = DEFERRED_KINDS.has(k.kind);
+    const v = Math.min(a.p95, b.p95) < k.limitMs ? '통과' : best < k.limitMs ? '통과(DB 몫 기준 안)' : deferred ? '기준 넘음 — P6(F-1250 · D-117), 막지 않음' : '실패';
     lines.push(`${k.label}(n ${a.n}/${b.n}): API p95 ${a.p95} / ${b.p95} · DB p50 ${a.db50} / ${b.db50} · DB p95 ${a.db95} / ${b.db95} · Seq ${a.seq} · 캡 ${a.capped} · 기준 < ${k.limitMs} · ${v}`);
     if (v === '실패') bad.push(`${k.label} DB p95 ${best}ms ≥ ${k.limitMs}ms`);
+    // P6로 미룬 종류(D-117) — 값을 기록하고 경고 주석만 남긴다
+    if (v.startsWith('기준 넘음')) test.info().annotations.push({ type: 'warning', description: `F-1250 · D-117 — ${k.label} DB p95 ${best}ms ≥ ${k.limitMs}ms(P6 계약 작업, G6에서 조용할 때 다시 잼)` });
+    // 검색 API 왕복(limit 200) — 화면 응답 기준(D-117 · T-P3-118이 고침). 두 번 중 낮은 p95
+    const api95 = Math.min(a.p95, b.p95);
+    if (api95 >= API_P95_MS) slowApi.push(`${k.label} API p95 ${api95}ms ≥ ${API_P95_MS}ms`);
   }
+  judged.api = slowApi;
   console.table(KINDS.map((k) => ({ 종류: k.label, ...Object.fromEntries(['p95', 'db50', 'db95', 'seq'].flatMap((f) => [[`1회 ${f}`, first.find((x) => x.kind === k.kind)![f as keyof Pass]], [`2회 ${f}`, second.find((x) => x.kind === k.kind)![f as keyof Pass]]])) })));
   note('사전 검색', `사전 합계 ${total.toLocaleString('en-US')}건 — ${lines.join(' / ')}`);
   expect(total, '사전 약 3만 건 규모(폐기 행 제외)').toBeGreaterThanOrEqual(ROWS - 100);
@@ -636,7 +651,13 @@ test('[T11][F-1220] 공통표준 새 판을 읽는 동안 진행 건수가 오�
   expect([...readSamples].sort((x, y) => x - y), '줄지 않음').toEqual(readSamples);
 });
 
-test('[T11][SC-10][F-372] 판정 — 사전 검색 23 §6 #1(DB 몫 p95, 두 번 중 낮은 값)', () => {
+test('[T11][SC-10][F-372] 판정 — 사전 검색 23 §6 #1(DB 몫 p95, 두 번 중 낮은 값 · 약어 3자 · 이름 1자 · 캡은 D-117로 기록만)', () => {
   expect(judged.search, '검색을 쟀다').not.toBeNull();
   expect(judged.search).toEqual([]);
+});
+
+// 맨 끝 — T-P3-118(사용 수 질의 고침) 병합 전에는 실패한다(D-117: 판정은 그대로 둔다)
+test('[T11][SC-10] 판정 — 사전 검색 API 왕복(limit 200) p95 300ms 미만(D-117 · T-P3-118)', () => {
+  expect(judged.api, '검색을 쟀다').not.toBeNull();
+  expect(judged.api).toEqual([]);
 });

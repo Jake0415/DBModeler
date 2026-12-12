@@ -1,7 +1,7 @@
 // T11 성능 — 모델 쓰기 한 건 멈춤(T-P3-952 · F-466). 따로 돌린다: npx playwright test e2e/perf/model-write-perf.spec.ts --workers=1
 // - model-doc의 모든 쓰기는 transactAtomic(사본에 전체 문서를 인코딩 · 적용한 뒤 차이를 원래 문서에 적용) 한 번이다. 문서가 클수록 쓰기 한 건이 오래 멈춘다.
 // - 300 · 500 엔터티 × 10 속성 문서(보기 1개, 위치 모두 있음)에서 속성 설명 하나 고치기 · 엔터티 하나 옮기기를 60번씩 재고(앞 10번 데우기 제외) p50 · p95를 적는다.
-// - 확정 숫자가 없다 → 참고선 300 엔터티 p95 < 100ms(화면 응답 예산 RAIL 100ms). 넘으면 P6 결정 후보로 보고한다.
+// - 확정 숫자가 없다 → 참고선 300 엔터티 p95 < 100ms(화면 응답 예산 RAIL 100ms). 넘으면 경고 주석만 단다(D-117 — P6 F-1247, 막지 않음).
 // - 브라우저 · DB를 쓰지 않는 순수 계산(Node). 브라우저 쓰기 경로(공동 편집 문서)와 같은 함수다.
 import { performance } from 'node:perf_hooks';
 import { expect, test } from '@playwright/test';
@@ -63,5 +63,11 @@ test('[T11][F-466] 300 · 500 엔터티 모델 — 쓰기 한 건(속성 고치�
   const msg = `${lines.join(' / ')} · yjs clientID 경고 ${warned}번 — 참고선 300 엔터티 p95 < ${REF_MS}ms`;
   console.log(`[쓰기 멈춤] ${msg}`);
   test.info().annotations.push({ type: 'perf 쓰기 멈춤', description: msg });
-  expect(worst300, `F-466 — 300 엔터티 쓰기 한 건 p95(참고선 ${REF_MS}ms, 넘으면 P6 결정 후보)`).toBeLessThan(REF_MS);
+  // D-117 — 참고선 초과는 P6(F-1247: 그림자 문서 · 상태 벡터 차분)로 미뤘다. 값을 기록하고 경고 주석만 단다(막지 않음)
+  expect(worst300, '쓰기 멈춤을 쟀다').toBeGreaterThan(0);
+  if (worst300 >= REF_MS) {
+    const w = `F-1247 · D-117 — 300 엔터티 쓰기 한 건 p95 ${r1(worst300)}ms ≥ 참고선 ${REF_MS}ms(P6)`;
+    console.log(`[경고] ${w}`);
+    test.info().annotations.push({ type: 'warning', description: w });
+  }
 });
