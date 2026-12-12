@@ -281,8 +281,13 @@ test.describe('자동 저장 · 비우기', () => {
     await writeWord(page, 0, '격자비움', 'QGBU');
     await page.reload();
     await page.waitForLoadState('networkidle');
+    await expect(tabOf(page, '단어')).toHaveAttribute('aria-selected', 'true'); // 복원은 단어 탭에서 열림
     await page.locator('#b-restore-clear').click();
     await expect(page.locator('#restore-banner')).toBeHidden();
+    // [비우기] = 처음 상태(목업 968 fresh()) — 첫 탭 도메인분류가 골라졌는지 먼저 확인(TP4003b-02)
+    await expect(tabOf(page, '도메인분류')).toHaveAttribute('aria-selected', 'true');
+    await expect(tabOf(page, '단어')).toHaveAttribute('aria-selected', 'false');
+    expect(await headers(page)).toContain('분류명');
     await goTab(page, '단어'); // [비우기]는 처음 상태로 — 첫 탭 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await expect(statusOf(page, 0)).toHaveText('빈 행');
     expect(await cellValue(page, 0, '단어명')).toBe('');
@@ -326,8 +331,14 @@ test.describe('종류 탭', () => {
     // ← · →는 보고 있는 탭 기준(목업 ktabs 930 · F-1236) — 끝 탭을 골라(보고) 포커스를 둔 뒤
     await tabs.last().click();
     await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
-    await page.keyboard.press('ArrowRight'); // 끝에서 → 처음으로
+    // 포커스만 다른 탭(용어)으로 옮긴다 — 선택은 끝 탭 그대로(TP4003b-01: 포커스 기준이면 엔터티 용어가 골라짐)
+    await tabOf(page, '용어').focus();
+    expect(await isFocused(tabOf(page, '용어'))).toBe(true);
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('ArrowRight'); // 보고 있는 끝 탭에서 → 처음으로
     await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+    expect(await isFocused(tabs.first())).toBe(true);
+    await expect(tabOf(page, '엔터티 용어')).toHaveAttribute('aria-selected', 'false');
     await page.keyboard.press('ArrowLeft'); // 처음에서 ← 끝으로
     await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
     expect(await isFocused(tabs.last())).toBe(true);

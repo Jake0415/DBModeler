@@ -285,6 +285,10 @@ describe('직접 등록 — 키보드 · 행 작업', () => {
     fireEvent.click($('#b-restore-clear')!);
     await waitFor(() => expect($('#restore-banner')).toBeNull());
     expect(toastText()).toContain('이전에 쓰던 행을 비웠습니다');
+    // 복원은 단어 탭에서 열렸으므로(위 단어명 단언) [비우기]가 첫 탭 도메인분류를 고르는지 먼저 확인(TP4003b-02)
+    await waitFor(() => expect($('#ktabs [data-k="class"]')!.getAttribute('aria-selected')).toBe('true'));
+    expect($('#ktabs [data-k="word"]')!.getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByLabelText('분류명 1행')).toBeTruthy();
     tab('word'); // [비우기]는 새 상태로 — 첫 탭 도메인분류(목업 b-restore-clear → fresh())
     await waitFor(() => expect(cell('단어명').value).toBe(''));
     fireEvent.click(toastBtn('실행 취소'));
