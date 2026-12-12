@@ -45,6 +45,13 @@ const login = async (page: Page, auth: { login: (a: ReturnType<typeof acct>) => 
 const bytes = async (d: Download): Promise<Buffer> => readFileSync(await d.path());
 const badge = (page: Page, r: number) => rowAt(page, r).locator('.st .badge');
 const why = (page: Page, r: number) => rowAt(page, r).locator('td.why5');
+/** 결과 표에서 머리글 이름(‘계산’ 표시 제외)으로 찾은 칸 — 오류 칸이 아니면 data-f가 없어 열 차례로 찾는다 */
+async function colCell(page: Page, r: number, label: string) {
+  const heads = (await page.locator('#grid-head th').allInnerTexts()).map((t) => t.replace(/\s*계산$/, '').trim());
+  const i = heads.indexOf(label);
+  expect(i, `결과 표 머리글 ‘${label}’: ${heads.join(' | ')}`).toBeGreaterThanOrEqual(0);
+  return rowAt(page, r).locator('td').nth(i);
+}
 /** 오류 칸 고치기 — 칸에 쓰고 Enter(서버 재판정) */
 async function fixCell(page: Page, r: number, f: string, v: string) {
   const cell = rowAt(page, r).locator(`td[data-f="${f}"]`);
@@ -109,12 +116,38 @@ test('[MD-38] 도메인 · 코드값도 같은 단계 — 올리기 → 매핑 �
   await login(page, accountAuth, 'tmodin');
   // 도메인 — 분류 · 타입 · 길이(도메인명은 계산), 3행은 타입이 잘못됨
   const DOM_HEAD = headerOf('domain', ['dg', 'type', 'len', 'desc']);
-  await page.goto(`/excel-import?kind=${encodeURIComponent('도메인')}`);
+  const domFile = await smallXlsx(DOM_HEAD, [['명', 'V', '77', '팔공팔 이름'], ['명', '?', '78', '타입 틀림']], '도메인');
+  const upToMap = async () => {
+    await page.goto(`/excel-import?kind=${encodeURIComponent('도메인')}`);
+    await page.locator('#next').click();
+    await page.locator('#file-in').setInputFiles({ name: '도메인.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: domFile });
+    await page.locator('#next').click();
+    await expect(step(page)).toContainText('열 매핑');
+    await expect(page.locator('#map-ok')).toBeVisible({ timeout: 60_000 });
+  };
+  // 검증 · 진행률 — 검증 응답(묶음 조회)을 ‘2행 중 1행 · 50%’ 진행 중으로 잡아 두면 진행률 · 단계 · [취소]가 보이고, [취소]는 열 매핑으로 돌아간다
+  await upToMap();
+  const held = /\/api\/v1\/dict-batches\/[^/?]+(\?[^/]*)?$/;
+  await page.route(held, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const j = (await res.json()) as { batch: Record<string, unknown> };
+    j.batch = { ...j.batch, status: 'reading', progress: 50, rowsDone: 1, rowsTotal: 2 };
+    await route.fulfill({ response: res, json: j });
+  });
   await page.locator('#next').click();
-  await page.locator('#file-in').setInputFiles({ name: '도메인.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: await smallXlsx(DOM_HEAD, [['명', 'V', '77', '팔공팔 이름'], ['명', '?', '78', '타입 틀림']], '도메인') });
-  await page.locator('#next').click();
+  await expect(step(page)).toContainText('검증');
+  const bar = page.getByRole('progressbar', { name: '검증 진행률' });
+  await expect(bar).toHaveAttribute('aria-valuenow', '50', { timeout: 30_000 });
+  await expect(page.locator('#prog-t')).toHaveText('1 / 2행 확인 · 50% · 기준본·현재 사전 비교');
+  await expect(page.locator('#stages span.on')).toHaveText('기준본·현재 사전 비교');
+  await page.locator('#cancel-val').click();
+  await expect(toastWith(page, '검증을 취소했습니다 — 열 매핑으로 돌아왔습니다(저장한 것 없음)')).toBeVisible({ timeout: 30_000 });
   await expect(step(page)).toContainText('열 매핑');
-  await expect(page.locator('#map-ok')).toBeVisible({ timeout: 60_000 });
+  await expect(bar).toBeHidden();
+  await page.unroute(held);
+  // 다시 올려 끝까지 검증
+  await upToMap();
   await page.locator('#next').click();
   await expect(step(page)).toContainText('결과 검토', { timeout: 60_000 });
   await expect(rowAt(page, 2).getByRole('cell', { name: '명V77', exact: true })).toBeVisible();
@@ -166,13 +199,13 @@ test('[MD-09] 엑셀에서 분해 후보 선택 — 후보가 여러 개인 용�
 
 /* ───────────── 3단계 열 매핑 ───────────── */
 
-test('[BH-excel-import-033] 열 매핑 — ‘확인 필요’ 열의 처리 방식을 바꾸면 결과에 반영(기본 가져오지 않음 / 설명으로 가져오기)', async ({ page, accountAuth, baseURL }) => {
+test('[BH-excel-import-033] 열 매핑 — ‘확인 필요’ 열의 처리 방식(‘(가져오지 않음)’ · ‘설명에 덧붙이기’)을 바꾸면 결과에 반영: 기본은 기존 설명만, 덧붙이기면 기존 설명 + 그 열 값', async ({ page, accountAuth, baseURL }) => {
   await login(page, accountAuth, 'tmodin');
-  const head = [...headerOf('word', ['name', 'abbr', 'eng']), '비고'];
+  const head = [...headerOf('word', ['name', 'abbr', 'eng', 'desc']), '비고'];
   const upTo3 = async (name: string, abbr: string) => {
     await page.goto(`/excel-import?kind=${encodeURIComponent('단어')}`);
     await page.locator('#next').click();
-    await page.locator('#file-in').setInputFiles({ name: `${name}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: await smallXlsx(head, [[`${M}${name}`, abbr, 'memo word', `${name} 비고 값`]]) });
+    await page.locator('#file-in').setInputFiles({ name: `${name}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: await smallXlsx(head, [[`${M}${name}`, abbr, 'memo word', `${name} 기존 설명`, `${name} 비고 값`]]) });
     await page.locator('#next').click();
     await expect(page.locator('#map-ok')).toBeVisible({ timeout: 60_000 });
     const tr = page.locator('#map-body tr').filter({ has: page.getByRole('cell', { name: '비고', exact: true }) });
@@ -188,21 +221,27 @@ test('[BH-excel-import-033] 열 매핑 — ‘확인 필요’ 열의 처리 방
     await c.dispose();
     return rows.find((r) => r.r === 2)!;
   };
-  // 기본 = (가져오지 않음) — 설명이 비어 있다
+  // 기본 = (가져오지 않음) — 설명 열 값만 남고 비고는 버린다
   const sel1 = await upTo3('매핑기본', 'WPMA');
   await expect(sel1).toHaveValue('');
-  expect((await toResult()).values.desc ?? '').toBe('');
-  // 설명으로 바꾸면 — 그 열 값이 설명으로 들어간다
-  const sel2 = await upTo3('매핑설명', 'WPMB');
-  await sel2.selectOption({ label: '설명' });
-  const row = await toResult();
-  expect(row.values.desc).toBe('매핑설명 비고 값');
-  await expect(rowAt(page, 2).locator('td').filter({ hasText: '매핑설명 비고 값' })).toHaveCount(1);
+  await expect(sel1.locator('option:checked')).toHaveText('(가져오지 않음)');
+  const row1 = await toResult();
+  expect(row1.values.desc).toBe('매핑기본 기존 설명');
+  expect(row1.values.desc).not.toContain('매핑기본 비고 값');
+  // ‘설명에 덧붙이기’로 바꾸면 — 기존 설명을 덮어쓰지 않고 그 열 값을 덧붙인다(두 값 모두 남음)
+  const sel2 = await upTo3('매핑덧붙', 'WPMB');
+  await expect(sel2.getByRole('option', { name: '설명에 덧붙이기', exact: true }), '처리 방식 선택지 ‘설명에 덧붙이기’').toHaveCount(1);
+  await sel2.selectOption({ label: '설명에 덧붙이기' });
+  const row2 = await toResult();
+  expect(row2.values.desc).toContain('매핑덧붙 기존 설명');
+  expect(row2.values.desc).toContain('매핑덧붙 비고 값');
+  expect(row2.values.desc!.indexOf('매핑덧붙 기존 설명'), '기존 설명 뒤에 덧붙임').toBeLessThan(row2.values.desc!.indexOf('매핑덧붙 비고 값'));
+  await expect(rowAt(page, 2).locator('td').filter({ hasText: '매핑덧붙 기존 설명' }).filter({ hasText: '매핑덧붙 비고 값' })).toHaveCount(1);
 });
 
 /* ───────────── 5단계 행 판정 ───────────── */
 
-test('[BH-excel-import-075] 도메인 — 분류 · 타입 · 길이를 고치면 도메인명이 자동으로 다시 계산되어 고친 칸으로 표시', async ({ page, accountAuth }) => {
+test('[BH-excel-import-075] 도메인 — 분류 · 타입 · 길이를 고치면 도메인명과 영문약어명 끝(_{타입}{길이})이 자동으로 다시 계산되어 고친 칸으로 표시', async ({ page, accountAuth }) => {
   await login(page, accountAuth, 'tmodin');
   await toReview(page, '도메인', '도메인고침.xlsx', await smallXlsx(headerOf('domain', ['dg', 'type', 'len', 'desc', 'name']), [['명', 'V', '91', '고칠 도메인', '명V91']], '도메인'));
   await expect(rowAt(page, 2).getByRole('cell', { name: '명V91', exact: true })).toBeVisible();
@@ -214,26 +253,48 @@ test('[BH-excel-import-075] 도메인 — 분류 · 타입 · 길이를 고치�
   await expect(page.locator('#fr-go')).toHaveText('1칸 바꾸기', { timeout: 15_000 });
   await page.locator('#fr-go').click();
   await expect(toastWith(page, '찾아 바꾸기 — 1칸(1행) 바꿨습니다')).toBeVisible();
+  // 도메인명 — 계산된 새 이름 + 고치기 전 이름
   const name = rowAt(page, 2).locator('td.cell-fix').filter({ hasText: '명V93' });
-  await expect(name).toHaveCount(1);
-  await expect(name.locator('.old-v')).toHaveText('명V91');
-  await expect(name).toContainText('명V93');
+  // soft — 실패해도 시험은 실패로 끝나고, 아래 약어 단언까지 확인한다
+  await expect.soft(name).toHaveCount(1);
+  await expect.soft(name.locator('.old-v')).toHaveText('명V91');
+  await expect.soft(name).toContainText('명V93');
+  // 영문약어명 — 파일에 약어 열이 없어도(계산 값) 끝 _V91 → _V93. 결과 표에 약어 칸이 없어 행 상세 ‘값 비교’(파일 원본 · 보정 값)에서 이전 값 · 새 값
+  await rowAt(page, 2).click();
+  const abbr = page.locator('#pn-row tr').filter({ has: page.getByRole('cell', { name: '영문약어명', exact: true }) });
+  await expect(abbr, '행 상세 값 비교의 영문약어명 줄').toHaveCount(1);
+  await expect(abbr).toContainText(/_V91/);
+  await expect(abbr).toContainText(/_V93/);
 });
 
-test('[BH-excel-import-076] 용어 — 용어명을 고치면 다시 분해: 미등록 단어면 T-UNKWORD, 구성 단어가 승인 전이면 ‘선행 승인 필요’ 보류', async ({ page, accountAuth }) => {
+test('[BH-excel-import-076] 용어 — 용어명을 고쳐 미등록 단어가 생기면 다시 분해해 오류 T-UNKWORD ‘미등록 단어: {단어명} — 단어부터 등록하세요’(처음부터 미등록인 행과 같은 사유)', async ({ page, accountAuth }) => {
   await login(page, accountAuth, 'tmodin');
-  // 공백이 든 이름(T-SPACE — 이름 칸 오류)으로 시작해 이름을 고친다
-  await toReview(page, '용어', '용어고침.xlsx', await smallXlsx(TERM_HEAD, [[`${W.same.name} ${W.chg.name}`, '여부C1', '이름 고칠 용어'], [`${W.same.name}없는말쀍`, '여부C1', '처음부터 미등록']], '용어'));
+  // 공백이 든 이름(T-SPACE — 이름 칸 오류)으로 시작해 이름을 고친다. 3행 = 처음부터 같은 이름(비교 기준)
+  const unk = `${W.same.name}없는말쀍`;
+  await toReview(page, '용어', '용어고침.xlsx', await smallXlsx(TERM_HEAD, [[`${W.same.name} ${W.chg.name}`, '여부C1', '이름 고칠 용어'], [unk, '여부C1', '처음부터 미등록']], '용어'));
   await expect(badge(page, 2)).toHaveText('오류');
-  await fixCell(page, 2, 'name', `${W.same.name}없는말쀍`);
+  await expect(badge(page, 3)).toHaveText('오류');
+  // 처음 판정 — 미등록 단어명이 사유에 있다(쀍이 든 조각)
+  await expect(why(page, 3)).toContainText('T-UNKWORD');
+  // soft — 실패해도 시험은 실패로 끝나고, 아래 이름 고친 재판정까지 확인한다
+  await expect.soft(why(page, 3)).toContainText(/미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요/);
+  const first = (await why(page, 3).innerText()).trim();
+  // 이름을 고친 재판정 — 같은 이름이면 같은 사유(미등록 단어명 포함)
+  await fixCell(page, 2, 'name', unk);
   await expect(why(page, 2)).toContainText('T-UNKWORD');
-  await expect(why(page, 2)).toContainText(/미등록 단어: \S+ — 단어부터 등록하세요/);
-  await expect(why(page, 2)).toContainText(' — 단어부터 등록하세요');
+  await expect(why(page, 2)).toContainText(/미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요/);
+  await expect(why(page, 2)).toHaveText(first);
+});
+
+test('[BH-excel-import-076] 용어 — 용어명을 고치면 다시 분해해 약어를 다시 계산, 구성 단어가 다른 신청에서 승인 전이면 ‘선행 승인 필요’ 보류(‘단어 ‘{단어}’ 승인 후 재검증({신청})’)', async ({ page, accountAuth }) => {
+  await login(page, accountAuth, 'tmodin');
+  await toReview(page, '용어', '용어고침2.xlsx', await smallXlsx(TERM_HEAD, [[`${W.same.name} ${W.chg.name}`, '여부C1', '이름 고칠 용어']], '용어'));
+  await expect(badge(page, 2)).toHaveText('오류');
   await fixCell(page, 2, 'name', `${W.pend.name}${W.same.name}`);
   await expect(badge(page, 2)).toHaveText('선행 승인 필요');
   await expect(why(page, 2)).toContainText(`단어 ‘${W.pend.name}’ 승인 후 재검증(${seed.pendDoc.id})`);
   // 다시 분해해 약어도 다시 계산된다
-  await expect(rowAt(page, 2).locator('td[data-f="abbr"]')).toContainText(`${W.pend.abbr}_${W.same.abbr}`);
+  await expect(await colCell(page, 2, '약어')).toContainText(`${W.pend.abbr}_${W.same.abbr}`);
 });
 
 test('[BH-excel-import-077] 행 판정 — 결재 재검사가 막을 행은 오류(실제 사유 · 규칙), 같은 항목을 다른 신청이 바꾸는 중이면 ‘다른 내용 결재 중’, 경고는 사유 끝 표시, 사전과 같으면 ‘동일’ — 고친 뒤에도 같은 규칙', async ({ page, accountAuth }) => {
