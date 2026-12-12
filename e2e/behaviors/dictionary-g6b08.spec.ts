@@ -736,9 +736,10 @@ test.describe('필터에 맞는 전체 고르기(BH-062 · 064)', () => {
 test.describe('상세 패널 하단(PN-11)', () => {
   test('[BH-dictionary-094][BH-dictionary-099] tmod — 공통 항목: ‘공통 표준은 신청할 수 없습니다’ + [복사해서 신규] → 같은 종류 폼에 값 · 이름 칸 선택 · 알림', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', '/dictionary');
-    await typeSearch(page, '고객');
-    const common = rowsOf(page).filter({ hasText: '공통' }).filter({ hasText: '용어' }).first();
-    const name = (await common.locator('td b').first().innerText()).trim();
+    // 공통 용어 ‘고객번호’(도메인 번호V10) — 끝 단어 추천 도메인과 다른 원본이라 분석이 추천값으로 덮으면 드러난다(F-1277)
+    const name = '고객번호';
+    await typeSearch(page, name);
+    const common = rowsOf(page).filter({ hasText: '공통' }).filter({ hasText: '용어' }).filter({ has: page.locator('td b', { hasText: new RegExp(`^${name}$`) }) }).first();
     await common.click();
     await expect(detail(page)).toBeVisible();
     await expect(detail(page)).toContainText('공통 표준은 신청할 수 없습니다');
@@ -752,10 +753,19 @@ test.describe('상세 패널 하단(PN-11)', () => {
     // 도메인 값이 그대로(목업 573줄 setTmDom(d.dom)) · 복사 직후 분석이 돈다(analyse()) — 공통 용어는 공통 단어로 분해되어 약어가 원본과 같다
     const src = (await search(name, '&kind=term&src=common')).find((f) => f.name === name) as (Found & { domainName: string | null }) | undefined;
     expect(src?.domainName, '공통 용어의 도메인').toBeTruthy();
-    await expect(page.locator('#tm-dom')).toHaveValue(src!.domainName!);
+    // 분석이 끝난 뒤(후보 · 약어가 채워진 뒤)에 도메인을 본다 — 분석 전에 보면 분석이 추천 도메인으로 덮어써도 통과한다(F-1277)
     await expect(page.locator('#tm-n')).toHaveText('후보 1');
     await expect(page.locator('#tm-cands')).toContainText(' + ');
     await expect(page.locator('#tm-abbr')).toHaveValue(src!.abbr);
+    await expect(page.locator('#tm-dom')).toHaveValue(src!.domainName!);
+    // 분석 결과가 그려진 다음 화면이 한 번 더 그려져도(늦게 오는 추천) 원본 도메인이 남는다
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('#tm-dom')).toHaveValue(src!.domainName!);
+    // 이 원본이 시험을 가르는지 — 이름을 다시 입력하면(새 분석 회차) 추천 도메인이 들어오고, 그 값은 원본 도메인과 다르다
+    await page.locator('#tm-name').fill('');
+    await page.locator('#tm-name').fill(name);
+    await expect(page.locator('#tm-n')).toHaveText('후보 1');
+    await expect(page.locator('#tm-dom')).not.toHaveValue(src!.domainName!);
   });
 
   test('[BH-dictionary-099] tmod — 기관 단어 [복사해서 신규]: 단어 폼에 단어명 · 약어가 채워짐', async ({ page, accountAuth }) => {

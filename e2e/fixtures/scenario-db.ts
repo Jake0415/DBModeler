@@ -156,6 +156,9 @@ export interface ScenarioHookOptions {
   readTemplate?: (url: string) => Promise<SeedState>;
   /** 시작 훅 시간 제한(기본 RESET_HOOK_TIMEOUT_MS). 종료 정리는 그 세 배(실행 중인 시작 초기화를 기다린 뒤 자기 초기화 + 지문 확인). */
   timeoutMs?: number;
+  /** 종료 정리가 DB를 건드리기(되돌리기 · 다시 만들기) 전에 **반드시 성공해야 하는 일** — 예: 이 파일이 띄운 worker가 모두 끝난 것 확인(TP4008-R2a).
+   *  던지면 DB를 되돌리지 않고 그 이유로 종료 정리를 실패시킨다(살아 있는 프로세스 옆에서 DB를 되돌리지 않는다). 넘긴 파일에만 적용된다. */
+  beforeRestore?: () => Promise<void>;
 }
 let hookOpts: ScenarioHookOptions = {};
 const targetUrl = () => hookOpts.url ?? databaseUrl();
@@ -219,6 +222,14 @@ export function resetScenarioBeforeAll(opts: ScenarioHookOptions = {}): void {
       // F-803: 시작 훅이 시간 초과로 끝났어도 그 초기화는 아직 돈다 — 끝나기 전에 잠금을 풀면 자식 명령이 끊겨(잠금 유실) DB 가 반쯤 지워진 채(3D000) 남는다
       await startWork;
       startWork = null;
+      // DB를 건드리기 전 관문(넘긴 파일만) — 실패면 되돌리지 않고 분명한 오류로 끝난다(TP4008-R2a 수정 4: 별도 afterAll의 실패는 다음 afterAll을 막지 못한다)
+      if (hookOpts.beforeRestore) {
+        try {
+          await hookOpts.beforeRestore();
+        } catch (e) {
+          throw new Error(`종료 정리 중단 — DB를 되돌리기 전 확인(beforeRestore)이 실패해 DB를 되돌리지 않았습니다: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+        }
+      }
       if (!lock) return; // 잠금도 못 잡았다 — DB 를 건드리지 않았다(그 오류는 시작 훅이 보고)
       if (!seedAtStart) {
         // 시작 지문이 없다(초기화 · 지문 읽기 실패) — 다른 준비 훅 · 시험은 돌지 않았다. 초기화가 도중에 끊겼으면 다시 만들고,
