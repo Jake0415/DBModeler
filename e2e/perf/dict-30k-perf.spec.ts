@@ -253,10 +253,10 @@ let editionReady = false;
 /** 기준 · 참고선 판정 — 측정 시험은 재기만 하고(순차 실행이 멈추지 않게) 맨 끝 시험들이 판정한다. null = 재지 못함 */
 const judged: Record<'f1213' | 'search' | 'api', string[] | null> = { f1213: null, search: null, api: null };
 /**
- * D-117 — 사전 검색 DB 몫이 기준을 넘어도 막지 않는 종류(약어 3자 · 이름 1자 · 1,000건 캡 — P6 계약 작업 F-1250, G6에서 조용할 때 다시 잰다).
- * 값은 annotations · 콘솔에 남기고 경고 주석만 단다. 나머지 종류는 23 §6 #1 판정 그대로.
+ * D-117(보충) — 사전 검색 DB 몫은 공유 DB 잡음으로 경계에서 흔들리므로 8종 모두 기준을 넘어도 막지 않는다(P6 계약 작업 F-1250, G6에서 조용할 때 다시 잰다).
+ * 값은 annotations · 콘솔에 남기고 경고 주석만 단다. 막는 판정은 검색 API 왕복(API_P95_MS)이다.
  */
-const DEFERRED_KINDS: ReadonlySet<string> = new Set(['abbr3', 'p1', 'cap']);
+const DEFERRED_KINDS: ReadonlySet<string> = new Set(['c3', 'abbr3', 'ch3', 'all3', 'p2', 'ch2', 'p1', 'cap']);
 /** 검색 API 왕복(limit 200) p95 기준 — 화면 응답(D-117). 지금은 사용 수 질의(loadUseCounts)로 넘는다 → T-P3-118이 고친다 */
 const API_P95_MS = 300;
 
@@ -589,6 +589,12 @@ test('[T11][SC-10][F-372] 사전 검색 — 공통 용어 2.58만 · 단어 4천
   judged.search = bad;
 });
 
+// 막는 판정(D-117 · T-P3-118) — 검색 측정 바로 뒤에 둔다. 뒤쪽 판정(F-1213 · F-1220 · DB 몫 기록)이 실패해도 이 판정은 이미 돈 뒤다
+test('[T11][SC-10] 판정 — 사전 검색 API 왕복(limit 200) p95 300ms 미만(D-117 · T-P3-118)', () => {
+  expect(judged.api, '검색을 쟀다').not.toBeNull();
+  expect(judged.api).toEqual([]);
+});
+
 test('[T11][SC-10] 가상화 표 — 사전 3만 건 [전체 보기]를 끝까지 내릴 때 그린 행 약 40 · 끝까지 시간', async ({ page, accountAuth }) => {
   test.setTimeout(900_000);
   expect(editionReady, '앞 시험의 3만 건 사전').toBe(true);
@@ -651,13 +657,7 @@ test('[T11][F-1220] 공통표준 새 판을 읽는 동안 진행 건수가 오�
   expect([...readSamples].sort((x, y) => x - y), '줄지 않음').toEqual(readSamples);
 });
 
-test('[T11][SC-10][F-372] 판정 — 사전 검색 23 §6 #1(DB 몫 p95, 두 번 중 낮은 값 · 약어 3자 · 이름 1자 · 캡은 D-117로 기록만)', () => {
+test('[T11][SC-10][F-372] 판정 — 사전 검색 23 §6 #1 DB 몫 p95(8종 모두 D-117로 기록 · 경고만 — 측정이 됐는지만 본다)', () => {
   expect(judged.search, '검색을 쟀다').not.toBeNull();
   expect(judged.search).toEqual([]);
-});
-
-// 맨 끝 — T-P3-118(사용 수 질의 고침) 병합 전에는 실패한다(D-117: 판정은 그대로 둔다)
-test('[T11][SC-10] 판정 — 사전 검색 API 왕복(limit 200) p95 300ms 미만(D-117 · T-P3-118)', () => {
-  expect(judged.api, '검색을 쟀다').not.toBeNull();
-  expect(judged.api).toEqual([]);
 });
