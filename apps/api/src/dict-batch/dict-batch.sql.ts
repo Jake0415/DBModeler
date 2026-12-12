@@ -95,7 +95,12 @@ export interface DictBatchRowDto {
 
 const iso = (d: Date | string | null | undefined): string | null => (d ? (d instanceof Date ? d : new Date(d)).toISOString() : null);
 
-/** 묶음 → 연결 결재 문서(신청 순) — 건수 n = 결재 항목 수, 행 숫자 sub는 문서별 신청 시점 집계(refs docSubs — TP3103-07) */
+/**
+ * 묶음 → 연결 결재 문서(신청 순) — 행 숫자 sub는 문서별 신청 시점 집계(refs docSubs — TP3103-07). 건수 n = 신청 행 수(제목의 n건 — 목업 excel-import createDoc
+ * n = 신청 행 + 미사용 행 = sub의 new · chg · pick · conflict · unuse 합). 결재 항목 수와는 코드값에서만 다르다(코드 그룹 하나 = 항목 하나, T-P3-G6F1). sub가 없으면 결재 항목 수
+ */
+const rowsN = (x: DictBatchDocSub | undefined): number | null => (x ? x.new + x.chg + x.pick + x.conflict + x.unuse : null);
+
 export async function loadDocs(q: Q, ids: readonly string[]): Promise<Map<string, DictBatchDocDto[]>> {
   const out = new Map<string, DictBatchDocDto[]>();
   if (!ids.length) return out;
@@ -104,7 +109,7 @@ export async function loadDocs(q: Q, ids: readonly string[]): Promise<Map<string
   const subs = await docSubs(q, docs.map((d) => ({ id: d.id, kind: d.kind })));
   for (const d of docs) {
     const list = out.get(d.batchId!) ?? [];
-    list.push({ id: d.id, step: d.step, title: d.title, part: Number(d.part ?? 0), n: Number(d.n), sub: subs.get(d.id) ?? { ...EMPTY_SUB } });
+    list.push({ id: d.id, step: d.step, title: d.title, part: Number(d.part ?? 0), n: rowsN(subs.get(d.id)) ?? Number(d.n), sub: subs.get(d.id) ?? { ...EMPTY_SUB } });
     out.set(d.batchId!, list);
   }
   return out;

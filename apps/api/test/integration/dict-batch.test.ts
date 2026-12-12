@@ -840,6 +840,9 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(plan).toMatchObject({ sub: { new: 8, chg: 1 }, blocks: [] });
     const sb = await submitNow(id, `s117-${id}`);
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    // [T-P3-G6F1] 연결 문서의 n = 신청 행 수(제목의 n건 — 목업 excel-import createDoc n) · 결재 항목은 코드 그룹 2개
+    expect((sb.body.docs as Array<{ n: number; title: string }>).at(-1)).toMatchObject({ n: 9, title: '엑셀 일괄 — 코드값 9건(항목 2) (code117.csv)' });
+    expect(((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch.docs as Array<{ n: number }>).at(-1)!.n).toBe(9);
     await finish(docIdOf(sb));
     const vs = await pg.db.select({ c: schema.codeValues.codeId, v: schema.codeValues.value, nm: schema.codeValues.meaning }).from(schema.codeValues)
       .where(sql`${schema.codeValues.codeId} in ('C-117A', 'C-117B')`).orderBy(schema.codeValues.codeId, schema.codeValues.value);
