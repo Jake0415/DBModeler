@@ -1342,3 +1342,4 @@
 | F-1335 | TP4002-03 apps/api/src/dict/dict.sql.ts:146 — 소관기관 집계는 JS trim(), SQL 필터는 btrim() — 탭 · 전각 공백이 있으면 집계에 보인 기관을 골라도 검색에서 빠짐(org=- 포함). 같은 정규화 | 중간 | P4 G6 | T-P4-002 리뷰 1([리뷰](reviews/T-P4-002-review.md)) |
 | F-1336 | TP4002-04 apps/api/test/integration/outputs-p3.test.ts:400 — F-1269 시험이 이미 승인 · 회수된 문서에서 시작, 상태 읽기와 저장 사이 경합 · 거절 때 감사 없음 조건을 확인하지 않음 | 중간 | P4 G6 | T-P4-002 리뷰 1([리뷰](reviews/T-P4-002-review.md)) |
 | F-1337 | TP4002-05 apps/worker/test/read-common.test.ts:49 — F-1243 시험 입력이 두 집계 방식 모두 같은 알림 수(16)라 RED를 보이지 못함. 머리글 · 빈 행 포함일 때만 1,000행 경계를 넘는 입력으로 | 중간 | P4 G6 | T-P4-002 리뷰 1([리뷰](reviews/T-P4-002-review.md)) |
+| F-1338 | TP4004b-06 apps/web/src/pages/model/cand/useModelCands.tsx:84 — 캐시가 빈 첫 판정 조회 중 후보 등록이 성공하면 TanStack Query가 진행 중인 등록 전 요청을 재사용해 표지가 갱신되지 않을 수 있음. 진행 중 요청 취소 뒤 다시 읽기 + 지연 응답 시험 | 중간 | P4 G6 | T-P4-004b 리뷰 1([리뷰](reviews/T-P4-004b-review.md)) |
