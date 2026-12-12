@@ -24,6 +24,7 @@ import { isRequestId } from '../session/requestId';
 import { safeReturnTo, sameOriginReferrer } from '../session/returnTo';
 import { useDocTitle } from './useDocTitle';
 import { versionLine } from '../lib/buildInfo';
+import { useSystems } from './system/useCatalog';
 
 const CODES = ['403', '404', '500', 'maint', 'logout', 'expired'] as const;
 type Code = (typeof CODES)[number];
@@ -59,9 +60,34 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
     });
   };
 
+  // 조회 범위 밖(R-11) 403 — ?scope=<시스템 코드>(목업 error.html 46 ~ 48 · 55줄, F-458): 역할 문구 대신 범위 문구 + [담당 시스템 추가 요청]
+  const scope = code === '403' ? sp.get('scope') || null : null;
+  const systems = useSystems(!!me && !!scope, { passive: true }).data;
+  const sysName = (c: string) => systems?.find((s) => s.code === c)?.name ?? c;
+
   let head: string, title: string, text: ReactNode, acts: ReactNode;
   switch (code) {
     case '403': {
+      if (scope) {
+        const mine = me ? me.systems.map(sysName).join(', ') || '없음' : '없음';
+        [head, title] = ['403 · 권한 없음', '이 화면을 볼 권한이 없습니다'];
+        text = (
+          <>
+            <span>{josa(what ?? '이 화면', '은/는')}</span> 내 조회 범위 밖이라 볼 수 없습니다. 조회 범위: 내 담당 시스템(<span>{mine}</span>).
+          </>
+        );
+        acts = (
+          <>
+            <Link className="btn primary" id="req-sys" to={{ pathname: '/mypage', search: `?${new URLSearchParams({ req: 'sys', sys: scope }).toString()}` }} title={`담당 시스템에 ${sysName(scope)} 추가를 요청합니다`}>
+              담당 시스템 추가 요청
+            </Link>
+            <Link className="btn" to="/">
+              홈으로
+            </Link>
+          </>
+        );
+        break;
+      }
       const req = new URLSearchParams();
       if (need) req.set('req', need);
       req.set('what', what ?? '');

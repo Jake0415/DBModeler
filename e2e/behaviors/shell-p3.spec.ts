@@ -351,7 +351,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-040][BH-_shell-045][BH-_shell-048] 이번 버전을 안 봤으면 새 기능 점 · 배지 → ‘제품 정보’ 창(제품 · 버전 · 빌드 · 배포 환경 · 사전 기준 · 릴리스 노트 · 라이선스 · 지원)을 열면 사라짐, X · 닫기 · Esc로 닫힘', async ({ browser, baseURL }) => {
+  test('[MO-53][BH-_shell-040][BH-_shell-045][BH-_shell-048] 이번 버전을 안 봤으면 새 기능 점 · 배지 → ‘제품 정보’ 창(제품 · 버전 · 빌드 · 배포 환경 · 사전 기준 · 릴리스 노트 · 라이선스 · 지원)을 열면 사라짐, X · 닫기 · Esc로 닫힘', async ({ browser, baseURL }) => {
     const p = await pageAs(browser, baseURL, 'tmodin');
     await open(p, '/');
     await expect(userBtn(p).locator('.newdot')).toHaveAttribute('title', '새 기능');
@@ -366,7 +366,21 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await expect(kv).toContainText('NeoDB — 웹 데이터 모델러 · 데이터 표준 사전');
     await expect(kv.locator('dd').nth(4)).toHaveText(/^공통표준 \d+차\(\d{4}\.\d{2}\)/);
     await expect(kv.locator('dd').nth(5)).toHaveText('한국데이터진흥원');
+    // 버전 · 빌드 · 배포 환경 — 값이 비어 있지 않음(버전은 x.y.z, 빌드는 해시 또는 dev)
+    const ver = (await kv.locator('dd').nth(1).innerText()).trim();
+    expect(ver, '버전').toMatch(/^\d+\.\d+\.\d+/);
+    await expect(kv.locator('dd').nth(2), '빌드').toHaveText(/^\s*\S+\s*$/);
+    await expect(kv.locator('dd').nth(3), '배포 환경').toHaveText(/\S/);
     for (const t of [/^릴리스 노트 · /, /^오픈소스 라이선스$/, /^지원$/]) await expect(dlg.locator('.section-t').filter({ hasText: t })).toBeVisible();
+    // 릴리스 노트 제목은 지금 버전 · 본문은 항목이 있고 비어 있지 않음
+    await expect(dlg.locator('.section-t').filter({ hasText: /^릴리스 노트 · / })).toHaveText(`릴리스 노트 · ${ver}`);
+    const notes = dlg.locator('.section-t').filter({ hasText: /^릴리스 노트 · / }).locator('xpath=following-sibling::*[1]').locator('li');
+    expect(await notes.count(), '릴리스 노트 항목').toBeGreaterThan(0);
+    for (const li of await notes.all()) await expect(li).toHaveText(/\S/);
+    // 라이선스 본문 — 쓰는 오픈소스 이름(라이선스) 목록 + [전문 보기]
+    const lic = dlg.locator('.section-t').filter({ hasText: /^오픈소스 라이선스$/ }).locator('xpath=following-sibling::*[1]');
+    await expect(lic).toHaveText(/\S+ \((MIT|Apache-2\.0|EPL-2\.0|OFL-1\.1|BSD[^)]*)\)/);
+    await expect(lic.getByRole('link', { name: '전문 보기' })).toBeVisible();
     await expect(dlg).toContainText('데이터정책팀 · 내선 1234 · neodb@kda.go.kr');
     await dlg.locator('.m-head').getByRole('button', { name: '닫기' }).click(); // X
     await expect(dlg).toBeHidden();
@@ -486,7 +500,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     test.fixme(true, 'P4 배정 화면 필요 — 표 밀도를 고르는 마이페이지 ‘환경’ 탭은 BH-mypage-052(P4)다. 셸은 저장 값(neodb-density)을 문서 data-density로 이미 단다(prefs · PrefsApply). 환경 탭이 생기면 푼다');
   });
 
-  test('[BH-_shell-043][BH-_shell-052][BH-_shell-048] ‘단축키 ?’ → 메뉴 닫고 단축키 창, ‘한 글자 단축키(V·E·R·M) 사용’을 끄면 저장(키 하나), 닫기', async ({ browser, baseURL }) => {
+  test('[PN-54][BH-_shell-043][BH-_shell-052][BH-_shell-048] ‘단축키 ?’ → 메뉴 닫고 단축키 창, ‘한 글자 단축키(V·E·R·M) 사용’을 끄면 저장(키 하나), 닫기', async ({ browser, baseURL }) => {
     const p = await pageAs(browser, baseURL, 'tda');
     await open(p, '/');
     const m = await openUserMenu(p);
@@ -526,7 +540,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-051] ? 키(입력 칸 밖 · 화면 안내 없는 화면) → 단축키 창(공통 · 모델 캔버스 표), 입력 칸 안에서는 열리지 않음', async ({ browser, baseURL }) => {
+  test('[PN-54][BH-_shell-051] ? 키(입력 칸 밖 · 화면 안내 없는 화면) → 단축키 창(공통 · 모델 캔버스 표), 입력 칸 안에서는 열리지 않음', async ({ browser, baseURL }) => {
     const p = await pageAs(browser, baseURL, 'tda');
     await open(p, '/');
     await p.locator('#content').click({ position: { x: 5, y: 5 } });

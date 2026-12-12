@@ -593,6 +593,26 @@ test('[BH-_shell-101] F2 · Delete인데 그 행에 명령이 없으면 토스�
   await p.keyboard.press('Delete');
   await expect(toast(p, '이 항목은 트리에서 지울 수 없습니다')).toBeVisible();
 });
+test('[BH-_shell-102] 관계 FK 메뉴의 목업 표시 항목 ‘이름 규칙 다시 적용’ — 누르면 목업 안내 토스트, 모델은 바꾸지 않음', async ({ browser }) => {
+  // 목업 app.js 3396 prel 메뉴 I('rule', …, { mock }) · 3407 runCmd(mock → 토스트) · 3445 툴팁 = 안내 문구
+  const MOCK = '제약조건 이름을 명명 템플릿대로 다시 만듭니다(목업) — 시스템 설정 › 명명 템플릿';
+  const m = await model(browser);
+  await m.locator('#lp [data-v="P"]').click();
+  await expandRow(folder(m, '관계 \\(FK\\)'));
+  const fk = m.locator('#tr-obj .k-prel').first();
+  await expect(fk).toBeVisible();
+  const url = m.url();
+  await menuOn(m, fk);
+  const it = mi(m, '이름 규칙 다시 적용');
+  await expect(it).toBeVisible();
+  await expect(it).toHaveAttribute('title', MOCK);
+  await expect(it).not.toHaveAttribute('aria-disabled', 'true');
+  await it.click();
+  await expect(toast(m, MOCK)).toBeVisible();
+  await expect(ctx(m), '메뉴 닫힘').toBeHidden();
+  expect(m.url(), '주소 그대로(다른 화면으로 가지 않음)').toBe(url);
+  await expect(m.locator('#savest'), '모델을 바꾸지 않음').not.toContainText('저장 중');
+});
 
 /* ───────── 모델 화면 연동 ───────── */
 test('[BH-_shell-103] 엔터티 행을 캔버스로 끌기 — 같은 영역은 지금 보기에 배치', async ({ browser }) => {

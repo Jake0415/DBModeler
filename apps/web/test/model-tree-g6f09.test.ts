@@ -219,7 +219,8 @@ describe('트리 메뉴(menuOf) — 목업 3300 ~ 3345', () => {
     expect(menuOf(d, byKey(rows, 'v:v1'))[0]!.label).toBe('열기 · 보는 중');
     const p = data({ mode: 'P', cons: [{ kind: 'PK', name: 'CUST_PK', ent: 'e-cust' }], rels: [{ from: 'e-cust', to: 'e-ord', id: 'r-co', kind: 'nonid', miss: 'x' }] });
     const pr = treeRows(p, new Set());
-    expect(ids(p, byKey(pr, 'pr:r-co'))).toEqual(['select', 'ddl', 'mkfk']);
+    // 목업 3396 — 끝에 목업 표시 항목 ‘이름 규칙 다시 적용’(rule — BH-_shell-102)
+    expect(ids(p, byKey(pr, 'pr:r-co'))).toEqual(['select', 'ddl', 'mkfk', 'rule']);
     expect(ids(p, byKey(pr, 'c:PK:e-cust:CUST_PK'))).toEqual(['select', 'ddl']);
     expect(ids(p, byKey(pr, 'egrp'))[0]).toBe('newent');
     expect(menuOf(p, byKey(pr, 'egrp'))[0]!.label).toBe('새 테이블');

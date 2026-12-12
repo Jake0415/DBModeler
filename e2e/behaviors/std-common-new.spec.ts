@@ -254,7 +254,7 @@ test('[SC-18][BH-std-common-043][BH-std-common-044][BH-std-common-045][BH-std-co
   await expect(pn).toContainText('행정안전부 공공데이터 공통표준 2026.05 개정 반영');
 });
 
-test('[SC-18][BH-std-common-016][BH-std-common-029] 신청이 진행 중이면 — tda는 신청번호 · [신청 보기]로 막히고, 볼 수 없는 tadm은 올릴 때 번호 없이 알린다', async ({ page, accountAuth, browser, baseURL }) => {
+test('[SC-18][BH-std-common-016][BH-std-common-029] 신청이 진행 중이면 — tda는 신청번호 · [신청 보기]로 막히고, 볼 수 없는 tadm은 번호 없이 알리고 올리기를 막는다', async ({ page, accountAuth, browser, baseURL }) => {
   await open(page, accountAuth, 'tda');
   const msg = `공통표준 신청 ${docId}(DA 승인 차례)가 진행 중입니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.`;
   await expect(page.locator('#nv-block')).toContainText(msg);
@@ -267,8 +267,19 @@ test('[SC-18][BH-std-common-016][BH-std-common-029] 신청이 진행 중이면 �
 
   const adm = await pageAs(browser, baseURL!, 'tadm');
   await gotoIdle(adm, '/std-common?tab=new');
+  // 결재 중 문서를 볼 수 없는 사람(F-856) — 번호 없는 안내 + [원본 파일 고르기] 흐림으로 먼저 막는다(newEdition uploadBlock hidden)
+  await expect(adm.locator('#nv-block')).toContainText('진행 중인 공통표준 신청이 있습니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.');
+  await expect(adm.locator('#nv-block').getByRole('link', { name: '신청 보기' }), '볼 수 없는 문서 — 신청 보기 없음').toHaveCount(0);
+  await expect(adm.getByRole('button', { name: '원본 파일 고르기' })).toHaveAttribute('aria-disabled', 'true');
+  // 파일 칸에 직접 넣어도 올리지 않는다(비교 단계로 가지 않음)
+  const sent: string[] = [];
+  adm.on('request', (q) => {
+    if (q.method() === 'POST' && q.url().includes('/common-batches')) sent.push(q.url());
+  });
   await up(adm, FILE9, book9);
-  await expect(toastWith(adm, '진행 중인 공통표준 신청이 있어 올릴 수 없습니다')).toBeVisible();
+  await adm.waitForTimeout(1000);
+  expect(sent, '올리기 요청 없음').toEqual([]);
+  await expect(adm.locator('#st2-sub')).not.toContainText('차이');
   await expect(adm.locator('body')).not.toContainText(docId);
   await adm.context().close();
 });
@@ -327,6 +338,27 @@ test('[SC-18][SC-20][BH-std-common-050][BH-std-common-053] 최종 승인 → wor
   await expect(dlg.getByRole('row').filter({ hasText: '이이탄소명' })).toBeVisible();
   await dlg.getByRole('button', { name: '닫기' }).click();
   await expect(dlg).toBeHidden();
+});
+
+test('[SC-18][BH-std-common-028] 반영된 판(2026.05)을 다시 올리면 — ‘이미 현재 판입니다(반영 문서 …)’ 경고 + [원본 파일 고르기] 흐림, 올리지 않음', async ({ page, accountAuth }) => {
+  await open(page, accountAuth, 'tda');
+  await expect(page.locator('#ed-card')).toContainText('공공데이터 공통표준 9차(2026.05)');
+  const sent: string[] = [];
+  page.on('request', (q) => {
+    if (q.method() === 'POST' && q.url().includes('/common-batches')) sent.push(q.url());
+  });
+  await up(page, FILE9, book9);
+  const msg = `공통표준 2026.05는 이미 현재 판입니다(반영 문서 ${docId}).`;
+  await expect(page.locator('#nv-block')).toContainText(msg);
+  // 목업 blockedWhy · pickWhy — [원본 파일 고르기]를 같은 이유로 흐린다
+  await expect(page.locator('#nv-block .banner.warning')).toHaveText(msg);
+  const pick = page.locator('#b-pick');
+  await expect(pick).toHaveAttribute('aria-disabled', 'true');
+  await expect(pick).toHaveAttribute('title', msg);
+  await expect(pick).toBeDisabled(); // aria-disabled — 눌러도 파일 창 · 올리기 없음
+  await pick.click({ force: true });
+  await page.waitForTimeout(500);
+  expect(sent, '서버에 올리지 않음').toEqual([]);
 });
 
 test('[SC-18] 반려된 공통표준 신청은 신청자 바구니로 돌아오지 않고, 다시 신청은 새 판 반영으로 간다', async ({ page, accountAuth, browser, baseURL }) => {

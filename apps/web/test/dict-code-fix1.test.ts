@@ -112,6 +112,11 @@ describe('06 보완 검사 — 도메인의 실제 타입 · 길이 · 허용 �
   it('순번만 1, 3이던 값을 그대로 두면 지금과 같다고 본다', () => {
     expect(suppCheck(detail([val('01', 'a', 1), val('02', 'b', 3)]), '01 : a\n02 : b', null).problems).toEqual(['지금 코드값과 같습니다 — 소관기관 원본의 값을 더하세요']);
   });
+  it('[BH-std-common-019] 줄이 없으면 ‘코드값이 없습니다’ 하나(목업 std-common.html 272줄), 꼴이 틀린 줄만 있으면 그 줄 문구', () => {
+    expect(suppCheck(c(), '', null).problems).toEqual(['코드값이 없습니다']);
+    expect(suppCheck(c(), '  \n', null).problems).toEqual(['코드값이 없습니다']);
+    expect(suppCheck(c(), '12 셋', null).problems[0]).toBe('‘12 셋’ — ‘값 : 이름’ 꼴이 아닙니다');
+  });
 });
 
 describe('07 규격 없는 기존 코드 — 코드값만 더할 수 없다(F-1184)', () => {

@@ -23,6 +23,8 @@ export interface Batch {
   parentId: string | null;
   fileName: string;
   docs: Array<{ id: string; step: string; n: number }>;
+  /** 반영본 재업로드 왕복 완료 시각(없으면 null) — BH-uploads-032 */
+  roundTripAt?: string | null;
 }
 export interface BatchRow {
   n: number;

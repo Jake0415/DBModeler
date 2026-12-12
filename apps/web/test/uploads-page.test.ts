@@ -569,6 +569,15 @@ describe('[SC-15] 보류 행 다시 검증(dictBatchesRevalidate holds)', () => 
     expect(location()).toBe(`/uploads?sel=${ID7}`);
   });
 
+  it('[BH-uploads-029] 서버의 보류 행 없음 응답(409 CONFLICT_STATE · detail { status, reason: noHolds }) — 실패 문구가 아니라 같은 안내', async () => {
+    const s = heldSrv(() => ({ status: 409, body: { code: 'CONFLICT_STATE', message: '처리하지 않았습니다', detail: { status: 'submitted', reason: 'noHolds' } } }));
+    renderApp('/uploads?sel=' + ID7, s.responder);
+    fireEvent.click(await inPanel('button', { name: '보류 행 다시 검증' }));
+    await waitFor(() => expect(toastText()).toContain('이 묶음에는 다시 검증할 보류 행이 없습니다'));
+    expect(toastText()).not.toContain('다시 검증하지 못했습니다');
+    expect(location()).toBe(`/uploads?sel=${ID7}`);
+  });
+
   it('[BH-uploads-030] 다른 탭에서 계정이 바뀐 뒤 — POST 없이 ‘사용자가 바뀌었습니다(지금 {이름})’ + [새로고침]', async () => {
     const s = heldSrv(() => ({ status: 202, body: draft({ id: 'nb-id' }) }));
     renderApp('/uploads?sel=' + ID7, s.responder);

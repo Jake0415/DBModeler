@@ -91,6 +91,13 @@ describe('메뉴 — 목업 menuOf', () => {
     for (const l of ['선택', '위치 맞춤', '이름 바꾸기', '속성 추가', '표준 맞추기', 'DDL 미리보기', '사용처 (관계)', '보기에 배치…', '보기에서 빼기', '다른 영역으로 옮기기…', '엔터티 삭제']) expect(m).toContain(l);
     expect(menuOf(data(), rows.find((r) => r.key === 'e:e3')!).map((x) => x.id)).toContain('src');
   });
+  it('[BH-_shell-102] 관계 FK 메뉴 — 목업 표시 항목 ‘이름 규칙 다시 적용’은 흐리지 않고 안내 문구(mock)를 단다(목업 3396)', () => {
+    const d = data({ mode: 'P' });
+    const m = menuOf(d, treeRows(d, new Set()).find((r) => r.key === 'pr:r1')!);
+    expect(m.map((x) => x.label)).toEqual(['관계 선택', 'DDL 미리보기', '이름 규칙 다시 적용']);
+    expect(m.at(-1)).toMatchObject({ id: 'rule', mock: '제약조건 이름을 명명 템플릿대로 다시 만듭니다(목업) — 시스템 설정 › 명명 템플릿' });
+    expect(m.at(-1)!.why).toBeUndefined();
+  });
 });
 
 describe('트리 저장 · 폭(treeStore)', () => {

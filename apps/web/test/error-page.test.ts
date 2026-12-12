@@ -46,6 +46,22 @@ describe('403 · 권한 없음', () => {
     expect(req.className).toBe('btn primary');
   });
 
+  it('[BH-error-021][BH-error-022] ?scope= — 역할 문구 · [역할 변경 요청] 없이 범위 문구 + [담당 시스템 추가 요청](/mypage?req=sys&sys=<코드>, 툴팁)', async () => {
+    renderApp(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위')}&what=${encodeURIComponent('공급망 산출물')}&scope=SCM`, fakeAuth(meOf('taud')).responder);
+    await screen.findByRole('heading', { name: '이 화면을 볼 권한이 없습니다' });
+    expect(box().querySelector('.code')!.textContent).toBe('403 · 권한 없음');
+    expect(para().textContent).toMatch(/^공급망 산출물은 내 조회 범위 밖이라 볼 수 없습니다\. 조회 범위: 내 담당 시스템\(.+\)\.$/);
+    expect(para().textContent).not.toContain('역할');
+    expect(acts().queryByRole('link', { name: '역할 변경 요청' })).toBeNull();
+    const req = acts().getByRole('link', { name: '담당 시스템 추가 요청' });
+    const u = new URL(req.getAttribute('href')!, 'http://x');
+    expect([u.pathname, u.searchParams.get('req'), u.searchParams.get('sys')]).toEqual(['/mypage', 'sys', 'SCM']);
+    expect(req.getAttribute('title')).toMatch(/^담당 시스템에 .+ 추가를 요청합니다$/);
+    expect(req.className).toBe('btn primary');
+    fireEvent.click(req);
+    await waitFor(() => expect(location()).toBe('/mypage?req=sys&sys=SCM'));
+  });
+
   it('[BH-error-004] [홈으로] → /', async () => {
     renderApp('/error?code=403&need=Admin', fakeAuth(meOf('tmod')).responder);
     await screen.findByRole('heading', { name: '이 화면을 볼 권한이 없습니다' });

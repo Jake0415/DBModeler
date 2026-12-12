@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { testPassword } from '../fixtures/dict-data';
-import { apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Doc } from '../fixtures/p3cov-data';
+import { acct, apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Doc } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -379,4 +379,26 @@ test('[BH-candidates-010] 대기 큐를 모두 비움 — ‘대기 중인 후�
   await gotoIdle(p, '/candidates');
   await expect(p.locator('#crows')).toContainText('대기 중인 후보를 모두 처리했습니다');
   await expect(p.locator('#crows')).toContainText('새 후보가 등록되면 알림으로 알려 드립니다.');
+});
+
+test('[PN-52] 알림 센터 — 후보 등록 알림(발생 속성 ‘엔터티.속성’) · 칩 ‘후보’ · 누르면 그 후보로, 발생 위치 링크는 그 속성의 엔터티(모델)로', async ({ browser }) => {
+  const p = await pg(browser, 'tda');
+  await gotoIdle(p, '/');
+  await register('알림속성후보', { places: [place('알림엔터티', '알림속성후보')] });
+  await p.locator('#btn-bell').click();
+  const bell = p.getByRole('dialog', { name: '알림', exact: true });
+  await expect(bell).toBeVisible();
+  await bell.locator('.nf .chip').filter({ hasText: /^후보$/ }).click();
+  const n = bell.locator('.ni').filter({ hasText: `후보 '알림속성후보' 등록 — 발생 위치 1곳` });
+  await expect(n).toBeVisible({ timeout: 20_000 });
+  await expect(n.locator('.m')).toContainText(`${acct('tmod').name} · 알림엔터티.알림속성후보`);
+  // 칩 ‘후보’ — 후보 알림만
+  for (const t of await bell.locator('.ni .t').allTextContents()) expect(t).toMatch(/^후보 /);
+  await n.click();
+  await expect(p).toHaveURL(new RegExp(`/candidates[?](?:.*&)?(?:c|sel)=${id('알림속성후보')}`));
+  await expect(bell).toBeHidden();
+  await expect(p.locator('#cd-name')).toHaveText('알림속성후보');
+  const at = p.locator('#cd-places tbody tr').filter({ hasText: '알림엔터티' });
+  await expect(at).toContainText('알림속성후보');
+  await expect(at.getByRole('link')).toHaveAttribute('href', `/model?area=${area}&focus=${encodeURIComponent('e-알림엔터티')}`);
 });

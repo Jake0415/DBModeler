@@ -223,6 +223,7 @@ export function ModelObjTree(p: ObjTreeProps) {
     if (it.why) btn?.focus();
     if (it.why) return toast(it.why, 'info');
     if (menu) closeMenu(true);
+    if (it.mock) return toast(it.mock, 'info');
     const r = n.row, d = n.data;
     if (it.id === 'expand' || it.id === 'collapse') return p.onFold(n, it.id === 'expand');
     if (it.id === 'fit') return select(n, true, true);
@@ -499,7 +500,7 @@ export function ModelObjTree(p: ObjTreeProps) {
               className={`tctx-i${it.danger ? ' danger' : ''}`}
               data-cmd={it.id}
               aria-disabled={it.why ? true : undefined}
-              title={it.why ?? undefined}
+              title={it.why ?? it.mock ?? undefined}
               onClick={(ev) => run(nodes.find((x) => x.id === menu.node.id) ?? menu.node, it, ev.currentTarget)}
             >
               <span>
