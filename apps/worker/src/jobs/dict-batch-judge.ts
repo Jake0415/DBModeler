@@ -152,6 +152,21 @@ export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, 
 
 /* ---------- ② 흘려 판정 ---------- */
 
+/**
+ * 코드마다 파일(묶음)에 있는 코드값 → rules DictCodeMeta.fileVals(T-P3-G6F1). 신청 목록은 저장 값 + 파일 행 병합이라, 흘려 판정하는 행도
+ * 파일이 덮지 않는 저장 값의 검수 기준 위반을 그룹 오류로 본다(rules classifyDictRows와 같은 결과). keys = 행 순번별 [코드, 값](빈 칸은 건너뜀)
+ */
+export function setCodeFileVals(codes: Readonly<Record<string, DictCodeMeta>>, keys: ReadonlyArray<readonly [string, string] | undefined>): void {
+  const by = new Map<string, Set<string>>();
+  for (const k of keys) {
+    if (!k) continue;
+    const s = by.get(k[0]) ?? new Set<string>();
+    s.add(k[1]);
+    by.set(k[0], s);
+  }
+  for (const [g, s] of by) { const m = codes[g]; if (m) m.fileVals = s; }
+}
+
 /** 같은 항목 ID 행 — 처음 두 행(1차 읽기). firstN = 첫 행 순번 */
 export interface DupId { firstN: number; firstR: number | null; secondR: number | null; hasSecond: boolean }
 export function collectDupIds(): { add(id: string, n: number, r: number | null): void; map: Map<string, DupId> } {

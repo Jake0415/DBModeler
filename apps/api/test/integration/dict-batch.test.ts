@@ -849,6 +849,40 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(vs.map((x) => `${x.c}:${x.v}:${x.nm}`)).toEqual([...V.map((v) => `C-117A:${v}:상태${v}`), ...V.map((v) => `C-117B:${v}:경로${v}`)]);
   });
 
+  it('[S-23][T-P3-G6F1] 파일에 없는 기존 코드값이 검수 기준(차단)을 어기면 — 검증에서 그 코드 행이 그룹 칸 오류(신청 400 전에), 칸 고치기로 그 값을 덮으면 풀리고, 모두 덮은 파일은 신청 201', async () => {
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-G6F1', src: 'org', name: '글자상태', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-G6F1', value: 'A', meaning: '가', sort: 1 }, { codeId: 'C-G6F1', value: 'B', meaning: '옛 0-B', sort: 2 }]);
+    const up = async (name: string, lines: string[]) => {
+      const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name, data: Buffer.from(`코드명,코드값,코드값명,순서\n${lines.join('\n')}\n`) });
+      expect(u.status, JSON.stringify(u.body)).toBe(202);
+      expect(await work(u.body.id as string)).toBe('ready');
+      return u.body.id as string;
+    };
+    // ① 파일 = A만 → 신청 목록(저장 값 + 파일 병합)에 B '옛 0-B'가 남아 막힌다 — 검증(worker)에서 그룹 칸 오류
+    const id = await up('g6f1a.csv', ['글자상태,A,가가,1', '글자상태,C,다,3']);
+    const rows = (await rowsOf(id)).items;
+    expect(rows.map((r) => [r.st, r.rule, r.bad])).toEqual([['err', 'P-CHARS', 'grp'], ['err', 'P-CHARS', 'grp']]);
+    expect(rows[0]!.why).toMatch(/^기존 코드값 'B'\(파일에 없음\) — 코드값명에 허용되지 않은 문자 - — /);
+    const plan = (await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body;
+    expect(plan).toMatchObject({ items: [], blocks: ['신청할 행이 없습니다'] });
+    // ② 칸 고치기(API 재판정 — 묶음의 다른 행도 본다): C 행을 B로 바꿔 '옛 0-B'를 덮으면 두 행 모두 풀린다(고친 행 = 변경, 다른 행은 다시 판정 전까지 그대로)
+    const rev = Number((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch.rev);
+    const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { source: 'cell', edits: [{ n: 2, values: { v: 'B', nm: '옛 비' } }] } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    expect((await rowsOf(id)).items.map((r) => [r.values.v, r.st])).toEqual([['A', 'err'], ['B', 'chg']]);
+    // ③ 모두 덮은 파일 — 검증 통과 · 계획 막음 없음 · 신청 201(신청 검사와 같은 판정)
+    const id2 = await up('g6f1b.csv', ['글자상태,A,가가,1', '글자상태,B,옛 비,2']);
+    expect((await rowsOf(id2)).items.map((r) => r.st)).toEqual(['chg', 'chg']);
+    // A 행만 고쳐 다시 판정해도 B는 묶음의 다른 행이 덮는다(loadBatchJudge fileOf) — 그룹 오류가 되지 않는다
+    const rev2 = Number((await req('GET', `/dict-batches/${id2}`, { who: 'tmod' })).body.batch.rev);
+    const fx2 = await req('POST', `/dict-batches/${id2}/fixes`, { who: 'tmod', ifMatch: rev2, body: { source: 'cell', edits: [{ n: 1, values: { nm: '가가가' } }] } });
+    expect(fx2.status, JSON.stringify(fx2.body)).toBe(200);
+    expect((await rowsOf(id2)).items.map((r) => [r.values.nm, r.st])).toEqual([['가가가', 'chg'], ['옛 비', 'chg']]);
+    expect((await req('GET', `/dict-batches/${id2}/plan`, { who: 'tmod' })).body).toMatchObject({ blocks: [] });
+    const sb = await submitNow(id2, `sg6f1-${id2}`);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+  });
+
   it('[T-P3-117] 코드값 — 고치기 전 검증이 남긴 X-DUPID는 이어 가지 않고, 다른 종류의 X-DUPID는 그대로', async () => {
     await pg.owner.db.insert(schema.codes).values({ id: 'C-117C', src: 'org', name: '옛중복', chosung: '' } as never);
     const dup = (v: DictRowValues, itemId: string): Fx => ({ v, st: 'err', rule: 'X-DUPID', bad: 'id', why: '같은 항목 ID', itemId });

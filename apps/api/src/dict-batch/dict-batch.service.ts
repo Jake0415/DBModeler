@@ -11,11 +11,11 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, gt, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type DictBatchKind,
+  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, classifyDictRow, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, unpackThree, type DictBatchItem,
+  canUser, classifyDictRow, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -237,7 +237,7 @@ export class DictBatchService {
         const stored = live.map((w): StoredRow => ({
           ...toStored(w.row), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
         }));
-        const { ctx, inputs, retired, codeIds } = await loadBatchJudge(tx, me, rctx, b.kind, stored, { baselineId: b.baselineId, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
+        const { ctx, inputs, retired, codeIds } = await loadBatchJudge(tx, me, rctx, b.kind, stored, { baselineId: b.baselineId, fileOf: b.id, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
         // 검증한 판과 다르면 몇 행만 새 판으로 판정하지 않는다(T-P3-302 수정 1 · 04) — [다시 검증]으로 묶음 전체를
         const ver = ctx.policy!.ver; // loadBatchJudge가 늘 싣는다
         const moved = dictBatchStale({ checkVer: b.checkVer, dictRev: 0 }, { checkVer: ver, dictRev: 0 });
@@ -376,7 +376,7 @@ export class DictBatchService {
     if (!plan.sub.length && !plan.unuse.length) blocks.push('신청할 행이 없습니다');
     const items = dictBatchItems(b.kind, plan, codeIds);
     // 코드값은 신청과 같은 병합 목록을 여기서도 본다(T-P3-902 수정 1 · 05) — 저장 값 때문에 막힐 신청을 누르기 전에 알린다
-    if (judged && b.kind === 'code') blocks.push(...codeListBlocks(toRequestItems('code', items, [], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept), judged.ctx.codes ?? {}));
+    if (judged && b.kind === 'code') blocks.push(...codeListBlocks(toRequestItems('code', items, [], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept), judged.ctx.codes ?? {}, judged.ctx.policy));
     return { sub: dictBatchDocSub(plan), items, blocks, token: batchToken(b, basis) };
   }
 
@@ -695,13 +695,18 @@ export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchIte
 
 
 /** 신청할 코드값 목록(toRequestItems)의 막는 문제 — 신청 검사 checkItem과 같은 규격 · 같은 함수 */
-function codeListBlocks(items: readonly DictRequestItemInput[], codes: Readonly<Record<string, DictCodeMeta>>): string[] {
+function codeListBlocks(items: readonly DictRequestItemInput[], codes: Readonly<Record<string, DictCodeMeta>>, pol?: CheckPolicy): string[] {
   return items.flatMap((it) => {
     const m = codes[it.name];
     const vals = codeValuesFrom(it.after?.values);
     if (!m || !vals.ok) return [];
     const spec = codeSpecOf({ dom: m.dom, domain: { dataType: m.dataType, length: m.len, allowed: m.allowed }, ownType: m.ownType, ownLength: m.ownLength });
-    return codeValueProblems(vals.values.map((v) => ({ v: v.value, nm: v.meaning, parent: v.parentValue })), spec).map((msg) => `코드 '${it.name}' — ${msg}`);
+    // 검수 기준 글자 규칙(막는 것만 — 신청 검사 toCheckItem → itemRuleProblems와 같은 목록 · 같은 함수 · 같은 수준, T-P3-G6F1)
+    const chars = pol
+      ? vals.values.flatMap((v) => [...ruleProblems('code', 'value', v.value, pol), ...ruleProblems('code', 'valueName', v.meaning, pol)]
+        .filter((p) => p.lvl === 'block').map((p) => `코드 '${it.name}' — 코드값 '${v.value}': ${p.msg}`))
+      : [];
+    return [...codeValueProblems(vals.values.map((v) => ({ v: v.value, nm: v.meaning, parent: v.parentValue })), spec).map((msg) => `코드 '${it.name}' — ${msg}`), ...chars];
   });
 }
 

@@ -221,6 +221,11 @@ export interface DictCodeMeta {
   ownType?: string | null;
   ownLength?: number | null;
   vals: ReadonlyArray<{ v: string; nm: string; ord: number }>;
+  /**
+   * 이 묶음(파일)에 있는 이 코드의 코드값(T-P3-G6F1) — 신청 목록은 저장 값 + 파일 행 병합이라 파일에 있는 값은 저장 값을 덮는다.
+   * 흘려 판정(worker · API)이 채운다. 없으면 판정하는 행의 값만 덮는 것으로 본다(classifyDictRows는 행에서 스스로 만든다).
+   */
+  fileVals?: ReadonlySet<string>;
 }
 export interface DictBatchCtx extends CheckCtxInput {
   /** 결재 중 항목 + 문서 ID(domain CheckOpenItem.docId — 보류 해제용, 볼 수 없는 문서도. worktree 접합 때문에 여기서 한 번 더 적는다) */
@@ -303,6 +308,17 @@ function metaSpec(m: DictCodeMeta): CodeSpec | null {
   return hit.spec;
 }
 
+/** 저장 값 중 검수 기준 글자 규칙에서 막히는 것(코드 · 기준 판마다 한 번 — 3만 행이 한 그룹이어도 값 목록을 한 번만 훑는다) */
+const STORED_BLOCKS = new WeakMap<DictCodeMeta, { pol: CheckPolicy; list: Array<{ v: string; msg: string }> }>();
+function storedRuleBlocks(meta: DictCodeMeta, pol: CheckPolicy): Array<{ v: string; msg: string }> {
+  const hit = STORED_BLOCKS.get(meta);
+  if (hit && hit.pol === pol) return hit.list;
+  const list = meta.vals.flatMap((x) => [...ruleProblems('code', 'value', x.v, pol), ...ruleProblems('code', 'valueName', x.nm, pol)]
+    .filter((p) => p.lvl === 'block').map((p) => ({ v: x.v, msg: p.msg })));
+  STORED_BLOCKS.set(meta, { pol, list });
+  return list;
+}
+
 function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | null; nm: string } | null, out: DictRowJudgement): DictRowJudgement {
   const v = (input.values.v ?? '').trim();
   const nm = input.values.nm ?? '';
@@ -322,6 +338,13 @@ function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | 
   if (rb.length) {
     const msgs = rb.map((p) => p.msg);
     return err(out, dictBatchRuleOf(msgs[0]!), rb[0]!.field === 'value' ? 'v' : 'nm', msgs[0]! + (msgs.length > 1 ? ` 외 ${msgs.length - 1}건` : ''), msgs);
+  }
+  // 신청 목록은 저장 값 + 파일 행 병합(신청 검사 fillCodeValues · toRequestItems) — 파일이 덮지 않는 저장 값이 막히면 이 코드의 신청은 400이다.
+  // 검증에서 같은 규칙 · 같은 차단 수준으로 보고 코드 그룹 칸 오류로 드러낸다(07 E3 · T-P3-G6F1)
+  const off = pol ? storedRuleBlocks(meta, pol).filter((x) => x.v !== v && !meta.fileVals?.has(x.v)) : [];
+  if (off.length) {
+    const msgs = off.map((x) => `기존 코드값 '${x.v}'(파일에 없음) — ${x.msg}`);
+    return err(out, dictBatchRuleOf(off[0]!.msg), 'grp', msgs[0]! + (msgs.length > 1 ? ` 외 ${msgs.length - 1}건` : ''), msgs);
   }
   if (dupOf) return err(out, 'CV-DUP', 'v', `코드값 '${v}'가 ${dupOf.r ?? '—'}행(${dupOf.nm})에도 있음 — 한 코드 안에서 한 번만`);
   const stored = storedVals(meta).get(v);
@@ -439,7 +462,14 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
  * 파일 전체 판정 — 같은 항목 ID 두 행(둘 다 X-DUPID) · 파일 안 같은 이름(뒤 행 X-NAMEDUP) · 코드 안 같은 값(뒤 행 CV-DUP)을 Map으로 보고
  * 행마다 classifyDictRow, 끝에 기준본 범위에서 빠진 항목을 ‘파일에서 빠짐’ 행으로 붙인다(순번 이어서 · 파일 행 번호 없음).
  */
-export function classifyDictRows(rows: readonly DictRowInput[], ctx: DictBatchCtx): DictRowJudgement[] {
+export function classifyDictRows(rows: readonly DictRowInput[], ctx0: DictBatchCtx): DictRowJudgement[] {
+  // 코드값 파일: 코드마다 파일에 있는 값(fileVals — 파일 밖 저장 값만 그룹 오류로, T-P3-G6F1)
+  let ctx = ctx0;
+  if (ctx0.codes && rows.some((x) => x.kind === 'code')) {
+    const fv = new Map<string, Set<string>>();
+    for (const x of rows) if (x.kind === 'code') { const g = (x.values.grp ?? '').trim(); (fv.get(g) ?? fv.set(g, new Set()).get(g)!).add((x.values.v ?? '').trim()); }
+    ctx = { ...ctx0, codes: Object.fromEntries(Object.entries(ctx0.codes).map(([g, m]) => [g, fv.has(g) ? { ...m, fileVals: new Set([...(m.fileVals ?? []), ...fv.get(g)!]) } : m])) };
+  }
   // 항목 ID별 처음 두 행만(TP3101-05 — 같은 ID가 10만 번 반복돼도 누적 배열을 복사하지 않는다). 첫 행은 둘째 행을, 나머지는 첫 행을 가리킨다
   const byId = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();
   for (const x of rows) {

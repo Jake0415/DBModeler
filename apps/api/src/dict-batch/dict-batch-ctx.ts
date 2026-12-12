@@ -338,7 +338,9 @@ const pairNames = (kind: DictBatchKindR, v: DictRowValuesR, pol?: CheckPolicy): 
 export async function loadBatchJudge(
   q: Q, me: Actor, rctx: RulesCtx, kind: DictBatchKindR, rows: readonly StoredRow[],
   /** by = 묶음 주인(없으면 me) — 코드는 주인과 보는 사람이 지금 둘 다 볼 수 있는 것만 읽는다(R-28: 못 보는 전용 코드는 없는 코드와 같다) */
-  o: { by?: string; excludeDocId?: string; changed?: ReadonlyMap<number, ReadonlySet<string>>; extraIds?: readonly string[]; baselineId?: string | null } = {},
+  o: { by?: string; excludeDocId?: string; changed?: ReadonlyMap<number, ReadonlySet<string>>; extraIds?: readonly string[]; baselineId?: string | null;
+    /** 묶음 ID — 묶음의 일부 행만 다시 판정할 때(칸 고치기) 다른 행의 코드값도 코드의 fileVals에 넣는다 */
+    fileOf?: string } = {},
 ): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; codeKept: KeptParents; retired: RetiredVals; cur: Map<string, DictRowCurrent> }> {
   const pol = await loadCheckPolicy(q);
   const checks: CheckItem[] = rows.flatMap((r) => pairNames(kind, r.values, pol).map((name): CheckItem => ({ kind, name, abbr: (r.values.abbr ?? '').trim() })));
@@ -354,6 +356,19 @@ export async function loadBatchJudge(
   const { codes, ids: codeIds, parents: codeParents, kept: codeKept, retired } = kind === 'code'
     ? await loadCodes(q, [...new Set(rows.map((r) => (r.values.grp ?? '').trim()).filter(Boolean))], hide)
     : { codes: {}, ids: {}, parents: {}, kept: {}, retired: new Map() as RetiredVals };
+  if (kind === 'code') {
+    // 코드마다 묶음에 있는 코드값(rules DictCodeMeta.fileVals, T-P3-G6F1) — 파일이 덮지 않는 저장 값의 검수 기준 위반은 그룹 오류(worker 판정과 같은 범위).
+    // 다시 판정할 행 값 + (fileOf = 묶음 ID면) 묶음의 다른 행(파일에서 빠짐 행 빼고)
+    const keys: Array<readonly [string, string]> = rows.map((r) => [(r.values.grp ?? '').trim(), (r.values.v ?? '').trim()] as const);
+    if (o.fileOf && Object.keys(codes).length) {
+      const rs = rowsOf<{ grp: string | null; v: string | null }>(await q.execute(sql`select distinct grp, v from intake.dict_batch_rows
+        where batch_id = ${o.fileOf} and st <> 'missing' and n <> all(${sql.param(rows.map((r) => r.n))}::int[]) and grp = any(${tarr(Object.keys(codes))})`));
+      for (const x of rs) keys.push([(x.grp ?? '').trim(), (x.v ?? '').trim()]);
+    }
+    const by = new Map<string, Set<string>>();
+    for (const [g, v] of keys) if (codes[g]) { const s = by.get(g) ?? new Set<string>(); s.add(v); by.set(g, s); }
+    for (const [g, s] of by) codes[g]!.fileVals = s;
+  }
   const edits = await loadEdits(q, me, rctx, kind, [...curById.keys()], o.excludeDocId);
   const paired = kind === 'code' ? rows.map(() => null) : pairRows(kind, rows, entries, pol);
   const bases = await loadBases(q, kind, rows.flatMap((r, i) => {

@@ -247,6 +247,44 @@ describe('파일 단위 판정(classifyDictRows)', () => {
     expect(out[2]!.why).toBe('새 코드값');
   });
 
+  it('[S-23][T-P3-G6F1] 파일에 없는 기존 코드값이 검수 기준(차단)을 어기면 그 코드의 행이 검증에서 오류 — 신청 검사(병합 목록 checkItem)와 같은 판정 · 코드 그룹 칸', () => {
+    const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp: '상태', v, nm, ord: String(n) } });
+    const stored = [{ v: '0009', nm: '기존 0-9', ord: 9 }, { v: '0008', nm: '기존 여덟', ord: 8 }];
+    const ctx: DictBatchCtx = { ...CTX, codes: { 상태: { id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 10, vals: stored } as never } };
+    // 신청 검사 = 저장 값 + 파일 행을 병합한 목록 전체(dict-check.ctx fillCodeValues · dict-batch toRequestItems)
+    const blocksOf = (vals: Array<{ v: string; nm: string }>) =>
+      checkItem({ kind: 'code', op: 'change', id: 'C-9', name: '상태', abbr: 'ST_CD', vals } as never, { ...CTX, batch: [] }).filter((p) => p.lvl === 'block');
+    const merged = (file: Array<{ v: string; nm: string }>) => [...stored.filter((s) => !file.some((f) => f.v === s.v)), ...file];
+
+    // ① 파일에 없는 0009가 막힘 → 파일 행은 모두 오류(그룹 칸) — 신청 검사도 막는다
+    const file1 = [{ v: '0001', nm: '하나' }, { v: '0002', nm: '둘' }];
+    const b1 = blocksOf(merged(file1));
+    expect(b1.map((p) => p.field)).toEqual(['valueName']);
+    const out1 = classifyDictRows(file1.map((x, i) => code(i + 1, x.v, x.nm)), ctx);
+    expect(out1.map((x) => x.st)).toEqual(['err', 'err']);
+    expect(out1[0]).toMatchObject({ rule: 'P-CHARS', bad: 'grp', why: `기존 코드값 '0009'(파일에 없음) — ${b1[0]!.msg}` });
+
+    // ② 파일이 0009를 고쳐 덮으면 병합 목록이 깨끗 — 검증도 통과(신청 검사와 같다)
+    const file2 = [{ v: '0001', nm: '하나' }, { v: '0009', nm: '기존 아홉' }];
+    expect(blocksOf(merged(file2))).toEqual([]);
+    expect(classifyDictRows(file2.map((x, i) => code(i + 1, x.v, x.nm)), ctx).map((x) => x.st)).toEqual(['new', 'chg']);
+
+    // ③ 흘려 판정(worker · API — 한 행씩): 코드의 fileVals가 파일 값을 알려 준다. 없으면 이 행 값만 덮는 것으로 본다
+    const meta = { id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 10, vals: stored };
+    expect(classifyDictRow(code(1, '0001', '하나'), { ...CTX, codes: { 상태: { ...meta, fileVals: new Set(['0001', '0009']) } } }).st).toBe('new');
+    expect(classifyDictRow(code(1, '0001', '하나'), { ...CTX, codes: { 상태: meta } })).toMatchObject({ st: 'err', bad: 'grp' });
+    expect(classifyDictRow(code(1, '0009', '기존 아홉'), { ...CTX, codes: { 상태: meta } }).st).toBe('chg');
+
+    // ④ 막지 않는 것(경고)은 그룹 오류가 아니다 — 코드값 글자 규칙은 기본이 경고
+    const warnOnly: DictBatchCtx = { ...CTX, codes: { 상태: { ...meta, vals: [{ v: '0-7', nm: '칠', ord: 7 }] } } };
+    expect(blocksOf([{ v: '0-7', nm: '칠' }, { v: '0001', nm: '하나' }])).toEqual([]);
+    expect(classifyDictRows([code(1, '0001', '하나')], warnOnly).map((x) => x.st)).toEqual(['new']);
+
+    // ⑤ 여러 개면 첫 값 + 외 n건, probs에 모두
+    const many: DictBatchCtx = { ...CTX, codes: { 상태: { ...meta, vals: [...stored, { v: '0007', nm: '기존 0-7', ord: 7 }] } } };
+    expect(classifyDictRows([code(1, '0001', '하나')], many)[0]).toMatchObject({ st: 'err', bad: 'grp', why: expect.stringMatching(/^기존 코드값 '0009'\(파일에 없음\) — .* 외 1건$/), probs: [expect.stringContaining("'0009'"), expect.stringContaining("'0007'")] });
+  });
+
   it('[MD-38][T-P3-111] 사전에 없는 코드(새 코드 그룹)의 코드값은 검증에서 오류 — 코드 그룹 칸', () => {
     const code = (n: number, grp: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp, v: 'A', nm: '가', ord: '1' } });
     const want = { st: 'err', rule: 'X-CHECK', bad: 'grp', why: '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요' };

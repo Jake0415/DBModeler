@@ -22,7 +22,7 @@ import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
 import { putJobDone } from '../notify/job-done.js';
 import { loadDictBatchEnvSnapshot, type DictBatchJudgeEnv } from './dict-batch-ctx.js';
 import { releaseFinishedWaits } from './dict-batch-holds.js';
-import { colOf, collectDupIds, DictJudgeStream, pairWithIndex, rowDictFor, storedRowInput, storedValues, trustedHidden, zeroRule } from './dict-batch-judge.js';
+import { colOf, collectDupIds, DictJudgeStream, pairWithIndex, rowDictFor, setCodeFileVals, storedRowInput, storedValues, trustedHidden, zeroRule } from './dict-batch-judge.js';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from './registry.js';
 
 export const DICT_BATCH_JOB = 'intake.dict_batch';
@@ -170,6 +170,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     let hm: HeaderMap | null = null;
     const dup = collectDupIds();
     const fileBls = new Set<string>();
+    // 코드값 파일: 행 순번별 (코드, 값) — 보정 값을 덮은 뒤 코드마다 파일에 있는 값(rules DictCodeMeta.fileVals, T-P3-G6F1)
+    const codeKeys: Array<[string, string]> = [];
     const overrides = storedOverrides(b.headerMap);
     // 이어 간 묶음의 빠진 행 — 새로 만들지 않고 있는 것만 그대로 둔다(보류 행만 옮기므로 보통 0)
     let keptMissing = 0;
@@ -196,6 +198,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         }
         total += 1;
         const picked = pickRow(r.cells, map);
+        if (kind === 'code') codeKeys[total - 1] = [(picked.grp ?? '').trim(), (picked.v ?? '').trim()];
         const h = trustedHidden(picked, deps.sigKey);
         // 코드값 행의 항목 ID는 코드 그룹 ID — 한 그룹의 행이 모두 같으므로 겹침(X-DUPID)으로 모으지 않는다(T-P3-117). 같은 값은 CV-DUP가 잡는다
         if (h.itemId) { if (kind !== 'code') dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
@@ -224,6 +227,15 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       const one = keepOf(k);
       if (k.st !== 'missing') keep.set(Number(k.n), one);
       else if (k.item_id) keepMissing.set(String(k.item_id), one);
+    }
+    if (kind === 'code' && env.ctx.codes) {
+      if (carried) {
+        const rs = (await db.execute(sql`select n, grp, v from intake.dict_batch_rows where batch_id = ${batchId} and st <> 'missing'`)).rows as Array<{ n: number; grp: string | null; v: string | null }>;
+        for (const x of rs) codeKeys[Number(x.n) - 1] = [(x.grp ?? '').trim(), (x.v ?? '').trim()];
+      } else {
+        for (const [kn, k] of keep) if (k.fixed && codeKeys[kn - 1] && ('grp' in k.fixed || 'v' in k.fixed)) codeKeys[kn - 1] = [(k.vals.grp ?? '').trim(), (k.vals.v ?? '').trim()];
+      }
+      setCodeFileVals(env.ctx.codes, codeKeys);
     }
     await db.execute(sql`update intake.dict_batches set rows_total = ${total}, rows_done = 0, updated_at = now() where id = ${batchId} and status = 'reading'`);
     deps.onProgressWrite?.(0, total);

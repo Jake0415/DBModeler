@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
 import { classifyDictRows, pairDictRow, type DictBatchCtx, type DictBatchKindR, type DictRowInput } from '@neodb/rules';
 import {
-  collectDupIds, DictIndex, DictJudgeStream, dictRowSig, pairNameOf, pairWithIndex, rowDictFor, trustedHidden, zeroRule,
+  collectDupIds, DictIndex, DictJudgeStream, dictRowSig, pairNameOf, pairWithIndex, rowDictFor, setCodeFileVals, trustedHidden, zeroRule,
 } from '../src/jobs/dict-batch-judge.js';
 
 // T-P3-102 — worker 흘려 판정 · 사전 색인이 rules classifyDictRows(전체 사전 · 전체 행)와 같은 판정을 내는가.
@@ -113,6 +113,21 @@ describe('흘려 판정 = rules classifyDictRows', () => {
       expect(new Set(want.map((j) => j.st)).size).toBeGreaterThanOrEqual(kind === 'term' ? 6 : 3);
     });
   }
+
+  it('[S-23][T-P3-G6F1] 코드값 — 파일 밖 저장 값의 검수 기준 위반(그룹 오류)도 흘려 판정이 setCodeFileVals로 rules classifyDictRows와 같다', () => {
+    const meta = () => ({ id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 10, vals: [{ v: '0009', nm: '기존 0-9', ord: 9 }, { v: '0008', nm: '기존 0-8', ord: 8 }] });
+    const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp: '상태', v, nm, ord: String(n) } });
+    for (const rows of [[code(1, '0001', '하나'), code(2, '0009', '아홉')], [code(1, '0009', '아홉'), code(2, '0008', '여덟')]]) {
+      const want = classifyDictRows(rows, { ...CTX, codes: { 상태: meta() }, baseline: [] });
+      const ctx: DictBatchCtx = { ...CTX, codes: { 상태: meta() }, baseline: [] };
+      setCodeFileVals(ctx.codes!, rows.map((x) => [x.values.grp!, x.values.v!] as const));
+      const s = new DictJudgeStream(ctx, new Map());
+      expect(rows.map((x) => s.judge(x))).toEqual(want);
+    }
+    // 첫 묶음: 0008(파일에 없음)이 막혀 두 행 모두 그룹 오류, 둘째 묶음: 둘 다 덮어 통과
+    expect(classifyDictRows([code(1, '0001', '하나'), code(2, '0009', '아홉')], { ...CTX, codes: { 상태: meta() }, baseline: [] }).map((j) => [j.st, j.bad])).toEqual([['err', 'grp'], ['err', 'grp']]);
+    expect(classifyDictRows([code(1, '0009', '아홉'), code(2, '0008', '여덟')], { ...CTX, codes: { 상태: meta() }, baseline: [] }).map((j) => j.st)).toEqual(['chg', 'chg']);
+  });
 
   it('[T-P3-102] TP3102-01 3방향 병합 뒤 값(지금 사전의 이름 · 약어)도 색인 후보에 — 병합된 이름의 금칙어 · 비슷한 약어 · 이름 안 단어가 전체 사전 판정과 같다', () => {
     // 파일 값 = 기준본 값인 칸은 병합에서 지금 값으로 바뀐다 — 파일 값으로만 좁히면 지금 값 쪽 후보가 빠진다
