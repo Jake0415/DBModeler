@@ -366,7 +366,21 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await expect(kv).toContainText('NeoDB — 웹 데이터 모델러 · 데이터 표준 사전');
     await expect(kv.locator('dd').nth(4)).toHaveText(/^공통표준 \d+차\(\d{4}\.\d{2}\)/);
     await expect(kv.locator('dd').nth(5)).toHaveText('한국데이터진흥원');
+    // 버전 · 빌드 · 배포 환경 — 값이 비어 있지 않음(버전은 x.y.z, 빌드는 해시 또는 dev)
+    const ver = (await kv.locator('dd').nth(1).innerText()).trim();
+    expect(ver, '버전').toMatch(/^\d+\.\d+\.\d+/);
+    await expect(kv.locator('dd').nth(2), '빌드').toHaveText(/^\s*\S+\s*$/);
+    await expect(kv.locator('dd').nth(3), '배포 환경').toHaveText(/\S/);
     for (const t of [/^릴리스 노트 · /, /^오픈소스 라이선스$/, /^지원$/]) await expect(dlg.locator('.section-t').filter({ hasText: t })).toBeVisible();
+    // 릴리스 노트 제목은 지금 버전 · 본문은 항목이 있고 비어 있지 않음
+    await expect(dlg.locator('.section-t').filter({ hasText: /^릴리스 노트 · / })).toHaveText(`릴리스 노트 · ${ver}`);
+    const notes = dlg.locator('.section-t').filter({ hasText: /^릴리스 노트 · / }).locator('xpath=following-sibling::*[1]').locator('li');
+    expect(await notes.count(), '릴리스 노트 항목').toBeGreaterThan(0);
+    for (const li of await notes.all()) await expect(li).toHaveText(/\S/);
+    // 라이선스 본문 — 쓰는 오픈소스 이름(라이선스) 목록 + [전문 보기]
+    const lic = dlg.locator('.section-t').filter({ hasText: /^오픈소스 라이선스$/ }).locator('xpath=following-sibling::*[1]');
+    await expect(lic).toHaveText(/\S+ \((MIT|Apache-2\.0|EPL-2\.0|OFL-1\.1|BSD[^)]*)\)/);
+    await expect(lic.getByRole('link', { name: '전문 보기' })).toBeVisible();
     await expect(dlg).toContainText('데이터정책팀 · 내선 1234 · neodb@kda.go.kr');
     await dlg.locator('.m-head').getByRole('button', { name: '닫기' }).click(); // X
     await expect(dlg).toBeHidden();

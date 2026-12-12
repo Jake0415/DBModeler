@@ -4,6 +4,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
+import { M, readyBatch } from '../fixtures/dict-batch-data';
+import { WORD_HEAD, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { apiLogin, ok, pageAs, requestDict, type Doc } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -112,6 +114,30 @@ test.describe('알림 센터', () => {
     await panel(p).getByRole('button', { name: '공지', exact: true }).click();
     await expect(panel(p)).toContainText('이 종류의 알림이 없습니다');
     await expect(panel(p).locator('.ni')).toHaveCount(0);
+  });
+
+  test('[PN-52] 엑셀 검증 같은 긴 작업 — 끝나면 칩 ‘작업’에 ‘엑셀 검증 완료 — {파일}’ 알림, 누르면 업로드 이력의 그 묶음으로 다시 들어온다', async ({ browser }) => {
+    const p = await as(browser, 'tmodin');
+    const n0 = await unreadOf(p);
+    const file = 'PN52_검증재진입.xlsx';
+    const c = await apiLogin(BASE, 'tmodin');
+    const b = await readyBatch(c, 'word', file, await smallXlsx(WORD_HEAD, [[`${M}알림재진입`, 'NTFRE', 'ntfre word', '재진입 설명']]));
+    await c.dispose();
+    await expectUnread(p, n0 + 1);
+    await openPanel(p);
+    await panel(p).locator('.nf .chip').filter({ hasText: /^작업$/ }).click();
+    const r = row(p, `엑셀 검증 완료 — ${file}`);
+    await expect(r).toHaveClass(/unread/);
+    await expect(r.locator('.m')).toContainText('신규 1');
+    for (const t of await panel(p).locator('.ni .t').allTextContents()) expect(t, '칩 ‘작업’ — 작업 알림만').toMatch(/^(엑셀 검증|공통표준 새 판 비교|엑셀 정의서 읽기|산출물 만들기) /);
+    await r.click();
+    await expect(p).toHaveURL(/\/uploads\?/);
+    await expect(panel(p)).toBeHidden();
+    const pn = p.locator('#pn-up');
+    await expect(pn).toContainText(b.no);
+    await expect(pn).toContainText(file);
+    await expect(p.locator(`#ub tr[data-b="${b.id}"]`)).toHaveClass(/sel/);
+    await expectUnread(p, n0);
   });
 
   test('[PN-52][BH-_shell-035] 모두 읽음 → 강조 해제 · 점 사라짐 · 다른 탭의 종도 · 새로고침해도 그대로', async ({ browser }) => {

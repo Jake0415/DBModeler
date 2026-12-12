@@ -126,7 +126,7 @@ function Upload({ nv }: { nv: NewEdition }) {
             e.currentTarget.value = '';
           }}
         />
-        <DimButton id="b-pick" className="btn" reason={nv.block?.kind === 'open' ? nv.block.msg : nv.busy || b?.status === 'reading' ? '원본을 올리는 중입니다' : null} onClick={() => file.current?.click()}>
+        <DimButton id="b-pick" className="btn" reason={nv.block ? nv.block.msg : nv.busy || b?.status === 'reading' ? '원본을 올리는 중입니다' : null} onClick={() => file.current?.click()}>
           <Icon name="upload" size={14} />
           {b ? '다시 고르기' : '원본 파일 고르기'}
         </DimButton>

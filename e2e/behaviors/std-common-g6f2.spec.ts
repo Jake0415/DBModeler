@@ -1,4 +1,4 @@
-// T-P3-G6F2 — 공통표준 코드값 보완 창 막힘 문구(BH-std-common-019 ~ 023) · 범위 밖 403 오류 화면(BH-error-021 · 022).
+// T-P3-G6F2 — 공통표준 코드값 보완 창 막힘 문구(BH-std-common-019 ~ 023) · 오류 화면 ?scope= 분기(BH-error-021 · 022 행은 P4 — F-1260).
 // 기대 근거(목업 = 사양): docs/ux/mockups/std-common.html 272 ~ 277줄(보완 검사 문구) · error.html 46 ~ 55줄(?scope= — F-458).
 // 데이터: 시드 공통표준 8차(2025.11)의 C-S002 건물용도코드(코드값 10 : 전문하숙집 · 11 : 단독주택, 도메인 코드C2 = CHAR 2자). 창은 저장하지 않는다.
 import { expect, test, type Page } from '@playwright/test';
@@ -62,7 +62,8 @@ test.describe('코드값 보완 창 — 막힘', () => {
 });
 
 test.describe('범위 밖 403', () => {
-  test('[BH-error-021][BH-error-022] ?scope= — 범위 문구(역할 문구 · [역할 변경 요청] 없음) · [담당 시스템 추가 요청] → /mypage?req=sys&sys=<코드>', async ({ browser, baseURL }) => {
+  // BH-error-021 · 022 행은 실제 화면 경로(범위 밖 화면 → 403 ?scope=)가 없어 P4로 미룸(F-1260) — 이 시험은 오류 화면의 ?scope= 분기만 확인하고 행을 덮지 않는다
+  test('오류 화면 ?scope= 분기 —범위 문구(역할 문구 · [역할 변경 요청] 없음) · [담당 시스템 추가 요청] → /mypage?req=sys&sys=<코드>', async ({ browser, baseURL }) => {
     // taud — 감리, 조회 범위 = 담당 시스템(ERP · RQMS)
     const p = await pageAs(browser, baseURL!, 'taud');
     const sys = (await (await p.request.get('/api/v1/systems')).json()) as Array<{ code: string; name: string }> | { items: Array<{ code: string; name: string }> };

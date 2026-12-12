@@ -137,16 +137,19 @@ describe('1 원본 올리기', () => {
     expect(sentTo(c, 'POST', '/b1/discard')).toHaveLength(1);
     expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(1);
   });
-  it('지금 판과 같은 판은 올리지 않고 안내한다 — 다른 파일은 고를 수 있다', async () => {
+  it('[BH-std-common-028] 지금 판과 같은 판은 올리지 않고 안내하며 [원본 파일 고르기]를 같은 이유로 흐린다(목업 blockedWhy · pickWhy)', async () => {
     const { c } = open('tda', NEW);
     await firstOpen();
     await waitFor(() => expect($('#ed-card')!.textContent).toContain('8차(2025.11)'));
     pickFile('공통표준(2025.11월).xlsx');
-    expect(await screen.findByText(/공통표준 2025\.11는 이미 현재 판입니다/)).toBeTruthy();
+    const msg = '공통표준 2025.11는 이미 현재 판입니다(반영 문서 —).';
+    await waitFor(() => expect($('#nv-block .banner.warning')!.textContent).toBe(msg));
     expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(0);
-    pickFile();
-    await ready();
-    expect(screen.queryByText(/이미 현재 판입니다/)).toBeNull();
+    const pick = $('#b-pick')!;
+    expect(pick.getAttribute('aria-disabled')).toBe('true');
+    expect(pick.getAttribute('title')).toBe(msg);
+    fireEvent.click(pick);
+    expect(sentTo(c, 'POST', '/common-batches')).toHaveLength(0);
   });
   it('파일 이름에 판이 없으면 판 표기를 묻고, xlsx가 아니면 올리지 않는다', async () => {
     const { c } = open('tda', NEW);

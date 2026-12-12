@@ -72,6 +72,8 @@ const failOf = (status: number, error: ApiError) => (status >= 500 || status ===
  * 계약 조각은 이 detail 모양을 아직 적지 않았다 — 보강 요청은 완료 보고 · followups.
  */
 function holdConflict(d: unknown): { holds: number; ready: number } | null {
+  // 서버 revalidate(holds): 남은 보류 행이 없으면 detail { status, reason: 'noHolds' } — BH-uploads-029 안내
+  if (d && typeof d === 'object' && (d as { reason?: unknown }).reason === 'noHolds') return { holds: 0, ready: 0 };
   if (d && typeof d === 'object' && 'status' in d) return null;
   const o = (d ?? {}) as { holds?: unknown; ready?: unknown };
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
