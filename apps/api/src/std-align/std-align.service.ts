@@ -120,7 +120,7 @@ export class StdAlignService {
     const more = rows.length > q.limit;
     // D-129 · MD-42 — 미등록 · 후보 단어 행은 지금 후보 상태를 겹친다(후보 등록 · 반려는 판정 세대를 올리지 않는다 — D-109 ②). 이름 묶음 조회 한 번
     //   후보 상태 칸(candSt — W-CAND · 후보에서 온 W-PEND)도 같은 조회로 채운다(W-PEND 단어 포함)
-    const candStates = await candWordStates(this.db, [...new Set(rows.slice(0, q.limit).map((r) => candOverlayName(r) ?? (r.kind === 'attr' && r.code === 'W-PEND' ? r.cand : null)).filter((x): x is string => !!x))]);
+    const { states: candStates, docs: candDocs } = await candWordStates(this.db, [...new Set(rows.slice(0, q.limit).map((r) => candOverlayName(r) ?? (r.kind === 'attr' && r.code === 'W-PEND' ? r.cand : null)).filter((x): x is string => !!x))]);
     const page = rows.slice(0, q.limit).map((r) => overlayCand(r, candStates));
     // 제안 — 그 쪽 이름 · 연결 용어만 사전에서 읽는다(단어 전부 · 같은 이름 용어 = loadStdJudgeInput 범위)
     const names = [...new Set(page.map((r) => r.name).filter(Boolean))];
@@ -159,9 +159,16 @@ export class StdAlignService {
     // 후보 상태(W-CAND) — 후보 큐 조회와 같은 권한(dict.view)일 때만. 상태 이름뿐이고 발생 위치 · 신청 번호는 싣지 않는다
     //   W-PEND는 후보가 신청 전환 중일 때만(화면 ‘· 후보’ 표지 — 일반 승인 대기와 구별). 발생 위치가 다른 영역에만 있어도 이름으로 찾은 후보(위 candStates — 요청당 한 번)
     const viewCand = canUser(rulesCtx(), actor, 'dict.view');
+    // TP4002-R11 — 후보에서 온 W-PEND의 신청 문서 = 후보에 연결된 문서(정규화한 이름으로 연결되므로 신청 항목 원문 이름으로 찾지 않는다). 진행 중 · 볼 수 있는 것만(계약 562)
+    const pendCand = withDoc.filter((i) => i.code === 'W-PEND' && i.cand && candDocs.has(i.cand));
+    const candLive = await liveVisibleDocs(this.db, actor, pendCand.flatMap((i) => candDocs.get(i.cand!)!));
+    const pendDocOf = (cand: string): string | null => {
+      const linked = candDocs.get(cand);
+      return linked ? (linked.find((d) => candLive.has(d)) ?? null) : (docs.get(openDocKey('word', cand)) ?? null);
+    };
     const out = withDoc.map((i) => {
       const e = endedOf(i);
-      const docId = i.code === 'T-WAIT' ? (('doc' in i ? i.doc : undefined) ?? null) : i.code === 'W-PEND' && i.cand ? (docs.get(openDocKey('word', i.cand)) ?? null) : e && ended.has(e) ? e : null;
+      const docId = i.code === 'T-WAIT' ? (('doc' in i ? i.doc : undefined) ?? null) : i.code === 'W-PEND' && i.cand ? pendDocOf(i.cand) : e && ended.has(e) ? e : null;
       return { ...i, docId, candSt: viewCand && i.cand ? candStOf(i.code, candStates.get(i.cand)) : null };
     });
     // F-637 ⑤ 진행 띠 — 이 작업본의 모델 검증 막음 · 경고 수(확정 신청과 같은 변환 checkModelOf · 같은 검사 — 목록용 모델에는 관계의 개수 · 필수가 없다). 사전을 읽지 못하면 null
