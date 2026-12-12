@@ -559,6 +559,32 @@ describe('⑤ 모델 반영', () => {
     expect($('#m-rows').textContent).toBe('반영할 변경이 없습니다포함한 항목이 이미 모델과 같습니다. ②에서 포함할 항목을 고르세요.');
     expect(($('#m-go') as HTMLButtonElement).disabled).toBe(true);
   });
+  it('[BH-term-wizard-069] 다른 탭에서 로그인 사용자가 바뀐 뒤 ④ · ⑤ 처리 — ‘다른 탭에서 사용자가 바뀌었습니다(지금 <이름>) — 새로고침한 뒤 다시 처리하세요’ + [새로고침], 처리하지 않음', async () => {
+    let other = false;
+    const { f } = await APPLY((x) => {
+      const inner = x.responder;
+      x.responder = (url, init) =>
+        other && new URL(url, 'http://x').pathname === '/api/v1/auth/me' ? { status: 200, body: { ...meOf('tda'), name: '다른사람' } } : inner(url, init);
+    });
+    other = true;
+    click('#m-go');
+    await has('다른 탭에서 사용자가 바뀌었습니다(지금 다른사람) — 새로고침한 뒤 다시 처리하세요');
+    expect(btn('새로고침')).toBeTruthy();
+    expect(sent(f, 'wiz-apply')).toHaveLength(0);
+    // ④ 후보 큐로 · 바로 신청도 같은 확인
+    cleanup();
+    let other2 = false;
+    const r = await analyzed('?area=a1', 'tmodin', (x) => {
+      const inner = x.responder;
+      x.responder = (url, init) =>
+        other2 && new URL(url, 'http://x').pathname === '/api/v1/auth/me' ? { status: 200, body: { ...meOf('tda'), name: '다른사람' } } : inner(url, init);
+    });
+    await to(4);
+    other2 = true;
+    click('#g-cand');
+    await has('다른 탭에서 사용자가 바뀌었습니다(지금 다른사람) — 새로고침한 뒤 다시 처리하세요');
+    expect(sent(r.f, 'cand')).toHaveLength(0);
+  });
   it('[BH-term-wizard-068][BH-term-wizard-086] 모델에 반영 — source wizard · was · 결과 · 다음 화면 · 저장한 분석 지움', async () => {
     const { f } = await APPLY();
     await waitFor(() => expect(f.draft).not.toBeNull());

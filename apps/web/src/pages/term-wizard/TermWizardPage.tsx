@@ -652,6 +652,15 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     if (denyWhy) toast(denyWhy, roWhy ? 'danger' : 'info');
     return !denyWhy;
   };
+  // BH-term-wizard-069: ④ · ⑤ 처리 전에 다른 탭에서 로그인 사용자가 바뀌었는지(같은 세션 쿠키) 묻는다 — 바뀌었으면 처리하지 않고 [새로고침]
+  const sameUser = async (): Promise<boolean> => {
+    const who = await api.call('authGetMe', {});
+    if (who.ok && who.data.id !== me.id) {
+      toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      return false;
+    }
+    return true;
+  };
   const ctxQ = search.e ? `&e=${enc(search.e)}${search.a ? `&a=${enc(search.a)}` : ''}` : '';
   const ret = enc(`/term-wizard?area=${enc(areaId)}&from=${search.from}&resume=1${ctxQ}`);
   const dictHref = link(`/dictionary?basket=1&ret=${ret}`);
@@ -674,6 +683,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   };
   const toCands = async () => {
     if (!guard() || !picked.length || busy) return;
+    if (!(await sameUser())) return;
     const list = picked.map((x): CandRegisterItem => ({
       kind: x.kind === 'word' ? 'word' : 'term', name: x.name, ...(x.abbr ? { abbr: x.abbr } : {}),
       places: x.at.map((r) => ({ areaId, ver, entId: r.entityId, entName: r.entityName, attrId: r.kind === 'attr' ? r.itemId : null, attrName: r.kind === 'attr' ? r.name : null })),
@@ -699,6 +709,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const submit = async (why: string) => {
     if (!guard() || busy) return;
     if (!canRequest) return toast('사전 신청 권한이 없습니다 — [후보 큐로]를 쓰세요', 'danger');
+    if (!(await sameUser())) return;
     const s0 = seq.current;
     const R = reqRows;
     const keys = reqable.map((x) => x.key);
@@ -819,6 +830,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const unclear = useRef<{ body: WizardApply; rows: ApplyRow[]; key: string; epoch: number; all: ApplyRow[]; conf: number } | null>(null);
   const applyNow = async () => {
     if (!guard() || busy) return;
+    if (!(await sameUser())) return;
     setBusy(true);
     try {
       await applyOnce();

@@ -710,6 +710,23 @@ describe('권한 — 숨김 · 흐리게 + 이유 · 보임(canUser)', () => {
     }
   });
 
+  it('[BH-import-excel-100][R-17] model.edit 역할이 아예 없는 계정 — 끌어 놓기 자리에 ‘2. 파일 올리기’ 조회 전용 안내, [양식 내려받기]는 그대로', async () => {
+    for (const id of ['tda', 'tview']) {
+      setup(id, { path: '/import-excel?system=ERP&area=e_hr' });
+      const ro = await findEl('#xi-ro');
+      expect(ro.querySelector('.card-t')!.textContent, id).toBe('2. 파일 올리기');
+      expect(ro.querySelector('.banner')!.textContent, id).toBe('조회 전용 — ERD 엑셀 가져오기는 담당 시스템의 모델러 · 업무 담당자만 할 수 있습니다. 양식은 내려받을 수 있습니다.');
+      expect($('#xi-drop'), id).toBeNull();
+      expect(screen.getByRole('button', { name: /양식 내려받기/ }), id).toBeTruthy();
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+    // 역할은 있으나 담당 밖 시스템이면 안내 대신 흐린 올리기 영역(BH-import-excel-060)
+    setup('tmod', { path: '/import-excel?system=RQMS', areas: [] });
+    await findEl('#xi-drop');
+    expect($('#xi-ro')).toBeNull();
+  });
+
   it('[BH-import-excel-060][F-014] 담당 밖 시스템(tmod → RQMS) = 올리기 영역 흐리게 + 이유 · 고르기 안 열림', async () => {
     setup('tmod', { path: '/import-excel?system=RQMS', areas: [] });
     const drop = await findEl('#xi-drop');

@@ -677,7 +677,16 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                 </p>
                 <TemplateButton key={system.code} system={system} />
               </div>
-              {edit.state === 'hidden' ? null : (
+              {edit.state === 'hidden' ? (
+                // BH-import-excel-100 · R-17: model.edit 역할이 아예 없는 계정 — 올리기 영역 대신 조회 전용 안내(양식은 내려받을 수 있다)
+                <div className="xi-card" id="xi-ro">
+                  <h3 className="card-t">2. 파일 올리기</h3>
+                  <div className="banner">
+                    <Icon name="info" />
+                    <div>{T.readOnly}</div>
+                  </div>
+                </div>
+              ) : (
                 <div className="xi-card">
                   <h3 className="card-t">2. 파일 올리기</h3>
                   <div
