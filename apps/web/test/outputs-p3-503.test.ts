@@ -62,13 +62,13 @@ describe('나머지 카드(SC-38)', () => {
     fireEvent.click($('#o-go'));
     await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
     expect(sentOf(f, 'POST', EXPORTS)[0]!.body).toEqual({ kind: 'term_usage', basis: 'confirmed', ver: 3 });
-    expect(await screen.findByText('인사관리_용어 사용 현황_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
+    expect(await screen.findByText('인사관리_용어 사용 현황_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요 · 기관 양식 · 표지 포함')).toBeTruthy();
     fireEvent.click(card('chg'));
     fireEvent.change($('#o-fmt'), { target: { value: 'html' } });
     fireEvent.click($('#o-go'));
     await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(2));
     expect(sentOf(f, 'POST', EXPORTS)[1]!.body).toEqual({ kind: 'change_log', format: 'html', basis: 'confirmed', ver: 3 });
-    expect(await screen.findByText('인사관리_변경 이력_v3.html을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
+    expect(await screen.findByText('인사관리_변경 이력_v3.html을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요 · 기관 양식 · 표지 포함')).toBeTruthy();
     // 카드를 바꾸면 형식은 그 카드의 첫 형식으로
     fireEvent.click(card('rev'));
     expect($<HTMLSelectElement>('#o-fmt').value).toBe('xlsx');
@@ -135,7 +135,7 @@ describe('개인정보 컬럼 목록 — 역할 · 사유(R-14)', () => {
     fireEvent.click(screen.getByRole('button', { name: '확인' }));
     await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
     expect(sentOf(f, 'POST', EXPORTS)[0]!.body).toEqual({ kind: 'pii_cols', basis: 'confirmed', ver: 3, reason: '감리 자료 제출' });
-    expect(await screen.findByText('인사관리_개인정보 컬럼 목록_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
+    expect(await screen.findByText('인사관리_개인정보 컬럼 목록_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요 · 기관 양식 · 표지 포함')).toBeTruthy();
   });
   it('[SC-38] 사유 500자 넘으면 상자에서 거절 — 요청 없음', async () => {
     const f = await open('/outputs?area=a1&k=sec', 'tda');

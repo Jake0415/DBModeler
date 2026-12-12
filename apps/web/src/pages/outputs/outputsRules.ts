@@ -4,7 +4,7 @@
  * 종류 · 제목 · 형식은 @neodb/domain EXPORT_KIND_SPECS 한 곳(T-P3-503), 카드 설명 문구는 목업 outputs.html 그대로.
  */
 import type { ExportCreate, ModelVersion, ModelVersionSummary } from '@neodb/api-client';
-import { DDL_ENDED_STEP_NAME, ERD_RENDER_DEFAULTS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind } from '@neodb/domain';
+import { DDL_ENDED_STEP_NAME, ERD_RENDER_DEFAULTS, EXPORT_COVER_DEFAULT, EXPORT_KIND_SPECS, EXPORT_TEMPLATES, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATE_NAME, EXPORT_PICK_MAX, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind, type ExportTemplate } from '@neodb/domain';
 import { confirmedVerOf, dlWhyOf, type ExportAccess } from '../ddl/ddlRules';
 import type { BasisQuery, Compliance, ExportItem } from '../ddl/outputsPort';
 
@@ -153,8 +153,25 @@ export function ddlCardHref(areaId: string, value: string, confVer: number): str
   return `${base}&src=work`;
 }
 
+/** 반려 · 회수된 사본의 단계(서버 basis.step) — 모르면 null */
+export type EndedStep = 'rejected' | 'withdrawn' | null;
+
+/**
+ * 미리보기 머리의 기준 이름(#o-prev .ph) — 확정본 · 결재 중 제출 사본 · 작업본, 반려 · 회수된 제출 사본은 선택지와 같은 이름(F-1268),
+ * 고를 기준이 없으면(결재 중 · 열람 제한 — F-1270) 작업본이라 하지 않는다(목업 ddl.html 132줄 ‘vN 결재 중 · 열람 제한’)
+ */
+export function verLabelOf(o: { kind: DdlBasisKind; ver: number; workVer: number; docId: string | null; step: EndedStep; noVer: boolean }): string {
+  if (o.noVer) return `v${o.workVer} 결재 중 · 열람 제한`;
+  if (o.kind === 'confirmed') return `v${o.ver} 확정본`;
+  if (o.kind === 'review') return `v${o.ver} 제출 사본 — 검토용`;
+  if (o.kind === 'ended') return `v${o.ver} 제출 사본 · ${o.docId ?? ''} (${o.step ? DDL_ENDED_STEP_NAME[o.step] : '반려 · 회수'})`;
+  return `v${o.workVer} 작업본`;
+}
+
 /** 기준별 안내(#o-note) */
-export function noteOf(kind: DdlBasisKind, confVer: number, docId: string | null): { tone: '' | 'info' | 'warning'; head: string; text: string } {
+export function noteOf(kind: DdlBasisKind, confVer: number, docId: string | null, step: EndedStep = null): { tone: '' | 'info' | 'warning'; head: string; text: string } {
+  // 반려 · 회수된 제출 사본(F-1268 · 목업 ddl.html mode 'old' 149줄) — 작업본 안내가 아니라 그 사본 상태
+  if (kind === 'ended') return { tone: 'warning', head: `${step ? DDL_ENDED_STEP_NAME[step] : '반려 · 회수됨'} 제출 사본(${docId ?? ''}) — 공식 산출물이 아닙니다.`, text: '미리보기만 할 수 있습니다.' };
   if (kind === 'confirmed') return { tone: '', head: '', text: '공식 산출물은 확정본으로만 만듭니다.' };
   if (kind === 'review')
     return {
@@ -188,7 +205,7 @@ export const reasonTitleOf = (k: CardKey): string => (asksReasonFirst(k) ? '개�
 /**
  * 만들기 본문(ExportCreate) — 형식은 첫 형식(기본)이 아닐 때만, 범위 ‘선택한 테이블’이면 scope pick + entityIds(목록 차례 · 지금 목록에 있는 것만), 전체면 보내지 않음
  */
-export function exportBodyOf(o: { card: CardKey; format: string; basis: BasisQuery; pick: readonly string[] | null; reason?: string }): ExportCreate {
+export function exportBodyOf(o: { card: CardKey; format: string; basis: BasisQuery; pick: readonly string[] | null; reason?: string; template?: ExportTemplate; cover?: boolean }): ExportCreateBody {
   const s = exportKindSpec(kindOfCard(o.card));
   const fmt = (s.formats as readonly string[]).includes(o.format) && o.format !== s.formats[0] ? { format: o.format as ExportFormat } : {};
   return {
@@ -197,7 +214,39 @@ export function exportBodyOf(o: { card: CardKey; format: string; basis: BasisQue
     ...o.basis,
     ...(o.pick ? { scope: 'pick' as const, entityIds: [...o.pick] } : {}),
     ...(o.reason ? { reason: o.reason } : {}),
+    // 양식 · 표지(BH-outputs-019 · T-P4-001 계약) — 기본값(기관 양식 · 표지 켬)과 다를 때만 싣는다(빠지면 서버가 기본값)
+    ...(o.template && o.template !== EXPORT_TEMPLATE_DEFAULT ? { template: o.template } : {}),
+    ...(o.cover !== undefined && o.cover !== EXPORT_COVER_DEFAULT ? { cover: o.cover } : {}),
   };
+}
+
+/**
+ * 만들기 본문 — 계약 ExportCreate + 양식 · 표지(T-P4-001 계약 조각 outputs.openapi.json ExportCreate.template · cover).
+ * 생성 타입(@neodb/api-client types.gen)이 아직 두 칸을 싣지 않아 여기서 더한다 — 생성물이 따라오면 ExportCreate로 줄인다
+ */
+export type ExportCreateBody = ExportCreate & { template?: ExportTemplate; cover?: boolean };
+
+/** 고른 양식 · 표지 */
+export interface ExportStyle {
+  template: ExportTemplate;
+  cover: boolean;
+}
+export const EXPORT_STYLE_DEFAULT: ExportStyle = { template: EXPORT_TEMPLATE_DEFAULT, cover: EXPORT_COVER_DEFAULT };
+/** 양식 선택지(목업 72줄 o-tpl — 기관 양식은 설정의 기관 산출물 양식 이름을 붙인다) */
+export const TEMPLATE_OPTS: ReadonlyArray<[ExportTemplate, string]> = [
+  ['org', '기관 양식 (KDA 산출물 양식 v2)'],
+  ['basic', '기본 양식'],
+];
+const isTemplate = (v: unknown): v is ExportTemplate => (EXPORT_TEMPLATES as readonly unknown[]).includes(v);
+
+/**
+ * 만들기 결과 토스트 꼬리(목업 209줄 ‘ · {양식 이름}{ · 표지 포함}’ · BH-outputs-019) — 만든 행의 options(서버가 남긴 값)를 먼저 믿고,
+ * 칸이 없으면(옛 서버 · 옛 행) 보낸 값으로
+ */
+export function exportStyleOf(options: Record<string, unknown> | undefined, sent: ExportStyle): string {
+  const template = isTemplate(options?.template) ? options.template : sent.template;
+  const cover = typeof options?.cover === 'boolean' ? options.cover : sent.cover;
+  return ` · ${EXPORT_TEMPLATE_NAME[template]}${cover ? ' · 표지 포함' : ''}`;
 }
 
 const ORIENT_KO = { landscape: '가로', portrait: '세로' } as const;

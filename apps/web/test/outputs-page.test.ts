@@ -98,7 +98,7 @@ describe('만들기 · 최근 산출물', () => {
     const s = sentOf(f, 'POST', EXPORTS)[0]!;
     expect(s.body).toEqual({ kind: 'table_def', basis: 'confirmed', ver: 3 });
     expect(s.headers.get('idempotency-key')).toBeTruthy();
-    expect(await screen.findByText('인사관리_테이블 정의서_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
+    expect(await screen.findByText('인사관리_테이블 정의서_v3.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요 · 기관 양식 · 표지 포함')).toBeTruthy();
     await waitFor(() => expect($('#recent').textContent).toContain('테이블 정의서'));
     expect(sentOf(f, 'GET', `/api/v1/exports/${uuidOf(1)}`).length).toBeGreaterThan(0);
   });

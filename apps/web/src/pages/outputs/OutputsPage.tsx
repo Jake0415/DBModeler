@@ -23,8 +23,7 @@ import { OutputsError } from '../ddl/DdlPage';
 import { confirmedVerOf, dlWhyOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
-import type { ExportCreate } from '@neodb/api-client';
-import type { EntitySnap } from '@neodb/model-doc';
+import type { EntitySnap, RelationSnap } from '@neodb/model-doc';
 import { attrPrivacy, privacyCells, privacyColumns, typeStr, type DomainSecurityLookup } from '@neodb/rules';
 import { useDomainSecurity } from '../model/privacy/domainSecurity';
 import { getSnapshot } from '../model-confirm/modelVersionsPort';
@@ -63,7 +62,15 @@ import {
   sheetIdOf,
   snapChangedOf,
   type CardKey,
+  EXPORT_STYLE_DEFAULT,
+  TEMPLATE_OPTS,
+  exportStyleOf,
+  verLabelOf,
+  type EndedStep,
+  type ExportCreateBody,
+  type ExportStyle,
 } from './outputsRules';
+import { CHANGE_HEAD, REVIEW_HEAD, TERM_HEAD, changeLogOf, modelReviewOf, prevConfirmedOf, termUsageOf, type PreviewModel, type PreviewRows } from './previewRows';
 import { denySnap, forgetSnaps, goneSplit, listSnapIdsOf, type GoneSnaps } from './goneSnaps';
 
 export function OutputsPage() {
@@ -76,7 +83,7 @@ export function OutputsPage() {
   return <OutputsScreen key={area.id} areaId={area.id} />;
 }
 
-type ExportBody = ExportCreate;
+type ExportBody = ExportCreateBody;
 
 const kindOfValue = (v: string): DdlBasisKind => (v === 'conf' || v.startsWith('ver:') ? 'confirmed' : v.startsWith('snap:') ? 'review' : 'work');
 
@@ -164,10 +171,12 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const noVer = !verOpts.length;
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
   const [ver, setVer] = useState<string>(() => verOptionsOf(area!.version, null)[0]?.[0] ?? '');
-  const [making, setMaking] = useState<{ id: string; label: string; card: CardKey; kind: DdlBasisKind } | null>(null);
+  const [making, setMaking] = useState<{ id: string; label: string; card: CardKey; kind: DdlBasisKind; style: ExportStyle } | null>(null);
   /** 형식(카드를 바꾸면 그 카드의 첫 형식) · 범위(업무 영역 전체 · 선택한 테이블 — F-808) · 고른 엔터티(트리 · 목록) */
   const [fmt, setFmt] = useState<string>(() => OUT_CARDS.find((c) => c.k === cardKeyOf(qp.get('k')))!.fmts[0]!);
   const [scope, setScope] = useState<'area' | 'pick'>('area');
+  /** 양식 · 표지(목업 72 ~ 73줄 o-tpl · o-cover — 기관 양식 · 표지 켬이 기본, BH-outputs-019) */
+  const [style, setStyle] = useState<ExportStyle>(EXPORT_STYLE_DEFAULT);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   /** 트리에서 누른 테이블 — 테이블 정의서 미리보기의 시트(목업 pickEnt) */
   const [sheet, setSheet] = useState<string | null>(null);
@@ -215,7 +224,9 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const access = exportAccessOf(me, today, system!.code);
   const roles = useMemo(() => meToActor(me).roles, [me]);
   const cardInfo = OUT_CARDS.find((c) => c.k === card)!;
-  const verLabel = kind === 'confirmed' ? `v${selVer} 확정본` : kind === 'review' ? `v${selVer} 제출 사본 — 검토용` : `v${area!.version.ver} 작업본`;
+  /** 주소로 연 사본이 반려 · 회수된 것이면 그 단계(F-1268) */
+  const endedStep: EndedStep = kind === 'ended' && selSnap === verified ? (openedBasis?.step ?? null) : null;
+  const verLabel = verLabelOf({ kind, ver: selVer, workVer: area!.version.ver, docId: selSnap, step: endedStep, noVer });
 
   const listQ = useQuery({
     queryKey: ['outputs', 'exports', areaId],
@@ -253,20 +264,29 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const sheetBasis = compQ.data?.basis ?? null;
   /** 테이블 정의서 시트 — 트리에서 고른 테이블, 없으면 첫 테이블(목업 pickEnt || E[0]) */
   const tblSheet = sheetIdOf(ents, sheet);
+  /** 사본 본문을 읽는 카드 — 테이블 정의서(트리에서 고른 테이블이 있을 때) · 개인정보 · 용어 사용 현황 · 모델 검토 · 변경 이력(BH-outputs-014 · F-1302) */
+  const wantsSnap = (card === 'tbl' && !!tblSheet) || card === 'sec' || card === 'term' || card === 'rev' || card === 'chg';
   const sheetQ = useQuery({
     queryKey: ['outputs', 'sheet', areaId, sheetBasis?.ver ?? 0, sheetBasis?.snapshotHash ?? ''],
-    enabled: ((card === 'tbl' && !!tblSheet) || card === 'sec') && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
-    queryFn: async () => {
-      const r = await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash });
-      if (!r.ok) throw new OutputsError(r.status, r.error);
-      return (r.data.body as { entities?: EntitySnap[] }).entities ?? [];
-    },
+    enabled: wantsSnap && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
+    queryFn: async () => modelOfSnap(await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash })),
+  });
+  /** 변경 이력의 비교 기준 — 고른 기준보다 앞선 마지막 확정본(버전 목록의 사본 해시로 그 사본을 읽는다). 없으면 ‘비교할 이전 확정본 없음’ */
+  const prev = card === 'chg' && sheetBasis && sheetBasis.kind !== 'work' ? prevConfirmedOf(versions, sheetBasis.ver, confVer) : null;
+  const prevQ = useQuery({
+    queryKey: ['outputs', 'prevsheet', areaId, prev?.ver ?? 0, prev?.hash ?? ''],
+    enabled: !!prev,
+    queryFn: async () => modelOfSnap(await getSnapshot(api, areaId, prev!.ver, { hash: prev!.hash })),
   });
   // 개인정보 열(T-P3-803) — 파일(worker)과 같은 판정. 사본과 도메인 보안 값을 다 읽은 뒤에만 그린다(모르는 값을 ‘없음’으로 보이지 않게)
-  const { look, error: lookError, retry: retryLook } = useDomainSecurity(system?.code ?? '', sheetQ.data ?? null);
-  const sheetSrc = sheetBasis?.kind === 'work' ? 'work' : sheetQ.error || lookError ? 'error' : sheetQ.data && look ? { ents: sheetQ.data, look } : 'loading';
+  const { look, error: lookError, retry: retryLook } = useDomainSecurity(system?.code ?? '', sheetQ.data?.entities ?? null);
+  const sheetSrc: SheetSrc = sheetBasis?.kind === 'work' ? 'work' : sheetQ.error || lookError ? 'error' : sheetQ.data && look ? { ents: sheetQ.data.entities, look } : 'loading';
+  /** 용어 · 검토 · 변경 이력 미리보기의 자료 — 도메인 보안 값은 쓰지 않는다. 변경 이력은 비교 기준 사본까지 읽은 뒤 */
+  const modelSrc: ModelSrc =
+    sheetBasis?.kind === 'work' ? 'work' : sheetQ.error || prevQ.error ? 'error' : sheetQ.data && (!prev || prevQ.data) ? { cur: sheetQ.data, prev: prev ? prevQ.data! : null } : 'loading';
   const retrySheet = () => {
     if (sheetQ.error) void sheetQ.refetch();
+    if (prevQ.error) void prevQ.refetch();
     if (lookError) retryLook();
   };
   /** 보낼 선택 — 지금 기준의 목록에 있는 것만, 목록 차례(기준을 바꿔 없어진 테이블은 빠진다) */
@@ -358,7 +378,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (!making || !x || x.id !== making.id || (x.status !== 'done' && x.status !== 'failed')) return;
     setMaking(null);
     void qc.invalidateQueries({ queryKey: ['outputs', 'exports', areaId] });
-    toast(x.status === 'done' ? `${x.fileName}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요` : `${x.fileName}을(를) 만들지 못했습니다 — 다시 만들어 보세요`, x.status === 'done' ? 'success' : 'danger');
+    // 만든 결과에 고른 양식 · 표지(목업 209줄 · BH-outputs-019) — 만든 행의 options(서버 값)를 먼저
+    toast(x.status === 'done' ? `${x.fileName}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요${exportStyleOf(x.options, making.style)}` :`${x.fileName}을(를) 만들지 못했습니다 — 다시 만들어 보세요`, x.status === 'done' ? 'success' : 'danger');
   }, [progQ.data, making, qc, areaId, toast]);
 
   const fail = [listQ.error, compSnapDenied ? null : compQ.error, snapRefused ? null : snapQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
@@ -378,7 +399,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       return;
     }
     // 사유 없이 다시 누른 경우: 같은 기준의 불명확했던 요청이 있으면 그 본문(사유 포함) · 그 키 그대로
-    const fresh: ExportBody = exportBodyOf({ card, format: fmt, basis: basisQ, pick: pickIds, ...(reason ? { reason } : {}) });
+    const fresh: ExportBody = exportBodyOf({ card, format: fmt, basis: basisQ, pick: pickIds, template: style.template, cover: style.cover, ...(reason ? { reason } : {}) });
     const same = (a: ExportBody, b: ExportBody) => JSON.stringify({ ...a, reason: undefined }) === JSON.stringify({ ...b, reason: undefined });
     // 결과 모름 요청은 그 계정 정체에서만 이어받는다 — 정체가 바뀌었으면(D-056 epoch) 본문 · 키를 버린다(TP3003-03)
     const held = unclear && unclear.epoch === identityEpochNow() ? unclear : null;
@@ -395,7 +416,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       // 기다리는 사이 정체가 바뀌었으면 앞 계정의 키를 남기지 않는다
       setUnclear(idemOutcome(r) === 'unclear' && k.epoch === identityEpochNow() ? { body, key: k.key, epoch: k.epoch } : null);
       if (r.ok) {
-        setMaking({ id: r.data.id, label: verLabel, card, kind });
+        setMaking({ id: r.data.id, label: verLabel, card, kind, style: { template: body.template ?? EXPORT_STYLE_DEFAULT.template, cover: body.cover ?? EXPORT_STYLE_DEFAULT.cover } });
         return;
       }
       if (r.status === 401 || isPwChangeOnly(r.status, r.error)) {
@@ -467,7 +488,21 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (r.status === 409 || r.status === 403) void qc.invalidateQueries({ queryKey: ['outputs'] });
   };
 
-  const note = noVer ? hiddenNoteOf(area!.version.ver) : noteOf(kind, confVer, selSnap);
+  const note = noVer ? hiddenNoteOf(area!.version.ver) : noteOf(kind, confVer, selSnap, endedStep);
+  /** 미리보기 본문(#o-prev) — 고를 기준이 없으면 빈 표(읽지 않음 — F-1270), 그 밖은 카드마다 사본에서 */
+  const cols: SheetCols | null = noVer
+    ? { head: HEAD_OF[card], rows: [], none: NO_ROWS }
+    : card === 'sec'
+      ? piiColsOf(sheetSrc, pickIds)
+      : card === 'tbl'
+        ? tblSheet
+          ? sheetColsOf(sheetSrc, tblSheet)
+          : compQ.data
+            ? { head: SHEET_HEAD, rows: [], none: NO_ROWS }
+            : null
+        : card === 'term' || card === 'rev' || card === 'chg'
+          ? modelColsOf(card, modelSrc, pickIds)
+          : null;
   const fileWhy = access === 'scope' ? '담당 시스템의 산출물만 내려받을 수 있습니다' : access === 'role' ? '조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리' : '';
 
   return (
@@ -601,8 +636,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                       <span>{e.name}</span>
                     </label>
                   ))}
-                  {compQ.data && !ents.length ? <div className="caption muted u-tc">이 버전에는 테이블이 없습니다</div> : null}
-                  {!compQ.data && !compQ.error ? <div className="caption muted u-tc">불러오는 중…</div> : null}
+                  {(compQ.data || noVer) && !ents.length ? <div className="caption muted u-tc">이 버전에는 테이블이 없습니다</div> : null}
+                  {!compQ.data && !compQ.error && !noVer ? <div className="caption muted u-tc">불러오는 중…</div> : null}
                 </div>
               </div>
             ) : null}
@@ -636,17 +671,20 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </div>
             <div className="field">
               <label htmlFor="o-tpl">양식</label>
-              <select className="input" id="o-tpl">
-                <option>기관 양식 (KDA 산출물 양식 v2)</option>
-                <option>기본 양식</option>
+              <select className="input" id="o-tpl" value={style.template} onChange={(e) => setStyle((s) => ({ ...s, template: e.target.value === 'basic' ? 'basic' : 'org' }))}>
+                {TEMPLATE_OPTS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
               </select>
             </div>
             <label className="flex caption u-mb-12">
-              <input type="checkbox" id="o-cover" defaultChecked /> 표지에 버전·확정일·승인자 넣기
+              <input type="checkbox" id="o-cover" checked={style.cover} onChange={(e) => setStyle((s) => ({ ...s, cover: e.target.checked }))} /> 표지에 버전·확정일·승인자 넣기
             </label>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' ? { caption: erdCaptionOf(kind, selVer), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && compQ.data ? sheetHeadOf(ents, tblSheet) : ''} cols={card === 'sec' ? piiColsOf(sheetSrc, pickIds) : card === 'tbl' && tblSheet ? sheetColsOf(sheetSrc, tblSheet) : card === 'tbl' && compQ.data ? { head: SHEET_HEAD, rows: [], none: NO_ROWS } : null} onColsRetry={retrySheet} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -714,6 +752,25 @@ const PII_HEAD: readonly string[] = ['테이블.컬럼', ...EXPORT_PRIVACY_HEADE
 type SheetState = 'work' | 'loading' | 'error';
 type SheetCols = SheetState | { head: readonly string[]; rows: string[][]; none: string; caption?: string };
 type SheetSrc = SheetState | { ents: readonly EntitySnap[]; look: DomainSecurityLookup };
+type ModelSrc = SheetState | { cur: PreviewModel; prev: PreviewModel | null };
+/** 카드별 미리보기 열 머리(목업 P — 파일과 같은 열). 준수검사 · ERD는 따로 그린다 */
+const HEAD_OF: Record<CardKey, readonly string[]> = { tbl: SHEET_HEAD, cmp: SHEET_HEAD, erd: SHEET_HEAD, sec: PII_HEAD, term: TERM_HEAD, rev: REVIEW_HEAD, chg: CHANGE_HEAD };
+/** 미리보기에 보일 줄 수(목업 compute — slice(0, 6)) — 머리 문구의 개수는 전부 */
+const PREVIEW_ROWS = 6;
+
+/** 사본 조회 결과 → 미리보기 모델(엔터티 · 관계) — 실패는 오류로(화면이 [다시 시도]) */
+function modelOfSnap(r: Awaited<ReturnType<typeof getSnapshot>>): PreviewModel {
+  if (!r.ok) throw new OutputsError(r.status, r.error);
+  const b = r.data.body as { entities?: EntitySnap[]; relations?: RelationSnap[] };
+  return { entities: b.entities ?? [], relations: b.relations ?? [] };
+}
+
+/** 용어 사용 현황 · 모델 검토 · 변경 이력 미리보기(목업 compute — BH-outputs-014) — ids = 선택한 테이블(null = 전체) */
+function modelColsOf(card: 'term' | 'rev' | 'chg', src: ModelSrc, ids: readonly string[] | null): SheetCols {
+  if (typeof src === 'string') return src;
+  const r: PreviewRows = card === 'term' ? termUsageOf(src.cur, ids) : card === 'rev' ? modelReviewOf(src.cur, ids) : changeLogOf(src.prev, src.cur);
+  return { head: r.head, rows: r.rows.slice(0, PREVIEW_ROWS), none: NO_ROWS, caption: r.caption };
+}
 
 /** 고른 테이블의 컬럼 줄(목업 P.tbl — 6개까지: 컬럼명 · 논리명 · 타입 · PK · 필수(PK면 Y) · 기본값 · 도메인 · 정의 · 개인정보 구분 · 암호화 · 출처) */
 function sheetColsOf(src: SheetSrc, id: string): SheetCols {
@@ -764,7 +821,7 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
     const c = p.comp;
     return (
       <>
-        <div className="ph">{c ? complianceSummaryOf(c) : p.compError ? '표준 준수검사 결과' : '불러오는 중…'}</div>
+        <div className="ph">{c ? complianceSummaryOf(c) : p.compError ? '표준 준수검사 결과' : p.compPending ? '불러오는 중…' : `표준 준수검사 결과 · ${p.verLabel}`}</div>
         <table>
           <thead>
             <tr>
@@ -792,6 +849,13 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
                   </button>
                 </td>
               </tr>
+            ) : !p.compPending ? (
+              // 고를 기준이 없어 읽지 않음(F-1270) — 불러오는 중으로 남기지 않는다
+              <tr className="er none">
+                <td colSpan={6} className="caption muted u-tc">
+                  {NO_ROWS}
+                </td>
+              </tr>
             ) : null}
           </tbody>
         </table>
@@ -806,7 +870,7 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
         {p.cols && typeof p.cols !== 'string' && p.cols.caption ? ` · ${p.cols.caption}` : ''}
       </div>
       {p.cols ? (
-        <SheetBody cols={p.cols} head={p.card === 'sec' ? PII_HEAD : SHEET_HEAD} onRetry={p.onColsRetry} />
+        <SheetBody cols={p.cols} head={typeof p.cols === 'string' ? HEAD_OF[p.card] : p.cols.head} onRetry={p.onColsRetry} />
       ) : (
         <table>
           <tbody>
