@@ -713,11 +713,30 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
       await p.clock.install();
       await open(p, '/dictionary');
       const warn = p.getByRole('alert').filter({ hasText: WARN });
-      // 입력 기준 25분 전에는 알림 없음 — 확인되지 않은 활동(화면을 연 요청)은 알림을 띄우기 전에 서버에 한 번 확인한다(TP4004-R21)
+      // 세션 만료 알림이 붙는 순간을 문구와 상관없이 모두 기록한다 — 잠깐 떴다가 응답과 함께 닫힌 이른 알림(D-127)도 잡는다(R33)
+      await p.evaluate(() => {
+        const box = window as unknown as { __idleWarns: string[] };
+        box.__idleWarns = [];
+        new MutationObserver((ms) => {
+          for (const m of ms)
+            m.addedNodes.forEach((n) => {
+              const t = n.textContent ?? '';
+              if (t.includes('세션이 끝납니다')) box.__idleWarns.push(t);
+            });
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      const warnsSeen = () => p.evaluate(() => (window as unknown as { __idleWarns: string[] }).__idleWarns);
+      const anyWarn = p.getByRole('alert').filter({ hasText: '세션이 끝납니다' });
+      // 입력 기준 25분 전에는 알림 없음 — 확인되지 않은 활동(화면을 연 요청)은 연 뒤 75초 무렵 한 번 조용히 서버에 확인한다(R21 · R31)
+      // 재기가 제때 돌게(15초마다) 처음 1분 30초는 시계를 흘린다 — 늦게 돈 타이머(입력 + 5분 뒤)는 자동 확인을 보내지 않는다(R31)
       const confirm = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
-      await p.clock.fastForward('24:50');
+      await p.clock.runFor('01:30');
+      expect(await warnsSeen(), '확인 요청을 보내는 동안 — 문구와 상관없이 알림 없음').toEqual([]);
       expect((await confirm).status(), '확인되지 않은 활동 → 서버 세션 확인').toBe(200);
-      await expect(warn, '25분 전에는 알림 없음').toHaveCount(0);
+      await expect(anyWarn, '확인 응답 뒤 — 알림 없음').toHaveCount(0);
+      await p.clock.fastForward('23:20');
+      await expect(anyWarn, '24분 50초 — 문구와 상관없이 알림 없음').toHaveCount(0);
+      expect(await warnsSeen(), '24분 50초까지 한 번도 뜨지 않음(잠깐 떴다 닫힌 알림 포함)').toEqual([]);
       await p.clock.fastForward('00:30');
       await expect(warn).toHaveCount(1);
       // 닫힐 때까지 남는다 — 몇 분이 더 지나도(만료 전)

@@ -2,7 +2,7 @@
 // BH-_shell-061 · TP4004-01 · 02 — 셸의 세션 만료 감시 컴포넌트: 서버 확인 뒤에만 이어 감 · 401이면 만료 화면 · 다른 탭 활동이면 알림을 닫음
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KEEP_TEXT, SESSION_KEY, SHARED_KEY, TOUCH_KEY, WARN_MS } from '../src/shell/idleRules';
+import { IDLE_MS, KEEP_TEXT, SESSION_KEY, SHARED_KEY, TOUCH_KEY, WAIT_MS, WARN_MS } from '../src/shell/idleRules';
 import { mountIdle as mount } from './idleWatchHarness';
 
 const WARN = '5분 뒤 세션이 끝납니다';
@@ -20,16 +20,19 @@ describe('IdleWatch(BH-_shell-061)', () => {
   });
 
   it('[BH-_shell-061] [계속 쓰기] → 나 조회(서버 활동 갱신)가 성공한 뒤에만 알림을 닫고 ‘세션을 이어 갑니다’', async () => {
+    let n = 0;
     let answer!: (r: Response) => void;
-    const calls = mount(() => new Promise<Response>((res) => (answer = res)));
+    // 첫 요청 = 화면을 연 뒤 자동 확인(바로 성공 — 알림이 입력 기준 25분에 뜬다), 그 뒤 = [계속 쓰기](답을 붙잡아 둔다)
+    const calls = mount(() => (++n === 1 ? meOk() : new Promise<Response>((res) => (answer = res))));
     await act(() => vi.advanceTimersByTimeAsync(WARN_MS + 15e3));
     expect(screen.getByRole('alert').textContent).toContain(WARN);
     expect(Number(localStorage.getItem(SHARED_KEY))).toBeGreaterThan(0);
+    const confirmedAt = Number(localStorage.getItem(TOUCH_KEY));
     fireEvent.click(screen.getByRole('button', { name: '계속 쓰기' }));
-    expect(calls).toContain('GET /api/v1/auth/me');
+    expect(calls.filter((c) => c === 'GET /api/v1/auth/me')).toHaveLength(2);
     const sentAt = Date.now();
     // 서버 답 전 — 알림이 남고 이어 간다는 안내는 아직 없다 · 공유 확인 시각도 성공 전에는 쓰지 않는다(TP4004-01)
-    expect(localStorage.getItem(TOUCH_KEY)).toBeNull();
+    expect(Number(localStorage.getItem(TOUCH_KEY))).toBe(confirmedAt);
     expect(screen.queryByRole('alert')).not.toBeNull();
     expect(screen.queryByText(KEEP_TEXT)).toBeNull();
     await act(async () => answer(json(200, { id: 'tda' })));
@@ -100,6 +103,39 @@ describe('IdleWatch(BH-_shell-061)', () => {
     // 같은 세션이 스스로 끝냈다 — 표지 · 공유 시각을 지운다(R2)
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
     expect(localStorage.getItem(SHARED_KEY)).toBeNull();
+    expect(screen.getByTestId('where').textContent).toMatch(/^\/error\?code=expired&from=/);
+  });
+
+  // 수정 4 — 01 일부: 만료 시각에 [계속 쓰기]의 확인 답이 아직 없으면 최대 10초 기다린다(재기 간격 15초와 상관없이 10초에 다시 잰다)
+  const lateMount = () => {
+    let n = 0;
+    let answer!: (r: Response) => void;
+    // 첫 요청 = 화면을 연 뒤 자동 확인(바로 성공), 그 뒤 = [계속 쓰기](답을 붙잡아 둔다)
+    const calls = mount(() => (++n === 1 ? meOk() : new Promise<Response>((res) => (answer = res))));
+    return { calls, answer: (r: Response) => answer(r) };
+  };
+  it('[BH-_shell-061] 01 — 만료 1초 전 [계속 쓰기]의 성공 답이 만료 시각 뒤에 와도 로그아웃하지 않고 이어 간다', async () => {
+    const { calls, answer } = lateMount();
+    await act(() => vi.advanceTimersByTimeAsync(IDLE_MS - 1000));
+    fireEvent.click(screen.getByRole('button', { name: '계속 쓰기' }));
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(screen.getByTestId('where').textContent).toBe('/dictionary?q=1');
+    await act(async () => answer(json(200, { id: 'tda' })));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByText(KEEP_TEXT)).toBeTruthy();
+    // 기다림 타이머(만료 시각 + 10초) · 다음 재기가 지나도 끝내지 않는다
+    await act(() => vi.advanceTimersByTimeAsync(20e3));
+    expect(screen.getByTestId('where').textContent).toBe('/dictionary?q=1');
+    expect(calls).not.toContain('POST /api/v1/auth/logout');
+  });
+  it('[BH-_shell-061] 01 — 답이 10초 넘게 없으면 만료 시각 + 10초에 만료 화면(다음 재기를 기다리지 않음)', async () => {
+    const { calls } = lateMount();
+    await act(() => vi.advanceTimersByTimeAsync(IDLE_MS - 1000));
+    fireEvent.click(screen.getByRole('button', { name: '계속 쓰기' }));
+    await act(() => vi.advanceTimersByTimeAsync(1000 + WAIT_MS - 100));
+    expect(screen.getByTestId('where').textContent).toBe('/dictionary?q=1');
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(calls).toContain('POST /api/v1/auth/logout');
     expect(screen.getByTestId('where').textContent).toMatch(/^\/error\?code=expired&from=/);
   });
 });

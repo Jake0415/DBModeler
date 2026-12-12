@@ -29,7 +29,13 @@ export function IdleWatch() {
     let warnId: number | null = null;
     // 이 화면이 열린 세션의 표지 — 스스로 로그아웃하기 전에 다른 탭이 다시 로그인했는지 본다
     const mine = readSession(window.localStorage);
+    // 만료 시각에 확인 답을 기다릴 때 한 번 더 재는 타이머(01 — 하나만)
+    let wakeT: ReturnType<typeof setTimeout> | undefined;
     const w = idleWatch({
+      wake: (ms) => {
+        clearTimeout(wakeT);
+        wakeT = setTimeout(() => w.tick(), ms);
+      },
       now: () => Date.now(),
       warn: (text) => {
         warnId = L.current.show(text, 'danger', [{ label: KEEP_LABEL, fn: () => w.input(), stay: true }]);
@@ -79,6 +85,7 @@ export function IdleWatch() {
       INPUTS.forEach((e) => document.removeEventListener(e, on, true));
       window.removeEventListener('storage', onStore);
       clearTimeout(first);
+      clearTimeout(wakeT);
       clearInterval(every);
     };
   }, []);

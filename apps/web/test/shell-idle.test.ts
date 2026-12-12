@@ -22,21 +22,24 @@ function rig() {
 }
 
 describe('세션 만료 감시(BH-_shell-061)', () => {
-  it('[BH-_shell-061] 문구 — 목업 그대로(남은 분 = 올림, 최소 1분)', () => {
+  it('[BH-_shell-061] 문구 — 목업 그대로(남은 시간 = 만료 시각(마지막 입력 + 30분)까지 올림, 1분 안이면 초 — 수정 4 R32)', () => {
     expect(IDLE_MS).toBe(30 * 60e3);
     expect(WARN_MS).toBe(25 * 60e3);
     expect(warnText(WARN_MS)).toBe('5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).');
     expect(warnText(IDLE_MS - 61e3)).toMatch(/^2분 뒤/);
-    expect(warnText(IDLE_MS - 1)).toMatch(/^1분 뒤/);
+    expect(warnText(IDLE_MS - 60e3)).toMatch(/^1분 뒤/);
+    expect(warnText(IDLE_MS - 15e3), '타이머가 늦어 29분 45초에 뜬 알림').toMatch(/^15초 뒤 세션이 끝납니다 — 25분 동안/);
+    expect(warnText(IDLE_MS - 1)).toMatch(/^1초 뒤/);
     expect(KEEP_TEXT).toBe('세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다');
   });
 
   it('[BH-_shell-061] D-127 — 보수적 추정 때문에 입력 기준 25분보다 먼저 뜨면 ‘25분’ 대신 실제 입력 없는 분(내림, 최소 1분) · 보통은 목업 그대로', () => {
     const tail = '계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).';
-    expect(warnText(WARN_MS, WARN_MS)).toBe(`5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${tail}`);
-    expect(warnText(WARN_MS + 70e3, WARN_MS + 70e3), '입력 기준 25분이 지났으면 목업 문구').toBe(`4분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${tail}`);
-    expect(warnText(WARN_MS, 23 * 60e3 + 59e3)).toBe(`5분 뒤 세션이 끝납니다 — 23분 동안 입력이 없었습니다. ${tail}`);
-    expect(warnText(WARN_MS + 30e3, 10e3)).toBe(`5분 뒤 세션이 끝납니다 — 1분 동안 입력이 없었습니다. ${tail}`);
+    expect(warnText(WARN_MS)).toBe(`5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${tail}`);
+    expect(warnText(WARN_MS + 70e3), '입력 기준 25분이 지났으면 목업 문구').toBe(`4분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${tail}`);
+    // 남은 시간도 같은 만료 시각(입력 + 30분)에서 — 23분 59초 + 7분(올림) ≈ 30분(R32)
+    expect(warnText(23 * 60e3 + 59e3)).toBe(`7분 뒤 세션이 끝납니다 — 23분 동안 입력이 없었습니다. ${tail}`);
+    expect(warnText(10e3)).toBe(`30분 뒤 세션이 끝납니다 — 1분 동안 입력이 없었습니다. ${tail}`);
   });
 
   it('[BH-_shell-061] 25분 전에는 아무것도 · 25분이면 알림 한 번(다시 재도 또 띄우지 않음) · 30분이면 만료', () => {
