@@ -94,6 +94,24 @@ const overEffect = (page: Page, before: 'copy' | 'none') =>
     return [e.defaultPrevented, d.dropEffect] as const;
   }, before);
 
+/**
+ * 띠 강조 색 — 목업 `.drop.over, body.dragging .drop { border-color:var(--info); background:color-mix(in srgb, var(--info) 6%, var(--surface)) }`.
+ * 기대 값은 제품 .drop 규칙이 아니라 디자인 토큰으로 띠 옆에 만든 시험용 요소에서 읽는다(강조 규칙을 지우면 실패하도록).
+ * 반환 = { now: 지금 띠 테두리 · 배경, hi: 목업 강조 테두리 · 배경 }
+ */
+const dropTone = (page: Page, sel: string) =>
+  page.evaluate((s) => {
+    const el = document.querySelector<HTMLElement>(s)!;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;border:2px solid var(--info);background:color-mix(in srgb, var(--info) 6%, var(--surface));transition:none';
+    el.parentElement!.appendChild(probe);
+    const p = getComputedStyle(probe);
+    const hi = { border: p.borderTopColor, bg: p.backgroundColor };
+    probe.remove();
+    const c = getComputedStyle(el);
+    return { now: { border: c.borderTopColor, bg: c.backgroundColor }, hi };
+  }, sel);
+
 test('[BH-excel-import-026] 파일을 페이지 위로 끌면(1 · 2단계) 상자 강조 · 상자 위는 실선, 3단계 뒤에는 놓기 거부', async ({ page, accountAuth }) => {
   await login(page, accountAuth, 'tmodin');
   await page.goto('/excel-import?kind=단어');
@@ -102,8 +120,15 @@ test('[BH-excel-import-026] 파일을 페이지 위로 끌면(1 · 2단계) 상�
   // 1단계 — 페이지 위로 끌면 1단계 띠(#drop1) 강조(점선 그대로), 띠 위는 실선, 놓기 커서 ‘복사’
   const d1 = page.locator('#drop1');
   await expect(d1).toBeVisible();
+  // 끌기 전 — 띠는 강조 색이 아니다(테두리 · 배경 둘 다)
+  const t1 = await dropTone(page, '#drop1');
+  expect(t1.now.border, '끌기 전 1단계 띠 테두리색').not.toBe(t1.hi.border);
+  expect(t1.now.bg, '끌기 전 1단계 띠 배경색').not.toBe(t1.hi.bg);
   await h1.dispatchEvent('dragenter', { dataTransfer: dt });
   await expect(page.locator('body')).toHaveClass(/\bdragging\b/);
+  // 끈 뒤 — 목업 강조 값(테두리 var(--info) · 배경 info 6%)
+  await expect(d1).toHaveCSS('border-top-color', t1.hi.border);
+  await expect(d1).toHaveCSS('background-color', t1.hi.bg);
   await expect(d1).toHaveCSS('border-top-style', 'dashed');
   expect(await overEffect(page, 'none'), '1단계 페이지 위 놓기 커서').toEqual([true, 'copy']);
   await d1.dispatchEvent('dragover', { dataTransfer: dt });
@@ -113,13 +138,20 @@ test('[BH-excel-import-026] 파일을 페이지 위로 끌면(1 · 2단계) 상�
   await expect(d1).not.toHaveClass(/\bover\b/);
   await h1.dispatchEvent('dragleave', { dataTransfer: dt });
   await expect(page.locator('body')).not.toHaveClass(/\bdragging\b/);
+  // 끌기를 떠나면 — 강조 전 색으로 돌아간다
+  await expect(d1).toHaveCSS('border-top-color', t1.now.border);
+  await expect(d1).toHaveCSS('background-color', t1.now.bg);
   // 2단계 — 상자(#drop2)
   await page.locator('#next').click();
   const d2 = page.locator('#drop2');
   await expect(d2).toBeVisible();
-  // 페이지 위로 — 상자 강조(점선 그대로)
+  // 페이지 위로 — 상자 강조(점선 그대로, 테두리 · 배경 강조 색)
+  const t2 = await dropTone(page, '#drop2');
+  expect(t2.now.border, '끌기 전 2단계 상자 테두리색').not.toBe(t2.hi.border);
   await h1.dispatchEvent('dragenter', { dataTransfer: dt });
   await expect(page.locator('body')).toHaveClass(/\bdragging\b/);
+  await expect(d2).toHaveCSS('border-top-color', t2.hi.border);
+  await expect(d2).toHaveCSS('background-color', t2.hi.bg);
   await expect(d2).toHaveCSS('border-top-style', 'dashed');
   expect(await overEffect(page, 'none'), '2단계 페이지 위 놓기 커서').toEqual([true, 'copy']);
   // 상자 위 — 실선
