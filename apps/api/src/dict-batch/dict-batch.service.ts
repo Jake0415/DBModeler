@@ -15,7 +15,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, classifyDictRow, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -208,7 +208,7 @@ export class DictBatchService {
       const h = await hiddenRows(tx, rctx, me, b);
       const seen = new Map(shownRows(h, rows).map((r) => [r.n, r]));
       const skipped: Array<{ n: number; why: string }> = [];
-      const work: Array<{ row: RowRow; edit: FixEdit; values: DictRowValues; fixed: Record<string, string>; changed: Set<string> }> = [];
+      const work: FixWork[] = [];
       for (const e of input.edits) {
         const row = byN.get(e.n), view = seen.get(e.n);
         if (!row || !view) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
@@ -229,53 +229,49 @@ export class DictBatchService {
         }
         work.push({ row, edit: e, values, fixed, changed });
       }
-      // 같은 재판정(07 E3) — 고친 행만, 파일에서 빠짐 행은 선택 · 사유만 바꾼다
+      // 같은 재판정(07 E3). 파일에서 빠짐 행은 선택 · 사유만 바꾼다
       const judged = new Map<number, DictRowJudgement>();
       const items = new Map<number, Pick<RowRow, 'itemId' | 'itemVer'>>();
-      let live = work.filter((w) => w.row.st !== 'missing');
-      /** 함께 다시 판정한 같은 코드 그룹의 행(고치지 않음) — 판정이 바뀐 것만 저장 · 응답 */
-      const coN = new Set<number>();
-      let coWork: typeof work = [];
-      if (live.length) {
-        const load = (ws: typeof live) => loadBatchJudge(tx, me, rctx, b.kind, ws.map((w): StoredRow => ({
+      const live = work.filter((w) => w.row.st !== 'missing');
+      // 자동 수정 · 찾아 바꾸기: 바꾼 뒤 그 칸이 규칙에 맞지 않으면 건너뜀(목업 FR_SKIP)
+      const skipOff = input.source === 'auto' || input.source === 'replace';
+      const skipN = new Set<number>();
+      /** 함께 다시 판정한 행(고치지 않은 같은 코드 그룹의 행 · 편집을 건너뛴 행) — 판정이 바뀐 것만 저장 · 응답 */
+      let coWork: FixWork[] = [];
+      if (live.length && b.kind === 'code') {
+        // 코드값(T-P3-G6F1 수정 3): 고친 행이 닿은 코드 그룹의 모든 행을 신청 준비(judgeAll)와 같은 판정으로 파일 순서대로 — 건너뛴 편집은 빼고
+        const g = await judgeCodeGroups(tx, me, rctx, b, live, skipOff);
+        for (const [n, why] of g.skipped) { skipN.add(n); skipped.push({ n, why }); }
+        const applied = new Set(live.filter((w) => !skipN.has(w.row.n)).map((w) => w.row.n));
+        coWork = g.all.filter((w) => !applied.has(w.row.n));
+        g.all.forEach((w, i) => {
+          judged.set(w.row.n, g.js[i]!);
+          items.set(w.row.n, codeItemOf(w, isHiddenRow(h, w.row), g.codeIds));
+        });
+      } else if (live.length) {
+        const { ctx, inputs, retired } = await loadBatchJudge(tx, me, rctx, b.kind, live.map((w): StoredRow => ({
           ...toStored(w.row), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
-        })), { baselineId: b.baselineId, fileOf: b.id, changed: new Map(ws.map((w) => [w.row.n, w.changed])) });
-        let { ctx, inputs, retired, codeIds } = await load(live);
-        // 검증한 판과 다르면 몇 행만 새 판으로 판정하지 않는다(T-P3-302 수정 1 · 04) — [다시 검증]으로 묶음 전체를
-        const ver = ctx.policy!.ver; // loadBatchJudge가 늘 싣는다
-        const moved = dictBatchStale({ checkVer: b.checkVer, dictRev: 0 }, { checkVer: ver, dictRev: 0 });
-        if (moved) throw new AppError(ERRORS.CONFLICT_STATE.status, 'CONFLICT_STATE', moved.msg, undefined, { reason: moved.what, from: b.checkVer, to: ver });
-        // 코드값: 고친 행이 저장 값을 덮는지가 바뀌면 같은 코드 그룹 다른 행의 그룹 오류도 바뀐다(07 E3 — 보정으로 판정이 달라지는 행도 함께 재판정, 재리뷰 1 · G6F1-05)
-        const co = b.kind === 'code' ? await groupRows(tx, b.id, live, ctx) : [];
-        if (co.length) {
-          for (const row of co) coN.add(row.n);
-          coWork = co.map((row) => ({ row, edit: { n: row.n } as FixEdit, values: { ...rowValues(row) }, fixed: { ...((row.fixed as Record<string, string> | null) ?? {}) }, changed: new Set<string>() }));
-          live = [...live, ...coWork];
-          ({ ctx, inputs, retired, codeIds } = await load(live));
-        }
+        })), { baselineId: b.baselineId, fileOf: b.id, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
+        assertSameCheck(b, ctx);
         const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
-        // 고치지 않은 행과의 겹침(파일 안 같은 이름 · 같은 코드값) — 묶음 안 다른 행을 본다
-        if (b.kind === 'code') for (const w of live) items.set(w.row.n, codeItemOf(w, isHiddenRow(h, w.row), codeIds));
-        const others = await otherKeys(tx, b.id, b.kind, live.map((w) => w.row.n), h);
+        // 고치지 않은 행과의 겹침(파일 안 같은 이름) — 묶음 안 다른 행을 본다
+        const others = await otherNames(tx, b.id, b.kind, live.map((w) => w.row.n), h);
         js.forEach((j, i) => {
           const inp = inputs[i]!;
-          if (j.st !== 'err' && b.kind === 'code') {
-            const dup = others.codes.get(`${(inp.values.grp ?? '').trim()}\u0000${(inp.values.v ?? '').trim()}`);
-            if (dup) { judged.set(j.n, classifyDictRow(inp, ctx, dup)); return; }
-          } else if (j.st !== 'err' && !inp.cur && others.names.has(rowName(b.kind, j.values))) {
+          if (j.st !== 'err' && !inp.cur && others.has(rowName(b.kind, j.values))) {
             judged.set(j.n, { ...j, st: 'err', rule: 'X-NAMEDUP', bad: 'name', why: '같이 작성 중인 행과 이름이 겹침', probs: null });
             return;
           }
           judged.set(j.n, j);
         });
       }
-      // 자동 수정 · 찾아 바꾸기: 바꾼 뒤 그 칸이 규칙에 맞지 않으면 건너뜀(목업 FR_SKIP)
+      const coN = new Set(coWork.map((w) => w.row.n));
       const saved: RowRow[] = [];
-      for (const w of [...work, ...coWork]) {
+      for (const w of [...work.filter((x) => !skipN.has(x.row.n)), ...coWork]) {
         const j = judged.get(w.row.n);
-        // 함께 다시 판정한 행은 판정이 바뀐 것만 — 값 · 보정 기록은 그대로
-        if (coN.has(w.row.n) && (!j || sameJudge(w.row, judgedCols(j)))) continue;
-        if (j && (input.source === 'auto' || input.source === 'replace') && j.st === 'err' && j.bad && w.changed.has(j.bad)) {
+        // 함께 다시 판정한 행은 판정이 바뀐 것만 — 값 · 보정 기록은 그대로. 저장된 항목 ID로 가린 행(규칙 A)은 신청 준비도 세지 않으므로 그대로 둔다
+        if (coN.has(w.row.n) && (!j || sameJudge(w.row, j) || isIdHidden(h, w.row))) continue;
+        if (b.kind !== 'code' && j && skipOff && j.st === 'err' && j.bad && w.changed.has(j.bad)) {
           skipped.push({ n: w.row.n, why: `바꾼 뒤 규칙에 맞지 않음 — ${j.why}` });
           continue;
         }
@@ -648,46 +644,61 @@ function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit): string | null {
   return null;
 }
 
-/**
- * 코드값 칸 고치기에서 함께 다시 판정할 같은 코드 그룹의 다른 행(07 E3 · 재리뷰 1 · G6F1-05). 고친 행의 코드(바꾸기 전 · 뒤)마다,
- * 고친 뒤 파일이 덮지 않는 저장 값이 검수 기준에 막히면(그룹 오류) 지금 오류가 아닌 행을, 아니면 지금 그룹 칸 오류인 행을 고른다.
- * 코드 정보가 없는 코드(그룹을 옮겨 떠난 코드)는 둘 다. ctx.codes[코드].fileVals = 고친 뒤 신청에 들어가는 값(loadBatchJudge)
- */
-async function groupRows(tx: DbTx, batchId: string, live: ReadonlyArray<{ row: RowRow; values: DictRowValues }>, ctx: DictBatchCtx): Promise<RowRow[]> {
-  const gs = new Set(live.flatMap((w) => [(w.values.grp ?? '').trim(), (w.row.grp ?? '').trim()]).filter(Boolean));
-  const pol = ctx.policy;
-  const toErr: string[] = [], toOk: string[] = [], both: string[] = [];
-  for (const g of gs) {
-    const m = ctx.codes?.[g];
-    if (!m) { both.push(g); continue; }
-    const off = !!pol && m.vals.some((x) => !m.fileVals?.has(x.v)
-      && [...ruleProblems('code', 'value', x.v, pol), ...ruleProblems('code', 'valueName', x.nm, pol)].some((p) => p.lvl === 'block'));
-    (off ? toErr : toOk).push(g);
-  }
-  if (!gs.size) return [];
-  const g = sql`btrim(${RW.grp})`;
-  return tx.select().from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} <> all(${sql.param(live.map((w) => w.row.n))}::int[])`, sql`${RW.st} <> 'missing'`, or(
-    sql`${g} = any(${sql.param(toErr)}::text[]) and ${RW.st} <> 'err'`,
-    sql`${g} = any(${sql.param(toOk)}::text[]) and ${RW.st} = 'err' and ${RW.bad} = 'grp'`,
-    sql`${g} = any(${sql.param(both)}::text[]) and (${RW.st} <> 'err' or ${RW.bad} = 'grp')`,
-  ))).orderBy(RW.n);
+/** 보정 한 행의 작업(고친 값 · 파일 값 기록 · 이번에 바꾼 칸) */
+type FixWork = { row: RowRow; edit: FixEdit; values: DictRowValues; fixed: Record<string, string>; changed: Set<string> };
+
+/** 고치지 않는 행 — 저장 값 · 보정 기록 그대로 */
+const keepWork = (row: RowRow): FixWork => ({ row, edit: { n: row.n }, values: { ...rowValues(row) }, fixed: { ...((row.fixed as Record<string, string> | null) ?? {}) }, changed: new Set<string>() });
+
+/** 검증한 판과 다르면 몇 행만 새 판으로 판정하지 않는다(T-P3-302 수정 1 · 04) — [다시 검증]으로 묶음 전체를 */
+function assertSameCheck(b: BatchRow, ctx: DictBatchCtx): void {
+  const ver = ctx.policy!.ver; // loadBatchJudge가 늘 싣는다
+  const moved = dictBatchStale({ checkVer: b.checkVer, dictRev: 0 }, { checkVer: ver, dictRev: 0 });
+  if (moved) throw new AppError(ERRORS.CONFLICT_STATE.status, 'CONFLICT_STATE', moved.msg, undefined, { reason: moved.what, from: b.checkVer, to: ver });
 }
 
-/** 저장된 판정과 같은가(함께 다시 판정한 행 — 바뀐 것만 저장) */
-const sameJudge = (row: RowRow, j: { st: string; rule: string | null; bad: string | null; why: string }) =>
-  row.st === j.st && (row.rule ?? null) === (j.rule ?? null) && (row.bad ?? null) === (j.bad ?? null) && (row.why ?? '') === (j.why ?? '');
-
-/** 고치지 않은 다른 행의 이름 · 코드값(파일 안 겹침 판정) — h로 가려지는 행은 보이는 분류가 err라 상대가 아니다 */
-async function otherKeys(tx: DbTx, batchId: string, kind: DictBatchKind, except: readonly number[], h: HiddenRows | null) {
-  const rows = await tx.select({ n: RW.n, r: RW.r, name: RW.name, grp: RW.grp, v: RW.v, nm: RW.nm, dg: RW.dg, type: RW.type, len: RW.len, scale: RW.scale })
-    .from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} <> all(${sql.param([...except])}::int[])`, sql`${shownSt(h)} not in ('err', 'missing')`));
-  const names = new Set<string>();
-  const codes = new Map<string, { r: number | null; nm: string }>();
-  for (const r of rows) {
-    if (kind === 'code') codes.set(`${(r.grp ?? '').trim()}\u0000${(r.v ?? '').trim()}`, { r: r.r, nm: r.nm ?? '' });
-    else names.add(rowName(kind, { name: r.name ?? undefined, dg: r.dg ?? undefined, type: r.type ?? undefined, len: r.len ?? undefined, scale: r.scale ?? undefined }));
+/**
+ * 코드값 보정의 재판정(07 E3 · T-P3-G6F1 수정 3) — 고친 행이 닿은 코드 그룹(고치기 전 · 뒤)의 모든 행(파일에서 빠짐 행 빼고)을
+ * 신청 준비(judgeAll)와 같은 함수(loadBatchJudge → judgeBatchRowsYielding — rules classifyDictRow)로 파일 순서대로 판정한다.
+ * 한 코드의 판정(그룹 오류 = 파일이 덮지 않는 저장 값 · CV-DUP = 앞 행이 먼저)은 그 그룹 행 전체로 정해지고 다른 그룹과는 상관없다 —
+ * 그래서 그룹 전체를 같은 순서로 다시 보면 신청 준비의 재판정과 같다(바뀐 행만 고르는 특례 없음).
+ * 자동 수정 · 찾아 바꾸기(skipOff)에서 바꾼 칸이 규칙에 맞지 않는 편집은 건너뛰고(목업 FR_SKIP), 건너뛴 편집은 빼고(저장 값으로) 다시 판정한다 —
+ * 건너뛰면 다른 행의 판정이 달라져 새로 건너뛸 편집이 생길 수 있으므로 더 건너뛸 것이 없을 때까지(편집 수만큼이 최대).
+ * all = 판정한 행(행 번호 순 — 적용한 편집 행은 live의 그 작업, 나머지는 저장 값), js = 그 판정, skipped = 건너뛴 편집(행 번호 → 이유)
+ */
+async function judgeCodeGroups(tx: DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, live: readonly FixWork[], skipOff: boolean) {
+  const gs = [...new Set(live.flatMap((w) => [(w.values.grp ?? '').trim(), (w.row.grp ?? '').trim()]))];
+  const rest = await tx.select().from(RW).where(and(eq(RW.batchId, b.id), sql`${RW.st} <> 'missing'`,
+    sql`coalesce(btrim(${RW.grp}), '') = any(${sql.param(gs)}::text[])`, sql`${RW.n} <> all(${sql.param(live.map((w) => w.row.n))}::int[])`)).orderBy(RW.n);
+  const skipped = new Map<number, string>();
+  for (let checked = false; ; checked = true) {
+    const all = [...live.map((w) => (skipped.has(w.row.n) ? keepWork(w.row) : w)), ...rest.map(keepWork)].sort((a, c) => a.row.n - c.row.n);
+    const { ctx, inputs, retired, codeIds } = await loadBatchJudge(tx, me, rctx, 'code', all.map((w): StoredRow => ({
+      ...toStored(w.row), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
+    })), { by: b.by, baselineId: b.baselineId, changed: new Map(all.map((w) => [w.row.n, w.changed])) });
+    if (!checked) assertSameCheck(b, ctx);
+    const js = (await judgeBatchRowsYielding(inputs, ctx, retired)).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, all[i]!.row.cands));
+    let more = false;
+    if (skipOff) {
+      all.forEach((w, i) => {
+        const j = js[i]!;
+        if (w.changed.size && j.st === 'err' && j.bad && w.changed.has(j.bad)) { skipped.set(w.row.n, `바꾼 뒤 규칙에 맞지 않음 — ${j.why}`); more = true; }
+      });
+    }
+    if (!more) return { all, js, codeIds, skipped };
   }
-  return { names, codes };
+}
+
+/** 저장된 판정과 같은가(함께 다시 판정한 행 — 판정 · 규칙 · 칸 · 사유 · 사유 목록 · 현재 값이 바뀐 것만 저장) */
+const sameJudge = (row: RowRow, j: DictRowJudgement) =>
+  row.st === j.st && (row.rule ?? null) === (j.rule ?? null) && (row.bad ?? null) === (j.bad ?? null) && (row.why ?? '') === (j.why ?? '')
+  && JSON.stringify(row.probs ?? null) === JSON.stringify(j.probs ?? null) && sameRec(row.old as Record<string, unknown> | null, j.old as Record<string, unknown> | null);
+
+/** 고치지 않은 다른 행의 이름(파일 안 겹침 판정 — 코드값 아닌 종류) — h로 가려지는 행은 보이는 분류가 err라 상대가 아니다 */
+async function otherNames(tx: DbTx, batchId: string, kind: DictBatchKind, except: readonly number[], h: HiddenRows | null): Promise<Set<string>> {
+  const rows = await tx.select({ name: RW.name, dg: RW.dg, type: RW.type, len: RW.len, scale: RW.scale })
+    .from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} <> all(${sql.param([...except])}::int[])`, sql`${shownSt(h)} not in ('err', 'missing')`));
+  return new Set(rows.map((r) => rowName(kind, { name: r.name ?? undefined, dg: r.dg ?? undefined, type: r.type ?? undefined, len: r.len ?? undefined, scale: r.scale ?? undefined })));
 }
 
 /**

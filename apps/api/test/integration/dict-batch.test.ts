@@ -8,7 +8,7 @@ import { saveRulePolicy, schema } from '@neodb/db';
 import { defaultPolicyBody, type DictRowValues, type Role } from '@neodb/domain';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
 import { changedSince, currentBasis, judgeBatchRows, loadBatchJudge } from '../../src/dict-batch/dict-batch-ctx.js';
-import { batchToken } from '../../src/dict-batch/dict-batch.service.js';
+import { DictBatchService, batchToken } from '../../src/dict-batch/dict-batch.service.js';
 import { countRows, freshMe, valueCols } from '../../src/dict-batch/dict-batch.sql.js';
 import { runDictBatch } from '../../../worker/src/jobs/dict-batch.js';
 import { releaseHoldsForDoc } from '../../../worker/src/jobs/dict-batch-holds.js';
@@ -894,6 +894,120 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     const sb = await submitNow(id2, `sg6f1-${id2}`);
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
   });
+
+  // ---- T-P3-G6F1 수정 3: 보정이 코드 그룹의 행에 닿으면 그 그룹 전체를 신청 준비와 같은 판정으로 파일 순서대로 다시 판정(재리뷰 2 · 05 · 06 · 07) ----
+  /**
+   * 불변식 — 보정이 저장한 판정 = 신청 준비의 전체 재판정(서비스 judgeAll 그대로). 분류 · 규칙 · 칸 · 사유가 다른 행 번호와
+   * 신청 준비가 세는 ‘판정이 바뀐 행’(judgementChanged)을 돌려준다 — 둘 다 비어야 한다
+   */
+  async function drift(id: string): Promise<{ rows: number[]; changed: number[] }> {
+    const svc = api.app.get(DictBatchService) as unknown as { judgeAll(q: unknown, me: unknown, rctx: unknown, b: unknown): Promise<{ js: Array<{ n: number; st: string; rule: string | null; bad: string | null; why: string }>; changedRows: number[] }> };
+    const { me, rctx } = await freshMe(pg.db, { id: 'tmod' } as never, ['dict.request']);
+    const [b] = await pg.db.select().from(BT).where(eq(BT.id, id));
+    const { js, changedRows } = await svc.judgeAll(pg.db, me, rctx, b);
+    const stored = new Map((await pg.db.select().from(RW).where(eq(RW.batchId, id))).map((r) => [r.n, r]));
+    const rows = js.filter((j) => {
+      const s = stored.get(j.n)!;
+      return s.st !== j.st || (s.rule ?? null) !== (j.rule ?? null) || (s.bad ?? null) !== (j.bad ?? null) || (s.why ?? '') !== (j.why ?? '');
+    }).map((j) => j.n);
+    return { rows, changed: changedRows };
+  }
+  const NO_DRIFT = { rows: [], changed: [] };
+  /** 저장 값이 있는 코드 + 그 코드의 CSV 파일 올리기 · 검증(worker) */
+  async function codeCase(id: string, name: string, vals: Array<[string, string]>, file: string, lines: string[]): Promise<string> {
+    await pg.owner.db.insert(schema.codes).values({ id, src: 'org', name, chosung: '' } as never);
+    await pg.owner.db.insert(schema.codeValues).values(vals.map(([value, meaning], i) => ({ codeId: id, value, meaning, sort: i + 1 })));
+    const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name: file, data: Buffer.from(`코드명,코드값,코드값명,순서\n${lines.join('\n')}\n`) });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    expect(await work(u.body.id as string)).toBe('ready');
+    return u.body.id as string;
+  }
+  async function fixNow(id: string, source: string, edits: unknown[], preview = false): Promise<Reply> {
+    const rev = Number((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch.rev);
+    const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: rev, body: { source, edits, ...(preview ? { preview } : {}) } });
+    expect(fx.status, JSON.stringify(fx.body)).toBe(200);
+    return fx;
+  }
+  const changedOf = async (id: string) => ((await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' })).body.blocks as string[]).filter((x) => x.includes('판정이 바뀐 행'));
+
+  it('[S-23][T-P3-G6F1] 수정 3 · 05 — 기존 B · C가 검수 기준 위반, 파일 A · D에서 D를 B로 고치면 A의 그룹 오류 사유에 B가 남지 않는다(C만) · 저장 판정 = 신청 준비 재판정', async () => {
+    const id = await codeCase('C-G6F1-05', '글자오공', [['A', '가'], ['B', '옛 0-B'], ['C', '옛 0-C']], 'g6f1-05.csv', ['글자오공,A,가,1', '글자오공,D,라,4']);
+    const before = (await rowsOf(id)).items;
+    expect(before.map((r) => [r.st, r.bad])).toEqual([['err', 'grp'], ['err', 'grp']]);
+    expect(before[0]!.why).toMatch(/^기존 코드값 'B'\(파일에 없음\) — .* 외 1건$/);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    const fx = await fixNow(id, 'cell', [{ n: 2, values: { v: 'B', nm: '옛 비' } }]);
+    // 고친 행 + 사유가 바뀐 같은 그룹의 A 행 — 둘 다 C만 남은 그룹 오류
+    expect((fx.body.rows as Array<{ n: number; st: string; bad: string }>).map((r) => [r.n, r.st, r.bad])).toEqual([[2, 'err', 'grp'], [1, 'err', 'grp']]);
+    const after = (await rowsOf(id)).items;
+    expect(after.map((r) => [r.values.v, r.st, r.bad])).toEqual([['A', 'err', 'grp'], ['B', 'err', 'grp']]);
+    for (const r of after) {
+      expect(r.why).toMatch(/^기존 코드값 'C'\(파일에 없음\) — /);
+      expect(r.why).not.toMatch(/'B'| 외 /);
+    }
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    expect(await changedOf(id)).toEqual([]);
+  });
+
+  it('[S-23][T-P3-G6F1] 수정 3 · 06 — 찾아 바꾸기로 B 행 코드값명이 금지 문자가 되면 B 편집은 건너뛰고, A의 그룹 판정은 건너뛴 편집 없이(B가 여전히 덮음) 계산한다', async () => {
+    const id = await codeCase('C-G6F1-06', '글자오육', [['A', '가'], ['B', '옛 0-B']], 'g6f1-06.csv', ['글자오육,A,가가,1', '글자오육,B,옛 비,2']);
+    expect((await rowsOf(id)).items.map((r) => r.st)).toEqual(['chg', 'chg']);
+    const edits = [{ n: 1, values: { nm: '가가가' } }, { n: 2, values: { nm: '옛 0-비' } }];
+    // 미리보기 — 고칠 행만(A), B는 건너뜀
+    const pv = await fixNow(id, 'replace', edits, true);
+    expect((pv.body.rows as Array<{ n: number; st: string }>).map((r) => [r.n, r.st])).toEqual([[1, 'chg']]);
+    expect((pv.body.skipped as Array<{ n: number; why: string }>).map((s) => s.n)).toEqual([2]);
+    const fx = await fixNow(id, 'replace', edits);
+    expect((fx.body.rows as Array<{ n: number; st: string }>).map((r) => [r.n, r.st])).toEqual([[1, 'chg']]);
+    expect(fx.body.skipped).toEqual([{ n: 2, why: expect.stringMatching(/^바꾼 뒤 규칙에 맞지 않음 — /) }]);
+    expect((await rowsOf(id)).items.map((r) => [r.values.nm, r.st, r.bad ?? null])).toEqual([['가가가', 'chg', null], ['옛 비', 'chg', null]]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    expect(await changedOf(id)).toEqual([]);
+  });
+
+  it('[S-23][T-P3-G6F1] 수정 3 · 07 — A · A · C 그룹 오류에서 두 번째 A 이름을 고치고 C를 B로 바꾸면 보정 결과와 신청 준비가 같은 A(첫 행)를 남긴다(둘째는 CV-DUP)', async () => {
+    const id = await codeCase('C-G6F1-07', '글자오칠', [['A', '가'], ['B', '옛 0-B']], 'g6f1-07.csv', ['글자오칠,A,가,1', '글자오칠,A,가,2', '글자오칠,C,다,3']);
+    expect((await rowsOf(id)).items.map((r) => [r.st, r.bad])).toEqual([['err', 'grp'], ['err', 'grp'], ['err', 'grp']]);
+    const fx = await fixNow(id, 'cell', [{ n: 2, values: { nm: '가나' } }, { n: 3, values: { v: 'B', nm: '옛 비' } }]);
+    expect((fx.body.rows as Array<{ n: number; st: string }>).map((r) => [r.n, r.st])).toEqual([[2, 'err'], [3, 'chg'], [1, 'same']]);
+    const after = (await rowsOf(id)).items;
+    expect(after.map((r) => [r.values.v, r.values.nm, r.st, r.rule ?? null, r.bad ?? null])).toEqual([['A', '가', 'same', null, null], ['A', '가나', 'err', 'CV-DUP', 'v'], ['B', '옛 비', 'chg', null, null]]);
+    expect(after[1]!.why).toMatch(/^코드값 'A'가 2행\(가\)에도 있음/);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    expect(await changedOf(id)).toEqual([]);
+  });
+
+  it('[S-23][T-P3-G6F1] 수정 3 · 불변식 — 기존 G6F1 경우(덮기 · 자기 오류로 되돌리기 · 다른 행 고치기)도 보정 뒤 저장 판정 = 신청 준비 재판정', async () => {
+    const id = await codeCase('C-G6F1-IV', '글자불변', [['A', '가'], ['B', '옛 0-B']], 'g6f1-iv.csv', ['글자불변,A,가가,1', '글자불변,C,다,3']);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    await fixNow(id, 'cell', [{ n: 2, values: { v: 'B', nm: '옛 비' } }]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    await fixNow(id, 'cell', [{ n: 2, values: { nm: '옛 0-비' } }]);
+    expect((await rowsOf(id)).items.map((r) => [r.st, r.bad])).toEqual([['err', 'grp'], ['err', 'nm']]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    await fixNow(id, 'cell', [{ n: 1, values: { nm: '가가가' } }]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    // 코드 그룹을 옮기면 떠난 그룹 · 들어간 그룹 둘 다 다시 판정 — 없는 코드로 옮긴 행은 코드 그룹 칸 오류, 남은 A는 B를 덮는 행이 없어 그룹 오류 그대로
+    await fixNow(id, 'cell', [{ n: 2, values: { grp: '없는코드', nm: '옛 비' } }]);
+    expect((await rowsOf(id)).items.map((r) => [r.st, r.bad])).toEqual([['err', 'grp'], ['err', 'grp']]);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    await fixNow(id, 'cell', [{ n: 2, values: { grp: '글자불변' } }]);
+    expect((await rowsOf(id)).items.map((r) => r.st)).toEqual(['chg', 'chg']);
+    expect(await drift(id)).toEqual(NO_DRIFT);
+    expect(await changedOf(id)).toEqual([]);
+  });
+
+  it('[T-P3-G6F1] 수정 3 · 측정 — 3만 행 코드 그룹 하나에서 한 행 칸 고치기(그룹 전체 재판정) 시간', async () => {
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-G6F1-BIG', src: 'org', name: '큰그룹', chosung: '' } as never);
+    const N = 30_000;
+    const rows: Fx[] = Array.from({ length: N }, (_, i) => ({ v: { grp: '큰그룹', v: `V${i}`, nm: `값${i}`, ord: String(i + 1) }, st: 'new', why: '새 코드값' }));
+    const { id } = await bulkBatch('code', rows);
+    const t0 = performance.now();
+    const fx = await fixNow(id, 'cell', [{ n: 5, values: { nm: '고친값' } }]);
+    const ms = Math.round(performance.now() - t0);
+    console.log(`[G6F1 수정 3 측정] 3만 행 코드 그룹 칸 고치기 ${ms}ms · 응답 행 ${(fx.body.rows as unknown[]).length}`);
+    expect((fx.body.rows as Array<{ n: number }>).map((r) => r.n)).toEqual([5]);
+  }, 300_000);
 
   it('[T-P3-117] 코드값 — 고치기 전 검증이 남긴 X-DUPID는 이어 가지 않고, 다른 종류의 X-DUPID는 그대로', async () => {
     await pg.owner.db.insert(schema.codes).values({ id: 'C-117C', src: 'org', name: '옛중복', chosung: '' } as never);
