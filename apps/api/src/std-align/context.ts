@@ -96,7 +96,7 @@ export async function checkProposalDomains<P extends StdAlignWizardPick>(db: Q, 
 
 /**
  * 처리 계산 사전 — 이름(모델 · 고른 행 제안) · id(고른 용어 · 연결 용어)로 고른 용어 · 엔터티 용어, 그 도메인들의 모델 타입(시스템 매핑에 있는 논리 타입만).
- * scoped(용어 자동분석) — 분석(loadTermSource)과 같은 용어: 다른 시스템 전용 용어는 빼고, 그런 도메인에 이어진 용어는 도메인만 가린다(noDomain = 그 용어 id).
+ * 다른 시스템 전용 용어는 늘 뺀다(F-1209 — align도 no_term). scoped(용어 자동분석)는 그런 도메인에 이어진 용어의 도메인도 가린다(noDomain = 그 용어 id).
  */
 export interface AlignDict extends StdAlignDict { noDomain: ReadonlySet<string> }
 export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readonly StdAlignWizardPick[], systemCode: string, dbms: string, scoped = false): Promise<AlignDict> {
@@ -114,9 +114,11 @@ export async function loadAlignDict(db: Q, model: ModelCheckModel, picks: readon
   }
   let terms = await alignTerms(db, [...names], [...ids]);
   const noDomain = new Set<string>();
+  // 다른 시스템 전용 용어는 표준 맞추기(align)도 용어 자동분석처럼 없는 용어(no_term)로 본다(F-1209 · D-115) — 이름 · 연결이 남의 모델로 새지 않게
+  const foreign = await foreignIds(db, systemCode);
+  terms = terms.filter((t) => !foreign.has(`${t.kind}:${t.id}`));
   if (scoped) {
-    const foreign = await foreignIds(db, systemCode);
-    terms = terms.filter((t) => !foreign.has(`${t.kind}:${t.id}`)).map((t) => {
+    terms = terms.map((t) => {
       if (!foreign.has(`domain:${t.domainId}`)) return t;
       noDomain.add(t.id);
       return { ...t, domainId: null };
