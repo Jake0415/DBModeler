@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { eq, like, sql, type SQL } from 'drizzle-orm';
+import { and, eq, like, sql, type SQL } from 'drizzle-orm';
 import { saveRulePolicy, schema } from '@neodb/db';
 import { defaultPolicyBody, type DictRowValues, type Role } from '@neodb/domain';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
@@ -529,6 +529,30 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   /* ---------- T-P3-111 보류 행 다시 신청(worker 판정까지 실제로) ---------- */
   const deps111 = () => ({ db: pg.db as never, filesDir: files, sigKey: 'it-sig-key' });
   const work = (id: string) => runDictBatch(deps111(), id);
+
+  it('[TP3052-02 · T-P3-052] 남의 기준본 — 올리기는 없는 기준본과 같은 404, 워커도 남의 기준본의 항목을 ‘빠짐’ 행으로 내지 않는다(DA는 볼 수 있음)', async () => {
+    await pg.owner.db.insert(schema.words).values({ id: 'W-BL52', src: 'org', name: '기준본비밀', abbr: 'BLSC', chosung: '' } as never).onConflictDoNothing();
+    const ex = await api.app.inject({ method: 'POST', url: '/api/v1/dict-exports', payload: { kind: 'word', scope: 'org' }, cookies: { neodb_sid: ck.tmod! } });
+    expect(ex.statusCode, ex.body.slice(0, 300)).toBe(200);
+    const bl = String(ex.headers['x-baseline-id']);
+    const file = async () => ({ name: '기준본남.xlsx', data: await xlsxOf(['단어명', '영문약어명', '영문명', '설명'], [['기준본다른', 'BLOT', 'other', '']]) });
+    const shape = (r: { status: number; body: J }) => [r.status, r.body.code, r.body.message, r.body.field, r.body.detail];
+    const other = await upload('tmod2', { kind: 'word', baselineId: bl }, await file());
+    expect(shape(other)).toEqual(shape(await upload('tmod2', { kind: 'word', baselineId: 'BL-20260101-0000' }, await file())));
+    expect(other.status).toBe(404);
+    expect((await upload('tda', { kind: 'word', baselineId: bl }, await file())).status).toBe(202);
+    // 워커 — 묶음에 남의 기준본이 붙어 있어도(올린 뒤 바뀐 권한 등) 그 기준본의 항목을 읽지 않는다. 올린 사람 자신의 기준본은 읽는다(대조)
+    const missingOf = async (who: string) => {
+      const u = await upload(who, { kind: 'word' }, await file());
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      await pg.owner.db.update(BT).set({ baselineId: bl }).where(eq(BT.id, id));
+      expect(await work(id)).toBe('ready');
+      return (await pg.db.select({ itemId: RW.itemId }).from(RW).where(and(eq(RW.batchId, id), eq(RW.st, 'missing')))).map((r) => r.itemId);
+    };
+    expect(await missingOf('tmod')).toContain('W-BL52');
+    expect(await missingOf('tmod2')).toEqual([]);
+  });
   const again = async (id: string, idem: string, body: J, who = 'tmod') => req('POST', `/dict-batches/${id}/revalidate`, { who, ifMatch: await batchRev(id), idem, body });
   /** 단어 X를 약어 A로 신청(tmod2, 결재 중) → X를 약어 B로 담은 파일 → 나머지 1행 신청 */
   async function heldCase(k: string, x: string, other: string): Promise<{ id: string; doc: string }> {

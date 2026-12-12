@@ -312,6 +312,20 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect((await req('GET', '/systems/ERP/areas?bad=1', { who: 'tmod' })).body.code).toBe('VALIDATION_MALFORMED');
   });
 
+  it('[TP3052-03 · BH-model-108] 확정본에서 새 작업 버전을 열기 전 — 영역 목록의 tables · bad와 준수율(basis=work)이 같은 판(기준 확정본)을 읽는다', async () => {
+    const a = await area('ERP', '새버전열기전');
+    await version(a, 1, 'confirmed', M_OK);
+    await pg.owner.db.insert(MV).values({ areaId: a, ver: 2, state: 'edit', baseVer: 1 });
+    const listed = ((await req('GET', '/systems/ERP/areas?bad=true&limit=200', { who: 'tmod' })).body.items as Array<{ id: string; tables: number; bad?: number }>).find((x) => x.id === a)!;
+    const c = await req('GET', `/areas/${a}/compliance?basis=work`, { who: 'tmod' });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body.basis).toMatchObject({ kind: 'work', ver: 2 });
+    // M_OK — 엔터티 2 · 미준수는 확정본 조회와 같은 수(빈 본문이면 0이 된다)
+    const conf = (await req('GET', `/areas/${a}/compliance?basis=confirmed&ver=1`, { who: 'tmod' })).body;
+    expect(conf.bad).toBeGreaterThan(0);
+    expect([listed.tables, listed.bad, c.body.bad]).toEqual([2, conf.bad, conf.bad]);
+  });
+
   it('[F-809][F-788][BH-ddl-042] 작업본 — 삭제된 용어는 준수율에서 연결 끊김 미준수(확정본은 그대로) · DDL은 마지막 [물리에 반영] 기준 + syncPending', async () => {
     const a = await area('ERP', '물리미반영');
     const d = createDoc({ systemCode: 'ERP', area: a, ver: 1 });

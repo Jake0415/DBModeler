@@ -14,7 +14,7 @@ import {
   APPR_REVIEW_STEPS, apprActLabel, isApprPartAct, type Actor, type ApprovalDoc, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckOpenItem,
   type CheckType, type DictItemOp, type LineStep, type Role, type Step,
 } from '@neodb/domain';
-import { canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, visibleSystems, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUser, canUserSeeDoc, openForKind, orgPolicyOf, parseDomName, visibleSystems, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { loadCheckPolicy } from '../judge/policy.js';
 import { DictIndex } from './dict-batch-judge.js';
 
@@ -112,6 +112,18 @@ export interface LoadEnvInput {
   baselineId: string | null;
 }
 
+/**
+ * 올린 사람이 이 기준본을 볼 수 있나 — 업로드(API)와 같은 판정: 내려받은 사람이거나 excel.viewall(TP3052-02).
+ * 볼 수 없으면 기준본이 없는 것과 같다 — 그 기준본에만 있던 항목과 당시 값을 ‘빠짐’ 행으로 돌려주지 않는다
+ */
+async function ownsBaseline(db: Q, by: string, baselineId: string): Promise<boolean> {
+  const [r] = rowsOf<{ by: string }>(await db.execute(sql`select by from intake.dict_baselines where id = ${baselineId}`));
+  if (!r) return false;
+  if (r.by === by) return true;
+  const { ctx, users } = await loadRulesCtx(db);
+  return canUser(ctx, users.get(by), 'excel.viewall');
+}
+
 /** 판정 문맥 전체 — 묶음 하나에 한 번(행마다 DB를 읽지 않는다) */
 export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatchJudgeEnv> {
   const base = await loadBase(db);
@@ -173,7 +185,7 @@ export async function loadDictBatchEnv(db: Q, b: LoadEnvInput): Promise<DictBatc
 
   // 기준본 — 기준본 버전의 값: 그 버전을 바꾼 반영 항목의 before(반영 뒤 item_ver = 새 버전), 없으면(같은 버전) 지금 값
   let baseline: DictBatchCtx['baseline'];
-  if (b.baselineId) {
+  if (b.baselineId && (await ownsBaseline(db, b.by, b.baselineId))) {
     const bl = rowsOf<{ item_id: string; ver: number }>(await db.execute(sql`select item_id, ver from intake.dict_baseline_items where baseline_id = ${b.baselineId} order by item_id`));
     const before = await baseValues(db, b.kind, b.baselineId, base.types);
     // 볼 수 없는 코드는 ‘파일에서 빠짐’ 행으로도 내지 않는다

@@ -366,8 +366,9 @@ export class CatalogService {
     const pg = page(rows, q, (r) => r.id);
     const items = await this.areasOut(this.db, actor, pg.items);
     if (!q.bad) return { items, nextCursor: pg.nextCursor };
+    // tables · bad는 같은 읽기(한 스냅샷 · 같은 기준 사본)에서 — 따로 읽으면 그 사이 바뀐 판을 섞을 수 있다(TP3052-03)
     const bads = await areaBads(this.db, actor, items);
-    return { items: items.map((a) => ({ ...a, ...(bads.has(a.id) ? { bad: bads.get(a.id)! } : {}) })), nextCursor: pg.nextCursor };
+    return { items: items.map((a) => { const x = bads.get(a.id); return x ? { ...a, tables: x.tables, bad: x.bad } : a; }), nextCursor: pg.nextCursor };
   }
 
   async getArea(actor: Actor, rawId: string): Promise<AreaDto> {
