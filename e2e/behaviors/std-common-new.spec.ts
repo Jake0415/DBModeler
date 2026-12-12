@@ -355,7 +355,8 @@ test('[SC-18][BH-std-common-028] 반영된 판(2026.05)을 다시 올리면 — 
   const pick = page.locator('#b-pick');
   await expect(pick).toHaveAttribute('aria-disabled', 'true');
   await expect(pick).toHaveAttribute('title', msg);
-  await pick.click();
+  await expect(pick).toBeDisabled(); // aria-disabled — 눌러도 파일 창 · 올리기 없음
+  await pick.click({ force: true });
   await page.waitForTimeout(500);
   expect(sent, '서버에 올리지 않음').toEqual([]);
 });

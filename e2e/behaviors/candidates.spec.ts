@@ -395,7 +395,7 @@ test('[PN-52] 알림 센터 — 후보 등록 알림(발생 속성 ‘엔터티.
   // 칩 ‘후보’ — 후보 알림만
   for (const t of await bell.locator('.ni .t').allTextContents()) expect(t).toMatch(/^후보 /);
   await n.click();
-  await expect(p).toHaveURL(new RegExp(`/candidates\?(?:.*&)?c=${id('알림속성후보')}`));
+  await expect(p).toHaveURL(new RegExp(`/candidates[?](?:.*&)?(?:c|sel)=${id('알림속성후보')}`));
   await expect(bell).toBeHidden();
   await expect(p.locator('#cd-name')).toHaveText('알림속성후보');
   const at = p.locator('#cd-places tbody tr').filter({ hasText: '알림엔터티' });

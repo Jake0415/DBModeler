@@ -63,7 +63,7 @@ test.describe('코드값 보완 창 — 막힘', () => {
 
 test.describe('범위 밖 403', () => {
   // BH-error-021 · 022 행은 실제 화면 경로(범위 밖 화면 → 403 ?scope=)가 없어 P4로 미룸(F-1260) — 이 시험은 오류 화면의 ?scope= 분기만 확인하고 행을 덮지 않는다
-  test('오류 화면 ?scope= 분기 —범위 문구(역할 문구 · [역할 변경 요청] 없음) · [담당 시스템 추가 요청] → /mypage?req=sys&sys=<코드>', async ({ browser, baseURL }) => {
+  test('오류 화면 ?scope= 분기 — 범위 문구(역할 문구 · [역할 변경 요청] 없음) · [담당 시스템 추가 요청] → /mypage?req=sys&sys=<코드>', async ({ browser, baseURL }) => {
     // taud — 감리, 조회 범위 = 담당 시스템(ERP · RQMS)
     const p = await pageAs(browser, baseURL!, 'taud');
     const sys = (await (await p.request.get('/api/v1/systems')).json()) as Array<{ code: string; name: string }> | { items: Array<{ code: string; name: string }> };
