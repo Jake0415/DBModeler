@@ -210,7 +210,8 @@ function PanelBody(props: PanelProps) {
     const c = o.copy;
     if (c) {
       if (o.kind === 'word') setW({ ...W0, name: c.name, abbr: c.abbr, eng: c.eng });
-      if (o.kind === 'term') putTm({ ...T0, name: c.name, abbr: c.abbr, dom: c.relations.domain?.name ?? domGuess(c.name), desc: c.description });
+      // 원본의 도메인은 분석이 끝나도 지킨다(목업 573줄 `analyse(); if (d.dom) setTmDom(d.dom)`)
+      if (o.kind === 'term') putTm({ ...T0, name: c.name, abbr: c.abbr, dom: c.relations.domain?.name ?? domGuess(c.name), desc: c.description }, !!c.relations.domain?.name);
       if (o.kind === 'entity-term') setEn({ ...E0, name: c.name, abbr: c.abbr, desc: c.description });
       if (o.kind === 'code') setCd(codeFormOfItem(c));
       if (o.kind === 'domain' && c.domain) setDm({ ...D0, group: c.domain.group ?? '', cls: c.domain.domainClass ?? '', type: 'C', len: String(c.domain.length ?? ''), scale: c.domain.scale == null ? '' : String(c.domain.scale), allow: c.domain.allowed, sec: secTextOf(c.domain.security ?? {}), basis: c.domain.security?.privacyBasis ?? '', desc: c.description });
@@ -391,11 +392,17 @@ function PanelBody(props: PanelProps) {
     anReq.current += 1;
     anDo({ t: 'start', name });
   }, []);
-  /** 용어 폼 값을 통째로 바꾼다(되돌림 · 바구니 [고치기] · 다른 이름 불러오기 · 담은 뒤 비우기) — 이름이 같아도 분석을 새로 시작한다 */
+  /** 도메인을 지킬 분석 회차 — 불러온 값에 도메인이 있으면 그 회차의 분석이 끝나도 추천값으로 덮지 않는다(G6F5-R4-01) */
+  const keepDomReq = useRef(-1);
+  /**
+   * 용어 폼 값을 통째로 바꾼다(되돌림 · 바구니 [고치기] · 다른 이름 불러오기 · 담은 뒤 비우기) — 이름이 같아도 분석을 새로 시작한다.
+   * keepDom이면 불러온 도메인을 지킨다(목업 dictionary.html 573 · 674줄 `analyse(); if (d.dom) setTmDom(d.dom)`) — 이름을 다시 입력하면 새 회차라 추천한다.
+   */
   const putTm = useCallback(
-    (next: typeof T0) => {
+    (next: typeof T0, keepDom = false) => {
       setTm(next);
       startAnalysis(next.name);
+      keepDomReq.current = keepDom && next.dom ? anReq.current : -1;
     },
     [startAnalysis],
   );
@@ -406,6 +413,7 @@ function PanelBody(props: PanelProps) {
     if (!anName) return;
     const t = setTimeout(() => {
       anDo({ t: 'done', req: anId });
+      if (keepDomReq.current === anId) return;
       setTm((x) => (x.name.trim() === anName ? { ...x, dom: domGuess(anName) } : x));
     }, 500);
     return () => clearTimeout(t);
@@ -650,7 +658,8 @@ function PanelBody(props: PanelProps) {
     if (k === 'word') setW({ name: r.name, abbr: r.abbr ?? '', eng: v.eng ?? '', fmt: v.fmt ?? 'N', syn: v.syn ?? '', forbid: v.forbid ?? '', desc: v.desc ?? '' });
     if (k === 'term') {
       // 이름이 폼과 같아도 분석을 새로 시작한다 — 앞서 확인한 의심 후보는 풀리고(G6F5-R1-04) 옛 응답으로 담기 대기가 풀리지 않는다(G6F5-R3-02)
-      putTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
+      // 행의 도메인은 분석이 끝나도 지킨다(목업 674줄 · G6F5-R4-01)
+      putTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' }, true);
     }
     if (k === 'entity-term') setEn({ name: r.name, abbr: r.abbr ?? '', desc: v.desc ?? '' });
     if (k === 'code') setCd(codeFormOf(r));

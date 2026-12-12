@@ -4,7 +4,7 @@
 // 결재선에서 빠져 사본 열람만 거절되면 ‘결재 중인 제출 사본은 신청자와 결재 담당자만 …’ + 그 사본을 선택지에서 뺀다(계정은 그대로).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, waitFor, fireEvent } from '@testing-library/react';
-import { focusManager } from '@tanstack/react-query';
+import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { renderApp } from './render';
 import { REVIEW, fakeOutputs, installFetch, sentOf, type FakeOutputs } from './outputsServer';
 import { meOf } from './fixtures';
@@ -21,11 +21,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** 지금 화면의 쿼리 저장소 — 버전 목록 응답이 반영된 것을 관찰한다(G6F5-R4-02) */
+let qc: QueryClient;
 async function open(path: string, setup?: (f: FakeOutputs) => void) {
   const f = fakeOutputs(meOf('tmodin'));
   setup?.(f);
   installFetch(f);
-  renderApp(path, f.responder);
+  qc = renderApp(path, f.responder).queryClient;
   await waitFor(() => expect(document.querySelector('#o-ver option')).not.toBeNull());
   return f;
 }
@@ -178,9 +180,13 @@ describe('산출물 만들기 403 — 사본 열람 거절과 권한 회수 구�
     const release = await goHeld(f, gate);
     // 만들기 응답이 오기 전에 버전 목록(그 사본을 아직 줌)을 새로 받는다
     const before = versReads(f);
+    const versAt = () => qc.getQueryState(['outputs', 'versions', 'a1'])?.dataUpdatedAt ?? 0;
+    const at0 = versAt();
     refocus();
     await waitFor(() => expect(versReads(f)).toBeGreaterThan(before));
-    await new Promise((r) => setTimeout(r, 50));
+    // 버전 목록 조회 성공이 반영된 것을 본 뒤에 403을 푼다(순서 보장 — G6F5-R4-02)
+    await waitFor(() => expect(versAt()).toBeGreaterThan(at0));
+    expect(qc.getQueryState(['outputs', 'versions', 'a1'])?.status).toBe('success');
     release();
     await waitFor(() => expect(toastText()).toContain('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다'));
     await waitFor(() => expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`));
