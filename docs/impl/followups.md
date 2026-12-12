@@ -1319,6 +1319,6 @@
 | F-1312 | MD-42 후보 등록 뒤 속성 판정 W-CAND · 모델 속성 ‘· 후보’ — 서버 몫은 002에 추가 배정, 화면 몫(dx.ts W-CAND 문구 ‘후보 {상태}’ 목업 181 · 엔터티 패널 속성 ‘· 후보’)은 004 병합 뒤 새 FE 작업 | 높음 | P4(002 · 새 FE) | T-P4-008 수정 1 보고 |
 | F-1313 | TP4009a-01 scripts/test/temp-repo-deps.ts:30 — 접합 끊기 실패(권한 오류 등)를 무시하고 재귀 삭제 시작. ENOENT만 허용, 그 밖은 삭제 전에 던짐 | 중간 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
 | F-1314 | TP4009a-02 temp-repo-deps.test.ts:38 — 단언 실패 시 임시 폴더 정리 안 됨. try/finally | 낮음 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
-| F-1315 | BH-excel-import-033 ‘설명에 덧붙이기’ 열 매핑 처리 없음 — 서버 002 · 화면 003에 추가 배정(계약 값이 필요하면 ask) | 높음 | P4(002 · 003) | T-P4-008 수정 1 보고 |
+| F-1315 | BH-excel-import-033 ‘설명에 덧붙이기’ 열 매핑 처리 없음 — 서버 002 · 화면 003에 추가 배정(계약 값이 필요하면 ask) — **계약 먼저**(DictBatchMapping.overrides에 처리 값 없음, 002 질문 msg_3fc3e53a1eee): T-P4-101에서 overrides 예약 값 · 덧붙이는 형식(목업 기준) 정한 뒤 BE · FE 새 작업. 002 · 003에서는 뺌 | 높음 | P4(002 · 003) | T-P4-008 수정 1 보고 |
 | F-1316 | TP4008-R2b e2e/fixtures/import-worker.ts:39 — Windows 외에서 stopImportWorker가 SIGTERM 직후 반환, worker 비동기 정리 중 검증 작업을 가져가 MD-38 취소 경합 재발 가능. 검증 요청 전 자식 종료 확인 | 중간 | P4 G6 | T-P4-008 재리뷰 2([리뷰](reviews/T-P4-008-review.md)) |
 | F-1317 | TP4004-R22 apps/web/src/pages/model/collab/activity.ts:37 — 모델 화면 활동 요청 · 셸 성공 응답이 세션 표지 확인 없이 공유 확인 시각(neodb.idle.touch)을 씀. 이전 세션의 늦은 응답이 새 세션 값을 덮을 수 있음. 요청 세션 표지 = 현재 표지이고 더 최신일 때만 쓴다(수정 3에서 함께 고치면 닫음) | 중간 | P4 G6 | T-P4-004 재리뷰 2([리뷰](reviews/T-P4-004-review.md)) |
