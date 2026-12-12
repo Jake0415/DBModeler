@@ -761,7 +761,7 @@
             "type": "integer"
           },
           "rulesVerAtSubmit": {
-            "description": "신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서는 신청 시점 판을 저장하는 자리가 아직 없어 이 칸을 싣지 않는다(화면 ‘신청 시점 기록 없음’ — 검수 기준 저장 표는 P4, 그때 채운다). 선택 칸(T-P2-G6F15)",
+            "description": "신청 시점 검수 기준 판(‘검수 기준: 신청 시점 vA · 현재 vB’ — BH-approvals-081 · 086). 모델 문서 = 제출 사본의 판(model.snapshots.check_ver — check.rulesVer와 같은 값, 0009 이전 문서는 null). 사전 문서 = 신청 때 저장한 검수 기준 판(appr.documents.check_ver — 0022, 신청 · 엑셀 일괄 · 공통표준 신청이 그때의 검사 정책 판을 남긴다). 사전 문서도 늘 싣는다: 판을 남기지 않은 문서(0022 이전에 신청한 사전 문서)는 null — 화면 ‘신청 시점 기록 없음’. 두 종류 모두 recheck.rulesVer(오늘 판)와 다르면 ‘신청 뒤 기준이 바뀌어 현재 기준으로 다시 검사합니다’ + ‘무엇이 바뀌었나’(rules.html?from=vA). 선택 칸(T-P2-G6F15 · 사전 문서 T-P4-001 · F-842 · F-938)",
             "minimum": 1,
             "type": [
               "integer",
@@ -4005,6 +4005,64 @@
         ],
         "type": "string"
       },
+      "CommonCodeSummary": {
+        "additionalProperties": false,
+        "description": "공통 행정표준코드 목록 머리 집계(@neodb/domain CommonCodeSummary · @neodb/rules commonCodeSummary — 호출자의 열람 범위를 적용한 전체 기준, 검색 조건과 무관)",
+        "properties": {
+          "codes": {
+            "description": "공통 행정표준코드 수",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "full": {
+            "description": "원문 전체 코드 수(원문 칩 ‘원문 전체’)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "linkedTerms": {
+            "description": "연결 용어 수 합",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "orgs": {
+            "description": "소관기관별 건수 — 기관 이름 가나다 순, 표기 없음(org null — 질의 org ‘-’)은 맨 끝",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "org": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "org",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "partial": {
+            "description": "원문 일부 코드 수(원문 칩 ‘원문 일부’)",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "codes",
+          "partial",
+          "full",
+          "linkedTerms",
+          "orgs"
+        ],
+        "type": "object"
+      },
       "CommonCounts": {
         "additionalProperties": false,
         "description": "domain CommonCounts",
@@ -5616,9 +5674,69 @@
         },
         "type": "object"
       },
+      "DictBaseline": {
+        "additionalProperties": false,
+        "description": "기준본 한 건(편집용 내려받기 기록 intake.dict_baselines — @neodb/domain DictBaseline). 2단계 기준본 배너 ‘기준본 {id} — {at} {byName}이 내려받은 편집용 파일 기준입니다({scopeLabel} · {itemsN}건)’(BH-excel-import-003)",
+        "properties": {
+          "at": {
+            "description": "내려받은 시각",
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "description": "내려받은 사람 id",
+            "type": "string"
+          },
+          "byName": {
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^BL-\\d{8}-\\d{4}(-[0-9a-z]{1,8})?$",
+            "type": "string"
+          },
+          "itemsN": {
+            "description": "내려받은 항목 수",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictBatchKind"
+          },
+          "narrowed": {
+            "description": "다운로드에 **실제 적용된** 조건으로 좁혀 내려받음(@neodb/domain dictBaselineNarrowed · TP4001-03) — 적용된 검색어(scope org · filter 모두 — 편집용 내려받기는 scope와 상관없이 q를 건다)나 항목 ID 거르기(반영본)가 있을 때만 true. 일반 편집용 내려받기가 적용하지 않는 filters 키는 좁힌 범위가 아니다. 기준본 기록은 domain dictBaselineScopeRecord(applied — 실제 적용 조건)로 남기고, applied가 없는 예전 기록은 당시 다운로드 동작으로 해석한다(dictBaselineApplied — q는 적용 · filters는 ids만). true면 이 기준본으로 올린 묶음의 범위 밖 행을 비교 · 신청에서 뺀다(DictBatch.outOfScope)",
+            "type": "boolean"
+          },
+          "scopeLabel": {
+            "description": "범위 이름(@neodb/domain dictBaselineScopeLabel — ‘용어 · 검색 결과(요구사항)’ · ‘용어 · 필터(조건 n개)’ · ‘용어 · 기관 사전 전체’)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "at",
+          "by",
+          "byName",
+          "itemsN",
+          "scopeLabel",
+          "narrowed"
+        ],
+        "type": "object"
+      },
       "DictBatch": {
         "additionalProperties": false,
         "properties": {
+          "baseline": {
+            "description": "이 묶음이 고정한 기준본(baselineId의 기록 — 배너 ‘기준본 {id} — 이 묶음이 고정한 편집용 파일 기준입니다({scopeLabel})’). 초기 적재 · 기준본 없음은 null. 선택 칸(T-P4-001 · F-1271)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictBaseline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "baselineId": {
             "type": [
               "string",
@@ -5770,6 +5888,11 @@
           "no": {
             "pattern": "^UP-\\d{4}-\\d{4,}$",
             "type": "string"
+          },
+          "outOfScope": {
+            "description": "기준본 범위 밖 행 수(applyScope — BH-excel-import-052 · 목업 excel-import 498줄): 좁힌 기준본(baseline.narrowed)에서 항목 ID가 기준본 항목(dict_baseline_items)에 없는 파일 행(@neodb/domain isOutsideBaseline — 항목 ID 없는 새 행은 늘 범위 안). 이 행들은 비교 · 신청에서 뺀다 — 행 목록(dictBatchesListRows) · 집계(counts) · 신청(plan · submit)에 없고, 보정본 파일(files/fixed)에만 상태 ‘기준본 범위 밖 — 비교·신청 안 함’으로 남는다. ‘파일에서 빠짐’(missing) 판정은 기준본 항목 안에서만. 화면 안내 ‘기준본 {id} 범위({scopeLabel}) 밖 n행은 비교·신청에서 뺐습니다’(@neodb/domain dictBaselineOutNote) — 0이면 안내 없음. 선택 칸(T-P4-001 · F-1271)",
+            "minimum": 0,
+            "type": "integer"
           },
           "parentId": {
             "description": "보류 행 다시 검증으로 만든 묶음이면 원래 묶음",
@@ -9418,6 +9541,11 @@
           "abbr": {
             "type": "string"
           },
+          "codeValueCount": {
+            "description": "코드값 수(목업 std-common.html 230줄 vals.length — 사용 중지 코드값 포함 전체) — 공통 행정표준코드 행(kind=code · src=common)에만. 선택 칸(T-P4-001 · F-1262, BH-std-common-004)",
+            "minimum": 0,
+            "type": "integer"
+          },
           "description": {
             "type": "string"
           },
@@ -9458,8 +9586,24 @@
             "$ref": "#/components/schemas/DictLife",
             "description": "생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)"
           },
+          "linkedTermCount": {
+            "description": "연결 용어 수 — 이 코드를 쓰는 용어(사용 중지 제외) 수(목업 c.terms.length) · 공통 행정표준코드 행에만. 선택 칸(T-P4-001)",
+            "minimum": 0,
+            "type": "integer"
+          },
           "name": {
             "type": "string"
+          },
+          "orgName": {
+            "description": "소관기관(dict.codes.org_name) — 표기 없으면 null(화면 ‘—’) · 공통 행정표준코드 행에만. 선택 칸(T-P4-001)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partial": {
+            "description": "원문이 코드값 일부만 실음(‘원문 일부’ 배지 — dict.codes.partial) — 공통 행정표준코드 행에만. 선택 칸(T-P4-001)",
+            "type": "boolean"
           },
           "pending": {
             "description": "진행 중 신청(결재 중 문서 · 예약)이 이 항목에 걸려 있는지(‘신청 중’ 보조 글씨 · 체크 칸 흐림 — 목업 276 · 318줄, BH-dictionary-058 · 061). 문서를 볼 수 없어도 여부는 싣는다(같은 항목을 또 신청할 수 없다는 사실은 알려야 하므로 — BE 결정 TP2201b-01과 같음). 선택 칸(T-P2-G6F15)",
@@ -9489,6 +9633,10 @@
           },
           "status": {
             "$ref": "#/components/schemas/DictStatus"
+          },
+          "supplemented": {
+            "description": "보완 담음 — 호출자가 고르는 중인(제출 · 버림 전) 공통표준 묶음에 이 코드의 코드값 보완(commonBatchesSetSupplement)이 있음(목업 supp[c.id] ‘보완 담음’ 배지). 다른 사람의 묶음은 보지 않는다 · 공통 행정표준코드 행에만. ‘신청 중’ 표시는 기존 pending 칸. 선택 칸(T-P4-001)",
+            "type": "boolean"
           },
           "targetSystem": {
             "description": "적용 범위가 system일 때 대상 시스템 코드, common이면 null(다섯 종류 모두 — target_system). 선택 칸(T-P2-G6F15 · T-P3-007)",
@@ -9528,6 +9676,10 @@
       },
       "DictSearchPage": {
         "properties": {
+          "commonCodeSummary": {
+            "$ref": "#/components/schemas/CommonCodeSummary",
+            "description": "목록 머리 집계(T-P4-001 · F-1262, BH-std-common-006 ~ 008) — kind=code · src=common 응답에만(다른 검색에는 없음). 모집단 = **호출자가 열람할 수 있는** 공통 행정표준코드 전체(TP4001-02 — 열람할 수 없는 시스템의 시스템 전용 코드는 사전 목록 · 상세와 같은 기준으로 빼고 센다. 숨긴 코드는 codes · partial · full · linkedTerms · orgs 어디에도 들어가지 않는다 — @neodb/rules commonCodeSummary(codes, { hideSystems })). 그 결과를 검색어 · 소관기관 · 원문 조건과 상관없이 집계하므로 같은 열람 범위면 늘 같은 값(소관기관 고르기 건수 · 원문 칩 건수 · ‘행정표준코드 n종 · 원문 일부 m종 · 연결 용어 k건’ · 조건이 있으면 ‘{codes}종 중 {total}종’). 선택 칸"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DictSearchItem"
@@ -11038,7 +11190,21 @@
             "$ref": "#/components/schemas/NamingTemplateRef"
           },
           "options": {
-            "description": "scope · tables · comments · fk 등 만든 옵션",
+            "description": "scope · tables · comments · fk 등 만든 옵션. 만들기(exportsCreate)로 만든 행은 template · cover를 늘 싣는다(요청에 없으면 기본값 org · true — 만들기 결과 토스트 ‘{양식 이름}{ · 표지 포함}’, BH-outputs-019 · T-P4-001). DDL 내려받기 행에는 없다",
+            "properties": {
+              "cover": {
+                "description": "표지 포함",
+                "type": "boolean"
+              },
+              "template": {
+                "description": "양식 — org 기관 양식 · basic 기본 양식(@neodb/domain EXPORT_TEMPLATE_NAME)",
+                "enum": [
+                  "org",
+                  "basic"
+                ],
+                "type": "string"
+              }
+            },
             "type": "object"
           },
           "piiCols": {
@@ -11141,6 +11307,11 @@
             ],
             "type": "string"
           },
+          "cover": {
+            "default": true,
+            "description": "표지에 버전 · 확정일 · 승인자 넣기(목업 73줄 o-cover — 기본 켬, @neodb/domain EXPORT_COVER_DEFAULT). 만든 행의 options.cover에 남는다. 표지가 없는 형식(png · svg)은 값을 남기되 그리지 않는다",
+            "type": "boolean"
+          },
           "entityIds": {
             "description": "선택한 테이블의 엔터티 id(model-doc 안정 id — model-doc은 id 길이를 묶지 않으므로 여기서도 길이 상한 없음, 빈 문자열만 거절. 요청 크기는 API 본문 상한이 묶는다) — scope = pick일 때만, 1 ~ 2,000개(@neodb/domain EXPORT_PICK_MAX). 빠지면 400 VALIDATION_REQUIRED_SELECT(field entityIds) · 상한 넘음 · 중복 · 빈 문자열 id는 400 VALIDATION_FORMAT(detail.reason tooMany · duplicate · blank) · 고른 사본에 없거나 참조(ref) 엔터티면 400 VALIDATION_FORMAT detail { field: 'entityIds', reason: 'unknownEntities', ids: [없는 id] }",
             "items": {
@@ -11193,6 +11364,15 @@
           },
           "snap": {
             "maxLength": 64,
+            "type": "string"
+          },
+          "template": {
+            "default": "org",
+            "description": "양식(T-P4-001 · F-1266, BH-outputs-019 — 목업 outputs.html 72줄 o-tpl) — org = 기관 양식(설정의 기관 산출물 양식) · basic = 기본 양식. 없으면 org(@neodb/domain EXPORT_TEMPLATE_DEFAULT). 만든 행의 options.template에 남는다",
+            "enum": [
+              "org",
+              "basic"
+            ],
             "type": "string"
           },
           "ver": {
@@ -16947,6 +17127,21 @@
         "required": [
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      },
+      "ScopeDeniedDetail": {
+        "additionalProperties": false,
+        "description": "범위 거부(403 FORBIDDEN_SCOPE)의 detail(F-1260 · D-123 ⑤ · @neodb/domain scopeDeniedDetail) — 요청 경로 · 질의에 사용자가 넣은 시스템 코드를 그대로 되돌릴 때만 싣는다(꼴이 SYSTEM_CODE_RE에 맞을 때). 입력 하나로만 정해지므로 조회 범위 밖 시스템과 없는 시스템에 존재 여부와 상관없이 같은 모양이다 — 이름 · 존재 여부 · 담당자 같은 새 정보는 싣지 않는다. 업무 영역(areaId)으로 거부할 때는 시스템 코드를 싣지 않는다(영역 → 시스템 연결이 새 정보). 화면(403 · 조회 범위 밖)은 이 값으로 범위 문구 · [담당 시스템 추가 요청](mypage.html?req=sys&sys=)을 채운다(BH-error-021 · 022). 되돌리기: 이 칸을 빼면 이전 응답(코드 없음).",
+        "properties": {
+          "systemCode": {
+            "description": "요청에 넣은 시스템 코드 그대로",
+            "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemCode"
         ],
         "type": "object"
       },
@@ -23156,7 +23351,7 @@
     },
     "/api/v1/approvals/{id}": {
       "get": {
-        "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정). 모델 문서 칸(T-P2-602a2 · F-455 — 603 포트 ModelDocExtra 이름 그대로 평평한 선택 칸, 사전 문서에는 없음): ver · snapshotId · snapshotHash(sha256: 꼴) · snapshotLegacy는 appr.documents에서, 신청 시점 기록 check · rate · bad · exList · linkedReqs · diffCount는 appr.documents.submit_meta(0012 — 602가 신청 때 한 번 씀, 트리거로 불변)에서 @neodb/domain approvalModelFields로 펼친다. 신청 시점 기록은 **표시용**이다 — 승인 판정(§13.3)은 이 기록이 아니라 제출 사본을 원본(사전 · 검수 기준)으로 다시 계산한 재검사. 0012 이전 모델 문서는 기록 칸이 null(화면 ‘신청 시점 기록 없음’ — 086). linkedReqs의 docId · step은 연결 사전 신청 문서마다 이 열람자의 열람 판정(@neodb/rules canUserSeeDoc — 설계 §13.2)을 통과할 때만 싣는다: 볼 수 있으면 docId + 읽을 때 지금 단계, 볼 수 없거나 문서가 없으면 docId · step 둘 다 null(item · entityId · attrId는 이 모델 문서의 내용이라 그대로) — 숨겨진 사전 결재의 존재 · 진행 상태를 모델 문서 열람자(참조자 등)에게 드러내지 않는다(TP2602a2-01). BE는 approvalModelFields(row, visibleSteps)의 visibleSteps에 통과한 문서만 넣는다. 그 문서의 제목 · 내용은 어느 경우에도 싣지 않는다. 해시 · 사본 id는 이 문서를 볼 수 있는 사람(위 열람 규칙 — 결재 중은 신청자 · 결재선, 끝나면 + 참조자 · 조회 범위)에게 모두 싣는다: 사본 내용 열람(modelVersionsGetSnapshot · approvalsListSnapshotItems)이 같은 canUserSeeDoc 판정이라 따로 가리지 않는다(601b F-449). stepApprovers = 지금 단계를 처리할 수 있는 사람 수(승인 뒤 토스트 ‘업무 담당자 N명에게 알렸습니다’ — 605). 구현: 605 · 602(BE). T-P2-G6F15 선택 칸(문서를 볼 수 있는 사람에게만 — 위 404 규칙 그대로, 권한 id를 더 보지 않는다): n = 건수(사전 = 항목 수 · 모델 = 제출 모델의 엔터티 수), approveBlock = 자기 승인 조건 때문에 승인이 막힌 이유(self · no_final — 진행 중 · DA 단계 · 그 단계 승인 권한이 있는 내 신청일 때만. no_final은 @neodb/rules selfApprovalHasFinal이 false일 때), impact = 사전 문서 영향(use는 호출자가 볼 수 있는 영역의 모델 컬럼만), warnAtSubmit = 사전 문서 신청 시점 경고(doc_items.after의 서버 칸에서 — after 응답에는 싣지 않는다), recheck = 오늘 검수 기준 판으로 돌린 조회 재검사(진행 중 문서만 · 제출 사본 없는 옛 모델 문서 제외 — 모델 문서의 승인은 제출 사본의 판으로 다시 검사한다), rulesVerAtSubmit = 신청 시점 검수 기준 판(모델 문서만). 결재 참여 판정(T-P2-G6F15 수정 1 · TPG6F15-01): act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외(신청자 · 참조자 · APPR_PART_ACTS 행이 있는 사람은 그대로 본다).",
+        "description": "볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. actions는 apprTransition을 미리 돌린 결과(화면 버튼 — 서버는 실행 때 다시 판정). 모델 문서 칸(T-P2-602a2 · F-455 — 603 포트 ModelDocExtra 이름 그대로 평평한 선택 칸, 사전 문서에는 없음): ver · snapshotId · snapshotHash(sha256: 꼴) · snapshotLegacy는 appr.documents에서, 신청 시점 기록 check · rate · bad · exList · linkedReqs · diffCount는 appr.documents.submit_meta(0012 — 602가 신청 때 한 번 씀, 트리거로 불변)에서 @neodb/domain approvalModelFields로 펼친다. 신청 시점 기록은 **표시용**이다 — 승인 판정(§13.3)은 이 기록이 아니라 제출 사본을 원본(사전 · 검수 기준)으로 다시 계산한 재검사. 0012 이전 모델 문서는 기록 칸이 null(화면 ‘신청 시점 기록 없음’ — 086). linkedReqs의 docId · step은 연결 사전 신청 문서마다 이 열람자의 열람 판정(@neodb/rules canUserSeeDoc — 설계 §13.2)을 통과할 때만 싣는다: 볼 수 있으면 docId + 읽을 때 지금 단계, 볼 수 없거나 문서가 없으면 docId · step 둘 다 null(item · entityId · attrId는 이 모델 문서의 내용이라 그대로) — 숨겨진 사전 결재의 존재 · 진행 상태를 모델 문서 열람자(참조자 등)에게 드러내지 않는다(TP2602a2-01). BE는 approvalModelFields(row, visibleSteps)의 visibleSteps에 통과한 문서만 넣는다. 그 문서의 제목 · 내용은 어느 경우에도 싣지 않는다. 해시 · 사본 id는 이 문서를 볼 수 있는 사람(위 열람 규칙 — 결재 중은 신청자 · 결재선, 끝나면 + 참조자 · 조회 범위)에게 모두 싣는다: 사본 내용 열람(modelVersionsGetSnapshot · approvalsListSnapshotItems)이 같은 canUserSeeDoc 판정이라 따로 가리지 않는다(601b F-449). stepApprovers = 지금 단계를 처리할 수 있는 사람 수(승인 뒤 토스트 ‘업무 담당자 N명에게 알렸습니다’ — 605). 구현: 605 · 602(BE). T-P2-G6F15 선택 칸(문서를 볼 수 있는 사람에게만 — 위 404 규칙 그대로, 권한 id를 더 보지 않는다): n = 건수(사전 = 항목 수 · 모델 = 제출 모델의 엔터티 수), approveBlock = 자기 승인 조건 때문에 승인이 막힌 이유(self · no_final — 진행 중 · DA 단계 · 그 단계 승인 권한이 있는 내 신청일 때만. no_final은 @neodb/rules selfApprovalHasFinal이 false일 때), impact = 사전 문서 영향(use는 호출자가 볼 수 있는 영역의 모델 컬럼만), warnAtSubmit = 사전 문서 신청 시점 경고(doc_items.after의 서버 칸에서 — after 응답에는 싣지 않는다), recheck = 오늘 검수 기준 판으로 돌린 조회 재검사(진행 중 문서만 · 제출 사본 없는 옛 모델 문서 제외 — 모델 문서의 승인은 제출 사본의 판으로 다시 검사한다), rulesVerAtSubmit = 신청 시점 검수 기준 판(모델 문서 = 제출 사본 · 사전 문서 = appr.documents.check_ver, 기록 없으면 null — T-P4-001). 결재 참여 판정(T-P2-G6F15 수정 1 · TPG6F15-01): act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). 그래서 의견을 남긴 뒤 결재선 권한이 회수된 계정은 상세 404 NOT_FOUND · 목록 제외(신청자 · 참조자 · APPR_PART_ACTS 행이 있는 사람은 그대로 본다).",
         "operationId": "approvalsGet",
         "parameters": [
           {
@@ -37788,6 +37983,152 @@
         "x-perm": "dict.view"
       }
     },
+    "/api/v1/dict-baselines/latest": {
+      "get": {
+        "description": "권한: dict.view. 엑셀 가져오기 1 ~ 2단계(묶음을 만들기 전)의 기준본 배너. intake.dict_baselines에서 내가 내려받은 기록(by = 호출자 — 다른 사람의 기준본은 보지 않는다) 중 kind가 같은 가장 최근(at 내림차순 · id 내림차순) 하나. 기록이 없으면 204(본문 없음 — 화면은 ‘편집용 파일을 먼저 내려받으세요’ 안내). 묶음을 만든 뒤에는 DictBatch.baseline(이 묶음이 고정한 기준본)을 본다. 빈 양식(scope blank)은 기록이 없어 여기 나오지 않는다. 읽기만 — 감사 기록 없음.",
+        "operationId": "dictBaselinesGetLatest",
+        "parameters": [
+          {
+            "description": "가져올 종류(1단계 종류 카드) — 없거나 모르는 값은 400 VALIDATION_FORMAT field kind",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DictBatchKind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "at": "2026-11-16T00:05:00Z",
+                  "by": "kim",
+                  "byName": "김데이터",
+                  "id": "BL-20261116-0905",
+                  "itemsN": 13,
+                  "kind": "term",
+                  "narrowed": true,
+                  "scopeLabel": "용어 · 검색 결과(요구사항)"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictBaseline"
+                }
+              }
+            },
+            "description": "가장 최근 기준본"
+          },
+          "204": {
+            "description": "내가 내려받은 이 종류의 기준본이 없음"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "올리기 전 기준본 — 내가 내려받은 편집용 파일 기록 중 가장 최근 하나(T-P4-001 · F-1272, BH-excel-import-003)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "VALIDATION_FORMAT",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
     "/api/v1/dict-batches": {
       "get": {
         "description": "권한: dict.view. who = me(기본 — 자기가 올린 것) · all(excel.viewall 필요 — 없으면 403 FORBIDDEN). 행마다 화면 상태(state — 연결 문서에서 계산) · 집계 · 보류 남음 · 연결 신청번호(docs). 키셋 커서(created_at, id).",
@@ -40839,7 +41180,7 @@
     },
     "/api/v1/dict-batches/{id}/submit": {
       "post": {
-        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, file, 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
+        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, no(묶음 번호 — 파일 이름이 아님, F-1294), 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
         "operationId": "dictBatchesSubmit",
         "parameters": [
           {
@@ -42899,6 +43240,29 @@
             }
           },
           {
+            "description": "원문 칩(T-P4-001 · F-1262, BH-std-common-007 — 목업 f-part) — p = 원문이 코드값 일부만 싣는 코드(dict.codes.partial) · f = 전부 싣는 코드. 빈 값은 생략과 같다(전체). 그 밖의 값은 400 VALIDATION_FORMAT field part. kind=code · src=common 검색에만 — 다른 조합에 값을 주면 400 VALIDATION_FORMAT field part(@neodb/rules parseCommonCodeFilters)",
+            "in": "query",
+            "name": "part",
+            "required": false,
+            "schema": {
+              "enum": [
+                "p",
+                "f"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "소관기관(T-P4-001 · F-1262, BH-std-common-006 — 목업 std-common.html f-org) — 그 기관 코드만(dict.codes.org_name과 같음, 앞뒤 공백을 지우고 NFC). ‘-’ = 소관기관 표기 없는 코드만(목업 ‘(소관기관 표기 없음)’). 빈 값은 생략과 같다(전체). 100자를 넘으면 400 VALIDATION_FORMAT field org. kind=code · src=common 검색에만 — 다른 조합에 값을 주면 400 VALIDATION_FORMAT field org(@neodb/rules parseCommonCodeFilters)",
+            "in": "query",
+            "name": "org",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
             "description": "정렬 — rank(기본) = 검색 순위(검색어가 없으면 이름 · 종류 · id 순) · recent = 최근 변경 순(updatedAt 내림차순 · id — 목업 빈 검색 ‘최근 변경’ 8건, BH-dictionary-031 · 032: 화면은 sort=recent&src=org&limit=8). recent는 cursor를 쓰지 않는다(page로 — cursor와 함께면 VALIDATION_FORMAT field cursor). 모르는 값 = VALIDATION_FORMAT field sort",
             "in": "query",
             "name": "sort",
@@ -43010,7 +43374,7 @@
             }
           },
           {
-            "description": "일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters)",
+            "description": "일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters) list(T-P4-001 · F-1262 — 공통 행정표준코드 목록 std-common.html) = 목록 표준 L-2 ‘name’ 갈래(목업 app.js listMatch · @neodb/rules listMatchName) — 칸 = 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어, 단어마다 한 칸 안에서(초성만이면 칸의 초성 · 한 단어 2글자 이하면 코드명 · 영문 앞부분 · 그 밖은 포함 — 칸의 띄어쓰기 무시), 여러 단어 AND(붙여 쓴 검색어로도 맞음), 금칙어 순위 없음. 서버 계획은 목록 전체(planSearch mode all · 검색어는 계획의 list.q에 남음)를 읽고, **칸별 일치를 총건수 계산 · 쪽 나누기 전에** 건다(TP4001-01 — 거르지 않은 전체 목록 · 건수를 돌려주면 안 된다. BE T-P4-002의 구현 조건: total · items · page는 모두 거른 뒤의 값) — 총건수 상한 없음(total 정확 · totalCapped false · mode all · nextCursor null, 쪽은 page). 서버가 이 거르기를 구현하기 전에는 받지 않는다 — @neodb/rules parseSearchFilters는 두 번째 인자 { list: true }로 켜야 list를 통과시키고, 켜지 않으면 400 VALIDATION_FORMAT field match. kind=code · src=common이 아니면 400 VALIDATION_FORMAT field match(@neodb/rules parseSearchFilters).",
             "in": "query",
             "name": "match",
             "required": false,
@@ -43019,7 +43383,8 @@
               "enum": [
                 "auto",
                 "contains",
-                "name"
+                "name",
+                "list"
               ],
               "type": "string"
             }

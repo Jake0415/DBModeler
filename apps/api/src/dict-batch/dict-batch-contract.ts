@@ -2560,5 +2560,45 @@ export const DICT_BATCH_OPS = {
         }
       }
     }
+  },
+  "dictBaselinesGetLatest": {
+    "summary": "올리기 전 기준본 — 내가 내려받은 편집용 파일 기록 중 가장 최근 하나(T-P4-001 · F-1272, BH-excel-import-003)",
+    "description": "권한: dict.view. 엑셀 가져오기 1 ~ 2단계(묶음을 만들기 전)의 기준본 배너. intake.dict_baselines에서 내가 내려받은 기록(by = 호출자 — 다른 사람의 기준본은 보지 않는다) 중 kind가 같은 가장 최근(at 내림차순 · id 내림차순) 하나. 기록이 없으면 204(본문 없음 — 화면은 ‘편집용 파일을 먼저 내려받으세요’ 안내). 묶음을 만든 뒤에는 DictBatch.baseline(이 묶음이 고정한 기준본)을 본다. 빈 양식(scope blank)은 기록이 없어 여기 나오지 않는다. 읽기만 — 감사 기록 없음.",
+    "params": {
+      "kind": {
+        "name": "kind",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/DictBatchKind"
+        },
+        "description": "가져올 종류(1단계 종류 카드) — 없거나 모르는 값은 400 VALIDATION_FORMAT field kind"
+      }
+    },
+    "ok": {
+      "status": 200,
+      "description": "가장 최근 기준본",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/DictBaseline"
+          },
+          "example": {
+            "id": "BL-20261116-0905",
+            "kind": "term",
+            "at": "2026-11-16T00:05:00Z",
+            "by": "kim",
+            "byName": "김데이터",
+            "itemsN": 13,
+            "scopeLabel": "용어 · 검색 결과(요구사항)",
+            "narrowed": true
+          }
+        }
+      }
+    },
+    "noContent": {
+      "status": 204,
+      "description": "내가 내려받은 이 종류의 기준본이 없음"
+    }
   }
 } as const;

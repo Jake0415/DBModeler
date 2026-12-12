@@ -32,7 +32,7 @@ import {
 import { verifyBatch } from './dict-batch-verify.js';
 import { hiddenRows, isHiddenRow, isIdHidden, shownOnly, shownRows, shownSt, visibleCodeIdsByName, type HiddenRows } from './dict-batch-visible.js';
 import {
-  BT, HD, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowValues, rowsByN, toBatchDto, toRowDto,
+  BT, HD, IN_SCOPE, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowValues, rowsByN, toBatchDto, toRowDto,
   valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
 } from './dict-batch.sql.js';
 
@@ -162,6 +162,7 @@ export class DictBatchService {
       const like = `%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       where.push(or(sql`${RW.name} ilike ${like}`, sql`${RW.abbr} ilike ${like}`, sql`${RW.v} ilike ${like}`, sql`${RW.nm} ilike ${like}`, sql`${RW.grp} ilike ${like}`)!);
     }
+    where.push(IN_SCOPE); // 기준본 범위 밖 행(applyScope)은 목록에 없다
     const [{ total }] = (await this.db.select({ total: sql<number>`count(*)::int` }).from(RW).where(and(...where))) as [{ total: number }];
     const rows = await this.db.select().from(RW).where(and(...where, gt(RW.n, q.after))).orderBy(RW.n).limit(q.limit + 1);
     const page = rows.slice(0, q.limit);
@@ -683,7 +684,7 @@ function assertSameCheck(b: BatchRow, ctx: DictBatchCtx): void {
 async function judgeCodeGroups(tx: DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, live: readonly FixWork[], skipOff: boolean) {
   const gs = new Set(live.flatMap((w) => [grpKey(w.values.grp), grpKey(w.row.grp)]));
   // SQL btrim은 JS trim과 같은 문자 집합(JS_TRIM_CHARS)으로 거르고, 남은 행도 같은 grpKey로 한 번 더 묶는다(T-P3-G6F1 수정 4 · 08)
-  const rest = (await tx.select().from(RW).where(and(eq(RW.batchId, b.id), sql`${RW.st} <> 'missing'`,
+  const rest = (await tx.select().from(RW).where(and(eq(RW.batchId, b.id), sql`${RW.st} not in ('missing', 'out')`,
     sql`coalesce(btrim(${RW.grp}, ${JS_TRIM_CHARS}::text), '') = any(${sql.param([...gs])}::text[])`, sql`${RW.n} <> all(${sql.param(live.map((w) => w.row.n))}::int[])`)).orderBy(RW.n))
     .filter((r) => gs.has(grpKey(r.grp)));
   const skipped = new Map<number, string>();
@@ -713,7 +714,7 @@ const sameJudge = (row: RowRow, j: DictRowJudgement) =>
 /** 고치지 않은 다른 행의 이름(파일 안 겹침 판정 — 코드값 아닌 종류) — h로 가려지는 행은 보이는 분류가 err라 상대가 아니다 */
 async function otherNames(tx: DbTx, batchId: string, kind: DictBatchKind, except: readonly number[], h: HiddenRows | null): Promise<Set<string>> {
   const rows = await tx.select({ name: RW.name, dg: RW.dg, type: RW.type, len: RW.len, scale: RW.scale })
-    .from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} <> all(${sql.param([...except])}::int[])`, sql`${shownSt(h)} not in ('err', 'missing')`));
+    .from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} <> all(${sql.param([...except])}::int[])`, sql`${shownSt(h)} not in ('err', 'missing', 'out')`));
   return new Set(rows.map((r) => rowName(kind, { name: r.name ?? undefined, dg: r.dg ?? undefined, type: r.type ?? undefined, len: r.len ?? undefined, scale: r.scale ?? undefined })));
 }
 

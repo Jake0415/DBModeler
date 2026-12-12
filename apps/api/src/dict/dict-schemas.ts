@@ -185,6 +185,10 @@ export const DICT_SCHEMAS = {
       "supplemented": {
         "type": "boolean",
         "description": "보완 담음 — 호출자가 고르는 중인(제출 · 버림 전) 공통표준 묶음에 이 코드의 코드값 보완(commonBatchesSetSupplement)이 있음(목업 supp[c.id] ‘보완 담음’ 배지). 다른 사람의 묶음은 보지 않는다 · 공통 행정표준코드 행에만. ‘신청 중’ 표시는 기존 pending 칸. 선택 칸(T-P4-001)"
+      },
+      "life": {
+        "$ref": "#/components/schemas/DictLife",
+        "description": "생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)"
       }
     }
   },

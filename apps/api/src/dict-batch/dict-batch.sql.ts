@@ -3,10 +3,10 @@
  * 볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404(있는지 알리지 않음). 고치기 · 신청 · 버리기는 올린 사람만.
  * 서비스 재검사: 지금 DB의 계정으로 권한(PERMS canUser — 기관 범위) · 쓰기는 세션 rev까지(approvals freshActor와 같은 판정).
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
 import {
-  dictBatchHoldLeft, dictBatchProgress, dictBatchState, type Actor, type AuditValues, type DictBatchCounts, type DictBatchDocSub, type DictBatchKind,
+  dictBaselineNarrowed, dictBaselineScopeLabel, dictBatchHoldLeft, dictBatchProgress, dictBatchState, type Actor, type DictBaseline, type DictBaselineScopeRaw, type AuditValues, type DictBatchCounts, type DictBatchDocSub, type DictBatchKind,
   type DictBatchMode, type DictBatchStatus, type DictRowValues,
 } from '@neodb/domain';
 import { canUser, unpackThree, type PermId } from '@neodb/rules';
@@ -17,6 +17,8 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docSubs, EMPTY_SUB } from './dict-batch.refs.js';
 import { shownOnly, shownSt, type HiddenRows } from './dict-batch-visible.js';
 
+/** 기준본 범위 안 행(T-P4-002 · applyScope — st 'out'은 목록 · 집계 · 판정 · 신청에서 뺀다, BH-excel-import-052) */
+export const IN_SCOPE = sql`${schema.dictBatchRows.st} <> 'out'`;
 export const BT = schema.dictBatches, RW = schema.dictBatchRows, HD = schema.dictBatchHolds, BL = schema.dictBaselines, BLI = schema.dictBaselineItems;
 const D = schema.documents, U = schema.users;
 type Q = Db | DbTx;
@@ -86,6 +88,8 @@ export interface DictBatchDto {
   counts: DictBatchCounts | null; holdLeft: number; errorCode: string | null; errorMsg: string | null; rev: number; fixRev: number; lastStep: number;
   fileName: string; fileSha256: string; fileBytes: number; fileType: string; encoding: string | null; baselineId: string | null; checkVer: number; dictRev: number;
   parentId: string | null; holdNext: string | null; basketN: number | null; roundTripAt: string | null; docs: DictBatchDocDto[];
+  /** 이 묶음이 고정한 기준본 · 범위 밖 행 수(T-P4-002 · F-1271 — 묶음 하나 응답에만) */
+  baseline?: DictBaseline | null; outOfScope?: number;
 }
 export interface DictBatchRowDto {
   n: number; r: number | null; itemId: string | null; itemVer: number | null; values: DictRowValues; st: string; rule: string | null; bad: string | null; why: string;
@@ -133,7 +137,30 @@ export function toBatchDto(b: BatchRow, byName: string, docs: readonly DictBatch
 export async function batchDto(q: Q, b: BatchRow): Promise<DictBatchDto> {
   const docs = await loadDocs(q, [b.id]);
   const [u] = await q.select({ name: U.name }).from(U).where(eq(U.id, b.by));
-  return toBatchDto(b, u?.name ?? b.by, docs.get(b.id) ?? []);
+  return { ...toBatchDto(b, u?.name ?? b.by, docs.get(b.id) ?? []), baseline: await baselineDto(q, b.baselineId), outOfScope: await outCount(q, b.id) };
+}
+
+/* ---------- 기준본(T-P4-002 · F-1271 · F-1272 — 조각 DictBaseline) ---------- */
+
+type BaselineRow = typeof BL.$inferSelect;
+/** 기준본 행 → 응답(범위 이름 · 좁힘은 @neodb/domain — 예전 기록은 저장된 파일 이름으로 반영본인지 확인한다, TP4001-R1) */
+export function toBaselineDto(r: BaselineRow, byName: string): DictBaseline {
+  const scope = r.scope as DictBaselineScopeRaw, meta = { fileName: r.fileName };
+  return {
+    id: r.id, kind: r.kind as DictBatchKind, at: iso(r.at)!, by: r.by, byName, itemsN: r.itemsN,
+    scopeLabel: dictBaselineScopeLabel(r.kind as DictBatchKind, scope, meta), narrowed: dictBaselineNarrowed(scope, meta),
+  };
+}
+/** 기준본 한 건(이름까지) — 없으면 null */
+export async function baselineDto(q: Q, id: string | null): Promise<DictBaseline | null> {
+  if (!id) return null;
+  const [r] = await q.select({ bl: BL, name: U.name }).from(BL).leftJoin(U, eq(U.id, BL.by)).where(eq(BL.id, id));
+  return r ? toBaselineDto(r.bl, r.name ?? r.bl.by) : null;
+}
+/** 내가 내려받은 이 종류의 가장 최근 기준본(at · id 내림차순) — 없으면 null */
+export async function latestBaselineDto(q: Q, by: string, kind: DictBatchKind): Promise<DictBaseline | null> {
+  const [r] = await q.select({ bl: BL, name: U.name }).from(BL).leftJoin(U, eq(U.id, BL.by)).where(and(eq(BL.by, by), eq(BL.kind, kind))).orderBy(desc(BL.at), desc(BL.id)).limit(1);
+  return r ? toBaselineDto(r.bl, r.name ?? r.bl.by) : null;
 }
 
 /** 행 값 칸(desc는 DB 칸 descr) */
@@ -161,12 +188,19 @@ export function toRowDto(r: RowRow): DictBatchRowDto {
 /** 분류별 행 수(묶음 counts — 결과 화면 · 이력 · 문서가 같은 값) */
 export async function countRows(q: Q, batchId: string, h: HiddenRows | null = null): Promise<DictBatchCounts> {
   // h = 보는 사람에게 가릴 행(dict-batch-visible) — 주면 보이는 분류로 센다. 저장하는 집계는 주지 않는다. 1 = 첫 열(보이는 분류)로 묶는다
-  const rs = await q.select({ st: shownSt(h), n: sql<number>`count(*)::int` }).from(RW).where(and(eq(RW.batchId, batchId), shownOnly(h))).groupBy(sql`1`);
+  const rs = await q.select({ st: shownSt(h), n: sql<number>`count(*)::int` }).from(RW).where(and(eq(RW.batchId, batchId), IN_SCOPE, shownOnly(h))).groupBy(sql`1`);
   const c = { new: 0, chg: 0, same: 0, waitSame: 0, waitDiff: 0, conflict: 0, pick: 0, pre: 0, err: 0, missing: 0 } as DictBatchCounts;
   for (const x of rs) c[x.st] = Number(x.n);
   return c;
 }
 
 /** 행 몇 개(순번) */
-export const rowsByN = (q: Q, batchId: string, ns: readonly number[]) => q.select().from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.n} = any(${sql.param([...ns])}::int[])`)).orderBy(RW.n);
-export const allRows = (q: Q, batchId: string) => q.select().from(RW).where(eq(RW.batchId, batchId)).orderBy(RW.n);
+export const rowsByN = (q: Q, batchId: string, ns: readonly number[]) => q.select().from(RW).where(and(eq(RW.batchId, batchId), IN_SCOPE, sql`${RW.n} = any(${sql.param([...ns])}::int[])`)).orderBy(RW.n);
+export const allRows = (q: Q, batchId: string) => q.select().from(RW).where(and(eq(RW.batchId, batchId), IN_SCOPE)).orderBy(RW.n);
+/** 기준본 범위 밖 행(st 'out' — 0035 · applyScope) — 보정본 파일에만 쓴다 */
+export const outRows = (q: Q, batchId: string) => q.select().from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.st} = 'out'`)).orderBy(RW.n);
+/** 기준본 범위 밖 행 수(DictBatch.outOfScope) */
+export async function outCount(q: Q, batchId: string): Promise<number> {
+  const [r] = await q.select({ n: sql<number>`count(*)::int` }).from(RW).where(and(eq(RW.batchId, batchId), sql`${RW.st} = 'out'`));
+  return Number(r?.n ?? 0);
+}

@@ -42,8 +42,8 @@ const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.ent
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
 describe('[RV-R02] dict-batch 계약 조각 ↔ 앱 OpenAPI 문서', () => {
-  it('[RV-R02] 조각의 operation 13개가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
-    expect(OPS).toHaveLength(13);
+  it('[RV-R02] 조각의 operation 14개가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+    expect(OPS).toHaveLength(14); // T-P4-001 dictBaselinesGetLatest
     for (const o of OPS) {
       const g = got(o);
       expect(g, `${o.method} ${o.path}`).toBeDefined();

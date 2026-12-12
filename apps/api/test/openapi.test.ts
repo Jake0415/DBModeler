@@ -89,6 +89,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/common-batches/{id}/rows commonBatchesListRows',
       'GET /api/v1/common-editions/compare commonEditionsCompare',
       'GET /api/v1/common-editions/{ver}/items commonEditionsListItems',
+      'GET /api/v1/dict-baselines/latest dictBaselinesGetLatest',
       'GET /api/v1/dict-batches dictBatchesList',
       'GET /api/v1/dict-batches/{id} dictBatchesGet',
       'GET /api/v1/dict-batches/{id}/files/{variant} dictBatchesDownload',
@@ -311,7 +312,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(166);
+    expect(routes.filter((r) => !r.excluded).length).toBe(167);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -425,6 +426,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/common-editions/compare': 'dict.view',
       'POST /api/v1/dict-batches': 'dict.view',
       'GET /api/v1/dict-batches': 'dict.view',
+      'GET /api/v1/dict-baselines/latest': 'dict.view',
       'GET /api/v1/dict-batches/{id}': 'dict.view',
       'GET /api/v1/dict-batches/{id}/rows': 'dict.view',
       'PUT /api/v1/dict-batches/{id}/mapping': 'dict.view',
@@ -580,7 +582,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(166);
+      expect(await writeOpenApiDocument(file)).toBe(167);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
