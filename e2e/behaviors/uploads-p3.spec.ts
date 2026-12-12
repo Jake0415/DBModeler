@@ -2,6 +2,7 @@
 // 기대 = 목업 docs/ux/mockups/uploads.html + docs/impl/trace/behaviors/uploads.json · approvals.json 문장.
 // 자료는 API · 화면으로만. 제품이 사양과 다르게 하는 행은 단언을 낮추지 않고 test.fixme(이유)로 둔다.
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
@@ -287,8 +288,15 @@ test('[BH-approvals-049][BH-approvals-100][BH-uploads-025] 반려된 엑셀 일�
   await expect(pn(page)).toContainText('반려·회수됐습니다. 이어서 보정한 뒤 다시 신청하면 새 신청번호가 만들어지고 이 묶음에 연결됩니다.');
   await page.goto(`/approvals?doc=${doc}`);
   await expect(page.locator('#batch-sum').getByRole('link', { name: b.no })).toHaveAttribute('href', `/uploads?sel=${b.id}`);
-  await page.getByRole('link', { name: '보완해서 다시 신청' }).or(page.getByRole('button', { name: '보완해서 다시 신청' })).click();
-  await expect(page).toHaveURL(new RegExp(`/excel-import\\?resume=${b.id}`));
+  // BH-approvals-100(TP4006-04): 누르기 전 결재 상세 바닥 — ‘신청자로서’ + [보완해서 다시 신청](excel-import?resume=) + ‘새 신청번호로 만들어집니다’
+  const zone = page.getByRole('complementary', { name: '결재 문서' }).locator('.rp-foot .foot-zone');
+  await expect(zone).toHaveCount(1);
+  await expect(zone.locator('.zl')).toHaveText('신청자로서');
+  const redo = zone.getByRole('link', { name: '보완해서 다시 신청', exact: true });
+  await expect(redo).toHaveAttribute('href', `/excel-import?resume=${b.id}`);
+  await expect(zone.locator('.caption')).toHaveText('새 신청번호로 만들어집니다');
+  await redo.click();
+  await expect(page).toHaveURL(new RegExp(`/excel-import\\?resume=${b.id}$`));
   await expect(page.locator('#resume-banner')).toContainText('보완해서 다시 신청하면 새 신청번호가 만들어집니다');
   // 다시 신청 — 새 신청번호
   const doc2 = await submitApi(a, b.id, '보완해 다시 신청');
@@ -322,7 +330,14 @@ test('[BH-approvals-122][BH-approvals-163][BH-uploads-036][BH-uploads-037][BH-ex
   // 신청자 — 완료 띠 · 업로드 이력 · 반영본
   await login(page, accountAuth, 'tmodin');
   await page.goto(`/approvals?doc=${doc}`);
-  await expect(page.locator('#batch-next')).toContainText('사전이 준비됐습니다 — 이제 모델을 가져오세요.');
+  // BH-approvals-163(TP4006-03): 초록 띠 문구 + 띠 안 [모델 엑셀 가져오기] → import-excel
+  const next = page.locator('#batch-next');
+  await expect(next).toHaveClass(/\bbanner\b.*\bsuccess\b/);
+  await expect(next.locator('.grow')).toHaveText('사전이 준비됐습니다 — 이제 모델을 가져오세요.');
+  const imp = next.getByRole('link', { name: '모델 엑셀 가져오기', exact: true });
+  await expect(imp).toHaveAttribute('href', '/import-excel');
+  await imp.click();
+  await expect(page).toHaveURL(/\/import-excel$/);
   await page.goto(`/uploads?sel=${b.id}`);
   await expect(tr(page, b)).toContainText('반영됨');
   const [d] = await Promise.all([page.waitForEvent('download'), pn(page).getByRole('button', { name: '반영본', exact: true }).click()]);
@@ -364,9 +379,55 @@ test('[BH-approvals-162] 신청 직후 결재함 — 다음 단계 ‘사전이 
   await a.dispose();
   await login(page, accountAuth, 'tmodin');
   await page.goto(`/approvals?new=1&doc=${doc}`);
-  await expect(page.locator('#new-banner').getByText('사전이 준비되면(승인 뒤) 모델을 가져오세요.')).toBeVisible();
-  await page.locator('#new-banner').getByRole('link', { name: '모델 엑셀 가져오기' }).click();
-  await expect(page).toHaveURL(/\/import-excel/);
+  const nb = page.locator('#new-banner');
+  await expect(nb.locator('.u-mt-8')).toHaveText('사전이 준비되면(승인 뒤) 모델을 가져오세요. 모델 엑셀 가져오기');
+  const imp = nb.getByRole('link', { name: '모델 엑셀 가져오기', exact: true });
+  await expect(imp).toHaveAttribute('href', '/import-excel');
+  await expect(nb.getByRole('link', { name: '표준 맞추기에서 반영' })).toHaveCount(0);
+  await imp.click();
+  await expect(page).toHaveURL(/\/import-excel$/);
+});
+
+/** 표준 맞추기에서 낸 용어 신청(계약 ApprovalCreate.area — F-729)과 같은 본문을 준비 단계 API로 — 문서 번호 */
+async function termReq(baseURL: string, who: string, area: string | null, name: string, abbr: string): Promise<string> {
+  const c = await apiLogin(baseURL, who);
+  try {
+    const data = { type: 'dict', basket: `std-${randomUUID()}`, title: `다음 단계 용어 ${name}`, why: `다음 단계 용어 ${name}`, ...(area ? { area } : {}), items: [{ key: 't1', kind: 'term', op: 'add', name, abbr, dom: '코드C2' }] };
+    return (await ok<{ id: string }>(await c.post('/api/v1/approvals', { headers: { 'idempotency-key': randomUUID() }, data }), `용어 신청 ${who}`)).id;
+  } finally {
+    await c.dispose();
+  }
+}
+
+test('[BH-approvals-162] 신청 직후 결재함 — 모델에서 온 용어 신청은 ‘승인되면 표준 맞추기에서 모델에 반영합니다.’ + [표준 맞추기에서 반영] · model.edit 없음 · 그 밖의 사전 신청은 숨김', async ({ page, accountAuth, baseURL }) => {
+  // TP4006-02: ?new=1&doc=ID 화면의 용어 신청 갈래. 영역은 신청자의 담당 시스템(ERP) 안에 만든다
+  const adm = await apiLogin(baseURL!, 'tadm');
+  const area = (await ok<{ id: string }>(await adm.post('/api/v1/systems/ERP/areas', { headers: { 'idempotency-key': randomUUID() }, data: { name: `다음단계영역-${Date.now() % 100000}` } }), '영역')).id;
+  await adm.dispose();
+  const nb = page.locator('#new-banner');
+  // 보임 — 모델러(model.edit) 본인이 업무 영역에서 낸 용어 신청
+  const std = await termReq(baseURL!, 'tmodin', area, '구분코드', 'SE_CD');
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/approvals?new=1&doc=${std}`);
+  await expect(nb.locator('.u-mt-8')).toHaveText('승인되면 표준 맞추기에서 모델에 반영합니다. 표준 맞추기에서 반영');
+  const go = nb.getByRole('link', { name: '표준 맞추기에서 반영', exact: true });
+  await expect(go).toHaveAttribute('href', `/standardize?area=${area}&f=todo`);
+  await expect(nb.getByRole('link', { name: '모델 엑셀 가져오기' })).toHaveCount(0);
+  await go.click();
+  await expect(page).toHaveURL(new RegExp(`/standardize\\?area=${area}&f=todo$`));
+  // 숨김 — 그 밖의 사전 신청(영역 없는 용어 신청). 띠(신청 완료)가 그려진 뒤에는 다음 단계가 이미 정해져 있다(같은 렌더)
+  const plain = await termReq(baseURL!, 'tmodin', null, '부서코드', 'DEPT_CD');
+  await page.goto(`/approvals?new=1&doc=${plain}`);
+  await expect(nb.locator('.banner')).toContainText(`${plain} 신청됨`);
+  await expect(nb.locator('.u-mt-8')).toHaveCount(0);
+  await expect(nb.getByRole('link')).toHaveCount(0);
+  // 숨김 — model.edit 없음(DA — dict.request는 있음)이 낸 같은 꼴의 용어 신청
+  const noEdit = await termReq(baseURL!, 'tda', area, '부서구분코드', 'DEPT_SE_CD');
+  await login(page, accountAuth, 'tda');
+  await page.goto(`/approvals?new=1&doc=${noEdit}`);
+  await expect(nb.locator('.banner')).toContainText(`${noEdit} 신청됨`);
+  await expect(nb.locator('.u-mt-8')).toHaveCount(0);
+  await expect(nb.getByRole('link', { name: '표준 맞추기에서 반영' })).toHaveCount(0);
 });
 
 test('검색창에 연달아 빠르게 쳐도 글자가 남는다(결함 재현 — 추적 태그 없음)', async ({ page, accountAuth }) => {

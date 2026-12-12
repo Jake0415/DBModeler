@@ -322,7 +322,7 @@ test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: 신청 시점 v
   const d = await request(P.tmod, [W('기준판')], '검수 기준 판');
   await openDoc(P.tda, d);
   const pane = await tab(P.tda, '검사 결과');
-  await expect(pane).toContainText(/검수 기준: 신청 시점 v(\d+) · 현재 v\1/);
+  await expect(pane.locator('.caption', { hasText: /^\s*검수 기준:/ })).toHaveText(/^검수 기준: 신청 시점 v(\d+) · 현재 v\1 · 기준 보기$/);
 });
 
 test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: … · 현재 vB’(같은 판이면 ‘바뀌어’ 안내 · 비교 링크 없음) · [기준 보기] 링크', async ({ browser, baseURL }) => {
@@ -331,7 +331,11 @@ test('[BH-approvals-081] 검사 결과 탭 — ‘검수 기준: … · 현재 v
   const d = await request(P.tmod, [W('기준')], '검수 기준');
   await openDoc(P.tda, d);
   const pane = await tab(P.tda, '검사 결과');
-  await expect(pane).toContainText(/검수 기준: 신청 시점 .+ · 현재 v\d+/);
+  // F-862 · TP4006-01: 기준 표시 줄 하나를 처음부터 끝까지 — 새 신청은 서버가 신청 시점 판을 저장하므로(‘기록 없음’ 아님) 현재 판과 같은 vN.
+  // 꼬리 문구(‘현재 v3오류’) · 다른 판 · 빠진 [기준 보기]를 모두 거부한다
+  const basis = pane.locator('.caption', { hasText: /^\s*검수 기준:/ });
+  await expect(basis).toHaveCount(1);
+  await expect(basis).toHaveText(/^검수 기준: 신청 시점 v(\d+) · 현재 v\1 · 기준 보기$/);
   await expect(pane).not.toContainText('신청 뒤 기준이 바뀌어');
   await expect(pane.getByRole('link', { name: '무엇이 바뀌었나' })).toHaveCount(0);
   await expect(pane.getByRole('link', { name: '기준 보기' })).toHaveAttribute('href', /\/rules(\?|$)/);
