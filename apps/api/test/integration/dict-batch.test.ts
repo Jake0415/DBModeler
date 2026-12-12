@@ -282,7 +282,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
     expect(sb.body).toMatchObject({ batch: { status: 'submitted', state: '신청됨', rev: rev2 + 1 } });
     const docs = sb.body.docs as Array<J & { id: string }>;
-    expect(docs).toEqual([{ id: docs[0]!.id, step: 'da', title: `엑셀 일괄 — 단어 2건 (word_일괄.xlsx)`, part: 0, n: 2, sub: { new: 2, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 1 } }]);
+    expect(docs).toEqual([{ id: docs[0]!.id, step: 'da', title: `엑셀 일괄 — 단어 2건 (${no})`, part: 0, n: 2, sub: { new: 2, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 1 } }]);
     const [doc] = await pg.db.select().from(D).where(eq(D.id, docs[0]!.id));
     expect(doc).toMatchObject({ type: 'dict', batchId: id, batchPart: 0, key: `dict:batch:${no}:0`, why: '단어 일괄 신청', req: 'tmod' });
     expect((await pg.db.select().from(schema.itemReservations).where(eq(schema.itemReservations.docId, doc!.id))).length).toBe(2);
@@ -841,7 +841,9 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     const sb = await submitNow(id, `s117-${id}`);
     expect(sb.status, JSON.stringify(sb.body)).toBe(201);
     // [T-P3-G6F1] 연결 문서의 n = 신청 행 수(제목의 n건 — 목업 excel-import createDoc n) · 결재 항목은 코드 그룹 2개
-    expect((sb.body.docs as Array<{ n: number; title: string }>).at(-1)).toMatchObject({ n: 9, title: '엑셀 일괄 — 코드값 9건(항목 2) (code117.csv)' });
+    const no117 = ((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch as { no: string }).no;
+    // F-1294 — 제목 괄호 안 = 묶음 번호(파일 이름 아님)
+    expect((sb.body.docs as Array<{ n: number; title: string }>).at(-1)).toMatchObject({ n: 9, title: `엑셀 일괄 — 코드값 9건(항목 2) (${no117})` });
     expect(((await req('GET', `/dict-batches/${id}`, { who: 'tmod' })).body.batch.docs as Array<{ n: number }>).at(-1)!.n).toBe(9);
     await finish(docIdOf(sb));
     const vs = await pg.db.select({ c: schema.codeValues.codeId, v: schema.codeValues.value, nm: schema.codeValues.meaning }).from(schema.codeValues)

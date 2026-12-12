@@ -340,7 +340,10 @@ export class DictBatchService {
       if (id) itemOf.set(r.n, id);
     });
     for (const r of missing) if (r.itemId) itemOf.set(r.n, r.itemId);
-    return { plan, js, codeIds, codeParents, codeKept, ctx, changedRows, itemOf, hid };
+    // 검증 때 저장한 항목 ID(F-1254) — 그 뒤 공개 코드가 개명되면 이름으로는 지금 코드를 못 찾는다(전후 err · 같은 값 행). 볼 수 있는 저장 ID의 변경 기록도 본다
+    const storedOf = new Map<number, string>();
+    for (const r of live) if (r.itemId && !hid.has(r.n)) storedOf.set(r.n, r.itemId);
+    return { plan, js, codeIds, codeParents, codeKept, ctx, changedRows, itemOf, storedOf, hid };
   }
 
   /**
@@ -351,18 +354,20 @@ export class DictBatchService {
    *  - 기록이 정리됐으면(changedSince null) 무엇이 바뀌었는지 모르므로 계획의 모든 행 — 가린 행도 담는다(모든 행이라 어떤 행이 가려졌는지 드러나지 않는다)
    *  - 코드값의 짝 없는 행(저장된 항목 없음 · 볼 수 있는 코드 없음)은 이름 기록 대신 그 이름의 볼 수 있는 코드 ID 기록으로 — 이름 기록은 못 보는 동명 코드의 변경도 담는다
    */
-  private async staleRows(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string>; hid: ReadonlySet<number> }): Promise<number[]> {
+  private async staleRows(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string>; storedOf?: ReadonlyMap<number, string>; hid: ReadonlySet<number> }): Promise<number[]> {
     const shown = judged.plan.filter((r) => !judged.hid.has(r.n));
     const names = [...new Set(shown.filter((r) => !judged.itemOf.has(r.n)).map((r) => rowName(b.kind, r.values)).filter(Boolean))];
     const byName = b.kind === 'code' ? await visibleCodeIdsByName(q, await hiddenCodeSystems(q, rctx, me), names) : null;
-    const ids = [...new Set([...shown.flatMap((r) => judged.itemOf.get(r.n) ?? []), ...[...(byName?.values() ?? [])].flat()])];
+    const ids = [...new Set([...shown.flatMap((r) => [judged.itemOf.get(r.n), judged.storedOf?.get(r.n)].filter((x): x is string => !!x)), ...[...(byName?.values() ?? [])].flat()])];
     const dirty = await changedSince(q, b.kind, Number(b.dictRev), ids, byName ? [] : names);
-    if (dirty === null) return judged.plan.map((r) => r.n).sort((a, c) => a - c);
+    // 기록이 정리됐으면 보이는 행 전부(F-1253 — 저장 ID로 가린 행은 신청하지 않는 행이라 번호를 싣지 않는다)
+    if (dirty === null) return shown.map((r) => r.n).sort((a, c) => a - c);
     const out = new Set(judged.changedRows);
     for (const r of shown) {
       const id = judged.itemOf.get(r.n);
       const name = rowName(b.kind, r.values);
-      if (id ? dirty.ids.has(id) : byName ? (byName.get(name) ?? []).some((x) => dirty.ids.has(x)) : dirty.names.has(name)) out.add(r.n);
+      const stored = judged.storedOf?.get(r.n);
+      if ((stored && dirty.ids.has(stored)) || (id ? dirty.ids.has(id) : byName ? (byName.get(name) ?? []).some((x) => dirty.ids.has(x)) : dirty.names.has(name))) out.add(r.n);
     }
     return [...out].sort((a, c) => a - c);
   }
@@ -438,7 +443,7 @@ export class DictBatchService {
         }
       };
       const detail = await this.approvals.createDict(actor, {
-        type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.fileName, items.length), why: input.why, cc: input.cc, area: null,
+        type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.no, items.length) /* 괄호 안 = 묶음 번호(F-1294) */, why: input.why, cc: input.cc, area: null,
         items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept),
       }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx, afterRowLock });
       // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
