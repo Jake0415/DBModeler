@@ -3,7 +3,7 @@ import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
   APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
-  type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type ErrorCode, type ModelCheckGroup, type ReservationKey, type Step,
+  type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type DictKind, type ErrorCode, type ModelCheckGroup, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
   apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeyText,
@@ -90,6 +90,16 @@ const ACT_PERMS: Record<ActKind, PermId[]> = {
   approve: ['appr.da', 'appr.biz', 'appr.final'], reject: ['appr.da', 'appr.biz', 'appr.final'], reject_items: ['appr.da', 'appr.final'], withdraw: ['dict.request', 'model.submit', 'dict.common'],
 };
 const DONE = new Set<Step>(APPR_DONE_STEPS);
+/** 신청 항목이 ID로 가리키는 원본(단어 · 도메인 · 용어 · 엔터티 용어 · 코드)이 사전 표에 모두 있나 — 없으면 숨긴 코드와 같은 404(TP3055-01). 분류(class)는 도메인 그룹 쪽이 따로 본다 */
+async function sourcesExist(q: DbTx, items: ReadonlyArray<{ kind: string; op: string; itemId?: string }>): Promise<boolean> {
+  const byKind = new Map<DictKind, Set<string>>();
+  for (const x of items) if (x.op !== 'add' && x.itemId && Object.hasOwn(KIND_TABLE, x.kind)) byKind.set(x.kind as DictKind, (byKind.get(x.kind as DictKind) ?? new Set()).add(x.itemId));
+  for (const [kind, ids] of byKind) {
+    const { rows } = await q.execute<{ n: number }>(sql`select count(*)::int as n from ${sql.raw(`dict.${KIND_TABLE[kind].table}`)} where id = any(${sql.param([...ids])}::text[])`);
+    if (Number(rows[0]?.n ?? 0) !== ids.size) return false;
+  }
+  return true;
+}
 /** 신청 항목이 ID로 가리키는 코드 — 원본 열람 판정(A-1)에 */
 const codeIdsOf = (items: ReadonlyArray<{ kind: string; op: string; itemId?: string }>): string[] =>
   [...new Set(items.flatMap((x) => (x.kind === 'code' && x.op !== 'add' && x.itemId ? [x.itemId] : [])))];
@@ -508,8 +518,9 @@ export class ApprovalsService {
         await lockLinkedCands(tx, links);
         // ② 실행자 재검사 — 후보 전환(candLinks)이면 cand.decide도(D-109 1 — 아니면 403이고 신청도 만들지 않는다)
         const { ctx, me, policy, names } = await this.recheckActor(tx, actor, origin, [o.common ? 'dict.common' : 'dict.request']);
-        // ②-0 원본 열람(A-1 · R-28) — 볼 수 없는 시스템 전용 코드를 ID로 고르면 사전 상세와 같은 404(이름 · 존재 · 예약 겹침을 드러내기 전에)
-        if (await hidesCode(tx, ctx, me, codeIdsOf(input.items))) throw fail('NOT_FOUND');
+        // ②-0 원본 열람(A-1 · R-28) — ID로 고른 원본이 없거나(TP3055-01) 볼 수 없는 시스템 전용 코드면 사전 상세와 같은 404.
+        //      예약 겹침 · 버전 검사보다 먼저 — 없는 ID가 409가 되면 응답 코드로 숨긴 코드의 존재가 드러난다
+        if (!(await sourcesExist(tx, input.items)) || (await hidesCode(tx, ctx, me, codeIdsOf(input.items)))) throw fail('NOT_FOUND');
         assertCandLinksAllowed(ctx, me, links);
         const linked = await checkCandLinks(tx, links, input.items.filter(isDictItem));
         // ②-1 업무 영역(F-729 · D-082) — 신청자가 그 영역을 볼 수 있어야 한다(model.view + 열람 범위). 없음 · 지움 · 사용 중지 · 범위 밖은 같은 400(존재를 드러내지 않음)

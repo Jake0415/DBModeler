@@ -23,7 +23,8 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
-import { hiddenCodeSystems } from '../dict/code-groups.js';
+import { hiddenCodeSystems, hidesCode } from '../dict/code-groups.js';
+import { docsVisibleTo } from '../approvals/approvals.sql.js';
 import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
 import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
@@ -355,6 +356,8 @@ export class DictBatchService {
     return this.db.transaction(async (tx) => {
       const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
+      // 대상 코드를 지금 볼 수 있나(TP3055-02) — 재판정(바뀐 행 번호를 주는 409)보다 먼저, 볼 수 없으면 공용 404
+      if ((await hiddenRows(tx, rctx, me, b))?.ids.length) throw fail('NOT_FOUND');
       const docs0 = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
       if (!reopenable(b, docs0)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
       assertRev(b, ifMatch);
@@ -444,6 +447,24 @@ export class DictBatchService {
     const doc = ((await loadDocs(q, [b.id])).get(b.id) ?? []).at(-1);
     if (b.status !== 'submitted' || doc?.step !== 'done') throw notVerified(b);
     return verifyBatch(q, b, doc.id, b.kind === 'code' ? await hiddenCodeSystems(q, rctx, me) : [], await hiddenRows(q, rctx, me, b));
+  }
+
+  /**
+   * 같은 멱등 키로 다시 받는 신청 응답(TP3055-03) — 저장된 201을 주기 전에 지금 열람권을 다시 본다: 자기 묶음 · 그 결재 문서를 볼 수 있고,
+   * 문서가 고친 코드를 볼 수 있어야 한다. 아니면 처음 신청 때와 같은 404
+   */
+  async replaySubmitted(actor: Actor, body: unknown) {
+    const r = (body ?? {}) as { batch?: { id?: string }; docs?: Array<{ id?: string }> };
+    const { me, rctx } = await freshMe(this.db, actor, ['dict.request']);
+    const b = await batchFor(this.db, me, r.batch?.id ?? '', 'own');
+    const ids = (r.docs ?? []).flatMap((d) => (d.id ? [d.id] : []));
+    const seen = await docsVisibleTo(this.db, me.id, ids);
+    if (ids.some((x) => !seen.get(x))) throw fail('NOT_FOUND');
+    if (b.kind === 'code' && ids.length) {
+      const codes = (await this.db.execute<{ id: string }>(sql`select distinct item_id as id from appr.doc_items where doc_id = any(${sql.param(ids)}::text[]) and kind = 'code' and item_id is not null`)).rows.map((x) => x.id);
+      if (await hidesCode(this.db, rctx, me, codes)) throw fail('NOT_FOUND');
+    }
+    return body;
   }
 
   /** 같은 멱등 키로 다시 받는 왕복 확인 응답 — 볼 수 없게 된 행이 있으면 저장한 응답을 주지 않고 지금 볼 수 있는 행으로 다시 견준다(쓰기 없음) */

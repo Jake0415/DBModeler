@@ -1469,7 +1469,9 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       await grant();
       const c = await up(['공개왕복,02,둘,2', '전용왕복,02,둘,2']);
       const p = await req('GET', `/dict-batches/${c}/plan`, { who: 'tout' });
-      const sb = await req('POST', `/dict-batches/${c}/submit`, { who: 'tout', ifMatch: await rev(c), idem: 'sec-sub', body: { token: p.body.token, why: '신청', ackWarn: true } });
+      const subRev = await rev(c);
+      const subBody = { token: p.body.token, why: '신청', ackWarn: true };
+      const sb = await req('POST', `/dict-batches/${c}/submit`, { who: 'tout', ifMatch: subRev, idem: 'sec-sub', body: subBody });
       expect(sb.status, sb.raw).toBe(201);
       await finish(docIdOf(sb));
       await O.query("update dict.code_values set meaning = '바뀐비밀' where code_id = 'C-952' and value = '02'");
@@ -1497,6 +1499,20 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       const full = (await vf('sec-k3')).body;
       expect(full).toMatchObject({ total: 2 });
       expect(full).not.toHaveProperty('partial');
+      // [TP3055-03] 열람권을 잃은 뒤 같은 키로 신청을 다시 보내면 저장된 201 대신 404
+      await revoke();
+      const replay = await req('POST', `/dict-batches/${c}/submit`, { who: 'tout', ifMatch: subRev, idem: 'sec-sub', body: subBody });
+      expect([replay.status, replay.body.code], replay.raw).toEqual([404, 'NOT_FOUND']);
+      expect(replay.raw).not.toMatch(/전용왕복|C-952/);
+      // [TP3055-02] 검증 뒤 코드 열람권을 잃고 신청 — 바뀐 행(409 DICT_BATCH_CHANGED)보다 먼저 공용 404
+      await grant();
+      const d = await up(['전용왕복,03,셋,3']);
+      const pd = await req('GET', `/dict-batches/${d}/plan`, { who: 'tout' });
+      await revoke();
+      const sd = await req('POST', `/dict-batches/${d}/submit`, { who: 'tout', ifMatch: await rev(d), idem: 'sec-sub-d', body: { token: pd.body.token, why: '신청', ackWarn: true } });
+      expect([sd.status, sd.body.code], sd.raw).toEqual([404, 'NOT_FOUND']);
+      expect(sd.body).not.toHaveProperty('detail');
+      await grant();
     });
 
     describe('[R-28] 열람권을 잃은 전용 코드의 저장 행(T-P3-902 수정 2)', () => {
