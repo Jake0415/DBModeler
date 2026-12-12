@@ -199,7 +199,20 @@ async function uiApply(page: Page, area: string, picks: Array<[string, string]>,
 async function makeEntityTerm(page: Page, name: string, phys: string): Promise<void> {
   await page.goto('/dictionary');
   await page.locator('#b-req').click();
-  await page.locator('#pn-request .chip[data-rq="entity"]').click();
+  // 바구니에 앞 시험에서 남은 · 반려되어 돌아온(F-782) 항목이 있으면 새 항목 폼이 [새 항목 쓰기](#bk-newform) 뒤로 접힌다(목업 dictionary.html 116) —
+  // 패널이 그려질 때까지 기다린 뒤 빼기 단추가 있는 행을 모두 빼고 폼을 편다(G6F4 재실행에서 칩 클릭 시간 초과)
+  const nf = page.locator('#bk-newform');
+  const ent = page.locator('#pn-request .chip[data-rq="entity"]');
+  await expect.poll(async () => (await nf.isVisible()) || (await ent.isVisible()), { message: '바구니 패널 — 새 항목 폼 또는 [새 항목 쓰기]' }).toBe(true);
+  const dels = page.locator('#q-body button[aria-label$=" 바구니에서 빼기"]');
+  while ((await dels.count()) > 0) {
+    const n = await dels.count();
+    await dels.first().click();
+    await expect(dels).toHaveCount(n - 1);
+  }
+  await expect(page.locator('#q-body tr[data-key]')).toHaveCount(0);
+  if (await nf.isVisible()) await nf.click();
+  await ent.click();
   await page.locator('#en-name').fill(name);
   await expect(page.locator('#en-res')).toContainText(phys, { timeout: 10_000 });
   await page.locator('#add-entity').click();
