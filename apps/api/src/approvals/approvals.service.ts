@@ -91,7 +91,7 @@ const ACT_PERMS: Record<ActKind, PermId[]> = {
 };
 const DONE = new Set<Step>(APPR_DONE_STEPS);
 /** 신청 항목이 ID로 가리키는 원본(단어 · 도메인 · 용어 · 엔터티 용어 · 코드)이 사전 표에 모두 있나 — 없으면 숨긴 코드와 같은 404(TP3055-01). 분류(class)는 도메인 그룹 쪽이 따로 본다 */
-async function sourcesExist(q: DbTx, items: ReadonlyArray<{ kind: string; op: string; itemId?: string }>): Promise<boolean> {
+async function sourcesExist(q: Db | DbTx, items: ReadonlyArray<{ kind: string; op: string; itemId?: string }>): Promise<boolean> {
   const byKind = new Map<DictKind, Set<string>>();
   for (const x of items) if (x.op !== 'add' && x.itemId && Object.hasOwn(KIND_TABLE, x.kind)) byKind.set(x.kind as DictKind, (byKind.get(x.kind as DictKind) ?? new Set()).add(x.itemId));
   for (const [kind, ids] of byKind) {
@@ -444,7 +444,8 @@ export class ApprovalsService {
     try { input = parseApprovalCreate(raw); } catch { return; }
     const { area } = input;
     // 볼 수 없게 된 코드를 고친 신청은 저장된 201도 다시 주지 않는다(A-1)
-    if (await hidesCode(this.db, ctx, me, codeIdsOf(input.items))) throw fail('NOT_FOUND');
+    // 없는 원본도 같은 404(TP3055-01) — 이미 쓴 키를 다른 본문으로 보내는 경로(키 충돌 409)보다 먼저, 처리기와 같은 판정
+    if (!(await sourcesExist(this.db, input.items)) || (await hidesCode(this.db, ctx, me, codeIdsOf(input.items)))) throw fail('NOT_FOUND');
     assertCandLinksAllowed(ctx, me, input.candLinks); // 후보 전환은 cand.decide(D-109 1) — 권한을 잃었으면 저장된 201도 다시 주지 않는다
     if (area) await this.assertRequestArea(this.db, ctx, me, area);
   }

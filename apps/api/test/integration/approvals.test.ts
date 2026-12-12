@@ -214,7 +214,7 @@ describe('통합: 결재 API(T-P2-202)', () => {
       expect(re.body.id).not.toBe(first.body.id);
     });
 
-    it('[A-1 · T-P3-055][R-28] 볼 수 없는 시스템 전용 코드는 ID로 변경 · 사용 중지 · 삭제 신청해도 상세와 같은 404 — 이름이 새지 않고 예약도 없다', async () => {
+    it('[A-1 · T-P3-055 · TP3055-01 · TP3055-03][R-28] 볼 수 없는 시스템 전용 코드는 ID로 변경 · 사용 중지 · 삭제 신청해도 상세와 같은 404 — 이름이 새지 않고 예약도 없다', async () => {
       await pg.owner.pool.query(`insert into dict.codes (id, src, name, abbr, chosung, description, own_type, own_length, scope, target_system) values
         ('C-HID1', 'org', '숨은코드이름', 'HID_CD', '', '숨은설명', 'CHAR', 1, 'system', 'RQMS'), ('C-OPN1', 'org', '공개코드', 'OPN_CD', '', '', 'CHAR', 1, 'common', null) on conflict do nothing`);
       await pg.owner.pool.query("insert into dict.code_values (code_id, value, meaning, sort) values ('C-HID1', 'A', '숨은값', 1), ('C-OPN1', 'A', '공개값', 1) on conflict do nothing");
@@ -248,6 +248,24 @@ describe('통합: 결재 API(T-P2-202)', () => {
       const pub = await ask('retire', 'C-OPN1');
       expect(pub.status, pub.raw).toBe(201);
       expect((await act('tmod', String(pub.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+    });
+
+    it('[TP3055-01 · A-1][R-28] 이미 쓴 멱등 키를 다른 본문으로 다시 보내도 없는 ID와 숨긴 ID 응답이 같다(키 충돌 409보다 범위 검사가 먼저)', async () => {
+      await pg.owner.pool.query(`insert into dict.codes (id, src, name, abbr, chosung, description, own_type, own_length, scope, target_system) values
+        ('C-HID1', 'org', '숨은코드이름', 'HID_CD', '', '숨은설명', 'CHAR', 1, 'system', 'RQMS'), ('C-OPN1', 'org', '공개코드', 'OPN_CD', '', '', 'CHAR', 1, 'common', null) on conflict do nothing`);
+      const send = (id: string, kind = 'code') => req('POST', '/approvals', { who: 'tmod', idem: 'reuse-k', body: { ...newBody([{ key: 'k', kind, op: 'retire', itemId: id, itemVer: 1, name: '짐작' }]), basket: 'reuse-k', title: 'reuse-k' } });
+      const first = await send('C-OPN1');
+      expect(first.status, first.raw).toBe(201);
+      expect((await act('tmod', String(first.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+      const same = (r: Reply) => ({ status: r.status, code: r.body.code, message: r.body.message, field: r.body.field, detail: r.body.detail });
+      const hid = await send('C-HID1');
+      expect([hid.status, hid.body.code], hid.raw).toEqual([404, 'NOT_FOUND']);
+      expect(hid.raw).not.toMatch(/숨은코드이름|숨은설명|HID_CD/);
+      expect(same(await send('C-NONE9'))).toEqual(same(hid));
+      for (const kind of ['word', 'term', 'domain']) expect(same(await send('X-NONE9', kind)), kind).toEqual(same(hid));
+      // 같은 본문(볼 수 있는 원본)은 지금처럼 저장된 201 재생
+      const pub = await send('C-OPN1');
+      expect([pub.status, pub.body.id], pub.raw).toEqual([201, first.body.id]);
     });
 
     it('수정 항목 — 기대 버전이 지금과 다르면 409 CONFLICT_STALE_REVISION(detail.items) · 맞으면 before 값 · 예약(edit)', async () => {

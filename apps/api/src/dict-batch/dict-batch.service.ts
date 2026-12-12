@@ -87,6 +87,12 @@ const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
 const notVerified = (b: BatchRow, reason?: string, hidden = 0) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}), ...partialOf(hidden) } });
 /** 볼 수 없어 뺀 행이 있음(F-1218) — 몇 행인지는 알리지 않는다 */
 const partialOf = (hidden: number): { partial?: true } => (hidden ? { partial: true } : {});
+/** 신청 대상 행(파일에 있는 행 — ‘빠짐’ 아님)에 저장된 사전 항목 ID */
+async function liveItemIds(q: DbTx, batchId: string): Promise<string[]> {
+  const RWS = schema.dictBatchRows;
+  const rows = await q.selectDistinct({ id: RWS.itemId }).from(RWS).where(and(eq(RWS.batchId, batchId), sql`${RWS.st} <> 'missing'`, sql`${RWS.itemId} is not null`));
+  return rows.map((r) => r.id!);
+}
 
 @Injectable()
 export class DictBatchService {
@@ -356,8 +362,9 @@ export class DictBatchService {
     return this.db.transaction(async (tx) => {
       const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
-      // 대상 코드를 지금 볼 수 있나(TP3055-02) — 재판정(바뀐 행 번호를 주는 409)보다 먼저, 볼 수 없으면 공용 404
-      if ((await hiddenRows(tx, rctx, me, b))?.ids.length) throw fail('NOT_FOUND');
+      // 신청 대상 코드를 지금 볼 수 있나(TP3055-02) — 재판정(바뀐 행 번호를 주는 409)보다 먼저, 볼 수 없으면 공용 404.
+      // 대상 = 파일에 있는 행의 코드. 못 보는 코드의 ‘빠짐’ 행은 계획에서 빠지는 없는 행이라 보지 않는다(재리뷰 신규 01)
+      if (b.kind === 'code' && (await hidesCode(tx, rctx, me, await liveItemIds(tx, b.id)))) throw fail('NOT_FOUND');
       const docs0 = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
       if (!reopenable(b, docs0)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
       assertRev(b, ifMatch);
