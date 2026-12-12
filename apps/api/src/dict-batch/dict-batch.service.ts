@@ -276,6 +276,16 @@ export class DictBatchService {
           skipped.push({ n: w.row.n, why: `바꾼 뒤 규칙에 맞지 않음 — ${j.why}` });
           continue;
         }
+        // 고친 칸 때문에 다시 계산된 칸(BH-excel-import-075 · F-1300 — 도메인명 · 영문약어명 끝 _{타입}{길이}, 용어 약어)도 고친 칸으로 남긴다:
+        // fixed = 파일 값(처음 고칠 때만), 행 값 = 재판정 값. 함께 다시 판정한 행(coWork)은 값이 그대로라 건드리지 않는다
+        if (j && !coN.has(w.row.n)) {
+          const fileVals = fileValuesOf(rowValues(w.row), w.row.three) as Record<string, string | undefined>;
+          for (const [k, v] of Object.entries(j.values as Record<string, string | undefined>)) {
+            if (w.changed.has(k) || (v ?? '') === ((w.values as Record<string, string | undefined>)[k] ?? '')) continue;
+            const orig = k in w.fixed ? w.fixed[k]! : (fileVals[k] ?? '');
+            if (orig === (v ?? '')) delete w.fixed[k]; else w.fixed[k] = orig;
+          }
+        }
         const next: RowRow = {
           ...w.row, ...items.get(w.row.n), ...(j ? judgedCols(j) : valueCols(w.values)),
           pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,

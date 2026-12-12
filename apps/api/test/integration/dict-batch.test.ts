@@ -2109,6 +2109,25 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       ]);
     });
 
+    it('[BH-excel-import-075][F-1300] 도메인 길이를 고치면 다시 계산된 도메인명 · 영문약어명도 고친 칸(fixed = 파일 값)으로 남는다', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
+      await O.query("insert into dict.domain_groups (id, src, name) values ('G-93', 'org', '고침수치') on conflict do nothing");
+      await O.query("insert into dict.domain_classes (id, src, group_id, name) values ('DC-93', 'org', 'G-93', '고침액') on conflict do nothing");
+      const u = await upload('tmod', { kind: 'domain', mode: 'init' }, { name: 'fix075.csv', data: Buffer.from('도메인그룹,데이터 타입,길이,소수점 길이,설명\n고침액,N,9,,고칠 도메인\n') });
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      expect(await work(id)).toBe('ready');
+      const [before] = (await rowsOf(id)).items as Array<J & { n: number; values: Record<string, string>; fixed: Record<string, string> | null }>;
+      expect(before!.values.name, '계산된 도메인명').toMatch(/^고침액N9/);
+      const fx = await req('POST', `/dict-batches/${id}/fixes`, { who: 'tmod', ifMatch: await batchRev(id), body: { source: 'cell', edits: [{ n: before!.n, values: { len: '11' } }] } });
+      expect(fx.status, fx.raw).toBe(200);
+      const [after] = (await rowsOf(id)).items as Array<J & { values: Record<string, string>; fixed: Record<string, string> | null }>;
+      expect(after!.values.name).toMatch(/^고침액N11/);
+      expect(after!.fixed).toMatchObject({ len: '9', name: before!.values.name });
+      if (before!.values.abbr !== undefined && before!.values.abbr !== after!.values.abbr) expect(after!.fixed!.abbr).toBe(before!.values.abbr);
+    });
+
     it('[MD-31] 미사용 상위 값 아래 사용 중 값이 있는 코드(수정 1 · 05) — 값을 더해도 신청되고 상위 값은 미사용 그대로 남는다', async () => {
       const O = pg.owner.pool;
       await O.query("insert into dict.codes (id, src, name, abbr, chosung, own_type, own_length) values ('C-961', 'org', '계층왕복', 'TREE_RT', '', 'CHAR', 2), ('C-962', 'org', '어긋난계층', 'TREE_BAD', '', 'CHAR', 2)");
