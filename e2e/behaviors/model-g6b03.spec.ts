@@ -1205,14 +1205,28 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     // 그 점의 맨 위 요소가 새 선인지(겹친 다른 선 · 엔터티가 아닌지) 확인한 뒤 그 점을 실제로 누른다(TP3024-02 · D-091 — 강제 클릭 금지)
     const hit = e.locator('path.hit');
     await expect(hit).toHaveCount(1);
-    const at = await hit.evaluate((el) => {
+    // 가운데 점이 앞 시험들이 남긴 다른 선과 겹칠 수 있다(파일 전체 실행 — G6 1회차 실패: 쀍상품 → 왼쪽 엔터티 선이 주문 → 쀍상품 선과 거의 같은 높이로 지나감).
+    // 선을 따라 가운데부터 바깥으로, 점마다 선에 수직으로 0 · ±3 · ±5px(새 선의 누르는 폭 안)까지 훑어 새 선이 맨 위인 첫 점을 고른다(없으면 가운데 점 — 아래 단언이 실패)
+    const at = await hit.evaluate((el, id) => {
       const path = el as SVGPathElement;
       const m = path.getScreenCTM()!;
-      const q = path.getPointAtLength(path.getTotalLength() / 2);
-      const x = m.a * q.x + m.c * q.y + m.e;
-      const y = m.b * q.x + m.d * q.y + m.f;
-      return { x, y, top: document.elementFromPoint(x, y)?.closest('g[data-rel]')?.getAttribute('data-rel') ?? null };
-    });
+      const len = path.getTotalLength();
+      const ptAt = (t: number, off: number) => {
+        const q = path.getPointAtLength(len * t);
+        const q2 = path.getPointAtLength(Math.min(len, len * t + 1));
+        const dx = q2.x - q.x, dy = q2.y - q.y, n = Math.hypot(dx, dy) || 1;
+        const lx = q.x - (dy / n) * off, ly = q.y + (dx / n) * off;
+        const x = m.a * lx + m.c * ly + m.e;
+        const y = m.b * lx + m.d * ly + m.f;
+        return { x, y, top: document.elementFromPoint(x, y)?.closest('g[data-rel]')?.getAttribute('data-rel') ?? null };
+      };
+      for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8])
+        for (const off of [0, 3, -3, 5, -5]) {
+          const r = ptAt(t, off);
+          if (r.top === id) return r;
+        }
+      return ptAt(0.5, 0);
+    }, newId);
     expect(at.top, '누를 점의 맨 위 요소 = 새 관계선').toBe(newId);
     await p.mouse.click(at.x, at.y);
     await expect(p.locator('#sel-info'), '엔터티 선택 풀림').toHaveText('선택 없음');
