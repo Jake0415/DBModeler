@@ -248,6 +248,8 @@ export function UploadsPage() {
       toast(failureSentence('내려받지 못했습니다', failOf(r.status, r.error)), 'danger');
       return;
     }
+    // 반영본은 ‘반영본_{ID}.xlsx’(BH-uploads-036 · 목업 uploads.html 84줄 · 결재 화면 [반영본 내려받기]와 같은 이름)
+    if (v === 'applied') return void saveBlob(r.data, `${FILE_LABEL[v]}_${b.no}.xlsx`);
     const fallback = v === 'original' ? b.fileName : `${FILE_LABEL[v]}_${b.no}.xlsx`;
     saveBlob(r.data, r.fileName || fallback);
   };

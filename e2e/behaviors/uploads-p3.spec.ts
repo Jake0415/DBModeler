@@ -326,9 +326,20 @@ test('[BH-approvals-122][BH-approvals-163][BH-uploads-036][BH-uploads-037][BH-ex
   await page.goto(`/uploads?sel=${b.id}`);
   await expect(tr(page, b)).toContainText('반영됨');
   const [d] = await Promise.all([page.waitForEvent('download'), pn(page).getByRole('button', { name: '반영본', exact: true }).click()]);
+  // ‘반영본_{ID}.xlsx’ — 반영 시점의 새 버전 · ID(BH-uploads-036, 목업 uploads.html 84줄)
+  expect(d.suggestedFilename()).toBe(`반영본_${b.no}.xlsx`);
   const sheet = (await readXlsx(readFileSync(await d.path())))['단어']!;
-  expect(sheet.slice(1).map((r) => r[0])).toEqual([1, 2, 3].map((i) => `${M}결정${'가나다'[i - 1]}`));
-  expect(sheet.slice(1).every((r) => !!r[sheet[0]!.indexOf('항목 ID')]), '새 항목 ID').toBe(true);
+  const names = [1, 2, 3].map((i) => `${M}결정${'가나다'[i - 1]}`);
+  expect(sheet.slice(1).map((r) => r[0])).toEqual(names);
+  // 실제 반영 결과(사전의 지금 항목 ID · 버전)와 대조
+  const applied = await Promise.all(names.map(async (n) => (await search(baseURL!, n)).filter((f) => f.kind === 'word' && f.name === n)));
+  for (const f of applied) expect(f, '반영된 단어 한 건').toHaveLength(1);
+  const [hId, hVer, hBl] = ['항목 ID', '버전', '기준본'].map((h) => sheet[0]!.indexOf(h));
+  expect([hId, hVer, hBl].every((i) => i >= 0), '숨김 열 머리글').toBe(true);
+  expect(sheet.slice(1).map((r) => [String(r[hId!]), Number(r[hVer!])])).toEqual(applied.map(([f]) => [f!.id, f!.ver]));
+  // 새 기준본 하나(왕복 다음 차례)
+  expect(new Set(sheet.slice(1).map((r) => String(r[hBl!] ?? ''))).size).toBe(1);
+  expect(String(sheet[1]![hBl!] ?? '')).not.toBe('');
   await pn(page).getByRole('link', { name: '반영본 다시 올려 확인' }).click();
   await expect(page).toHaveURL(new RegExp(`/excel-import\\?verify=${b.id}`));
   await expect(page.locator('#resume-banner')).toContainText('사전이 준비됐습니다 — 이제 모델을 가져오세요.');
