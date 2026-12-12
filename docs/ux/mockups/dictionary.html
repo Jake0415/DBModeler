@@ -437,7 +437,8 @@ window.pageInit = function () {
   $('dl-menu').addEventListener('click', e => {
     const b = e.target.closest('[data-dl]'); if (!b) return; dlMenu(false, true);
     const t = new Date(), stamp = `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}-${String(t.getHours()).padStart(2, '0')}${String(t.getMinutes()).padStart(2, '0')}`;
-    if (b.dataset.dl === 'blank') { toast('빈양식_표준사전_양식v2.xlsx — 안내·단어·도메인·용어·코드·목록 시트', 'info'); return; }
+    // F-1267: one file = one kind (the 종류 chip; 전체 → 용어), named by the server rule KDA표준사전_<종류>_<시각>_빈양식.xlsx (07 §2 · D-121 ⑤)
+    if (b.dataset.dl === 'blank') { const kn = { word: '단어', domain: '도메인', code: '코드값' }[kind] || '용어'; toast(`KDA표준사전_${kn}_${stamp}_빈양식.xlsx — 안내·${kn}·목록 시트`, 'info'); return; }
     const ids = (b.dataset.dl === 'all' ? I.filter(i => i.src === '기관') : list().map(x => x.it).filter(i => i.src === '기관')).map(i => i.id + ':V' + i.ver);
     const bl = recordBaseline(b.dataset.dl === 'all' ? '기관 사전 전체' : `검색 결과(${$('q').value.trim() || '최근 변경'})`, ids);   // server-side baseline record
     toast(`KDA표준사전_${b.dataset.dl === 'all' ? '전체' : '검색결과'}_${stamp}_기준.xlsx — 기관 ${ids.length}건 · 기준본 ${bl} 기록(빠짐·충돌 판정 기준)`, 'success');

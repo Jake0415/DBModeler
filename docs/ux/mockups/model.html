@@ -1712,8 +1712,9 @@ window.pageInit = function () {
     // the input was opened while editable — check again before it lands (another tab may have locked the area or taken the role)
     if (guard() || refGuard(e)) { if (old) back(a, old); else e.a.splice(i, 1); dropHist(editHid); editHid = null; if (acEl) { acEl.remove(); acEl = null; } render(); return; }
     const reach = old && a.pk ? pkReach(e, a) : [], oldP = a.p;
-    const fkKeep = a.fk ? { t: a.t, dom: a.dom, fkp: a.fkp || String(a.p).replace(/^(ORG_|UPR_)/, '') } : null;
-    if (term) { Object.assign(a, fromTerm(term)); toast(`‘${term.n}’ 용어를 적용했습니다 · ${term.p}${term.sec ? ' · 도메인 보안 속성(개인정보) 상속' : ''}${fkKeep ? ' · FK라 타입·도메인은 부모를 따릅니다' : ''}`); }
+    // F-1234: an FK takes the parent's domain, so its security attribute (개인정보 · 암호화) follows the parent too — the term's is not inherited
+    const fkKeep = a.fk ? { t: a.t, dom: a.dom, sec: a.sec, enc: a.enc, fkp: a.fkp || String(a.p).replace(/^(ORG_|UPR_)/, '') } : null;
+    if (term) { Object.assign(a, fromTerm(term)); toast(`‘${term.n}’ 용어를 적용했습니다 · ${term.p}${fkKeep ? ' · FK라 타입·도메인·보안 속성은 부모를 따릅니다' : term.sec ? ' · 도메인 보안 속성(개인정보) 상속' : ''}`); }
     else if (inp.value.trim()) { Object.assign(a, { n: inp.value.trim(), s: 'unreg' }); toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info'); }
     else if (old) back(a, old);
     else e.a.splice(i, 1);

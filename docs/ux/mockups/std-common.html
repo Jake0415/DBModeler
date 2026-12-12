@@ -351,7 +351,7 @@ window.pageInit = function () {
   }
   const blockedWhy = () => {
     const cv = getCommonVer(), oc = openCommon();
-    if (cv.ver >= NEW_VER) return { kind: 'done', msg: `공통표준 ${NEW_VER}는 이미 현재 판입니다(반영 문서 ${cv.doc || '—'}).` };
+    if (cv.ver >= NEW_VER) return { kind: 'done', msg: `공통표준 ${NEW_VER}는 이미 현재 판입니다(반영 문서 ${cv.doc || '—'}) — 더 새 판 파일을 다시 고르세요.` };
     if (oc.length) return { kind: 'open', doc: oc[0], msg: `공통표준 신청 ${oc[0].id}(${STEP_NAME[oc[0].step]} 차례)가 진행 중입니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.` };
     if (!CAN_COMMON) return { kind: 'ro', msg: RO_WHY };
     return null;
@@ -365,13 +365,14 @@ window.pageInit = function () {
     const stepN = !loaded ? 1 : nSel ? 3 : 2;
     $('nv-steps').innerHTML = [['원본 올리기', 1], ['판 비교', 2], ['신청하기', 3]].map(([t, n], i) => `${i ? '<span class="step-sep"></span>' : ''}<span class="step${n < stepN ? ' done' : n === stepN ? ' cur' : ''}"><span class="n">${n}</span>${t}</span>`).join('');
     // step 1
-    const pickWhy = blk && blk.kind !== 'ro' ? blk.msg : '';   // read-only users may still look at the comparison
+    const pickWhy = blk && blk.kind === 'open' ? blk.msg : '';   // read-only users may still look at the comparison; a current/older file ('done') must not lock the picker — pick a newer file again (F-1263)
     $('b-pick').disabled = !!pickWhy; $('pick-w').title = pickWhy;
     $('b-pick').innerHTML = `<i data-ic=upload></i>${loaded ? '다시 고르기' : '원본 파일 고르기'}`;
     $('fname').hidden = $('fcap').hidden = $('hchk').hidden = !loaded;
     if (loaded) {
       const cv = getCommonVer(), nw = rows.filter(r => r.g === '신규'), cnt = k => nw.filter(r => r.k === k).length;
-      $('hchk').innerHTML = [`판 표기 ${NEW_VER} — 지금 판 ${esc(cv.ver)}보다 새 판`, '시트 3개(단어 · 용어 · 도메인) — 지금 판과 같음', '열 이름 일치 — 용어 시트 ‘행정표준코드명’ · ‘허용값’ 열 포함',
+      const old = blk && blk.kind === 'done';   // F-1263: a current/older file fails the edition check — the picker stays live to choose a newer file
+      $('hchk').innerHTML = (old ? [] : [`판 표기 ${NEW_VER} — 지금 판 ${esc(cv.ver)}보다 새 판`]).map(t => `<li><span class="okk">✓</span>${t}</li>`).concat(old ? [`<li><span class="u-danger">✕</span>판 표기 ${NEW_VER} — 지금 판 ${esc(cv.ver)}보다 새 판이 아님(신청할 수 없음 · 다시 고르기)</li>`] : []).join('') + ['시트 3개(단어 · 용어 · 도메인) — 지금 판과 같음', '열 이름 일치 — 용어 시트 ‘행정표준코드명’ · ‘허용값’ 열 포함',
         `행 수 — 단어 ${fmtN(cv.words + cnt('word'))} · 용어 ${fmtN(cv.terms + cnt('term'))} · 도메인 ${fmtN(cv.domains + cnt('domain'))}`].map(t => `<li><span class="okk">✓</span>${t}</li>`).join('');
     }
     // step 2
@@ -480,7 +481,7 @@ window.pageInit = function () {
   document.addEventListener('click', e => { const c = e.target.closest('[data-sclr]'); if (!c) return; const k = c.dataset.sclr;
     if (k === 'all' || k === 'q') { q = ''; $('q').value = ''; } if (k === 'all' || k === 'org') { fOrg = ''; $('f-org').value = ''; } if (k === 'all' || k === 'part') setPart('');
     drawCodes(); const nc = document.querySelector('#lh [data-sclr]'); (nc || $('q')).focus(); });
-  $('b-pick').onclick = () => { const bw = blockedWhy(); if (bw && bw.kind !== 'ro') return; const again = loaded; loaded = true; picked = null; drawNew(); toast(again ? '원본을 다시 읽었습니다 — 고른 항목을 처음 상태로 되돌렸습니다' : `${NEW_FILE} — 머리글 검사 통과 · 판 비교를 만들었습니다`, 'success'); };
+  $('b-pick').onclick = () => { const bw = blockedWhy(); if (bw && bw.kind === 'open') return; const again = loaded; loaded = true; picked = null; drawNew(); if (bw && bw.kind === 'done') { toast(`${NEW_FILE} — ${esc(bw.msg)}`, 'danger'); return; } toast(again ? '원본을 다시 읽었습니다 — 고른 항목을 처음 상태로 되돌렸습니다' : `${NEW_FILE} — 머리글 검사 통과 · 판 비교를 만들었습니다`, 'success'); };
   document.addEventListener('input', e => { if (e.target.id !== 'nv-round') return; const v = +e.target.value; roundIn = Number.isInteger(v) && v > (getCommonVer().round || 8) ? v : null; const s2 = $('st2-sub'); if (s2 && loaded) s2.textContent = s2.textContent.replace(/→ \d+차/, `→ ${newRound()}차`); });   // F6-02
   $('st2-body').addEventListener('click', e => {
     if (e.target.closest('#cf-report')) { const rows = buildRows(), q = v => { let s = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };   // FB-6: 충돌 검토 보고서 — 수식 주입 막음
