@@ -498,9 +498,45 @@ describe('[F-1285] 실행 중 표시(test.fixme(조건, 이유) · test.skip() �
   // TP4009-01: 본문이 함수 참조(변수)인 선언 test.fail(title, body) 는 표시가 아니다 — 불확실하면 대조에 남긴다(관문을 느슨하게 하지 않음)
   const REF_BODY = "const title = '미해결';\nconst body = async () => {};\ntest.fail(title, body);\ntest('[BH-a-7] 보통', async () => {});";
   it('TP4009-01 testDecls: 함수 참조 본문 test.fail(title, body) · 조건만 있는 test.fixme(isMobile) 는 표시가 아니다(대조에 남김)', () => {
-    const src = 'test.fail(title, body);\ntest.skip(name, run);\ntest.fixme(isMobile);\ntest.fail(t, makeBody());';
+    const src = 'test.fail(title, body);\ntest.skip(name, run);\ntest.fail(t, makeBody());';
     const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
-    expect(d).toEqual([[1, false], [2, false], [3, false], [4, false]]);
+    expect(d).toEqual([[1, false], [2, false], [3, false]]);
+  });
+  // 수정 2: 글자 패턴이 아니라 구문 트리로 인자 종류를 본다 — 둘째 인자가 함수일 수 있으면(조건식 · 호출 · 함수로 선언된 식별자 · 알 수 없는 식별자) 선언
+  it('TP4009-01 testDecls: 둘째 인자가 함수가 될 수 있는 식이면 선언(대조에 남김), 첫 인자만 있거나 이유가 글 · 글 변수면 표시', () => {
+    const src = [
+      "test.fail(title, 'webkit' === browser ? async () => {} : body);", // 1 조건식 — 함수일 수 있다
+      "const run = async () => {};\ntest.fixme(name, run);", // 3 함수로 선언된 식별자
+      'function go() {}\ntest.skip(name, go);', // 5 함수 선언
+      'test.fixme(name, IMPORTED);', // 6 이 파일에서 선언을 못 찾음 — 판단 불가 → 선언
+      "const WHY = '이유';\ntest.fixme(isMobile, WHY);", // 8 글 변수 — 이유
+      'test.fixme(isMobile);', // 9 조건 하나 — Playwright 는 둘째 인자 함수 없이 선언하지 않는다
+      'test.fail(title, { tag: "@x" }, body);', // 10 (제목, 세부, 본문)
+    ].join('\n');
+    const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
+    expect(d).toEqual([[1, false], [3, false], [5, false], [6, false], [8, true], [9, true], [10, false]]);
+  });
+  const COND_BODY = "test.fail(title, 'webkit' === browser ? async () => {} : body);\ntest('[BH-a-9] 보통', async () => {});";
+  it('TP4009-01 test.fail(title, 조건식 본문) 결과만 빠지면 실행 사실 없음 → ‘제목 확인 불가’로 막는다', () => {
+    const decls = testDecls(COND_BODY, F);
+    const results = [pwTree('only.spec.ts', [{ title: '[BH-a-9] 보통', ...at(COND_BODY, "test('[BH") }] as Spec[])];
+    expect([...runFactFiles({ results, base, decls })]).toEqual([]);
+    const out = untaggedNonPassing({ results, decls, ids: new Set<string>(), base });
+    expect(out.map((x: { status: string }) => x.status)).toContain('unknown-title');
+  });
+  // TP4009-04: 이유 변수가 있는 블록 본문 조건 콜백은 표시다 — 조건이 거짓이라 정상 결과만 있어도 실행 사실로 인정
+  const BLOCK_COND = "const REASON = '웹킷 제외';\ntest.skip(({ browserName }) => { return browserName === 'webkit'; }, REASON);\ntest('[BH-a-10] 보통', async () => {});";
+  it('TP4009-04 블록 본문 조건 콜백 + 이유 변수 test.skip(({ browserName }) => { … }, REASON) 는 표시 — 정상 결과만 있어도 실행 사실 있음', () => {
+    const decls = testDecls(BLOCK_COND, F);
+    expect(decls.filter((x: { annotation?: boolean }) => x.annotation).map((x: { line: number }) => x.line)).toEqual([2]);
+    const results = [pwTree('only.spec.ts', [{ title: '[BH-a-10] 보통', ...at(BLOCK_COND, "test('[BH") }] as Spec[])];
+    expect([...runFactFiles({ results, base, decls })]).toEqual([F]);
+    expect(untaggedNonPassing({ results, decls, ids: new Set<string>(), base })).toEqual([]);
+  });
+  it('TP4009-04 이유가 import 한 변수여도 첫 인자가 함수 · 불리언이면 표시(제목일 수 없다)', () => {
+    const src = 'test.skip(({ browserName }) => { return browserName === "webkit"; }, REASON);\ntest.fixme(true, R_START);\ntest.skip(function () { return true; }, WHY);';
+    const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
+    expect(d).toEqual([[1, true], [2, true], [3, true]]);
   });
   it('TP4009-01 test.fail(title, body) 결과만 빠지면 실행 사실 없음 → 정적 보조가 ‘제목 확인 불가’로 막는다', () => {
     const decls = testDecls(REF_BODY, F);
@@ -523,10 +559,11 @@ describe('[F-1285] 실행 중 표시(test.fixme(조건, 이유) · test.skip() �
     const results = [pwTree('only.spec.ts', [{ title: '[BH-a-8] 보통', ...at(src, "test('[BH") }] as Spec[])];
     expect([...runFactFiles({ results, base, decls: testDecls(src, F) })]).toEqual([F]);
   });
-  it('TP4009-02 블록 본문 · async 화살표 하나만 있는 호출은 표시로 보지 않는다(대조에 남김)', () => {
-    const src = 'test.skip(async ({ page }) => { await page.goto("/"); });\ntest.fixme(({ page }) => { page; });';
+  // 수정 2(TP4009-04): Playwright 는 함수 하나만 받은 호출을 시험으로 선언하지 않는다(조건 콜백) — 블록 본문 · async 여도 표시
+  it('TP4009-02 · 04 함수 하나만 있는 호출(블록 본문 · async 포함)은 조건 콜백 표시, (글 제목, 함수) 는 선언', () => {
+    const src = 'test.skip(async ({ page }) => { await page.goto("/"); });\ntest.fixme(({ page }) => { page; });\ntest.fixme(`제목`, ({ page }) => { page; });';
     const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
-    expect(d).toEqual([[1, false], [2, false]]);
+    expect(d).toEqual([[1, true], [2, true], [3, false]]);
   });
 
   it('실행 사실이 없는 파일의 정적 보조: 실행 중 test.fail() 표시는 그대로 ‘제목 확인 불가’로 막는다(약해지지 않음)', () => {
