@@ -1,5 +1,5 @@
 import type { DbTx } from '@neodb/db';
-import type { Actor, ApprItemKind, ApprItemStatus, DictApplyImpact, DictItemOp } from '@neodb/domain';
+import type { Actor, ApprItemKind, ApprItemStatus, DictApplyImpact, DictItemOp, ModelCheckGroup } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 
 /**
@@ -70,6 +70,8 @@ export interface ApplyProblem {
   key: string;
   /** 사람이 읽는 문구(목업 ‘재검사 실패. 승인 취소’ 이력 why에 들어간다) */
   message: string;
+  /** 모델 문서만: 모델 검증 결과의 묶음(struct · std · name · sync) — 미준수 · 미동기화 나눔의 기준(F-1222). 검증 전에 막힌 문제(사본 없음 · 사전 못 읽음)에는 없다 */
+  grp?: ModelCheckGroup;
 }
 
 /** 재검사 결과 — rulesVer = 판정에 실제로 쓴 검수 기준 판(응답 · 이력 · 감사가 이 값을 쓴다. 기준을 읽기 전에 막혔으면 없음) */

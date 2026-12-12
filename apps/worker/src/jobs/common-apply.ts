@@ -481,7 +481,7 @@ async function writeKind(tx: DbTx, kind: CommonKind, items: readonly Item[], cur
 }
 
 /** 코드값 — 신청 목록 그대로(사용 여부 · 상위 값 · 유효기간), 목록에 없는 값은 사용 중지. 유효기간 칸이 없으면 지금 값을 지킨다 */
-async function writeCodeValues(tx: DbTx, codes: ReadonlyArray<{ id: string; values: readonly DictCodeValueIn[] }>): Promise<void> {
+export async function writeCodeValues(tx: DbTx, codes: ReadonlyArray<{ id: string; values: readonly DictCodeValueIn[] }>): Promise<void> {
   const rows = codes.flatMap((c) => c.values.map((v) => ({
     code_id: c.id, value: v.value, meaning: v.meaning, sort: v.sort, parent_value: v.parentValue, status: v.status,
     valid_from: v.validFrom ?? null, valid_to: v.validTo ?? null, has_from: v.validFrom !== undefined, has_to: v.validTo !== undefined,
@@ -494,7 +494,12 @@ async function writeCodeValues(tx: DbTx, codes: ReadonlyArray<{ id: string; valu
     await tx.execute(sql`insert into dict.code_values (code_id, value, meaning, sort, parent_value, status, valid_from, valid_to)
       select v.code_id, v.value, v.meaning, v.sort, v.parent_value, v.status, v.valid_from, v.valid_to from ${src} on conflict (code_id, value) do nothing`);
   }
-  for (const c of codes) await tx.execute(sql`update dict.code_values set status = 'retired' where code_id = ${c.id} and status = 'active' and value <> all(${arr(c.values.map((v) => v.value))})`);
+  // 목록에 없는 값 — 코드 묶음마다 한 문장(F-1220). 값이 하나도 없는 코드는 그 코드값 전부
+  for (let i = 0; i < codes.length; i += CHUNK) {
+    const kept = codes.slice(i, i + CHUNK).map((c) => ({ id: c.id, vals: c.values.map((v) => v.value) }));
+    await tx.execute(sql`update dict.code_values t set status = 'retired' from jsonb_to_recordset(${JSON.stringify(kept)}::jsonb) as k(id text, vals text[])
+      where t.code_id = k.id and t.status = 'active' and t.value <> all(k.vals)`);
+  }
 }
 
 /* ---------- 작업 ---------- */

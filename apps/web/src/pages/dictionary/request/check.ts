@@ -7,6 +7,7 @@
  */
 import { defaultCheckPolicy, isPrivacyKind, type CheckDictEntry, type CheckItem, type CheckPolicy, type CheckProblem } from '@neodb/domain';
 import { checkItem, decomposeName, itemRuleProblems, josa, openForKind, type CheckCtxInput } from '@neodb/rules';
+import { failureSentence } from '../../../session/failure';
 import type { BasketRow } from './basket';
 import { SEC_LABEL, splitSec } from './change';
 import { afterOf } from './values';
@@ -277,7 +278,10 @@ function fits(v: unknown, s: ResultShape): boolean {
 export function readCheckResult(data: unknown): DictCheckResult | null {
   return fits(data, CHECK_RESULT_SHAPE) ? (data as DictCheckResult) : null;
 }
-export const CHECK_READ_FAIL = '검사 결과를 읽지 못했습니다 — 다시 시도하세요';
+/** 제출 때 사전 검사 답을 받지 못함(네트워크 · 5xx) — 올리지 않는다(TP3054-02). 마법사 바로 신청과 같은 문구 */
+export const CHECK_FAIL_HEAD = '신청하지 않았습니다 — 사전 검사를 하지 못했습니다';
+export const CHECK_FAIL_TEXT = failureSentence(CHECK_FAIL_HEAD);
+export const CHECK_READ_FAIL ='검사 결과를 읽지 못했습니다 — 다시 시도하세요';
 
 /** 서버 결과 → 항목 키별 문제 */
 export function problemsByKey(res: DictCheckResult): Record<string, CheckProblem[]> {

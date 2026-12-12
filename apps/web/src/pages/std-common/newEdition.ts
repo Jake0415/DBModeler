@@ -62,7 +62,8 @@ export function uploadBlock(x: { ver: string | null; current: Ed | null; open: O
 
 export const STALE_TEXT = '비교한 뒤 사전이나 판이 바뀌었습니다 — 원본을 다시 올려야 합니다';
 export const STALE_REV_TEXT = '저장하지 않았습니다. 다른 곳에서 먼저 바뀌어 최신 내용을 다시 불러왔습니다. 확인한 뒤 다시 하세요';
-export const HELD_TEXT = '앞선 변경을 저장하지 못해 신청하지 않았습니다. 비교를 확인한 뒤 다시 신청하세요';
+export const BLOCKED_TEXT = '신청하지 않았습니다. 기관 항목과 충돌해 막힌 항목이 들어 있습니다. 판 비교의 DA 처리 목록을 확인한 뒤 항목을 다시 고르세요';
+export const HELD_TEXT ='앞선 변경을 저장하지 못해 신청하지 않았습니다. 비교를 확인한 뒤 다시 신청하세요';
 export const OPEN_TEXT ='진행 중인 공통표준 신청이 있어 올릴 수 없습니다';
 
 export interface SubmitInput { role: boolean; ver: string; round: number; current: Ed | null; open: OpenIn; picked: number; blocked: number; stale: boolean; why: string }

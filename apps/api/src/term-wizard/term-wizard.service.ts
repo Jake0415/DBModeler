@@ -89,10 +89,9 @@ export class TermWizardService {
     }
   }
 
-  async getDraft(actor: Actor, rawArea: string): Promise<DraftRow> {
-    const r = await readDraft(this.db, actor.id, await this.draftArea(actor, rawArea));
-    if (!r) throw notFound();
-    return r;
+  /** 저장한 것이 없으면 null(204) — 404는 영역이 없을 때뿐 */
+  async getDraft(actor: Actor, rawArea: string): Promise<DraftRow | null> {
+    return (await readDraft(this.db, actor.id, await this.draftArea(actor, rawArea))) ?? null;
   }
 
   async saveDraft(actor: Actor, rawArea: string, ifMatch: string | undefined, body: unknown): Promise<DraftRow> {

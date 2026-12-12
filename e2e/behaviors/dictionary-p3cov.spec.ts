@@ -485,12 +485,13 @@ test.describe('모델에서 쓰는 용어', () => {
 
   test('[BH-dictionary-215] 사용처 탭 = 실제 사용처 목록(영역 › 엔터티.컬럼) · ‘안 씀(모델에서)’ 필터에 모델에서 안 쓰는 용어만', async ({ page, accountAuth }) => {
     // 행 전체를 위 시험 하나로 통과로 세지 않게 화면에 없는 부분을 나눴다(TP3031-02). 삭제 막힘 · 경고는 BH-dictionary-216 · 102, 표에서 고치기 수는 dict-grid-013 · 014가 본다.
-    test.fixme(true, 'F-837 빠진 기능: 사용처 탭이 ‘사용처 n곳’ 수만 보이고 위치 · 엔터티 · 컬럼 목록이 없음(DictionaryPage 사용처 탭) · 상태 필터에 ‘안 씀(모델에서)’ 칩 없음');
     await open(page, accountAuth, 'tmod', sel(find(TU.name)));
     await detailOf(page).getByRole('tab', { name: /^사용처/ }).click();
-    const list = detailOf(page).getByRole('tabpanel').getByRole('listitem');
+    // 목업 dictionary.html 345 ~ 349 usageHtml — 표 ‘위치(영역 › 엔터티) | 컬럼(컬럼명)’, 영역은 그 엔터티로 가는 링크
+    const list = detailOf(page).getByRole('tabpanel').locator('table tbody tr');
     await expect(list).toHaveCount(1);
-    await expect(list.first()).toContainText(`${AREA} › ${ENT.name}.${TU.name}`);
+    await expect(list.first().locator('td')).toHaveText([`${AREA} › ${ENT.name}`, TU.abbr]);
+    await expect(list.first().getByRole('link', { name: AREA, exact: true })).toHaveAttribute('href', /^\/model\?area=[^&]+&focus=[^&]+$/);
     // ‘안 씀(모델에서)’ 필터 — 모델에서 안 쓰는 용어는 들어가고 쓰는 용어는 빠진다
     await gotoIdle(page, `/dictionary?q=${encodeURIComponent(M)}`);
     await openFilter(page);
@@ -597,21 +598,6 @@ test.describe('모델에서 쓰는 용어', () => {
     await page.locator('#chg-body').getByLabel('도메인', { exact: true }).fill(dom2);
     await expect(page.locator('#chg-body')).not.toContainText('곳의 타입이 바뀝니다');
   });
-});
-
-// ─────────────────────────── 도메인 폼 ───────────────────────────
-test('[BH-dictionary-155] 도메인 폼 — 시스템 전용 타입인데 적용 범위가 다르면 ‘{X}는 {시스템} 전용 타입 — 도메인도 같은 시스템 전용으로만 만들 수 있음’ 막힘', async ({ page, accountAuth }) => {
-  P3('시스템 전용 논리 타입 — g6b-ledger G6B09(시드 · 만드는 화면/API 없음, 데이터 타입 화면 P3)');
-  await open(page, accountAuth, 'tmod', '/dictionary?req=domain');
-  const form = page.getByRole('complementary', { name: '바구니 · 신청하기' }).locator('.rq-form[data-rq="domain"]');
-  await expect(form).toBeVisible();
-  const type = form.getByLabel(/물리 타입|데이터 타입/).first();
-  const opt = (await type.locator('option').allInnerTexts()).find((x) => /전용/.test(x));
-  if (!opt) throw new Error('시스템 전용 타입 선택지가 없다');
-  await type.selectOption({ label: opt });
-  await form.getByLabel('적용 범위').selectOption({ label: '기관 공통' });
-  await expect(form).toContainText(/는 .+ 전용 타입 — 도메인도 같은 시스템 전용으로만 만들 수 있음/);
-  await expect(form.getByRole('button', { name: /담기/ })).toHaveAttribute('aria-disabled', 'true');
 });
 
 // ─────────────────────────── 사전 표(dict-grid) 도메인분류 탭 ───────────────────────────

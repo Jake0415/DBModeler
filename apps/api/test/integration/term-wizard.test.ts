@@ -361,13 +361,15 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
   const count = async (userId: string, areaId: string) => (await pg.owner.db.select().from(T).where(and(eq(T.userId, userId), eq(T.areaId, areaId)))).length;
 
   it('[BH-term-wizard-070] 저장 · 다시 열기 — 자기 것만, 낡은 rev는 409', async () => {
-    expect(await get('tmod', eHr)).toMatchObject({ status: 404 });
+    const none = await get('tmod', eHr); // 없으면 204 · 본문 없음(T-P3-054)
+    expect(none.status).toBe(204);
+    expect(none.headers.etag).toBeUndefined();
     expect(await put('tmod', eHr, null)).toMatchObject({ status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', field: 'If-Match' } });
     const r = await put('tmod', eHr, '0');
     expect(r).toMatchObject({ status: 200, body: { rev: 1, draft: draft() } });
     expect(r.headers.etag).toBe('1');
     expect(await get('tmod', eHr)).toMatchObject({ status: 200, body: { rev: 1, draft: draft() }, headers: { etag: '1' } });
-    for (const who of ['tda', 'tview', 'tadm']) expect((await get(who, eHr)).status, who).toBe(404);
+    for (const who of ['tda', 'tview', 'tadm']) expect((await get(who, eHr)).status, who).toBe(204);
     for (const rev of ['0', '7']) expect(await put('tmod', eHr, rev), rev).toMatchObject({ status: 409, body: { code: 'CONFLICT_STALE_REVISION' } });
     expect(await put('tmod', eHr, '1', draft({ step: 4 }))).toMatchObject({ status: 200, body: { rev: 2, draft: { step: 4 } } });
     // 다른 사람이 지워도 내 것은 남는다
@@ -375,7 +377,7 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
     expect((await get('tmod', eHr)).status).toBe(200);
     expect((await del('tmod', eHr)).status).toBe(204);
     expect((await del('tmod', eHr)).status).toBe(204);
-    expect((await get('tmod', eHr)).status).toBe(404);
+    expect((await get('tmod', eHr)).status).toBe(204);
   });
 
   it('동시에 처음 저장하면 하나만 된다', async () => {
@@ -403,7 +405,7 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
       expect(await get('tviewx', eRq)).toMatchObject({ status: 403, body: { code: 'FORBIDDEN_SCOPE' } });
       expect(await count('tviewx', eRq)).toBe(0);
     } finally { await pg.owner.db.insert(US).values({ userId: 'tviewx', systemCode: 'RQMS' }); }
-    expect((await get('tviewx', eRq)).status).toBe(404);
+    expect((await get('tviewx', eRq)).status).toBe(204);
   });
 
   it('30일 지난 것은 없는 것이고, 열지 않은 것도 정리한다', async () => {
@@ -411,7 +413,7 @@ describe('통합: 용어 자동분석(T-P3-602b)', () => {
     await put('town', eHr, '0');
     await put('taud', eHr, '0');
     await old();
-    expect((await get('town', eHr)).status).toBe(404);
+    expect((await get('town', eHr)).status).toBe(204);
     expect(await count('town', eHr)).toBe(0);
     expect(await put('taud', eHr, '1')).toMatchObject({ status: 409 }); // 지난 rev로는 이어 쓰지 못한다
     expect((await put('taud', eHr, '0')).status).toBe(200);

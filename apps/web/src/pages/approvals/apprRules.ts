@@ -474,7 +474,7 @@ export function transitionFailure(r: { status: number; error: ApiError } | undef
     const vers = recheckVers(det?.rulesVerAtSubmit, det?.rulesVer);
     if (c.kind === 'approve' && Array.isArray(re) && c.doc.type === 'model') {
       // 모델 확정 — 제출 사본 재검사 실패(목업 895줄). 논리 · 물리 미동기화는 미준수와 나눠 말한다
-      const sync = re.filter((x) => /sync/i.test(String((x as { key?: unknown } | null)?.key ?? ''))).length;
+      const sync = re.filter((x) => (x as { grp?: unknown } | null)?.grp === 'sync').length;
       const why = [re.length - sync ? `미준수 ${re.length - sync}건` : '', sync ? `논리 · 물리 미동기화 ${sync}건` : ''].filter(Boolean).join(' · ');
       return { kind: 'toast', text: `재검사 실패${vers}. 제출된 모델에 ${why}이 있어 승인하지 않았습니다. 이력에 남겼습니다`, refetch: true };
     }

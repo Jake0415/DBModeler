@@ -81,7 +81,7 @@ export const TERM_WIZARD_OPS = {
   },
   termDraftGet: {
     summary: '저장한 분석',
-    description: '권한: model.view + 열람 범위. 자기 것만 — 다른 사람의 것은 있는지도 알리지 않는다(없음 = 404). **이 영역을 더 볼 수 없으면 저장한 행을 지우고 403 FORBIDDEN_SCOPE**(R-28 — 볼 수 없게 된 모델의 흔적을 남기지 않는다). 30일 지난 것은 없는 것으로 보고 지운다. 저장 본문에는 이름이 없다 — 화면은 termAnalysisRun 결과와 id로 맞춘다(사라진 id는 버린다). ETag = rev.',
+    description: '권한: model.view + 열람 범위. 자기 것만 — 다른 사람의 것은 있는지도 알리지 않는다(없음 = 204 · 본문 없음, 404는 영역이 없을 때).**이 영역을 더 볼 수 없으면 저장한 행을 지우고 403 FORBIDDEN_SCOPE**(R-28 — 볼 수 없게 된 모델의 흔적을 남기지 않는다). 30일 지난 것은 없는 것으로 보고 지운다. 저장 본문에는 이름이 없다 — 화면은 termAnalysisRun 결과와 id로 맞춘다(사라진 id는 버린다). ETag = rev.',
   },
   termDraftSave: {
     summary: '분석 저장(자동 저장)',

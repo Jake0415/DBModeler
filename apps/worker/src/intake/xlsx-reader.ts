@@ -308,6 +308,36 @@ export interface StreamXlsxResult { sheet: string | null; rows: number; cells: n
 /** 행 처리기가 던진 오류 — 읽기 오류(FILE_UNREADABLE)로 바꾸지 않고 그대로 던진다 */
 class RowHandlerError extends Error { constructor(readonly inner: unknown) { super('row handler'); } }
 
+/** 고른 시트들의 행 요소 수(머리글 · 빈 행 포함 — 진행률의 전체 값). 글자만 훑어 셀을 풀지 않는다. 상한 · 오류는 streamXlsxRows와 같다 */
+export async function countXlsxRows(file: string, o: ReadOptions & { sheets: (names: string[]) => number[] }): Promise<number> {
+  const g = makeGuard(o);
+  let opened: Awaited<ReturnType<typeof inspectZip>>;
+  try { opened = await inspectZip(file, o.limits, g); } catch (e) { g.dispose(); throw e; }
+  const { zip, entries, names } = opened;
+  try {
+    const parts = names.filter((x) => entries[`xl/worksheets/sheet${x.no}.xml`]);
+    let n = 0;
+    for (const at of new Set(o.sheets(parts.map((p) => p.name)))) {
+      const p = parts[at];
+      if (!p) continue;
+      let tail = '';
+      for await (const t of entryText(zip, `xl/worksheets/sheet${p.no}.xml`, () => {}, g)) {
+        // 조각 경계에 걸린 태그는 남겨 두었다가 다음 조각과 함께 센다
+        const s = tail + t, cut = s.lastIndexOf('<');
+        n += (s.slice(0, Math.max(cut, 0)).match(/<(?:[\w.-]+:)?row[\s/>]/g) ?? []).length;
+        tail = cut < 0 ? '' : s.slice(cut);
+      }
+    }
+    return n;
+  } catch (e) {
+    if (e instanceof XlsxReadError) throw e;
+    throw fail('FILE_UNREADABLE', `엑셀을 읽을 수 없습니다: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    g.dispose();
+    await zip.close().catch(() => {});
+  }
+}
+
 /**
  * 시트 하나를 스트리밍으로 읽어 행마다 onRow(값 있는 행만 — 행 번호 유지). 전체 행을 모아 두지 않는다(10만 행 · 메모리 상한 — 공유 문자열만 들고 있다).
  * onRow가 Promise를 돌려주면 끝날 때까지 다음 조각을 읽지 않는다(역압 — 부르는 쪽이 묶음 INSERT를 기다린다).

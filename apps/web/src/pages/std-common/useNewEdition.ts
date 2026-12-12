@@ -10,9 +10,9 @@ import { useNavigate } from 'react-router';
 import type { ApiResult, ClientError, CommonEdition, Me } from '@neodb/api-client';
 import { COMMON_LIMITS, type CommonChange, type CommonKind } from '@neodb/domain';
 import { useApi } from '../../context';
-import { useIdempotency } from '../../lib/idempotency';
+import { idemOutcome, useIdempotency } from '../../lib/idempotency';
 import { isActive } from '../../notify/active';
-import { identityEpochNow, useIdentityEpoch } from '../../session/sessionIdentity';
+import { applyIdentity, identityEpochNow, ME_QUERY_KEY, useIdentityEpoch } from '../../session/sessionIdentity';
 import { actorRefused } from '../../session/actor';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
@@ -21,7 +21,7 @@ import { useToast } from '../../shell/Toast';
 import { saveBlob } from '../ddl/outputsPort';
 import { ListError } from '../dictionary/fail';
 import { commonPort, type CommonBatch, type CommonRow, type Page, type PickBody, type RowFilter } from './port';
-import { HELD_TEXT, OPEN_TEXT, STALE_REV_TEXT, STALE_TEXT, isApplying, openIn, openRef, submitBlock, submitProblems, uploadBlock, verOfFile } from './newEdition';
+import { BLOCKED_TEXT, HELD_TEXT, OPEN_TEXT, STALE_REV_TEXT, STALE_TEXT, isApplying, isBlocked, openIn, openRef, submitBlock, submitProblems, uploadBlock, verOfFile } from './newEdition';
 import type { Supplement } from './supplement';
 
 const READ_POLL_MS = 1000;
@@ -137,6 +137,10 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
     queryFn: async ({ signal }: { signal: AbortSignal }) => unwrap(await port.rows(id!, f, at, limit, signal)),
   });
   const rows = useQuery<Page<CommonRow>, ListError>({ ...rowsOf({ ...(fG ? { change: fG } : {}), ...(fK ? { kind: fK } : {}) }, cursor, ROWS_PAGE), placeholderData: (p) => p });
+  // 걸러 보는 목록이 여러 쪽이면 다른 쪽에 고르지 않은 항목이 있는지 따로 묻는다(F-1224) — 막힌 항목은 고를 수 없으니 세지 않고, 다 보지 못하면 ‘남음’
+  const paged = !!(fG || fK) && (page.length > 1 || !!rows.data?.nextCursor);
+  const unpicked = useQuery<Page<CommonRow>, ListError>(rowsOf({ ...(fG ? { change: fG } : {}), ...(fK ? { kind: fK } : {}), picked: false }, null, ROWS_PAGE, paged));
+  const restUnpicked = paged && !(unpicked.data && !unpicked.data.nextCursor && unpicked.data.items.every(isBlocked));
   const blockRows = useQuery<Page<CommonRow>, ListError>(rowsOf({ level: 'block' }, null, ISSUE_ROWS, !!ready?.counts?.block));
   const warnRows = useQuery<Page<CommonRow>, ListError>(rowsOf({ level: 'warn' }, null, ISSUE_ROWS, !!ready?.counts?.warn));
 
@@ -221,6 +225,8 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
 
   /* 원본 올리기 */
   const uploadIdem = useIdempotency();
+  /** 응답을 받지 못해 결과를 모르는 올리기 */
+  const lost = useRef<{ sig: string; again: boolean } | null>(null);
   /** 방금 올린 묶음 — 읽기가 끝나면 한 번 알린다 */
   const watch = useRef<{ id: string; again: boolean } | null>(null);
   const block = uploadBlock({ ver: badVer, current: cur, open: openIn(open), curDoc: o.current?.docId ?? null });
@@ -233,8 +239,11 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
     setBadVer(null);
     setBusy(true);
     try {
-      const again = !!batch;
-      if (batch) {
+      const sig = JSON.stringify([file.name, file.size, file.lastModified, ver]);
+      // 결과를 모르던 올리기를 같은 파일로 다시 — 지금 보이는 묶음은 그때 만들어진 것일 수 있어 취소하지 않는다. 같은 키라 서버가 그 묶음을 돌려준다(F-1224)
+      const retry = lost.current?.sig === sig ? lost.current : null;
+      const again = retry ? retry.again : !!batch;
+      if (batch && !retry) {
         const d = await inOrder(() => port.discard(batch.id, revOf(batch.id)));
         // 취소를 기다리는 사이 계정이 바뀌었으면 앞 계정의 파일을 새 계정으로 올리지 않는다
         if (!d || !same()) return;
@@ -244,9 +253,10 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
           return d.error.code === 'CONFLICT_STALE_REVISION' ? toast(STALE_REV_TEXT, 'danger') : fail('앞에 올린 원본을 취소하지 못했습니다', d);
         }
       }
-      const r = await port.upload(file, ver, uploadIdem.key(JSON.stringify([file.name, file.size, file.lastModified, ver])));
+      const r = await port.upload(file, ver, uploadIdem.key(sig));
       uploadIdem.settle(r);
       if (!same()) return;
+      lost.current = idemOutcome(r) === 'unclear' ? { sig, again } : null;
       setPage([null]);
       setBlocked(null);
       if (!r.ok) {
@@ -346,10 +356,26 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
     setBusy(true);
     try {
       // 앞에 줄 서 있던 쓰기가 실패했으면 사용자가 본 것과 다른 내용이라 보내지 않는다
-      const r = await inOrder(async () => (failed.current === failedBefore ? port.submit(bid, revOf(bid), body, submitIdem.key(JSON.stringify([bid, revOf(bid), body]))) : 'held'));
-      if (r && r !== 'held') submitIdem.settle(r);
+      const r = await inOrder(async () => {
+        if (failed.current !== failedBefore) return 'held';
+        // 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 보내지 않는다(BH-std-common-049)
+        const who = await api.call('authGetMe', {});
+        if (!who.ok || !same()) return who.ok ? null : { denied: who };
+        if (who.data.id !== uid) return { switched: who.data };
+        const sent = await port.submit(bid, revOf(bid), body, submitIdem.key(JSON.stringify([bid, revOf(bid), body])));
+        submitIdem.settle(sent);
+        return sent;
+      });
       if (!r || !same()) return;
       if (r === 'held') return toast(HELD_TEXT, 'danger');
+      if ('denied' in r && r.denied) return fail('신청하지 않았습니다', r.denied);
+      if ('switched' in r) {
+        toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${r.switched.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+        // D-056 — 이전 계정의 원본 · 비교 · 사유를 바로 가리고(정체 전환 → 계정별 캐시 · 이 화면 상태를 비움), 셸의 세션 확인(나 다시 묻기)을 시작한다(TP3054-01)
+        if (applyIdentity(qc, r.switched)) qc.setQueryData(ME_QUERY_KEY, r.switched);
+        void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        return;
+      }
       if (r.ok) {
         void qc.invalidateQueries({ queryKey: ['approvals'] });
         void qc.invalidateQueries({ queryKey: ['std'] });
@@ -373,6 +399,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
         if (e.code === 'CONFLICT_DUPLICATE' && items.length) return toast(`다른 신청에서 신청 중인 항목이 있어 올리지 못했습니다: ${items.join(', ')}`, 'danger');
         if (det?.reason === 'open') return toast(OPEN_TEXT, 'danger');
         if (det?.reason === 'done') return toast(`공통표준 ${ready.ver}는 이미 현재 판이거나 앞선 판입니다`, 'danger');
+        if (det?.reason === 'blocked') return toast(BLOCKED_TEXT, 'danger');
         if (det?.reason === 'empty') return toast('반영할 항목을 하나 이상 고르세요', 'danger');
       }
       fail('신청하지 않았습니다', r);
@@ -388,6 +415,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
     if (lastEpoch.current === epoch) return;
     lastEpoch.current = epoch;
     watch.current = null;
+    lost.current = null;
     sent.current.clear();
     setAsking(null);
     setLocalId(null);
@@ -401,7 +429,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
   const counts = ready?.counts ?? null;
   return {
     port, list, batches, openDoc: open?.doc ?? null, openHidden: !!open && !open.doc, openApply: open?.batch.apply ?? null, batch, batchError: gone ? null : bq.error, ready, counts, total: counts ? counts.add + counts.change + counts.retire : null,
-    block, round: round ?? String(roundN), roundN, setRound, why, setWhy, fG, fK, setFilter, page, setPage, rows, blockRows, warnRows, opt, pick, takeFile, upload, asking, setAsking, busy, blocked, deny, submit, report,
+    block, round: round ?? String(roundN), roundN, setRound, why, setWhy, fG, fK, setFilter, page, setPage, rows, restUnpicked, blockRows, warnRows, opt, pick, takeFile, upload, asking, setAsking, busy, blocked, deny, submit, report,
     suppFail: readyId ? suppFail : [], resendSupps,
   };
 }

@@ -51,7 +51,7 @@ export class AppGuard implements CanActivate {
     const token = req.cookies?.[SESSION_COOKIE];
     // 사람이 한 활동이 아닌 요청(SSE 연결)은 유휴 시각을 늘리지 않는다(T-P3-702)
     const r = isPassiveSession(ctx) ? await this.sessions.resolve(token, { touch: false }) : await this.sessions.resolve(token);
-    // 401 셋(판정 ①): 쿠키 없음 AUTH_REQUIRED · 유휴 · 절대 만료 · 행 없음 SESSION_EXPIRED · 회수 · 중지 · 기한 지남 SESSION_REVOKED
+    // 401 셋(판정 ①): 쿠키 없음 AUTH_REQUIRED · 유휴 · 절대 만료 · 행 없음 · 계정 사용 기한 지남 SESSION_EXPIRED · 회수 · 중지 SESSION_REVOKED
     if ('reason' in r) throw fail(r.reason);
     req.session = r.session;
     // 행위자 확인(F-721 · D-077 · T-P3-002) — 인증 직후 · 변경 전용 세션 · 권한 판정 전: 쓰기 요청의 행위자 헤더 ≠ 세션 계정(또는 없음 · 복수)이면

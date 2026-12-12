@@ -40,6 +40,10 @@ test('[S-27][BH-std-common-049] 같은 브라우저의 다른 탭에서 사용�
     await p.getByRole('button', { name: '신청하기', exact: true }).click();
     const t = toastWith(p, `다른 탭에서 사용자가 바뀌었습니다(지금 ${acct('tda2').name}) — 새로고침한 뒤 다시 처리하세요`);
     await expect(t).toBeVisible();
+    // [TP3054-01] 새로고침을 누르기 전에 이전 계정의 원본 파일명 · 비교 목록 · 신청 사유가 사라진다(D-056)
+    await expect(p.locator('#fname')).toHaveCount(0);
+    await expect(p.locator('.diff-tbl tbody tr[data-key]')).toHaveCount(0);
+    await expect(p.getByText('다른 사람이 올리면 안 되는 사유')).toHaveCount(0);
     await t.getByRole('button', { name: '새로고침' }).click();
     await expect(p.locator('#fname')).toHaveCount(0);
   } finally {

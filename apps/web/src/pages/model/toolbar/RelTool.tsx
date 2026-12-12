@@ -8,6 +8,7 @@ import type { ModelCtx } from '../registry';
 import { enterMode, startXor } from '../relations/flows';
 import { REL_LABEL, type RelType } from '../relations/relOps';
 import { setRel, useRel } from '../relations/relStore';
+import { setSystemView } from '../system/sysToggle';
 import { usePhysCtx } from '../phys/usePhys';
 import type { Mode } from '../phys/physView';
 
@@ -139,15 +140,8 @@ export function SysButton({ ctx }: { ctx: ModelCtx }) {
       className={`tb${st.sys ? ' on' : ''}`}
       id="b-sys"
       aria-pressed={st.sys}
-      onClick={() => {
-        setRel({ sys: !st.sys, menu: false, parent: null, picker: null });
-        if (!st.sys) {
-          ctx.actions.setTool('select');
-          ctx.actions.select(null);
-          // 표 보기도 푼다(목업 2705 closeGrid — 숨은 단추를 코드가 누르는 경로: 참조 가져오기 · ?sys=1, BH-model-108)
-          if (ctx.g.grid) ctx.g.closeGrid();
-        }
-      }}
+      // 표 보기도 푼다(목업 2705 closeGrid — 숨은 단추를 코드가 누르는 경로: 참조 가져오기 · ?sys=1, BH-model-108)
+      onClick={() => setSystemView(ctx, !st.sys)}
     >
       시스템 전체
     </button>

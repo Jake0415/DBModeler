@@ -63,6 +63,9 @@ const conflict = (reason: string, detail: Record<string, unknown> = {}) => fail(
  * 확정 신청은 여전히 막는다(model-versions 신청 검사 — 미준수 0건).
  */
 export const confirmBlocks = (items: readonly ModelCheckItem[]): ModelCheckItem[] => items.filter((i) => i.lvl === 'block' && i.code !== 'attrGone');
+/** 검증 결과 → 재검사 실패 문제(막음만). grp = 검증 묶음 — 미동기화 나눔이 이것을 본다(F-1222) */
+export const recheckProblemsOf = (items: readonly ModelCheckItem[]): ApplyProblem[] =>
+  items.filter((i) => i.lvl === 'block').map((i) => ({ key: [i.en, i.a].filter(Boolean).join('.') || i.grp, message: i.msg, grp: i.grp }));
 
 @Injectable()
 export class ModelEffectsService implements ModelEffectsPort {
@@ -89,7 +92,7 @@ export class ModelEffectsService implements ModelEffectsPort {
     return {
       ok: false,
       rulesVer: policy.ver,
-      problems: blocks.map((i) => ({ key: [i.en, i.a].filter(Boolean).join('.') || i.grp, message: i.msg })),
+      problems: recheckProblemsOf(blocks),
     };
   }
 

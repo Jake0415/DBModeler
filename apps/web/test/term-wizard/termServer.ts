@@ -94,7 +94,7 @@ export function fakeTerm(me: Me | null, o: { areas?: Parameters<typeof fakeStd>[
     }
     if (/\/term-draft$/.test(u.pathname)) {
       log(`draft${method}`);
-      if (method === 'GET') return f.draft ? { status: 200, body: f.draft } : { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
+      if (method === 'GET') return f.draft ? { status: 200, body: f.draft } : { status: 204 };
       if (method === 'DELETE') {
         f.draft = null;
         return { status: 204 };
@@ -118,7 +118,7 @@ export function fakeTerm(me: Me | null, o: { areas?: Parameters<typeof fakeStd>[
     if (/\/outputs\/compliance$|\/compliance$/.test(u.pathname)) return { status: 200, body: { bad: 0, basis: {}, ex: 0, gone: 0, na: 0, off: 0, rate: null, req: 0, rule: 0, tot: 0, entities: f.entities.map((e) => ({ ...e, bad: 0, tot: 0, violations: [] })) } };
     if (u.pathname === '/api/v1/dictionary/check') {
       log('check');
-      return take('check') ?? { status: 501, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+      return take('check') ?? { status: 200, body: { policyVer: 3, blocking: false, results: [] } };
     }
     if (u.pathname === '/api/v1/candidates' && method === 'GET') return { status: 200, body: { items: f.cands.map((c, i) => ({ id: `C${i}`, kind: 'word', abbr: '', ...c })), counts: {}, nextCursor: null } };
     if (u.pathname === '/api/v1/candidates' && method === 'POST') {
