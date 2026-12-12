@@ -80,8 +80,9 @@ async function login(page: Page, auth: { login: (a: ReturnType<typeof acct>) => 
   await page.waitForURL((u) => !u.pathname.startsWith('/login'));
 }
 /** 2단계까지 — 파일을 고르고 [열 매핑 확인]을 누른다. 반환 = 만든 묶음 ID · 올리기(202)까지 걸린 시간 */
-async function upload(page: Page, file: string): Promise<{ id: string; ms: number }> {
+async function upload(page: Page, file: string, beforeStart?: () => Promise<void>): Promise<{ id: string; ms: number }> {
   await page.goto('/excel-import?kind=단어');
+  await beforeStart?.();
   await page.locator('#next').click();
   await page.locator('#file-in').setInputFiles(file);
   const t0 = Date.now();
@@ -92,6 +93,75 @@ async function upload(page: Page, file: string): Promise<{ id: string; ms: numbe
   expect(res.status()).toBe(202);
   return { id: ((await res.json()) as { id: string }).id, ms: Date.now() - t0 };
 }
+
+/**
+ * F-1256-04 — 화면 진행 막대(#prog-bar aria-valuenow)가 바뀔 때마다 브라우저 안에서 적는다(처리 시작 전에 등록 — 250ms 표본 사이 값을 놓치지 않게).
+ * 막대가 새로 그려지는 것(childList)과 값이 바뀌는 것(attributes) 둘 다 본다.
+ */
+async function watchProgress(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __prog: number[] };
+    w.__prog = [];
+    const take = () => {
+      const v = Number(document.querySelector('#prog-bar')?.getAttribute('aria-valuenow') ?? NaN);
+      if (Number.isFinite(v) && v !== w.__prog.at(-1)) w.__prog.push(v);
+    };
+    new MutationObserver(take).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-valuenow'] });
+    take();
+  });
+}
+/**
+ * F-1256-06 — 결과 표 스크롤 한 번(브라우저 안에서 돈다 — evaluate에 그대로 넘긴다). scrollTop을 바꾼 뒤 프레임마다 확인:
+ * - last 없음: 보이는 칸 가운데 자리에 결과 행(tr[data-n])이 그려질 때까지. want = 그 자리에 와야 할 행 번호(data-r — 첫 결과 행이 2)
+ * - last 있음: 그 data-r 행이 보이는 칸 안에 다 들어올 때까지(끝 행 도달)
+ * - 가운데가 끝 행(maxR) 아래 여백이면 끝 행이 보이는 칸 안에 그려질 때까지
+ * 10초 안에 못 찾으면 r = null.
+ */
+function scrollProbe(e: HTMLElement, a: { top: number | 'end'; last: string | null; maxR: number }): Promise<{ ms: number; r: number | null; want: number | null; why?: string }> {
+  return new Promise((done) => {
+    const t0 = performance.now();
+    e.scrollTop = a.top === 'end' ? e.scrollHeight : a.top;
+    const tick = () => {
+      const box = e.getBoundingClientRect();
+      let hit: HTMLElement | null = null;
+      let want: number | null = null;
+      const lastIn = (r: string) => {
+        const tr = e.querySelector<HTMLElement>(`#grid-body tr[data-r="${r}"]`);
+        const rb = tr?.getBoundingClientRect();
+        return tr && rb && rb.height > 0 && rb.top >= box.top && rb.bottom <= box.top + e.clientHeight + 1 ? tr : null;
+      };
+      if (a.last) {
+        hit = lastIn(a.last);
+        want = Number(a.last);
+      } else {
+        const head = e.querySelector('#grid-head')?.getBoundingClientRect().height ?? 0;
+        const rowH = e.querySelector<HTMLElement>('#grid-body tr[data-n]')?.getBoundingClientRect().height ?? 0;
+        // 상자와 창이 겹치는 부분(실제로 보이는 칸)의 가운데 — 상자가 창 아래로 넘칠 수 있다
+        const y = (Math.max(box.top + head, 0) + Math.min(box.top + e.clientHeight, window.innerHeight)) / 2;
+        if (rowH > 0) want = Math.floor((e.scrollTop + (y - box.top) - head) / rowH) + 2;
+        // 맨 끝에서는 표 아래 여백이 가운데에 올 수 있다 — 그때 목표 = 끝 행이 보이는 칸 안에 그려질 것
+        if (want !== null && want > a.maxR) {
+          want = a.maxR;
+          hit = lastIn(String(a.maxR));
+        } else {
+          // 그 높이를 덮는 그려진 결과 행(배치 상자 기준 — 점 찍기는 칸 사이 틈에서 표를 집는다)
+          hit = [...e.querySelectorAll<HTMLElement>('#grid-body tr[data-n]')].find((tr) => { const rb = tr.getBoundingClientRect(); return rb.height > 0 && rb.top <= y && rb.bottom > y; }) ?? null;
+        }
+      }
+      if (hit) return done({ ms: performance.now() - t0, r: Number(hit.dataset['r']), want });
+      if (performance.now() - t0 > 10_000) {
+        // 못 찾음 — 실패 메시지에 상자 · 창 크기와 그 자리의 요소를 남긴다
+        const trs = [...e.querySelectorAll<HTMLElement>('#grid-body tr[data-n]')];
+        const span = (tr?: HTMLElement) => (tr ? `${tr.dataset['r']}@${Math.round(tr.getBoundingClientRect().top)}~${Math.round(tr.getBoundingClientRect().bottom)}` : '-');
+        const at = [`그린 행 ${trs.length}개 ${span(trs[0])} … ${span(trs.at(-1))} · scrollTop ${e.scrollTop}/${e.scrollHeight}`, ...document.elementsFromPoint(box.left + 20, (box.top + Math.min(box.bottom, window.innerHeight)) / 2).slice(0, 4).map((x) => `${x.tagName}#${x.id}.${x.className}`)];
+        return done({ ms: performance.now() - t0, r: null, want, why: `상자 ${JSON.stringify(box)} · 보이는 높이 ${e.clientHeight} · 창 ${window.innerWidth}x${window.innerHeight} · 그 자리 ${at.join(' > ')}` });
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+}
+const readProgress =(page: Page) => page.evaluate(() => [...((window as unknown as { __prog?: number[] }).__prog ?? [])]);
 
 let batchId = '';
 /** 첫 시험이 잰 화면 진행 막대(aria-valuenow) 표본 */
@@ -117,6 +187,16 @@ async function judgeFresh(areaId: string, gen: number, from: number, limitMs = 6
   }
 }
 
+/** 영역의 최신 판정 머리 판의 컬럼 판정(지운 것 빼고) — 상태별 수 · 행들의 사전 세대 최소값 */
+async function attrJudge(areaId: string): Promise<{ st: Record<string, number>; minGen: number }> {
+  const r = await sql<{ st: string; n: string; g: string }>(
+    `select a.st, count(*) n, min(a.dict_gen) g from model.attr_idx a
+      where a.area_id = $1 and not a.gone and a.ver = (select max(ver) from model.judge_heads where area_id = $1) group by a.st`,
+    [areaId],
+  );
+  return { st: Object.fromEntries(r.map((x) => [x.st, Number(x.n)])), minGen: Math.min(...r.map((x) => Number(x.g))) };
+}
+
 test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제로 오른다', async ({ page, accountAuth, baseURL }, info) => {
   test.setTimeout(900_000);
   const file = info.outputPath('3만행.xlsx');
@@ -125,28 +205,26 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
   const mem0 = { worker: peakMb(worker?.pid ?? null), api: peakMb(api) };
   await login(page, accountAuth, 'tmodin');
   const c = await apiLogin(baseURL!, 'tmodin');
-  const up = await upload(page, file);
+  // F-1256-04: 화면 진행 막대 관찰은 올리기(처리 시작) 전에 등록한다
+  const up = await upload(page, file, () => watchProgress(page));
   batchId = up.id;
   // 화면 — 열 매핑 확인 → 3단계 검증 · 비교(진행 막대). T-P3-952: 화면 진행률이 움직이는지도 함께 본다
   await expect(page.locator('#map-ok')).toBeVisible({ timeout: 30_000 });
   await page.locator('#next').click();
   await expect(step(page)).toContainText('검증·비교');
-  const bar = () => page.locator('#prog-bar').getAttribute('aria-valuenow').then((v) => Number(v ?? NaN)).catch(() => NaN);
   // 서버 진행률 표본 — 묶음이 ready가 될 때까지
   const t0 = Date.now();
   const samples: number[] = [];
-  const ui: number[] = [];
   let b = await getBatch(c, up.id);
   while (b.status === 'reading') {
     expect(Date.now() - t0, '검증이 10분 안에 끝나야 한다').toBeLessThan(600_000);
     if (b.rowsDone !== samples.at(-1)) samples.push(b.rowsDone);
-    const v = await bar();
-    if (Number.isFinite(v) && v !== ui.at(-1)) ui.push(v);
     await new Promise((r) => setTimeout(r, 250));
     b = await getBatch(c, up.id);
   }
   const ms = Date.now() - t0;
-  note('화면 진행률', `진행 막대 aria-valuenow 표본 ${ui.join(' → ')}`);
+  const ui = await readProgress(page);
+  note('화면 진행률', `진행 막대 aria-valuenow 표본(관찰 — 바뀔 때마다) ${ui.join(' → ')}`);
   await c.dispose();
   const mem1 = { worker: peakMb(worker?.pid ?? null), api: peakMb(api) };
   note('3만 행',`파일 ${(size / 1024 / 1024).toFixed(1)}MB · 올리기(202) ${secs(up.ms)} · 검증 · 분류 ${secs(ms)} · 진행률 표본 ${samples.join(' → ')}`);
@@ -233,19 +311,25 @@ test('[T11][BH-excel-import-058] 결과 표 3만 행 — 그리는 행 약 40개
   await expect(chip(page, '').locator('.n')).toHaveText(String(ROWS));
   const scroller = page.locator('#grid-scroll');
   const maxTop = await scroller.evaluate((e) => e.scrollHeight - e.clientHeight);
+  // F-1256-06: 스크롤 시간 = scrollTop을 바꾼 때부터 그 위치(보이는 칸 가운데)의 행이 실제로 그려질 때까지 — 브라우저 안에서 프레임마다 확인
   const heights: number[] = [];
   for (let k = 0; k <= 20; k++) {
-    const t = Date.now();
-    await scroller.evaluate((e, top) => { e.scrollTop = top; }, Math.round((maxTop * k) / 20));
-    await expect(rows.first()).toBeVisible();
-    heights.push(Date.now() - t);
+    const hit = await scroller.evaluate(scrollProbe, { top: Math.round((maxTop * k) / 20), last: null, maxR: ROWS + 1 });
+    expect(hit.r, `스크롤 ${k * 5}% — 가운데 자리의 행이 10초 안에 그려진다(기대 data-r ${hit.want}) ${hit.why ?? ''}`).not.toBeNull();
+    expect(Math.abs(hit.r! - hit.want!), `스크롤 ${k * 5}% — 그려진 행 data-r ${hit.r}이 목표 위치 행 ${hit.want}`).toBeLessThanOrEqual(1);
+    heights.push(hit.ms);
     const n = await rows.count();
     expect(n, `스크롤 ${k * 5}% — 빈 화면이 아님`).toBeGreaterThan(5);
     dom.push(n);
   }
-  // 맨 끝 = 마지막 행
-  await scroller.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  // 맨 끝 = 마지막 행 — 맨 위로 돌아간 뒤(첫 행이 그려진 것 확인) 한 번에 끝으로: 끝 행이 보이는 칸 안에 그려질 때까지 따로 잰다
+  const home = await scroller.evaluate(scrollProbe, { top: 0, last: null, maxR: ROWS + 1 });
+  expect(home.r, '맨 위로 — 첫 결과 행 근처가 그려진다').not.toBeNull();
+  expect(home.r!, '맨 위로 — 첫 결과 행 근처').toBeLessThanOrEqual(20);
+  const end = await scroller.evaluate(scrollProbe, { top: 'end' as const, last: String(ROWS + 1) as string | null, maxR: ROWS + 1 });
+  expect(end.r, `끝 행(data-r ${ROWS + 1})이 10초 안에 그려진다`).toBe(ROWS + 1);
   await expect(page.locator(`#grid-body tr[data-r="${ROWS + 1}"]`)).toBeVisible();
+  const endMs = Math.round(end.ms);
   // 거르기 — 오류만
   const tf = Date.now();
   await chip(page, 'err').click();
@@ -253,7 +337,7 @@ test('[T11][BH-excel-import-058] 결과 표 3만 행 — 그리는 행 약 40개
   const filterMs = Date.now() - tf;
   dom.push(await rows.count());
   const max = Math.max(...dom);
-  note('결과 표', `그린 행 최대 ${max}(합격 ≤ ${DOM_MAX}) · 첫 행 ${secs(firstMs)} · 3만 행 다 받기 ${secs(allMs)}(쪽 응답 ${api.length}번 · 합 ${secs(api.reduce((x, y) => x + y, 0))} · 최대 ${Math.round(Math.max(...api))}ms) · 스크롤 한 번 최대 ${Math.max(...heights)}ms · 오류 거르기 ${filterMs}ms`);
+  note('결과 표', `그린 행 최대 ${max}(합격 ≤ ${DOM_MAX}) · 첫 행 ${secs(firstMs)} · 3만 행 다 받기 ${secs(allMs)}(쪽 응답 ${api.length}번 · 합 ${secs(api.reduce((x, y) => x + y, 0))} · 최대 ${Math.round(Math.max(...api))}ms) · 스크롤 한 번(목표 위치 행이 그려질 때까지) 최대 ${Math.round(Math.max(...heights))} · 중앙 ${Math.round([...heights].sort((x, y) => x - y)[10]!)}ms · 끝 행 도달 ${endMs}ms · 오류 거르기 ${filterMs}ms`);
   expect(max, `DOM 결과 행 최대 ${max} — 가상화(23 §6 #3 약 40행 · ≤ ${DOM_MAX})`).toBeLessThanOrEqual(DOM_MAX);
 });
 
@@ -299,6 +383,9 @@ test('[T11][F-1126] 3만 행 신청 → DA · 최종 승인 → 반영, 영향�
   }
   const importMs = Date.now() - ti;
   const j0 = await judgeFresh(area, await dictGen(), Date.now());
+  // F-1255: 승인 전 판정 — 대상 컬럼 3,000개는 아직 미등록 단어(unreg)
+  const before = await attrJudge(area);
+  expect(before.st, `승인 전 대상 컬럼 판정 ${JSON.stringify(before.st)}`).toEqual({ unreg: COLS });
   // 신청(tmodin) — 계획 → 신청
   const c = await apiLogin(base, 'tmodin');
   let docs: string[] = [];
@@ -317,6 +404,7 @@ test('[T11][F-1126] 3만 행 신청 → DA · 최종 승인 → 반영, 영향�
     await c.dispose();
   }
   // 승인 — 문서마다 결재선 끝까지(DA tda → 업무 tbiz → 최종 town). 최종 승인 응답 = 사전 반영(같은 트랜잭션)
+  const g0 = await dictGen();
   const ta = Date.now();
   for (const d of docs) await approveAll(base, d);
   const fin = Date.now();
@@ -324,9 +412,15 @@ test('[T11][F-1126] 3만 행 신청 → DA · 최종 승인 → 반영, 영향�
   const n = Number((await sql<{ n: string }>(`select count(*) n from dict.words where name like '큰표본%' and status = 'active'`))[0]!.n);
   expect(n, '반영된 새 단어').toBe(ROWS - bigErrors(ROWS));
   const g = await dictGen();
+  // F-1255: 최종 승인(반영)이 사전 세대를 올렸어야 한다 — 같으면 아래 fresh는 승인 전 판정을 읽은 것
+  expect(g, `사전 세대 승인 전 ${g0} → 뒤 ${g}`).toBeGreaterThan(g0);
   const j1 = await judgeFresh(area, g, fin);
+  // F-1255: 대상 컬럼 판정이 실제로 바뀌었다 — 새 세대로 다시 판정한 행이고 미등록 → 조합 가능(comb)
+  const after = await attrJudge(area);
+  expect(after.minGen, `다시 판정한 컬럼의 사전 세대(최소) ${after.minGen} ≥ ${g}`).toBeGreaterThanOrEqual(g);
+  expect(after.st, `승인 뒤 대상 컬럼 판정 ${JSON.stringify(after.st)}`).toEqual({ comb: COLS });
   const counts = (await sql<{ counts: unknown }>(`select counts from model.judge_heads where area_id = $1 order by ver desc limit 1`, [area]))[0]?.counts;
-  note('3만 행 반영', `승인(DA → 최종, 반영 포함) ${secs(approveMs)} · 최종 승인 → 영향 컬럼 ${COLS.toLocaleString('en-US')}개 재판정 fresh ${secs(j1)} · (참고) 가져오기 ${secs(importMs)} · 첫 판정 ${secs(j0)} · 판정 집계 ${JSON.stringify(counts)}`);
+  note('3만 행 반영', `승인(DA → 최종, 반영 포함) ${secs(approveMs)} · 최종 승인 → 영향 컬럼 ${COLS.toLocaleString('en-US')}개 재판정 fresh ${secs(j1)} · (참고) 가져오기 ${secs(importMs)} · 첫 판정 ${secs(j0)} · 판정 집계 ${JSON.stringify(counts)} · 사전 세대 ${g0} → ${g} · 대상 컬럼 ${JSON.stringify(before.st)} → ${JSON.stringify(after.st)}(행 세대 ≥ ${after.minGen})`);
 });
 
 test('[T11][BH-excel-import-023] 10만 1행 — 상한 초과 안내, 묶음을 쓸 수 없다', async ({ page, accountAuth, baseURL }, info) => {
