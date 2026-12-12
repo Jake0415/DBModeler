@@ -807,12 +807,14 @@
       "id": "BH-_shell-061",
       "where": "세션",
       "trigger": "30분 동안 입력 없음",
-      "expected": "세션 만료 후 error.html?code=expired로 이동, 5분 전에 알림 — 목업에는 시간 측정이 없음 (목업에서 확인 필요)",
+      "expected": "입력 없이 25분이면(만료 5분 전) 닫힐 때까지 남는 알림(role=alert) ‘n분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).’ + [계속 쓰기] — 누르거나 아무 입력이면 알림이 닫히고 ‘세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다’. 30분이면 error.html?code=expired&from=<지금 화면>으로 이동 — 복귀 주소는 만료되는 순간의 주소(화면 안에서 바뀐 쿼리 · # 그대로, 시연용 idle만 뺌 — 14 §4, 2026-12-13 T-P4-010 수정 1 TP4010-04). 목업 시연: ?idle=warn(바로 알림) · ?idle=end(바로 만료) — 2026-12-13 T-P4-010",
       "roles": "전체",
       "refs": [
         "SC-57"
       ],
       "states": [
+        "home.html?idle=warn",
+        "model.html?area=rq&idle=end",
         "error.html?code=expired&from=model.html%3Farea%3Drq"
       ],
       "verify": "e2e"

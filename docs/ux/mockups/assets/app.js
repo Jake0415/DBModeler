@@ -187,14 +187,14 @@
   /* ---- approval documents: new ID per request, history is append-only ---- */
   const DOCS0 = [
     // seed sample: the 120-row upload keeps only 3 representative rows (sample: true) — the UI says so instead of pretending 120 were applied
-    { id: 'REQ-2026-0016', type: 'dict', title: '엑셀 일괄 — 용어 120건 (요구사항_용어_1차.xlsx)', req: 'kim', step: 'da', n: 120, sample: true, date: '11/16 09:20', cc: [], reason: '요구사항관리 용어 1차 적재(엑셀 가져오기)', kind: 'excel', batch: 'UP-2026-0007', key: 'batch:UP-2026-0007:0', hist: [], sub: { new: 112, chg: 4, pick: 4, conflict: 0, unuse: 0, hold: 0, ex: 8 }, items: [{ k: 'term', name: '요구사항우선순위', abbr: 'DEMND_MATER_PRIOR', dom: '순위N3', act: '추가', row: 2 }, { k: 'term', name: '요구사항완료일자', abbr: 'DEMND_MATER_CMPTN_YMD', dom: '연월일C8', act: '추가', row: 3 }, { k: 'term', id: 'T-0411', name: '산출물명', act: '변경', chg: { 설명: ['산출물의 이름', '산출물의 공식 명칭'] }, row: 4 }] },
+    { id: 'REQ-2026-0016', type: 'dict', title: '엑셀 일괄 — 용어 120건 (UP-2026-0007)', req: 'kim', step: 'da', n: 120, sample: true, date: '11/16 09:20', cc: [], reason: '요구사항관리 용어 1차 적재(엑셀 가져오기)', kind: 'excel', batch: 'UP-2026-0007', key: 'batch:UP-2026-0007:0', hist: [], sub: { new: 112, chg: 4, pick: 4, conflict: 0, unuse: 0, hold: 0, ex: 8 }, items: [{ k: 'term', name: '요구사항우선순위', abbr: 'DEMND_MATER_PRIOR', dom: '순위N3', act: '추가', row: 2 }, { k: 'term', name: '요구사항완료일자', abbr: 'DEMND_MATER_CMPTN_YMD', dom: '연월일C8', act: '추가', row: 3 }, { k: 'term', id: 'T-0411', name: '산출물명', act: '변경', chg: { 설명: ['산출물의 이름', '산출물의 공식 명칭'] }, row: 4 }] },
     { id: 'REQ-2026-0014', type: 'dict', title: '산출물제출일자 외 1건 등록', req: 'kim', step: 'da', n: 2, date: '11/17 15:02', cc: ['hyun'], reason: '요구사항관리 산출물 제출 관리 기능 추가', hist: [], items: [{ k: 'term', name: '산출물제출일자', abbr: 'DLVRBL_SBMSN_YMD', dom: '연월일C8', desc: '산출물을 발주처에 제출한 날짜', from: '구성 단어: 산출물 · 제출(공통 SBMSN) · 일자' }, { k: 'word', name: '품질검토', abbr: 'QLTRVW', eng: 'quality review', why: '업무 고유 복합어 — 품질 · 검토를 따로 쓰지 않고 감리 산출물의 품질검토를 한 단어로 관리' }] },
     { id: 'REQ-2026-0013', type: 'dict', title: "엔터티 용어 '산출물기본' 등록", req: 'kim', step: 'da', n: 1, date: '11/17 14:20', cc: [], reason: '산출물 관리 엔터티 추가', hist: [], items: [{ id: 'T-0430', name: '산출물기본', act: '추가', ent: 'rq:dlv' }] },   /* TP3019-R3-01: 신청한 엔터티의 식별자(영역:엔터티 id) */
     { id: 'REQ-2026-0012', type: 'dict', title: "단어 '수령자' 등록 (후보 전환)", req: 'lee', step: 'da', n: 1, date: '11/17 11:05', cc: ['kim'], reason: '후보 큐 4건 발생 — 수령자 RCPNT', key: 'cand:수령자', hist: [], items: [{ k: 'word', name: '수령자', abbr: 'RCPNT', eng: 'recipient', act: '추가', from: '후보 · 발생 위치 4곳' }] },
     { id: 'REQ-2026-0011', type: 'model', area: 'risk', ver: 2, title: '요구사항관리 › 리스크 v2 확정', req: 'park', step: 'da', n: 2, date: '11/16 18:02', cc: ['hyun'], reason: '리스크 등급 코드 추가', hist: [] },
     { id: 'REQ-2026-0010', type: 'dict', title: "도메인 '코드C2' 규격 변경", req: 'lee', step: 'final', n: 1, date: '11/16 17:05', cc: [], reason: '2자리 코드 허용 문자 확대', hist: [{ at: '11/16 17:40', who: '김모델', act: 'DA 승인', why: '', step: 'da' }], items: [{ id: 'D-0031', name: '코드C2', act: '변경', chg: { '허용 값': ['[A-Z]{2}', '[A-Z0-9]{2}'] } }] },
     { id: 'REQ-2026-0009', type: 'dict', title: '단어 3건 등록', req: 'park', step: 'da', n: 3, date: '11/16 09:12', cc: ['kim'], reason: '인사시스템 신규 화면', hist: [], items: [{ k: 'word', name: '교재', abbr: 'TXTBK' }, { k: 'word', name: '배부', abbr: 'DSTRB' }, { k: 'word', name: '수강', abbr: 'ATND' }] },
-    { id: 'REQ-2026-0005', type: 'dict', title: '엑셀 일괄 — 단어 86건 (기관단어_초기.xlsx)', req: 'kim', step: 'done', n: 86, date: '11/14 17:45', cc: [], reason: '기관 단어 초기 적재', kind: 'excel', batch: 'UP-2026-0006', hist: [{ at: '11/14 18:00', who: '이데이터', act: 'DA 승인', step: 'da' }, { at: '11/15 09:10', who: '이현업', act: '최종 승인', step: 'final' }] },
+    { id: 'REQ-2026-0005', type: 'dict', title: '엑셀 일괄 — 단어 86건 (UP-2026-0006)', req: 'kim', step: 'done', n: 86, date: '11/14 17:45', cc: [], reason: '기관 단어 초기 적재', kind: 'excel', batch: 'UP-2026-0006', hist: [{ at: '11/14 18:00', who: '이데이터', act: 'DA 승인', step: 'da' }, { at: '11/15 09:10', who: '이현업', act: '최종 승인', step: 'final' }] },
     { id: 'REQ-2026-0003', type: 'model', area: 'rq', ver: 4, title: '요구사항관리 › 요구사항·프로젝트 v4 확정', req: 'park', step: 'done', n: 6, date: '11/03 10:00', cc: [], reason: 'v4 확정', hist: [{ at: '11/03 10:05', who: '이데이터', act: 'DA 승인', step: 'da' }, { at: '11/03 10:20', who: '최관리', act: '최종 승인', step: 'final' }] },
     // past documents referenced by dictionary history (so every history link opens a real document)
     { id: 'REQ-2026-0008', type: 'dict', title: "용어 '수주금액' 설명 변경", req: 'lee', step: 'done', n: 1, date: '11/16 14:40', cc: [], reason: '부가세 포함 명시', applied: { applied: 1, failed: [] }, hist: [{ at: '11/16 15:00', who: '김모델', act: 'DA 승인', step: 'da' }, { at: '11/16 15:10', who: '이현업', act: '최종 승인', step: 'final' }], items: [{ k: 'term', id: 'T-0201', name: '수주금액', act: '변경', chg: { 설명: ['수주한 금액', '계약 수주 금액(부가세 포함)'] } }] },
@@ -202,7 +202,10 @@
     { id: 'REQ-2026-0001', type: 'dict', title: "단어 '산출서' 사용 중지", req: 'lee', step: 'done', n: 1, date: '10/02 13:50', cc: [], reason: '산출물로 통합', applied: { applied: 1, failed: [] }, hist: [{ at: '10/02 14:00', who: '이데이터', act: 'DA 승인', step: 'da', self: true, why: '통합 결정 회의(10/01) 반영' }, { at: '10/02 14:20', who: '이현업', act: '최종 승인', step: 'final' }], items: [{ k: 'word', id: 'W-0099', name: '산출서', act: '미사용', why: '산출물로 통합' }] }
   ];
   // seed documents written before the full common standard: an open REQ-2026-0014 is brought in line with it (제출 = SBMSN; 검수 is a common word)
-  const fixDocs = L => { (L || []).forEach(d => { if (d.id === 'REQ-2026-0014' && !['done', 'rejected'].includes(d.step)) (d.items || []).forEach(it => { if (it.abbr === 'DLVRBL_SBMT_DATE') { it.abbr = 'DLVRBL_SBMSN_YMD'; it.from = '구성 단어: 산출물 · 제출(공통 SBMSN) · 일자'; } if (it.k === 'word' && it.name === '검수' && it.abbr === 'INSPCT') Object.assign(it, { name: '품질검토', abbr: 'QLTRVW', eng: 'quality review', why: '업무 고유 복합어 — 품질 · 검토를 따로 쓰지 않고 감리 산출물의 품질검토를 한 단어로 관리' }); }); }); return L; };
+  const fixDocs = L => { (L || []).forEach(d => {
+    // F-1238 · TP4010-03: 예전에 저장된 엑셀 일괄 결재 문서 제목의 ‘(파일 이름.xlsx)’를 묶음 ID로 — 원본 열람 권한이 없는 결재 열람자에게 파일 이름을 보이지 않는다(표시 · 검색 모두 이 제목을 씀)
+    if (d.kind === 'excel' && d.batch && /\([^()]*\.(xlsx|xls|csv)\)\s*$/i.test(d.title || '')) d.title = d.title.replace(/\([^()]*\.(xlsx|xls|csv)\)\s*$/i, `(${d.batch})`);
+    if (d.id === 'REQ-2026-0014' && !['done', 'rejected'].includes(d.step)) (d.items || []).forEach(it => { if (it.abbr === 'DLVRBL_SBMT_DATE') { it.abbr = 'DLVRBL_SBMSN_YMD'; it.from = '구성 단어: 산출물 · 제출(공통 SBMSN) · 일자'; } if (it.k === 'word' && it.name === '검수' && it.abbr === 'INSPCT') Object.assign(it, { name: '품질검토', abbr: 'QLTRVW', eng: 'quality review', why: '업무 고유 복합어 — 품질 · 검토를 따로 쓰지 않고 감리 산출물의 품질검토를 한 단어로 관리' }); }); }); return L; };
   window.getDocs = () => fixDocs(J('dbm-docs', clone(DOCS0)));
   window.saveDocs = d => { S('dbm-docs', d); if (window.refreshTop) window.refreshTop(); };
   window.myQueue = (docs) => docs.filter(d => canActOn(d));
@@ -3827,6 +3830,28 @@
     }
   });
   window.updateNeeds = updateNeeds;
+  /* BH-_shell-061 · SC-57: 30분 동안 입력이 없으면 세션 만료(error.html?code=expired&from=<지금 화면>) — 5분 전(입력 없이 25분)에 알림.
+     알림은 닫힐 때까지 남고(role=alert), [계속 쓰기]나 아무 입력이 세션을 잇는다(WCAG 2.2.1 — 끝나기 전에 알리고 늘릴 수 있게).
+     목업 시연: ?idle=warn 이면 바로 알림, ?idle=end 면 바로 만료 화면(30분을 기다리지 않음). */
+  if (!/(login|error)\.html$/.test(location.pathname)) {
+    const IDLE_MS = 30 * 60e3, WARN_MS = 25 * 60e3;
+    // TP4010-04 · 14 §4: 복귀 주소는 만료되는 그 순간의 주소 — 화면 안에서 바꾼 쿼리 · #(탭 · 고른 항목)을 그대로 두고 시연용 idle만 뺀다
+    const here = () => { const sq = new URLSearchParams(location.search); sq.delete('idle'); return (location.pathname.split('/').pop() || 'home.html') + (sq.toString() ? '?' + sq : '') + location.hash; };
+    let last = Date.now() - (qs.get('idle') === 'warn' ? WARN_MS : qs.get('idle') === 'end' ? IDLE_MS : 0), warnEl = null;
+    const drop = () => { if (warnEl) { warnEl.remove(); warnEl = null; } };
+    const keep = () => { last = Date.now(); if (warnEl) { drop(); toast('세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다', 'info'); } };
+    const tick = () => {
+      const idle = Date.now() - last;
+      if (idle >= IDLE_MS) { location.replace('error.html?code=expired&from=' + encodeURIComponent(here())); return; }
+      if (idle >= WARN_MS && !(warnEl && warnEl.isConnected)) {
+        const box = document.getElementById('toasts');
+        toast(`${Math.max(1, Math.ceil((IDLE_MS - idle) / 60e3))}분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).`, 'danger', { label: '계속 쓰기', fn: keep });
+        warnEl = box && box.lastElementChild;
+      }
+    };
+    ['keydown', 'pointerdown', 'wheel'].forEach(ev => document.addEventListener(ev, keep, true));
+    setTimeout(tick, 300); setInterval(tick, 15e3);
+  }
 
   function wire() {
     document.addEventListener('click', e => {

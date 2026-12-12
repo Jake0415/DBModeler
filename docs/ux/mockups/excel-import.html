@@ -130,7 +130,7 @@
       <div class="grow"><b class="u-fg">엑셀 파일을 여기로 끌어 놓으세요</b><div class="caption">위에서 고른 방식 · 종류로 바로 올립니다 · XLSX · XLS · CSV · 최대 20MB</div></div>
       <button class="btn" type="button" data-pickfile><i data-ic=upload></i>파일 선택</button>
     </div>
-    <div class="flex u-mt-12 u-gap-16"><a class="btn sm ghost" href="dictionary.html#download"><i data-ic=download></i>편집용 엑셀 (사전에서)</a><button class="btn sm ghost" id="dl-blank" data-toast="빈 양식_표준용어_양식v2.xlsx. 안내·목록 시트 포함" data-toast-type="info"><i data-ic=download></i>빈 양식</button></div>
+    <div class="flex u-mt-12 u-gap-16"><a class="btn sm ghost" href="dictionary.html#download"><i data-ic=download></i>편집용 엑셀 (사전에서)</a><button class="btn sm ghost" id="dl-blank" data-toast="KDA표준사전_용어_20261118-0930_빈양식.xlsx. 안내·목록 시트 포함" data-toast-type="info"><i data-ic=download></i>빈 양식</button></div>
     <div class="grid2" style="margin-top:28px;grid-template-columns:3fr 2fr;align-items:start">
       <div>
         <div class="flex"><div class="section-t u-m-0">최근 업로드</div><span class="grow"></span><a class="caption" href="uploads.html">업로드 이력 전체</a></div>
@@ -556,7 +556,8 @@ window.pageInit = function () {
     const K = KC[kind];
     document.querySelectorAll('.kindcard').forEach(x => { const on = x.dataset.k === kind; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); if (on) $('kind-desc').textContent = x.title; });
     $('kind-note').hidden = !K.note2; $('kind-note-t').innerHTML = K.note2 || '';
-    $('dl-blank').dataset.toast = `빈 양식_${K.sheet}_양식v2.xlsx. 안내·목록 시트 포함`;
+    { const t = new Date(), p2 = v => String(v).padStart(2, '0');   // F-1267: the server's name rule — KDA표준사전_<종류>_<시각>_빈양식.xlsx (07 §2 · D-121 ⑤)
+      $('dl-blank').dataset.toast = `KDA표준사전_${kind === '코드' ? '코드값' : kind}_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}-${p2(t.getHours())}${p2(t.getMinutes())}_빈양식.xlsx. 안내·목록 시트 포함`; }
     $('map-body').innerHTML = K.map(); $('map-req').textContent = K.req; $('map-note').innerHTML = K.note; $('map-ok').innerHTML = K.ok;
     $('grid-head').innerHTML = `<tr><th>행</th><th>상태</th>${K.cols.map(([, l, fl]) => `<th>${l}${(fl || '').includes('c') ? ' <span class="caption faint">계산</span>' : ''}</th>`).join('')}<th>사유 · 규칙</th></tr>`;
     const nrow = ROWS.filter(r => r.r !== '—').length;
@@ -1022,7 +1023,7 @@ window.pageInit = function () {
             rows.forEach(rn => { const r = ROWS.find(o => String(o.r) === rn.trim()); if (!r) return; const rule = ruleOf(x.problems[0]); setErr(r, rule, gridF(RULE_FIELD[rule] || (kind === '코드' ? 'v' : 'name')), x.problems[0] + (x.problems.length > 1 ? ` 외 ${x.problems.length - 1}건` : ''), x.problems); back++; }); });
           if (back) { persist(); cur = 5; filt = 'err'; ruleF = ''; recentF = false; render(); }
           toast(`결재 재검사에서 막힐 항목이 ${pre.length}건 있습니다 — ${pre.slice(0, 3).map(x => `${escT(x.name)}: ${escT(x.problems[0])}`).join(' · ')}.${back ? ` 그 ${back}행을 오류로 돌려 결과 검토를 열었습니다.` : ''} 고친 뒤 신청하세요`, 'danger'); return; } }
-      const r = createDoc({ type: 'dict', kind: 'excel', batch: B.id, baseline: B.baseline, key: 'batch:' + B.id + ':' + (B.docs || []).length, n, title: `엑셀 일괄 — ${kind === '코드' ? '코드값' : kind} ${n}건${items.length !== n ? `(항목 ${items.length})` : ''} (${B.file})`, reason: $('why6').value.trim(), sub, items });
+      const r = createDoc({ type: 'dict', kind: 'excel', batch: B.id, baseline: B.baseline, key: 'batch:' + B.id + ':' + (B.docs || []).length, n, title: `엑셀 일괄 — ${kind === '코드' ? '코드값' : kind} ${n}건${items.length !== n ? `(항목 ${items.length})` : ''} (${B.id})`, reason: $('why6').value.trim(), sub, items });
       if (r.conflict) { toast(`진행 중인 다른 신청과 겹치는 행이 있습니다 — ${escT(r.conflict.join(', '))}. 결과 검토에서 그 행을 다시 확인하세요`, 'danger'); return; }
       batches = getBatches(); const b = batches.find(x => x.id === B.id); b.status = '신청됨'; b.docs = (b.docs || []).concat(r.dup ? [] : [r.doc.id]); b.counts = counts();
       // what was actually submitted — the approval document reads exactly this (single source)

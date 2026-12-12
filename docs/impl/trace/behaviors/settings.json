@@ -673,7 +673,7 @@
         "settings.html?as=lee#sys"
       ],
       "verify": "exempt",
-      "exemptReason": "목업 자리표시 — 버튼이 '(목업)' 문구만 띄움, 실제 기능은 범위 미정"
+      "exemptReason": "목업 자리표시 — 버튼이 '(목업)' 문구만 띄움. 범위 결정(2026-12-13 T-P4-010): P6 — 대상 DBMS는 조회 전용(24-settings §176)이라 W1 · P4에 미리볼 바뀜이 없음"
     },
     {
       "id": "BH-settings-048",
@@ -728,7 +728,7 @@
         "settings.html?as=lee#sys"
       ],
       "verify": "exempt",
-      "exemptReason": "목업 자리표시 — 버튼이 '(목업)' 문구만 띄움, 실제 기능은 범위 미정"
+      "exemptReason": "목업 자리표시 — 버튼이 '(목업)' 문구만 띄움. 범위 결정(2026-12-13 T-P4-010): P5 — 사전 용어로 시스템 컬럼 세트 만들기는 PH-R05(W2 · 20-priority #35)"
     },
     {
       "id": "BH-settings-052",

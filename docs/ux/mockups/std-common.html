@@ -162,7 +162,8 @@ window.pageInit = function () {
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const fmtN = n => Number(n || 0).toLocaleString('ko-KR');
-  const NEW_VER = '2026.05', NEW_FILE = '공공데이터 공통표준(2026.05월).xlsx';
+  /* 고른 원본 파일의 판 — 처음 고르면 2026.05 파일, 그 판이 이미 현재 판이면 [다시 고르기]로 더 새 판(2026.11) 파일을 고른다(TP4010-01 · F-1263 · D-120 ①) */
+  let NEW_VER = '2026.05', NEW_FILE = '공공데이터 공통표준(2026.05월).xlsx';
   /* FB-6: 새 판의 제정 차수 — 기본은 지금 차수 + 1(바꿀 수 있음, 지금 차수보다 커야 함) */
   let roundIn = null; const newRound = () => roundIn != null ? roundIn : (getCommonVer().round || 8) + 1;
   const CAN_COMMON = can('dict.common');
@@ -172,7 +173,7 @@ window.pageInit = function () {
   const GTAG = { 신규: '<span class="badge b-info">신규</span>', 변경: '<span class="badge">변경</span>', 폐기: '<span class="badge b-end">폐기</span>' };
 
   /* ---- deterministic SAMPLE of the 2026.05 edition vs the current one (mockup: the file is not really read) ---- */
-  const SAMPLE = [
+  const SAMPLE_05 = [
     { g: '신규', k: 'word', name: '탄소', abbr: 'CRBN', eng: 'carbon', desc: '탄소 배출 · 감축 관리에 쓰는 원소 이름' },
     { g: '신규', k: 'word', name: '배출', abbr: 'EMSN', eng: 'emission', desc: '밖으로 내보냄' },
     { g: '신규', k: 'word', name: '감축', abbr: 'RDCN', eng: 'reduction', desc: '덜어서 줄임' },
@@ -196,6 +197,17 @@ window.pageInit = function () {
     { g: '변경', k: 'code', id: 'C-S006', add: [{ v: '3', nm: '제한경쟁' }, { v: '4', nm: '수의계약' }] },
     { g: '변경', k: 'code', id: 'C-S001', add: [{ v: '003', nm: '부' }, { v: '004', nm: '모' }] }
   ];
+  /* 2026.11 판 예시 — 2026.05가 반영된 뒤 [다시 고르기]로 고르는 더 새 판 파일 */
+  const SAMPLE_11 = [
+    { g: '신규', k: 'word', name: '수소', abbr: 'HYDR', eng: 'hydrogen', desc: '연료 전지 · 충전에 쓰는 원소 이름' },
+    { g: '신규', k: 'word', name: '충전', abbr: 'CHRG', eng: 'charging', desc: '연료 · 전기를 채워 넣음' },
+    { g: '신규', k: 'term', name: '수소충전일자', abbr: 'HYDR_CHRG_YMD', dom: '연월일C8', eng: 'hydrogen charging date', desc: '수소를 충전한 날짜' },
+    { g: '신규', k: 'term', name: '수소충전여부', abbr: 'HYDR_CHRG_YN', dom: '여부C1', eng: 'hydrogen charging flag', desc: '수소 충전을 했는지 여부' },
+    { g: '변경', k: 'code', id: 'C-S006', add: [{ v: '5', nm: '일반경쟁' }] }
+  ];
+  const EDITIONS = [{ ver: '2026.05', file: '공공데이터 공통표준(2026.05월).xlsx', sample: SAMPLE_05 }, { ver: '2026.11', file: '공공데이터 공통표준(2026.11월).xlsx', sample: SAMPLE_11 }];
+  let SAMPLE = SAMPLE_05;
+  const useEdition = e => { NEW_VER = e.ver; NEW_FILE = e.file; SAMPLE = e.sample; roundIn = null; };
   const supp = {};   // code-value supplements made on the 행정표준코드 tab: id → vals (kept while this page is open)
   let loaded = false, picked = null, fG = '', fK = '';
   let q = '', fOrg = '', fPart = '', sel = null;
@@ -351,11 +363,14 @@ window.pageInit = function () {
   }
   const blockedWhy = () => {
     const cv = getCommonVer(), oc = openCommon();
-    if (cv.ver >= NEW_VER) return { kind: 'done', msg: `공통표준 ${NEW_VER}는 이미 현재 판입니다(반영 문서 ${cv.doc || '—'}).` };
+    if (!CAN_COMMON) return { kind: 'ro', msg: RO_WHY };   // 29 F-40 · R-17: 권한을 먼저 본다 — 역할이 없으면 판 상태와 상관없이 조회 전용(신청하기 숨김)
+    if (cv.ver >= NEW_VER) return { kind: 'done', msg: `공통표준 ${NEW_VER}는 이미 현재 판입니다(반영 문서 ${cv.doc || '—'}) — 더 새 판 파일을 다시 고르세요.` };
     if (oc.length) return { kind: 'open', doc: oc[0], msg: `공통표준 신청 ${oc[0].id}(${STEP_NAME[oc[0].step]} 차례)가 진행 중입니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.` };
-    if (!CAN_COMMON) return { kind: 'ro', msg: RO_WHY };
     return null;
   };
+  // 진행 중 공통표준 신청이 있으면 역할과 상관없이 원본 파일 고르기를 막는다(끝날 때까지 새 비교 · 신청 없음)
+  const openWhy = () => { const oc = openCommon(); return oc.length ? `공통표준 신청 ${oc[0].id}(${STEP_NAME[oc[0].step]} 차례)가 진행 중입니다 — 끝날 때까지 새 원본을 고를 수 없습니다.` : ''; };
+  const isOld = () => getCommonVer().ver >= NEW_VER;   // 고른 파일이 현재 판이거나 앞선 판
   function drawNew() {
     const blk = blockedWhy(), rows = loaded ? buildRows() : [];
     if (loaded && !picked) picked = new Set(rows.filter(r => !r.conflict).map(r => r.key));
@@ -365,13 +380,14 @@ window.pageInit = function () {
     const stepN = !loaded ? 1 : nSel ? 3 : 2;
     $('nv-steps').innerHTML = [['원본 올리기', 1], ['판 비교', 2], ['신청하기', 3]].map(([t, n], i) => `${i ? '<span class="step-sep"></span>' : ''}<span class="step${n < stepN ? ' done' : n === stepN ? ' cur' : ''}"><span class="n">${n}</span>${t}</span>`).join('');
     // step 1
-    const pickWhy = blk && blk.kind !== 'ro' ? blk.msg : '';   // read-only users may still look at the comparison
+    const pickWhy = openWhy();   // read-only users may still look at the comparison; a current/older file must not lock the picker — pick a newer file again (F-1263); an open request locks it for everyone
     $('b-pick').disabled = !!pickWhy; $('pick-w').title = pickWhy;
     $('b-pick').innerHTML = `<i data-ic=upload></i>${loaded ? '다시 고르기' : '원본 파일 고르기'}`;
-    $('fname').hidden = $('fcap').hidden = $('hchk').hidden = !loaded;
+    $('fname').hidden = $('fcap').hidden = $('hchk').hidden = !loaded; $('fname').textContent = NEW_FILE;
     if (loaded) {
       const cv = getCommonVer(), nw = rows.filter(r => r.g === '신규'), cnt = k => nw.filter(r => r.k === k).length;
-      $('hchk').innerHTML = [`판 표기 ${NEW_VER} — 지금 판 ${esc(cv.ver)}보다 새 판`, '시트 3개(단어 · 용어 · 도메인) — 지금 판과 같음', '열 이름 일치 — 용어 시트 ‘행정표준코드명’ · ‘허용값’ 열 포함',
+      const old = isOld();   // F-1263: a current/older file fails the edition check — the picker stays live to choose a newer file
+      $('hchk').innerHTML = (old ? [] : [`판 표기 ${NEW_VER} — 지금 판 ${esc(cv.ver)}보다 새 판`]).map(t => `<li><span class="okk">✓</span>${t}</li>`).concat(old ? [`<li><span class="u-danger">✕</span>판 표기 ${NEW_VER} — 지금 판 ${esc(cv.ver)}보다 새 판이 아님(신청할 수 없음 · 다시 고르기)</li>`] : []).join('') + ['시트 3개(단어 · 용어 · 도메인) — 지금 판과 같음', '열 이름 일치 — 용어 시트 ‘행정표준코드명’ · ‘허용값’ 열 포함',
         `행 수 — 단어 ${fmtN(cv.words + cnt('word'))} · 용어 ${fmtN(cv.terms + cnt('term'))} · 도메인 ${fmtN(cv.domains + cnt('domain'))}`].map(t => `<li><span class="okk">✓</span>${t}</li>`).join('');
     }
     // step 2
@@ -480,7 +496,13 @@ window.pageInit = function () {
   document.addEventListener('click', e => { const c = e.target.closest('[data-sclr]'); if (!c) return; const k = c.dataset.sclr;
     if (k === 'all' || k === 'q') { q = ''; $('q').value = ''; } if (k === 'all' || k === 'org') { fOrg = ''; $('f-org').value = ''; } if (k === 'all' || k === 'part') setPart('');
     drawCodes(); const nc = document.querySelector('#lh [data-sclr]'); (nc || $('q')).focus(); });
-  $('b-pick').onclick = () => { const bw = blockedWhy(); if (bw && bw.kind !== 'ro') return; const again = loaded; loaded = true; picked = null; drawNew(); toast(again ? '원본을 다시 읽었습니다 — 고른 항목을 처음 상태로 되돌렸습니다' : `${NEW_FILE} — 머리글 검사 통과 · 판 비교를 만들었습니다`, 'success'); };
+  $('b-pick').onclick = () => { if (openWhy()) return; const again = loaded;
+    // 목업: 실제 파일 대화상자 대신 — 고른 판이 현재 판이거나 앞선 판이면 [다시 고르기]는 더 새 판 파일(예시)을 고른 것으로 본다(TP4010-01)
+    if (again && isOld()) { const nx = EDITIONS.find(e => e.ver > getCommonVer().ver); if (nx) useEdition(nx); }
+    loaded = true; picked = null; drawNew();
+    if (isOld()) { toast(`${NEW_FILE} — 공통표준 ${NEW_VER}는 이미 현재 판입니다(반영 문서 ${esc(getCommonVer().doc || '—')}) — 더 새 판 파일을 다시 고르세요.`, 'danger'); return; }
+    if (again && NEW_FILE !== $('fname').dataset.prev) { $('fname').dataset.prev = NEW_FILE; toast(`${NEW_FILE} — 머리글 검사 통과 · 판 비교를 새로 만들었습니다`, 'success'); return; }
+    $('fname').dataset.prev = NEW_FILE; toast(again ? '원본을 다시 읽었습니다 — 고른 항목을 처음 상태로 되돌렸습니다' : `${NEW_FILE} — 머리글 검사 통과 · 판 비교를 만들었습니다`, 'success'); };
   document.addEventListener('input', e => { if (e.target.id !== 'nv-round') return; const v = +e.target.value; roundIn = Number.isInteger(v) && v > (getCommonVer().round || 8) ? v : null; const s2 = $('st2-sub'); if (s2 && loaded) s2.textContent = s2.textContent.replace(/→ \d+차/, `→ ${newRound()}차`); });   // F6-02
   $('st2-body').addEventListener('click', e => {
     if (e.target.closest('#cf-report')) { const rows = buildRows(), q = v => { let s = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };   // FB-6: 충돌 검토 보고서 — 수식 주입 막음
