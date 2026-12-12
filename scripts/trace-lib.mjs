@@ -332,8 +332,12 @@ export function testDecls(src, file) {
     }
     return code.length;
   };
-  // 실행 중 표시(F-1285) — Playwright 는 첫 인자가 제목 글이 아니고 마지막 인자가 함수(시험 본문)가 아니면 선언이 아니라 표시로 본다:
-  // test.fixme(true, '이유') · test.skip(({ browserName }) => …, '이유') · test.fail() — 둘러싼 시험 · describe 의 결과에 남고 그 호출 위치의 결과는 없다
+  // 실행 중 표시(F-1285) — test.fixme(true, '이유') · test.skip(({ browserName }) => …, '이유') · test.fail() 는 선언이 아니라 표시다 —
+  // 둘러싼 시험 · describe 의 결과에 남고 그 호출 위치의 결과는 없다.
+  // 확실한 꼴만 표시로 뺀다(TP4009-01 — 불확실하면 선언으로 남겨 대조한다. test.fail(title, body) 처럼 본문이 함수 참조인 선언을 표시로
+  // 보면 그 결과가 빠져도 ‘실행 사실 없음’ · ‘제목 확인 불가’가 모두 사라진다):
+  // ① 인자 없음 ② (조건, '이유') — 둘째(마지막) 인자가 글(문자열 · 템플릿) ③ (true | false) ④ 이유 없는 조건 함수(TP4009-02) —
+  //    async 가 아닌 화살표 함수 하나, 본문이 식(블록 아님)
   const isAnnotationCall = (open) => {
     const close = closeParen(open);
     const args = [];
@@ -347,15 +351,23 @@ export function testDecls(src, file) {
     }
     if (!args.length) return true;
     if (lits.has(args[0].at)) return false; // 제목 글로 시작 — 선언(제목만 있는 todo 포함)
-    const last = args.at(-1).src;
-    if (/^(async|function)\b/.test(last)) return false;
-    for (let k = 0, depth = 0; k < last.length - 1; k++) {
-      const c = last[k];
+    if (args.length > 2) return false;
+    // 첫 인자가 불리언 글자 · 조건 함수(식 본문 화살표)면 제목일 수 없다 — 이유가 변수여도 표시(test.fixme(true, R_START))
+    const a = args[0].src;
+    if (/^(true|false)$/.test(a)) return true;
+    const arrow = /^(async|function)\b/.test(a) ? -1 : arrowAt(a);
+    if (arrow > 0 && !/^\s*\{/.test(a.slice(arrow + 2))) return true;
+    return args.length === 2 && lits.has(args[1].at); // (조건, '이유') — 둘째가 이유 글이면 시험 본문(함수 · 함수 참조)이 아니다
+  };
+  // 식 a 의 최상위 '=>' 위치(없으면 -1)
+  const arrowAt = (a) => {
+    for (let k = 0, depth = 0; k < a.length - 1; k++) {
+      const c = a[k];
       if ('([{'.includes(c)) depth++;
       else if (')]}'.includes(c)) depth--;
-      else if (c === '=' && last[k + 1] === '>' && depth === 0) return false; // 화살표 함수 본문
+      else if (c === '=' && a[k + 1] === '>' && depth === 0) return k;
     }
-    return true;
+    return -1;
   };
   const lineStarts = [0];
   for (let k = 0; k < code.length; k++) if (code[k] === '\n') lineStarts.push(k + 1);

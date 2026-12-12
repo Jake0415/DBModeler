@@ -495,6 +495,40 @@ describe('[F-1285] 실행 중 표시(test.fixme(조건, 이유) · test.skip() �
     expect(d).toEqual([[1, true], [2, true], [3, true], [4, false], [5, false], [6, false], [7, false]]);
   });
 
+  // TP4009-01: 본문이 함수 참조(변수)인 선언 test.fail(title, body) 는 표시가 아니다 — 불확실하면 대조에 남긴다(관문을 느슨하게 하지 않음)
+  const REF_BODY = "const title = '미해결';\nconst body = async () => {};\ntest.fail(title, body);\ntest('[BH-a-7] 보통', async () => {});";
+  it('TP4009-01 testDecls: 함수 참조 본문 test.fail(title, body) · 조건만 있는 test.fixme(isMobile) 는 표시가 아니다(대조에 남김)', () => {
+    const src = 'test.fail(title, body);\ntest.skip(name, run);\ntest.fixme(isMobile);\ntest.fail(t, makeBody());';
+    const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
+    expect(d).toEqual([[1, false], [2, false], [3, false], [4, false]]);
+  });
+  it('TP4009-01 test.fail(title, body) 결과만 빠지면 실행 사실 없음 → 정적 보조가 ‘제목 확인 불가’로 막는다', () => {
+    const decls = testDecls(REF_BODY, F);
+    const results = [pwTree('only.spec.ts', [{ title: '[BH-a-7] 보통', ...at(REF_BODY, "test('[BH") }] as Spec[])];
+    expect([...runFactFiles({ results, base, decls })]).toEqual([]);
+    const out = untaggedNonPassing({ results, decls, ids: new Set<string>(), base });
+    expect(out.map((x: { status: string }) => x.status)).toContain('unknown-title');
+  });
+  it('TP4009-01 test.fail(title, body) 결과가 있으면 실행 사실 있음', () => {
+    const results = [pwTree('only.spec.ts', [
+      { title: '[BH-a-7] 보통', ...at(REF_BODY, "test('[BH") },
+      { title: '미해결', ...at(REF_BODY, 'fail(title'), expectedStatus: 'failed', status: 'failed' },
+    ] as Spec[])];
+    expect([...runFactFiles({ results, base, decls: testDecls(REF_BODY, F) })]).toEqual([F]);
+  });
+  // TP4009-02: 이유를 생략한 조건 함수 test.skip(({ browserName }) => …) 는 표시다(인자 하나짜리 식 본문 화살표 함수는 시험 본문이 아니다)
+  it('TP4009-02 이유 없는 조건 함수 test.skip(({ browserName }) => …) 는 표시 — 실행 사실 있음', () => {
+    const src = "test.skip(({ browserName }) => browserName === 'webkit');\ntest('[BH-a-8] 보통', async () => {});";
+    expect(testDecls(src, F).filter((x: { annotation?: boolean }) => x.annotation).length).toBe(1);
+    const results = [pwTree('only.spec.ts', [{ title: '[BH-a-8] 보통', ...at(src, "test('[BH") }] as Spec[])];
+    expect([...runFactFiles({ results, base, decls: testDecls(src, F) })]).toEqual([F]);
+  });
+  it('TP4009-02 블록 본문 · async 화살표 하나만 있는 호출은 표시로 보지 않는다(대조에 남김)', () => {
+    const src = 'test.skip(async ({ page }) => { await page.goto("/"); });\ntest.fixme(({ page }) => { page; });';
+    const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
+    expect(d).toEqual([[1, false], [2, false]]);
+  });
+
   it('실행 사실이 없는 파일의 정적 보조: 실행 중 test.fail() 표시는 그대로 ‘제목 확인 불가’로 막는다(약해지지 않음)', () => {
     const out = untaggedNonPassing({ results: [], decls: testDecls('test.fail();', F), ids: new Set<string>(), base });
     expect(out.map((x: { status: string }) => x.status)).toEqual(['unknown-title']);
