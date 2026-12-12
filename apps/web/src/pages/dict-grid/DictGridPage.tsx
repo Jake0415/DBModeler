@@ -91,6 +91,7 @@ import {
   WORD_RETRY_MS,
   type Lookup,
   type Mode,
+  ruleRefHref,
   type Prob,
   type RowState,
 } from './grid';
@@ -486,7 +487,7 @@ function DictGridInner() {
       const s = sv.get(rid);
       if (s && s.sig === x.sig) return s.ps.map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
       // 서버 결과 전 — 정책 칸 규칙 + 같은 표 이름 겹침
-      const ps: Prob[] = rules.check(x.row, []).map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg }));
+      const ps: Prob[] = rules.check(x.row, []).map((p) => ({ f: p.f, lvl: p.lvl, msg: p.msg, ...(p.rule ? { rule: p.rule } : {}) }));
       if (x.row.op === 'add' && checkList.some((o) => o.rid !== rid && !o.rid.startsWith('bk:') && o.row.op === 'add' && o.row.kind === x.row.kind && o.row.name && o.row.name === x.row.name)) ps.push({ f: 'name', lvl: 'block', msg: '같이 작성 중인 행과 이름이 겹침' });
       return ps;
     };
@@ -1409,6 +1410,14 @@ function DictGridInner() {
       return (
         <span key={j} className={`msg ${p.lvl === 'block' ? 'er' : 'wn'}`}>
           <span className="ml">{ci >= 0 ? cols[ci]!.l : '행'}</span> {p.msg}
+          {ruleRefHref(p.rule) ? (
+            <>
+              {' '}
+              <Link className="rule-ref" to={ruleRefHref(p.rule)!}>
+                기준 보기
+              </Link>
+            </>
+          ) : null}
         </span>
       );
     });

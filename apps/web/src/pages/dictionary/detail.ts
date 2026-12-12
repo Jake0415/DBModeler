@@ -3,7 +3,8 @@
  * 값은 dictionaryGetItem 응답 그대로 글자로만 그린다. 연관 탭의 행은 dictionaryGetRelated(Related.tsx)가 그린다.
  */
 import type { DictItemDetail } from '@neodb/api-client';
-import { ENCRYPT_KIND_NAME, PRIVACY_KIND_NAME, domainSecurityOf } from '@neodb/domain';
+import { ENCRYPT_KIND_NAME, PRIVACY_KIND_NAME, domainSecurityOf, type CheckPolicy } from '@neodb/domain';
+import { itemRuleProblems } from '@neodb/rules';
 import { BASIS_LABEL } from './request/change';
 
 const dash = (s: string | null | undefined) => (s && s.trim() ? s : '—');
@@ -54,4 +55,17 @@ export const relationTotal = (d: DictItemDetail): number => d.relations.words.to
 /** 코드값 표 — 값 · 이름 · 순서 · 상태(코드값의 사용 · 미사용은 값 자체의 상태 — BH-dictionary-214) */
 export function codeValueRows(d: DictItemDetail): Array<{ value: string; meaning: string; sort: number; status: '사용' | '미사용' }> {
   return (d.code?.values ?? []).map((v) => ({ value: v.value, meaning: v.meaning, sort: v.sort, status: v.status === 'active' ? '사용' : '미사용' }));
+}
+
+/**
+ * 공통 항목이 기관 검수 기준의 막는 규칙에 걸리면 그 규칙 문구(목업 dictionary.html 378 · app.js policyExempt — ‘기관 기준 예외’ 배지 툴팁).
+ * 공통표준은 기관 기준으로 판정하지 않으므로 막지 않고 배지로만 알린다. 기관 항목이거나 걸리지 않으면 null
+ */
+export function exemptWhyOf(d: DictItemDetail, pol: CheckPolicy): string | null {
+  if (d.src !== 'common') return null;
+  const vals = (d.code?.values ?? []).map((v) => ({ v: v.value, nm: v.meaning }));
+  const msgs = itemRuleProblems({ kind: d.kind, name: d.name, abbr: d.abbr, eng: d.eng, desc: d.description, ...(vals.length ? { vals } : {}) }, pol)
+    .filter((p) => p.lvl === 'block')
+    .map((p) => p.msg);
+  return msgs.length ? msgs.join(' / ') : null;
 }
