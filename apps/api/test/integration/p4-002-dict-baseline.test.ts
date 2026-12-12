@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { DICT_BASELINE_OUT_STATUS, type Role } from '@neodb/domain';
 import { editSheet } from '../../src/dict-batch/dict-batch-files.js';
@@ -128,6 +128,39 @@ describe('통합: 엑셀 가져오기 기준본 · 범위(T-P4-002)', () => {
     const names1: string[] = [];
     edit.eachRow((r, i) => { if (i > 1) names1.push(String(r.getCell(1).value)); });
     expect(names1).toEqual(['고객', '번호', '새단어']);
+  });
+
+  it('[BH-excel-import-052][TP4002-01] 코드값 — 범위 밖 행은 파일 값 판정 입력(fileVals)에 넣지 않는다: 범위 밖 행이 덮는 막힌 기존 값은 범위 안 새 행의 그룹 오류로 남고(worker 판정 = API 계획)', async () => {
+    await pg.owner.db.insert(schema.codes).values([
+      { id: 'C-SCA', src: 'org', name: '범위코드', chosung: '' },
+      { id: 'C-SCB', src: 'org', name: '밖코드', chosung: '' },
+    ] as never);
+    await pg.owner.db.insert(schema.codeValues).values([
+      { codeId: 'C-SCA', value: 'A', meaning: '가', sort: 1 },
+      { codeId: 'C-SCB', value: 'B', meaning: '옛 0-B', sort: 1 },
+    ]);
+    const r = await req('POST', '/dict-exports', { body: { kind: 'code', scope: 'org', q: '범위코드' } });
+    expect(r.status).toBe(200);
+    const bl = String(r.headers['x-baseline-id']);
+    const cver = async (id: string) => Number(((await pg.db.execute(sql`select ver from dict.codes where id = ${id}`)).rows[0] as { ver: number }).ver);
+    const sheet = editSheet('code', [
+      { values: { grp: '범위코드', v: 'A', nm: '가', ord: '1' }, id: 'C-SCA', ver: await cver('C-SCA') },
+      // 범위 밖(항목 ID가 기준본에 없음) — 막힌 기존 값 B를 덮는 행. 신청에서 빠지므로 덮은 것으로 보면 안 된다
+      { values: { grp: '밖코드', v: 'B', nm: '비', ord: '1' }, id: 'C-SCB', ver: await cver('C-SCB') },
+      // 항목 ID 없는 새 행 — 늘 범위 안. 신청 목록 = 저장 값(B '옛 0-B' 막힘) + 이 행 → 그룹 칸 오류여야 한다
+      { values: { grp: '밖코드', v: 'Z', nm: '지', ord: '2' }, id: null, ver: null },
+    ], bl);
+    const id = await upload('tmod', { kind: 'code', baselineId: bl }, { name: '코드_범위.xlsx', data: writeXlsx([sheet]) });
+    expect(await runDictBatch({ db: pg.db as never, filesDir: files, sigKey: 'it-sig-key' }, id)).toBe('ready');
+    const saved = await pg.db.select({ n: RW.n, st: RW.st, rule: RW.rule, bad: RW.bad, itemId: RW.itemId, v: RW.v, why: RW.why }).from(RW).where(eq(RW.batchId, id)).orderBy(RW.n);
+    expect(saved.map((x) => [x.n, x.st])).toEqual([[1, 'same'], [2, 'out'], [3, 'err']]);
+    expect(saved[2]).toMatchObject({ rule: 'P-CHARS', bad: 'grp' });
+    expect(saved[2]!.why).toMatch(/^기존 코드값 'B'\(파일에 없음\) — /);
+    // API 계획(신청 목록 재판정)도 같은 결과 — 판정이 바뀐 행이 없고 범위 밖 행 · 오류 행은 신청에 없다
+    const plan = await req('GET', `/dict-batches/${id}/plan`);
+    expect(plan.status, JSON.stringify(plan.body).slice(0, 300)).toBe(200);
+    expect(JSON.stringify(plan.body.items)).not.toContain('밖코드');
+    expect(JSON.stringify(plan.body.blocks ?? [])).not.toMatch(/다시 검증|판정이 바뀐/);
   });
 
   it('[BH-excel-import-052] 좁히지 않은 기준본(기관 사전 전체)이면 범위 밖 행이 없다 — 기준본에 없는 항목은 빠짐으로', async () => {

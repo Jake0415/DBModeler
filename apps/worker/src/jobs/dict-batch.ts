@@ -200,6 +200,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     const fileBls = new Set<string>();
     // 코드값 파일: 행 순번별 (코드, 값) — 보정 값을 덮은 뒤 코드마다 파일에 있는 값(rules DictCodeMeta.fileVals, T-P3-G6F1)
     const codeKeys: CodeFileKey[] = [];
+    // 코드값 파일 행의 항목 ID(코드 그룹 ID) — 기준본 범위 밖 행을 판정 입력(fileVals)에서 빼려고(TP4002-01)
+    const codeIds: Array<string | null> = [];
     const overrides = storedOverrides(b.headerMap);
     // 이어 간 묶음의 빠진 행 — 새로 만들지 않고 있는 것만 그대로 둔다(보류 행만 옮기므로 보통 0)
     let keptMissing = 0;
@@ -228,6 +230,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         const picked = pickRow(r.cells, map);
         if (kind === 'code') codeKeys[total - 1] = { grp: (picked.grp ?? '').trim(), v: (picked.v ?? '').trim(), nm: picked.nm ?? '', numV: [...(r.num ?? [])].some((i) => numCol(map!, i) === 'v') };
         const h = trustedHidden(picked, deps.sigKey);
+        if (kind === 'code') codeIds[total - 1] = h.itemId;
         // 코드값 행의 항목 ID는 코드 그룹 ID — 한 그룹의 행이 모두 같으므로 겹침(X-DUPID)으로 모으지 않는다(T-P3-117). 같은 값은 CV-DUP가 잡는다
         if (h.itemId) { if (kind !== 'code') dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
         if (now() - checkedAt < 1000) return;
@@ -256,6 +259,9 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       if (k.st !== 'missing') keep.set(Number(k.n), one);
       else if (k.item_id) keepMissing.set(String(k.item_id), one);
     }
+    // applyScope(T-P4-002) — 좁힌 기준본이면 항목 ID가 기준본 항목에 없는 파일 행은 판정 · 집계 · 신청에서 뺀다(항목 ID 없는 새 행은 늘 범위 안).
+    // 코드값 판정 입력(fileVals)을 만들기 전에 정한다(TP4002-01)
+    const scopeIds = carried ? null : await narrowedItems(db, baselineId);
     if (kind === 'code' && env.ctx.codes) {
       if (carried) {
         const rs = (await db.execute(sql`select n, grp, v, nm from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out')`)).rows as Array<{ n: number; grp: string | null; v: string | null; nm: string | null }>;
@@ -269,7 +275,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           if ('nm' in k.fixed) ck.nm = k.vals.nm ?? '';
         }
       }
-      setCodeFileVals(env.ctx, codeKeys);
+      // 범위 밖 행(st 'out')은 신청에서 빠지므로 저장 값을 덮는 파일 값으로 보지 않는다 — API 계획(신청 목록 재판정)과 같은 입력(TP4002-01)
+      setCodeFileVals(env.ctx, scopeIds ? codeKeys.map((k, i) => (isOutsideBaseline({ narrowed: true, itemIds: scopeIds }, codeIds[i] ?? null) ? undefined : k)) : codeKeys);
     }
     await db.execute(sql`update intake.dict_batches set rows_total = ${total}, rows_done = 0, updated_at = now() where id = ${batchId} and status = 'reading'`);
     deps.onProgressWrite?.(0, total);
@@ -278,8 +285,6 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     //    중간 실패면 되돌려 신규 묶음엔 행이 남지 않고 다시 검증 묶음엔 이전 결과 · 보정 값이 그대로 남는다. 진행률은 트랜잭션 밖(progressDb — 다른 풀, TP3102-R1-01)에서 써 보인다.
     //    잠금 순서(TP3102-R1-02): 이 트랜잭션은 행 → 묶음(마감) 순서지만, 보류 해제는 묶음을 잠근 뒤 reading이면 행을 건드리지 않고 빠지므로 두 경로가 행에서 만나지 않는다.
     const baseOf = new Map((env.ctx.baseline ?? []).map((x) => [x.itemId, x] as const));
-    // applyScope(T-P4-002) — 좁힌 기준본이면 항목 ID가 기준본 항목에 없는 파일 행은 판정 · 집계 · 신청에서 뺀다(항목 ID 없는 새 행은 늘 범위 안)
-    const scopeIds = carried ? null : await narrowedItems(db, baselineId);
     const stream = new DictJudgeStream(env.ctx, dup.map, (x) => ({ ...env.ctx, dict: rowDictFor(env.index, x) }));
     const counts = Object.fromEntries((['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'missing'] as DictRowStateR[]).map((s) => [s, 0])) as Record<DictRowStateR, number>;
     const holds: Array<{ n: number; reason: 'waitDiff' | 'pre'; waitDoc: string | null; waitWord: string | null }> = [];

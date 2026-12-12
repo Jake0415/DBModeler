@@ -23,7 +23,7 @@ import { fail, type AppError } from '../common/errors.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../model-imports/apply.js';
 import { areaGate, deny, notFound, recheckActor, type WriteOrigin } from '../model-imports/access.js';
 import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
-import { C, loadCands } from '../candidates/candidates.sql.js';
+import { candWordStates } from '../candidates/candidates.sql.js';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import type { BulkReply } from './bulk-payload.js';
@@ -35,7 +35,7 @@ import {
 } from './context.js';
 import {
   ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
-  proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
+  candOverlayName, candStOf, overlayCand, proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, type AlignSource, type ApplyPick } from './std-align-input.js';
 
@@ -118,7 +118,10 @@ export class StdAlignService {
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
     const rows = await this.projection(area.id, ver, q, model.entities.flatMap((e) => e.attrs.map((a) => a.id)));
     const more = rows.length > q.limit;
-    const page = rows.slice(0, q.limit);
+    // D-129 · MD-42 — 미등록 · 후보 단어 행은 지금 후보 상태를 겹친다(후보 등록 · 반려는 판정 세대를 올리지 않는다 — D-109 ②). 이름 묶음 조회 한 번
+    //   후보 상태 칸(candSt — W-CAND · 후보에서 온 W-PEND)도 같은 조회로 채운다(W-PEND 단어 포함)
+    const candStates = await candWordStates(this.db, [...new Set(rows.slice(0, q.limit).map((r) => candOverlayName(r) ?? (r.kind === 'attr' && r.code === 'W-PEND' ? r.cand : null)).filter((x): x is string => !!x))]);
+    const page = rows.slice(0, q.limit).map((r) => overlayCand(r, candStates));
     // 제안 — 그 쪽 이름 · 연결 용어만 사전에서 읽는다(단어 전부 · 같은 이름 용어 = loadStdJudgeInput 범위)
     const names = [...new Set(page.map((r) => r.name).filter(Boolean))];
     const ji = await judgeInput(this.db, { entities: [{ id: '_', name: '', phys: '', desc: '', attrs: names.map((n, i) => ({ id: `_${i}`, name: n, phys: '', type: null, len: null, scale: null, pk: false, nn: false, desc: '' })) }], relations: [] } as unknown as ModelCheckModel);
@@ -154,12 +157,12 @@ export class StdAlignService {
     const endedOf = (i: (typeof items)[number]) => (i.code === 'T-ENDED' || i.code === 'T-DONE' ? reqDocOf(i) : null);
     const ended = await liveVisibleDocs(this.db, actor, items.map(endedOf).filter((x): x is string => !!x), { ended: true });
     // 후보 상태(W-CAND) — 후보 큐 조회와 같은 권한(dict.view)일 때만. 상태 이름뿐이고 발생 위치 · 신청 번호는 싣지 않는다
-    const words = [...new Set(items.filter((i) => i.code === 'W-CAND' && i.cand).map((i) => i.cand!))];
-    const candSt = new Map(words.length && canUser(rulesCtx(), actor, 'dict.view') ? (await loadCands(this.db, and(eq(C.kind, 'word'), inArray(C.name, words))!)).map((c) => [c.name, c.state]) : []);
+    //   W-PEND는 후보가 신청 전환 중일 때만(화면 ‘· 후보’ 표지 — 일반 승인 대기와 구별). 발생 위치가 다른 영역에만 있어도 이름으로 찾은 후보(위 candStates — 요청당 한 번)
+    const viewCand = canUser(rulesCtx(), actor, 'dict.view');
     const out = withDoc.map((i) => {
       const e = endedOf(i);
       const docId = i.code === 'T-WAIT' ? (('doc' in i ? i.doc : undefined) ?? null) : i.code === 'W-PEND' && i.cand ? (docs.get(openDocKey('word', i.cand)) ?? null) : e && ended.has(e) ? e : null;
-      return { ...i, docId, candSt: i.code === 'W-CAND' && i.cand ? (candSt.get(i.cand) ?? null) : null };
+      return { ...i, docId, candSt: viewCand && i.cand ? candStOf(i.code, candStates.get(i.cand)) : null };
     });
     // F-637 ⑤ 진행 띠 — 이 작업본의 모델 검증 막음 · 경고 수(확정 신청과 같은 변환 checkModelOf · 같은 검사 — 목록용 모델에는 관계의 개수 · 필수가 없다). 사전을 읽지 못하면 null
     const run = await runModelCheck(this.db, checkModelOf(body), policy, dbms, { areaId: area.id, phys: await physModelFor(this.db, area.id, body) });

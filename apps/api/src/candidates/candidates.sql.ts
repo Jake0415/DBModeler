@@ -32,6 +32,16 @@ export async function loadCands(db: Q, where: SQL): Promise<CandRow[]> {
     .leftJoin(D, eq(D.id, C.docId)).leftJoin(I, and(eq(I.docId, C.docId), eq(I.key, C.docItemKey))).where(where);
   return rows.map(({ c, step, itemStatus }) => ({ ...c, state: candState({ closed: c.closed, doc: step ? { step, itemStatus } : null }) }));
 }
+/**
+ * 단어 후보 이름 → 지금 상태 묶음(D-129 · MD-42 — 판정 투영을 읽을 때 겹쳐 보이기). 이름 묶음 IN 조회 한 번(D-108 — 요청당 한 번).
+ * 같은 이름의 후보가 여럿이면 상태를 모두 모은다(부르는 쪽이 converting > open 순으로 고른다)
+ */
+export async function candWordStates(db: Q, names: readonly string[]): Promise<Map<string, Set<CandState>>> {
+  const out = new Map<string, Set<CandState>>();
+  if (!names.length) return out;
+  for (const c of await loadCands(db, and(eq(C.kind, 'word'), inArray(C.name, [...names]))!)) (out.get(c.name) ?? out.set(c.name, new Set()).get(c.name)!).add(c.state);
+  return out;
+}
 export const loadCand = async (db: Q, id: string): Promise<CandRow | undefined> => (await loadCands(db, eq(C.id, id)))[0];
 
 export interface CandHead { id: string; at: string; state: CandState }
