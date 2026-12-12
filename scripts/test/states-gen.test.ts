@@ -31,13 +31,11 @@ describe('목업 상태 시험 생성', () => {
     expect(withoutSnapshot).toMatchObject({ url: '/db-catalog?system=ERP', setup: 'catalog-without-snapshot', history: '아직 수집한 판이 없습니다' });
   });
 
-  it('[TP116-02] F-238 대상 상태는 대기 근거와 배정 단계를 함께 기록한다', () => {
-    for (const ordinal of [1, 2]) {
-      const source = renderStateSpec({ ...state, id: `MS-term-wizard-${ordinal}`, screen: 'term-wizard.html',
-        url: 'term-wizard.html?area=e_hr', phase: 'P2', tasks: ['T-P1-16'] }, ['tmulti']);
-      expect(source).toContain('test.fixme(');
-      expect(source).toContain('P2 배정 · T-P1-16 · F-238 결정 대기 — 두 업무 영역 계정 필요');
-    }
+  it('[TP116-02][F-238] 용어 자동분석 두 상태는 준비한 서로 다른 영역(ERP)을 열고 화면 경로의 영역 이름으로 가른다', () => {
+    const of = (ordinal: number, area: string) => stateCases({ ...state, id: `MS-term-wizard-${ordinal}`, screen: 'term-wizard.html', url: `term-wizard.html?area=${area}` }, ['tmulti'])[0];
+    expect(of(1, 'rq')).toMatchObject({ url: '/term-wizard', ids: { area: 'rq' }, system: 'ERP', checks: ['대상 선택'], scoped: [['#crumb-area', [MOCK.rq]]] });
+    expect(of(2, 'e_hr')).toMatchObject({ url: '/term-wizard', ids: { area: 'hr' }, system: 'ERP', checks: ['대상 선택'], scoped: [['#crumb-area', [MOCK.hr]]] });
+    expect(MOCK.hr).toBe('인사관리');
   });
 
   it('[TP116-03] 동작 대응표는 실제 PERMS ID와 목업 동작을 연결한다', () => {
@@ -185,8 +183,8 @@ describe('목업 상태 시험 생성', () => {
       expect(renderStateSpec(pending, ['tview'])).toMatch(/^test\.fixme\(.*T-P3-999/);
       // 그 단계 작업이 없으면(앞 단계 작업만) 병합으로 보지 않는다
       expect(phaseTasksMerged({ ...row('MS-dictionary-1'), tasks: ['T-P1-16'] })).toBe(false);
-      // stateOptions fixme(F-238)는 병합과 상관없이 fixme
-      expect(renderStateSpec({ ...row('MS-term-wizard-2'), tasks: ['T-P3-009'] }, ['tmulti'])).toMatch(/^test\.fixme\(/);
+      // F-238 — 두 영역을 준비해 실행(T-P3-054)
+      for (const id of ['MS-term-wizard-1', 'MS-term-wizard-2']) expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(/^test\("/);
       // T-P3-107 병합 — 편집용 내려받기 상태도 실행
       expect(renderStateSpec(row('MS-dictionary-3'), ['tmulti'])).toMatch(/^test\("\[MS-dictionary-3\]/);
     });
@@ -237,11 +235,11 @@ describe('목업 상태 시험 생성', () => {
     expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
     expect(decls).toHaveLength(84);
-    // P1 · P2 상태여도 뒤 단계 기능을 보면 fixme — F-238(MS-term-wizard-*). D-091 덧붙임 13 세 상태는 trace:extract가 P3로 배정해 단계 판정으로 fixme —
+    // D-091 덧붙임 13 세 상태는 trace:extract가 P3로 배정해 단계 판정으로 fixme —
     // 배정 작업(T-P3-009 · T-P3-107)이 모두 병합돼 실행한다(F-970 · T-P3-116)
     const lateAssigned = new Map([['MS-approvals-2', true], ['MS-dictionary-1', true], ['MS-dictionary-3', true]]);
     const isActive = (row: { id: string; phase: string; tasks: string[] }) =>
-      (activePhases.has(row.phase) || phaseTasksMerged(row)) && !row.id.startsWith('MS-term-wizard-');
+      activePhases.has(row.phase) || phaseTasksMerged(row);
     const msRows = rows.filter(({ kind }: { kind: string }) => kind === 'MS');
     for (const [id, active] of lateAssigned) {
       const row = msRows.find((r: { id: string }) => r.id === id);
@@ -249,9 +247,9 @@ describe('목업 상태 시험 생성', () => {
       expect(isActive(row), id).toBe(active);
     }
     const activeCount = msRows.filter(isActive).reduce((n: number, row: { id: string }) => n + roles[row.id].length, 0);
-    // P1 9 + P2 23 + 병합된 P3 23(MS-dictionary-1 2 + T-P3-116에서 풀린 14 + T-P3-303 MS-domain-groups 2 + T-P3-304 MS-rules 2 + T-P3-403 MS-datatypes 3) 실행(T-P2-G6F13 · G6F34 · F-970), 뒤 단계 · F-238 29 fixme
-    // + T-P3-604 MS-std-common 1
-    expect(activeCount).toBe(56);
+    // P1 9 + P2 23 + 병합된 P3 23(MS-dictionary-1 2 + T-P3-116에서 풀린 14 + T-P3-303 MS-domain-groups 2 + T-P3-304 MS-rules 2 + T-P3-403 MS-datatypes 3) 실행(T-P2-G6F13 · G6F34 · F-970), 나머지 뒤 단계 fixme
+    // + T-P3-604 MS-std-common 1 + T-P3-603 MS-term-wizard 2(F-238 — T-P3-054)
+    expect(activeCount).toBe(58);
     expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(84 - activeCount);
     for (const row of msRows) {
       for (const account of roles[row.id]) {

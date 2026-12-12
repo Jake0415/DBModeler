@@ -54,12 +54,21 @@ export function miniOf(boxes: Box[], v: View, W: number, H: number) {
     k,
     ox,
     oy,
+    mw: MW,
+    mh: MH,
     rects: boxes.map((c) => ({ x: (c.x - ox) * k, y: (c.y - oy) * k, w: c.w * k, h: c.h * k })),
     frame: { x: (-v.x / v.z - ox) * k, y: (-v.y / v.z - oy) * k, w: Math.max(8, (W / v.z) * k), h: Math.max(8, (H / v.z) * k) },
   };
 }
-/** 미니맵의 한 점을 화면 가운데로 */
-export function centerOn(v: View, mini: { k: number; ox: number; oy: number }, px: number, py: number, W: number, H: number): View {
-  const wx = px / mini.k + mini.ox, wy = py / mini.k + mini.oy;
-  return { ...v, x: W / 2 - wx * v.z, y: H / 2 - wy * v.z };
+type Mini = NonNullable<ReturnType<typeof miniOf>>;
+/** 미니맵 위의 점(px, py) → 지도의 점 */
+export const miniPoint = (m: Mini, px: number, py: number) => ({ x: px / m.k + m.ox, y: py / m.k + m.oy });
+/** 화면 가운데에 있는 지도의 점 */
+export const viewCenter = (v: View, W: number, H: number) => ({ x: (W / 2 - v.x) / v.z, y: (H / 2 - v.y) / v.z });
+/** 지도의 점(wx, wy)을 화면 가운데로 — 지도 테두리 안까지만(목업 goTo) */
+export function panTo(v: View, m: Mini, wx: number, wy: number, W: number, H: number): View {
+  const x = Math.max(m.ox, Math.min(m.ox + m.mw, wx)), y = Math.max(m.oy, Math.min(m.oy + m.mh, wy));
+  return { ...v, x: W / 2 - x * v.z, y: H / 2 - y * v.z };
 }
+/** 미니맵 위의 점이 보이는 범위 테두리 안인가(목업 inFrame — 둘레 2px까지) */
+export const inFrame = ({ frame: f }: Mini, px: number, py: number): boolean => px >= f.x - 2 && px <= f.x + f.w + 2 && py >= f.y - 2 && py <= f.y + f.h + 2;

@@ -1,7 +1,7 @@
 /**
  * 저장한 분석(termDraft) 맞추기 — 저장 · 지우기를 한 줄로 세우고 다른 탭 · 다른 계정 · 떠날 때를 다룬다(T-P3-603 수정 1).
  * - 시작한 계정 · 정체 epoch가 달라지면(same) 보내지도, 응답을 처리하지도 않는다.
- * - 409(다른 탭이 먼저 저장) = 멈추고 알린다 — 사용자가 takeLatest · keepMine 중 고른다. 다시 읽기가 404면(다른 탭이 지움) 되살리지 않는다.
+ * - 409(다른 탭이 먼저 저장) = 멈추고 알린다 — 사용자가 takeLatest · keepMine 중 고른다. 다시 읽어 없으면(204 — 다른 탭이 지움) 되살리지 않는다.
  * - 지우기 = 다시 읽은 판이 이 탭이 마지막으로 알던 판일 때만(계약 DELETE에 판이 없어 읽기 ↔ 지우기 사이의 짧은 틈은 남는다).
  * - 떠날 때 = keepalive로 보내고, 세션 저장소에도 두어 다음에 열 때 확인한다(64KB를 넘으면 세션 저장소만).
  */
@@ -81,11 +81,11 @@ export class DraftSync {
       const g = await getDraft(this.api, this.areaId);
       if (!this.same()) return null;
       const s = this.readStash();
-      if (!g.ok && g.status !== 404) {
+      if (!g.ok) {
         if (s) this.keep(s, 'unsaved');
         return null;
       }
-      const saved = g.ok ? g.data : null;
+      const saved = g.data ?? null;
       this.rev = saved?.rev ?? 0;
       if (!s) return saved;
       if (saved ? sigOf(saved.draft) === sigOf(s.draft) : s.rev > 0) {
@@ -154,8 +154,8 @@ export class DraftSync {
     if (r.status === 409 && r.error.code === 'CONFLICT_STALE_REVISION') {
       const g = await getDraft(this.api, this.areaId);
       if (!this.same()) return null;
-      if (g.ok && sigOf(g.data.draft) === sigOf(b)) return this.accept(g.data, b); // 먼저 보낸 것이 닿아 있었음
-      if (!g.ok && g.status === 404) {
+      if (g.ok && g.data && sigOf(g.data.draft) === sigOf(b)) return this.accept(g.data, b); // 먼저 보낸 것이 닿아 있었음
+      if (g.ok && !g.data) {
         this.lost();
         return null;
       }
@@ -212,15 +212,16 @@ export class DraftSync {
       if (!this.same()) return null;
       const g = await getDraft(this.api, this.areaId);
       if (!this.same()) return null;
-      // 임시 초안이 서버에 저장된 적 없으면(판 0) 404는 지워진 것이 아니다
+      if (!g.ok) return null;
+      // 임시 초안이 서버에 저장된 적 없으면(판 0) 없는 것은 지워진 것이 아니다
       const fresh = this.recover && this.rev === 0;
-      if (!g.ok && !(g.status === 404 && fresh)) {
-        if (g.status === 404) this.lost();
+      if (!g.data && !fresh) {
+        this.lost();
         return null;
       }
-      this.rev = g.ok ? g.data.rev : 0;
+      this.rev = g.data?.rev ?? 0;
       this.held = false;
-      return then(g.ok ? g.data : null);
+      return then(g.data ?? null);
     });
   }
 
@@ -238,11 +239,12 @@ export class DraftSync {
       if (!this.same()) return 'failed' as const;
       const g = await getDraft(this.api, this.areaId);
       if (!this.same()) return 'failed' as const;
-      if (g.ok) {
+      if (!g.ok) return 'failed' as const;
+      if (g.data) {
         if (g.data.rev !== this.rev) return 'kept' as const;
         const d = await deleteDraft(this.api, this.areaId);
         if (!this.same() || (!d.ok && d.status !== 404)) return 'failed' as const;
-      } else if (g.status !== 404) return 'failed' as const;
+      }
       this.rev = 0;
       return 'deleted' as const;
     }).catch(() => 'failed' as const);

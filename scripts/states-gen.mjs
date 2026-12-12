@@ -44,7 +44,7 @@ const screens = {
   ]],
   // 4 리스크(대상 없음): 목업 standardize.html 304줄 — v2 확정 결재 중이라 조회 전용(‘대상 없음’은 상태 이름일 뿐 화면 글이 아니다)
   standardize: ['표준 맞추기', [[MOCK.rq], [MOCK.exAttr], [], ['확정 결재 중이라 고칠 수 없습니다']]],
-  'term-wizard': ['용어 자동분석', [['대상 선택', '인사관리'], ['대상 선택', '인사관리']]],
+  'term-wizard': ['용어 자동분석', [['대상 선택'], ['대상 선택']]],
   'import-excel': ['모델 엑셀 가져오기(정의서)', [['엑셀 파일을 올립니다'], ['검사 · 미리보기', '막는 오류가 있는 테이블']]],
   import: ['가져오기', [['DDL']]],
   // DBMS 비교(BH-ddl-028 ~ 031)는 P5 — 화면이 버튼을 두지 않는다(apps/web DdlPage.tsx 5줄 · D-091 덧붙임 8)
@@ -98,8 +98,7 @@ const catalogPanels = {
   '표준 준수': ['columnheader', '표준 용어 · 도메인 타입'],
 };
 
-const f238 = 'F-238 결정 대기 — 두 업무 영역 계정 필요';
-const docPanel = ['complementary', '결재 문서'];
+const docPanel =['complementary', '결재 문서'];
 const docGone = '문서를 찾을 수 없습니다';
 const stateOptions = {
   'MS-db-catalog-1': { setup: 'catalog-with-snapshot', history: ['button', '테이블 보기'] },
@@ -108,8 +107,9 @@ const stateOptions = {
   'MS-db-catalog-5': { tab: '수집' },
   'MS-db-catalog-6': { setup: 'catalog-without-snapshot', history: '아직 수집한 판이 없습니다' },
   'MS-db-catalog-9': { tab: '표준 준수' },
-  'MS-term-wizard-1': { distinctBy: { 'MS-term-wizard-2': f238 }, fixme: f238 },
-  'MS-term-wizard-2': { fixme: f238 },
+  // F-238 — 두 상태는 화면 경로의 영역 이름으로 가른다(준비한 두 영역 · 담당 ERP)
+  'MS-term-wizard-1': { scoped: [['#crumb-area', [MOCK.rq]]] },
+  'MS-term-wizard-2': { scoped: [['#crumb-area', [MOCK.hr]]] },
   'MS-login-2': { loginReturn: { screen: '모델', url: '/model?area=rq' } },
   'MS-error-1': { links: [['역할 변경 요청', `/mypage?${new URLSearchParams({ req: 'Admin', what: '설정' })}#profile`], ['홈으로', '/']] },
   'MS-error-2': { links: [['홈으로', '/']] },
@@ -159,6 +159,7 @@ export const mockIds = {
   'MS-approvals-4': { doc: 'final-turn' }, 'MS-approvals-5': { doc: 'done' },
   'MS-model-1': { area: 'rq' }, 'MS-model-2': { area: 'risk' }, 'MS-model-3': { area: 'rq', snap: 'rq-v4' }, 'MS-model-4': { area: 'rq' },
   'MS-standardize-1': { area: 'rq' }, 'MS-standardize-2': { area: 'rq' }, 'MS-standardize-3': { area: 'rq' }, 'MS-standardize-4': { area: 'risk' },
+  'MS-term-wizard-1': { area: 'rq' }, 'MS-term-wizard-2': { area: 'hr' },
   'MS-system-1': {}, 'MS-dictionary-1': {}, 'MS-dictionary-4': {},
   // 모델 엑셀 가져오기 — 담당 시스템(ERP)이 준비된 뒤에 연다(앞 상태 시험이 만든 시스템에 기대지 않음, D-091 덧붙임 21)
   'MS-import-excel-1': {}, 'MS-import-excel-2': {},
@@ -179,7 +180,6 @@ const upload = { 'MS-import-excel-2': 'bad-def' };
 
 // 목업 RQMS 상태를 ERP로 바꿔 여는 행(모델 · 표준 맞추기는 mockIds가 준비한 같은 이름 영역을 연다 — TPG6B15-08)
 const erpEquivalent = new Set([
-  'MS-term-wizard-1',
   'MS-db-catalog-1', 'MS-db-catalog-2', 'MS-db-catalog-3', 'MS-db-catalog-7', 'MS-db-catalog-8', 'MS-db-catalog-9',
 ]);
 
@@ -223,7 +223,7 @@ export const mergedTasks = new Set([
   'T-P3-201', 'T-P3-202a', 'T-P3-202b', 'T-P3-203', 'T-P3-204', 'T-P3-301', 'T-P3-303', 'T-P3-304',
   'T-P3-402', 'T-P3-403',
   'T-P3-502', 'T-P3-503', 'T-P3-504', 'T-P3-505', 'T-P3-506',
-  'T-P3-604',
+  'T-P3-603', 'T-P3-604',
   'T-P3-701', 'T-P3-702', 'T-P3-703', 'T-P3-705', 'T-P3-707', 'T-P3-708',
 ]);
 /** 상태 행의 배정 단계 작업이 하나 이상 있고 모두 병합됐는가(앞 단계 작업 — 예: T-P1-16 — 은 이미 끝난 단계라 보지 않는다) */

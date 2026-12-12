@@ -225,7 +225,7 @@ function Compare({ nv, canCommon }: { nv: NewEdition; canCommon: boolean }) {
   const filtered = !!(nv.fG || nv.fK);
   const canPick = (nv.total ?? 0) - c.block;
   // 거르지 않았으면 묶음 전체 수로, 걸렀으면 보이는 쪽으로 판정한다
-  const allOn = filtered ? free.length > 0 && free.every(on) : canPick > 0 && nv.ready.picked >= canPick && free.every(on);
+  const allOn = filtered ? free.length > 0 && free.every(on) && !nv.restUnpicked : canPick > 0 && nv.ready.picked >= canPick && free.every(on);
   const someOn = free.some(on) || (!filtered && nv.ready.picked > 0);
   const lock = !canCommon || nv.block?.kind === 'open';
   return (

@@ -26,7 +26,8 @@ const ALIGN = '/api/v1/areas/{areaId}/versions/{ver}/std-align';
 
 export const runAnalysis = (api: ApiClient, areaId: string, ver: number, body: TermAnalysisBody, signal?: AbortSignal): Promise<ApiResult<TermAnalysis>> =>
   api.request<TermAnalysis>('POST', '/api/v1/areas/{areaId}/versions/{ver}/term-analysis', { path: { areaId, ver }, body, ...(signal ? { signal } : {}) });
-export const getDraft = (api: ApiClient, areaId: string): Promise<ApiResult<TermDraftSaved>> => api.request<TermDraftSaved>('GET', DRAFT, { path: { areaId } });
+/** 저장한 것이 없으면 본문 없는 204 — data는 undefined */
+export const getDraft = (api: ApiClient, areaId: string): Promise<ApiResult<TermDraftSaved | undefined>> => api.request<TermDraftSaved | undefined>('GET', DRAFT, { path: { areaId } });
 /** rev = 읽은 판(저장한 것이 없으면 0) */
 export const saveDraft = (api: ApiClient, areaId: string, rev: number, body: TermDraft): Promise<ApiResult<TermDraftSaved>> =>
   api.request<TermDraftSaved>('PUT', DRAFT, { path: { areaId }, body, headers: { 'If-Match': String(rev) } });

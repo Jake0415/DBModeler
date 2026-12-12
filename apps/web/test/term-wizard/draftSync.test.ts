@@ -16,7 +16,7 @@ function setup(rev = 0, saved: TermDraft | null = rev ? draft() : null) {
       const no = f.fail.shift();
       if (no !== undefined) return { ok: false, status: no, error: { code: 'X', message: 'x' } };
       const body = () => ({ ok: true, status: 200, data: { rev: f.rev, savedAt: '2026-12-11T00:00:00Z', draft: f.draft } });
-      if (method === 'GET') return f.draft ? body() : { ok: false, status: 404, error: { code: 'NOT_FOUND', message: 'x' } };
+      if (method === 'GET') return f.draft ? body() : { ok: true, status: 204, data: undefined };
       if (method === 'DELETE') {
         f.draft = null;
         f.rev = 0;
@@ -136,7 +136,7 @@ describe('다른 탭이 먼저 저장(리뷰 03)', () => {
     expect((await sync.keepMine())!.rev).toBe(10);
     expect(f.draft!.step).toBe(4);
   });
-  it('다시 읽기가 404면 지워진 분석을 되살리지 않는다 — 새로 분석하면 다시 저장', async () => {
+  it('다시 읽어 없으면(204) 지워진 분석을 되살리지 않는다 — 새로 분석하면 다시 저장', async () => {
     const { f, sync, ops } = setup(1);
     await sync.open();
     other(f, null);

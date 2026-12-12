@@ -565,6 +565,8 @@ test('[S-05] F-503 · F-504 확인만(고치지 않음) — 트리 Shift+F10 메
   test.setTimeout(120_000);
   const p = P.tmod;
   await openModel(p);
+  // 왼쪽 칸은 마지막에 본 탭을 기억한다(목업 app.js 3035 ST.tab) — 앞 단계가 [사전]으로 바꿔 뒀으면 트리가 가려진다
+  await p.locator('#lt-m').click();
   // F-503: 객체 트리 행에서 Shift+F10 → 메뉴 → Escape → 메뉴 닫힘 · 초점 행 복원
   const row = p.locator('#tr-obj [role="treeitem"]').first();
   await expect(row, '객체 트리 행').toBeVisible({ timeout: 15_000 });
@@ -588,7 +590,7 @@ test('[S-05] F-503 · F-504 확인만(고치지 않음) — 트리 Shift+F10 메
   await p.locator('#lt-m').click();
 });
 
-// TP3037-R1-02(T-P3-037 수정 2): 미니맵 표시 · 숨김 계약(F-517 · F-665)은 실행되는 시험에 둔다(D-091 · D-094 §6) — fixme는 아래 끌기 단언만
+// TP3037-R1-02(T-P3-037 수정 2): 미니맵 표시 · 숨김 계약(F-517 · F-665)은 실행되는 시험에 둔다(D-091 · D-094 §6)
 test('[S-05] F-517 · F-665 시스템 전체 ERD 미니맵 — 시스템 미니맵 하나만 보이고 캔버스 미니맵은 숨김', async () => {
   test.setTimeout(60_000);
   const p = P.tmod;
@@ -598,9 +600,8 @@ test('[S-05] F-517 · F-665 시스템 전체 ERD 미니맵 — 시스템 미니�
   await expect(p.locator('#cv-mini'), 'F-665 시스템 전체 ERD에서 캔버스 미니맵은 숨김(미니맵 하나)').toBeHidden();
 });
 
-// TP3037-02(T-P3-037 수정 1): 끌기 단언을 고치자 제품 결함이 드러나 끌기 부분만 떼어 fixme(D-091 — 단언 약화 금지 · 직렬 묶음의 뒤 시험은 계속 돈다)
+// TP3037-02(T-P3-037 수정 1)에서 떼어 둔 끌기 단언 — 제품을 고쳐 실행한다(T-P3-054)
 test('[S-05] F-517 시스템 전체 ERD 미니맵 — 테두리를 끌면 보이는 범위가 끈 거리만큼 따라옴', async () => {
-  test.fixme(true, 'F-517 제품 결함: 시스템 전체 ERD 미니맵(SystemView.tsx 75 onPointerDown)은 누른 점을 가운데로 옮기기만 하고 끌기(pointermove)를 따라가지 않음 — 목업 model.html 2076 · 2093 ~ 2097 테두리 끌기. 2026-12-10 실행: 누른 직후 {x:1276,y:910} 뒤 (30,20) 끌어도 테두리 그대로');
   test.setTimeout(60_000);
   const p = P.tmod;
   // F-517: 시스템 전체 ERD 미니맵 끌기
@@ -625,7 +626,8 @@ test('[S-05] F-517 시스템 전체 ERD 미니맵 — 테두리를 끌면 보이
   const ix0 = Math.max(box!.x, fbox!.x), iy0 = Math.max(box!.y, fbox!.y);
   const ix1 = Math.min(box!.x + box!.width, fbox!.x + fbox!.width), iy1 = Math.min(box!.y + box!.height, fbox!.y + fbox!.height);
   const sx = (ix0 + ix1) / 2, sy = (iy0 + iy1) / 2;
-  const DX = 30, DY = 20;
+  // 위로 끈다 — 화면 가운데는 지도 테두리 안까지만 간다(목업 goTo B-4). 영역 2개 + 공통이면 아래로는 9px만 남아 20px을 따라갈 수 없다
+  const DX = 30, DY = -20;
   await p.mouse.move(sx, sy);
   await p.mouse.down();
   const pressed = await framePos();

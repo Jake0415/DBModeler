@@ -707,6 +707,35 @@ describe('시스템 전체 ERD', () => {
       mo.disconnect();
     }
   });
+  it('[BH-model-010] 모델 화면에서 트리의 ‘시스템 전체 ERD’를 눌러도 열린다 — 닫은 뒤 다시 눌러도, 그 영역을 누르면 닫힌다', async () => {
+    await open('/model?area=a1');
+    const link = await waitFor(() => {
+      const a = $<HTMLAnchorElement>('nav.mtree a[href*="sys=1"]');
+      expect(a).not.toBeNull();
+      return a!;
+    });
+    expect($('#sysview')).toBeNull();
+    fireEvent.click(link);
+    await waitFor(() => expect($('#sysview')).not.toBeNull());
+    expect(loc()).toContain('sys=1');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeNull());
+    fireEvent.click($<HTMLAnchorElement>('nav.mtree a[href*="sys=1"]')!);
+    await waitFor(() => expect($('#sysview')).not.toBeNull());
+    fireEvent.click(within($<HTMLElement>('#sysview [data-area="a1"]')!).getByRole('link', { name: '열기' }));
+    await waitFor(() => expect($('#sysview')).toBeNull());
+    expect(loc()).toBe('/model?area=a1');
+  });
+  it('[TP3054-03][BH-model-108] 표 보기를 연 채 트리의 ‘시스템 전체 ERD’를 누르면 표를 닫고 ERD가 보인다 — 도구 막대 단추와 같은 전환', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    fireEvent.click(await waitFor(() => $<HTMLAnchorElement>('nav.mtree a[href*="sys=1"]')!));
+    await waitFor(() => expect($('#sysview')).not.toBeNull());
+    expect($('#grid')).toBeNull();
+    expect($('#b-grid')!.getAttribute('aria-pressed')).toBe('false');
+    expect($('#b-sys')!.getAttribute('aria-pressed')).toBe('true');
+  });
   it('[F-665][BH-model-113] 시스템 전체 ERD에서는 미니맵이 하나 — 캔버스(영역) 미니맵 #cv-mini는 숨기고(#cv data-sys = 목업 cv.dataset.sys) 닫으면 되돌린다', async () => {
     const style = document.createElement('style');
     style.textContent = readFileSync(resolve(__dirname, '../src/styles/model.css'), 'utf8');
@@ -756,6 +785,33 @@ describe('시스템 전체 ERD', () => {
     expect($('#sys-zl')!.textContent).toBe('108%');
     fireEvent.keyDown($('#sys-mini')!, { key: 'Home' });
     expect($('#sys-zl')!.textContent).toBe('120%');
+    // [F-517] 테두리를 잡으면 그대로, 끈 만큼 따라오고 놓으면 멈춘다 · 방향키 = 화면의 10%
+    const mm = $('#sys-mini')!;
+    const fr = () => ['x', 'y'].map((a) => Number($('#sys-mini rect[data-frame]')!.getAttribute(a)));
+    const f0 = fr();
+    const at = (x: number, y: number) => ({ clientX: f0[0]! + 4 + x, clientY: f0[1]! + 4 + y, button: 0, pointerId: 1, bubbles: true });
+    fireEvent.pointerDown(mm, at(0, 0));
+    expect(fr()).toEqual(f0);
+    expect(document.activeElement).toBe(mm);
+    fireEvent.pointerMove(mm, at(6, 4));
+    expect(fr()[0]).toBeCloseTo(f0[0]! + 6);
+    expect(fr()[1]).toBeCloseTo(f0[1]! + 4);
+    fireEvent.pointerUp(mm, at(6, 4));
+    const f1 = fr();
+    fireEvent.pointerMove(mm, at(20, 20));
+    expect(fr()).toEqual(f1);
+    // 테두리 밖을 누르면 그 점이 가운데로, 오른쪽 단추는 무시
+    fireEvent.pointerDown(mm, { ...at(-20, 0), button: 2 });
+    expect(fr()).toEqual(f1);
+    fireEvent.pointerDown(mm, at(-20, 0));
+    expect(fr()[0]).toBeLessThan(f1[0]!);
+    fireEvent.pointerUp(mm, at(-20, 0));
+    fireEvent.keyDown(mm, { key: 'Home' });
+    expect(fr()).toEqual(f0);
+    fireEvent.keyDown(mm, { key: 'ArrowRight' });
+    fireEvent.keyDown(mm, { key: 'a' });
+    expect(fr()[0]).toBeGreaterThanOrEqual(f0[0]!);
+    fireEvent.keyDown(mm, { key: 'Home' });
     fireEvent.keyDown(sv.querySelector('[data-area="a1"]')!, { key: 'Enter' });
     fireEvent.click($('#b-sys')!);
     expect($('#sysview')).toBeNull();

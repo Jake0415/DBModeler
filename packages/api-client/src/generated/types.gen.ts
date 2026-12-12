@@ -8896,6 +8896,10 @@ export type TermDraftGetResponses = {
      * 저장한 분석
      */
     200: TermDraftSaved;
+    /**
+     * 저장한 분석 없음
+     */
+    204: void;
 };
 
 export type TermDraftGetResponse = TermDraftGetResponses[keyof TermDraftGetResponses];

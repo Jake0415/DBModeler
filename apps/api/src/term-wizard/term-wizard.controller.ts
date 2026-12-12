@@ -46,9 +46,13 @@ export class TermDraftController {
   @ApiOperation({ tags: ['term-analysis'], ...OPS.termDraftGet })
   @ApiParam(P.areaId)
   @ApiOkResponse({ description: '저장한 분석', schema: ref('TermDraftSaved') })
+  @ApiNoContentResponse({ description: '저장한 분석 없음' })
   @Get()
-  get(@CurrentActor() me: Actor, @Param('areaId') areaId: string, @Res({ passthrough: true }) reply: FastifyReply) {
-    return withEtag(reply, this.svc.getDraft(me, areaId));
+  async get(@CurrentActor() me: Actor, @Param('areaId') areaId: string, @Res({ passthrough: true }) reply: FastifyReply): Promise<DraftRow | undefined> {
+    const r = await this.svc.getDraft(me, areaId);
+    if (r) return withEtag(reply, Promise.resolve(r));
+    void reply.code(204);
+    return undefined;
   }
 
   @Can('model.view')

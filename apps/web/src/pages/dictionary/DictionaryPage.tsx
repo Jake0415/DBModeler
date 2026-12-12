@@ -1328,7 +1328,7 @@ export function DictionaryPage() {
 const TABS = (d: DictItemDetail, relN: number): TabDef[] => [
   { id: 'hist', label: `이력 ${d.history.length}` },
   { id: 'rel', label: `연관 ${relN}` },
-  { id: 'use', label: `사용처 ${d.usages.length}` },
+  { id: 'use', label: `사용처 ${usageCount(d)}` },
   { id: 'req', label: `진행 중 신청 ${d.pending.length}` },
 ];
 
@@ -1350,6 +1350,42 @@ function TermImpactBody({ name, im }: { name: string; im: TermImpact }) {
       <div className="caption muted u-mt-8">
         작업본은 일괄로 고치지 않고 <b>표준 연결 끊김(재검토)</b>으로 판정됩니다 — 표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다. 결재 중 문서는 결재함에 경고가 뜨고, 확정본은 당시 표준 그대로 남습니다.
       </div>
+    </>
+  );
+}
+
+/** 사용처 탭에 보이는 줄 수(목업 8곳) */
+const USAGE_ROWS = 8;
+/** 볼 수 있는 사용처 전체 수 — 상세의 목록(usages)은 50건까지만 온다 */
+const usageCount = (d: DictItemDetail): number => d.usageTotal ?? d.usages.length;
+
+/** 사용처 탭(목업 dictionary.html 345 ~ 351 usageHtml · BH-dictionary-215) — 위치(영역 › 엔터티) · 컬럼, 영역을 누르면 그 엔터티로 */
+function UsageList({ d }: { d: DictItemDetail }) {
+  if (!d.usages.length) return <div className="caption muted">저장된 작업 모델에서 쓰지 않습니다(안 씀).</div>;
+  const n = usageCount(d);
+  const shown = d.usages.slice(0, USAGE_ROWS);
+  return (
+    <>
+      <div className="caption muted">사용처 {n}곳</div>
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>위치</th>
+            <th>컬럼</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((u) => (
+            <tr key={`${u.areaId}:${u.ver}:${u.kind}:${u.entityId}:${u.itemId}`}>
+              <td className="wrap">
+                <Link to={`/model?area=${encodeURIComponent(u.areaId)}&focus=${encodeURIComponent(u.entityId)}`}>{u.areaName}</Link> › {u.entityName || '이름 없음'}
+              </td>
+              <td className="mono">{u.phys || '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {n > shown.length ? <div className="caption muted">… {n - shown.length}곳 더</div> : null}
     </>
   );
 }
@@ -1564,7 +1600,7 @@ function DetailPanel(props: {
         <TabPanel scope="pn11" id={tab}>
           {tab === 'hist' ? d.history.length ? <HistTimeline d={d} /> : <div className="caption muted">이력이 없습니다.</div> : null}
           {tab === 'rel' ? <RelatedTab key={props.sel} item={d} q={rel} onGo={props.onGo} /> : null}
-          {tab === 'use' ? <div className="caption muted">{d.usages.length ? `사용처 ${d.usages.length}곳` : '저장된 작업 모델에서 쓰지 않습니다(안 씀).'}</div> : null}
+          {tab === 'use' ? <UsageList d={d} /> : null}
           {tab === 'req' ? (
             d.pending.length ? (
               d.pending.map((p, i) => {

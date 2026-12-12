@@ -112,10 +112,25 @@ describe('[R2-03] 형식이 틀린 2xx 미리 검사 응답', () => {
     await waitFor(() => expect(toastText()).toContain(READ_FAIL));
     expect(names()).toEqual([]);
   });
-  it('[TP2204-04] 501 · 5xx는 그대로 일시 장애 — 화면 결과로 진행', async () => {
-    const f = panel([word('a', '에이')]);
-    f.check = () => ({ status: 503, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } });
+  it.each([
+    ['503', () => ({ status: 503, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } })],
+    ['501', () => ({ status: 501, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } })],
+    ['네트워크 오류', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('[TP2204-04][TP3054-02] 제출 때 사전 검사가 %s면 올리지 않고 바구니 · 사유를 그대로 둔다 — 다시 누르면 검사부터', async (_n, fail) => {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('a', '에이')], reason: '사유' }, new Date());
+    const f = fakeRequest(fakeDict(fakeAuth(meOf('tmod')), [], []).responder as Responder);
+    f.check = fail as NonNullable<typeof f.check>;
+    renderApp('/dictionary?basket=1', f.responder);
+    await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
+    fireEvent.click($('#rq-go')!);
+    await waitFor(() => expect(toastText()).toContain('신청하지 않았습니다 — 사전 검사를 하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요'));
+    expect(f.sent).toHaveLength(0);
+    const n = f.checks.length;
+    expect(($('#rq-why') as HTMLTextAreaElement).value).not.toBe('');
+    expect(document.querySelectorAll('#q-body tr[data-key]')).toHaveLength(1);
+    f.check = undefined;
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(f.sent).toHaveLength(1));
+    expect(f.checks.length).toBeGreaterThan(n);
   });
 });

@@ -15,7 +15,7 @@ import { idemOutcome, newIdemKey, useIdempotency } from '../../lib/idempotency';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { actorRefused } from '../../session/actor';
 import { authRedirect } from '../../session/authRedirect';
-import { failureText } from '../../session/failure';
+import { failureSentence, failureText } from '../../session/failure';
 import { identityEpochNow, ME_QUERY_KEY, useIdentityEpoch } from '../../session/sessionIdentity';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
@@ -26,7 +26,7 @@ import { getCompliance } from '../ddl/outputsPort';
 import { areaCandKey, areaCands, CAND_KEY, candRegistration, registerFailText } from '../candidates/candPort';
 import { addRows, newRowKey, orderRows, type BasketRow } from '../dictionary/request/basket';
 import { useBasket } from '../dictionary/request/basketStore';
-import { checkBody, readCheckResult } from '../dictionary/request/check';
+import { CHECK_FAIL_HEAD, CHECK_READ_FAIL, checkBody, readCheckResult } from '../dictionary/request/check';
 import { bodySig, requestBody, submitFailure } from '../dictionary/request/submit';
 import { checkpointPort } from '../model/history/checkpointPort';
 import { useCheckPolicy } from '../rules/policyPort';
@@ -712,6 +712,13 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     const chk = await api.call('dictionaryCheckItems', { body: checkBody(R) });
     const res = chk.ok ? readCheckResult(chk.data) : null;
     const bad = (res?.results ?? []).flatMap((x) => { const p = x.problems.find((y) => y.lvl === 'block'); const n = x.key && nameOf(x.key); return p && n ? [`${n}: ${p.msg}`] : []; });
+    // 검사하지 못했으면 신청하지 않는다(F-1219) — 창과 사유는 그대로 두어 다시 누를 수 있게
+    if (!chk.ok || !res || (res.blocking && !bad.length)) {
+      setBusy(false);
+      if (chk.ok) return toast(CHECK_READ_FAIL, 'danger');
+      if (chk.status === 401 || actorRefused(chk)) return failed(chk.status, chk.error, '신청');
+      return toast(failureSentence(CHECK_FAIL_HEAD, chk.error), 'danger');
+    }
     if (bad.length) return stop(`검사에서 ${bad.length}건이 막힙니다 — ${bad.join(' · ')}. 바구니에 담아 고친 뒤 올리세요`, true);
     if (s0 !== seq.current) return stop('그사이 다시 분석해 신청을 멈췄습니다 — 목록을 확인하고 다시 신청하세요');
     const body = { ...requestBody(R, why, '', `auto:${areaId}:v${ver}:${hash(R.map((x) => `${x.kind}:${x.name}`).join(','))}`), title: `용어 자동분석 신청 ${R.length}건 (${area.name})`, area: areaId };

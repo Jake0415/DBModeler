@@ -1,25 +1,48 @@
 /**
  * 시스템 전체 ERD(영역 묶음 보기 — 목업 #sysview 127줄 · b-sys 2674 ~ 2690 · sysFit 2083 · miniSys 2045) · ?sys=1 로 바로 열림(BH-model-010).
  * 영역 카드(이름 · ‘지금 영역’ · 담당 · 상태) — 3열 격자로 겹치지 않게 놓고, 두 번 클릭 · ‘열기’ = 그 영역 모델 화면(109). 조회 전용 — 편집 키 · 편집 단추는 토스트(112).
- * 확대 막대(30 ~ 200% · ×1.2 · 배율 글 = 100% · 맞춤 = 모든 카드 경계 기준 — 113) · 휠 = 이동 · Ctrl+휠 = 포인터 기준 확대 · 미니맵(카드 · 보이는 범위, 누르면 그 점으로 · Home = 맞춤).
+ * 확대 막대(30 ~ 200% · ×1.2 · 배율 글 = 100% · 맞춤 = 모든 카드 경계 기준 — 113) · 휠 = 이동 · Ctrl+휠 = 포인터 기준 확대 · 미니맵(카드 · 보이는 범위, 테두리를 끌면 따라가고 밖을 누르면 그 점으로 · 방향키 이동 · Home = 맞춤 — F-517).
  * 카드 머리 ‘엔터티 <n> · <상태>’(n = 지금 영역은 작업본 라이브 엔터티 수(참조 제외 — 사본 보기 ?snap=이면 서버 집계) · 다른 영역은 영역 목록 tables — 목업 2713). 미준수 수는 영역 목록에 칸이 없어 아직 없다(서버 칸 필요 — T-P3-014).
  * 공통 카드(.sys-common — 목업 2714) = 머리 · 설명만. 카드 안 공통 엔터티 목록 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate } from 'react-router';
+import { useLocation, useNavigate, useNavigationType } from 'react-router';
 import { snapOf } from '../../model-confirm/host';
 import type { ModelCtx } from '../registry';
 import { useAreas } from '../../system/useCatalog';
 import { useRel } from '../relations/relStore';
-import { cardBox, centerOn, commonBox, fitView, miniOf, zoomAt, zoomBy, type View } from './sysLayout';
+import { setSystemView } from './sysToggle';
+import { cardBox, commonBox, fitView, inFrame, miniOf, miniPoint, panTo, viewCenter, zoomAt, zoomBy, type View } from './sysLayout';
+
+/** 미니맵 방향키 — 화면의 10%(Shift 50%)씩(목업 32 B) */
+const ARROWS: Readonly<Record<string, readonly [number, number]>> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** 카드 상태 글(목업 model.html 2713 — 결재 중 = ‘검토 중’ · 확정 = ‘확정’ · 작업 = ‘v<n> 작업 중’) */
 const stateText = (v: { ver: number; state: string }): string => (v.state === 'review' ? '검토 중' : v.state === 'confirmed' ? '확정' : `v${v.ver} 작업 중`);
 export const SYS_RO = '시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요';
 
+/** 이미 연 모델 화면에서 ?sys=1 링크(트리 ‘시스템 전체 ERD’)를 누르면 열고, 그 값이 빠진 주소로 가면 닫는다 — 처음 열 때는 relations/register가 정한다 */
+function useSysParam(ctx: ModelCtx) {
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  const loc = useLocation();
+  const type = useNavigationType();
+  const on = new URLSearchParams(loc.search).get('sys') === '1';
+  const was = useRef({ key: loc.key, on, search: loc.search });
+  useEffect(() => {
+    const p = was.current;
+    was.current = { key: loc.key, on, search: loc.search };
+    if (p.key === loc.key) return;
+    // 다른 값만 바꿔치기(REPLACE)한 주소는 사용자가 닫아 둔 보기를 다시 열지 않는다. 같은 주소의 링크를 다시 누르면 라우터가 REPLACE로 보낸다
+    if (on && (!p.on || type === 'PUSH' || p.search === loc.search)) setSystemView(ctxRef.current, true);
+    else if (!on && p.on) setSystemView(ctxRef.current, false);
+  }, [loc.key, loc.search, on, type]);
+}
+
 export function SystemView({ ctx }: { ctx: ModelCtx }) {
   const st = useRel();
+  useSysParam(ctx);
   if (!st.sys) return null;
   return <SysBody ctx={ctx} />;
 }
@@ -72,6 +95,37 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
   const { W, H } = size();
   const mini = miniOf(boxes, v, W, H);
   const cv = typeof document !== 'undefined' ? document.getElementById('cv') : null;
+  /** 미니맵을 누르고 있는 동안 — 누른 점과 화면 가운데의 차이(지도 좌표). 테두리 밖을 누르면 0 */
+  const drag = useRef<{ dx: number; dy: number } | null>(null);
+  const pointOf = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    return { px: ev.clientX - r.left, py: ev.clientY - r.top };
+  };
+  const miniDown = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    if (!mini || ev.button !== 0) return;
+    ev.preventDefault();
+    ev.currentTarget.focus({ preventScroll: true });
+    ev.currentTarget.setPointerCapture?.(ev.pointerId);
+    const { px, py } = pointOf(ev);
+    const w = miniPoint(mini, px, py);
+    if (inFrame(mini, px, py)) {
+      const c = viewCenter(v, W, H);
+      drag.current = { dx: w.x - c.x, dy: w.y - c.y };
+    } else {
+      drag.current = { dx: 0, dy: 0 };
+      setV((o) => panTo(o, mini, w.x, w.y, W, H));
+    }
+  };
+  const miniMove = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    const d = drag.current;
+    if (!mini || !d) return;
+    const { px, py } = pointOf(ev);
+    const w = miniPoint(mini, px, py);
+    setV((o) => panTo(o, mini, w.x - d.dx, w.y - d.dy, W, H));
+  };
+  const miniUp = () => {
+    drag.current = null;
+  };
   const miniEl = mini && (
     <div className="cv-mini" id="sys-mini-box" style={{ zIndex: 12 }}>
       <svg
@@ -82,15 +136,23 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
         role="application"
         aria-roledescription="미니맵"
         aria-label={`미니맵 — 업무 영역 ${areas.length}개 · 공통 · 테두리 = 지금 보이는 범위`}
-        onPointerDown={(ev) => {
-          const r = (ev.currentTarget as SVGSVGElement).getBoundingClientRect();
-          setV((o) => centerOn(o, mini, ev.clientX - r.left, ev.clientY - r.top, W, H));
-        }}
+        style={{ touchAction: 'none' }}
+        onPointerDown={miniDown}
+        onPointerMove={miniMove}
+        onPointerUp={miniUp}
+        onPointerCancel={miniUp}
+        onLostPointerCapture={miniUp}
         onKeyDown={(ev) => {
-          if (ev.key === 'Home') {
-            ev.preventDefault();
-            fit();
-          }
+          const a = ARROWS[ev.key];
+          if (!a && ev.key !== 'Home') return;
+          ev.preventDefault();
+          if (!a) return fit();
+          ev.stopPropagation();
+          const f = ev.shiftKey ? 0.5 : 0.1;
+          setV((o) => {
+            const c = viewCenter(o, W, H);
+            return panTo(o, mini, c.x + (a[0] * f * W) / o.z, c.y + (a[1] * f * H) / o.z, W, H);
+          });
         }}
       >
         {mini.rects.map((r, i) => (

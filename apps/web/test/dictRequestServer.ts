@@ -60,7 +60,8 @@ export function fakeRequest(next: Responder): FakeRequest {
       if (path === '/api/v1/dictionary/check' && init.method === 'POST') {
         const body = JSON.parse(String(init.body)) as DictCheckRequest;
         f.checks.push(body);
-        return f.check ? f.check(body) : { status: 501, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } };
+        // 정하지 않으면 문제 없음 — 제출 때 검사 답을 받지 못하면 올리지 않는다(TP3054-02)
+        return f.check ? f.check(body) : { status: 200, body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [] })) } };
       }
       if (path === '/api/v1/approvals' && init.method === 'POST') {
         const body = JSON.parse(String(init.body)) as ApprovalCreate;
