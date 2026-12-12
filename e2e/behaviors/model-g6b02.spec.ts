@@ -1291,7 +1291,13 @@ test.describe('참조 엔터티 이름(tmod)', () => {
     await expect(n, '157 준비 — 참조 엔터티 보임').toBeVisible({ timeout: 15_000 });
     const why = /‘부서’은\(는\) 공통 영역의 참조 엔터티입니다 — 원본\(공통\)에서만 수정할 수 있습니다/;
     // 선택(트리) 후 F2 — model.html 1972 · 529 refGuard
-    await p.getByRole('navigation', { name: '모델 트리' }).getByRole('treeitem').filter({ hasText: '부서' }).first().click();
+    // 참조 엔터티는 ‘다른 영역에서 참조’ 묶음 안에 있고 그 묶음은 처음에 접혀 있다(app.js 3113 f:refs def:false) — 펼친 뒤 고른다
+    const tree = p.getByRole('navigation', { name: '모델 트리' });
+    const refGrp = tree.getByRole('treeitem').filter({ hasText: '다른 영역에서 참조' }).first();
+    await expect(refGrp, '157 준비 — 참조 묶음 처음엔 접힘(목업 def:false)').toHaveAttribute('aria-expanded', 'false');
+    await refGrp.click();
+    await expect(refGrp, '157 준비 — 참조 묶음 펼침').toHaveAttribute('aria-expanded', 'true');
+    await tree.getByRole('treeitem').filter({ hasText: '부서' }).first().click();
     await p.locator('#cv').focus();
     await p.keyboard.press('F2');
     await expect(n.locator('.ren-in'), '157 F2 — 이름 칸 열리지 않음').toHaveCount(0);
