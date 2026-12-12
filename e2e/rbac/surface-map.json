@@ -1,75 +1,649 @@
 {
   "perms": {
-    "model.view": { "surface": null, "phase": "P2" },
-    "model.edit": { "surface": null, "phase": "P2" },
-    "area.create": { "surface": null, "phase": "P2" },
-    "area.info": { "surface": null, "phase": "P2" },
-    "area.manage": { "surface": null, "phase": "P2" },
-    "model.submit": { "surface": null, "phase": "P2" },
-    "out.export": { "surface": null, "phase": "P2" },
-    "dbcat.view": { "surface": null, "phase": "P5" },
-    "dbcat.collect": { "surface": null, "phase": "P5" },
-    "dbcat.source": { "surface": null, "phase": "P5" },
-    "dict.view": { "surface": null, "phase": "P2" },
-    "dict.request": { "surface": null, "phase": "P2" },
-    "cand.decide": { "surface": null, "phase": "P3" },
-    "dict.publish": { "surface": null, "phase": "P3" },
-    "dict.purge": { "surface": null, "phase": "P3" },
-    "dict.group": { "surface": null, "phase": "P3" },
-    "dict.common": { "surface": null, "phase": "P3" },
-    "excel.viewall": { "surface": null, "phase": "P3" },
-    "type.std": { "surface": null, "phase": "P2" },
-    "type.add": { "surface": null, "phase": "P2" },
-    "type.map": { "surface": null, "phase": "P2" },
-    "type.request": { "surface": null, "phase": "P3" },
-    "appr.da": { "surface": null, "phase": "P2" },
-    "appr.biz": { "surface": null, "phase": "P2" },
-    "appr.final": { "surface": null, "phase": "P2" },
-    "appr.viewall": { "surface": null, "phase": "P2" },
-    "admin.confirm": { "surface": null, "phase": "P4" },
+    "model.view": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "GET",
+          "path": "/api/v1/systems/{code}"
+        },
+        "screen": {
+          "path": "/system?system={system}",
+          "show": "main h1",
+          "as": "tmodin",
+          "target": "RQMS",
+          "not": "tmod"
+        }
+      }
+    },
+    "model.edit": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/areas/{areaId}/versions/{ver}/trash/purge",
+          "body": {}
+        },
+        "screen": {
+          "path": "/import-excel?area={areaId}",
+          "show": ".drop:not(.dim)",
+          "as": "tmod",
+          "not": "tview"
+        }
+      }
+    },
+    "area.create": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/systems/{code}/areas",
+          "body": {}
+        },
+        "screen": {
+          "path": "/system?system={system}",
+          "show": "#add-area",
+          "as": "tda",
+          "not": "tview"
+        }
+      }
+    },
+    "area.info": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "PATCH",
+          "path": "/api/v1/areas/{areaId}",
+          "ifMatch": "1",
+          "body": {}
+        },
+        "screen": null
+      }
+    },
+    "area.manage": {
+      "surface": null,
+      "phase": "P4",
+      "why": "업무 영역 옮기기 · 복제 · 사용 중지 · 삭제 API가 아직 없다(openapi에 area.manage operation 0건)"
+    },
+    "model.submit": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/areas/{areaId}/versions/{ver}/submit",
+          "body": {
+            "expectedRev": 999999,
+            "expectedSeq": 0,
+            "title": "권한 감사",
+            "why": "권한 감사"
+          }
+        },
+        "screen": null
+      }
+    },
+    "out.export": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/areas/{areaId}/exports",
+          "body": {
+            "kind": "pii_cols",
+            "format": "xlsx"
+          }
+        },
+        "screen": null
+      }
+    },
+    "dbcat.view": {
+      "surface": null,
+      "phase": "P5",
+      "why": "DB 카탈로그는 P5 — API 없음"
+    },
+    "dbcat.collect": {
+      "surface": null,
+      "phase": "P5",
+      "why": "DB 카탈로그는 P5 — API 없음"
+    },
+    "dbcat.source": {
+      "surface": null,
+      "phase": "P5",
+      "why": "DB 카탈로그는 P5 — API 없음"
+    },
+    "dict.view": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "GET",
+          "path": "/api/v1/dictionary/search"
+        },
+        "screen": {
+          "path": "/dictionary",
+          "show": "main h1",
+          "as": "tview"
+        }
+      }
+    },
+    "dict.request": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/dictionary/check",
+          "body": {}
+        },
+        "screen": {
+          "path": "/",
+          "show": "#btn-basket",
+          "as": "tbiz",
+          "not": "tview"
+        }
+      }
+    },
+    "cand.decide": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/candidates/{id}/reject",
+          "ifMatch": "1",
+          "body": {
+            "why": "권한 감사"
+          }
+        },
+        "screen": null
+      }
+    },
+    "dict.publish": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/publications",
+          "ifMatch": "0",
+          "body": {}
+        },
+        "screen": {
+          "path": "/dict-history",
+          "show": "#b-pub",
+          "as": "tda",
+          "not": "tadm"
+        }
+      }
+    },
+    "dict.purge": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/dictionary/{kind}/{id}/purge",
+          "ifMatch": "1",
+          "body": {
+            "confirmName": "없는 항목",
+            "why": "권한 감사"
+          }
+        },
+        "screen": null
+      }
+    },
+    "dict.group": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/domain-groups",
+          "body": {},
+          "more": [
+            {
+              "method": "PATCH",
+              "path": "/api/v1/domain-groups/{id}",
+              "ifMatch": "1",
+              "body": {}
+            },
+            {
+              "method": "POST",
+              "path": "/api/v1/domain-groups/{id}/status",
+              "ifMatch": "1",
+              "body": {}
+            }
+          ]
+        },
+        "screen": {
+          "path": "/domain-groups",
+          "show": "#b-gadd",
+          "as": "tda",
+          "not": "tadm"
+        }
+      }
+    },
+    "dict.common": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "PUT",
+          "path": "/api/v1/common-batches/{id}/picks",
+          "ifMatch": "1",
+          "body": {},
+          "more": [
+            {
+              "method": "PUT",
+              "path": "/api/v1/common-batches/{id}/supplements/{codeId}",
+              "ifMatch": "1",
+              "body": {
+                "values": []
+              }
+            },
+            {
+              "method": "POST",
+              "path": "/api/v1/common-batches/{id}/submit",
+              "ifMatch": "1",
+              "body": {
+                "round": 1,
+                "why": "권한 감사"
+              }
+            }
+          ]
+        },
+        "screen": {
+          "path": "/std-common?tab=new",
+          "hide": ".banner.violet:has-text(\"DA · Admin만\")",
+          "as": "tadm",
+          "not": "tmod"
+        }
+      }
+    },
+    "excel.viewall": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "GET",
+          "path": "/api/v1/dict-batches",
+          "query": "who=all",
+          "xperm": "dict.view"
+        },
+        "screen": null
+      }
+    },
+    "type.std": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/types/{ab}/promote",
+          "ifMatch": "1",
+          "body": {
+            "to": "Q",
+            "why": "권한 감사"
+          },
+          "more": [
+            {
+              "method": "POST",
+              "path": "/api/v1/types",
+              "body": {
+                "kind": "std",
+                "dbms": null,
+                "scope": "common"
+              }
+            }
+          ]
+        },
+        "screen": null
+      }
+    },
+    "type.add": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/types",
+          "body": {
+            "kind": "add"
+          },
+          "more": [
+            {
+              "method": "PUT",
+              "path": "/api/v1/types/{ab}",
+              "ifMatch": "1",
+              "body": {}
+            },
+            {
+              "method": "POST",
+              "path": "/api/v1/types/{ab}/status",
+              "ifMatch": "1",
+              "body": {}
+            },
+            {
+              "method": "POST",
+              "path": "/api/v1/types/{ab}/move",
+              "ifMatch": "1",
+              "body": {}
+            },
+            {
+              "method": "POST",
+              "path": "/api/v1/type-impacts",
+              "body": {}
+            },
+            {
+              "method": "POST",
+              "path": "/api/v1/type-requests/{id}/reject",
+              "ifMatch": "1",
+              "body": {}
+            }
+          ]
+        },
+        "screen": {
+          "path": "/datatypes",
+          "show": "#b-add",
+          "as": "tda",
+          "not": "tadm"
+        }
+      }
+    },
+    "type.map": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "PUT",
+          "path": "/api/v1/systems/{code}/type-map",
+          "ifMatch": "1",
+          "body": {}
+        },
+        "screen": {
+          "path": "/datatypes#map",
+          "show": "#sys-pick",
+          "as": "tda"
+        }
+      }
+    },
+    "type.request": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/type-requests",
+          "body": {
+            "system": "{system}",
+            "phys": "RBACDOC",
+            "where": "",
+            "why": "권한 감사"
+          }
+        },
+        "screen": {
+          "path": "/datatypes",
+          "show": "#b-req",
+          "as": "tmod",
+          "not": "tview"
+        }
+      }
+    },
+    "appr.da": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "appr.biz": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "appr.final": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "appr.viewall": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "GET",
+          "path": "/api/v1/approvals/{id}",
+          "xperm": "dict.view"
+        },
+        "screen": null
+      }
+    },
+    "admin.confirm": {
+      "surface": null,
+      "phase": "P4",
+      "why": "관리 변경 확인(두 사람)은 P4 — API 없음"
+    },
     "audit.view": {
       "phase": "P1",
       "surface": {
-        "api": { "method": "GET", "path": "/api/v1/audit/events" },
+        "api": {
+          "method": "GET",
+          "path": "/api/v1/audit/events"
+        },
         "screen": {
           "path": "/audit",
           "role": "heading",
           "name": "감사 로그",
-          "entry": { "path": "/", "role": "link", "name": "감사 로그" },
-          "roleDeniedPage": { "heading": "이 화면을 볼 권한이 없습니다", "reason": "역할이 필요합니다" }
+          "entry": {
+            "path": "/",
+            "role": "link",
+            "name": "감사 로그"
+          },
+          "roleDeniedPage": {
+            "heading": "이 화면을 볼 권한이 없습니다",
+            "reason": "역할이 필요합니다"
+          }
         }
       }
     },
-    "settings": { "surface": null, "phase": "P2" },
-    "rules.edit": { "surface": null, "phase": "P3" },
+    "settings": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "PUT",
+          "path": "/api/v1/approval-policy",
+          "ifMatch": "999999",
+          "body": {}
+        },
+        "screen": {
+          "path": "/settings",
+          "show": "[role=tab]:has-text(\"시스템\")",
+          "as": "tadm",
+          "not": "tda"
+        }
+      }
+    },
+    "rules.edit": {
+      "phase": "P3",
+      "surface": {
+        "spec": "e2e/rbac/p3-matrix.spec.ts",
+        "api": {
+          "method": "PUT",
+          "path": "/api/v1/rule-policy",
+          "ifMatch": "999999",
+          "body": {},
+          "more": [
+            {
+              "method": "POST",
+              "path": "/api/v1/rule-policy/impacts",
+              "body": {}
+            },
+            {
+              "method": "GET",
+              "path": "/api/v1/rule-policy/impacts/{id}"
+            },
+            {
+              "method": "POST",
+              "path": "/api/v1/rule-policy/proposals/{id}/decide",
+              "ifMatch": "1",
+              "body": {}
+            }
+          ]
+        },
+        "screen": {
+          "path": "/rules",
+          "hide": "#r-ro",
+          "as": "tadm",
+          "not": "tview"
+        }
+      }
+    },
     "users": {
       "phase": "P1",
       "surface": {
-        "api": { "method": "GET", "path": "/api/v1/users" },
+        "api": {
+          "method": "GET",
+          "path": "/api/v1/users"
+        },
         "screen": {
           "path": "/settings#users",
           "role": "tab",
           "name": "사용자 · 역할",
-          "roleDeniedPage": { "heading": "이 화면을 볼 권한이 없습니다", "reason": "Admin 역할이 필요합니다" }
+          "roleDeniedPage": {
+            "heading": "이 화면을 볼 권한이 없습니다",
+            "reason": "Admin 역할이 필요합니다"
+          }
         }
       }
     }
   },
   "acts": {
-    "da:model:ERP:req=tmod": { "surface": null, "phase": "P2" },
-    "da:model:ERP:req=tmulti": { "surface": null, "phase": "P2" },
-    "da:model:ERP:req=tmulti:selfOff": { "surface": null, "phase": "P2" },
-    "final:model:ERP:req=tmod,da=tda": { "surface": null, "phase": "P2" },
-    "final:dict:req=town2,da=tda": { "surface": null, "phase": "P2" },
-    "biz:model:ERP:req=tmod,da=tda": { "surface": null, "phase": "P2" },
-    "biz:model:RQMS:req=tmodin,da=tda2": { "surface": null, "phase": "P2" },
-    "final:model:RQMS:req=tmodin,da=tda2": { "surface": null, "phase": "P2" }
+    "da:model:ERP:req=tmod": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "da:model:ERP:req=tmulti": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "da:model:ERP:req=tmulti:selfOff": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "final:model:ERP:req=tmod,da=tda": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "final:dict:req=town2,da=tda": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "biz:model:ERP:req=tmod,da=tda": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "biz:model:RQMS:req=tmodin,da=tda2": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    },
+    "final:model:RQMS:req=tmodin,da=tda2": {
+      "phase": "P2",
+      "surface": {
+        "spec": "e2e/rbac/p3-approvals.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/approvals/{id}/approve"
+        },
+        "screen": null
+      }
+    }
   },
   "collab": {
     "model.view": {
       "phase": "P2",
       "surface": {
-        "ws": { "doc": "model:<areaId>:<ver>", "cookie": "neodb_sid", "deny": ["session-invalid", "session-expired", "session-revoked", "not-found", "review-hidden"] },
+        "ws": {
+          "doc": "model:<areaId>:<ver>",
+          "cookie": "neodb_sid",
+          "deny": [
+            "session-invalid",
+            "session-expired",
+            "session-revoked",
+            "not-found",
+            "review-hidden"
+          ]
+        },
         "spec": "e2e/rbac/collab-permissions.spec.ts",
         "followup": "F-391"
       }
@@ -77,7 +651,17 @@
     "model.edit": {
       "phase": "P2",
       "surface": {
-        "ws": { "doc": "model:<areaId>:<ver>", "cookie": "neodb_sid", "write": ["Sync·Update", "Sync·Step2", "SyncReply·Step2", "SyncReply·Update"], "reject": "read-only" },
+        "ws": {
+          "doc": "model:<areaId>:<ver>",
+          "cookie": "neodb_sid",
+          "write": [
+            "Sync·Update",
+            "Sync·Step2",
+            "SyncReply·Step2",
+            "SyncReply·Update"
+          ],
+          "reject": "read-only"
+        },
         "spec": "e2e/rbac/collab-permissions.spec.ts",
         "followup": "F-391"
       }

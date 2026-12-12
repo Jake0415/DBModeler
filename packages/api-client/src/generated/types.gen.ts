@@ -66,7 +66,14 @@ export type ApprovalActions = {
  * 엑셀 일괄 문서(T-P3-101 · appr.documents.batch_id) — 결재함 표시 · 업로드 이력 연결 · 행 숫자(domain DictBatchDocSub — 결과 화면 · 알림과 같은 값). 바구니 문서는 batch 칸이 null
  */
 export type ApprovalBatchRef = {
-    fileName: string;
+    /**
+     * 선택 칸(T-P3-052 · BH-approvals-075) — 올린 편집용 파일의 기준본 번호(BL-…). 기준본 없이 올렸으면 null(화면 ‘기준본 없음’)
+     */
+    baselineId?: string | null;
+    /**
+     * 원본 파일 이름 — 올린 사람 · excel.viewall(DA)에게만, 그 밖에는 null(T-P3-052)
+     */
+    fileName: string | null;
     id: string;
     kind: 'word' | 'domain' | 'term' | 'code';
     no: string;
@@ -760,6 +767,10 @@ export type ApprovalWithdrawBody = {
 };
 
 export type Area = {
+    /**
+     * 선택 칸(T-P3-052 · BH-model-108) — 미준수 수. areasList를 bad=true로 물었을 때만 싣는다. tables와 같은 기준의 모델을 준수율 조회(outputsGetCompliance)와 같은 계산으로 센 값이고, 호출자가 볼 수 있는 모델이 없으면 칸 없음
+     */
+    bad?: number;
     description: string;
     id: string;
     name: string;
@@ -1417,6 +1428,10 @@ export type CommonBatch = {
     id: string;
     mine: boolean;
     no: string;
+    /**
+     * 선택 칸(T-P3-052 · F-1223) — 이 묶음의 신청이 결재 · 반영 중인가. 문서를 볼 수 없는 사람(doc null)에게도 알린다 — 번호는 싣지 않는다. true인 묶음이 있으면 새로 올리거나 신청할 수 없다
+     */
+    open?: boolean;
     picked: number;
     rev: number;
     /**
@@ -2420,6 +2435,10 @@ export type DictBatchVerifyResult = {
      * 지금 사전과 다른 행 수 — 0이면 왕복 완료
      */
     diff: number;
+    /**
+     * 선택 칸(T-P3-052 · F-1218) — 볼 수 없어 뺀 행이 있을 때만 true(몇 행인지는 싣지 않는다). total · diff는 볼 수 있는 행만 센 수이고, 모두 같아도 왕복 완료로 기록하지 않는다. 볼 수 있는 행이 없으면 409 CONFLICT_STATE detail { reason: noRows, partial: true }
+     */
+    partial?: true;
     /**
      * 다른 행(파일 순서). 200건까지 — 수는 diff가 전부 센다
      */
@@ -7587,6 +7606,10 @@ export type ApprovalsCreateErrors = {
      * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
     /**
      * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
@@ -15076,6 +15099,10 @@ export type AreasListData = {
         code: string;
     };
     query?: {
+        /**
+         * true면 영역마다 미준수 수(Area.bad)를 함께 센다 — 모델을 모두 읽어 판정하므로 [시스템 전체] 화면만 쓴다(T-P3-052)
+         */
+        bad?: boolean;
         limit?: number;
         /**
          * 앞 페이지 응답의 nextCursor(그 페이지 마지막 항목의 키 — 목록 정렬 순서에서 그 다음부터). 첫 페이지는 비운다

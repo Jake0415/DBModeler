@@ -4,12 +4,12 @@
  * 순서: 영역 열람 범위(403 FORBIDDEN_SCOPE) → ① snap(결재 문서 id) → ② basis=confirmed&ver → ③ basis=work → ④ 기본값.
  * 결재 문서 열람은 @neodb/rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위 결재 역할 · 참조자 · 참여자).
  */
-import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
   snapHashLabel, type Actor, type DdlBasisKind, type DdlEndedStep, type NamingTemplate, type Step,
 } from '@neodb/domain';
-import { toSnapshot } from '@neodb/model-doc';
+import { docFromBase, toSnapshot } from '@neodb/model-doc';
 import { canUserSeeDoc, lookupDenyCode, type DdlAttr, type DdlEntity, type DdlExtra, type DdlRelation, type PermId, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
@@ -162,6 +162,33 @@ async function confirmedBasis(db: Q, b: BasisCtx, sys: SystemInfo, ver: number, 
   return { kind: 'confirmed', ver, docId: doc?.id ?? null, official: true, doc, versionState: 'confirmed', ...fromSnapshot(s, sys) };
 }
 
+/**
+ * 아직 열지 않은 작업 버전의 본문 — apps/collab store.baseSnapshot · area-work baseSnaps와 같은 규칙: base_ver, 없으면 그보다 앞선 마지막 확정 버전의 사본.
+ * 해석도 공동 편집이 처음 열 때와 **같은 함수**(docFromBase → toSnapshot — T-P3-052 수정 2): 확정본에만 있는 칸(extra 등)은 작업본에 없다. 그래서 열기 전 · 연 뒤 DDL이 같다.
+ * 기준이 없으면(첫 버전) null · 공동 편집이 열지 못하는 본문(모양이 틀림 · 지원하지 않는 schemaVer)도 null(빈 모델)
+ */
+async function unopenedBody(db: Q, areaId: string, ver: number): Promise<BasisModel | null> {
+  const r = await db.execute<{ body: Record<string, unknown> }>(sql`
+    select s.body from ${MV} v
+      join ${MV} b on b.area_id = v.area_id and b.state = 'confirmed'
+       and b.ver = coalesce(v.base_ver, (select max(p.ver) from ${MV} p where p.area_id = v.area_id and p.ver < v.ver and p.state = 'confirmed'))
+      join ${SNAP} s on s.id = b.snapshot_id
+     where v.area_id = ${areaId} and v.ver = ${ver}`);
+  const row = (r.rows ?? (r as unknown as Array<{ body: Record<string, unknown> }>))[0];
+  if (!row) return null;
+  let d: ReturnType<typeof docFromBase>;
+  try {
+    d = docFromBase(row.body, { systemCode: '', area: areaId, ver });
+  } catch {
+    return null;
+  }
+  try {
+    return toSnapshot(d) as unknown as BasisModel;
+  } finally {
+    d.destroy();
+  }
+}
+
 /** 작업본 — 문서(체크포인트 + 갱신) → toSnapshot. 결재 중 버전이면 그 문서를 볼 수 있는 사람만(§13.2 — 고정된 작업본 = 제출 사본 내용) */
 async function workBasis(db: Q, b: BasisCtx, area: AreaInfo, sys: SystemInfo, lock: boolean): Promise<Basis> {
   const q = db.select({ ver: MV.ver, state: MV.state, snapshotId: MV.snapshotId }).from(MV).where(and(eq(MV.areaId, area.id), ne(MV.state, 'confirmed'))).limit(1);
@@ -172,7 +199,8 @@ async function workBasis(db: Q, b: BasisCtx, area: AreaInfo, sys: SystemInfo, lo
     if (!doc || !(await canSee(db, b, doc))) throw forbiddenCopy();
   }
   const st = await loadDoc(db, area.id, open.ver);
-  const model = st ? (toSnapshot(st.doc) as unknown as BasisModel) : EMPTY_MODEL();
+  // 저장된 것이 없는 작업 버전(아직 열지 않은 새 버전) = 공동 편집이 처음 열 때의 본문(기준 확정본 — TP3052-03, 영역 tables와 같은 규칙)
+  const model = st ? (toSnapshot(st.doc) as unknown as BasisModel) : ((await unopenedBody(db, area.id, open.ver)) ?? EMPTY_MODEL());
   const conf = await latestConfirmed(db, area.id, false);
   const confSnap = conf?.snapshotId ? await snapshotRow(db, conf.snapshotId) : null;
   return {

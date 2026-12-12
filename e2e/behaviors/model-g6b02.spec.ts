@@ -693,11 +693,10 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     await expect.soft(sv.locator('.sys-ban, #sys-ban').first(), '108 띠(model.html 2688)').toContainText(`시스템 전체 ERD · 조회 전용 — ${ERP.name}의 모든 업무 영역.`);
     const cardA = sv.locator('.sys-area').filter({ hasText: 'G6B02전체가' });
     await expect(cardA, '108 지금 영역 배지').toContainText('지금 영역');
-    // 미준수 수는 영역 목록에 서버 칸이 없어 아래 fixme 시험으로 뗐다(T-P3-014) — 여기서는 엔터티 수 · 상태(model.html 2713)
     // 카드 요약 글 전체를 정확히 비교 — ‘엔터티 20’ 등이 통과하지 않게(TP3024-03 · D-091)
-    await expect(cardA.locator('.caption'), '108 엔터티 수 · 상태(model.html 2713)').toHaveText(/^엔터티 2 · v1 작업 중$/);
+    await expect(cardA.locator('.caption'), '108 엔터티 수 · 미준수 수 · 상태(model.html 2713)').toHaveText(/^엔터티 2 · 미준수 \d+ · v1 작업 중$/);
     const cardB = sv.locator('.sys-area').filter({ hasText: 'G6B02전체나' });
-    await expect(cardB.locator('.caption'), '108 다른 영역 카드 엔터티 수 · 상태').toHaveText(/^엔터티 0 · v1 작업 중$/);
+    await expect(cardB.locator('.caption'), '108 다른 영역 카드 엔터티 수 · 미준수 수 · 상태').toHaveText(/^엔터티 0 · 미준수 0 · v1 작업 중$/);
     await expect.soft(sv.locator('.sys-common'), '108 공통 카드').toBeVisible();
     await p.locator('#lg-open').click();
     await expect.soft(p.locator('#cv-legend'), '108 범례 ‘영역 묶음 보기 …’').toContainText('영역 묶음 보기');
@@ -709,10 +708,12 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     await expect(node(p, '부서').first().locator('.node'), '108 선택 풀림').not.toHaveClass(/sel/);
   });
 
-  // 영역 카드 미준수 수(model.html 2713 compOf(mo).bad) — 영역 목록 API에 미준수 수 칸이 없다(서버 칸 필요 · T-P3-014). 칸이 생기면 fixme를 푼다(T-P3-024 조정자 결정)
-  test.fixme('[BH-model-108] [시스템 전체] 영역 카드 ‘엔터티 n · 미준수 n · 상태’(미준수 수 서버 칸 없음 · T-P3-014)', async () => {
+  // 영역 카드 미준수 수(model.html 2713 compOf(mo).bad)
+  test('[BH-model-108] [시스템 전체] 영역 카드 ‘엔터티 n · 미준수 n · 상태’ — 지금 영역은 준수율 막대와 같은 수', async () => {
     await openModel(p, areaA);
+    const bad = await p.locator('#c-bad').innerText();
     await p.locator('#b-sys').click();
+    await expect(p.locator('#sysview .sys-area').filter({ hasText: 'G6B02전체가' }).locator('.caption'), '108 막대와 같은 수').toHaveText(`엔터티 2 · 미준수 ${bad} · v1 작업 중`);
     const sv = p.locator('#sysview');
     await expect(sv.locator('.sys-area').filter({ hasText: 'G6B02전체가' }), '108 엔터티 수 · 미준수 수 · 상태').toContainText(/엔터티 2 · 미준수 \d+ · v1 작업 중/);
     await expect(sv.locator('.sys-area').filter({ hasText: 'G6B02전체나' }), '108 다른 영역 카드').toContainText(/엔터티 0 · 미준수 \d+ · v1 작업 중/);

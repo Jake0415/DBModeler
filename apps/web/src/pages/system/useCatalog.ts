@@ -101,6 +101,23 @@ export function useAreas(code: string | null, o: { passive?: boolean } = {}) {
   });
 }
 
+/** 영역마다 미준수 수([시스템 전체] 카드 — BH-model-108). 서버가 모델을 모두 읽어 세므로 목록(useAreas)과 따로, 화면을 열 때만 부른다. 볼 수 있는 모델이 없는 영역은 빠진다 */
+export function useAreaBads(code: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: [...areasKey(code), 'bad'],
+    staleTime: 0,
+    queryFn: async ({ signal }): Promise<Map<string, number>> => {
+      const all = await allPages<Area>(async (cursor) => {
+        const r = await api.call('areasList', { path: { code }, query: { ...pageQuery(cursor), bad: true }, signal });
+        if (!r.ok) throw new CatalogError(r.status, r.error);
+        return r.data;
+      });
+      return new Map(all.flatMap((a) => (a.bad === undefined ? [] : [[a.id, a.bad]])));
+    },
+  });
+}
+
 export function useTypeMap(code: string | null) {
   const api = useApi();
   return useQuery({

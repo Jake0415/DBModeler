@@ -9,7 +9,7 @@ import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { appendTypeLog, createDb, schema } from '@neodb/db';
 import { defaultCheckPolicy, SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
-import { addEntity, attrsOf, createDoc, physSnapshotOf, reflectToPhys, SCHEMA_VER, setAttrStd, setEntityKeys } from '@neodb/model-doc';
+import { addEntity, attrsOf, createDoc, docFromBase, physSnapshotOf, reflectToPhys, SCHEMA_VER, setAttrStd, setEntityKeys } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runTableDefQueue, TABLE_DEF_LEASE_CLASS, withJobConnection } from '../../../worker/src/outputs/table-def.js';
 import { startExportWake } from '../../../worker/src/outputs/table-def-wake.js';
@@ -288,6 +288,70 @@ describe('통합: outputs BE(T-P2-702)', () => {
       const k = await req('GET', `/areas/${A.a}/compliance?snap=RQ-A2`, { who });
       expect([k.status, k.body.code], who).toEqual([d.status, d.body.code]);
     }
+  });
+
+  it('[BH-model-108] 영역 목록 ?bad=true — 영역마다 미준수 수 = 준수율 조회와 같은 값, 결재 중 제출본을 못 보면 확정본 값, 묻지 않으면 칸 없음', async () => {
+    const list = async (who: string, qs = '?bad=true') => {
+      const r = await req('GET', `/systems/ERP/areas${qs}`, { who });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return new Map((r.body.items as Array<{ id: string; bad?: number }>).map((x) => [x.id, x.bad]));
+    };
+    const badOf = async (id: string, who: string, qs: string) => (await req('GET', `/areas/${id}/compliance?${qs}`, { who })).body.bad as number;
+    const mine = await list('tmod');
+    // A.a = v1 확정 · v2 결재 중(tmod가 신청) / A.c = 확정 / A.e = 결재 중만 / A.w = 작업본
+    expect(mine.get(A.a!)).toBe(await badOf(A.a!, 'tmod', 'basis=review'));
+    expect(mine.get(A.c!)).toBe(await badOf(A.c!, 'tmod', 'basis=confirmed&ver=1'));
+    expect(mine.get(A.e!)).toBe(await badOf(A.e!, 'tmod', 'basis=review'));
+    expect(mine.get(A.w!)).toBe(await badOf(A.w!, 'tmod', 'basis=work'));
+    for (const id of [A.a!, A.c!, A.w!]) expect(mine.get(id)).toEqual(expect.any(Number));
+    // 남의 결재 중 제출본을 볼 수 없는 사람 — 확정본 값, 확정본이 없으면 칸이 없다
+    const other = await list('tmod2');
+    expect(other.get(A.a!)).toBe(4);
+    expect(other.get(A.e!)).toBeUndefined();
+    expect([...(await list('tmod', '')).values()].every((x) => x === undefined)).toBe(true);
+    expect((await req('GET', '/systems/ERP/areas?bad=1', { who: 'tmod' })).body.code).toBe('VALIDATION_MALFORMED');
+  });
+
+  it('[TP3052-03 · BH-model-108] 확정본에서 새 작업 버전을 열기 전 — 영역 목록의 tables · bad와 준수율(basis=work)이 같은 판(기준 확정본)을 읽는다', async () => {
+    const a = await area('ERP', '새버전열기전');
+    await version(a, 1, 'confirmed', M_OK);
+    await pg.owner.db.insert(MV).values({ areaId: a, ver: 2, state: 'edit', baseVer: 1 });
+    const listed = ((await req('GET', '/systems/ERP/areas?bad=true&limit=200', { who: 'tmod' })).body.items as Array<{ id: string; tables: number; bad?: number }>).find((x) => x.id === a)!;
+    const c = await req('GET', `/areas/${a}/compliance?basis=work`, { who: 'tmod' });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body.basis).toMatchObject({ kind: 'work', ver: 2 });
+    // M_OK — 엔터티 2 · 미준수는 공동 편집이 처음 열었을 때와 같은 수(빈 본문이면 엔터티 0)
+    expect([listed.tables, listed.bad]).toEqual([2, c.body.bad]);
+    await openLikeCollab(a, 2, M_OK);
+    const opened = await req('GET', `/areas/${a}/compliance?basis=work`, { who: 'tmod' });
+    expect([opened.body.tot, opened.body.bad]).toEqual([c.body.tot, c.body.bad]);
+    expect(c.body.tot).toBeGreaterThan(0);
+  });
+
+  /** 공동 편집이 새 작업 버전을 처음 열 때처럼 seq 0 체크포인트를 남긴다(apps/collab doc-ctl — 같은 docFromBase) */
+  async function openLikeCollab(areaId: string, ver: number, b: Record<string, unknown>) {
+    const d = docFromBase(b, { systemCode: 'ERP', area: areaId, ver });
+    await pg.owner.db.insert(CP).values({ areaId, ver, seq: 0, kind: 'periodic', state: Buffer.from(Y.encodeStateAsUpdate(d)), schemaVer: SCHEMA_VER });
+    d.destroy();
+  }
+
+  it('[TP3052-03 · BH-ddl-042] 확정본에만 있는 칸(extra — 기본값 · UK)은 작업본에 없다 — 새 작업 버전을 열기 전 · 연 뒤 DDL · 준수율이 같다', async () => {
+    const a = await area('ERP', '열기전DDL');
+    const old = body([ent('e1', 'OLD_T', [attr('a1', 'OLD_NO', { type: 'N', pk: true }), attr('a2', 'OLD_CD')])],
+      { attrs: { a2: { def: "'X'", s: 'ok', term: 't1' } }, entities: { e1: { uks: [['a2']] } } });
+    await version(a, 1, 'confirmed', old);
+    await pg.owner.db.insert(MV).values({ areaId: a, ver: 2, state: 'edit', baseVer: 1 });
+    const get = (p: string) => req('GET', `/areas/${a}/${p}basis=work`, { who: 'tmod' });
+    const before = await get('ddl?'), cBefore = await get('compliance?');
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(before.body.sql).toContain('OLD_T');
+    await openLikeCollab(a, 2, old);
+    const after = await get('ddl?'), cAfter = await get('compliance?');
+    expect(after.body.sql).toBe(before.body.sql);
+    expect([cAfter.body.tot, cAfter.body.bad]).toEqual([cBefore.body.tot, cBefore.body.bad]);
+    expect(before.body.sql).not.toMatch(/DEFAULT 'X'|UNIQUE/);
+    // 확정본 조회는 저장된 본문 그대로(extra 포함)
+    expect((await req('GET', `/areas/${a}/ddl?basis=confirmed&ver=1`, { who: 'tmod' })).body.sql).toMatch(/DEFAULT 'X'/);
   });
 
   it('[F-809][F-788][BH-ddl-042] 작업본 — 삭제된 용어는 준수율에서 연결 끊김 미준수(확정본은 그대로) · DDL은 마지막 [물리에 반영] 기준 + syncPending', async () => {

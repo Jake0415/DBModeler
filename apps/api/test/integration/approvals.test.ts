@@ -214,6 +214,60 @@ describe('통합: 결재 API(T-P2-202)', () => {
       expect(re.body.id).not.toBe(first.body.id);
     });
 
+    it('[A-1 · T-P3-055 · TP3055-01 · TP3055-03][R-28] 볼 수 없는 시스템 전용 코드는 ID로 변경 · 사용 중지 · 삭제 신청해도 상세와 같은 404 — 이름이 새지 않고 예약도 없다', async () => {
+      await pg.owner.pool.query(`insert into dict.codes (id, src, name, abbr, chosung, description, own_type, own_length, scope, target_system) values
+        ('C-HID1', 'org', '숨은코드이름', 'HID_CD', '', '숨은설명', 'CHAR', 1, 'system', 'RQMS'), ('C-OPN1', 'org', '공개코드', 'OPN_CD', '', '', 'CHAR', 1, 'common', null) on conflict do nothing`);
+      await pg.owner.pool.query("insert into dict.code_values (code_id, value, meaning, sort) values ('C-HID1', 'A', '숨은값', 1), ('C-OPN1', 'A', '공개값', 1) on conflict do nothing");
+      expect((await req('GET', '/dictionary/code/C-HID1', { who: 'tmod' })).body).toMatchObject({ code: 'NOT_FOUND' });
+      const ask = (op: string, id = 'C-HID1', who = 'tmod', idem?: string, kind = 'code') => req('POST', '/approvals', { who, ...(idem ? { idem } : {}), body: { ...newBody([{ key: 'k', kind, op, itemId: id, itemVer: 1, name: '짐작', abbr: 'GUESS_CD', ...(op === 'change' ? { after: { values: [{ value: 'B', meaning: '우회' }] } } : {}) }]), ...(idem ? { basket: `b-${idem}`, title: `신청 ${idem}` } : {}) } });
+      // 응답에서 요청마다 다른 칸을 빼고 견준다
+      const same = (r: Reply) => ({ status: r.status, code: r.body.code, message: r.body.message, field: r.body.field, detail: r.body.detail });
+      for (const op of ['change', 'retire', 'delete']) {
+        const r = await ask(op);
+        expect([op, r.status, r.body.code], r.raw).toEqual([op, 404, 'NOT_FOUND']);
+        expect(r.raw).not.toMatch(/숨은코드이름|숨은설명|HID_CD/);
+        // [TP3055-01] 없는 코드와 응답이 같다 — 응답 코드로 숨긴 코드가 있는지 알 수 없다
+        expect(same(await ask(op, 'C-NONE9'))).toEqual(same(r));
+      }
+      // 다른 종류도 없는 ID는 같은 404(버전 충돌 409가 아님)
+      for (const kind of ['word', 'term', 'domain']) expect(same(await ask('retire', 'X-NONE9', 'tmod', undefined, kind)), kind).toEqual(same(await ask('retire')));
+      expect(await pg.db.select().from(R).where(eq(R.itemId, 'C-HID1'))).toHaveLength(0);
+      // 볼 수 있는 사람(RQMS 담당 DA)은 그대로 신청한다 · 공개 코드는 누구나
+      const ok = await ask('retire', 'C-HID1', 'tda2', 'hid-retire');
+      expect(ok.status, ok.raw).toBe(201);
+      expect((await act('tda2', String(ok.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+      // [TP3055-03] 열람권을 잃은 뒤 같은 키로 다시 보내면 저장된 201 대신 404 — 외주 모델러에게 RQMS를 맡겼다가 거둔다
+      await pg.owner.pool.query("insert into iam.user_systems (user_id, system_code) values ('tmod', 'RQMS')");
+      const lent = await ask('retire', 'C-HID1', 'tmod', 'hid-lent');
+      expect(lent.status, lent.raw).toBe(201);
+      expect((await act('tmod', String(lent.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+      await pg.owner.pool.query("delete from iam.user_systems where user_id = 'tmod' and system_code = 'RQMS'");
+      const again = await ask('retire', 'C-HID1', 'tmod', 'hid-lent');
+      expect([again.status, again.body.code], again.raw).toEqual([404, 'NOT_FOUND']);
+      expect(again.raw).not.toMatch(/숨은코드이름|HID_CD/);
+      const pub = await ask('retire', 'C-OPN1');
+      expect(pub.status, pub.raw).toBe(201);
+      expect((await act('tmod', String(pub.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+    });
+
+    it('[TP3055-01 · A-1][R-28] 이미 쓴 멱등 키를 다른 본문으로 다시 보내도 없는 ID와 숨긴 ID 응답이 같다(키 충돌 409보다 범위 검사가 먼저)', async () => {
+      await pg.owner.pool.query(`insert into dict.codes (id, src, name, abbr, chosung, description, own_type, own_length, scope, target_system) values
+        ('C-HID1', 'org', '숨은코드이름', 'HID_CD', '', '숨은설명', 'CHAR', 1, 'system', 'RQMS'), ('C-OPN1', 'org', '공개코드', 'OPN_CD', '', '', 'CHAR', 1, 'common', null) on conflict do nothing`);
+      const send = (id: string, kind = 'code') => req('POST', '/approvals', { who: 'tmod', idem: 'reuse-k', body: { ...newBody([{ key: 'k', kind, op: 'retire', itemId: id, itemVer: 1, name: '짐작' }]), basket: 'reuse-k', title: 'reuse-k' } });
+      const first = await send('C-OPN1');
+      expect(first.status, first.raw).toBe(201);
+      expect((await act('tmod', String(first.body.id), 'withdraw', 1, { why: '시험 끝' })).status).toBe(200);
+      const same = (r: Reply) => ({ status: r.status, code: r.body.code, message: r.body.message, field: r.body.field, detail: r.body.detail });
+      const hid = await send('C-HID1');
+      expect([hid.status, hid.body.code], hid.raw).toEqual([404, 'NOT_FOUND']);
+      expect(hid.raw).not.toMatch(/숨은코드이름|숨은설명|HID_CD/);
+      expect(same(await send('C-NONE9'))).toEqual(same(hid));
+      for (const kind of ['word', 'term', 'domain']) expect(same(await send('X-NONE9', kind)), kind).toEqual(same(hid));
+      // 같은 본문(볼 수 있는 원본)은 지금처럼 저장된 201 재생
+      const pub = await send('C-OPN1');
+      expect([pub.status, pub.body.id], pub.raw).toEqual([201, first.body.id]);
+    });
+
     it('수정 항목 — 기대 버전이 지금과 다르면 409 CONFLICT_STALE_REVISION(detail.items) · 맞으면 before 값 · 예약(edit)', async () => {
       await insertWord('W-STALE', '버전단어', 3, 'WSTALE');
       await pg.owner.db.update(schema.words).set({ description: '옛 설명', eng: 'Version Word' } as never).where(eq(schema.words.id, 'W-STALE'));

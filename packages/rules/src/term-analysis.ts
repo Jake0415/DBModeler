@@ -210,14 +210,15 @@ function judged(a: TermAlt | undefined): 'unknown' | 'suspect' | 'comb' {
 
 /**
  * 분석 — 대상마다 한 행. chosen = 행 열쇠 → 고른 분해(조각 글자). 있던 대안이면 맨 앞으로, 없던 나누기면 직접 고친 대안으로 앞에 더한다.
- * 미준수만(range todo)이면 표준 · 예외 · 비대상 · 신청 중을 빼되 비대상 규칙에 맞는 항목은 남긴다(BH-term-wizard-015).
+ * 미준수만(range todo)이면 표준 · 예외 · 비대상을 빼되 비대상 규칙에 맞는 항목은 남긴다(BH-term-wizard-015 · 목업 491줄).
+ * 신청 중은 남긴다 — ④에서 신청하면 바로 이 판정이 되는데, 빼면 ⑤에서 문서에 잇지 못한다.
  */
 export function analyzeTerms(targets: readonly TermTarget[], o: TermOptions, lex: TermLexicon, chosen: Readonly<Record<string, readonly string[]>> = {}): TermRow[] {
   const naRules = o.naRules ?? STD_NA_RULES;
   const out: TermRow[] = [];
   for (const t of targets) {
     if (t.kind === 'entity' && !o.entityRows) continue;
-    if (o.range === 'todo' && ['ok', 'ex', 'na', 'req'].includes(t.st) && !(t.kind === 'attr' && stdNaMatch(t, naRules))) continue;
+    if (o.range === 'todo' && ['ok', 'ex', 'na'].includes(t.st) && !(t.kind === 'attr' && stdNaMatch(t, naRules))) continue;
     const key = termRowKey(t);
     let alts = termAlternatives(t, o, lex);
     const pick = Object.hasOwn(chosen, key) ? chosen[key]! : null;

@@ -44,7 +44,7 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
       'POST /api/v1/approvals/{id}/reject approvalsReject ["appr.da","appr.biz","appr.final"]',
       'POST /api/v1/approvals/{id}/reject-items approvalsRejectItems ["appr.da","appr.final"]',
       'POST /api/v1/approvals/{id}/undo approvalsUndo ["appr.da","appr.biz","appr.final"]',
-      'POST /api/v1/approvals/{id}/withdraw approvalsWithdraw ["dict.request","model.submit"]',
+      'POST /api/v1/approvals/{id}/withdraw approvalsWithdraw ["dict.request","model.submit","dict.common"]',
       'PUT /api/v1/approval-policy approvalsUpdatePolicy "settings"',
     ]);
   });
@@ -205,7 +205,8 @@ describe('권한 영향 — 역할별 기대(시험 계정 전체)', () => {
 
   it('[ARCH-13.4] 회수 — 신청자 200, 남은 403(볼 수 있음) · 404(볼 수 없음), rev 어긋남 409', () => {
     const got = table((u) => outcome(ctx, u, 'approvalsWithdraw', dictDa(), { act: 'withdraw', rev: 1, why: '회수 사유' }));
-    expect(got).toEqual({ ...all(F), tmod: null, tdatmp: N, tbiz: N, tmodin: N });
+    // tadm — dict.common으로 가드를 지나(F-1215 · T-P3-055) 결재 중인 남의 문서를 볼 수 없어 404
+    expect(got).toEqual({ ...all(F), tmod: null, tdatmp: N, tbiz: N, tmodin: N, tadm: N });
     const tmod = actors.find((u) => u.id === 'tmod')!;
     expect(outcome(ctx, tmod, 'approvalsWithdraw', dictDa(), { act: 'withdraw', rev: 0, why: '회수 사유' })).toBe('CONFLICT_STALE_REVISION');
     expect(outcome(ctx, tmod, 'approvalsWithdraw', dictDa({ step: 'done' }), { act: 'withdraw', rev: 1, why: '회수 사유' })).toBe('CONFLICT_STATE');

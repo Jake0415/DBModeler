@@ -101,6 +101,7 @@ export class AreasController {
   @ApiParam(OPS.areasList.params.code)
   @ApiQuery(OPS.areasList.params.cursor)
   @ApiQuery(OPS.areasList.params.limit)
+  @ApiQuery(OPS.areasList.params.bad)
   @ApiOkResponse({ description: '영역 한 페이지 — 이름(한국어 순) → id', schema: ref('AreaPage') })
   @Get('systems/:code/areas')
   list(@CurrentActor() me: Actor, @Param('code') code: string, @Query() query: Record<string, unknown>) {

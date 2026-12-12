@@ -10,7 +10,9 @@
  */
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import type { DictBatchDocSub, DictBatchKind } from '@neodb/domain';
+import type { Actor, DictBatchDocSub, DictBatchKind } from '@neodb/domain';
+import { canUser } from '@neodb/rules';
+import { baseCtx } from '../auth/guards.js';
 import type { Db } from '../common/db.provider.js';
 import { AFTER_BATCH_SUB_KEY } from '../approvals/apply.sql.js';
 
@@ -19,7 +21,7 @@ const rowsOf = <T>(r: unknown) => (r as { rows: T[] }).rows;
 const uuids = (xs: readonly string[]) => sql`${sql.param([...xs])}::uuid[]`;
 const tarr = (xs: readonly string[]) => sql`${sql.param([...xs])}::text[]`;
 
-export interface ApprovalBatchRefDto { id: string; no: string; part: number; kind: DictBatchKind; fileName: string; sub: DictBatchDocSub }
+export interface ApprovalBatchRefDto { id: string; no: string; part: number; kind: DictBatchKind; fileName: string | null; baselineId: string | null; sub: DictBatchDocSub }
 
 export const EMPTY_SUB: DictBatchDocSub = { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 };
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v ?? 0) || 0);
@@ -47,19 +49,20 @@ export async function docSubs(q: Q, docs: ReadonlyArray<{ id: string; kind: Dict
   return out;
 }
 
-/** 문서 → 묶음 참조(엑셀 일괄 문서만 — 바구니 문서는 Map에 없다) */
-export async function loadBatchRefs(q: Q, docs: ReadonlyArray<{ id: string; batchId?: string | null; batchPart?: number | null }>): Promise<Map<string, ApprovalBatchRefDto>> {
+/** 문서 → 묶음 참조(엑셀 일괄 문서만 — 바구니 문서는 Map에 없다). 원본 파일 이름은 올린 사람 · excel.viewall만(묶음 읽기 batchFor와 같은 조건) */
+export async function loadBatchRefs(q: Q, me: Actor, docs: ReadonlyArray<{ id: string; batchId?: string | null; batchPart?: number | null }>): Promise<Map<string, ApprovalBatchRefDto>> {
   const linked = docs.filter((d) => d.batchId);
   if (!linked.length) return new Map();
   const ids = [...new Set(linked.map((d) => d.batchId!))];
-  const bs = rowsOf<{ id: string; no: string; kind: DictBatchKind; file_name: string }>(
-    await q.execute(sql`select id, no, kind, file_name from intake.dict_batches where id = any(${uuids(ids)})`));
+  const bs = rowsOf<{ id: string; no: string; kind: DictBatchKind; by: string; file_name: string; baseline_id: string | null }>(
+    await q.execute(sql`select id, no, kind, by, file_name, baseline_id from intake.dict_batches where id = any(${uuids(ids)})`));
   const byId = new Map(bs.map((b) => [b.id, b]));
   const subs = await docSubs(q, linked.flatMap((d) => { const b = byId.get(d.batchId!); return b ? [{ id: d.id, kind: b.kind }] : []; }));
   const out = new Map<string, ApprovalBatchRefDto>();
+  const viewAll = canUser(baseCtx(), me, 'excel.viewall');
   for (const d of linked) {
     const b = byId.get(d.batchId!);
-    if (b) out.set(d.id, { id: b.id, no: b.no, part: Number(d.batchPart ?? 0), kind: b.kind, fileName: b.file_name, sub: subs.get(d.id) ?? { ...EMPTY_SUB } });
+    if (b) out.set(d.id, { id: b.id, no: b.no, part: Number(d.batchPart ?? 0), kind: b.kind, fileName: viewAll || b.by === me.id ? b.file_name : null, baselineId: b.baseline_id, sub: subs.get(d.id) ?? { ...EMPTY_SUB } });
   }
   return out;
 }

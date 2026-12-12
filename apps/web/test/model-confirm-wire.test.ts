@@ -443,16 +443,17 @@ describe('사본 그리기 · 결재 중 숨김 전환(T-P2-604f)', () => {
     // 작업본 1(고객) · v2 사본 2(e1 · 부서) · 서버 집계 5 — 셋이 모두 달라야 어느 값을 썼는지 가린다
     await open(`/model?area=a1&snap=${DOC2}&sys=1`, 'tmod', clean(), (fv) => {
       fv.snapshots[0]!.snap.body = v2Body(fv.snapshots[0]!.snap.body);
-    }, { ...A1, tables: 5 });
+    }, { ...A1, tables: 5, bad: 9 });
     await waitFor(() => expect($('#n-e2')).not.toBeNull());
     const sv = await waitFor(() => $('#sysview')!);
-    await waitFor(() => expect(sv.querySelector('[data-area="a1"] .caption')?.textContent).toBe('엔터티 5 · v3 작업 중'));
+    await waitFor(() => expect(sv.querySelector('[data-area="a1"] .caption')?.textContent).toBe('엔터티 5 · 미준수 9 · v3 작업 중'));
     expect(sv.querySelectorAll('[data-area="a1"] .sys-chip')).toHaveLength(5);
   });
   it('[TP3024-R1-01][BH-model-108] 작업본 ?sys=1 — 지금 영역 카드는 라이브 엔터티 수(서버 집계 아님)', async () => {
-    await open('/model?area=a1&sys=1', 'tmod', clean(), undefined, { ...A1, tables: 5 });
+    await open('/model?area=a1&sys=1', 'tmod', clean(), undefined, { ...A1, tables: 5, bad: 9 });
     const sv = await waitFor(() => $('#sysview')!);
-    await waitFor(() => expect(sv.querySelector('[data-area="a1"] .caption')?.textContent).toBe('엔터티 1 · v3 작업 중'));
+    await waitFor(() => expect(sv.querySelector('[data-area="a1"] .caption')?.textContent).toBe(`엔터티 1 · 미준수 ${$('#c-bad')!.textContent} · v3 작업 중`));
+    expect($('#c-bad')!.textContent).not.toBe('9');
   });
 });
 

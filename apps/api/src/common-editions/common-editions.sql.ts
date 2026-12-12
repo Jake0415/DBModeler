@@ -56,7 +56,7 @@ export const usesPartial = (v: Viewer): boolean => visibleSystems(v.rctx, v.me, 
 export interface CommonBatchDto {
   id: string; no: string; status: BatchRow['status']; ver: string; baseVer: string | null; baseRound: number | null; round: number | null; by: string; byName: string; mine: boolean;
   createdAt: string; submittedAt: string | null; expiresAt: string | null; fileName: string; rowsTotal: number; rowsDone: number; counts: CommonCounts | null; picked: number;
-  errorCode: string | null; errorMsg: string | null; rev: number; stale: boolean; doc: { id: string; step: Step; title: string; n: number } | null; apply: CommonApplyDto;
+  errorCode: string | null; errorMsg: string | null; rev: number; stale: boolean; doc: { id: string; step: Step; title: string; n: number } | null; open: boolean; apply: CommonApplyDto;
 }
 const iso = (d: Date | null): string | null => d?.toISOString() ?? null;
 
@@ -70,6 +70,8 @@ export async function batchDtos(q: Q, v: Viewer, batches: readonly BatchRow[]): 
   const seen = await docsVisibleTo(q, v.me.id, docs.map((d) => d.id));
   const ns = await docCounts(q, docs.map((d) => d.id));
   const docOf = new Map(docs.filter((d) => seen.get(d.id)).map((d) => [d.batchId!, { id: d.id, step: d.step, title: d.title, n: ns.get(d.id) ?? 0 }]));
+  // 결재 중(반영 중 포함)인 묶음 — 문서를 볼 수 없어도 있다는 것만 알린다(F-1223)
+  const open = new Set(docs.filter((d) => (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step)).map((d) => d.batchId));
   // 저장한 충돌이 없는 폐기 행 — 보는 사람의 범위에서 쓰이면 경고가 는다
   const retired = rowsOf<{ batch_id: string; kind: CommonKind; itemId: string; name: string }>(await q.execute(sql`select batch_id, kind, item_id as "itemId", name from intake.common_batch_rows where batch_id = any(${ids}) and change = 'retire' and issues = '[]'::jsonb`));
   const uses = await useCounts(q, v, retired);
@@ -83,7 +85,7 @@ export async function batchDtos(q: Q, v: Viewer, batches: readonly BatchRow[]): 
       counts: b.counts ? commonCountsSeen(b.counts as unknown as CommonCounts, mine.map((r) => ({ itemId: r.itemId, issues: [] })), (id) => uses.get(useKey(kindOf.get(id)!, id)) ?? 0) : null,
       picked: picked.get(b.id) ?? 0, errorCode: b.errorCode, errorMsg: b.errorMsg, rev: Number(b.rev),
       stale: b.status === 'ready' && b.token !== commonToken({ fileSha256: b.fileSha256, dictRev: basis.dictRev, baseVer: basis.current?.ver ?? null }),
-      doc: docOf.get(b.id) ?? null, apply: applyDto(b),
+      doc: docOf.get(b.id) ?? null, open: open.has(b.id), apply: applyDto(b),
     };
   });
 }

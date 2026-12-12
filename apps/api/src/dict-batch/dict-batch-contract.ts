@@ -1807,7 +1807,7 @@ export const DICT_BATCH_OPS = {
   },
   "dictBatchesUpdateMapping": {
     "summary": "열 매핑 고치기(3단계) — 다시 읽는다(202)",
-    "description": "권한: dict.view(볼 수 있는 묶음 = 자기가 올린 것, 다른 사람 것은 excel.viewall(DA) — 못 보는 묶음은 404 NOT_FOUND(있는지 알리지 않음)). overrides = 열 번호 → 키 | null(rules mapHeaders overrides — 명세에 없는 키는 400 VALIDATION_FORMAT). 필수 열이 여전히 없으면 묶음 failed(HEADER_MISSING). 상태가 ready · failed가 아니면 409 CONFLICT_STATE. rev가 다르면 409 CONFLICT_STALE_REVISION.",
+    "description": "권한: dict.view(자기 묶음만 — 남의 묶음은 excel.viewall(보기)이 있어도 다른 쓰기처럼 404 NOT_FOUND(있는지 알리지 않음), T-P3-055). overrides = 열 번호 → 키 | null(rules mapHeaders overrides — 명세에 없는 키는 400 VALIDATION_FORMAT). 필수 열이 여전히 없으면 묶음 failed(HEADER_MISSING). 상태가 ready · failed가 아니면 409 CONFLICT_STATE. rev가 다르면 409 CONFLICT_STALE_REVISION.",
     "params": {
       "id": {
         "name": "id",

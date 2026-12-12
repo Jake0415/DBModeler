@@ -32,7 +32,7 @@ export class ApprovalsController {
   constructor(private readonly svc: ApprovalsService, private readonly versions: ModelVersionsService) {}
 
   @Can('dict.request')
-  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsCreate.summary, description: OPS.approvalsCreate.description })
   @ApiHeader(OPS.approvalsCreate.params['Idempotency-Key'])
   // Idempotency-Key 형식 · 재생 · 다른 본문 409는 공용 인터셉터(T-P2-011). 차지 · 재생 전에 신청 권한을 지금 DB로 다시 본다(F-351)
@@ -133,7 +133,8 @@ export class ApprovalsController {
     return withEtag(reply, this.svc.act(me, id, 'reject_items', ifMatch, body, origin(req)));
   }
 
-  @Can('dict.request', 'model.submit')
+  // dict.common — 공통표준 신청(Admin 포함)을 낸 사람도 자기 신청을 회수한다(F-1215). 신청자 본인만은 전이표가 정한다
+  @Can('dict.request', 'model.submit', 'dict.common')
   @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsWithdraw.summary, description: OPS.approvalsWithdraw.description })
   @ApiParam(OPS.approvalsWithdraw.params.id)

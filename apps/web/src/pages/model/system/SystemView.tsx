@@ -2,7 +2,7 @@
  * 시스템 전체 ERD(영역 묶음 보기 — 목업 #sysview 127줄 · b-sys 2674 ~ 2690 · sysFit 2083 · miniSys 2045) · ?sys=1 로 바로 열림(BH-model-010).
  * 영역 카드(이름 · ‘지금 영역’ · 담당 · 상태) — 3열 격자로 겹치지 않게 놓고, 두 번 클릭 · ‘열기’ = 그 영역 모델 화면(109). 조회 전용 — 편집 키 · 편집 단추는 토스트(112).
  * 확대 막대(30 ~ 200% · ×1.2 · 배율 글 = 100% · 맞춤 = 모든 카드 경계 기준 — 113) · 휠 = 이동 · Ctrl+휠 = 포인터 기준 확대 · 미니맵(카드 · 보이는 범위, 테두리를 끌면 따라가고 밖을 누르면 그 점으로 · 방향키 이동 · Home = 맞춤 — F-517).
- * 카드 머리 ‘엔터티 <n> · <상태>’(n = 지금 영역은 작업본 라이브 엔터티 수(참조 제외 — 사본 보기 ?snap=이면 서버 집계) · 다른 영역은 영역 목록 tables — 목업 2713). 미준수 수는 영역 목록에 칸이 없어 아직 없다(서버 칸 필요 — T-P3-014).
+ * 카드 머리 ‘엔터티 <n> · 미준수 <m> · <상태>’(목업 2717). 지금 영역은 작업본의 라이브 엔터티 수(참조 제외) · 준수율 막대의 미준수 수(사본 보기 ?snap=이면 서버 집계), 다른 영역은 서버 값(영역 목록 tables · bad). 미준수 수를 모르면(읽는 중 · 볼 수 있는 모델 없음) 그 자리를 뺀다.
  * 공통 카드(.sys-common — 목업 2714) = 머리 · 설명만. 카드 안 공통 엔터티 목록 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useNavigationType } from 'react-router';
 import { snapOf } from '../../model-confirm/host';
 import type { ModelCtx } from '../registry';
-import { useAreas } from '../../system/useCatalog';
+import { useAreaBads, useAreas } from '../../system/useCatalog';
 import { useRel } from '../relations/relStore';
 import { setSystemView } from './sysToggle';
 import { cardBox, commonBox, fitView, inFrame, miniOf, miniPoint, panTo, viewCenter, zoomAt, zoomBy, type View } from './sysLayout';
@@ -55,6 +55,11 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
   const snapView = snapOf(useLocation().search) !== null;
   const liveN = ctx.items.entities.filter((e) => !e.ref).length;
   const countOf = (a: { id: string; tables: number }) => (a.id === ctx.area.id && !snapView ? liveN : a.tables);
+  const bads = useAreaBads(ctx.system.code).data;
+  const badText = (id: string) => {
+    const n = id === ctx.area.id && !snapView ? ctx.bad : bads?.get(id);
+    return n === undefined ? '' : ` · 미준수 ${n}`;
+  };
   // 맞춤 · 미니맵은 공통 카드까지 모든 카드 기준(목업 sysFit — .grp 전체)
   const boxes = [...areas.map((_, i) => cardBox(i)), commonBox(areas.length)];
   const common = boxes[areas.length]!;
@@ -215,7 +220,7 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
               </a>
             </div>
             <div className="caption muted">
-              엔터티 {countOf(a)} · {stateText(a.version)}
+              엔터티 {countOf(a)}{badText(a.id)} · {stateText(a.version)}
             </div>
             <div className="u-flex u-wrap u-gap-4 u-mt-12" aria-hidden="true">
               {Array.from({ length: Math.min(countOf(a), 18) }, (_, k) => (

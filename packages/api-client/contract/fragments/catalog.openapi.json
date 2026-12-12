@@ -479,6 +479,15 @@
           },
           {
             "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "name": "bad",
+            "in": "query",
+            "required": false,
+            "description": "true면 영역마다 미준수 수(Area.bad)를 함께 센다 — 모델을 모두 읽어 판정하므로 [시스템 전체] 화면만 쓴다(T-P3-052)",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -1775,6 +1784,11 @@
             "minLength": 1,
             "maxLength": 64,
             "description": "선택 칸(T-P2-G6F18 · BH-system-076) — 이 영역의 진행 중 확정 신청 문서 id(결재 신청번호 — ApprovalSummary.id와 같은 모양, 결재 화면 링크 approvals.html?doc=). 목업 system.html 146줄: 상태 배지 ‘검토 중(단계)’ 아래 문서 번호(L.state === review일 때 L.doc.id). version.state가 review일 때만, 그리고 호출자가 그 결재 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc — 결재 중 = 신청자 · 결재선) 싣는다. 못 보거나 결재 중이 아니면 칸 없음(null 아님) — 숨겨진 결재의 번호를 드러내지 않는다(reviewStep · submittedAt은 지금처럼 그대로)"
+          },
+          "bad": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "선택 칸(T-P3-052 · BH-model-108) — 미준수 수. areasList를 bad=true로 물었을 때만 싣는다. tables와 같은 기준의 모델을 준수율 조회(outputsGetCompliance)와 같은 계산으로 센 값이고, 호출자가 볼 수 있는 모델이 없으면 칸 없음"
           }
         }
       },

@@ -262,6 +262,7 @@
           "errorCode": { "type": ["string", "null"] }, "errorMsg": { "type": ["string", "null"] }, "rev": { "type": "integer", "minimum": 1 },
           "stale": { "type": "boolean", "description": "비교한 뒤 사전이나 판이 바뀜 — 다시 올려야 신청할 수 있다" },
           "doc": { "oneOf": [{ "$ref": "#/components/schemas/CommonDocRef" }, { "type": "null" }] },
+          "open": { "type": "boolean", "description": "선택 칸(T-P3-052 · F-1223) — 이 묶음의 신청이 결재 · 반영 중인가. 문서를 볼 수 없는 사람(doc null)에게도 알린다 — 번호는 싣지 않는다. true인 묶음이 있으면 새로 올리거나 신청할 수 없다" },
           "apply": { "$ref": "#/components/schemas/CommonApply" }
         }
       },

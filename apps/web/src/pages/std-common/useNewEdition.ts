@@ -43,7 +43,7 @@ const pinIdentity = () => {
   return () => epoch === identityEpochNow();
 };
 
-export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolean; current: CommonEdition | undefined; supps: readonly Supplement[]; here: string }) {
+export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEdition | undefined; supps: readonly Supplement[]; here: string }) {
   const api = useApi();
   const port = useMemo(() => commonPort(api), [api]);
   const qc = useQueryClient();
@@ -72,7 +72,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
     },
   });
   const batches = useMemo(() => list.data ?? [], [list.data]);
-  const open = openRef(batches, o.seesEnded);
+  const open = openRef(batches);
   // 결재 · 반영이 진행되는 동안 다시 읽고(켜 두기만 한 탭이 세션을 잇지 않게 쓰고 있을 때만), 끝나면 지금 판 · 사전이 바뀐다
   const running = !!open || batches.some((b) => isApplying(b.apply));
   const wasRunning = useRef(false);

@@ -23,7 +23,8 @@ import {
   baselineId as makeBaselineId, dictBatchGuideRows, dictBatchUploadFingerprintBody, dictRowSigBody, isFileSha256, type Actor, type DictBatchKind, type DictBatchMode,
   type DictRowValues,
 } from '@neodb/domain';
-import { canUserSeeDoc } from '@neodb/rules';
+import { canUser, canUserSeeDoc } from '@neodb/rules';
+import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
@@ -209,8 +210,9 @@ export class DictBatchFilesService {
     return this.db.transaction(async (tx) => {
       const { me } = await freshWriter(tx, actor, origin, ['dict.view']);
       if (bl) {
-        const [b] = await tx.select({ id: BL.id, kind: BL.kind }).from(BL).where(eq(BL.id, bl));
-        if (!b) throw fail('NOT_FOUND');
+        const [b] = await tx.select({ id: BL.id, kind: BL.kind, by: BL.by }).from(BL).where(eq(BL.id, bl));
+        // 남의 기준본은 없는 기준본과 같다 — 묶음 보기와 같은 판정(내려받은 사람 · excel.viewall, TP3052-02). 워커도 같은 판정으로 다시 본다
+        if (!b || (b.by !== me.id && !canUser(baseCtx(), me, 'excel.viewall'))) throw fail('NOT_FOUND');
         if (b.kind !== kind) throw badFormat('baselineId', `기준본 종류(${DICT_BATCH_KIND_NAME[b.kind]})와 올린 종류(${DICT_BATCH_KIND_NAME[kind]})가 다릅니다`);
       }
       const basis = await currentBasis(tx);

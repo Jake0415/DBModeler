@@ -131,6 +131,8 @@ export class DictBatchesController {
   @Can('dict.request')
   @Errors(...WRITE_ERR, 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE', 'DICT_BATCH_CHANGED')
   @IdempotencyScope(async ({ actor, moduleRef }) => { await moduleRef.get(DictBatchFilesService, { strict: false }).assertScope(actor, ['dict.request']); })
+  // 저장된 201을 주기 전에 지금 열람권(묶음 · 문서 · 고친 코드)을 다시 본다(TP3055-03)
+  @IdempotencyReplay(({ actor, moduleRef, body }) => moduleRef.get(DictBatchService, { strict: false }).replaySubmitted(actor, body))
   @op(OPS.dictBatchesSubmit)
   @ApiParam(OPS.dictBatchesSubmit.params.id)
   @ApiHeader(OPS.dictBatchesSubmit.params['If-Match'])

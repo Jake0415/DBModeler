@@ -326,3 +326,28 @@ function canon(v: unknown): string | undefined {
 export function canonicalize(value: Snapshot | unknown): string {
   return canon(value) ?? 'null';
 }
+
+/**
+ * 직전 확정본 스냅샷 본문 → 새 작업 버전의 seq 0 문서(T-P2-602c 할 일 6). 메타는 새 버전 것으로 바꾼다.
+ * 본문 꼴 두 가지(TP2602c-03):
+ *  · 정규화 제출본(@neodb/rules submissionOf 결과 — 실제 저장 꼴): schemaVer · meta · imp가 없고 참조 사본은 { id, ref }만. 지금 문서 형식(SCHEMA_VER)으로 읽는다.
+ *  · toSnapshot 꼴(schemaVer 있음 — 이전 판 legacy 빈 본문 포함): schemaVer가 지원 범위 밖이면 오류.
+ * 모양이 틀리거나(배열 칸 없음) 지원하지 않는 schemaVer면 **던진다** — 빈 문서로 바꾸지 않는다(그대로 seq 0으로 남기면 다음 접속도 빈 작업본을 연다). 적재 오류로 처리.
+ * 스냅샷에 없는 것: 지운 항목(제자리 지움 — 되살리기 대상)은 확정본에서 빠지므로 새 버전에 없다 · 속성 ord는 순서대로 다시 매긴다 · 가져오기 묶음 표시(imp)는 비운다.
+ */
+export function docFromBase(body: Record<string, unknown>, meta: { systemCode: string; area: string; ver: number }): Y.Doc {
+  const keys = ['entities', 'relations', 'views', 'memos'] as const;
+  for (const k of keys) if (!Array.isArray(body[k])) throw new Error(`직전 확정본 본문 모양이 다릅니다(${k} 없음)`);
+  const hasVer = body.schemaVer !== undefined;
+  if (hasVer && !isSupportedSchemaVer(body.schemaVer as number)) throw new Error(`지원하지 않는 직전 확정본 schemaVer입니다: ${String(body.schemaVer)}`);
+  type E = Record<string, unknown> & { attrs?: unknown[] };
+  const entities = (body.entities as E[]).map((e) => ({ name: '', phys: '', desc: '', ref: null, imp: null, ...e, attrs: Array.isArray(e.attrs) ? e.attrs : [] }));
+  const withDefaults = (xs: unknown[], d: Record<string, unknown>) => xs.map((x) => ({ ...d, ...(x as Record<string, unknown>) }));
+  return fromSnapshot({
+    schemaVer: hasVer ? (body.schemaVer as number) : SCHEMA_VER, meta,
+    entities,
+    relations: withDefaults(body.relations as unknown[], { imp: null, fk: [] }),
+    views: withDefaults(body.views as unknown[], { imp: null, pos: [] }),
+    memos: withDefaults(body.memos as unknown[], { imp: null, view: null }),
+  } as unknown as Snapshot);
+}
