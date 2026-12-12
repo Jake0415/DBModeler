@@ -2059,7 +2059,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         const a = await upX([['공개W1', '51', '공개값', 1], ['없는코드WA', '01', '하나', 1]]);
         const c = await upX([['공개W2', '51', '공개값', 1], ['없는코드WB', '01', '하나', 1]]);
         // 두 묶음의 차이(공개 코드 · 없는 코드 이름 · 묶음 · 문서 식별자)만 지운 모양
-        const norm = (s: string, bid: string) => s.replaceAll(bid, 'B').replaceAll(/C-98[78]/g, 'C-OPEN').replaceAll(/공개W[12]/g, '공개W').replaceAll(/OPEN_W[12]/g, 'OPEN_W')
+        const norm = (s: string, bid: string) => s.replaceAll(bid, 'B').replaceAll(/UP-\d{4}-\d{4,}/g, 'UP-N') /* 결재 제목의 묶음 번호(F-1294) */.replaceAll(/C-98[78]/g, 'C-OPEN').replaceAll(/공개W[12]/g, '공개W').replaceAll(/OPEN_W[12]/g, 'OPEN_W')
           .replaceAll(/없는코드W[AB]/g, '없는코드W').replaceAll(/"(no|fileName|docId|id|at|createdAt|updatedAt|submittedAt|uploadedAt|verifiedAt|lastAt|expiresAt|fileSha256)":"[^"]*"/g, '"$1":"-"').replaceAll(/"fileBytes":\d+/g, '"fileBytes":0');
         const pj = (s: string, bid: string) => JSON.parse(norm(s, bid)) as unknown;
         const canon = (x: unknown): unknown => (Array.isArray(x) ? x.map(canon) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as J)[k])])) : x);
