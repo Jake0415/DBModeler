@@ -47,6 +47,7 @@ export function IdleWatch() {
       writeShared: (t) => writeShared(window.localStorage, t),
       readTouched: () => readShared(window.localStorage, TOUCH_KEY),
       writeTouched: (t) => writeShared(window.localStorage, t, TOUCH_KEY),
+      session: () => readSession(window.localStorage),
       expire: (reason) => {
         const to = expiredPath(window.location);
         const { api: a, qc: q, nav: n } = L.current;

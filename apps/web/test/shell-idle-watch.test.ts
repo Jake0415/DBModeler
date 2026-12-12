@@ -2,7 +2,7 @@
 // BH-_shell-061 · TP4004-01 · 02 — 셸의 세션 만료 감시 컴포넌트: 서버 확인 뒤에만 이어 감 · 401이면 만료 화면 · 다른 탭 활동이면 알림을 닫음
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KEEP_TEXT, SEEN_LAG_MS, SESSION_KEY, SHARED_KEY, TOUCH_KEY, WARN_MS } from '../src/shell/idleRules';
+import { KEEP_TEXT, SESSION_KEY, SHARED_KEY, TOUCH_KEY, WARN_MS } from '../src/shell/idleRules';
 import { mountIdle as mount } from './idleWatchHarness';
 
 const WARN = '5분 뒤 세션이 끝납니다';
@@ -91,8 +91,9 @@ describe('IdleWatch(BH-_shell-061)', () => {
     });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(KEEP_TEXT)).toBeNull();
-    // 서버가 그 확인을 받았을 가장 이른 시각에서 30분 — 끝낸다
-    await act(() => vi.advanceTimersByTimeAsync(30 * 60e3 - SEEN_LAG_MS - 15e3));
+    // 입력 기준(다른 탭의 마지막 입력)에서 30분 — 그 전에는 끝내지 않고(R21 — 보수적 추정은 알림에만), 지나면 끝낸다
+    await act(() => vi.advanceTimersByTimeAsync(30 * 60e3 - 15e3));
+    expect(screen.queryByRole('alert'), '입력 기준 25분 알림').not.toBeNull();
     expect(calls).not.toContain('POST /api/v1/auth/logout');
     await act(() => vi.advanceTimersByTimeAsync(30e3));
     expect(calls).toContain('POST /api/v1/auth/logout');

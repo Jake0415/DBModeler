@@ -713,9 +713,11 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
       await p.clock.install();
       await open(p, '/dictionary');
       const warn = p.getByRole('alert').filter({ hasText: WARN });
-      // 재는 기준은 서버가 확인했을 가장 이른 시각(화면을 연 요청 − 60초 — 서버는 60초 안의 요청이면 lastSeen을 다시 쓰지 않는다, TP4004-01)
-      await p.clock.fastForward('23:50');
-      await expect(warn, '서버 기준 25분 전에는 알림 없음').toHaveCount(0);
+      // 입력 기준 25분 전에는 알림 없음 — 확인되지 않은 활동(화면을 연 요청)은 알림을 띄우기 전에 서버에 한 번 확인한다(TP4004-R21)
+      const confirm = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
+      await p.clock.fastForward('24:50');
+      expect((await confirm).status(), '확인되지 않은 활동 → 서버 세션 확인').toBe(200);
+      await expect(warn, '25분 전에는 알림 없음').toHaveCount(0);
       await p.clock.fastForward('00:30');
       await expect(warn).toHaveCount(1);
       // 닫힐 때까지 남는다 — 몇 분이 더 지나도(만료 전)
@@ -727,8 +729,8 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
       expect((await meOk).status(), '[계속 쓰기] → 서버 세션 확인').toBe(200);
       await expect(warn).toHaveCount(0);
       await expect(p.locator('#toasts .toast', { hasText: KEEP })).toHaveCount(1);
-      // 다시 25분을 센다(서버가 [계속 쓰기] 확인을 받았을 가장 이른 시각에서) — 아무 키 입력도 [계속 쓰기]와 같다
-      await p.clock.fastForward('24:10');
+      // 다시 25분을 센다 — 아무 키 입력도 [계속 쓰기]와 같다
+      await p.clock.fastForward('25:10');
       await expect(warn).toHaveCount(1);
       const meKey = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
       await p.keyboard.press('Shift');
@@ -756,7 +758,7 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
     try {
       await p.clock.install();
       await open(p, '/dictionary');
-      await p.clock.fastForward('24:10'); // 서버 기준(화면을 연 요청 − 60초) 25분 10초
+      await p.clock.fastForward('25:10');
       const warn = p.getByRole('alert').filter({ hasText: WARN });
       await expect(warn).toHaveCount(1);
       // 서버는 마지막 사용 시각으로 이미 세션을 끝냈다 — 그 뒤의 인증 요청은 401 SESSION_EXPIRED(session.service resolve)
@@ -796,8 +798,8 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
       await expect(a).toHaveURL('/dictionary');
       const me = await a.request.get('/api/v1/auth/me');
       expect(me.status(), '서버 세션 유지').toBe(200);
-      // a의 마지막 입력을 서버가 확인했을 가장 이른 시각(− 60초)에서 25분이면 두 탭 모두 알림
-      await a.clock.fastForward('13:30');
+      // 공유 시각(a의 마지막 입력)에서 25분이면 두 탭 모두 알림
+      await a.clock.fastForward('14:30');
       await expect(b.getByRole('alert').filter({ hasText: WARN })).toHaveCount(1);
       await expect(a.getByRole('alert').filter({ hasText: WARN })).toHaveCount(1);
     } finally {

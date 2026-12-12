@@ -31,6 +31,14 @@ describe('세션 만료 감시(BH-_shell-061)', () => {
     expect(KEEP_TEXT).toBe('세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다');
   });
 
+  it('[BH-_shell-061] D-127 — 보수적 추정 때문에 입력 기준 25분보다 먼저 뜨면 ‘25분’ 대신 실제 입력 없는 분(내림, 최소 1분) · 보통은 목업 그대로', () => {
+    const tail = '계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).';
+    expect(warnText(WARN_MS, WARN_MS)).toBe(`5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${tail}`);
+    expect(warnText(WARN_MS + 70e3, WARN_MS + 70e3), '입력 기준 25분이 지났으면 목업 문구').toBe(`4분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. ${tail}`);
+    expect(warnText(WARN_MS, 23 * 60e3 + 59e3)).toBe(`5분 뒤 세션이 끝납니다 — 23분 동안 입력이 없었습니다. ${tail}`);
+    expect(warnText(WARN_MS + 30e3, 10e3)).toBe(`5분 뒤 세션이 끝납니다 — 1분 동안 입력이 없었습니다. ${tail}`);
+  });
+
   it('[BH-_shell-061] 25분 전에는 아무것도 · 25분이면 알림 한 번(다시 재도 또 띄우지 않음) · 30분이면 만료', () => {
     const { w, log, at } = rig();
     at(WARN_MS - 1);

@@ -6,8 +6,12 @@
  *   그래서 입력이 있으면 PING_MS마다 한 번 인증 요청(touch — 나 조회)을 보내고, 알림 중 입력은 곧바로 보낸 뒤 **성공한 다음에만** 알림을 닫고 ‘세션을 이어 갑니다’.
  *   서버가 401이면(서버 쪽 유휴 만료 · 로그아웃) 같은 만료 화면으로. 실패(네트워크 · 5xx)면 알림을 남기고 다음 입력에서 다시 묻는다.
  *   - 실패한 확인은 아무 시각도 갱신하지 않는다: 알림 중 입력은 확인이 성공해야 활동 시각이 되고, 공유 확인 시각(TOUCH_KEY)은 성공한 요청만 쓴다.
- *   - 재는 기준은 **서버가 확인했을 가장 이른 시각**이다: 마지막 성공 확인을 보낸 시각 − SEEN_LAG_MS(서버는 60초 안의 요청이면 lastSeen을
- *     다시 쓰지 않는다 — guards.ts · session.service resolve). 브라우저 활동이 그보다 이르면 그 시각. 그래서 서버 만료는 화면이 안내한 시각보다 먼저 오지 않는다.
+ *   - **알림**은 서버가 확인했을 가장 이른 시각(보수적 추정 = min(브라우저 활동, 마지막 성공 확인을 보낸 시각 − SEEN_LAG_MS) — 서버는 60초 안의
+ *     요청이면 lastSeen을 다시 쓰지 않는다, guards.ts · session.service resolve)에서 25분에 띄운다. 보통은 입력 뒤 CONFIRM_MS에 조용히 한 번 확인해
+ *     추정이 입력 시각과 같아진다(입력 기준 25분 알림). 확인이 실패해 추정이 이르면 알림도 이르게 뜨고, 문구의 ‘25분’은 실제 입력 없는 분이 된다(D-127).
+ *   - **스스로 끝내기**(TP4004-R21)는 입력 기준 30분이 지나고 알림을 5분 다 보였을 때만(알림이 재기 간격만큼 늦게 떴으면 그만큼 뒤).
+ *     추정 30분이 지나도 그 전에 [계속 쓰기] · 입력이 오면 확인부터 보내고 성공이면 이어 간다. 서버가 401로 답하면 바로 만료 화면(서버가 끝냈다).
+ *   - 공유 확인 시각은 요청을 보낸 세션 표지 = 지금 표지이고 더 최신일 때만 쓴다(TP4004-R2 — 늦게 온 성공 응답이 덮지 않게).
  * - 탭 사이 공유(TP4004-02): 같은 브라우저의 탭들은 서버 세션 하나를 함께 쓴다. 마지막 활동 시각을 공유 저장소(localStorage)에 쓰고,
  *   잴 때마다 공유된 최신 값으로 다시 본다 — 다른 탭에서 작업 중이면 이 탭이 알리거나 끝내지 않는다(25분 알림도 공유 시각 기준).
  * - 절전 복귀(TP4004-04): 30분 넘게 멈췄다 돌아온 첫 입력은 시각을 덮기 전에 만료부터 본다.
@@ -25,6 +29,12 @@ export const FIRST_TICK_MS = 300;
 export const PING_MS = 2 * 60e3;
 /** 서버가 lastSeen을 다시 쓰지 않는 간격(apps/api session.service — 60초) — 성공한 확인이라도 서버 시각은 이만큼 이를 수 있다 */
 export const SEEN_LAG_MS = 60e3;
+/**
+ * 확인되지 않은 활동(마지막 성공 확인 − SEEN_LAG_MS보다 뒤의 입력)이 있으면 그 입력에서 이만큼 지난 뒤 한 번 조용히 확인한다.
+ * 60초가 지난 확인은 서버가 그 입력보다 뒤의 lastSeen을 갖게 하고, 재기 한 번만큼 더 기다려 알림이 재기 간격만큼 늦게 떠도
+ * 서버 만료가 화면이 보인 5분보다 먼저 오지 않는다.
+ */
+export const CONFIRM_MS = SEEN_LAG_MS + TICK_MS;
 /** 알림 전 확인이 실패한 뒤 다시 보내는 최소 간격(키 입력마다 보내지 않게) — 알림 중에는 기다리지 않는다 */
 export const RETRY_MS = 10e3;
 /** 공유 시각을 다시 쓰는 최소 간격(키 입력마다 다른 탭을 깨우지 않게) */
@@ -37,8 +47,12 @@ export const SESSION_KEY = 'neodb.idle.session';
 
 export const KEEP_TEXT = '세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다';
 export const KEEP_LABEL = '계속 쓰기';
-export const warnText = (idle: number): string =>
-  `${Math.max(1, Math.ceil((IDLE_MS - idle) / 60e3))}분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).`;
+/**
+ * 알림 문구(목업) — 남은 분 = 보수적 추정 기준 올림(최소 1분).
+ * 입력 기준 25분 전에 떴으면(보수적 추정 — D-127) ‘25분’ 대신 실제 입력 없는 분(내림, 최소 1분).
+ */
+export const warnText = (idle: number, inputIdle = idle): string =>
+  `${Math.max(1, Math.ceil((IDLE_MS - idle) / 60e3))}분 뒤 세션이 끝납니다 — ${inputIdle >= WARN_MS ? 25 : Math.max(1, Math.floor(inputIdle / 60e3))}분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).`;
 
 /** 만료 화면 주소 — 복귀 주소는 만료되는 순간의 경로 · 쿼리 · #(화면 안에서 바뀐 탭 · 고른 항목 그대로 — 14 §4) */
 export const expiredPath = (l: { pathname: string; search: string; hash: string }): string =>
@@ -117,6 +131,8 @@ export interface IdleHooks {
   /** 공유된 마지막 성공 확인 시각 읽기 · 쓰기(없으면 이 탭만) */
   readTouched?: () => number;
   writeTouched?: (t: number) => void;
+  /** 지금 세션 표지(공유) — 확인을 보낼 때와 답이 왔을 때 같아야 공유 확인 시각을 쓴다(R2). 없으면 늘 같다고 본다 */
+  session?: () => string;
 }
 export interface IdleWatch {
   /** 사용자 입력 — 센 시간을 되돌리고(공유), 알림 중이면 서버 확인이 성공한 뒤에 되돌리고 알림을 닫고 ‘세션을 이어 갑니다’ */
@@ -128,8 +144,10 @@ export function idleWatch(h: IdleHooks): IdleWatch {
   let last = h.now();
   let written = 0;
   let warned = false;
+  let warnedAt = 0;
   let done = false;
   let pinging = false;
+  let pingAt = -Infinity;
   // 화면을 연 요청(나 조회)이 이미 서버 활동을 갱신했다(성공한 확인으로 센다)
   let okAt = h.now();
   let failAt = -Infinity;
@@ -137,14 +155,17 @@ export function idleWatch(h: IdleHooks): IdleWatch {
   let heldInput = 0;
   // 지금보다 뒤의 공유 값(다른 탭의 시계가 앞섬 · 시계를 되돌림)은 믿지 않는다 — 영영 만료되지 않게 되므로
   const fresh = (v: number) => (v <= h.now() ? v : 0);
+  /** 마지막 입력(이 탭 · 공유) — 스스로 끝내기는 이 시각 기준 */
   const latest = () => {
     const s = fresh(h.readShared());
     if (s > last) last = s;
     return last;
   };
   const touchedAt = () => Math.max(okAt, fresh(h.readTouched?.() ?? 0));
-  /** 재는 기준 — 브라우저 활동과 서버가 확인했을 가장 이른 시각 중 이른 쪽 */
+  /** 보수적 추정 — 브라우저 활동과 서버가 확인했을 가장 이른 시각 중 이른 쪽. **알림에만** 쓴다(R21) */
   const base = () => Math.min(latest(), touchedAt() - SEEN_LAG_MS);
+  /** 스스로 끝낼 때 — 입력 기준 30분이 지났고 알림을 5분 다 보였다(알림 없이 30분이 지났으면 — 절전 · 재기 건너뜀 — 바로) */
+  const overdue = (now: number) => now - latest() >= IDLE_MS && (!warned || now - warnedAt >= IDLE_MS - WARN_MS);
   const share = (t: number) => {
     if (t - written < SHARE_MS) return;
     written = t;
@@ -154,35 +175,70 @@ export function idleWatch(h: IdleHooks): IdleWatch {
     done = true;
     h.expire(reason);
   };
+  // 확인 요청 차례 — 답이 RETRY_MS 넘게 오지 않은 요청은 새 요청이 대신한다(그 늦은 답은 확인 시각만 남긴다)
+  let seq = 0;
   const ping = () => {
-    if (pinging) return;
+    if (pinging && h.now() - pingAt < RETRY_MS) return;
     pinging = true;
+    const id = ++seq;
     const sentAt = h.now();
+    pingAt = sentAt;
+    const mark = h.session?.();
     void h.touch().then(
-      (r) => settle(r, sentAt),
-      () => settle('fail', sentAt),
+      (r) => settle(r, sentAt, mark, id),
+      () => settle('fail', sentAt, mark, id),
     );
   };
-  const settle = (r: TouchResult, sentAt: number) => {
-    pinging = false;
+  const settle = (r: TouchResult, sentAt: number, mark: string | undefined, id: number) => {
+    const current = id === seq;
+    if (current) pinging = false;
     if (done) return;
     if (r === 'expired') return end('server');
+    if (r === 'ok') {
+      okAt = Math.max(okAt, sentAt);
+      // 공유 확인 시각 — 요청을 보낸 세션 그대로이고 더 최신일 때만(늦게 온 응답 · 다른 탭의 재로그인이 덮지 않게 — R2)
+      if (h.session?.() === mark && sentAt > fresh(h.readTouched?.() ?? 0)) h.writeTouched?.(sentAt);
+    }
+    // 대신된 지난 요청 — 알림 중 입력은 지금 요청의 답으로 판단한다
+    if (!current) return;
     const held = heldInput;
     heldInput = 0;
     if (r === 'fail') {
       failAt = h.now(); // 아무 시각도 갱신하지 않는다 — 알림은 남고, 다음 입력에서 다시
-      return;
+    } else {
+      if (held > last) {
+        last = held;
+        share(held);
+      }
+      // 알림 중 입력의 확인이 성공 — 이어 간다고 안내(입력 없는 확인이 늦게 와 알림이 필요 없어진 때는 아래 재기에서 조용히 닫는다)
+      if (held && warned && h.now() - base() < WARN_MS) {
+        warned = false;
+        h.dropWarn();
+        h.kept();
+      }
     }
-    okAt = Math.max(okAt, sentAt);
-    h.writeTouched?.(okAt);
-    if (held > last) {
-      last = held;
-      share(held);
-    }
-    if (warned && h.now() - base() < WARN_MS) {
+    // 확인 중 미룬 알림 · 확인 실패 뒤의 알림을 바로 다시 잰다
+    measure();
+  };
+  const measure = () => {
+    if (done) return;
+    const now = h.now();
+    if (overdue(now)) return end('idle');
+    const inputIdle = now - latest();
+    // 확인되지 않은 활동 — 입력 뒤 CONFIRM_MS에 한 번 조용히 확인한다(알림 중에는 입력이 있을 때만 보낸다)
+    if (!warned && !pinging && inputIdle >= CONFIRM_MS && latest() > touchedAt() - SEEN_LAG_MS && now - failAt >= RETRY_MS) ping();
+    const idle = now - base();
+    if (idle >= WARN_MS) {
+      // 확인 중이면 이른 알림을 미룬다 — 답이 오면 다시 잰다(답이 RETRY_MS 넘게 오지 않으면 띄운다)
+      if (!warned && !(pinging && now - pingAt < RETRY_MS)) {
+        warned = true;
+        warnedAt = now;
+        h.warn(warnText(idle, inputIdle));
+      }
+    } else if (warned && !pinging) {
+      // 다른 탭에서 이어 갔다 — 이 탭의 알림만 조용히 닫는다(이어 간다는 안내는 그 탭에서)
       warned = false;
       h.dropWarn();
-      h.kept();
     }
   };
   share(last);
@@ -190,9 +246,10 @@ export function idleWatch(h: IdleHooks): IdleWatch {
     input() {
       if (done) return;
       const t = h.now();
-      if (t - base() >= IDLE_MS) return end('idle');
+      // 입력 기준 30분이 지났고 알림을 5분 다 보였다(절전 복귀 첫 입력 포함 — TP4004-04) — 시각을 덮기 전에 끝낸다
+      if (overdue(t)) return end('idle');
       if (warned) {
-        // 알림 중 — 서버가 이어 간다고 답해야 활동이 된다
+        // 알림 중 — 서버가 이어 간다고 답해야 활동이 된다(추정 만료 시각이 지났어도 확인부터 — R21)
         heldInput = t;
         return ping();
       }
@@ -201,19 +258,7 @@ export function idleWatch(h: IdleHooks): IdleWatch {
       if (t - touchedAt() >= PING_MS && t - failAt >= RETRY_MS) ping();
     },
     tick() {
-      if (done) return;
-      const idle = h.now() - base();
-      if (idle >= IDLE_MS) end('idle');
-      else if (idle >= WARN_MS) {
-        if (!warned) {
-          warned = true;
-          h.warn(warnText(idle));
-        }
-      } else if (warned && !pinging) {
-        // 다른 탭에서 이어 갔다 — 이 탭의 알림만 조용히 닫는다(이어 간다는 안내는 그 탭에서)
-        warned = false;
-        h.dropWarn();
-      }
+      measure();
     },
   };
 }

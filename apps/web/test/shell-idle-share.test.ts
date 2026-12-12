@@ -11,6 +11,7 @@ import {
   TICK_MS,
   TOUCH_KEY,
   WARN_MS,
+  CONFIRM_MS,
   endSession,
   idleWatch,
   readSession,
@@ -21,18 +22,20 @@ import {
 } from '../src/shell/idleRules';
 
 const T0 = 1_000_000;
-function rig(o: { shared?: { v: number }; touched?: { v: number } } = {}) {
+function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string } } = {}) {
   let t = T0;
   const log: string[] = [];
+  const texts: string[] = [];
   const shared = o.shared ?? { v: 0 };
   const touched = o.touched ?? { v: 0 };
   const pend: Array<(r: TouchResult) => void> = [];
   const w = idleWatch({
     now: () => t,
-    warn: () => log.push('warn'),
+    warn: (x) => (log.push('warn'), texts.push(x)),
     dropWarn: () => log.push('drop'),
     kept: () => log.push(`kept:${KEEP_TEXT}`),
     expire: (why) => log.push(why === 'server' ? 'expire:server' : 'expire'),
+    ...(o.session ? { session: () => o.session!.v } : {}),
     touch: () => {
       log.push('touch');
       return new Promise<TouchResult>((res) => pend.push(res));
@@ -47,14 +50,76 @@ function rig(o: { shared?: { v: number }; touched?: { v: number } } = {}) {
     await Promise.resolve();
     await Promise.resolve();
   };
-  return { w, log, shared, touched, answer, pend, at: (ms: number) => (t = T0 + ms) };
+  return { w, log, texts, shared, touched, answer, pend, at: (ms: number) => (t = T0 + ms) };
 }
-/** 서버가 확인했을 가장 이른 시각에서 25분 — 화면을 연 직후(입력 없음)는 연 시각 − SEEN_LAG_MS */
-const WARN_AT = WARN_MS - SEEN_LAG_MS;
+
+/**
+ * 서버 모의(apps/api session.service resolve 그대로): lastSeen에서 30분이 넘으면 401, 60초가 넘었을 때만 lastSeen을 다시 쓴다.
+ * 재기는 offset부터 TICK_MS마다(IdleWatch의 setInterval처럼 입력 시각과 어긋난다). run(until)은 until까지의 입력 · 재기를 차례로 처리한다.
+ */
+function serverRig(o: { seen: number; offset?: number }) {
+  let t = 0;
+  let tickAt = o.offset ?? 0;
+  const s = { lastSeen: o.seen, warnedAt: -1, warnText: '', lastInput: 0 };
+  const log: string[] = [];
+  const w = idleWatch({
+    now: () => t,
+    warn: (x) => {
+      s.warnText = x;
+      s.warnedAt = t;
+      log.push('warn');
+    },
+    dropWarn: () => log.push('drop'),
+    kept: () => log.push('kept'),
+    expire: (why) => log.push(`expire:${why}`),
+    touch: () => {
+      log.push('touch');
+      if (t - s.lastSeen > IDLE_MS) return Promise.resolve<TouchResult>('expired');
+      if (t - s.lastSeen > 60e3) s.lastSeen = t;
+      return Promise.resolve<TouchResult>('ok');
+    },
+    readShared: () => 0,
+    writeShared: () => undefined,
+  });
+  const flush = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  };
+  const run = async (until: number, o2: { inputs?: number[]; stopOnWarn?: boolean } = {}) => {
+    const q = [...(o2.inputs ?? [])];
+    for (;;) {
+      if (o2.stopOnWarn && s.warnedAt >= 0) return;
+      const next = Math.min(q[0] ?? Infinity, tickAt);
+      if (next > until) break;
+      t = next;
+      if (q[0] === t) {
+        q.shift();
+        if (s.warnedAt < 0) s.lastInput = t;
+        w.input();
+        await flush();
+      }
+      if (tickAt === t) {
+        tickAt += TICK_MS;
+        w.tick();
+        await flush();
+      }
+    }
+    t = until;
+  };
+  /** 지금 입력([계속 쓰기] · 키) */
+  const press = async () => {
+    w.input();
+    await flush();
+  };
+  return { w, s, log, run, press, now: () => t };
+}
+/** 화면을 연 뒤 서버 확인까지 마친 상태(확인을 보낸 시각 − SEEN_LAG_MS = 연 시각 — 서버 lastSeen ≥ 연 시각) — 알림은 입력 기준 25분 */
+const OPENED = T0 + SEEN_LAG_MS;
+const opened = () => rig({ touched: { v: OPENED } });
+const WARN_AT = WARN_MS;
 
 describe('세션 만료 감시 — 서버 연장(TP4004-01)', () => {
   it('[BH-_shell-061] 알림 중 입력 → 서버 확인 요청, 성공한 뒤에만 알림을 닫고 ‘세션을 이어 갑니다’', async () => {
-    const { w, log, at, answer } = rig();
+    const { w, log, at, answer } = opened();
     at(WARN_AT);
     w.tick();
     at(WARN_AT + 1000);
@@ -68,7 +133,7 @@ describe('세션 만료 감시 — 서버 연장(TP4004-01)', () => {
   });
 
   it('[BH-_shell-061] 서버가 세션이 끝났다고 답하면(401) 만료 화면 — 이어 간다는 안내 없음 · 서버가 끝낸 것으로 알린다(추가 로그아웃 없음 — R1)', async () => {
-    const { w, log, at, answer } = rig();
+    const { w, log, at, answer } = opened();
     at(WARN_AT);
     w.tick();
     w.input();
@@ -80,7 +145,7 @@ describe('세션 만료 감시 — 서버 연장(TP4004-01)', () => {
   });
 
   it('[BH-_shell-061] 확인 실패(네트워크 · 5xx) → 활동 · 확인 시각을 갱신하지 않는다 — 다음 재기에도 알림이 남고, 다음 입력에서 곧바로 다시 확인', async () => {
-    const { w, log, at, answer, shared, touched } = rig();
+    const { w, log, at, answer, shared, touched } = opened();
     at(WARN_AT);
     w.tick();
     const sharedBefore = shared.v;
@@ -90,7 +155,7 @@ describe('세션 만료 감시 — 서버 연장(TP4004-01)', () => {
     expect(log).toEqual(['warn', 'touch']);
     // 실패한 입력은 활동이 아니다 — 공유 활동 · 공유 확인 시각 그대로
     expect(shared.v).toBe(sharedBefore);
-    expect(touched.v).toBe(0);
+    expect(touched.v).toBe(OPENED);
     // 타이머가 돌아도 알림을 닫지 않는다
     at(WARN_AT + 1000 + TICK_MS);
     w.tick();
@@ -143,10 +208,12 @@ describe('세션 만료 감시 — 서버 연장(TP4004-01)', () => {
   });
 
   /**
-   * 서버 모의(apps/api session.service resolve 그대로): lastSeen에서 30분이 넘으면 401, 60초가 넘었을 때만 lastSeen을 다시 쓴다.
-   * 어떤 입력 순서에서도 ① 서버 만료가 화면이 안내한 시각보다 먼저 오지 않고 ② 안내한 시각 직전의 [계속 쓰기]가 실제로 서버 세션을 잇는다.
+   * 서버 모의 — 어떤 입력 순서 · 재기 어긋남에서도
+   * ① 서버 만료(lastSeen + 30분 초과)가 화면이 스스로 끝내는 시각(알림 뒤 5분 · 입력 기준 30분 중 늦은 쪽)보다 먼저 오지 않고
+   * ② 그 직전의 [계속 쓰기]는 서버 확인이 성공해 이어 가며(로그아웃 없음)
+   * ③ 그 직후에는 화면이 스스로 끝낸다(확인 요청 없이 — 입력 기준 30분이 지났고 알림 뒤 5분을 다 보였다).
    */
-  it('[BH-_shell-061] 서버 모의 — 화면이 안내한 만료 시각 안에 [계속 쓰기]하면 서버 세션이 실제로 이어진다(서버 만료가 안내보다 먼저 오지 않음)', async () => {
+  it('[BH-_shell-061] 서버 모의 — 알림 뒤 5분 경계: 직전 [계속 쓰기]는 서버 세션을 실제로 잇고, 직후에는 화면이 끝낸다(서버 만료가 먼저 오지 않음)', async () => {
     const schedules: Array<{ seen: number; inputs: number[] }> = [
       { seen: -59e3, inputs: [] }, // 화면을 연 요청이 lastSeen을 다시 쓰지 않았다(바로 앞 요청이 59초 전)
       { seen: -59e3, inputs: Array.from({ length: 12 }, (_, i) => (i + 1) * 37e3) }, // 37초마다 입력하다 멈춤
@@ -154,68 +221,184 @@ describe('세션 만료 감시 — 서버 연장(TP4004-01)', () => {
       { seen: -30e3, inputs: [61e3, 125e3, 179e3, 241e3, 299e3] },
     ];
     for (const sc of schedules) {
-      let t = 0;
-      let lastSeen = sc.seen;
-      const server = (): TouchResult => {
-        if (t - lastSeen > IDLE_MS) return 'expired';
-        if (t - lastSeen > 60e3) lastSeen = t;
-        return 'ok';
-      };
-      const log: string[] = [];
-      let warnText = '';
-      let warnedAt = -1;
-      const w = idleWatch({
-        now: () => t,
-        warn: (x) => {
-          warnText = x;
-          warnedAt = t;
-          log.push('warn');
-        },
-        dropWarn: () => log.push('drop'),
-        kept: () => log.push('kept'),
-        expire: (why) => log.push(`expire:${why}`),
-        touch: () => Promise.resolve(server()),
-        readShared: () => 0,
-        writeShared: () => undefined,
-      });
-      const flush = async () => {
-        for (let i = 0; i < 4; i++) await Promise.resolve();
-      };
-      const inputs = [...sc.inputs];
-      while (warnedAt < 0 && t < 2 * IDLE_MS) {
-        t += 1000;
-        if (inputs[0] !== undefined && t >= inputs[0]) {
-          inputs.shift();
-          w.input();
-          await flush();
-        }
-        if (t % TICK_MS === 0) w.tick();
+      for (const offset of [0, 5300, 14_900]) {
+        const tag = `${sc.inputs.length}회 입력 · 재기 +${offset}ms`;
+        const near = serverRig({ seen: sc.seen, offset });
+        await near.run(2 * IDLE_MS, { inputs: sc.inputs, stopOnWarn: true });
+        const { warnedAt, lastInput } = near.s;
+        expect(warnedAt, `알림이 떠야 한다(${tag})`).toBeGreaterThan(0);
+        expect(near.s.warnText, tag).toMatch(/^5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다/);
+        // 보통은 입력 기준 25분에 뜬다(재기 간격만큼 늦을 수 있음)
+        expect(warnedAt - lastInput, tag).toBeGreaterThanOrEqual(WARN_MS);
+        expect(warnedAt - lastInput, tag).toBeLessThan(WARN_MS + TICK_MS);
+        const endAt = Math.max(warnedAt + (IDLE_MS - WARN_MS), lastInput + IDLE_MS);
+        // ① 서버 만료가 화면이 끝내는 시각보다 먼저 오지 않는다
+        expect(near.s.lastSeen + IDLE_MS, `서버 만료가 안내보다 먼저 오지 않음(${tag})`).toBeGreaterThanOrEqual(endAt);
+        // ② 직전(1초 전)의 [계속 쓰기] — 화면은 끝내지 않았고, 서버 세션이 실제로 이어진다
+        await near.run(endAt - 1000);
+        expect(near.log.some((x) => x.startsWith('expire')), tag).toBe(false);
+        await near.press();
+        expect(near.log.slice(-3), `직전 [계속 쓰기]는 확인 요청 → 성공 → 이어 감(${tag})`).toEqual(['touch', 'drop', 'kept']);
+        expect(near.s.lastSeen, tag).toBe(endAt - 1000);
+        // ③ 직후 — 입력 없이 재면 화면이 끝낸다(확인 요청 없이), 그 뒤의 입력은 아무것도 하지 않는다
+        const after = serverRig({ seen: sc.seen, offset });
+        await after.run(2 * IDLE_MS, { inputs: sc.inputs, stopOnWarn: true });
+        await after.run(endAt + TICK_MS);
+        const tail = after.log.slice(after.log.indexOf('warn') + 1);
+        expect(tail, `직후 — 화면이 스스로 끝냄(${tag})`).toEqual(['expire:idle']);
+        await after.press();
+        expect(after.log.at(-1)).toBe('expire:idle');
+        expect(after.log.filter((x) => x.startsWith('expire'))).toHaveLength(1);
       }
-      expect(warnedAt, `알림이 떠야 한다(${sc.inputs.length}회 입력)`).toBeGreaterThan(0);
-      expect(warnText).toMatch(/^5분 뒤/);
-      // 화면이 약속한 최소 남은 시간 — 알림 뒤 (30 − 25)분에서 재기 한 번(알림은 재기 때 뜬다)을 뺀 만큼
-      const keepAt = warnedAt + (IDLE_MS - WARN_MS) - TICK_MS;
-      // ① 서버 만료(lastSeen + 30분 초과)가 그 약속보다 먼저 오지 않는다
-      expect(lastSeen + IDLE_MS, '서버 만료가 안내보다 먼저 오지 않음').toBeGreaterThanOrEqual(keepAt);
-      // ② 그 시각까지 입력 없이 재다가 [계속 쓰기] — 화면은 끝내지 않았고, 서버 세션이 실제로 이어진다
-      while (t + TICK_MS <= keepAt) {
-        t += TICK_MS;
-        w.tick();
-      }
-      t = keepAt;
-      expect(log.some((x) => x.startsWith('expire'))).toBe(false);
-      w.input();
-      await flush();
-      expect(log.slice(-2), '안내한 시간 안의 [계속 쓰기]는 서버 세션을 잇는다').toEqual(['drop', 'kept']);
-      expect(lastSeen).toBe(keepAt);
     }
+  });
+
+  it('[BH-_shell-061] TP4004-R21 — 경고 뒤 4분 55초에 [계속 쓰기] → 확인 요청이 성공하면 로그아웃하지 않고 이어 간다(서버 세션이 살아 있음)', async () => {
+    // 화면을 연 요청이 lastSeen을 다시 쓰지 않았다(59초 전 요청) · 재기는 연 뒤 5.3초부터 15초마다
+    const r = serverRig({ seen: -59e3, offset: 5300 });
+    await r.run(2 * IDLE_MS, { stopOnWarn: true });
+    expect(r.s.warnedAt).toBeGreaterThan(0);
+    await r.run(r.s.warnedAt + 4 * 60e3 + 55e3);
+    expect(r.log.some((x) => x.startsWith('expire'))).toBe(false);
+    await r.press();
+    expect(r.log.slice(-3), '[계속 쓰기] → 확인 요청 → 성공 → 이어 감').toEqual(['touch', 'drop', 'kept']);
+    expect(r.log.some((x) => x.startsWith('expire')), '로그아웃 안 됨').toBe(false);
+    // 이어 간 뒤 다시 25분 — 그 전에는 알림 없음
+    const keptAt = r.now();
+    await r.run(keptAt + WARN_MS - 10e3);
+    expect(r.log.filter((x) => x === 'warn')).toHaveLength(1);
+    await r.run(keptAt + WARN_MS + TICK_MS);
+    expect(r.log.filter((x) => x === 'warn')).toHaveLength(2);
+  });
+
+  it('[BH-_shell-061] 보수적 추정 시각(서버 확인 − 60초)이 30분을 넘어도 입력 기준 30분 전에는 스스로 끝내지 않는다 — 입력이 오면 확인부터', async () => {
+    // 확인이 계속 실패(네트워크) → 서버 확인 시각은 화면을 연 때 그대로, 입력은 그 뒤에도 있었다
+    const { w, log, texts, at, answer } = rig();
+    at(PING_MS);
+    w.input(); // 활동(확인 요청 — 실패)
+    await answer('fail');
+    at(PING_MS + RETRY_MS);
+    w.input();
+    await answer('fail');
+    // 보수적 추정(연 시각 − 60초)으로 25분 — 입력 기준(마지막 입력 PING_MS + RETRY_MS)으로는 아직 22분대
+    at(WARN_MS - SEEN_LAG_MS);
+    w.tick();
+    expect(log.at(-1), '이른 알림 전에 확인부터').toBe('touch');
+    await answer('fail');
+    expect(log.at(-1)).toBe('warn');
+    expect(texts[0], 'D-127 — 실제 입력 없는 분(내림)').toBe(
+      '5분 뒤 세션이 끝납니다 — 21분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).',
+    );
+    // 추정 30분(연 시각 − 60초 + 30분)이 지나도 입력 기준 30분 전이면 끝내지 않는다
+    at(IDLE_MS);
+    w.tick();
+    expect(log.some((x) => x.startsWith('expire'))).toBe(false);
+    // 입력 → 확인 요청부터, 성공이면 알림을 닫고 이어 간다
+    w.input();
+    expect(log.at(-1)).toBe('touch');
+    await answer('ok');
+    expect(log.slice(-2)).toEqual(['drop', `kept:${KEEP_TEXT}`]);
+    expect(log.some((x) => x.startsWith('expire'))).toBe(false);
+  });
+
+  it('[BH-_shell-061] 확인되지 않은 활동은 CONFIRM_MS(60초 + 재기 한 번) 뒤 한 번 조용히 확인 → 보통은 입력 기준 25분에 알림(24분 50초에는 알림 없음)', async () => {
+    const { w, log, texts, at, answer, touched } = rig();
+    at(CONFIRM_MS - 1);
+    w.tick();
+    expect(log).toEqual([]);
+    at(CONFIRM_MS);
+    w.tick();
+    expect(log, '화면을 연 요청을 서버가 확인했을 가장 이른 시각이 연 시각이 되도록 한 번').toEqual(['touch']);
+    await answer('ok');
+    expect(touched.v).toBe(T0 + CONFIRM_MS);
+    at(3 * PING_MS);
+    w.tick();
+    at(WARN_MS - 10e3);
+    w.tick();
+    expect(log, '더 보내지 않음 · 24분 50초 알림 없음').toEqual(['touch']);
+    at(WARN_MS);
+    w.tick();
+    expect(log).toEqual(['touch', 'warn']);
+    expect(texts[0]).toBe('5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).');
+  });
+
+  it('[BH-_shell-061] 재기가 늦게 와도(절전 · 시계 건너뜀) 이른 알림 대신 확인부터 — 성공하면 입력 기준, 실패하면 보수적 추정으로 알림 · 401이면 만료', async () => {
+    const a = rig();
+    a.at(WARN_MS - 10e3);
+    a.w.tick();
+    expect(a.log, '확인 중에는 이른 알림을 미룬다').toEqual(['touch']);
+    await a.answer('ok');
+    expect(a.log, '확인됨 — 입력 기준 24분 50초').toEqual(['touch']);
+    a.at(WARN_MS);
+    a.w.tick();
+    expect(a.log).toEqual(['touch', 'warn']);
+
+    const b = rig();
+    b.at(WARN_MS - 10e3);
+    b.w.tick();
+    await b.answer('fail');
+    expect(b.log, '확인 실패 — 보수적 추정(연 시각 − 60초)으로 바로 알림').toEqual(['touch', 'warn']);
+    expect(b.texts[0]).toBe('5분 뒤 세션이 끝납니다 — 24분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).');
+
+    const c = rig();
+    c.at(WARN_MS + 60e3);
+    c.w.tick();
+    await c.answer('expired');
+    expect(c.log).toEqual(['touch', 'expire:server']);
+
+    // 확인 답이 RETRY_MS 넘게 늦으면 보수적 추정으로 알림 — 늦게 온 성공으로 알림이 필요 없어지면 조용히 닫는다(입력이 없었으니 ‘이어 갑니다’ 없음)
+    const d = rig();
+    d.at(WARN_MS - 30e3);
+    d.w.tick();
+    d.at(WARN_MS - 30e3 + RETRY_MS);
+    d.w.tick();
+    expect(d.log).toEqual(['touch', 'warn']);
+    await d.answer('ok');
+    expect(d.log).toEqual(['touch', 'warn', 'drop']);
+    // 알림 중 입력은 그 늦은 요청을 기다리지 않고 새 확인을 보낸다
+    const e = rig();
+    e.at(WARN_MS - 30e3);
+    e.w.tick();
+    e.at(WARN_MS - 30e3 + RETRY_MS);
+    e.w.tick();
+    e.w.input();
+    expect(e.log).toEqual(['touch', 'warn', 'touch']);
+    await e.answer('ok'); // 늦은 확인 — 확인 시각만
+    await e.answer('ok'); // 알림 중 입력의 확인
+    expect(e.log).toEqual(['touch', 'warn', 'touch', 'drop', `kept:${KEEP_TEXT}`]);
+  });
+
+  it('[BH-_shell-061] TP4004-R2 — 늦게 온 성공 응답은 더 최신 공유 확인 시각을 덮지 않고, 그 사이 세션 표지가 바뀌었으면 쓰지 않는다', async () => {
+    const a = rig({ session: { v: 's1' } });
+    a.at(PING_MS);
+    a.w.input();
+    a.touched.v = T0 + PING_MS + 30e3; // 다른 탭의 더 최신 확인
+    a.at(PING_MS + 40e3);
+    await a.answer('ok');
+    expect(a.touched.v, '더 최신 값은 그대로').toBe(T0 + PING_MS + 30e3);
+
+    const session = { v: 's1' };
+    const b = rig({ session });
+    b.at(PING_MS);
+    b.w.input();
+    // 다른 탭이 다시 로그인 — 새 표지 · 지난 공유 시각 비움
+    session.v = 's2';
+    b.touched.v = 0;
+    await b.answer('ok');
+    expect(b.touched.v, '지난 세션의 응답은 새 세션의 공유 시각을 쓰지 않는다').toBe(0);
+
+    const c = rig({ session: { v: 's1' } });
+    c.at(PING_MS);
+    c.w.input();
+    await c.answer('ok');
+    expect(c.touched.v, '같은 표지 · 더 최신이면 쓴다').toBe(T0 + PING_MS);
   });
 });
 
 describe('세션 만료 감시 — 탭 사이 공유(TP4004-02)', () => {
   it('[BH-_shell-061] 입력은 공유 시각에 쓰고, 다른 탭이 쓴 최신 활동이 있으면 30분이 지나도 끝내지 않는다', async () => {
     const shared = { v: 0 };
-    const touched = { v: 0 };
+    const touched = { v: OPENED };
     const a = rig({ shared, touched });
     const b = rig({ shared, touched });
     a.at(1000);
@@ -227,24 +410,32 @@ describe('세션 만료 감시 — 탭 사이 공유(TP4004-02)', () => {
     a.w.input();
     await a.answer('ok');
     expect(touched.v).toBe(T0 + 20 * 60e3);
+    // a 탭은 입력 뒤 CONFIRM_MS에 한 번 더 확인했다(서버 lastSeen ≥ a의 마지막 입력)
+    a.at(20 * 60e3 + CONFIRM_MS);
+    a.w.tick();
+    await a.answer('ok');
+    expect(touched.v).toBe(T0 + 20 * 60e3 + CONFIRM_MS);
     b.at(IDLE_MS + 1000);
     b.w.tick();
     expect(b.log).toEqual([]);
-    // 25분 알림도 공유 시각 기준 — 서버가 a의 확인을 받았을 가장 이른 시각에서 25분
+    // 25분 알림도 공유 시각 기준 — a의 마지막 입력에서 25분 · 30분
     b.at(20 * 60e3 + WARN_AT - 1);
     b.w.tick();
     expect(b.log).toEqual([]);
     b.at(20 * 60e3 + WARN_AT);
     b.w.tick();
     expect(b.log).toEqual(['warn']);
-    b.at(20 * 60e3 + IDLE_MS - SEEN_LAG_MS);
+    b.at(20 * 60e3 + IDLE_MS - 1);
+    b.w.tick();
+    expect(b.log).toEqual(['warn']);
+    b.at(20 * 60e3 + IDLE_MS);
     b.w.tick();
     expect(b.log).toEqual(['warn', 'expire']);
   });
 
   it('[BH-_shell-061] 알림 중에 다른 탭이 이어 가면(활동 + 서버 확인) 이 탭의 알림은 조용히 닫힌다(이어 간다는 안내는 그 탭에서)', () => {
     const shared = { v: 0 };
-    const touched = { v: 0 };
+    const touched = { v: OPENED };
     const b = rig({ shared, touched });
     b.at(WARN_AT);
     b.w.tick();
@@ -394,5 +585,40 @@ describe('세션 만료 감시 — 서버 확인 시각 공유(F-393과 겹치�
     await flush();
     expect(calls).toHaveLength(4);
     expect(box.v).toBe(0);
+  });
+
+  it('[F-393] TP4004-R22 — 모델 화면 활동 요청의 늦은 성공도 요청을 보낸 세션 표지 = 지금 표지이고 더 최신일 때만 공유 확인 시각을 쓴다', async () => {
+    const { createActivity } = await import('../src/pages/model/collab/activity');
+    let now = 0;
+    const box = { v: 0 };
+    const mark = { v: 's1' };
+    const pend: Array<() => void> = [];
+    const a = createActivity({
+      now: () => now,
+      gap: 1000,
+      onDenied: () => undefined,
+      touch: () => new Promise((res) => pend.push(() => res({ ok: true as const, status: 200 } as never))) as never,
+      touched: { read: () => box.v, write: (t) => (box.v = t) },
+      session: () => mark.v,
+    });
+    now = 5000;
+    a.poke();
+    box.v = 6000; // 그 사이 셸이 더 최신 확인
+    now = 7000;
+    pend.shift()!();
+    await flush();
+    expect(box.v, '더 최신 값은 그대로').toBe(6000);
+    now = 9000;
+    a.poke();
+    mark.v = 's2'; // 다른 탭이 다시 로그인 — 지난 공유 시각 비움
+    box.v = 0;
+    pend.shift()!();
+    await flush();
+    expect(box.v, '지난 세션의 응답은 쓰지 않는다').toBe(0);
+    now = 11000;
+    a.poke();
+    pend.shift()!();
+    await flush();
+    expect(box.v, '같은 표지 · 더 최신이면 쓴다').toBe(11000);
   });
 });
