@@ -69,9 +69,15 @@ export const spreadScope = (area: string, view: string): string => `${area}:${vi
 /**
  * 다시 잴지 정하는 키(목업 spreadKey 271줄): 범위(영역 + 보기) · 엔터티 수 · 속성 수와 엔터티 이름 길이의 합 — 같은 수의 엔터티가 있는 다른 보기,
  * 속성을 더하거나 이름을 고쳐 노드 크기가 바뀐 경우에 키가 달라진다.
+ * 속성 이름 · 물리명 길이도 재료다(F-709 ① · BH-model-538 — 목업 286줄): 그것만 길게 고쳐도 노드 폭이 바뀌니 다시 잰다.
  */
-export function spreadKey(scope: string, ents: ReadonlyArray<{ name: string; attrs: readonly unknown[] }>): string {
-  return `${scope}:${ents.length}:${ents.reduce((n, e) => n + e.attrs.length + e.name.length, 0)}`;
+export function spreadKey(scope: string, ents: ReadonlyArray<{ name: string; attrs: ReadonlyArray<unknown> }>): string {
+  const len = (a: unknown): number => {
+    if (!a || typeof a !== 'object') return 0;
+    const { name, phys } = a as { name?: unknown; phys?: unknown };
+    return (typeof name === 'string' ? name.length : 0) + (typeof phys === 'string' ? phys.length : 0);
+  };
+  return `${scope}:${ents.length}:${ents.reduce((n, e) => n + e.attrs.length + e.name.length + e.attrs.reduce((m: number, a) => m + len(a), 0), 0)}`;
 }
 const spreads = new Map<string, Spread>();
 const spreadSubs = new Set<() => void>();

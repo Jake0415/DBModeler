@@ -43,4 +43,6 @@ export function basketRowOf(name: string, areaName: string, entName: string | nu
   return { key: newRowKey(), kind: 'term', op: 'add', name, ...(draft?.abbr ? { abbr: draft.abbr } : {}), ...(draft?.dom ? { dom: draft.dom } : {}), from: `모델 ${areaName}${entName ? ` › ${entName}` : ''}` };
 }
 
-export const wizardHref = (area: string, ent: string | null): string => `/term-wizard?area=${encodeURIComponent(area)}&from=model${ent ? `&ents=${encodeURIComponent(ent)}` : ''}`;
+/** 용어 자동분석 주소(BH-model-086 — 목업 wizUrl · ctxQ 262 · 266): 엔터티가 선택돼 있으면 &ents + 문맥 &e(고른 속성이면 &a) */
+export const wizardHref = (area: string, ent: string | null, attr?: string | null): string =>
+  `/term-wizard?area=${encodeURIComponent(area)}&from=model${ent ? `&ents=${encodeURIComponent(ent)}&e=${encodeURIComponent(ent)}${attr ? `&a=${encodeURIComponent(attr)}` : ''}` : ''}`;

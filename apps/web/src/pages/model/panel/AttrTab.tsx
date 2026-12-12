@@ -545,7 +545,6 @@ function AttrDetail(p: {
     ? ctx.items.relations.filter((r) => r.to === e.id && r.fk.some((f) => f.child === a.id)).map((r) => ctx.items.entities.find((x) => x.id === r.from)?.name ?? r.from)
     : [];
   const area = ctx.area;
-  const ctxQ = `&e=${encodeURIComponent(e.id)}&a=${encodeURIComponent(a.id)}`;
   const typeHref = (k: 'add' | 'req') => {
     const here = typeof window === 'undefined' ? '' : window.location.search;
     return `/datatypes?${k}=1&sys=${encodeURIComponent(ctx.system.code)}&where=${encodeURIComponent(`${area.name} · ${e.name}.${a.name}`)}&back=${encodeURIComponent(`/model${here}`)}`;
@@ -618,7 +617,7 @@ function AttrDetail(p: {
                   <Link className="btn sm" id="ag-to-std" to={stdUrl(area.id, e.id, a.id)}>
                     표준 맞추기
                   </Link>
-                  <Link className="btn sm ghost" to={`${wizardHref(area.id, e.id)}${ctxQ}`}>
+                  <Link className="btn sm ghost" to={wizardHref(area.id, e.id, a.id)}>
                     용어 자동분석
                   </Link>
                   <button type="button" className="btn sm ghost" onClick={() => setExOpen(true)}>

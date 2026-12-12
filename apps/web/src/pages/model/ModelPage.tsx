@@ -18,7 +18,8 @@ import { meToActor, rulesCtxFor } from '../../session/access';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { viewportWidth } from '../../shell/treeMin';
 import { useDocTitle } from '../useDocTitle';
-import { useStdReturnNote } from '../standardize/pn33';
+import { stdUrl, useStdReturnNote } from '../standardize/pn33';
+import { thenStdStep, wantsThenStd } from './thenStd';
 import { AreaFail, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
 import { exitState } from '../../session/sessionExit';
@@ -1461,6 +1462,16 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     checkSeen.current = loc.key;
     openConfirm('check');
   }, [checkQ, loc.key, openConfirm]);
+  // BH-model-491: &then=std — 서버 저장이 확인되면 곧바로 표준 맞추기(f=todo)로(목업 3407). 사본 · 저장 실패 · 잠김이면 남는다. 같은 이동마다 한 번,
+  // 돌아오기(뒤로)가 다시 넘어가지 않게 주소를 바꿔 넣는다(replace)
+  const thenQ = wantsThenStd(loc.search);
+  const thenSeen = useRef<string | null>(null);
+  const thenNow = thenQ ? thenStdStep({ snap: snapRO !== null, conn: state.conn, save: state.save.kind, unsaved: state.unsaved, lock: state.lock?.reason ?? null }) : null;
+  useEffect(() => {
+    if (!thenNow || thenNow === 'wait' || thenSeen.current === loc.key) return;
+    thenSeen.current = loc.key;
+    if (thenNow === 'go') void nav(stdUrl(area.id), { replace: true });
+  }, [thenNow, loc.key, area.id, nav]);
   // ‘처음 표준화’ 진행 띠(BH-model-472 · 492) — 권한 · 숫자
   const bandActor = meToActor(me);
   const bandCtx = { ...rulesCtxFor(bandActor, today), systemOfArea: (x: string) => (x === area.id ? system.code : null) };

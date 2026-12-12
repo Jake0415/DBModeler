@@ -767,6 +767,14 @@ describe('수정 3 — 배율을 그 자리에서 재고 같은 전환 안에서
     // 바뀐 것이 없으면 같은 키(다시 재지 않는다)
     expect(spreadKey('a1:all', [e('고객', 3), e('주문', 2)])).toBe(k0);
   });
+  it('[BH-model-538][F-709 ①] 키에 속성 이름 · 물리명 길이도 — 엔터티 수 · 속성 수 · 엔터티 이름이 그대로여도 속성 이름 · 물리명만 길게(짧게) 고치면 달라진다(목업 spreadKey 286줄)', () => {
+    const e = (name: string, attrs: Array<[string, string]>) => ({ name, attrs: attrs.map(([n, p]) => ({ name: n, phys: p })) });
+    const k0 = spreadKey('a1:all', [e('고객', [['고객번호', 'CUST_NO']])]);
+    expect(spreadKey('a1:all', [e('고객', [['고객번호아주길게고친이름', 'CUST_NO']])])).not.toBe(k0);
+    expect(spreadKey('a1:all', [e('고객', [['고객번호', 'CUST_NO_LONG_PHYSICAL_NAME']])])).not.toBe(k0);
+    expect(spreadKey('a1:all', [e('고객', [['고객', 'CUST_NO']])])).not.toBe(k0);
+    expect(spreadKey('a1:all', [e('고객', [['고객번호', 'CUST_NO']])])).toBe(k0);
+  });
   it('[TPG6F01-R2-01] [통합]을 누른 그 전환 안에서 배율을 재고 화면까지 맞춘다 — 프레임을 기다리지 않는다', async () => {
     open('/model?area=a1');
     await ready();
