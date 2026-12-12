@@ -28,7 +28,8 @@ export type DictSearchSrc = 'all' | DictSrc;
  * contains = 길이와 상관없이 이름 · 약어 포함 일치(목업 model.html 217 사전 탭, D-085),
  * name = 길이와 상관없이 이름 포함 일치만(목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02)
  */
-export const DICT_SEARCH_MATCH = ['auto', 'contains', 'name'] as const;
+/* list = 목록 표준 L-2 ‘name’ 갈래(목업 app.js listMatch) — 공통표준 코드 목록(kind=code · src=common)에만, 칸 = 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어(T-P4-001 · F-1262) */
+export const DICT_SEARCH_MATCH = ['auto', 'contains', 'name', 'list'] as const;
 export type DictSearchMatch = (typeof DICT_SEARCH_MATCH)[number];
 
 /** 부분 · 앞부분 일치 결과의 총건수 상한 — 여기까지만 센다(23 §6-1: ‘1,000건 이상 — 더 입력하세요’) */
@@ -63,6 +64,46 @@ export interface DictSearchItem {
   domainName: string | null;
   description: string;
   ver: number;
+  /** 공통표준 코드 목록 칸(kind=code · src=common 행에만 — T-P4-001 · F-1262, BH-std-common-004). 다른 행에는 없다 */
+  codeValueCount?: number;
+  /** 원문이 코드값 일부만 실음(‘원문 일부’ — dict.codes.partial) */
+  partial?: boolean;
+  /** 소관기관(dict.codes.org_name) — 표기 없으면 null(화면 ‘—’) */
+  orgName?: string | null;
+  /** 이 코드를 쓰는 용어 수(연결 용어) */
+  linkedTermCount?: number;
+  /** 호출자가 고르는 중인 공통표준 묶음에 이 코드의 코드값 보완을 담았음(‘보완 담음’) */
+  supplemented?: boolean;
+}
+
+/* ---------- 공통표준 코드 목록(std-common.html 행정표준코드 탭 — T-P4-001 · F-1262) ---------- */
+
+/** 소관기관 고르기의 ‘(소관기관 표기 없음)’ 값(목업 c.org || '-') */
+export const COMMON_CODE_ORG_NONE = '-';
+/** 소관기관 질의 값 길이 상한 */
+export const COMMON_CODE_ORG_MAX = 100;
+/** 원문 칩 — p = 원문 일부(코드값 일부만 실음) · f = 원문 전체. 비우면 전체 */
+export const COMMON_CODE_PARTS = ['p', 'f'] as const;
+export type CommonCodePart = (typeof COMMON_CODE_PARTS)[number];
+
+/** 목록 머리 집계 — 공통 행정표준코드 전체 기준(검색어 · 소관기관 · 원문 조건과 상관없이 같은 값, BH-std-common-006 ~ 008) */
+export interface CommonCodeSummary {
+  /** 공통 행정표준코드 수(‘행정표준코드 n종’) */
+  codes: number;
+  /** 원문 일부 코드 수(원문 칩 ‘원문 일부’ 건수) */
+  partial: number;
+  /** 원문 전체 코드 수(원문 칩 ‘원문 전체’ 건수) */
+  full: number;
+  /** 연결 용어 수 합(‘연결 용어 k건’) */
+  linkedTerms: number;
+  /** 소관기관별 건수 — 기관 이름 가나다 순, 표기 없음(org null)은 맨 끝 */
+  orgs: Array<{ org: string | null; count: number }>;
+}
+
+/** 결과 줄(BH-std-common-008) — 조건이 없으면 ‘행정표준코드 n종 · 원문 일부 m종 · 연결 용어 k건’, 있으면 ‘{n}종 중 {m}종’ */
+export function commonCodeResultLine(s: CommonCodeSummary, shown: number, filtered: boolean): string {
+  const n = (v: number) => v.toLocaleString('en-US');
+  return filtered ? `${n(s.codes)}종 중 ${n(shown)}종` : `행정표준코드 ${n(s.codes)}종 · 원문 일부 ${n(s.partial)}종 · 연결 용어 ${n(s.linkedTerms)}건`;
 }
 
 /** 다른 항목 참조(상세 연관) */

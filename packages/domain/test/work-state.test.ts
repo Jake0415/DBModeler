@@ -7,14 +7,20 @@ import {
   type ModelVersion, type WorkState,
 } from '../src/index.js';
 
-// T-P2-G6F12 작성 상태(FB-3) 계약 — 목업 app.js 694 · 703 ~ 716 · model.html 345 ~ 362 · system.html 39. 판정은 @neodb/rules work-state.
+// T-P2-G6F12 작성 상태(FB-3) 계약 — 목업 app.js 697 · 706 ~ 719 · model.html 345 ~ 362 · system.html 39. 판정은 @neodb/rules work-state.
 const mock = (file: string): string[] => readFileSync(fileURLToPath(new URL(`../../../docs/ux/mockups/${file}`, import.meta.url)), 'utf8').split(/\r?\n/);
+/** 식별자로 그 줄 하나를 찾는다(줄 번호는 목업을 고치면 밀린다 — T-P4-001). 꼭 한 줄이어야 한다 */
+const lineWith = (file: string, anchor: string): string => {
+  const hits = mock(file).filter((l) => l.includes(anchor));
+  expect(hits, `${file}에 ‘${anchor}’ 한 줄`).toHaveLength(1);
+  return hits[0]!;
+};
 
 describe('작성 상태 값 · 이름', () => {
-  it('[BH-model-528] 상태 = todo · doing · done, 이름은 목업 WORK_NAME(app.js 694)과 글자까지 같다', () => {
+  it('[BH-model-528] 상태 = todo · doing · done, 이름은 목업 WORK_NAME(app.js 697)과 글자까지 같다', () => {
     expect(WORK_STS).toEqual(['todo', 'doing', 'done']);
     expect(WORK_NAME).toEqual({ todo: '작업 전', doing: '작업 중', done: '작업 완료' });
-    const line = mock('assets/app.js')[693]!;
+    const line = lineWith('assets/app.js', 'window.WORK_NAME =');
     expect(line).toContain(`window.WORK_NAME = { todo: '${WORK_NAME.todo}', doing: '${WORK_NAME.doing}', done: '${WORK_NAME.done}' }`);
     expect(isWorkSt('doing')).toBe(true);
     expect(isWorkSt('review')).toBe(false);
@@ -31,15 +37,15 @@ describe('작성 상태 값 · 이름', () => {
   it('[BH-system-019][BH-system-077] 합친 이름 다섯 값 + 상태 칩 이름 — system.html 39줄 칩(전체 + 5개)과 글자까지 같다', () => {
     expect(WORK_LABEL_STS).toEqual(['todo', 'doing', 'done', 'review', 'confirmed']);
     expect(WORK_CHIP_NAME).toEqual({ todo: '작업 전', doing: '작업 중', done: '작업 완료 · 결재 전', review: '검토 중', confirmed: '확정' });
-    const line = mock('system.html')[38]!;
+    const line = lineWith('system.html', '<button class="chip on" data-ws="">전체</button>');
     expect(line).toContain('<button class="chip on" data-ws="">전체</button>');
     for (const st of WORK_LABEL_STS) expect(line, st).toContain(`data-ws="${st}">${WORK_CHIP_NAME[st]}</button>`);
     expect(line.match(/class="chip/g)).toHaveLength(WORK_LABEL_STS.length + 1);
   });
 
-  it('[BH-system-019] 검토 단계 이름 — 목업 STEP_NAME(app.js 209)의 결재 단계와 같다', () => {
+  it('[BH-system-019] 검토 단계 이름 — 목업 STEP_NAME(app.js 212)의 결재 단계와 같다', () => {
     expect(Object.keys(WORK_REVIEW_STEP_NAME)).toEqual([...APPR_REVIEW_STEPS]);
-    const line = mock('assets/app.js')[208]!;
+    const line = lineWith('assets/app.js', 'window.STEP_NAME =');
     for (const s of APPR_REVIEW_STEPS) expect(line, s).toContain(`${s}: '${WORK_REVIEW_STEP_NAME[s]}'`);
   });
 });

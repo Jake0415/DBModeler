@@ -72,6 +72,7 @@ function violations(D: Doc, value: unknown, schema: Schema, at = '$'): string[] 
 describe('dict-batch 계약 조각 — operation · 권한 · 오류', () => {
   it('[ST-R04][MD-38] operation 목록 · x-perm — 올리기 · 보기 · 가이드는 dict.view(조회 전용도 오류 확인), 고치기 · 신청은 dict.request', () => {
     expect(ops.map((o) => `${o.method} ${o.path} ${o.operationId} ${o['x-perm']}`).sort()).toEqual([
+      'GET /api/v1/dict-baselines/latest dictBaselinesGetLatest dict.view', // T-P4-001 · F-1272 올리기 전 기준본
       'GET /api/v1/dict-batches dictBatchesList dict.view',
       'GET /api/v1/dict-batches/{id} dictBatchesGet dict.view',
       'GET /api/v1/dict-batches/{id}/files/{variant} dictBatchesDownload dict.view',
@@ -192,7 +193,7 @@ describe('dict-batch 계약 조각 — operation · 권한 · 오류', () => {
     const b = await checkMain([F('approvals')], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 13개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 14개'); // + dictBaselinesGetLatest(T-P4-001)
     expect([a, b]).toEqual([0, 0]);
   });
 });

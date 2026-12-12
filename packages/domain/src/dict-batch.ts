@@ -364,11 +364,13 @@ export interface DictBatchDocSub {
 }
 
 /**
- * 문서 제목 — ‘엑셀 일괄 — 용어 120건 (파일)’. n = 신청 행 수, items = 결재 항목 수(rules dictBatchItems — 코드값은 한 문서 안에서 코드 그룹 하나 = 항목 하나).
- * 둘이 다르면 ‘코드값 5건(항목 2)’(목업 excel-import 1025 · 957 — 문서는 묶음마다 하나, 코드 그룹마다 나누지 않는다).
+ * 문서 제목 — ‘엑셀 일괄 — 용어 120건 (UP-2026-0012)’. n = 신청 행 수, items = 결재 항목 수(rules dictBatchItems — 코드값은 한 문서 안에서 코드 그룹 하나 = 항목 하나).
+ * 둘이 다르면 ‘코드값 5건(항목 2)’(목업 excel-import 1026 · 957 — 문서는 묶음마다 하나, 코드 그룹마다 나누지 않는다).
+ * 괄호 안은 파일 이름이 아니라 묶음 번호(dictBatchNo — T-P4-010 목업 정정 · F-1294): 결재자는 원본 파일을 볼 권한이 없을 수 있고
+ * 파일 이름에 개인정보가 들 수 있다. 부르는 쪽(apps/api dict-batch.service 신청)은 묶음의 no를 넘긴다(BE 몫 — T-P4-002).
  */
-export const dictBatchDocTitle = (kind: DictBatchKind, n: number, file: string, items: number = n): string =>
-  `엑셀 일괄 — ${DICT_BATCH_KIND_NAME[kind]} ${n}건${items !== n ? `(항목 ${items})` : ''} (${file})`;
+export const dictBatchDocTitle = (kind: DictBatchKind, n: number, batchNo: string, items: number = n): string =>
+  `엑셀 일괄 — ${DICT_BATCH_KIND_NAME[kind]} ${n}건${items !== n ? `(항목 ${items})` : ''} (${batchNo})`;
 
 /* ---------- 왕복 확인(T-P3-117 · 07 E4 · 목업 5단계 ?verify) ---------- */
 
@@ -378,3 +380,94 @@ export interface DictBatchVerifyField { field: DictRowField; label: string; /** 
 export interface DictBatchVerifyDiff { n: number; r: number | null; itemId: string | null; name: string; fields: DictBatchVerifyField[]; /** 화면 문구 ‘반영본과 다름 — …’ */ why: string }
 /** total = 반영된 행 수 · diff = 지금 사전과 다른 행 수(0이면 왕복 완료) · rows = 다른 행 */
 export interface DictBatchVerify { total: number; diff: number; rows: DictBatchVerifyDiff[] }
+
+/* ---------- 기준본(편집용 내려받기 기록) 조회 · 범위(T-P4-001 · F-1271 · F-1272, BH-excel-import-003 · 052) ---------- */
+
+/**
+ * 기준본 기록의 범위(intake.dict_baselines.scope — 내려받기 요청 DictExportRequest의 scope · q · filters + applied).
+ * applied(TP4001-03) = 그 다운로드가 **실제로 적용한** 조건 — q = 적용한 검색어(없으면 null) · ids = 항목 ID로 거른 건수(반영본, 안 걸렀으면 null).
+ * 새 기록은 dictBaselineScopeRecord로 만든다. applied가 없는 예전 기록은 당시 다운로드 동작으로 해석한다(dictBaselineApplied)
+ */
+export interface DictBaselineScopeRaw { scope?: unknown; q?: unknown; filters?: unknown; applied?: unknown }
+/** 다운로드에 실제 적용된 조건(DictBaselineScopeRaw.applied) */
+export interface DictBaselineApplied { q: string | null; ids: number | null }
+
+/** 올리기 전 · 묶음 화면의 기준본 한 건(조각 DictBaseline — GET /api/v1/dict-baselines/latest) */
+export interface DictBaseline {
+  id: string;
+  kind: DictBatchKind;
+  /** 내려받은 시각(ISO) */
+  at: string;
+  by: string;
+  byName: string;
+  /** 내려받은 항목 수(‘n건’) */
+  itemsN: number;
+  /** 범위 이름(dictBaselineScopeLabel — ‘용어 · 검색 결과(요구사항)’) */
+  scopeLabel: string;
+  /** 다운로드에 실제 적용된 검색어 · 항목 ID 거르기로 좁혀 내려받음 — true면 범위 밖 행을 비교 · 신청에서 뺀다(dictBaselineNarrowed · TP4001-03) */
+  narrowed: boolean;
+}
+
+const qOf = (q: unknown): string => (typeof q === 'string' ? q.trim() : '');
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * 기준본 기록 만들기(TP4001-03 — BE 편집용 내려받기 · 반영본이 intake.dict_baselines.scope에 넣는 값). appliedIds = 항목 ID로 실제 거른 목록(반영본) —
+ * 일반 편집용 내려받기는 넘기지 않는다(filters를 적용하지 않으므로). 검색어는 scope(org · filter)와 상관없이 적용된다. 빈 양식(blank)은 아무것도 적용하지 않는다
+ */
+export function dictBaselineScopeRecord(
+  input: { scope: 'filter' | 'org' | 'blank'; q: string | null; filters: Record<string, unknown> | null },
+  appliedIds?: readonly string[] | null,
+): { scope: 'filter' | 'org' | 'blank'; q: string | null; filters: Record<string, unknown> | null; applied: DictBaselineApplied } {
+  const blank = input.scope === 'blank';
+  const q = blank ? '' : qOf(input.q);
+  return { scope: input.scope, q: input.q, filters: input.filters, applied: { q: q || null, ids: !blank && appliedIds ? appliedIds.length : null } };
+}
+
+/** 기준본 행의 기록 밖 정보(intake.dict_baselines) — 예전 기록이 반영본인지 확인할 때 쓴다(TP4001-R1) */
+export interface DictBaselineMeta { fileName?: string | null }
+/** 반영본 내려받기의 파일 이름 꼬리(dict-batch-files 반영본 — title ‘{묶음 파일}_반영본’). 일반 편집용 내려받기는 ‘…_기준.xlsx’ */
+export const DICT_BASELINE_REFLECTED_SUFFIX = '_반영본.xlsx';
+/** 예전 기록(applied 없음)이 반영본으로 확인되는가 — 반영본 꼴(scope filter) + 파일 이름 꼬리. 확인할 수 없으면 false(TP4001-R1) */
+const isReflectedLegacy = (s: DictBaselineScopeRaw, meta?: DictBaselineMeta | null): boolean =>
+  s.scope === 'filter' && typeof meta?.fileName === 'string' && meta.fileName.endsWith(DICT_BASELINE_REFLECTED_SUFFIX);
+
+/**
+ * 기준본이 실제로 적용한 조건. applied가 있으면 그 값, 없으면(예전 기록) 당시 다운로드 동작 — 검색어는 scope와 상관없이 적용(dict-batch-files loadOrgItems),
+ * filters.ids는 **반영본으로 확인될 때만**(meta.fileName — TP4001-R1) 적용 조건이다. 일반 편집용 내려받기는 요청의 filters(ids 포함)를 기록만 하고 적용하지 않았다.
+ * 빈 양식 · 기록 없음 = 아무것도 적용하지 않음
+ */
+export function dictBaselineApplied(s: DictBaselineScopeRaw | null | undefined, meta?: DictBaselineMeta | null): DictBaselineApplied {
+  if (!s || s.scope === 'blank') return { q: null, ids: null };
+  if (isObj(s.applied)) {
+    const a = s.applied;
+    return { q: qOf(a.q) || null, ids: typeof a.ids === 'number' && Number.isInteger(a.ids) && a.ids >= 0 ? a.ids : null };
+  }
+  const ids = isReflectedLegacy(s, meta) && isObj(s.filters) && Array.isArray(s.filters.ids) ? s.filters.ids.length : null;
+  return { q: qOf(s.q) || null, ids };
+}
+
+/** 실제로 좁혀 내려받은 기준본인가(TP4001-03) — 적용된 검색어나 항목 ID 거르기가 있을 때만. 적용하지 않은 filters 키 · 기관 사전 전체 · 빈 양식은 좁히지 않음 */
+export function dictBaselineNarrowed(s: DictBaselineScopeRaw | null | undefined, meta?: DictBaselineMeta | null): boolean {
+  const a = dictBaselineApplied(s, meta);
+  return a.q !== null || a.ids !== null;
+}
+
+/** 범위 이름 — 적용된 조건으로 ‘{종류} · 검색 결과({q})’ · ‘{종류} · 반영 항목(n건)’ · 둘 다면 이어서, 좁히지 않았으면 ‘{종류} · 기관 사전 전체’ */
+export function dictBaselineScopeLabel(kind: DictBatchKind, s: DictBaselineScopeRaw | null | undefined, meta?: DictBaselineMeta | null): string {
+  const k = DICT_BATCH_KIND_NAME[kind];
+  const a = dictBaselineApplied(s, meta);
+  if (a.q === null && a.ids === null) return `${k} · 기관 사전 전체`;
+  return [k, a.q !== null ? `검색 결과(${a.q})` : '', a.ids !== null ? `반영 항목(${a.ids}건)` : ''].filter(Boolean).join(' · ');
+}
+
+/**
+ * 범위 밖 행(BH-excel-import-052 · 목업 excel-import applyScope) — 좁힌 기준본에서 파일 행의 항목 ID가 기준본 항목(dict_baseline_items)에 없으면 범위 밖.
+ * 범위 밖 행은 비교 · 신청에서 빼고(행 목록 · 집계 · 신청에 없음) 보정본 파일에만 ‘기준본 범위 밖 — 비교·신청 안 함’으로 남는다. 항목 ID 없는 행(새 항목)은 늘 범위 안.
+ */
+export function isOutsideBaseline(bl: { narrowed: boolean; itemIds: ReadonlySet<string> }, itemId: string | null | undefined): boolean {
+  return bl.narrowed && !!itemId && !bl.itemIds.has(itemId);
+}
+/** 보정본 파일의 범위 밖 행 상태 글 · 안내 문구(‘기준본 {ID} 범위({범위}) 밖 n행은 비교·신청에서 뺐습니다’) */
+export const DICT_BASELINE_OUT_STATUS = '기준본 범위 밖 — 비교·신청 안 함';
+export const dictBaselineOutNote = (id: string, scopeLabel: string, n: number): string => `기준본 ${id} 범위(${scopeLabel}) 밖 ${n}행은 비교·신청에서 뺐습니다`;

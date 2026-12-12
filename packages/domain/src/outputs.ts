@@ -171,6 +171,16 @@ export const EXPORT_PICK_MAX = 2000;
 /** 내려받기 사유 상한(기존 ExportCreate · DdlDownloadRequest reason maxLength) */
 export const EXPORT_REASON_MAX = 500;
 
+/**
+ * 산출물 양식(목업 outputs.html 72줄 o-tpl · BH-outputs-019 · F-1266) — org = 기관 양식(설정의 기관 산출물 양식, 기본) · basic = 기본 양식.
+ * 표지(73줄 o-cover — 버전 · 확정일 · 승인자) 기본 켬. 만든 값은 outputs.exports.options { template, cover }에 남는다(T-P4-001)
+ */
+export const EXPORT_TEMPLATES = ['org', 'basic'] as const;
+export type ExportTemplate = (typeof EXPORT_TEMPLATES)[number];
+export const EXPORT_TEMPLATE_DEFAULT: ExportTemplate = 'org';
+export const EXPORT_TEMPLATE_NAME: Readonly<Record<ExportTemplate, string>> = { org: '기관 양식', basic: '기본 양식' };
+export const EXPORT_COVER_DEFAULT = true;
+
 /** 범위 — area 업무 영역 전체(entityIds 보내지 않음) · pick 선택한 테이블(entityIds 1 ~ EXPORT_PICK_MAX) */
 export const EXPORT_SCOPES = ['area', 'pick'] as const;
 export type ExportScope = (typeof EXPORT_SCOPES)[number];
