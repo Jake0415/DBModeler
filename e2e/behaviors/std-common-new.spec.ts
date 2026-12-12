@@ -340,7 +340,7 @@ test('[SC-18][SC-20][BH-std-common-050][BH-std-common-053] 최종 승인 → wor
   await expect(dlg).toBeHidden();
 });
 
-test('[SC-18][BH-std-common-028] 반영된 판(2026.05)을 다시 올리면 — ‘이미 현재 판입니다(반영 문서 …)’ 경고 + [원본 파일 고르기] 흐림, 올리지 않음', async ({ page, accountAuth }) => {
+test('[SC-18][BH-std-common-028] 반영된 판(2026.05)을 다시 올리면 — ‘이미 현재 판입니다(반영 문서 …) — 더 새 판 파일을 다시 고르세요.’ 경고 · 같은 문구 알림 · ✕ 판 표기 줄, [원본 파일 고르기]는 흐리지 않고(다시 고르기) 올리지 않음(T-P4-010 F-1263)', async ({ page, accountAuth }) => {
   await open(page, accountAuth, 'tda');
   await expect(page.locator('#ed-card')).toContainText('공공데이터 공통표준 9차(2026.05)');
   const sent: string[] = [];
@@ -348,15 +348,15 @@ test('[SC-18][BH-std-common-028] 반영된 판(2026.05)을 다시 올리면 — 
     if (q.method() === 'POST' && q.url().includes('/common-batches')) sent.push(q.url());
   });
   await up(page, FILE9, book9);
-  const msg = `공통표준 2026.05는 이미 현재 판입니다(반영 문서 ${docId}).`;
-  await expect(page.locator('#nv-block')).toContainText(msg);
-  // 목업 blockedWhy · pickWhy — [원본 파일 고르기]를 같은 이유로 흐린다
+  const msg = `공통표준 2026.05는 이미 현재 판입니다(반영 문서 ${docId}) — 더 새 판 파일을 다시 고르세요.`;
   await expect(page.locator('#nv-block .banner.warning')).toHaveText(msg);
+  await expect(toastWith(page, `${FILE9} — ${msg}`)).toBeVisible();
+  await expect(page.locator('#fname')).toHaveText(FILE9);
+  await expect(page.locator('#hchk li').first()).toHaveText('✕판 표기 2026.05 — 지금 판 2026.05보다 새 판이 아님(신청할 수 없음 · 다시 고르기)');
+  // 목업 pickWhy = 진행 중 신청뿐 — 현재 판 파일은 고르기를 막지 않는다(더 새 판을 다시 고른다)
   const pick = page.locator('#b-pick');
-  await expect(pick).toHaveAttribute('aria-disabled', 'true');
-  await expect(pick).toHaveAttribute('title', msg);
-  await expect(pick).toBeDisabled(); // aria-disabled — 눌러도 파일 창 · 올리기 없음
-  await pick.click({ force: true });
+  await expect(pick).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(pick).toHaveText('다시 고르기');
   await page.waitForTimeout(500);
   expect(sent, '서버에 올리지 않음').toEqual([]);
 });

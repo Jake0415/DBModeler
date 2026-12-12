@@ -430,9 +430,9 @@ test('[BH-term-wizard-080] ④ 바로 신청 뒤 — 띠를 다시 그리고 아
   await expect(note.getByRole('link', { name: '모델에서 보기' })).toBeVisible();
 });
 
-// 용어 마법사 069행 태그는 뗐다(G6F5-10): 행은 화면 문구 ‘다른 탭에서 사용자가 바뀌었습니다(지금 <이름>) — 새로고침 …’ + [새로고침]인데
-// 제품은 행위자 거절을 셸 공통 안내(D-077 — ‘로그인한 계정이 바뀌었습니다(지금 계정: …)’)로 보인다. 아래는 처리하지 않음만 지키는 회귀 시험
-test('⑤ 처리 — 다른 탭에서 로그인 사용자가 바뀐 뒤 [모델에 반영] → 처리하지 않고 바뀐 계정 안내(회귀)', async ({ page, accountAuth, browser }) => {
+// 용어 마법사 069행(T-P4-003 · F-1301): 처리 전에 /auth/me로 확인해 화면 문구 ‘다른 탭에서 사용자가 바뀌었습니다(지금 <이름>) — 새로고침한 뒤 다시 처리하세요’ + [새로고침]
+// (예전에는 셸 공통 안내 D-077만 나와 태그를 뗐다 — G6F5-10)
+test('[BH-term-wizard-069] ⑤ 처리 — 다른 탭에서 로그인 사용자가 바뀐 뒤 [모델에 반영] → ‘다른 탭에서 사용자가 바뀌었습니다(지금 <이름>) — 새로고침한 뒤 다시 처리하세요’ + [새로고침], 처리하지 않음', async ({ page, accountAuth, browser }) => {
   await analyzed(page, accountAuth);
   await to(page, 5);
   await expect(page.locator('#m-go')).toBeEnabled({ timeout: 20_000 });
@@ -451,7 +451,9 @@ test('⑤ 처리 — 다른 탭에서 로그인 사용자가 바뀐 뒤 [모델�
   await other.close();
   await page.locator('#m-go').click();
   // 바뀐 계정 안내(다른 탭에서 사용자가 바뀜) — 처리하지 않음
-  await expect(page.getByRole('alert').filter({ hasText: /(로그인한 계정이 바뀌었습니다|다른 탭에서 사용자가 바뀌었습니다)/ }).first()).toBeVisible({ timeout: 15_000 });
+  const t = toastWith(page, '다른 탭에서 사용자가 바뀌었습니다(지금 ' + acct('tmodin').name + ') — 새로고침한 뒤 다시 처리하세요');
+  await expect(t).toBeVisible({ timeout: 15_000 });
+  await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
   const c = await apiLogin(base, 'tmod');
   const ver = (await ok<{ version: { ver: number } }>(await c.get(`/api/v1/areas/${area1}`), '영역')).version.ver;
   const l = await ok<{ items: Array<{ name: string; phys: string }> }>(await c.get(`/api/v1/areas/${area1}/versions/${ver}/std-align?limit=500`), '목록');

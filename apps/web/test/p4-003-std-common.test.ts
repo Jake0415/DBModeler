@@ -192,6 +192,8 @@ describe('공통표준 행정표준코드 목록(T-P4-003)', () => {
     renderApp('/std-common?part=p&org=-', s.responder);
     await waitFor(() => expect(lh()).toBe('2종 중 1종 소관기관: 표기 없음원문 일부모두 지우기'));
     expect(document.querySelector('[role="status"]')?.textContent).toBe('1종');
+    // 화면이 주소를 이 화면 키 순서로 다시 쓴 뒤에 누른다(첫 주소 정리 전 누름이 상태를 되돌리지 않게)
+    await waitFor(() => expect(location()).toBe('/std-common?org=-&part=p'));
     fireEvent.click(screen.getByRole('button', { name: '소관기관: 표기 없음 필터 지우기' }));
     await waitFor(() => expect(lh()).toBe('2종 중 1종 원문 일부모두 지우기'));
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('원문 일부 필터 지우기'));
