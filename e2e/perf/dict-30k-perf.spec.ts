@@ -259,6 +259,8 @@ const judged: Record<'f1213' | 'search' | 'api', string[] | null> = { f1213: nul
 const DEFERRED_KINDS: ReadonlySet<string> = new Set(['c3', 'abbr3', 'ch3', 'all3', 'p2', 'ch2', 'p1', 'cap']);
 /** 검색 API 왕복(limit 200) p95 기준 — 화면 응답(D-117). 지금은 사용 수 질의(loadUseCounts)로 넘는다 → T-P3-118이 고친다 */
 const API_P95_MS = 300;
+/** F-1256-03 — 검색 API 왕복 판정에 쓰는 종류별 최소 표본 수(두 회차를 합친 수 — 회차당 RUNS 150 · 예산 30초) */
+const MIN_API_N = 100;
 
 test('[T11][F-1220] 공통표준 새 판 3만 행(코드값 포함) — 올리기 · 읽기 · 비교 · 신청 · 승인 · 반영 시간, 반영 뒤 모델 재판정', async ({ baseURL }) => {
   test.setTimeout(3_600_000);
@@ -461,7 +463,7 @@ async function searchSamples(): Promise<Record<Kind, string[]>> {
   };
 }
 
-interface Pass { kind: Kind; n: number; ndb: number; p95: number; db95: number; db50: number; seq: string; capped: number }
+interface Pass { kind: Kind; n: number; ms: number[]; ndb: number; p95: number; db95: number; db50: number; seq: string; capped: number }
 async function searchPass(api: string, cookie: string, smp: Record<Kind, string[]>): Promise<Pass[]> {
   const mods = {
     s: (await import('../../apps/api/src/dict/dict.sql')) as unknown as SqlMod,
@@ -505,7 +507,7 @@ async function searchPass(api: string, cookie: string, smp: Record<Kind, string[
         };
         walk(plan.Plan);
       }
-      out.push({ kind: k.kind, n: ms.length, ndb: db.length, p95: r1(pct(ms, 0.95)), db50: r1(pct(db, 0.5)), db95: r1(pct(db, 0.95)), seq: seq.size ? [...seq].join(',') : '없음', capped });
+      out.push({ kind: k.kind, n: ms.length, ms, ndb: db.length, p95: r1(pct(ms, 0.95)), db50: r1(pct(db, 0.5)), db95: r1(pct(db, 0.95)), seq: seq.size ? [...seq].join(',') : '없음', capped });
       console.log(`[검색 ${k.kind}] n ${ms.length} · API p50 ${r1(pct(ms, 0.5))} · p95 ${r1(pct(ms, 0.95))} · DB n ${db.length} · p50 ${r1(pct(db, 0.5))} · p95 ${r1(pct(db, 0.95))} · Seq ${[...seq].join(',') || '없음'} · 캡 ${capped}`);
     }
   } finally {
@@ -567,6 +569,7 @@ test('[T11][SC-10][F-372] 사전 검색 — 공통 용어 2.58만 · 단어 4천
   const lines: string[] = [];
   const bad: string[] = [];
   const slowApi: string[] = [];
+  const apiLines: string[] = [];
   for (const k of KINDS) {
     const a = first.find((x) => x.kind === k.kind)!, b = second.find((x) => x.kind === k.kind)!;
     const best = Math.min(a.db95, b.db95);
@@ -576,11 +579,16 @@ test('[T11][SC-10][F-372] 사전 검색 — 공통 용어 2.58만 · 단어 4천
     if (v === '실패') bad.push(`${k.label} DB p95 ${best}ms ≥ ${k.limitMs}ms`);
     // P6로 미룬 종류(D-117) — 값을 기록하고 경고 주석만 남긴다
     if (v.startsWith('기준 넘음')) test.info().annotations.push({ type: 'warning', description: `F-1250 · D-117 — ${k.label} DB p95 ${best}ms ≥ ${k.limitMs}ms(P6 계약 작업, G6에서 조용할 때 다시 잼)` });
-    // 검색 API 왕복(limit 200) — 화면 응답 기준(D-117 · T-P3-118이 고침). 두 번 중 낮은 p95
-    const api95 = Math.min(a.p95, b.p95);
-    if (api95 >= API_P95_MS) slowApi.push(`${k.label} API p95 ${api95}ms ≥ ${API_P95_MS}ms`);
+    // 검색 API 왕복(limit 200) — 화면 응답 기준(D-117 · T-P3-118이 고침). F-1256-03: 두 회차 중 낮은 값이 아니라 두 회차 표본을 합쳐 p95를 낸다 ·
+    // 예산(30초)에 잘려 표본이 모자라면 판정하지 못한 것으로 실패
+    const all = [...a.ms, ...b.ms];
+    const api95 = r1(pct(all, 0.95));
+    apiLines.push(`${k.label} n ${all.length}(${a.n}+${b.n}) · p95 ${api95}ms`);
+    if (all.length < MIN_API_N) slowApi.push(`${k.label} API 표본 ${all.length}개 < ${MIN_API_N}개(판정 못 함)`);
+    else if (api95 >= API_P95_MS) slowApi.push(`${k.label} API p95 ${api95}ms ≥ ${API_P95_MS}ms(두 회차 합친 표본 ${all.length}개)`);
   }
   judged.api = slowApi;
+  note('검색 API 왕복 판정', `두 회차 합친 표본 · 기준 p95 < ${API_P95_MS}ms · 종류별 최소 표본 ${MIN_API_N}개 — ${apiLines.join(' / ')}`);
   console.table(KINDS.map((k) => ({ 종류: k.label, ...Object.fromEntries(['p95', 'db50', 'db95', 'seq'].flatMap((f) => [[`1회 ${f}`, first.find((x) => x.kind === k.kind)![f as keyof Pass]], [`2회 ${f}`, second.find((x) => x.kind === k.kind)![f as keyof Pass]]])) })));
   note('사전 검색', `사전 합계 ${total.toLocaleString('en-US')}건 — ${lines.join(' / ')}`);
   expect(total, '사전 약 3만 건 규모(폐기 행 제외)').toBeGreaterThanOrEqual(ROWS - 100);
