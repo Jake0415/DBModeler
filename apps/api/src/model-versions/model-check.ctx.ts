@@ -1,4 +1,5 @@
 import { readCandWords, readJudgeDictRows, readPhysBasis, type DbTx } from '@neodb/db';
+import { sql } from 'drizzle-orm';
 import {
   APPROVAL_SUBMIT_META_VER, MODEL_CHECK_GROUPS, isSnapshotHash,
   type ApprovalExItem, type ApprovalModelCheckAt, type ApprovalLinkedReqAt, type ApprovalModelSubmitMeta, type CheckPolicy, type Dbms, type PhysBasisInfo,
@@ -54,9 +55,30 @@ export function mergeExtra(base: DdlExtra | undefined, doc: DdlExtra): DdlExtra 
   return Object.keys(out).length ? (out as DdlExtra) : undefined;
 }
 
-/** 판정 입력 — worker(judge/context loadJudgeInput)와 같은 공용 함수(F-558). terms = 용어 · 엔터티 용어(stdJudge entityTerms) */
-export async function loadStdJudgeInput(db: Q, model: ModelCheckModel): Promise<JudgeDictInput> {
-  return judgeDictOf({ ...(await readJudgeDictRows(db, judgeDictNames(model))), cands: await readCandWords(db) });
+/** 신청 값(after)의 적용 범위가 다른 시스템 전용인가(R-28 — 기관 공통 + 그 시스템 전용만 보인다). std-align context(waitItems · scopedJudgeInput)와 worker judge context가 같은 규칙 */
+export function foreignItem(after: Record<string, unknown> | null | undefined, system: string): boolean {
+  const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  return s(after?.scope) === 'system' && s(after?.targetSystem) !== system;
+}
+
+/**
+ * 열린 신청 중 다른 시스템 전용 엔터티 용어는 판정에서 뺀다(T-P3-G6F4 수정 1 · G6F4-01) — 테이블명 행의 ‘신청 중’(T-WAIT)이 문서 연결 단계(waitItems)와 같은 범위로.
+ * 속성 용어(term) 판정은 이번 범위 밖이라 그대로 둔다(예전과 같음).
+ */
+export function scopeOpenEntityTerms<T extends { kind: string; after: Record<string, unknown> | null }>(open: readonly T[], system: string): T[] {
+  return open.filter((r) => r.kind !== 'entity-term' || !foreignItem(r.after, system));
+}
+
+/** 판정 입력 — worker(judge/context loadJudgeInput)와 같은 공용 함수(F-558). terms = 용어 · 엔터티 용어(stdJudge entityTerms). system = 모델의 시스템(주면 열린 엔터티 용어 신청을 그 범위로) */
+export async function loadStdJudgeInput(db: Q, model: ModelCheckModel, system?: string): Promise<JudgeDictInput> {
+  const rows = await readJudgeDictRows(db, judgeDictNames(model));
+  return judgeDictOf({ ...rows, ...(system ? { open: scopeOpenEntityTerms(rows.open, system) } : {}), cands: await readCandWords(db) });
+}
+
+/** 영역의 시스템 코드(없으면 null) */
+async function areaSystem(db: Q, areaId: string): Promise<string | null> {
+  const r = await db.execute(sql`select system_code from catalog.areas where id = ${areaId}::uuid`);
+  return ((r.rows as Array<{ system_code: string }>)[0]?.system_code) ?? null;
 }
 
 /** 스냅샷 본문의 물리 반영 기준(pm) → 계약 PhysBasis. 없거나 모양이 계약과 다르면 null */
@@ -86,7 +108,7 @@ export async function runModelCheck(db: Q, model: ModelCheckModel, policy: Check
   let codes: CodeGroupLookup | null = null;
   try {
     // savepoint — 바깥 트랜잭션 안에서 부를 때(승인 재검사): 문장 오류가 트랜잭션 전체를 실패 상태로 두지 않게 세이브포인트로 되돌린다(TP2602-04)
-    const load = async (q: Q) => ({ ...(await loadStdJudgeInput(q, model)), look: await loadDomainSecurity(q, o.areaId), codeLook: await loadCodeLookup(q, o.areaId, model) });
+    const load = async (q: Q) => ({ ...(await loadStdJudgeInput(q, model, (await areaSystem(q, o.areaId)) ?? undefined)), look: await loadDomainSecurity(q, o.areaId), codeLook: await loadCodeLookup(q, o.areaId, model) });
     const { dict, docs, look, codeLook } = o.savepoint ? await (db as DbTx).transaction(load) : await load(db);
     privacy = look;
     codes = codeLook;

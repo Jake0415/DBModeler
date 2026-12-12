@@ -339,8 +339,21 @@ test('[S-18][BH-import-excel-040][BH-import-excel-073][BH-model-472][BH-standard
   await shot('tmodin', '03-import-done');
 
   // 모델 화면: 진행 띠(BH-model-472 — 머리 아래 ‘처음 표준화 ✓ 모델 등록 → ② …’)
+  // 띠는 그 영역 판정 투영이 지어진 뒤 그려진다(짓는 중이면 숨김 · 화면이 3초 × 10번 다시 읽음 — ModelFlowBand).
+  // 가져오기 직후 바로 연 같은 화면에서 띠가 나타나는지 본다 — API로 먼저 기다리면 화면의 재조회를 건너뛴다(G6F4E-04).
+  // 화면 재조회(약 30초)가 끝날 때까지 투영이 안 지어지면 띠가 끝내 숨는다 — 그때 투영 머리를 관찰에 남긴다(조정자 판단용)
   await openModel(p);
-  await sx(flowband(p), '③ 모델 화면 진행 띠 보임(BH-model-472 — 02-flows 431줄 ‘모델 · 표준 맞추기 · 용어 자동분석 위에 같은 진행 띠’)').toBeVisible();
+  const headNow = async () => {
+    const r = await api('tmodin').get(`/api/v1/areas/${areaId}/versions/1/std-align?limit=1`);
+    if (r.status() !== 200) return `HTTP ${r.status()}`;
+    const h = ((await r.json()) as { head: { state: string; stale: boolean } }).head;
+    return `${h.state}${h.stale ? ' · stale' : ''}`;
+  };
+  const bandSeen = await flowband(p).waitFor({ state: 'visible', timeout: 40_000 }).then(() => true, () => false);
+  if (!bandSeen) note(`③ 모델 화면 진행 띠 40초 안 안 보임 — 그때 투영 머리 ${await headNow()}`);
+  await sx(flowband(p), '③ 모델 화면 진행 띠 보임(BH-model-472 — 02-flows 431줄 ‘모델 · 표준 맞추기 · 용어 자동분석 위에 같은 진행 띠’ · 가져오기 직후 연 같은 화면)').toBeVisible({ timeout: 1_000 });
+  // 다음 표준 맞추기 건수 확인은 투영이 fresh인 뒤에
+  await expect.poll(headNow, { timeout: 120_000, intervals: [1_000, 2_000, 3_000], message: '③ 가져온 영역 판정 투영 준비' }).toBe('fresh');
   await shot('tmodin', '03-model');
   // 표준 맞추기 화면 띠: ① 끝(✓) · 엔터티 2 · 속성 7
   await openStd(p);
@@ -587,7 +600,7 @@ test('[S-18][BH-model-474][BH-model-481][BH-model-482][BH-model-485] ⑦ 4단계
     await p.locator('#confirm-btn').click();
     await expect(panel, '[확정 신청] → 모델 검증 패널').toBeVisible({ timeout: 30_000 });
   }
-  await expect(p.locator('#ck-n')).not.toHaveText('차단 —', { timeout: 30_000 });
+  await expect(p.locator('#ck-n')).not.toHaveText('막음 —', { timeout: 30_000 });
   note(`⑦ 모델 검증 = ${((await panel.textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 600)}`);
   // 일괄 처리(02-flows 444 ~ 451줄 · BH-model-481): 구조 ‘FK 후보 n건 [관계 한 번에 만들기]’ · 이름 · 설명 ‘정의 · 설명 n건 [표로 한 번에 입력]’
   const fk = panel.getByRole('button', { name: '관계 한 번에 만들기', exact: true });
@@ -610,7 +623,7 @@ test('[S-18][BH-model-474][BH-model-481][BH-model-482][BH-model-485] ⑦ 4단계
     await sx(p.locator('#toasts .toast').last(), '⑦ 정의 저장 토스트(BH-model-485)').toContainText('정의 · 설명');
   }
   // 일괄 처리 도구가 있으면 처리 뒤 차단 0을 판정한다. 없으면(위 차이) 남은 차단은 그 결과라 따로 세지 않고 우회한다
-  const okBlock = hasDef ? await sx(p.locator('#ck-n'), '⑦ 일괄 처리 뒤 차단 0(02-flows 408줄 — 모델 검증 막음 0건)').toHaveText('차단 0') : (await p.locator('#ck-n').textContent())?.trim() === '차단 0';
+  const okBlock = hasDef ? await sx(p.locator('#ck-n'), '⑦ 일괄 처리 뒤 막음 0(02-flows 408줄 — 모델 검증 막음 0건 · 머리 배지 목업 1291 편집 중 ‘신청 전 풀 것 n’ · 제품 ‘막음 n’ = F-1164)').toHaveText(/^(막음|신청 전 풀 것) 0$/) : /^(막음|신청 전 풀 것) 0$/.test((await p.locator('#ck-n').textContent())?.trim() ?? '');
   if (!okBlock && !hasDef) {
     // 일괄 처리 도구가 없어(결함 — 위 차이) 흐름 뒤 단계를 보려고 속성 패널 정의 칸(PN-31 — 한 칸씩)으로 빈 정의를 채운다
     const empty = await panel.locator('tr', { hasText: '설명이 비어 있음' }).evaluateAll((trs) => trs.map((t) => (t.textContent ?? '').replace(/설명이 비어 있음.*$/, '').trim()));
@@ -635,12 +648,12 @@ test('[S-18][BH-model-474][BH-model-481][BH-model-482][BH-model-485] ⑦ 4단계
     const cf = p.locator('#pn-confirm');
     await expect(panel.or(cf).first()).toBeVisible({ timeout: 30_000 });
     if (await panel.isVisible()) {
-      await expect(p.locator('#ck-n')).not.toHaveText('차단 —', { timeout: 30_000 });
+      await expect(p.locator('#ck-n')).not.toHaveText('막음 —', { timeout: 30_000 });
       note(`⑦ 우회 뒤 모델 검증 = ${((await panel.textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 300)}`);
-      await sx(p.locator('#ck-n'), '⑦ 우회(정의 입력) 뒤 차단 0').toHaveText('차단 0');
+      await sx(p.locator('#ck-n'), '⑦ 우회(정의 입력) 뒤 막음 0').toHaveText(/^(막음|신청 전 풀 것) 0$/);
     } else note('⑦ 우회 뒤 [확정 신청] → PN-38이 바로 열림(차단 0)');
   }
-  const ckn = (await p.locator('#ck-n').isVisible()) ? ((await p.locator('#ck-n').textContent()) ?? '').trim() : '차단 0(PN-38 바로 열림)';
+  const ckn = (await p.locator('#ck-n').isVisible()) ? ((await p.locator('#ck-n').textContent()) ?? '').trim() : '막음 0(PN-38 바로 열림)';
   allow.push(['⑦', '모델 검증 패널 · 일괄 처리', `${ckn} · 관계 한 번에 ${hasFk ? '있음' : '없음'} · 표로 한 번에 ${hasDef ? '있음' : '없음'}`]);
   await shot('tmodin', '07-check');
   // 띠 ④ 지금 · 막음 0
@@ -729,7 +742,8 @@ test('[S-18][BH-ddl-032][BH-model-473] ⑨ 승인본 DDL — tmodin: 기본 기�
   const p = P.tmodin;
   await p.goto(`/ddl?area=${areaId}`);
   await expect(p.locator('#sql')).toBeVisible({ timeout: 30_000 });
-  await expect(p.locator('#sql')).toContainText('S18_CUST_M', { timeout: 30_000 });
+  // ⑥ 엔터티 용어 반영 뒤 테이블명 = 엔터티 용어 물리명(목업 model.html apply_term phys = 용어 약어 · BH-standardize-057 · 069) — 가져온 S18_*_M이 아니다
+  await expect(p.locator('#sql')).toContainText('CREATE TABLE ERP.CUST (', { timeout: 30_000 });
   const basis = await p.locator('#basis').evaluate((s) => {
     const el = s as HTMLSelectElement;
     return el.options[el.selectedIndex]?.text ?? el.value;
@@ -743,8 +757,8 @@ test('[S-18][BH-ddl-032][BH-model-473] ⑨ 승인본 DDL — tmodin: 기본 기�
   await dl.saveAs(path);
   const sql = readFileSync(path, 'utf8');
   note(`⑨ 내려받은 파일 = ${dl.suggestedFilename()} · ${sql.length}자 · 머리 = ${sql.split(/\r?\n/).slice(0, 4).join(' / ').slice(0, 300)}`);
-  expect(sql, '승인본 DDL에 두 테이블').toMatch(/CREATE TABLE[^;]*S18_CUST_M/);
-  expect(sql).toMatch(/CREATE TABLE[^;]*S18_ORDR_M/);
+  expect(sql, '승인본 DDL에 두 테이블(엔터티 용어 물리명)').toContain('CREATE TABLE ERP.CUST (');
+  expect(sql).toContain('CREATE TABLE ERP.ORDR (');
   await sx(sql, '⑨ 승인본 DDL 머리에 결재 문서 번호').toContain(confDoc);
   allow.push(['⑨', 'DDL 내려받기(확정본 v1)', `${dl.suggestedFilename()} · ${sql.length}자`]);
   await shot('tmodin', '09-ddl');
@@ -764,7 +778,7 @@ test('[S-18][BH-ddl-032][BH-model-473] ⑨ 승인본 DDL — tmodin: 기본 기�
   // tview: DDL 화면 열람 · 내려받기 흐리게 · API 403 FORBIDDEN(out.export)
   const v = P.tview;
   await v.goto(`/ddl?area=${areaId}`);
-  await expect(v.locator('#sql')).toContainText('S18_CUST_M', { timeout: 30_000 });
+  await expect(v.locator('#sql')).toContainText('CREATE TABLE ERP.CUST (', { timeout: 30_000 });
   await sx(v.locator('#dl'), '⑨ tview [내려받기] 흐리게').toHaveAttribute('aria-disabled', 'true');
   note(`⑨ tview [내려받기] 툴팁 = ${(await v.locator('#dl').getAttribute('title').catch(() => '')) ?? ''}`);
   const ver = (await versions('tview')).find((x) => x.ver === 1);

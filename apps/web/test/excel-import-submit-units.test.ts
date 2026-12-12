@@ -192,7 +192,7 @@ describe('들어온 길 배너 · 조회 전용 이유', () => {
     // 예전에 왕복 완료였어도 지금 다르면 다르다고 한다
     const diff = at(res(7, 1, [{ n: 3, r: 4, name: '고객번호', why: '반영본과 다름 — 도메인명: 반영본 번호V20 · 현재 번호V10' }]), { roundTripAt: '2026-11-20T00:00:00Z' });
     expect(diff.tone).toBe('warning');
-    expect(diff.html).toContain('<b>1행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다.');
+    expect(diff.html).toContain('<b>1행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다. 최신 편집용 엑셀을 다시 내려받으세요.'); // [BH-excel-import-132] 목업 excel-import.html 519
     expect(diff.rows).toEqual(['4행 고객번호 — 반영본과 다름 — 도메인명: 반영본 번호V20 · 현재 번호V10']);
     // F-1218 — 볼 수 없어 뺀 행이 있으면(partial) 이미 왕복 완료로 적힌 묶음이라도 보이는 행만 견줬다고 말한다
     const part = (total: number, d: number) => ({ st: 'ok', r: { total, diff: d, rows: [], partial: true, batch: { roundTripAt: '2026-12-11T00:00:00Z' } } });

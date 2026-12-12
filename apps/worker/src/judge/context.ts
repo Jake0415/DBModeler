@@ -70,6 +70,16 @@ export interface JudgeInput {
 }
 
 /**
+ * 열린 신청 중 다른 시스템 전용 엔터티 용어는 판정에서 뺀다(R-28 · T-P3-G6F4 수정 1 · G6F4-01) — api model-check.ctx scopeOpenEntityTerms ·
+ * std-align context waitItems(foreignItem)와 같은 규칙: 적용 범위(after.scope)가 system이고 대상 시스템(after.targetSystem)이 이 시스템이 아니면 다른 시스템 전용.
+ * 속성 용어(term) 판정은 그대로(예전과 같음).
+ */
+export function scopeOpenEntityTerms<T extends { kind: string; after: Record<string, unknown> | null }>(open: readonly T[], system: string): T[] {
+  const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  return open.filter((r) => r.kind !== 'entity-term' || !(s(r.after?.scope) === 'system' && s(r.after?.targetSystem) !== system));
+}
+
+/**
  * 사전 · 정책 읽기 — 사전은 api(확정 신청 검증 · 표준 맞추기)와 같은 공용 함수(행 읽기 readJudgeDictRows · 조립 judgeDictOf): 삭제가 승인된 용어 = 사라진 용어(T-GONE — F-809).
  * - 엔터티 용어(entityTerms)를 주어 테이블명이 있는 엔터티 행도 stdJudge가 낸다(MD-54 · F-711).
  * - 검수 기준: 지금 판(policy.ts) — 부르는 쪽의 스냅샷(판정 세대와 같은 트랜잭션)에서 읽는다. dbms = 시스템 DBMS. 비대상 규칙 = 기본(STD_NA_RULES).
@@ -77,6 +87,7 @@ export interface JudgeInput {
  */
 export async function loadJudgeInput(db: Q, model: ModelCheckModel, systemCode: string): Promise<JudgeInput> {
   const [sys] = rowsOf<{ dbms: Dbms }>(await db.execute(sql`select dbms from catalog.systems where code = ${systemCode}`));
-  const { dict, docs, terms } = judgeDictOf({ ...(await readJudgeDictRows(db, judgeDictNames(model))), cands: await readCandWords(db) });
+  const rows = await readJudgeDictRows(db, judgeDictNames(model));
+  const { dict, docs, terms } = judgeDictOf({ ...rows, open: scopeOpenEntityTerms(rows.open, systemCode), cands: await readCandWords(db) });
   return { dict, opts: { policy: await loadCheckPolicy(db), ...(sys ? { dbms: sys.dbms } : {}), docs, entityTerms: terms }, terms };
 }

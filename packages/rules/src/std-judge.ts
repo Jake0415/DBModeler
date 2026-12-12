@@ -156,7 +156,15 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
       pushE(termIn(term, 'entity-term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term, 'entity-term') ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: 'E-NAME', s: 'comb', ...(entTerms ? { reason: 'entity_term_unset' as const } : {}) });
     } else if (entTerms) {
       const x = ex.entities?.[e.id];
-      const r = x?.ex ? ({ st: 'ex', code: 'X-EX', s: 'ex' } as const) : entityTermRow(e.phys, entTerms.find((t) => (x?.term !== undefined ? t.id === x.term : t.name === e.name)));
+      const r0 = x?.ex ? ({ st: 'ex', code: 'X-EX', s: 'ex' } as const) : entityTermRow(e.phys, entTerms.find((t) => (x?.term !== undefined ? t.id === x.term : t.name === e.name)));
+      // 연결 용어가 없거나(미지정 E-NAME) 연결 용어 물리명 ≠ 테이블명(P-RULE)이면 목업 app.js 1899 ~ 1901 순서: 사전에 같은 이름 사용 중 엔터티 용어 → ‘사전에 있음’(T-HAVE),
+      // 아니면 같은 이름 엔터티 용어 신청이 진행 중 → ‘신청 중’(T-WAIT), 아니면 그 판정 그대로(BH-standardize-069 · S-18 ⑤ · G6F4-01 · 02). 예외(X-EX)는 그대로.
+      // 열린 신청의 시스템 범위(다른 시스템 전용 제외)는 입력(open)을 만드는 쪽이 거른다(api std-align context · worker judge context — waitItems와 같은 foreignItem)
+      const term = P[entKey]?.term ?? e.name;
+      const bad = r0?.code === 'E-NAME' || r0?.code === 'P-RULE';
+      const r = !bad ? r0
+        : termIn(term, 'entity-term') ? ({ st: 'okapply', code: 'T-HAVE', s: 'comb' } as const)
+          : openTerm(term, 'entity-term') ? ({ st: 'req', code: 'T-WAIT', s: 'req' } as const) : r0;
       if (r) pushE(r);
     }
 

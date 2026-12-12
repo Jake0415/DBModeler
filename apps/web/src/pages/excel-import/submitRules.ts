@@ -255,7 +255,7 @@ export function entryBanner(e: Entry, modelEdit: boolean): EntryBanner | null {
         return { tone: 'warning', html: `${head(total)} 견준 ${total}행은 모두 같지만 <b>${v.r.batch.roundTripAt ? '나머지 행이 지금도 같은지는 알 수 없습니다' : '왕복 완료로 기록하지 않았습니다'}</b> — 볼 수 없는 행은 빼고 견줬습니다.`, links: [], model };
       if (!diff) return { tone: 'success', html: `${head(total)} <b>${total}행 모두 동일 → 왕복 완료.</b>`, links: [], model };
       const lines = rows.slice(0, VERIFY_ROWS).map((x) => `${x.r ?? x.n}행 ${x.name} — ${x.why}`);
-      return { tone: 'warning', html: `${head(total)} <b>${diff}행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다.${partial ? ' 볼 수 없는 행은 빼고 견줬습니다.' : ''}`, links: [], rows: diff > lines.length ? [...lines, `외 ${diff - lines.length}행`] : lines, model };
+      return { tone: 'warning', html: `${head(total)} <b>${diff}행이 현재 사전과 다릅니다</b> — 반영 뒤 사전이 다시 바뀌었습니다. 왕복 완료로 기록하지 않습니다. 최신 편집용 엑셀을 다시 내려받으세요.${partial ? ' 볼 수 없는 행은 빼고 견줬습니다.' : ''}`, links: [], rows: diff > lines.length ? [...lines, `외 ${diff - lines.length}행`] : lines, model };
     }
     if (v?.st === 'wait') return { tone: 'info', html: `<b>${b.no}</b> — 반영본을 현재 사전과 견주는 중입니다.`, links: [], model };
     if (v?.st === 'fail') return { tone: 'danger', html: `<b>${b.no}</b> — ${v.text}`, links: [], model };

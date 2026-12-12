@@ -11,7 +11,7 @@ import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '..
 import { alignItemNow, canUserSeeDoc, judgeDictNames, judgeDictOf, type CheckCtxInput, type ModelCheckModel, type JudgeDictInput, type StdAlignDict, type StdAlignTerm } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadDoc, loadDocAt, systemTypeMap } from '../model-imports/plan-context.js';
-import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
+import { foreignItem, loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
 import { domainModelType, modelOfSnapshot } from './std-align-calc.js';
 
 type Q = Db | DbTx;
@@ -56,11 +56,8 @@ export async function loadWorkModelAt(db: Q, areaId: string, ver: number, seq: n
 
 /* ---------- 시스템 범위(R-28) — 기관 공통 + 그 시스템 전용만 보인다 ---------- */
 
-/** 신청 값(after)의 적용 범위가 다른 시스템 전용인가 */
-export function foreignItem(after: Record<string, unknown> | null | undefined, system: string): boolean {
-  const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  return s(after?.scope) === 'system' && s(after?.targetSystem) !== system;
-}
+/** 신청 값(after)의 적용 범위가 다른 시스템 전용인가 — 판정 입력(model-check.ctx loadStdJudgeInput)과 같은 함수 하나(G6F4-01) */
+export { foreignItem };
 
 /** 다른 시스템 전용 사전 항목 — `종류:id`. 영구 삭제된 것은 결재 기록에 남은 범위로 본다 */
 async function foreignIds(db: Q, system: string): Promise<Set<string>> {
@@ -161,7 +158,8 @@ export async function basisNow(db: Q, srcSeq: number | null): Promise<JudgeBasis
   return { srcSeq, dictGen: g.dict, typeGen: g.type, policyGen: g.policy, rulesVer: JUDGE_RULES_VER };
 }
 
-export const judgeInput = (db: Q, model: ModelCheckModel): Promise<JudgeDictInput> => loadStdJudgeInput(db, model);
+/** 표준 맞추기 판정 입력 — system을 주면 다른 시스템 전용 엔터티 용어 신청은 빼고 본다(투영 · 문서 연결 단계와 같은 범위, G6F4-01) */
+export const judgeInput = (db: Q, model: ModelCheckModel, system?: string): Promise<JudgeDictInput> => loadStdJudgeInput(db, model, system);
 export const ctxOf = (j: JudgeDictInput): CheckCtxInput => ({ dict: j.dict.entries, open: j.dict.open ?? [] });
 
 /** 문서를 보는 사람 · 모델의 시스템 */

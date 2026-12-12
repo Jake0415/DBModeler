@@ -53,6 +53,28 @@ async function markItem(page: Page, name: string, why: string): Promise<void> {
   await expect(pn.getByRole('button', { name: new RegExp(`${name} 반려 취소$`) })).toBeVisible();
 }
 
+/**
+ * 신청자가 사전 화면을 열면 반려된 항목이 바구니로 한 번 돌아온다(F-782 · BH-approvals-123 · 127 — 목업 approvals.html returnRejected 849줄 ·
+ * dictionary.html 500줄 ‘반려되어 돌아옴 · 사유’, 웹 basketRestore). 돌아온 항목 · 알림을 확인한 뒤 바구니에서 빼 다음 문서에 섞이지 않게 한다.
+ * (G6 1회차: 문서 ①의 2건이 돌아와 문서 ②가 5건이 되어 ‘4건 승인 · 1건 반려’로 실패 — 이 기능이 S-03보다 뒤에 들어옴)
+ */
+async function takeBack(page: Page, doc: string, words: readonly NewWord[], why: (w: NewWord) => string): Promise<void> {
+  await page.goto('/dictionary');
+  await expect(page.locator('#toasts .toast', { hasText: `반려된 항목 ${words.length}건이 바구니로 돌아왔습니다(${doc}) — 고쳐서 다시 신청하세요` })).toBeVisible({ timeout: 15_000 });
+  const panel = page.getByRole('complementary', { name: '바구니 · 신청하기' });
+  if (!(await panel.isVisible())) await page.locator('#b-req').click();
+  await expect(panel).toBeVisible();
+  const rows = page.locator('#q-body tr[data-key]');
+  await expect(rows).toHaveCount(words.length);
+  for (const w of words) {
+    const row = rows.filter({ hasText: w.name });
+    await expect(row).toContainText(`반려되어 돌아옴 · ${why(w)}`);
+    await row.getByRole('button', { name: `${w.name} 바구니에서 빼기` }).click();
+    await expect(row).toHaveCount(0);
+  }
+  await expect(rows).toHaveCount(0);
+}
+
 test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', () => {
   test.setTimeout(180_000);
   let adm: Page, modin: Page, da: Page, own: Page;
@@ -103,6 +125,7 @@ test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', (
   });
 
   test('[S-03][MD-28] B. 문서 ② 신청 → tda 한 항목 항목 반려 → 나머지 승인 → town 승인: 남은 2개만 반영 · 항목 탭 반려 표시 · 처리 이력', async () => {
+    await takeBack(modin, d1, DOC1, () => '문서 반려 — E2E206B 문서1 반려 — 설명 보완');
     d2 = await requestWords(modin, DOC2, 'E2E206B 문서2 신청');
     await openDoc(da, d2);
     await markItem(da, DOC2[1]!.name, 'E2E206B 사 — 약어 다시');
@@ -137,6 +160,7 @@ test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', (
   });
 
   test('[S-03][MD-28] B2. 문서 ③ 신청 → tda 모든 항목 반려: 바닥 ‘모든 항목을 반려해 문서 반려로 처리합니다’ · [문서 반려 (항목 2건)] → 문서 반려', async () => {
+    await takeBack(modin, d2, [DOC2[1]!], () => 'E2E206B 사 — 약어 다시');
     d3 = await requestWords(modin, DOC3, 'E2E206B 문서3 신청');
     await openDoc(da, d3);
     for (const w of DOC3) await markItem(da, w.name, `E2E206B ${w.name} 반려`);
@@ -152,6 +176,7 @@ test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', (
   });
 
   test('[S-03][MD-21] C. 문서 ④ 신청 → tda 승인(최종 대기) → tmodin [회수](MO-25): 회수됨 · 토스트 · town 대기함에서 빠짐(조회만) · tda · town에 [회수] 없음 · 남의 회수 API 거부', async () => {
+    await takeBack(modin, d3, DOC3, () => '문서 반려 — E2E206B 문서3 전체 반려'); // 모든 항목 반려 → 문서 반려: 문서 사유로 돌아온다
     d4 = await requestWords(modin, DOC4, 'E2E206B 문서4 신청');
     await openDoc(da, d4);
     expect((await approveInPanel(da, d4)).status()).toBe(200);

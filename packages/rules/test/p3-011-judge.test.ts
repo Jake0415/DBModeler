@@ -84,6 +84,33 @@ describe('stdJudge 엔터티 행 — entityTerms를 줄 때(F-711 · MD-54)', ()
     ]);
   });
 
+  it('[BH-standardize-069][S-18] 연결 용어가 없고 같은 이름 엔터티 용어 신청이 진행 중이면 신청 중(T-WAIT) — 일반 용어 · 다른 이름 신청은 풀지 않음', () => {
+    const open = (kind: 'term' | 'entity-term', name: string) => ({ item: { kind, name, op: 'add' } });
+    const runOpen = (o: ReturnType<typeof open>[]) =>
+      stdJudge(model(), { entries: [], open: o } as Parameters<typeof stdJudge>[1], { policy, entityTerms: terms }).map((r) => `${r.e}:${r.st}/${r.code}`);
+    // e2 주문(연결 용어 gone → 미지정) · e5 정산(테이블명 없음 — 기존 noPhys 분기)
+    expect(runOpen([open('entity-term', '주문'), open('entity-term', '정산')])).toEqual(['e2:req/T-WAIT', 'e3:rule/P-RULE', 'e4:ex/X-EX', 'e5:req/T-WAIT', 'e6:rule/P-RULE']);
+    expect(runOpen([open('term', '주문'), open('entity-term', '주문서')])).toContain('e2:comb/E-NAME');
+    // G6F4-02 — 연결 용어 물리명 ≠ 테이블명(P-RULE) 행도 목업 app.js 1899 ~ 1901 순서: 같은 이름 엔터티 용어 신청이 진행 중이면 신청 중
+    expect(runOpen([open('entity-term', '회원')])).toContain('e6:req/T-WAIT');
+    expect(runOpen([open('entity-term', '배송')])).toContain('e3:req/T-WAIT');
+  });
+
+  it('[BH-standardize-069][G6F4-02] 물리명 ≠ 테이블명 · 미지정 행 — 사전에 같은 이름 사용 중 엔터티 용어가 있으면 신청보다 먼저 ‘사전에 있음’(T-HAVE), 없고 신청도 없으면 그대로', () => {
+    const live = (id: string, name: string, abbr: string, status: CheckDictEntry['status'] = 'active'): CheckDictEntry => ({ id, kind: 'entity-term', name, abbr, ver: 1, status });
+    const runDict = (entries: CheckDictEntry[], open: Array<{ item: { kind: string; name: string; op: string } }> = []) =>
+      stdJudge(model(), { entries, open } as Parameters<typeof stdJudge>[1], { policy, entityTerms: terms }).map((r) => `${r.e}:${r.st}/${r.code}`);
+    const entity = (name: string) => ({ item: { kind: 'entity-term', name, op: 'add' } });
+    // e3 배송(연결 용어 DLV_M · 테이블 DLV_X) · e6 회원(연결 t6 회원기본 USER_M · 테이블 MBR_M) · e2 주문(미지정)
+    expect(runDict([live('t3', '배송', 'DLV_M'), live('x6', '회원', 'MBR_M'), live('x2', '주문', 'ORD_M')], [entity('배송'), entity('회원')])).toEqual([
+      'e2:okapply/T-HAVE', 'e3:okapply/T-HAVE', 'e4:ex/X-EX', 'e5:comb/E-NAME', 'e6:okapply/T-HAVE',
+    ]);
+    // 사용 중지된 같은 이름 용어는 없는 것과 같다 — 신청도 없으면 판정 그대로
+    expect(runDict([live('t3', '배송', 'DLV_M', 'retired')])).toContain('e3:rule/P-RULE');
+    // 예외(X-EX)는 사전 · 신청과 관계없이 그대로
+    expect(runDict([live('x4', '결제', 'PAY_M')], [entity('결제')])).toContain('e4:ex/X-EX');
+  });
+
   it('[F-711] 사용 중지된 엔터티 용어는 없는 것과 같다', () => {
     expect(run([...terms.filter((t) => t.id !== 't1'), et('t1', '고객', 'CUST_M', 'retired')])).toContain('e1:comb/E-NAME/entity_term_unset');
   });
