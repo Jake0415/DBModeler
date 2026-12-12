@@ -79,6 +79,18 @@ describe('공통표준 새 판(F-1224)', () => {
     await waitFor(() => expect(all().checked).toBe(true));
     expect(all().indeterminate).toBe(false);
   });
+  it('[F-1244] 막힌 항목이 1만 건을 넘어도 — 허용 범위(10만 행) 안에서는 끝까지 보고 머리 체크를 전체 선택으로(TP4003-07)', async () => {
+    // 10,300건 중 막힌 10,050건(201번째부터)만 고르지 않음 — 200건씩 50쪽(1만 건)으로는 끝을 보지 못한다
+    const N = 10_300;
+    const rows = Array.from({ length: N }, (_, i) => row({ n: i + 1, name: `단어${i + 1}`, key: `k${i + 1}`, picked: i < 200 || i >= 10_250 }));
+    for (const r of rows.slice(200, 10_250)) r.issues = [{ code: 'same_name', level: 'block', n: 1, items: [] }];
+    open([{ picked: 250, counts: { ...batch().counts!, add: N, change: 0, retire: 0, block: 10_050, warn: 0 } }], (c) => { c.rows = rows; });
+    await ready();
+    fireEvent.click(chip());
+    await waitFor(() => expect(chip().getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(all().checked).toBe(true), { timeout: 8000 });
+    expect(all().indeterminate).toBe(false);
+  }, 20_000);
 
   it('[F-1224-07] 올리기 응답이 유실된 뒤 같은 파일을 다시 고르면 — 닿아 있던 새 묶음을 취소하지 않고 같은 키로 다시 보낸다', async () => {
     const keys: Array<string | null> = [];

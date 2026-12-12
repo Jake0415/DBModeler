@@ -8,10 +8,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { checkPolicyOf, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBaseline, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
-import { mapHeaders, type HeaderSpec } from '@neodb/rules';
+import { canUser, mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
-import { canNow } from '../../session/access';
+import { canNow, meToActor, rulesCtxFor } from '../../session/access';
+import { useCurrentSystem } from '../../shell/openedSystem';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { Icon } from '../../shell/icons';
@@ -126,6 +127,7 @@ export function ExcelImportPage() {
   const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
+  const curSys = useCurrentSystem();
   const toast = useToast();
   const loc = useLocation();
   const uploadIdem = useIdempotency();
@@ -252,6 +254,8 @@ export function ExcelImportPage() {
     staleTime: 30_000,
     queryFn: async ({ signal }) => {
       const r = await api.request<DictBaseline | undefined>('GET', '/api/v1/dict-baselines/latest', { query: { kind }, signal });
+      // 204 = 내가 내려받은 이 종류의 기준본 기록 없음(계약 — ‘편집용 파일을 먼저 내려받으세요’) · 읽지 못하면 null(숨김 열 기준 안내)
+      if (r.ok && r.status === 204) return 'none' as const;
       return r.ok && r.data && typeof r.data === 'object' && r.data.kind === kind ? r.data : null;
     },
   });
@@ -1141,7 +1145,8 @@ export function ExcelImportPage() {
   const pickKeys = (DICT_BATCH_HEADER_SPECS[kind].keys as readonly string[]).filter((k) => !k.startsWith('_'));
   const labels = DICT_BATCH_HEADER_SPECS[kind].labels as Record<string, string>;
   const showNext = !(cur >= 5 && !canWrite);
-  const eb = entry ? entryBanner(entry, canNow(me, 'model.edit', today)) : null;
+  // BH-excel-import-139 · TP4003-04: 다음 단계 줄은 지금 시스템(목업 curSys())의 model.edit — 역할만이 아니라 담당 시스템까지 본다
+  const eb = entry ? entryBanner(entry, !!curSys && canUser(rulesCtxFor(meToActor(me), today), meToActor(me), 'model.edit', { system: curSys })) : null;
   const staleOn = !!stale && canWrite && !!saved;
   // 반영 완료(연결 문서 done) 묶음 — 반영본 내려받기(계약: done이 아니면 409라 단추를 내지 않는다)
   const appliedOk = !!saved && saved.docs[saved.docs.length - 1]?.step === 'done' && (entry?.kind === 'verify' || entry?.kind === 'resume');

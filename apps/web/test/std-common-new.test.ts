@@ -161,6 +161,33 @@ describe('1 원본 올리기', () => {
     expect($('#nv-block .banner.warning')).toBeNull();
     expect($('#hchk li')!.textContent).toContain('판 표기 2026.05 — 지금 판 2025.11보다 새 판');
   });
+  it('[BH-std-common-028] 새 판 비교가 준비된 뒤 현재 판 파일을 고르면 — 거부한 파일을 보이는 동안 앞 비교의 항목 고르기 · 신청을 막는다(TP4003-01)', async () => {
+    const { c } = open('tda', NEW, [{}]);
+    await ready();
+    const OLD = '공통표준(2025.11월).xlsx';
+    pickFile(OLD);
+    const msg = '공통표준 2025.11는 이미 현재 판입니다(반영 문서 —) — 더 새 판 파일을 다시 고르세요.';
+    await waitFor(() => expect($('#nv-block .banner.warning')!.textContent).toBe(msg));
+    expect($('#fname')!.textContent).toBe(OLD);
+    // 앞 비교의 항목 · 머리 체크 · 차수 · 사유는 흐리고, [신청하기]는 같은 이유로 흐린다
+    expect(ckOf(0).disabled).toBe(true);
+    expect($<HTMLInputElement>('#ck-all')!.disabled).toBe(true);
+    expect($<HTMLTextAreaElement>('#nv-reason')!.disabled).toBe(true);
+    expect($<HTMLInputElement>('#nv-round')!.disabled).toBe(true);
+    const go = screen.getByRole('button', { name: '신청하기' });
+    expect(go.getAttribute('aria-disabled')).toBe('true');
+    expect($('#nv-why')!.textContent).toBe(msg);
+    fireEvent.click(ckOf(0));
+    fireEvent.click(go);
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(sentTo(c, 'POST', '/picks')).toHaveLength(0);
+    expect(sentTo(c, 'POST', '/submit')).toHaveLength(0);
+    // 더 새 판을 다시 고르면 잠금이 풀린다
+    pickFile();
+    await waitFor(() => expect($('#nv-block .banner.warning')).toBeNull());
+    await ready();
+    await waitFor(() => expect(ckOf(0).disabled).toBe(false));
+  });
   it('[BH-std-common-030] 권한을 판 상태보다 먼저 본다 — dict.common이 없으면 이미 현재 판 파일이어도 경고 대신 조회 전용 안내만', async () => {
     open('tmod', NEW);
     await firstOpen();

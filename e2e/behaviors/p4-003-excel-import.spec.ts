@@ -55,6 +55,29 @@ test('[BH-excel-import-139] ?resume={결재 중 묶음} — model.edit가 있는
   await expect(page.locator('#resume-banner').getByRole('link', { name: '모델 엑셀 가져오기' })).toHaveCount(0);
 });
 
+test('[BH-excel-import-139] 지금 시스템이 담당 밖(MES)이면 — model.edit 역할이 있는 모델러라도 다음 단계 줄 · [모델 엑셀 가져오기]를 숨기고, 담당 시스템(ERP)으로 돌아오면 다시 보인다(TP4003-04)', async ({ page, baseURL, accountAuth }) => {
+  await makeSystem(baseURL!, 'MES', '생산MES');
+  const a = await apiLogin(baseURL!, 'tmodin');
+  const b = await readyBatch(a, 'word', '담당밖모델러.xlsx', await smallXlsx(WORD_HEAD, [[`${M}담당밖`, 'PFTC', 'pft c', '담당 밖 시스템']]));
+  await submitApi(a, b.id, '결재 중 담당 밖');
+  await a.dispose();
+  await login(page, accountAuth, 'tmodin');
+  // 시스템 홈에서 MES를 연다 — 모델 트리가 지금 시스템을 MES로 기억한다(목업 curSys)
+  await page.goto('/system?system=MES');
+  await expect(page.locator('#content')).toContainText('생산MES');
+  await page.goto(`/excel-import?resume=${b.id}`);
+  const banner = page.locator('#resume-banner');
+  await expect(banner).toContainText(b.no);
+  await expect(banner).not.toContainText(NEXT);
+  await expect(banner.getByRole('link', { name: '모델 엑셀 가져오기' })).toHaveCount(0);
+  // 담당 시스템(ERP)을 열고 돌아오면 안내 · 링크가 보인다
+  await page.goto('/system?system=ERP');
+  await expect(page.locator('#content')).toContainText('통합ERP');
+  await page.goto(`/excel-import?resume=${b.id}`);
+  await expect(banner).toContainText(NEXT);
+  await expect(banner.getByRole('link', { name: '모델 엑셀 가져오기' })).toHaveAttribute('href', '/import-excel');
+});
+
 test('[BH-import-excel-100] model.edit 역할이 아예 없는 계정 — 끌어 놓기 영역 대신 ‘2. 파일 올리기’ 조회 전용 안내, [양식 내려받기]는 그대로', async ({ page, accountAuth }) => {
   for (const id of ['tview', 'tda']) {
     await login(page, accountAuth, id);

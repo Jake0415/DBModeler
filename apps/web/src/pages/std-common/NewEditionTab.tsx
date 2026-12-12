@@ -235,7 +235,7 @@ function Compare({ nv, canCommon }: { nv: NewEdition; canCommon: boolean }) {
   // 거르지 않았으면 묶음 전체 수로, 걸렀으면 보이는 쪽으로 판정한다
   const allOn = filtered ? free.length > 0 && free.every(on) && !nv.restUnpicked : canPick > 0 && nv.ready.picked >= canPick && free.every(on);
   const someOn = free.some(on) || (!filtered && nv.ready.picked > 0);
-  const lock = !canCommon || nv.block?.kind === 'open';
+  const lock = !canCommon || nv.block?.kind === 'open' || nv.refused;
   return (
     <>
       <div className="caption muted" id="st2-sum">
@@ -501,7 +501,7 @@ function IssueBand(p: { q: Page<CommonRow> | undefined; total: number; cls: 'inf
 function Submit({ nv, me, canCommon, current }: { nv: NewEdition; me: Me; canCommon: boolean; current: CommonEdition | undefined }) {
   const b = nv.ready!;
   const lv = lineView(useDictCtx()?.linePreview);
-  const lock = !canCommon || nv.block?.kind === 'open';
+  const lock = !canCommon || nv.block?.kind === 'open' || nv.refused;
   const roundBad = lock ? null : commonRoundProblem(nv.roundN, current?.round ?? 0);
   const why = nv.deny?.text ?? '';
   const line: Array<[string, string]> = [['올림', me.name], ['DA 승인', lv?.da ?? '신청 뒤 결재함에서 확인합니다'], ...(!lv || lv.final !== null ? [['최종 승인', lv?.final ?? '기관 결재 정책대로'] as [string, string]] : [])];

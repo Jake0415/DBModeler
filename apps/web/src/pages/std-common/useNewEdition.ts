@@ -30,8 +30,9 @@ const OPEN_POLL_MS = 3000;
 export const ROWS_PAGE = 200;
 /** 충돌 · 경고 안내에 싣는 행 수 — 나머지는 보고서(CSV)로 */
 export const ISSUE_ROWS = 100;
-/** 고르지 않은 항목을 찾아 이어 묻는 쪽 수 상한(F-1244) — 200 × 50 = 1만 건 */
-export const UNPICKED_PAGES = 50;
+/** 고르지 않은 항목을 찾아 이어 묻는 한 쪽 크기 · 쪽 수(F-1244 · TP4003-07) — 계약 최대 쪽(1,000건) × 100쪽 = 허용 행 수(10만) 전부를 끝까지 본다 */
+export const UNPICKED_PAGE = COMMON_LIMITS.rowsPage.max;
+export const UNPICKED_PAGES = Math.ceil(COMMON_LIMITS.rows / UNPICKED_PAGE);
 
 type Failed = { ok: false; status: number; error: ClientError };
 const unwrap = <T,>(r: ApiResult<T>): T => {
@@ -145,11 +146,11 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
   // F-1244: 고를 수 없는(막힌) 항목이 한 쪽(200건)을 넘을 수 있어, 막히지 않은 고르지 않은 항목이 나오거나 끝날 때까지 다음 쪽을 이어 묻는다(UNPICKED_PAGES 쪽까지 — 넘으면 ‘남음’)
   const unpickedF: RowFilter = { ...(fG ? { change: fG } : {}), ...(fK ? { kind: fK } : {}), picked: false };
   const unpicked = useQuery<boolean, ListError>({
-    ...rowsOf(unpickedF, null, ROWS_PAGE, paged),
+    ...rowsOf(unpickedF, null, UNPICKED_PAGE, paged),
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       let at: string | null = null;
       for (let i = 0; i < UNPICKED_PAGES; i += 1) {
-        const p: Page<CommonRow> = unwrap(await port.rows(id!, unpickedF, at, ROWS_PAGE, signal));
+        const p: Page<CommonRow> = unwrap(await port.rows(id!, unpickedF, at, UNPICKED_PAGE, signal));
         if (!p.items.every(isBlocked)) return true;
         if (!p.nextCursor) return false;
         at = p.nextCursor;
@@ -216,7 +217,8 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
   const [opt, setOpt] = useState<Record<string, boolean>>({});
   const waiting = useRef(0);
   const pick = (body: PickBody, keys: readonly string[]) => {
-    if (!ready) return;
+    // 거부한 현재 · 앞선 판 파일을 보이는 동안 앞 비교의 고르기는 막는다(BH-std-common-028 · TP4003-01)
+    if (!ready || badName) return;
     const bid = ready.id;
     setBlocked(null);
     setOpt((m) => ({ ...m, ...Object.fromEntries(keys.map((k) => [k, body.picked])) }));
@@ -373,7 +375,9 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
 
   /* 신청 */
   const submitIdem = useIdempotency();
-  const deny = ready ? submitBlock({ role: o.canCommon, ver: ready.ver, round: roundN, current: cur, open: openIn(open), picked: ready.picked, blocked: blocked?.n ?? 0, stale: ready.stale, why }) : null;
+  // 거부한 파일을 보이는 동안(1단계 파일명 · ✕ 판 표기) 앞 비교로 신청하지 않는다 — 같은 경고 문구로 흐린다(BH-std-common-028 · TP4003-01)
+  const refused = block?.kind === 'done' && badName ? { code: 'done' as const, text: block.msg } : null;
+  const deny = !ready ? null : refused ?? submitBlock({ role: o.canCommon, ver: ready.ver, round: roundN, current: cur, open: openIn(open), picked: ready.picked, blocked: blocked?.n ?? 0, stale: ready.stale, why });
   const submit = async () => {
     if (!ready || busy) return;
     if (deny) {
@@ -462,7 +466,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; current: CommonEd
   const counts = ready?.counts ?? null;
   return {
     port, list, batches, openDoc: open?.doc ?? null, openHidden: !!open && !open.doc, openApply: open?.batch.apply ?? null, batch, batchError: gone ? null : bq.error, ready, counts, total: counts ? counts.add + counts.change + counts.retire : null,
-    block, pickWhy, bad: badVer && badName ? { name: badName, ver: badVer } : null, round: round ?? String(roundN), roundN, setRound, why, setWhy, fG, fK, setFilter, page, setPage, rows, restUnpicked, blockRows, warnRows, opt, pick, takeFile, upload, asking, setAsking, busy, blocked, deny, submit, report,
+    block, pickWhy, bad: badVer && badName ? { name: badName, ver: badVer } : null, refused: !!refused, round: round ?? String(roundN), roundN, setRound, why, setWhy, fG, fK, setFilter, page, setPage, rows, restUnpicked, blockRows, warnRows, opt, pick, takeFile, upload, asking, setAsking, busy, blocked, deny, submit, report,
     suppFail: readyId ? suppFail : [], resendSupps,
   };
 }

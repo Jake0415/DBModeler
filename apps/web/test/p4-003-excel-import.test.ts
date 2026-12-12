@@ -145,14 +145,16 @@ describe('기준본 배너 · 범위(T-P4-003)', () => {
     expect(asked.at(-1)!.get('kind')).toBe('term');
   });
 
-  it('[BH-excel-import-003] 기준본 기록이 없거나(204) 읽지 못하면 숨김 열 기준 안내', async () => {
+  it('[BH-excel-import-003] 기준본 기록이 없으면(204) 계약 문구 ‘편집용 파일을 먼저 내려받으세요’, 읽지 못하면 숨김 열 기준 안내(TP4003-06)', async () => {
     setup({ latest: null });
     await toFile();
-    await waitFor(() => expect($('#bl-t')!.textContent).toContain('편집용 파일의 숨김 열(항목 ID·버전·기준본)로 내려받은 기준본을 찾아'));
+    await waitFor(() => expect($('#bl-t')!.textContent).toContain('편집용 파일을 먼저 내려받으세요'));
+    expect($('#bl-t')!.textContent).toContain('내가 내려받은 이 종류의 기준본 기록이 없습니다');
     cleanup();
     setup({ latest: 'fail' });
     await toFile();
     await waitFor(() => expect($('#bl-t')!.textContent).toContain('편집용 파일의 숨김 열(항목 ID·버전·기준본)로 내려받은 기준본을 찾아'));
+    expect($('#bl-t')!.textContent).not.toContain('먼저 내려받으세요');
   });
 
   it('[BH-excel-import-003] 묶음이 고정한 기준본 — ‘이 묶음이 고정한 편집용 파일 기준입니다({범위})’', () => {
@@ -174,12 +176,25 @@ describe('기준본 배너 · 범위(T-P4-003)', () => {
 });
 
 describe('검증 진행 막대 표본(F-1279)', () => {
-  it('[ST-R04] 검증이 짧아도(약 1.2초) 화면 진행 막대가 0과 100 사이 값을 둘 이상 보인다 — 4단계는 서버 진행 기록 간격보다 촘촘히 묻는다', async () => {
+  it('[ST-R04] 3만 행 판정(약 3.6초) — 서버가 기록한 중간값(1초 · 5%마다, 2,000행 단위)을 화면 진행 막대가 서로 다른 값 둘 이상으로 보인다(TP4003-03)', async () => {
     const { f } = setup({ latest: null });
-    const VERIFY_MS = 1200;
+    // 3만 행 판정 약 3.6초(T-P3-952 보고 1-a)
+    const VERIFY_MS = 3600;
+    const TOTAL = 30000;
+    const CHUNK = 2000;
+    const EVERY = { ms: 1000, pct: 5 };
     let t0 = 0;
     const inner = f.responder;
-    // 서버 흉내 — [검증 시작]부터 VERIFY_MS 동안 rowsDone이 시간에 따라 오른다(worker가 1초 · 5%마다 기록하는 것보다 촘촘)
+    // 서버 흉내 — worker(apps/worker jobs/dict-batch.ts flush)는 2,000행을 넣을 때마다 보고, 앞 기록보다 5%p 이상 · 1초 이상 지났을 때만 rows_done을 쓴다.
+    // 판정이 시간에 고르게 간다고 보고, 조회 시점(el)에 DB에 남아 있는 값 = 마지막 기록 시점의 값이다(조회마다 새 값을 만들지 않는다)
+    const written = (el: number) => {
+      let last = { at: 0, rows: 0 };
+      for (let at = 0; at <= el; at += 1) {
+        const rows = Math.floor((TOTAL * at) / VERIFY_MS / CHUNK) * CHUNK;
+        if (rows > last.rows && Math.floor((100 * rows) / TOTAL) - Math.floor((100 * last.rows) / TOTAL) >= EVERY.pct && at - last.at >= EVERY.ms) last = { at, rows };
+      }
+      return last.rows;
+    };
     f.responder = async (url, init) => {
       const r = await inner(url, init);
       const u = new URL(url, 'http://x');
@@ -187,7 +202,8 @@ describe('검증 진행 막대 표본(F-1279)', () => {
         const el = Date.now() - t0;
         if (el < VERIFY_MS) {
           const body = r.body as { batch: Record<string, unknown> };
-          const pct = Math.floor((100 * el) / VERIFY_MS);
+          const done = written(el);
+          const pct = Math.floor((100 * done) / TOTAL);
           return {
             ...r,
             body: {
@@ -197,8 +213,8 @@ describe('검증 진행 막대 표본(F-1279)', () => {
                 status: 'reading',
                 state: '검증 중',
                 progress: pct,
-                rowsDone: Math.round((30000 * pct) / 100),
-                rowsTotal: 30000,
+                rowsDone: done,
+                rowsTotal: TOTAL,
               },
             },
           };
@@ -219,15 +235,15 @@ describe('검증 진행 막대 표본(F-1279)', () => {
     }, 20);
     t0 = Date.now();
     next();
-    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 6000 });
+    await waitFor(() => expect(onStep()).toBe('5'), { timeout: 9000 });
     clearInterval(tick);
-    const mid = seen.filter((n) => n > 0 && n < 100);
+    const mid = [...new Set(seen.filter((n) => n > 0 && n < 100))];
     expect(mid.length, `화면 진행 막대 표본 ${seen.join(' → ')}`).toBeGreaterThanOrEqual(2);
     expect(
       [...seen].sort((a, b) => a - b),
       '줄지 않음',
     ).toEqual(seen);
-  }, 15000);
+  }, 20000);
 });
 
 export type { FakeBatches };

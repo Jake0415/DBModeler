@@ -142,14 +142,16 @@ export const MISSING_HINT = '필수 항목을 모두 연결하세요';
  * 올리기 전이면 내가 내려받은 가장 최근 기준본(GET dict-baselines/latest — ‘{시각} {이름}이 내려받은 … ({범위} · n건)’).
  * 둘 다 모르면(기록 없음 · 읽기 실패) 숨김 열 기준 안내
  */
-export function blText(mode: DictBatchMode, batch: { baselineId: string | null; baseline?: DictBaseline | null } | null, latest: DictBaseline | null = null): string {
+/** latest: 기준본 기록 · 'none' = 기록 없음(204 — 계약 ‘편집용 파일을 먼저 내려받으세요’ 안내, TP4003-06) · null = 읽지 못함(숨김 열 기준 안내) */
+export function blText(mode: DictBatchMode, batch: { baselineId: string | null; baseline?: DictBaseline | null } | null, latest: DictBaseline | 'none' | null = null): string {
   if (mode === 'init') return '<b>초기 적재</b> — 기준본 없이 새 항목만 등록합니다. 빠짐·충돌 판정은 하지 않습니다.';
   const tail = ' 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.';
   if (batch?.baselineId) {
     const scope = batch.baseline?.id === batch.baselineId ? batch.baseline.scopeLabel : '';
     return `<b>기준본 ${batch.baselineId}</b> — 이 묶음이 고정한 편집용 파일 기준입니다${scope ? `(${scope})` : ''}.${tail}`;
   }
-  if (!batch && latest) return `<b>기준본 ${latest.id}</b> — ${fmtAt(latest.at)} ${latest.byName}이 내려받은 편집용 파일 기준입니다(${latest.scopeLabel} · ${latest.itemsN.toLocaleString('en-US')}건).${tail}`;
+  if (!batch && latest === 'none') return '<b>편집용 파일을 먼저 내려받으세요</b> — 내가 내려받은 이 종류의 기준본 기록이 없습니다. 올린 파일은 편집용 파일의 숨김 열(항목 ID·버전·기준본)로 내려받은 기준본을 찾아 판정합니다.';
+  if (!batch && latest && latest !== 'none') return `<b>기준본 ${latest.id}</b> — ${fmtAt(latest.at)} ${latest.byName}이 내려받은 편집용 파일 기준입니다(${latest.scopeLabel} · ${latest.itemsN.toLocaleString('en-US')}건).${tail}`;
   return '<b>편집용 파일 기준</b> — 편집용 파일의 숨김 열(항목 ID·버전·기준본)로 내려받은 기준본을 찾아, 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.';
 }
 

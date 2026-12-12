@@ -218,10 +218,15 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
   // 서버 진행률 표본 — 묶음이 ready가 될 때까지
   const t0 = Date.now();
   const samples: number[] = [];
+  /** 서버 값이 바뀐 것을 본 시점(검증 단계 시작부터 ms) — 기록 시점 근거(TP4003-03) */
+  const sampleAt: number[] = [];
   let b = await getBatch(c, up.id);
   while (b.status === 'reading') {
     expect(Date.now() - t0, '검증이 10분 안에 끝나야 한다').toBeLessThan(600_000);
-    if (b.rowsDone !== samples.at(-1)) samples.push(b.rowsDone);
+    if (b.rowsDone !== samples.at(-1)) {
+      samples.push(b.rowsDone);
+      sampleAt.push(Date.now() - t0);
+    }
     await new Promise((r) => setTimeout(r, 250));
     b = await getBatch(c, up.id);
   }
@@ -230,7 +235,7 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
   note('화면 진행률', `진행 막대 aria-valuenow 표본(관찰 — 바뀔 때마다) ${ui.join(' → ')}`);
   await c.dispose();
   const mem1 = { worker: peakMb(worker?.pid ?? null), api: peakMb(api) };
-  note('3만 행',`파일 ${(size / 1024 / 1024).toFixed(1)}MB · 올리기(202) ${secs(up.ms)} · 검증 · 분류 ${secs(ms)} · 진행률 표본 ${samples.join(' → ')}`);
+  note('3만 행',`파일 ${(size / 1024 / 1024).toFixed(1)}MB · 올리기(202) ${secs(up.ms)} · 검증 · 분류 ${secs(ms)} · 진행률 표본 ${samples.map((n, i) => `${n}@${sampleAt[i]}ms`).join(' → ')}`);
   note('메모리', `worker 최대 ${mem0.worker ?? '못 잼'} → ${mem1.worker ?? '못 잼'}MB · api 최대 ${mem0.api ?? '못 잼'} → ${mem1.api ?? '못 잼'}MB(프로세스 최대 작업 집합, 시험 앞 → 뒤)`);
   expect(b.status, b.errorMsg ?? '').toBe('ready');
   expect(b.rowsTotal).toBe(ROWS);
@@ -452,7 +457,8 @@ test('[T11][BH-excel-import-023] 10만 1행 — 상한 초과 안내, 묶음을 
 
 test('[T11] 3만 행 검증 중 화면 진행 막대가 오른다(첫 시험 표본 판정)', () => {
   expect(uiProgress.length, '첫 시험이 화면 진행 막대를 쟀다').toBeGreaterThan(0);
-  const mid = uiProgress.filter((n) => n > 0 && n < 100);
-  expect(mid.length, `화면 진행 막대 표본 ${uiProgress.join(' → ')} — 0과 100 사이 값이 둘 이상`).toBeGreaterThanOrEqual(2);
+  // TP4003-03: 서로 다른 중간값 둘 이상(같은 값을 두 번 본 것은 세지 않는다)
+  const mid = [...new Set(uiProgress.filter((n) => n > 0 && n < 100))];
+  expect(mid.length, `화면 진행 막대 표본 ${uiProgress.join(' → ')} — 0과 100 사이 서로 다른 값이 둘 이상`).toBeGreaterThanOrEqual(2);
   expect([...uiProgress].sort((x, y) => x - y), '줄지 않음').toEqual(uiProgress);
 });
