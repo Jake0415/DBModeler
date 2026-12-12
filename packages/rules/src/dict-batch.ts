@@ -272,7 +272,15 @@ export interface DictRowJudgement {
   cands: string[] | null;
   /** 판정 뒤 값(용어 약어 · 도메인명 계산, 버전 충돌 병합) */
   values: DictRowValuesR;
+  /**
+   * X-NAMEDUP이 사전의 같은 이름 항목 때문이면 그 항목 ID(BH-excel-import-088 ‘기존 항목({ID}) 변경으로’ — F-1324, 목업 setErr dupOf).
+   * 파일 안 겹침 · 그 밖 오류는 없음(칸 자체가 없거나 null)
+   */
+  dupOf?: string | null;
 }
+
+/** checkItem 같은 이름 문구(dict-check ‘같은 이름이 사전에 있음({id}) — 변경으로’)에서 항목 ID */
+const SAME_NAME_RE = /^같은 이름이 사전에 있음\((.+)\) — 변경으로$/;
 
 const NOT_BLOCK = /승인 전 단어|구성 단어 미승인/;
 const gridF = (kind: DictBatchKindR, f: string | undefined): string | null => (!f ? null : kind === 'term' && f === 'abbr' ? 'name' : f);
@@ -363,8 +371,11 @@ function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | 
   }
   if (dupOf) return err(out, 'CV-DUP', 'v', `코드값 '${v}'가 ${dupOf.r ?? '—'}행(${dupOf.nm})에도 있음 — 한 코드 안에서 한 번만`);
   const stored = storedVals(meta).get(v);
-  if (stored && String(stored.nm) !== nm) return { ...out, st: 'chg', old: { nm: stored.nm }, why: '코드값명 변경' };
-  return { ...out, st: stored ? 'same' : 'new', why: stored ? '바뀐 것 없음(현재 사전과 같음)' : '새 코드값' };
+  // 검수 기준 경고(lvl warn — 코드값 · 코드값명 글자 규칙)는 막지 않고 행 warn에(F-1264-02) — 신청 때 ackWarn으로 확인. 바뀐 것 없음(same)은 신청하지 않아 싣지 않는다
+  const warns = pol ? [...ruleProblems('code', 'value', v, pol), ...ruleProblems('code', 'valueName', nm, pol)].filter((p) => p.lvl === 'warn') : [];
+  const warn = warns.length ? warns.map((p) => p.msg).join(' · ') : null;
+  if (stored && String(stored.nm) !== nm) return { ...out, st: 'chg', old: { nm: stored.nm }, why: '코드값명 변경', warn };
+  return { ...out, st: stored ? 'same' : 'new', why: stored ? '바뀐 것 없음(현재 사전과 같음)' : '새 코드값', warn: stored ? null : warn };
 }
 
 function err(out: DictRowJudgement, rule: string, bad: string | null, why: string, probs?: string[]): DictRowJudgement {
@@ -456,7 +467,9 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     const msgs = blocks.map((p) => p.msg);
     if (ed) msgs.push(ed.doc ? `${ed.doc}에서 같은 항목을 신청 중` : '같은 항목으로 다른 신청이 진행 중입니다');
     const rule = dictBatchRuleOf(msgs[0]!);
-    return err(out, rule, gridF(kind, blocks[0]!.f ?? RULE_FIELD[rule]), msgs[0]! + (msgs.length > 1 ? ` 외 ${msgs.length - 1}건` : ''), msgs);
+    const res = err(out, rule, gridF(kind, blocks[0]!.f ?? RULE_FIELD[rule]), msgs[0]! + (msgs.length > 1 ? ` 외 ${msgs.length - 1}건` : ''), msgs);
+    const dup = rule === 'X-NAMEDUP' && !cur ? SAME_NAME_RE.exec(msgs[0]!)?.[1] : undefined;
+    return dup ? { ...res, dupOf: dup } : res;
   }
   if (pend) {
     const o = (ctx.open ?? []).find((x) => x.item.kind === 'word' && x.item.name === pend);

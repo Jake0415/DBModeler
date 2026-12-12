@@ -3,7 +3,7 @@ import { TEMP_PASSWORD_HOURS, TEST_ACCOUNTS } from '@neodb/domain';
 import { and, inArray, sql } from 'drizzle-orm';
 import { createDb, describeDbTarget, ownerDbUrl } from './index.js';
 import { ownerPreflight } from './roles.js';
-import { users, userRoles, userSystems, sessions, auditEvents } from './schema.js';
+import { users, userRoles, userSystems, sessions, auditEvents, projects } from './schema.js';
 import { seedTestTypes } from './type-seed.js';
 
 /**
@@ -38,6 +38,12 @@ export function assertDevDatabase(url: string): void {
     throw new Error(`개발 DB가 아닙니다(${host}:${u.port}/${db}). 시험 계정은 localhost:55432 의 neodb · neodb_* 에만 만듭니다.`);
   }
 }
+
+/** 시험 계정이 속하는 사업(목업 app.js PROJ0 이름 · 용역사 · 구분 · 대상 시스템) — from · to = 오늘부터 일 수(날짜가 지나 끝난 사업처럼 보이지 않게) */
+export const TEST_PROJECTS = [
+  { id: 'PJ-01', name: '통합ERP 고도화 2단계', vendor: '(주)한빛정보', kind: 'out', from: -180, to: 60, systems: ['ERP'] },
+  { id: 'PJ-02', name: '2026 정보시스템 감리', vendor: '(주)바른감리', kind: 'aud', from: -30, to: 60, systems: ['ERP', 'RQMS'] },
+] as const;
 
 function ymd(days: number): string {
   const d = new Date(Date.now() + days * 24 * 3600 * 1000);
@@ -76,6 +82,15 @@ export async function seedTestAccounts({ url, password, assertTarget = assertDev
       await tx.delete(sessions).where(inArray(sessions.userId, tx.select({ id: users.id }).from(users).where(seedOnly)));
       await tx.delete(users).where(seedOnly);
       // 그 사이 같은 ID로 다른 계정이 생겼다면 아래 insert 가 기본 키 충돌로 실패해 전체가 되돌려진다
+      // 계정이 가리키는 사업(org.projects — T-P4-101 · 0036 외래 키). 이미 있으면 0036 자리 행(이름 = ID)만 목업 값으로 채운다
+      for (const p of TEST_PROJECTS) {
+        const v = { id: p.id, name: p.name, vendor: p.vendor, kind: p.kind, dateFrom: ymd(p.from), dateTo: ymd(p.to), systems: [...p.systems], createdBy: SEED_ACTOR };
+        await tx.insert(projects).values(v).onConflictDoUpdate({
+          target: projects.id,
+          set: { name: v.name, vendor: v.vendor, kind: v.kind, dateFrom: v.dateFrom, dateTo: v.dateTo, systems: v.systems },
+          setWhere: sql`${projects.name} = ${projects.id}`,
+        });
+      }
       for (const a of TEST_ACCOUNTS) {
         await tx.insert(users).values({
           id: a.id,

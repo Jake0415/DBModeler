@@ -233,6 +233,13 @@ function spec<K extends string>(labels: Record<K, string>, required: readonly K[
  * 종류별 머리글 명세 — 목업 KC.map(구 양식 별칭 · 필수 n/m). 계산 칸(용어 영문약어명 · 도메인명)은 읽되 참고만(규칙 대조).
  * 도메인 길이 · 소수점 두 열은 rules domainLen이 ‘18,2’로 합친다.
  */
+/**
+ * 열 매핑 예약 값 ‘설명에 덧붙이기’(BH-excel-import-033 · F-1315 — 목업 ‘확인 필요’ 열의 선택 ‘(가져오지 않음)’ · ‘설명에 덧붙이기’).
+ * DictBatchMapping.overrides의 열 번호 → 이 값이면 그 열 값을 설명 끝에 ‘머리글: 값’ 한 줄로 열 순서대로 덧붙인다(빈 칸은 건너뜀).
+ * 설명 칸이 없는 코드값 양식에는 쓸 수 없다(400 VALIDATION_FORMAT field overrides). 판정 · 계산은 @neodb/rules mapHeaders · pickRow(DESC_APPEND_KEY).
+ */
+export const DICT_BATCH_DESC_APPEND = '@desc+';
+
 export const DICT_BATCH_HEADER_SPECS = {
   term: spec({ name: '용어명', dom: '도메인명', desc: '설명', abbr: '용어 영문약어명' }, ['name', 'dom'], { 표준도메인: 'dom', 도메인: 'dom', 용어설명: 'desc', 영문약어: 'abbr', 영문약어명: 'abbr' }),
   word: spec({ name: '단어명', abbr: '영문약어명', eng: '영문명', desc: '설명' }, ['name', 'abbr', 'eng'], { 영문약어: 'abbr', 단어설명: 'desc', 영문: 'eng' }),
@@ -471,3 +478,31 @@ export function isOutsideBaseline(bl: { narrowed: boolean; itemIds: ReadonlySet<
 /** 보정본 파일의 범위 밖 행 상태 글 · 안내 문구(‘기준본 {ID} 범위({범위}) 밖 n행은 비교·신청에서 뺐습니다’) */
 export const DICT_BASELINE_OUT_STATUS = '기준본 범위 밖 — 비교·신청 안 함';
 export const dictBaselineOutNote = (id: string, scopeLabel: string, n: number): string => `기준본 ${id} 범위(${scopeLabel}) 밖 ${n}행은 비교·신청에서 뺐습니다`;
+
+/**
+ * 결재 재검사에서 막힐 항목(BH-excel-import-123 · T-P4-101) — dictBatchesSubmit이 결재 재검사(신청 검사와 같은 checkItem)로 막히는 항목을 찾으면
+ * 신청하지 않고 그 행을 오류(rule · bad · why · probs)로 돌려 저장한 뒤 409 CONFLICT_STATE(detail DictBatchRecheckBlocked — reason recheck_blocked)를 준다.
+ * 화면은 5단계 오류 필터로 열고 이 토스트를 띄운다(목업 excel-import.html 1025줄). items · rows는 최대 DICT_BATCH_RECHECK_MAX건(count는 전체).
+ */
+export const DICT_BATCH_RECHECK_MAX = 200;
+export interface DictBatchRecheckBlocked {
+  reason: 'recheck_blocked';
+  /** 막힐 결재 항목 수(전체) */
+  count: number;
+  /** 막힐 항목 — 이름 · 문제(첫 문제가 대표, 앞 DICT_BATCH_RECHECK_MAX건) */
+  items: Array<{ name: string; problems: string[] }>;
+  /** 오류로 돌린 행 번호(n — 묶음 안 순번) */
+  rows: number[];
+}
+/** 토스트 — 앞 세 항목 ‘이름: 첫 문제’, back = 오류로 돌린 행 수(0이면 그 문장 없음) */
+export function dictBatchRecheckToast(items: ReadonlyArray<{ name: string; problems: readonly string[] }>, back: number): string {
+  const head = items.slice(0, 3).map((x) => `${x.name}: ${x.problems[0] ?? ''}`).join(' · ');
+  return `결재 재검사에서 막힐 항목이 ${items.length}건 있습니다 — ${head}.${back ? ` 그 ${back}행을 오류로 돌려 결과 검토를 열었습니다.` : ''} 고친 뒤 신청하세요`;
+}
+
+/**
+ * 사전 준비도(BH-import-excel-089 · F-1324) — 엑셀 정의서 가져오기 ① 띠 ‘사전(공통표준 + 기관): 단어 n(기관 n) · 용어 n(기관 n) · 결재 중인 단어 · 용어 추가 n’.
+ * words · terms = 사용 중(공통 + 기관), *Org = 그중 기관. pendAdds = 결재 진행 중(DA · 업무 검토 · 최종 승인) 사전 문서 중 단어 · 용어 추가 항목이 있는 문서 수 —
+ * **부른 사람이 볼 수 있는 문서만**(rules canUserSeeDoc — 열람 범위). 수치만, 경고 · 권유 없음.
+ */
+export interface DictReadiness { words: number; wordsOrg: number; terms: number; termsOrg: number; pendAdds: number }

@@ -1,0 +1,9 @@
+{
+  "$comment": "T-P4-101 org 조각의 세션 전용 operation — 102(BE)가 앱 문서에 실을 때 contract/open-operations.json에 같은 네 줄을 더한다(권한 영향 있음 — 계약 담당 또는 조정자 승인).",
+  "operations": [
+    { "operationId": "orgCreateMyProfileRequest", "method": "POST", "path": "/api/v1/me/profile-request", "perm": "@session", "reason": "자기 자신 대상 — 내 이름 · 부서 수정 요청(대상은 세션 사용자, 본문은 이름 · 부서 · 사유뿐 · 사용자 id 없음)" },
+    { "operationId": "orgGetMyProfileRequest", "method": "GET", "path": "/api/v1/me/profile-request", "perm": "@session", "reason": "자기 자신 대상 — 내 대기 중 이름 · 부서 수정 요청 읽기(경로 · 쿼리 없음)" },
+    { "operationId": "orgListMyAdminRequests", "method": "GET", "path": "/api/v1/me/admin-requests", "perm": "@session", "reason": "자기 자신 대상 — 내가 신청했거나 나를 받는 사람으로 한 관리 변경 요청만(경로 · 쿼리 없음)" },
+    { "operationId": "orgWithdrawMyProfileRequest", "method": "POST", "path": "/api/v1/me/profile-request/withdraw", "perm": "@session", "reason": "자기 자신 대상 — 내 대기 중 이름 · 부서 수정 요청 취소(경로에 id 없음 · If-Match만)" }
+  ]
+}

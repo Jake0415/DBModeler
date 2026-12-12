@@ -325,3 +325,10 @@ export function decodeNotifySignal(payload: string): NotifySignal | null {
     return null;
   }
 }
+
+/**
+ * 후보 승인 뒤 반영 — 재검토 가능(MD-43 · T-P4-101, 알림 종류 rev). 후보 큐에서 전환한 신청이 반영되면, 그 후보가 나온 업무 영역(후보 발생 위치)마다
+ * 그 영역을 편집할 수 있는 모델러에게 한 건. names = 그 영역에서 나온 후보 중 반영된 이름. 목업에 문구가 없어 dictChangedText 꼴을 따른다.
+ */
+export const candReviewText = (o: { docId: string; areaId: string; areaName: string; names: readonly string[] }): NotifyText =>
+  text(`${o.docId} 반영 — 후보였던 ${o.names.length}건이 표준이 됐습니다. ${o.areaName} 재검토 가능`, `${clip(o.names.join(', '), 800)} · [표준 맞추기]에서 다시 판정하세요`, `/standardize?area=${encodeURIComponent(o.areaId)}`);

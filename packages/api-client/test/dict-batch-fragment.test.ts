@@ -78,6 +78,7 @@ describe('dict-batch 계약 조각 — operation · 권한 · 오류', () => {
       'GET /api/v1/dict-batches/{id}/files/{variant} dictBatchesDownload dict.view',
       'GET /api/v1/dict-batches/{id}/plan dictBatchesGetPlan dict.view',
       'GET /api/v1/dict-batches/{id}/rows dictBatchesListRows dict.view',
+      'GET /api/v1/dict-readiness dictReadinessGet dict.view', // T-P4-101 · F-1324 사전 준비도(BH-import-excel-089)
       'POST /api/v1/dict-batches dictBatchesUpload dict.view',
       'POST /api/v1/dict-batches/{id}/basket dictBatchesMarkBasket dict.request',
       'POST /api/v1/dict-batches/{id}/discard dictBatchesDiscard dict.view',
@@ -193,7 +194,7 @@ describe('dict-batch 계약 조각 — operation · 권한 · 오류', () => {
     const b = await checkMain([F('approvals')], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 14개'); // + dictBaselinesGetLatest(T-P4-001)
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 15개'); // + dictBaselinesGetLatest(T-P4-001) · dictReadinessGet(T-P4-101)
     expect([a, b]).toEqual([0, 0]);
   });
 });

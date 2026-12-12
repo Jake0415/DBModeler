@@ -130,3 +130,4 @@ export * from './domain-group.js';
 export * from './dict-code.js';
 export * from './common-edition.js';
 export * from './term-analysis.js';
+export * from './org.js';

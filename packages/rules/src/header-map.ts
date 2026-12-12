@@ -18,8 +18,17 @@ export interface HeaderSpec {
   inverted: Readonly<Record<string, string>>;
 }
 
-/** auto = 별칭으로 자동 연결 · override = 사용자가 고름 · ignored = 가져오지 않음 · duplicate = 같은 키를 앞 열이 이미 씀(이 열은 읽지 않음) */
-export type HeaderStatus = 'auto' | 'override' | 'ignored' | 'duplicate';
+/**
+ * auto = 별칭으로 자동 연결 · override = 사용자가 고름 · ignored = 가져오지 않음 · duplicate = 같은 키를 앞 열이 이미 씀(이 열은 읽지 않음) ·
+ * append = 설명에 덧붙이기(overrides 값 DESC_APPEND_KEY — 사전 엑셀 일괄 ‘확인 필요’ 열, BH-excel-import-033 · F-1315)
+ */
+export type HeaderStatus = 'auto' | 'override' | 'ignored' | 'duplicate' | 'append';
+
+/**
+ * 열 매핑 예약 값 ‘설명에 덧붙이기’(@neodb/domain DICT_BATCH_DESC_APPEND와 같다) — 키가 아니라 처리 방식이라 명세 키와 겹치지 않게 @로 시작한다.
+ * 그 열의 값(앞뒤 공백 제거, 빈 칸은 건너뜀)을 설명(desc) 끝에 ‘머리글: 값’ 한 줄로 열 순서대로 덧붙인다(pickRow). 설명 칸이 없는 명세에는 쓸 수 없다.
+ */
+export const DESC_APPEND_KEY = '@desc+';
 
 export interface HeaderColumn {
   /** 0부터 열 번호 */
@@ -58,7 +67,7 @@ const knownKeys = (spec: HeaderSpec): Set<string> => new Set([...spec.keys, ...O
 /**
  * 머리글 줄 → 열마다 키 · 상태. 같은 키에 열이 둘 이상이면 앞 열을 쓰고 뒤 열은 duplicate.
  * 단, 사용자가 고른 열(override)은 자동 연결보다 앞선다 — 자동으로 같은 키를 받은 열이 duplicate가 된다.
- * overrides: 열 번호 → 키(명세의 키) | null(가져오지 않음).
+ * overrides: 열 번호 → 키(명세의 키) | null(가져오지 않음) | DESC_APPEND_KEY(설명에 덧붙이기 — 명세에 desc 키가 있을 때만).
  */
 export function mapHeaders(headers: ReadonlyArray<string | null | undefined>, spec: HeaderSpec, overrides: Readonly<Record<number, string | null>> = {}): HeaderMap {
   const aliases = aliasTable(spec);
@@ -66,12 +75,17 @@ export function mapHeaders(headers: ReadonlyArray<string | null | undefined>, sp
   for (const [i, k] of Object.entries(overrides)) {
     const n = Number(i);
     if (!Number.isInteger(n) || n < 0 || n >= headers.length) throw new Error(`열 번호 ${i}은(는) 머리글 범위 밖입니다(0 ~ ${headers.length - 1})`);
+    if (k === DESC_APPEND_KEY) {
+      if (!spec.keys.includes('desc')) throw new Error('설명 칸이 없는 양식에는 설명에 덧붙이기를 쓸 수 없습니다');
+      continue;
+    }
     if (k !== null && !known.has(k)) throw new Error(`명세에 없는 키입니다: ${k}`);
   }
   const columns: HeaderColumn[] = headers.map((h, index) => {
     const header = h == null ? '' : String(h);
     if (Object.hasOwn(overrides, index)) {
       const k = overrides[index]!;
+      if (k === DESC_APPEND_KEY) return { index, header, key: null, status: 'append' };
       return k === null ? { index, header, key: null, status: 'ignored' } : { index, header, key: k, status: 'override' };
     }
     const key = header.trim() ? aliases.get(normalizeHeader(header)) ?? null : null;
@@ -99,10 +113,19 @@ export function mapHeaders(headers: ReadonlyArray<string | null | undefined>, sp
 
 const cellText = (v: unknown): string => (v == null ? '' : String(v).trim());
 
-/** 한 행 → 키별 값(앞뒤 공백 제거 문자열, 빈 칸 · 짧은 행은 ''). ignored · duplicate 열은 읽지 않는다. 뒤집는 열은 N → 'Y', 그 밖 → '' */
+/**
+ * 한 행 → 키별 값(앞뒤 공백 제거 문자열, 빈 칸 · 짧은 행은 ''). ignored · duplicate 열은 읽지 않는다. 뒤집는 열은 N → 'Y', 그 밖 → ''.
+ * append 열은 값이 있으면 desc 끝에 ‘머리글: 값’ 줄로(줄바꿈 구분) — 설명이 비었으면 덧붙인 줄만 남는다.
+ */
 export function pickRow(cells: ReadonlyArray<unknown>, map: HeaderMap): Record<string, string> {
   const out: Record<string, string> = {};
   for (const c of map.columns) if (c.key && (c.status === 'auto' || c.status === 'override')) out[c.key] = cellText(cells[c.index]);
   for (const { from, to } of map.inverted) out[to] = (out[from] ?? '').toUpperCase() === 'N' ? 'Y' : '';
+  const extra = map.columns
+    .filter((c) => c.status === 'append')
+    .map((c) => [c.header.trim(), cellText(cells[c.index])] as const)
+    .filter(([, v]) => v !== '')
+    .map(([h, v]) => `${h}: ${v}`);
+  if (extra.length) out.desc = [out.desc ?? '', ...extra].filter(Boolean).join('\n');
   return out;
 }
