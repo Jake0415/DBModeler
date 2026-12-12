@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { linkDeps, removeRepo } from './temp-repo-deps';
 import {
   assignBasisOf,
   buildSummary,
@@ -274,7 +275,7 @@ describe('[T-P1-20][F-251][D-022][TP120-02] recordLatestRun — 추적표(지문
 // TP120-02 수정 3 — 배정 원본 항목이 무효면(행 값 · 화면 값) 지문이 맞아도 보류하지 않는다. 추적표는 실제 생성기(trace-extract)로 다시 만든다.
 describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추적표 실제 재생성 · 지문 일치)', () => {
   const roots: string[] = [];
-  afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
+  afterEach(() => { for (const r of roots.splice(0)) removeRepo(r); });
   const SCREEN_OK = { phase: 'P2', tasks: ['T-P2-205'] };
   const ROW_OK = { phase: 'P2', tasks: ['T-P2-205'] };
   /** 임시 저장소 — scripts(trace-lib · trace-extract)를 복사해 그 폴더에서 추적표를 실제로 만든다 */
@@ -284,6 +285,7 @@ describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추
     spawnSync('git', ['init', '-q'], { cwd: root });
     const w = (p: string, t: string) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), t); };
     for (const f of ['trace-lib.mjs', 'trace-extract.mjs']) w(`scripts/${f}`, script(f));
+    linkDeps(root); // trace-lib 가 불러오는 typescript(T-P4-009a)
     for (const f of ['docs/spec/da-feature-spec/20-priority.md', 'docs/ux/02-flows.md', 'docs/spec/da-feature-spec/30-metadata-design.md', 'docs/ux/29-rbac-r2.md', 'docs/arch/01-backend-architecture-v1.md']) w(f, '# 빈 출처\n');
     w('docs/impl/01-task-list.md', '| 화면 | ID | 메뉴 |\n|---|---|---|\n| a | T-P2-205 | x |\n| b | T-P1-16 | y |\n');
     w('docs/impl/progress.md', '| ID | 제목 | 단계 · 묶음 |\n|---|---|---|\n| T-P1-20 | 판정 | P1 기반 |\n');

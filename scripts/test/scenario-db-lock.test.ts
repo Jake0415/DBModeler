@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { linkDeps, removeRepo } from './temp-repo-deps';
 import { adminUrl, assertLockTarget, LOCK_MISMATCH, lockKey, PARALLEL_RESET } from '../../e2e/fixtures/db-lock';
 import { FAIL_VARS, gateRunProblems } from '../../e2e/fixtures/e2e-guard';
 
@@ -191,7 +192,7 @@ describe('[TP113-08][TP113-11] test:record 진입점도 확인용 강제 실패 
   const RUN = '2026-12-06T01-02-03-004Z';
   const roots: string[] = [];
   afterEach(() => {
-    for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+    for (const r of roots.splice(0)) removeRepo(r);
   });
   // 스크립트 · 관문 규칙을 임시 저장소에 복사한다 — 기준 폴더(root)는 스크립트 위치에서 정해지므로 실제 docs/impl/test-runs 를 건드리지 않는다
   const fakeRepo = () => {
@@ -199,6 +200,7 @@ describe('[TP113-08][TP113-11] test:record 진입점도 확인용 강제 실패 
     roots.push(root);
     mkdirSync(join(root, 'scripts'));
     for (const f of SCRIPTS) writeFileSync(join(root, 'scripts', f), readFileSync(join(ROOT, 'scripts', f)));
+    linkDeps(root); // trace-lib 가 불러오는 typescript(T-P4-009a)
     mkdirSync(join(root, 'e2e', 'fixtures'), { recursive: true });
     writeFileSync(join(root, 'e2e', 'fixtures', 'e2e-guard-rules.mjs'), readFileSync(join(ROOT, 'e2e', 'fixtures', 'e2e-guard-rules.mjs')));
     mkdirSync(join(root, 'docs', 'impl', 'test-runs'), { recursive: true });

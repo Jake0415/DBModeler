@@ -10,6 +10,7 @@ import { parseEnv } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
+import { linkDeps, removeRepo } from './temp-repo-deps';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
 import { runFactContentProblems } from '../trace-runner.mjs';
 import {
@@ -1013,13 +1014,14 @@ describe('[TPF083-01] recordLatestRun — 최근 실행을 읽어 요약 두 파
 describe('[TPF083-01] test:record 명령 — 통과 요약일 때만 종료 0(실패 요약이면 저장 뒤 종료 1)', () => {
   const SCRIPTS = ['test-record.mjs', 'test-record-lib.mjs', 'trace-runner.mjs', 'trace-lib.mjs', 'vitest-task-reporter.mjs'];
   const roots: string[] = [];
-  afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
+  afterEach(() => { for (const r of roots.splice(0)) removeRepo(r); });
   // 스크립트를 임시 저장소에 복사해 돌린다 — 기준 폴더(root)는 스크립트 위치에서 정해진다(실제 docs/impl/test-runs 를 건드리지 않는다)
   const runCli = (omit: string[] = [], over: Record<string, string> = {}) => {
     const root = fakeRepo(omit, over);
     roots.push(root);
     mkdirSync(join(root, 'scripts'));
     for (const f of SCRIPTS) writeFileSync(join(root, 'scripts', f), readFileSync(new URL(`../${f}`, import.meta.url)));
+    linkDeps(root); // trace-lib 가 불러오는 typescript(T-P4-009a)
     // test:record 진입점의 관문 실행 막기 규칙(TP113-08 — e2e/fixtures/e2e-guard-rules.mjs)
     mkdirSync(join(root, 'e2e', 'fixtures'), { recursive: true });
     writeFileSync(join(root, 'e2e', 'fixtures', 'e2e-guard-rules.mjs'), readFileSync(new URL('../../e2e/fixtures/e2e-guard-rules.mjs', import.meta.url)));
