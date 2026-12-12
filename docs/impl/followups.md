@@ -1316,7 +1316,7 @@
 | F-1309 | TP4006-R1 uploads-p3.spec.ts:335 BH-approvals-163 초록 띠 — 클래스 문자열 순서에 의존(banner not-success 통과 · 순서 바뀐 success 실패). 클래스 토큰 단위 확인 | 낮음 | P4 G6 | T-P4-006 재리뷰 1([리뷰](reviews/T-P4-006-review.md)) |
 | F-1310 | TP4008-02 p4-008-excel-import.spec.ts:257 BH-excel-import-075 — 약어 _V91 · _V93을 상세 행 전체에서 찾아 위치 뒤바뀜 · 꼬리 문자도 통과. 이전 · 보정 값 칸별 확인 | 중간 | P4 G6 | T-P4-008 재리뷰 1([리뷰](reviews/T-P4-008-review.md)) |
 | F-1311 | MD-42 ‘사전 세트 귀속’ — Candidate 계약에 세트 칸이 없어 시험 · 표시 불가. 다음 계약 작업에서 후보의 세트(사전 세트 ID) 칸 추가 → 서버 · E2E([D-126](decisions/D-126-p4-wave2.md) ②) | 높음 | P4 G6 | T-P4-008 재리뷰 1 |
-| F-1312 | MD-42 후보 등록 뒤 속성 판정 W-CAND · 모델 속성 ‘· 후보’ — 서버 몫은 002에 추가 배정, 화면 몫(dx.ts W-CAND 문구 ‘후보 {상태}’ 목업 181 · 엔터티 패널 속성 ‘· 후보’)은 004 병합 뒤 새 FE 작업 | 높음 | P4(002 · 새 FE) | T-P4-008 수정 1 보고 |
+| F-1312 | MD-42 후보 등록 뒤 속성 판정 W-CAND · 모델 속성 ‘· 후보’ — 서버 몫은 002에 추가 배정, 화면 몫(dx.ts W-CAND 문구 ‘후보 {상태}’ 목업 181 · 엔터티 패널 속성 ‘· 후보’)은 004 병합 뒤 새 FE 작업 | 높음 | P4(002 수정 또는 새 BE · 새 FE) — 서버 방식은 [D-129](decisions/D-129-md42-read-overlay.md)(읽을 때 겹치기, 세대 그대로) | T-P4-008 수정 1 보고 |
 | F-1313 | TP4009a-01 scripts/test/temp-repo-deps.ts:30 — 접합 끊기 실패(권한 오류 등)를 무시하고 재귀 삭제 시작. ENOENT만 허용, 그 밖은 삭제 전에 던짐 | 중간 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
 | F-1314 | TP4009a-02 temp-repo-deps.test.ts:38 — 단언 실패 시 임시 폴더 정리 안 됨. try/finally | 낮음 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
 | F-1315 | BH-excel-import-033 ‘설명에 덧붙이기’ 열 매핑 처리 없음 — 서버 002 · 화면 003에 추가 배정(계약 값이 필요하면 ask) — **계약 먼저**(DictBatchMapping.overrides에 처리 값 없음, 002 질문 msg_3fc3e53a1eee): T-P4-101에서 overrides 예약 값 · 덧붙이는 형식(목업 기준) 정한 뒤 BE · FE 새 작업. 002 · 003에서는 뺌 | 높음 | P4(002 · 003) | T-P4-008 수정 1 보고 |
