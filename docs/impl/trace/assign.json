@@ -225,6 +225,8 @@
         "BH-model-487":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
         "BH-model-488":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
         "BH-model-489":  { "phase":  "P3", "tasks":  [ "T-P3-034" ], "note":  "D-094 덧붙임 1 — 모델 검증 한 번에 처리 나머지" },
+        "BH-term-wizard-057":  { "verify":  "exempt", "decision":  "D-121", "exemptReason":  "현재 권한표(PERMS)에서 model.edit를 가진 역할은 모두 dict.request도 가져 생기지 않는 상황(코드 분기 · 단위 시험은 유지)" },
+        "BH-outputs-019":  { "phase":  "P4", "tasks":  [ "P4:산출물 양식 · 표지 계약" ], "note":  "D-121 — 만들기 계약(ExportCreate)에 양식 · 표지 칸이 없음(F-1266)" },
         "BH-model-015":  { "verify":  "exempt", "decision":  "D-070", "exemptReason":  "구조 차이 — 목업은 sessionStorage(dbm-apply)로 결과를 넘기지만 구현은 서버 적용(std-align apply · BH-standardize-057)" },
         "BH-model-526":  { "verify":  "exempt", "decision":  "D-094", "exemptReason":  "구조 차이 — dbm-apply 넘김은 표준 맞추기 서버 적용(T-P2-503 · standardize/flow.ts)으로 바뀜, 같은 동작은 standardize 행이 덮음(D-070과 같은 근거, 장부 G6B07)" },
         "BH-model-016":  { "phase":  "P3", "tasks":  [ "T-P3-018" ], "note":  "D-094 덧붙임 1 — 열 때 신청 결과 반영(F-860)" },

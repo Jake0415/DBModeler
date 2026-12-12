@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "16819a8735395a896d16f1a920ddee9702f429107df4ee9d792749c34398b6f0",
+ "inputsHash": "e3e40c87117408231116fcf4f2043f19b7cb5e61a4a199c4ec6371bc7ab98339",
  "rows": [
   {
    "id": "DG-R01",
@@ -43603,11 +43603,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/outputs.json",
-   "phase": "P3",
+   "phase": "P4",
    "tasks": [
-    "T-P2-703",
-    "T-P3-503"
-   ]
+    "P4:산출물 양식 · 표지 계약"
+   ],
+   "note": "D-121 — 만들기 계약(ExportCreate)에 양식 · 표지 칸이 없음(F-1266)"
   },
   {
    "id": "BH-outputs-020",
@@ -53481,12 +53481,14 @@
    "states": [
     "term-wizard.html?area=rq"
    ],
-   "verify": "e2e",
+   "verify": "exempt",
+   "exemptReason": "현재 권한표(PERMS)에서 model.edit를 가진 역할은 모두 dict.request도 가져 생기지 않는 상황(코드 분기 · 단위 시험은 유지)",
    "source": "docs/impl/trace/behaviors/term-wizard.json",
    "phase": "P3",
    "tasks": [
     "T-P3-603"
-   ]
+   ],
+   "decision": "D-121"
   },
   {
    "id": "BH-term-wizard-058",
