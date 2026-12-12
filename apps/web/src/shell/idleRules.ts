@@ -59,11 +59,14 @@ export const TOUCH_KEY = 'neodb.idle.touch';
  * 보낸 지 RETRY_MS가 넘은 요청 · 지금보다 뒤의 보낸 시각은 막지 않는다(답 없는 요청 하나가 영영 막지 않게).
  * 겹쳐 보내지 않은 쪽은 그 요청의 성공 여부(touchOutcome)로 자기 주기를 채웠는지 정한다(TPG4F1-01 — 실패하면 곧 자기 요청을 보낸다).
  */
-const flying = new Set<{ at: number; ok: Promise<boolean> }>();
-/** 기본 성공 판단 — api-client 결과({ ok: true }) */
+/** 확인 결과 — denied = 401(셸이 만료 처리를 맡는다 — 다른 쪽이 다시 보내지 않는다, TPG4F1-R11) */
+export type TouchOutcome = 'ok' | 'fail' | 'denied';
+const flying = new Set<{ at: number; ok: Promise<TouchOutcome> }>();
+/** 기본 성공 · 거절 판단 — api-client 결과({ ok: true } · { status: 401 }) */
 const resultOk = (r: unknown): boolean => typeof r === 'object' && r !== null && (r as { ok?: unknown }).ok === true;
-export function trackTouch<T>(sentAt: number, p: Promise<T>, isOk: (r: T) => boolean = resultOk): Promise<T> {
-  const e = { at: sentAt, ok: p.then(isOk, () => false) };
+const resultDenied = (r: unknown): boolean => typeof r === 'object' && r !== null && (r as { status?: unknown }).status === 401;
+export function trackTouch<T>(sentAt: number, p: Promise<T>, isOk: (r: T) => boolean = resultOk, isDenied: (r: T) => boolean = resultDenied): Promise<T> {
+  const e = { at: sentAt, ok: p.then((r): TouchOutcome => (isOk(r) ? 'ok' : isDenied(r) ? 'denied' : 'fail'), (): TouchOutcome => 'fail') };
   flying.add(e);
   const done = () => void flying.delete(e);
   p.then(done, done);
@@ -73,10 +76,10 @@ const live = (now: number) => [...flying].filter((e) => e.at <= now && now - e.a
 export function touchInFlight(now: number): boolean {
   return live(now).length > 0;
 }
-/** 지금 진행 중인 확인들의 결과 — 하나라도 성공하면 true. 진행 중인 확인이 없으면 null */
-export function touchOutcome(now: number): Promise<boolean> | null {
+/** 지금 진행 중인 확인들의 결과 — 하나라도 성공하면 ok, 아니면 하나라도 401이면 denied, 그 밖은 fail. 진행 중인 확인이 없으면 null */
+export function touchOutcome(now: number): Promise<TouchOutcome> | null {
   const es = live(now);
-  return es.length ? Promise.all(es.map((e) => e.ok)).then((rs) => rs.some(Boolean)) : null;
+  return es.length ? Promise.all(es.map((e) => e.ok)).then((rs) => (rs.includes('ok') ? 'ok' : rs.includes('denied') ? 'denied' : 'fail')) : null;
 }
 /** 로그인마다 새로 쓰는 세션 표지(공유) */
 export const SESSION_KEY = 'neodb.idle.session';
