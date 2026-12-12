@@ -6,7 +6,7 @@ import {
   encodeListCursor, parseBasket, parseExport, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit,
 } from '../../src/dict-batch/dict-batch-input.js';
 import { dictUploadKey, displayName, editSheet, rowSig, sniffType } from '../../src/dict-batch/dict-batch-files.js';
-import { batchToken, judgementChanged, keepPick, toRequestItems } from '../../src/dict-batch/dict-batch.service.js';
+import { JS_TRIM_CHARS, batchToken, grpKey, judgementChanged, keepPick, toRequestItems } from '../../src/dict-batch/dict-batch.service.js';
 import type { RowRow } from '../../src/dict-batch/dict-batch.sql.js';
 import { attachment, colName, writeXlsx, xlsxParts } from '../../src/dict-batch/xlsx-write.js';
 import type { DictBatchCtx, DictRowInput, DictRowJudgement } from '@neodb/rules';
@@ -215,5 +215,22 @@ describe('[TP3103-R1-02] judgeBatchRows — 미사용 코드값은 신규로 두
   it('이미 오류(길이)인 행은 그대로 · 미사용 목록이 없으면 rules 결과 그대로', () => {
     expect(judgeBatchRows([code(1, 'XX', '엑스')], ctx, new Map([['등급', new Map([['XX', '엑스']])]]))[0]).toMatchObject({ st: 'err', rule: 'CV-LEN' });
     expect(judgeBatchRows([code(1, 'X', '엑스')], ctx)[0]!.st).toBe('new');
+  });
+});
+
+describe('[T-P3-G6F1] 수정 4 · 08 코드 그룹 키 — 보정의 SQL 거르기와 신청 준비의 JS trim이 같은 문자를 지운다', () => {
+  it('[S-23] JS_TRIM_CHARS = U+0000 ~ U+FFFF 중 JS trim이 지우는 문자 전부(더도 덜도 아님)', () => {
+    const set = new Set(JS_TRIM_CHARS);
+    const trimmed: number[] = [];
+    for (let c = 0; c <= 0xffff; c++) if (String.fromCharCode(c).trim() === '') trimmed.push(c);
+    expect([...set].map((x) => x.charCodeAt(0)).sort((a, b) => a - b)).toEqual(trimmed);
+    expect(set.size).toBe(JS_TRIM_CHARS.length);
+  });
+
+  it('[S-23] grpKey — U+00A0 · U+3000 · 탭 · U+FEFF · U+2028로 감싼 그룹명도 같은 키, 가운데 공백 · 빈 값은 그대로', () => {
+    const ch = (...cps: number[]) => String.fromCharCode(...cps);
+    for (const g of [`${ch(0xa0)}등급`, `${ch(0x3000)}등급${ch(9)}`, `${ch(0x2003)}등급${ch(0xfeff, 0x2028)}`, ' 등급 ']) expect(grpKey(g)).toBe('등급');
+    expect(grpKey(`등${ch(0xa0)}급`)).toBe(`등${ch(0xa0)}급`);
+    expect([grpKey(null), grpKey(undefined), grpKey(ch(0xa0, 0x3000))]).toEqual(['', '', '']);
   });
 });

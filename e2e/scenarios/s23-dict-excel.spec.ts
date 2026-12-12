@@ -78,7 +78,7 @@ test.describe.serial('S-23 사전 엑셀 일괄 왕복', () => {
     file = Buffer.from(await wb.xlsx.writeBuffer());
   });
 
-  test('[S-23] 3. 올리기 → 열 매핑 미리보기(자동 연결 + 고른 열) → 검증 진행 → 신규 · 동일 · 변경 · 충돌 · 보류 · 빠짐 · 오류 분류', async () => {
+  test('[S-23][ST-R04] 3. 올리기 → 열 매핑 미리보기(자동 연결 + 고른 열) → 검증 진행 → 신규 · 동일 · 변경 · 충돌 · 보류 · 빠짐 · 오류 분류', async () => {
     const p = P.tmodin;
     const b = await uploadToMapping(p, '단어', '', { name: 's23-왕복.xlsx', mimeType: XLSX_MIME, buffer: file });
     batchId = b.id;

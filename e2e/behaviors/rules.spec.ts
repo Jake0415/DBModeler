@@ -84,7 +84,7 @@ const saveOk = async (p: Page) => {
   await expect(dlg(p)).toBeHidden({ timeout: 20_000 });
 };
 
-test('[BH-rules-001][BH-rules-003][BH-rules-007] 머리 · 현재 기준 · 규칙 표', async ({ browser }) => {
+test('[SC-43][BH-rules-001][BH-rules-003][BH-rules-007] 머리 · 현재 기준 · 규칙 표', async ({ browser }) => {
   const saved = await saveAs('tda', (b) => (b.fields.word!.abbr!.max = 5));
   expect(saved.ver).toBe(4);
   const p = await pg(browser, 'tda');
@@ -517,7 +517,7 @@ test('[BH-rules-030] 권한을 잃은 뒤 저장 — 저장하지 않고 알린�
   expect(denied.status()).toBe(403);
 });
 
-test('[BH-rules-050] 표준 제외 규칙 — 조회 전용', async ({ browser }) => {
+test('[SC-43][BH-rules-050] 표준 제외 규칙 — 조회 전용', async ({ browser }) => {
   const p = await pg(browser, 'tda');
   await open(p);
   for (const [name, on] of [['가상(Pseudo)', true], ['외부(External)', true], ['공통 참조', true], ['삭제 예정(Drop)', false], ['시스템 컬럼', true], ['FK(부모가 표준이면 상속)', true], ['가상 속성', false]] as const) {

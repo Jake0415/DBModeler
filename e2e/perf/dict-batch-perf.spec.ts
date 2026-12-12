@@ -22,8 +22,11 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 192
 test.describe.configure({ mode: 'serial' });
 
 const ROWS = 30_000;
-/** 검증 중 취소 시험의 행 수 — 성능을 재지 않으므로 진행률이 두 번 오를 만큼만 */
-const CANCEL_ROWS = 20_000;
+/**
+ * 검증 중 취소 시험의 행 수 — 올리기 상한 바로 아래. 3만 행 판정이 약 3.6초(T-P3-952 보고 1-a)라 2만 행(약 2.4초)은 진행률을 두 번 확인하는
+ * 사이 검증이 끝나 버렸다(T-P3-117 fixme ①). 상한 가까이면 판정만 10초 넘게 걸려 [취소]를 누를 때 worker가 판정 중이다(G6F1 수정 1)
+ */
+const CANCEL_ROWS = DICT_BATCH_LIMITS.rows - 1;
 /** 올리기 상한(행) — 성능 기준(ROWS)과 따로 */
 const LIMIT_ROWS = DICT_BATCH_LIMITS.rows;
 /** 결과 화면이 행을 다 받는 제한 시간 */
@@ -241,10 +244,6 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
 });
 
 test('[T11][BH-excel-import-036][BH-excel-import-038][BH-excel-import-039] 새로 올린 큰 파일 — 4단계 진행 막대가 검증 중에 보이고 오른다 · 판정 중 [취소]는 묶음을 버리고 worker를 멈춘다', async ({ page, accountAuth, baseURL }, info) => {
-  test.fixme(
-    true,
-    '시험 불안정(T-P3-117 — 4번 중 2번 통과): 취소는 제품에서 고쳤고 통과한 실행에서 아래 단언이 모두 맞았다. 남은 흔들림 — ① 검증이 빨라 진행률을 확인하는 사이 끝나 버림(1.5만 행) ② 올린 뒤 5초 안에 머리글이 오지 않음(2만 행, 원인 미확인). 판정 속도와 무관하게 취소 시점을 잡을 방법이 필요하다',
-  );
   test.setTimeout(900_000);
   const file = info.outputPath('취소.xlsx');
   await writeBigWordXlsx(file, CANCEL_ROWS);
@@ -252,8 +251,10 @@ test('[T11][BH-excel-import-036][BH-excel-import-038][BH-excel-import-039] 새�
   // 취소 직전 확인에 시간이 들지 않게 미리 로그인해 둔다(그 사이 검증이 끝나면 취소할 것이 없다)
   const c = await apiLogin(baseURL!, 'tmodin');
   const { id } = await upload(page, file);
-  // 머리글만 읽으면 되므로 전체 검증보다 훨씬 먼저 나와야 한다
-  await expect(page.locator('#map-ok')).toBeVisible({ timeout: 5_000 });
+  // 머리글만 읽으면 되므로 전체 검증보다 먼저 나온다 — 고정 5초가 아니라(outbox → 작업 큐 픽업 지연이 끼어 흔들렸다, T-P3-117 fixme ②)
+  // 머리글이 보이는 때 묶음이 아직 검증 중인지로 본다
+  await expect(page.locator('#map-ok')).toBeVisible({ timeout: 120_000 });
+  expect((await getBatch(c, id)).status, '머리글이 검증 끝보다 먼저 보인다').toBe('reading');
   await page.locator('#next').click();
   await expect(step(page)).toContainText('검증·비교');
   await expect(page.locator('#prev')).toBeDisabled();
@@ -265,12 +266,17 @@ test('[T11][BH-excel-import-036][BH-excel-import-038][BH-excel-import-039] 새�
   const first = await now();
   await expect.poll(now, { timeout: 120_000 }).toBeGreaterThan(first);
   await expect(page.locator('#prog-t')).toHaveText(new RegExp(`^[\\d,]+ / ${CANCEL_ROWS.toLocaleString('en-US')}행 확인 · \\d+% · `));
-  // 취소 직전 — worker가 판정하는 중이다
+  // 취소 — 누르는 때 worker가 판정하는 중이었다(취소 직전 · 직후 진행률이 0보다 크고 전체보다 작다). 직전 조회와 취소 응답 둘 다 본다
   const before = await getBatch(c, id);
   expect(before.status).toBe('reading');
   expect(before.rowsDone).toBeGreaterThan(0);
   expect(before.rowsDone).toBeLessThan(CANCEL_ROWS);
-  await page.locator('#cancel-val').click();
+  const [dres] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/dict-batches/${id}/discard` && r.request().method() === 'POST'),
+    page.locator('#cancel-val').click(),
+  ]);
+  expect(dres.status()).toBe(200);
+  expect(((await dres.json()) as { rowsDone: number }).rowsDone, '취소한 때 판정 중(전체보다 적게 확인)').toBeLessThan(CANCEL_ROWS);
   await expect(page.getByText('검증을 취소했습니다 — 열 매핑으로 돌아왔습니다(저장한 것 없음)').first()).toBeVisible();
   await expect(step(page)).toContainText('열 매핑');
   const after = await getBatch(c, id);

@@ -128,7 +128,7 @@ async function to(p: Page, n: number) {
   await expect(p.locator(`#h-p${n}`)).toBeFocused();
 }
 
-test('[MS-term-wizard-1][BH-term-wizard-001][BH-term-wizard-008][BH-term-wizard-011][BH-term-wizard-012] ① — 경로 · 범위 · 테이블 목록 · 모두 해제/선택', async ({ page, accountAuth }) => {
+test('[SC-35][MS-term-wizard-1][BH-term-wizard-001][BH-term-wizard-008][BH-term-wizard-011][BH-term-wizard-012] ① — 경로 · 범위 · 테이블 목록 · 모두 해제/선택', async ({ page, accountAuth }) => {
   await clearDraft('tmod');
   await open(page, accountAuth, 'tmod', `area=${area1}`);
   await expect(page.getByRole('heading', { level: 1, name: '용어 자동분석' })).toBeVisible();
@@ -370,7 +370,7 @@ test('[BH-term-wizard-055][BH-term-wizard-056][BH-term-wizard-058][BH-term-wizar
   await expect(row.getByRole('checkbox')).toBeDisabled();
 });
 
-test('[BH-term-wizard-062][BH-term-wizard-063][BH-term-wizard-065][BH-term-wizard-066][BH-term-wizard-068][BH-term-wizard-086] ⑤ 모델 반영 — 목록 · 반영 · 모델 값 · 반영 직전 기록 · [실행 취소]', async ({ page, accountAuth }) => {
+test('[SC-35][BH-term-wizard-062][BH-term-wizard-063][BH-term-wizard-065][BH-term-wizard-066][BH-term-wizard-068][BH-term-wizard-086] ⑤ 모델 반영 — 목록 · 반영 · 모델 값 · 반영 직전 기록 · [실행 취소]', async ({ page, accountAuth }) => {
   await analyzed(page, accountAuth);
   await to(page, 5);
   const m = (n: string) => page.locator('#m-rows tr').filter({ hasText: n });
