@@ -1299,3 +1299,7 @@
 | F-1292 | TP4010-03 잔여 — 목업 app.js:207 옛 저장 제목 이주 정규식이 괄호 든 파일명(예: 기관용어(최종).xlsx)을 놓침(목업 시연 자료만) | 낮음 | P4 G6 | T-P4-010 재리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
 | F-1293 | BH-std-common-028 — 첫 선택에서 현재 판 거부와 [다시 고르기]로 새 판을 읽는 경우를 나눠 적기 | 낮음 | P4 G6 | T-P4-010 재리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
 | F-1294 | T-P4-010 목업 정정에 따른 제품 고침 — FE: FK 용어 적용 시 상속 문구 빼고 보안 속성은 부모 따름(model) · 사전 빈 양식 BLANK_FILE 고정 이름 대신 서버 fileName · 종류별 시트 문구(DownloadMenu.tsx) · 공통표준 새 판 [원본 파일 고르기] 흐림 조건 · 권한 먼저 판정 · 다시 고르기(NewEditionTab.tsx) · 세션 만료 5분 전 알림 + [계속 쓰기](셸) · F-1236 표에서 고치기 탭 기준(dict-grid). 계약: 엑셀 일괄 결재 제목의 파일 이름 → 묶음 ID(packages/domain/src/dict-batch.ts:371) | 높음 | P4(004 · 003 · 001) | T-P4-010 재리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
+| F-1295 | TP4009-03 scripts/test/e2e-esm-import.test.ts — 여러 줄 · 백틱 동적 import() 누락, 주석 · `typeof import()` 타입 오탐 — 구문 트리로 실제 호출만 | 중간 | P4 G6 | T-P4-009 리뷰([리뷰](reviews/T-P4-009-review.md)) |
+| F-1296 | [속도] TP4009-05 scripts/trace-lib.mjs:336 — 재할당한 let 변수가 함수가 되어 test.fail(title, body)로 넘어가면 실행 중 표시로 분류(결과 누락을 못 잡음). 재할당 불가 바인딩일 때만 초기값으로 판단([D-124](decisions/D-124-p4-009-adopt-main-red.md)) | 높음 | P4 G6 전 | T-P4-009 리뷰([리뷰](reviews/T-P4-009-review.md)) |
+| F-1297 | TP4001-04 범위 거부 계약 시험이 예시 응답 systemCode를 다시 함수 입력으로 넘김 — 002 서버 연결 검증에 상태 · 코드 · 칸 일치 · 요청값 그대로 · 영역 거부 시 칸 없음 명시 | 중간 | P4(002) | T-P4-001 리뷰 1([리뷰](reviews/T-P4-001-review.md)) |
+| F-1298 | TP4001-05 messages-mockup 시험 — 토스트가 storage 처리기 밖으로 옮겨져도 등록문 뒤 10줄 안이면 통과. 식별자로 처리기를 찾아 함수 본문 안 확인 | 중간 | P4 G6 | T-P4-001 리뷰 1([리뷰](reviews/T-P4-001-review.md)) |
