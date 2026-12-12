@@ -129,6 +129,7 @@
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
+- **지금(2026-12-12 17:30) — P3 G6 1회차 실패 → 수정 묶음 T-P3-G6F1 ~ F5([D-119](decisions/D-119-p3-g6-run1.md))**: playwright 실패 20 · 추적 P1 ~ P3 2171행 중 통과 1948(남은 177). worktree t-p3-108 ~ 112 다시 씀(ff main). 다 병합 · G4 뒤 G6 2회차(마지막, $TEMP/g6p3.sh — 결과 파일 이름만 바꿔) → P4. main .env는 지금 neodb_gate(백업 .env.gate-backup-20261212-134238).
 - **지금(2026-12-12) — P3 작업 모두 병합 → P3 G6 1회차**: 마지막 = T-P3-056(98c604b0, 재리뷰 2 통과). 남은 fixme는 면제(058 · 015 · 526 · 110)와 P5(089 · 103, F-1245)만. G6 = `$TEMP/g6p3.sh`(관문 DB neodb_gate · --write-env — 끝나면 .env 되돌림). G6에서 볼 미룬 항목: F-1250 · F-1251 · F-1258. 관문 최대 2회 → 그 뒤 P4.
 - **지금(2026-12-10 저녁) — P2 마감 · P3 시작**: G6 2회차 실패(Playwright 예상 밖 63 · vitest 2, 추적 P1 ~ P2 1331행 중 통과 1072) → 속도 규칙 5로 3회째 없이 P2 마감([D-093](decisions/D-093-p2-g6-run2-close.md), followups F-831 ~ F-837 [속도] P3). P3 작업 나눔 [p3-task-list.md](p3-task-list.md) 78건 · 확인 항목 결정 [D-092](decisions/D-092-p3-start.md). P2 정리: worktree 98 · worktree DB 모두 삭제. **첫 묶음**: T-P3-001(계약) · 012(공동 편집) · 019(UX) · 023(FE 결재 E2E) · 025(QA 남은 실패). 다음 차례: 016 · 017 → 그 뒤 p3-task-list 1-2 순서. 단계 시작 일: assign.json의 `P3:` 이름을 작업 ID로 바꾸기(목록 2-1). .env = 개발 DB(관문 .env는 .env.gate-g6r2).
 - **(이전) 2026-12-10 아침 — G6 1회차 실패 · 고침 중**: D-091. G6F32 ~ G6F37 작업 중(worktree t-p2-g6f32 ~ 37). 모두 병합 · G4 뒤 **G6 2회차(마지막)** — 분리 프로세스(Start-Process)로 띄우고 실행 중 main 트리 변경 금지. 2회차도 실패면 D-xxx + followups [속도] 뒤 P3. 관문 .env는 .env.gate-g6r1에 보관, 지금 .env = 개발 DB.
@@ -465,6 +466,11 @@
 | T-P3-057 | BH-model-157 참조 엔터티 시험(접힌 참조 묶음) | P3 | FE | L1 | 병합됨(c0f0fc1c) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-057.md) |
 | T-P3-952 | T11 성능 — 3만 행(D-108) | P3 | QA | L2 | 수정 2 · 리뷰 1 → D-118 채택 · 병합됨 | 109 · 015 | claude-opus-5-5 · medium | [지시서](specs/T-P3-952.md) |
 | T-P3-056 | P3 관문 전 마지막 계약 — 표준 제외 규칙 추가 신청 · 사전 항목 한 버전 엑셀(D-116) | P3 | 계약 | L3 | 수정 3 재리뷰 3 통과 · 병합됨(42c888c3) | 052 · 055 | claude-opus-5-5 · medium | [지시서](specs/T-P3-056.md) · [수정 1](specs/T-P3-056-fix1.md) · [리뷰](reviews/T-P3-056-review.md) · [수정 3](specs/T-P3-056-fix3.md) |
+| T-P3-G6F1 | P3 G6 수정 ① 성능 시험 · S-23 | P3 | QA | L3 | 진행 중 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F1.md) · worktree t-p3-108 |
+| T-P3-G6F2 | P3 G6 수정 ② 결재함 · 시스템 · 공통표준 | P3 | FE | L3 | 진행 중 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F2.md) · worktree t-p3-109 |
+| T-P3-G6F3 | P3 G6 수정 ③ 모델 화면 · S-06 · S-19 | P3 | FE | L3 | 진행 중 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F3.md) · worktree t-p3-110 |
+| T-P3-G6F4 | P3 G6 수정 ④ 엑셀 가져오기 · 표준 맞추기 · S-03 · S-18 | P3 | FE | L3 | 진행 중 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F4.md) · worktree t-p3-111 |
+| T-P3-G6F5 | P3 G6 수정 ⑤ 산출물 · 용어 마법사 · 사전 E2E | P3 | FE | L3 | 진행 중 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F5.md) · worktree t-p3-112 |
 | T-P3-953 | P3 관문 전 성능 시험 보강(F-1255 · F-1256 03 · 06) | P3 | QA | L2 | 리뷰 1 통과(중간 4 → F-1258) · 병합됨 | 952 | claude-opus-5-5 · medium | [지시서](specs/T-P3-953.md) · [리뷰](reviews/T-P3-953-review.md) |
 | T-P3-118 | P3 ② 사전 검색 목록 사용 수 질의 느림(검색 API p95 0.7 ~ 1.6초, D-117) | P3 | 계약(API) | L3 | 리뷰 1 통과(중간 2 → F-1251 · 1252) · 병합됨 | 952 | claude-opus-5-5 · medium | [지시서](specs/T-P3-118.md) · [리뷰](reviews/T-P3-118-review.md) |
 | T-P3-046 | P3 관문 전 — 반려 뒤 물리명 정리(F-943) · 자식 FK(F-052) | P3 | BE · 공동 편집 | L3 | 재리뷰 2 · 병합됨(5bf41160) | — | claude-opus-5-5 · medium | [지시서](specs/T-P3-046.md) · [수정 1](specs/T-P3-046-fix1.md) · [수정 2](specs/T-P3-046-fix2.md) · [리뷰](reviews/T-P3-046-review.md) |
