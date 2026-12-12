@@ -215,7 +215,13 @@ test.describe('결재함', () => {
     const doc = await excelDoc(da, excelFinal).finally(() => da.dispose());
     await open(page, accountAuth, 'tda', `/approvals?doc=${doc.id}`);
     const pane = await docTab(page, /^항목/);
-    for (const k of ['신규', '변경', '후보 확정', '사용 중지', '보류', '제외']) await expect(pane).toContainText(new RegExp(`${k}\\s*\\d+`));
+    // 요약 칸 — 목업 approvals.html 512 ~ 513줄 `<span><b>수</b>이름</span>`(숫자 → 이름). 칸마다 따로 단언한다(이어 붙인 글 정규식은 이웃 칸 숫자에 우연히 맞음)
+    const cells = pane.locator('#batch-sum .mline > span');
+    const KS = ['신규', '변경', '후보 확정', '사용 중지', '보류', '제외'];
+    for (const [i, k] of KS.entries()) {
+      await expect(cells.nth(i), `${i + 1}번째 칸 = 수 + ‘${k}’`).toHaveText(new RegExp(`^\\d+${k}$`));
+      await expect(cells.nth(i).locator('b'), `‘${k}’ 수`).toHaveText(/^\d+$/);
+    }
     await expect(pane.getByRole('link', { name: new RegExp(doc.upload) })).toBeVisible();
     // 기준본 번호 — 결재 응답의 묶음 칸(ApprovalBatchRef.baselineId, 052)이 올린 파일의 기준본. DA는 파일 이름도 받는다
     expect([doc.baselineId, doc.fileName]).toEqual([excelBaseline, 'P3COVB-SGBX.xlsx']);
@@ -224,8 +230,8 @@ test.describe('결재함', () => {
     await expect(spans.filter({ hasText: /^기준본 / })).toHaveText(`기준본 ${excelBaseline}`);
     await expect(spans.last(), '파일 이름은 기준본 다음 자리').toHaveText('P3COVB-SGBX.xlsx');
     // 요약이 항목 카드보다 위
-    const sumY = (await pane.getByText('후보 확정').first().boundingBox())!.y;
-    const cardY = (await pane.locator('.card, [data-item]').first().boundingBox())!.y;
+    const sumY = (await cells.nth(2).boundingBox())!.y;
+    const cardY = (await pane.getByRole('list', { name: '신청 항목' }).getByRole('listitem').first().boundingBox())!.y;
     expect(sumY).toBeLessThan(cardY);
 
     // 파일 이름을 받지 못한 사람(결재선의 최종 승인자 town — fileName null)에게는 이름 자리가 없다. 기준본 번호는 보인다(단위 시험 075와 같은 기대)
