@@ -71,3 +71,43 @@
 ```
 
 - 01 일부 · R1(회귀, 높음) → 수정 2. R2(중간) → F-1308(수정 2에서 함께 고칠 수 있음).
+
+## 재리뷰 2 — a4daefa0 · gpt-6.2-sol medium
+
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  • TP4004-01 — 일부. 경고 중 네트워크 오류나 5xx가 발생하면 경고가 남고, 공유 시각을 갱신하지 않으며, 다음 입력에서 즉시
+    재시도합니다. 다만 화면에 표시된 5분 안에도 앱이 세션을 먼저 종료할 수 있습니다. idleRules.ts (/C:/Users/ysh/orca/
+    workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:166)
+  • TP4004-R1 — 고침. 이전 세션의 authGetMe 401이 재로그인 뒤 도착해도 authLogout을 호출하지 않습니다. 자체 만료 시에도
+    세션 표지가 바뀌었으면 로그아웃을 건너뜁니다. IdleWatch.tsx (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/
+    web/src/shell/IdleWatch.tsx:58) · shell-idle-watch.test.ts (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/
+    web/test/shell-idle-watch.test.ts:53)
+  • TP4004-R2 — 일부. 로그인 시 새 표지를 쓰고 공유 시각을 비우며, 로그아웃과 같은 세션의 자체 만료 때 표지와 시각을 지웁
+    니다. 이전 요청의 성공 응답이 뒤늦게 도착하면 공유 확인 시각을 다시 쓸 수 있습니다. idleRules.ts (/C:/Users/ysh/orca/
+    workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:88) · IdleWatch.tsx (/C:/Users/ysh/orca/workspaces/
+    DBModeler/t-p3-111/apps/web/src/shell/IdleWatch.tsx:63)
+  [TP4004-R21] 높음 · idleRules.ts:193 · 이번 수정에서 발생한 조기 로그아웃
+  마지막 성공 확인 시각에서 60초를 뺀 값을 경고와 자체 로그아웃에 모두 적용합니다. 가상 시계로 확인한 결과, 서버 세션이
+  살아 있는데도 경고가 뜬 지 4분 54.7초에 [계속 쓰기]를 누르면 확인 요청을 보내기 전에 자체 로그아웃으로 진행합니다.
+  BH-_shell-061은 입력이 30분간 없을 때 만료하고 5분 전에 알리도록 정합니다. 보수적으로 계산한 시각은 경고에 사용하고, 그
+  시각에 도달해도 서버가 세션을 유지하고 있으면 [계속 쓰기]를 허용해야 합니다. idleRules.ts (/C:/Users/ysh/orca/
+  workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:193) · _shell.json (/C:/Users/ysh/orca/workspaces/
+  DBModeler/t-p3-111/docs/impl/trace/behaviors/_shell.json:807)
+  E2E는 화면과 응답에 대한 단언을 유지했지만, 경고가 없어야 하는 확인 시점을 24분 50초에서 23분 50초로 옮겨 입력 기준 25
+  분 경계를 더 이상 검증하지 않습니다. 서버 모의 시험도 경고 후 5분에서 15초를 뺀 시점까지만 확인합니다. 같은 이유로 25분
+  전에 경고가 뜨는 경우 ‘25분 동안 입력이 없었습니다’는 실제 경과 시간과 어긋납니다. 문구는 별도 차단 지적으로 집계하지
+  않았습니다. shell-p3.spec.ts  ·
+  shell-idle-share.test.ts 
+  · idleRules.ts 
+  [TP4004-R22] 중간 · activity.ts:37 · 후속
+  모델 화면의 활동 요청은 성공 응답을 받으면 화면이 이미 닫혔는지 확인하기 전에 공유 시각을 씁니다. 이전 세션의 응답이 재
+  로그인과 새 세션의 확인 뒤에 도착하면 새 세션의 확인 시각을 이전 값으로 덮어쓸 수 있습니다. 셸의 성공 응답도 시각을 쓸
+  때 세션 표지를 확인하지 않습니다. 요청을 보낸 세션과 현재 표지가 일치할 때만 공유 시각을 갱신하고, 더 최신인 값을 유지
+  하는 방향이 적절합니다. activity.ts (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/pages/model/collab/
+  activity.ts:37) · IdleWatch.tsx 
+  커밋 a4daefa0의 변경과 관련 사양을 검토했습니다. 조기 종료는 가상 시계로 재현했으며, Vitest와 Playwright는 이번 리뷰에
+  서 재실행하지 않았습니다.
+```
+
+- R1 고침. 01 · R2 일부. **R21(높음, 이번 수정이 만든 회귀 — 속도 규칙 1로 막는 실패)** → 수정 3(high, [지시서](../specs/T-P4-004-fix3.md)). R22(중간) → F-1317. 경고 문구는 [D-127](../decisions/D-127-idle-warning-wording.md).

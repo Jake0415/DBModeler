@@ -1321,3 +1321,4 @@
 | F-1314 | TP4009a-02 temp-repo-deps.test.ts:38 — 단언 실패 시 임시 폴더 정리 안 됨. try/finally | 낮음 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
 | F-1315 | BH-excel-import-033 ‘설명에 덧붙이기’ 열 매핑 처리 없음 — 서버 002 · 화면 003에 추가 배정(계약 값이 필요하면 ask) | 높음 | P4(002 · 003) | T-P4-008 수정 1 보고 |
 | F-1316 | TP4008-R2b e2e/fixtures/import-worker.ts:39 — Windows 외에서 stopImportWorker가 SIGTERM 직후 반환, worker 비동기 정리 중 검증 작업을 가져가 MD-38 취소 경합 재발 가능. 검증 요청 전 자식 종료 확인 | 중간 | P4 G6 | T-P4-008 재리뷰 2([리뷰](reviews/T-P4-008-review.md)) |
+| F-1317 | TP4004-R22 apps/web/src/pages/model/collab/activity.ts:37 — 모델 화면 활동 요청 · 셸 성공 응답이 세션 표지 확인 없이 공유 확인 시각(neodb.idle.touch)을 씀. 이전 세션의 늦은 응답이 새 세션 값을 덮을 수 있음. 요청 세션 표지 = 현재 표지이고 더 최신일 때만 쓴다(수정 3에서 함께 고치면 닫음) | 중간 | P4 G6 | T-P4-004 재리뷰 2([리뷰](reviews/T-P4-004-review.md)) |
