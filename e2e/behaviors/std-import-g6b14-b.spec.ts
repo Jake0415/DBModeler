@@ -293,6 +293,9 @@ test.describe('단계 · 이름', () => {
 // ───────────────────────── ③ 파일 고르기 · 끌어 놓기 · 읽기 ─────────────────────────
 test.describe('파일 · 읽기', () => {
   test('[BH-import-excel-007] 올리기 영역에 초점을 두고 Enter · Space — 파일 고르기 창(.xlsx만), 고른 파일을 읽는다', async ({ page, accountAuth }) => {
+    // 파일 창 가로채기를 화면을 열기 전에 켠다 — waitForEvent가 가로채기를 켜는 사이 키가 먼저 닿으면 실제(머리 없는) 파일 창이 열려
+    // 그 뒤 창이 모두 막혔다(G6 1회차 시간 초과 · 바로 누르면 재현). 가로채기만 켜고 받는 것은 아래 waitForEvent가 한다.
+    page.on('filechooser', () => undefined);
     await open(page, accountAuth, 'tmod');
     const drop = page.locator('#xi-drop');
     await drop.focus();
@@ -601,7 +604,9 @@ test.describe('기존 영역', () => {
     await expect(page.locator('#xt-plan')).toBeFocused();
     await expect(step(page)).toContainText('검사 · 미리보기');
     expect(await ents(), '첫 클릭 — 엔터티 그대로').toEqual(ents0);
-    // 다시 누르면 추가
+    // 다시 누르면 추가 — 첫 클릭의 토스트가 올라오는 애니메이션(목업 app.css .toast · tin .15s, 아래 72px)이 끝난 뒤 누른다.
+    // 애니메이션 중이면 Playwright가 클릭 대상 확인을 마친 뒤 토스트가 [가져오기] 자리로 움직여 클릭이 토스트 글자(.tx)에 떨어졌다(G6 1회차 — 클릭 기록으로 확인)
+    await toastOf(page, '그사이 모델이 바뀌어').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     await page.locator('#xi-next').click();
     await expect(step(page)).toContainText('완료', { timeout: 60_000 });
     await expect(step(page)).toContainText('완료', { timeout: 60_000 });
