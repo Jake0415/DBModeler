@@ -14,6 +14,11 @@ export interface PreviewModel {
   relations: readonly RelationSnap[];
   /** 사본 본문의 extra(기본값 등 — 파일의 변경 판정과 같게). 작업본은 없음 */
   extra?: Record<string, unknown>;
+  /**
+   * 용어 사용 현황에만 쓰는 엔터티(작업본 — 서버 표준 판정(std-align)을 입힌 것, TP4005-R1). 없으면 entities.
+   * 모델 검토 · 변경 이력은 entities(문서의 원래 값)만 본다 — 판정을 섞으면 직전 확정본과 같은 속성도 ‘변경’이 된다(TP4005-R21)
+   */
+  termEntities?: readonly EntitySnap[];
 }
 export interface PreviewRows {
   head: readonly string[];
@@ -31,7 +36,7 @@ const cmp = (a: string, b: string) => a.localeCompare(b, 'ko');
 /** 용어 사용 현황 — 표준(s ok) 속성의 용어별 첫 물리명 · 도메인과 사용 위치 수 */
 export function termUsageOf(m: PreviewModel, ids: readonly string[] | null): PreviewRows {
   const terms = new Map<string, { phys: string; dom: string; n: number }>();
-  for (const e of tables(m, ids))
+  for (const e of tables({ ...m, entities: m.termEntities ?? m.entities }, ids))
     for (const a of e.attrs) {
       if (a.s !== 'ok') continue;
       const t = terms.get(a.name) ?? { phys: a.phys || '—', dom: a.dom || '—', n: 0 };

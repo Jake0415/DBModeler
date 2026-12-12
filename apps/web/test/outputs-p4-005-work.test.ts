@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiClient, Area } from '@neodb/api-client';
 import { readWorkModel } from '../src/pages/outputs/workModel';
-import { termUsageOf } from '../src/pages/outputs/previewRows';
+import { changeLogOf, modelReviewOf, termUsageOf, type PreviewModel } from '../src/pages/outputs/previewRows';
 import { readWorkItems } from '../src/shell/treeSource';
 
 vi.mock('../src/shell/treeSource', async (orig) => ({ ...(await orig<typeof import('../src/shell/treeSource')>()), readWorkItems: vi.fn() }));
@@ -17,7 +17,7 @@ describe('[BH-outputs-014] 작업본 미리보기 자료(readWorkModel)', () => 
     const ents = [{ id: 'e1', attrs: [] }], rels = [{ id: 'r1' }];
     vi.mocked(readWorkItems).mockResolvedValue({ entities: ents, relations: rels, views: [{ id: 'v1' }], memos: [] } as never);
     const ac = new AbortController();
-    await expect(readWorkModel(apiOf([]), area, ac.signal)).resolves.toEqual({ entities: ents, relations: rels });
+    await expect(readWorkModel(apiOf([]), area, ac.signal)).resolves.toEqual({ entities: ents, relations: rels, termEntities: ents });
     expect(vi.mocked(readWorkItems)).toHaveBeenCalledWith(area, ac.signal);
   });
 
@@ -44,5 +44,23 @@ describe('[BH-outputs-014] 작업본 미리보기 자료(readWorkModel)', () => 
     vi.mocked(readWorkItems).mockResolvedValue({ entities: ents, relations: [] } as never);
     const m = await readWorkModel(apiOf(null), area, new AbortController().signal);
     expect(termUsageOf(m, null).rows.map((r) => r[0])).toEqual(['고객번호']);
+  });
+
+  it('[BH-outputs-014] TP4005-R21: 서버 판정은 용어 사용 현황에만 — 직전 확정본과 속성이 같으면 변경 이력 0건, 모델 검토 · 변경 이력은 문서 값', async () => {
+    const mk = () => [
+      { id: 'e1', name: '고객', attrs: [{ id: 'x1', name: '고객번호', phys: 'CUST_NO', dom: '번호', dt: 'VARCHAR', len: 10, pk: true }] },
+    ];
+    const prev = { entities: mk(), relations: [] } as unknown as PreviewModel;
+    vi.mocked(readWorkItems).mockResolvedValue({ entities: mk(), relations: [] } as never);
+    const m = await readWorkModel(apiOf([{ kind: 'attr', entityId: 'e1', itemId: 'x1', s: 'ok', name: '고객번호' }]), area, new AbortController().signal);
+    // 변경 이력 · 모델 검토는 작업본 문서의 원래 값(서버 판정을 입히지 않음)
+    expect(m.entities).toEqual(mk());
+    const c = changeLogOf(prev, m, null);
+    expect(c.rows).toEqual([]);
+    expect(c.caption).toBe(changeLogOf(prev, prev, null).caption);
+    expect(modelReviewOf(m, null)).toEqual(modelReviewOf(prev, null));
+    // 용어 사용 현황은 서버 판정 ok를 계속 센다(TP4005-R1)
+    expect(termUsageOf(m, null).rows).toEqual([['고객번호', 'CUST_NO', '번호', '1']]);
+    expect(termUsageOf(prev, null).rows).toEqual([]);
   });
 });
