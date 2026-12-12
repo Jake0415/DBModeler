@@ -1724,7 +1724,40 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         // [TP3055-01] 이미 쓴 키를 다른 묶음에 다시 보내도 없는 묶음과 숨긴 코드 묶음의 응답이 같다
         const same = (r: { status: number; body: J }) => ({ status: r.status, code: r.body.code, message: r.body.message, field: r.body.field, detail: r.body.detail });
         const reuse = async (bid: string) => same(await req('POST', `/dict-batches/${bid}/submit`, { who: 'tout', ifMatch: '1', idem: 'hid-sub4', body: { token: 'x', why: '신청', ackWarn: true } }));
-        expect(await reuse('00000000-0000-4000-8000-000000000000')).toEqual(await reuse(h));
+        // 기대를 따로 적는다(재리뷰 2 TP3055-01 중간) — 다른 요청에 쓴 키라 둘 다 409 CONFLICT_DUPLICATE(Idempotency-Key · 키 재사용),
+        // 대상을 읽기 전의 판정이라 없는 묶음과 숨긴 코드 묶음이 같은 응답이다
+        const gone = await reuse('00000000-0000-4000-8000-000000000000');
+        const hid = await reuse(h);
+        const reused = { status: 409, code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key', detail: { reason: 'idempotency_key_reused' } };
+        expect(gone, JSON.stringify(gone)).toMatchObject(reused);
+        expect(hid, JSON.stringify(hid)).toMatchObject(reused);
+        expect(hid).toEqual(gone);
+      });
+
+      it('[TP3055-02 · R-28] 선행 열람권 검사 = 신청 계획이 고른 행(재리뷰 2 신규 01) — 못 보는 코드가 저장된 오류 행 · 빠짐 행이 섞여도 공개 행만으로 신청되고, 고른 행에 못 보는 코드가 하나라도 있으면 404', async () => {
+        await grant();
+        // 1행: 저장된 오류(X-ZERO) — 판정에 쓴 코드가 전용 C-971. 2행: 공개 코드 C-972의 새 값. 3행: 못 보는 코드의 빠짐(미사용 선택)
+        const id = await upX([['자릿전용', 1, '하나', 1], ['자릿공개', '09', '아홉', 9]]);
+        await pg.owner.db.insert(RW).values({ batchId: id, n: 3, r: null, st: 'missing', itemId: 'C-971', itemVer: 1, grp: '자릿전용', why: '파일에서 빠짐', choice: 'unuse', unuseWhy: '안 씀' } as never);
+        const before = (await list(id)).items;
+        expect([before[0], before[1]]).toMatchObject([{ st: 'err', rule: 'X-ZERO', itemId: 'C-971' }, { itemId: 'C-972' }]);
+        await revoke();
+        const p = await req('GET', `/dict-batches/${id}/plan`, { who: 'tout' });
+        expect([p.status, (p.body.items as J[]).map((x) => x.id), /C-971|자릿전용/.test(p.raw)], p.raw).toEqual([200, ['C-972'], false]);
+        const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tout', ifMatch: String((await stored(id)).rev), idem: 'hid-sub6', body: { token: p.body.token, why: '신청', ackWarn: true } });
+        expect(sb.status, sb.raw).toBe(201);
+        expect(sb.raw).not.toMatch(/C-971|자릿전용/);
+        const items = await pg.owner.db.select({ id: I.itemId }).from(I).where(eq(I.docId, docIdOf(sb)));
+        expect(items.map((x) => x.id)).toEqual(['C-972']);
+        await finish(docIdOf(sb));
+        // 고른 행(공개 새 값 + 못 보는 코드의 새 값)에 못 보는 코드가 섞이면 — 공개 행이 있어도 404, 바뀐 행 번호(detail)를 주지 않는다
+        await grant();
+        const m = await upX([['자릿공개', '10', '열', 10], ['자릿전용', '11', '열하나', 11]]);
+        const pm = await req('GET', `/dict-batches/${m}/plan`, { who: 'tout' });
+        await revoke();
+        const sm = await req('POST', `/dict-batches/${m}/submit`, { who: 'tout', ifMatch: String((await stored(m)).rev), idem: 'hid-sub7', body: { token: pm.body.token, why: '신청', ackWarn: true } });
+        expect([sm.status, sm.body.code, sm.body.detail], sm.raw).toEqual([404, 'NOT_FOUND', undefined]);
+        await grant();
       });
     });
 

@@ -87,11 +87,18 @@ const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
 const notVerified = (b: BatchRow, reason?: string, hidden = 0) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}), ...partialOf(hidden) } });
 /** 볼 수 없어 뺀 행이 있음(F-1218) — 몇 행인지는 알리지 않는다 */
 const partialOf = (hidden: number): { partial?: true } => (hidden ? { partial: true } : {});
-/** 신청 대상 행(파일에 있는 행 — ‘빠짐’ 아님)에 저장된 사전 항목 ID */
-async function liveItemIds(q: DbTx, batchId: string): Promise<string[]> {
-  const RWS = schema.dictBatchRows;
-  const rows = await q.selectDistinct({ id: RWS.itemId }).from(RWS).where(and(eq(RWS.batchId, batchId), sql`${RWS.st} <> 'missing'`, sql`${RWS.itemId} is not null`));
-  return rows.map((r) => r.id!);
+/**
+ * 신청 계획이 고른 행에 이 사람이 못 보는 코드가 있나(TP3055-02 · 재리뷰 2 신규 01) — 저장된 판정 · 선택으로 계획 함수(dictBatchPlan)를 그대로 돌려
+ * 고른 행(신청 · 미사용 신청 · 보류)만 본다. 제외(오류 · 고르지 않은 후보 · 동일 · 무시한 빠짐 …)는 계획에서 빠지므로 보지 않는다 — 고르는 조건을 여기 따로 적지 않아
+ * 계획과 어긋나지 않는다. 행 모양은 재판정(judgeAll)과 같다: 못 보는 코드의 ‘빠짐’ 행은 없는 행(shownRows), 파일에 있는 행은 저장 판정 그대로. 가리는 조건은 규칙 A(isHiddenRow).
+ * 재판정은 못 보는 행을 오류로 바꿔 바뀐 행 번호(409)를 주므로 그보다 먼저 이 판정으로 공용 404.
+ */
+async function plansHiddenCode(q: DbTx, rctx: RulesCtx, me: Actor, b: BatchRow): Promise<boolean> {
+  const h = await hiddenRows(q, rctx, me, b);
+  if (!h) return false;
+  const rows = (await allRows(q, b.id)).filter((r) => r.st !== 'missing' || !isHiddenRow(h, r));
+  const p = dictBatchPlan(rows.map((r) => ({ ...toStored(r), st: r.st as DictPlanRow['st'], curVer: r.itemVer, grp: r.grp })));
+  return [...p.sub, ...p.unuse, ...p.hold].some((r) => isHiddenRow(h, r));
 }
 
 @Injectable()
@@ -363,8 +370,8 @@ export class DictBatchService {
       const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
       // 신청 대상 코드를 지금 볼 수 있나(TP3055-02) — 재판정(바뀐 행 번호를 주는 409)보다 먼저, 볼 수 없으면 공용 404.
-      // 대상 = 파일에 있는 행의 코드. 못 보는 코드의 ‘빠짐’ 행은 계획에서 빠지는 없는 행이라 보지 않는다(재리뷰 신규 01)
-      if (b.kind === 'code' && (await hidesCode(tx, rctx, me, await liveItemIds(tx, b.id)))) throw fail('NOT_FOUND');
+      // 대상 = 저장 판정으로 만든 신청 계획이 고른 행(재리뷰 1 · 2 신규 01 — 계획에서 빠지는 오류 · 빠짐 행의 코드는 막지 않는다)
+      if (b.kind === 'code' && (await plansHiddenCode(tx, rctx, me, b))) throw fail('NOT_FOUND');
       const docs0 = (await loadDocs(tx, [b.id])).get(b.id) ?? [];
       if (!reopenable(b, docs0)) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status } });
       assertRev(b, ifMatch);
