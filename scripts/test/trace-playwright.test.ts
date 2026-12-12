@@ -466,3 +466,37 @@ describe('[TP111C-09] Allure 3.33 읽개 순서 그대로 분류 · 파싱한 �
     expect(order).toEqual(['-check.json', '-perf.json', 'performance.json', '-result.json', '-container.json', '-globals.json', 'history', 'executor.json', 'categories.json', 'environment.properties', 'environment.xml', 'attachment']);
   });
 });
+
+describe('[F-1285] 실행 중 표시(test.fixme(조건, 이유) · test.skip() · test.fail()) — 선언이 아니라 결과와 대조하지 않는다', () => {
+  // Playwright: 첫 인자가 제목 글이 아니고 마지막 인자가 함수(시험 본문)가 아니면 시험 선언이 아니라 실행 중 표시다 — 둘러싼 시험 · describe 의
+  // 결과가 skipped(annotations fixme) · 예상 실패로 남을 뿐, 그 호출 위치의 결과는 없다. 대조하면 파일 전체가 ‘실행 사실 없음’으로 빠졌다(P3 G6 2회차 6파일).
+  const BODY = "test('[BH-a-1] 본문 fixme', async () => {\n  test.fixme(true, 'P4 배정 화면 필요');\n});";
+  const DESC = "test.describe('묶음', () => {\n  test.fixme(true, R_START);\n  test('[BH-a-2] 안', async () => {});\n});";
+  const HELPER = "const P3 = (why: string) => test.fixme(true, `F-837 P3 미룸: ${why}`);\ntest('[BH-a-3] 도우미', async () => { P3('x'); });";
+  const COND_FN = "test.skip(({ browserName }) => browserName === 'webkit', '웹킷 제외');\ntest('[BH-a-4] 보통', async () => {});";
+  const NOARG = "test('[BH-a-5] 인자 없음', async () => { test.fixme(); test.fail(); test.skip(); });";
+  const MIXED = "test('[BH-a-6] 본문', async () => { test.fixme(true, '이유'); });\ntest.fixme(t, async () => {});";
+  it.each([
+    ['시험 본문 안 test.fixme(true, 이유) — 둘러싼 시험 결과만 있어도 실행 사실 있음', BODY, [{ title: '[BH-a-1] 본문 fixme', ...at(BODY, "test('[BH"), expectedStatus: 'skipped', status: 'skipped' }], [F]],
+    ['describe 안 test.fixme(true, 변수) — 묶음 안 시험 결과만 있어도 실행 사실 있음', DESC, [{ title: '[BH-a-2] 안', ...at(DESC, "test('[BH"), path: ['묶음'], expectedStatus: 'skipped', status: 'skipped' }], [F]],
+    ['도우미 함수 안 test.fixme(true, 템플릿) — 실행 사실 있음', HELPER, [{ title: '[BH-a-3] 도우미', ...at(HELPER, "test('[BH"), expectedStatus: 'skipped', status: 'skipped' }], [F]],
+    ['조건 함수 test.skip(({ browserName }) => …, 이유) — 실행 사실 있음', COND_FN, [{ title: '[BH-a-4] 보통', ...at(COND_FN, "test('[BH") }], [F]],
+    ['인자 없는 test.fixme() · test.fail() · test.skip() — 실행 사실 있음', NOARG, [{ title: '[BH-a-5] 인자 없음', ...at(NOARG, "test('[BH"), expectedStatus: 'skipped', status: 'skipped' }], [F]],
+    ['표시와 변수 제목 선언이 섞이면 선언은 그대로 대조 — 선언 결과가 없으면 실행 사실 없음', MIXED, [{ title: '[BH-a-6] 본문', ...at(MIXED, "test('[BH"), expectedStatus: 'skipped', status: 'skipped' }], []],
+    ['표시와 변수 제목 선언이 섞여도 선언 결과가 있으면 실행 사실 있음', MIXED, [{ title: '[BH-a-6] 본문', ...at(MIXED, "test('[BH"), expectedStatus: 'skipped', status: 'skipped' }, { title: '숨김', ...at(MIXED, 'fixme(t,'), expectedStatus: 'skipped', status: 'skipped' }], [F]],
+  ])('%s', (_t, src, specs, want) => {
+    const results = [pwTree('only.spec.ts', specs as Spec[])];
+    expect([...runFactFiles({ results, base, decls: testDecls(src as string, F) })]).toEqual(want);
+  });
+
+  it('testDecls: 실행 중 표시는 annotation: true, 본문 함수가 있는 선언(제목 글 · 변수 제목)은 표시가 아니다', () => {
+    const src = "test.fixme(true, '이유');\ntest.skip(() => true, '이유');\ntest.fail();\ntest.fixme(t, async () => {});\ntest.skip('제목', async ({ page }) => {});\ntest.fixme(t, function () {});\nit.todo('할 일');";
+    const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
+    expect(d).toEqual([[1, true], [2, true], [3, true], [4, false], [5, false], [6, false], [7, false]]);
+  });
+
+  it('실행 사실이 없는 파일의 정적 보조: 실행 중 test.fail() 표시는 그대로 ‘제목 확인 불가’로 막는다(약해지지 않음)', () => {
+    const out = untaggedNonPassing({ results: [], decls: testDecls('test.fail();', F), ids: new Set<string>(), base });
+    expect(out.map((x: { status: string }) => x.status)).toEqual(['unknown-title']);
+  });
+});

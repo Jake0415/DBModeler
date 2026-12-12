@@ -332,6 +332,31 @@ export function testDecls(src, file) {
     }
     return code.length;
   };
+  // 실행 중 표시(F-1285) — Playwright 는 첫 인자가 제목 글이 아니고 마지막 인자가 함수(시험 본문)가 아니면 선언이 아니라 표시로 본다:
+  // test.fixme(true, '이유') · test.skip(({ browserName }) => …, '이유') · test.fail() — 둘러싼 시험 · describe 의 결과에 남고 그 호출 위치의 결과는 없다
+  const isAnnotationCall = (open) => {
+    const close = closeParen(open);
+    const args = [];
+    for (let s = open + 1, k = s, depth = 0; k <= close; k++) {
+      const c = code[k];
+      if (k === close || (c === ',' && depth === 0)) {
+        if (code.slice(s, k).trim()) args.push({ at: ws(s), src: code.slice(s, k).trim() });
+        s = k + 1;
+      } else if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) depth--;
+    }
+    if (!args.length) return true;
+    if (lits.has(args[0].at)) return false; // 제목 글로 시작 — 선언(제목만 있는 todo 포함)
+    const last = args.at(-1).src;
+    if (/^(async|function)\b/.test(last)) return false;
+    for (let k = 0, depth = 0; k < last.length - 1; k++) {
+      const c = last[k];
+      if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) depth--;
+      else if (c === '=' && last[k + 1] === '>' && depth === 0) return false; // 화살표 함수 본문
+    }
+    return true;
+  };
   const lineStarts = [0];
   for (let k = 0; k < code.length; k++) if (code[k] === '\n') lineStarts.push(k + 1);
   const pos = (off) => {
@@ -373,7 +398,9 @@ export function testDecls(src, file) {
     let title = null;
     let dynamic = true;
     let end = i;
+    let annotation = false;
     if (code[i] === '(') {
+      annotation = isAnnotationCall(i);
       const a = ws(i + 1);
       const lit = lits.get(a);
       if (lit) {
@@ -387,7 +414,8 @@ export function testDecls(src, file) {
     // 제목을 몰라도 남긴다 — 결과와 호출 위치로 대조하고, 대조되지 않으면 그 파일은 실행 사실 없음(정적 보조)으로 떨어진다(TP111C-08)
     if (title === null && !expectFail && !mods.some((x) => NON_PASSING.has(x) || x === 'only')) continue;
     const head = text.slice(m.index, end).replace(/\s+/g, ' ').trim().slice(0, 80);
-    out.push({ file, line, title, mods, dynamic, head, kind: mods[0] === 'describe' ? 'describe' : 'test', callLine: callAt.line, callCol: callAt.col, describes });
+    const kind = mods[0] === 'describe' ? 'describe' : 'test';
+    out.push({ file, line, title, mods, dynamic, head, kind, callLine: callAt.line, callCol: callAt.col, describes, ...(annotation && kind === 'test' && { annotation: true }) });
   }
   return out;
 }
@@ -485,6 +513,7 @@ export function runFactFiles({ results = [], tasks = null, base = root, decls = 
     if (!seen || files.has(d.file)) continue;
     const mods = d.mods ?? [];
     if (mods.includes('only')) { partial.add(d.file); continue; }
+    if (d.annotation) continue; // 실행 중 표시(F-1285) — 둘러싼 시험의 결과가 판정한다(호출 위치의 결과는 없다)
     if (!mods.some((x) => NON_PASSING.has(x))) continue;
     const hit = seen.find((e) => fills(d, e));
     if (hit) hit.used = true; else partial.add(d.file);

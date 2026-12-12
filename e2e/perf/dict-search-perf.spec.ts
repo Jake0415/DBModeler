@@ -11,6 +11,9 @@
 import { performance } from 'node:perf_hooks';
 import { expect, type Page } from '@playwright/test';
 import pg from 'pg';
+// 앱 소스는 정적 import 로만 부른다(F-1278) — 동적 import()(ESM)는 같은 작업자에서 앞 파일이 CommonJS 로 먼저 부른 @neodb/* 의 이름을 못 찾는다(scripts/test/e2e-esm-import.test.ts)
+import * as dictSqlMod from '../../apps/api/src/dict/dict.sql';
+import * as dictQueryMod from '../../apps/api/src/dict/dict.query';
 import { SEARCH_COUNT_CAP } from '../../packages/domain/src/dict';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
@@ -172,8 +175,8 @@ async function explain(c: pg.Client, mods: { s: SqlMod; q: QueryMod }, params: R
 
 async function measure(scale: number, cookie: string, smp: Record<Kind, Record<string, string>[]>) {
   const mods = {
-    s: (await import('../../apps/api/src/dict/dict.sql')) as unknown as SqlMod,
-    q: (await import('../../apps/api/src/dict/dict.query')) as unknown as QueryMod,
+    s: dictSqlMod as unknown as SqlMod,
+    q: dictQueryMod as unknown as QueryMod,
   };
   const c = new pg.Client({ connectionString: databaseUrl() });
   await c.connect();
