@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   COMMON_CODE_ORG_MAX, COMMON_CODE_ORG_NONE, COMMON_CODE_PARTS, DICT_SEARCH_MATCH, ERRORS, EXPORT_COVER_DEFAULT, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATE_NAME, EXPORT_TEMPLATES,
-  commonCodeResultLine, dictBaselineNarrowed, dictBaselineScopeLabel, isOutsideBaseline, scopeDeniedDetail, type CommonCodeSummary,
+  commonCodeResultLine, dictBaselineNarrowed, dictBaselineScopeLabel, dictBaselineScopeRecord, isOutsideBaseline, scopeDeniedDetail, type CommonCodeSummary,
 } from '../src/index.js';
 
 /** T-P4-001 — P3에서 넘어온 계약 묶음의 domain 몫(F-1262 · F-1266 · F-1271 · F-1272 · F-1260) */
@@ -32,17 +32,16 @@ describe('T-P4-001 산출물 양식 · 표지(F-1266)', () => {
 describe('T-P4-001 엑셀 가져오기 기준본 범위(F-1271 · F-1272)', () => {
   it('[BH-excel-import-003] 기준본 범위 이름 — 종류 · 검색 결과(q) · 필터 · 기관 사전 전체', () => {
     expect(dictBaselineScopeLabel('term', { scope: 'filter', q: '요구사항', filters: {} })).toBe('용어 · 검색 결과(요구사항)');
-    expect(dictBaselineScopeLabel('word', { scope: 'filter', q: '', filters: { st: 'pending', dg: 'DG01' } })).toBe('단어 · 필터(조건 2개)');
-    expect(dictBaselineScopeLabel('code', { scope: 'filter', q: '고객', filters: { st: 'pending' } })).toBe('코드값 · 검색 결과(고객) · 필터(조건 1개)');
+    expect(dictBaselineScopeLabel('word', { scope: 'filter', q: '', filters: { st: 'pending', dg: 'DG01' } })).toBe('단어 · 기관 사전 전체'); // 편집용 다운로드는 filters를 적용하지 않는다(TP4001-03)
+    expect(dictBaselineScopeLabel('code', { scope: 'filter', q: '고객', filters: { st: 'pending' } })).toBe('코드값 · 검색 결과(고객)');
     expect(dictBaselineScopeLabel('domain', { scope: 'org' })).toBe('도메인 · 기관 사전 전체');
     expect(dictBaselineScopeLabel('term', { scope: 'filter' })).toBe('용어 · 기관 사전 전체');
     expect(dictBaselineScopeLabel('term', {})).toBe('용어 · 기관 사전 전체');
   });
   it('[BH-excel-import-052] 좁힌 기준본(검색어 · 필터로 내려받음)만 범위 밖 행을 뺀다 — 항목 ID 없는 행(새 항목)은 늘 범위 안', () => {
     expect(dictBaselineNarrowed({ scope: 'filter', q: '요구사항' })).toBe(true);
-    expect(dictBaselineNarrowed({ scope: 'filter', q: ' ', filters: { st: 'pending' } })).toBe(true);
+    expect(dictBaselineNarrowed({ scope: 'filter', q: ' ', filters: { st: 'pending' } })).toBe(false);
     expect(dictBaselineNarrowed({ scope: 'filter', q: '', filters: {} })).toBe(false);
-    expect(dictBaselineNarrowed({ scope: 'org', q: '요구사항' })).toBe(false);
     expect(dictBaselineNarrowed(null)).toBe(false);
     const bl = { narrowed: true, itemIds: new Set(['T-1', 'T-2']) };
     expect(isOutsideBaseline(bl, 'T-3')).toBe(true);
@@ -50,6 +49,38 @@ describe('T-P4-001 엑셀 가져오기 기준본 범위(F-1271 · F-1272)', () =
     expect(isOutsideBaseline(bl, null)).toBe(false);
     expect(isOutsideBaseline(bl, '')).toBe(false);
     expect(isOutsideBaseline({ narrowed: false, itemIds: new Set(['T-1']) }, 'T-3')).toBe(false);
+  });
+  it('[BH-excel-import-052] TP4001-03 — 기록(applied 있음): 다운로드에 실제 적용된 검색어 · 조건만 좁힌 범위다', () => {
+    // 기관 사전 전체(scope=org)에도 검색어를 적용했으면 좁힌 범위
+    const org = dictBaselineScopeRecord({ scope: 'org', q: '요구사항', filters: null });
+    expect(org).toEqual({ scope: 'org', q: '요구사항', filters: null, applied: { q: '요구사항', ids: null } });
+    expect(dictBaselineNarrowed(org)).toBe(true);
+    expect(dictBaselineScopeLabel('term', org)).toBe('용어 · 검색 결과(요구사항)');
+    // 일반 편집용 다운로드가 적용하지 않은 filters 키는 좁힌 범위가 아니다
+    const f = dictBaselineScopeRecord({ scope: 'filter', q: null, filters: { st: 'pending', dg: 'DG01' } });
+    expect(f.applied).toEqual({ q: null, ids: null });
+    expect(dictBaselineNarrowed(f)).toBe(false);
+    expect(dictBaselineScopeLabel('word', f)).toBe('단어 · 기관 사전 전체');
+    // 반영본(항목 ID로 거름)은 좁힌 범위
+    const ap = dictBaselineScopeRecord({ scope: 'filter', q: null, filters: { ids: ['T-1', 'T-2'] } }, ['T-1', 'T-2']);
+    expect(ap.applied).toEqual({ q: null, ids: 2 });
+    expect(dictBaselineNarrowed(ap)).toBe(true);
+    expect(dictBaselineScopeLabel('code', ap)).toBe('코드값 · 반영 항목(2건)');
+    // 검색어 앞뒤 공백 · 빈 검색어
+    expect(dictBaselineScopeRecord({ scope: 'filter', q: '  ', filters: {} }).applied).toEqual({ q: null, ids: null });
+    // 빈 양식은 기준본이 없다 — 좁힌 범위 아님
+    expect(dictBaselineNarrowed(dictBaselineScopeRecord({ scope: 'blank', q: '고객', filters: null }))).toBe(false);
+    // 기록의 applied가 원래 요청보다 우선(filters에 st가 있어도 applied에 없으면 좁히지 않음)
+    expect(dictBaselineNarrowed({ scope: 'filter', q: '고객', filters: { st: 'pending' }, applied: { q: null, ids: null } })).toBe(false);
+  });
+  it('[BH-excel-import-052] TP4001-03 — 예전 기록(applied 없음)은 당시 다운로드 동작으로 해석: 검색어는 scope와 상관없이 적용, filters는 반영본의 ids만 적용', () => {
+    expect(dictBaselineNarrowed({ scope: 'org', q: '요구사항' })).toBe(true);
+    expect(dictBaselineScopeLabel('term', { scope: 'org', q: '요구사항' })).toBe('용어 · 검색 결과(요구사항)');
+    expect(dictBaselineNarrowed({ scope: 'filter', q: '', filters: { st: 'pending', dg: 'DG01' } })).toBe(false);
+    expect(dictBaselineScopeLabel('word', { scope: 'filter', q: '', filters: { st: 'pending', dg: 'DG01' } })).toBe('단어 · 기관 사전 전체');
+    expect(dictBaselineNarrowed({ scope: 'filter', q: null, filters: { ids: ['C-1'] } })).toBe(true);
+    expect(dictBaselineScopeLabel('code', { scope: 'filter', q: '고객', filters: { ids: ['C-1', 'C-2'], st: 'pending' } })).toBe('코드값 · 검색 결과(고객) · 반영 항목(2건)');
+    expect(dictBaselineNarrowed({ scope: 'blank', q: '고객' })).toBe(false);
   });
 });
 

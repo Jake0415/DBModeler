@@ -122,7 +122,16 @@ export interface SearchClause {
   any: SearchMatch[];
 }
 export type SearchPlan =
-  | { mode: 'all'; countCap: null }
+  | {
+      mode: 'all';
+      countCap: null;
+      /**
+       * match=list(T-P4-001 · TP4001-01)이고 검색어가 있을 때만 — SQL 검색 갈래 없이 목록 전체를 읽되, 이 검색어의 칸별 일치(listMatchName —
+       * 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어)를 **총건수 계산 · 쪽 나누기 전에** 걸어야 한다(BH-std-common-005 · 008).
+       * 거르지 않으면 검색어와 무관한 목록 · 건수가 나가므로 parseSearchFilters는 { list: true }로 켠 서버(T-P4-002)에서만 match=list를 받는다
+       */
+      list?: { q: string };
+    }
   | {
       /** 붙여 쓴 검색어의 모드 — 2자 이하 = 앞부분 일치 · 3자 이상 = 부분 일치 */
       mode: 'prefix' | 'contains';
@@ -167,8 +176,10 @@ const modeOf = (s: string): 'prefix' | 'contains' => (lenOf(s) <= SEARCH_PREFIX_
  * match=name(TPG6F24-02, 목업 1659 속성 이름 자동완성 · 1660 비슷한 용어): 이름 포함 일치만.
  */
 export function planSearch(q: string, opts: { match?: DictSearchMatchRule } = {}): SearchPlan {
-  // match=list(공통 행정표준코드 목록 — T-P4-001 · F-1262): SQL 갈래 없이 목록 전체를 읽고 칸별 일치(listMatchName)로 거른다(총건수 상한 없음)
-  if (q === '' || opts.match === 'list') return { mode: 'all', countCap: null };
+  if (q === '') return { mode: 'all', countCap: null };
+  // match=list(공통 행정표준코드 목록 — T-P4-001 · F-1262 · TP4001-01): SQL 갈래 없이 목록 전체를 읽되 검색어는 계획에 남긴다 —
+  // 서버는 list.q로 칸별 일치(listMatchName)를 총건수 · 쪽 나누기 전에 건다(총건수 상한 없음)
+  if (opts.match === 'list') return { mode: 'all', countCap: null, list: { q } };
   const split = q.split(' ').filter(Boolean);
   const words = split.length > SEARCH_WORDS_MAX ? [...split.slice(0, SEARCH_WORDS_MAX - 1), split.slice(SEARCH_WORDS_MAX - 1).join('')] : split;
   const joined = words.join('');
@@ -274,8 +285,12 @@ export function planPage(p: { page?: string | number; limit?: string | number; c
 /** 상세 경로 종류 — 모르는 값이면 null(BE: 404가 아니라 400 VALIDATION_FORMAT) */
 export const parseDictKind = (v: string | undefined): DictKind | null => ((DICT_KINDS as readonly string[]).includes(v ?? '') ? (v as DictKind) : null);
 
-/** 검색 필터 — kind = all | 종류, src = all | common | org. 사전은 서버에 하나라 사용자 · 프로젝트 사전 선택값이 없다(ST-R01) */
-export function parseSearchFilters(p: { kind?: string; src?: string; match?: string }): { ok: true; kind: DictSearchKind; src: DictSearchSrc; match: DictSearchMatchRule } | RuleFail {
+/**
+ * 검색 필터 — kind = all | 종류, src = all | common | org. 사전은 서버에 하나라 사용자 · 프로젝트 사전 선택값이 없다(ST-R01).
+ * opts.list(TP4001-01) — match=list는 planSearch 계획의 list.q 칸별 일치를 총건수 · 쪽 나누기 전에 거는 서버만 true로 켠다(T-P4-002).
+ * 켜지 않으면(기본) match=list는 VALIDATION_FORMAT field match — 거르지 않은 전체 목록이 나가지 않게 막는다
+ */
+export function parseSearchFilters(p: { kind?: string; src?: string; match?: string }, opts: { list?: boolean } = {}): { ok: true; kind: DictSearchKind; src: DictSearchSrc; match: DictSearchMatchRule } | RuleFail {
   const kind = p.kind || 'all';
   if (kind !== 'all' && !parseDictKind(kind)) return fail('VALIDATION_FORMAT', 'kind', `종류는 all · ${DICT_KINDS.join(' · ')} 중 하나입니다`);
   const src = p.src || 'all';
@@ -284,6 +299,7 @@ export function parseSearchFilters(p: { kind?: string; src?: string; match?: str
   const match = p.match === undefined ? 'auto' : p.match;
   if (!(DICT_SEARCH_MATCH as readonly string[]).includes(match)) return fail('VALIDATION_FORMAT', 'match', '일치 방식은 auto · contains · name · list 중 하나입니다');
   if (match === 'list' && !isCommonCodeList(kind, src)) return fail('VALIDATION_FORMAT', 'match', '일치 방식 list는 공통 행정표준코드 목록(kind=code · src=common)에서만 씁니다');
+  if (match === 'list' && opts.list !== true) return fail('VALIDATION_FORMAT', 'match', '일치 방식 list는 아직 받지 않습니다 — 칸별 일치를 총건수 · 쪽 나누기 전에 거는 서버에서만 씁니다');
   return { ok: true, kind: kind as DictSearchKind, src: src as DictSearchSrc, match: match as DictSearchMatchRule };
 }
 
@@ -335,13 +351,23 @@ export function listMatchName(q: string, fields: ReadonlyArray<string | null | u
   return words.every(one);
 }
 
-/** 목록 머리 집계(@neodb/domain CommonCodeSummary 모양) — 공통 행정표준코드 전체로 센다. 소관기관 빈 값 · null = 표기 없음(org null, 맨 끝) */
-export function commonCodeSummary(codes: ReadonlyArray<{ orgName: string | null; partial: boolean; linkedTermCount: number }>): {
+/**
+ * 목록 머리 집계(@neodb/domain CommonCodeSummary 모양). 모집단(TP4001-02) = **호출자가 열람할 수 있는** 공통 행정표준코드 전체 —
+ * 열람할 수 없는 시스템의 전용 코드(scope system · targetSystem이 opts.hideSystems에 있음 — 사전 목록 · 상세 · 내려받기와 같은 기준)는 빼고 센다.
+ * 검색어 · 소관기관 · 원문 조건과는 상관없다(같은 열람 범위면 늘 같은 값). 소관기관 빈 값 · null = 표기 없음(org null, 맨 끝)
+ */
+export function commonCodeSummary(
+  codes: ReadonlyArray<{ orgName: string | null; partial: boolean; linkedTermCount: number; scope?: 'common' | 'system'; targetSystem?: string | null }>,
+  opts: { hideSystems: readonly string[] },
+): {
   codes: number; partial: number; full: number; linkedTerms: number; orgs: Array<{ org: string | null; count: number }>;
 } {
   const by = new Map<string | null, number>();
+  if (!opts || !Array.isArray(opts.hideSystems)) throw new TypeError('commonCodeSummary — 열람 범위(hideSystems)를 넘겨야 합니다');
+  const hide = new Set(opts.hideSystems);
+  const seen = codes.filter((c) => !(c.scope === 'system' && c.targetSystem != null && hide.has(c.targetSystem)));
   let partial = 0, linkedTerms = 0;
-  for (const c of codes) {
+  for (const c of seen) {
     const org = c.orgName && c.orgName.trim() ? c.orgName.trim() : null;
     by.set(org, (by.get(org) ?? 0) + 1);
     if (c.partial) partial++;
@@ -349,7 +375,7 @@ export function commonCodeSummary(codes: ReadonlyArray<{ orgName: string | null;
   }
   const orgs = [...by.entries()].map(([org, count]) => ({ org, count }))
     .sort((a, b) => (a.org === null ? 1 : b.org === null ? -1 : a.org.localeCompare(b.org, 'ko')));
-  return { codes: codes.length, partial, full: codes.length - partial, linkedTerms, orgs };
+  return { codes: seen.length, partial, full: seen.length - partial, linkedTerms, orgs };
 }
 
 /* ---------- 필터 팝오버 조건(T-P3-007 · F-305 · F-819) — 목업 dictionary.html f-pop · condState 키 그대로 ---------- */

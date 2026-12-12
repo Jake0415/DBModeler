@@ -383,8 +383,14 @@ export interface DictBatchVerify { total: number; diff: number; rows: DictBatchV
 
 /* ---------- 기준본(편집용 내려받기 기록) 조회 · 범위(T-P4-001 · F-1271 · F-1272, BH-excel-import-003 · 052) ---------- */
 
-/** 기준본 기록의 범위(intake.dict_baselines.scope — 내려받기 요청 DictExportRequest의 scope · q · filters를 그대로 남긴 값) */
-export interface DictBaselineScopeRaw { scope?: unknown; q?: unknown; filters?: unknown }
+/**
+ * 기준본 기록의 범위(intake.dict_baselines.scope — 내려받기 요청 DictExportRequest의 scope · q · filters + applied).
+ * applied(TP4001-03) = 그 다운로드가 **실제로 적용한** 조건 — q = 적용한 검색어(없으면 null) · ids = 항목 ID로 거른 건수(반영본, 안 걸렀으면 null).
+ * 새 기록은 dictBaselineScopeRecord로 만든다. applied가 없는 예전 기록은 당시 다운로드 동작으로 해석한다(dictBaselineApplied)
+ */
+export interface DictBaselineScopeRaw { scope?: unknown; q?: unknown; filters?: unknown; applied?: unknown }
+/** 다운로드에 실제 적용된 조건(DictBaselineScopeRaw.applied) */
+export interface DictBaselineApplied { q: string | null; ids: number | null }
 
 /** 올리기 전 · 묶음 화면의 기준본 한 건(조각 DictBaseline — GET /api/v1/dict-baselines/latest) */
 export interface DictBaseline {
@@ -398,24 +404,52 @@ export interface DictBaseline {
   itemsN: number;
   /** 범위 이름(dictBaselineScopeLabel — ‘용어 · 검색 결과(요구사항)’) */
   scopeLabel: string;
-  /** 검색어 · 필터로 좁혀 내려받음 — true면 범위 밖 행을 비교 · 신청에서 뺀다(dictBaselineNarrowed) */
+  /** 다운로드에 실제 적용된 검색어 · 항목 ID 거르기로 좁혀 내려받음 — true면 범위 밖 행을 비교 · 신청에서 뺀다(dictBaselineNarrowed · TP4001-03) */
   narrowed: boolean;
 }
 
-const filterCount = (f: unknown): number => (f && typeof f === 'object' && !Array.isArray(f) ? Object.keys(f).length : 0);
 const qOf = (q: unknown): string => (typeof q === 'string' ? q.trim() : '');
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** 검색어나 필터로 좁혀 내려받은 기준본인가 — scope filter이고 검색어 · 필터 조건이 하나라도 있을 때만(기관 사전 전체 · 빈 필터는 좁히지 않음) */
-export function dictBaselineNarrowed(s: DictBaselineScopeRaw | null | undefined): boolean {
-  return !!s && s.scope === 'filter' && (qOf(s.q) !== '' || filterCount(s.filters) > 0);
+/**
+ * 기준본 기록 만들기(TP4001-03 — BE 편집용 내려받기 · 반영본이 intake.dict_baselines.scope에 넣는 값). appliedIds = 항목 ID로 실제 거른 목록(반영본) —
+ * 일반 편집용 내려받기는 넘기지 않는다(filters를 적용하지 않으므로). 검색어는 scope(org · filter)와 상관없이 적용된다. 빈 양식(blank)은 아무것도 적용하지 않는다
+ */
+export function dictBaselineScopeRecord(
+  input: { scope: 'filter' | 'org' | 'blank'; q: string | null; filters: Record<string, unknown> | null },
+  appliedIds?: readonly string[] | null,
+): { scope: 'filter' | 'org' | 'blank'; q: string | null; filters: Record<string, unknown> | null; applied: DictBaselineApplied } {
+  const blank = input.scope === 'blank';
+  const q = blank ? '' : qOf(input.q);
+  return { scope: input.scope, q: input.q, filters: input.filters, applied: { q: q || null, ids: !blank && appliedIds ? appliedIds.length : null } };
 }
 
-/** 범위 이름 — ‘{종류} · 검색 결과({q})’ · ‘{종류} · 필터(조건 n개)’ · 둘 다면 이어서, 좁히지 않았으면 ‘{종류} · 기관 사전 전체’ */
+/**
+ * 기준본이 실제로 적용한 조건. applied가 있으면 그 값, 없으면(예전 기록) 당시 다운로드 동작 — 검색어는 scope와 상관없이 적용(dict-batch-files loadOrgItems),
+ * filters는 반영본이 넘긴 ids(배열)만 적용하고 다른 키는 적용하지 않았다. 빈 양식 · 기록 없음 = 아무것도 적용하지 않음
+ */
+export function dictBaselineApplied(s: DictBaselineScopeRaw | null | undefined): DictBaselineApplied {
+  if (!s || s.scope === 'blank') return { q: null, ids: null };
+  if (isObj(s.applied)) {
+    const a = s.applied;
+    return { q: qOf(a.q) || null, ids: typeof a.ids === 'number' && Number.isInteger(a.ids) && a.ids >= 0 ? a.ids : null };
+  }
+  const ids = isObj(s.filters) && Array.isArray(s.filters.ids) ? s.filters.ids.length : null;
+  return { q: qOf(s.q) || null, ids };
+}
+
+/** 실제로 좁혀 내려받은 기준본인가(TP4001-03) — 적용된 검색어나 항목 ID 거르기가 있을 때만. 적용하지 않은 filters 키 · 기관 사전 전체 · 빈 양식은 좁히지 않음 */
+export function dictBaselineNarrowed(s: DictBaselineScopeRaw | null | undefined): boolean {
+  const a = dictBaselineApplied(s);
+  return a.q !== null || a.ids !== null;
+}
+
+/** 범위 이름 — 적용된 조건으로 ‘{종류} · 검색 결과({q})’ · ‘{종류} · 반영 항목(n건)’ · 둘 다면 이어서, 좁히지 않았으면 ‘{종류} · 기관 사전 전체’ */
 export function dictBaselineScopeLabel(kind: DictBatchKind, s: DictBaselineScopeRaw | null | undefined): string {
   const k = DICT_BATCH_KIND_NAME[kind];
-  if (!dictBaselineNarrowed(s)) return `${k} · 기관 사전 전체`;
-  const q = qOf(s!.q), n = filterCount(s!.filters);
-  return [k, q ? `검색 결과(${q})` : '', n ? `필터(조건 ${n}개)` : ''].filter(Boolean).join(' · ');
+  const a = dictBaselineApplied(s);
+  if (a.q === null && a.ids === null) return `${k} · 기관 사전 전체`;
+  return [k, a.q !== null ? `검색 결과(${a.q})` : '', a.ids !== null ? `반영 항목(${a.ids}건)` : ''].filter(Boolean).join(' · ');
 }
 
 /**

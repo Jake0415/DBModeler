@@ -5085,7 +5085,7 @@
           },
           "narrowed": {
             "type": "boolean",
-            "description": "검색어 · 필터로 좁혀 내려받음(@neodb/domain dictBaselineNarrowed) — true면 이 기준본으로 올린 묶음의 범위 밖 행을 비교 · 신청에서 뺀다(DictBatch.outOfScope)"
+            "description": "다운로드에 **실제 적용된** 조건으로 좁혀 내려받음(@neodb/domain dictBaselineNarrowed · TP4001-03) — 적용된 검색어(scope org · filter 모두 — 편집용 내려받기는 scope와 상관없이 q를 건다)나 항목 ID 거르기(반영본)가 있을 때만 true. 일반 편집용 내려받기가 적용하지 않는 filters 키는 좁힌 범위가 아니다. 기준본 기록은 domain dictBaselineScopeRecord(applied — 실제 적용 조건)로 남기고, applied가 없는 예전 기록은 당시 다운로드 동작으로 해석한다(dictBaselineApplied — q는 적용 · filters는 ids만). true면 이 기준본으로 올린 묶음의 범위 밖 행을 비교 · 신청에서 뺀다(DictBatch.outOfScope)"
           }
         }
       }
