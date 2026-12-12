@@ -339,18 +339,21 @@ test('[S-18][BH-import-excel-040][BH-import-excel-073][BH-model-472][BH-standard
   await shot('tmodin', '03-import-done');
 
   // 모델 화면: 진행 띠(BH-model-472 — 머리 아래 ‘처음 표준화 ✓ 모델 등록 → ② …’)
-  // 띠는 그 영역 판정 투영이 지어진 뒤 그려진다(짓는 중이면 숨김 · 폴링 — ModelFlowBand). 가져오기 직후 worker가 다른 투영을 다시 짓는 중이면
-  // (판정 판이 오른 뒤 시험 DB 첫 실행 등) 새 영역 투영이 늦다 — 투영 머리가 fresh가 될 때까지 기다린 뒤 연다(G6F4 수정 2 · 2회 중 1회 재현)
-  await expect
-    .poll(async () => {
-      const r = await api('tmodin').get(`/api/v1/areas/${areaId}/versions/1/std-align?limit=1`);
-      if (r.status() !== 200) return `HTTP ${r.status()}`;
-      const h = ((await r.json()) as { head: { state: string; stale: boolean } }).head;
-      return `${h.state}${h.stale ? ' · stale' : ''}`;
-    }, { timeout: 120_000, intervals: [1_000, 2_000, 3_000], message: '③ 가져온 영역 판정 투영 준비' })
-    .toBe('fresh');
+  // 띠는 그 영역 판정 투영이 지어진 뒤 그려진다(짓는 중이면 숨김 · 화면이 3초 × 10번 다시 읽음 — ModelFlowBand).
+  // 가져오기 직후 바로 연 같은 화면에서 띠가 나타나는지 본다 — API로 먼저 기다리면 화면의 재조회를 건너뛴다(G6F4E-04).
+  // 화면 재조회(약 30초)가 끝날 때까지 투영이 안 지어지면 띠가 끝내 숨는다 — 그때 투영 머리를 관찰에 남긴다(조정자 판단용)
   await openModel(p);
-  await sx(flowband(p), '③ 모델 화면 진행 띠 보임(BH-model-472 — 02-flows 431줄 ‘모델 · 표준 맞추기 · 용어 자동분석 위에 같은 진행 띠’)').toBeVisible();
+  const headNow = async () => {
+    const r = await api('tmodin').get(`/api/v1/areas/${areaId}/versions/1/std-align?limit=1`);
+    if (r.status() !== 200) return `HTTP ${r.status()}`;
+    const h = ((await r.json()) as { head: { state: string; stale: boolean } }).head;
+    return `${h.state}${h.stale ? ' · stale' : ''}`;
+  };
+  const bandSeen = await flowband(p).waitFor({ state: 'visible', timeout: 40_000 }).then(() => true, () => false);
+  if (!bandSeen) note(`③ 모델 화면 진행 띠 40초 안 안 보임 — 그때 투영 머리 ${await headNow()}`);
+  await sx(flowband(p), '③ 모델 화면 진행 띠 보임(BH-model-472 — 02-flows 431줄 ‘모델 · 표준 맞추기 · 용어 자동분석 위에 같은 진행 띠’ · 가져오기 직후 연 같은 화면)').toBeVisible({ timeout: 1_000 });
+  // 다음 표준 맞추기 건수 확인은 투영이 fresh인 뒤에
+  await expect.poll(headNow, { timeout: 120_000, intervals: [1_000, 2_000, 3_000], message: '③ 가져온 영역 판정 투영 준비' }).toBe('fresh');
   await shot('tmodin', '03-model');
   // 표준 맞추기 화면 띠: ① 끝(✓) · 엔터티 2 · 속성 7
   await openStd(p);
