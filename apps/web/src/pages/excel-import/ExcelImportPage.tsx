@@ -7,11 +7,12 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { checkPolicyOf, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
-import { mapHeaders, type HeaderSpec } from '@neodb/rules';
+import { checkPolicyOf, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBaseline, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { canUser, mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
-import { canNow } from '../../session/access';
+import { canNow, meToActor, rulesCtxFor } from '../../session/access';
+import { useCurrentSystem } from '../../shell/openedSystem';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { Icon } from '../../shell/icons';
@@ -30,6 +31,7 @@ import {
   MODE_LOCKED,
   RO_REASON,
   STAGES,
+  VERIFY_POLL_MS,
   TITLE,
   batchFail,
   blText,
@@ -96,7 +98,7 @@ import {
 import { useDictCtx } from '../dictionary/request/ctx';
 import { addRows } from '../dictionary/request/basket';
 import { updateBasketNow } from '../dictionary/request/basketStore';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { actorRefused, holdActorChange } from '../../session/actor';
 import { identityOf, ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { pageReload } from '../../shell/reload';
@@ -125,6 +127,7 @@ export function ExcelImportPage() {
   const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
+  const curSys = useCurrentSystem();
   const toast = useToast();
   const loc = useLocation();
   const uploadIdem = useIdempotency();
@@ -242,6 +245,20 @@ export function ExcelImportPage() {
   /** 지금 고른 파일 · 종류 · 방식 — 늦게 온 올리기 응답을 가려낸다(TP3104-04) */
   const nowRef = useRef({ file, kind, mode });
   nowRef.current = { file, kind, mode };
+  // 올리기 전 기준본 배너(BH-excel-import-003 · F-1272) — 내가 내려받은 이 종류의 가장 최근 편집용 파일 기록(204 = 없음). 읽지 못하면 숨김 열 기준 안내로 둔다.
+  // 계약 operation(dictBaselinesGetLatest)이 생성 타입에 아직 없어 request로 부른다(서버는 T-P4-002)
+  const latestBl = useQuery({
+    queryKey: ['dict-baselines', 'latest', kind],
+    enabled: mode === 'roundtrip' && !batch,
+    retry: false,
+    staleTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const r = await api.request<DictBaseline | undefined>('GET', '/api/v1/dict-baselines/latest', { query: { kind }, signal });
+      // 204 = 내가 내려받은 이 종류의 기준본 기록 없음(계약 — ‘편집용 파일을 먼저 내려받으세요’) · 읽지 못하면 null(숨김 열 기준 안내)
+      if (r.ok && r.status === 204) return 'none' as const;
+      return r.ok && r.data && typeof r.data === 'object' && r.data.kind === kind ? r.data : null;
+    },
+  });
   const [cancelling, setCancelling] = useState(false);
   /** 저장된 묶음(검증을 마친 임시 저장 · 신청된 묶음 열람) — 방식 · 종류를 바꾸지 않는다 */
   const saved = batch && (batch.status === 'ready' || batch.status === 'submitted') ? batch : null;
@@ -464,7 +481,7 @@ export function ExcelImportPage() {
       id: string,
       until: (b: DictBatch, h: HeaderMapLite | null) => boolean,
       onTick: (b: DictBatch, h: HeaderMapLite | null) => void,
-      o: { retries?: number; signal?: AbortSignal } = {},
+      o: { retries?: number; signal?: AbortSignal; every?: number } = {},
     ): Promise<{ b: DictBatch; h: HeaderMapLite | null } | null> => {
       const gen = ++pollGen.current;
       const stop = () => !!o.signal?.aborted || gen !== pollGen.current || !live();
@@ -491,7 +508,7 @@ export function ExcelImportPage() {
         fails = 0;
         onTick(r.data.batch, r.data.headerMap);
         if (r.data.batch.status === 'failed' || until(r.data.batch, r.data.headerMap)) return { b: r.data.batch, h: r.data.headerMap };
-        await sleep(DICT_BATCH_POLL_MS);
+        await sleep(o.every ?? DICT_BATCH_POLL_MS);
         if (stop()) return null;
       }
     },
@@ -558,6 +575,8 @@ export function ExcelImportPage() {
         setBatch(x);
         if (h) setHm(h);
       },
+      // F-1279: 3만 행 검증이 몇 초로 짧아 1초 간격이면 진행 막대가 0 → 한 값으로 건너뛴다 — 검증 단계만 촘촘히 묻는다
+      { every: VERIFY_POLL_MS },
     );
     if (!res || curRef.current !== 4) return;
     if (res.b.status === 'failed') {
@@ -1126,7 +1145,8 @@ export function ExcelImportPage() {
   const pickKeys = (DICT_BATCH_HEADER_SPECS[kind].keys as readonly string[]).filter((k) => !k.startsWith('_'));
   const labels = DICT_BATCH_HEADER_SPECS[kind].labels as Record<string, string>;
   const showNext = !(cur >= 5 && !canWrite);
-  const eb = entry ? entryBanner(entry, canNow(me, 'model.edit', today)) : null;
+  // BH-excel-import-139 · TP4003-04: 다음 단계 줄은 지금 시스템(목업 curSys())의 model.edit — 역할만이 아니라 담당 시스템까지 본다
+  const eb = entry ? entryBanner(entry, !!curSys && canUser(rulesCtxFor(meToActor(me), today), meToActor(me), 'model.edit', { system: curSys })) : null;
   const staleOn = !!stale && canWrite && !!saved;
   // 반영 완료(연결 문서 done) 묶음 — 반영본 내려받기(계약: done이 아니면 409라 단추를 내지 않는다)
   const appliedOk = !!saved && saved.docs[saved.docs.length - 1]?.step === 'done' && (entry?.kind === 'verify' || entry?.kind === 'resume');
@@ -1492,7 +1512,7 @@ export function ExcelImportPage() {
                   <div className="banner success u-mt-8" id="bl-ok">
                     <Icon name="check" />
                     <div id="bl-t">
-                      <Rich text={blText(mode, batch?.baselineId ?? null)} />
+                      <Rich text={blText(mode, batch, latestBl.data ?? null)} />
                     </div>
                   </div>
                 </div>

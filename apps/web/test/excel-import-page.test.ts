@@ -822,12 +822,12 @@ describe('리뷰 1 수정', () => {
     try {
       const { f } = setup('tmod', '/excel-import?kind=단어');
       fireEvent.click(await waitFor(() => screen.getByRole('button', { name: '빈 양식' })));
-      await waitFor(() => expect(saved).toEqual(['빈 양식_표준단어_양식v2.xlsx']));
+      await waitFor(() => expect(saved).toEqual([expect.stringMatching(/^KDA표준사전_단어_[0-9]{8}-[0-9]{4}_빈양식[.]xlsx$/)]));
       const req = sentTo(f, 'POST', /^\/api\/v1\/dict-exports$/);
       expect(req.length).toBe(1);
       expect(req[0]!.body).toEqual({ kind: 'word', scope: 'blank' });
       expect(created.length).toBe(1);
-      await waitFor(() => expect(toasts()).toContain('빈 양식_표준단어_양식v2.xlsx 내려받음 — 안내·목록 시트 포함'));
+      await waitFor(() => expect(toasts()).toContain(`${saved[0]} 내려받음 — 안내·목록 시트 포함`));
     } finally {
       delete U.createObjectURL;
       delete U.revokeObjectURL;

@@ -39,7 +39,7 @@ export function NewEditionTab(p: { nv: NewEdition; me: Me; canCommon: boolean; c
           <span className="sn">1</span>원본 올리기
         </h3>
         <div className="caption muted">행정안전부가 배포한 공공데이터 공통표준 엑셀을 고릅니다. 시트 이름 · 열 이름을 지금 판과 맞춰 봅니다.</div>
-        <Upload nv={nv} />
+        <Upload nv={nv} curVer={p.current?.ver} />
       </section>
       <section className={nv.ready ? 'card' : 'card dim'} id="st2" aria-labelledby="st2-t">
         <h3 id="st2-t">
@@ -80,7 +80,7 @@ function Blocks({ nv, me, canCommon }: { nv: NewEdition; me: Me; canCommon: bool
   const apply = b?.kind === 'open' && nv.openApply ? applyText(nv.openApply) : '';
   return (
     <>
-      {b ? (
+      {b && canCommon ? (
         <div className="banner warning u-mb-8">
           <Icon name="warn" />
           <div className="grow">
@@ -105,7 +105,7 @@ function Blocks({ nv, me, canCommon }: { nv: NewEdition; me: Me; canCommon: bool
 }
 
 /* ---------- 1. 원본 올리기 ---------- */
-function Upload({ nv }: { nv: NewEdition }) {
+function Upload({ nv, curVer }: { nv: NewEdition; curVer: string | undefined }) {
   const file = useRef<HTMLInputElement>(null);
   const b = nv.batch;
   const c = nv.ready;
@@ -126,13 +126,13 @@ function Upload({ nv }: { nv: NewEdition }) {
             e.currentTarget.value = '';
           }}
         />
-        <DimButton id="b-pick" className="btn" reason={nv.block ? nv.block.msg : nv.busy || b?.status === 'reading' ? '원본을 올리는 중입니다' : null} onClick={() => file.current?.click()}>
+        <DimButton id="b-pick" className="btn" reason={nv.pickWhy ?? (nv.busy || b?.status === 'reading' ? '원본을 올리는 중입니다' : null)} onClick={() => file.current?.click()}>
           <Icon name="upload" size={14} />
-          {b ? '다시 고르기' : '원본 파일 고르기'}
+          {b || nv.bad ? '다시 고르기' : '원본 파일 고르기'}
         </DimButton>
-        {b ? (
+        {nv.bad || b ? (
           <span className="fname" id="fname">
-            {b.fileName}
+            {nv.bad ? nv.bad.name : b!.fileName}
           </span>
         ) : null}
         {b?.status === 'reading' ? (
@@ -152,7 +152,15 @@ function Upload({ nv }: { nv: NewEdition }) {
         </div>
       ) : null}
       {nv.batchError ? <div className="caption u-danger u-mt-8">{failText(nv.batchError)}</div> : null}
-      {c ? (
+      {nv.bad ? (
+        <ul className="hchk" id="hchk">
+          {/* BH-std-common-028 · F-1263: 현재 · 앞선 판 파일은 올리지 않고 판 표기 검사 실패 줄 — [다시 고르기]로 더 새 판을 고른다 */}
+          <li>
+            <span className="u-danger">✕</span>
+            판 표기 {nv.bad.ver} — 지금 판 {curVer ?? '—'}보다 새 판이 아님(신청할 수 없음 · 다시 고르기)
+          </li>
+        </ul>
+      ) : c ? (
         <ul className="hchk" id="hchk">
           {[
             `판 표기 ${c.ver} — 지금 판 ${c.baseVer ?? '—'}보다 새 판`,
@@ -227,7 +235,7 @@ function Compare({ nv, canCommon }: { nv: NewEdition; canCommon: boolean }) {
   // 거르지 않았으면 묶음 전체 수로, 걸렀으면 보이는 쪽으로 판정한다
   const allOn = filtered ? free.length > 0 && free.every(on) && !nv.restUnpicked : canPick > 0 && nv.ready.picked >= canPick && free.every(on);
   const someOn = free.some(on) || (!filtered && nv.ready.picked > 0);
-  const lock = !canCommon || nv.block?.kind === 'open';
+  const lock = !canCommon || nv.block?.kind === 'open' || nv.refused;
   return (
     <>
       <div className="caption muted" id="st2-sum">
@@ -493,7 +501,7 @@ function IssueBand(p: { q: Page<CommonRow> | undefined; total: number; cls: 'inf
 function Submit({ nv, me, canCommon, current }: { nv: NewEdition; me: Me; canCommon: boolean; current: CommonEdition | undefined }) {
   const b = nv.ready!;
   const lv = lineView(useDictCtx()?.linePreview);
-  const lock = !canCommon || nv.block?.kind === 'open';
+  const lock = !canCommon || nv.block?.kind === 'open' || nv.refused;
   const roundBad = lock ? null : commonRoundProblem(nv.roundN, current?.round ?? 0);
   const why = nv.deny?.text ?? '';
   const line: Array<[string, string]> = [['올림', me.name], ['DA 승인', lv?.da ?? '신청 뒤 결재함에서 확인합니다'], ...(!lv || lv.final !== null ? [['최종 승인', lv?.final ?? '기관 결재 정책대로'] as [string, string]] : [])];

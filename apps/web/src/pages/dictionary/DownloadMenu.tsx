@@ -16,9 +16,8 @@ import { useToast } from '../../shell/Toast';
 import { Icon } from '../../shell/icons';
 import { saveBlob } from '../ddl/outputsPort';
 import { condParams, searchQuery, type Cond } from './cond';
-import { createDictExport, exportKindOf, type ExportScope } from './exportPort';
+import { blankFileName, blankNote, createDictExport, exportKindOf, type ExportScope } from './exportPort';
 
-export const BLANK_FILE = '빈양식_표준사전_양식v2.xlsx';
 
 /** 현재 검색 결과 항목 안내(목업 316줄) — 기관 항목이 없으면 고를 수 없다 */
 export function filterNote(org: number, all: number): string {
@@ -107,9 +106,10 @@ export function DownloadMenu({ cond }: { cond: Cond }) {
         toast(r.status === 403 ? r.error.message : failureSentence('내려받지 못했습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
         return;
       }
-      const name = r.fileName || (scope === 'blank' ? BLANK_FILE : 'KDA표준사전_기준.xlsx');
+      const kind = exportKindOf(cond.kind);
+      const name = r.fileName || (scope === 'blank' ? blankFileName(kind) : 'KDA표준사전_기준.xlsx');
       saveBlob(r.blob, name);
-      if (scope === 'blank') toast(`${name} — 안내·단어·도메인·용어·코드·목록 시트`, 'info');
+      if (scope === 'blank') toast(blankNote(name, kind), 'info');
       else toast(`${name} — ${scope === 'filter' && c ? `기관 ${c.org}건 · ` : ''}기준본 ${r.baselineId ?? '—'} 기록(빠짐·충돌 판정 기준)`, 'success');
     } finally {
       setBusy(false);

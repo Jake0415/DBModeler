@@ -5,7 +5,7 @@
  * 행위자 헤더 = 화면이 아는 계정(session/actor), 거절(409 SESSION_ACTOR_MISMATCH)은 셸에 알린다(uploadPort와 같은 방식).
  */
 import { actorHeaders, fileNameOf, toApiError, type ApiClient, type ApiResult, type ClientError } from '@neodb/api-client';
-import { apiError, DICT_BATCH_KINDS, type DictBatchKind, type DictKind } from '@neodb/domain';
+import { apiError, DICT_BATCH_KIND_NAME, DICT_BATCH_KINDS, type DictBatchKind, type DictKind } from '@neodb/domain';
 import { currentActor, watchActorFetch } from '../../session/actor';
 
 export type ExportScope = 'filter' | 'org' | 'blank';
@@ -18,6 +18,15 @@ export interface ExportInput {
 export type ExportResult = { ok: true; blob: Blob; fileName: string | null; baselineId: string | null } | { ok: false; status: number; error: ClientError };
 
 export const EXPORT_URL = '/api/v1/dict-exports';
+
+/** 빈 양식 — 한 파일 한 종류(종류 칩, 전체 · 엔터티 용어면 용어). 파일 이름은 서버 규칙 ‘KDA표준사전_{종류}_{yyyymmdd-hhmm}_빈양식.xlsx’(T-P4-010 F-1267 · F-1294) —
+ * 응답에 이름이 없을 때만 같은 규칙으로 만든다 */
+const p2 = (n: number) => String(n).padStart(2, '0');
+export function blankFileName(kind: DictBatchKind, at: Date = new Date()): string {
+  return `KDA표준사전_${DICT_BATCH_KIND_NAME[kind]}_${at.getFullYear()}${p2(at.getMonth() + 1)}${p2(at.getDate())}-${p2(at.getHours())}${p2(at.getMinutes())}_빈양식.xlsx`;
+}
+/** 빈 양식 알림 — ‘{파일} — 안내·{종류}·목록 시트’ */
+export const blankNote = (name: string, kind: DictBatchKind): string => `${name} — 안내·${DICT_BATCH_KIND_NAME[kind]}·목록 시트`;
 
 /** 사전 화면 종류(통합 검색 칩) → 내려받기 종류 — 엑셀 일괄 대상(단어 · 도메인 · 용어 · 코드값)이 아니거나 전체면 용어(계약 kind 필수 · 한 파일 한 종류) */
 export const exportKindOf = (k: string): DictBatchKind => ((DICT_BATCH_KINDS as readonly string[]).includes(k) ? (k as DictBatchKind) : 'term');

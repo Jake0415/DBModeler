@@ -25,7 +25,12 @@ export const GRID_COLS: Readonly<Record<DictBatchKind, readonly GridCol[]>> = {
 /** 칸 이름(행 상세 · 알림 · 찾아 바꾸기 미리보기) — 목업 KC.lbl */
 export const fieldLabel = (kind: DictBatchKind, f: string): string => (DICT_ROW_LABELS[kind] as Record<string, string | undefined>)[f] ?? GRID_COLS[kind].find((c) => c.f === f)?.label ?? f;
 /** 행 상세 값 비교의 칸(목업 KC.cmp) — 도메인 소수점 길이는 길이 칸에 함께 */
-export const cmpFields = (kind: DictBatchKind): readonly DictRowField[] => DICT_BATCH_CMP[kind].filter((f) => !(kind === 'domain' && f === 'scale'));
+export const cmpFields = (kind: DictBatchKind, r?: Pick<DictBatchRow, 'values' | 'fixed' | 'old'>): readonly DictRowField[] => {
+  const fs = DICT_BATCH_CMP[kind].filter((f) => !(kind === 'domain' && f === 'scale'));
+  // BH-excel-import-075(조정자 결정): 도메인 영문약어명 끝(_{타입}{길이})은 계산 값 — 결과 표에 칸이 없어 행 상세 값 비교에 이전 · 새 값 줄로 보인다(서버가 실을 때)
+  const hasAbbr = (v: DictRowValues | null | undefined) => !!v && v.abbr !== undefined;
+  return kind === 'domain' && r && (hasAbbr(r.values) || hasAbbr(r.fixed) || hasAbbr(r.old)) ? [...fs, 'abbr'] : fs;
+};
 
 /* ---------- 행 값 ---------- */
 
@@ -338,6 +343,8 @@ export const frScopeLine = (colLabel: string, whole: boolean, cs: boolean): stri
 export const RULE_REF = ['P-CHARS', 'P-FORM', 'W-ABBRLEN', 'T-ABBRLEN', 'T-ABBR', 'W-ABBRFMT', 'T-SPACE'];
 export function ruleHref(kind: DictBatchKind, r: Pick<DictBatchRow, 'rule' | 'bad'>): string | null {
   if (!r.rule || !RULE_REF.includes(r.rule)) return null;
-  const f = r.rule === 'T-ABBR' ? '' : r.bad === 'name' && /ABBR/.test(r.rule) ? 'abbr' : r.bad || 'name';
+  // 코드값 엑셀 칸 → 검수 기준 칸(domain POLICY_RULE_FIELDS.code — F-1264 G6F1-03): 코드 grp → name · 코드값 v → value · 코드값명 nm → valueName
+  if (kind === 'code') return `/rules?k=code&f=${({ grp: 'name', v: 'value', nm: 'valueName' } as Record<string, string>)[r.bad ?? ''] ?? 'valueName'}`;
+  const f =r.rule === 'T-ABBR' ? '' : r.bad === 'name' && /ABBR/.test(r.rule) ? 'abbr' : r.bad || 'name';
   return `/rules?k=${kind}&f=${f}${r.rule === 'T-ABBR' ? '&sec=naming' : ''}`;
 }

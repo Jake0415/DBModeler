@@ -1286,9 +1286,8 @@ function DictGridInner() {
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
-    // 포커스가 있는 탭에서 옮긴다(보고 있는 탭과 다를 수 있다)
-    const at = (e.target as HTMLElement).closest<HTMLElement>('[data-k]')?.dataset.k;
-    const i = KINDS.indexOf((at ?? S.tab) as GridKind);
+    // 보고 있는 탭에서 옮긴다(목업 ktabs — 자동 활성 탭이라 화살표 = 선택, F-1236 · 02-flows 변경 기록 2026-12-13)
+    const i = KINDS.indexOf(S.tab);
     const j = (i + (e.key === 'ArrowRight' ? 1 : KINDS.length - 1)) % KINDS.length;
     const kk = KINDS[j]!;
     switchTab(kk);

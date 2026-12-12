@@ -12,6 +12,7 @@ import {
   IMPORT_ISSUE_CODES,
   dictBatchStateLabel,
   dictUploadLimitMessage,
+  type DictBaseline,
   type DictBatchKind,
   type DictBatchCounts,
   type DictBatchMode,
@@ -20,6 +21,8 @@ import {
 } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { HeaderMapLite } from './types';
+import { fmtAt } from '../uploads/uploadsRules';
+import { blankFileName } from '../dictionary/exportPort';
 
 /* ---------- 열 매핑(3단계) ---------- */
 
@@ -56,6 +59,8 @@ export const overridesBody = (ov: Record<number, string | null>): Record<string,
 export const TITLE = '사전 엑셀 일괄';
 export const STEP_NAMES = ['방식·종류', '업로드', '열 매핑', '검증·비교', '결과 검토·보정', '신청'] as const;
 export type XStep = 1 | 2 | 3 | 4 | 5 | 6;
+/** 4단계 검증 진행 폴링 간격(F-1279) — worker는 1초 · 5%마다 진행을 기록하므로 그보다 촘촘히 물어 중간 값을 놓치지 않는다. 다른 단계는 DICT_BATCH_POLL_MS */
+export const VERIFY_POLL_MS = 250;
 export const STAGES = ['입력 형식', '업무 규칙', '기준본·현재 사전 비교', '결재 대기 확인'] as const;
 
 /* ---------- 종류 · 방식 ---------- */
@@ -116,7 +121,8 @@ export const kindFromParam = (p: string | null): DictBatchKind => KINDS.find((x)
 export const modeFromParam = (p: string | null): DictBatchMode => (p === 'init' ? 'init' : 'roundtrip');
 /** 머리 배지 — ‘기관 사전 · 표준{종류}’ + 묶음 번호 */
 export const crumbText = (k: DictBatchKind, no?: string | null): string => `기관 사전 · ${kindDef(k).label}${no ? ` · ${no}` : ''}`;
-export const blankFormName = (k: DictBatchKind): string => `빈 양식_${kindDef(k).sheet}_양식v2.xlsx`;
+/** 빈 양식 파일 이름(응답에 이름이 없을 때) — 서버 규칙 KDA표준사전_{종류}_{yyyymmdd-hhmm}_빈양식.xlsx(T-P4-010 F-1267, 사전 내려받기와 같은 함수) */
+export const blankFormName = (k: DictBatchKind, at: Date = new Date()): string => blankFileName(k, at);
 
 /** 받침이 있으면 ‘이’, 없으면 ‘가’(한글이 아니면 ‘이’) */
 const iGa = (w: string): string => {
@@ -131,10 +137,21 @@ export function missingText(labels: Readonly<Record<string, string>>, missing: r
 }
 export const MISSING_HINT = '필수 항목을 모두 연결하세요';
 
-/** 2단계 기준본 배너(목업 drawBL) — 기준본은 파일의 숨김 열에서 서버가 읽는다(올리기 전에는 아직 모름) */
-export function blText(mode: DictBatchMode, baselineId: string | null): string {
+/**
+ * 2단계 기준본 배너(목업 drawBL · BH-excel-import-003). 묶음이 있으면 그 묶음이 고정한 기준본(batch.baseline — 범위 이름),
+ * 올리기 전이면 내가 내려받은 가장 최근 기준본(GET dict-baselines/latest — ‘{시각} {이름}이 내려받은 … ({범위} · n건)’).
+ * 둘 다 모르면(기록 없음 · 읽기 실패) 숨김 열 기준 안내
+ */
+/** latest: 기준본 기록 · 'none' = 기록 없음(204 — 계약 ‘편집용 파일을 먼저 내려받으세요’ 안내, TP4003-06) · null = 읽지 못함(숨김 열 기준 안내) */
+export function blText(mode: DictBatchMode, batch: { baselineId: string | null; baseline?: DictBaseline | null } | null, latest: DictBaseline | 'none' | null = null): string {
   if (mode === 'init') return '<b>초기 적재</b> — 기준본 없이 새 항목만 등록합니다. 빠짐·충돌 판정은 하지 않습니다.';
-  if (baselineId) return `<b>기준본 ${baselineId}</b> — 이 묶음이 고정한 편집용 파일 기준입니다. 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.`;
+  const tail = ' 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.';
+  if (batch?.baselineId) {
+    const scope = batch.baseline?.id === batch.baselineId ? batch.baseline.scopeLabel : '';
+    return `<b>기준본 ${batch.baselineId}</b> — 이 묶음이 고정한 편집용 파일 기준입니다${scope ? `(${scope})` : ''}.${tail}`;
+  }
+  if (!batch && latest === 'none') return '<b>편집용 파일을 먼저 내려받으세요</b> — 내가 내려받은 이 종류의 기준본 기록이 없습니다. 올린 파일은 편집용 파일의 숨김 열(항목 ID·버전·기준본)로 내려받은 기준본을 찾아 판정합니다.';
+  if (!batch && latest && latest !== 'none') return `<b>기준본 ${latest.id}</b> — ${fmtAt(latest.at)} ${latest.byName}이 내려받은 편집용 파일 기준입니다(${latest.scopeLabel} · ${latest.itemsN.toLocaleString('en-US')}건).${tail}`;
   return '<b>편집용 파일 기준</b> — 편집용 파일의 숨김 열(항목 ID·버전·기준본)로 내려받은 기준본을 찾아, 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.';
 }
 

@@ -11,7 +11,7 @@ import { useMeData, useToday } from '../context';
 import { screenOf } from '../screens';
 import { canNow } from '../session/access';
 import { ModelTree } from './ModelTree';
-import { OpenedSystemContext } from './openedSystem';
+import { OpenedSystemCodeContext, OpenedSystemContext } from './openedSystem';
 import { FlashFromNav, ToastProvider, Toasts } from './Toast';
 import { IdleWatch } from './IdleWatch';
 import { ActorMismatchWatch } from '../session/ActorMismatchWatch';
@@ -46,6 +46,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
     <ToastProvider>
       <ShellDialogsProvider>
       <OpenedSystemContext.Provider value={setOpenedSys}>
+      <OpenedSystemCodeContext.Provider value={openedSys}>
       <div id="app" className={cls}>
         <TopBar family={screen?.family} pathname={pathname} />
         {showTree && <ModelTree min={min} onToggle={() => setMin(!min)} onNoRoom={() => setNoRoom(pathname)} pathname={pathname} curSys={openedSys} />}
@@ -62,6 +63,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
         <PrefsApply />
         <IdleWatch />
       </div>
+      </OpenedSystemCodeContext.Provider>
       </OpenedSystemContext.Provider>
       </ShellDialogsProvider>
     </ToastProvider>

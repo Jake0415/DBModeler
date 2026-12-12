@@ -9,6 +9,7 @@ import type { Me } from '@neodb/api-client';
 import { renderApp } from './render';
 import { ME_QUERY_KEY } from '../src/session/sessionIdentity';
 import { meOf } from './fixtures';
+import { sys } from './catalogServer';
 import { batchOf, fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBatchServer';
 import type { DictBatch, DictBatchRow, DictBatchSubmit } from '../src/pages/excel-import/types';
 import { readBasket } from '../src/pages/dictionary/request/basket';
@@ -40,6 +41,8 @@ let meHoldSignal: AbortSignal | null | undefined;
 let rolesNow: Me['roles'] | null = null;
 /** 있으면 최근 업로드 ‘내 것’ 응답을 이 약속이 풀릴 때까지 늦춘다 */
 let listMeHold: Promise<void> | null = null;
+/** 시스템 목록(지금 시스템 = 마지막으로 연 시스템, 없으면 첫 시스템 — BH-excel-import-139 판정 대상) */
+let systems: string[] = ['ERP'];
 /** 2단계 — 엑셀 파일 고르기 */
 async function pickXlsx() {
   const input = await findEl<HTMLInputElement>('#file-in');
@@ -67,6 +70,7 @@ function setup(meId = 'tmod', path = '/excel-import?resume=b-7', prep?: (f: Fake
       const roles = rolesNow ?? meOf('tda').roles;
       return h.then(() => ({ status: 200, body: { ...meOf('tda'), roles } }));
     }
+    if (p === '/api/v1/systems') return { status: 200, body: { items: systems.map((code) => sys({ code })), nextCursor: null } };
     if (p === '/api/v1/auth/me' && meNow) return { status: 200, body: { ...meOf(meNow), ...(rolesNow ? { roles: rolesNow } : {}) } };
     const listed = f.responder(url, init);
     // 최근 업로드 ‘내 것’ — 서버처럼 내 묶음만, listMeHold가 있으면 풀릴 때까지 늦춘다
@@ -114,6 +118,7 @@ beforeEach(() => {
   meHoldSignal = undefined;
   rolesNow = null;
   listMeHold = null;
+  systems = ['ERP'];
 });
 afterEach(() => {
   cleanup();
@@ -863,6 +868,16 @@ describe('들어온 길 — 이어서 작업 · 신청된 묶음 · 다른 사�
   it('[BH-excel-import-139] 모델 편집 권한이 없으면(기관 담당자) 다음 단계 줄을 숨긴다', async () => {
     setup('town', undefined, (f) => (f.state.batch = ready({ by: 'town', status: 'submitted', state: '반영됨', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 2, sub: {} }] })));
     await waitFor(() => expect(banner()).toContain('REQ-2026-0031 완료. 신청된 묶음은 조회 전용입니다'));
+    expect(banner()).not.toContain('모델을 가져오세요');
+    expect($('#resume-banner a[href="/import-excel"]')).toBeNull();
+  });
+
+  it('[BH-excel-import-139] 지금 시스템이 담당 밖이면(다른 시스템만 담당하는 모델러) 다음 단계 줄을 숨긴다(TP4003-04)', async () => {
+    systems = ['MES', 'ERP'];
+    localStorage.setItem('neodb-tree3-tmod', JSON.stringify({ sys: 'MES' }));
+    setup('tmod', undefined, (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'da', title: 't', part: 0, n: 2, sub: {} }] })));
+    await waitFor(() => expect(banner()).toContain('REQ-2026-0031 DA 승인. 신청된 묶음은 조회 전용입니다'));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(banner()).not.toContain('모델을 가져오세요');
     expect($('#resume-banner a[href="/import-excel"]')).toBeNull();
   });

@@ -3,7 +3,8 @@
  * 검사 규칙은 서버가 판정한다(문제 문구 = 서버 msg 그대로). 화면은 서버 요약 · 계획 · 적용 가능 판정(commitGate)을 목업 문구로 옮길 뿐이다.
  */
 import type { Area, ImportIssue, ImportStdEst, ImportIssueLevel, ImportTarget, Me, ModelImportPlan, PlanTable } from '@neodb/api-client';
-import { canUser } from '@neodb/rules';
+import { canUser, permOf } from '@neodb/rules';
+import { ROLE_NAME, type Role } from '@neodb/domain';
 import { accessFor, meToActor, rulesCtxFor, type Access } from '../../session/access';
 
 /** 올리기 상한 — 목업 779줄 · 계약 업로드 10MiB */
@@ -18,6 +19,8 @@ export type Gate = ModelImportPlan['commitGate'];
 export const T = {
   title: '모델 엑셀 가져오기(정의서)',
   noRole: '모델러가 담당 시스템에서만 가져올 수 있습니다',
+  /** model.edit 역할이 없는 계정의 2단계 자리 안내(BH-import-excel-100 — 역할 이름은 PERMS model.edit의 허용 역할) */
+  readOnly: `조회 전용 — ERD 엑셀 가져오기는 담당 시스템의 ${permOf('model.edit').roles.map((r) => ROLE_NAME[r as Role] ?? r).join(' · ')}만 할 수 있습니다. 양식은 내려받을 수 있습니다.`,
   noCreate: '업무 영역을 만들 권한이 없습니다',
   nameRequired: '이름을 입력하세요',
   nameDup: '이 시스템에 같은 이름의 업무 영역이 있습니다(보관함 포함)',

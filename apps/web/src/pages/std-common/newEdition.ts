@@ -46,7 +46,7 @@ export interface UploadBlock { kind: 'done' | 'open'; msg: string; doc?: CommonD
 export function uploadBlock(x: { ver: string | null; current: Ed | null; open: OpenIn; curDoc?: string | null }): UploadBlock | null {
   const deny = commonUploadDeny({ ver: x.ver ?? '9999.12', current: x.current, open: !!x.open });
   if (deny === 'done')
-    return { kind: 'done', msg: x.ver === x.current!.ver ? `공통표준 ${x.ver}는 이미 현재 판입니다(반영 문서 ${x.curDoc || '—'}).` : `공통표준 ${x.ver}는 지금 판 ${x.current!.ver}보다 앞선 판이라 올릴 수 없습니다.` };
+    return { kind: 'done', msg: x.ver === x.current!.ver ? `공통표준 ${x.ver}는 이미 현재 판입니다(반영 문서 ${x.curDoc || '—'}) — 더 새 판 파일을 다시 고르세요.` : `공통표준 ${x.ver}는 지금 판 ${x.current!.ver}보다 앞선 판이라 올릴 수 없습니다.` };
   if (deny === 'open') {
     const d = x.open === 'hidden' ? null : x.open;
     return d
@@ -54,6 +54,12 @@ export function uploadBlock(x: { ver: string | null; current: Ed | null; open: O
       : { kind: 'open', msg: '진행 중인 공통표준 신청이 있습니다 — 끝날 때까지 새 신청을 올릴 수 없습니다.' };
   }
   return null;
+}
+
+/** [원본 파일 고르기]를 흐리는 이유 — 진행 중인 공통표준 신청(목업 openWhy · BH-std-common-029). 역할과 상관없이 */
+export function pickBlock(open: OpenIn): string | null {
+  if (!open) return null;
+  return open === 'hidden' ? '진행 중인 공통표준 신청이 있습니다 — 끝날 때까지 새 원본을 고를 수 없습니다.' : `공통표준 신청 ${open.id}(${STEP_NAME[open.step]} 차례)가 진행 중입니다 — 끝날 때까지 새 원본을 고를 수 없습니다.`;
 }
 
 export const STALE_TEXT = '비교한 뒤 사전이나 판이 바뀌었습니다 — 원본을 다시 올려야 합니다';

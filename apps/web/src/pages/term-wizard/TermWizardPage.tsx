@@ -251,6 +251,8 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const [docIds, setDocIds] = useState<string[]>([]);
   const [docOf, setDocOf] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  /** ④ · ⑤ 처리 한 번에 하나(TP4003-05) — 계정 확인 전부터 잠근다 */
+  const acting = useRef(false);
   const [reqOpen, setReqOpen] = useState(false);
   const [preview, setPreview] = useState<ReadonlyMap<string, StdAlignWizardChange> | null>(null);
   const [stale, setStale] = useState<Record<string, Stale>>({});
@@ -652,6 +654,15 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     if (denyWhy) toast(denyWhy, roWhy ? 'danger' : 'info');
     return !denyWhy;
   };
+  // BH-term-wizard-069: ④ · ⑤ 처리 전에 다른 탭에서 로그인 사용자가 바뀌었는지(같은 세션 쿠키) 묻는다 — 바뀌었으면 처리하지 않고 [새로고침]
+  const sameUser = async (): Promise<boolean> => {
+    const who = await api.call('authGetMe', {});
+    if (who.ok && who.data.id !== me.id) {
+      toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      return false;
+    }
+    return true;
+  };
   const ctxQ = search.e ? `&e=${enc(search.e)}${search.a ? `&a=${enc(search.a)}` : ''}` : '';
   const ret = enc(`/term-wizard?area=${enc(areaId)}&from=${search.from}&resume=1${ctxQ}`);
   const dictHref = link(`/dictionary?basket=1&ret=${ret}`);
@@ -661,8 +672,22 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
     ...(x.kind === 'term' && x.dom !== '—' ? { dom: x.dom } : {}),
     ...(x.parts.length ? { parts: x.parts.map((p) => p.w) } : {}),
   });
+  // TP4003-05: 계정 확인을 기다리는 사이 다시 누르면 처리가 두 번 시작되지 않게 — 확인 전에 잠그고, 확인이 실패하거나 계정이 바뀌어도 푼다
+  const once = async (go: () => Promise<unknown>) => {
+    if (acting.current) return;
+    acting.current = true;
+    try {
+      if (await sameUser()) await go();
+    } finally {
+      acting.current = false;
+    }
+  };
+  // TP4003-02: [바구니에 담기]도 다른 처리 버튼과 같은 계정 변경 확인 — 바뀌었으면 앞 계정의 바구니에 담지 않고 [새로고침] 알림만(목업 term-wizard.html toBasket)
   const toBasket = () => {
-    if (!guard() || !reqable.length) return;
+    if (!guard() || !reqable.length || busy) return;
+    void once(async () => putBasket());
+  };
+  const putBasket = () => {
     let n = { added: 0, skipped: 0 };
     updateBasket((b) => {
       const r = addRows({ ...b, id: b.id ?? newRowKey() }, reqable.map((x) => toRow(x, newRowKey())));
@@ -674,6 +699,9 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   };
   const toCands = async () => {
     if (!guard() || !picked.length || busy) return;
+    await once(() => regCands());
+  };
+  const regCands = async () => {
     const list = picked.map((x): CandRegisterItem => ({
       kind: x.kind === 'word' ? 'word' : 'term', name: x.name, ...(x.abbr ? { abbr: x.abbr } : {}),
       places: x.at.map((r) => ({ areaId, ver, entId: r.entityId, entName: r.entityName, attrId: r.kind === 'attr' ? r.itemId : null, attrName: r.kind === 'attr' ? r.name : null })),
@@ -699,6 +727,9 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const submit = async (why: string) => {
     if (!guard() || busy) return;
     if (!canRequest) return toast('사전 신청 권한이 없습니다 — [후보 큐로]를 쓰세요', 'danger');
+    await once(() => submitNow(why));
+  };
+  const submitNow = async (why: string) => {
     const s0 = seq.current;
     const R = reqRows;
     const keys = reqable.map((x) => x.key);
@@ -819,6 +850,9 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
   const unclear = useRef<{ body: WizardApply; rows: ApplyRow[]; key: string; epoch: number; all: ApplyRow[]; conf: number } | null>(null);
   const applyNow = async () => {
     if (!guard() || busy) return;
+    await once(() => applyLocked());
+  };
+  const applyLocked = async () => {
     setBusy(true);
     try {
       await applyOnce();

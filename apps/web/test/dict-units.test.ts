@@ -216,10 +216,14 @@ describe('공통표준 판 표기(SC-18)', () => {
     ]);
   });
   it('[BH-std-common-003][BH-std-common-010] 주소 — ?tab=new · hist, q · sel, ?code=는 sel 별칭 · 다른 키는 둔다', () => {
-    expect(readStd('?tab=hist&q=성별&code=C-1')).toEqual({ tab: 'hist', q: '성별', sel: 'C-1' });
-    expect(readStd('?tab=zz&sel=C-2&code=C-1')).toEqual({ tab: 'codes', q: '', sel: 'C-2' });
+    expect(readStd('?tab=hist&q=성별&code=C-1')).toEqual({ tab: 'hist', q: '성별', sel: 'C-1', org: '', part: '' });
+    expect(readStd('?tab=zz&sel=C-2&code=C-1')).toEqual({ tab: 'codes', q: '', sel: 'C-2', org: '', part: '' });
     expect(writeStd('?as=lee&code=C-1', { tab: 'codes', q: '', sel: '' })).toBe('?as=lee');
     expect(writeStd('', { tab: 'new', q: '성별', sel: 'C-1' })).toBe('?tab=new&q=%EC%84%B1%EB%B3%84&sel=C-1');
+    // T-P4-003: 소관기관 · 원문 칩(BH-std-common-006 · 007) — 모르는 원문 값은 버린다
+    expect(readStd('?org=-&part=p')).toMatchObject({ org: '-', part: 'p' });
+    expect(readStd('?part=zz').part).toBe('');
+    expect(writeStd('?org=x&part=f', { tab: 'codes', q: '', sel: '', org: '행정안전부', part: 'p' })).toBe('?org=%ED%96%89%EC%A0%95%EC%95%88%EC%A0%84%EB%B6%80&part=p');
   });
 });
 

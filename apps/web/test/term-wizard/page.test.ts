@@ -559,6 +559,67 @@ describe('⑤ 모델 반영', () => {
     expect($('#m-rows').textContent).toBe('반영할 변경이 없습니다포함한 항목이 이미 모델과 같습니다. ②에서 포함할 항목을 고르세요.');
     expect(($('#m-go') as HTMLButtonElement).disabled).toBe(true);
   });
+  it('[BH-term-wizard-069] 다른 탭에서 로그인 사용자가 바뀐 뒤 ④ · ⑤ 처리 — ‘다른 탭에서 사용자가 바뀌었습니다(지금 <이름>) — 새로고침한 뒤 다시 처리하세요’ + [새로고침], 처리하지 않음', async () => {
+    let other = false;
+    const { f } = await APPLY((x) => {
+      const inner = x.responder;
+      x.responder = (url, init) =>
+        other && new URL(url, 'http://x').pathname === '/api/v1/auth/me' ? { status: 200, body: { ...meOf('tda'), name: '다른사람' } } : inner(url, init);
+    });
+    other = true;
+    click('#m-go');
+    await has('다른 탭에서 사용자가 바뀌었습니다(지금 다른사람) — 새로고침한 뒤 다시 처리하세요');
+    expect(btn('새로고침')).toBeTruthy();
+    expect(sent(f, 'wiz-apply')).toHaveLength(0);
+    // ④ 후보 큐로 · 바로 신청도 같은 확인
+    cleanup();
+    let other2 = false;
+    const r = await analyzed('?area=a1', 'tmodin', (x) => {
+      const inner = x.responder;
+      x.responder = (url, init) =>
+        other2 && new URL(url, 'http://x').pathname === '/api/v1/auth/me' ? { status: 200, body: { ...meOf('tda'), name: '다른사람' } } : inner(url, init);
+    });
+    await to(4);
+    other2 = true;
+    click('#g-cand');
+    await has('다른 탭에서 사용자가 바뀌었습니다(지금 다른사람) — 새로고침한 뒤 다시 처리하세요');
+    expect(sent(r.f, 'cand')).toHaveLength(0);
+    // ④ [바구니에 담기]도 같은 확인 — 앞 계정의 바구니에 담지 않고 [새로고침] 알림만(TP4003-02 · 목업 term-wizard.html toBasket)
+    document.querySelectorAll('.toast').forEach((t) => t.remove());
+    click('#g-basket');
+    await has('다른 탭에서 사용자가 바뀌었습니다(지금 다른사람) — 새로고침한 뒤 다시 처리하세요');
+    expect(localStorage.getItem('neodb-basket-tmodin')).toBeNull();
+    expect(screen.queryByText(/바구니에 \d+건 담았습니다/)).toBeNull();
+  });
+  it('계정 확인을 기다리는 동안 다시 눌러도 — 처리는 한 번만 시작한다(TP4003-05)', async () => {
+    let me = 0;
+    let armed = false; // 셸이 처음 묻는 /auth/me는 막지 않는다
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const r = await analyzed('?area=a1', 'tmodin', (x) => {
+      const inner = x.responder;
+      x.responder = async (url, init) => {
+        if (armed && new URL(url, 'http://x').pathname === '/api/v1/auth/me') {
+          me += 1;
+          await gate;
+        }
+        return inner(url, init);
+      };
+    });
+    await to(4);
+    armed = true;
+    const before = me;
+    click('#g-cand');
+    click('#g-cand');
+    await waitFor(() => expect(me).toBe(before + 1));
+    release();
+    await has(/후보 큐에 \d+건/);
+    expect(me).toBe(before + 1);
+    const n = sent(r.f, 'cand').length;
+    expect(n).toBeGreaterThan(0);
+    await new Promise((res) => setTimeout(res, 50));
+    expect(sent(r.f, 'cand')).toHaveLength(n);
+  });
   it('[BH-term-wizard-068][BH-term-wizard-086] 모델에 반영 — source wizard · was · 결과 · 다음 화면 · 저장한 분석 지움', async () => {
     const { f } = await APPLY();
     await waitFor(() => expect(f.draft).not.toBeNull());

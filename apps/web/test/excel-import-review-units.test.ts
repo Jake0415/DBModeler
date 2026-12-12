@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { DictBatchRow } from '../src/pages/excel-import/types';
 import {
   cellView,
+  cmpFields,
+  fieldLabel,
   errRules,
   frBlock,
   frEdits,
@@ -113,6 +115,15 @@ describe('칸 표시 · 판정 문구', () => {
     expect(afterVerdict({ st: 'err', why: '미등록 단어', warn: null })).toBe('칸은 통과했지만 아직 오류: 미등록 단어');
     expect(afterVerdict({ st: 'pre', why: 'x', warn: null })).toBe('형식은 통과 · 구성 단어 승인 대기로 보류');
   });
+  it('[BH-excel-import-075] 도메인 — 계산된 도메인명을 고친 칸(파일 값 → 새 값)으로, 영문약어명 이전 · 새 값은 행 상세 값 비교 줄로(조정자 결정)', () => {
+    const r = row({ n: 1, values: { dg: '명', type: 'V', len: '93', name: '명V93', abbr: 'NM_V93' }, fixed: { len: '91', name: '명V91', abbr: 'NM_V91' } });
+    expect(cellView(r, 'name')).toEqual({ t: 'fix', v: '명V93', file: '명V91' });
+    expect(cmpFields('domain', r)).toContain('abbr');
+    expect(fieldLabel('domain', 'abbr')).toBe('영문약어명');
+    // 약어가 없는 도메인 행 · 다른 종류는 그대로
+    expect(cmpFields('domain', row({ n: 2, values: { dg: '명', type: 'V', len: '9' } }))).not.toContain('abbr');
+    expect(cmpFields('term', r)).toEqual(['name', 'dom', 'desc']);
+  });
   it('[BH-excel-import-079] 코드값 행 이름 = 값 + 이름', () => {
     expect(rowName('code', row({ n: 1, values: { grp: 'G', v: 'A', nm: '진행' } }))).toBe('A 진행');
   });
@@ -121,6 +132,10 @@ describe('칸 표시 · 판정 문구', () => {
     expect(ruleHref('word', { rule: 'W-ABBRLEN', bad: 'name' })).toBe('/rules?k=word&f=abbr');
     expect(ruleHref('term', { rule: 'T-ABBR', bad: 'name' })).toBe('/rules?k=term&f=&sec=naming');
     expect(ruleHref('term', { rule: 'D-NOTFOUND', bad: 'dom' })).toBeNull();
+    // F-1264(G6F1-03): 코드값 칸은 검수 기준 화면의 칸 이름으로(코드값명 nm → valueName · 코드값 v → value) — 규칙 줄이 펼쳐진다
+    expect(ruleHref('code', { rule: 'P-CHARS', bad: 'nm' })).toBe('/rules?k=code&f=valueName');
+    expect(ruleHref('code', { rule: 'P-CHARS', bad: 'v' })).toBe('/rules?k=code&f=value');
+    expect(ruleHref('code', { rule: 'P-FORM', bad: 'grp' })).toBe('/rules?k=code&f=name');
   });
   it('[BH-excel-import-082] 1음절 분해 후보', () => {
     expect(oneSyllable('검+사+결과 · INSP_RSLT')).toBe(true);
