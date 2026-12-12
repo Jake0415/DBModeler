@@ -7,6 +7,7 @@ import type { Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { PW, addUser, appUrl, startApi, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
+import { DictService } from '../../src/dict/dict.service.js';
 
 /*
  * T-P3-056 통합 — 사전 항목 한 버전 엑셀(GET /dictionary/{kind}/{id}/versions/{ver}/xlsx, BH-dictionary-086 · F-1235):
@@ -163,6 +164,37 @@ describe('통합: 사전 항목 한 버전 엑셀(T-P3-056)', () => {
     expect(await sheet(2)).toEqual(v2);
     expect(await sheet(3), '설명만 바꾼 버전도 그 시점 코드값 전체').toEqual(v2);
     expect(await sheet(4), '사용 중지 버전도 그 시점 코드값 전체').toEqual(v2);
+  });
+
+  it('[BH-dictionary-086] 반영 이력을 읽은 뒤 · 지금 코드값을 읽기 전에 코드값 변경 승인이 끼어도 옛 버전 엑셀은 그 시점 값 — 한 스냅샷에서 읽는다(TP3056-01)', async () => {
+    const VH = ['코드값', '코드값명', '상위 코드값', '순서', '유효 시작일', '유효 종료일', '상태'];
+    const cdoc = await approved([{ key: 'c', kind: 'code', op: 'add', name: '경합코드', abbr: 'VRACE_CD', after: { ownType: 'CHAR', ownLength: 2, values: [{ value: '01', meaning: '처음', sort: 1 }] } }]);
+    const cr = await req('GET', '/dictionary/changes?per=all&limit=200', { who: 'vmod' });
+    const cid = (cr.body.items as Array<{ docId: string; itemId: string }>).find((x) => x.docId === cdoc)!.itemId;
+    // 버전 엑셀이 반영 이력을 읽은 뒤 · 지금 코드값을 읽기 직전에 V2(코드값 변경) 승인이 커밋된다 — 지연 주입.
+    // 이력에 코드값이 없는 버전(예: 코드값 없이 반영된 옛 기록)은 ‘지금 코드값’이 그 버전 값이 되므로, 그 읽기는 이력과 같은 스냅샷이어야 한다.
+    const svc = api.app.get(DictService) as unknown as { codeValuesNow: (...a: unknown[]) => Promise<Array<Record<string, unknown>>> };
+    const orig = svc.codeValuesNow.bind(svc);
+    let injected = 0;
+    let seen: Array<Record<string, unknown>> = [];
+    svc.codeValuesNow = async (...a: unknown[]) => {
+      if (!injected++) await approved([{ key: 'c', kind: 'code', op: 'change', itemId: cid, itemVer: 1, name: '경합코드', abbr: 'VRACE_CD', after: { values: [{ value: '01', meaning: '바뀜', sort: 1 }, { value: '09', meaning: '새값', sort: 9 }] } }]);
+      seen = await orig(...a);
+      return seen;
+    };
+    try {
+      const r = await xlsx('vmod', 'code', cid, 1);
+      expect(r.status, r.raw).toBe(200);
+      expect(injected, '지연 주입이 실제로 두 읽기 사이에 끼었다').toBe(1);
+      expect(seen.map((v) => [v.value, v.meaning]), '지금 코드값 읽기가 이력과 같은 스냅샷 — 끼어든 V2 값이 보이지 않는다').toEqual([['01', '처음']]);
+      const rows = sheetRows(zipText(r.buf, 'xl/worksheets/sheet1.xml'));
+      expect(rows.slice(rows.findIndex((x) => x.join() === VH.join())), 'V1 엑셀에 V2 코드값이 섞이지 않는다').toEqual([VH, ['01', '처음', '1', '사용']]);
+    } finally {
+      svc.codeValuesNow = orig;
+    }
+    // 승인은 정말 반영됐다 — V2 엑셀은 새 값
+    const v2 = sheetRows(zipText((await xlsx('vmod', 'code', cid, 2)).buf, 'xl/worksheets/sheet1.xml'));
+    expect(v2).toContainEqual(['09', '새값', '9', '사용']);
   });
 
   it('[BH-dictionary-086] 반영 기록이 50건을 넘어도 앞 버전을 내려받는다 — 화면용 최근 50건에서 찾지 않는다(TP3056-05)', async () => {

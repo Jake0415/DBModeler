@@ -56,6 +56,7 @@ let area2 = '';
 let area3 = '';
 let excelFinal = '';
 let excelDa = '';
+let excelBaseline = '';
 const find = (name: string) => {
   const f = ids[name];
   if (!f) throw new Error(`시험 자료 없음: ${name}`);
@@ -90,10 +91,16 @@ test.beforeAll(async () => {
   for (const t of [TU, TU2, TU3]) await waitUsage(base(), find(t.name));
   // 엑셀 일괄 문서 둘 — tmod이 올려 신청. 최종 승인이 있는 것(049 — 결재선의 town도 본다) · 없는 것(122 — DA 승인으로 반영, 결재선은 낼 때 굳는다)
   const m = await apiLogin(base(), 'tmod');
-  const excel = async (tail: string, abbr: string) => submitApi(m, (await readyBatch(m, 'word', `P3COVB-${abbr}.xlsx`, await smallXlsx(WORD_HEAD, [[`${M}${tail}`, abbr, `${abbr} word`, '엑셀로 올린 단어']]))).id, `P3COVB 엑셀 ${tail}`);
+  const excel = async (tail: string, abbr: string, extra: Record<string, string> = {}) =>
+    submitApi(m, (await readyBatch(m, 'word', `P3COVB-${abbr}.xlsx`, await smallXlsx(WORD_HEAD, [[`${M}${tail}`, abbr, `${abbr} word`, '엑셀로 올린 단어']]), extra)).id, `P3COVB 엑셀 ${tail}`);
   try {
     await finalDict(true);
-    excelFinal = await excel('엑셀가', 'SGBX');
+    // 편집용 내려받기 — 서버가 기준본을 기록하고 번호를 머리로 준다(075 ‘기준본 …’). 파일에 없는 기관 단어는 기본 무시(BH-excel-import-089)
+    const ex = await m.post('/api/v1/dict-exports', { data: { kind: 'word', scope: 'org' } });
+    expect(ex.status(), ex.ok() ? '' : await ex.text()).toBe(200);
+    excelBaseline = ex.headers()['x-baseline-id'] ?? '';
+    expect(excelBaseline).toMatch(/^BL-\d{8}-\d{4}/);
+    excelFinal = await excel('엑셀가', 'SGBX', { baselineId: excelBaseline });
     await finalDict(false);
     excelDa = await excel('엑셀나', 'SGBY');
   } finally {
@@ -130,10 +137,10 @@ async function docTab(p: Page, name: string | RegExp) {
   return docPanel(p).getByRole('tabpanel');
 }
 /** 엑셀 일괄 문서(사전 엑셀 일괄 SC-13 신청)의 신청자 · 업로드 묶음 */
-async function excelDoc(req: APIRequestContext, id: string): Promise<{ id: string; upload: string; uploadId: string; req: string }> {
-  const d = await ok<{ req: string; batch?: { id: string; no: string } | null }>(await req.get(`/api/v1/approvals/${id}`), '엑셀 일괄 문서');
+async function excelDoc(req: APIRequestContext, id: string): Promise<{ id: string; upload: string; uploadId: string; req: string; baselineId: string | null; fileName: string | null }> {
+  const d = await ok<{ req: string; batch?: { id: string; no: string; baselineId: string | null; fileName: string | null } | null }>(await req.get(`/api/v1/approvals/${id}`), '엑셀 일괄 문서');
   if (!d.batch) throw new Error(`${id}: 업로드 묶음이 없다`);
-  return { id, upload: d.batch.no, uploadId: d.batch.id, req: d.req };
+  return { id, upload: d.batch.no, uploadId: d.batch.id, req: d.req, baselineId: d.batch.baselineId, fileName: d.batch.fileName };
 }
 async function versionsOf(req: APIRequestContext, area: string): Promise<Array<{ ver: number; rev: number; state: string }>> {
   return (await ok<{ items: Array<{ ver: number; rev: number; state: string }> }>(await req.get(`/api/v1/areas/${area}/versions`), '버전 목록')).items;
@@ -204,18 +211,31 @@ test.describe('결재함', () => {
   });
 
   test('[BH-approvals-075] 엑셀 일괄 문서 항목 탭 — 고정 요약 ‘신규 · 변경 · 후보 확정 · 사용 중지 · 보류 · 제외’ 수 · 업로드 링크 · ‘기준본 …’이 항목 카드 위에', async ({ page, accountAuth }) => {
-    P3('‘기준본 …’ — 결재 응답의 묶음 칸(ApprovalBatchRef)에 기준본(baselineId)이 없어 화면이 보일 수 없다(계약 필요). 나머지(숫자 · 업로드 링크 · 항목 카드 위)는 있다');
     const da = await apiLogin(base(), 'tda');
     const doc = await excelDoc(da, excelFinal).finally(() => da.dispose());
     await open(page, accountAuth, 'tda', `/approvals?doc=${doc.id}`);
     const pane = await docTab(page, /^항목/);
     for (const k of ['신규', '변경', '후보 확정', '사용 중지', '보류', '제외']) await expect(pane).toContainText(new RegExp(`${k}\\s*\\d+`));
     await expect(pane.getByRole('link', { name: new RegExp(doc.upload) })).toBeVisible();
-    await expect(pane).toContainText(/기준본 /);
+    // 기준본 번호 — 결재 응답의 묶음 칸(ApprovalBatchRef.baselineId, 052)이 올린 파일의 기준본. DA는 파일 이름도 받는다
+    expect([doc.baselineId, doc.fileName]).toEqual([excelBaseline, 'P3COVB-SGBX.xlsx']);
+    const line2 = pane.locator('#batch-sum .mline').nth(1);
+    const spans = line2.locator(':scope > span');
+    await expect(spans.filter({ hasText: /^기준본 / })).toHaveText(`기준본 ${excelBaseline}`);
+    await expect(spans.last(), '파일 이름은 기준본 다음 자리').toHaveText('P3COVB-SGBX.xlsx');
     // 요약이 항목 카드보다 위
     const sumY = (await pane.getByText('후보 확정').first().boundingBox())!.y;
     const cardY = (await pane.locator('.card, [data-item]').first().boundingBox())!.y;
     expect(sumY).toBeLessThan(cardY);
+
+    // 파일 이름을 받지 못한 사람(결재선의 최종 승인자 town — fileName null)에게는 이름 자리가 없다. 기준본 번호는 보인다(단위 시험 075와 같은 기대)
+    const o = await apiLogin(base(), 'town');
+    const od = await excelDoc(o, excelFinal).finally(() => o.dispose());
+    expect([od.baselineId, od.fileName]).toEqual([excelBaseline, null]);
+    await open(page, accountAuth, 'town', `/approvals?doc=${doc.id}`);
+    const tl = (await docTab(page, /^항목/)).locator('#batch-sum .mline').nth(1);
+    await expect(tl.locator(':scope > span').last(), '마지막 자리가 기준본 — 이름 자리 없음').toHaveText(`기준본 ${excelBaseline}`);
+    await expect(tl).not.toContainText('P3COVB-SGBX.xlsx');
   });
 
   test('[BH-approvals-122] 엑셀 일괄 문서 반영 — 업로드 묶음 ‘반영됨’ · 알림 [반영본 내려받기](‘반영본_UP-….xlsx. 새 버전·ID가 들어간 편집용 엑셀’) · 신청자 알림 ‘엑셀 원본을 반영본으로 맞추세요’', async ({ page, accountAuth, browser }) => {
