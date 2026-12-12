@@ -693,6 +693,12 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await openModel(mod, `area=${W}`);
     await openDict(mod);
     await expect(mod.locator('#dict-q')).toBeVisible();
+    // 이미 [사전] 탭이 열린 채(지난 방문에서 저장된 탭)로 눌러도 검색창에 초점(목업 setTab(v, true) — 3541 · 3542)
+    await expect(mod.locator('#dict-q')).toBeFocused();
+    // [모델]로 바꿨다가 다시 [사전] — 탭이 바뀌는 경로도 같은 초점
+    await mod.locator('#lt-m').click();
+    await expect(mod.locator('#dict-q')).toBeHidden();
+    await mod.locator('#lt-d').click();
     await expect(mod.locator('#dict-q')).toBeFocused();
   });
 

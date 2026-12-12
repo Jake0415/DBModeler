@@ -926,7 +926,7 @@ test.describe('논리 변경 대기 · 물리에 반영', () => {
     await expect(sync).toContainText('물리 보기 · 작업본 DDL은 마지막 [물리에 반영] 모델입니다');
     await expect(sync.locator('tr', { hasText: '계약.계약금액' })).toContainText('물리에 반영 대기');
     await expect(pn.locator('.banner', { hasText: '게이트 A' }), '게이트 A 안내 없이').toHaveCount(0);
-    expect(await p.evaluate(() => { const a = document.activeElement; return a?.tagName === 'SUMMARY' && a.closest('details')?.getAttribute('data-g') === 'sync'; }), '초점 = 동기화 묶음 제목(summary)').toBe(true);
+    await expect(sync.locator('summary'), '초점 = 동기화 묶음 제목(summary)').toBeFocused();
   });
 
   test('[BH-model-500] [물리에 반영] — 물리 보기 · 작업본 DDL이 지금 논리로(바꿈 · 지움 · 추가 모두) · 띠 사라짐 · 토스트 ‘논리 변경 3건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다’ · [실행 취소] → 반영 전으로 · 다시 대기', async ({ browser }) => {

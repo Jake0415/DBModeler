@@ -540,10 +540,16 @@ test.describe.serial('S-06 확정 신청 → DA → 최종 → 확정본 잠금 
 
   test('[S-06][BH-model-529] ⑦ 확정본 잠금 — tmod가 v2를 열면 확정본 조회 전용 · 편집 API · 공동 편집 쓰기 거부 · tview가 다시 열면 새 확정본 v2', async () => {
     const g = gaps['⑦'];
-    // 최종 승인이 다음 작업 버전(v3)을 함께 만든다(model-effects.ts 46줄) — 영역 주소는 v3 작업본, 확정된 v2는 사본 주소(?snap=<문서>, 결재함 ‘v2 확정본 보기’와 같은 주소)로 연다
+    // 최종 승인은 확정만 한다 — 다음 작업 버전은 명시적 [v<n+1> 작업 시작]으로 연다(D-070 1 · BH-model-060 ~ 062 · model-effects.ts 104줄).
+    // 그 뒤 영역 주소는 v3 작업본, 확정된 v2는 사본 주소(?snap=<문서>, 결재함 ‘v2 확정본 보기’와 같은 주소)로 연다
     const vs = await versions(mod, areaA);
     test.info().annotations.push({ type: '⑦ 최종 승인 뒤 버전', description: vs.map((x) => `v${x.ver} ${x.state}`).join(' · ') });
-    expect(vs.find((x) => x.ver === 3)?.state, '다음 작업 버전 v3(자동)').toBe('edit');
+    expect(vs.find((x) => x.ver === 2)?.state, 'v2 확정').toBe('confirmed');
+    expect(vs.find((x) => x.ver === 3), '최종 승인이 다음 작업 버전을 만들지 않음(D-070)').toBeUndefined();
+    // 준비(준비 단계 v2와 같은 경로): tmod가 v3 작업 시작
+    const nx = await mod.request.post(`/api/v1/areas/${areaA}/versions/2/next`, { headers: { 'idempotency-key': randomUUID() } });
+    expect([200, 201], `다음 작업 버전 v3 — ${await nx.text()}`).toContain(nx.status());
+    expect((await versions(mod, areaA)).find((x) => x.ver === 3)?.state, 'A v3 작업 중').toBe('edit');
     await openModel(mod, areaA, dA2);
     // 목업 2842 · 2843(SNAP · 완료) — 배지 ‘v2 확정본’ · 띠 ‘<문서> · v2 확정본 — 신청 시점에 저장된 사본 그대로 조회 전용으로 보여 줍니다. 지금 작업 버전은 v3입니다.’ · 버튼 [v3 작업 버전 열기]
     await expect(mod.locator('#ver'), '배지 ‘v2 확정본’').toHaveText('v2 확정본', { timeout: 30_000 });
