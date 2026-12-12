@@ -88,10 +88,12 @@ export function pkFollow(items: LiveItems, eid: string, aid: string, old: PkInhe
 
 /**
  * 속성 이름 옆 ‘· 후보’(목업 model.html 1023줄 a.cand · MD-42 · D-129) — 서버 판정이 후보 단어(W-CAND)이거나,
+ * 후보가 신청 중으로 바뀐 승인 대기(W-PEND + candSt — 후보에서 온 행, TP4004b-01)이거나,
  * 모델에서 등록해 문서에 표지가 있고 판정이 아직 없거나 미등록(W-UNREG · W-PEND)일 때. 예외 · 표준 등 미등록이 아닌 판정이면 없음(목업 예외 기록 때 delete a.cand)
  */
-export function candMark(a: { cand?: boolean | null | undefined }, jrow: Pick<StdAlignRow, 'st' | 'code'> | undefined): boolean {
+export function candMark(a: { cand?: boolean | null | undefined }, jrow: Pick<StdAlignRow, 'st' | 'code' | 'candSt'> | undefined): boolean {
   if (jrow?.code === 'W-CAND') return true;
+  if (jrow?.code === 'W-PEND' && jrow.candSt) return true;
   return !!a.cand && (!jrow || jrow.st === 'unreg');
 }
 

@@ -16,6 +16,14 @@ describe('[MD-42] 속성 ‘· 후보’', () => {
     expect(candMark({ cand: true }, row({ itemId: 'a1', st: 'ex', code: 'X-EX' }))).toBe(false);
     expect(candMark({ cand: true }, row({ itemId: 'a1', st: 'comb', code: 'T-COMB' }))).toBe(false);
   });
+  it('[MD-42] 후보가 신청 중으로 바뀌어 W-CAND → W-PEND가 되어도 후보에서 온 행(candSt 있음)이면 ‘· 후보’ 유지(목업 model.html 1023줄 · TP4004b-01)', () => {
+    const before = row({ itemId: 'a1', st: 'unreg', code: 'W-CAND', cand: '빙글', candSt: 'open' });
+    const after = row({ itemId: 'a1', st: 'unreg', code: 'W-PEND', cand: '빙글', candSt: 'converting', docId: null });
+    expect(candMark({ cand: false }, before)).toBe(true);
+    expect(candMark({ cand: false }, after)).toBe(true);
+    // 후보와 상관없는 승인 대기(candSt null)는 아님
+    expect(candMark({ cand: false }, { ...after, candSt: null })).toBe(false);
+  });
   it('후보와 상관없는 미등록 · 승인 대기 단어는 ‘· 후보’ 없음', () => {
     expect(candMark({ cand: false }, row({ itemId: 'a1', st: 'unreg', code: 'W-UNREG' }))).toBe(false);
     expect(candMark({ cand: false }, row({ itemId: 'a1', st: 'unreg', code: 'W-PEND', cand: '빙글' }))).toBe(false);

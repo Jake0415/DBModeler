@@ -32,8 +32,7 @@ import { bridgeState, leaveTree, publishTree, setTreeHandler, type TreeEvent } f
 import type { EntitySnap } from '@neodb/model-doc';
 import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
 import { candItems } from './candReg';
-import { CAND_KEY, areaCandKey, areaCands, candRegistration, registerFailText } from '../candidates/candPort';
-import { candByWord } from './dx';
+import { CAND_KEY, candRegistration, registerFailText } from '../candidates/candPort';
 import { CHIPS, HOLD_TEXT, analyzedText, applyFlash, barSummary, chipCount, chipCountsWith, keepAudit, lockText, verTopic, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
@@ -265,10 +264,6 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const rows = useMemo(() => data?.items ?? [], [data]);
   const head = data?.head;
   const rowsById = useMemo(() => new Map(rows.map((r) => [r.itemId, r])), [rows]);
-  // MD-42: 후보 단어 행(W-CAND)의 문구 ‘후보 {상태}’ — 그런 행이 있을 때만 영역 후보를 읽는다(후보 등록 · 처리 뒤 CAND_KEY로 다시 읽힘)
-  const hasCand = rows.some((r) => r.code === 'W-CAND');
-  const candQ = useQuery({ queryKey: areaCandKey(me.id, areaId), queryFn: ({ signal }) => areaCands(api, areaId, signal), enabled: hasCand, staleTime: 0, retry: false });
-  const candLook = useMemo(() => (candQ.data ? candByWord(candQ.data.items) : undefined), [candQ.data]);
 
   // ---- 화면 상태(처리 고르기 — 서버에 저장하지 않음) ----
   const [chip, setChip] = useState<ChipKey>(search.f);
@@ -813,12 +808,18 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       entering.current = false;
     }
   };
-  /** 후보 등록 — 등록한 발생 위치 수. 일부만 성공하면 그만큼 바로 반영하고 나머지는 이유와 [다시 시도](실패한 묶음만) */
+  /**
+   * 후보 등록 — 등록한 발생 위치 수. 일부만 성공하면 그만큼 바로 반영하고 나머지는 이유와 [다시 시도](실패한 묶음만).
+   * 성공 처리는 최초 등록 · [다시 시도]가 같이 쓴다 — 후보 목록과 판정(STD_KEY — D-129 읽을 때 W-CAND로 겹침)을 다시 읽는다(TP4004b-03)
+   */
   const registerCands = async (list: readonly StdAlignRow[]): Promise<number> => {
     const reg = candRegistration(api, candItems(list, areaId, ver));
     const run = async (): Promise<number> => {
       const r = await reg.run();
-      if (r.done) void qc.invalidateQueries({ queryKey: CAND_KEY });
+      if (r.done) {
+        void qc.invalidateQueries({ queryKey: CAND_KEY });
+        void qc.invalidateQueries({ queryKey: STD_KEY });
+      }
       if (!r.failed || actorRefused(r.failed)) return r.done;
       const retry = async () => {
         const n = await run();
@@ -1274,7 +1275,6 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           <div className="scroll">
             <StdTable
               rows={rows}
-              {...(candLook ? { cands: candLook } : {})}
               chip={chip}
               readOnly={readOnly}
               canRequest={canRequest}

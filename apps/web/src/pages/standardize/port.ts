@@ -57,6 +57,10 @@ export interface StdAlignRow {
   proposal: StdAlignProposal | null;
   /** (선택) 진행 중 용어 신청 문서 id — 처리에 wait_term이 있는 행만. 볼 수 없는 문서면 없음(F-610 · CB1 R1-01) */
   doc?: string;
+  /** (선택) T-WAIT · W-PEND · T-ENDED · T-DONE의 신청 문서 번호 — 이 사람이 볼 수 있는 문서만(아니면 null · D-129) */
+  docId?: string | null;
+  /** (선택) 후보에서 온 행의 후보 상태 — W-CAND, 후보가 신청 중으로 바뀐 W-PEND(아니면 null · D-129) */
+  candSt?: string | null;
 }
 
 export interface StdAlignHead {
