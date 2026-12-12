@@ -317,6 +317,39 @@ test('[BH-term-wizard-082] ② · ⑤ 행 키 = 종류 + id — 테이블명 행
   const eNow = await eOn.isChecked();
   await aOn.setChecked(!aBefore);
   await expect(eOn).toBeChecked({ checked: eNow });
+  // G6F5-R1-09 — 속성 행 하나만 실제로 [모델에 반영] → 모델에서 그 속성만 바뀌고, 같은 이름의 테이블명 행 · 다른 대상은 그대로
+  type Item = { kind: string; itemId: string; entityName: string; name: string; phys: string; t: string | null; len: number | null; scale: number | null; domainId: string | null };
+  const model = async (): Promise<Map<string, string>> => {
+    const c = await apiLogin(base, 'tmod');
+    const ver = (await ok<{ version: { ver: number } }>(await c.get(`/api/v1/areas/${area1}`), '영역')).version.ver;
+    const l = await ok<{ items: Item[] }>(await c.get(`/api/v1/areas/${area1}/versions/${ver}/std-align?limit=500`), '목록');
+    await c.dispose();
+    return new Map(l.items.map((x) => [`${x.kind}:${x.itemId}`, JSON.stringify([x.entityName, x.name, x.phys, x.t, x.len, x.scale, x.domainId])]));
+  };
+  // 모두 끈다(모두 반영 상자는 일부만 켜져 있으면 이미 꺼진 표시라 행마다 끈다) → 속성 행만 켠다
+  const onBoxes = page.locator('#m-rows input[type="checkbox"]:checked:not([disabled])');
+  while ((await onBoxes.count()) > 0) await onBoxes.first().setChecked(false);
+  await aOn.setChecked(true);
+  await expect(eOn).not.toBeChecked();
+  await expect(page.locator('#m-rows input[type="checkbox"]:checked')).toHaveCount(1);
+  const attrKey = await mAttr.getAttribute('data-key');
+  const entKey = await mEnt.getAttribute('data-key');
+  expect(attrKey, '속성 행 키 = 종류 + 엔터티id + 속성id').toMatch(/^attr:[0-9a-f-]{36}:[0-9a-f-]{36}$/);
+  expect(entKey, '테이블명 행 키 = 종류 + 엔터티id').toMatch(/^entity:[0-9a-f-]{36}:[0-9a-f-]{36}$/);
+  expect(entKey!.split(':')[2], '테이블명 행의 대상 id = 엔터티 id').toBe(entKey!.split(':')[1]);
+  expect(attrKey!.split(':')[1], '같은 엔터티').toBe(entKey!.split(':')[1]);
+  const before = await model();
+  const attrBefore0 = [...before.entries()].filter(([k, v]) => !k.startsWith('entity') && JSON.parse(v)[0] === ENT && JSON.parse(v)[1] === ENT);
+  expect(attrBefore0, '같은 이름 속성 하나').toHaveLength(1);
+  const [aK, aV] = attrBefore0[0]!;
+  await page.locator('#m-go').click();
+  await expect(page.locator('#m-done')).toContainText('모델에 반영했습니다', { timeout: 30_000 });
+  await expect(page.locator('#m-done')).toContainText(/(^|\D)1반영\(표준 \d · 이름만 \d\)/);
+  await expect(page.locator('#m-done')).not.toContainText('반영(요청');
+  // 모델에서 고른 속성만 바뀌었다 — 테이블명(엔터티) 행과 그 밖의 대상은 그대로
+  await expect.poll(async () => (await model()).get(aK), { timeout: 60_000, message: '고른 속성이 바뀜' }).not.toBe(aV);
+  const after = await model();
+  for (const [k, v] of before) if (k !== aK) expect(after.get(k), `${k} 그대로`).toBe(v);
 });
 
 test('[BH-term-wizard-077] 머리 아래 진행 띠 — 가져오기로 만든 영역은 ‘처음 표준화’ 띠, ③이면 ‘아래에서 용어를 만들어 신청합니다’, [닫기] → 다시 안 보임 · 초점은 단계 줄', async ({ page, accountAuth }) => {

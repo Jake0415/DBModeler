@@ -426,11 +426,16 @@ function PanelBody(props: PanelProps) {
           return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
         });
       })
-      .catch(() => undefined);
+      // 못 받아도 ‘받음(분해 없음)’으로 둔다 — 기다림이 끝나야 직접 쓴 약어로 담을 수 있다(G6F5-R1-05)
+      .catch(() => {
+        if (live) setTmSrv({ name: tmDone, a: null });
+      });
     return () => {
       live = false;
     };
   }, [tmDone, check.ready, api]);
+  /** 사전 문맥 없이 지금 이름의 서버 분해를 아직 기다리는 중 — 의심 여부를 모르니 담지 않는다(G6F5-R1-05) */
+  const tmSrvWait = !check.ready && !!tmName && (tmBusy || tmSrv?.name !== tmName);
   // 엔터티 용어 분석(목업 anEntity — 0.4초)
   const [enDone, setEnDone] = useState('');
   const enName = en.name.trim();
@@ -637,7 +642,11 @@ function PanelBody(props: PanelProps) {
     setChg(null);
     const v = r.vals ?? {};
     if (k === 'word') setW({ name: r.name, abbr: r.abbr ?? '', eng: v.eng ?? '', fmt: v.fmt ?? 'N', syn: v.syn ?? '', forbid: v.forbid ?? '', desc: v.desc ?? '' });
-    if (k === 'term') setTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
+    if (k === 'term') {
+      setTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
+      // 이름이 폼과 같아 분석이 다시 돌지 않아도 앞서 확인한 의심 후보는 풀린다 — 불러온 행은 다시 확인해야 한다(G6F5-R1-04)
+      setSusOk('');
+    }
     if (k === 'entity-term') setEn({ name: r.name, abbr: r.abbr ?? '', desc: v.desc ?? '' });
     if (k === 'code') setCd(codeFormOf(r));
     if (k === 'domain') setDm({ group: v.group ?? '', cls: v.cls ?? '', type: v.dataType ?? 'C', len: v.len ?? '', scale: v.scale ?? '', allow: v.allow ?? '', sec: v.sec || '없음', basis: v.basis ?? '', desc: v.desc ?? '' });
@@ -1530,7 +1539,7 @@ function PanelBody(props: PanelProps) {
               id="add-term"
               onClick={() => {
                 // 분석이 끝나지 않았거나 분해할 수 없으면 담지 않는다(목업 add-term) — 문맥이 없을 때는 직접 쓴 약어로
-                if (tmName && check.ready && (tmBusy || !analysis?.ok)) {
+                if ((tmName && check.ready && (tmBusy || !analysis?.ok)) || tmSrvWait) {
                   toast('용어명을 바꾼 뒤 분석이 끝나지 않았거나 분해할 수 없습니다 — 분석 결과를 확인하세요', 'danger');
                   return;
                 }

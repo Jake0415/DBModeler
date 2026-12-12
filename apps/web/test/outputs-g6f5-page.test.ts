@@ -62,4 +62,56 @@ describe('산출물 만들기 403 — 사본 열람 거절과 권한 회수 구�
     expect(meReads(f)).toBe(before);
     expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1);
   });
+
+  // G6F5-R1-02 — 주소 없이 버전 목록에서 고른 결재 중 제출 사본. 서버는 그 사본 열람을 거절하지만 버전 목록에는 아직 남아 있을 수 있다
+  const SNAP_DENY = { status: 403, body: { code: 'FORBIDDEN', message: '신청자 · 결재 담당자만 이 제출 사본을 열람할 수 있습니다', detail: { reason: 'snapshot' } } };
+  const ver = (v: number, state: string, docId: string | null) => ({ ver: v, state, docId, docVisible: true, baseVer: null, freeze: null, rev: 1, snapshot: null, work: null });
+  async function openListed() {
+    const deny = { on: false };
+    const f = await open('/outputs?area=a1', (g) => {
+      g.area = { ...g.area, version: { ...g.area.version, state: 'review' } };
+      g.copies[`snap:${REVIEW.docId}`] = { basis: REVIEW, model: g.copies.conf!.model };
+      const base = g.responder;
+      g.responder = (url, init) => {
+        const u = new URL(url, 'http://x');
+        if (u.pathname === '/api/v1/areas/a1/versions' && (init.method ?? 'GET') === 'GET') return { status: 200, body: { items: [ver(4, 'review', REVIEW.docId), ver(3, 'confirmed', 'AP-2026-0012')] } };
+        if (deny.on && u.pathname === '/api/v1/areas/a1/compliance' && u.searchParams.get('snap') === REVIEW.docId) {
+          g.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
+          return SNAP_DENY;
+        }
+        return base(url, init);
+      };
+    });
+    await waitFor(() => expect(opts().map((o) => o[0])).toContain(`snap:${REVIEW.docId}`));
+    return { f, deny };
+  }
+  const snapReads = (f: FakeOutputs) => f.sent.filter((s) => s.url.includes('/compliance') && s.url.includes(`snap=${REVIEW.docId}`)).length;
+
+  it('[G6F5-R1-02][BH-outputs-031] 목록에서 고른 사본으로 만들다 열람 거절 403 — 재조회가 403을 받아도 오류 화면으로 가지 않고, 그 사본을 빼고 확정본으로', async () => {
+    const { f, deny } = await openListed();
+    fireEvent.change($<HTMLSelectElement>('#o-ver'), { target: { value: `snap:${REVIEW.docId}` } });
+    await waitFor(() => expect(snapReads(f)).toBeGreaterThan(0));
+    await waitFor(() => expect($('#o-go').hasAttribute('disabled') || $('#o-go').getAttribute('aria-disabled') === 'true').toBe(false));
+    deny.on = true;
+    f.queue.createExport = [SNAP_DENY];
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(toastText()).toContain('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다'));
+    await waitFor(() => expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`));
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    // 잠깐 기다려도 화면이 남아 있다(/error?code=403으로 가지 않음)
+    await new Promise((r) => setTimeout(r, 300));
+    expect(document.querySelector('#o-ver')).not.toBeNull();
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+  });
+
+  it('[G6F5-R1-02][BH-outputs-031] 목록에서 고른 사본의 준수율 조회가 먼저 열람 거절 403 — 오류 화면 대신 그 사본을 빼고 확정본으로 · 안내', async () => {
+    const { deny } = await openListed();
+    deny.on = true;
+    fireEvent.change($<HTMLSelectElement>('#o-ver'), { target: { value: `snap:${REVIEW.docId}` } });
+    await waitFor(() => expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`));
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    await waitFor(() => expect(toastText()).toContain('신청자와 결재 담당자만'));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(document.querySelector('#o-ver')).not.toBeNull();
+  });
 });

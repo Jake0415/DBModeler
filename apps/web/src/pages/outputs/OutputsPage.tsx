@@ -128,7 +128,12 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     () => (verified && openedBasis ? { id: verified, kind: openedBasis.kind, ver: openedBasis.ver, step: openedBasis.step ?? null, doc: openedBasis.docId } : null),
     [verified, openedBasis],
   );
-  const verOpts = useMemo(() => verOptionsOf(area!.version, versions, opened), [area, versions, opened]);
+  /** 열람이 거절된 사본(만들기 · 준수율 조회 403 detail.reason snapshot) — 주소로 열었든 목록에서 골랐든 선택지에서 뺀다(G6F5-R1-02) */
+  const [goneSnaps, setGoneSnaps] = useState<ReadonlySet<string>>(() => new Set());
+  const verOpts = useMemo(
+    () => verOptionsOf(area!.version, versions, opened).filter((o) => !(o[0].startsWith('snap:') && goneSnaps.has(o[0].slice(5)))),
+    [area, versions, opened, goneSnaps],
+  );
   /** 고를 기준 버전이 없음 — 결재 중 제출본을 볼 수 없고 확정본도 없음(목업 kind hidden · BH-outputs-009 · 020) */
   const noVer = !verOpts.length;
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
@@ -205,6 +210,15 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       return r.data;
     },
   });
+  /** 고른 사본의 준수율 조회가 열람 거절(403 snapshot) — 오류 화면이 아니라 그 사본을 빼고 확정본으로(G6F5-R1-02 · 목업 liveGoBlock 135 ~ 138줄) */
+  const compErr = compQ.error instanceof OutputsError ? compQ.error : null;
+  const compSnapDenied = compErr && selSnap ? snapshotDenied(compErr.status, compErr.error) : null;
+  useEffect(() => {
+    if (!compSnapDenied || !selSnap || goneSnaps.has(selSnap)) return;
+    setGoneSnaps((s) => new Set(s).add(selSnap));
+    if (selSnap === verified) setDeniedSnap(selSnap);
+    toast(hiddenOf(selSnap, compSnapDenied.step, area!.version.ver).toast, 'info');
+  }, [compSnapDenied, selSnap, goneSnaps, verified, area, toast]);
   const ents = useMemo(() => compQ.data?.entities ?? [], [compQ.data]);
   /**
    * 트리에서 누른 테이블의 시트 본문(목업 P.tbl — 컬럼 6개까지) — 고른 기준의 사본(기존 조회 modelVersionsGetSnapshot · 버전 + 해시, TP3503-R1-02).
@@ -321,7 +335,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     toast(x.status === 'done' ? `${x.fileName}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요` : `${x.fileName}을(를) 만들지 못했습니다 — 다시 만들어 보세요`, x.status === 'done' ? 'success' : 'danger');
   }, [progQ.data, making, qc, areaId, toast]);
 
-  const fail = [listQ.error, compQ.error, snapRefused ? null : snapQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
+  const fail = [listQ.error, compSnapDenied ? null : compQ.error, snapRefused ? null : snapQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
   if (fail) {
     const to = authRedirect(fail.status, fail.error, safeReturnTo(loc.pathname + loc.search), fail.error.code === 'FORBIDDEN_SCOPE' ? { need: NEED_VIEW, what: `${system!.name} 산출물` } : undefined);
     if (to) return <Navigate to={to.to} state={to.state} replace />;
@@ -375,10 +389,19 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       if (refused) {
         toast(refused.text, 'danger');
         if (refused.reMe) void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
-        // 주소로 연 사본의 열람이 거절됐으면 다시 묻지 않는다(사본 확인 알림이 겹치지 않게)
-        const snapOut = snapshotDenied(r.status, r.error) && selSnap && selSnap === verified;
-        if (snapOut) setDeniedSnap(selSnap);
-        void qc.invalidateQueries({ queryKey: ['outputs'], predicate: (q) => !snapOut || q.queryKey[1] !== 'snapcheck' });
+        // 사본 열람이 거절됐으면 주소로 열었든 목록에서 골랐든 바로 선택지에서 빼고 확정본으로(G6F5-R1-02). 그 사본은 다시 묻지 않는다 —
+        // 사본 확인 · 그 사본의 준수율 재조회가 다시 403을 받아 오류 화면으로 가거나 알림이 겹치지 않게
+        const out = snapshotDenied(r.status, r.error) && selSnap ? selSnap : null;
+        if (out) {
+          setGoneSnaps((s) => new Set(s).add(out));
+          if (out === verified) setDeniedSnap(out);
+          const conf = verOpts.find((o) => !o[0].startsWith('snap:') && o[0] !== 'work');
+          setVer(conf?.[0] ?? '');
+        }
+        void qc.invalidateQueries({
+          queryKey: ['outputs'],
+          predicate: (q) => !out || (q.queryKey[1] !== 'snapcheck' && !(q.queryKey[1] === 'compliance' && String(q.queryKey[3] ?? '').includes(`"snap":"${out}"`))),
+        });
         return;
       }
       // 제출 사본으로 만들다 막힘(409) — 사본을 다시 읽어 바뀐 상태로 알리고 그 상태로 다시 연다(BH-outputs-031)

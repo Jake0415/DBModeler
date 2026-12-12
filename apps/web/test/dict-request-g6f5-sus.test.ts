@@ -92,4 +92,54 @@ describe('새 용어 폼 — 1음절 분해 의심 확인', () => {
     await waitFor(() => expect(qRows()).toHaveLength(1));
     expect(qRows()[0]!.textContent).toContain('CUST_FLR');
   });
+
+  it('[G6F5-R1-04][BH-dictionary-220] 폼에 같은 이름을 확인해 둔 채 바구니 행을 [고치기]로 불러오면 — 이름이 같아도 확인값을 초기화한다', async () => {
+    const m = mount(rulesCheckPort({ dict: DICT }));
+    name('고객층');
+    await waitFor(() => expect(cand()).not.toBeNull());
+    fireEvent.click(cand()!);
+    m.pickDom();
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(qRows()).toHaveLength(1));
+    // 같은 이름을 다시 입력해 확인해 둔다 → 그 상태에서 담긴 행을 [고치기]
+    name('고객층');
+    await waitFor(() => expect(cand()).not.toBeNull());
+    fireEvent.click(cand()!);
+    expect(cand()!.className).toBe('cand on');
+    expect(abbr()).toBe('CUST_FLR');
+    fireEvent.click($('#q-body [data-edit]')!);
+    await waitFor(() => expect(qRows()).toHaveLength(0));
+    expect($<HTMLInputElement>('#tm-name')!.value).toBe('고객층');
+    expect(cand()!.className).toBe('cand');
+    expect($('#tm-abbr-h')!.textContent).toBe(SUS_HELP);
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain(SUS_ADD));
+    expect(qRows()).toHaveLength(0);
+  });
+
+  it('[G6F5-R1-05][BH-dictionary-221] 사전 문맥 없이 지금 이름의 서버 분해가 아직 오지 않았으면 — 담기를 막고, 의심 분해가 오면 확인 전까지 계속 막는다', async () => {
+    const m = mount(rulesCheckPort(null));
+    // 이름 분해(_tm) 응답을 늦춘다 — 풀기 전에는 오지 않는다
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    const base = m.f.check!;
+    m.f.check = async (body) => {
+      if (body.items.some((x) => x.key === '_tm')) await held;
+      return base(body);
+    };
+    name('고객층');
+    fireEvent.change($('#tm-abbr')!, { target: { value: 'CUST_FLR' } });
+    m.pickDom();
+    await waitFor(() => expect(m.f.checks.some((c) => c.items.some((x) => x.key === '_tm' && x.name === '고객층'))).toBe(true));
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain('분석이 끝나지 않았'));
+    expect(qRows()).toHaveLength(0);
+    // 의심 분해가 도착 — 확인 전에는 여전히 막는다
+    release();
+    await waitFor(() => expect(cand()).not.toBeNull());
+    expect(cand()!.className).toBe('cand');
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain(SUS_ADD));
+    expect(qRows()).toHaveLength(0);
+  });
 });

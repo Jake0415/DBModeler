@@ -322,7 +322,7 @@ test('[BH-outputs-028][BH-outputs-016] 트리에서 테이블 → 테이블 정�
   await p.context().close();
 });
 
-test('[BH-outputs-030][BH-outputs-008][BH-outputs-017][BH-outputs-009][BH-outputs-031][BH-outputs-015] 결재 중 제출 사본 — 신청자는 검토용으로, 결재선 밖은 확정본만 · 알림, 연 뒤 회수되면 만들지 않음', async ({ browser }) => {
+test('[BH-outputs-030][BH-outputs-017][BH-outputs-009][BH-outputs-031][BH-outputs-015] 결재 중 제출 사본 — 신청자는 검토용으로, 결재선 밖은 확정본만 · 알림, 연 뒤 회수되면 만들지 않음', async ({ browser }) => {
   test.setTimeout(240_000);
   await applyStd(browser, area);
   doc2 = await submit(area);
@@ -345,9 +345,27 @@ test('[BH-outputs-030][BH-outputs-008][BH-outputs-017][BH-outputs-009][BH-output
       ? route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: '신청자 · 결재 담당자만 이 제출 사본을 열람할 수 있습니다', detail: { reason: 'snapshot' } }) })
       : route.continue(),
   );
+  // G6F5-R1-02 — 결재선에서 빠지면 그 사본의 준수율 재조회도 열람 거절(403)이다. 버전 목록에는 아직 남아 있어도 오류 화면으로 가지 않는다
+  let deniedReads = 0;
+  await p0.route(
+    (u) => /\/compliance$/.test(u.pathname) && u.searchParams.get('snap') === doc2,
+    (route) => {
+      deniedReads++;
+      return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: '신청자 · 결재 담당자만 이 제출 사본을 열람할 수 있습니다', detail: { reason: 'snapshot' } }) });
+    },
+  );
   await p0.locator('#o-go').click();
   await expect(toast(p0, '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다')).toBeVisible({ timeout: 20_000 });
   await expect(toast(p0, '내려받기 권한이 바뀌어')).toHaveCount(0);
+  // 목록에서 고른 사본이라도 바로 선택지에서 빠지고 확정본으로 — 미리보기 · 안내도 확정본
+  await expect(p0.locator('#o-ver option')).toHaveText([`v1 확정본 (공식) · ${doc1}`], { timeout: 20_000 });
+  await expect(p0.locator('#o-ver')).toHaveValue('conf');
+  await expect(p0.locator('#o-prev .ph')).toContainText('테이블 정의서 · v1 확정본');
+  await expect(p0.locator('#o-note')).toHaveText('공식 산출물은 확정본으로만 만듭니다.');
+  await p0.waitForTimeout(1_000);
+  expect(new URL(p0.url()).pathname, '오류 화면으로 가지 않음').toBe('/outputs');
+  await expect(p0.locator('#o-title')).toBeVisible();
+  expect(deniedReads, '거절된 사본은 다시 묻지 않음').toBe(0);
   await p0.context().close();
   await expect(p.locator('#o-prev .ph')).toContainText('테이블 정의서 · v2 제출 사본 — 검토용');
   await expect(p.locator('#o-note')).toHaveText(`검토용 — 승인 전. 결재 중인 제출 사본(${doc2})입니다. 신청자와 결재 담당자만 보고 내려받을 수 있고, 모든 시트에 ‘검토용 — 승인 전’ 표시가 붙습니다. 승인되면 이 사본이 확정본(공식)이 됩니다.`);
@@ -445,7 +463,8 @@ test('[BH-outputs-031] 만들기 403 out.export 회수(가드 detail.perm) — �
   await p.context().close();
 });
 
-test('[BH-outputs-008][BH-outputs-017] 여러 확정본 — 확정본마다 ‘vN 확정본 (공식) · 결재 문서’, 완료 문서 주소로 열면 그 확정본(검토용 아님)(G6F5-03)', async ({ browser }) => {
+// BH-outputs-008 태그는 뗐다(G6F5-R1-03): 그 행의 ‘결재 문서 없는 확정본(시드)’은 화면 · API로 만들 수 없다 — 확정본은 결재 완료(approvals model-effects)로만 생기고 시드 DB에도 없다
+test('[BH-outputs-017] 여러 확정본 — 확정본마다 ‘vN 확정본 (공식) · 결재 문서’, 완료 문서 주소로 열면 그 확정본(검토용 아님)(G6F5-03)', async ({ browser }) => {
   test.setTimeout(300_000);
   // v2를 다시 신청해 승인 → v1 · v2 확정본(각자 결재 문서)
   await applyStd(browser, area);
