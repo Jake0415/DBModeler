@@ -152,6 +152,23 @@ test('[BH-excel-import-096] 자동 수정 미리보기 — 대상 규칙이 2개
   await expect(page.locator('#auto-body tr')).toHaveCount(2);
 });
 
+test('[BH-excel-import-085] 행 상세 · 검수 기준 오류(P-CHARS)의 ‘기준 보기 · vN’ — 검수 기준 화면에서 그 규칙(단어 · 영문약어명)을 연 채 보여 준다', async ({ page, accountAuth }) => {
+  await login(page, accountAuth, 'tmodin');
+  const wide = (v: string) => [...v].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join('');
+  await toReview(page, '단어', '기준보기.xlsx', await smallXlsx(WORD_HEAD, [[`${M}기준보기`, wide('WGIA'), 'ref word', '전각 약어']]));
+  await rowAt(page, 2).click();
+  const pn = page.locator('#pn-row');
+  await expect(pn.locator('#pn-err')).toContainText('P-CHARS');
+  const link = pn.getByRole('link', { name: /^기준 보기 · v\d+$/ });
+  await expect(link).toHaveAttribute('href', '/rules?k=word&f=abbr');
+  await link.click();
+  await expect(page).toHaveURL((u) => u.pathname === '/rules' && u.searchParams.get('k') === 'word' && u.searchParams.get('f') === 'abbr');
+  const row = page.locator('#row-word-abbr');
+  await expect(row).toBeVisible();
+  await expect(row).toHaveClass(/\bhl\b/);
+  await expect(row).toBeInViewport();
+});
+
 test('[BH-excel-import-096] 대상 규칙이 1개면 규칙 칩이 없다', async ({ page, accountAuth }) => {
   await login(page, accountAuth, 'tmodin');
   await toReview(page, '단어', '한규칙.xlsx', await smallXlsx(WORD_HEAD, [[`${M}소문자하나`, 'wgdc', 'lower word', '약어 소문자']]));
