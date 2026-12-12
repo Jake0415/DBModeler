@@ -1291,3 +1291,8 @@
 | F-1284 | [속도] 단위만 · 시험 없음(새): BH-candidates-022 · BH-std-common-034 · BH-term-wizard-069(D-077 셸 공통 문구) · BH-excel-import-085(태그 뺌) · BH-outputs-014(F-1268) | 중간 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
 | F-1285 | [속도] 태그 없는 시험 10개 통과 안 함: playwright.json에 결과가 있는데 ‘실행 사실 없음’으로 나온 6파일(dictionary-p3cov · -b, model-p3cov, shell-p3, system-p3cov · -b — trace 결과 연결 확인) · uploads-p3 354 건너뜀 등 | 중간 | P4 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
 | F-1286 | [속도] 표 밀도 · 테마 · 시작 화면을 서버(사용자 환경 설정)에 저장 — W1은 브라우저 저장(D-123 ⑧, BH-_shell-077) | 낮음 | P6 | P4 시작([D-123](decisions/D-123-p4-start.md)) |
+| F-1287 | TP4010-05 model.html:1716 — 기존 속성을 FK로 연결할 때 보안 값이 부모와 달라도 자식의 기존 sec · enc를 복원한 뒤 ‘부모를 따른다’고 표시(BH-model-166 문구와 실제 동작 불일치) | 중간 | P4 G6 | T-P4-010 리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
+| F-1288 | TP4010-06 BH-settings-047 P6 제외 근거 — 대상 DBMS가 조회 전용이어도 명명 템플릿은 편집 가능 · [영향 미리보기] 안내(24-settings-layout-guide §11 · 25-correction-flows) — 제외 판정 다시 | 중간 | P4 G6 | T-P4-010 리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
+| F-1289 | TP4010-07 app.js:3838 — 타이머가 늦춰진 상태에서 30분 뒤 첫 입력이 만료 검사 전에 마지막 입력 시각을 갱신(만료 판정 먼저) | 중간 | P4 G6 | T-P4-010 리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
+| F-1290 | TP4010-08 BH-_shell-061 참조에 SC-56(06-ux-review-plan §3) 추가 · 변경 기록 근거 | 낮음 | P4 G6 | T-P4-010 리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
+| F-1291 | TP4007-02 uploads-p3 027 · 031 단독 · 먼저 실행 시 시드 신청 진행 중이라 중복 거절 — 진행 중 신청 재사용 또는 최신 판 신청 | 중간 | P4 G6 | T-P4-007 리뷰 1([리뷰](reviews/T-P4-007-review.md)) |
