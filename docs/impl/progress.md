@@ -469,7 +469,7 @@
 | T-P3-G6F1 | P3 G6 수정 ① 성능 시험 · S-23 | P3 | QA | L3 | 구현(08122880) · 리뷰 1 높음 1 → 수정 1 진행(D-121 perf DB 몫 포함) | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F1.md) · worktree t-p3-108 · [수정 1](specs/T-P3-G6F1-fix1.md) · [리뷰](reviews/T-P3-G6F1-review.md) |
 | T-P3-G6F2 | P3 G6 수정 ② 결재함 · 시스템 · 공통표준 | P3 | FE | L3 | 수정 1 · 재리뷰 1 높음 3 → 조정자 채택(D-120) · 병합됨(push는 G4 뒤) | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F2.md) · worktree t-p3-109 |
 | T-P3-G6F3 | P3 G6 수정 ③ 모델 화면 · S-06 · S-19 | P3 | FE | L3 | 수정 1(39fcb9f1) · 재리뷰 1 통과 · 병합됨(3b7f2611, push는 G4 뒤) | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F3.md) · worktree t-p3-110 · [수정 1](specs/T-P3-G6F3-fix1.md) · [리뷰](reviews/T-P3-G6F3-review.md) |
-| T-P3-G6F4 | P3 G6 수정 ④ 엑셀 가져오기 · 표준 맞추기 · S-03 · S-18 | P3 | FE | L3 | 진행 중 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F4.md) · worktree t-p3-111 |
+| T-P3-G6F4 | P3 G6 수정 ④ 엑셀 가져오기 · 표준 맞추기 · S-03 · S-18 | P3 | FE | L3 | 구현(b56f3357) · 리뷰 1 높음 3 → 수정 1 + 못 덮은 행 E2E 이어서 진행 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F4.md) · worktree t-p3-111 · [수정 1](specs/T-P3-G6F4-fix1.md) · [리뷰](reviews/T-P3-G6F4-review.md) |
 | T-P3-G6F5 | P3 G6 수정 ⑤ 산출물 · 용어 마법사 · 사전 E2E | P3 | FE | L3 | 진행 중 | G6 1회차 | claude-opus-5-5 · medium | [지시서](specs/T-P3-G6F5.md) · worktree t-p3-112 |
 | T-P3-953 | P3 관문 전 성능 시험 보강(F-1255 · F-1256 03 · 06) | P3 | QA | L2 | 리뷰 1 통과(중간 4 → F-1258) · 병합됨 | 952 | claude-opus-5-5 · medium | [지시서](specs/T-P3-953.md) · [리뷰](reviews/T-P3-953-review.md) |
 | T-P3-118 | P3 ② 사전 검색 목록 사용 수 질의 느림(검색 API p95 0.7 ~ 1.6초, D-117) | P3 | 계약(API) | L3 | 리뷰 1 통과(중간 2 → F-1251 · 1252) · 병합됨 | 952 | claude-opus-5-5 · medium | [지시서](specs/T-P3-118.md) · [리뷰](reviews/T-P3-118-review.md) |
