@@ -182,7 +182,10 @@ describe('[OUT-R04] 입력 검사(400)', () => {
   });
 
   it('[OUT-R04] 만들기 본문 — worker 종류(T-P3-502: table_def 밖 종류는 exports-p3.test.ts), ddl은 400', () => {
-    expect(parseCreate({ kind: 'table_def', basis: 'confirmed', ver: 2, reason: ' r ' })).toEqual({ basis: { basis: 'confirmed', ver: 2 }, x: { kind: 'table_def', reason: ' r ' }, reason: 'r' });
+    expect(parseCreate({ kind: 'table_def', basis: 'confirmed', ver: 2, reason: ' r ' })).toEqual({ basis: { basis: 'confirmed', ver: 2 }, x: { kind: 'table_def', reason: ' r ' }, reason: 'r', template: 'org', cover: true }); // 양식 · 표지 기본값(T-P4-001 계약 · BH-outputs-019)
+    expect(parseCreate({ kind: 'table_def', template: 'basic', cover: false })).toMatchObject({ template: 'basic', cover: false });
+    expect(err(() => parseCreate({ kind: 'table_def', template: 'x' }))).toEqual({ code: 'VALIDATION_FORMAT', field: 'template' });
+    expect(err(() => parseCreate({ kind: 'table_def', cover: 1 }))).toEqual({ code: 'VALIDATION_FORMAT', field: 'cover' });
     expect(err(() => parseCreate({}))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'kind' });
     expect(err(() => parseCreate({ kind: 'ddl' }))).toEqual({ code: 'VALIDATION_FORMAT', field: 'kind' });
     expect(err(() => parseCreate({ kind: 'table_def', x: 1 }))).toEqual({ code: 'VALIDATION_MALFORMED', field: 'x' });
