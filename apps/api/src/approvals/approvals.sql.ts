@@ -1,10 +1,10 @@
-import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { latestApprovalPolicy, schema, type DbTx } from '@neodb/db';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { latestApprovalPolicy, loadJudgeActors, loadJudgeOrgRows, schema, type DbTx } from '@neodb/db';
 import {
   APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemKind, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
-import { apprLiveHist, canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
+import { apprLiveHist, canUserSeeDoc, rulesCtxFrom, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
 import { todayStr } from '../auth/session.service.js';
 import type { Db } from '../common/db.provider.js';
 
@@ -100,15 +100,10 @@ export async function loadPolicy(db: Q): Promise<PolicyRow> {
 
 /** RulesCtx — 오늘 · 결재 정책(+ 시스템별 모델 최종 승인) · 사용자 전체 · 영역 → 시스템 */
 export async function loadRulesCtx(db: Q): Promise<{ ctx: RulesCtx; policy: PolicyRow; users: Map<string, Actor & { sessRev: number }> }> {
-  const [policy, users, systems, areas] = await Promise.all([
-    loadPolicy(db),
-    loadUsers(db),
-    db.select({ code: schema.systems.code, finalModel: schema.systems.finalModel }).from(schema.systems).where(isNull(schema.systems.deletedAt)),
-    db.select({ id: schema.areas.id, systemCode: schema.areas.systemCode }).from(schema.areas),
-  ]);
-  const areaSys = new Map(areas.map((a) => [a.id, a.systemCode]));
-  const ctx: RulesCtx = { today: todayStr(), org: orgPolicyOf(policy, systems), users, systemOfArea: (a) => areaSys.get(a) ?? null };
-  return { ctx, policy, users: new Map(users.map((u) => [u.id, u])) };
+  // 판정 문맥 조립은 공용(F-999 · T-P4-001 — @neodb/db loadJudge* 읽기 + @neodb/rules rulesCtxFrom 조립, worker와 같은 함수)
+  const [policy, org, actors] = await Promise.all([loadPolicy(db), loadJudgeOrgRows(db), loadJudgeActors(db)]);
+  const { ctx, users } = rulesCtxFrom(todayStr(), org, actors);
+  return { ctx, policy, users };
 }
 
 /* ---------- 문서 ---------- */
