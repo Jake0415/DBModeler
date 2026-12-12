@@ -168,6 +168,9 @@ export async function loadUseCounts(db: Db | DbTx, ctx: RulesCtx, actor: Actor, 
     if (!cur.length) return out;
     const keys = items.flatMap((it, i) => usageKeys(it.kind, it).map((k) => ({ i, rk: refKind(it.kind), key: k })));
     if (!keys.length) return out;
+    // T-P3-118: 키(want)에서 출발해 키마다 역참조 색인(judge_refs_ref_idx)을 탄다(LATERAL) — 예전 join은 vis(unnest) 추정이 1행이라
+    // 볼 수 있는 버전의 역참조 전부(모델 컬럼 4,300개 = 2.8만 행)를 키 목록(약 200)과 하나씩 맞춰(약 590만 번) 쪽마다 0.5 ~ 2초가 걸렸다.
+    // 세는 규칙은 그대로: 볼 수 있는 가장 새 버전(vis) 안 · 속성 · 엔터티 색인에 있는 항목만 · 키(i)마다 (영역, 버전, 항목) 한 번.
     const r = await q.execute(sql`
       with vis as (
         select t.a::uuid as area_id, t.v as ver
@@ -178,7 +181,11 @@ export async function loadUseCounts(db: Db | DbTx, ctx: RulesCtx, actor: Actor, 
         select * from unnest(${sql.param(keys.map((x) => x.i))}::int[], ${sql.param(keys.map((x) => x.rk))}::text[], ${sql.param(keys.map((x) => x.key))}::text[]) as w(i, ref_kind, ref_key)
       ), hit as (
         select distinct w.i, r.area_id, r.ver, r.item_id
-        from want w join model.judge_refs r on r.ref_kind = w.ref_kind and r.ref_key = w.ref_key join vis on vis.area_id = r.area_id and vis.ver = r.ver
+        from want w cross join lateral (
+          select r.area_id, r.ver, r.item_id from model.judge_refs r
+          where r.ref_kind = w.ref_kind and r.ref_key = w.ref_key
+            and exists (select 1 from vis where vis.area_id = r.area_id and vis.ver = r.ver)
+        ) r
       )
       select h.i, count(*)::int as n from hit h
       where exists (select 1 from model.attr_idx a where a.area_id = h.area_id and a.ver = h.ver and a.item_id = h.item_id)
