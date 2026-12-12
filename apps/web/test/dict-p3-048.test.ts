@@ -13,8 +13,8 @@ import { defaultCheckPolicy } from '@neodb/domain';
 import { bkSetOf, codeProbs, colsOf, editProbs, emptyRows, freshState, GRID_KINDS, groupOfRow, itemOf, optsOf, rowFromItem, sugDom, tabOfParam, withSel, type ColCtx, type EditRow, type GridRow } from '../src/pages/dict-grid/grid';
 import { vblank, valProbs } from '../src/pages/dict-grid/codeValues';
 import { batchExtras, checkChunks, checkSigs } from '../src/pages/dict-grid/batch';
-import { loadCodeLookup } from '../src/pages/model/code/codeLookup';
-import { candidateArgs, linkedName } from '../src/pages/model/code/attrCodeRules';
+import { loadCodeGone, loadCodeLookup } from '../src/pages/model/code/codeLookup';
+import { candidateArgs, codeGoneOf, linkedName } from '../src/pages/model/code/attrCodeRules';
 import type { BasketRow } from '../src/pages/dictionary/request/basket';
 
 configure({ asyncUtilTimeout: 4000 });
@@ -184,6 +184,31 @@ describe('컬럼의 코드 그룹(F-1216 · F-1217)', () => {
     expect(linkedName('C-1', null, cache)).toBe('산출물유형');
     expect(linkedName('C-1', { code: () => null }, cache)).toBe('C-1');
     expect(linkedName('C-1', { code: () => ({ name: '새 이름' }) }, cache)).toBe('새 이름');
+  });
+  it('[F-1233] 연결 코드가 404면 다른 조회가 실패해도(전체 조회 실패 — look 없음) 후보 캐시의 이름을 쓰지 않는다', async () => {
+    const api = {
+      call: async (_op: string, x: { path?: { kind: string; id: string } }) => {
+        if (x.path?.id === 'C-OK') return { ok: true, status: 200, data: { id: 'C-OK', name: '있음', scope: 'common', relations: { domain: null } } };
+        if (x.path?.id === 'C-HRM') return { ok: true, status: 200, data: { id: 'C-HRM', name: '남의것', scope: 'system', targetSystem: 'HRM', relations: { domain: null } } };
+        if (x.path?.id === 'C-ERR') return { ok: false, status: 500, error: {} };
+        if (x.path?.id === 'C-BAD') return { ok: false, status: 400, error: {} };
+        return { ok: false, status: 404, error: {} };
+      },
+    } as unknown as ApiClient;
+    // 전체 조회는 C-ERR 하나 때문에 실패한다(F-1233의 틈)
+    await expect(loadCodeLookup(api, { codes: ['C-GONE', 'C-ERR'], terms: [], doms: [] })).rejects.toThrow();
+    expect(await loadCodeGone(api, 'C-GONE', 'RQMS')).toBe(true);
+    expect(await loadCodeGone(api, 'C-BAD', 'RQMS')).toBe(true);
+    expect(await loadCodeGone(api, 'C-HRM', 'RQMS')).toBe(true);
+    expect(await loadCodeGone(api, 'C-HRM', 'HRM')).toBe(false);
+    expect(await loadCodeGone(api, 'C-OK', 'RQMS')).toBe(false);
+    await expect(loadCodeGone(api, 'C-ERR', 'RQMS')).rejects.toThrow();
+    // 화면 판정 — 전체 조회가 없어도(null) 따로 확인한 사라짐이면 사라짐
+    expect(codeGoneOf('C-GONE', null, true)).toBe(true);
+    expect(codeGoneOf('C-GONE', null, undefined)).toBe(false);
+    expect(codeGoneOf('C-GONE', { code: () => null }, undefined)).toBe(true);
+    expect(codeGoneOf('C-OK', { code: () => ({ name: '있음' }) }, false)).toBe(false);
+    expect(codeGoneOf(null, null, true)).toBe(false);
   });
   it('[F-1217] 속성의 도메인 칸이 도메인 ID여도 찾는다 — 이름 검색에 없으면 상세로', async () => {
     const asked: string[] = [];

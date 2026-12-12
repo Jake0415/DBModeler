@@ -639,7 +639,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline:2p
 @keyframes tin { from { transform:translateY(8px); opacity:0; } }
 .toast .ic { width:18px; height:18px; border-radius:50%; flex:0 0 18px; display:grid; place-items:center; color:#fff; font-size:12px; }
 .toast .ic.tic { width:16px; height:16px; margin-top:2px; }
-.toast .tx { flex:1; }
+.toast .tx { flex:1; width:auto; height:auto; display:block; cursor:auto; } /* F-1229: 트리 접기 단추 .tx(219줄 — 높이 32 · grid)가 글 칸에 걸려 두 줄 넘는 글이 잘리고 다음 알림과 겹쳤다 */
 .toast .act { border:0; background:none; color:var(--info-deep); font:600 14px var(--font-sans); cursor:pointer; padding:0 2px; white-space:nowrap; }
 .toast .tclose { border:0; background:none; color:var(--fg-2); cursor:pointer; font-size:16px; line-height:1; padding:0 2px; }
 .overlay { position:absolute; inset:0; background:var(--overlay); display:none; align-items:center; justify-content:center; z-index:90; }

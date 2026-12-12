@@ -78,6 +78,30 @@ export async function loadCodeLookup(api: ApiClient, refs: CodeRefs | null, sign
   };
 }
 
+/**
+ * 코드 하나가 이 모델에서 사라졌는지(F-1233) — 서버가 404 · 400으로 답했거나 다른 시스템 전용이면 true, 있으면 false, 그 밖에 읽지 못하면 던진다.
+ * 전체 조회(loadCodeLookup)는 하나라도 실패하면 결과를 버리므로, 속성 상세가 자기 코드의 사라짐만은 따로 안다(후보 캐시의 이름을 다시 보이지 않게).
+ */
+export async function loadCodeGone(api: ApiClient, id: string, sys: string, signal?: AbortSignal): Promise<boolean> {
+  const r = await api.call('dictionaryGetItem', { path: { kind: 'code', id }, ...(signal ? { signal } : {}) }).catch(() => null);
+  if (r?.ok) return r.data.scope === 'system' && r.data.targetSystem !== sys;
+  if (absent(r?.status)) return true;
+  throw new Error(FAILED);
+}
+
+/** 연결한 코드 하나의 사라짐 — 모르면(읽는 중 · 실패) undefined */
+export function useCodeGone(api: ApiClient, id: string | null | undefined, sys: string): boolean | undefined {
+  const q = useQuery({
+    queryKey: [CODE_LOOKUP_KEY, 'gone', sys, id ?? ''],
+    queryFn: ({ signal }) => loadCodeGone(api, id!, sys, signal),
+    enabled: !!id,
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+  return q.isError ? undefined : q.data;
+}
+
 /** off = 연결이 없음(볼 것이 없음) */
 export type CodeLookupState = 'off' | 'loading' | 'ready' | 'failed';
 export interface CodeLookupResult {

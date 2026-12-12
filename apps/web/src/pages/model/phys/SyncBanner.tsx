@@ -19,12 +19,24 @@ const SYNC_STEP_MS = 50;
  */
 export function focusSyncSummary(fallback?: () => HTMLElement | null): void {
   let waited = 0;
+  // 기다리는 사이 사용자가 누르거나 키를 쳤으면(패널 · 띠 안이라도 — 예: 띠의 [물리에 반영], F-1265) 그 뒤 초점을 빼앗지 않는다
+  let moved = false;
+  const mark = () => {
+    moved = true;
+  };
+  const stop = () => {
+    document.removeEventListener('pointerdown', mark, true);
+    document.removeEventListener('keydown', mark, true);
+  };
+  document.addEventListener('pointerdown', mark, true);
+  document.addEventListener('keydown', mark, true);
   const step = () => {
-    // 기다리는 사이 사용자가 다른 곳(패널 · 띠 밖)으로 초점을 옮겼으면 빼앗지 않는다
+    // 사용자가 다른 곳(패널 · 띠 밖)으로 초점을 옮겼어도 빼앗지 않는다
     const a = document.activeElement;
-    if (a && a !== document.body && !a.closest('#pn-check, #ban-sync')) return;
+    if (moved || (a && a !== document.body && !a.closest('#pn-check, #ban-sync'))) return stop();
     const t = syncSummary();
     if (t) {
+      stop();
       const d = t.closest('details');
       if (d) d.open = true;
       t.scrollIntoView?.({ block: 'start' });
@@ -33,7 +45,10 @@ export function focusSyncSummary(fallback?: () => HTMLElement | null): void {
     }
     waited += SYNC_STEP_MS;
     if (waited < SYNC_WAIT_MS) setTimeout(step, SYNC_STEP_MS);
-    else fallback?.()?.focus();
+    else {
+      stop();
+      fallback?.()?.focus();
+    }
   };
   setTimeout(step, SYNC_STEP_MS);
 }

@@ -9,6 +9,7 @@ import {
   WORK_FAIL,
   WORK_PENDING,
   WORK_STALE,
+  dayOf,
   isServerPending,
   needsWorkSync,
   syncAfterAck,
@@ -36,6 +37,14 @@ describe('머리 배지 #ver', () => {
     expect(workBadge(V(), W('doing'), 0)).toEqual({ text: 'v1 · 작업 중', cls: '', title: '확정본 없음 — 첫 작업 버전 · 작업 시작 2026-12-01' });
     const done = workBadge(V(), W('done', 2, { doneAt: '2026-12-03T01:00:00.000Z', by: 'tmod' }), 5);
     expect(done).toEqual({ text: 'v1 · 작업 완료 · 결재 전', cls: 'b-violet', title: '확정본 없음 — 첫 작업 버전 · 작업 시작 2026-12-01 · 작업 완료 2026-12-03' });
+  });
+  it('[BH-system-076] 날짜는 한국 시간 기준 — UTC 15시 이후는 다음 날(dayOf)', () => {
+    expect(dayOf('2026-12-12T15:30:00.000Z')).toBe('2026-12-13');
+    expect(dayOf('2026-12-12T14:59:59.999Z')).toBe('2026-12-12');
+    expect(dayOf('2026-12-12T23:10:00.123456Z')).toBe('2026-12-13');
+    expect(dayOf('2026-12-12')).toBe('2026-12-12');
+    expect(dayOf(null)).toBe('');
+    expect(dayOf('아무 글자')).toBe('아무 글자');
   });
   it('[BH-model-528] 다른 버전의 기록은 쓰지 않음 · 결재 중 · 확정이면 null(잠금 배지가 우선)', () => {
     expect(workBadge(V('edit', 2, 1), W('done', 3, { ver: 1 }), 0)!.text).toBe('v2 · 작업 전');

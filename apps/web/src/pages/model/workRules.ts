@@ -12,8 +12,16 @@ import { actorRefused } from '../../session/actor';
 /** 배지 색(목업 cls) — 기존 배지 클래스만 */
 export const TONE_CLS: Readonly<Record<WorkTone, string>> = { info: 'b-info', success: 'b-success', violet: 'b-violet', warning: 'b-warning', none: '' };
 
-/** ISO 시각 · 날짜 → YYYY-MM-DD */
-export const dayOf = (s: string | null | undefined): string => (s ? s.slice(0, 10) : '');
+/** 한국 표준시(UTC+9 고정, 서머타임 없음) — 서버 날짜 기준 Asia/Seoul과 같다. 브라우저 시간대와 무관 */
+const KST_MS = 9 * 60 * 60 * 1000;
+
+/** ISO 시각 → 한국 날짜 YYYY-MM-DD(UTC 그대로 자르면 한국 새벽엔 하루 전 — F-1281). 시각이 없는 날짜 · 읽을 수 없는 글자는 앞 10자 그대로 */
+export const dayOf = (s: string | null | undefined): string => {
+  if (!s) return '';
+  if (!s.includes('T')) return s.slice(0, 10);
+  const ms = Date.parse(s.replace(/(\.\d{3})\d+/, '$1'));
+  return Number.isNaN(ms) ? s.slice(0, 10) : new Date(ms + KST_MS).toISOString().slice(0, 10);
+};
 
 /* ---------- 문구(목업 그대로) ---------- */
 export const WORK_DONE_ASK = '작업 완료 표시';

@@ -936,7 +936,12 @@ test.describe('확정 신청 회수 창', () => {
     await expect(toast(p)).toContainText('회수할 수 있는 신청이 아닙니다 — 상태가 바뀌었을 수 있습니다');
     // 다음 시험(367)을 위해 다시 신청(화면)
     await openModel(p, area, '&check=1');
-    await p.locator('#pn-check #ck-go').click();
+    // 회수 직후 다시 연 화면 — 흐리게면 그 이유를 실패 메시지에 남긴다(F-1280: G6에서 [확정 신청 계속]이 10초 넘게 흐렸음)
+    const go = p.locator('#pn-check #ck-go');
+    await expect
+      .poll(async () => ((await go.getAttribute('aria-disabled')) === 'true' ? `흐림: ${await p.locator('#ck-go-why').textContent()}` : '누를 수 있음'), { message: '회수 뒤 [확정 신청 계속]', timeout: 30_000 })
+      .toBe('누를 수 있음');
+    await go.click();
     await p.locator('#pn-confirm #cf-why').fill('회수 시험 재신청');
     const [res] = await Promise.all([p.waitForResponse((r) => r.request().method() === 'POST' && /\/submit$/.test(new URL(r.url()).pathname)), p.locator('#pn-confirm #cf-go').click()]);
     expect(res.status(), await res.text()).toBe(201);

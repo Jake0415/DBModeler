@@ -217,6 +217,14 @@ test('[BH-model-086] 사전 칸 [용어 자동분석] → 선택 없으면 term-
   await expect(wiz, '엔터티 선택').toHaveAttribute('href', href);
   await wiz.click();
   await expect(mod).toHaveURL(new RegExp(`${href.replace(/[?]/g, '\\?')}$`));
+  // 속성을 고른 채(&focus · &attr=1 = 첫 속성) → 문맥에 &a(그 속성 — 목업 ctxQ 262, F-1265 04)
+  await openModel(mod, `area=${W.id}&focus=${pid('W')}&attr=1`);
+  await expect(mod.locator('#rp')).toBeVisible({ timeout: 20_000 });
+  await openDict(mod);
+  const hrefA = `${href}&a=a-Wp1`;
+  await expect(wiz, '속성 선택 — 문맥 &a').toHaveAttribute('href', hrefA);
+  await wiz.click();
+  await expect(mod).toHaveURL(new RegExp(`${hrefA.replace(/[?]/g, '\\?')}$`));
 });
 
 /* ═════════ 주소 ═════════ */
@@ -253,9 +261,13 @@ test('[BH-model-538] 통합 보기에서 속성 이름 · 물리명만 길게 �
   };
   /** 두 엔터티 왼쪽 끝 사이 화면 거리 = 논리 거리 × 가로 배율 × 확대 — 배율이 갱신되면 바뀐다 */
   const dist = async () => (await box(cid('S'))).x - (await box(pid('S'))).x;
+  /** 화면 확대(뷰포트 배율) — 화면 거리를 이것으로 나누면 확대 · 맞춤과 상관없는 논리 배치 거리(F-1265 05: 거리 변화가 확대 때문이 아니라 다시 잰 배율 때문인지) */
+  const zoom = () => p.locator('.react-flow__viewport').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+  const flowDist = async () => (await dist()) / (await zoom());
   await expect.poll(gap, { message: '처음 통합 — 두 노드가 겹치지 않음' }).toBeGreaterThan(0);
   const w0 = (await box(pid('S'))).width;
   const d0 = await dist();
+  const f0 = await flowDist();
   // 같은 사용자의 다른 탭(공동 편집)에서 부모 속성의 이름 · 물리명만 길게 — 엔터티 수 · 속성 수 · 엔터티 이름은 그대로
   const LONG = 'S부모번호아주아주길게고친속성이름으로노드폭을넓힘';
   await seedDoc(p, S.id, (d) => void setAttr(d, pid('S'), 'a-Sp1', { name: LONG, phys: 'S_PRNT_NO_VERY_VERY_LONG_PHYSICAL_NAME_WIDENS' }));
@@ -263,5 +275,7 @@ test('[BH-model-538] 통합 보기에서 속성 이름 · 물리명만 길게 �
   await expect.poll(async () => (await box(pid('S'))).width, { message: '부모 노드 폭이 넓어짐' }).toBeGreaterThan(w0 + 40);
   // 다시 재어 펼침 — 바뀐 노드 폭으로 배율을 다시 재 엔터티 사이 거리가 달라진다(재지 않으면 그대로 — G6 1회차 전 제품)
   await expect.poll(async () => Math.abs((await dist()) - d0), { message: '배율 갱신 — 엔터티 사이 거리가 다시 잰 배율로 바뀜', timeout: 10_000 }).toBeGreaterThan(2);
+  // 확대를 걷어낸 논리 거리도 넓어진다 — 넓어진 노드에 맞춰 가로 배율이 커짐(확대 · 맞춤만 바뀐 것이 아님)
+  await expect.poll(flowDist, { message: '다시 잰 배율 — 확대와 상관없는 엔터티 사이 거리가 넓어짐', timeout: 10_000 }).toBeGreaterThan(f0 + 2);
   await expect.poll(gap, { message: '다시 펼친 뒤 겹치지 않음', timeout: 10_000 }).toBeGreaterThan(0);
 });

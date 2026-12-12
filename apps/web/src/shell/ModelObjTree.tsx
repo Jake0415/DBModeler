@@ -507,7 +507,7 @@ export function ModelObjTree(p: ObjTreeProps) {
                 {it.label}
                 {it.why && <span className="sr-only">, 사용할 수 없음: {it.why}</span>}
               </span>
-              {it.why && <Icon name="lock" size={12} />}
+              {it.why ? <Icon name="lock" size={12} /> : it.mock ? <span className="tctx-m">목업</span> : null}
               {it.key && <kbd>{it.key}</kbd>}
             </button>
           ))}

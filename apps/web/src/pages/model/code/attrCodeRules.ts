@@ -19,6 +19,12 @@ export function candidateArgs(a: { term?: string | null; dom?: string | null }):
 }
 
 /** 연결한 코드의 이름 — 사전에서 확인했으면(look) 그 답만 믿는다: 없거나 못 보는 코드는 id. 확인 전에만 후보 캐시의 이름 */
+/** 연결한 코드가 사라졌는지 — 전체 조회(look)가 없다고 했거나, 따로 확인한 결과(own — F-1233)가 사라짐이면 true */
+export function codeGoneOf(id: string | null | undefined, look: { code(id: string): unknown } | null, own: boolean | undefined): boolean {
+  if (!id) return false;
+  return (!!look && !look.code(id)) || own === true;
+}
+
 export function linkedName(id: string, look: { code(id: string): { name: string } | null } | null, items: ReadonlyArray<{ id: string; name: string }>): string {
   if (look) return look.code(id)?.name ?? id;
   return items.find((x) => x.id === id)?.name ?? id;

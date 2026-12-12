@@ -1439,7 +1439,10 @@ test.describe('관계 패널', () => {
     await open(p, m, '&mode=L');
     const hit2 = p.locator('.react-flow__edge[data-id="r-ee"] path.hit');
     const h2 = await box(hit2);
-    await p.mouse.click(h2.x + h2.width / 2, h2.y + 2);
+    // 고리의 오른쪽 세로 구간 가운데(엔터티 옆 — 위 가로 구간은 위 엔터티 · 도구 막대에 가려질 수 있다, F-1280). 그 점의 맨 위 요소가 이 관계선 클릭 영역인지 먼저 본다
+    const pt = { x: h2.x + h2.width - 1, y: h2.y + h2.height / 2 };
+    expect(await p.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.react-flow__edge')?.getAttribute('data-id') ?? null, pt), '누를 점 = 재귀 관계선').toBe('r-ee');
+    await p.mouse.click(pt.x, pt.y);
     await expect(p.locator('#rp-title')).toHaveText('관계 · 재귀');
   });
 
