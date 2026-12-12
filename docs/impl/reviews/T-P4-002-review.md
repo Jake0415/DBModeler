@@ -64,3 +64,25 @@
 ```
 
 - 01 · 02 고침. **R11(높음, 수정 1의 겹치기에서 생김)** → 수정 2([지시서](../specs/T-P4-002-fix2.md)). R12 → F-1341.
+
+
+## 재리뷰 2 (수정 2, 커밋 ef12f87b · Sol medium) — 2026-12-13 — **통과**
+- 작업자 보고: 후보에서 온 W-PEND docId = dict.candidates.doc_id(진행 중 · 볼 수 있는 문서만). G1: typecheck · lint 통과, vitest std-align+candidates 84 통과, 통합 std-align 54 · candidates 25 통과.
+```
+• 치명 0 · 높음 0 · 중간 1 · 낮음 0
+  TP4002-R11 · 고침. 후보에서 온 W-PEND는 dict.candidates.doc_id를 사용합니다. 결재가 진행 중이고 호출자가 열람할 수 있는
+  문서만 반환하며, 열람할 수 없으면 null입니다. 연결 문서가 없는 W-PEND는 기존 이름 조회를 사용합니다. 새 통합 테스트는
+  대소문자가 다른 신청 항목에 대해 신청자의 docId와 열람 권한이 없는 계정의 null을 모두 검증합니다. candidates.sql.ts
+  · std-align.service.ts
+  · std-align.test.ts
+  [TP4002-R21] 중간 · 후속 · 항목 반려와 목록 조회가 겹치면 W-PEND와 docId가 한 응답에 남을 수 있습니다. 후보 상태를 읽은
+  직후 연결 항목만 반려되고 다른 항목의 결재가 계속되면, 후속 조회는 문서의 단계와 열람 권한만 검사하므로 그 문서 ID를 반
+  환합니다. 후보 상태와 연결 항목의 유효성을 같은 스냅샷에서 확인하면 이 경합을 막을 수 있습니다. std-align.service.ts
+  · context.ts
+  반려·회수가 후보 조회 전에 끝났다면, 저장된 W-UNREG에서 겹쳐 표시하던 행은 W-CAND로 돌아갑니다. 이미 W-PEND로 저장된 행
+  은 기존 동작대로 투영이 갱신될 때까지 코드가 남을 수 있습니다. candidates.ts ·
+  std-align-calc.ts
+  커밋 ef12f87b를 정적으로 검토했고 git diff --check가 통과했습니다. 통합 테스트는 실행하지 않았습니다.
+```
+
+- R11 고침 → 통과 · 병합. R21 → F-1342. 마이그레이션 0035(dict_batch_rows st 'out' 추가 — 추가만) 함께 들어감.
