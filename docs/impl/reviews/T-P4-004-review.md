@@ -111,3 +111,46 @@
 ```
 
 - R1 고침. 01 · R2 일부. **R21(높음, 이번 수정이 만든 회귀 — 속도 규칙 1로 막는 실패)** → 수정 3(high, [지시서](../specs/T-P4-004-fix3.md)). R22(중간) → F-1317. 경고 문구는 [D-127](../decisions/D-127-idle-warning-wording.md).
+
+## 재리뷰 3 — 4eaf76be · gpt-6.2-sol high
+
+```
+4eaf76be 재리뷰 3 결과, 수정 필요.
+  이전 지적
+  • TP4004-R21 고침. 보수적 추정 시각이 지나도 실제 입력 기준 만료 전이면 [계속 쓰기]가 서버 확인을 요청합니다. 경고
+    후 4분 55초에 확인이 성공하면 세션을 이어 가는 시험이 추가됐습니다. idleRules.ts:168 (/C:/Users/ysh/orca/
+    workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:168) · shell-idle-share.test.ts:256 (/C:/Users/ysh/
+    orca/workspaces/DBModeler/t-p3-111/apps/web/test/shell-idle-share.test.ts:256)
+  • TP4004-01 일부. 서버 401은 만료 화면으로 연결됩니다. 다만 만료 1초 전에 누른 [계속 쓰기]의 성공 응답이 만료 시각을
+    지나 도착하면, 타이머가 먼저 로그아웃하고 성공 응답은 버려집니다. 가상 시계로 확인했습니다. idleRules.ts:194 (/C:/
+    Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:194) · idleRules.ts:226 (/C:/Users/
+    ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:226)
+  • TP4004-R2 · R22 고침. 셸과 모델 화면 모두 요청 시점과 응답 시점의 세션 표지를 비교하고, 유효한 최신 공유 확인 시각
+    을 유지합니다. idleRules.ts:200 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/shell/
+    idleRules.ts:200) · activity.ts:42 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/pages/model/
+    collab/activity.ts:42)
+  새 지적
+  • [TP4004-R31] 높음 · 자동 확인이 입력 없이 반복되고 서버 유휴 만료를 늦춥니다. 자동 확인에 마지막 입력별 시도 기록
+    이나 전송 기한이 없습니다. 확인이 실패하면 이후 타이머가 같은 입력에 대해 다시 요청하고, 절전 등으로 타이머가 늦으
+    면 유휴 만료 직전에도 활동으로 기록되는 요청을 보낼 수 있습니다. 따라서 서버 활동 시각 연장은 작업자가 적은 약 75
+    초로 제한되지 않습니다. 확인 성공 후 타이머만으로 무기한 연장되는 경로는 확인되지 않았습니다. 마지막 입력마다 자동
+    확인을 한 번으로 제한하고 늦게 실행된 타이머에서도 원래 유휴 만료 시각을 적용해야 합니다. idleRules.ts:229 (/C:/
+    Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:229) · session.service.ts:157 (/C:/
+    Users/ysh/orca/workspaces/DBModeler/t-p3-111/apps/api/src/auth/session.service.ts:157) · BH-_shell-061 (/C:/Users/
+    ysh/orca/workspaces/DBModeler/t-p3-111/docs/impl/trace/behaviors/_shell.json:807)
+  • [TP4004-R32] 높음 · 늦게 표시된 경고가 30분 만료를 수분 미룹니다. 타이머가 늦어 29분 45초에 경고를 처음 띄우면 화
+    면에는 ‘1분 뒤’라고 표시되지만, 입력이 없어도 34분 45초에 자체 종료합니다. 가상 시계로 확인했습니다. 타이머가 크게
+    지연된 경우에도 만료 판정과 화면 안내에 같은 종료 시각을 적용해야 합니다. idleRules.ts:168 (/C:/Users/ysh/orca/
+    workspaces/DBModeler/t-p3-111/apps/web/src/shell/idleRules.ts:168) · BH-_shell-061 (/C:/Users/ysh/orca/workspaces/
+    DBModeler/t-p3-111/docs/impl/trace/behaviors/_shell.json:807)
+  • [TP4004-R33] 중간 · 후속 · E2E가 24분 50초의 조기 경고를 놓칠 수 있습니다. 24분 50초로 검사 시점을 되돌리고 200 응
+    답을 단언했지만, 응답이 도착한 뒤에만 경고를 검사하며 ‘25분 동안 입력이 없었습니다’가 포함된 경고만 찾습니다. 따라
+    서 D-127 문구로 잠시 떴다가 응답과 함께 닫힌 경고도 시험을 통과할 수 있습니다. 공유 입력 기준으로 storage 이벤트
+    시험의 만료 기대값을 30분으로 되돌린 변경은 사양에 맞고, 사전 서버 확인을 설정한 기존 단위 시험의 분기는 별도 시험
+    에서 검사합니다. shell-p3.spec.ts:715 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/e2e/behaviors/shell-
+    p3.spec.ts:715) · D-094 §6 (/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-111/docs/impl/decisions/D-094-p3-
+    coverage-fill.md:14)
+  변경분과 관련 사양을 읽고 가상 시계로 두 가지 화면 동작을 확인했습니다. Vitest와 Playwright는 재실행하지 않았습니다.
+```
+
+- R21 · R2 · R22 고침(F-1317 닫음), 01 일부. **R31 · R32(높음, 이번 수정의 회귀)** → 수정 4(high, [지시서](../specs/T-P4-004-fix4.md)). 조정자 원인 점검: 클라이언트 만료 추정 타이머 경계 사례 — 세 고정 규칙(만료 시각 하나 · 자동 확인 입력당 1회 · 진행 중 확인 대기)으로 좁힘. 수정 5 뒤에도 남으면 범위 축소 결정. R33(중간) → 수정 4에서 함께, 아니면 F-1322.
