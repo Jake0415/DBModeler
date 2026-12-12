@@ -650,9 +650,14 @@ describe('[SC-15] 파일 내려받기(dictBatchesDownload)', () => {
     renderApp('/uploads?sel=' + ID7, s.responder);
     const ap = await inPanel('button', { name: '반영본' });
     expect(ap.className).toBe('btn sm primary');
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
     fireEvent.click(ap);
     await waitFor(() => expect(s.files).toEqual([`${ID7}/applied`]));
+    // 파일 이름 ‘반영본_{ID}.xlsx’(목업 uploads.html 84줄 · 결재 화면 [반영본 내려받기]와 같은 이름) — 서버 이름을 따르지 않는다
+    await waitFor(() => expect(saved).toEqual(['반영본_UP-2026-0007.xlsx']));
     const v = within(panel()).getByRole('link', { name: '반영본 다시 올려 확인' });
     expect(v.getAttribute('href')).toBe(`/excel-import?verify=${ID7}`);
   });
