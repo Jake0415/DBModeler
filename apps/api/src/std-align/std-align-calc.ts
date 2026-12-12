@@ -121,7 +121,9 @@ export function proposalOf(
   if (row.st === 'unreg') return { ...NO_PROPOSAL };
   const tk = row.kind === 'entity' ? 'entity-term' : 'term';
   const live = (t: StdAlignTerm) => t.kind === tk && t.ver > 0 && t.status === 'active';
-  const t = (row.termId ? terms.find((x) => x.id === row.termId && live(x)) : undefined) ?? terms.find((x) => live(x) && x.name === row.name);
+  const byName = terms.find((x) => live(x) && x.name === row.name);
+  // 엔터티 ‘사전에 있음’(T-HAVE) 행은 판정이 같은 이름 사용 중 엔터티 용어로 낸 것 — 기존 연결(물리명이 다른 용어)이 아니라 그 용어를 제안 · 적용한다(BH-standardize-069 · G6F4-R1-01)
+  const t = (row.kind === 'entity' && row.st === 'okapply' ? byName : undefined) ?? (row.termId ? terms.find((x) => x.id === row.termId && live(x)) : undefined) ?? byName;
   if (t) return { termId: t.id, name: t.name, phys: t.abbr, domainId: t.domainId };
   if (!row.name) return null;
   const parts = decomposeName(row.name, ctx, []).parts;

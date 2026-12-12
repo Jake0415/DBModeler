@@ -521,7 +521,7 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await p.context().close();
   });
 
-  test('[MD-54] 엔터티 판정 사유 3종 — 엔터티 용어가 없는 엔터티 = 엔터티 용어 미지정, 엔터티 용어(고객기본 · CUST_M)와 이름이 같은데 테이블명 줄기가 다르면 테이블명≠엔터티 용어 물리명, 접미만 다르면 분류어 접미 불일치', async ({ browser }) => {
+  test('[MD-54][BH-standardize-069] 엔터티 판정 — 엔터티 용어가 없는 엔터티 = 엔터티 용어 미지정(E-NAME), 같은 이름 사용 중 엔터티 용어(고객기본 · CUST_M)가 있으면 테이블명 줄기 · 접미가 달라도 ‘사전에 있음’(T-HAVE · 사유 연결 전 · 제안 CUST_M — 목업 app.js 1899 ~ 1901, G6F4 수정 1)', async ({ browser }) => {
     test.setTimeout(300_000);
     // 1) 엔터티 용어 ‘고객기본’(공통 단어 고객 CUST + 분류어 기본 _M → 물리명 CUST_M)을 화면으로 신청 → 승인
     const p = await openAs(browser, BASE, 'tmod');
@@ -536,24 +536,25 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     // 2) 대상별 영역: 미지정(용어 없는 이름) · 줄기 불일치(KOGAEK_M) · 접미 불일치(CUST_D)
     const mod = await apiAs('tmod');
     const one = (t: string, tl: string) => [col(t, tl, 'CUST_NO', '고객번호', 'V', { length: '10', pk_yn: 'Y', required: 'Y', table_description: D, description: '고객을 구별하는 번호' })];
-    const cases: Array<[string, string, string, string]> = [
-      ['G16 사유미지정', 'G16N_X_M', '뷁쀍', 'entity_term_unset'],
-      ['G16 사유줄기', 'KOGAEK_M', '고객기본', 'table_ne_entity_term'],
-      ['G16 사유접미', 'CUST_D', '고객기본', 'class_suffix_mismatch'],
+    // [이름, 테이블, 논리명, 상태, 코드, 사유, 제안 물리명(T-HAVE일 때)] — 엔터티 T-HAVE의 보조 사유는 아직 연결 전이라 ‘엔터티 용어 미지정’(domain ENTITY_REASON T-HAVE)
+    const cases: Array<[string, string, string, string, string, string | null, string | null]> = [
+      ['G16 사유미지정', 'G16N_X_M', '뷁쀍', 'comb', 'E-NAME', 'entity_term_unset', null],
+      ['G16 사유줄기', 'KOGAEK_M', '고객기본', 'okapply', 'T-HAVE', 'entity_term_unset', 'CUST_M'],
+      ['G16 사유접미', 'CUST_D', '고객기본', 'okapply', 'T-HAVE', 'entity_term_unset', 'CUST_M'],
     ];
-    const got: Array<[string, string | null]> = [];
+    const got: Array<[string, string, string, string | null, string | null]> = [];
     for (const [name, table, logical] of cases) {
       const area = await importArea(mod, name, one(table, logical));
       await judged(mod, area);
       const r = await mod.get(`/api/v1/areas/${area}/versions/1/std-align?limit=200`);
       expect(r.status(), await r.text()).toBe(200);
-      const ent = ((await r.json()) as { items: Array<{ kind: string; name: string; reason: string | null }> }).items.find((x) => x.kind === 'entity');
+      const ent = ((await r.json()) as { items: Array<{ kind: string; name: string; st: string; code: string; reason: string | null; proposal: { phys: string } | null }> }).items.find((x) => x.kind === 'entity');
       expect(ent, `${name} 엔터티 판정 행`).toBeTruthy();
-      got.push([name, ent!.reason]);
+      got.push([name, ent!.st, ent!.code, ent!.reason, ent!.code === 'T-HAVE' ? (ent!.proposal?.phys ?? null) : null]);
     }
     await mod.dispose();
-    // 30-metadata-design 168 · 장부 G6B16 결정: 대상마다 정확한 사유
-    expect(got).toEqual(cases.map(([name, , , reason]) => [name, reason]));
+    // 30-metadata-design 168 · 장부 G6B16 결정 + 목업 1899 ~ 1901: 미지정은 사유, 같은 이름 엔터티 용어가 사전에 있으면 사전에 있음(그 용어 물리명 제안)
+    expect(got).toEqual(cases.map(([name, , , st, code, reason, phys]) => [name, st, code, reason, phys]));
     await p.context().close();
   });
 
