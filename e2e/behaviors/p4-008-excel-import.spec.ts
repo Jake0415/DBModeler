@@ -20,24 +20,33 @@ let seed: Seed;
 /** 기관 코드(코드값 판정용) — 도메인 코드C2(2자리) · 값 01 접수 · 02 처리 */
 const CODE = { name: `${M}상태코드`, abbr: 'ZQSC', dom: '코드C2' };
 // 이 파일이 띄운 worker 자식 전부 — 만든 즉시(준비 대기 전) 담는다(TP4008-R2a: MD-38 재기동 도중 시간 초과돼도 정리 훅이 놓치지 않게).
-// 종료 정리가 시작된 뒤 늦게 만들어진 자식(버려진 시험 본문이 이어 돈 경우)은 담는 즉시 끈다.
+// 정리가 시작되면(closing) 띄우기 진입점(startImportWorker)이 worker:install · spawn 전에 멈춘다 — 버려진 시험 본문이 이어 돌아도 새 자식이 생기지 않는다.
+// 그래도 정리 중에 담긴 자식은 담는 즉시 끄고, 정리는 그것까지 끝날 때까지 기다린다(TP4008-R2a 수정 4).
 const spawned = new Set<ChildProcess>();
 let closing = false;
+const isClosing = () => closing;
 const track = (w: ChildProcess) => {
   spawned.add(w);
   if (closing) stopImportWorker(w);
 };
-// afterAll은 등록 순서대로 — worker 끄기(끝난 것까지 확인)가 DB 되돌리기보다 먼저
-test.afterAll('worker 끄기 — 이 파일이 띄운 자식이 모두 끝난 것을 확인', async () => {
+/** 이 파일이 띄운 worker 자식이 **모두 끝난 것**을 확인한다 — 정리 중에 더해진 자식까지 spawned가 빌 때까지.
+ *  하나라도 끝난 것을 확인하지 못하면(taskkill 실패 · 종료 대기 시간 초과) 던진다 → 종료 정리가 DB를 되돌리지 않는다(아래 beforeRestore). */
+async function stopAllWorkers(): Promise<void> {
   closing = true;
-  await Promise.all([...spawned].map((w) => stopImportWorkerAndWait(w)));
-  spawned.clear();
+  while (spawned.size) {
+    const batch = [...spawned];
+    const res = await Promise.allSettled(batch.map((w) => stopImportWorkerAndWait(w)));
+    const failed = res.flatMap((r) => (r.status === 'rejected' ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []));
+    if (failed.length) throw new Error(`worker ${failed.length}개가 끝난 것을 확인하지 못했습니다 — ${failed.join(' / ')}`);
+    for (const w of batch) spawned.delete(w);
+  }
   worker = null;
-});
-resetScenarioBeforeAll();
+}
+// worker 끄기는 별도 afterAll이 아니라 DB 되돌리기 훅 안의 관문으로 — 별도 afterAll이 실패해도 Playwright는 다음 afterAll(DB 되돌리기)을 돈다
+resetScenarioBeforeAll({ beforeRestore: stopAllWorkers });
 test.beforeAll('worker · 기관 단어 · 분해 후보 단어 · 기관 코드', async ({ baseURL }) => {
   test.setTimeout(300_000);
-  worker = await startImportWorker(undefined, track);
+  worker = await startImportWorker(undefined, track, isClosing);
   seed = await seedWords(baseURL!);
   // ‘뷁톳숍뎅’은 같은 조각 수로 두 가지로 나뉜다: 뷁톳+숍뎅 / 뷁+톳숍뎅(MD-09)
   await requestDict(baseURL!, '분해 후보 단어', [['뷁톳', 'JXAQ'], ['숍뎅', 'KXBQ'], ['뷁', 'GXCQ'], ['톳숍뎅', 'HXDQ']].map(([name, abbr], i) => ({ key: `d${i}`, kind: 'word' as const, op: 'add' as const, name: name!, abbr: abbr! })));
@@ -164,7 +173,8 @@ test('[MD-38] 도메인 · 코드값도 같은 단계 — 올리기 → 매핑 �
   await page.unroute(held);
   // 취소된 묶음은 그 뒤 worker가 다시 떠도 건드리지 않는다(reading이 아니면 건너뜀) — 다시 띄워 끝까지 검증(파일 시작 때처럼 worker가 켜진 상태로 돌려놓기).
   // 새 자식은 만든 즉시 spawned에 담긴다 — 준비 대기 중 시간 초과 · 실패여도 종료 정리가 끄고 끝난 것을 확인한 뒤 DB를 되돌린다(TP4008-R2a)
-  worker = await startImportWorker(undefined, track);
+  // 정리가 이미 시작됐으면(이 본문이 시간 초과로 버려진 뒤 이어 돈 경우) 설치 · spawn 전에 멈춘다(수정 4)
+  worker = await startImportWorker(undefined, track, isClosing);
   await upToMap();
   await page.locator('#next').click();
   await expect(step(page)).toContainText('결과 검토', { timeout: 60_000 });
