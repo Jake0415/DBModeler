@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const rd = (p, base = root) => readFileSync(join(base, p), 'utf8');
@@ -312,6 +313,79 @@ export function unescapeJs(raw, template = false) {
  * 선언으로 남기는 것: 제목 글이 있는 호출 + 통과하지 않는 수식어(skip · fixme · todo · fail · fails) · .only 사슬 전부(제목을 몰라도 —
  *   runFactFiles 가 호출 위치로 대조하고, 예상된 실패는 끝 관문이 '제목 확인 불가'로 막는다)
  */
+/* ── 실행 중 표시 판정(F-1285 · TP4009-01 · TP4009-04, 수정 2) — TypeScript 구문 트리로 test.fixme/skip/fail 호출의 인자 종류를 본다 ──
+ * Playwright(testType._modifier)는 (글 제목, 함수 본문) · (글 제목, 세부, 함수 본문)만 시험으로 선언하고 나머지는 실행 중 표시로 다룬다.
+ * 표시로 빼는 것(확실한 꼴만):
+ *  - 인자 없음
+ *  - 인자 하나이고 글 리터럴이 아님(조건 하나 — 둘째 인자 함수가 없으니 선언일 수 없다)
+ *  - 첫 인자가 글일 수 없는 식(불리언 · 숫자 · 함수(식 본문이든 블록 본문이든) · ! · 비교식) — 둘째 인자가 무엇이든(이유 변수여도) 제목이 아니다
+ *  - 첫 인자가 그 밖의 식(변수 등 — 글일 수 있음)이면 둘째 인자가 함수일 수 없을 때만: 문자열 · 템플릿 리터럴, 또는 이 파일 안 선언이 모두
+ *    글로 초기화된 식별자(이유 변수)
+ * 선언으로 남기는 것: 첫 인자가 글 리터럴 · 인자 셋 이상 · 펼침 인자 · 둘째 인자가 함수 · 함수가 될 수 있는 식(조건식 · 호출 · 함수로 선언된
+ *   식별자 · 이 파일에서 선언을 못 찾은 식별자 — 판단이 안 되면 선언) · 구문 트리에서 호출을 못 찾음 */
+let parsedCache = { src: null, file: null, calls: null, binds: null };
+function parsedCalls(src, file) {
+  if (parsedCache.src === src && parsedCache.file === file) return parsedCache;
+  const kind = /\.tsx$/.test(file ?? '') ? ts.ScriptKind.TSX : /\.m?js$/.test(file ?? '') ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file || 'x.ts', src, ts.ScriptTarget.Latest, false, kind);
+  const calls = new Map(); // 호출을 여는 '(' 오프셋 → CallExpression (인자 목록 pos 는 '(' 바로 뒤)
+  const binds = new Map(); // 이름 → 초기값 노드들(값을 모르면 null)
+  const bind = (name, init) => { if (!binds.has(name)) binds.set(name, []); binds.get(name).push(init); };
+  const visit = (n) => {
+    if (ts.isCallExpression(n)) calls.set(n.arguments.pos - 1, n);
+    else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) bind(n.name.text, n.initializer ?? null);
+    else if ((ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) && n.name) bind(n.name.text, n);
+    else if ((ts.isParameter(n) || ts.isBindingElement(n)) && ts.isIdentifier(n.name)) bind(n.name.text, null);
+    else if ((ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n)) && n.name) bind(n.name.text, null);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return (parsedCache = { src, file, calls, binds });
+}
+const unwrapExpr = (e) => {
+  while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e))) e = e.expression;
+  return e;
+};
+const isStringLit = (e) => ts.isStringLiteralLike(e) || ts.isTemplateExpression(e);
+const COMPARE_OPS = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.InstanceOfKeyword, ts.SyntaxKind.InKeyword,
+]);
+// 글(시험 제목)일 수 없는 식
+function cannotBeString(e) {
+  e = unwrapExpr(e);
+  if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword || ts.isNumericLiteral(e)) return true;
+  if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return true;
+  if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) return true;
+  return ts.isBinaryExpression(e) && COMPARE_OPS.has(e.operatorToken.kind);
+}
+// 함수(시험 본문)일 수 없는 식 — 글 · 글로 이어 붙인 식 · 이 파일 안 선언이 모두 그런 값으로 초기화된 식별자. 판단이 안 되면 false
+function cannotBeFunction(e, binds, depth = 0) {
+  e = unwrapExpr(e);
+  if (!e || depth > 8) return false;
+  if (isStringLit(e) || ts.isNumericLiteral(e)) return true;
+  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) return isStringLit(unwrapExpr(e.left)) || isStringLit(unwrapExpr(e.right));
+  if (ts.isIdentifier(e)) {
+    const inits = binds.get(e.text);
+    return !!inits?.length && inits.every((init) => init && ts.isExpression(init) && cannotBeFunction(init, binds, depth + 1));
+  }
+  return false;
+}
+/** src 의 open 오프셋('(')에서 열리는 test.fixme/skip/fail 호출이 실행 중 표시인가(아니면 시험 선언) — 위 규칙 */
+export function annotationCall(src, file, open) {
+  const { calls, binds } = parsedCalls(src, file);
+  const call = calls.get(open);
+  if (!call) return false;
+  const args = call.arguments;
+  if (!args.length) return true;
+  if (args.some((a) => ts.isSpreadElement(a))) return false;
+  if (isStringLit(unwrapExpr(args[0]))) return false; // 제목 글로 시작 — 선언(제목만 있는 todo 포함)
+  if (args.length > 2) return false;
+  if (args.length === 1 || cannotBeString(args[0])) return true;
+  return cannotBeFunction(args[1], binds);
+}
+
 export function testDecls(src, file) {
   const { text, code, lits } = maskSource(String(src));
   const ws = (i) => { while (i < code.length && /\s/.test(code[i])) i++; return i; };
@@ -332,6 +406,12 @@ export function testDecls(src, file) {
     }
     return code.length;
   };
+  // 실행 중 표시(F-1285) — test.fixme(true, '이유') · test.skip(({ browserName }) => …, '이유') · test.fail() 는 선언이 아니라 표시다 —
+  // 둘러싼 시험 · describe 의 결과에 남고 그 호출 위치의 결과는 없다.
+  // 확실한 꼴만 표시로 뺀다(TP4009-01 — 불확실하면 선언으로 남겨 대조한다. test.fail(title, body) 처럼 본문이 함수(참조)인 선언을 표시로
+  // 보면 그 결과가 빠져도 ‘실행 사실 없음’ · ‘제목 확인 불가’가 모두 사라진다). 수정 2: 글자 패턴이 아니라 TypeScript 구문 트리로 인자
+  // 종류를 본다(annotationCall). Playwright 는 (글 제목, 함수 본문) · (글 제목, 세부, 함수 본문)만 시험으로 선언한다.
+  const isAnnotationCall = (open) => annotationCall(String(src), file, open);
   const lineStarts = [0];
   for (let k = 0; k < code.length; k++) if (code[k] === '\n') lineStarts.push(k + 1);
   const pos = (off) => {
@@ -373,7 +453,9 @@ export function testDecls(src, file) {
     let title = null;
     let dynamic = true;
     let end = i;
+    let annotation = false;
     if (code[i] === '(') {
+      annotation = isAnnotationCall(i);
       const a = ws(i + 1);
       const lit = lits.get(a);
       if (lit) {
@@ -387,7 +469,8 @@ export function testDecls(src, file) {
     // 제목을 몰라도 남긴다 — 결과와 호출 위치로 대조하고, 대조되지 않으면 그 파일은 실행 사실 없음(정적 보조)으로 떨어진다(TP111C-08)
     if (title === null && !expectFail && !mods.some((x) => NON_PASSING.has(x) || x === 'only')) continue;
     const head = text.slice(m.index, end).replace(/\s+/g, ' ').trim().slice(0, 80);
-    out.push({ file, line, title, mods, dynamic, head, kind: mods[0] === 'describe' ? 'describe' : 'test', callLine: callAt.line, callCol: callAt.col, describes });
+    const kind = mods[0] === 'describe' ? 'describe' : 'test';
+    out.push({ file, line, title, mods, dynamic, head, kind, callLine: callAt.line, callCol: callAt.col, describes, ...(annotation && kind === 'test' && { annotation: true }) });
   }
   return out;
 }
@@ -485,6 +568,7 @@ export function runFactFiles({ results = [], tasks = null, base = root, decls = 
     if (!seen || files.has(d.file)) continue;
     const mods = d.mods ?? [];
     if (mods.includes('only')) { partial.add(d.file); continue; }
+    if (d.annotation) continue; // 실행 중 표시(F-1285) — 둘러싼 시험의 결과가 판정한다(호출 위치의 결과는 없다)
     if (!mods.some((x) => NON_PASSING.has(x))) continue;
     const hit = seen.find((e) => fills(d, e));
     if (hit) hit.used = true; else partial.add(d.file);
