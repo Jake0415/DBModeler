@@ -25,7 +25,7 @@ describe('검사 — rules codeSupplementProblems', () => {
   const problems = (t: string) => suppCheck(CODE, t, null).problems;
   it('지금과 같으면 · 길이 · 중복 · 꼴이 아니면 막는다', () => {
     expect(problems('01 : 본인\n02 : 배우자')).toEqual(['지금 코드값과 같습니다 — 소관기관 원본의 값을 더하세요']);
-    expect(problems('')).toContain('코드값이 없음');
+    expect(problems('')).toEqual(['코드값이 없습니다']); // 목업 std-common.html 272 (BH-std-common-019)
     expect(problems('01 : 본인\n01 : 둘')).toContain('코드값 중복: 01');
     expect(problems('1 : 본인')[0]).toContain('길이 2자와 다른 값: 1');
     expect(problems('01 본인')).toContain('‘01 본인’ — ‘값 : 이름’ 꼴이 아닙니다');
