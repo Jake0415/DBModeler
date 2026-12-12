@@ -235,6 +235,18 @@ describe('파일 단위 판정(classifyDictRows)', () => {
     expect(out[4]).toMatchObject({ rule: 'CV-LEN', bad: 'v', why: "코드값 'ZZ'는 2자리 — 도메인 길이는 1자리" });
   });
 
+  it('[S-23][T-P3-G6F1] 코드값명이 검수 기준 글자 규칙(차단)에 걸리면 검증에서 오류 — 신청 검사(checkItem)와 같은 문구 · 코드값명 칸', () => {
+    const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp: '상태', v, nm, ord: String(n) } });
+    const ctx: DictBatchCtx = { ...CTX, codes: { 상태: { id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 10, vals: [] } as never } };
+    const out = classifyDictRows([code(1, '0001', '값 0-1'), code(2, '0002', '값 0 2(가)'), code(3, '0-3', '셋')], ctx);
+    const msg = checkItem({ kind: 'code', op: 'change', id: 'C-9', name: '상태', abbr: 'ST_CD', vals: [{ v: '0001', nm: '값 0-1' }] } as never, { ...CTX, batch: [] }).find((p) => p.field === 'valueName')!.msg;
+    expect(out.map((x) => x.st)).toEqual(['err', 'new', 'new']);
+    expect(out[0]).toMatchObject({ rule: 'P-CHARS', bad: 'nm', why: msg });
+    expect(msg).toMatch(/^코드값명에 허용되지 않은 문자 - — 허용: .*\(검수 기준 v\d+\)$/);
+    // 코드값 글자 규칙은 기본이 경고 — 막지 않는다(신청 검사와 같다)
+    expect(out[2]!.why).toBe('새 코드값');
+  });
+
   it('[MD-38][T-P3-111] 사전에 없는 코드(새 코드 그룹)의 코드값은 검증에서 오류 — 코드 그룹 칸', () => {
     const code = (n: number, grp: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp, v: 'A', nm: '가', ord: '1' } });
     const want = { st: 'err', rule: 'X-CHECK', bad: 'grp', why: '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요' };

@@ -13,7 +13,7 @@ import {
   type CheckDictEntry, type CheckOpenItem, type CheckPolicy, type CheckProblem, type DictBatchVerify, type DictBatchVerifyDiff, type DictBatchVerifyField, type DictItemOp,
 } from '@neodb/domain';
 import { codeSpecOf, codeValueFits, codeValueProblems, type CodeSpec } from './dict-code.js';
-import { checkItem, decomposeName, scaleSepOf, type CheckCtxInput, type CheckItemP } from './dict-check.js';
+import { checkItem, decomposeName, ruleProblems, scaleSepOf, type CheckCtxInput, type CheckItemP } from './dict-check.js';
 
 /* ---------- domain 사본(시험이 비교) ---------- */
 
@@ -316,6 +316,13 @@ function judgeCode(input: DictRowInput, ctx: DictBatchCtx, dupOf: { r: number | 
     return err(out, 'CV-LEN', 'v', spec.fit === 'exact' ? `코드값 '${v}'는 ${v.length}자리 — ${meta.dom ? `도메인 ${meta.dom}은` : '도메인 길이는'} ${spec.length}자리` : bad);
   // 이름을 채워도 남는 문제면 값 칸, 아니면 이름 칸
   if (bad) return err(out, 'X-CHECK', bad === codeValueProblems([{ v, nm: '-' }], spec)[0] ? 'v' : 'nm', bad);
+  // 검수 기준 글자 규칙(코드값 · 코드값명) — 신청 검사(checkItem → itemRuleProblems)와 같은 함수 · 같은 문구. 막는 것(차단)만 오류로 — 신청에서 400이 나기 전에 미리보기에서(T-P3-G6F1)
+  const pol = ctx.policy;
+  const rb = pol ? [...ruleProblems('code', 'value', v, pol), ...ruleProblems('code', 'valueName', nm, pol)].filter((p) => p.lvl === 'block') : [];
+  if (rb.length) {
+    const msgs = rb.map((p) => p.msg);
+    return err(out, dictBatchRuleOf(msgs[0]!), rb[0]!.field === 'value' ? 'v' : 'nm', msgs[0]! + (msgs.length > 1 ? ` 외 ${msgs.length - 1}건` : ''), msgs);
+  }
   if (dupOf) return err(out, 'CV-DUP', 'v', `코드값 '${v}'가 ${dupOf.r ?? '—'}행(${dupOf.nm})에도 있음 — 한 코드 안에서 한 번만`);
   const stored = storedVals(meta).get(v);
   if (stored && String(stored.nm) !== nm) return { ...out, st: 'chg', old: { nm: stored.nm }, why: '코드값명 변경' };
