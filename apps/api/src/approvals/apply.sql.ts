@@ -310,10 +310,10 @@ export interface DictHistoryEntry {
 }
 
 /**
- * 항목 하나의 반영 내역 — 최신 먼저 50건. 신규 항목은 항목 행에 item_id가 없어(doc_items_ref_ck) after.id로 찾는다.
+ * 항목 하나의 반영 내역 — 최신 먼저 50건(limit null = 전부 — 버전 엑셀의 앞 버전 · 코드값 복원, TP3056-05).신규 항목은 항목 행에 item_id가 없어(doc_items_ref_ck) after.id로 찾는다.
  * 처리자 = 그 문서의 마지막 승인(반영을 일으킨 승인)을 한 사람. 끝난 변경만이라 열람 필터가 없다(결재 중 내용은 202 pending).
  */
-export async function appliedHistory(db: Db, kind: DictKind, id: string): Promise<DictHistoryEntry[]> {
+export async function appliedHistory(db: Db, kind: DictKind, id: string, limit: number | null = 50): Promise<DictHistoryEntry[]> {
   const got = await rowsOf<{ doc_id: string; title: string; op: DictItemOp; ver: number | null; at: Date | string; by: string | null; by_name: string | null; why: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(db.execute(sql`
     select i.doc_id, d.title, i.op, coalesce(i.item_ver, (i.after->>'ver')::int) as ver, d.done_at as at, h.who as by, u.name as by_name, nullif(btrim(h.why), '') as why, i.before, i.after
     from appr.doc_items i
@@ -321,7 +321,7 @@ export async function appliedHistory(db: Db, kind: DictKind, id: string): Promis
     left join lateral (select who, why from appr.doc_history x where x.doc_id = d.id and x.act = 'approve' order by x.id desc limit 1) h on true
     left join iam.users u on u.id = h.who
     where i.status = 'applied' and i.kind = ${kind} and coalesce(i.item_id, i.after->>'id') = ${id}
-    order by d.done_at desc, i.doc_id desc limit 50`));
+    order by d.done_at desc, i.doc_id desc ${limit === null ? sql`` : sql`limit ${limit}`}`));
   return got.map((r) => ({
     docId: r.doc_id, title: r.title, op: r.op, ver: r.ver === null ? null : Number(r.ver), at: r.at instanceof Date ? r.at.toISOString() : new Date(r.at).toISOString(),
     by: r.by, byName: r.by_name, why: r.why, before: r.before, after: r.after && AFTER_SERVER_KEYS.some((k) => k in r.after!) ? Object.fromEntries(Object.entries(r.after).filter(([k]) => !AFTER_SERVER_KEYS.includes(k))) : r.after,

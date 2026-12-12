@@ -175,9 +175,42 @@ export function dictVersionFields(after: Record<string, unknown> | null | undefi
   if (!after) return [];
   const a = 'privacyKind' in after ? privacyMerged(after) : after;
   return Object.keys(a)
-    .filter((k) => !META.has(k))
+    .filter((k) => !META.has(k) && k !== 'values')
     .map((field) => ({ field, label: DICT_FIELD_LABEL[field] ?? field, value: typeof a[field] === 'boolean' ? (a[field] ? '예' : '아니오') : text(field, a[field]) }))
     .filter((f) => f.value !== '');
+}
+
+/** 한 버전 엑셀의 코드값 목록 표 머리(TP3056-01 — 유효기간까지 그 시점 값 전체) */
+export const DICT_VERSION_VALUE_HEAD = ['코드값', '코드값명', '상위 코드값', '순서', '유효 시작일', '유효 종료일', '상태'] as const;
+const cell = (v: unknown): string => (v == null ? '' : String(v));
+/** 코드값 목록 → 표(머리 + 순서대로 한 줄씩). 날짜는 ‘YYYY-MM-DD’. 값이 없으면 빈 표 */
+export function dictVersionValueRows(values: readonly unknown[]): string[][] {
+  if (!values.length) return [];
+  const vs = inOrder(values.filter((x): x is CodeValueSnap => !!x && typeof x === 'object')) as Array<CodeValueSnap & { validFrom?: unknown; validTo?: unknown }>;
+  return [
+    [...DICT_VERSION_VALUE_HEAD],
+    ...vs.map((x) => [cell(x.value), cell(x.meaning), cell(x.parentValue), cell(x.sort), cell(x.validFrom).slice(0, 10), cell(x.validTo).slice(0, 10), STATUS_TEXT[cell(x.status)] ?? cell(x.status)]),
+  ];
+}
+
+/** 반영 기록 한 건(버전 · 전후 값) — 버전 엑셀의 코드값 복원 입력 */
+export interface DictVersionSnap { ver: number | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }
+const valuesOf = (o: Record<string, unknown> | null): unknown[] | null => (o && Array.isArray(o.values) ? o.values : null);
+/**
+ * 그 버전 당시 코드값 전체(TP3056-01) — 반영 기록은 코드값을 바꾼 신청에만 코드값 목록을 싣는다.
+ * ① 그 버전 이하에서 코드값을 실은 마지막 반영의 after ② 없으면 그 버전 뒤 코드값을 처음 바꾼 반영의 before(그 직전 값)
+ * ③ 그것도 없으면 그 뒤로 코드값이 바뀐 적이 없으니 지금 값.
+ */
+export function codeValuesAt(history: readonly DictVersionSnap[], ver: number, current: readonly unknown[]): readonly unknown[] {
+  let upto: { ver: number; values: unknown[] } | null = null;
+  let next: { ver: number; values: unknown[] } | null = null;
+  for (const h of history) {
+    if (h.ver === null) continue;
+    const a = valuesOf(h.after), b = valuesOf(h.before);
+    if (h.ver <= ver && a && (!upto || h.ver > upto.ver)) upto = { ver: h.ver, values: a };
+    if (h.ver > ver && b && (!next || h.ver < next.ver)) next = { ver: h.ver, values: b };
+  }
+  return upto?.values ?? next?.values ?? current;
 }
 
 type CodeValueSnap = Parameters<typeof codeValueText>[0] & { parentValue?: string | null; sort?: number };

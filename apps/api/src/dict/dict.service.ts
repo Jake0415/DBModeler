@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, APPR_REVIEW_STEPS, DICT_KIND_NAME, DICT_KINDS, type Actor, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, chosungOf, dictRelated, dictUsageSplit, dictVersionFields } from '@neodb/rules';
+import { canUser, capTotal, chosungOf, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
 import { insertAudit } from '@neodb/db';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
@@ -266,12 +266,17 @@ export class DictService {
     const { r } = await this.visibleRow(actor, kind, id);
     const life = (await loadLives(this.db, [{ kind, id }])).get(`${kind}:${id}`);
     if (!life) throw fail('NOT_FOUND');
-    const h = (await appliedHistory(this.db, kind, id)).find((x) => x.ver === ver && x.after);
+    // 화면용 최근 50건이 아니라 그 항목의 반영 기록 전부에서 찾는다(TP3056-05)
+    const all = await appliedHistory(this.db, kind, id, null);
+    const h = all.find((x) => x.ver === ver && x.after);
     if (!h) throw fail('NOT_FOUND');
     const name = String(r.name ?? ''), label = `V${ver}`;
+    // 코드값은 코드값을 바꾼 반영에만 실린다 — 그 버전 당시 코드값 전체(유효기간 포함)를 반영 기록으로 복원한다(TP3056-01)
+    const values = kind === 'code' ? dictVersionValueRows(codeValuesAt(all, ver, await this.codeValuesNow(id))) : [];
     const rows: Array<Array<string | null>> = [
       ['항목 ID', id], ['종류', DICT_KIND_NAME[kind]], ['버전', label], ['반영 시각', kstMinute(h.at)], ['결재 문서', h.docId], ['처리자', h.byName ?? h.by],
       [], ['칸', '값'], ...dictVersionFields(h.after).map((f) => [f.label, f.value]),
+      ...(values.length ? [[], ...values] : []),
     ];
     try {
       await this.db.transaction((tx) => insertAudit(tx, {
@@ -281,6 +286,13 @@ export class DictService {
       throw fail('SERVER_AUDIT_FAILED', { verb: '내려받기' });
     }
     return { body: writeXlsx([{ name: `${name}_${label}`, rows }]), disposition: attachment(`${name}_${label}.xlsx`) };
+  }
+
+  /** 지금 코드값 전체(사용 중지 포함) — 반영 기록 스냅샷과 같은 칸 이름(camelCase · 날짜 ‘YYYY-MM-DD’) */
+  private async codeValuesNow(id: string): Promise<Array<Record<string, unknown>>> {
+    const { rows } = await this.pool.query<Record<string, unknown>>(
+      'select value, meaning, parent_value as "parentValue", sort, valid_from::text as "validFrom", valid_to::text as "validTo", status from dict.code_values where code_id = $1 order by sort, value', [id]);
+    return rows;
   }
 
   async getItem(actor: Actor, kind: DictKind, id: string) {

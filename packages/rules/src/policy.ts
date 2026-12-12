@@ -29,20 +29,22 @@ export const POL_FIELD_NAME: Readonly<Record<PolicyRuleKind, Readonly<Record<str
 
 /**
  * 비대상 지정 창의 ‘같은 이름 패턴을 표준 제외 규칙에 추가 신청’(BH-standardize-035) — 고른 컬럼의 물리명(없으면 논리명)을 대문자로, 겹치지 않게 쉼표로.
- * 제안 값(want) 한도 500자 안까지만 싣는다. 와일드카드(*)로 넓히는 것은 DA가 [설정 › 표준 제외 규칙]에서 정한다.
+ * 제안 값(want) 한도(500자)를 넘으면 잘라 버리지 않고 한도 안 묶음 여러 개로 나눈다(제안 여러 건 — TP3056-02).
+ * 이름 하나가 혼자 한도를 넘으면 싣지 못하므로 tooLong으로 돌려 화면이 알린다. 와일드카드(*)로 넓히는 것은 DA가 [설정 › 표준 제외 규칙]에서 정한다.
  */
-export function naPatternOf(rows: ReadonlyArray<{ phys: string | null; name: string }>, max = 500): string {
-  const out: string[] = [];
-  let len = 0;
+export function naPatternChunks(rows: ReadonlyArray<{ phys: string | null; name: string }>, max = 500): { chunks: string[]; tooLong: string[] } {
+  const chunks: string[] = [], tooLong: string[] = [], seen = new Set<string>();
+  let cur = '';
   for (const r of rows) {
     const p = (r.phys?.trim() || r.name.trim()).toUpperCase();
-    if (!p || out.includes(p)) continue;
-    const add = (out.length ? 2 : 0) + p.length;
-    if (len + add > max) break;
-    out.push(p);
-    len += add;
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    if (p.length > max) { tooLong.push(p); continue; }
+    if (cur && cur.length + 2 + p.length > max) { chunks.push(cur); cur = ''; }
+    cur = cur ? `${cur}, ${p}` : p;
   }
-  return out.join(', ');
+  if (cur) chunks.push(cur);
+  return { chunks, tooLong };
 }
 export const POL_LVL_NAME: Readonly<Record<RuleLevel, string>> = { block: '차단', warn: '경고', off: '미적용' };
 /** 모델 입력 규칙의 등급 이름 */

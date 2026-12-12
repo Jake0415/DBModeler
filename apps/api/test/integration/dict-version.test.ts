@@ -138,6 +138,41 @@ describe('통합: 사전 항목 한 버전 엑셀(T-P3-056)', () => {
     expect((await xlsx('vout', 'code', cid, 1)).status).toBe(404);
     const ok = await xlsx('vmod', 'code', cid, 1);
     expect(ok.status, ok.raw).toBe(200);
-    expect(sheetRows(zipText(ok.buf, 'xl/worksheets/sheet1.xml'))).toContainEqual(['코드값', 'A 가']);
+    const okRows = sheetRows(zipText(ok.buf, 'xl/worksheets/sheet1.xml'));
+    expect(okRows).toContainEqual(['코드값', '코드값명', '상위 코드값', '순서', '유효 시작일', '유효 종료일', '상태']);
+    expect(okRows).toContainEqual(['A', '가', '1', '사용']);
   });
+
+  it('[BH-dictionary-086] 코드값 바꿈 → 설명만 바꿈 → 사용 중지 — 버전마다 그 시점 코드값 · 유효기간 전체(TP3056-01)', async () => {
+    const VH = ['코드값', '코드값명', '상위 코드값', '순서', '유효 시작일', '유효 종료일', '상태'];
+    const cdoc = await approved([{ key: 'c', kind: 'code', op: 'add', name: '버전코드값', abbr: 'VVAL_CD', after: { ownType: 'CHAR', ownLength: 2, description: '처음', values: [{ value: '01', meaning: '접수', sort: 1, validFrom: '2026-01-01', validTo: '2026-06-30' }, { value: '02', meaning: '처리', sort: 2 }] } }]);
+    const cr = await req('GET', '/dictionary/changes?per=all&limit=200', { who: 'vmod' });
+    const cid = (cr.body.items as Array<{ docId: string; itemId: string }>).find((x) => x.docId === cdoc)!.itemId;
+    await approved([{ key: 'c', kind: 'code', op: 'change', itemId: cid, itemVer: 1, name: '버전코드값', abbr: 'VVAL_CD', after: { values: [{ value: '01', meaning: '접수됨', sort: 1, validFrom: '2026-02-01', validTo: '2026-12-31' }, { value: '03', meaning: '완료', sort: 3 }] } }]);
+    await approved([{ key: 'c', kind: 'code', op: 'change', itemId: cid, itemVer: 2, name: '버전코드값', abbr: 'VVAL_CD', after: { description: '설명만 바꿈' } }]);
+    await approved([{ key: 'c', kind: 'code', op: 'retire', itemId: cid, itemVer: 3, name: '버전코드값', abbr: 'VVAL_CD' }]);
+    const sheet = async (ver: number) => {
+      const r = await xlsx('vmod', 'code', cid, ver);
+      expect(r.status, r.raw).toBe(200);
+      const rows = sheetRows(zipText(r.buf, 'xl/worksheets/sheet1.xml'));
+      return rows.slice(rows.findIndex((x) => x.join() === VH.join()));
+    };
+    const v1 = [VH, ['01', '접수', '1', '2026-01-01', '2026-06-30', '사용'], ['02', '처리', '2', '사용']];
+    const v2 = [VH, ['01', '접수됨', '1', '2026-02-01', '2026-12-31', '사용'], ['02', '처리', '2', '미사용'], ['03', '완료', '3', '사용']];
+    expect(await sheet(1)).toEqual(v1);
+    expect(await sheet(2)).toEqual(v2);
+    expect(await sheet(3), '설명만 바꾼 버전도 그 시점 코드값 전체').toEqual(v2);
+    expect(await sheet(4), '사용 중지 버전도 그 시점 코드값 전체').toEqual(v2);
+  });
+
+  it('[BH-dictionary-086] 반영 기록이 50건을 넘어도 앞 버전을 내려받는다 — 화면용 최근 50건에서 찾지 않는다(TP3056-05)', async () => {
+    const doc = await approved([{ key: 'w', kind: 'word', op: 'add', name: '긴이력', abbr: 'VLONG', after: { eng: 'Long', description: '설명 1' } }]);
+    const r = await req('GET', '/dictionary/changes?per=all&limit=200', { who: 'vmod' });
+    const id = (r.body.items as Array<{ docId: string; itemId: string }>).find((x) => x.docId === doc)!.itemId;
+    for (let v = 1; v <= 51; v++) await approved([{ key: 'c', kind: 'word', op: 'change', itemId: id, itemVer: v, name: '긴이력', abbr: 'VLONG', after: { description: `설명 ${v + 1}` } }]);
+    const v1 = await xlsx('vmod', 'word', id, 1);
+    expect(v1.status, v1.raw).toBe(200);
+    expect(sheetRows(zipText(v1.buf, 'xl/worksheets/sheet1.xml'))).toContainEqual(['설명', '설명 1']);
+    expect(sheetRows(zipText((await xlsx('vmod', 'word', id, 52)).buf, 'xl/worksheets/sheet1.xml'))).toContainEqual(['설명', '설명 52']);
+  }, 180_000);
 });

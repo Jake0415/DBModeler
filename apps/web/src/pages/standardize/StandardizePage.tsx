@@ -7,15 +7,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { canUser, inScope, naPatternOf } from '@neodb/rules';
+import { canUser, inScope } from '@neodb/rules';
 import { POLICY_NA_FIELD, type StdAlignAction, type StdAlignValues } from '@neodb/domain';
 import { newIdemKey } from '../../lib/idempotency';
 import { propose } from '../rules/policyPort';
+import { naRuleToast, sendNaRule } from './naRule';
 import type { Area } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
-import { failureSentence, failureText } from '../../session/failure';
+import { failureText } from '../../session/failure';
 import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
@@ -972,12 +973,15 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   };
 
   /** 비대상 지정의 ‘같은 이름 패턴을 표준 제외 규칙에 추가 신청’ — 고른 컬럼 이름 패턴으로 검수 기준 제안(속성 · naPattern). 비대상 기록은 제안 결과와 상관없이 남는다 */
+  //   이름 패턴 합이 제안 한도(500자)를 넘으면 나눠 여러 건으로 보낸다 — 다 갔을 때만 목업 안내(TP3056-02)
   const proposeNaRule = (list: readonly StdAlignRow[], why: string) => {
-    const want = naPatternOf(list);
-    if (!want) return;
-    void propose(api, { k: 'attr', f: POLICY_NA_FIELD, want, why }, newIdemKey()).then((r) => {
-      if (r.ok) toast('같은 이름 패턴의 표준 제외 규칙 추가도 함께 신청했습니다 — DA가 [설정 › 표준 제외 규칙]에서 검토합니다', 'info');
-      else toast(failureSentence('표준 제외 규칙 추가 신청을 보내지 못했습니다', r.error), 'danger');
+    void sendNaRule(list, async (want) => {
+      const r = await propose(api, { k: 'attr', f: POLICY_NA_FIELD, want, why }, newIdemKey());
+      return r.ok ? { ok: true } : { ok: false, error: r.error };
+    }).then((r) => {
+      if (!r) return;
+      const t = naRuleToast(r);
+      toast(t.text, t.type);
     });
   };
   const record = (st: 'ex' | 'na', why: string, rule = false) => {
