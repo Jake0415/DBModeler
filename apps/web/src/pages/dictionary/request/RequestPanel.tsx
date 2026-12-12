@@ -5,7 +5,7 @@
  * - 규칙 검사는 포트(check.ts — D-036). 제출 실패는 submitFailure로 항목별 표시
  * - Idempotency-Key(F-318): 결과가 불명확한 재시도는 같은 키 · 같은 본문(바구니 ID가 본문에 있어 같은 바구니 = 같은 본문)
  */
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DictItemDetail } from '@neodb/api-client';
@@ -30,7 +30,8 @@ import { C0, codeChange, codeDomains, codeFormOf, codeFormOfItem, codeRow, VALS_
 import { BASIS_LABEL, chgFields, chgOf, delWarn, noPrivacy, opRow, SCOPE_COMMON, SEC_LABEL, scopeOptions, secTextOf, sysOptions, valuesOfRow, withGroupId, withSortOnly } from './change';
 import { BasisInput, EncSelect, KindSelect } from './SecFields';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { SUS_ADD, SUS_HELP, abbrCase, susHoldOf, addBlockText, autoAbbr, renameAbbr, blocking, CHECK_FAIL_TEXT, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, decompAnalysis, problemsByKey, readCheckResult, rulesCheckPort, warnings, withBasketDomains, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { TERM_AN0, termAddBlock, termAnStep, termAnView } from './termAnalysis';
+import { SUS_ADD, SUS_HELP, abbrCase, addBlockText, autoAbbr, renameAbbr, blocking, CHECK_FAIL_TEXT, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, decompAnalysis, problemsByKey, readCheckResult, rulesCheckPort, warnings, withBasketDomains, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -209,7 +210,7 @@ function PanelBody(props: PanelProps) {
     const c = o.copy;
     if (c) {
       if (o.kind === 'word') setW({ ...W0, name: c.name, abbr: c.abbr, eng: c.eng });
-      if (o.kind === 'term') setTm({ ...T0, name: c.name, abbr: c.abbr, dom: c.relations.domain?.name ?? domGuess(c.name), desc: c.description });
+      if (o.kind === 'term') putTm({ ...T0, name: c.name, abbr: c.abbr, dom: c.relations.domain?.name ?? domGuess(c.name), desc: c.description });
       if (o.kind === 'entity-term') setEn({ ...E0, name: c.name, abbr: c.abbr, desc: c.description });
       if (o.kind === 'code') setCd(codeFormOfItem(c));
       if (o.kind === 'domain' && c.domain) setDm({ ...D0, group: c.domain.group ?? '', cls: c.domain.domainClass ?? '', type: 'C', len: String(c.domain.length ?? ''), scale: c.domain.scale == null ? '' : String(c.domain.scale), allow: c.domain.allowed, sec: secTextOf(c.domain.security ?? {}), basis: c.domain.security?.privacyBasis ?? '', desc: c.description });
@@ -217,10 +218,10 @@ function PanelBody(props: PanelProps) {
     } else if (o.cand) {
       const x = o.cand;
       if (x.kind === 'word') setW({ ...W0, name: x.name, abbr: x.abbr });
-      else setTm({ ...T0, name: x.name, abbr: x.abbr, dom: domGuess(x.name) });
+      else putTm({ ...T0, name: x.name, abbr: x.abbr, dom: domGuess(x.name) });
       // 신청 사유 기본값 — 이미 쓴 사유는 덮지 않는다
       upd((cur) => (cur.reason.trim() ? cur : { ...cur, reason: candReason(x) }));
-    } else if (o.name) setTm({ ...T0, name: o.name, dom: domGuess(o.name) });
+    } else if (o.name) putTm({ ...T0, name: o.name, dom: domGuess(o.name) });
     setTimeout(() => {
       const f = bodyRef.current?.querySelector<HTMLInputElement>('.rq-form:not([hidden]) input:not([readonly])');
       if (f) {
@@ -381,55 +382,53 @@ function PanelBody(props: PanelProps) {
   };
 
   // 용어 분석(목업 analyse — 입력이 0.5초 멈춘 뒤, 그 사이는 ‘분석 중…’ · 약어 빈칸). 끝나면 끝 단어로 도메인 추천(setTmDom(domGuess))
-  const [tmDone, setTmDone] = useState('');
-  /** 분석이 끝난 이름의 요청 회차 — 이름이 바뀌어 분석이 다시 끝날 때마다 하나 늘린다. 서버 분해는 이 회차의 응답만 쓴다(G6F5-R2-02) */
-  const [tmReq, setTmReq] = useState({ name: '', id: 0 });
-  const tmDoneAs = useCallback((n: string) => {
-    setTmDone(n);
-    setTmReq((r) => (r.name === n ? r : { name: n, id: r.id + 1 }));
+  // 상태 모델 하나(termAnalysis.ts — G6F5-R3-02): 이름이 바뀌는 모든 경로는 startAnalysis(putTm)를 거쳐 요청 회차를 올리고 분석 완료 · 서버 분해 · 1음절 확인값을 비운다.
+  // 완료 · 응답 · 확인은 보낼 때의 회차를 싣고 오고 지금 회차와 같을 때만 반영한다 — 같은 이름으로 돌아와도 새 요청(옛 응답으로 담기 대기를 풀지 않는다)
+  const [an, anDo] = useReducer(termAnStep, TERM_AN0);
+  /** 지금 요청 회차 — startAnalysis에서 곧바로 올린다(응답이 그리기 전에 와도 옛 회차를 알아본다) */
+  const anReq = useRef(TERM_AN0.req);
+  const startAnalysis = useCallback((name: string) => {
+    anReq.current += 1;
+    anDo({ t: 'start', name });
   }, []);
-  /** 1음절 분해 의심 후보를 눌러 확인한 이름(목업 susHold — F-798) */
-  const [susOk, setSusOk] = useState('');
-  const tmName = tm.name.trim();
+  /** 용어 폼 값을 통째로 바꾼다(되돌림 · 바구니 [고치기] · 다른 이름 불러오기 · 담은 뒤 비우기) — 이름이 같아도 분석을 새로 시작한다 */
+  const putTm = useCallback(
+    (next: typeof T0) => {
+      setTm(next);
+      startAnalysis(next.name);
+    },
+    [startAnalysis],
+  );
+  const anName = an.name;
+  const anId = an.req;
+  const anDone = an.done;
   useEffect(() => {
-    // 분석이 새로 시작된다(이름 바꿈 · 되돌림 · 바구니 행 다시 편집) — 앞서 확인한 의심 후보는 다시 확인해야 한다(G6F5-04)
-    setSusOk('');
-    if (!tmName) {
-      tmDoneAs('');
-      return;
-    }
+    if (!anName) return;
     const t = setTimeout(() => {
-      tmDoneAs(tmName);
-      setTm((x) => (x.name.trim() === tmName ? { ...x, dom: domGuess(tmName) } : x));
+      anDo({ t: 'done', req: anId });
+      setTm((x) => (x.name.trim() === anName ? { ...x, dom: domGuess(anName) } : x));
     }, 500);
     return () => clearTimeout(t);
-  }, [tmName, tmDoneAs]);
-  const tmBusy = !!tmName && tmDone !== tmName;
-  /** 사전 문맥 없이 서버 미리 검사가 돌려준 분해(F-373) — 그 이름의 1음절 의심 분해만 확인할 후보로 보인다(G6F5-05). 그 밖은 예전처럼 약어 자동 채움만 */
-  const [tmSrv, setTmSrv] = useState<{ name: string; id: number; a: Analysis | null } | null>(null);
-  /** 지금 이름 · 지금 요청 회차의 서버 응답을 받았다(G6F5-R2-02) */
-  const tmSrvNow = tmReq.name === tmName && tmSrv?.id === tmReq.id;
-  const srvAnalysis = !check.ready && !tmBusy && tmName && tmSrvNow && tmSrv?.a?.ok && tmSrv.a.sus ? tmSrv.a : null;
-  const analysis = !tmBusy && tmName ? (check.ready ? check.analyze(tmName, 'term', b.items) : srvAnalysis) : null;
-  /** 의심이면 후보를 고르지 않은 채 두고 약어를 비운다 — 분해 결과를 눌러 확인하면 채운다(목업 648 · 660줄). 서버 분해도 같다(G6F5-05) */
-  const susHold = susHoldOf(analysis, tmName, susOk);
+  }, [anName, anId]);
+  /** 분석 판정 — 분석 중 · 서버 분해 기다림 · 보일 분석 결과 · 1음절 의심 미확인(목업 susHold 648 · 660줄 · G6F5-05) */
+  const tv = termAnView(an, tm.name, check.ready, (n) => check.analyze(n, 'term', b.items));
+  const { name: tmName, busy: tmBusy, analysis, hold: susHold } = tv;
   // F-373: 사전 문맥을 못 읽어 화면 분석이 없으면(check.ready false) 서버 미리 검사의 분해 결과(decomp)로 약어를 채운다 —
   // 약어 칸이 비었거나 앞서 자동으로 채운 값 그대로일 때만, 이름을 고치면 지금 이름의 분해로 다시(TP3009-05 · autoAbbr).
   // 1음절 의심이면 채우지 않는다(앞서 자동으로 채운 값은 비운다) — 분해 결과를 눌러 확인하면 채운다(F-798 · G6F5-05)
   const tmAuto = useRef('');
   useEffect(() => {
-    const { name: tmQ, id: tmQid } = tmReq;
-    if (check.ready || !tmQ) return;
+    if (check.ready || !anName || !anDone) return;
     let live = true;
     void api
-      .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: tmQ, abbr: '' }] } })
+      .call('dictionaryCheckItems', { body: { items: [{ key: '_tm', kind: 'term', op: 'add', name: anName, abbr: '' }] } })
       .then((r) => {
-        if (!live) return;
+        if (!live || anReq.current !== anId) return;
         const sa = r.ok ? decompAnalysis(r.data, '_tm') : null;
-        setTmSrv({ name: tmQ, id: tmQid, a: sa });
+        anDo({ t: 'srv', req: anId, a: sa });
         const a = sa?.ok && !sa.sus ? sa.abbr : null;
         setTm((x) => {
-          if (x.name.trim() !== tmQ) return x;
+          if (x.name.trim() !== anName) return x;
           const n = autoAbbr(x.abbr, tmAuto.current, a);
           tmAuto.current = n.auto;
           return n.abbr === x.abbr ? x : { ...x, abbr: n.abbr };
@@ -437,15 +436,12 @@ function PanelBody(props: PanelProps) {
       })
       // 못 받아도 ‘받음(분해 없음)’으로 둔다 — 기다림이 끝나야 직접 쓴 약어로 담을 수 있다(G6F5-R1-05)
       .catch(() => {
-        if (live) setTmSrv({ name: tmQ, id: tmQid, a: null });
+        if (live) anDo({ t: 'srv', req: anId, a: null });
       });
     return () => {
       live = false;
     };
-  }, [tmReq, check.ready, api]);
-  /** 사전 문맥 없이 지금 이름의 서버 분해를 아직 기다리는 중 — 의심 여부를 모르니 담지 않는다(G6F5-R1-05).
-   *  이름이 같아도 지금 요청 회차의 응답이어야 한다 — A → B → A로 돌아오면 옛 A 응답으로 풀지 않는다(G6F5-R2-02) */
-  const tmSrvWait = !check.ready && !!tmName && (tmBusy || !tmSrvNow);
+  }, [anName, anId, anDone, check.ready, api]);
   // 엔터티 용어 분석(목업 anEntity — 0.4초)
   const [enDone, setEnDone] = useState('');
   const enName = en.name.trim();
@@ -653,9 +649,8 @@ function PanelBody(props: PanelProps) {
     const v = r.vals ?? {};
     if (k === 'word') setW({ name: r.name, abbr: r.abbr ?? '', eng: v.eng ?? '', fmt: v.fmt ?? 'N', syn: v.syn ?? '', forbid: v.forbid ?? '', desc: v.desc ?? '' });
     if (k === 'term') {
-      setTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
-      // 이름이 폼과 같아 분석이 다시 돌지 않아도 앞서 확인한 의심 후보는 풀린다 — 불러온 행은 다시 확인해야 한다(G6F5-R1-04)
-      setSusOk('');
+      // 이름이 폼과 같아도 분석을 새로 시작한다 — 앞서 확인한 의심 후보는 풀리고(G6F5-R1-04) 옛 응답으로 담기 대기가 풀리지 않는다(G6F5-R3-02)
+      putTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
     }
     if (k === 'entity-term') setEn({ name: r.name, abbr: r.abbr ?? '', desc: v.desc ?? '' });
     if (k === 'code') setCd(codeFormOf(r));
@@ -1483,8 +1478,8 @@ function PanelBody(props: PanelProps) {
                 // 이름이 바뀌는 즉시 이전 자동 약어를 비운다(목업 656 · R1-04)
                 const n = renameAbbr(tm.abbr, tmAuto.current);
                 tmAuto.current = n.auto;
-                setTm({ ...tm, name: e.target.value, abbr: n.abbr });
-                tmDoneAs(''); // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
+                // 분석을 처음부터(같은 이름으로 돌아와도 다시 채운다 — 목업 analysed = '')
+                putTm({ ...tm, name: e.target.value, abbr: n.abbr });
               }}
             />
             <span className="help">입력을 멈추면 자동으로 분석합니다</span>
@@ -1493,7 +1488,7 @@ function PanelBody(props: PanelProps) {
             분석 결과 <span className="badge" id="tm-n">{!tmName ? '—' : tmBusy ? '분석 중…' : analysis ? (analysis.ok ? '후보 1' : '확인 필요') : '—'}</span>
           </div>
           <div id="tm-cands">{analysis ? <TermCand a={analysis} hold={susHold} onPick={() => {
-                setSusOk(tmName);
+                anDo({ t: 'confirm', req: an.req });
                 // 문맥 없을 때(서버 분해) — 확인한 분해의 약어로 채운다(사람이 고쳐 쓴 약어는 둔다 — autoAbbr)
                 if (!check.ready && analysis.ok) {
                   const n = autoAbbr(tm.abbr, tmAuto.current, analysis.abbr);
@@ -1549,12 +1544,14 @@ function PanelBody(props: PanelProps) {
               id="add-term"
               onClick={() => {
                 // 분석이 끝나지 않았거나 분해할 수 없으면 담지 않는다(목업 add-term) — 문맥이 없을 때는 직접 쓴 약어로
-                if ((tmName && check.ready && (tmBusy || !analysis?.ok)) || tmSrvWait) {
+                // 사전 문맥 없이 지금 회차의 서버 분해를 기다리는 중이면 의심 여부를 모르니 담지 않는다(G6F5-R1-05 · R3-02)
+                const block = termAddBlock(tv, check.ready);
+                if (block === 'wait') {
                   toast('용어명을 바꾼 뒤 분석이 끝나지 않았거나 분해할 수 없습니다 — 분석 결과를 확인하세요', 'danger');
                   return;
                 }
                 // 1음절 분해 의심을 확인하지 않았으면 담지 않는다(목업 add-term 662줄 · F-798)
-                if (susHold) {
+                if (block === 'sus') {
                   toast(SUS_ADD, 'danger');
                   return;
                 }
@@ -1564,7 +1561,7 @@ function PanelBody(props: PanelProps) {
                     abbr: check.ready ? (analysis?.ok ? analysis.abbr : '') : tm.abbr,
                     ...(check.ready && analysis ? { parts: analysis.parts.map((p) => p.w), from: `분해: ${analysis.parts.map((p) => p.w).join(' + ')}` } : {}),
                   }),
-                  () => setTm(T0),
+                  () => putTm(T0),
                 );
               }}
             >

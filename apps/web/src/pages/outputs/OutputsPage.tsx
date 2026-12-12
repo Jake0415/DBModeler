@@ -4,7 +4,7 @@
  * 기준별 안내(#o-note). 나머지 카드(용어 · 개인정보 · ERD · 검토 · 변경 이력)는 P3 — [만들기] 흐리게 + 이유.
  * 권한: 보기 model.view(서버 403 FORBIDDEN_SCOPE → 오류 화면), 만들기 · 받기 out.export(못 하면 흐리게 + 이유 — 기준 먼저, 그다음 권한).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { EXPORT_PRIVACY_HEADERS, type DdlBasisKind } from '@neodb/domain';
@@ -64,6 +64,7 @@ import {
   snapChangedOf,
   type CardKey,
 } from './outputsRules';
+import { denySnap, forgetSnaps, goneSplit, listSnapIdsOf, type GoneSnaps } from './goneSnaps';
 
 export function OutputsPage() {
   const loc = useLocation();
@@ -132,24 +133,29 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     [verified, openedBasis],
   );
   /**
-   * 열람이 거절된 사본(만들기 · 준수율 조회 403 detail.reason snapshot) — 주소로 열었든 목록에서 골랐든 선택지에서 뺀다(G6F5-R1-02).
-   * 값 = 뺄 때 가진 버전 목록의 받은 시각. 그 뒤 서버 목록을 새로 받아 그 사본이 다시 오면(권한이 돌아옴) 다시 고를 수 있다 —
-   * 빼 두는 것은 그 사본을 다시 묻지 않게 하는 데만 쓴다(G6F5-R2-01)
+   * 열람이 거절된 사본(만들기 · 준수율 조회 403 detail.reason snapshot) — 주소로 열었든 목록에서 골랐든 선택지에서 빼고 다시 묻지 않는다(G6F5-R1-02).
+   * 상태 모델 하나(goneSnaps.ts — G6F5-R3-01): 값 = 403을 받은 시각. 그 시각 **뒤에** 받은 버전 목록이 그 사본을 다시 주면(권한이 돌아옴) 다시 고를 수 있다(G6F5-R2-01).
+   * 거절 전에 받은 목록(만들기 요청 중 먼저 도착한 목록 포함)으로는 되살리지 않고, 거절 때 아직 오는 중인 목록 요청은 거절 전 상태일 수 있어 취소한다(denyNow)
    */
-  const [goneSnaps, setGoneSnaps] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [goneSnaps, setGoneSnaps] = useState<GoneSnaps>(() => new Map());
   const versAt = versQ.dataUpdatedAt;
-  const goneNow = useMemo(() => new Set([...goneSnaps].filter(([, at]) => versAt <= at).map(([id]) => id)), [goneSnaps, versAt]);
+  const gone = useMemo(() => goneSplit(goneSnaps, versions ? { at: versAt, ids: listSnapIdsOf(versions) } : null), [goneSnaps, versions, versAt]);
+  const goneNow = gone.hidden;
   useEffect(() => {
-    // 새 목록을 받은 뒤 — 뺀 기록을 지우고, 그 사본의 옛 403 조회 결과도 버린다(다시 고르면 새로 읽는다 — 옛 거절로 다시 빼지 않게)
-    const back = [...goneSnaps].filter(([, at]) => versAt > at).map(([id]) => id);
+    // 거절 뒤 받은 목록이 다시 준 사본 — 뺀 기록을 지우고, 그 사본의 옛 403 조회 결과도 버린다(다시 고르면 새로 읽는다 — 옛 거절로 다시 빼지 않게)
+    const back = gone.back;
     if (!back.length) return;
-    qc.removeQueries({ queryKey: ['outputs', 'compliance', areaId], predicate: (q) => back.some((id) => snapCompKey(q, id)) });
-    setGoneSnaps((m) => {
-      const n = new Map(m);
-      for (const id of back) n.delete(id);
-      return n;
-    });
-  }, [goneSnaps, versAt, qc, areaId]);
+    qc.removeQueries({ queryKey: ['outputs', 'compliance', areaId], predicate: (q) => back.some(([id]) => snapCompKey(q, id)) });
+    setGoneSnaps((m) => forgetSnaps(m, back));
+  }, [gone, qc, areaId]);
+  /** 사본 열람 거절을 기록한다 — 받은 시각으로. 오는 중인 버전 목록 요청(거절 전에 보냄)은 취소해 그 응답으로 되살리지 않는다 */
+  const denyNow = useCallback(
+    (id: string) => {
+      void qc.cancelQueries({ queryKey: ['outputs', 'versions', areaId] });
+      setGoneSnaps((m) => denySnap(m, id, Date.now()));
+    },
+    [qc, areaId],
+  );
   const verOpts = useMemo(
     () => verOptionsOf(area!.version, versions, opened).filter((o) => !(o[0].startsWith('snap:') && goneNow.has(o[0].slice(5)))),
     [area, versions, opened, goneNow],
@@ -235,10 +241,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const compSnapDenied = compErr && selSnap ? snapshotDenied(compErr.status, compErr.error) : null;
   useEffect(() => {
     if (!compSnapDenied || !selSnap || goneNow.has(selSnap)) return;
-    setGoneSnaps((s) => new Map(s).set(selSnap, versAt));
+    denyNow(selSnap);
     if (selSnap === verified) setDeniedSnap(selSnap);
     toast(hiddenOf(selSnap, compSnapDenied.step, area!.version.ver).toast, 'info');
-  }, [compSnapDenied, selSnap, goneNow, versAt, verified, area, toast]);
+  }, [compSnapDenied, selSnap, goneNow, denyNow, verified, area, toast]);
   const ents = useMemo(() => compQ.data?.entities ?? [], [compQ.data]);
   /**
    * 트리에서 누른 테이블의 시트 본문(목업 P.tbl — 컬럼 6개까지) — 고른 기준의 사본(기존 조회 modelVersionsGetSnapshot · 버전 + 해시, TP3503-R1-02).
@@ -413,7 +419,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
         // 사본 확인 · 그 사본의 준수율 재조회가 다시 403을 받아 오류 화면으로 가거나 알림이 겹치지 않게
         const out = snapshotDenied(r.status, r.error) && selSnap ? selSnap : null;
         if (out) {
-          setGoneSnaps((s) => new Map(s).set(out, versAt));
+          denyNow(out);
           if (out === verified) setDeniedSnap(out);
           const conf = verOpts.find((o) => !o[0].startsWith('snap:') && o[0] !== 'work');
           setVer(conf?.[0] ?? '');

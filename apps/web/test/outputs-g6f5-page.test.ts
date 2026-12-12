@@ -4,6 +4,7 @@
 // 결재선에서 빠져 사본 열람만 거절되면 ‘결재 중인 제출 사본은 신청자와 결재 담당자만 …’ + 그 사본을 선택지에서 뺀다(계정은 그대로).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
 import { renderApp } from './render';
 import { REVIEW, fakeOutputs, installFetch, sentOf, type FakeOutputs } from './outputsServer';
 import { meOf } from './fixtures';
@@ -14,6 +15,7 @@ const toastText = () => [...document.querySelectorAll('.toast')].map((t) => t.te
 const opts = () => [...$<HTMLSelectElement>('#o-ver').options].map((o) => [o.value, o.text]);
 
 afterEach(() => {
+  focusManager.setFocused(undefined);
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -68,15 +70,23 @@ describe('산출물 만들기 403 — 사본 열람 거절과 권한 회수 구�
   const ver = (v: number, state: string, docId: string | null) => ({ ver: v, state, docId, docVisible: true, baseVer: null, freeze: null, rev: 1, snapshot: null, work: null });
   async function openListed() {
     const deny = { on: false };
+    /** 만들기 · 버전 목록 응답을 붙잡는 문(G6F5-R3-01 — 요청 순서 경합 재현) */
+    const gate: { create: Promise<void> | null; vers: Promise<void> | null } = { create: null, vers: null };
     const f = await open('/outputs?area=a1', (g) => {
       g.area = { ...g.area, version: { ...g.area.version, state: 'review' } };
       g.copies[`snap:${REVIEW.docId}`] = { basis: REVIEW, model: g.copies.conf!.model };
       const base = g.responder;
-      g.responder = (url, init) => {
+      g.responder = async (url, init) => {
         const u = new URL(url, 'http://x');
         if (u.pathname === '/api/v1/areas/a1/versions' && (init.method ?? 'GET') === 'GET') {
           g.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
+          if (gate.vers) await gate.vers;
           return { status: 200, body: { items: [ver(4, 'review', REVIEW.docId), ver(3, 'confirmed', 'AP-2026-0012')] } };
+        }
+        if (gate.create && u.pathname === EXPORTS && init.method === 'POST') {
+          const r = base(url, init);
+          await gate.create;
+          return r;
         }
         if (deny.on && u.pathname === '/api/v1/areas/a1/compliance' && u.searchParams.get('snap') === REVIEW.docId) {
           g.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
@@ -86,7 +96,25 @@ describe('산출물 만들기 403 — 사본 열람 거절과 권한 회수 구�
       };
     });
     await waitFor(() => expect(opts().map((o) => o[0])).toContain(`snap:${REVIEW.docId}`));
-    return { f, deny };
+    return { f, deny, gate };
+  }
+  const versReads = (f: FakeOutputs) => sentOf(f, 'GET', '/api/v1/areas/a1/versions').length;
+  /** 화면이 조회를 다시 읽게 한다(창 초점 — 오래된 조회 다시 읽기). 버전 목록이 만들기 요청 중에 도착하는 경합을 만든다 */
+  const refocus = () => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  };
+  /** 목록에서 결재 중 제출 사본을 고르고, 만들기 응답(사본 열람 거절 403)을 붙잡은 채 [만들기]를 누른다 */
+  async function goHeld(f: FakeOutputs, gate: { create: Promise<void> | null }) {
+    fireEvent.change($<HTMLSelectElement>('#o-ver'), { target: { value: `snap:${REVIEW.docId}` } });
+    await waitFor(() => expect(snapReads(f)).toBeGreaterThan(0));
+    await waitFor(() => expect($('#o-go').hasAttribute('disabled') || $('#o-go').getAttribute('aria-disabled') === 'true').toBe(false));
+    let release: () => void = () => undefined;
+    gate.create = new Promise<void>((r) => (release = r));
+    f.queue.createExport = [SNAP_DENY];
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    return release;
   }
   const snapReads = (f: FakeOutputs) => f.sent.filter((s) => s.url.includes('/compliance') && s.url.includes(`snap=${REVIEW.docId}`)).length;
 
@@ -143,5 +171,40 @@ describe('산출물 만들기 403 — 사본 열람 거절과 권한 회수 구�
     await new Promise((r) => setTimeout(r, 300));
     expect($<HTMLSelectElement>('#o-ver').value).toBe(`snap:${REVIEW.docId}`);
     expect(opts().map((o) => o[0])).toContain(`snap:${REVIEW.docId}`);
+  });
+
+  it('[G6F5-R3-01][BH-outputs-031] 만들기 요청 중 먼저 도착한 버전 목록으로는 403으로 뺀 사본을 되살리지 않는다', async () => {
+    const { f, gate } = await openListed();
+    const release = await goHeld(f, gate);
+    // 만들기 응답이 오기 전에 버전 목록(그 사본을 아직 줌)을 새로 받는다
+    const before = versReads(f);
+    refocus();
+    await waitFor(() => expect(versReads(f)).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    await waitFor(() => expect(toastText()).toContain('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다'));
+    await waitFor(() => expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`);
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    focusManager.setFocused(undefined);
+  });
+
+  it('[G6F5-R3-01][BH-outputs-031] 거절 전에 보낸 버전 목록 요청이 거절 뒤에 도착해도 그 목록으로 되살리지 않는다', async () => {
+    const { f, gate } = await openListed();
+    const release = await goHeld(f, gate);
+    // 버전 목록 요청을 보내 두고(응답은 붙잡음) 만들기 403을 먼저 받는다
+    let releaseVers: () => void = () => undefined;
+    gate.vers = new Promise<void>((r) => (releaseVers = r));
+    const before = versReads(f);
+    refocus();
+    await waitFor(() => expect(versReads(f)).toBeGreaterThan(before));
+    release();
+    await waitFor(() => expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`));
+    releaseVers();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(opts().map((o) => o[0])).not.toContain(`snap:${REVIEW.docId}`);
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    focusManager.setFocused(undefined);
   });
 });

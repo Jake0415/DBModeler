@@ -110,6 +110,9 @@ describe('새 용어 폼 — 1음절 분해 의심 확인', () => {
     fireEvent.click($('#q-body [data-edit]')!);
     await waitFor(() => expect(qRows()).toHaveLength(0));
     expect($<HTMLInputElement>('#tm-name')!.value).toBe('고객층');
+    // 이름이 같아도 분석을 새로 시작한다(G6F5-R3-02) — 그 사이는 ‘분석 중…’이고 담지 않는다
+    expect($('#tm-n')!.textContent).toBe('분석 중…');
+    await waitFor(() => expect(cand()).not.toBeNull());
     expect(cand()!.className).toBe('cand');
     expect($('#tm-abbr-h')!.textContent).toBe(SUS_HELP);
     fireEvent.click($('#add-term')!);
@@ -178,5 +181,62 @@ describe('새 용어 폼 — 1음절 분해 의심 확인', () => {
     fireEvent.click($('#add-term')!);
     await waitFor(() => expect(toastText()).toContain(SUS_ADD));
     expect(qRows()).toHaveLength(0);
+  });
+
+  it('[G6F5-R3-02][BH-dictionary-221] 폼에 A를 분석해 둔 채 바구니 [고치기]로 B → A를 빠르게 불러오면 — 새 A 응답 전에는 옛 A 결과로 담기를 풀지 않는다', async () => {
+    const m = mount(rulesCheckPort(null));
+    // A(고객층)는 세 번째 요청부터 늦게 오고 의심 분해 · 그 전은 의심 아님. B(고객번호)는 의심 아님
+    let aCount = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    const base = m.f.check!;
+    const plain = (decomp: typeof DECOMP) => ({ status: 200, body: { policyVer: 1, blocking: false, results: [{ key: '_tm', problems: [], decomp }] } });
+    m.f.check = async (body) => {
+      const t = body.items.find((x) => x.key === '_tm');
+      if (t?.name === '고객번호') return plain({ ...DECOMP, sus: false, abbr: 'CUST_NO' });
+      if (t?.name === '고객층') {
+        aCount += 1;
+        if (aCount < 3) return plain({ ...DECOMP, sus: false });
+        await held;
+      }
+      return base(body);
+    };
+    const put = async (n: string, a: string) => {
+      name(n);
+      await waitFor(() => expect(abbr()).toBe(a));
+      m.pickDom();
+      fireEvent.click($('#add-term')!);
+      await waitFor(() => expect(qRows().some((tr) => tr.textContent?.includes(n))).toBe(true));
+    };
+    await put('고객층', 'CUST_FLR');
+    await put('고객번호', 'CUST_NO');
+    expect(qRows()).toHaveLength(2);
+    // 폼에 A를 다시 써서 분석(응답 받음)해 둔다
+    name('고객층');
+    await waitFor(() => expect(aCount).toBe(2));
+    await waitFor(() => expect(abbr()).toBe('CUST_FLR'));
+    const editOf = (n: string) => qRows().find((tr) => tr.textContent?.includes(n))!.querySelector<HTMLElement>('[data-edit]')!;
+    // [고치기] B → 곧바로 [고치기] A
+    fireEvent.click(editOf('고객번호'));
+    await waitFor(() => expect($<HTMLInputElement>('#tm-name')!.value).toBe('고객번호'));
+    fireEvent.click(editOf('고객층'));
+    await waitFor(() => expect($<HTMLInputElement>('#tm-name')!.value).toBe('고객층'));
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain('분석이 끝나지 않았'));
+    expect(qRows()).toHaveLength(0);
+    // 새 A 요청이 나갔지만 아직 응답 전 — 여전히 막는다
+    await waitFor(() => expect(aCount).toBe(3));
+    fireEvent.click($('#add-term')!);
+    expect(qRows()).toHaveLength(0);
+    // 새 A 응답(의심 분해)이 도착 — 확인 전에는 막고, 확인하면 담긴다
+    release();
+    await waitFor(() => expect(cand()).not.toBeNull());
+    expect(cand()!.className).toBe('cand');
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(toastText()).toContain(SUS_ADD));
+    expect(qRows()).toHaveLength(0);
+    fireEvent.click(cand()!);
+    fireEvent.click($('#add-term')!);
+    await waitFor(() => expect(qRows()).toHaveLength(1));
   });
 });
