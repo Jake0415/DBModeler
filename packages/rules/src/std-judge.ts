@@ -156,7 +156,9 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
       pushE(termIn(term, 'entity-term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term, 'entity-term') ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: 'E-NAME', s: 'comb', ...(entTerms ? { reason: 'entity_term_unset' as const } : {}) });
     } else if (entTerms) {
       const x = ex.entities?.[e.id];
-      const r = x?.ex ? ({ st: 'ex', code: 'X-EX', s: 'ex' } as const) : entityTermRow(e.phys, entTerms.find((t) => (x?.term !== undefined ? t.id === x.term : t.name === e.name)));
+      const r0 = x?.ex ? ({ st: 'ex', code: 'X-EX', s: 'ex' } as const) : entityTermRow(e.phys, entTerms.find((t) => (x?.term !== undefined ? t.id === x.term : t.name === e.name)));
+      // 연결 용어가 없고(미지정) 같은 이름 엔터티 용어 신청이 진행 중이면 신청 중(BH-standardize-069 ‘T-WAIT’ — 테이블명 없는 행과 같게, S-18 ⑤ · G6F4)
+      const r = r0?.code === 'E-NAME' && openTerm(P[entKey]?.term ?? e.name, 'entity-term') ? ({ st: 'req', code: 'T-WAIT', s: 'req' } as const) : r0;
       if (r) pushE(r);
     }
 

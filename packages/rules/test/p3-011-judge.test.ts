@@ -84,6 +84,17 @@ describe('stdJudge 엔터티 행 — entityTerms를 줄 때(F-711 · MD-54)', ()
     ]);
   });
 
+  it('[BH-standardize-069][S-18] 연결 용어가 없고 같은 이름 엔터티 용어 신청이 진행 중이면 신청 중(T-WAIT) — 일반 용어 · 다른 이름 신청은 풀지 않음', () => {
+    const open = (kind: 'term' | 'entity-term', name: string) => ({ item: { kind, name, op: 'add' } });
+    const runOpen = (o: ReturnType<typeof open>[]) =>
+      stdJudge(model(), { entries: [], open: o } as Parameters<typeof stdJudge>[1], { policy, entityTerms: terms }).map((r) => `${r.e}:${r.st}/${r.code}`);
+    // e2 주문(연결 용어 gone → 미지정) · e5 정산(테이블명 없음 — 기존 noPhys 분기)
+    expect(runOpen([open('entity-term', '주문'), open('entity-term', '정산')])).toEqual(['e2:req/T-WAIT', 'e3:rule/P-RULE', 'e4:ex/X-EX', 'e5:req/T-WAIT', 'e6:rule/P-RULE']);
+    expect(runOpen([open('term', '주문'), open('entity-term', '주문서')])).toContain('e2:comb/E-NAME');
+    // 연결 용어가 있어 판정이 나는 행(e6 — 기준 위반)은 신청이 있어도 그대로
+    expect(runOpen([open('entity-term', '회원')])).toContain('e6:rule/P-RULE');
+  });
+
   it('[F-711] 사용 중지된 엔터티 용어는 없는 것과 같다', () => {
     expect(run([...terms.filter((t) => t.id !== 't1'), et('t1', '고객', 'CUST_M', 'retired')])).toContain('e1:comb/E-NAME/entity_term_unset');
   });
