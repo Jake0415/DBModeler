@@ -1310,3 +1310,13 @@
 | F-1303 | T-P4-008 발견 → **303**: MD-27 메일 발송(outbox → SMTP) 뒤 E2E | 중간 | P4(303) | T-P4-008 보고 |
 | F-1304 | BH-candidates-022 임시 비밀번호 세션 E2E — 306이 관리 API로 비밀번호 초기화한 사용자 고정물 추가 뒤 E2E([D-125](decisions/D-125-p4-008-rows.md) ①) | 중간 | P4(306) | T-P4-008 보고 |
 | F-1305 | TP4001-R2 commonCodeSummary 입력 행의 scope · targetSystem이 선택이라 BE가 빠뜨려도 타입 통과 → 열람 가능으로 집계. 행 범위 필수 · 시스템 전용 행은 시스템 코드 필수 | 중간 | P4(002) | T-P4-001 재리뷰 1([리뷰](reviews/T-P4-001-review.md)) |
+| F-1306 | TP4004-03 AttrCode.tsx:51 — 개별 조회로 사라짐(404 · 400 · 다른 시스템 전용)을 확인한 코드도 이름은 캐시된 전체 조회 look을 우선해 옛 이름이 남을 수 있음. gone이면 이름도 코드 ID로 | 중간 | P4 G6 | T-P4-004 리뷰 1([리뷰](reviews/T-P4-004-review.md)) |
+| F-1307 | TP4004-05 model-g6b05.spec.ts:949 BH-model-368 — [확정 신청 계속] 활성화를 30초까지 기다려 기존 10초 기준 결함을 가릴 수 있음. 기존 제한 안 단언 + 원본 순번 없는 판정 뒤 화면 재조회 확인 | 중간 | P4 G6 | T-P4-004 리뷰 1([리뷰](reviews/T-P4-004-review.md)) |
+| F-1308 | TP4004-R2 idleRules.ts:25 — 유휴 공유 키(neodb.idle.last · touch)에 세션 구분이 없고 로그아웃 시 정리 없음(수정 2에서 함께 고치면 닫음) | 중간 | P4 G6 | T-P4-004 재리뷰 1([리뷰](reviews/T-P4-004-review.md)) |
+| F-1309 | TP4006-R1 uploads-p3.spec.ts:335 BH-approvals-163 초록 띠 — 클래스 문자열 순서에 의존(banner not-success 통과 · 순서 바뀐 success 실패). 클래스 토큰 단위 확인 | 낮음 | P4 G6 | T-P4-006 재리뷰 1([리뷰](reviews/T-P4-006-review.md)) |
+| F-1310 | TP4008-02 p4-008-excel-import.spec.ts:257 BH-excel-import-075 — 약어 _V91 · _V93을 상세 행 전체에서 찾아 위치 뒤바뀜 · 꼬리 문자도 통과. 이전 · 보정 값 칸별 확인 | 중간 | P4 G6 | T-P4-008 재리뷰 1([리뷰](reviews/T-P4-008-review.md)) |
+| F-1311 | MD-42 ‘사전 세트 귀속’ — Candidate 계약에 세트 칸이 없어 시험 · 표시 불가. 다음 계약 작업에서 후보의 세트(사전 세트 ID) 칸 추가 → 서버 · E2E([D-126](decisions/D-126-p4-wave2.md) ②) | 높음 | P4 G6 | T-P4-008 재리뷰 1 |
+| F-1312 | MD-42 후보 등록 뒤 속성 판정 W-CAND · 모델 속성 ‘· 후보’ — 서버 몫은 002에 추가 배정, 화면 몫(dx.ts W-CAND 문구 ‘후보 {상태}’ 목업 181 · 엔터티 패널 속성 ‘· 후보’)은 004 병합 뒤 새 FE 작업 | 높음 | P4(002 · 새 FE) | T-P4-008 수정 1 보고 |
+| F-1313 | TP4009a-01 scripts/test/temp-repo-deps.ts:30 — 접합 끊기 실패(권한 오류 등)를 무시하고 재귀 삭제 시작. ENOENT만 허용, 그 밖은 삭제 전에 던짐 | 중간 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
+| F-1314 | TP4009a-02 temp-repo-deps.test.ts:38 — 단언 실패 시 임시 폴더 정리 안 됨. try/finally | 낮음 | P4 G6 | T-P4-009a 리뷰 1([리뷰](reviews/T-P4-009a-review.md)) |
+| F-1315 | BH-excel-import-033 ‘설명에 덧붙이기’ 열 매핑 처리 없음 — 서버 002 · 화면 003에 추가 배정(계약 값이 필요하면 ask) | 높음 | P4(002 · 003) | T-P4-008 수정 1 보고 |

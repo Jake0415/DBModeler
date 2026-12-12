@@ -28,3 +28,26 @@
 ```
 
 - 높음 4건 → 수정 1.
+
+## 재리뷰 1(gpt-6.2-sol · medium) — ab8b4d72
+
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 1
+  T-P4-006 재리뷰 1 통과 (ab8b4d72)
+  • TP4006-01 고침. 새 신청의 검수 기준 표시 줄을 끝까지 검사합니다. 정규식을 직접 실행해 정상 문구는 통과하고 현재 v3오
+    류, 서로 다른 판 번호, 기준 보기 누락은 실패함을 확인했습니다. 기록이 없는 옛 문서는 이 테스트의 실행 범위 밖입니다.
+    approvals-g6b11.spec.ts (e2e/behaviors/approvals-g6b11.spec.ts:336)
+  • TP4006-02 고침. 신청 직후 화면에서 모델 용어 신청의 안내 문구와 링크 목적지, 영역이 없는 사전 신청과 model.edit 권한
+    이 없는 사용자의 안내 숨김을 확인합니다. uploads-p3.spec.ts (e2e/behaviors/uploads-p3.spec.ts:402)
+  • TP4006-03 고침. 완료 상세의 #batch-next 안에서 [모델 엑셀 가져오기] 링크의 href와 클릭 후 /import-excel 이동을 확인합
+    니다. uploads-p3.spec.ts (e2e/behaviors/uploads-p3.spec.ts:334)
+  • TP4006-04 고침. 재신청 링크를 누르기 전에 결재 상세 하단의 신청자로서와 새 신청번호로 만들어집니다 문구, 재신청 링크
+    목적지를 확인합니다. uploads-p3.spec.ts (e2e/behaviors/uploads-p3.spec.ts:292)
+  [TP4006-R1] 낮음 · 후속 · uploads-p3.spec.ts:335. BH-approvals-163의 초록 띠 단언은 banner not-success에도 통과하고, 같
+  은 클래스의 순서만 바꾼 success banner에는 실패합니다. 두 클래스의 존재를 순서와 무관하게 토큰 단위로 검사하면 됩니다.
+  uploads-p3.spec.ts (e2e/behaviors/uploads-p3.spec.ts:335) · BH-approvals-163 (docs/impl/trace/behaviors/
+  approvals.json:2193)
+  git diff --check는 통과했습니다. Playwright와 작업자가 보고한 RED 확인은 이번 재리뷰에서 재실행하지 않았습니다.
+```
+
+- 통과 → 병합(80f8aa43). R1(낮음) → F-1309.

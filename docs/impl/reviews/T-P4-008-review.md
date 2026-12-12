@@ -34,3 +34,41 @@
 
 - 높음 7건 → 수정 1(T-P4-008-fix1). 중간 08 → F-1299. 중간 09 · 10은 갈무리에서 잘려 재리뷰에서 다시 받는다.
 - 작업자가 보고한 제품 결함 · 기능 없음 행 → F-1300 ~ F-1303(002 · 003 · 005 · 303), 판단 필요 2건 → [D-125](../decisions/D-125-p4-008-rows.md).
+
+## 재리뷰 1(gpt-6.2-sol · medium) — deed62df
+
+```
+• 치명 0 · 높음 3 · 중간 1 · 낮음 0
+  T-P4-008 재리뷰에서 deed62df의 변경분과 이전 지적 TP4008-01~07을 정적으로 대조했습니다. git diff --check는 통과했고,
+  Playwright는 실행하지 않았습니다.
+  • [TP4008-01] 고침. 기본 선택에서 기존 설명만 남고, ‘설명에 덧붙이기’를 선택하면 기존 설명 뒤에 비고가 붙는지 확인합니
+    다. p4-008-excel-import.spec.ts:224 (e2e/behaviors/p4-008-excel-import.spec.ts#L224)
+  • [TP4008-02] 일부 · 중간, 후속. 약어 열이 없는 파일로 도메인명의 변경 표시를 검사합니다. 약어는 상세 행 전체에서 _V91
+    과 _V93을 찾으므로 두 값의 위치가 뒤바뀌거나 접미사 뒤에 문자가 붙어도 통과합니다. BH-excel-import-075에 맞춰 이전 값
+    과 보정 값의 각 칸에서 접미사를 확인해야 합니다. p4-008-excel-import.spec.ts:257 (e2e/behaviors/p4-008-excel-
+    import.spec.ts#L257)
+  • [TP4008-03] 고침. 미등록 오류와 선행 승인 보류를 독립 시험으로 나눴습니다. 첫 시험은 T-UNKWORD와 미등록 단어가 포함된
+    사유를 확인하고, 두 번째는 보류 사유와 재계산된 약어를 확인합니다. p4-008-excel-import.spec.ts:270 (e2e/behaviors/p4-
+    008-excel-import.spec.ts#L270)
+  • [TP4008-04] 고침. 50% 진행률, 현재 검증 단계, 취소 안내와 열 매핑 복귀를 단언합니다. 새 시험의 타이밍 문제는 아래
+    TP4008-R1에 남겼습니다. p4-008-excel-import.spec.ts:130 (e2e/behaviors/p4-008-excel-import.spec.ts#L130)
+  • [TP4008-05] 일부 · 높음. 기간별 상태 건수와 항목 수, 신청자별 집계, Admin의 0건 빈 상태를 확인합니다. MD-37의 평균 처
+    리 시간은 여전히 끝난 문서 n건 기준만 검사하므로 화면이 잘못된 평균값을 표시해도 통과합니다. 경과 시간을 알 수 있는
+    문서로 표시값을 단언해야 합니다. p4-008-flow.spec.ts:204 (e2e/behaviors/p4-008-flow.spec.ts#L204) · MD-37 (docs/spec/
+    da-feature-spec/30-metadata-design.md#L190)
+  • [TP4008-06] 일부 · 높음. 정확한 후보명, 발생 위치의 속성·엔터티 ID, 빙글코드 행의 후보 표시를 확인합니다. /
+    candidates?area=…는 발생 위치를 영역으로 거르므로 MD-42가 요구하는 사전 세트 귀속은 검증하지 못합니다. 후보가 해당 모
+    델의 사전 세트에 등록됐는지 확인할 근거가 필요합니다. p4-008-flow.spec.ts:258 (e2e/behaviors/p4-008-
+    flow.spec.ts#L258) · MD-42 (docs/spec/da-feature-spec/30-metadata-design.md#L157)
+  • [TP4008-07] 고침. 선택 행과 현재 필터 경로에서 rows, ② 단계 직행, 실제 포함 행과 같은 엔터티의 제외 행을 확인합니다.
+    p4-008-flow.spec.ts:89 (e2e/behaviors/p4-008-flow.spec.ts#L89)
+  [TP4008-R1] 높음 · MD-38 취소 시험에서 리비전 경합. 새 시험은 GET 응답만 reading으로 바꾸고 실제 워커는 계속 실행합니
+  다. GET 이후 취소 요청 전에 워커가 완료되면 서버 리비전이 올라가고, 취소 요청은 이전 리비전을 보내 정상 제품에서도 거절
+  될 수 있습니다. 진행 중 응답과 취소 요청이 같은 검증 상태를 보도록 제어해야 합니다. p4-008-excel-import.spec.ts:132
+  (e2e/behaviors/p4-008-excel-import.spec.ts#L132) · 워커 완료 처리 (apps/worker/src/jobs/dict-batch.ts#L352) · 취소 리비
+  전 검사 (apps/api/src/dict-batch/dict-batch.service.ts#L595)
+  expect.soft는 실패를 기록한 뒤 후속 단언을 실행하므로 해당 단언의 실패 판정은 유지됩니다. 작업자가 보고한 제품 결함 자
+  체는 건수에서 제외했습니다. TP4008-09·10은 제공된 기록에서 내용을 확인할 수 없어 복원하지 못했습니다.
+```
+
+- 05 일부 · R1(회귀) → 수정 2. 06 세트 귀속은 계약 칸이 없어 [D-126](../decisions/D-126-p4-wave2.md) ② → F-1311. 02(중간) → F-1310. 제품 결함 실패 4건(033 · 075 · 076a · MD-42)은 002 · 003 · F-1312로.
