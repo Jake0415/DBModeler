@@ -1509,6 +1509,21 @@ export const MODEL_IMPORTS_SCHEMAS = {
         }
       }
     }
+  },
+  "ScopeDeniedDetail": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "systemCode"
+    ],
+    "description": "범위 거부(403 FORBIDDEN_SCOPE)의 detail(F-1260 · D-123 ⑤ · @neodb/domain scopeDeniedDetail) — 요청 경로 · 질의에 사용자가 넣은 시스템 코드를 그대로 되돌릴 때만 싣는다(꼴이 SYSTEM_CODE_RE에 맞을 때). 입력 하나로만 정해지므로 조회 범위 밖 시스템과 없는 시스템에 존재 여부와 상관없이 같은 모양이다 — 이름 · 존재 여부 · 담당자 같은 새 정보는 싣지 않는다. 업무 영역(areaId)으로 거부할 때는 시스템 코드를 싣지 않는다(영역 → 시스템 연결이 새 정보). 화면(403 · 조회 범위 밖)은 이 값으로 범위 문구 · [담당 시스템 추가 요청](mypage.html?req=sys&sys=)을 채운다(BH-error-021 · 022). 되돌리기: 이 칸을 빼면 이전 응답(코드 없음).",
+    "properties": {
+      "systemCode": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+        "description": "요청에 넣은 시스템 코드 그대로"
+      }
+    }
   }
 } as const;
 

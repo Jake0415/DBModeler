@@ -50,13 +50,14 @@ export const DICT_OPS = {
       "match": {
         "name": "match",
         "required": false,
-        "description": "일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters)",
+        "description": "일치 방식(D-085) — auto(기본) = 붙여 쓴 검색어 2글자 이하 앞부분 · 3글자 이상 부분 일치(목업 dictionary.html isShort, 사전 화면). contains = 길이와 상관없이 이름 · 영문약어(대문자로 비교) 포함 일치만 — 초성 · 영문 · 설명 · 이음동의어 · 금칙어(search_extra)는 보지 않고 금칙어 순위(0)도 없다(목업 model.html 217 사전 탭). name = 길이와 상관없이 이름 포함 일치만(약어 · 초성 · search_extra 없음, 순위 이름 정확 → 앞부분 → 포함 — 목업 model.html 1659 속성 이름 자동완성 · 1660 비슷한 용어, TPG6F24-02). 모르는 값 = VALIDATION_FORMAT field match. 빈 값(match=)은 생략과 다르다 — VALIDATION_FORMAT field match(F-766, 생략만 기본값 auto · @neodb/rules parseSearchFilters) list(T-P4-001 · F-1262 — 공통 행정표준코드 목록 std-common.html) = 목록 표준 L-2 ‘name’ 갈래(목업 app.js listMatch · @neodb/rules listMatchName) — 칸 = 코드명 · 영문 · 소관기관 · 연결 용어 이름 · 약어, 단어마다 한 칸 안에서(초성만이면 칸의 초성 · 한 단어 2글자 이하면 코드명 · 영문 앞부분 · 그 밖은 포함 — 칸의 띄어쓰기 무시), 여러 단어 AND(붙여 쓴 검색어로도 맞음), 금칙어 순위 없음. 서버 계획은 목록 전체(planSearch mode all · 검색어는 계획의 list.q에 남음)를 읽고, **칸별 일치를 총건수 계산 · 쪽 나누기 전에** 건다(TP4001-01 — 거르지 않은 전체 목록 · 건수를 돌려주면 안 된다. BE T-P4-002의 구현 조건: total · items · page는 모두 거른 뒤의 값) — 총건수 상한 없음(total 정확 · totalCapped false · mode all · nextCursor null, 쪽은 page). 서버가 이 거르기를 구현하기 전에는 받지 않는다 — @neodb/rules parseSearchFilters는 두 번째 인자 { list: true }로 켜야 list를 통과시키고, 켜지 않으면 400 VALIDATION_FORMAT field match. kind=code · src=common이 아니면 400 VALIDATION_FORMAT field match(@neodb/rules parseSearchFilters).",
         "schema": {
           "type": "string",
           "enum": [
             "auto",
             "contains",
-            "name"
+            "name",
+            "list"
           ],
           "default": "auto"
         }
@@ -162,6 +163,27 @@ export const DICT_OPS = {
           ],
           "default": "rank"
         }
+      },
+      "org": {
+        "name": "org",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "description": "소관기관(T-P4-001 · F-1262, BH-std-common-006 — 목업 std-common.html f-org) — 그 기관 코드만(dict.codes.org_name과 같음, 앞뒤 공백을 지우고 NFC). ‘-’ = 소관기관 표기 없는 코드만(목업 ‘(소관기관 표기 없음)’). 빈 값은 생략과 같다(전체). 100자를 넘으면 400 VALIDATION_FORMAT field org. kind=code · src=common 검색에만 — 다른 조합에 값을 주면 400 VALIDATION_FORMAT field org(@neodb/rules parseCommonCodeFilters)"
+      },
+      "part": {
+        "name": "part",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "p",
+            "f"
+          ]
+        },
+        "description": "원문 칩(T-P4-001 · F-1262, BH-std-common-007 — 목업 f-part) — p = 원문이 코드값 일부만 싣는 코드(dict.codes.partial) · f = 전부 싣는 코드. 빈 값은 생략과 같다(전체). 그 밖의 값은 400 VALIDATION_FORMAT field part. kind=code · src=common 검색에만 — 다른 조합에 값을 주면 400 VALIDATION_FORMAT field part(@neodb/rules parseCommonCodeFilters)"
       },
       "page": {
         "name": "page",
