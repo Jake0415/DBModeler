@@ -57,18 +57,26 @@ export const TOUCH_KEY = 'neodb.idle.touch';
  * 이 탭에서 답을 기다리는 확인 요청(셸 감시 · 모델 화면 활동 요청 F-393 공용, F-1346).
  * 공유 확인 시각(TOUCH_KEY)은 성공한 뒤에만 쓰므로, 같은 입력에 두 쪽이 동시에 보내는 것은 이것으로 막는다.
  * 보낸 지 RETRY_MS가 넘은 요청 · 지금보다 뒤의 보낸 시각은 막지 않는다(답 없는 요청 하나가 영영 막지 않게).
+ * 겹쳐 보내지 않은 쪽은 그 요청의 성공 여부(touchOutcome)로 자기 주기를 채웠는지 정한다(TPG4F1-01 — 실패하면 곧 자기 요청을 보낸다).
  */
-const flying = new Set<{ at: number }>();
-export function trackTouch<T>(sentAt: number, p: Promise<T>): Promise<T> {
-  const e = { at: sentAt };
+const flying = new Set<{ at: number; ok: Promise<boolean> }>();
+/** 기본 성공 판단 — api-client 결과({ ok: true }) */
+const resultOk = (r: unknown): boolean => typeof r === 'object' && r !== null && (r as { ok?: unknown }).ok === true;
+export function trackTouch<T>(sentAt: number, p: Promise<T>, isOk: (r: T) => boolean = resultOk): Promise<T> {
+  const e = { at: sentAt, ok: p.then(isOk, () => false) };
   flying.add(e);
   const done = () => void flying.delete(e);
   p.then(done, done);
   return p;
 }
+const live = (now: number) => [...flying].filter((e) => e.at <= now && now - e.at < RETRY_MS);
 export function touchInFlight(now: number): boolean {
-  for (const e of flying) if (e.at <= now && now - e.at < RETRY_MS) return true;
-  return false;
+  return live(now).length > 0;
+}
+/** 지금 진행 중인 확인들의 결과 — 하나라도 성공하면 true. 진행 중인 확인이 없으면 null */
+export function touchOutcome(now: number): Promise<boolean> | null {
+  const es = live(now);
+  return es.length ? Promise.all(es.map((e) => e.ok)).then((rs) => rs.some(Boolean)) : null;
 }
 /** 로그인마다 새로 쓰는 세션 표지(공유) */
 export const SESSION_KEY = 'neodb.idle.session';
@@ -314,7 +322,8 @@ export function idleWatch(h: IdleHooks): IdleWatch {
     const idle = now - base();
     if (idle >= WARN_MS) {
       // 확인 중이면 이른 알림을 미룬다 — 답이 오면 다시 잰다(답이 RETRY_MS 넘게 오지 않으면 띄운다)
-      if (!warned && !(pinging && now - pingAt < RETRY_MS)) {
+      // 이 탭의 다른 확인(모델 화면 활동 요청 — busy)이 답을 기다리는 중이어도 같은 확인 대기로 본다(TPG4F1-02 — 그 확인 때문에 셸 입력 확인을 건너뛰었다)
+      if (!warned && !(pinging && now - pingAt < RETRY_MS) && !h.busy?.()) {
         warned = true;
         h.warn(warnText(inputIdle));
       }
