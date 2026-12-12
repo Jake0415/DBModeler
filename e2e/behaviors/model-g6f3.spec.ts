@@ -230,6 +230,11 @@ test('[BH-model-491] 주소에 &then=std — (넘겨받은 결과 없이) 도착
   await mod.waitForTimeout(3_000);
   await expect(mod, '사본은 모델 화면에 남음').toHaveURL(/\/model\?/);
   await expect(mod.locator('#ver')).toBeVisible();
+  // G6F3-01: ?snap= 없이 검토 중 버전(처음부터 조회 전용 세션 — 잠김 아님)을 열어도 넘어가지 않는다 — 491은 편집 가능한 작업본에만
+  await openModel(mod, `area=${R.id}&then=std`);
+  await expect(mod.locator('#ver'), '검토 중 버전 배지').toContainText('검토 중', { timeout: 30_000 });
+  await mod.waitForTimeout(3_000);
+  await expect(mod, '검토 중 버전은 모델 화면에 남음').toHaveURL(new RegExp(`/model\\?area=${R.id}&then=std`));
 });
 
 /* ═════════ 통합 보기 배율 ═════════ */

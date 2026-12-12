@@ -276,7 +276,7 @@ test.describe.serial('S-06 확정 신청 → DA → 최종 → 확정본 잠금 
     // tmod 접속자 목록에 tview(조회)
     await expect(mod.locator('#av-list .av[title^="시험 조회만"]'), 'tmod 접속자에 tview').toHaveCount(1, { timeout: 30_000 });
     // 편집 가능한 작업 버전에서는 [작업 완료 표시]가 보여야 한다(BH-529 — 숨김 판정의 짝)
-    await note(deferred, '[①] BH-model-529(미룸 — FB-3 [작업 완료 표시] 미구현) — 작업 버전 편집 중 [작업 완료 표시] 버튼', async () => expect(mod.getByRole('button', { name: /작업 완료 (표시|풀기)/ })).toBeVisible({ timeout: 3_000 }));
+    await expect(mod.getByRole('button', { name: /작업 완료 (표시|풀기)/ }), '[①] BH-model-529 — 작업 버전 편집 중 [작업 완료 표시] 버튼').toBeVisible({ timeout: 10_000 });
     // 서버 쪽 확인용 — tview의 WS 연결 하나를 열어 둔다(③에서 review-hidden으로 닫히는지)
     const r = await CollabClient.tryOpen({ url: collab!.url, name: `model:${areaA}:2`, sid: await sidOf(view.context()) });
     expect(r.denied, 'tview WS 접속(작업 중)').toBeNull();

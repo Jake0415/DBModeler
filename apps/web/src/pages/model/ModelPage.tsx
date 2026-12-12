@@ -1466,7 +1466,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   // 돌아오기(뒤로)가 다시 넘어가지 않게 주소를 바꿔 넣는다(replace)
   const thenQ = wantsThenStd(loc.search);
   const thenSeen = useRef<string | null>(null);
-  const thenNow = thenQ ? thenStdStep({ snap: snapRO !== null, conn: state.conn, save: state.save.kind, unsaved: state.unsaved, lock: state.lock?.reason ?? null }) : null;
+  // G6F3-01: 편집 가능한 작업본에만 — ?snap= 없이 연 검토 중 · 확정 버전(처음부터 조회 전용 세션 · state.lock 없음)은 남는다
+  const thenVer = area.off ? 'off' : area.version.state === 'review' || area.version.state === 'confirmed' ? area.version.state : 'work';
+  const thenNow = thenQ ? thenStdStep({ snap: snapRO !== null, conn: state.conn, save: state.save.kind, unsaved: state.unsaved, lock: state.lock?.reason ?? null, verState: thenVer, canEdit }) : null;
   useEffect(() => {
     if (!thenNow || thenNow === 'wait' || thenSeen.current === loc.key) return;
     thenSeen.current = loc.key;
