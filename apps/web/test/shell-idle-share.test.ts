@@ -27,7 +27,7 @@ import {
 
 const T0 = 1_000_000;
 const mapStore = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) });
-function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string }; auto?: Map<string, string> } = {}) {
+function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string }; auto?: Map<string, string>; busy?: () => boolean } = {}) {
   let t = T0;
   const log: string[] = [];
   const texts: string[] = [];
@@ -42,6 +42,7 @@ function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v
     kept: () => log.push(`kept:${KEEP_TEXT}`),
     expire: (why) => log.push(why === 'server' ? 'expire:server' : 'expire'),
     ...(o.session ? { session: () => o.session!.v } : {}),
+    ...(o.busy ? { busy: o.busy } : {}),
     // 탭 사이 자동 확인 한 번(R31) — 공유 저장소 모의(잠금 안 = 동기 실행)
     ...(o.auto ? { confirmOnce: (key: string, send: () => void) => void (claimOnce(mapStore(o.auto!), key) && send()) } : {}),
     touch: () => {
@@ -606,6 +607,59 @@ describe('세션 만료 감시 — 서버 확인 시각 공유(F-393과 겹치�
     await flush();
     expect(calls).toHaveLength(4);
     expect(box.v).toBe(0);
+  });
+
+  it('[F-393] F-1346 — 같은 탭에서 답을 기다리는 확인(셸 감시 · 모델 화면 활동 요청)이 있으면 같은 입력에 겹쳐 보내지 않는다', async () => {
+    const { createActivity, ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { trackTouch, touchInFlight } = await import('../src/shell/idleRules');
+    let now = 10 * ACTIVITY_GAP;
+    const box = { v: 0 };
+    const calls: number[] = [];
+    const a = createActivity({
+      now: () => now,
+      onDenied: () => undefined,
+      touch: () => (calls.push(now), Promise.resolve({ ok: true as const, status: 200 })) as never,
+      touched: { read: () => box.v, write: (t) => (box.v = t) },
+    });
+    // 셸 감시가 방금 같은 입력으로 확인을 보냈다(아직 답 없음)
+    let done!: () => void;
+    void trackTouch(now + ACTIVITY_GAP, new Promise<void>((r) => (done = r)));
+    now += ACTIVITY_GAP;
+    expect(touchInFlight(now)).toBe(true);
+    a.poke();
+    expect(calls, '셸 확인이 진행 중이면 보내지 않는다').toEqual([]);
+    done();
+    await flush();
+    expect(touchInFlight(now)).toBe(false);
+    // 셸 확인이 끝났는데 공유 시각이 없다(실패) — 다음 활동에서 보낸다(간격은 그대로 — 첫 요청 뒤 5분)
+    a.poke();
+    expect(calls).toEqual([now]);
+    // 모델 화면 요청이 답을 기다리는 동안은 셸 감시도 이 탭의 진행 중 확인으로 본다
+    let held!: () => void;
+    let bNow = now;
+    const b = createActivity({ now: () => bNow, onDenied: () => undefined, touch: () => new Promise((r) => (held = () => r({ ok: true as const, status: 200 } as never))) as never, touched: { read: () => 0, write: () => undefined } });
+    bNow = now + ACTIVITY_GAP;
+    b.poke();
+    expect(touchInFlight(now + ACTIVITY_GAP)).toBe(true);
+    held();
+    await flush();
+    expect(touchInFlight(now + ACTIVITY_GAP)).toBe(false);
+    // 보낸 지 RETRY_MS가 넘은 진행 중 확인은 막지 않는다(답이 없는 요청 하나가 영영 막지 않게) · 지금보다 뒤의 값도 믿지 않는다
+    void trackTouch(now, new Promise(() => undefined));
+    expect(touchInFlight(now + RETRY_MS)).toBe(false);
+    expect(touchInFlight(now - 1)).toBe(false);
+  });
+
+  it('[F-393] F-1346 — 셸 감시는 이 탭의 다른 확인이 진행 중이면(busy) 입력 확인을 보내지 않고, 끝나면 다음 입력에서 보낸다', () => {
+    let busy = true;
+    const { w, log, at } = rig({ busy: () => busy });
+    at(PING_MS);
+    w.input();
+    expect(log).toEqual([]);
+    busy = false;
+    at(PING_MS + 1000);
+    w.input();
+    expect(log).toEqual(['touch']);
   });
 
   it('[F-393] TP4004-R22 — 모델 화면 활동 요청의 늦은 성공도 요청을 보낸 세션 표지 = 지금 표지이고 더 최신일 때만 공유 확인 시각을 쓴다', async () => {

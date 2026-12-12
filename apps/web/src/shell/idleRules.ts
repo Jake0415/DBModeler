@@ -53,6 +53,23 @@ const SHARE_MS = 1000;
 export const SHARED_KEY = 'neodb.idle.last';
 /** 마지막으로 서버 세션 활동을 갱신한(성공한) 확인 요청을 보낸 시각(공유) */
 export const TOUCH_KEY = 'neodb.idle.touch';
+/**
+ * 이 탭에서 답을 기다리는 확인 요청(셸 감시 · 모델 화면 활동 요청 F-393 공용, F-1346).
+ * 공유 확인 시각(TOUCH_KEY)은 성공한 뒤에만 쓰므로, 같은 입력에 두 쪽이 동시에 보내는 것은 이것으로 막는다.
+ * 보낸 지 RETRY_MS가 넘은 요청 · 지금보다 뒤의 보낸 시각은 막지 않는다(답 없는 요청 하나가 영영 막지 않게).
+ */
+const flying = new Set<{ at: number }>();
+export function trackTouch<T>(sentAt: number, p: Promise<T>): Promise<T> {
+  const e = { at: sentAt };
+  flying.add(e);
+  const done = () => void flying.delete(e);
+  p.then(done, done);
+  return p;
+}
+export function touchInFlight(now: number): boolean {
+  for (const e of flying) if (e.at <= now && now - e.at < RETRY_MS) return true;
+  return false;
+}
 /** 로그인마다 새로 쓰는 세션 표지(공유) */
 export const SESSION_KEY = 'neodb.idle.session';
 /** 자동 확인을 이미 보낸 ‘세션 표지:마지막 공유 입력 시각’(공유 — 탭 사이에서도 입력마다 한 번, 수정 5 R31). Web Locks 이름으로도 쓴다 */
@@ -170,6 +187,8 @@ export interface IdleHooks {
    * 없으면 이 탭에서 바로 보낸다.
    */
   confirmOnce?: (key: string, send: () => void) => void;
+  /** 이 탭의 다른 확인(모델 화면 활동 요청 등)이 답을 기다리는 중 — 알림 전 입력 확인은 보내지 않는다(F-1346 — 같은 입력에 겹쳐 보내지 않게). 없으면 늘 아니라고 본다 */
+  busy?: () => boolean;
 }
 export interface IdleWatch {
   /** 사용자 입력 — 센 시간을 되돌리고(공유), 알림 중이면 서버 확인이 성공한 뒤에 되돌리고 알림을 닫고 ‘세션을 이어 갑니다’ */
@@ -319,7 +338,7 @@ export function idleWatch(h: IdleHooks): IdleWatch {
       }
       last = t;
       share(t);
-      if (t - touchedAt() >= PING_MS && t - failAt >= RETRY_MS) ping();
+      if (t - touchedAt() >= PING_MS && t - failAt >= RETRY_MS && !h.busy?.()) ping();
     },
     tick() {
       measure();

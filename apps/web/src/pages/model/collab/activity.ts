@@ -4,9 +4,10 @@
  * 활동이 없으면 부르지 않는다 — 유휴 만료(SESSION_IDLE_MIN 30분)는 그대로 동작한다. 타이머 없이 시각 비교만 한다(F-468).
  * 응답 401이면 닫기 사유와 같이 로그인으로(onDenied).
  * 셸의 세션 만료 감시(shell/idleRules — TP4004-01)도 입력마다 같은 요청을 보낸다 — 공유된 마지막 확인 시각(TOUCH_KEY)이 간격 안이면 보내지 않는다.
+ * 같은 탭에서 답을 기다리는 확인(셸 감시 · 이 요청)이 있으면 서로 겹쳐 보내지 않는다(trackTouch · touchInFlight — F-1346).
  */
 import type { OpenLocal } from '../collabPort';
-import { TOUCH_KEY, readSession, readShared, writeShared } from '../../../shell/idleRules';
+import { TOUCH_KEY, readSession, readShared, touchInFlight, trackTouch, writeShared } from '../../../shell/idleRules';
 
 export const ACTIVITY_GAP = 5 * 60_000;
 
@@ -31,9 +32,11 @@ export function createActivity(o: { touch?: OpenLocal['touch']; now: () => numbe
       const now = o.now();
       const t = touched.read();
       if (now - Math.max(last, t <= now ? t : 0) < gap) return;
+      // 셸 감시가 같은 입력으로 이미 확인을 보냈다(아직 답 없음 — F-1346) — 겹쳐 보내지 않는다. 그 확인이 성공하면 공유 시각으로 간격을 다시 센다
+      if (touchInFlight(now)) return;
       last = now;
       const mark = session();
-      o.touch().then(
+      trackTouch(now, o.touch()).then(
         (r) => {
           // 공유 확인 시각은 성공한 요청만(보낸 시각) — 실패한 요청이 셸의 재확인 · 만료 계산을 막지 않게(TP4004-01)
           // 요청을 보낸 세션 표지 = 지금 표지이고 더 최신일 때만(늦은 응답 · 다른 탭의 재로그인이 덮지 않게 — TP4004-R2 · R22). 지금보다 뒤의 값은 믿지 않는다
