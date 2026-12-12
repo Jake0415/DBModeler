@@ -3,6 +3,7 @@
  * 적용 창의 숫자: 물리명 변경 · 남는 미준수 · 용어 수는 서버 미리보기 요약(summary), 처리별 행 수는 고른 행을 센 것(판정 없음).
  */
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { STD_ALIGN_ACTION_LABEL, type StdAlignAction } from '@neodb/domain';
 import { FormDialog } from '../system/FormDialog';
 import { fieldConfirmed, isConfirmed, type FlowState } from './flow';
@@ -72,10 +73,14 @@ export function ExDialog({ rows, onClose, onGo }: { rows: readonly StdAlignRow[]
 
 export const NA_KINDS = ['연계·이관용 임시 컬럼', '외부 시스템 소유 컬럼', '기타'] as const;
 
-/** 비대상으로 지정(목업 68 ~ 76줄) — 사유 = ‘<구분> · <사유>’. 표준 제외 규칙 추가 신청은 받을 곳이 없어 흐리게(준비 중) */
-export function NaDialog({ rows, onClose, onGo }: { rows: readonly StdAlignRow[]; onClose: () => void; onGo: (why: string) => void }) {
+/**
+ * 비대상으로 지정(목업 68 ~ 76줄) — 사유 = ‘<구분> · <사유>’. ‘같은 이름 패턴을 표준 제외 규칙에 추가 신청’(BH-standardize-035)은
+ * 검수 기준 제안(rulePolicyPropose — dict.view)으로 보낸다. 제안 권한이 없으면 체크 상자를 흐리게 + 이유(ruleOff)
+ */
+export function NaDialog({ rows, ruleOff, onClose, onGo }: { rows: readonly StdAlignRow[]; ruleOff: string | null; onClose: () => void; onGo: (why: string, rule: boolean) => void }) {
   const [kind, setKind] = useState<string>(NA_KINDS[0]);
   const [why, setWhy] = useState('');
+  const [rule, setRule] = useState(false);
   const blank = !why.trim();
   return (
     <FormDialog
@@ -89,7 +94,7 @@ export function NaDialog({ rows, onClose, onGo }: { rows: readonly StdAlignRow[]
           <button className="btn" onClick={onClose}>
             취소
           </button>
-          <button className="btn primary" id="na-go" aria-disabled={blank || undefined} aria-describedby={blank ? 'na-need' : undefined} onClick={() => !blank && onGo(`${kind} · ${why.trim()}`)}>
+          <button className="btn primary" id="na-go" aria-disabled={blank || undefined} aria-describedby={blank ? 'na-need' : undefined} onClick={() => !blank && onGo(`${kind} · ${why.trim()}`, rule && !ruleOff)}>
             비대상 지정
           </button>
         </>
@@ -118,12 +123,18 @@ export function NaDialog({ rows, onClose, onGo }: { rows: readonly StdAlignRow[]
           </div>
         )}
       </div>
-      <label className="flex caption" title="표준 제외 규칙 신청은 준비 중입니다">
-        <input type="checkbox" id="na-rule" disabled aria-describedby="na-rule-why" /> 같은 이름 패턴을 표준 제외 규칙에 추가 신청{' '}
-        <span className="muted" id="na-rule-why">
-          — 표준 제외 규칙 신청은 준비 중입니다
-        </span>
-      </label>
+      {ruleOff ? (
+        <label className="flex caption" title={ruleOff}>
+          <input type="checkbox" id="na-rule" disabled aria-describedby="na-rule-why" /> 같은 이름 패턴을 표준 제외 규칙에 추가 신청{' '}
+          <span className="muted" id="na-rule-why">
+            — {ruleOff}
+          </span>
+        </label>
+      ) : (
+        <label className="flex caption">
+          <input type="checkbox" id="na-rule" checked={rule} onChange={(e) => setRule(e.target.checked)} /> 같은 이름 패턴을 <Link to="/rules">표준 제외 규칙</Link>에 추가 신청
+        </label>
+      )}
     </FormDialog>
   );
 }

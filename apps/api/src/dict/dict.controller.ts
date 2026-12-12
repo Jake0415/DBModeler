@@ -14,7 +14,9 @@ import { CODES_OPS as GOPS } from './codes-contract.js';
 import { DictHistoryService } from './dict-history.service.js';
 import { DictPurgeService } from './dict-purge.service.js';
 import { DictRelatedService } from './dict-related.service.js';
-import { parseItemParams, parseSearchQuery } from './dict.query.js';
+import { parseItemParams, parseItemVer, parseSearchQuery } from './dict.query.js';
+import { DICT_VERSION_OPS as VOPS } from './dict-version-contract.js';
+import { XLSX_TYPE } from '../dict-batch/xlsx-write.js';
 import { DICT_OPS } from './dict-ops.js';
 
 /**
@@ -87,6 +89,22 @@ export class DictionaryController {
   async exportChanges(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const f = await this.history.exportCsv(me, query ?? {}, req.ip ?? null);
     void reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', f.disposition).header('Cache-Control', 'no-store');
+    return f.body;
+  }
+
+  // 사전 항목 한 버전 엑셀(T-P3-056 · BH-dictionary-086) — 권한 · 404는 상세와 같고, 감사를 남긴 뒤에만 파일을 준다
+  @Can('dict.view')
+  @Errors('NOT_FOUND', 'VALIDATION_FORMAT', 'SERVER_AUDIT_FAILED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: VOPS.dictionaryExportVersion.summary, description: VOPS.dictionaryExportVersion.description })
+  @ApiParam(VOPS.dictionaryExportVersion.params.kind as never)
+  @ApiParam(VOPS.dictionaryExportVersion.params.id)
+  @ApiParam(VOPS.dictionaryExportVersion.params.ver)
+  @ApiOkResponse({ description: VOPS.dictionaryExportVersion.ok.description, headers: VOPS.dictionaryExportVersion.ok.headers as never, content: VOPS.dictionaryExportVersion.ok.content as never })
+  @Get(':kind/:id/versions/:ver/xlsx')
+  async exportVersion(@CurrentActor() me: Actor, @Param('kind') kind: string, @Param('id') id: string, @Param('ver') ver: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const p = parseItemParams(kind, id);
+    const f = await this.dict.exportVersion(me, p.kind, p.id, parseItemVer(ver), req.ip ?? null);
+    void reply.header('Content-Type', XLSX_TYPE).header('Content-Disposition', f.disposition).header('Cache-Control', 'no-store');
     return f.body;
   }
 

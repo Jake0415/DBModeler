@@ -2760,7 +2760,7 @@
           "rule-policy"
         ],
         "summary": "기준 변경 제안",
-        "description": "규칙을 고칠 수 없는 사람이 DA에게 바꿔 달라고 보낸다(BH-rules-039 ~ 041). 결재 문서가 아니다 — 규칙은 바뀌지 않고 DA가 이 화면에서 반영 · 거절로 표시한다. 감사 한 줄(POLICY_AUDIT_ACTS.propose)을 같은 트랜잭션에 쓴다.",
+        "description": "규칙을 고칠 수 없는 사람이 DA에게 바꿔 달라고 보낸다(BH-rules-039 ~ 041). 결재 문서가 아니다 — 규칙은 바뀌지 않고 DA가 이 화면에서 반영 · 거절로 표시한다. 표준 맞추기의 비대상 지정 창 ‘같은 이름 패턴을 표준 제외 규칙에 추가 신청’도 이것으로 보낸다(k attr · f naPattern — BH-standardize-035). 감사 한 줄(POLICY_AUDIT_ACTS.propose)을 같은 트랜잭션에 쓴다.",
         "x-perm": "dict.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -4687,7 +4687,7 @@
           "f": {
             "type": "string",
             "minLength": 1,
-            "description": "그 종류의 칸(@neodb/domain POLICY_RULE_FIELDS)"
+            "description": "그 종류의 칸(@neodb/domain POLICY_RULE_FIELDS) — 속성(attr)은 표준 제외 규칙 이름 패턴(naPattern, POLICY_NA_FIELD)도 받는다: want = 쉼표로 구분한 이름 패턴(* = 아무 글자, T-P3-056 · BH-standardize-035)"
           },
           "want": {
             "type": "string",

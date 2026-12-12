@@ -5575,7 +5575,7 @@ export type PolicyProposalList = {
  */
 export type PolicyProposalRequest = {
     /**
-     * 그 종류의 칸(@neodb/domain POLICY_RULE_FIELDS)
+     * 그 종류의 칸(@neodb/domain POLICY_RULE_FIELDS) — 속성(attr)은 표준 제외 규칙 이름 패턴(naPattern, POLICY_NA_FIELD)도 받는다: want = 쉼표로 구분한 이름 패턴(* = 아무 글자, T-P3-056 · BH-standardize-035)
      */
     f: string;
     k: PolicyRuleKind;
@@ -13017,6 +13017,54 @@ export type DictionaryGetRelatedResponses = {
 };
 
 export type DictionaryGetRelatedResponse = DictionaryGetRelatedResponses[keyof DictionaryGetRelatedResponses];
+
+export type DictionaryExportVersionData = {
+    body?: never;
+    path: {
+        kind: DictKind;
+        id: string;
+        /**
+         * 항목 버전(이력의 V 번호)
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/dictionary/{kind}/{id}/versions/{ver}/xlsx';
+};
+
+export type DictionaryExportVersionErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DictionaryExportVersionError = DictionaryExportVersionErrors[keyof DictionaryExportVersionErrors];
+
+export type DictionaryExportVersionResponses = {
+    /**
+     * 성공
+     */
+    200: Blob | File;
+};
+
+export type DictionaryExportVersionResponse = DictionaryExportVersionResponses[keyof DictionaryExportVersionResponses];
 
 export type DomainClassesGetData = {
     body?: never;

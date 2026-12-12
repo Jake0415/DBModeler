@@ -309,6 +309,17 @@ describe('통합: 검수 기준 API(T-P3-302)', () => {
     expect((await q<{ act: string }>("select act from audit.events where act like '검수 기준 변경 제안' or act like '검수 기준 제안 %' order by at, id")).map((x) => x.act)).toEqual(['검수 기준 변경 제안', '검수 기준 제안 반영']);
   });
 
+  it('[BH-standardize-035] 표준 제외 규칙 추가 신청 — 속성 · naPattern 제안이 만들어지고 DA 목록에 ‘속성(모델) · 표준 제외 규칙 이름 패턴’으로 보인다, 다른 종류는 400', async () => {
+    const body = { k: 'attr', f: 'naPattern', want: 'ETL_LOAD_DT, TMP_SEQ', why: '연계·이관용 임시 컬럼 · 적재용' };
+    const r = await req('POST', '/rule-policy/proposals', { who: 'rmod2', body });
+    expect(r.status, r.raw).toBe(201);
+    expect(r.body).toMatchObject({ k: 'attr', f: 'naPattern', label: '속성(모델) · 표준 제외 규칙 이름 패턴', want: 'ETL_LOAD_DT, TMP_SEQ', state: 'open', by: { id: 'rmod2' } });
+    const all = (await req('GET', '/rule-policy/proposals', { who: 'rda' })).body as { items: Array<{ id: number; label: string }> };
+    expect(all.items.find((x) => x.id === r.body.id)?.label).toBe('속성(모델) · 표준 제외 규칙 이름 패턴');
+    expect(await req('POST', '/rule-policy/proposals', { who: 'rmod2', body: { ...body, k: 'word' } })).toMatchObject({ status: 400, body: { field: 'f' } });
+    expect((await q<{ after: { rule: string } }>("select after from audit.events where act = '검수 기준 변경 제안' order by id desc limit 1"))[0]!.after.rule).toBe('속성(모델) · 표준 제외 규칙 이름 패턴');
+  });
+
   it('[수정 1 · 06] 변경 제안의 멱등 재생 — 지금 계정이 볼 수 없으면 저장된 응답을 주지 않는다', async () => {
     const key = `pp-${randomUUID()}`, body = { k: 'word', f: 'name', want: '10자', why: '재생 시험' };
     expect((await req('POST', '/rule-policy/proposals', { who: 'rmod2', body, key })).status).toBe(201);

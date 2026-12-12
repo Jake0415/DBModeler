@@ -108,7 +108,7 @@ export async function loadUsageRows(db: Db | DbTx, ctx: RulesCtx, actor: Actor, 
 
 const SNAPSHOT = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
 /** 부른 쪽이 이미 트랜잭션이면 그대로, 아니면 읽기 전용 REPEATABLE READ 트랜잭션을 연다 */
-function inSnapshot<T>(db: Db | DbTx, fn: (q: Db | DbTx) => Promise<T>): Promise<T> {
+export function inSnapshot<T>(db: Db | DbTx, fn: (q: Db | DbTx) => Promise<T>): Promise<T> {
   return 'rollback' in db ? fn(db) : (db as Db).transaction((tx) => fn(tx as unknown as DbTx), SNAPSHOT);
 }
 

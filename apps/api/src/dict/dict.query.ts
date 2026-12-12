@@ -109,6 +109,13 @@ const ID_MAX = 64;
 const openFail = (field: string, reason: string) => new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION_FORMAT', `열지 않았습니다. ${reason}. 목록에서 항목을 다시 고르세요`, field);
 
 /** 상세 경로 — 모르는 종류는 404가 아니라 400 VALIDATION_FORMAT(field kind), id는 1 ~ 64자 */
+/** 항목 버전(경로 ver — 이력의 V 번호, T-P3-056) — 1 ~ int4 최댓값 정수 글자만 */
+export function parseItemVer(ver: string): number {
+  const n = /^[1-9]\d{0,9}$/.test(ver) ? Number(ver) : NaN;
+  if (!Number.isSafeInteger(n) || n > 2147483647) throw openFail('ver', '항목 버전 형식이 맞지 않습니다');
+  return n;
+}
+
 export function parseItemParams(kind: string, id: string): { kind: DictKind; id: string } {
   const k = parseDictKind(kind);
   if (!k) throw openFail('kind', '사전 항목 종류를 알 수 없습니다');

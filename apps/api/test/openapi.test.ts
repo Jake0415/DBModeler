@@ -104,6 +104,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
       'GET /api/v1/dictionary/{kind}/{id}/purge dictionaryCheckPurge',
       'GET /api/v1/dictionary/{kind}/{id}/related dictionaryGetRelated',
+      'GET /api/v1/dictionary/{kind}/{id}/versions/{ver}/xlsx dictionaryExportVersion',
       'GET /api/v1/domain-classes/{id} domainClassesGet',
       'GET /api/v1/domain-groups domainGroupsList',
       'GET /api/v1/domain-groups/{id} domainGroupsGet',
@@ -310,7 +311,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(165);
+    expect(routes.filter((r) => !r.excluded).length).toBe(166);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -342,6 +343,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/dictionary/purge-log': ['dict.purge', 'audit.view'],
       'GET /api/v1/dictionary/{kind}/{id}/purge': 'dict.purge',
       'GET /api/v1/dictionary/{kind}/{id}/related': 'dict.view',
+      'GET /api/v1/dictionary/{kind}/{id}/versions/{ver}/xlsx': 'dict.view',
       'POST /api/v1/dictionary/{kind}/{id}/purge': 'dict.purge',
       'POST /api/v1/dictionary/{kind}/{id}/rediagnose': 'dict.view',
       // T-P3-302 — 도메인 그룹 · 검수 기준
@@ -578,7 +580,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(165);
+      expect(await writeOpenApiDocument(file)).toBe(166);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

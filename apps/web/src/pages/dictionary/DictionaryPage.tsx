@@ -38,6 +38,9 @@ import { codeValueRows, kvRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
 import { fromDetailHistory, toRow } from '../dict-history/historyRules';
+import { downloadItemVersion } from './exportPort';
+import { saveBlob } from '../ddl/outputsPort';
+import { failureSentence } from '../../session/failure';
 import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket';
 import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
 import { addDraft, readDrafts, writeDrafts } from './request/drafts';
@@ -1391,6 +1394,16 @@ function UsageList({ d }: { d: DictItemDetail }) {
 }
 
 function HistTimeline({ d }: { d: DictItemDetail }) {
+  const api = useApi();
+  const toast = useToast();
+  // [이 버전 엑셀](BH-dictionary-086 · 목업 dictionary.html 377 data-toast) — 그 버전의 반영 값 xlsx를 받아 저장, 알림 ‘{파일 이름} — 그 버전의 값’
+  const saveVer = async (ver: number) => {
+    const r = await downloadItemVersion(api, d.kind, d.id, ver);
+    if (!r.ok) return toast(failureSentence('이 버전 엑셀을 내려받지 못했습니다', r.error), 'danger');
+    const name = r.fileName ?? `${d.name}_V${ver}.xlsx`;
+    saveBlob(r.data, name);
+    toast(`${name} — 그 버전의 값`, 'info');
+  };
   return (
     <div className="tl">
       {d.history.map((h, i) => {
@@ -1434,6 +1447,11 @@ function HistTimeline({ d }: { d: DictItemDetail }) {
                   ))}
                 </tbody>
               </table>
+            ) : null}
+            {h.ver !== null && h.after ? (
+              <button type="button" className="btn ghost sm" onClick={() => void saveVer(h.ver!)}>
+                이 버전 엑셀
+              </button>
             ) : null}
           </div>
         );
