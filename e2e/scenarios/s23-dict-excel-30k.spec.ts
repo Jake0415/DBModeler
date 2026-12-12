@@ -77,12 +77,13 @@ test.describe.serial('S-23 3만 행 — 코드값(100 그룹 × 300값) 끝까�
   test('[S-23] 1. 자료 — 코드 그룹 100개(값 둘씩) 사전 반영', async () => {
     const items = Array.from({ length: GROUPS }, (_, g) => ({
       key: `g${g}`, kind: 'code', op: 'add', name: grp(g), abbr: `ZQCD${String(g).padStart(3, '0')}_CD`,
-      after: { values: [{ value: val(0), meaning: '같은 값', sort: 1 }, { value: val(1), meaning: '고칠 값', sort: 2 }] },
+      // 신규 코드는 도메인이나 자체 규격이 있어야 한다(MD-30 · 0033 code.spec) — 값이 4자리라 자체 규격 VARCHAR(10)
+      after: { ownType: 'VARCHAR', ownLength: 10, values: [{ value: val(0), meaning: '같은 값', sort: 1 }, { value: val(1), meaning: '고칠 값', sort: 2 }] },
     }));
     await approveBoth(P.tda, P.town, await requestByApi(P.tmodin, 'S-23 3만 행 코드 그룹', items));
   });
 
-  test('[S-23] 2. 3만 행 올리기 → 열 매핑 → 검증 중에 다른 화면 → 업로드 이력에서 이어서 → 진행률 → 분류', async () => {
+  test('[S-23][ST-R04] 2. 3만 행 올리기 → 열 매핑 → 검증 중에 다른 화면 → 업로드 이력에서 이어서 → 진행률 → 분류', async () => {
     const p = P.tmodin;
     // 그룹마다 0000 = 동일 · 0001 = 이름 변경 · 나머지 신규, 첫 그룹의 마지막 5행은 같은 값이 겹치는 오류
     const file = await timed('파일 만들기', () =>
@@ -90,7 +91,7 @@ test.describe.serial('S-23 3만 행 — 코드값(100 그룹 × 300값) 끝까�
         const g = Math.floor(i / PER);
         const v = i % PER;
         const dup = g === 0 && v >= PER - ERRS;
-        return [grp(g), val(dup ? v - ERRS : v), v === 0 ? '같은 값' : v === 1 ? '고친 값' : `값 ${g}-${v}`, String(v + 1)];
+        return [grp(g), val(dup ? v - ERRS : v), v === 0 ? '같은 값' : v === 1 ? '고친 값' : `값 ${g} ${v}`, String(v + 1)]; // 코드값명 글자 = 검수 기준(한글 · 영문 · 숫자 · 공백 · 괄호) — ‘-’는 신청 검사에서 막힌다
       }),
     );
     console.log(`[3만] 코드 파일 ${(statSync(file).size / 1024 / 1024).toFixed(1)}MB`);
@@ -159,7 +160,7 @@ test.describe.serial('S-23 3만 행 — 코드값(100 그룹 × 300값) 끝까�
 });
 
 // 열 매핑 먼저 → [검증 시작] → 4단계 진행률(목업 excel-import.html 3 → 4단계 startValidate). 머리글 저장이 검증 마감 때뿐이던 결함은 T-P3-111이 고쳤다.
-test('[S-23] 3만 행 — 열 매핑을 먼저 보여 주고 [검증 시작] 뒤 4단계에서 중간 진행률이 보인다', async () => {
+test('[S-23][ST-R04] 3만 행 — 열 매핑을 먼저 보여 주고 [검증 시작] 뒤 4단계에서 중간 진행률이 보인다', async () => {
   test.setTimeout(LONG);
   const p = P.tmodin;
   const file = await writeBig('s23-진행률.xlsx', ['단어명', '영문약어명', '영문명', '설명'], ROWS, (i) => [`에스이삼진행${i}`, `ZJ${i.toString(36).toUpperCase().padStart(4, '0')}`, `Prog ${i}`, '']);

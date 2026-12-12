@@ -117,7 +117,7 @@ test.describe.serial('S-28 알림 — 신청 → 결재선 알림 → 승인 →
     await mark(agg);
   });
 
-  test('[BH-_shell-008][BH-_shell-030] 1. tmodin 신청 → tda 화면에 새로고침 없이 알림 · 종 숫자 · 상단 내 차례 +1, 집계 DA 대기 +1 · 최종 담당 · 관찰자에게는 없음', async () => {
+  test('[S-28][BH-_shell-008][BH-_shell-030] 1. tmodin 신청 → tda 화면에 새로고침 없이 알림 · 종 숫자 · 상단 내 차례 +1, 집계 DA 대기 +1 · 최종 담당 · 관찰자에게는 없음', async () => {
     doc = await requestWords(req, [WORD], WHY);
     await mark(req);
     expect((await getDoc(req, doc)).doc, '결재선 DA → 최종').toMatchObject({ step: 'da', line: { steps: ['da', 'final'] } });
@@ -136,7 +136,7 @@ test.describe.serial('S-28 알림 — 신청 → 결재선 알림 → 승인 →
     await expectWatchersQuiet('신청 뒤');
   });
 
-  test('[BH-_shell-034] 2. tda 알림을 눌러 그 문서로 → 승인 → town에게 최종 승인 차례 · tmodin에게 결과 알림, 숫자가 옮겨 감', async () => {
+  test('[S-28][BH-_shell-034] 2. tda 알림을 눌러 그 문서로 → 승인 → town에게 최종 승인 차례 · tmodin에게 결과 알림, 숫자가 옮겨 감', async () => {
     await item(da, `${doc} 사전 신청 — DA 승인 차례`).click();
     await expect(da).toHaveURL(/\/approvals\?/);
     await expect(da.getByRole('complementary', { name: '결재 문서' })).toContainText(doc);
@@ -156,7 +156,7 @@ test.describe.serial('S-28 알림 — 신청 → 결재선 알림 → 승인 →
     await expectWatchersQuiet('DA 승인 뒤');
   });
 
-  test('3. town 알림을 눌러 그 문서로 → 최종 승인 → tmodin에게 반영 알림 · 집계 완료 +1 · 관찰자에게는 끝까지 없음', async () => {
+  test('[S-28] 3. town 알림을 눌러 그 문서로 → 최종 승인 → tmodin에게 반영 알림 · 집계 완료 +1 · 관찰자에게는 끝까지 없음', async () => {
     await item(own, `${doc}. 최종 승인 차례`).click();
     await expect(own.getByRole('complementary', { name: '결재 문서' })).toContainText(doc);
     await expectBell(own, base.town!, 'town');

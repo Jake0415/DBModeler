@@ -125,7 +125,7 @@ test.describe.serial('S-26 데이터 타입 요청 → 등록 · 거절 → 모�
     return p.locator('#sql').innerText();
   }
 
-  test('1. tmod — 모델의 ‘타입 추가 요청’에서 두 건을 요청한다(쓰려는 곳이 채워지고, 모델로 돌아갈 수 있다)', async () => {
+  test('[S-26] 1. tmod — 모델의 ‘타입 추가 요청’에서 두 건을 요청한다(쓰려는 곳이 채워지고, 모델로 돌아갈 수 있다)', async () => {
     for (const r of [GOOD, BAD]) {
       await openModel(mod);
       await det(mod).getByRole('link', { name: '타입 추가 요청' }).click();
@@ -148,7 +148,7 @@ test.describe.serial('S-26 데이터 타입 요청 → 등록 · 거절 → 모�
     await expect(option(mod, GOOD.ab)).toHaveCount(0);
   });
 
-  test('2. [거부] tview — 단추 · 요청 탭 · 모델의 타입 칸이 없고, API는 403 · 요청이 늘지 않는다', async () => {
+  test('[S-26] 2. [거부] tview — 단추 · 요청 탭 · 모델의 타입 칸이 없고, API는 403 · 요청이 늘지 않는다', async () => {
     await gotoIdle(view, '/datatypes');
     await expect(view.locator('#rows tr[data-ab="V"]')).toBeVisible();
     await expect(view.locator('#b-req, #b-add')).toHaveCount(0);
@@ -173,7 +173,7 @@ test.describe.serial('S-26 데이터 타입 요청 → 등록 · 거절 → 모�
     expect(types.items.map((x) => x.ab)).not.toContain('ZV');
   });
 
-  test('3. [거부] tda2(담당 밖 DA) — 알림이 없고 처리 단추가 흐리며 이유가 보인다 · API 403', async () => {
+  test('[S-26] 3. [거부] tda2(담당 밖 DA) — 알림이 없고 처리 단추가 흐리며 이유가 보인다 · API 403', async () => {
     await gotoIdle(da2, '/datatypes#reqs');
     const r = reqRow(da2, GOOD.phys);
     for (const name of ['등록하기', '거절']) await expect(r.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
@@ -184,7 +184,7 @@ test.describe.serial('S-26 데이터 타입 요청 → 등록 · 거절 → 모�
     for (const p of [da2, view]) expect(await notiTitles(p)).toEqual([]);
   });
 
-  test('4. tda — 알림을 눌러 요청 목록으로 → 한 건은 등록(길이 인자), 한 건은 거절', async () => {
+  test('[S-26] 4. tda — 알림을 눌러 요청 목록으로 → 한 건은 등록(길이 인자), 한 건은 거절', async () => {
     await gotoIdle(da, '/home');
     await da.locator('#btn-bell').click();
     const n = noti(da, `타입 추가 요청 ${id[GOOD.phys]} — 시험 모델러(외주): ${GOOD.phys}`);
@@ -210,7 +210,7 @@ test.describe.serial('S-26 데이터 타입 요청 → 등록 · 거절 → 모�
     await expect(reqRow(da, BAD.phys)).toContainText('거절');
   });
 
-  test('5. tmod — 등록 · 거절 알림이 오고, 거절 사유를 본다', async () => {
+  test('[S-26] 5. tmod — 등록 · 거절 알림이 오고, 거절 사유를 본다', async () => {
     await gotoIdle(mod, '/home');
     await mod.locator('#btn-bell').click();
     await expect(noti(mod, `타입 추가 요청 ${id[GOOD.phys]} 등록됨 — WV 국가 문자`)).toHaveClass(/unread/);
@@ -222,7 +222,7 @@ test.describe.serial('S-26 데이터 타입 요청 → 등록 · 거절 → 모�
     await expect(reqRow(mod, GOOD.phys)).toContainText(`등록 · ${GOOD.ab}`);
   });
 
-  test('6. tmod — 등록된 타입만 고를 수 있다 → 길이를 넣고 저장 → 다시 열어도 남는다', async () => {
+  test('[S-26] 6. tmod — 등록된 타입만 고를 수 있다 → 길이를 넣고 저장 → 다시 열어도 남는다', async () => {
     await openModel(mod);
     await expect(option(mod, GOOD.ab)).toHaveCount(1);
     await expect(option(mod, GOOD.ab)).toContainText('시스템 전용');
@@ -237,7 +237,7 @@ test.describe.serial('S-26 데이터 타입 요청 → 등록 · 거절 → 모�
     await expect(det(mod).getByLabel('길이', { exact: true })).toHaveValue('50');
   });
 
-  test('7. tmod [물리에 반영] → DDL 미리보기에 물리 타입이 나온다(tmod · 조회만 tview)', async () => {
+  test('[S-26] 7. tmod [물리에 반영] → DDL 미리보기에 물리 타입이 나온다(tmod · 조회만 tview)', async () => {
     // 논리 변경은 물리에 저절로 반영되지 않는다(PH-R02) — 반영 전 DDL에는 빠졌다고 적힌다
     expect(await ddlSql(mod)).toContain('논리 변경 1건이 물리에 반영되지 않았습니다');
     await mod.goto(`/model?area=${area}&mode=P&focus=e-cust&attr=2`);
