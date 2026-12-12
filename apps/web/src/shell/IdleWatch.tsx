@@ -1,6 +1,8 @@
 /**
  * 세션 만료 감시(BH-_shell-061 · SC-57 — 목업 app.js 3832 ~ 3852). 셸 안에 하나 — 로그인 · 오류 화면은 셸 밖이라 재지 않는다.
  * 입력 없이 25분이면 닫힐 때까지 남는 알림(role=alert) + [계속 쓰기], 아무 입력이나 세션을 잇는다(WCAG 2.2.1).
+ * 잇기는 서버 확인(나 조회 — 인증 요청이 서버 세션의 마지막 사용 시각을 갱신한다)이 성공한 뒤에만 안내한다(TP4004-01).
+ * 서버가 401이면(서버 쪽 유휴 만료 등) 같은 만료 화면으로. 마지막 활동 시각은 같은 브라우저의 탭들이 공유한다(TP4004-02 — idleRules).
  * 30분이면 서버 세션을 끝내고(authLogout — 결과와 상관없이) 만료 화면으로, 복귀 주소는 그 순간의 주소.
  */
 import { useEffect, useRef } from 'react';
@@ -9,7 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context';
 import { exitState } from '../session/sessionExit';
 import { useToastCtl } from './Toast';
-import { FIRST_TICK_MS, KEEP_LABEL, KEEP_TEXT, TICK_MS, expiredPath, idleWatch } from './idleRules';
+import { FIRST_TICK_MS, KEEP_LABEL, KEEP_TEXT, SHARED_KEY, TICK_MS, TOUCH_KEY, expiredPath, idleWatch, readShared, writeShared, type TouchResult } from './idleRules';
 
 const INPUTS = ['keydown', 'pointerdown', 'wheel'] as const;
 
@@ -26,13 +28,21 @@ export function IdleWatch() {
     const w = idleWatch({
       now: () => Date.now(),
       warn: (text) => {
-        warnId = L.current.show(text, 'danger', [{ label: KEEP_LABEL, fn: () => w.input() }]);
+        warnId = L.current.show(text, 'danger', [{ label: KEEP_LABEL, fn: () => w.input(), stay: true }]);
       },
       dropWarn: () => {
         if (warnId !== null) L.current.dismiss(warnId);
         warnId = null;
       },
       kept: () => void L.current.show(KEEP_TEXT, 'info'),
+      touch: async (): Promise<TouchResult> => {
+        const r = await L.current.api.call('authGetMe', {});
+        return r.ok ? 'ok' : r.status === 401 ? 'expired' : 'fail';
+      },
+      readShared: () => readShared(window.localStorage),
+      writeShared: (t) => writeShared(window.localStorage, t),
+      readTouched: () => readShared(window.localStorage, TOUCH_KEY),
+      writeTouched: (t) => writeShared(window.localStorage, t, TOUCH_KEY),
       expire: () => {
         const to = expiredPath(window.location);
         const { api: a, qc: q, nav: n } = L.current;
@@ -46,11 +56,17 @@ export function IdleWatch() {
       },
     });
     const on = () => w.input();
+    // 다른 탭이 공유 시각을 바꿈 → 바로 다시 잰다(알림을 닫는 등)
+    const onStore = (e: StorageEvent) => {
+      if (e.key === SHARED_KEY) w.tick();
+    };
     INPUTS.forEach((e) => document.addEventListener(e, on, true));
+    window.addEventListener('storage', onStore);
     const first = setTimeout(() => w.tick(), FIRST_TICK_MS);
     const every = setInterval(() => w.tick(), TICK_MS);
     return () => {
       INPUTS.forEach((e) => document.removeEventListener(e, on, true));
+      window.removeEventListener('storage', onStore);
       clearTimeout(first);
       clearInterval(every);
     };

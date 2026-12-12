@@ -14,6 +14,8 @@ export type ToastType = 'success' | 'info' | 'danger';
 export interface ToastAction {
   label: string;
   fn: () => void;
+  /** 누른 뒤에도 토스트를 닫지 않는다 — 동작이 결과를 확인한 뒤 스스로 닫는다(세션 [계속 쓰기] — 서버 확인 뒤 · TP4004-01) */
+  stay?: boolean;
 }
 interface ToastItem {
   id: number;
@@ -190,7 +192,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
           type="button"
           className="btn sm"
           onClick={() => {
-            onClose();
+            if (!a.stay) onClose();
             a.fn();
           }}
         >

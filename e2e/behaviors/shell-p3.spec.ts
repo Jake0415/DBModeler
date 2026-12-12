@@ -720,13 +720,18 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
       // 닫힐 때까지 남는다 — 몇 분이 더 지나도(만료 전)
       await p.clock.fastForward('02:00');
       await expect(warn).toHaveCount(1);
+      // [계속 쓰기] = 서버 세션 활동을 갱신하는 인증 요청(나 조회)을 보내고, 성공한 뒤에만 이어 간다고 안내한다(TP4004-01)
+      const meOk = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
       await warn.getByRole('button', { name: '계속 쓰기' }).click();
+      expect((await meOk).status(), '[계속 쓰기] → 서버 세션 확인').toBe(200);
       await expect(warn).toHaveCount(0);
       await expect(p.locator('#toasts .toast', { hasText: KEEP })).toHaveCount(1);
       // 다시 25분을 센다 — 아무 키 입력도 [계속 쓰기]와 같다
       await p.clock.fastForward('25:10');
       await expect(warn).toHaveCount(1);
+      const meKey = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
       await p.keyboard.press('Shift');
+      expect((await meKey).status(), '알림 중 키 입력 → 서버 세션 확인').toBe(200);
       await expect(warn).toHaveCount(0);
       // 화면 안에서 쿼리 · #이 바뀐 뒤 30분 — 복귀 주소는 만료 순간의 주소
       await p.evaluate(() => history.replaceState(history.state, '', '/dictionary?all=1&q=%EA%B3%A0%EA%B0%9D#more'));
@@ -740,6 +745,62 @@ test.describe('셸 표시 · 세션 · 다른 탭 · 토스트', () => {
       expect(me.status(), '만료 뒤 /auth/me').toBe(401);
     } finally {
       await closePages(p);
+    }
+  });
+
+  test('[BH-_shell-061] 서버 쪽 유휴 만료(401) — [계속 쓰기]의 서버 확인이 401이면 이어 간다는 안내 없이 error?code=expired&from=<그 주소>', async ({ browser, baseURL }) => {
+    const WARN = '5분 뒤 세션이 끝납니다';
+    const KEEP = '세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다';
+    const p = await pageAs(browser, baseURL, 'tda');
+    try {
+      await p.clock.install();
+      await open(p, '/dictionary');
+      await p.clock.fastForward('25:10');
+      const warn = p.getByRole('alert').filter({ hasText: WARN });
+      await expect(warn).toHaveCount(1);
+      // 서버는 마지막 사용 시각으로 이미 세션을 끝냈다 — 그 뒤의 인증 요청은 401 SESSION_EXPIRED(session.service resolve)
+      let meCalls = 0;
+      await p.route((u) => u.pathname === '/api/v1/auth/me', (route) => {
+        meCalls++;
+        return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ code: 'SESSION_EXPIRED', message: '세션이 만료됐습니다' }) });
+      });
+      await warn.getByRole('button', { name: '계속 쓰기' }).click();
+      await expect(p).toHaveURL(`/error?code=expired&from=${encodeURIComponent('/dictionary')}`, { timeout: 15_000 });
+      expect(meCalls, '[계속 쓰기] → 서버 세션 확인').toBeGreaterThan(0);
+      await expect(p.getByRole('heading', { name: '30분 동안 입력이 없어 세션이 만료됐습니다' })).toBeVisible();
+      await expect(p.locator('#toasts .toast', { hasText: KEEP }), '연장되지 않았으니 이어 간다는 안내 없음').toHaveCount(0);
+    } finally {
+      await closePages(p);
+    }
+  });
+
+  test('[BH-_shell-061] 같은 세션의 탭들은 마지막 활동을 공유 — 다른 탭에서 작업 중이면 입력 없는 탭이 알리거나 로그아웃하지 않는다(TP4004-02)', async ({ browser, baseURL }) => {
+    const WARN = '5분 뒤 세션이 끝납니다';
+    const a = await pageAs(browser, baseURL, 'tda');
+    try {
+      // 두 탭은 같은 브라우저 문맥(같은 세션 쿠키 · 같은 저장소 · 같은 시계)
+      await a.clock.install();
+      await open(a, '/dictionary');
+      const b = await a.context().newPage();
+      await open(b, '/');
+      // 20분 뒤 a 탭에서만 작업
+      await a.clock.fastForward('20:00');
+      await a.keyboard.press('Shift');
+      // b 탭 기준으로는 입력 없이 26분 · 31분 — a의 활동이 있으니 알림도 만료도 없다
+      await a.clock.fastForward('06:00');
+      await expect(b.getByRole('alert').filter({ hasText: WARN }), '26분 — 다른 탭에서 작업 중이면 알림 없음').toHaveCount(0);
+      await a.clock.fastForward('05:00');
+      await b.waitForTimeout(500);
+      await expect(b).toHaveURL('/');
+      await expect(a).toHaveURL('/dictionary');
+      const me = await a.request.get('/api/v1/auth/me');
+      expect(me.status(), '서버 세션 유지').toBe(200);
+      // 공유 시각(a의 마지막 입력)에서 25분이면 두 탭 모두 알림
+      await a.clock.fastForward('14:30');
+      await expect(b.getByRole('alert').filter({ hasText: WARN })).toHaveCount(1);
+      await expect(a.getByRole('alert').filter({ hasText: WARN })).toHaveCount(1);
+    } finally {
+      await closePages(a);
     }
   });
 

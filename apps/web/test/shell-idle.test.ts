@@ -11,6 +11,10 @@ function rig() {
     dropWarn: () => log.push('drop'),
     kept: () => log.push(`kept:${KEEP_TEXT}`),
     expire: () => log.push('expire'),
+    // 서버 확인은 바로 성공(연장 확인 자체는 shell-idle-share.test.ts)
+    touch: () => Promise.resolve('ok' as const),
+    readShared: () => 0,
+    writeShared: () => undefined,
   });
   return { w, log, at: (ms: number) => (t = 1_000_000 + ms) };
 }
@@ -45,12 +49,14 @@ describe('세션 만료 감시(BH-_shell-061)', () => {
     expect(log).not.toContain('drop');
   });
 
-  it('[BH-_shell-061] 알림 중 입력([계속 쓰기] · 아무 입력) → 알림 닫고 ‘세션을 이어 갑니다’, 다시 25분을 센다', () => {
+  it('[BH-_shell-061] 알림 중 입력([계속 쓰기] · 아무 입력) → 알림 닫고 ‘세션을 이어 갑니다’, 다시 25분을 센다', async () => {
     const { w, log, at } = rig();
     at(WARN_MS);
     w.tick();
     at(WARN_MS + 1000);
     w.input();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(log.slice(1)).toEqual(['drop', `kept:${KEEP_TEXT}`]);
     // 두 번째 입력(같은 누름의 click 등)은 알림이 없으니 아무 말 없음
     w.input();
