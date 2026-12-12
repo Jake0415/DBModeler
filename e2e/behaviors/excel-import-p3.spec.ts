@@ -430,7 +430,7 @@ test('[BH-excel-import-015][BH-excel-import-016][BH-excel-import-055][BH-excel-i
   for (const n of ['새', '전각', '반각', '겹침']) await expect(page.locator('main table').first()).toContainText(`${M}줄기${n}`);
 });
 
-test('[BH-excel-import-131] 반영본 확인 — 현재 사전과 같으면 ‘n행 모두 동일 → 왕복 완료’', async ({ page, accountAuth, baseURL }) => {
+test('[BH-excel-import-131][BH-uploads-032] 반영본 확인 — 현재 사전과 같으면 ‘n행 모두 동일 → 왕복 완료’, 업로드 이력 상세에 ‘왕복 완료 — 반영본 재업로드 n행 모두 동일 ({시각})’', async ({ page, accountAuth, baseURL }) => {
   const c = await apiLogin(baseURL!, 'tmodin');
   const b = await readyBatch(c, 'word', '왕복.xlsx', await smallXlsx(WORD_HEAD, [[`${M}왕복`, 'WKGA', 'round word', '왕복']]));
   await approveAll(baseURL!, await submitApi(c, b.id, '왕복'));
@@ -441,6 +441,14 @@ test('[BH-excel-import-131] 반영본 확인 — 현재 사전과 같으면 ‘n
   // 서버가 왕복 완료로 기록했다 — 업로드 이력에도 보인다
   await page.goto(`/uploads?sel=${b.id}`);
   await expect(page.getByText('왕복 완료 — 반영본 재업로드 1행 모두 동일')).toBeVisible();
+  // 기록 시각은 서버 roundTripAt — 목업 b.at 꼴 ‘MM/DD HH:mm’(이 기기 시간대)
+  const c2 = await apiLogin(baseURL!, 'tmodin');
+  const at = (await getBatch(c2, b.id)).roundTripAt;
+  await c2.dispose();
+  expect(at, '서버가 왕복 완료 시각을 기록').toBeTruthy();
+  const t = new Date(at!);
+  const two = (n: number) => String(n).padStart(2, '0');
+  await expect(page.getByText(`왕복 완료 — 반영본 재업로드 1행 모두 동일 (${two(t.getMonth() + 1)}/${two(t.getDate())} ${two(t.getHours())}:${two(t.getMinutes())})`)).toBeVisible();
 });
 
 test('[BH-excel-import-047][BH-excel-import-092][BH-excel-import-094][BH-excel-import-135] 조회만 — 검증 결과는 보지만 고치기 · 신청은 화면과 API 모두 막힌다', async ({ page, accountAuth, baseURL }) => {

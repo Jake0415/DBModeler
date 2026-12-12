@@ -10,6 +10,7 @@ import { WORD_HEAD, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { acct, apiLogin, gotoIdle, makeSystem, ok, toastWith } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { testPassword } from '../fixtures/dict-data';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
@@ -219,6 +220,50 @@ test('[BH-uploads-027][BH-uploads-031] 앞선 신청이 끝난 뒤 [보류 행 �
   await t.getByRole('button', { name: '이어서 작업' }).click();
   await expect(page).toHaveURL(new RegExp(`/excel-import\\?resume=${next}`));
   await a.dispose();
+});
+
+/** 보류 1행이 이제 신청 가능해진(앞선 신청 완료) 신청된 묶음 — 029 · 030 준비 */
+async function readyHeld(baseURL: string, file: string, p: string, ab: string): Promise<Batch> {
+  // 앞선 신청: 시드의 대기 문서가 아직 결재 중이면 그것을(이 시험만 돌릴 때), 끝났으면 새로 낸다
+  const d = await apiLogin(baseURL, 'tda');
+  const sd = await ok<{ step: string }>(await d.get(`/api/v1/approvals/${seed.waitDoc.id}`), seed.waitDoc.id);
+  await d.dispose();
+  const waitDoc = ['done', 'rejected', 'withdrawn'].includes(sd.step) ? await changeWord(baseURL, seed.found.wait, `${p} 먼저 신청한 설명`, 'none', 'tmodin') : seed.waitDoc;
+  const a = await apiLogin(baseURL, 'tmodin');
+  const b = await readyBatch(a, 'word', file, await withHold(p, ab));
+  expect(b.counts?.waitDiff).toBe(1);
+  await submitApi(a, b.id, file);
+  await a.dispose();
+  await approveAll(baseURL, waitDoc.id);
+  return b;
+}
+
+test('[BH-uploads-030] 다른 탭에서 사용자가 바뀐 뒤 [보류 행 다시 검증] → 처리하지 않고 ‘사용자가 바뀌었습니다(지금 {이름})’ + [새로고침]', async ({ page, accountAuth, baseURL }) => {
+  const b = await readyHeld(baseURL!, '탭바뀜.xlsx', '탭바', 'WJN');
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/uploads?sel=${b.id}`);
+  await expect(page.locator('#hold-re')).toBeVisible();
+  // 같은 브라우저의 다른 탭에서 tda로 로그인
+  const q = await page.context().newPage();
+  await q.goto('/login');
+  await q.getByLabel('ID', { exact: true }).fill('tda');
+  await q.getByLabel('비밀번호', { exact: true }).fill(testPassword());
+  await q.getByRole('button', { name: '로그인', exact: true }).click();
+  await expect(q.getByRole('banner')).toBeVisible();
+  const sent: string[] = [];
+  page.on('request', (x) => {
+    if (x.method() === 'POST' && x.url().includes('/revalidate')) sent.push(x.url());
+  });
+  await page.locator('#hold-re').click();
+  const t = toastWith(page, `다른 탭에서 사용자가 바뀌었습니다(지금 ${acct('tda').name}) — 새로고침한 뒤 다시 처리하세요`);
+  await expect(t).toBeVisible();
+  await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(sent, '처리하지 않음(요청 없음)').toEqual([]);
+  const a = await apiLogin(baseURL!, 'tmodin');
+  expect((await getBatch(a, b.id)).holdNext, '새 묶음 없음').toBeNull();
+  await a.dispose();
+  await q.close();
 });
 
 test('[BH-approvals-049][BH-approvals-100][BH-uploads-025] 반려된 엑셀 일괄 — 보완 배너 · 이어서 작업 · 결재함에서 다시 신청', async ({ page, accountAuth, baseURL }) => {
