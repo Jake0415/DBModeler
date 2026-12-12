@@ -113,7 +113,7 @@ describe('[BH-approvals-049] 머리 업로드 링크', () => {
     await open('/approvals?sel=REQ-2026-0016&box=all', 'town', [{ doc: D('tmodin'), boxes: ['queue'] }]);
     await waitFor(() => expect($('#batch-sum')).not.toBeNull());
     const last = [...$('#batch-sum')!.querySelectorAll('.mline')].at(-1)!;
-    expect([...last.children].map((c) => c.textContent)).toEqual(['2보류', '8제외', '업로드 UP-2026-0007']);
+    expect([...last.children].map((c) => c.textContent)).toEqual(['2보류', '8제외', '업로드 UP-2026-0007', '기준본 없음']);
     expect($('#pn-doc')!.querySelectorAll('a[href*="/uploads"]')).toHaveLength(0);
   });
 });
