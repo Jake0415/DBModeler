@@ -8,7 +8,7 @@ import { expect, type Download, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { W, M, chip, getRows, rowAt, seedWords, step, toReview, type Seed } from '../fixtures/dict-batch-data';
 import { WORD_HEAD, TERM_HEAD, headerOf, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
-import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { startImportWorker, stopImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
 import { acct, apiLogin, ok, requestDict, toastWith } from '../fixtures/p3cov-data';
 import { applyDict, findItem } from '../fixtures/r5-code-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -19,15 +19,25 @@ let worker: ChildProcess | null = null;
 let seed: Seed;
 /** 기관 코드(코드값 판정용) — 도메인 코드C2(2자리) · 값 01 접수 · 02 처리 */
 const CODE = { name: `${M}상태코드`, abbr: 'ZQSC', dom: '코드C2' };
-// afterAll은 등록 순서대로 — worker 끄기가 DB 되돌리기보다 먼저
-test.afterAll('worker 끄기', () => {
-  stopImportWorker(worker);
+// 이 파일이 띄운 worker 자식 전부 — 만든 즉시(준비 대기 전) 담는다(TP4008-R2a: MD-38 재기동 도중 시간 초과돼도 정리 훅이 놓치지 않게).
+// 종료 정리가 시작된 뒤 늦게 만들어진 자식(버려진 시험 본문이 이어 돈 경우)은 담는 즉시 끈다.
+const spawned = new Set<ChildProcess>();
+let closing = false;
+const track = (w: ChildProcess) => {
+  spawned.add(w);
+  if (closing) stopImportWorker(w);
+};
+// afterAll은 등록 순서대로 — worker 끄기(끝난 것까지 확인)가 DB 되돌리기보다 먼저
+test.afterAll('worker 끄기 — 이 파일이 띄운 자식이 모두 끝난 것을 확인', async () => {
+  closing = true;
+  await Promise.all([...spawned].map((w) => stopImportWorkerAndWait(w)));
+  spawned.clear();
   worker = null;
 });
 resetScenarioBeforeAll();
 test.beforeAll('worker · 기관 단어 · 분해 후보 단어 · 기관 코드', async ({ baseURL }) => {
   test.setTimeout(300_000);
-  worker = await startImportWorker();
+  worker = await startImportWorker(undefined, track);
   seed = await seedWords(baseURL!);
   // ‘뷁톳숍뎅’은 같은 조각 수로 두 가지로 나뉜다: 뷁톳+숍뎅 / 뷁+톳숍뎅(MD-09)
   await requestDict(baseURL!, '분해 후보 단어', [['뷁톳', 'JXAQ'], ['숍뎅', 'KXBQ'], ['뷁', 'GXCQ'], ['톳숍뎅', 'HXDQ']].map(([name, abbr], i) => ({ key: `d${i}`, kind: 'word' as const, op: 'add' as const, name: name!, abbr: abbr! })));
@@ -152,8 +162,9 @@ test('[MD-38] 도메인 · 코드값도 같은 단계 — 올리기 → 매핑 �
   await expect(step(page)).toContainText('열 매핑');
   await expect(bar).toBeHidden();
   await page.unroute(held);
-  // 취소된 묶음은 그 뒤 worker가 다시 떠도 건드리지 않는다(reading이 아니면 건너뜀) — 다시 띄워 끝까지 검증
-  worker = await startImportWorker();
+  // 취소된 묶음은 그 뒤 worker가 다시 떠도 건드리지 않는다(reading이 아니면 건너뜀) — 다시 띄워 끝까지 검증(파일 시작 때처럼 worker가 켜진 상태로 돌려놓기).
+  // 새 자식은 만든 즉시 spawned에 담긴다 — 준비 대기 중 시간 초과 · 실패여도 종료 정리가 끄고 끝난 것을 확인한 뒤 DB를 되돌린다(TP4008-R2a)
+  worker = await startImportWorker(undefined, track);
   await upToMap();
   await page.locator('#next').click();
   await expect(step(page)).toContainText('결과 검토', { timeout: 60_000 });
