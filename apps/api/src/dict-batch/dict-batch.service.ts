@@ -30,7 +30,7 @@ import {
   encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
 import { verifyBatch } from './dict-batch-verify.js';
-import { hiddenRows, isHiddenRow, shownOnly, shownRows, shownSt, type HiddenRows } from './dict-batch-visible.js';
+import { hiddenRows, isHiddenRow, isIdHidden, shownOnly, shownRows, shownSt, visibleCodeIdsByName, type HiddenRows } from './dict-batch-visible.js';
 import {
   BT, HD, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowValues, rowsByN, toBatchDto, toRowDto,
   valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
@@ -100,7 +100,8 @@ async function plansHiddenCode(q: DbTx, rctx: RulesCtx, me: Actor, b: BatchRow):
   if (!h) return false;
   const rows = (await allRows(q, b.id)).filter((r) => r.st !== 'missing' || !isHiddenRow(h, r));
   const p = dictBatchPlan(rows.map((r) => ({ ...toStored(r), st: r.st as DictPlanRow['st'], curVer: r.itemVer, grp: r.grp })));
-  return [...p.sub, ...p.unuse, ...p.hold].some((r) => isHiddenRow(h, r));
+  // 고른 행은 저장된 항목 ID로 가린 행만 본다(isIdHidden — 재리뷰 4 신규 04): 이름으로 가린 행은 동명 전용 코드가 없을 때와 똑같이 재판정 · 409로 간다
+  return [...p.sub, ...p.unuse, ...p.hold].some((r) => isIdHidden(h, r));
 }
 
 @Injectable()
@@ -317,7 +318,9 @@ export class DictBatchService {
     // 저장 판정(검증 · 보정 때)과 지금 재판정이 다른 행(TP3103-04 · 05) — 분류 · 신청 값(병합 값 포함) · 현재 사전 값(old — 현재 버전이 바뀌면 달라진다)
     //   가려진 행(규칙 A — 못 보는 코드의 행)은 빼고 센다(TP3055 재리뷰 3 신규 03): 저장 판정은 볼 수 있을 때 한 것이라 재판정(없는 코드 = 오류)과 늘 다르고,
     //   신청 대상이면 선행 검사(plansHiddenCode)가 이미 404로 막았다 — 남는 것은 신청하지 않는 행이라 신청을 막거나 409 rows에 번호를 남기면 숨긴 코드가 드러난다
-    const hid = new Set(live.filter((r) => isHiddenRow(h, r)).map((r) => r.n));
+    //   빼는 것은 저장된 항목 ID로 가린 행만(isIdHidden — 재리뷰 4 신규 04): 이름으로 가린 행(저장된 항목 없음)은 저장 판정도 재판정도 동명 전용 코드가 없을 때와
+    //   같으므로 보통 행처럼 센다 — 빼면 동명 전용 코드가 있을 때만 빠져 바뀐 행 · 409 rows 차이로 그 존재가 드러난다
+    const hid = new Set(live.filter((r) => isIdHidden(h, r)).map((r) => r.n));
     const changedRows = live.filter((r, i) => !hid.has(r.n) && judgementChanged(b.kind, r, js[i]!)).map((r) => r.n).sort((a, c) => a - c);
     // 행마다 짝지은 사전 항목 ID(TP3103-R1-04 — 검증 세대 뒤 버전이 바뀐 행 찾기): 코드값은 코드 그룹의 코드 ID, 빠짐 행은 저장 항목 ID
     const itemOf = new Map<number, string>();
@@ -332,16 +335,23 @@ export class DictBatchService {
   /**
    * 사전이 바뀌어 409일 때 rows(TP3103-R1-04) — 저장 판정과 재판정이 다른 행 + 검증 세대(b.dictRev) 뒤 짝지은 항목(또는 이름)이 바뀐 행.
    * 값이 그대로여도 현재 버전(결재 기대 버전)이 바뀌면 신청 내용이 달라지므로 담는다. 파일에서 빠진 행도 저장 항목 ID로 본다.
-   * 가려진 행(hid — 규칙 A)은 담지 않는다(TP3055 재리뷰 3 신규 03): 그 이름 · 코드가 바뀌었는지가 숨긴 코드의 변경을 드러낸다.
+   * 저장된 항목 ID로 가린 행(hid)은 변경 기록으로 담지 않는다(TP3055 재리뷰 3 신규 03): 그 코드가 바뀌었는지가 숨긴 코드의 변경을 드러낸다.
+   * 동명 전용 코드가 있든 없든 같은 rows(TP3055 재리뷰 4 신규 04):
+   *  - 기록이 정리됐으면(changedSince null) 무엇이 바뀌었는지 모르므로 계획의 모든 행 — 가린 행도 담는다(모든 행이라 어떤 행이 가려졌는지 드러나지 않는다)
+   *  - 코드값의 짝 없는 행(저장된 항목 없음 · 볼 수 있는 코드 없음)은 이름 기록 대신 그 이름의 볼 수 있는 코드 ID 기록으로 — 이름 기록은 못 보는 동명 코드의 변경도 담는다
    */
-  private async staleRows(q: Db | DbTx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string>; hid: ReadonlySet<number> }): Promise<number[]> {
+  private async staleRows(q: Db | DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, judged: { plan: readonly PlanRow[]; changedRows: readonly number[]; itemOf: ReadonlyMap<number, string>; hid: ReadonlySet<number> }): Promise<number[]> {
     const shown = judged.plan.filter((r) => !judged.hid.has(r.n));
     const names = [...new Set(shown.filter((r) => !judged.itemOf.has(r.n)).map((r) => rowName(b.kind, r.values)).filter(Boolean))];
-    const dirty = await changedSince(q, b.kind, Number(b.dictRev), [...new Set(shown.flatMap((r) => judged.itemOf.get(r.n) ?? []))], names);
+    const byName = b.kind === 'code' ? await visibleCodeIdsByName(q, await hiddenCodeSystems(q, rctx, me), names) : null;
+    const ids = [...new Set([...shown.flatMap((r) => judged.itemOf.get(r.n) ?? []), ...[...(byName?.values() ?? [])].flat()])];
+    const dirty = await changedSince(q, b.kind, Number(b.dictRev), ids, byName ? [] : names);
+    if (dirty === null) return judged.plan.map((r) => r.n).sort((a, c) => a - c);
     const out = new Set(judged.changedRows);
     for (const r of shown) {
       const id = judged.itemOf.get(r.n);
-      if (dirty === null || (id ? dirty.ids.has(id) : dirty.names.has(rowName(b.kind, r.values)))) out.add(r.n);
+      const name = rowName(b.kind, r.values);
+      if (id ? dirty.ids.has(id) : byName ? (byName.get(name) ?? []).some((x) => dirty.ids.has(x)) : dirty.names.has(name)) out.add(r.n);
     }
     return [...out].sort((a, c) => a - c);
   }
@@ -390,7 +400,7 @@ export class DictBatchService {
       const judged = await this.judgeAll(tx, me, rctx, b);
       if (stale) {
         const ft = stale.what === 'policy' ? { from: b.checkVer, to: basis.checkVer } : { from: Number(b.dictRev), to: basis.dictRev };
-        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: stale.what, ...ft, rows: stale.what === 'policy' ? judged.changedRows : await this.staleRows(tx, b, judged) } });
+        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: stale.what, ...ft, rows: stale.what === 'policy' ? judged.changedRows : await this.staleRows(tx, me, rctx, b, judged) } });
       }
       if (input.token !== batchToken(b, basis)) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'fix', to: b.fixRev, rows: [] } });
       // ①-1 세대는 같아도 판정이 달라진 행(TP3103-04 — 앞선 신청 회수 · 반려로 보류 행이 신청 대상이 되는 등, 사전 표 밖의 결재 상태 변화) → 409, 그 행만 다시 확인
@@ -413,7 +423,7 @@ export class DictBatchService {
         // 검수 기준이 그사이 바뀌었으면 옛 판으로 판정한 행이다 — 새 판으로 다시 검증
         if (fin.checkVer !== basis.checkVer) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'policy', from: b.checkVer, to: fin.checkVer, rows: [] } });
         if (fin.dictRev !== basis.dictRev) {
-          throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(t, b, judged) } });
+          throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(t, me, rctx, b, judged) } });
         }
       };
       const detail = await this.approvals.createDict(actor, {

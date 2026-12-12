@@ -1808,6 +1808,89 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         await finish(docIdOf(sb));
         await grant();
       });
+
+      // 재리뷰 4 신규 04(치명) — 저장된 항목이 없는 행(사전에 없는 코드 X-CHECK)은 이름이 같은 전용 코드가 있을 때만 가려져 409 rows에서 먼저 빠졌다.
+      // 사전 변경 기록이 정리돼 changedSince가 null이면 남은 행을 모두 돌려주므로 rows 차이로 전용 코드의 존재가 드러났다.
+      // 같은 묶음 모양(공개 코드의 새 값 + 사전에 없는 코드)을 두 개 검증하고 한쪽 이름에만 못 보는 전용 코드를 만든 뒤, 목록 · 집계 · 거르기 · 계획 · 신청 응답이 모두 같아야 한다
+      it.each([
+        ['사전 변경 기록이 남은 때(이름 · 항목 ID로 바뀐 행 찾기)', false],
+        ['사전 변경 기록이 정리된 뒤(changedSince null — 모든 행 다시 확인)', true],
+      ])('[TP3055-02 · R-28] 저장된 항목이 없는 행은 동명 전용 코드가 있든 없든 응답이 같다(재리뷰 4 신규 04) — %s', async (_t, purge) => {
+        await grant();
+        const tag = purge ? 'P' : 'K';
+        const [na, nc] = [`없는코드${tag}A`, `없는코드${tag}B`];
+        const v1 = purge ? '41' : '42';
+        const a = await upX([['자릿공개', v1, '공개값', 1], [na, '01', '하나', 1]]);
+        const c = await upX([['자릿공개', v1, '공개값', 1], [nc, '01', '하나', 1]]);
+        expect([...(await list(a)).items, ...(await list(c)).items].map((x) => [x.n, x.st, x.rule, x.itemId])).toEqual([
+          [1, 'new', null, 'C-972'], [2, 'err', 'X-CHECK', null], [1, 'new', null, 'C-972'], [2, 'err', 'X-CHECK', null],
+        ]);
+        // 한쪽 이름에만 못 보게 될 전용 코드 — 사전 세대가 오른다
+        await O().query(`insert into dict.codes (id, src, name, abbr, chosung, domain_id, scope, target_system) values ('C-98${purge ? 5 : 4}', 'org', $1, 'TWIN_${tag}', '', 'D-971', 'system', 'RQMS')`, [nc]);
+        if (purge) await O().query("delete from model.judge_dirty where kind = 'dict'");
+        await revoke();
+        const body = (r: { status: number; body: J }) => ({ status: r.status, code: r.body.code, message: r.body.message, field: r.body.field, detail: r.body.detail });
+        const seen = async (bid: string, idem: string) => {
+          // 두 묶음은 2행 코드 이름만 다르다 — 그 칸만 빼고 견준다
+          const rows = (await list(bid)).items.map(({ grp: _g, values, ...x }) => ({ ...x, values: { ...(values as J), grp: undefined } }));
+          const errs = await list(bid, '?st=err');
+          const g = await req('GET', `/dict-batches/${bid}`, { who: 'tout' });
+          const p = await req('GET', `/dict-batches/${bid}/plan`, { who: 'tout' });
+          const s = await req('POST', `/dict-batches/${bid}/submit`, { who: 'tout', ifMatch: String((await stored(bid)).rev), idem, body: { token: p.body.token, why: '신청', ackWarn: true } });
+          return {
+            rows, errs: [errs.total, errs.items.map((x) => x.n)], counts: (g.body.batch as J).counts, stale: g.body.stale,
+            plan: [p.status, p.body.blocks, p.body.items, p.body.sub], submit: body(s), raw: s.raw + p.raw,
+          };
+        };
+        const ra = await seen(a, `twin-${tag}-a`);
+        const rc = await seen(c, `twin-${tag}-c`);
+        // 기대: 사전 세대가 바뀐 409 — 기록이 정리됐으면 모든 행(1 · 2)을 다시 확인, 남았으면 짝지은 공개 코드 · 이름이 그대로라 다시 확인할 행 없음
+        expect(ra.submit, JSON.stringify(ra.submit)).toMatchObject({ status: 409, code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: purge ? [1, 2] : [] } });
+        const { raw: rawC, ...restC } = rc;
+        const { raw: _rawA, ...restA } = ra;
+        expect(restC).toEqual(restA);
+        expect(rawC).not.toMatch(/C-98[45]|TWIN_/);
+        await grant();
+      });
+
+      it('[TP3055-02 · R-28] 동명 전용 코드가 검증 전부터 있어도(올린 사람이 못 봄) 목록 · 계획 · 201 신청 · 결재 항목 · 멱등 재생이 없을 때와 같다(재리뷰 4 신규 04)', async () => {
+        // 두 묶음 = 각자의 공개 코드 새 값(신청 대상) + 사전에 없는 코드. 한쪽 이름에만 올린 사람이 못 보는 전용 코드가 검증 전부터 있다
+        await O().query(`insert into dict.codes (id, src, name, abbr, chosung, domain_id, scope, target_system) values
+          ('C-987', 'org', '공개W1', 'OPEN_W1', '', 'D-971', 'common', null), ('C-988', 'org', '공개W2', 'OPEN_W2', '', 'D-971', 'common', null),
+          ('C-986', 'org', '없는코드WB', 'TWIN_W', '', 'D-971', 'system', 'RQMS')`);
+        await revoke();
+        const a = await upX([['공개W1', '51', '공개값', 1], ['없는코드WA', '01', '하나', 1]]);
+        const c = await upX([['공개W2', '51', '공개값', 1], ['없는코드WB', '01', '하나', 1]]);
+        // 두 묶음의 차이(공개 코드 · 없는 코드 이름 · 묶음 · 문서 식별자)만 지운 모양
+        const norm = (s: string, bid: string) => s.replaceAll(bid, 'B').replaceAll(/C-98[78]/g, 'C-OPEN').replaceAll(/공개W[12]/g, '공개W').replaceAll(/OPEN_W[12]/g, 'OPEN_W')
+          .replaceAll(/없는코드W[AB]/g, '없는코드W').replaceAll(/"(no|fileName|docId|id|at|createdAt|updatedAt|submittedAt|uploadedAt|verifiedAt|lastAt|expiresAt|fileSha256)":"[^"]*"/g, '"$1":"-"').replaceAll(/"fileBytes":\d+/g, '"fileBytes":0');
+        const pj = (s: string, bid: string) => JSON.parse(norm(s, bid)) as unknown;
+        const canon = (x: unknown): unknown => (Array.isArray(x) ? x.map(canon) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as J)[k])])) : x);
+        const flow = async (bid: string, idem: string) => {
+          const rows = await req('GET', `/dict-batches/${bid}/rows`, { who: 'tout' });
+          const p = await req('GET', `/dict-batches/${bid}/plan`, { who: 'tout' });
+          const send = async () => req('POST', `/dict-batches/${bid}/submit`, { who: 'tout', ifMatch: String(rev), idem, body: { token: p.body.token, why: '신청', ackWarn: true } });
+          const rev = (await stored(bid)).rev;
+          const s = await send();
+          const again = await send();
+          const items = s.status === 201 ? await pg.owner.db.select({ op: I.op, kind: I.kind, name: I.name, after: I.after }).from(I).where(eq(I.docId, docIdOf(s))) : [];
+          return {
+            rows: [rows.status, pj(rows.raw, bid)], plan: [p.status, pj(JSON.stringify({ ...p.body, token: undefined }), bid)],
+            submit: [s.status, pj(JSON.stringify(canon(s.body)), bid)], replay: [again.status, pj(JSON.stringify(canon(again.body)), bid)], items: pj(JSON.stringify(items), bid), raw: rows.raw + p.raw + s.raw + again.raw,
+          };
+        };
+        const fa = await flow(a, 'twin-w-a');
+        const fc = await flow(c, 'twin-w-c');
+        // 기대: 2행은 둘 다 사전에 없는 코드(X-CHECK), 공개 행만 201로 신청되고 같은 키 재전송은 같은 201
+        expect([fa.submit[0], fa.replay[0], fa.plan[0]], fa.raw).toEqual([201, 201, 200]);
+        expect(fa.replay[1]).toEqual(fa.submit[1]);
+        expect(JSON.stringify(fa.rows[1])).toMatch(/X-CHECK/);
+        const { raw: rawC, ...restC } = fc;
+        const { raw: _rawA, ...restA } = fa;
+        expect(restC).toEqual(restA);
+        expect(rawC).not.toMatch(/C-986|TWIN_W/);
+        await grant();
+      });
     });
 
     it('[MD-13] 도메인(수정 1 · 03) — 이름이 아니라 저장된 타입 · 길이 · 소수 길이 · 그룹과 견준다', async () => {

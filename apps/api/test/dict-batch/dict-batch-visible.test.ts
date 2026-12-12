@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyDictRow } from '@neodb/rules';
-import { NO_CODE, isHiddenRow, shownOnly, shownRows } from '../../src/dict-batch/dict-batch-visible.js';
+import { NO_CODE, isHiddenRow, isIdHidden, shownOnly, shownRows } from '../../src/dict-batch/dict-batch-visible.js';
 import type { RowRow } from '../../src/dict-batch/dict-batch.sql.js';
 
 /** C-9 = 못 보는 전용 코드 · ‘전용’ = 못 보는 코드에만 맞는 이름 · ‘같은이름’ = 공개 코드도 있는 이름 */
@@ -20,6 +20,9 @@ describe('[R-28] 저장된 코드값 행의 가림(T-P3-902 수정 3 — 규칙 
     for (const [itemId, grp, want] of cases) {
       expect(isHiddenRow(H, { itemId, grp }), `${itemId} · ${grp}`).toBe(want);
       expect(isHiddenRow(null, { itemId, grp })).toBe(false);
+      // 신청 판정(선행 검사 · 바뀐 행 · 409 rows)은 저장된 항목 ID로 가린 행만 따로 센다 — 이름으로 가린 행은 동명 전용 코드가 없을 때와 같게(TP3055 재리뷰 4 신규 04)
+      expect(isIdHidden(H, { itemId }), `id ${itemId} · ${grp}`).toBe(want && itemId !== null);
+      expect(isIdHidden(null, { itemId })).toBe(false);
       // 보여 주기 — 빠짐 행은 없는 행, 나머지는 없는 코드와 같은 모양(올린 사람의 파일 값은 그대로)
       expect(shownRows(H, [row({ itemId, grp, st: 'missing' })]).length).toBe(want ? 0 : 1);
       const [r] = shownRows(H, [row({ itemId, grp })]);
