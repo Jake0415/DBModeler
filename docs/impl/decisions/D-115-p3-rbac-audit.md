@@ -17,3 +17,6 @@
 
 ## 되돌리기
 - F-1215: 회수 x-perm · ACT_PERMS.withdraw에서 `dict.common`을 빼면 된다.
+
+## 병합 뒤(2026-12-12)
+- 015a 병합(cbde9ba0) 뒤 `npm run rbac:matrix`: **차이 없음**(PERMS 불변 — F-1215는 회수 x-perm · 가드만 넓힘, apps/api/src/approvals/approvals.controller.ts:136).
