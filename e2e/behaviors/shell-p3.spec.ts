@@ -351,7 +351,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-040][BH-_shell-045][BH-_shell-048] 이번 버전을 안 봤으면 새 기능 점 · 배지 → ‘제품 정보’ 창(제품 · 버전 · 빌드 · 배포 환경 · 사전 기준 · 릴리스 노트 · 라이선스 · 지원)을 열면 사라짐, X · 닫기 · Esc로 닫힘', async ({ browser, baseURL }) => {
+  test('[MO-53][BH-_shell-040][BH-_shell-045][BH-_shell-048] 이번 버전을 안 봤으면 새 기능 점 · 배지 → ‘제품 정보’ 창(제품 · 버전 · 빌드 · 배포 환경 · 사전 기준 · 릴리스 노트 · 라이선스 · 지원)을 열면 사라짐, X · 닫기 · Esc로 닫힘', async ({ browser, baseURL }) => {
     const p = await pageAs(browser, baseURL, 'tmodin');
     await open(p, '/');
     await expect(userBtn(p).locator('.newdot')).toHaveAttribute('title', '새 기능');
@@ -486,7 +486,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     test.fixme(true, 'P4 배정 화면 필요 — 표 밀도를 고르는 마이페이지 ‘환경’ 탭은 BH-mypage-052(P4)다. 셸은 저장 값(neodb-density)을 문서 data-density로 이미 단다(prefs · PrefsApply). 환경 탭이 생기면 푼다');
   });
 
-  test('[BH-_shell-043][BH-_shell-052][BH-_shell-048] ‘단축키 ?’ → 메뉴 닫고 단축키 창, ‘한 글자 단축키(V·E·R·M) 사용’을 끄면 저장(키 하나), 닫기', async ({ browser, baseURL }) => {
+  test('[PN-54][BH-_shell-043][BH-_shell-052][BH-_shell-048] ‘단축키 ?’ → 메뉴 닫고 단축키 창, ‘한 글자 단축키(V·E·R·M) 사용’을 끄면 저장(키 하나), 닫기', async ({ browser, baseURL }) => {
     const p = await pageAs(browser, baseURL, 'tda');
     await open(p, '/');
     const m = await openUserMenu(p);
@@ -526,7 +526,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-051] ? 키(입력 칸 밖 · 화면 안내 없는 화면) → 단축키 창(공통 · 모델 캔버스 표), 입력 칸 안에서는 열리지 않음', async ({ browser, baseURL }) => {
+  test('[PN-54][BH-_shell-051] ? 키(입력 칸 밖 · 화면 안내 없는 화면) → 단축키 창(공통 · 모델 캔버스 표), 입력 칸 안에서는 열리지 않음', async ({ browser, baseURL }) => {
     const p = await pageAs(browser, baseURL, 'tda');
     await open(p, '/');
     await p.locator('#content').click({ position: { x: 5, y: 5 } });

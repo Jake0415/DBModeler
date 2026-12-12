@@ -28,7 +28,9 @@ export function suppCheck(c: DictItemDetail, text: string, domain: DomSpec | nul
   const values = keepSorts(read.values, base);
   const own = ownOf(c);
   const spec = codeSpecOf({ dom: c.relations.domain?.name ?? '', domain, ownType: own?.type ?? null, ownLength: own?.len ?? null });
-  const problems = [...read.bad.map((x) => `‘${x}’ — ‘값 : 이름’ 꼴이 아닙니다`), ...codeSupplementProblems(base, values, spec)];
+  // 줄이 하나도 없으면 목업 std-common.html 272줄 문구 하나(rules의 ‘코드값이 없음’ 대신 — BH-std-common-019)
+  const empty = !values.length && !read.bad.length;
+  const problems = empty ? ['코드값이 없습니다'] : [...read.bad.map((x) => `‘${x}’ — ‘값 : 이름’ 꼴이 아닙니다`), ...codeSupplementProblems(base, values, spec)];
   const added = values.filter((x) => !base.some((o) => o.value === x.value)).length;
   return { values, problems, preview: values.length ? `지금 ${base.length}개 → ${values.length}개 (새 값 ${added}개)` : '' };
 }

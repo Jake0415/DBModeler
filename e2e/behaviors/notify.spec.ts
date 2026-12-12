@@ -67,7 +67,7 @@ async function openPanel(p: Page) {
 }
 
 test.describe('알림 센터', () => {
-  test('[BH-_shell-030][BH-_shell-031][BH-_shell-034] 신청 → 결재자 화면에 새로고침 없이 종 숫자 · 패널 · 항목 클릭은 그 알림만 읽음 + 문서로 이동', async ({ browser }) => {
+  test('[PN-52][BH-_shell-030][BH-_shell-031][BH-_shell-034] 신청 → 결재자 화면에 새로고침 없이 종 숫자 · 패널 · 항목 클릭은 그 알림만 읽음 + 문서로 이동', async ({ browser }) => {
     const p = await as(browser, 'tda');
     const n0 = await unreadOf(p);
     await expectUnread(p, n0);
@@ -99,7 +99,7 @@ test.describe('알림 센터', () => {
     await expect(row(p, `${b.id} 사전 신청`)).toHaveClass(/unread/);
   });
 
-  test('[BH-_shell-032][BH-_shell-033] 반려 → 신청자에게 결과 알림(글자 그대로) · 칩 ‘결재’는 결과 포함 · 없는 종류는 빈 문구', async ({ browser }) => {
+  test('[PN-52][BH-_shell-032][BH-_shell-033] 반려 → 신청자에게 결과 알림(글자 그대로) · 칩 ‘결재’는 결과 포함 · 없는 종류는 빈 문구', async ({ browser }) => {
     const p = await as(browser, 'tmodin');
     const d = await submit('알림 시험 반려');
     await reject(d, '약어 <b>규칙</b>에 맞지 않습니다');
@@ -114,7 +114,7 @@ test.describe('알림 센터', () => {
     await expect(panel(p).locator('.ni')).toHaveCount(0);
   });
 
-  test('[BH-_shell-035] 모두 읽음 → 강조 해제 · 점 사라짐 · 다른 탭의 종도 · 새로고침해도 그대로', async ({ browser }) => {
+  test('[PN-52][BH-_shell-035] 모두 읽음 → 강조 해제 · 점 사라짐 · 다른 탭의 종도 · 새로고침해도 그대로', async ({ browser }) => {
     const p = await as(browser, 'tda');
     const d = await submit('알림 시험 모두 읽음');
     const q = await p.context().newPage();
@@ -370,6 +370,43 @@ test.describe('결재함 집계', () => {
     const m = await as(browser, 'tmodin', '/approvals?box=stats');
     await expect(m.locator('#boxes').getByRole('button', { name: '내 신청' })).toHaveAttribute('aria-pressed', 'true');
     await expect(m.locator('#boxes').getByRole('button', { name: '집계' })).toHaveCount(0);
+  });
+
+  test('[BH-approvals-138] 기간 · 유형 안에 문서가 있으면 카드 다섯 — 진행 중(기한 넘김) · 완료(승인율) · 반려 · 회수(항목 반려) · 평균 처리 시간 · 처리 항목, 서버 값 그대로', async ({ browser }) => {
+    await submit('집계 카드 진행 중');
+    await reject(await submit('집계 카드 반려'), '집계 카드 반려 사유');
+    const p = await as(browser, 'tda', '/approvals?box=stats');
+    const s = await ok<{ live: number; late: number; done: number; approvePct: number | null; rejected: number; withdrawn: number; itemRejected: number; avgMs: number | null; ended: number; items: number; total: number }>(
+      await p.request.get('/api/v1/approval-stats?period=month'),
+      '집계',
+    );
+    expect(s.total, '문서가 있음').toBeGreaterThan(0);
+    expect(s.live, '진행 중 문서 있음').toBeGreaterThan(0);
+    expect(s.rejected, '반려 있음').toBeGreaterThan(0);
+    // 목업 approvals.html 집계 카드 — 평균 처리 시간은 1시간 미만 분 · 48시간 미만 시간(소수 1) · 그 이상 일(소수 1)
+    const dur = (ms: number) => (ms < 36e5 ? `${Math.max(1, Math.round(ms / 6e4))}분` : ms < 48 * 36e5 ? `${(ms / 36e5).toFixed(1)}시간` : `${(ms / 864e5).toFixed(1)}일`);
+    const cards = stats(p).locator('.kpi');
+    await expect(cards).toHaveCount(5);
+    const card = (i: number) => cards.nth(i);
+    await expect(card(0).locator('.kpi-n')).toHaveText(String(s.live));
+    await expect(card(0).locator('.kpi-l')).toHaveText('진행 중');
+    await expect(card(0).locator('.kpi-s')).toHaveText(s.late ? `기한 넘김 ${s.late}` : '기한 넘김 없음');
+    if (s.late) await expect(card(0), '기한 넘김 = 빨강 테두리').toHaveClass(/\bwarn\b/);
+    else await expect(card(0), '기한 넘김 없음 = 보통 테두리').not.toHaveClass(/\bwarn\b/);
+    await expect(card(1).locator('.kpi-n')).toHaveText(String(s.done));
+    await expect(card(1).locator('.kpi-l')).toHaveText('완료');
+    await expect(card(1).locator('.kpi-s')).toHaveText(s.approvePct === null ? '결정된 문서 없음' : `승인율 ${s.approvePct}%`);
+    await expect(card(2).locator('.kpi-n')).toHaveText(`${s.rejected} · ${s.withdrawn}`);
+    await expect(card(2).locator('.kpi-l')).toHaveText('반려 · 회수');
+    await expect(card(2).locator('.kpi-s')).toHaveText(`항목 반려 ${s.itemRejected}건`);
+    await expect(card(3).locator('.kpi-n')).toHaveText(s.avgMs === null ? '—' : dur(s.avgMs));
+    await expect(card(3).locator('.kpi-l')).toHaveText('평균 처리 시간');
+    await expect(card(3).locator('.kpi-s')).toHaveText(s.avgMs === null ? '끝난 문서 없음' : `끝난 문서 ${s.ended}건 기준`);
+    await expect(card(4).locator('.kpi-n')).toHaveText(String(s.items));
+    await expect(card(4).locator('.kpi-l')).toHaveText('처리 항목');
+    await expect(card(4).locator('.kpi-s')).toHaveText(`문서 ${s.total}건에 든 항목`);
+    // 반려가 하나 이상 끝났으므로 끝난 문서 기준 평균이 있다
+    expect(s.avgMs, '끝난 문서가 있으면 평균 처리 시간이 있음').not.toBeNull();
   });
 
   test('[BH-approvals-139][BH-approvals-140][BH-approvals-141] 어디서 기다리나 · 오래된 문서 → 상세 · 상태 분포 · 반려 사유 · 요청자별 — 서버 값 그대로', async ({ browser }) => {

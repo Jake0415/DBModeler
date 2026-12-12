@@ -340,6 +340,22 @@ test('[SC-18][SC-20][BH-std-common-050][BH-std-common-053] 최종 승인 → wor
   await expect(dlg).toBeHidden();
 });
 
+test('[SC-18][BH-std-common-028] 반영된 판(2026.05)을 다시 올리면 — ‘이미 현재 판입니다(반영 문서 …)’ 경고 + [원본 파일 고르기] 흐림, 올리지 않음', async ({ page, accountAuth }) => {
+  await open(page, accountAuth, 'tda');
+  await expect(page.locator('#ed-card')).toContainText('공공데이터 공통표준 9차(2026.05)');
+  const sent: string[] = [];
+  page.on('request', (q) => {
+    if (q.method() === 'POST' && q.url().includes('/common-batches')) sent.push(q.url());
+  });
+  await up(page, FILE9, book9);
+  const msg = `공통표준 2026.05는 이미 현재 판입니다(반영 문서 ${docId}).`;
+  await expect(page.locator('#nv-block')).toContainText(msg);
+  // 목업은 판이 하나(NEW_VER)라 [원본 파일 고르기]를 흐리지만, 제품은 파일마다 판이 달라 다른(새) 판 파일은 고를 수 있게 둔다(apps/web std-common-new.test ‘다른 파일은 고를 수 있다’ — 조정자 보고)
+  await expect(page.locator('#nv-block .banner.warning')).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(sent, '서버에 올리지 않음').toEqual([]);
+});
+
 test('[SC-18] 반려된 공통표준 신청은 신청자 바구니로 돌아오지 않고, 다시 신청은 새 판 반영으로 간다', async ({ page, accountAuth, browser, baseURL }) => {
   await open(page, accountAuth, 'tda');
   await up(page, '공공데이터 공통표준(2026.11월).xlsx', book10);
