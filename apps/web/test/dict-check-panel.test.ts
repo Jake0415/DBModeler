@@ -22,6 +22,8 @@ const $ = (s: string) => document.querySelector<HTMLElement>(s);
 function mount(items: BasketRow[], check: DictCheckPort) {
   writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items, reason: '사유' }, new Date());
   const f = fakeRequest((url) => (new URL(url, 'http://x').pathname === '/api/v1/auth/me' ? { status: 200, body: meOf('tmod') } : { status: 404, body: { code: 'NOT_FOUND', message: 'x. y. z' } }));
+  // 서버 검사도 같은 판정(rules checkItem)으로 답한다 — 제출은 서버 답을 기준으로 한다(TP3054-02)
+  f.check = (body) => ({ status: 200, body: { policyVer: 1, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: check.check(items.find((r) => r.key === x.key)!, items) })) } });
   renderPanel('tmod', f.responder, check);
   return f;
 }

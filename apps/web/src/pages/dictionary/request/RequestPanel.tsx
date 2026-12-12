@@ -30,7 +30,7 @@ import { C0, codeChange, codeDomains, codeFormOf, codeFormOfItem, codeRow, VALS_
 import { BASIS_LABEL, chgFields, chgOf, delWarn, noPrivacy, opRow, SCOPE_COMMON, SEC_LABEL, scopeOptions, secTextOf, sysOptions, valuesOfRow, withGroupId, withSortOnly } from './change';
 import { BasisInput, EncSelect, KindSelect } from './SecFields';
 import { josa, ruleCharsText } from '@neodb/rules';
-import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, withBasketDomains, type Analysis, type CheckProblem, type DictCheckPort } from './check';
+import { addBlockText, autoAbbr, renameAbbr, blocking, CHECK_FAIL_TEXT, CHECK_READ_FAIL, checkBody, checkSig, decompAbbr, problemsByKey, readCheckResult, rulesCheckPort, warnings, withBasketDomains, type Analysis, type CheckProblem, type DictCheckPort } from './check';
 import { cascadeOf, chgNote, manualText, type CascadeRow, type TermRef } from './cascade';
 import { abbrOwner, ensureDictCtx, invalidateDictCtx, lineView, similarWord, srcName, useDictCtx } from './ctx';
 import { addDraft, draftBasket, nowStr, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
@@ -702,15 +702,17 @@ function PanelBody(props: PanelProps) {
     // 제출 서명 = 이 누름이 올릴 본문 그대로(바구니 ID 포함, R2-02 · R3-01) — 대기마다 최신 바구니로 같은 함수를 다시 계산해 비교한다
     const startReq = requestSig(start);
     // 제출 검사 = 결재 재검사와 같은 규칙: 막는 문제는 올릴 수 없고, 경고는 한 번 더 누르면 올린다(목업 rq-go 686 ~ 700줄)
-    // 제출 전 서버 결과가 기준 — 지금 바구니의 결과가 없으면 새로 묻고, 일시 장애면 화면 결과로(신청 때 서버가 다시 막음)
+    // 제출 전 서버 결과가 기준 — 지금 바구니의 결과가 없으면 새로 묻는다. 답을 받지 못하면(네트워크 · 5xx) 올리지 않는다 — 바구니 · 사유는 그대로(TP3054-02 · F-1219)
     let P = server && server.sig === startSig ? server.probs : null;
     if (!P) {
       const a = await serverCheck(rows);
       if (stopped(a)) return;
-      if (a && 'probs' in a) {
-        P = a.probs;
-        setServer({ sig: startSig, probs: a.probs });
+      if (!a || !('probs' in a)) {
+        toast(CHECK_FAIL_TEXT, 'danger');
+        return;
       }
+      P = a.probs;
+      setServer({ sig: startSig, probs: a.probs });
     }
     // 응답 뒤 최신 바구니로 다시 본다 — 그사이 바구니가 바뀌었으면 이번 누름은 올리지 않는다(TP2204-02)
     const latest = basketSnapshot(props.uid);
@@ -719,7 +721,7 @@ function PanelBody(props: PanelProps) {
       toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
       return;
     }
-    const probsNow = P ?? local;
+    const probsNow = P;
     const needDupNow = lrows.some((r) => (probsNow[r.key] ?? []).some(isDupWarn));
     const blockNow = basketBlock(lrows) ?? candLinkBlock(lrows, !!props.canLink) ?? checkReason(latest.reason) ?? (needDupNow && !latest.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
     if (blockNow) {

@@ -116,12 +116,18 @@ describe('공통표준 새 판(F-1224)', () => {
     const { c, auth } = open([{}]);
     await ready();
     auth.state.me = meOf('tda2');
+    c.batches[0]!.mine = false; // 서버는 새 계정에게 앞 계정의 묶음을 자기 것으로 주지 않는다
     await submit();
     const t = await screen.findByText(`다른 탭에서 사용자가 바뀌었습니다(지금 ${meOf('tda2').name}) — 새로고침한 뒤 다시 처리하세요`);
     expect(t).toBeTruthy();
     expect(screen.getByRole('button', { name: '새로고침' })).toBeTruthy();
     expect(posts(c, '/submit')).toHaveLength(0);
-    expect($<HTMLTextAreaElement>('#nv-reason')!.value).toBe('개정 반영');
+    // [TP3054-01] 새로고침 전에도 이전 계정의 원본 · 비교 · 사유를 가리고(D-056) 공용 세션 재확인을 시작한다
+    await waitFor(() => expect($('#fname')).toBeNull());
+    expect(tableRows()).toHaveLength(0);
+    expect($('#nv-reason')).toBeNull();
+    expect(screen.getByRole('button', { name: '새로고침' })).toBeTruthy();
+    expect(auth.sent.filter((s) => s.url.endsWith('/api/v1/auth/me')).length).toBeGreaterThanOrEqual(3);
   });
   it('[BH-std-common-049] 지금 계정을 확인하지 못하면 신청하지 않는다', async () => {
     const { c, auth } = open([{}]);

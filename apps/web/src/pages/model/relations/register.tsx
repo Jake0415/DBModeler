@@ -30,6 +30,7 @@ import {
   type ModelCtx,
 } from '../registry';
 import { SYS_RO, SystemView } from '../system/SystemView';
+import { setSystemView } from '../system/sysToggle';
 import { CHILD_HINT, ModeSeg, RelToolButton, startRelTool, SysButton } from '../toolbar/RelTool';
 import { PickerOverlay } from './ChildPicker';
 import { DupOverlay } from './DupDialog';
@@ -60,7 +61,9 @@ function RelOverlay({ ctx }: { ctx: ModelCtx }) {
   const [sp] = useSearchParams();
   const restored = useRef('');
   useEffect(() => {
-    resetRel({ sys: sp.get('sys') === '1' });
+    resetRel();
+    // 주소 진입(?sys=1)도 도구 막대 · 트리 링크와 같은 전환(TP3054-03)
+    if (sp.get('sys') === '1') setSystemView(ctx, true);
     return () => resetRel();
     // 영역이 바뀔 때만
   }, [ctx.area.id]);

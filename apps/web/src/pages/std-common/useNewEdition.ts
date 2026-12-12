@@ -12,7 +12,7 @@ import { COMMON_LIMITS, type CommonChange, type CommonKind } from '@neodb/domain
 import { useApi } from '../../context';
 import { idemOutcome, useIdempotency } from '../../lib/idempotency';
 import { isActive } from '../../notify/active';
-import { identityEpochNow, useIdentityEpoch } from '../../session/sessionIdentity';
+import { applyIdentity, identityEpochNow, ME_QUERY_KEY, useIdentityEpoch } from '../../session/sessionIdentity';
 import { actorRefused } from '../../session/actor';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
@@ -361,7 +361,7 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
         // 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 보내지 않는다(BH-std-common-049)
         const who = await api.call('authGetMe', {});
         if (!who.ok || !same()) return who.ok ? null : { denied: who };
-        if (who.data.id !== uid) return { switched: who.data.name };
+        if (who.data.id !== uid) return { switched: who.data };
         const sent = await port.submit(bid, revOf(bid), body, submitIdem.key(JSON.stringify([bid, revOf(bid), body])));
         submitIdem.settle(sent);
         return sent;
@@ -369,7 +369,13 @@ export function useNewEdition(o: { me: Me; canCommon: boolean; seesEnded: boolea
       if (!r || !same()) return;
       if (r === 'held') return toast(HELD_TEXT, 'danger');
       if ('denied' in r && r.denied) return fail('신청하지 않았습니다', r.denied);
-      if ('switched' in r) return toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${r.switched}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      if ('switched' in r) {
+        toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${r.switched.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+        // D-056 — 이전 계정의 원본 · 비교 · 사유를 바로 가리고(정체 전환 → 계정별 캐시 · 이 화면 상태를 비움), 셸의 세션 확인(나 다시 묻기)을 시작한다(TP3054-01)
+        if (applyIdentity(qc, r.switched)) qc.setQueryData(ME_QUERY_KEY, r.switched);
+        void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        return;
+      }
       if (r.ok) {
         void qc.invalidateQueries({ queryKey: ['approvals'] });
         void qc.invalidateQueries({ queryKey: ['std'] });

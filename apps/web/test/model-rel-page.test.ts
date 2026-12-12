@@ -726,6 +726,16 @@ describe('시스템 전체 ERD', () => {
     await waitFor(() => expect($('#sysview')).toBeNull());
     expect(loc()).toBe('/model?area=a1');
   });
+  it('[TP3054-03][BH-model-108] 표 보기를 연 채 트리의 ‘시스템 전체 ERD’를 누르면 표를 닫고 ERD가 보인다 — 도구 막대 단추와 같은 전환', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    fireEvent.click(await waitFor(() => $<HTMLAnchorElement>('nav.mtree a[href*="sys=1"]')!));
+    await waitFor(() => expect($('#sysview')).not.toBeNull());
+    expect($('#grid')).toBeNull();
+    expect($('#b-grid')!.getAttribute('aria-pressed')).toBe('false');
+    expect($('#b-sys')!.getAttribute('aria-pressed')).toBe('true');
+  });
   it('[F-665][BH-model-113] 시스템 전체 ERD에서는 미니맵이 하나 — 캔버스(영역) 미니맵 #cv-mini는 숨기고(#cv data-sys = 목업 cv.dataset.sys) 닫으면 되돌린다', async () => {
     const style = document.createElement('style');
     style.textContent = readFileSync(resolve(__dirname, '../src/styles/model.css'), 'utf8');

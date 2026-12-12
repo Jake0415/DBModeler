@@ -169,7 +169,8 @@ describe('[TPG6F03-03] 판정할 수 없으면 담지 않는다', () => {
     expect(n).toBe(3);
   });
   it('[TPG6F03-03][BH-dictionary-132] 문맥도 서버 검사도 실패(5xx)면 담지 않고 다시 시도 안내', async () => {
-    await openPanel(server('tmod', { ctxFail: true })); // 서버 검사는 501(껍데기 = 일시 장애)
+    const s = await openPanel(server('tmod', { ctxFail: true }));
+    s.r.check = () => ({ status: 501, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }); // 일시 장애
     fillWord('제출', 'SBMT');
     fireEvent.click($('#add-word')!);
     await waitFor(() => expect(toastText()).toContain('검사하지 못해 담지 않았습니다 — 잠시 뒤 다시 시도하세요'));
