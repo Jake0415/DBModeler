@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { DEFAULT_IMPORT_CHOICES, ROLE_NAME, type Actor, type AuditValues, type ImportBasis, type ImportChoices } from '@neodb/domain';
+import { DEFAULT_IMPORT_CHOICES, ROLE_NAME, scopeDeniedDetail, type Actor, type AuditValues, type ImportBasis, type ImportChoices } from '@neodb/domain';
 import { canUser, lookupDenyCode, permOf, type PermId } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -40,9 +40,10 @@ export type BatchRow = typeof B.$inferSelect;
 export const notFound = () => fail('NOT_FOUND');
 
 /** 거부 코드 → 오류(FORBIDDEN 문구는 가드와 같은 결) */
-export function deny(code: 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'NOT_FOUND', action: string, pid: PermId): AppError {
+export function deny(code: 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'NOT_FOUND', action: string, pid: PermId, askedSystem?: string | null): AppError {
   if (code === 'NOT_FOUND') return notFound();
-  if (code === 'FORBIDDEN_SCOPE') return fail('FORBIDDEN_SCOPE', { action });
+  // 범위 거부 detail.systemCode(D-123 ⑤ · F-1297) — 요청에 넣은 시스템 코드 그대로만(있는 · 없는 시스템 같은 모양, 영역 · 묶음 거부는 칸 없음)
+  if (code === 'FORBIDDEN_SCOPE') { const detail = scopeDeniedDetail(askedSystem); return fail('FORBIDDEN_SCOPE', { action }, detail ? { detail } : {}); }
   const who = permOf(pid).roles.filter((r) => r !== '*').map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ') || '사용 중인 계정';
   return fail('FORBIDDEN', { roles: who, action }, { detail: { perm: pid } });
 }
@@ -52,7 +53,7 @@ export async function systemGate(db: Q, actor: Actor, pids: readonly PermId[], c
   const exists = (await db.select({ c: SYS.code }).from(SYS).where(and(eq(SYS.code, code), isNull(SYS.deletedAt)))).length > 0;
   for (const pid of pids) {
     const d = lookupDenyCode(rulesCtx(), actor, pid, { system: code }, exists);
-    if (d) throw deny(d, action, pid);
+    if (d) throw deny(d, action, pid, code);
   }
 }
 

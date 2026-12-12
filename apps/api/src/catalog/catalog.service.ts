@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { appendTypeLog, insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
-import { ROLE_NAME, typeAuditAct, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
+import { ROLE_NAME, scopeDeniedDetail, typeAuditAct, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
 import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, systemEditorCount, typeFits, typeRulesError, typeRulesText, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -130,9 +130,10 @@ export class CatalogService {
   }
 
   /** 거부 코드 → 오류(FORBIDDEN 문구는 가드와 같은 결 — 조치 이름) */
-  private deny(code: 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'NOT_FOUND', action: string, pid: PermId): AppError {
+  private deny(code: 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'NOT_FOUND', action: string, pid: PermId, askedSystem?: string | null): AppError {
     if (code === 'NOT_FOUND') return notFound();
-    if (code === 'FORBIDDEN_SCOPE') return fail('FORBIDDEN_SCOPE', { action });
+    // 범위 거부 detail.systemCode(D-123 ⑤ · F-1297) — 요청 경로에 넣은 시스템 코드 그대로만(있는 · 없는 시스템 같은 모양, 영역 거부는 칸 없음)
+    if (code === 'FORBIDDEN_SCOPE') { const detail = scopeDeniedDetail(askedSystem); return fail('FORBIDDEN_SCOPE', { action }, detail ? { detail } : {}); }
     const who = permOf(pid).roles.filter((r) => r !== '*').map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ') || '사용 중인 계정';
     return fail('FORBIDDEN', { roles: who, action }, { detail: { perm: pid } });
   }
@@ -141,7 +142,7 @@ export class CatalogService {
   private async systemGate(actor: Actor, pid: PermId, code: string | null, action: string, tx: Db | DbTx = this.db): Promise<string> {
     const exists = code !== null && (await tx.select({ c: SYS.code }).from(SYS).where(and(eq(SYS.code, code), isNull(SYS.deletedAt)))).length > 0;
     const d = lookupDenyCode(this.ctx(), actor, pid, { system: code ?? '' }, exists);
-    if (d) throw this.deny(d, action, pid);
+    if (d) throw this.deny(d, action, pid, code);
     return code!;
   }
 
