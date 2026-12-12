@@ -96,9 +96,9 @@ export const MESSAGES = {
   'error.permission.changed': {
     kind: 'notice',
     text: '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요',
-    mockup: { file: 'assets/app.js', line: 288 },
+    mockup: { file: 'assets/app.js', line: 291 },
   },
-  'error.permission.selfRoleChange': { kind: 'notice', text: '자기 역할은 스스로 바꿀 수 없습니다', mockup: { file: 'assets/app.js', line: 2828 } },
+  'error.permission.selfRoleChange': { kind: 'notice', text: '자기 역할은 스스로 바꿀 수 없습니다', mockup: { file: 'assets/app.js', line: 2831 } },
   // 입력 검증
   'error.validation.requiredInput': { kind: 'required', text: '{label}을(를) 입력하세요' },
   'error.validation.requiredSelect': { kind: 'required', text: '{label}을(를) 고르세요' },
@@ -123,7 +123,7 @@ export const MESSAGES = {
   // 충돌
   'error.conflict.staleRevision': { kind: 'failure', text: '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요' },
   'error.conflict.duplicate': { kind: 'failure', text: '등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요' },
-  // 상태 충돌 — 서버가 거절한 경우(설계 §6 오류 형식 · §13.4 전이표 · 승인 · 회수 경쟁). 목업 app.js 3770줄 ‘다른 탭에서 상태가 바뀌었습니다 — …’는
+  // 상태 충돌 — 서버가 거절한 경우(설계 §6 오류 형식 · §13.4 전이표 · 승인 · 회수 경쟁). 목업 app.js 3829줄 ‘다른 탭에서 상태가 바뀌었습니다 — …’는
   // 브라우저 storage 이벤트(다른 탭 알림)라 상황이 다르다 — 원인 · 다음 행동 표현만 살리고 ‘다른 탭에서’는 쓰지 않는다(재리뷰 1 TP103-01)
   'error.conflict.state': { kind: 'failure', text: '{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요' },
   // 가져오기 — 적용 직전 다시 판정(26 §8-1 · §8-3)
@@ -143,7 +143,7 @@ export const MESSAGES = {
   'error.lock.held': {
     kind: 'notice',
     text: '결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요',
-    mockup: { file: 'assets/app.js', line: 3334 },
+    mockup: { file: 'assets/app.js', line: 3337 },
   },
   // 서버 — 목업 error.html 500
   'error.server.internal': { kind: 'failure', text: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' },
@@ -152,7 +152,7 @@ export const MESSAGES = {
   'error.server.auditFailed': {
     kind: 'notice',
     text: '감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)',
-    mockup: { file: 'assets/app.js', line: 450 },
+    mockup: { file: 'assets/app.js', line: 453 },
   },
 } as const satisfies Record<string, MessageDef>;
 

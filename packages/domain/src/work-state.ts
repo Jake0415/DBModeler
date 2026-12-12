@@ -1,5 +1,5 @@
 /**
- * 작성 상태(FB-3) 계약 — T-P2-G6F12. 기준: 목업 app.js 694(WORK_NAME) · 703 ~ 719(workState · workLabel · workSet · workTouch) ·
+ * 작성 상태(FB-3) 계약 — T-P2-G6F12. 기준: 목업 app.js 697(WORK_NAME) · 706 ~ 722(workState · workLabel · workSet · workTouch) ·
  * model.html 44 · 327 ~ 344(#work-done · 확인 창 · 감사) · system.html 39 · 150 ~ 152(영역 카드 배지 · 상태 칩).
  * 모델러가 ‘작업을 끝냈다’고 표시하는 값이다(강제 아님 — 확정 신청하면 잠금이 우선해 자동으로 작업 완료로 보인다).
  * 판정(지금 상태 · 합친 이름 · 바꿀 수 있는가 · 다음 기록)은 @neodb/rules work-state — 여기는 형 · 값 목록 · 이름 · 본문 검사만(순수).
@@ -19,7 +19,7 @@ export type WorkSetSt = (typeof WORK_SET_STS)[number];
 export const WORK_LABEL_STS = [...WORK_STS, 'review', 'confirmed'] as const;
 export type WorkLabelSt = (typeof WORK_LABEL_STS)[number];
 
-/** 목업 WORK_NAME(app.js 694) */
+/** 목업 WORK_NAME(app.js 697) */
 export const WORK_NAME: Readonly<Record<WorkSt, string>> = { todo: '작업 전', doing: '작업 중', done: '작업 완료' };
 
 /** 시스템 홈 상태 칩 이름(system.html 39 — ‘전체’ 칩은 값 없음) */
@@ -27,7 +27,7 @@ export const WORK_CHIP_NAME: Readonly<Record<WorkLabelSt, string>> = { todo: '�
 
 /** 결재 단계(검토 중 배지의 괄호 안) */
 export type WorkReviewStep = (typeof APPR_REVIEW_STEPS)[number];
-/** 목업 STEP_NAME(app.js 209) 가운데 결재 중 단계 */
+/** 목업 STEP_NAME(app.js 212) 가운데 결재 중 단계 */
 export const WORK_REVIEW_STEP_NAME: Readonly<Record<WorkReviewStep, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인' };
 
 /**
