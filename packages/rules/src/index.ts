@@ -1,5 +1,6 @@
 export * from './perms.js';
 export * from './access.js';
+export * from './audit-scope.js';
 export * from './matrix.js';
 export * from './dict-search.js';
 export * from './model-version.js';

@@ -75,8 +75,8 @@ describe('표', () => {
     expect(none.classList.contains('faint')).toBe(true);
     // 내보내기 — 모델러만 담당 시스템, 나머지 조회 범위, 감리 줄 포함
     expect(cellsOf('out.export')).toEqual(['담당 시스템', '조회 범위', '조회 범위', '—', '조회 범위', '—']);
-    // 감리 — 감사 로그 보기 · 끝난 결재 문서 보기
-    expect(cellsOf('audit.view')).toEqual(['—', '전체', '전체', '전체', '전체', '—']);
+    // 감리 — 감사 로그 보기(감리 단독은 rules auditViewScope = 좁은 범위 → ‘조회 범위’, 15-rbac §50 · TP4105-03) · 끝난 결재 문서 보기
+    expect(cellsOf('audit.view')).toEqual(['—', '전체', '전체', '전체', '조회 범위', '—']);
     expect(cellsOf('appr.viewall')).toEqual(['—', '조회 범위', '조회 범위', '—', '조회 범위', '—']);
     expect(cellsOf('dict.view')).toEqual(['전체', '전체', '전체', '전체', '전체', '전체']);
     expect(rowOf('dict.view').querySelector('td:nth-child(7) .badge')!.classList.contains('b-info')).toBe(false);
@@ -124,6 +124,10 @@ describe('permsRules', () => {
     expect(permCell(p('appr.da'), 'da')).toEqual({ kind: 'appr' });
     expect(permCell(p('model.view'), '_view')).toEqual({ kind: 'one', text: '조회 범위' });
     expect(permCell(p('model.edit'), '_view')).toEqual({ kind: 'none' });
+    // 감사 로그 — rules auditViewScope 판정: 감리 단독 = 좁은 범위(조회 범위), 나머지 허용 역할 = 전체(TP4105-03)
+    expect(permCell(p('audit.view'), 'auditor')).toEqual({ kind: 'one', text: '조회 범위' });
+    expect(permCell(p('audit.view'), 'da')).toEqual({ kind: 'one', text: '전체' });
+    expect(permCell(p('audit.view'), 'modeler')).toEqual({ kind: 'none' });
     // 목업 note가 없는 권한은 PERMS note, 둘 다 없으면 빈 글
     expect(permNote(p('model.edit'))).toBe(p('model.edit').note);
     expect(permNote({ ...p('model.edit'), id: 'users', note: undefined })).toBe('자기 역할 · 상태는 바꿀 수 없다 · DA · 기관 담당자 · Admin · 감리 부여는 기관 담당자 확인 (R-03)');

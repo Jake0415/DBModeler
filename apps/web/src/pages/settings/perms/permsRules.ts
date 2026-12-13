@@ -2,8 +2,8 @@
  * 설정 › 권한표 칸 판정 — 목업 settings.html 823 ~ 826줄(COLS · cell). 표는 @neodb/rules PERMS 한 곳에서 그린다(화면 검사와 같은 데이터, 15-rbac §2).
  * 역할 · 범위 판정은 PERMS의 roles · scope · adminAll만 본다 — 역할별 허용을 여기 따로 적지 않는다.
  */
-import { ROLE_NAME, type Role } from '@neodb/domain';
-import type { Perm } from '@neodb/rules';
+import { ROLE_NAME, type Actor, type Role } from '@neodb/domain';
+import { auditViewScope, type Perm, type RulesCtx } from '@neodb/rules';
 
 /** 역할 열(목업 COLS) — 업무 담당자(biz)는 목업 표에 열이 없다. ‘_view’ = 역할 없는 사용자(조회만) */
 export type PermCol = Role | '_view';
@@ -22,9 +22,18 @@ export type PermCell = { kind: 'none' } | { kind: 'appr' } | { kind: 'one'; text
 /** 조회 범위 배지 툴팁 */
 export const VIEW_TIP = '내부는 기관 전체 · 외주 · 감리는 담당 시스템만';
 
+/** 역할 열 하나만 가진 사용 중 계정 — 기한 · 임시 비밀번호 없음(칸은 역할만의 판정) */
+const colActor = (col: Role): Actor => ({ id: `_col_${col}`, name: col, roles: [col], systems: [], status: 'active' });
+const colCtx = (a: Actor): RulesCtx => ({ today: '', org: { finalDict: true, finalModel: {} }, users: [a], systemOfArea: () => null });
+
 export function permCell(p: Perm, col: PermCol): PermCell {
   if (col === '_view') return p.roles.includes('*') ? { kind: 'one', text: p.scope === 'view' ? '조회 범위' : '전체' } : { kind: 'none' };
   if (!p.roles.includes('*') && !p.roles.includes(col)) return { kind: 'none' };
+  // 감사 로그 — 감리 단독의 좁은 범위는 PERMS scope가 아니라 rules auditViewScope가 정한다(서버 목록 거르기와 같은 판정, 15-rbac §50 · TP4105-03)
+  if (p.id === 'audit.view') {
+    const a = colActor(col);
+    if (auditViewScope(colCtx(a), a) === 'auditor') return { kind: 'one', text: '조회 범위' };
+  }
   // 결재 줄 중 담당 시스템 범위 — 사전 신청은 기관 전체, 모델 확정은 담당 시스템(두 배지)
   if (p.id.startsWith('appr.') && p.scope === 'sys') return { kind: 'appr' };
   if (p.scope === 'view') return { kind: 'one', text: col === 'modeler' && p.id === 'out.export' ? '담당 시스템' : '조회 범위' };

@@ -324,7 +324,7 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     await expect(cells('model.view').first().locator('.badge')).toHaveAttribute('title', '내부는 기관 전체 · 외주 · 감리는 담당 시스템만');
     await expect(cells('area.manage')).toHaveText(['—', '—', '—', '전체', '—', '—']);
     await expect(cells('out.export')).toHaveText(['담당 시스템', '조회 범위', '조회 범위', '—', '조회 범위', '—']);
-    await expect(cells('audit.view')).toHaveText(['—', '전체', '전체', '전체', '전체', '—']);
+    await expect(cells('audit.view')).toHaveText(['—', '전체', '전체', '전체', '조회 범위', '—']);
     await expect(cells('appr.da').nth(1).locator('.badge')).toHaveText(['사전 전체', '모델 담당']);
     await expect(row('model.submit').locator('td').last()).toHaveText('회수는 신청한 사람만 — 사업 종료 인계 때는 인수자 · DA');
     await expect(row('area.manage').locator('td').last()).toHaveText('결재 중인 영역은 회수 뒤 (25)');
