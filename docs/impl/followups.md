@@ -1408,3 +1408,14 @@
 | F-1407 | [109f 리뷰 1 02] import-excel 건너뜀 근거 — 숨김 안내 문구가 이름 안에 있으면 그 자리에서 줄을 나눔. 일치 항목을 구조화된 값으로 받아야 함(rules params) | 중간 | 계약(rules) + FE | P4 G6 전 |
 | F-1408 | [303 수정 1 보고] notify.mails.to_addr — 앱 계정에 UPDATE 권한이 없어 주소가 바뀐 뒤 새 주소로 보내도 기록에는 큐 등록 때 주소가 남음 | 낮음 | 계약(마이그레이션 권한) | P6 |
 | F-1409 | [303 수정 1 보고] 해시로 줄인 업무 키의 메일은 대상을 찾지 못해 unknown_ref로 보내지 않음(지금은 200자를 넘지 않음) | 낮음 | worker | P6 |
+| F-1410 | [303 · D-148 ⑥] 만료 예고 알림 시험이 [R-09]를 대신 씀 — 알맞은 요구 id를 만들어 바꿈 | 중간 | 계약(추적 id) | P4 G6 전 |
+| F-1411 | [303 재리뷰 R07] 수신자 행 잠금 충돌로 메일이 오래 미뤄지는 것을 감지 · 표시 | 중간 | worker | P6 |
+| F-1412 | [D-150] 감사 목록 · 내보내기 operation을 계약 조각(packages/api-client/contract)으로 옮김 | 낮음 | 계약 | P6 |
+| F-1413 | [302 재리뷰 2 R03] apps/api/test/integration/auth-sso.test.ts:454 sawWait가 다른 DB 대기에도 참 — 두 요청 백엔드 PID + pg_blocking_pids로 정확히 | 낮음 | BE | P6 |
+| F-1414 | [304 재리뷰 2 R03] e2e/behaviors/p4-304-login-sso.spec.ts:138 /auth/me 응답 200 · pwChangeRequired: false를 명시 단언 | 중간 | QA · FE | P4 G6 전 |
+| F-1415 | [302 보고] 시각 없는 잠금은 비상 로그인에서만 잠김으로 봄 · collab SESSION_IDLE_MIN 최소 1이 api와 다름 | 낮음 | BE · 공동 편집 | P6 |
+| F-1416 | [303] MAIL_SMTP_DEADLINE_MS(기본 5초, D-148 ②)를 .env.example · docs/arch/02-dev-setup.md에 적음 | 낮음 | BE · 조정자 | 303 병합 때 |
+| F-1417 | [G4 3회째] apps/web/test/excel-import-review.test.ts [BH-excel-import-096][BH-excel-import-099] 규칙 칩 포커스 — G4 부하에서 한 번 실패(단독 재실행 통과) | 중간 | FE | P4 G6 전 |
+| F-1418 | [304] 302 · 303 병합 뒤 p4-304-login-sso · p4-304-settings-sso-mail E2E 다시 실행(지금은 /auth/policy · /org/mail 404로 실패) | 높음 | 조정자 · QA | 304 병합 때 |
+| F-1419 | [202 보고] worktree vitest idempotency-heartbeat 9건 실패(환경) — 병합 뒤 main G4에서 확인 | 낮음 | 조정자 | 202 병합 때 |
+| F-1420 | [G4 3회째] 통합 login.fails.race.test.ts — 시험 DB 띄우는 중 연결 끊김(Connection terminated, 단독 재실행 9 통과) | 낮음 | 시험 도구 | P6 |
