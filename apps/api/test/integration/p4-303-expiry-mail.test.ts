@@ -1,0 +1,130 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { desc, eq } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import { kstDate, mailTestBizKey } from '@neodb/domain';
+import { expireUsers } from '../../../worker/src/jobs/expiry.js';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+// T-P4-303 통합 — ① 사용 기한 만료 작업(worker iam.users_expire)이 올린 sess_rev가 LISTEN/NOTIFY로 api에 닿아 세션이 끝난다(설계 §13.6 · 만료 전파).
+// ② 메일 설정 API(GET/PUT /org/mail · POST /org/mail/test — D-143 ③, 계약 auth-sso.openapi.json): 권한 settings(가드 + 서비스 재검사),
+//    비밀번호는 참조만, 시험 발송은 Idempotency-Key 첫 결과 재사용(TP4301-07 · R07). ③ 관리 변경 확인 요청을 만든 트랜잭션이 outbox org.admin_request를 쓴다(N-07 메일).
+const AE = schema.auditEvents, M = schema.mails, OB = schema.outboxEvents;
+describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  const ck: Record<string, string> = {};
+  const req = (method: 'GET' | 'POST' | 'PUT', url: string, o: { who: string; body?: unknown; ifMatch?: number | string; key?: string | null }): Promise<Reply> => {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (o.key) headers['idempotency-key'] = o.key;
+    return api.call(method, `/api/v1${url}`, { cookie: ck[o.who]!, ...(o.body !== undefined ? { body: o.body } : {}), headers });
+  };
+  const login = async (id: string) => {
+    const r = await api.login(id, PW);
+    expect(r.status, `${id} 로그인`).toBe(200);
+    ck[id] = r.cookie!;
+  };
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    api = await startApi(appUrl(pg));
+    await addUser(pg.db, { id: 'tadm', roles: ['admin'] });
+    await addUser(pg.db, { id: 'town', roles: ['owner'] });
+    await addUser(pg.db, { id: 'tmod', roles: ['modeler'] });
+    await addUser(pg.db, { id: 'tlast', roles: ['modeler'], until: kstDate(new Date()) }); // 오늘이 마지막 날
+    for (const id of ['tadm', 'town', 'tmod', 'tlast']) await login(id);
+  });
+  afterAll(async () => { await api?.close(); await pg?.stop(); });
+
+  it('[N-07] 사용 기한 만료 작업 → sess_rev + NOTIFY → api가 세션을 끝낸다(다음 요청 401 SESSION_REVOKED)', async () => {
+    expect((await api.me(ck.tlast!)).status).toBe(200); // api가 이 사용자를 추적한다
+    const heard = api.heard('tlast', 1);
+    // 시계를 이틀 앞당겨 작업을 돌린다(시험용 경로 없이 — 작업 함수에 시각을 넘긴다)
+    expect(await expireUsers(pg.db, new Date(Date.now() + 2 * 86_400_000))).toBe(1);
+    await heard;
+    expect(api.revs.latest('tlast')).toBe(1);
+    const r = await api.me(ck.tlast!);
+    expect(r.status).toBe(401);
+    expect(r.body.code).toBe('SESSION_REVOKED');
+    // 다른 사람의 세션은 그대로
+    expect((await api.me(ck.tmod!)).status).toBe(200);
+  });
+
+  describe('[N-07] 메일 설정 API(D-143 ③)', () => {
+    it('GET — 저장 전이면 모두 null · rev 0 · ETag 0, settings 없는 사람은 403', async () => {
+      const r = await req('GET', '/org/mail', { who: 'tadm' });
+      expect(r.status).toBe(200);
+      expect(r.body).toEqual({ host: null, port: null, security: null, from: null, user: null, passwordRef: null, rev: 0, updatedAt: null, updatedBy: null });
+      expect(r.headers.etag).toBe('0');
+      const no = await req('GET', '/org/mail', { who: 'tmod' });
+      expect(no.status).toBe(403);
+      expect(no.body.code).toBe('FORBIDDEN');
+    });
+
+    it('PUT — 저장 · 발신 주소 소문자 · 감사(참조 문자열만, 값 없음) · 같은 값은 그대로 · 낡은 rev 409 · 값으로 넣은 비밀번호 400 · password 칸 400 · 403', async () => {
+      const body = { host: 'smtp.example.org', port: 587, security: 'starttls', from: 'NeoDB@Example.org', user: 'neodb', passwordRef: 'env:SMTP_PASSWORD' };
+      const r = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 0, body });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ host: 'smtp.example.org', port: 587, security: 'starttls', from: 'neodb@example.org', user: 'neodb', passwordRef: 'env:SMTP_PASSWORD', rev: 1, updatedBy: 'tadm' });
+      expect(r.headers.etag).toBe('1');
+      const [a] = await pg.db.select({ act: AE.act, kind: AE.kind, actorId: AE.actorId, after: AE.after }).from(AE).where(eq(AE.act, '설정 변경 — 메일')).orderBy(desc(AE.id));
+      expect(a).toMatchObject({ act: '설정 변경 — 메일', kind: 'admin', actorId: 'tadm', after: { host: 'smtp.example.org', passwordRef: 'env:SMTP_PASSWORD' } });
+      const same = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 1, body });
+      expect(same.status).toBe(200);
+      expect(same.body.rev).toBe(1);
+      const stale = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 0, body: { ...body, port: 2525 } });
+      expect(stale.status).toBe(409);
+      expect(stale.body.code).toBe('CONFLICT_STALE_REVISION');
+      const plain = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 1, body: { ...body, passwordRef: 'hunter2' } });
+      expect(plain.status).toBe(400);
+      expect(plain.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'passwordRef' });
+      const scope = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 1, body: { ...body, passwordRef: 'env:HOME' } });
+      expect(scope.status).toBe(400);
+      expect(scope.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'passwordRef' });
+      const pw = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 1, body: { ...body, password: 'x' } });
+      expect(pw.status).toBe(400);
+      expect(pw.body.code).toBe('VALIDATION_MALFORMED');
+      const no = await req('PUT', '/org/mail', { who: 'tmod', ifMatch: 1, body });
+      expect(no.status).toBe(403);
+    });
+
+    it('POST /org/mail/test — 받는 사람 = 요청한 사람 · 202 · 같은 키는 처음 줄 그대로(주소가 바뀌어도) · 키 없음 400 · 403', async () => {
+      const key = `k-${randomUUID()}`;
+      const r = await req('POST', '/org/mail/test', { who: 'tadm', key });
+      expect(r.status, JSON.stringify(r.body)).toBe(202);
+      expect(r.body).toEqual({ mailId: expect.any(String), to: 'tadm@example.test' });
+      const rows = await pg.db.select({ id: M.id, bizKey: M.bizKey, topic: M.topic, toUser: M.toUser, status: M.status }).from(M);
+      expect(rows).toEqual([{ id: Number(r.body.mailId), bizKey: mailTestBizKey('tadm', key), topic: 'test', toUser: 'tadm', status: 'queued' }]);
+      await pg.db.update(schema.users).set({ mail: 'tadm-new@example.test' }).where(eq(schema.users.id, 'tadm'));
+      const again = await req('POST', '/org/mail/test', { who: 'tadm', key });
+      expect(again.status).toBe(202);
+      expect(again.body).toEqual(r.body);
+      expect(await pg.db.select({ id: M.id }).from(M)).toHaveLength(1);
+      const nokey = await req('POST', '/org/mail/test', { who: 'tadm', key: null });
+      expect(nokey.status).toBe(400);
+      expect(nokey.body.field).toBe('Idempotency-Key');
+      const no = await req('POST', '/org/mail/test', { who: 'tmod', key: `k-${randomUUID()}` });
+      expect(no.status).toBe(403);
+    });
+
+    it('메일을 끄면(host null) 시험 발송은 409 CONFLICT_STATE mail_off', async () => {
+      const off = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 1, body: { host: null } });
+      expect(off.status, JSON.stringify(off.body)).toBe(200);
+      expect(off.body).toMatchObject({ host: null, port: null, security: null, from: null, user: null, passwordRef: null, rev: 2 });
+      const r = await req('POST', '/org/mail/test', { who: 'tadm', key: `k-${randomUUID()}` });
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'mail_off' } });
+    });
+  });
+
+  it('[N-07] 관리 변경 확인 요청을 만든 트랜잭션이 outbox org.admin_request를 쓴다(확인 요청 메일)', async () => {
+    const p0 = (await req('GET', '/approval-policy', { who: 'tadm' })).body as { ver: number; selfAppr: boolean };
+    const r = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p0.ver, body: { finalDict: false, selfAppr: p0.selfAppr, why: '사전 결재를 빠르게' } });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const ar = r.body.adminRequest as { id: string; no: string };
+    const [e] = await pg.db.select({ topic: OB.topic, bizKey: OB.bizKey, payload: OB.payload }).from(OB).where(eq(OB.topic, 'org.admin_request'));
+    expect(e).toEqual({ topic: 'org.admin_request', bizKey: `org:admin_request:${ar.id}:wait`, payload: { requestId: ar.id, no: ar.no, kind: 'policy_loosen', requester: 'tadm', title: expect.stringContaining('사전 신청 최종 승인') } });
+  });
+});

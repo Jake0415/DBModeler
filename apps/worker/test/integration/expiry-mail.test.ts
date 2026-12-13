@@ -1,0 +1,240 @@
+// 통합(T4) — T-P4-303 만료 · 메일. 앱 계정(neodb_app)으로 돌린다. 시각은 주입한 시계(시험용 경로 없음).
+// 사용 기한 만료(처음 1 · 다시 0 · 연장 뒤 다시 1 + sess_rev + NOTIFY + 세션 행 삭제 + 감사), 관리 변경 7일 자동 취소(감사 · 알림),
+// 만료 예정 알림(한 번), 메일 줄(결재선 담당자만 · 확인 요청 · 꺼짐 · 다시 전달 한 통), 발송(보냄 · 재시도 지수 · 실패 목록 · 비밀번호 가림 · 중지된 받는 사람).
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import nodemailer from 'nodemailer';
+import pg from 'pg';
+import { createDb, writeOutbox, type Db } from '@neodb/db';
+import { EXPIRY_JOBS, MAIL_RETRY, SESS_REV_CHANNEL, USER_EXPIRED_AUDIT_ACT, mailBizKey } from '@neodb/domain';
+import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
+import { dispatchOutbox } from '../../src/jobs/outbox.js';
+import { ADMIN_REQUEST_EXPIRED_AUDIT_ACT, createExpiryJobs, endDelegations, expireAdminRequests, expireUsers, noticeExpiry } from '../../src/jobs/expiry.js';
+import { createMailHandlers, MAIL_WAKE_CHANNEL } from '../../src/notify/mail.js';
+import { sendQueuedMails, type MailMessage, type TransportFactory } from '../../src/notify/mail-send.js';
+
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+let rpg: RolePg;
+let owner: { db: Db; pool: pg.Pool };
+let app: { db: Db; pool: pg.Pool };
+let ear: pg.Client;
+const signals: Array<{ channel: string; payload: string }> = [];
+const sql = (q: string, p: unknown[] = []) => owner.pool.query(q, p);
+const one = async <T>(q: string, p: unknown[] = []) => (await sql(q, p)).rows[0] as T;
+const until = async (cond: () => boolean, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!cond()) { if (Date.now() > end) throw new Error('신호가 시간 안에 오지 않았습니다'); await new Promise((r) => setTimeout(r, 30)); }
+};
+const at = (iso: string) => new Date(iso);
+
+const USERS: Array<[string, string[], string?]> = [
+  ['tmod', ['modeler']], ['tda', ['da']], ['tda2', ['da']], ['town', ['owner']], ['tadm', ['admin']], ['tstop', ['da'], 'stopped'], ['texp', ['modeler']], ['tsoon', ['modeler']],
+];
+
+beforeAll(async () => {
+  rpg = await startRolePg();
+  owner = createDb(rpg.uri('neodb_owner'), 2);
+  await migrate(owner.db, { migrationsFolder: `${root}packages/db/migrations` });
+  app = createDb(rpg.uri('neodb_app'), 4);
+  for (const [id, roles, status] of USERS) {
+    await sql('insert into iam.users (id, name, mail, status) values ($1, $2, $3, $4)', [id, `시험 ${id}`, `${id}@neodb.test`, status ?? 'active']);
+    for (const r of roles) await sql('insert into iam.user_roles (user_id, role) values ($1, $2)', [id, r]);
+    await sql("insert into iam.user_systems (user_id, system_code) values ($1, 'ERP') on conflict do nothing", [id]).catch(() => undefined);
+  }
+  ear = new pg.Client({ connectionString: rpg.uri('neodb_app') });
+  await ear.connect();
+  ear.on('notification', (m) => signals.push({ channel: m.channel, payload: m.payload ?? '' }));
+  for (const c of [SESS_REV_CHANNEL, MAIL_WAKE_CHANNEL]) await ear.query(`listen ${c}`);
+}, 300_000);
+afterAll(async () => {
+  await ear?.end();
+  await Promise.all([owner?.pool.end(), app?.pool.end()]);
+  await rpg?.container.stop();
+});
+
+describe('[N-07] 사용 기한 만료(iam.users_expire) — 날짜 규칙 한 곳(domain USERS_EXPIRE_WHERE)', () => {
+  it('[N-07] 처음 1건 · 같은 날 다시 0건 · 다음 날도 0건 — sess_rev + 1, NOTIFY(api 본문 모양), 세션 행 삭제, 감사 ‘사용 기한 만료’', async () => {
+    await sql("update iam.users set until = '2026-01-10' where id = 'texp'");
+    await sql("insert into iam.sessions (id, user_id, rev, expires_at) values ('h-texp', 'texp', 0, now() + interval '1 hour')");
+    // 1월 10일까지 쓸 수 있다 — 10일(KST) 23:59에는 아직 아님
+    expect(await expireUsers(app.db, at('2026-01-10T14:59:00Z'))).toBe(0);
+    // 11일 00:05(KST) = 10일 15:05Z → 지남
+    expect(await expireUsers(app.db, at('2026-01-10T15:05:00Z'))).toBe(1);
+    const u = await one<{ sess_rev: string; expired_at: Date }>("select sess_rev, expired_at from iam.users where id = 'texp'");
+    expect(Number(u.sess_rev)).toBe(1);
+    expect(u.expired_at.toISOString()).toBe('2026-01-10T15:05:00.000Z');
+    await until(() => signals.some((s) => s.channel === SESS_REV_CHANNEL && s.payload.includes('texp')));
+    expect(JSON.parse(signals.find((s) => s.channel === SESS_REV_CHANNEL)!.payload)).toEqual({ userId: 'texp', rev: 1 });
+    expect(Number((await one<{ n: string }>("select count(*) n from iam.sessions where user_id = 'texp'")).n)).toBe(0);
+    const a = await one<{ act: string; kind: string; target: string; actor_id: string | null }>("select act, kind, target, actor_id from audit.events where act = $1", [USER_EXPIRED_AUDIT_ACT]);
+    expect(a).toMatchObject({ act: '사용 기한 만료', kind: 'admin', target: '시험 texp(texp)', actor_id: null });
+    expect(await expireUsers(app.db, at('2026-01-10T16:00:00Z'))).toBe(0);
+    expect(await expireUsers(app.db, at('2026-01-12T00:00:00Z'))).toBe(0);
+    expect(Number((await one<{ sess_rev: string }>("select sess_rev from iam.users where id = 'texp'")).sess_rev)).toBe(1);
+  });
+
+  it('[N-07] 기한을 늘린 뒤 다시 지나면 다시 1건(sess_rev 2) — 늘린 기한 안에서는 0건', async () => {
+    await sql("update iam.users set until = '2026-01-20' where id = 'texp'");
+    expect(await expireUsers(app.db, at('2026-01-15T00:00:00Z'))).toBe(0);
+    expect(await expireUsers(app.db, at('2026-01-20T15:05:00Z'))).toBe(1);
+    expect(Number((await one<{ sess_rev: string }>("select sess_rev from iam.users where id = 'texp'")).sess_rev)).toBe(2);
+    expect(await expireUsers(app.db, at('2026-01-20T15:10:00Z'))).toBe(0);
+    expect(Number((await one<{ n: string }>('select count(*) n from audit.events where act = $1', [USER_EXPIRED_AUDIT_ACT])).n)).toBe(2);
+  });
+
+  it('[N-07] 두 실행이 겹쳐도 한 번만 처리한다', async () => {
+    await sql("update iam.users set until = '2026-02-01', expired_at = null where id = 'tsoon'");
+    const r = await Promise.all([expireUsers(app.db, at('2026-02-02T00:00:00Z')), expireUsers(app.db, at('2026-02-02T00:00:00Z'))]);
+    expect(r.sort()).toEqual([0, 1]);
+    await sql("update iam.users set until = null, expired_at = null where id = 'tsoon'");
+  });
+});
+
+describe('[N-07] 관리 변경 확인 7일 자동 취소(org.admin_requests_expire)', () => {
+  const req = async (no: string, until: string, target: string) => (await one<{ id: string }>(`insert into org.admin_requests (no, kind, requester, target, title, why, before, after, created_at, until)
+    values ($1, 'role_grant', 'tadm', $3, '역할 부여 — DA', '업무 변경', '{"roles":["modeler"]}', '{"roles":["modeler","da"]}', $2::timestamptz - interval '7 days', $2::timestamptz) returning id`, [no, until, target])).id;
+  it('[N-07] 기한이 지난 대기 요청만 expired — 감사 · 신청자 알림, 다시 돌리면 0건', async () => {
+    const due = await req('AR-0901', '2026-03-01T05:00:00Z', 'tmod');
+    const live = await req('AR-0902', '2026-03-09T05:00:00Z', 'tsoon');
+    expect(await expireAdminRequests(app.db, at('2026-03-01T04:59:59Z'))).toBe(0);
+    expect(await expireAdminRequests(app.db, at('2026-03-01T05:00:00Z'))).toBe(1);
+    expect(await one('select status, decided_by, rev from org.admin_requests where id = $1', [due])).toEqual({ status: 'expired', decided_by: null, rev: 2 });
+    expect((await one<{ status: string }>('select status from org.admin_requests where id = $1', [live])).status).toBe('wait');
+    expect(await one('select act, kind, target from audit.events where act = $1', [ADMIN_REQUEST_EXPIRED_AUDIT_ACT])).toEqual({ act: '관리 변경 확인 자동 취소', kind: 'admin', target: 'AR-0901 역할 부여 — DA' });
+    const n = (await sql('select user_id, kind, title, href from notify.notifications where event_key like $1', [`admin-req:${due}:expired%`])).rows;
+    expect(n).toEqual([{ user_id: 'tadm', kind: 'res', title: 'AR-0901 자동 취소 — 확인 기한 지남', href: '/approvals?box=confirm&ar=AR-0901' }]);
+    expect(await expireAdminRequests(app.db, at('2026-03-02T00:00:00Z'))).toBe(0);
+  });
+});
+
+describe('[N-07] 만료 예정 알림 · 위임 끝 자리', () => {
+  it('[N-07] 남은 7일이면 7일 단계 한 번 — 다시 돌려도 · 다음 날도 같은 단계는 다시 없음, 1일 단계는 또 한 번', async () => {
+    await sql("update iam.users set until = '2026-04-08', expired_at = null where id = 'tsoon'");
+    expect(await noticeExpiry(app.db, at('2026-04-01T00:00:00Z'))).toBe(1);
+    expect(await noticeExpiry(app.db, at('2026-04-01T06:00:00Z'))).toBe(0);
+    expect(await noticeExpiry(app.db, at('2026-04-02T00:00:00Z'))).toBe(0);
+    expect(await noticeExpiry(app.db, at('2026-04-07T00:00:00Z'))).toBe(1);
+    const rows = (await sql("select title, kind from notify.notifications where user_id = 'tsoon' and event_key like 'expiry:user:%' order by id")).rows;
+    expect(rows).toEqual([{ title: '사용 기한이 7일 뒤 끝납니다', kind: 'sys' }, { title: '사용 기한이 1일 뒤 끝납니다', kind: 'sys' }]);
+    await sql("update iam.users set until = null where id = 'tsoon'");
+  });
+  it('위임 표(T-P4-201)가 없으면 0건 · 준비 안 됨', async () => {
+    expect(await endDelegations(app.db, new Date())).toEqual({ count: 0, ready: false });
+  });
+  it('정기 작업 4개 — 이름 · 주기(domain EXPIRY_JOBS · EXPIRY_JOB_CRONS)', () => {
+    const jobs = createExpiryJobs({ getDb: () => app.db });
+    expect(jobs.map((j) => [j.name, j.cron])).toEqual([
+      [EXPIRY_JOBS.usersExpire, '5 15 * * *'], [EXPIRY_JOBS.adminRequestsExpire, '0 * * * *'], [EXPIRY_JOBS.delegationsEnd, '10 15 * * *'], [EXPIRY_JOBS.expiryNotice, '0 0 * * *'],
+    ]);
+  });
+});
+
+describe('[N-07] 메일 줄(outbox → notify.mails) — 결재선 담당자만', () => {
+  const handlers = () => createMailHandlers({ getDb: () => app.db });
+  const deliver = () => dispatchOutbox(app.pool, { handlers: handlers() });
+  const put = (bizKey: string, topic: 'appr.notify' | 'org.admin_request', payload: Record<string, unknown>) => app.db.transaction((tx) => writeOutbox(tx, { bizKey, topic, payload }));
+  const mails = async (like: string) => (await sql('select to_user, to_addr, topic, status from notify.mails where biz_key like $1 order by to_user', [like])).rows;
+  const mailOn = () => sql("insert into org.mail (id, host, port, security, from_addr, username, password_ref) values (1, 'smtp.neodb.test', 587, 'starttls', 'neodb@neodb.test', 'neodb', 'env:SMTP_PASSWORD') on conflict (id) do update set host = excluded.host");
+
+  it('[N-07] 메일이 꺼져 있으면 줄을 만들지 않는다(앱 알림만)', async () => {
+    await sql(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, rev) values ('REQ-M0', 'dict', 'da', '{da,final}', 'tmod', '{}', 'dict:REQ-M0', '고객 용어', '신청', 1)`);
+    await sql(`insert into appr.doc_history (doc_id, step, act, who, why) values ('REQ-M0', 'da', 'submit', 'tmod', '신청')`);
+    await put('appr:REQ-M0:1:notify', 'appr.notify', { docId: 'REQ-M0', act: 'submit', from: null, to: 'da', rev: 1, req: 'tmod' });
+    expect((await deliver()).delivered).toBe(1);
+    expect(await mails('mail:appr.line:appr:REQ-M0:%')).toEqual([]);
+  });
+
+  it('[N-07] 신청 → 지금 차례 DA 둘에게만(중지 DA · 신청자 제외) · 업무 키 = 전체 참조 + 받는 사람, 다시 전달해도 한 통 · 깨우기 신호', async () => {
+    await mailOn();
+    signals.length = 0;
+    await sql(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, rev) values ('REQ-M1', 'dict', 'da', '{da,final}', 'tmod', '{town}', 'dict:REQ-M1', '고객 용어', '신청', 1)`);
+    await sql(`insert into appr.doc_history (doc_id, step, act, who, why) values ('REQ-M1', 'da', 'submit', 'tmod', '신청')`);
+    await put('appr:REQ-M1:1:notify', 'appr.notify', { docId: 'REQ-M1', act: 'submit', from: null, to: 'da', rev: 1, req: 'tmod' });
+    expect((await deliver()).delivered).toBe(1);
+    expect(await mails('mail:appr.line:appr:REQ-M1:%')).toEqual([
+      { to_user: 'tda', to_addr: 'tda@neodb.test', topic: 'appr.line', status: 'queued' },
+      { to_user: 'tda2', to_addr: 'tda2@neodb.test', topic: 'appr.line', status: 'queued' },
+    ]);
+    expect((await one<{ biz_key: string }>("select biz_key from notify.mails where to_user = 'tda' and biz_key like '%REQ-M1%'")).biz_key).toBe(mailBizKey('appr.line', 'appr:REQ-M1:1:notify', 'tda'));
+    await until(() => signals.some((s) => s.channel === MAIL_WAKE_CHANNEL));
+    await sql("update outbox.events set delivered_at = null where biz_key = 'appr:REQ-M1:1:notify'");
+    expect((await deliver()).delivered).toBe(1);
+    expect(await mails('mail:appr.line:appr:REQ-M1:%')).toHaveLength(2);
+  });
+
+  it('[N-07] 승인(최종) → 신청자 + 앞 단계 결재자(실행한 사람 · 참조 제외)', async () => {
+    await sql(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, rev, done_at) values ('REQ-M2', 'dict', 'done', '{da,final}', 'tmod', '{tda2}', 'dict:REQ-M2', '고객 용어', '신청', 3, now())`);
+    await sql(`insert into appr.doc_history (doc_id, step, act, who, why, at) values ('REQ-M2', 'da', 'submit', 'tmod', '신청', now() - interval '3 min'),
+      ('REQ-M2', 'da', 'approve', 'tda', '', now() - interval '2 min'), ('REQ-M2', 'final', 'approve', 'town', '', now() - interval '1 min')`);
+    await put('appr:REQ-M2:3:notify', 'appr.notify', { docId: 'REQ-M2', act: 'approve', from: 'final', to: 'done', rev: 3, req: 'tmod' });
+    expect((await deliver()).delivered).toBe(1);
+    expect((await mails('mail:appr.line:appr:REQ-M2:%')).map((m) => m.to_user)).toEqual(['tda', 'tmod']);
+  });
+
+  it('[N-07] 관리 변경 확인 요청 → 확인할 수 있는 기관 담당자에게만(신청자 · 대상 제외) · 끝난 요청은 메일 없음', async () => {
+    const id = (await one<{ id: string }>(`insert into org.admin_requests (no, kind, requester, target, title, why, before, after, until)
+      values ('AR-0911', 'role_grant', 'tadm', 'texp', '역할 부여 — DA', '업무 변경', '{}', '{}', now() + interval '7 days') returning id`)).id;
+    await put(`org:admin_request:${id}:wait`, 'org.admin_request', { requestId: id, no: 'AR-0911', kind: 'role_grant', requester: 'tadm', title: '역할 부여 — DA' });
+    expect((await deliver()).delivered).toBe(1);
+    expect(await mails(`mail:admin.confirm:org:admin_request:${id}:%`)).toEqual([{ to_user: 'town', to_addr: 'town@neodb.test', topic: 'admin.confirm', status: 'queued' }]);
+    const done = (await one<{ id: string }>(`insert into org.admin_requests (no, kind, requester, target, title, why, before, after, until, status, decided_at)
+      values ('AR-0912', 'role_grant', 'tadm', 'tda', '역할 부여', '업무', '{}', '{}', now() + interval '7 days', 'withdrawn', now()) returning id`)).id;
+    await put(`org:admin_request:${done}:wait`, 'org.admin_request', { requestId: done, no: 'AR-0912', kind: 'role_grant', requester: 'tadm', title: '역할 부여' });
+    expect((await deliver()).delivered).toBe(1);
+    expect(await mails(`mail:admin.confirm:org:admin_request:${done}:%`)).toEqual([]);
+  });
+});
+
+describe('[N-07] 메일 발송(notify.mail_send) — SMTP 시험 전송', () => {
+  const sent: MailMessage[] = [];
+  const json: TransportFactory = (c) => {
+    const t = nodemailer.createTransport({ jsonTransport: true });
+    return { sendMail: async (m) => { await t.sendMail(m); sent.push({ ...m }); expect(c).toMatchObject({ host: 'smtp.neodb.test', user: 'neodb', pass: 'pw-it-secret' }); } };
+  };
+  const failing: TransportFactory = (c) => ({ sendMail: async () => { throw new Error(`535 auth failed (${c.pass})`); } });
+  const env = { SMTP_PASSWORD: 'pw-it-secret' };
+
+  it('[N-07] queued 줄을 보내고 sent — 발신 주소 · 받는 주소 · 제목, 비밀번호는 참조에서 읽는다', async () => {
+    const before = Number((await one<{ n: string }>("select count(*) n from notify.mails where status = 'queued'")).n);
+    expect(before).toBeGreaterThan(0);
+    const r = await sendQueuedMails(app.db, { transport: json, env, now: () => new Date(Date.now() + 1000) });
+    expect(r).toEqual({ sent: before, retried: 0, failed: 0 });
+    expect(sent.map((m) => m.to).sort()).toContain('town@neodb.test');
+    expect(sent.every((m) => m.from === 'neodb@neodb.test' && m.subject.length > 0)).toBe(true);
+    expect(Number((await one<{ n: string }>("select count(*) n from notify.mails where status = 'queued'")).n)).toBe(0);
+  });
+
+  it('[N-07] 실패하면 60초 · 120초 … 다시 시도하고 5번 다 쓰면 실패 목록 — 오류에 비밀번호 값이 없다', async () => {
+    const id = Number((await one<{ id: string }>(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ('mail:test:it-retry', 'test', 'tda', 'tda@neodb.test', '테스트') returning id`)).id);
+    let t = Date.now() + 1000;
+    for (let i = 1; i <= MAIL_RETRY.limit; i++) {
+      const r = await sendQueuedMails(app.db, { transport: failing, env, now: () => new Date(t) });
+      const row = await one<{ status: string; attempts: number; next_at: Date; last_error: string }>('select status, attempts, next_at, last_error from notify.mails where id = $1', [id]);
+      expect(row.attempts).toBe(i);
+      expect(row.last_error).toContain('535 auth failed (***)');
+      expect(row.last_error).not.toContain('pw-it-secret');
+      if (i < MAIL_RETRY.limit) {
+        expect(r).toEqual({ sent: 0, retried: 1, failed: 0 });
+        expect(row.status).toBe('queued');
+        expect(row.next_at.getTime() - t).toBe(Math.min(3600, 60 * 2 ** (i - 1)) * 1000);
+        expect((await sendQueuedMails(app.db, { transport: failing, env, now: () => new Date(t) })).retried).toBe(0); // 아직 때가 아니다
+        t = row.next_at.getTime();
+      } else {
+        expect(r).toEqual({ sent: 0, retried: 0, failed: 1 });
+        expect(row.status).toBe('failed');
+      }
+    }
+  });
+
+  it('[N-07] 받는 사람이 그사이 중지되면 보내지 않고 실패 목록 · 메일을 끄면 남은 줄은 실패 목록', async () => {
+    await sql(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ('mail:test:it-stop', 'test', 'tstop', 'tstop@neodb.test', '테스트')`);
+    sent.length = 0;
+    expect(await sendQueuedMails(app.db, { transport: json, env, now: () => new Date(Date.now() + 1000) })).toEqual({ sent: 0, retried: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    await sql("update org.mail set host = null, port = null, security = null, from_addr = null where id = 1");
+    await sql(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ('mail:test:it-off', 'test', 'tda', 'tda@neodb.test', '테스트')`);
+    expect(await sendQueuedMails(app.db, { transport: json, env, now: () => new Date(Date.now() + 1000) })).toEqual({ sent: 0, retried: 0, failed: 1 });
+    expect((await one<{ last_error: string }>("select last_error from notify.mails where biz_key = 'mail:test:it-off'")).last_error).toBe('메일 설정이 꺼져 있습니다');
+  });
+});

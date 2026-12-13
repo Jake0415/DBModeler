@@ -5,6 +5,7 @@ import {
   adminRequestNo,
   adminRequestTtlDays,
   type Actor,
+  type AdminRequestNotifyPayload,
   type AuditValues,
   type NotifyKind,
   type NotifyPrefs,
@@ -24,6 +25,7 @@ import {
   type RulesCtx,
 } from '@neodb/rules';
 import { AppError, fail } from '../common/errors.js';
+import { putOutbox } from '../common/outbox.js';
 
 /**
  * org 공용(T-P4-102) — 관리 변경 확인 요청 만들기 · 응답 모양 · 감사 · 알림.
@@ -186,6 +188,9 @@ export async function createAdminRequest(tx: DbTx, ctx: RulesCtx, me: Actor, ori
   await orgAudit(tx, me, origin, { act: '관리 변경 확인 요청', target: `${row.no} ${row.title}`, why: row.why, before: input.before as AuditValues, after: input.after as AuditValues }, input.action);
   const n = input.notice ?? { title: `${row.no} 확인 요청 — ${row.title}`, body: `${me.name} · ${row.why}`, href: adminRequestHref(row.no) };
   await orgNotify(tx, ctx, `admin-req:${row.id}:wait`, confirmers, input.kind === 'profile' ? 'sys' : 'appr', n.title, n.body, n.href);
+  // 확인 요청 메일(N-07 · T-P4-303) — worker가 받는 사람(rules adminConfirmersOf)을 다시 정해 notify.mails에 넣는다(메일이 꺼져 있으면 넣지 않는다)
+  const mail: AdminRequestNotifyPayload = { requestId: row.id, no: row.no, kind: row.kind, requester: me.id, title: row.title };
+  await putOutbox(tx, { bizKey: `org:admin_request:${row.id}:wait`, topic: 'org.admin_request', payload: { ...mail } });
   return { row, confirmers: confirmers.length };
 }
 

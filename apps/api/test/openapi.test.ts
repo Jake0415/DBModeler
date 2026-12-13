@@ -124,6 +124,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/notifications notifyList',
       'GET /api/v1/notify-prefs notifyGetPrefs',
       'GET /api/v1/org/info orgGetInfo',
+      'GET /api/v1/org/mail orgGetMail',
       'GET /api/v1/projects orgListProjects',
       'GET /api/v1/projects/{id}/close-plan orgGetProjectClosePlan',
       'GET /api/v1/publication-state publicationsGetState',
@@ -204,6 +205,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
       'POST /api/v1/notifications/read notifyMarkRead',
+      'POST /api/v1/org/mail/test orgTestMail',
       'POST /api/v1/projects orgCreateProject',
       'POST /api/v1/projects/{id}/close orgCloseProject',
       'POST /api/v1/publications publicationsCreate',
@@ -237,6 +239,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
       'PUT /api/v1/org/info orgUpdateInfo',
+      'PUT /api/v1/org/mail orgUpdateMail',
       'PUT /api/v1/rule-policy rulePolicySave',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
       'PUT /api/v1/types/{ab} typesUpdate',
@@ -330,7 +333,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(188); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-303 메일 설정 3개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -527,6 +530,10 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/me/profile-request': '@session',
       'POST /api/v1/me/profile-request': '@session',
       'POST /api/v1/me/profile-request/withdraw': '@session',
+      // T-P4-303 메일 설정 · 시험 발송(D-143 ③ — 계약 auth-sso.openapi.json)
+      'GET /api/v1/org/mail': 'settings',
+      'PUT /api/v1/org/mail': 'settings',
+      'POST /api/v1/org/mail/test': 'settings',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -619,7 +626,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(188); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-303 메일 설정 3개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

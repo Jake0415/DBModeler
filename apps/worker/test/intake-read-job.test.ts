@@ -26,7 +26,7 @@ describe('읽기 작업 정의', () => {
   });
 
   it('[RV-R02] 제품 등록표 — outbox 전달 · 읽기 작업 둘, bind/unbind 훅', () => {
-    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', INTAKE_READ_JOB, 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch']);
+    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', INTAKE_READ_JOB, 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch', 'notify.mail_send', 'iam.users_expire', 'org.admin_requests_expire', 'iam.delegations_end', 'iam.expiry_notice']);
     const r = productionRegistry();
     expect(typeof r.bind).toBe('function');
     expect(typeof r.unbind).toBe('function');

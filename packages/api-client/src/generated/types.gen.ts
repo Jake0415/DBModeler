@@ -94,7 +94,7 @@ export type ApiError = {
     /**
      * packages/domain ERROR_CODES 중 하나
      */
-    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_ORIGIN_MISMATCH' | 'SESSION_ACTOR_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'DICT_BATCH_CHANGED' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
+    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_SSO_ONLY' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_PASSWORD_EXPIRED' | 'SESSION_ORIGIN_MISMATCH' | 'SESSION_ACTOR_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'DICT_BATCH_CHANGED' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
     /**
      * 화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)
      */
@@ -4729,6 +4729,14 @@ export type LoginResult = {
     pwChangeRequired: boolean;
 };
 
+export type MailTestResult = {
+    /**
+     * notify.mails id
+     */
+    mailId: string;
+    to: string;
+};
+
 export type Me = {
     /**
      * 할 수 있는 권한 id(packages/rules PERMS)
@@ -5487,6 +5495,33 @@ export type OrgInfoBody = {
      * 기관명
      */
     name: string;
+};
+
+export type OrgMail = {
+    from: string | null;
+    host: string | null;
+    passwordRef: string | null;
+    port: number | null;
+    rev: number;
+    security: 'none' | 'starttls' | 'tls' | null;
+    updatedAt: string | null;
+    updatedBy: string | null;
+    user: string | null;
+};
+
+/**
+ * host null = 메일 끄기(다른 칸 무시). 켜면 port · security · from 필수
+ */
+export type OrgMailBody = {
+    from?: string | null;
+    host: string | null;
+    /**
+     * SMTP 비밀번호 — 참조만(F-779)
+     */
+    passwordRef?: string | null;
+    port?: number | null;
+    security?: 'none' | 'starttls' | 'tls' | null;
+    user?: string | null;
 };
 
 /**
@@ -15438,6 +15473,157 @@ export type OrgUpdateInfoResponses = {
 };
 
 export type OrgUpdateInfoResponse = OrgUpdateInfoResponses[keyof OrgUpdateInfoResponses];
+
+export type OrgGetMailData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/org/mail';
+};
+
+export type OrgGetMailErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgGetMailError = OrgGetMailErrors[keyof OrgGetMailErrors];
+
+export type OrgGetMailResponses = {
+    /**
+     * 메일 설정
+     */
+    200: OrgMail;
+};
+
+export type OrgGetMailResponse = OrgGetMailResponses[keyof OrgGetMailResponses];
+
+export type OrgUpdateMailData = {
+    body: OrgMailBody;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/org/mail';
+};
+
+export type OrgUpdateMailErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgUpdateMailError = OrgUpdateMailErrors[keyof OrgUpdateMailErrors];
+
+export type OrgUpdateMailResponses = {
+    /**
+     * 저장함
+     */
+    200: OrgMail;
+};
+
+export type OrgUpdateMailResponse = OrgUpdateMailResponses[keyof OrgUpdateMailResponses];
+
+export type OrgTestMailData = {
+    body?: never;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/org/mail/test';
+};
+
+export type OrgTestMailErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgTestMailError = OrgTestMailErrors[keyof OrgTestMailErrors];
+
+export type OrgTestMailResponses = {
+    /**
+     * 보낼 줄에 넣음
+     */
+    202: MailTestResult;
+};
+
+export type OrgTestMailResponse = OrgTestMailResponses[keyof OrgTestMailResponses];
 
 export type OrgListProjectsData = {
     body?: never;

@@ -25,6 +25,7 @@ import { DOMAIN_GROUPS_SCHEMAS } from '../dict/domain-groups-contract.js';
 import { CODES_SCHEMAS } from '../dict/codes-contract.js';
 import { TERM_WIZARD_SCHEMAS } from '../term-wizard/term-wizard-contract.js';
 import { ORG_SCHEMAS } from '../org/org-contract.js';
+import { MAIL_SCHEMAS } from '../org/mail-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -292,6 +293,8 @@ export const SCHEMAS = {
   ...COMMON_EDITIONS_SCHEMAS,
   // ---- 기관 정보 · 사업 · 관리 변경 확인 요청(T-P4-102) — 계약 조각 org.openapi.json 그대로(x-adds-to 칸은 위 UserItem · 결과 · ApprovalPolicy · System에)
   ...ORG_SCHEMAS,
+  // ---- 메일 설정 · 시험 발송(T-P4-303 · D-143 ③) — 계약 조각 auth-sso.openapi.json의 /org/mail 3개 그대로
+  ...MAIL_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

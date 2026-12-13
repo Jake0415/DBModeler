@@ -20,7 +20,7 @@ export const OUTBOX_LIMITS = Object.freeze({
   maxAttempts: 5,
   retryBaseSec: 30,
   retryMaxSec: 3600,
-  topics: ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done'] as const,
+  topics: ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request'] as const,
   /** 한 번에 가져올 행 */
   batch: 50,
 });
