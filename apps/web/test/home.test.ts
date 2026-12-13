@@ -93,10 +93,11 @@ describe('[BH-home-051] 역할별 배치 — home.html 231 ~ 235줄', () => {
     expect(href('후보 큐')).toBe('/candidates');
   });
 
-  it('[BH-home-008] 값의 API가 없는 섹션은 빈 상태 — 거짓 ‘처리할 일이 없습니다’ · 0건을 쓰지 않는다', async () => {
+  it('[BH-home-008] 값의 API가 없는 섹션(업무 영역 · 내 후보)은 빈 상태, 값을 읽지 못하면 접지 않고 실패 한 줄 — 거짓 ‘처리할 일이 없습니다’ · 0건을 쓰지 않는다(T-P4-107)', async () => {
     open('tmod');
     await screen.findByRole('heading', { level: 1, name: '홈' });
-    expect(screen.getAllByText(NOT_YET).length).toBeGreaterThanOrEqual(3);
+    expect(await screen.findByText('할 일 일부를 불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
+    expect(screen.getAllByText(NOT_YET).length).toBe(2);
     expect(document.body.textContent).not.toContain('처리할 일이 없습니다');
     expect(document.body.textContent).not.toMatch(/0건/);
   });
