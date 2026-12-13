@@ -446,6 +446,34 @@ describe('통합: SSO 전용 모드 · 비상 로그인', () => {
     }
   });
 
+  it('[BH-login-027] TP4302-R01 같은 관리자의 동시 비상 로그인 2건 — 교착(40P01) 없이 차례로 둘 다 성공 · 세션 2 · 성공 감사 2 · outbox 2', async () => {
+    const sess = await sessionsOf('adm1'), okAudit = await auditCount('관리자 비상 로그인'), ob = await outboxCount();
+    // 사용자 행 잠금을 잡은 첫 요청 안에서 둘째 요청을 보내고, 둘째가 잠금 대기(Lock)에 들어갈 때까지 첫 요청을 붙잡아 둔다 —
+    // 둘 다 공유 잠금이면 둘째는 기다리지 않고 지나가 자기 UPDATE에서 첫 요청의 공유 잠금을 기다린다(그 뒤 첫 요청 UPDATE에서 교착)
+    let second: ReturnType<typeof bg> | null = null, sawWait = false;
+    const waiting = async () => (await pg.owner.db.execute(sql`select count(*)::int as n from pg_locks where not granted`)).rows[0] as { n: number };
+    const hook = api.interleave('after', /from "iam"\."users" where .* for (share|no key update)/, async () => {
+      second = bg({ id: 'adm1', password: PW, why: '동시 2' });
+      for (let i = 0; i < 100 && !sawWait; i++) {
+        sawWait = (await waiting()).n > 0;
+        if (!sawWait) await new Promise((r) => setTimeout(r, 50));
+      }
+    });
+    try {
+      const first = await bg({ id: 'adm1', password: PW, why: '동시 1' });
+      expect(hook.fired).toBe(true);
+      expect(sawWait).toBe(true); // 둘째 요청이 실제로 첫 요청의 행 잠금을 기다렸다(경합이 일어났다)
+      const r2 = await second!;
+      expect([first.statusCode, r2.statusCode]).toEqual([200, 200]);
+      expect(sessionOf(first)).not.toBe(sessionOf(r2));
+    } finally {
+      hook.off();
+    }
+    expect(await sessionsOf('adm1')).toBe(sess + 2);
+    expect(await auditCount('관리자 비상 로그인')).toBe(okAudit + 2);
+    expect(await outboxCount()).toBe(ob + 2);
+  });
+
   it('[BH-login-026] SSO 계정 Admin · 임시 비밀번호 Admin은 자격 없음', async () => {
     await addUser(pg.db, { id: 'admtmp', roles: ['admin'], temp: true });
     const r = await bg({ id: 'admtmp', password: PW, why: '급함' });

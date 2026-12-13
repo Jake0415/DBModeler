@@ -122,11 +122,12 @@ export class AuthController implements OnModuleInit {
 
   /**
    * 비상 로그인 판정 — 정책 · 사용자 행(지금 유효한 잠김만, TP4302-01)으로 rules breakGlassCheck · passwordLoginGate.
-   * 트랜잭션 밖(빠른 거절)과 세션 만들기 직전(정책 공유 잠금 + 사용자 행 공유 잠금, TP4302-05) 두 번 같은 식으로 본다.
+   * 트랜잭션 밖(빠른 거절)과 세션 만들기 직전(정책 공유 잠금 → 사용자 행 FOR NO KEY UPDATE, TP4302-05 · R01) 두 번 같은 식으로 본다.
    */
   private async breakGlassJudge(q: Db | DbTx, userId: string, ip: string | null, inTx: boolean): Promise<BreakGlassJudge | null> {
     const policy = inTx ? await readPolicyForSession(q as DbTx) : await readPolicy(q);
-    const [who] = await breakGlassUsers(q, [userId], Date.now(), inTx);
+    // 트랜잭션 안은 startLogin의 UPDATE와 같은 잠금으로 먼저 잡는다(정책 공유 잠금 다음 — TP4302-R01)
+    const [who] = await breakGlassUsers(q, [userId], Date.now(), inTx ? 'no key update' : false);
     if (!who) return null; // 검증한 뒤 지워졌다
     const bg = breakGlassCheck(who, policy.breakGlassNets, ip, new Date(), todayStr());
     return { policy, bg, gate: passwordLoginGate(policy.mode, { breakGlass: true, eligible: bg.ok }) };

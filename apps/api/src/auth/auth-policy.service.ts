@@ -32,11 +32,15 @@ export function lockState(u: { status: string; lockUntil: Date | null }, now: nu
 
 /**
  * 비상 로그인 판정 입력(rules BreakGlassUser) — 사용자 행 + 역할. 잠김은 lockState로 ‘지금 유효한’ 값만 넘긴다(TP4302-01) —
- * 비상 로그인(auth.controller)과 SSO만 전환 재검사(update)가 이 한 함수를 쓴다. lock = 사용자 행을 공유 잠금하고 읽는다(트랜잭션 안).
+ * 비상 로그인(auth.controller)과 SSO만 전환 재검사(update)가 이 한 함수를 쓴다. lock = 사용자 행을 잠그고 읽는다(트랜잭션 안):
+ * - 'no key update' — 비상 로그인. 같은 트랜잭션이 뒤에서 그 행을 UPDATE(startLogin)하므로 처음부터 UPDATE와 같은 잠금을 잡는다(TP4302-R01) —
+ *   공유 잠금으로 읽고 뒤에서 올리면 같은 계정의 동시 비상 로그인 두 건이 서로의 공유 잠금을 기다려 교착(40P01). 이 잠금이면 둘째가 첫째의 커밋을 기다렸다가 차례로 판정한다.
+ * - 'share' — SSO만 전환 재검사. 읽기만 한다(여러 Admin 행).
+ * 잠금 순서는 한 가지 — 정책 advisory 잠금(저장 = 배타 · 세션 만들기 = 공유) 다음에 사용자 행. 저장과 비상 로그인은 advisory 잠금에서 이미 갈린다.
  */
-export async function breakGlassUsers(q: Pick<Db, 'select'> | DbTx, ids?: readonly string[], now: number = Date.now(), lock = false): Promise<BreakGlassUser[]> {
-  // 잠금은 따로 — 역할 집계(하위 질의의 array_agg)와 FOR SHARE를 한 문장에 둘 수 없다
-  if (lock && ids?.length) await (q as Db).select({ id: U.id }).from(U).where(inArray(U.id, [...ids])).for('share');
+export async function breakGlassUsers(q: Pick<Db, 'select'> | DbTx, ids?: readonly string[], now: number = Date.now(), lock: false | 'share' | 'no key update' = false): Promise<BreakGlassUser[]> {
+  // 잠금은 따로 — 역할 집계(하위 질의의 array_agg)와 행 잠금을 한 문장에 둘 수 없다
+  if (lock && ids?.length) await (q as Db).select({ id: U.id }).from(U).where(inArray(U.id, [...ids])).for(lock);
   const rows = await (q as Db).select({ u: U, roles: sql<string[]>`coalesce((select array_agg(r.role) from ${UR} r where r.user_id = ${U.id}), '{}')` })
     .from(U).where(ids ? inArray(U.id, [...ids]) : undefined);
   return rows.map(({ u, roles }) => {
@@ -96,7 +100,7 @@ export class AuthPolicyService {
       if (next.mode === 'sso') {
         // SSO만 — 비상 로그인할 수 있는 Admin이 한 명 이상(사용자 행을 잠그고 다시 읽는다, ux/14 104줄 · D-136 ①)
         const admins = (await tx.select({ id: UR.userId }).from(UR).where(eq(UR.role, 'admin'))).map((r) => r.id);
-        const users = admins.length ? await breakGlassUsers(tx, admins, Date.now(), true) : [];
+        const users = admins.length ? await breakGlassUsers(tx, admins, Date.now(), 'share') : [];
         if (!canUseSsoOnly(users, new Date(), todayStr())) {
           throw new AppError(409, 'CONFLICT_STATE', AUTH_POLICY_CONFLICT_TEXT.no_break_glass_admin, undefined, { reason: 'no_break_glass_admin' });
         }
