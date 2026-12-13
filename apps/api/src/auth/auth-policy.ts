@@ -1,8 +1,8 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import { AUTH_POLICY_DEFAULTS, PW_DAYS_ENV, pwDaysFromEnv, type AuthMode, type AuthPolicy, type SsoProviderConfig } from '@neodb/domain';
+import { AUTH_POLICY_DEFAULTS, type AuthMode, type AuthPolicy, type SsoProviderConfig } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
-import { IDLE_MIN } from './session.service.js';
+import { IDLE_MIN, effectivePwDays } from './session.service.js';
 
 type Q = Pick<Db, 'select'> | DbTx;
 const P = schema.authPolicy;
@@ -20,6 +20,18 @@ export interface PolicyRow {
   updatedBy: string | null;
 }
 
+/** 인증 방식 저장(AuthPolicyService.update — 배타)과 세션 만들기(로그인 · 비상 로그인 — 공유)가 함께 쓰는 잠금 키 */
+const POLICY_LOCK_KEY = sql`hashtext('iam.auth_policy')`;
+export const lockPolicyExclusive = (tx: DbTx) => tx.execute(sql`select pg_advisory_xact_lock(${POLICY_LOCK_KEY})`);
+/**
+ * 세션 만들기 직전의 정책(TP4302-05) — 저장과 같은 잠금을 공유로 잡고 다시 읽는다. 저장 중이면 커밋을 기다렸다가 커밋된 값을 본다 —
+ * 앞서 읽은 뒤 SSO만 전환 · 비상 접속 경로 변경이 커밋돼도 이전 정책으로 세션을 내주지 않는다. 로그인끼리는 서로 막지 않는다.
+ */
+export async function readPolicyForSession(tx: DbTx): Promise<PolicyRow> {
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(${POLICY_LOCK_KEY})`);
+  return readPolicy(tx);
+}
+
 export async function readPolicy(q: Q, lock = false): Promise<PolicyRow> {
   const base = (q as Db).select().from(P).where(eq(P.id, 1));
   const [r] = lock ? await base.for('update') : await base;
@@ -35,21 +47,15 @@ export async function readPolicy(q: Q, lock = false): Promise<PolicyRow> {
   };
 }
 
-/**
- * 비밀번호 기한 일수 — 환경 변수 NEODB_PW_DAYS가 있으면 그것(개발 · 시험이 당긴다, D-123 ⑥과 같은 방식), 없으면 행 값(기본 90).
- * 행 값은 화면에서 바꾸지 않는다(AuthPolicyBody에 칸이 없다) — 설치 때 정하는 설정값.
- */
-export function effectivePwDays(row: Pick<PolicyRow, 'pwDays'>, env: Readonly<Record<string, string | undefined>> = process.env): number {
-  const raw = env[PW_DAYS_ENV];
-  return raw !== undefined && raw.trim() !== '' ? pwDaysFromEnv(raw) : row.pwDays;
-}
+/** 비밀번호 기한 일수(NEODB_PW_DAYS → 행 값) — 가드(기한 지남 문구)도 쓰므로 SessionService 쪽에 둔다 */
+export { effectivePwDays };
 
 /**
- * 세션 남은 시간 값(SessionTiming) — idleMin은 세션 판정이 실제로 쓰는 유휴 분(SESSION_IDLE_MIN, SessionService)이다.
+ * 세션 남은 시간 값(SessionTiming) — idleMin은 세션 판정이 실제로 쓰는 유휴 분(SESSION_IDLE_MIN을 5 ~ 480으로 맞춘 IDLE_MIN, SessionService) 그대로(TP4302-09).
  * 알림 분(warnMin)은 행 값이되 유휴 분보다 작게(유휴가 짧게 설정된 개발 · 시험에서 알림이 만료보다 늦지 않게).
  */
 export function sessionTiming(row: Pick<PolicyRow, 'warnMin'>, expiresAt: Date): { idleMin: number; warnMin: number; absoluteExpiresAt: string } {
-  const idleMin = Math.min(480, Math.max(5, IDLE_MIN));
+  const idleMin = IDLE_MIN;
   const warnMin = Math.max(1, Math.min(30, row.warnMin, idleMin - 1));
   return { idleMin, warnMin, absoluteExpiresAt: expiresAt.toISOString() };
 }

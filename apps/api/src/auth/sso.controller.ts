@@ -43,7 +43,7 @@ class AuthController {
   @ApiOkResponse({ description: P.authSsoStart.ok.description, schema: ref('SsoStart'), headers: P.authSsoStart.ok.headers as never })
   @Get('sso/start')
   async ssoStart(@Query('returnTo') returnTo: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    const r = await this.sso.start({ returnTo, cookieOrigin: originOf(req) });
+    const r = await this.sso.start({ returnTo, cookieOrigin: originOf(req), oldSession: req.cookies?.[SESSION_COOKIE] });
     void reply.headers(SSO_START_HEADERS);
     reply.setCookie(SSO_FLOW_COOKIE, r.flowCookie, ssoFlowCookieOpts);
     return r.body;

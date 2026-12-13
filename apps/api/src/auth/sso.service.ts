@@ -35,7 +35,9 @@ const b64url = (b: Buffer) => b.toString('base64url');
 const nonceOf = (cookie: string, state: string) => b64url(createHash('sha256').update(`nonce:${cookie}:${state}`).digest());
 
 /** 시작 요청에서 쓰는 값 */
-export interface StartInput { returnTo: unknown; cookieOrigin: string }
+export interface StartInput { returnTo: unknown; cookieOrigin: string; oldSession?: string | undefined }
+/** 흐름 쿠키에 묶인 기존 세션 행 ID(start가 붙인 꼬리 — 흐름 확인을 통과한 쿠키에서만 쓴다) */
+const boundSessionId = (cookie: string | undefined): string | null => /^[A-Za-z0-9_-]+\.([0-9a-f]{64})$/.exec(cookie ?? '')?.[1] ?? null;
 /** 돌아오기 결과 — html(domain ssoReturnHtml로 만든 본문), 성공이면 새 세션 토큰 */
 export interface FinishResult { html: string; sessionToken: string | null }
 export interface FinishCtx { flowCookie: string | undefined; oldSession: string | undefined; ip: string | null; ua: string | undefined; origin: string }
@@ -113,7 +115,10 @@ export class SsoService implements OnModuleInit, OnApplicationShutdown {
     }
     const { provider } = pv;
     const state = b64url(randomBytes(SSO_STATE_BYTES));
-    const cookie = b64url(randomBytes(SSO_STATE_BYTES));
+    // 흐름 쿠키 = 무작위 32바이트 [+ '.' + 시작 때 실려 온 세션의 행 ID(토큰 SHA-256 — 원문이 아님)]. bind_hash가 쿠키 전체의 해시라
+    // 뒤 부분을 바꾸면 흐름 확인(state)에서 거절된다. 성공 트랜잭션이 그 세션을 지운다(TP4302-04 — ACS POST에는 Lax 세션 쿠키가 없다)
+    const oldSid = this.sessions.sessionIdOf(i.oldSession);
+    const cookie = b64url(randomBytes(SSO_STATE_BYTES)) + (oldSid ? `.${oldSid}` : '');
     let url: string, nonceHash: string | null = null, requestId: string | null = null, pkce: string | null = null;
     try {
       const secret = await this.secretOf(provider);
@@ -252,7 +257,8 @@ export class SsoService implements OnModuleInit, OnApplicationShutdown {
           const ins = await tx.insert(L).values({ issuer, subject: v.subject, userId: u.id }).onConflictDoNothing().returning({ s: L.subject });
           if (!ins.length) throw new SsoFail('link_conflict', 'link race', who);
         }
-        const t = await this.sessions.startSsoLogin(tx, { id: u.id, sessRev: u.sessRev }, { oldToken: c.oldSession, ip: c.ip ?? undefined, ua: c.ua });
+        // 옛 세션 ID 무효 — 이 요청에 실린 세션 쿠키(있으면) + 시작 때 흐름 쿠키에 묶어 둔 세션(TP4302-04). 흐름 쿠키는 consumeFlow가 이미 확인했다
+        const t = await this.sessions.startSsoLogin(tx, { id: u.id, sessRev: u.sessRev }, { oldToken: c.oldSession, oldSessionId: boundSessionId(c.flowCookie), ip: c.ip ?? undefined, ua: c.ua });
         // 읽은 뒤 회수 · 중지 · 기한 지남이 끼어들었다 — 상태 문구를 추측하지 않고 일반 실패 배너로(원인은 감사 · 로그)
         if ('refused' in t) throw new SsoFail('state', 'session refused (account changed concurrently)', who);
         await tx.update(L).set({ lastLoginAt: sql`now()` as never }).where(and(eq(L.issuer, issuer), eq(L.subject, v.subject)));

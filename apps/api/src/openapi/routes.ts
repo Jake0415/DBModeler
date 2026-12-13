@@ -99,7 +99,8 @@ function guardErrors(method: string, perm: PermMark | undefined, pwChangeAllowed
   if (perm === '@public') return out;
   out.push('AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED');
   if (actorChecked(method, perm, path)) out.push(ACTOR_MISMATCH_CODE);
-  if (!pwChangeAllowed) out.push('SESSION_PASSWORD_CHANGE_REQUIRED');
+  // 변경 전용 세션 — 임시 비밀번호 · 비밀번호 기한 지남(T-P4-302 TP4302-06)
+  if (!pwChangeAllowed) out.push('SESSION_PASSWORD_CHANGE_REQUIRED', 'SESSION_PASSWORD_EXPIRED');
   if (perm !== undefined && perm !== '@session') out.push('FORBIDDEN');
   return out;
 }

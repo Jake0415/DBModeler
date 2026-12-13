@@ -13,7 +13,7 @@
         "summary": "용어 자동분석 — 분해 · 제안",
         "description": "권한: model.view + 열람 범위(조회 전용도 분석은 한다 — BH-term-wizard-004). 아무것도 저장하지 않는다. 결재 중인 버전의 제출본을 볼 수 없는 사람은 403 FORBIDDEN_SCOPE(BH-term-wizard-081). 작업본 최신 순번(collab 최신본)에서 rules stdJudge로 판정한 행을 대상(TermTarget)으로 만들고 rules termLexicon · analyzeTerms를 부른다. 신청 번호(doc · openDoc)는 볼 수 있는 문서만 — 볼 수 없으면 null + openHidden. 조각을 고치거나 새 단어를 지정하면 chosen · options.newWords를 넣어 다시 부른다(바뀐 행만 보려면 rowKeys). 대상이 20,000행을 넘으면 400 VALIDATION_FORMAT(field entities). 행이 0건이면 빈 목록(화면이 BH-term-wizard-023 문구).",
         "x-perm": "model.view",
-        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "NOT_FOUND", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "SERVER_INTERNAL", "SERVER_UNAVAILABLE"],
+        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "NOT_FOUND", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "SERVER_INTERNAL", "SERVER_UNAVAILABLE"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "name": "ver", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }, { "$ref": "#/components/parameters/ActorId" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TermAnalysisRequest" }, "example": { "options": { "range": "todo" }, "entities": ["E1"] } } } },
         "responses": {
@@ -38,7 +38,7 @@
         "summary": "저장한 분석",
         "description": "권한: model.view + 열람 범위. 자기 것만 — 다른 사람의 것은 있는지도 알리지 않는다(없음 = 204 · 본문 없음, 404는 영역이 없을 때).**이 영역을 더 볼 수 없으면 저장한 행을 지우고 403 FORBIDDEN_SCOPE**(R-28 — 볼 수 없게 된 모델의 흔적을 남기지 않는다). 30일 지난 것은 없는 것으로 보고 지운다. 저장 본문에는 이름이 없다 — 화면은 termAnalysisRun 결과와 id로 맞춘다(사라진 id는 버린다). ETag = rev.",
         "x-perm": "model.view",
-        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "NOT_FOUND", "VALIDATION_FORMAT", "SERVER_INTERNAL"],
+        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "NOT_FOUND", "VALIDATION_FORMAT", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }],
         "responses": {
           "200": { "description": "저장한 분석", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TermDraftSaved" } } } },
@@ -52,7 +52,7 @@
         "summary": "분석 저장(자동 저장)",
         "description": "권한: model.view + 열람 범위. 사용자 · 업무 영역마다 하나. If-Match = 읽은 rev(저장한 것이 없으면 \"0\") — 다른 탭이 먼저 저장했으면 409 CONFLICT_STALE_REVISION. 본문 검사 domain parseTermDraft — 모르는 칸(이름 등)은 400 VALIDATION_FORMAT, 1MB 초과도 400.",
         "x-perm": "model.view",
-        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "NOT_FOUND", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "VALIDATION_REQUIRED_INPUT", "CONFLICT_STALE_REVISION", "SERVER_INTERNAL"],
+        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "NOT_FOUND", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "VALIDATION_REQUIRED_INPUT", "CONFLICT_STALE_REVISION", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/IfMatch" }, { "$ref": "#/components/parameters/ActorId" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TermDraft" }, "example": { "v": 2, "step": 3, "maxStep": 4, "ver": 4, "options": { "max": 5 }, "entities": ["E1"], "rows": { "attr:E1:A1": { "inc": true, "words": ["제출", "일자"] } }, "requests": { "term:attr:E1:A1": true }, "filter": "comb", "listAll": false, "current": "attr:E1:A1", "docIds": [] } } } },
         "responses": {
@@ -66,7 +66,7 @@
         "summary": "저장한 분석 지우기(‘새로 분석’)",
         "description": "권한: model.view. 자기 것만. 없어도 204. 열람 범위를 잃은 영역의 것도 지울 수 있다(범위를 묻지 않는다).",
         "x-perm": "model.view",
-        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "SERVER_INTERNAL"],
+        "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "SESSION_ACTOR_MISMATCH", "VALIDATION_MALFORMED", "VALIDATION_FORMAT", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/ActorId" }],
         "responses": {
           "204": { "description": "지움" },

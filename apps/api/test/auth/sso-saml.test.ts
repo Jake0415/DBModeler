@@ -57,6 +57,12 @@ describe('[T-P4-302] SAML 응답 검증', () => {
     expect(await run({ destination: 'https://other-sp.test/acs' })).toMatchObject({ ok: false, reason: 'audience' });
   });
 
+  it('[BH-login-023] TP4302-02 Destination은 XML 파서로 — 작은따옴표 속성도 대조 · bearer Recipient ≠ ACS면 audience', async () => {
+    expect(await run({ destination: 'https://other-sp.test/acs', singleQuote: true })).toMatchObject({ ok: false, reason: 'audience' });
+    expect((await run({ singleQuote: true })).ok).toBe(true);
+    expect(await run({ recipient: 'https://other-sp.test/acs' })).toMatchObject({ ok: false, reason: 'audience' });
+  });
+
   it('[BH-login-023] 발급자 불일치는 issuer', async () => {
     expect(await run({ issuer: 'https://evil-idp.test', responseIssuer: 'https://evil-idp.test' })).toMatchObject({ ok: false, reason: 'issuer' });
   });
@@ -68,8 +74,11 @@ describe('[T-P4-302] SAML 응답 검증', () => {
     expect((await run({ validSec: -30 })).ok).toBe(true);
   });
 
-  it('[BH-login-023] 불변 식별자가 아닌 NameID(transient)는 no_subject', async () => {
+  it('[BH-login-023] TP4302-03 NameID는 persistent 형식만 — transient · 이메일 · unspecified · 형식 없음은 no_subject', async () => {
     expect(await run({ nameIdFormat: NAMEID_TRANSIENT })).toMatchObject({ ok: false, reason: 'no_subject' });
+    expect(await run({ nameIdFormat: 'urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress' })).toMatchObject({ ok: false, reason: 'no_subject' });
+    expect(await run({ nameIdFormat: 'urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified' })).toMatchObject({ ok: false, reason: 'no_subject' });
+    expect(await run({ nameIdFormat: null })).toMatchObject({ ok: false, reason: 'no_subject' });
   });
 
   it('[BH-login-022] AuthnRequest 주소 — IdP 주소로, RelayState = state, ID = 흐름 요청 ID', async () => {
@@ -83,14 +92,23 @@ describe('[T-P4-302] SAML 응답 검증', () => {
     expect(req).toContain(`<saml:Issuer xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">${SP}</saml:Issuer>`);
   });
 
-  it('[BH-login-023] 재생 기록 보관 끝 = Conditions · SubjectConfirmationData NotOnOrAfter 중 늦은 것 + 60초(라이브러리 값보다 짧지 않게, 하루로 자름)', () => {
+  it('[BH-login-023] TP4302-08 재생 기록 보관 끝 = 검증된 단언의 Conditions · bearer SubjectConfirmationData NotOnOrAfter 중 늦은 것 + 60초(계약식 그대로)', async () => {
+    const A = 'xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"';
+    const xml = (c: string, s: string) => `<saml:Assertion ${A}><saml:Subject><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo='_r' NotOnOrAfter='${s}'/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="x" NotOnOrAfter="${c}"/></saml:Assertion>`;
     const t = Date.parse('2026-12-13T00:00:00Z');
-    const xml = (c: string, s: string) => `<saml:Conditions NotBefore="x" NotOnOrAfter="${c}"/><saml:SubjectConfirmationData InResponseTo="_r" NotOnOrAfter="${s}"/>`;
-    const lib = t + 300_000 + 60_000; // 라이브러리 = 이른 쪽(Conditions) + 60초
-    expect(samlSeenUntil(xml('2026-12-13T00:05:00Z', '2026-12-13T00:10:00Z'), lib)).toBe(t + 600_000 + 60_000);
-    expect(samlSeenUntil(xml('2026-12-13T00:01:00Z', '2026-12-13T00:01:00Z'), lib)).toBe(lib);
-    expect(samlSeenUntil(xml('2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z'), lib)).toBe(lib + 86_400_000);
-    expect(samlSeenUntil('<x/>', lib)).toBe(lib);
+    expect(await samlSeenUntil(xml('2026-12-13T00:05:00Z', '2026-12-13T00:10:00Z'))).toBe(t + 600_000 + 60_000);
+    expect(await samlSeenUntil(xml('2026-12-13T00:10:00Z', '2026-12-13T00:05:00Z'))).toBe(t + 600_000 + 60_000);
+    // 하루 상한 없음 — 계약식(늦은 값 + 60초) 그대로
+    expect(await samlSeenUntil(xml('2099-01-01T00:00:00Z', '2026-12-13T00:05:00Z'))).toBe(Date.parse('2099-01-01T00:00:00Z') + 60_000);
+    expect(await samlSeenUntil(`<saml:Assertion ${A}/>`)).toBeNull();
+  });
+
+  it('[BH-login-023] TP4302-08 검증 경로 — 재생 기록 보관 끝은 SubjectConfirmationData가 더 늦으면 그 값 + 60초', async () => {
+    const seen = seenStore();
+    expect((await run({ validSec: 300, scdValidSec: 900 }, REQ, seen)).ok).toBe(true);
+    const exp = [...seen.store.values()][0]!;
+    expect(exp).toBeGreaterThan(Date.now() + 900_000);
+    expect(exp).toBeLessThanOrEqual(Date.now() + 961_000);
   });
 
   it('오류 문구 → 원인(알 수 없는 오류는 idp_error)', () => {

@@ -59,7 +59,7 @@ describe('T-P4-001 공통표준 코드 목록(F-1262) — dictionarySearchItems'
     expect(param('org').description).toMatch(/‘-’[^]*표기 없음/);
     expect(param('part')).toMatchObject({ in: 'query', required: false, schema: { type: 'string', enum: [...COMMON_CODE_PARTS] } });
     for (const n of ['org', 'part']) expect(param(n).description, n).toMatch(/kind=code · src=common[^]*VALIDATION_FORMAT/);
-    expect(op['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL']);
+    expect(op['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'SESSION_PASSWORD_EXPIRED', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL']);
   });
   it('[BH-std-common-004] 검색 항목 칸 — 코드값 수 · 원문 일부 · 소관기관(null = —) · 연결 용어 수 · 보완 담음(선택 칸) + 신청 중은 기존 pending', () => {
     const s = dict.components.schemas.DictSearchItem!;
@@ -120,7 +120,7 @@ describe('T-P4-001 엑셀 가져오기 기준본(F-1271 · F-1272) — dict-batc
     expect(get!.responses['200']!.content!['application/json']!.schema).toEqual({ $ref: '#/components/schemas/DictBaseline' });
     expect(get!.responses['204']).toBeDefined();
     expect(get!.description).toMatch(/내가 내려받은[^]*가장 최근/);
-    expect(get!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'FORBIDDEN', 'VALIDATION_FORMAT', 'SERVER_INTERNAL']);
+    expect(get!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'SESSION_PASSWORD_EXPIRED', 'FORBIDDEN', 'VALIDATION_FORMAT', 'SERVER_INTERNAL']);
     expect(batch.components.schemas.DictBatchKind!.enum).toEqual([...DICT_BATCH_KINDS]);
   });
   it('[BH-excel-import-003] DictBaseline 모양 — id · kind · at · by · byName · itemsN · scopeLabel · narrowed', () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { and, desc, eq, like } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, like, ne, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { apiError, AUTH_POLICY_CONFLICT_TEXT, SSO_ERROR_ID_RE } from '@neodb/domain';
 import { SESSION_COOKIE } from '../../src/auth/session.service.js';
@@ -50,8 +50,8 @@ const sessionOf = (res: { cookies: Array<{ name: string; value: string }> }) => 
 /** 돌아오기 HTML의 이동할 곳(속성 인코딩을 푼 값) */
 const target = (html: string) => /content="0;url=([^"]*)"/.exec(html)?.[1]?.replace(/&amp;/g, '&') ?? '';
 
-async function startSaml(returnTo?: string) {
-  const res = await inject({ method: 'GET', url: `/api/v1/auth/sso/start${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}` });
+async function startSaml(returnTo?: string, session?: string) {
+  const res = await inject({ method: 'GET', url: `/api/v1/auth/sso/start${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`, ...(session ? { cookies: { [SESSION_COOKIE]: session } } : {}) });
   const body = res.json() as { url: string; method: string; protocol: string; fields: unknown };
   const u = new URL(body.url);
   const xml = inflateRawSync(Buffer.from(u.searchParams.get('SAMLRequest')!, 'base64')).toString('utf8');
@@ -65,6 +65,9 @@ const assertion = (f: { requestId: string }, subject: string, attrs: Record<stri
   samlResponse(key, { issuer: SAML_ISS, audience: SP, acsUrl: ACS, inResponseTo: f.requestId, subject, attrs });
 const lastAudit = async (act: string) => (await pg.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.act, act)).orderBy(desc(schema.auditEvents.id)).limit(1))[0];
 const links = (userId: string) => pg.db.select().from(schema.ssoLinks).where(eq(schema.ssoLinks.userId, userId));
+const sessionsOf = async (userId: string) => (await pg.db.select({ n: count() }).from(schema.sessions).where(eq(schema.sessions.userId, userId)))[0]!.n;
+const auditCount = async (act: string) => (await pg.db.select({ n: count() }).from(schema.auditEvents).where(eq(schema.auditEvents.act, act)))[0]!.n;
+const outboxCount = async () => (await pg.db.select({ n: count() }).from(schema.outboxEvents).where(eq(schema.outboxEvents.topic, 'auth.break_glass')))[0]!.n;
 
 beforeAll(async () => {
   secrets = join(mkdtempSync(join(tmpdir(), 'neodb-sso-it-')), 'secrets');
@@ -158,6 +161,25 @@ describe('통합: SAML 돌아오기 · 계정 연결', () => {
     expect(target(r.body)).toBe('/');
     expect((await api.me(sessionOf(r)!)).body).toMatchObject({ id: 'sso1' });
     expect(await links('sso2')).toEqual([]);
+  });
+
+  it('[BH-login-022] TP4302-04 세션 고정 — 시작 때 실려 온 기존 세션은 ACS POST에 세션 쿠키가 없어도(SameSite=Lax) 성공 트랜잭션에서 폐기', async () => {
+    const old = (await api.login('loc1', PW)).cookie!;
+    expect((await api.me(old)).status).toBe(200);
+    const f = await startSaml('/', old);
+    // 흐름 쿠키는 기존 세션 토큰 원문을 싣지 않는다
+    expect(f.cookie).not.toContain(old);
+    // 실패한 돌아오기(서명 위조)는 기존 세션을 건드리지 않는다
+    const bad = await startSaml('/', old);
+    expect(sessionOf(await acs(assertion(bad, 'p-sso1', { employee_no: 'SSO1' }, forger), bad.state, bad.cookie))).toBeNull();
+    expect((await api.me(old)).status).toBe(200);
+    const r = await acs(assertion(f, 'p-sso1', { employee_no: 'SSO1' }), f.state, f.cookie);
+    const sid = sessionOf(r)!;
+    expect(sid).toBeTruthy();
+    expect(sid).not.toBe(old);
+    expect((await api.me(old)).status).toBe(401);
+    expect(await pg.db.select().from(schema.sessions).where(eq(schema.sessions.id, sha(old)))).toEqual([]);
+    expect((await api.me(sid)).body).toMatchObject({ id: 'sso1' });
   });
 
   it('[BH-login-023] 재생 — 같은 RelayState(흐름)를 다시 쓰면 실패 배너 + 오류 ID, 원인 replay는 감사에만', async () => {
@@ -347,6 +369,83 @@ describe('통합: SSO 전용 모드 · 비상 로그인', () => {
     expect(o!.payload).toMatchObject({ userId: 'adm2', name: '시험 adm2', why: 'SSO 서버 응답 없음', auditId: String(a.id) });
   });
 
+  it('[BH-login-026] TP4302-01 실패 잠금 시간이 지난 Admin은 잠김이 아니다 — 시간 안은 잠김 응답, 관리자 잠금(시각 없음)은 자격 없음', async () => {
+    await addUser(pg.db, { id: 'admlk', roles: ['admin'] });
+    const lock = (until: Date | null) => pg.db.update(schema.users).set({ status: 'locked', fails: 5, lockUntil: until }).where(eq(schema.users.id, 'admlk'));
+    try {
+      await lock(new Date(Date.now() + 600_000));
+      expect((await bg({ id: 'admlk', password: PW, why: '급함' })).json()).toMatchObject({ code: 'AUTH_ACCOUNT_LOCKED' });
+      await lock(null);
+      expect((await bg({ id: 'admlk', password: PW, why: '급함' })).json()).toEqual(apiError('AUTH_SSO_ONLY'));
+      expect((await lastAudit('비상 로그인 거절'))!.why).toMatch(/^locked · /);
+      await lock(new Date(Date.now() - 60_000));
+      const r = await bg({ id: 'admlk', password: PW, why: 'SSO 장애' });
+      expect(r.statusCode).toBe(200);
+      const [u] = await pg.db.select().from(schema.users).where(eq(schema.users.id, 'admlk'));
+      expect(u).toMatchObject({ status: 'active', fails: 0, lockUntil: null });
+    } finally {
+      // 뒤 시험(비상 Admin 재검사)의 local Admin 목록에서 빠지게
+      await pg.db.update(schema.users).set({ auth: 'sso', status: 'active', lockUntil: null }).where(eq(schema.users.id, 'admlk'));
+    }
+  });
+
+  it('[BH-login-020] TP4302-05 일반 로그인 — 정책을 읽은 뒤 SSO만으로 바뀌어 커밋되면 세션 만들기 직전 재확인으로 403 · 세션 없음', async () => {
+    await samlPolicy('both');
+    const before = await sessionsOf('loc1');
+    const hook = api.interleave('after', /from "iam"\."auth_policy"/, () => samlPolicy('sso'));
+    try {
+      const r = await api.login('loc1', PW);
+      expect(hook.fired).toBe(true);
+      expect(r.status).toBe(403);
+      expect(r.body).toEqual(apiError('AUTH_SSO_ONLY'));
+    } finally {
+      hook.off();
+    }
+    expect(await sessionsOf('loc1')).toBe(before);
+  });
+
+  it('[BH-login-026] TP4302-05 비상 로그인 — 자격을 본 뒤 허용 경로가 바뀌어 커밋되면 세션 없이 403(network) · 성공 감사 없음', async () => {
+    const before = await sessionsOf('adm2'), okBefore = await auditCount('관리자 비상 로그인');
+    const hook = api.interleave('after', /from "iam"\."auth_policy"/, () => samlPolicy('sso', { breakGlassNets: ['10.9.9.0/24'] }));
+    try {
+      const r = await bg({ id: 'adm2', password: PW, why: '경합' }, { remoteAddress: '192.168.1.5' });
+      expect(hook.fired).toBe(true);
+      expect(r.statusCode).toBe(403);
+      expect(r.json()).toEqual(apiError('AUTH_SSO_ONLY'));
+    } finally {
+      hook.off();
+    }
+    expect((await lastAudit('비상 로그인 거절'))!.why).toBe('network · 경합');
+    expect(await sessionsOf('adm2')).toBe(before);
+    expect(await auditCount('관리자 비상 로그인')).toBe(okBefore);
+  });
+
+  it('[BH-login-027] TP4302-07 감사 · outbox 저장이 실패하면 500 — 새 세션 · 성공 감사 · outbox가 남지 않고 이 기기의 기존 세션은 그대로', async () => {
+    await samlPolicy('both');
+    const old = (await api.login('adm2', PW)).cookie!;
+    await samlPolicy('sso');
+    const cases = [
+      { why: 'TP4302-07 감사 실패', code: 'SERVER_AUDIT_FAILED', ddl: sql.raw(`alter table audit.events add constraint tp4302_07 check (why is distinct from 'TP4302-07 감사 실패')`), drop: sql.raw('alter table audit.events drop constraint tp4302_07') },
+      { why: 'TP4302-07 outbox 실패', code: 'SERVER_INTERNAL', ddl: sql.raw(`alter table outbox.events add constraint tp4302_07 check (payload->>'why' is distinct from 'TP4302-07 outbox 실패')`), drop: sql.raw('alter table outbox.events drop constraint tp4302_07') },
+    ];
+    for (const c of cases) {
+      await pg.owner.db.execute(c.ddl);
+      try {
+        const sess = await sessionsOf('adm2'), okAudit = await auditCount('관리자 비상 로그인'), ob = await outboxCount();
+        const r = await inject({ method: 'POST', url: '/api/v1/auth/break-glass', payload: { id: 'adm2', password: PW, why: c.why }, cookies: { [SESSION_COOKIE]: old } });
+        expect(r.statusCode).toBe(500);
+        expect(r.json()).toMatchObject({ code: c.code });
+        expect(sessionOf(r)).toBeNull();
+        expect(await sessionsOf('adm2')).toBe(sess);
+        expect(await auditCount('관리자 비상 로그인')).toBe(okAudit);
+        expect(await outboxCount()).toBe(ob);
+        expect((await api.me(old)).status).toBe(200);
+      } finally {
+        await pg.owner.db.execute(c.drop);
+      }
+    }
+  });
+
   it('[BH-login-026] SSO 계정 Admin · 임시 비밀번호 Admin은 자격 없음', async () => {
     await addUser(pg.db, { id: 'admtmp', roles: ['admin'], temp: true });
     const r = await bg({ id: 'admtmp', password: PW, why: '급함' });
@@ -366,10 +465,22 @@ describe('통합: 비밀번호 기한 · 세션 남은 시간', () => {
     const sid = r.cookie!;
     const me = await api.me(sid);
     expect(me.body).toMatchObject({ pwChangeRequired: true, pwChangeReason: 'expired', pwAgeDays: 91, pwDays: 90 });
-    expect((await api.call('GET', '/api/v1/notifications', { cookie: sid })).status).toBe(403);
+    // TP4302-06 기한 지남은 만료 전용 코드(임시 비밀번호는 SESSION_PASSWORD_CHANGE_REQUIRED — 아래 시험)
+    const blocked = await api.call('GET', '/api/v1/notifications', { cookie: sid });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body).toEqual(apiError('SESSION_PASSWORD_EXPIRED', { days: 90 }));
     const ch = await api.call('POST', '/api/v1/auth/password', { cookie: sid, body: { current: PW, next: PW2 } });
     expect(ch.status).toBe(200);
     expect((await api.me(ch.cookie!)).body).toMatchObject({ pwChangeRequired: false, pwChangeReason: null, pwAgeDays: 0 });
+  });
+
+  it('[BH-login-029] TP4302-06 임시 비밀번호 변경 전용 세션은 SESSION_PASSWORD_CHANGE_REQUIRED(기한 지남과 다른 코드)', async () => {
+    await addUser(pg.db, { id: 'tmp29', temp: true });
+    const r = await api.login('tmp29', PW);
+    expect(r.body).toMatchObject({ pwChangeRequired: true, pwChangeReason: 'temp' });
+    const blocked = await api.call('GET', '/api/v1/notifications', { cookie: r.cookie! });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body).toEqual(apiError('SESSION_PASSWORD_CHANGE_REQUIRED'));
   });
 
   it('[BH-login-029] 기한 일수는 NEODB_PW_DAYS로 당길 수 있다', async () => {
@@ -442,6 +553,31 @@ describe('통합: 인증 방식 읽기 · 저장(users)', () => {
     } finally {
       for (const id of ['adm1', 'adm2', 'admtmp']) await pg.db.update(schema.users).set({ auth: 'local' }).where(eq(schema.users.id, id));
       await pg.db.update(schema.users).set({ pwTemp: false, pwTempUntil: null }).where(eq(schema.users.id, 'admsolo'));
+    }
+  });
+
+  it('TP4302-01 SSO만 전환 재검사 — 실패 잠금 시간이 지난 local Admin은 비상 로그인 자격으로 센다(시간 안이면 409)', async () => {
+    await addUser(pg.db, { id: 'admexp', roles: ['admin'] });
+    const a = (await api.login('adm1', PW)).cookie!;
+    // admexp 말고 local Admin을 모두 SSO 계정으로 — 남은 비상 로그인 후보는 admexp 하나
+    const admins = (await pg.db.select({ id: schema.userRoles.userId }).from(schema.userRoles).where(eq(schema.userRoles.role, 'admin'))).map((r) => r.id);
+    const others = (await pg.db.select({ id: schema.users.id }).from(schema.users).where(and(inArray(schema.users.id, admins), ne(schema.users.id, 'admexp'), eq(schema.users.auth, 'local')))).map((r) => r.id);
+    await pg.db.update(schema.users).set({ auth: 'sso' }).where(inArray(schema.users.id, others));
+    const lock = (ms: number) => pg.db.update(schema.users).set({ status: 'locked', fails: 5, lockUntil: new Date(Date.now() + ms) }).where(eq(schema.users.id, 'admexp'));
+    const put = async () => {
+      const cur = await api.call('GET', '/api/v1/auth/policy', { cookie: a });
+      return api.call('PUT', '/api/v1/auth/policy', { cookie: a, body: body('sso'), headers: { 'if-match': String(cur.body.rev), 'x-neodb-actor': 'adm1' } });
+    };
+    try {
+      await lock(600_000);
+      expect((await put()).body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'no_break_glass_admin' } });
+      await lock(-60_000);
+      const ok = await put();
+      expect(ok.status).toBe(200);
+      expect(ok.body).toMatchObject({ mode: 'sso' });
+    } finally {
+      await pg.db.update(schema.users).set({ auth: 'local' }).where(inArray(schema.users.id, others));
+      await pg.db.update(schema.users).set({ status: 'active', fails: 0, lockUntil: null, auth: 'sso' }).where(eq(schema.users.id, 'admexp'));
     }
   });
 });

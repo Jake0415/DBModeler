@@ -109,7 +109,8 @@ describe('[TPF138-01] 로그인 실패 응답 — 최소 응답 시간 바닥', 
   const db = {
     // 인증 방식 행(T-P4-302 — iam.auth_policy)은 없음(ID만) — 사용자 행 읽기만 시간이 든다
     select: () => ({ from: (t: unknown) => ({ where: async () => { if (t === schema.authPolicy) return []; vi.advanceTimersByTime(3); return rows; } }) }),
-    transaction: async (fn: (tx: unknown) => Promise<unknown>) => { vi.advanceTimersByTime(2); return fn({}); },
+    // 세션 만들기 직전 정책 재확인(TP4302-05 — 공유 잠금 + 인증 방식 행 다시 읽기)도 같은 가짜로
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => { vi.advanceTimersByTime(2); return fn({ execute: async () => [], select: db.select }); },
   };
   const req = { ip: '10.0.0.1', cookies: {}, headers: {} } as never;
   const res = { setCookie: vi.fn() } as never;

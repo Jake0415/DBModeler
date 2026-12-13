@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { schema } from '@neodb/db';
 import { effectivePwDays, policyDto, readPolicy, sessionTiming, type PolicyRow } from '../../src/auth/auth-policy.js';
+import { IDLE_MIN, idleMinOf } from '../../src/auth/session.service.js';
 
 // T-P4-302 — 인증 방식 행 읽기 · 비밀번호 기한 일수 · 세션 남은 시간 값(MeAuthFields · AuthPolicy)
 const row: PolicyRow = { mode: 'local', sso: null, breakGlassNets: [], pwDays: 90, idleMin: 30, warnMin: 5, rev: 0, updatedAt: null, updatedBy: null };
@@ -18,6 +19,15 @@ describe('[T-P4-302] 인증 방식 행 · 기한 · 세션 값', () => {
     const at = new Date('2026-12-13T03:00:00Z');
     expect(sessionTiming({ warnMin: 5 }, at)).toEqual({ idleMin: 30, warnMin: 5, absoluteExpiresAt: '2026-12-13T03:00:00.000Z' });
     expect(sessionTiming({ warnMin: 60 }, at).warnMin).toBe(29);
+  });
+
+  it('[BH-login-004] TP4302-09 유휴 분은 세션 판정과 응답이 같은 값 — SESSION_IDLE_MIN을 한 번 5 ~ 480(정수)으로 맞춰 둘 다 쓴다', () => {
+    expect(idleMinOf('2')).toBe(5);
+    expect(idleMinOf('600')).toBe(480);
+    expect(idleMinOf('45.7')).toBe(45);
+    expect(idleMinOf(undefined)).toBe(30);
+    expect(idleMinOf('abc')).toBe(30);
+    expect(sessionTiming({ warnMin: 5 }, new Date(0)).idleMin).toBe(IDLE_MIN);
   });
 
   it('행이 없으면 ID만 · rev 0, 있으면 저장 모양(IdP 주소 원문) · ID만이면 sso null', async () => {

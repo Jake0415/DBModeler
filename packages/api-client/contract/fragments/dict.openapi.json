@@ -20,6 +20,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
           "SERVER_INTERNAL"
@@ -356,6 +357,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "VALIDATION_FORMAT",
           "NOT_FOUND",
           "SERVER_INTERNAL"
@@ -520,6 +522,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL"
         ],
         "responses": {

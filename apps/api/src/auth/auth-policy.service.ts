@@ -7,7 +7,7 @@ import { baseCtx } from './guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { parseRev } from '../org/org-input.js';
-import { policyDto, readPolicy, type PolicyRow } from './auth-policy.js';
+import { lockPolicyExclusive, policyDto, readPolicy, type PolicyRow } from './auth-policy.js';
 import { SessionService, todayStr } from './session.service.js';
 
 const U = schema.users, UR = schema.userRoles, P = schema.authPolicy;
@@ -20,11 +20,32 @@ const auditVal = (p: Pick<AuthPolicyBody, 'mode' | 'sso' | 'breakGlassNets'>) =>
 });
 const same = (a: PolicyRow, b: AuthPolicyBody) => JSON.stringify(auditVal(a)) === JSON.stringify(auditVal(b));
 
-/** 비상 로그인 판정 입력(rules BreakGlassUser) — 사용자 행 + 역할 */
-export async function breakGlassUsers(q: Pick<Db, 'select'> | DbTx, ids?: readonly string[]): Promise<BreakGlassUser[]> {
+/**
+ * 지금 유효한 잠김(TP4302-01) — 실패 잠금(lock_until 있음)은 그 시각 전까지만, 관리자 잠금(status locked · lock_until 없음)은 풀 때까지.
+ * 실패 잠금 시간이 지난 행은 DB에 status locked로 남아 있어도(다음 로그인 성공이 푼다) 잠김이 아니다 — 로그인(auth.controller checkPassword)과 같은 기준.
+ * 시각 없는 locked는 지금 코드가 만들지 않지만(잠금은 실패 잠금뿐) 비상 로그인은 더 엄격하게 잠김으로 본다.
+ */
+export function lockState(u: { status: string; lockUntil: Date | null }, now: number): 'locked' | 'open' {
+  if (u.lockUntil !== null) return u.lockUntil.getTime() > now ? 'locked' : 'open';
+  return u.status === 'locked' ? 'locked' : 'open';
+}
+
+/**
+ * 비상 로그인 판정 입력(rules BreakGlassUser) — 사용자 행 + 역할. 잠김은 lockState로 ‘지금 유효한’ 값만 넘긴다(TP4302-01) —
+ * 비상 로그인(auth.controller)과 SSO만 전환 재검사(update)가 이 한 함수를 쓴다. lock = 사용자 행을 공유 잠금하고 읽는다(트랜잭션 안).
+ */
+export async function breakGlassUsers(q: Pick<Db, 'select'> | DbTx, ids?: readonly string[], now: number = Date.now(), lock = false): Promise<BreakGlassUser[]> {
+  // 잠금은 따로 — 역할 집계(하위 질의의 array_agg)와 FOR SHARE를 한 문장에 둘 수 없다
+  if (lock && ids?.length) await (q as Db).select({ id: U.id }).from(U).where(inArray(U.id, [...ids])).for('share');
   const rows = await (q as Db).select({ u: U, roles: sql<string[]>`coalesce((select array_agg(r.role) from ${UR} r where r.user_id = ${U.id}), '{}')` })
     .from(U).where(ids ? inArray(U.id, [...ids]) : undefined);
-  return rows.map(({ u, roles }) => ({ id: u.id, status: u.status, roles, auth: u.auth, hasPassword: !!u.pwHash, until: u.until, pwTemp: u.pwTemp, lockUntil: u.lockUntil }));
+  return rows.map(({ u, roles }) => {
+    const locked = lockState(u, now) === 'locked';
+    return {
+      id: u.id, status: u.status === 'locked' && !locked ? 'active' : u.status, roles, auth: u.auth, hasPassword: !!u.pwHash, until: u.until, pwTemp: u.pwTemp,
+      lockUntil: locked ? u.lockUntil : null,
+    };
+  });
 }
 
 /**
@@ -67,7 +88,7 @@ export class AuthPolicyService {
     if (!plan.ok) throw new AppError(plan.status, plan.error.code, plan.error.message, plan.error.field, plan.error.detail);
     const next = plan.store;
     return this.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('iam.auth_policy'))`);
+      await lockPolicyExclusive(tx);
       const me = await this.recheck(tx, actor, origin.rev ?? -1);
       const cur = await readPolicy(tx, true);
       if (cur.rev !== rev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: cur.rev } });
@@ -75,8 +96,7 @@ export class AuthPolicyService {
       if (next.mode === 'sso') {
         // SSO만 — 비상 로그인할 수 있는 Admin이 한 명 이상(사용자 행을 잠그고 다시 읽는다, ux/14 104줄 · D-136 ①)
         const admins = (await tx.select({ id: UR.userId }).from(UR).where(eq(UR.role, 'admin'))).map((r) => r.id);
-        if (admins.length) await tx.select({ id: U.id }).from(U).where(inArray(U.id, admins)).for('share');
-        const users = admins.length ? await breakGlassUsers(tx, admins) : [];
+        const users = admins.length ? await breakGlassUsers(tx, admins, Date.now(), true) : [];
         if (!canUseSsoOnly(users, new Date(), todayStr())) {
           throw new AppError(409, 'CONFLICT_STATE', AUTH_POLICY_CONFLICT_TEXT.no_break_glass_admin, undefined, { reason: 'no_break_glass_admin' });
         }

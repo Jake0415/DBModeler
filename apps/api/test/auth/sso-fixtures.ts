@@ -19,9 +19,16 @@ export function testKey(kid = 'k1'): TestKey {
 // ---- SAML
 export interface SamlOpts {
   issuer: string; audience: string; acsUrl: string; inResponseTo: string; subject: string;
-  nameIdFormat?: string; assertionId?: string; destination?: string | null;
+  /** null이면 Format 속성을 넣지 않는다 */
+  nameIdFormat?: string | null; assertionId?: string; destination?: string | null;
+  /** Destination 속성을 작은따옴표로 */
+  singleQuote?: boolean;
+  /** bearer SubjectConfirmationData Recipient(기본 acsUrl) */
+  recipient?: string;
   /** 지금부터 몇 초 뒤까지 유효(음수면 이미 지남) */
   validSec?: number; notBeforeSec?: number;
+  /** bearer SubjectConfirmationData NotOnOrAfter(초 — 기본 validSec) */
+  scdValidSec?: number;
   attrs?: Record<string, string>;
   /** 서명 안 함 */
   unsigned?: boolean;
@@ -38,13 +45,15 @@ export const NAMEID_TRANSIENT = 'urn:oasis:names:tc:SAML:2.0:nameid-format:trans
 export function samlResponse(key: TestKey, o: SamlOpts): string {
   const aid = o.assertionId ?? `_a${createHash('sha1').update(String(Math.random())).digest('hex')}`;
   const valid = o.validSec ?? 300, nb = o.notBeforeSec ?? -60;
-  const dest = o.destination === null ? '' : ` Destination="${o.destination ?? o.acsUrl}"`;
+  const q = o.singleQuote ? "'" : '"';
+  const dest = o.destination === null ? '' : ` Destination=${q}${o.destination ?? o.acsUrl}${q}`;
+  const fmt = o.nameIdFormat === null ? '' : ` Format="${o.nameIdFormat ?? NAMEID_PERSISTENT}"`;
   const attrs = Object.entries(o.attrs ?? {}).map(([k, v]) => `<saml:Attribute Name="${k}"><saml:AttributeValue>${v}</saml:AttributeValue></saml:Attribute>`).join('');
   const assertion =
     `<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${aid}" Version="2.0" IssueInstant="${iso(0)}">` +
     `<saml:Issuer>${o.issuer}</saml:Issuer>` +
-    `<saml:Subject><saml:NameID Format="${o.nameIdFormat ?? NAMEID_PERSISTENT}">${o.subject}</saml:NameID>` +
-    `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="${o.inResponseTo}" NotOnOrAfter="${iso(valid)}" Recipient="${o.acsUrl}"/></saml:SubjectConfirmation></saml:Subject>` +
+    `<saml:Subject><saml:NameID${fmt}>${o.subject}</saml:NameID>` +
+    `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="${o.inResponseTo}" NotOnOrAfter="${iso(o.scdValidSec ?? valid)}" Recipient="${o.recipient ?? o.acsUrl}"/></saml:SubjectConfirmation></saml:Subject>` +
     `<saml:Conditions NotBefore="${iso(nb)}" NotOnOrAfter="${iso(valid)}"><saml:AudienceRestriction><saml:Audience>${o.audience}</saml:Audience></saml:AudienceRestriction></saml:Conditions>` +
     `<saml:AuthnStatement AuthnInstant="${iso(0)}" SessionIndex="_s1"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>` +
     (attrs ? `<saml:AttributeStatement>${attrs}</saml:AttributeStatement>` : '') +

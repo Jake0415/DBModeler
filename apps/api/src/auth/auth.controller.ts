@@ -4,8 +4,8 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { hash, verify } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
-import { auditRow, schema } from '@neodb/db';
-import { BREAK_GLASS_AUDIT_ACT, ERRORS, PASSWORD_PROBLEM_SEPARATOR, ROLE_NAME, breakGlassOutbox, parseBreakGlass, passwordProblems, type Actor, type ErrorCode } from '@neodb/domain';
+import { auditRow, schema, type DbTx } from '@neodb/db';
+import { BREAK_GLASS_AUDIT_ACT, ERRORS, PASSWORD_PROBLEM_SEPARATOR, ROLE_NAME, breakGlassOutbox, parseBreakGlass, passwordProblems, type Actor, type AuthMode, type ErrorCode } from '@neodb/domain';
 import { PERMS, breakGlassCheck, canUser, passwordAge, passwordLoginGate, pwChangeReason } from '@neodb/rules';
 import { AuditService } from '../common/audit.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -13,7 +13,7 @@ import { Errors } from '../common/error-meta.js';
 import { AppError, fail } from '../common/errors.js';
 import { putOutbox } from '../common/outbox.js';
 import { ref } from '../openapi/schemas.js';
-import { effectivePwDays, readPolicy, sessionTiming } from './auth-policy.js';
+import { effectivePwDays, readPolicy, readPolicyForSession, sessionTiming, type PolicyRow } from './auth-policy.js';
 import { breakGlassUsers } from './auth-policy.service.js';
 import { AUTH_SSO_OPS } from './auth-sso-contract.js';
 import { CurrentActor, Public, PwChangeAllowed, baseCtx } from './guards.js';
@@ -52,6 +52,8 @@ const staleSession = () => fail('SESSION_REVOKED', undefined, { detail: { reason
  * 이것은 빨리 거절하려는 앞선 확인이다. 소비할 때의 최종 판정은 SessionService.changePassword가 사용자 행을 잠근 뒤 DB에서 다시 한다.
  */
 const tempExpired = (u: { pwTemp: boolean; pwTempUntil: Date | null }) => u.pwTemp && (!u.pwTempUntil || u.pwTempUntil.getTime() <= Date.now());
+/** 비상 로그인 판정 결과(정책 · rules breakGlassCheck · passwordLoginGate) */
+interface BreakGlassJudge { policy: PolicyRow; bg: ReturnType<typeof breakGlassCheck>; gate: ReturnType<typeof passwordLoginGate> }
 
 @Controller('auth')
 export class AuthController implements OnModuleInit {
@@ -95,21 +97,46 @@ export class AuthController implements OnModuleInit {
     const start = Date.now();
     const u = await this.checkPassword(body?.id, body?.password, req, start);
     // 인증 방식(T-P4-302 — rules passwordLoginGate): SSO만이면 비밀번호가 맞아도 일반 로그인은 거절(비상 로그인은 /auth/break-glass)
-    const policy = await readPolicy(this.db);
-    if (passwordLoginGate(policy.mode, { breakGlass: false, eligible: false }) !== 'ok') throw fail('AUTH_SSO_ONLY');
-    // 비밀번호 기한(BH-login-029) — 지났으면 변경 전용 세션(임시 비밀번호와 같은 길)
-    const pwDays = effectivePwDays(policy);
-    const reason = pwChangeReason(u, new Date(), pwDays);
+    const ssoOnly = (mode: AuthMode) => passwordLoginGate(mode, { breakGlass: false, eligible: false }) !== 'ok';
+    if (ssoOnly((await readPolicy(this.db)).mode)) throw fail('AUTH_SSO_ONLY');
     // 실패 횟수 초기화 · 옛 세션 ID 무효 · 새 세션 · 감사를 한 트랜잭션으로
     const done = await this.db.transaction(async (tx) => {
+      // 세션 만들기 직전 — 정책 저장과 같은 잠금으로 다시 읽어 모드를 다시 본다(TP4302-05)
+      const policy = await readPolicyForSession(tx);
+      if (ssoOnly(policy.mode)) return { refused: 'sso_only' as const };
+      // 비밀번호 기한(BH-login-029) — 지났으면 변경 전용 세션(임시 비밀번호와 같은 길)
+      const pwDays = effectivePwDays(policy);
+      const reason = pwChangeReason(u, new Date(), pwDays);
       const t = await this.sessions.startLogin(tx, u, { pwChangeOnly: reason !== null, oldToken: req.cookies?.[SESSION_COOKIE], ip: req.ip, ua: req.headers['user-agent'] });
       if ('token' in t) await this.audit.write({ actorId: u.id, actorName: u.name, act: '로그인', kind: 'admin', ip: req.ip }, tx);
-      return t;
+      return { ...t, reason, pwDays };
     });
-    // 거절이면 세션을 주지 않는다 — 검증한 뒤 다른 요청의 실패로 잠겼거나(판정 ⑤) 회수 · 중지가 끼어들었다
-    if ('refused' in done) throw done.refused === 'locked' ? locked(done.lockUntil) : await this.invalidAfterFloor(start);
+    // 거절이면 세션을 주지 않는다 — 그 사이 SSO만으로 바뀌었거나, 검증한 뒤 다른 요청의 실패로 잠겼거나(판정 ⑤) 회수 · 중지가 끼어들었다
+    if ('refused' in done) {
+      if (done.refused === 'sso_only') throw fail('AUTH_SSO_ONLY');
+      throw done.refused === 'locked' ? locked(done.lockUntil) : await this.invalidAfterFloor(start);
+    }
     res.setCookie(SESSION_COOKIE, done.token, cookieOpts);
-    return { ok: true, pwChangeRequired: reason !== null, pwChangeReason: reason, pwDays };
+    return { ok: true, pwChangeRequired: done.reason !== null, pwChangeReason: done.reason, pwDays: done.pwDays };
+  }
+
+  /**
+   * 비상 로그인 판정 — 정책 · 사용자 행(지금 유효한 잠김만, TP4302-01)으로 rules breakGlassCheck · passwordLoginGate.
+   * 트랜잭션 밖(빠른 거절)과 세션 만들기 직전(정책 공유 잠금 + 사용자 행 공유 잠금, TP4302-05) 두 번 같은 식으로 본다.
+   */
+  private async breakGlassJudge(q: Db | DbTx, userId: string, ip: string | null, inTx: boolean): Promise<BreakGlassJudge | null> {
+    const policy = inTx ? await readPolicyForSession(q as DbTx) : await readPolicy(q);
+    const [who] = await breakGlassUsers(q, [userId], Date.now(), inTx);
+    if (!who) return null; // 검증한 뒤 지워졌다
+    const bg = breakGlassCheck(who, policy.breakGlassNets, ip, new Date(), todayStr());
+    return { policy, bg, gate: passwordLoginGate(policy.mode, { breakGlass: true, eligible: bg.ok }) };
+  }
+
+  /** 비상 로그인 거절 응답 — SSO만이 아니면 409, 자격 없음은 403(이유는 감사에만 — 감사를 못 남겨도 거절은 그대로) */
+  private async breakGlassDeny(j: BreakGlassJudge, u: { id: string; name: string }, why: string, ip: string | undefined): Promise<never> {
+    if (j.gate === 'break_glass_off') throw new AppError(409, 'CONFLICT_STATE', BREAK_GLASS_OFF_TEXT, undefined, { reason: 'break_glass_off' });
+    await this.audit.write({ actorId: u.id, actorName: u.name, act: '비상 로그인 거절', target: `${u.name} (${u.id})`, why: `${j.bg.ok ? '' : j.bg.why} · ${why}`, kind: 'admin', result: 'denied', ip }).catch(() => undefined);
+    throw fail('AUTH_SSO_ONLY');
   }
 
   /**
@@ -131,19 +158,16 @@ export class AuthController implements OnModuleInit {
     const p = parseBreakGlass(body);
     if (!p.ok) throw new AppError(ERRORS[p.code].status, p.code, p.message, p.field);
     const u = await this.checkPassword(p.value.id, p.value.password, req, start);
-    const policy = await readPolicy(this.db);
-    const [who] = await breakGlassUsers(this.db, [u.id]);
-    const bg = breakGlassCheck(who!, policy.breakGlassNets, req.ip ?? null, new Date(), todayStr());
-    const gate = passwordLoginGate(policy.mode, { breakGlass: true, eligible: bg.ok });
-    if (gate === 'break_glass_off') throw new AppError(409, 'CONFLICT_STATE', BREAK_GLASS_OFF_TEXT, undefined, { reason: 'break_glass_off' });
-    if (gate === 'sso_only') {
-      // 자격 없음 — 이유는 감사에만(응답은 같은 403). 감사를 못 남겨도 거절은 그대로
-      await this.audit.write({ actorId: u.id, actorName: u.name, act: '비상 로그인 거절', target: `${u.name} (${u.id})`, why: `${bg.ok ? '' : bg.why} · ${p.value.why}`, kind: 'admin', result: 'denied', ip: req.ip }).catch(() => undefined);
-      throw fail('AUTH_SSO_ONLY');
-    }
-    const pwDays = effectivePwDays(policy);
-    const reason = pwChangeReason(u, new Date(), pwDays);
+    const ip = req.ip ?? null;
+    const first = await this.breakGlassJudge(this.db, u.id, ip, false);
+    if (!first) throw await this.invalidAfterFloor(start);
+    if (first.gate !== 'ok') await this.breakGlassDeny(first, u, p.value.why, req.ip);
     const done = await this.db.transaction(async (tx) => {
+      // 세션 만들기 직전 — 정책 저장과 같은 잠금으로 모드 · 비상 접속 자격(허용 경로 · 잠김 · 역할)을 다시 본다(TP4302-05)
+      const j = await this.breakGlassJudge(tx, u.id, ip, true);
+      if (!j) return { refused: 'stale' as const };
+      if (j.gate !== 'ok') return { denied: j };
+      const reason = pwChangeReason(u, new Date(), effectivePwDays(j.policy));
       const t = await this.sessions.startLogin(tx, u, { pwChangeOnly: reason !== null, oldToken: req.cookies?.[SESSION_COOKIE], ip: req.ip, ua: req.headers['user-agent'] });
       if (!('token' in t)) return t;
       let auditId: number;
@@ -156,11 +180,13 @@ export class AuthController implements OnModuleInit {
         throw fail('SERVER_AUDIT_FAILED', { verb: '로그인하' });
       }
       await putOutbox(tx, breakGlassOutbox({ userId: u.id, name: u.name, why: p.value.why, auditId: String(auditId), at: new Date().toISOString() }));
-      return t;
+      return { ...t, reason };
     });
+    // 트랜잭션 안 재확인에서 거절 — 아무것도 쓰지 않았다. 거절 감사는 밖에서(일반 거절과 같은 길)
+    if ('denied' in done && done.denied) return this.breakGlassDeny(done.denied, u, p.value.why, req.ip);
     if ('refused' in done) throw done.refused === 'locked' ? locked(done.lockUntil) : await this.invalidAfterFloor(start);
     res.setCookie(SESSION_COOKIE, done.token, cookieOpts);
-    return { ok: true, pwChangeRequired: reason !== null, pwChangeReason: reason };
+    return { ok: true, pwChangeRequired: done.reason !== null, pwChangeReason: done.reason };
   }
 
   /**

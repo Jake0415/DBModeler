@@ -20,6 +20,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "VALIDATION_FORMAT"
         ],
@@ -177,6 +178,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "VALIDATION_FORMAT",
@@ -362,6 +364,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL"
         ],
         "responses": {
@@ -471,6 +474,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "VALIDATION_FORMAT",
@@ -691,6 +695,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
@@ -912,6 +917,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL"
         ],
         "parameters": [
