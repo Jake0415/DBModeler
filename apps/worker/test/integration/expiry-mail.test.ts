@@ -2,6 +2,7 @@
 // 사용 기한 만료(처음 1 · 다시 0 · 연장 뒤 다시 1 + sess_rev + NOTIFY + 세션 행 삭제 + 감사), 관리 변경 7일 자동 취소(감사 · 알림),
 // 만료 예정 알림(한 번), 메일 줄(결재선 담당자만 · 확인 요청 · 꺼짐 · 다시 전달 한 통), 발송(보냄 · 재시도 지수 · 실패 목록 · 비밀번호 가림 · 중지된 받는 사람).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import nodemailer from 'nodemailer';
@@ -12,7 +13,7 @@ import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { dispatchOutbox } from '../../src/jobs/outbox.js';
 import { ADMIN_REQUEST_EXPIRED_AUDIT_ACT, createExpiryJobs, endDelegations, expireAdminRequests, expireUsers, noticeExpiry } from '../../src/jobs/expiry.js';
 import { createMailHandlers, MAIL_WAKE_CHANNEL } from '../../src/notify/mail.js';
-import { sendQueuedMails, type MailMessage, type TransportFactory } from '../../src/notify/mail-send.js';
+import { sendQueuedMails, smtpTransport, type MailMessage, type TransportFactory } from '../../src/notify/mail-send.js';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 let rpg: RolePg;
@@ -108,8 +109,8 @@ describe('[BH-approvals-147] [S-11] 관리 변경 확인 7일 자동 취소(org.
   });
 });
 
-describe('[N-04] 만료 예정 알림 · 위임 끝 자리', () => {
-  it('[N-04] 남은 7일이면 7일 단계 한 번 — 다시 돌려도 · 다음 날도 같은 단계는 다시 없음, 1일 단계는 또 한 번', async () => {
+describe('만료 예정 알림 · 위임 끝 자리', () => {
+  it('[R-09] 사용 기한 만료 예고 — 남은 7일이면 7일 단계 한 번 — 다시 돌려도 · 다음 날도 같은 단계는 다시 없음, 1일 단계는 또 한 번', async () => {
     await sql("update iam.users set until = '2026-04-08', expired_at = null where id = 'tsoon'");
     expect(await noticeExpiry(app.db, at('2026-04-01T00:00:00Z'))).toBe(1);
     expect(await noticeExpiry(app.db, at('2026-04-01T06:00:00Z'))).toBe(0);
@@ -333,6 +334,136 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     await sql('update iam.users set mail = $2 where id = $1', [who, `${who}@neodb.test`]);
     await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
   });
+
+  /** 다른 연결이 받는 사람 계정 행을 잠근 채 둔다(로그인 · 계정 저장 같은 갱신) — release로 끝낸다 */
+  const holdUsers = async (ids: string[]) => {
+    const c = new pg.Client({ connectionString: rpg.uri('neodb_owner') });
+    await c.connect();
+    await c.query('begin');
+    await c.query('select 1 from iam.users where id = any($1) for update', [ids]);
+    return { release: async () => { await c.query('commit'); await c.end(); } };
+  };
+  /** 발송 트랜잭션(앱 계정)이 받는 사람 계정 행 잠금(FOR SHARE)을 기다리고 있을 때까지 — 다른 역할 세션의 query 문구는 볼 수 없어 pg_locks의 미승인 행 잠금으로 본다(이 시험 DB는 시험 전용 컨테이너) */
+  const waitShareLock = async () => {
+    const end = Date.now() + 10_000;
+    for (;;) {
+      const w = (await sql("select count(*)::int as n from pg_locks l join pg_stat_activity a on a.pid = l.pid where not l.granted and l.locktype in ('transactionid', 'tuple') and a.usename = 'neodb_app'")).rows[0] as { n: number };
+      if (w.n > 0) return;
+      if (Date.now() > end) throw new Error('발송이 계정 행 잠금을 기다리지 않았습니다');
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  };
+  const mailRows = async (like: string) => (await sql('select to_user, status, attempts, last_error, next_at from notify.mails where biz_key like $1 order by to_user', [like])).rows as Array<{ to_user: string; status: string; attempts: number; last_error: string | null; next_at: Date }>;
+
+  it('[BH-mypage-060] SMTP 시도 전체에 종료 기한(TP4303-R04 · D-148 ②) — 응답 없는 SMTP에도 기한에 전송을 취소 · 연결을 닫고 잠금을 푼다: 같은 계정 행 갱신은 기한 + 여유 안에 끝나고, 메일은 sent가 아니라 다시 시도', async () => {
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    await submit('REQ-M13');
+    expect((await deliver()).delivered).toBe(1);
+    // 인사를 보내지 않는 SMTP 서버(응답 지연) — nodemailer 인사 제한(15초)보다 짧은 종료 기한이 이겨야 한다
+    const socks: net.Socket[] = [];
+    let closed = 0;
+    const srv = net.createServer((s) => { socks.push(s); s.on('error', () => undefined); s.on('close', () => { closed++; }); });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.address() as net.AddressInfo).port;
+    const DEADLINE = 1500;
+    try {
+      const t0 = Date.now();
+      const sending = sendQueuedMails(app.db, { transport: (c) => smtpTransport({ ...c, host: '127.0.0.1', port, security: 'none' }), env, batch: 1, smtpDeadlineMs: DEADLINE, now: () => new Date(Date.now() + 1000) });
+      await until(() => socks.length > 0);
+      // SMTP를 기다리는 동안(잠금을 쥔 동안) 같은 계정 행 갱신 — 로그인 성공 경로처럼
+      const u0 = Date.now();
+      await sql("update iam.users set name = name where id in ('tda', 'tda2')");
+      const waited = Date.now() - u0;
+      expect(waited).toBeLessThan(DEADLINE + 3000);
+      expect(await sending).toEqual({ sent: 0, retried: 1, failed: 0 });
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(DEADLINE - 50); // 바로 실패가 아니라 기한까지 기다렸다
+      const r = (await mailRows('mail:appr.line:appr:REQ-M13:%')).filter((x) => x.attempts > 0);
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({ status: 'queued', attempts: 1 });
+      expect(r[0]!.last_error).toMatch(/종료 기한.*\(deadline\)/);
+      expect(new Date(r[0]!.next_at).getTime()).toBeGreaterThan(Date.now());
+      await until(() => closed === socks.length, 5000); // 취소하면서 SMTP 연결을 닫았다
+    } finally {
+      srv.close();
+      await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    }
+  }, 60_000);
+
+  it('[BH-mypage-060] 받는 사람 계정 행 잠금을 짧은 기한(lock_timeout) 안에 얻지 못하면 이번 차례는 건너뛴다(TP4303-R04 · D-148 ①) — 보내지 않고 queued · 시도 수 그대로, 다음 차례에 보낸다', async () => {
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    await submit('REQ-M14');
+    expect((await deliver()).delivered).toBe(1);
+    const hold = await holdUsers(['tda', 'tda2']);
+    sent.length = 0;
+    const sending = sendQueuedMails(app.db, { transport: tr, env, lockTimeoutMs: 300, now: () => new Date(Date.now() + 1000) });
+    let r: unknown;
+    try {
+      r = await Promise.race([sending, new Promise((res) => setTimeout(() => res('잠금을 계속 기다림'), 5000))]);
+    } finally {
+      await hold.release();
+      await sending;
+    }
+    expect(r).toEqual({ sent: 0, retried: 2, failed: 0 });
+    expect(sent).toEqual([]);
+    const rows1 = await mailRows('mail:appr.line:appr:REQ-M14:%');
+    expect(rows1.map((x) => [x.to_user, x.status, x.attempts])).toEqual([['tda', 'queued', 0], ['tda2', 'queued', 0]]);
+    expect(rows1.every((x) => /\(locked\)/.test(x.last_error ?? '') && new Date(x.next_at).getTime() > Date.now())).toBe(true);
+    // 잠금이 풀린 뒤 다음 차례
+    expect(await sendQueuedMails(app.db, { transport: tr, env, now: () => new Date(Date.now() + 120_000) })).toEqual({ sent: 2, retried: 0, failed: 0 });
+    expect(sent.map((m) => m.to).sort()).toEqual(['tda2@neodb.test', 'tda@neodb.test']);
+  }, 60_000);
+
+  it('[N-07] 잠금을 기다리는 동안 확인 기한이 지나면 잠금을 얻은 뒤의 시각으로 판정해 보내지 않는다(TP4303-R05 · D-148 ③)', async () => {
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    const a = (await one<{ id: string }>(`insert into org.admin_requests (no, kind, requester, target, title, why, before, after, until)
+      values ('AR-0941', 'role_grant', 'tadm', 'tmod', '역할 부여 — DA', '업무 변경', '{}', '{}', now() + interval '1 hour') returning id`)).id;
+    await put(`org:admin_request:${a}:wait`, 'org.admin_request', { requestId: a, no: 'AR-0941', kind: 'role_grant', requester: 'tadm', title: '역할 부여 — DA' });
+    expect((await deliver()).delivered).toBe(1);
+    const due = (await one<{ until: Date }>('select until from org.admin_requests where id = $1', [a])).until.getTime();
+    let clock = new Date(due - 60_000); // 줄을 고를 때는 기한 1분 전
+    const hold = await holdUsers(['town']);
+    sent.length = 0;
+    const sending = sendQueuedMails(app.db, { transport: tr, env, lockTimeoutMs: 10_000, now: () => clock });
+    try {
+      await waitShareLock();
+      clock = new Date(due + 1000); // 잠금을 기다리는 사이 기한이 지났다
+    } finally {
+      await hold.release();
+    }
+    expect(await sending).toEqual({ sent: 0, retried: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    expect((await rows(`mail:admin.confirm:org:admin_request:${a}:%`))[0]!.last_error).toContain('request_closed');
+    await sql("update org.admin_requests set status = 'withdrawn', decided_at = now() where id = $1", [a]);
+  }, 60_000);
+
+  it('[S-28] 잠금을 기다리는 동안 KST 자정을 넘기면 잠금을 얻은 뒤의 KST 날짜로 판정한다 — 어제가 기한인 받는 사람에게 보내지 않는다(TP4303-R05)', async () => {
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    await submit('REQ-M15');
+    expect((await deliver()).delivered).toBe(1);
+    // 내일(KST)이 기한 — 그날 23:59:59 KST에 줄을 고르고, 잠금을 기다리는 사이 다음 날 00:00:01 KST가 된다
+    const kstTomorrow = new Date(Date.now() + 9 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
+    const midnightUtc = new Date(`${kstTomorrow}T15:00:00Z`).getTime(); // 다음 날 00:00 KST
+    await sql('update iam.users set until = $2 where id = $1', ['tda2', kstTomorrow]);
+    let clock = new Date(midnightUtc - 1000);
+    const hold = await holdUsers(['tda2']);
+    sent.length = 0;
+    const sending = sendQueuedMails(app.db, { transport: tr, env, lockTimeoutMs: 10_000, now: () => clock });
+    try {
+      try {
+        await waitShareLock();
+        clock = new Date(midnightUtc + 1000);
+      } finally {
+        await hold.release();
+      }
+      expect(await sending).toEqual({ sent: 1, retried: 0, failed: 1 });
+      expect(sent.map((m) => m.to)).toEqual(['tda@neodb.test']);
+      const r = await rows('mail:appr.line:appr:REQ-M15:%');
+      expect(r.map((x) => [x.to_user, x.status])).toEqual([['tda', 'sent'], ['tda2', 'failed']]);
+      expect(r[1]!.last_error).toContain('gone');
+    } finally {
+      await sql("update iam.users set until = null where id = 'tda2'");
+    }
+  }, 60_000);
 
   it('[S-28] 줄을 넣을 때 자격은 KST 날짜 — UTC 서버에서 KST 자정을 넘기면 어제가 기한인 계정은 줄을 넣지 않는다', async () => {
     const tz = process.env.TZ;

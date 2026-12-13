@@ -1,4 +1,4 @@
-// T-P4-303 — 메일 받는 사람(결재선 담당자만) · 재시도 간격 · 비밀 참조 읽기 · SMTP 전송 옵션 · 만료 예정 알림 일수(순수 함수).
+// T-P4-303 — 메일 받는 사람(결재선 담당자만) · 재시도 간격 · 비밀 참조 읽기 · SMTP 전송 옵션 · SMTP 종료 기한 · 만료 예정 알림 일수(순수 함수).
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { MAIL_RETRY, type Actor, type NotifyPrefs } from '@neodb/domain';
 import type { NotifyApprDoc, NotifyApprEvent, RulesCtx } from '@neodb/rules';
 import { apprMailTo, mailRetryDelaySec, priorApprovers, readSecretRef, smtpTransportOptions } from '../../src/notify/mail.js';
 import { expiryNoticeDays } from '../../src/jobs/expiry.js';
+import { MAIL_SMTP_DEADLINE_MS, sendWithin, smtpDeadlineMs } from '../../src/notify/mail-send.js';
 
 const user = (id: string, roles: Actor['roles'], o: Partial<Actor> = {}): Actor => ({ id, name: id, roles, systems: ['ERP'], areas: [], status: 'active', kind: 'in', ...o } as Actor);
 const ctx = (users: Actor[]): RulesCtx => ({
@@ -117,6 +118,40 @@ describe('SMTP 전송 옵션(보안 칸)', () => {
   it('사용자가 있으면 인증, 없으면 인증 없음', () => {
     expect(smtpTransportOptions({ ...base, security: 'starttls', user: 'neodb', pass: 'pw' }).auth).toEqual({ user: 'neodb', pass: 'pw' });
     expect(smtpTransportOptions({ ...base, security: 'starttls' }).auth).toBeUndefined();
+  });
+});
+
+describe('[TP4303-R04] SMTP 시도 전체 종료 기한(D-148 ②) — 기한에 전송 취소', () => {
+  const msg = { from: 'neodb@example.org', to: 'tda@example.org', subject: '제목', text: '본문' };
+  it('기본 5초 · 환경 변수 MAIL_SMTP_DEADLINE_MS(1 ~ 60초 정수 ms)로 바꾼다 — 범위 밖 · 틀린 값은 기본', () => {
+    expect(MAIL_SMTP_DEADLINE_MS).toBe(5000);
+    expect(smtpDeadlineMs({})).toBe(5000);
+    expect(smtpDeadlineMs({ MAIL_SMTP_DEADLINE_MS: ' 2500 ' })).toBe(2500);
+    expect(['999', '60001', 'abc', '1.5', ''].map((v) => smtpDeadlineMs({ MAIL_SMTP_DEADLINE_MS: v }))).toEqual([5000, 5000, 5000, 5000, 5000]);
+  });
+  it('기한 안에 끝나면 그대로 · 전송에 취소 신호를 넘긴다', async () => {
+    let got: AbortSignal | undefined;
+    await sendWithin({ sendMail: async (m) => { got = m.signal; } }, msg, 1000);
+    expect(got).toBeInstanceOf(AbortSignal);
+    expect(got!.aborted).toBe(false);
+  });
+  it('기한을 넘기면 신호를 취소하고 실패로 끝낸다 — 전송이 취소에 답하지 않아도 기한에 끝난다', async () => {
+    let got: AbortSignal | undefined;
+    const t0 = Date.now();
+    await expect(sendWithin({ sendMail: (m) => { got = m.signal; return new Promise(() => undefined); } }, msg, 80)).rejects.toThrow(/종료 기한.*\(deadline\)/);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(got!.aborted).toBe(true);
+  });
+  it('전송 실패는 그 오류 그대로(기한 문구 아님)', async () => {
+    await expect(sendWithin({ sendMail: async () => { throw new Error('535 auth failed'); } }, msg, 1000)).rejects.toThrow('535 auth failed');
+  });
+  it('바깥 신호(정기 작업 중지)가 오면 바로 취소', async () => {
+    const outer = new AbortController();
+    let got: AbortSignal | undefined;
+    const p = sendWithin({ sendMail: (m) => { got = m.signal; return new Promise(() => undefined); } }, msg, 60_000, outer.signal);
+    outer.abort();
+    await expect(p).rejects.toThrow(/중지/);
+    expect(got!.aborted).toBe(true);
   });
 });
 

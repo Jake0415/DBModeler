@@ -55,7 +55,7 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
     expect((await api.me(ck.tmod!)).status).toBe(200);
   });
 
-  describe('[BH-settings-030] 메일 설정 API(D-143 ③)', () => {
+  describe('메일 설정 API(D-143 ③)', () => {
     it('GET — 저장 전이면 모두 null · rev 0 · ETag 0, settings 없는 사람은 403', async () => {
       const r = await req('GET', '/org/mail', { who: 'tadm' });
       expect(r.status).toBe(200);
@@ -66,7 +66,7 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
       expect(no.body.code).toBe('FORBIDDEN');
     });
 
-    it('PUT — 저장 · 발신 주소 소문자 · 감사(참조 문자열만, 값 없음) · 같은 값은 그대로 · 낡은 rev 409 · 값으로 넣은 비밀번호 400 · password 칸 400 · 403', async () => {
+    it('[BH-settings-030] PUT — 저장 · 발신 주소 소문자 · 감사(참조 문자열만, 값 없음) · 같은 값은 그대로 · 낡은 rev 409 · 값으로 넣은 비밀번호 400 · password 칸 400 · 403', async () => {
       const body = { host: 'smtp.example.org', port: 587, security: 'starttls', from: 'NeoDB@Example.org', user: 'neodb', passwordRef: 'env:SMTP_PASSWORD' };
       const r = await req('PUT', '/org/mail', { who: 'tadm', ifMatch: 0, body });
       expect(r.status, JSON.stringify(r.body)).toBe(200);

@@ -1,5 +1,6 @@
 // 메일 발송(T-P4-303 · notify.mail_send) — notify.mails queued → SMTP(nodemailer). 설정(org.mail)은 돌 때마다 읽는다(저장하면 다음 발송부터).
 // 한 줄 = 짧은 트랜잭션 하나: 행을 잠그고(FOR UPDATE SKIP LOCKED — 겹친 실행은 건너뜀) 보낸 뒤 결과를 적는다.
+// 받는 사람 계정 행 잠금(FOR SHARE)은 짧게(D-148): 잠금 기다림 lock_timeout · SMTP 시도 전체 종료 기한(기본 5초 — MAIL_SMTP_DEADLINE_MS) · 자격은 잠금을 얻은 뒤 시각으로.
 // 재시도: 실패하면 시도 수 +1 · 마지막 오류 · 다음 시도(domain MAIL_RETRY — 60초부터 두 배, 상한 1시간). 5번 다 쓰면 failed(실패 목록 — mails_failed_idx).
 // 보내기 직전 받는 사람의 지금 자격(계정 · 문서 열람 · 확인 권한)과 지금 주소를 다시 읽고(TP4303-01), 자격을 잃었으면 보내지 않고 failed(이유 코드). 메일을 껐으면 남은 줄은 failed(‘메일 설정이 꺼져 있습니다’).
 // 비밀번호는 참조(file:/env:)만 저장 — 보낼 때 읽고(notify/mail.ts readSecretRef) 로그 · 오류 · 기록에 값을 남기지 않는다.
@@ -13,7 +14,8 @@ import { errText, type Logger } from '../log.js';
 import { loadApprDoc, loadNotifyCtx } from './context.js';
 import { mailRetryDelaySec, readSecretRef, smtpTransportOptions, type SmtpConfig } from './mail.js';
 
-export interface MailMessage { from: string; to: string; subject: string; text: string }
+/** signal = 종료 기한 · 작업 중지 때 전송 취소(nodemailer SMTP는 연결을 닫는다 — TP4303-R04) */
+export interface MailMessage { from: string; to: string; subject: string; text: string; signal?: AbortSignal }
 export interface MailTransport { sendMail(m: MailMessage): Promise<unknown>; close?(): void }
 /** 설정 → 전송 — 운영은 nodemailer SMTP, 시험은 nodemailer 시험 전송(jsonTransport · streamTransport) 또는 가짜 */
 export type TransportFactory = (c: SmtpConfig) => MailTransport;
@@ -27,12 +29,82 @@ export interface SendOpts {
   now?: () => Date;
   /** 한 번에 보낼 최대 줄 */
   batch?: number;
+  /** SMTP 시도 전체(연결 · 인사 · 전송) 종료 기한(ms) — 없으면 환경 변수 MAIL_SMTP_DEADLINE_MS · 기본 5초(D-148 ②) */
+  smtpDeadlineMs?: number;
+  /** 받는 사람 계정 행 잠금을 기다리는 최대 시간(ms) — 기본 MAIL_LOCK_TIMEOUT_MS(D-148 ①) */
+  lockTimeoutMs?: number;
   signal?: AbortSignal;
   log?: Logger;
 }
 
 const MAIL_TEXT_TAIL = '\n\nNeoDB에서 확인하세요.\n이 메일은 보내기 전용입니다.';
 const OFF = '메일 설정이 꺼져 있습니다';
+/** 잠금을 얻지 못해 이번 차례를 건너뛴 줄의 last_error — 시도 수는 쓰지 않는다 */
+const LOCKED = '받는 사람 계정이 다른 작업에 잠겨 있어 다음 차례로 미뤘습니다(locked)';
+
+/**
+ * SMTP 시도 전체 종료 기한 기본값(ms, D-148 ②). 발송 트랜잭션은 이 동안 받는 사람 계정 행을 FOR SHARE로 쥐므로,
+ * 로그인 성공 · 계정 저장(iam.users 갱신)이 막힐 수 있는 최대 시간 = 이 값(+ 잠금 뒤 자격 조회).
+ */
+export const MAIL_SMTP_DEADLINE_MS = 5000;
+/** 받는 사람 계정 행 잠금(FOR SHARE)을 기다리는 최대 시간(ms, D-148 ①) — 넘기면 이번 차례는 건너뛰고 다음 차례에 다시 */
+export const MAIL_LOCK_TIMEOUT_MS = 2000;
+/** 잠금을 얻지 못한 줄을 다시 볼 때까지(초) — 1분 cron과 같다 */
+const LOCKED_RETRY_SEC = 60;
+
+/** 종료 기한 — 환경 변수 MAIL_SMTP_DEADLINE_MS(1000 ~ 60000 정수 ms), 없거나 틀리면 기본 5초 */
+export function smtpDeadlineMs(env: Readonly<Record<string, string | undefined>>): number {
+  const raw = env.MAIL_SMTP_DEADLINE_MS?.trim() ?? '';
+  const v = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return v >= 1000 && v <= 60_000 ? v : MAIL_SMTP_DEADLINE_MS;
+}
+
+/**
+ * 기한 안에 SMTP 인계(TP4303-R04 · D-148 ②) — 연결 · 인사 · 전송 전체에 기한 하나. 기한(또는 바깥 신호 — 작업 중지)에 취소 신호를 보내고
+ * (nodemailer SMTP 전송은 그 신호로 연결을 닫는다) 전송이 신호에 답하지 않아도 그 자리에서 실패로 끝낸다 → 호출자가 트랜잭션을 끝내 잠금을 푼다.
+ */
+export async function sendWithin(t: MailTransport, m: MailMessage, ms: number, outer?: AbortSignal): Promise<void> {
+  const ac = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onOuter: (() => void) | undefined;
+  const stop = new Promise<never>((_, reject) => {
+    // 기한 오류를 먼저 확정한 뒤 취소 신호(nodemailer는 신호를 받자마자 자기 오류 ‘Message sending aborted’로 끝낸다 — 기록에는 이유가 남게)
+    const cancel = (e: Error) => { reject(e); ac.abort(e); };
+    timer = setTimeout(() => cancel(new Error(`SMTP 종료 기한(${ms / 1000}초)을 넘겨 전송을 취소했습니다(deadline)`)), ms);
+    onOuter = () => cancel(new Error('메일 발송 작업이 중지되어 전송을 취소했습니다'));
+    if (outer?.aborted) onOuter();
+    else outer?.addEventListener('abort', onOuter, { once: true });
+  });
+  try {
+    await Promise.race([t.sendMail({ ...m, signal: ac.signal }), stop]);
+  } finally {
+    clearTimeout(timer);
+    if (onOuter) outer?.removeEventListener('abort', onOuter);
+  }
+}
+
+/** pg 오류 코드(drizzle이 감싼 오류는 cause) */
+const pgCode = (e: unknown): string | undefined =>
+  [e, (e as { cause?: unknown } | undefined)?.cause].map((x) => (x as { code?: unknown } | undefined)?.code).find((c): c is string => typeof c === 'string');
+
+/**
+ * 받는 사람 계정 행을 FOR SHARE로 잠그고 읽는다(TP4303-R01) — 기다림은 lockTimeoutMs까지(D-148 ①, lock_timeout). 못 얻으면 'locked'.
+ * 저장점(savepoint) 안에서 하므로 잠금 시간 초과가 바깥 트랜잭션(메일 줄 FOR UPDATE)을 깨지 않는다. 잠금을 얻으면 lock_timeout은 기본값으로 되돌린다.
+ */
+async function lockRecipient(tx: DbTx, id: string, lockTimeoutMs: number): Promise<{ status: string; until: string | null; mail: string } | null | 'locked'> {
+  const U = schema.users;
+  try {
+    return await tx.transaction(async (sp) => {
+      await sp.execute(sql`select set_config('lock_timeout', ${`${Math.max(1, Math.trunc(lockTimeoutMs))}ms`}, true)`);
+      const [u] = await sp.select({ status: U.status, until: U.until, mail: U.mail }).from(U).where(eq(U.id, id)).for('share');
+      await sp.execute(sql`set local lock_timeout to default`);
+      return u ?? null;
+    });
+  } catch (e) {
+    if (pgCode(e) === '55P03') return 'locked'; // lock_not_available
+    throw e;
+  }
+}
 
 /** 메일 설정(비밀번호는 참조) — 꺼져 있으면 null */
 async function loadConfig(db: Db): Promise<(Omit<SmtpConfig, 'pass'> & { passwordRef: string | null }) | null> {
@@ -67,12 +139,17 @@ export function mailRefOf(kind: MailKind, bizKey: string, toUser: string): strin
  * 결재선(appr.line) = 그 결재 문서를 지금 볼 수 있는가(rules canSeeNotifyTarget), 확인 요청(admin.confirm) = 요청이 아직 대기 · 기한 전이고
  * 받는 사람이 지금 확인할 수 있는 사람(rules adminConfirmersOf)인가, 테스트 발송 = 계정 · 주소만. 통과하면 보낼 주소(지금 iam.users.mail).
  * 계정 행은 FOR SHARE로 잠근 뒤 읽는다 — 주소 · 자격 판정과 SMTP 인계 사이에 계정 행 변경이 확정되지 않게(TP4303-R01, 호출자가 인계까지 트랜잭션을 연다).
+ * 잠금은 lockTimeoutMs까지만 기다린다(못 얻으면 retry — 이번 차례 건너뜀, D-148 ①). 판정 시각은 **잠금을 얻은 뒤** now()로 다시 읽는다(TP4303-R05 · D-148 ③ —
+ * 기다리는 사이 확인 기한 · KST 자정이 지났으면 그 시각으로 본다).
  */
-export async function recheckMailTarget(tx: DbTx, r: { topic: MailKind; bizKey: string; toUser: string }, at: Date): Promise<{ ok: true; to: string } | { ok: false; why: string }> {
-  const U = schema.users;
-  // 받는 사람 계정 행을 먼저 잠근다(FOR SHARE — TP4303-R01). 이 트랜잭션은 SMTP 인계가 끝날 때까지 열려 있으므로, 계정 행을 고치는 주소 변경 · 역할 · 담당 회수 ·
+export async function recheckMailTarget(
+  tx: DbTx, r: { topic: MailKind; bizKey: string; toUser: string }, now: () => Date, lockTimeoutMs: number = MAIL_LOCK_TIMEOUT_MS,
+): Promise<{ ok: true; to: string } | { ok: false; why: string; retry?: true }> {
+  // 받는 사람 계정 행을 먼저 잠근다(FOR SHARE — TP4303-R01). 이 트랜잭션은 SMTP 인계가 끝날 때까지(최대 종료 기한) 열려 있으므로, 계정 행을 고치는 주소 변경 · 역할 · 담당 회수 ·
   // 중지(api users.service 저장 — iam.users UPDATE)는 발송 인계 뒤로 줄을 선다. 잠금을 기다렸다면 확정된 최신 행을 읽는다(READ COMMITTED). 보낼 주소 = 이 행의 주소
-  const [u] = await tx.select({ status: U.status, until: U.until, mail: U.mail }).from(U).where(eq(U.id, r.toUser)).for('share');
+  const u = await lockRecipient(tx, r.toUser, lockTimeoutMs);
+  if (u === 'locked') return { ok: false, why: LOCKED, retry: true };
+  const at = now(); // 잠금을 얻은 뒤의 시각(TP4303-R05)
   if (!u || u.status === 'stopped' || (u.until !== null && u.until < kstDate(at))) return { ok: false, why: MAIL_SKIP.gone };
   const to = u.mail.trim().toLowerCase();
   if (!to || to.length > 254 || !MAIL_ADDR_RE.test(to)) return { ok: false, why: MAIL_SKIP.no_addr };
@@ -104,6 +181,8 @@ export async function sendQueuedMails(db: Db, o: SendOpts = {}): Promise<SendRes
   const out: SendResult = { sent: 0, retried: 0, failed: 0 };
   const now = o.now ?? (() => new Date());
   const env = o.env ?? process.env;
+  const deadline = o.smtpDeadlineMs ?? smtpDeadlineMs(env);
+  const lockTimeoutMs = o.lockTimeoutMs ?? MAIL_LOCK_TIMEOUT_MS;
   const cfg = await loadConfig(db);
   let pass: string | null = null;
   let passErr: string | null = null;
@@ -129,12 +208,20 @@ export async function sendQueuedMails(db: Db, o: SendOpts = {}): Promise<SendRes
         };
         if (!cfg) { await fail(OFF); return true; }
         // 보내기 직전 받는 사람의 지금 자격 · 지금 주소(TP4303-01 — 줄을 넣은 뒤 중지 · 기한 만료 · 열람권 · 확인 권한 회수 · 주소 변경)
-        const chk = await recheckMailTarget(tx, { topic: r.topic, bizKey: r.biz_key, toUser: r.to_user }, at);
+        const chk = await recheckMailTarget(tx, { topic: r.topic, bizKey: r.biz_key, toUser: r.to_user }, now, lockTimeoutMs);
+        if (!chk.ok && chk.retry) {
+          // 계정 행 잠금을 기한 안에 얻지 못함(D-148 ①) — 보내지 않고 시도 수도 쓰지 않고 다음 차례로
+          await tx.update(M).set({ lastError: chk.why, nextAt: new Date(at.getTime() + LOCKED_RETRY_SEC * 1000) }).where(eq(M.id, id));
+          out.retried++;
+          o.log?.warn('메일 다음 차례로(계정 잠김)', { mailId: id });
+          return true;
+        }
         if (!chk.ok) { await fail(chk.why); return true; }
         try {
           if (passErr) throw new Error(passErr);
           transport ??= (o.transport ?? smtpTransport)({ ...cfg, pass });
-          await transport.sendMail({ from: cfg.from, to: chk.to, subject: r.subject, text: `${r.subject}${MAIL_TEXT_TAIL}` });
+          // SMTP 시도 전체에 종료 기한(TP4303-R04) — 넘기면 취소 · 실패로 잡혀 다시 시도 예약, 트랜잭션이 끝나 계정 행 잠금이 풀린다
+          await sendWithin(transport, { from: cfg.from, to: chk.to, subject: r.subject, text: `${r.subject}${MAIL_TEXT_TAIL}` }, deadline, o.signal);
           // 기록의 to_addr는 줄을 넣을 때 값 그대로(0037 열 권한 — 앱 계정은 to_addr를 고칠 수 없다, followups). 실제로는 지금 주소로 보낸다
           await tx.update(M).set({ status: 'sent', sentAt: at, attempts, lastError: null }).where(eq(M.id, id));
           out.sent++;
