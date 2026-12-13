@@ -30,12 +30,17 @@ async function stopCollabBeforeRestore(): Promise<void> {
     await waitUntil(() => sock.webSocket === null || sock.webSocket.readyState === 3, 15_000, '공동 편집 소켓 닫힘');
     ws = null;
   }
-  if (collab) {
-    await stopCollab(collab); // 끝나지 않으면 던진다
-    if (collab.proc.exitCode === null && collab.proc.signalCode === null) throw new Error(`collab(pid ${collab.proc.pid})이 아직 살아 있습니다`);
+  // 띄운 즉시 등록한 핸들(spawned)로 확인한다 — startCollab이 준비 실패 · 내부 종료 확인 실패로 던져 collab이 null이어도 프로세스를 놓치지 않는다(TP4108-R03)
+  const h = spawned ?? collab;
+  if (h) {
+    await stopCollab(h); // 끝나지 않으면 던진다(이미 끝났으면 비밀 파일만 지운다)
+    if (h.proc.pid !== undefined && h.proc.exitCode === null && h.proc.signalCode === null) throw new Error(`collab(pid ${h.proc.pid})이 아직 살아 있습니다`);
+    spawned = null;
     collab = null;
   }
 }
+/** startCollab이 자식 프로세스를 띄운 즉시 받은 핸들 — 준비 전 · 시작 실패여도 복원 관문이 이것으로 종료를 확인한다 */
+let spawned: CollabHandle | null = null;
 resetScenarioBeforeAll({ beforeRestore: stopCollabBeforeRestore });
 
 const PJ = { id: 'PJ-01', name: '통합ERP 고도화 2단계' };
@@ -78,7 +83,7 @@ test.beforeAll('시스템 ERP · tmod 담당 영역(API) · collab · tadm · tm
   areaId = area.id;
   areaVer = area.version?.ver ?? 1;
   if (closing) throw new Error('종료 정리가 시작돼 collab을 띄우지 않습니다');
-  collab = await startCollab();
+  collab = await startCollab(undefined, (h) => (spawned = h));
   if (closing) {
     await stopCollab(collab);
     collab = null;

@@ -10,16 +10,18 @@
 //   그래서 그 요청 한 행의 신청 시각 · 기한 칸만 8일 앞당기는 UPDATE 한 줄을 쓴다(insert 없음 — login.spec 029 · p4-304 선례). 그 뒤 판정은 모두 서버가 한다.
 //   두 칸은 앱 계정(neodb_app)에 UPDATE 권한이 없어(0036 열 단위 GRANT) 이 worktree 개발 DB의 소유 계정(.env DATABASE_OWNER_URL)으로 한다 —
 //   그 주소의 서버 · 포트 · DB 이름이 이 시나리오가 잠그고 복원하는 DB(scenario-db databaseUrl = .env DATABASE_URL)와 같을 때만 연결한다(TP4108-02).
-// - 자동 취소는 worker 정기 작업(org.admin_requests_expire — D-123 ⑥ · 매시 정각)이 확정한다. 시험은 정각을 기다릴 수 없어 그 작업 본문
-//   (apps/worker/dist jobs/expiry.js expireAdminRequests — 등록표가 부르는 같은 함수)을 지금 시각으로 한 번 부르고, **확인 POST 전에**
+// - 자동 취소는 worker 정기 작업(org.admin_requests_expire — D-123 ⑥ · 매시 정각)이 확정한다. 시험은 정각을 기다릴 수 없어 **운영 등록표**
+//   (apps/worker/dist jobs/index.js productionRegistry)에서 그 작업 · 예약(cron · pgboss.schedule)을 확인한 뒤 등록된 handler를 지금 한 번 실행하고(TP4108-R01), **확인 POST 전에**
 //   worker가 남긴 결과(처리 1건 · 감사 · 신청자 알림)를 먼저 단언한다(TP4108-01 — api 늦은 만료 길이 대신 확정해도 통과하지 않게).
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, test, type APIRequestContext, type Browser, type Page, type Request, type Response } from '@playwright/test';
 import { apiLogin, ok } from '../fixtures/p3cov-data';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { openAs, shot } from './support';
@@ -59,28 +61,90 @@ const isRes = (path: string, method: string) => (r: Response) => new URL(r.url()
 /** 기한 칸(until · created_at)은 앱 계정(neodb_app)에 UPDATE 권한이 없다(0036 열 단위 GRANT) — 이 worktree 개발 DB의 소유 계정 주소(.env DATABASE_OWNER_URL)로 한 줄만 */
 function ownerUrl(): string {
   const url = process.env.DATABASE_OWNER_URL ?? parseEnv(readFileSync(resolve(__dirname, '../../.env'), 'utf8')).DATABASE_OWNER_URL;
-  const u = url ? new URL(url) : null;
-  if (!u || !['localhost', '127.0.0.1'].includes(u.hostname) || u.port !== '55432' || !/^neodb_[a-z0-9_]+$/.test(u.pathname.slice(1)) || u.search) throw new Error('.env DATABASE_OWNER_URL이 이 worktree 개발 DB(localhost:55432/neodb_*)가 아닙니다');
+  if (!url) throw new Error('.env DATABASE_OWNER_URL이 없습니다');
+  // 비교는 pg가 실제로 쓰는 해석 결과로(TP4108-R02) — 쿼리의 host · port · dbname · options 등은 주소 칸보다 우선하므로 대상을 바꾸는 매개변수는 거부한다
+  const own = pgTarget(url, 'DATABASE_OWNER_URL');
+  if (!['localhost', '127.0.0.1'].includes(own.host) || own.port !== '55432' || !/^neodb_[a-z0-9_]+$/.test(own.database)) throw new Error(`.env DATABASE_OWNER_URL(${own.key})이 이 worktree 개발 DB(localhost:55432/neodb_*)가 아닙니다`);
   // 이 시나리오가 잠그고 복원하는 DB(databaseUrl)와 서버 · 포트 · DB 이름이 모두 같아야 한다 — 다른 worktree · 관문 DB에는 연결하지 않는다(TP4108-02)
-  const app = new URL(databaseUrl());
-  const target = (x: URL) => `${x.hostname}:${x.port || '5432'}/${decodeURIComponent(x.pathname.slice(1))}`;
-  if (target(u) !== target(app)) throw new Error(`DATABASE_OWNER_URL(${target(u)})이 이 시나리오 DB(${target(app)})와 다릅니다 — 연결하지 않습니다`);
-  return url!;
+  const app = pgTarget(databaseUrl(), 'DATABASE_URL');
+  if (own.key !== app.key) throw new Error(`DATABASE_OWNER_URL(${own.key})이 이 시나리오 DB(${app.key})와 다릅니다 — 연결하지 않습니다`);
+  return url;
 }
-/** worker 정기 작업 org.admin_requests_expire 본문을 지금 시각으로 한 번(머리 주석) — 앱 계정(DATABASE_URL = 이 시나리오 DB)으로. 처리한 요청 수 */
+/** 접속 대상을 바꾸는 쿼리 매개변수(pg-connection-string이 연결 설정으로 옮겨 주소 칸을 덮는 것) */
+const TARGET_PARAMS = ['host', 'hostaddr', 'port', 'dbname', 'database', 'options', 'service', 'servicefile', 'socket'];
+/** pg(packages/db가 쓰는 같은 pg)의 pg-connection-string parse로 푼 서버 · 포트 · DB 이름 — 대상을 바꾸는 매개변수 · 연결 옵션이 있으면 던진다 */
+function pgTarget(url: string, label: string): { host: string; port: string; database: string; key: string } {
+  const bad = [...new URL(url).searchParams.keys()].filter((k) => TARGET_PARAMS.includes(k.toLowerCase()));
+  if (bad.length) throw new Error(`${label}에 접속 대상을 바꾸는 매개변수(${bad.join(', ')})가 있습니다 — 연결하지 않습니다`);
+  const root = resolve(__dirname, '../..');
+  const pgMain = createRequire(resolve(root, 'packages/db/package.json')).resolve('pg');
+  const { parse } = createRequire(pgMain)('pg-connection-string') as { parse: (s: string) => { host?: string | null; port?: string | number | null; database?: string | null; options?: string } };
+  const p = parse(url);
+  if (p.options) throw new Error(`${label}에 연결 옵션(options)이 있습니다 — 연결하지 않습니다`);
+  if (!p.host || !p.database) throw new Error(`${label}에서 서버 · DB 이름을 풀지 못했습니다`);
+  const port = String(p.port || '5432');
+  return { host: p.host, port, database: p.database, key: `${p.host}:${port}/${p.database}` };
+}
+
+/** worker 산출물(dist)이 소스보다 오래되지 않았는지 — 낡은 dist로 거짓 통과하지 않게(TP4108-R01) */
+function assertWorkerDistFresh(root: string): void {
+  const src = resolve(root, 'apps/worker/src');
+  const stale: string[] = [];
+  for (const f of readdirSync(src, { recursive: true }) as string[]) {
+    if (!/\.ts$/.test(f) || /\.d\.ts$/.test(f) || /\.test\.ts$/.test(f)) continue;
+    const js = resolve(root, 'apps/worker/dist', f.replace(/\.ts$/, '.js'));
+    if (!existsSync(js) || statSync(js).mtimeMs < statSync(resolve(src, f)).mtimeMs) stale.push(f);
+  }
+  expect(stale, 'apps/worker/dist가 소스보다 오래됨(빌드 뒤에도)').toEqual([]);
+}
+/**
+ * worker 정기 작업 org.admin_requests_expire를 **운영 등록표**에서 찾아 그 등록된 핸들러를 지금 한 번 실행한다(D-123 ⑥ · TP4108-R01).
+ * ① worker:install(= tsc -b apps/worker + 설치: 큐 · 예약 맞추기) → dist가 소스보다 새로운지 확인
+ * ② 운영 등록표(dist/jobs/index.js productionRegistry)에 작업이 있고 cron = domain EXPIRY_JOB_CRONS(매시 정각)
+ * ③ 설치가 남긴 예약(pgboss.schedule — 앱 계정 SELECT)이 같은 cron · UTC로 하나
+ * ④ 등록된 handler를 실행 — 앱 계정(DATABASE_URL = 이 시나리오 DB). 처리 수는 handler가 남기는 한 줄 로그(‘만료 작업’ count)에서 읽는다.
+ */
 async function runWorkerAdminExpiry(): Promise<number> {
   const root = resolve(__dirname, '../..');
   const win = process.platform === 'win32';
-  // 시험이 띄우는 worker와 같은 빌드(e2e/fixtures/import-worker.ts startImportWorker — worker:install = tsc -b apps/worker + 설치)
+  const NAME = 'org.admin_requests_expire';
   execFileSync(win ? 'npm.cmd' : 'npm', ['run', 'worker:install'], { cwd: root, stdio: 'ignore', shell: win });
-  const { expireAdminRequests } = (await import(resolve(root, 'apps/worker/dist/jobs/expiry.js'))) as { expireAdminRequests: (db: unknown, now: Date) => Promise<number> };
-  const { createDb } = (await import('@neodb/db')) as { createDb: (url: string, max: number) => { db: unknown; pool: { end(): Promise<void> } } };
-  const { db, pool } = createDb(databaseUrl(), 1);
+  assertWorkerDistFresh(root);
+  const { EXPIRY_JOB_CRONS } = (await import('@neodb/domain')) as { EXPIRY_JOB_CRONS: Record<string, string> };
+  expect(EXPIRY_JOB_CRONS[NAME], `${NAME} 예약 = 매시 정각`).toBe('0 * * * *');
+  // 등록표 확인 · handler 실행은 따로 띄운 Node 하나에서 — 등록표의 작업 DB 풀(앱 계정)이 그 프로세스와 함께 끝나 DB 복원(파일 끝)에 연결이 남지 않는다.
+  // DATABASE_URL = 이 시나리오 DB(위에서 해석해 비교한 주소)를 명시해 넘긴다. 처리 수는 handler가 남기는 한 줄 로그(‘만료 작업’ count)에서 읽는다.
+  const script = [
+    `const { productionRegistry } = await import(${JSON.stringify(pathToFileURL(resolve(root, 'apps/worker/dist/jobs/index.js')).href)});`,
+    `const d = productionRegistry().get(${JSON.stringify(NAME)});`,
+    `console.log(JSON.stringify({ probe: 'registry', name: d ? d.name : null, cron: d ? d.cron ?? null : null }));`,
+    `if (d) await d.handler({}, { id: 'e2e-s11', name: d.name, retryCount: 0, signal: new AbortController().signal });`,
+    `process.exit(0);`,
+  ].join('\n');
+  const app = databaseUrl();
+  pgTarget(app, 'DATABASE_URL');
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, env: { ...process.env, DATABASE_URL: app }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 120_000 });
+  const lines = out.split('\n').filter(Boolean).flatMap((l) => {
+    try {
+      return [JSON.parse(l) as { probe?: string; name?: string | null; cron?: string | null; msg?: string; job?: string; count?: number }];
+    } catch {
+      return [];
+    }
+  });
+  const reg = lines.find((j) => j.probe === 'registry');
+  expect(reg?.name, `운영 등록표(productionRegistry)에 ${NAME}`).toBe(NAME);
+  expect(reg?.cron, `등록표의 ${NAME} 예약 = domain EXPIRY_JOB_CRONS`).toBe(EXPIRY_JOB_CRONS[NAME]);
+  const c = new pg.Client({ connectionString: app });
+  await c.connect();
   try {
-    return await expireAdminRequests(db, new Date());
+    const s = await c.query<{ cron: string; timezone: string }>('SELECT cron, timezone FROM pgboss.schedule WHERE name = $1', [NAME]);
+    expect(s.rows, `설치가 등록한 예약 ${NAME}(pgboss.schedule)`).toEqual([{ cron: EXPIRY_JOB_CRONS[NAME], timezone: 'UTC' }]);
   } finally {
-    await pool.end();
+    await c.end();
   }
+  const done = lines.filter((j) => j.msg === '만료 작업' && j.job === NAME);
+  expect(done, `등록된 handler의 ‘만료 작업’ 로그 한 줄(${NAME})`).toHaveLength(1);
+  return done[0].count!;
 }
 async function policy(c: APIRequestContext): Promise<Policy> {
   return ok<Policy>(await c.get('/api/v1/approval-policy'), '결재 정책');
