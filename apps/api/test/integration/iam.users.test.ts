@@ -7,7 +7,7 @@ import { PW, addUser, appUrl, sessionCount, startApi, userRow, type Reply, type 
 import { startMigratedPg, type TestPg } from './pg.js';
 
 // T-P1-05 통합 — 설정 › 사용자 API를 실제 DB(Testcontainers · 앱 계정 neodb_app)로: 등록 → 임시 비밀번호 로그인(변경 전용 세션) ·
-// 회수(역할 빼기 · 담당 줄이기 · 중지 · 초기화 → 대상의 기존 세션 401) · 높은 역할(Q-6 임시 동작) · 자기 보호 · 역할별 403 ·
+// 회수(역할 빼기 · 담당 줄이기 · 중지 · 초기화 → 대상의 기존 세션 401) · 높은 역할(기관 담당자 확인 요청 — T-P4-102) · 자기 보호 · 역할별 403 ·
 // 감사 같은 트랜잭션(감사 실패 → 사용자 변경도 롤백) · 응답 · 로그에 임시 비밀번호 · pw_hash 없음.
 // 마지막 Admin 경합은 iam.users.race.test.ts. 추적표에 T-P1-05 배정 행이 없어 시험 제목에 [ID]를 붙이지 않는다.
 
@@ -58,46 +58,63 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
     expect((await api.pool.query('select current_user as u')).rows[0].u).toBe('neodb_app');
   });
 
-  describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름 보류 중)', () => {
-    it('Q-6 예외: 사용 중 기관 담당자가 0명이면 첫 기관 담당자는 바로 — 감사 ‘사용자 등록’ + ‘첫 기관 담당자 지정’, 두 번째부터는 409', async () => {
+  describe('높은 역할 — 기관 담당자 확인 요청(D-017 · T-P4-102 — 임시 409 needs_owner_confirm 대체)', () => {
+    const AR = schema.adminRequests;
+    const reqOf = async (target: string) => pg.db.select().from(AR).where(eq(AR.target, target));
+
+    it('[D-017][N-01] 사용 중 기관 담당자가 0명이면 첫 기관 담당자는 바로 — 감사 ‘사용자 등록’ + ‘첫 기관 담당자 지정’, 두 번째부터는 확인 요청(역할은 아직 없음)', async () => {
       const r = await post('', newUser('owner.one', { roles: ['owner'] }));
       expect(r.status).toBe(201);
+      expect(r.body.adminRequest).toBeNull();
       expect(await rolesOf('owner.one')).toEqual(['owner']);
       expect((await audits('owner.one')).map((a) => [a.act, a.kind])).toEqual([['사용자 등록', 'admin'], ['첫 기관 담당자 지정', 'admin']]);
 
-      const again = await post('', newUser('owner.two', { roles: ['owner'] }));
-      expect(again.status).toBe(409);
-      expect(again.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'needs_owner_confirm', roles: ['owner'], systems: [] } });
+      // 막 등록한 기관 담당자는 임시 비밀번호라 확인할 수 없다(canUser) — 확인할 사람이 없으면 409 no_confirmer, 아무것도 저장하지 않는다
+      const none = await post('', newUser('owner.two', { roles: ['owner'] }));
+      expect(none.status).toBe(409);
+      expect(reason(none)).toBe('no_confirmer');
       expect((await pg.db.select().from(schema.users).where(eq(schema.users.id, 'owner.two'))).length).toBe(0);
+      // 첫 로그인에서 비밀번호를 바꾼 것과 같게(임시 비밀번호 해제)
+      await pg.db.update(schema.users).set({ pwTemp: false, pwTempUntil: null }).where(eq(schema.users.id, 'owner.one'));
+      const again = await post('', newUser('owner.two', { roles: ['owner'] }));
+      expect(again.status, JSON.stringify(again.body)).toBe(201);
+      expect(again.body.adminRequest).toMatchObject({ kind: 'role_grant', no: expect.stringMatching(/^AR-\d{3}$/) });
+      expect(again.body.user).toMatchObject({ id: 'owner.two', roles: [], pendingRoles: ['owner'] });
+      expect(await rolesOf('owner.two')).toEqual([]);
+      const [q] = await reqOf('owner.two');
+      expect(q).toMatchObject({ kind: 'role_grant', status: 'wait', requester: 'adm1', before: { roles: [], systems: ['RQMS'], areas: [] }, after: { roles: ['owner'], systems: ['RQMS'], areas: [] } });
+      expect((await audits('owner.two')).map((a) => a.act)).toEqual(['사용자 등록']);
     });
 
-    it('Q-6: 높은 역할이 든 등록은 요청 전체를 409(needs_owner_confirm) — 사용자 · 감사 모두 없음', async () => {
+    it('[D-017][R-03] 높은 역할이 든 등록 — 낮은 역할만 저장하고 높은 역할은 확인 요청(adminRequest · pendingRoles)', async () => {
       const r = await post('', newUser('high.new', { roles: ['modeler', 'da'] }));
-      expect(r.status).toBe(409);
-      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', message: '등록하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', detail: { reason: 'needs_owner_confirm', roles: ['da'] } });
-      expect((await pg.db.select().from(schema.users).where(eq(schema.users.id, 'high.new'))).length).toBe(0);
-      expect(await audits('high.new')).toEqual([]);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body.adminRequest).toMatchObject({ kind: 'role_grant' });
+      expect(r.body.user).toMatchObject({ roles: ['modeler'], pendingRoles: ['da'] });
+      expect(await rolesOf('high.new')).toEqual(['modeler']);
+      expect((await get('/high.new')).body).toMatchObject({ roles: ['modeler'], pendingRoles: ['da'] });
     });
 
-    it('Q-6: 수정으로 높은 역할 더하기 · 가진 높은 역할의 담당 넓히기는 409 — 같이 보낸 칸도 저장하지 않는다. 빼기 · 줄이기는 바로 + 세션 회수', async () => {
+    it('[D-017][R-03] 수정으로 높은 역할 더하기 — 같이 보낸 칸은 저장 · 역할은 확인 요청, 대기 중에 또 넓히면 409 pending_exists(아무것도 저장 안 함). 빼기 · 줄이기는 바로 + 세션 회수', async () => {
       await mk('biz1', { roles: ['biz'], systems: ['ERP', 'RQMS'] });
       const add = await patch('biz1', { roles: ['biz', 'da'], phone: '02-111-2222' });
-      expect(add.status).toBe(409);
-      expect(reason(add)).toBe('needs_owner_confirm');
-      const widen = await patch('biz1', { systems: ['ERP', 'FIN', 'RQMS'] });
-      expect(widen.body).toMatchObject({ detail: { reason: 'needs_owner_confirm', roles: [], systems: ['FIN'] } });
-      expect(await userRow(pg.db, 'biz1')).toMatchObject({ phone: '010-0000-0000', sessRev: 0 });
+      expect(add.status, JSON.stringify(add.body)).toBe(200);
+      expect(add.body).toMatchObject({ changed: true, adminRequest: { kind: 'role_grant' }, user: { roles: ['biz'], phone: '02-111-2222', pendingRoles: ['da'] } });
+      const widen = await patch('biz1', { systems: ['ERP', 'FIN', 'RQMS'], phone: '02-333-4444' });
+      expect(widen.status).toBe(409);
+      expect(reason(widen)).toBe('pending_exists');
+      expect(await userRow(pg.db, 'biz1')).toMatchObject({ phone: '02-111-2222', sessRev: 0 });
       expect(await systemsOf('biz1')).toEqual(['ERP', 'RQMS']);
 
       const c = await login('biz1');
       const reduce = await patch('biz1', { systems: ['RQMS'] });
       expect(reduce.status).toBe(200);
-      expect(reduce.body).toMatchObject({ changed: true, user: { systems: ['RQMS'] } });
+      expect(reduce.body).toMatchObject({ changed: true, adminRequest: null, user: { systems: ['RQMS'] } });
       expect((await api.me(c)).status).toBe(401);
       const remove = await patch('biz1', { roles: [], viewOnly: true });
       expect(remove.status).toBe(200);
       expect(await rolesOf('biz1')).toEqual([]);
-      expect((await audits('biz1')).map((a) => a.act)).toEqual(['담당 시스템 변경', '역할 변경']);
+      expect((await audits('biz1')).map((a) => a.act)).toEqual(['사용자 정보 수정', '담당 시스템 변경', '역할 변경']);
     });
   });
 

@@ -203,7 +203,14 @@ export const CATALOG_SCHEMAS = {
         "maxLength": 63
       },
       "finalModel": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "모델 확정 최종 승인 — 끄기(true → false)는 관리 변경 확인 요청으로 간다(T-P4-101 · F-322, why 필수)"
+      },
+      "why": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000,
+        "description": "관리 변경 확인 요청 사유 — finalModel을 끌 때만 필수(T-P4-101). 다른 칸만 바꾸면 무시하지 않고 감사 사유로 남긴다"
       },
       "naming": {
         "$ref": "#/components/schemas/NamingTemplate"
@@ -803,7 +810,7 @@ export const CATALOG_OPS = {
   },
   "catalogUpdateSystem": {
     "summary": "시스템 정보 · 명명 템플릿 · 모델 확정 최종 승인 수정 — 본문에 dbms가 있으면 400 VALIDATION_FORMAT(field dbms, 바꿀 수 없음). 명명 템플릿을 바꾸면 새 판",
-    "description": "이름 충돌(settings.html 355줄): 다른 활성 시스템(삭제 보관 중 아님)과 같은 이름 · 다른 시스템의 코드와 같은 이름은 409 CONFLICT_DUPLICATE(field name). DB 제약 systems_live_name_uq · systems_name_code_uq(23505)를 409로 바꾼다. rev 어긋남은 409 CONFLICT_STALE_REVISION.",
+    "description": "이름 충돌(settings.html 355줄): 다른 활성 시스템(삭제 보관 중 아님)과 같은 이름 · 다른 시스템의 코드와 같은 이름은 409 CONFLICT_DUPLICATE(field name). DB 제약 systems_live_name_uq · systems_name_code_uq(23505)를 409로 바꾼다. rev 어긋남은 409 CONFLICT_STALE_REVISION. **모델 확정 최종 승인 끄기(finalModel true → false)는 결재 통제가 느슨해지는 변경(R-01 · F-322 · T-P4-101)** — 서버는 @neodb/rules policyLoosening으로 그 칸만 떼어 관리 변경 확인 요청(org.openapi.json AdminRequest, kind policy_loosen, before { finalModel: { 코드: true } } · after { finalModel: { 코드: false } }, 사유 = 본문 why)을 만들고 나머지 칸은 바로 저장한다(켜기는 바로). 응답 200의 adminRequest(org.openapi.json PendingAdminRequest — x-adds-to)에 만든 요청 번호를 싣는다. 확인할 다른 기관 담당자가 없으면(rules adminConfirmersOf 빈 목록) 아무것도 바꾸지 않고 409 CONFLICT_STATE(detail.reason no_confirmer), 같은 시스템의 같은 칸 대기 요청이 이미 있으면 409 CONFLICT_STATE(detail.reason pending_exists). 사유가 없으면 400 VALIDATION_REQUIRED_INPUT(field why).",
     "params": {
       "code": {
         "name": "code",

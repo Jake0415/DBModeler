@@ -7,6 +7,79 @@ export type ClientOptions = {
 
 export type ActorConflict = SessionActorMismatchError;
 
+/**
+ * 관리 변경 확인 요청(domain AdminRequest) — kind에 따라 before · after 모양: policy_loosen = PolicyLoosenValues · role_grant · role_widen = RoleGrantValues · profile = ProfileValues
+ */
+export type AdminRequest = {
+    after: AdminRequestValues;
+    before: AdminRequestValues;
+    /**
+     * 부른 사람이 지금 확인 · 거절할 수 있는가(rules canConfirmAdminRequest)
+     */
+    canConfirm: boolean;
+    createdAt: string;
+    decidedAt: string | null;
+    decidedBy: string | null;
+    decidedByName: string | null;
+    /**
+     * 대기 중인데 확인할 수 없는 이유(문구 domain ADMIN_REQUEST_DENY_TEXT) — 끝났거나 확인할 수 있으면 null
+     */
+    deny: 'self_request' | 'self_target' | 'no_perm' | null;
+    id: string;
+    /**
+     * 영향 한 줄(목업 impact)
+     */
+    impact: string;
+    kind: 'policy_loosen' | 'role_grant' | 'role_widen' | 'profile';
+    no: string;
+    rejectWhy: string | null;
+    requester: string;
+    requesterName: string;
+    rev: number;
+    /**
+     * 화면 이름 domain adminRequestStatusLabel
+     */
+    status: 'wait' | 'ok' | 'no' | 'withdrawn' | 'expired' | 'stale';
+    /**
+     * 받는 사람 — 정책은 null
+     */
+    target: string | null;
+    targetName: string | null;
+    title: string;
+    /**
+     * 자동 취소 시각(신청 + 기한 설정값)
+     */
+    until: string;
+    why: string;
+};
+
+export type AdminRequestDecision = {
+    /**
+     * true = after를 적용함(확인 — status ok). 거절은 false. 시작 값 바뀜(stale)은 200이 아니라 409 CONFLICT_STATE(detail.reason stale)
+     */
+    applied: boolean;
+    request: AdminRequest;
+};
+
+export type AdminRequestList = {
+    items: Array<AdminRequest>;
+};
+
+export type AdminRequestPage = {
+    items: Array<AdminRequest>;
+    nextCursor: string | null;
+    /**
+     * 내가 확인할 수 있는 대기 수
+     */
+    waitMine: number;
+};
+
+export type AdminRequestRejectBody = {
+    why: string;
+};
+
+export type AdminRequestValues = PolicyLoosenValues | RoleGrantValues | ProfileValues;
+
 export type AlignBasisChangedError = {
     code: 'ALIGN_BASIS_CHANGED';
     detail: {
@@ -491,6 +564,7 @@ export type ApprovalPage = {
 };
 
 export type ApprovalPolicy = {
+    adminRequest?: PendingAdminRequest;
     /**
      * 사전 신청 최종 승인 사용
      */
@@ -5332,12 +5406,51 @@ export type Ok = {
     ok: true;
 };
 
+export type OrgInfo = {
+    dictName: string;
+    name: string;
+    /**
+     * 저장 전 0
+     */
+    rev: number;
+    updatedAt: string | null;
+    updatedBy: string | null;
+};
+
+export type OrgInfoBody = {
+    /**
+     * 기관 사전 이름
+     */
+    dictName: string;
+    /**
+     * 기관명
+     */
+    name: string;
+};
+
+/**
+ * 저장 응답에 더하는 칸 adminRequest — 이번 저장에서 확인 대기로 간 부분의 요청(없으면 null). 대상: approvals ApprovalPolicy(approvalsUpdatePolicy) · catalog System(catalogUpdateSystem) · 앱 문서 UpdateUserResult(iamUpdateUser) · TempPasswordResult(iamCreateUser). 102(BE)가 각 응답에 선택 칸 adminRequest로 싣는다
+ */
+export type PendingAdminRequest = {
+    id: string;
+    kind: 'policy_loosen' | 'role_grant' | 'role_widen';
+    no: string;
+    until: string;
+} | null;
+
 /**
  * 사람 — 계정이 지워졌으면 name null
  */
 export type Person = {
     id: string;
     name: string | null;
+};
+
+export type PersonRef = {
+    id: string;
+    kind: 'in' | 'out' | 'aud';
+    name: string;
+    roles: Array<Role>;
 };
 
 export type PhysBasis = {
@@ -5651,6 +5764,20 @@ export type PolicyInputImpact = {
  */
 export type PolicyLevel = 'block' | 'warn' | 'off';
 
+/**
+ * 정책 느슨해짐 칸(domain PolicyLoosenValues)
+ */
+export type PolicyLoosenValues = {
+    finalDict?: boolean;
+    /**
+     * 시스템 코드 → 모델 확정 최종 승인
+     */
+    finalModel?: {
+        [key: string]: boolean;
+    };
+    selfAppr?: boolean;
+};
+
 export type PolicyProposal = {
     at: string;
     baseVer: number;
@@ -5788,6 +5915,136 @@ export type PolicyStateConflict = {
     field?: string;
     message: string;
     requestId?: string;
+};
+
+export type ProfileRequestBody = {
+    name: string;
+    org: string;
+    why: string;
+};
+
+export type ProfileRequestResult = {
+    /**
+     * 확인할 수 있는 Admin 수(나 빼고) — 0이면 화면 경고
+     */
+    confirmers: number;
+    request: AdminRequest;
+};
+
+export type ProfileValues = {
+    name: string;
+    org: string;
+};
+
+export type Project = {
+    /**
+     * 중지되지 않은 연결 계정 수
+     */
+    accounts: number;
+    endWhy: string | null;
+    /**
+     * 끝난 날 — null = 진행 중(끝난 사업은 계정 양식에서 고를 수 없다)
+     */
+    endedAt: string | null;
+    from: string;
+    id: string;
+    kind: 'out' | 'aud';
+    name: string;
+    rev: number;
+    systems: Array<string>;
+    to: string;
+    vendor: string;
+};
+
+export type ProjectClose = {
+    /**
+     * 인수자 — 인계할 일이 없으면 null 가능
+     */
+    heir: string | null;
+    /**
+     * 중지할 계정(close-plan stop 중에서)
+     */
+    pick: Array<string>;
+    /**
+     * 종료 사유(기본값 ‘{사업명} 종료’)
+     */
+    why: string;
+};
+
+export type ProjectClosePlan = {
+    areas: Array<{
+        id: string;
+        name: string;
+        owner: string;
+    }>;
+    batches: Array<{
+        by: string;
+        file: string;
+        id: string;
+    }>;
+    docs: Array<{
+        id: string;
+        req: string;
+        title: string;
+    }>;
+    /**
+     * 인수자 후보(rules isProjectHeir) — 비면 화면 ‘넘겨받을 내부 모델러 · DA가 없습니다’
+     */
+    heirs: Array<PersonRef>;
+    /**
+     * 사업 연결만 풀 내부 계정 · 나
+     */
+    inner: Array<PersonRef>;
+    project: Project;
+    /**
+     * 중지할 외부 계정(기본 모두 고름)
+     */
+    stop: Array<PersonRef>;
+};
+
+export type ProjectCloseResult = {
+    areas: number;
+    batches: number;
+    docs: number;
+    heir: string | null;
+    project: Project;
+    stopped: Array<string>;
+    unlinked: Array<string>;
+};
+
+export type ProjectCreate = {
+    from: string;
+    kind: 'out' | 'aud';
+    name: string;
+    /**
+     * 대상 시스템 코드(‘전체’ 아님)
+     */
+    systems: Array<string>;
+    to: string;
+    /**
+     * 용역사(비우면 빈 값)
+     */
+    vendor?: string;
+};
+
+export type ProjectPage = {
+    items: Array<Project>;
+    nextCursor: string | null;
+};
+
+export type ProjectUpdate = {
+    /**
+     * 새 종료일(시작일 이후)
+     */
+    to: string;
+};
+
+export type ProjectUpdateResult = {
+    project: Project;
+    /**
+     * 사용 기한을 함께 바꾼 계정 수
+     */
+    usersUpdated: number;
 };
 
 export type Publication = {
@@ -6038,6 +6295,68 @@ export type RestoreStateConflict = {
     };
     message: string;
     requestId?: string;
+};
+
+export type Role = 'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor';
+
+/**
+ * 역할 · 담당 전체 값(domain RoleGrantValues)
+ */
+export type RoleGrantValues = {
+    areas: Array<string>;
+    roles: Array<Role>;
+    systems: Array<string>;
+};
+
+export type RoleImpact = {
+    /**
+     * 사용 중 기관 담당자 수(중지 · 기한 만료 제외 — rules countsAsActiveOwner)
+     */
+    activeOwners: number;
+    confirm: {
+        areas: Array<string>;
+        roles: Array<Role>;
+        systems: Array<string>;
+    } | null;
+    /**
+     * 이 변경을 확인할 수 있는 사람 수(신청자 · 대상 제외)
+     */
+    confirmers: number;
+    /**
+     * rules highRoleGate — boot = 첫 기관 담당자 바로 지정, confirm = 아래 부분은 기관 담당자 확인 대기
+     */
+    gate: 'ok' | 'boot' | 'confirm';
+    /**
+     * 처리하던 결재에서 빠지는 문서
+     */
+    lostDocs: Array<string>;
+    minus: Array<string>;
+    /**
+     * 그중 다른 처리자가 없는 문서
+     */
+    orphanDocs: Array<string>;
+    /**
+     * 늘어나는 일(권한 id — 이름은 rules PERMS n)
+     */
+    plus: Array<string>;
+    /**
+     * 위험한 겸임(rules riskyCombo) — 있으면 사유 필수
+     */
+    risky: string | null;
+    systems: {
+        after: Array<string>;
+        before: Array<string>;
+    } | null;
+};
+
+export type RoleImpactRequest = {
+    areas?: Array<string>;
+    roles: Array<Role>;
+    systems: Array<string>;
+    /**
+     * null = 새 계정
+     */
+    userId: string | null;
 };
 
 /**
@@ -6591,6 +6910,7 @@ export type StopUserRequest = {
 };
 
 export type System = {
+    adminRequest?: PendingAdminRequest;
     code: string;
     dbms: Dbms;
     dbmsVersion: string;
@@ -6639,13 +6959,21 @@ export type SystemTypeMap = {
 export type SystemUpdate = {
     dbmsVersion?: string;
     description?: string;
+    /**
+     * 모델 확정 최종 승인 — 끄기(true → false)는 관리 변경 확인 요청으로 간다(T-P4-101 · F-322, why 필수)
+     */
     finalModel?: boolean;
     name?: string;
     naming?: NamingTemplate;
     schema?: string;
+    /**
+     * 관리 변경 확인 요청 사유 — finalModel을 끌 때만 필수(T-P4-101). 다른 칸만 바꾸면 무시하지 않고 감사 사유로 남긴다
+     */
+    why?: string;
 };
 
 export type TempPasswordResult = {
+    adminRequest?: PendingAdminRequest;
     /**
      * 12자 임시 비밀번호(24시간) — 이 응답에만 한 번. 다시 볼 수 없다
      */
@@ -7287,6 +7615,7 @@ export type UpdateUserRequest = {
 };
 
 export type UpdateUserResult = {
+    adminRequest?: PendingAdminRequest;
     /**
      * 바뀐 것이 없으면 false(쓰기 · 감사 없음)
      */
@@ -7334,6 +7663,7 @@ export type UserItem = {
      * 부서명
      */
     org: string;
+    pendingRoles?: UserPendingRoles;
     phone: string;
     /**
      * 비밀번호를 정한(발급한) 때
@@ -7373,6 +7703,11 @@ export type UserPage = {
      */
     nextCursor: string | null;
 };
+
+/**
+ * 계정에 더하는 칸 pendingRoles — 확인 대기 중인 높은 역할(rules pendingGrantOf, 결재 판정에는 쓰지 않음). 계정 패널 ‘기관 담당자 확인 대기’ 배지
+ */
+export type UserPendingRoles = Array<Role>;
 
 /**
  * 읽기 칸(영역) — catalog Area(areasList · areasGet)에 더하는 칸. 시스템 홈 영역 표(system.html 150 ~ 152)의 배지 · 테이블 수 · 담당 · 신청일과 상태 칩(39)을 이 칸 + version.work로 그린다(tables만 호출자 열람 기준 — 설계 §13.2, reviewStep · submittedAt은 단계 이름 · 시각뿐이라 그대로): @neodb/rules workLabel(version.work, { state: version.state, ver: version.ver, step: reviewStep }, tables)
@@ -7507,6 +7842,296 @@ export type WorkVersionFields = {
  */
 export type ActorId = string;
 
+export type OrgListAdminRequestsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor. 첫 쪽은 비운다
+         */
+        cursor?: string;
+        status?: 'wait' | 'done' | 'all';
+    };
+    url: '/api/v1/admin-requests';
+};
+
+export type OrgListAdminRequestsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgListAdminRequestsError = OrgListAdminRequestsErrors[keyof OrgListAdminRequestsErrors];
+
+export type OrgListAdminRequestsResponses = {
+    /**
+     * 요청 한 쪽
+     */
+    200: AdminRequestPage;
+};
+
+export type OrgListAdminRequestsResponse = OrgListAdminRequestsResponses[keyof OrgListAdminRequestsResponses];
+
+export type OrgGetAdminRequestData = {
+    body?: never;
+    path: {
+        /**
+         * 관리 변경 확인 요청 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin-requests/{id}';
+};
+
+export type OrgGetAdminRequestErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgGetAdminRequestError = OrgGetAdminRequestErrors[keyof OrgGetAdminRequestErrors];
+
+export type OrgGetAdminRequestResponses = {
+    /**
+     * 요청
+     */
+    200: AdminRequest;
+};
+
+export type OrgGetAdminRequestResponse = OrgGetAdminRequestResponses[keyof OrgGetAdminRequestResponses];
+
+export type OrgConfirmAdminRequestData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 관리 변경 확인 요청 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin-requests/{id}/confirm';
+};
+
+export type OrgConfirmAdminRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgConfirmAdminRequestError = OrgConfirmAdminRequestErrors[keyof OrgConfirmAdminRequestErrors];
+
+export type OrgConfirmAdminRequestResponses = {
+    /**
+     * 확인하고 적용함(status ok, applied true)
+     */
+    200: AdminRequestDecision;
+};
+
+export type OrgConfirmAdminRequestResponse = OrgConfirmAdminRequestResponses[keyof OrgConfirmAdminRequestResponses];
+
+export type OrgRejectAdminRequestData = {
+    body: AdminRequestRejectBody;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 관리 변경 확인 요청 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin-requests/{id}/reject';
+};
+
+export type OrgRejectAdminRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgRejectAdminRequestError = OrgRejectAdminRequestErrors[keyof OrgRejectAdminRequestErrors];
+
+export type OrgRejectAdminRequestResponses = {
+    /**
+     * 거절함
+     */
+    200: AdminRequestDecision;
+};
+
+export type OrgRejectAdminRequestResponse = OrgRejectAdminRequestResponses[keyof OrgRejectAdminRequestResponses];
+
+export type OrgWithdrawAdminRequestData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 관리 변경 확인 요청 id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin-requests/{id}/withdraw';
+};
+
+export type OrgWithdrawAdminRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgWithdrawAdminRequestError = OrgWithdrawAdminRequestErrors[keyof OrgWithdrawAdminRequestErrors];
+
+export type OrgWithdrawAdminRequestResponses = {
+    /**
+     * 취소함
+     */
+    200: AdminRequest;
+};
+
+export type OrgWithdrawAdminRequestResponse = OrgWithdrawAdminRequestResponses[keyof OrgWithdrawAdminRequestResponses];
+
 export type ApprovalsGetPolicyData = {
     body?: never;
     path?: never;
@@ -7571,7 +8196,7 @@ export type ApprovalsUpdatePolicyErrors = {
      */
     403: ApiError;
     /**
-     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -13792,6 +14417,203 @@ export type JudgeProjectionRebuildResponses = {
 
 export type JudgeProjectionRebuildResponse = JudgeProjectionRebuildResponses[keyof JudgeProjectionRebuildResponses];
 
+export type OrgListMyAdminRequestsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/admin-requests';
+};
+
+export type OrgListMyAdminRequestsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgListMyAdminRequestsError = OrgListMyAdminRequestsErrors[keyof OrgListMyAdminRequestsErrors];
+
+export type OrgListMyAdminRequestsResponses = {
+    /**
+     * 내 요청
+     */
+    200: AdminRequestList;
+};
+
+export type OrgListMyAdminRequestsResponse = OrgListMyAdminRequestsResponses[keyof OrgListMyAdminRequestsResponses];
+
+export type OrgGetMyProfileRequestData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/profile-request';
+};
+
+export type OrgGetMyProfileRequestErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgGetMyProfileRequestError = OrgGetMyProfileRequestErrors[keyof OrgGetMyProfileRequestErrors];
+
+export type OrgGetMyProfileRequestResponses = {
+    /**
+     * 대기 중 요청
+     */
+    200: AdminRequest;
+    /**
+     * 대기 중인 요청 없음
+     */
+    204: void;
+};
+
+export type OrgGetMyProfileRequestResponse = OrgGetMyProfileRequestResponses[keyof OrgGetMyProfileRequestResponses];
+
+export type OrgCreateMyProfileRequestData = {
+    body: ProfileRequestBody;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/profile-request';
+};
+
+export type OrgCreateMyProfileRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgCreateMyProfileRequestError = OrgCreateMyProfileRequestErrors[keyof OrgCreateMyProfileRequestErrors];
+
+export type OrgCreateMyProfileRequestResponses = {
+    /**
+     * 요청함
+     */
+    201: ProfileRequestResult;
+};
+
+export type OrgCreateMyProfileRequestResponse = OrgCreateMyProfileRequestResponses[keyof OrgCreateMyProfileRequestResponses];
+
+export type OrgWithdrawMyProfileRequestData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query: {
+        /**
+         * 화면에 보인 내 이름 · 부서 수정 요청 id(orgGetMyProfileRequest의 id) — If-Match(rev)와 함께 본다(F11-05)
+         */
+        requestId: string;
+    };
+    url: '/api/v1/me/profile-request/withdraw';
+};
+
+export type OrgWithdrawMyProfileRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgWithdrawMyProfileRequestError = OrgWithdrawMyProfileRequestErrors[keyof OrgWithdrawMyProfileRequestErrors];
+
+export type OrgWithdrawMyProfileRequestResponses = {
+    /**
+     * 취소함
+     */
+    200: AdminRequest;
+};
+
+export type OrgWithdrawMyProfileRequestResponse = OrgWithdrawMyProfileRequestResponses[keyof OrgWithdrawMyProfileRequestResponses];
+
 export type ModelImportsGetData = {
     body?: never;
     path: {
@@ -14415,6 +15237,386 @@ export type NotifySetPrefsResponses = {
 
 export type NotifySetPrefsResponse = NotifySetPrefsResponses[keyof NotifySetPrefsResponses];
 
+export type OrgGetInfoData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/org/info';
+};
+
+export type OrgGetInfoErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgGetInfoError = OrgGetInfoErrors[keyof OrgGetInfoErrors];
+
+export type OrgGetInfoResponses = {
+    /**
+     * 기관 정보
+     */
+    200: OrgInfo;
+};
+
+export type OrgGetInfoResponse = OrgGetInfoResponses[keyof OrgGetInfoResponses];
+
+export type OrgUpdateInfoData = {
+    body: OrgInfoBody;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/org/info';
+};
+
+export type OrgUpdateInfoErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgUpdateInfoError = OrgUpdateInfoErrors[keyof OrgUpdateInfoErrors];
+
+export type OrgUpdateInfoResponses = {
+    /**
+     * 저장함
+     */
+    200: OrgInfo;
+};
+
+export type OrgUpdateInfoResponse = OrgUpdateInfoResponses[keyof OrgUpdateInfoResponses];
+
+export type OrgListProjectsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor. 첫 쪽은 비운다
+         */
+        cursor?: string;
+        /**
+         * false = 진행 중만(계정 양식의 사업 고르기)
+         */
+        ended?: boolean;
+    };
+    url: '/api/v1/projects';
+};
+
+export type OrgListProjectsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgListProjectsError = OrgListProjectsErrors[keyof OrgListProjectsErrors];
+
+export type OrgListProjectsResponses = {
+    /**
+     * 사업 한 쪽
+     */
+    200: ProjectPage;
+};
+
+export type OrgListProjectsResponse = OrgListProjectsResponses[keyof OrgListProjectsResponses];
+
+export type OrgCreateProjectData = {
+    body: ProjectCreate;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/projects';
+};
+
+export type OrgCreateProjectErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgCreateProjectError = OrgCreateProjectErrors[keyof OrgCreateProjectErrors];
+
+export type OrgCreateProjectResponses = {
+    /**
+     * 등록함
+     */
+    201: Project;
+};
+
+export type OrgCreateProjectResponse = OrgCreateProjectResponses[keyof OrgCreateProjectResponses];
+
+export type OrgUpdateProjectData = {
+    body: ProjectUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 사업 ID(PJ-01)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{id}';
+};
+
+export type OrgUpdateProjectErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgUpdateProjectError = OrgUpdateProjectErrors[keyof OrgUpdateProjectErrors];
+
+export type OrgUpdateProjectResponses = {
+    /**
+     * 바꿈
+     */
+    200: ProjectUpdateResult;
+};
+
+export type OrgUpdateProjectResponse = OrgUpdateProjectResponses[keyof OrgUpdateProjectResponses];
+
+export type OrgCloseProjectData = {
+    body: ProjectClose;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 사업 ID(PJ-01)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{id}/close';
+};
+
+export type OrgCloseProjectErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgCloseProjectError = OrgCloseProjectErrors[keyof OrgCloseProjectErrors];
+
+export type OrgCloseProjectResponses = {
+    /**
+     * 종료함
+     */
+    200: ProjectCloseResult;
+};
+
+export type OrgCloseProjectResponse = OrgCloseProjectResponses[keyof OrgCloseProjectResponses];
+
+export type OrgGetProjectClosePlanData = {
+    body?: never;
+    path: {
+        /**
+         * 사업 ID(PJ-01)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{id}/close-plan';
+};
+
+export type OrgGetProjectClosePlanErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgGetProjectClosePlanError = OrgGetProjectClosePlanErrors[keyof OrgGetProjectClosePlanErrors];
+
+export type OrgGetProjectClosePlanResponses = {
+    /**
+     * 종료 계획
+     */
+    200: ProjectClosePlan;
+};
+
+export type OrgGetProjectClosePlanResponse = OrgGetProjectClosePlanResponses[keyof OrgGetProjectClosePlanResponses];
+
 export type PublicationsGetStateData = {
     body?: never;
     path?: never;
@@ -14602,6 +15804,65 @@ export type PublicationsGetResponses = {
 };
 
 export type PublicationsGetResponse = PublicationsGetResponses[keyof PublicationsGetResponses];
+
+export type OrgGetRoleImpactData = {
+    body: RoleImpactRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/role-impact';
+};
+
+export type OrgGetRoleImpactErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgGetRoleImpactError = OrgGetRoleImpactErrors[keyof OrgGetRoleImpactErrors];
+
+export type OrgGetRoleImpactResponses = {
+    /**
+     * 영향
+     */
+    200: RoleImpact;
+};
+
+export type OrgGetRoleImpactResponse = OrgGetRoleImpactResponses[keyof OrgGetRoleImpactResponses];
 
 export type RulePolicyGetData = {
     body?: never;
@@ -15279,7 +16540,7 @@ export type CatalogUpdateSystemErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
      */
     409: ApiError;
     /**
@@ -16519,7 +17780,7 @@ export type IamCreateUserError = IamCreateUserErrors[keyof IamCreateUserErrors];
 
 export type IamCreateUserResponses = {
     /**
-     * 등록함 — 임시 비밀번호(12자 · 24시간)는 이 응답에만 한 번 실린다(Cache-Control: no-store). 높은 역할(기관 담당자 확인 필요)이 들어 있으면 409 CONFLICT_STATE(detail.reason needs_owner_confirm — Q-6 보류 중 임시 동작)
+     * 등록함 — 임시 비밀번호(12자 · 24시간)는 이 응답에만 한 번 실린다(Cache-Control: no-store). 높은 역할 부여(기관 담당자 확인 필요)는 빼고 저장하고 그 부분은 관리 변경 확인 요청으로 — adminRequest(T-P4-102). 확인할 기관 담당자가 없으면 409 CONFLICT_STATE(detail.reason no_confirmer — 아무것도 저장하지 않음)
      */
     201: TempPasswordResult;
 };

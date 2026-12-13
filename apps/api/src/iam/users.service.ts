@@ -9,6 +9,8 @@ import { baseCtx } from '../auth/guards.js';
 import { SessionService, todayStr, type Tx } from '../auth/session.service.js';
 import { AuditService } from '../common/audit.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
+import { loadRulesCtx } from '../approvals/approvals.sql.js';
+import { createAdminRequest, pendingOf, pendingRolesOf, type PendingAdminRequestDto } from '../org/org-store.js';
 import { AppError, fail } from '../common/errors.js';
 import {
   SOON_DAYS,
@@ -91,6 +93,8 @@ export interface UserItem {
   lockUntil: string | null;
   createdAt: string;
   lastLogin: string | null;
+  /** 확인 대기 중인 높은 역할(T-P4-102 — org 조각 UserPendingRoles · rules pendingGrantOf, 결재 판정에는 쓰지 않음) */
+  pendingRoles: Role[];
 }
 export interface UserPage { items: UserItem[]; nextCursor: string | null }
 
@@ -104,6 +108,7 @@ const TEMP_PASSWORD_HOURS = 24;
 const byRoleOrder = (roles: readonly Role[]) => ROLES.filter((r) => roles.includes(r));
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const toItem = (r: ItemRow): UserItem => ({
+  pendingRoles: [],
   id: r.id, name: r.name, company: r.company, org: r.org, phone: r.phone, mail: r.mail,
   roles: byRoleOrder(r.roles), systems: [...r.systems].sort(), areas: [...r.areas].sort(), auth: r.auth, status: r.status, kind: r.kind,
   until: r.until ?? null, viewScope: r.viewScope ?? null, viewWhy: r.viewWhy ?? null, pwTemp: r.pwTemp, pwAt: iso(r.pwAt), fails: r.fails,
@@ -172,6 +177,12 @@ function uniqueViolation(e: unknown): string | null {
   return null;
 }
 
+/** 계정마다 확인 대기 중인 높은 역할을 채운다(UserItem.pendingRoles) */
+async function withPending(q: Db | Tx, items: UserItem[]): Promise<UserItem[]> {
+  const p = await pendingRolesOf(q, items);
+  return items.map((u) => ({ ...u, pendingRoles: p.get(u.id) ?? [] }));
+}
+
 /**
  * 설정 › 사용자(SC-42) — 목록 · 상세 · 등록 · 수정 · 계정 관리(초기화 · 잠금 해제 · 중지 · 다시 사용).
  * 권한은 두 번: 컨트롤러 가드(@Can('users')) + 여기서 실행 직전 canUser(users). 쓰기는 잠근 직후 실행자를 DB에서 다시 읽어
@@ -201,7 +212,7 @@ export class UsersService {
     else if (q.status) conds.push(eq(U.status, q.status));
     if (q.cursor) conds.push(gt(U.id, q.cursor.id));
     const rows = await this.db.select(ITEM_COLS).from(U).where(and(...conds)).orderBy(asc(U.id)).limit(q.limit + 1);
-    const items = rows.slice(0, q.limit).map(toItem);
+    const items = await withPending(this.db, rows.slice(0, q.limit).map(toItem));
     const last = items[items.length - 1];
     return { items, nextCursor: rows.length > q.limit && last ? encodeUserCursor({ id: last.id, f: userFilterFingerprint(q) }) : null };
   }
@@ -214,7 +225,7 @@ export class UsersService {
   // ---- 등록
 
   /** 등록 — 임시 비밀번호(12자 · 24시간)는 응답에 한 번만. 로그 · 감사 · 오류에는 남기지 않는다 */
-  async create(actor: Actor, body: unknown, origin: WriteOrigin): Promise<{ user: UserItem; tempPassword: string }> {
+  async create(actor: Actor, body: unknown, origin: WriteOrigin): Promise<{ user: UserItem; tempPassword: string; adminRequest: PendingAdminRequestDto | null }> {
     this.assertCan(actor);
     const input = parseCreateUser(body);
     const pw = tempPassword();
@@ -225,20 +236,22 @@ export class UsersService {
       await this.checkAreas(tx, input); // 입력 검사(400)는 높은 역할 판정(409)보다 먼저 — 목업 problems() → gateHigh
       const today = todayStr();
       const gate = highRoleGate(null, input, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: 'active', until: input.until }, today });
-      this.gateOrThrow(gate, '등록');
+      // 높은 역할(기관 담당자 확인 필요)은 빼고 저장하고 그 부분은 확인 요청으로(T-P4-102 — D-017 임시 409 대체)
+      const save = gate.kind === 'confirm' ? gate.applyNow : { roles: input.roles, systems: input.systems, areas: input.areas };
       await tx.insert(U).values({
         id: input.id, name: input.name, company: input.company, org: input.org, phone: input.phone, mail: input.mail,
         kind: input.kind, until: input.until, viewScope: input.viewScope, viewWhy: input.viewWhy, status: 'active', auth: 'local',
         pwHash, pwTemp: true, pwTempUntil: sql`clock_timestamp() + make_interval(hours => ${TEMP_PASSWORD_HOURS})`, pwAt: sql`clock_timestamp()`,
       });
-      if (input.roles.length) await tx.insert(UR).values(input.roles.map((role) => ({ userId: input.id, role })));
-      await tx.insert(US).values(input.systems.map((systemCode) => ({ userId: input.id, systemCode })));
-      if (input.areas.length) await replaceUserAreas(tx, input.id, input.areas, actor.id);
-      const roleText = input.roles.map((r) => ROLE_NAME[r]).join('·') || '조회만';
-      const why = `${input.company} · ${input.org} · ${ACCT_KIND[input.kind]}${input.until ? ` · 기한 ${input.until}` : ''} · 역할 ${roleText} · 담당 ${input.systems.join(', ')}`;
+      if (save.roles.length) await tx.insert(UR).values(save.roles.map((role) => ({ userId: input.id, role })));
+      await tx.insert(US).values(save.systems.map((systemCode) => ({ userId: input.id, systemCode })));
+      if (save.areas.length) await replaceUserAreas(tx, input.id, save.areas, actor.id);
+      const roleText = save.roles.map((r) => ROLE_NAME[r]).join('·') || '조회만';
+      const why = `${input.company} · ${input.org} · ${ACCT_KIND[input.kind]}${input.until ? ` · 기한 ${input.until}` : ''} · 역할 ${roleText} · 담당 ${save.systems.join(', ')}`;
       await this.writeAudit(tx, actor, ip, '사용자 등록', `${input.name} (${input.id})`, why, '등록하');
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${input.name} (${input.id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '등록하');
-      return { user: await this.findIn(tx, input.id), tempPassword: pw };
+      const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id: input.id, name: input.name, kind: input.kind, until: input.until }, '등록') : null;
+      return { user: await this.findIn(tx, input.id), tempPassword: pw, adminRequest };
     });
   }
 
@@ -248,7 +261,7 @@ export class UsersService {
    * 수정 — 바뀐 것이 없으면 쓰기 · 감사 없이 changed: false(잠근 뒤 실행자 재검사를 지난 뒤에만 — TP105-01).
    * 역할을 빼거나 담당을 줄이면 같은 트랜잭션에서 세션 회수
    */
-  async update(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ changed: boolean; user: UserItem }> {
+  async update(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ changed: boolean; user: UserItem; adminRequest: PendingAdminRequestDto | null }> {
     this.assertCan(actor);
     const patch = parseUpdateUser(body);
     const ip = origin.ip;
@@ -257,15 +270,18 @@ export class UsersService {
       const prev = toState(cur);
       // 자기 보호는 입력 검사보다 먼저(15:75) — 합친 값으로 판정
       if (actor.id === id && selfProtectedChange(prev, mergeUserPatch(prev, patch))) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
-      const next = applyUserPatch(prev, patch);
-      const areaNames = await this.checkAreas(tx, next, prev.areas);
+      const want = applyUserPatch(prev, patch);
+      const areaNames = await this.checkAreas(tx, want, prev.areas);
+      const today = todayStr();
+      const gate = highRoleGate(prev, want, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: cur.status, until: want.until }, today });
+      // 높은 역할 부여 · 담당 넓히기는 빼고 저장(applyNow) — 그 부분은 기관 담당자 확인 요청으로(T-P4-102)
+      // ‘전체’로 넓히는 요청이면 rules applyNow.systems가 비므로 지금 담당을 그대로 둔다(확인 전 담당을 잃지 않게)
+      if (gate.kind === 'confirm' && gate.systems.includes(ALL_SYSTEMS)) gate.applyNow.systems = [...prev.systems];
+      const next = gate.kind === 'confirm' ? { ...want, roles: gate.applyNow.roles, systems: gate.applyNow.systems, areas: gate.applyNow.areas } : want;
       const d = describeUserChange(prev, next, (a) => areaNames.get(a) ?? a);
-      if (!d.changed) return { changed: false, user: await this.findIn(tx, id) };
+      if (!d.changed && gate.kind !== 'confirm') return { changed: false, user: await this.findIn(tx, id), adminRequest: null };
       const activeAfter = cur.status !== 'stopped' && next.roles.includes('admin');
       if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: activeAfter })) throw conflict('last_admin', '저장');
-      const today = todayStr();
-      const gate = highRoleGate(prev, next, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: cur.status, until: next.until }, today });
-      this.gateOrThrow(gate, '저장');
       if (next.mail !== prev.mail) await this.assertUnique(tx, { mail: next.mail, exceptId: id });
 
       await tx.update(U).set({
@@ -282,9 +298,10 @@ export class UsersService {
       // 역할 빼기 · 담당 줄이기 · 할당 업무 영역 줄이기(F7-03)는 그 사람의 열린 세션을 끝낸다 — 목업 702 · 707줄 · 14:100
       if (d.rolesRemoved || d.systemsReduced || d.areasReduced) await this.sessions.revokeAll(id, tx);
 
-      await this.writeAudit(tx, actor, ip, d.act, `${next.name} (${id})`, d.why, '저장하');
+      if (d.changed) await this.writeAudit(tx, actor, ip, d.act, `${next.name} (${id})`, d.why, '저장하');
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${next.name} (${id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '저장하');
-      return { changed: true, user: await this.findIn(tx, id) };
+      const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id, name: next.name, kind: next.kind, until: next.until }, '저장') : null;
+      return { changed: true, user: await this.findIn(tx, id), adminRequest };
     });
   }
 
@@ -401,7 +418,7 @@ export class UsersService {
   private async findIn(db: Db | Tx, id: string): Promise<UserItem> {
     const [r] = await db.select(ITEM_COLS).from(U).where(eq(U.id, id));
     if (!r) throw notFound();
-    return toItem(r);
+    return (await withPending(db, [toItem(r)]))[0]!;
   }
 
   private async load(tx: Tx, id: string): Promise<StateRow> {
@@ -449,9 +466,20 @@ export class UsersService {
     if ((await tx.select({ id: U.id }).from(U).where(o.exceptId ? and(mailCond, ne(U.id, o.exceptId)) : mailCond).limit(1)).length) throw duplicate('mail');
   }
 
-  /** 높은 역할 판정 결과 처리 — Q-6 임시 동작(user-rules.ts HIGH_ROLE_POLICY): 확인이 필요한 부분이 있으면 요청 전체를 409 */
-  private gateOrThrow(gate: HighGate, action: string): void {
-    if (gate.kind === 'needs_owner_confirm') throw conflict('needs_owner_confirm', action, { roles: gate.roles, systems: gate.systems, areas: gate.areas });
+  /**
+   * 높은 역할 부여 · 담당 넓히기 → 관리 변경 확인 요청(org 공개 명령 createAdminRequest — 같은 트랜잭션). before = 지금 저장한 값(applyNow), after = 요청한 전체 값.
+   * 확인할 기관 담당자(나 · 받는 사람 아님)가 없으면 409 no_confirmer, 그 사람의 역할 요청이 이미 대기면 409 pending_exists — 둘 다 트랜잭션 전체를 되돌린다(아무것도 저장 안 함).
+   * 제목 · 영향 문구는 목업 askHigh(settings.html 551줄).
+   */
+  private async requestHigh(tx: Tx, actor: Actor, origin: WriteOrigin, gate: Extract<HighGate, { kind: 'confirm' }>, u: { id: string; name: string; kind: keyof typeof ACCT_KIND; until: string | null }, action: string): Promise<PendingAdminRequestDto> {
+    const { ctx } = await loadRulesCtx(tx);
+    const what = [gate.roles.map((r) => ROLE_NAME[r]).join(' · '), gate.systems.length ? '담당 시스템 넓히기' : '', gate.areas.length ? '할당 업무 영역 넓히기' : ''].filter(Boolean).join(' · ');
+    const { row } = await createAdminRequest(tx, ctx, actor, origin, {
+      kind: gate.reqKind, target: u.id, title: `역할 부여 — ${u.name}: ${what}`, why: '계정 등록 · 수정',
+      impact: `${ACCT_KIND[u.kind]}${u.until ? ` · 기한 ${u.until}` : ''} · 담당 ${gate.after.systems.join(', ')}`,
+      before: { ...gate.applyNow }, after: { ...gate.after }, action,
+    });
+    return pendingOf(row);
   }
 
   /**

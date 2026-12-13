@@ -2,11 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { appendTypeLog, insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
 import { ROLE_NAME, scopeDeniedDetail, typeAuditAct, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
-import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, systemEditorCount, typeFits, typeRulesError, typeRulesText, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
+import { canUser, policyLoosenWhat, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, systemEditorCount, typeFits, typeRulesError, typeRulesText, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
+import { createAdminRequest, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
 import { areaWorkFields } from '../model-versions/area-work.sql.js';
 import { areaBads } from '../outputs/area-bad.js';
 import { loadLogicalTypes } from '../types/type-rows.js';
@@ -285,13 +286,17 @@ export class CatalogService {
    * 시스템 정보 · 명명 템플릿 · 모델 확정 최종 승인 칸 수정(settings) — If-Match rev, 본문 dbms 400(parseSystemUpdate).
    * 바뀐 것이 없으면 저장 · 감사 없이 지금 값. 명명 템플릿을 바꾸면 그 시스템 판 id(sys-코드)의 새 판(행은 바꾸지 않는다).
    * 감사(같은 트랜잭션): 정보 ‘시스템 정보 수정’ · 명명 ‘설정 변경 — 명명 템플릿’ · 최종 승인 칸 ‘설정 변경 — 결재선’(전 → 후).
-   * 최종 승인 끄기(느슨해지는 변경)는 바로 적용 + 감사(D-033 — 기관 담당자 두 사람 확인은 P4).
+   * **최종 승인 끄기(true → false — 느슨해지는 변경)는 두 사람 확인(R-01 · F-322 · T-P4-102)**: 그 칸만 떼어 관리 변경 확인 요청(org createAdminRequest,
+   * policy_loosen, before { finalModel: { 코드: true } } · after { 코드: false }, 사유 why 필수 — 없으면 400 field why)으로 만들고 나머지 칸은 바로 저장한다(켜기는 바로).
+   * 확인할 기관 담당자(나 말고)가 없으면 409 no_confirmer · 같은 칸 대기 요청이 있으면 409 pending_exists — 둘 다 트랜잭션 전체를 되돌린다. 응답 adminRequest.
    */
-  async updateSystem(actor: Actor, rawCode: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<SystemDto> {
+  async updateSystem(actor: Actor, rawCode: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<SystemDto & { adminRequest: PendingAdminRequestDto | null }> {
     const code = await this.systemGate(actor, 'settings', systemCodeOrNull(rawCode), '시스템 정보 수정');
     const rev = parseIfMatch(ifMatch);
     const p = parseSystemUpdate(body);
-    return this.write(actor, origin, 'settings', async (tx) => {
+    const why = (s: string) => (p.why ? `${s} — ${p.why}` : s);
+    let adminRequest: PendingAdminRequestDto | null = null;
+    const saved = await this.write(actor, origin, 'settings', async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
       const [locked] = await tx.select({ rev: SYS.rev }).from(SYS).where(and(eq(SYS.code, code), isNull(SYS.deletedAt))).for('update');
       if (!locked) throw notFound();
@@ -307,10 +312,13 @@ export class CatalogService {
       const info = { name: p.name ?? cur.name, description: p.description ?? cur.description, dbmsVersion: p.dbmsVersion ?? cur.dbmsVersion, schema: p.schema ?? cur.schema };
       const infoChanged = info.name !== cur.name || info.description !== cur.description || info.dbmsVersion !== cur.dbmsVersion || info.schema !== cur.schema;
       const namingChanged = !!p.naming && (Object.keys(p.naming) as (keyof NamingTemplate)[]).some((k) => p.naming![k] !== cur.naming[k]);
-      const finalChanged = p.finalModel !== undefined && p.finalModel !== cur.finalModel;
-      if (!infoChanged && !namingChanged && !finalChanged) return cur;
+      // 끄기(true → false)는 느슨해지는 변경 — 바로 바꾸지 않고 확인 요청으로(R-01 · F-322). 켜기는 바로
+      const loosen = p.finalModel === false && cur.finalModel === true;
+      if (loosen && !p.why) throw fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'why' });
+      const finalChanged = !loosen && p.finalModel !== undefined && p.finalModel !== cur.finalModel;
+      if (!infoChanged && !namingChanged && !finalChanged && !loosen) return cur;
       if (info.name !== cur.name) await this.assertSystemUnique(tx, { name: info.name, except: code });
-      const set: Partial<typeof SYS.$inferInsert> = { name: info.name, description: info.description, dbmsVersion: info.dbmsVersion, schemaName: info.schema, rev: cur.rev + 1 };
+      const set: Partial<typeof SYS.$inferInsert> = { name: info.name, description: info.description, dbmsVersion: info.dbmsVersion, schemaName: info.schema, rev: cur.rev + (infoChanged || namingChanged || finalChanged ? 1 : 0) };
       if (finalChanged) set.finalModel = p.finalModel!;
       if (namingChanged) {
         const tid = systemTemplateId(code);
@@ -321,30 +329,39 @@ export class CatalogService {
         set.namingTemplateId = tid;
         set.namingTemplateVer = ver;
       }
-      await tx.update(SYS).set(set).where(eq(SYS.code, code));
+      if (infoChanged || namingChanged || finalChanged) await tx.update(SYS).set(set).where(eq(SYS.code, code));
       const target = `${info.name} (${code})`;
       if (infoChanged) {
         const line = (x: { name: string; dbmsVersion: string; schema: string; description: string }) => `${x.name} · ${`${cur.dbms} ${x.dbmsVersion}`.trim()} · ${x.schema} · ${x.description}`;
         await this.audit(tx, actor, origin, {
-          act: '시스템 정보 수정', target, why: `${line(cur)} → ${line(info)}`, sysCode: code,
+          act: '시스템 정보 수정', target, why: why(`${line(cur)} → ${line(info)}`), sysCode: code,
           before: { name: cur.name, description: cur.description, dbmsVersion: cur.dbmsVersion, schema: cur.schema }, after: { ...info },
         }, '저장하');
       }
       if (namingChanged) {
         await this.audit(tx, actor, origin, {
-          act: '설정 변경 — 명명 템플릿', target, why: `${cur.namingRef.id} 판 ${cur.namingRef.ver} → ${set.namingTemplateId} 판 ${set.namingTemplateVer}`, sysCode: code,
+          act: '설정 변경 — 명명 템플릿', target, why: why(`${cur.namingRef.id} 판 ${cur.namingRef.ver} → ${set.namingTemplateId} 판 ${set.namingTemplateVer}`), sysCode: code,
           before: { ...cur.naming }, after: { ...p.naming! },
         }, '저장하');
       }
       if (finalChanged) {
         const on = (b: boolean) => (b ? '모델 확정 최종 승인 사용' : '모델 확정 최종 승인 안 함');
         await this.audit(tx, actor, origin, {
-          act: '설정 변경 — 결재선', target, why: `${on(cur.finalModel)} → ${on(p.finalModel!)} · 다음 신청부터 결재선이 바뀝니다 · 진행 중 문서는 신청 때 결재선 그대로`, sysCode: code,
+          act: '설정 변경 — 결재선', target, why: why(`${on(cur.finalModel)} → ${on(p.finalModel!)} · 다음 신청부터 결재선이 바뀝니다 · 진행 중 문서는 신청 때 결재선 그대로`), sysCode: code,
           before: { finalModel: cur.finalModel }, after: { finalModel: p.finalModel! },
         }, '저장하');
       }
+      if (loosen) {
+        const { ctx, users } = await loadRulesCtx(tx);
+        const { row } = await createAdminRequest(tx, ctx, users.get(actor.id) ?? actor, origin, {
+          kind: 'policy_loosen', target: null, title: `결재 정책 — ${policyLoosenWhat({ before: { finalModel: { [code]: true } }, after: { finalModel: { [code]: false } } }, { [code]: info.name })}`,
+          why: p.why!, before: { finalModel: { [code]: true } }, after: { finalModel: { [code]: false } }, action: '저장',
+        });
+        adminRequest = pendingOf(row);
+      }
       return this.findSystem(tx, code);
     }, (c) => duplicate(c === 'systems_name_code_uq' || c === 'systems_live_name_uq' ? 'name' : 'code'));
+    return { ...saved, adminRequest };
   }
 
   /** 명명 미리보기 — 지금 템플릿(전) · 보낸 템플릿(후) 이름 목록 · 길이 경고(warn). 저장 없음. 표본이 없으면 이 시스템 영역 이름으로 고른다 */

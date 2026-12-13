@@ -10,6 +10,10 @@
     { "operationId": "notifyGetPrefs", "method": "GET", "path": "/api/v1/notify-prefs", "perm": "@session", "reason": "자기 자신 대상 — 내 알림 설정 읽기(세션 사용자만, 경로 · 쿼리 · 본문 없음)" },
     { "operationId": "notifyList", "method": "GET", "path": "/api/v1/notifications", "perm": "@session", "reason": "자기 자신 대상 — 내 알림 목록(세션 사용자만, 쿼리는 칩 · 쪽 나눔뿐)" },
     { "operationId": "notifyMarkRead", "method": "POST", "path": "/api/v1/notifications/read", "perm": "@session", "reason": "자기 자신 대상 — 내 알림 읽음(세션 사용자의 알림만 바꾸고 남의 id는 건너뛴다)" },
-    { "operationId": "notifySetPrefs", "method": "PUT", "path": "/api/v1/notify-prefs", "perm": "@session", "reason": "자기 자신 대상 — 내 알림 설정 저장(세션 사용자의 설정 한 줄만)" }
+    { "operationId": "notifySetPrefs", "method": "PUT", "path": "/api/v1/notify-prefs", "perm": "@session", "reason": "자기 자신 대상 — 내 알림 설정 저장(세션 사용자의 설정 한 줄만)" },
+    { "operationId": "orgCreateMyProfileRequest", "method": "POST", "path": "/api/v1/me/profile-request", "perm": "@session", "reason": "자기 자신 대상 — 내 이름 · 부서 수정 요청(대상은 세션 사용자, 본문은 이름 · 부서 · 사유뿐 · 사용자 id 없음)" },
+    { "operationId": "orgGetMyProfileRequest", "method": "GET", "path": "/api/v1/me/profile-request", "perm": "@session", "reason": "자기 자신 대상 — 내 대기 중 이름 · 부서 수정 요청 읽기(경로 · 쿼리 없음)" },
+    { "operationId": "orgListMyAdminRequests", "method": "GET", "path": "/api/v1/me/admin-requests", "perm": "@session", "reason": "자기 자신 대상 — 내가 신청했거나 나를 받는 사람으로 한 관리 변경 요청만(경로 · 쿼리 없음)" },
+    { "operationId": "orgWithdrawMyProfileRequest", "method": "POST", "path": "/api/v1/me/profile-request/withdraw", "perm": "@session", "reason": "자기 자신 대상 — 내 대기 중 이름 · 부서 수정 요청 취소(경로에 id 없음 · If-Match만)" }
   ]
 }

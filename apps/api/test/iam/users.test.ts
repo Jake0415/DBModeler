@@ -4,6 +4,7 @@ import { HttpException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { apiError, passwordProblems, type Actor, type Role } from '@neodb/domain';
+import { highRoleGate as rulesHighRoleGate } from '@neodb/rules';
 import { kindOfAct } from '../../src/audit/kinds.js';
 import { AppError, fail } from '../../src/common/errors.js';
 import {
@@ -22,7 +23,6 @@ import {
 } from '../../src/iam/user-input.js';
 import {
   CONFLICT_REASONS,
-  HIGH_ROLE_POLICY,
   USER_ACTS,
   actorRecheck,
   countsAsActiveOwner,
@@ -254,14 +254,14 @@ describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름이 
   const G = (prev: ReturnType<typeof S> | null, next: ReturnType<typeof S>, owners: number, after: OwnerStanding = ACTIVE) =>
     highRoleGate(prev, next, { activeOwners: owners, targetAfter: after, today: TODAY });
 
-  it('Q-6 임시 동작은 한 곳(HIGH_ROLE_POLICY)에 모여 있다 — 지금은 거절', () => {
-    expect(HIGH_ROLE_POLICY).toBe('reject_until_owner_confirm');
+  it('[D-017][T-P4-102] 높은 역할 판정은 한 곳(@neodb/rules highRoleGate) — iam은 그 함수를 그대로 쓴다(임시 409 거절 없음)', () => {
+    expect(highRoleGate).toBe(rulesHighRoleGate);
   });
 
-  it('Q-6: 높은 역할을 새로 주면 needs_owner_confirm', () => {
+  it('[D-017] 높은 역할을 새로 주면 기관 담당자 확인 요청(confirm role_grant) — 그 역할은 빼고 저장(applyNow)', () => {
     for (const r of ['biz', 'da', 'owner', 'admin', 'auditor'] as Role[]) {
-      expect(G(null, S([r]), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [r], systems: [], areas: [] });
-      expect(G(S(['modeler']), S(['modeler', r]), 1)).toMatchObject({ kind: 'needs_owner_confirm', roles: [r] });
+      expect(G(null, S([r]), 1)).toMatchObject({ kind: 'confirm', reqKind: 'role_grant', roles: [r], systems: [], areas: [], applyNow: { roles: [], systems: ['RQMS'] }, after: { roles: [r], systems: ['RQMS'] } });
+      expect(G(S(['modeler']), S(['modeler', r]), 1)).toMatchObject({ kind: 'confirm', reqKind: 'role_grant', roles: [r], applyNow: { roles: ['modeler'] } });
     }
   });
 
@@ -272,25 +272,26 @@ describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름이 
     expect(G(S(['modeler'], ['RQMS']), S(['modeler'], ['RQMS', 'ERP']), 0)).toEqual({ kind: 'ok' });
   });
 
-  it('Q-6: 가진 높은 역할의 담당 시스템을 넓히면 needs_owner_confirm — 이미 전체면 넓히기 아님', () => {
-    expect(G(S(['da'], ['RQMS']), S(['da'], ['RQMS', 'ERP']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['ERP'], areas: [] });
-    expect(G(S(['da'], ['RQMS']), S(['da'], ['전체']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['전체'], areas: [] });
+  it('[D-017] 가진 높은 역할의 담당 시스템을 넓히면 확인 요청(confirm role_widen) — 이미 전체면 넓히기 아님', () => {
+    expect(G(S(['da'], ['RQMS']), S(['da'], ['RQMS', 'ERP']), 1)).toMatchObject({ kind: 'confirm', reqKind: 'role_widen', roles: [], systems: ['ERP'], areas: [], applyNow: { roles: ['da'], systems: ['RQMS'] } });
+    // ‘전체’로 넓히면 rules applyNow.systems가 빈 목록 — iam은 지금 담당을 그대로 저장한다(users.service saveOf · 통합 시험 [D-017] 전체 넓히기)
+    expect(G(S(['da'], ['RQMS']), S(['da'], ['전체']), 1)).toMatchObject({ kind: 'confirm', reqKind: 'role_widen', roles: [], systems: ['전체'], areas: [], after: { systems: ['전체'] } });
     expect(G(S(['da'], ['전체']), S(['da'], ['전체']), 1)).toEqual({ kind: 'ok' });
   });
 
   it('Q-6 예외: 활성 기관 담당자 0명 · 더하는 높은 역할이 기관 담당자 하나뿐 · 넓히기 없음이면 첫 기관 담당자(boot)', () => {
     expect(G(null, S(['owner']), 0)).toEqual({ kind: 'boot' });
     expect(G(S(['modeler']), S(['modeler', 'owner']), 0)).toEqual({ kind: 'boot' });
-    expect(G(null, S(['owner']), 1)).toMatchObject({ kind: 'needs_owner_confirm' });
-    expect(G(null, S(['owner', 'da']), 0)).toMatchObject({ kind: 'needs_owner_confirm' });
-    expect(G(S(['da'], ['RQMS']), S(['da', 'owner'], ['RQMS', 'ERP']), 0)).toMatchObject({ kind: 'needs_owner_confirm' });
+    expect(G(null, S(['owner']), 1)).toMatchObject({ kind: 'confirm', roles: ['owner'] });
+    expect(G(null, S(['owner', 'da']), 0)).toMatchObject({ kind: 'confirm', roles: ['owner', 'da'] });
+    expect(G(S(['da'], ['RQMS']), S(['da', 'owner'], ['RQMS', 'ERP']), 0)).toMatchObject({ kind: 'confirm', roles: ['owner'], systems: ['ERP'] });
   });
 
-  it('[TP105-04][Q-6] 첫 기관 담당자 예외는 변경 뒤 대상이 사용 중 기관 담당자로 세어질 때만 — 중지 · 기한 지남은 needs_owner_confirm', () => {
-    const owner = { kind: 'needs_owner_confirm', roles: ['owner'], systems: [], areas: [] };
-    expect(G(null, S(['owner']), 0, { status: 'stopped', until: null })).toEqual(owner);
-    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'stopped', until: null })).toEqual(owner);
-    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: '2026-12-02' })).toEqual(owner); // 어제
+  it('[TP105-04][Q-6] 첫 기관 담당자 예외는 변경 뒤 대상이 사용 중 기관 담당자로 세어질 때만 — 중지 · 기한 지남은 확인 요청(confirm)', () => {
+    const owner = { kind: 'confirm', reqKind: 'role_grant', roles: ['owner'], systems: [], areas: [] };
+    expect(G(null, S(['owner']), 0, { status: 'stopped', until: null })).toMatchObject(owner);
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'stopped', until: null })).toMatchObject(owner);
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: '2026-12-02' })).toMatchObject(owner); // 어제
     expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: TODAY })).toEqual({ kind: 'boot' }); // 오늘까지는 사용 중
     expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: '2027-01-31' })).toEqual({ kind: 'boot' });
     // 잠김은 목업 ownersActive(app.js 1463줄)처럼 사용 중으로 센다 — 잠근 뒤 세는 수(activeOwnerCount)와 같은 기준
@@ -474,7 +475,7 @@ describe('오류 — domain 코드 · 문구, detail은 apps/api AppError에', (
   });
 
   it('충돌 이유(detail.reason) 목록', () => {
-    expect(CONFLICT_REASONS).toEqual(['needs_owner_confirm', 'last_admin', 'not_locked', 'sso_account', 'already_stopped', 'not_stopped']);
+    expect(CONFLICT_REASONS).toEqual(['no_confirmer', 'pending_exists', 'last_admin', 'not_locked', 'sso_account', 'already_stopped', 'not_stopped']);
   });
 });
 

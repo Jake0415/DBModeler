@@ -56,6 +56,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
       'DELETE /api/v1/areas/{areaId}/term-draft termDraftDelete',
+      'GET /api/v1/admin-requests orgListAdminRequests',
+      'GET /api/v1/admin-requests/{id} orgGetAdminRequest',
       'GET /api/v1/approval-policy approvalsGetPolicy',
       'GET /api/v1/approval-stats approvalsGetStats',
       'GET /api/v1/approvals approvalsList',
@@ -113,11 +115,16 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/exports/{id} exportsGet',
       'GET /api/v1/exports/{id}/file exportsDownloadFile',
       'GET /api/v1/exports/{id}/render-input exportsRenderInput',
+      'GET /api/v1/me/admin-requests orgListMyAdminRequests',
+      'GET /api/v1/me/profile-request orgGetMyProfileRequest',
       'GET /api/v1/model-imports/{id} modelImportsGet',
       'GET /api/v1/model-imports/{id}/issues modelImportsListIssues',
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
       'GET /api/v1/notifications notifyList',
       'GET /api/v1/notify-prefs notifyGetPrefs',
+      'GET /api/v1/org/info orgGetInfo',
+      'GET /api/v1/projects orgListProjects',
+      'GET /api/v1/projects/{id}/close-plan orgGetProjectClosePlan',
       'GET /api/v1/publication-state publicationsGetState',
       'GET /api/v1/publications publicationsList',
       'GET /api/v1/publications/{round} publicationsGet',
@@ -139,8 +146,12 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/users/{id} iamGetUser',
       'PATCH /api/v1/areas/{areaId} areasUpdateInfo',
       'PATCH /api/v1/domain-groups/{id} domainGroupsUpdate',
+      'PATCH /api/v1/projects/{id} orgUpdateProject',
       'PATCH /api/v1/systems/{code} catalogUpdateSystem',
       'PATCH /api/v1/users/{id} iamUpdateUser',
+      'POST /api/v1/admin-requests/{id}/confirm orgConfirmAdminRequest',
+      'POST /api/v1/admin-requests/{id}/reject orgRejectAdminRequest',
+      'POST /api/v1/admin-requests/{id}/withdraw orgWithdrawAdminRequest',
       'POST /api/v1/approvals approvalsCreate',
       'POST /api/v1/approvals/{id}/approve approvalsApprove',
       'POST /api/v1/approvals/{id}/comments approvalsComment',
@@ -186,11 +197,16 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/domain-groups domainGroupsCreate',
       'POST /api/v1/domain-groups/{id}/status domainGroupsSetStatus',
       'POST /api/v1/judge-projection/rebuild judgeProjectionRebuild',
+      'POST /api/v1/me/profile-request orgCreateMyProfileRequest',
+      'POST /api/v1/me/profile-request/withdraw orgWithdrawMyProfileRequest',
       'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
       'POST /api/v1/notifications/read notifyMarkRead',
+      'POST /api/v1/projects orgCreateProject',
+      'POST /api/v1/projects/{id}/close orgCloseProject',
       'POST /api/v1/publications publicationsCreate',
+      'POST /api/v1/role-impact orgGetRoleImpact',
       'POST /api/v1/rule-policy/impacts rulePolicyStartImpact',
       'POST /api/v1/rule-policy/proposals rulePolicyPropose',
       'POST /api/v1/rule-policy/proposals/{id}/decide rulePolicyDecideProposal',
@@ -219,6 +235,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
+      'PUT /api/v1/org/info orgUpdateInfo',
       'PUT /api/v1/rule-policy rulePolicySave',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
       'PUT /api/v1/types/{ab} typesUpdate',
@@ -312,7 +329,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(167);
+    expect(routes.filter((r) => !r.excluded).length).toBe(184); // T-P4-102 org 17개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -490,6 +507,24 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/areas/{areaId}/term-draft': 'model.view',
       'PUT /api/v1/areas/{areaId}/term-draft': 'model.view',
       'DELETE /api/v1/areas/{areaId}/term-draft': 'model.view',
+      // T-P4-102 org(기관 정보 · 사업 · 관리 변경 확인 요청 · 영향 · 내 요청)
+      'GET /api/v1/org/info': 'dict.view',
+      'PUT /api/v1/org/info': 'settings',
+      'GET /api/v1/projects': ['settings', 'users'],
+      'POST /api/v1/projects': 'settings',
+      'PATCH /api/v1/projects/{id}': 'settings',
+      'GET /api/v1/projects/{id}/close-plan': 'users',
+      'POST /api/v1/projects/{id}/close': 'users',
+      'GET /api/v1/admin-requests': ['admin.confirm', 'users', 'settings'],
+      'GET /api/v1/admin-requests/{id}': ['admin.confirm', 'users', 'settings'],
+      'POST /api/v1/admin-requests/{id}/confirm': ['admin.confirm', 'users'],
+      'POST /api/v1/admin-requests/{id}/reject': ['admin.confirm', 'users'],
+      'POST /api/v1/admin-requests/{id}/withdraw': ['settings', 'users'],
+      'POST /api/v1/role-impact': 'users',
+      'GET /api/v1/me/admin-requests': '@session',
+      'GET /api/v1/me/profile-request': '@session',
+      'POST /api/v1/me/profile-request': '@session',
+      'POST /api/v1/me/profile-request/withdraw': '@session',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -582,7 +617,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(167);
+      expect(await writeOpenApiDocument(file)).toBe(184); // T-P4-102 org 17개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

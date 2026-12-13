@@ -97,10 +97,12 @@ export function parseNamingTemplate(v: unknown, field: string): NamingTemplate {
   return out;
 }
 
-export interface SystemUpdateInput { name?: string; description?: string; dbmsVersion?: string; schema?: string; finalModel?: boolean; naming?: NamingTemplate }
+export interface SystemUpdateInput { name?: string; description?: string; dbmsVersion?: string; schema?: string; finalModel?: boolean; naming?: NamingTemplate; why?: string }
+/** why(T-P4-102 · F-322) = 관리 변경 확인 요청 사유(모델 확정 최종 승인 끌 때 필수 — 서비스가 본다) · 그 밖에는 감사 사유. 1 ~ 1000자 */
 export function parseSystemUpdate(v: unknown): SystemUpdateInput {
-  const o = body(v, ['name', 'description', 'dbmsVersion', 'schema', 'finalModel', 'naming']);
+  const o = body(v, ['name', 'description', 'dbmsVersion', 'schema', 'finalModel', 'naming', 'why']);
   if (!Object.keys(o).length) throw malformed();
+  const why = str(o, 'why', 1000);
   const out: SystemUpdateInput = {};
   if (o.name !== undefined) out.name = need(o, 'name', 100);
   if (o.schema !== undefined) out.schema = need(o, 'schema', 63);
@@ -109,6 +111,7 @@ export function parseSystemUpdate(v: unknown): SystemUpdateInput {
   if (ver !== undefined) out.dbmsVersion = ver;
   if (fm !== undefined) out.finalModel = fm;
   if (o.naming !== undefined) out.naming = parseNamingTemplate(o.naming, 'naming');
+  if (why) out.why = why;
   return out;
 }
 

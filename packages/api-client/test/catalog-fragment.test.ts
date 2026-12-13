@@ -114,14 +114,16 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     const PENDING_OPS: string[] = []; // T-P2-G6F23 — areasListModelerCandidates 구현(F-737)
     // ScopeDeniedDetail — T-P4-001(F-1260 · D-123 ⑤) 계약, 002(BE)가 앱 문서로 옮겼다(F-1345) — 이제 아래에서 조각과 같은 모양인지 비교한다
     const PENDING_SCHEMAS: string[] = [];
-    // 조각이 앞선 칸 — T-P4-101(F-322): SystemUpdate.why(관리 변경 확인 요청 사유) · finalModel.description. 102(BE)가 앱 문서로 옮기면 목록에서 뺀다
-    // 이 칸만 조각에서 떼고 나머지는 toEqual로 정확히 비교한다(D-094 §6 — 앱 문서에서 기존 칸이 빠지면 깨진다)
+    // T-P4-101(F-322)이 앞섰던 SystemUpdate.why · finalModel.description은 102(BE)가 앱 문서로 옮겨 목록에서 뺐다 — 이제 조각 그대로 정확히 비교한다.
+    // T-P4-102(D-133 ①) — org 조각 PendingAdminRequest(x-adds-to catalog System)는 앱 문서 System에 선택 칸 adminRequest로 더해진다: 조각 System에 그 칸만 합쳐 toEqual로 비교한다
+    const org = JSON.parse(readFileSync(FRAGMENT.replace('catalog.openapi.json', 'org.openapi.json'), 'utf8')) as D;
+    const pending = (org.components.schemas as Record<string, { 'x-adds-to'?: string[] }>).PendingAdminRequest!;
+    expect(pending['x-adds-to']).toContain('catalog.openapi.json#/components/schemas/System');
     const AHEAD: Record<string, (s: Record<string, unknown>) => Record<string, unknown>> = {
-      SystemUpdate: (s) => {
-        const c = structuredClone(s) as { properties: Record<string, Record<string, unknown>> };
-        expect(c.properties.why, 'SystemUpdate.why — 조각에 있다').toBeDefined();
-        delete c.properties.why;
-        delete c.properties.finalModel.description;
+      System: (s) => {
+        const c = structuredClone(s) as { properties: Record<string, unknown> };
+        expect(c.properties.adminRequest, 'System.adminRequest — 조각에는 없다(org x-adds-to)').toBeUndefined();
+        c.properties.adminRequest = { $ref: '#/components/schemas/PendingAdminRequest' };
         return c as unknown as Record<string, unknown>;
       },
     };

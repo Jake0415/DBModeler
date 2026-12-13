@@ -10,6 +10,18 @@ type Json = Record<string, unknown>;
 const read = (rel: string) => JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')) as Json;
 const fragment = read('../../../../packages/api-client/contract/fragments/catalog.openapi.json');
 const exported = read('../../openapi/openapi.json');
+// T-P4-102 — org 조각이 이 조각의 저장 응답에 더하는 칸(x-adds-to — PendingAdminRequest → adminRequest)은 앱 문서에만 옮겨져 있다
+{
+  const org = (read('../../../../packages/api-client/contract/fragments/org.openapi.json').components as { schemas: Record<string, Json> }).schemas;
+  const fc = (fragment.components as { schemas: Record<string, Json> }).schemas;
+  for (const [n, sch] of Object.entries(org)) {
+    if (!(sch['x-adds-to'] as string[] | undefined)?.includes('catalog.openapi.json#/components/schemas/System')) continue;
+    if (n !== 'PendingAdminRequest') throw new Error(`모르는 x-adds-to ${n}`);
+    fc.System = { ...fc.System!, properties: { ...(fc.System!.properties as Json), adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' } } };
+    fc[n] = sch;
+  }
+  if (!fc.PendingAdminRequest) throw new Error('조각 org PendingAdminRequest x-adds-to System 없음');
+}
 
 const paths = (d: Json) => d.paths as Record<string, Record<string, Json>>;
 const comps = (d: Json) => d.components as { schemas: Record<string, Json>; parameters?: Record<string, Json> };

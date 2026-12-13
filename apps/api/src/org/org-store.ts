@@ -1,0 +1,188 @@
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { insertAudit, schema, writeNotifications, type DbTx } from '@neodb/db';
+import {
+  adminRequestDeadline,
+  adminRequestNo,
+  adminRequestTtlDays,
+  type Actor,
+  type AuditValues,
+  type NotifyKind,
+  type NotifyPrefs,
+  type Role,
+} from '@neodb/domain';
+import {
+  adminConfirmDeny,
+  adminConfirmPerm,
+  adminConfirmersOf,
+  canConfirmAdminRequest,
+  canUser,
+  finishNotices,
+  pendingGrantOf,
+  type AdminRequestKindR,
+  type AdminRequestStatusR,
+  type NotifyDraft,
+  type RulesCtx,
+} from '@neodb/rules';
+import { AppError, fail } from '../common/errors.js';
+
+/**
+ * org 공용(T-P4-102) — 관리 변경 확인 요청 만들기 · 응답 모양 · 감사 · 알림.
+ * **다른 모듈(approvals 정책 저장 · catalog 시스템 저장 · iam 사용자 등록 · 수정)이 부르는 공개 명령은 createAdminRequest 하나**다(설계 §13 — org 표는 org만 쓴다).
+ * 판정은 @neodb/rules org.ts(adminConfirmersOf · adminConfirmDeny · pendingGrantOf), 값 · 문구 · 기한은 @neodb/domain org.ts.
+ */
+
+export const AR = schema.adminRequests;
+const U = schema.users;
+const NP = schema.notifyPrefs;
+
+/** 쓰기 요청의 출처 — 감사 IP와 요청 세션 rev(잠근 뒤 실행자 재검사) */
+export interface OrgOrigin { ip: string | null; rev: number | null }
+
+export type AdminRequestRow = typeof AR.$inferSelect;
+
+/** 저장 응답에 더하는 칸 adminRequest(org 조각 PendingAdminRequest) */
+export interface PendingAdminRequestDto { id: string; no: string; kind: 'policy_loosen' | 'role_grant' | 'role_widen'; until: string }
+
+export interface AdminRequestDto {
+  id: string; no: string; kind: AdminRequestKindR; status: AdminRequestStatusR; title: string;
+  requester: string; requesterName: string; target: string | null; targetName: string | null;
+  why: string; impact: string; before: Record<string, unknown>; after: Record<string, unknown>;
+  createdAt: string; until: string; decidedAt: string | null; decidedBy: string | null; decidedByName: string | null; rejectWhy: string | null;
+  rev: number; canConfirm: boolean; deny: 'self_request' | 'self_target' | 'no_perm' | null;
+}
+
+/** 확인 기한(일) — D-123 ⑥ 설정값(환경 변수, 기본 7일). 요청마다 until에 고정된다 */
+export const ttlDays = (): number => adminRequestTtlDays(process.env.NEODB_ADMIN_REQUEST_TTL_DAYS);
+
+/** 기한이 지난 대기 요청 — 읽을 때는 expired로 보인다(저장은 worker T-P4-303 · 처리 요청) */
+export const isDue = (r: Pick<AdminRequestRow, 'status' | 'until'>, now = Date.now()): boolean => r.status === 'wait' && now >= r.until.getTime();
+export const shownStatus = (r: Pick<AdminRequestRow, 'status' | 'until'>, now = Date.now()): AdminRequestStatusR => (isDue(r, now) ? 'expired' : r.status);
+
+/**
+ * 볼 수 있는가(목록 · 상세 · 처리 공통 — 볼 수 없으면 404로 있는지 알리지 않는다): 신청자 · 받는 사람 · 그 종류를 확인하는 권한(정책 · 역할 = admin.confirm,
+ * 이름 · 부서 = users — rules adminConfirmPerm)을 가진 사람. 목록 규칙(목업 drawAR — 확인할 수 있는 대기 · 내 것 · 기관 담당자면 끝난 것 모두)을 포함한다.
+ */
+export function canSeeAdminRequest(ctx: RulesCtx, me: Actor | undefined, r: Pick<AdminRequestRow, 'kind' | 'requester' | 'target'>): boolean {
+  if (!me) return false;
+  return r.requester === me.id || r.target === me.id || canUser(ctx, me, adminConfirmPerm(r.kind));
+}
+
+export function toAdminRequestDto(r: AdminRequestRow, names: ReadonlyMap<string, string>, ctx: RulesCtx, me: Actor | undefined, now = Date.now()): AdminRequestDto {
+  const status = shownStatus(r, now);
+  const who = { kind: r.kind, status, requester: r.requester, target: r.target };
+  return {
+    id: r.id, no: r.no, kind: r.kind, status, title: r.title,
+    requester: r.requester, requesterName: names.get(r.requester) ?? r.requester,
+    target: r.target, targetName: r.target === null ? null : (names.get(r.target) ?? r.target),
+    why: r.why, impact: r.impact, before: r.before, after: r.after,
+    createdAt: r.createdAt.toISOString(), until: r.until.toISOString(),
+    decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null, decidedBy: r.decidedBy, decidedByName: r.decidedBy ? (names.get(r.decidedBy) ?? r.decidedBy) : null,
+    rejectWhy: r.rejectWhy, rev: r.rev,
+    canConfirm: canConfirmAdminRequest(ctx, me, who),
+    deny: status === 'wait' ? adminConfirmDeny(ctx, me, who) : null,
+  };
+}
+
+/** 사람 이름(지운 계정은 id 그대로) */
+export async function namesOf(q: Pick<DbTx, 'select'>, ids: Iterable<string | null>): Promise<Map<string, string>> {
+  const list = [...new Set([...ids].filter((x): x is string => !!x))];
+  if (!list.length) return new Map();
+  return new Map((await q.select({ id: U.id, name: U.name }).from(U).where(inArray(U.id, list))).map((u) => [u.id, u.name]));
+}
+
+/** 감사 — 업무 변경과 같은 트랜잭션(관리 구분). 실패하면 전부 되돌리고 500 SERVER_AUDIT_FAILED */
+export async function orgAudit(tx: DbTx, actor: Pick<Actor, 'id' | 'name'>, origin: Pick<OrgOrigin, 'ip'>, a: { act: string; target: string; why: string; sysCode?: string | null; before?: AuditValues | null; after?: AuditValues | null }, verb: string): Promise<void> {
+  try {
+    await insertAudit(tx, { actor: { id: actor.id, name: actor.name }, ip: origin.ip, kind: 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode ?? null, before: a.before ?? null, after: a.after ?? null });
+  } catch {
+    throw fail('SERVER_AUDIT_FAILED', { verb });
+  }
+}
+
+/** 알림(앱 안 — 받는 사람의 알림 설정을 따른다). 대상은 자기 계정 알림(own — 열람 판정 없음) */
+export async function orgNotify(tx: DbTx, ctx: RulesCtx, bizKey: string, to: readonly string[], kind: NotifyKind, title: string, body: string, href: string): Promise<void> {
+  const ids = [...new Set(to)].sort();
+  if (!ids.length) return;
+  const prefs = new Map((await tx.select({ id: NP.userId, appOff: NP.appOff, mailOff: NP.mailOff }).from(NP).where(inArray(NP.userId, ids)))
+    .map((x) => [x.id, { appOff: x.appOff as NotifyPrefs['appOff'], mailOff: x.mailOff as NotifyPrefs['mailOff'] }]));
+  const draft: NotifyDraft = { to: ids, kind, target: { t: 'own' }, title: title.slice(0, 300), body: body.slice(0, 1000), href };
+  await writeNotifications(tx, finishNotices(ctx, [draft], bizKey, prefs));
+}
+
+/** 화면 경로(목업 approvals.html?box=confirm&ar=…) */
+export const adminRequestHref = (no: string): string => `/approvals?box=confirm&ar=${encodeURIComponent(no)}`;
+
+export function uniqueViolation(e: unknown): string | null {
+  let c: unknown = e;
+  for (let i = 0; i < 4 && c && typeof c === 'object'; i++) {
+    const o = c as { code?: unknown; constraint?: unknown; cause?: unknown };
+    if (o.code === '23505') return typeof o.constraint === 'string' ? o.constraint : '';
+    c = o.cause;
+  }
+  return null;
+}
+
+/** 409 CONFLICT_STATE(detail.reason — domain ADMIN_REQUEST_CONFLICTS · PROJECT_CLOSE_CONFLICTS) */
+export const orgConflict = (reason: string, action: string, extra: Record<string, unknown> = {}): AppError => fail('CONFLICT_STATE', { action }, { detail: { reason, ...extra } });
+
+/** domain 입력 검사 결과의 문구를 그대로(400) */
+export const orgBad = (f: { code: 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_MALFORMED'; message: string; field?: string }): AppError =>
+  new AppError(400, f.code, f.message, f.field);
+
+/**
+ * 관리 변경 확인 요청 만들기(공개 명령 — 호출자의 트랜잭션 안에서, 대상 잠금 뒤).
+ * - 확인할 사람(rules adminConfirmersOf — 신청자 · 받는 사람 아닌 확인 권한자)이 없으면: 정책 · 역할은 409 no_confirmer(호출자 트랜잭션이 되돌린다), 이름 · 부서는 만든다.
+ * - 같은 대상의 대기 요청이 있으면 409 pending_exists(역할 · 이름 · 부서 = 부분 유일 색인, 정책 = 같은 칸).
+ * - 감사 ‘관리 변경 확인 요청’ + 확인할 사람에게 알림(정책 · 역할 appr, 이름 · 부서 sys).
+ */
+export async function createAdminRequest(tx: DbTx, ctx: RulesCtx, me: Actor, origin: Pick<OrgOrigin, 'ip'>, input: {
+  kind: AdminRequestKindR; target: string | null; title: string; why: string; impact?: string; before: Record<string, unknown>; after: Record<string, unknown>;
+  action: string;
+  /** 알림 제목 · 본문 · 경로를 바꿀 때(이름 · 부서 수정 — 목업 mypage) */
+  notice?: { title: string; body: string; href: string };
+}): Promise<{ row: AdminRequestRow; confirmers: number }> {
+  const who = { kind: input.kind, status: 'wait' as const, requester: me.id, target: input.target };
+  const confirmers = adminConfirmersOf(ctx, who).map((u) => u.id);
+  if (!confirmers.length && input.kind !== 'profile') throw orgConflict('no_confirmer', input.action);
+  if (input.kind === 'policy_loosen') {
+    // 같은 칸(사전 최종 승인 · 자기 승인 · 시스템별 모델 확정 최종 승인) 대기 요청이 있으면 409 pending_exists
+    const keysOf = (v: Record<string, unknown>) => [
+      ...['finalDict', 'selfAppr'].filter((k) => v[k] !== undefined),
+      ...Object.keys((v.finalModel as Record<string, unknown> | undefined) ?? {}).map((s) => `finalModel:${s}`),
+    ];
+    const mine = keysOf(input.after);
+    const open = await tx.select({ after: AR.after, until: AR.until, status: AR.status }).from(AR).where(and(eq(AR.kind, 'policy_loosen'), eq(AR.status, 'wait')));
+    if (open.some((o) => !isDue(o) && keysOf(o.after).some((k) => mine.includes(k)))) throw orgConflict('pending_exists', input.action);
+  }
+  const [seq] = ((await tx.execute(sql`select nextval('org.admin_request_seq')::text as n`)) as unknown as { rows: Array<{ n: string }> }).rows;
+  const now = new Date();
+  const until = new Date(adminRequestDeadline(now.toISOString(), ttlDays()));
+  let row: AdminRequestRow;
+  try {
+    [row] = await tx.insert(AR).values({
+      no: adminRequestNo(Number(seq!.n)), kind: input.kind, requester: me.id, target: input.target, title: input.title.slice(0, 300), why: input.why,
+      impact: input.impact ?? '', before: input.before, after: input.after, createdAt: now, until,
+    }).returning() as [AdminRequestRow];
+  } catch (e) {
+    const c = uniqueViolation(e);
+    if (c === 'admin_requests_role_open_uq' || c === 'admin_requests_profile_open_uq') throw orgConflict('pending_exists', input.action);
+    throw e;
+  }
+  await orgAudit(tx, me, origin, { act: '관리 변경 확인 요청', target: `${row.no} ${row.title}`, why: row.why, before: input.before as AuditValues, after: input.after as AuditValues }, input.action);
+  const n = input.notice ?? { title: `${row.no} 확인 요청 — ${row.title}`, body: `${me.name} · ${row.why}`, href: adminRequestHref(row.no) };
+  await orgNotify(tx, ctx, `admin-req:${row.id}:wait`, confirmers, input.kind === 'profile' ? 'sys' : 'appr', n.title, n.body, n.href);
+  return { row, confirmers: confirmers.length };
+}
+
+export const pendingOf = (r: AdminRequestRow): PendingAdminRequestDto => ({ id: r.id, no: r.no, kind: r.kind as PendingAdminRequestDto['kind'], until: r.until.toISOString() });
+
+/** 계정마다 확인 대기 중인 높은 역할(계정 패널 배지 — 결재 판정에는 쓰지 않는다, rules pendingGrantOf) */
+export async function pendingRolesOf(q: Pick<DbTx, 'select'>, users: ReadonlyArray<{ id: string; roles: readonly Role[] }>): Promise<Map<string, Role[]>> {
+  const out = new Map<string, Role[]>(users.map((u) => [u.id, []]));
+  if (!users.length) return out;
+  const rows = await q.select({ kind: AR.kind, status: AR.status, target: AR.target, after: AR.after, until: AR.until }).from(AR)
+    .where(and(eq(AR.status, 'wait'), inArray(AR.kind, ['role_grant', 'role_widen']), inArray(AR.target, users.map((u) => u.id)))).orderBy(desc(AR.createdAt));
+  const live = rows.filter((r) => !isDue(r));
+  for (const u of users) out.set(u.id, pendingGrantOf(live, u.id, u.roles));
+  return out;
+}

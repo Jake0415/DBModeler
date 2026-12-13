@@ -165,10 +165,14 @@ describe('통합: catalog API(T-P2-404)', () => {
       expect(broken.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'naming.pk', detail: { reason: '모르는 자리표시: %(Nope)' } });
       const empty = await req('PATCH', '/systems/RQMS', { who: 'tadm', ifMatch: rev, body: { naming: { ...naming, fk: ' ' } } });
       expect(empty.body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'naming.fk' });
-      const ok = await req('PATCH', '/systems/RQMS', { who: 'tadm', ifMatch: rev, body: { naming, finalModel: false } });
+      // 모델 확정 최종 승인 끄기는 확인 요청(T-P4-102 · F-322) — 명명 템플릿은 바로, 최종 승인 칸은 기관 담당자 확인 뒤
+      const ok = await req('PATCH', '/systems/RQMS', { who: 'tadm', ifMatch: rev, body: { naming, finalModel: false, why: '소규모' } });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-      expect(ok.body).toMatchObject({ naming, namingRef: { id: 'sys-RQMS', ver: 1 }, finalModel: false, rev: rev + 1 });
-      const ok2 = await req('PATCH', '/systems/RQMS', { who: 'tadm', ifMatch: rev + 1, body: { naming: { ...naming, table: 'T_%(EntityStdName)' } } });
+      expect(ok.body).toMatchObject({ naming, namingRef: { id: 'sys-RQMS', ver: 1 }, finalModel: true, rev: rev + 1, adminRequest: { kind: 'policy_loosen' } });
+      const cf = await req('POST', `/admin-requests/${(ok.body.adminRequest as { id: string }).id}/confirm`, { who: 'town', ifMatch: 1 });
+      expect(cf.status, JSON.stringify(cf.body)).toBe(200);
+      expect((await req('GET', '/systems/RQMS', { who: 'tadm' })).body).toMatchObject({ finalModel: false, rev: rev + 2 });
+      const ok2 = await req('PATCH', '/systems/RQMS', { who: 'tadm', ifMatch: rev + 2, body: { naming: { ...naming, table: 'T_%(EntityStdName)' } } });
       expect(ok2.body).toMatchObject({ namingRef: { id: 'sys-RQMS', ver: 2 } });
       expect((await pg.db.select().from(NT).where(eq(NT.id, 'sys-RQMS'))).map((r) => [r.ver, r.tablePattern])).toEqual([[1, 'TB_%(EntityStdName)'], [2, 'T_%(EntityStdName)']]);
       const acts = (await auditsOf('(RQMS)')).map((x) => x.act);

@@ -10,6 +10,18 @@ type Json = Record<string, unknown>;
 const read = (rel: string) => JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')) as Json;
 const fragment = read('../../../../packages/api-client/contract/fragments/approvals.openapi.json');
 const exported = read('../../openapi/openapi.json');
+// T-P4-102 — org 조각이 이 조각의 저장 응답에 더하는 칸(x-adds-to — PendingAdminRequest → adminRequest)은 앱 문서에만 옮겨져 있다
+{
+  const org = (read('../../../../packages/api-client/contract/fragments/org.openapi.json').components as { schemas: Record<string, Json> }).schemas;
+  const fc = (fragment.components as { schemas: Record<string, Json> }).schemas;
+  for (const [n, sch] of Object.entries(org)) {
+    if (!(sch['x-adds-to'] as string[] | undefined)?.includes('approvals.openapi.json#/components/schemas/ApprovalPolicy')) continue;
+    if (n !== 'PendingAdminRequest') throw new Error(`모르는 x-adds-to ${n}`);
+    fc.ApprovalPolicy = { ...fc.ApprovalPolicy!, properties: { ...(fc.ApprovalPolicy!.properties as Json), adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' } } };
+    fc[n] = sch;
+  }
+  if (!fc.PendingAdminRequest) throw new Error('조각 org PendingAdminRequest x-adds-to ApprovalPolicy 없음');
+}
 // 후보 조각이 신청 본문에 더한 선택 칸(x-adds-to — candLinks, T-P3-202a)은 앱 문서에만 옮겨져 있다
 {
   const add = (read('../../../../packages/api-client/contract/fragments/candidates.openapi.json').components as { schemas: Record<string, Json> }).schemas.ApprovalCreateCandFields!.properties as Json;

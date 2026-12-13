@@ -297,14 +297,20 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
       expect(c.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'areas' });
     });
 
-    it('[BH-settings-155][F7-01] 넓히기는 409 needs_owner_confirm(detail.areas) — 일부만 저장하지 않음', async () => {
+    it('[BH-settings-155][F7-01] 넓히기는 기관 담당자 확인 요청(role_widen — after.areas에 넓힌 영역) — 할당은 그대로 · 같이 보낸 칸은 저장(T-P4-102)', async () => {
       const extra = await mkArea('ERP', `넓힘-${++seq}`);
       const before = await areasOf('tbiz');
       const r = await patch('tbiz', { areas: [...before, extra], phone: '010-9999-0000' });
-      expect(r.status, JSON.stringify(r.body)).toBe(409);
-      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'needs_owner_confirm', roles: [], systems: [], areas: [extra] } });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ adminRequest: { kind: 'role_widen' } });
+      const [q] = await pg.db.select().from(schema.adminRequests).where(and(eq(schema.adminRequests.target, 'tbiz'), eq(schema.adminRequests.status, 'wait')));
+      expect(q).toMatchObject({ kind: 'role_widen', before: { areas: before }, after: { areas: [...before, extra].sort() } });
       expect(await areasOf('tbiz')).toEqual(before);
-      expect((await req('GET', '/users/tbiz', { who: 'tadm' })).body.phone).toBe('010-1234-5678');
+      expect((await req('GET', '/users/tbiz', { who: 'tadm' })).body.phone).toBe('010-9999-0000');
+      // 다음 시험이 같은 사람을 다시 넓히지 않게 요청을 취소한다(신청자 tadm)
+      const w = await req('POST', `/admin-requests/${q!.id}/withdraw`, { who: 'tadm', ifMatch: q!.rev });
+      expect(w.status, JSON.stringify(w.body)).toBe(200);
+      expect(w.body).toMatchObject({ status: 'withdrawn' });
     });
 
     it('[BH-settings-155][TP2605-03] 지운 영역 — 새로 넣기 400(unknown_area) · 이미 할당된 지운 영역 빼기 200', async () => {

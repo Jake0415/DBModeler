@@ -61,8 +61,8 @@ describe('할당 업무 영역 입력 — 업무 담당자 역할에만 · 영�
 });
 
 describe('할당 넓히기 = 기관 담당자 확인(D-017 · F7-01 — 목업 gateHigh 521 ~ 531줄), 줄이기만 바로', () => {
-  it('[BH-settings-155][F7-01] 업무 담당자의 할당을 넓히면 needs_owner_confirm(detail areas = 넓힌 영역)', () => {
-    expect(gate(BIZ, { ...BIZ, areas: [A1, A2] })).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: [], areas: [A2] });
+  it('[BH-settings-155][F7-01] 업무 담당자의 할당을 넓히면 기관 담당자 확인 요청(confirm role_widen — areas = 넓힌 영역, 지금은 이전 할당만 저장)', () => {
+    expect(gate(BIZ, { ...BIZ, areas: [A1, A2] })).toMatchObject({ kind: 'confirm', reqKind: 'role_widen', roles: [], systems: [], areas: [A2], applyNow: { roles: BIZ.roles, areas: [A1] }, after: { areas: [A1, A2] } });
   });
 
   it('[BH-settings-155][F7-01] 줄이기 · 비우기 · 그대로는 바로(ok)', () => {
@@ -72,8 +72,8 @@ describe('할당 넓히기 = 기관 담당자 확인(D-017 · F7-01 — 목업 g
   });
 
   it('[F7-01] 업무 담당자 역할을 새로 주면(높은 역할) 영역도 함께 확인 요청에 싣는다', () => {
-    expect(gate({ ...BIZ, roles: ['modeler'], areas: [] }, BIZ)).toEqual({ kind: 'needs_owner_confirm', roles: ['biz'], systems: [], areas: [A1] });
-    expect(gate(null, BIZ)).toEqual({ kind: 'needs_owner_confirm', roles: ['biz'], systems: [], areas: [A1] });
+    expect(gate({ ...BIZ, roles: ['modeler'], areas: [] }, BIZ)).toMatchObject({ kind: 'confirm', reqKind: 'role_grant', roles: ['biz'], systems: [], areas: [A1], applyNow: { areas: [] }, after: { areas: [A1] } });
+    expect(gate(null, BIZ)).toMatchObject({ kind: 'confirm', reqKind: 'role_grant', roles: ['biz'], systems: [], areas: [A1], applyNow: { areas: [] }, after: { areas: [A1] } });
   });
 });
 

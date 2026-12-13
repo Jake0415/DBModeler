@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { ACCT_KIND, ALL_SYSTEMS, HIGH_ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
+import { ACCT_KIND, ALL_SYSTEMS, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { FIELD_LABEL, defaultViewScope, type UserState } from './user-input.js';
@@ -17,60 +17,20 @@ export type UserAct = (typeof USER_ACTS)[number];
 
 /**
  * 409 CONFLICT_STATE의 detail.reason 값 — domain 코드 · 문구는 계약 후속(F-171)이 정한다.
- * needs_owner_confirm = 높은 역할 부여 · 넓히기(Q-6 임시 거절) / last_admin = 사용 중 Admin이 0명이 된다 /
+ * no_confirmer = 높은 역할 부여 · 넓히기를 확인할 기관 담당자(나 · 받는 사람 아님)가 없음 — 아무것도 저장하지 않음(T-P4-102 · org 조각) /
+ * pending_exists = 그 사람의 역할 확인 요청이 이미 대기 / last_admin = 사용 중 Admin이 0명이 된다 /
  * not_locked = 잠기지 않은 계정 잠금 해제 / sso_account = SSO 계정 비밀번호 초기화 / already_stopped · not_stopped = 상태 전이 불가
  */
-export const CONFLICT_REASONS = ['needs_owner_confirm', 'last_admin', 'not_locked', 'sso_account', 'already_stopped', 'not_stopped'] as const;
+export const CONFLICT_REASONS = ['no_confirmer', 'pending_exists', 'last_admin', 'not_locked', 'sso_account', 'already_stopped', 'not_stopped'] as const;
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 
 /**
- * 높은 역할(HIGH_ROLES — 29 R-03) 부여 · 그 역할의 담당 시스템 넓히기 — **Q-6 임시 동작을 모은 한 곳**.
- * 기관 담당자 확인 흐름(org.admin_requests, 설계 211줄)은 표가 없어 사람 확인 Q-6으로 보류됐다(조정자 판정 2026-12-03).
- * 그동안은 보안을 약하게 하지 않도록 그런 요청 전체를 거절한다(일부만 저장하지 않음) — 예외는 첫 기관 담당자(목업 530줄 N-01).
- * Q-6 응답 뒤에는 이 값과 highRoleGate의 needs_owner_confirm 처리(서비스 users.service.ts gateOrThrow)만 바꾸면 된다.
+ * 높은 역할(HIGH_ROLES — 29 R-03) 부여 · 그 역할의 담당 시스템 · 할당 업무 영역 넓히기 판정은 @neodb/rules highRoleGate 한 곳(T-P4-101 — 권한 상승 통제).
+ * D-017 임시 동작(409 needs_owner_confirm)은 T-P4-102에서 기관 담당자 확인 요청으로 바뀌었다 — gate confirm이면 applyNow만 저장하고
+ * 나머지는 org.admin_requests(role_grant · role_widen)로 간다(users.service.ts). 첫 기관 담당자(0명일 때 1명)만 바로(gate boot — N-01 · TP105-04).
  */
-export const HIGH_ROLE_POLICY = 'reject_until_owner_confirm' as const;
-
-export type HighGate =
-  | { kind: 'ok' }
-  /** 첫 기관 담당자 — 바로 적용 + 감사 ‘첫 기관 담당자 지정’ */
-  | { kind: 'boot' }
-  /** 기관 담당자 확인이 필요한 부분 — 새로 주는 높은 역할 · 넓히는 담당 시스템 · 넓히는 할당 업무 영역(F7-01) */
-  | { kind: 'needs_owner_confirm'; roles: Role[]; systems: string[]; areas: string[] };
-
-type Grant = Pick<UserState, 'roles' | 'systems'> & { areas?: readonly string[] };
-const isHigh = (r: Role) => HIGH_ROLES.includes(r);
-
-/** 사용 중 기관 담당자로 세는 데 쓰는 대상의 상태 · 사용 기한 */
-export interface OwnerStanding { status: 'active' | 'stopped' | 'locked'; until: string | null }
-
-/**
- * 사용 중 기관 담당자로 세는가 — 중지 아님 · 사용 기한 없음 또는 오늘까지(목업 ownersActive app.js 1463줄).
- * 서비스가 잠근 뒤 세는 수(users.service.ts activeOwnerCount)와 같은 기준이다 — 잠김은 사용 중으로 센다.
- */
-export const countsAsActiveOwner = (s: OwnerStanding, today: string): boolean => s.status !== 'stopped' && (s.until === null || s.until >= today);
-
-/**
- * 목업 gateHigh(settings.html 521 ~ 531줄)와 같은 판정. prev = 지금 값(등록이면 null).
- * o.activeOwners = 잠근 뒤 센 사용 중(중지 아님 · 기한 안) 기관 담당자 수, o.targetAfter = **변경 뒤** 대상의 상태 · 사용 기한.
- * 넓히기 = 가진 높은 역할을 유지하면서 담당 시스템을 더함(지금 ‘전체’면 넓히기 없음). 빼기 · 줄이기는 언제나 바로.
- * 첫 기관 담당자 예외는 변경 뒤 대상이 사용 중 기관 담당자로 세어질 때만이다(TP105-04) — 중지 · 기한이 지난 사람에게 주면
- * 사용 중 기관 담당자가 여전히 0명이라 예외를 거듭 쓸 수 있게 되므로, 그런 부여는 Q-6 임시 거절(409)로 간다.
- */
-export function highRoleGate(prev: Grant | null, next: Grant, o: { activeOwners: number; targetAfter: OwnerStanding; today: string }): HighGate {
-  const prevRoles = prev?.roles ?? [];
-  const add = next.roles.filter((r) => isHigh(r) && !prevRoles.includes(r));
-  const sysAdd = prev && !prev.systems.includes(ALL_SYSTEMS) ? next.systems.filter((c) => !prev.systems.includes(c)) : [];
-  // 할당 업무 영역 넓히기 = 업무 검토 권한 넓히기(F7-01 — 목업 gateHigh 526 · 527줄). 업무 담당자를 새로 주면 영역도 확인 요청에 함께
-  const prevAreas = prev?.areas ?? [];
-  const areaAdd = next.roles.includes('biz') ? (next.areas ?? []).filter((a) => !prevAreas.includes(a)) : [];
-  const sysWiden = !!prev && next.roles.some((r) => isHigh(r) && prevRoles.includes(r)) && sysAdd.length > 0;
-  const areaWiden = !!prev && prevRoles.includes('biz') && areaAdd.length > 0;
-  const widen = sysWiden || areaWiden;
-  if (!add.length && !widen) return { kind: 'ok' };
-  if (o.activeOwners === 0 && add.length === 1 && add[0] === 'owner' && !widen && countsAsActiveOwner(o.targetAfter, o.today)) return { kind: 'boot' };
-  return { kind: 'needs_owner_confirm', roles: add, systems: sysWiden ? sysAdd : [], areas: areaAdd };
-}
+export { highRoleGate, countsAsActiveOwner } from '@neodb/rules';
+export type { HighGateR as HighGate, OwnerStandingR as OwnerStanding } from '@neodb/rules';
 
 /** 잠근 뒤 DB에서 다시 읽은 실행자 — sess_rev · lock_until은 판정에만 쓰고 어디에도 내보내지 않는다 */
 export type FreshActor = Actor & { sessRev: number; lockUntil: Date | null };
