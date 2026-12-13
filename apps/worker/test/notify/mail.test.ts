@@ -7,7 +7,7 @@ import { MAIL_RETRY, type Actor, type NotifyPrefs } from '@neodb/domain';
 import type { NotifyApprDoc, NotifyApprEvent, RulesCtx } from '@neodb/rules';
 import { apprMailTo, mailRetryDelaySec, priorApprovers, readSecretRef, smtpTransportOptions } from '../../src/notify/mail.js';
 import { expiryNoticeDays } from '../../src/jobs/expiry.js';
-import { MAIL_SMTP_DEADLINE_MS, sendWithin, smtpDeadlineMs } from '../../src/notify/mail-send.js';
+import { MAIL_SMTP_DEADLINE_MS, MailUnconfirmedError, sendWithin, smtpDeadlineMs, type MailMessage } from '../../src/notify/mail-send.js';
 
 const user = (id: string, roles: Actor['roles'], o: Partial<Actor> = {}): Actor => ({ id, name: id, roles, systems: ['ERP'], areas: [], status: 'active', kind: 'in', ...o } as Actor);
 const ctx = (users: Actor[]): RulesCtx => ({
@@ -152,6 +152,41 @@ describe('[TP4303-R04] SMTP 시도 전체 종료 기한(D-148 ②) — 기한에
     outer.abort();
     await expect(p).rejects.toThrow(/중지/);
     expect(got!.aborted).toBe(true);
+  });
+});
+
+describe('[TP4303-R06] DATA 끝 표시를 보낸 뒤는 수락 미확인(D-148 ⑤) — 다시 보내지 않는다', () => {
+  const msg = { from: 'neodb@example.org', to: 'tda@example.org', subject: '제목', text: '본문' };
+  /** 본문을 다 넘긴 뒤(onDataEnd) 최종 응답을 기다리는 전송 — reply로 최종 응답을 정한다 */
+  const afterData = (reply: () => Promise<unknown> = () => new Promise(() => undefined)) => ({
+    sendMail: async (m: MailMessage) => { m.onDataEnd?.(); return reply(); },
+  });
+  it('DATA 끝 표시를 보낸 뒤 기한이 지나면 수락 미확인(unconfirmed) — 기한 오류(deadline)가 아니다', async () => {
+    const p = sendWithin(afterData(), msg, 80);
+    await expect(p).rejects.toBeInstanceOf(MailUnconfirmedError);
+    await expect(p).rejects.toThrow(/\(unconfirmed\)/);
+  });
+  it('DATA 끝 표시 전(연결 · 인사 · 본문 전송)에 기한이 지나면 지금처럼 기한 오류(deadline) — 다시 시도 대상', async () => {
+    const p = sendWithin({ sendMail: () => new Promise(() => undefined) }, msg, 80);
+    await expect(p).rejects.toThrow(/\(deadline\)/);
+    await expect(p).rejects.not.toBeInstanceOf(MailUnconfirmedError);
+  });
+  it('DATA 끝 표시를 보낸 뒤 최종 응답 없이 연결이 끊기면 수락 미확인 · SMTP 응답 코드가 있는 거절은 그 오류 그대로(다시 시도)', async () => {
+    const lost = Object.assign(new Error('Connection closed unexpectedly'), { code: 'ECONNECTION' });
+    await expect(sendWithin(afterData(async () => { throw lost; }), msg, 1000)).rejects.toBeInstanceOf(MailUnconfirmedError);
+    const rejected = Object.assign(new Error('554 5.7.1 rejected'), { code: 'EMESSAGE', responseCode: 554 });
+    const p = sendWithin(afterData(async () => { throw rejected; }), msg, 1000);
+    await expect(p).rejects.toBe(rejected);
+  });
+  it('DATA 끝 표시를 보낸 뒤 바깥 신호(작업 중지)로 취소해도 수락 미확인', async () => {
+    const outer = new AbortController();
+    const p = sendWithin(afterData(), msg, 60_000, outer.signal);
+    await Promise.resolve();
+    outer.abort();
+    await expect(p).rejects.toBeInstanceOf(MailUnconfirmedError);
+  });
+  it('최종 250을 받으면 그대로 끝난다', async () => {
+    await expect(sendWithin(afterData(async () => ({ response: '250 ok' })), msg, 1000)).resolves.toBeUndefined();
   });
 });
 

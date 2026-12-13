@@ -355,7 +355,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
   };
   const mailRows = async (like: string) => (await sql('select to_user, status, attempts, last_error, next_at from notify.mails where biz_key like $1 order by to_user', [like])).rows as Array<{ to_user: string; status: string; attempts: number; last_error: string | null; next_at: Date }>;
 
-  it('[BH-mypage-060] SMTP 시도 전체에 종료 기한(TP4303-R04 · D-148 ②) — 응답 없는 SMTP에도 기한에 전송을 취소 · 연결을 닫고 잠금을 푼다: 같은 계정 행 갱신은 기한 + 여유 안에 끝나고, 메일은 sent가 아니라 다시 시도', async () => {
+  it('[N-07] SMTP 시도 전체에 종료 기한(TP4303-R04 · D-148 ②) — 응답 없는 SMTP에도 기한에 전송을 취소 · 연결을 닫고 잠금을 푼다: 같은 계정 행 갱신은 기한 + 여유 안에 끝나고, 메일은 sent가 아니라 다시 시도', async () => {
     await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
     await submit('REQ-M13');
     expect((await deliver()).delivered).toBe(1);
@@ -389,7 +389,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     }
   }, 60_000);
 
-  it('[BH-mypage-060] 받는 사람 계정 행 잠금을 짧은 기한(lock_timeout) 안에 얻지 못하면 이번 차례는 건너뛴다(TP4303-R04 · D-148 ①) — 보내지 않고 queued · 시도 수 그대로, 다음 차례에 보낸다', async () => {
+  it('[N-07] 받는 사람 계정 행 잠금을 짧은 기한(lock_timeout) 안에 얻지 못하면 이번 차례는 건너뛴다(TP4303-R04 · D-148 ①) — 보내지 않고 queued · 시도 수 그대로, 다음 차례에 보낸다', async () => {
     await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
     await submit('REQ-M14');
     expect((await deliver()).delivered).toBe(1);
@@ -411,6 +411,122 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     // 잠금이 풀린 뒤 다음 차례
     expect(await sendQueuedMails(app.db, { transport: tr, env, now: () => new Date(Date.now() + 120_000) })).toEqual({ sent: 2, retried: 0, failed: 0 });
     expect(sent.map((m) => m.to).sort()).toEqual(['tda2@neodb.test', 'tda@neodb.test']);
+  }, 60_000);
+
+  /**
+   * 모의 SMTP 서버(TP4303-R06) — greetMs = 인사(220)를 늦춤, finalMs = DATA 끝 표시를 받은 뒤 최종 250을 늦춤. messages = 끝 표시까지 받은 메일 수.
+   * 보내는 쪽은 실제 nodemailer SMTP 전송(smtpTransport — TLS · 인증 없음)
+   */
+  const fakeSmtp = async (o: { greetMs?: number; finalMs?: number } = {}) => {
+    const socks = new Set<net.Socket>();
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const st = { messages: 0, finals: 0 };
+    const later = (ms: number | undefined, f: () => void) => { if (ms) timers.push(setTimeout(f, ms)); else f(); };
+    const srv = net.createServer((s) => {
+      socks.add(s);
+      s.on('error', () => undefined);
+      s.on('close', () => socks.delete(s));
+      const say = (x: string) => { if (!s.destroyed) s.write(`${x}\r\n`); };
+      let buf = '';
+      let data = false;
+      later(o.greetMs, () => say('220 fake.neodb.test ESMTP'));
+      s.on('data', (d: Buffer) => {
+        buf += d.toString('latin1');
+        for (;;) {
+          if (data) {
+            const end = buf.indexOf('\r\n.\r\n');
+            if (end < 0) return;
+            buf = buf.slice(end + 5);
+            data = false;
+            st.messages++;
+            later(o.finalMs, () => { if (!s.destroyed) st.finals++; say('250 2.0.0 queued'); });
+            continue;
+          }
+          const nl = buf.indexOf('\r\n');
+          if (nl < 0) return;
+          const cmd = buf.slice(0, Math.min(nl, 4)).toUpperCase();
+          buf = buf.slice(nl + 2);
+          if (cmd === 'EHLO') say('250-fake.neodb.test\r\n250 8BITMIME');
+          else if (cmd === 'DATA') { say('354 go ahead'); data = true; }
+          else if (cmd === 'QUIT') { say('221 bye'); s.end(); }
+          else say('250 ok');
+        }
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.address() as net.AddressInfo).port;
+    return {
+      st,
+      transport: ((c) => smtpTransport({ ...c, host: '127.0.0.1', port, security: 'none', user: null, pass: null })) as TransportFactory,
+      close: async () => { timers.forEach(clearTimeout); socks.forEach((s) => s.destroy()); await new Promise<void>((r) => srv.close(() => r())); },
+    };
+  };
+  const testMail = async (key: string) => {
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    return Number((await one<{ id: string }>(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ($1, 'test', 'tda', 'tda@neodb.test', '테스트') returning id`, [key])).id);
+  };
+  const mailRow = (id: number) => one<{ status: string; attempts: number; last_error: string | null; failed_at: Date | null; sent_at: Date | null; next_at: Date }>('select status, attempts, last_error, failed_at, sent_at, next_at from notify.mails where id = $1', [id]);
+
+  it('[N-07] DATA 끝 표시를 보낸 뒤 최종 250이 기한(기본 5초)을 넘겨 6초에 오면 다시 보내지 않는다 — 수락 미확인(unconfirmed)으로 실패 목록(TP4303-R06 · D-148 ⑤)', async () => {
+    const id = await testMail('mail:test:it-unconfirmed');
+    const smtp = await fakeSmtp({ finalMs: 6000 });
+    try {
+      const t0 = Date.now();
+      // 종료 기한은 주지 않는다 — 기본 5초(MAIL_SMTP_DEADLINE_MS)
+      const r = await sendQueuedMails(app.db, { transport: smtp.transport, env, batch: 1, now: () => new Date(Date.now() + 1000) });
+      const took = Date.now() - t0;
+      expect(r).toEqual({ sent: 0, retried: 0, failed: 1 });
+      expect(took).toBeGreaterThanOrEqual(4950); // 기한까지 기다렸다
+      expect(took).toBeLessThan(6000); // 6초 최종 응답을 기다리지 않고 기한에 끝냈다(잠금은 기한까지만)
+      expect(smtp.st.messages).toBe(1); // 서버는 DATA 끝 표시까지 받았다
+      const row = await mailRow(id);
+      expect(row).toMatchObject({ status: 'failed', attempts: 1, sent_at: null });
+      expect(row.failed_at).not.toBeNull();
+      expect(row.last_error).toMatch(/\(unconfirmed\)/);
+      // 실패 목록(mails_failed_idx — status = failed)에 보인다
+      const failed = (await sql("select id from notify.mails where status = 'failed' and failed_at is not null and last_error like '%(unconfirmed)%'")).rows.map((x) => Number((x as { id: string }).id));
+      expect(failed).toContain(id);
+      // 다음 차례(재시도 간격을 다 지난 뒤)에도 다시 보내지 않는다 — 서버가 받은 메일은 한 통
+      expect(await sendQueuedMails(app.db, { transport: smtp.transport, env, now: () => new Date(Date.now() + 2 * 3600_000) })).toEqual({ sent: 0, retried: 0, failed: 0 });
+      expect(smtp.st.messages).toBe(1);
+      expect(await mailRow(id)).toMatchObject({ status: 'failed', attempts: 1 });
+    } finally {
+      await smtp.close();
+    }
+  }, 60_000);
+
+  it('[N-07] 인사(220)가 기한을 넘겨 늦으면 DATA 앞 단계 — 지금처럼 다시 시도 예약(deadline), 메일은 서버에 가지 않았다(TP4303-R06 · D-148 ⑤)', async () => {
+    const id = await testMail('mail:test:it-greet-late');
+    const smtp = await fakeSmtp({ greetMs: 6000 });
+    try {
+      const at0 = Date.now() + 1000;
+      const r = await sendQueuedMails(app.db, { transport: smtp.transport, env, batch: 1, smtpDeadlineMs: 1500, now: () => new Date(at0) });
+      expect(r).toEqual({ sent: 0, retried: 1, failed: 0 });
+      expect(smtp.st.messages).toBe(0);
+      const row = await mailRow(id);
+      expect(row).toMatchObject({ status: 'queued', attempts: 1, failed_at: null, sent_at: null });
+      expect(row.last_error).toMatch(/종료 기한.*\(deadline\)/);
+      expect(row.last_error).not.toMatch(/unconfirmed/);
+      expect(row.next_at.getTime() - at0).toBe(MAIL_RETRY.delaySec * 1000);
+    } finally {
+      await smtp.close();
+      await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    }
+  }, 60_000);
+
+  it('[N-07] 최종 250이 기한 안에 오면 보냄(sent) — 한 통(TP4303-R06)', async () => {
+    const id = await testMail('mail:test:it-smtp-ok');
+    const smtp = await fakeSmtp();
+    try {
+      const r = await sendQueuedMails(app.db, { transport: smtp.transport, env, batch: 1, now: () => new Date(Date.now() + 1000) });
+      expect(r).toEqual({ sent: 1, retried: 0, failed: 0 });
+      expect(smtp.st).toEqual({ messages: 1, finals: 1 });
+      const row = await mailRow(id);
+      expect(row).toMatchObject({ status: 'sent', attempts: 1, last_error: null, failed_at: null });
+      expect(row.sent_at).not.toBeNull();
+    } finally {
+      await smtp.close();
+    }
   }, 60_000);
 
   it('[N-07] 잠금을 기다리는 동안 확인 기한이 지나면 잠금을 얻은 뒤의 시각으로 판정해 보내지 않는다(TP4303-R05 · D-148 ③)', async () => {
