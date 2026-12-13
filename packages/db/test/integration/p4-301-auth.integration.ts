@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { AUTH_MODES, MAIL_KINDS, MAIL_STATUSES, OUTBOX_TOPICS, SMTP_SECURITY, SSO_FLOW_TTL_SEC, SSO_PROTOCOLS, USERS_EXPIRE_WHERE } from '@neodb/domain';
+import { AUTH_MODES, MAIL_KINDS, MAIL_STATUSES, mailTestBizKey, OUTBOX_TOPICS, SMTP_SECURITY, SSO_FLOW_TTL_SEC, SSO_PROTOCOLS, USERS_EXPIRE_WHERE } from '@neodb/domain';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { AUTH_MODES_DB, SSO_PROTOCOLS_DB } from '../../src/schema-auth.js';
@@ -174,6 +174,19 @@ describe('T-P4-301 인증 · SSO · 메일 스키마(0037)', () => {
     expect(await q("update notify.mails set to_addr = 'x@example.test' where id = 1")).toBe('42501');
     expect((await ro.pool.query('select count(*)::int n from notify.mails')).rows[0].n).toBe(1);
     expect(await pgErr(ro.pool.query('select pkce_verifier from iam.sso_flows'))).toBe('42501');
+  });
+
+  it('[F-779] 테스트 발송 재시도 — 키 (사용자 · operation · Idempotency-Key), 주소가 바뀐 재시도도 새 줄 없이 처음 mailId · to(TP4301-R07 · F-1383)', async () => {
+    const key = mailTestBizKey('towner', 'k-r07');
+    const ins = "insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ($1, 'test', 'towner', $2, '테스트 메일')";
+    expect(await q(ins, [key, 'towner@example.test'])).toBe('ok');
+    const first = (await ro.pool.query('select id, to_addr from notify.mails where biz_key = $1', [key])).rows[0];
+    // 처음 요청 뒤 요청한 사람의 메일 주소가 바뀌고 같은 Idempotency-Key로 다시 보냄 — 키에 주소가 없어 유일 인덱스에 걸린다
+    expect(mailTestBizKey('towner', 'k-r07')).toBe(key);
+    expect(await q(ins, [mailTestBizKey('towner', 'k-r07'), 'towner.new@example.test'])).toBe('23505 mails_biz_key_uq');
+    const rows = (await ro.pool.query('select id, to_addr from notify.mails where biz_key = $1', [key])).rows;
+    expect(rows).toEqual([{ id: first.id, to_addr: 'towner@example.test' }]);
+    expect(await q(ins, [mailTestBizKey('towner', 'k-r07b'), 'towner.new@example.test'])).toBe('ok');
   });
 
   // 마지막에 둔다 — 성공하면 0037 표를 지운다

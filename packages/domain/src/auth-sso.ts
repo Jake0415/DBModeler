@@ -49,9 +49,16 @@ export const SECRETS_DIR_ENV = 'NEODB_SECRETS_DIR';
 export const SECRETS_DIR_DEFAULT = '/run/secrets';
 export const SECRET_ENV_PREFIXES: readonly string[] = Object.freeze(['NEODB_SECRET_', 'NEODB_SSO_']);
 export const SECRET_ENV_NAMES: readonly string[] = Object.freeze(['SMTP_PASSWORD']);
-/** POSIX 절대 경로 정규화(`.` · 빈 칸 · `..` 풀기) — 루트 위로 올라가거나 절대 경로가 아니면 null */
+/**
+ * UNC · 장치 경로(TP4301-R04) — 정규화 **전에** 거절한다: `//server/share`(정규화가 `//`를 `/`로 접어 폴더 안 경로처럼 보이게 된다) · `\\server\share`(UNC),
+ * `\\?\C:\…` · `\\.\…`(장치 경로 — `//?/` · `//./`도 `//`로 걸린다), 그리고 역슬래시가 든 경로 전부(POSIX 정규화가 구분자로 보지 않아 `..` 검사를 비껴갈 수 있다).
+ */
+export function isUncOrDevicePath(p: string): boolean {
+  return p.startsWith('//') || p.includes('\\');
+}
+/** POSIX 절대 경로 정규화(`.` · 빈 칸 · `..` 풀기) — 루트 위로 올라가거나 절대 경로가 아니거나 UNC · 장치 경로 · 역슬래시면 null */
 export function normalizeAbsPath(p: string): string | null {
-  if (!p.startsWith('/')) return null;
+  if (isUncOrDevicePath(p) || !p.startsWith('/')) return null;
   const out: string[] = [];
   for (const seg of p.split('/')) {
     if (seg === '' || seg === '.') continue;
@@ -114,9 +121,29 @@ export interface SsoProviderConfig {
 /** 우리 서비스의 바깥 주소(https://neodb.기관 — 끝 / 없음). OIDC 돌아오기 주소(redirect_uri) = 이것 + SSO_OIDC_CALLBACK_PATH. 없으면 OIDC 설정이 모자란 것(TP4301-03) */
 export const SSO_PUBLIC_URL_ENV = 'NEODB_PUBLIC_URL';
 export const SSO_OIDC_CALLBACK_PATH = '/api/v1/auth/sso/oidc/callback';
+/**
+ * https 주소 검사(TP4301-R03) — 정규식이 아니라 URL 파서(new URL)로 본다: https · 호스트 있음 · 포트 1 ~ 65535(파서가 65535 초과는 거절, 0은 여기서 거절) ·
+ * 사용자 정보(user:pass@) 없음 · 조각(#) 없음 · 공백 · 역슬래시 없음 · `https://` 바로 뒤가 호스트(`https:///a` 같은 관대한 해석 거절).
+ * query = 물음표 뒤 칸 허용(IdP 주소는 허용, 우리 서비스 바깥 주소는 아님). SSO IdP 주소(parseAuthPolicy) · OIDC 돌아오기 주소 바탕(NEODB_PUBLIC_URL)이 같이 쓴다.
+ */
+/** WHATWG URL 파서 — 브라우저 · Node 모두 전역에 있다. domain은 lib ES2023만 쓰므로(dom · node 타입 없음) 쓰는 칸만 이 모듈 안에서 타입으로 선언한다 */
+interface ParsedUrl { protocol: string; hostname: string; port: string; username: string; password: string; hash: string; search: string }
+declare const URL: new (input: string) => ParsedUrl;
+export function isHttpsUrl(v: string, opts: { query?: boolean } = {}): boolean {
+  if (!v || v.length > AUTH_POLICY_LIMITS.url || /[\s\\#]/.test(v) || !/^https:\/\/[^/?@]/i.test(v)) return false;
+  let u: ParsedUrl;
+  try {
+    u = new URL(v);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || !u.hostname || u.username || u.password || u.hash) return false;
+  if (u.port !== '' && !(Number(u.port) >= 1 && Number(u.port) <= 65535)) return false;
+  return !!opts.query || !u.search;
+}
 export function oidcCallbackUrl(publicUrl: string | undefined): string | null {
   const u = publicUrl?.trim().replace(/\/+$/, '');
-  if (!u || !/^https:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/.test(u)) return null;
+  if (!u || !isHttpsUrl(u) || u.includes('?')) return null;
   const url = u + SSO_OIDC_CALLBACK_PATH;
   return url.length <= AUTH_POLICY_LIMITS.url ? url : null;
 }
@@ -152,7 +179,7 @@ const malformed: Fail = { ok: false, code: 'VALIDATION_MALFORMED', message: '요
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const onlyKeys = (o: Record<string, unknown>, keys: readonly string[]) => Object.keys(o).every((k) => keys.includes(k));
 const fmt = (field: string, message: string): Fail => ({ ok: false, field, code: 'VALIDATION_FORMAT', message });
-const httpsUrl = (v: string) => /^https:\/\/[^\s/?#]+[^\s]*$/.test(v) && v.length <= AUTH_POLICY_LIMITS.url;
+const httpsUrl = (v: string) => isHttpsUrl(v, { query: true });
 /** 선택 글자 칸 — 없음 · null · 빈 글자 = null */
 function opt(o: Record<string, unknown>, key: string, max: number, ok: (v: string) => boolean, field: string): OrgParsed<string | null> {
   const v = o[key];

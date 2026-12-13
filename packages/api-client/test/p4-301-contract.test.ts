@@ -177,6 +177,9 @@ describe('T-P4-301 인증 방식 · 메일 설정 — 비밀값은 참조만', (
     expect(examplesOf(t, '400').find(([n]) => n === 'idem')![1].value).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'Idempotency-Key' });
     for (const w of ['mailTestRef', 'Idempotency-Key', '처음 넣은 줄']) expect(t.description, w).toContain(w);
   });
+  it('[F-779] 테스트 발송 재시도 키는 (사용자 · operation · Idempotency-Key) — 받는 주소 제외, 주소가 바뀐 재시도도 처음 to(TP4301-R07 · F-1383)', () => {
+    for (const w of ['mailTestBizKey', 'operation', '받는 주소는 키에 넣지 않는다', '처음 to']) expect(ops.orgTestMail!.description, w).toContain(w);
+  });
   it('SSO 흐름 · 재생 막기 기록 보관 — 소비 · 만료 행 지우는 때 · sso_seen 보관 기간(TP4301-06)', () => {
     for (const w of ['pkce_verifier', '지운다', 'sso_seen', '보관']) expect(ops.authSsoStart!.description + ops.authSsoSamlAcs!.description, w).toContain(w);
   });

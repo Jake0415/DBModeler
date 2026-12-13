@@ -1322,7 +1322,7 @@
           "org"
         ],
         "summary": "테스트 발송(목업 92줄 [테스트 발송])",
-        "description": "권한: settings. 받는 사람 = 요청한 사람의 메일(iam.users.mail — 본문 없음). 저장된 설정으로 notify.mails에 test 한 줄(업무 키 domain mailBizKey(test, mailTestRef(사람, Idempotency-Key), 받는 주소))을 넣고 worker 작업 notify.mail_send를 깨운다 — 응답은 넣은 뒤 바로(202, 실제 발송 결과는 기록 행 상태). 화면 토스트 = domain MAIL_TEST_TOAST ‘테스트 메일을 보냈습니다’. 메일이 꺼져 있으면(행 없음 · host null) 409 CONFLICT_STATE(detail.reason mail_off). 감사 없음(설정을 바꾸지 않는다). Idempotency-Key 필수(TP4301-07 — 없으면 400 VALIDATION_REQUIRED_INPUT field Idempotency-Key): 같은 키로 다시 보내면(202 응답 유실 뒤 재시도) 업무 키가 같아 새 줄을 넣지 않고 **처음 넣은 줄**(mailId · to)을 그대로 202로 돌려준다.",
+        "description": "권한: settings. 받는 사람 = 요청한 사람의 메일(iam.users.mail — 본문 없음). 저장된 설정으로 notify.mails에 test 한 줄(업무 키 domain mailTestBizKey(사람, Idempotency-Key) = (사용자 · operation orgTestMail · Idempotency-Key, mailTestRef 바탕) — 받는 주소는 키에 넣지 않는다, TP4301-R07)을 넣고 worker 작업 notify.mail_send를 깨운다 — 응답은 넣은 뒤 바로(202, 실제 발송 결과는 기록 행 상태). 화면 토스트 = domain MAIL_TEST_TOAST ‘테스트 메일을 보냈습니다’. 메일이 꺼져 있으면(행 없음 · host null) 409 CONFLICT_STATE(detail.reason mail_off). 감사 없음(설정을 바꾸지 않는다). Idempotency-Key 필수(TP4301-07 — 없으면 400 VALIDATION_REQUIRED_INPUT field Idempotency-Key): 같은 키로 다시 보내면(202 응답 유실 뒤 재시도) 업무 키가 같아 새 줄을 넣지 않고 **처음 넣은 줄**(mailId · to)을 그대로 202로 돌려준다 — 처음 요청 뒤 요청한 사람의 메일 주소가 바뀌어도 새 줄을 넣지 않고 처음 to를 돌려준다(F-1383).",
         "x-perm": "settings",
         "x-errors": [
           "AUTH_REQUIRED",

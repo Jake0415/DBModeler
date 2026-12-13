@@ -77,6 +77,17 @@ export const MAIL_CONFLICTS = ['mail_off'] as const;
  * 걸리므로 새 줄을 넣지 않고 **처음 넣은 줄(mailId · to)을 그대로 202로 돌려준다**(응답이 유실돼 다시 눌러도 한 통).
  */
 export const mailTestRef = (userId: string, idempotencyKey: string): string => `${userId}:${idempotencyKey}`;
+/** 테스트 발송 operation 이름(재시도 키의 가운데 — 같은 Idempotency-Key를 다른 요청에 써도 겹치지 않게) */
+export const MAIL_TEST_OPERATION = 'orgTestMail';
+/**
+ * 테스트 발송 재시도 키(TP4301-R07 · F-1383) = (사용자 · operation · Idempotency-Key) — **받는 주소를 넣지 않는다**. 처음 요청과 재시도 사이에
+ * 요청한 사람의 메일 주소가 바뀌어도 키가 같아 새 줄을 넣지 않고 처음 넣은 줄의 mailId · to를 그대로 돌려준다(주소가 들어가면 주소가 바뀐 재시도가 두 번째 메일이 된다).
+ * notify.mails.biz_key에 이 값을 넣는다(test 종류 — mailBizKey(test, …)는 쓰지 않는다). 200자 넘으면 SHA-256으로 줄인다.
+ */
+export function mailTestBizKey(userId: string, idempotencyKey: string): string {
+  const k = `mail:test:${MAIL_TEST_OPERATION}:${mailTestRef(userId, idempotencyKey)}`;
+  return k.length <= MAIL_LIMITS.bizKey ? k : `mail:test:#${sha256Hex(JSON.stringify([MAIL_TEST_OPERATION, userId, idempotencyKey]))}`;
+}
 
 /**
  * 메일 종류(notify.mails.topic) — 결재선(결재 요청 · 승인 · 반려 · 회수, outbox appr.notify에서) · 확인 요청(관리 변경 확인 — outbox org.admin_request에서, N-07) · 테스트 발송.

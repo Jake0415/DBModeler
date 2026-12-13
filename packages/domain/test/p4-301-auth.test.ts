@@ -7,7 +7,68 @@ import {
   SSO_PROTOCOLS, ssoErrorId, ssoFailPath, ssoFailReturn, PW_DAYS_ENV,
   secretRefScope, secretsDirFromEnv, secretFileInside, normalizeAbsPath, SECRET_REF_SCOPE_TEXT, AUTH_POLICY_CONFLICTS, oidcUserInfoSubOk, oidcCallbackUrl,
   ssoReturnHtml, ssoReturnTarget, SSO_START_HEADERS, SSO_RETURN_HEADERS, mailTestRef, sha256Hex, USERS_EXPIRE_WHERE, kstDate,
+  isHttpsUrl, isUncOrDevicePath, mailTestBizKey, MAIL_TEST_OPERATION,
 } from '../src/index.js';
+
+describe('T-P4-301 수정 2 — 주소는 URL 파서로(TP4301-R03)', () => {
+  it('OIDC 돌아오기 주소 바탕 — 포트 1 ~ 65535 · 호스트 · https · 사용자 정보 · 조각', () => {
+    expect(oidcCallbackUrl('https://neodb.kda.local:8443')).toBe('https://neodb.kda.local:8443/api/v1/auth/sso/oidc/callback');
+    expect(oidcCallbackUrl('https://neodb.kda.local/neodb/')).toBe('https://neodb.kda.local/neodb/api/v1/auth/sso/oidc/callback');
+    for (const bad of ['https://neodb.kda.local:99999', 'https://neodb.kda.local:0', 'https://neodb.kda.local:65536', 'https://', 'https:', 'http://neodb.kda.local',
+      'http:', 'https://user@neodb.kda.local', 'https://user:pw@neodb.kda.local', 'https://neodb.kda.local#x', 'https://neodb.kda.local/?a=1', 'https:///neodb.kda.local',
+      'https:\\\\neodb.kda.local', 'https://neodb.kda.local:abc']) expect(oidcCallbackUrl(bad), bad).toBeNull();
+  });
+  it('isHttpsUrl — IdP 주소는 물음표 뒤 칸 허용, 같은 함수로 parseAuthPolicy 저장 검사', () => {
+    expect(isHttpsUrl('https://sso.kda.local/saml?tenant=1', { query: true })).toBe(true);
+    expect(isHttpsUrl('https://sso.kda.local/saml?tenant=1')).toBe(false);
+    expect(isHttpsUrl('https://sso.kda.local:65535/x')).toBe(true);
+    const body = (entryUrl: string) => ({ mode: 'both', sso: { protocol: 'saml', entryUrl } });
+    expect(parseAuthPolicy(body('https://sso.kda.local/saml?tenant=1'))).toMatchObject({ ok: true });
+    for (const bad of ['https://sso.kda.local:99999/saml', 'https://', 'http://sso.kda.local', 'https://u@sso.kda.local', 'https://sso.kda.local/#f'])
+      expect(parseAuthPolicy(body(bad)), bad).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
+  });
+});
+
+describe('T-P4-301 수정 2 — UNC · 장치 경로는 정규화 전에 거절(TP4301-R04)', () => {
+  const D = '/run/secrets';
+  const bs = '\\';
+  const unc = [`//server/share/x`, `${bs}${bs}server${bs}share${bs}x`, `${bs}${bs}?${bs}C:${bs}secrets${bs}a`, `${bs}${bs}.${bs}C:${bs}a`, '//?/C:/a', '//./C:/a', '//run/secrets/a', `/run/secrets${bs}..${bs}..${bs}etc`];
+  it('경로 판정 — UNC · 장치 · 역슬래시는 null · 폴더 밖', () => {
+    for (const p of unc) {
+      expect(isUncOrDevicePath(p), p).toBe(true);
+      expect(normalizeAbsPath(p), p).toBeNull();
+      expect(secretFileInside(p, D), p).toBe(false);
+    }
+    expect(isUncOrDevicePath('/run/secrets/a//b')).toBe(false);
+    expect(secretFileInside('/run/secrets-evil/a', D)).toBe(false);
+    expect(secretFileInside('/run/secrets/a', D)).toBe(true);
+    expect(secretsDirFromEnv('//server/share')).toBe('/run/secrets');
+  });
+  it('SSO · SMTP 공용 참조 검사 — file://server · 형제 폴더(/secrets-evil) 거절', () => {
+    for (const r of ['file://server/share/x', 'file://run/secrets/a', 'file:/run/secrets-evil/a']) expect(secretRefScope(r, D), r).toBe('outside_dir');
+    for (const r of [`file:${bs}${bs}server${bs}share${bs}x`, `file:${bs}${bs}?${bs}C:${bs}a`]) expect(secretRefScope(r, D), r).toBe('format');
+    const mail = { host: 'mail.kda.go.kr', port: 587, security: 'starttls', from: 'neodb@kda.go.kr', user: 'neodb' };
+    for (const r of ['file://server/share/x', 'file:/run/secrets-evil/a', `file:${bs}${bs}server${bs}share${bs}x`])
+      expect(parseOrgMail({ ...mail, passwordRef: r }), r).toMatchObject({ ok: false, field: 'passwordRef', code: 'VALIDATION_FORMAT' });
+    const sso = (certRef: string) => ({ mode: 'both', sso: { protocol: 'saml', entryUrl: 'https://sso.kda.local/saml', certRef } });
+    for (const r of ['file://server/share/x', 'file:/run/secrets-evil/a', `file:${bs}${bs}?${bs}C:${bs}a`])
+      expect(parseAuthPolicy(sso(r)), r).toMatchObject({ ok: false, field: 'sso.certRef', code: 'VALIDATION_FORMAT' });
+    expect(parseAuthPolicy(sso('file:/run/secrets/idp.pem'))).toMatchObject({ ok: true });
+  });
+});
+
+describe('T-P4-301 수정 2 — 테스트 메일 재시도 키(TP4301-R07 · F-1383)', () => {
+  it('(사용자 · operation · Idempotency-Key) — 받는 주소가 바뀐 재시도도 같은 키', () => {
+    const first = mailTestBizKey('tadm', 'k-1');
+    expect(first).toBe(`mail:test:${MAIL_TEST_OPERATION}:tadm:k-1`);
+    expect(first).not.toContain('@');
+    expect(mailTestBizKey('tadm', 'k-1')).toBe(first);
+    expect(mailTestBizKey('tadm', 'k-2')).not.toBe(first);
+    expect(mailTestBizKey('tadm2', 'k-1')).not.toBe(first);
+    expect(mailTestBizKey('a', 'x'.repeat(250))).toMatch(/^mail:test:#[0-9a-f]{64}$/);
+    expect(mailTestBizKey('a', 'x'.repeat(250))).not.toBe(mailTestBizKey('a', 'x'.repeat(251)));
+  });
+});
 
 /** T-P4-301 SSO · 메일 · 만료 계약(domain) — 행 구현은 302 · 303 · 304. 여기서는 값 · 문구 · 본문 검사만 본다 */
 describe('T-P4-301 인증 모드 · 정책 값', () => {

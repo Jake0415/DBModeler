@@ -168,6 +168,13 @@ describe('T-P4-301 SSO 돌아오기 판정', () => {
     expect(ssoPolicySaveCheck({ mode: 'sso', sso: null }, {})).toBe('sso_config_incomplete');
     expect(ssoPolicySaveCheck({ mode: 'local', sso: null }, {})).toBe('ok');
   });
+  it('OIDC 돌아오기 주소가 잘못이면(URL 파서 — 포트 · 사용자 정보 · http) 저장 409 sso_config_incomplete(TP4301-R03)', () => {
+    const oidc = { protocol: 'oidc' as const, entryUrl: 'https://idp.kda.local', issuer: null, clientId: 'neodb', spEntityId: null, certRef: null, clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET', idClaim: null };
+    expect(ssoPolicySaveCheck({ mode: 'both', sso: oidc }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toBe('ok');
+    for (const bad of ['https://neodb.kda.local:99999', 'https://', 'http://neodb.kda.local', 'https://user@neodb.kda.local', 'https://neodb.kda.local#x'])
+      expect(ssoPolicySaveCheck({ mode: 'both', sso: oidc }, { NEODB_PUBLIC_URL: bad }), bad).toBe('sso_config_incomplete');
+    expect(ssoPolicySaveCheck({ mode: 'sso', sso: { ...oidc, clientSecretRef: null } }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local', NEODB_SSO_CLIENT_SECRET_FILE: '//server/share/x' })).toBe('sso_config_incomplete');
+  });
 });
 
 describe('T-P4-301 SHA-256 두 구현이 같은 값', () => {
