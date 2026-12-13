@@ -572,6 +572,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       end(lockNow('revoked'));
       return;
     }
+    if (reason === 'account-expired') {
+      // 사용 기한 지남(T-P4-305 · F-1239) — 회수와 같이 편집을 멈추고 다시 붙지 않는다(다시 붙어도 열리지 않음). 문구만 사용 기한용
+      failWait(LOCK_WHY.expired);
+      end(lockNow('expired'));
+      return;
+    }
     if (reason === COLLAB_ROLE_CHANGED) {
       // 역할 · 담당이 바뀌었지만 편집 역할은 남음(BH-model-427 · F-804) — 회수와 같이 편집을 멈추고 다시 붙지 않는다(다시 붙으면 세션 거부로 로그인 화면이 된다)
       failWait(LOCK_WHY['role-changed']);

@@ -757,6 +757,19 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     vi.advanceTimersByTime(60_000);
     expect(t.conn().connects).toBe(1);
   });
+  it('[F-1239][T-P4-305] account-expired(사용 기한 지남) = 회수와 같이 편집 잠금 · 다시 붙지 않음 · 사용 기한 문구', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    t.edit();
+    t.srv.close(t.conn(), 'account-expired');
+    expect(t.st().lock).toEqual({ reason: 'expired' });
+    expect(t.st().save).toMatchObject({ kind: 'err', why: '사용 기한 지남' });
+    expect(t.st().conn).not.toBe('offline');
+    expect(t.events).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    expect(t.conn().connects).toBe(1);
+  });
   it('[BH-model-034] 인증 거부 뒤 따라오는 빈 닫기는 무시(사건 한 번)', () => {
     const t = setup();
     t.conn().feed.closed('session-expired');

@@ -280,6 +280,17 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     fh.close('session-revoked');
     await waitFor(() => expect(toasts()).toContain('편집 권한이 회수되어 이 탭의 편집은 서버에 저장하지 않았습니다 — 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다'));
   });
+  it('[F-1239][T-P4-305] account-expired = 사용 기한 만료 잠금 토스트(다시 붙지 않음)', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => (s.deferAcks = true));
+    fireEvent.click(node('e-cust'));
+    key('ArrowDown', { shiftKey: true });
+    fh.close('account-expired');
+    await waitFor(() => expect(toasts()).toContain('사용 기한이 지난 계정이라 이 탭의 편집은 서버에 저장하지 않았습니다 — 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다. 사업 담당자나 관리자에게 기한 연장을 요청하세요'));
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 사용 기한 지남');
+  });
   it('[BH-model-035] 열린 뒤 not-found = 영역 정리 안내', async () => {
     const { fh } = await open();
     fh.accept();

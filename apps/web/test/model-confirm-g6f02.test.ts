@@ -21,6 +21,7 @@ import { buttonView, gapText, reqEnded, reqEndedText, reqLinks, submitOkText, su
 import { createUndo } from '../src/pages/model/edits';
 import { ReviewStat } from '../src/pages/model-confirm/ReviewStat';
 import type { ConfirmCtl } from '../src/pages/model-confirm/useConfirmCtl';
+import { lockReasonOf } from '../src/pages/model-confirm/host';
 
 afterEach(() => cleanup());
 beforeAll(() => {
@@ -542,6 +543,23 @@ describe('확정 신청 패널 — 참조자 · 연결된 용어 신청 · 흐�
       fireEvent.click(go);
     });
     await waitFor(() => expect(toastText()).toContain(T.noPerm));
+    expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)).toHaveLength(0);
+  });
+  it('[BH-model-362][F-1239] TP4305-02 — 사용 기한 만료 잠금(expired)은 권한 회수가 아니라 기한 연장 안내 — 흐리게 · 누르면 그 안내 토스트 · 요청 없음', async () => {
+    const f = fakeVersions(meOf('tmod'), {}, judgeServer());
+    const why = lockReasonOf({ reason: 'expired', ver: 4 }, 4)!;
+    expect(why).toContain('기한 연장');
+    await openConfirm(f, { lock: why, lockKey: 'expired:4' });
+    const go = $<HTMLButtonElement>('#cf-go')!;
+    fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
+    expect(go.getAttribute('aria-disabled')).toBe('true');
+    expect(go.getAttribute('title')).toBe(why);
+    expect($('#cf-go-why')!.textContent).toBe(why);
+    await act(async () => {
+      fireEvent.click(go);
+    });
+    await waitFor(() => expect(toastText()).toContain(why));
+    expect(toastText()).not.toContain(T.noPerm);
     expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)).toHaveLength(0);
   });
 });
