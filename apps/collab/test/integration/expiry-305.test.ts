@@ -75,18 +75,21 @@ describe('통합: 사용 기한 지남 닫는 이유(T-P4-305 · F-1239)', () =>
     try {
       const pending = TestClient.tryOpen({ url: srv.url, name: docName(areaId, 1), cookie: tok }, 15_000);
       // 첫 인증은 끝나고 적재에서 기다리는 중 — 시간 가정(300ms) 대신 DB에서 문서 적재 쿼리가 이 잠금을 기다리는지 확인(F-1423)
-      // (잠금 연결과 다른 연결에서 읽는다 — 같은 트랜잭션 안의 pg_stat_activity는 첫 읽기 값에 고정될 수 있다)
+      // (잠금 연결과 다른 연결에서 읽는다 — 같은 트랜잭션 안의 통계 보기는 첫 읽기 값에 고정될 수 있다.
+      //  시험 owner 계정은 superuser가 아니라 다른 계정(collab = neodb_app)의 쿼리 글이 가려진다 — 그래서 pg_locks의 대기 잠금 대상 표로 확인한다)
       const t0 = Date.now();
-      let waiting: Array<{ pid: number; query: string }> = [];
+      let waiting: Array<{ pid: number; usename: string | null }> = [];
       while (waiting.length === 0) {
         if (Date.now() - t0 > 10_000) throw new Error('문서 적재 쿼리가 model.ydoc_checkpoints 잠금을 10초 안에 기다리지 않았습니다');
-        waiting = await w.sql<{ pid: number; query: string }>(
-          `select pid, query from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and wait_event_type = 'Lock' and query ilike '%ydoc_checkpoints%'`,
+        waiting = await w.sql<{ pid: number; usename: string | null }>(
+          `select l.pid, a.usename from pg_locks l join pg_stat_activity a on a.pid = l.pid
+            where l.relation = 'model.ydoc_checkpoints'::regclass and not l.granted and $1 = any(pg_blocking_pids(l.pid))`,
           [lockPid],
         );
         if (waiting.length === 0) await new Promise((r) => setTimeout(r, 20));
       }
       expect(waiting.length, '잠금을 기다리는 문서 적재 쿼리').toBeGreaterThan(0);
+      expect(waiting.map((x) => x.usename), '기다리는 쪽 = collab 앱 계정 연결').toContain('neodb_app');
       // worker 만료 처리와 같은 쓰기 — 알림은 아직 보내지 않는다(재검사가 알림 처리보다 먼저)
       await w.sql(`update iam.users set until = current_date - 2, expired_at = now(), sess_rev = sess_rev + 1 where id = 'viewer'`);
       await w.sql(`delete from iam.sessions where user_id = 'viewer'`);
