@@ -20,6 +20,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "VALIDATION_FORMAT",
           "NOT_FOUND",
           "SERVER_AUDIT_FAILED",

@@ -92,13 +92,15 @@ const errIndex = (c: ErrorCode) => ERROR_CODES.indexOf(c);
  * 가드에서 나는 오류(AppGuard 순서): 쓰기 요청의 출처 검사 → 세션 없음 · 만료 · 회수 → 쓰기 요청 행위자 확인(F-721) → 변경 전용 세션 → 권한 id.
  * 가드 동작이 바뀌면 여기도 같이 바꾼다(시험이 가드 판정과 표시를 대조한다).
  */
-function guardErrors(method: string, perm: PermMark | undefined, pwChangeAllowed: boolean, path: string): ErrorCode[] {
+function guardErrors(method: string, perm: PermMark | undefined, pwChangeAllowed: boolean, path: string, crossSiteForm = false): ErrorCode[] {
   const out: ErrorCode[] = [];
-  if (method !== 'GET' && method !== 'HEAD') out.push('SESSION_ORIGIN_MISMATCH');
+  // 출처 검사 제외(SAML ACS — perm-meta CrossSiteForm, T-P4-302)
+  if (method !== 'GET' && method !== 'HEAD' && !crossSiteForm) out.push('SESSION_ORIGIN_MISMATCH');
   if (perm === '@public') return out;
   out.push('AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED');
   if (actorChecked(method, perm, path)) out.push(ACTOR_MISMATCH_CODE);
-  if (!pwChangeAllowed) out.push('SESSION_PASSWORD_CHANGE_REQUIRED');
+  // 변경 전용 세션 — 임시 비밀번호 · 비밀번호 기한 지남(T-P4-302 TP4302-06)
+  if (!pwChangeAllowed) out.push('SESSION_PASSWORD_CHANGE_REQUIRED', 'SESSION_PASSWORD_EXPIRED');
   if (perm !== undefined && perm !== '@session') out.push('FORBIDDEN');
   return out;
 }
@@ -140,7 +142,7 @@ export function collectRoutes(controllers: readonly Ctor[], reflector = new Refl
       const handler = proto[methodKey] as RouteInfo['handler'] | undefined;
       if (typeof handler !== 'function' || Reflect.getMetadata(PATH_METADATA, handler) === undefined) continue;
       const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod] ?? 'GET';
-      const { perm, pwChangeAllowed } = readPermMeta(reflector, [handler, controller as never]);
+      const { perm, pwChangeAllowed, crossSiteForm } = readPermMeta(reflector, [handler, controller as never]);
       const own = reflector.getAllAndMerge<ErrorCode[]>(ERRORS_META, [handler, controller as never]) ?? [];
       const excluded = ctrlExcluded || (Reflect.getMetadata(EXCLUDE_ENDPOINT, handler) as { disable?: boolean } | undefined)?.disable === true;
       for (const cp of asList(Reflect.getMetadata(PATH_METADATA, controller))) {
@@ -148,7 +150,7 @@ export function collectRoutes(controllers: readonly Ctor[], reflector = new Refl
           const rel = [trimSlashes(cp), trimSlashes(hp)].filter(Boolean).join('/');
           const full = PREFIX_EXCLUDE.includes(rel) ? rel : [API_PREFIX, rel].filter(Boolean).join('/');
           const path = docPath(`/${full}`);
-          const errors = [...new Set([...guardErrors(method, perm, pwChangeAllowed, path), ...own, ...filterErrors(method)])].sort((a, b) => errIndex(a) - errIndex(b));
+          const errors = [...new Set([...guardErrors(method, perm, pwChangeAllowed, path, crossSiteForm), ...own, ...filterErrors(method)])].sort((a, b) => errIndex(a) - errIndex(b));
           routes.push({ controller, handler, methodKey, method, path, perm, errors, excluded });
         }
       }

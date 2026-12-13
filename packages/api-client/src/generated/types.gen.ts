@@ -972,6 +972,117 @@ export type AuditListItem = {
     why: string;
 };
 
+export type AuthOptions = {
+    mode: 'local' | 'both' | 'sso';
+    protocol: 'saml' | 'oidc' | null;
+    /**
+     * 버튼 옆 글자(목업 67줄)
+     */
+    protocolLabel: 'SAML 2.0' | 'OIDC' | null;
+};
+
+export type AuthPolicy = {
+    breakGlassNets: Array<string>;
+    idleMin: number;
+    lockFails: number;
+    lockMin: number;
+    mode: 'local' | 'both' | 'sso';
+    pwDays: number;
+    pwMin: number;
+    /**
+     * 저장 전 0
+     */
+    rev: number;
+    sso: {
+        /**
+         * SAML IdP 서명 인증서 — 참조만
+         */
+        certRef: string | null;
+        clientId: string | null;
+        /**
+         * OIDC 클라이언트 비밀값 — 참조만
+         */
+        clientSecretRef: string | null;
+        /**
+         * IdP 주소(https) — SAML SSO 엔드포인트 · OIDC 발급자 탐색 기준. 앞뒤 공백을 다듬지 않고 거절 · 스킴은 소문자 https:// 만(대문자 · 섞임 = 400 VALIDATION_FORMAT — DB 제약 auth_policy_url_ck와 같은 규칙, TP4301-R13). domain parseAuthPolicy가 원본을 검사, 저장 값 = 원문(접속할 때만 정규화, D-140)
+         */
+        entryUrl: string;
+        /**
+         * 첫 로그인 때 계정을 찾는 클레임(값 = 로그인 ID). email · upn 금지(domain SSO_FORBIDDEN_ID_CLAIMS)
+         */
+        idClaim: string | null;
+        /**
+         * IdP 발급자(SAML IdP entityID · OIDC iss) — 계정 연결 키의 앞부분. 식별자라 정규화 · 다듬기 없이 원본 그대로 저장 · 비교(domain ssoIssuerOk 검사만, rules ssoIssuerMatches 글자 그대로 비교). OIDC는 https 주소, 비우면 IdP 주소 원본
+         */
+        issuer: string | null;
+        protocol: 'saml' | 'oidc';
+        /**
+         * 우리 쪽 SP entityID(SAML Audience)
+         */
+        spEntityId: string | null;
+    } | null;
+    updatedAt: string | null;
+    updatedBy: string | null;
+    warnMin: number;
+};
+
+export type AuthPolicyBody = {
+    /**
+     * 비상 로그인 허용 접속 경로(IPv4 · CIDR). 비우면 제한 없음(설계 §13.6 접속 경로 제한 — 목업에 칸 없음, 설치 때 정함)
+     */
+    breakGlassNets?: Array<string>;
+    /**
+     * ID만 · 겸용(+ SSO 선택) · SSO만(관리자 비상 로그인 허용) — domain AUTH_MODE_LABEL
+     */
+    mode: 'local' | 'both' | 'sso';
+    sso: {
+        /**
+         * SAML IdP 서명 인증서 — 참조만
+         */
+        certRef?: string | null;
+        clientId?: string | null;
+        /**
+         * OIDC 클라이언트 비밀값 — 참조만
+         */
+        clientSecretRef?: string | null;
+        /**
+         * IdP 주소(https) — SAML SSO 엔드포인트 · OIDC 발급자 탐색 기준. 앞뒤 공백을 다듬지 않고 거절 · 스킴은 소문자 https:// 만(대문자 · 섞임 = 400 VALIDATION_FORMAT — DB 제약 auth_policy_url_ck와 같은 규칙, TP4301-R13). domain parseAuthPolicy가 원본을 검사, 저장 값 = 원문(접속할 때만 정규화, D-140)
+         */
+        entryUrl: string;
+        /**
+         * 첫 로그인 때 계정을 찾는 클레임(값 = 로그인 ID). email · upn 금지(domain SSO_FORBIDDEN_ID_CLAIMS)
+         */
+        idClaim?: string | null;
+        /**
+         * IdP 발급자(SAML IdP entityID · OIDC iss) — 계정 연결 키의 앞부분. 식별자라 정규화 · 다듬기 없이 원본 그대로 저장 · 비교(domain ssoIssuerOk 검사만, rules ssoIssuerMatches 글자 그대로 비교). OIDC는 https 주소, 비우면 IdP 주소 원본
+         */
+        issuer?: string | null;
+        protocol: 'saml' | 'oidc';
+        /**
+         * 우리 쪽 SP entityID(SAML Audience)
+         */
+        spEntityId?: string | null;
+    } | null;
+};
+
+export type BreakGlassBody = {
+    id: string;
+    password: string;
+    /**
+     * 비상 로그인 사유(필수 — 앞뒤 공백 뺀 뒤 1 ~ 200자)
+     */
+    why: string;
+};
+
+export type BreakGlassResult = {
+    ok: true;
+    /**
+     * 새 비밀번호 단계로 보내는 이유(rules pwChangeReason) — temp = 임시 비밀번호, expired = 바꾼 지 설정 일수가 지남(화면 문구 domain pwExpiredText(pwDays) — BH-login-029), null = 아님
+     */
+    pwChangeReason: 'temp' | 'expired' | null;
+    pwChangeRequired: boolean;
+};
+
 export type CandConflict = CandStateConflict | CandStaleConflict | SessionActorMismatchError;
 
 export type CandGuideRequest = {
@@ -4724,6 +4835,17 @@ export type LogicalType = {
     status: '사용' | '중지';
 };
 
+/**
+ * T-P4-301 — 로그인 응답에 더하는 칸(302). 기한이 지났으면 pwChangeRequired true · 변경 전용 세션(다른 요청은 403 SESSION_PASSWORD_EXPIRED), 화면은 domain pwExpiredText(pwDays)
+ */
+export type LoginAuthFields = {
+    /**
+     * 새 비밀번호 단계로 보내는 이유(rules pwChangeReason) — temp = 임시 비밀번호, expired = 바꾼 지 설정 일수가 지남(화면 문구 domain pwExpiredText(pwDays) — BH-login-029), null = 아님
+     */
+    pwChangeReason: 'temp' | 'expired' | null;
+    pwDays: number;
+};
+
 export type LoginRequest = {
     id: string;
     password: string;
@@ -4732,12 +4854,21 @@ export type LoginRequest = {
 export type LoginResult = {
     ok: true;
     /**
-     * 임시 비밀번호 — 바꾸기 전에는 비밀번호 변경만 된다
+     * 새 비밀번호 단계로 보내는 이유(rules pwChangeReason) — temp = 임시 비밀번호, expired = 바꾼 지 설정 일수가 지남(화면 문구 domain pwExpiredText(pwDays) — BH-login-029), null = 아님
+     */
+    pwChangeReason: 'temp' | 'expired' | null;
+    /**
+     * 임시 비밀번호 · 비밀번호 기한 지남 — 바꾸기 전에는 비밀번호 변경만 된다
      */
     pwChangeRequired: boolean;
+    pwDays: number;
 };
 
 export type Me = {
+    /**
+     * 계정 인증(마이페이지 보안 — SSO 계정은 비밀번호를 기관 통합 인증에서 바꾼다)
+     */
+    auth: 'local' | 'sso';
     /**
      * 할 수 있는 권한 id(packages/rules PERMS)
      */
@@ -4753,9 +4884,22 @@ export type Me = {
      * 선택 칸(T-P3-045 · BH-_shell-039) — 내 소속(부서). 적지 않았으면 빈 글자
      */
     org?: string;
+    /**
+     * 비밀번호를 바꾼 지 며칠(rules passwordAge — 모르거나 SSO 계정이면 null)
+     */
+    pwAgeDays: number | null;
+    /**
+     * 새 비밀번호 단계로 보내는 이유(rules pwChangeReason) — temp = 임시 비밀번호, expired = 바꾼 지 설정 일수가 지남(화면 문구 domain pwExpiredText(pwDays) — BH-login-029), null = 아님
+     */
+    pwChangeReason: 'temp' | 'expired' | null;
     pwChangeRequired: boolean;
+    /**
+     * 비밀번호 기한 일수(설정값 — 마이페이지 ‘N일마다 바꿉니다’)
+     */
+    pwDays: number;
     roleNames: Array<string>;
     roles: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
+    session: SessionTiming;
     /**
      * 시스템 코드 목록 또는 ["전체"]
      */
@@ -4764,6 +4908,29 @@ export type Me = {
      * 사용 기한(YYYY-MM-DD)
      */
     until: string | null;
+};
+
+/**
+ * T-P4-301 — /auth/me에 더하는 칸(302가 앱 문서에 싣는다). pwChangeRequired는 그대로 두고 이유를 더한다
+ */
+export type MeAuthFields = {
+    /**
+     * 계정 인증(마이페이지 보안 — SSO 계정은 비밀번호를 기관 통합 인증에서 바꾼다)
+     */
+    auth: 'local' | 'sso';
+    /**
+     * 비밀번호를 바꾼 지 며칠(rules passwordAge — 모르거나 SSO 계정이면 null)
+     */
+    pwAgeDays: number | null;
+    /**
+     * 새 비밀번호 단계로 보내는 이유(rules pwChangeReason) — temp = 임시 비밀번호, expired = 바꾼 지 설정 일수가 지남(화면 문구 domain pwExpiredText(pwDays) — BH-login-029), null = 아님
+     */
+    pwChangeReason: 'temp' | 'expired' | null;
+    /**
+     * 비밀번호 기한 일수(설정값 — 마이페이지 ‘N일마다 바꿉니다’)
+     */
+    pwDays: number;
+    session: SessionTiming;
 };
 
 /**
@@ -6460,6 +6627,17 @@ export type RulePolicyVersionPage = {
     nextCursor: string | null;
 };
 
+export type SamlAcsForm = {
+    /**
+     * 시작 때 준 state
+     */
+    RelayState: string;
+    /**
+     * base64 SAML Response
+     */
+    SAMLResponse: string;
+};
+
 /**
  * 범위 거부(403 FORBIDDEN_SCOPE)의 detail(F-1260 · D-123 ⑤ · @neodb/domain scopeDeniedDetail) — 요청 경로 · 질의에 사용자가 넣은 시스템 코드를 그대로 되돌릴 때만 싣는다(꼴이 SYSTEM_CODE_RE에 맞을 때). 입력 하나로만 정해지므로 조회 범위 밖 시스템과 없는 시스템에 존재 여부와 상관없이 같은 모양이다 — 이름 · 존재 여부 · 담당자 같은 새 정보는 싣지 않는다. 업무 영역(areaId)으로 거부할 때는 시스템 코드를 싣지 않는다(영역 → 시스템 연결이 새 정보). 화면(403 · 조회 범위 밖)은 이 값으로 범위 문구 · [담당 시스템 추가 요청](mypage.html?req=sys&sys=)을 채운다(BH-error-021 · 022). 되돌리기: 이 칸을 빼면 이전 응답(코드 없음).
  */
@@ -6480,6 +6658,18 @@ export type SessionActorMismatchError = {
     };
     message: string;
     requestId?: string;
+};
+
+/**
+ * 세션 남은 시간 값(BH-_shell-061 — 입력 없이 idleMin - warnMin분이면 남는 알림, idleMin분이면 만료 화면). 화면 문구 domain sessionWarnText · sessionKeepText, 계산 rules sessionRemaining
+ */
+export type SessionTiming = {
+    /**
+     * 절대 만료(iam.sessions.expires_at)
+     */
+    absoluteExpiresAt: string;
+    idleMin: number;
+    warnMin: number;
 };
 
 export type SheetMapping = {
@@ -6613,6 +6803,18 @@ export type SseReady = {
     resync: boolean;
     unread: number;
     userId: string;
+};
+
+export type SsoStart = {
+    /**
+     * POST면 폼 칸(SAMLRequest · RelayState), GET이면 null
+     */
+    fields: {
+        [key: string]: string;
+    } | null;
+    method: 'GET' | 'POST';
+    protocol: 'saml' | 'oidc';
+    url: string;
 };
 
 /**
@@ -7951,7 +8153,7 @@ export type OrgListAdminRequestsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -7989,7 +8191,7 @@ export type OrgGetAdminRequestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -8045,7 +8247,7 @@ export type OrgConfirmAdminRequestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8113,7 +8315,7 @@ export type OrgRejectAdminRequestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8181,7 +8383,7 @@ export type OrgWithdrawAdminRequestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8230,7 +8432,7 @@ export type ApprovalsGetPolicyErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8277,7 +8479,7 @@ export type ApprovalsUpdatePolicyErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8335,7 +8537,7 @@ export type ApprovalsGetStatsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8381,7 +8583,7 @@ export type ApprovalsListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8428,7 +8630,7 @@ export type ApprovalsCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8500,7 +8702,7 @@ export type ApprovalsListSnapshotItemsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -8542,7 +8744,7 @@ export type ApprovalsGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8598,7 +8800,7 @@ export type ApprovalsApproveErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8662,7 +8864,7 @@ export type ApprovalsCommentErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8726,7 +8928,7 @@ export type ApprovalsRecheckErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8794,7 +8996,7 @@ export type ApprovalsRejectErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8862,7 +9064,7 @@ export type ApprovalsRejectItemsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8930,7 +9132,7 @@ export type ApprovalsUndoErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -8998,7 +9200,7 @@ export type ApprovalsWithdrawErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -9053,7 +9255,7 @@ export type AreasGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9106,7 +9308,7 @@ export type AreasUpdateInfoErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -9161,7 +9363,7 @@ export type ModelVersionsListCcCandidatesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9217,7 +9419,7 @@ export type OutputsGetComplianceErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9287,7 +9489,7 @@ export type OutputsGetDdlErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9336,7 +9538,7 @@ export type OutputsDownloadDdlErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -9418,7 +9620,7 @@ export type OutputsGetDdlGateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9467,7 +9669,7 @@ export type ExportsListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9520,7 +9722,7 @@ export type ExportsCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -9581,7 +9783,7 @@ export type ModelImportsListByAreaErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9624,7 +9826,7 @@ export type AreasListModelerCandidatesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9673,7 +9875,7 @@ export type TermDraftDeleteErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -9724,7 +9926,7 @@ export type TermDraftGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9781,7 +9983,7 @@ export type TermDraftSaveErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9836,7 +10038,7 @@ export type ModelVersionsListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9889,7 +10091,7 @@ export type ModelCheckpointsListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9940,7 +10142,7 @@ export type ModelCheckpointGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -9991,7 +10193,7 @@ export type ModelCheckpointChangesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -10052,7 +10254,7 @@ export type ModelCheckpointRestoreErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10115,7 +10317,7 @@ export type ModelVersionsGetDictLinksErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -10172,7 +10374,7 @@ export type ModelVersionsStartNextErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10235,7 +10437,7 @@ export type ModelVersionsListPeopleErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -10282,7 +10484,7 @@ export type ModelVersionsGetPhysBasisErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -10335,7 +10537,7 @@ export type ModelVersionsReflectPhysErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10407,7 +10609,7 @@ export type ModelVersionsGetSnapshotErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -10470,7 +10672,7 @@ export type StdAlignListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -10531,7 +10733,7 @@ export type StdAlignApplyErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10600,7 +10802,7 @@ export type StdAlignJudgeNamesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10669,7 +10871,7 @@ export type StdAlignPreviewErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10742,7 +10944,7 @@ export type ModelVersionsSubmitErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10812,7 +11014,7 @@ export type TermAnalysisRunErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -10885,7 +11087,7 @@ export type ModelVersionsPurgeTrashErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -10954,7 +11156,7 @@ export type ModelVersionsSetWorkErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11013,7 +11215,7 @@ export type AuditClientEventErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11087,7 +11289,7 @@ export type AuditLogListEventsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -11107,6 +11309,55 @@ export type AuditLogListEventsResponses = {
 
 export type AuditLogListEventsResponse = AuditLogListEventsResponses[keyof AuditLogListEventsResponses];
 
+export type AuthBreakGlassData = {
+    body: BreakGlassBody;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/break-glass';
+};
+
+export type AuthBreakGlassErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_INVALID_CREDENTIALS · AUTH_ACCOUNT_LOCKED · AUTH_ACCOUNT_STOPPED · AUTH_ACCOUNT_EXPIRED · AUTH_TEMP_PASSWORD_EXPIRED
+     */
+    401: ApiError;
+    /**
+     * 오류 — AUTH_SSO_ONLY · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AuthBreakGlassError = AuthBreakGlassErrors[keyof AuthBreakGlassErrors];
+
+export type AuthBreakGlassResponses = {
+    /**
+     * 로그인함
+     */
+    200: BreakGlassResult;
+};
+
+export type AuthBreakGlassResponse = AuthBreakGlassResponses[keyof AuthBreakGlassResponses];
+
 export type AuthLoginData = {
     body: LoginRequest;
     path?: never;
@@ -11124,7 +11375,7 @@ export type AuthLoginErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_ORIGIN_MISMATCH
+     * 오류 — AUTH_SSO_ONLY · SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
     /**
@@ -11226,6 +11477,31 @@ export type AuthGetMeResponses = {
 
 export type AuthGetMeResponse = AuthGetMeResponses[keyof AuthGetMeResponses];
 
+export type AuthGetOptionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/options';
+};
+
+export type AuthGetOptionsErrors = {
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AuthGetOptionsError = AuthGetOptionsErrors[keyof AuthGetOptionsErrors];
+
+export type AuthGetOptionsResponses = {
+    /**
+     * 인증 방식
+     */
+    200: AuthOptions;
+};
+
+export type AuthGetOptionsResponse = AuthGetOptionsResponses[keyof AuthGetOptionsResponses];
+
 export type AuthChangePasswordData = {
     body: ChangePasswordRequest;
     headers: {
@@ -11281,6 +11557,203 @@ export type AuthChangePasswordResponses = {
 
 export type AuthChangePasswordResponse = AuthChangePasswordResponses[keyof AuthChangePasswordResponses];
 
+export type AuthGetPolicyData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/policy';
+};
+
+export type AuthGetPolicyErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AuthGetPolicyError = AuthGetPolicyErrors[keyof AuthGetPolicyErrors];
+
+export type AuthGetPolicyResponses = {
+    /**
+     * 인증 방식
+     */
+    200: AuthPolicy;
+};
+
+export type AuthGetPolicyResponse = AuthGetPolicyResponses[keyof AuthGetPolicyResponses];
+
+export type AuthUpdatePolicyData = {
+    body: AuthPolicyBody;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/policy';
+};
+
+export type AuthUpdatePolicyErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AuthUpdatePolicyError = AuthUpdatePolicyErrors[keyof AuthUpdatePolicyErrors];
+
+export type AuthUpdatePolicyResponses = {
+    /**
+     * 저장함
+     */
+    200: AuthPolicy;
+};
+
+export type AuthUpdatePolicyResponse = AuthUpdatePolicyResponses[keyof AuthUpdatePolicyResponses];
+
+export type AuthSsoOidcCallbackData = {
+    body?: never;
+    path?: never;
+    query?: {
+        error_description?: string;
+        error?: string;
+        state?: string;
+        code?: string;
+    };
+    url: '/api/v1/auth/sso/oidc/callback';
+};
+
+export type AuthSsoOidcCallbackErrors = {
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AuthSsoOidcCallbackError = AuthSsoOidcCallbackErrors[keyof AuthSsoOidcCallbackErrors];
+
+export type AuthSsoOidcCallbackResponses = {
+    /**
+     * 이동 쪽(성공 · 실패 모두)
+     */
+    200: string;
+};
+
+export type AuthSsoOidcCallbackResponse = AuthSsoOidcCallbackResponses[keyof AuthSsoOidcCallbackResponses];
+
+export type AuthSsoSamlAcsData = {
+    body: SamlAcsForm;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/sso/saml/acs';
+};
+
+export type AuthSsoSamlAcsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AuthSsoSamlAcsError = AuthSsoSamlAcsErrors[keyof AuthSsoSamlAcsErrors];
+
+export type AuthSsoSamlAcsResponses = {
+    /**
+     * 이동 쪽(성공 · 실패 모두)
+     */
+    200: string;
+};
+
+export type AuthSsoSamlAcsResponse = AuthSsoSamlAcsResponses[keyof AuthSsoSamlAcsResponses];
+
+export type AuthSsoStartData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 돌아갈 화면(같은 출처 경로, 예 /model?area=rq). 비우면 /
+         */
+        returnTo?: string;
+    };
+    url: '/api/v1/auth/sso/start';
+};
+
+export type AuthSsoStartErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AuthSsoStartError = AuthSsoStartErrors[keyof AuthSsoStartErrors];
+
+export type AuthSsoStartResponses = {
+    /**
+     * IdP로 보낼 요청
+     */
+    200: SsoStart;
+};
+
+export type AuthSsoStartResponse = AuthSsoStartResponses[keyof AuthSsoStartResponses];
+
 export type CandidatesListData = {
     body?: never;
     path?: never;
@@ -11309,7 +11782,7 @@ export type CandidatesListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -11356,7 +11829,7 @@ export type CandidatesRegisterErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11410,7 +11883,7 @@ export type CandidatesGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -11466,7 +11939,7 @@ export type CandidatesGuideErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11534,7 +12007,7 @@ export type CandidatesLinkErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11602,7 +12075,7 @@ export type CandidatesRejectErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11670,7 +12143,7 @@ export type CandidatesReopenErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11729,7 +12202,7 @@ export type CommonBatchesListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -11776,7 +12249,7 @@ export type CommonBatchesUploadErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11827,7 +12300,7 @@ export type CommonBatchesGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -11870,7 +12343,7 @@ export type CommonBatchesExportConflictsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -11923,7 +12396,7 @@ export type CommonBatchesDiscardErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -11988,7 +12461,7 @@ export type CommonBatchesPickErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12057,7 +12530,7 @@ export type CommonBatchesListRowsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -12114,7 +12587,7 @@ export type CommonBatchesSubmitErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12180,7 +12653,7 @@ export type CommonBatchesSetSupplementErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12243,7 +12716,7 @@ export type CommonEditionsCompareErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -12299,7 +12772,7 @@ export type CommonEditionsListItemsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -12345,7 +12818,7 @@ export type DictBaselinesGetLatestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -12394,7 +12867,7 @@ export type DictBatchesListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12445,7 +12918,7 @@ export type DictBatchesUploadErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12500,7 +12973,7 @@ export type DictBatchesGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12553,7 +13026,7 @@ export type DictBatchesMarkBasketErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12618,7 +13091,7 @@ export type DictBatchesDiscardErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12674,7 +13147,7 @@ export type DictBatchesDownloadErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12731,7 +13204,7 @@ export type DictBatchesFixErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12796,7 +13269,7 @@ export type DictBatchesUpdateMappingErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12851,7 +13324,7 @@ export type DictBatchesGetPlanErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12908,7 +13381,7 @@ export type DictBatchesRevalidateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -12971,7 +13444,7 @@ export type DictBatchesListRowsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13028,7 +13501,7 @@ export type DictBatchesSubmitErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13093,7 +13566,7 @@ export type DictBatchesVerifyErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13152,7 +13625,7 @@ export type DictExportsCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13201,7 +13674,7 @@ export type DictReadinessGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13260,7 +13733,7 @@ export type DictionaryListChangesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13301,7 +13774,7 @@ export type DictionaryExportChangesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13344,7 +13817,7 @@ export type DictionaryCheckItemsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13404,7 +13877,7 @@ export type DictionaryGetCheckContextErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13458,7 +13931,7 @@ export type DictionaryListCodeGroupsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13491,7 +13964,7 @@ export type DictionaryListCommonEditionsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13534,7 +14007,7 @@ export type DictionaryListPurgedErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13644,7 +14117,7 @@ export type DictionarySearchItemsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13690,7 +14163,7 @@ export type DictionaryGetItemErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13734,7 +14207,7 @@ export type DictionaryCheckPurgeErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13788,7 +14261,7 @@ export type DictionaryPurgeErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -13850,7 +14323,7 @@ export type DictionaryRediagnoseErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13906,7 +14379,7 @@ export type DictionaryGetRelatedErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13954,7 +14427,7 @@ export type DictionaryExportVersionErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -13996,7 +14469,7 @@ export type DomainClassesGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -14033,7 +14506,7 @@ export type DomainGroupsListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -14080,7 +14553,7 @@ export type DomainGroupsCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -14130,7 +14603,7 @@ export type DomainGroupsGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -14186,7 +14659,7 @@ export type DomainGroupsUpdateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -14254,7 +14727,7 @@ export type DomainGroupsSetStatusErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -14309,7 +14782,7 @@ export type EventsSubscribeErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
      */
     403: ApiError;
     /**
@@ -14351,7 +14824,7 @@ export type ExportsGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -14397,7 +14870,7 @@ export type ExportsDownloadFileErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -14499,7 +14972,7 @@ export type JudgeProjectionRebuildErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -14548,7 +15021,7 @@ export type OrgListMyAdminRequestsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
      */
     403: ApiError;
     /**
@@ -14581,7 +15054,7 @@ export type OrgGetMyProfileRequestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
      */
     403: ApiError;
     /**
@@ -14632,7 +15105,7 @@ export type OrgCreateMyProfileRequestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
     /**
@@ -14696,7 +15169,7 @@ export type OrgWithdrawMyProfileRequestErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
     /**
@@ -14754,7 +15227,7 @@ export type ModelImportsGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -14810,7 +15283,7 @@ export type ModelImportsUpdateChoicesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -14882,7 +15355,7 @@ export type ModelImportsCommitErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -14950,7 +15423,7 @@ export type ModelImportsDiscardErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15015,7 +15488,7 @@ export type ModelImportsListIssuesErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -15061,7 +15534,7 @@ export type ModelImportsGetPlanErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -15125,7 +15598,7 @@ export type ModelImportsUndoErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15188,7 +15661,7 @@ export type NotifyListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
      */
     403: ApiError;
     /**
@@ -15231,7 +15704,7 @@ export type NotifyMarkReadErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
     /**
@@ -15276,7 +15749,7 @@ export type NotifyGetPrefsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
      */
     403: ApiError;
     /**
@@ -15323,7 +15796,7 @@ export type NotifySetPrefsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
     /**
@@ -15368,7 +15841,7 @@ export type OrgGetInfoErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -15415,7 +15888,7 @@ export type OrgUpdateInfoErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15474,7 +15947,7 @@ export type OrgListProjectsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -15521,7 +15994,7 @@ export type OrgCreateProjectErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15585,7 +16058,7 @@ export type OrgUpdateProjectErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15657,7 +16130,7 @@ export type OrgCloseProjectErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15711,7 +16184,7 @@ export type OrgGetProjectClosePlanErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -15748,7 +16221,7 @@ export type PublicationsGetStateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -15791,7 +16264,7 @@ export type PublicationsListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -15842,7 +16315,7 @@ export type PublicationsCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15899,7 +16372,7 @@ export type PublicationsGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -15946,7 +16419,7 @@ export type OrgGetRoleImpactErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -15995,7 +16468,7 @@ export type RulePolicyGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -16042,7 +16515,7 @@ export type RulePolicySaveErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16101,7 +16574,7 @@ export type RulePolicyStartImpactErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16155,7 +16628,7 @@ export type RulePolicyGetImpactErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -16192,7 +16665,7 @@ export type RulePolicyListProposalsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -16239,7 +16712,7 @@ export type RulePolicyProposeErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16303,7 +16776,7 @@ export type RulePolicyDecideProposalErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16362,7 +16835,7 @@ export type RulePolicyListVersionsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -16404,7 +16877,7 @@ export type RulePolicyGetVersionErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -16450,7 +16923,7 @@ export type SearchGlobalErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -16493,7 +16966,7 @@ export type CatalogListSystemsErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -16540,7 +17013,7 @@ export type CatalogCreateSystemErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16594,7 +17067,7 @@ export type CatalogGetSystemErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -16650,7 +17123,7 @@ export type CatalogUpdateSystemErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16718,7 +17191,7 @@ export type AreasListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -16774,7 +17247,7 @@ export type AreasCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16842,7 +17315,7 @@ export type ModelImportsUploadErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -16906,7 +17379,7 @@ export type CatalogPreviewNamingErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -16964,7 +17437,7 @@ export type TypesGetSystemMapErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -17020,7 +17493,7 @@ export type TypesUpdateSystemMapErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17079,7 +17552,7 @@ export type TypesPreviewImpactErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
      */
     403: ApiError;
     /**
@@ -17138,7 +17611,7 @@ export type TypesListLogErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -17171,7 +17644,7 @@ export type TypeRequestsListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -17218,7 +17691,7 @@ export type TypeRequestsCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17282,7 +17755,7 @@ export type TypeRequestsRejectErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17350,7 +17823,7 @@ export type TypeRequestsWithdrawErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17399,7 +17872,7 @@ export type TypesListErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -17446,7 +17919,7 @@ export type TypesCreateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17500,7 +17973,7 @@ export type TypesGetErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -17556,7 +18029,7 @@ export type TypesUpdateErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17624,7 +18097,7 @@ export type TypesMoveErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17692,7 +18165,7 @@ export type TypesPromoteErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17760,7 +18233,7 @@ export type TypesSetStatusErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17830,7 +18303,7 @@ export type IamListUsersErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -17873,7 +18346,7 @@ export type IamCreateUserErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
      */
     403: ApiError;
     /**
@@ -17923,7 +18396,7 @@ export type IamGetUserErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
     /**
@@ -17975,7 +18448,7 @@ export type IamUpdateUserErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
      */
     403: ApiError;
     /**
@@ -18039,7 +18512,7 @@ export type IamResetUserPasswordErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
      */
     403: ApiError;
     /**
@@ -18103,7 +18576,7 @@ export type IamResumeUserErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
      */
     403: ApiError;
     /**
@@ -18167,7 +18640,7 @@ export type IamStopUserErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
      */
     403: ApiError;
     /**
@@ -18231,7 +18704,7 @@ export type IamUnlockUserErrors = {
      */
     401: ApiError;
     /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
      */
     403: ApiError;
     /**

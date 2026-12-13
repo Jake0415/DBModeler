@@ -161,7 +161,7 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
       expect(JSON.stringify(await audits('new.user'))).not.toContain(pw);
 
       const first = await api.login('new.user', pw);
-      expect(first.body).toEqual({ ok: true, pwChangeRequired: true });
+      expect(first.body).toEqual({ ok: true, pwChangeRequired: true, pwChangeReason: 'temp', pwDays: 90 });
       expect((await api.me(first.cookie!)).body).toMatchObject({ id: 'new.user', pwChangeRequired: true });
       const blocked = await get('', first.cookie!);
       expect(blocked.status).toBe(403); // 변경 전용 세션 — 비밀번호를 바꾸기 전에는 다른 요청이 막힌다
@@ -315,7 +315,7 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
       expect((await api.me(c)).status).toBe(401);
       expect((await userRow(pg.db, 'reset.user')).sessRev).toBe(1);
       expect((await api.login('reset.user', PW)).status).toBe(401);
-      expect((await api.login('reset.user', pw)).body).toEqual({ ok: true, pwChangeRequired: true });
+      expect((await api.login('reset.user', pw)).body).toEqual({ ok: true, pwChangeRequired: true, pwChangeReason: 'temp', pwDays: 90 });
       const [a] = await audits('reset.user');
       expect(a).toMatchObject({ act: '비밀번호 초기화', why: '임시 비밀번호 발급(24시간) · 기존 세션 종료' });
       expect(JSON.stringify(a)).not.toContain(pw);

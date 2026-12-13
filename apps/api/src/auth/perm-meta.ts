@@ -20,6 +20,13 @@ export const Can = (pid: PermId, ...more: PermId[]) => SetMetadata(CAN, more.len
 export const PW_CHANGE_OK = 'neodb:pwchange';
 /** 임시 비밀번호 변경 전용 세션도 부를 수 있는 경로 */
 export const PwChangeAllowed = () => SetMetadata(PW_CHANGE_OK, true);
+export const CROSS_SITE_FORM = 'neodb:crosssite';
+/**
+ * 다른 사이트(IdP)가 브라우저로 보내는 폼 POST를 받는 공개 경로 — 쓰기 요청 출처(Origin) 검사를 하지 않는다(T-P4-302 — SAML ACS만,
+ * 계약 authSsoSamlAcs ‘행위자 헤더 확인 · Origin 검사 제외’). 대신 흐름 쿠키 · RelayState · 서명 · InResponseTo · 재생 막기로 확인한다.
+ * 공개(@Public)와 함께만 쓴다 — 세션 경로에 붙어도 가드는 무시한다.
+ */
+export const CrossSiteForm = () => SetMetadata(CROSS_SITE_FORM, true);
 export const SESSION_ONLY = 'neodb:session';
 /**
  * 로그인만 있으면 되는 경로(권한 id 없음 — 05 §1-1 `@session`: 자기 자신 대상만).
@@ -39,6 +46,8 @@ export interface PermMeta {
   perm: PermMark | undefined;
   /** 임시 비밀번호 변경 전용 세션도 부를 수 있는가 */
   pwChangeAllowed: boolean;
+  /** 출처(Origin) 검사 제외 — 공개 경로이면서 CrossSiteForm 표시가 있을 때만 */
+  crossSiteForm: boolean;
 }
 
 type Target = Parameters<Reflector['getAllAndOverride']>[1];
@@ -50,9 +59,9 @@ type Target = Parameters<Reflector['getAllAndOverride']>[1];
 export function readPermMeta(reflector: Reflector, targets: Target): PermMeta {
   const meta = <T>(k: string) => reflector.getAllAndOverride<T>(k, targets);
   const pwChangeAllowed = !!meta<boolean>(PW_CHANGE_OK);
-  if (meta<boolean>(PUBLIC)) return { perm: '@public', pwChangeAllowed };
+  if (meta<boolean>(PUBLIC)) return { perm: '@public', pwChangeAllowed, crossSiteForm: !!meta<boolean>(CROSS_SITE_FORM) };
   const pid = meta<PermId | readonly PermId[]>(CAN);
-  if (pid) return { perm: pid, pwChangeAllowed };
-  if (meta<boolean>(SESSION_ONLY)) return { perm: '@session', pwChangeAllowed };
-  return { perm: undefined, pwChangeAllowed };
+  if (pid) return { perm: pid, pwChangeAllowed, crossSiteForm: false };
+  if (meta<boolean>(SESSION_ONLY)) return { perm: '@session', pwChangeAllowed, crossSiteForm: false };
+  return { perm: undefined, pwChangeAllowed, crossSiteForm: false };
 }

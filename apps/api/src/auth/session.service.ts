@@ -2,13 +2,30 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, exists, getTableName, lt, ne, or, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
-import type { Actor, ErrorCode, Role } from '@neodb/domain';
+import { AUTH_POLICY_DEFAULTS, PW_DAYS_ENV, pwDaysFromEnv, type Actor, type ErrorCode, type Role } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { sendEventsSignal } from '../notify/signal.js';
 import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev } from '../common/sess-rev.listener.js';
 
 export const SESSION_COOKIE = 'neodb_sid';
-const IDLE_MIN = Number(process.env.SESSION_IDLE_MIN ?? 30);
+/**
+ * SESSION_IDLE_MIN → 유휴 분 — 정수 5 ~ 480(계약 SessionTiming idleMin 범위), 숫자가 아니면 30.
+ * 세션 판정과 /auth/me 응답이 이 한 값을 쓴다(TP4302-09 — 응답만 보정하면 화면과 서버 만료가 어긋난다).
+ */
+export const idleMinOf = (raw: string | undefined): number => {
+  const v = Number(raw ?? 30);
+  return Number.isFinite(v) ? Math.min(480, Math.max(5, Math.floor(v))) : 30;
+};
+/** 유휴 만료(분) — 세션 판정의 값. /auth/me 세션 남은 시간(SessionTiming idleMin)도 이 값(T-P4-302) */
+export const IDLE_MIN = idleMinOf(process.env.SESSION_IDLE_MIN);
+/**
+ * 비밀번호 기한 일수 — 환경 변수 NEODB_PW_DAYS가 있으면 그것(개발 · 시험이 당긴다, D-123 ⑥과 같은 방식), 없으면 행 값(기본 90).
+ * 행 값은 화면에서 바꾸지 않는다(AuthPolicyBody에 칸이 없다) — 설치 때 정하는 설정값.
+ */
+export function effectivePwDays(row: { pwDays: number }, env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const raw = env[PW_DAYS_ENV];
+  return raw !== undefined && raw.trim() !== '' ? pwDaysFromEnv(raw) : row.pwDays;
+}
 const ABS_HOURS = Number(process.env.SESSION_ABSOLUTE_HOURS ?? 12);
 /** 이 프로세스가 기억하는 세션 수 상한(빠른 거부용 — 넘으면 오래된 것부터 잊고 DB 검사로 돌아간다) */
 const SEEN_MAX = 20_000;
@@ -23,6 +40,8 @@ export interface SessionInfo {
   rev: number;
   /** 세션 계정의 소속 · 메일 — GET /auth/me만 싣는다. 응답 · 감사로 넘어가는 actor에는 넣지 않는다 */
   profile: { org: string; mail: string };
+  /** 세션 절대 만료(iam.sessions.expires_at) — /auth/me 세션 남은 시간(SessionTiming absoluteExpiresAt, T-P4-302) */
+  expiresAt: Date;
 }
 /** 트랜잭션 핸들 — 업무 변경과 세션 변경을 한 트랜잭션으로 묶을 때 넘긴다(설계 §13.5) */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -101,10 +120,25 @@ export class SessionService {
 
   /** 이 세션을 지우고 그 사람의 열린 SSE 연결이 세션을 다시 보게 한다(모든 프로세스, 커밋될 때 — T-P3-702) */
   async destroy(token: string, tx: Tx): Promise<void> {
-    const id = sha(token);
+    await this.destroyId(sha(token), tx);
+  }
+
+  /** 세션 행 ID(토큰의 SHA-256)로 지운다 — SSO 시작 때 흐름에 묶어 둔 기존 세션(TP4302-04) */
+  async destroyId(id: string, tx: Tx): Promise<void> {
     this.seen.delete(id);
     const [s] = await tx.delete(schema.sessions).where(eq(schema.sessions.id, id)).returning({ userId: schema.sessions.userId });
     if (s) await sendEventsSignal(tx, { t: 'session', userId: s.userId });
+  }
+
+  /** 지금 비밀번호 기한 일수(NEODB_PW_DAYS → iam.auth_policy 행 → 기본 90) — 가드의 기한 지남 문구(SESSION_PASSWORD_EXPIRED {days}) */
+  async pwDays(): Promise<number> {
+    const [r] = await this.db.select({ d: schema.authPolicy.pwDays }).from(schema.authPolicy).where(eq(schema.authPolicy.id, 1));
+    return effectivePwDays({ pwDays: r?.d ?? AUTH_POLICY_DEFAULTS.pwDays });
+  }
+
+  /** SSO 시작 때 실려 온 세션 쿠키 → 세션 행 ID(토큰 원문이 아니라 해시 — 흐름 쿠키에 묶는다, TP4302-04) */
+  sessionIdOf(token: string | undefined): string | null {
+    return token ? sha(token) : null;
   }
 
   /** 로그아웃 */
@@ -167,7 +201,7 @@ export class SessionService {
       await this.db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
     }
     this.remember(id, u.id, { ...s, lastSeen }, u.until);
-    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail } } };
+    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail }, expiresAt: s.expiresAt } };
   }
 
   /**
@@ -221,6 +255,20 @@ export class SessionService {
       return cur?.lockUntil ? { refused: 'locked', lockUntil: cur.lockUntil } : { refused: 'stale' };
     }
     if (opts.oldToken) await this.destroy(opts.oldToken, tx);
+    return { token: await this.create(snap.id, snap.sessRev, opts, tx) };
+  }
+
+  /**
+   * SSO 로그인 성공 처리(T-P4-302 — IdP가 본인 확인을 마친 뒤) — 요청에 실려 온 옛 세션 ID 무효 · 새 세션 ID를 한 트랜잭션 안에서.
+   * 비밀번호 로그인(startLogin)과 달리 **로컬 비밀번호 실패 횟수 · 잠금은 건드리지 않는다**(목업 login.html 69줄 ‘로컬 잠금은 그대로’ — rules ssoAccountState).
+   * 사용자 행을 잠그고 다시 읽어, 앞서 읽은 뒤 회수(rev) · 중지 · 사용 기한 지남이 끼어들었으면 세션을 만들지 않는다(stale).
+   */
+  async startSsoLogin(tx: Tx, snap: { id: string; sessRev: number }, opts: SessionOpts & { oldToken?: string; oldSessionId?: string | null }): Promise<{ token: string } | { refused: 'stale' }> {
+    const [cur] = await tx.select({ rev: U.sessRev, status: U.status, until: U.until }).from(U).where(eq(U.id, snap.id)).for('no key update');
+    if (!cur || cur.rev !== snap.sessRev || userDenied(cur, todayStr()) !== null) return { refused: 'stale' };
+    if (opts.oldToken) await this.destroy(opts.oldToken, tx);
+    // 시작 때 실려 온 기존 세션 — IdP 사이트의 POST(SAML ACS)에는 SameSite=Lax 세션 쿠키가 실리지 않는다(TP4302-04)
+    if (opts.oldSessionId && (!opts.oldToken || sha(opts.oldToken) !== opts.oldSessionId)) await this.destroyId(opts.oldSessionId, tx);
     return { token: await this.create(snap.id, snap.sessRev, opts, tx) };
   }
 
