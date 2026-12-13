@@ -100,3 +100,20 @@ describe('[TP4002b-R05] 되돌리기 본문은 계산 칸을 싣지 않는다(�
     expect(inverseEdit(before, after, 'term')).toEqual({ n: 1, values: { name: '고객명' } });
   });
 });
+
+describe('[F-1390] 되돌리기 본문 — 이름 다시 계산 제안 적용 · ID 지우고 새 항목으로(T-P4-002c · 목업 excel-import.html 690 · 723)', () => {
+  it('[F-1390][BH-excel-import-086] 도메인 수정 제안 적용(구성 칸 그대로 · 이름만 다시 계산) — 앞 도메인명 · 영문약어명을 싣는다', () => {
+    const before = row({ n: 4, r: 5, st: 'err', rule: 'D-NAMERULE', values: { dg: '수량', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    const after = row({ n: 4, r: 5, st: 'new', values: { dg: '수량', type: 'N', len: '5', name: '수량N5', abbr: 'QTY_N5' } });
+    expect(inverseEdit(before, after, 'domain')).toEqual({ n: 4, values: { name: '건수N5', abbr: 'CNT_N5' } });
+    // 용어 약어(계산 칸)는 그대로 싣지 않는다
+    expect(inverseEdit(row({ n: 1, values: { name: '고객명', abbr: 'CUST_NM' } }), row({ n: 1, values: { name: '고객명', abbr: 'CUST_NAME' } }), 'term')).toBeNull();
+  });
+  it('[F-1390][BH-excel-import-087] ID 지우고 새 항목으로 바꾼 행 — 원래 ID(보정 기록 id)를 다시 붙인다, 코드값 · 보정 기록에 없는 ID는 싣지 않는다', () => {
+    const before = row({ n: 4, st: 'err', rule: 'X-DUPID', itemId: 'W-0102', itemVer: 1, values: { name: '산출물' } });
+    const after = row({ n: 4, st: 'err', rule: 'X-NAMEDUP', dupOf: 'W-0102', itemId: null, fixed: { id: 'W-0102' } as DictBatchRow['fixed'], values: { name: '산출물' } });
+    expect(inverseEdit(before, after, 'word')).toEqual({ n: 4, itemId: 'W-0102' });
+    expect(inverseEdit(before, { ...after, fixed: null }, 'word')).toBeNull();
+    expect(inverseEdit(before, after, 'code')).toBeNull();
+  });
+});

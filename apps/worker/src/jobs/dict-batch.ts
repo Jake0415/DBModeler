@@ -15,7 +15,7 @@ import { createDb, schema, type Db, type DbTx } from '@neodb/db';
 import {
   DICT_BASELINE_OUT_STATUS, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, dictBaselineNarrowed, isOutsideBaseline, type DictBaselineScopeRaw, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
 } from '@neodb/domain';
-import { abbrAfterEdit, dictAbbrMark, fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
+import { abbrAfterEdit, dictAbbrMark, dictNameKept, fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
 import { keyPath } from '../intake/read-model-def.js';
 import { CsvReadError, streamCsvRows, type CsvEncoding } from '../intake/csv-reader.js';
 import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
@@ -354,7 +354,10 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           if (k?.fixed) for (const f of Object.keys(k.fixed)) if (f !== 'id' && !f.startsWith('@')) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
           // 도메인 영문약어명(TP4002b-R03 · R05 — API 칸 고치기와 같은 규칙 rules abbrAfterEdit, 편집 없음): 자동 표시(@abbrAuto)가 있으면 처음부터 다시 짓고('' — 지금 분류로),
           // 없으면(사람 값 · 표시 없는 옛 행) 저장 값 그대로. 보정 기록이 없는 행은 파일 값(도메인 파일 양식에는 영문약어명 열이 없다 — 늘 서버가 짓는다)
-          if (kind === 'domain' && k?.fixed) values.abbr = abbrAfterEdit({ abbr: k.vals.abbr ?? '', mark: dictAbbrMark(k.fixed) }, null).input;
+          // 되살린 도메인명(F-1390 — 도메인명 유지 표시)은 저장 이름 · 약어 그대로 판정한다(API 칸 고치기 · 신청 준비와 같은 규칙)
+          const keepName = kind === 'domain' && dictNameKept(k?.fixed);
+          if (keepName) { values.name = k!.vals.name ?? ''; values.abbr = k!.vals.abbr ?? ''; }
+          else if (kind === 'domain' && k?.fixed) values.abbr = abbrAfterEdit({ abbr: k.vals.abbr ?? '', mark: dictAbbrMark(k.fixed) }, null).input;
           const h = idOf(n, trustedHidden(picked, deps.sigKey));
           if (scopeIds && isOutsideBaseline({ narrowed: true, itemIds: scopeIds }, h.itemId)) {
             buf.push(outRecord(batchId, n, r.n, h.itemId, h.itemVer, values));
@@ -371,7 +374,7 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           const bl = h.itemId && (picked._bl ?? '').trim() === baselineId ? baseOf.get(h.itemId) : undefined;
           const input: DictRowInput = {
             kind, n, r: r.n, values, itemId: h.itemId, itemVer: h.itemVer, cur,
-            base: bl && bl.ver === h.itemVer ? bl.values : null, choice: k?.choice ?? null, pick: k?.pick ?? null, fileRule: zero,
+            base: bl && bl.ver === h.itemVer ? bl.values : null, choice: k?.choice ?? null, pick: k?.pick ?? null, fileRule: zero, ...(keepName ? { keepName: true } : {}),
           };
           take(stream.judge(input));
           await flush(false);

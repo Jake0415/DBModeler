@@ -232,6 +232,11 @@ export interface DictRowInput {
    */
   abbrAuto?: boolean;
   /**
+   * 도메인명을 다시 계산하지 않고 지금 값을 그대로 판정한다(F-1390 — 수정 제안 적용의 실행 취소가 편집 전 이름을 되살릴 때만, abbrAfterEdit name).
+   * 판정(checkItem)이 이름 규칙(D-NAMERULE)을 다시 본다. 다음 편집 · 다시 검증은 늘 다시 계산한다.
+   */
+  keepName?: boolean;
+  /**
    * 같이 신청하는 다른 행의 검사 항목(dictRowItem — TP4002b-01 · BH-excel-import-123). 결재 재검사에서 막힌 행을 다시 판정할 때만 넘긴다 —
    * 결재 재검사(checkItems)처럼 이 행들과의 겹침(약어 · 이름)도 막음으로 본다. 없으면 행 하나만 본다(파일 안 같은 이름은 classifyDictRows가 따로).
    */
@@ -255,6 +260,16 @@ export const dictRowNewItem = (itemId: string | null | undefined, fixed: unknown
  */
 export const DICT_FIX_ABBR = '@abbr';
 export const DICT_FIX_088 = '@088';
+/** 087로 지운 파일 항목 ID의 버전(F-1390) — 실행 취소로 원래 ID(fixed.id)를 다시 붙일 때 함께 되살린다 */
+export const DICT_FIX_ID_VER = '@idVer';
+/**
+ * 도메인명 유지 표시(F-1390) — 수정 제안 적용을 실행 취소해 되살린 편집 전 이름(계산 값과 다를 수 있음)을 다시 계산하지 않는다(rules DictRowInput.keepName).
+ * API 칸 고치기 · 신청 준비(전체 재판정) · worker 다시 검증이 같이 본다. 구성 칸(분류 · 타입 · 길이 · 소수점)을 싣는 편집(수정 제안 적용 포함)이 지운다.
+ */
+export const DICT_FIX_NAME_KEEP = '@nameKeep';
+export const dictNameKept = (fixed: unknown): boolean => fixRec(fixed)[DICT_FIX_NAME_KEEP] === '1';
+/** 도메인명을 이루는 칸 — 이 칸을 싣는 편집은 이름을 다시 계산한다 */
+export const DICT_DOMAIN_NAME_PARTS = ['dg', 'type', 'len', 'scale'] as const;
 const fixRec = (fixed: unknown): Record<string, unknown> => (fixed && typeof fixed === 'object' ? (fixed as Record<string, unknown>) : {});
 export const dictAbbrManual = (fixed: unknown): boolean => fixRec(fixed)[DICT_FIX_ABBR] === 'manual';
 export const dictRow088 = (fixed: unknown): boolean => fixRec(fixed)[DICT_FIX_088] === '1';
@@ -273,14 +288,21 @@ export function dictFixedCells<T extends Record<string, string>>(fixed: T | null
  *  - '@abbrPrev': 편집 전 상태(약어 값 + 표시)의 기록 — 최근 DICT_ABBR_PREV_MAX(= 화면 되돌리기 상한 DICT_BATCH_UNDO_MAX)개, JSON [[값, 1|0], …]. 실행 취소(source undo)가 앞 값을 보내면
  *    그 값의 편집 전 표시를 함께 되돌린다(화면은 표시를 몰라도 된다).
  *    기록 칸은 화면 되돌리기 작업과 짝지어 쓴다(TP4002b-R06 수정 5) — 화면이 되돌리기 기록에 넣는 편집(dictEditUndoable)만 한 칸을 쓰고,
- *    화면 이력에 남지 않는 저장(다시 계산한 이름 제안 · 087 새 항목으로 등)은 칸을 쓰지 않는다. 그래서 화면에 남은 작업이 50개면 서버 기록도 그 50개를 모두 되돌린다.
+ *    화면 이력에 남지 않는 저장(바뀌는 것이 없는 저장 · 사용 중지 사유)은 칸을 쓰지 않는다. 그래서 화면에 남은 작업이 50개면 서버 기록도 그 50개를 모두 되돌린다.
+ *    이름만 다시 계산된 편집(수정 제안 적용 — T-P4-002c · F-1390)은 칸에 편집 전 도메인명도 남긴다([값, 1|0, 이름]) — 되돌리면 이름 · 약어를 그대로 되살린다(다시 짓지 않음).
+ *    약어를 싣지 않는 되돌리기(새 항목으로 · 후보 · 선택)는 맨 끝 칸이 지금 상태와 같으면 그 칸을 비운다 — 그 작업이 쓴 칸이다(화면 기록과 짝).
  */
 export const DICT_FIX_ABBR_AUTO = '@abbrAuto';
 export const DICT_FIX_ABBR_PREV = '@abbrPrev';
 /** 엑셀 일괄 결과 검토 화면의 되돌리기 기록 상한(목업 excel-import.html — 최근 50개). 서버의 편집 전 상태 기록(@abbrPrev)도 같은 값(TP4002b-R06) */
 export const DICT_BATCH_UNDO_MAX = 50;
 export const DICT_ABBR_PREV_MAX = DICT_BATCH_UNDO_MAX;
-export interface DictAbbrState { abbr: string; auto: boolean }
+export interface DictAbbrState {
+  abbr: string;
+  auto: boolean;
+  /** 편집 전 도메인명 — 이름만 다시 계산된 편집(수정 제안 적용)의 칸에만(F-1390) */
+  name?: string;
+}
 export interface DictAbbrMark { auto: boolean; prev: DictAbbrState[] }
 /** 이번 편집 — abbr = 보낸 영문약어명 칸(안 보냈으면 없음), undo = 실행 취소(앞 값을 다시 보냄). null = 편집 없음(다시 검증 · 함께 다시 판정) */
 export interface DictAbbrEdit {
@@ -288,6 +310,10 @@ export interface DictAbbrEdit {
   undo: boolean;
   /** 화면 되돌리기 기록에 남는 편집인가(dictEditUndoable — TP4002b-R06 수정 5). false면 편집 전 상태 기록(@abbrPrev)에 칸을 쓰지 않는다. 없으면 남는 편집 */
   rec?: boolean;
+  /** 남는 편집의 편집 전 도메인명 — 이름만 다시 계산된 편집(수정 제안 적용 — F-1390)일 때 칸에 함께 남긴다 */
+  prevName?: string;
+  /** 실행 취소로 되살릴 도메인명(계산 칸 — F-1390). 기록에 그 이름의 칸이 있을 때만 되살린다(결과 name) */
+  name?: string;
 }
 /**
  * 화면 되돌리기 기록에 남는 편집인가(TP4002b-R06 수정 5 — 서버 기록 칸을 화면 작업과 짝짓는 규칙). 화면(inverseEdit)이 되돌릴 본문을 만드는 편집만:
@@ -295,15 +321,18 @@ export interface DictAbbrEdit {
  * 남지 않는 저장 = 바뀌는 값이 없는 저장 — 다시 계산한 이름 제안 · 자동 수정(구성 칸 지금 값을 다시 보냄), 087 새 항목으로(항목 ID 지우기), 사용 중지 사유.
  * 목업(excel-import.html undo)은 작업 전 화면 전체를 되살리므로, 그 저장이 약어 상태를 바꾸지 않는 한 앞 작업을 되돌린 값은 같다.
  */
-export function dictEditUndoable(e: { valuesChanged: boolean; pickChanged?: boolean; choiceChanged?: boolean; itemIdTo?: string | null | undefined }): boolean {
-  return e.valuesChanged || !!e.pickChanged || !!e.choiceChanged || (typeof e.itemIdTo === 'string' && e.itemIdTo !== '');
+export function dictEditUndoable(e: { valuesChanged: boolean; pickChanged?: boolean; choiceChanged?: boolean; itemIdTo?: string | null | undefined; nameChanged?: boolean }): boolean {
+  return e.valuesChanged || !!e.pickChanged || !!e.choiceChanged || !!e.nameChanged || e.itemIdTo === null || (typeof e.itemIdTo === 'string' && e.itemIdTo !== '');
 }
 
 const prevOf = (raw: unknown): DictAbbrState[] => {
   if (typeof raw !== 'string') return [];
   try {
     const a = JSON.parse(raw) as unknown;
-    return Array.isArray(a) ? a.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string').map((x) => ({ abbr: x[0], auto: x[1] === 1 })) : [];
+    return Array.isArray(a)
+      ? a.filter((x): x is [string, number, unknown?] => Array.isArray(x) && typeof x[0] === 'string')
+        .map((x) => ({ abbr: x[0], auto: x[1] === 1, ...(typeof x[2] === 'string' ? { name: x[2] } : {}) }))
+      : [];
   } catch { return []; }
 };
 /** 보정 기록 → 자동 표시 · 편집 전 상태 기록 */
@@ -320,13 +349,26 @@ export function dictAbbrMark(fixed: unknown): DictAbbrMark {
  *  - 약어 칸을 안 보냄(분류 · 타입 · 길이 등): 표시 그대로.
  *  - 실행 취소가 아닌 편집은 편집 전 상태를 기록에 쌓는다(바로 앞과 같으면 겹쳐 쌓지 않는다). 화면 되돌리기 기록에 남지 않는 편집(rec false)은 쌓지 않는다(R06 수정 5).
  */
-export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: DictAbbrEdit | null): { input: string; mark: DictAbbrMark } {
+export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: DictAbbrEdit | null): { input: string; mark: DictAbbrMark; name?: string } {
   const was: DictAbbrState = { abbr: prev.abbr, auto: prev.mark.auto };
   const out = (abbr: string, auto: boolean, hist: DictAbbrState[]) => ({ input: auto ? '' : abbr, mark: { auto, prev: hist } });
   if (!edit) return out(was.abbr, was.auto, [...prev.mark.prev]);
   if (edit.undo) {
     const hist = [...prev.mark.prev];
-    if (edit.abbr === undefined) return out(was.abbr, was.auto, hist);
+    // 이름만 다시 계산된 편집(제안 적용)의 되돌리기(F-1390) — 그 이름의 가장 최근 칸을 꺼내 이름 · 약어 · 표시를 그대로(input = 저장 약어, 다시 짓지 않음)
+    if (edit.name !== undefined) {
+      let k = hist.length - 1;
+      while (k >= 0 && hist[k]!.name !== edit.name) k -= 1;
+      if (k < 0) return out(was.abbr, was.auto, hist);
+      const s = hist.splice(k, 1)[0]!;
+      return { input: s.abbr, mark: { auto: s.auto, prev: hist }, name: s.name! };
+    }
+    if (edit.abbr === undefined) {
+      // 약어를 싣지 않는 작업(새 항목으로 · 후보 · 선택)의 되돌리기 — 맨 끝 칸이 지금 상태와 같으면 그 작업이 쓴 칸이라 비운다(화면 기록과 짝)
+      const top = hist[hist.length - 1];
+      if (top && top.name === undefined && top.abbr === was.abbr && top.auto === was.auto) hist.pop();
+      return out(was.abbr, was.auto, hist);
+    }
     let i = hist.length - 1;
     while (i >= 0 && hist[i]!.abbr !== edit.abbr) i -= 1;
     const auto = i >= 0 ? hist[i]!.auto : !edit.abbr.trim();
@@ -334,7 +376,8 @@ export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: 
     return out(edit.abbr, auto, hist);
   }
   const top = prev.mark.prev[prev.mark.prev.length - 1];
-  const hist = edit.rec === false ? [...prev.mark.prev] : top && top.abbr === was.abbr && top.auto === was.auto ? [...prev.mark.prev] : [...prev.mark.prev, was].slice(-DICT_ABBR_PREV_MAX);
+  const rec: DictAbbrState = edit.prevName !== undefined ? { ...was, name: edit.prevName } : was;
+  const hist = edit.rec === false ? [...prev.mark.prev] : top && top.abbr === rec.abbr && top.auto === rec.auto && top.name === rec.name ? [...prev.mark.prev] : [...prev.mark.prev, rec].slice(-DICT_ABBR_PREV_MAX);
   if (edit.abbr === undefined) return out(was.abbr, was.auto, hist);
   return out(edit.abbr, !edit.abbr.trim(), hist);
 }
@@ -342,7 +385,7 @@ export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: 
 export function dictAbbrMarkSet<T extends Record<string, string>>(fixed: T, mark: DictAbbrMark): T {
   const out: Record<string, string> = { ...fixed, [DICT_FIX_ABBR_AUTO]: mark.auto ? '1' : '0' };
   delete out[DICT_FIX_ABBR];
-  if (mark.prev.length) out[DICT_FIX_ABBR_PREV] = JSON.stringify(mark.prev.map((s) => [s.abbr, s.auto ? 1 : 0]));
+  if (mark.prev.length) out[DICT_FIX_ABBR_PREV] = JSON.stringify(mark.prev.map((s) => (s.name !== undefined ? [s.abbr, s.auto ? 1 : 0, s.name] : [s.abbr, s.auto ? 1 : 0])));
   else delete out[DICT_FIX_ABBR_PREV];
   return out as T;
 }
@@ -540,7 +583,7 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   if (input.fileRule) return err(out, input.fileRule.rule, input.fileRule.bad, input.fileRule.why);
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
   if (kind === 'domain') {
-    values.name = rowDomainName(values, cur?.values.name, ctx.policy);
+    values.name = input.keepName && values.name ? values.name : rowDomainName(values, cur?.values.name, ctx.policy);
     // 자동 계산 약어(TP4002b-03 · R03) — 바뀐 분류 단어로 처음부터 다시 짓는다
     if (input.abbrAuto) values.abbr = '';
     values.abbr = rowDomainAbbr(values, cur, ctx.dict);

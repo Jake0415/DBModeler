@@ -73,6 +73,8 @@ export interface StoredRow {
   newItem?: boolean;
   /** 도메인 영문약어명이 자동 계산 값(rules DictRowInput.abbrAuto — 보정 기록 표시로 정한다, TP4002b-03 · R03) */
   abbrAuto?: boolean;
+  /** 도메인명을 다시 계산하지 않고 지금 값으로 판정(rules DictRowInput.keepName — 수정 제안 적용의 실행 취소, F-1390) */
+  keepName?: boolean;
   /** 같이 신청하는 다른 행의 검사 항목(rules DictRowInput.peers — 재검사 막힌 행 다시 판정, TP4002b-01) */
   peers?: DictRowInput['peers'];
 }
@@ -391,7 +393,7 @@ export async function loadBatchJudge(
       kind, n: r.n, r: r.r, values: r.values, itemId: kind === 'code' ? null : r.itemId, itemVer: r.itemVer, cur: c,
       base: c && r.itemVer != null ? bases.get(`${c.id}:${r.itemVer}`) ?? null : null,
       choice: r.choice, pick: r.pick, fileRule: gone ? NO_CODE : keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
-      ...(r.abbrAuto ? { abbrAuto: true } : {}), ...(r.peers ? { peers: r.peers } : {}),
+      ...(r.abbrAuto ? { abbrAuto: true } : {}), ...(r.keepName ? { keepName: true } : {}), ...(r.peers ? { peers: r.peers } : {}),
     }, r.three);
   });
   if (kind === 'code') {

@@ -470,6 +470,69 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     await noMarks(id);
   }, 180_000);
 
+  /* ---------- T-P4-002c(F-1390 · D-138): 이름 다시 계산 제안 적용 · 087 새 항목으로도 되돌린다(목업 excel-import.html 412 · 690 · 723) ---------- */
+
+  it('[F-1390][BH-excel-import-086] 목업 5행 — 이름 다시 계산 제안 적용 CNT_N5 → QTY_N5 → 실행 취소(앞 이름 · 약어) → 건수N5 · CNT_N5 · D-NAMERULE · 자동 표시', async () => {
+    const id = await up('tmod', 'domain', domHead, [['수량', 'N', '5', '5자리 건수', '건수N5']]);
+    // 목업 5행 상태(파일 이름 건수N5 ≠ 분류+타입+길이, 약어 CNT_N5, 보정 기록 없음 = 자동)
+    await O(`update intake.dict_batch_rows set name = '건수N5', abbr = 'CNT_N5', st = 'err', rule = 'D-NAMERULE', bad = 'name', why = '도메인명 규칙', fixed = null where batch_id = $1 and n = 1`, [id]);
+    const sug = await fixSrc(id, 'suggest', [{ n: 1, values: { dg: '수량' } }]);
+    expect(sug.status, sug.raw).toBe(200);
+    const a = (await rows(id))[0]!;
+    expect([a.values.name, a.values.abbr]).toEqual(['수량N5', 'QTY_N5']);
+    // 이 시험 DB에는 도메인분류가 없어 다시 계산한 이름도 분류 없음(D-NAMERULE)이다 — 사유의 분류가 바뀐 것으로 본다
+    expect(a.why).toContain('수량');
+    // 화면 되돌리기 본문(inverseEdit — 구성 칸은 그대로라 앞 이름 · 약어)
+    const un = await fixSrc(id, 'undo', [{ n: 1, values: { name: '건수N5', abbr: 'CNT_N5' } }]);
+    expect(un.status, un.raw).toBe(200);
+    const b = (await rows(id))[0]!;
+    expect([b.values.name, b.values.abbr, b.st, b.rule]).toEqual(['건수N5', 'CNT_N5', 'err', 'D-NAMERULE']);
+    expect(b.why).toContain('건수');
+    expect(b.fixed?.name).toBeUndefined();
+    expect(b.fixed?.abbr).toBeUndefined();
+    const st = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed as Record<string, string>;
+    expect(st['@abbrAuto']).toBe('1');
+    expect(st['@abbrPrev']).toBeUndefined();
+    // 신청 준비(전체 재판정)도 되살린 이름 그대로 본다 — 판정 변경으로 막지 않는다
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    expect(plan.status, plan.raw).toBe(200);
+    expect((plan.body.blocks as string[]).join(' / ')).not.toMatch(/판정이 바뀐 행/);
+    // 다시 검증(worker)도 되살린 이름 · 약어를 다시 계산하지 않는다(API와 같은 규칙)
+    await revalidate(id);
+    const c = (await rows(id))[0]!;
+    expect([c.values.name, c.values.abbr, c.st, c.rule]).toEqual(['건수N5', 'CNT_N5', 'err', 'D-NAMERULE']);
+    // 자동 표시가 남아 제안을 다시 적용하면 또 QTY_N5, 기록에 없는 이름의 되돌리기는 계산 칸이라 건너뜀
+    expect((await fixSrc(id, 'suggest', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['QTY_N5']);
+    const bad = await fixSrc(id, 'undo', [{ n: 1, values: { name: '다른N5' } }]);
+    expect(bad.status, bad.raw).toBe(200);
+    expect(bad.body.skipped).toEqual([{ n: 1, why: '계산 칸은 고치지 않습니다' }]);
+    // 칸 고치기(실행 취소가 아님)의 도메인명은 그대로 거부
+    expect(((await fixSrc(id, 'cell', [{ n: 1, values: { name: '건수N5' } }])).body.skipped as unknown[]).length).toBe(1);
+  });
+
+  it('[F-1390][BH-excel-import-087] ‘ID 지우고 새 항목으로’ → 실행 취소(원래 ID를 보냄) — 원래 ID · 버전 · X-DUPID(짝 행도)로 돌아가고 다시 새 항목으로 바꿀 수 있다, 다른 ID는 400', async () => {
+    const sg = dictRowSig('it-sig-key', { baselineId: 'BL-20261201-0900', itemId: 'W-3', ver: 1 });
+    const head = ['단어명', '영문약어', '영문명', '단어설명', '항목 ID', '버전', '기준본', '행 서명'];
+    const id = await up('tmod', 'word', head, [['산출물', 'DLVRBL', 'deliverable', '원본', 'W-3', '1', 'BL-20261201-0900', sg], ['산출물', 'DLVRBL', 'deliverable', '복사', 'W-3', '1', 'BL-20261201-0900', sg]]);
+    const before = await rows(id);
+    expect(before.map((r) => [r.itemId, r.itemVer, r.rule])).toEqual([['W-3', 1, 'X-DUPID'], ['W-3', 1, 'X-DUPID']]);
+    expect((await fixSrc(id, 'choice', [{ n: 2, itemId: null }])).status).toBe(200);
+    expect((await rows(id)).map((r) => [r.itemId, r.rule])).toEqual([['W-3', null], [null, 'X-NAMEDUP']]);
+    // 원래 ID가 아닌 ID로는 되살리지 않는다
+    expect((await fixSrc(id, 'undo', [{ n: 2, itemId: 'W-1' }])).status).toBe(400);
+    const un = await fixSrc(id, 'undo', [{ n: 2, itemId: 'W-3' }]);
+    expect(un.status, un.raw).toBe(200);
+    const after = await rows(id);
+    expect(after.map((r) => [r.itemId, r.itemVer, r.st, r.rule])).toEqual(before.map((r) => [r.itemId, r.itemVer, r.st, r.rule]));
+    expect(after[1]!.fixed?.id).toBeUndefined();
+    const st = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 2`, [id])).rows[0].fixed as Record<string, string> | null;
+    expect(Object.keys(st ?? {}).filter((k) => k.startsWith('@'))).toEqual([]);
+    // 다시 X-DUPID라 새 항목으로 바꿀 수 있다
+    expect((await fixSrc(id, 'choice', [{ n: 2, itemId: null }])).status).toBe(200);
+    expect((await rows(id)).map((r) => [r.itemId, r.rule])).toEqual([['W-3', null], [null, 'X-NAMEDUP']]);
+  });
+
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
     const base = await req('GET', '/dict-readiness', 'tmod');
     expect(base.status, base.raw).toBe(200);
