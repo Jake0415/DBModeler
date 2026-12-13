@@ -5,6 +5,7 @@
  */
 import {
   DICT_BATCH_CALC,
+  DICT_BATCH_DESC_APPEND,
   DICT_BATCH_FILE_EXTS,
   DICT_BATCH_HEADER_SPECS,
   DICT_BATCH_HIDDEN_KEYS,
@@ -43,12 +44,14 @@ export function mappingOverrides(kind: DictBatchKind, hm: HeaderMapLite, picked:
   const fixed: Record<number, string | null> = {};
   for (const c of hm.columns) {
     const autoKey = auto[c.index]?.key ?? null;
-    if (c.status === 'override') fixed[c.index] = c.key;
+    if (c.status === 'append') fixed[c.index] = DICT_BATCH_DESC_APPEND;
+    else if (c.status === 'override') fixed[c.index] = c.key;
     else if (c.status === 'ignored') {
       if (autoKey !== null) fixed[c.index] = null;
     } else if ((c.key ?? null) !== autoKey) fixed[c.index] = c.key;
   }
-  const taken = new Set(Object.values(picked).filter((k): k is string => k !== null));
+  // 설명에 덧붙이기(@desc+)는 키가 아니라 처리 방식 — 여러 열이 함께 쓸 수 있다
+  const taken = new Set(Object.values(picked).filter((k): k is string => k !== null && k !== DICT_BATCH_DESC_APPEND));
   for (const [i, k] of Object.entries(fixed)) if (k !== null && taken.has(k) && !Object.hasOwn(picked, i)) delete fixed[Number(i)];
   return { ...fixed, ...picked };
 }
@@ -215,6 +218,11 @@ export const hintText = (cur: XStep, hasFile: boolean): string => (cur === 2 && 
 
 /* ---------- 열 매핑(목업 KC.map) ---------- */
 
+/** ‘확인 필요’ 열의 처리 방식 선택지(목업 441줄 — (가져오지 않음) · 설명에 덧붙이기, F-1315). 값 = domain DICT_BATCH_DESC_APPEND */
+export const DESC_APPEND_LABEL = '설명에 덧붙이기';
+/** 설명 칸이 있는 양식만 덧붙일 수 있다(코드값은 서버 400) */
+export const appendable = (kind: DictBatchKind): boolean => (DICT_BATCH_HEADER_SPECS[kind].keys as readonly string[]).includes('desc');
+
 export interface MapRow {
   index: number;
   header: string;
@@ -256,9 +264,15 @@ export function mapRows(kind: DictBatchKind, hm: HeaderMapLite, example: DictRow
 }
 
 /** 매핑 요약 줄의 안내 배지 · 글(목업 KC.note) — 확인 필요 열이 있으면 그것이 먼저 */
-export function mapNote(kind: DictBatchKind, rows: readonly MapRow[]): { badge: string; text: string } | null {
+export function mapNote(kind: DictBatchKind, rows: ReadonlyArray<MapRow & { picked?: string | null }>): { badge: string; text: string } | null {
   const pick = rows.filter((r) => r.pick);
-  if (pick.length) return { badge: `확인 필요 ${pick.length}`, text: `${pick.map((r) => r.header).join(' · ')} 열은 가져오지 않음으로 둡니다` };
+  if (pick.length) {
+    // 고른 처리 방식대로 — 가져오지 않는 열 · 설명에 덧붙이는 열(F-1315). 다른 칸으로 고른 열은 가져온다
+    const off = pick.filter((r) => !r.picked).map((r) => r.header);
+    const add = pick.filter((r) => r.picked === DICT_BATCH_DESC_APPEND).map((r) => r.header);
+    const text = [off.length ? `${off.join(' · ')} 열은 가져오지 않음으로 둡니다` : '', add.length ? `${add.join(' · ')} 열은 설명에 덧붙입니다` : ''].filter(Boolean).join(' · ');
+    return { badge: `확인 필요 ${pick.length}`, text: text || `${pick.map((r) => r.header).join(' · ')} 열을 골랐습니다` };
+  }
   if (kind === 'domain') return { badge: '계산 열 1', text: '파일의 도메인명은 분류+타입+길이와 맞는지만 확인합니다' };
   if (kind === 'code') return { badge: '묶음 1', text: '코드 그룹 하나가 결재 항목 하나가 됩니다' };
   return null;

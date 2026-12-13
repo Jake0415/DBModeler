@@ -205,7 +205,9 @@ function* judgeRowsNarrow(inputs: readonly DictRowInput[], ctx: DictBatchCtx): G
     // 도메인은 계산 이름과 저장된 이름이 다를 수 있어(금액N15,2 ↔ 금액N15_2) 둘 다 본다 — 병합하면 저장된 이름이 검사 이름이 된다(TP3114-02)
     const namesOf = (v: DictRowValuesR) => (x.kind === 'domain' ? [...new Set([...domainNames(v, ctx.policy), v.name ?? ''])] : [v.name ?? '']);
     const ns = [x.values, ...(x.cur ? [x.cur.values] : []), ...(x.base ? [x.base] : [])]
-      .flatMap((v) => namesOf(v).map((name) => narrow({ kind: x.kind, name, abbr: v.abbr, dom: v.dom })));
+      .flatMap((v) => namesOf(v).map((name) => narrow({ kind: x.kind, name, abbr: v.abbr, dom: v.dom })))
+      // 도메인 영문약어명 = 분류(도메인 그룹) 단어 약어 + 끝(rules classifyDictRow — F-1351) — 분류 단어도 본다(worker DictIndex와 같은 범위)
+      .concat(x.kind === 'domain' && (x.values.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.values.dg ?? '').trim() })] : []);
     return ns.length === 1 ? { ...ctx, dict: ns[0]!.dict, open: ns[0]!.open } : { ...ctx, dict: merge(ns.map((n) => n.dict), at), open: merge(ns.map((n) => n.open), openAt) };
   };
   const twins = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();

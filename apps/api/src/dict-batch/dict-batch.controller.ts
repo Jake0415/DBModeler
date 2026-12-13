@@ -9,6 +9,8 @@ import { CODES_OPS as COPS } from '../dict/codes-contract.js';
 import { DICT_BATCH_OPS as OPS } from './dict-batch-contract.js';
 import { DictBatchFilesService, DictUploadReceiver, dictUploadOf, type FileOut } from './dict-batch-files.js';
 import { DictBatchService } from './dict-batch.service.js';
+import { dictReadiness } from './dict-readiness.js';
+import { InjectDb, type Db } from '../common/db.provider.js';
 import type { WriteOrigin } from './dict-batch.sql.js';
 
 const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
@@ -226,6 +228,21 @@ export class DictExportsController {
   @Post('dict-exports')
   async create(@CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     return sendFile(reply, await this.files.createExport(me, body, origin(req)));
+  }
+}
+
+/** 사전 준비도(T-P4-002b · F-1324 — 조각 dictReadinessGet, BH-import-excel-089). 권한 dict.view(가드 + 서비스 재검사) */
+@Controller()
+export class DictReadinessController {
+  constructor(@InjectDb() private readonly db: Db) {}
+
+  @Can('dict.view')
+  @Errors('SERVER_INTERNAL')
+  @op(OPS.dictReadinessGet)
+  @ok(OPS.dictReadinessGet)
+  @Get('dict-readiness')
+  get(@CurrentActor() me: Actor) {
+    return dictReadiness(this.db, me);
   }
 }
 

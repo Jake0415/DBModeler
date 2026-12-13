@@ -11,11 +11,11 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, gt, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
+  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_RECHECK_MAX, type DictBatchRecheckBlocked, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -27,12 +27,12 @@ import { hiddenCodeSystems, hidesCode } from '../dict/code-groups.js';
 import { docsVisibleTo } from '../approvals/approvals.sql.js';
 import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
 import {
-  encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
+  badFormat, encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
 import { verifyBatch } from './dict-batch-verify.js';
 import { hiddenRows, isHiddenRow, isIdHidden, shownOnly, shownRows, shownSt, visibleCodeIdsByName, type HiddenRows } from './dict-batch-visible.js';
 import {
-  BT, HD, IN_SCOPE, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowValues, rowsByN, toBatchDto, toRowDto,
+  BT, HD, IN_SCOPE, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowDupOf, rowValues, rowsByN, toBatchDto, toRowDto,
   valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
 } from './dict-batch.sql.js';
 
@@ -80,8 +80,37 @@ const toPlanRow = (j: DictRowJudgement, s: StoredRow): PlanRow => ({
   choice: s.choice, pick: s.pick, unuseWhy: s.unuseWhy, warn: j.warn, waitDoc: j.waitDoc, word: j.word,
 });
 
+/** 결재 재검사 막힘 409 문구(조각 dictBatchesSubmit recheckBlocked 예) */
+export const RECHECK_BLOCKED_MSG = '신청하지 않았습니다. 결재 재검사에서 막힐 항목이 있습니다. 그 행을 고친 뒤 다시 신청하세요';
+/** 막힌 항목(이름 · 문제) · 오류로 돌릴 행(n → 막는 문제) */
+type RecheckHit = { items: Array<{ name: string; problems: string[] }>; rows: Map<number, Array<{ f?: string; msg: string }>> };
+
+/**
+ * 결재 신청의 신청 검사 막음(approvals itemCheckFail — 400 VALIDATION_FORMAT field items, detail.items = [{ key, problems }])을 묶음 행으로 옮긴다.
+ * 항목 key → 그 항목이 된 행(단어 · 도메인 · 용어 = 한 행, 코드값 = 그 코드 그룹의 신청 행). 그 밖의 오류면 null(그대로 던진다)
+ */
+export function recheckHits(e: unknown, kind: DictBatchKind, items: readonly DictBatchItem[], rows: readonly PlanRow[]): RecheckHit | null {
+  if (!(e instanceof AppError) || e.getStatus() !== 400) return null;
+  const body = e.getResponse() as { code?: string; field?: string; detail?: { items?: Array<{ key: string; problems: Array<{ f?: string; msg: string; lvl: string }> }> } };
+  if (body.code !== 'VALIDATION_FORMAT' || body.field !== 'items' || !body.detail?.items?.length) return null;
+  const byKey = new Map(items.map((it) => [it.key, it]));
+  const byR = new Map(rows.filter((x) => x.r != null).map((x) => [x.r!, x.n]));
+  const out: RecheckHit = { items: [], rows: new Map() };
+  for (const b of body.detail.items) {
+    const it = byKey.get(b.key);
+    const blocks = b.problems.filter((p) => p.lvl === 'block').map((p) => ({ f: p.f, msg: p.msg }));
+    if (!it || !blocks.length) continue;
+    out.items.push({ name: it.name, problems: blocks.map((p) => p.msg) });
+    const ns = kind === 'code'
+      ? rows.filter((x) => (x.values.grp ?? '').trim() === it.name).map((x) => x.n)
+      : it.rows.map((r) => byR.get(r)).filter((n): n is number => n != null);
+    for (const n of ns) out.rows.set(n, blocks);
+  }
+  return out.items.length ? out : null;
+}
+
 /** 바꿀 수 있는 묶음 — 임시 저장(ready), 또는 신청 뒤 마지막 문서가 반려 · 회수(보완 — 고쳐 다시 신청, MD-21) */
-const reopenable = (b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
+const reopenable =(b: BatchRow, docs: ReadonlyArray<{ step: string }>) =>
   b.status === 'ready' || (b.status === 'submitted' && ['rejected', 'withdrawn'].includes(docs[docs.length - 1]?.step ?? ''));
 
 const notVerified = (b: BatchRow, reason?: string, hidden = 0) => fail('CONFLICT_STATE', { action: '확인' }, { detail: { status: b.status, ...(reason ? { reason } : {}), ...partialOf(hidden) } });
@@ -211,10 +240,17 @@ export class DictBatchService {
       const skipped: Array<{ n: number; why: string }> = [];
       const work: FixWork[] = [];
       for (const e of input.edits) {
-        const row = byN.get(e.n), view = seen.get(e.n);
-        if (!row || !view) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
+        const row0 = byN.get(e.n), view = seen.get(e.n);
+        if (!row0 || !view) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
         const why = skipWhy(b.kind, view, e);
         if (why) { skipped.push({ n: e.n, why }); continue; }
+        // 항목 ID 바꾸기(T-P4-101 · F-1324): null = 지우고 새 항목으로(BH-excel-import-087), 문자열 = 사전의 같은 이름 항목 변경으로(088 — 그 행의 dupOf만, 아니면 400)
+        let row = row0;
+        if (e.itemId !== undefined) {
+          if (b.kind === 'code') throw badFormat('itemId', '코드값 행의 항목 ID는 코드 그룹이 정합니다');
+          if (e.itemId !== null && e.itemId !== rowDupOf(view)) throw badFormat('itemId', '이 행의 같은 이름 사전 항목(dupOf)만 고를 수 있습니다');
+          if (e.itemId !== row0.itemId) row = { ...row0, itemId: e.itemId, itemVer: null };
+        }
         const values = { ...rowValues(row) };
         // 자동 병합한 칸의 파일 값(TP3111-01) — fixed(파일 값)에 병합 값이 아니라 파일 값을 남긴다
         const fileVals = fileValuesOf(values, row.three);
@@ -228,6 +264,8 @@ export class DictBatchService {
           values[k] = v;
           changed.add(k);
         }
+        // ID를 바꾸면 파일 규칙(X-DUPID — bad id)을 남기지 않고 다시 판정한다
+        if (row !== row0) changed.add('id');
         work.push({ row, edit: e, values, fixed, changed });
       }
       // 같은 재판정(07 E3). 파일에서 빠짐 행은 선택 · 사유만 바꾼다
@@ -278,7 +316,8 @@ export class DictBatchService {
         }
         // 고친 칸 때문에 다시 계산된 칸(BH-excel-import-075 · F-1300 — 도메인명 · 영문약어명 끝 _{타입}{길이}, 용어 약어)도 고친 칸으로 남긴다:
         // fixed = 파일 값(처음 고칠 때만), 행 값 = 재판정 값. 함께 다시 판정한 행(coWork)은 값이 그대로라 건드리지 않는다
-        if (j && !coN.has(w.row.n)) {
+        // 칸 값을 고친 행만 — 후보 선택 · 충돌/빠짐 선택 · 항목 ID 바꾸기는 선택일 뿐 고친 칸이 아니다(F-1350 · MD-09, 목업 후보 선택 = choice만)
+        if (j && !coN.has(w.row.n) && Object.keys(w.edit.values ?? {}).length) {
           const fileVals = fileValuesOf(rowValues(w.row), w.row.three) as Record<string, string | undefined>;
           for (const [k, v] of Object.entries(j.values as Record<string, string | undefined>)) {
             if (w.changed.has(k) || (v ?? '') === ((w.values as Record<string, string | undefined>)[k] ?? '')) continue;
@@ -410,7 +449,7 @@ export class DictBatchService {
 
   async submit(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin) {
     const input = parseSubmit(raw);
-    return this.db.transaction(async (tx) => {
+    const res = await this.db.transaction(async (tx) => {
       const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
       // 신청 대상 코드를 지금 볼 수 있나(TP3055-02) — 재판정(바뀐 행 번호를 주는 409)보다 먼저, 볼 수 없으면 공용 404.
@@ -452,10 +491,20 @@ export class DictBatchService {
           throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(t, me, rctx, b, judged) } });
         }
       };
-      const detail = await this.approvals.createDict(actor, {
-        type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.no, items.length) /* 괄호 안 = 묶음 번호(F-1294) */, why: input.why, cc: input.cc, area: null,
-        items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept),
-      }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx, afterRowLock });
+      // ③-2 결재 재검사에서 막힐 항목(BH-excel-import-123 · T-P4-101): 결재 신청의 신청 검사(rules checkItem — 신청 목록 전체, 결재자가 돌리는 것과 같음)가
+      //      막으면(400 VALIDATION_FORMAT field items) 문서를 만들지 않는다 — 신청 쓰기는 저장점(savepoint) 안이라 되돌리고, 그 항목의 행을 오류로 저장한 뒤
+      //      (이 저장은 커밋) 트랜잭션 밖에서 409 CONFLICT_STATE(detail DictBatchRecheckBlocked)
+      let detail: Awaited<ReturnType<ApprovalsService['createDict']>>;
+      try {
+        detail = await tx.transaction((sp) => this.approvals.createDict(actor, {
+          type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.no, items.length) /* 괄호 안 = 묶음 번호(F-1294) */, why: input.why, cc: input.cc, area: null,
+          items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept),
+        }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx: sp, afterRowLock }));
+      } catch (e) {
+        const hit = recheckHits(e, b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[]);
+        if (!hit) throw e;
+        return { blocked: await this.saveRecheckBlocked(tx, me, rctx, b, hit) };
+      }
       // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
       const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))
         .map((h) => ({ batchId: b.id, n: h.n, reason: h.st as 'waitDiff' | 'pre', waitDoc: h.waitDoc, waitWord: h.st === 'pre' ? h.word : null }));
@@ -479,6 +528,33 @@ export class DictBatchService {
       const batch = await batchDto(tx, nb!);
       return { batch, docs: batch.docs };
     });
+    // 결재 재검사에서 막힐 항목 — 행 오류 저장은 커밋됐다(BH-excel-import-123). 화면은 5단계 오류 필터로 열고 domain dictBatchRecheckToast(detail)
+    if ('blocked' in res) throw new AppError(409, 'CONFLICT_STATE', RECHECK_BLOCKED_MSG, undefined, res.blocked);
+    return res;
+  }
+
+  /**
+   * 결재 재검사에서 막힐 항목의 행을 오류로(rule = 첫 문제의 규칙 · bad · why = 첫 문제 + 외 n건 · probs) 저장하고 집계 · rev를 올린다(같은 트랜잭션 — 커밋된다).
+   * 응답 detail: count · rowCount = 전체 수, items · rows = 앞 DICT_BATCH_RECHECK_MAX건(TP4101-07).
+   */
+  private async saveRecheckBlocked(tx: DbTx, me: Actor, rctx: RulesCtx, b: BatchRow, hit: RecheckHit): Promise<DictBatchRecheckBlocked> {
+    const ns = [...hit.rows.keys()].sort((x, y) => x - y);
+    for (const n of ns) {
+      const msgs = hit.rows.get(n)!;
+      const rule = dictBatchRuleOf(msgs[0]!.msg);
+      // 대표 칸 — 목업 gridF(RULE_FIELD[rule] || (코드 ? 'v' : 'name')), 용어 약어는 계산 칸이라 이름 칸
+      const f = dictRowRuleField(rule) ?? (b.kind === 'code' ? 'v' : 'name');
+      await tx.update(RW).set({
+        st: 'err', rule, bad: b.kind === 'term' && f === 'abbr' ? 'name' : f, why: msgs[0]!.msg + (msgs.length > 1 ? ` 외 ${msgs.length - 1}건` : ''),
+        probs: msgs.length > 1 ? msgs.map((m) => m.msg) : null, warn: null,
+      }).where(and(eq(RW.batchId, b.id), eq(RW.n, n)));
+    }
+    const h = await hiddenRows(tx, rctx, me, b);
+    await tx.update(BT).set({ counts: await countRows(tx, b.id, h), rev: Number(b.rev) + 1, updatedAt: new Date() }).where(eq(BT.id, b.id));
+    return {
+      reason: 'recheck_blocked', count: hit.items.length,
+      items: hit.items.slice(0, DICT_BATCH_RECHECK_MAX), rows: ns.slice(0, DICT_BATCH_RECHECK_MAX), rowCount: ns.length,
+    };
   }
 
   /* ---------- 왕복 확인(T-P3-902) ---------- */

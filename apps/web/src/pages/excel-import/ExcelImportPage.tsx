@@ -7,7 +7,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { checkPolicyOf, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, type DictBaseline, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
+import { checkPolicyOf, DICT_BATCH_DESC_APPEND, DICT_BATCH_HEADER_SPECS, DICT_BATCH_NO_RE, DICT_BATCH_POLL_MS, dictBatchRecheckToast, type DictBaseline, type DictBatchRecheckBlocked, type DictBatchKind, type DictBatchMode, type DictRowValues } from '@neodb/domain';
 import { canUser, mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
@@ -46,6 +46,8 @@ import {
   kindDef,
   kindFromParam,
   kindLockedToast,
+  appendable,
+  DESC_APPEND_LABEL,
   mapNote,
   mapOk,
   mapRows,
@@ -93,8 +95,10 @@ import {
   tabChangedPartToast,
   savedPart,
   ACTOR_GONE,
+  isRecheckBlocked,
   type Entry,
 } from './submitRules';
+import type { ViewFilter } from './review';
 import { useDictCtx } from '../dictionary/request/ctx';
 import { addRows } from '../dictionary/request/basket';
 import { updateBasketNow } from '../dictionary/request/basketStore';
@@ -269,6 +273,8 @@ export function ExcelImportPage() {
   const [savedNote, setSavedNote] = useState<string | null>(null);
   /** 다시 검증 뒤 5단계 행 · 6단계 계획을 새로 읽는다 */
   const [reload, setReload] = useState(0);
+  /** 5단계를 열 때의 보기 필터(결재 재검사 막힘 → 오류 필터 — BH-excel-import-123) */
+  const [filter5, setFilter5] = useState<ViewFilter | undefined>(undefined);
   const [why6, setWhy6] = useState('');
   const [ack6, setAck6] = useState(false);
   const [revalidating, setRevalidating] = useState(false);
@@ -692,6 +698,7 @@ export function ExcelImportPage() {
     setStale(null);
     setStaleHit(false);
     setSavedNote(null);
+    setFilter5(undefined);
     setReload((n) => n + 1);
     toast(REVALIDATED, 'success');
   };
@@ -918,6 +925,17 @@ export function ExcelImportPage() {
         toast(msg, 'danger', [RELOAD]);
         return;
       }
+      // 결재 재검사에서 막힐 항목(BH-excel-import-123) — 서버가 그 행을 오류로 저장했다: 묶음을 다시 읽고 5단계 오류 필터로 열어 토스트(목업 1025줄)
+      if (isRecheckBlocked(code, r.error.detail)) {
+        const g = await port.get(b.id);
+        if (!live()) return;
+        if (g.ok) setBatch(g.data.batch);
+        setFilter5({ st: 'err', rule: '', recent: false });
+        setReload((n) => n + 1);
+        goto(5);
+        toast(dictBatchRecheckToast(r.error.detail as DictBatchRecheckBlocked), 'danger');
+        return;
+      }
       if (code === 'DICT_BATCH_CHANGED' || code === 'CONFLICT_STALE_REVISION' || code === 'CONFLICT_STATE') return void (await tabChanged(b));
       toast(failureSentence('신청하지 않았습니다', r.error), 'danger');
     } finally {
@@ -1136,7 +1154,10 @@ export function ExcelImportPage() {
         }
       })()
     : null;
-  const mrows = preview ? mapRows(kind, hm!, example).map((r) => ({ ...r, picked: ov[r.index] ?? null })) : [];
+  // 고른 값 — 지금 고른 것, 없으면 서버가 확정한 설명에 덧붙이기(append — F-1315)
+  const mrows = preview
+    ? mapRows(kind, hm!, example).map((r) => ({ ...r, picked: r.index in ov ? (ov[r.index] ?? null) : hm!.columns[r.index]?.status === 'append' ? DICT_BATCH_DESC_APPEND : null }))
+    : [];
   const note = mapNote(kind, mrows);
   const hasHidden = !!hm?.columns.some((c) => c.key === '_id');
   const fileName = batch?.fileName ?? file?.name ?? '';
@@ -1559,6 +1580,7 @@ export function ExcelImportPage() {
                         {r.pick ? (
                           <select className="input u-w-200" aria-label={`${r.header} 열 매핑`} value={r.picked ?? ''} onChange={(e) => setOv((o) => ({ ...o, [r.index]: e.target.value || null }))}>
                             <option value="">(가져오지 않음)</option>
+                            {appendable(kind) ? <option value={DICT_BATCH_DESC_APPEND}>{DESC_APPEND_LABEL}</option> : null}
                             {pickKeys.map((k) => (
                               <option key={k} value={k}>
                                 {labels[k] ?? k}
@@ -1657,6 +1679,7 @@ export function ExcelImportPage() {
                 onConflict={saveConflict}
                 stopped={() => goneRef.current}
                 chipsRef={chipsRef}
+                initFilter={filter5}
               />
             ) : null}
             {cur === 5 && entry?.kind === 'demo' ? <div className="pad">{demoEmpty}</div> : null}

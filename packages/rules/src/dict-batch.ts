@@ -59,6 +59,24 @@ export const domainNameOf = (v: DictRowValuesR, pol?: Pick<CheckPolicy, 'naming'
 /** 행의 도메인명 — 이미 있는 항목이 쉼표로 만든 같은 이름이면 그 이름 그대로(소수점 기호를 바꿔도 이미 있는 이름은 고치지 않는다 — 31 §6 Q3) */
 const rowDomainName = (v: DictRowValuesR, cur: string | undefined, pol: CheckPolicy | undefined): string => (cur !== undefined && cur === domainNameOf(v) ? cur : domainNameOf(v, pol));
 
+/**
+ * 행의 도메인 영문약어명(F-1351 · BH-excel-import-075 — 목업 derive · 사전 CD_C2 · AMT_N15 · QTY_N5) — 끝 _{타입}{길이}[_소수점]은 분류 + 타입 + 길이를 따른다.
+ * 이미 있는 항목이고 도메인명이 같으면 사전 약어 그대로. 아니면 있는 약어(사전 · 파일)의 끝만 바꾸고, 약어가 없으면 분류(도메인 그룹) 단어 약어 + 끝.
+ * 분류 단어가 사전에 없으면 지어내지 않는다(있던 값 그대로).
+ */
+const DOM_TAIL = /_[A-Z][\d,_]*$/;
+function rowDomainAbbr(v: DictRowValuesR, cur: DictRowCurrent | null, dict: CheckCtxInput['dict']): string {
+  if (cur && (cur.values.name ?? '') === (v.name ?? '')) return cur.values.abbr ?? '';
+  const type = (v.type ?? '').trim();
+  const tail = type ? `_${type}${(v.len ?? '').trim()}${v.scale?.trim() ? '_' + v.scale.trim() : ''}` : '';
+  const base = ((v.abbr ?? '').trim() || (cur?.values.abbr ?? '').trim());
+  if (!tail) return base;
+  if (base) return DOM_TAIL.test(base) ? base.replace(DOM_TAIL, tail) : base;
+  const dg = (v.dg ?? '').trim();
+  const w = dg ? dict.find((x) => x.kind === 'word' && x.name === dg && live(x)) : undefined;
+  return w?.abbr ? w.abbr + tail : '';
+}
+
 /* ---------- 짝짓기(07 E2) ---------- */
 
 const live = (x: CheckDictEntry) => x.ver > 0 && x.status !== 'archived';
@@ -398,7 +416,10 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   };
   if (input.fileRule) return err(out, input.fileRule.rule, input.fileRule.bad, input.fileRule.why);
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
-  if (kind === 'domain') values.name = rowDomainName(values, cur?.values.name, ctx.policy);
+  if (kind === 'domain') {
+    values.name = rowDomainName(values, cur?.values.name, ctx.policy);
+    values.abbr = rowDomainAbbr(values, cur, ctx.dict);
+  }
   const name = (values.name ?? '').trim();
 
   // 용어 약어는 계산 값 — 이름이 저장된 것과 다르면 다시 나눈다. 쓴 분해는 결재 항목 parts로 실어 결재 재검사(checkItem)가 같은 분해로 판정한다(TP3101-02)
@@ -413,7 +434,8 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
       out.parts = [...c.parts];
     } else {
       const dc = decomposeName(name, ctx, []);
-      const unk = dc.parts.filter((p) => p.unknown).map((p) => p.w);
+      // 공백은 단어가 아니다 — 공백만인 조각은 미등록 단어로 세지 않고(이름 칸 규칙 T-SPACE가 사유), 조각 앞뒤 공백도 뺀다(F-1352 · BH-excel-import-076: ‘미등록 단어:   ’ 빈 단어명)
+      const unk = dc.parts.filter((p) => p.unknown).map((p) => p.w.trim()).filter(Boolean);
       if (unk.length) return err(out, 'T-UNKWORD', 'name', `미등록 단어: ${unk.join(', ')} — 단어부터 등록하세요`);
       values.abbr = dc.parts.map((p) => p.abbr ?? '').join(ctx.policy?.naming.sep ?? '_');
       pend = dc.parts.find((p) => !p.ok)?.w ?? null;

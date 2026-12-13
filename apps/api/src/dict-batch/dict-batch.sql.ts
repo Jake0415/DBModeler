@@ -95,6 +95,8 @@ export interface DictBatchRowDto {
   n: number; r: number | null; itemId: string | null; itemVer: number | null; values: DictRowValues; st: string; rule: string | null; bad: string | null; why: string;
   probs: string[] | null; doc: string | null; warn: string | null; word: string | null; old: DictRowValues | null; three: Array<{ field: string; base: string; cur: string; file: string }> | null;
   cands: string[] | null; pick: number | null; choice: 'keep' | 'file' | 'unuse' | null; unuseWhy: string | null; fixed: DictRowValues | null;
+  /** X-NAMEDUP이 사전의 같은 이름 항목 때문이면 그 항목 ID(BH-excel-import-088 · F-1324) — 그 밖은 null */
+  dupOf: string | null;
 }
 
 const iso = (d: Date | string | null | undefined): string | null => (d ? (d instanceof Date ? d : new Date(d)).toISOString() : null);
@@ -181,8 +183,19 @@ export function toRowDto(r: RowRow): DictBatchRowDto {
   return {
     n: r.n, r: r.r, itemId: r.itemId, itemVer: r.itemVer, values: rowValues(r), st: r.st, rule: r.rule, bad: r.bad, why: r.why, probs: r.probs ?? null, doc: r.doc, warn: r.warn,
     word: r.word, old: (r.old as DictRowValues | null) ?? null, three: unpackThree(r.three).three, cands: r.cands ?? null, pick: r.pick, choice: r.choice,
-    unuseWhy: r.unuseWhy, fixed: (r.fixed as DictRowValues | null) ?? null,
+    unuseWhy: r.unuseWhy, fixed: (r.fixed as DictRowValues | null) ?? null, dupOf: rowDupOf(r),
   };
+}
+
+/**
+ * 사전의 같은 이름 항목(BH-excel-import-088 · F-1324 — 조각 DictBatchRow.dupOf · rules DictRowJudgement.dupOf). 저장 행의 대표 문제가
+ * checkItem 문구 ‘같은 이름이 사전에 있음({id}) — 변경으로’인 X-NAMEDUP 오류(항목 ID 없는 행)일 때 그 ID, 파일 안 겹침 · 그 밖은 null.
+ * 칸을 따로 두지 않고 저장된 판정 문구에서 읽는다(rules와 같은 문구 — 마이그레이션 없음).
+ */
+const SAME_NAME_RE = /^같은 이름이 사전에 있음\((.+?)\) — 변경으로/;
+export function rowDupOf(r: Pick<RowRow, 'st' | 'rule' | 'itemId' | 'why' | 'probs'>): string | null {
+  if (r.st !== 'err' || r.rule !== 'X-NAMEDUP' || r.itemId) return null;
+  return SAME_NAME_RE.exec(r.probs?.[0] ?? r.why)?.[1] ?? null;
 }
 
 /** 분류별 행 수(묶음 counts — 결과 화면 · 이력 · 문서가 같은 값) */

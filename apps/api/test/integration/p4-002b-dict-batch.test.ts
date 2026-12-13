@@ -1,0 +1,195 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import ExcelJS from 'exceljs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import { DICT_BATCH_DESC_APPEND, dictBatchRecheckToast, type Role } from '@neodb/domain';
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { runDictBatch } from '../../../worker/src/jobs/dict-batch.js';
+import { PW, addUser, appUrl, startApi, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+// T-P4-002b 통합 — 101 계약 구현(@desc+ 매핑 · fixes itemId · dupOf · 사전 준비도 · 재검사 409 rowCount) + E2E 서버 결함(F-1351 도메인 약어 · F-1352 미등록 단어명).
+
+type J = Record<string, unknown>;
+type Row = J & { n: number; st: string; rule: string | null; why: string; itemId: string | null; values: Record<string, string>; fixed: Record<string, string> | null; dupOf?: string | null };
+const ACCOUNTS: Record<string, Role[]> = { tmod: ['modeler'], tmod2: ['modeler'], tda: ['da'], town: ['owner'] };
+
+function multipart(fields: Record<string, string>, file: { name: string; data: Buffer }): { payload: Buffer; headers: Record<string, string> } {
+  const bd = `----neodb${Math.random().toString(16).slice(2)}`;
+  const parts: Buffer[] = [];
+  for (const [k, v] of Object.entries(fields)) parts.push(Buffer.from(`--${bd}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`));
+  parts.push(Buffer.from(`--${bd}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\nContent-Type: application/octet-stream\r\n\r\n`), file.data, Buffer.from('\r\n'));
+  parts.push(Buffer.from(`--${bd}--\r\n`));
+  return { payload: Buffer.concat(parts), headers: { 'content-type': `multipart/form-data; boundary=${bd}` } };
+}
+async function xlsxOf(head: string[], rows: string[][]): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('목록');
+  ws.addRow(head);
+  for (const r of rows) ws.addRow(r);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-002b)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  let files: string;
+  const ck: Record<string, string> = {};
+  const O = (s: string, p: unknown[] = []) => pg.owner.pool.query(s, p);
+
+  async function req(method: 'GET' | 'POST' | 'PUT', url: string, who: string, o: { body?: unknown; ifMatch?: number; idem?: string } = {}) {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (o.idem) headers['idempotency-key'] = o.idem;
+    const res = await api.app.inject({ method, url: `/api/v1${url}`, headers, ...(o.body !== undefined ? { payload: o.body as object } : {}), cookies: { neodb_sid: ck[who]! } });
+    let body: J = {};
+    try { body = res.json(); } catch { body = {}; }
+    return { status: res.statusCode, body, raw: res.body };
+  }
+  const work = (id: string) => runDictBatch({ db: pg.db as never, filesDir: files, sigKey: 'it-sig-key' }, id);
+  async function up(who: string, kind: string, head: string[], rows: string[][]): Promise<string> {
+    const m = multipart({ kind, mode: 'init' }, { name: `${kind}.xlsx`, data: await xlsxOf(head, rows) });
+    const res = await api.app.inject({ method: 'POST', url: '/api/v1/dict-batches', payload: m.payload, headers: { ...m.headers, 'idempotency-key': `u-${Math.random()}` }, cookies: { neodb_sid: ck[who]! } });
+    expect(res.statusCode, res.body).toBe(202);
+    const id = (res.json() as J).id as string;
+    expect(await work(id)).toBe('ready');
+    return id;
+  }
+  const rev = async (id: string) => Number((await pg.db.select({ rev: schema.dictBatches.rev }).from(schema.dictBatches).where(eq(schema.dictBatches.id, id)))[0]!.rev);
+  const rows = async (id: string, who = 'tmod') => ((await req('GET', `/dict-batches/${id}/rows`, who)).body.items as Row[]);
+  const fix = async (id: string, edits: unknown[], who = 'tmod') => req('POST', `/dict-batches/${id}/fixes`, who, { ifMatch: await rev(id), body: { source: 'cell', edits } });
+
+  beforeAll(async () => {
+    files = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-p4002b-'));
+    process.env.FILES_DIR = files;
+    process.env.DICT_ROW_SIG_KEY = 'it-sig-key';
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    api = await startApi(appUrl(pg));
+    for (const [id, roles] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles });
+      ck[id] = (await api.login(id, PW)).cookie!;
+    }
+    await O(`insert into dict.words (id, src, name, abbr, chosung) values ('W-1', 'org', '고객', 'CUST', ''), ('W-2', 'org', '명', 'NM', ''),
+      ('W-3', 'org', '산출물', 'DLVRBL', ''), ('W-4', 'org', '번호', 'NO', ''), ('W-5', 'common', '수량', 'QTY', '')`.replace("'common', '수량', 'QTY', ''", "'org', '수량', 'QTY', ''"));
+    await O(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-1', 'org', '명V20', '', '', 'VARCHAR')`);
+  }, 300_000);
+  afterAll(async () => { await api?.close(); await pg?.stop(); fs.rmSync(files, { recursive: true, force: true }); delete process.env.FILES_DIR; delete process.env.DICT_ROW_SIG_KEY; });
+
+  it('[BH-excel-import-076][F-1352] 용어명을 고친 재판정 — T-UNKWORD 사유에 미등록 단어명(처음부터 미등록인 행과 같은 사유)', async () => {
+    const id = await up('tmod', 'term', ['용어명', '도메인명', '설명'], [['고객 번호', '명V20', '이름 고칠 용어'], ['고객없는말쀍', '명V20', '처음부터 미등록']]);
+    const before = await rows(id);
+    expect(before.map((r) => r.st)).toEqual(['err', 'err']);
+    expect(before[1]!.why).toMatch(/^미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요$/);
+    const r = await fix(id, [{ n: 1, values: { name: '고객없는말쀍' } }]);
+    expect(r.status, r.raw).toBe(200);
+    const after = (await rows(id))[0]!;
+    expect(after).toMatchObject({ st: 'err', rule: 'T-UNKWORD' });
+    expect(after.why).toBe(before[1]!.why);
+  });
+
+  it('[BH-excel-import-075][F-1351] 도메인 — 길이를 고치면 도메인명과 영문약어명 끝이 다시 계산되고 행 값 · fixed(파일 값)에 영문약어명이 실린다', async () => {
+    const id = await up('tmod', 'domain', ['도메인 그룹', '데이터 타입', '길이', '설명', '도메인명'], [['명', 'V', '91', '고칠 도메인', '명V91']]);
+    const first = (await rows(id))[0]!;
+    expect(first.values).toMatchObject({ name: '명V91', abbr: 'NM_V91' });
+    const r = await fix(id, [{ n: 1, values: { len: '93' } }]);
+    expect(r.status, r.raw).toBe(200);
+    const after = (await rows(id))[0]!;
+    expect(after.values).toMatchObject({ name: '명V93', abbr: 'NM_V93', len: '93' });
+    expect(after.fixed).toMatchObject({ name: '명V91', abbr: 'NM_V91', len: '91' });
+  });
+
+  it('[MD-09][F-1350] 분해 후보 선택 — 고른 분해로 약어를 다시 계산하지만 고친 칸(fixed)으로 남기지 않는다(목업: 후보 선택은 선택만)', async () => {
+    await O(`insert into dict.words (id, src, name, abbr, chosung) values ('W-21', 'org', '뷁톳', 'JXAQ', ''), ('W-22', 'org', '숍뎅', 'KXBQ', ''), ('W-23', 'org', '뷁', 'GXCQ', ''), ('W-24', 'org', '톳숍뎅', 'HXDQ', '')`);
+    const id = await up('tmod', 'term', ['용어명', '도메인명', '설명'], [['뷁톳숍뎅', '명V20', '분해 후보 둘']]);
+    const before = (await rows(id))[0]!;
+    expect(before.st).toBe('pick');
+    const at = (before.cands as string[]).findIndex((c) => c.startsWith('뷁톳+숍뎅'));
+    const r = await req('POST', `/dict-batches/${id}/fixes`, 'tmod', { ifMatch: await rev(id), body: { source: 'pick', edits: [{ n: 1, pick: at }] } });
+    expect(r.status, r.raw).toBe(200);
+    const after = (await rows(id))[0]!;
+    expect(after.values.abbr).toBe('JXAQ_KXBQ');
+    expect(after.fixed).toBeNull();
+  });
+
+  it('[BH-excel-import-033][F-1315] 열 매핑 @desc+ — 그 열을 설명 끝에 ‘머리글: 값’으로 덧붙여 다시 읽는다, 코드값 묶음은 400', async () => {
+    const id = await up('tmod', 'word', ['단어명', '영문약어', '영문명', '단어설명', '비고'], [['완화', 'MTGT', 'mitigation', '위험을 줄임', '2차 검토']]);
+    expect((await rows(id))[0]!.values.desc).toBe('위험을 줄임');
+    const r = await req('PUT', `/dict-batches/${id}/mapping`, 'tmod', { ifMatch: await rev(id), body: { overrides: { 4: DICT_BATCH_DESC_APPEND } } });
+    expect(r.status, r.raw).toBe(202);
+    expect(await work(id)).toBe('ready');
+    expect((await rows(id))[0]!.values.desc).toBe('위험을 줄임\n비고: 2차 검토');
+    const hm = (await req('GET', `/dict-batches/${id}`, 'tmod')).body as { headerMap: { columns: Array<{ index: number; status: string }> } };
+    expect(hm.headerMap.columns.find((c) => c.index === 4)).toMatchObject({ status: 'append' });
+    const cid = await up('tmod', 'code', ['코드명', '코드값', '코드값명', '비고'], [['상태', '01', '하나', 'x']]);
+    const bad = await req('PUT', `/dict-batches/${cid}/mapping`, 'tmod', { ifMatch: await rev(cid), body: { overrides: { 3: DICT_BATCH_DESC_APPEND } } });
+    expect(bad.status, bad.raw).toBe(400);
+    expect(bad.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'overrides' });
+  });
+
+  it('[BH-excel-import-087][BH-excel-import-088][F-1324] 행 dupOf(사전의 같은 이름 항목) · fixes itemId — dupOf면 기존 항목 변경으로, 다른 ID는 400, null은 새 항목으로 다시 판정', async () => {
+    const id = await up('tmod', 'word', ['단어명', '영문약어', '영문명', '단어설명'], [['산출물', 'DLVR', 'deliverable', '새 약어'], ['완충', 'BUFR', 'buffer', '']]);
+    const [a, b] = await rows(id);
+    expect(a).toMatchObject({ st: 'err', rule: 'X-NAMEDUP', itemId: null, dupOf: 'W-3' });
+    expect(b!.dupOf).toBeNull();
+    const wrong = await fix(id, [{ n: 1, itemId: 'W-1' }]);
+    expect(wrong.status, wrong.raw).toBe(400);
+    expect(wrong.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'itemId' });
+    const code = await fix(id, [{ n: 2, itemId: 'W-2' }]);
+    expect(code.status).toBe(400);
+    const ok = await fix(id, [{ n: 1, itemId: 'W-3' }]);
+    expect(ok.status, ok.raw).toBe(200);
+    const now = (await rows(id))[0]!;
+    expect(now).toMatchObject({ st: 'chg', itemId: 'W-3', dupOf: null });
+    expect(now.old).toMatchObject({ abbr: 'DLVRBL' });
+    // 다시 ID를 지우면 새 항목으로 다시 판정 — 같은 이름이라 다시 X-NAMEDUP(dupOf W-3)
+    const clear = await fix(id, [{ n: 1, itemId: null }]);
+    expect(clear.status, clear.raw).toBe(200);
+    expect((await rows(id))[0]).toMatchObject({ st: 'err', rule: 'X-NAMEDUP', itemId: null, dupOf: 'W-3' });
+  });
+
+  it('[BH-excel-import-123][TP4101-07] 신청 — 결재 재검사(신청 목록 전체)에서 막힐 항목이 있으면 문서를 만들지 않고 행을 오류로 저장(커밋) · 409 CONFLICT_STATE recheck_blocked(count · rowCount)', async () => {
+    // 같은 약어의 새 단어 둘 — 행 판정(한 행씩)은 통과, 신청 목록 전체 검사(약어를 다른 항목이 씀)는 막는다
+    const id = await up('tmod', 'word', ['단어명', '영문약어', '영문명', '단어설명'], [['재검사가', 'RCHK', 'recheck a', ''], ['재검사나', 'RCHK', 'recheck b', ''], ['재검사다', 'RCHD', 'recheck c', '']]);
+    expect((await rows(id)).map((r) => r.st)).toEqual(['new', 'new', 'new']);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    expect(plan.status, plan.raw).toBe(200);
+    const docsBefore = (await O('select count(*)::int n from appr.documents')).rows[0].n as number;
+    const r0 = await rev(id);
+    const s = await req('POST', `/dict-batches/${id}/submit`, 'tmod', { ifMatch: r0, idem: `s-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+    expect(s.status, s.raw).toBe(409);
+    expect(s.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'recheck_blocked', count: 2, rows: [1, 2], rowCount: 2 } });
+    const d = s.body.detail as { count: number; items: Array<{ name: string; problems: string[] }>; rowCount: number };
+    expect(d.items.map((x) => x.name)).toEqual(['재검사가', '재검사나']);
+    expect(d.items[0]!.problems[0]).toMatch(/약어 RCHK/);
+    expect(dictBatchRecheckToast(d)).toMatch(/^결재 재검사에서 막힐 항목이 2건 있습니다 — 재검사가: .+ 그 2행을 오류로 돌려 결과 검토를 열었습니다\. 고친 뒤 신청하세요$/);
+    // 문서는 만들지 않았고, 행 오류 · 집계 · rev는 커밋됐다
+    expect((await O('select count(*)::int n from appr.documents')).rows[0].n).toBe(docsBefore);
+    const after = await rows(id);
+    expect(after.map((r) => [r.st, r.rule])).toEqual([['err', 'W-DUPABBR'], ['err', 'W-DUPABBR'], ['new', null]]);
+    expect(after[0]!.why).toMatch(/^약어 RCHK/);
+    expect(await rev(id)).toBe(r0 + 1);
+    const b = (await req('GET', `/dict-batches/${id}`, 'tmod')).body.batch as { status: string; counts: { err: number; new: number } };
+    expect(b).toMatchObject({ status: 'ready', counts: { err: 2, new: 1 } });
+  });
+
+  it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
+    const base = await req('GET', '/dict-readiness', 'tmod');
+    expect(base.status, base.raw).toBe(200);
+    const words = (await O("select count(*)::int n from dict.words where status = 'active'")).rows[0].n as number;
+    expect(base.body).toEqual({ words, wordsOrg: words, terms: 0, termsOrg: 0, pendAdds: expect.any(Number) });
+    const p0 = base.body.pendAdds as number;
+    // tmod가 단어 추가 신청 — 신청자 · 결재선(DA)은 센다, 다른 모델러(결재 중 문서를 볼 수 없음)는 세지 않는다
+    const id = await up('tmod', 'word', ['단어명', '영문약어', '영문명', '단어설명'], [['준비도', 'RDNS', 'readiness', '']]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    const s = await req('POST', `/dict-batches/${id}/submit`, 'tmod', { ifMatch: await rev(id), idem: `s-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+    expect(s.status, s.raw).toBe(201);
+    expect((await req('GET', '/dict-readiness', 'tmod')).body.pendAdds).toBe(p0 + 1);
+    expect((await req('GET', '/dict-readiness', 'tda')).body.pendAdds).toBeGreaterThanOrEqual(1);
+    const other = (await req('GET', '/dict-readiness', 'tmod2')).body.pendAdds as number;
+    expect(other).toBe(0);
+  });
+});

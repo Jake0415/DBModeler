@@ -76,6 +76,8 @@ export class DictIndex {
       add(this.byName.get(n));
       add(this.forbid.get(n));
     }
+    // 도메인 영문약어명 = 분류(도메인 그룹) 단어 약어 + _{타입}{길이}(rules classifyDictRow — F-1351 · BH-excel-import-075, D-131 ①)
+    if (kind === 'domain') add(this.byName.get((v.dg ?? '').trim()));
     if (kind === 'word') {
       const abbr = (v.abbr ?? '').trim();
       add(this.wordAbbr.get(abbr));

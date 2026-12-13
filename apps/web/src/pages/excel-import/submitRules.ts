@@ -183,6 +183,12 @@ export const ACTOR_GONE = '다른 탭에서 사용자가 바뀌었습니다 — 
 export const SAVED_TAB = '저장 안 함 · 다른 탭 변경';
 export const SAVED_ACTOR = '저장 안 함 · 사용자 바뀜';
 export const SAVED_POLICY = '저장 안 함 · 검수 기준 바뀜';
+/**
+ * 신청 409 CONFLICT_STATE(detail.reason = recheck_blocked — BH-excel-import-123 · 조각 DictBatchRecheckBlocked): 결재 재검사에서 막힐 항목의 행을 서버가 오류로 저장했다.
+ * 화면은 5단계 오류 필터로 열고 domain dictBatchRecheckToast(detail — 건수 count · 행 수 rowCount)를 띄운다
+ */
+export const isRecheckBlocked = (code: string, detail: unknown): boolean =>
+  code === 'CONFLICT_STATE' && !!detail && typeof detail === 'object' && (detail as { reason?: unknown }).reason === 'recheck_blocked';
 /** 한 행 고치기 409 CONFLICT_STATE(detail.reason = policy) — 몇 행만 새 기준으로 판정하지 않는다. 묶음 전체를 다시 검증 */
 export const policyMovedToast = (d: { from?: number; to?: number }): string => `검증한 뒤 검수 기준이 v${d.from ?? '?'} → v${d.to ?? '?'}로 바뀌었습니다 — [다시 검증]한 뒤 고치세요`;
 /** 보류가 풀리며 서버가 묶음을 스스로 다시 읽는 중(detail.status = reading) */
