@@ -1371,3 +1371,8 @@
 | F-1364 | TP4103-10 상단 바 기관명이 빌드 설정값(ORG_NAME) 그대로 — orgGetInfo로 읽고 저장 직후 반영(TopBar.tsx:152) | 중간 | 107(홈 · 셸) | P4 |
 | F-1365 | TP4103-03 사업 기간 변경 확인 창의 ‘기한이 바뀔 계정 수’ — 계약에 수를 주는 칸 없음(목업 settings.html:778). 103은 수치를 빼고 결과 usersUpdated로 안내. 계약(close-plan처럼 기간 변경 미리보기) 필요 | 낮음 | 201 계약 | P4 |
 | F-1366 | packages/rules highRoleGate — 높은 역할 담당을 ‘전체’로 넓힐 때 applyNow.systems를 빈 목록으로 줘 지금 담당이 지워질 수 있음. 102는 iam에서 지금 담당을 유지하도록 막음 → rules에서 바로잡기(D-133 ②) | 중간 | 다음 계약 작업(201) | P4 |
+| F-1367 | T-P4-109 QA — BH-approvals-009 결재함에 검수 기준 변경 제안 띠(#pol-props-note)가 제품에 없음(e2e/behaviors/p4-109-approvals.spec.ts 실패, D-134 ③) | 높음 | 106(결재함 같은 파일) | P4 |
+| F-1368 | T-P4-109 QA — BH-import-excel-080 테이블 탭 점검이 ‘오류 — 등록 불가’로 보이고 목업 471의 ‘중복 — 등록 불가’ + 근거 문구가 없음(p4-109-import-excel.spec.ts 실패) | 높음 | T-P4-109f(FE 수정) | P4 |
+| F-1369 | T-P4-109 QA — BH-outputs-006 최신 확정본 연결이 제품은 &ver=N, 목업 151은 &snap=<문서>(p4-109-area.spec.ts 실패 예상) | 중간 | T-P4-109f(FE 수정) | P4 |
+| F-1370 | T-P4-109 — 메모리 부족으로 못 돈 E2E(p4-109-import-excel 다시 실행 · p4-109-area · req-g6b16-a MD-41(102 뒤) · req-g6b16-c SC-40)를 main에서 파일 하나씩 실행 | 높음 | 조정자(102 병합 뒤) | P4 |
+| F-1371 | T-P4-109 — API로 만들 수 없어 시험하지 않은 갈래: BH-term-wizard-083 열람 권한 밖 · 원래 논리명, BH-ddl-002 결재 문서 없는 확정본 — P4 G6 사람 확인 목록 | 낮음 | P4 G6 | P4 |
