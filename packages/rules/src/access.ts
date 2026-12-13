@@ -116,6 +116,13 @@ export const delegActive = (x: Actor, today: string): boolean =>
 export const delegatorsOf = (ctx: RulesCtx, u: Actor): Actor[] =>
   ctx.users.filter((x) => x.id !== u.id && delegActive(x, ctx.today) && x.deleg!.to === u.id);
 
+/**
+ * 지금 이 사람에게 위임했고 이 사람이 대리 자격(delegAgentFits)을 갖춘 원 담당자들 — 목록 조건(docVisibility) · 상세 · 대리 실행이 같은 자격을 본다(TP4201-R01).
+ * 대리인의 조회 범위가 줄어 원 담당자 담당을 못 덮으면 빠진다.
+ */
+export const fitDelegatorsOf = (ctx: RulesCtx, u: Actor): Actor[] =>
+  delegatorsOf(ctx, u).filter((x) => delegAgentFits(x, u));
+
 /** 이 사람이 자기 자격으로(위임 없이) 이 문서의 이 단계를 처리할 수 있는가 — 자기 승인 정책 · 독립성 포함 */
 export function canUserActDirect(ctx: RulesCtx, u: Actor | undefined, d: ApprovalDoc, step: Step): boolean {
   return usable(u, ctx.today) && actSelf(ctx, u, d, step);
