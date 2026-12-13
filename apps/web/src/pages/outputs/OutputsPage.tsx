@@ -460,6 +460,15 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       const refused = goRefusedOf(r.status, r.error, selSnap);
       if (refused) {
         toast(refused.text, 'danger');
+        // 조회 범위 밖(FORBIDDEN_SCOPE) — 서버가 이미 이 영역을 볼 수 없다고 했으므로 바로 범위 오류 화면으로(TP2703b-03 · G4F3).
+        // 계정 정보는 지금 다시 읽지 않고 낡음 표시만 한다(셸로 돌아오면 다시 읽음): 바로 읽으면 범위가 바뀐 계정 전환(캐시 전체 reset)이
+        // 오류 화면 이동보다 먼저 끝나 영역 · 시스템 재조회 실패(404) 화면이 이동을 덮는다
+        if (r.error.code === 'FORBIDDEN_SCOPE') {
+          void qc.invalidateQueries({ queryKey: ME_QUERY_KEY, refetchType: 'none' });
+          const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search), { need: NEED_VIEW, what: `${system!.name} 산출물` });
+          if (to) nav(to.to, { replace: true, state: to.state });
+          return;
+        }
         if (refused.reMe) void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
         // 사본 열람이 거절됐으면 주소로 열었든 목록에서 골랐든 바로 선택지에서 빼고 확정본으로(G6F5-R1-02). 그 사본은 다시 묻지 않는다 —
         // 사본 확인 · 그 사본의 준수율 재조회가 다시 403을 받아 오류 화면으로 가거나 알림이 겹치지 않게
