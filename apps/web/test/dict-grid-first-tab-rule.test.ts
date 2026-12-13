@@ -104,6 +104,63 @@ describe('[F-1343][F-1325] 첫 탭 규칙 firstTabOf — 작성 방식 × 주소
   });
 });
 
+// T-P4-003c 수정 4 — ‘사용자가 고른 탭’ 축(TP4003c-03 · TP4003c-R14). 읽는 사이 고른 탭은 주소 tab · ?ids= 첫 행보다 우선이라
+// 기대값은 (작성 방식, 행, 고른 탭)으로 정해지고 주소 tab 4가지 모두에 같다. 고른 탭이 도메인분류인데 바구니 변경 보기면
+// 변경 보기에 도메인분류 표가 없으므로 진입 보정(목업 864 · 989)대로 첫 변경 행 종류(도메인 · 바구니 B), 그 밖은 고른 탭 그대로.
+// [작성 방식, 행, 고른 탭, 기대 탭, 기대 찾기 종류(null = 바꾸지 않음)]
+const PICKED: ReadonlyArray<[ModeP, RowsP, GridKind, GridKind, string | null]> = [
+  ['new', 'D', 'word', 'word', null],
+  ['new', 'W', 'word', 'word', null],
+  ['new', 'N', 'word', 'word', null],
+  ['new', 'B', 'word', 'word', null],
+  ['new', 'D', 'class', 'class', null],
+  ['new', 'W', 'class', 'class', null],
+  ['new', 'N', 'class', 'class', null],
+  ['new', 'B', 'class', 'class', null],
+  ['edit', 'D', 'word', 'word', 'word'],
+  ['edit', 'W', 'word', 'word', 'word'],
+  ['edit', 'N', 'word', 'word', 'word'],
+  ['edit', 'B', 'word', 'word', 'word'],
+  ['edit', 'D', 'class', 'class', null],
+  ['edit', 'W', 'class', 'class', null],
+  ['edit', 'N', 'class', 'class', null],
+  ['edit', 'B', 'class', 'class', null],
+  ['basket', 'D', 'word', 'word', null],
+  ['basket', 'W', 'word', 'word', null],
+  ['basket', 'N', 'word', 'word', null],
+  ['basket', 'B', 'word', 'word', 'word'],
+  ['basket', 'D', 'class', 'class', null],
+  ['basket', 'W', 'class', 'class', null],
+  ['basket', 'N', 'class', 'class', null],
+  ['basket', 'B', 'class', 'domain', 'domain'],
+  ['', 'D', 'word', 'word', 'word'],
+  ['', 'W', 'word', 'word', 'word'],
+  ['', 'N', 'word', 'word', null],
+  ['', 'B', 'word', 'word', null],
+  ['', 'D', 'class', 'class', null],
+  ['', 'W', 'class', 'class', null],
+  ['', 'N', 'class', 'class', null],
+  ['', 'B', 'class', 'class', null],
+];
+
+describe('[TP4003c-R14][TP4003c-03] 첫 탭 규칙 firstTabOf — 사용자가 고른 탭 축(작성 방식 × 행 × 고른 탭 × 주소 tab)', () => {
+  it('표는 4 × 4 × 2 = 32 조합을 빠짐없이 적었다(주소 tab 4가지는 각 줄에서 모두 본다 — 128 조합)', () => {
+    expect(new Set(PICKED.map(([m, r, p]) => `${m}|${r}|${p}`)).size).toBe(32);
+  });
+  it.each(PICKED)('mode=%s 행=%s 고른 탭=%s → 탭 %s · 찾기 종류 %s', (mode, rows, picked, wantTab, wantQk) => {
+    for (const tab of ['class', 'word', 'domain', ''] as const) {
+      expect(firstTabOf({ ...inputOf(mode, tab, rows), picked }), `주소 tab=${tab}`).toEqual({ tab: wantTab, qk: wantQk });
+    }
+  });
+  it('[TP4003c-R14] 단어 변경 행 바구니(?mode=basket&tab=word) · 읽는 사이 도메인분류를 고름 → 첫 변경 행 종류(단어) · 찾기 종류 단어', () => {
+    const W = er('word', 'W-1');
+    expect(firstTabOf({ mode: 'basket', saved: 'class', urlTab: 'word', ids: false, added: [], edit: [], bk: { view: 'edit', edit: [W] }, picked: 'class' })).toEqual({ tab: 'word', qk: 'word' });
+  });
+  it('[TP4003c-R14] 변경 보기에 변경 행이 없으면(빈 변경 목록) 도메인분류 대신 단어(목업 864)', () => {
+    expect(firstTabOf({ mode: 'basket', saved: 'class', urlTab: null, ids: false, added: [], edit: [], bk: { view: 'edit', edit: [] }, picked: 'class' })).toEqual({ tab: 'word', qk: 'word' });
+  });
+});
+
 describe('[F-1343] 첫 탭 규칙 firstTabOf — 함께 오는 경우', () => {
   const bkD = { view: 'edit' as const, edit: [er('domain', 'D-1')] };
   it('[TP4003c-R12] ?ids=<용어>&mode=basket&tab=class · 바구니 변경 보기 → 첫 변경 행 종류(도메인) — 고칠 행(용어)이 아니다', () => {

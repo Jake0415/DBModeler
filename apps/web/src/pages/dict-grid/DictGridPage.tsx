@@ -665,9 +665,12 @@ function DictGridInner() {
     if (ids.length)
       void loadEdits(ids.map((id) => ({ id }))).then((L) => {
         if (!alive.current) return;
-        added = L.added;
+        // 실제로 새로 넣는 행만 — 이미 고칠 행에 있는 항목 · 주소에 두 번 적힌 항목은 건너뛴다(목업 958 addEditIds · TP4003c-R15).
+        // 첫 탭 규칙은 이 행으로 정한다: 모두 건너뛰었으면 마지막 저장 행 종류(목업 982)
+        const have = new Set(SR.current.edit.map((e) => e.id));
+        added = L.added.filter((r) => !have.has(r.id) && !!have.add(r.id));
         // 요청을 시작한 뒤 작성 방식을 바꿨거나 값을 넣었어도 고칠 목록에는 넣는다(TPG6F04-04)
-        finish(L.added, null);
+        finish(added, null);
         if (L.bad.length) toast(`고칠 수 없는 항목은 넣지 않았습니다: ${L.bad.join(', ')}`, 'info');
       });
     if (openBk)

@@ -7,7 +7,7 @@ import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
-import { editTabOf, freshState, type EditRow } from '../src/pages/dict-grid/grid';
+import { editRowOf, editTabOf, freshState, type EditRow } from '../src/pages/dict-grid/grid';
 import { EMPTY_BASKET, writeBasket } from '../src/pages/dictionary/request/basket';
 
 configure({ asyncUtilTimeout: 4000 });
@@ -227,4 +227,55 @@ describe('[TP4003c-R12][F-1343] ?ids= 와 바구니 표를 함께 열기 — 응
       expect(qkv()).toBe('term');
     });
   }
+});
+
+// T-P4-003c 수정 4 — 읽는 사이 사용자가 고른 탭에도 바구니 변경 보기 진입 보정을 한다(TP4003c-R14 · 목업 864 · 989)
+describe('[TP4003c-R14][F-1343] 단어 변경 행 바구니를 주소로 열고 상세 응답 전에 도메인분류 탭을 고르기', () => {
+  it('[TP4003c-R14] ?mode=basket&tab=word — 응답 전 도메인분류를 골라도 변경 보기의 첫 변경 행 종류(단어) 탭 · 찾기 종류 단어 · 변경 행이 보인다', async () => {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k1', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', chg: { 설명: ['a', '바꾼 설명'] } }] }, new Date());
+    const WORD = detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2 });
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'W-1', kind: 'word', name: '고객', ver: 2 })], [WORD]);
+    const inner = fakeRequest(d.responder).responder;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let answered = false;
+    const responder: Responder = (url, init) =>
+      new URL(url, 'http://x').pathname === '/api/v1/dictionary/word/W-1' ? held.then(() => inner(url, init)).then((r) => ((answered = true), r)) : inner(url, init);
+    renderApp('/dict-grid?mode=basket&tab=word', responder);
+    await ready();
+    // 응답 전에 도메인분류 탭을 고른다(사용자 동작)
+    fireEvent.click(tabs().find((b) => b.dataset.k === 'class')!);
+    await waitFor(() => expect(selected()).toBe('class'));
+    await act(async () => release());
+    await waitFor(() => expect(answered).toBe(true));
+    await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
+    await waitFor(() => expect(selected()).toBe('word'));
+    expect(qkv()).toBe('word');
+    // 분류 안내가 아니라 변경 표(변경 행)가 보인다
+    expect(screen.queryByText(/도메인분류는 이 화면에서 고치지 않습니다/)).toBeNull();
+    expect(screen.getByDisplayValue('고객')).toBeTruthy();
+  });
+});
+
+// T-P4-003c 수정 4 — 저장본에 이미 있는 행을 가리키는 ?ids= 는 새로 넣은 행이 아니다(TP4003c-R15 · 목업 958 · 982)
+describe('[TP4003c-R15][F-1343] ?ids= 가 저장본의 고칠 행만 가리키면 마지막 저장 행 종류', () => {
+  it('[TP4003c-R15] 저장본 고칠 행 [도메인 D-1, 단어 W-1] · ?ids=D-1 → 중복은 건너뛰고 마지막 저장 행(단어) 탭 · 찾기 종류 단어', async () => {
+    const DOM = detailOf('domain', { id: 'D-1', name: '금액N15', ver: 2 });
+    const WORD = detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2 });
+    localStorage.setItem('neodb-grid-tmod', JSON.stringify({ ...freshState(), mode: 'edit', tab: 'domain', edit: [editRowOf(DOM), editRowOf(WORD)] }));
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 }), searchItem({ id: 'W-1', kind: 'word', name: '고객', ver: 2 })], [DOM, WORD]);
+    let answered = false;
+    const inner = fakeRequest(d.responder).responder;
+    const responder: Responder = (url, init) => {
+      const p = inner(url, init);
+      return new URL(url, 'http://x').pathname === '/api/v1/dictionary/domain/D-1' ? Promise.resolve(p).then((r) => ((answered = true), r)) : p;
+    };
+    renderApp('/dict-grid?ids=D-1', responder);
+    await ready();
+    await waitFor(() => expect(answered).toBe(true));
+    await waitFor(() => expect(selected()).toBe('word'));
+    expect(qkv()).toBe('word');
+    // 같은 행을 두 번 넣지 않는다
+    expect(storedEditIds()).toEqual(['D-1', 'W-1']);
+  });
 });
