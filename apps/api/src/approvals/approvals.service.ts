@@ -1254,8 +1254,13 @@ export class ApprovalsService {
   }
 }
 
-/** 문서가 지금 단계에 들어온 시각(TP4202-R02) — 이력 중 다른 단계에서 한 마지막 처리(그 처리로 지금 단계에 왔다), 없으면 첫 이력(신청) · 문서 생성 시각 */
-function stepEnteredAt(d: { step: string; createdAt: Date }, hist: readonly HistRow[]): Date {
-  for (let i = hist.length - 1; i >= 0; i--) if (hist[i]!.step !== d.step) return hist[i]!.at;
+/**
+ * 문서가 지금 단계에 (다시) 들어온 시각(TP4202-R02) — 이력을 뒤에서부터 보아 단계를 옮긴 마지막 이력, 없으면 첫 이력(신청) · 문서 생성 시각.
+ * 단계를 옮긴 이력 = ① 다른 단계에서 한 처리(승인 · 반려 · 회수는 처리한 단계로 기록 — 그 처리로 지금 단계에 왔다)
+ *   ② 실행 취소(복귀한 단계로 기록 — 다른 단계 · 같은 단계(반려 되돌림) 모두 그 단계 재진입).
+ * 같은 단계에 남는 이력(의견 · 재검사 실패 · 인계 · 할당 필요)은 건너뛴다.
+ */
+export function stepEnteredAt(d: { step: string; createdAt: Date }, hist: readonly HistRow[]): Date {
+  for (let i = hist.length - 1; i >= 0; i--) if (hist[i]!.step !== d.step || hist[i]!.act === APPR_UNDO_HIST_ACT) return hist[i]!.at;
   return hist[0]?.at ?? d.createdAt;
 }

@@ -250,6 +250,56 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       expect([after.step, after.rev, after.history.length]).toEqual(['da', before.rev, before.history.length]);
       expect(await pg.db.select().from(H).where(and(eq(H.docId, id), eq(H.act, 'reject')))).toEqual([]);
     });
+
+    it('[R-08][BH-approvals-111] 실행 취소로 단계에 복귀한 시각 = 단계 재진입(TP4202-R02) — 위임 끝난 뒤 복귀 → 없는 문서와 같은 404 · 위임 중 복귀 → 403 대리 거절', async () => {
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      // 모델 반영 포트(버전 되돌리기)는 관심 밖 — 단계 이동 이력과 판정만 본다
+      svc.model = { ...real, recheckBeforeConfirm: async () => ({ ok: true }), backToEdit: async () => ({ ver: 1 }), backToReview: async () => true } as ModelEffectsPort;
+      const approveThenUndo = async (id: string) => {
+        const a = await req('POST', `/approvals/${id}/approve`, { who: 'tda', ifMatch: (await getDoc('tda', id)).rev, body: {} });
+        expect(a.status, a.raw).toBe(200);
+        expect((a.body as { step: string }).step).toBe('final');
+        const u = await req('POST', `/approvals/${id}/undo`, { who: 'tda', ifMatch: (a.body as { rev: number }).rev });
+        expect(u.status, u.raw).toBe(200);
+        expect((u.body as { step: string }).step).toBe('da');
+      };
+      try {
+        // ① 위임 중에 DA 단계에 배정(신청) → DA 승인으로 넘김 → 위임 끝 → 그 뒤 실행 취소로 DA 단계에 복귀: 대리인은 복귀한 차례를 대리한 적이 없다 → 404
+        expect((await setDeleg('tda', 'tda2')).status).toBe(200);
+        const late = await modelDoc();
+        const a = await req('POST', `/approvals/${late}/approve`, { who: 'tda', ifMatch: (await getDoc('tda', late)).rev, body: {} });
+        expect(a.status, a.raw).toBe(200);
+        expect((a.body as { step: string }).step).toBe('final');
+        expect((await endDeleg('tda')).status).toBe(200);
+        await new Promise((res) => setTimeout(res, 20));
+        const u = await req('POST', `/approvals/${late}/undo`, { who: 'tda', ifMatch: (a.body as { rev: number }).rev });
+        expect(u.status, u.raw).toBe(200);
+        const lb = await getDoc('tda', late);
+        expect([lb.step, lb.history.map((x) => x.act)]).toEqual(['da', ['submit', 'approve', 'final_unassigned', 'undo']]);
+        const r = await req('POST', `/approvals/${late}/reject`, { who: 'tda2', ifMatch: lb.rev, body: { why: '대리 반려' } });
+        const ghost = await req('POST', '/approvals/REQ-2026-9999/reject', { who: 'tda2', ifMatch: lb.rev, body: { why: '대리 반려' } });
+        expect(ghost.status).toBe(404);
+        expect([r.status, r.body], r.raw).toEqual([404, ghost.body]);
+        const la = await getDoc('tda', late);
+        expect([la.step, la.rev, la.history.length]).toEqual(['da', lb.rev, lb.history.length]);
+
+        // ② 위임 중에 실행 취소로 복귀 → 그 뒤 위임 끝: 대리할 수 있던 차례 → 403 대리 거절 · 사유 · 상태 그대로
+        expect((await setDeleg('tda', 'tda2')).status).toBe(200);
+        const inside = await modelDoc();
+        await approveThenUndo(inside);
+        expect((await endDeleg('tda')).status).toBe(200);
+        const ib = await getDoc('tda', inside);
+        const d = await req('POST', `/approvals/${inside}/reject`, { who: 'tda2', ifMatch: ib.rev, body: { why: '대리 반려' } });
+        expect([d.status, d.body.code, reason(d)], d.raw).toEqual([403, 'FORBIDDEN', 'not_delegated']);
+        expect(d.body.message).toBe(`지금 역할(DA)로는 ${inside}의 DA 승인 단계를 처리할 수 없습니다 — ${PROXY_DENY_TEXT.not_delegated}`);
+        expect((d.body.detail as { step?: string }).step).toBe('da');
+        const ia = await getDoc('tda', inside);
+        expect([ia.step, ia.rev, ia.history.length]).toEqual(['da', ib.rev, ib.history.length]);
+      } finally {
+        svc.model = real;
+      }
+    });
   });
 
   describe('감리 감사 조회 범위(F-003 서버 몫)', () => {
