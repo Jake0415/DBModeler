@@ -24,6 +24,8 @@
  * - 절전 복귀(TP4004-04): 30분 넘게 멈췄다 돌아온 첫 입력은 시각을 덮기 전에 만료부터 본다.
  * - 세션 표지(TP4004-R1 · R2): 로그인할 때 새 표지를 쓰고 공유 시각을 비운다 · 로그아웃하면 지운다. 스스로 로그아웃하기 전에 표지가 바뀌었으면(다른 탭이 다시 로그인) 로그아웃하지 않는다.
  */
+import { sessionKeepText, sessionWarnText } from '@neodb/domain';
+
 export const IDLE_MS = 30 * 60e3;
 export const WARN_MS = 25 * 60e3;
 /** 재는 간격(목업 setInterval 15초) · 화면을 연 뒤 첫 재기(300ms) */
@@ -86,17 +88,30 @@ export const SESSION_KEY = 'neodb.idle.session';
 /** 자동 확인을 이미 보낸 ‘세션 표지:마지막 공유 입력 시각’(공유 — 탭 사이에서도 입력마다 한 번, 수정 5 R31). Web Locks 이름으로도 쓴다 */
 export const AUTO_KEY = 'neodb.idle.autoConfirm';
 
-export const KEEP_TEXT = '세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다';
+/**
+ * 세션 남은 시간 값(T-P4-304 — 계약 SessionTiming: /auth/me의 session.idleMin · warnMin, 302가 싣는다).
+ * 입력 없이 warnMs면 알림, idleMs면 만료 화면. 값이 없거나 틀리면(범위 5 ~ 480분 · 1 ~ 30분 · 알림이 만료보다 앞) 기본값 30분 · 5분 전.
+ */
+export interface IdleTiming { idleMs: number; warnMs: number }
+export const DEFAULT_TIMING: IdleTiming = Object.freeze({ idleMs: IDLE_MS, warnMs: WARN_MS });
+const intIn = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+export function timingOf(s: unknown): IdleTiming {
+  if (!s || typeof s !== 'object') return DEFAULT_TIMING;
+  const { idleMin, warnMin } = s as Record<string, unknown>;
+  if (!intIn(idleMin, 5, 480) || !intIn(warnMin, 1, 30) || warnMin >= idleMin) return DEFAULT_TIMING;
+  return { idleMs: idleMin * 60e3, warnMs: (idleMin - warnMin) * 60e3 };
+}
+/** ‘세션을 이어 갑니다 — 다시 n분 …’(n = 알림까지 입력 없는 분) */
+export const keepText = (t: IdleTiming = DEFAULT_TIMING): string => sessionKeepText(Math.round(t.warnMs / 60e3));
+export const KEEP_TEXT = keepText();
 export const KEEP_LABEL = '계속 쓰기';
 /**
  * 알림 문구(목업) — inputIdle = 마지막 입력에서 지난 시간.
  * 남은 시간은 만료 시각(마지막 입력 + 30분)까지 분(올림, 최소 1분 — 목업 app.js Math.max(1, …) 그대로. 타이머가 늦어 1분 안에 떠도 ‘1분 뒤’ — 수정 5 R42).
  * 입력 기준 25분 전에 떴으면(보수적 추정 — D-127) ‘25분’ 대신 실제 입력 없는 분(내림, 최소 1분).
  */
-export const warnText = (inputIdle: number): string => {
-  const when = Math.max(1, Math.ceil((IDLE_MS - inputIdle) / 60e3));
-  return `${when}분 뒤 세션이 끝납니다 — ${inputIdle >= WARN_MS ? 25 : Math.max(1, Math.floor(inputIdle / 60e3))}분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).`;
-};
+export const warnText = (inputIdle: number, t: IdleTiming = DEFAULT_TIMING): string =>
+  sessionWarnText((t.idleMs - inputIdle) / 60e3, inputIdle >= t.warnMs ? Math.round(t.warnMs / 60e3) : Math.max(1, Math.floor(inputIdle / 60e3)));
 
 /** 만료 화면 주소 — 복귀 주소는 만료되는 순간의 경로 · 쿼리 · #(화면 안에서 바뀐 탭 · 고른 항목 그대로 — 14 §4) */
 export const expiredPath = (l: { pathname: string; search: string; hash: string }): string =>
@@ -198,6 +213,8 @@ export interface IdleHooks {
    * 없으면 이 탭에서 바로 보낸다.
    */
   confirmOnce?: (key: string, send: () => void) => void;
+  /** 세션 남은 시간 값(T-P4-304 — 서버 SessionTiming). 없으면 기본값(30분 · 25분 알림) */
+  timing?: () => IdleTiming;
   /** 이 탭의 다른 확인(모델 화면 활동 요청 등)이 답을 기다리는 중 — 알림 전 입력 확인은 보내지 않는다(F-1346 — 같은 입력에 겹쳐 보내지 않게). 없으면 늘 아니라고 본다 */
   busy?: () => boolean;
 }
@@ -233,7 +250,8 @@ export function idleWatch(h: IdleHooks): IdleWatch {
   /** 보수적 추정 — 브라우저 활동과 서버가 확인했을 가장 이른 시각 중 이른 쪽. **알림에만** 쓴다(R21) */
   const base = () => Math.min(latest(), touchedAt() - SEEN_LAG_MS);
   /** 만료 시각은 하나(R32) — 마지막 입력 + 30분. 알림을 언제 띄웠는지와 상관없다(늦은 타이머 · 절전 복귀도 이 시각을 넘기면 바로) */
-  const overdue = (now: number) => now - latest() >= IDLE_MS;
+  const tm = () => h.timing?.() ?? DEFAULT_TIMING;
+  const overdue = (now: number) => now - latest() >= tm().idleMs;
   // 알림 중 입력의 확인을 기다리는 마감 — 그 확인을 보내는 순간 정한 절대 시각(만료 시각 + WAIT_MS, R41)
   let waitUntil = -Infinity;
   /** 만료 시각에 [계속 쓰기] · 입력의 확인 답을 기다리는 중(01) — 마감(waitUntil)까지 */
@@ -262,7 +280,7 @@ export function idleWatch(h: IdleHooks): IdleWatch {
     pingAt = sentAt;
     if (heldInput) {
       // 알림 중 입력의 확인 — 대기 마감을 지금 절대 시각으로 정하고, 그 시각의 재기를 요청과 함께 건다(재기가 늦어도 마감에 끝내게 — R41)
-      waitUntil = latest() + IDLE_MS + WAIT_MS;
+      waitUntil = latest() + tm().idleMs + WAIT_MS;
       h.wake?.(waitUntil - sentAt);
     }
     const mark = h.session?.();
@@ -296,7 +314,7 @@ export function idleWatch(h: IdleHooks): IdleWatch {
         share(held);
       }
       // 알림 중 입력의 확인이 성공 — 이어 간다고 안내(입력 없는 확인이 늦게 와 알림이 필요 없어진 때는 아래 재기에서 조용히 닫는다)
-      if (held && warned && h.now() - base() < WARN_MS) {
+      if (held && warned && h.now() - base() < tm().warnMs) {
         warned = false;
         h.dropWarn();
         h.kept();
@@ -323,12 +341,12 @@ export function idleWatch(h: IdleHooks): IdleWatch {
       else send();
     }
     const idle = now - base();
-    if (idle >= WARN_MS) {
+    if (idle >= tm().warnMs) {
       // 확인 중이면 이른 알림을 미룬다 — 답이 오면 다시 잰다(답이 RETRY_MS 넘게 오지 않으면 띄운다)
       // 이 탭의 다른 확인(모델 화면 활동 요청 — busy)이 답을 기다리는 중이어도 같은 확인 대기로 본다(TPG4F1-02 — 그 확인 때문에 셸 입력 확인을 건너뛰었다)
       if (!warned && !(pinging && now - pingAt < RETRY_MS) && !h.busy?.()) {
         warned = true;
-        h.warn(warnText(inputIdle));
+        h.warn(warnText(inputIdle, tm()));
       }
     } else if (warned && !pinging) {
       // 다른 탭에서 이어 갔다 — 이 탭의 알림만 조용히 닫는다(이어 간다는 안내는 그 탭에서)

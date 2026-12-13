@@ -36,6 +36,8 @@ import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
 import type { InfoDraft, OrgDraft, OrgSync } from './org/orgRules';
+import { AuthBar } from './AuthBar';
+import type { MailDraft } from './authMailRules';
 import { usePageGuide } from '../../shell/PageGuide';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
@@ -194,6 +196,7 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
 
   return (
     <>
+      <AuthBar />
       <div className="page-body u-users">
         <div className="main">
           <div className="flex u-toolbar">
@@ -373,8 +376,10 @@ export function SettingsPage() {
   const [orgSync, setOrgSync] = useState<OrgSync>(null);
   // 기관 정보(기관명 · 기관 사전 이름) 편집값 — 결재 정책과 같은 저장 바(T-P4-103)
   const [orgInfo, setOrgInfo] = useState<InfoDraft | null>(null);
+  // 기관 탭 메일 알림(SMTP 서버 · 발신 주소) 편집값 — 같은 저장 바(T-P4-304 · F-779)
+  const [orgMail, setOrgMail] = useState<MailDraft | null>(null);
   const orgRef = useRef(false);
-  orgRef.current = !!orgDraft || !!orgInfo;
+  orgRef.current = !!orgDraft || !!orgInfo || !!orgMail;
   const orgDirty = useCallback(() => orgRef.current, []);
   const needsConfirm = () => hold.current || sysDrafts.size > 0 || orgRef.current;
   useEffect(() => {
@@ -409,9 +414,9 @@ export function SettingsPage() {
   const leave: Leave = { blocker, report, drafts: sysDrafts, orgDirty };
   // 확인 창 문구 — 사용자 탭에 붙잡을 것이 있으면(또는 시스템 초안이 없으면) 계정 입력 문구, 시스템 초안만 있으면 시스템 변경 문구
   const sysOnly = !uh.holding && sysCount > 0;
-  const orgOnly = !uh.holding && !sysCount && (!!orgDraft || !!orgInfo);
+  const orgOnly = !uh.holding && !sysCount && (!!orgDraft || !!orgInfo || !!orgMail);
   // 탭 점 표시 — 기관 · 시스템 탭에 저장하지 않은 변경 n건(BH-settings-004)
-  const orgN = Object.keys(orgDraft ?? {}).length + Object.keys(orgInfo ?? {}).length;
+  const orgN = Object.keys(orgDraft ?? {}).length + Object.keys(orgInfo ?? {}).length + Object.keys(orgMail ?? {}).length;
   // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(기관 · 시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 #org로)
   const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [{ ...ORG_TAB, dirty: orgN }, { ...SYS_TAB, dirty: sysCount }] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
   const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
@@ -436,7 +441,7 @@ export function SettingsPage() {
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
             {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
-            {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} sync={orgSync} setSync={setOrgSync} info={orgInfo} setInfo={setOrgInfo} />}
+            {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} sync={orgSync} setSync={setOrgSync} info={orgInfo} setInfo={setOrgInfo} mail={orgMail} setMail={setOrgMail} />}
           </TabPanel>
         </>
       )}
@@ -451,6 +456,7 @@ export function SettingsPage() {
             sysDrafts.clear();
             setOrgDraft(null);
             setOrgInfo(null);
+            setOrgMail(null);
             blocker.proceed();
           }}
         />
