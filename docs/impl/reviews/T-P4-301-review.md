@@ -152,3 +152,69 @@
 ```
 
 판정(조정자): R10 일부(높음 — 발급자를 비운 OIDC에서 본문 파싱이 IdP 주소 원문을 잃음) → 수정 5(high, 마지막). R03 저장 API 400 단언 · R11 · R12(중간)는 같은 파일이라 함께. 수정 5 뒤에도 막는 실패가 남으면 조정자 결정(D-xxx).
+
+## 재리뷰 5 (gpt-6.2-sol · high, 커밋 5017cda9)
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  • R10 고침 · 지정된 OIDC 사례에서 저장·조회 후 IdP 주소 원문으로 iss를 비교합니다. 원문은 통과하고 정규화 값은 실패하
+    며, 접속에는 정규화 주소를 씁니다.
+  • R03 고침 · 계약 시험이 앞뒤 공백이 있는 IdP 주소의 저장 계획에서 400 VALIDATION_FORMAT, sso.entryUrl, 저장값 미생성을
+    단언합니다.
+  • R11 고침 · NEODB_SSO_ISSUER를 원문 그대로 검사해 공백과 제어 문자가 섞인 값을 거절합니다.
+  • R12 일부 · 기존 http·urn 사례를 허용하고 urn:kda:idp|bad를 거절합니다. 대괄호 호스트의 URI 문법 검사가 불완전합니다.
+  발급자 순서 · 명시값 → 환경 변수 → OIDC 주소 원문 순서는 docs/arch/05-api-contract.md:346의 빈 칸 보완 규칙과 일치합니
+  다. 선택한 발급자의 정확 일치 비교도 유지돼 설계 §13.6의 계정 연결 기준에 부합합니다. OpenID Connect Discovery §5
+  [TP4301-R13] 높음 · packages/rules/src/auth-sso.ts:217
+  HTTPS://idp.example.test/realm을 넣으면 저장 계획이 200과 대문자 스킴 원문을 반환합니다. 이전 파싱 결과의 소문자 스킴은
+  저장할 수 있었지만, 이제 반환하는 원문은 DB의 대소문자 구분 제약과 응답 스키마를 통과하지 못합니다. 수정 5 지시서
+  12행의 원문 저장을 유지하면서 DB 제약과 요청·응답 스키마의 스킴 검사를 맞추고, 대문자 스킴의 저장·조회 단언을
+  추가하세요. packages/db/migrations/0037_p4_301_auth.sql:62,
+  packages/api-client/contract/fragments/auth-sso.openapi.json:1841
+  [TP4301-R14] 중간 · 후속 · packages/domain/src/auth-sso.ts:172
+  SAML 발급자 검사에서 잘못된 IP 리터럴 http://[abcd]/idp를 허용하고 유효한 IPvFuture 식별자 http://[v1.a]/idp를
+  거절합니다. 대괄호 안을 IPv6 또는 IPvFuture 문법으로 검사하고 두 경계 사례를 단언하세요. RFC 3986 §3.2.2
+  기존 단언과 추적 태그는 유지됐습니다. 단위·계약 시험 89개와 git diff --check가 통과했습니다. DB 통합 시험과 실제 HTTP
+  요청은 실행하지 않았습니다.
+  GPT-6.2-Sol high · ~\orca\workspaces\DBModeler\t-p3-103 · Orca 작업 지시 확인
+```
+
+판정(조정자): R10 · R03 · R11 고침, R12 일부. 남은 높음 R13(수정 5 회귀 — 대문자 스킴 원문이 DB 제약에 걸림) · 중간 R14 → 수정 5회 뒤 조정자 결정 [D-140](../decisions/D-140-p4-301-after-5.md): 채택 + 같은 브랜치 후속 T-P4-301b, 함께 병합.
+
+## 재리뷰 6 — 301b (gpt-6.2-sol · medium, 커밋 83451cca)
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  • R13 고침. 대문자·혼합 스킴의 IdP 주소는 저장 전에 400 VALIDATION_FORMAT (sso.entryUrl)으로 거절됩니다. 소문자
+    https:// 주소는 원문을 보존하며 OpenAPI 설명도 이에 맞게 수정됐습니다.
+  • R14 일부. [abcd]는 거절하고 [v1.a]는 허용합니다. IPv4 표기 뒤에 ::가 붙은 잘못된 IPv6 주소도 통과하는 문제가 남았습니
+    다.
+  [TP4301-R15] 높음 · packages/domain/src/auth-sso.ts:148
+  IdP 주소에 적용할 소문자 스킴 제한이 공용 함수에 들어가면서, 이전에 허용되던 대문자 HTTPS:// 스킴의 명시적 OIDC 발급자
+  와 NEODB_PUBLIC_URL도 거절됩니다. 기존 OIDC 설정이 sso_config_incomplete로 판정되어 로그인이 막힐 수 있습니다. 소문자
+  제한을 sso.entryUrl 입력 검증에 적용하고, 발급자 검증과 콜백 주소 계산에는 기존 스킴 처리 방식을 유지하세요. RFC 3986
+  §3.1
+  [TP4301-R16] 중간 · packages/domain/src/auth-sso.ts:185
+  [192.0.2.1::]를 SAML 발급자 호스트로 허용합니다. :: 양쪽을 합친 배열의 마지막 항목만 확인하므로, IPv4 표기 뒤에 압축 구
+  간이 있어도 통과합니다. IPv4 표기가 원본 IPv6 주소의 마지막 32비트에 해당할 때만 허용하고, 이 경계 사례를 거절 시험에
+  추가하세요. RFC 3986 §3.2.2
+  기존 시험 단언은 약해지지 않았습니다. 83451cca의 도메인 함수와 git diff --check를 확인했습니다. Vitest와 DB 통합 시험은
+  재실행하지 않았습니다. 지정된 이전 리뷰 파일은 4회차까지 있어 5회차 지적은 작업 지시서에 적힌 범위를 기준으로 확인했습
+  니다.
+  GPT-6.2-Sol medium · ~\orca\workspaces\DBModeler\t-p3-103 · Orca 작업 지시 확인
+```
+
+판정(조정자): R13 고침 · R14 일부. 새 R15 높음은 301b가 만든 회귀(대문자 OIDC 발급자 · NEODB_PUBLIC_URL까지 거절 → 로그인 막힘) → 막는 실패, R16(중간 · 같은 파일) 함께 → 301b 수정 1(medium).
+
+## 재리뷰 7 — 301b 수정 1 (gpt-6.2-sol · medium, 커밋 7e253deb)
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  • R15 고침 · packages/domain/src/auth-sso.ts:148, packages/domain/src/auth-sso.ts:356 · sso.entryUrl에만 소문자
+    https://를 요구합니다. 대문자나 혼합 대소문자 스킴의 OIDC 발급자는 원문을 유지하고, NEODB_PUBLIC_URL은 정규화된
+    콜백 URL을 생성합니다.
+  • R16 고침 · packages/domain/src/auth-sso.ts:186 · IPv4 표기는 IPv6 주소의 마지막 32비트에만 허용합니다. IPv4 뒤
+    에 ::나 다른 그룹이 오면 거절합니다.
+  통과. 7e253deb의 변경에서 새 지적이나 기존 단언 약화는 확인되지 않았습니다. Vitest는 프로세스 생성 권한 제한으로 스
+  레드 모드에서 실행했으며, 관련 단위 테스트 70개가 모두 통과했습니다.
+  GPT-6.2-Sol medium · ~\orca\workspaces\DBModeler\t-p3-103 · Fetch Orca task brief
+```
+
+판정(조정자): 통과(0 · 0 · 0 · 0). 301 + 301b 함께 병합(npm install · release-bundle · G4).
