@@ -4,7 +4,7 @@
  */
 import { Fragment, useState, type KeyboardEvent } from 'react';
 import type { ImportChoices, ImportIssue, ModelImport, ModelImportPlan, PlanRelation, PlanTable } from '@neodb/api-client';
-import { LOW_STD, countsOf, isStop, stdEstView, issueBadge, sortIssues, stateBadges, summaryCards, summaryLine, tableCheck } from './importRules';
+import { LOW_STD, countsOf, isStop, stdEstView, issueBadge, sortIssues, stateBadges, summaryCards, summaryLine, tableCheck, tableDups, skipBasisOf } from './importRules';
 import { Link } from 'react-router';
 import { Icon } from '../../shell/icons';
 
@@ -355,7 +355,9 @@ function TableTab({ pre, stop, draftOf, areaName }: { pre: Pre; stop: boolean; d
             const d = draftOf(t.phys);
             const pk = (d?.columns ?? []).filter((x) => x.pk).map((x) => x.phys);
             const ri = pre.plan.plan.relations.filter((r) => low(r.child) === low(t.phys)).length;
-            const chk = tableCheck(t, stop, pk.length > 0);
+            const dups = t.action === 'exclude' ? tableDups(t, pre.issues) : [];
+            const basis = t.action === 'skip' ? skipBasisOf(t, pre.issues) : [];
+            const chk = tableCheck(t, stop, pk.length > 0, dups);
             const diff = t.fileDiff?.items ?? [];
             const link = pre.plan.plan.relations.some((r) => low(r.child) === low(t.phys) && r.parentKind === 'target' && r.status === 'new');
             const id = `xi-df-${i}`;
@@ -368,6 +370,16 @@ function TableTab({ pre, stop, draftOf, areaName }: { pre: Pre; stop: boolean; d
                 <td className="num">{ri || '—'}</td>
                 <td>
                   <span className={`badge ${chk.cls}`.trim()}>{chk.t}</span>
+                  {dups.length ? (
+                    <div className="caption muted u-mt-4">
+                      {dups.map((m, k) => (
+                        <span key={m}>
+                          {k ? <br /> : null}
+                          {m}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                   {t.action === 'skip' ? (
                     <>
                       {diff.length ? (
@@ -381,8 +393,16 @@ function TableTab({ pre, stop, draftOf, areaName }: { pre: Pre; stop: boolean; d
                         <span className="caption muted"> 파일과 같음</span>
                       )}
                       <div className="caption muted u-mt-4">
-                        {t.matches.map((m) => `${areaName(m.areaId)} — ${m.samePhys ? '물리명 일치' : '논리명 일치'}${m.source === 'confirmed' ? ` · v${m.ver ?? ''} 확정본` : ''}`).join(' · ')}
-                        {t.hiddenMatches ? `${t.matches.length ? ' · ' : ''}열람 권한 밖의 업무 영역 ${t.hiddenMatches}곳` : ''}
+                        {basis.length
+                          ? basis.map((m, k) => (
+                              <span key={m}>
+                                {k ? <br /> : null}
+                                {m}
+                              </span>
+                            ))
+                          : null}
+                        {basis.length ? null : t.matches.map((m) => `${areaName(m.areaId)} — ${m.samePhys ? '물리명 일치' : '논리명 일치'}${m.source === 'confirmed' ? ` · v${m.ver ?? ''} 확정본` : ''}`).join(' · ')}
+                        {!basis.length && t.hiddenMatches ? `${t.matches.length ? ' · ' : ''}열람 권한 밖의 업무 영역 ${t.hiddenMatches}곳` : ''}
                       </div>
                       {diff.length ? (
                         <ul className="xi-diff" id={id} hidden={!open[id]}>

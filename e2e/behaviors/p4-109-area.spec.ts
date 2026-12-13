@@ -156,7 +156,9 @@ test('[BH-ddl-002][BH-ddl-033] 결재 중 제출 사본 — 신청자: ‘vN 제
   // 신청자 · 결재 담당자가 아닌 조회만 계정 — 제출 사본 선택지 없음
   const v = await newPage(browser, 'tview');
   await openDdl(v, `area=${A.id}`);
-  await expect(badge(v)).toHaveText(`v2 확정본 · ${A.d2}`);
+  // D-146 — 결재 문서를 볼 수 없는 계정: 배지에 확정본 문서 번호를 숨긴다(F-449)
+  await expect(badge(v)).toHaveText('v2 확정본');
+  await expect(badge(v)).not.toContainText(A.d2);
   expect((await basisLabels(v)).some((x) => x.includes('제출 사본')), 'tview 선택지에 제출 사본 없음').toBe(false);
   // 반려 → 반려 사본 배지
   const da = await apiAs(BASE, 'tda');
