@@ -17,7 +17,7 @@ import { collabCloseReason } from '@neodb/rules';
 import { canView, judgeAccess, rulesCtx } from './access.js';
 import { originAllowed } from './auth/origin.js';
 import { RevocationListener, type UserState } from './auth/revocation.js';
-import { SESSION_COOKIE, judgeSession, loadSession, loadSessionById, parseCookie, toActor, todayStr, userRevoked, type SessionRow } from './auth/session.js';
+import { SESSION_COOKIE, judgeSession, loadSession, loadSessionById, parseCookie, toActor, todayStr, userDenyReason, userRevoked, type SessionRow } from './auth/session.js';
 import { dbUrlWithTimeout, type CollabConfig } from './config.js';
 import { hasPending } from './complete.js';
 import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
@@ -41,6 +41,8 @@ export { isWriteMessage };
 
 
 const notice = (n: ServerNotice): string => JSON.stringify(n);
+/** 세션 · 사람 단위로 닫는 이유(F-1239) — 회수 · 중지 · 로그아웃 = session-revoked, 사용 기한 지남 = account-expired */
+type GoneReason = Extract<DenyReason, 'session-revoked' | 'account-expired'>;
 const deny = (reason: DenyReason, code = 4403): { code: number; reason: DenyReason } => ({ code, reason });
 
 export interface CollabServer {
@@ -85,6 +87,15 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   /** 내부 RPC — 비밀 파일이 없으면 null(아래에서 띄운다) */
   let rpc: RpcServer | null = null;
 
+  /**
+   * 세션 회수 · 세션 행 삭제로 닫을 때의 이유(T-P4-305 · F-1239) — 마지막으로 읽은 사용자가 사용 기한 지남(중지 아님)이면 account-expired,
+   * 그 밖(회수 rev · 중지 · 로그아웃 · 사용자 없음 · 아직 안 읽음)은 session-revoked. worker 만료 처리(D-148)는 rev + 1 · 세션 행 삭제를 함께 하므로
+   * 어느 길(알림 · 세션 행 감시)로 먼저 보아도 같은 이유가 나가게 둘 다 이 함수를 쓴다. 닫는 코드는 둘 다 4401.
+   */
+  const goneWhy = (userId: string, today: string): GoneReason => {
+    const u = users.get(userId)?.user;
+    return u ? userDenyReason(u, today) ?? 'session-revoked' : 'session-revoked';
+  };
   const revoked = (ctx: Ctx, today: string): boolean => {
     const s = users.get(ctx.userId);
     if (!s) return false;
@@ -95,11 +106,12 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
    * 이 연결을 닫을 이유(F-804) — 세션 회수와 ‘역할이 바뀌었지만 여전히 편집할 수 있음’을 @neodb/rules collabCloseReason으로 가른다. 닫지 않으면 null.
    * ctx.actor = 연결이 알던 사용자(회수된 연결의 것은 고치지 않는다).
    */
-  const closeReason = (ctx: Ctx, systemCode: string, today: string): 'session-revoked' | 'role-changed' | null => {
+  const closeReason = (ctx: Ctx, systemCode: string, today: string): GoneReason | 'role-changed' | null => {
     const s = users.get(ctx.userId);
     if (!s) return null;
     const r = collabCloseReason(rulesCtx(today), { was: ctx.actor, now: s.user ? toActor(s.user) : null, revChanged: s.user?.sessRev !== ctx.rev, system: systemCode });
-    return r ?? (revoked(ctx, today) ? 'session-revoked' : null);
+    if (r === 'session-revoked') return goneWhy(ctx.userId, today);
+    return r ?? (revoked(ctx, today) ? goneWhy(ctx.userId, today) : null);
   };
 
   function onUserChanged(s: UserState): void {
@@ -147,7 +159,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
    * 이 판정이 끝나기 전에는 Hocuspocus가 연결을 등록하지 않으므로 그 연결의 메시지는 처리되지 않고(인증 전 대기열) 방송도 받지 않는다.
    */
   async function verifyFresh(ctx: Ctx, documentName: string, doc: Document): Promise<{ readOnly: boolean }> {
-    if (goneSessions.has(ctx.sessionId)) throw deny('session-revoked', 4401);
+    if (goneSessions.has(ctx.sessionId)) throw deny(goneWhy(ctx.userId, todayStr()), 4401);
     const checkedAt = Date.now();
     let row: SessionRow | null;
     try {
@@ -155,12 +167,12 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     } catch {
       throw deny('session-invalid', 4401);
     }
-    if (!row || row.userId !== ctx.userId) { closeSession(ctx.sessionId); throw deny('session-revoked', 4401); }
+    if (!row || row.userId !== ctx.userId) { const why = goneWhy(ctx.userId, todayStr()); closeSession(ctx.sessionId, why); throw deny(why, 4401); }
     users.set(ctx.userId, { userId: ctx.userId, user: row.user });
     const today = todayStr();
     const v = judgeSession(ctx.sessionId, row, Date.now(), today, cfg.sessionIdleMin);
     if ('reason' in v) throw deny(v.reason, 4401);
-    if (row.rev !== ctx.rev || revoked(ctx, today)) throw deny('session-revoked', 4401);
+    if (row.rev !== ctx.rev || revoked(ctx, today)) throw deny(goneWhy(ctx.userId, today), 4401);
     sessionChecked.set(ctx.sessionId, checkedAt);
     ctx.actor = v.actor;
     ctx.expiresAt = v.expiresAt;
@@ -267,18 +279,19 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   // 쓰기 메시지는 매번 · 그 밖은 sessionCheckMs마다 세션 행이 남아 있는지 본다. 없으면 그 세션의 모든 연결을 session-revoked로 닫는다.
   const sessionChecked = new Map<string, number>();
   const goneSessions = new Set<string>();
-  function closeSession(sessionId: string): void {
+  function closeSession(sessionId: string, why: GoneReason = 'session-revoked'): void {
     goneSessions.add(sessionId);
     sessionChecked.delete(sessionId);
-    for (const ctl of ctls.values()) for (const c of ctl.connections()) if (c.context.sessionId === sessionId) ctl.closeConn(c, 4401, 'session-revoked');
+    for (const ctl of ctls.values()) for (const c of ctl.connections()) if (c.context.sessionId === sessionId) ctl.closeConn(c, 4401, why);
   }
   async function sessionStillThere(sessionId: string, userId: string): Promise<boolean> {
     if (goneSessions.has(sessionId)) return false;
     const live = await store.liveSessions([sessionId]);
     if (!live.has(sessionId)) {
       // 회수(역할 변경)는 세션 행도 지운다 — 알림보다 먼저 보았으면 사용자를 다시 읽어 닫는 이유를 맞춘다(F-804)
+      // worker 만료 처리(D-148)도 세션 행을 지운다 — 다시 읽은 사용자가 기한 지남이면 account-expired(F-1239)
       await revocation.refresh(userId);
-      closeSession(sessionId);
+      closeSession(sessionId, goneWhy(userId, todayStr()));
       return false;
     }
     sessionChecked.set(sessionId, Date.now());
@@ -290,7 +303,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
    */
   function assertLive(ctl: DocCtl, c: Conn, ctx: Ctx, today: string): void {
     const why = ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, today)
-      ?? (goneSessions.has(ctx.sessionId) ? 'session-revoked' : ctx.expiresAt <= Date.now() ? 'session-expired' : null);
+      ?? (goneSessions.has(ctx.sessionId) ? goneWhy(ctx.userId, today) : ctx.expiresAt <= Date.now() ? 'session-expired' : null);
     if (why) { ctl.countReject(why); throw deny(why, 4401); }
     const u = users.get(ctx.userId)?.user;
     if (u) ctx.actor = toActor(u);
@@ -429,7 +442,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const c = connection as Conn;
       // 재판정은 등록 전(onAuthenticate)에 끝났다. 그 뒤 알림 처리가 이미 이 연결을 닫을 목록에 넣으므로 여기서는 메모리만 다시 본다
       const ctx0 = context as Ctx;
-      const why0 = closeReason(ctx0, ctx0.systemCode, todayStr()) ?? (goneSessions.has(ctx0.sessionId) ? 'session-revoked' : null);
+      const today0 = todayStr();
+      const why0 = closeReason(ctx0, ctx0.systemCode, today0) ?? (goneSessions.has(ctx0.sessionId) ? goneWhy(ctx0.userId, today0) : null);
       if (why0) { c.close({ code: 4401, reason: why0 }); return; }
       if (!sameInstance(ctx0, c.document) || !ctl || ctl.document !== c.document) { c.close({ code: 4500, reason: 'load-failed' }); return; }
       // 이 연결에만: 서버가 붙인 연결 id(결론 14)
@@ -452,7 +466,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const ctx = context as Ctx;
       const today = todayStr();
       if (!sameInstance(ctx, document)) throw deny('load-failed', 4500); // 재판정하지 않은 인스턴스(수정 3 TP2403R2-01)
-      const why = closeReason(ctx, ctx.systemCode, today) ?? (goneSessions.has(ctx.sessionId) ? 'session-revoked' : null);
+      const why = closeReason(ctx, ctx.systemCode, today) ?? (goneSessions.has(ctx.sessionId) ? goneWhy(ctx.userId, today) : null);
       if (why) throw deny(why, 4401);
       if (ctx.expiresAt <= Date.now()) throw deny('session-expired', 4401);
       const ctl = ctls.get(documentName);
@@ -465,7 +479,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if (ctl && !canView(ctx.actor, ctl.systemCode, today)) throw deny('not-found', 4404);
       // 세션 행(로그아웃 · 토큰 교체) — 쓰기 메시지는 매번, 그 밖은 확인한 지 sessionCheckMs가 지났을 때. 쓰기 구간 밖이라 기다려도 된다
       const stale = Date.now() - (sessionChecked.get(ctx.sessionId) ?? 0) > cfg.sessionCheckMs;
-      if ((stale || isWriteMessage(update)) && !(await sessionStillThere(ctx.sessionId, ctx.userId))) throw deny(closeReason(ctx, ctx.systemCode, today) ?? 'session-revoked', 4401);
+      if ((stale || isWriteMessage(update)) && !(await sessionStillThere(ctx.sessionId, ctx.userId))) throw deny(closeReason(ctx, ctx.systemCode, today) ?? goneWhy(ctx.userId, today), 4401);
     },
 
     // ── 쓰기 게이트 ──
@@ -493,7 +507,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         ctl.reject(c, reason, issues);
       };
       const sessionGone = async (): Promise<boolean> => !(await sessionStillThere(ctx.sessionId, ctx.userId));
-      const goneDeny = () => deny(ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, todayStr()) ?? 'session-revoked', 4401);
+      const goneDeny = () => { const t = todayStr(); return deny(ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, t) ?? goneWhy(ctx.userId, t), 4401); };
       // 참조 사본을 원본 새 판으로 바꾸는 갱신(T-P3-041)만 두 번 돈다 — 첫 판정이 알려 준 원본을 쓰기 구간 **밖에서** 읽고 처음부터 다시 판정한다.
       // 그동안 다른 연결의 쓰기는 지나가고, 이 연결의 뒤 메시지는 Hocuspocus가 이 메시지를 끝낼 때까지 기다린다(한 사람의 편집 차례는 그대로).
       let found: FoundSource[] | null = null;
