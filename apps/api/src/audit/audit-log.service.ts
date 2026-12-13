@@ -82,7 +82,26 @@ function kindCond(kind: AuditListKind | null): SQL | undefined {
   return acts.length ? inArray(t.act, acts) : sql`false`;
 }
 
-const changedKeys = (before: object | null, after: object | null) => [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].sort();
+/** 키 순서와 무관한 JSON 글(객체 키는 정렬, 배열 순서는 그대로) — 바뀐 칸 비교용 */
+const stableJson = (v: unknown): string => {
+  if (v === undefined) return 'undefined';
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  const o = v as Record<string, unknown>;
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(',')}}`;
+};
+
+/**
+ * 바뀐 칸 이름(F-1386 · BH-settings-005) — before · after 키 가운데 값이 실제로 다른 칸만(한쪽에만 있는 칸은 바뀐 칸).
+ * 서비스가 같은 값까지 함께 넘겨도(예: 기관 정보 name · dictName) 바꾸지 않은 칸은 빠진다.
+ */
+export const changedKeys = (before: object | null, after: object | null): string[] => {
+  const b = (before ?? {}) as Record<string, unknown>;
+  const a = (after ?? {}) as Record<string, unknown>;
+  return [...new Set([...Object.keys(b), ...Object.keys(a)])]
+    .filter((k) => !Object.hasOwn(b, k) || !Object.hasOwn(a, k) || stableJson(b[k]) !== stableJson(a[k]))
+    .sort();
+};
 
 /** 감사 로그 목록(읽기만 — 앱 계정은 audit에 SELECT · INSERT만). 감사 로그를 보는 행위는 기록하지 않는다 */
 @Injectable()

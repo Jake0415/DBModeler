@@ -232,6 +232,12 @@ describe('act → 종류(kind 칩) 대응 — apps/api 한 곳', () => {
     expect(actsOfKind('role')).toEqual(expect.arrayContaining(RECORDED_ACTS));
   });
 
+  it('[TP4102f-02] 이름 · 부서 수정 요청 결정 · 취소 감사 = 설정(set) 칩 — 목업 audit.html 62줄 F2 기본값', () => {
+    const PROFILE_ACTS = ['이름 · 부서 수정(본인 요청 승인)', '이름 · 부서 수정 요청 거절', '이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜', '이름 · 부서 수정 요청 취소'];
+    for (const act of PROFILE_ACTS) expect(kindOfAct(act), act).toBe('set');
+    expect(actsOfKind('set')).toEqual(expect.arrayContaining(PROFILE_ACTS));
+  });
+
   it('대응 없는 act는 종류 없음(null — 전체에서만 보인다)', () => {
     expect(kindOfAct('새로 생긴 기록')).toBeNull();
     expect(kindOfAct('constructor')).toBeNull();

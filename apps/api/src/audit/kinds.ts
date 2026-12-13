@@ -66,6 +66,11 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '영구 삭제': 'purge',
   // 목업 F2(62줄)의 기본값 = set
   '내려받기 — 사전 변경 내역': 'set',
+  // T-P4-102f 이름 · 부서 수정 요청 결정 · 취소(apps/api org/admin-requests.service adminDecisionAudit · withdrawProfile) — 목업 F2 기본값 = set
+  '이름 · 부서 수정(본인 요청 승인)': 'set',
+  '이름 · 부서 수정 요청 거절': 'set',
+  '이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜': 'set',
+  '이름 · 부서 수정 요청 취소': 'set',
 });
 
 /** act의 종류 — 표에 없으면 null */
