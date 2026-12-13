@@ -207,11 +207,14 @@ export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<Chec
 /**
  * 앞 행 → 뒤 행의 되돌리기 본문. 값은 바뀐 칸만 앞 값으로, 후보 · 선택도 앞 값으로.
  * 사용 중지 사유(unuseWhy)는 되돌리지 않는다(BH-045 · 090 — 나중에 입력한 사유는 유지).
+ * 계산 칸(kind의 DICT_BATCH_CALC — 도메인명 · 용어 약어)은 싣지 않는다 — 서버는 계산 칸이 든 편집을 통째로 건너뛰고, 앞 값으로 되돌린 칸에서 다시 계산한다(TP4002b-R05).
  */
-export function inverseEdit(before: DictBatchRow, after: DictBatchRow): DictBatchEdit | null {
+export function inverseEdit(before: DictBatchRow, after: DictBatchRow, kind?: DictBatchKind): DictBatchEdit | null {
   const values: DictRowValues = {};
+  const calc = kind ? (DICT_BATCH_CALC[kind] as readonly string[]) : [];
   const keys = new Set([...Object.keys(before.values), ...Object.keys(after.values)]);
   for (const k of keys) {
+    if (calc.includes(k)) continue;
     const a = val(before, k);
     if (a !== val(after, k)) (values as Record<string, string>)[k] = a;
   }

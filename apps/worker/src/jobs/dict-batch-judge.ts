@@ -10,7 +10,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry, type CheckPolicy } from '@neodb/domain';
 import {
-  classifyDictRow, DICT_BATCH_CMP_R, dictRowNewItem, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
+  abbrAfterEdit, classifyDictRow, DICT_BATCH_CMP_R, dictAbbrMark, dictRowNewItem, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
   type DictRowJudgement, type DictRowValuesR,
 } from '@neodb/rules';
 
@@ -141,6 +141,8 @@ export function storedValues(r: Readonly<Record<string, unknown>>): DictRowValue
 export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, unknown>>, env: { index: DictIndex; cur: ReadonlyMap<string, DictRowCurrent> },
   baseOf: ReadonlyMap<string, { ver: number; values: DictRowValuesR }>): DictRowInput {
   const values = storedValues(r);
+  // 도메인 영문약어명(TP4002b-R03 · R05 — rules abbrAfterEdit, 편집 없음): 자동 표시면 지금 분류로 다시 짓고(''), 사람 값 · 표시 없는 옛 행은 저장 값 그대로
+  if (kind === 'domain') values.abbr = abbrAfterEdit({ abbr: values.abbr ?? '', mark: dictAbbrMark(r.fixed) }, null).input;
   const itemId = (r.item_id as string | null) ?? null;
   const itemVer = r.item_ver == null ? null : Number(r.item_ver);
   // 새 항목으로 바꾼 행(TP4002b-02)은 이름 + 약어로 다시 짝짓지 않는다

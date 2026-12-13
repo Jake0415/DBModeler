@@ -361,7 +361,7 @@ export function ReviewStep(props: ReviewStepProps) {
   const record = (label0: Label, before: Map<number, DictBatchRow | undefined>, applied: DictBatchRow[]) => {
     if (!applied.length) return;
     const label = typeof label0 === 'function' ? label0(applied) : label0;
-    const inv = applied.map((a) => (before.get(a.n) ? inverseEdit(before.get(a.n)!, a) : null)).filter((x): x is DictBatchEdit => !!x);
+    const inv = applied.map((a) => (before.get(a.n) ? inverseEdit(before.get(a.n)!, a, kind) : null)).filter((x): x is DictBatchEdit => !!x);
     undoRef.current.push({ id: ++undoSeq.current, label, at: localHhmm(new Date().toISOString()), rows: applied.map((a) => a.n), inv });
     if (undoRef.current.length > 50) undoRef.current.shift();
     setUndoN(undoRef.current.length);

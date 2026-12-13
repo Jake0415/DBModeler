@@ -496,15 +496,18 @@ test('[BH-excel-import-123] 신청 — 결재 재검사에서 막힐 항목이 �
   if (await page.locator('#ack6').isVisible()) await page.locator('#ack6').check();
   await expect(page.locator('#next')).toHaveText('2건 신청');
   await page.locator('#next').click();
-  // 행 사양 그대로(TP4002b-R04 · D-094 §6): 건수 — {이름}: {문제} … 그 m행을 오류로 돌려 결과 검토를 열었습니다. 고친 뒤 신청하세요
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const recheckToast = new RegExp(`^결재 재검사에서 막힐 항목이 2건 있습니다 — ${esc(`${M}재검가`)}: 약어 ZQRCK[^·]+ · ${esc(`${M}재검나`)}: 약어 ZQRCK[^·]+\\. 그 2행을 오류로 돌려 결과 검토를 열었습니다\\. 고친 뒤 신청하세요`);
+  // 행 사양 그대로(TP4002b-R04 · D-094 §6 · excel-import.json BH-excel-import-123): 건수 — {이름}: {문제} … 그 m행을 오류로 돌려 결과 검토를 열었습니다. 고친 뒤 신청하세요
+  //   {문제} = 결재 재검사의 약어 중복 문구 그대로 — 각 항목에 상대 항목 이름(rules checkItem ‘약어 {약어}를 '{상대}'가 씀’). 느슨한 패턴 없이 전체 문장을 단언한다(TP4002b-R04)
+  const dupWhy = (other: string) => `약어 ZQRCK를 '${M}${other}'가 씀`;
+  const recheckToast = `결재 재검사에서 막힐 항목이 2건 있습니다 — ${M}재검가: ${dupWhy('재검나')} · ${M}재검나: ${dupWhy('재검가')}. 그 2행을 오류로 돌려 결과 검토를 열었습니다. 고친 뒤 신청하세요`;
   await expect(toastWith(page, recheckToast)).toBeVisible({ timeout: 30_000 });
+  await expect(toastWith(page, recheckToast).locator('.tx')).toHaveText(recheckToast);
   await expect(step(page)).toContainText('결과 검토');
   await expect(chip(page, 'err')).toHaveAttribute('aria-pressed', 'true');
   await expect(badge(page, 2)).toHaveText('오류');
   await expect(badge(page, 3)).toHaveText('오류');
-  await expect(why(page, 2)).toContainText('약어 ZQRCK');
+  await expect(why(page, 2)).toContainText(dupWhy('재검나'));
+  await expect(why(page, 3)).toContainText(dupWhy('재검가'));
   // 한 행의 약어를 고치면 짝 행도 함께 다시 판정 — 둘 다 신규
   await fixCell(page, 3, 'abbr', 'ZQRCL');
   const c = await apiLogin(baseURL!, 'tmodin');

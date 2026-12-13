@@ -227,7 +227,7 @@ export interface DictRowInput {
   /** 파일 규칙(X-ZERO · X-DUPID) — 그 칸을 고칠 때까지 남는다 */
   fileRule?: { rule: string; bad: string; why: string } | null;
   /**
-   * 도메인 영문약어명이 자동 계산 값인가(TP4002b-03 · R03 · F-1351 · D-131 ①) — 보정 기록의 표시(dictAbbrManual)로 정한다(문자열 비교 안 함).
+   * 도메인 영문약어명이 자동 계산 값인가(TP4002b-03 · R03 · R05 · F-1351 · D-131 ①) — 보정 기록의 자동 표시(abbrAfterEdit · dictAbbrMark)로 정한다(문자열 비교 안 함).
    * true면 지금 값을 버리고 분류 · 타입 · 길이로 처음부터 다시 짓는다(분류 단어가 없으면 짓지 않는다). 없거나 false면 사람이 넣은 약어 — 앞부분을 지키고 끝만 바꾼다.
    */
   abbrAuto?: boolean;
@@ -250,7 +250,7 @@ export const dictRowNewItem = (itemId: string | null | undefined, fixed: unknown
 
 /**
  * 보정 기록(fixed)의 내부 표시(TP4002b-R02 · R03) — 칸 이름이 아니라 '@'로 시작한다. 화면 · 응답(fixed) · 보정본 변경점에는 싣지 않는다(dictFixedCells).
- *  - '@abbr' = 'manual': 도메인 영문약어명을 사람이 넣었다(파일 값 · 칸 고치기). 없으면 자동 계산 약어 — 분류 · 타입 · 길이를 바꾸면 처음부터 다시 짓는다.
+ *  - '@abbr' = 'manual': 수정 2의 사람 약어 표시 — 읽기만(옛 행 호환). 수정 3부터는 자동 표시 '@abbrAuto'(dictAbbrMark · abbrAfterEdit)로 정한다.
  *  - '@088' = '1': 기존 항목 변경으로(088) 붙인 항목 ID — 파일 ID로 돌아와 fixed.id가 없어도 되돌리기(itemId: null)를 받는다.
  */
 export const DICT_FIX_ABBR = '@abbr';
@@ -264,6 +264,71 @@ export function dictFixedCells<T extends Record<string, string>>(fixed: T | null
   const out = Object.fromEntries(Object.entries(fixed).filter(([k]) => !k.startsWith('@'))) as T;
   return Object.keys(out).length ? out : null;
 }
+/**
+ * 도메인 영문약어명의 자동 표시(TP4002b-R03 · R05 — 수정 3 원인 점검). 보정 기록(fixed)의 내부 표시:
+ *  - '@abbrAuto' = '1': 서버가 분류 · 타입 · 길이로 지은 약어 — 분류 · 타입 · 길이를 바꾸거나 다시 검증하면 처음부터 다시 짓는다.
+ *                  '0': 사람이 넣은 약어(자동 값과 같은 문자열이어도) — 앞부분을 지키고 끝(_{타입}{길이})만 바꾼다.
+ *  - 보정 기록이 없는 행 = 처음 판정 그대로 → 자동(도메인 파일 양식에는 영문약어명 열이 없다 — 약어는 늘 서버가 지은 값).
+ *  - 표시 없이 보정 기록만 있는 행(수정 3 이전 옛 행 · 수정 2의 사람 표시 '@abbr') → 사람 값으로 본다(약어를 그대로 둔다).
+ *  - '@abbrPrev': 편집 전 상태(약어 값 + 표시)의 기록 — 최근 DICT_ABBR_PREV_MAX개, JSON [[값, 1|0], …]. 실행 취소(source undo)가 앞 값을 보내면
+ *    그 값의 편집 전 표시를 함께 되돌린다(화면은 표시를 몰라도 된다).
+ */
+export const DICT_FIX_ABBR_AUTO = '@abbrAuto';
+export const DICT_FIX_ABBR_PREV = '@abbrPrev';
+export const DICT_ABBR_PREV_MAX = 20;
+export interface DictAbbrState { abbr: string; auto: boolean }
+export interface DictAbbrMark { auto: boolean; prev: DictAbbrState[] }
+/** 이번 편집 — abbr = 보낸 영문약어명 칸(안 보냈으면 없음), undo = 실행 취소(앞 값을 다시 보냄). null = 편집 없음(다시 검증 · 함께 다시 판정) */
+export interface DictAbbrEdit { abbr?: string | undefined; undo: boolean }
+
+const prevOf = (raw: unknown): DictAbbrState[] => {
+  if (typeof raw !== 'string') return [];
+  try {
+    const a = JSON.parse(raw) as unknown;
+    return Array.isArray(a) ? a.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string').map((x) => ({ abbr: x[0], auto: x[1] === 1 })) : [];
+  } catch { return []; }
+};
+/** 보정 기록 → 자동 표시 · 편집 전 상태 기록 */
+export function dictAbbrMark(fixed: unknown): DictAbbrMark {
+  const f = fixRec(fixed);
+  const has = Object.keys(f).length > 0;
+  return { auto: has ? f[DICT_FIX_ABBR_AUTO] === '1' : true, prev: prevOf(f[DICT_FIX_ABBR_PREV]) };
+}
+/**
+ * 편집 하나 뒤 영문약어명(한 규칙 — API 칸 고치기 · worker 다시 검증이 같이 쓴다). prev = 편집 전 저장 약어 + 표시.
+ * input = 판정(classifyDictRow)에 넣을 약어 — '' 이면 서버가 분류 · 타입 · 길이로 처음부터 짓는다(자동). mark = 편집 뒤 표시 · 기록.
+ *  - 편집 없음(null): 표시 그대로 — 자동이면 다시 짓고, 아니면 저장 값.
+ *  - 약어 칸을 보냄: 값이 있으면 사람 값(자동 값과 같아도), 비우면 자동. 실행 취소면 기록에서 가장 최근의 같은 값을 찾아 그 표시로(없으면 사람 값).
+ *  - 약어 칸을 안 보냄(분류 · 타입 · 길이 등): 표시 그대로.
+ *  - 실행 취소가 아닌 편집은 편집 전 상태를 기록에 쌓는다(바로 앞과 같으면 겹쳐 쌓지 않는다).
+ */
+export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: DictAbbrEdit | null): { input: string; mark: DictAbbrMark } {
+  const was: DictAbbrState = { abbr: prev.abbr, auto: prev.mark.auto };
+  const out = (abbr: string, auto: boolean, hist: DictAbbrState[]) => ({ input: auto ? '' : abbr, mark: { auto, prev: hist } });
+  if (!edit) return out(was.abbr, was.auto, [...prev.mark.prev]);
+  if (edit.undo) {
+    const hist = [...prev.mark.prev];
+    if (edit.abbr === undefined) return out(was.abbr, was.auto, hist);
+    let i = hist.length - 1;
+    while (i >= 0 && hist[i]!.abbr !== edit.abbr) i -= 1;
+    const auto = i >= 0 ? hist[i]!.auto : !edit.abbr.trim();
+    if (i >= 0) hist.splice(i, 1);
+    return out(edit.abbr, auto, hist);
+  }
+  const top = prev.mark.prev[prev.mark.prev.length - 1];
+  const hist = top && top.abbr === was.abbr && top.auto === was.auto ? [...prev.mark.prev] : [...prev.mark.prev, was].slice(-DICT_ABBR_PREV_MAX);
+  if (edit.abbr === undefined) return out(was.abbr, was.auto, hist);
+  return out(edit.abbr, !edit.abbr.trim(), hist);
+}
+/** 보정 기록에 표시 · 기록을 쓴다(수정 2의 사람 표시 '@abbr'는 지운다) — 새 객체 */
+export function dictAbbrMarkSet<T extends Record<string, string>>(fixed: T, mark: DictAbbrMark): T {
+  const out: Record<string, string> = { ...fixed, [DICT_FIX_ABBR_AUTO]: mark.auto ? '1' : '0' };
+  delete out[DICT_FIX_ABBR];
+  if (mark.prev.length) out[DICT_FIX_ABBR_PREV] = JSON.stringify(mark.prev.map((s) => [s.abbr, s.auto ? 1 : 0]));
+  else delete out[DICT_FIX_ABBR_PREV];
+  return out as T;
+}
+
 export interface DictCodeMeta {
   /** 사전에 있는 코드면 ID */
   id: string | null;

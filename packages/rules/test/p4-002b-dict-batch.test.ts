@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
-import { classifyDictRow, dictAbbrManual, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
+import { abbrAfterEdit, classifyDictRow, DICT_ABBR_PREV_MAX, dictAbbrManual, dictAbbrMark, dictAbbrMarkSet, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
 
 /** T-P4-002b — E2E에서 드러난 판정 결함(F-1351 · F-1352) */
 const W = (id: string, name: string, abbr: string): CheckDictEntry => ({ id, kind: 'word', name, abbr, ver: 1, status: 'active' });
@@ -94,5 +94,81 @@ describe('T-P4-002b 수정 1 — 자동 약어 다시 계산 · 새 항목 의�
     const blocked = classifyDictRow(word('가나', 'GANA', { peers: [dictRowItem('word', { name: '다라', abbr: 'GANA' })] }), ctx);
     expect(blocked).toMatchObject({ st: 'err', bad: 'abbr' });
     expect(classifyDictRow(word('가나', 'GANA', { peers: [dictRowItem('word', { name: '다라', abbr: 'DARA' })] }), ctx).st).toBe('new');
+  });
+});
+
+/* ---------- 수정 3(재리뷰 2 TP4002b-R03 · R05 — 원인 점검): 자동 약어 표시(@abbrAuto)가 있을 때만 다시 짓는다 ---------- */
+describe('TP4002b-R03 · R05 도메인 자동 약어 표시 — abbrAfterEdit(편집 전 상태, 편집) 판정 조합 표', () => {
+  const S = (abbr: string, auto: boolean) => ({ abbr, auto });
+  const mk = (fixed: Record<string, string> | null, abbr: string) => ({ abbr, mark: dictAbbrMark(fixed) });
+  it('[TP4002b-R03] 표시 읽기 — 보정 기록 없음 = 처음 판정 그대로(자동), 표시 없이 보정 기록만 있는 옛 행 · 수정 2 사람 표시 = 사람 값', () => {
+    expect(dictAbbrMark(null)).toEqual({ auto: true, prev: [] });
+    expect(dictAbbrMark({})).toEqual({ auto: true, prev: [] });
+    expect(dictAbbrMark({ abbr: '' }).auto).toBe(false);
+    expect(dictAbbrMark({ '@abbr': 'manual' }).auto).toBe(false);
+    expect(dictAbbrMark({ abbr: '', '@abbrAuto': '1' }).auto).toBe(true);
+    expect(dictAbbrMark({ '@abbrAuto': '0' }).auto).toBe(false);
+    expect(dictAbbrMark({ '@abbrAuto': '1', '@abbrPrev': JSON.stringify([['NM_V91', 1], ['A', 0]]) }).prev).toEqual([S('NM_V91', true), S('A', false)]);
+    // 깨진 기록은 빈 기록으로
+    expect(dictAbbrMark({ '@abbrAuto': '1', '@abbrPrev': '{x' }).prev).toEqual([]);
+  });
+  // [편집 전 표시, 편집 전 값, 편집, 기대 판정 입력('' = 다시 짓기), 기대 표시]
+  const table: Array<[string, Record<string, string> | null, string, Parameters<typeof abbrAfterEdit>[1], string, boolean]> = [
+    ['다시 검증(편집 없음) · 자동', null, 'NM_V91', null, '', true],
+    ['다시 검증(편집 없음) · 표시 없는 옛 행', { abbr: '' }, 'NAME_V91', null, 'NAME_V91', false],
+    ['분류만 바꿈 · 자동', { '@abbrAuto': '1' }, 'NM_V91', { undo: false }, '', true],
+    ['분류만 바꿈 · 표시 없는 옛 행', { abbr: '' }, 'NAME_V91', { undo: false }, 'NAME_V91', false],
+    ['분류만 바꿈 · 사람 값', { '@abbrAuto': '0' }, 'NM_V91', { undo: false }, 'NM_V91', false],
+    ['사람이 자동 값과 같은 문자열 입력', null, 'NM_V91', { abbr: 'NM_V91', undo: false }, 'NM_V91', false],
+    ['사람이 다른 값 입력', null, 'NM_V91', { abbr: 'NAME_V91', undo: false }, 'NAME_V91', false],
+    ['사람이 약어를 비움 → 다시 자동', { '@abbrAuto': '0' }, 'NAME_V91', { abbr: '', undo: false }, '', true],
+    ['실행 취소 · 기록에 없는 값 → 사람 값', { '@abbrAuto': '1' }, 'NM_V91', { abbr: 'ZZ_V91', undo: true }, 'ZZ_V91', false],
+  ];
+  it.each(table)('[TP4002b-R03] %s', (_t, fixed, abbr, edit, input, auto) => {
+    const r = abbrAfterEdit(mk(fixed, abbr), edit);
+    expect(r.input).toBe(input);
+    expect(r.mark.auto).toBe(auto);
+  });
+  it('[TP4002b-R05] 자동 NM_V91 → 사람 NAME_V91 → 실행 취소(앞 값 NM_V91) → 자동 표시까지 되돌린다(분류를 바꾸면 다시 짓는다)', () => {
+    const e1 = abbrAfterEdit(mk(null, 'NM_V91'), { abbr: 'NAME_V91', undo: false });
+    expect(e1).toEqual({ input: 'NAME_V91', mark: { auto: false, prev: [S('NM_V91', true)] } });
+    const fx = dictAbbrMarkSet({}, e1.mark);
+    const u = abbrAfterEdit(mk(fx, 'NAME_V91'), { abbr: 'NM_V91', undo: true });
+    expect(u).toEqual({ input: '', mark: { auto: true, prev: [] } });
+    const c = abbrAfterEdit(mk(dictAbbrMarkSet(fx, u.mark), 'NM_V91'), { undo: false });
+    expect(c.input).toBe('');
+    expect(classifyDictRow(dom({ dg: '수량', type: 'V', len: '91', abbr: 'NM_V91' }, { abbrAuto: c.mark.auto }), CTX).values.abbr).toBe('QTY_V91');
+  });
+  it('[TP4002b-R05] 사람 A → 사람 B → 실행 취소(A) → 사람 값 그대로(분류를 바꿔도 A 앞부분 유지)', () => {
+    const a = abbrAfterEdit(mk(null, 'NM_V91'), { abbr: 'AA_V91', undo: false });
+    const b = abbrAfterEdit(mk(dictAbbrMarkSet({}, a.mark), 'AA_V91'), { abbr: 'BB_V91', undo: false });
+    expect(b.mark.prev).toEqual([S('NM_V91', true), S('AA_V91', false)]);
+    const u = abbrAfterEdit(mk(dictAbbrMarkSet({}, b.mark), 'BB_V91'), { abbr: 'AA_V91', undo: true });
+    expect(u).toEqual({ input: 'AA_V91', mark: { auto: false, prev: [S('NM_V91', true)] } });
+    // 한 번 더 실행 취소하면 처음 자동 값으로 — 표시도 자동
+    const u2 = abbrAfterEdit(mk(dictAbbrMarkSet({}, u.mark), 'AA_V91'), { abbr: 'NM_V91', undo: true });
+    expect(u2).toEqual({ input: '', mark: { auto: true, prev: [] } });
+    expect(classifyDictRow(dom({ dg: '수량', type: 'V', len: '91', abbr: 'AA_V91' }, { abbrAuto: u.mark.auto }), CTX).values.abbr).toBe('AA_V91');
+  });
+  it('[TP4002b-R05] 분류를 바꿔 다시 지은 약어를 실행 취소(분류 · 약어 앞 값을 함께 보냄) — 앞 값의 자동 표시를 되돌린다', () => {
+    const c = abbrAfterEdit(mk(null, 'NM_V91'), { undo: false });
+    expect(c.mark.prev).toEqual([S('NM_V91', true)]);
+    const u = abbrAfterEdit(mk(dictAbbrMarkSet({}, c.mark), 'QTY_V91'), { abbr: 'NM_V91', undo: true });
+    expect(u.mark.auto).toBe(true);
+  });
+  it('[TP4002b-R05] 같은 상태는 기록에 겹쳐 쌓지 않고, 기록은 최근 DICT_ABBR_PREV_MAX개만', () => {
+    let m = dictAbbrMark(null);
+    for (let i = 0; i < 3; i += 1) m = abbrAfterEdit({ abbr: 'NM_V91', mark: m }, { undo: false }).mark;
+    expect(m.prev).toEqual([S('NM_V91', true)]);
+    for (let i = 0; i < DICT_ABBR_PREV_MAX + 5; i += 1) m = abbrAfterEdit({ abbr: `A${i}`, mark: m }, { abbr: `A${i + 1}`, undo: false }).mark;
+    expect(m.prev).toHaveLength(DICT_ABBR_PREV_MAX);
+    expect(m.prev.at(-1)).toEqual(S(`A${DICT_ABBR_PREV_MAX + 4}`, false));
+  });
+  it('[TP4002b-R03] dictAbbrMarkSet — 표시 · 기록을 쓰고 수정 2 표시(@abbr)는 지운다, 응답 · 보정본(dictFixedCells)에는 나가지 않는다', () => {
+    const fx = dictAbbrMarkSet({ '@abbr': 'manual', abbr: '' }, { auto: true, prev: [S('NM_V91', false)] });
+    expect(fx).toEqual({ abbr: '', '@abbrAuto': '1', '@abbrPrev': JSON.stringify([['NM_V91', 0]]) });
+    expect(dictAbbrMarkSet({}, { auto: false, prev: [] })).toEqual({ '@abbrAuto': '0' });
+    expect(dictFixedCells(fx)).toEqual({ abbr: '' });
+    expect(dictFixedCells(dictAbbrMarkSet({}, { auto: true, prev: [] }))).toBeNull();
   });
 });

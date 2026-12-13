@@ -87,3 +87,16 @@ describe('[BH-import-excel-089][F-1324] 엑셀 정의서 가져오기 ① 사전
     expect(parts.filter((p) => p.b).map((p) => p.t)).toEqual(['3,296', '13,216', '2']);
   });
 });
+
+describe('[TP4002b-R05] 되돌리기 본문은 계산 칸을 싣지 않는다(서버는 계산 칸이 든 편집을 통째로 건너뛴다 — 다시 계산한다)', () => {
+  it('[TP4002b-R05] 도메인 분류를 바꾼 뒤 되돌리기 — 도메인명(계산 칸)은 빼고 분류 · 영문약어명 앞 값만', () => {
+    const before = row({ n: 0, values: { dg: '명', type: 'V', len: '91', name: '명V91', abbr: 'NM_V91' } });
+    const after = row({ n: 0, values: { dg: '수량', type: 'V', len: '91', name: '수량V91', abbr: 'QTY_V91' } });
+    expect(inverseEdit(before, after, 'domain')).toEqual({ n: 0, values: { dg: '명', abbr: 'NM_V91' } });
+  });
+  it('[TP4002b-R05] 용어 이름을 고친 뒤 되돌리기 — 약어(계산 칸)는 빼고 이름 앞 값만', () => {
+    const before = row({ n: 1, values: { name: '고객명', abbr: 'CUST_NM' } });
+    const after = row({ n: 1, values: { name: '고객번호', abbr: 'CUST_NO' } });
+    expect(inverseEdit(before, after, 'term')).toEqual({ n: 1, values: { name: '고객명' } });
+  });
+});

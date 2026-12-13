@@ -15,7 +15,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, DICT_FIX_088, DICT_FIX_ABBR, dictAbbrManual, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, DICT_FIX_088, dictAbbrMark, dictAbbrMarkSet, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -260,7 +260,7 @@ export class DictBatchService {
         const values = { ...rowValues(row) };
         // 자동 병합한 칸의 파일 값(TP3111-01) — fixed(파일 값)에 병합 값이 아니라 파일 값을 남긴다
         const fileVals = fileValuesOf(values, row.three);
-        const fixed: Record<string, string> = { ...((row.fixed as Record<string, string> | null) ?? {}) };
+        let fixed: Record<string, string> = { ...((row.fixed as Record<string, string> | null) ?? {}) };
         if (row !== row0) {
           // 항목 ID를 바꾼 기록(TP4002b-02): fixed.id = 파일의 항목 ID(없으면 '') — 새 항목 의도(rules dictRowNewItem)가 다음 판정 · 다시 검증에도 남는다. 파일 값으로 돌아오면 지운다
           const fileId = 'id' in fixed ? fixed.id! : (row0.itemId ?? '');
@@ -277,13 +277,18 @@ export class DictBatchService {
           values[k] = v;
           changed.add(k);
         }
-        // 도메인 영문약어명을 사람이 넣었는가(R03) — 값이 바뀌지 않아도(자동 값과 같게 넣어도) 넣었으면 사람 약어, 비우면 자동 약어로 다시 짓는다
-        if (b.kind === 'domain' && e.values && 'abbr' in e.values) {
-          if ((e.values.abbr ?? '').trim()) fixed[DICT_FIX_ABBR] = 'manual'; else delete fixed[DICT_FIX_ABBR];
+        // 도메인 영문약어명 자동 표시(TP4002b-R03 · R05 — rules abbrAfterEdit 한 규칙, worker 다시 검증과 같다): 자동 표시가 있을 때만 바뀐 분류로 처음부터 다시 짓는다.
+        // 사람이 넣으면(자동 값과 같아도) 사람 값, 비우면 자동. 실행 취소는 보낸 앞 값의 편집 전 표시까지 되돌린다(서버가 편집 전 상태를 보정 기록에 남긴다)
+        let abbrAuto = false;
+        if (b.kind === 'domain') {
+          const a = abbrAfterEdit({ abbr: rowValues(row0).abbr ?? '', mark: dictAbbrMark(row0.fixed) },
+            { abbr: e.values && 'abbr' in e.values ? e.values.abbr ?? '' : undefined, undo: input.source === 'undo' });
+          fixed = dictAbbrMarkSet(fixed, a.mark);
+          abbrAuto = a.mark.auto;
         }
         // ID를 바꾸면 파일 규칙(X-DUPID — bad id)을 남기지 않고 다시 판정한다
         if (row !== row0) changed.add('id');
-        work.push({ row, edit: e, values, fixed, changed });
+        work.push({ row, edit: e, values, fixed, changed, abbrAuto });
       }
       // 같은 재판정(07 E3). 파일에서 빠짐 행은 선택 · 사유만 바꾼다
       const judged = new Map<number, DictRowJudgement>();
@@ -307,8 +312,8 @@ export class DictBatchService {
       } else if (live.length) {
         const { ctx, inputs, retired } = await loadBatchJudge(tx, me, rctx, b.kind, live.map((w): StoredRow => ({
           ...toStored({ ...w.row, fixed: w.fixed }), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
-          // 도메인 자동 약어(TP4002b-03 · R03) — 영문약어명을 이번에 고치지 않았고 사람 약어 표시(@abbr)가 없으면 바뀐 분류로 처음부터 다시 짓는다
-          ...(b.kind === 'domain' && !('abbr' in (w.edit.values ?? {})) && !dictAbbrManual(w.fixed) ? { abbrAuto: true } : {}),
+          // 도메인 자동 약어(TP4002b-03 · R03 · R05) — 자동 표시(abbrAfterEdit)가 있으면 바뀐 분류로 처음부터 다시 짓는다
+          ...(b.kind === 'domain' && w.abbrAuto ? { abbrAuto: true } : {}),
         })), { baselineId: b.baselineId, fileOf: b.id, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
         assertSameCheck(b, ctx);
         const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
@@ -828,7 +833,8 @@ function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit): string | null {
 }
 
 /** 보정 한 행의 작업(고친 값 · 파일 값 기록 · 이번에 바꾼 칸) */
-type FixWork = { row: RowRow; edit: FixEdit; values: DictRowValues; fixed: Record<string, string>; changed: Set<string> };
+/** abbrAuto = 도메인 영문약어명 자동 표시(편집 뒤 — rules abbrAfterEdit) */
+type FixWork = { row: RowRow; edit: FixEdit; values: DictRowValues; fixed: Record<string, string>; changed: Set<string>; abbrAuto?: boolean };
 
 /** 고치지 않는 행 — 저장 값 · 보정 기록 그대로 */
 const keepWork = (row: RowRow): FixWork => ({ row, edit: { n: row.n }, values: { ...rowValues(row) }, fixed: { ...((row.fixed as Record<string, string> | null) ?? {}) }, changed: new Set<string>() });

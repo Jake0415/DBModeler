@@ -166,6 +166,8 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     const d = s.body.detail as { count: number; items: Array<{ name: string; problems: string[] }>; rowCount: number };
     expect(d.items.map((x) => x.name)).toEqual(['재검사가', '재검사나']);
     expect(d.items[0]!.problems[0]).toMatch(/약어 RCHK/);
+    // 각 항목의 문제 = 상대 항목 이름 + 약어 중복 문구 그대로(TP4002b-R04 — E2E 토스트 단언과 같은 문장)
+    expect(d.items.map((x) => x.problems[0])).toEqual(["약어 RCHK를 '재검사나'가 씀", "약어 RCHK를 '재검사가'가 씀"]);
     expect(dictBatchRecheckToast(d)).toMatch(/^결재 재검사에서 막힐 항목이 2건 있습니다 — 재검사가: .+ 그 2행을 오류로 돌려 결과 검토를 열었습니다\. 고친 뒤 신청하세요$/);
     // 문서는 만들지 않았고, 행 오류 · 집계 · rev는 커밋됐다
     expect((await O('select count(*)::int n from appr.documents')).rows[0].n).toBe(docsBefore);
@@ -361,6 +363,68 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     // 약어를 비우면 다시 자동 약어 — 지금 분류(수량)로 짓는다
     expect((await fix(id, [{ n: 1, values: { abbr: '' } }])).status).toBe(200);
     expect((await rows(id))[0]!.values.abbr).toBe('QTY_V91');
+  });
+
+  /* ---------- 수정 3(재리뷰 2 TP4002b-R03 · R05 — 원인 점검): 자동 표시(@abbrAuto)가 있을 때만 다시 짓고, 실행 취소는 표시까지 되돌린다 ---------- */
+
+  const fixSrc = async (id: string, source: string, edits: unknown[]) => req('POST', `/dict-batches/${id}/fixes`, 'tmod', { ifMatch: await rev(id), body: { source, edits } });
+  const revalidate = async (id: string) => {
+    const rv = await req('POST', `/dict-batches/${id}/revalidate`, 'tmod', { ifMatch: await rev(id), idem: `rv-${id}-${Math.random()}`, body: {} });
+    expect(rv.status, rv.raw).toBe(202);
+    expect(await work(id)).toBe('ready');
+  };
+  const abbrs = async (id: string) => (await rows(id)).map((r) => r.values.abbr ?? '');
+  const noMarks = async (id: string) => { for (const r of await rows(id)) expect(Object.keys(r.fixed ?? {}).filter((k) => k.startsWith('@'))).toEqual([]); };
+  const domHead = ['도메인 그룹', '데이터 타입', '길이', '설명', '도메인명'];
+
+  it('[F-1351][TP4002b-R03] 표시 없는 옛 행(수정 3 이전 — fixed.abbr만)의 사람 약어 NAME_V91은 다시 검증 · 분류 변경 뒤에도 그대로, 자동 NM_V92는 분류를 수량으로 바꾸면 QTY_V92', async () => {
+    const id = await up('tmod', 'domain', domHead, [['명', 'V', '91', '옛 행', '명V91'], ['명', 'V', '92', '자동', '명V92']]);
+    expect(await abbrs(id)).toEqual(['NM_V91', 'NM_V92']);
+    // 수정 3 이전에 사람이 넣은 약어 — 보정 기록에 파일 값만 있고 표시가 없다
+    await O(`update intake.dict_batch_rows set abbr = 'NAME_V91', fixed = '{"abbr":"NM_V91"}'::jsonb where batch_id = $1 and n = 1`, [id]);
+    await revalidate(id);
+    expect(await abbrs(id)).toEqual(['NAME_V91', 'NM_V92']);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }, { n: 2, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['NAME_V91', 'QTY_V92']);
+    await revalidate(id);
+    expect(await abbrs(id)).toEqual(['NAME_V91', 'QTY_V92']);
+    await noMarks(id);
+  });
+
+  it('[F-1351][TP4002b-R05] 자동 NM_V91 → NAME_V91로 고침 → 실행 취소(앞 값 NM_V91) → 분류를 수량으로 바꾸면 QTY_V91(다시 검증 worker도 같은 값)', async () => {
+    const id = await up('tmod', 'domain', domHead, [['명', 'V', '91', '실행 취소', '명V91']]);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { abbr: 'NAME_V91' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['NAME_V91']);
+    expect((await fixSrc(id, 'undo', [{ n: 1, values: { abbr: 'NM_V91' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['NM_V91']);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
+    await revalidate(id);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
+    await noMarks(id);
+  });
+
+  it('[F-1351][TP4002b-R05] 사람 값 AA_V91 → 다른 사람 값 BB_V91 → 실행 취소(AA_V91) → 분류를 바꿔도 사람 값 AA_V91 유지(다시 검증도)', async () => {
+    const id = await up('tmod', 'domain', domHead, [['명', 'V', '91', '사람 값', '명V91']]);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { abbr: 'AA_V91' } }])).status).toBe(200);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { abbr: 'BB_V91' } }])).status).toBe(200);
+    expect((await fixSrc(id, 'undo', [{ n: 1, values: { abbr: 'AA_V91' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['AA_V91']);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['AA_V91']);
+    await revalidate(id);
+    expect(await abbrs(id)).toEqual(['AA_V91']);
+    await noMarks(id);
+  });
+
+  it('[F-1351][TP4002b-R05] 분류를 바꿔 다시 지은 약어(QTY_V91)를 실행 취소(분류 · 약어 앞 값을 함께 보냄 — 화면 inverseEdit, 계산 칸 도메인명은 빼고) — 자동 표시가 남아 다시 분류를 바꾸면 그 분류로', async () => {
+    const id = await up('tmod', 'domain', domHead, [['명', 'V', '91', '분류 되돌림', '명V91']]);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
+    expect((await fixSrc(id, 'undo', [{ n: 1, values: { dg: '명', abbr: 'NM_V91' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['NM_V91']);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
   });
 
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
