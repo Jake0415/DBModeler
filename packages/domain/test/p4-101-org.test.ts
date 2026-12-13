@@ -9,8 +9,8 @@ import {
 /** T-P4-101 — 사업 · 관리 변경 확인 요청 · 기관 정보의 domain 몫(F-779 · D-017 · D-123 ⑥ ⑦) */
 describe('T-P4-101 관리 변경 확인 요청 — 종류 · 상태 · 기한', () => {
   it('[D-123-7] 종류 = 정책 느슨해짐 · 높은 역할 부여 · 높은 역할 담당 넓히기 · 이름 · 부서 수정(한 표에 합친다)', () => {
-    expect(ADMIN_REQUEST_KINDS).toEqual(['policy_loosen', 'role_grant', 'role_widen', 'profile']);
-    expect(ADMIN_REQUEST_KIND_LABEL).toEqual({ policy_loosen: '결재 정책 느슨해짐', role_grant: '높은 역할 부여', role_widen: '높은 역할 담당 넓히기', profile: '이름 · 부서 수정' });
+    expect(ADMIN_REQUEST_KINDS).toEqual(['policy_loosen', 'role_grant', 'role_widen', 'profile', 'role_change']); // role_change = T-P4-201 역할 · 시스템 변경 요청(F-1260)
+    expect(ADMIN_REQUEST_KIND_LABEL).toEqual({ policy_loosen: '결재 정책 느슨해짐', role_grant: '높은 역할 부여', role_widen: '높은 역할 담당 넓히기', profile: '이름 · 부서 수정', role_change: '역할 · 담당 변경' });
   });
   it('상태 · 동작 — 목업 approvals.html ST(확인 대기 · 확인됨 · 적용 · 거절 · 요청 취소 · n일 지나 자동 취소 · 값이 바뀌어 적용 안 함)', () => {
     expect(ADMIN_REQUEST_STATUSES).toEqual(['wait', 'ok', 'no', 'withdrawn', 'expired', 'stale']);

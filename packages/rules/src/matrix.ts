@@ -1,6 +1,7 @@
 import { TEST_ACCOUNTS, type Actor, type ApprovalDoc, type Step, type TestAccount } from '@neodb/domain';
 import { canUser, canUserAct, expired, type RulesCtx, type Target } from './access.js';
 import { APPROVAL_PERMS, PERMS, type Perm, type PermId } from './perms.js';
+import { auditRowVisible, auditScopeOf, type AuditRowR } from './audit-scope.js';
 
 /**
  * 권한 검사 표 — 시험 계정 × 권한 × 대상마다 허용 · 거부와 거부 이유 (docs/impl/00-orchestration-plan.md §9.3).
@@ -145,6 +146,35 @@ export function buildActMatrix(accounts: readonly TestAccount[] = TEST_ACCOUNTS,
     for (const u of actors) rows.push({ account: u.id, case: c.key, allow: canUserAct(ctx, u, c.doc, c.step) });
   }
   return rows;
+}
+
+/* ---------- 감사 조회 범위 (F-003 · T-P4-201) ---------- */
+
+/**
+ * 감사 기록 대상 — 담당 안 · 밖 시스템, 기관 전체(sys 없음), 기관 관리 기록(kind admin), 끝난 · 진행 중 결재 문서 기록.
+ * 권한 감사관(T-P4-951 · E2E)이 감사 목록 API 결과를 이 표와 비교한다. **기준 파일(perm-matrix.json · rbac-matrix.md)에는 아직 넣지 않았다** —
+ * 넣으면 기준 파일이 바뀌는 권한표 변경이라 조정자 결정 몫(T-P4-201 보고).
+ */
+export interface AuditScopeTarget { key: string; label: string; row: AuditRowR }
+export const AUDIT_SCOPE_TARGETS: readonly AuditScopeTarget[] = [
+  { key: 'work:dl:ERP', label: '내려받기 · 통합ERP', row: { kind: 'work', sysCode: 'ERP', act: '내려받기 — DDL', docDone: null } },
+  { key: 'work:dl:RQMS', label: '내려받기 · 요구사항관리', row: { kind: 'work', sysCode: 'RQMS', act: '내려받기 — DDL', docDone: null } },
+  { key: 'work:publish', label: '사전 공표(기관 전체)', row: { kind: 'work', sysCode: null, act: '사전 공표', docDone: null } },
+  { key: 'work:edit:ERP', label: '모델 작업 · 통합ERP', row: { kind: 'work', sysCode: 'ERP', act: '모델 작업 버전 시작', docDone: null } },
+  { key: 'admin:settings', label: '기관 관리 기록 · 설정', row: { kind: 'admin', sysCode: null, act: '설정 변경 — 결재선', docDone: null } },
+  { key: 'admin:role', label: '기관 관리 기록 · 계정', row: { kind: 'admin', sysCode: 'ERP', act: '역할 변경', docDone: null } },
+  { key: 'doc:done:ERP', label: '결재 기록 · 통합ERP(끝남)', row: { kind: 'work', sysCode: 'ERP', act: '확정 신청', docDone: true } },
+  { key: 'doc:done:RQMS', label: '결재 기록 · 요구사항관리(끝남)', row: { kind: 'work', sysCode: 'RQMS', act: '확정 신청', docDone: true } },
+  { key: 'doc:open:ERP', label: '결재 기록 · 통합ERP(진행 중)', row: { kind: 'work', sysCode: 'ERP', act: '확정 신청', docDone: false } },
+];
+export interface AuditScopeRow { account: string; target: string; allow: boolean }
+
+export function buildAuditScopeMatrix(accounts: readonly TestAccount[] = TEST_ACCOUNTS, today = MATRIX_TODAY): AuditScopeRow[] {
+  const actors = accounts.map((a) => actorOf(a, today));
+  const ctx = matrixCtx(actors, today);
+  const rows: AuditScopeRow[] = [];
+  for (const t of AUDIT_SCOPE_TARGETS) for (const u of actors) rows.push({ account: u.id, target: t.key, allow: auditRowVisible(auditScopeOf(ctx, u), t.row) });
+  return rows.sort((a, b) => (a.account === b.account ? 0 : a.account < b.account ? -1 : 1));
 }
 
 /* ---------- 사람이 보는 표 ---------- */

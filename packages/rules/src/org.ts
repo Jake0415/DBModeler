@@ -10,7 +10,7 @@ import { PERMS, type PermId } from './perms.js';
  * 값 목록 · 모양 · 문구는 @neodb/domain org.ts. worktree에서는 @neodb/domain이 main 체크아웃 dist로 접합돼 새 기호를 import하면 typecheck가 깨지므로
  * (header-map HeaderSpec과 같은 이유) 값 목록을 여기에 한 번 더 적고 시험이 domain과 같은지 본다.
  */
-export const ADMIN_REQUEST_KINDS_R = ['policy_loosen', 'role_grant', 'role_widen', 'profile'] as const;
+export const ADMIN_REQUEST_KINDS_R = ['policy_loosen', 'role_grant', 'role_widen', 'profile', 'role_change'] as const;
 export type AdminRequestKindR = (typeof ADMIN_REQUEST_KINDS_R)[number];
 export const ADMIN_REQUEST_STATUSES_R = ['wait', 'ok', 'no', 'withdrawn', 'expired', 'stale'] as const;
 export type AdminRequestStatusR = (typeof ADMIN_REQUEST_STATUSES_R)[number];
@@ -101,6 +101,12 @@ export const countsAsActiveOwner = (s: OwnerStandingR, today: string): boolean =
  * 넓히기 = 가진 높은 역할을 유지하며 담당 시스템을 더함(지금 ‘전체’면 없음) · 업무 담당자의 할당 영역을 더함(F7-01). 빼기 · 줄이기는 언제나 바로.
  * 첫 기관 담당자 예외(D-017 임시 409를 대체)는 기관 담당자 0명 · 더하는 높은 역할이 기관 담당자 하나뿐 · 넓히기 없음 · 변경 뒤 사용 중일 때만.
  */
+/** 넓히기 확인 대기 중 지금 적용할 담당 — 새 시스템을 뺀 나머지, ‘전체’를 더하는 것이면 지금 담당도 유지(F-1366) */
+function nowSystems(prev: readonly string[], next: readonly string[], add: readonly string[]): string[] {
+  const keep = next.filter((c) => !add.includes(c));
+  return add.includes(ALL_SYSTEMS) ? [...keep, ...prev.filter((c) => !keep.includes(c))] : keep;
+}
+
 export function highRoleGate(prev: GrantR | null, next: GrantR, o: { activeOwners: number; targetAfter: OwnerStandingR; today: string }): HighGateR {
   const prevRoles = prev?.roles ?? [];
   const add = next.roles.filter((r) => isHighRole(r) && !prevRoles.includes(r));
@@ -119,7 +125,8 @@ export function highRoleGate(prev: GrantR | null, next: GrantR, o: { activeOwner
     roles: add,
     systems: sysWiden ? sysAdd : [],
     areas: areaAdd,
-    applyNow: { roles: nowRoles, systems: sysWiden ? next.systems.filter((c) => !sysAdd.includes(c)) : [...next.systems], areas: nowRoles.includes('biz') ? nextAreas.filter((a) => prevAreas.includes(a)) : [] },
+    // F-1366: ‘전체’로 넓히면 sysAdd = ['전체']라 새 목록에서 빼면 빈 목록이 된다 — 지금 담당(prev)을 그대로 둔다(확인되면 after로 ‘전체’)
+    applyNow: { roles: nowRoles, systems: sysWiden ? nowSystems(prev!.systems, next.systems, sysAdd) : [...next.systems], areas: nowRoles.includes('biz') ? nextAreas.filter((a) => prevAreas.includes(a)) : [] },
     after: { roles: [...next.roles], systems: [...next.systems], areas: nextAreas },
   };
 }
@@ -141,8 +148,8 @@ export function pendingGrantOf(reqs: ReadonlyArray<{ kind: AdminRequestKindR; st
 
 export interface AdminRequestWho { kind: AdminRequestKindR; status: AdminRequestStatusR; requester: string; target: string | null }
 
-/** 확인 권한 — 정책 · 역할 = 기관 담당자(admin.confirm), 이름 · 부서 수정 = Admin(users — 목업 mypage ‘관리자(Admin)가 승인’) */
-export const adminConfirmPerm = (k: AdminRequestKindR): PermId => (k === 'profile' ? 'users' : 'admin.confirm');
+/** 확인 권한 — 정책 · 역할 = 기관 담당자(admin.confirm), 이름 · 부서 수정 · 역할 변경 요청(T-P4-201) = Admin(users — 목업 mypage ‘관리자(Admin)가 승인’ · ‘관리자에게 요청’) */
+export const adminConfirmPerm = (k: AdminRequestKindR): PermId => (k === 'profile' || k === 'role_change' ? 'users' : 'admin.confirm');
 
 /** 이 사람이 확인 · 거절할 수 없는 이유(없으면 null) — 신청자 → 받는 사람 → 권한 순(목업 approvals.html 문구 순서) */
 export function adminConfirmDeny(ctx: RulesCtx, u: Actor | undefined, r: Pick<AdminRequestWho, 'kind' | 'requester' | 'target'>): AdminRequestDenyR | null {
@@ -200,7 +207,7 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.lengt
 /**
  * 시작 값이 바뀌었는가(목업 arStale — 확인 직전 다시 본다). true면 적용하지 않고 stale.
  * - policy_loosen: 요청의 before 칸만 — 지금 값이 before와 다름(finalModel은 시스템마다 켬 · 끔, selfAppr 없음 = 허용)
- * - role_grant · role_widen: 대상 없음 · 중지 · 기한 지남 · 역할 · 담당 시스템 · 할당 영역 집합이 before와 다름
+ * - role_grant · role_widen · role_change(T-P4-201 — before = 요청 때 역할 · 담당): 대상 없음 · 중지 · 기한 지남 · 역할 · 담당 시스템 · 할당 영역 집합이 before와 다름
  * - profile: 대상 없음 · 이름 · 부서가 before와 다름
  */
 export function adminRequestStale(kind: AdminRequestKindR, before: unknown, cur: unknown, today = ''): boolean {

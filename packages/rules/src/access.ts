@@ -137,6 +137,24 @@ export function canUserAct(ctx: RulesCtx, u: Actor | undefined, d: ApprovalDoc, 
   return delegatorsOf(ctx, u).some((x) => viaDelegator(ctx, u, x, d, step));
 }
 
+/** 대리 실행 순간 거절 이유(T-P4-201 · BH-approvals-111) — domain PROXY_DENY와 같은 값(worktree 접합 때문에 여기 한 번 더 — 시험이 같은지 본다) */
+export const PROXY_DENY_R = ['not_delegated', 'agent_role', 'own_request', 'orig_cannot', 'independence'] as const;
+export type ProxyDenyR = (typeof PROXY_DENY_R)[number];
+
+/**
+ * 원 담당자(origId)의 위임으로 이 단계를 대리할 수 없는 이유 — 되면 null(= canUserActFor 참). 서버는 대리 승인 · 반려 직전(같은 트랜잭션)에 이것으로 오류를 가른다.
+ * 순서: 대리인 자신(사용 가능 · 같은 결재 역할 · 임시 비밀번호 아님) → 지금 위임 중인가(재위임 · 기간 끝 = not_delegated) → 자기 신청 → 원 담당자 자격 → 독립성.
+ */
+export function proxyDeny(ctx: RulesCtx, u: Actor | undefined, origId: string, d: ApprovalDoc, step: Step): ProxyDenyR | null {
+  if (canUserActFor(ctx, u, origId, d, step)) return null;
+  if (!usable(u, ctx.today) || !agentOk(ctx, u, d, step)) return 'agent_role';
+  const orig = delegatorsOf(ctx, u).find((x) => x.id === origId);
+  if (!orig) return 'not_delegated';
+  if (d.req === u.id) return 'own_request';
+  if (!actSelf(ctx, orig, d, step)) return 'orig_cannot';
+  return 'independence';
+}
+
 /** 대리로 처리하면 원 담당자, 직접이면 null */
 export function actingFor(ctx: RulesCtx, u: Actor, d: ApprovalDoc, step: Step): Actor | null {
   if (actSelf(ctx, u, d, step)) return null;

@@ -20,7 +20,7 @@ export const APPR_DOC_TYPES_DB = ['dict', 'model'] as const;
 export const APPR_STEPS_DB = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'] as const;
 export const APPR_REVIEW_STEPS_DB = ['da', 'biz', 'final'] as const;
 /** 이력 act — domain APPR_HIST_ACTS(사용자 요청 행위 + 서버 이력 attach_final · biz_unassigned(T-P2-605a) · final_unassigned + 의견 comment(T-P2-G6F15 · 0018)) + 신청 submit */
-export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'undo', 'submit'] as const;
+export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'final_unassigned', 'comment', 'handover', 'undo', 'submit'] as const;
 /** 결정 행 act — 처리 id(op_id)를 문서마다 한 번만 쓰는 행(0026 doc_history_op_uq · domain APPR_UNDO_ACTS와 같은 값 — TP3004-R2-01) */
 export const APPR_DECISION_ACTS_DB = ['approve', 'reject'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
@@ -50,8 +50,14 @@ export const orgPolicies = appr.table(
     why: text('why').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: text('created_by'),
+    /** 운영 목표(T-P4-201 · F-1357 · 0038) — 목표 준수율(%) · 결재 기한(일). domain OPS_GOAL_LIMITS · OPS_GOAL_DEFAULT와 같다. 앞 판(0038 전)은 기본값으로 채워진다 */
+    goalPct: smallint('goal_pct').notNull().default(90),
+    slaDays: smallint('sla_days').notNull().default(3),
   },
-  (t) => [check('org_policies_ver_ck', sql`${t.ver} >= 1`)],
+  (t) => [
+    check('org_policies_ver_ck', sql`${t.ver} >= 1`),
+    check('org_policies_goal_ck', sql`${t.goalPct} between 50 and 100 and ${t.slaDays} between 1 and 30`),
+  ],
 );
 
 /**

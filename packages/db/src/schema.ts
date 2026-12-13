@@ -171,3 +171,5 @@ export * from './schema-common.js';
 export * from './schema-org.js';
 // T-P4-301 — 인증 방식 · SSO 연결 · 흐름 · 재생 막기 · 메일 설정(org.mail) · 메일 기록(notify.mails)
 export * from './schema-auth.js';
+// T-P4-201 — 결재 위임(iam.delegations)
+export * from './schema-deleg.js';
