@@ -23,9 +23,9 @@ const open = async (path = '/settings#org', who = 'tadm', policy: Partial<Approv
 };
 const saveWith = async (why: string) => {
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
-  const dlg = await screen.findByRole('dialog', { name: '결재 정책 저장' });
-  if (why) fireEvent.change(within(dlg).getByLabelText(/변경 사유/), { target: { value: why } });
-  fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
+  const dlg = await screen.findByRole('dialog', { name: /^결재 정책( 저장| — 기관 담당자 확인 요청)$/ });
+  if (why) fireEvent.change(within(dlg).getByLabelText(/사유/), { target: { value: why } });
+  fireEvent.click(within(dlg).getByRole('button', { name: /^(저장|확인)$/ }));
   return dlg;
 };
 
@@ -129,7 +129,7 @@ describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
     await screen.findByText('최신 정책을 확인하는 중');
     fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
     await waitFor(() => expect($('#fin-dict')).toBeNull());
-    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }));
     await waitFor(() => expect($('#fin-dict')).not.toBeNull());
     expect(screen.getByText('최신 정책을 확인하는 중')).toBeTruthy();
     expectLocked();
@@ -159,7 +159,7 @@ describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
     await screen.findByText('최신 정책을 확인하는 중');
     fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
     await waitFor(() => expect($('#fin-dict')).toBeNull());
-    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }));
     await waitFor(() => expect(f.queue.getPolicy!.length).toBe(0));
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
     expect($('#org-err')).toBeNull();
@@ -184,7 +184,7 @@ describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
     await screen.findByText(/^최신 정책을 확인하지 못했습니다/);
     fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
     await waitFor(() => expect($('#fin-dict')).toBeNull());
-    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }));
     await waitFor(() => expect(f.queue.getPolicy!.length).toBe(0));
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
     expect($('#org-err')).toBeNull();
@@ -214,7 +214,7 @@ describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy();
     expect($('#org-err')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
-    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }));
     await waitFor(() => expect($('#fin-dict')).not.toBeNull());
     await screen.findByText(/^최신 정책을 확인하지 못했습니다/);
     expectLocked();
@@ -243,11 +243,11 @@ describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
 });
 
 describe('기관 탭 · 결재', () => {
-  it('[SC-40][BH-settings-021][BH-settings-023][BH-settings-024] Admin — 기관 탭(목업 순서 첫째), 결재 절만 · 정책 값 · 마지막 변경', async () => {
+  it('[SC-40][BH-settings-021][BH-settings-022][BH-settings-023][BH-settings-024] Admin — 기관 탭(목업 순서 첫째) · 정책 값 · 결재선 템플릿 · 마지막 변경', async () => {
     await open();
     await waitFor(() => expect($<HTMLInputElement>('#fin-dict')).not.toBeNull());
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['기관', '시스템', '사용자 · 역할']);
-    expect(screen.getByRole('tab', { name: '기관' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }).getAttribute('aria-selected')).toBe('true');
     expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
     await waitFor(() => expect($('#fin-dict-t')?.textContent).toBe('사용 · 기관 담당자 역할 1명'));
     expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
@@ -255,7 +255,7 @@ describe('기관 탭 · 결재', () => {
     await waitFor(() => expect($('[data-last="결재선"]')?.textContent).toBe('마지막 변경: 시험 Admin · 2026-12-01'));
     expect($('.set-wrap')?.textContent).toContain('저장하면 다음 신청부터 적용됩니다.');
     expect($('.set-wrap')?.textContent).toContain('결재함의 [자기 승인] 버튼이 이 설정을 따릅니다.');
-    expect($('.set-wrap')?.textContent).not.toContain('결재선 템플릿');
+    expect($('.set-wrap')?.textContent).toContain('결재선 템플릿');
     expect($('#setbar')?.classList.contains('show')).toBe(false);
   });
   it('[BH-settings-021] 토글하면 옆 글이 바뀌고 저장 바에 변경 수', async () => {
@@ -271,10 +271,10 @@ describe('기관 탭 · 결재', () => {
     expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
     await screen.findByText('마지막 저장값으로 되돌렸습니다');
   });
-  it('[BH-settings-039][BH-settings-023] 저장 — 사유 필수 · If-Match ver · 바로 적용(느슨해지는 변경 확인 요청은 P4) · 저장됨', async () => {
-    const { f } = await open();
-    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
-    fireEvent.click($('#self-on')!);
+  it('[BH-settings-039][BH-settings-023] 조이는 저장(자기 승인 비허용) — 사유 필수 · If-Match ver · 바로 적용 · 저장됨', async () => {
+    const { f } = await open('/settings#org', 'tadm', { ...POLICY, selfAppr: true });
+    await waitFor(() => expect($<HTMLInputElement>('#self-on')?.checked).toBe(true));
+    fireEvent.click($('#self-off')!);
     const dlg = await saveWith('');
     expect(within(dlg).getByRole('button', { name: '저장' }).getAttribute('aria-disabled')).toBe('true');
     expect(dlg.textContent).toContain('사유를 입력해야 합니다');
@@ -283,11 +283,11 @@ describe('기관 탭 · 결재', () => {
     await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/approval-policy').length).toBe(1));
     const s = sentOf(f, 'PUT', '/api/v1/approval-policy')[0]!;
     expect(s.headers.get('if-match')).toBe('3');
-    expect(s.body).toEqual({ finalDict: true, selfAppr: true, why: '겸임자 업무 지원' });
+    expect(s.body).toEqual({ finalDict: true, selfAppr: false, why: '겸임자 업무 지원' });
     await waitFor(() => expect($('#sb-msg')?.textContent).toMatch(/저장됨 · \d\d:\d\d/));
     // 목업 settings.html 499: 저장 바 ‘저장됨’과 함께 바뀐 결재 정책을 알림으로(G6F37 — MD-41 · SC-40)
-    expect(await screen.findByText('저장했습니다 — 자기 승인: 비허용 → 허용. 다음 신청부터 적용되고 감사 로그에 남았습니다', { selector: '.toast *' })).toBeTruthy();
-    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    expect(await screen.findByText('저장했습니다 — 자기 승인: 허용 → 비허용. 다음 신청부터 적용되고 감사 로그에 남았습니다', { selector: '.toast *' })).toBeTruthy();
+    expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
     expect(f.policy.ver).toBe(4);
   });
   it('[BH-settings-039] 바뀐 것이 없으면 저장 버튼이 없다(저장 요청 없음)', async () => {
@@ -335,7 +335,7 @@ describe('기관 탭 · 결재', () => {
     await waitFor(() => expect($('#fin-dict')).not.toBeNull());
     fireEvent.click($('#fin-dict')!);
     fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
-    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }));
     await waitFor(() => expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false));
     view.go('/mypage');
     const dlg = await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
@@ -363,7 +363,7 @@ describe('[F-363] 409 복구가 끝난 뒤 늦게 실패한 일반 조회', () =
     await screen.findByText('최신 정책을 확인하는 중');
     fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
     await waitFor(() => expect($('#fin-dict')).toBeNull());
-    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }));
     await waitFor(() => expect(f.queue.getPolicy!.length).toBe(0));
     releaseRecover();
     await waitFor(() => expect(screen.queryByText('최신 정책을 확인하는 중')).toBeNull());
@@ -379,8 +379,8 @@ describe('[F-363] 409 복구가 끝난 뒤 늦게 실패한 일반 조회', () =
   });
 });
 
-describe('기관 정보(T-P2-G6F07)', () => {
-  it('[SC-40] 설정 › 기관 맨 앞 ‘기관 정보’ 묶음 — 기관명(설치 때 정한 값) · 기관 사전 이름, 저장 계약이 없어 읽기 전용 + 이유', async () => {
+describe('기관 정보(T-P2-G6F07 → T-P4-103 orgGetInfo)', () => {
+  it('[SC-40] 설정 › 기관 절 순서(목업) — 기관 정보 · 사업 · 외부 계정 · 결재 · 도메인 그룹 · 분류. 기관 정보를 읽지 못하면 칸을 잠그고 이유', async () => {
     await open();
     const pane = await waitFor(() => {
       const p = document.querySelector<HTMLElement>('#st-pane-org');
@@ -388,12 +388,11 @@ describe('기관 정보(T-P2-G6F07)', () => {
       return p!;
     });
     const secs = [...pane.querySelectorAll('h3.set-sec')].map((h) => h.textContent);
-    expect(secs[0]).toBe('기관 정보');
-    expect(secs).toContain('결재');
-    const name = screen.getByLabelText('기관명') as HTMLInputElement;
-    expect(name.value).toBe('한국데이터진흥원');
-    expect(name.readOnly).toBe(true);
-    expect((screen.getByLabelText('기관 사전 이름') as HTMLInputElement).readOnly).toBe(true);
-    expect(document.getElementById(name.getAttribute('aria-describedby')!)?.textContent).toBe('기관명은 설치할 때 배포 설정으로 정합니다 — 이 화면에서는 바꿀 수 없습니다');
+    expect(secs).toEqual(['기관 정보', '사업 · 외부 계정', '결재', '도메인 그룹 · 분류']);
+    // 이 시험의 모의 서버는 /api/v1/org/info를 주지 않는다 — 편집 칸은 잠기고 이유가 보인다(결재 절은 그대로)
+    await waitFor(() => expect(document.getElementById('org-info-err')?.textContent).toContain('기관 정보를 불러오지 못했습니다'));
+    expect((screen.getByLabelText('기관명') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('기관 사전 이름') as HTMLInputElement).disabled).toBe(true);
+    expect($('#fin-dict')).not.toBeNull();
   });
 });

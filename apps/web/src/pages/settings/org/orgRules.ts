@@ -71,3 +71,71 @@ export function orgRebase(old: OrgPolicy, fresh: OrgPolicy, draft: OrgDraft | nu
   }
   return { draft: Object.keys(next).length ? next : null, clash };
 }
+
+/* ---------- T-P4-103 — 느슨해지는 변경 → 기관 담당자 확인 요청(R-01 · 목업 settings.html 478 ~ 506줄) ---------- */
+/** 확인 요청 사유 창 제목 · 안내 · 결과 문구(목업 그대로) */
+export const LOOSE_TITLE = '결재 정책 — 기관 담당자 확인 요청';
+/** D-132 ③ — 취소하면 나머지(기관 정보 · 조이는 정책)도 저장하지 않고 저장 바에 남긴다(목업은 나머지를 먼저 저장 — 계약이 사유를 필수로 받음, TP4103-01) */
+export const looseHint = (what: string) => `${what} — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다. 나머지 변경도 이 사유로 함께 저장합니다 — 취소하면 아무것도 저장하지 않고 저장 바에 남깁니다.`;
+export const LOOSE_CANCELED = '확인 요청을 만들지 않았습니다 — 느슨해지는 변경은 적용되지 않았습니다';
+/** 사유 창 취소 문구 — rest = 저장 바에 남은 나머지 변경 수 */
+export const looseCanceledText = (rest: number) => (rest ? `${LOOSE_CANCELED}. 나머지 변경 ${rest}건도 저장하지 않았습니다 — 저장 바에 남아 있습니다` : LOOSE_CANCELED);
+/** 기관 정보는 저장됐고 결재 정책 저장이 실패했을 때 — 이유는 뒤따르는 알림(TP4103-01) */
+export const PARTIAL_INFO_SAVED = '기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). 결재 정책 변경은 저장 바에 남아 있습니다';
+/** 409 no_confirmer — 느슨해지는 변경은 편집값에서 뺐다. rest = 저장 바에 실제로 남은 결재 정책 변경 수(TP4103-R01) */
+export const partialInfoLooseDroppedText = (rest: number) =>
+  `기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). ${rest ? `느슨해지는 변경은 확인할 기관 담당자가 없어 뺐고, 나머지 결재 정책 변경 ${rest}건은 저장 바에 남아 있습니다` : '느슨해지는 변경은 확인할 기관 담당자가 없어 뺐습니다 — 저장 바에 남은 변경은 없습니다'}`;
+export const NO_CONFIRMER = '최종 승인 끄기 · 자기 승인 허용은 기관 담당자 확인이 필요한데, 확인할 기관 담당자(나 말고)가 없습니다 — 바꾸지 않았습니다';
+export const looseMadeText = (days: number) => `기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다(${days}일 안)`;
+export const AR_WAIT_NOTE = '지금 적용 중인 값은 그대로입니다. 확인되면 적용되고, 7일 안에 확인이 없으면 자동 취소됩니다.';
+export const AR_GONE = '요청이 이미 처리됐거나 취소됐습니다';
+export const AR_NOT_REQUESTER = '신청한 사람만 요청을 취소할 수 있습니다';
+export const arWithdrawnText = (no: string) => `${no} 확인 요청을 취소했습니다`;
+
+/** 느슨해지는 칸 — 저장된 정책(base) → 보낼 값(view). 사전 최종 승인 끄기 · 자기 승인 허용(모델 확정 최종 승인은 시스템 탭) */
+export function looseOf(base: OrgPolicy, view: OrgPolicy): { keys: Array<'finalDict' | 'selfAppr'>; what: string } {
+  const keys: Array<'finalDict' | 'selfAppr'> = [];
+  if (base.finalDict && !view.finalDict) keys.push('finalDict');
+  if (!base.selfAppr && view.selfAppr) keys.push('selfAppr');
+  const what = [keys.includes('finalDict') ? '사전 신청 최종 승인 끔' : '', keys.includes('selfAppr') ? '자기 승인 허용' : ''].filter(Boolean).join(' · ');
+  return { keys, what };
+}
+
+/** 편집값에서 느슨해지는 칸을 뺀다(폼은 적용 중 값으로) — 남은 게 없으면 null */
+export function dropLoose(draft: OrgDraft | null, keys: ReadonlyArray<'finalDict' | 'selfAppr'>): OrgDraft | null {
+  if (!draft) return null;
+  const next: OrgDraft = { ...draft };
+  for (const k of keys) delete next[k];
+  return Object.keys(next).length ? next : null;
+}
+
+/** 확인할 기관 담당자(나 말고 · 사용 중 · 임시 비밀번호 아님)가 있는가 — 사용자 목록을 못 받으면 null(서버가 409 no_confirmer로 판정) */
+export function hasConfirmer(users: ReadonlyArray<{ id: string; roles: readonly string[]; status: string; pwTemp?: boolean }> | undefined, me: string): boolean | null {
+  if (!users) return null;
+  return users.some((u) => u.id !== me && u.roles.includes('owner') && u.status === 'active' && !u.pwTemp);
+}
+
+/** 확인 요청 기한까지 남은 날(목업 ‘7일 안’) — 못 읽으면 기본 7 */
+export function daysUntil(until: string, now: Date): number {
+  const t = Date.parse(until);
+  if (Number.isNaN(t)) return 7;
+  return Math.max(1, Math.round((t - now.getTime()) / 86_400_000));
+}
+
+const p2b = (n: number) => String(n).padStart(2, '0');
+/** 확인 대기 띠 한 줄 — ‘기관 담당자 확인 대기 · AR-…’ + ‘(제목) · 일시 신청자’ */
+export function arBanText(r: { no: string; title: string; createdAt: string; requesterName: string }): { head: string; sub: string } {
+  const d = new Date(r.createdAt);
+  const at = Number.isNaN(d.getTime()) ? r.createdAt : `${d.getFullYear()}-${p2b(d.getMonth() + 1)}-${p2b(d.getDate())} ${p2b(d.getHours())}:${p2b(d.getMinutes())}`;
+  return { head: `기관 담당자 확인 대기 · ${r.no}`, sub: `${r.title} · ${at} ${r.requesterName}` };
+}
+
+/* ---------- 기관 정보(SC-40 · F-779) ---------- */
+export type InfoDraft = Partial<{ name: string; dictName: string }>;
+export const INFO_FIELD_NAME = { name: '기관명', dictName: '기관 사전 이름' } as const;
+export const infoView = (base: { name: string; dictName: string }, d: InfoDraft | null) => ({ name: d?.name ?? base.name, dictName: d?.dictName ?? base.dictName });
+export function infoEdit(base: { name: string; dictName: string }, d: InfoDraft | null, patch: InfoDraft): InfoDraft | null {
+  const next: InfoDraft = { ...(d ?? {}), ...patch };
+  for (const k of ['name', 'dictName'] as const) if (next[k] === undefined || next[k] === base[k]) delete next[k];
+  return Object.keys(next).length ? next : null;
+}
