@@ -1715,8 +1715,8 @@
                   "entryUrl": {
                     "type": "string",
                     "maxLength": 500,
-                    "pattern": "^https://",
-                    "description": "IdP 주소(https) — SAML SSO 엔드포인트 · OIDC 발급자 탐색 기준"
+                    "pattern": "^https://\\S+$",
+                    "description": "IdP 주소(https) — SAML SSO 엔드포인트 · OIDC 발급자 탐색 기준. 앞뒤 공백을 다듬지 않고 거절(domain parseAuthPolicy가 원본을 검사, 저장 값 = 정규화 주소)"
                   },
                   "issuer": {
                     "type": [
@@ -1724,7 +1724,7 @@
                       "null"
                     ],
                     "maxLength": 500,
-                    "description": "IdP 발급자(SAML IdP entityID · OIDC iss) — 계정 연결 키의 앞부분"
+                    "description": "IdP 발급자(SAML IdP entityID · OIDC iss) — 계정 연결 키의 앞부분. 식별자라 정규화 · 다듬기 없이 원본 그대로 저장 · 비교(domain ssoIssuerOk 검사만, rules ssoIssuerMatches 글자 그대로 비교). OIDC는 https 주소, 비우면 IdP 주소 원본"
                   },
                   "clientId": {
                     "type": [
@@ -1838,8 +1838,8 @@
                   "entryUrl": {
                     "type": "string",
                     "maxLength": 500,
-                    "pattern": "^https://",
-                    "description": "IdP 주소(https) — SAML SSO 엔드포인트 · OIDC 발급자 탐색 기준"
+                    "pattern": "^https://\\S+$",
+                    "description": "IdP 주소(https) — SAML SSO 엔드포인트 · OIDC 발급자 탐색 기준. 앞뒤 공백을 다듬지 않고 거절(domain parseAuthPolicy가 원본을 검사, 저장 값 = 정규화 주소)"
                   },
                   "issuer": {
                     "type": [
@@ -1847,7 +1847,7 @@
                       "null"
                     ],
                     "maxLength": 500,
-                    "description": "IdP 발급자(SAML IdP entityID · OIDC iss) — 계정 연결 키의 앞부분"
+                    "description": "IdP 발급자(SAML IdP entityID · OIDC iss) — 계정 연결 키의 앞부분. 식별자라 정규화 · 다듬기 없이 원본 그대로 저장 · 비교(domain ssoIssuerOk 검사만, rules ssoIssuerMatches 글자 그대로 비교). OIDC는 https 주소, 비우면 IdP 주소 원본"
                   },
                   "clientId": {
                     "type": [

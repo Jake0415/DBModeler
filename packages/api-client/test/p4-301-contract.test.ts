@@ -133,6 +133,11 @@ describe('T-P4-301 인증 방식 · 메일 설정 — 비밀값은 참조만', (
     expect(parseAuthPolicy({ mode: 'sso', sso: { protocol: 'saml', entryUrl: 'https://sso.kda.local' } }).ok).toBe(true);
     expect(valid('AuthPolicyBody', { mode: 'both', sso: { ...sso, certRef: '-----BEGIN CERTIFICATE-----' } })).toBe(false);
     expect(valid('AuthPolicyBody', { mode: 'both', sso: { ...sso, entryUrl: 'http://sso' } })).toBe(false);
+    // 수정 4(TP4301-R03 남은 몫) — 저장 경로는 앞뒤 공백을 다듬지 않고 400: 본문 모양(스키마)과 domain 검사 모두 거절
+    for (const bad of [' https://sso.kda.local/saml', 'https://sso.kda.local/saml ', 'https://sso.kda.local/sa ml']) {
+      expect(valid('AuthPolicyBody', { mode: 'both', sso: { ...sso, entryUrl: bad } }), JSON.stringify(bad)).toBe(false);
+      expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, entryUrl: bad } }), JSON.stringify(bad)).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
+    }
     expect(valid('AuthPolicyBody', { mode: 'local', sso: null })).toBe(true);
     expect(S.AuthPolicy!.properties!.mode!.enum).toEqual([...AUTH_MODES]);
     expect((S.AuthPolicyBody!.properties!.sso as { oneOf: Schema[] }).oneOf[0]!.properties!.protocol!.enum).toEqual([...SSO_PROTOCOLS]);

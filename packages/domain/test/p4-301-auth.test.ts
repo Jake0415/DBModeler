@@ -150,8 +150,32 @@ describe('T-P4-301 인증 정책 본문(parseAuthPolicy)', () => {
     expect(parseAuthPolicy({ mode: 'sso', sso: { protocol: 'saml', entryUrl: ' ' } })).toMatchObject({ ok: false, code: 'VALIDATION_REQUIRED_INPUT', field: 'sso.entryUrl' });
     expect(parseAuthPolicy({ mode: 'sso', sso: { protocol: 'saml', entryUrl: 'http://sso.kda.local' } })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
     expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'ldap', entryUrl: 'https://a' } })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.protocol' });
-    const r = parseAuthPolicy({ mode: 'both', sso: { ...sso, entryUrl: ' https://sso.kda.local/saml ' } });
+    // 수정 4(TP4301-R03 남은 몫) — 원본을 검사 함수에 넘긴다: 앞뒤 공백은 다듬지 않고 400 형식 오류
+    for (const bad of [' https://sso.kda.local/saml ', ' https://sso.kda.local/saml', 'https://sso.kda.local/saml '])
+      expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, entryUrl: bad } }), JSON.stringify(bad)).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
+    const r = parseAuthPolicy({ mode: 'both', sso: { ...sso, entryUrl: 'https://sso.kda.local/saml' } });
     expect(r).toEqual({ ok: true, value: { mode: 'both', sso: { ...sso, clientId: null, spEntityId: null, clientSecretRef: null, idClaim: null }, breakGlassNets: [] } });
+  });
+  it('수정 4 — 발급자는 원본 그대로 저장(정규화 · 다듬기 없음), 공백 · 제어 문자 · 사용자 정보 · https 아님(OIDC)은 400(TP4301-R10)', () => {
+    const oidc = { protocol: 'oidc', entryUrl: 'https://idp.example.test:443/realm', clientId: 'neodb', clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET' };
+    for (const issuer of ['https://idp.example.test:443/realm', 'https://IDP.Example.test/realm']) {
+      const r = parseAuthPolicy({ mode: 'both', sso: { ...oidc, issuer } });
+      expect(r.ok && r.value.sso, issuer).toMatchObject({ entryUrl: 'https://idp.example.test/realm', issuer });
+    }
+    for (const bad of [' https://idp.example.test/realm', 'https://idp.example.test/realm ', 'https://idp.example.test/realm\t', 'https://idp.example.test/re\u0000alm', 'https://u:p@idp.example.test/realm', 'https://@idp.example.test', 'http://idp.example.test/realm'])
+      expect(parseAuthPolicy({ mode: 'both', sso: { ...oidc, issuer: bad } }), JSON.stringify(bad)).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.issuer' });
+    // SAML IdP entityID는 URI 식별자(https 아닌 http · urn도 쓰인다 — ADFS 기본값 http://…/adfs/services/trust) — 그대로 저장, 공백 · 제어 문자 · 사용자 정보는 거절
+    for (const issuer of ['https://SSO.kda.local:443', 'http://adfs.kda.local/adfs/services/trust', 'urn:kda:idp']) {
+      const r = parseAuthPolicy({ mode: 'both', sso: { ...sso, issuer } });
+      expect(r.ok && r.value.sso?.issuer, issuer).toBe(issuer);
+    }
+    for (const bad of [' urn:kda:idp', 'urn:kda:idp ', 'urn:kda\u0000:idp', 'https://u:p@sso.kda.local', 'not a uri'])
+      expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, issuer: bad } }), JSON.stringify(bad)).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.issuer' });
+    // 빈 칸은 비움(환경 변수 · IdP 주소로 채움)
+    for (const empty of [null, '', ' ']) {
+      const r = parseAuthPolicy({ mode: 'both', sso: { ...oidc, issuer: empty } });
+      expect(r.ok && r.value.sso?.issuer, JSON.stringify(empty)).toBeNull();
+    }
   });
   it('[F-779] 비밀값은 참조만 — 인증서 · 클라이언트 비밀값 칸에 값을 넣으면 형식 오류(DB · 계약에 값을 두지 않는다)', () => {
     expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, certRef: 'MIIC...' } })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.certRef' });

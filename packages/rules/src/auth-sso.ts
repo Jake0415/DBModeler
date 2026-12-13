@@ -1,5 +1,5 @@
 import {
-  AUTH_MODE_LABEL, normalizeHttpsUrl, oidcCallbackUrl, SECRETS_DIR_ENV, secretRefScope, secretsDirFromEnv, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL, SSO_PUBLIC_URL_ENV,
+  AUTH_MODE_LABEL, normalizeHttpsUrl, oidcCallbackUrl, SECRETS_DIR_ENV, secretRefScope, secretsDirFromEnv, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL, SSO_PUBLIC_URL_ENV, ssoIssuerOk,
   type AuthMode, type AuthOptions, type PwChangeReason, type SsoFailReason, type SsoProtocol, type SsoProviderConfig,
 } from '@neodb/domain';
 
@@ -153,7 +153,7 @@ export type SsoConfigMissing = 'entryUrl' | FillKey | 'callbackUrl';
 /**
  * 쓸 공급자 설정 = DB 값 + 비운 칸은 환경 변수(SSO_ENV_KEYS). 인증서 · 비밀값 파일 환경 변수는 절대 경로를 file: 참조로 바꾼다.
  * 비밀값 참조는 범위 안이어야 한다(domain secretRefScope — 비밀 폴더 NEODB_SECRETS_DIR 아래 파일 · 정해진 환경 변수 이름, D-136 ③).
- * OIDC 발급자를 비우면 IdP 주소, 돌아오기 주소(redirect_uri) = NEODB_PUBLIC_URL + 콜백 경로(domain oidcCallbackUrl) — 없으면 callbackUrl이 모자람.
+ * OIDC 발급자를 비우면 IdP 주소 원본 문자열(발급자는 정규화하지 않는다 — TP4301-R10), 돌아오기 주소(redirect_uri) = NEODB_PUBLIC_URL + 콜백 경로(domain oidcCallbackUrl) — 없으면 callbackUrl이 모자람.
  * 모자라거나 틀린 칸이 있으면 ok false — 저장(PUT /auth/policy)은 409 sso_config_incomplete(ssoPolicySaveCheck), 시작 · 돌아오기는 500 · idp_error(설정 문제는 로그에).
  */
 export function effectiveSsoProvider(
@@ -171,15 +171,23 @@ export function effectiveSsoProvider(
     if (v !== null && (k === 'certRef' || k === 'clientSecretRef') && secretRefScope(v, dir) !== 'ok') bad.push(k);
     else if (v !== null && k === 'idClaim' && SSO_FORBIDDEN_ID_CLAIMS.includes(v.toLowerCase())) bad.push(k);
   }
-  // IdP 주소도 저장 검사와 같은 함수(domain normalizeHttpsUrl)로 다시 보고 정규화 값만 쓴다(TP4301-R03 수정 3 — 옛 행 · 직접 넣은 값)
-  const entryUrl = normalizeHttpsUrl(out.entryUrl, { query: true });
+  // IdP 주소(접속하는 주소)는 저장 검사와 같은 함수(domain normalizeHttpsUrl)로 다시 보고 정규화 값만 쓴다(TP4301-R03 수정 3 — 옛 행 · 직접 넣은 값)
+  const rawEntryUrl = out.entryUrl;
+  const entryUrl = normalizeHttpsUrl(rawEntryUrl, { query: true });
   if (entryUrl !== null) out.entryUrl = entryUrl;
-  if (out.protocol === 'oidc' && out.issuer === null && entryUrl !== null) out.issuer = entryUrl;
+  // 발급자는 식별자 — 정규화 값을 쓰지 않는다(TP4301-R10 수정 4). OIDC 발급자를 비우면 IdP 주소 **원본 문자열**(검사를 통과한 것만). 옛 행 · 환경 변수 값도 같은 검사(domain ssoIssuerOk)
+  if (out.protocol === 'oidc' && out.issuer === null && entryUrl !== null) out.issuer = rawEntryUrl;
+  if (out.issuer !== null && !ssoIssuerOk(out.issuer, out.protocol)) bad.push('issuer');
   const missing: SsoConfigMissing[] = [...(entryUrl === null ? (['entryUrl'] as const) : []), ...FILL_ORDER.filter((k) => bad.includes(k) || (REQUIRED[out.protocol].includes(k) && out[k] === null))];
   const callbackUrl = out.protocol === 'oidc' ? oidcCallbackUrl(env[SSO_PUBLIC_URL_ENV]) : null;
   if (out.protocol === 'oidc' && callbackUrl === null) missing.push('callbackUrl');
   return missing.length ? { ok: false, missing } : { ok: true, provider: out, callbackUrl };
 }
+/**
+ * 응답의 발급자 확인(OIDC iss · SAML Issuer, 설계 05 계약 348줄) — 설정의 발급자(effectiveSsoProvider provider.issuer — 원본 문자열)와 **글자 그대로** 같아야 한다.
+ * 대소문자 · 기본 포트 · 끝 / 를 맞추지 않는다(TP4301-R10 수정 4 — OIDC Core 3.1.3.7: iss는 발급자 식별자와 정확히 같아야 함).
+ */
+export const ssoIssuerMatches = (expected: string, got: unknown): boolean => typeof got === 'string' && got.length > 0 && got === expected;
 /**
  * 인증 방식 저장 때 설정 완전성(TP4301-03) — SSO를 쓰는 모드(both · sso)로 저장하려면 저장할 공급자 설정 + 환경 변수로 effectiveSsoProvider가 ok여야 한다.
  * 아니면 아무것도 바꾸지 않고 409 CONFLICT_STATE(detail.reason sso_config_incomplete). ID만(local)은 보지 않는다(로그인할 수 없는 SSO를 켜지 않게).

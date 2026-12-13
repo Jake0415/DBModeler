@@ -167,6 +167,20 @@ export function isHttpsUrl(v: string, opts: { query?: boolean } = {}): boolean {
   return normalizeHttpsUrl(v, opts) !== null;
 }
 /**
+ * 발급자(IdP 식별자) 검사(TP4301-R10 수정 4) — **발급자는 식별자 문자열이라 정규화 · 다듬기를 하지 않는다**: 저장 · iss 비교 · SAML Issuer 비교는 원본 그대로.
+ * 이 함수는 검사만 한다(반환값으로 바꾸지 않음). 정규화 값(normalizeHttpsUrl 반환)은 **접속하는 주소**(IdP 엔드포인트 · 콜백)에만 쓴다.
+ * - OIDC iss: 원본이 https 주소 검사(normalizeHttpsUrl — 공백 · 제어 문자 · 사용자 정보 · 조각 · 물음표 뒤 칸 거절)를 통과해야 한다(OIDC Discovery 1.0 §3: https, query · fragment 없음).
+ * - SAML IdP entityID: URI 식별자 — https만이 아니다(http · urn도 쓰인다, 예 ADFS 기본값 http://…/adfs/services/trust). 보이는 ASCII만(공백 · 제어 문자 거절) · `스킴:` 시작 ·
+ *   `//` 주소 형태면 사용자 정보(`@`) 없음.
+ */
+export function ssoIssuerOk(v: string, protocol: SsoProtocol): boolean {
+  if (typeof v !== 'string' || !v || v.length > AUTH_POLICY_LIMITS.issuer) return false;
+  if (protocol === 'oidc') return normalizeHttpsUrl(v) !== null;
+  if (!/^[!-~]+$/.test(v) || !/^[A-Za-z][A-Za-z0-9+.-]*:./.test(v)) return false;
+  const auth = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(v)?.[1];
+  return auth === undefined || (auth !== '' && !auth.includes('@'));
+}
+/**
  * OIDC 돌아오기 주소 = 정규화한 NEODB_PUBLIC_URL(끝 / 뗌) + 콜백 경로. 원본은 다듬지 않는다(앞뒤 공백 · 제어 문자도 거절).
  * 만든 콜백 주소도 같은 검사 함수로 다시 보고, 정규화 값이 그대로일 때만 쓴다(아니면 null → 저장 409 sso_config_incomplete).
  */
@@ -241,13 +255,17 @@ export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgP
   if (!isObj(s) || !onlyKeys(s, ['protocol', 'entryUrl', 'issuer', 'clientId', 'spEntityId', 'certRef', 'clientSecretRef', 'idClaim'])) return malformed;
   if (!(SSO_PROTOCOLS as readonly unknown[]).includes(s.protocol)) return fmt('sso.protocol', 'SSO 프로토콜은 SAML 2.0 · OIDC 중 하나입니다');
   if (typeof s.entryUrl !== 'string') return need;
-  // 입력 칸의 앞뒤 빈칸(스페이스)만 다듬는다 — 탭 · 줄바꿈 · 제어 문자는 다듬지 않고 검사에서 거절(TP4301-R03 수정 3). 저장 값 = 정규화 값
-  const typed = s.entryUrl.replace(/^ +| +$/g, '');
-  if (!typed) return need;
-  const entryUrl = normalizeHttpsUrl(typed, { query: true });
+  // 원본을 그대로 검사 함수에 넘긴다(TP4301-R03 수정 4) — 앞뒤 공백도 다듬지 않고 거절. 빈칸뿐이면 입력 없음. 저장 값 = 정규화 값(접속 주소)
+  if (!s.entryUrl.trim()) return need;
+  const entryUrl = normalizeHttpsUrl(s.entryUrl, { query: true });
   if (entryUrl === null) return fmt('sso.entryUrl', 'IdP 주소는 https://로 시작하는 주소입니다');
   const L = AUTH_POLICY_LIMITS;
-  const issuer = opt(s, 'issuer', L.issuer, (v) => !/\s/.test(v), 'sso.issuer');
+  const protocol = s.protocol as SsoProtocol;
+  // 발급자 = 식별자 — 다듬기 · 정규화 없이 원본 그대로 검사 · 저장(TP4301-R10 수정 4). 빈칸뿐이면 비움(환경 변수 · IdP 주소로 채움)
+  const issuer: OrgParsed<string | null> =
+    s.issuer === undefined || s.issuer === null || (typeof s.issuer === 'string' && !s.issuer.trim()) ? { ok: true, value: null }
+      : typeof s.issuer === 'string' && ssoIssuerOk(s.issuer, protocol) ? { ok: true, value: s.issuer }
+        : fmt('sso.issuer', `issuer 형식이 맞지 않습니다`);
   if (!issuer.ok) return issuer;
   const clientId = opt(s, 'clientId', L.clientId, (v) => /^[!-~]+$/.test(v), 'sso.clientId');
   if (!clientId.ok) return clientId;
@@ -267,7 +285,7 @@ export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgP
     ok: true,
     value: {
       mode, breakGlassNets: nets,
-      sso: { protocol: s.protocol as SsoProtocol, entryUrl, issuer: issuer.value, clientId: clientId.value, spEntityId: spEntityId.value, certRef: certRef.value, clientSecretRef: clientSecretRef.value, idClaim: idClaim.value },
+      sso: { protocol, entryUrl, issuer: issuer.value, clientId: clientId.value, spEntityId: spEntityId.value, certRef: certRef.value, clientSecretRef: clientSecretRef.value, idClaim: idClaim.value },
     },
   };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   authOptionsOf, authPolicyAuditWhy, breakGlassAdmins, breakGlassCheck, canUseSsoOnly, effectiveSsoProvider, ipAllowed, passwordAge, passwordLoginGate,
   pwChangeReason, sessionRemaining, ssoAccountState, ssoFlowCheck, ssoGate, ssoLinkDecision, ssoPolicySaveCheck,
-  sha256Hex,
+  sha256Hex, ssoIssuerMatches,
 } from '../src/index.js';
 import { AUTH_POLICY_LIMITS, sha256Hex as domainSha256Hex } from '@neodb/domain';
 
@@ -191,7 +191,35 @@ describe('T-P4-301 SSO 돌아오기 판정', () => {
     expect(effectiveSsoProvider({ ...oidc, entryUrl: 'https://idp.kda.local\u0000' }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toEqual({ ok: false, missing: ['entryUrl', 'issuer'] });
     expect(effectiveSsoProvider({ ...oidc, issuer: 'https://idp.kda.local', entryUrl: 'https://:@idp.kda.local' }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toEqual({ ok: false, missing: ['entryUrl'] });
     expect(ssoPolicySaveCheck({ mode: 'both', sso: { ...oidc, entryUrl: 'https://idp.kda.local\t' } }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toBe('sso_config_incomplete');
-    expect(effectiveSsoProvider({ ...oidc, entryUrl: 'https://IDP.kda.local:443' }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toMatchObject({ ok: true, provider: { entryUrl: 'https://idp.kda.local', issuer: 'https://idp.kda.local' } });
+    // 접속 주소(entryUrl)는 정규화 값, 발급자는 원본 문자열(수정 4 — TP4301-R10: 발급자는 식별자라 정규화하지 않는다)
+    expect(effectiveSsoProvider({ ...oidc, entryUrl: 'https://IDP.kda.local:443' }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toMatchObject({ ok: true, provider: { entryUrl: 'https://idp.kda.local', issuer: 'https://IDP.kda.local:443' } });
+  });
+  it('수정 4 — 발급자는 원본 문자열 그대로 저장 · 비교(정규화는 접속 주소에만), 비워 두면 IdP 주소 원본(TP4301-R10)', () => {
+    const pub = { NEODB_PUBLIC_URL: 'https://neodb.kda.local' };
+    const oidc = { protocol: 'oidc' as const, entryUrl: 'https://idp.example.test:443/realm', issuer: null, clientId: 'neodb', spEntityId: null, certRef: null, clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET', idClaim: null };
+    // 발급자를 비운 기존 설정 — 접속 주소는 정규화(:443 생략), 발급자는 원본 그대로 → IdP가 돌려주는 iss와 글자 그대로 같다
+    const r = effectiveSsoProvider(oidc, pub);
+    expect(r).toMatchObject({ ok: true, provider: { entryUrl: 'https://idp.example.test/realm', issuer: 'https://idp.example.test:443/realm' } });
+    const iss = r.ok ? r.provider.issuer! : '';
+    expect(ssoIssuerMatches(iss, 'https://idp.example.test:443/realm')).toBe(true);
+    expect(ssoIssuerMatches(iss, 'https://idp.example.test/realm')).toBe(false);
+    // 발급자를 적어 둔 설정 — 그대로(대문자 호스트 · 기본 포트도), 같은 iss면 통과
+    for (const issuer of ['https://idp.example.test:443/realm', 'https://IDP.Example.test/realm']) {
+      const e = effectiveSsoProvider({ ...oidc, issuer }, pub);
+      expect(e, issuer).toMatchObject({ ok: true, provider: { entryUrl: 'https://idp.example.test/realm', issuer } });
+      expect(ssoIssuerMatches(e.ok ? e.provider.issuer! : '', issuer), issuer).toBe(true);
+      expect(ssoPolicySaveCheck({ mode: 'both', sso: { ...oidc, issuer } }, pub), issuer).toBe('ok');
+    }
+    expect(ssoIssuerMatches('https://IDP.Example.test/realm', 'https://idp.example.test/realm')).toBe(false);
+    expect(ssoIssuerMatches('https://idp.example.test/realm', undefined)).toBe(false);
+    // SAML 발급자(IdP entityID)도 그대로
+    const saml = { protocol: 'saml' as const, entryUrl: 'https://SSO.kda.local:443/saml', issuer: 'https://SSO.kda.local:443', clientId: null, spEntityId: 'https://neodb.kda.local', certRef: 'file:/run/secrets/idp.pem', clientSecretRef: null, idClaim: null };
+    expect(effectiveSsoProvider(saml, {})).toMatchObject({ ok: true, provider: { entryUrl: 'https://sso.kda.local/saml', issuer: 'https://SSO.kda.local:443' } });
+    // 옛 행 · 직접 넣은 발급자도 같은 검사 — 공백 · 제어 문자 · 사용자 정보 · https 아님(OIDC)은 발급자 모자람
+    for (const bad of [' https://idp.example.test/realm', 'https://idp.example.test/realm ', 'https://idp.example.test/realm\t', 'https://idp.example.test/re\u0000alm', 'https://u:p@idp.example.test/realm', 'http://idp.example.test/realm']) {
+      expect(effectiveSsoProvider({ ...oidc, issuer: bad }, pub), JSON.stringify(bad)).toEqual({ ok: false, missing: ['issuer'] });
+      expect(ssoPolicySaveCheck({ mode: 'sso', sso: { ...oidc, issuer: bad } }, pub), JSON.stringify(bad)).toBe('sso_config_incomplete');
+    }
   });
 });
 
