@@ -82,6 +82,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/versions/{ver}/snapshot modelVersionsGetSnapshot',
       'GET /api/v1/areas/{areaId}/versions/{ver}/std-align stdAlignList',
       'GET /api/v1/audit/events auditLogListEvents',
+      'GET /api/v1/audit/events/export auditLogExportEvents',
       'GET /api/v1/auth/me authGetMe',
       'GET /api/v1/candidates candidatesList',
       'GET /api/v1/candidates/{id} candidatesGet',
@@ -339,7 +340,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(194); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(195); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -351,6 +352,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
       'GET /api/v1/audit/events': 'audit.view',
+      'GET /api/v1/audit/events/export': 'audit.view',
       'POST /api/v1/audit/client-events': ['model.edit', 'out.export', 'model.view'],
       'GET /api/v1/dictionary/search': 'dict.view',
       'GET /api/v1/dictionary/code-groups': 'dict.view',
@@ -638,7 +640,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(194); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 더함
+      expect(await writeOpenApiDocument(file)).toBe(195); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -2,11 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, OPS_GOAL_AUDIT_ACT, opsGoalAuditWhy, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, PROXY_DENY_TEXT, ROLE_NAME, OPS_GOAL_AUDIT_ACT, opsGoalAuditWhy, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type DictKind, type ErrorCode, type ModelCheckGroup, type ModelCheckItem, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
-  apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeyText,
+  apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, proxyDeny, recheckTargets, reservationKeyText,
   policyLoosenWhat, policyUpdateLoosening, selfApprovalHasFinal, type ApprFlowDoc, type ApprStats, type ApprTransitionResult, type PermId, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -38,6 +38,7 @@ import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands }
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 import { isApplying, loadCommonRefs, type ApprovalCommonDto } from '../common-editions/common-editions.refs.js';
 import { createAdminRequest, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
+import { IAM_USERS_LOCK_KEY } from '../iam/users.service.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -303,6 +304,24 @@ export class ApprovalsService {
     } catch {
       throw fail('SERVER_AUDIT_FAILED', { verb });
     }
+  }
+
+  /**
+   * 대리 처리 거절(BH-approvals-111 · TP4202-03) — 나에게 위임한 적 있는 원 담당자(끝난 위임 포함 · 최근 순) 가운데 이 문서를 볼 수 있는 사람이 있으면
+   * 그 위임으로 이 단계를 대리할 수 없는 이유(rules proxyDeny)를 403으로. 해당 없으면 null(부르는 쪽이 원래 404 · 403).
+   * 위임을 받은 적 없는 사람에게는 늘 null — 일반 문서의 존재 숨김은 그대로다. 판정 입력(ctx)은 사용자 잠금 뒤에 읽은 것.
+   */
+  private async proxyDenyError(tx: DbTx, ctx: RulesCtx, me: Actor, flow: ApprFlowDoc, step: Step): Promise<AppError | null> {
+    const rows = (await tx.execute(sql`select user_id from iam.delegations where to_id = ${me.id} group by user_id order by max(created_at) desc`)).rows as Array<{ user_id: string }>;
+    for (const { user_id: origId } of rows) {
+      const orig = ctx.users.find((u) => u.id === origId);
+      if (!orig || !canUserSeeDoc(ctx, orig, flow)) continue;
+      const why = proxyDeny(ctx, me, origId, flow, step);
+      if (!why) continue;
+      const roles = me.roles.map((x) => ROLE_NAME[x]).join(' · ') || '역할 없음';
+      return forbidden(`지금 역할(${roles})로는 ${flow.id}의 ${STEP_NAME[step] ?? step} 단계를 처리할 수 없습니다 — ${PROXY_DENY_TEXT[why]}`, { reason: why, step });
+    }
+    return null;
   }
 
   private flowDoc(d: DocRow, hist: readonly HistRow[], items: readonly ItemRow[]): ApprFlowDoc {
@@ -940,6 +959,11 @@ export class ApprovalsService {
     const body = parseActBody(act, raw);
     if (!id) throw notFound();
     const out = await this.db.transaction(async (tx): Promise<{ ok: ApprovalDetailDto } | { recheck: ApplyProblem[]; rulesVerAtSubmit?: number; rulesVer?: number }> => {
+      // ⓪ 사용자 잠금(공유) — 29-rbac-r2:88 ‘위임 종료 · 원 담당자 자격 변경과 결재가 같은 잠금 규칙’(TP4202-02).
+      //    위임 등록 · 끝내기(me.service) · 역할 · 담당 · 중지(users.service) · 역할 변경 반영(admin-requests) · 사업 종료(org)는 모두 같은 키를 배타로 먼저 잡는다.
+      //    결재는 공유로 맨 앞에서(문서 · 버전 잠금보다 먼저 — 사업 종료가 배타 잠금 뒤 문서를 잡으므로 순서가 같아야 교착이 없다) 잡고,
+      //    판정 입력(위임 · 원 담당자 자격)은 ② 잠금 뒤에 읽는다 → 먼저 커밋된 위임 끝 · 자격 변경이 보이고, 결재가 커밋되기 전에는 그것들이 기다린다
+      await tx.execute(sql`select pg_advisory_xact_lock_shared(${IAM_USERS_LOCK_KEY}::bigint)`);
       // ① 업무 잠금 — §13.4 한 순서(클래스 주석): 모델 문서는 버전 행 → 문서 행(TP3005-R1-01 — 실행 취소 · 모델 확정 신청과 같은 쪽).
       //    문서 행을 먼저 잡고 모델 효과 포트에서 버전을 기다리면, 버전을 쥔 채 문서를 기다리는 실행 취소와 교착한다
       const pre = await loadDoc(tx, id);
@@ -951,8 +975,10 @@ export class ApprovalsService {
       const { ctx, me: fresh, names, denied } = await this.freshActor(tx, actor, origin, ACT_PERMS[act]);
       const [hist, items] = await Promise.all([loadHist(tx, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(tx, d.id)]);
       const flow = this.flowDoc(d, hist, items);
-      // ③ 볼 수 없으면(지금 DB의 실행자 기준) 재검사 결과와 관계없이 없는 문서와 같은 404 — 403 · 401은 볼 수 있는 문서에서만(§13.2 · R-07, TP2202-02)
-      if (!fresh || !canUserSeeDoc(ctx, fresh, flow)) throw notFound();
+      // ③ 볼 수 없으면(지금 DB의 실행자 기준) 재검사 결과와 관계없이 없는 문서와 같은 404 — 403 · 401은 볼 수 있는 문서에서만(§13.2 · R-07, TP2202-02).
+      //    예외: 나에게 위임했던 원 담당자가 볼 수 있는 문서면 대리 처리 요청이다 — 위임이 끝나 열람 자격도 사라졌어도 존재 숨김이 아니라 403 + 대리 거절 사유(BH-approvals-111 · TP4202-03)
+      if (!fresh) throw notFound();
+      if (!canUserSeeDoc(ctx, fresh, flow)) throw (!denied && (await this.proxyDenyError(tx, ctx, fresh, flow, d.step as Step))) || notFound();
       if (denied) throw denied;
       const me = fresh;
       this.assertNotApplying((await loadCommonRefs(tx, [d])).get(d.id), ACT_NAME[act]);
@@ -961,6 +987,11 @@ export class ApprovalsService {
       if (!r.ok) {
         // 자기 승인 사유 = 상세 approveBlock과 같은 함수 · 같은 입력(지금 정책 · 지금 사용자 · 이 문서). 승인은 방금 거부됐으므로 canApprove = false(TPG6F16-03)
         const block = act === 'approve' ? this.approveBlockOf(ctx, me, flow, false) : undefined;
+        // 차례가 아님(NOT_ACTOR)이고 자기 승인 사유가 아니면 — 대리 처리였는지 보고 대리 거절 사유로(위임 끝 · 원 담당자 자격 변경 · 재위임, BH-approvals-111)
+        if (r.reason === 'NOT_ACTOR' && !block) {
+          const px = await this.proxyDenyError(tx, ctx, me, flow, d.step as Step);
+          if (px) throw px;
+        }
         throw denyError(r.reason, { act, ...(block ? { block } : {}), step: d.step, rev: Number(d.rev) });
       }
       // ④-1 처리 id 한 번(TP3004-R2-01) — 이 문서에서 이미 결정(승인 · 반려) 행이 쓴 opId면 409 OP_ID_USED(쓰기 없음). DB 0026 doc_history_op_uq가 한 번 더 막는다(아래 catch)

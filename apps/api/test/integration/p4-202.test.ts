@@ -1,13 +1,14 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { PERMS } from '@neodb/rules';
-import type { Role } from '@neodb/domain';
+import { PROXY_DENY_TEXT, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { todayStr } from '../../src/auth/session.service.js';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
+import { IAM_USERS_LOCK_KEY } from '../../src/iam/users.service.js';
 import type { ModelEffectsPort } from '../../src/approvals/model-effects.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -66,15 +67,15 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
   };
   /** ERP 모델 문서(DA 단계) — 판정 입력만 필요한 대리 반려 시험용(제출 사본 · 영역 포함) */
   let seq = 0;
-  async function modelDoc(): Promise<string> {
-    const ar = await req('POST', '/systems/ERP/areas', { who: 'tadm', idem: true, body: { name: `위임 영역 ${++seq}` } });
+  async function modelDoc(sys = 'ERP', line: string[] = ['da', 'final']): Promise<string> {
+    const ar = await req('POST', `/systems/${sys}/areas`, { who: 'tadm', idem: true, body: { name: `위임 영역 ${++seq}` } });
     expect(ar.status, ar.raw).toBe(201);
     const area = ar.body.id as string;
     const id = `REQ-2026-92${String(seq).padStart(2, '0')}`;
     const snap = (await pg.owner.pool.query<{ id: string }>(
       `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tmod', 1) returning id`, [area, 'c'.repeat(64)])).rows[0]!.id;
     await pg.owner.db.insert(D).values({
-      id, type: 'model', step: 'da', line: ['da', 'final'], systemCode: 'ERP', policyVer: 0, req: 'tmod', cc: [], key: `model:${area}:1`, area, modelVer: 1, title: `위임 모델 ${seq}`, why: '대리 시험',
+      id, type: 'model', step: 'da', line, systemCode: sys, policyVer: 0, req: 'tmod', cc: [], key: `model:${area}:1`, area, modelVer: 1, title: `위임 모델 ${seq}`, why: '대리 시험',
       snapshotId: snap, snapshotHash: 'c'.repeat(64), snapshotLegacy: false,
     } as never);
     await pg.owner.db.insert(H).values({ docId: id, step: 'da', act: 'submit', who: 'tmod', why: '대리 시험' });
@@ -198,13 +199,46 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       expect((await acts('결재 위임 끝'))[0]).toMatchObject({ target: '시험 tda → 시험 tda2', actorId: 'tda' });
       const again = await req('POST', `/me/delegation/end?delegationId=${s.current!.id}`, { who: 'tda', ifMatch: s.current!.rev + 1 });
       expect(again.status).toBe(404);
-      // 대리인은 이제 ERP 문서를 처리할 수 없다(실행 순간 canUserAct 재검사 — 403, 상태 그대로)
-      const rev = (await getDoc('tda', id)).rev;
-      const r = await req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: rev, body: { why: '대리 반려' } });
-      expect(r.status, r.raw).toBeGreaterThanOrEqual(403);
-      expect(r.status).toBeLessThan(500);
-      expect((await pg.db.select({ step: D.step }).from(D).where(eq(D.id, id)))[0]!.step).toBe('da');
+      // 대리인은 이제 ERP 문서를 처리할 수 없다(실행 순간 canUserAct 재검사 — 404 존재 숨김이 아니라 403 + 대리 거절 사유, 상태 · rev 그대로)
+      const before = await getDoc('tda', id);
+      const r = await req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: before.rev, body: { why: '대리 반려' } });
+      expect([r.status, r.body.code, reason(r)], r.raw).toEqual([403, 'FORBIDDEN', 'not_delegated']);
+      expect(r.body.message).toBe(`지금 역할(DA)로는 ${id}의 DA 승인 단계를 처리할 수 없습니다 — ${PROXY_DENY_TEXT.not_delegated}`);
+      expect((r.body.detail as { step?: string }).step).toBe('da');
+      const after = await getDoc('tda', id);
+      expect([after.step, after.rev, after.history.length]).toEqual(['da', before.rev, before.history.length]);
+      // 위임을 받은 적 없는 사람에게는 그대로 존재 숨김(404) — 대리 거절 구분은 원 담당자가 볼 수 있는 문서에서만
+      const stranger = await req('POST', `/approvals/${id}/reject`, { who: 'tdaout', ifMatch: before.rev, body: { why: '반려' } });
+      expect(stranger.status).not.toBe(200);
+      expect(reason(stranger)).not.toBe('not_delegated');
       expect(await pg.db.select().from(DL).where(and(eq(DL.userId, 'tda'), isNull(DL.endedAt)))).toEqual([]);
+    });
+
+    it('[R-08][BH-approvals-111] 같은 잠금 규칙(29-rbac-r2:88) — 위임 끝내기가 사용자 잠금을 쥔 채 먼저 커밋되면 대리 반려는 기다렸다가 끝난 위임으로 다시 판정 → 403 · 상태 그대로', async () => {
+      expect((await setDeleg('tda', 'tda2')).status).toBe(200);
+      const id = await modelDoc();
+      const before = await getDoc('tda2', id);
+      expect(before.actions?.reject).toBeTruthy();
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      svc.model = { ...real, backToEdit: async () => ({ ver: 1 }) } as ModelEffectsPort;
+      let pending: Promise<Reply> | undefined;
+      try {
+        // 위임 끝내기(me.service endDelegation)와 같은 순서 — 사용자 잠금(IAM_USERS_LOCK_KEY) → 위임 행 닫기. 커밋 전에 대리 반려가 들어온다
+        await pg.owner.db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(${IAM_USERS_LOCK_KEY}::bigint)`);
+          await tx.update(DL).set({ endedAt: new Date(), endedBy: 'tda', endKind: 'self', rev: sql`${DL.rev} + 1` }).where(and(eq(DL.userId, 'tda'), isNull(DL.endedAt)));
+          pending = req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: before.rev, body: { why: '경합 대리 반려' } });
+          await new Promise((res) => setTimeout(res, 600));
+        });
+        const r = await pending!;
+        expect([r.status, r.body.code, reason(r)], r.raw).toEqual([403, 'FORBIDDEN', 'not_delegated']);
+      } finally {
+        svc.model = real;
+      }
+      const after = await getDoc('tda', id);
+      expect([after.step, after.rev, after.history.length]).toEqual(['da', before.rev, before.history.length]);
+      expect(await pg.db.select().from(H).where(and(eq(H.docId, id), eq(H.act, 'reject')))).toEqual([]);
     });
   });
 
@@ -234,6 +268,61 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const allT = (all.body.items as Array<{ target: string }>).map((x) => x.target);
       for (const t of ['반려 문서(AUD-REJ)', 'RQMS 영역', '기관·시스템 설정']) expect(allT).toContain(t);
       expect((await req('GET', '/audit/events', { who: 'tview' })).status).toBe(403);
+    });
+
+    it('[F-003][BH-audit-003][F-195] 실제 결재 API가 남긴 감사 행(sys_code 없음)도 연결된 문서의 시스템으로 — 감리 목록 · 내보내기에 담당 밖(RQMS) 승인 완료 문서 기록 없음, 담당 안(ERP) 있음 · 내보내기 = 목록과 같은 범위 · 필터 · 내보내기 감사 1행 · 조회만 403', async () => {
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      svc.model = { ...real, recheckBeforeConfirm: async () => ({ ok: true }), confirm: async () => ({ ver: 1 }) } as ModelEffectsPort;
+      const rq = await modelDoc('RQMS', ['da']);
+      const erp = await modelDoc('ERP', ['da']);
+      try {
+        for (const [who, id] of [['tda2', rq], ['tda3', erp]] as const) {
+          const d = await getDoc(who, id);
+          const r = await req('POST', `/approvals/${id}/approve`, { who, ifMatch: d.rev, body: {} });
+          expect(r.status, r.raw).toBe(200);
+          expect((await getDoc(who, id)).step).toBe('done');
+        }
+      } finally {
+        svc.model = real;
+      }
+      const ofDoc = (id: string) => (x: string) => x.endsWith(`(${id})`);
+      const raw = await pg.owner.db.select({ target: AE.target, sysCode: AE.sysCode }).from(AE);
+      expect(raw.filter((x) => ofDoc(rq)(x.target)).length).toBeGreaterThan(0);
+      expect(raw.filter((x) => ofDoc(rq)(x.target)).every((x) => x.sysCode === null)).toBe(true);
+      const a = await req('GET', '/audit/events?period=all&limit=200', { who: 'taud' });
+      expect(a.status, a.raw).toBe(200);
+      const targets = (a.body.items as Array<{ target: string }>).map((x) => x.target);
+      expect(targets.some(ofDoc(erp))).toBe(true);
+      expect(targets.filter(ofDoc(rq))).toEqual([]);
+      // 전체 범위(관리자)에는 RQMS 문서 기록도 있다
+      const all = (await req('GET', '/audit/events?period=all&limit=200', { who: 'tadm' })).body.items as Array<{ target: string }>;
+      expect(all.map((x) => x.target).some(ofDoc(rq))).toBe(true);
+
+      // 내보내기 — 목록과 같은 쿼리 · 같은 범위(같은 판정 함수)
+      const ex = await req('GET', '/audit/events/export?period=all', { who: 'taud' });
+      expect(ex.status, ex.raw).toBe(200);
+      expect(String(ex.headers['content-type'])).toContain('text/csv');
+      expect(String(ex.headers['content-disposition'])).toContain(`${a.body.counts && (a.body.counts as { matched: number }).matched}`);
+      const lines = ex.raw.replace(/^\ufeff/, '').trimEnd().split('\r\n');
+      expect(lines[0]).toContain('필터: 전체 기간');
+      expect(lines.length - 2).toBe((a.body.counts as { matched: number }).matched);
+      expect(ex.raw).toContain(`(${erp})`);
+      for (const hidden of [`(${rq})`, '반려 문서(AUD-REJ)', '진행 문서(AUD-RUN)', 'RQMS 영역', '기관·시스템 설정']) expect(ex.raw, hidden).not.toContain(hidden);
+      // 같은 필터 — 종류 · 검색어가 목록과 같게 걸린다
+      const fa = await req('GET', `/audit/events?period=all&limit=200&q=${encodeURIComponent(erp)}`, { who: 'taud' });
+      const fx = await req('GET', `/audit/events/export?period=all&q=${encodeURIComponent(erp)}`, { who: 'taud' });
+      expect(fx.raw.replace(/^\ufeff/, '').trimEnd().split('\r\n').length - 2).toBe((fa.body.counts as { matched: number }).matched);
+      expect(fx.raw.replace(/^\ufeff/, '').split('\r\n')[0]).toContain(`검색 ‘${erp}’`);
+      // 내보내기 자체를 감사에 남긴다(누가 · 어떤 필터 · 행 수) — 두 번 내보냈으니 2행
+      const ea = await acts('내려받기 — 감사 로그');
+      expect(ea).toHaveLength(2);
+      expect(ea[1]).toMatchObject({ actorId: 'taud', kind: 'work', target: `감사 로그 ${(a.body.counts as { matched: number }).matched}건` });
+      expect(ea[1]!.why).toContain('전체 기간');
+      expect(ea[0]!.why).toContain(`검색 ‘${erp}’`);
+      // 조회만 = 403(가드 · 서비스 재검사), 잘못된 쿼리 = 400(목록과 같은 검사)
+      expect((await req('GET', '/audit/events/export', { who: 'tview' })).status).toBe(403);
+      expect((await req('GET', '/audit/events/export?period=7', { who: 'taud' })).status).toBe(400);
     });
   });
 

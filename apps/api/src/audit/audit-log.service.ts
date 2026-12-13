@@ -1,18 +1,29 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { and, desc, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
-import { schema } from '@neodb/db';
+import { insertAudit, schema } from '@neodb/db';
 import { ROLE_NAME, apiError, type Actor } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
-import { AppError } from '../common/errors.js';
+import { AppError, fail } from '../common/errors.js';
+import { csvCell } from '../dict/dict-history.service.js';
+import { attachment } from '../dict-batch/xlsx-write.js';
 import { actsOfKind, kindOfAct, type AuditListKind } from './kinds.js';
-import { auditFilterFingerprint, encodeAuditCursor, escapeLike, periodStart, type AuditListQuery } from './query.js';
+import { auditFilterFingerprint, encodeAuditCursor, escapeLike, periodStart, type AuditListQuery, type AuditPeriod } from './query.js';
 import { searchNorm } from './search-norm.js';
 import { auditScopeDto, auditScopeSql } from './scope.js';
-import { auditScopeOf } from '@neodb/rules';
+import { auditScopeOf, type AuditScopeR } from '@neodb/rules';
 
 const t = schema.auditEvents;
+
+/** 내보내기 감사 act(kinds.ts 종류 set — 사전 변경 내역 내려받기와 같은 자리) · 한 번에 내보내는 최대 행 수 */
+export const AUDIT_EXPORT_ACT = '내려받기 — 감사 로그';
+export const AUDIT_EXPORT_MAX = 10_000;
+/** 파일 첫 줄 필터 · 칸 이름(목업 audit.html PN · KN) */
+const AUDIT_PERIOD_NAME: Record<AuditPeriod, string> = { '30': '최근 30일', '365': '최근 1년', all: '전체 기간' };
+const AUDIT_KIND_NAME: Record<string, string> = { self: '자기 승인', purge: '영구 삭제', appr: '결재', role: '역할·권한', set: '설정', dict: '사전 반영', model: '모델 확정' };
+const AUDIT_RESULT_NAME: Record<string, string> = { ok: '성공', denied: '거부', failed: '실패' };
+const AUDIT_EXPORT_HEAD = ['시각(UTC)', '사용자', '아이디', '종류', '내용', '대상', '사유', '구분', '결과', '대리(원 담당자)', '시스템', 'IP'];
 
 /** at을 DB 정밀도(마이크로초) 그대로 UTC 글자로 — 커서가 밀리초로 잘려 같은 밀리초의 행을 빠뜨리거나 겹치지 않게 */
 const AT_TEXT = sql<string>`to_char(${t.at} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
@@ -104,14 +115,19 @@ export const changedKeys = (before: object | null, after: object | null): string
 export class AuditLogService {
   constructor(@InjectDb() private readonly db: Db) {}
 
-  async list(actor: Actor, q: AuditListQuery, now: Date = new Date()): Promise<AuditListPage> {
-    // 서비스 재검사 — 가드(@Can('audit.view'))를 지나도 실행 직전에 다시(설계 §3 · §7)
+  /** 서비스 재검사 — 가드(@Can('audit.view'))를 지나도 실행 직전에 다시(설계 §3 · §7). 목록 · 내보내기가 같은 판정(rules auditScopeOf) */
+  private scopeOf(actor: Actor, action: string): AuditScopeR {
     const scope = auditScopeOf(baseCtx(), actor);
     if (scope.kind === 'none') {
       const who = permOf('audit.view').roles.map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ');
-      const e = apiError('FORBIDDEN', { roles: who, action: '감사 로그 조회' });
+      const e = apiError('FORBIDDEN', { roles: who, action });
       throw new AppError(HttpStatus.FORBIDDEN, e.code, e.message);
     }
+    return scope;
+  }
+
+  /** 목록 · 내보내기 공통 조건 — 범위 · 기간 · 종류 · 검색(같은 함수라 내보내기 행 = 목록 행) */
+  private conds(scope: AuditScopeR, q: Pick<AuditListQuery, 'period' | 'kind' | 'words'>, now: Date) {
     const from = periodStart(q.period, now);
     // 기간은 at 하한 조건으로만 — 월 파티션 가지치기(하한보다 오래된 파티션을 읽지 않는다).
     // 상한 없음 — 서버 시각 뒤 기록도 숨기지 않는다(그래서 미리 만든 다음 달 같은 서버 시각 뒤 파티션은 읽는다 — 빈 파티션은 비용이 거의 없다)
@@ -120,6 +136,46 @@ export class AuditLogService {
     // 조건이 하나도 없을 수 있다(전체 범위 · 전체 기간)
     const inPeriod = and(inScope, from ? gte(t.at, from) : undefined);
     const matched = and(inPeriod, kindCond(q.kind), searchCond(q.words));
+    return { from, inScope, inPeriod, matched };
+  }
+
+  /**
+   * 감사 로그 내보내기(F-195 · T-P4-202 · D-150) — 목록과 같은 쿼리(기간 · 종류 · 검색) · 같은 범위 판정 · 같은 순서(최근 순), 커서 없이 맞은 행 전부(AUDIT_EXPORT_MAX까지).
+   * 파일 첫 줄에 필터(목업 audit.html L-12 ‘파일 첫 줄에 기록’). 내보내기 자체를 감사에 남긴 뒤에만 파일을 준다(누가 · 어떤 필터 · 행 수).
+   */
+  async exportCsv(actor: Actor, q: AuditListQuery, qText: string, ip: string | null, now: Date = new Date()): Promise<{ body: string; disposition: string; rows: number }> {
+    const scope = this.scopeOf(actor, '감사 로그 내보내기');
+    const { matched } = this.conds(scope, q, now);
+    const rows = await this.db.transaction(
+      (tx) => tx
+        .select({ at: AT_TEXT, actorId: t.actorId, actorName: t.actorName, forId: t.forId, act: t.act, target: t.target, why: t.why, sysCode: t.sysCode, kind: t.kind, result: t.result, ip: t.ip })
+        .from(t).where(matched).orderBy(desc(t.at), desc(t.id)).limit(AUDIT_EXPORT_MAX),
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    const sd = auditScopeDto(scope);
+    const flt = [
+      AUDIT_PERIOD_NAME[q.period], q.kind && `종류 ${AUDIT_KIND_NAME[q.kind]}`, qText && `검색 ‘${qText}’`,
+      sd.kind === 'auditor' && `감리 범위(${sd.systems ? sd.systems.join(' · ') : '기관 전체'} · 승인 완료 문서)`,
+    ].filter(Boolean).join(' · ');
+    try {
+      await this.db.transaction((tx) => insertAudit(tx, {
+        actor: { id: actor.id, name: actor.name }, ip, kind: 'work', act: AUDIT_EXPORT_ACT, target: `감사 로그 ${rows.length}건`, why: flt, sysCode: null, before: null,
+        after: { filter: flt, rows: rows.length, scope: sd.kind },
+      }));
+    } catch {
+      throw fail('SERVER_AUDIT_FAILED', { verb: '내보내기' });
+    }
+    const lines = rows.map((r) => [
+      r.at, r.actorName ?? '', r.actorId ?? '', AUDIT_KIND_NAME[kindOfAct(r.act) ?? ''] ?? '', r.act, r.target, r.why, r.kind === 'admin' ? '관리' : '업무',
+      AUDIT_RESULT_NAME[r.result] ?? r.result, r.forId ?? '', r.sysCode ?? '', r.ip ?? '',
+    ]);
+    const body = `\ufeff${[csvCell(`필터: ${flt}`), ...[AUDIT_EXPORT_HEAD, ...lines].map((l) => l.map(csvCell).join(','))].join('\r\n')}\r\n`;
+    return { body, disposition: attachment(`감사로그_${AUDIT_PERIOD_NAME[q.period].replace(/ /g, '')}_${rows.length}건.csv`), rows: rows.length };
+  }
+
+  async list(actor: Actor, q: AuditListQuery, now: Date = new Date()): Promise<AuditListPage> {
+    const scope = this.scopeOf(actor, '감사 로그 조회');
+    const { from, inScope, inPeriod, matched } = this.conds(scope, q, now);
     const page = q.cursor ? and(matched, sql`(${t.at}, ${t.id}) < (${q.cursor.at}::timestamptz, ${q.cursor.id}::bigint)`)! : matched;
 
     // 목록과 수를 한 시점에서 — 읽기 전용 · 반복 읽기 트랜잭션

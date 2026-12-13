@@ -11315,6 +11315,56 @@ export type AuditLogListEventsResponses = {
 
 export type AuditLogListEventsResponse = AuditLogListEventsResponses[keyof AuditLogListEventsResponses];
 
+export type AuditLogExportEventsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 검색어 — 목록과 같다(100자까지)
+         */
+        q?: string;
+        /**
+         * 종류 — 목록과 같다(비우면 전체)
+         */
+        kind?: 'self' | 'purge' | 'appr' | 'role' | 'set' | 'dict' | 'model';
+        /**
+         * 기간 — 목록과 같다
+         */
+        period?: '30' | '365' | 'all';
+    };
+    url: '/api/v1/audit/events/export';
+};
+
+export type AuditLogExportEventsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AuditLogExportEventsError = AuditLogExportEventsErrors[keyof AuditLogExportEventsErrors];
+
+export type AuditLogExportEventsResponses = {
+    /**
+     * 감사 로그 CSV(UTF-8 BOM) — 첫 줄 필터(기간 · 종류 · 검색 · 감리 범위), 둘째 줄 칸 이름, 최근 순 10000행까지. 감리는 목록과 같은 좁은 범위. 내보내기 자체가 감사 ‘내려받기 — 감사 로그’(필터 · 행 수)
+     */
+    200: string;
+};
+
+export type AuditLogExportEventsResponse = AuditLogExportEventsResponses[keyof AuditLogExportEventsResponses];
+
 export type AuthLoginData = {
     body: LoginRequest;
     path?: never;
