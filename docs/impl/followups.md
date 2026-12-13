@@ -1388,3 +1388,6 @@
 | F-1381 | TP4102-R02 관리 변경 확인 요청 처리 API가 열람 범위 밖 요청에 409 + detail.status를 줌(존재 숨김) · 기한 지난 대기 행이 expired로 갱신될 수 있음 — 계약에 동시 처리 409 범위 명시(admin-requests.service.ts:172) | 중간 | 303 · 202 | P4 |
 | F-1382 | TP4102-R03 org 통합 시험 ext1 사용 기한이 2026-12-31 고정 — 2027-01-01부터 실패(org.test.ts:347). 시험 시계 고정 또는 실행일 기준 | 중간 | 다음 org 손대는 작업 · P4 G6 전 | P4 |
 | F-1383 | TP4301-R07 테스트 메일 재시도 업무 키에 현재 수신 주소가 들어가 주소 변경 뒤 같은 Idempotency-Key가 새 행을 만듦 — 301 수정 2에서 안 하면 | 중간 | 301 · 302 | P4 |
+| F-1386 | [104 E2E] BH-settings-005 — 기관 정보 수정 감사 changed에 바꾸지 않은 name이 들어감(audit-log changedKeys = before/after 키 합집합, org.service updateInfo가 두 칸을 다 넘김). settings-org.spec.ts 1 실패 | 높음 | 서버 수정 작업(102f)에서 고침 → settings-org E2E 다시 | P4 3묶음 |
+| F-1387 | [104 E2E] BH-settings-157 · 158 — 이름 · 부서 수정 요청 승인 · 거절 감사 이름이 목업(settings.html:744 · 746 ‘이름 · 부서 수정(본인 요청 승인)’ · ‘이름 · 부서 수정 요청 거절’)과 다름(서버는 ‘관리 변경 확인 — 적용’ · ‘관리 변경 거절’). settings-users-p4.spec.ts 1 실패 | 높음 | 서버 수정 작업(102f)에서 고침 | P4 3묶음 |
+| F-1388 | [104 못 덮음 — 계약 없음] 076 ~ 080 · 088 문구(SSO 인증 방식 — 301/302 뒤) · 121 ~ 123(마이페이지 역할 변경 요청 — 201 뒤) · 138 ~ 140 · 130 삭제(iam 삭제 operation 없음) · 128 · 149(System off · del · purgeAt 칸 없음) · 129(결재 담당 공백 API 없음) · 118 중지 사유(UserItem stopWhy 없음) · 127 E2E | 높음 | 301 · 201 병합 뒤 104b(FE) + 필요한 계약 칸은 201 이후 계약 작업 | P4 |
