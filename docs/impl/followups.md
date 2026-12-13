@@ -1421,3 +1421,6 @@
 | F-1420 | [G4 3회째] 통합 login.fails.race.test.ts — 시험 DB 띄우는 중 연결 끊김(Connection terminated, 단독 재실행 9 통과) | 낮음 | 시험 도구 | P6 |
 | F-1421 | [202 재리뷰 1 R03] 감사 내보내기 CSV 1만 행 상한 — 넘을 때 안내 · 나눠 받기 | 중간 | BE · FE | P6 |
 | F-1422 | [303f 리뷰 1 TP4303f-01] apps/worker/test/notify/mail.test.ts:313 · integration/expiry-mail.test.ts:568 RCPT 무응답 시험이 서버가 RCPT TO를 받았고 DATA는 받지 않았음을 단언하지 않음(D-151 ②·③ 경계) | 중간 | BE(시험) | P4 G6 전 |
+| F-1423 | [305 재리뷰 1 R01] apps/collab/test/integration/expiry-305.test.ts:76 — 300ms 뒤 최초 인증이 끝났다고 가정. DB에서 문서 적재 쿼리가 잠금 대기 중임을 확인한 뒤 세션 삭제 | 중간 | 공동 편집(시험) | P4 G6 전 |
+| F-1424 | [108 재리뷰 2 R201] e2e/scenarios/s11-two-person-confirm.spec.ts:121 — 만료 handler를 등록명 · cron(135) · DB 예약(140) 확인보다 먼저 실행. 확인 뒤 실행으로 옮김 | 중간 | QA | P4 G6 전 |
+| F-1425 | [305 보고] 307 E2E가 305 병합 전 main에서 시작 — 공동 편집 닫는 이유(account-expired) 단언을 305 뒤 동작에 맞춤 | 중간 | QA | 307 병합 때 |
