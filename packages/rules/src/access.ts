@@ -29,6 +29,20 @@ export const expired = (u: Actor, today: string): boolean => !!u.until && u.unti
 /** 담당 시스템 판정 — 시스템 코드로 비교 ('전체'는 앞으로 등록될 시스템 포함) */
 export const inScope = (u: { readonly systems: readonly string[] }, systemCode: string): boolean => u.systems.includes(ALL_SYSTEMS) || u.systems.includes(systemCode);
 
+/** 담당 범위 포함 — agent의 담당 시스템이 owner의 담당 시스템을 모두 포함(owner가 전체 담당이면 agent도 전체 담당) */
+export const scopeCovers = (agent: { readonly systems: readonly string[] }, owner: { readonly systems: readonly string[] }): boolean =>
+  agent.systems.includes(ALL_SYSTEMS) || (!owner.systems.includes(ALL_SYSTEMS) && owner.systems.every((s) => agent.systems.includes(s)));
+
+/**
+ * 위임 대리인 자격(T-P4-201 · D-144 ② 수정 — 조정자 (c)안): 내부 계정 + **대리인의 조회 범위가 원 담당자의 담당 시스템을 덮음**
+ * (조회 범위 기관 전체면 통과, 예외로 담당 시스템이면 담당 ⊇ 원 담당자 담당). 같은 결재 역할은 delegation.ts sharesRole · 실행 순간 agentOk가 본다.
+ * 담당 시스템 ⊇로 하면 대리인이 원래 자기 자격으로 처리할 수 있어 위임이 아무것도 주지 않으므로, 정보 노출(대리인이 조회 범위 밖 문서를 봄)만 막는다.
+ * 등록(delegCandidates · delegationDeny) · 끝(delegationEnd) · 실행 순간(canUserAct · canUserActFor · proxyDeny · actingFor)이 이 함수 하나를 쓴다
+ * (되돌리기: 이 함수를 내부 계정만 보게 바꾸면 목업 방식 — 범위 조건 없음).
+ */
+export const delegAgentFits = (owner: Actor, agent: Actor): boolean =>
+  (agent.kind ?? 'in') === 'in' && (viewScopeOf(agent) === 'org' || scopeCovers(agent, owner));
+
 const docSystem = (ctx: RulesCtx, d: ApprovalDoc): string | null => d.sysAt?.code ?? (d.area ? ctx.systemOfArea(d.area) : null);
 
 const targetSystem = (ctx: RulesCtx, t: Target): string | null =>
@@ -114,9 +128,9 @@ function agentOk(ctx: RulesCtx, u: Actor, d: ApprovalDoc, step: Step): boolean {
   return step !== 'biz' || canUser(ctx, u, 'appr.biz', { doc: d });
 }
 
-/** 위임한 사람 x(이미 이 사람에게 위임 중)의 직접 자격으로 대리할 수 있는가 — 자기 신청 아님 · 최종 단계 독립성 */
+/** 위임한 사람 x(이미 이 사람에게 위임 중)의 직접 자격으로 대리할 수 있는가 — 실행 순간 대리인 자격(내부 · 범위 포함) · 자기 신청 아님 · 최종 단계 독립성 */
 const viaDelegator = (ctx: RulesCtx, u: Actor, x: Actor, d: ApprovalDoc, step: Step): boolean =>
-  actSelf(ctx, x, d, step) && d.req !== u.id && (step === 'da' || !daIds(d).includes(u.id)) && (step !== 'final' || !bizIds(d).includes(u.id));
+  delegAgentFits(x, u) && actSelf(ctx, x, d, step) && d.req !== u.id && (step === 'da' || !daIds(d).includes(u.id)) && (step !== 'final' || !bizIds(d).includes(u.id));
 
 /**
  * 이 사람이 바로 그 원 담당자(origId)의 위임으로 이 단계를 대리할 수 있는가 — 원 담당자가 지금 이 사람에게 위임 중이고
@@ -150,6 +164,7 @@ export function proxyDeny(ctx: RulesCtx, u: Actor | undefined, origId: string, d
   if (!usable(u, ctx.today) || !agentOk(ctx, u, d, step)) return 'agent_role';
   const orig = delegatorsOf(ctx, u).find((x) => x.id === origId);
   if (!orig) return 'not_delegated';
+  if (!delegAgentFits(orig, u)) return 'agent_role'; // 외주로 바뀜 · 담당이 줄어 원 담당자 범위를 못 덮음(TP4201-03)
   if (d.req === u.id) return 'own_request';
   if (!actSelf(ctx, orig, d, step)) return 'orig_cannot';
   return 'independence';
@@ -159,7 +174,7 @@ export function proxyDeny(ctx: RulesCtx, u: Actor | undefined, origId: string, d
 export function actingFor(ctx: RulesCtx, u: Actor, d: ApprovalDoc, step: Step): Actor | null {
   if (actSelf(ctx, u, d, step)) return null;
   if (!canUserAct(ctx, u, d, step)) return null;
-  return delegatorsOf(ctx, u).find((x) => actSelf(ctx, x, d, step)) ?? null;
+  return delegatorsOf(ctx, u).find((x) => viaDelegator(ctx, u, x, d, step)) ?? null;
 }
 
 export const approversFor = (ctx: RulesCtx, d: ApprovalDoc, step: Step): Actor[] =>

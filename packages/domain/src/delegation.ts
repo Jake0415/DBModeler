@@ -4,7 +4,8 @@
  * 판정(위임할 수 있나 · 후보 · 등록 거절 · 끝 · 실행 순간 대리 거절)은 @neodb/rules delegation.ts — 여기는 값 목록 · 모양 · 문구 · 입력 검사.
  *
  * 대리인이 얻는 범위: **원 담당자가 지금 직접 처리할 수 있는 차례**(원 담당자의 역할 · 담당 시스템 · 자기 승인 정책 · 독립성)뿐이다.
- * 대리인은 같은 결재 역할이 있어야 하고(업무 검토는 그 영역 할당도), 자기 신청 · 자기가 앞 단계를 승인한 문서는 대리할 수 없다.
+ * 대리인은 같은 결재 역할이 있어야 하고(업무 검토는 그 영역 할당도), 내부 계정이고 조회 범위가 원 담당자의 담당 시스템을 덮어야 한다(D-144 ② 수정 (c) — 등록 · 후보 · 끝 · 실행 순간 모두
+ * rules delegAgentFits). 자기 신청 · 자기가 앞 단계를 승인한 문서는 대리할 수 없다.
  * 재위임은 없다 — 대리인이 다시 위임해도 그 사람은 원 담당자의 차례를 받지 못한다(받은 위임은 넘어가지 않음).
  */
 import type { Role } from './index.js';
@@ -71,8 +72,12 @@ export interface DelegationBody { to: string; from: string; until: string }
 type DFail = { ok: false; field?: string; code: 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_FORMAT' | 'VALIDATION_MALFORMED'; message: string };
 export type DelegParsed<T> = { ok: true; value: T } | DFail;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
-/** YYYY-MM-DD이고 실제 있는 날짜 */
-export const isYmd = (v: unknown): v is string => typeof v === 'string' && YMD.test(v) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+/** YYYY-MM-DD이고 실제 있는 날짜 — 달력에 없는 월 · 일(2026-13-01 · 2026-02-30)은 false(Invalid Date를 toISOString 하지 않는다 — TP4201-02) */
+export const isYmd = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !YMD.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+};
 const DMAL: DFail = { ok: false, code: 'VALIDATION_MALFORMED', message: '요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요' };
 
 export function parseDelegationBody(body: unknown): DelegParsed<DelegationBody> {
@@ -93,7 +98,7 @@ export function parseDelegationBody(body: unknown): DelegParsed<DelegationBody> 
  * 대리 처리 실행 순간 거절 이유(rules proxyDeny — 결재함 ‘실행 순간 위임 바뀜’ 오류, BH-approvals-111). 서버는 403 FORBIDDEN_STALE_PERMISSION 또는
  * 결재 판정 오류(APPR_DENY_ERROR)에 detail { reason }로 싣는다(202가 정한다).
  *   not_delegated 원 담당자가 지금 이 사람에게 위임 중이 아님(기간 끝 · 끝냄 · 바뀜 · 재위임)
- *   agent_role    대리인이 같은 결재 역할이 없음 · 임시 비밀번호 · 업무 검토 영역 할당 없음
+ *   agent_role    대리인이 같은 결재 역할이 없음 · 임시 비밀번호 · 업무 검토 영역 할당 없음 · 외주로 바뀜 · 조회 범위가 원 담당자 담당을 못 덮음(TP4201-03)
  *   own_request   대리인 자신의 신청
  *   orig_cannot   원 담당자가 직접 처리할 수 없는 문서(범위 밖 · 단계 · 자기 승인 정책)
  *   independence  최종 · 업무 검토 단계 독립성 — 대리인이 앞 단계를 승인함
@@ -102,7 +107,7 @@ export const PROXY_DENY = ['not_delegated', 'agent_role', 'own_request', 'orig_c
 export type ProxyDeny = (typeof PROXY_DENY)[number];
 export const PROXY_DENY_TEXT: Record<ProxyDeny, string> = {
   not_delegated: '위임이 끝났거나 바뀌었습니다 — 원 담당자의 차례를 더 이상 대리할 수 없습니다',
-  agent_role: '대리하려면 원 담당자와 같은 결재 역할이 있어야 합니다(임시 비밀번호면 비밀번호를 먼저 바꾸세요)',
+  agent_role: '대리하려면 원 담당자와 같은 결재 역할 · 조회 범위가 있는 내부 계정이어야 합니다(임시 비밀번호면 비밀번호를 먼저 바꾸세요)',
   own_request: '자기가 신청한 문서는 대리로 승인할 수 없습니다',
   orig_cannot: '원 담당자가 처리할 수 있는 문서가 아닙니다 — 범위 · 단계가 바뀌었습니다',
   independence: '앞 단계를 승인한 사람은 이 단계를 대리할 수 없습니다',

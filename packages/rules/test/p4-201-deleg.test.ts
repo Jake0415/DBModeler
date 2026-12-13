@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ADMIN_REQUEST_KINDS, DELEG_DENY, DELEG_OWNER_ROLES, DELEG_SHARED_ROLES, PROXY_DENY, ROLE_CHANGE_ROLES, TEST_ACCOUNTS, type Actor, type ApprovalDoc,
+  ADMIN_REQUEST_KINDS, DELEG_DENY, DELEG_OWNER_ROLES, DELEG_SHARED_ROLES, PROXY_DENY, ROLE_CHANGE_ROLES, TEST_ACCOUNTS, type Actor, type ApprovalDoc, type Role,
 } from '@neodb/domain';
 import {
   ADMIN_REQUEST_KINDS_R, AUDIT_SCOPE_TARGETS, DELEG_DENY_R, DELEG_OWNER_ROLES_R, DELEG_SHARED_ROLES_R, PROXY_DENY_R, ROLE_CHANGE_ROLES_R,
-  adminConfirmPerm, adminRequestStale, auditRowVisible, auditScopeFilter, auditScopeOf, buildAuditScopeMatrix, canDelegate, canUserAct, canUserActFor, docMatchesVisibility, docVisibility,
-  delegCandidates, delegationDeny, delegationEnd, highRoleGate, myPermTable, projectPeriodFollowers, proxyDeny, roleChangeDeny, roleChangeOptions, roleChangePrefill,
+  adminConfirmPerm, adminRequestNext, adminRequestStale, apprStats, auditRowVisible, auditScopeFilter, auditScopeOf, buildAuditScopeMatrix, canDelegate, canUserAct, canUserActFor, docMatchesVisibility, docVisibility,
+  delegCandidates, delegationDeny, delegationEnd, highRoleGate, myPermTable, projectPeriodFollowers, proxyDeny, roleChangeConfirmCheck, roleChangeDeny, roleChangeOptions, roleChangePrefill,
   type RulesCtx,
 } from '../src/index.js';
 
@@ -34,6 +34,11 @@ describe('T-P4-201 값 목록이 domain과 같다', () => {
 describe('T-P4-201 위임 등록 판정(R-08 · 목업 mypage 297 ~ 309줄)', () => {
   const da = U({ id: 'da', roles: ['da'] });
   const da2 = U({ id: 'da2', roles: ['da'], systems: ['RQMS'] });
+  const daW = U({ id: 'daW', roles: ['da'], systems: ['RQMS', 'ERP'] });
+  const daAll = U({ id: 'daAll', roles: ['da'], systems: ['전체'] });
+  // 조회 범위 예외(담당 시스템만) — 원 담당자 담당(ERP)을 못 덮음 · 덮음
+  const daSV = U({ id: 'daSV', roles: ['da'], systems: ['RQMS'], viewScope: 'sys' });
+  const daSW = U({ id: 'daSW', roles: ['da'], systems: ['RQMS', 'ERP'], viewScope: 'sys' });
   const daOut = U({ id: 'daOut', roles: ['da'], kind: 'out', until: '2027-06-30' });
   const daTmp = U({ id: 'daTmp', roles: ['da'], pwTemp: true });
   const daStop = U({ id: 'daStop', roles: ['da'], status: 'stopped' });
@@ -42,45 +47,62 @@ describe('T-P4-201 위임 등록 판정(R-08 · 목업 mypage 297 ~ 309줄)', ()
   const own2 = U({ id: 'own2', roles: ['owner'] });
   const biz = U({ id: 'biz', roles: ['biz'], areas: ['e_hr'] });
   const mod = U({ id: 'mod', roles: ['modeler'] });
-  const all = [da, da2, daOut, daTmp, daStop, daExp, own, own2, biz, mod];
+  const all = [da, da2, daW, daAll, daSV, daSW, daOut, daTmp, daStop, daExp, own, own2, biz, mod];
   const ctx = ctxOf(all);
 
   it('[BH-mypage-023] 위임은 DA · 기관 담당자만(업무 담당자 · 모델러 · 중지 · 기한 지남은 안 됨)', () => {
     expect([da, own, biz, mod, daStop, daExp].map((u) => canDelegate(ctx, u))).toEqual([true, true, false, false, false, false]);
   });
-  it('[BH-mypage-024] 대리인 후보 = 나와 같은 결재 역할 · 내부 · 활성 · 임시 비밀번호 아님 · 나 아님(담당 범위는 따지지 않음 — 대리 범위는 원 담당자 범위)', () => {
-    expect(delegCandidates(ctx, da).map((u) => u.id)).toEqual(['da2']);
+  it('[BH-mypage-024][TP4201-03] 대리인 후보 = 나와 같은 결재 역할 · 내부 · 활성 · 임시 비밀번호 아님 · 나 아님 · 조회 범위가 내 담당 시스템을 덮음(D-144 ② 수정 (c))', () => {
+    // 조회 범위 기관 전체(내부 기본)면 담당 시스템이 달라도 후보, 조회 범위가 담당뿐이면 내 담당(ERP)을 덮어야 후보
+    expect(delegCandidates(ctx, da).map((u) => u.id)).toEqual(['da2', 'daW', 'daAll', 'daSW']);
+    // 전체 담당의 대리인 — 조회 범위가 담당뿐이면 전체 담당만
+    expect(delegCandidates(ctx, daAll).map((u) => u.id)).toEqual(['da', 'da2', 'daW']);
+    expect(delegCandidates(ctxOf([daAll, { ...daSW, id: 'daSAll', systems: ['전체'] }, daSW]), daAll).map((u) => u.id)).toEqual(['daSAll']);
     expect(delegCandidates(ctx, own).map((u) => u.id)).toEqual(['own2']);
   });
   it('[BH-mypage-025] 후보가 없으면 빈 목록', () => {
     expect(delegCandidates(ctxOf([da, mod]), da)).toEqual([]);
   });
   it('[BH-mypage-026] 대리인 · 시작일 · 종료일이 비었거나 종료일이 시작일보다 앞이면 bad_period', () => {
-    expect(delegationDeny(ctx, da, { to: 'da2', from: '2026-12-20', until: '2026-12-19' })).toBe('bad_period');
+    expect(delegationDeny(ctx, da, { to: 'daW', from: '2026-12-20', until: '2026-12-19' })).toBe('bad_period');
     expect(delegationDeny(ctx, da, { to: '', from: '2026-12-20', until: '2026-12-21' })).toBe('bad_period');
-    expect(delegationDeny(ctx, da, { to: 'da2', from: '', until: '2026-12-21' })).toBe('bad_period');
-    expect(delegationDeny(ctx, da, { to: 'da2', from: '2026-12-20', until: '2026-12-20' })).toBeNull();
+    expect(delegationDeny(ctx, da, { to: 'daW', from: '', until: '2026-12-21' })).toBe('bad_period');
+    expect(delegationDeny(ctx, da, { to: 'daW', from: '2026-12-20', until: '2026-12-20' })).toBeNull();
   });
   it('[BH-mypage-027] 고른 사람이 후보가 아니면 not_candidate(외주 · 임시 비밀번호 · 중지 · 다른 역할), 자기 자신은 self, 결재 역할이 없으면 not_approver', () => {
-    for (const to of ['daOut', 'daTmp', 'daStop', 'own', 'nobody']) expect(delegationDeny(ctx, da, { to, from: TODAY, until: '2026-12-31' }), to).toBe('not_candidate');
+    for (const to of ['daOut', 'daTmp', 'daStop', 'own', 'nobody', 'daSV']) expect(delegationDeny(ctx, da, { to, from: TODAY, until: '2026-12-31' }), to).toBe('not_candidate');
     expect(delegationDeny(ctx, da, { to: 'da', from: TODAY, until: '2026-12-31' })).toBe('self');
     expect(delegationDeny(ctx, mod, { to: 'da', from: TODAY, until: '2026-12-31' })).toBe('not_approver');
   });
-  it('[BH-mypage-028] 고른 사람이 나에게 위임 중(기간이 겹침)이면 mutual — 서로 위임할 수 없다', () => {
-    const daB = { ...da2, deleg: { to: 'da', from: '2026-12-10', until: '2026-12-15' } };
+  it('[BH-mypage-028][TP4201-08] 고른 사람이 지금 나에게 위임 중이면 mutual — 기간이 겹치는지와 상관없다(D-144 ⑦ · 목업 mypage 308줄)', () => {
+    const daB = { ...daW, deleg: { to: 'da', from: '2026-12-10', until: '2026-12-15' } };
     const c = ctxOf([da, daB]);
-    expect(delegationDeny(c, da, { to: 'da2', from: '2026-12-14', until: '2026-12-20' })).toBe('mutual');
-    // 기간이 겹치지 않으면 된다
-    expect(delegationDeny(c, da, { to: 'da2', from: '2026-12-16', until: '2026-12-20' })).toBeNull();
+    expect(delegationDeny(c, da, { to: 'daW', from: '2026-12-14', until: '2026-12-20' })).toBe('mutual');
+    // 지금 위임 중이면 새 기간이 겹치지 않아도 막는다
+    expect(delegationDeny(c, da, { to: 'daW', from: '2026-12-16', until: '2026-12-20' })).toBe('mutual');
+    // 상대의 위임이 예약(아직 시작 전)이면 기간이 겹쳐도 막지 않는다
+    const daF = { ...daW, deleg: { to: 'da', from: '2026-12-20', until: '2026-12-25' } };
+    expect(delegationDeny(ctxOf([da, daF]), da, { to: 'daW', from: '2026-12-21', until: '2026-12-24' })).toBeNull();
+    // 상대의 위임이 오늘 시작 · 오늘 끝이면 위임 중(경계)
+    const daT = { ...daW, deleg: { to: 'da', from: TODAY, until: TODAY } };
+    expect(delegationDeny(ctxOf([da, daT]), da, { to: 'daW', from: '2026-12-20', until: '2026-12-21' })).toBe('mutual');
+    // 어제 끝난 위임은 위임 중이 아니다
+    const daY = { ...daW, deleg: { to: 'da', from: '2026-12-01', until: '2026-12-12' } };
+    expect(delegationDeny(ctxOf([da, daY]), da, { to: 'daW', from: TODAY, until: '2026-12-21' })).toBeNull();
   });
   it('위임 끝 판정(worker iam.delegations_end) — 기간 지남 = period, 위임한 사람 · 대리인 자격 잃음 = invalid, 임시 비밀번호는 끝내지 않음', () => {
     const d = (x: Actor, to: string, until = '2026-12-31'): Actor => ({ ...x, deleg: { to, from: '2026-12-01', until } });
-    expect(delegationEnd(ctxOf([d(da, 'da2', '2026-12-12'), da2]), d(da, 'da2', '2026-12-12'))).toBe('period');
-    expect(delegationEnd(ctxOf([d(da, 'da2'), da2]), d(da, 'da2'))).toBeNull();
-    expect(delegationEnd(ctxOf([d(da, 'da2'), { ...da2, status: 'stopped' }]), d(da, 'da2'))).toBe('invalid');
-    expect(delegationEnd(ctxOf([d(da, 'da2'), { ...da2, roles: ['modeler'] }]), d(da, 'da2'))).toBe('invalid');
-    expect(delegationEnd(ctxOf([d({ ...da, roles: ['modeler'] }, 'da2'), da2]), d({ ...da, roles: ['modeler'] }, 'da2'))).toBe('invalid');
-    expect(delegationEnd(ctxOf([d(da, 'da2'), { ...da2, pwTemp: true }]), d(da, 'da2'))).toBeNull();
+    expect(delegationEnd(ctxOf([d(da, 'daW', '2026-12-12'), daW]), d(da, 'daW', '2026-12-12'))).toBe('period');
+    expect(delegationEnd(ctxOf([d(da, 'daW'), daW]), d(da, 'daW'))).toBeNull();
+    expect(delegationEnd(ctxOf([d(da, 'daW'), { ...daW, status: 'stopped' }]), d(da, 'daW'))).toBe('invalid');
+    expect(delegationEnd(ctxOf([d(da, 'daW'), { ...daW, roles: ['modeler'] }]), d(da, 'daW'))).toBe('invalid');
+    expect(delegationEnd(ctxOf([d({ ...da, roles: ['modeler'] }, 'daW'), daW]), d({ ...da, roles: ['modeler'] }, 'daW'))).toBe('invalid');
+    expect(delegationEnd(ctxOf([d(da, 'daW'), { ...daW, pwTemp: true }]), d(da, 'daW'))).toBeNull();
+    // TP4201-03 대리인이 외주로 바뀜 · 조회 범위가 담당뿐인데 원 담당자 범위를 못 덮음 = invalid, 조회 범위 기관 전체면 담당이 줄어도 유지
+    expect(delegationEnd(ctxOf([d(da, 'daW'), { ...daW, kind: 'out', until: '2027-06-30' }]), d(da, 'daW'))).toBe('invalid');
+    expect(delegationEnd(ctxOf([d(da, 'daW'), { ...daW, systems: ['RQMS'], viewScope: 'sys' }]), d(da, 'daW'))).toBe('invalid');
+    expect(delegationEnd(ctxOf([d(da, 'daW'), { ...daW, systems: ['RQMS'] }]), d(da, 'daW'))).toBeNull();
     expect(delegationEnd(ctxOf([da]), da)).toBeNull();
   });
 });
@@ -107,7 +129,11 @@ describe('T-P4-201 대리 처리 — 재위임 금지 · 자기 신청 대리 �
   });
   it('[BH-approvals-033] 자기 신청 대리 승인 금지 — 대리인이 신청한 문서는 원 담당자 차례여도 대리 승인할 수 없다', () => {
     const own = doc('D3', 'da', 'da2');
-    expect(canUserAct(ctx, da2, own, 'da')).toBe(false);
+    // 자기 승인을 끈 기관 — 대리인 자신의 자격으로도, 원 담당자의 위임으로도 자기 신청은 처리할 수 없다
+    const noSelf: RulesCtx = { ...ctx, org: { ...ctx.org, selfAppr: false } };
+    expect(canUserAct(noSelf, da2, own, 'da')).toBe(false);
+    expect(proxyDeny(noSelf, da2, 'da', own, 'da')).toBe('own_request');
+    // 자기 승인을 허용한 기관이어도 대리로는 안 된다(대리 경로는 own_request)
     expect(proxyDeny(ctx, da2, 'da', own, 'da')).toBe('own_request');
   });
   it('[BH-approvals-111] 실행 순간 위임이 바뀜 — 기간이 지났거나 대리인이 같은 역할을 잃으면 거절 이유를 준다', () => {
@@ -115,6 +141,18 @@ describe('T-P4-201 대리 처리 — 재위임 금지 · 자기 신청 대리 �
     expect(proxyDeny(late, da2, 'da', erp, 'da')).toBe('not_delegated');
     const lost = { ...da2, roles: ['modeler' as const] };
     expect(proxyDeny(ctxOf([da, lost, da3]), lost, 'da', erp, 'da')).toBe('agent_role');
+  });
+  it('[BH-approvals-111][TP4201-03] 실행 순간 대리인 자격 재검사 — 외주로 바뀜 · 조회 범위가 원 담당자 담당을 못 덮음이면 같은 결재 역할이 남아도 agent_role', () => {
+    const out = { ...da2, kind: 'out' as const, until: '2027-06-30' };
+    const c1 = ctxOf([da, out, da3]);
+    expect(canUserAct(c1, out, erp, 'da')).toBe(false);
+    expect(canUserActFor(c1, out, 'da', erp, 'da')).toBe(false);
+    expect(proxyDeny(c1, out, 'da', erp, 'da')).toBe('agent_role');
+    // 조회 범위가 담당(RQMS)뿐으로 바뀌어 원 담당자 범위(ERP)를 못 덮음
+    const narrow = { ...da2, viewScope: 'sys' as const };
+    const c2 = ctxOf([da, narrow, da3]);
+    expect(canUserAct(c2, narrow, erp, 'da')).toBe(false);
+    expect(proxyDeny(c2, narrow, 'da', erp, 'da')).toBe('agent_role');
   });
   it('최종 단계 독립성 — 1단계를 승인한 사람은 최종을 대리할 수 없다(independence)', () => {
     const own = U({ id: 'own', roles: ['owner'], deleg: { to: 'own2', from: '2026-12-10', until: '2026-12-20' } });
@@ -158,24 +196,28 @@ describe('T-P4-201 F-003 감사 조회 범위(29 R-12 · R-15 · 목업 audit.ht
     expect(auditScopeOf(ctx, tview)).toEqual({ kind: 'none' });
     expect(auditScopeOf(ctxOf([taud], '2027-02-02'), taud)).toEqual({ kind: 'none' });
   });
-  it('[F-003][BH-audit-003] 감리: 기관 관리 기록(kind admin) 제외 · 담당 밖 시스템 제외 · 진행 중 문서 기록 제외 · 끝난 문서 기록은 act와 상관없이 보임', () => {
+  it('[F-003][BH-audit-003] 감리: 기관 관리 기록(kind admin) 제외 · 담당 밖 시스템 제외 · 진행 중 · 반려 · 회수 문서 기록 제외 · 승인 완료 문서 기록은 act와 상관없이 보임', () => {
     const s = auditScopeOf(ctx, taud);
     const v = (row: Parameters<typeof auditRowVisible>[1]) => auditRowVisible(s, row);
-    expect(v({ kind: 'work', sysCode: 'ERP', act: '내려받기 — DDL', docDone: null })).toBe(true);
-    expect(v({ kind: 'work', sysCode: 'RQMS', act: '내려받기 — DDL', docDone: null })).toBe(false);
-    expect(v({ kind: 'work', sysCode: null, act: '사전 공표', docDone: null })).toBe(true);
-    expect(v({ kind: 'work', sysCode: null, act: '영구 삭제', docDone: null })).toBe(true);
-    expect(v({ kind: 'admin', sysCode: null, act: '설정 변경 — 결재선', docDone: null })).toBe(false);
-    expect(v({ kind: 'admin', sysCode: 'ERP', act: '내려받기 — DDL', docDone: null })).toBe(false);
-    expect(v({ kind: 'work', sysCode: 'ERP', act: '모델 작업 버전 시작', docDone: null })).toBe(false);
-    expect(v({ kind: 'work', sysCode: 'ERP', act: '확정 신청', docDone: true })).toBe(true);
-    expect(v({ kind: 'work', sysCode: 'ERP', act: '확정 신청', docDone: false })).toBe(false);
-    expect(v({ kind: 'work', sysCode: 'RQMS', act: '확정 신청', docDone: true })).toBe(false);
+    expect(v({ kind: 'work', sysCode: 'ERP', act: '내려받기 — DDL', docStep: null })).toBe(true);
+    expect(v({ kind: 'work', sysCode: 'RQMS', act: '내려받기 — DDL', docStep: null })).toBe(false);
+    expect(v({ kind: 'work', sysCode: null, act: '사전 공표', docStep: null })).toBe(true);
+    expect(v({ kind: 'work', sysCode: null, act: '영구 삭제', docStep: null })).toBe(true);
+    expect(v({ kind: 'admin', sysCode: null, act: '설정 변경 — 결재선', docStep: null })).toBe(false);
+    expect(v({ kind: 'admin', sysCode: 'ERP', act: '내려받기 — DDL', docStep: null })).toBe(false);
+    expect(v({ kind: 'work', sysCode: 'ERP', act: '모델 작업 버전 시작', docStep: null })).toBe(false);
+    expect(v({ kind: 'work', sysCode: 'ERP', act: '확정 신청', docStep: 'done' })).toBe(true);
+    expect(v({ kind: 'work', sysCode: 'ERP', act: '확정 신청', docStep: 'da' })).toBe(false);
+    expect(v({ kind: 'work', sysCode: 'RQMS', act: '확정 신청', docStep: 'done' })).toBe(false);
+    // TP4201-06 감사 화면은 승인 완료(done) 문서만 — 반려 · 회수 · 진행 중(최종 단계)은 빠진다(D-144 ⑤ · 목업 audit.html 55줄)
+    expect(v({ kind: 'work', sysCode: 'ERP', act: '확정 신청', docStep: 'rejected' })).toBe(false);
+    expect(v({ kind: 'work', sysCode: 'ERP', act: '확정 신청', docStep: 'withdrawn' })).toBe(false);
+    expect(v({ kind: 'work', sysCode: 'ERP', act: '확정 신청', docStep: 'final' })).toBe(false);
     // 전체 범위는 모두, none은 아무것도
-    expect(auditRowVisible({ kind: 'all' }, { kind: 'admin', sysCode: 'RQMS', act: '역할 변경', docDone: false })).toBe(true);
-    expect(auditRowVisible({ kind: 'none' }, { kind: 'work', sysCode: null, act: '사전 공표', docDone: null })).toBe(false);
+    expect(auditRowVisible({ kind: 'all' }, { kind: 'admin', sysCode: 'RQMS', act: '역할 변경', docStep: 'da' })).toBe(true);
+    expect(auditRowVisible({ kind: 'none' }, { kind: 'work', sysCode: null, act: '사전 공표', docStep: null })).toBe(false);
   });
-  it('[BH-approvals-041][F-003] 감리 열람 — 조회 범위 안의 끝난 문서 전체(사전 포함), 진행 중 · 범위 밖은 볼 수 없다', () => {
+  it('[BH-approvals-041][F-003] 감리 결재함 열람 — 조회 범위 안의 끝난 문서 전체(반려 포함 · 사전 포함), 진행 중 · 범위 밖은 볼 수 없다(감사 화면 범위와 따로 — D-144 ⑤)', () => {
     const v = docVisibility(ctx, taud);
     const see = (d: ApprovalDoc) => docMatchesVisibility(v, d, ctx.systemOfArea);
     expect(see(doc('A', 'done', 'x'))).toBe(true);
@@ -189,13 +231,13 @@ describe('T-P4-201 F-003 감사 조회 범위(29 R-12 · R-15 · 목업 audit.ht
     expect(auditScopeFilter({ kind: 'all' })).toBeNull();
     expect(auditScopeFilter({ kind: 'none' })).toBe('none');
     expect(auditScopeFilter(auditScopeOf(ctx, taud))).toEqual({
-      kinds: ['work'], systems: ['ERP'], nullSystem: true, docDoneOnly: true,
+      kinds: ['work'], systems: ['ERP'], nullSystem: true, docSteps: ['done'],
       acts: [{ prefix: '내려받기' }, { contains: '공표' }, { contains: '사전 반영' }, { prefix: '영구 삭제' }],
     });
   });
   it('[F-003] 권한 검사 표가 감사 범위를 검사한다 — 시험 계정 × 대상(담당 안 · 밖 · 기관 관리 기록 · 끝난 · 진행 중 문서)', () => {
     const rows = buildAuditScopeMatrix(TEST_ACCOUNTS);
-    expect(AUDIT_SCOPE_TARGETS.map((t) => t.key)).toEqual(['work:dl:ERP', 'work:dl:RQMS', 'work:publish', 'work:edit:ERP', 'admin:settings', 'admin:role', 'doc:done:ERP', 'doc:done:RQMS', 'doc:open:ERP']);
+    expect(AUDIT_SCOPE_TARGETS.map((t) => t.key)).toEqual(['work:dl:ERP', 'work:dl:RQMS', 'work:publish', 'work:edit:ERP', 'admin:settings', 'admin:role', 'doc:done:ERP', 'doc:done:RQMS', 'doc:rejected:ERP', 'doc:withdrawn:ERP', 'doc:open:ERP']);
     const allow = (a: string) => rows.filter((r) => r.account === a && r.allow).map((r) => r.target);
     expect(allow('taud')).toEqual(['work:dl:ERP', 'work:publish', 'doc:done:ERP']);
     expect(allow('tda')).toEqual(AUDIT_SCOPE_TARGETS.map((t) => t.key));
@@ -244,12 +286,55 @@ describe('T-P4-201 내 계정 — 권한표 읽기 · 역할 변경 요청(R-09 
     expect(roleChangeDeny(opts, { want: 'system', system: 'ERP' })).toBe('not_option');
     expect(roleChangeDeny(opts, { want: 'off' })).toBeNull();
   });
-  it('역할 변경 요청(role_change)은 Admin(users)이 처리 — 시작 값(역할 · 담당)이 바뀌면 stale', () => {
+  it('[TP4201-05] 역할 변경 요청(role_change)은 Admin(users)이 처리 — 반영 뒤 확인 ok · 반영 전 확인 not_applied · 다른 변경 stale(D-144 ④)', () => {
     expect(adminConfirmPerm('role_change')).toBe('users');
-    const before = { roles: ['modeler'], systems: ['ERP'], areas: [] };
-    expect(adminRequestStale('role_change', before, { ...before, status: 'active', until: null }, TODAY)).toBe(false);
-    expect(adminRequestStale('role_change', before, { roles: ['modeler', 'da'], systems: ['ERP'], areas: [], status: 'active', until: null }, TODAY)).toBe(true);
-    expect(adminRequestStale('role_change', before, null, TODAY)).toBe(true);
+    const before: { roles: Role[]; systems: string[]; areas: string[] } = { roles: ['modeler'], systems: ['ERP'], areas: [] };
+    const live = (o: { roles?: Role[]; systems?: string[] }) => ({ ...before, ...o, status: 'active' as const, until: null as string | null });
+    // 역할 추가 요청(DA): Admin이 DA를 준 뒤 확인 = ok, 아직 안 줬으면 not_applied, 다른 것만 바뀌었으면 stale
+    const wantDa = { want: 'role' as const, role: 'da' as const };
+    expect(roleChangeConfirmCheck(before, wantDa, live({ roles: ['modeler', 'da'] }), TODAY)).toBe('ok');
+    expect(roleChangeConfirmCheck(before, wantDa, live({ roles: ['modeler', 'da'], systems: ['ERP', 'RQMS'] }), TODAY)).toBe('ok');
+    expect(roleChangeConfirmCheck(before, wantDa, live({}), TODAY)).toBe('not_applied');
+    expect(roleChangeConfirmCheck(before, wantDa, live({ systems: ['ERP', 'RQMS'] }), TODAY)).toBe('stale');
+    // 시스템 추가 요청(RQMS)
+    const wantRq = { want: 'system' as const, system: 'RQMS' };
+    expect(roleChangeConfirmCheck(before, wantRq, live({ systems: ['ERP', 'RQMS'] }), TODAY)).toBe('ok');
+    expect(roleChangeConfirmCheck(before, wantRq, live({ systems: ['전체'] }), TODAY)).toBe('ok');
+    expect(roleChangeConfirmCheck(before, wantRq, live({}), TODAY)).toBe('not_applied');
+    expect(roleChangeConfirmCheck(before, wantRq, live({ roles: ['modeler', 'da'] }), TODAY)).toBe('stale');
+    // 역할 해제 요청: 역할이 줄었으면 ok
+    const wantOff = { want: 'off' as const };
+    expect(roleChangeConfirmCheck(before, wantOff, live({ roles: [] }), TODAY)).toBe('ok');
+    expect(roleChangeConfirmCheck(before, wantOff, live({}), TODAY)).toBe('not_applied');
+    // 대상 없음 · 중지 · 기한 지남은 stale
+    expect(roleChangeConfirmCheck(before, wantDa, null, TODAY)).toBe('stale');
+    expect(roleChangeConfirmCheck(before, wantDa, { ...live({ roles: ['modeler', 'da'] }), status: 'stopped' as const }, TODAY)).toBe('stale');
+    expect(roleChangeConfirmCheck(before, wantDa, { ...live({ roles: ['modeler', 'da'] }), until: '2026-12-01' }, TODAY)).toBe('stale');
+    // adminRequestStale(role_change)은 after를 받아 같은 판정의 stale만 참 — 반영된 변경을 stale로 보지 않는다
+    expect(adminRequestStale('role_change', before, live({ roles: ['modeler', 'da'] }), TODAY, wantDa)).toBe(false);
+    expect(adminRequestStale('role_change', before, live({ systems: ['ERP', 'RQMS'] }), TODAY, wantDa)).toBe(true);
+    expect(adminRequestStale('role_change', before, null, TODAY, wantDa)).toBe(true);
+    // 상태 머신 — not_applied면 대기 그대로 409(to 없음)
+    expect(adminRequestNext({ status: 'wait', until: '2026-12-20T00:00:00Z' }, 'confirm', { now: '2026-12-13T00:00:00Z', deny: null, isRequester: false, notApplied: true })).toEqual({ ok: false, error: 'not_applied' });
+  });
+  it('[F-1260][TP4201-04] 요청 창 존재 숨김 — 조회 범위가 담당 시스템인 사람(외주)에게 범위 밖 시스템 이름 · 존재가 드러나지 않는다(D-144 ③)', () => {
+    const out = U({ id: 'out', roles: ['modeler'], systems: ['ERP'], kind: 'out', until: '2027-06-30' });
+    const opts = roleChangeOptions(out, SYS);
+    expect(opts.map((o) => o.key)).toEqual(['owner', 'da', 'admin', 'off']);
+    // 범위 밖이지만 있는 시스템(RQMS)과 없는 시스템(NOPE)이 같은 모양 — 사용자가 넣은 코드 그대로, 서버가 이름을 찾지 않는다
+    expect(roleChangePrefill({ req: 'sys', sys: 'RQMS' }, opts, SYS, out)).toEqual({ key: 'sys:RQMS', label: '담당 시스템 추가 — RQMS', why: 'RQMS 모델 편집 필요' });
+    expect(roleChangePrefill({ req: 'sys', sys: 'NOPE' }, opts, SYS, out)).toEqual({ key: 'sys:NOPE', label: '담당 시스템 추가 — NOPE', why: 'NOPE 모델 편집 필요' });
+    // 이름으로 오면(범위 밖 이름 · 없는 이름) 둘 다 열지 않는다
+    expect(roleChangePrefill({ req: 'sys', sys: '요구사항관리' }, opts, SYS, out)).toBeNull();
+    expect(roleChangePrefill({ req: 'sys', sys: '없는이름' }, opts, SYS, out)).toBeNull();
+    // 이미 담당이면 열지 않는다(자기 담당은 원래 안다)
+    expect(roleChangePrefill({ req: 'sys', sys: 'ERP' }, opts, SYS, out)).toBeNull();
+    // 서버 재검사 — 범위 밖 · 없는 코드 둘 다 받는다(같은 응답), 내 담당은 not_option
+    expect(roleChangeDeny(opts, { want: 'system', system: 'RQMS' }, out)).toBeNull();
+    expect(roleChangeDeny(opts, { want: 'system', system: 'NOPE' }, out)).toBeNull();
+    expect(roleChangeDeny(opts, { want: 'system', system: 'ERP' }, out)).toBe('not_option');
+    // 조회 범위가 기관 전체(내부)면 이름으로 보이고, 없는 시스템은 받지 않는다(존재를 이미 다 봄)
+    expect(roleChangeDeny(roleChangeOptions(me, SYS), { want: 'system', system: 'NOPE' }, me)).toBe('not_option');
   });
 });
 
@@ -265,5 +350,17 @@ describe('T-P4-201 F-1365 사업 기간 변경 미리보기 — 기한이 함께
     ];
     expect(projectPeriodFollowers(users, { id: 'PJ-01', to: '2026-12-31' })).toEqual(['a', 'b']);
     expect(projectPeriodFollowers(users, { id: 'PJ-03', to: '2026-12-31' })).toEqual([]);
+  });
+});
+
+describe('T-P4-201 F-1357 운영 목표 결재 기한 — 현재 기관 설정 하나를 모든 진행 문서에 적용(TP4201-07 · D-144 ⑥ · 목업 app.js 2708줄)', () => {
+  const NOW = new Date('2026-12-13T03:00:00Z');
+  const sd = (id: string, createdAt: string) => ({ id, title: id, type: 'dict' as const, step: 'da' as const, req: 'a', reqName: '가', line: ['da' as const, 'final' as const], n: 0, createdAt, doneAt: null, hist: [], items: [] });
+  // 오래된 문서(5일째) · 새 문서(2일째) — 기한을 바꾸면 신청 시점과 상관없이 같은 기준으로 다시 센다
+  const docs = [sd('OLD', '2026-12-08T03:00:00Z'), sd('NEW', '2026-12-11T03:00:00Z')];
+  it('[F-1357][BH-settings-026] 기한 3일 → 둘 중 오래된 문서만 넘김, 기한 2일로 줄이면 새 문서도 넘김, 7일로 늘리면 오래된 문서도 넘김 아님', () => {
+    expect(apprStats(docs, { period: 'all', type: '', now: NOW, slaDays: 3 })).toMatchObject({ live: 2, late: 1 });
+    expect(apprStats(docs, { period: 'all', type: '', now: NOW, slaDays: 2 })).toMatchObject({ live: 2, late: 2 });
+    expect(apprStats(docs, { period: 'all', type: '', now: NOW, slaDays: 7 })).toMatchObject({ live: 2, late: 0 });
   });
 });

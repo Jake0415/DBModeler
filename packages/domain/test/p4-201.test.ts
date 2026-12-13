@@ -30,6 +30,11 @@ describe('T-P4-201 결재 위임 — 값 · 문구 · 입력', () => {
     expect(parseDelegationBody({ to: 'tda2', from: '2026-12-14', until: '2026-12-20' })).toEqual({ ok: true, value: { to: 'tda2', from: '2026-12-14', until: '2026-12-20' } });
     expect(parseDelegationBody({ to: 'tda2', from: '2026-12-14', until: '2026-12-13' })).toMatchObject({ ok: false, field: 'until', code: 'VALIDATION_FORMAT' });
     expect(parseDelegationBody({ to: 'tda2', from: '2026-02-30', until: '2026-12-13' })).toMatchObject({ ok: false, field: 'from', code: 'VALIDATION_FORMAT' });
+    // TP4201-02 달력에 없는 날짜(월 · 일 범위 밖)도 RangeError가 아니라 VALIDATION_FORMAT
+    for (const bad of ['2026-13-01', '2026-00-10', '2026-12-32', '2026-12-00', '2026-02-30', '9999-99-99']) {
+      expect(parseDelegationBody({ to: 'tda2', from: bad, until: '2026-12-20' }), bad).toMatchObject({ ok: false, field: 'from', code: 'VALIDATION_FORMAT' });
+      expect(parseDelegationBody({ to: 'tda2', from: '2026-12-14', until: bad }), bad).toMatchObject({ ok: false, field: 'until', code: 'VALIDATION_FORMAT' });
+    }
     expect(parseDelegationBody({ to: '', from: '2026-12-14', until: '2026-12-20' })).toMatchObject({ ok: false, field: 'to', code: 'VALIDATION_REQUIRED_INPUT' });
     expect(parseDelegationBody({ from: '2026-12-14', until: '2026-12-20' })).toMatchObject({ ok: false, field: 'to' });
     expect(parseDelegationBody({ to: 'x', from: '2026-12-14', until: '2026-12-20', extra: 1 })).toMatchObject({ ok: false, code: 'VALIDATION_MALFORMED' });

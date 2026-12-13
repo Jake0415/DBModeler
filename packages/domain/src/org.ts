@@ -79,9 +79,10 @@ export const ADMIN_REQUEST_DENY_TEXT: Record<AdminRequestDeny, string> = {
  * no_confirmer = 확인할 수 있는 다른 사람이 없어 요청을 만들지 않음(목업 ‘확인할 기관 담당자(나 말고)가 없습니다 — 바꾸지 않았습니다’) ·
  * pending_exists = 같은 대상의 같은 종류 요청이 이미 대기(이름 · 부서 수정은 하나만 — 목업 ‘처리 중인 요청이 이미 있습니다’) ·
  * no_change = 바뀐 것이 없음 · stale = 확인 직전 시작 값이 바뀜(status stale + 감사 기록을 저장한 뒤 409 — detail.status stale, rules adminRequestNext · D-130 ④) ·
- * request_changed = 내 이름 · 부서 요청 취소에서 화면이 본 요청과 지금 대기 요청이 다름(rules profileWithdrawCheck — F11-05).
+ * request_changed = 내 이름 · 부서 요청 취소에서 화면이 본 요청과 지금 대기 요청이 다름(rules profileWithdrawCheck — F11-05) ·
+ * not_applied = 역할 · 시스템 변경 요청(role_change)을 Admin이 아직 반영하지 않고 확인함 — 저장하지 않고 대기 그대로(detail.status wait, rules roleChangeConfirmCheck — TP4201-05 · D-144 ④).
  */
-export const ADMIN_REQUEST_CONFLICTS = ['already_decided', 'no_confirmer', 'pending_exists', 'no_change', 'stale', 'request_changed'] as const;
+export const ADMIN_REQUEST_CONFLICTS = ['already_decided', 'no_confirmer', 'pending_exists', 'no_change', 'stale', 'request_changed', 'not_applied'] as const;
 export type AdminRequestConflict = (typeof ADMIN_REQUEST_CONFLICTS)[number];
 
 /** before · after 칸 이름(목업 approvals.html 상세 표) */

@@ -47,7 +47,7 @@ describe('T-P4-101 관리 변경 확인 요청 — 종류 · 상태 · 기한', 
       self_target: '나에게 주는 역할은 내가 확인할 수 없습니다',
       no_perm: '기관 담당자가 확인합니다',
     });
-    expect(ADMIN_REQUEST_CONFLICTS).toEqual(['already_decided', 'no_confirmer', 'pending_exists', 'no_change', 'stale', 'request_changed']);
+    expect(ADMIN_REQUEST_CONFLICTS).toEqual(['already_decided', 'no_confirmer', 'pending_exists', 'no_change', 'stale', 'request_changed', 'not_applied']);
     expect(ADMIN_REQUEST_FIELD_LABEL).toEqual({ roles: '역할', systems: '담당 시스템', areas: '할당 업무 영역', finalDict: '사전 최종 승인', finalModel: '모델 확정 최종 승인', selfAppr: '자기 승인', name: '이름', org: '부서명' });
   });
 });

@@ -172,6 +172,38 @@ describe('T-P4-201 org 조각 — 사업 기간 미리보기 · 운영 목표 �
     expect(vOrg('OpsGoalUpdate', { goalPct: 101 })).toBe(false);
     expect(vOrg('OpsGoalUpdate', {})).toBe(true);
   });
+  it('[F-1357][TP4201-07] 결재 기한은 현재 기관 설정 하나를 모든 진행 문서에 적용한다(D-144 ⑥ — 목업 app.js 2708줄) — ‘다음 신청부터’가 아니다', () => {
+    for (const n of ['OpsGoal', 'OpsGoalUpdate']) {
+      const d = String(ORG.components.schemas[n]!.description);
+      expect(d, n).not.toContain('다음 신청부터');
+      expect(d, n).toContain('진행 중 문서 모두');
+    }
+  });
+});
+
+describe('T-P4-201 role_change 확인 — 반영 뒤 확인 ok · 반영 전 not_applied · 다른 변경 stale(TP4201-05 · D-144 ④)', () => {
+  it('[BH-mypage-016] orgConfirmAdminRequest 409 예시에 not_applied(요청은 대기 그대로) · 설명에 rules roleChangeConfirmCheck', () => {
+    const o = orgOps.orgConfirmAdminRequest!;
+    const na = examples(o, '409').find((x) => x.detail?.reason === 'not_applied');
+    expect(na).toMatchObject({ code: 'CONFLICT_STATE' });
+    expect((na as { detail: { status?: string } }).detail.status).toBe('wait');
+    expect(o.description).toContain('roleChangeConfirmCheck');
+  });
+});
+
+describe('T-P4-201 요청 창 존재 숨김(TP4201-04 · D-144 ③ · D-123 ⑤)', () => {
+  it('[F-1260] 선택지 · 미리 채우기는 조회 범위 안 시스템만 이름을 쓴다 — 설명에 적혀 있다', () => {
+    expect(orgOps.orgGetMyRoleRequest!.description).toContain('조회 범위');
+    expect(String(ORG.components.schemas.MyRoleRequest!.description)).toContain('조회 범위');
+    expect(String(ORG.components.schemas.RoleChangeOption!.description)).toContain('조회 범위');
+  });
+  it('[F-1260] 범위 밖 시스템 · 없는 시스템은 선택지에 없다(외주 모델러 — 조회 범위 = 담당 시스템)', () => {
+    const opts = roleChangeOptions(me('tmod'), [{ code: 'ERP', name: '통합ERP' }, { code: 'RQMS', name: '요구사항관리' }]);
+    expect(opts.filter((x) => x.key.startsWith('sys:'))).toEqual([]);
+    expect(JSON.stringify(opts)).not.toContain('요구사항관리');
+    // 내부 모델러(조회 범위 기관 전체)는 담당이 아닌 사용 중 시스템을 이름으로 본다
+    expect(roleChangeOptions(me('tmodin'), [{ code: 'ERP', name: '통합ERP' }, { code: 'RQMS', name: '요구사항관리' }]).filter((x) => x.key.startsWith('sys:'))).toEqual([{ key: 'sys:RQMS', label: '담당 시스템 추가 — 요구사항관리' }]);
+  });
 });
 
 describe('T-P4-201 approvals 조각 — 인계 act · 대리 원 담당자 이름', () => {
