@@ -6,13 +6,23 @@
 # 실제 기관 IdP · 메일 서버 계정은 사람만 줄 수 있다 — 여기에는 넣지 않는다(설정 자리: 기관 SMTP는 설정 › 기관, IdP는 설정 › 인증 · NEODB_SSO_* 환경 변수).
 name: neodb-sso-mail
 services:
-  # 데이터 폴더 권한 맞추기(TP4306-01) — 바인드 원본(infra/data/mock-idp)이 없으면 rootful Linux Docker는 root 소유로 만든다.
-  # 그러면 node 사용자인 mock-idp가 키를 쓰지 못하고 끝나므로, root로 한 번 node(1000) 소유로 바꾸고 끝난다. Docker Desktop(Windows · macOS)에서는 하는 일 없이 지나간다.
+  # 데이터 폴더 권한 맞추기(TP4306-01 · R01) — 바인드 원본(infra/data/mock-idp)이 없으면 rootful Linux Docker는 root 소유로 만든다.
+  # 모의 IdP와 호스트에서 도는 API가 같은 파일(CA · SAML 인증서 · OIDC 비밀값)을 쓰고 읽으므로, 폴더 · 파일을 **호스트 API 실행 계정**(HOST_UID:HOST_GID, 기본 1000:1000) 소유로 맞추고
+  # 모의 IdP도 그 UID로 돈다. Linux에서 계정이 1000이 아니면 HOST_UID=$(id -u) HOST_GID=$(id -g)를 주고 띄운다. Docker Desktop(Windows · macOS)은 바인드 소유권을 쓰지 않아 그대로 지나간다.
   mock-idp-data:
     image: node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
     user: "0:0"
-    # chown이 안 되는 파일 시스템이면 쓰기 권한만 연다. 마지막 test -w(node 사용자)가 실패하면 이 단계가 실패하고 mock-idp는 시작하지 않는다
-    command: ["sh", "-c", "mkdir -p /data && { chown -R node:node /data && chmod 0700 /data || chmod a+rwx /data; } && su -s /bin/sh node -c 'test -w /data' && echo mock-idp data ready"]
+    environment:
+      HOST_UID: "${HOST_UID:-1000}"
+      HOST_GID: "${HOST_GID:-1000}"
+    # chown이 안 되는 파일 시스템이면 쓰기 권한만 연다. 마지막 확인(HOST_UID로 권한을 내린 node가 쓰기 · 읽기)이 실패하면 이 단계가 실패하고 mock-idp는 시작하지 않는다
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /data && { chown -R "$$HOST_UID:$$HOST_GID" /data && chmod 0700 /data || chmod a+rwx /data; } &&
+        node -e "const fs=require('fs');process.setgid(+process.env.HOST_GID);process.setuid(+process.env.HOST_UID);fs.accessSync('/data',7);for(const f of fs.readdirSync('/data'))fs.accessSync('/data/'+f,4)" &&
+        echo mock-idp data ready
     volumes:
       - ../data/mock-idp:/data
     restart: "no"
@@ -21,7 +31,8 @@ services:
     image: node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
     command: ["node", "/app/server.mjs"]
     working_dir: /app
-    user: "node"
+    # 호스트 API 실행 계정과 같은 UID:GID — 만든 키 · 비밀값(0600)을 호스트 API가 읽는다(TP4306-R01)
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     depends_on:
       mock-idp-data:
         condition: service_completed_successfully

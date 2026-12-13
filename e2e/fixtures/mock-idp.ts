@@ -27,7 +27,7 @@ export const MOCK_IDP_FAULTS = {
 } as const;
 export type MockIdpFault = (typeof MOCK_IDP_FAULTS)['saml' | 'oidc'][number];
 
-/** timeoutMs = 요청 하나의 응답 제한 시간(기본 10초, TP4306-06) */
+/** timeoutMs = 요청 하나의 시작 ~ 본문 끝 제한 시간(기본 10초, TP4306-06 · R02) */
 export interface MockIdpConn { baseUrl?: string; ca?: string; timeoutMs?: number }
 /** 모의 IdP 바깥 주소(MOCK_IDP_URL, 기본 https://localhost:18443) */
 export const mockIdpUrl = (): string => (process.env.MOCK_IDP_URL ?? 'https://localhost:18443').replace(/\/+$/, '');
@@ -40,18 +40,22 @@ export function mockIdpCa(): string | undefined {
 function callJson(method: string, path: string, body: unknown, c: MockIdpConn = {}): Promise<{ status: number; json: unknown }> {
   const url = `${(c.baseUrl ?? mockIdpUrl()).replace(/\/+$/, '')}${path}`;
   const data = body === undefined ? undefined : JSON.stringify(body);
+  const ms = c.timeoutMs ?? 10_000;
   return new Promise((ok, fail) => {
+    // 요청 시작부터 본문 수신 끝까지 하나의 기한(TP4306-R02) — 조금씩 들어오는 응답도 ms 뒤에는 끊는다
+    const timeout = new Error(`모의 IdP 응답 제한 시간 ${ms}ms 초과: ${method} ${path}`);
+    const done = (f: () => void) => { clearTimeout(deadline); f(); };
     const r = request(url, { method, ca: c.ca ?? mockIdpCa(), headers: data ? { 'content-type': 'application/json' } : {} }, (res) => {
       let s = '';
       res.setEncoding('utf8');
       res.on('data', (x) => (s += x));
-      res.on('end', () => {
+      res.on('error', (e) => done(() => fail(e)));
+      res.on('end', () => done(() => {
         try { ok({ status: res.statusCode ?? 0, json: s ? JSON.parse(s) : null }); } catch { fail(new Error(`모의 IdP 응답이 JSON이 아닙니다: ${method} ${path} ${res.statusCode}`)); }
-      });
+      }));
     });
-    const ms = c.timeoutMs ?? 10_000;
-    r.setTimeout(ms, () => r.destroy(new Error(`모의 IdP 응답 제한 시간 ${ms}ms 초과: ${method} ${path}`)));
-    r.on('error', (e) => fail(/제한 시간/.test(e.message) ? e : new Error(`모의 IdP(${url})에 닿지 않습니다 — infra/dev/compose.sso-mail.yml을 띄웠는지 확인: ${e.message}`)));
+    const deadline = setTimeout(() => { r.destroy(timeout); fail(timeout); }, ms);
+    r.on('error', (e) => done(() => fail(e === timeout ? e : new Error(`모의 IdP(${url})에 닿지 않습니다 — infra/dev/compose.sso-mail.yml을 띄웠는지 확인: ${e.message}`))));
     r.end(data);
   });
 }

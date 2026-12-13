@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
-import { request } from 'node:https';
+import { createServer as createHttpsServer, request } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SAML } from '@node-saml/node-saml';
@@ -223,7 +223,9 @@ describe('SAML', () => {
         const fail: SsoFailReason = /InResponseTo/i.test(m) ? 'in_response_to' : /signature/i.test(m) ? 'signature' : /audience/i.test(m) ? 'audience' : /issuer/i.test(m) ? 'issuer' : /expired|subject confirmation/i.test(m) ? 'assertion_expired' : /Responder|AuthnFailed/.test(m) ? 'idp_error' : 'state';
         return { fail, error: m };
       }
-      const key = `${profile!.issuer}|${asrtIdOf(SAMLResponse)}`;
+      const asrtId = asrtIdOf(SAMLResponse);
+      if (!asrtId) return { fail: 'state', error: '단언 ID 없음' };
+      const key = `${profile!.issuer}|${asrtId}`;
       if (st.seen.has(key)) return { fail: 'replay' };
       st.seen.add(key);
       if (profile!.nameIDFormat !== PERSISTENT || !profile!.nameID) return { fail: 'no_subject' };
@@ -301,6 +303,8 @@ describe('SAML', () => {
     expect(await run(ok.SAMLResponse)).toEqual({ kind: 'link', userId: 'u-tsso1', subject: 'mock-sub-0001' });
     const again = await samlFlow(s, { fault: 'replay' });
     expect(again.SAMLResponse).not.toBe(ok.SAMLResponse);
+    // 추출이 둘 다 실패하면 null === null로 통과하므로, 원본 단언 ID가 비어 있지 않음을 먼저 단언(TP4306-R03 · D-094 §6)
+    expect(asrtIdOf(ok.SAMLResponse)).toMatch(/^[A-Za-z_][\w.-]+$/);
     expect(asrtIdOf(again.SAMLResponse)).toBe(asrtIdOf(ok.SAMLResponse));
     expect(await run(again.SAMLResponse)).toEqual({ fail: 'replay' });
   });
@@ -320,6 +324,8 @@ describe('응답 없는 서버 — 도우미 요청에도 제한 시간(TP4306-0
   let tcp: TcpServer;
   let httpBase: string;
   let tlsBase: string;
+  let drip: ReturnType<typeof createHttpsServer>;
+  let dripBase: string;
   const socks: Socket[] = [];
   beforeAll(async () => {
     hang = createServer(() => { /* 응답하지 않는다 */ });
@@ -328,9 +334,15 @@ describe('응답 없는 서버 — 도우미 요청에도 제한 시간(TP4306-0
     await new Promise<void>((ok) => tcp.listen(0, '127.0.0.1', ok));
     httpBase = `http://127.0.0.1:${(hang.address() as { port: number }).port}`;
     tlsBase = `https://127.0.0.1:${(tcp.address() as { port: number }).port}`;
+    // 헤더는 바로, 본문은 100ms마다 한 글자씩 끝없이 — 소켓 유휴 제한(400ms)에는 걸리지 않는다(TP4306-R02)
+    drip = createHttpsServer({ key: readFileSync(idp.files.tlsKey, 'utf8'), cert: readFileSync(idp.files.tlsCert, 'utf8') }, (_q, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write(' '); const t = setInterval(() => res.write(' '), 100); res.on('close', () => clearInterval(t)); });
+    await new Promise<void>((ok) => drip.listen(0, '127.0.0.1', ok));
+    dripBase = `https://localhost:${(drip.address() as { port: number }).port}`;
   });
   afterAll(async () => {
     hang.closeAllConnections();
+    drip.closeAllConnections();
+    await new Promise<void>((ok) => drip.close(() => ok()));
     await new Promise<void>((ok) => hang.close(() => ok()));
     for (const x of socks) x.destroy();
     await new Promise<void>((ok) => { tcp.close(() => ok()); });
@@ -345,6 +357,11 @@ describe('응답 없는 서버 — 도우미 요청에도 제한 시간(TP4306-0
     await expect(mockIdpReset({ baseUrl: tlsBase, ca, timeoutMs: 400 })).rejects.toThrow(/제한 시간/);
     expect(Date.now() - t0).toBeLessThan(2500);
   });
+  it('mockIdpReset — 본문이 조금씩 계속 들어와도 요청 시작 ~ 본문 끝 한 기한으로 끊는다(TP4306-R02)', async () => {
+    const t0 = Date.now();
+    await expect(mockIdpReset({ baseUrl: dripBase, ca, timeoutMs: 400 })).rejects.toThrow(/제한 시간 400ms/);
+    expect(Date.now() - t0).toBeLessThan(2500);
+  }, 8000);
 });
 
 describe('Mailpit 도우미(가짜 Mailpit API)', () => {
