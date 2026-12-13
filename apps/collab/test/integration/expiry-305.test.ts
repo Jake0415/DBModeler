@@ -69,11 +69,24 @@ describe('통합: 사용 기한 지남 닫는 이유(T-P4-305 · F-1239)', () =>
     const lock = await w.pg.owner.pool.connect();
     await lock.query('begin');
     await lock.query('lock table model.ydoc_checkpoints in access exclusive mode');
+    const lockPid = Number((await lock.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid);
     let released = false;
     const release = async () => { if (!released) { released = true; await lock.query('commit'); lock.release(); } };
     try {
       const pending = TestClient.tryOpen({ url: srv.url, name: docName(areaId, 1), cookie: tok }, 15_000);
-      await new Promise((r) => setTimeout(r, 300)); // 첫 인증은 끝나고 적재에서 기다리는 중
+      // 첫 인증은 끝나고 적재에서 기다리는 중 — 시간 가정(300ms) 대신 DB에서 문서 적재 쿼리가 이 잠금을 기다리는지 확인(F-1423)
+      // (잠금 연결과 다른 연결에서 읽는다 — 같은 트랜잭션 안의 pg_stat_activity는 첫 읽기 값에 고정될 수 있다)
+      const t0 = Date.now();
+      let waiting: Array<{ pid: number; query: string }> = [];
+      while (waiting.length === 0) {
+        if (Date.now() - t0 > 10_000) throw new Error('문서 적재 쿼리가 model.ydoc_checkpoints 잠금을 10초 안에 기다리지 않았습니다');
+        waiting = await w.sql<{ pid: number; query: string }>(
+          `select pid, query from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and wait_event_type = 'Lock' and query ilike '%ydoc_checkpoints%'`,
+          [lockPid],
+        );
+        if (waiting.length === 0) await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(waiting.length, '잠금을 기다리는 문서 적재 쿼리').toBeGreaterThan(0);
       // worker 만료 처리와 같은 쓰기 — 알림은 아직 보내지 않는다(재검사가 알림 처리보다 먼저)
       await w.sql(`update iam.users set until = current_date - 2, expired_at = now(), sess_rev = sess_rev + 1 where id = 'viewer'`);
       await w.sql(`delete from iam.sessions where user_id = 'viewer'`);

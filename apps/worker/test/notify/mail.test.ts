@@ -224,6 +224,8 @@ const smtpWire = async (o: { stallBody?: boolean; final?: string; greet?: boolea
     return s;
   }) as typeof net.connect);
   const st = { messages: 0, stalled: 0 };
+  /** 서버가 받은 명령(앞 4글자) 차례 — RCPT · DATA 경계 확인용(F-1422) */
+  const cmds: string[] = [];
   const socks = new Set<net.Socket>();
   const srv = net.createServer((s) => {
     socks.add(s);
@@ -248,6 +250,7 @@ const smtpWire = async (o: { stallBody?: boolean; final?: string; greet?: boolea
         if (nl < 0) return;
         const cmd = buf.slice(0, Math.min(nl, 4)).toUpperCase();
         buf = buf.slice(nl + 2);
+        cmds.push(cmd);
         if (cmd === 'EHLO') say('250-fake.neodb.test\r\n250 8BITMIME');
         else if (cmd === 'DATA') {
           if (o.stallBody) {
@@ -267,6 +270,7 @@ const smtpWire = async (o: { stallBody?: boolean; final?: string; greet?: boolea
   const port = (srv.address() as net.AddressInfo).port;
   return {
     st,
+    cmds,
     clients,
     /** 붙잡은 쓰기를 원래대로 내보낸다 */
     resume: () => { restore.splice(0).forEach((f) => f()); held.splice(0).forEach((f) => f()); },
@@ -317,6 +321,9 @@ describe('[TP4303-R10] [TP4303-R11] 수락 미확인은 서버가 DATA를 받아
       await expect(p).rejects.toThrow(/종료 기한.*\(deadline\)/);
       await expect(p).rejects.not.toBeInstanceOf(MailUnconfirmedError);
       expect(w.st.messages).toBe(0);
+      // D-151 ②·③ 경계: 서버는 RCPT TO까지 받았고(무응답) DATA는 받지 않았다 — 354 전 단계에서 기한이 지났다(F-1422)
+      expect(w.cmds).toContain('RCPT');
+      expect(w.cmds).not.toContain('DATA');
     } finally {
       w.transport.close?.();
       await w.close();
