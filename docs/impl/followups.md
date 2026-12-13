@@ -1419,3 +1419,5 @@
 | F-1418 | [304] 302 · 303 병합 뒤 p4-304-login-sso · p4-304-settings-sso-mail E2E 다시 실행(지금은 /auth/policy · /org/mail 404로 실패) | 높음 | 조정자 · QA | 304 병합 때 |
 | F-1419 | [202 보고] worktree vitest idempotency-heartbeat 9건 실패(환경) — 병합 뒤 main G4에서 확인 | 낮음 | 조정자 | 202 병합 때 |
 | F-1420 | [G4 3회째] 통합 login.fails.race.test.ts — 시험 DB 띄우는 중 연결 끊김(Connection terminated, 단독 재실행 9 통과) | 낮음 | 시험 도구 | P6 |
+| F-1421 | [202 재리뷰 1 R03] 감사 내보내기 CSV 1만 행 상한 — 넘을 때 안내 · 나눠 받기 | 중간 | BE · FE | P6 |
+| F-1422 | [303f 리뷰 1 TP4303f-01] apps/worker/test/notify/mail.test.ts:313 · integration/expiry-mail.test.ts:568 RCPT 무응답 시험이 서버가 RCPT TO를 받았고 DATA는 받지 않았음을 단언하지 않음(D-151 ②·③ 경계) | 중간 | BE(시험) | P4 G6 전 |
