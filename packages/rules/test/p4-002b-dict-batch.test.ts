@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
-import { abbrAfterEdit, classifyDictRow, DICT_ABBR_PREV_MAX, DICT_BATCH_UNDO_MAX, dictAbbrManual, dictAbbrMark, dictAbbrMarkSet, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
+import { abbrAfterEdit, classifyDictRow, DICT_ABBR_PREV_MAX, DICT_BATCH_UNDO_MAX, dictAbbrManual, dictAbbrMark, dictAbbrMarkSet, dictEditUndoable, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
 
 /** T-P4-002b — E2E에서 드러난 판정 결함(F-1351 · F-1352) */
 const W = (id: string, name: string, abbr: string): CheckDictEntry => ({ id, kind: 'word', name, abbr, ver: 1, status: 'active' });
@@ -192,6 +192,42 @@ describe('TP4002b-R03 · R05 도메인 자동 약어 표시 — abbrAfterEdit(�
     // 화면이 되돌릴 수 있는 50개를 모두 되돌린 상태 = 첫 편집 뒤(X1_V91, 사람 값) — 첫 편집 전(자동 NM_V91) 기록은 남지 않는다
     expect(cur.abbr).toBe('X1_V91');
     expect(cur.mark).toEqual({ auto: false, prev: [] });
+  });
+  /* ---------- 수정 5(재리뷰 4 TP4002b-R06): 서버 기록 칸을 화면 되돌리기 작업과 짝짓는다 — 화면 이력에 없는 저장은 칸을 쓰지 않는다 ---------- */
+  it('[TP4002b-R06] dictEditUndoable — 화면 되돌리기 기록에 남는 편집 = 값 · 후보 · 선택을 바꾸거나 기존 항목 ID를 붙임(088)', () => {
+    expect(dictEditUndoable({ valuesChanged: true })).toBe(true);
+    expect(dictEditUndoable({ valuesChanged: false, pickChanged: true })).toBe(true);
+    expect(dictEditUndoable({ valuesChanged: false, choiceChanged: true })).toBe(true);
+    expect(dictEditUndoable({ valuesChanged: false, itemIdTo: 'D-1' })).toBe(true);
+    // 다시 계산한 이름 제안 · 자동 수정(지금 값 다시 보냄) · 087 새 항목으로(ID 지우기) · 사용 중지 사유 — 화면 이력에 남지 않는다
+    expect(dictEditUndoable({ valuesChanged: false })).toBe(false);
+    expect(dictEditUndoable({ valuesChanged: false, itemIdTo: null })).toBe(false);
+  });
+  // 자동 NM_V91을 50번(화면 되돌리기 상한) 고치고, 화면 이력에 없는 저장 1회를 at번째 편집 뒤에 끼운 뒤 화면 작업 50개를 모두 되돌린다
+  const editUndoWithUnrecorded = (at: number) => {
+    let cur = mk(null, 'NM_V91');
+    const vals = ['NM_V91'];
+    const unrec = () => { cur = { abbr: cur.abbr, mark: abbrAfterEdit(cur, { undo: false, rec: dictEditUndoable({ valuesChanged: false }) }).mark }; };
+    for (let i = 1; i <= DICT_BATCH_UNDO_MAX; i += 1) {
+      if (at === i - 1) unrec();
+      vals.push(`X${i}_V91`);
+      cur = { abbr: vals[i]!, mark: abbrAfterEdit(cur, { abbr: vals[i]!, undo: false, rec: dictEditUndoable({ valuesChanged: true }) }).mark };
+    }
+    if (at === DICT_BATCH_UNDO_MAX) unrec();
+    expect(cur.mark.prev.length).toBeLessThanOrEqual(DICT_BATCH_UNDO_MAX);
+    for (let i = DICT_BATCH_UNDO_MAX; i >= 1; i -= 1) cur = { abbr: vals[i - 1]!, mark: abbrAfterEdit(cur, { abbr: vals[i - 1]!, undo: true }).mark };
+    return cur;
+  };
+  it.each([['앞', 0], ['중간', 25], ['끝', DICT_BATCH_UNDO_MAX]])('[TP4002b-R06] 50번 고침 + 화면 이력에 없는 저장 1회(%s) → 50개 모두 되돌리면 자동 표시가 남아 분류를 수량으로 바꾸면 QTY_V91', (_w, at) => {
+    const cur = editUndoWithUnrecorded(at as number);
+    expect(cur.abbr).toBe('NM_V91');
+    expect(cur.mark.auto).toBe(true);
+    const qty = abbrAfterEdit(cur, { undo: false });
+    expect(classifyDictRow(dom({ dg: '수량', type: 'V', len: '91', abbr: qty.input }, { abbrAuto: qty.mark.auto }), CTX).values.abbr).toBe('QTY_V91');
+  });
+  it('[TP4002b-R06] 화면 이력에 없는 저장은 약어 · 표시를 바꾸지 않고 기록 칸도 쓰지 않는다', () => {
+    const c = abbrAfterEdit(mk(dictAbbrMarkSet({}, { auto: false, prev: [S('NM_V91', true)] }), 'X1_V91'), { undo: false, rec: false });
+    expect(c).toEqual({ input: 'X1_V91', mark: { auto: false, prev: [S('NM_V91', true)] } });
   });
   it('[TP4002b-R03] dictAbbrMarkSet — 표시 · 기록을 쓰고 수정 2 표시(@abbr)는 지운다, 응답 · 보정본(dictFixedCells)에는 나가지 않는다', () => {
     const fx = dictAbbrMarkSet({ '@abbr': 'manual', abbr: '' }, { auto: true, prev: [S('NM_V91', false)] });

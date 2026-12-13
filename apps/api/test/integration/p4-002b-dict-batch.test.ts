@@ -447,6 +447,29 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     await noMarks(id);
   }, 120_000);
 
+  /* ---------- 수정 5(재리뷰 4 TP4002b-R06): 화면 이력에 없는 저장(다시 계산한 이름 제안 — 구성 칸 지금 값을 다시 보냄)은 서버 기록 칸을 쓰지 않는다 ---------- */
+
+  it.each([['앞', 0], ['중간', 25], ['끝', DICT_BATCH_UNDO_MAX]])('[F-1351][TP4002b-R06] 자동 NM_V91을 50번 고치고 화면 이력에 없는 저장 1회(%s) — 50개 모두 실행 취소하면 자동 표시가 남아 분류를 수량으로 바꾸면 QTY_V91(다시 검증도)', async (_w, at) => {
+    const id = await up('tmod', 'domain', domHead, [['명', 'V', '91', `화면 이력 밖 ${at}`, '명V91']]);
+    const vals = ['NM_V91'];
+    // 화면의 이름 다시 계산 제안(suggestFix send)처럼 구성 칸 지금 값을 다시 보낸다 — 화면은 되돌리기 기록에 넣지 않는다
+    const unrec = async () => expect((await fixSrc(id, 'suggest', [{ n: 1, values: { dg: '명' } }])).status).toBe(200);
+    for (let i = 1; i <= DICT_BATCH_UNDO_MAX; i += 1) {
+      if (at === i - 1) await unrec();
+      vals.push(`X${i}_V91`);
+      expect((await fixSrc(id, 'cell', [{ n: 1, values: { abbr: vals[i] } }])).status).toBe(200);
+    }
+    if (at === DICT_BATCH_UNDO_MAX) await unrec();
+    expect(await abbrs(id)).toEqual([`X${DICT_BATCH_UNDO_MAX}_V91`]);
+    for (let i = DICT_BATCH_UNDO_MAX; i >= 1; i -= 1) expect((await fixSrc(id, 'undo', [{ n: 1, values: { abbr: vals[i - 1] } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['NM_V91']);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
+    await revalidate(id);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
+    await noMarks(id);
+  }, 180_000);
+
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
     const base = await req('GET', '/dict-readiness', 'tmod');
     expect(base.status, base.raw).toBe(200);

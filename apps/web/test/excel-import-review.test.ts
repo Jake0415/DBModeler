@@ -295,7 +295,7 @@ describe('되돌리기', () => {
     expect(saves(f).filter((b) => b.source === 'undo').length).toBe(2);
   });
 
-  it('[BH-excel-import-044][TP4002b-R06] 되돌리기 기록은 최근 DICT_BATCH_UNDO_MAX(50)개 — 51번째 작업(가장 오래된)은 목록에서 빠져 서버에 되돌리지 않는다', async () => {
+  it('[BH-excel-import-045][TP4002b-R06] 되돌리기 기록은 최근 DICT_BATCH_UNDO_MAX(50)개 — 51번째 작업(가장 오래된)은 목록에서 빠져 서버에 되돌리지 않는다', async () => {
     expect(DICT_BATCH_UNDO_MAX).toBe(50);
     const f = setup();
     await toReview();

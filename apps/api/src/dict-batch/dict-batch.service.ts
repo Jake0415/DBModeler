@@ -15,7 +15,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, DICT_FIX_088, dictAbbrMark, dictAbbrMarkSet, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, DICT_FIX_088, dictAbbrMark, dictAbbrMarkSet, dictEditUndoable, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -282,7 +282,16 @@ export class DictBatchService {
         let abbrAuto = false;
         if (b.kind === 'domain') {
           const a = abbrAfterEdit({ abbr: rowValues(row0).abbr ?? '', mark: dictAbbrMark(row0.fixed) },
-            { abbr: e.values && 'abbr' in e.values ? e.values.abbr ?? '' : undefined, undo: input.source === 'undo' });
+            {
+              abbr: e.values && 'abbr' in e.values ? e.values.abbr ?? '' : undefined, undo: input.source === 'undo',
+              // 화면 되돌리기 기록에 남는 편집만 편집 전 상태 기록 칸을 쓴다(TP4002b-R06 수정 5 — rules dictEditUndoable)
+              rec: dictEditUndoable({
+                valuesChanged: changed.size > 0,
+                pickChanged: e.pick !== undefined && (e.pick ?? null) !== (row0.pick ?? null),
+                choiceChanged: e.choice !== undefined && (e.choice ?? null) !== (row0.choice ?? null),
+                itemIdTo: e.itemId !== undefined && e.itemId !== row0.itemId ? e.itemId : undefined,
+              }),
+            });
           fixed = dictAbbrMarkSet(fixed, a.mark);
           abbrAuto = a.mark.auto;
         }
