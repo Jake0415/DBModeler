@@ -30,7 +30,7 @@ const open = async (path = '/settings#sys', who = 'tadm') => {
 describe('탭 · 권한', () => {
   it('[MS-settings-2][SC-41] Admin — 시스템 탭(목업 순서: 기관 · 시스템 · 사용자 · 역할 — 기관 탭은 T-P2-205), #sys로 열림', async () => {
     await open();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['기관', '시스템', '사용자 · 역할']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['기관', '시스템', '사용자 · 역할', '권한표']);
     expect(screen.getByRole('tab', { name: '시스템' }).getAttribute('aria-selected')).toBe('true');
   });
   it('[BH-settings-001][MS-settings-3] settings 권한 없음(모델러 · DA) → 403 화면', async () => {
@@ -77,6 +77,19 @@ describe('시스템 고르기 · 표시', () => {
     await open();
     expect($('#sys-area-add').getAttribute('href')).toBe('/system?system=ERP#new');
   });
+  it('[BH-settings-053] 사용 중지한 영역도 배지(‘ · 사용 중지’) — 목업 300줄', async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP, RQMS], [area({ id: 'a1', name: '인사관리' }), area({ id: 'a3', name: '옛회계', off: true })]);
+    renderApp('/settings#sys', f.responder);
+    await waitFor(() => expect(document.querySelector('#sys-areas')?.textContent).toBe('인사관리옛회계 · 사용 중지'));
+  });
+  it('[BH-settings-053] 고른 시스템이 지금(상단 바) 시스템과 다르면 [추가] 숨김 + ‘상단 바에서 (시스템)을 고른 뒤 시스템 홈에서 추가합니다’', async () => {
+    await open();
+    expect($('#sys-area-add').hidden).toBe(false);
+    expect($('#sys-area-hint').textContent).toBe('');
+    fireEvent.change($('#sys-pick'), { target: { value: 'RQMS' } });
+    await waitFor(() => expect($('#sys-area-hint').textContent).toBe('상단 바에서 요구사항관리를 고른 뒤 시스템 홈에서 추가합니다'));
+    expect(document.querySelector('#sys-area-add')).toBeNull();
+  });
 });
 
 describe('명명 템플릿 · 최종 승인 · 저장 바', () => {
@@ -111,21 +124,64 @@ describe('명명 템플릿 · 최종 승인 · 저장 바', () => {
     await waitFor(() => expect(document.activeElement).toBe($('#nm-fk')));
     expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
   });
-  it('[BH-settings-052][MD-40] 모델 확정 최종 승인 체크 → 저장하면 finalModel', async () => {
-    const { f } = await open();
+  it('[BH-settings-052][MD-40] 최종 승인 켜기 → 바로 저장(finalModel true)', async () => {
+    const { f } = await open('/settings?sys=RQMS#sys');
     fireEvent.click($('#fin-model-on'));
     expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(1));
-    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')[0]!.body).toEqual({ finalModel: false });
-    await waitFor(() => expect(f.systems[0]!.finalModel).toBe(false));
+    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/systems/RQMS')).toHaveLength(1));
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/RQMS')[0]!.body).toEqual({ finalModel: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(f.systems[1]!.finalModel).toBe(true));
     // 목업 settings.html 499: 저장 바 ‘저장됨’과 함께 바뀐 결재선을 알림으로(G6F37 — MD-40)
-    expect(await screen.findByText('저장했습니다 — 결재선: 모델 확정 최종 승인 끔. 다음 신청부터 적용되고 감사 로그에 남았습니다', { selector: '.toast *' })).toBeTruthy();
+    expect(await screen.findByText('저장했습니다 — 결재선: 모델 확정 최종 승인 켬. 다음 신청부터 적용되고 감사 로그에 남았습니다', { selector: '.toast *' })).toBeTruthy();
+  });
+  const until7 = () => new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const offAndSave = async () => {
+    const r = await open();
+    fireEvent.click($('#fin-model-on'));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dlg = await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+    return { ...r, dlg };
+  };
+  it('[BH-settings-052][R-01] 최종 승인 끄기 → 확인 요청 사유 창(빈 사유 오류) → 사유와 함께 보냄 → 확인 요청 알림 · 체크는 적용 중 값', async () => {
+    const { f, dlg } = await offAndSave();
+    expect(dlg.textContent).toContain('모델 확정 최종 승인 끔(통합ERP) — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다.');
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
+    fireEvent.click(within(dlg).getByRole('button', { name: '확인' }));
+    expect(within(dlg).getByText('사유을(를) 적어 주세요')).toBeTruthy();
+    f.queue.updateSystem = [{ status: 200, body: { ...ERP, rev: 4, adminRequest: { id: 'ar1', no: 'AR-1', kind: 'policy_loosen', until: until7() } } }];
+    fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: '시범 운영 기간' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(1));
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')[0]!.body).toEqual({ finalModel: false, why: '시범 운영 기간' });
+    expect(await screen.findByText('기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다(7일 안)', { selector: '.toast *' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(true);
+    await waitFor(() => expect($('#setbar').classList.contains('show')).toBe(false));
+    expect(unloadBlocked()).toBe(false);
+  });
+  it('[BH-settings-052][R-01] 사유 창 취소 → 보내지 않음 · ‘확인 요청을 만들지 않았습니다’ · 편집값은 저장 바에 남음', async () => {
+    const { f, dlg } = await offAndSave();
+    fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
+    expect(await screen.findByText('확인 요청을 만들지 않았습니다 — 느슨해지는 변경은 적용되지 않았습니다', { selector: '.toast *' })).toBeTruthy();
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(false);
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+  });
+  it('[BH-settings-052][BH-settings-044] 확인할 기관 담당자 없음(409 no_confirmer) → 안내 · 끄기는 편집값에서 뺌', async () => {
+    const { f, dlg } = await offAndSave();
+    f.queue.updateSystem = [{ status: 409, body: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'no_confirmer' } } }];
+    fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: '사유' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: '확인' }));
+    expect(await screen.findByText('최종 승인 끄기 · 자기 승인 허용은 기관 담당자 확인이 필요한데, 확인할 기관 담당자(나 말고)가 없습니다 — 바꾸지 않았습니다', { selector: '.toast *' })).toBeTruthy();
+    await waitFor(() => expect($<HTMLInputElement>('#fin-model-on').checked).toBe(true));
+    await waitFor(() => expect($('#setbar').classList.contains('show')).toBe(false));
   });
   it('[BH-settings-075] 저장 순간 403 → ‘Admin만 할 수 있습니다’ · 409 rev → 다시 불러오라는 안내', async () => {
     const { f } = await open();
     f.queue.updateSystem = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }];
-    fireEvent.click($('#fin-model-on'));
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     expect(await screen.findByText('Admin만 할 수 있습니다', { selector: '.toast *' })).toBeTruthy();
     f.systems[0]!.rev = 7;

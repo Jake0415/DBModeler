@@ -110,7 +110,7 @@ function useWaitingPolicyRequests() {
 /**
  * 사유 창 — plain = 결재 정책 저장(사유가 비면 확인을 흐리게 + 이유), loose = 목업 askReason(‘확인’ 누를 때 ‘사유을(를) 적어 주세요’ + 칸 포커스)
  */
-function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain' | 'loose'; hint?: string; busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
+export function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain' | 'loose'; hint?: string; busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
   const [why, setWhy] = useState('');
   const [tried, setTried] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);

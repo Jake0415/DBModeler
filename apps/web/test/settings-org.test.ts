@@ -246,7 +246,7 @@ describe('기관 탭 · 결재', () => {
   it('[SC-40][BH-settings-021][BH-settings-022][BH-settings-023][BH-settings-024] Admin — 기관 탭(목업 순서 첫째) · 정책 값 · 결재선 템플릿 · 마지막 변경', async () => {
     await open();
     await waitFor(() => expect($<HTMLInputElement>('#fin-dict')).not.toBeNull());
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['기관', '시스템', '사용자 · 역할']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['기관', '시스템', '사용자 · 역할', '권한표']);
     expect(screen.getByRole('tab', { name: /^기관( — 저장하지 않은 변경 \d+건)?$/ }).getAttribute('aria-selected')).toBe('true');
     expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
     await waitFor(() => expect($('#fin-dict-t')?.textContent).toBe('사용 · 기관 담당자 역할 1명'));
