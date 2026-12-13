@@ -53,6 +53,34 @@ const SHARE_MS = 1000;
 export const SHARED_KEY = 'neodb.idle.last';
 /** 마지막으로 서버 세션 활동을 갱신한(성공한) 확인 요청을 보낸 시각(공유) */
 export const TOUCH_KEY = 'neodb.idle.touch';
+/**
+ * 이 탭에서 답을 기다리는 확인 요청(셸 감시 · 모델 화면 활동 요청 F-393 공용, F-1346).
+ * 공유 확인 시각(TOUCH_KEY)은 성공한 뒤에만 쓰므로, 같은 입력에 두 쪽이 동시에 보내는 것은 이것으로 막는다.
+ * 보낸 지 RETRY_MS가 넘은 요청 · 지금보다 뒤의 보낸 시각은 막지 않는다(답 없는 요청 하나가 영영 막지 않게).
+ * 겹쳐 보내지 않은 쪽은 그 요청의 성공 여부(touchOutcome)로 자기 주기를 채웠는지 정한다(TPG4F1-01 — 실패하면 곧 자기 요청을 보낸다).
+ */
+/** 확인 결과 — denied = 401(셸이 만료 처리를 맡는다 — 다른 쪽이 다시 보내지 않는다, TPG4F1-R11) */
+export type TouchOutcome = 'ok' | 'fail' | 'denied';
+const flying = new Set<{ at: number; ok: Promise<TouchOutcome> }>();
+/** 기본 성공 · 거절 판단 — api-client 결과({ ok: true } · { status: 401 }) */
+const resultOk = (r: unknown): boolean => typeof r === 'object' && r !== null && (r as { ok?: unknown }).ok === true;
+const resultDenied = (r: unknown): boolean => typeof r === 'object' && r !== null && (r as { status?: unknown }).status === 401;
+export function trackTouch<T>(sentAt: number, p: Promise<T>, isOk: (r: T) => boolean = resultOk, isDenied: (r: T) => boolean = resultDenied): Promise<T> {
+  const e = { at: sentAt, ok: p.then((r): TouchOutcome => (isOk(r) ? 'ok' : isDenied(r) ? 'denied' : 'fail'), (): TouchOutcome => 'fail') };
+  flying.add(e);
+  const done = () => void flying.delete(e);
+  p.then(done, done);
+  return p;
+}
+const live = (now: number) => [...flying].filter((e) => e.at <= now && now - e.at < RETRY_MS);
+export function touchInFlight(now: number): boolean {
+  return live(now).length > 0;
+}
+/** 지금 진행 중인 확인들의 결과 — 하나라도 성공하면 ok, 아니면 하나라도 401이면 denied, 그 밖은 fail. 진행 중인 확인이 없으면 null */
+export function touchOutcome(now: number): Promise<TouchOutcome> | null {
+  const es = live(now);
+  return es.length ? Promise.all(es.map((e) => e.ok)).then((rs) => (rs.includes('ok') ? 'ok' : rs.includes('denied') ? 'denied' : 'fail')) : null;
+}
 /** 로그인마다 새로 쓰는 세션 표지(공유) */
 export const SESSION_KEY = 'neodb.idle.session';
 /** 자동 확인을 이미 보낸 ‘세션 표지:마지막 공유 입력 시각’(공유 — 탭 사이에서도 입력마다 한 번, 수정 5 R31). Web Locks 이름으로도 쓴다 */
@@ -170,6 +198,8 @@ export interface IdleHooks {
    * 없으면 이 탭에서 바로 보낸다.
    */
   confirmOnce?: (key: string, send: () => void) => void;
+  /** 이 탭의 다른 확인(모델 화면 활동 요청 등)이 답을 기다리는 중 — 알림 전 입력 확인은 보내지 않는다(F-1346 — 같은 입력에 겹쳐 보내지 않게). 없으면 늘 아니라고 본다 */
+  busy?: () => boolean;
 }
 export interface IdleWatch {
   /** 사용자 입력 — 센 시간을 되돌리고(공유), 알림 중이면 서버 확인이 성공한 뒤에 되돌리고 알림을 닫고 ‘세션을 이어 갑니다’ */
@@ -295,7 +325,8 @@ export function idleWatch(h: IdleHooks): IdleWatch {
     const idle = now - base();
     if (idle >= WARN_MS) {
       // 확인 중이면 이른 알림을 미룬다 — 답이 오면 다시 잰다(답이 RETRY_MS 넘게 오지 않으면 띄운다)
-      if (!warned && !(pinging && now - pingAt < RETRY_MS)) {
+      // 이 탭의 다른 확인(모델 화면 활동 요청 — busy)이 답을 기다리는 중이어도 같은 확인 대기로 본다(TPG4F1-02 — 그 확인 때문에 셸 입력 확인을 건너뛰었다)
+      if (!warned && !(pinging && now - pingAt < RETRY_MS) && !h.busy?.()) {
         warned = true;
         h.warn(warnText(inputIdle));
       }
@@ -319,7 +350,7 @@ export function idleWatch(h: IdleHooks): IdleWatch {
       }
       last = t;
       share(t);
-      if (t - touchedAt() >= PING_MS && t - failAt >= RETRY_MS) ping();
+      if (t - touchedAt() >= PING_MS && t - failAt >= RETRY_MS && !h.busy?.()) ping();
     },
     tick() {
       measure();

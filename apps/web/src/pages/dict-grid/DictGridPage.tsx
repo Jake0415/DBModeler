@@ -136,7 +136,7 @@ function loadState(uid: string): GridState {
       // 행 서명이 없는 옛 바구니 표 저장본은 쓰지 않는다 — 바구니에서 새로 읽는다(R1-03)
       if (!usableBk(s.bk)) s.bk = null;
       // 바구니 용어의 약어 잠금은 여기서 다시 판별하지 않는다 — 저장본의 abbrT(직접 입력해 잠금) · ld(미정)를 그대로 믿는다(R3-02)
-      if (!KINDS.includes(s.tab)) s.tab = 'word';
+      if (!KINDS.includes(s.tab)) s.tab = freshState().tab;
       return s;
     }
   } catch {
@@ -207,6 +207,8 @@ function DictGridInner() {
     if (m === 'basket') s.mode = 'basket';
     const tb = tabOfParam(qs0.get('tab'));
     if (tb) s.tab = tb;
+    // 도메인분류는 고치기에서 쓰지 않는다 — 첫 고칠 행의 종류, 없으면 단어 탭(목업 989)
+    if (s.mode === 'edit' && s.tab === 'class') s.tab = s.edit[0]?.k ?? 'word';
     return s;
   });
   const SR = useRef(S);
@@ -594,6 +596,10 @@ function DictGridInner() {
     for (const x of need) if (x.kind !== 'class') await detailOf(x.id!, x.kind);
     return bkSetOf(b.items, b.at, view, details.current);
   };
+  // 바구니 표의 변경 보기에는 도메인분류가 없다 — 도메인분류 탭이면 단어 탭으로(목업 enterBasket 864)
+  const toBkTab = (s: GridState) => {
+    if (s.bk?.view === 'edit' && s.tab === 'class') s.tab = 'word';
+  };
   const enterBasket = (force: boolean, then?: () => void) => {
     const b = basketSnapshot(me.id);
     const cur = SR.current.bk;
@@ -601,6 +607,7 @@ function DictGridInner() {
     if (!force && cur && cur.at === b.at) {
       sysMutate((s) => {
         s.mode = 'basket';
+        toBkTab(s);
       });
       return then?.();
     }
@@ -611,6 +618,7 @@ function DictGridInner() {
       sysMutate((s) => {
         s.bk = B;
         s.mode = 'basket';
+        toBkTab(s);
       });
       then?.();
     });

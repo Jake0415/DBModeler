@@ -13,7 +13,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context';
 import { exitState } from '../session/sessionExit';
 import { useToastCtl } from './Toast';
-import { AUTO_KEY, FIRST_TICK_MS, KEEP_LABEL, claimOnce, KEEP_TEXT, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
+import { AUTO_KEY, FIRST_TICK_MS, KEEP_LABEL, claimOnce, KEEP_TEXT, trackTouch, touchInFlight, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
 
 const INPUTS = ['keydown', 'pointerdown', 'wheel'] as const;
 
@@ -46,7 +46,7 @@ export function IdleWatch() {
       },
       kept: () => void L.current.show(KEEP_TEXT, 'info'),
       touch: async (): Promise<TouchResult> => {
-        const r = await L.current.api.call('authGetMe', {});
+        const r = await trackTouch(Date.now(), L.current.api.call('authGetMe', {}));
         return r.ok ? 'ok' : r.status === 401 ? 'expired' : 'fail';
       },
       readShared: () => readShared(window.localStorage),
@@ -54,6 +54,7 @@ export function IdleWatch() {
       readTouched: () => readShared(window.localStorage, TOUCH_KEY),
       writeTouched: (t) => writeShared(window.localStorage, t, TOUCH_KEY),
       session: () => readSession(window.localStorage),
+      busy: () => touchInFlight(Date.now()),
       // 자동 확인은 탭 사이에서도 입력마다 한 번(R31) — 공유 기록 확인 · 쓰기를 Web Locks 안에서(없으면 바로)
       confirmOnce: (key, send) => {
         const claim = () => {

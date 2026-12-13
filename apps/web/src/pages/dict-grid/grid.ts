@@ -110,7 +110,8 @@ let seq = 0;
 export const newRid = () => `r${Date.now().toString(36)}${(seq++).toString(36)}`;
 export const blankRow = (k: GridKind): GridRow => ({ rid: newRid(), v: { ...DEF[k] } });
 export const emptyRows = (): Record<GridKind, GridRow[]> => ({ class: [], word: [], domain: [], term: [], 'entity-term': [], code: [] });
-export const freshState = (): GridState => ({ ver: 3, mode: 'new', tab: 'word', rows: emptyRows(), edit: [], bk: null });
+/** 직접 등록을 열면 첫 탭은 도메인분류(목업 fresh() — F-1325 · F-1236) */
+export const freshState = (): GridState => ({ ver: 3, mode: 'new', tab: 'class', rows: emptyRows(), edit: [], bk: null });
 const t = (s: unknown) => String(s ?? '').trim();
 export const split = (s: string | undefined) =>
   String(s ?? '')

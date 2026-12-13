@@ -159,6 +159,9 @@ test.describe('직접 등록(사전 표)', () => {
   async function openGrid(page: Page, auth: Login) {
     await open(page, auth, '/dict-grid');
     await expect(page.getByRole('heading', { name: '직접 등록', level: 1 })).toBeVisible();
+    // 첫 탭은 도메인분류(목업 fresh() — F-1325 · F-1236) — 확인한 뒤 단어 탭에서 시작한다
+    await expect(page.locator('#ktabs [role="tab"][aria-selected="true"]')).toHaveAttribute('data-k', 'class');
+    await goTab(page, '단어');
   }
   async function words(page: Page) {
     for (const [i, n, a] of [[0, '갑을', 'QAB'], [1, '병정', 'QCD']] as const) {

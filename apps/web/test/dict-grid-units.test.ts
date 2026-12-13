@@ -98,7 +98,8 @@ describe('직접 등록 표 — 기본', () => {
     expect(isEmpty('word', row({ fmt: 'Y', scope: '공통' }))).toBe(false);
     expect(isEmpty('term', row({ scope: '공통', name: ' ' }))).toBe(true);
     expect(defOf('word', 'fmt')).toBe('N');
-    expect(freshState()).toMatchObject({ ver: 3, mode: 'new', tab: 'word', edit: [], bk: null });
+    // 첫 탭은 도메인분류(목업 fresh() — F-1325 · F-1236)
+    expect(freshState()).toMatchObject({ ver: 3, mode: 'new', tab: 'class', edit: [], bk: null });
     expect(split(' 가, 나 ,,')).toEqual(['가', '나']);
   });
 });

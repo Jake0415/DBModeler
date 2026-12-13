@@ -48,6 +48,7 @@ const cell = (label: string, row = 1) => screen.getByLabelText<HTMLInputElement>
 const type = (label: string, v: string, row = 1) => fireEvent.change(cell(label, row), { target: { value: v } });
 const toastText = () => $$('.toast').map((x) => x.textContent ?? '').join(' | ');
 const ready = () => screen.findByRole('heading', { level: 1, name: '직접 등록' });
+const tab = (k: string) => fireEvent.click(document.querySelector(`#ktabs [data-k="${k}"]`)!);
 const bk = (id = 'tmod') => readBasket(localStorage, id).items;
 const word = (key: string, name: string, abbr = 'AB'): BasketRow => ({ key, kind: 'word', op: 'add', name, abbr });
 const store = (id: string, s: GridState) => localStorage.setItem(`neodb-grid-${id}`, JSON.stringify(s));
@@ -80,6 +81,7 @@ describe('[TPG6F04-R1-03] 서명 없는 옛 바구니 표 저장본은 쓰지 �
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('k1', '에이', 'ZZ')] }, T0);
     open();
     await screen.findByText('바구니 1건을 표로 열었습니다');
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     expect(cell('영문약어명').value).toBe('ZZ');
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(toastText()).toContain('바구니에 반영했습니다 — 고침 0 · 새로 0 · 뺌 0'));
@@ -128,6 +130,7 @@ describe('[TPG6F04-R1-05] 조회 전용은 저장된 미반영 표를 바꾸지 
     const before = stored('tview');
     open('/dict-grid', { id: 'tview' });
     await screen.findByText('바구니 1건을 표로 열었습니다');
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     const b = $('#b-bk-reload')!;
     expect(b.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(b);
@@ -145,6 +148,7 @@ describe('[TPG6F04-R1-06] 검사 중에는 표를 바꾸지 못하고, 처리 �
     const slow = later<Ans>();
     const { r } = open('/dict-grid', { check: () => slow.p });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '가나');
     type('영문약어명', 'GN');
     type('단어명', '다라', 2);
@@ -165,6 +169,7 @@ describe('[TPG6F04-R1-06] 검사 중에는 표를 바꾸지 못하고, 처리 �
   it('[TPG6F04-R1-06][SC-11][BH-dict-grid-078] 응답을 처리하다 예외가 나면 알리고 잠금을 푼다', async () => {
     open('/dict-grid', { check: () => ({ status: 200, body: { nope: true } }) });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     type('단어명', '가나');
     type('영문약어명', 'GN');
     fireEvent.click($('#b-send')!);
@@ -252,6 +257,7 @@ describe('[TPG6F04-R1-09] 서버 상한을 넘는 표도 정상 행은 처리한
       },
     });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2), { timeout: 20_000 });
     fireEvent.click($('#b-send')!);
     // 한 묶음만 실패 — 성공한 묶음(500건)도 담지 않는다
@@ -284,6 +290,7 @@ describe('[TPG6F04-R1-09] 서버 상한을 넘는 표도 정상 행은 처리한
       },
     });
     await ready();
+    tab('word'); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     await waitFor(() => expect($$('#gb tr.gr td.c-st').map((x) => x.textContent)).toEqual(['정상', '오류 1']));
     expect($('#gb .msg.er')!.textContent).toBe('영문명 200자까지 쓸 수 있습니다 — 지금 201자');
     fireEvent.click($('#b-send')!);

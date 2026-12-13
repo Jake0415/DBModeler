@@ -27,7 +27,7 @@ import {
 
 const T0 = 1_000_000;
 const mapStore = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) });
-function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string }; auto?: Map<string, string> } = {}) {
+function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string }; auto?: Map<string, string>; busy?: () => boolean; track?: (p: Promise<TouchResult>) => Promise<TouchResult> } = {}) {
   let t = T0;
   const log: string[] = [];
   const texts: string[] = [];
@@ -42,11 +42,13 @@ function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v
     kept: () => log.push(`kept:${KEEP_TEXT}`),
     expire: (why) => log.push(why === 'server' ? 'expire:server' : 'expire'),
     ...(o.session ? { session: () => o.session!.v } : {}),
+    ...(o.busy ? { busy: o.busy } : {}),
     // 탭 사이 자동 확인 한 번(R31) — 공유 저장소 모의(잠금 안 = 동기 실행)
     ...(o.auto ? { confirmOnce: (key: string, send: () => void) => void (claimOnce(mapStore(o.auto!), key) && send()) } : {}),
     touch: () => {
       log.push('touch');
-      return new Promise<TouchResult>((res) => pend.push(res));
+      const p = new Promise<TouchResult>((res) => pend.push(res));
+      return o.track ? o.track(p) : p;
     },
     readShared: () => shared.v,
     writeShared: (x) => (shared.v = x),
@@ -608,6 +610,62 @@ describe('세션 만료 감시 — 서버 확인 시각 공유(F-393과 겹치�
     expect(box.v).toBe(0);
   });
 
+  it('[F-393] F-1346 — 같은 탭에서 답을 기다리는 확인(셸 감시 · 모델 화면 활동 요청)이 있으면 같은 입력에 겹쳐 보내지 않는다', async () => {
+    const { createActivity, ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { trackTouch, touchInFlight } = await import('../src/shell/idleRules');
+    let now = 10 * ACTIVITY_GAP;
+    const box = { v: 0 };
+    const calls: number[] = [];
+    const a = createActivity({
+      now: () => now,
+      onDenied: () => undefined,
+      touch: () => (calls.push(now), Promise.resolve({ ok: true as const, status: 200 })) as never,
+      touched: { read: () => box.v, write: (t) => (box.v = t) },
+    });
+    // 셸 감시가 방금 같은 입력으로 확인을 보냈다(아직 답 없음)
+    let done!: () => void;
+    void trackTouch(now + ACTIVITY_GAP, new Promise<void>((r) => (done = r)));
+    now += ACTIVITY_GAP;
+    expect(touchInFlight(now)).toBe(true);
+    a.poke();
+    expect(calls, '셸 확인이 진행 중이면 보내지 않는다').toEqual([]);
+    done();
+    await flush();
+    await flush();
+    await flush();
+    expect(touchInFlight(now)).toBe(false);
+    // 셸 확인이 끝났는데 성공하지 않았다(공유 시각 없음) — 다음 활동을 기다리지 않고 곧 보낸다(TPG4F1-01 — 간격은 그대로, 첫 요청 뒤 5분)
+    expect(calls).toEqual([now]);
+    a.poke();
+    expect(calls, '이미 보냈다 — 같은 주기에 다시 보내지 않는다').toEqual([now]);
+    // 모델 화면 요청이 답을 기다리는 동안은 셸 감시도 이 탭의 진행 중 확인으로 본다
+    let held!: () => void;
+    let bNow = now;
+    const b = createActivity({ now: () => bNow, onDenied: () => undefined, touch: () => new Promise((r) => (held = () => r({ ok: true as const, status: 200 } as never))) as never, touched: { read: () => 0, write: () => undefined } });
+    bNow = now + ACTIVITY_GAP;
+    b.poke();
+    expect(touchInFlight(now + ACTIVITY_GAP)).toBe(true);
+    held();
+    await flush();
+    expect(touchInFlight(now + ACTIVITY_GAP)).toBe(false);
+    // 보낸 지 RETRY_MS가 넘은 진행 중 확인은 막지 않는다(답이 없는 요청 하나가 영영 막지 않게) · 지금보다 뒤의 값도 믿지 않는다
+    void trackTouch(now, new Promise(() => undefined));
+    expect(touchInFlight(now + RETRY_MS)).toBe(false);
+    expect(touchInFlight(now - 1)).toBe(false);
+  });
+
+  it('[F-393] F-1346 — 셸 감시는 이 탭의 다른 확인이 진행 중이면(busy) 입력 확인을 보내지 않고, 끝나면 다음 입력에서 보낸다', () => {
+    let busy = true;
+    const { w, log, at } = rig({ busy: () => busy });
+    at(PING_MS);
+    w.input();
+    expect(log).toEqual([]);
+    busy = false;
+    at(PING_MS + 1000);
+    w.input();
+    expect(log).toEqual(['touch']);
+  });
+
   it('[F-393] TP4004-R22 — 모델 화면 활동 요청의 늦은 성공도 요청을 보낸 세션 표지 = 지금 표지이고 더 최신일 때만 공유 확인 시각을 쓴다', async () => {
     const { createActivity } = await import('../src/pages/model/collab/activity');
     let now = 0;
@@ -873,5 +931,221 @@ describe('세션 만료 감시 — 수정 5(TP4004-R31 탭 사이 · R41 절대 
     at(IDLE_MS + WAIT_MS - 1);
     await answer('ok');
     expect(log).toEqual(['warn', 'touch', 'drop', `kept:${KEEP_TEXT}`]);
+  });
+});
+
+describe('F-393 모델 화면 활동 요청 — 셸 확인과 출처 구분(T-P4-G4F1 수정 1 · TPG4F1-01 · 02)', () => {
+  const flush = async () => {
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  };
+  const okRes = { ok: true as const, status: 200 };
+  /**
+   * 셸 감시(IdleWatch처럼 trackTouch로 감싼 확인)와 모델 화면 활동 요청을 같은 가상 시계 c(= base + ms)로 잇는다.
+   * of(출처) = 그 출처(shell · model)가 보낸 시각(ms). 실행마다 base를 달리 해 답 없는 요청이 다른 시험의 진행 중 확인으로 보이지 않게 한다.
+   */
+  async function pair(base: number) {
+    const { createActivity } = await import('../src/pages/model/collab/activity');
+    const { trackTouch, touchInFlight } = await import('../src/shell/idleRules');
+    let c = base;
+    const calls: Array<['shell' | 'model', number]> = [];
+    const s = rig({ busy: () => touchInFlight(c), track: (p) => (calls.push(['shell', c - base]), trackTouch(c, p, (r) => r === 'ok', (r) => r === 'expired')) });
+    const mt = { v: 0 };
+    // 가상 시계의 타이머(setTimeout 대신) — go(ms)가 그 사이 마감된 타이머를 마감 시각에 차례로 돌린다
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const a = createActivity({
+      now: () => c,
+      onDenied: () => undefined,
+      session: () => '',
+      touched: { read: () => mt.v, write: (x) => (mt.v = x) },
+      touch: () => (calls.push(['model', c - base]), Promise.resolve(okRes)) as never,
+      later: (fn, ms) => {
+        const e = { at: c + ms, fn };
+        timers.push(e);
+        return () => {
+          const i = timers.indexOf(e);
+          if (i >= 0) timers.splice(i, 1);
+        };
+      },
+    });
+    const go = (ms: number) => {
+      for (;;) {
+        const due = timers.filter((e) => e.at <= base + ms).sort((x, y) => x.at - y.at)[0];
+        if (!due) break;
+        timers.splice(timers.indexOf(due), 1);
+        c = due.at;
+        s.at(due.at - base);
+        due.fn();
+      }
+      c = base + ms;
+      s.at(ms);
+    };
+    const of = (src: 'shell' | 'model') => calls.filter((x) => x[0] === src).map((x) => x[1]);
+    return { s, a, go, of, timers };
+  }
+
+  it('[F-393] TPG4F1-01 — 셸 확인이 무응답으로 이어져도(15초마다 입력) 모델 요청은 5분 주기 안에 나간다(겹친 요청에 한 번만 맡긴다)', async () => {
+    const { ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { s, a, go, of } = await pair(1e9);
+    for (let ms = 15_000; ms <= 2 * ACTIVITY_GAP; ms += 15_000) {
+      go(ms);
+      s.w.input(); // 셸이 먼저 보낸다(답 없음)
+      a.poke();
+      a.poke(); // 같은 입력의 다른 이벤트(키 · 포인터) — 맡긴 확인을 RETRY_MS 동안은 기다린다
+      await flush();
+    }
+    expect(of('shell').length, '셸은 입력마다 확인을 보냈다(모두 무응답)').toBeGreaterThanOrEqual(8);
+    expect(
+      of('model').filter((t) => t < ACTIVITY_GAP),
+      '5분 전에는 모델 요청 0회',
+    ).toEqual([]);
+    // 5분 경계에서 진행 중인 셸 확인에 한 번 맡겼고, 그 확인이 RETRY_MS 안에 답하지 않았으니 새 입력을 기다리지 않고 그 자리에서 모델이 보낸다(5분 + RETRY_MS)
+    // 다음 주기는 그 5분 뒤(10분 10초)부터라 10분 안에는 한 번뿐
+    expect(of('model'), '10분 동안 모델 요청 — 5분 + RETRY_MS 안').toEqual([ACTIVITY_GAP + RETRY_MS]);
+  });
+
+  it('[F-393] TPG4F1-01 — 마지막 입력이 5분 경계이고 셸 확인이 무응답이면 입력이 더 없어도 5분 + RETRY_MS에 모델 요청 1회, 그 뒤 무활동이면 더 없다', async () => {
+    const { ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { s, a, go, of } = await pair(6e9);
+    for (let ms = 15_000; ms <= ACTIVITY_GAP; ms += 15_000) {
+      go(ms);
+      s.w.input(); // 셸이 먼저 보낸다(답 없음)
+      a.poke();
+      await flush();
+    }
+    // 5분 경계 입력이 마지막 — 이후 입력 없음(셸 재기만)
+    go(ACTIVITY_GAP + RETRY_MS - 1);
+    await flush();
+    expect(of('model'), 'RETRY_MS 직전에는 아직 셸 확인을 기다린다').toEqual([]);
+    for (let ms = ACTIVITY_GAP + TICK_MS; ms <= 3 * ACTIVITY_GAP; ms += TICK_MS) {
+      go(ms);
+      await flush();
+    }
+    expect(of('model'), '5분 + RETRY_MS에 1회, 그 뒤 무활동 0회').toEqual([ACTIVITY_GAP + RETRY_MS]);
+  });
+
+  it('[F-393] TPG4F1-01 — 맡긴 뒤 화면을 떠나면(stop) 타이머를 치워 모델 요청을 보내지 않는다', async () => {
+    const { ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { s, a, go, of, timers } = await pair(7e9);
+    go(ACTIVITY_GAP);
+    s.w.input();
+    a.poke();
+    await flush();
+    expect(timers.length, '셸 확인에 맡기며 RETRY_MS 타이머를 걸었다').toBe(1);
+    a.stop();
+    expect(timers.length, 'stop이 타이머를 치웠다').toBe(0);
+    go(ACTIVITY_GAP + 2 * RETRY_MS);
+    await flush();
+    expect(of('model')).toEqual([]);
+  });
+
+  it('[F-393] TPG4F1-R11 — 맡긴 셸 확인이 401(만료)이면 셸이 만료를 처리하므로 모델은 다시 보내지 않는다', async () => {
+    const { ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { s, a, go, of, timers } = await pair(8e9);
+    go(ACTIVITY_GAP);
+    s.w.input();
+    a.poke();
+    await s.answer('expired');
+    await flush();
+    expect(timers.length, '결과를 받았으니 타이머를 치웠다').toBe(0);
+    go(ACTIVITY_GAP + 2 * RETRY_MS);
+    await flush();
+    expect(of('model'), '401 뒤 모델 authGetMe 0회').toEqual([]);
+  });
+
+  it('[F-393] TPG4F1-01 — 겹친 셸 확인이 실패하면 모델 요청을 곧(다음 입력을 기다리지 않고) 보낸다 — 5분마다 1회', async () => {
+    const { ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { s, a, go, of } = await pair(2e9);
+    for (let ms = 15_000; ms <= 2 * ACTIVITY_GAP; ms += 15_000) {
+      go(ms);
+      s.w.input();
+      a.poke(); // 셸 확인이 진행 중이면 그 결과에 맡긴다
+      while (s.pend.length) await s.answer('fail'); // 그 뒤 셸 확인 실패
+      await flush();
+    }
+    expect(of('shell').length).toBeGreaterThanOrEqual(8);
+    expect(of('model'), '실패를 안 그 자리(5분 · 10분 경계)에서 1회씩').toEqual([ACTIVITY_GAP, 2 * ACTIVITY_GAP]);
+  });
+
+  it('[F-393] TPG4F1-01 — 겹친 셸 확인이 성공하면 모델 요청은 그 주기를 채운 것으로 보고 보내지 않는다', async () => {
+    const { ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const { s, a, go, of } = await pair(3e9);
+    go(ACTIVITY_GAP);
+    s.w.input();
+    a.poke();
+    await s.answer('ok');
+    await flush();
+    go(ACTIVITY_GAP + 15_000);
+    a.poke();
+    go(2 * ACTIVITY_GAP - 1);
+    a.poke();
+    await flush();
+    expect(of('shell')).toEqual([ACTIVITY_GAP]);
+    expect(of('model'), '겹친 셸 확인이 성공 — 다음 모델 요청은 그 시각에서 5분 뒤').toEqual([]);
+    go(2 * ACTIVITY_GAP);
+    a.poke();
+    await flush();
+    expect(of('model')).toEqual([2 * ACTIVITY_GAP]);
+  });
+
+  it('[F-393] TPG4F1-01 — 모델 요청 5분 경계(직전 0 · 직후 1)와 활동이 없으면 0회(셸 재기만 돈다)', async () => {
+    const { ACTIVITY_GAP } = await import('../src/pages/model/collab/activity');
+    const idle = await pair(4e9);
+    for (let ms = TICK_MS; ms <= 2 * ACTIVITY_GAP; ms += TICK_MS) {
+      idle.go(ms);
+      idle.s.w.tick();
+      await flush();
+    }
+    expect(idle.of('model'), '활동이 없으면 모델 요청 0회').toEqual([]);
+    const { a, go, of } = await pair(5e9);
+    go(ACTIVITY_GAP - 1);
+    a.poke();
+    await flush();
+    expect(of('model'), '5분 직전 0회').toEqual([]);
+    go(ACTIVITY_GAP);
+    a.poke();
+    await flush();
+    expect(of('model'), '5분 직후 1회').toEqual([ACTIVITY_GAP]);
+    go(2 * ACTIVITY_GAP - 1);
+    a.poke();
+    await flush();
+    expect(of('model')).toEqual([ACTIVITY_GAP]);
+  });
+
+  it('[BH-_shell-061] TPG4F1-02 — 모델 요청이 답을 기다리는 동안은 셸도 확인 대기로 보아 만료 경고를 미루고, 성공하면 띄우지 않으며 실패하면 띄운다', async () => {
+    const { createActivity } = await import('../src/pages/model/collab/activity');
+    const { trackTouch, touchInFlight } = await import('../src/shell/idleRules');
+    // 보수적 추정 = 화면을 연 확인(T0) − SEEN_LAG_MS — 그 25분 직전에 모델 요청이 나가고 같은 입력의 셸 확인은 건너뛴다
+    const X = WARN_MS - SEEN_LAG_MS - 1000;
+    const run = async (ok: boolean) => {
+      let c = T0;
+      const touched = { v: 0 };
+      const s = rig({ touched, busy: () => touchInFlight(c), track: (p) => trackTouch(c, p, (r) => r === 'ok') });
+      const mp: Array<(v: boolean) => void> = [];
+      const a = createActivity({
+        now: () => c,
+        onDenied: () => undefined,
+        session: () => '',
+        touched: { read: () => touched.v, write: (x) => (touched.v = x) },
+        touch: () => new Promise((res) => mp.push((v) => res((v ? okRes : { ok: false, status: 503, error: { code: 'UNAVAILABLE' } }) as never))) as never,
+      });
+      const go = (ms: number) => {
+        c = T0 + ms;
+        s.at(ms);
+      };
+      go(X);
+      a.poke();
+      s.w.input();
+      expect(mp, '모델 요청이 나갔다').toHaveLength(1);
+      go(X + 2000);
+      s.w.tick();
+      expect(s.log, '모델 확인 대기 중 — 셸 확인은 겹쳐 보내지 않고 경고도 미룬다').toEqual([]);
+      mp.shift()!(ok);
+      await flush();
+      go(X + 2000 + TICK_MS);
+      s.w.tick();
+      return s.log;
+    };
+    expect(await run(true), '모델 확인 성공 — 서버가 이어 갔으니 경고 없음').toEqual([]);
+    expect(await run(false), '모델 확인 실패 — 경고(기존 규칙: 실패한 확인은 아무 시각도 갱신하지 않는다)').toEqual(['warn']);
   });
 });

@@ -144,6 +144,7 @@ describe('사전 신청 · 직접 등록', () => {
   it('직접 등록 표 — 서버 검사 전에도 저장된 기준으로 막는다', async () => {
     app('/dict-grid');
     await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click(document.querySelector('#ktabs [data-k="word"]')!); // 첫 탭은 도메인분류(목업 fresh — F-1325) → 단어 탭으로
     fireEvent.change(screen.getByLabelText('단어명 1행'), { target: { value: '고객' } });
     fireEvent.change(screen.getByLabelText('영문약어명 1행'), { target: { value: 'CUST' } });
     await waitFor(() => expect($('#gb tr.mrow .msg.er')?.textContent).toContain('3자'));

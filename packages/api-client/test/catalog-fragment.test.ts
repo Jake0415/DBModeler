@@ -112,11 +112,19 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     const frag = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as D;
     // 조각에만 있는 operation(BE 구현 전 — T-P2-G6F20 담당 모델러 후보 F-737)과 그것만 쓰는 스키마. 구현해 문서에 실리면 ‘아직 없다’ 단언이 깨진다 — 그때 목록에서 뺀다
     const PENDING_OPS: string[] = []; // T-P2-G6F23 — areasListModelerCandidates 구현(F-737)
-    // ScopeDeniedDetail — T-P4-001(F-1260 · D-123 ⑤) 계약, 002(BE)가 앱 문서로 옮긴다
-    // (002가 옮겨 이제 문서에 있다 — 목록에서 뺌)
+    // ScopeDeniedDetail — T-P4-001(F-1260 · D-123 ⑤) 계약, 002(BE)가 앱 문서로 옮겼다(F-1345) — 이제 아래에서 조각과 같은 모양인지 비교한다
     const PENDING_SCHEMAS: string[] = [];
-    // 조각이 앞선 스키마 — T-P4-101(F-322): SystemUpdate.why(모델 확정 최종 승인 끄기 = 관리 변경 확인 요청 사유). 102(BE)가 앱 문서로 옮기면 목록에서 뺀다
-    const AHEAD_SCHEMAS: string[] = ['SystemUpdate'];
+    // 조각이 앞선 칸 — T-P4-101(F-322): SystemUpdate.why(관리 변경 확인 요청 사유) · finalModel.description. 102(BE)가 앱 문서로 옮기면 목록에서 뺀다
+    // 이 칸만 조각에서 떼고 나머지는 toEqual로 정확히 비교한다(D-094 §6 — 앱 문서에서 기존 칸이 빠지면 깨진다)
+    const AHEAD: Record<string, (s: Record<string, unknown>) => Record<string, unknown>> = {
+      SystemUpdate: (s) => {
+        const c = structuredClone(s) as { properties: Record<string, Record<string, unknown>> };
+        expect(c.properties.why, 'SystemUpdate.why — 조각에 있다').toBeDefined();
+        delete c.properties.why;
+        delete c.properties.finalModel.description;
+        return c as unknown as Record<string, unknown>;
+      },
+    };
     for (const [path, item] of Object.entries(frag.paths)) {
       for (const [method, o] of Object.entries(item)) {
         const got = real.paths[path]?.[method];
@@ -130,8 +138,7 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
       }
     }
     for (const n of PENDING_SCHEMAS) expect(real.components.schemas?.[n], `${n} — 아직 문서에 없다`).toBeUndefined();
-    for (const [n, s] of Object.entries(frag.components.schemas ?? {})) if (n !== 'ApiError' && !PENDING_SCHEMAS.includes(n) && !AHEAD_SCHEMAS.includes(n)) expect(real.components.schemas?.[n], n).toEqual(s);
-    for (const n of AHEAD_SCHEMAS) expect(real.components.schemas?.[n], `${n} — 문서에는 있고 조각이 앞선다`).not.toEqual(frag.components.schemas?.[n]);
+    for (const [n, s] of Object.entries(frag.components.schemas ?? {})) if (n !== 'ApiError' && !PENDING_SCHEMAS.includes(n)) expect(real.components.schemas?.[n], n).toEqual(AHEAD[n] ? AHEAD[n](s as Record<string, unknown>) : s);
     const out: string[] = [];
     const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
     const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
