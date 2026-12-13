@@ -114,7 +114,21 @@ async function finalDict(on: boolean): Promise<void> {
   const adm = await apiLogin(base(), 'tadm');
   try {
     const p = await ok<{ ver: number; selfAppr: boolean }>(await adm.get('/api/v1/approval-policy'), '결재 정책');
-    await ok(await adm.put('/api/v1/approval-policy', { headers: { 'If-Match': String(p.ver) }, data: { finalDict: on, selfAppr: p.selfAppr, why: 'P3COVB 시험 준비' } }), '결재 정책 저장');
+    const saved = await ok<{ adminRequest?: { id: string } | null }>(
+      await adm.put('/api/v1/approval-policy', { headers: { 'If-Match': String(p.ver) }, data: { finalDict: on, selfAppr: p.selfAppr, why: 'P3COVB 시험 준비' } }), '결재 정책 저장');
+    // 끄기(느슨해짐)는 저장 200이어도 바로 적용되지 않는다 — 기관 담당자(town · 다른 계정)가 관리 변경 확인 요청을 확인해야 적용(T-P4-102 · R-01)
+    if (saved.adminRequest) {
+      const own = await apiLogin(base(), 'town');
+      try {
+        const c = await ok<{ applied: boolean }>(await own.post(`/api/v1/admin-requests/${saved.adminRequest.id}/confirm`, { headers: { 'If-Match': '1' } }), '관리 변경 확인');
+        expect(c.applied, '확인 요청 적용').toBe(true);
+      } finally {
+        await own.dispose();
+      }
+    }
+    // 정책을 다시 읽어 실제로 적용됐는지 확인
+    const now = await ok<{ finalDict: boolean }>(await adm.get('/api/v1/approval-policy'), '결재 정책 다시 읽기');
+    expect(now.finalDict, `최종 승인 ${on ? '켬' : '끔'} 적용`).toBe(on);
   } finally {
     await adm.dispose();
   }

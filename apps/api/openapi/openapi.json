@@ -4997,6 +4997,14 @@
             "description": "010-1234-5678 · 02-123-4567 형식",
             "type": "string"
           },
+          "projectId": {
+            "description": "계정 사업 — 끝나지 않은 사업만(없음 400 field projectId · 끝남 409 CONFLICT_STATE project_ended — 수정에서 지금 사업을 그대로 보내면 통과) · null = 연결 풂. 사업 기간 연장 · 종료가 이 칸으로 계정을 찾는다",
+            "pattern": "^PJ-\\d{2,}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "roles": {
             "description": "하나 이상 — 비우려면 viewOnly: true. 높은 역할(업무 담당자 · DA · 기관 담당자 · Admin · 감리)은 지금 409(Q-6), 기관 담당자가 0명일 때 첫 기관 담당자만 바로",
             "items": {
@@ -22660,7 +22668,7 @@
       },
       "UpdateUserRequest": {
         "additionalProperties": false,
-        "description": "보낸 칸만 바꾼다. ID · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만",
+        "description": "보낸 칸만 바꾼다. ID · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만(사업도 바꿀 수 없다 — 403)",
         "properties": {
           "areas": {
             "description": "할당 업무 영역 id — 업무 담당자 역할에만(아니면 400 field areas) · 담당 시스템 안 영역만(400) · 없거나 삭제된 영역 400. 넓히면 기관 담당자 확인 필요(409 needs_owner_confirm, detail.areas — D-017 임시 동작, 일부만 저장하지 않음), 줄이기 · 비우기는 바로 적용되고 그 사람의 열린 세션이 끝난다. 업무 담당자 역할을 빼면 할당도 비운다",
@@ -22693,6 +22701,14 @@
           },
           "phone": {
             "type": "string"
+          },
+          "projectId": {
+            "description": "계정 사업 — 끝나지 않은 사업만(없음 400 field projectId · 끝남 409 CONFLICT_STATE project_ended — 수정에서 지금 사업을 그대로 보내면 통과) · null = 연결 풂. 사업 기간 연장 · 종료가 이 칸으로 계정을 찾는다",
+            "pattern": "^PJ-\\d{2,}$",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "roles": {
             "items": {
@@ -22839,6 +22855,13 @@
           },
           "phone": {
             "type": "string"
+          },
+          "projectId": {
+            "description": "계정 사업(PJ-nn — TP4102-01) — 없으면 null",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "pwAt": {
             "description": "비밀번호를 정한(발급한) 때",

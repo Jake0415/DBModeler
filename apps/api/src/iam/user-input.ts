@@ -57,9 +57,11 @@ export interface UserState {
   viewScope: ViewScope | null;
   viewWhy: string | null;
 }
-export interface CreateUserInput extends UserState { id: string }
+/** 계정 사업(TP4102-01 · 목업 settings.html 620 · 682줄) — PJ-nn 또는 null(연결 풂). 상태(UserState)와 따로 — 있는 · 진행 중 사업 검사는 서비스(DB) */
+export const PROJECT_ID_RE = /^PJ-\d{2,}$/;
+export interface CreateUserInput extends UserState { id: string; projectId?: string | null }
 /** 수정 — 보낸 칸만. viewOnly는 roles: []를 보낼 때 [조회만] 표시 */
-export type UserPatch = Partial<UserState> & { viewOnly?: boolean };
+export type UserPatch = Partial<UserState> & { viewOnly?: boolean; projectId?: string | null };
 
 const malformed = (field?: string) => fail('VALIDATION_MALFORMED', undefined, field ? { field } : {});
 const required = (field: string) => fail('VALIDATION_REQUIRED_INPUT', { label: FIELD_LABEL[field]! }, { field });
@@ -120,12 +122,12 @@ function oneOf<T extends string>(v: unknown, list: readonly T[], field: string, 
 export const defaultViewScope = (kind: AccountKind): ViewScope => (kind === 'out' || kind === 'aud' ? 'sys' : 'org');
 
 const STATE_KEYS = ['company', 'org', 'name', 'phone', 'mail', 'roles', 'systems', 'areas', 'kind', 'until', 'viewScope', 'viewWhy'] as const;
-const CREATE_KEYS: readonly string[] = ['id', ...STATE_KEYS, 'viewOnly'];
-const PATCH_KEYS: readonly string[] = [...STATE_KEYS, 'viewOnly'];
+const CREATE_KEYS: readonly string[] = ['id', ...STATE_KEYS, 'viewOnly', 'projectId'];
+const PATCH_KEYS: readonly string[] = [...STATE_KEYS, 'viewOnly', 'projectId'];
 
 /** 칸 하나씩 모양 확인 · 정규화(검사는 checkState에서) */
 function readFields(body: Record<string, unknown>, allowed: readonly string[]): UserPatch & { id?: string } {
-  for (const k of Object.keys(body)) if (!allowed.includes(k)) throw malformed(k); // projectId · auth 등 — 표가 없거나 받지 않는 칸
+  for (const k of Object.keys(body)) if (!allowed.includes(k)) throw malformed(k); // auth · status 등 — 받지 않는 칸
   const out: UserPatch & { id?: string } = {};
   if ('id' in body) out.id = text(body.id, 'id').toLowerCase();
   for (const k of ['company', 'org', 'name', 'phone'] as const) if (k in body) out[k] = text(body[k], k);
@@ -137,6 +139,11 @@ function readFields(body: Record<string, unknown>, allowed: readonly string[]): 
   if ('until' in body) out.until = textOrNull(body.until, 'until');
   if ('viewScope' in body) out.viewScope = oneOf(body.viewScope, VIEW_SCOPES, 'viewScope', true);
   if ('viewWhy' in body) out.viewWhy = textOrNull(body.viewWhy, 'viewWhy');
+  if ('projectId' in body) {
+    const v = body.projectId;
+    if (v !== null && (typeof v !== 'string' || !PROJECT_ID_RE.test(v))) throw malformed('projectId');
+    out.projectId = v;
+  }
   if ('viewOnly' in body) {
     if (typeof body.viewOnly !== 'boolean') throw malformed('viewOnly');
     out.viewOnly = body.viewOnly;
@@ -181,7 +188,7 @@ export function parseCreateUser(body: unknown): CreateUserInput {
   for (const k of ['company', 'org', 'name', 'phone', 'mail'] as const) if (!state[k]) throw required(k);
   if (!ID_RE.test(f.id)) throw badFormat('id');
   if (!state.roles.length && f.viewOnly !== true) throw requiredSelect('roles');
-  return { id: f.id, ...checkState(state) };
+  return { id: f.id, ...checkState(state), ...(f.projectId !== undefined ? { projectId: f.projectId } : {}) };
 }
 
 /** 수정 본문 — 보낸 칸만(ID는 바꿀 수 없다 — 14:33) */

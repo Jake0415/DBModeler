@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import { ACCT_KIND, APPR_REVIEW_STEPS, ROLE_NAME, parseOrgInfo, parseProjectCreate, projectNo, type Actor, type ApprovalDoc, type Role } from '@neodb/domain';
-import { canUser, canUserAct, isProjectHeir, permOf, projectClosePlan, type PermId, type ProjectUserR, type RulesCtx } from '@neodb/rules';
+import { bizIds, canUser, canUserAct, daIds, isProjectHeir, permOf, projectClosePlan, type PermId, type ProjectUserR, type RulesCtx } from '@neodb/rules';
 import { loadHist, loadRulesCtx, toApprovalDoc, DOC_COLS, type DocRow } from '../approvals/approvals.sql.js';
+import { isDeadlock } from '../approvals/undo.js';
 import { SessionService, todayStr } from '../auth/session.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -165,10 +166,30 @@ export class OrgService {
     return { all, docs, areas: areas.map((a) => ({ id: a.id, name: a.name, owner: a.owner! })), batches };
   }
 
-  /** 인수자가 넘겨받을 신청의 결재선에서 처리할 수 있는가(CI-14 — 직무 분리): 지금 단계 처리 가능 · 이미 처리한 사람 */
+  /**
+   * 인수자가 넘겨받을 신청의 결재선에서 처리할 수 있는가(CI-14 — 직무 분리 · org.openapi.json orgCloseProject heirInLine): 지금 단계를 처리할 수 있음 ·
+   * DA · 업무 검토 단계 승인자(rules daIds · bizIds — 실제 승인자와 대리였다면 원 담당자 forId 모두, TP4102-03) · 그 밖에 이력에 처리한 사람으로 남은 사람.
+   */
   private heirInLine(ctx: RulesCtx, heir: Actor | undefined, d: ApprovalDoc): boolean {
     if (!heir) return false;
-    return canUserAct(ctx, heir, d, d.step) || (d.hist ?? []).some((h) => h.whoId === heir.id);
+    return canUserAct(ctx, heir, d, d.step) || daIds(d).includes(heir.id) || bizIds(d).includes(heir.id) || (d.hist ?? []).some((h) => h.whoId === heir.id);
+  }
+
+  /**
+   * 사업 종료 잠금(TP4102-02) — 결재 쓰기 경로와 같은 순서: **결재 문서 행(FOR UPDATE) → 사용자 행**(결재는 ④ 문서 행 → 실행자 사용자 행 FOR SHARE, approvals.service 머리말).
+   * 대상 = 이 사업의 사용 중 외주 · 감리 계정(나 아님 — 중지할 수 있는 계정, rules projectClosePlan stop의 바깥 범위). 사용자 쓰기(IAM 잠금)는 이미 잡았으므로 대상 목록은 바뀌지 않는다.
+   * ① 대상이 신청한 진행 중 문서를 id 순으로 잠근다 → ② 대상 계정 행을 id 순으로 잠근다(새 신청 · 재신청은 신청자 행 FOR SHARE를 쥔 채 커밋하므로, 이 잠금을 얻으면 그 전 신청은 모두 커밋됐고
+   * 뒤 신청은 우리가 커밋한 뒤 재검사에서 막힌다) → ③ 그 사이 커밋된 새 신청 문서를 잠근다(드문 경우 — 순서 밖이라 교착이면 409, close가 되돌린다).
+   * 대상 · 상태 판정은 이 뒤에 다시 읽은 값으로(closeInputs) — 잠그기 전에 결재가 끝난 문서는 빠지고, 끝나지 않은 문서는 잠겨 있다.
+   */
+  private async lockCloseTargets(tx: DbTx, p: typeof PJ.$inferSelect, meId: string): Promise<void> {
+    const cand = (await tx.select({ id: U.id }).from(U)
+      .where(and(eq(U.projectId, p.id), ne(U.status, 'stopped'), inArray(U.kind, ['out', 'aud']), ne(U.id, meId))).orderBy(asc(U.id))).map((x) => x.id);
+    if (!cand.length) return;
+    const lockDocs = () => tx.select({ id: D.id }).from(D).where(and(inArray(D.step, [...APPR_REVIEW_STEPS]), inArray(D.req, cand))).orderBy(asc(D.id)).for('update');
+    await lockDocs();
+    await tx.select({ id: U.id }).from(U).where(inArray(U.id, cand)).orderBy(asc(U.id)).for('update');
+    await lockDocs();
   }
 
   async closePlan(actor: Actor, id: string) {
@@ -196,9 +217,21 @@ export class OrgService {
   async close(actor: Actor, id: string, ifMatch: string | undefined, body: unknown, origin: OrgOrigin) {
     const rev = parseRev(ifMatch);
     const b = parseProjectClose(body);
+    try {
+      return await this.closeTx(actor, id, rev, b, origin);
+    } catch (e) {
+      // 잠금 순서 밖 경합(lockCloseTargets ③)의 안전망 — 전부 롤백됐으니 다시 하면 된다(approvals와 같은 방식)
+      if (isDeadlock(e)) throw fail('CONFLICT_STALE_REVISION');
+      throw e;
+    }
+  }
+
+  private closeTx(actor: Actor, id: string, rev: number, b: ReturnType<typeof parseProjectClose>, origin: OrgOrigin) {
     return this.db.transaction(async (tx) => {
       await lockUsers(tx);
       const p = await this.lockProject(tx, id);
+      if (p && !p.endedAt) await this.lockCloseTargets(tx, p, actor.id);
+      // 실행자 재검사 · 판정 입력(RulesCtx)은 잠근 뒤에 읽는다
       const { ctx, me, users } = await this.fresh(tx, actor, origin, ['users', 'settings'], true, '사업을 종료');
       if (!p) throw fail('NOT_FOUND');
       if (p.endedAt) throw orgConflict('project_ended', '사업을 종료');
@@ -213,10 +246,17 @@ export class OrgService {
       });
       if (!plan.ok) throw orgConflict(plan.reason, '사업을 종료', plan.docs ? { docs: plan.docs } : {});
       const name = (uid: string) => users.get(uid)?.name ?? uid;
-      // 인계 — 진행 중 신청(원래 신청자는 이력에 남긴다) · 업무 영역 담당 · 끝나지 않은 엑셀 묶음
+      // 인계 — 진행 중 신청 · 업무 영역 담당 · 끝나지 않은 엑셀 묶음.
+      // 원래 신청자 · 인수자는 이력 why와 감사 after.handover에 남긴다. forId는 대리 처리의 원 담당자 뜻이라 쓰지 않는다(TP4102-06).
+      // 전용 ‘인계’ act는 doc_history act 제약 변경(마이그레이션 0038 — 201 계약 · F-1372) 뒤에 바꾼다 — 그때까지 의견(comment) + why 문구(D-135 ③)
+      const handover: Array<{ doc: string; from: string; to: string }> = [];
       for (const d of i.docs.filter((x) => plan.docs.includes(x.row.id))) {
         await tx.update(D).set({ req: heir!.id, rev: sql`${D.rev} + 1`, updatedAt: new Date() }).where(eq(D.id, d.row.id));
-        await tx.insert(H).values({ docId: d.row.id, step: d.row.step, act: 'comment', who: me.id, forId: d.row.req, why: `인계 — ${name(d.row.req)} → ${heir!.name} (${b.why})`.slice(0, 1000) });
+        await tx.insert(H).values({
+          docId: d.row.id, step: d.row.step, act: 'comment', who: me.id, forId: null,
+          why: `인계 — 원래 신청자 ${name(d.row.req)}(${d.row.req}) → 인수자 ${heir!.name}(${heir!.id}) · 사업 종료 ${p.name} · ${b.why}`.slice(0, 1000),
+        });
+        handover.push({ doc: d.row.id, from: d.row.req, to: heir!.id });
       }
       if (plan.areas.length) await tx.update(AREA).set({ owner: heir!.id, rev: sql`${AREA.rev} + 1` }).where(inArray(AREA.id, plan.areas));
       if (plan.batches.length) await tx.update(DB_).set({ by: heir!.id }).where(inArray(DB_.id, plan.batches));
@@ -228,8 +268,13 @@ export class OrgService {
       await orgAudit(tx, me, origin, {
         act: '사업 종료 — 계정 일괄 중지', target: p.name,
         why: `${plan.stop.map(name).join(', ')} · 신청 ${plan.docs.length}건 인계 · 영역 ${plan.areas.length} · 엑셀 ${plan.batches.length}${heir ? ` → ${heir.name}` : ''} · ${b.why}`,
-        before: { project: p.id, stop: plan.stop, unlink: plan.unlink }, after: { endedAt: today, heir: heir?.id ?? null, docs: plan.docs, areas: plan.areas, batches: plan.batches },
+        before: { project: p.id, stop: plan.stop, unlink: plan.unlink },
+        after: { endedAt: today, heir: heir?.id ?? null, docs: plan.docs, handover, areas: plan.areas, batches: plan.batches },
       }, '사업을 종료하');
+      // 계정별 중지 사유(TP4102-07) — 한 사람씩 중지할 때(iam ‘계정 사용 중지’)와 같은 감사 행을 같은 트랜잭션에
+      for (const uid of plan.stop) {
+        await orgAudit(tx, me, origin, { act: '계정 사용 중지', target: `${name(uid)} (${uid})`, why: `사업 종료 — ${p.name} · ${b.why}`.slice(0, 1000) }, '사업을 종료하');
+      }
       if (heir) {
         await orgNotify(tx, ctx, `project-close:${p.id}`, [heir.id], 'sys', `인계 — ${p.name}`,
           `신청 ${plan.docs.length}건 · 업무 영역 ${plan.areas.length}곳 · 엑셀 묶음 ${plan.batches.length}개를 넘겨받았습니다`, '/mypage');

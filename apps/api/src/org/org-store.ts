@@ -59,10 +59,25 @@ export const isDue = (r: Pick<AdminRequestRow, 'status' | 'until'>, now = Date.n
 export const shownStatus = (r: Pick<AdminRequestRow, 'status' | 'until'>, now = Date.now()): AdminRequestStatusR => (isDue(r, now) ? 'expired' : r.status);
 
 /**
- * 볼 수 있는가(목록 · 상세 · 처리 공통 — 볼 수 없으면 404로 있는지 알리지 않는다): 신청자 · 받는 사람 · 그 종류를 확인하는 권한(정책 · 역할 = admin.confirm,
- * 이름 · 부서 = users — rules adminConfirmPerm)을 가진 사람. 목록 규칙(목업 drawAR — 확인할 수 있는 대기 · 내 것 · 기관 담당자면 끝난 것 모두)을 포함한다.
+ * 볼 수 있는가 — **목록 · 상세 공통**(TP4102-04 · org.openapi.json orgListAdminRequests 상태별 열람 규칙 · 목업 drawAR). 볼 수 없으면 상세는 404(있는지 알리지 않는다).
+ * - 신청자 · 받는 사람: 언제나
+ * - 대기(읽을 때 기한이 지나면 expired = 끝난 것): 내가 확인할 수 있는 것(rules canConfirmAdminRequest)
+ * - 끝난 것(확인 · 거절 · 취소 · 기한 지남 · 적용 안 함): admin.confirm(기관 담당자)이면 모두 — 이름 · 부서 요청을 처리한 Admin(users)도 끝난 뒤에는 못 본다
  */
-export function canSeeAdminRequest(ctx: RulesCtx, me: Actor | undefined, r: Pick<AdminRequestRow, 'kind' | 'requester' | 'target'>): boolean {
+export function canSeeAdminRequest(ctx: RulesCtx, me: Actor | undefined, r: Pick<AdminRequestRow, 'kind' | 'requester' | 'target' | 'status' | 'until'>, now = Date.now()): boolean {
+  if (!me) return false;
+  if (r.requester === me.id || r.target === me.id) return true;
+  const status = shownStatus(r, now);
+  if (status === 'wait') return canConfirmAdminRequest(ctx, me, { kind: r.kind, status, requester: r.requester, target: r.target });
+  return canUser(ctx, me, 'admin.confirm');
+}
+
+/**
+ * 처리(확인 · 거절 · 취소)할 요청에 닿는가 — 신청자 · 받는 사람 · 그 종류를 확인하는 권한(정책 · 역할 = admin.confirm, 이름 · 부서 = users — rules adminConfirmPerm).
+ * 닿지 않으면 404. 닿으면 처리 판정(끝남 · 기한 409 → rev 409 → 신청자 · 받는 사람 · 권한 403)이 이유를 알려 준다 — 열람(canSeeAdminRequest)보다 넓다:
+ * 확인 권한자가 동시에 처리해 끝난 요청에 다시 누르면 404가 아니라 409 already_decided를 받아야 화면이 목록을 새로 고친다.
+ */
+export function canReachAdminRequest(ctx: RulesCtx, me: Actor | undefined, r: Pick<AdminRequestRow, 'kind' | 'requester' | 'target'>): boolean {
   if (!me) return false;
   return r.requester === me.id || r.target === me.id || canUser(ctx, me, adminConfirmPerm(r.kind));
 }

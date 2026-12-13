@@ -33,6 +33,11 @@ import { ORG_SCHEMAS } from '../org/org-contract.js';
 const str = { type: 'string' } as const;
 const bool = { type: 'boolean' } as const;
 const strOrNull = { type: ['string', 'null'] } as const;
+/** 사용자 등록 · 수정의 계정 사업(TP4102-01 · D-135 ① — 목업 settings.html 620 · 682줄) */
+const PROJECT_ID_IN = {
+  type: ['string', 'null'], pattern: '^PJ-\\d{2,}$',
+  description: '계정 사업 — 끝나지 않은 사업만(없음 400 field projectId · 끝남 409 CONFLICT_STATE project_ended — 수정에서 지금 사업을 그대로 보내면 통과) · null = 연결 풂. 사업 기간 연장 · 종료가 이 칸으로 계정을 찾는다',
+} as const;
 
 /**
  * 행위자 헤더 parameter(F-721 · T-P3-002) — 계약 조각 `#/components/parameters/ActorId`와 같은 정의(이름 · 위치 · 필수 · 꼴은 @neodb/domain 상수).
@@ -158,6 +163,7 @@ export const SCHEMAS = {
       lockUntil: { ...strOrNull, format: 'date-time' },
       createdAt: { type: 'string', format: 'date-time' },
       lastLogin: { ...strOrNull, format: 'date-time', description: '마지막 접속(감사 로그인 기록의 가장 최근 시각) — 없으면 null' },
+      projectId: { ...strOrNull, description: '계정 사업(PJ-nn — TP4102-01) — 없으면 null' },
       // T-P4-102 — org 조각 UserPendingRoles(x-adds-to UserItem): 확인 대기 중인 높은 역할(결재 판정에는 쓰지 않음)
       pendingRoles: { $ref: '#/components/schemas/UserPendingRoles' },
     },
@@ -189,12 +195,13 @@ export const SCHEMAS = {
       until: { ...strOrNull, format: 'date', description: '사용 기한 — 외주 · 감리는 필수' },
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null], description: '조회 범위 — 소속 기본값과 다르면 예외(사유 필수)' },
       viewWhy: strOrNull,
+      projectId: PROJECT_ID_IN,
     },
   },
   UpdateUserRequest: {
     type: 'object',
     additionalProperties: false,
-    description: '보낸 칸만 바꾼다. ID · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만',
+    description: '보낸 칸만 바꾼다. ID · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만(사업도 바꿀 수 없다 — 403)',
     properties: {
       company: str,
       org: str,
@@ -209,6 +216,7 @@ export const SCHEMAS = {
       until: { ...strOrNull, format: 'date' },
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null] },
       viewWhy: strOrNull,
+      projectId: PROJECT_ID_IN,
     },
   },
   UpdateUserResult: {

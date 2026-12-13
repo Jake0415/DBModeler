@@ -1815,6 +1815,10 @@ export type CreateUserRequest = {
      */
     phone: string;
     /**
+     * 계정 사업 — 끝나지 않은 사업만(없음 400 field projectId · 끝남 409 CONFLICT_STATE project_ended — 수정에서 지금 사업을 그대로 보내면 통과) · null = 연결 풂. 사업 기간 연장 · 종료가 이 칸으로 계정을 찾는다
+     */
+    projectId?: string | null;
+    /**
      * 하나 이상 — 비우려면 viewOnly: true. 높은 역할(업무 담당자 · DA · 기관 담당자 · Admin · 감리)은 지금 409(Q-6), 기관 담당자가 0명일 때 첫 기관 담당자만 바로
      */
     roles?: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
@@ -7590,7 +7594,7 @@ export type TypeUseCount = {
 };
 
 /**
- * 보낸 칸만 바꾼다. ID · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만
+ * 보낸 칸만 바꾼다. ID · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만(사업도 바꿀 수 없다 — 403)
  */
 export type UpdateUserRequest = {
     /**
@@ -7603,6 +7607,10 @@ export type UpdateUserRequest = {
     name?: string;
     org?: string;
     phone?: string;
+    /**
+     * 계정 사업 — 끝나지 않은 사업만(없음 400 field projectId · 끝남 409 CONFLICT_STATE project_ended — 수정에서 지금 사업을 그대로 보내면 통과) · null = 연결 풂. 사업 기간 연장 · 종료가 이 칸으로 계정을 찾는다
+     */
+    projectId?: string | null;
     roles?: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
     systems?: Array<string>;
     until?: string | null;
@@ -7665,6 +7673,10 @@ export type UserItem = {
     org: string;
     pendingRoles?: UserPendingRoles;
     phone: string;
+    /**
+     * 계정 사업(PJ-nn — TP4102-01) — 없으면 null
+     */
+    projectId?: string | null;
     /**
      * 비밀번호를 정한(발급한) 때
      */

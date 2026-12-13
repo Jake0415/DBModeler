@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { expect, type APIResponse, type Browser, type Locator, type Page, type Request, type Response } from '@playwright/test';
+import { expect, request, type APIResponse, type Browser, type Locator, type Page, type Request, type Response } from '@playwright/test';
 import { stopCollab, type CollabHandle } from './collab-server';
 
 /** 목업 assets/app.js 41줄 ROLE_NAME */
@@ -280,7 +280,28 @@ export async function savePolicy(page: Page, want: { finalDict?: boolean; selfAp
     page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approval-policy' && r.request().method() !== 'GET'),
     dlg.getByRole('button', { name: '저장', exact: true }).click(),
   ]);
+  if (res.status() !== 200) return res.status();
+  // 느슨해지는 칸(최종 승인 끔 · 자기 승인 허용)은 저장 200이어도 바로 적용되지 않는다 — 관리 변경 확인 요청을
+  // 기관 담당자(town · 저장한 사람과 다른 계정)가 확인해야 적용된다(T-P4-102 · R-01 · D-135 ②). 확인한 뒤 정책을 다시 읽어 적용을 확인한다.
+  const ar = ((await res.json()) as { adminRequest?: { id: string } | null }).adminRequest;
+  if (ar) await confirmAdminRequest(new URL(page.url()).origin, ar.id, 'town');
+  const now = await readPolicy(page);
+  for (const k of ['finalDict', 'selfAppr'] as const) if (want[k] !== undefined) expect(now[k], `결재 정책 ${k} 적용`).toBe(want[k]);
   return res.status();
+}
+
+/** 관리 변경 확인 요청을 다른 계정(기본 기관 담당자 town)이 API로 확인 — 200 · 적용됨(applied)이어야 한다 */
+export async function confirmAdminRequest(baseURL: string, id: string, by = 'town'): Promise<void> {
+  const ctx = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
+  try {
+    const l = await ctx.post('/api/v1/auth/login', { data: { id: by, password: testPassword() } });
+    expect(l.status(), `${by} 로그인`).toBe(200);
+    const c = await ctx.post(`/api/v1/admin-requests/${id}/confirm`, { headers: { 'if-match': '1' } });
+    expect(c.status(), `관리 변경 확인 ${await c.text()}`).toBe(200);
+    expect(((await c.json()) as { applied: boolean }).applied, '확인 요청 적용').toBe(true);
+  } finally {
+    await ctx.dispose();
+  }
 }
 
 export interface AuditEv { act: string; target: string; why: string; result?: string; actor: { id: string | null; name?: string | null }; at: string }

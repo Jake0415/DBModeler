@@ -30,6 +30,7 @@ import { isUuid, pageCursor, parseEnumQuery, parsePage, parseRejectBody, parseRe
 import {
   AR,
   adminRequestHref,
+  canReachAdminRequest,
   canSeeAdminRequest,
   createAdminRequest,
   isDue,
@@ -115,7 +116,7 @@ export class AdminRequestsService {
     const { limit, offset } = parsePage(raw);
     const { ctx, me } = await this.fresh(this.db, actor, null, ['admin.confirm', 'users', 'settings'], '관리 변경 확인 요청을 보');
     const now = Date.now();
-    const all = (await this.db.select().from(AR).orderBy(desc(AR.createdAt), desc(AR.id))).filter((r) => canSeeAdminRequest(ctx, me, r));
+    const all = (await this.db.select().from(AR).orderBy(desc(AR.createdAt), desc(AR.id))).filter((r) => canSeeAdminRequest(ctx, me, r, now));
     const wait = all.filter((r) => shownStatus(r, now) === 'wait');
     const done = all.filter((r) => shownStatus(r, now) !== 'wait');
     const rows = status === 'wait' ? wait : status === 'done' ? done : [...wait, ...done];
@@ -168,7 +169,7 @@ export class AdminRequestsService {
       else await lockUsers(tx);
       const [r] = await tx.select().from(AR).where(eq(AR.id, id!)).for('update');
       const { ctx, me, policy } = await this.fresh(tx, actor, origin, pids, verb);
-      if (!r || !canSeeAdminRequest(ctx, me, r)) throw fail('NOT_FOUND');
+      if (!r || !canReachAdminRequest(ctx, me, r)) throw fail('NOT_FOUND');
       const deny = a === 'withdraw' ? null : adminConfirmDeny(ctx, me, r);
       const nowIso = new Date().toISOString();
       const today = todayStr();

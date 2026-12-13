@@ -39,6 +39,7 @@ import {
   type UserAct,
 } from './user-rules.js';
 
+const PJ = schema.projects;
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas, AREA = schema.areas, RID = schema.reservedIds, AE = schema.auditEvents;
 const name = sql.identifier;
 /** 바깥 문장의 사용자 행 id — 하위 질의가 같은 문장(같은 스냅샷)에서 역할 · 담당을 읽는다(session.service.ts와 같은 방식) */
@@ -57,14 +58,14 @@ const LAST_LOGIN = sql<string | null>`(select to_char(max(e.${name(AE.at.name)})
 const STATE_COLS = {
   id: U.id, name: U.name, company: U.company, org: U.org, phone: U.phone, mail: U.mail, auth: U.auth, status: U.status, kind: U.kind,
   until: U.until, viewScope: U.viewScope, viewWhy: U.viewWhy, pwTemp: U.pwTemp, pwAt: U.pwAt, fails: U.fails, lockUntil: U.lockUntil,
-  createdAt: U.createdAt, roles: ROLES_OF, systems: SYSTEMS_OF, areas: AREAS_OF,
+  createdAt: U.createdAt, roles: ROLES_OF, systems: SYSTEMS_OF, areas: AREAS_OF, projectId: U.projectId,
 };
 const ITEM_COLS = { ...STATE_COLS, lastLogin: LAST_LOGIN };
 /** STATE_COLS로 읽은 행 */
 interface StateRow {
   id: string; name: string; company: string; org: string; phone: string; mail: string; auth: 'local' | 'sso'; status: 'active' | 'stopped' | 'locked';
   kind: 'in' | 'out' | 'aud'; until: string | null; viewScope: 'org' | 'sys' | null; viewWhy: string | null; pwTemp: boolean; pwAt: Date | null;
-  fails: number; lockUntil: Date | null; createdAt: Date; roles: Role[]; systems: string[]; areas: string[];
+  fails: number; lockUntil: Date | null; createdAt: Date; roles: Role[]; systems: string[]; areas: string[]; projectId: string | null;
 }
 type ItemRow = StateRow & { lastLogin: string | null };
 
@@ -93,6 +94,8 @@ export interface UserItem {
   lockUntil: string | null;
   createdAt: string;
   lastLogin: string | null;
+  /** 계정 사업(PJ-nn — TP4102-01 · 목업 settings.html 620줄) — 없으면 null */
+  projectId: string | null;
   /** 확인 대기 중인 높은 역할(T-P4-102 — org 조각 UserPendingRoles · rules pendingGrantOf, 결재 판정에는 쓰지 않음) */
   pendingRoles: Role[];
 }
@@ -112,7 +115,7 @@ const toItem = (r: ItemRow): UserItem => ({
   id: r.id, name: r.name, company: r.company, org: r.org, phone: r.phone, mail: r.mail,
   roles: byRoleOrder(r.roles), systems: [...r.systems].sort(), areas: [...r.areas].sort(), auth: r.auth, status: r.status, kind: r.kind,
   until: r.until ?? null, viewScope: r.viewScope ?? null, viewWhy: r.viewWhy ?? null, pwTemp: r.pwTemp, pwAt: iso(r.pwAt), fails: r.fails,
-  lockUntil: iso(r.lockUntil), createdAt: r.createdAt.toISOString(), lastLogin: r.lastLogin,
+  lockUntil: iso(r.lockUntil), createdAt: r.createdAt.toISOString(), lastLogin: r.lastLogin, projectId: r.projectId ?? null,
 });
 const toState = (r: StateRow): UserState => ({
   company: r.company, org: r.org, name: r.name, phone: r.phone, mail: r.mail, roles: byRoleOrder(r.roles), systems: [...r.systems].sort(),
@@ -233,6 +236,7 @@ export class UsersService {
     const ip = origin.ip;
     return this.write(actor, origin, async (tx) => {
       await this.assertUnique(tx, { id: input.id, mail: input.mail });
+      await this.checkProject(tx, input.projectId, null, '등록');
       await this.checkAreas(tx, input); // 입력 검사(400)는 높은 역할 판정(409)보다 먼저 — 목업 problems() → gateHigh
       const today = todayStr();
       const gate = highRoleGate(null, input, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: 'active', until: input.until }, today });
@@ -240,14 +244,14 @@ export class UsersService {
       const save = gate.kind === 'confirm' ? gate.applyNow : { roles: input.roles, systems: input.systems, areas: input.areas };
       await tx.insert(U).values({
         id: input.id, name: input.name, company: input.company, org: input.org, phone: input.phone, mail: input.mail,
-        kind: input.kind, until: input.until, viewScope: input.viewScope, viewWhy: input.viewWhy, status: 'active', auth: 'local',
+        kind: input.kind, until: input.until, viewScope: input.viewScope, viewWhy: input.viewWhy, projectId: input.projectId ?? null, status: 'active', auth: 'local',
         pwHash, pwTemp: true, pwTempUntil: sql`clock_timestamp() + make_interval(hours => ${TEMP_PASSWORD_HOURS})`, pwAt: sql`clock_timestamp()`,
       });
       if (save.roles.length) await tx.insert(UR).values(save.roles.map((role) => ({ userId: input.id, role })));
       await tx.insert(US).values(save.systems.map((systemCode) => ({ userId: input.id, systemCode })));
       if (save.areas.length) await replaceUserAreas(tx, input.id, save.areas, actor.id);
       const roleText = save.roles.map((r) => ROLE_NAME[r]).join('·') || '조회만';
-      const why = `${input.company} · ${input.org} · ${ACCT_KIND[input.kind]}${input.until ? ` · 기한 ${input.until}` : ''} · 역할 ${roleText} · 담당 ${save.systems.join(', ')}`;
+      const why = `${input.company} · ${input.org} · ${ACCT_KIND[input.kind]}${input.until ? ` · 기한 ${input.until}` : ''}${input.projectId ? ` · 사업 ${input.projectId}` : ''} · 역할 ${roleText} · 담당 ${save.systems.join(', ')}`;
       await this.writeAudit(tx, actor, ip, '사용자 등록', `${input.name} (${input.id})`, why, '등록하');
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${input.name} (${input.id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '등록하');
       const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id: input.id, name: input.name, kind: input.kind, until: input.until }, '등록') : null;
@@ -269,8 +273,11 @@ export class UsersService {
       const cur = await this.load(tx, id);
       const prev = toState(cur);
       // 자기 보호는 입력 검사보다 먼저(15:75) — 합친 값으로 판정
-      if (actor.id === id && selfProtectedChange(prev, mergeUserPatch(prev, patch))) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
+      const projChg = patch.projectId !== undefined && patch.projectId !== cur.projectId;
+      // 자기 계정의 사업도 소속 칸이라 바꿀 수 없다(목업 703줄 acctChg = !self && …)
+      if (actor.id === id && (projChg || selfProtectedChange(prev, mergeUserPatch(prev, patch)))) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
       const want = applyUserPatch(prev, patch);
+      if (projChg) await this.checkProject(tx, patch.projectId, cur.projectId, '저장');
       const areaNames = await this.checkAreas(tx, want, prev.areas);
       const today = todayStr();
       const gate = highRoleGate(prev, want, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: cur.status, until: want.until }, today });
@@ -279,7 +286,7 @@ export class UsersService {
       if (gate.kind === 'confirm' && gate.systems.includes(ALL_SYSTEMS)) gate.applyNow.systems = [...prev.systems];
       const next = gate.kind === 'confirm' ? { ...want, roles: gate.applyNow.roles, systems: gate.applyNow.systems, areas: gate.applyNow.areas } : want;
       const d = describeUserChange(prev, next, (a) => areaNames.get(a) ?? a);
-      if (!d.changed && gate.kind !== 'confirm') return { changed: false, user: await this.findIn(tx, id), adminRequest: null };
+      if (!d.changed && !projChg && gate.kind !== 'confirm') return { changed: false, user: await this.findIn(tx, id), adminRequest: null };
       const activeAfter = cur.status !== 'stopped' && next.roles.includes('admin');
       if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: activeAfter })) throw conflict('last_admin', '저장');
       if (next.mail !== prev.mail) await this.assertUnique(tx, { mail: next.mail, exceptId: id });
@@ -287,6 +294,7 @@ export class UsersService {
       await tx.update(U).set({
         company: next.company, org: next.org, name: next.name, phone: next.phone, mail: next.mail,
         kind: next.kind, until: next.until, viewScope: next.viewScope, viewWhy: next.viewWhy,
+        ...(projChg ? { projectId: patch.projectId ?? null } : {}),
       }).where(eq(U.id, id));
       const rolesOut = prev.roles.filter((r) => !next.roles.includes(r)), rolesIn = next.roles.filter((r) => !prev.roles.includes(r));
       if (rolesOut.length) await tx.delete(UR).where(and(eq(UR.userId, id), inArray(UR.role, rolesOut)));
@@ -298,7 +306,11 @@ export class UsersService {
       // 역할 빼기 · 담당 줄이기 · 할당 업무 영역 줄이기(F7-03)는 그 사람의 열린 세션을 끝낸다 — 목업 702 · 707줄 · 14:100
       if (d.rolesRemoved || d.systemsReduced || d.areasReduced) await this.sessions.revokeAll(id, tx);
 
-      if (d.changed) await this.writeAudit(tx, actor, ip, d.act, `${next.name} (${id})`, d.why, '저장하');
+      if (d.changed || projChg) {
+        const pj = projChg ? `사업 ${cur.projectId ?? '없음'} → ${patch.projectId ?? '없음'}` : '';
+        const act = projChg && d.act === '사용자 정보 수정' ? '소속 · 기한 · 조회 범위 변경' : d.act;
+        await this.writeAudit(tx, actor, ip, act, `${next.name} (${id})`, [d.why, pj].filter(Boolean).join(' · '), '저장하');
+      }
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${next.name} (${id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '저장하');
       const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id, name: next.name, kind: next.kind, until: next.until }, '저장') : null;
       return { changed: true, user: await this.findIn(tx, id), adminRequest };
@@ -480,6 +492,18 @@ export class UsersService {
       before: { ...gate.applyNow }, after: { ...gate.after }, action,
     });
     return pendingOf(row);
+  }
+
+  /**
+   * 계정 사업 DB 검사(TP4102-01 · 목업 settings.html 620줄 — 고를 수 있는 사업 = 끝나지 않은 사업, 지금 연결된 사업은 그대로 둘 수 있다).
+   * 사용자 쓰기 잠금(IAM_USERS_LOCK_KEY) 아래 — 사업 종료(org)도 같은 잠금을 먼저 잡으므로 검사와 저장 사이에 사업이 끝나지 않는다.
+   * 없는 사업 400 VALIDATION_FORMAT(field projectId) · 끝난 사업 409 CONFLICT_STATE(detail.reason project_ended).
+   */
+  private async checkProject(tx: Tx, pid: string | null | undefined, cur: string | null, action: string): Promise<void> {
+    if (pid === undefined || pid === null || pid === cur) return;
+    const [p] = await tx.select({ endedAt: PJ.endedAt }).from(PJ).where(eq(PJ.id, pid)).for('share');
+    if (!p) throw new AppError(400, 'VALIDATION_FORMAT', '없는 사업입니다 — 목록을 새로 고친 뒤 다시 고르세요', 'projectId');
+    if (p.endedAt) throw fail('CONFLICT_STATE', { action }, { detail: { reason: 'project_ended' } });
   }
 
   /**

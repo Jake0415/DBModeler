@@ -262,9 +262,26 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const nr = await req('POST', `/admin-requests/${id}/withdraw`, { who: 'tadm2', ifMatch: 1 });
       expect(nr.status).toBe(403);
       expect(nr.body).toMatchObject({ code: 'FORBIDDEN', message: '신청한 사람만 요청을 취소할 수 있습니다', detail: { reason: 'not_requester' } });
+      // 상태별 열람(TP4102-04 · org.openapi.json orgListAdminRequests) — 대기: 확인할 수 있는 Admin(users)은 보고, 기관 담당자(확인 못 함)는 목록에도 없다
+      const ids = async (who: string, q = '') => ((await req('GET', `/admin-requests${q}`, { who })).body.items as Array<{ id: string }>).map((x) => x.id);
+      expect(await ids('tadm')).toContain(id);
+      expect(await ids('town')).not.toContain(id);
+      expect((await req('GET', `/admin-requests/${id}`, { who: 'town' })).status).toBe(404);
       const ok = await confirm('tadm2', id, 1);
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect((await userRow(pg.db, 'tmod')).name).toBe('모델러새이름');
+      // 끝난 뒤: 무관한 Admin(tadm)은 목록 · 상세 모두 못 보고(없는 것과 같은 404), 기관 담당자(admin.confirm)는 끝난 것을 모두 본다. 받는 사람은 그대로 본다
+      expect(await ids('tadm')).not.toContain(id);
+      expect(await ids('tadm', '?status=done')).not.toContain(id);
+      expect((await req('GET', `/admin-requests/${id}`, { who: 'tadm' })).status).toBe(404);
+      expect(await ids('town', '?status=done')).toContain(id);
+      expect((await req('GET', `/admin-requests/${id}`, { who: 'town' })).body).toMatchObject({ id, status: 'ok', canConfirm: false, deny: null });
+      expect(((await req('GET', '/me/admin-requests', { who: 'tmod' })).body.items as Array<{ id: string }>).map((x) => x.id)).toContain(id);
+      // 건수 · 커서는 거른 뒤에 — 한 쪽씩 넘겨도 보이지 않는 요청이 끼지 않는다
+      const p1 = await req('GET', '/admin-requests?limit=1', { who: 'tadm' });
+      const all = await ids('tadm', '?limit=100');
+      expect((p1.body.items as unknown[]).length).toBe(Math.min(1, all.length));
+      if (all.length > 1) expect(p1.body.nextCursor).not.toBeNull();
       expect((await req('GET', '/me/profile-request', { who: 'tmod' })).status).toBe(204);
 
       const mine = await req('POST', '/me/profile-request', { who: 'tadm', idem: true, body: { name: '관리자', org: '새 부서', why: '전보' } });
@@ -314,12 +331,32 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       expect(c.status, JSON.stringify(c.body)).toBe(201);
       const pj = c.body.id as string;
       expect(pj).toMatch(/^PJ-\d{2}$/);
-      // 외주 계정 2 · 내부 연결 1
-      await mkUser('ext1', { roles: ['modeler'], systems: ['ERP'], kind: 'out' });
-      await mkUser('ext2', { roles: ['modeler'], systems: ['ERP'], kind: 'out' });
-      await pg.db.update(U).set({ projectId: pj, until: '2026-12-31' }).where(eq(U.id, 'ext1'));
-      await pg.db.update(U).set({ projectId: pj, until: '2026-11-30' }).where(eq(U.id, 'ext2'));
-      await pg.db.update(U).set({ projectId: pj }).where(eq(U.id, 'tmod2'));
+      // 외주 계정 2 · 내부 연결 1 — 계정 사업은 API로(TP4102-01 · 등록 · 수정의 projectId, 목업 settings.html 620 · 682줄)
+      const extBody = (id: string, until: string, projectId: unknown) => ({
+        id, company: '용역사', org: '개발팀', name: `시험 ${id}`, phone: '010-1234-5678', mail: `${id}@example.test`, roles: ['modeler'], systems: ['ERP'], kind: 'out', until, projectId,
+      });
+      const noPj = await req('POST', '/users', { who: 'tadm', body: extBody('ext0', '2026-12-31', 'PJ-99') });
+      expect(noPj.status).toBe(400);
+      expect(noPj.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'projectId' });
+      expect((await req('POST', '/users', { who: 'tadm', body: extBody('ext0', '2026-12-31', 'x') })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'projectId' });
+      for (const [id, until] of [['ext1', '2026-12-31'], ['ext2', '2026-11-30']] as const) {
+        const r = await req('POST', '/users', { who: 'tadm', body: extBody(id, until, pj) });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        expect(r.body).toMatchObject({ user: { id, projectId: pj, kind: 'out', until } });
+        if (id !== 'ext1') continue; // ext2는 기한(2026-11-30)이 지나 로그인할 수 없다 — 세션은 ext1만(중지 뒤 401 확인)
+        const l = await api.login(id, r.body.tempPassword as string);
+        expect(l.status, `${id} 로그인`).toBe(200);
+        ck[id] = l.cookie!;
+      }
+      expect((await acts('사용자 등록'))[0]).toMatchObject({ target: '시험 ext2 (ext2)', why: expect.stringContaining(`사업 ${pj}`) });
+      // 자기 계정의 사업은 바꿀 수 없다(소속 칸 — 목업 703줄)
+      expect((await req('PATCH', '/users/tadm', { who: 'tadm', body: { projectId: pj } })).body).toMatchObject({ code: 'FORBIDDEN_SELF_ROLE_CHANGE' });
+      const link = await req('PATCH', '/users/tmod2', { who: 'tadm', body: { projectId: pj } });
+      expect(link.status, JSON.stringify(link.body)).toBe(200);
+      expect(link.body).toMatchObject({ changed: true, user: { projectId: pj } });
+      expect((await acts('소속 · 기한 · 조회 범위 변경'))[0]).toMatchObject({ target: '시험 tmod2 (tmod2)', why: `사업 없음 → ${pj}` });
+      // 같은 사업을 다시 보내면 바뀐 것 없음
+      expect((await req('PATCH', '/users/tmod2', { who: 'tadm', body: { projectId: pj } })).body).toMatchObject({ changed: false });
       const ext = await req('PATCH', `/projects/${pj}`, { who: 'tadm', ifMatch: 1, body: { to: '2027-06-30' } });
       expect(ext.status, JSON.stringify(ext.body)).toBe(200);
       expect(ext.body).toMatchObject({ usersUpdated: 1, project: { to: '2027-06-30', accounts: 3 } });
@@ -364,9 +401,86 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       // 끝난 사업은 다시 못 끝내고 기간도 못 바꾼다
       expect(reason(await req('POST', `/projects/${pj}/close`, { who: 'tadm', ifMatch: 3, idem: true, body: { pick: ['ext1'], heir: null, why: 'x' } }))).toBe('project_ended');
       expect(reason(await req('PATCH', `/projects/${pj}`, { who: 'tadm', ifMatch: 3, body: { to: '2028-01-01' } }))).toBe('project_ended');
+      // 끝난 사업에는 계정을 새로 잇지 못한다(TP4102-01 — 409 project_ended)
+      const late = await req('PATCH', '/users/tmod2', { who: 'tadm', body: { projectId: pj } });
+      expect(late.status).toBe(409);
+      expect(reason(late)).toBe('project_ended');
+      // 계정별 중지 사유(TP4102-07) — 한 사람씩 중지와 같은 감사 행
+      expect((await acts('계정 사용 중지')).filter((a) => a.why === `사업 종료 — 차세대 · 사업 끝`).map((a) => a.target).sort()).toEqual(['시험 ext1 (ext1)', '시험 ext2 (ext2)']);
       const list = await req('GET', '/projects?ended=false', { who: 'tadm' });
       expect((list.body.items as Array<{ id: string }>).some((x) => x.id === pj)).toBe(false);
       expect((await pg.db.select({ e: PJ.endedAt }).from(PJ).where(and(eq(PJ.id, pj))))[0]!.e).not.toBeNull();
+    });
+
+    it('[S-12][CI-14][TP4102-02][TP4102-03][TP4102-06] 진행 중 신청 인계 — 대리 승인 원 담당자는 인수자 불가 · 종료 중 새 신청 · 결재 완료가 끼어도 중지된 신청자의 진행 중 신청이 남지 않는다 · 인계 이력에 forId를 쓰지 않는다', async () => {
+      const D = schema.documents, H = schema.docHistory;
+      let seq = 0;
+      const submit = (who: string, name: string) => req('POST', '/approvals', {
+        who, idem: true, body: { type: 'dict', basket: `pj-b-${name}`, title: `신청 ${name}`, why: '업무 용어 추가', items: [{ key: `w-${name}`, kind: 'word', op: 'add', name, abbr: `PJW${++seq}` }] },
+      });
+      const docOf = async (id: string) => (await pg.db.select({ req: D.req, step: D.step, rev: D.rev }).from(D).where(eq(D.id, id)))[0]!;
+      // 사전 최종 승인 켜기(조이기는 바로) — DA 승인 뒤에도 진행 중(final)
+      const p0 = await policy();
+      if (!p0.finalDict) expect((await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p0.ver, body: { finalDict: true, selfAppr: p0.selfAppr, why: '시험 — 최종 승인 켬' } })).status).toBe(200);
+      expect((await policy()).finalDict).toBe(true);
+
+      const c = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '고도화', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2026-12-31', systems: ['ERP'] } });
+      expect(c.status, JSON.stringify(c.body)).toBe(201);
+      const pj = c.body.id as string;
+      for (const id of ['ext3', 'ext4']) {
+        await mkUser(id, { roles: ['modeler'], systems: ['ERP'], kind: 'out' });
+        expect((await req('PATCH', `/users/${id}`, { who: 'tadm', body: { projectId: pj } })).body).toMatchObject({ changed: true, user: { projectId: pj } });
+      }
+      const a = await submit('ext3', '인계단어가');
+      expect(a.status, JSON.stringify(a.body)).toBe(201);
+      const b = await submit('ext4', '인계단어나');
+      expect(b.status, JSON.stringify(b.body)).toBe(201);
+      const A = a.body.id as string, B = b.body.id as string;
+      // B: DA 승인 — tda가 tmod를 대신해 승인한 것으로(대리 승인 이력: who = 실제 승인자, forId = 원 담당자)
+      const da = await req('POST', `/approvals/${B}/approve`, { who: 'tda', ifMatch: (await docOf(B)).rev, body: {} });
+      expect(da.status, JSON.stringify(da.body)).toBe(200);
+      expect((await docOf(B)).step).toBe('final');
+      await pg.owner.db.update(H).set({ forId: 'tmod' }).where(and(eq(H.docId, B), eq(H.who, 'tda'), eq(H.step, 'da')));
+
+      // CI-14 — 원 담당자(forId)였던 tmod는 B의 인수자가 될 수 없다(실제 승인자만 보던 판정 — TP4102-03)
+      const inLine = await req('POST', `/projects/${pj}/close`, { who: 'tadm', ifMatch: 1, idem: true, body: { pick: ['ext3', 'ext4'], heir: 'tmod', why: '고도화 끝' } });
+      expect(inLine.status, JSON.stringify(inLine.body)).toBe(409);
+      expect(inLine.body).toMatchObject({ detail: { reason: 'heir_in_line', docs: [B] } });
+      expect(await docOf(B)).toMatchObject({ req: 'ext4' });
+
+      // 경합(TP4102-02) — 종료가 인계 대상을 읽은 직후 ext3의 새 신청 C와 town의 B 최종 승인이 들어온다(기다리지 않고 0.5초 뒤 종료를 이어 간다)
+      let cRes: Promise<Reply> | null = null, bRes: Promise<Reply> | null = null;
+      const bRev = (await docOf(B)).rev;
+      const hook = api.interleave('after', /"documents"[\s\S]*"req" in/, async () => {
+        cRes = submit('ext3', '인계단어다');
+        bRes = req('POST', `/approvals/${B}/approve`, { who: 'town', ifMatch: bRev, body: {} });
+        await new Promise((r) => setTimeout(r, 500));
+      });
+      const done = await req('POST', `/projects/${pj}/close`, { who: 'tadm', ifMatch: 1, idem: true, body: { pick: ['ext3', 'ext4'], heir: 'tmod2', why: '고도화 끝' } });
+      hook.off();
+      expect(hook.fired).toBe(true);
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      const cr = await cRes!, br = await bRes!;
+      expect([200, 201, 401, 403, 409]).toContain(cr.status);
+      expect([200, 409]).toContain(br.status);
+      // 중지된 신청자(ext3 · ext4)의 진행 중 신청은 하나도 남지 않는다
+      const left = (await pg.db.select({ id: D.id, req: D.req, step: D.step }).from(D)).filter((d) => ['ext3', 'ext4'].includes(d.req) && ['da', 'biz', 'final'].includes(d.step));
+      expect(left, `C ${cr.status} ${JSON.stringify(cr.body)} · B ${br.status}`).toEqual([]);
+      // 결재가 끝난 문서의 신청자는 바꾸지 않는다 — B는 끝났으면 ext4 그대로, 아니면 인수자
+      const bNow = await docOf(B);
+      expect(bNow.req).toBe(['da', 'biz', 'final'].includes(bNow.step) ? 'tmod2' : 'ext4');
+      // 새 신청 C가 만들어졌으면 인수자에게 넘어갔다
+      if (cr.status === 201) expect((await docOf(cr.body.id as string)).req).toBe('tmod2');
+      const moved = [A, B, ...(cr.status === 201 ? [cr.body.id as string] : [])].filter(Boolean);
+      const handed = (await pg.db.select({ id: D.id, req: D.req }).from(D)).filter((d) => moved.includes(d.id) && d.req === 'tmod2').map((d) => d.id).sort();
+      expect(done.body).toMatchObject({ stopped: ['ext3', 'ext4'], heir: 'tmod2', docs: handed.length });
+      expect(handed).toContain(A);
+
+      // 인계 이력(TP4102-06) — forId(대리 처리의 원 담당자)에 원래 신청자를 넣지 않고, 원래 신청자 · 인수자는 why와 감사에
+      const hA = await pg.db.select({ act: H.act, who: H.who, forId: H.forId, why: H.why }).from(H).where(eq(H.docId, A)).orderBy(desc(H.id));
+      expect(hA[0]).toMatchObject({ act: 'comment', who: 'tadm', forId: null, why: expect.stringContaining('인계 — 원래 신청자 시험 ext3(ext3) → 인수자 시험 tmod2(tmod2)') });
+      const au = (await pg.db.select({ after: AE.after }).from(AE).where(eq(AE.act, '사업 종료 — 계정 일괄 중지')).orderBy(desc(AE.id)))[0]!;
+      expect((au.after as { handover: unknown[] }).handover).toContainEqual({ doc: A, from: 'ext3', to: 'tmod2' });
     });
   });
 });

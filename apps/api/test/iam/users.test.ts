@@ -144,7 +144,7 @@ describe('등록 입력 검사 — 목업 settings.html 594 ~ 603줄 · 14:31 ~ 
     expect(parseCreateUser({ ...VALID, kind: 'out', until: '2027-01-01', viewScope: 'sys' })).toMatchObject({ viewScope: null });
   });
 
-  it.each(['projectId', 'project_id', 'auth', 'password', 'pwHash', 'status'])('표가 없거나 받지 않는 칸(%s)은 400 VALIDATION_MALFORMED', (k) => {
+  it.each(['project_id', 'auth', 'password', 'pwHash', 'status'])('표가 없거나 받지 않는 칸(%s)은 400 VALIDATION_MALFORMED', (k) => {
     expect(caught(() => parseCreateUser({ ...VALID, [k]: ['x'] })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: k });
   });
 
@@ -166,8 +166,20 @@ describe('수정 입력 — 보낸 칸만 바꾸고 바뀐 상태 전체를 다�
     expect(applyUserPatch(STATE, parseUpdateUser({}))).toEqual(STATE);
   });
 
-  it('ID · 표가 없는 칸(projectId)은 받지 않는다 — 400 VALIDATION_MALFORMED', () => {
-    for (const k of ['id', 'projectId']) expect(caught(() => parseUpdateUser({ [k]: 'x' })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: k });
+  it('ID는 받지 않는다 — 400 VALIDATION_MALFORMED', () => {
+    expect(caught(() => parseUpdateUser({ id: 'x' })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'id' });
+  });
+
+  it('[TP4102-01] 사업(projectId) — PJ-nn 또는 null(연결 풂)만, 다른 모양은 400 VALIDATION_MALFORMED(field projectId) · 보내지 않으면 칸 없음', () => {
+    expect(parseUpdateUser({ projectId: 'PJ-03' })).toEqual({ projectId: 'PJ-03' });
+    expect(parseUpdateUser({ projectId: null })).toEqual({ projectId: null });
+    expect(parseUpdateUser({})).toEqual({});
+    for (const v of ['x', 'pj-1', 3, ['PJ-01'], '']) expect(caught(() => parseUpdateUser({ projectId: v })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'projectId' });
+    expect(parseCreateUser({ ...VALID, kind: 'out', until: '2027-01-01', projectId: 'PJ-01' })).toMatchObject({ projectId: 'PJ-01', kind: 'out' });
+    expect('projectId' in parseCreateUser(VALID)).toBe(false);
+    expect(caught(() => parseCreateUser({ ...VALID, projectId: 'PJ' })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'projectId' });
+    // 상태(UserState) 합치기에는 들어가지 않는다 — 사업은 서비스가 따로 검사 · 저장
+    expect(applyUserPatch(STATE, parseUpdateUser({ projectId: 'PJ-01' }))).toEqual(STATE);
   });
 
   it('외주로 바꾸면서 사용 기한이 없으면 400 · 기한을 지우는 것도 400', () => {
