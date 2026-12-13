@@ -59,7 +59,8 @@ export interface HeaderColumn {
   index: number;
   header: string;
   key: string | null;
-  status: 'auto' | 'override' | 'ignored' | 'duplicate';
+  /** append = 설명에 덧붙이기(overrides 값 @desc+ — F-1315 · BH-excel-import-033) */
+  status: 'auto' | 'override' | 'ignored' | 'duplicate' | 'append';
 }
 
 export interface HeaderMapLite {
@@ -107,6 +108,8 @@ export interface DictBatchRow {
   unuseWhy?: string | null;
   /** 고치기 전 파일 값(고친 칸만) */
   fixed?: DictRowValues | null;
+  /** X-NAMEDUP이 사전의 같은 이름 항목 때문이면 그 항목 ID(BH-excel-import-088 · F-1324) */
+  dupOf?: string | null;
 }
 
 export interface DictBatchThree {
@@ -124,6 +127,8 @@ export interface DictBatchEdit {
   pick?: number | null;
   choice?: DictRowChoice | null;
   unuseWhy?: string;
+  /** null = 항목 ID를 지우고 새 항목으로(BH-excel-import-087), 문자열 = 사전의 같은 이름 항목(dupOf) 변경으로(088) */
+  itemId?: string | null;
 }
 export interface DictBatchFixes {
   source: DictBatchFixSource;

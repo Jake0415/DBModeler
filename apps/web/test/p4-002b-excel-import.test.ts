@@ -1,0 +1,102 @@
+// T-P4-002b 사전 엑셀 일괄 화면 — 101 계약 구현(설명에 덧붙이기 · 항목 ID 단추 · 재검사 막힘 토스트). 기준: 목업 excel-import.html 441 · 681 ~ 697 · 1015 ~ 1026줄
+import { describe, expect, it } from 'vitest';
+import { DICT_BATCH_DESC_APPEND, DICT_BATCH_HEADER_SPECS, dictBatchRecheckToast } from '@neodb/domain';
+import { mapHeaders, pickRow, type HeaderSpec } from '@neodb/rules';
+import { DESC_APPEND_LABEL, appendable, mapNote, mapRows, mappingOverrides } from '../src/pages/excel-import/excelRules';
+import { idAction, idDoneToast, inverseEdit } from '../src/pages/excel-import/review';
+import { isRecheckBlocked } from '../src/pages/excel-import/submitRules';
+import type { DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
+
+const spec = DICT_BATCH_HEADER_SPECS.word as unknown as HeaderSpec;
+const H = ['단어명', '영문약어', '영문명', '단어설명', '형식단어여부', '비고'];
+const lite = (ov: Record<number, string | null> = {}): HeaderMapLite => {
+  const m = mapHeaders(H, spec, ov);
+  return { columns: m.columns, missing: m.missing, req: m.req, legacy: m.legacy };
+};
+const row = (o: Partial<DictBatchRow> & { n: number }): DictBatchRow => ({ r: o.n + 1, itemId: null, itemVer: null, values: {}, st: 'new', rule: null, bad: null, why: '', doc: null, warn: null, ...o });
+
+describe('[BH-excel-import-033][F-1315] 열 매핑 ‘설명에 덧붙이기’', () => {
+  it('[BH-excel-import-033] 선택지 — 설명 칸이 있는 양식만(코드값 없음), 값은 @desc+', () => {
+    expect(DESC_APPEND_LABEL).toBe('설명에 덧붙이기');
+    expect(appendable('word')).toBe(true);
+    expect(appendable('term')).toBe(true);
+    expect(appendable('domain')).toBe(true);
+    expect(appendable('code')).toBe(false);
+  });
+  it('[BH-excel-import-033] 서버가 append로 돌려준 열은 전체 매핑에 @desc+로 남고, 두 열을 함께 덧붙일 수 있다', () => {
+    const server = lite({ 4: DICT_BATCH_DESC_APPEND });
+    expect(mappingOverrides('word', server, {})).toEqual({ 4: DICT_BATCH_DESC_APPEND });
+    const ov = mappingOverrides('word', server, { 5: DICT_BATCH_DESC_APPEND });
+    expect(ov).toEqual({ 4: DICT_BATCH_DESC_APPEND, 5: DICT_BATCH_DESC_APPEND });
+    expect(pickRow(['완화', 'MTGT', 'mitigation', '위험을 줄임', 'N', '2차'], mapHeaders(H, spec, ov)).desc).toBe('위험을 줄임\n형식단어여부: N\n비고: 2차');
+    // (가져오지 않음)으로 되돌리면 그 열은 빠진다
+    expect(mappingOverrides('word', server, { 4: null })).toEqual({ 4: null });
+  });
+  it('[BH-excel-import-033] 덧붙이는 열은 ‘확인 필요’ 고를 수 있는 열 — 요약은 가져오지 않는 열과 덧붙이는 열을 나눠 말한다', () => {
+    const rows = mapRows('word', lite({ 4: DICT_BATCH_DESC_APPEND }), {});
+    expect(rows.slice(4).map((r) => [r.header, r.badge, r.pick])).toEqual([['형식단어여부', '확인 필요', true], ['비고', '확인 필요', true]]);
+    const picked = rows.map((r) => ({ ...r, picked: r.index === 4 ? DICT_BATCH_DESC_APPEND : null }));
+    expect(mapNote('word', picked)).toEqual({ badge: '확인 필요 2', text: '비고 열은 가져오지 않음으로 둡니다 · 형식단어여부 열은 설명에 덧붙입니다' });
+    expect(mapNote('word', rows.map((r) => ({ ...r, picked: null })))).toEqual({ badge: '확인 필요 2', text: '형식단어여부 · 비고 열은 가져오지 않음으로 둡니다' });
+  });
+});
+
+describe('[BH-excel-import-087][BH-excel-import-088][F-1324] 행 상세 항목 ID 단추', () => {
+  it('[BH-excel-import-087] X-DUPID 행 = [ID 지우고 새 항목으로](itemId null)', () => {
+    const r = row({ n: 3, st: 'err', rule: 'X-DUPID', bad: 'id', itemId: 'W-0102' });
+    expect(idAction(r)).toEqual({ id: 'as-new', label: 'ID 지우고 새 항목으로', edit: { n: 3, itemId: null } });
+  });
+  it('[BH-excel-import-088] 항목 ID 없는 X-NAMEDUP 행에 dupOf가 있으면 [기존 항목({dupOf}) 변경으로], 없거나 ID가 있으면 단추 없음', () => {
+    expect(idAction(row({ n: 4, st: 'err', rule: 'X-NAMEDUP', dupOf: 'W-0102' }))).toEqual({ id: 'as-chg', label: '기존 항목(W-0102) 변경으로', edit: { n: 4, itemId: 'W-0102' } });
+    expect(idAction(row({ n: 4, st: 'err', rule: 'X-NAMEDUP', dupOf: null }))).toBeNull();
+    expect(idAction(row({ n: 4, st: 'err', rule: 'X-NAMEDUP', dupOf: 'W-1', itemId: 'W-1' }))).toBeNull();
+    expect(idAction(row({ n: 4, st: 'new' }))).toBeNull();
+  });
+  it('[BH-excel-import-087][BH-excel-import-088] 바꾼 뒤 토스트 — 목업 afterEdit 문구', () => {
+    expect(idDoneToast('as-new', row({ n: 3, st: 'new' }))).toBe('4행을 새 항목으로 바꿨습니다 — 통과 · 신규');
+    expect(idDoneToast('as-new', row({ n: 3, st: 'err', why: '같은 이름' }))).toBe('4행: 새 항목으로도 신청할 수 없습니다 — 같은 이름');
+    expect(idDoneToast('as-chg', row({ n: 4, st: 'chg' }))).toBe('5행을 기존 항목 변경으로 바꿨습니다 — 통과 · 변경');
+    expect(idDoneToast('as-chg', row({ n: 4, st: 'same' }))).toBe('5행: 사전과 같아 신청에서 제외합니다');
+    expect(idDoneToast('as-chg', row({ n: 4, st: 'err', why: '약어 겹침' }))).toBe('5행: 변경으로도 신청할 수 없습니다 — 약어 겹침');
+  });
+  it('[BH-excel-import-088] 되돌리기 — 기존 항목 변경으로 바꾼 행은 ID를 다시 지운다(itemId null)', () => {
+    const before = row({ n: 4, st: 'err', rule: 'X-NAMEDUP', dupOf: 'W-0102', values: { name: '산출물' } });
+    const after = row({ n: 4, st: 'chg', itemId: 'W-0102', values: { name: '산출물' } });
+    expect(inverseEdit(before, after)).toEqual({ n: 4, itemId: null });
+  });
+});
+
+describe('[BH-excel-import-123][TP4101-07] 신청 — 결재 재검사 막힘', () => {
+  it('[BH-excel-import-123] 409 CONFLICT_STATE reason recheck_blocked만 재검사 막힘으로 본다', () => {
+    expect(isRecheckBlocked('CONFLICT_STATE', { reason: 'recheck_blocked', count: 1, items: [], rows: [], rowCount: 0 })).toBe(true);
+    expect(isRecheckBlocked('CONFLICT_STATE', { status: 'submitted' })).toBe(false);
+    expect(isRecheckBlocked('DICT_BATCH_CHANGED', { reason: 'recheck_blocked' })).toBe(false);
+    expect(isRecheckBlocked('CONFLICT_STATE', null)).toBe(false);
+  });
+  it('[TP4101-07] 토스트 건수 · 행 수는 잘린 목록이 아니라 count · rowCount', () => {
+    const items = Array.from({ length: 200 }, (_, i) => ({ name: `단어${i}`, problems: ['약어 겹침'] }));
+    expect(dictBatchRecheckToast({ count: 250, items, rowCount: 260 })).toBe('결재 재검사에서 막힐 항목이 250건 있습니다 — 단어0: 약어 겹침 · 단어1: 약어 겹침 · 단어2: 약어 겹침. 그 260행을 오류로 돌려 결과 검토를 열었습니다. 고친 뒤 신청하세요');
+  });
+});
+
+describe('[BH-import-excel-089][F-1324] 엑셀 정의서 가져오기 ① 사전 준비도 띠', () => {
+  it('[BH-import-excel-089] 목업 글자 그대로 — 단어 · 용어(기관) · 결재 중인 단어 · 용어 추가, 수는 천 단위 쉼표', async () => {
+    const { readinessParts } = await import('../src/pages/import-excel/DictReadiness');
+    const parts = readinessParts({ words: 3296, wordsOrg: 12, terms: 13216, termsOrg: 40, pendAdds: 2 });
+    expect(parts.map((p) => p.t).join('')).toBe('사전(공통표준 + 기관): 단어 3,296(기관 12) · 용어 13,216(기관 40) · 결재 중인 단어 · 용어 추가 2');
+    expect(parts.filter((p) => p.b).map((p) => p.t)).toEqual(['3,296', '13,216', '2']);
+  });
+});
+
+describe('[TP4002b-R05] 되돌리기 본문은 계산 칸을 싣지 않는다(서버는 계산 칸이 든 편집을 통째로 건너뛴다 — 다시 계산한다)', () => {
+  it('[TP4002b-R05] 도메인 분류를 바꾼 뒤 되돌리기 — 도메인명(계산 칸)은 빼고 분류 · 영문약어명 앞 값만', () => {
+    const before = row({ n: 0, values: { dg: '명', type: 'V', len: '91', name: '명V91', abbr: 'NM_V91' } });
+    const after = row({ n: 0, values: { dg: '수량', type: 'V', len: '91', name: '수량V91', abbr: 'QTY_V91' } });
+    expect(inverseEdit(before, after, 'domain')).toEqual({ n: 0, values: { dg: '명', abbr: 'NM_V91' } });
+  });
+  it('[TP4002b-R05] 용어 이름을 고친 뒤 되돌리기 — 약어(계산 칸)는 빼고 이름 앞 값만', () => {
+    const before = row({ n: 1, values: { name: '고객명', abbr: 'CUST_NM' } });
+    const after = row({ n: 1, values: { name: '고객번호', abbr: 'CUST_NO' } });
+    expect(inverseEdit(before, after, 'term')).toEqual({ n: 1, values: { name: '고객명' } });
+  });
+});

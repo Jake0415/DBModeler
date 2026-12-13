@@ -10,7 +10,7 @@ import { MODEL_DEF_HEADER_SPEC } from '../../packages/domain/src/intake';
 import { test } from '../fixtures/account-auth';
 import { XLSX_MIME } from '../fixtures/model-def-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
-import { acct, apiLogin } from '../fixtures/p3cov-data';
+import { acct, apiLogin, requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -132,4 +132,27 @@ test('[BH-import-excel-017] 읽기 규칙 — 필수 열(테이블 물리명 · 
   await expect(iss).not.toContainText(`필수 열 ‘${L.column_name}’이 없습니다`);
   // 그 시트 행은 읽지 않음 — 그 테이블이 테이블 목록에 없다
   await expect(page.locator('main')).not.toContainText(`${P}_BAD_M`);
+});
+
+test('[BH-import-excel-089] ① 파일 — 사전 준비도 띠 ‘사전(공통표준 + 기관): 단어 n(기관 n) · 용어 n(기관 n) · 결재 중인 단어 · 용어 추가 n’, 단어 추가 신청 · 반영에 따라 수가 바뀐다', async ({ page, accountAuth, baseURL }) => {
+  const band = page.locator('#xi-dict');
+  const nums = async () => {
+    await expect(band).toHaveText(/^사전\(공통표준 \+ 기관\): 단어 [\d,]+\(기관 [\d,]+\) · 용어 [\d,]+\(기관 [\d,]+\) · 결재 중인 단어 · 용어 추가 [\d,]+$/);
+    const t = (await band.textContent()) ?? '';
+    const [words, wordsOrg, terms, termsOrg, pend] = [...t.matchAll(/[\d,]+/g)].map((m) => Number(m[0].replace(/,/g, '')));
+    return { words: words!, wordsOrg: wordsOrg!, terms: terms!, termsOrg: termsOrg!, pend: pend! };
+  };
+  await open(page, accountAuth, 'tmod');
+  const n0 = await nums();
+  expect(n0.wordsOrg).toBeLessThanOrEqual(n0.words);
+  expect(n0.termsOrg).toBeLessThanOrEqual(n0.terms);
+  // 단어 추가 신청(결재 중) — 결재 중인 추가 +1, 사용 중 단어 수는 그대로
+  await requestDict(baseURL!, '준비도 결재 중', [{ key: 'a', kind: 'word', op: 'add', name: '준비도대기', abbr: 'ZQRDA' }], 'none', 'tmod');
+  await page.reload();
+  const n1 = await nums();
+  expect(n1).toEqual({ ...n0, pend: n0.pend + 1 });
+  // 다른 단어 추가를 끝까지 반영 — 단어 · 기관 단어 +1(결재 중 수는 그대로)
+  await requestDict(baseURL!, '준비도 반영', [{ key: 'a', kind: 'word', op: 'add', name: '준비도반영', abbr: 'ZQRDB' }], 'done', 'tmod');
+  await page.reload();
+  expect(await nums()).toEqual({ ...n1, words: n1.words + 1, wordsOrg: n1.wordsOrg + 1 });
 });

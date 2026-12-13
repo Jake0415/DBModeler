@@ -59,6 +59,24 @@ export const domainNameOf = (v: DictRowValuesR, pol?: Pick<CheckPolicy, 'naming'
 /** 행의 도메인명 — 이미 있는 항목이 쉼표로 만든 같은 이름이면 그 이름 그대로(소수점 기호를 바꿔도 이미 있는 이름은 고치지 않는다 — 31 §6 Q3) */
 const rowDomainName = (v: DictRowValuesR, cur: string | undefined, pol: CheckPolicy | undefined): string => (cur !== undefined && cur === domainNameOf(v) ? cur : domainNameOf(v, pol));
 
+/**
+ * 행의 도메인 영문약어명(F-1351 · BH-excel-import-075 — 목업 derive · 사전 CD_C2 · AMT_N15 · QTY_N5) — 끝 _{타입}{길이}[_소수점]은 분류 + 타입 + 길이를 따른다.
+ * 이미 있는 항목이고 도메인명이 같으면 사전 약어 그대로. 아니면 있는 약어(사전 · 파일)의 끝만 바꾸고, 약어가 없으면 분류(도메인 그룹) 단어 약어 + 끝.
+ * 분류 단어가 사전에 없으면 지어내지 않는다(있던 값 그대로).
+ */
+const DOM_TAIL = /_[A-Z][\d,_]*$/;
+function rowDomainAbbr(v: DictRowValuesR, cur: DictRowCurrent | null, dict: CheckCtxInput['dict']): string {
+  if (cur && (cur.values.name ?? '') === (v.name ?? '')) return cur.values.abbr ?? '';
+  const type = (v.type ?? '').trim();
+  const tail = type ? `_${type}${(v.len ?? '').trim()}${v.scale?.trim() ? '_' + v.scale.trim() : ''}` : '';
+  const base = ((v.abbr ?? '').trim() || (cur?.values.abbr ?? '').trim());
+  if (!tail) return base;
+  if (base) return DOM_TAIL.test(base) ? base.replace(DOM_TAIL, tail) : base;
+  const dg = (v.dg ?? '').trim();
+  const w = dg ? dict.find((x) => x.kind === 'word' && x.name === dg && live(x)) : undefined;
+  return w?.abbr ? w.abbr + tail : '';
+}
+
 /* ---------- 짝짓기(07 E2) ---------- */
 
 const live = (x: CheckDictEntry) => x.ver > 0 && x.status !== 'archived';
@@ -208,7 +226,127 @@ export interface DictRowInput {
   pick?: number | null;
   /** 파일 규칙(X-ZERO · X-DUPID) — 그 칸을 고칠 때까지 남는다 */
   fileRule?: { rule: string; bad: string; why: string } | null;
+  /**
+   * 도메인 영문약어명이 자동 계산 값인가(TP4002b-03 · R03 · R05 · F-1351 · D-131 ①) — 보정 기록의 자동 표시(abbrAfterEdit · dictAbbrMark)로 정한다(문자열 비교 안 함).
+   * true면 지금 값을 버리고 분류 · 타입 · 길이로 처음부터 다시 짓는다(분류 단어가 없으면 짓지 않는다). 없거나 false면 사람이 넣은 약어 — 앞부분을 지키고 끝만 바꾼다.
+   */
+  abbrAuto?: boolean;
+  /**
+   * 같이 신청하는 다른 행의 검사 항목(dictRowItem — TP4002b-01 · BH-excel-import-123). 결재 재검사에서 막힌 행을 다시 판정할 때만 넘긴다 —
+   * 결재 재검사(checkItems)처럼 이 행들과의 겹침(약어 · 이름)도 막음으로 본다. 없으면 행 하나만 본다(파일 안 같은 이름은 classifyDictRows가 따로).
+   */
+  peers?: readonly CheckItemP[];
 }
+
+/**
+ * 새 항목으로 바꾼 행(TP4002b-02 · BH-excel-import-087 ‘ID 지우고 새 항목으로’) — 항목 ID가 없고 보정 기록(fixed)에 지운 파일 ID(id 칸)가 남은 행.
+ * 이 행은 이름 + 약어로 사전 항목과 다시 짝짓지 않는다(지운 ID를 되붙이지 않는다). fixed.id = '' 은 파일에 ID가 없던 행에 기존 항목 ID를 붙인 것(088).
+ */
+export const dictRowNewItem = (itemId: string | null | undefined, fixed: unknown): boolean => {
+  if (itemId) return false;
+  const id = fixed && typeof fixed === 'object' ? (fixed as Record<string, unknown>).id : undefined;
+  return typeof id === 'string' && id !== '';
+};
+
+/**
+ * 보정 기록(fixed)의 내부 표시(TP4002b-R02 · R03) — 칸 이름이 아니라 '@'로 시작한다. 화면 · 응답(fixed) · 보정본 변경점에는 싣지 않는다(dictFixedCells).
+ *  - '@abbr' = 'manual': 수정 2의 사람 약어 표시 — 읽기만(옛 행 호환). 수정 3부터는 자동 표시 '@abbrAuto'(dictAbbrMark · abbrAfterEdit)로 정한다.
+ *  - '@088' = '1': 기존 항목 변경으로(088) 붙인 항목 ID — 파일 ID로 돌아와 fixed.id가 없어도 되돌리기(itemId: null)를 받는다.
+ */
+export const DICT_FIX_ABBR = '@abbr';
+export const DICT_FIX_088 = '@088';
+const fixRec = (fixed: unknown): Record<string, unknown> => (fixed && typeof fixed === 'object' ? (fixed as Record<string, unknown>) : {});
+export const dictAbbrManual = (fixed: unknown): boolean => fixRec(fixed)[DICT_FIX_ABBR] === 'manual';
+export const dictRow088 = (fixed: unknown): boolean => fixRec(fixed)[DICT_FIX_088] === '1';
+/** 보정 기록에서 고친 칸만(내부 표시 '@…' 빼고) — 남는 칸이 없으면 null */
+export function dictFixedCells<T extends Record<string, string>>(fixed: T | null | undefined): T | null {
+  if (!fixed) return null;
+  const out = Object.fromEntries(Object.entries(fixed).filter(([k]) => !k.startsWith('@'))) as T;
+  return Object.keys(out).length ? out : null;
+}
+/**
+ * 도메인 영문약어명의 자동 표시(TP4002b-R03 · R05 — 수정 3 원인 점검). 보정 기록(fixed)의 내부 표시:
+ *  - '@abbrAuto' = '1': 서버가 분류 · 타입 · 길이로 지은 약어 — 분류 · 타입 · 길이를 바꾸거나 다시 검증하면 처음부터 다시 짓는다.
+ *                  '0': 사람이 넣은 약어(자동 값과 같은 문자열이어도) — 앞부분을 지키고 끝(_{타입}{길이})만 바꾼다.
+ *  - 보정 기록이 없는 행 = 처음 판정 그대로 → 자동(도메인 파일 양식에는 영문약어명 열이 없다 — 약어는 늘 서버가 지은 값).
+ *  - 표시 없이 보정 기록만 있는 행(수정 3 이전 옛 행 · 수정 2의 사람 표시 '@abbr') → 사람 값으로 본다(약어를 그대로 둔다).
+ *  - '@abbrPrev': 편집 전 상태(약어 값 + 표시)의 기록 — 최근 DICT_ABBR_PREV_MAX(= 화면 되돌리기 상한 DICT_BATCH_UNDO_MAX)개, JSON [[값, 1|0], …]. 실행 취소(source undo)가 앞 값을 보내면
+ *    그 값의 편집 전 표시를 함께 되돌린다(화면은 표시를 몰라도 된다).
+ *    기록 칸은 화면 되돌리기 작업과 짝지어 쓴다(TP4002b-R06 수정 5) — 화면이 되돌리기 기록에 넣는 편집(dictEditUndoable)만 한 칸을 쓰고,
+ *    화면 이력에 남지 않는 저장(다시 계산한 이름 제안 · 087 새 항목으로 등)은 칸을 쓰지 않는다. 그래서 화면에 남은 작업이 50개면 서버 기록도 그 50개를 모두 되돌린다.
+ */
+export const DICT_FIX_ABBR_AUTO = '@abbrAuto';
+export const DICT_FIX_ABBR_PREV = '@abbrPrev';
+/** 엑셀 일괄 결과 검토 화면의 되돌리기 기록 상한(목업 excel-import.html — 최근 50개). 서버의 편집 전 상태 기록(@abbrPrev)도 같은 값(TP4002b-R06) */
+export const DICT_BATCH_UNDO_MAX = 50;
+export const DICT_ABBR_PREV_MAX = DICT_BATCH_UNDO_MAX;
+export interface DictAbbrState { abbr: string; auto: boolean }
+export interface DictAbbrMark { auto: boolean; prev: DictAbbrState[] }
+/** 이번 편집 — abbr = 보낸 영문약어명 칸(안 보냈으면 없음), undo = 실행 취소(앞 값을 다시 보냄). null = 편집 없음(다시 검증 · 함께 다시 판정) */
+export interface DictAbbrEdit {
+  abbr?: string | undefined;
+  undo: boolean;
+  /** 화면 되돌리기 기록에 남는 편집인가(dictEditUndoable — TP4002b-R06 수정 5). false면 편집 전 상태 기록(@abbrPrev)에 칸을 쓰지 않는다. 없으면 남는 편집 */
+  rec?: boolean;
+}
+/**
+ * 화면 되돌리기 기록에 남는 편집인가(TP4002b-R06 수정 5 — 서버 기록 칸을 화면 작업과 짝짓는 규칙). 화면(inverseEdit)이 되돌릴 본문을 만드는 편집만:
+ * 값 칸을 실제로 바꿈 · 후보(pick) · 선택(choice)을 바꿈 · 기존 항목 ID를 붙임(088 기존 항목 변경으로).
+ * 남지 않는 저장 = 바뀌는 값이 없는 저장 — 다시 계산한 이름 제안 · 자동 수정(구성 칸 지금 값을 다시 보냄), 087 새 항목으로(항목 ID 지우기), 사용 중지 사유.
+ * 목업(excel-import.html undo)은 작업 전 화면 전체를 되살리므로, 그 저장이 약어 상태를 바꾸지 않는 한 앞 작업을 되돌린 값은 같다.
+ */
+export function dictEditUndoable(e: { valuesChanged: boolean; pickChanged?: boolean; choiceChanged?: boolean; itemIdTo?: string | null | undefined }): boolean {
+  return e.valuesChanged || !!e.pickChanged || !!e.choiceChanged || (typeof e.itemIdTo === 'string' && e.itemIdTo !== '');
+}
+
+const prevOf = (raw: unknown): DictAbbrState[] => {
+  if (typeof raw !== 'string') return [];
+  try {
+    const a = JSON.parse(raw) as unknown;
+    return Array.isArray(a) ? a.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string').map((x) => ({ abbr: x[0], auto: x[1] === 1 })) : [];
+  } catch { return []; }
+};
+/** 보정 기록 → 자동 표시 · 편집 전 상태 기록 */
+export function dictAbbrMark(fixed: unknown): DictAbbrMark {
+  const f = fixRec(fixed);
+  const has = Object.keys(f).length > 0;
+  return { auto: has ? f[DICT_FIX_ABBR_AUTO] === '1' : true, prev: prevOf(f[DICT_FIX_ABBR_PREV]) };
+}
+/**
+ * 편집 하나 뒤 영문약어명(한 규칙 — API 칸 고치기 · worker 다시 검증이 같이 쓴다). prev = 편집 전 저장 약어 + 표시.
+ * input = 판정(classifyDictRow)에 넣을 약어 — '' 이면 서버가 분류 · 타입 · 길이로 처음부터 짓는다(자동). mark = 편집 뒤 표시 · 기록.
+ *  - 편집 없음(null): 표시 그대로 — 자동이면 다시 짓고, 아니면 저장 값.
+ *  - 약어 칸을 보냄: 값이 있으면 사람 값(자동 값과 같아도), 비우면 자동. 실행 취소면 기록에서 가장 최근의 같은 값을 찾아 그 표시로(없으면 사람 값).
+ *  - 약어 칸을 안 보냄(분류 · 타입 · 길이 등): 표시 그대로.
+ *  - 실행 취소가 아닌 편집은 편집 전 상태를 기록에 쌓는다(바로 앞과 같으면 겹쳐 쌓지 않는다). 화면 되돌리기 기록에 남지 않는 편집(rec false)은 쌓지 않는다(R06 수정 5).
+ */
+export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: DictAbbrEdit | null): { input: string; mark: DictAbbrMark } {
+  const was: DictAbbrState = { abbr: prev.abbr, auto: prev.mark.auto };
+  const out = (abbr: string, auto: boolean, hist: DictAbbrState[]) => ({ input: auto ? '' : abbr, mark: { auto, prev: hist } });
+  if (!edit) return out(was.abbr, was.auto, [...prev.mark.prev]);
+  if (edit.undo) {
+    const hist = [...prev.mark.prev];
+    if (edit.abbr === undefined) return out(was.abbr, was.auto, hist);
+    let i = hist.length - 1;
+    while (i >= 0 && hist[i]!.abbr !== edit.abbr) i -= 1;
+    const auto = i >= 0 ? hist[i]!.auto : !edit.abbr.trim();
+    if (i >= 0) hist.splice(i, 1);
+    return out(edit.abbr, auto, hist);
+  }
+  const top = prev.mark.prev[prev.mark.prev.length - 1];
+  const hist = edit.rec === false ? [...prev.mark.prev] : top && top.abbr === was.abbr && top.auto === was.auto ? [...prev.mark.prev] : [...prev.mark.prev, was].slice(-DICT_ABBR_PREV_MAX);
+  if (edit.abbr === undefined) return out(was.abbr, was.auto, hist);
+  return out(edit.abbr, !edit.abbr.trim(), hist);
+}
+/** 보정 기록에 표시 · 기록을 쓴다(수정 2의 사람 표시 '@abbr'는 지운다) — 새 객체 */
+export function dictAbbrMarkSet<T extends Record<string, string>>(fixed: T, mark: DictAbbrMark): T {
+  const out: Record<string, string> = { ...fixed, [DICT_FIX_ABBR_AUTO]: mark.auto ? '1' : '0' };
+  delete out[DICT_FIX_ABBR];
+  if (mark.prev.length) out[DICT_FIX_ABBR_PREV] = JSON.stringify(mark.prev.map((s) => [s.abbr, s.auto ? 1 : 0]));
+  else delete out[DICT_FIX_ABBR_PREV];
+  return out as T;
+}
+
 export interface DictCodeMeta {
   /** 사전에 있는 코드면 ID */
   id: string | null;
@@ -284,6 +422,9 @@ const SAME_NAME_RE = /^같은 이름이 사전에 있음\((.+)\) — 변경으�
 
 const NOT_BLOCK = /승인 전 단어|구성 단어 미승인/;
 const gridF = (kind: DictBatchKindR, f: string | undefined): string | null => (!f ? null : kind === 'term' && f === 'abbr' ? 'name' : f);
+
+/** 행 값 → 결재 검사 항목(재검사 짝 peers용 — rowItem과 같은 모양, 항목 ID는 넣지 않는다) */
+export const dictRowItem = (kind: DictBatchKindR, v: DictRowValuesR, parts: string[] | null = null): CheckItemP => rowItem(kind, v, null, parts);
 
 /** 행 값 → 결재 검사 항목(목업 rowItem) */
 function rowItem(kind: DictBatchKindR, v: DictRowValuesR, cur: DictRowCurrent | null, parts: string[] | null): CheckItemP {
@@ -398,7 +539,12 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   };
   if (input.fileRule) return err(out, input.fileRule.rule, input.fileRule.bad, input.fileRule.why);
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
-  if (kind === 'domain') values.name = rowDomainName(values, cur?.values.name, ctx.policy);
+  if (kind === 'domain') {
+    values.name = rowDomainName(values, cur?.values.name, ctx.policy);
+    // 자동 계산 약어(TP4002b-03 · R03) — 바뀐 분류 단어로 처음부터 다시 짓는다
+    if (input.abbrAuto) values.abbr = '';
+    values.abbr = rowDomainAbbr(values, cur, ctx.dict);
+  }
   const name = (values.name ?? '').trim();
 
   // 용어 약어는 계산 값 — 이름이 저장된 것과 다르면 다시 나눈다. 쓴 분해는 결재 항목 parts로 실어 결재 재검사(checkItem)가 같은 분해로 판정한다(TP3101-02)
@@ -413,7 +559,8 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
       out.parts = [...c.parts];
     } else {
       const dc = decomposeName(name, ctx, []);
-      const unk = dc.parts.filter((p) => p.unknown).map((p) => p.w);
+      // 공백은 단어가 아니다 — 공백만인 조각은 미등록 단어로 세지 않고(이름 칸 규칙 T-SPACE가 사유), 조각 앞뒤 공백도 뺀다(F-1352 · BH-excel-import-076: ‘미등록 단어:   ’ 빈 단어명)
+      const unk = dc.parts.filter((p) => p.unknown).map((p) => p.w.trim()).filter(Boolean);
       if (unk.length) return err(out, 'T-UNKWORD', 'name', `미등록 단어: ${unk.join(', ')} — 단어부터 등록하세요`);
       values.abbr = dc.parts.map((p) => p.abbr ?? '').join(ctx.policy?.naming.sep ?? '_');
       pend = dc.parts.find((p) => !p.ok)?.w ?? null;
@@ -458,7 +605,7 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     }
   }
 
-  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, batch: [], ...(cur ? { self: cur.id } : {}) });
+  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, batch: input.peers ?? [], ...(cur ? { self: cur.id } : {}) });
   const blocks = probs.filter((p) => p.lvl === 'block' && !NOT_BLOCK.test(p.msg));
   // 같은 항목 ID를 다른 신청이 고치는 중(수정 예약) — 결재 때 예약 충돌로 막히는 대신 보류(목업 rejudge 371 · 07 E2). 다른 막는 문제가 있으면 오류에 함께
   const ed = cur ? ctx.edits?.[cur.id] : undefined;

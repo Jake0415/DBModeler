@@ -282,13 +282,13 @@ export const MODEL_IMPORTS_SCHEMAS = {
   },
   "HeaderColumn": {
     "type": "object",
+    "additionalProperties": false,
     "required": [
       "index",
       "header",
       "key",
       "status"
     ],
-    "additionalProperties": false,
     "properties": {
       "index": {
         "type": "integer",
@@ -309,11 +309,13 @@ export const MODEL_IMPORTS_SCHEMAS = {
           "auto",
           "override",
           "ignored",
-          "duplicate"
-        ]
+          "duplicate",
+          "append"
+        ],
+        "description": "append = 설명에 덧붙이기(overrides 값 @desc+ — T-P4-101 · F-1315)"
       }
     },
-    "description": "@neodb/rules mapHeaders 열 하나"
+    "description": "@neodb/rules mapHeaders 열 하나(T-P2-301 공용)"
   },
   "SheetMapping": {
     "type": "object",

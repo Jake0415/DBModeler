@@ -23,6 +23,7 @@ import { useIdentityEpoch } from '../../session/sessionIdentity';
 import { useArea } from '../ddl/AreaHead';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
+import { DictReadinessBand } from './DictReadiness';
 import { DoneCard, History } from './Done';
 import { MapSum } from './MapSum';
 import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
@@ -733,6 +734,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                 </div>
               )}
             </div>
+            <DictReadinessBand />
             <div className="banner u-mt-16">
               <Icon name="info" />
               <div>

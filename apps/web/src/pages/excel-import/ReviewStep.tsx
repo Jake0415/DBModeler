@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, dictBaselineOutNote, type CheckPolicy, type DictBatchKind, type DictRowState } from '@neodb/domain';
+import { DICT_BATCH_UNDO_MAX } from '@neodb/rules';
 import { Icon } from '../../shell/icons';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { failureSentence } from '../../session/failure';
@@ -35,6 +36,8 @@ import {
   leftText,
   needsLook,
   oneSyllable,
+  idAction,
+  idDoneToast,
   preOk,
   rowName,
   rowNo,
@@ -104,6 +107,8 @@ export interface ReviewStepProps {
   /** part = 앞 요청에서 이미 저장된 행(n) · 부분 저장 안내(head) — 충돌 안내와 함께 보이고 저장 표시도 일부 저장으로(TP3106-R1-03) */
   onConflict?: (r: { status: number; error: { code: string; message: string; detail?: unknown } }, part?: { n: number; head: string }) => boolean;
   chipsRef: RefObject<HTMLDivElement | null>;
+  /** 열 때의 보기 필터(결재 재검사 막힘 → 오류 — BH-excel-import-123). 없으면 필터 없음 */
+  initFilter?: ViewFilter | undefined;
   /**
    * 쓰기를 멈췄나(사용자 바뀜 — 새로고침 전, BH-126) — 요청을 보내기 직전에 다시 읽는다. true면 기다리던 입력(사용 중지 사유)을 보내지 않고 버린다.
    * 페이지가 계정 바뀜으로 이 단계를 내릴 때 정리 함수가 보내지 않게(TP3106-R3-03)
@@ -207,7 +212,7 @@ export function ReviewStep(props: ReviewStepProps) {
   };
 
   /* ---- 거르기 · 선택 · 되돌리기 ---- */
-  const [vf, setVf] = useState<ViewFilter>(NO_FILTER);
+  const [vf, setVf] = useState<ViewFilter>(props.initFilter ?? NO_FILTER);
   const [lastRows, setLastRows] = useState<Set<number> | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const undoRef = useRef<UndoOp[]>([]);
@@ -357,9 +362,10 @@ export function ReviewStep(props: ReviewStepProps) {
   const record = (label0: Label, before: Map<number, DictBatchRow | undefined>, applied: DictBatchRow[]) => {
     if (!applied.length) return;
     const label = typeof label0 === 'function' ? label0(applied) : label0;
-    const inv = applied.map((a) => (before.get(a.n) ? inverseEdit(before.get(a.n)!, a) : null)).filter((x): x is DictBatchEdit => !!x);
+    const inv = applied.map((a) => (before.get(a.n) ? inverseEdit(before.get(a.n)!, a, kind) : null)).filter((x): x is DictBatchEdit => !!x);
     undoRef.current.push({ id: ++undoSeq.current, label, at: localHhmm(new Date().toISOString()), rows: applied.map((a) => a.n), inv });
-    if (undoRef.current.length > 50) undoRef.current.shift();
+    // 최근 DICT_BATCH_UNDO_MAX개만(목업 pushUndo) — 서버의 약어 편집 전 상태 기록(@abbrPrev)도 같은 상한이라 넘친 작업은 둘 다 잊는다(TP4002b-R06)
+    if (undoRef.current.length > DICT_BATCH_UNDO_MAX) undoRef.current.shift();
     setUndoN(undoRef.current.length);
     setLastRows(new Set(applied.map((a) => a.n)));
   };
@@ -554,6 +560,12 @@ export function ReviewStep(props: ReviewStepProps) {
     const done = await save('suggest', [{ n: r.n, values: s.send ?? s.values }], s.send ? null : `${rowNo(r)}행 수정 제안 적용`);
     const row = done?.rows[0];
     if (row) afterEdit(`${rowNo(r)}행을 보정했습니다 — ${afterVerdict(row, '아직 오류: ')}`, !s.send);
+  };
+  /* ---- 항목 ID 단추(BH-excel-import-087 · 088 — 목업 as-new · as-chg). 기존 항목 변경으로는 되돌리기 기록에 남는다(지운 ID는 서버가 되살리지 않아 기록 없음) ---- */
+  const setId = async (r: DictBatchRow, a: NonNullable<ReturnType<typeof idAction>>) => {
+    const done = await save('choice', [a.edit], a.id === 'as-chg' ? `${rowNo(r)}행 기존 항목 변경으로` : null);
+    const row = done?.rows.find((x) => x.n === r.n);
+    if (row) afterEdit(idDoneToast(a.id, row), a.id === 'as-chg');
   };
   /* ---- 선택(충돌 · 후보 · 빠짐) — 되돌리기 기록에 남는다(S6) ---- */
   const choose = async (r: DictBatchRow, edit: DictBatchEdit, label: string, source: DictBatchFixSource) => {
@@ -927,6 +939,7 @@ export function ReviewStep(props: ReviewStepProps) {
               sug={sug ? { values: sug.values, sim: sugSim?.key === sugKey ? sugSim.row : null } : null}
               whyDraft={whyDraft?.n === cur.n ? whyDraft.v : null}
               onApplySug={() => void applySug(cur)}
+              onIdAction={(a) => void setId(cur, a)}
               onChoose={(edit, label, source) => void choose(cur, edit, label, source)}
               onWhy={(v) => saveWhy(cur.n, v)}
               onWhyDone={flushWhy}
@@ -1070,6 +1083,8 @@ function RowPanel(props: {
   sug: { values: Record<string, string | undefined>; sim: DictBatchRow | null } | null;
   whyDraft: string | null;
   onApplySug: () => void;
+  /** 항목 ID 단추(087 · 088) */
+  onIdAction: (a: NonNullable<ReturnType<typeof idAction>>) => void;
   onChoose: (edit: DictBatchEdit, label: string, source: DictBatchFixSource) => void;
   onWhy: (v: string) => void;
   /** 사유 칸을 떠남 — 기다리지 않고 저장 */
@@ -1080,6 +1095,7 @@ function RowPanel(props: {
   const badge = m.tone === 'mute' ? 'badge' : `badge b-${m.tone}`;
   const off = !canWrite;
   const inDict = !!r.itemId;
+  const ida = idAction(r);
   const fileV = (f: string) => (r.fixed && f in r.fixed ? ((r.fixed as Record<string, string>)[f] ?? '') : val(r, f));
   const fixV = (f: string) => (r.fixed && f in r.fixed && (r.fixed as Record<string, string>)[f] !== val(r, f) ? val(r, f) : null);
   const idLine: ReactNode =
@@ -1269,6 +1285,14 @@ function RowPanel(props: {
                 제안 적용
               </button>
             </div>
+          </div>
+        ) : null}
+        {ida ? (
+          <div className="flex u-mt-8">
+            <span className="grow" />
+            <button className="btn sm" type="button" id={ida.id} disabled={off} onClick={() => props.onIdAction(ida)}>
+              {ida.label}
+            </button>
           </div>
         ) : null}
       </div>,

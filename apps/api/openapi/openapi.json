@@ -6484,6 +6484,15 @@
               }
             ]
           },
+          "itemId": {
+            "description": "짝지을 사전 항목 ID(T-P4-101 · F-1324). null = ID 지우고 새 항목으로(BH-excel-import-087 — X-DUPID 행, 다시 판정), 문자열 = 기존 항목 변경으로(BH-excel-import-088 — X-NAMEDUP 행의 dupOf만 받는다 · 다른 ID는 400 VALIDATION_FORMAT field itemId). 서버는 그 항목의 지금 값 · 버전을 cur로 짝지어 rules classifyDictRow로 다시 판정한다(사전과 같으면 same — 신청에서 제외). 없으면 ID를 바꾸지 않는다",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "n": {
             "minimum": 1,
             "type": "integer"
@@ -6692,7 +6701,13 @@
                 "null"
               ]
             },
-            "description": "열 번호(0부터) → 키 | null(가져오지 않음) — rules mapHeaders overrides",
+            "description": "열 번호(0부터) → 키 | null(가져오지 않음) | \"@desc+\"(설명에 덧붙이기 — domain DICT_BATCH_DESC_APPEND · rules DESC_APPEND_KEY, BH-excel-import-033 · F-1315 · T-P4-101). @desc+ 열은 값이 있으면 설명(desc) 끝에 ‘머리글: 값’ 한 줄로 열 순서대로 덧붙인다(빈 칸은 건너뜀 · 설명이 비었으면 덧붙인 줄만 — rules pickRow). 설명 칸이 없는 코드값 묶음에 쓰면 400 VALIDATION_FORMAT(field overrides). 매핑을 바꾸면 행을 다시 읽어 판정한다(덧붙인 설명도 검수 기준 설명 규칙을 받는다)",
+            "examples": [
+              {
+                "4": "@desc+",
+                "5": null
+              }
+            ],
             "type": "object"
           }
         },
@@ -6764,6 +6779,67 @@
         ],
         "type": "object"
       },
+      "DictBatchRecheckBlocked": {
+        "additionalProperties": false,
+        "description": "409 CONFLICT_STATE detail — 결재 재검사에서 막힐 항목(BH-excel-import-123 · domain DictBatchRecheckBlocked)",
+        "properties": {
+          "count": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "items": {
+            "description": "앞 200건(전체 수는 count)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "problems": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "problems"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "reason": {
+            "const": "recheck_blocked",
+            "type": "string"
+          },
+          "rowCount": {
+            "description": "오류로 돌린 행 수(전체) — 토스트는 rows 길이가 아니라 이 값으로 센다(TP4101-07)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "앞 200건(전체 수는 rowCount)",
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 200,
+            "type": "array"
+          }
+        },
+        "required": [
+          "reason",
+          "count",
+          "items",
+          "rows",
+          "rowCount"
+        ],
+        "type": "object"
+      },
       "DictBatchRevalidate": {
         "additionalProperties": false,
         "properties": {
@@ -6804,6 +6880,13 @@
             ]
           },
           "doc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dupOf": {
+            "description": "X-NAMEDUP이 사전의 같은 이름 항목 때문이면 그 항목 ID — 행 상세 [기존 항목({dupOf}) 변경으로](BH-excel-import-088 · F-1324 · rules DictRowJudgement.dupOf). 파일 안 겹침 · 그 밖은 null. 선택 칸(옛 응답에 없음)",
             "type": [
               "string",
               "null"
@@ -9375,6 +9458,44 @@
           "da",
           "final",
           "finalN"
+        ],
+        "type": "object"
+      },
+      "DictReadiness": {
+        "additionalProperties": false,
+        "description": "사전 준비도(BH-import-excel-089 · domain DictReadiness)",
+        "properties": {
+          "pendAdds": {
+            "description": "결재 진행 중(da · biz · final) 사전 문서 중 단어 · 용어 추가 항목이 있는 문서 수 — 부른 사람이 볼 수 있는 문서만(rules canUserSeeDoc)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terms": {
+            "description": "사용 중 용어(공통표준 + 기관)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "termsOrg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "words": {
+            "description": "사용 중 단어(공통표준 + 기관)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wordsOrg": {
+            "description": "그중 기관",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "words",
+          "wordsOrg",
+          "terms",
+          "termsOrg",
+          "pendAdds"
         ],
         "type": "object"
       },
@@ -11983,7 +12104,7 @@
       },
       "HeaderColumn": {
         "additionalProperties": false,
-        "description": "@neodb/rules mapHeaders 열 하나",
+        "description": "@neodb/rules mapHeaders 열 하나(T-P2-301 공용)",
         "properties": {
           "header": {
             "type": "string"
@@ -11999,11 +12120,13 @@
             ]
           },
           "status": {
+            "description": "append = 설명에 덧붙이기(overrides 값 @desc+ — T-P4-101 · F-1315)",
             "enum": [
               "auto",
               "override",
               "ignored",
-              "duplicate"
+              "duplicate",
+              "append"
             ],
             "type": "string"
           }
@@ -42205,7 +42328,7 @@
     },
     "/api/v1/dict-batches/{id}/mapping": {
       "put": {
-        "description": "권한: dict.view(자기 묶음만 — 남의 묶음은 excel.viewall(보기)이 있어도 다른 쓰기처럼 404 NOT_FOUND(있는지 알리지 않음), T-P3-055). overrides = 열 번호 → 키 | null(rules mapHeaders overrides — 명세에 없는 키는 400 VALIDATION_FORMAT). 필수 열이 여전히 없으면 묶음 failed(HEADER_MISSING). 상태가 ready · failed가 아니면 409 CONFLICT_STATE. rev가 다르면 409 CONFLICT_STALE_REVISION.",
+        "description": "권한: dict.view(자기 묶음만 — 남의 묶음은 excel.viewall(보기)이 있어도 다른 쓰기처럼 404 NOT_FOUND(있는지 알리지 않음), T-P3-055). overrides = 열 번호 → 키 | null(가져오지 않음) | \"@desc+\"(설명에 덧붙이기 — 그 열 값을 설명 끝에 ‘머리글: 값’으로, BH-excel-import-033 · F-1315)(rules mapHeaders overrides — 명세에 없는 키는 400 VALIDATION_FORMAT field overrides). @desc+는 설명 칸이 있는 양식(단어 · 용어 · 도메인)만 — 코드값 묶음에 쓰면 400 VALIDATION_FORMAT field overrides. 필수 열이 여전히 없으면 묶음 failed(HEADER_MISSING). 상태가 ready · failed가 아니면 409 CONFLICT_STATE. rev가 다르면 409 CONFLICT_STALE_REVISION.",
         "operationId": "dictBatchesUpdateMapping",
         "parameters": [
           {
@@ -43364,7 +43487,7 @@
     },
     "/api/v1/dict-batches/{id}/submit": {
       "post": {
-        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, no(묶음 번호 — 파일 이름이 아님, F-1294), 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21).",
+        "description": "권한: dict.request(자기 묶음). 한 트랜잭션(설계 §13.4 · approval 소유): 토큰 다시 계산 → 다르면 409 DICT_BATCH_CHANGED(detail.what · rows — 달라진 행만 다시 확인, 07 E2) → 신청 행을 rules classifyDictRow로 다시 판정 → 항목 예약(dict.item_reservations) → appr.documents(type dict, batch_id · batch_part 0, key = domain apprDocKey({ type: 'dict', batch: no, part: 0 }), title = domain dictBatchDocTitle(kind, 신청 행 수, no(묶음 번호 — 파일 이름이 아님, F-1294), 결재 항목 수)) + doc_items(= rules dictBatchItems — 계획의 items와 같은 항목, parts · ver 포함) → 보류 행을 dict_batch_holds에(wait_doc = 판정 waitDoc — 볼 수 없는 문서도 문서 ID) → 묶음 status submitted. 묶음마다 문서 하나(batch_part 0 — 코드 그룹마다 문서를 나누지 않는다). 그 문서 안에서 단어 · 도메인 · 용어는 행 하나 = 결재 항목 하나, 코드값은 코드 그룹 하나 = 결재 항목 하나(목업 excel-import 957 · 07 §4). 변경 · 미사용 항목의 ver = 판정 때 현재 사전 버전(기준본 버전이 아님 — 병합 결과를 결재 버전 검사가 받는다). 같은 항목 ID에 다른 문서의 수정 예약이 있는 행은 판정에서 보류(waitDiff)라 신청에 들어가지 않는다. 경고 행이 있는데 ackWarn이 아니면 400 VALIDATION_REQUIRED_INPUT(field ackWarn), 사유 없으면 field why. 신청할 행이 없거나 상태가 ready가 아니면 409 CONFLICT_STATE. 같은 묶음 진행 중 문서가 있으면 409 CONFLICT_DUPLICATE(documents_key_open_uq). 반려 · 회수 뒤에는 같은 묶음을 고쳐 다시 신청 → 새 신청번호(MD-21). **결재 재검사에서 막힐 항목(BH-excel-import-123 · T-P4-101)**: 신청 행을 판정한 뒤 문서를 만들기 전에 결재 재검사와 같은 검사(rules checkItem — 신청 목록 전체, 결재자가 돌리는 것과 같음)로 막히는 항목이 있으면 신청하지 않는다 — 그 항목의 행을 오류(rule = rules dictBatchRuleOf(첫 문제) · bad · why = 첫 문제 + 외 n건 · probs)로 저장하고 집계 · 묶음 rev를 올린 뒤(이 저장은 커밋된다) 409 CONFLICT_STATE(detail = domain DictBatchRecheckBlocked { reason: recheck_blocked, count(막힐 항목 전체 수), items: [{ name, problems }] · rows: [n] — 각 앞 domain DICT_BATCH_RECHECK_MAX건, rowCount(오류로 돌린 행 전체 수) }). 화면은 5단계 오류 필터로 열고 토스트 domain dictBatchRecheckToast(detail — 건수 = count · 행 수 = rowCount, 잘린 items · rows 길이로 세지 않는다 — TP4101-07).",
         "operationId": "dictBatchesSubmit",
         "parameters": [
           {
@@ -44194,6 +44317,117 @@
           "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
           "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dict-readiness": {
+      "get": {
+        "description": "권한: dict.view. 사용 중 단어 · 용어 수(공통표준 + 기관, 그중 기관)와 결재 진행 중인 단어 · 용어 추가 문서 수. pendAdds는 부른 사람이 볼 수 있는 문서만 센다(rules canUserSeeDoc — 열람 범위 밖 문서는 수에도 넣지 않는다). 수치만 — 경고 · 권유는 ③에서(목업 import-excel.html 219줄). 읽기만 — 감사 기록 없음.",
+        "operationId": "dictReadinessGet",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "pendAdds": 2,
+                  "terms": 13216,
+                  "termsOrg": 40,
+                  "words": 3296,
+                  "wordsOrg": 12
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DictReadiness"
+                }
+              }
+            },
+            "description": "사전 준비도"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "사전 준비도 — 엑셀 정의서 가져오기 ① 띠(T-P4-101 · F-1324, BH-import-excel-089)",
+        "tags": [
+          "dict-batches"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
           "SERVER_INTERNAL"
         ],
         "x-perm": "dict.view"

@@ -2380,6 +2380,10 @@ export type DictBatchDocSub = {
 
 export type DictBatchEdit = {
     choice?: DictRowChoice | null;
+    /**
+     * 짝지을 사전 항목 ID(T-P4-101 · F-1324). null = ID 지우고 새 항목으로(BH-excel-import-087 — X-DUPID 행, 다시 판정), 문자열 = 기존 항목 변경으로(BH-excel-import-088 — X-NAMEDUP 행의 dupOf만 받는다 · 다른 ID는 400 VALIDATION_FORMAT field itemId). 서버는 그 항목의 지금 값 · 버전을 cur로 짝지어 rules classifyDictRow로 다시 판정한다(사전과 같으면 same — 신청에서 제외). 없으면 ID를 바꾸지 않는다
+     */
+    itemId?: string | null;
     n: number;
     pick?: number | null;
     unuseWhy?: string;
@@ -2443,7 +2447,7 @@ export type DictBatchKind = 'word' | 'domain' | 'term' | 'code';
 
 export type DictBatchMapping = {
     /**
-     * 열 번호(0부터) → 키 | null(가져오지 않음) — rules mapHeaders overrides
+     * 열 번호(0부터) → 키 | null(가져오지 않음) | "@desc+"(설명에 덧붙이기 — domain DICT_BATCH_DESC_APPEND · rules DESC_APPEND_KEY, BH-excel-import-033 · F-1315 · T-P4-101). @desc+ 열은 값이 있으면 설명(desc) 끝에 ‘머리글: 값’ 한 줄로 열 순서대로 덧붙인다(빈 칸은 건너뜀 · 설명이 비었으면 덧붙인 줄만 — rules pickRow). 설명 칸이 없는 코드값 묶음에 쓰면 400 VALIDATION_FORMAT(field overrides). 매핑을 바꾸면 행을 다시 읽어 판정한다(덧붙인 설명도 검수 기준 설명 규칙을 받는다)
      */
     overrides: {
         [key: string]: string | null;
@@ -2473,6 +2477,29 @@ export type DictBatchPlan = {
     token: string;
 };
 
+/**
+ * 409 CONFLICT_STATE detail — 결재 재검사에서 막힐 항목(BH-excel-import-123 · domain DictBatchRecheckBlocked)
+ */
+export type DictBatchRecheckBlocked = {
+    count: number;
+    /**
+     * 앞 200건(전체 수는 count)
+     */
+    items: Array<{
+        name: string;
+        problems: Array<string>;
+    }>;
+    reason: 'recheck_blocked';
+    /**
+     * 오류로 돌린 행 수(전체) — 토스트는 rows 길이가 아니라 이 값으로 센다(TP4101-07)
+     */
+    rowCount: number;
+    /**
+     * 앞 200건(전체 수는 rowCount)
+     */
+    rows: Array<number>;
+};
+
 export type DictBatchRevalidate = {
     /**
      * true = 보류 행만 새 묶음으로(이어서 — parentId)
@@ -2485,6 +2512,10 @@ export type DictBatchRow = {
     cands: Array<string> | null;
     choice: DictRowChoice | null;
     doc: string | null;
+    /**
+     * X-NAMEDUP이 사전의 같은 이름 항목 때문이면 그 항목 ID — 행 상세 [기존 항목({dupOf}) 변경으로](BH-excel-import-088 · F-1324 · rules DictRowJudgement.dupOf). 파일 안 겹침 · 그 밖은 null. 선택 칸(옛 응답에 없음)
+     */
+    dupOf?: string | null;
     fixed: DictRowValues | null;
     itemId: string | null;
     itemVer: number | null;
@@ -3565,6 +3596,29 @@ export type DictLinePreview = {
     finalN: number;
 };
 
+/**
+ * 사전 준비도(BH-import-excel-089 · domain DictReadiness)
+ */
+export type DictReadiness = {
+    /**
+     * 결재 진행 중(da · biz · final) 사전 문서 중 단어 · 용어 추가 항목이 있는 문서 수 — 부른 사람이 볼 수 있는 문서만(rules canUserSeeDoc)
+     */
+    pendAdds: number;
+    /**
+     * 사용 중 용어(공통표준 + 기관)
+     */
+    terms: number;
+    termsOrg: number;
+    /**
+     * 사용 중 단어(공통표준 + 기관)
+     */
+    words: number;
+    /**
+     * 그중 기관
+     */
+    wordsOrg: number;
+};
+
 export type DictRelated = {
     /**
      * 계산한 때
@@ -4476,13 +4530,16 @@ export type GlobalSearchResult = {
 };
 
 /**
- * @neodb/rules mapHeaders 열 하나
+ * @neodb/rules mapHeaders 열 하나(T-P2-301 공용)
  */
 export type HeaderColumn = {
     header: string;
     index: number;
     key: string | null;
-    status: 'auto' | 'override' | 'ignored' | 'duplicate';
+    /**
+     * append = 설명에 덧붙이기(overrides 값 @desc+ — T-P4-101 · F-1315)
+     */
+    status: 'auto' | 'override' | 'ignored' | 'duplicate' | 'append';
 };
 
 export type HeaderMap = {
@@ -13114,6 +13171,39 @@ export type DictExportsCreateResponses = {
 };
 
 export type DictExportsCreateResponse = DictExportsCreateResponses[keyof DictExportsCreateResponses];
+
+export type DictReadinessGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/dict-readiness';
+};
+
+export type DictReadinessGetErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictReadinessGetError = DictReadinessGetErrors[keyof DictReadinessGetErrors];
+
+export type DictReadinessGetResponses = {
+    /**
+     * 사전 준비도
+     */
+    200: DictReadiness;
+};
+
+export type DictReadinessGetResponse = DictReadinessGetResponses[keyof DictReadinessGetResponses];
 
 export type DictionaryListChangesData = {
     body?: never;

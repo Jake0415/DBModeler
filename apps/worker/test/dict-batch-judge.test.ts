@@ -234,3 +234,15 @@ describe('숨김 열 서명 · 앞자리 0', () => {
     expect(zeroRule('term', { name: '고객번호' }, { numeric: new Set(), cur: null, code: null })).toBeNull();
   });
 });
+
+describe('T-P4-002b 도메인 영문약어명(F-1351 · BH-excel-import-075)', () => {
+  it('[BH-excel-import-075][F-1351] 도메인 행의 좁힌 사전에 분류(도메인 그룹) 단어가 들어가 처음 판정도 약어를 계산한다 — 전체 사전 판정과 같은 값', () => {
+    const idx = new DictIndex(DICT);
+    const x: DictRowInput = { kind: 'domain', n: 1, r: 2, values: { dg: '명', type: 'V', len: '91', scale: '', desc: '' } };
+    expect(rowDictFor(idx, x).map((e) => e.id)).toContain('W-11');
+    const ctx: DictBatchCtx = { dict: DICT, policy: defaultCheckPolicy(), classes: [], groups: [], types: [{ ab: 'V', n: 'VARCHAR', arg: 'n', active: true }] as never, open: [] };
+    const narrow = classifyDictRows([x], { ...ctx, dict: rowDictFor(idx, x) })[0]!;
+    expect(narrow.values.abbr).toBe('NM_V91');
+    expect(narrow.values.abbr).toBe(classifyDictRows([x], ctx)[0]!.values.abbr);
+  });
+});

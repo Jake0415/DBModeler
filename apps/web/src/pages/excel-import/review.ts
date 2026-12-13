@@ -207,11 +207,14 @@ export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<Chec
 /**
  * 앞 행 → 뒤 행의 되돌리기 본문. 값은 바뀐 칸만 앞 값으로, 후보 · 선택도 앞 값으로.
  * 사용 중지 사유(unuseWhy)는 되돌리지 않는다(BH-045 · 090 — 나중에 입력한 사유는 유지).
+ * 계산 칸(kind의 DICT_BATCH_CALC — 도메인명 · 용어 약어)은 싣지 않는다 — 서버는 계산 칸이 든 편집을 통째로 건너뛰고, 앞 값으로 되돌린 칸에서 다시 계산한다(TP4002b-R05).
  */
-export function inverseEdit(before: DictBatchRow, after: DictBatchRow): DictBatchEdit | null {
+export function inverseEdit(before: DictBatchRow, after: DictBatchRow, kind?: DictBatchKind): DictBatchEdit | null {
   const values: DictRowValues = {};
+  const calc = kind ? (DICT_BATCH_CALC[kind] as readonly string[]) : [];
   const keys = new Set([...Object.keys(before.values), ...Object.keys(after.values)]);
   for (const k of keys) {
+    if (calc.includes(k)) continue;
     const a = val(before, k);
     if (a !== val(after, k)) (values as Record<string, string>)[k] = a;
   }
@@ -219,7 +222,9 @@ export function inverseEdit(before: DictBatchRow, after: DictBatchRow): DictBatc
   if (Object.keys(values).length) e.values = values;
   if ((before.pick ?? null) !== (after.pick ?? null)) e.pick = before.pick ?? null;
   if ((before.choice ?? null) !== (after.choice ?? null)) e.choice = before.choice ?? null;
-  return e.values || 'pick' in e || 'choice' in e ? e : null;
+  // 항목 ID — 기존 항목 변경으로(088) 바꾼 행은 ID를 다시 지운다. 지운 ID(087)를 되살리는 것은 서버가 받지 않아(dupOf만) 되돌리지 않는다
+  if (before.itemId === null && after.itemId !== null) e.itemId = null;
+  return e.values || 'pick' in e || 'choice' in e || 'itemId' in e ? e : null;
 }
 
 /** 되돌리기 본문이 건드리는 칸 — ‘행:칸’ 열쇠. 계산 칸은 다른 칸을 따라 바뀌므로 빼고, 후보 · 선택도 한 칸으로 센다 */
@@ -229,7 +234,28 @@ const editKeys = (kind: DictBatchKind, e: DictBatchEdit): string[] => [
     .map((k) => `${e.n}:${k}`),
   ...('pick' in e ? [`${e.n}:#pick`] : []),
   ...('choice' in e ? [`${e.n}:#choice`] : []),
+  ...('itemId' in e ? [`${e.n}:#id`] : []),
 ];
+
+/* ---------- 항목 ID 단추(목업 681 ~ 697줄 — BH-excel-import-087 · 088, F-1324) ---------- */
+
+export type IdActionId = 'as-new' | 'as-chg';
+/**
+ * 행 상세의 항목 ID 단추 — X-DUPID 행 = [ID 지우고 새 항목으로](itemId null), 항목 ID 없는 X-NAMEDUP 행에 서버 dupOf가 있으면
+ * [기존 항목({dupOf}) 변경으로](itemId = dupOf). 그 밖은 없음
+ */
+export function idAction(r: DictBatchRow): { id: IdActionId; label: string; edit: DictBatchEdit } | null {
+  if (r.rule === 'X-DUPID') return { id: 'as-new', label: 'ID 지우고 새 항목으로', edit: { n: r.n, itemId: null } };
+  if (r.rule === 'X-NAMEDUP' && r.dupOf && !r.itemId) return { id: 'as-chg', label: `기존 항목(${r.dupOf}) 변경으로`, edit: { n: r.n, itemId: r.dupOf } };
+  return null;
+}
+/** 바꾼 뒤 토스트(목업 afterEdit) */
+export function idDoneToast(id: IdActionId, r: DictBatchRow): string {
+  const no = rowNo(r);
+  if (id === 'as-new') return r.st === 'err' ? `${no}행: 새 항목으로도 신청할 수 없습니다 — ${r.why}` : `${no}행을 새 항목으로 바꿨습니다 — ${verdict(r)}`;
+  if (r.st === 'same') return `${no}행: 사전과 같아 신청에서 제외합니다`;
+  return r.st === 'err' ? `${no}행: 변경으로도 신청할 수 없습니다 — ${r.why}` : `${no}행을 기존 항목 변경으로 바꿨습니다 — ${verdict(r)}`;
+}
 
 /** 토스트 [실행 취소]를 막는 알림(D-102) */
 export const UNDO_OVERLAP = '뒤에 같은 칸을 다시 바꿔 이 작업만 되돌릴 수 없습니다 — [되돌리기]로 최근 작업부터 되돌리세요';

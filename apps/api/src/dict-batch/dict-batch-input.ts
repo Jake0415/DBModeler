@@ -3,7 +3,7 @@
  * 고치기 · 매핑 · 신청 · 편집용 내려받기 = 400 VALIDATION_FORMAT / 필수 = VALIDATION_REQUIRED_INPUT, 그 밖(조회 질의 · 바구니 · 다시 검증) = VALIDATION_MALFORMED.
  */
 import {
-  DICT_BATCH_HEADER_SPECS, DICT_BATCH_KINDS, DICT_BATCH_ROWS_LIMIT, DICT_ROW_CHOICES, DICT_ROW_FIELDS, DICT_ROW_STATES, decodeRowsCursor,
+  DICT_BATCH_DESC_APPEND, DICT_BATCH_HEADER_SPECS, DICT_BATCH_KINDS, DICT_BATCH_ROWS_LIMIT, DICT_ROW_CHOICES, DICT_ROW_FIELDS, DICT_ROW_STATES, decodeRowsCursor,
   type DictBatchKind, type DictRowChoice, type DictRowState, type DictRowValues,
 } from '@neodb/domain';
 import { fail } from '../common/errors.js';
@@ -24,7 +24,8 @@ const only = (o: Obj, keys: readonly string[], bad: (f: string) => Error) => { f
 
 export const FIX_SOURCES = ['cell', 'suggest', 'auto', 'replace', 'pick', 'choice', 'undo'] as const;
 export type FixSource = (typeof FIX_SOURCES)[number];
-export interface FixEdit { n: number; values?: DictRowValues; pick?: number | null; choice?: DictRowChoice | null; unuseWhy?: string }
+/** itemId(T-P4-101 · F-1324): null = 항목 ID를 지우고 새 항목으로(BH-excel-import-087), 문자열 = 그 사전 항목 변경으로(088 — 행의 dupOf만), 없으면 그대로 */
+export interface FixEdit { n: number; values?: DictRowValues; pick?: number | null; choice?: DictRowChoice | null; unuseWhy?: string; itemId?: string | null }
 export interface FixesInput { source: FixSource; preview: boolean; edits: FixEdit[] }
 
 export function parseFixes(raw: unknown): FixesInput {
@@ -37,7 +38,7 @@ export function parseFixes(raw: unknown): FixesInput {
   const edits = raw.edits.map((e, i): FixEdit => {
     const f = `edits[${i}]`;
     if (!isObj(e)) throw badFormat(f);
-    only(e, ['n', 'values', 'pick', 'choice', 'unuseWhy'], (k) => badFormat(`${f}.${k}`));
+    only(e, ['n', 'values', 'pick', 'choice', 'unuseWhy', 'itemId'], (k) => badFormat(`${f}.${k}`));
     if (!Number.isInteger(e.n) || (e.n as number) < 1) throw badFormat(`${f}.n`);
     if (seen.has(e.n as number)) throw badFormat(`${f}.n`, '같은 행을 두 번 고쳤습니다');
     seen.add(e.n as number);
@@ -63,6 +64,10 @@ export function parseFixes(raw: unknown): FixesInput {
       if (typeof e.unuseWhy !== 'string' || e.unuseWhy.length > 1000) throw badFormat(`${f}.unuseWhy`);
       out.unuseWhy = e.unuseWhy;
     }
+    if (e.itemId !== undefined) {
+      if (e.itemId !== null && (typeof e.itemId !== 'string' || e.itemId.length < 1 || e.itemId.length > 64)) throw badFormat('itemId');
+      out.itemId = e.itemId as string | null;
+    }
     return out;
   });
   return { source: raw.source as FixSource, preview: raw.preview === true, edits };
@@ -78,7 +83,10 @@ export function parseMapping(raw: unknown, kind: DictBatchKind): Record<string, 
   const out: Record<string, string | null> = {};
   for (const [col, key] of Object.entries(raw.overrides)) {
     if (!/^\d{1,4}$/.test(col)) throw badFormat('overrides', `열 번호가 아닙니다 — ${col}`);
-    if (key !== null && (typeof key !== 'string' || !keys.includes(key))) throw badFormat('overrides', `이 종류에 없는 칸입니다 — ${String(key)}`);
+    // 설명에 덧붙이기(@desc+ — F-1315 · BH-excel-import-033): 설명 칸이 있는 양식만(코드값은 400)
+    if (key === DICT_BATCH_DESC_APPEND) {
+      if (!keys.includes('desc')) throw badFormat('overrides', '설명 칸이 없는 양식에는 설명에 덧붙이기를 쓸 수 없습니다');
+    } else if (key !== null && (typeof key !== 'string' || !keys.includes(key))) throw badFormat('overrides', `이 종류에 없는 칸입니다 — ${String(key)}`);
     out[String(Number(col))] = key as string | null;
   }
   return out;

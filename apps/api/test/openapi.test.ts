@@ -97,6 +97,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dict-batches/{id}/files/{variant} dictBatchesDownload',
       'GET /api/v1/dict-batches/{id}/plan dictBatchesGetPlan',
       'GET /api/v1/dict-batches/{id}/rows dictBatchesListRows',
+      'GET /api/v1/dict-readiness dictReadinessGet',
       'GET /api/v1/dictionary/changes dictionaryListChanges',
       'GET /api/v1/dictionary/changes/export dictionaryExportChanges',
       'GET /api/v1/dictionary/check-context dictionaryGetCheckContext',
@@ -329,7 +330,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(184); // T-P4-102 org 17개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -444,6 +445,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/dict-batches': 'dict.view',
       'GET /api/v1/dict-batches': 'dict.view',
       'GET /api/v1/dict-baselines/latest': 'dict.view',
+      'GET /api/v1/dict-readiness': 'dict.view',
       'GET /api/v1/dict-batches/{id}': 'dict.view',
       'GET /api/v1/dict-batches/{id}/rows': 'dict.view',
       'PUT /api/v1/dict-batches/{id}/mapping': 'dict.view',
@@ -617,7 +619,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(184); // T-P4-102 org 17개 더함
+      expect(await writeOpenApiDocument(file)).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

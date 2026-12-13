@@ -15,7 +15,7 @@ import { createDb, schema, type Db, type DbTx } from '@neodb/db';
 import {
   DICT_BASELINE_OUT_STATUS, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, dictBaselineNarrowed, isOutsideBaseline, type DictBaselineScopeRaw, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
 } from '@neodb/domain';
-import { fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
+import { abbrAfterEdit, dictAbbrMark, fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
 import { keyPath } from '../intake/read-model-def.js';
 import { CsvReadError, streamCsvRows, type CsvEncoding } from '../intake/csv-reader.js';
 import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
@@ -205,6 +205,12 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
     const overrides = storedOverrides(b.headerMap);
     // 이어 간 묶음의 빠진 행 — 새로 만들지 않고 있는 것만 그대로 둔다(보류 행만 옮기므로 보통 0)
     let keptMissing = 0;
+    // 항목 ID를 바꾼 행(TP4002b-02 — fixed.id: 087 새 항목으로 · 088 기존 항목 변경으로) — 다시 검증도 파일의 ID 대신 저장한 ID(새 항목이면 없음)를 쓴다
+    const idFix = new Map<number, string | null>();
+    for (const x of (await db.execute(sql`select n, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out') and (fixed ->> 'id') is not null`)).rows as Array<{ n: number; item_id: string | null }>) {
+      idFix.set(Number(x.n), x.item_id ?? null);
+    }
+    const idOf = (n: number, h: { itemId: string | null; itemVer: number | null }) => (idFix.has(n) ? { itemId: idFix.get(n)!, itemVer: null } : h);
     if (carried) {
       const ids = (await db.execute(sql`select n, r, item_id from intake.dict_batch_rows where batch_id = ${batchId} and st not in ('missing', 'out') order by n`)).rows as Array<{ n: number; r: number | null; item_id: string | null }>;
       total = ids.length;
@@ -232,7 +238,9 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
         const h = trustedHidden(picked, deps.sigKey);
         if (kind === 'code') codeIds[total - 1] = h.itemId;
         // 코드값 행의 항목 ID는 코드 그룹 ID — 한 그룹의 행이 모두 같으므로 겹침(X-DUPID)으로 모으지 않는다(T-P3-117). 같은 값은 CV-DUP가 잡는다
-        if (h.itemId) { if (kind !== 'code') dup.add(h.itemId, total, r.n); fileBls.add((picked._bl ?? '').trim()); }
+        const eid = idOf(total, h).itemId;
+        if (eid && kind !== 'code') dup.add(eid, total, r.n);
+        if (h.itemId) fileBls.add((picked._bl ?? '').trim());
         if (now() - checkedAt < 1000) return;
         checkedAt = now();
         return stillReading(db);
@@ -342,15 +350,19 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           const values: DictRowValuesR = {};
           for (const f of DICT_ROW_FIELDS) if (picked[f] !== undefined) (values as Record<string, string>)[f] = picked[f]!;
           const k = keep.get(n);
-          // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다
-          if (k?.fixed) for (const f of Object.keys(k.fixed)) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
-          const h = trustedHidden(picked, deps.sigKey);
+          // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다(id · 내부 표시 '@…'는 칸이 아니다)
+          if (k?.fixed) for (const f of Object.keys(k.fixed)) if (f !== 'id' && !f.startsWith('@')) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
+          // 도메인 영문약어명(TP4002b-R03 · R05 — API 칸 고치기와 같은 규칙 rules abbrAfterEdit, 편집 없음): 자동 표시(@abbrAuto)가 있으면 처음부터 다시 짓고('' — 지금 분류로),
+          // 없으면(사람 값 · 표시 없는 옛 행) 저장 값 그대로. 보정 기록이 없는 행은 파일 값(도메인 파일 양식에는 영문약어명 열이 없다 — 늘 서버가 짓는다)
+          if (kind === 'domain' && k?.fixed) values.abbr = abbrAfterEdit({ abbr: k.vals.abbr ?? '', mark: dictAbbrMark(k.fixed) }, null).input;
+          const h = idOf(n, trustedHidden(picked, deps.sigKey));
           if (scopeIds && isOutsideBaseline({ narrowed: true, itemIds: scopeIds }, h.itemId)) {
             buf.push(outRecord(batchId, n, r.n, h.itemId, h.itemVer, values));
             await flush(false);
             return;
           }
-          const e = pairWithIndex(env.index, kind, h.itemId, values);
+          // 새 항목으로 바꾼 행은 이름 + 약어로 다시 짝짓지 않는다
+          const e = idFix.has(n) && !h.itemId ? null : pairWithIndex(env.index, kind, h.itemId, values);
           const cur = e ? env.cur.get(e.id) ?? null : null;
           const numeric = new Set<string>();
           for (const i of r.num ?? []) { const key = keyOfCol.get(i); if (key) numeric.add(key); }

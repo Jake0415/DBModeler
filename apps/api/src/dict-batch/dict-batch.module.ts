@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ApprovalsModule } from '../approvals/approvals.module.js';
-import { DictBaselinesController, DictBatchesController, DictExportsController } from './dict-batch.controller.js';
+import { DictBaselinesController, DictBatchesController, DictExportsController, DictReadinessController } from './dict-batch.controller.js';
 import { DictBatchFilesService, DictUploadReceiver } from './dict-batch-files.js';
 import { DictBatchService } from './dict-batch.service.js';
 
@@ -9,5 +9,5 @@ import { DictBatchService } from './dict-batch.service.js';
  * 읽기 · 판정은 worker(T-P3-102, outbox intake.read), 결재 문서는 approvals 공개 명령(ApprovalsService.createDict — 같은 트랜잭션).
  * multipart 해석기는 앱 조립(configureApp)에서 한 번 등록 — 이 경로의 한도(20MB)는 DictUploadReceiver가 req.parts 호출로 정한다.
  */
-@Module({ imports: [ApprovalsModule], controllers: [DictBatchesController, DictExportsController, DictBaselinesController], providers: [DictBatchService, DictBatchFilesService, DictUploadReceiver] })
+@Module({ imports: [ApprovalsModule], controllers: [DictBatchesController, DictExportsController, DictBaselinesController, DictReadinessController], providers: [DictBatchService, DictBatchFilesService, DictUploadReceiver] })
 export class DictBatchModule {}
