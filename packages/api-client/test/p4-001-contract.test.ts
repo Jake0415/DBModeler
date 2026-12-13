@@ -31,7 +31,7 @@ const validator = (d: Doc) => {
 const dict = load('dict'), outputs = load('outputs'), batch = load('dict-batch'), appr = load('approvals'), catalog = load('catalog'), imports = load('model-imports'), ctxDoc = load('dict-check-context');
 
 describe('T-P4-001 계약 조각 — 계약 검사', () => {
-  it.each([['dict', 3], ['outputs', 9], ['dict-batch', 14], ['approvals', null], ['catalog', null], ['model-imports', null], ['dict-check-context', null]] as const)('%s — 계약 검사 통과', async (n, count) => {
+  it.each([['dict', 3], ['outputs', 9], ['dict-batch', 15], ['approvals', null], ['catalog', null], ['model-imports', null], ['dict-check-context', null]] as const)('%s — 계약 검사 통과', async (n, count) => {
     const out: string[] = [];
     const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
     const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));

@@ -305,6 +305,30 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **판정 문맥 읽기 공용화(F-999)**: 읽기 = `@neodb/db` `loadJudgeActors` · `loadJudgeOrgRows` · `loadJudgeBaseRows`, 조립 = `@neodb/rules` `rulesCtxFrom` · `checkBaseFrom`. apps/api(approvals.sql `loadUsers` · `loadRulesCtx`, dict-check.ctx `loadCheckBase`)와 apps/worker(dict-batch-ctx `loadRulesCtx` · `loadBase`)는 BE 작업에서 이 함수로 바꾼다(‘오늘’은 부르는 쪽이 준다 — worker는 지금 UTC 날짜라 api의 기관 날짜와 어긋난다).
 - **BE · FE가 이어받을 것**: 조각을 앱 문서(`apps/api/openapi`)로 옮기고 구현 → `npm run api:generate`. 002(BE) = 검색 칸(match=list는 칸별 거르기를 건수 · 쪽 전에 구현하고 `parseSearchFilters(.., { list: true })`로 켬) · 집계(`commonCodeSummary(codes, { hideSystems: 목록과 같은 숨김 시스템 })`) · 기준본 operation(기록은 `dictBaselineScopeRecord`, 반영본은 거른 ids 넘김) · applyScope · 사전 문서 `rulesVerAtSubmit` 응답 · `detail.systemCode` · 판정 문맥 함수 바꾸기 · exports options. 003(FE) = 공통표준 코드 목록 · 엑셀 가져오기 배너 · 범위 밖 안내. 005(FE) = 산출물 양식 · 표지. 006(FE) = 결재함 검수 기준 vA(사전 문서).
 
+### 4-12. 사업 · 관리 변경 확인 요청 · 사전 일괄 보강 — 조각 `org.openapi.json`(새) + 이미 있는 조각(T-P4-101)
+
+**새 operation 18개**(org 17 + dict-batch `dictReadinessGet`). 마이그레이션 `0036_p4_101_org`(org 스키마 · `iam.users.project_id` 외래 키). PERMS · `rbac-matrix` · `perm-matrix.json` · 오류 코드 변경 없음. **권한 영향 있음 — 세션 전용 operation 4개**(`orgCreateMyProfileRequest` · `orgGetMyProfileRequest` · `orgListMyAdminRequests` · `orgWithdrawMyProfileRequest` — 모두 자기 자신 대상, 경로에 id 없음). 지금은 조각 시험용 허용 목록 `test/fixtures/org.open-operations.json`에만 있고, 102(BE)가 앱 문서에 실을 때 `contract/open-operations.json`에 같은 네 줄을 더한다(실제 문서에 없는 항목은 C10 위반이라 미리 넣지 않는다).
+
+| 조각 | operation · 칸 | 행 · followups |
+|---|---|---|
+| `org`(새) | 기관 정보 `orgGetInfo`(dict.view) · `orgUpdateInfo`(settings — 기관명 · 기관 사전 이름, SMTP는 301) | F-779 · BH-settings |
+| `org` | 사업 `orgListProjects`(settings · users) · `orgCreateProject` · `orgUpdateProject`(기간 연장 — 같은 종료일 계정 기한도) · `orgGetProjectClosePlan` · `orgCloseProject`(users — 인계 → 일괄 중지 한 트랜잭션) | N-03 · R-10 · S-12 |
+| `org` | 관리 변경 확인 요청 `orgListAdminRequests` · `orgGetAdminRequest` · `orgConfirmAdminRequest` · `orgRejectAdminRequest` · `orgWithdrawAdminRequest` · 영향 `orgGetRoleImpact` · 내 것 `orgListMyAdminRequests` · 이름 · 부서 수정 `orgGetMyProfileRequest` · `orgCreateMyProfileRequest` · `orgWithdrawMyProfileRequest` | R-01 · R-03 · R-16 · D-017 · D-123 ⑥ ⑦ · BH-approvals-143 ~ 156 · BH-mypage-074 ~ 076 |
+| `org` | 저장 응답 칸 `PendingAdminRequest`(adminRequest — ApprovalPolicy · System · 앱 UpdateUserResult · TempPasswordResult) · `UserPendingRoles`(pendingRoles — 앱 UserItem) — `x-adds-to` | D-017 |
+| `approvals` | `approvalsUpdatePolicy` — 느슨해짐은 확인 요청 · x-errors + CONFLICT_STATE(no_confirmer) | R-01 |
+| `catalog` | `catalogUpdateSystem` — 모델 확정 최종 승인 끄기는 확인 요청 · `SystemUpdate.why` · x-errors + CONFLICT_STATE | **F-322** |
+| `dict-batch` | `DictBatchMapping.overrides` 예약 값 `"@desc+"`(설명에 덧붙이기) · `HeaderColumn.status` + append | BH-excel-import-033 · **F-1315** |
+| `dict-batch` | `dictBatchesSubmit` 409 CONFLICT_STATE detail `DictBatchRecheckBlocked`(결재 재검사에서 막힐 항목 — 행은 오류로 저장) | BH-excel-import-123 |
+| `dict-batch` | `DictBatchEdit.itemId`(null = 새 항목으로 · 문자열 = 기존 항목 변경으로) · `DictBatchRow.dupOf` · **`dictReadinessGet`** GET `/dict-readiness` `{ words, wordsOrg, terms, termsOrg, pendAdds }` | BH-excel-import-087 · 088 · BH-import-excel-089 · **F-1324** |
+
+- **상태 머신**(rules `adminRequestNext` — wait에서만 움직임): wait → ok(확인 · 시작 값 그대로 → after 적용) · stale(확인 · 시작 값 바뀜 → 적용 안 함, 200 applied false) · no(거절 · 사유 필수) · withdrawn(신청자 취소) · expired(기한 지남 — worker 303, 그 전에 처리 요청이 오면 expired로 저장 + 409 already_decided). 끝난 상태는 409 CONFLICT_STATE `already_decided`.
+- **확인할 수 있는 사람**(rules `adminConfirmDeny` — 한 곳): 정책 · 역할 = `admin.confirm`(기관 담당자), 이름 · 부서 = `users`(Admin). 신청자 → 받는 사람 → 권한 순으로 거절(403 FORBIDDEN detail.reason `self_request` · `self_target` · `no_perm`). 임시 비밀번호 · 중지 · 기한 만료는 canUser가 막는다. 요청을 만들 때 확인할 사람이 없으면(정책 · 역할) 아무것도 바꾸지 않고 409 `no_confirmer`, 이름 · 부서는 만들고 `confirmers: 0`.
+- **저장 경로**(102가 모두 이 판정으로): 결재 정책 · 시스템 최종 승인 = rules `policyLoosening`(applyNow는 바로 · loosen은 요청), 계정 등록 · 수정 = rules `highRoleGate`(ok · boot(기관 담당자 0명일 때 첫 1명 — D-017 임시 409를 대체) · confirm → `role_grant` · `role_widen`, applyNow 저장 · 요청 before = applyNow · after = 요청한 전체 값). **확인 대기 역할은 `iam.user_roles`에 없으므로 결재 판정 밖**(rules `pendingGrantOf`는 표시용).
+- **기한**: domain `adminRequestTtlDays(process.env.NEODB_ADMIN_REQUEST_TTL_DAYS)`(기본 7 · 소수 허용 · 30 상한 — D-123 ⑥) → `adminRequestDeadline`. 요청마다 `until`에 고정.
+- **사업 종료**: rules `projectClosePlan`(막는 이유 domain `PROJECT_CLOSE_CONFLICTS`) · `isProjectHeir`. 고른 외부 계정 중지 + sess_rev, 내부 계정 · 나는 연결만 풂, 진행 중 신청 · 영역 · 엑셀 묶음은 인수자에게, 사업 ended_at.
+- **사전 일괄**: rules `mapHeaders` · `pickRow`(`DESC_APPEND_KEY` — ‘머리글: 값’ 줄을 설명 끝에) · `classifyDictRow`(X-NAMEDUP이면 `dupOf`, 코드값 검수 기준 경고를 행 `warn`에 — F-1264-02) · domain `dictBatchRecheckToast` · `DictReadiness`. MD-43 알림 = domain `candReviewText`(종류 rev, 후보가 나온 영역의 모델러에게 · `/standardize?area=`).
+- **BE · FE가 이어받을 것**: 102(BE) = org 모듈 · 모든 저장 경로를 위 판정으로 · 앱 문서로 조각 옮기기 → `open-operations.json` 4줄 · `npm run api:generate`(지금 앱 계약 대조 시험 7건이 빨강 — approvals · catalog · dict-batch, 조각이 앞섬). 사전 일괄 BE(새 작업) = overrides @desc+ · itemId 편집 · 재검사 409 · dictReadinessGet. FE 103 ~ 107 = 조각 그대로.
+
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
 | 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
@@ -338,3 +362,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-11 T-P3-601 수정 1: 판 보관은 함수로만 · 충족 · 코드값 비교 · 모델 사용 수는 응답 때 · 저장한 분석의 칸(maxStep · requests · filter · listAll · current) · name_only의 was(§4-10).
 - 2026-12-11 T-P3-901: 표준코드 · 컬럼 코드 그룹 · 왕복 확인 조각(§4-9). 허용 목록 · PERMS 변경 없음.
 - 2026-12-13 T-P4-001: P3에서 넘어온 계약 묶음(§4-11 — 공통 코드 목록 칸 · 산출물 양식 · 표지 · 기준본 조회 · applyScope · 사전 문서 rulesVerAtSubmit · 범위 거부의 시스템 코드 · 판정 문맥 공용화) · GET term-draft 204(§4-10, F-1240). 새 operation 1개, 허용 목록 · PERMS · 마이그레이션 변경 없음.
+- 2026-12-13 T-P4-101: 사업 · 관리 변경 확인 요청 · 기관 정보 조각 org.openapi.json(새, §4-12) · 결재 정책 · 시스템 최종 승인 느슨해짐 확인 흐름(F-322) · 사전 일괄 보강(F-1315 · F-1324 · BH-excel-import-123) · 마이그레이션 0036. 세션 전용 operation 4개(권한 영향 있음 — 조각 허용 목록에만, 102가 open-operations.json에 더함). PERMS 그대로.

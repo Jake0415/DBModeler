@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { bigint, bigserial, boolean, date, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { projects } from './schema-org.js';
 
 /**
  * B0 스키마 — 계정 · 역할 · 담당 시스템 · 세션 · 감사.
@@ -19,7 +20,8 @@ export const users = iam.table(
     mail: text('mail').notNull(),
     status: text('status', { enum: ['active', 'stopped', 'locked'] }).notNull().default('active'),
     kind: text('kind', { enum: ['in', 'out', 'aud'] }).notNull().default('in'),
-    projectId: text('project_id'),
+    /** 사업(org.projects — T-P4-101 · 0036, ON DELETE SET NULL · ON UPDATE CASCADE) */
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null', onUpdate: 'cascade' }),
     until: date('until'), // 사용 기한 (외주 · 감리 필수)
     viewScope: text('view_scope', { enum: ['org', 'sys'] }), // 예외만 저장
     viewWhy: text('view_why'),
@@ -162,3 +164,6 @@ export * from './schema-types.js';
 
 // 공통표준 새 판 묶음 · 판 보관 · 저장한 용어 분석(T-P3-601)
 export * from './schema-common.js';
+
+// 기관 정보 · 사업 · 관리 변경 확인 요청(T-P4-101)
+export * from './schema-org.js';

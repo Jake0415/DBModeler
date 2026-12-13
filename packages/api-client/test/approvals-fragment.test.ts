@@ -111,10 +111,11 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
     expect(op('approvalsList').description).toMatch(/403이 아니라 목록에서 빠진다/);
   });
 
-  it('[MD-41] 결재 정책 — settings 조회 · 수정(If-Match = 정책 판) · 느슨해지는 변경 두 사람 확인(admin.confirm)은 P4라 적기만', () => {
+  it('[MD-41][F-322] 결재 정책 — settings 조회 · 수정(If-Match = 정책 판) · 느슨해지는 변경은 관리 변경 확인 요청(T-P4-101), 확인할 사람이 없으면 409', () => {
     expect((op('approvalsUpdatePolicy').parameters ?? []).map((p) => p.$ref)).toContain('#/components/parameters/IfMatch');
     expect(doc.components.schemas.ApprovalPolicyUpdate.required).toEqual(['finalDict', 'selfAppr', 'why']);
-    expect(op('approvalsUpdatePolicy').description).toMatch(/admin\.confirm.*P4/);
+    expect(op('approvalsUpdatePolicy').description).toMatch(/policyUpdateLoosening.*AdminRequest.*no_confirmer/);
+    expect(op('approvalsUpdatePolicy')['x-errors']).toContain('CONFLICT_STATE');
     expect(Object.keys(doc.components.schemas.ApprovalPolicy.properties ?? {})).toEqual(['ver', 'finalDict', 'selfAppr', 'updatedAt', 'updatedBy']);
   });
 
