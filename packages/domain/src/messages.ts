@@ -47,6 +47,7 @@ export const MESSAGES = {
     text: '비밀번호를 여러 번 틀려 계정이 잠겼습니다. {minutes}분 뒤 다시 시도하거나 관리자에게 잠금 해제를 요청하세요',
     mockup: { file: 'login.html', line: 90 },
   },
+  'error.auth.ssoOnly': { kind: 'notice', text: '지금은 SSO 로그인만 허용됩니다. 비상 로그인은 관리자만 할 수 있습니다', mockup: { file: 'login.html', line: 91, quote: '지금은 SSO 로그인만 허용됩니다. 비상 로그인은 관리자만 할 수 있습니다' } },
   'error.auth.accountStopped': { kind: 'notice', text: '사용이 중지된 계정입니다. 관리자에게 문의하세요', mockup: { file: 'login.html', line: 88 } },
   'error.auth.accountExpired': {
     kind: 'notice',
@@ -80,6 +81,10 @@ export const MESSAGES = {
   'error.session.passwordChangeRequired': {
     kind: 'failure',
     text: '요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요',
+  },
+  'error.session.passwordExpired': {
+    kind: 'failure',
+    text: '요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요',
   },
   'error.session.originMismatch': { kind: 'failure', text: '요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요' },
   // 행위자 확인(F-721 · actor.ts) — 화면은 이 응답을 받으면 /auth/me를 다시 확인해 계정 바뀜 처리(D-056)로 넘긴다

@@ -1,0 +1,40 @@
+{
+  "$comment": "T-P4-301 auth-sso 조각의 공개 operation — 302(BE)가 앱 문서에 실을 때 contract/open-operations.json에 같은 다섯 줄을 더한다(권한 영향 있음 — 계약 담당 또는 조정자 승인). 쓰기 둘(authBreakGlass · authSsoSamlAcs)은 domain ACTOR_EXEMPT_OPERATIONS에 이미 있다.",
+  "operations": [
+    {
+      "operationId": "authBreakGlass",
+      "method": "POST",
+      "path": "/api/v1/auth/break-glass",
+      "perm": "@public",
+      "reason": "로그인 전 흐름 — SSO만 모드의 관리자 비상 로그인(ID · 비밀번호 + 사유로 세션을 만든다, 자격 · 감사 · 공지는 서버가)"
+    },
+    {
+      "operationId": "authGetOptions",
+      "method": "GET",
+      "path": "/api/v1/auth/options",
+      "perm": "@public",
+      "reason": "로그인 전 흐름 — 로그인 화면이 고를 인증 방식 · 프로토콜 이름만(IdP 주소 · 설정은 싣지 않음)"
+    },
+    {
+      "operationId": "authSsoOidcCallback",
+      "method": "GET",
+      "path": "/api/v1/auth/sso/oidc/callback",
+      "perm": "@public",
+      "reason": "로그인 전 흐름 — OIDC 돌아오기(state · nonce · PKCE · id_token 서명으로 확인한 뒤 세션을 만든다)"
+    },
+    {
+      "operationId": "authSsoSamlAcs",
+      "method": "POST",
+      "path": "/api/v1/auth/sso/saml/acs",
+      "perm": "@public",
+      "reason": "로그인 전 흐름 — SAML 돌아오기(IdP 폼 POST — RelayState · 서명 · InResponseTo · 재생 막기로 확인한 뒤 세션을 만든다)"
+    },
+    {
+      "operationId": "authSsoStart",
+      "method": "GET",
+      "path": "/api/v1/auth/sso/start",
+      "perm": "@public",
+      "reason": "로그인 전 흐름 — SSO 시작(흐름 행 · 흐름 쿠키를 만들고 IdP로 보낼 주소를 준다)"
+    }
+  ]
+}

@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+import {
+  apiError, AUTH_MODE_LABEL, AUTH_MODES, AUTH_POLICY_CONFLICT_TEXT, AUTH_POLICY_DEFAULTS, AUTH_POLICY_LIMITS, BREAK_GLASS_AUDIT_ACT, BREAK_GLASS_HINT,
+  BREAK_GLASS_WHY_LABEL, breakGlassNotice, checkMessage, ERRORS, EXPIRY_JOB_CRONS, EXPIRY_JOBS, EXPIRY_NOTICE_DAYS, formatMessage, isSafeReturnPath, isSecretRef,
+  isSsoErrorId, breakGlassOutbox, parseBreakGlassPayload, MAIL_RETRY, MAIL_STATUSES, MAIL_TOPICS, mailBizKey, NOTIFY_TOPICS, OUTBOX_TOPICS, parseAuthPolicy, parseBreakGlass, parseOrgMail, parseSmtpServer,
+  pwDaysFromEnv, pwExpiredText, SESS_REV_CHANNEL, sessionKeepText, sessionWarnText, smtpSecurityFor, SSO_FAIL_BANNER, SSO_FAIL_REASONS, SSO_PROTOCOL_LABEL,
+  SSO_PROTOCOLS, ssoErrorId, ssoFailPath, ssoFailReturn, PW_DAYS_ENV,
+} from '../src/index.js';
+
+/** T-P4-301 SSO · 메일 · 만료 계약(domain) — 행 구현은 302 · 303 · 304. 여기서는 값 · 문구 · 본문 검사만 본다 */
+describe('T-P4-301 인증 모드 · 정책 값', () => {
+  it('[BH-login-019][BH-login-020] 인증 모드 셋과 이름이 목업 app.js 61줄 AUTH_MODE와 같다 · 프로토콜 이름은 목업 select 값', () => {
+    expect([...AUTH_MODES]).toEqual(['local', 'both', 'sso']);
+    expect(AUTH_MODE_LABEL).toEqual({ local: 'ID · 비밀번호', both: 'ID · 비밀번호 + SSO(선택)', sso: 'SSO만 (관리자 비상 로그인 허용)' });
+    expect([...SSO_PROTOCOLS]).toEqual(['saml', 'oidc']);
+    expect(SSO_PROTOCOL_LABEL).toEqual({ saml: 'SAML 2.0', oidc: 'OIDC' });
+  });
+  it('[BH-login-029] 기본값 = 목업 AUTH0(9자 · 90일 · 5회 · 10분 · 유휴 30분) + 만료 5분 전 알림', () => {
+    expect(AUTH_POLICY_DEFAULTS).toEqual({ mode: 'local', pwMin: 9, pwDays: 90, lockFails: 5, lockMin: 10, idleMin: 30, warnMin: 5 });
+    expect(Object.isFrozen(AUTH_POLICY_DEFAULTS)).toBe(true);
+  });
+  it('비밀번호 기한 일수는 설정값(환경 변수) — 1 ~ 365 정수만, 아니면 기본 90', () => {
+    expect(PW_DAYS_ENV).toBe('NEODB_PW_DAYS');
+    expect(pwDaysFromEnv(undefined)).toBe(90);
+    expect(pwDaysFromEnv(' ')).toBe(90);
+    expect(pwDaysFromEnv('30')).toBe(30);
+    for (const bad of ['0', '366', '1.5', 'x', '-3']) expect(pwDaysFromEnv(bad), bad).toBe(90);
+  });
+  it('비밀값 참조 — 파일 마운트 경로(file:/…) · 환경 변수 이름(env:…)만, 값 · 상대 경로 · 상위 폴더는 거절', () => {
+    for (const ok of ['file:/run/secrets/idp-cert.pem', 'file:/etc/neodb/sso/client_secret', 'env:SMTP_PASSWORD', 'env:NEODB_OIDC_SECRET']) expect(isSecretRef(ok), ok).toBe(true);
+    for (const bad of ['secret123', 'file:run/secrets/x', 'file:/run/../etc/passwd', 'env:lower', 'env:', 'file:/', '-----BEGIN CERTIFICATE-----', 'file:/a b', `env:${'A'.repeat(70)}`]) expect(isSecretRef(bad), bad).toBe(false);
+  });
+});
+
+describe('T-P4-301 인증 정책 본문(parseAuthPolicy)', () => {
+  const sso = { protocol: 'saml', entryUrl: 'https://sso.kda.local/saml', issuer: 'https://sso.kda.local', certRef: 'file:/run/secrets/idp.pem' };
+  it('ID만 모드는 SSO 칸 없이 저장 · 모르는 칸은 형식 오류', () => {
+    expect(parseAuthPolicy({ mode: 'local', sso: null })).toEqual({ ok: true, value: { mode: 'local', sso: null, breakGlassNets: [] } });
+    expect(parseAuthPolicy({ mode: 'local', sso: null, pw: 1 })).toMatchObject({ ok: false, code: 'VALIDATION_MALFORMED' });
+    expect(parseAuthPolicy({ mode: 'x', sso: null })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'mode' });
+  });
+  it('[BH-login-019] SSO를 쓰는 모드는 IdP 주소가 있어야 한다(목업 settings 568줄 문구) · https만', () => {
+    expect(parseAuthPolicy({ mode: 'both', sso: null })).toEqual({ ok: false, code: 'VALIDATION_REQUIRED_INPUT', field: 'sso.entryUrl', message: 'SSO를 쓰려면 IdP 주소를 입력하세요' });
+    expect(parseAuthPolicy({ mode: 'sso', sso: { protocol: 'saml', entryUrl: ' ' } })).toMatchObject({ ok: false, code: 'VALIDATION_REQUIRED_INPUT', field: 'sso.entryUrl' });
+    expect(parseAuthPolicy({ mode: 'sso', sso: { protocol: 'saml', entryUrl: 'http://sso.kda.local' } })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
+    expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'ldap', entryUrl: 'https://a' } })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.protocol' });
+    const r = parseAuthPolicy({ mode: 'both', sso: { ...sso, entryUrl: ' https://sso.kda.local/saml ' } });
+    expect(r).toEqual({ ok: true, value: { mode: 'both', sso: { ...sso, clientId: null, spEntityId: null, clientSecretRef: null, idClaim: null }, breakGlassNets: [] } });
+  });
+  it('[F-779] 비밀값은 참조만 — 인증서 · 클라이언트 비밀값 칸에 값을 넣으면 형식 오류(DB · 계약에 값을 두지 않는다)', () => {
+    expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, certRef: 'MIIC...' } })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.certRef' });
+    expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', entryUrl: 'https://idp', clientId: 'neodb', clientSecretRef: 's3cr3t' } })).toMatchObject({ ok: false, field: 'sso.clientSecretRef' });
+    expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', entryUrl: 'https://idp', clientId: 'neodb', clientSecretRef: 'env:NEODB_OIDC_SECRET', idClaim: 'employee_no' } })).toMatchObject({ ok: true });
+    expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, extra: 1 } })).toMatchObject({ ok: false, code: 'VALIDATION_MALFORMED' });
+  });
+  it('ID만 모드로 돌아가면 SSO 칸은 버린다 · 비상 로그인 허용 접속 경로는 IPv4 · CIDR만 · 상한', () => {
+    expect(parseAuthPolicy({ mode: 'local', sso })).toEqual({ ok: true, value: { mode: 'local', sso: null, breakGlassNets: [] } });
+    expect(parseAuthPolicy({ mode: 'sso', sso, breakGlassNets: ['10.0.0.0/8', ' 192.168.1.5 '] })).toMatchObject({ ok: true, value: { breakGlassNets: ['10.0.0.0/8', '192.168.1.5'] } });
+    for (const bad of ['10.0.0.0/33', '300.1.1.1', 'any', '']) expect(parseAuthPolicy({ mode: 'sso', sso, breakGlassNets: [bad] }), bad).toMatchObject({ ok: false, field: 'breakGlassNets' });
+    expect(parseAuthPolicy({ mode: 'sso', sso, breakGlassNets: Array(AUTH_POLICY_LIMITS.breakGlassNets + 1).fill('10.0.0.1') })).toMatchObject({ ok: false, field: 'breakGlassNets' });
+  });
+  it('SSO만 바꾸기 거절 사유 문구 = 목업 settings 569줄', () => {
+    expect(AUTH_POLICY_CONFLICT_TEXT.no_break_glass_admin).toBe('SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있을 때만 바꿀 수 있습니다');
+  });
+});
+
+describe('T-P4-301 비상 로그인 · SSO 돌아오기', () => {
+  it('[BH-login-025] 사유가 비면 ‘비상 로그인 사유를 입력하세요’(목업 78줄) · 200자 상한 · id · 비밀번호는 그대로', () => {
+    expect(parseBreakGlass({ id: 'tadm', password: 'x', why: '  ' })).toEqual({ ok: false, code: 'VALIDATION_REQUIRED_INPUT', field: 'why', message: '비상 로그인 사유를 입력하세요' });
+    expect(formatMessage('error.validation.requiredInput', { label: BREAK_GLASS_WHY_LABEL })).toBe('비상 로그인 사유를 입력하세요');
+    expect(parseBreakGlass({ id: 'tadm', password: 'p w', why: ' SSO 서버 응답 없음(11/19 09:10) ' })).toEqual({ ok: true, value: { id: 'tadm', password: 'p w', why: 'SSO 서버 응답 없음(11/19 09:10)' } });
+    expect(parseBreakGlass({ id: 'tadm', password: 'x', why: 'a'.repeat(201) })).toMatchObject({ ok: false, field: 'why', code: 'VALIDATION_FORMAT' });
+    expect(parseBreakGlass({ id: 'tadm', why: 'a' })).toMatchObject({ ok: false, code: 'VALIDATION_MALFORMED' });
+    expect(parseBreakGlass({ id: 'tadm', password: 'x', why: 'a', extra: 1 })).toMatchObject({ ok: false, code: 'VALIDATION_MALFORMED' });
+  });
+  it('[BH-login-024][BH-login-027] 안내 · 감사 동작 이름 · 다른 Admin 공지(sys · 감사 로그 링크) = 목업 72 · 94줄', () => {
+    expect(BREAK_GLASS_HINT).toBe('SSO 장애 때 지정된 관리자만 ID · 비밀번호로 로그인합니다. 사용 기록이 남고 다른 관리자에게 알림이 갑니다.');
+    expect(BREAK_GLASS_AUDIT_ACT).toBe('관리자 비상 로그인');
+    expect(breakGlassNotice('관리자')).toEqual({ kind: 'sys', title: '관리자 비상 로그인 — 관리자', href: '/audit' });
+  });
+  it('[BH-login-027] 공지는 outbox 토픽 auth.break_glass — 업무 키 = 감사 행 id(한 번만), 본문 모양 검사(알림 토픽 목록은 그대로 — worker 처리기는 303)', () => {
+    expect(NOTIFY_TOPICS).not.toContain('auth.break_glass');
+    expect(OUTBOX_TOPICS).toContain('auth.break_glass');
+    const p = { userId: 'tadm', name: '관리자', why: 'SSO 서버 응답 없음', auditId: '123', at: '2026-12-13T00:00:00Z' };
+    expect(breakGlassOutbox(p)).toEqual({ bizKey: 'break-glass:123', topic: 'auth.break_glass', payload: p });
+    expect(parseBreakGlassPayload(p)).toEqual(p);
+    expect(parseBreakGlassPayload({ ...p, why: '' })).toBeNull();
+    expect(parseBreakGlassPayload(null)).toBeNull();
+  });
+  it('[BH-login-004] 실패 배너 문구 = 목업 58줄 · 오류 ID 모양 E-YYYYMMDD-XXXX', () => {
+    expect(SSO_FAIL_BANNER).toBe('SSO 인증에 실패했습니다. 다시 시도하거나 기관 IT 지원(내선 1234)에 문의하세요.');
+    const id = ssoErrorId(new Date('2026-11-18T01:00:00Z'), 'sso1');
+    expect(id).toBe('E-20261118-SSO1');
+    expect(isSsoErrorId(id)).toBe(true);
+    expect(ssoErrorId(new Date('2026-11-18T16:00:00Z'), 'AB12CD')).toBe('E-20261119-AB12CD'); // KST 날짜
+    for (const bad of ['E-2026111-SSO1', 'E-20261118-ss', 'X-20261118-SSO1', 'E-20261118-<b>']) expect(isSsoErrorId(bad), bad).toBe(false);
+    expect(() => ssoErrorId(new Date(), 'no!')).toThrow();
+  });
+  it('[BH-login-004][BH-login-023] 돌아오기 주소 — 중지 · 기한 만료는 그 문구, 나머지는 일반 실패 배너 + 오류 ID(원인은 감사에만)', () => {
+    expect(SSO_FAIL_REASONS).toContain('replay');
+    expect(ssoFailReturn('stopped')).toBe('stopped');
+    expect(ssoFailReturn('account_expired')).toBe('expired');
+    for (const r of SSO_FAIL_REASONS.filter((x) => x !== 'stopped' && x !== 'account_expired')) expect(ssoFailReturn(r), r).toBe('1');
+    expect(ssoFailPath('signature', 'E-20261118-SSO1')).toBe('/login?fail=1&err=E-20261118-SSO1');
+    expect(ssoFailPath('stopped', 'E-20261118-SSO2')).toBe('/login?fail=stopped&err=E-20261118-SSO2');
+    expect(() => ssoFailPath('state', 'bad')).toThrow();
+  });
+  it('돌아갈 화면 주소(RelayState · returnTo)는 같은 출처 경로만 — 다른 사이트 · 스킴 · 역슬래시 · 로그인 화면은 거절', () => {
+    for (const ok of ['/', '/model?area=rq#e1', '/approvals']) expect(isSafeReturnPath(ok), ok).toBe(true);
+    for (const bad of ['//evil.example', 'https://evil.example', '/\\evil', 'javascript:alert(1)', '', '/login', '/login?fail=1', `/${'a'.repeat(300)}`, '/a b']) expect(isSafeReturnPath(bad), bad).toBe(false);
+  });
+});
+
+describe('T-P4-301 오류 코드 · 문구', () => {
+  it('[BH-login-026] AUTH_SSO_ONLY — 403 · 목업 91줄 문구', () => {
+    expect(ERRORS.AUTH_SSO_ONLY).toMatchObject({ area: 'auth', status: 403, key: 'error.auth.ssoOnly' });
+    expect(apiError('AUTH_SSO_ONLY').message).toBe('지금은 SSO 로그인만 허용됩니다. 비상 로그인은 관리자만 할 수 있습니다');
+    expect(checkMessage('error.auth.ssoOnly')).toEqual([]);
+  });
+  it('[BH-login-029] SESSION_PASSWORD_EXPIRED — 403 · 실패 문구 형식(변경 전용 세션의 다른 요청)', () => {
+    expect(ERRORS.SESSION_PASSWORD_EXPIRED).toMatchObject({ area: 'session', status: 403, key: 'error.session.passwordExpired' });
+    expect(apiError('SESSION_PASSWORD_EXPIRED', { days: 90 }).message).toBe('요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 먼저 정하세요');
+    expect(checkMessage('error.session.passwordExpired')).toEqual([]);
+    expect(pwExpiredText(90)).toBe('비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 정하세요.');
+  });
+  it('[BH-_shell-061] 세션 만료 알림 · 이어 가기 문구 = 목업 app.js 3848줄 · 동작 목록', () => {
+    expect(sessionWarnText(5, 25)).toBe('5분 뒤 세션이 끝납니다 — 25분 동안 입력이 없었습니다. 계속 쓰려면 [계속 쓰기]를 누르세요(아무 입력이나 해도 이어집니다).');
+    expect(sessionWarnText(0.2, 25)).toMatch(/^1분 뒤/);
+    expect(sessionKeepText(25)).toBe('세션을 이어 갑니다 — 다시 25분 동안 입력이 없으면 알립니다');
+  });
+});
+
+describe('T-P4-301 SMTP 설정 · 메일 outbox', () => {
+  it('[F-779] SMTP 서버 칸(목업 ‘mail.kda.go.kr:587’)을 호스트 · 포트로 — 포트 없으면 587 · 보안 기본값은 포트로', () => {
+    expect(parseSmtpServer('mail.kda.go.kr:587')).toEqual({ host: 'mail.kda.go.kr', port: 587 });
+    expect(parseSmtpServer(' mail.kda.go.kr ')).toEqual({ host: 'mail.kda.go.kr', port: 587 });
+    expect(parseSmtpServer('10.1.2.3:25')).toEqual({ host: '10.1.2.3', port: 25 });
+    for (const bad of ['', 'mail:0', 'mail:70000', 'ma il:25', 'mail:x', 'http://mail']) expect(parseSmtpServer(bad), bad).toBeNull();
+    expect([smtpSecurityFor(465), smtpSecurityFor(587), smtpSecurityFor(25), smtpSecurityFor(2525)]).toEqual(['tls', 'starttls', 'none', 'starttls']);
+  });
+  it('[F-779] 메일 설정 본문 — 발신 주소 형식 · 비밀번호는 참조만(값 거절) · 끄기 = host null', () => {
+    const ok = { host: 'mail.kda.go.kr', port: 587, security: 'starttls', from: 'NeoDB@KDA.go.kr', user: 'neodb', passwordRef: 'env:SMTP_PASSWORD' };
+    expect(parseOrgMail(ok)).toEqual({ ok: true, value: { ...ok, from: 'neodb@kda.go.kr' } });
+    expect(parseOrgMail({ host: null })).toEqual({ ok: true, value: { host: null, port: null, security: null, from: null, user: null, passwordRef: null } });
+    expect(parseOrgMail({ ...ok, passwordRef: 'hunter2' })).toMatchObject({ ok: false, field: 'passwordRef', code: 'VALIDATION_FORMAT' });
+    expect(parseOrgMail({ ...ok, password: 'hunter2' })).toMatchObject({ ok: false, code: 'VALIDATION_MALFORMED' });
+    expect(parseOrgMail({ ...ok, from: 'neodb@' })).toMatchObject({ ok: false, field: 'from' });
+    expect(parseOrgMail({ ...ok, from: '' })).toMatchObject({ ok: false, field: 'from', code: 'VALIDATION_REQUIRED_INPUT' });
+    expect(parseOrgMail({ ...ok, port: 0 })).toMatchObject({ ok: false, field: 'port' });
+    expect(parseOrgMail({ ...ok, security: 'ssl' })).toMatchObject({ ok: false, field: 'security' });
+    expect(parseOrgMail({ ...ok, host: 'bad host' })).toMatchObject({ ok: false, field: 'host' });
+    expect(parseOrgMail({ ...ok, user: undefined, passwordRef: undefined })).toMatchObject({ ok: true, value: { user: null, passwordRef: null } });
+  });
+  it('[N-07] 메일 토픽 = 결재선 · 확인 요청, 상태 · 재시도 · 업무 키(받는 사람마다 한 통)', () => {
+    expect([...MAIL_TOPICS]).toEqual(['appr.line', 'admin.confirm']);
+    expect([...MAIL_STATUSES]).toEqual(['queued', 'sent', 'failed']);
+    expect(MAIL_RETRY).toEqual({ limit: 5, delaySec: 60, backoff: true });
+    expect(mailBizKey('admin.confirm', 'AR-001', 'towner')).toBe('mail:admin.confirm:AR-001:towner');
+    expect(OUTBOX_TOPICS).toContain('org.admin_request');
+    expect(mailBizKey('appr.line', 'D'.repeat(300), 'u').length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('T-P4-301 만료 정기 작업 이름', () => {
+  it('작업 이름 · 주기(UTC cron — 목업 ops-status 113줄: 사용 기한 만료 매일 00:05 KST · 관리 변경 확인 만료 매시 정각) · 알림 일수', () => {
+    expect(EXPIRY_JOBS).toEqual({ usersExpire: 'iam.users_expire', adminRequestsExpire: 'org.admin_requests_expire', delegationsEnd: 'iam.delegations_end', expiryNotice: 'iam.expiry_notice', mailSend: 'notify.mail_send' });
+    expect(EXPIRY_JOB_CRONS).toEqual({ 'iam.users_expire': '5 15 * * *', 'org.admin_requests_expire': '0 * * * *', 'iam.delegations_end': '10 15 * * *', 'iam.expiry_notice': '0 0 * * *', 'notify.mail_send': '* * * * *' });
+    expect([...EXPIRY_NOTICE_DAYS]).toEqual([30, 7, 1]);
+    expect(SESS_REV_CHANNEL).toBe('iam_sess_rev');
+  });
+});

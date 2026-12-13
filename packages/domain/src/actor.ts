@@ -65,11 +65,16 @@ export interface ActorExemptOperation {
  * | authLogout (POST, @session) | 제외 | 세션을 끝내는 요청 — 계정이 바뀌어 있어도 로그아웃은 막지 않는다(막으면 세션이 남는다 · 화면은 어차피 로그인으로 간다) |
  * | authChangePassword (POST, @session) | **대상** | 계정을 바꾸지 않고 그 계정의 비밀번호를 바꾼다 — 다른 탭에서 계정이 바뀌었으면 새 계정 비밀번호를 바꾸게 되므로 확인한다. 변경 전용 세션도 화면은 `/auth/me` id를 안다 |
  * | authGetMe (GET, @session) | 해당 없음 | 읽기(GET) — 대상 메서드가 아니다. 화면이 계정 바뀜을 알아채는 요청 |
+ * | authBreakGlass (POST, @public — T-P4-301) | 제외 | 비상 로그인 — 로그인과 같다(요청 전에는 계정이 없다) |
+ * | authSsoSamlAcs (POST, @public — T-P4-301) | 제외 | SAML 돌아오기 — IdP 사이트에서 오는 폼 POST라 화면 헤더가 있을 수 없다(RelayState · 흐름 쿠키 · 서명 · 재생 막기로 확인) |
+ * 두 줄은 auth-sso 조각(T-P4-301)의 operation이다 — 앱 문서에 실리기 전에는 contract/open-operations.json 대신 api-client test/fixtures/auth-sso.open-operations.json에 있다(302가 옮긴다).
  * 권한 id가 붙은 쓰기 operation은 모두 대상이다.
  */
 export const ACTOR_EXEMPT_OPERATIONS: readonly ActorExemptOperation[] = [
   { operationId: 'authLogin', method: 'POST', path: '/api/v1/auth/login', reason: '로그인 — 요청 전에는 계정이 없다(세션을 만들고, 다른 계정으로 바꿔 로그인하는 요청)' },
   { operationId: 'authLogout', method: 'POST', path: '/api/v1/auth/logout', reason: '로그아웃 — 세션을 끝내는 요청, 계정이 바뀌어 있어도 막지 않는다(막으면 세션이 남는다)' },
+  { operationId: 'authBreakGlass', method: 'POST', path: '/api/v1/auth/break-glass', reason: '관리자 비상 로그인(T-P4-301) — 로그인과 같다(요청 전에는 계정이 없다)' },
+  { operationId: 'authSsoSamlAcs', method: 'POST', path: '/api/v1/auth/sso/saml/acs', reason: 'SAML 돌아오기(T-P4-301) — IdP 사이트에서 오는 폼 POST라 화면의 행위자 헤더가 있을 수 없다(흐름 쿠키 · 서명 · 재생 막기로 확인)' },
 ];
 
 /** 대상 메서드인가(대소문자 무시) */
