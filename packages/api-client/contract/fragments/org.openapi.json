@@ -3,7 +3,7 @@
   "info": {
     "title": "NeoDB API — org 계약 조각(T-P4-101)",
     "version": "0.0.0",
-    "description": "설정 › 기관(기관 정보 · 사업) · 사업 종료 인계 · 관리 변경 확인 요청(결재 정책 느슨해짐 · 높은 역할 부여 · 담당 넓히기 · 이름 · 부서 수정) · 역할 변경 영향. 목업 settings.html 58 · 767 ~ 815줄 · approvals.html 219 ~ 245줄(확인 요청 탭) · mypage.html 192 ~ 205줄 · app.js 1467 ~ 1478줄. 결정 D-017 · D-123 ⑥ ⑦. 판정 = @neodb/rules org.ts(policyLoosening · highRoleGate · adminConfirmDeny · adminRequestNext · adminRequestStale · roleChangeImpact · projectClosePlan), 값 · 문구 = @neodb/domain org.ts. **권한 상승 통제**: 정책 · 역할 · 담당을 바꾸는 모든 저장 경로(approvalsUpdatePolicy · catalogUpdateSystem · iamCreateUser · iamUpdateUser)는 바로 적용하지 않고 이 요청을 만든다 — 높은 역할(domain HIGH_ROLES) 부여 · 담당 시스템 · 할당 영역 넓히기는 rules highRoleGate(kind confirm → AdminRequest role_grant · role_widen, applyNow만 저장 · 응답 adminRequest), D-017 임시 동작(409 needs_owner_confirm)은 이 흐름으로 바뀐다 — 예외는 기관 담당자 0명일 때 첫 기관 담당자 한 명(gate boot, 감사 ‘첫 기관 담당자 지정’). 확인 대기 역할은 iam.user_roles에 없으므로 결재 판정 밖이다. 확인 · 거절은 기관 담당자(admin.confirm — 정책 · 역할) · Admin(users — 이름 · 부서)만, 신청자 · 받는 사람은 못 한다(403 FORBIDDEN detail.reason self_request · self_target). 기한 = 신청 + 설정값(환경 변수 NEODB_ADMIN_REQUEST_TTL_DAYS, 기본 7일 — D-123 ⑥), 지나면 worker(T-P4-303)가 expired로 바꾸고, 그 전에도 확인 · 거절 · 취소 요청이 오면 expired로 저장한 뒤 409 already_decided. 감사: 요청 만들기 ‘관리 변경 확인 요청’ · 확인 ‘관리 변경 확인 — 적용’ · 거절 ‘관리 변경 거절’ · 취소 ‘관리 변경 확인 요청 취소’ · 시작 값 바뀜 ‘관리 변경 적용 안 함 — 값이 바뀜’(관리 구분, 목업 approvals.html 237 · 241줄). 알림(appr — 확인할 사람 · res — 신청자 · 받는 사람)과 메일(N-07)은 102 · 301."
+    "description": "설정 › 기관(기관 정보 · 사업) · 사업 종료 인계 · 관리 변경 확인 요청(결재 정책 느슨해짐 · 높은 역할 부여 · 담당 넓히기 · 이름 · 부서 수정) · 역할 변경 영향. 목업 settings.html 58 · 767 ~ 815줄 · approvals.html 219 ~ 245줄(확인 요청 탭) · mypage.html 192 ~ 205줄 · app.js 1467 ~ 1478줄. 결정 D-017 · D-123 ⑥ ⑦. 판정 = @neodb/rules org.ts(policyLoosening · highRoleGate · adminConfirmDeny · adminRequestNext · adminRequestStale · profileWithdrawCheck · roleChangeImpact · projectClosePlan), 값 · 문구 = @neodb/domain org.ts. **권한 상승 통제**: 정책 · 역할 · 담당을 바꾸는 모든 저장 경로(approvalsUpdatePolicy · catalogUpdateSystem · iamCreateUser · iamUpdateUser)는 바로 적용하지 않고 이 요청을 만든다 — 높은 역할(domain HIGH_ROLES) 부여 · 담당 시스템 · 할당 영역 넓히기는 rules highRoleGate(kind confirm → AdminRequest role_grant · role_widen, applyNow만 저장 · 응답 adminRequest), D-017 임시 동작(409 needs_owner_confirm)은 이 흐름으로 바뀐다 — 예외는 기관 담당자 0명일 때 첫 기관 담당자 한 명(gate boot, 감사 ‘첫 기관 담당자 지정’). 확인 대기 역할은 iam.user_roles에 없으므로 결재 판정 밖이다. 확인 · 거절은 기관 담당자(admin.confirm — 정책 · 역할) · Admin(users — 이름 · 부서)만, 신청자 · 받는 사람은 못 한다(403 FORBIDDEN detail.reason self_request · self_target). 기한 = 신청 + 설정값(환경 변수 NEODB_ADMIN_REQUEST_TTL_DAYS, 기본 7일 — D-123 ⑥), 지나면 worker(T-P4-303)가 expired로 바꾸고, 그 전에도 확인 · 거절 · 취소 요청이 오면 expired로 저장한 뒤 409 already_decided. 감사: 요청 만들기 ‘관리 변경 확인 요청’ · 확인 ‘관리 변경 확인 — 적용’ · 거절 ‘관리 변경 거절’ · 취소 ‘관리 변경 확인 요청 취소’ · 시작 값 바뀜 ‘관리 변경 적용 안 함 — 값이 바뀜’(관리 구분, 목업 approvals.html 237 · 241줄). 알림(appr — 확인할 사람 · res — 신청자 · 받는 사람)과 메일(N-07)은 102 · 301."
   },
   "paths": {
     "/api/v1/org/info": {
@@ -214,6 +214,13 @@
                       "code": "VALIDATION_FORMAT",
                       "message": "저장하지 않았습니다. 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
                       "field": "name"
+                    }
+                  },
+                  "ifMatch": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. If-Match가 없습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "If-Match"
                     }
                   }
                 }
@@ -747,6 +754,7 @@
           "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_MALFORMED",
+          "VALIDATION_REQUIRED_INPUT",
           "SERVER_AUDIT_FAILED",
           "VALIDATION_FORMAT",
           "NOT_FOUND",
@@ -825,6 +833,13 @@
                       "code": "VALIDATION_FORMAT",
                       "message": "저장하지 않았습니다. 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
                       "field": "name"
+                    }
+                  },
+                  "ifMatch": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. If-Match가 없습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "If-Match"
                     }
                   }
                 }
@@ -1234,6 +1249,13 @@
                       "code": "VALIDATION_FORMAT",
                       "message": "저장하지 않았습니다. 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
                       "field": "name"
+                    }
+                  },
+                  "ifMatch": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. If-Match가 없습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "If-Match"
                     }
                   }
                 }
@@ -1804,7 +1826,7 @@
           "org"
         ],
         "summary": "확인하고 적용(BH-approvals-151)",
-        "description": "권한: 종류별 — 정책 · 역할 = admin.confirm, 이름 · 부서 = users(rules adminConfirmPerm). 한 트랜잭션: 요청 · 대상(정책 행 · 계정) 잠금 → rules adminConfirmDeny(신청자 · 받는 사람 · 권한 — 403 FORBIDDEN detail.reason) → rules adminRequestNext(confirm, stale = rules adminRequestStale(kind, before, 지금 값, 오늘)) → ok면 after 적용(정책 = rules applyPolicyLoosen으로 새 판 · 시스템 final_model, 역할 = user_roles · user_systems · user_areas를 after로, 이름 · 부서 = users.name · org) + 역할이면 대상 sess_rev 올림 → stale이면 적용하지 않고 status stale(200, applied false — 신청자에게 ‘적용 안 함 — 값이 바뀜’ 알림). 끝난 요청 · 기한 지남은 409 CONFLICT_STATE(detail { reason: already_decided, status }).",
+        "description": "권한: 종류별 — 정책 · 역할 = admin.confirm, 이름 · 부서 = users(rules adminConfirmPerm). 한 트랜잭션: 요청 · 대상(정책 행 · 계정) 잠금 → rules adminConfirmDeny(신청자 · 받는 사람 · 권한 — 403 FORBIDDEN detail.reason) → rules adminRequestNext(confirm, stale = rules adminRequestStale(kind, before, 지금 값, 오늘)) → ok면 after 적용(정책 = rules applyPolicyLoosen으로 새 판 · 시스템 final_model, 역할 = user_roles · user_systems · user_areas를 after로, 이름 · 부서 = users.name · org) + 역할이면 대상 sess_rev 올림 → stale이면 적용하지 않고 status stale + 감사 기록(‘적용 안 함 — 값이 바뀜’)을 저장(커밋)한 뒤 409 CONFLICT_STATE(detail { reason: stale, status: stale } — 신청자에게 ‘적용 안 함 — 값이 바뀜’ 알림, 화면은 ‘다른 변경이 먼저 반영돼 적용하지 않았습니다’ · TP4101-01 · D-130 ④). 끝난 요청 · 기한 지남은 409 CONFLICT_STATE(detail { reason: already_decided, status }).",
         "x-perm": [
           "admin.confirm",
           "users"
@@ -1820,6 +1842,7 @@
           "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_MALFORMED",
+          "VALIDATION_REQUIRED_INPUT",
           "SERVER_AUDIT_FAILED",
           "NOT_FOUND",
           "CONFLICT_STATE",
@@ -1838,7 +1861,7 @@
         ],
         "responses": {
           "200": {
-            "description": "처리함 — applied false면 시작 값이 바뀌어 적용하지 않음(status stale)",
+            "description": "확인하고 적용함(status ok, applied true)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1903,6 +1926,13 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "ifMatch": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. If-Match가 없습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "If-Match"
                     }
                   }
                 }
@@ -2049,6 +2079,16 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
                     }
+                  },
+                  "stale": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "적용하지 않았습니다. 요청한 뒤 다른 변경이 먼저 반영됐습니다. 최신 상태로 다시 불러오세요",
+                      "detail": {
+                        "reason": "stale",
+                        "status": "stale"
+                      }
+                    }
                   }
                 }
               }
@@ -2172,6 +2212,13 @@
                       "code": "VALIDATION_FORMAT",
                       "message": "저장하지 않았습니다. 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
                       "field": "name"
+                    }
+                  },
+                  "ifMatch": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. If-Match가 없습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "If-Match"
                     }
                   }
                 }
@@ -2354,6 +2401,7 @@
           "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN_STALE_PERMISSION",
           "VALIDATION_MALFORMED",
+          "VALIDATION_REQUIRED_INPUT",
           "SERVER_AUDIT_FAILED",
           "NOT_FOUND",
           "CONFLICT_STATE",
@@ -2393,6 +2441,13 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "ifMatch": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. If-Match가 없습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "If-Match"
                     }
                   }
                 }
@@ -3291,7 +3346,7 @@
           "org"
         ],
         "summary": "내 이름 · 부서 수정 요청 취소(목업 pr-cancel)",
-        "description": "자기 자신 대상 — 세션 사용자의 대기 중 profile 요청 하나(경로에 id 없음). If-Match = 화면에 보인 요청의 rev — 그사이 바뀌었으면 409 CONFLICT_STALE_REVISION(‘요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다’, F11-03). 없으면 404. 감사 ‘이름 · 부서 수정 요청 취소’.",
+        "description": "자기 자신 대상 — 세션 사용자의 대기 중 profile 요청 하나(경로에 id 없음). 화면에 보인 요청의 id(쿼리 requestId) + rev(If-Match)를 함께 본다(F11-05 · TP4101-02 — 새 요청도 rev 1에서 시작하므로 rev만으로는 끝난 요청 A의 화면에서 새 요청 B를 취소할 수 있다). 판정 = rules profileWithdrawCheck(지금 대기 요청, { id, rev }): not_found → 404, request_changed(다른 요청) → 409 CONFLICT_STATE(detail { reason: request_changed } — ‘요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다’), stale_revision → 409 CONFLICT_STALE_REVISION(같은 문구, F11-03). requestId가 없으면 400 VALIDATION_REQUIRED_INPUT(field requestId). 감사 ‘이름 · 부서 수정 요청 취소’.",
         "x-perm": "@session",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -3302,12 +3357,16 @@
           "SESSION_ORIGIN_MISMATCH",
           "SESSION_ACTOR_MISMATCH",
           "VALIDATION_MALFORMED",
+          "VALIDATION_REQUIRED_INPUT",
           "SERVER_AUDIT_FAILED",
           "NOT_FOUND",
           "CONFLICT_STATE",
           "CONFLICT_STALE_REVISION"
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/ProfileRequestId"
+          },
           {
             "$ref": "#/components/parameters/IfMatch"
           },
@@ -3338,6 +3397,20 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "ifMatch": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. If-Match가 없습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "If-Match"
+                    }
+                  },
+                  "requestId": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "처리하지 않았습니다. 취소할 요청이 정해지지 않았습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "field": "requestId"
                     }
                   }
                 }
@@ -3444,6 +3517,15 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
                     }
+                  },
+                  "requestChanged": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "처리하지 않았습니다. 요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다",
+                      "detail": {
+                        "reason": "request_changed"
+                      }
+                    }
                   }
                 }
               }
@@ -3499,6 +3581,16 @@
           "format": "uuid"
         },
         "description": "관리 변경 확인 요청 id"
+      },
+      "ProfileRequestId": {
+        "name": "requestId",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "화면에 보인 내 이름 · 부서 수정 요청 id(orgGetMyProfileRequest의 id) — If-Match(rev)와 함께 본다(F11-05)"
       },
       "ActorId": {
         "name": "X-NeoDB-Actor",
@@ -4338,7 +4430,7 @@
           },
           "applied": {
             "type": "boolean",
-            "description": "true = after를 적용함(status ok). 거절 · 시작 값 바뀜(stale)은 false"
+            "description": "true = after를 적용함(확인 — status ok). 거절은 false. 시작 값 바뀜(stale)은 200이 아니라 409 CONFLICT_STATE(detail.reason stale)"
           }
         }
       },

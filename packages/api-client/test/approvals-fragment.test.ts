@@ -114,7 +114,7 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
   it('[MD-41][F-322] 결재 정책 — settings 조회 · 수정(If-Match = 정책 판) · 느슨해지는 변경은 관리 변경 확인 요청(T-P4-101), 확인할 사람이 없으면 409', () => {
     expect((op('approvalsUpdatePolicy').parameters ?? []).map((p) => p.$ref)).toContain('#/components/parameters/IfMatch');
     expect(doc.components.schemas.ApprovalPolicyUpdate.required).toEqual(['finalDict', 'selfAppr', 'why']);
-    expect(op('approvalsUpdatePolicy').description).toMatch(/policyLoosening.*AdminRequest.*no_confirmer/);
+    expect(op('approvalsUpdatePolicy').description).toMatch(/policyUpdateLoosening.*AdminRequest.*no_confirmer/);
     expect(op('approvalsUpdatePolicy')['x-errors']).toContain('CONFLICT_STATE');
     expect(Object.keys(doc.components.schemas.ApprovalPolicy.properties ?? {})).toEqual(['ver', 'finalDict', 'selfAppr', 'updatedAt', 'updatedBy']);
   });

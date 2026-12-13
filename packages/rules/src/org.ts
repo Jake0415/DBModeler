@@ -49,6 +49,14 @@ export function policyLoosening(before: OrgPolicy, after: OrgPolicy): { loosen: 
   return { loosen: Object.keys(la).length ? { before: lb, after: la } : null, applyNow };
 }
 
+/**
+ * 결재 정책 저장(approvalsUpdatePolicy — 본문 = finalDict · selfAppr, finalModel 없음)의 느슨해짐 판정(TP4101-03).
+ * 지금 정책에 본문 칸만 덮어쓴 값으로 policyLoosening을 부른다 — 시스템별 모델 확정 최종 승인(finalModel)은 그대로 보존된다.
+ */
+export function policyUpdateLoosening(cur: OrgPolicy, body: { finalDict: boolean; selfAppr: boolean }): ReturnType<typeof policyLoosening> {
+  return policyLoosening(cur, { ...cur, finalModel: { ...cur.finalModel }, finalDict: body.finalDict, selfAppr: body.selfAppr });
+}
+
 /** 요청 제목의 ‘무엇’(목업 what) — sysName: 시스템 코드 → 이름(없으면 코드) */
 export function policyLoosenWhat(l: { before: PolicyLoosenR; after: PolicyLoosenR }, sysName: Readonly<Record<string, string>>): string {
   const off = Object.keys(l.after.finalModel ?? {});
@@ -150,13 +158,15 @@ export const adminConfirmersOf = (ctx: RulesCtx, r: AdminRequestWho): Actor[] =>
 export type AdminRequestNextR =
   | { ok: true; to: Exclude<AdminRequestStatusR, 'wait'> }
   /** already_decided(409 — to: 'expired'면 기한이 지나 자동 취소로 저장한 뒤) · not_due(기한 전 자동 취소 — worker만) · not_requester(403) · 확인 불가 이유(403) */
-  | { ok: false; error: 'already_decided' | 'not_due' | 'not_requester' | AdminRequestDenyR; to?: 'expired' };
+  /** stale(TP4101-01 · D-130 ④) = 시작 값이 바뀜 — 서버는 status stale + 감사 기록을 저장한 뒤 409 CONFLICT_STATE(detail { reason: stale, status: stale }) */
+  | { ok: false; error: 'already_decided' | 'not_due' | 'not_requester' | AdminRequestDenyR; to?: 'expired' }
+  | { ok: false; error: 'stale'; to: 'stale' };
 
 /**
  * 상태 머신 — wait에서만 움직인다(아래 표). now · until = ISO 시각. 서버는 대상 행을 잠근 뒤 이 함수로 판정한다.
  * | 지금 | 동작 | 조건 | 다음 |
  * | wait | confirm | 확인 가능(deny null) · 시작 값 그대로 | ok(적용) |
- * | wait | confirm | 확인 가능 · 시작 값 바뀜(adminRequestStale) | stale(적용 안 함) |
+ * | wait | confirm | 확인 가능 · 시작 값 바뀜(adminRequestStale) | stale로 저장(적용 안 함) + 409 CONFLICT_STATE stale |
  * | wait | reject | 확인 가능(사유 필수 — 서버 입력 검사) | no |
  * | wait | withdraw | 신청자 | withdrawn |
  * | wait | expire | now ≥ until(worker) | expired |
@@ -171,7 +181,18 @@ export function adminRequestNext(r: { status: AdminRequestStatusR; until: string
   if (a === 'withdraw') return o.isRequester ? { ok: true, to: 'withdrawn' } : { ok: false, error: 'not_requester' };
   if (o.deny) return { ok: false, error: o.deny };
   if (a === 'reject') return { ok: true, to: 'no' };
-  return { ok: true, to: o.stale ? 'stale' : 'ok' };
+  return o.stale ? { ok: false, error: 'stale', to: 'stale' } : { ok: true, to: 'ok' };
+}
+
+/**
+ * 내 이름 · 부서 수정 요청 취소(orgWithdrawMyProfileRequest — F11-05 · TP4101-02): 화면이 본 요청 id(쿼리 requestId)와 rev(If-Match)를 함께 본다.
+ * cur = 지금 대기 중인 내 요청(없으면 null). not_found → 404, request_changed(다른 요청 — 끝난 요청 A의 화면에서 새 요청 B) → 409 CONFLICT_STATE detail { reason: request_changed },
+ * stale_revision → 409 CONFLICT_STALE_REVISION. 요청 id가 rev보다 먼저다(새 요청도 rev 1에서 시작하므로).
+ */
+export function profileWithdrawCheck(cur: { id: string; rev: number } | null, seen: { id: string; rev: number }): 'ok' | 'not_found' | 'request_changed' | 'stale_revision' {
+  if (!cur) return 'not_found';
+  if (cur.id !== seen.id) return 'request_changed';
+  return cur.rev === seen.rev ? 'ok' : 'stale_revision';
 }
 
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');

@@ -130,4 +130,28 @@ describe('T-P4-101 org 스키마(0036)', () => {
     expect(await q("update org.info set dict_name = 'KDA 사전', rev = rev + 1, updated_at = now() where id = 1")).toBe('ok');
     expect(await q("delete from org.info")).toBe('42501');
   });
+  // 마지막에 둔다 — 성공하면 org 스키마를 지운다
+  it('[TP4101-05] 되돌리기(rollback/0036-down.sql) — 마지막 적용이 0036(시각 · 해시)이 아니면 아무것도 바꾸지 않고 멈춘다, 맞으면 org를 떼고 기록을 뺀다', async () => {
+    const sql = readFileSync(fileURLToPath(new URL('../../rollback/0036-down.sql', import.meta.url)), 'utf8');
+    const run = async (): Promise<string> => {
+      const c = await owner.pool.connect();
+      try { await c.query(sql); return 'ok'; } catch (e) { await c.query('ROLLBACK'); return String((e as Error).message); } finally { c.release(); }
+    };
+    const orgExists = async () => (await owner.pool.query("select count(*)::int n from information_schema.schemata where schema_name = 'org'")).rows[0].n as number;
+    const last = async () => (await owner.pool.query('select hash, created_at::text c from drizzle.__drizzle_migrations order by created_at desc limit 1')).rows[0] as { hash: string; c: string };
+    const real = await last();
+    // 0036 뒤에 다른 마이그레이션이 적용된 DB
+    await owner.pool.query("insert into drizzle.__drizzle_migrations (hash, created_at) values ('later', 9999999999999)");
+    expect(await run()).toMatch(/0036/);
+    expect(await orgExists()).toBe(1);
+    expect(await owner.pool.query("delete from drizzle.__drizzle_migrations where hash = 'later'")).toBeTruthy();
+    // 시각은 같고 해시가 다른 0036(다른 파일)
+    await owner.pool.query("update drizzle.__drizzle_migrations set hash = 'other' where created_at = $1", [real.c]);
+    expect(await run()).toMatch(/0036/);
+    expect(await orgExists()).toBe(1);
+    await owner.pool.query("update drizzle.__drizzle_migrations set hash = $1 where created_at = $2", [real.hash, real.c]);
+    expect(await run()).toBe('ok');
+    expect(await orgExists()).toBe(0);
+    expect((await last()).c).not.toBe(real.c);
+  });
 });

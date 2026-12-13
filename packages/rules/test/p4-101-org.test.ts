@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADMIN_REQUEST_ACTIONS, ADMIN_REQUEST_KINDS, ADMIN_REQUEST_STATUSES, HIGH_ROLES, type Actor, type ApprovalDoc } from '@neodb/domain';
 import {
   ADMIN_REQUEST_ACTIONS_R, ADMIN_REQUEST_KINDS_R, ADMIN_REQUEST_STATUSES_R, HIGH_ROLES_R, adminConfirmDeny, adminConfirmPerm, adminConfirmersOf, adminRequestNext, adminRequestStale,
-  applyPolicyLoosen, canConfirmAdminRequest, countsAsActiveOwner, highRoleGate, isHighRole, isProjectHeir, pendingGrantOf, policyLoosening, policyLoosenWhat, projectClosePlan,
+  applyPolicyLoosen, canConfirmAdminRequest, countsAsActiveOwner, highRoleGate, isHighRole, isProjectHeir, pendingGrantOf, policyLoosening, policyLoosenWhat, policyUpdateLoosening, profileWithdrawCheck, projectClosePlan,
   riskyCombo, roleChangeImpact, type RulesCtx,
 } from '../src/index.js';
 
@@ -119,7 +119,7 @@ describe('T-P4-101 확인할 수 있는 사람 · 상태 전이(BH-approvals-143
     const w = { status: 'wait' as const, until: '2026-12-20T00:00:00.000Z' };
     const now = '2026-12-13T00:00:00.000Z';
     expect(adminRequestNext(w, 'confirm', { now, deny: null, isRequester: false, stale: false })).toEqual({ ok: true, to: 'ok' });
-    expect(adminRequestNext(w, 'confirm', { now, deny: null, isRequester: false, stale: true })).toEqual({ ok: true, to: 'stale' });
+    expect(adminRequestNext(w, 'confirm', { now, deny: null, isRequester: false, stale: true })).toEqual({ ok: false, error: 'stale', to: 'stale' }); // TP4101-01 — stale 저장 + 감사 뒤 409 CONFLICT_STATE(D-130 ④)
     expect(adminRequestNext(w, 'reject', { now, deny: null, isRequester: false })).toEqual({ ok: true, to: 'no' });
     expect(adminRequestNext(w, 'confirm', { now, deny: 'self_request', isRequester: true })).toEqual({ ok: false, error: 'self_request' });
     expect(adminRequestNext(w, 'reject', { now, deny: 'no_perm', isRequester: false })).toEqual({ ok: false, error: 'no_perm' });
@@ -130,6 +130,28 @@ describe('T-P4-101 확인할 수 있는 사람 · 상태 전이(BH-approvals-143
     expect(adminRequestNext(w, 'expire', { now: late, deny: null, isRequester: false })).toEqual({ ok: true, to: 'expired' });
     for (const a of ['confirm', 'reject', 'withdraw'] as const) expect(adminRequestNext(w, a, { now: late, deny: null, isRequester: true })).toEqual({ ok: false, error: 'already_decided', to: 'expired' });
     for (const s of ['ok', 'no', 'withdrawn', 'expired', 'stale'] as const) for (const a of ADMIN_REQUEST_ACTIONS_R) expect(adminRequestNext({ ...w, status: s }, a, { now, deny: null, isRequester: true })).toEqual({ ok: false, error: 'already_decided' });
+  });
+});
+
+describe('T-P4-101 수정 1 — 결재 정책 저장 본문 · 이름 · 부서 요청 취소', () => {
+  it('[TP4101-03] approvalsUpdatePolicy 본문(finalDict · selfAppr — finalModel 없음)은 지금 정책에 덮어써 판정하고 시스템별 최종 승인 설정을 보존한다', () => {
+    const cur = { finalDict: true, finalModel: { ERP: false, RQMS: true }, selfAppr: false };
+    expect(policyUpdateLoosening(cur, { finalDict: true, selfAppr: false })).toEqual({ loosen: null, applyNow: { finalDict: true, finalModel: { ERP: false }, selfAppr: false } });
+    expect(policyUpdateLoosening(cur, { finalDict: false, selfAppr: true })).toEqual({
+      loosen: { before: { finalDict: true, selfAppr: false }, after: { finalDict: false, selfAppr: true } },
+      applyNow: { finalDict: true, finalModel: { ERP: false }, selfAppr: false },
+    });
+    // 조이기는 바로 — 시스템별 꺼짐(ERP)은 그대로
+    expect(policyUpdateLoosening({ finalDict: false, finalModel: { ERP: false }, selfAppr: true }, { finalDict: true, selfAppr: false }).applyNow).toEqual({ finalDict: true, finalModel: { ERP: false }, selfAppr: false });
+    // 원본은 바꾸지 않는다
+    expect(cur).toEqual({ finalDict: true, finalModel: { ERP: false, RQMS: true }, selfAppr: false });
+  });
+  it('[TP4101-02][F11-05] 이름 · 부서 요청 취소 — 요청 id와 rev를 함께 본다(끝난 요청 A 화면에서 새 요청 B를 취소하지 못함)', () => {
+    const b = { id: 'B', rev: 1 };
+    expect(profileWithdrawCheck(b, { id: 'B', rev: 1 })).toBe('ok');
+    expect(profileWithdrawCheck(b, { id: 'A', rev: 1 })).toBe('request_changed');
+    expect(profileWithdrawCheck(b, { id: 'B', rev: 2 })).toBe('stale_revision');
+    expect(profileWithdrawCheck(null, { id: 'A', rev: 1 })).toBe('not_found');
   });
 });
 

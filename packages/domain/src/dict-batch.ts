@@ -482,7 +482,7 @@ export const dictBaselineOutNote = (id: string, scopeLabel: string, n: number): 
 /**
  * 결재 재검사에서 막힐 항목(BH-excel-import-123 · T-P4-101) — dictBatchesSubmit이 결재 재검사(신청 검사와 같은 checkItem)로 막히는 항목을 찾으면
  * 신청하지 않고 그 행을 오류(rule · bad · why · probs)로 돌려 저장한 뒤 409 CONFLICT_STATE(detail DictBatchRecheckBlocked — reason recheck_blocked)를 준다.
- * 화면은 5단계 오류 필터로 열고 이 토스트를 띄운다(목업 excel-import.html 1025줄). items · rows는 최대 DICT_BATCH_RECHECK_MAX건(count는 전체).
+ * 화면은 5단계 오류 필터로 열고 이 토스트를 띄운다(목업 excel-import.html 1025줄). items · rows는 최대 DICT_BATCH_RECHECK_MAX건 — 전체 수는 count(항목) · rowCount(행)(TP4101-07).
  */
 export const DICT_BATCH_RECHECK_MAX = 200;
 export interface DictBatchRecheckBlocked {
@@ -491,13 +491,15 @@ export interface DictBatchRecheckBlocked {
   count: number;
   /** 막힐 항목 — 이름 · 문제(첫 문제가 대표, 앞 DICT_BATCH_RECHECK_MAX건) */
   items: Array<{ name: string; problems: string[] }>;
-  /** 오류로 돌린 행 번호(n — 묶음 안 순번) */
+  /** 오류로 돌린 행 번호(n — 묶음 안 순번, 앞 DICT_BATCH_RECHECK_MAX건) */
   rows: number[];
+  /** 오류로 돌린 행 수(전체) */
+  rowCount: number;
 }
-/** 토스트 — 앞 세 항목 ‘이름: 첫 문제’, back = 오류로 돌린 행 수(0이면 그 문장 없음) */
-export function dictBatchRecheckToast(items: ReadonlyArray<{ name: string; problems: readonly string[] }>, back: number): string {
-  const head = items.slice(0, 3).map((x) => `${x.name}: ${x.problems[0] ?? ''}`).join(' · ');
-  return `결재 재검사에서 막힐 항목이 ${items.length}건 있습니다 — ${head}.${back ? ` 그 ${back}행을 오류로 돌려 결과 검토를 열었습니다.` : ''} 고친 뒤 신청하세요`;
+/** 토스트 — 앞 세 항목 ‘이름: 첫 문제’, 건수 = count(전체 항목), 행 수 = rowCount(전체 — 0이면 그 문장 없음). 잘린 items · rows 길이로 세지 않는다(TP4101-07) */
+export function dictBatchRecheckToast(d: Pick<DictBatchRecheckBlocked, 'count' | 'items' | 'rowCount'>): string {
+  const head = d.items.slice(0, 3).map((x) => `${x.name}: ${x.problems[0] ?? ''}`).join(' · ');
+  return `결재 재검사에서 막힐 항목이 ${d.count}건 있습니다 — ${head}.${d.rowCount ? ` 그 ${d.rowCount}행을 오류로 돌려 결과 검토를 열었습니다.` : ''} 고친 뒤 신청하세요`;
 }
 
 /**

@@ -80,15 +80,42 @@ describe('T-P4-101 org 계약 조각 — 계약 검사 · 경로 · 권한', () 
     for (const id of ['orgConfirmAdminRequest', 'orgRejectAdminRequest', 'orgWithdrawAdminRequest', 'orgWithdrawMyProfileRequest', 'orgCloseProject', 'orgUpdateProject', 'orgUpdateInfo']) expect(ops[id]!.parameters!.map((p) => p.$ref), id).toContain('#/components/parameters/IfMatch');
     for (const id of ['orgCreateProject', 'orgCloseProject', 'orgCreateMyProfileRequest']) expect(ops[id]!.parameters!.map((p) => p.$ref), id).toContain('#/components/parameters/IdempotencyKey');
   });
-  it('[BH-approvals-150] 신청자 · 받는 사람 확인 불가 = 403 FORBIDDEN detail.reason, 이미 처리됨 = 409 CONFLICT_STATE already_decided, 시작 값 바뀜 = 200 applied false(stale)', () => {
+  it('[BH-approvals-150][TP4101-01] 신청자 · 받는 사람 확인 불가 = 403 FORBIDDEN detail.reason, 이미 처리됨 = 409 CONFLICT_STATE already_decided, 시작 값 바뀜 = stale 저장 + 감사 뒤 409 CONFLICT_STATE stale', () => {
     const c = ops.orgConfirmAdminRequest!;
     expect(c['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN', 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'NOT_FOUND']));
     const f = c.responses['403']!.content!['application/json']!.examples!;
     expect(f.selfRequest!.value).toMatchObject({ code: 'FORBIDDEN', detail: { reason: 'self_request' } });
     expect(f.selfTarget!.value).toMatchObject({ code: 'FORBIDDEN', detail: { reason: 'self_target' } });
     expect(c.responses['409']!.content!['application/json']!.examples!.alreadyDecided!.value).toMatchObject({ detail: { reason: 'already_decided', status: 'expired' } });
-    expect(c.description).toMatch(/adminRequestStale.*stale.*applied false/);
+    expect(c.responses['409']!.content!['application/json']!.examples!.stale!.value).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'stale', status: 'stale' } });
+    expect(c.description).toMatch(/adminRequestStale.*stale.*감사.*409 CONFLICT_STATE\(detail \{ reason: stale/);
+    expect(c.description).not.toMatch(/applied false/);
+    expect(c.responses['200']!.description).not.toMatch(/stale/);
     expect(S.AdminRequestDecision!.required).toEqual(['request', 'applied']);
+  });
+  it('[TP4101-06] If-Match 필수 operation은 x-errors · 400 예시에 VALIDATION_REQUIRED_INPUT(field If-Match)를 함께 선언한다', () => {
+    const withIfMatch = Object.values(ops).filter((o) => (o.parameters ?? []).some((p) => p.$ref === '#/components/parameters/IfMatch'));
+    expect(withIfMatch.map((o) => o.operationId).sort()).toEqual(['orgCloseProject', 'orgConfirmAdminRequest', 'orgRejectAdminRequest', 'orgUpdateInfo', 'orgUpdateProject', 'orgWithdrawAdminRequest', 'orgWithdrawMyProfileRequest']);
+    for (const o of withIfMatch) {
+      expect(o['x-errors'], o.operationId).toContain('VALIDATION_REQUIRED_INPUT');
+      const ex = Object.values(o.responses['400']?.content?.['application/json']?.examples ?? {}).map((x) => x.value as { code: string; field?: string });
+      expect(ex, o.operationId).toContainEqual(expect.objectContaining({ code: 'VALIDATION_REQUIRED_INPUT', field: 'If-Match' }));
+    }
+  });
+  it('[TP4101-02][F11-05] 내 이름 · 부서 요청 취소 — 요청 id(쿼리 requestId)와 If-Match(rev)를 함께, 다른 요청이면 409 CONFLICT_STATE request_changed', () => {
+    const w = ops.orgWithdrawMyProfileRequest!;
+    expect(w.parameters!.map((p) => p.$ref)).toEqual(expect.arrayContaining(['#/components/parameters/ProfileRequestId', '#/components/parameters/IfMatch']));
+    const P = (ORG.components as unknown as { parameters: Record<string, Json> }).parameters.ProfileRequestId!;
+    expect(P).toMatchObject({ name: 'requestId', in: 'query', required: true, schema: { type: 'string', format: 'uuid' } });
+    expect(w.description).toMatch(/profileWithdrawCheck/);
+    expect(w.responses['409']!.content!['application/json']!.examples!.requestChanged!.value).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'request_changed' } });
+    const ex = Object.values(w.responses['400']!.content!['application/json']!.examples!).map((x) => x.value as { code: string; field?: string });
+    expect(ex).toContainEqual(expect.objectContaining({ code: 'VALIDATION_REQUIRED_INPUT', field: 'requestId' }));
+  });
+  it('[TP4101-03] approvalsUpdatePolicy — 본문(finalDict · selfAppr)을 지금 정책에 덮어써 판정(rules policyUpdateLoosening)', () => {
+    const A = opsOf(load('approvals')).approvalsUpdatePolicy!;
+    expect(A.description).toMatch(/policyUpdateLoosening\(지금 정책, 본문\)/);
+    expect(A.description).not.toMatch(/policyLoosening\(지금 정책, 본문\)/);
   });
   it('예시가 스키마에 맞는다(요청 · 응답)', () => {
     let n = 0;
@@ -167,7 +194,11 @@ describe('T-P4-101 이미 있는 조각 보강', () => {
     expect(ex.code).toBe('CONFLICT_STATE');
     expect(ajvFor(D)(D.components.schemas.DictBatchRecheckBlocked!, ex.detail)).toBeNull();
     expect(D.components.schemas.DictBatchRecheckBlocked!.properties!.items!.maxItems).toBe(DICT_BATCH_RECHECK_MAX);
-    expect(ajvFor(D)(D.components.schemas.DictBatchRecheckBlocked!, { reason: 'other', count: 1, items: [], rows: [] })).not.toBeNull();
+    expect(ajvFor(D)(D.components.schemas.DictBatchRecheckBlocked!, { reason: 'other', count: 1, items: [], rows: [], rowCount: 0 })).not.toBeNull();
+    // [TP4101-07] 항목은 count, 행은 rowCount — 잘린 배열 길이가 아니라 전체 수
+    expect(D.components.schemas.DictBatchRecheckBlocked!.required).toEqual(['reason', 'count', 'items', 'rows', 'rowCount']);
+    expect(D.components.schemas.DictBatchRecheckBlocked!.properties!.rows!.maxItems).toBe(DICT_BATCH_RECHECK_MAX);
+    expect(ajvFor(D)(D.components.schemas.DictBatchRecheckBlocked!, { reason: 'recheck_blocked', count: 1, items: [{ name: 'a', problems: ['p'] }], rows: [1] })).not.toBeNull();
   });
   it('[BH-excel-import-087][BH-excel-import-088][F-1324] DictBatchEdit.itemId(null = 새 항목으로 · 문자열 = 기존 항목 변경으로) · DictBatchRow.dupOf(선택 칸)', () => {
     const D = load('dict-batch');
