@@ -176,6 +176,8 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
   useEffect(() => {
     drafts.edit(system.code, valOf(system), { nm, fin });
   }, [drafts, system, nm, fin]);
+  // 끄기 요청 결과(확인 요청 · no_confirmer)로 초안의 끄기가 빠지면 이 폼의 체크도 맞춘다 — 요청을 보낸 폼이 닫혔다 다시 열린 경우 포함(TP4105-01)
+  useEffect(() => drafts.onFin((c, v) => (c === system.code ? setFin(v) : undefined)), [drafts, system.code]);
 
   const revert = () => {
     setNm(system.naming);
@@ -212,8 +214,9 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
       // (TP2405-R1-02 · R2-01, 목업 settings.html 413 ~ 429 · 462). 열려 있는 폼은 새 저장값으로 다시 센다
       // 저장 결과의 목록 캐시 반영을 먼저 끝낸다 — 초안 정리 · 막힌 이동 처리와 분리(TP2405-R3-01)
       onSaved(applied, ep);
-      if (adminRequest) setFin(applied.finalModel);
       drafts.settle(applied);
+      // 끄기가 확인 요청으로 갔으면 끄기는 초안에서 뺀다 — 폼이 닫혔어도(뒤로가기 · 탭 전환) 공유 초안에 반영, 열린 폼은 onFin으로 체크를 맞춘다(TP4105-01)
+      if (adminRequest && body.finalModel === false) drafts.dropFin(system.code, false, applied.finalModel);
       // 끄기만 확인 요청으로 갔으면 저장된 것이 없다 — ‘저장됨’ · 저장 알림은 실제로 저장된 칸이 있을 때만
       if (!adminRequest || body.naming) setSaved(hhmm());
       if (!adminRequest) toast(sysSavedToast(body), 'success');
@@ -229,7 +232,7 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
     if (x.kind === 'actor') return; // 행위자 거절 — 셸이 안내(TP3003-02)
     // 확인할 기관 담당자(나 말고)가 없으면 아무것도 저장하지 않았다 — 끄기는 편집값에서 뺀다(나머지 변경은 저장 바에 남김, 기관 탭 BH-settings-044와 같은 문구)
     if (loosen && r.status === 409 && r.error.code === 'CONFLICT_STATE' && reasonOf(r.error.detail) === 'no_confirmer') {
-      setFin(system.finalModel);
+      drafts.dropFin(system.code, false, system.finalModel); // 폼이 닫혔어도 공유 초안에서 뺀다(TP4105-01)
       toast(NO_CONFIRMER, 'danger');
       return;
     }
@@ -366,6 +369,7 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
   const qc = useQueryClient();
   const onSession = useSessionNav();
   const q = useSystems();
+  const cur = useCurrentSystem(); // 등록 알림의 ‘(지금 시스템) 시스템 홈’ 단추 대상(BH-settings-064)
   const want = new URLSearchParams(loc.search).get('sys');
   const [picked, setPicked] = useState<string | null>(want);
   const [dlg, setDlg] = useState<'reg' | 'info' | null>(null);
@@ -403,6 +407,7 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
       {dlg === 'reg' && (
         <SystemRegDialog
           systems={list}
+          from={list.find((s) => s.code === cur)}
           onClose={() => setDlg(null)}
           onSession={onSession}
           onDone={(s, ep) => {

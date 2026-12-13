@@ -6,6 +6,7 @@
  * W1 밖(만들지 않음): 정보 창 아래 ‘시스템 정리’(사용 중지 · 삭제 · 다시 사용 · 되살리기 · 영구 삭제), 등록 성공 토스트의 ‘(지금 시스템) 시스템 홈’ 단추(토스트에 단추 칸이 없음).
  */
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import type { System } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { identityEpochNow } from '../../../session/sessionIdentity';
@@ -41,9 +42,11 @@ const focusFirst = (prefix: string, list: Errs) => {
 };
 const bad = (list: Errs, f: string) => (list.some(([k]) => k === f) ? true : undefined);
 
-export function SystemRegDialog({ systems, onClose, onDone, onSession }: { systems: readonly System[]; onClose: () => void; onDone: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
+/** from = 등록을 시작할 때의 지금 시스템(목업 curSys()) — 등록 알림의 ‘(지금 시스템) 시스템 홈’ 단추 대상(BH-settings-064 · 목업 settings.html 339줄) */
+export function SystemRegDialog({ systems, from, onClose, onDone, onSession }: { systems: readonly System[]; from?: System | undefined; onClose: () => void; onDone: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
   const api = useApi();
   const toast = useToast();
+  const nav = useNavigate();
   const [f, setF] = useState<RegForm>({ name: '', code: '', description: '', dbms: 'Oracle', dbmsVersion: '', schema: '', ok: false });
   const [errs, setErrs] = useState<Errs>([]);
   const [busy, setBusy] = useState(false);
@@ -65,7 +68,8 @@ export function SystemRegDialog({ systems, onClose, onDone, onSession }: { syste
     setBusy(false); idem.settle(r);
     if (r.ok) {
       onDone(r.data, ep);
-      toast(regDoneText(r.data.name), 'success');
+      const home = from ? [{ label: `${from.name} 시스템 홈`, fn: () => void nav(`/system?system=${encodeURIComponent(from.code)}`) }] : undefined;
+      toast(regDoneText(r.data.name), 'success', home);
       return;
     }
     const x: SysFailure = sysFailure(r, 'reg');

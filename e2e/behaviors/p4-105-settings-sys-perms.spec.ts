@@ -182,6 +182,10 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
 
   test('[BH-settings-064] 올바르게 등록 → 고르기 상자에서 새 시스템 · 등록 알림 · 기본 타입 매핑 · 감사 ‘시스템 등록’ @tadm', async ({ page, accountAuth: auth }) => {
     await open(page, auth, 'tadm', '/settings#sys');
+    // 지금 시스템(목업 curSys — 연 시스템이 없으면 목록 첫 시스템 = 고르기 상자의 기본 선택) — 등록 알림의 ‘(지금 시스템) 시스템 홈’ 단추 대상
+    const fromCode = await page.locator('#sys-pick').inputValue();
+    const fromName = ((await page.locator('#sys-pick option:checked').textContent()) ?? '').split(' · ')[0]!.trim();
+    expect(fromCode).not.toBe('');
     await page.locator('#sys-reg').click();
     await page.locator('#sr-name').fill('E2E 등록 시스템');
     await page.locator('#sr-code').fill('e2ereg');
@@ -196,6 +200,11 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     await expect(page.locator('#tm-sum')).toContainText('논리 타입');
     expect((await adm.get('/api/v1/systems/E2EREG/type-map')).ok()).toBe(true);
     expect(await auditActs(adm)).toContain('시스템 등록');
+    // [TP4105-04] 알림의 ‘(지금 시스템) 시스템 홈’ 단추 — 보이고, 누르면 등록 전 지금 시스템의 시스템 홈으로(새 시스템이 아님)
+    const go = toast(page, '등록했습니다').getByRole('button', { name: `${fromName} 시스템 홈` });
+    await expect(go).toBeVisible();
+    await go.click();
+    await expect(page).toHaveURL(new RegExp(`/system\\?system=${fromCode}$`));
   });
 
   test('[BH-settings-065] 그사이 다른 탭에서 같은 코드를 먼저 등록 → 오류 · 등록 안 됨 @tadm', async ({ page, accountAuth: auth }) => {

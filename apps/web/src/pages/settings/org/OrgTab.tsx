@@ -131,7 +131,8 @@ export function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
-      onClose();
+      // 응답을 기다리는 동안은 닫지 않는다 — 서버가 접수했을 수 있는데 ‘만들지 않았습니다’라고 안내하지 않게(TP4105-02)
+      if (!busy) onClose();
       return;
     }
     trapTab(e, boxRef.current);
@@ -182,7 +183,7 @@ export function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain
               {err}
             </span>
           )}
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             취소
           </button>
           {loose && <span className="grow" />}

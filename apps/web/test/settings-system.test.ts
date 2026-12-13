@@ -232,6 +232,10 @@ describe('시스템 등록 창', () => {
     const s = sentOf(f, 'POST', '/api/v1/systems')[0]!;
     expect(s.body).toEqual({ code: 'DLV', name: '산출물관리', description: '산출물', dbms: 'Tibero', dbmsVersion: '7', schema: 'DLV' });
     expect(s.headers.get('idempotency-key')).toBeTruthy();
+    // [TP4105-04] 알림의 ‘(지금 시스템) 시스템 홈’ 단추(목업 settings.html 339줄) — 누르면 등록 전 지금 시스템(ERP)의 시스템 홈으로
+    const go = within(screen.getByText(/등록했습니다/, { selector: '.toast *' }).closest('.toast') as HTMLElement).getByRole('button', { name: '통합ERP 시스템 홈' });
+    fireEvent.click(go);
+    await waitFor(() => expect(loc()).toBe('/system?system=ERP'));
   });
   it('[BH-settings-065] 그사이 다른 탭이 먼저 등록(409) → ‘다른 탭에서 같은 코드 · 이름의 시스템을 먼저 등록했습니다’, 창은 남음', async () => {
     const { f } = await openReg();
@@ -711,5 +715,69 @@ describe('시스템 탭 보임(T-P2-G6F07)', () => {
     expect(pane?.classList.contains('on')).toBe(true);
     fireEvent.click(reg);
     expect(await screen.findByRole('dialog', { name: '시스템 등록' })).toBeTruthy();
+  });
+});
+
+describe('T-P4-105 수정 1 — 리뷰 1 지적(TP4105-01 · 02)', () => {
+  const until7 = () => new Date(Date.now() + 7 * 86_400_000).toISOString();
+  /** 끄기 → 사유 창에 사유 → [확인](PATCH는 release() 할 때까지 대기) */
+  const offAndConfirm = async () => {
+    const g = await openGated();
+    fireEvent.click($('#fin-model-on'));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dlg = await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+    fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: '시범 운영 기간' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(within(dlg).getByRole('button', { name: '취소' }).hasAttribute('disabled')).toBe(true));
+    return { ...g, dlg };
+  };
+  it('[TP4105-01][BH-settings-052] 확인 요청 응답 전에 다른 탭으로 떠나도 요청 성공이면 끄기는 초안에서 빠짐 — 돌아오면 적용 중 값(켬) · 저장 바 없음', async () => {
+    const { f, release } = await offAndConfirm();
+    f.queue.updateSystem = [{ status: 200, body: { ...ERP, rev: 4, adminRequest: { id: 'ar1', no: 'AR-1', kind: 'policy_loosen', until: until7() } } }];
+    await toUsersTab();
+    expect(unloadBlocked()).toBe(true);
+    release();
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+    await toSysTab();
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(true);
+    expect($('#setbar').classList.contains('show')).toBe(false);
+  });
+  it('[TP4105-01] 응답 전에 떠났다 돌아와 바꾼 명명 템플릿은 요청 성공 뒤에도 남고, 끄기만 적용 중 값으로', async () => {
+    const { f, release } = await offAndConfirm();
+    f.queue.updateSystem = [{ status: 200, body: { ...ERP, rev: 4, adminRequest: { id: 'ar1', no: 'AR-1', kind: 'policy_loosen', until: until7() } } }];
+    await toUsersTab();
+    await toSysTab();
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(false);
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
+    release();
+    await waitFor(() => expect($<HTMLInputElement>('#fin-model-on').checked).toBe(true));
+    expect($<HTMLInputElement>('#nm-pk').value).toBe('PK_%(TableName)');
+    await waitFor(() => expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템'));
+    await toUsersTab();
+    await toSysTab();
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(true);
+    expect($<HTMLInputElement>('#nm-pk').value).toBe('PK_%(TableName)');
+  });
+  it('[TP4105-01][BH-settings-044] 응답 전에 떠났고 409 no_confirmer면 끄기는 초안에서 빠짐', async () => {
+    const { f, release } = await offAndConfirm();
+    f.queue.updateSystem = [{ status: 409, body: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'no_confirmer' } } }];
+    await toUsersTab();
+    release();
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+    await toSysTab();
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(true);
+    expect($('#setbar').classList.contains('show')).toBe(false);
+  });
+  it('[TP4105-02][BH-settings-052] 사유 창 [확인] 뒤 응답을 기다리는 동안 [취소] · Esc로 닫히지 않고 ‘만들지 않았습니다’도 없음', async () => {
+    const { f, release, dlg } = await offAndConfirm();
+    f.queue.updateSystem = [{ status: 200, body: { ...ERP, rev: 4, adminRequest: { id: 'ar1', no: 'AR-1', kind: 'policy_loosen', until: until7() } } }];
+    fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
+    fireEvent.keyDown(dlg, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' })).toBeTruthy();
+    expect(screen.queryByText(/확인 요청을 만들지 않았습니다/, { selector: '.toast *' })).toBeNull();
+    release();
+    expect(await screen.findByText('기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다(7일 안)', { selector: '.toast *' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText(/확인 요청을 만들지 않았습니다/, { selector: '.toast *' })).toBeNull();
   });
 });
