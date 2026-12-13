@@ -118,3 +118,34 @@
   습니다. 커밋 기록에는 통합 34건 통과, E2E 13건 통과와 기존 실패 1건(076, F-1395)이 보고돼 있습니다.
   GPT-6.2-Sol high · ~\orca\workspaces\DBModeler\t-p3-101 · Orca 작업 지시 확인하기
 ```
+
+## 재리뷰 4 (gpt-6.2-sol · high, 커밋 9f92c12c)
+```
+• 치명 0 · 높음 1 · 중간 0 · 낮음 0
+  • R03 고침. 이름을 제거하기 전 요청을 맨 끝 이력과 비교합니다. 이력에 없는 이름이 섞이면 행과 이력이 그대로 유지됩니
+    다. apps/api/src/dict-batch/dict-batch.service.ts:252
+  • R05 고침. 수동 약어가 그대로인 분류 편집을 되돌리면 검증에 사용한 이력 항목이 제거됩니다. apps/api/test/
+    integration/p4-002b-dict-batch.test.ts:747
+  • 점검 ① 요청에 이름이 있으면 이력의 이름과 일치해야 결재 대기 예외가 적용됩니다. packages/rules/src/dict-
+    batch.ts:343
+  • 점검 ② 086은 기존 이름 복원 분기를 사용하고, 087·088의 ID 되돌리기는 새 이력 제거 조건에 해당하지 않습니다. 기존
+    단언은 그대로입니다. packages/rules/src/dict-batch.ts:409, apps/api/src/dict-batch/dict-batch.service.ts:895
+  [TP4002c-R06] 높음 · packages/rules/src/dict-batch.ts:420
+  분류를 바꾸면서 자동 약어와 같은 문자열을 수동 값으로 저장한 뒤 이전 분류만 보내 되돌리면, 수동 표시가 남은 채 이전
+  자동 표시를 담은 이력이 삭제됩니다. 규칙 함수 비교에서 직전 버전은 이력이 남아 약어를 명시한 후속 되돌리기로 자동 표
+  시를 복구할 수 있었지만, 수정 4에서는 복구할 수 없었습니다. docs/impl/specs/T-P4-002c.md:10의 작업 전 자동 표시 복원
+  요구에 맞춰, 일치한 이력 항목을 제거할 때 그 항목의 auto 값도 복원하세요.
+  단위 테스트 79건과 git diff --check가 통과했습니다. 통합·E2E는 재실행하지 않았습니다.
+  GPT-6.2-Sol high · ~\orca\workspaces\DBModeler\t-p3-101 · Orca 작업 지시 확인하세요
+```
+
+## 재리뷰 5 (gpt-6.2-sol · high, 커밋 4f55caa8) — 통과
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  R06 고침. 4f55caa8에서 이전 분류만 보내 되돌려도, 꺼낸 이력의 약어 값으로 복원하고 자동 표시를 다시 켭니다.
+  packages/rules/src/dict-batch.ts:422
+  점검 결과, 이름 지정·약어 지정·약어 생략 분기 모두 제거한 이력의 약어와 자동 표시를 복원합니다. E2E 086·087·088의 기
+  존 단언은 부모 커밋과 같습니다.
+  규칙·API 단위 테스트 80건과 git diff --check가 통과했습니다. 통합 테스트와 E2E는 재실행하지 않았습니다.
+  GPT-6.2-Sol high · ~\orca\workspaces\DBModeler\t-p3-101 · 오케스트레이션 작업 확인
+```

@@ -110,3 +110,19 @@
   E2E는 실행하지 않았습니다.
   GPT-6.2-Sol medium · ~\orca\workspaces\DBModeler\t-p3-102 · Get task from Orca
 ```
+
+## 재리뷰 3 (gpt-6.2-sol · high, 커밋 569edb9b) — 통과
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  • R05 고침 — UTC 15:30에도 사용 기한 당일인 계정이 사전에 진입하는 경계 시험이 통과했습니다. apps/web/test/today-
+    split.test.ts:40
+  • R06 고침 — 시험이 API로 진행 중 문서 5건을 만들고, 집계 응답 5건과 화면에 표시되는 앞 4건의 순서, 다섯 번째 문서의 미
+    표시를 단언합니다. e2e/behaviors/notify.spec.ts:438
+  • ① 공용 useToday() 기본값이 localToday()로 복원되어 계정 사용 기한과 사업 기간은 수정 2 이전처럼 브라우저 날짜로 판정
+    합니다. apps/web/src/App.tsx:47
+  • ② useApprToday()는 홈·결재함·상단 바의 결재 대기 일수, 정렬, 기한 계산에만 쓰입니다. 권한 판정은 공용 날짜를 사용합니
+    다.
+  D-094 §6 기준으로 단언 약화는 확인되지 않았습니다. git diff --check와 관련 Vitest 106건이 통과했습니다. Vitest는 기본
+  forks 실행이 권한 오류로 막혀 UTC 환경의 threads 모드로 재실행했습니다. E2E는 정적으로 검토했습니다.
+  GPT-6.2-Sol high · ~\orca\workspaces\DBModeler\t-p3-102 · Run Orca task brief
+```

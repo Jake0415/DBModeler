@@ -47,3 +47,37 @@
   다. 0038의 제약·GRANT·되돌리기 중단 조건과 0036·0037 시험의 버전 고정은 정적으로 확인했습니다. DB 통합 시험과 생성 명령
   은 실행하지 않았으며, RED→GREEN은 작업자 기록을 확인했습니다.
 ```
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 커밋 82d9d9b5)
+```
+• 치명 0 · 높음 1 · 중간 0 · 낮음 0
+  • 02 고침. 달력에 없는 날짜를 VALIDATION_FORMAT으로 처리합니다.
+  • 03 일부. 후보·등록·종료·대리 실행은 delegAgentFits를 공유합니다. 결재 목록에는 같은 자격 검사가 빠져 있습니다.
+  • 04 고침. 요청 창은 범위 밖 시스템과 없는 시스템을 입력 코드 그대로 표시하며, 두 경우의 요청 검증 결과도 같습니다.
+  • 05 고침. 반영 후 확인은 ok, 반영 전 확인은 not_applied로 대기 유지, 요청과 다른 변경만 있으면 stale입니다.
+  • 06 고침. 감리 감사 조회는 승인 완료 문서만 포함합니다.
+  • 07 고침. 현재 기관 결재 기한을 모든 진행 문서에 적용합니다.
+  • 08 고침. 상대가 현재 나에게 위임 중일 때 상호 위임을 막습니다.
+  [TP4201-R01] 높음 · packages/rules/src/appr-visibility.ts:96
+  문제 — 위임 중 대리인의 조회 범위가 줄면 상세 열람과 대리 실행은 거부되지만, 결재 목록에는 범위 밖 문서가 계속 포함됩니
+  다. 이번 수정에서 상세 열람에 적용되는 대리 자격이 바뀌면서 목록과 상세의 판정이 달라졌습니다.
+  근거 — D-144 ②의 조회 범위 제한. 목록은 docVisibility를, 상세는 canUserSeeDoc을 사용합니다. apps/api/src/approvals/
+  approvals.service.ts:723, apps/api/src/approvals/approvals.service.ts:741
+  제안 — 목록의 위임 조건에도 delegAgentFits를 적용하고, 대리인의 조회 범위가 줄어든 뒤 목록과 상세가 모두 문서를 제외하
+  는지 검증합니다.
+  01은 앱 계약 대조 실패 7건을 재확인했습니다. org 5건과 approvals 2건이며, D-144 ①에 따라 T-P4-202와 함께 처리합니다.
+  검증 — 관련 Vitest 6파일에서 79건 통과, 01의 7건 실패, 건너뜀 0건. DB 통합 시험은 이번 재리뷰에서 실행하지 않았습니다.
+  GPT-6.2-Sol medium · ~\orca\workspaces\DBModeler\t-p3-104 · Get Orca task brief
+```
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 커밋 ab28c0c9) — 통과(202와 함께 병합 — D-144 ①)
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  R01 고침. packages/rules/src/appr-visibility.ts:97에서 목록도 상세·대리 실행과 같은 delegAgentFits 판정을 적용합니다.
+  대리인의 조회 범위가 원 담당자의 담당 시스템을 덮지 못하면 위임으로 볼 수 있던 문서가 목록과 상세에서 모두 빠집니다.
+  점검. apps/api/src/approvals/approvals.service.ts:723이 이미 docVisibility 결과를 SQL WHERE에 반영합니다. 202에서 목록
+  SQL을 추가로 연결할 필요는 없습니다. 실제 위임 정보는 packages/db/src/judge-ctx.ts:20의 판정 입력에 공급해야 합니다.
+  검증. 기존 단언을 유지하고 범위 축소 회귀 사례를 추가했습니다. packages/rules/test/appr-visibility.test.ts:82가 포함된
+  Vitest 7건이 통과했습니다. DB 통합 시험은 이번 재리뷰에서 실행하지 않았습니다.
+  GPT-6.2-Sol medium · ~\orca\workspaces\DBModeler\t-p3-104 · Get task brief from Orca
+```
