@@ -1427,7 +1427,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     [narrow, selected],
   );
   // G6F02: 검증 패널 쓰기 손잡이(예외 · 정의 · PK 필수) · 항목 → 보기에 없으면 전체 보기로 · 가운데로(343) · [관계 열기](465)
-  const canEditArea = hasRole && !(access.state === 'dim' && (access.cause === 'scope' || access.cause === 'off')) && state.lock?.reason !== 'revoked';
+  const canEditArea = hasRole && !(access.state === 'dim' && (access.cause === 'scope' || access.cause === 'off')) && state.lock?.reason !== 'revoked' && state.lock?.reason !== 'expired';
   const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited, canEditArea, undoSeq } : null;
   const confirmFocus = (eid: string, aid?: string) => {
     if (!shown.entities.some((e) => e.id === eid)) setViewId(ed.ALL_VIEW);

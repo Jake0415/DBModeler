@@ -40,6 +40,8 @@ export function lockReasonOf(lock: SessionState['lock'], ver: number): string | 
       return '다른 탭에서 이 버전을 먼저 저장했습니다 — 새로고침한 뒤 신청하세요';
     case 'revoked':
       return '편집 권한이 바뀌었습니다 — 새로고침한 뒤 확인하세요';
+    case 'expired':
+      return '사용 기한이 지난 계정입니다 — 확정 신청할 수 없습니다. 사업 담당자나 관리자에게 기한 연장을 요청하세요';
     case 'role-changed':
       return '다른 탭에서 계정 · 역할이 바뀌었습니다 — 새로고침한 뒤 신청하세요';
     case 'area-gone':
