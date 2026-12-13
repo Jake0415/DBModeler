@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
 import {
   DELEG_AUDIT_ACTS,
@@ -119,7 +119,8 @@ export class MeService {
       if (deny) throw new AppError(409, 'CONFLICT_STATE', denyText(deny), undefined, { reason: deny });
       const agent = ctx.users.find((u) => u.id === p.value.to)!;
       const prev = await this.openOf(tx, me.id, true);
-      if (prev) await tx.update(DL).set({ endedAt: new Date(), endedBy: me.id, endKind: 'replaced', rev: prev.rev + 1 }).where(eq(DL.id, prev.id));
+      // 끝낸 시각 = DB 시계(clock_timestamp) — 결재 이력 시각(approvals.sql histAt)과 같은 시계로 비교한다(대리 맥락 판정 · TP4202-R02)
+      if (prev) await tx.update(DL).set({ endedAt: sql`clock_timestamp()`, endedBy: me.id, endKind: 'replaced', rev: prev.rev + 1 }).where(eq(DL.id, prev.id));
       const [row] = await tx.insert(DL).values({ userId: me.id, toId: agent.id, dateFrom: p.value.from, dateUntil: p.value.until, createdBy: me.id }).returning();
       await this.audit(tx, me, origin, DELEG_AUDIT_ACTS.set, `${me.name} → ${agent.name}`, `${p.value.from} ~ ${p.value.until}`);
       const n = delegNotice(me.name, p.value.from, p.value.until);
@@ -141,7 +142,7 @@ export class MeService {
       if (check === 'not_found') throw fail('NOT_FOUND');
       if (check === 'request_changed') throw new AppError(409, 'CONFLICT_STATE', '처리하지 않았습니다. 위임이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다', undefined, { reason: 'request_changed' });
       if (check === 'stale_revision') throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: cur!.rev } });
-      await tx.update(DL).set({ endedAt: new Date(), endedBy: me.id, endKind: 'self', rev: cur!.rev + 1 }).where(eq(DL.id, cur!.id));
+      await tx.update(DL).set({ endedAt: sql`clock_timestamp()`, endedBy: me.id, endKind: 'self', rev: cur!.rev + 1 }).where(eq(DL.id, cur!.id));
       const agentName = ctx.users.find((u) => u.id === cur!.toId)?.name ?? cur!.toId;
       await this.audit(tx, me, origin, DELEG_AUDIT_ACTS.end, `${me.name} → ${agentName}`, `${cur!.dateFrom} ~ ${cur!.dateUntil}`);
       return this.stateOf(ctx, me, null);

@@ -300,6 +300,51 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
         svc.model = real;
       }
     });
+
+    it('[R-08][BH-approvals-111] 실행 취소가 문서 잠금을 기다리는 사이 위임이 먼저 끝나면 — 복귀 시각 = 잠금을 얻은 뒤(트랜잭션 시작이 아님) → 대리인은 없는 문서와 같은 404(TP4202-R02)', async () => {
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      svc.model = { ...real, recheckBeforeConfirm: async () => ({ ok: true }), backToEdit: async () => ({ ver: 1 }), backToReview: async () => true } as ModelEffectsPort;
+      // 실행 취소 트랜잭션이 이 시험의 문서 행 잠금(FOR UPDATE)에 막혀 기다리는 중인지 — 잠금을 쥔 연결(holder)이 막고 있는 세션
+      const waitBlocked = async (holder: number) => {
+        for (let i = 0; i < 100; i++) {
+          const { rows } = await pg.owner.pool.query<{ n: number }>(`select count(*)::int as n from (select distinct pid from pg_locks where not granted) w where $1 = any(pg_blocking_pids(w.pid))`, [holder]);
+          if (rows[0]!.n > 0) return;
+          await new Promise((res) => setTimeout(res, 50));
+        }
+        throw new Error('실행 취소가 문서 잠금을 기다리지 않았습니다');
+      };
+      try {
+        // 위임 중에 DA 승인으로 넘김(final 단계)
+        expect((await setDeleg('tda', 'tda2')).status).toBe(200);
+        const id = await modelDoc();
+        const a = await req('POST', `/approvals/${id}/approve`, { who: 'tda', ifMatch: (await getDoc('tda', id)).rev, body: {} });
+        expect(a.status, a.raw).toBe(200);
+        expect((a.body as { step: string }).step).toBe('final');
+        let pending: Promise<Reply> | undefined;
+        // 문서 행을 쥔 채 실행 취소를 보냄(트랜잭션 시작 = 위임 중) → 잠금 대기 중 위임 끝내기 확정 → 잠금을 놓으면 실행 취소 확정
+        await pg.owner.db.transaction(async (tx) => {
+          await tx.select({ id: D.id }).from(D).where(eq(D.id, id)).for('update');
+          const holder = ((await tx.execute(sql`select pg_backend_pid() as pid`)).rows[0] as { pid: number }).pid;
+          pending = req('POST', `/approvals/${id}/undo`, { who: 'tda', ifMatch: (a.body as { rev: number }).rev });
+          await waitBlocked(holder);
+          expect((await endDeleg('tda')).status).toBe(200);
+          await new Promise((res) => setTimeout(res, 20));
+        });
+        const u = await pending!;
+        expect(u.status, u.raw).toBe(200);
+        const lb = await getDoc('tda', id);
+        expect([lb.step, lb.history.map((x) => x.act)]).toEqual(['da', ['submit', 'approve', 'final_unassigned', 'undo']]);
+        const r = await req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: lb.rev, body: { why: '대리 반려' } });
+        const ghost = await req('POST', '/approvals/REQ-2026-9999/reject', { who: 'tda2', ifMatch: lb.rev, body: { why: '대리 반려' } });
+        expect(ghost.status).toBe(404);
+        expect([r.status, r.body], r.raw).toEqual([404, ghost.body]);
+        const la = await getDoc('tda', id);
+        expect([la.step, la.rev, la.history.length]).toEqual(['da', lb.rev, lb.history.length]);
+      } finally {
+        svc.model = real;
+      }
+    });
   });
 
   describe('감리 감사 조회 범위(F-003 서버 몫)', () => {

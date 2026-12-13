@@ -21,7 +21,7 @@ import {
 } from './approvals-input.js';
 import { dbNow, isDeadlock, isOpIdUsedConflict, laterDecisionOf, opIdUsedError, undoError, undoRevOf, undoTargetOf } from './undo.js';
 import {
-  DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
+  DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, histAt, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
 import { classBefore, classNameLocks, isDictItem, itemReservation, lockClassGroups, lockClassRows, orderItems, type BasketItem } from './class-items.js';
 import { APPR_ITEM_CHECK, isOpenClash, itemCheckFail, warnsOf, type ItemCheckPort } from './item-check.port.js';
@@ -625,7 +625,7 @@ export class ApprovalsService {
         });
         for (let c = 0; c < itemRows.length; c += 1000) await tx.insert(I).values(itemRows.slice(c, c + 1000));
         await this.writeReservations(tx, id, keys);
-        await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: input.why });
+        await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: input.why, at: histAt() });
         await this.audit(tx, me, origin, {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
           after: { type: 'dict', basket: input.basket, items: ordered.length, line: line.join(' → '), policyVer: policy.ver },
@@ -792,7 +792,7 @@ export class ApprovalsService {
       const me = fresh;
       if (d.type !== 'dict' || DONE.has(d.step)) throw fail('CONFLICT_STATE', { action: '의견 남기기' }, { detail: { reason: d.type !== 'dict' ? 'NOT_ALLOWED' : 'FINISHED', step: d.step } });
       const text = parseCommentBody(raw);
-      const [row] = await tx.insert(H).values({ docId: d.id, step: d.step, act: 'comment', who: me.id, why: text }).returning({ id: H.id, at: H.at });
+      const [row] = await tx.insert(H).values({ docId: d.id, step: d.step, act: 'comment', who: me.id, why: text, at: histAt() }).returning({ id: H.id, at: H.at });
       await this.audit(tx, me, origin, { act: apprActLabel(d.step, 'comment'), target: `${d.title}(${d.id})`, why: text, after: { step: d.step, rev: Number(d.rev) } }, '의견 기록');
       if (me.id !== d.req) {
         await putOutbox(tx, {
@@ -879,8 +879,8 @@ export class ApprovalsService {
         if (r.effects.includes('model.version_review') && !(await this.model.backToReview(tx, this.modelDoc(d)))) throw undoError('UNDO_CHANGED');
         // 사전 문서가 다시 진행 중 — 그 이름을 참조하는 영역 판정 투영을 stale로(반려 때와 같은 함수, F-704)
         if (d.type === 'dict' && (r.undone === 'reject' || back.length)) await markDictDocHeadsStale(tx, items);
-        // ③ 이력 · 감사 · 알림
-        await tx.insert(H).values({ docId: d.id, step: r.hist.step, act: r.hist.code, who: me.id, why: r.hist.why, items: r.hist.items ?? [] });
+        // ③ 이력 · 감사 · 알림 — 이력 시각 = 문서 잠금을 얻은 뒤 지금(histAt, TP4202-R02): 단계 재진입 시각이라 잠금 대기 중 확정된 위임 종료보다 뒤여야 한다
+        await tx.insert(H).values({ docId: d.id, step: r.hist.step, act: r.hist.code, who: me.id, why: r.hist.why, items: r.hist.items ?? [], at: histAt() });
         await this.audit(tx, me, origin, {
           act: UNDO_AUDIT_ACT, target: `${d.title}(${d.id})`, why: r.hist.why,
           before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
@@ -1009,7 +1009,7 @@ export class ApprovalsService {
         const detail = `${head}${problems.map((p) => `${p.key}: ${p.message}`).join(' · ') || '재검사 실패'}`.slice(0, 1000);
         // 모델 문서 이력은 화면 알림과 같은 요약(F-841 — 목업 approvals.html 895줄). 무엇이 막았는지는 감사에 그대로 남긴다
         const why = d.type === 'model' && problems.length ? `${head}${modelRecheckWhy(problems)}` : detail;
-        await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
+        await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why, at: histAt() });
         await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why: detail, forId: r.forId }, '재검사 기록');
         return { recheck: problems, ...(vers ? { rulesVerAtSubmit: vers.submit, rulesVer: vers.now } : {}) };
       };
@@ -1099,7 +1099,7 @@ export class ApprovalsService {
       .where(and(eq(B.id, d.commonBatchId!), inArray(B.applyState, ['none', 'failed']))).returning({ run: B.applyRun });
     if (!upd.length || !b) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(d.rev) } });
     const why = r.hist.why ?? '';
-    await tx.insert(H).values({ docId: d.id, step: r.from, act: 'approve', who: me.id, forId: r.forId, self: r.self, why, items: [], opId: opId ?? null });
+    await tx.insert(H).values({ docId: d.id, step: r.from, act: 'approve', who: me.id, forId: r.forId, self: r.self, why, items: [], opId: opId ?? null, at: histAt() });
     await this.audit(tx, me, origin, {
       act: r.self ? SELF_APPROVE_AUDIT : r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,
       before: { step: d.step, rev: Number(d.rev) }, after: { step: d.step, rev: Number(upd[0]!.rev), apply: 'queued', run: b.run, ...(r.self ? { self: true } : {}) },
@@ -1140,10 +1140,10 @@ export class ApprovalsService {
     }
     await tx.insert(H).values({ docId: d.id, step: r.from, act: r.act, who: me.id, forId: r.forId, self: r.self, why, items: r.rejectedItems ?? [],
       // 처리 id(TP3004-R1-02) — 반려 표시 + 승인을 한 번의 처리로 한 두 요청의 같은 opId. 승인 · 항목별 반려만(그 밖은 본문에서 받지 않는다)
-      opId: opId ?? null });
+      opId: opId ?? null, at: histAt() });
     // 자기 승인으로 최종 단계를 붙였으면 승인 이력 다음에 서버 이력(F-438 · 목업 903줄 — 같은 트랜잭션, step da · who = 승인자)
     if (r.effects.includes('line.attach_final')) {
-      await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });
+      await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY, at: histAt() });
     }
     const vers = r.act === 'approve' ? await this.rulesVers(tx, d, judged) : null;
     await this.audit(tx, me, origin, {
@@ -1163,7 +1163,7 @@ export class ApprovalsService {
       bizTo = approversFor(ctx, toApprovalDoc({ ...d, step: 'biz', line: r.line }, hist), 'biz').map((u) => u.id);
       if (!bizTo.length) {
         const unassigned = '이 업무 영역에 결재할 수 있는 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요';
-        await tx.insert(H).values({ docId: d.id, step: 'biz', act: 'biz_unassigned', who: me.id, why: unassigned });
+        await tx.insert(H).values({ docId: d.id, step: 'biz', act: 'biz_unassigned', who: me.id, why: unassigned, at: histAt() });
         await this.audit(tx, me, origin, { act: apprActLabel('biz', 'biz_unassigned'), target: `${d.title}(${d.id})`, why: unassigned, after: { step: 'biz', area: d.area ?? '' } }, '할당 필요 기록');
       }
     }
@@ -1171,7 +1171,7 @@ export class ApprovalsService {
     if (r.to === 'final') {
       const hist = (await loadHist(tx, [d.id])).get(d.id) ?? [];
       if (!approversFor(ctx, toApprovalDoc({ ...d, step: 'final', line: r.line }, hist), 'final').length) {
-        await tx.insert(H).values({ docId: d.id, step: 'final', act: 'final_unassigned', who: me.id, why: FINAL_UNASSIGNED_WHY });
+        await tx.insert(H).values({ docId: d.id, step: 'final', act: 'final_unassigned', who: me.id, why: FINAL_UNASSIGNED_WHY, at: histAt() });
         await this.audit(tx, me, origin, { act: apprActLabel('final', 'final_unassigned'), target: `${d.title}(${d.id})`, why: FINAL_UNASSIGNED_WHY, after: { step: 'final', systemCode: d.systemCode ?? '' } }, '담당 지정 필요 기록');
       }
     }

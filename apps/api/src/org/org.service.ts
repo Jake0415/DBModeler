@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import { ACCT_KIND, APPR_REVIEW_STEPS, ROLE_NAME, parseOrgInfo, parseProjectCreate, projectNo, type Actor, type ApprovalDoc, type Role } from '@neodb/domain';
 import { bizIds, canUser, canUserAct, daIds, isProjectHeir, permOf, projectClosePlan, projectPeriodFollowers, type PermId, type ProjectUserR, type RulesCtx } from '@neodb/rules';
-import { loadHist, loadRulesCtx, toApprovalDoc, DOC_COLS, type DocRow } from '../approvals/approvals.sql.js';
+import { histAt, loadHist, loadRulesCtx, toApprovalDoc, DOC_COLS, type DocRow } from '../approvals/approvals.sql.js';
 import { isDeadlock } from '../approvals/undo.js';
 import { SessionService, todayStr } from '../auth/session.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -265,7 +265,7 @@ export class OrgService {
       for (const d of i.docs.filter((x) => plan.docs.includes(x.row.id))) {
         await tx.update(D).set({ req: heir!.id, rev: sql`${D.rev} + 1`, updatedAt: new Date() }).where(eq(D.id, d.row.id));
         await tx.insert(H).values({
-          docId: d.row.id, step: d.row.step, act: 'handover', who: me.id, forId: null,
+          docId: d.row.id, step: d.row.step, act: 'handover', who: me.id, forId: null, at: histAt(),
           why: `인계 — 원래 신청자 ${name(d.row.req)}(${d.row.req}) → 인수자 ${heir!.name}(${heir!.id}) · 사업 종료 ${p.name} · ${b.why}`.slice(0, 1000),
         });
         handover.push({ doc: d.row.id, from: d.row.req, to: heir!.id });

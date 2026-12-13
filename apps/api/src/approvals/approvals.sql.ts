@@ -17,6 +17,13 @@ import type { Db } from '../common/db.provider.js';
  *   lastApproverNot{step, ids} → 그 단계의 마지막 승인 이력(act = 'approve', at 최신)의 who · for_id가 ids에 없음(없으면 참)
  */
 type Q = Db | DbTx;
+
+/**
+ * 이력 시각(TP4202-R02) — 문서 행 잠금을 얻은 뒤 이 행을 쓰는 순간(clock_timestamp). 열 기본값 now()는 트랜잭션 시작 시각이라,
+ * 잠금을 기다리는 사이 확정된 위임 종료(iam.delegations.ended_at — 같은 DB 시계)보다 단계 진입이 앞선 것처럼 기록된다(stepEnteredAt · proxyDenyError).
+ * 이력을 쓰는 곳은 모두 이 값을 쓴다 — 한 트랜잭션 안 여러 행(승인 + 할당 필요 등)의 순서(at, id)도 쓴 순서 그대로.
+ */
+export const histAt = (): SQL => sql`clock_timestamp()`;
 const D = schema.documents, H = schema.docHistory, I = schema.docItems, U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas;
 
 /* ---------- 열람 범위 → SQL ---------- */
