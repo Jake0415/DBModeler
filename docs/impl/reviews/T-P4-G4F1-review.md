@@ -46,3 +46,29 @@
 ```
 
 - 조정자 판정: TPG4F1-01 일부(높음) → 수정 2(도구 · 운영 작업 마지막 회차). R11(낮음)은 같은 곳이라 함께 고쳐도 됨, 아니면 F-1347.
+
+## 재리뷰 2 — 통과 (gpt-6.2-sol · medium, 커밋 ea890c79)
+
+```
+• 치명 0 · 높음 0 · 중간 1 · 낮음 0
+  ea890c79 재리뷰 2 통과.
+  • TPG4F1-01 · 고침. 셸 확인이 무응답이면 5분 경계에서 마지막 입력이 끝나도 10초 뒤 모델 요청을 1회 보냅니다. 처음부
+    터 무활동이면 0회이며, 화면을 떠날 때는 stop()이 대기 타이머를 취소합니다. activity.ts
+    workspaces/DBModeler/t-p3-111/apps/web/src/pages/model/collab/activity.ts:78) · session.ts
+    workspaces/DBModeler/t-p3-111/apps/web/src/pages/model/collab/session.ts:830) · 회귀 테스트
+    workspaces/DBModeler/t-p3-111/apps/web/test/shell-idle-share.test.ts:986)
+  • TPG4F1-R11 · 고침. 대기 중 셸 확인이 401을 반환하면 타이머를 취소하고 모델의 추가 authGetMe 호출은 0회입니다. 유휴
+    경고, [계속 쓰기], 401 만료 화면 전환은 기존 셸 처리 경로를 따릅니다. activity.ts
+    DBModeler/t-p3-111/apps/web/src/pages/model/collab/activity.ts:84) · IdleWatch.tsx
+    DBModeler/t-p3-111/apps/web/src/shell/IdleWatch.tsx:39) · 회귀 테스트
+    p3-111/apps/web/test/shell-idle-share.test.ts:1041)
+  • [TPG4F1-R21] 중간 · 후속. 셸 확인을 기다리는 10초 사이에 다른 탭에서 로그인 세션이 바뀌면, 이전 세션의 입력으로 예
+    약된 타이머가 새 세션에서 authGetMe를 1회 호출합니다. 가상 시계에서 새 세션에 입력이 없어도 요청이 나가고, 성공 시
+    공유 확인 시각이 갱신되는 것을 확인했습니다. 위임할 때 세션 표지를 저장하고, 타이머가 실행될 때 표지가 바뀌었으면
+    요청을 취소하는 방향을 제안합니다. activity.ts
+    pages/model/collab/activity.ts:78)
+  웹 회귀 테스트는 77개 통과했습니다. API 클라이언트를 포함한 실행은 652개 통과했고, 22개는 읽기 전용 환경의 임시 디렉
+  터리 생성 제한(EPERM)으로 실패했습니다.
+```
+
+- 조정자 판정: 통과 → main 병합. R21(중간) → F-1347.

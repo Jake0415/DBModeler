@@ -1351,3 +1351,5 @@
 | F-1344 | T-P4-003b 보고 — e2e req-g6b16-a SC-18 /std-common 실패: MessageParamError(error.validation.format 자리표시 label 빠짐). 003(c06f189e) 병합 뒤 공통표준 화면 오류 문구 — 원인 확인 · FE 수정 | 높음 | P4 G6 | T-P4-003b 리뷰 1([리뷰](reviews/T-P4-003b-review.md)) |
 | F-1345 | G4(main 9a08fe46) vitest 빨강 — packages/api-client/test/catalog-fragment.test.ts:129 [ST-R02] ‘ScopeDeniedDetail — 아직 문서에 없다’ 단언이 002 병합(서버 문서에 추가) 뒤 실패. 없음 예외를 걷어 실제 문서와 모양 비교로 바꿔야 함 | 높음 | T-P4-G4F1 | P4 |
 | F-1346 | G4(main 9a08fe46) vitest 빨강 — apps/web/test/model-collab-page.test.ts [F-393] 5분에 한 번 authGetMe 기대 2회 · 실제 3회(004 유휴 확인 병합 뒤로 추정). 원인 확인 뒤 제품 또는 시험 바로잡기 | 높음 | T-P4-G4F1 | P4 |
+| F-1347 | T-P4-G4F1 재리뷰 2 [TPG4F1-R21] apps/web/src/pages/model/collab/activity.ts:78 — 셸 확인을 기다리는 10초 사이 다른 탭에서 로그인 세션이 바뀌면 이전 세션 입력으로 걸린 타이머가 새 세션에서 authGetMe 1회(입력 없어도). 위임 때 세션 표지를 저장하고 타이머 실행 때 바뀌었으면 취소 | 중간 | FE 다음 셸 작업 | P4 |
+| F-1348 | D-130 ③ — MD-43 알림 문구(domain notify.ts candReviewText)는 목업에 없어 dictChangedText 꼴로 잠정. UX가 목업 · 문구 확인 | 낮음 | UX | P4 |
