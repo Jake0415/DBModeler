@@ -1,17 +1,20 @@
 /**
- * 설정 › 기관 탭 — 이 작업(T-P2-205)은 ‘결재’ 절 최소분만: 사전 신청 최종 승인(#fin-dict) · 자기 승인 허용/비허용(#self-on/#self-off) · 마지막 변경.
- * 목업 settings.html 57 ~ 84줄. 기관 정보는 읽기 전용(설치 때 정한 기관명 — 저장 계약 없음, T-P2-G6F07). 사업 · 결재선 템플릿 · 운영 목표 · 알림(P4)은 그리지 않는다.
- * - 저장 바: 저장하지 않은 변경 n건 · [되돌리기] · [저장] — 계약이 사유를 요구해 저장할 때 사유 창을 한 번 묻는다(목업 저장 바에는 사유 칸이 없음 — 보고)
- * - If-Match = 정책 판(ver). 409면 정책을 다시 받아 내가 고친 칸만 최신 판 위에 다시 얹는다(남이 바꾼 다른 칸은 되돌리지 않음).
- *   같은 칸을 남도 바꿨으면 그 칸은 최신 값으로 두고 다시 확인하라고 알린다(TP2205-01). 느슨해지는 변경(자기 승인 켜기 · 최종 승인 끄기)의 확인 요청(478 ~ 506줄)은 P4 — 바로 저장(202가 감사)
- * - 편집값(draft)은 설정 페이지가 들고 있다 — 탭을 바꿔도 남고, 다른 화면으로 가면 페이지의 확인 창이 묻는다
+ * 설정 › 기관 탭(SC-40) — 목업 settings.html 57 ~ 97줄.
+ * - 기관 정보(T-P4-103 · F-779): 기관명 · 기관 사전 이름 — orgGetInfo / orgUpdateInfo(If-Match rev). 저장 바에 변경으로 잡힌다
+ * - 사업 · 외부 계정(N-03 · R-09 · R-10): ProjectsSection — 바로 적용(저장 바와 무관)
+ * - 결재: 확인 대기 띠(관리 변경 요청 — orgListAdminRequests · 신청자 본인 [요청 취소]) · 사전 신청 최종 승인 · 결재선 템플릿(읽기 전용) · 자기 승인 · 마지막 변경
+ * - 저장 바: 저장하지 않은 변경 n건 · [변경 보기] · [되돌리기] · [저장](Ctrl+S). 결재 정책은 사유를 묻고 approvalsUpdatePolicy(If-Match ver).
+ *   느슨해지는 변경(사전 최종 승인 끄기 · 자기 승인 허용)은 ‘결재 정책 — 기관 담당자 확인 요청’ 사유 창 → 서버가 그 부분을 관리 변경 요청으로(R-01),
+ *   응답 = 지금 적용된 정책 + adminRequest → 폼은 적용 중 값, ‘기관 담당자 확인을 요청했습니다 …’ + 확인 대기 띠. 확인할 기관 담당자가 없으면 409 no_confirmer.
+ * - 409(정책 판 경합)면 정책을 다시 받아 내가 고친 칸만 최신 판 위에 다시 얹는다(TP2205-01).
+ * - 편집값(draft · info)은 설정 페이지가 들고 있다 — 탭을 바꿔도 남고, 다른 화면으로 가면 페이지의 확인 창이 묻는다
+ * 운영 목표 · 메일 알림(SMTP)은 저장 계약이 없다(운영 목표 — 계약 없음, SMTP — T-P4-301 · 304).
  */
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import type { ApprovalPolicy } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../../context';
-import { ORG_NAME } from '../../../lib/buildInfo';
 import { canNow } from '../../../session/access';
 import { authRedirect } from '../../../session/authRedirect';
 import { failureSentence } from '../../../session/failure';
@@ -21,18 +24,24 @@ import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
 import { savedToastText, sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
-import { finText, lastChangeText, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft, type OrgSync } from './orgRules';
+import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
+import {
+  AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_CANCELED, LOOSE_TITLE, NO_CONFIRMER, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
+  infoEdit, infoView, lastChangeText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
+} from './orgRules';
+import { ProjectsSection } from './ProjectsSection';
 
 export const POLICY_KEY = ['approvals', 'policy'] as const;
-/** 기관 사전 이름 — 기관 사전은 하나(화면 전체가 ‘기관 사전’으로 부름) */
-export const ORG_DICT_NAME = '기관 사전';
-export const ORG_INFO_RO = '기관명은 설치할 때 배포 설정으로 정합니다 — 이 화면에서는 바꿀 수 없습니다';
+export const INFO_KEY = ['org', 'info'] as const;
+export const AR_KEY = ['org', 'admin-requests', 'wait'] as const;
 const hhmm = () => {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
+type Fail = { ok: false; status: number; error: { code: string; message: string; field?: string; detail?: unknown } };
+const reasonOf = (r: Fail): string | undefined => (r.error.detail && typeof r.error.detail === 'object' ? (r.error.detail as { reason?: string }).reason : undefined);
 
-class PolicyError extends Error {
+class LoadError extends Error {
   constructor(readonly status: number) {
     super(String(status));
   }
@@ -40,21 +49,50 @@ class PolicyError extends Error {
 
 function usePolicy() {
   const api = useApi();
-  return useQuery<ApprovalPolicy, PolicyError>({
+  return useQuery<ApprovalPolicy, LoadError>({
     queryKey: POLICY_KEY,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       const r = await api.call('approvalsGetPolicy', { signal });
-      if (!r.ok) throw new PolicyError(r.status);
+      if (!r.ok) throw new LoadError(r.status);
       return r.data;
     },
   });
 }
+function useOrgInfo() {
+  const api = useApi();
+  return useQuery<OrgInfo, LoadError>({
+    queryKey: INFO_KEY,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const r = await orgApi.getInfo(api, signal);
+      if (!r.ok) throw new LoadError(r.status);
+      return r.data;
+    },
+  });
+}
+function useWaitingPolicyRequests() {
+  const api = useApi();
+  return useQuery<AdminRequest[], LoadError>({
+    queryKey: AR_KEY,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const r = await orgApi.listAdminRequests(api, signal);
+      if (!r.ok) throw new LoadError(r.status);
+      return r.data.items.filter((x) => x.kind === 'policy_loosen' && x.status === 'wait');
+    },
+  });
+}
 
-/** 저장 사유 창 — 목업 askReason(app.js 1475줄)과 같은 꼴 */
-function ReasonDialog({ busy, onOk, onClose }: { busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
+/**
+ * 사유 창 — plain = 결재 정책 저장(사유가 비면 확인을 흐리게 + 이유), loose = 목업 askReason(‘확인’ 누를 때 ‘사유을(를) 적어 주세요’ + 칸 포커스)
+ */
+function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain' | 'loose'; hint?: string; busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
   const [why, setWhy] = useState('');
+  const [tried, setTried] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const inRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -68,7 +106,8 @@ function ReasonDialog({ busy, onOk, onClose }: { busy: boolean; onOk: (why: stri
       if (back?.isConnected) back.focus();
     };
   }, []);
-  const err = reasonError(why);
+  const loose = kind === 'loose';
+  const err = loose ? (tried && !why.trim() ? '사유을(를) 적어 주세요' : null) : reasonError(why);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -77,21 +116,48 @@ function ReasonDialog({ busy, onOk, onClose }: { busy: boolean; onOk: (why: stri
     }
     trapTab(e, boxRef.current);
   };
+  const ok = () => {
+    if (busy) return;
+    if (loose) {
+      if (!why.trim()) {
+        setTried(true);
+        inRef.current?.focus();
+        return;
+      }
+      return onOk(why.trim());
+    }
+    if (!err) onOk(why.trim());
+  };
   return (
     <div className="overlay open" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKey}>
       <div className="modal">
         <div className="m-head">
-          <h3 id={`${id}-t`}>결재 정책 저장</h3>
+          <h3 id={`${id}-t`}>{loose ? LOOSE_TITLE : '결재 정책 저장'}</h3>
         </div>
         <div className="m-body">
-          <p className="caption muted u-mt-0">저장하면 다음 신청부터 적용됩니다. 사유는 감사 로그에 남습니다.</p>
+          <p className="caption muted u-mt-0">{loose ? hint : '저장하면 다음 신청부터 적용됩니다. 사유는 감사 로그에 남습니다.'}</p>
           <label htmlFor={`${id}-in`}>
-            변경 사유 <b>*</b>
+            {loose ? '사유' : '변경 사유'} <b>*</b>
           </label>
-          <textarea className="input" id={`${id}-in`} ref={inRef} rows={3} aria-required="true" value={why} onChange={(e) => setWhy(e.target.value)} />
+          <textarea
+            className="input"
+            id={`${id}-in`}
+            ref={inRef}
+            rows={3}
+            aria-required="true"
+            aria-invalid={(loose && !!err) || undefined}
+            aria-describedby={err ? `${id}-e` : undefined}
+            value={why}
+            onChange={(e) => setWhy(e.target.value)}
+          />
+          {loose && (
+            <div className="err" id={`${id}-e`}>
+              {err}
+            </div>
+          )}
         </div>
         <div className="m-foot">
-          {err && (
+          {!loose && err && (
             <span className="caption u-danger grow" id={`${id}-e`}>
               {err}
             </span>
@@ -99,19 +165,56 @@ function ReasonDialog({ busy, onOk, onClose }: { busy: boolean; onOk: (why: stri
           <button type="button" className="btn" onClick={onClose}>
             취소
           </button>
-          <button
-            type="button"
-            className="btn primary"
-            aria-disabled={!!err || busy || undefined}
-            aria-describedby={err ? `${id}-e` : undefined}
-            onClick={() => {
-              if (!err && !busy) onOk(why.trim());
-            }}
-          >
-            저장
+          {loose && <span className="grow" />}
+          <button type="button" className="btn primary" aria-disabled={(!loose && !!err) || busy || undefined} onClick={ok}>
+            {loose ? '확인' : '저장'}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 확인 대기 띠(목업 drawAR) — 결재 정책 요청 중 대기만, 신청자 본인에게 [요청 취소] */
+function PolicyRequestBanner() {
+  const api = useApi();
+  const qc = useQueryClient();
+  const me = useMeData();
+  const toast = useToast();
+  const q = useWaitingPolicyRequests();
+  const [busy, setBusy] = useState(false);
+  if (!q.data?.length) return <div id="ar-ban" />;
+  const withdraw = async (r: AdminRequest) => {
+    if (busy) return;
+    setBusy(true);
+    const x = await orgApi.withdrawAdminRequest(api, r.id, r.rev);
+    setBusy(false);
+    void qc.invalidateQueries({ queryKey: AR_KEY });
+    if (x.ok) return toast(arWithdrawnText(r.no), 'info');
+    const f = x as Fail;
+    if (f.status === 403 && reasonOf(f) === 'not_requester') return toast(AR_NOT_REQUESTER, 'danger');
+    if (f.status === 409 || f.status === 404) return toast(AR_GONE, 'info');
+    toast(failureSentence('요청을 취소하지 못했습니다'), 'danger');
+  };
+  return (
+    <div id="ar-ban">
+      {q.data.map((r) => {
+        const t = arBanText(r);
+        return (
+          <div className="banner warning u-mb-8" key={r.id} data-ar={r.no}>
+            <div className="grow caption">
+              <b>{t.head}</b> — {t.sub}
+              <br />
+              {AR_WAIT_NOTE}
+            </div>
+            {r.requester === me.id && (
+              <button type="button" className="btn sm" data-arwd={r.no} aria-disabled={busy || undefined} onClick={() => void withdraw(r)}>
+                요청 취소
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -121,11 +224,15 @@ export function OrgTab({
   setDraft,
   sync,
   setSync,
+  info,
+  setInfo,
 }: {
   draft: OrgDraft | null;
   setDraft: (d: OrgDraft | null) => void;
   sync: OrgSync;
   setSync: (s: OrgSync) => void;
+  info: InfoDraft | null;
+  setInfo: (d: InfoDraft | null) => void;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -135,20 +242,57 @@ export function OrgTab({
   const loc = useLocation();
   const nav = useNavigate();
   const q = usePolicy();
+  const iq = useOrgInfo();
   const users = useAllUsers(canNow(me, 'users', today));
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<null | { kind: 'plain' } | { kind: 'loose'; what: string; keys: Array<'finalDict' | 'selfAppr'> }>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  /** 저장 중 · 409 뒤 최신 정책을 받는 중 · 받지 못함 — 끝날 때까지 편집 · 되돌리기 · 저장을 잠근다(TP2205-R1-01).
-   *  상태는 설정 페이지가 들어 탭을 오가도 남는다(TP2205-R2-01). 요청은 탭이 사라져도 이어 가 페이지 상태를 고친다 */
+  const [pop, setPop] = useState(false);
+  const diffRef = useRef<HTMLButtonElement>(null);
+  /** 저장 중 · 409 뒤 최신 정책을 받는 중 · 받지 못함 — 끝날 때까지 편집 · 되돌리기 · 저장을 잠근다(TP2205-R1-01 · R2-01) */
   const busy = sync?.phase === 'saving';
   const rebasing = sync?.phase === 'rebasing';
   const failed = sync?.phase === 'failed' ? sync : null;
   const locked = sync !== null;
+  // ‘저장됨 · HH:MM’은 2.5초 보이고 사라진다(BH-settings-036)
+  useEffect(() => {
+    if (!saved) return;
+    const t = setTimeout(() => setSaved(null), 2500);
+    return () => clearTimeout(t);
+  }, [saved]);
+  // 변경 보기 — 바깥 클릭 · Esc로 닫힘(BH-settings-034)
+  useEffect(() => {
+    if (!pop) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest('#sb-pop, #sb-diff')) setPop(false);
+    };
+    const onEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setPop(false);
+      diffRef.current?.focus();
+    };
+    document.addEventListener('click', onDown);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('click', onDown);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [pop]);
+  const startRef = useRef<() => void>(() => {});
+  // Ctrl+S — 저장(변경이 없으면 ‘바뀐 설정이 없습니다’)
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      startRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const toLogin = (r: { status: number; error: Parameters<typeof authRedirect>[1] }) => {
     const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search + loc.hash));
     void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
   };
-  /** 409 뒤 — 캐시가 아니라 서버의 최신 판을 직접 받는다. 받지 못하면 캐시 정책을 최신으로 쓰지 않고 잠근 채 [다시 시도](TP2205-R2-01) */
+  /** 409 뒤 — 캐시가 아니라 서버의 최신 판을 직접 받는다. 받지 못하면 잠근 채 [다시 시도](TP2205-R2-01) */
   const resync = async (base: ApprovalPolicy, mine: OrgDraft | null) => {
     setSync({ phase: 'rebasing', base, mine });
     const r = await api.call('approvalsGetPolicy', {});
@@ -156,7 +300,7 @@ export function OrgTab({
       if (sysFailure(r, 'save').kind === 'session') return toLogin(r);
       return setSync({ phase: 'failed', base, mine });
     }
-    // F-363: 복구 중 따로 시작된 일반 정책 조회는 취소한다 — 늦게 실패해도 복구한 화면을 #org-err로 다시 가리지 않게(취소된 조회는 이전 상태로 돌아간다)
+    // F-363: 복구 중 따로 시작된 일반 정책 조회는 취소한다
     await qc.cancelQueries({ queryKey: POLICY_KEY });
     qc.setQueryData(POLICY_KEY, r.data);
     const rb = orgRebase(base, r.data, mine);
@@ -164,32 +308,82 @@ export function OrgTab({
     setSync(null);
     if (rb.clash.length) toast(`다른 관리자가 ${rb.clash.join(' · ')}도 바꿨습니다. 최신 값을 확인한 뒤 다시 고르세요`, 'info');
   };
-  // 화면 우선순위: 복구 상태(확인 중 / 실패 + [다시 시도]) > 일반 조회 오류 > 일반 화면(TP2205-R3-01).
-  // 복구 중에는 돌아와서 따로 시작된 일반 조회의 실패를 쓰지 않는다 — 잠금 · 표시는 복구 요청만 푼다(성공하면 캐시를 새 판으로 바꿔 오류도 지워진다)
+  // 화면 우선순위: 복구 상태 > 일반 조회 오류 > 일반 화면(TP2205-R3-01)
   const recovering = sync !== null && sync.phase !== 'saving' ? sync : null;
   if (q.error && !recovering) return <div className="pad u-danger" id="org-err">{failureSentence('불러오지 못했습니다')}</div>;
   const p = q.data ?? recovering?.base;
   if (!p) return <div className="pad" aria-busy="true" />;
   const cur = orgView(p, draft);
-  const n = orgDirtyN(p, draft);
+  const iBase = iq.data ?? null;
+  const iCur = iBase ? infoView(iBase, info) : null;
+  const infoN = info ? Object.keys(info).length : 0;
+  const n = orgDirtyN(p, draft) + infoN;
   const edit = (patch: OrgDraft) => {
     if (locked) return;
     setSaved(null);
     setDraft(orgEdit(p, draft, patch));
   };
+  const editInfo = (patch: InfoDraft) => {
+    if (locked || !iBase) return;
+    setSaved(null);
+    setInfo(infoEdit(iBase, info, patch));
+  };
   const owners = users.data ? users.data.filter((u) => u.roles.includes('owner') && u.status === 'active').length : null;
   const nameOf = (id: string) => users.data?.find((u) => u.id === id)?.name ?? id;
   const last = lastChangeText(p, nameOf);
-  const save = async (why: string) => {
+  const onOff = (on: boolean) => (on ? '켬' : '끔');
+  const shown = (v: string) => (v === '' ? '(빈 값)' : v);
+  /** 변경 보기 줄 — ‘(탭) · (행 이름 · 칸) 전 → 후’ */
+  const diffLines: string[] = [];
+  if (iBase && info) for (const k of ['name', 'dictName'] as const) if (info[k] !== undefined) diffLines.push(`기관 · 기관 정보 · ${INFO_FIELD_NAME[k]} ${shown(iBase[k])} → ${shown(info[k]!)}`);
+  if (draft?.finalDict !== undefined && draft.finalDict !== p.finalDict) diffLines.push(`기관 · 사전 신청 최종 승인 ${onOff(p.finalDict)} → ${onOff(draft.finalDict)}`);
+  if (draft?.selfAppr !== undefined && draft.selfAppr !== p.selfAppr) diffLines.push(`기관 · 자기 승인 ${p.selfAppr ? '허용' : '비허용'} → ${draft.selfAppr ? '허용' : '비허용'}`);
+
+  /** 저장 — why = null이면 결재 정책은 보내지 않는다(기관 정보만). looseKeys = 이번 저장에서 느슨해지는 칸(409 no_confirmer 때 편집값에서 뺀다) */
+  const save = async (why: string | null, looseKeys: Array<'finalDict' | 'selfAppr'> = []) => {
     setSync({ phase: 'saving' });
-    const r = await api.call('approvalsUpdatePolicy', { body: { ...cur, why }, headers: { 'If-Match': String(p.ver) } });
-    setAsking(false);
-    if (r.ok) {
-      qc.setQueryData(POLICY_KEY, r.data);
-      setDraft(null);
+    const changes: string[] = [];
+    if (infoN && iBase && iCur) {
+      const r = await orgApi.updateInfo(api, { name: iCur.name.trim(), dictName: iCur.dictName.trim() }, iBase.rev);
+      if (!r.ok) {
+        setAsking(null);
+        setSync(null);
+        const x = sysFailure(r as never, 'save');
+        if (x.kind === 'session') return toLogin(r as never);
+        if (x.kind === 'actor') return;
+        const f = r as Fail;
+        toast(f.status === 400 && f.error.message ? `저장하지 않았습니다 — ${f.error.message}` : x.kind === 'toast' ? x.text : failureSentence('저장하지 않았습니다'), 'danger');
+        if (f.status === 409) void qc.invalidateQueries({ queryKey: INFO_KEY });
+        return;
+      }
+      qc.setQueryData(INFO_KEY, r.data);
+      setInfo(null);
+      changes.push('기관 정보');
+    }
+    if (why === null) {
+      setAsking(null);
       setSync(null);
       setSaved(hhmm());
-      toast(savedToastText(orgChanges(p, r.data), ['기관']), 'success');
+      toast(savedToastText(changes, ['기관']), 'success');
+      return;
+    }
+    const r = await api.call('approvalsUpdatePolicy', { body: { ...cur, why }, headers: { 'If-Match': String(p.ver) } });
+    setAsking(null);
+    if (r.ok) {
+      const data = r.data as PolicySaved;
+      const { adminRequest, ...applied } = data;
+      qc.setQueryData(POLICY_KEY, applied);
+      setDraft(null);
+      setSync(null);
+      changes.push(...orgChanges(p, applied));
+      if (changes.length || !adminRequest) {
+        setSaved(hhmm());
+        toast(savedToastText(changes, ['기관']), 'success');
+      }
+      if (adminRequest) {
+        toast(looseMadeText(daysUntil(adminRequest.until, new Date())), 'info');
+        void qc.invalidateQueries({ queryKey: AR_KEY });
+      }
       return;
     }
     const x = sysFailure(r, 'save');
@@ -197,15 +391,36 @@ export function OrgTab({
       setSync(null);
       return toLogin(r);
     }
-    // 행위자 거절 — 정책 충돌(409) 복구로 가지 않는다 · 안내는 셸(TP3003-02)
     if (x.kind === 'actor') return setSync(null);
+    if (r.status === 409 && r.error.code === 'CONFLICT_STATE' && reasonOf(r as Fail) === 'no_confirmer') {
+      // 아무것도 저장하지 않았다 — 느슨해지는 부분은 적용 중 값 그대로(편집값에서 뺀다)
+      toast(NO_CONFIRMER, 'danger');
+      setDraft(dropLoose(draft, looseKeys));
+      return setSync(null);
+    }
     toast(x.text, 'danger');
     if (r.status !== 409) return setSync(null);
     await resync(p, draft);
   };
+  /** [저장] · Ctrl+S — 느슨해지는 변경이면 확인 요청 사유 창, 그 밖 결재 정책 변경은 저장 사유 창, 기관 정보만이면 바로 */
+  const start = () => {
+    if (locked || asking) return;
+    if (!n) return toast('바뀐 설정이 없습니다', 'info');
+    if (iCur && infoN && (!iCur.name.trim() || !iCur.dictName.trim())) return toast('저장하지 않았습니다 — 기관명 · 기관 사전 이름을 입력하세요', 'danger');
+    if (!orgDirtyN(p, draft)) return void save(null);
+    const l = looseOf(p, cur);
+    if (!l.keys.length) return setAsking({ kind: 'plain' });
+    if (hasConfirmer(users.data, me.id) === false) {
+      toast(NO_CONFIRMER, 'danger');
+      const rest = dropLoose(draft, l.keys);
+      setDraft(rest);
+      return;
+    }
+    setAsking({ kind: 'loose', what: l.what, keys: l.keys });
+  };
+  startRef.current = start;
   return (
     <div className="set-wrap">
-      {/* 기관 정보(SC-40 · 목업 57 ~ 59줄) — 기관 정보 저장 계약이 없어 설치 때 정한 값(배포 설정)을 읽기 전용으로 보인다 */}
       <h3 className="set-sec first">기관 정보</h3>
       <div className="set-row">
         <div className="l">
@@ -215,18 +430,31 @@ export function OrgTab({
         <div className="field-row">
           <div className="field">
             <label htmlFor="org-name">기관명</label>
-            <input className="input" id="org-name" value={ORG_NAME} readOnly aria-describedby="org-ro" />
+            <input className="input" id="org-name" value={iCur?.name ?? ''} disabled={!iCur || locked} onChange={(e) => editInfo({ name: e.target.value })} />
           </div>
           <div className="field">
             <label htmlFor="org-dict">기관 사전 이름</label>
-            <input className="input" id="org-dict" value={ORG_DICT_NAME} readOnly aria-describedby="org-ro" />
+            <input className="input" id="org-dict" value={iCur?.dictName ?? ''} disabled={!iCur || locked} onChange={(e) => editInfo({ dictName: e.target.value })} />
           </div>
         </div>
-        <div className="aside">
-          <span id="org-ro">{ORG_INFO_RO}</span>
+        {iq.error && (
+          <div className="aside">
+            <span className="u-danger" id="org-info-err">
+              {failureSentence('기관 정보를 불러오지 못했습니다')}
+            </span>
+          </div>
+        )}
+      </div>
+      <h3 className="set-sec">사업 · 외부 계정</h3>
+      <div className="set-row wide">
+        <div className="l">
+          <b>사업</b>
+          <span>외주 · 감리 계정이 속하는 단위 — 사업 기간이 계정 사용 기한의 기본값</span>
         </div>
+        <ProjectsSection />
       </div>
       <h3 className="set-sec">결재</h3>
+      <PolicyRequestBanner />
       <div className="set-row">
         <div className="l">
           <b>사전 신청 최종 승인</b>
@@ -243,6 +471,57 @@ export function OrgTab({
           </span>
           <span>저장하면 다음 신청부터 적용됩니다.</span>
           <span>진행 중인 결재는 신청 당시 결재선을 따릅니다.</span>
+        </div>
+      </div>
+      <div className="set-row wide">
+        <div className="l">
+          <b>결재선 템플릿</b>
+          <span>신청자는 단계를 지울 수 없고 참조자만 추가</span>
+        </div>
+        <div className="tl-cards">
+          <div className="card">
+            <div className="flex u-mb-8">
+              <b>사전 신청</b>
+              <span className="badge">등록·변경·미사용·삭제·후보 전환</span>
+            </div>
+            <div className="tline caption muted">
+              <span>#</span>
+              <span>단계</span>
+              <span>승인 역할</span>
+              <span>필수</span>
+            </div>
+            <div className="tline">
+              <span className="mono">1</span>
+              <span>DA 승인</span>
+              <span>DA</span>
+              <span className="badge b-success">필수</span>
+            </div>
+            <div className="tline">
+              <span className="mono">2</span>
+              <span>최종 승인</span>
+              <span>기관 담당자</span>
+              <span className="badge">위 토글</span>
+            </div>
+          </div>
+          <div className="card">
+            <div className="flex u-mb-8">
+              <b>모델 확정</b>
+              <span className="badge">시스템별 최종 승인 설정 적용</span>
+            </div>
+            <div className="tline">
+              <span className="mono">1</span>
+              <span>DA 승인</span>
+              <span>DA</span>
+              <span className="badge b-success">필수</span>
+            </div>
+            <div className="tline">
+              <span className="mono">2</span>
+              <span>최종 승인</span>
+              <span>기관 담당자</span>
+              <span className="badge">시스템 설정</span>
+            </div>
+            <div className="caption muted u-mt-8">신청 조건: 미준수 0건(사유 있는 예외 제외)</div>
+          </div>
         </div>
       </div>
       <div className="set-row">
@@ -272,6 +551,20 @@ export function OrgTab({
           <a href="/audit">자기 승인 기록 → 감사 로그</a>
         </div>
       </div>
+      <h3 className="set-sec">도메인 그룹 · 분류</h3>
+      <div className="set-row">
+        <div className="l">
+          <b>도메인 그룹 · 분류</b>
+          <span>사전 필터·도메인 신청·사전 엑셀 일괄에 쓰임</span>
+        </div>
+        <div>
+          <a href="/domain-groups">표준 사전 › 도메인 그룹 · 분류에서 관리합니다</a>
+        </div>
+        <div className="aside">
+          <span>그룹은 DA가 바로 저장합니다(사유 기록).</span>
+          <span>분류는 결재를 거칩니다.</span>
+        </div>
+      </div>
       <div className={`setbar${n || saved || sync ? ' show' : ''}`} id="setbar" role="region" aria-label="저장하지 않은 변경">
         <span id="sb-msg" aria-live="polite">
           {rebasing ? (
@@ -296,6 +589,25 @@ export function OrgTab({
             </span>
           ) : null}
         </span>
+        {n > 0 && (
+          <span className="u-rel">
+            <button type="button" className="btn ghost sm" id="sb-diff" ref={diffRef} aria-expanded={pop} aria-controls="sb-pop" onClick={() => setPop(!pop)}>
+              변경 보기
+            </button>
+            <div className={`menu sb-pop${pop ? ' open' : ''}`} id="sb-pop" role="dialog" aria-label="저장하지 않은 변경" tabIndex={-1} hidden={!pop}>
+              {pop && (
+                <>
+                  <div className="caption muted u-mb-8">저장하지 않은 변경 {diffLines.length}건</div>
+                  <ul className="sb-list">
+                    {diffLines.map((l) => (
+                      <li key={l}>{l}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          </span>
+        )}
         <span className="grow" />
         {failed && (
           <button type="button" className="btn" id="sb-retry" onClick={() => void resync(failed.base, failed.mine)}>
@@ -313,18 +625,34 @@ export function OrgTab({
               onClick={() => {
                 if (locked) return;
                 setDraft(null);
+                setInfo(null);
+                setPop(false);
                 toast('마지막 저장값으로 되돌렸습니다', 'info');
               }}
             >
               되돌리기
             </button>
-            <button type="button" className="btn primary" id="sb-save" disabled={locked} onClick={() => setAsking(true)}>
+            <button type="button" className="btn primary" id="sb-save" disabled={locked} onClick={start}>
               저장
             </button>
           </>
         )}
       </div>
-      {asking && <ReasonDialog busy={busy} onOk={(w) => void save(w)} onClose={() => setAsking(false)} />}
+      {asking && (
+        <ReasonDialog
+          kind={asking.kind}
+          hint={asking.kind === 'loose' ? looseHint(asking.what) : undefined}
+          busy={busy}
+          onOk={(w) => void save(w, asking.kind === 'loose' ? asking.keys : [])}
+          onClose={() => {
+            if (asking.kind === 'loose') {
+              toast(LOOSE_CANCELED, 'info');
+              setDraft(dropLoose(draft, asking.keys));
+            }
+            setAsking(null);
+          }}
+        />
+      )}
     </div>
   );
 }

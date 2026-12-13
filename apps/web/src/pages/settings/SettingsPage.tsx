@@ -17,7 +17,7 @@
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
+import { Navigate, useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
 import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
@@ -35,7 +35,7 @@ import { useAllUsers, useListFailure } from './useUsers';
 import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
-import type { OrgDraft, OrgSync } from './org/orgRules';
+import type { InfoDraft, OrgDraft, OrgSync } from './org/orgRules';
 import { usePageGuide } from '../../shell/PageGuide';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
@@ -45,6 +45,8 @@ const SYS_TAB: TabDef = { id: 'sys', label: '시스템' };
 const ORG_TAB: TabDef = { id: 'org', label: '기관' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
 const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users', system: 'sys' };
+/** 옛 주소 — 검수 기준은 표준 사전 › 검수 기준(rules)으로 옮겼다(R-19 · BH-settings-003) */
+const MOVED_TO_RULES = new Set(['rules', 'policy', 'exclude']);
 const DISCARD_BODY = '이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.';
 const SYS_TITLE = '저장하지 않은 변경';
 const SYS_BODY = '시스템 설정에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다.';
@@ -359,8 +361,10 @@ export function SettingsPage() {
   const [orgDraft, setOrgDraft] = useState<OrgDraft | null>(null);
   // 기관 탭의 저장 · 409 정리 상태(잠금) — 탭을 오가도 남아, 최신 정책을 받기 전에는 돌아와도 잠겨 있다(TP2205-R2-01)
   const [orgSync, setOrgSync] = useState<OrgSync>(null);
+  // 기관 정보(기관명 · 기관 사전 이름) 편집값 — 결재 정책과 같은 저장 바(T-P4-103)
+  const [orgInfo, setOrgInfo] = useState<InfoDraft | null>(null);
   const orgRef = useRef(false);
-  orgRef.current = !!orgDraft;
+  orgRef.current = !!orgDraft || !!orgInfo;
   const orgDirty = useCallback(() => orgRef.current, []);
   const needsConfirm = () => hold.current || sysDrafts.size > 0 || orgRef.current;
   useEffect(() => {
@@ -395,9 +399,11 @@ export function SettingsPage() {
   const leave: Leave = { blocker, report, drafts: sysDrafts, orgDirty };
   // 확인 창 문구 — 사용자 탭에 붙잡을 것이 있으면(또는 시스템 초안이 없으면) 계정 입력 문구, 시스템 초안만 있으면 시스템 변경 문구
   const sysOnly = !uh.holding && sysCount > 0;
-  const orgOnly = !uh.holding && !sysCount && !!orgDraft;
+  const orgOnly = !uh.holding && !sysCount && (!!orgDraft || !!orgInfo);
+  // 탭 점 표시 — 기관 · 시스템 탭에 저장하지 않은 변경 n건(BH-settings-004)
+  const orgN = Object.keys(orgDraft ?? {}).length + Object.keys(orgInfo ?? {}).length;
   // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(기관 · 시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 #org로)
-  const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [ORG_TAB, SYS_TAB] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
+  const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [{ ...ORG_TAB, dirty: orgN }, { ...SYS_TAB, dirty: sysCount }] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
   const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
   const [tab0, setTab] = useHashTab(byDefault.length ? byDefault : [USERS_TAB], HASH_ALIAS);
   // 해시가 우선(#sys · #system · #users …, 목업 206 ~ 209줄) — 맞는 해시가 없을 때만 ?tab=users(목업 207줄).
@@ -407,6 +413,7 @@ export function SettingsPage() {
   const qTab = sp.get('tab');
   const tab = !tabs.some((t) => t.id === hashTab) && qTab && tabs.some((t) => t.id === qTab) ? qTab : tab0;
   const guide = usePageGuide('settings.html', tab);
+  if (MOVED_TO_RULES.has(h)) return <Navigate to="/rules" replace />;
   return (
     <>
       <div className="page-header u-nb">
@@ -419,7 +426,7 @@ export function SettingsPage() {
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
             {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
-            {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} sync={orgSync} setSync={setOrgSync} />}
+            {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} sync={orgSync} setSync={setOrgSync} info={orgInfo} setInfo={setOrgInfo} />}
           </TabPanel>
         </>
       )}
@@ -433,6 +440,7 @@ export function SettingsPage() {
           onOk={() => {
             sysDrafts.clear();
             setOrgDraft(null);
+            setOrgInfo(null);
             blocker.proceed();
           }}
         />
