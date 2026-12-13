@@ -91,8 +91,10 @@ function ConfirmPanelBody({ ctl }: { ctl: ConfirmCtl }) {
   const reqUnknown = reqPending || reqFailed;
   const reqState = reqPending ? '연결된 용어 신청을 조회 중입니다…' : '연결된 용어 신청을 확인하지 못했습니다 — 결재함에서 확인하세요';
   // 362: 지금 못 하는 이유(권한 · 잠금) — 흐리게 + 누르면 토스트. 권한이 빠졌으면(역할 회수 잠금 포함) 목업 문구 ‘확정 신청 권한이 없습니다 …’
-  const revoked = (h.lockKey ?? '').startsWith('revoked');
-  const dimWhy = ctl.access.state !== 'show' || revoked ? T.noPerm : ctl.lock;
+  // 사용 기한 만료 잠금(expired)은 권한 회수와 나눈다 — 기한 연장 안내(host.ts lockReasonOf)를 그대로 쓴다(TP4305-02 · F-1239)
+  const expired = /^expired:/.test(h.lockKey ?? '');
+  const revoked = /^revoked:/.test(h.lockKey ?? '');
+  const dimWhy = expired && ctl.lock ? ctl.lock : ctl.access.state !== 'show' || revoked ? T.noPerm : ctl.lock;
   // TP2603-01 · R1-01: 요청마다 토큰 — 대상(영역 · 작업 버전)이 바뀌거나 패널을 닫거나 사라지면 무효화(보낸 신청은 끊지 않는다 — R2-01)
   const token = useRequestToken();
   const targetKey = `${h.areaId}|${h.ver}`;
