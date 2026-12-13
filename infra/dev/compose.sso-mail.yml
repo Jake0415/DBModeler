@@ -1,0 +1,45 @@
+# SSO · 메일 시험 도구(T-P4-306, D-123 ③) — 개발 · 시험 전용. 운영 compose(infra/compose.prod.yml) · 설치 묶음에는 넣지 않는다(P6).
+#   띄우기: docker compose -p neodb-sso-mail -f infra/dev/compose.sso-mail.yml up -d
+#   내리기: docker compose -p neodb-sso-mail -f infra/dev/compose.sso-mail.yml down
+#   사용법 · 거절 사례 · API 설정: docs/arch/02-dev-setup.md ‘SSO · 메일 시험 도구’
+# 포트(호스트) — 바꾸려면 환경 변수: MOCK_IDP_PORT(18443) · MAILPIT_UI_PORT(18025) · MAILPIT_SMTP_PORT(11025). 모두 127.0.0.1에만 연다.
+# 실제 기관 IdP · 메일 서버 계정은 사람만 줄 수 있다 — 여기에는 넣지 않는다(설정 자리: 기관 SMTP는 설정 › 기관, IdP는 설정 › 인증 · NEODB_SSO_* 환경 변수).
+name: neodb-sso-mail
+services:
+  mock-idp:
+    # 의존성 없는 Node 스크립트(infra/dev/mock-idp) — 저장소 버전 기준선 Node 26. 태그@sha256 고정(2026-12-13)
+    image: node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
+    command: ["node", "/app/server.mjs"]
+    working_dir: /app
+    user: "node"
+    environment:
+      MOCK_IDP_PORT: "8443"
+      # 브라우저 · API가 보는 바깥 주소 = OIDC 발급자 · SAML 주소의 바탕(호스트 포트와 같아야 한다)
+      MOCK_IDP_PUBLIC_URL: "https://localhost:${MOCK_IDP_PORT:-18443}"
+      MOCK_IDP_DATA: /data
+      MOCK_OIDC_CLIENT_ID: "${MOCK_OIDC_CLIENT_ID:-neodb-dev}"
+      # 비우면 localhost · 127.0.0.1의 아무 redirect_uri나 받는다(쉼표로 목록을 주면 그것만)
+      MOCK_OIDC_REDIRECT_URIS: "${MOCK_OIDC_REDIRECT_URIS:-}"
+      # SAML NameID — login(로그인 ID, 기본 — 연결 클레임 기본값 NameID로 첫 연결) · sub(불변 식별자)
+      MOCK_SAML_NAMEID: "${MOCK_SAML_NAMEID:-login}"
+    ports:
+      - "127.0.0.1:${MOCK_IDP_PORT:-18443}:8443"
+    volumes:
+      - ./mock-idp:/app:ro
+      # 시작할 때 만드는 시험 전용 키 · 인증서 · OIDC 비밀값(infra/data/ — .gitignore). 지우면 다음 시작 때 새로 만든다
+      - ../data/mock-idp:/data
+    healthcheck:
+      test: ["CMD-SHELL", "NODE_EXTRA_CA_CERTS=/data/tls-ca.pem node -e \"fetch('https://localhost:8443/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
+      interval: 5s
+      retries: 10
+  mailpit:
+    # 로컬 SMTP 수신기 · 웹 화면 · REST API(MIT). 태그@sha256 고정(2026-12-13)
+    image: axllent/mailpit:v1.29@sha256:757f22b56c1da03570afdb3d259effe5091018008a81bbedc8158cee7e16fdbc
+    environment:
+      MP_MAX_MESSAGES: "2000"
+      # 시험용 — 인증 없이 받는다(SMTP AUTH를 보내도 받아 준다)
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-11025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-18025}:8025"
