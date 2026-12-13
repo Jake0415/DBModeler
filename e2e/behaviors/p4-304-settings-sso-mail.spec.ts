@@ -15,8 +15,8 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 192
 resetScenarioBeforeAll();
 
 type Login = { login: (a: (typeof TEST_ACCOUNTS)[number]) => Promise<unknown> };
-async function open(page: Page, auth: Login, url: string) {
-  await auth.login(TEST_ACCOUNTS.find((a) => a.id === 'tadm')!);
+async function open(page: Page, auth: Login, url: string, who = 'tadm') {
+  await auth.login(TEST_ACCOUNTS.find((a) => a.id === who)!);
   await page.waitForURL((u) => !u.pathname.startsWith('/login'));
   await page.goto(url);
   await page.waitForLoadState('networkidle');
@@ -54,7 +54,21 @@ test.describe('설정 › 기관 — 메일 알림(303 기다림)', () => {
     await api.dispose();
   });
 
-  test('[BH-settings-031] [테스트 발송] — ‘테스트 메일을 보냈습니다’', async ({ page, accountAuth }) => {
+  test('[BH-settings-031] [테스트 발송] — ‘테스트 메일을 보냈습니다’', async ({ page, accountAuth, baseURL }) => {
+    // 이 시험이 스스로 SMTP 설정을 준비한다(앞 시험에 기대지 않음 — 메일 설정 API, DB insert 없음. TP4304-05)
+    const api = await apiAs(baseURL!, 'tadm');
+    try {
+      const g = await api.get('/api/v1/org/mail');
+      expect(g.status(), `메일 설정 읽기 ${await g.text()}`).toBe(200);
+      const cur = (await g.json()) as { rev: number; user: string | null; passwordRef: string | null };
+      const put = await api.put('/api/v1/org/mail', {
+        headers: { 'if-match': String(cur.rev) },
+        data: { host: 'mail.kda.go.kr', port: 587, security: 'starttls', from: 'neodb@kda.go.kr', user: cur.user, passwordRef: cur.passwordRef },
+      });
+      expect(put.status(), `메일 설정 저장 ${await put.text()}`).toBe(200);
+    } finally {
+      await api.dispose();
+    }
     await open(page, accountAuth, '/settings#org');
     const [res] = await Promise.all([
       page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/org/mail/test'),
@@ -110,5 +124,23 @@ test.describe('설정 › 사용자 · 역할 — 인증 방식(302 기다림)',
     expect((await api.get('/api/v1/org/mail')).status()).toBe(403);
     expect((await api.post('/api/v1/org/mail/test', { headers: { 'idempotency-key': 'k-tmod-0001' } })).status()).toBe(403);
     await api.dispose();
+  });
+
+  // TP4304-06: 화면 — settings · users 권한을 지금 쓸 수 없으면(canNow) 기관 · 사용자 탭 자체가 없다(SettingsPage 탭 = 권한별).
+  // 인증 방식 · SMTP 조작은 숨김이라 흐리게 + 이유로 보일 조작이 없다 — 그래도 흐리게 된 조작이 보이면 이유(title)가 있어야 한다.
+  test('[BH-settings-076][BH-settings-030] 권한 — Admin이 아니면(tmod) 인증 방식 막대 · SMTP 칸 · [테스트 발송]이 화면에 없다', async ({ page, accountAuth }) => {
+    for (const url of ['/settings#users', '/settings#org']) {
+      await open(page, accountAuth, url, 'tmod');
+      await expect(page.getByRole('tab', { name: '기관' })).toHaveCount(0);
+      await expect(page.getByRole('tab', { name: /사용자/ })).toHaveCount(0);
+      await expect(page.getByRole('group', { name: '인증 방식' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '인증 설정 저장' })).toHaveCount(0);
+      await expect(page.getByLabel('SMTP 서버', { exact: true })).toHaveCount(0);
+      await expect(page.getByLabel('발신 주소', { exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '테스트 발송' })).toHaveCount(0);
+      // 보이는 조작 중 흐리게 된 것은 이유(title)가 있어야 한다
+      const dim = page.locator('#authbar [aria-disabled="true"], #st-pane-org [aria-disabled="true"]');
+      for (const el of await dim.all()) await expect(el).toHaveAttribute('title', /.+/);
+    }
   });
 });

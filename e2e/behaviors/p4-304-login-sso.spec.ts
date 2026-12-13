@@ -4,7 +4,7 @@
 //   T-P4-302가 만든다 — 302 병합 전에는 004 · 023 · MS-login-3만 통과하고 나머지는 실패로 둔다(skip · fixme 없음).
 // - SSO 설정: 인증 방식 저장(authUpdatePolicy)은 SSO 설정이 완전해야 받는다(TP4301-03). 화면이 넣지 않는 칸(인증서 참조 등)은 API 환경 변수
 //   (e2e/fixtures/mock-idp.ts mockIdpSsoEnv('saml') — NEODB_SSO_IDP_CERT_FILE · NEODB_SECRETS_DIR)로 채운다. 모의 IdP(infra/dev/compose.sso-mail.yml)는
-//   BH-login-022의 이동 요청만 본다(응답은 보지 않는다).
+//   BH-login-022에서 이동 요청 + 인증 완료(mockIdpNext — 로그인 화면 없이 tsso1로 바로 응답 → ACS 콜백 → 돌아갈 화면)까지 쓴다(TP4304-04).
 // - 각 시험이 방식을 스스로 맞춘다(행마다 결과가 따로 나오게 — 직렬 모드 없음). 방식은 tadm API(SSO만으로 바꾸기 전에 로그인한 세션 — 방식을 바꿔도 열린 세션은 끊기지 않는다)로 바꾼다. 파일 시작 · 끝에 DB를 시드 TEMPLATE으로(resetScenarioBeforeAll).
 // - DB 직접 insert 없음. 기한 지남(029)만 login.spec과 같이 시각 칸(pw_at)을 과거로 옮긴다.
 import { readFileSync } from 'node:fs';
@@ -13,10 +13,11 @@ import { parseEnv } from 'node:util';
 import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
 import pg from 'pg';
 import { test } from '../fixtures/account-auth';
-import { mockIdpSsoEnv, mockIdpUrl } from '../fixtures/mock-idp';
+import { mockIdpNext, mockIdpSsoEnv, mockIdpUrl } from '../fixtures/mock-idp';
 import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
-test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+// ignoreHTTPSErrors: 브라우저는 모의 IdP의 시험 전용 CA를 모른다(e2e/fixtures/mock-idp.ts 사용 예)
+test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: true });
 resetScenarioBeforeAll();
 
 const PASSWORD = (() => {
@@ -86,7 +87,9 @@ test.describe('SSO 돌아오기 실패(서버 없이)', () => {
 
   test('[BH-login-023] IdP가 확인한 계정이 사용 중지(?fail=stopped) — ‘사용이 중지된 계정입니다. 관리자에게 문의하세요’', async ({ page }) => {
     await openLogin(page, '/login?fail=stopped&err=E-20261118-AB12');
-    await expect(page.locator('#lg-err')).toHaveText('사용이 중지된 계정입니다. 관리자에게 문의하세요');
+    const shown = page.getByRole('alert').filter({ hasText: '사용이 중지된 계정입니다. 관리자에게 문의하세요' });
+    await expect(shown).toHaveCount(1);
+    await expect(shown).toBeVisible();
   });
 });
 
@@ -114,6 +117,46 @@ test.describe('인증 방식 — 겸용(302 기다림)', () => {
     expect(new URL(start.url()).searchParams.get('returnTo')).toBe('/dictionary');
     expect(out.method()).toBe('POST');
   });
+
+  test('[BH-login-022] 모의 IdP 인증을 끝까지 — IdP가 확인한 계정(tsso1)으로 로그인 · 돌아갈 화면 · 로컬 잠금은 그대로', async ({ page, baseURL }) => {
+    test.setTimeout(90_000);
+    // SSO 계정 준비: 등록 API(DB insert 없음) → 로컬 비밀번호 5번 실패로 잠금 → 인증을 SSO로(계정 인증을 바꾸는 API가 아직 없어 029 · login.spec처럼 칸만 UPDATE)
+    const id = 'tsso1';
+    const made = await admin.post('/api/v1/users', {
+      data: { id, name: 'SSO 시험 사용자 1', company: '시험 기관', org: '정보화팀', phone: '02-555-0111', mail: `${id}@example.com`, kind: 'in', roles: ['modeler'], systems: ['ERP'] },
+    });
+    expect([200, 201], `사용자 등록 ${await made.text()}`).toContain(made.status());
+    const anon = await request.newContext({ baseURL });
+    try {
+      for (let i = 0; i < 5; i++) {
+        const r = await anon.post('/api/v1/auth/login', { data: { id, password: 'Wrong#pass9x' } });
+        expect(r.status(), `틀린 비밀번호 ${i + 1}`).toBe(401);
+      }
+      await sql(`UPDATE iam.users SET auth = 'sso' WHERE id = $1`, [id]);
+      const lockedBefore = (await (await admin.get(`/api/v1/users/${id}`)).json()) as { status: string; lockUntil: string | null };
+      expect(lockedBefore.status).toBe('locked');
+      expect(lockedBefore.lockUntil).not.toBeNull();
+
+      await setMode('both');
+      await mockIdpNext({ user: id, proto: 'saml', key: mockIdpSsoEnv('saml').NEODB_SSO_SP_ENTITY_ID });
+      await openLogin(page, '/login?from=%2Fdictionary');
+      await page.getByRole('button', { name: /사내 SSO로 로그인/ }).click();
+      // IdP → ACS(콜백) → 돌아갈 화면
+      await page.waitForURL((u) => u.pathname === '/dictionary', { timeout: 30_000 });
+      const me = await page.request.get('/api/v1/auth/me');
+      expect(me.status()).toBe(200);
+      expect(((await me.json()) as { id: string }).id, 'IdP가 확인한 계정으로 로그인').toBe(id);
+
+      // 로컬 잠금은 그대로 — 상태 · 잠금 시각이 바뀌지 않고, ID · 비밀번호 로그인은 여전히 거절
+      const after = (await (await admin.get(`/api/v1/users/${id}`)).json()) as { status: string; lockUntil: string | null };
+      expect(after.status).toBe('locked');
+      expect(after.lockUntil).toBe(lockedBefore.lockUntil);
+      const local = await anon.post('/api/v1/auth/login', { data: { id, password: PASSWORD } });
+      expect(local.status(), '로컬 로그인 거절').not.toBe(200);
+    } finally {
+      await anon.dispose();
+    }
+  });
 });
 
 test.describe('SSO만 · 관리자 비상 로그인(302 기다림)', () => {
@@ -125,6 +168,15 @@ test.describe('SSO만 · 관리자 비상 로그인(302 기다림)', () => {
     await expect(page.getByLabel('ID', { exact: true })).toBeHidden();
     await expect(page.getByRole('button', { name: 'SSO 장애 · 관리자 비상 로그인' })).toBeVisible();
     await expect(page.locator('#lg-help')).toHaveText('SSO에 문제가 있으면 기관 IT 지원(내선 1234)에 문의하세요.');
+  });
+
+  test('[BH-login-023] SSO만(ID 폼 숨김) — ‘사용이 중지된 계정입니다. 관리자에게 문의하세요’가 숨은 폼 밖에 보인다', async ({ page }) => {
+    await setMode('sso');
+    await openLogin(page, '/login?fail=stopped&err=E-20261118-AB12');
+    await expect(page.getByLabel('ID', { exact: true })).toBeHidden();
+    const shown = page.getByRole('alert').filter({ hasText: '사용이 중지된 계정입니다. 관리자에게 문의하세요' });
+    await expect(shown).toHaveCount(1);
+    await expect(shown).toBeVisible();
   });
 
   test('[BH-login-024][BH-login-025] 비상 로그인 — 사유 칸(맨 위 · 포커스 · 예시) · 안내, 사유를 비우면 ‘비상 로그인 사유를 입력하세요’', async ({ page }) => {

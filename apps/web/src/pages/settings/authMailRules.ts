@@ -1,7 +1,7 @@
 /**
  * 설정 › 사용자 · 역할의 인증 방식 막대(목업 settings.html 557 ~ 570줄) · 설정 › 기관의 메일 알림(SMTP — 목업 89 ~ 92줄, F-779) 판정 — T-P4-304.
  * - 인증 방식: 방식 버튼은 미리보기(아직 저장 안 됨), [인증 설정 저장] → authUpdatePolicy(If-Match rev). SSO 칸은 프로토콜 · IdP 주소만 —
- *   발급자 · 인증서 · 클라이언트 비밀값은 설치 때 정하는 참조(file: · env:)라 화면이 값을 받지 않는다(지금 저장된 참조는 그대로 다시 보낸다).
+ *   발급자 · 인증서 · 클라이언트 비밀값은 설치 때 정하는 참조(file: · env:)라 화면이 값을 받지 않는다(같은 프로토콜이면 지금 저장된 참조를 그대로 다시 보내고, 바꾸면 비워 서버가 채운다).
  * - 메일: ‘SMTP 서버’ 한 칸 = 호스트:포트(domain parseSmtpServer · formatSmtpServer), 보안은 포트가 그대로면 저장값, 바뀌면 포트 기본(smtpSecurityFor).
  *   계정 · 비밀번호 참조(passwordRef)는 설치 때 정한 값 그대로 — 비밀번호 값은 화면 어디에도 두지 않는다. 두 칸을 모두 비우면 메일 끄기(host null).
  */
@@ -35,11 +35,15 @@ export interface AuthDraft { mode: AuthMode; protocol: SsoProtocol; url: string 
 export const authDraftOf = (p: AuthPolicy): AuthDraft => ({ mode: p.mode, protocol: p.sso?.protocol ?? 'saml', url: p.sso?.entryUrl ?? '' });
 
 export type AuthPlan = { ok: true; body: AuthPolicySave } | { ok: false; field: 'url'; text: string };
-/** 저장 본문 — SSO를 쓰는 방식이면 IdP 주소 필수(목업 568줄). 지금 저장된 SSO 칸(참조 등)은 그대로 얹는다 */
+/**
+ * 저장 본문 — SSO를 쓰는 방식이면 IdP 주소 필수(목업 568줄). 같은 프로토콜이면 지금 저장된 SSO 칸(발급자 · 참조 등)을 그대로 얹고,
+ * 프로토콜을 바꾸면 이전 공급자 값은 싣지 않는다 — 비운 칸은 서버가 새 프로토콜 설정(환경 변수)으로 채운다(TP4304-03, domain auth-sso FILL_ORDER)
+ */
 export function authPlan(p: AuthPolicy, d: AuthDraft): AuthPlan {
   const url = d.url.trim();
   if (d.mode !== 'local' && !url) return { ok: false, field: 'url', text: IDP_URL_EMPTY };
-  const sso = d.mode === 'local' ? null : { ...(p.sso ?? {}), protocol: d.protocol, entryUrl: url };
+  const keep = p.sso && p.sso.protocol === d.protocol ? p.sso : {};
+  const sso = d.mode === 'local' ? null : { ...keep, protocol: d.protocol, entryUrl: url };
   return { ok: true, body: { mode: d.mode, sso, breakGlassNets: [...(p.breakGlassNets ?? [])] } };
 }
 

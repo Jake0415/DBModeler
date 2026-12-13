@@ -61,6 +61,9 @@ const openBreak = async () => {
   return screen.getByLabelText<HTMLInputElement>('비상 로그인 사유 *');
 };
 const ssoBtn = () => screen.findByRole('button', { name: /사내 SSO로 로그인/ });
+/** 글자가 있고 숨은 조상([hidden])이 없는 알림 영역의 문구 — 숨은 폼 안 문구는 빠진다(TP4304-01) */
+const shownAlerts = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="alert"]')].filter((e) => !e.closest('[hidden]') && (e.textContent ?? '') !== '').map((e) => e.textContent);
 
 describe('로그인 — 인증 방식', () => {
   it('[BH-login-019] 겸용 — ID · 비밀번호 폼 아래 ‘또는’ 구분선 + [사내 SSO로 로그인 SAML 2.0](보조 버튼)', async () => {
@@ -159,8 +162,24 @@ describe('로그인 — SSO 돌아오기 실패', () => {
 
   it('[BH-login-023] IdP가 확인한 계정이 사용 중지(?fail=stopped) — ‘사용이 중지된 계정입니다. 관리자에게 문의하세요’', async () => {
     renderApp('/login?fail=stopped&err=E-20261118-AB12', sso('sso').responder);
-    await waitFor(() => expect($('#lg-err')!.textContent).toBe('사용이 중지된 계정입니다. 관리자에게 문의하세요'));
+    // TP4304-01: SSO만이면 ID · 비밀번호 폼이 숨는다 — 문구는 숨은 폼 밖(SSO 버튼 자리)에 보여야 한다
+    await waitFor(() => expect($('#lg-form')!.hidden).toBe(true));
+    await waitFor(() => expect(shownAlerts()).toEqual(['사용이 중지된 계정입니다. 관리자에게 문의하세요']));
     expect($('.banner.danger')).toBeNull();
+  });
+
+  it('[BH-login-023] 겸용(폼 보임)이면 문구는 폼 안 오류 자리 하나에만', async () => {
+    renderApp('/login?fail=stopped&err=E-20261118-AB12', sso('both').responder);
+    await waitFor(() => expect($('#lg-err')!.textContent).toBe('사용이 중지된 계정입니다. 관리자에게 문의하세요'));
+    expect(shownAlerts()).toEqual(['사용이 중지된 계정입니다. 관리자에게 문의하세요']);
+  });
+
+  it('[BH-login-022] SSO만 — 시작 실패 안내도 숨은 폼 밖에 보인다', async () => {
+    const s = sso('sso', { start: { status: 503, body: { code: 'UNAVAILABLE', message: 'x' } } });
+    renderApp('/login', s.responder);
+    fireEvent.click(await ssoBtn());
+    await waitFor(() => expect(shownAlerts()).toEqual(['SSO 로그인을 시작하지 못했습니다. 잠시 후 다시 시도하거나 기관 IT 지원(내선 1234)에 문의하세요']));
+    expect($('#lg-form')!.hidden).toBe(true);
   });
 });
 

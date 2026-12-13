@@ -80,9 +80,23 @@ describe('순수 함수', () => {
   it('[BH-settings-078][BH-settings-080] 인증 방식 저장 본문 — SSO면 IdP 주소 필수 · 저장된 참조는 그대로 · ID만이면 SSO 칸 null', () => {
     const p: AuthPolicy = { ...POLICY, mode: 'both', sso: { protocol: 'saml', entryUrl: 'https://old', issuer: null, clientId: null, spEntityId: 'urn:sp', certRef: 'file:/run/secrets/idp.pem', clientSecretRef: null, idClaim: null }, breakGlassNets: ['10.0.0.0/8'] };
     expect(authPlan(p, { mode: 'sso', protocol: 'saml', url: '  ' })).toEqual({ ok: false, field: 'url', text: 'SSO를 쓰려면 IdP 주소를 입력하세요' });
+    // 같은 프로토콜이면 저장된 참조 · 발급자를 그대로 얹는다
+    expect(authPlan(p, { mode: 'sso', protocol: 'saml', url: ' https://sso.kda.local ' })).toEqual({
+      ok: true,
+      body: { mode: 'sso', sso: { ...p.sso, protocol: 'saml', entryUrl: 'https://sso.kda.local' }, breakGlassNets: ['10.0.0.0/8'] },
+    });
+    // TP4304-03: 프로토콜을 바꾸면 이전 공급자의 발급자 · 참조는 싣지 않는다(서버가 새 프로토콜 설정을 환경 변수로 채움)
     expect(authPlan(p, { mode: 'sso', protocol: 'oidc', url: ' https://sso.kda.local ' })).toEqual({
       ok: true,
-      body: { mode: 'sso', sso: { ...p.sso, protocol: 'oidc', entryUrl: 'https://sso.kda.local' }, breakGlassNets: ['10.0.0.0/8'] },
+      body: { mode: 'sso', sso: { protocol: 'oidc', entryUrl: 'https://sso.kda.local' }, breakGlassNets: ['10.0.0.0/8'] },
+    });
+    const samlIssuer: AuthPolicy = { ...p, sso: { ...p.sso!, issuer: 'urn:kda:idp' } };
+    const toOidc = authPlan(samlIssuer, { mode: 'both', protocol: 'oidc', url: 'https://sso.kda.local' });
+    expect(toOidc.ok && JSON.stringify(toOidc.body)).not.toMatch(/urn:kda:idp|urn:sp|idp\.pem/);
+    // 저장된 SSO가 없으면 프로토콜 · 주소만
+    expect(authPlan(POLICY, { mode: 'both', protocol: 'saml', url: 'https://sso.kda.local' })).toEqual({
+      ok: true,
+      body: { mode: 'both', sso: { protocol: 'saml', entryUrl: 'https://sso.kda.local' }, breakGlassNets: [] },
     });
     expect(authPlan(p, { mode: 'local', protocol: 'saml', url: '' })).toEqual({ ok: true, body: { mode: 'local', sso: null, breakGlassNets: ['10.0.0.0/8'] } });
   });
@@ -132,6 +146,68 @@ describe('설정 › 기관 — 메일 알림(F-779)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '저장' }));
     await toastText('저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요');
     await waitFor(() => expect(s.sent.filter((x) => x.method === 'GET' && x.url.endsWith('/org/mail')).length).toBe(2));
+  });
+
+  // TP4304-02: 저장 순서 메일 → 기관 정보 → 결재 정책 — 실패마다 실제로 저장된 항목과 저장 바에 남은 변경을 나눠 알린다(T-P4-103-fix1 8줄)
+  it('[TP4304-02] 메일 저장 + 기관 정보 실패 — ‘메일 알림은 저장했습니다 — 기관 정보는 저장하지 않았습니다’ · 저장 바에 기관 정보만 남음', async () => {
+    const s = open();
+    const h = await host();
+    await waitFor(() => expect(h.value).toBe('mail.kda.go.kr:587'));
+    type(h, 'smtp.kda.go.kr:465');
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText<HTMLInputElement>('기관명');
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    type(name, '한국데이터원');
+    await waitFor(() => expect($('#sb-msg')!.textContent).toBe('저장하지 않은 변경 2건 · 기관'));
+    s.f.queue.updateInfo = [{ status: 500 }];
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await toastText('메일 알림은 저장했습니다 — 기관 정보는 저장하지 않았습니다(이유는 다음 알림). 기관 정보 변경은 저장 바에 남아 있습니다');
+    expect(s.sent.filter((x) => x.method === 'PUT' && x.url.endsWith('/org/mail')).length).toBe(1);
+    await waitFor(() => expect($('#sb-msg')!.textContent).toBe('저장하지 않은 변경 1건 · 기관'));
+    expect(screen.getByLabelText<HTMLInputElement>('기관명').value).toBe('한국데이터원');
+    expect(screen.queryByText(/^저장했습니다 — /)).toBeNull();
+  });
+
+  it('[TP4304-02] 메일 · 기관 정보 저장 + 결재 정책 실패 — ‘메일 알림 · 기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다’', async () => {
+    const s = open();
+    const h = await host();
+    await waitFor(() => expect(h.value).toBe('mail.kda.go.kr:587'));
+    type(h, 'smtp.kda.go.kr:465');
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText<HTMLInputElement>('기관명');
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    type(name, '한국데이터원');
+    fireEvent.click($('#self-on')!); // 자기 승인 비허용(기본) → 허용 = 느슨해짐 → 사유 창
+    await waitFor(() => expect($('#sb-msg')!.textContent).toBe('저장하지 않은 변경 3건 · 기관'));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dlg = await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+    fireEvent.change(within(dlg).getByLabelText(/^사유/), { target: { value: '겸임' } });
+    s.f.queue.updatePolicy = [{ status: 500 }];
+    fireEvent.click(within(dlg).getByRole('button', { name: '확인' }));
+    await toastText('메일 알림 · 기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). 결재 정책 변경은 저장 바에 남아 있습니다');
+    await waitFor(() => expect($('#sb-msg')!.textContent).toBe('저장하지 않은 변경 1건 · 기관'));
+    expect(screen.queryByText(/^기관 정보는 저장했습니다/)).toBeNull();
+  });
+
+  it('[TP4304-02] 메일만 저장 + 결재 정책 실패 — 기관 정보를 저장했다고 하지 않는다', async () => {
+    const s = open();
+    const h = await host();
+    await waitFor(() => expect(h.value).toBe('mail.kda.go.kr:587'));
+    type(h, 'smtp.kda.go.kr:465');
+    await waitFor(() => expect($<HTMLInputElement>('#self-on')).not.toBeNull());
+    fireEvent.click($('#self-on')!);
+    await waitFor(() => expect($('#sb-msg')!.textContent).toBe('저장하지 않은 변경 2건 · 기관'));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dlg = await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+    fireEvent.change(within(dlg).getByLabelText(/^사유/), { target: { value: '겸임' } });
+    s.f.queue.updatePolicy = [{ status: 500 }];
+    fireEvent.click(within(dlg).getByRole('button', { name: '확인' }));
+    await toastText('메일 알림은 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). 결재 정책 변경은 저장 바에 남아 있습니다');
+    expect(screen.queryByText(/기관 정보는 저장했습니다/)).toBeNull();
   });
 
   it('[F-779][BH-settings-031] [테스트 발송] — 멱등 키를 붙여 보내고 ‘테스트 메일을 보냈습니다’ · 메일이 꺼져 있으면 서버 문구', async () => {

@@ -29,8 +29,8 @@ import { savedToastText, sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
 import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
 import {
-  AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, PARTIAL_INFO_SAVED, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
-  infoEdit, infoView, lastChangeText, looseCanceledText, partialInfoLooseDroppedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
+  AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
+  infoEdit, infoView, lastChangeText, looseCanceledText, partialInfoLooseDroppedText, partialSavedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
 import { MAIL_TEST_TOAST, type OrgMail } from '@neodb/domain';
@@ -421,6 +421,8 @@ export function OrgTab({
         const x = sysFailure(r as never, 'save');
         if (x.kind === 'session') return toLogin(r as never);
         if (x.kind === 'actor') return;
+        // 메일 알림은 이미 저장됐다 — 무엇이 저장됐고 무엇이 저장 바에 남았는지 나눠 알린다(TP4304-02)
+        if (changes.length) toast(partialSavedText(changes, '기관 정보', orgDirtyN(p, draft) ? ['기관 정보', '결재 정책'] : ['기관 정보']), 'info');
         const f = r as Fail;
         toast(f.status === 400 && f.error.message ? `저장하지 않았습니다 — ${f.error.message}` : x.kind === 'toast' ? x.text : failureSentence('저장하지 않았습니다'), 'danger');
         if (f.status === 409) void qc.invalidateQueries({ queryKey: INFO_KEY });
@@ -461,8 +463,8 @@ export function OrgTab({
     const noConfirmer = r.status === 409 && r.error.code === 'CONFLICT_STATE' && reasonOf(r as Fail) === 'no_confirmer';
     // 느슨해지는 부분은 적용 중 값 그대로(편집값에서 뺀다) — 안내는 실제로 남는 변경 기준(TP4103-R01)
     const rest = noConfirmer ? dropLoose(draft, looseKeys) : draft;
-    // 기관 정보는 이미 저장됐다 — 무엇이 저장됐고 무엇이 초안으로 남았는지 나눠 알린다(TP4103-01)
-    if (infoSaved) toast(noConfirmer ? partialInfoLooseDroppedText(orgDirtyN(p, rest)) : PARTIAL_INFO_SAVED, 'info');
+    // 메일 알림 · 기관 정보 중 실제로 저장된 것만 저장됐다고 — 무엇이 초안으로 남았는지 나눠 알린다(TP4103-01 · TP4304-02)
+    if (infoSaved) toast(noConfirmer ? partialInfoLooseDroppedText(orgDirtyN(p, rest), changes) : partialSavedText(changes, '결재 정책', ['결재 정책']), 'info');
     if (x.kind === 'session') {
       setSync(null);
       return toLogin(r);

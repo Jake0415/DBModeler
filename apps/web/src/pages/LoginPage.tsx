@@ -319,6 +319,7 @@ export function LoginPage() {
     </Banner>
   ) : null;
 
+  const formShown = stage === 'login' && view.form;
   const inv = (f: LoginField) => (err?.field === f ? { 'aria-invalid': true as const, 'aria-describedby': 'lg-err' } : {});
   const cinv = (f: ChangeField) => (cerr?.field === f ? { 'aria-describedby': 'lg-cerr' } : {});
 
@@ -336,7 +337,7 @@ export function LoginPage() {
               {view.sub}
             </div>
             <div id="lg-banner">{banner}</div>
-            <form id="lg-form" noValidate hidden={stage !== 'login' || !view.form} onSubmit={(e) => void onLogin(e)}>
+            <form id="lg-form" noValidate hidden={!formShown} onSubmit={(e) => void onLogin(e)}>
               {view.why && (
                 <div className="field">
                   <label htmlFor="lg-why">{BREAK_WHY_LABEL}</label>
@@ -352,7 +353,7 @@ export function LoginPage() {
                 <input className="input mono" id="lg-pw" ref={refs.pw} type="password" autoComplete="current-password" {...inv('pw')} />
               </div>
               <div className="lg-err" id="lg-err" role="alert">
-                {err?.text}
+                {formShown ? err?.text : ''}
               </div>
               <button className="btn primary u-mt-8" id="lg-go" type="submit" aria-busy={(busy && stage === 'login') || undefined}>
                 로그인
@@ -384,6 +385,12 @@ export function LoginPage() {
               </button>
             </form>
             <div id="lg-sso" hidden={stage !== 'login'}>
+              {/* TP4304-01: SSO만(폼 숨김)이면 복귀 문구 · 시작 오류를 숨은 폼 안이 아니라 SSO 버튼 위에 보인다 */}
+              {stage === 'login' && !formShown && (
+                <div className="lg-err" id="lg-sso-err" role="alert">
+                  {err?.text}
+                </div>
+              )}
               {view.sep && <div className="lg-sep">또는</div>}
               {view.sso && (
                 <button className={view.sso.primary ? 'btn primary' : 'btn'} id="lg-sso-go" type="button" aria-busy={(busy && stage === 'login') || undefined} onClick={() => void onSso()}>
