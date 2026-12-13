@@ -1353,3 +1353,4 @@
 | F-1346 | G4(main 9a08fe46) vitest 빨강 — apps/web/test/model-collab-page.test.ts [F-393] 5분에 한 번 authGetMe 기대 2회 · 실제 3회(004 유휴 확인 병합 뒤로 추정). 원인 확인 뒤 제품 또는 시험 바로잡기 | 높음 | T-P4-G4F1 | P4 |
 | F-1347 | T-P4-G4F1 재리뷰 2 [TPG4F1-R21] apps/web/src/pages/model/collab/activity.ts:78 — 셸 확인을 기다리는 10초 사이 다른 탭에서 로그인 세션이 바뀌면 이전 세션 입력으로 걸린 타이머가 새 세션에서 authGetMe 1회(입력 없어도). 위임 때 세션 표지를 저장하고 타이머 실행 때 바뀌었으면 취소 | 중간 | FE 다음 셸 작업 | P4 |
 | F-1348 | D-130 ③ — MD-43 알림 문구(domain notify.ts candReviewText)는 목업에 없어 dictChangedText 꼴로 잠정. UX가 목업 · 문구 확인 | 낮음 | UX | P4 |
+| F-1349 | G4 재실행(main 650da2a6) — apps/web/test/outputs-page.test.ts:438 [TP2703b-03] 전체 vitest(포크 3)에서만 실패(403 대신 /error?code=404로 감), 파일 하나로 다시 돌리면 30/30 통과 → 부하 때 시간 의존 불안정. 기다림 조건을 화면 상태 기준으로 바꿀 것 | 중간 | FE 다음 산출물 작업 | P4 |
