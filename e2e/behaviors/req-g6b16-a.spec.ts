@@ -699,10 +699,10 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     expect((await getDoc(page, id)).doc!.step).toBe('rejected');
   });
 
-  test('[MD-41] 기관 사전 설정 — Admin이 사전 신청 최종 승인 사용 여부를 저장하면 다시 열어도 그 값, DA는 정책 저장 403', async ({ page, browser }) => {
+  test('[MD-41] 기관 사전 설정 — Admin이 기관 사전 이름 · 사전 신청 최종 승인 사용 여부를 저장하면 다시 열어도 그 값, DA는 정책 저장 403', async ({ page, browser }) => {
     test.setTimeout(150_000);
     // D-074(F-698 ①): P2는 토글 저장 · 다시 열어 확인까지 — 결재선 템플릿 두 장 · 단계별 문구는 P4 배정이라 단언하지 않는다.
-    // D-091 덧붙임 9(F-799): 기관 사전 이름(G6F07 — 설치 때 정함 · 읽기 전용) · 메일(SMTP · 발신 주소 — P4 알림)은 저장 계약이 없어 P4에서 다시 넣는다.
+    // F-799(T-P4-109): 기관 사전 이름 저장 · 다시 열어 확인을 되살린다(T-P4-103 화면 · T-P4-102 orgUpdateInfo). 메일(SMTP · 발신 주소)은 T-P4-304 뒤에 다시 넣는다.
     // 기관 공용 최종 승인 설정은 시험이 어디서 실패해도 시작 값으로 되돌린다(finally)
     await signIn(page, 'tadm');
     const start = await readPolicy(page);
@@ -710,8 +710,9 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     try {
       await page.goto('/settings#org');
       const pane = page.locator('#st-pane-org');
-      // 기관 정보 · 기관 사전 이름은 읽기 전용(settings.html 59 — G6F07)
-      await expect(pane).toContainText('기관 사전 이름');
+      // settings.html 59: 기관 사전 이름(기관 정보) — 바꿔 결재 정책과 함께 저장한다
+      const DICT = `G6B16 표준사전 ${Date.now() % 10000}`;
+      await pane.getByLabel('기관 사전 이름').fill(DICT);
       // 사전 신청 최종 승인 사용 여부(settings.html 64)를 지금 값의 반대로 바꿔 저장한다
       const fin = page.locator('#fin-dict');
       await expect(fin).toBeVisible();
@@ -726,6 +727,7 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
       // 목업 settings.html 499: ‘저장했습니다 — 결재선: 사전 최종 승인 켬|끔. …’
       await expect(page.locator('.toast').last()).toContainText(`저장했습니다 — 결재선: 사전 최종 승인 ${was ? '끔' : '켬'}`);
       await page.reload();
+      await expect(page.locator('#st-pane-org').getByLabel('기관 사전 이름')).toHaveValue(DICT);
       // 다시 열어도 최종 승인 사용 여부가 저장한 값(서버 정책도 같은 값)
       await expect(page.locator('#fin-dict')).toBeChecked({ checked: !was });
       expect((await readPolicy(page)).finalDict, '저장된 사전 신청 최종 승인').toBe(!was);
