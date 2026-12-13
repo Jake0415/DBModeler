@@ -87,3 +87,43 @@
 ```
 
 판정(조정자): R01 높음(03 일부 — AR-번호 알림 링크) · R02 · R03 높음(수정 1 회귀) → 수정 2(medium, [D-142](../decisions/D-142-p4-106-request-number.md)). R04 중간 · 151 문구 → 수정 2에서 같이, 못 하면 F-1396 · F-1397. (1) ~ (3) 판정: 151 부분 충족(문구 E2E — F-1397), 147 page.route 화면 계약 + 서버 만료는 통합 몫 수용, 156 API 거절 단언 수용.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 커밋 07a460fe)
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  07a460fe 재리뷰 결과입니다. R02는 추가 수정이 필요합니다.
+  • R01 고침. 실제 알림의 AR-… 번호로 상세를 조회합니다. GET 가드와 서비스 권한 재검사를 그대로 거쳐 조회 권한이 없으면
+    403, 열람 범위 밖이거나 요청이 없으면 404를 반환합니다. OpenAPI와 생성 클라이언트도 갱신됐습니다.
+  • R02 일부 고침. 일반적인 상세 조회 대기와 실패 중에는 처리 버튼을 숨깁니다. 목록의 다음 페이지 조회가 실패하면 첫 요청
+    이 다시 표시됩니다.
+  • R03 고침. 처리 직전 재조회부터 처리 종료까지 [더 보기]가 비활성화됩니다. 재조회 중 다른 담당자가 먼저 처리하면 POST를
+    보내지 않는 단언이 추가됐습니다.
+  • R04 고침. 브라우저 요청 기록에서 처리 POST가 없음을 단언합니다.
+  [TP4106-R02] 높음 · apps/web/src/pages/approvals/ConfirmBox.tsx:208
+  알림 대상의 상세 GET이 지연된 동안 [더 보기]가 실패하면, 목록 캐시는 남아 있지만 q.isSuccess가 꺼집니다. 이때 상세 조회
+  대기 표시가 사라져 첫 요청의 처리 버튼이 나타납니다. T-P4-106-fix2.md:10과 BH-approvals-145에 맞춰, 목록 조회 상태와 별
+  개로 링크 대상이 확인될 때까지 첫 요청의 처리를 막아야 합니다.
+  [TP4106-R05] 중간(후속) · e2e/behaviors/p4-106-approvals-confirm.spec.ts:467
+  새 E2E가 Ar 타입에 선언되지 않은 x.title을 읽어 타입 검사에서 TS2339가 발생합니다. 목록 응답 타입에 title을 선언하고 제
+  목 단언을 유지하면 됩니다.
+  임시 검증. F-1397의 ‘기관 담당자가 확인합니다’ 문구는 단위 시험만 유지됩니다. 서버가 해당 계정에 대기 요청을 숨기므로
+  문구 E2E는 G6 후속입니다.
+  검증. 확인 요청 단위 시험 28개 통과, git diff --check 통과. API 통합 시험과 브라우저 E2E는 미실행입니다.
+  GPT-6.2-Sol medium · ~\orca\workspaces\DBModeler\t-p3-111 · Retrieve Orca task brief
+```
+
+## 재리뷰 3 (gpt-6.2-sol · high, 커밋 616250d7) — 통과
+```
+• 치명 0 · 높음 0 · 중간 1 · 낮음 0
+  • R02 고침 · apps/web/src/pages/approvals/ConfirmBox.tsx:213 · 다음 페이지 조회가 실패해도 링크 대상 상세 조회의 대
+    기·오류 상태가 유지되고 처리 버튼은 숨겨집니다. 404가 확인되거나 ar= 없이 열면 첫 요청을 표시하고, 링크 대상이 첫
+    페이지에 있으면 해당 요청을 표시합니다.
+  • R05 고침 · e2e/behaviors/p4-106-approvals-confirm.spec.ts:26 · Ar.title을 선언했고 기존 제목 단언을 유지했습니다.
+    대상 파일의 TypeScript 진단은 0건입니다.
+  • [TP4106-R06] 중간(후속) · e2e/behaviors/p4-106-approvals-confirm.spec.ts:470 · R01 E2E의 라우트 정리 경합입니다.
+    unroute()가 진행 중인 요청을 먼저 통과시키면 뒤늦은 fulfill()에서 Route is already handled가 발생할 수 있습니다.
+    unrouteAll({ behavior: 'wait' })로 실행 중인 핸들러가 끝날 때까지 기다리도록 수정하면 됩니다.
+  확인 요청 단위 시험 32개와 git diff --check가 통과했습니다. 이번 변경에서 기존 단언의 약화는 확인되지 않았습니다.
+  E2E는 재실행하지 않았습니다.
+  GPT-6.2-Sol high · ~\orca\workspaces\DBModeler\t-p3-111 · Get Orca task brief
+```
