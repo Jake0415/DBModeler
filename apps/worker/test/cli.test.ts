@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { runInstall, runWorker } from '../src/cli.js';
 import { createLogger } from '../src/log.js';
-import { productionJobs, productionRegistry } from '../src/jobs/index.js';
+import { productionJobs, productionOutboxHandlers, productionRegistry } from '../src/jobs/index.js';
+import { OUTBOX_LIMITS } from '../src/jobs/outbox.js';
 
 const sink = () => {
   const lines: string[] = [];
@@ -26,7 +27,11 @@ describe('명령 본체', () => {
   });
 
   it('[T-P2-200] 제품 등록표 — T-P2-201 outbox 전달 · T-P2-302 엑셀 정의서 읽기 · T-P2-702 테이블 정의서 · T-P2-502 판정 훑기 · 짓기', () => {
-    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch']);
-    expect(productionRegistry().list().map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch']);
+    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch', 'notify.mail_send', 'iam.users_expire', 'org.admin_requests_expire', 'iam.delegations_end', 'iam.expiry_notice']);
+    expect(productionRegistry().list().map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch', 'notify.mail_send', 'iam.users_expire', 'org.admin_requests_expire', 'iam.delegations_end', 'iam.expiry_notice']);
+  });
+
+  it('[TP4303-04] 제품 outbox 처리기 — 토픽마다 하나(auth.break_glass 포함, 처리기 없이 전달 완료로 끝나는 토픽이 없다)', () => {
+    expect(Object.keys(productionOutboxHandlers).sort()).toEqual([...OUTBOX_LIMITS.topics].sort());
   });
 });

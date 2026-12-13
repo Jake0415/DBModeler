@@ -26,6 +26,7 @@ import { CODES_SCHEMAS } from '../dict/codes-contract.js';
 import { TERM_WIZARD_SCHEMAS } from '../term-wizard/term-wizard-contract.js';
 import { ORG_SCHEMAS } from '../org/org-contract.js';
 import { AUTH_SSO_SCHEMAS } from '../auth/auth-sso-contract.js';
+import { MAIL_SCHEMAS } from '../org/mail-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -298,6 +299,8 @@ export const SCHEMAS = {
   ...ORG_SCHEMAS,
   // ---- 인증 방식 · SSO · 비상 로그인 · 세션 남은 시간(T-P4-302) — 계약 조각 auth-sso.openapi.json 그대로(x-adds-to 칸은 위 Me · LoginResult에)
   ...AUTH_SSO_SCHEMAS,
+  // ---- 메일 설정 · 시험 발송(T-P4-303 · D-143 ③) — 계약 조각 auth-sso.openapi.json의 /org/mail 3개 그대로
+  ...MAIL_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;
