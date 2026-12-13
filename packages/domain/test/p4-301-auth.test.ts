@@ -66,6 +66,17 @@ describe('T-P4-301 수정 5 — IdP 주소 원문 보존 · 발급자 결정 한
       expect(ssoIssuerOk(bad, 'saml'), bad).toBe(false);
       expect(parseAuthPolicy({ mode: 'both', sso: { ...saml, issuer: bad } }), bad).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.issuer' });
     }
+    // TP4301-R14(301b) — 대괄호 호스트 = RFC 3986 §3.2.2 IP-literal(IPv6address · IPvFuture)만
+    for (const issuer of ['http://[v1.a]/idp', 'http://[::1]/idp', 'http://[::]/idp', 'http://[2001:db8:0:0:0:0:0:1]:8443/idp', 'http://[::ffff:192.0.2.1]/idp', 'http://[2001:db8::]/idp', 'http://[vF.a:b!]/idp']) {
+      expect(uriSyntaxOk(issuer), issuer).toBe(true);
+      expect(ssoIssuerOk(issuer, 'saml'), issuer).toBe(true);
+    }
+    for (const bad of ['http://[abcd]/idp', 'http://[]/idp', 'http://[1:2:3:4:5:6:7:8:9]/idp', 'http://[1::2::3]/idp', 'http://[12345::1]/idp', 'http://[::1.2.3]/idp', 'http://[::256.0.0.1]/idp',
+      'http://[1:2:3:4:5:6:7]/idp', 'http://[v1]/idp', 'http://[v.a]/idp', 'http://[vg.a]/idp', 'http://[::1%25eth0]/idp', 'http://[:1]/idp', 'http://[1:]/idp', 'http://[::01.2.3.4]/idp']) {
+      expect(uriSyntaxOk(bad), bad).toBe(false);
+      expect(ssoIssuerOk(bad, 'saml'), bad).toBe(false);
+      expect(parseAuthPolicy({ mode: 'both', sso: { ...saml, issuer: bad } }), bad).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.issuer' });
+    }
     // OIDC 발급자도 같은 URI 문법(https 주소 검사에 더해)
     expect(ssoIssuerOk('https://idp.example.test/realm|x', 'oidc')).toBe(false);
     expect(ssoIssuerOk(RAW, 'oidc')).toBe(true);

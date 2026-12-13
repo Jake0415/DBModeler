@@ -38,6 +38,13 @@ describe('T-P4-301 수정 5 — 본문 → 파싱 → 저장 → 읽기 → 발�
       expect(r, JSON.stringify(bad)).not.toHaveProperty('store');
     }
     expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, entryUrl: '  ' } }, pub)).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_REQUIRED_INPUT', field: 'sso.entryUrl' } });
+    // TP4301-R13(301b) — 스킴은 소문자 https:// 만(DB 제약 auth_policy_url_ck · 응답 스키마 pattern과 같은 규칙). 대문자 · 섞임 = 400, 저장 값 없음
+    for (const bad of ['HTTPS://idp.example.test/realm', 'Https://idp.example.test/realm', 'httpS://idp.example.test/realm']) {
+      const r = authPolicySavePlan({ mode: 'both', sso: { ...sso, entryUrl: bad } }, pub);
+      expect(r, bad).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' } });
+      expect(r, bad).not.toHaveProperty('store');
+    }
+    expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, entryUrl: 'https://IDP.example.test:443/realm' } }, pub)).toMatchObject({ ok: true, status: 200, store: { sso: { entryUrl: 'https://IDP.example.test:443/realm' } } });
     expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, extra: 1 } }, pub)).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_MALFORMED' } });
     expect(authPolicySavePlan(body, {})).toEqual({ ok: false, status: 409, error: { code: 'CONFLICT_STATE', message: AUTH_POLICY_CONFLICT_TEXT.sso_config_incomplete, detail: { reason: 'sso_config_incomplete' } } });
     expect(authPolicySavePlan({ mode: 'local', sso: null }, {})).toEqual({ ok: true, status: 200, store: { mode: 'local', sso: null, breakGlassNets: [] } });

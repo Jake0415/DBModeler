@@ -129,6 +129,21 @@ describe('T-P4-301 인증 · SSO · 메일 스키마(0037)', () => {
     expect(iss.issuer === 'https://idp.example.test/realm').toBe(false);
     expect(normalizeHttpsUrl(row.sso_entry_url, { query: true })).toBe('https://idp.example.test/realm');
   });
+  it('[TP4301-R13] 301b — IdP 주소 스킴은 소문자 https:// 만: 대문자 스킴은 domain 검사 · DB 제약 모두 거절, 소문자는 원문 그대로 왕복', async () => {
+    const upd = "update iam.auth_policy set mode = 'both', sso_protocol = 'saml', sso_entry_url = $1, rev = rev + 1 where id = 1";
+    for (const bad of ['HTTPS://idp.example.test/realm', 'Https://idp.example.test/realm']) {
+      expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'saml', entryUrl: bad } }), bad).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
+      expect(await q(upd, [bad]), bad).toBe('23514 auth_policy_url_ck');
+    }
+    const RAW = 'https://IDP.example.test:443/realm';
+    const p = parseAuthPolicy({ mode: 'both', sso: { protocol: 'saml', entryUrl: RAW } });
+    if (!p.ok) throw new Error(p.message);
+    const s = authPolicyToStore(p.value).sso!;
+    expect(s.entryUrl).toBe(RAW);
+    expect(await q(upd, [s.entryUrl])).toBe('ok');
+    const { rows } = await app.pool.query<{ sso_entry_url: string }>('select sso_entry_url from iam.auth_policy where id = 1');
+    expect(rows[0]!.sso_entry_url).toBe(RAW);
+  });
 
   it('계정 연결 — (발급자, 불변 식별자) 하나에 계정 하나 · 계정은 발급자마다 하나 · 계정을 지우면 연결도', async () => {
     const ins = "insert into iam.sso_links (issuer, subject, user_id) values ($1, $2, $3)";

@@ -144,7 +144,8 @@ const urlRawBad = (v: string): boolean => {
  */
 export function normalizeHttpsUrl(v: string, opts: { query?: boolean } = {}): string | null {
   if (typeof v !== 'string' || !v || v.length > AUTH_POLICY_LIMITS.url || urlRawBad(v)) return null;
-  const auth = /^https:\/\/([^/?]+)/i.exec(v)?.[1];
+  // 스킴은 원문에서 소문자 https:// 만(TP4301-R13 301b — 원문을 저장하므로 DB 제약 auth_policy_url_ck · 응답 스키마 pattern ^https:// 와 같은 규칙, 대문자 · 섞임 거절)
+  const auth = /^https:\/\/([^/?]+)/.exec(v)?.[1];
   if (!auth || auth.includes('@') || (!opts.query && v.includes('?'))) return null;
   let u: ParsedUrl;
   try {
@@ -169,7 +170,28 @@ export function isHttpsUrl(v: string, opts: { query?: boolean } = {}): boolean {
 /** RFC 3986 §2 글자 — unreserved · reserved(gen-delims · sub-delims) · pct-encoded(% + 16진 두 자리)만 */
 const URI_CHARS = /^(?:[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*$/;
 /** RFC 3986 §3.2 authority(사용자 정보 없음 — 발급자에 쓰지 않는다) = IP-literal 또는 reg-name, 그리고 숫자 포트 */
-const URI_AUTHORITY = /^(?:\[[0-9A-Fa-f:.]+\]|(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)(?::[0-9]*)?$/;
+const URI_AUTHORITY = /^(?:\[[^\]]*\]|(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)(?::[0-9]*)?$/;
+/** RFC 3986 §3.2.2 dec-octet(0 ~ 255, 앞자리 0 없음) 네 개 = IPv4address */
+const IPV4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$/;
+/** RFC 3986 §3.2.2 IPv6address — h16(16진 1 ~ 4자리) 8개(끝 둘은 IPv4address로 쓸 수 있음), `::`는 한 번만(h16 0개 이상을 줄임) */
+function ipv6Ok(s: string): boolean {
+  const dbl = s.indexOf('::');
+  if (dbl >= 0 && s.indexOf('::', dbl + 1) >= 0) return false;
+  const split = (p: string): string[] => (p === '' ? [] : p.split(':'));
+  const groups = dbl >= 0 ? [...split(s.slice(0, dbl)), ...split(s.slice(dbl + 2))] : s.split(':');
+  let count = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]!;
+    if (i === groups.length - 1 && g.includes('.')) {
+      if (!IPV4.test(g)) return false;
+      count += 2;
+    } else if (/^[0-9A-Fa-f]{1,4}$/.test(g)) count += 1;
+    else return false;
+  }
+  return dbl >= 0 ? count <= 7 : count === 8;
+}
+/** RFC 3986 §3.2.2 IP-literal 안쪽 = IPv6address 또는 IPvFuture("v" 1*HEXDIG "." 1*( unreserved / sub-delims / ":" )) — TP4301-R14 301b. 영역 ID(%25…, RFC 6874)는 받지 않는다 */
+const ipLiteralOk = (s: string): boolean => /^[vV][0-9A-Fa-f]+\.[A-Za-z0-9\-._~!$&'()*+,;=:]+$/.test(s) || ipv6Ok(s);
 /**
  * 절대 URI 문법(RFC 3986 §3, TP4301-R12 수정 5) — `스킴 ":" hier-part [ "?" query ] [ "#" fragment ]`.
  * 허용 글자 밖(`|` · `{` · `^` · `"` · `<` · 공백 · 비ASCII 등) · 잘못된 퍼센트 인코딩 · `#` 두 번 · authority 밖의 `[ ]` · 숫자 아닌 포트를 거절한다.
@@ -192,7 +214,10 @@ export function uriSyntaxOk(v: string): boolean {
   }
   if (rest.startsWith('//')) {
     const end = rest.indexOf('/', 2);
-    if (!URI_AUTHORITY.test(end < 0 ? rest.slice(2) : rest.slice(2, end))) return false;
+    const authority = end < 0 ? rest.slice(2) : rest.slice(2, end);
+    if (!URI_AUTHORITY.test(authority)) return false;
+    // 대괄호 호스트 = IP-literal(IPv6address · IPvFuture, TP4301-R14 301b)
+    if (authority.startsWith('[') && !ipLiteralOk(authority.slice(1, authority.indexOf(']')))) return false;
     rest = end < 0 ? '' : rest.slice(end);
   }
   return !/[[\]]/.test(rest);
