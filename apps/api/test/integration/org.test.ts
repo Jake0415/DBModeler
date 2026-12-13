@@ -270,6 +270,8 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const ok = await confirm('tadm2', id, 1);
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect((await userRow(pg.db, 'tmod')).name).toBe('모델러새이름');
+      // [BH-settings-158] F-1387 — 승인 감사 이름은 목업(settings.html 753) 그대로
+      expect((await acts('이름 · 부서 수정(본인 요청 승인)'))[0]).toMatchObject({ actorId: 'tadm2', target: '모델러새이름 (tmod)', why: '이름 시험 tmod → 모델러새이름 · 개명' });
       // 끝난 뒤: 무관한 Admin(tadm)은 목록 · 상세 모두 못 보고(없는 것과 같은 404), 기관 담당자(admin.confirm)는 끝난 것을 모두 본다. 받는 사람은 그대로 본다
       expect(await ids('tadm')).not.toContain(id);
       expect(await ids('tadm', '?status=done')).not.toContain(id);
@@ -309,6 +311,12 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const oid = (other.body.request as { id: string }).id;
       expect(reason(await req('POST', `/me/profile-request/withdraw?requestId=${oid}`, { who: 'tda', ifMatch: 1 }))).toBe('request_changed');
       expect((await arRow(oid)).status).toBe('wait');
+      // [BH-settings-157] F-1387 — 거절 감사 이름은 목업(settings.html 744) 그대로, 다른 종류의 ‘관리 변경 거절’이 아니다
+      const before = (await acts('관리 변경 거절')).length;
+      const rj = await req('POST', `/admin-requests/${oid}/reject`, { who: 'tadm', ifMatch: 1, body: { why: '근거 없음' } });
+      expect(rj.status, JSON.stringify(rj.body)).toBe(200);
+      expect((await acts('이름 · 부서 수정 요청 거절'))[0]).toMatchObject({ actorId: 'tadm', target: '시험 tmod2 (tmod2)', why: '이름 시험 tmod2 → 다른 · 근거 없음' });
+      expect((await acts('관리 변경 거절')).length).toBe(before);
     });
   });
 
@@ -321,6 +329,13 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       expect((await req('PUT', '/org/info', { who: 'tadm', ifMatch: 0, body: { name: 'x', dictName: 'y' } })).status).toBe(409);
       expect((await req('PUT', '/org/info', { who: 'tmod', ifMatch: 1, body: { name: 'x', dictName: 'y' } })).status).toBe(403);
       expect((await acts('설정 변경 — 기관 정보'))[0]).toMatchObject({ kind: 'admin' });
+      // [BH-settings-005] F-1386 — 사전 이름만 바꾸면 감사의 바뀐 칸은 dictName 하나(name은 같은 값 — 빠진다)
+      const d = await req('PUT', '/org/info', { who: 'tadm', ifMatch: 1, body: { name: '한국데이터', dictName: 'KDA 표준사전 2판' } });
+      expect(d.status, JSON.stringify(d.body)).toBe(200);
+      const ev = await req('GET', `/audit/events?q=${encodeURIComponent('기관 정보')}&limit=5`, { who: 'tadm' });
+      expect(ev.status, JSON.stringify(ev.body)).toBe(200);
+      const top = (ev.body.items as Array<{ act: string; changed: string[] }>).find((i) => i.act === '설정 변경 — 기관 정보')!;
+      expect(top.changed).toEqual(['dictName']);
     });
 
     it('[N-03][R-10][S-12] 사업 등록 · 기간 연장(같은 종료일 계정 기한 함께) · 종료(인계 → 일괄 중지 → sess_rev · 내부 계정 연결 풂)', async () => {

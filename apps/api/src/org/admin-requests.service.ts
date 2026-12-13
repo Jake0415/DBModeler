@@ -199,15 +199,14 @@ export class AdminRequestsService {
       }
       if (!next.ok && next.error === 'stale') {
         const row = await done('stale', me.id, null);
-        await orgAudit(tx, me, origin, { act: '관리 변경 적용 안 함 — 값이 바뀜', target: r.title, why: r.no, before: r.before as AuditValues, after: r.after as AuditValues }, verb);
+        await orgAudit(tx, me, origin, { ...adminDecisionAudit(r, 'stale', null), before: r.before as AuditValues, after: r.after as AuditValues }, verb);
         await orgNotify(tx, ctx, `admin-req:${r.id}:stale`, [r.requester], 'res', `${r.no} 적용 안 함 — 값이 바뀜`, r.title, adminRequestHref(r.no));
         return { request: (await this.dto(tx, [row], ctx, me))[0]!, applied: false, after: orgConflict('stale', verb, { status: 'stale' }) };
       }
       if (!next.ok) throw orgConflict(next.error, verb);
       if (next.to === 'ok') await this.apply(tx, r, me, policy, origin);
       const row = await done(next.to, me.id, next.to === 'no' ? why : null);
-      const act = next.to === 'ok' ? '관리 변경 확인 — 적용' : next.to === 'no' ? '관리 변경 거절' : '관리 변경 확인 요청 취소';
-      await orgAudit(tx, me, origin, { act, target: r.title, why: [r.no, why].filter(Boolean).join(' · '), before: r.before as AuditValues, after: r.after as AuditValues }, verb);
+      await orgAudit(tx, me, origin, { ...adminDecisionAudit(r, next.to === 'ok' || next.to === 'no' ? next.to : 'withdrawn', why), before: r.before as AuditValues, after: r.after as AuditValues }, verb);
       if (next.to === 'ok' || next.to === 'no') {
         const to = [r.requester, ...(r.target ? [r.target] : [])];
         await orgNotify(tx, ctx, `admin-req:${r.id}:${next.to}`, to, 'res', `${r.no} ${next.to === 'ok' ? '확인됨 · 적용' : '거절됨'}`, r.title + (why ? ` · ${why}` : ''), adminRequestHref(r.no));
@@ -349,6 +348,30 @@ export class AdminRequestsService {
       confirmers,
     };
   }
+}
+
+/**
+ * 관리 변경 확인 요청 결정의 감사 act · 대상 · 사유(F-1387).
+ * 이름 · 부서 수정(profile)은 목업 settings.html 744(거절) · 746(값이 바뀜) · 753(승인) · 본인 취소(withdrawProfile)와 같은 문구 —
+ * 대상 ‘이름 (id)’, 사유 = 바뀐 칸 글 + 신청 사유(승인) · 거절 사유(거절). 다른 종류는 ‘관리 변경 …’ 그대로(대상 = 제목, 사유 = 요청 번호 · 사유).
+ */
+export function adminDecisionAudit(
+  r: { kind: string; no: string; title: string; target: string | null; why: string | null; before: unknown; after: unknown },
+  to: 'ok' | 'no' | 'withdrawn' | 'stale',
+  why: string | null,
+): { act: string; target: string; why: string } {
+  if (r.kind === 'profile') {
+    const b = r.before as { name: string; org: string };
+    const a = r.after as { name: string; org: string };
+    const text = profileText(b, a);
+    const who = (name: string) => `${name} (${r.target})`;
+    if (to === 'ok') return { act: '이름 · 부서 수정(본인 요청 승인)', target: who(a.name), why: [text, r.why].filter(Boolean).join(' · ') };
+    if (to === 'no') return { act: '이름 · 부서 수정 요청 거절', target: who(b.name), why: [text, why].filter(Boolean).join(' · ') };
+    if (to === 'stale') return { act: '이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜', target: who(b.name), why: text };
+    return { act: '이름 · 부서 수정 요청 취소', target: who(b.name), why: text };
+  }
+  const act = { ok: '관리 변경 확인 — 적용', no: '관리 변경 거절', withdrawn: '관리 변경 확인 요청 취소', stale: '관리 변경 적용 안 함 — 값이 바뀜' }[to];
+  return { act, target: r.title, why: to === 'stale' ? r.no : [r.no, why].filter(Boolean).join(' · ') };
 }
 
 /** 이름 · 부서 수정 글(목업 profReqText) — 바뀐 칸만 */
