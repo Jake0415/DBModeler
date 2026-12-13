@@ -571,6 +571,8 @@ function DictGridInner() {
     const ids = qs0.get('ids');
     if (!ids) return;
     const g0 = gen.current;
+    // 읽기를 시작할 때의 최종 작성 방식(주소 mode 반영 — 목업 985). 도메인분류 탭 보정은 고치기 방식일 때만(목업 989 · TP4003c-R11)
+    const mode0 = SR.current.mode;
     void loadEdits(
       ids
         .split(',')
@@ -586,7 +588,7 @@ function DictGridInner() {
       // 읽기가 끝난 뒤 첫 탭 규칙(목업 979 ~ 990): 주소 탭이 있으면 그 탭(도메인분류면 첫 고칠 행의 종류), 없으면 처음 넣은 행의 종류 → 찾기 종류도 그 탭
       const cur = SR.current;
       const edit = [...cur.edit, ...added.filter((r) => !cur.edit.some((e) => e.id === r.id))];
-      const tab = !same ? null : tb ? editTabOf(tb, edit, true) : (first?.k ?? null);
+      const tab = !same ? null : tb ? (mode0 === 'edit' ? editTabOf(tb, edit, true) : tb) : (first?.k ?? null);
       sysMutate((s) => {
         const fresh = added.filter((r) => !s.edit.some((e) => e.id === r.id));
         s.edit.push(...fresh);

@@ -149,4 +149,33 @@ describe('[F-1343] ?ids= 로 고칠 행을 열기 — 읽기가 끝난 뒤 첫 �
     expect(qkv()).toBe('domain');
     expect(await screen.findByDisplayValue('금액N15')).toBeTruthy();
   });
+  it('[F-1343] ?ids=<도메인>&mode=new&tab=class 면 응답 뒤에도 도메인분류 탭(목업 985 · 988 — 신규 작성은 주소 탭 그대로)', async () => {
+    const DOM = detailOf('domain', { id: 'D-1', name: '금액N15', ver: 2 });
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 })], [DOM]);
+    const inner = fakeRequest(d.responder).responder;
+    let answered = false;
+    const responder: Responder = (url, init) =>
+      new URL(url, 'http://x').pathname === '/api/v1/dictionary/domain/D-1'
+        ? Promise.resolve(inner(url, init)).then((r) => ((answered = true), r))
+        : inner(url, init);
+    renderApp('/dict-grid?ids=D-1&mode=new&tab=class', responder);
+    await ready();
+    expect(selected()).toBe('class');
+    await waitFor(() => expect(answered).toBe(true));
+    // 응답을 받은 뒤 상태 반영까지 기다린다 — 고칠 목록에 들어가 [기존 항목 고치기]로 옮기면 그 행이 보인다
+    await new Promise((r) => setTimeout(r, 50));
+    expect(selected()).toBe('class');
+    expect(screen.getByLabelText('분류명 1행')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '기존 항목 고치기' }));
+    fireEvent.click(tabs().find((b) => b.dataset.k === 'domain')!);
+    expect(await screen.findByDisplayValue('금액N15')).toBeTruthy();
+  });
+  it('[F-1343] 고치기(?ids=<도메인>&tab=class)는 그대로 도메인 탭 · 찾기 종류 도메인(TP4003c-04 회귀 없음)', async () => {
+    const DOM = detailOf('domain', { id: 'D-1', name: '금액N15', ver: 2 });
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 })], [DOM]);
+    renderApp('/dict-grid?ids=D-1&mode=edit&tab=class', fakeRequest(d.responder).responder);
+    await ready();
+    await waitFor(() => expect(selected()).toBe('domain'));
+    expect(qkv()).toBe('domain');
+  });
 });
