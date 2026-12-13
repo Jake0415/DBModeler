@@ -31,6 +31,33 @@ export function arBoxCount(items: readonly Pick<AdminRequest, 'status' | 'canCon
 export const arSorted = <T extends Pick<AdminRequest, 'status'>>(items: readonly T[]): T[] =>
   items.map((r, i) => [r, i] as const).sort((a, b) => Number(b[0].status === 'wait') - Number(a[0].status === 'wait') || a[1] - b[1]).map((x) => x[0]);
 
+/**
+ * 링크 대상(주소 ar=)의 확인 상태 — 목록 조회 상태(성공 · 오류 · 다시 읽기 · 다음 쪽 실패)와 떼어 본다(TP4106-R02).
+ * - none: ar= 없음 · found: 읽은 목록 또는 상세 API에서 찾음 · notFound: 없음 · 볼 수 없음이 확정(→ 첫 요청, 목업 223줄)
+ * - pending: 아직 모름(목록 첫 쪽을 읽기 전 · 상세 API 응답 전) · error: 상세 API 실패(→ 오류 + 다시 시도)
+ * pending · error 동안에는 첫 요청을 대신 보이지 않는다 — 그 사이 [확인]이 첫 요청을 처리하지 않게(BH-approvals-145).
+ */
+export type ArLinkState = 'none' | 'pending' | 'found' | 'notFound' | 'error';
+export function arLinkState(o: {
+  ar: string | null;
+  /** 읽은 목록에 그 요청이 있다 */
+  inList: boolean;
+  /** 목록 첫 쪽을 한 번이라도 읽었다(목록 캐시가 있다 — 그 뒤 다시 읽기 · 다음 쪽이 실패해도 그대로) */
+  listRead: boolean;
+  /** 목록 권한 — 읽은 쪽 밖이면 상세 API로 확인한다. 없으면 내 신청 목록이 전부라 목록에 없으면 없음 */
+  perm: boolean;
+  /** 상세 API 결과 — undefined = 아직 응답 없음, null = 없음 · 볼 수 없음(404) */
+  one: AdminRequest | null | undefined;
+  oneFailed: boolean;
+}): ArLinkState {
+  if (!o.ar) return 'none';
+  if (o.inList) return 'found';
+  if (!o.listRead) return 'pending';
+  if (!o.perm) return 'notFound';
+  if (o.one !== undefined) return o.one ? 'found' : 'notFound';
+  return o.oneFailed ? 'error' : 'pending';
+}
+
 /** 주소 ar= → 고를 요청(없거나 볼 수 없으면 첫 요청 — 목업 223줄) */
 export function arPick<T extends Pick<AdminRequest, 'id' | 'no'>>(items: readonly T[], ar: string | null): T | null {
   if (ar) {

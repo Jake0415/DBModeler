@@ -23,7 +23,7 @@ test.describe.configure({ mode: 'serial', timeout: 120_000 });
 
 resetScenarioBeforeAll();
 
-type Ar = { id: string; no: string; status: string; rev: number; until: string; canConfirm: boolean };
+type Ar = { id: string; no: string; title: string; status: string; rev: number; until: string; canConfirm: boolean };
 const ctxs: APIRequestContext[] = [];
 const pages: Page[] = [];
 async function api(baseURL: string, id: string): Promise<APIRequestContext> {

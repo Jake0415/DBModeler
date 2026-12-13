@@ -15,6 +15,7 @@ import {
   arDenyText,
   arFailOf,
   arFieldRows,
+  arLinkState,
   arPick,
   arPrecheck,
   arSorted,
@@ -187,6 +188,19 @@ describe('규칙 — confirmRules · 주소', () => {
     expect(arPick(L, 'AR-001')?.id).toBe('b');
     expect(arPick(L, 'zz')?.id).toBe('b');
     expect(arPick([], null)).toBeNull();
+  });
+  it('[BH-approvals-145][TP4106-R02] 링크 대상 확인 상태 — 목록 조회 상태와 따로, 찾음 · 없음이 확정되기 전에는 pending · error', () => {
+    const Z = ar({ id: 'z' });
+    const b = { ar: 'z', inList: false, listRead: true, perm: true, one: undefined, oneFailed: false };
+    expect(arLinkState({ ...b, ar: null })).toBe('none');
+    expect(arLinkState({ ...b, inList: true })).toBe('found');
+    expect(arLinkState({ ...b, listRead: false })).toBe('pending');
+    expect(arLinkState(b)).toBe('pending');
+    expect(arLinkState({ ...b, oneFailed: true })).toBe('error');
+    expect(arLinkState({ ...b, one: Z })).toBe('found');
+    expect(arLinkState({ ...b, one: Z, oneFailed: true })).toBe('found'); // 읽은 뒤 다시 읽기 실패 — 읽은 모습 그대로
+    expect(arLinkState({ ...b, one: null })).toBe('notFound');
+    expect(arLinkState({ ...b, perm: false })).toBe('notFound'); // 내 신청 목록이 전부
   });
   it('[BH-approvals-146][BH-approvals-147] 값 글 · 남은 일', () => {
     expect(arValText('roles', ['modeler', 'da'])).toBe('모델러 · DA');
@@ -624,5 +638,76 @@ describe('수정 2 — 알림 링크 ar=번호 · 상세 조회 중 처리 막�
     expect(f.s.listCalls).toBe(calls + 1);
     expect(acts(f)).toHaveLength(0);
     await waitFor(() => expect((screen.getByRole('button', { name: '더 보기' }) as HTMLButtonElement).disabled).toBe(false));
+  });
+});
+
+describe('수정 3 — 링크 대상 확인 상태를 목록 조회와 떼어 둔다(TP4106-R02 남은 몫)', () => {
+  const pages = { '': { ids: ['ar-a'], next: 'c2' }, c2: { ids: ['ar-z'], next: null } };
+  const A = () => ar({ id: 'ar-a', no: 'AR-030', title: '첫 쪽' });
+  const Z = () => ar({ id: 'ar-z', no: 'AR-099', title: '먼 쪽 요청' });
+  const ERR = { status: 500, body: { code: 'SERVER_INTERNAL', message: '처리하지 못했습니다. 일시적인 오류입니다. 잠시 뒤 다시 시도하세요' } };
+  const page2Fail: Gate = { method: 'GET', path: '/api/v1/admin-requests?status=all&limit=200&cursor=c2', ans: ERR };
+  /** [더 보기]를 눌러 다음 쪽 읽기가 실패하게 한다(목록 캐시는 남고 목록 쿼리는 오류 상태) */
+  const moreFails = async (f: Awaited<ReturnType<typeof open>>) => {
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    await waitFor(() => expect(f.s.gates.some((g) => g.path.includes('cursor=c2'))).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: '더 보기' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(arRows()).toEqual(['AR-030']);
+  };
+  it('[BH-approvals-145][TP4106-R02] 상세 조회가 늦는 동안 [더 보기]가 실패해도 대기를 지키고 첫 요청 처리 버튼을 보이지 않는다 — 응답 뒤 그 요청', async () => {
+    const g = gate();
+    const f = await open('/approvals?box=confirm&ar=AR-099', 'town', [A(), Z()], {
+      pages,
+      gates: [{ method: 'GET', path: '/api/v1/admin-requests/AR-099', wait: g.wait }, page2Fail],
+    });
+    await waitFor(() => expect(arRows()).toEqual(['AR-030']));
+    await waitFor(() => expect(f.s.gates.some((x) => x.path.endsWith('/AR-099'))).toBe(false)); // 상세 요청이 문에 붙잡힘
+    await moreFails(f);
+    expect($('#ar-detail')?.getAttribute('aria-busy')).toBe('true');
+    expect(detail()).toContain('불러오는 중');
+    expect(detail()).not.toContain('AR-030');
+    expect($('#ar-ok')).toBeNull();
+    expect($('#ar-no')).toBeNull();
+    expect($('#ar-wd')).toBeNull();
+    expect($('#ar-rows tr.sel')).toBeNull();
+    g.open();
+    await waitFor(() => expect(detail()).toContain('AR-099 · 먼 쪽 요청'));
+    expect($('#ar-ok')).not.toBeNull();
+    expect(acts(f)).toHaveLength(0);
+  });
+  it('[BH-approvals-145][TP4106-R02] 상세 조회가 실패(500)한 뒤 [더 보기]가 실패해도 오류 + [다시 시도]를 지키고 첫 요청을 열지 않는다', async () => {
+    const f = await open('/approvals?box=confirm&ar=AR-099', 'town', [A(), Z()], {
+      pages,
+      gates: [{ method: 'GET', path: '/api/v1/admin-requests/AR-099', ans: ERR }, page2Fail],
+    });
+    await waitFor(() => expect(detail()).toMatch(/^확인 요청을 불러오지 않았습니다/));
+    await moreFails(f);
+    expect(detail()).toMatch(/^확인 요청을 불러오지 않았습니다/);
+    expect(detail()).not.toContain('AR-030');
+    expect($('#ar-ok')).toBeNull();
+    expect($('#ar-no')).toBeNull();
+    expect($('#ar-rows tr.sel')).toBeNull();
+    fireEvent.click(within($('#ar-detail')!).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(detail()).toContain('AR-099 · 먼 쪽 요청'));
+    expect($('#ar-ok')).not.toBeNull();
+    expect(acts(f)).toHaveLength(0);
+  });
+  it('[BH-approvals-145][TP4106-R02] 상세 조회 중 [더 보기]가 실패하고 없음(404)이 확정되면 그때 첫 요청 — 처리는 첫 요청 id로', async () => {
+    const g = gate();
+    const f = await open('/approvals?box=confirm&ar=AR-404', 'town', [A(), Z()], {
+      pages,
+      gates: [{ method: 'GET', path: '/api/v1/admin-requests/AR-404', wait: g.wait }, page2Fail],
+    });
+    await waitFor(() => expect(arRows()).toEqual(['AR-030']));
+    await waitFor(() => expect(f.s.gates.some((x) => x.path.endsWith('/AR-404'))).toBe(false));
+    await moreFails(f);
+    expect(detail()).toContain('불러오는 중');
+    expect($('#ar-ok')).toBeNull();
+    g.open();
+    await waitFor(() => expect(detail()).toContain('AR-030 · 첫 쪽'));
+    expect($('#ar-rows tr.sel')?.getAttribute('data-ar')).toBe('AR-030');
+    fireEvent.click($('#ar-ok')!);
+    await screen.findByText('AR-030를 확인하고 적용했습니다 · 감사 로그에 남았습니다');
+    expect(acts(f).map((x) => x.path)).toEqual(['/api/v1/admin-requests/ar-a/confirm']);
   });
 });

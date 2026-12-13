@@ -23,6 +23,7 @@ import {
   arDoneText,
   arFailOf,
   arFieldRows,
+  arLinkState,
   arListPerm,
   arPick,
   arPrecheck,
@@ -174,8 +175,12 @@ export function ConfirmBox({ q, ar, onPick }: { q: ArListQuery; ar: string | nul
   const perm = arListPerm(me, today);
   const loaded = q.data?.items ?? [];
   const inList = !!ar && loaded.some((x) => x.id === ar || x.no === ar);
-  /** ar=가 읽은 쪽 밖(목록 권한 · 목록을 읽은 뒤) — 상세 API로 그 요청(TP4106-03) */
-  const farOn = perm && !!ar && q.isSuccess && !inList;
+  /**
+   * ar=가 읽은 쪽 밖(목록 권한 · 목록 첫 쪽을 읽은 뒤) — 상세 API로 그 요청(TP4106-03).
+   * 목록 캐시가 있는지만 본다 — 목록 쿼리의 성공 여부(q.isSuccess)는 다음 쪽 · 다시 읽기 실패로 꺼지므로 묶지 않는다(TP4106-R02).
+   */
+  const listRead = q.data !== undefined;
+  const farOn = perm && !!ar && listRead && !inList;
   const oneQ = useQuery<AdminRequest | null, ArError>({
     queryKey: [...arKey(me.id), 'one', ar],
     enabled: farOn,
@@ -202,12 +207,14 @@ export function ConfirmBox({ q, ar, onPick }: { q: ArListQuery; ar: string | nul
   const L = arSorted(loaded);
   const far = !inList && oneQ.data ? oneQ.data : null;
   /**
-   * 링크 대상(ar=)을 상세 API로 읽는 중 · 읽기 실패 — 첫 요청을 대신 보이지 않는다(그 사이 [확인]이 첫 요청을 처리하지 않게, TP4106-R02).
-   * 없음 · 볼 수 없음(404 → null)이 확인된 뒤에만 첫 요청(목업 223줄).
+   * 링크 대상(ar=) 확인 상태 — 목록 조회 상태와 따로(TP4106-R02). 찾음 · 없음(404 → null)이 확정되기 전(pending · error)에는
+   * 첫 요청을 대신 보이지 않는다 — 그 사이 [확인]이 첫 요청을 처리하지 않게(BH-approvals-145). 없음이 확정된 뒤에만 첫 요청(목업 223줄).
    */
-  const farWait = farOn && oneQ.isPending;
-  const farErr = farOn && oneQ.isError && oneQ.data === undefined ? oneQ.error : null;
-  const r = farWait || farErr ? null : (far ?? arPick(L, ar));
+  const link = arLinkState({ ar, inList, listRead, perm, one: farOn ? oneQ.data : undefined, oneFailed: farOn && oneQ.isError });
+  /** 대기 표시는 목록 첫 쪽을 읽은 뒤에만(그 전에는 목록 자리의 ‘불러오는 중…’) */
+  const farWait = link === 'pending' && listRead;
+  const farErr = link === 'error' ? oneQ.error : null;
+  const r = link === 'pending' || link === 'error' ? null : (far ?? arPick(L, ar));
   const reload = () => qc.invalidateQueries({ queryKey: arKey(me.id) });
   /**
    * 처리 직전 그 요청의 지금 모습 — 읽은 목록에 있으면 목록(읽은 쪽 모두)을 다시, 쪽 밖(ar=로 연 요청)이면 상세 API로.
