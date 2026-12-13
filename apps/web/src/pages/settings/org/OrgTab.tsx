@@ -27,7 +27,7 @@ import { useAllUsers } from '../useUsers';
 import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
 import {
   AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, PARTIAL_INFO_SAVED, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
-  infoEdit, infoView, lastChangeText, looseCanceledText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
+  infoEdit, infoView, lastChangeText, looseCanceledText, partialInfoLooseDroppedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
 
@@ -388,17 +388,20 @@ export function OrgTab({
       return;
     }
     const x = sysFailure(r, 'save');
+    const noConfirmer = r.status === 409 && r.error.code === 'CONFLICT_STATE' && reasonOf(r as Fail) === 'no_confirmer';
+    // 느슨해지는 부분은 적용 중 값 그대로(편집값에서 뺀다) — 안내는 실제로 남는 변경 기준(TP4103-R01)
+    const rest = noConfirmer ? dropLoose(draft, looseKeys) : draft;
     // 기관 정보는 이미 저장됐다 — 무엇이 저장됐고 무엇이 초안으로 남았는지 나눠 알린다(TP4103-01)
-    if (infoSaved) toast(PARTIAL_INFO_SAVED, 'info');
+    if (infoSaved) toast(noConfirmer ? partialInfoLooseDroppedText(orgDirtyN(p, rest)) : PARTIAL_INFO_SAVED, 'info');
     if (x.kind === 'session') {
       setSync(null);
       return toLogin(r);
     }
     if (x.kind === 'actor') return setSync(null);
-    if (r.status === 409 && r.error.code === 'CONFLICT_STATE' && reasonOf(r as Fail) === 'no_confirmer') {
-      // 아무것도 저장하지 않았다 — 느슨해지는 부분은 적용 중 값 그대로(편집값에서 뺀다)
+    if (noConfirmer) {
+      // 결재 정책은 아무것도 저장하지 않았다
       toast(NO_CONFIRMER, 'danger');
-      setDraft(dropLoose(draft, looseKeys));
+      setDraft(rest);
       return setSync(null);
     }
     toast(x.text, 'danger');

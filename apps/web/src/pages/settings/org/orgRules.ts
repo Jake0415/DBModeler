@@ -82,6 +82,9 @@ export const LOOSE_CANCELED = '확인 요청을 만들지 않았습니다 — �
 export const looseCanceledText = (rest: number) => (rest ? `${LOOSE_CANCELED}. 나머지 변경 ${rest}건도 저장하지 않았습니다 — 저장 바에 남아 있습니다` : LOOSE_CANCELED);
 /** 기관 정보는 저장됐고 결재 정책 저장이 실패했을 때 — 이유는 뒤따르는 알림(TP4103-01) */
 export const PARTIAL_INFO_SAVED = '기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). 결재 정책 변경은 저장 바에 남아 있습니다';
+/** 409 no_confirmer — 느슨해지는 변경은 편집값에서 뺐다. rest = 저장 바에 실제로 남은 결재 정책 변경 수(TP4103-R01) */
+export const partialInfoLooseDroppedText = (rest: number) =>
+  `기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). ${rest ? `느슨해지는 변경은 확인할 기관 담당자가 없어 뺐고, 나머지 결재 정책 변경 ${rest}건은 저장 바에 남아 있습니다` : '느슨해지는 변경은 확인할 기관 담당자가 없어 뺐습니다 — 저장 바에 남은 변경은 없습니다'}`;
 export const NO_CONFIRMER = '최종 승인 끄기 · 자기 승인 허용은 기관 담당자 확인이 필요한데, 확인할 기관 담당자(나 말고)가 없습니다 — 바꾸지 않았습니다';
 export const looseMadeText = (days: number) => `기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다(${days}일 안)`;
 export const AR_WAIT_NOTE = '지금 적용 중인 값은 그대로입니다. 확인되면 적용되고, 7일 안에 확인이 없으면 자동 취소됩니다.';

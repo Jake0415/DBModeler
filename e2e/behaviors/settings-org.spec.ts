@@ -35,7 +35,21 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const plusDays = (n: number) => ymd(new Date(Date.now() + n * 86_400_000));
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
 const row = (page: Page, name: string) => page.locator('#pj-box tbody tr').filter({ hasText: name });
-const auditActs = async (api: APIRequestContext) => ((await (await api.get('/api/v1/audit/events?limit=50')).json()) as { items: Array<{ act: string }> }).items.map((x) => x.act);
+type AuditItem = { id: string; act: string; changed: string[] };
+const auditItems = async (api: APIRequestContext) => {
+  const r = await api.get('/api/v1/audit/events?limit=50');
+  if (!r.ok()) throw new Error(`감사 로그 읽기 실패 ${r.status()} ${await r.text()}`);
+  return ((await r.json()) as { items: AuditItem[] }).items; // 최신이 앞(at · id 내림차순)
+};
+/** 표시(mark) 뒤에 새로 생긴 감사 이벤트 — 준비 단계(API)가 남긴 이벤트와 섞지 않는다(TP4103-R02 · D-094 §6) */
+const auditSince = async (api: APIRequestContext, mark: string | null) => {
+  const xs = await auditItems(api);
+  const i = mark === null ? xs.length : xs.findIndex((x) => x.id === mark);
+  if (i < 0) throw new Error(`표시한 감사 이벤트 ${mark}가 최근 50건 밖 — 새 이벤트를 가를 수 없다`);
+  return xs.slice(0, i);
+};
+const auditActs = async (api: APIRequestContext) => (await auditItems(api)).map((x) => x.act);
+const auditMark = async (api: APIRequestContext) => (await auditItems(api))[0]?.id ?? null;
 
 /** 기관 정보를 주어진 값으로 맞추고 다시 읽어 확인한다(API — DB 직접 insert 없음) */
 async function ensureOrgInfo(api: APIRequestContext, want: { name: string; dictName: string }) {
@@ -116,11 +130,17 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
     await expect(page.locator('#sb-pop li')).toHaveText([`기관 · 기관 정보 · 기관 사전 이름 ${before} → E2E 기관 표준사전`]);
     await page.keyboard.press('Escape');
     await expect(page.locator('#sb-pop')).toBeHidden();
+    // 화면 저장 직전의 마지막 감사 이벤트 — 준비 단계(ensureOrgInfo PUT)의 ‘기관 정보’ 이벤트는 이 앞에 있다
+    const mark = await auditMark(adm);
     await page.getByRole('button', { name: '저장', exact: true }).click();
     await expect(toast(page, '저장했습니다 — 기관 정보. 다음 신청부터 적용되고 감사 로그에 남았습니다')).toBeVisible();
     await page.reload();
     await expect(page.getByLabel('기관 사전 이름')).toHaveValue('E2E 기관 표준사전');
-    expect(await auditActs(adm)).toContain('설정 변경 — 기관 정보');
+    // 화면 저장이 새로 남긴 ‘기관 정보’ 이벤트가 정확히 하나이고, 화면에서 바꾼 칸(기관 사전 이름)만 담는다
+    const fresh = (await auditSince(adm, mark)).filter((x) => x.act === '설정 변경 — 기관 정보');
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0]!.changed).toContain('dictName');
+    expect(fresh[0]!.changed).not.toContain('name');
   });
 
   test('[BH-settings-035][BH-settings-036][BH-settings-037] 되돌리기 · Ctrl+S(변경 없음) · 떠나기 확인 @tadm', async ({ page, accountAuth: auth }) => {

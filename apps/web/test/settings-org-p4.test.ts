@@ -14,6 +14,7 @@ import { pjBadge, pjCloseCheck, pjCloseConflictText, pjToConfirmBody } from '../
 afterEach(() => cleanup());
 
 const POLICY: Partial<ApprovalPolicy> = { finalDict: true, selfAppr: false, ver: 3, updatedAt: '2026-12-01T02:00:00.000Z', updatedBy: 'tadm' };
+const NO_CONFIRMER_T = '최종 승인 끄기 · 자기 승인 허용은 기관 담당자 확인이 필요한데, 확인할 기관 담당자(나 말고)가 없습니다 — 바꾸지 않았습니다';
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s);
 const loc = () => screen.getByTestId('location').textContent ?? '';
 const toastText = (t: string) => screen.findByText(t, { selector: '.toast *' });
@@ -163,6 +164,34 @@ describe('사업 · 외부 계정', () => {
     await waitFor(() => expect(orgSent(f, 'PATCH', '/api/v1/projects/PJ-01').length).toBe(1));
     expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.disabled).toBe(true);
     go();
+    await waitFor(() => expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.value).toBe('2027-03-31'));
+    expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.disabled).toBe(false);
+  });
+  it('[BH-settings-009][TP4103-R03] 두 사업 기간 변경이 겹쳐도 각 행 잠금은 자기 응답까지 유지', async () => {
+    const { f } = open((x) => {
+      x.projects.push(project({ id: 'PJ-03', name: '차세대 2단계', to: '2026-12-31', accounts: 0 }));
+    });
+    let go1!: () => void;
+    let go3!: () => void;
+    f.hold.updateProject = new Promise<void>((r) => (go1 = r));
+    const r1 = await pjRow('PJ-01');
+    fireEvent.change(r1.querySelector('[data-pjto]')!, { target: { value: '2027-03-31' } });
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '사업 기간 변경' })).getByRole('button', { name: '기간 변경' }));
+    await waitFor(() => expect(orgSent(f, 'PATCH', '/api/v1/projects/PJ-01').length).toBe(1));
+    f.hold.updateProject = new Promise<void>((r) => (go3 = r));
+    const r3 = await pjRow('PJ-03');
+    fireEvent.change(r3.querySelector('[data-pjto]')!, { target: { value: '2027-06-30' } });
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '사업 기간 변경' })).getByRole('button', { name: '기간 변경' }));
+    await waitFor(() => expect(orgSent(f, 'PATCH', '/api/v1/projects/PJ-03').length).toBe(1));
+    // 두 요청이 모두 대기 중 — 두 행 다 잠김
+    expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.disabled).toBe(true);
+    expect($<HTMLInputElement>('[data-pj="PJ-03"] [data-pjto]')!.disabled).toBe(true);
+    go3();
+    await waitFor(() => expect($<HTMLInputElement>('[data-pj="PJ-03"] [data-pjto]')!.value).toBe('2027-06-30'));
+    expect($<HTMLInputElement>('[data-pj="PJ-03"] [data-pjto]')!.disabled).toBe(false);
+    // PJ-03 응답이 먼저 와도 PJ-01은 자기 응답까지 잠김
+    expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.disabled).toBe(true);
+    go1();
     await waitFor(() => expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.value).toBe('2027-03-31'));
     expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.disabled).toBe(false);
   });
@@ -547,6 +576,54 @@ describe('결재 정책 — 확인 대기 띠 · 느슨해지는 변경', () => 
     expect(f.appr.policy.ver).toBe(3);
     // 정책 다시 받기(경합 복구)로 가지 않는다
     expect(screen.queryByText('최신 정책을 확인하는 중')).toBeNull();
+  });
+  const editName = async (v: string) => {
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText('기관명') as HTMLInputElement;
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    fireEvent.change(name, { target: { value: v } });
+  };
+  const confirmLoose = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dlg = await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+    fireEvent.change(within(dlg).getByLabelText(/^사유/), { target: { value: '겸임' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: '확인' }));
+  };
+  it('[BH-settings-044][TP4103-R01] 기관 정보 + 느슨해지는 정책만 → 409 no_confirmer: 저장 바에 남는 것이 없다고 사실대로 안내', async () => {
+    const { f } = open((x) => {
+      x.noConfirmer = true;
+    });
+    await ready();
+    await editName('한국데이터원');
+    fireEvent.click($('#self-on')!);
+    await confirmLoose();
+    expect(await toastText('기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). 느슨해지는 변경은 확인할 기관 담당자가 없어 뺐습니다 — 저장 바에 남은 변경은 없습니다')).toBeTruthy();
+    expect(await toastText(NO_CONFIRMER_T)).toBeTruthy();
+    expect(screen.queryByText(/결재 정책 변경은 저장 바에 남아 있습니다/)).toBeNull();
+    expect(f.info.name).toBe('한국데이터원');
+    expect(f.appr.policy.ver).toBe(3);
+    await waitFor(() => expect($<HTMLInputElement>('#self-off')!.checked).toBe(true));
+    expect($('#sb-msg')?.textContent ?? '').not.toContain('저장하지 않은 변경');
+  });
+  it('[BH-settings-044][TP4103-R01] 기관 정보 + 느슨해지는 정책 + 조이는 정책 → 409 no_confirmer: 조이는 변경만 저장 바에 남았다고 안내', async () => {
+    const { f } = open((x) => {
+      x.noConfirmer = true;
+      x.appr.policy = { ...x.appr.policy, finalDict: false };
+    });
+    await ready();
+    await editName('한국데이터원');
+    fireEvent.click($('#fin-dict')!); // 조이기 — 최종 승인 켜기
+    fireEvent.click($('#self-on')!); // 느슨 — 자기 승인 허용
+    await confirmLoose();
+    expect(await toastText('기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). 느슨해지는 변경은 확인할 기관 담당자가 없어 뺐고, 나머지 결재 정책 변경 1건은 저장 바에 남아 있습니다')).toBeTruthy();
+    expect(await toastText(NO_CONFIRMER_T)).toBeTruthy();
+    expect(f.info.name).toBe('한국데이터원');
+    expect(f.appr.policy.ver).toBe(3);
+    await waitFor(() => expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건'));
+    expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
   });
 });
 

@@ -218,8 +218,8 @@ export function ProjectsSection() {
   const canClose = canNow(me, 'users', today);
   const [ask, setAsk] = useState<{ p: Project; to: string } | null>(null);
   const [closing, setClosing] = useState<Project | null>(null);
-  /** 종료일 변경 요청 중인 사업 — 응답까지 그 행 종료일 칸을 잠근다(TP4103-06) */
-  const [pending, setPending] = useState<string | null>(null);
+  /** 종료일 변경 요청 중인 사업들 — 응답까지 그 행 종료일 칸을 잠근다(TP4103-06). 사업 ID별로 따로(TP4103-R03) */
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   /** 종료일 칸을 원래 값으로 다시 그리기(거절 · 취소) */
   const [reset, setReset] = useState(0);
   const [form, setForm] = useState({ name: '', vendor: '', kind: 'out' as 'out' | 'aud', from: '', to: '' });
@@ -242,9 +242,13 @@ export function ProjectsSection() {
     if (!ask) return;
     const { p, to } = ask;
     setAsk(null);
-    setPending(p.id);
+    setPending((s) => new Set(s).add(p.id));
     const r = await orgApi.updateProject(api, p.id, { to }, p.rev);
-    setPending(null);
+    setPending((s) => {
+      const n = new Set(s);
+      n.delete(p.id);
+      return n;
+    });
     if (r.ok) {
       // 성공 응답의 사업(새 rev)으로 바로 갱신 — 다시 받기를 기다리지 않는다
       const next = r.data.project;
@@ -309,7 +313,7 @@ export function ProjectsSection() {
                     defaultValue={p.to}
                     data-pjto={p.id}
                     aria-label={`${p.name} 종료일 — 바꾸면 기간 연장`}
-                    disabled={!!p.endedAt || pending === p.id}
+                    disabled={!!p.endedAt || pending.has(p.id)}
                     onChange={(e) => changeTo(p, e.target.value)}
                   />
                   {b && (
