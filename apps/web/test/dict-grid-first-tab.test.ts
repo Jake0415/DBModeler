@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T-P4-003b — 직접 등록을 열면 첫 탭은 도메인분류(목업 dict-grid.html fresh() tab: 'class' · F-1325 · F-1236 둘째)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
@@ -22,6 +22,11 @@ const ready = () => screen.findByRole('heading', { level: 1, name: '직접 등�
 const tabs = () => [...document.querySelectorAll<HTMLElement>('#ktabs [role="tab"]')];
 const qkv = () => (document.querySelector('#qk') as HTMLSelectElement).value;
 const selected = () => tabs().find((b) => b.getAttribute('aria-selected') === 'true')?.dataset.k;
+/** 저장본(자동 저장)의 고칠 행 id — 상태 반영이 끝났는지 본다 */
+const storedEditIds = (uid = 'tmod'): string[] => {
+  const s = JSON.parse(localStorage.getItem(`neodb-grid-${uid}`) ?? 'null') as { edit?: { id: string }[] } | null;
+  return (s?.edit ?? []).map((e) => e.id);
+};
 
 describe('직접 등록 — 첫 탭', () => {
   it('[F-1325][F-1236] 새 작업 상태의 첫 탭은 도메인분류', () => {
@@ -153,17 +158,16 @@ describe('[F-1343] ?ids= 로 고칠 행을 열기 — 읽기가 끝난 뒤 첫 �
     const DOM = detailOf('domain', { id: 'D-1', name: '금액N15', ver: 2 });
     const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 })], [DOM]);
     const inner = fakeRequest(d.responder).responder;
-    let answered = false;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
     const responder: Responder = (url, init) =>
-      new URL(url, 'http://x').pathname === '/api/v1/dictionary/domain/D-1'
-        ? Promise.resolve(inner(url, init)).then((r) => ((answered = true), r))
-        : inner(url, init);
+      new URL(url, 'http://x').pathname === '/api/v1/dictionary/domain/D-1' ? held.then(() => inner(url, init)) : inner(url, init);
     renderApp('/dict-grid?ids=D-1&mode=new&tab=class', responder);
     await ready();
     expect(selected()).toBe('class');
-    await waitFor(() => expect(answered).toBe(true));
-    // 응답을 받은 뒤 상태 반영까지 기다린다 — 고칠 목록에 들어가 [기존 항목 고치기]로 옮기면 그 행이 보인다
-    await new Promise((r) => setTimeout(r, 50));
+    // 지연 응답을 act 안에서 풀고(TP4003c-R13), 고칠 행이 상태(저장본)에 들어간 뒤 탭을 본다 — 고칠 행과 첫 탭은 한 번에 반영된다
+    await act(async () => release());
+    await waitFor(() => expect(storedEditIds()).toContain('D-1'));
     expect(selected()).toBe('class');
     expect(screen.getByLabelText('분류명 1행')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '기존 항목 고치기' }));
@@ -178,4 +182,49 @@ describe('[F-1343] ?ids= 로 고칠 행을 열기 — 읽기가 끝난 뒤 첫 �
     await waitFor(() => expect(selected()).toBe('domain'));
     expect(qkv()).toBe('domain');
   });
+});
+
+// T-P4-003c 수정 3 — 초기 읽기(?ids= · 바구니)가 모두 끝난 뒤 첫 탭을 한 번만 정한다: 응답 순서가 바뀌어도 같은 탭(TP4003c-R12)
+describe('[TP4003c-R12][F-1343] ?ids= 와 바구니 표를 함께 열기 — 응답 순서 두 가지', () => {
+  const DOM = detailOf('domain', { id: 'D-1', name: '금액N15', ver: 2 });
+  const TERM = detailOf('term', { id: 'T-1', name: '고객번호', ver: 1 });
+  type Src = 'ids' | 'basket';
+  /** ?ids=T-1 상세 · 바구니 변경 행(D-1) 상세를 붙잡아 두고 first → 나머지 차례로 푼다(앞 응답이 처리된 뒤 다음을 푼다) */
+  async function openBoth(path: string, first: Src) {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k1', kind: 'domain', op: 'change', id: 'D-1', ver: 2, name: '금액N15', chg: { 설명: ['a', '바꾼 설명'] } }] }, new Date());
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 }), searchItem({ id: 'T-1', kind: 'term', name: '고객번호', ver: 1 })], [DOM, TERM]);
+    const inner = fakeRequest(d.responder).responder;
+    const rel: Record<Src, () => void> = { ids: () => {}, basket: () => {} };
+    const held: Record<Src, Promise<void>> = { ids: new Promise((r) => (rel.ids = r)), basket: new Promise((r) => (rel.basket = r)) };
+    const answered = new Set<Src>();
+    const PATH: Record<string, Src> = { '/api/v1/dictionary/term/T-1': 'ids', '/api/v1/dictionary/domain/D-1': 'basket' };
+    const responder: Responder = (url, init) => {
+      const src = PATH[new URL(url, 'http://x').pathname];
+      return src ? held[src].then(() => inner(url, init)).then((r) => (answered.add(src), r)) : inner(url, init);
+    };
+    renderApp(path, responder);
+    await ready();
+    expect(selected()).toBe('class');
+    const second: Src = first === 'ids' ? 'basket' : 'ids';
+    await act(async () => rel[first]());
+    await waitFor(() => expect(answered.has(first)).toBe(true));
+    await act(async () => rel[second]());
+    await waitFor(() => expect(answered.has(second)).toBe(true));
+    // 둘 다 반영된 뒤(바구니 표 · 저장본의 고칠 행)
+    await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
+    await waitFor(() => expect(storedEditIds()).toContain('T-1'));
+  }
+  for (const first of ['ids', 'basket'] as const) {
+    it(`[TP4003c-R12] ?ids=T-1&mode=basket&tab=class — ${first} 응답 먼저: 변경 보기의 첫 변경 행 종류(도메인) 탭 · 찾기 종류 · 변경 행이 보인다(목업 989 · 990)`, async () => {
+      await openBoth('/dict-grid?ids=T-1&mode=basket&tab=class', first);
+      expect(selected()).toBe('domain');
+      expect(qkv()).toBe('domain');
+      expect(screen.getByDisplayValue('금액N15')).toBeTruthy();
+    });
+    it(`[F-1343] ?ids=T-1&mode=basket(주소 tab 없음) — ${first} 응답 먼저: ?ids= 첫 행 종류(용어) 탭 · 찾기 종류(목업 981 · 990)`, async () => {
+      await openBoth('/dict-grid?ids=T-1&mode=basket', first);
+      expect(selected()).toBe('term');
+      expect(qkv()).toBe('term');
+    });
+  }
 });
