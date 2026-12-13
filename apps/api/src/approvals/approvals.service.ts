@@ -313,11 +313,11 @@ export class ApprovalsService {
    * 실제 대리 맥락만(TP4202-R02): 위임의 유효 구간[max(등록 시각, 시작일 0시 KST), min(끝낸 시각, 끝 날 다음 0시 KST)]이 문서가 지금 단계에 들어온 뒤(entered ~ 지금)와 겹칠 때만 —
    * 위임이 끝난 뒤 그 단계에 들어온 문서는 대리인이 한 번도 대리할 수 없었으므로 대리 거절이 아니라 없는 문서와 같은 404(존재 숨김)다.
    */
-  private async proxyDenyError(tx: DbTx, ctx: RulesCtx, me: Actor, flow: ApprFlowDoc, step: Step, entered: Date): Promise<AppError | null> {
+  private async proxyDenyError(tx: DbTx, ctx: RulesCtx, me: Actor, flow: ApprFlowDoc, step: Step, entered: SQL): Promise<AppError | null> {
     const start = sql`greatest(created_at, date_from::timestamp at time zone 'Asia/Seoul')`;
     const end = sql`least(coalesce(ended_at, 'infinity'::timestamptz), (date_until + 1)::timestamp at time zone 'Asia/Seoul')`;
     const rows = (await tx.execute(sql`select user_id from iam.delegations
-      where to_id = ${me.id} and ${start} < ${end} and ${start} <= now() and ${end} > ${entered.toISOString()}::timestamptz
+      where to_id = ${me.id} and ${start} < ${end} and ${start} <= now() and ${end} > ${entered}
       group by user_id order by max(created_at) desc`)).rows as Array<{ user_id: string }>;
     for (const { user_id: origId } of rows) {
       const orig = ctx.users.find((u) => u.id === origId);
@@ -984,7 +984,7 @@ export class ApprovalsService {
       // ③ 볼 수 없으면(지금 DB의 실행자 기준) 재검사 결과와 관계없이 없는 문서와 같은 404 — 403 · 401은 볼 수 있는 문서에서만(§13.2 · R-07, TP2202-02).
       //    예외: 나에게 위임했던 원 담당자가 볼 수 있는 문서면 대리 처리 요청이다 — 위임이 끝나 열람 자격도 사라졌어도 존재 숨김이 아니라 403 + 대리 거절 사유(BH-approvals-111 · TP4202-03)
       if (!fresh) throw notFound();
-      if (!canUserSeeDoc(ctx, fresh, flow)) throw (!denied && (await this.proxyDenyError(tx, ctx, fresh, flow, d.step as Step, stepEnteredAt(d, hist)))) || notFound();
+      if (!canUserSeeDoc(ctx, fresh, flow)) throw (!denied && (await this.proxyDenyError(tx, ctx, fresh, flow, d.step as Step, stepEnteredSql(d, hist)))) || notFound();
       if (denied) throw denied;
       const me = fresh;
       this.assertNotApplying((await loadCommonRefs(tx, [d])).get(d.id), ACT_NAME[act]);
@@ -995,7 +995,7 @@ export class ApprovalsService {
         const block = act === 'approve' ? this.approveBlockOf(ctx, me, flow, false) : undefined;
         // 차례가 아님(NOT_ACTOR)이고 자기 승인 사유가 아니면 — 대리 처리였는지 보고 대리 거절 사유로(위임 끝 · 원 담당자 자격 변경 · 재위임, BH-approvals-111)
         if (r.reason === 'NOT_ACTOR' && !block) {
-          const px = await this.proxyDenyError(tx, ctx, me, flow, d.step as Step, stepEnteredAt(d, hist));
+          const px = await this.proxyDenyError(tx, ctx, me, flow, d.step as Step, stepEnteredSql(d, hist));
           if (px) throw px;
         }
         throw denyError(r.reason, { act, ...(block ? { block } : {}), step: d.step, rev: Number(d.rev) });
@@ -1261,6 +1261,20 @@ export class ApprovalsService {
  * 같은 단계에 남는 이력(의견 · 재검사 실패 · 인계 · 할당 필요)은 건너뛴다.
  */
 export function stepEnteredAt(d: { step: string; createdAt: Date }, hist: readonly HistRow[]): Date {
-  for (let i = hist.length - 1; i >= 0; i--) if (hist[i]!.step !== d.step || hist[i]!.act === APPR_UNDO_HIST_ACT) return hist[i]!.at;
-  return hist[0]?.at ?? d.createdAt;
+  return stepEnteredRow(d, hist)?.at ?? d.createdAt;
+}
+/** 단계 진입 이력 행(stepEnteredAt과 같은 규칙) — 이력이 없으면 undefined(문서 생성 시각) */
+export function stepEnteredRow(d: { step: string }, hist: readonly HistRow[]): HistRow | undefined {
+  for (let i = hist.length - 1; i >= 0; i--) if (hist[i]!.step !== d.step || hist[i]!.act === APPR_UNDO_HIST_ACT) return hist[i]!;
+  return hist[0];
+}
+/**
+ * 단계 진입 시각을 DB 값 그대로 읽는 SQL 식(TP4202-R02) — JavaScript Date는 밀리초로 잘려, 같은 밀리초 안에서 먼저 끝난 위임(ended_at — 마이크로초)도
+ * 겹친 것으로 판정된다. 비교는 SQL 안에서 timestamptz끼리(proxyDenyError). 이력 id가 없는 행(DB에서 읽지 않은 입력)만 Date 값으로.
+ */
+export function stepEnteredSql(d: { id: string; step: string }, hist: readonly HistRow[]): SQL {
+  const h = stepEnteredRow(d, hist);
+  if (h?.id != null) return sql`(select at from appr.doc_history where id = ${h.id})`;
+  if (h) return sql`${h.at.toISOString()}::timestamptz`;
+  return sql`(select created_at from appr.documents where id = ${d.id})`;
 }

@@ -345,6 +345,51 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
         svc.model = real;
       }
     });
+
+    it('[R-08][BH-approvals-111] 위임 종료 · 단계 진입이 같은 밀리초 안이면 DB 정밀도(마이크로초)로 비교 — 종료가 진입보다 먼저 → 없는 문서와 같은 404 · 뒤 → 403 대리 거절(TP4202-R02)', async () => {
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      svc.model = { ...real, recheckBeforeConfirm: async () => ({ ok: true }), backToEdit: async () => ({ ver: 1 }), backToReview: async () => true } as ModelEffectsPort;
+      try {
+        // 위임 중에 DA 승인 → 실행 취소로 DA 단계 복귀 → 위임 끝(실제 API 경로)
+        expect((await setDeleg('tda', 'tda2')).status).toBe(200);
+        const id = await modelDoc();
+        const a = await req('POST', `/approvals/${id}/approve`, { who: 'tda', ifMatch: (await getDoc('tda', id)).rev, body: {} });
+        expect(a.status, a.raw).toBe(200);
+        const u = await req('POST', `/approvals/${id}/undo`, { who: 'tda', ifMatch: (a.body as { rev: number }).rev });
+        expect(u.status, u.raw).toBe(200);
+        expect((await endDeleg('tda')).status).toBe(200);
+        const [undo] = await pg.owner.db.select({ id: H.id }).from(H).where(and(eq(H.docId, id), eq(H.act, 'undo')));
+        const [dl] = await pg.owner.db.select({ id: DL.id }).from(DL).where(and(eq(DL.userId, 'tda'), eq(DL.toId, 'tda2'))).orderBy(desc(DL.createdAt)).limit(1);
+        // 시각 고정 — 복귀(단계 진입) = 밀리초 경계 B + 0.8ms(B = 복귀 시각을 밀리초로 올림 — 앞 이력 순서 유지), 위임 종료 = B + offset(같은 밀리초 안)
+        await pg.owner.db.execute(sql`update appr.doc_history set at = date_trunc('milliseconds', at) + interval '1800 microseconds' where id = ${undo!.id}`);
+        const pin = async (endOffsetUs: number) => {
+          await pg.owner.db.execute(sql`update iam.delegations set ended_at = (select date_trunc('milliseconds', at) from appr.doc_history where id = ${undo!.id}) + make_interval(secs => ${endOffsetUs}::float8 / 1000000) where id = ${dl!.id}`);
+          const { rows } = await pg.owner.pool.query<{ before: boolean; same_ms: boolean }>(
+            `select d.ended_at < h.at as before, date_trunc('milliseconds', d.ended_at) = date_trunc('milliseconds', h.at) as same_ms from iam.delegations d, appr.doc_history h where d.id = $1 and h.id = $2`, [dl!.id, undo!.id]);
+          return rows[0]!;
+        };
+        // ① 종료(B + 0.3ms)가 진입(B + 0.8ms)보다 먼저 — 대리인은 복귀한 차례를 대리한 적이 없다 → 404(존재 숨김)
+        expect(await pin(300)).toEqual({ before: true, same_ms: true });
+        const lb = await getDoc('tda', id);
+        expect([lb.step, lb.history.map((x) => x.act)]).toEqual(['da', ['submit', 'approve', 'final_unassigned', 'undo']]);
+        const r = await req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: lb.rev, body: { why: '대리 반려' } });
+        const ghost = await req('POST', '/approvals/REQ-2026-9999/reject', { who: 'tda2', ifMatch: lb.rev, body: { why: '대리 반려' } });
+        expect(ghost.status).toBe(404);
+        expect([r.status, r.body], r.raw).toEqual([404, ghost.body]);
+        const la = await getDoc('tda', id);
+        expect([la.step, la.rev, la.history.length]).toEqual(['da', lb.rev, lb.history.length]);
+        // ② 반대 경계 — 종료(B + 0.9ms)가 진입보다 뒤(같은 밀리초): 대리할 수 있던 차례 → 403 대리 거절 · 상태 그대로
+        expect(await pin(900)).toEqual({ before: false, same_ms: true });
+        const d = await req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: lb.rev, body: { why: '대리 반려' } });
+        expect([d.status, d.body.code, reason(d)], d.raw).toEqual([403, 'FORBIDDEN', 'not_delegated']);
+        expect(d.body.message).toBe(`지금 역할(DA)로는 ${id}의 DA 승인 단계를 처리할 수 없습니다 — ${PROXY_DENY_TEXT.not_delegated}`);
+        const ld = await getDoc('tda', id);
+        expect([ld.step, ld.rev, ld.history.length]).toEqual(['da', lb.rev, lb.history.length]);
+      } finally {
+        svc.model = real;
+      }
+    });
   });
 
   describe('감리 감사 조회 범위(F-003 서버 몫)', () => {

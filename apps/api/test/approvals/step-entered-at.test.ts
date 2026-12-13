@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
-import { stepEnteredAt } from '../../src/approvals/approvals.service.js';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { stepEnteredAt, stepEnteredSql } from '../../src/approvals/approvals.service.js';
 import type { HistRow } from '../../src/approvals/approvals.sql.js';
 
 /*
@@ -39,5 +40,18 @@ describe('stepEnteredAt(TP4202-R02)', () => {
     expect(stepEnteredAt(doc('final'), h)).toEqual(t(9));
     const c = [row(1, 'da', 'submit'), row(2, 'da', 'approve'), row(7, 'da', 'undo'), row(9, 'da', 'comment'), row(10, 'da', 'recheck_fail')];
     expect(stepEnteredAt(doc('da'), c)).toEqual(t(7));
+  });
+});
+
+describe('stepEnteredSql(TP4202-R02 — DB 정밀도)', () => {
+  const render = (q: ReturnType<typeof stepEnteredSql>) => { const { sql, params } = new PgDialect().sqlToQuery(q); return { sql, params }; };
+  const withId = (id: number, m: number, step: HistRow['step'], act: HistRow['act']): HistRow => ({ ...row(m, step, act), id });
+  it('진입 이력 행이 있으면 그 행의 at을 DB에서 그대로(밀리초로 자르지 않음) — 같은 규칙으로 고른 행', () => {
+    const h = [withId(11, 1, 'da', 'submit'), withId(12, 2, 'da', 'approve'), withId(13, 7, 'da', 'undo'), withId(14, 9, 'da', 'comment')];
+    expect(render(stepEnteredSql({ id: 'D', step: 'da' }, h))).toEqual({ sql: '(select at from appr.doc_history where id = $1)', params: [13] });
+  });
+  it('이력 없음 → 문서 생성 시각을 DB에서 · id 없는 이력(DB에서 읽지 않은 입력) → 그 시각 값', () => {
+    expect(render(stepEnteredSql({ id: 'D', step: 'da' }, []))).toEqual({ sql: '(select created_at from appr.documents where id = $1)', params: ['D'] });
+    expect(render(stepEnteredSql({ id: 'D', step: 'da' }, [row(1, 'da', 'submit')]))).toEqual({ sql: '$1::timestamptz', params: [t(1).toISOString()] });
   });
 });
