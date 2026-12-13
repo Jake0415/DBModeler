@@ -7,7 +7,7 @@ import {
 } from '@neodb/domain';
 import {
   apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeyText,
-  selfApprovalHasFinal, type ApprFlowDoc, type ApprStats, type ApprTransitionResult, type PermId, type RulesCtx,
+  policyLoosenWhat, policyUpdateLoosening, selfApprovalHasFinal, type ApprFlowDoc, type ApprStats, type ApprTransitionResult, type PermId, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -37,6 +37,7 @@ import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/mod
 import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 import { isApplying, loadCommonRefs, type ApprovalCommonDto } from '../common-editions/common-editions.refs.js';
+import { createAdminRequest, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -1161,28 +1162,44 @@ export class ApprovalsService {
   }
 
   /**
-   * 저장 = 새 판(ver + 1). If-Match = 읽을 때 받은 ver. 느슨해지는 변경(자기 승인 켜기 · 사전 최종 승인 끄기)의 두 사람 확인(admin.confirm)은 P4 —
-   * 지금은 바로 적용 + 감사(D-033과 같은 처리). 바뀐 것이 없으면 저장 · 감사 없이 지금 값.
+   * 저장 = 새 판(ver + 1). If-Match = 읽을 때 받은 ver. 바뀐 것이 없으면 저장 · 감사 없이 지금 값.
+   * **느슨해지는 변경(사전 최종 승인 끄기 · 자기 승인 허용)은 두 사람 확인(R-01 · T-P4-102)** — rules policyUpdateLoosening(지금 정책, 본문)으로
+   * 조이기 · 그 밖 칸(applyNow)은 새 판으로 바로, 느슨해지는 칸은 관리 변경 확인 요청(org createAdminRequest — 같은 트랜잭션)으로. 응답 adminRequest.
+   * 확인할 기관 담당자(나 말고)가 없으면 409 no_confirmer — 트랜잭션 전체를 되돌려 아무것도 저장하지 않는다. 잠금 순서는 org 확인과 같다(정책 → 시스템 표).
    */
-  async updatePolicy(actor: Actor, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<ApprovalPolicyDto> {
+  async updatePolicy(actor: Actor, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin): Promise<ApprovalPolicyDto & { adminRequest: PendingAdminRequestDto | null }> {
     const ver = parseIfMatch(ifMatch, 0);
     const input = parsePolicyUpdate(raw);
     return this.db.transaction(async (tx) => {
       await this.lockText(tx, 'appr:policy');
-      const { me } = await this.recheckActor(tx, actor, origin, ['settings']);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
+      const { me, ctx } = await this.recheckActor(tx, actor, origin, ['settings']);
       const cur = await loadPolicy(tx);
       if (cur.ver !== ver) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: cur.ver } });
-      const changes = policyAudits(cur, input);
-      if (!changes.length) return this.policyDto(cur);
-      const next = cur.ver + 1;
-      await tx.insert(schema.orgPolicies).values({ ver: next, finalDict: input.finalDict, selfAppr: input.selfAppr, why: input.why, createdBy: me.id });
-      for (const c of changes) {
-        await this.audit(tx, me, origin, {
-          act: c.act, target: '기관·시스템 설정', why: `${c.why} — ${input.why}`, kind: 'admin',
-          before: { ver: cur.ver, finalDict: cur.finalDict, selfAppr: cur.selfAppr }, after: { ver: next, finalDict: input.finalDict, selfAppr: input.selfAppr },
-        }, '결재 정책 저장');
+      const { loosen, applyNow } = policyUpdateLoosening({ ...ctx.org, finalDict: cur.finalDict, selfAppr: cur.selfAppr }, { finalDict: input.finalDict, selfAppr: input.selfAppr });
+      const now = { ...input, finalDict: applyNow.finalDict, selfAppr: applyNow.selfAppr !== false };
+      const changes = policyAudits(cur, now);
+      if (!changes.length && !loosen) return { ...this.policyDto(cur), adminRequest: null };
+      if (changes.length) {
+        const next = cur.ver + 1;
+        await tx.insert(schema.orgPolicies).values({ ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr, why: input.why, createdBy: me.id });
+        for (const c of changes) {
+          await this.audit(tx, me, origin, {
+            act: c.act, target: '기관·시스템 설정', why: `${c.why} — ${input.why}`, kind: 'admin',
+            before: { ver: cur.ver, finalDict: cur.finalDict, selfAppr: cur.selfAppr }, after: { ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr },
+          }, '결재 정책 저장');
+        }
       }
-      return this.policyDto(await loadPolicy(tx));
+      let adminRequest: PendingAdminRequestDto | null = null;
+      if (loosen) {
+        const sysName = Object.fromEntries((await tx.select({ code: schema.systems.code, name: schema.systems.name }).from(schema.systems)).map((x) => [x.code, x.name]));
+        const { row } = await createAdminRequest(tx, ctx, me, origin, {
+          kind: 'policy_loosen', target: null, title: `결재 정책 — ${policyLoosenWhat(loosen, sysName)}`, why: input.why,
+          before: { ...loosen.before }, after: { ...loosen.after }, action: '결재 정책을 저장',
+        });
+        adminRequest = pendingOf(row);
+      }
+      return { ...this.policyDto(await loadPolicy(tx)), adminRequest };
     });
   }
 }

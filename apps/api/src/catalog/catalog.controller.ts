@@ -60,7 +60,7 @@ export class CatalogController {
   }
 
   @Can('settings')
-  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'NOT_FOUND', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'NOT_FOUND', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['catalog'], summary: OPS.catalogUpdateSystem.summary, description: OPS.catalogUpdateSystem.description })
   @ApiParam(OPS.catalogUpdateSystem.params.code)
   @ApiHeader(OPS.catalogUpdateSystem.params['If-Match'])

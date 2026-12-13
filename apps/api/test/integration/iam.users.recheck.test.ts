@@ -250,10 +250,11 @@ describe('통합: 사용자 관리 수정 1 — 잠금 뒤 재검사 · 로그�
     afterEach(() => { vi.useRealTimers(); });
     const addOwner = (id: string, extra: Record<string, unknown> = {}, a = api, cookie = ca) => patch(id, { roles: ['modeler', 'owner'], ...extra }, a, cookie);
 
-    it('[TP105-04][Q-6] 중지된 사람에게 기관 담당자를 주는 것은 예외가 아니다 — 409 needs_owner_confirm, 역할 · 감사 그대로', async () => {
+    // T-P4-102: 예외가 아니면 기관 담당자 확인 요청 — 확인할 기관 담당자(사용 중 · 나 · 받는 사람 아님)가 없으므로 409 no_confirmer(아무것도 저장 안 함)
+    it('[TP105-04][Q-6] 중지된 사람에게 기관 담당자를 주는 것은 예외가 아니다 — 409 no_confirmer, 역할 · 감사 그대로', async () => {
       const r = await addOwner('rx');
       expect(r.status).toBe(409);
-      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'needs_owner_confirm', roles: ['owner'], systems: [] } });
+      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'no_confirmer' } });
       expect(await rolesOf('rx')).toEqual(['modeler']);
     });
 
@@ -261,14 +262,14 @@ describe('통합: 사용자 관리 수정 1 — 잠금 뒤 재검사 · 로그�
       await pg.db.update(U).set({ until: yesterday }).where(eq(U.id, 'ry'));
       const r = await addOwner('ry');
       expect(r.status).toBe(409);
-      expect(reason(r)).toBe('needs_owner_confirm');
+      expect(reason(r)).toBe('no_confirmer');
       expect(await rolesOf('ry')).toEqual(['modeler']);
     });
 
     it('[TP105-04][Q-6] 등록도 같다 — 기한이 지난 외주 기관 담당자 등록은 409, 사용자 없음', async () => {
       const r = await post('', newUser('own.past', { roles: ['owner'], kind: 'out', until: yesterday }));
       expect(r.status).toBe(409);
-      expect(reason(r)).toBe('needs_owner_confirm');
+      expect(reason(r)).toBe('no_confirmer');
       expect(await pg.db.select({ id: U.id }).from(U).where(eq(U.id, 'own.past'))).toEqual([]);
     });
 
@@ -281,11 +282,15 @@ describe('통합: 사용자 관리 수정 1 — 잠금 뒤 재검사 · 로그�
       expect(acts.slice(-2)).toEqual(['역할 변경', '첫 기관 담당자 지정']);
     });
 
-    it('[TP105-04][Q-6] 동시 두 건 — 두 Admin이 서로 다른 사용 중인 사람을 동시에 기관 담당자로 바꾸면 하나만 200, 하나는 409', async () => {
+    it('[TP105-04][Q-6] 동시 두 건 — 두 Admin이 서로 다른 사용 중인 사람을 동시에 기관 담당자로 바꾸면 바로 지정은 많아야 하나, 나머지는 확인 요청(T-P4-102)', async () => {
+      const before = (await pg.db.select({ id: UR.userId }).from(UR).where(eq(UR.role, 'owner'))).map((r) => r.id);
       const [x, y] = await Promise.all([addOwner('rp'), addOwner('rq', {}, api2, cb)]);
-      expect([x.status, y.status].sort()).toEqual([200, 409]);
-      expect(reason(x.status === 409 ? x : y)).toBe('needs_owner_confirm');
-      expect(await pg.db.select({ id: UR.userId }).from(UR).where(eq(UR.role, 'owner'))).toHaveLength(1);
+      expect([x.status, y.status]).toEqual([200, 200]);
+      const direct = [x, y].filter((r) => r.body.adminRequest === null);
+      expect(direct.length).toBeLessThanOrEqual(before.length === 0 ? 1 : 0);
+      for (const r of [x, y].filter((q) => q.body.adminRequest !== null)) expect(r.body.adminRequest).toMatchObject({ kind: 'role_grant' });
+      const owners = (await pg.db.select({ id: UR.userId }).from(UR).where(eq(UR.role, 'owner'))).map((r) => r.id);
+      expect(owners.filter((o) => o === 'rp' || o === 'rq')).toHaveLength(direct.length);
     });
   });
 });

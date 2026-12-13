@@ -214,7 +214,7 @@ export class ApprovalsController {
   }
 
   @Can('settings')
-  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsUpdatePolicy.summary, description: OPS.approvalsUpdatePolicy.description })
   @ApiHeader(OPS.approvalsUpdatePolicy.params['If-Match'])
   @ApiBody({ schema: ref('ApprovalPolicyUpdate') })

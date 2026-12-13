@@ -129,11 +129,13 @@ describe('통합: 마지막 Admin · 권한 바뀜 경합(T-P1-05)', () => {
     }
   });
 
-  it('첫 기관 담당자 동시 지정 — 두 Admin이 서로 다른 사람을 동시에 기관 담당자로 등록하면 하나만 201, 하나는 409(needs_owner_confirm · Q-6)', async () => {
+  it('[D-017][N-01] 첫 기관 담당자 동시 지정 — 두 Admin이 서로 다른 사람을 동시에 기관 담당자로 등록하면 하나만 바로(boot), 다른 하나는 확인 요청(T-P4-102)', async () => {
     const body = (id: string) => ({ id, company: '한국데이터', org: '데이터팀', name: `기관 ${id}`, phone: '010-1234-5678', mail: `${id}@example.co.kr`, roles: ['owner'], systems: ['전체'] });
     const [x, y] = await Promise.all([api.call('POST', USERS, { cookie: ca, body: body('own.x') }), api2.call('POST', USERS, { cookie: cb, body: body('own.y') })]);
+    // 하나는 첫 기관 담당자(boot). 다른 하나는 확인 요청이어야 하지만 막 등록한 기관 담당자는 임시 비밀번호라 확인할 수 없어 409 no_confirmer(아무것도 저장 안 함)
     expect([x.status, y.status].sort()).toEqual([201, 409]);
-    expect(reason(x.status === 409 ? x : y)).toBe('needs_owner_confirm');
+    expect(reason(x.status === 409 ? x : y)).toBe('no_confirmer');
+    expect((x.status === 201 ? x : y).body.adminRequest).toBeNull();
     const owners = await pg.db.select({ id: UR.userId }).from(UR).where(eq(UR.role, 'owner'));
     expect(owners).toHaveLength(1);
   });

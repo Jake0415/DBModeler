@@ -46,7 +46,7 @@ export class IamController {
   @Can('users')
   @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_DUPLICATE', 'CONFLICT_STATE', 'SERVER_AUDIT_FAILED')
   @ApiBody({ schema: ref('CreateUserRequest') })
-  @ApiCreatedResponse({ description: '등록함 — 임시 비밀번호(12자 · 24시간)는 이 응답에만 한 번 실린다(Cache-Control: no-store). 높은 역할(기관 담당자 확인 필요)이 들어 있으면 409 CONFLICT_STATE(detail.reason needs_owner_confirm — Q-6 보류 중 임시 동작)', schema: ref('TempPasswordResult') })
+  @ApiCreatedResponse({ description: '등록함 — 임시 비밀번호(12자 · 24시간)는 이 응답에만 한 번 실린다(Cache-Control: no-store). 높은 역할 부여(기관 담당자 확인 필요)는 빼고 저장하고 그 부분은 관리 변경 확인 요청으로 — adminRequest(T-P4-102). 확인할 기관 담당자가 없으면 409 CONFLICT_STATE(detail.reason no_confirmer — 아무것도 저장하지 않음)', schema: ref('TempPasswordResult') })
   @Header(...NO_STORE)
   @Post()
   createUser(@CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest) {

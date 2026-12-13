@@ -737,6 +737,18 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     if (pol.finalDict !== on) {
       const r = await adm.request.put('/api/v1/approval-policy', { headers: { 'if-match': String(pol.ver) }, data: { finalDict: on, selfAppr: pol.selfAppr, why: `보강 시험 — 최종 승인 ${on ? '켬' : '끔'}` } });
       expect(r.status(), await r.text()).toBe(200);
+      // 끄기(느슨해짐)는 저장 200이어도 바로 적용되지 않는다 — 관리 변경 확인 요청을 기관 담당자(town · 다른 계정)가 확인해야 적용(T-P4-102 · R-01)
+      const ar = ((await r.json()) as { adminRequest?: { id: string } | null }).adminRequest;
+      if (ar) {
+        const own = await pageAs(browser, baseURL, 'town');
+        const c = await own.request.post(`/api/v1/admin-requests/${ar.id}/confirm`, { headers: { 'if-match': '1' } });
+        expect(c.status(), await c.text()).toBe(200);
+        expect(((await c.json()) as { applied: boolean }).applied, '확인 요청 적용').toBe(true);
+        await own.context().close();
+      }
+      // 정책을 다시 읽어 실제로 적용됐는지 확인
+      const now = (await (await adm.request.get('/api/v1/approval-policy')).json()) as { finalDict: boolean };
+      expect(now.finalDict, `최종 승인 ${on ? '켬' : '끔'} 적용`).toBe(on);
     }
     await adm.context().close();
   }

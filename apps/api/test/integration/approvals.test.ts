@@ -94,6 +94,13 @@ describe('통합: 결재 API(T-P2-202)', () => {
     if (p.finalDict === finalDict && p.selfAppr === selfAppr) return;
     const r = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p.ver, body: { finalDict, selfAppr, why: '시험 정책' } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
+    // 느슨해지는 칸은 관리 변경 확인 요청(T-P4-102 · R-01) — 기관 담당자(town)가 확인해야 적용된다
+    const ar = r.body.adminRequest as { id: string } | null;
+    if (ar) {
+      const c = await req('POST', `/admin-requests/${ar.id}/confirm`, { who: 'town', ifMatch: 1 });
+      expect(c.status, c.raw).toBe(200);
+      expect(c.body).toMatchObject({ applied: true });
+    }
   }
   async function insertWord(id: string, name: string, ver = 1, abbr = id) {
     await pg.owner.db.insert(schema.words).values({ id, src: 'org', name, abbr, chosung: '', ver } as never).onConflictDoNothing();
@@ -691,12 +698,20 @@ describe('통합: 결재 API(T-P2-202)', () => {
       const v = (g.body as { ver: number }).ver;
       const stale = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: v + 5, body: { finalDict: true, selfAppr: true, why: '경합' } });
       expect(stale.body).toMatchObject({ code: 'CONFLICT_STALE_REVISION' });
-      const p = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: v, body: { finalDict: false, selfAppr: !(g.body as J).selfAppr, why: '정책 바꿈' } });
+      // 사전 최종 승인 끄기는 느슨해지는 변경 — 바로 적용하지 않고 관리 변경 확인 요청(T-P4-102 · R-01). 자기 승인 끄기(조이기)는 바로
+      await setPolicy(true, true);
+      const v1 = ((await req('GET', '/approval-policy', { who: 'tadm' })).body as { ver: number }).ver;
+      const p = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: v1, body: { finalDict: false, selfAppr: false, why: '정책 바꿈' } });
       expect(p.status, JSON.stringify(p.body)).toBe(200);
-      expect(p.body).toMatchObject({ ver: v + 1, finalDict: false, updatedBy: 'tadm' });
-      expect(p.headers.etag).toBe(String(v + 1));
-      const acts = (await pg.db.select({ act: AE.act }).from(AE).where(eq(AE.why, '결재선: 사전 최종 승인 끔 — 정책 바꿈'))).map((a) => a.act);
-      expect(acts).toEqual(['설정 변경 — 결재선']);
+      expect(p.body).toMatchObject({ ver: v1 + 1, finalDict: true, selfAppr: false, updatedBy: 'tadm', adminRequest: { kind: 'policy_loosen' } });
+      expect(p.headers.etag).toBe(String(v1 + 1));
+      expect((await pg.db.select({ act: AE.act }).from(AE).where(eq(AE.why, '자기 승인: 허용 → 비허용 — 정책 바꿈'))).map((a) => a.act)).toEqual(['설정 변경 — 자기 승인']);
+      expect(await pg.db.select({ act: AE.act }).from(AE).where(eq(AE.why, '결재선: 사전 최종 승인 끔 — 정책 바꿈'))).toEqual([]);
+      const c = await req('POST', `/admin-requests/${(p.body.adminRequest as { id: string }).id}/confirm`, { who: 'town', ifMatch: 1 });
+      expect(c.status, c.raw).toBe(200);
+      expect((await req('GET', '/approval-policy', { who: 'tadm' })).body).toMatchObject({ ver: v1 + 2, finalDict: false, selfAppr: false });
+      const acts = (await pg.db.select({ act: AE.act, actor: AE.actorId }).from(AE).where(eq(AE.why, '결재선: 사전 최종 승인 끔 — 정책 바꿈')));
+      expect(acts).toEqual([{ act: '설정 변경 — 결재선', actor: 'town' }]);
       await setPolicy(true, true);
       for (const who of NINE.filter((x) => x !== 'tadm')) {
         expect((await req('GET', '/approval-policy', { who })).status, who).toBe(403);

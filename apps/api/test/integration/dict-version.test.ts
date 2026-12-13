@@ -15,6 +15,7 @@ import { DictService } from '../../src/dict/dict.service.js';
  */
 const ACCOUNTS: Record<string, { roles: Role[]; systems: string[] }> = {
   vda: { roles: ['da'], systems: ['ERP'] },
+  vown: { roles: ['owner'], systems: ['ERP'] }, // 정책 느슨해짐 확인(T-P4-102 — 사전 최종 승인 끄기는 기관 담당자 확인 뒤 적용)
   vmod: { roles: ['modeler'], systems: ['ERP'] },
   vout: { roles: ['modeler'], systems: [] }, // 외주(담당 시스템만 본다) · 담당 없음 — ERP 전용 코드를 못 본다
 };
@@ -77,7 +78,13 @@ describe('통합: 사전 항목 한 버전 엑셀(T-P3-056)', () => {
     }
     // 사전 결재는 DA 한 번에 끝나게(최종 결재 없음)
     const p = (await req('GET', '/approval-policy', { who: 'vadm' })).body as { ver: number; finalDict: boolean; selfAppr: boolean };
-    if (p.finalDict) expect((await req('PUT', '/approval-policy', { who: 'vadm', ifMatch: p.ver, body: { finalDict: false, selfAppr: p.selfAppr, why: '시험 정책' } })).status).toBe(200);
+    if (p.finalDict) {
+      const r = await req('PUT', '/approval-policy', { who: 'vadm', ifMatch: p.ver, body: { finalDict: false, selfAppr: p.selfAppr, why: '시험 정책' } });
+      expect(r.status, r.raw).toBe(200);
+      const c = await req('POST', `/admin-requests/${(r.body.adminRequest as { id: string }).id}/confirm`, { who: 'vown', ifMatch: 1 });
+      expect(c.status, c.raw).toBe(200);
+      expect(((await req('GET', '/approval-policy', { who: 'vadm' })).body as { finalDict: boolean }).finalDict).toBe(false);
+    }
   }, 180_000);
 
   afterAll(async () => {

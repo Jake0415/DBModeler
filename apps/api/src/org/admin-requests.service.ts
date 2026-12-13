@@ -1,0 +1,357 @@
+import { Injectable } from '@nestjs/common';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { replaceUserAreas, schema, type DbTx } from '@neodb/db';
+import { ADMIN_REQUEST_DENY_TEXT, APPR_REVIEW_STEPS, ROLE_NAME, parseProfileRequest, type Actor, type ApprovalDoc, type AuditValues, type OrgPolicy, type Role } from '@neodb/domain';
+import {
+  adminConfirmDeny,
+  adminConfirmersOf,
+  adminRequestNext,
+  adminRequestStale,
+  applyPolicyLoosen,
+  canUser,
+  countsAsActiveOwner,
+  highRoleGate,
+  permOf,
+  profileWithdrawCheck,
+  roleChangeImpact,
+  type AdminRequestActionR,
+  type GrantFull,
+  type PermId,
+  type PolicyLoosenR,
+  type RulesCtx,
+} from '@neodb/rules';
+import { loadHist, loadRulesCtx, toApprovalDoc, DOC_COLS, type DocRow, type PolicyRow } from '../approvals/approvals.sql.js';
+import { policyAudits } from '../approvals/approvals.service.js';
+import { SessionService, todayStr } from '../auth/session.service.js';
+import { InjectDb, type Db } from '../common/db.provider.js';
+import { AppError, fail } from '../common/errors.js';
+import { IAM_USERS_LOCK_KEY } from '../iam/users.service.js';
+import { isUuid, pageCursor, parseEnumQuery, parsePage, parseRejectBody, parseRev, parseRoleImpact } from './org-input.js';
+import {
+  AR,
+  adminRequestHref,
+  canReachAdminRequest,
+  canSeeAdminRequest,
+  createAdminRequest,
+  isDue,
+  namesOf,
+  orgAudit,
+  orgBad,
+  orgConflict,
+  orgNotify,
+  shownStatus,
+  toAdminRequestDto,
+  type AdminRequestDto,
+  type AdminRequestRow,
+  type OrgOrigin,
+} from './org-store.js';
+
+const U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas, SYS = schema.systems, D = schema.documents;
+
+type Q = Db | DbTx;
+type Fresh = { ctx: RulesCtx; me: Actor | undefined; policy: PolicyRow; users: Map<string, Actor & { sessRev: number }> };
+
+/** 잠금 — 저장 경로와 같은 키(정책 = approvals 'appr:policy' · catalog 시스템 표, 역할 · 이름 = iam 사용자 잠금). 전역 잠금을 먼저, 요청 행은 그 뒤 */
+export async function lockPolicy(tx: DbTx): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'appr:policy'}, 0))`);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
+}
+export async function lockUsers(tx: DbTx): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(${IAM_USERS_LOCK_KEY}::bigint)`);
+}
+
+/** 대상의 지금 역할 · 담당 · 할당 영역 · 상태 · 기한(시작 값 바뀜 판정 — rules adminRequestStale) */
+export async function loadGrant(q: Q, id: string): Promise<(GrantFull & { status: 'active' | 'stopped' | 'locked'; until: string | null; name: string; org: string }) | null> {
+  const [u] = await q.select({ name: U.name, org: U.org, status: U.status, until: U.until }).from(U).where(eq(U.id, id));
+  if (!u) return null;
+  const [roles, systems, areas] = await Promise.all([
+    q.select({ r: UR.role }).from(UR).where(eq(UR.userId, id)),
+    q.select({ s: US.systemCode }).from(US).where(eq(US.userId, id)),
+    q.select({ a: UA.areaId }).from(UA).where(eq(UA.userId, id)),
+  ]);
+  return { name: u.name, org: u.org, status: u.status, until: u.until ?? null, roles: roles.map((x) => x.r as Role), systems: systems.map((x) => x.s), areas: areas.map((x) => String(x.a)) };
+}
+
+const ACTION: Record<AdminRequestActionR, string> = { confirm: '확인', reject: '거절', withdraw: '취소', expire: '자동 취소' };
+
+/**
+ * 관리 변경 확인 요청(T-P4-102) — 목록 · 상세 · 확인 · 거절 · 취소 · 내 요청 · 이름 · 부서 수정 · 역할 변경 영향.
+ * 권한은 두 번: 가드(x-perm) + 서비스 재검사(잠근 뒤 실행자를 DB에서 다시 — 세션 rev · 권한). 행마다 rules canSeeAdminRequest로 다시 판정하고
+ * 볼 수 없는 요청은 404(있는지 알리지 않는다). 확인 · 거절 판정은 rules adminConfirmDeny → adminRequestNext(상태 머신)만.
+ * 확인 트랜잭션: 전역 잠금 → 요청 행 잠금 → 실행자 재검사 → 판정 → (시작 값 바뀜이면 stale 저장 + 감사 + 알림을 커밋한 뒤 409) → after 적용 → 역할이면 대상 sess_rev 올림 → 감사 · 알림.
+ */
+@Injectable()
+export class AdminRequestsService {
+  constructor(
+    @InjectDb() private readonly db: Db,
+    private readonly sessions: SessionService,
+  ) {}
+
+  // ---- 공통
+
+  /** 실행자를 DB에서 다시(세션 rev · 권한 하나 이상). origin null = 읽기(세션 rev는 가드가 이미 봤다) */
+  private async fresh(q: Q, actor: Actor, origin: OrgOrigin | null, pids: readonly PermId[] | null, action: string): Promise<Fresh & { me: Actor }> {
+    if (origin) await q.select({ id: U.id }).from(U).where(eq(U.id, actor.id)).for('share');
+    const { ctx, policy, users } = await loadRulesCtx(q);
+    const me = users.get(actor.id);
+    if (origin && (!me || origin.rev === null || me.sessRev !== origin.rev)) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+    if (!me) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+    if (pids && !pids.some((p) => canUser(ctx, me, p))) {
+      if (origin) throw fail('FORBIDDEN_STALE_PERMISSION');
+      const who = [...new Set(pids.flatMap((p) => permOf(p).roles))].filter((r) => r !== '*').map((r) => ROLE_NAME[r as Role]).join(' · ');
+      throw fail('FORBIDDEN', { roles: who, action });
+    }
+    return { ctx, me, policy, users };
+  }
+
+  private async dto(q: Q, rows: readonly AdminRequestRow[], ctx: RulesCtx, me: Actor): Promise<AdminRequestDto[]> {
+    const names = await namesOf(q, rows.flatMap((r) => [r.requester, r.target, r.decidedBy]));
+    return rows.map((r) => toAdminRequestDto(r, names, ctx, me));
+  }
+
+  // ---- 목록 · 상세
+
+  async list(actor: Actor, raw: Record<string, unknown>) {
+    const status = parseEnumQuery(raw.status, 'status', ['wait', 'done', 'all'] as const, 'all');
+    const { limit, offset } = parsePage(raw);
+    const { ctx, me } = await this.fresh(this.db, actor, null, ['admin.confirm', 'users', 'settings'], '관리 변경 확인 요청을 보');
+    const now = Date.now();
+    const all = (await this.db.select().from(AR).orderBy(desc(AR.createdAt), desc(AR.id))).filter((r) => canSeeAdminRequest(ctx, me, r, now));
+    const wait = all.filter((r) => shownStatus(r, now) === 'wait');
+    const done = all.filter((r) => shownStatus(r, now) !== 'wait');
+    const rows = status === 'wait' ? wait : status === 'done' ? done : [...wait, ...done];
+    const items = await this.dto(this.db, rows.slice(offset, offset + limit), ctx, me);
+    const waitMine = (await this.dto(this.db, wait, ctx, me)).filter((d) => d.canConfirm).length;
+    return { items, nextCursor: rows.length > offset + limit ? pageCursor(offset + limit) : null, waitMine };
+  }
+
+  async get(actor: Actor, id: string): Promise<AdminRequestDto> {
+    const { ctx, me } = await this.fresh(this.db, actor, null, ['admin.confirm', 'users', 'settings'], '관리 변경 확인 요청을 보');
+    const [r] = isUuid(id) ? await this.db.select().from(AR).where(eq(AR.id, id.toLowerCase())) : [];
+    if (!r || !canSeeAdminRequest(ctx, me, r)) throw fail('NOT_FOUND');
+    return (await this.dto(this.db, [r], ctx, me))[0]!;
+  }
+
+  // ---- 확인 · 거절 · 취소
+
+  async confirm(actor: Actor, id: string, ifMatch: string | undefined, origin: OrgOrigin) {
+    return this.decide(actor, id, ifMatch, 'confirm', null, origin);
+  }
+
+  async reject(actor: Actor, id: string, ifMatch: string | undefined, body: unknown, origin: OrgOrigin) {
+    const rev = parseRev(ifMatch);
+    const why = parseRejectBody(body);
+    return this.decide(actor, id, String(rev), 'reject', why, origin);
+  }
+
+  async withdraw(actor: Actor, id: string, ifMatch: string | undefined, origin: OrgOrigin): Promise<AdminRequestDto> {
+    return (await this.decide(actor, id, ifMatch, 'withdraw', null, origin)).request;
+  }
+
+  /**
+   * 한 트랜잭션 판정. 끝난 요청은 409 already_decided(detail.status), 기한 지남은 expired로 저장한 뒤 409, 시작 값 바뀜은 stale 저장 + 감사 + 알림을 커밋한 뒤 409(D-130 ④).
+   * 409 · 403 · 404 순서: 볼 수 없으면 404 → 끝남 · 기한 409 → rev 409 → 신청자 · 받는 사람 · 권한 403 → 시작 값 바뀜 409.
+   */
+  private async decide(actor: Actor, rawId: string, ifMatch: string | undefined, a: 'confirm' | 'reject' | 'withdraw', why: string | null, origin: OrgOrigin): Promise<{ request: AdminRequestDto; applied: boolean }> {
+    const rev = parseRev(ifMatch);
+    const id = isUuid(rawId) ? rawId.toLowerCase() : null;
+    const [r0] = id ? await this.db.select({ kind: AR.kind }).from(AR).where(eq(AR.id, id)) : [];
+    const pids: PermId[] = a === 'withdraw' ? ['settings', 'users'] : ['admin.confirm', 'users'];
+    const verb = `관리 변경을 ${ACTION[a]}하`;
+    if (!r0) {
+      // 없는 요청도 권한 재검사 뒤 404(권한이 없으면 403 — 존재와 무관)
+      await this.db.transaction((tx) => this.fresh(tx, actor, origin, pids, verb));
+      throw fail('NOT_FOUND');
+    }
+    type Out = { request: AdminRequestDto; applied: boolean; after?: AppError };
+    const out: Out = await this.db.transaction(async (tx) => {
+      if (r0.kind === 'policy_loosen') await lockPolicy(tx);
+      else await lockUsers(tx);
+      const [r] = await tx.select().from(AR).where(eq(AR.id, id!)).for('update');
+      const { ctx, me, policy } = await this.fresh(tx, actor, origin, pids, verb);
+      if (!r || !canReachAdminRequest(ctx, me, r)) throw fail('NOT_FOUND');
+      const deny = a === 'withdraw' ? null : adminConfirmDeny(ctx, me, r);
+      const nowIso = new Date().toISOString();
+      const today = todayStr();
+      // 시작 값(확인 직전 — 잠근 뒤 읽은 값)
+      const cur = a !== 'confirm' || r.status !== 'wait' ? null
+        : r.kind === 'policy_loosen' ? (ctx.org as OrgPolicy)
+          : await loadGrant(tx, r.target!);
+      const stale = a === 'confirm' && r.status === 'wait' && adminRequestStale(r.kind, r.before, r.kind === 'profile' && cur ? { name: (cur as { name: string }).name, org: (cur as { org: string }).org } : cur, today);
+      const next = adminRequestNext({ status: r.status, until: r.until.toISOString() }, a, { now: nowIso, deny, isRequester: r.requester === me.id, stale });
+      const done = async (status: AdminRequestRow['status'], by: string | null, rejectWhy: string | null) => {
+        const [row] = await tx.update(AR).set({ status, decidedAt: new Date(), decidedBy: by, rejectWhy, rev: r.rev + 1 }).where(eq(AR.id, r.id)).returning();
+        return row!;
+      };
+      if (!next.ok && next.error === 'already_decided') {
+        if (next.to === 'expired') {
+          const row = await done('expired', null, null);
+          return { request: (await this.dto(tx, [row], ctx, me))[0]!, applied: false, after: orgConflict('already_decided', verb, { status: 'expired' }) };
+        }
+        throw orgConflict('already_decided', verb, { status: r.status });
+      }
+      if (r.rev !== rev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: r.rev } });
+      if (!next.ok && next.error === 'not_requester') {
+        throw new AppError(403, 'FORBIDDEN', '신청한 사람만 요청을 취소할 수 있습니다', undefined, { reason: 'not_requester' });
+      }
+      if (!next.ok && (next.error === 'self_request' || next.error === 'self_target' || next.error === 'no_perm')) {
+        throw new AppError(403, 'FORBIDDEN', ADMIN_REQUEST_DENY_TEXT[next.error], undefined, { reason: next.error });
+      }
+      if (!next.ok && next.error === 'stale') {
+        const row = await done('stale', me.id, null);
+        await orgAudit(tx, me, origin, { act: '관리 변경 적용 안 함 — 값이 바뀜', target: r.title, why: r.no, before: r.before as AuditValues, after: r.after as AuditValues }, verb);
+        await orgNotify(tx, ctx, `admin-req:${r.id}:stale`, [r.requester], 'res', `${r.no} 적용 안 함 — 값이 바뀜`, r.title, adminRequestHref(r.no));
+        return { request: (await this.dto(tx, [row], ctx, me))[0]!, applied: false, after: orgConflict('stale', verb, { status: 'stale' }) };
+      }
+      if (!next.ok) throw orgConflict(next.error, verb);
+      if (next.to === 'ok') await this.apply(tx, r, me, policy, origin);
+      const row = await done(next.to, me.id, next.to === 'no' ? why : null);
+      const act = next.to === 'ok' ? '관리 변경 확인 — 적용' : next.to === 'no' ? '관리 변경 거절' : '관리 변경 확인 요청 취소';
+      await orgAudit(tx, me, origin, { act, target: r.title, why: [r.no, why].filter(Boolean).join(' · '), before: r.before as AuditValues, after: r.after as AuditValues }, verb);
+      if (next.to === 'ok' || next.to === 'no') {
+        const to = [r.requester, ...(r.target ? [r.target] : [])];
+        await orgNotify(tx, ctx, `admin-req:${r.id}:${next.to}`, to, 'res', `${r.no} ${next.to === 'ok' ? '확인됨 · 적용' : '거절됨'}`, r.title + (why ? ` · ${why}` : ''), adminRequestHref(r.no));
+      }
+      return { request: (await this.dto(tx, [row], ctx, me))[0]!, applied: next.to === 'ok' };
+    });
+    if (out.after) throw out.after;
+    return { request: out.request, applied: out.applied };
+  }
+
+  /** 확인되면 after 적용(목업 applyAdminReq) — 정책 = 새 판 · 시스템 final_model, 역할 = 역할 · 담당 · 할당 영역 + 대상 sess_rev, 이름 · 부서 = 사용자 행 */
+  private async apply(tx: DbTx, r: AdminRequestRow, me: Actor, policy: PolicyRow, origin: OrgOrigin): Promise<void> {
+    if (r.kind === 'policy_loosen') {
+      const after = r.after as PolicyLoosenR;
+      const cur: OrgPolicy = { finalDict: policy.finalDict, selfAppr: policy.selfAppr, finalModel: {} };
+      const nextP = applyPolicyLoosen(cur, { ...(after.finalDict !== undefined ? { finalDict: after.finalDict } : {}), ...(after.selfAppr !== undefined ? { selfAppr: after.selfAppr } : {}) });
+      const now = { finalDict: nextP.finalDict, selfAppr: nextP.selfAppr !== false };
+      const changes = policyAudits(policy, now);
+      if (changes.length) {
+        const ver = policy.ver + 1;
+        await tx.insert(schema.orgPolicies).values({ ver, ...now, why: `${r.no} 확인 — ${r.why}`.slice(0, 1000), createdBy: me.id });
+        // 정책이 실제로 바뀌는 순간의 감사(저장 경로와 같은 act — ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)
+        for (const c of changes) {
+          await orgAudit(tx, me, origin, {
+            act: c.act, target: '기관·시스템 설정', why: `${c.why} — ${r.why}`,
+            before: { ver: policy.ver, finalDict: policy.finalDict, selfAppr: policy.selfAppr }, after: { ver, ...now },
+          }, '관리 변경을 확인하');
+        }
+      }
+      const off = Object.entries(after.finalModel ?? {}).filter(([, v]) => v === false).map(([c]) => c);
+      for (const code of off) {
+        const [sys] = await tx.update(SYS).set({ finalModel: false, rev: sql`${SYS.rev} + 1` }).where(and(eq(SYS.code, code), eq(SYS.finalModel, true))).returning({ name: SYS.name });
+        if (!sys) continue;
+        await orgAudit(tx, me, origin, {
+          act: '설정 변경 — 결재선', target: `${sys.name} (${code})`, sysCode: code,
+          why: `모델 확정 최종 승인 사용 → 모델 확정 최종 승인 안 함 · 다음 신청부터 결재선이 바뀝니다 · 진행 중 문서는 신청 때 결재선 그대로 — ${r.why}`,
+          before: { finalModel: true }, after: { finalModel: false },
+        }, '관리 변경을 확인하');
+      }
+      return;
+    }
+    const t = r.target!;
+    if (r.kind === 'profile') {
+      const after = r.after as { name: string; org: string };
+      await tx.update(U).set({ name: after.name, org: after.org }).where(eq(U.id, t));
+      return;
+    }
+    const after = r.after as unknown as GrantFull;
+    await tx.delete(UR).where(eq(UR.userId, t));
+    if (after.roles.length) await tx.insert(UR).values(after.roles.map((role) => ({ userId: t, role })));
+    await tx.delete(US).where(eq(US.userId, t));
+    if (after.systems.length) await tx.insert(US).values(after.systems.map((systemCode) => ({ userId: t, systemCode })));
+    await replaceUserAreas(tx, t, after.areas ?? [], me.id);
+    // 역할이 바뀐 사람의 열린 세션은 끝난다(sess_rev 올림 — 새 역할로 다시 로그인)
+    await this.sessions.revokeAll(t, tx);
+  }
+
+  // ---- 내 요청 · 이름 · 부서 수정(세션 전용)
+
+  async listMine(actor: Actor): Promise<{ items: AdminRequestDto[] }> {
+    const { ctx, me } = await this.fresh(this.db, actor, null, null, '');
+    const rows = await this.db.select().from(AR).where(sql`${AR.requester} = ${me.id} or ${AR.target} = ${me.id}`).orderBy(desc(AR.createdAt), desc(AR.id)).limit(50);
+    return { items: await this.dto(this.db, rows, ctx, me) };
+  }
+
+  async getMyProfile(actor: Actor): Promise<AdminRequestDto | null> {
+    const { ctx, me } = await this.fresh(this.db, actor, null, null, '');
+    const [r] = await this.db.select().from(AR).where(and(eq(AR.kind, 'profile'), eq(AR.status, 'wait'), eq(AR.requester, me.id)));
+    if (!r || isDue(r)) return null;
+    return (await this.dto(this.db, [r], ctx, me))[0]!;
+  }
+
+  /** 기한이 지난 내 대기 이름 · 부서 요청은 expired로(부분 유일 색인 — 새 요청을 막지 않게) */
+  private async expireMyProfile(tx: DbTx, me: string): Promise<AdminRequestRow | null> {
+    const [r] = await tx.select().from(AR).where(and(eq(AR.kind, 'profile'), eq(AR.status, 'wait'), eq(AR.requester, me))).for('update');
+    if (!r) return null;
+    if (!isDue(r)) return r;
+    await tx.update(AR).set({ status: 'expired', decidedAt: new Date(), decidedBy: null, rev: r.rev + 1 }).where(eq(AR.id, r.id));
+    return null;
+  }
+
+  async createMyProfile(actor: Actor, body: unknown, origin: OrgOrigin): Promise<{ request: AdminRequestDto; confirmers: number }> {
+    return this.db.transaction(async (tx) => {
+      await lockUsers(tx);
+      const { ctx, me } = await this.fresh(tx, actor, origin, null, '이름 · 부서 수정을 요청');
+      const [u] = await tx.select({ name: U.name, org: U.org }).from(U).where(eq(U.id, me.id));
+      const p = parseProfileRequest(body, { name: u!.name, org: u!.org });
+      if (!p.ok) throw orgBad(p);
+      if (await this.expireMyProfile(tx, me.id)) throw orgConflict('pending_exists', '이름 · 부서 수정을 요청');
+      const text = profileText(u!, p.value);
+      const { row, confirmers } = await createAdminRequest(tx, ctx, me, origin, {
+        kind: 'profile', target: me.id, title: `이름 · 부서 수정 — ${text}`, why: p.value.why,
+        before: { name: u!.name, org: u!.org }, after: { name: p.value.name, org: p.value.org }, action: '이름 · 부서 수정을 요청',
+        notice: { title: `이름 · 부서 수정 요청 — ${me.name}: ${text}`, body: p.value.why, href: `/settings?user=${encodeURIComponent(me.id)}` },
+      });
+      return { request: (await this.dto(tx, [row], ctx, me))[0]!, confirmers };
+    });
+  }
+
+  async withdrawMyProfile(actor: Actor, rawRequestId: unknown, ifMatch: string | undefined, origin: OrgOrigin): Promise<AdminRequestDto> {
+    if (rawRequestId === undefined || rawRequestId === '') throw fail('VALIDATION_REQUIRED_INPUT', { label: 'requestId' }, { field: 'requestId' });
+    if (typeof rawRequestId !== 'string') throw fail('VALIDATION_MALFORMED');
+    const rev = parseRev(ifMatch);
+    return this.db.transaction(async (tx) => {
+      await lockUsers(tx);
+      const { ctx, me } = await this.fresh(tx, actor, origin, null, '이름 · 부서 수정 요청을 취소');
+      const cur = await this.expireMyProfile(tx, me.id);
+      const check = profileWithdrawCheck(cur ? { id: cur.id, rev: cur.rev } : null, { id: rawRequestId.toLowerCase(), rev });
+      if (check === 'not_found') throw fail('NOT_FOUND');
+      if (check === 'request_changed') throw new AppError(409, 'CONFLICT_STATE', '요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다', undefined, { reason: 'request_changed' });
+      if (check === 'stale_revision') throw new AppError(409, 'CONFLICT_STALE_REVISION', '요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다', undefined, { rev: cur!.rev });
+      const [row] = await tx.update(AR).set({ status: 'withdrawn', decidedAt: new Date(), decidedBy: me.id, rev: cur!.rev + 1 }).where(eq(AR.id, cur!.id)).returning();
+      await orgAudit(tx, me, origin, { act: '이름 · 부서 수정 요청 취소', target: `${me.name} (${me.id})`, why: profileText(cur!.before as { name: string; org: string }, cur!.after as { name: string; org: string }) }, '이름 · 부서 수정 요청을 취소하');
+      return (await this.dto(tx, [row!], ctx, me))[0]!;
+    });
+  }
+
+  // ---- 역할 · 담당 변경 영향(읽기만)
+
+  async impact(actor: Actor, body: unknown, origin: OrgOrigin) {
+    const p = parseRoleImpact(body);
+    const { ctx, me, users } = await this.fresh(this.db, actor, origin, ['users'], '역할 변경 영향을 보');
+    const u = p.userId === null ? null : users.get(p.userId);
+    if (p.userId !== null && !u) throw fail('NOT_FOUND');
+    const docRows = await this.db.select(DOC_COLS).from(D).where(inArray(D.step, [...APPR_REVIEW_STEPS]));
+    const hist = await loadHist(this.db, docRows.map((d) => d.id));
+    const docs: ApprovalDoc[] = docRows.map((d) => toApprovalDoc(d as DocRow, hist.get(d.id) ?? []));
+    const next = { roles: p.roles, systems: p.systems, areas: p.roles.includes('biz') ? (p.areas ?? u?.areas ?? []) : [] };
+    const impact = roleChangeImpact(ctx, u ?? null, next, docs);
+    const today = todayStr();
+    const activeOwners = [...users.values()].filter((x) => x.roles.includes('owner') && countsAsActiveOwner({ status: x.status, until: x.until ?? null }, today)).length;
+    const gate = highRoleGate(u ? { roles: u.roles, systems: u.systems, areas: u.areas ?? [] } : null, next, { activeOwners, targetAfter: { status: u?.status ?? 'active', until: u?.until ?? null }, today });
+    const confirmers = adminConfirmersOf(ctx, { kind: gate.kind === 'confirm' ? gate.reqKind : 'role_grant', status: 'wait', requester: me.id, target: p.userId ?? '\u0000new' }).length;
+    return {
+      ...impact,
+      gate: gate.kind,
+      confirm: gate.kind === 'confirm' ? { roles: gate.roles, systems: gate.systems, areas: gate.areas } : null,
+      activeOwners,
+      confirmers,
+    };
+  }
+}
+
+/** 이름 · 부서 수정 글(목업 profReqText) — 바뀐 칸만 */
+export function profileText(b: { name: string; org: string }, a: { name: string; org: string }): string {
+  return [b.name !== a.name ? `이름 ${b.name} → ${a.name}` : '', b.org !== a.org ? `부서 ${b.org || '(없음)'} → ${a.org}` : ''].filter(Boolean).join(' · ');
+}

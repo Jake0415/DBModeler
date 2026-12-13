@@ -74,6 +74,13 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     if (p.finalDict === finalDict && p.selfAppr === selfAppr) return;
     const r = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p.ver, body: { finalDict, selfAppr, why: '시험 정책' } });
     expect(r.status, r.raw).toBe(200);
+    // 느슨해지는 칸은 관리 변경 확인 요청(T-P4-102 · R-01) — 기관 담당자(town)가 확인해야 적용된다
+    const ar = r.body.adminRequest as { id: string } | null;
+    if (ar) {
+      const c = await req('POST', `/admin-requests/${ar.id}/confirm`, { who: 'town', ifMatch: 1 });
+      expect(c.status, c.raw).toBe(200);
+      expect(c.body).toMatchObject({ applied: true });
+    }
   }
   const dropRoles = (id: string) => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, id));
   const setRoles = async (id: string, roles: Role[]) => { await dropRoles(id); for (const role of roles) await pg.db.insert(schema.userRoles).values({ userId: id, role }); };

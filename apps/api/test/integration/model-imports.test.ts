@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, like, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { schema } from '@neodb/db';
-import { MODEL_DEF_HEADER_SPEC, type Role } from '@neodb/domain';
+import { MODEL_DEF_HEADER_SPEC, defaultCheckPolicy, type Role } from '@neodb/domain';
 import { addEntity, createDoc, liveItems, SCHEMA_VER } from '@neodb/model-doc';
 // 운영 시드(기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 판) — catalog.test.ts와 같이 파일에서 바로
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
@@ -395,6 +395,36 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: 'ed-2' });
     // T-P2-403b 할 일 6: 미리 보기 뒤 순번이 달라도 api는 막지 않고 판정은 collab이 한다(관련 없는 편집은 적용) — 포트 없는 환경은 409 collab_apply_pending
     expect(r2.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'collab_apply_pending' } });
+  });
+
+  it('[R-26] 엑셀 ERD 가져오기 취소 — 미리 보기 뒤 결재 중(편집 잠금)이 되면 실행은 409 LOCK_HELD, 담당 역할을 회수하면 403 — 취소하는 순간 권한 · 잠금을 다시 본다(묶음 · 영역 그대로)', async () => {
+    const a = await applied('취소 재확인', FILE.map((r) => r.map((x) => x.replace('EMP_M', 'R26_EMP_M').replace('DEPT_M', 'R26_DEPT_M'))));
+    const d = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: `r26-d-${randomUUID()}` });
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    expect(d.body).toMatchObject({ dryRun: true, areaDeleted: true });
+    const MV = schema.modelVersions;
+    // ① 미리 보기 뒤 확정 신청으로 결재 중(편집 잠금) — 제출 스냅샷을 붙여 review로
+    const [snap] = await pg.owner.db.insert(schema.snapshots).values({ areaId: a.areaId, ver: a.cb.ver, hash: 'a'.repeat(64), body: {}, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: schema.snapshots.id });
+    await pg.owner.db.update(MV).set({ state: 'review', snapshotId: snap!.id }).where(and(eq(MV.areaId, a.areaId), eq(MV.ver, a.cb.ver)));
+    const locked = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: d.body.seq }, ifMatch: a.rev, idem: `r26-l-${randomUUID()}` });
+    expect(locked.status, JSON.stringify(locked.body)).toBe(409);
+    expect(locked.body).toMatchObject({ code: 'LOCK_HELD', detail: { reason: 'review' } });
+    await pg.owner.db.update(MV).set({ state: 'edit', snapshotId: null }).where(and(eq(MV.areaId, a.areaId), eq(MV.ver, a.cb.ver)));
+    // ② 미리 보기 뒤 모델러 역할 회수 — 실행은 403
+    await pg.owner.db.delete(schema.userRoles).where(and(eq(schema.userRoles.userId, 'tmod'), eq(schema.userRoles.role, 'modeler')));
+    try {
+      const denied = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: d.body.seq }, ifMatch: a.rev, idem: `r26-f-${randomUUID()}` });
+      expect(denied.status, JSON.stringify(denied.body)).toBe(403);
+    } finally {
+      await pg.owner.db.insert(schema.userRoles).values({ userId: 'tmod', role: 'modeler' }).onConflictDoNothing();
+    }
+    const [b] = await pg.db.select({ status: B.status, rev: B.rev }).from(B).where(eq(B.id, a.id));
+    expect(b).toMatchObject({ status: 'applied', rev: a.rev });
+    expect((await pg.db.select({ d: AREA.deletedAt }).from(AREA).where(eq(AREA.id, a.areaId)))[0]!.d).toBeNull();
+    // ③ 둘 다 풀리면 그대로 취소된다(영역째 30일 보관)
+    const ok = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: d.body.seq }, ifMatch: a.rev, idem: `r26-o-${randomUUID()}` });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ dryRun: false, areaDeleted: true });
   });
 
   it('[F-648][T-P2-707g] 테이블 2 · 관계 2 가져오기 → 취소 미리 보기 요약 = 지울 것 2 · 고친 0 · 함께 지워지는 관계 2(26 §8-1 · 목업 import-excel 733줄) — 고친 테이블은 남기고 함께 지우기를 고르면 다시 2', async () => {
