@@ -8,15 +8,20 @@
 // - 시험마다 스스로 시작 상태를 만든다(앞 시험 실패가 뒤 시험을 건너뛰게 하지 않게 serial이 아님 — 실패 뒤 새 worker면 파일 시작 DB 복원이 다시 돈다).
 // - 7일 경과: API · 시험 도구에 시각을 앞당기는 방법이 없다(기한 = org.admin_requests.until, 신청 때 고정 · 설정 NEODB_ADMIN_REQUEST_TTL_DAYS는 서버 전체에 걸림).
 //   그래서 그 요청 한 행의 신청 시각 · 기한 칸만 8일 앞당기는 UPDATE 한 줄을 쓴다(insert 없음 — login.spec 029 · p4-304 선례). 그 뒤 판정은 모두 서버가 한다.
-//   두 칸은 앱 계정(neodb_app)에 UPDATE 권한이 없어(0036 열 단위 GRANT) 이 worktree 개발 DB의 소유 계정(.env DATABASE_OWNER_URL — localhost:55432/neodb_*만)으로 한다.
+//   두 칸은 앱 계정(neodb_app)에 UPDATE 권한이 없어(0036 열 단위 GRANT) 이 worktree 개발 DB의 소유 계정(.env DATABASE_OWNER_URL)으로 한다 —
+//   그 주소의 서버 · 포트 · DB 이름이 이 시나리오가 잠그고 복원하는 DB(scenario-db databaseUrl = .env DATABASE_URL)와 같을 때만 연결한다(TP4108-02).
+// - 자동 취소는 worker 정기 작업(org.admin_requests_expire — D-123 ⑥ · 매시 정각)이 확정한다. 시험은 정각을 기다릴 수 없어 그 작업 본문
+//   (apps/worker/dist jobs/expiry.js expireAdminRequests — 등록표가 부르는 같은 함수)을 지금 시각으로 한 번 부르고, **확인 POST 전에**
+//   worker가 남긴 결과(처리 1건 · 감사 · 신청자 알림)를 먼저 단언한다(TP4108-01 — api 늦은 만료 길이 대신 확정해도 통과하지 않게).
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { expect, test, type APIRequestContext, type Browser, type Page, type Response } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type Page, type Request, type Response } from '@playwright/test';
 import { apiLogin, ok } from '../fixtures/p3cov-data';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { openAs, shot } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 1000 } });
@@ -56,7 +61,26 @@ function ownerUrl(): string {
   const url = process.env.DATABASE_OWNER_URL ?? parseEnv(readFileSync(resolve(__dirname, '../../.env'), 'utf8')).DATABASE_OWNER_URL;
   const u = url ? new URL(url) : null;
   if (!u || !['localhost', '127.0.0.1'].includes(u.hostname) || u.port !== '55432' || !/^neodb_[a-z0-9_]+$/.test(u.pathname.slice(1)) || u.search) throw new Error('.env DATABASE_OWNER_URL이 이 worktree 개발 DB(localhost:55432/neodb_*)가 아닙니다');
+  // 이 시나리오가 잠그고 복원하는 DB(databaseUrl)와 서버 · 포트 · DB 이름이 모두 같아야 한다 — 다른 worktree · 관문 DB에는 연결하지 않는다(TP4108-02)
+  const app = new URL(databaseUrl());
+  const target = (x: URL) => `${x.hostname}:${x.port || '5432'}/${decodeURIComponent(x.pathname.slice(1))}`;
+  if (target(u) !== target(app)) throw new Error(`DATABASE_OWNER_URL(${target(u)})이 이 시나리오 DB(${target(app)})와 다릅니다 — 연결하지 않습니다`);
   return url!;
+}
+/** worker 정기 작업 org.admin_requests_expire 본문을 지금 시각으로 한 번(머리 주석) — 앱 계정(DATABASE_URL = 이 시나리오 DB)으로. 처리한 요청 수 */
+async function runWorkerAdminExpiry(): Promise<number> {
+  const root = resolve(__dirname, '../..');
+  const win = process.platform === 'win32';
+  // 시험이 띄우는 worker와 같은 빌드(e2e/fixtures/import-worker.ts startImportWorker — worker:install = tsc -b apps/worker + 설치)
+  execFileSync(win ? 'npm.cmd' : 'npm', ['run', 'worker:install'], { cwd: root, stdio: 'ignore', shell: win });
+  const { expireAdminRequests } = (await import(resolve(root, 'apps/worker/dist/jobs/expiry.js'))) as { expireAdminRequests: (db: unknown, now: Date) => Promise<number> };
+  const { createDb } = (await import('@neodb/db')) as { createDb: (url: string, max: number) => { db: unknown; pool: { end(): Promise<void> } } };
+  const { db, pool } = createDb(databaseUrl(), 1);
+  try {
+    return await expireAdminRequests(db, new Date());
+  } finally {
+    await pool.end();
+  }
 }
 async function policy(c: APIRequestContext): Promise<Policy> {
   return ok<Policy>(await c.get('/api/v1/approval-policy'), '결재 정책');
@@ -115,8 +139,13 @@ async function loosenPolicyUi(p: Page, change: 'selfOn' | 'finalOff', why: strin
   return ar!;
 }
 
-/** tadm: 설정 › 사용자 계정 패널에서 바꾸고 저장 → 영향 띠(#uf-preview) → 사유 → [이대로 저장] — PATCH 응답 */
-async function saveUserUi(p: Page, id: string, name: string, change: (p: Page) => Promise<void>, why: string): Promise<{ status: number; adminRequest: Pending | null }> {
+/**
+ * tadm: 설정 › 사용자 계정 패널에서 바꾸고 저장 → 영향 띠(#uf-preview) → 사유 → [이대로 저장] — PATCH 응답.
+ * 사유란(목업 settings.html 548줄 — 위험한 겸임 · 기관 담당자 확인 대기(gate.req) · 첫 기관 담당자일 때만 ‘부여 사유 *’ · 686줄 비우면 저장 안 함):
+ *  why = 문자열 → 높은 역할 부여 · 높은 역할의 담당 넓히기 — 필수 사유란을 단언하고, 비운 채 [이대로 저장]은 PATCH 없이 aria-invalid인지 본 뒤 채운다.
+ *  why = null → 사유가 필요 없는 일반 변경(모델러 담당 시스템 바꾸기) — 사유란이 없어야 한다(TP4108-03).
+ */
+async function saveUserUi(p: Page, id: string, name: string, change: (p: Page) => Promise<void>, why: string | null): Promise<{ status: number; adminRequest: Pending | null }> {
   await p.goto(`/settings?user=${id}`);
   await p.waitForLoadState('networkidle');
   await expect(p.locator('#pn-acct h2')).toHaveText(name);
@@ -124,7 +153,27 @@ async function saveUserUi(p: Page, id: string, name: string, change: (p: Page) =
   await p.getByRole('button', { name: `${name} 저장` }).click();
   const band = p.locator('#uf-preview');
   await expect(band).toBeVisible();
-  if (await p.locator('#pv-why').count()) await p.locator('#pv-why').fill(why);
+  const whyIn = p.locator('#pv-why');
+  if (why === null) {
+    await expect(band.locator('#pv-yes')).toBeVisible();
+    await expect(whyIn, '일반 변경 = 사유란 없음').toHaveCount(0);
+  } else {
+    await expect(whyIn, '확인이 필요한 변경 = 사유란').toBeVisible();
+    await expect(whyIn).toHaveAttribute('aria-required', 'true');
+    await expect(p.locator('label[for="pv-why"]')).toHaveText(/부여 사유 \*$/);
+    const patched: Request[] = [];
+    const spy = (r: Request) => {
+      if (new URL(r.url()).pathname === `/api/v1/users/${id}` && r.method() === 'PATCH') patched.push(r);
+    };
+    p.on('request', spy);
+    await p.locator('#pv-yes').click();
+    await expect(whyIn, '사유를 비우면 저장 안 함').toHaveAttribute('aria-invalid', 'true');
+    await expect(whyIn).toBeFocused();
+    await expect(band).toBeVisible();
+    p.off('request', spy);
+    expect(patched, '사유 없이 PATCH 없음').toHaveLength(0);
+    await whyIn.fill(why);
+  }
   const [res] = await Promise.all([p.waitForResponse(isRes(`/api/v1/users/${id}`, 'PATCH')), p.locator('#pv-yes').click()]);
   const body = (await res.json()) as { adminRequest?: Pending | null };
   return { status: res.status(), adminRequest: body.adminRequest ?? null };
@@ -277,7 +326,7 @@ test('[S-11] ④ 확인 직전 값이 바뀜 — tmod DA 신청 뒤 tadm이 담�
   const o = await as(browser, baseURL!, 'town');
   await openConfirm(o, ar);
   await expect(o.locator('#ar-ok')).toBeVisible();
-  const ch = await saveUserUi(a, 'tmod', '시험 모델러(외주)', (p) => p.locator('#pn-acct input[data-sys="RQMS"]').check(), 'S-11 담당 바로 바꾸기');
+  const ch = await saveUserUi(a, 'tmod', '시험 모델러(외주)', (p) => p.locator('#pn-acct input[data-sys="RQMS"]').check(), null);
   expect(ch.status, '모델러 담당 바꾸기 저장').toBe(200);
   expect((await user(adm, 'tmod')).systems.sort(), '담당 바로 적용').toEqual(['ERP', 'RQMS']);
   const [res] = await Promise.all([o.waitForResponse(isRes(`/api/v1/admin-requests/${ar.id}/confirm`, 'POST')), o.locator('#ar-ok').click()]);
@@ -364,6 +413,13 @@ test('[S-11] ⑦ 7일 자동 취소 — 기한이 지난 대기 요청은 ‘7�
   } finally {
     await c.end();
   }
+  // worker 정기 작업이 확정 — 확인 POST 전에 worker가 남긴 처리 · 감사 · 신청자 알림을 먼저 본다(D-123 ⑥ · TP4108-01)
+  expect(await runWorkerAdminExpiry(), 'worker가 자동 취소한 요청 = 이 요청 1건').toBe(1);
+  const own = await api(baseURL!, 'town');
+  expect((await arOf(own, ar!.id)).status, 'worker 처리 뒤 expired').toBe('expired');
+  const expiredActs = async () => (await auditActs(own, ar!.no)).filter((x) => x === '관리 변경 확인 자동 취소').length;
+  expect(await expiredActs(), 'worker 감사 ‘관리 변경 확인 자동 취소’ 한 행').toBe(1);
+  expect(await notices(adm), 'worker 신청자 알림').toContain(`${ar!.no} 자동 취소 — 확인 기한 지남`);
   // 기관 담당자 화면 — 자동 취소 배지 · 안내 없음 · 버튼 없음
   const o = await as(browser, baseURL!, 'town');
   await openConfirm(o, ar!);
@@ -372,8 +428,6 @@ test('[S-11] ⑦ 7일 자동 취소 — 기한이 지난 대기 요청은 ‘7�
   await expect(o.locator('#ar-ok')).toHaveCount(0);
   await expect(o.locator('#ar-no')).toHaveCount(0);
   await shot(o, 's11-7-town-expired');
-  const own = await api(baseURL!, 'town');
-  expect((await arOf(own, ar!.id)).status, '읽을 때 expired').toBe('expired');
   // 확인 시도 — 409 already_decided · 적용 안 됨
   const late = await own.post(`/api/v1/admin-requests/${ar!.id}/confirm`, { headers: { 'if-match': String(fresh.rev) } });
   expect(late.status(), await late.text()).toBe(409);
@@ -381,6 +435,5 @@ test('[S-11] ⑦ 7일 자동 취소 — 기한이 지난 대기 요청은 ‘7�
   const u = await user(adm, 'tmodin');
   expect(u.roles, '기관 담당자 적용 안 됨').not.toContain('owner');
   expect(u.pendingRoles ?? []).toEqual([]);
-  expect(await auditActs(own, ar!.no)).toContain('관리 변경 확인 자동 취소');
-  expect(await notices(adm)).toContain(`${ar!.no} 자동 취소 — 확인 기한 지남`);
+  expect(await expiredActs(), '늦은 확인 시도가 감사를 다시 남기지 않음').toBe(1);
 });

@@ -5,7 +5,11 @@
 // - 결재 이력의 인계 기록(D-135 ③): 목업은 이력 act ‘인계’, 지금 main은 T-P4-201/202 계약(doc_history act 제약 변경) 전이라 의견(comment) + 사유
 //   ‘인계 — 원래 신청자 이름(id) → 인수자 이름(id) · 사업 종료 사업명 · 종료 사유’로 남긴다(org.service.ts closeTx 주석) — 지금 main의 모양 그대로 단언한다.
 // - 준비(시스템 · 영역 담당 · 진행 중 신청)는 API, 엑셀 묶음은 tmod가 화면(엑셀 가져오기 › 올리기)으로 만든다. 종료 · 인계 · 확인은 화면 조작 + API · 감사 · 알림.
-// - 차례로 이어지는 흐름이라 serial. collab은 이 파일이 빈 포트로 띄운다(collab-server.ts startCollab — DB 복원 뒤 · afterAll에서 끔).
+// - 차례로 이어지는 흐름이라 serial. collab은 이 파일이 빈 포트로 띄운다(collab-server.ts startCollab — 시작 DB 복원 뒤).
+//   끄기는 별도 afterAll이 아니라 DB 복원 훅의 관문(beforeRestore)으로 — 소켓을 닫고 collab 프로세스가 끝난 것을 확인한 뒤에만 DB를 되돌린다
+//   (collab-server.ts stopCollab 주석의 순서 · TP4108-04). 확인하지 못하면 DB를 되돌리지 않고 종료 정리를 실패시킨다.
+// - 중지 대상 = 시드에서 사업 PJ-01에 연결된 외부 계정(packages/domain test-accounts.ts — tmod · texp, kind out · project PJ-01).
+//   종료 창 · 종료 응답과 대조하고, 두 계정의 저장된 상태(stopped)를 따로 읽는다(TP4108-06).
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test';
 import { apiLogin, ok } from '../fixtures/p3cov-data';
@@ -15,9 +19,28 @@ import { expectApiError, loginWith, openAs, shot, testPassword } from './support
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 1000 } });
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
-resetScenarioBeforeAll();
+
+let closing = false;
+/** DB 복원 전 관문 — 공동 편집 소켓을 닫고 collab 프로세스가 끝난 것을 확인한다. 못 하면 던진다(DB를 되돌리지 않음) */
+async function stopCollabBeforeRestore(): Promise<void> {
+  closing = true;
+  if (ws) {
+    ws.destroy();
+    const sock = ws.socket;
+    await waitUntil(() => sock.webSocket === null || sock.webSocket.readyState === 3, 15_000, '공동 편집 소켓 닫힘');
+    ws = null;
+  }
+  if (collab) {
+    await stopCollab(collab); // 끝나지 않으면 던진다
+    if (collab.proc.exitCode === null && collab.proc.signalCode === null) throw new Error(`collab(pid ${collab.proc.pid})이 아직 살아 있습니다`);
+    collab = null;
+  }
+}
+resetScenarioBeforeAll({ beforeRestore: stopCollabBeforeRestore });
 
 const PJ = { id: 'PJ-01', name: '통합ERP 고도화 2단계' };
+/** 시드 기준 사업 PJ-01의 외부 계정 = 일괄 중지 대상(test-accounts.ts) */
+const STOP_IDS = ['texp', 'tmod'];
 const WHY = 'S-12 1단계 검수 완료';
 const AREA_NAME = 'S12 인사급여';
 const REVOKED_BANNER = '계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다. 다시 로그인하세요.';
@@ -54,13 +77,18 @@ test.beforeAll('시스템 ERP · tmod 담당 영역(API) · collab · tadm · tm
   const area = (await a.json()) as { id: string; owner?: string | null; version?: { ver: number } };
   areaId = area.id;
   areaVer = area.version?.ver ?? 1;
+  if (closing) throw new Error('종료 정리가 시작돼 collab을 띄우지 않습니다');
   collab = await startCollab();
+  if (closing) {
+    await stopCollab(collab);
+    collab = null;
+    throw new Error('종료 정리가 시작돼 띄운 collab을 바로 껐습니다');
+  }
   A = await openAs(browser, baseURL, 'tadm');
   M = await openAs(browser, baseURL, 'tmod');
 });
 test.afterAll(async () => {
-  ws?.destroy();
-  await stopCollab(collab);
+  // collab · 소켓은 DB 복원 훅의 관문(stopCollabBeforeRestore)에서 이미 끝났다 — 여기서는 화면 · API 연결만
   await adm?.dispose().catch(() => undefined);
   for (const p of [A, M]) await p?.context().close().catch(() => undefined);
 });
@@ -108,8 +136,9 @@ test('[S-12] ② 권한 — 사업 종료는 Admin만: 기관 담당자 town · 
 });
 
 test('[S-12] ③ tadm: 사업 종료 창 — 중지할 외부 계정 · 인계할 일(신청 · 업무 영역 · 엑셀 묶음) · 인수자 → 인계하고 계정 일괄 중지', async () => {
+  for (const id of STOP_IDS) expect((await ok<{ status: string }>(await adm.get(`/api/v1/users/${id}`), id)).status, `${id} 종료 전 사용 중`).toBe('active');
   plan = await ok<Plan>(await adm.get(`/api/v1/projects/${PJ.id}/close-plan`), '종료 창');
-  expect(plan.stop.map((u) => u.id), '중지할 외부 계정에 tmod').toContain('tmod');
+  expect(plan.stop.map((u) => u.id).sort(), '중지할 외부 계정 = 시드의 PJ-01 외부 계정 tmod · texp').toEqual(STOP_IDS);
   expect(plan.docs.map((d) => d.id)).toEqual([docId]);
   expect(plan.areas).toEqual([{ id: areaId, name: AREA_NAME, owner: 'tmod' }]);
   expect(plan.batches.map((b) => b.id)).toEqual([batchId]);
@@ -121,6 +150,7 @@ test('[S-12] ③ tadm: 사업 종료 창 — 중지할 외부 계정 · 인계�
   await expect(dlg).toBeVisible();
   await expect(dlg).toContainText(`중지할 외부 계정 ${plan.stop.length}명`);
   await expect(dlg.getByRole('checkbox', { name: /시험 모델러\(외주\)/ })).toBeChecked();
+  await expect(dlg.getByRole('checkbox', { name: /시험 기한 만료/ })).toBeChecked();
   await expect(dlg).toContainText(`진행 중 신청 1건 — ${docId}`);
   await expect(dlg).toContainText(`업무 영역 담당 1곳 — ${AREA_NAME}`);
   await expect(dlg).toContainText('엑셀 묶음 1개');
@@ -136,7 +166,9 @@ test('[S-12] ③ tadm: 사업 종료 창 — 중지할 외부 계정 · 인계�
   await expect(toast(A, `${PJ.name}: 계정 ${plan.stop.length}명을 중지했습니다 · 인계 3건 · 감사 로그에 기록`)).toBeVisible();
   await expect(dlg).toBeHidden();
   await shot(A, 's12-3-tadm-closed');
-  expect(closed.stopped.sort()).toEqual(plan.stop.map((u) => u.id).sort());
+  expect(closed.stopped.sort(), '중지 응답 = tmod · texp').toEqual(STOP_IDS);
+  // 저장된 중지 상태 — 계정마다 다시 읽는다(응답만 맞고 저장이 빠지지 않았는지)
+  for (const id of STOP_IDS) expect((await ok<{ status: string }>(await adm.get(`/api/v1/users/${id}`), id)).status, `${id} 저장된 상태`).toBe('stopped');
   expect({ docs: closed.docs, areas: closed.areas, batches: closed.batches, heir: closed.heir }).toEqual({ docs: 1, areas: 1, batches: 1, heir: 'tmodin' });
   expect(closed.project.endedAt, '사업 끝남').toBeTruthy();
 });
@@ -156,6 +188,9 @@ test('[S-12] ④ 인계 — 신청은 인수자 것 · 결재 이력에 인계 �
     const n = JSON.stringify(await ok<unknown>(await heir.get('/api/v1/notifications?limit=100'), '알림'));
     expect(n).toContain(`인계 — ${PJ.name}`);
     expect(n).toContain('신청 1건 · 업무 영역 1곳 · 엑셀 묶음 1개를 넘겨받았습니다');
+    // 엑셀 묶음 인계 — tmod가 올린 묶음이 인수자의 ‘내 묶음’ 목록(who=me = 올린 사람이 나)에 있고 주인이 인수자(TP4108-05)
+    const mine = await ok<{ items: Array<{ id: string; by: string }> }>(await heir.get('/api/v1/dict-batches?who=me&limit=100'), '인수자 내 묶음');
+    expect(mine.items.find((b) => b.id === batchId), `인수자 내 묶음에 ${batchId}`).toMatchObject({ id: batchId, by: 'tmodin' });
   } finally {
     await heir.dispose();
   }
