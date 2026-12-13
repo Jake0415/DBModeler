@@ -231,6 +231,17 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       expect((await req('POST', `/admin-requests/${id}/withdraw`, { who: 'tadm', ifMatch: 1 })).body).toMatchObject({ status: 'withdrawn' });
     });
 
+    it('[D-142][TP4106-R01] 상세는 요청 번호(AR-…)로도 찾는다 — 알림 링크 ar=번호. 열람 범위는 id와 같다(범위 밖 · 없는 번호 404)', async () => {
+      const r = await req('PATCH', '/users/tda', { who: 'tadm', body: { roles: ['da', 'auditor'] } });
+      const a = r.body.adminRequest as { id: string; no: string };
+      expect(a.no).toMatch(/^AR-/);
+      const byNo = await req('GET', `/admin-requests/${encodeURIComponent(a.no)}`, { who: 'town' });
+      expect(byNo.status).toBe(200);
+      expect(byNo.body).toMatchObject({ id: a.id, no: a.no, canConfirm: true });
+      expect((await req('GET', `/admin-requests/${encodeURIComponent(a.no)}`, { who: 'tadm2' })).status).toBe(404);
+      expect((await req('GET', '/admin-requests/AR-NOPE-999', { who: 'town' })).status).toBe(404);
+    });
+
     it('[R-16] 영향 보기 — 늘어나는 일 · 위험한 겸임 · gate confirm · 확인할 사람 수(읽기만), 없는 사용자 404 · Admin 아니면 403', async () => {
       const r = await req('POST', '/role-impact', { who: 'tadm', body: { userId: 'tmod', roles: ['modeler', 'da', 'owner'], systems: ['ERP'] } });
       expect(r.status, JSON.stringify(r.body)).toBe(200);

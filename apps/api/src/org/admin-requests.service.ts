@@ -125,9 +125,16 @@ export class AdminRequestsService {
     return { items, nextCursor: rows.length > offset + limit ? pageCursor(offset + limit) : null, waitMine };
   }
 
+  /** id(UUID) 또는 요청 번호(AR-… — 알림 링크 ar=, D-142). 열람 범위는 같다(볼 수 없거나 없으면 404) */
   async get(actor: Actor, id: string): Promise<AdminRequestDto> {
     const { ctx, me } = await this.fresh(this.db, actor, null, ['admin.confirm', 'users', 'settings'], '관리 변경 확인 요청을 보');
-    const [r] = isUuid(id) ? await this.db.select().from(AR).where(eq(AR.id, id.toLowerCase())) : [];
+    const key = String(id ?? '').trim();
+    const len = key.length;
+    const [r] = isUuid(key)
+      ? await this.db.select().from(AR).where(eq(AR.id, key.toLowerCase()))
+      : len > 0 && len <= 64
+        ? await this.db.select().from(AR).where(eq(AR.no, key))
+        : [];
     if (!r || !canSeeAdminRequest(ctx, me, r)) throw fail('NOT_FOUND');
     return (await this.dto(this.db, [r], ctx, me))[0]!;
   }

@@ -344,8 +344,14 @@ test.describe('결재함 › 확인 요청 탭', () => {
     // 같은 브라우저 세션을 확인 권한(admin.confirm) 없는 Admin(tadm)으로 바꾼다 — 다른 탭에서 계정을 바꾼 것과 같다
     const sw = await p.context().request.post('/api/v1/auth/login', { data: { id: 'tadm', password: testPassword() }, headers: { origin: baseURL! } });
     expect(sw.status(), await sw.text()).toBe(200);
+    // 브라우저 요청 기록 — 확인 POST가 나가지 않았는지(TP4106-R04 · F-1396)
+    const posts: string[] = [];
+    p.on('request', (q) => {
+      if (q.method() === 'POST' && /\/api\/v1\/admin-requests\//.test(q.url())) posts.push(q.url());
+    });
     await p.locator('#ar-ok').click();
     await expect(toast(p, '지금 계정으로는 확인할 수 없습니다')).toBeVisible();
+    expect(posts, '확인 · 거절 · 취소 POST 없음(보내지 않음)').toEqual([]);
     expect((await arOf(adm, x.id)).status, '보내지 않음 — 대기 그대로').toBe('wait');
     // 신청자 아닌 취소 — 취소 버튼은 신청자에게만(기관 담당자 화면에 없음), 신청자가 아닌 계정의 취소 API는 거절되고 상태 그대로
     const o = await page(browser, baseURL!, 'town');
@@ -433,5 +439,34 @@ test.describe('결재함 › 확인 요청 탭', () => {
     expect(await v.evaluate((el) => el.scrollTop), '영역이 스크롤됨').toBeGreaterThan(0);
     await p.locator('#ar-ok').click();
     await expect(toast(p, `${x.no}를 확인하고 적용했습니다 · 감사 로그에 남았습니다`)).toBeVisible();
+  });
+
+  // ---- 수정 2(TP4106-R01 · D-142)
+
+  test('[BH-approvals-145][TP4106-R01] 실제 알림 링크(ar=요청 번호)가 읽은 쪽 밖이면 상세를 번호로 읽어 그 요청을 연다 — 첫 요청을 열지 않는다', async ({ browser, baseURL }) => {
+    const own = await api(baseURL!, 'town');
+    // 기관 담당자가 받은 ‘AR-… 확인 요청’ 알림의 링크(서버가 만든 그대로) — 아직 대기인 것
+    const wl = await ok<{ items: Ar[] }>(await own.get('/api/v1/admin-requests?status=wait&limit=200'), '대기 목록');
+    const nl = await ok<{ items: Array<{ title: string; href: string }> }>(await own.get('/api/v1/notifications?limit=100'), '알림');
+    const n = nl.items.find((y) => /[?&]ar=AR-/.test(y.href) && wl.items.some((w) => w.canConfirm && y.href.endsWith(`ar=${encodeURIComponent(w.no)}`)));
+    expect(n, '대기 요청의 확인 요청 알림').toBeTruthy();
+    const x = wl.items.find((w) => n!.href.endsWith(`ar=${encodeURIComponent(w.no)}`))!;
+    expect(n!.href).toBe(`/approvals?box=confirm&ar=${encodeURIComponent(x.no)}`);
+    const p = await page(browser, baseURL!, 'town');
+    // 읽은 첫 쪽에 그 요청이 없게(다음 쪽이 남은 긴 목록과 같게) — 목록 응답에서 그 행을 빼고 다음 쪽 커서를 둔다. 상세 API는 실제 서버 그대로
+    await p.route(/\/api\/v1\/admin-requests\?/, async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { items: Ar[]; nextCursor: string | null };
+      await route.fulfill({ response: res, json: { ...body, items: body.items.filter((y) => y.id !== x.id), nextCursor: body.nextCursor ?? 'next-page' } });
+    });
+    const one = p.waitForResponse((r) => r.url().endsWith(`/api/v1/admin-requests/${encodeURIComponent(x.no)}`) && r.request().method() === 'GET');
+    await p.goto(n!.href);
+    expect((await one).status(), '상세를 요청 번호로 읽음(D-142)').toBe(200);
+    await expect(row(p, x.no), '읽은 쪽에는 없음').toHaveCount(0);
+    await expect(p.locator('#ar-more')).toBeVisible();
+    await expect(det(p).locator('h3')).toContainText(`${x.no} · ${x.title}`);
+    await expect(p.locator('#ar-ok')).toBeVisible();
+    await expect(p).toHaveURL(new RegExp(`ar=${encodeURIComponent(x.no)}`));
+    await p.unroute(/\/api\/v1\/admin-requests\?/);
   });
 });

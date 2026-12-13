@@ -68,10 +68,10 @@ type Ans = { status: number; body?: unknown };
 function server(
   who: string,
   ars: AdminRequest[],
-  o: { props?: Array<{ state: string }>; list?: Ans[]; act?: Ans[]; pages?: Record<string, { ids: string[]; next: string | null }>; systems?: Array<{ code: string; name: string }> } = {},
+  o: { props?: Array<{ state: string }>; list?: Ans[]; act?: Ans[]; pages?: Record<string, { ids: string[]; next: string | null }>; systems?: Array<{ code: string; name: string }>; gates?: Gate[] } = {},
 ) {
   const base = fakeAppr(meOf(who), []);
-  const s = { ars: ars.map((x) => structuredClone(x)), sent: [] as Sent[], list: o.list ?? [], act: o.act ?? [], listCalls: 0 };
+  const s = { ars: ars.map((x) => structuredClone(x)), sent: [] as Sent[], list: o.list ?? [], act: o.act ?? [], listCalls: 0, gates: o.gates ?? [] };
   const page = (cursor: string) => {
     const pg = o.pages?.[cursor];
     const items = pg ? pg.ids.map((id) => s.ars.find((x) => x.id === id)!) : s.ars;
@@ -103,7 +103,7 @@ function server(
     const one = /^\/api\/v1\/admin-requests\/([^/]+)$/.exec(u.pathname);
     if (one && method === 'GET') {
       s.sent.push({ method, path: u.pathname, body, headers: new Headers(init.headers) });
-      const x = s.ars.find((y) => y.id === one[1]);
+      const x = s.ars.find((y) => y.id === one[1] || y.no === decodeURIComponent(one[1]!)); // id 또는 요청 번호(D-142)
       return x ? { status: 200, body: x } : { status: 404, body: { code: 'NOT_FOUND', message: '찾을 수 없습니다' } };
     }
     if (u.pathname === '/api/v1/me/profile-request/withdraw' && method === 'POST') {
@@ -127,7 +127,26 @@ function server(
     }
     return base.responder(url, init);
   };
-  return { s, responder };
+  /** 문 — 맞는 첫 요청 하나를 열릴 때까지 붙잡는다(지연 응답) · ans면 그 응답 */
+  const gated = (url: string, init: RequestInit) => {
+    const u = new URL(url, 'http://x');
+    const i = s.gates.findIndex((g) => g.method === (init.method ?? 'GET') && g.path === `${u.pathname}${u.search}`);
+    if (i < 0) return responder(url, init);
+    const [g] = s.gates.splice(i, 1);
+    const go = () => {
+      if (!g!.ans) return responder(url, init);
+      s.sent.push({ method: g!.method, path: u.pathname, body: undefined, headers: new Headers(init.headers) });
+      return g!.ans;
+    };
+    return g!.wait ? g!.wait.then(go) : go();
+  };
+  return { s, responder: gated };
+}
+type Gate = { method: string; path: string; wait?: Promise<void>; ans?: Ans };
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>((r) => (open = r));
+  return { wait, open };
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel);
@@ -533,5 +552,77 @@ describe('수정 1 — 이름 · 부서 요청 취소 · 이어 읽기 · 목록
     await waitFor(() => expect(cells()[1]).toEqual(['담당 시스템', '전사 자원 관리', '전사 자원 관리, ZZZ']));
     fireEvent.click($('#ar-rows tr[data-ar="AR-004"]')!);
     await waitFor(() => expect(cells()[0]).toEqual(['모델 확정 최종 승인', '전사 자원 관리 켬', '전사 자원 관리 끔 · ZZZ 끔']));
+  });
+});
+
+describe('수정 2 — 알림 링크 ar=번호 · 상세 조회 중 처리 막기 · 처리 중 [더 보기] 막기(TP4106-R01 · R02 · R03)', () => {
+  const pages = { '': { ids: ['ar-a'], next: 'c2' }, c2: { ids: ['ar-z'], next: null } };
+  const A = () => ar({ id: 'ar-a', no: 'AR-030', title: '첫 쪽' });
+  const Z = () => ar({ id: 'ar-z', no: 'AR-099', title: '먼 쪽 요청' });
+  it('[BH-approvals-145][TP4106-R01] 알림 링크(ar=요청 번호)가 첫 쪽 밖이면 번호로 상세를 읽어 그 요청을 연다 — 처리는 그 요청 id로', async () => {
+    const f = await open('/approvals?box=confirm&ar=AR-099', 'town', [A(), Z()], { pages });
+    await waitFor(() => expect(detail()).toContain('AR-099 · 먼 쪽 요청'));
+    expect(f.s.sent.map((x) => x.path)).toContain('/api/v1/admin-requests/AR-099');
+    expect(detail()).not.toContain('AR-030');
+    fireEvent.click($('#ar-ok')!);
+    await screen.findByText('AR-099를 확인하고 적용했습니다 · 감사 로그에 남았습니다');
+    expect(acts(f).map((x) => x.path)).toEqual(['/api/v1/admin-requests/ar-z/confirm']);
+  });
+  it('[BH-approvals-145][TP4106-R02] 링크 대상 상세를 읽는 동안 첫 요청 · 처리 버튼을 보이지 않는다 — 응답 뒤 그 요청, 없음(404)이 확인된 뒤에만 첫 요청', async () => {
+    const g = gate();
+    const f = await open('/approvals?box=confirm&ar=AR-099', 'town', [A(), Z()], { pages, gates: [{ method: 'GET', path: '/api/v1/admin-requests/AR-099', wait: g.wait }] });
+    await waitFor(() => expect(arRows()).toEqual(['AR-030']));
+    await waitFor(() => expect(f.s.gates).toHaveLength(0)); // 상세 요청이 나갔다(문에 붙잡힘)
+    expect($('#ar-detail')?.getAttribute('aria-busy')).toBe('true');
+    expect(detail()).toContain('불러오는 중');
+    expect(detail()).not.toContain('AR-030');
+    expect($('#ar-ok')).toBeNull();
+    expect($('#ar-no')).toBeNull();
+    expect($('#ar-rows tr.sel')).toBeNull();
+    g.open();
+    await waitFor(() => expect(detail()).toContain('AR-099 · 먼 쪽 요청'));
+    expect($('#ar-ok')).not.toBeNull();
+    expect(acts(f)).toHaveLength(0);
+    cleanup();
+    const h = gate();
+    const f2 = await open('/approvals?box=confirm&ar=AR-404', 'town', [A(), Z()], { pages, gates: [{ method: 'GET', path: '/api/v1/admin-requests/AR-404', wait: h.wait }] });
+    await waitFor(() => expect(f2.s.gates).toHaveLength(0));
+    await waitFor(() => expect(arRows()).toEqual(['AR-030']));
+    expect($('#ar-ok')).toBeNull();
+    h.open();
+    await waitFor(() => expect(f2.s.sent.map((x) => x.path)).toContain('/api/v1/admin-requests/AR-404'));
+    await waitFor(() => expect(detail()).toContain('AR-030 · 첫 쪽'));
+    expect($('#ar-ok')).not.toBeNull();
+  });
+  it('[BH-approvals-145][TP4106-R02] 링크 대상 상세 조회가 실패(500)하면 첫 요청을 열지 않고 오류 + [다시 시도]', async () => {
+    const f = await open('/approvals?box=confirm&ar=AR-099', 'town', [A(), Z()], {
+      pages,
+      gates: [{ method: 'GET', path: '/api/v1/admin-requests/AR-099', ans: { status: 500, body: { code: 'SERVER_INTERNAL', message: '처리하지 못했습니다. 일시적인 오류입니다. 잠시 뒤 다시 시도하세요' } } }],
+    });
+    await waitFor(() => expect(detail()).toMatch(/^확인 요청을 불러오지 않았습니다/));
+    expect(detail()).not.toContain('AR-030');
+    expect($('#ar-ok')).toBeNull();
+    fireEvent.click(within($('#ar-detail')!).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(detail()).toContain('AR-099 · 먼 쪽 요청'));
+    expect(f.s.sent.filter((x) => x.path === '/api/v1/admin-requests/AR-099')).toHaveLength(2);
+  });
+  it('[BH-approvals-156][TP4106-R03] 처리 직전 다시 읽는 중에는 [더 보기]가 막힌다 — 그사이 끝난 요청은 보내지 않는다', async () => {
+    const f = await open('/approvals?box=confirm', 'town', [A(), Z()], { pages });
+    await waitFor(() => expect($('#ar-ok')).not.toBeNull());
+    const g = gate();
+    f.s.gates.push({ method: 'GET', path: '/api/v1/admin-requests?status=all&limit=200', wait: g.wait });
+    const calls = f.s.listCalls;
+    fireEvent.click($('#ar-ok')!);
+    await waitFor(() => expect(f.s.gates).toHaveLength(0)); // 다시 읽기가 나갔다(문에 붙잡힘)
+    f.s.ars.find((x) => x.id === 'ar-a')!.status = 'ok'; // 그사이 다른 사람이 처리
+    const more = screen.getByRole('button', { name: '더 보기' }) as HTMLButtonElement;
+    expect(more.disabled).toBe(true);
+    fireEvent.click(more);
+    expect(f.s.sent.some((x) => x.path.includes('cursor=c2'))).toBe(false);
+    g.open();
+    await screen.findByText('이미 처리된 요청입니다');
+    expect(f.s.listCalls).toBe(calls + 1);
+    expect(acts(f)).toHaveLength(0);
+    await waitFor(() => expect((screen.getByRole('button', { name: '더 보기' }) as HTMLButtonElement).disabled).toBe(false));
   });
 });

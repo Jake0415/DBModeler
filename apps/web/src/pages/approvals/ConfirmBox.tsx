@@ -175,9 +175,10 @@ export function ConfirmBox({ q, ar, onPick }: { q: ArListQuery; ar: string | nul
   const loaded = q.data?.items ?? [];
   const inList = !!ar && loaded.some((x) => x.id === ar || x.no === ar);
   /** ar=가 읽은 쪽 밖(목록 권한 · 목록을 읽은 뒤) — 상세 API로 그 요청(TP4106-03) */
+  const farOn = perm && !!ar && q.isSuccess && !inList;
   const oneQ = useQuery<AdminRequest | null, ArError>({
     queryKey: [...arKey(me.id), 'one', ar],
-    enabled: perm && !!ar && q.isSuccess && !inList,
+    enabled: farOn,
     queryFn: ({ signal }) => getOne(api, ar!, signal),
     staleTime: 0,
     retry: false,
@@ -200,7 +201,13 @@ export function ConfirmBox({ q, ar, onPick }: { q: ArListQuery; ar: string | nul
   }
   const L = arSorted(loaded);
   const far = !inList && oneQ.data ? oneQ.data : null;
-  const r = far ?? arPick(L, ar);
+  /**
+   * 링크 대상(ar=)을 상세 API로 읽는 중 · 읽기 실패 — 첫 요청을 대신 보이지 않는다(그 사이 [확인]이 첫 요청을 처리하지 않게, TP4106-R02).
+   * 없음 · 볼 수 없음(404 → null)이 확인된 뒤에만 첫 요청(목업 223줄).
+   */
+  const farWait = farOn && oneQ.isPending;
+  const farErr = farOn && oneQ.isError && oneQ.data === undefined ? oneQ.error : null;
+  const r = farWait || farErr ? null : (far ?? arPick(L, ar));
   const reload = () => qc.invalidateQueries({ queryKey: arKey(me.id) });
   /**
    * 처리 직전 그 요청의 지금 모습 — 읽은 목록에 있으면 목록(읽은 쪽 모두)을 다시, 쪽 밖(ar=로 연 요청)이면 상세 API로.
@@ -335,12 +342,36 @@ export function ConfirmBox({ q, ar, onPick }: { q: ArListQuery; ar: string | nul
           </table>
           {q.hasNextPage && (
             <div className="u-mt-8 u-tc">
-              <button type="button" className="btn sm" id="ar-more" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+              {/* 처리 중(처리 직전 다시 읽기 포함)에는 막는다 — 다음 쪽 읽기가 같은 쿼리의 다시 읽기를 취소해 옛 행으로 보내지 않게(TP4106-R03) */}
+              <button
+                type="button"
+                className="btn sm"
+                id="ar-more"
+                disabled={q.isFetchingNextPage || busy}
+                onClick={() => {
+                  if (!busy) void q.fetchNextPage();
+                }}
+              >
                 더 보기
               </button>
             </div>
           )}
         </div>
+        {farWait && (
+          <div className="ar-detail" id="ar-detail" aria-label="관리 변경 상세" aria-busy="true">
+            <span className="caption muted">불러오는 중…</span>
+          </div>
+        )}
+        {farErr && (
+          <div className="ar-detail" id="ar-detail" aria-label="관리 변경 상세">
+            <div className="banner danger">
+              <div className="grow">{failureSentence('확인 요청을 불러오지 않았습니다', farErr.error)}</div>
+              <button className="btn sm" type="button" onClick={() => void oneQ.refetch()}>
+                다시 시도
+              </button>
+            </div>
+          </div>
+        )}
         {r && (
           <div className="ar-detail" id="ar-detail" aria-label="관리 변경 상세">
             <h3 className="u-mt-0">
