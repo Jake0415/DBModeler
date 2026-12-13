@@ -3,8 +3,8 @@
  * domain code면 문구 표대로(서버 detail은 그리지 않음), 소문자 code · 네트워크는 일시적 오류. 401 · 403은 화면이 authRedirect로 넘긴다.
  */
 import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query';
-import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
-import { rawCodeOf } from '../../session/authError';
+import { ERRORS, type ApiError } from '@neodb/domain';
+import { domainText, rawCodeOf } from '../../session/authError';
 import { failureSentence } from '../../session/failure';
 
 export class ListError extends Error {
@@ -19,7 +19,8 @@ export class ListError extends Error {
 export function failText(e: unknown, head = '불러오지 못했습니다'): string {
   if (!(e instanceof ListError)) return failureSentence(head);
   const err = e.error;
-  const known = rawCodeOf(err) === null && ERRORS[err.code] ? formatMessage(ERRORS[err.code].key) : null;
+  // 자리표시가 있는 문구(예: error.validation.format {label})는 detail · 서버 message로 채운다 — 빠져도 화면을 깨뜨리지 않는다(F-1344)
+  const known = rawCodeOf(err) === null && ERRORS[err.code] ? domainText(err) : null;
   return failureSentence(head, known ? { message: known } : undefined);
 }
 

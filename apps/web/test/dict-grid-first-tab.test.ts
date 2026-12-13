@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 // T-P4-003b — 직접 등록을 열면 첫 탭은 도메인분류(목업 dict-grid.html fresh() tab: 'class' · F-1325 · F-1236 둘째)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, configure, fireEvent, screen } from '@testing-library/react';
+import { cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
-import { fakeDict } from './dictServer';
+import { detailOf, fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
-import { freshState } from '../src/pages/dict-grid/grid';
+import { editTabOf, freshState, type EditRow } from '../src/pages/dict-grid/grid';
+import { EMPTY_BASKET, writeBasket } from '../src/pages/dictionary/request/basket';
 
 configure({ asyncUtilTimeout: 4000 });
 afterEach(() => cleanup());
@@ -67,5 +68,51 @@ describe('직접 등록 — 첫 탭', () => {
     open();
     await ready();
     expect(selected()).toBe('class');
+  });
+});
+
+// T-P4-003c — 첫 탭 규칙 함수 하나(F-1325 · F-1343): 고치기 표(고치기 방식 · 바구니 변경 보기)에서 도메인분류 탭이면 옮길 탭
+describe('[F-1343][F-1325] 첫 탭 규칙 — editTabOf', () => {
+  const er = (k: 'word' | 'domain' | 'term') => ({ rid: 'r', id: 'x', k, oname: '' }) as unknown as EditRow;
+  it('도메인분류가 아니면 그대로', () => {
+    expect(editTabOf('term', [er('domain')], true)).toBe('term');
+    expect(editTabOf('word', [], false)).toBe('word');
+  });
+  it('처음 열 때(주소 탭 적용 뒤 · 목업 988 ~ 989)는 첫 고칠 행의 종류, 없으면 단어', () => {
+    expect(editTabOf('class', [er('domain'), er('word')], true)).toBe('domain');
+    expect(editTabOf('class', [], true)).toBe('word');
+  });
+  it('사용자가 방식 · 보기를 바꿀 때(목업 864 · 922)는 단어', () => {
+    expect(editTabOf('class', [er('domain')], false)).toBe('word');
+  });
+});
+
+describe('[F-1343] 도메인 변경 행만 담긴 바구니를 주소로 열기', () => {
+  const DOM = detailOf('domain', { id: 'D-1', name: '금액N15', ver: 2 });
+  function openBk(path: string) {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k1', kind: 'domain', op: 'change', id: 'D-1', ver: 2, name: '금액N15', chg: { 설명: ['a', '바꾼 설명'] } }] }, new Date());
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 })], [DOM]);
+    return renderApp(path, fakeRequest(d.responder).responder);
+  }
+  it('[F-1343][BH-dict-grid-006] ?mode=basket&tab=class 면 변경 보기의 첫 변경 행 종류(도메인) 탭 — 변경 행이 보인다', async () => {
+    openBk('/dict-grid?mode=basket&tab=class');
+    await ready();
+    await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
+    await waitFor(() => expect(selected()).toBe('domain'));
+    expect(screen.getByDisplayValue('금액N15')).toBeTruthy();
+    // 찾기 종류도 그 탭(목업 990)
+    expect((document.querySelector('#qk') as HTMLSelectElement).value).toBe('domain');
+  });
+  it('[F-1343] 주소 탭이 없으면 목업 864대로 단어 탭', async () => {
+    openBk('/dict-grid?mode=basket');
+    await ready();
+    await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
+    await waitFor(() => expect(selected()).toBe('word'));
+  });
+  it('[F-1343] 주소 탭이 도메인분류가 아니면 그 탭(목업 987)', async () => {
+    openBk('/dict-grid?mode=basket&tab=term');
+    await ready();
+    await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
+    await waitFor(() => expect(selected()).toBe('term'));
   });
 });

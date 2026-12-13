@@ -112,6 +112,16 @@ export const blankRow = (k: GridKind): GridRow => ({ rid: newRid(), v: { ...DEF[
 export const emptyRows = (): Record<GridKind, GridRow[]> => ({ class: [], word: [], domain: [], term: [], 'entity-term': [], code: [] });
 /** 직접 등록을 열면 첫 탭은 도메인분류(목업 fresh() — F-1325 · F-1236) */
 export const freshState = (): GridState => ({ ver: 3, mode: 'new', tab: 'class', rows: emptyRows(), edit: [], bk: null });
+
+/**
+ * 첫 탭 규칙(F-1325 · F-1343) — 새 작업은 도메인분류(fresh)지만 고치기 표(고치기 방식 · 바구니 변경 보기)에는 도메인분류가 없다.
+ * 도메인분류 탭이면: 화면을 처음 열 때(주소 탭을 적용한 뒤 · 목업 988 ~ 989)는 첫 고칠 행의 종류, 없으면 단어.
+ * 사용자가 작성 방식 · 바구니 보기를 바꿀 때(목업 864 · 922)는 단어.
+ */
+export function editTabOf(tab: GridKind, edit: readonly EditRow[], opening: boolean): GridKind {
+  if (tab !== 'class') return tab;
+  return (opening ? edit[0]?.k : undefined) ?? 'word';
+}
 const t = (s: unknown) => String(s ?? '').trim();
 export const split = (s: string | undefined) =>
   String(s ?? '')

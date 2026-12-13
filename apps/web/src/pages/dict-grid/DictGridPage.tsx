@@ -88,6 +88,7 @@ import {
   type GridKind,
   type GridRow,
   type GridState,
+  editTabOf,
   WORD_RETRY_MS,
   type Lookup,
   type Mode,
@@ -208,7 +209,7 @@ function DictGridInner() {
     const tb = tabOfParam(qs0.get('tab'));
     if (tb) s.tab = tb;
     // 도메인분류는 고치기에서 쓰지 않는다 — 첫 고칠 행의 종류, 없으면 단어 탭(목업 989)
-    if (s.mode === 'edit' && s.tab === 'class') s.tab = s.edit[0]?.k ?? 'word';
+    if (s.mode === 'edit') s.tab = editTabOf(s.tab, s.edit, true);
     return s;
   });
   const SR = useRef(S);
@@ -596,30 +597,41 @@ function DictGridInner() {
     for (const x of need) if (x.kind !== 'class') await detailOf(x.id!, x.kind);
     return bkSetOf(b.items, b.at, view, details.current);
   };
-  // 바구니 표의 변경 보기에는 도메인분류가 없다 — 도메인분류 탭이면 단어 탭으로(목업 enterBasket 864)
-  const toBkTab = (s: GridState) => {
-    if (s.bk?.view === 'edit' && s.tab === 'class') s.tab = 'word';
+  // 바구니 표의 변경 보기에는 도메인분류가 없다 — 도메인분류 탭이면 단어 탭으로(목업 enterBasket 864).
+  // 처음 열 때 주소 탭이 있으면 그 탭을 다시 적용하고 첫 변경 행 종류로(목업 987 ~ 989 · F-1343 — 변경 행을 읽은 뒤에 정한다)
+  const bkTabOf = (tab: GridKind, bk: BkSet | null, urlTab?: GridKind | null): GridKind => {
+    const t = urlTab || tab;
+    return bk?.view === 'edit' ? editTabOf(t, bk.edit, !!urlTab) : t;
   };
-  const enterBasket = (force: boolean, then?: () => void) => {
+  // 처음 열 때(urlTab이 undefined가 아님) 변경 보기면 찾기 종류도 그 탭으로(목업 990)
+  const bkQk = (tab: GridKind, bk: BkSet | null, urlTab: GridKind | null | undefined) => {
+    if (urlTab === undefined || bk?.view !== 'edit' || tab === 'class') return;
+    setQk(tab === 'entity-term' ? 'entity' : tab);
+  };
+  const enterBasket = (force: boolean, then?: () => void, urlTab?: GridKind | null) => {
     const b = basketSnapshot(me.id);
     const cur = SR.current.bk;
     // 이 함수는 세대를 올리지 않는다 — 화면이 처음 열릴 때도 스스로 부른다(R2-04). 사용자가 부른 자리(setMode · [다시 불러오기])가 올린다
     if (!force && cur && cur.at === b.at) {
+      const tab = bkTabOf(SR.current.tab, cur, urlTab);
       sysMutate((s) => {
         s.mode = 'basket';
-        toBkTab(s);
+        s.tab = tab;
       });
+      bkQk(tab, cur, urlTab);
       return then?.();
     }
     const g = gen.current;
     void loadBk(cur?.view).then((B) => {
       // 읽는 사이 작성 방식을 바꿨거나 값을 넣었으면 늦은 답은 버린다(TPG6F04-04)
       if (!alive.current || g !== gen.current) return;
+      const tab = bkTabOf(SR.current.tab, B, urlTab);
       sysMutate((s) => {
         s.bk = B;
         s.mode = 'basket';
-        toBkTab(s);
+        s.tab = tab;
       });
+      bkQk(tab, B, urlTab);
       then?.();
     });
   };
@@ -628,7 +640,7 @@ function DictGridInner() {
   useEffect(() => {
     if (bkOnce.current) return;
     bkOnce.current = true;
-    if (S.mode === 'basket') enterBasket(qs0.get('mode') === 'basket');
+    if (S.mode === 'basket') enterBasket(qs0.get('mode') === 'basket', undefined, tabOfParam(qs0.get('tab')));
   }, []);
 
   /* ---- 찾기(고치기 방식) ---- */
@@ -1276,7 +1288,7 @@ function DictGridInner() {
     hidePaste();
     if (m === 'basket') return enterBasket(false);
     // 도메인분류는 이 화면에서 고치지 않는다 — 고치기로 가면 단어 탭부터(목업 922)
-    const tab = m === 'edit' && cur.tab === 'class' ? 'word' : cur.tab;
+    const tab = m === 'edit' ? editTabOf(cur.tab, cur.edit, false) : cur.tab;
     mutate((s) => { // 사용자 동작: 작성 방식 버튼
       s.mode = m;
       s.tab = tab;
@@ -1619,7 +1631,7 @@ function DictGridInner() {
                         v !== B.view &&
                         mutate((s) => { // 사용자 동작: 바구니 보기(추가 · 변경) 전환
                           s.bk!.view = v;
-                          if (v === 'edit' && s.tab === 'class') s.tab = 'word';
+                          if (v === 'edit') s.tab = editTabOf(s.tab, s.bk!.edit, false);
                         })
                       }
                     >

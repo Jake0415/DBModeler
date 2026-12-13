@@ -28,8 +28,8 @@ export function rawCodeOf(e: ApiError): string | null {
   return typeof e.detail.received === 'string' ? e.detail.received : null;
 }
 
-/** domain code의 문구 — 자리 값은 detail의 글자 · 숫자, 모자라면 서버 message */
-function domainText(e: ApiError): string {
+/** domain code의 문구 — 자리 값은 detail의 글자 · 숫자, 모자라면 서버 message(같은 문구 표로 만든 글 · F-1344) */
+export function domainText(e: ApiError): string {
   const params: Record<string, string | number> = {};
   if (isRecord(e.detail)) for (const [k, v] of Object.entries(e.detail)) if (typeof v === 'string' || typeof v === 'number') params[k] = v;
   try {
