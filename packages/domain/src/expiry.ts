@@ -30,6 +30,14 @@ export const EXPIRY_NOTICE_DAYS: readonly number[] = Object.freeze([30, 7, 1]);
 export type ExpiryJobPayload = Record<string, never>;
 /** 작업 결과(로그 한 줄) */
 export interface ExpiryJobResult { job: ExpiryJobName; at: string; count: number }
+/**
+ * 사용 기한 만료 날짜 비교 규칙 — 한 곳(TP4301-09). until(date) = **쓸 수 있는 마지막 날**(KST). 오늘(KST) > until 이면 지남(rules ssoAccountState와 같음).
+ * 다시 처리: 처리 표시 expired_at이 없거나, **처리한 날(KST) ≤ until**(처리 뒤 기한을 늘렸다가 다시 지남). 같은 날 다시 돌리면 처리한 날 > until이라 0건.
+ * worker(303) iam.users_expire는 이 조건을 그대로 쓴다 — $1 = 오늘(KST, YYYY-MM-DD · domain kstDate). 문서(05 §4-13) · 스키마 주석 · 통합 시험이 같은 식.
+ */
+export const USERS_EXPIRE_WHERE = "until < $1::date and (expired_at is null or (expired_at at time zone 'Asia/Seoul')::date <= until)";
+/** KST 날짜(YYYY-MM-DD) */
+export const kstDate = (now: Date): string => new Date(now.getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 /** 사용 기한 만료 감사 동작 이름(목업 settings 517줄 ‘기한 만료’ 표시와 같은 말) */
 export const USER_EXPIRED_AUDIT_ACT = '사용 기한 만료';
 /**

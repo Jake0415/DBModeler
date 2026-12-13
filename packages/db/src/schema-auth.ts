@@ -100,9 +100,9 @@ export const ssoFlows = iam.table(
   (t) => [
     index('sso_flows_expires_idx').on(t.expiresAt),
     check('sso_flows_protocol_ck', sql`${t.protocol} in ${list(SSO_PROTOCOLS_DB)}`),
-    check('sso_flows_expires_ck', sql`${t.expiresAt} > ${t.createdAt} and ${t.expiresAt} <= ${t.createdAt} + interval '1 hour'`),
+    check('sso_flows_expires_ck', sql`${t.expiresAt} > ${t.createdAt} and ${t.expiresAt} <= ${t.createdAt} + interval '600 seconds'`),
     check('sso_flows_return_ck', sql`char_length(${t.returnTo}) <= 300 and left(${t.returnTo}, 1) = '/' and substr(${t.returnTo}, 2, 1) <> '/' and position(chr(92) in ${t.returnTo}) = 0`),
-    check('sso_flows_oidc_ck', sql`${t.protocol} <> 'oidc' or (${t.nonceHash} is not null)`),
+    check('sso_flows_oidc_ck', sql`${t.protocol} <> 'oidc' or (${t.nonceHash} is not null and (${t.pkceVerifier} is not null or ${t.consumedAt} is not null))`),
     check('sso_flows_saml_ck', sql`${t.protocol} <> 'saml' or ${t.requestId} is not null`),
   ],
 );

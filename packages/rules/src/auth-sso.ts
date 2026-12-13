@@ -1,5 +1,5 @@
 import {
-  AUTH_MODE_LABEL, isSecretRef, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL,
+  AUTH_MODE_LABEL, oidcCallbackUrl, SECRETS_DIR_ENV, secretRefScope, secretsDirFromEnv, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL, SSO_PUBLIC_URL_ENV,
   type AuthMode, type AuthOptions, type PwChangeReason, type SsoFailReason, type SsoProtocol, type SsoProviderConfig,
 } from '@neodb/domain';
 
@@ -27,8 +27,15 @@ export const authPolicyAuditWhy = (prev: AuthMode, next: { mode: AuthMode; sso: 
   `${AUTH_MODE_LABEL[prev]} → ${AUTH_MODE_LABEL[next.mode]}${next.mode !== 'local' && next.sso ? ` · ${SSO_PROTOCOL_LABEL[next.sso.protocol]}` : ''}`;
 
 // ---- 비상 로그인
-export interface BreakGlassUser { id: string; status: 'active' | 'stopped' | 'locked'; roles: readonly string[]; auth: 'local' | 'sso'; hasPassword: boolean }
-export type BreakGlassDeny = 'not_admin' | 'not_active' | 'sso_account' | 'no_password' | 'network';
+/**
+ * 비상 로그인 판정에 쓰는 계정 값(D-136 ①). until = 사용 기한(쓸 수 있는 마지막 날, KST YYYY-MM-DD · 없으면 null), pwTemp = 임시 비밀번호(변경 전용 세션만 나옴),
+ * lockUntil = 실패 잠금이 풀리는 때(지금보다 뒤면 잠김). status 'locked'는 관리자 잠금.
+ */
+export interface BreakGlassUser {
+  id: string; status: 'active' | 'stopped' | 'locked'; roles: readonly string[]; auth: 'local' | 'sso'; hasPassword: boolean;
+  until: string | null; pwTemp: boolean; lockUntil: Date | string | null;
+}
+export type BreakGlassDeny = 'not_admin' | 'stopped' | 'locked' | 'account_expired' | 'temp_password' | 'sso_account' | 'no_password' | 'network';
 
 const ipv4 = (s: string): number | null => {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
@@ -51,19 +58,32 @@ export function ipAllowed(ip: string | null, nets: readonly string[]): boolean {
     return ((a & mask) >>> 0) === ((b & mask) >>> 0);
   });
 }
-/** 비상 로그인 자격(ux/14 83 · 103줄 · 설계 §13.6) — 사용 중 Admin · ID · 비밀번호 계정 · 허용 접속 경로. 거절은 모두 403 AUTH_SSO_ONLY(이유는 감사에만) */
-export function breakGlassCheck(u: BreakGlassUser, nets: readonly string[], ip: string | null): { ok: true } | { ok: false; why: BreakGlassDeny } {
+/**
+ * 비상 로그인 자격(ux/14 83 · 103줄 · 설계 §13.6, D-136 ①) — **지정 관리자 = 인증 방식이 ID · 비밀번호(local)인 Admin**(목업 settings 569줄 판정과 같음 —
+ * SSO만 모드에서 Admin 계정을 local로 남기는 것이 곧 지정). 실제로 로그인할 수 있어야 센다: 중지 · 잠김(관리자 잠금 · 실패 잠금 시간 안) · 사용 기한 지남 ·
+ * 임시 비밀번호(변경 전용 세션만 나옴)는 자격 없음. 허용 접속 경로(nets)는 빈 목록 = 제한 없음(설정 — 운영 기본값은 P6, F-1375).
+ * 2단계 인증은 제품에 없다(F-1375 — 사유 필수 · 감사 · 다른 Admin 경보로 대신). 거절은 모두 403 AUTH_SSO_ONLY(이유는 감사에만).
+ * now = 지금, today = 오늘(KST YYYY-MM-DD — until과 비교, ssoAccountState와 같은 규칙).
+ */
+export function breakGlassCheck(u: BreakGlassUser, nets: readonly string[], ip: string | null, now: Date, today: string): { ok: true } | { ok: false; why: BreakGlassDeny } {
   if (!u.roles.includes('admin')) return { ok: false, why: 'not_admin' };
-  if (u.status !== 'active') return { ok: false, why: 'not_active' };
+  if (u.status === 'stopped') return { ok: false, why: 'stopped' };
+  if (u.status === 'locked' || (u.lockUntil !== null && ms(u.lockUntil) > now.getTime())) return { ok: false, why: 'locked' };
+  if (u.until !== null && u.until < today) return { ok: false, why: 'account_expired' };
   if (u.auth !== 'local') return { ok: false, why: 'sso_account' };
   if (!u.hasPassword) return { ok: false, why: 'no_password' };
+  if (u.pwTemp) return { ok: false, why: 'temp_password' };
   if (!ipAllowed(ip, nets)) return { ok: false, why: 'network' };
   return { ok: true };
 }
 /** 비상 로그인할 수 있는 Admin(접속 경로는 로그인 때 본다) */
-export const breakGlassAdmins = (users: readonly BreakGlassUser[]): string[] => users.filter((u) => breakGlassCheck(u, [], null).ok).map((u) => u.id);
-/** SSO만으로 바꿀 수 있는가(목업 settings 569줄) — 저장 트랜잭션 안에서 다시 본다(ux/14 104줄). 아니면 409 CONFLICT_STATE(no_break_glass_admin) */
-export const canUseSsoOnly = (users: readonly BreakGlassUser[]): boolean => breakGlassAdmins(users).length > 0;
+export const breakGlassAdmins = (users: readonly BreakGlassUser[], now: Date, today: string): string[] =>
+  users.filter((u) => breakGlassCheck(u, [], null, now, today).ok).map((u) => u.id);
+/**
+ * SSO만으로 바꿀 수 있는가(목업 settings 569줄) — 저장 트랜잭션 안에서 Admin 사용자 행을 잠그고 다시 읽어 본다(ux/14 104줄).
+ * 아니면 409 CONFLICT_STATE(no_break_glass_admin). 기한 지난 · 임시 비밀번호 · 잠긴 · 중지된 Admin만 남으면 바꿀 수 없다.
+ */
+export const canUseSsoOnly = (users: readonly BreakGlassUser[], now: Date, today: string): boolean => breakGlassAdmins(users, now, today).length > 0;
 
 // ---- 비밀번호 기한 · 세션
 const DAY = 86400000;
@@ -101,14 +121,19 @@ export function ssoFlowCheck(flow: { expiresAt: Date | string; consumedAt: Date 
 }
 /**
  * 계정 연결(설계 §13.6 — 발급자 + 불변 식별자). linkedUserId = iam.sso_links(issuer, subject)로 찾은 계정.
- * 연결이 없으면 연결 클레임 값(idClaim — 이메일 아님)과 로그인 ID가 같은 계정(claimUser)을 처음 한 번 연결한다 —
+ * 연결이 없으면 연결 클레임 값(idClaim — 이메일 아님)과 로그인 ID가 같은 계정(claimUser)을 처음 한 번 연결한다 — **그 계정의 인증 방식이 SSO일 때만**(D-136 ②:
+ * 관리자가 SSO용으로 만든 계정. 클레임은 IdP 쪽에서 바뀌고 재할당될 수 있으므로 local · 비밀번호 계정에 자동으로 붙이지 않는다 → local_account).
+ * local 계정은 관리자가 연결 행(iam.sso_links (issuer, subject) — 미리 넣은 연결 키)을 넣어 둔 경우만 linkedUserId로 들어온다.
  * 그 계정이 같은 발급자의 다른 식별자와 이미 연결돼 있으면 거절(link_conflict — IdP 쪽 ID 재사용으로 남의 계정에 붙지 않게).
  */
-export type SsoLinkDecision = { kind: 'login'; userId: string } | { kind: 'link'; userId: string } | { kind: 'fail'; reason: Extract<SsoFailReason, 'no_subject' | 'unlinked' | 'link_conflict'> };
-export function ssoLinkDecision(i: { subject: string; linkedUserId: string | null; claimUser: { id: string; linkedSubject: string | null } | null }): SsoLinkDecision {
+export type SsoLinkDecision =
+  | { kind: 'login'; userId: string } | { kind: 'link'; userId: string }
+  | { kind: 'fail'; reason: Extract<SsoFailReason, 'no_subject' | 'unlinked' | 'local_account' | 'link_conflict'> };
+export function ssoLinkDecision(i: { subject: string; linkedUserId: string | null; claimUser: { id: string; auth: 'local' | 'sso'; linkedSubject: string | null } | null }): SsoLinkDecision {
   if (!i.subject) return { kind: 'fail', reason: 'no_subject' };
   if (i.linkedUserId) return { kind: 'login', userId: i.linkedUserId };
   if (!i.claimUser) return { kind: 'fail', reason: 'unlinked' };
+  if (i.claimUser.auth !== 'sso') return { kind: 'fail', reason: 'local_account' };
   if (i.claimUser.linkedSubject !== null && i.claimUser.linkedSubject !== i.subject) return { kind: 'fail', reason: 'link_conflict' };
   return { kind: 'link', userId: i.claimUser.id };
 }
@@ -122,24 +147,41 @@ export function ssoAccountState(u: { status: 'active' | 'stopped' | 'locked'; un
 /** 공급자 설정 칸 중 비울 수 있는 것(환경 변수로 채움) */
 type FillKey = keyof typeof SSO_ENV_KEYS;
 const FILL_ORDER: readonly FillKey[] = ['issuer', 'clientId', 'spEntityId', 'certRef', 'clientSecretRef', 'idClaim'];
-const REQUIRED: Readonly<Record<SsoProtocol, readonly FillKey[]>> = { saml: ['issuer', 'certRef'], oidc: ['clientId', 'clientSecretRef'] };
+/** 프로토콜마다 있어야 하는 칸(TP4301-03) — SAML: 발급자 · 인증서 참조 · SP entityID(Audience 검증), OIDC: 발급자(비우면 IdP 주소) · 클라이언트 ID · 비밀값 참조. IdP 주소는 본문 필수 */
+const REQUIRED: Readonly<Record<SsoProtocol, readonly FillKey[]>> = { saml: ['issuer', 'spEntityId', 'certRef'], oidc: ['issuer', 'clientId', 'clientSecretRef'] };
+export type SsoConfigMissing = FillKey | 'callbackUrl';
 /**
  * 쓸 공급자 설정 = DB 값 + 비운 칸은 환경 변수(SSO_ENV_KEYS). 인증서 · 비밀값 파일 환경 변수는 절대 경로를 file: 참조로 바꾼다.
- * OIDC 발급자를 비우면 IdP 주소. 모자라거나 틀린 칸이 있으면 ok false(시작 · 돌아오기는 실패 원인 idp_error로 — 설정 문제는 감사 · 로그에).
+ * 비밀값 참조는 범위 안이어야 한다(domain secretRefScope — 비밀 폴더 NEODB_SECRETS_DIR 아래 파일 · 정해진 환경 변수 이름, D-136 ③).
+ * OIDC 발급자를 비우면 IdP 주소, 돌아오기 주소(redirect_uri) = NEODB_PUBLIC_URL + 콜백 경로(domain oidcCallbackUrl) — 없으면 callbackUrl이 모자람.
+ * 모자라거나 틀린 칸이 있으면 ok false — 저장(PUT /auth/policy)은 409 sso_config_incomplete(ssoPolicySaveCheck), 시작 · 돌아오기는 500 · idp_error(설정 문제는 로그에).
  */
-export function effectiveSsoProvider(cfg: SsoProviderConfig, env: Readonly<Record<string, string | undefined>>): { ok: true; provider: SsoProviderConfig } | { ok: false; missing: FillKey[] } {
+export function effectiveSsoProvider(
+  cfg: SsoProviderConfig, env: Readonly<Record<string, string | undefined>>,
+): { ok: true; provider: SsoProviderConfig; callbackUrl: string | null } | { ok: false; missing: SsoConfigMissing[] } {
   const out: SsoProviderConfig = { ...cfg };
   const bad: FillKey[] = [];
+  const dir = secretsDirFromEnv(env[SECRETS_DIR_ENV]);
   for (const k of FILL_ORDER) {
     if (out[k] === null) {
       const raw = env[SSO_ENV_KEYS[k]]?.trim();
       if (raw) out[k] = (k === 'certRef' || k === 'clientSecretRef') && raw.startsWith('/') ? `file:${raw}` : raw;
     }
     const v = out[k];
-    if (v !== null && (k === 'certRef' || k === 'clientSecretRef') && !isSecretRef(v)) bad.push(k);
+    if (v !== null && (k === 'certRef' || k === 'clientSecretRef') && secretRefScope(v, dir) !== 'ok') bad.push(k);
     else if (v !== null && k === 'idClaim' && SSO_FORBIDDEN_ID_CLAIMS.includes(v.toLowerCase())) bad.push(k);
   }
   if (out.protocol === 'oidc' && out.issuer === null) out.issuer = out.entryUrl;
-  const missing = FILL_ORDER.filter((k) => bad.includes(k) || (REQUIRED[out.protocol].includes(k) && out[k] === null));
-  return missing.length ? { ok: false, missing } : { ok: true, provider: out };
+  const missing: SsoConfigMissing[] = FILL_ORDER.filter((k) => bad.includes(k) || (REQUIRED[out.protocol].includes(k) && out[k] === null));
+  const callbackUrl = out.protocol === 'oidc' ? oidcCallbackUrl(env[SSO_PUBLIC_URL_ENV]) : null;
+  if (out.protocol === 'oidc' && callbackUrl === null) missing.push('callbackUrl');
+  return missing.length ? { ok: false, missing } : { ok: true, provider: out, callbackUrl };
+}
+/**
+ * 인증 방식 저장 때 설정 완전성(TP4301-03) — SSO를 쓰는 모드(both · sso)로 저장하려면 저장할 공급자 설정 + 환경 변수로 effectiveSsoProvider가 ok여야 한다.
+ * 아니면 아무것도 바꾸지 않고 409 CONFLICT_STATE(detail.reason sso_config_incomplete). ID만(local)은 보지 않는다(로그인할 수 없는 SSO를 켜지 않게).
+ */
+export function ssoPolicySaveCheck(body: { mode: AuthMode; sso: SsoProviderConfig | null }, env: Readonly<Record<string, string | undefined>>): 'ok' | 'sso_config_incomplete' {
+  if (body.mode === 'local') return 'ok';
+  return body.sso && effectiveSsoProvider(body.sso, env).ok ? 'ok' : 'sso_config_incomplete';
 }

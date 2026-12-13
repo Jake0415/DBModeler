@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
-import { ACTOR_EXEMPT_OPERATIONS, AUTH_MODES, MAIL_TEST_TOAST, parseAuthPolicy, parseBreakGlass, parseOrgMail, SMTP_SECURITY, SSO_PROTOCOLS } from '@neodb/domain';
+import { ACTOR_EXEMPT_OPERATIONS, AUTH_MODES, AUTH_POLICY_CONFLICT_TEXT, MAIL_TEST_TOAST, ssoReturnHtml, SSO_RETURN_HEADERS, SSO_START_HEADERS, parseAuthPolicy, parseBreakGlass, parseOrgMail, SMTP_SECURITY, SSO_PROTOCOLS } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -94,6 +94,22 @@ describe('T-P4-301 로그인 화면 · SSO 흐름', () => {
     }
     expect(saml.requestBody!.content).toHaveProperty('application/x-www-form-urlencoded');
   });
+  it('[BH-login-022] 돌아오기 HTML — 출력 직전 경로 재확인 · 속성 인코딩(domain ssoReturnHtml) · Cache-Control no-store · Referrer-Policy no-referrer, 시작도 no-store(TP4301-05)', () => {
+    const saml = ops.authSsoSamlAcs!, oidc = ops.authSsoOidcCallback!, start = ops.authSsoStart!;
+    for (const o of [saml, oidc]) {
+      for (const w of ['ssoReturnHtml', '출력 직전', '속성 인코딩', 'SSO_RETURN_HEADERS']) expect(o.description, w).toContain(w);
+      expect(o.responses['200']!.headers, o.operationId).toMatchObject({ 'Cache-Control': { schema: { const: SSO_RETURN_HEADERS['Cache-Control'] } }, 'Referrer-Policy': { schema: { const: SSO_RETURN_HEADERS['Referrer-Policy'] } } });
+      const ex = String(o.responses['200']!.content!['text/html']!.example);
+      const target = /url=([^"]*)">$/.exec(ex)![1]!.replaceAll('&amp;', '&');
+      expect(ex).toBe(ssoReturnHtml(target));
+    }
+    expect(start.responses['200']!.headers).toMatchObject({ 'Cache-Control': { schema: { const: SSO_START_HEADERS['Cache-Control'] } } });
+    expect(start.description).toContain('SSO_START_HEADERS');
+  });
+  it('첫 SSO 연결은 SSO 계정만 · UserInfo sub = 검증된 ID 토큰 sub(TP4301-02)', () => {
+    for (const o of [ops.authSsoSamlAcs!, ops.authSsoOidcCallback!]) expect(o.description, o.operationId).toContain('local_account');
+    for (const w of ['oidcUserInfoSubOk', 'subject_mismatch', '검증된 ID 토큰 sub']) expect(ops.authSsoOidcCallback!.description, w).toContain(w);
+  });
   it('[BH-login-024][BH-login-025][BH-login-026][BH-login-027] 비상 로그인 — 사유 필수 · 비밀번호 먼저 · 자격 없으면 AUTH_SSO_ONLY · 감사 · outbox 공지 같은 트랜잭션', () => {
     const o = ops.authBreakGlass!;
     expect(o['x-errors']).toEqual(expect.arrayContaining(['AUTH_SSO_ONLY', 'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_STOPPED', 'VALIDATION_REQUIRED_INPUT', 'CONFLICT_STATE', 'SERVER_AUDIT_FAILED']));
@@ -129,6 +145,17 @@ describe('T-P4-301 인증 방식 · 메일 설정 — 비밀값은 참조만', (
     expect(examplesOf(o, '400').find(([n]) => n === 'ssoUrl')![1].value.message).toBe('SSO를 쓰려면 IdP 주소를 입력하세요');
     for (const w of ['canUseSsoOnly', '트랜잭션 안에서', '인증 방식 변경', 'authPolicyAuditWhy']) expect(o.description, w).toContain(w);
   });
+  it('[BH-login-020] 지정 관리자 · 허용망 · 2단계 인증 — 계약 설명(D-136 ① · F-1375) · SSO 설정이 모자라면 409 sso_config_incomplete(TP4301-03)', () => {
+    const o = ops.authUpdatePolicy!, bg = ops.authBreakGlass!;
+    for (const w of ['local 인증 Admin', '빈 목록 = 제한 없음', '2단계 인증 없음', 'F-1375', '사용 기한 지남', '임시 비밀번호', '잠김']) expect(bg.description, w).toContain(w);
+    for (const w of ['사용 기한 지남', '임시 비밀번호', '잠김', 'ssoPolicySaveCheck', 'spEntityId', 'NEODB_PUBLIC_URL']) expect(o.description, w).toContain(w);
+    const c = examplesOf(o, '409').find(([n]) => n === 'ssoConfigIncomplete')![1].value;
+    expect(c).toEqual({ code: 'CONFLICT_STATE', message: AUTH_POLICY_CONFLICT_TEXT.sso_config_incomplete, detail: { reason: 'sso_config_incomplete' } });
+  });
+  it('비밀값 참조 범위 — 비밀 폴더(NEODB_SECRETS_DIR) 아래 파일 · 정해진 환경 변수 이름만(D-136 ③ · TP4301-04)', () => {
+    for (const o of [ops.authUpdatePolicy!, ops.orgUpdateMail!]) for (const w of ['secretRefScope', 'NEODB_SECRETS_DIR', 'NEODB_SECRET_', 'SMTP_PASSWORD']) expect(o.description, `${o.operationId} ${w}`).toContain(w);
+    expect(DOC.info.description).toContain('secretRefScope');
+  });
   it('[F-779] 메일 설정 — 본문 = domain parseOrgMail · 비밀번호 칸 없음(참조만) · 테스트 발송 202 · 꺼져 있으면 409 mail_off', () => {
     const body = { host: 'mail.kda.go.kr', port: 587, security: 'starttls', from: 'neodb@kda.go.kr', user: 'neodb', passwordRef: 'env:SMTP_PASSWORD' };
     expect(valid('OrgMailBody', body)).toBe(true);
@@ -142,6 +169,16 @@ describe('T-P4-301 인증 방식 · 메일 설정 — 비밀값은 참조만', (
     expect(Object.keys(t.responses)).toContain('202');
     expect(examplesOf(t, '409').find(([n]) => n === 'mailOff')![1].value.detail).toEqual({ reason: 'mail_off' });
     expect(t.description).toContain(MAIL_TEST_TOAST);
+  });
+  it('[F-779] 테스트 발송은 Idempotency-Key — 같은 키 재시도는 처음 넣은 줄을 그대로(TP4301-07)', () => {
+    const t = ops.orgTestMail!;
+    expect(t.parameters!.map((p) => p.$ref)).toEqual(expect.arrayContaining(['#/components/parameters/IdempotencyKey', '#/components/parameters/ActorId']));
+    expect(t['x-errors']).toContain('VALIDATION_REQUIRED_INPUT');
+    expect(examplesOf(t, '400').find(([n]) => n === 'idem')![1].value).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'Idempotency-Key' });
+    for (const w of ['mailTestRef', 'Idempotency-Key', '처음 넣은 줄']) expect(t.description, w).toContain(w);
+  });
+  it('SSO 흐름 · 재생 막기 기록 보관 — 소비 · 만료 행 지우는 때 · sso_seen 보관 기간(TP4301-06)', () => {
+    for (const w of ['pkce_verifier', '지운다', 'sso_seen', '보관']) expect(ops.authSsoStart!.description + ops.authSsoSamlAcs!.description, w).toContain(w);
   });
   it('[BH-_shell-061][BH-login-029] /auth/me · 로그인 응답에 더하는 칸 — 세션 남은 시간 · 비밀번호 바꾸기 이유 · 기한 일수(앱 문서 대상)', () => {
     expect(S.MeAuthFields!['x-adds-to']).toEqual(['openapi.json#/components/schemas/Me']);

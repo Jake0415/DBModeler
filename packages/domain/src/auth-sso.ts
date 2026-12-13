@@ -39,6 +39,57 @@ export const SECRET_REF_RE = /^(?:file:(?!.*\/\.\.(?:\/|$))\/[A-Za-z0-9._\-/]{1,
 export const isSecretRef = (v: unknown): v is string => typeof v === 'string' && v.length <= AUTH_POLICY_LIMITS.secretRef && SECRET_REF_RE.test(v) && v !== 'file:/';
 
 /**
+ * 비밀값 참조 범위(D-136 ③ · TP4301-04) — 형식(isSecretRef)만으로는 프로세스가 읽을 수 있는 아무 파일 · 환경 변수를 가리킬 수 있다. 그래서
+ * `file:`은 설치 때 정한 비밀 폴더(환경 변수 NEODB_SECRETS_DIR, 기본 /run/secrets) **아래 파일만**(경로 정규화 뒤 확인 — `..` · 폴더 밖 · 폴더 자체 거절),
+ * `env:`은 정해진 이름만(NEODB_SECRET_ · NEODB_SSO_로 시작 또는 SMTP_PASSWORD). SSO(인증서 · 클라이언트 비밀값) · SMTP(비밀번호)가 같은 함수를 쓴다.
+ * 저장(parseAuthPolicy · parseOrgMail) · 환경 변수로 채움(rules effectiveSsoProvider) · 읽기 직전(api · worker) 모두 이것으로 본다.
+ * 바로가기(심볼릭 링크)는 순수 함수가 풀 수 없다 — 읽는 쪽이 실제 경로(fs.realpath)를 구한 뒤 secretFileInside로 다시 확인하고, 밖이면 읽지 않는다.
+ */
+export const SECRETS_DIR_ENV = 'NEODB_SECRETS_DIR';
+export const SECRETS_DIR_DEFAULT = '/run/secrets';
+export const SECRET_ENV_PREFIXES: readonly string[] = Object.freeze(['NEODB_SECRET_', 'NEODB_SSO_']);
+export const SECRET_ENV_NAMES: readonly string[] = Object.freeze(['SMTP_PASSWORD']);
+/** POSIX 절대 경로 정규화(`.` · 빈 칸 · `..` 풀기) — 루트 위로 올라가거나 절대 경로가 아니면 null */
+export function normalizeAbsPath(p: string): string | null {
+  if (!p.startsWith('/')) return null;
+  const out: string[] = [];
+  for (const seg of p.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (!out.length) return null;
+      out.pop();
+    } else out.push(seg);
+  }
+  return `/${out.join('/')}`;
+}
+/** 비밀 폴더 설정값 — 비었거나 절대 경로가 아니거나 루트면 기본값 */
+export function secretsDirFromEnv(raw: string | undefined): string {
+  const n = raw?.trim() ? normalizeAbsPath(raw.trim()) : null;
+  return n && n !== '/' ? n : SECRETS_DIR_DEFAULT;
+}
+/** 정규화한 경로가 비밀 폴더 아래 파일인가(폴더 자체 · 이름이 비슷한 옆 폴더(/run/secrets2)는 아님) */
+export function secretFileInside(path: string, secretsDir: string): boolean {
+  const p = normalizeAbsPath(path);
+  const d = normalizeAbsPath(secretsDir);
+  return !!p && !!d && d !== '/' && p !== d && p.startsWith(`${d}/`);
+}
+export const secretEnvAllowed = (name: string): boolean => SECRET_ENV_NAMES.includes(name) || SECRET_ENV_PREFIXES.some((x) => name.startsWith(x) && name.length > x.length);
+export type SecretRefScope = 'ok' | 'format' | 'outside_dir' | 'env_name';
+/** 참조 범위 판정 — format = 참조 모양 아님(값 · 상대 경로), outside_dir = 비밀 폴더 밖 파일, env_name = 정해지지 않은 환경 변수 */
+export function secretRefScope(ref: unknown, secretsDir: string): SecretRefScope {
+  if (!isSecretRef(ref)) return 'format';
+  if (ref.startsWith('env:')) return secretEnvAllowed(ref.slice(4)) ? 'ok' : 'env_name';
+  return secretFileInside(ref.slice(5), secretsDir) ? 'ok' : 'outside_dir';
+}
+export const SECRET_REF_SCOPE_TEXT: Readonly<Record<Exclude<SecretRefScope, 'ok'>, string>> = {
+  format: '비밀값은 값이 아니라 참조(file:/… 또는 env:…)로 넣으세요',
+  outside_dir: '비밀값 파일은 설치 때 정한 비밀 폴더 아래 파일만 쓸 수 있습니다',
+  env_name: '환경 변수 참조는 NEODB_SECRET_ · NEODB_SSO_로 시작하는 이름이나 SMTP_PASSWORD만 쓸 수 있습니다',
+};
+/** 저장 본문 공통 검사 — 범위 밖이면 그 문구로 400 VALIDATION_FORMAT */
+export interface SecretScopeOpts { secretsDir?: string }
+
+/**
  * SSO 공급자 설정 — 화면(목업)은 프로토콜 · IdP 주소만 받는다. 나머지(발급자 · 클라이언트 id · 우리 쪽 SP entityID · 인증서 · 비밀값 참조 · 연결 클레임)는
  * 설치 때 정하는 값이라 비워 두면 서버가 환경 변수(SSO_ENV_KEYS)를 쓴다(rules effectiveSsoProvider).
  */
@@ -50,7 +101,7 @@ export interface SsoProviderConfig {
   issuer: string | null;
   /** OIDC client_id */
   clientId: string | null;
-  /** 우리 쪽 SP entityID(SAML Audience) */
+  /** 우리 쪽 SP entityID(SAML Audience) — SAML이면 필수(DB 값 또는 NEODB_SSO_SP_ENTITY_ID, TP4301-03 — 없으면 Audience를 검증할 수 없다) */
   spEntityId: string | null;
   /** SAML IdP 서명 인증서 — 참조만(file:/…) */
   certRef: string | null;
@@ -60,6 +111,15 @@ export interface SsoProviderConfig {
   idClaim: string | null;
 }
 /** 비워 둔 칸을 채우는 환경 변수 이름(302 · 306이 쓴다) */
+/** 우리 서비스의 바깥 주소(https://neodb.기관 — 끝 / 없음). OIDC 돌아오기 주소(redirect_uri) = 이것 + SSO_OIDC_CALLBACK_PATH. 없으면 OIDC 설정이 모자란 것(TP4301-03) */
+export const SSO_PUBLIC_URL_ENV = 'NEODB_PUBLIC_URL';
+export const SSO_OIDC_CALLBACK_PATH = '/api/v1/auth/sso/oidc/callback';
+export function oidcCallbackUrl(publicUrl: string | undefined): string | null {
+  const u = publicUrl?.trim().replace(/\/+$/, '');
+  if (!u || !/^https:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/.test(u)) return null;
+  const url = u + SSO_OIDC_CALLBACK_PATH;
+  return url.length <= AUTH_POLICY_LIMITS.url ? url : null;
+}
 export const SSO_ENV_KEYS = Object.freeze({
   issuer: 'NEODB_SSO_ISSUER', clientId: 'NEODB_SSO_CLIENT_ID', spEntityId: 'NEODB_SSO_SP_ENTITY_ID', certRef: 'NEODB_SSO_IDP_CERT_FILE',
   clientSecretRef: 'NEODB_SSO_CLIENT_SECRET_FILE', idClaim: 'NEODB_SSO_ID_CLAIM',
@@ -77,10 +137,11 @@ export interface AuthPolicy extends AuthPolicyBody {
 export interface AuthOptions { mode: AuthMode; protocol: SsoProtocol | null; protocolLabel: string | null }
 
 /** 인증 방식 저장 거절(409 CONFLICT_STATE detail.reason) */
-export const AUTH_POLICY_CONFLICTS = ['no_break_glass_admin'] as const;
+export const AUTH_POLICY_CONFLICTS = ['no_break_glass_admin', 'sso_config_incomplete'] as const;
 export type AuthPolicyConflict = (typeof AUTH_POLICY_CONFLICTS)[number];
 export const AUTH_POLICY_CONFLICT_TEXT: Readonly<Record<AuthPolicyConflict, string>> = {
   no_break_glass_admin: 'SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있을 때만 바꿀 수 있습니다',
+  sso_config_incomplete: '저장하지 않았습니다. SSO 설정이 모자랍니다. SAML은 발급자 · IdP 주소 · 인증서 참조 · SP entityID, OIDC는 발급자 · 클라이언트 ID · 비밀값 참조 · 돌아오기 주소가 있어야 합니다',
 };
 /** SSO 기능 상태 거절(409 CONFLICT_STATE detail.reason) — ID만 모드에서 SSO 시작 · SSO만이 아닌데 비상 로그인 */
 export const SSO_STATE_CONFLICTS = ['sso_off', 'break_glass_off'] as const;
@@ -107,7 +168,8 @@ function opt(o: Record<string, unknown>, key: string, max: number, ok: (v: strin
 export const IPV4_CIDR_RE = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\/(3[0-2]|[12]?\d))?$/;
 
 /** 인증 방식 저장 본문(설정 › 사용자 authbar — PUT /auth/policy). ID만이면 SSO 칸은 버린다 */
-export function parseAuthPolicy(body: unknown): OrgParsed<AuthPolicyBody> {
+/** opts.secretsDir = 비밀 폴더(secretsDirFromEnv) — 인증서 · 클라이언트 비밀값 참조 범위(D-136 ③) */
+export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgParsed<AuthPolicyBody> {
   if (!isObj(body) || !onlyKeys(body, ['mode', 'sso', 'breakGlassNets'])) return malformed;
   if (!(AUTH_MODES as readonly unknown[]).includes(body.mode)) return fmt('mode', '인증 방식은 ID · 비밀번호, + SSO 선택, SSO만 중 하나입니다');
   const mode = body.mode as AuthMode;
@@ -138,6 +200,10 @@ export function parseAuthPolicy(body: unknown): OrgParsed<AuthPolicyBody> {
   if (!certRef.ok) return certRef;
   const clientSecretRef = opt(s, 'clientSecretRef', L.secretRef, isSecretRef, 'sso.clientSecretRef');
   if (!clientSecretRef.ok) return clientSecretRef;
+  for (const [k, v] of [['certRef', certRef.value], ['clientSecretRef', clientSecretRef.value]] as const) {
+    const sc = v === null ? 'ok' : secretRefScope(v, opts.secretsDir ?? SECRETS_DIR_DEFAULT);
+    if (sc !== 'ok') return fmt(`sso.${k}`, SECRET_REF_SCOPE_TEXT[sc]);
+  }
   const idClaim = opt(s, 'idClaim', L.idClaim, (v) => /^[A-Za-z][A-Za-z0-9_:.\-/]*$/.test(v) && !SSO_FORBIDDEN_ID_CLAIMS.includes(v.toLowerCase()), 'sso.idClaim');
   if (!idClaim.ok) return idClaim;
   return {
@@ -197,12 +263,13 @@ export interface SsoStart { protocol: SsoProtocol; method: 'GET' | 'POST'; url: 
 /**
  * 돌아오기 실패 원인 — 감사(‘SSO 로그인 실패’)에만 남기고 화면에는 오류 ID만 보인다(원인을 드러내지 않음).
  * state · expired · replay = 흐름 행(없음 · 수명 지남 · 이미 씀), nonce · in_response_to = 요청과 응답 짝, signature · issuer · audience · assertion_expired = IdP 응답 검증,
- * no_subject = 불변 식별자 없음, unlinked = 연결된 계정 · 연결 클레임으로 찾을 계정 없음, link_conflict = 그 계정이 같은 발급자의 다른 식별자와 이미 연결됨,
+ * no_subject = 불변 식별자 없음, subject_mismatch = OIDC UserInfo sub가 검증된 ID 토큰 sub와 다름(oidcUserInfoSubOk), unlinked = 연결된 계정 · 연결 클레임으로 찾을 계정 없음,
+ * local_account = 연결 클레임으로 찾은 계정이 ID · 비밀번호(local) 계정이라 자동 연결하지 않음(D-136 ②), link_conflict = 그 계정이 같은 발급자의 다른 식별자와 이미 연결됨,
  * stopped · account_expired · locked = 계정 상태, mode_off = ID만 모드로 바뀜, idp_error = IdP가 오류로 돌려보냄.
  */
 export const SSO_FAIL_REASONS = [
   'mode_off', 'state', 'expired', 'replay', 'nonce', 'in_response_to', 'signature', 'issuer', 'audience', 'assertion_expired',
-  'no_subject', 'unlinked', 'link_conflict', 'stopped', 'account_expired', 'locked', 'idp_error',
+  'no_subject', 'subject_mismatch', 'unlinked', 'local_account', 'link_conflict', 'stopped', 'account_expired', 'locked', 'idp_error',
 ] as const;
 export type SsoFailReason = (typeof SSO_FAIL_REASONS)[number];
 /** 로그인 화면 쿼리 fail 값 — 중지 · 기한 만료는 그 문구(BH-login-023 — IdP가 본인 확인을 마친 뒤라 상태를 보여도 된다), 나머지는 실패 배너 */
@@ -228,6 +295,25 @@ export function ssoFailPath(r: SsoFailReason, errorId: string): string {
 export const RETURN_PATH_MAX = 300;
 export const isSafeReturnPath = (p: unknown): p is string =>
   typeof p === 'string' && p.length <= RETURN_PATH_MAX && /^\/(?![/\\])[^\s\\]*$/.test(p) && !/^\/login(?:[/?#]|$)/.test(p);
+
+/** OIDC UserInfo를 쓸 때 — UserInfo sub는 검증된 ID 토큰 sub와 정확히 같아야 한다(OpenID Connect Core §5.3.2, D-136 ②). 아니면 subject_mismatch */
+export const oidcUserInfoSubOk = (idTokenSub: unknown, userInfoSub: unknown): boolean =>
+  typeof idTokenSub === 'string' && idTokenSub.length > 0 && userInfoSub === idTokenSub;
+
+/**
+ * 돌아오기 응답 본문(200 text/html — TP4301-05). 302(api)는 본문을 이 함수로만 만들고 헤더는 SSO_RETURN_HEADERS를 그대로 붙인다.
+ * ① 이동할 곳은 출력 직전에 다시 확인 — 같은 출처 경로(isSafeReturnPath) 또는 실패 주소(ssoFailPath 모양)만, 아니면 '/'(javascript: · //다른 사이트 · 역슬래시 거절)
+ * ② HTML 속성 인코딩(& " ' < >) ③ 스크립트 없음(meta refresh만 — CSP 그대로).
+ */
+const SSO_FAIL_PATH_RE = /^\/login\?fail=(?:1|stopped|expired)&err=E-\d{8}-[A-Z0-9]{4,12}$/;
+export const ssoReturnTarget = (t: unknown): string => (isSafeReturnPath(t) || (typeof t === 'string' && SSO_FAIL_PATH_RE.test(t)) ? t : '/');
+export const htmlAttrEncode = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const ssoReturnHtml = (target: unknown): string => `<!doctype html><meta http-equiv="refresh" content="0;url=${htmlAttrEncode(ssoReturnTarget(target))}">`;
+/** 시작 응답 헤더 — 흐름 값(state · nonce가 담긴 IdP 주소)을 캐시에 남기지 않는다 */
+export const SSO_START_HEADERS: Readonly<Record<string, string>> = Object.freeze({ 'Cache-Control': 'no-store' });
+/** 돌아오기 응답 헤더 — 캐시 없음 · 다음 화면으로 갈 때 돌아오기 주소(code · state · SAMLResponse)를 Referer로 넘기지 않는다 */
+export const SSO_RETURN_HEADERS: Readonly<Record<string, string>> = Object.freeze({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
 
 // ---- 비밀번호 기한 · 세션 남은 시간(문구 = 목업)
 export const PW_CHANGE_REASONS = ['temp', 'expired'] as const;

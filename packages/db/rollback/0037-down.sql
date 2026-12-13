@@ -5,7 +5,7 @@
 -- 실행: docker exec -i neodb-dev-postgres psql -U neodb_owner -d <DB> -v ON_ERROR_STOP=1 < packages/db/rollback/0037-down.sql
 -- 한 트랜잭션 — 어느 단계든 실패하면 아무것도 바뀌지 않는다. **0037이 마지막으로 적용된 마이그레이션일 때만** 쓴다(0038 뒤면 그것부터 되돌린다).
 -- 새 토픽(auth.break_glass · org.admin_request) outbox 행이 남아 있으면 멈춘다 — 전달이 끝났으면 지운 뒤, 아니면 처리를 기다린 뒤 다시 실행한다.
--- 0037 = journal when 1797127597759 · migrations/0037_p4_301_auth.sql sha256 860033db01aefac8f5652cb0727df8f9cde4e634e719d65651153eb100450ed3
+-- 0037 = journal when 1797127597759 · migrations/0037_p4_301_auth.sql sha256 1c3ee23d96ecefe17bcdaeb2b2634b470fa9b4dafd78964b0c8ef36fa9a82b17
 BEGIN;
 LOCK TABLE "drizzle"."__drizzle_migrations" IN EXCLUSIVE MODE;
 DO $$
@@ -15,7 +15,7 @@ DECLARE
 	n bigint;
 BEGIN
 	SELECT created_at, hash INTO last_at, last_hash FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC, id DESC LIMIT 1;
-	IF last_at IS DISTINCT FROM 1797127597759 OR last_hash IS DISTINCT FROM '860033db01aefac8f5652cb0727df8f9cde4e634e719d65651153eb100450ed3' THEN
+	IF last_at IS DISTINCT FROM 1797127597759 OR last_hash IS DISTINCT FROM '1c3ee23d96ecefe17bcdaeb2b2634b470fa9b4dafd78964b0c8ef36fa9a82b17' THEN
 		RAISE EXCEPTION '마지막으로 적용된 마이그레이션이 0037이 아닙니다(created_at %, hash %) — 아무것도 바꾸지 않고 멈춥니다. 뒤의 마이그레이션부터 되돌리세요', last_at, last_hash;
 	END IF;
 	SELECT count(*) INTO n FROM "outbox"."events" WHERE "topic" IN ('auth.break_glass', 'org.admin_request');
@@ -33,6 +33,6 @@ ALTER TABLE "iam"."users" DROP COLUMN "expired_at";
 ALTER TABLE "outbox"."events" DROP CONSTRAINT "events_topic_ck";
 ALTER TABLE "outbox"."events" ADD CONSTRAINT "events_topic_ck" CHECK ("outbox"."events"."topic" in ('appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done'));
 -- 적용 기록에서 0037을 뺀다(다시 적용할 수 있게) — 위에서 확인한 0037 행만
-DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1797127597759 AND hash = '860033db01aefac8f5652cb0727df8f9cde4e634e719d65651153eb100450ed3';
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1797127597759 AND hash = '1c3ee23d96ecefe17bcdaeb2b2634b470fa9b4dafd78964b0c8ef36fa9a82b17';
 COMMIT;
 -- 뒤에 meta/_journal.json · meta/0037_snapshot.json · migrations/0037_p4_301_auth.sql을 저장소에서 빼야 같은 상태가 된다(git revert).

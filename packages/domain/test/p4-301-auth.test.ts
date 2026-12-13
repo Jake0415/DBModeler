@@ -5,6 +5,8 @@ import {
   isSsoErrorId, breakGlassOutbox, parseBreakGlassPayload, MAIL_RETRY, MAIL_STATUSES, MAIL_TOPICS, mailBizKey, NOTIFY_TOPICS, OUTBOX_TOPICS, parseAuthPolicy, parseBreakGlass, parseOrgMail, parseSmtpServer,
   pwDaysFromEnv, pwExpiredText, SESS_REV_CHANNEL, sessionKeepText, sessionWarnText, smtpSecurityFor, SSO_FAIL_BANNER, SSO_FAIL_REASONS, SSO_PROTOCOL_LABEL,
   SSO_PROTOCOLS, ssoErrorId, ssoFailPath, ssoFailReturn, PW_DAYS_ENV,
+  secretRefScope, secretsDirFromEnv, secretFileInside, normalizeAbsPath, SECRET_REF_SCOPE_TEXT, AUTH_POLICY_CONFLICTS, oidcUserInfoSubOk, oidcCallbackUrl,
+  ssoReturnHtml, ssoReturnTarget, SSO_START_HEADERS, SSO_RETURN_HEADERS, mailTestRef, sha256Hex, USERS_EXPIRE_WHERE, kstDate,
 } from '../src/index.js';
 
 /** T-P4-301 SSO · 메일 · 만료 계약(domain) — 행 구현은 302 · 303 · 304. 여기서는 값 · 문구 · 본문 검사만 본다 */
@@ -50,7 +52,7 @@ describe('T-P4-301 인증 정책 본문(parseAuthPolicy)', () => {
   it('[F-779] 비밀값은 참조만 — 인증서 · 클라이언트 비밀값 칸에 값을 넣으면 형식 오류(DB · 계약에 값을 두지 않는다)', () => {
     expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, certRef: 'MIIC...' } })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.certRef' });
     expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', entryUrl: 'https://idp', clientId: 'neodb', clientSecretRef: 's3cr3t' } })).toMatchObject({ ok: false, field: 'sso.clientSecretRef' });
-    expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', entryUrl: 'https://idp', clientId: 'neodb', clientSecretRef: 'env:NEODB_OIDC_SECRET', idClaim: 'employee_no' } })).toMatchObject({ ok: true });
+    expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', entryUrl: 'https://idp', clientId: 'neodb', clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET', idClaim: 'employee_no' } })).toMatchObject({ ok: true });
     expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, extra: 1 } })).toMatchObject({ ok: false, code: 'VALIDATION_MALFORMED' });
   });
   it('ID만 모드로 돌아가면 SSO 칸은 버린다 · 비상 로그인 허용 접속 경로는 IPv4 · CIDR만 · 상한', () => {
@@ -159,9 +161,95 @@ describe('T-P4-301 SMTP 설정 · 메일 outbox', () => {
     expect(OUTBOX_TOPICS).toContain('org.admin_request');
     expect(mailBizKey('appr.line', 'D'.repeat(300), 'u').length).toBeLessThanOrEqual(200);
   });
+  it('[N-07] 긴 업무 키는 전체 참조 + 받는 사람의 SHA-256 — 앞부분 · 길이가 같은 다른 참조도 다른 키(TP4301-08)', () => {
+    const a = `${'D'.repeat(250)}A`, b = `${'D'.repeat(250)}B`;
+    const ka = mailBizKey('appr.line', a, 'u1');
+    expect(ka).toBe(`mail:appr.line:#${sha256Hex(JSON.stringify([a, 'u1']))}`);
+    expect(ka.length).toBeLessThanOrEqual(200);
+    expect(mailBizKey('appr.line', b, 'u1')).not.toBe(ka);
+    expect(mailBizKey('appr.line', a, 'u2')).not.toBe(ka);
+    expect(mailBizKey('appr.line', a, 'u1')).toBe(ka);
+    // 해시는 rules가 쓰던 것과 같은 SHA-256(표준 시험 값)
+    expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+  it('[F-779] 테스트 발송 업무 키 = 요청한 사람 + Idempotency-Key — 같은 키 재시도는 같은 업무 키(처음 넣은 줄 재사용, TP4301-07)', () => {
+    expect(mailBizKey('test', mailTestRef('tadm', 'k-1'), 'tadm@kda.go.kr')).toBe('mail:test:tadm:k-1:tadm@kda.go.kr');
+    expect(mailBizKey('test', mailTestRef('tadm', 'k-1'), 'tadm@kda.go.kr')).toBe(mailBizKey('test', mailTestRef('tadm', 'k-1'), 'tadm@kda.go.kr'));
+    expect(mailBizKey('test', mailTestRef('tadm', 'k-2'), 'tadm@kda.go.kr')).not.toBe(mailBizKey('test', mailTestRef('tadm', 'k-1'), 'tadm@kda.go.kr'));
+  });
+});
+
+describe('T-P4-301 비밀값 참조 범위(D-136 ③ · TP4301-04)', () => {
+  it('file: 은 비밀 폴더(NEODB_SECRETS_DIR, 기본 /run/secrets) 아래 파일만 — 정규화 뒤 확인, 폴더 밖 · 폴더 자체 · 비슷한 이름 옆 폴더 거절', () => {
+    expect(secretsDirFromEnv(undefined)).toBe('/run/secrets');
+    expect(secretsDirFromEnv(' /etc/neodb/secrets/ ')).toBe('/etc/neodb/secrets');
+    for (const bad of ['relative/dir', '/', '/..', '']) expect(secretsDirFromEnv(bad), bad).toBe('/run/secrets');
+    expect(normalizeAbsPath('/run/secrets/./a//b')).toBe('/run/secrets/a/b');
+    expect(normalizeAbsPath('/run/../../etc')).toBeNull();
+    const D = '/run/secrets';
+    expect(secretRefScope('file:/run/secrets/idp.pem', D)).toBe('ok');
+    expect(secretRefScope('file:/run/secrets/sso/client_secret', D)).toBe('ok');
+    expect(secretRefScope('file:/run/secrets/./idp.pem', D)).toBe('ok');
+    for (const out of ['file:/etc/passwd', 'file:/run/secrets', 'file:/run/secrets2/x', 'file:/run/secretsx', 'file:/proc/self/environ']) expect(secretRefScope(out, D), out).toBe('outside_dir');
+    for (const bad of ['file:/run/secrets/../../etc/shadow', 'file:/run/secrets/..', 'secret', 'file:run/secrets/a']) expect(secretRefScope(bad, D), bad).toBe('format');
+    expect(secretFileInside('/run/secrets/a', D)).toBe(true);
+    expect(secretFileInside('/run/secrets/../etc/a', D)).toBe(false);
+  });
+  it('env: 은 정해진 이름만 — NEODB_SECRET_ · NEODB_SSO_ 접두어 · SMTP_PASSWORD(다른 용도 환경 변수 DATABASE_URL 등 거절)', () => {
+    for (const ok of ['env:SMTP_PASSWORD', 'env:NEODB_SECRET_SMTP', 'env:NEODB_SSO_CLIENT_SECRET']) expect(secretRefScope(ok, '/run/secrets'), ok).toBe('ok');
+    for (const bad of ['env:DATABASE_URL', 'env:NEODB_SESSION_SECRET', 'env:NEODB_SECRET_', 'env:NEODB_SSO_', 'env:SMTP_PASSWORD2', 'env:PATH']) expect(secretRefScope(bad, '/run/secrets'), bad).toBe('env_name');
+  });
+  it('저장 본문(SSO · SMTP 같은 함수) — 범위 밖이면 400 VALIDATION_FORMAT 그 칸 · 비밀 폴더는 설정값으로 바꾼다', () => {
+    const sso = { protocol: 'oidc', entryUrl: 'https://idp', clientId: 'neodb', clientSecretRef: 'env:DATABASE_URL' };
+    expect(parseAuthPolicy({ mode: 'both', sso })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.clientSecretRef', message: SECRET_REF_SCOPE_TEXT.env_name });
+    expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, clientSecretRef: null, certRef: 'file:/etc/ssl/private/key.pem' } })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.certRef', message: SECRET_REF_SCOPE_TEXT.outside_dir });
+    expect(parseAuthPolicy({ mode: 'both', sso: { ...sso, clientSecretRef: 'file:/etc/ssl/private/key.pem' } }, { secretsDir: '/etc/ssl/private' })).toMatchObject({ ok: true });
+    const mail = { host: 'mail.kda.go.kr', port: 587, security: 'starttls', from: 'neodb@kda.go.kr', user: 'neodb' };
+    expect(parseOrgMail({ ...mail, passwordRef: 'env:DATABASE_URL' })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'passwordRef', message: SECRET_REF_SCOPE_TEXT.env_name });
+    expect(parseOrgMail({ ...mail, passwordRef: 'file:/etc/shadow' })).toEqual({ ok: false, code: 'VALIDATION_FORMAT', field: 'passwordRef', message: SECRET_REF_SCOPE_TEXT.outside_dir });
+    expect(parseOrgMail({ ...mail, passwordRef: 'file:/run/secrets/smtp' })).toMatchObject({ ok: true, value: { passwordRef: 'file:/run/secrets/smtp' } });
+  });
+});
+
+describe('T-P4-301 SSO 돌아오기 응답 · 연결 확인(TP4301-02 · 05)', () => {
+  it('[BH-login-022] 이동 쪽 HTML — 출력 직전 같은 출처 경로 재확인 · 속성 인코딩(" < > & \') · javascript: · //다른 사이트는 / 로', () => {
+    expect(ssoReturnHtml('/models?a=1&b=2')).toBe('<!doctype html><meta http-equiv="refresh" content="0;url=/models?a=1&amp;b=2">');
+    expect(ssoReturnHtml('/x"><script>alert(1)</script>')).toBe('<!doctype html><meta http-equiv="refresh" content="0;url=/x&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;">');
+    expect(ssoReturnHtml("/a'b<c")).toBe('<!doctype html><meta http-equiv="refresh" content="0;url=/a&#39;b&lt;c">');
+    for (const bad of ['javascript:alert(1)', '//evil.example/x', '/' + String.fromCharCode(92) + 'evil.example', 'https://evil.example', '/login', '', null, 42]) {
+      expect(ssoReturnTarget(bad), String(bad)).toBe('/');
+      expect(ssoReturnHtml(bad), String(bad)).toBe('<!doctype html><meta http-equiv="refresh" content="0;url=/">');
+    }
+    const fail = ssoFailPath('state', 'E-20261118-SSO1');
+    expect(ssoReturnTarget(fail)).toBe(fail);
+    expect(ssoReturnHtml(fail)).toBe('<!doctype html><meta http-equiv="refresh" content="0;url=/login?fail=1&amp;err=E-20261118-SSO1">');
+    expect(ssoReturnTarget('/login?fail=1&err=E-20261118-SSO1&next=//evil')).toBe('/');
+    expect(ssoReturnHtml('/a')).not.toContain('<script');
+  });
+  it('시작 · 돌아오기 응답 헤더 — 캐시 없음 · 돌아오기는 Referer 없음', () => {
+    expect(SSO_START_HEADERS).toEqual({ 'Cache-Control': 'no-store' });
+    expect(SSO_RETURN_HEADERS).toEqual({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  });
+  it('OIDC UserInfo sub = 검증된 ID 토큰 sub(정확히 같음)만 · 실패 원인 subject_mismatch · local_account(D-136 ②)', () => {
+    expect(oidcUserInfoSubOk('248289761001', '248289761001')).toBe(true);
+    for (const [a, b] of [['248289761001', '248289761002'], ['s', 'S'], ['s', ' s'], ['', ''], ['s', undefined], [undefined, undefined]] as const) expect(oidcUserInfoSubOk(a, b), `${a}/${b}`).toBe(false);
+    expect(SSO_FAIL_REASONS).toEqual(expect.arrayContaining(['subject_mismatch', 'local_account']));
+    expect(ssoFailReturn('subject_mismatch')).toBe('1');
+    expect(ssoFailReturn('local_account')).toBe('1');
+  });
+  it('OIDC 돌아오기 주소 = NEODB_PUBLIC_URL(https) + 콜백 경로 · 저장 거절 사유 sso_config_incomplete', () => {
+    expect(oidcCallbackUrl('https://neodb.kda.local/')).toBe('https://neodb.kda.local/api/v1/auth/sso/oidc/callback');
+    for (const bad of [undefined, '', 'http://neodb', 'https://', 'https://a b']) expect(oidcCallbackUrl(bad), String(bad)).toBeNull();
+    expect([...AUTH_POLICY_CONFLICTS]).toEqual(['no_break_glass_admin', 'sso_config_incomplete']);
+  });
 });
 
 describe('T-P4-301 만료 정기 작업 이름', () => {
+  it('사용 기한 만료 날짜 비교 규칙 한 곳 — until = 쓸 수 있는 마지막 날(KST), 다시 처리 = 처리한 날(KST) ≤ until(TP4301-09)', () => {
+    expect(USERS_EXPIRE_WHERE).toBe("until < $1::date and (expired_at is null or (expired_at at time zone 'Asia/Seoul')::date <= until)");
+    expect(kstDate(new Date('2026-12-12T15:05:00Z'))).toBe('2026-12-13');
+    expect(kstDate(new Date('2026-12-12T14:59:59Z'))).toBe('2026-12-12');
+  });
   it('작업 이름 · 주기(UTC cron — 목업 ops-status 113줄: 사용 기한 만료 매일 00:05 KST · 관리 변경 확인 만료 매시 정각) · 알림 일수', () => {
     expect(EXPIRY_JOBS).toEqual({ usersExpire: 'iam.users_expire', adminRequestsExpire: 'org.admin_requests_expire', delegationsEnd: 'iam.delegations_end', expiryNotice: 'iam.expiry_notice', mailSend: 'notify.mail_send' });
     expect(EXPIRY_JOB_CRONS).toEqual({ 'iam.users_expire': '5 15 * * *', 'org.admin_requests_expire': '0 * * * *', 'iam.delegations_end': '10 15 * * *', 'iam.expiry_notice': '0 0 * * *', 'notify.mail_send': '* * * * *' });

@@ -79,9 +79,9 @@ CREATE TABLE "iam"."sso_flows" (
 	"expires_at" timestamp with time zone NOT NULL,
 	"consumed_at" timestamp with time zone,
 	CONSTRAINT "sso_flows_protocol_ck" CHECK ("iam"."sso_flows"."protocol" in ('saml', 'oidc')),
-	CONSTRAINT "sso_flows_expires_ck" CHECK ("iam"."sso_flows"."expires_at" > "iam"."sso_flows"."created_at" and "iam"."sso_flows"."expires_at" <= "iam"."sso_flows"."created_at" + interval '1 hour'),
+	CONSTRAINT "sso_flows_expires_ck" CHECK ("iam"."sso_flows"."expires_at" > "iam"."sso_flows"."created_at" and "iam"."sso_flows"."expires_at" <= "iam"."sso_flows"."created_at" + interval '600 seconds'),
 	CONSTRAINT "sso_flows_return_ck" CHECK (char_length("iam"."sso_flows"."return_to") <= 300 and left("iam"."sso_flows"."return_to", 1) = '/' and substr("iam"."sso_flows"."return_to", 2, 1) <> '/' and position(chr(92) in "iam"."sso_flows"."return_to") = 0),
-	CONSTRAINT "sso_flows_oidc_ck" CHECK ("iam"."sso_flows"."protocol" <> 'oidc' or ("iam"."sso_flows"."nonce_hash" is not null)),
+	CONSTRAINT "sso_flows_oidc_ck" CHECK ("iam"."sso_flows"."protocol" <> 'oidc' or ("iam"."sso_flows"."nonce_hash" is not null and ("iam"."sso_flows"."pkce_verifier" is not null or "iam"."sso_flows"."consumed_at" is not null))),
 	CONSTRAINT "sso_flows_saml_ck" CHECK ("iam"."sso_flows"."protocol" <> 'saml' or "iam"."sso_flows"."request_id" is not null)
 );
 --> statement-breakpoint

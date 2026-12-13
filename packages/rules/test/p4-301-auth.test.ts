@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   authOptionsOf, authPolicyAuditWhy, breakGlassAdmins, breakGlassCheck, canUseSsoOnly, effectiveSsoProvider, ipAllowed, passwordAge, passwordLoginGate,
-  pwChangeReason, sessionRemaining, ssoAccountState, ssoFlowCheck, ssoGate, ssoLinkDecision,
+  pwChangeReason, sessionRemaining, ssoAccountState, ssoFlowCheck, ssoGate, ssoLinkDecision, ssoPolicySaveCheck,
+  sha256Hex,
 } from '../src/index.js';
+import { sha256Hex as domainSha256Hex } from '@neodb/domain';
 
 /** T-P4-301 인증 판정(순수 함수) — 흐름 구현은 302(api) · 화면은 304가 같은 함수를 쓴다 */
-const admin = { id: 'tadm', status: 'active' as const, roles: ['admin'], auth: 'local' as const, hasPassword: true };
+const admin = { id: 'tadm', status: 'active' as const, roles: ['admin'], auth: 'local' as const, hasPassword: true, until: null as string | null, pwTemp: false, lockUntil: null as string | null };
 const NOW = new Date('2026-12-13T03:00:00Z');
+const TODAY = '2026-12-13';
 
 describe('T-P4-301 인증 모드별 로그인 허용', () => {
   it('[BH-login-019] ID만 · 겸용은 ID · 비밀번호 로그인 허용, 비상 로그인 경로는 SSO만일 때만', () => {
@@ -39,15 +42,15 @@ describe('T-P4-301 인증 모드별 로그인 허용', () => {
 
 describe('T-P4-301 비상 로그인 자격', () => {
   it('[BH-login-024] 사용 중 · Admin · ID · 비밀번호 계정 · 허용 접속 경로(비면 제한 없음)', () => {
-    expect(breakGlassCheck(admin, [], '10.1.2.3')).toEqual({ ok: true });
-    expect(breakGlassCheck({ ...admin, roles: ['da'] }, [], null)).toEqual({ ok: false, why: 'not_admin' });
-    expect(breakGlassCheck({ ...admin, status: 'stopped' }, [], null)).toEqual({ ok: false, why: 'not_active' });
-    expect(breakGlassCheck({ ...admin, status: 'locked' }, [], null)).toEqual({ ok: false, why: 'not_active' });
-    expect(breakGlassCheck({ ...admin, auth: 'sso' }, [], null)).toEqual({ ok: false, why: 'sso_account' });
-    expect(breakGlassCheck({ ...admin, hasPassword: false }, [], null)).toEqual({ ok: false, why: 'no_password' });
-    expect(breakGlassCheck(admin, ['10.0.0.0/8'], '192.168.0.9')).toEqual({ ok: false, why: 'network' });
-    expect(breakGlassCheck(admin, ['10.0.0.0/8'], null)).toEqual({ ok: false, why: 'network' });
-    expect(breakGlassCheck(admin, ['10.0.0.0/8', '192.168.0.9'], '::ffff:192.168.0.9')).toEqual({ ok: true });
+    expect(breakGlassCheck(admin, [], '10.1.2.3', NOW, TODAY)).toEqual({ ok: true });
+    expect(breakGlassCheck({ ...admin, roles: ['da'] }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'not_admin' });
+    expect(breakGlassCheck({ ...admin, status: 'stopped' }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'stopped' });
+    expect(breakGlassCheck({ ...admin, status: 'locked' }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'locked' });
+    expect(breakGlassCheck({ ...admin, auth: 'sso' }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'sso_account' });
+    expect(breakGlassCheck({ ...admin, hasPassword: false }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'no_password' });
+    expect(breakGlassCheck(admin, ['10.0.0.0/8'], '192.168.0.9', NOW, TODAY)).toEqual({ ok: false, why: 'network' });
+    expect(breakGlassCheck(admin, ['10.0.0.0/8'], null, NOW, TODAY)).toEqual({ ok: false, why: 'network' });
+    expect(breakGlassCheck(admin, ['10.0.0.0/8', '192.168.0.9'], '::ffff:192.168.0.9', NOW, TODAY)).toEqual({ ok: true });
   });
   it('접속 경로 — IPv4 · CIDR 경계', () => {
     expect(ipAllowed('10.255.255.255', ['10.0.0.0/8'])).toBe(true);
@@ -60,9 +63,23 @@ describe('T-P4-301 비상 로그인 자격', () => {
   });
   it('SSO만으로 바꾸기 — 비상 로그인할 수 있는 Admin(사용 중 · ID · 비밀번호)이 한 명 이상 있어야(목업 569줄)', () => {
     const users = [admin, { ...admin, id: 'a2', auth: 'sso' as const }, { ...admin, id: 'a3', status: 'stopped' as const }, { ...admin, id: 'd1', roles: ['da'] }];
-    expect(breakGlassAdmins(users)).toEqual(['tadm']);
-    expect(canUseSsoOnly(users)).toBe(true);
-    expect(canUseSsoOnly(users.slice(1))).toBe(false);
+    expect(breakGlassAdmins(users, NOW, TODAY)).toEqual(['tadm']);
+    expect(canUseSsoOnly(users, NOW, TODAY)).toBe(true);
+    expect(canUseSsoOnly(users.slice(1), NOW, TODAY)).toBe(false);
+  });
+  it('[BH-login-020][BH-login-026] 지정 관리자 = local Admin 중 실제로 로그인할 수 있는 사람만 — 사용 기한 지남 · 임시 비밀번호 · 잠김 · 중지는 자격 없음(D-136 ①)', () => {
+    // 경계: 사용 기한 = 쓸 수 있는 마지막 날(오늘까지는 됨, 어제면 지남)
+    expect(breakGlassCheck({ ...admin, until: TODAY }, [], null, NOW, TODAY)).toEqual({ ok: true });
+    expect(breakGlassCheck({ ...admin, until: '2026-12-12' }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'account_expired' });
+    expect(breakGlassCheck({ ...admin, pwTemp: true }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'temp_password' });
+    // 실패 잠금 — 풀리는 때가 지금보다 뒤면 잠김, 지났으면 자격 있음
+    expect(breakGlassCheck({ ...admin, lockUntil: '2026-12-13T03:05:00Z' }, [], null, NOW, TODAY)).toEqual({ ok: false, why: 'locked' });
+    expect(breakGlassCheck({ ...admin, lockUntil: '2026-12-13T03:00:00Z' }, [], null, NOW, TODAY)).toEqual({ ok: true });
+    // 기한 지난 Admin · 임시 비밀번호 Admin만 남으면 SSO만으로 바꿀 수 없다(저장은 409 no_break_glass_admin)
+    const left = [{ ...admin, id: 'old', until: '2026-12-01' }, { ...admin, id: 'tmp', pwTemp: true }, { ...admin, id: 'lck', status: 'locked' as const }, { ...admin, id: 'stp', status: 'stopped' as const }];
+    expect(breakGlassAdmins(left, NOW, TODAY)).toEqual([]);
+    expect(canUseSsoOnly(left, NOW, TODAY)).toBe(false);
+    expect(canUseSsoOnly([...left, admin], NOW, TODAY)).toBe(true);
   });
 });
 
@@ -104,10 +121,16 @@ describe('T-P4-301 SSO 돌아오기 판정', () => {
   it('계정 연결 — 발급자 + 불변 식별자로만, 처음은 연결 클레임 값 = 로그인 ID인 계정, 이메일로 찾지 않는다', () => {
     expect(ssoLinkDecision({ subject: '', linkedUserId: null, claimUser: null })).toEqual({ kind: 'fail', reason: 'no_subject' });
     expect(ssoLinkDecision({ subject: 's-1', linkedUserId: 'tda', claimUser: null })).toEqual({ kind: 'login', userId: 'tda' });
-    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: 'tda', claimUser: { id: 'other', linkedSubject: null } })).toEqual({ kind: 'login', userId: 'tda' });
+    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: 'tda', claimUser: { id: 'other', auth: 'sso', linkedSubject: null } })).toEqual({ kind: 'login', userId: 'tda' });
     expect(ssoLinkDecision({ subject: 's-1', linkedUserId: null, claimUser: null })).toEqual({ kind: 'fail', reason: 'unlinked' });
-    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: null, claimUser: { id: 'tda', linkedSubject: null } })).toEqual({ kind: 'link', userId: 'tda' });
-    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: null, claimUser: { id: 'tda', linkedSubject: 's-0' } })).toEqual({ kind: 'fail', reason: 'link_conflict' });
+    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: null, claimUser: { id: 'tda', auth: 'sso', linkedSubject: null } })).toEqual({ kind: 'link', userId: 'tda' });
+    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: null, claimUser: { id: 'tda', auth: 'sso', linkedSubject: 's-0' } })).toEqual({ kind: 'fail', reason: 'link_conflict' });
+  });
+  it('첫 연결은 인증 방식이 SSO인 계정만 — local 계정은 같은 로그인 ID 클레임이어도 거절(미리 넣은 연결 행이 있을 때만, D-136 ②)', () => {
+    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: null, claimUser: { id: 'tadm', auth: 'local', linkedSubject: null } })).toEqual({ kind: 'fail', reason: 'local_account' });
+    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: null, claimUser: { id: 'tda', auth: 'sso', linkedSubject: null } })).toEqual({ kind: 'link', userId: 'tda' });
+    // 관리자가 local 계정에 연결 행을 미리 넣었으면 그 연결로 로그인
+    expect(ssoLinkDecision({ subject: 's-1', linkedUserId: 'tadm', claimUser: { id: 'tadm', auth: 'local', linkedSubject: 's-1' } })).toEqual({ kind: 'login', userId: 'tadm' });
   });
   it('[BH-login-023] IdP가 확인한 계정 상태 — 중지 · 기한 지남만 거절(로컬 잠금은 그대로 — 목업 69줄)', () => {
     expect(ssoAccountState({ status: 'active', until: null }, '2026-12-13')).toBeNull();
@@ -116,15 +139,39 @@ describe('T-P4-301 SSO 돌아오기 판정', () => {
     expect(ssoAccountState({ status: 'active', until: '2026-12-12' }, '2026-12-13')).toBe('account_expired');
     expect(ssoAccountState({ status: 'active', until: '2026-12-13' }, '2026-12-13')).toBeNull();
   });
-  it('공급자 설정 — 비운 칸은 환경 변수, SAML은 발급자 · 인증서, OIDC는 클라이언트 id · 비밀값 참조가 있어야 쓸 수 있다', () => {
+  it('공급자 설정 — 비운 칸은 환경 변수, SAML은 발급자 · SP entityID · 인증서, OIDC는 발급자 · 클라이언트 id · 비밀값 참조 · 돌아오기 주소가 있어야 쓸 수 있다(TP4301-03)', () => {
     const saml = { protocol: 'saml' as const, entryUrl: 'https://sso.kda.local/saml', issuer: null, clientId: null, spEntityId: null, certRef: null, clientSecretRef: null, idClaim: null };
-    expect(effectiveSsoProvider(saml, {})).toEqual({ ok: false, missing: ['issuer', 'certRef'] });
-    const env = { NEODB_SSO_ISSUER: 'https://sso.kda.local', NEODB_SSO_IDP_CERT_FILE: '/run/secrets/idp.pem' };
-    expect(effectiveSsoProvider(saml, env)).toEqual({ ok: true, provider: { ...saml, issuer: 'https://sso.kda.local', certRef: 'file:/run/secrets/idp.pem' } });
+    expect(effectiveSsoProvider(saml, {})).toEqual({ ok: false, missing: ['issuer', 'spEntityId', 'certRef'] });
+    const env = { NEODB_SSO_ISSUER: 'https://sso.kda.local', NEODB_SSO_IDP_CERT_FILE: '/run/secrets/idp.pem', NEODB_SSO_SP_ENTITY_ID: 'https://neodb.kda.local' };
+    expect(effectiveSsoProvider(saml, env)).toEqual({ ok: true, callbackUrl: null, provider: { ...saml, issuer: 'https://sso.kda.local', spEntityId: 'https://neodb.kda.local', certRef: 'file:/run/secrets/idp.pem' } });
+    // spEntityId가 없으면 Audience를 검증할 수 없다 — 쓸 수 없음
+    expect(effectiveSsoProvider(saml, { ...env, NEODB_SSO_SP_ENTITY_ID: undefined })).toEqual({ ok: false, missing: ['spEntityId'] });
     expect(effectiveSsoProvider(saml, { ...env, NEODB_SSO_IDP_CERT_FILE: 'not-a-path' })).toEqual({ ok: false, missing: ['certRef'] });
-    const oidc = { ...saml, protocol: 'oidc' as const, entryUrl: 'https://idp.kda.local', clientId: 'neodb', clientSecretRef: 'env:NEODB_OIDC_SECRET' };
-    expect(effectiveSsoProvider(oidc, {})).toEqual({ ok: true, provider: { ...oidc, issuer: 'https://idp.kda.local' } });
-    expect(effectiveSsoProvider({ ...oidc, clientId: null, clientSecretRef: null }, {})).toEqual({ ok: false, missing: ['clientId', 'clientSecretRef'] });
-    expect(effectiveSsoProvider({ ...oidc, idClaim: null }, { NEODB_SSO_ID_CLAIM: 'email' })).toEqual({ ok: false, missing: ['idClaim'] });
+    // 비밀 폴더 밖 파일 · 정해지지 않은 환경 변수는 범위 밖(D-136 ③)
+    expect(effectiveSsoProvider(saml, { ...env, NEODB_SSO_IDP_CERT_FILE: '/etc/ssl/private/server.key' })).toEqual({ ok: false, missing: ['certRef'] });
+    expect(effectiveSsoProvider(saml, { ...env, NEODB_SECRETS_DIR: '/etc/ssl/private', NEODB_SSO_IDP_CERT_FILE: '/etc/ssl/private/server.key' })).toMatchObject({ ok: true });
+    expect(effectiveSsoProvider({ ...saml, certRef: 'env:DATABASE_URL' }, env)).toEqual({ ok: false, missing: ['certRef'] });
+    const oidc = { ...saml, protocol: 'oidc' as const, entryUrl: 'https://idp.kda.local', clientId: 'neodb', clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET' };
+    const pub = { NEODB_PUBLIC_URL: 'https://neodb.kda.local/' };
+    expect(effectiveSsoProvider(oidc, pub)).toEqual({ ok: true, callbackUrl: 'https://neodb.kda.local/api/v1/auth/sso/oidc/callback', provider: { ...oidc, issuer: 'https://idp.kda.local' } });
+    expect(effectiveSsoProvider(oidc, {})).toEqual({ ok: false, missing: ['callbackUrl'] });
+    expect(effectiveSsoProvider(oidc, { NEODB_PUBLIC_URL: 'http://neodb.kda.local' })).toEqual({ ok: false, missing: ['callbackUrl'] });
+    expect(effectiveSsoProvider({ ...oidc, clientId: null, clientSecretRef: null }, pub)).toEqual({ ok: false, missing: ['clientId', 'clientSecretRef'] });
+    expect(effectiveSsoProvider({ ...oidc, idClaim: null }, { ...pub, NEODB_SSO_ID_CLAIM: 'email' })).toEqual({ ok: false, missing: ['idClaim'] });
+    expect(effectiveSsoProvider({ ...oidc, clientSecretRef: 'file:/run/secrets/../../etc/shadow' }, pub)).toEqual({ ok: false, missing: ['clientSecretRef'] });
+  });
+  it('인증 방식 저장 — SSO를 쓰는 모드는 공급자 설정이 완전해야(아니면 409 sso_config_incomplete), ID만은 보지 않는다(TP4301-03)', () => {
+    const saml = { protocol: 'saml' as const, entryUrl: 'https://sso.kda.local/saml', issuer: 'https://sso.kda.local', clientId: null, spEntityId: null, certRef: 'file:/run/secrets/idp.pem', clientSecretRef: null, idClaim: null };
+    expect(ssoPolicySaveCheck({ mode: 'sso', sso: saml }, {})).toBe('sso_config_incomplete');
+    expect(ssoPolicySaveCheck({ mode: 'both', sso: saml }, {})).toBe('sso_config_incomplete');
+    expect(ssoPolicySaveCheck({ mode: 'both', sso: { ...saml, spEntityId: 'https://neodb.kda.local' } }, {})).toBe('ok');
+    expect(ssoPolicySaveCheck({ mode: 'sso', sso: null }, {})).toBe('sso_config_incomplete');
+    expect(ssoPolicySaveCheck({ mode: 'local', sso: null }, {})).toBe('ok');
+  });
+});
+
+describe('T-P4-301 SHA-256 두 구현이 같은 값', () => {
+  it('domain sha256Hex(메일 업무 키) = rules sha256Hex(스냅샷 해시)', () => {
+    for (const s of ['', 'abc', '한글 · 메일', 'D'.repeat(1000), String.fromCharCode(0xd800)]) expect(domainSha256Hex(s), s.slice(0, 10)).toBe(sha256Hex(s));
   });
 });

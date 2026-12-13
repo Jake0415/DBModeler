@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { AUTH_MODES, MAIL_KINDS, MAIL_STATUSES, OUTBOX_TOPICS, SMTP_SECURITY, SSO_PROTOCOLS } from '@neodb/domain';
+import { AUTH_MODES, MAIL_KINDS, MAIL_STATUSES, OUTBOX_TOPICS, SMTP_SECURITY, SSO_FLOW_TTL_SEC, SSO_PROTOCOLS, USERS_EXPIRE_WHERE } from '@neodb/domain';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { AUTH_MODES_DB, SSO_PROTOCOLS_DB } from '../../src/schema-auth.js';
@@ -75,8 +75,26 @@ describe('T-P4-301 인증 · SSO · 메일 스키마(0037)', () => {
     expect((await owner.pool.query('select count(*)::int n from outbox.events')).rows[0].n).toBe(1);
     expect(await q("insert into outbox.events (biz_key, topic) values ('break-glass:1', 'auth.break_glass'), ('ar:AR-001', 'org.admin_request')")).toBe('ok');
     expect(await q("insert into outbox.events (biz_key, topic) values ('x', 'mail.send')")).toBe('23514 events_topic_ck');
-    // 만료 작업이 처리 표시를 남긴다(앱 계정은 iam.users를 고칠 수 있다)
-    expect(await q("update iam.users set expired_at = now(), sess_rev = sess_rev + 1 where id = 'tout' and until < current_date and (expired_at is null or expired_at::date <= until)")).toBe('ok');
+  });
+
+  it('[TP4301-09] 사용 기한 만료 작업 — 처음 1건 · 다시 0건 · 기한을 늘린 뒤 다시 지나면 1건 · sess_rev 오름(domain USERS_EXPIRE_WHERE 한 식, 날짜는 KST)', async () => {
+    // worker iam.users_expire와 같은 식 — $1 = 오늘(KST), 처리 시각은 KST 00:05(UTC로는 전날 15:05 — UTC 날짜로 비교하면 같은 날 다시 처리하는 경계)
+    const run = async (today: string, at: string): Promise<string[]> =>
+      (await app.pool.query(`update iam.users set expired_at = $2::timestamptz, sess_rev = sess_rev + 1 where ${USERS_EXPIRE_WHERE} returning id`, [today, at])).rows.map((x: { id: string }) => x.id);
+    const rev = async (): Promise<number> => Number((await owner.pool.query("select sess_rev from iam.users where id = 'tout'")).rows[0].sess_rev);
+    const r0 = await rev();
+    expect(await run('2026-12-01', '2026-12-01T00:05:00+09:00')).toEqual([]); // until = 쓸 수 있는 마지막 날 — 그날은 아직
+    expect(await run('2026-12-02', '2026-12-02T00:05:00+09:00')).toEqual(['tout']); // 처음 1건(기한 없는 tadm은 대상 아님)
+    expect(await rev()).toBe(r0 + 1);
+    expect(await run('2026-12-02', '2026-12-02T01:00:00+09:00')).toEqual([]); // 같은 날 다시 0건
+    expect(await run('2026-12-03', '2026-12-03T00:05:00+09:00')).toEqual([]); // 다음 날도 0건
+    expect(await rev()).toBe(r0 + 1);
+    await owner.pool.query("update iam.users set until = '2026-12-10' where id = 'tout'"); // 기한 연장
+    expect(await run('2026-12-10', '2026-12-10T00:05:00+09:00')).toEqual([]);
+    expect(await run('2026-12-11', '2026-12-11T00:05:00+09:00')).toEqual(['tout']); // 늘린 기한이 지나면 다시 1건
+    expect(await rev()).toBe(r0 + 2);
+    expect(await run('2026-12-11', '2026-12-11T09:00:00+09:00')).toEqual([]);
+    expect(await rev()).toBe(r0 + 2);
   });
 
   it('[BH-login-019][BH-login-020] 인증 방식 — 한 행 · SSO 모드는 프로토콜 · https IdP 주소 필수 · 비밀값은 참조만 · 이메일 클레임 금지', async () => {
@@ -110,22 +128,28 @@ describe('T-P4-301 인증 · SSO · 메일 스키마(0037)', () => {
     expect((await app.pool.query("select count(*)::int n from iam.sso_links where subject = 's-9'")).rows[0].n).toBe(0);
   });
 
-  it('SSO 흐름 · 재생 막기 — state 해시 하나에 한 행, 수명 1시간 이하, 돌아갈 경로는 같은 출처, OIDC는 nonce · SAML은 요청 ID 필수, 쓰면 consumed_at만 바뀐다', async () => {
-    const ins = "insert into iam.sso_flows (state_hash, protocol, bind_hash, nonce_hash, request_id, return_to, expires_at) values ($1, $2, 'b', $3, $4, $5, now() + $6::interval)";
-    expect(await q(ins, ['h1', 'oidc', 'n', null, '/model?area=rq', '10 minutes'])).toBe('ok');
-    expect(await q(ins, ['h1', 'oidc', 'n', null, '/', '10 minutes'])).toBe('23505 sso_flows_pkey');
-    expect(await q(ins, ['h2', 'oidc', null, null, '/', '10 minutes'])).toBe('23514 sso_flows_oidc_ck');
-    expect(await q(ins, ['h2', 'saml', null, null, '/', '10 minutes'])).toBe('23514 sso_flows_saml_ck');
-    expect(await q(ins, ['h2', 'saml', null, '_r1', '//evil.example', '10 minutes'])).toBe('23514 sso_flows_return_ck');
-    expect(await q(ins, ['h2', 'saml', null, '_r1', '/', '2 hours'])).toBe('23514 sso_flows_expires_ck');
-    expect(await q(ins, ['h2', 'saml', null, '_r1', '/', '10 minutes'])).toBe('ok');
+  it('SSO 흐름 · 재생 막기 — state 해시 하나에 한 행, 수명 600초 이하, 돌아갈 경로는 같은 출처, OIDC는 nonce · PKCE(소비 전) · SAML은 요청 ID 필수, 쓰면 consumed_at · pkce_verifier만 바뀐다(TP4301-06)', async () => {
+    expect(SSO_FLOW_TTL_SEC).toBe(600);
+    const ins = "insert into iam.sso_flows (state_hash, protocol, bind_hash, nonce_hash, request_id, pkce_verifier, return_to, expires_at) values ($1, $2, 'b', $3, $4, $5, $6, now() + $7::interval)";
+    expect(await q(ins, ['h1', 'oidc', 'n', null, 'v', '/model?area=rq', '600 seconds'])).toBe('ok');
+    expect(await q(ins, ['h1', 'oidc', 'n', null, 'v', '/', '10 minutes'])).toBe('23505 sso_flows_pkey');
+    expect(await q(ins, ['h2', 'oidc', null, null, 'v', '/', '10 minutes'])).toBe('23514 sso_flows_oidc_ck');
+    expect(await q(ins, ['h2', 'oidc', 'n', null, null, '/', '10 minutes'])).toBe('23514 sso_flows_oidc_ck');
+    expect(await q(ins, ['h2', 'saml', null, null, null, '/', '10 minutes'])).toBe('23514 sso_flows_saml_ck');
+    expect(await q(ins, ['h2', 'saml', null, '_r1', null, '//evil.example', '10 minutes'])).toBe('23514 sso_flows_return_ck');
+    expect(await q(ins, ['h2', 'saml', null, '_r1', null, '/', '601 seconds'])).toBe('23514 sso_flows_expires_ck');
+    expect(await q(ins, ['h2', 'saml', null, '_r1', null, '/', '2 hours'])).toBe('23514 sso_flows_expires_ck');
+    expect(await q(ins, ['h2', 'saml', null, '_r1', null, '/', '10 minutes'])).toBe('ok');
+    // 소비 전에는 PKCE 검증값을 지울 수 없고, 소비하면서 지운다
+    expect(await q("update iam.sso_flows set pkce_verifier = null where state_hash = 'h1'")).toBe('23514 sso_flows_oidc_ck');
     expect(await q("update iam.sso_flows set consumed_at = now(), pkce_verifier = null where state_hash = 'h1' and consumed_at is null")).toBe('ok');
+    expect((await owner.pool.query("select pkce_verifier, consumed_at is not null as used from iam.sso_flows where state_hash = 'h1'")).rows).toEqual([{ pkce_verifier: null, used: true }]);
     expect(await q("update iam.sso_flows set bind_hash = 'x' where state_hash = 'h2'")).toBe('42501');
     expect(await q("delete from iam.sso_flows where expires_at < now() + interval '1 day'")).toBe('ok');
     const seen = "insert into iam.sso_seen (issuer, assertion_id, expires_at) values ('https://sso.kda.local', $1, now() + interval '5 minutes')";
     expect(await q(seen, ['_a1'])).toBe('ok');
     expect(await q(seen, ['_a1'])).toBe('23505 sso_seen_issuer_assertion_id_pk');
-    expect(await q('delete from iam.sso_seen where expires_at < now() + interval \'1 day\'')).toBe('ok');
+    expect(await q("delete from iam.sso_seen where expires_at < now() + interval '1 day'")).toBe('ok');
   });
 
   it('[F-779] 메일 설정 — 한 행 · 켜짐이면 포트 · 보안 · 발신 주소 모두 · 비밀번호는 참조만 · 앱 계정은 지우지 못한다', async () => {

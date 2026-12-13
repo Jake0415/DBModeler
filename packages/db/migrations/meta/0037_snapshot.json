@@ -12258,7 +12258,7 @@
         },
         "sso_flows_expires_ck": {
           "name": "sso_flows_expires_ck",
-          "value": "\"iam\".\"sso_flows\".\"expires_at\" > \"iam\".\"sso_flows\".\"created_at\" and \"iam\".\"sso_flows\".\"expires_at\" <= \"iam\".\"sso_flows\".\"created_at\" + interval '1 hour'"
+          "value": "\"iam\".\"sso_flows\".\"expires_at\" > \"iam\".\"sso_flows\".\"created_at\" and \"iam\".\"sso_flows\".\"expires_at\" <= \"iam\".\"sso_flows\".\"created_at\" + interval '600 seconds'"
         },
         "sso_flows_return_ck": {
           "name": "sso_flows_return_ck",
@@ -12266,7 +12266,7 @@
         },
         "sso_flows_oidc_ck": {
           "name": "sso_flows_oidc_ck",
-          "value": "\"iam\".\"sso_flows\".\"protocol\" <> 'oidc' or (\"iam\".\"sso_flows\".\"nonce_hash\" is not null)"
+          "value": "\"iam\".\"sso_flows\".\"protocol\" <> 'oidc' or (\"iam\".\"sso_flows\".\"nonce_hash\" is not null and (\"iam\".\"sso_flows\".\"pkce_verifier\" is not null or \"iam\".\"sso_flows\".\"consumed_at\" is not null))"
         },
         "sso_flows_saml_ck": {
           "name": "sso_flows_saml_ck",
