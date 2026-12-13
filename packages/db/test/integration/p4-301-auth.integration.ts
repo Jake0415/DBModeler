@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { AUTH_MODES, MAIL_KINDS, MAIL_STATUSES, mailTestBizKey, OUTBOX_TOPICS, SMTP_SECURITY, SSO_FLOW_TTL_SEC, SSO_PROTOCOLS, USERS_EXPIRE_WHERE } from '@neodb/domain';
+import { authPolicyToStore, normalizeHttpsUrl, parseAuthPolicy, resolveSsoIssuer, AUTH_MODES, MAIL_KINDS, MAIL_STATUSES, mailTestBizKey, OUTBOX_TOPICS, SMTP_SECURITY, SSO_FLOW_TTL_SEC, SSO_PROTOCOLS, USERS_EXPIRE_WHERE } from '@neodb/domain';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { AUTH_MODES_DB, SSO_PROTOCOLS_DB } from '../../src/schema-auth.js';
@@ -111,6 +111,23 @@ describe('T-P4-301 인증 · SSO · 메일 스키마(0037)', () => {
     expect(await q("update iam.auth_policy set warn_min = 30 where id = 1")).toBe('23514 auth_policy_days_ck');
     expect(await q("update iam.auth_policy set break_glass_nets = '{10.0.0.0/8}', rev = rev + 1 where id = 1")).toBe('ok');
     expect(await q('delete from iam.auth_policy')).toBe('42501');
+  });
+  it('[TP4301-R10] 수정 5 — 발급자를 비운 OIDC: 저장 칸(sso_entry_url)은 IdP 주소 원문, 읽은 행으로 결정한 발급자 = 원문(원문 iss 통과 · 정규화 iss 실패) · 접속 주소는 정규화', async () => {
+    const RAW = 'https://IDP.example.test:443/realm';
+    const p = parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', issuer: '', entryUrl: RAW, clientId: 'neodb', clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET' } });
+    if (!p.ok) throw new Error(p.message);
+    const s = authPolicyToStore(p.value).sso!;
+    const upd = 'update iam.auth_policy set mode = $1, sso_protocol = $2, sso_entry_url = $3, sso_issuer = $4, sso_client_id = $5, sso_client_secret_ref = $6, sso_cert_ref = null, sso_id_claim = null, rev = rev + 1 where id = 1';
+    expect(await q(upd, ['both', s.protocol, s.entryUrl, s.issuer, s.clientId, s.clientSecretRef])).toBe('ok');
+    const { rows } = await app.pool.query<{ sso_protocol: 'oidc' | 'saml'; sso_entry_url: string; sso_issuer: string | null }>('select sso_protocol, sso_entry_url, sso_issuer from iam.auth_policy where id = 1');
+    expect(rows[0]).toEqual({ sso_protocol: 'oidc', sso_entry_url: RAW, sso_issuer: null });
+    const row = rows[0]!;
+    const iss = resolveSsoIssuer({ protocol: row.sso_protocol, entryUrl: row.sso_entry_url, issuer: row.sso_issuer }, {});
+    expect(iss).toEqual({ ok: true, issuer: RAW, from: 'entryUrl' });
+    // 비교는 글자 그대로(rules ssoIssuerMatches와 같은 식 — db는 rules에 기대지 않는다)
+    expect(iss.issuer === RAW).toBe(true);
+    expect(iss.issuer === 'https://idp.example.test/realm').toBe(false);
+    expect(normalizeHttpsUrl(row.sso_entry_url, { query: true })).toBe('https://idp.example.test/realm');
   });
 
   it('계정 연결 — (발급자, 불변 식별자) 하나에 계정 하나 · 계정은 발급자마다 하나 · 계정을 지우면 연결도', async () => {

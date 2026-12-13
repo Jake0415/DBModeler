@@ -8,7 +8,69 @@ import {
   secretRefScope, secretsDirFromEnv, secretFileInside, normalizeAbsPath, SECRET_REF_SCOPE_TEXT, AUTH_POLICY_CONFLICTS, oidcUserInfoSubOk, oidcCallbackUrl,
   ssoReturnHtml, ssoReturnTarget, SSO_START_HEADERS, SSO_RETURN_HEADERS, mailTestRef, sha256Hex, USERS_EXPIRE_WHERE, kstDate,
   isHttpsUrl, normalizeHttpsUrl, isUncOrDevicePath, mailTestBizKey, MAIL_TEST_OPERATION,
+  authPolicyToStore, resolveSsoIssuer, ssoEntryUrlRaw, ssoIssuerOk, uriSyntaxOk,
 } from '../src/index.js';
+
+describe('T-P4-301 수정 5 — IdP 주소 원문 보존 · 발급자 결정 한 함수 · 발급자 URI 문법(TP4301-R10 · R11 · R12)', () => {
+  const RAW = 'https://IDP.example.test:443/realm';
+  const NORM = 'https://idp.example.test/realm';
+  const oidc = { protocol: 'oidc', entryUrl: RAW, issuer: '', clientId: 'neodb', clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET' };
+  it('파싱 결과 — entryUrl = 정규화 값(접속), entryUrlRaw = 원문(저장 · 발급자 대체). 저장 모양(authPolicyToStore)의 IdP 주소는 원문', () => {
+    const r = parseAuthPolicy({ mode: 'both', sso: oidc });
+    expect(r.ok && r.value.sso).toMatchObject({ entryUrl: NORM, entryUrlRaw: RAW, issuer: null });
+    if (!r.ok || !r.value.sso) throw new Error('parse');
+    expect(ssoEntryUrlRaw(r.value.sso)).toBe(RAW);
+    const stored = authPolicyToStore(r.value);
+    expect(stored).toEqual({ mode: 'both', breakGlassNets: [], sso: { protocol: 'oidc', entryUrl: RAW, issuer: null, clientId: 'neodb', spEntityId: null, certRef: null, clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET', idClaim: null } });
+    expect(Object.keys(stored.sso ?? {})).not.toContain('entryUrlRaw');
+    expect(ssoEntryUrlRaw(stored.sso!)).toBe(RAW);
+    // 원문이 정규화 값과 같으면 entryUrlRaw를 두지 않는다(저장 모양은 같은 값)
+    const same = parseAuthPolicy({ mode: 'both', sso: { ...oidc, entryUrl: NORM } });
+    expect(same.ok && Object.keys(same.value.sso ?? {})).not.toContain('entryUrlRaw');
+    expect(same.ok && authPolicyToStore(same.value).sso?.entryUrl).toBe(NORM);
+    expect(authPolicyToStore({ mode: 'local', sso: null, breakGlassNets: ['10.0.0.0/8'] })).toEqual({ mode: 'local', sso: null, breakGlassNets: ['10.0.0.0/8'] });
+  });
+  it('발급자 결정(resolveSsoIssuer) — 명시 발급자 → NEODB_SSO_ISSUER → (OIDC만) IdP 주소 원문, 결과는 글자 그대로', () => {
+    const stored = { protocol: 'oidc' as const, entryUrl: RAW, issuer: null };
+    expect(resolveSsoIssuer(stored, {})).toEqual({ ok: true, issuer: RAW, from: 'entryUrl' });
+    // 파싱 결과 모양(entryUrl 정규화 + entryUrlRaw)을 넘겨도 원문
+    expect(resolveSsoIssuer({ protocol: 'oidc', entryUrl: NORM, entryUrlRaw: RAW, issuer: null }, {})).toEqual({ ok: true, issuer: RAW, from: 'entryUrl' });
+    expect(resolveSsoIssuer(stored, { NEODB_SSO_ISSUER: NORM })).toEqual({ ok: true, issuer: NORM, from: 'env' });
+    expect(resolveSsoIssuer({ ...stored, issuer: 'https://IDP.example.test/realm' }, { NEODB_SSO_ISSUER: 'https://other.example.test' })).toEqual({ ok: true, issuer: 'https://IDP.example.test/realm', from: 'config' });
+    expect(resolveSsoIssuer(stored, { NEODB_SSO_ISSUER: '' })).toEqual({ ok: true, issuer: RAW, from: 'entryUrl' });
+    // SAML은 IdP 주소로 대신하지 않는다 · 무효 IdP 주소면 대신 쓸 발급자 없음
+    expect(resolveSsoIssuer({ protocol: 'saml', entryUrl: 'https://sso.kda.local/saml', issuer: null }, {})).toEqual({ ok: true, issuer: null, from: null });
+    expect(resolveSsoIssuer({ ...stored, entryUrl: 'https://idp.example.test/\u0000' }, {})).toEqual({ ok: true, issuer: null, from: null });
+    // 명시 발급자 · 대체 원문도 같은 검사(옛 행)
+    expect(resolveSsoIssuer({ ...stored, issuer: 'http://idp.example.test/realm' }, {})).toEqual({ ok: false, issuer: 'http://idp.example.test/realm', from: 'config' });
+    expect(resolveSsoIssuer({ ...stored, entryUrl: 'https://idp.example.test/realm?x=1' }, {})).toEqual({ ok: false, issuer: 'https://idp.example.test/realm?x=1', from: 'entryUrl' });
+  });
+  it('NEODB_SSO_ISSUER는 다듬지 않고 원문 검사 — 앞뒤 공백 · 제어 문자 · 빈칸뿐이면 거절(TP4301-R11)', () => {
+    const stored = { protocol: 'oidc' as const, entryUrl: NORM, issuer: null };
+    for (const bad of [` ${NORM}`, `${NORM} `, `${NORM}\n`, `\t${NORM}`, '   '])
+      expect(resolveSsoIssuer(stored, { NEODB_SSO_ISSUER: bad }), JSON.stringify(bad)).toEqual({ ok: false, issuer: bad, from: 'env' });
+    for (const bad of [' urn:kda:idp', 'urn:kda:idp ', 'urn:kda:idp\r'])
+      expect(resolveSsoIssuer({ protocol: 'saml', entryUrl: 'https://sso.kda.local/saml', issuer: null }, { NEODB_SSO_ISSUER: bad }), JSON.stringify(bad)).toEqual({ ok: false, issuer: bad, from: 'env' });
+  });
+  it('발급자 — SAML은 http · urn 허용 그대로, RFC 3986 URI 문법에 어긋나면 저장 거절(TP4301-R12)', () => {
+    const saml = { protocol: 'saml', entryUrl: 'https://sso.kda.local/saml' };
+    for (const issuer of ['urn:kda:idp', 'http://adfs.kda.local/adfs/services/trust', 'https://SSO.kda.local:443', 'urn:oasis:names:tc:SAML:2.0:nameid-format:entity',
+      'https://sso.kda.local/idp?x=1&y=%20', 'https://[2001:db8::1]/idp', 'urn:kda:a/b?c#d', 'http://adfs.kda.local:8443/adfs/services/trust']) {
+      expect(uriSyntaxOk(issuer), issuer).toBe(true);
+      expect(ssoIssuerOk(issuer, 'saml'), issuer).toBe(true);
+      expect(parseAuthPolicy({ mode: 'both', sso: { ...saml, issuer } }), issuer).toMatchObject({ ok: true, value: { sso: { issuer } } });
+    }
+    for (const bad of ['urn:kda:idp|bad', 'urn:kda:{idp}', 'urn:kda:idp^1', 'urn:kda:"idp"', 'urn:kda:idp<1>', 'urn:kda:%zz', 'urn:kda:%4', 'urn:kda:idp#a#b', 'urn:kda:[idp]',
+      'http://adfs.kda.local:84a3/adfs', 'http://adfs[1].kda.local/', 'urn:kda:idp`', 'https://sso.kda.local/a b', 'urn:kda:é', '1urn:kda']) {
+      expect(uriSyntaxOk(bad), bad).toBe(false);
+      expect(ssoIssuerOk(bad, 'saml'), bad).toBe(false);
+      expect(parseAuthPolicy({ mode: 'both', sso: { ...saml, issuer: bad } }), bad).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.issuer' });
+    }
+    // OIDC 발급자도 같은 URI 문법(https 주소 검사에 더해)
+    expect(ssoIssuerOk('https://idp.example.test/realm|x', 'oidc')).toBe(false);
+    expect(ssoIssuerOk(RAW, 'oidc')).toBe(true);
+  });
+});
 
 describe('T-P4-301 수정 2 — 주소는 URL 파서로(TP4301-R03)', () => {
   it('OIDC 돌아오기 주소 바탕 — 포트 1 ~ 65535 · 호스트 · https · 사용자 정보 · 조각', () => {

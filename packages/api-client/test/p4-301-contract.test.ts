@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
-import { ACTOR_EXEMPT_OPERATIONS, AUTH_MODES, AUTH_POLICY_CONFLICT_TEXT, MAIL_TEST_TOAST, ssoReturnHtml, SSO_RETURN_HEADERS, SSO_START_HEADERS, parseAuthPolicy, parseBreakGlass, parseOrgMail, SMTP_SECURITY, SSO_PROTOCOLS } from '@neodb/domain';
-import { PERM_IDS } from '@neodb/rules';
+import { ACTOR_EXEMPT_OPERATIONS, AUTH_MODES, AUTH_POLICY_CONFLICT_TEXT, MAIL_TEST_TOAST, ssoReturnHtml, SSO_RETURN_HEADERS, SSO_START_HEADERS, httpStatusOf, parseAuthPolicy, parseBreakGlass, parseOrgMail, SMTP_SECURITY, SSO_PROTOCOLS } from '@neodb/domain';
+import { authPolicySavePlan, PERM_IDS } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -142,6 +142,24 @@ describe('T-P4-301 인증 방식 · 메일 설정 — 비밀값은 참조만', (
     expect(S.AuthPolicy!.properties!.mode!.enum).toEqual([...AUTH_MODES]);
     expect((S.AuthPolicyBody!.properties!.sso as { oneOf: Schema[] }).oneOf[0]!.properties!.protocol!.enum).toEqual([...SSO_PROTOCOLS]);
     expect(valid('AuthPolicy', { mode: 'both', sso, breakGlassNets: [], pwMin: 9, pwDays: 90, lockFails: 5, lockMin: 10, idleMin: 30, warnMin: 5, rev: 1, updatedAt: null, updatedBy: null })).toBe(true);
+  });
+  it('수정 5(TP4301-R03) — 저장 경로 PUT /auth/policy: 앞뒤 공백 IdP 주소는 HTTP 400 · 오류 칸 sso.entryUrl(계약의 400 응답 · ApiError 모양 · 저장 값 없음)', () => {
+    const put = ops.authUpdatePolicy!;
+    expect(put.at).toBe('PUT /api/v1/auth/policy');
+    for (const bad of [' https://sso.kda.local/saml', 'https://sso.kda.local/saml ', '\thttps://sso.kda.local/saml', 'https://sso.kda.local/saml\n']) {
+      const body = { mode: 'both', sso: { ...sso, entryUrl: bad } };
+      expect(valid('AuthPolicyBody', body), JSON.stringify(bad)).toBe(false);
+      const plan = authPolicySavePlan(body, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' });
+      expect(plan, JSON.stringify(bad)).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' } });
+      expect(plan).not.toHaveProperty('store');
+      if (plan.ok) continue;
+      expect(httpStatusOf(plan.error.code)).toBe(400);
+      expect(put['x-errors']).toContain(plan.error.code);
+      expect(put.responses[String(plan.status)], '계약의 400 응답').toBeDefined();
+      expect(valid('ApiError', plan.error), JSON.stringify(plan.error)).toBe(true);
+    }
+    // 400 응답 예시에 sso.entryUrl 칸이 있다(화면이 이 칸에 오류를 붙인다)
+    expect(examplesOf(put, '400').some(([, e]) => e.value.field === 'sso.entryUrl')).toBe(true);
   });
   it('[BH-login-020] SSO만으로 바꿀 때 비상 로그인 Admin이 없으면 409 no_break_glass_admin(목업 569줄 문구) · 저장 트랜잭션 안에서 다시 본다', () => {
     const o = ops.authUpdatePolicy!;

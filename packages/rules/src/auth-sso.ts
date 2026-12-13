@@ -1,6 +1,6 @@
 import {
-  AUTH_MODE_LABEL, normalizeHttpsUrl, oidcCallbackUrl, SECRETS_DIR_ENV, secretRefScope, secretsDirFromEnv, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL, SSO_PUBLIC_URL_ENV, ssoIssuerOk,
-  type AuthMode, type AuthOptions, type PwChangeReason, type SsoFailReason, type SsoProtocol, type SsoProviderConfig,
+  AUTH_MODE_LABEL, AUTH_POLICY_CONFLICT_TEXT, authPolicyToStore, httpStatusOf, normalizeHttpsUrl, oidcCallbackUrl, parseAuthPolicy, resolveSsoIssuer, ssoEntryUrlRaw, SECRETS_DIR_ENV, secretRefScope, secretsDirFromEnv, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL, SSO_PUBLIC_URL_ENV,
+  type AuthMode, type AuthOptions, type PwChangeReason, type SsoFailReason, type SsoProtocol, type SsoProviderConfig, type ParsedSsoConfig, type AuthPolicyBody, type ApiError,
 } from '@neodb/domain';
 
 /**
@@ -157,12 +157,16 @@ export type SsoConfigMissing = 'entryUrl' | FillKey | 'callbackUrl';
  * 모자라거나 틀린 칸이 있으면 ok false — 저장(PUT /auth/policy)은 409 sso_config_incomplete(ssoPolicySaveCheck), 시작 · 돌아오기는 500 · idp_error(설정 문제는 로그에).
  */
 export function effectiveSsoProvider(
-  cfg: SsoProviderConfig, env: Readonly<Record<string, string | undefined>>,
+  cfg: ParsedSsoConfig, env: Readonly<Record<string, string | undefined>>,
 ): { ok: true; provider: SsoProviderConfig; callbackUrl: string | null } | { ok: false; missing: SsoConfigMissing[] } {
-  const out: SsoProviderConfig = { ...cfg };
+  // 저장 · 읽은 행(entryUrl = 원문)과 파싱 결과(entryUrl 정규화 + entryUrlRaw 원문) 모두 받는다. 공급자 값에는 entryUrlRaw를 싣지 않는다(수정 5)
+  const { protocol, entryUrl: cfgEntryUrl, issuer, clientId, spEntityId, certRef, clientSecretRef, idClaim } = cfg;
+  const out: SsoProviderConfig = { protocol, entryUrl: cfgEntryUrl, issuer, clientId, spEntityId, certRef, clientSecretRef, idClaim };
   const bad: FillKey[] = [];
   const dir = secretsDirFromEnv(env[SECRETS_DIR_ENV]);
   for (const k of FILL_ORDER) {
+    // 발급자는 아래 resolveSsoIssuer 한 곳에서 정한다(환경 변수도 다듬지 않고 원문 검사 — TP4301-R11 수정 5)
+    if (k === 'issuer') continue;
     if (out[k] === null) {
       const raw = env[SSO_ENV_KEYS[k]]?.trim();
       if (raw) out[k] = (k === 'certRef' || k === 'clientSecretRef') && raw.startsWith('/') ? `file:${raw}` : raw;
@@ -172,12 +176,13 @@ export function effectiveSsoProvider(
     else if (v !== null && k === 'idClaim' && SSO_FORBIDDEN_ID_CLAIMS.includes(v.toLowerCase())) bad.push(k);
   }
   // IdP 주소(접속하는 주소)는 저장 검사와 같은 함수(domain normalizeHttpsUrl)로 다시 보고 정규화 값만 쓴다(TP4301-R03 수정 3 — 옛 행 · 직접 넣은 값)
-  const rawEntryUrl = out.entryUrl;
-  const entryUrl = normalizeHttpsUrl(rawEntryUrl, { query: true });
+  // 접속 주소는 원문(ssoEntryUrlRaw)을 그때마다 정규화한 값(수정 5 — 저장 값은 원문)
+  const entryUrl = normalizeHttpsUrl(ssoEntryUrlRaw(cfg), { query: true });
   if (entryUrl !== null) out.entryUrl = entryUrl;
-  // 발급자는 식별자 — 정규화 값을 쓰지 않는다(TP4301-R10 수정 4). OIDC 발급자를 비우면 IdP 주소 **원본 문자열**(검사를 통과한 것만). 옛 행 · 환경 변수 값도 같은 검사(domain ssoIssuerOk)
-  if (out.protocol === 'oidc' && out.issuer === null && entryUrl !== null) out.issuer = rawEntryUrl;
-  if (out.issuer !== null && !ssoIssuerOk(out.issuer, out.protocol)) bad.push('issuer');
+  // 발급자는 식별자 — 정규화 값을 쓰지 않는다(TP4301-R10). 결정 순서 · 검사는 domain resolveSsoIssuer 한 곳(명시 → NEODB_SSO_ISSUER → OIDC면 IdP 주소 원문)
+  const iss = resolveSsoIssuer(cfg, env);
+  out.issuer = iss.issuer;
+  if (!iss.ok) bad.push('issuer');
   const missing: SsoConfigMissing[] = [...(entryUrl === null ? (['entryUrl'] as const) : []), ...FILL_ORDER.filter((k) => bad.includes(k) || (REQUIRED[out.protocol].includes(k) && out[k] === null))];
   const callbackUrl = out.protocol === 'oidc' ? oidcCallbackUrl(env[SSO_PUBLIC_URL_ENV]) : null;
   if (out.protocol === 'oidc' && callbackUrl === null) missing.push('callbackUrl');
@@ -192,7 +197,26 @@ export const ssoIssuerMatches = (expected: string, got: unknown): boolean => typ
  * 인증 방식 저장 때 설정 완전성(TP4301-03) — SSO를 쓰는 모드(both · sso)로 저장하려면 저장할 공급자 설정 + 환경 변수로 effectiveSsoProvider가 ok여야 한다.
  * 아니면 아무것도 바꾸지 않고 409 CONFLICT_STATE(detail.reason sso_config_incomplete). ID만(local)은 보지 않는다(로그인할 수 없는 SSO를 켜지 않게).
  */
-export function ssoPolicySaveCheck(body: { mode: AuthMode; sso: SsoProviderConfig | null }, env: Readonly<Record<string, string | undefined>>): 'ok' | 'sso_config_incomplete' {
+export function ssoPolicySaveCheck(body: { mode: AuthMode; sso: ParsedSsoConfig | null }, env: Readonly<Record<string, string | undefined>>): 'ok' | 'sso_config_incomplete' {
   if (body.mode === 'local') return 'ok';
   return body.sso && effectiveSsoProvider(body.sso, env).ok ? 'ok' : 'sso_config_incomplete';
+}
+/** 저장 계획 결과 — ok면 저장할 값(store: IdP 주소 칸 = 원문), 아니면 HTTP 상태와 오류 본문(설계 §6 ApiError) */
+export type AuthPolicySavePlan =
+  | { ok: true; status: 200; store: AuthPolicyBody }
+  | { ok: false; status: number; error: ApiError };
+/**
+ * 인증 방식 저장(PUT /auth/policy) 본문 단계 한 곳(수정 5, TP4301-R03 · R10) — api(302)는 이 결과대로 응답하고, ok일 때만 store를 iam.auth_policy에 쓴다.
+ * ① 본문 검사(domain parseAuthPolicy — 비밀 참조 범위는 환경의 비밀 폴더 NEODB_SECRETS_DIR) 실패 → 그 코드의 상태(400) + 오류 칸(field). 앞뒤 공백 IdP 주소 = 400 VALIDATION_FORMAT sso.entryUrl.
+ * ② 저장 모양(authPolicyToStore — IdP 주소 원문)으로 설정 완전성(ssoPolicySaveCheck) → 모자라면 409 CONFLICT_STATE detail.reason sso_config_incomplete.
+ * 비상 로그인 관리자(409 no_break_glass_admin · canUseSsoOnly) · rev(If-Match)는 DB를 읽어야 하므로 api가 저장 트랜잭션 안에서 본다.
+ */
+export function authPolicySavePlan(body: unknown, env: Readonly<Record<string, string | undefined>>): AuthPolicySavePlan {
+  const p = parseAuthPolicy(body, { secretsDir: secretsDirFromEnv(env[SECRETS_DIR_ENV]) });
+  if (!p.ok) return { ok: false, status: httpStatusOf(p.code), error: { code: p.code, message: p.message, ...(p.field !== undefined ? { field: p.field } : {}) } };
+  const store = authPolicyToStore(p.value);
+  if (ssoPolicySaveCheck(store, env) !== 'ok') {
+    return { ok: false, status: httpStatusOf('CONFLICT_STATE'), error: { code: 'CONFLICT_STATE', message: AUTH_POLICY_CONFLICT_TEXT.sso_config_incomplete, detail: { reason: 'sso_config_incomplete' } } };
+  }
+  return { ok: true, status: 200, store };
 }

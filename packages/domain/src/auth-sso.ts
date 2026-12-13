@@ -166,15 +166,47 @@ export function normalizeHttpsUrl(v: string, opts: { query?: boolean } = {}): st
 export function isHttpsUrl(v: string, opts: { query?: boolean } = {}): boolean {
   return normalizeHttpsUrl(v, opts) !== null;
 }
+/** RFC 3986 §2 글자 — unreserved · reserved(gen-delims · sub-delims) · pct-encoded(% + 16진 두 자리)만 */
+const URI_CHARS = /^(?:[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*$/;
+/** RFC 3986 §3.2 authority(사용자 정보 없음 — 발급자에 쓰지 않는다) = IP-literal 또는 reg-name, 그리고 숫자 포트 */
+const URI_AUTHORITY = /^(?:\[[0-9A-Fa-f:.]+\]|(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)(?::[0-9]*)?$/;
+/**
+ * 절대 URI 문법(RFC 3986 §3, TP4301-R12 수정 5) — `스킴 ":" hier-part [ "?" query ] [ "#" fragment ]`.
+ * 허용 글자 밖(`|` · `{` · `^` · `"` · `<` · 공백 · 비ASCII 등) · 잘못된 퍼센트 인코딩 · `#` 두 번 · authority 밖의 `[ ]` · 숫자 아닌 포트를 거절한다.
+ * 발급자(SAML IdP entityID · OIDC iss)는 식별자라 검사만 하고 값을 바꾸지 않는다.
+ */
+export function uriSyntaxOk(v: string): boolean {
+  if (typeof v !== 'string' || !URI_CHARS.test(v)) return false;
+  const m = /^[A-Za-z][A-Za-z0-9+.-]*:/.exec(v);
+  if (!m) return false;
+  let rest = v.slice(m[0].length);
+  const hashAt = rest.indexOf('#');
+  if (hashAt >= 0) {
+    if (/[#[\]]/.test(rest.slice(hashAt + 1))) return false;
+    rest = rest.slice(0, hashAt);
+  }
+  const qAt = rest.indexOf('?');
+  if (qAt >= 0) {
+    if (/[[\]]/.test(rest.slice(qAt + 1))) return false;
+    rest = rest.slice(0, qAt);
+  }
+  if (rest.startsWith('//')) {
+    const end = rest.indexOf('/', 2);
+    if (!URI_AUTHORITY.test(end < 0 ? rest.slice(2) : rest.slice(2, end))) return false;
+    rest = end < 0 ? '' : rest.slice(end);
+  }
+  return !/[[\]]/.test(rest);
+}
 /**
  * 발급자(IdP 식별자) 검사(TP4301-R10 수정 4) — **발급자는 식별자 문자열이라 정규화 · 다듬기를 하지 않는다**: 저장 · iss 비교 · SAML Issuer 비교는 원본 그대로.
  * 이 함수는 검사만 한다(반환값으로 바꾸지 않음). 정규화 값(normalizeHttpsUrl 반환)은 **접속하는 주소**(IdP 엔드포인트 · 콜백)에만 쓴다.
  * - OIDC iss: 원본이 https 주소 검사(normalizeHttpsUrl — 공백 · 제어 문자 · 사용자 정보 · 조각 · 물음표 뒤 칸 거절)를 통과해야 한다(OIDC Discovery 1.0 §3: https, query · fragment 없음).
  * - SAML IdP entityID: URI 식별자 — https만이 아니다(http · urn도 쓰인다, 예 ADFS 기본값 http://…/adfs/services/trust). 보이는 ASCII만(공백 · 제어 문자 거절) · `스킴:` 시작 ·
  *   `//` 주소 형태면 사용자 정보(`@`) 없음.
+ * - 두 프로토콜 모두 RFC 3986 URI 문법(uriSyntaxOk — 수정 5, TP4301-R12: `urn:kda:idp|bad` 거절).
  */
 export function ssoIssuerOk(v: string, protocol: SsoProtocol): boolean {
-  if (typeof v !== 'string' || !v || v.length > AUTH_POLICY_LIMITS.issuer) return false;
+  if (typeof v !== 'string' || !v || v.length > AUTH_POLICY_LIMITS.issuer || !uriSyntaxOk(v)) return false;
   if (protocol === 'oidc') return normalizeHttpsUrl(v) !== null;
   if (!/^[!-~]+$/.test(v) || !/^[A-Za-z][A-Za-z0-9+.-]*:./.test(v)) return false;
   const auth = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(v)?.[1];
@@ -194,6 +226,39 @@ export const SSO_ENV_KEYS = Object.freeze({
   issuer: 'NEODB_SSO_ISSUER', clientId: 'NEODB_SSO_CLIENT_ID', spEntityId: 'NEODB_SSO_SP_ENTITY_ID', certRef: 'NEODB_SSO_IDP_CERT_FILE',
   clientSecretRef: 'NEODB_SSO_CLIENT_SECRET_FILE', idClaim: 'NEODB_SSO_ID_CLAIM',
 });
+/**
+ * 파싱 결과의 SSO 설정(수정 5, TP4301-R10) — IdP 주소를 **둘 다** 들고 다닌다.
+ * - entryUrl = 정규화 값(접속하는 주소 — normalizeHttpsUrl 반환).
+ * - entryUrlRaw = 관리자가 넣은 **원문**(저장 · 발급자를 비운 OIDC의 발급자 대체). 원문이 정규화 값과 같으면 두지 않는다 → 읽을 때는 ssoEntryUrlRaw.
+ * 저장(PUT /auth/policy)은 authPolicyToStore로 바꾼 모양(IdP 주소 칸 = 원문)만 쓴다. 읽은 행은 접속 때마다 정규화한다(rules effectiveSsoProvider).
+ */
+export type ParsedSsoConfig = SsoProviderConfig & { entryUrlRaw?: string };
+export interface ParsedAuthPolicyBody { mode: AuthMode; sso: ParsedSsoConfig | null; breakGlassNets: string[] }
+/** IdP 주소 원문 — 파싱 결과(entryUrlRaw가 있으면 그것)와 저장 · 읽은 행(entryUrl = 원문) 모두 */
+export const ssoEntryUrlRaw = (cfg: Pick<ParsedSsoConfig, 'entryUrl' | 'entryUrlRaw'>): string => cfg.entryUrlRaw ?? cfg.entryUrl;
+/** 저장 모양 — IdP 주소 칸(iam.auth_policy.sso_entry_url)은 원문, 파싱 결과에만 있는 entryUrlRaw 칸은 싣지 않는다 */
+export function authPolicyToStore(v: ParsedAuthPolicyBody): AuthPolicyBody {
+  if (v.sso === null) return { mode: v.mode, sso: null, breakGlassNets: v.breakGlassNets };
+  const { protocol, issuer, clientId, spEntityId, certRef, clientSecretRef, idClaim } = v.sso;
+  return { mode: v.mode, breakGlassNets: v.breakGlassNets, sso: { protocol, entryUrl: ssoEntryUrlRaw(v.sso), issuer, clientId, spEntityId, certRef, clientSecretRef, idClaim } };
+}
+export type SsoIssuerSource = 'config' | 'env' | 'entryUrl';
+/**
+ * 발급자 결정 한 곳(수정 5, TP4301-R10 · R11) — 순서: 저장한 발급자(명시) → 환경 변수 NEODB_SSO_ISSUER(비운 칸 채움, 기존 우선순위 유지) → (OIDC만) IdP 주소 **원문**.
+ * 고른 값은 **다듬지 않고** 글자 그대로 돌려준다(환경 변수도 trim하지 않음 — 공백이 섞이면 ok false). 검사는 ssoIssuerOk(프로토콜별 · URI 문법).
+ * 응답 iss · SAML Issuer 비교(rules ssoIssuerMatches)는 이 issuer를 글자 그대로 쓴다. IdP 주소가 무효면 대신 쓸 값이 없다(issuer null).
+ */
+export function resolveSsoIssuer(
+  cfg: Pick<ParsedSsoConfig, 'protocol' | 'entryUrl' | 'entryUrlRaw' | 'issuer'>, env: Readonly<Record<string, string | undefined>>,
+): { ok: boolean; issuer: string | null; from: SsoIssuerSource | null } {
+  const pick = (issuer: string, from: SsoIssuerSource) => ({ ok: ssoIssuerOk(issuer, cfg.protocol), issuer, from });
+  if (cfg.issuer !== null) return pick(cfg.issuer, 'config');
+  const e = env[SSO_ENV_KEYS.issuer];
+  if (e !== undefined && e !== '') return pick(e, 'env');
+  const raw = ssoEntryUrlRaw(cfg);
+  if (cfg.protocol === 'oidc' && normalizeHttpsUrl(raw, { query: true }) !== null) return pick(raw, 'entryUrl');
+  return { ok: true, issuer: null, from: null };
+}
 /** 연결에 쓰지 않는 클레임 — 이메일은 바뀌고 재사용되므로 불변 식별자가 아니다(설계 §13.6) */
 export const SSO_FORBIDDEN_ID_CLAIMS: readonly string[] = ['email', 'mail', 'upn', 'emailaddress'];
 
@@ -238,7 +303,8 @@ export const IPV4_CIDR_RE = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2
 
 /** 인증 방식 저장 본문(설정 › 사용자 authbar — PUT /auth/policy). ID만이면 SSO 칸은 버린다 */
 /** opts.secretsDir = 비밀 폴더(secretsDirFromEnv) — 인증서 · 클라이언트 비밀값 참조 범위(D-136 ③) */
-export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgParsed<AuthPolicyBody> {
+/** 결과의 sso는 IdP 주소 원문과 정규화 값을 따로 둔다(ParsedSsoConfig, 수정 5) — 저장은 authPolicyToStore(원문) */
+export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgParsed<ParsedAuthPolicyBody> {
   if (!isObj(body) || !onlyKeys(body, ['mode', 'sso', 'breakGlassNets'])) return malformed;
   if (!(AUTH_MODES as readonly unknown[]).includes(body.mode)) return fmt('mode', '인증 방식은 ID · 비밀번호, + SSO 선택, SSO만 중 하나입니다');
   const mode = body.mode as AuthMode;
@@ -255,9 +321,11 @@ export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgP
   if (!isObj(s) || !onlyKeys(s, ['protocol', 'entryUrl', 'issuer', 'clientId', 'spEntityId', 'certRef', 'clientSecretRef', 'idClaim'])) return malformed;
   if (!(SSO_PROTOCOLS as readonly unknown[]).includes(s.protocol)) return fmt('sso.protocol', 'SSO 프로토콜은 SAML 2.0 · OIDC 중 하나입니다');
   if (typeof s.entryUrl !== 'string') return need;
-  // 원본을 그대로 검사 함수에 넘긴다(TP4301-R03 수정 4) — 앞뒤 공백도 다듬지 않고 거절. 빈칸뿐이면 입력 없음. 저장 값 = 정규화 값(접속 주소)
+  // 원본을 그대로 검사 함수에 넘긴다(TP4301-R03 수정 4) — 앞뒤 공백도 다듬지 않고 거절. 빈칸뿐이면 입력 없음.
+  // 원문(entryUrlRaw — 저장 · 발급자 대체)과 정규화 값(entryUrl — 접속)을 둘 다 남긴다(TP4301-R10 수정 5)
   if (!s.entryUrl.trim()) return need;
-  const entryUrl = normalizeHttpsUrl(s.entryUrl, { query: true });
+  const entryUrlRaw = s.entryUrl;
+  const entryUrl = normalizeHttpsUrl(entryUrlRaw, { query: true });
   if (entryUrl === null) return fmt('sso.entryUrl', 'IdP 주소는 https://로 시작하는 주소입니다');
   const L = AUTH_POLICY_LIMITS;
   const protocol = s.protocol as SsoProtocol;
@@ -285,7 +353,7 @@ export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgP
     ok: true,
     value: {
       mode, breakGlassNets: nets,
-      sso: { protocol, entryUrl, issuer: issuer.value, clientId: clientId.value, spEntityId: spEntityId.value, certRef: certRef.value, clientSecretRef: clientSecretRef.value, idClaim: idClaim.value },
+      sso: { protocol, entryUrl, ...(entryUrlRaw !== entryUrl ? { entryUrlRaw } : {}), issuer: issuer.value, clientId: clientId.value, spEntityId: spEntityId.value, certRef: certRef.value, clientSecretRef: clientSecretRef.value, idClaim: idClaim.value },
     },
   };
 }

@@ -2,9 +2,61 @@ import { describe, expect, it } from 'vitest';
 import {
   authOptionsOf, authPolicyAuditWhy, breakGlassAdmins, breakGlassCheck, canUseSsoOnly, effectiveSsoProvider, ipAllowed, passwordAge, passwordLoginGate,
   pwChangeReason, sessionRemaining, ssoAccountState, ssoFlowCheck, ssoGate, ssoLinkDecision, ssoPolicySaveCheck,
-  sha256Hex, ssoIssuerMatches,
+  sha256Hex, ssoIssuerMatches, authPolicySavePlan,
 } from '../src/index.js';
-import { AUTH_POLICY_LIMITS, sha256Hex as domainSha256Hex } from '@neodb/domain';
+import { AUTH_POLICY_CONFLICT_TEXT, AUTH_POLICY_LIMITS, parseAuthPolicy, sha256Hex as domainSha256Hex } from '@neodb/domain';
+
+describe('T-P4-301 수정 5 — 본문 → 파싱 → 저장 → 읽기 → 발급자 결정 → iss 비교(TP4301-R10 · R03 · R11)', () => {
+  const RAW = 'https://IDP.example.test:443/realm';
+  const NORM = 'https://idp.example.test/realm';
+  const pub = { NEODB_PUBLIC_URL: 'https://neodb.kda.local' };
+  const sso = { protocol: 'oidc', issuer: '', entryUrl: RAW, clientId: 'neodb', clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET' };
+  const body = { mode: 'both', sso };
+  it('발급자를 비운 OIDC — 저장 값은 IdP 주소 원문, 발급자 = 원문(원문 iss 통과 · 정규화 iss 실패), 접속 주소 = 정규화 값', () => {
+    const plan = authPolicySavePlan(body, pub);
+    expect(plan).toMatchObject({ ok: true, status: 200, store: { mode: 'both', sso: { entryUrl: RAW, issuer: null } } });
+    if (!plan.ok) throw new Error('plan');
+    // 저장 → 읽기(행 모양 그대로 — DB 칸은 통합 시험 p4-301-auth)
+    const read = JSON.parse(JSON.stringify(plan.store)) as typeof plan.store;
+    const e = effectiveSsoProvider(read.sso!, pub);
+    expect(e).toMatchObject({ ok: true, provider: { entryUrl: NORM, issuer: RAW } });
+    const iss = e.ok ? e.provider.issuer! : '';
+    expect(ssoIssuerMatches(iss, RAW)).toBe(true);
+    expect(ssoIssuerMatches(iss, NORM)).toBe(false);
+    // 파싱 결과를 그대로 넘겨도(저장 전) 같은 발급자 · 접속 주소, 공급자 값에 entryUrlRaw는 싣지 않는다
+    const p = parseAuthPolicy(body);
+    const pe = p.ok ? effectiveSsoProvider(p.value.sso!, pub) : null;
+    expect(pe).toMatchObject({ ok: true, provider: { entryUrl: NORM, issuer: RAW } });
+    expect(pe?.ok && Object.keys(pe.provider)).not.toContain('entryUrlRaw');
+    // 환경 변수 발급자가 있으면 IdP 주소 원문보다 먼저(우선순위 유지)
+    expect(effectiveSsoProvider(read.sso!, { ...pub, NEODB_SSO_ISSUER: NORM })).toMatchObject({ ok: true, provider: { entryUrl: NORM, issuer: NORM } });
+  });
+  it('저장 경로(PUT /auth/policy) — 앞뒤 공백 IdP 주소는 400 VALIDATION_FORMAT sso.entryUrl(저장 값 없음), 모자란 설정은 409 sso_config_incomplete', () => {
+    for (const bad of [' https://sso.kda.local/saml', 'https://sso.kda.local/saml ', '\thttps://sso.kda.local/saml', `${RAW}\n`]) {
+      const r = authPolicySavePlan({ mode: 'both', sso: { ...sso, entryUrl: bad } }, pub);
+      expect(r, JSON.stringify(bad)).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' } });
+      expect(r, JSON.stringify(bad)).not.toHaveProperty('store');
+    }
+    expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, entryUrl: '  ' } }, pub)).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_REQUIRED_INPUT', field: 'sso.entryUrl' } });
+    expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, extra: 1 } }, pub)).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_MALFORMED' } });
+    expect(authPolicySavePlan(body, {})).toEqual({ ok: false, status: 409, error: { code: 'CONFLICT_STATE', message: AUTH_POLICY_CONFLICT_TEXT.sso_config_incomplete, detail: { reason: 'sso_config_incomplete' } } });
+    expect(authPolicySavePlan({ mode: 'local', sso: null }, {})).toEqual({ ok: true, status: 200, store: { mode: 'local', sso: null, breakGlassNets: [] } });
+    // 비밀 참조 범위는 환경의 비밀 폴더로 본다(parseAuthPolicy와 같은 범위)
+    expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, clientSecretRef: 'file:/etc/ssl/private/key.pem' } }, pub)).toMatchObject({ ok: false, status: 400, error: { field: 'sso.clientSecretRef' } });
+    expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, clientSecretRef: 'file:/etc/ssl/private/key.pem' } }, { ...pub, NEODB_SECRETS_DIR: '/etc/ssl/private' })).toMatchObject({ ok: true, status: 200 });
+  });
+  it('NEODB_SSO_ISSUER — 다듬지 않고 원문 검사, 공백 · 제어 문자가 섞이면 발급자 모자람(TP4301-R11)', () => {
+    const stored = { protocol: 'oidc' as const, entryUrl: NORM, issuer: null, clientId: 'neodb', spEntityId: null, certRef: null, clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET', idClaim: null };
+    for (const bad of [` ${NORM}`, `${NORM} `, `${NORM}\n`, '   ']) {
+      expect(effectiveSsoProvider(stored, { ...pub, NEODB_SSO_ISSUER: bad }), JSON.stringify(bad)).toEqual({ ok: false, missing: ['issuer'] });
+      expect(authPolicySavePlan(body, { ...pub, NEODB_SSO_ISSUER: bad }), JSON.stringify(bad)).toMatchObject({ ok: false, status: 409 });
+    }
+    const saml = { protocol: 'saml' as const, entryUrl: 'https://sso.kda.local/saml', issuer: null, clientId: null, spEntityId: 'https://neodb.kda.local', certRef: 'file:/run/secrets/idp.pem', clientSecretRef: null, idClaim: null };
+    expect(effectiveSsoProvider(saml, { NEODB_SSO_ISSUER: ' urn:kda:idp' })).toEqual({ ok: false, missing: ['issuer'] });
+    expect(effectiveSsoProvider(saml, { NEODB_SSO_ISSUER: 'urn:kda:idp' })).toMatchObject({ ok: true, provider: { issuer: 'urn:kda:idp' } });
+    expect(effectiveSsoProvider(saml, { NEODB_SSO_ISSUER: 'urn:kda:idp|bad' })).toEqual({ ok: false, missing: ['issuer'] });
+  });
+});
 
 /** T-P4-301 인증 판정(순수 함수) — 흐름 구현은 302(api) · 화면은 304가 같은 함수를 쓴다 */
 const admin = { id: 'tadm', status: 'active' as const, roles: ['admin'], auth: 'local' as const, hasPassword: true, until: null as string | null, pwTemp: false, lockUntil: null as string | null };
