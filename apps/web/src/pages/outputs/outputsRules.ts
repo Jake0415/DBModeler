@@ -149,7 +149,8 @@ export function exportBasisOf(value: string, confVer: number): BasisQuery {
  * 아니면 버전 목록의 문서 중 열람이 허락된 것(docVisible — F-449). 문서 기록이 없거나 볼 수 없으면 null(→ &ver=N)
  */
 export function confDocOf(n: number, versions: ReadonlyArray<VerRow> | null, opened: OpenedSnap | null): string | null {
-  if (opened?.kind === 'confirmed' && opened.ver === n) return opened.id;
+  // 확정본 열람과 결재 문서 번호 표시는 별도 판정 — 서버가 돌려준 docId(볼 수 없으면 null → &ver=N, TP4109f-01 · F-449)
+  if (opened?.kind === 'confirmed' && opened.ver === n) return opened.doc === undefined ? opened.id : opened.doc;
   const row = versions?.find((x) => x.ver === n && x.state === 'confirmed');
   return row?.docId && row.docVisible !== false ? row.docId : null;
 }

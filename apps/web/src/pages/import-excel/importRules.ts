@@ -255,9 +255,28 @@ export function tableDups(t: PlanTable, issues: readonly ImportIssue[]): string[
   const out: string[] = [];
   for (const n of t.issues.slice().sort((a, b) => a - b)) {
     const i = byN.get(n);
-    if (i && DUP_CODE.test(i.code) && !out.includes(i.msg)) out.push(i.msg);
+    if (!i || !DUP_CODE.test(i.code)) continue;
+    const s = dupShortOf(i);
+    if (!out.includes(s)) out.push(s);
   }
   return out;
+}
+
+/** ‘이름’조사(rules quoteJosa) → 이름. 따옴표가 없으면 그대로 */
+const unquote = (v: unknown): string => {
+  const s = typeof v === 'string' ? v : '';
+  const m = /^‘(.*)’[^’]*$/.exec(s);
+  return m?.[1] ?? s;
+};
+/** 테이블 탭의 짧은 근거(목업 341 · 353줄 t.dups) — 대소문자 충돌 · 시스템 안 물리명 충돌은 짧게, 그 밖(이름 중복)은 문제 문구 그대로. 값이 모자라면 문제 문구 */
+function dupShortOf(i: ImportIssue): string {
+  const p = i.params ?? {};
+  if (i.code === 'CASE_ONLY_DIFF') {
+    const a = unquote(p.a), b = unquote(p.b);
+    if (a && b) return `대소문자만 다른 테이블명 ${a} / ${b}`;
+  }
+  if (i.code === 'SYSTEM_TABLE_TAKEN' && typeof p.table === 'string' && p.table) return `테이블명 ${p.table} — 같은 시스템 다른 업무 영역에 있음`;
+  return i.msg;
 }
 
 const HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';

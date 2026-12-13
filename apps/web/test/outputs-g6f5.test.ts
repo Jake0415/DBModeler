@@ -82,6 +82,13 @@ describe('산출물 규칙 — G6F5', () => {
     expect(confDocOf(2, null, { id: 'REQ-2', kind: 'confirmed', ver: 2 })).toBe('REQ-2');
     expect(confDocOf(1, null, { id: 'REQ-2', kind: 'confirmed', ver: 2 })).toBeNull();
     expect(confDocOf(2, null, { id: 'REQ-2', kind: 'review', ver: 2 })).toBeNull();
+    // TP4109f-01 — 확정본은 열 수 있지만 결재 문서는 볼 수 없음(서버 docId: null · F-449 · D-146) → 주소의 문서 번호를 다시 넣지 않고 &ver=N
+    const hidden = { id: 'REQ-2', kind: 'confirmed' as const, ver: 2, doc: null };
+    expect(confDocOf(2, null, hidden)).toBeNull();
+    expect(ddlCardHref('A1', 'ver:2', 3, (n) => confDocOf(n, null, hidden))).toBe('/ddl?area=A1&ver=2');
+    expect(ddlCardHref('A1', 'ver:2', 3, (n) => confDocOf(n, null, hidden))).not.toContain('REQ-2');
+    // 서버가 문서 번호를 돌려주면 그 값
+    expect(confDocOf(2, null, { id: 'REQ-2', kind: 'confirmed', ver: 2, doc: 'REQ-2' })).toBe('REQ-2');
   });
   it('[G6F5-02] 만들기 403 — 사본 열람만 거절(결재선에서 빠짐)과 out.export 권한 회수를 구분, 회수면 계정 정보를 다시 읽는다', () => {
     expect(goRefusedOf(403, { code: 'FORBIDDEN', detail: { reason: 'snapshot' } }, 'REQ-1')).toEqual({ text: '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다', reMe: false });

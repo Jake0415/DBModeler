@@ -163,16 +163,17 @@ describe('③ 요약 · 상태 · 아래 줄', () => {
     const list = [
       iss('err', 2, '엔터티명 부서 — 2행 · 3행 중복(논리명 일치 · A / B)', { n: 1, code: 'DUP_ENTITY_NAME' }),
       iss('err', 4, '필수 칸이 비어 있습니다', { n: 2, code: 'REQUIRED_CELL_EMPTY' }),
-      iss('err', 5, '‘A’ ‘a’ 대소문자만 다릅니다', { n: 3, code: 'CASE_ONLY_DIFF' }),
-      iss('err', 6, '‘A’은 같은 시스템 다른 업무 영역(X)에 있습니다', { n: 4, code: 'SYSTEM_TABLE_TAKEN' }),
+      iss('err', 5, '‘A’와 ‘a’가 대소문자만 다릅니다', { n: 3, code: 'CASE_ONLY_DIFF', params: { a: '‘A’와', b: '‘a’가' } }),
+      iss('err', 6, '‘A’은 같은 시스템 다른 업무 영역(X)에 있습니다', { n: 4, code: 'SYSTEM_TABLE_TAKEN', params: { table: 'A', where: 'X' } }),
       iss('err', 7, '속성명 사원.번호 — 7행 · 8행 중복(논리명 일치 · X / Y)', { n: 5, code: 'DUP_ATTR_NAME' }),
     ];
     const t = ptable({ phys: 'A', action: 'exclude', issues: [5, 1, 2, 3, 4] });
     const dups = tableDups(t, list);
     expect(dups).toEqual([
       '엔터티명 부서 — 2행 · 3행 중복(논리명 일치 · A / B)',
-      '‘A’ ‘a’ 대소문자만 다릅니다',
-      '‘A’은 같은 시스템 다른 업무 영역(X)에 있습니다',
+      // TP4109f-03 — 목업 341 · 353줄 테이블 탭의 짧은 근거
+      '대소문자만 다른 테이블명 A / a',
+      '테이블명 A — 같은 시스템 다른 업무 영역에 있음',
       '속성명 사원.번호 — 7행 · 8행 중복(논리명 일치 · X / Y)',
     ]);
     expect(tableCheck(t, true, true, dups)).toEqual({ t: '중복 — 등록 불가', cls: 'b-danger' });
