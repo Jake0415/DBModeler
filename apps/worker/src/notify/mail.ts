@@ -10,9 +10,9 @@ import {
   MAIL_ADDR_RE, MAIL_LIMITS, MAIL_RETRY, mailBizKey, parseNotifyPayload, secretRefScope, secretsDirFromEnv, normalizeAbsPath, secretFileInside,
   type AdminRequestNotifyPayload, type MailTopic, type NotifyPrefs, type SmtpSecurity,
 } from '@neodb/domain';
-import { adminConfirmersOf, apprNotices, canSeeNotifyTarget, type NotifyApprDoc, type NotifyApprEvent, type RulesCtx } from '@neodb/rules';
+import { adminConfirmersOf, apprLiveHist, apprNotices, canSeeNotifyTarget, type NotifyApprDoc, type NotifyApprEvent, type RulesCtx } from '@neodb/rules';
 import type { OutboxEvent, OutboxHandler } from '../jobs/outbox.js';
-import { apprEventOf } from './appr-event.js';
+import { apprEventOf, apprEventRow, type NotifyHistRow } from './appr-event.js';
 import { loadApprDoc, loadNotifyCtx, loadPrefs } from './context.js';
 
 /** api가 테스트 발송 줄을 넣은 뒤 · 이 파일이 줄을 넣은 뒤 보내는 깨우기 채널 — notify.mail_send를 바로 넣는다(1분 cron은 안전망). apps/api org/mail.service.ts와 같은 문자열 */
@@ -56,6 +56,17 @@ export function apprMailTo(ctx: RulesCtx, doc: NotifyApprDoc, ev: NotifyApprEven
   return [...out.values()].sort((a, b) => a.userId.localeCompare(b.userId));
 }
 
+/**
+ * 결과 메일의 앞 단계 결재자(TP4303-05 · 목업 settings.html 92줄) — **그 사건 행 앞에 기록된** 승인 가운데 사건 시점까지 실행 취소되지 않은 것만.
+ * 앞 사건의 전달이 늦어 뒷 단계 승인이 먼저 기록돼 있어도 뒷 단계 결재자는 후보가 아니다. 사건 행이 없으면 빈 목록. hist = 거르지 않은 전체 이력(오래된 것부터)
+ */
+export function priorApprovers(hist: readonly NotifyHistRow[], eventId: number): string[] {
+  const i = hist.findIndex((h) => h.id === eventId);
+  if (i < 0) return [];
+  const upTo = hist.slice(0, i + 1).map((h) => ({ ...h, whoId: h.who }));
+  return [...new Set(apprLiveHist(upTo).filter((h) => h.id !== eventId && h.act === 'approve').map((h) => h.who))];
+}
+
 /* ---------- 보낼 줄 넣기 ---------- */
 
 /** 메일 설정이 켜져 있는가(org.mail 행이 있고 host가 있다) */
@@ -87,7 +98,7 @@ export async function queueMails(tx: DbTx, rows: readonly MailQueueRow[]): Promi
 }
 
 /** outbox 처리기 — appr.notify(결재선 메일) · org.admin_request(관리 변경 확인 요청 메일). 처리기 하나 = 트랜잭션 하나 */
-export function createMailHandlers(o: { getDb: () => Db }): { 'appr.notify': OutboxHandler; 'org.admin_request': OutboxHandler } {
+export function createMailHandlers(o: { getDb: () => Db; now?: () => Date }): { 'appr.notify': OutboxHandler; 'org.admin_request': OutboxHandler } {
   return {
     'appr.notify': async (e: OutboxEvent) => {
       const p = parseNotifyPayload('appr.notify', e.payload);
@@ -96,9 +107,9 @@ export function createMailHandlers(o: { getDb: () => Db }): { 'appr.notify': Out
         if (!(await mailOn(tx))) return;
         const d = await loadApprDoc(tx, p.docId);
         if (!d) throw new Error(`결재 문서가 없습니다(${p.docId})`);
-        const ctx = await loadNotifyCtx(tx);
+        const ctx = await loadNotifyCtx(tx, (o.now ?? (() => new Date()))());
         const ev = apprEventOf(p, e.bizKey, { req: d.doc.req, batchId: d.batchId }, d.hist, d.items, new Map(ctx.users.map((u) => [u.id, u.name])));
-        const approvers = d.hist.filter((h) => h.act === 'approve').map((h) => h.who);
+        const approvers = priorApprovers(d.hist, apprEventRow(p, e.bizKey, d.hist).id);
         const prefs = await loadPrefs(tx, [d.doc.req]);
         const to = apprMailTo(ctx, d.doc, ev, approvers, prefs);
         await queueMails(tx, to.map((t) => ({ topic: 'appr.line', ref: e.bizKey, userId: t.userId, subject: t.subject })));
@@ -111,8 +122,9 @@ export function createMailHandlers(o: { getDb: () => Db }): { 'appr.notify': Out
         if (!(await mailOn(tx))) return;
         const AR = schema.adminRequests;
         const [r] = await tx.select({ kind: AR.kind, status: AR.status, requester: AR.requester, target: AR.target, until: AR.until }).from(AR).where(eq(AR.id, p.requestId));
-        if (!r || r.status !== 'wait' || r.until.getTime() <= Date.now()) return; // 끝났거나 기한이 지난 요청 — 확인 요청 메일을 보내지 않는다
-        const ctx = await loadNotifyCtx(tx);
+        const at = (o.now ?? (() => new Date()))();
+        if (!r || r.status !== 'wait' || r.until.getTime() <= at.getTime()) return; // 끝났거나 기한이 지난 요청 — 확인 요청 메일을 보내지 않는다
+        const ctx = await loadNotifyCtx(tx, at);
         const users = new Map(ctx.users.map((u) => [u.id, u]));
         const to = adminConfirmersOf(ctx, { kind: r.kind, status: 'wait', requester: r.requester, target: r.target })
           .filter((u) => canSeeNotifyTarget(ctx, users.get(u.id), { t: 'own' }));
@@ -148,6 +160,25 @@ export function smtpTransportOptions(c: SmtpConfig): { host: string; port: numbe
   };
 }
 
+/**
+ * 실제 경로(realpath — 바로가기를 따라간 값)가 비밀 폴더 실제 경로 아래인가(TP4303-02 · D-136 ③). Windows 실제 경로는 드라이브(볼륨)로 시작한다 —
+ * **볼륨이 같아야 하고**(대소문자 무시) 볼륨을 뺀 나머지를 디렉터리 경계(구분자)로 본다. 한쪽만 볼륨이 있거나 UNC(//서버)면 거부.
+ * 저장된 참조 문자열 판정(domain secretRefScope — 순수 POSIX)과 겹치지 않는다: 이쪽은 파일 시스템이 돌려준 실제 경로를 보는 읽기 직전 확인이라 worker에 둔다.
+ */
+export function realPathInside(real: string, realDir: string): boolean {
+  const split = (x: string): { vol: string; rest: string } | null => {
+    const s = x.replace(/\\/g, '/');
+    if (s.startsWith('//')) return null;
+    const m = /^([A-Za-z]):(\/.*)?$/.exec(s);
+    if (m) return { vol: m[1]!.toUpperCase(), rest: m[2] ?? '/' };
+    return /^[A-Za-z]:/.test(s) ? null : { vol: '', rest: s };
+  };
+  const p = split(real), d = split(realDir);
+  if (!p || !d || p.vol !== d.vol) return false;
+  const pn = normalizeAbsPath(p.rest), dn = normalizeAbsPath(d.rest);
+  return !!pn && !!dn && secretFileInside(pn, dn);
+}
+
 export interface SecretIo { readFile?: (p: string) => string; realpath?: (p: string) => string }
 
 /**
@@ -166,9 +197,7 @@ export function readSecretRef(ref: string, env: Readonly<Record<string, string |
   let path: string;
   let base: string;
   try { path = real(ref.slice(5)).replace(/\\/g, '/'); base = real(dir).replace(/\\/g, '/'); } catch { throw new Error('SMTP 비밀번호 파일을 찾지 못했습니다'); }
-  const norm = (p: string) => normalizeAbsPath(p.replace(/^[A-Za-z]:/, ''));
-  const p = norm(path), d = norm(base);
-  if (!p || !d || !secretFileInside(p, d)) throw new Error('SMTP 비밀번호 참조가 허용 범위 밖입니다(바로가기)');
+  if (!realPathInside(path, base)) throw new Error('SMTP 비밀번호 참조가 허용 범위 밖입니다(바로가기)');
   const text = (io.readFile ?? ((x: string) => readFileSync(x, 'utf8')))(path);
   const first = text.split(/\r?\n/)[0]!.trim();
   if (!first) throw new Error('SMTP 비밀번호 파일이 비어 있습니다');

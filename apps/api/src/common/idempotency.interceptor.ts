@@ -148,6 +148,13 @@ export const IdempotencyBody = (fn: IdempotencyBodyFn) => SetMetadata(IDEMPOTENC
 const REPLAY_HEADERS = ['location', 'etag'] as const;
 
 const badKey = () => fail('VALIDATION_MALFORMED', undefined, { field: IDEMPOTENCY_HEADER });
+/**
+ * 키 없음 오류 코드(TP4303-06) — 계약 x-errors가 VALIDATION_REQUIRED_INPUT을 적은 operation(orgTestMail)은 키가 **없으면** 그 코드, 꼴이 틀리면 VALIDATION_MALFORMED.
+ * 표시가 없는 operation은 예전처럼 없음 · 꼴 틀림 모두 VALIDATION_MALFORMED(F-324 · F-351 — 그 operation들의 계약 그대로).
+ */
+export const IDEMPOTENCY_MISSING = 'neodb:idempotencyMissing';
+export const IdempotencyMissing = (code: 'VALIDATION_REQUIRED_INPUT') => SetMetadata(IDEMPOTENCY_MISSING, code);
+const missingKey = (code: 'VALIDATION_REQUIRED_INPUT' | undefined) => (code ? fail(code, { label: IDEMPOTENCY_HEADER }, { field: IDEMPOTENCY_HEADER }) : badKey());
 const duplicate = (reason: 'idempotency_key_reused' | 'idempotency_in_progress') =>
   fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: IDEMPOTENCY_HEADER, detail: { reason } });
 
@@ -174,7 +181,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const reply = ctx.switchToHttp().getResponse<FastifyReply>();
     const raw = req.headers[IDEMPOTENCY_HEADER.toLowerCase()];
     if (raw === undefined) {
-      if (spec.required) throw badKey();
+      if (spec.required) throw missingKey(this.reflector.get<'VALIDATION_REQUIRED_INPUT' | undefined>(IDEMPOTENCY_MISSING, handler as never));
       return next.handle();
     }
     if (!isValidIdempotencyKey(raw)) throw badKey();

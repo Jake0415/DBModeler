@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor, ErrorCode } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
+import { IdempotencyMissing } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import { MAIL_OPS as P } from './mail-contract.js';
 import { MailService } from './mail.service.js';
@@ -49,6 +50,7 @@ export class OrgController {
   @errs(P.orgTestMail)
   @ApiOperation({ tags: ['org'], summary: P.orgTestMail.summary, description: P.orgTestMail.description })
   @ApiHeader(P.orgTestMail.params['Idempotency-Key'])
+  @IdempotencyMissing('VALIDATION_REQUIRED_INPUT') // 계약: 키 없음 = 400 VALIDATION_REQUIRED_INPUT(TP4303-06)
   @ApiAcceptedResponse({ description: P.orgTestMail.ok.description, schema: ref('MailTestResult') })
   @HttpCode(202)
   @Post('org/mail/test')

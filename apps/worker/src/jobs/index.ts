@@ -17,9 +17,10 @@ import { chainHandlers, createNotifyHandlers } from '../notify/handlers.js';
 import { createNotifyPurgeJob } from '../notify/purge.js';
 import { createMailHandlers, MAIL_WAKE_CHANNEL } from '../notify/mail.js';
 import { createMailSendJob } from '../notify/mail-send.js';
+import { createBreakGlassHandler } from '../notify/break-glass.js';
 import { EXPIRY_JOBS } from '@neodb/domain';
 import { createExpiryJobs } from './expiry.js';
-import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
+import { createOutboxDispatchJob, OUTBOX_DISPATCH, type OutboxHandlers } from './outbox.js';
 import { createDictBatchDbs, createDictBatchJob, enqueueDictBatch } from './dict-batch.js';
 import { createDictHoldHandler } from './dict-batch-holds.js';
 import { createCommonApplyJob, createCommonWatchJob } from './common-apply.js';
@@ -93,8 +94,14 @@ let ruleImpactDb: Db | undefined;
 const ruleImpact = createRuleImpactJob(() => ({ db: (ruleImpactDb ??= createDb(dbUrl(), tableDefPoolSize() * 2).db), log: judgeLog }));
 
 /** 알림(T-P3-702) 전용 drizzle(앱 계정) — outbox 처리기 · 보관 정리 */
-let notifyDbInst: Db | undefined;
-const notifyDb = (): Db => (notifyDbInst ??= createDb(dbUrl(), 2).db);
+let notifyDbInst: ReturnType<typeof createDb> | undefined;
+const notifyDb = (): Db => (notifyDbInst ??= createDb(dbUrl(), 2)).db;
+/** 알림 · 메일 줄 · 비상 로그인 공지 처리기 풀 닫기(종료 정리 · 시험 — 다음에 쓰면 다시 만든다) */
+export async function closeNotifyDb(): Promise<void> {
+  const x = notifyDbInst;
+  notifyDbInst = undefined;
+  await x?.pool.end();
+}
 const notify = createNotifyHandlers({ getDb: notifyDb });
 /** 메일(T-P4-303) — outbox 처리기가 notify.mails 줄을 넣고(결재선 · 관리 변경 확인 요청), notify.mail_send가 SMTP로 보낸다. 만료 정기 작업 4개도 같은 풀 */
 const mailLog = createLogger();
@@ -104,8 +111,8 @@ const mail = createMailHandlers({ getDb: notifyDb });
 const mailSend = createMailSendJob({ getDb: mailDb, log: mailLog });
 const expiryJobs = createExpiryJobs({ getDb: mailDb, log: mailLog });
 
-export const productionJobs: readonly JobDefinition<never>[] = [
-  createOutboxDispatchJob(appPool, {
+/** 제품 outbox 처리기 — 토픽마다 하나(처리기가 없는 토픽은 전달 완료로만 끝나므로 빠뜨리지 않는다 — 시험이 토픽 목록과 같은지 본다) */
+export const productionOutboxHandlers: OutboxHandlers = {
     'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id), common: (p) => enqueueCommon(getSender(), { read: commonRead, apply: commonApply }, p) }),
     // T-P2-502 — 사전 반영 뒤 판정 훑기를 깨우고, T-P3-202b — 바뀐 항목의 연관 재진단 작업을 만든다(둘 다 멱등)
     'dict.applied': chainHandlers(createJudgeOutboxHandler(getSender), createDictRediagHandler(getSender)),
@@ -118,7 +125,12 @@ export const productionJobs: readonly JobDefinition<never>[] = [
     'model.work': notify['model.work'],
     'model.restore_all': notify['model.restore_all'],
     'job.done': notify['job.done'],
-  }) as JobDefinition<never>,
+    // T-P4-303 — 관리자 비상 로그인 공지(BH-login-027 · TP4303-04): 그 사람 말고 사용 중인 Admin 전원에게 앱 알림
+    'auth.break_glass': createBreakGlassHandler({ getDb: notifyDb }),
+};
+
+export const productionJobs: readonly JobDefinition<never>[] = [
+  createOutboxDispatchJob(appPool, productionOutboxHandlers) as JobDefinition<never>,
   intakeRead as JobDefinition<never>,
   tableDef as JobDefinition<never>,
   judgeScan as JobDefinition<never>,

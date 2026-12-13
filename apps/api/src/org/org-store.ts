@@ -129,6 +129,29 @@ export async function orgNotify(tx: DbTx, ctx: RulesCtx, bizKey: string, to: rea
 /** 화면 경로(목업 approvals.html?box=confirm&ar=…) */
 export const adminRequestHref = (no: string): string => `/approvals?box=confirm&ar=${encodeURIComponent(no)}`;
 
+/** 관리 변경 요청 자동 취소 감사 동작 이름 — worker jobs/expiry.ts ADMIN_REQUEST_EXPIRED_AUDIT_ACT와 같은 문자열 */
+export const ADMIN_REQUEST_EXPIRED_AUDIT_ACT = '관리 변경 확인 자동 취소';
+
+/**
+ * 확인 기한이 지난 대기 요청 → expired 확정(TP4303-03 · 설계 §13.5) — **어느 길(api 늦은 만료 · worker 정기 작업)이 먼저 확정하든** 같은 트랜잭션에서
+ * 감사 ‘관리 변경 확인 자동 취소’(시스템 — 행위자 없음) + 신청자 알림(업무 키 admin-req:<id>:expired)을 한 번 남긴다. worker expireAdminRequests와 같은 감사 · 알림 모양
+ * (앱끼리 가져올 수 없음). 상태 갱신은 wait일 때만 — 이미 끝났으면 null(아무것도 남기지 않음 · 정기 작업은 wait만 보므로 다시 남기지 않는다). r은 잠근 행.
+ */
+export async function expireAdminRequestRow(tx: DbTx, ctx: RulesCtx, r: AdminRequestRow, now: Date = new Date()): Promise<AdminRequestRow | null> {
+  const [row] = await tx.update(AR).set({ status: 'expired', decidedAt: now, decidedBy: null, rev: r.rev + 1 }).where(and(eq(AR.id, r.id), eq(AR.status, 'wait'))).returning();
+  if (!row) return null;
+  try {
+    await insertAudit(tx, {
+      actor: null, kind: 'admin', act: ADMIN_REQUEST_EXPIRED_AUDIT_ACT, target: `${r.no} ${r.title}`, why: `확인 기한(${r.until.toISOString()})까지 확인되지 않음`,
+      before: { status: 'wait' }, after: { status: 'expired' },
+    });
+  } catch {
+    throw fail('SERVER_AUDIT_FAILED', { verb: '관리 변경 요청을 자동 취소' });
+  }
+  await orgNotify(tx, ctx, `admin-req:${r.id}:expired`, [r.requester], 'res', `${r.no} 자동 취소 — 확인 기한 지남`, r.title, adminRequestHref(r.no));
+  return row;
+}
+
 export function uniqueViolation(e: unknown): string | null {
   let c: unknown = e;
   for (let i = 0; i < 4 && c && typeof c === 'object'; i++) {

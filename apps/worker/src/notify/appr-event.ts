@@ -9,7 +9,8 @@ const REV_ACTS: ReadonlySet<string> = new Set(['approve', 'reject', 'reject_item
 export interface NotifyHistRow { id: number; act: string; who: string; step: string; why: string; items: readonly string[] }
 export interface NotifyItemRow { key: string; name: string; op: string; status: string }
 
-function histOf(p: ApprNotifyPayload, bizKey: string, hist: readonly NotifyHistRow[]): NotifyHistRow {
+/** 사건의 이력 행(없거나 일이 다르면 던진다) — 메일 받는 사람 계산이 사건 시점을 알 때 쓴다(TP4303-05) */
+export function apprEventRow(p: ApprNotifyPayload, bizKey: string, hist: readonly NotifyHistRow[]): NotifyHistRow {
   let row: NotifyHistRow | undefined;
   if (p.act === 'comment') {
     const id = Number(/:comment:(\d+)$/.exec(bizKey)?.[1] ?? NaN);
@@ -23,7 +24,7 @@ function histOf(p: ApprNotifyPayload, bizKey: string, hist: readonly NotifyHistR
 
 /** hist = 거르지 않은 전체 이력(오래된 것부터) */
 export function apprEventOf(p: ApprNotifyPayload, bizKey: string, doc: { req: string; batchId: string | null }, hist: readonly NotifyHistRow[], items: readonly NotifyItemRow[], names: ReadonlyMap<string, string>): NotifyApprEvent {
-  const h = histOf(p, bizKey, hist);
+  const h = apprEventRow(p, bizKey, hist);
   const name = (id: string) => names.get(id) ?? id;
   const itemName = new Map(items.map((i) => [i.key, i.name]));
   const applied = items.filter((i) => i.status === 'applied');

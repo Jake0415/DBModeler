@@ -19,7 +19,7 @@ import { defineJob, type JobDefinition } from './registry.js';
 type Now = () => Date;
 const AR = schema.adminRequests;
 
-/** 관리 변경 요청 자동 취소 감사 동작 이름 */
+/** 관리 변경 요청 자동 취소 감사 동작 이름 — apps/api org-store.ts expireAdminRequestRow(api 늦은 만료 — TP4303-03)와 같은 감사 · 알림 모양. 먼저 확정한 쪽만 남긴다(wait일 때만 갱신) */
 export const ADMIN_REQUEST_EXPIRED_AUDIT_ACT = '관리 변경 확인 자동 취소';
 /** 관리 변경 요청 화면 주소(apps/api org-store adminRequestHref와 같은 모양) */
 export const adminRequestHref = (no: string): string => `/approvals?box=confirm&ar=${encodeURIComponent(no)}`;
@@ -54,7 +54,7 @@ export async function expireAdminRequests(db: Db, now: Date): Promise<number> {
   return db.transaction(async (tx) => {
     const due = await tx.select().from(AR).where(and(eq(AR.status, 'wait'), lte(AR.until, now))).orderBy(AR.until, AR.id).for('update', { skipLocked: true });
     if (!due.length) return 0;
-    const ctx = await loadNotifyCtx(tx);
+    const ctx = await loadNotifyCtx(tx, now);
     const prefs = await loadPrefs(tx, [...new Set(due.map((r) => r.requester))]);
     let n = 0;
     for (const r of due) {
@@ -94,7 +94,7 @@ export async function noticeExpiry(db: Db, now: Date): Promise<number> {
     const rows = (await tx.execute(sql`select id, until::text as until, (until - ${today}::date) as left from iam.users
       where until is not null and until >= ${today}::date and until <= ${today}::date + ${max}::int and status <> 'stopped' order by id`)).rows as Array<{ id: string; until: string; left: number }>;
     if (!rows.length) return 0;
-    const ctx = { ...(await loadNotifyCtx(tx)), today };
+    const ctx = { ...(await loadNotifyCtx(tx, now)), today };
     const prefs = await loadPrefs(tx, rows.map((r) => r.id));
     let n = 0;
     for (const r of rows) {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MAIL_RETRY, type Actor, type NotifyPrefs } from '@neodb/domain';
 import type { NotifyApprDoc, NotifyApprEvent, RulesCtx } from '@neodb/rules';
-import { apprMailTo, mailRetryDelaySec, readSecretRef, smtpTransportOptions } from '../../src/notify/mail.js';
+import { apprMailTo, mailRetryDelaySec, priorApprovers, readSecretRef, smtpTransportOptions } from '../../src/notify/mail.js';
 import { expiryNoticeDays } from '../../src/jobs/expiry.js';
 
 const user = (id: string, roles: Actor['roles'], o: Partial<Actor> = {}): Actor => ({ id, name: id, roles, systems: ['ERP'], areas: [], status: 'active', kind: 'in', ...o } as Actor);
@@ -75,6 +75,35 @@ describe('SMTP 비밀번호 참조 읽기(D-136 ③ — 같은 범위 함수)', 
     expect(() => readSecretRef(`file:${posix(join(dir, 'outside'))}`, env)).toThrow(/범위/);
     symlinkSync(join(dir, 'outside'), join(sec, 'link'));
     expect(() => readSecretRef(`file:${posix(join(sec, 'link'))}`, env)).toThrow(/범위/);
+  });
+  it('[TP4303-02] Windows 실제 경로 — 볼륨(드라이브)까지 같아야 한다: 다른 드라이브의 같은 하위 경로 · 다른 볼륨을 가리키는 바로가기 · 이름이 비슷한 옆 폴더는 거부', () => {
+    const env = { NEODB_SECRETS_DIR: '/run/secrets' };
+    const read = () => 'pw-win\nx';
+    const io = (map: Record<string, string>) => ({ readFile: read, realpath: (p: string) => { const v = map[p]; if (v === undefined) throw new Error('없음'); return v; } });
+    const dirC = { '/run/secrets': 'C:\\run\\secrets' };
+    expect(readSecretRef('file:/run/secrets/smtp', env, io({ ...dirC, '/run/secrets/smtp': 'C:\\run\\secrets\\smtp' }))).toBe('pw-win');
+    expect(readSecretRef('file:/run/secrets/smtp', env, io({ ...dirC, '/run/secrets/smtp': 'c:\\run\\secrets\\smtp' }))).toBe('pw-win'); // 드라이브 문자 대소문자는 같은 볼륨
+    expect(() => readSecretRef('file:/run/secrets/smtp', env, io({ ...dirC, '/run/secrets/smtp': 'D:\\run\\secrets\\smtp' }))).toThrow(/범위/);
+    expect(() => readSecretRef('file:/run/secrets/link', env, io({ ...dirC, '/run/secrets/link': 'E:\\run\\secrets\\link' }))).toThrow(/범위/);
+    expect(() => readSecretRef('file:/run/secrets/link', env, io({ ...dirC, '/run/secrets/link': '\\\\server\\share\\run\\secrets\\link' }))).toThrow(/범위/);
+    expect(() => readSecretRef('file:/run/secrets/link', env, io({ ...dirC, '/run/secrets/link': '/run/secrets/link' }))).toThrow(/범위/); // 볼륨 있음 ↔ 없음
+    expect(() => readSecretRef('file:/run/secrets/link', env, io({ ...dirC, '/run/secrets/link': 'C:\\run\\secrets2\\link' }))).toThrow(/범위/);
+  });
+});
+
+describe('[TP4303-05] 결과 메일의 앞 단계 결재자 = 그 사건 시점까지 유효한 승인 이력만', () => {
+  const H = (id: number, act: string, who: string, step = 'da') => ({ id, act, who, step, why: '', items: [] as string[] });
+  it('뒷 단계 승인이 먼저 기록돼 있어도 그 사건 앞의 승인만 센다', () => {
+    const hist = [H(1, 'submit', 'tmod'), H(2, 'approve', 'tda'), H(3, 'approve', 'town', 'final')];
+    expect(priorApprovers(hist, 2)).toEqual([]);
+    expect(priorApprovers(hist, 3)).toEqual(['tda']);
+  });
+  it('실행 취소된 승인은 후보가 아니다', () => {
+    const hist = [H(1, 'submit', 'tmod'), H(2, 'approve', 'tda'), H(3, 'undo', 'tda'), H(4, 'approve', 'tda2'), H(5, 'reject', 'town', 'final')];
+    expect(priorApprovers(hist, 5)).toEqual(['tda2']);
+  });
+  it('사건 행을 찾지 못하면 아무도 아니다', () => {
+    expect(priorApprovers([H(1, 'submit', 'tmod'), H(2, 'approve', 'tda')], 9)).toEqual([]);
   });
 });
 

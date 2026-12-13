@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, like } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { kstDate, mailTestBizKey } from '@neodb/domain';
-import { expireUsers } from '../../../worker/src/jobs/expiry.js';
+import { ADMIN_REQUEST_EXPIRED_AUDIT_ACT, expireAdminRequests, expireUsers } from '../../../worker/src/jobs/expiry.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -104,7 +104,10 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
       expect(await pg.db.select({ id: M.id }).from(M)).toHaveLength(1);
       const nokey = await req('POST', '/org/mail/test', { who: 'tadm', key: null });
       expect(nokey.status).toBe(400);
-      expect(nokey.body.field).toBe('Idempotency-Key');
+      expect(nokey.body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'Idempotency-Key' }); // TP4303-06 — 없음과 형식 오류를 나눈다(계약 x-errors)
+      const bad = await req('POST', '/org/mail/test', { who: 'tadm', key: 'x'.repeat(129) });
+      expect(bad.status).toBe(400);
+      expect(bad.body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'Idempotency-Key' });
       const no = await req('POST', '/org/mail/test', { who: 'tmod', key: `k-${randomUUID()}` });
       expect(no.status).toBe(403);
     });
@@ -126,5 +129,39 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
     const ar = r.body.adminRequest as { id: string; no: string };
     const [e] = await pg.db.select({ topic: OB.topic, bizKey: OB.bizKey, payload: OB.payload }).from(OB).where(eq(OB.topic, 'org.admin_request'));
     expect(e).toEqual({ topic: 'org.admin_request', bizKey: `org:admin_request:${ar.id}:wait`, payload: { requestId: ar.id, no: ar.no, kind: 'policy_loosen', requester: 'tadm', title: expect.stringContaining('사전 신청 최종 승인') } });
+  });
+
+  describe('[TP4303-03] 확인 기한 지남 — api가 먼저 expired로 확정해도 감사 · 신청자 알림 한 번(정기 작업은 0건)', () => {
+    const AR = schema.adminRequests, NT = schema.notifications;
+    const audits = async (no: string) => (await pg.db.select({ id: AE.id }).from(AE).where(and(eq(AE.act, ADMIN_REQUEST_EXPIRED_AUDIT_ACT), like(AE.target, `${no} %`))));
+    const notes = async (id: string) => pg.db.select({ userId: NT.userId, kind: NT.kind, title: NT.title }).from(NT).where(like(NT.eventKey, `admin-req:${id}:expired%`));
+    const due = (id: string) => pg.owner.db.update(AR).set({ createdAt: new Date(Date.now() - 8 * 86_400_000), until: new Date(Date.now() - 60_000) }).where(eq(AR.id, id));
+
+    it('[N-07] 기한이 지난 뒤 정기 작업 전에 확인을 누르면 409 already_decided(expired) — 감사 1 · 신청자 알림 1, 뒤이은 작업 0건', async () => {
+      const [r] = await pg.db.select({ id: AR.id, no: AR.no, rev: AR.rev, requester: AR.requester }).from(AR).where(and(eq(AR.kind, 'policy_loosen'), eq(AR.status, 'wait')));
+      expect(r, '앞 시험이 만든 정책 완화 요청').toBeDefined();
+      await due(r!.id);
+      const c = await req('POST', `/admin-requests/${r!.id}/confirm`, { who: 'town', ifMatch: r!.rev });
+      expect(c.status, JSON.stringify(c.body)).toBe(409);
+      expect((await pg.db.select({ status: AR.status }).from(AR).where(eq(AR.id, r!.id)))[0]!.status).toBe('expired');
+      expect(await audits(r!.no)).toHaveLength(1);
+      expect(await notes(r!.id)).toEqual([{ userId: r!.requester, kind: 'res', title: `${r!.no} 자동 취소 — 확인 기한 지남` }]);
+      expect(await expireAdminRequests(pg.db, new Date())).toBe(0);
+      expect(await audits(r!.no)).toHaveLength(1);
+    });
+
+    it('[N-07] 기한이 지난 뒤 새 이름 · 부서 수정을 신청하면 앞 요청을 expired로 — 감사 1 · 알림 1, 뒤이은 작업 0건', async () => {
+      const first = await req('POST', '/me/profile-request', { who: 'tmod', key: `k-${randomUUID()}`, body: { name: '새 이름', org: '새 부서', why: '부서 이동' } });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const id = first.body.request.id as string, no = first.body.request.no as string;
+      await due(id);
+      const again = await req('POST', '/me/profile-request', { who: 'tmod', key: `k-${randomUUID()}`, body: { name: '새 이름 2', org: '새 부서', why: '부서 이동' } });
+      expect(again.status, JSON.stringify(again.body)).toBe(201);
+      expect((await pg.db.select({ status: AR.status }).from(AR).where(eq(AR.id, id)))[0]!.status).toBe('expired');
+      expect(await audits(no)).toHaveLength(1);
+      expect(await notes(id)).toEqual([{ userId: 'tmod', kind: 'res', title: `${no} 자동 취소 — 확인 기한 지남` }]);
+      expect(await expireAdminRequests(pg.db, new Date())).toBe(0);
+      expect(await audits(no)).toHaveLength(1);
+    });
   });
 });

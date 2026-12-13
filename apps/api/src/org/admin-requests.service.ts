@@ -33,6 +33,7 @@ import {
   canReachAdminRequest,
   canSeeAdminRequest,
   createAdminRequest,
+  expireAdminRequestRow,
   isDue,
   namesOf,
   orgAudit,
@@ -185,7 +186,8 @@ export class AdminRequestsService {
       };
       if (!next.ok && next.error === 'already_decided') {
         if (next.to === 'expired') {
-          const row = await done('expired', null, null);
+          // TP4303-03 — 늦은 만료도 정기 작업과 같은 감사 · 신청자 알림을 같은 트랜잭션에서 한 번
+          const row = (await expireAdminRequestRow(tx, ctx, r, new Date(nowIso))) ?? r;
           return { request: (await this.dto(tx, [row], ctx, me))[0]!, applied: false, after: orgConflict('already_decided', verb, { status: 'expired' }) };
         }
         throw orgConflict('already_decided', verb, { status: r.status });
@@ -282,11 +284,11 @@ export class AdminRequestsService {
   }
 
   /** 기한이 지난 내 대기 이름 · 부서 요청은 expired로(부분 유일 색인 — 새 요청을 막지 않게) */
-  private async expireMyProfile(tx: DbTx, me: string): Promise<AdminRequestRow | null> {
+  private async expireMyProfile(tx: DbTx, ctx: RulesCtx, me: string): Promise<AdminRequestRow | null> {
     const [r] = await tx.select().from(AR).where(and(eq(AR.kind, 'profile'), eq(AR.status, 'wait'), eq(AR.requester, me))).for('update');
     if (!r) return null;
     if (!isDue(r)) return r;
-    await tx.update(AR).set({ status: 'expired', decidedAt: new Date(), decidedBy: null, rev: r.rev + 1 }).where(eq(AR.id, r.id));
+    await expireAdminRequestRow(tx, ctx, r); // TP4303-03 — 감사 · 신청자 알림을 같은 트랜잭션에서 한 번(정기 작업과 같은 모양)
     return null;
   }
 
@@ -297,7 +299,7 @@ export class AdminRequestsService {
       const [u] = await tx.select({ name: U.name, org: U.org }).from(U).where(eq(U.id, me.id));
       const p = parseProfileRequest(body, { name: u!.name, org: u!.org });
       if (!p.ok) throw orgBad(p);
-      if (await this.expireMyProfile(tx, me.id)) throw orgConflict('pending_exists', '이름 · 부서 수정을 요청');
+      if (await this.expireMyProfile(tx, ctx, me.id)) throw orgConflict('pending_exists', '이름 · 부서 수정을 요청');
       const text = profileText(u!, p.value);
       const { row, confirmers } = await createAdminRequest(tx, ctx, me, origin, {
         kind: 'profile', target: me.id, title: `이름 · 부서 수정 — ${text}`, why: p.value.why,
@@ -315,7 +317,7 @@ export class AdminRequestsService {
     return this.db.transaction(async (tx) => {
       await lockUsers(tx);
       const { ctx, me } = await this.fresh(tx, actor, origin, null, '이름 · 부서 수정 요청을 취소');
-      const cur = await this.expireMyProfile(tx, me.id);
+      const cur = await this.expireMyProfile(tx, ctx, me.id);
       const check = profileWithdrawCheck(cur ? { id: cur.id, rev: cur.rev } : null, { id: rawRequestId.toLowerCase(), rev });
       if (check === 'not_found') throw fail('NOT_FOUND');
       if (check === 'request_changed') throw new AppError(409, 'CONFLICT_STATE', '요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다', undefined, { reason: 'request_changed' });

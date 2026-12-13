@@ -7,7 +7,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import nodemailer from 'nodemailer';
 import pg from 'pg';
 import { createDb, writeOutbox, type Db } from '@neodb/db';
-import { EXPIRY_JOBS, MAIL_RETRY, SESS_REV_CHANNEL, USER_EXPIRED_AUDIT_ACT, mailBizKey } from '@neodb/domain';
+import { EXPIRY_JOBS, MAIL_RETRY, SESS_REV_CHANNEL, USER_EXPIRED_AUDIT_ACT, breakGlassOutbox, mailBizKey } from '@neodb/domain';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { dispatchOutbox } from '../../src/jobs/outbox.js';
 import { ADMIN_REQUEST_EXPIRED_AUDIT_ACT, createExpiryJobs, endDelegations, expireAdminRequests, expireUsers, noticeExpiry } from '../../src/jobs/expiry.js';
@@ -236,5 +236,111 @@ describe('[N-07] 메일 발송(notify.mail_send) — SMTP 시험 전송', () => 
     await sql(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ('mail:test:it-off', 'test', 'tda', 'tda@neodb.test', '테스트')`);
     expect(await sendQueuedMails(app.db, { transport: json, env, now: () => new Date(Date.now() + 1000) })).toEqual({ sent: 0, retried: 0, failed: 1 });
     expect((await one<{ last_error: string }>("select last_error from notify.mails where biz_key = 'mail:test:it-off'")).last_error).toBe('메일 설정이 꺼져 있습니다');
+  });
+});
+
+describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 자격 다시 보기', () => {
+  const sent: MailMessage[] = [];
+  const tr: TransportFactory = () => ({ sendMail: async (m) => { sent.push({ ...m }); } });
+  const env = { SMTP_PASSWORD: 'pw-it-secret' };
+  const put = (bizKey: string, topic: 'appr.notify' | 'org.admin_request', payload: Record<string, unknown>) => app.db.transaction((tx) => writeOutbox(tx, { bizKey, topic, payload }));
+  const deliver = (now?: () => Date) => dispatchOutbox(app.pool, { handlers: createMailHandlers({ getDb: () => app.db, ...(now ? { now } : {}) }) });
+  const rows = async (like: string) => (await sql('select to_user, to_addr, status, last_error from notify.mails where biz_key like $1 order by to_user', [like])).rows as Array<{ to_user: string; to_addr: string; status: string; last_error: string | null }>;
+  const send = () => sendQueuedMails(app.db, { transport: tr, env, now: () => new Date(Date.now() + 1000) });
+  const submit = async (id: string) => {
+    await sql(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, rev) values ($1, 'dict', 'da', '{da,final}', 'tmod', '{}', $2, '고객 용어', '신청', 1)`, [id, `dict:${id}`]);
+    await sql(`insert into appr.doc_history (doc_id, step, act, who, why) values ($1, 'da', 'submit', 'tmod', '신청')`, [id]);
+    await put(`appr:${id}:1:notify`, 'appr.notify', { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: 'tmod' });
+  };
+  beforeAll(async () => {
+    await sql("insert into org.mail (id, host, port, security, from_addr, username, password_ref) values (1, 'smtp.neodb.test', 587, 'starttls', 'neodb@neodb.test', 'neodb', 'env:SMTP_PASSWORD') on conflict (id) do update set host = excluded.host, port = excluded.port, security = excluded.security, from_addr = excluded.from_addr");
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+  });
+
+  it('[N-07] 줄을 넣은 뒤 결재 문서를 볼 수 없게 되면 보내지 않고 실패(no_view) · 주소가 바뀌면 지금 주소로 보낸다', async () => {
+    await submit('REQ-M9');
+    expect((await deliver()).delivered).toBe(1);
+    expect((await rows('mail:appr.line:appr:REQ-M9:%')).map((r) => r.to_user)).toEqual(['tda', 'tda2']);
+    await sql("delete from iam.user_roles where user_id = 'tda2'");
+    await sql("update iam.users set mail = 'TDA-new@neodb.test' where id = 'tda'");
+    try {
+      sent.length = 0;
+      expect(await send()).toEqual({ sent: 1, retried: 0, failed: 1 });
+      expect(sent.map((m) => m.to)).toEqual(['tda-new@neodb.test']);
+      const [a, b] = await rows('mail:appr.line:appr:REQ-M9:%');
+      expect(a).toMatchObject({ to_user: 'tda', to_addr: 'tda@neodb.test', status: 'sent' }); // 기록은 넣을 때 주소(0037 열 권한), 보낸 곳은 지금 주소
+      expect(b).toMatchObject({ to_user: 'tda2', status: 'failed' });
+      expect(b!.last_error).toContain('no_view');
+    } finally {
+      await sql("insert into iam.user_roles (user_id, role) values ('tda2', 'da') on conflict do nothing");
+      await sql("update iam.users set mail = 'tda@neodb.test' where id = 'tda'");
+    }
+  });
+
+  it('[N-07] 관리 변경 확인 메일 — 줄을 넣은 뒤 요청이 끝나거나(request_closed) 확인 권한을 잃으면(no_confirm) 보내지 않는다', async () => {
+    const mk = async (no: string) => (await one<{ id: string }>(`insert into org.admin_requests (no, kind, requester, target, title, why, before, after, until)
+      values ($1, 'role_grant', 'tadm', 'tmod', '역할 부여 — DA', '업무 변경', '{}', '{}', now() + interval '7 days') returning id`, [no])).id;
+    const a = await mk('AR-0931');
+    await put(`org:admin_request:${a}:wait`, 'org.admin_request', { requestId: a, no: 'AR-0931', kind: 'role_grant', requester: 'tadm', title: '역할 부여 — DA' });
+    expect((await deliver()).delivered).toBe(1);
+    await sql("update org.admin_requests set status = 'withdrawn', decided_at = now() where id = $1", [a]);
+    sent.length = 0;
+    expect(await send()).toEqual({ sent: 0, retried: 0, failed: 1 });
+    expect((await rows(`mail:admin.confirm:org:admin_request:${a}:%`))[0]!.last_error).toContain('request_closed');
+    const b = await mk('AR-0932');
+    await put(`org:admin_request:${b}:wait`, 'org.admin_request', { requestId: b, no: 'AR-0932', kind: 'role_grant', requester: 'tadm', title: '역할 부여 — DA' });
+    expect((await deliver()).delivered).toBe(1);
+    expect((await rows(`mail:admin.confirm:org:admin_request:${b}:%`)).map((r) => r.to_user)).toEqual(['town']);
+    await sql("delete from iam.user_roles where user_id = 'town'");
+    try {
+      expect(await send()).toEqual({ sent: 0, retried: 0, failed: 1 });
+      expect((await rows(`mail:admin.confirm:org:admin_request:${b}:%`))[0]!.last_error).toContain('no_confirm');
+      expect(sent).toEqual([]);
+    } finally {
+      await sql("insert into iam.user_roles (user_id, role) values ('town', 'owner') on conflict do nothing");
+      await sql("update org.admin_requests set status = 'withdrawn', decided_at = now() where id = $1", [b]);
+    }
+  });
+
+  it('[N-07] 줄을 넣을 때 자격은 KST 날짜 — UTC 서버에서 KST 자정을 넘기면 어제가 기한인 계정은 줄을 넣지 않는다', async () => {
+    const tz = process.env.TZ;
+    process.env.TZ = 'UTC';
+    await sql("update iam.users set until = '2026-05-10' where id = 'tda2'");
+    try {
+      await submit('REQ-M10');
+      // 2026-05-10 15:30Z = 5월 11일 00:30(KST) — tda2의 기한(5월 10일)이 지났다
+      expect((await deliver(() => at('2026-05-10T15:30:00Z'))).delivered).toBe(1);
+      expect((await rows('mail:appr.line:appr:REQ-M10:%')).map((r) => r.to_user)).toEqual(['tda']);
+      await submit('REQ-M11');
+      // 14:30Z = 5월 10일 23:30(KST) — 아직 마지막 날
+      expect((await deliver(() => at('2026-05-10T14:30:00Z'))).delivered).toBe(1);
+      expect((await rows('mail:appr.line:appr:REQ-M11:%')).map((r) => r.to_user)).toEqual(['tda', 'tda2']);
+    } finally {
+      if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+      await sql("update iam.users set until = null where id = 'tda2'");
+      await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    }
+  });
+});
+
+describe('[TP4303-04] auth.break_glass — 제품 등록표의 처리기', () => {
+  it('[BH-login-027] 비상 로그인한 사람 말고 사용 중인 Admin 전원에게 앱 알림 한 번씩(중지 · 기한 지남 제외) — 다시 전달해도 한 번', async () => {
+    process.env.DATABASE_URL = rpg.uri('neodb_app');
+    const { closeNotifyDb, productionOutboxHandlers } = await import('../../src/jobs/index.js');
+    try {
+    for (const [id, status, until] of [['tbg2', 'active', null], ['tbg3', 'stopped', null], ['tbg4', 'active', '2020-01-01']] as const) {
+      await sql('insert into iam.users (id, name, mail, status, until) values ($1, $2, $3, $4, $5)', [id, `시험 ${id}`, `${id}@neodb.test`, status, until]);
+      await sql("insert into iam.user_roles (user_id, role) values ($1, 'admin')", [id]);
+    }
+    await app.db.transaction((tx) => writeOutbox(tx, breakGlassOutbox({ userId: 'tadm', name: '시험 tadm', why: 'IdP 장애', auditId: '9901', at: new Date().toISOString() })));
+    expect((await dispatchOutbox(app.pool, { handlers: productionOutboxHandlers })).delivered).toBeGreaterThanOrEqual(1);
+    const got = async () => (await sql("select user_id, kind, title, body, href from notify.notifications where event_key like 'break-glass:9901%' order by user_id")).rows;
+    expect(await got()).toEqual([{ user_id: 'tbg2', kind: 'sys', title: '관리자 비상 로그인 — 시험 tadm', body: 'IdP 장애', href: '/audit' }]);
+    await sql("update outbox.events set delivered_at = null where biz_key = 'break-glass:9901'");
+    expect((await dispatchOutbox(app.pool, { handlers: productionOutboxHandlers })).delivered).toBe(1);
+    expect(await got()).toHaveLength(1);
+    } finally {
+      await closeNotifyDb();
+    }
   });
 });
