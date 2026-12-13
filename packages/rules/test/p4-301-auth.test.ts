@@ -45,6 +45,15 @@ describe('T-P4-301 수정 5 — 본문 → 파싱 → 저장 → 읽기 → 발�
       expect(r, bad).not.toHaveProperty('store');
     }
     expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, entryUrl: 'https://IDP.example.test:443/realm' } }, pub)).toMatchObject({ ok: true, status: 200, store: { sso: { entryUrl: 'https://IDP.example.test:443/realm' } } });
+    // TP4301-R15(301b 수정 1) — 소문자 스킴 제한은 IdP 주소 입력(sso.entryUrl)에만. 명시한 OIDC 발급자 · NEODB_PUBLIC_URL의 대문자 스킴은 RFC 3986 §3.1대로 대소문자 무시
+    for (const ISS of ['HTTPS://idp.example.test/realm', 'Https://idp.example.test/realm']) {
+      const upPub = { NEODB_PUBLIC_URL: 'HTTPS://NEODB.kda.local' };
+      const plan = authPolicySavePlan({ mode: 'both', sso: { ...sso, entryUrl: NORM, issuer: ISS } }, upPub);
+      expect(plan, ISS).toMatchObject({ ok: true, status: 200, store: { sso: { entryUrl: NORM, issuer: ISS } } });
+      if (!plan.ok) throw new Error(ISS);
+      expect(effectiveSsoProvider(plan.store.sso!, upPub), ISS).toEqual({ ok: true, provider: expect.objectContaining({ issuer: ISS, entryUrl: NORM }), callbackUrl: 'https://neodb.kda.local/api/v1/auth/sso/oidc/callback' });
+      expect(effectiveSsoProvider({ ...plan.store.sso!, issuer: null }, { ...upPub, NEODB_SSO_ISSUER: ISS }), ISS).toMatchObject({ ok: true, provider: { issuer: ISS } });
+    }
     expect(authPolicySavePlan({ mode: 'both', sso: { ...sso, extra: 1 } }, pub)).toMatchObject({ ok: false, status: 400, error: { code: 'VALIDATION_MALFORMED' } });
     expect(authPolicySavePlan(body, {})).toEqual({ ok: false, status: 409, error: { code: 'CONFLICT_STATE', message: AUTH_POLICY_CONFLICT_TEXT.sso_config_incomplete, detail: { reason: 'sso_config_incomplete' } } });
     expect(authPolicySavePlan({ mode: 'local', sso: null }, {})).toEqual({ ok: true, status: 200, store: { mode: 'local', sso: null, breakGlassNets: [] } });

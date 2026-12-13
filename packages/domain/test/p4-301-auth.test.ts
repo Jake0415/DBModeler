@@ -72,7 +72,9 @@ describe('T-P4-301 수정 5 — IdP 주소 원문 보존 · 발급자 결정 한
       expect(ssoIssuerOk(issuer, 'saml'), issuer).toBe(true);
     }
     for (const bad of ['http://[abcd]/idp', 'http://[]/idp', 'http://[1:2:3:4:5:6:7:8:9]/idp', 'http://[1::2::3]/idp', 'http://[12345::1]/idp', 'http://[::1.2.3]/idp', 'http://[::256.0.0.1]/idp',
-      'http://[1:2:3:4:5:6:7]/idp', 'http://[v1]/idp', 'http://[v.a]/idp', 'http://[vg.a]/idp', 'http://[::1%25eth0]/idp', 'http://[:1]/idp', 'http://[1:]/idp', 'http://[::01.2.3.4]/idp']) {
+      'http://[1:2:3:4:5:6:7]/idp', 'http://[v1]/idp', 'http://[v.a]/idp', 'http://[vg.a]/idp', 'http://[::1%25eth0]/idp', 'http://[:1]/idp', 'http://[1:]/idp', 'http://[::01.2.3.4]/idp',
+      // TP4301-R16(301b 수정 1) — IPv4 표기는 IPv6 주소의 마지막 32비트 자리에만(`::` 압축 구간이 IPv4 뒤에 오면 거절)
+      'http://[192.0.2.1::]/idp', 'http://[1:192.0.2.1::]/idp', 'http://[192.0.2.1::1]/idp', 'http://[::192.0.2.1:1]/idp']) {
       expect(uriSyntaxOk(bad), bad).toBe(false);
       expect(ssoIssuerOk(bad, 'saml'), bad).toBe(false);
       expect(parseAuthPolicy({ mode: 'both', sso: { ...saml, issuer: bad } }), bad).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.issuer' });
@@ -131,9 +133,17 @@ describe('T-P4-301 수정 3 — 주소 검사 하나가 원본을 보고 정규�
       ['https://neodb.kda.local/neodb', 'https://neodb.kda.local/neodb/api/v1/auth/sso/oidc/callback'],
       ['https://neodb.kda.local/neodb//', 'https://neodb.kda.local/neodb/api/v1/auth/sso/oidc/callback'],
     ];
+    // TP4301-R15(301b 수정 1) — NEODB_PUBLIC_URL 스킴은 대소문자 무시(RFC 3986 §3.1), 콜백은 정규화 값(소문자 스킴)
+    ok.push(['HTTPS://neodb.kda.local', 'https://neodb.kda.local/api/v1/auth/sso/oidc/callback'], ['Https://NEODB.kda.local/neodb', 'https://neodb.kda.local/neodb/api/v1/auth/sso/oidc/callback']);
     for (const [pub, cb] of ok) {
       expect(oidcCallbackUrl(pub), pub).toBe(cb);
       expect(normalizeHttpsUrl(cb), cb).toBe(cb);
+    }
+    // TP4301-R15 — OIDC 발급자 대문자 스킴은 통과(원문 그대로), IdP 주소 입력(sso.entryUrl)의 대문자 스킴만 400(DB 제약 auth_policy_url_ck와 같은 규칙)
+    for (const up of ['HTTPS://idp.example.test/realm', 'Https://idp.example.test/realm']) {
+      expect(ssoIssuerOk(up, 'oidc'), up).toBe(true);
+      expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', entryUrl: 'https://idp.example.test/realm', issuer: up } }), up).toMatchObject({ ok: true, value: { sso: { issuer: up } } });
+      expect(parseAuthPolicy({ mode: 'both', sso: { protocol: 'oidc', entryUrl: up } }), up).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
     }
   });
   it('IdP 주소 — 저장 값은 정규화 값, 제어 문자 · 빈 사용자 정보는 저장 거절', () => {

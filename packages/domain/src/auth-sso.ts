@@ -144,8 +144,8 @@ const urlRawBad = (v: string): boolean => {
  */
 export function normalizeHttpsUrl(v: string, opts: { query?: boolean } = {}): string | null {
   if (typeof v !== 'string' || !v || v.length > AUTH_POLICY_LIMITS.url || urlRawBad(v)) return null;
-  // 스킴은 원문에서 소문자 https:// 만(TP4301-R13 301b — 원문을 저장하므로 DB 제약 auth_policy_url_ck · 응답 스키마 pattern ^https:// 와 같은 규칙, 대문자 · 섞임 거절)
-  const auth = /^https:\/\/([^/?]+)/.exec(v)?.[1];
+  // 스킴은 대소문자 무시(RFC 3986 §3.1 — OIDC 발급자 · NEODB_PUBLIC_URL). 소문자 https:// 제한은 IdP 주소 입력(parseAuthPolicy sso.entryUrl)에만 둔다(TP4301-R15 301b 수정 1)
+  const auth = /^https:\/\/([^/?]+)/i.exec(v)?.[1];
   if (!auth || auth.includes('@') || (!opts.query && v.includes('?'))) return null;
   let u: ParsedUrl;
   try {
@@ -182,7 +182,8 @@ function ipv6Ok(s: string): boolean {
   let count = 0;
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i]!;
-    if (i === groups.length - 1 && g.includes('.')) {
+    // IPv4 표기는 주소의 마지막 32비트 자리에만 — 원문 끝이어야 한다(`192.0.2.1::`처럼 뒤에 압축 구간이 오면 거절, TP4301-R16 301b 수정 1)
+    if (i === groups.length - 1 && g.includes('.') && s.endsWith(g)) {
       if (!IPV4.test(g)) return false;
       count += 2;
     } else if (/^[0-9A-Fa-f]{1,4}$/.test(g)) count += 1;
@@ -351,7 +352,8 @@ export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgP
   if (!s.entryUrl.trim()) return need;
   const entryUrlRaw = s.entryUrl;
   const entryUrl = normalizeHttpsUrl(entryUrlRaw, { query: true });
-  if (entryUrl === null) return fmt('sso.entryUrl', 'IdP 주소는 https://로 시작하는 주소입니다');
+  // 스킴은 원문에서 소문자 https:// 만(TP4301-R13 · R15 — 원문을 저장하므로 DB 제약 auth_policy_url_ck · 응답 스키마 pattern ^https:// 와 같은 규칙, 대문자 · 섞임 거절)
+  if (entryUrl === null || !entryUrlRaw.startsWith('https://')) return fmt('sso.entryUrl', 'IdP 주소는 https://로 시작하는 주소입니다');
   const L = AUTH_POLICY_LIMITS;
   const protocol = s.protocol as SsoProtocol;
   // 발급자 = 식별자 — 다듬기 · 정규화 없이 원본 그대로 검사 · 저장(TP4301-R10 수정 4). 빈칸뿐이면 비움(환경 변수 · IdP 주소로 채움)
