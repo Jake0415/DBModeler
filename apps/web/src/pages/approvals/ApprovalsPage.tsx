@@ -659,8 +659,8 @@ export function ApprovalsPage() {
         </div>
         {guide?.button}
       </div>
-      <PropsNote />
       {guide?.panel}
+      <PropsNote />
       <div className="page-body">
         <div className="main">
           {banner && (
