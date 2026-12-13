@@ -56,13 +56,17 @@ export function arDenyText(r: Pick<AdminRequest, 'status' | 'canConfirm' | 'deny
   return ADMIN_REQUEST_DENY_TEXT[r.requester === meId ? 'self_request' : r.target === meId ? 'self_target' : 'no_perm'];
 }
 
-/** 상세 표 한 칸의 값 글(목업 val 226줄) */
-export function arValText(k: string, v: unknown): string {
+/** 시스템 코드 → 표시 이름(못 찾으면 undefined — 코드를 그대로 보인다) */
+export type SysNameOf = (code: string) => string | undefined;
+/** 상세 표 한 칸의 값 글(목업 val 226줄 — 담당 시스템은 sysNames(‘, ’), 모델 확정 최종 승인 대상도 이름을 찾으면 이름) */
+export function arValText(k: string, v: unknown, sysName: SysNameOf = () => undefined): string {
   const list = Array.isArray(v) ? (v as unknown[]).map(String) : [];
+  const sys = (c: string) => sysName(c) ?? c;
   switch (k) {
     case 'roles':
       return list.map((x) => ROLE_NAME[x as Role] ?? x).join(' · ') || '조회만';
     case 'systems':
+      return list.map(sys).join(', ') || '—';
     case 'areas':
       return list.join(' · ') || '—';
     case 'finalDict':
@@ -71,7 +75,7 @@ export function arValText(k: string, v: unknown): string {
       return v ? '자기 승인 허용' : '자기 승인 비허용';
     case 'finalModel':
       return Object.entries((v ?? {}) as Record<string, boolean>)
-        .map(([a, x]) => `${a} ${x === false ? '끔' : '켬'}`)
+        .map(([a, x]) => `${sys(a)} ${x === false ? '끔' : '켬'}`)
         .join(' · ');
     default:
       return v === undefined || v === null ? '—' : String(v);
@@ -83,14 +87,14 @@ const emptyList = (v: unknown) => !Array.isArray(v) || v.length === 0;
  * 항목 · 지금 · 바뀐 뒤 표의 줄 — after에 있는 칸을 목업 표 차례(역할 · 담당 시스템 · … — domain ADMIN_REQUEST_FIELD_LABEL)로.
  * 서버 저장(jsonb)은 칸 차례를 지키지 않는다. 할당 업무 영역은 목업 표에 없는 칸이라 전후 모두 비었으면 줄을 두지 않는다.
  */
-export function arFieldRows(r: Pick<AdminRequest, 'before' | 'after'>): Array<{ k: string; label: string; before: string; after: string }> {
+export function arFieldRows(r: Pick<AdminRequest, 'before' | 'after'>, sysName?: SysNameOf): Array<{ k: string; label: string; before: string; after: string }> {
   const b = (r.before ?? {}) as Record<string, unknown>;
   const a = (r.after ?? {}) as Record<string, unknown>;
   const rank = (k: string) => (FIELD_ORDER.includes(k) ? FIELD_ORDER.indexOf(k) : FIELD_ORDER.length);
   return Object.keys(a)
     .filter((k) => !(k === 'areas' && emptyList(a[k]) && emptyList(b[k])))
     .sort((x, y) => rank(x) - rank(y))
-    .map((k) => ({ k, label: (ADMIN_REQUEST_FIELD_LABEL as Record<string, string>)[k] ?? k, before: arValText(k, b[k]), after: arValText(k, a[k]) }));
+    .map((k) => ({ k, label: (ADMIN_REQUEST_FIELD_LABEL as Record<string, string>)[k] ?? k, before: arValText(k, b[k], sysName), after: arValText(k, a[k], sysName) }));
 }
 
 export type ArKind = 'ok' | 'no' | 'wd';
@@ -115,11 +119,19 @@ export function arPrecheck(kind: ArKind, x: Pick<AdminRequest, 'status' | 'canCo
 /**
  * 처리 응답 실패 → 문구 · 색 · 목록 다시 읽기. 409 already_decided · 낡은 판(CONFLICT_STALE_REVISION) = 이미 처리됨(거절은 사유를 쓰는 사이 — ‘그 사이’),
  * 409 stale = 값이 바뀌어 적용 안 함(서버가 상태를 저장함), 403 · 404(볼 수 없음 — 존재 숨김) = 권한 문구.
+ * 내 이름 · 부서 요청 취소(profile — orgWithdrawMyProfileRequest): 404(지금 대기 요청 없음) · 409 request_changed(다른 요청) = 이미 처리됨.
  */
-export function arFailOf(kind: ArKind, status: number, e: Pick<ApiError, 'code' | 'message'> & { detail?: unknown }): { text: string; tone: 'info' | 'danger'; reload: boolean } {
+export function arFailOf(
+  kind: ArKind,
+  status: number,
+  e: Pick<ApiError, 'code' | 'message'> & { detail?: unknown },
+  o: { profile?: boolean } = {},
+): { text: string; tone: 'info' | 'danger'; reload: boolean } {
   const reason = (e.detail as { reason?: string } | undefined)?.reason;
   if (status === 409 && e.code === 'CONFLICT_STATE' && reason === 'stale') return { text: AR_STALE, tone: 'danger', reload: true };
-  if (status === 409 && (e.code === 'CONFLICT_STALE_REVISION' || (e.code === 'CONFLICT_STATE' && reason === 'already_decided'))) return { text: kind === 'no' ? AR_RACE : AR_ALREADY, tone: 'info', reload: true };
+  if (status === 409 && (e.code === 'CONFLICT_STALE_REVISION' || (e.code === 'CONFLICT_STATE' && (reason === 'already_decided' || reason === 'request_changed'))))
+    return { text: kind === 'no' ? AR_RACE : AR_ALREADY, tone: 'info', reload: true };
+  if (o.profile && kind === 'wd' && status === 404) return { text: AR_ALREADY, tone: 'info', reload: true };
   if (status === 403 || status === 404) return { text: kind === 'wd' ? AR_NOT_REQ : AR_NO_PERM, tone: 'danger', reload: true };
   return { text: failureSentence('처리하지 않았습니다', e), tone: 'danger', reload: false };
 }

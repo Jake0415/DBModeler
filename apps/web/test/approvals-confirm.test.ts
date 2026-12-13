@@ -61,36 +61,68 @@ function ar(o: Partial<AdminRequest> = {}): AdminRequest {
 type Sent = { method: string; path: string; body: unknown; headers: Headers };
 type Ans = { status: number; body?: unknown };
 /** 결재 가짜 서버 + 관리 변경 확인 요청 · 검수 기준 제안 */
-function server(who: string, ars: AdminRequest[], o: { props?: Array<{ state: string }>; list?: Ans[]; act?: Ans[] } = {}) {
+/**
+ * o.pages = 커서별 목록 쪽(키 '' = 첫 쪽 — 그 쪽 items의 id로 s.ars에서 지금 모습을 읽는다) · o.systems = 시스템 목록(코드 → 이름) ·
+ * GET /admin-requests/{id} = 상세(s.ars에 없으면 404) · POST /me/profile-request/withdraw = 내 이름 · 부서 요청 취소
+ */
+function server(
+  who: string,
+  ars: AdminRequest[],
+  o: { props?: Array<{ state: string }>; list?: Ans[]; act?: Ans[]; pages?: Record<string, { ids: string[]; next: string | null }>; systems?: Array<{ code: string; name: string }> } = {},
+) {
   const base = fakeAppr(meOf(who), []);
   const s = { ars: ars.map((x) => structuredClone(x)), sent: [] as Sent[], list: o.list ?? [], act: o.act ?? [], listCalls: 0 };
-  const page = () => ({ items: s.ars, nextCursor: null, waitMine: s.ars.filter((x) => x.status === 'wait' && x.canConfirm).length });
+  const page = (cursor: string) => {
+    const pg = o.pages?.[cursor];
+    const items = pg ? pg.ids.map((id) => s.ars.find((x) => x.id === id)!) : s.ars;
+    return { items, nextCursor: pg ? pg.next : null, waitMine: s.ars.filter((x) => x.status === 'wait' && x.canConfirm).length };
+  };
+  const decideTo = (x: AdminRequest, verb: string, body: unknown) => {
+    x.status = verb === 'confirm' ? 'ok' : verb === 'reject' ? 'no' : 'withdrawn';
+    x.decidedAt = '2026-12-07T02:00:00.000Z';
+    x.decidedBy = who;
+    x.decidedByName = meOf(who).name;
+    x.canConfirm = false;
+    x.deny = null;
+    if (verb === 'reject') x.rejectWhy = (body as { why: string }).why;
+    x.rev += 1;
+  };
   const responder = (url: string, init: RequestInit) => {
     const u = new URL(url, 'http://x');
     const method = init.method ?? 'GET';
     const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
     if (u.pathname === '/api/v1/rule-policy/proposals') return { status: 200, body: { items: o.props ?? [] } };
+    if (u.pathname === '/api/v1/systems' && o.systems) return { status: 200, body: { items: o.systems, nextCursor: null } };
     if (u.pathname === '/api/v1/admin-requests' || u.pathname === '/api/v1/me/admin-requests') {
       s.sent.push({ method, path: `${u.pathname}${u.search}`, body, headers: new Headers(init.headers) });
       s.listCalls++;
       const q = s.list.shift();
       if (q) return q;
-      return u.pathname === '/api/v1/admin-requests' ? { status: 200, body: page() } : { status: 200, body: { items: s.ars } };
+      return u.pathname === '/api/v1/admin-requests' ? { status: 200, body: page(u.searchParams.get('cursor') ?? '') } : { status: 200, body: { items: s.ars } };
+    }
+    const one = /^\/api\/v1\/admin-requests\/([^/]+)$/.exec(u.pathname);
+    if (one && method === 'GET') {
+      s.sent.push({ method, path: u.pathname, body, headers: new Headers(init.headers) });
+      const x = s.ars.find((y) => y.id === one[1]);
+      return x ? { status: 200, body: x } : { status: 404, body: { code: 'NOT_FOUND', message: '찾을 수 없습니다' } };
+    }
+    if (u.pathname === '/api/v1/me/profile-request/withdraw' && method === 'POST') {
+      s.sent.push({ method, path: `${u.pathname}${u.search}`, body, headers: new Headers(init.headers) });
+      const q = s.act.shift();
+      if (q) return q;
+      const x = s.ars.find((y) => y.id === u.searchParams.get('requestId') && y.kind === 'profile' && y.requester === who && y.status === 'wait');
+      if (!x) return { status: 404, body: { code: 'NOT_FOUND', message: '찾을 수 없습니다' } };
+      decideTo(x, 'withdraw', body);
+      return { status: 200, body: x };
     }
     const m = /^\/api\/v1\/admin-requests\/([^/]+)\/(confirm|reject|withdraw)$/.exec(u.pathname);
     if (m && method === 'POST') {
       s.sent.push({ method, path: u.pathname, body, headers: new Headers(init.headers) });
       const q = s.act.shift();
       if (q) return q;
+      if (m[2] === 'withdraw' && s.ars.find((y) => y.id === m[1])?.kind === 'profile') return { status: 403, body: { code: 'FORBIDDEN', message: 'settings · users 권한이 필요합니다' } };
       const x = s.ars.find((y) => y.id === m[1])!;
-      x.status = m[2] === 'confirm' ? 'ok' : m[2] === 'reject' ? 'no' : 'withdrawn';
-      x.decidedAt = '2026-12-07T02:00:00.000Z';
-      x.decidedBy = who;
-      x.decidedByName = meOf(who).name;
-      x.canConfirm = false;
-      x.deny = null;
-      if (m[2] === 'reject') x.rejectWhy = (body as { why: string }).why;
-      x.rev += 1;
+      decideTo(x, m[2]!, body);
       return { status: 200, body: m[2] === 'withdraw' ? x : { applied: m[2] === 'confirm', request: x } };
     }
     return base.responder(url, init);
@@ -413,5 +445,93 @@ describe('검수 기준 변경 제안 띠(BH-approvals-009 · F-1367)', () => {
     renderApp('/approvals', f.responder, TODAY);
     await waitFor(() => expect($('#boxes')?.children.length).toBeGreaterThan(0));
     expect($('#pol-props-note .banner')).toBeNull();
+  });
+});
+
+describe('수정 1 — 이름 · 부서 요청 취소 · 이어 읽기 · 목록 밖 ar= · 재조회 실패 · 이름 표시(TP4106-01 · 03 · 05 · 06)', () => {
+  const PF = () =>
+    ar({
+      id: 'ar-pf',
+      no: 'AR-020',
+      kind: 'profile',
+      title: '이름 · 부서 수정 — 시험 모델러(외주) → 새이름',
+      requester: 'tmod',
+      requesterName: '시험 모델러(외주)',
+      target: 'tmod',
+      targetName: '시험 모델러(외주)',
+      before: { name: '시험 모델러(외주)', org: '외주' },
+      after: { name: '새이름', org: '외주' },
+      rev: 3,
+      canConfirm: false,
+      deny: 'self_request',
+    });
+  it('[BH-approvals-155][TP4106-01] 일반 사용자(settings · users 없음)의 이름 · 부서 요청 취소 = /me/profile-request/withdraw(requestId + If-Match)', async () => {
+    const f = await open('/approvals?box=confirm', 'tmod', [PF()]);
+    await waitFor(() => expect($('#ar-wd')).not.toBeNull());
+    fireEvent.click($('#ar-wd')!);
+    await screen.findByText('AR-020 확인 요청을 취소했습니다');
+    const sent = acts(f);
+    expect(sent.map((x) => x.path)).toEqual(['/api/v1/me/profile-request/withdraw?requestId=ar-pf']);
+    expect(sent[0]!.headers.get('If-Match')).toBe('3');
+    await waitFor(() => expect($('#ar-rows tr[data-ar="AR-020"] .badge')?.textContent).toBe('요청 취소'));
+    expect(screen.queryByText('신청한 사람만 요청을 취소할 수 있습니다')).toBeNull();
+  });
+  it('[BH-approvals-156][TP4106-01] 이름 · 부서 요청 취소 — 그사이 끝남(404) · 다른 요청(409 request_changed)이면 ‘이미 처리된 요청입니다’', async () => {
+    const f = await open('/approvals?box=confirm', 'tmod', [PF()], { act: [{ status: 404, body: { code: 'NOT_FOUND', message: 'x' } }] });
+    await waitFor(() => expect($('#ar-wd')).not.toBeNull());
+    fireEvent.click($('#ar-wd')!);
+    await screen.findByText('이미 처리된 요청입니다');
+    expect(acts(f)).toHaveLength(1);
+    cleanup();
+    const g = await open('/approvals?box=confirm', 'tmod', [PF()], { act: [{ status: 409, body: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'request_changed' } } }] });
+    await waitFor(() => expect($('#ar-wd')).not.toBeNull());
+    fireEvent.click($('#ar-wd')!);
+    await screen.findByText('이미 처리된 요청입니다');
+    expect(acts(g)).toHaveLength(1);
+  });
+  it('[BH-approvals-143][TP4106-03] 다음 쪽이 있으면 [더 보기] — 커서로 이어 읽고, 다 읽으면 버튼 없음', async () => {
+    const A = ar({ id: 'ar-a', no: 'AR-030', title: '첫 쪽' });
+    const B = ar({ id: 'ar-b', no: 'AR-031', title: '둘째 쪽', status: 'ok', canConfirm: false });
+    const f = await open('/approvals?box=confirm', 'town', [A, B], { pages: { '': { ids: ['ar-a'], next: 'c2' }, c2: { ids: ['ar-b'], next: null } } });
+    await waitFor(() => expect(arRows()).toEqual(['AR-030']));
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    await waitFor(() => expect(arRows()).toEqual(['AR-030', 'AR-031']));
+    expect(f.s.sent.filter((x) => x.method === 'GET').map((x) => x.path)).toContain('/api/v1/admin-requests?status=all&limit=200&cursor=c2');
+    expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull();
+    fireEvent.click($('#ar-rows tr[data-ar="AR-031"]')!);
+    await waitFor(() => expect(detail()).toContain('AR-031 · 둘째 쪽'));
+  });
+  it('[BH-approvals-145][TP4106-03] ar=가 읽은 쪽 밖이면 상세 API로 그 요청을 연다 — 없거나 볼 수 없으면(404) 첫 요청', async () => {
+    const A = ar({ id: 'ar-a', no: 'AR-030', title: '첫 쪽' });
+    const Z = ar({ id: 'ar-z', no: 'AR-099', title: '먼 쪽 요청' });
+    const f = await open('/approvals?box=confirm&ar=ar-z', 'town', [A, Z], { pages: { '': { ids: ['ar-a'], next: 'c2' }, c2: { ids: ['ar-z'], next: null } } });
+    await waitFor(() => expect(detail()).toContain('AR-099 · 먼 쪽 요청'));
+    expect(f.s.sent.map((x) => x.path)).toContain('/api/v1/admin-requests/ar-z');
+    expect($('#ar-ok')).not.toBeNull();
+    // 그 요청을 바로 확인할 수 있다(처리 전 다시 읽기도 상세 API)
+    fireEvent.click($('#ar-ok')!);
+    await screen.findByText('AR-099를 확인하고 적용했습니다 · 감사 로그에 남았습니다');
+    expect(acts(f).map((x) => x.path)).toEqual(['/api/v1/admin-requests/ar-z/confirm']);
+    cleanup();
+    await open('/approvals?box=confirm&ar=ar-nope', 'town', [A, Z], { pages: { '': { ids: ['ar-a'], next: 'c2' }, c2: { ids: ['ar-z'], next: null } } });
+    await waitFor(() => expect(detail()).toContain('AR-030 · 첫 쪽'));
+  });
+  it('[BH-approvals-156][TP4106-05] 처리 직전 다시 읽기가 실패하면 보내지 않고 조회 오류를 보인다', async () => {
+    const f = await open('/approvals?box=confirm', 'town', [ar()]);
+    await waitFor(() => expect($('#ar-ok')).not.toBeNull());
+    f.s.list.push({ status: 500, body: { code: 'SERVER_INTERNAL', message: '처리하지 못했습니다. 일시적인 오류입니다. 잠시 뒤 다시 시도하세요' } });
+    fireEvent.click($('#ar-ok')!);
+    await screen.findByText(/^확인 요청을 불러오지 않았습니다/);
+    expect(acts(f)).toHaveLength(0);
+    expect(screen.queryByText('이미 처리된 요청입니다')).toBeNull();
+  });
+  it('[BH-approvals-146][TP4106-06] 담당 시스템 · 모델 확정 최종 승인 대상은 이름으로(못 찾으면 코드)', async () => {
+    const R = ar({ before: { roles: ['modeler'], systems: ['ERP'], areas: [] }, after: { roles: ['modeler', 'da'], systems: ['ERP', 'ZZZ'], areas: [] } });
+    const P = ar({ id: 'ar-p', no: 'AR-004', kind: 'policy_loosen', target: null, targetName: null, title: '결재 정책 느슨해짐', before: { finalModel: { ERP: true } }, after: { finalModel: { ERP: false, ZZZ: false } } });
+    await open('/approvals?box=confirm', 'town', [R, P], { systems: [{ code: 'ERP', name: '전사 자원 관리' }] });
+    const cells = () => [...$('#ar-detail')!.querySelectorAll('.set-tbl tbody tr')].map((tr) => [...tr.children].map((c) => c.textContent));
+    await waitFor(() => expect(cells()[1]).toEqual(['담당 시스템', '전사 자원 관리', '전사 자원 관리, ZZZ']));
+    fireEvent.click($('#ar-rows tr[data-ar="AR-004"]')!);
+    await waitFor(() => expect(cells()[0]).toEqual(['모델 확정 최종 승인', '전사 자원 관리 켬', '전사 자원 관리 끔 · ZZZ 끔']));
   });
 });
