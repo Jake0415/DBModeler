@@ -42,8 +42,9 @@ export class AppGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<FastifyRequest>();
     // 권한 표시는 OpenAPI 내보내기(x-perm)와 같은 읽기 함수로(05 §4-1 2)
-    const { perm, pwChangeAllowed } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const { perm, pwChangeAllowed, crossSiteForm } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
+    // 출처 검사 제외는 공개 경로의 CrossSiteForm 표시(SAML ACS — IdP 사이트의 폼 POST)뿐이다(readPermMeta가 공개일 때만 true)
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !crossSiteForm) {
       const origin = req.headers.origin;
       if (origin && !sameHost(origin, req.headers.host)) throw fail('SESSION_ORIGIN_MISMATCH');
     }

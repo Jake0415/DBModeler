@@ -8,7 +8,8 @@ import { sendEventsSignal } from '../notify/signal.js';
 import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev } from '../common/sess-rev.listener.js';
 
 export const SESSION_COOKIE = 'neodb_sid';
-const IDLE_MIN = Number(process.env.SESSION_IDLE_MIN ?? 30);
+/** 유휴 만료(분) — 세션 판정의 값. /auth/me 세션 남은 시간(SessionTiming idleMin)도 이 값(T-P4-302) */
+export const IDLE_MIN = Number(process.env.SESSION_IDLE_MIN ?? 30);
 const ABS_HOURS = Number(process.env.SESSION_ABSOLUTE_HOURS ?? 12);
 /** 이 프로세스가 기억하는 세션 수 상한(빠른 거부용 — 넘으면 오래된 것부터 잊고 DB 검사로 돌아간다) */
 const SEEN_MAX = 20_000;
@@ -23,6 +24,8 @@ export interface SessionInfo {
   rev: number;
   /** 세션 계정의 소속 · 메일 — GET /auth/me만 싣는다. 응답 · 감사로 넘어가는 actor에는 넣지 않는다 */
   profile: { org: string; mail: string };
+  /** 세션 절대 만료(iam.sessions.expires_at) — /auth/me 세션 남은 시간(SessionTiming absoluteExpiresAt, T-P4-302) */
+  expiresAt: Date;
 }
 /** 트랜잭션 핸들 — 업무 변경과 세션 변경을 한 트랜잭션으로 묶을 때 넘긴다(설계 §13.5) */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -167,7 +170,7 @@ export class SessionService {
       await this.db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
     }
     this.remember(id, u.id, { ...s, lastSeen }, u.until);
-    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail } } };
+    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail }, expiresAt: s.expiresAt } };
   }
 
   /**
@@ -220,6 +223,18 @@ export class SessionService {
       const [cur] = await tx.select({ lockUntil: U.lockUntil }).from(U).where(and(eq(U.id, snap.id), eq(U.sessRev, snap.sessRev), lockedNow));
       return cur?.lockUntil ? { refused: 'locked', lockUntil: cur.lockUntil } : { refused: 'stale' };
     }
+    if (opts.oldToken) await this.destroy(opts.oldToken, tx);
+    return { token: await this.create(snap.id, snap.sessRev, opts, tx) };
+  }
+
+  /**
+   * SSO 로그인 성공 처리(T-P4-302 — IdP가 본인 확인을 마친 뒤) — 요청에 실려 온 옛 세션 ID 무효 · 새 세션 ID를 한 트랜잭션 안에서.
+   * 비밀번호 로그인(startLogin)과 달리 **로컬 비밀번호 실패 횟수 · 잠금은 건드리지 않는다**(목업 login.html 69줄 ‘로컬 잠금은 그대로’ — rules ssoAccountState).
+   * 사용자 행을 잠그고 다시 읽어, 앞서 읽은 뒤 회수(rev) · 중지 · 사용 기한 지남이 끼어들었으면 세션을 만들지 않는다(stale).
+   */
+  async startSsoLogin(tx: Tx, snap: { id: string; sessRev: number }, opts: SessionOpts & { oldToken?: string }): Promise<{ token: string } | { refused: 'stale' }> {
+    const [cur] = await tx.select({ rev: U.sessRev, status: U.status, until: U.until }).from(U).where(eq(U.id, snap.id)).for('no key update');
+    if (!cur || cur.rev !== snap.sessRev || userDenied(cur, todayStr()) !== null) return { refused: 'stale' };
     if (opts.oldToken) await this.destroy(opts.oldToken, tx);
     return { token: await this.create(snap.id, snap.sessRev, opts, tx) };
   }

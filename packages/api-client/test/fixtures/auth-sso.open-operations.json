@@ -1,5 +1,5 @@
 {
-  "$comment": "T-P4-301 auth-sso 조각의 공개 operation — 302(BE)가 앱 문서에 실을 때 contract/open-operations.json에 같은 다섯 줄을 더한다(권한 영향 있음 — 계약 담당 또는 조정자 승인). 쓰기 둘(authBreakGlass · authSsoSamlAcs)은 domain ACTOR_EXEMPT_OPERATIONS에 이미 있다.",
+  "$comment": "T-P4-301 auth-sso 조각의 공개 operation — 조각 계약 검사용 허용 목록. 302(BE)가 앱 문서에 실으면서 contract/open-operations.json에 같은 다섯 줄을 옮겼다(D-143 — 권한 영향 있음, 조정자 승인). 쓰기 둘(authBreakGlass · authSsoSamlAcs)은 domain ACTOR_EXEMPT_OPERATIONS에 이미 있다.",
   "operations": [
     {
       "operationId": "authBreakGlass",

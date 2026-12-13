@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { schema } from '@neodb/db';
 import { apiError } from '@neodb/domain';
 
 // 비밀번호 검증 · 해시 생성 함수 호출을 센다 — 실제 Argon2는 그대로 돈다(호출과 끝난 순서만 기록)
@@ -106,7 +107,8 @@ describe('[TPF138-01] 로그인 실패 응답 — 최소 응답 시간 바닥', 
   const recordLoginFailure = vi.fn();
   const audit = { write: vi.fn() };
   const db = {
-    select: () => ({ from: () => ({ where: async () => { vi.advanceTimersByTime(3); return rows; } }) }),
+    // 인증 방식 행(T-P4-302 — iam.auth_policy)은 없음(ID만) — 사용자 행 읽기만 시간이 든다
+    select: () => ({ from: (t: unknown) => ({ where: async () => { if (t === schema.authPolicy) return []; vi.advanceTimersByTime(3); return rows; } }) }),
     transaction: async (fn: (tx: unknown) => Promise<unknown>) => { vi.advanceTimersByTime(2); return fn({}); },
   };
   const req = { ip: '10.0.0.1', cookies: {}, headers: {} } as never;
@@ -140,7 +142,7 @@ describe('[TPF138-01] 로그인 실패 응답 — 최소 응답 시간 바닥', 
     await vi.runAllTimersAsync();
     return { result: await p, ms: at - t0 };
   };
-  const local = { id: 'kim', name: '김', auth: 'local', pwHash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo', status: 'active', fails: 0, sessRev: 0, pwTemp: false, until: null, lockUntil: null };
+  const local = { id: 'kim', name: '김', auth: 'local', pwHash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo', status: 'active', fails: 0, sessRev: 0, pwTemp: false, pwAt: null, until: null, lockUntil: null };
   const sso = { ...local, id: 'sso-1', auth: 'sso', pwHash: null };
 
   it('[TPF138-01] 없는 ID · 틀린 비밀번호(실패 기록 + 감사) · SSO 계정 · 빈 칸 — 모두 요청 뒤 정확히 바닥 시각에 같은 401 본문', async () => {
@@ -162,7 +164,7 @@ describe('[TPF138-01] 로그인 실패 응답 — 최소 응답 시간 바닥', 
     expect(slow).toEqual({ result: apiError('AUTH_INVALID_CREDENTIALS'), ms: 3 + 30 + 2 + 5 + FLOOR + 100 });
     rows = [local];
     const ok = await timed('kim', 'Right!pass1');
-    expect(ok.result).toEqual({ ok: true, pwChangeRequired: false });
+    expect(ok.result).toEqual({ ok: true, pwChangeRequired: false, pwChangeReason: null, pwDays: 90 });
     expect(ok.ms).toBeLessThan(FLOOR);
   });
 });

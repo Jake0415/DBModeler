@@ -83,6 +83,10 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/versions/{ver}/std-align stdAlignList',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
+      'GET /api/v1/auth/options authGetOptions',
+      'GET /api/v1/auth/policy authGetPolicy',
+      'GET /api/v1/auth/sso/oidc/callback authSsoOidcCallback',
+      'GET /api/v1/auth/sso/start authSsoStart',
       'GET /api/v1/candidates candidatesList',
       'GET /api/v1/candidates/{id} candidatesGet',
       'GET /api/v1/common-batches commonBatchesList',
@@ -173,9 +177,11 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/areas/{areaId}/versions/{ver}/term-analysis termAnalysisRun',
       'POST /api/v1/areas/{areaId}/versions/{ver}/trash/purge modelVersionsPurgeTrash',
       'POST /api/v1/audit/client-events auditClientEvent',
+      'POST /api/v1/auth/break-glass authBreakGlass',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
+      'POST /api/v1/auth/sso/saml/acs authSsoSamlAcs',
       'POST /api/v1/candidates candidatesRegister',
       'POST /api/v1/candidates/{id}/guide candidatesGuide',
       'POST /api/v1/candidates/{id}/link candidatesLink',
@@ -231,6 +237,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
       'PUT /api/v1/areas/{areaId}/term-draft termDraftSave',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work modelVersionsSetWork',
+      'PUT /api/v1/auth/policy authUpdatePolicy',
       'PUT /api/v1/common-batches/{id}/picks commonBatchesPick',
       'PUT /api/v1/common-batches/{id}/supplements/{codeId} commonBatchesSetSupplement',
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
@@ -295,7 +302,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 
   it('x-errors는 가드 메타데이터 + 핸들러 @Errors에서 자동 — 로그인 · 감사 목록', () => {
     expect(opOf(built, 'POST', '/api/v1/auth/login')!['x-errors']).toEqual([
-      'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'SESSION_ORIGIN_MISMATCH',
+      'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_SSO_ONLY', 'AUTH_TEMP_PASSWORD_EXPIRED', 'SESSION_ORIGIN_MISMATCH',
       'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
     ]);
     // [TPF138-06] 로그인의 400 · 413 · 415 VALIDATION_MALFORMED와 500 SERVER_INTERNAL이 응답 칸에 있다
@@ -330,7 +337,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(192); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -341,6 +348,14 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/logout': '@session',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
+      // T-P4-302 — 인증 방식 · SSO · 비상 로그인(공개 다섯은 open-operations.json, D-143)
+      'GET /api/v1/auth/options': '@public',
+      'GET /api/v1/auth/sso/start': '@public',
+      'POST /api/v1/auth/sso/saml/acs': '@public',
+      'GET /api/v1/auth/sso/oidc/callback': '@public',
+      'POST /api/v1/auth/break-glass': '@public',
+      'GET /api/v1/auth/policy': 'users',
+      'PUT /api/v1/auth/policy': 'users',
       'GET /api/v1/audit/events': 'audit.view',
       'POST /api/v1/audit/client-events': ['model.edit', 'out.export', 'model.view'],
       'GET /api/v1/dictionary/search': 'dict.view',
@@ -619,7 +634,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(192); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
