@@ -66,10 +66,13 @@ export function mailRefOf(kind: MailKind, bizKey: string, toUser: string): strin
  * 보내기 직전 받는 사람 다시 보기(TP4303-01 · N-07) — 같은 트랜잭션에서 지금 계정 · 지금 주소 · 지금 자격을 읽는다.
  * 결재선(appr.line) = 그 결재 문서를 지금 볼 수 있는가(rules canSeeNotifyTarget), 확인 요청(admin.confirm) = 요청이 아직 대기 · 기한 전이고
  * 받는 사람이 지금 확인할 수 있는 사람(rules adminConfirmersOf)인가, 테스트 발송 = 계정 · 주소만. 통과하면 보낼 주소(지금 iam.users.mail).
+ * 계정 행은 FOR SHARE로 잠근 뒤 읽는다 — 주소 · 자격 판정과 SMTP 인계 사이에 계정 행 변경이 확정되지 않게(TP4303-R01, 호출자가 인계까지 트랜잭션을 연다).
  */
 export async function recheckMailTarget(tx: DbTx, r: { topic: MailKind; bizKey: string; toUser: string }, at: Date): Promise<{ ok: true; to: string } | { ok: false; why: string }> {
   const U = schema.users;
-  const [u] = await tx.select({ status: U.status, until: U.until, mail: U.mail }).from(U).where(eq(U.id, r.toUser));
+  // 받는 사람 계정 행을 먼저 잠근다(FOR SHARE — TP4303-R01). 이 트랜잭션은 SMTP 인계가 끝날 때까지 열려 있으므로, 계정 행을 고치는 주소 변경 · 역할 · 담당 회수 ·
+  // 중지(api users.service 저장 — iam.users UPDATE)는 발송 인계 뒤로 줄을 선다. 잠금을 기다렸다면 확정된 최신 행을 읽는다(READ COMMITTED). 보낼 주소 = 이 행의 주소
+  const [u] = await tx.select({ status: U.status, until: U.until, mail: U.mail }).from(U).where(eq(U.id, r.toUser)).for('share');
   if (!u || u.status === 'stopped' || (u.until !== null && u.until < kstDate(at))) return { ok: false, why: MAIL_SKIP.gone };
   const to = u.mail.trim().toLowerCase();
   if (!to || to.length > 254 || !MAIL_ADDR_RE.test(to)) return { ok: false, why: MAIL_SKIP.no_addr };

@@ -4,6 +4,9 @@ import { and, desc, eq, like } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { kstDate, mailTestBizKey } from '@neodb/domain';
 import { ADMIN_REQUEST_EXPIRED_AUDIT_ACT, expireAdminRequests, expireUsers } from '../../../worker/src/jobs/expiry.js';
+import { loadRulesCtx } from '../../src/approvals/approvals.sql.js';
+import { todayStr } from '../../src/auth/session.service.js';
+import { expireAdminRequestRow } from '../../src/org/org-store.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -38,7 +41,7 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
   });
   afterAll(async () => { await api?.close(); await pg?.stop(); });
 
-  it('[N-07] 사용 기한 만료 작업 → sess_rev + NOTIFY → api가 세션을 끝낸다(다음 요청 401 SESSION_REVOKED)', async () => {
+  it('[BH-_shell-060] 사용 기한 만료 작업 →sess_rev + NOTIFY → api가 세션을 끝낸다(다음 요청 401 SESSION_REVOKED)', async () => {
     expect((await api.me(ck.tlast!)).status).toBe(200); // api가 이 사용자를 추적한다
     const heard = api.heard('tlast', 1);
     // 시계를 이틀 앞당겨 작업을 돌린다(시험용 경로 없이 — 작업 함수에 시각을 넘긴다)
@@ -52,7 +55,7 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
     expect((await api.me(ck.tmod!)).status).toBe(200);
   });
 
-  describe('[N-07] 메일 설정 API(D-143 ③)', () => {
+  describe('[BH-settings-030] 메일 설정 API(D-143 ③)', () => {
     it('GET — 저장 전이면 모두 null · rev 0 · ETag 0, settings 없는 사람은 403', async () => {
       const r = await req('GET', '/org/mail', { who: 'tadm' });
       expect(r.status).toBe(200);
@@ -90,7 +93,7 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
       expect(no.status).toBe(403);
     });
 
-    it('POST /org/mail/test — 받는 사람 = 요청한 사람 · 202 · 같은 키는 처음 줄 그대로(주소가 바뀌어도) · 키 없음 400 · 403', async () => {
+    it('[BH-settings-031] POST /org/mail/test —받는 사람 = 요청한 사람 · 202 · 같은 키는 처음 줄 그대로(주소가 바뀌어도) · 키 없음 400 · 403', async () => {
       const key = `k-${randomUUID()}`;
       const r = await req('POST', '/org/mail/test', { who: 'tadm', key });
       expect(r.status, JSON.stringify(r.body)).toBe(202);
@@ -137,7 +140,7 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
     const notes = async (id: string) => pg.db.select({ userId: NT.userId, kind: NT.kind, title: NT.title }).from(NT).where(like(NT.eventKey, `admin-req:${id}:expired%`));
     const due = (id: string) => pg.owner.db.update(AR).set({ createdAt: new Date(Date.now() - 8 * 86_400_000), until: new Date(Date.now() - 60_000) }).where(eq(AR.id, id));
 
-    it('[N-07] 기한이 지난 뒤 정기 작업 전에 확인을 누르면 409 already_decided(expired) — 감사 1 · 신청자 알림 1, 뒤이은 작업 0건', async () => {
+    it('[BH-approvals-147] [S-11] 기한이 지난 뒤 정기 작업 전에 확인을 누르면 409 already_decided(expired) — 감사 1 · 신청자 알림 1, 뒤이은 작업 0건', async () => {
       const [r] = await pg.db.select({ id: AR.id, no: AR.no, rev: AR.rev, requester: AR.requester }).from(AR).where(and(eq(AR.kind, 'policy_loosen'), eq(AR.status, 'wait')));
       expect(r, '앞 시험이 만든 정책 완화 요청').toBeDefined();
       await due(r!.id);
@@ -150,7 +153,7 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
       expect(await audits(r!.no)).toHaveLength(1);
     });
 
-    it('[N-07] 기한이 지난 뒤 새 이름 · 부서 수정을 신청하면 앞 요청을 expired로 — 감사 1 · 알림 1, 뒤이은 작업 0건', async () => {
+    it('[BH-approvals-147] [S-11] 기한이 지난 뒤 새 이름 · 부서 수정을 신청하면 앞 요청을 expired로 — 감사 1 · 알림 1, 뒤이은 작업 0건', async () => {
       const first = await req('POST', '/me/profile-request', { who: 'tmod', key: `k-${randomUUID()}`, body: { name: '새 이름', org: '새 부서', why: '부서 이동' } });
       expect(first.status, JSON.stringify(first.body)).toBe(201);
       const id = first.body.request.id as string, no = first.body.request.no as string;
@@ -162,6 +165,37 @@ describe('통합: T-P4-303 만료 전파 · 메일 설정', () => {
       expect(await notes(id)).toEqual([{ userId: 'tmod', kind: 'res', title: `${no} 자동 취소 — 확인 기한 지남` }]);
       expect(await expireAdminRequests(pg.db, new Date())).toBe(0);
       expect(await audits(no)).toHaveLength(1);
+    });
+
+    it('[BH-approvals-147] UTC 서버 · KST 자정 직후(TP4303-R02) —전날 기한이 끝난 신청자에게는 api가 먼저 확정하든 worker가 먼저 확정하든 알림이 없다(상태 · 감사는 같다)', async () => {
+      const tz = process.env.TZ;
+      process.env.TZ = 'UTC';
+      try {
+        await addUser(pg.db, { id: 'tgone', roles: ['modeler'], until: '2026-05-10' });
+        const mk = async (no: string, target: string) => (await pg.owner.db.insert(AR).values({
+          no, kind: 'role_grant', requester: 'tgone', target, title: '역할 부여 — DA', why: '업무 변경', before: {}, after: {},
+          createdAt: new Date('2026-05-03T15:00:00Z'), until: new Date('2026-05-10T15:00:00Z'),
+        }).returning({ id: AR.id }))[0]!.id;
+        const a = await mk('AR-0951', 'tadm'), b = await mk('AR-0952', 'town'); // 대상마다 대기 요청 하나(admin_requests_role_open_uq)
+        // 2026-05-10 15:30Z = 5월 11일 00:30(KST) — tgone의 기한(5월 10일)이 지났다. 서버(UTC) 날짜로는 아직 5월 10일
+        const t = new Date('2026-05-10T15:30:00Z');
+        const apiExpire = (id: string) => pg.db.transaction(async (tx) => {
+          const [r] = await tx.select().from(AR).where(eq(AR.id, id)).for('update');
+          // api 프로세스가 시각 t에 만드는 판정 문맥(loadRulesCtx — 서버 날짜 todayStr)을 그대로 흉내 낸다
+          const { ctx } = await loadRulesCtx(tx);
+          return expireAdminRequestRow(tx, { ...ctx, today: todayStr(t) }, r!, t);
+        });
+        expect(await apiExpire(a)).not.toBeNull(); // a: api가 먼저
+        expect(await expireAdminRequests(pg.db, t)).toBe(1); // b: worker가 먼저(a는 이미 끝남)
+        expect(await apiExpire(b)).toBeNull();
+        for (const [id, no] of [[a, 'AR-0951'], [b, 'AR-0952']] as const) {
+          expect((await pg.db.select({ status: AR.status }).from(AR).where(eq(AR.id, id)))[0]!.status, no).toBe('expired');
+          expect(await audits(no), no).toHaveLength(1);
+          expect(await notes(id), no).toEqual([]);
+        }
+      } finally {
+        if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+      }
     });
   });
 });

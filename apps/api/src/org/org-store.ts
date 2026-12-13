@@ -4,6 +4,7 @@ import {
   adminRequestDeadline,
   adminRequestNo,
   adminRequestTtlDays,
+  kstDate,
   type Actor,
   type AdminRequestNotifyPayload,
   type AuditValues,
@@ -148,7 +149,9 @@ export async function expireAdminRequestRow(tx: DbTx, ctx: RulesCtx, r: AdminReq
   } catch {
     throw fail('SERVER_AUDIT_FAILED', { verb: '관리 변경 요청을 자동 취소' });
   }
-  await orgNotify(tx, ctx, `admin-req:${r.id}:expired`, [r.requester], 'res', `${r.no} 자동 취소 — 확인 기한 지남`, r.title, adminRequestHref(r.no));
+  // 신청자 자격(사용 기한)은 확정 시각의 KST 날짜(TP4303-R02) — worker expireAdminRequests(loadNotifyCtx · finishNotices)와 같은 domain kstDate 한 곳.
+  // 서버 날짜(todayStr)를 쓰면 UTC 서버의 KST 자정 직후에 어느 길이 먼저 확정했는지에 따라 알림 저장이 달라진다
+  await orgNotify(tx, { ...ctx, today: kstDate(now) }, `admin-req:${r.id}:expired`, [r.requester], 'res', `${r.no} 자동 취소 — 확인 기한 지남`, r.title, adminRequestHref(r.no));
   return row;
 }
 

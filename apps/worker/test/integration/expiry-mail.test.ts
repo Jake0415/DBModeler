@@ -53,8 +53,8 @@ afterAll(async () => {
   await rpg?.container.stop();
 });
 
-describe('[N-07] 사용 기한 만료(iam.users_expire) — 날짜 규칙 한 곳(domain USERS_EXPIRE_WHERE)', () => {
-  it('[N-07] 처음 1건 · 같은 날 다시 0건 · 다음 날도 0건 — sess_rev + 1, NOTIFY(api 본문 모양), 세션 행 삭제, 감사 ‘사용 기한 만료’', async () => {
+describe('[BH-_shell-060] 사용 기한 만료(iam.users_expire) — 날짜 규칙 한 곳(domain USERS_EXPIRE_WHERE)', () => {
+  it('[BH-_shell-060] 처음 1건 · 같은 날 다시 0건 · 다음 날도 0건 — sess_rev + 1, NOTIFY(api 본문 모양), 세션 행 삭제, 감사 ‘사용 기한 만료’', async () => {
     await sql("update iam.users set until = '2026-01-10' where id = 'texp'");
     await sql("insert into iam.sessions (id, user_id, rev, expires_at) values ('h-texp', 'texp', 0, now() + interval '1 hour')");
     // 1월 10일까지 쓸 수 있다 — 10일(KST) 23:59에는 아직 아님
@@ -74,7 +74,7 @@ describe('[N-07] 사용 기한 만료(iam.users_expire) — 날짜 규칙 한 �
     expect(Number((await one<{ sess_rev: string }>("select sess_rev from iam.users where id = 'texp'")).sess_rev)).toBe(1);
   });
 
-  it('[N-07] 기한을 늘린 뒤 다시 지나면 다시 1건(sess_rev 2) — 늘린 기한 안에서는 0건', async () => {
+  it('[BH-_shell-060] 기한을 늘린 뒤 다시 지나면 다시 1건(sess_rev 2) — 늘린 기한 안에서는 0건', async () => {
     await sql("update iam.users set until = '2026-01-20' where id = 'texp'");
     expect(await expireUsers(app.db, at('2026-01-15T00:00:00Z'))).toBe(0);
     expect(await expireUsers(app.db, at('2026-01-20T15:05:00Z'))).toBe(1);
@@ -83,7 +83,7 @@ describe('[N-07] 사용 기한 만료(iam.users_expire) — 날짜 규칙 한 �
     expect(Number((await one<{ n: string }>('select count(*) n from audit.events where act = $1', [USER_EXPIRED_AUDIT_ACT])).n)).toBe(2);
   });
 
-  it('[N-07] 두 실행이 겹쳐도 한 번만 처리한다', async () => {
+  it('[BH-_shell-060] 두 실행이 겹쳐도 한 번만 처리한다', async () => {
     await sql("update iam.users set until = '2026-02-01', expired_at = null where id = 'tsoon'");
     const r = await Promise.all([expireUsers(app.db, at('2026-02-02T00:00:00Z')), expireUsers(app.db, at('2026-02-02T00:00:00Z'))]);
     expect(r.sort()).toEqual([0, 1]);
@@ -91,10 +91,10 @@ describe('[N-07] 사용 기한 만료(iam.users_expire) — 날짜 규칙 한 �
   });
 });
 
-describe('[N-07] 관리 변경 확인 7일 자동 취소(org.admin_requests_expire)', () => {
+describe('[BH-approvals-147] [S-11] 관리 변경 확인 7일 자동 취소(org.admin_requests_expire)', () => {
   const req = async (no: string, until: string, target: string) => (await one<{ id: string }>(`insert into org.admin_requests (no, kind, requester, target, title, why, before, after, created_at, until)
     values ($1, 'role_grant', 'tadm', $3, '역할 부여 — DA', '업무 변경', '{"roles":["modeler"]}', '{"roles":["modeler","da"]}', $2::timestamptz - interval '7 days', $2::timestamptz) returning id`, [no, until, target])).id;
-  it('[N-07] 기한이 지난 대기 요청만 expired — 감사 · 신청자 알림, 다시 돌리면 0건', async () => {
+  it('[BH-approvals-147] [S-11] 기한이 지난 대기 요청만 expired — 감사 · 신청자 알림, 다시 돌리면 0건', async () => {
     const due = await req('AR-0901', '2026-03-01T05:00:00Z', 'tmod');
     const live = await req('AR-0902', '2026-03-09T05:00:00Z', 'tsoon');
     expect(await expireAdminRequests(app.db, at('2026-03-01T04:59:59Z'))).toBe(0);
@@ -108,8 +108,8 @@ describe('[N-07] 관리 변경 확인 7일 자동 취소(org.admin_requests_expi
   });
 });
 
-describe('[N-07] 만료 예정 알림 · 위임 끝 자리', () => {
-  it('[N-07] 남은 7일이면 7일 단계 한 번 — 다시 돌려도 · 다음 날도 같은 단계는 다시 없음, 1일 단계는 또 한 번', async () => {
+describe('[N-04] 만료 예정 알림 · 위임 끝 자리', () => {
+  it('[N-04] 남은 7일이면 7일 단계 한 번 — 다시 돌려도 · 다음 날도 같은 단계는 다시 없음, 1일 단계는 또 한 번', async () => {
     await sql("update iam.users set until = '2026-04-08', expired_at = null where id = 'tsoon'");
     expect(await noticeExpiry(app.db, at('2026-04-01T00:00:00Z'))).toBe(1);
     expect(await noticeExpiry(app.db, at('2026-04-01T06:00:00Z'))).toBe(0);
@@ -130,14 +130,14 @@ describe('[N-07] 만료 예정 알림 · 위임 끝 자리', () => {
   });
 });
 
-describe('[N-07] 메일 줄(outbox → notify.mails) — 결재선 담당자만', () => {
+describe('[S-28] 메일 줄(outbox → notify.mails) — 결재선 담당자만', () => {
   const handlers = () => createMailHandlers({ getDb: () => app.db });
   const deliver = () => dispatchOutbox(app.pool, { handlers: handlers() });
   const put = (bizKey: string, topic: 'appr.notify' | 'org.admin_request', payload: Record<string, unknown>) => app.db.transaction((tx) => writeOutbox(tx, { bizKey, topic, payload }));
   const mails = async (like: string) => (await sql('select to_user, to_addr, topic, status from notify.mails where biz_key like $1 order by to_user', [like])).rows;
   const mailOn = () => sql("insert into org.mail (id, host, port, security, from_addr, username, password_ref) values (1, 'smtp.neodb.test', 587, 'starttls', 'neodb@neodb.test', 'neodb', 'env:SMTP_PASSWORD') on conflict (id) do update set host = excluded.host");
 
-  it('[N-07] 메일이 꺼져 있으면 줄을 만들지 않는다(앱 알림만)', async () => {
+  it('[S-28] 메일이 꺼져 있으면 줄을 만들지 않는다(앱 알림만)', async () => {
     await sql(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, rev) values ('REQ-M0', 'dict', 'da', '{da,final}', 'tmod', '{}', 'dict:REQ-M0', '고객 용어', '신청', 1)`);
     await sql(`insert into appr.doc_history (doc_id, step, act, who, why) values ('REQ-M0', 'da', 'submit', 'tmod', '신청')`);
     await put('appr:REQ-M0:1:notify', 'appr.notify', { docId: 'REQ-M0', act: 'submit', from: null, to: 'da', rev: 1, req: 'tmod' });
@@ -145,7 +145,7 @@ describe('[N-07] 메일 줄(outbox → notify.mails) — 결재선 담당자만'
     expect(await mails('mail:appr.line:appr:REQ-M0:%')).toEqual([]);
   });
 
-  it('[N-07] 신청 → 지금 차례 DA 둘에게만(중지 DA · 신청자 제외) · 업무 키 = 전체 참조 + 받는 사람, 다시 전달해도 한 통 · 깨우기 신호', async () => {
+  it('[S-28] 신청 → 지금 차례 DA 둘에게만(중지 DA · 신청자 제외) · 업무 키 = 전체 참조 + 받는 사람, 다시 전달해도 한 통 · 깨우기 신호', async () => {
     await mailOn();
     signals.length = 0;
     await sql(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, rev) values ('REQ-M1', 'dict', 'da', '{da,final}', 'tmod', '{town}', 'dict:REQ-M1', '고객 용어', '신청', 1)`);
@@ -163,7 +163,7 @@ describe('[N-07] 메일 줄(outbox → notify.mails) — 결재선 담당자만'
     expect(await mails('mail:appr.line:appr:REQ-M1:%')).toHaveLength(2);
   });
 
-  it('[N-07] 승인(최종) → 신청자 + 앞 단계 결재자(실행한 사람 · 참조 제외)', async () => {
+  it('[S-28] 승인(최종) → 신청자 + 앞 단계 결재자(실행한 사람 · 참조 제외)', async () => {
     await sql(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, rev, done_at) values ('REQ-M2', 'dict', 'done', '{da,final}', 'tmod', '{tda2}', 'dict:REQ-M2', '고객 용어', '신청', 3, now())`);
     await sql(`insert into appr.doc_history (doc_id, step, act, who, why, at) values ('REQ-M2', 'da', 'submit', 'tmod', '신청', now() - interval '3 min'),
       ('REQ-M2', 'da', 'approve', 'tda', '', now() - interval '2 min'), ('REQ-M2', 'final', 'approve', 'town', '', now() - interval '1 min')`);
@@ -257,7 +257,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
   });
 
-  it('[N-07] 줄을 넣은 뒤 결재 문서를 볼 수 없게 되면 보내지 않고 실패(no_view) · 주소가 바뀌면 지금 주소로 보낸다', async () => {
+  it('[BH-mypage-060] [S-28] 줄을 넣은 뒤 결재 문서를 볼 수 없게 되면 보내지 않고 실패(no_view) · 주소가 바뀌면 지금 주소로 보낸다', async () => {
     await submit('REQ-M9');
     expect((await deliver()).delivered).toBe(1);
     expect((await rows('mail:appr.line:appr:REQ-M9:%')).map((r) => r.to_user)).toEqual(['tda', 'tda2']);
@@ -302,7 +302,39 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     }
   });
 
-  it('[N-07] 줄을 넣을 때 자격은 KST 날짜 — UTC 서버에서 KST 자정을 넘기면 어제가 기한인 계정은 줄을 넣지 않는다', async () => {
+  it('[BH-mypage-060] 보내는 동안 받는 사람 계정 행을 잠근다(TP4303-R01) — 주소 변경 트랜잭션은 SMTP 인계가 끝난 뒤에 확정된다', async () => {
+    await submit('REQ-M12');
+    expect((await deliver()).delivered).toBe(1);
+    const order: string[] = [];
+    let release!: () => void, entered!: (to: string) => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const inSend = new Promise<string>((r) => { entered = r; });
+    const slow: TransportFactory = () => ({ sendMail: async (m) => { order.push(`send:${m.to}`); entered(m.to); await gate; } });
+    const sending = sendQueuedMails(app.db, { transport: slow, env, batch: 1, now: () => new Date(Date.now() + 1000) });
+    const to = await inSend;
+    const who = to.split('@')[0]!;
+    // 다른 연결(기관 담당자의 주소 변경과 같은 갱신) — 발송 트랜잭션이 잠금을 쥔 동안 기다려야 한다
+    const change = sql('update iam.users set mail = $2 where id = $1', [who, `${who}-moved@neodb.test`]).then(() => { order.push('update'); });
+    try {
+      const end = Date.now() + 10_000;
+      for (;;) {
+        const w = (await sql("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like 'update iam.users set mail%'")).rows[0] as { n: number };
+        if (w.n > 0) break;
+        if (Date.now() > end || order.includes('update')) throw new Error(`주소 변경이 기다리지 않았습니다(순서: ${order.join(' → ')})`);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      expect(order).toEqual([`send:${to}`]);
+    } finally {
+      release();
+      await sending;
+      await change;
+    }
+    expect(order).toEqual([`send:${to}`, 'update']);
+    await sql('update iam.users set mail = $2 where id = $1', [who, `${who}@neodb.test`]);
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+  });
+
+  it('[S-28] 줄을 넣을 때 자격은 KST 날짜 — UTC 서버에서 KST 자정을 넘기면 어제가 기한인 계정은 줄을 넣지 않는다', async () => {
     const tz = process.env.TZ;
     process.env.TZ = 'UTC';
     await sql("update iam.users set until = '2026-05-10' where id = 'tda2'");
