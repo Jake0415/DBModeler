@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { Navigate, Route, Routes } from 'react-router';
 import type { ApiClient } from '@neodb/api-client';
-import { ApiContext, TodayContext, orgToday } from './context';
+import { ApiContext, ApprTodayContext, TodayContext, localToday, orgToday } from './context';
 import { ErrorPage } from './pages/ErrorPage';
 import { LoginPage } from './pages/LoginPage';
 import { HomePage } from './pages/home/HomePage';
@@ -40,11 +40,14 @@ import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
 import { SessionGate } from './session/SessionGate';
 
-export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; children: ReactNode }) {
+/** today = 공용 오늘(권한 · 사용 기한, 기본 브라우저 날짜) · apprToday = 결재 머문 일 · 기한(기본 KST — 시험이 today만 주면 그 값, TP4107-R05) */
+export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; apprToday?: () => string; children: ReactNode }) {
   return (
     <ApiContext.Provider value={props.api}>
-      <TodayContext.Provider value={props.today ?? (() => orgToday())}>
-        <QueryClientProvider client={props.queryClient}>{props.children}</QueryClientProvider>
+      <TodayContext.Provider value={props.today ?? (() => localToday())}>
+        <ApprTodayContext.Provider value={props.apprToday ?? props.today ?? (() => orgToday())}>
+          <QueryClientProvider client={props.queryClient}>{props.children}</QueryClientProvider>
+        </ApprTodayContext.Provider>
       </TodayContext.Provider>
     </ApiContext.Provider>
   );

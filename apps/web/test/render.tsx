@@ -47,7 +47,8 @@ export function renderApp(
   /** strict = main.tsx처럼 StrictMode로 감싼다(effect 두 번 실행 확인) */
   /** appApi = main.tsx와 같은 앱 API(행위자 헤더 공급 + 409 SESSION_ACTOR_MISMATCH 감지 — session/actor createAppApi) */
   /** onCommit = 앱 트리가 커밋될 때마다(DOM 반영 직후 · 효과 실행 전 — React Profiler onRender) 부른다(첫 렌더 결과 확인) */
-  opts: { strict?: boolean; appApi?: boolean; onCommit?: () => void } = {},
+  /** apprToday = 결재 머문 일 · 기한 계산의 오늘(KST — 주지 않으면 today와 같다, TP4107-R05) */
+  opts: { strict?: boolean; appApi?: boolean; onCommit?: () => void; apprToday?: string } = {},
 ) {
   const calls: Array<{ url: string; method: string }> = [];
   const fetchFn: typeof fetch = async (input, init = {}) => {
@@ -76,7 +77,7 @@ export function renderApp(
     { initialEntries: [path] },
   );
   const app = (
-    <AppProviders api={api} queryClient={queryClient} today={() => today}>
+    <AppProviders api={api} queryClient={queryClient} today={() => today} {...(opts.apprToday ? { apprToday: () => opts.apprToday! } : {})}>
       <RouterProvider router={router} />
     </AppProviders>
   );

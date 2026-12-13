@@ -24,7 +24,10 @@ export interface NamedId {
 }
 
 export interface TodoInput {
+  /** 공용 오늘 — 사용 기한(D-n) 판정 */
   today: string;
+  /** 결재 날짜(KST) — 머문 일 · 기한 넘김 계산. 없으면 today(TP4107-R05) */
+  apprToday?: string;
   roles: readonly string[];
   /** 내 사용 기한(YYYY-MM-DD) — 없으면 null */
   until: string | null;
@@ -71,8 +74,9 @@ export function todoRows(i: TodoInput): TodoRow[] {
   const T: TodoRow[] = [];
   if (i.confirmWait) T.push({ w: 110, t: '관리 변경 확인 요청', n: i.confirmWait, old: null, st: { tone: 'warn', text: '7일 안 확인' }, go: ['확인 요청', '/approvals?box=confirm'] });
   if (i.queue && (has(i, 'da') || has(i, 'owner') || i.queue.length)) {
-    const lt = i.queue.filter((d) => docLate(d, i.today));
-    const row: TodoRow = { w: 100 + lt.length, t: '결재 대기 · 내 차례', n: i.queue.length, old: oldest(i.queue, i.today), go: ['결재함', '/approvals?box=queue'] };
+    const ad = i.apprToday ?? i.today;
+    const lt = i.queue.filter((d) => docLate(d, ad));
+    const row: TodoRow = { w: 100 + lt.length, t: '결재 대기 · 내 차례', n: i.queue.length, old: oldest(i.queue, ad), go: ['결재함', '/approvals?box=queue'] };
     if (lt.length) row.st = { tone: 'err', text: `기한 넘김 ${lt.length}` };
     T.push(row);
   }
@@ -134,8 +138,8 @@ export interface Urgent {
 }
 
 /** 긴급 배너 하나 — 내 차례 기한 넘김 > 보완 필요한 내 신청 > (Admin) 기관 전체 기한 넘김(목업 124 ~ 128줄) */
-export function urgentOf(i: Pick<TodoInput, 'today' | 'roles' | 'queue' | 'mine' | 'orgLate'>): Urgent | null {
-  const myLate = (has(i as TodoInput, 'da') || has(i as TodoInput, 'owner')) && i.queue ? i.queue.filter((d) => docLate(d, i.today)) : [];
+export function urgentOf(i: Pick<TodoInput, 'today' | 'apprToday' | 'roles' | 'queue' | 'mine' | 'orgLate'>): Urgent | null {
+  const myLate = (has(i as TodoInput, 'da') || has(i as TodoInput, 'owner')) && i.queue ? i.queue.filter((d) => docLate(d, i.apprToday ?? i.today)) : [];
   if (myLate.length) return { icon: 'clock', lead: '기한 넘긴 결재', n: myLate.length, action: '결재함 열기', href: '/approvals?box=queue' };
   const fix = i.mine ? i.mine.filter((d) => isFix(d.step)) : [];
   if (fix.length) return { icon: 'warn', lead: '보완 필요한 내 신청', n: fix.length, action: fix.length === 1 ? `${fix[0]!.id} 열기` : '내 신청 열기', href: fix.length === 1 ? docHref(fix[0]!.id) : '/approvals?box=mine' };

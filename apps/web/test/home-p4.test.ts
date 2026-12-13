@@ -93,6 +93,8 @@ interface World {
   cand?: number;
   dictTotal?: number;
   orgName?: string;
+  /** 결재 머문 일 · 기한 계산의 오늘(KST) — 공용 오늘과 다를 때만(TP4107-R05) */
+  apprToday?: string;
 }
 
 function open(me: Me, users: UserItem[], w: World = {}) {
@@ -114,7 +116,7 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     if (p === '/api/v1/dictionary/search') return ok({ items: [], mode: 'all', nextCursor: null, total: w.dictTotal ?? 0, totalCapped: false });
     if (p === '/api/v1/org/info') return w.orgName ? ok({ name: w.orgName, dictName: '사전', rev: 1, updatedAt: null, updatedBy: null }) : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
     return iam.responder(url, init);
-  });
+  }, '2026-12-03', undefined, w.apprToday ? { apprToday: w.apprToday } : {});
   return { sent, view };
 }
 
@@ -219,6 +221,19 @@ describe('기관 담당자 — BH-home-009 · 010 · 004 · 045 · 046', () => {
     ]);
     expect(sec.querySelector('td.rt')!.getAttribute('title')).toBe('아주 긴 제목의 신청');
     expect(sec.querySelector('.sec-h')!.textContent).toContain('기한 넘김 1');
+  });
+
+  it('[TP4107-R05] 머문 일 · 기한은 결재 날짜(KST), 사용 기한은 공용 오늘 — KST로 하루 넘어가도 오늘 만료 계정은 그대로 쓴다', async () => {
+    // 공용 오늘 12-03(브라우저 · 서버) · KST 12-04 — 사용 기한 12-03인 기관 담당자
+    open({ ...meOf('town'), until: '2026-12-03' }, [], { boxes: { queue: [fresh, late] }, apprToday: '2026-12-04' });
+    const sec = await screen.findByRole('heading', { name: '내 결재 · 기한 넘김' }).then((h) => h.closest('section')!);
+    await within(sec).findByRole('link', { name: 'REQ-2026-0010' });
+    expect([...sec.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent))).toEqual([
+      ['REQ-2026-0010', '아주 긴 제목의 신청', '내 차례', '기한 넘김 6일'],
+      ['REQ-2026-0011', '제목 REQ-2026-0011', '내 차례', '2일'],
+    ]);
+    expect(await todoRow(/결재 대기 · 내 차례/)).toEqual(['결재 대기 · 내 차례', '2', '6일', '기한 넘김 1', '결재함']);
+    expect(document.body.textContent).toContain('내 계정 사용 기한 D-0');
   });
 
   it('[BH-home-046] 5건을 넘으면 ‘나머지 N건 결재함에서 보기’ / 없으면 빈 문구', async () => {

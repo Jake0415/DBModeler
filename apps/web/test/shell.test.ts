@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { QueryClient } from '@tanstack/react-query';
 import { createApiClient } from '@neodb/api-client';
 import { AppProviders } from '../src/App';
-import { localToday, orgToday, useToday } from '../src/context';
+import { localToday, useToday } from '../src/context';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
 
@@ -183,7 +183,7 @@ describe('메뉴 닫기 · 오늘 날짜', () => {
     expect(btn.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('오늘 날짜를 주지 않으면 기관 기준(한국 시간) 오늘(YYYY-MM-DD)로 판정한다(F-1400)', async () => {
+  it('오늘 날짜를 주지 않으면 브라우저 시간대의 오늘(YYYY-MM-DD)로 판정한다(결재 머문 일만 KST — TP4107-R05)', async () => {
     expect(localToday(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
     let seen = '';
     const Probe = () => {
@@ -191,6 +191,6 @@ describe('메뉴 닫기 · 오늘 날짜', () => {
       return null;
     };
     render(createElement(AppProviders, { api: createApiClient(), queryClient: new QueryClient(), children: createElement(Probe) }));
-    expect(seen).toBe(orgToday());
+    expect(seen).toBe(localToday());
   });
 });

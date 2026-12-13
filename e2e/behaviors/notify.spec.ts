@@ -436,7 +436,9 @@ test.describe('결재함 집계', () => {
   });
 
   test('[BH-approvals-139][BH-approvals-140][BH-approvals-141] 어디서 기다리나 · 오래된 문서 → 상세 · 상태 분포 · 반려 사유 · 요청자별 — 서버 값 그대로', async ({ browser }) => {
-    await submit('집계 진행 중');
+    // 진행 중 문서 5건을 이 시험 안에서 확보 — 집계가 5건을 주고 화면이 다섯 번째를 그리지 않는지 단독 실행에서도 가린다(TP4107-R06)
+    const live5: Doc[] = [];
+    for (let i = 1; i <= 5; i++) live5.push(await submit(`집계 진행 중 ${i}`));
     await reject(await submit('집계 반려'), '집계 시험 반려 사유');
     const p = await as(browser, 'tda', '/approvals?box=stats');
     const s = await ok<{ waiting: Array<{ step: string; n: number; late: number }>; oldest: Array<{ id: string; title: string }>; live: number; rejected: number; total: number; slaDays: number; requesters: Array<{ name: string; n: number; live: number; rejected: number; items: number }> }>(
@@ -451,9 +453,12 @@ test.describe('결재함 집계', () => {
     await expect(w.getByRole('row').filter({ hasText: '최종 승인 대기' })).toContainText('기관 담당자');
     await expect(w).toContainText(`기한 = 설정 › 기관 › 운영 목표의 결재 기한(${s.slaDays}일)`);
     // ‘가장 오래 기다린 문서’ = 응답 앞 4건(집계는 홈용으로 5건까지 준다 — TP4107-02). 행 수 = min(4, 응답 길이), 순서대로 문서 번호 링크
+    expect(s.live, '이 시험이 만든 진행 중 5건 이상').toBeGreaterThanOrEqual(live5.length);
+    expect(s.oldest, '집계는 오래된 진행 중 문서를 5건까지 준다').toHaveLength(5);
     const old4 = s.oldest.slice(0, 4);
-    await expect(w.locator('.st-old li')).toHaveCount(Math.min(4, s.oldest.length));
+    await expect(w.locator('.st-old li')).toHaveCount(4);
     for (const [i, o] of old4.entries()) await expect(w.locator('.st-old li').nth(i).getByRole('link')).toHaveText(o.id);
+    await expect(w.locator('.st-old').getByText(s.oldest[4]!.id, { exact: true }), '다섯 번째 문서는 화면에 없다').toHaveCount(0);
     const mix = p.getByRole('region', { name: '상태 분포' });
     await expect(mix.getByRole('img')).toHaveAttribute('aria-label', new RegExp(`진행 중 ${s.live}건, 완료 \\d+건, 반려 ${s.rejected}건`));
     await expect(mix.locator('.st-leg li').nth(2)).toHaveText(`반려${s.rejected}${Math.round((s.rejected * 100) / s.total)}%`);

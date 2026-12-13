@@ -8,7 +8,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { useMeData, useToday } from '../../context';
+import { useApprToday, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
@@ -185,6 +185,8 @@ const val = <T,>(q: { data?: T; isError: boolean }): T | undefined => (q.isError
 export function HomePage() {
   const me = useMeData();
   const today = useToday();
+  // 결재 머문 일 · 기한 · 흐름 평균만 KST 날짜(기관 집계와 같은 경계) — 권한 · 사용 기한은 공용 오늘(TP4107-R05)
+  const apprDay = useApprToday();
   const toast = useToast();
   const [closed, setClosed] = useState(() => readClosed(me.id));
   const can = (p: Parameters<typeof canNow>[1]) => canNow(me, p, today);
@@ -219,7 +221,7 @@ export function HomePage() {
   const saData = val(sa);
   const myBad = saData && has('modeler') ? saData.flatMap((x) => (me.systems.includes('전체') || me.systems.includes(x.system.code) ? x.areas : [])).filter((a) => !a.off && a.version.state === 'edit' && (a.bad ?? 0) > 0) : undefined;
 
-  const input: TodoInput = { today, roles: me.roles, until: me.until };
+  const input: TodoInput = { today, apprToday: apprDay, roles: me.roles, until: me.until };
   const q = val(queue)?.items;
   const m = val(mine)?.items;
   if (q) input.queue = q;
@@ -263,7 +265,7 @@ export function HomePage() {
     const body = (() => {
       if (queue.isPending || (isAdmin && stats.isPending)) return { n: 0, el: <Busy /> };
       if (!q) return { n: 0, el: <Fail text={LOAD_FAIL} /> };
-      const a = apprRows(q, orgLateDocs, today, isAdmin && st ? st.late : 0);
+      const a = apprRows(q, orgLateDocs, apprDay, isAdmin && st ? st.late : 0);
       // Admin 집계를 읽지 못하면 기관 전체 기한 넘김은 모른다 — ‘없습니다’ 대신 안내, 읽은 내 차례는 그대로(TP4107-07)
       const orgFail = isAdmin && !st && stats.isError ? <Fail text={ORG_LATE_FAIL} /> : null;
       if (!a.rows.length) return { n: 0, el: orgFail ?? <div className="ok-line">내 차례 결재와 기한 넘긴 결재가 없습니다.</div> };
@@ -347,7 +349,7 @@ export function HomePage() {
                   <td>
                     <DocTag d={d} />
                   </td>
-                  <td className="r num">{isLive(d.step) ? `${docAge(d, today) ?? 0}일` : ''}</td>
+                  <td className="r num">{isLive(d.step) ? `${docAge(d, apprDay) ?? 0}일` : ''}</td>
                 </tr>
               ))}
             </tbody>
@@ -375,7 +377,7 @@ export function HomePage() {
   const flowBody = (): ReactNode => {
     if (allDocs.isPending) return <Busy />;
     if (!allList) return <Fail text={LOAD_FAIL} />;
-    const { bars, worst } = flowBars(allList, today, st?.slaDays ?? 3);
+    const { bars, worst } = flowBars(allList, apprDay, st?.slaDays ?? 3);
     const max = Math.max(...bars.map((f) => f.n), 1);
     return (
       <div className="hbars">
@@ -391,7 +393,7 @@ export function HomePage() {
       </div>
     );
   };
-  const flowWorst = allList ? flowBars(allList, today, st?.slaDays ?? 3).worst : null;
+  const flowWorst = allList ? flowBars(allList, apprDay, st?.slaDays ?? 3).worst : null;
 
   const blockBody = (): ReactNode => {
     if (stats.isPending && stats.fetchStatus !== 'idle') return <Busy />;

@@ -6,7 +6,7 @@
  */
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { useApi, useMeData, useToday } from '../context';
+import { useApi, useApprToday, useMeData, useToday } from '../context';
 import { docLate, hasQueue } from '../pages/approvals/apprRules';
 import { useShellDialogs } from './ShellDialogs';
 import { BASKET_PERM, resolveTopMenu, type ResolvedEntry, type ResolvedTop } from '../nav/menu';
@@ -63,6 +63,7 @@ function useApprQueue(): { n: number; late: boolean } {
   const me = useMeData();
   const api = useApi();
   const today = useToday();
+  const apprDay = useApprToday(); // 기한 넘김 = 결재 날짜(KST), 권한(hasQueue)은 공용 오늘(TP4107-R05)
   const q = useQuery({
     queryKey: ['approvals', 'list', 'top-count', me.id],
     queryFn: async ({ signal }) => {
@@ -75,7 +76,7 @@ function useApprQueue(): { n: number; late: boolean } {
     retry: false,
   });
   const mine = q.data ?? [];
-  return { n: mine.length, late: mine.some((d) => docLate(d, today)) };
+  return { n: mine.length, late: mine.some((d) => docLate(d, apprDay)) };
 }
 
 function ApprLink({ item, on, pathname }: { item: ResolvedTop; on: boolean; pathname: string }) {
