@@ -117,6 +117,14 @@ describe('[F-1390] 되돌리기 본문 — 이름 다시 계산 제안 적용 ·
     const b2 = row({ n: 4, values: { dg: '수량', type: 'N', len: '5', name: '수량N5', abbr: 'QTY_N5' } });
     expect(inverseEdit(b2, after, 'domain')).toEqual({ n: 4, values: { len: '5', abbr: 'QTY_N5' } });
   });
+  it('[TP4002c-R02][F-1390] 되살린 이름(건수N5 · 분류 수량)의 분류를 건수로 바꿔 표시 이름이 그대로여도 — 분류와 함께 앞 도메인명을 싣는다(이름 유지 상태 복원)', () => {
+    const before = row({ n: 4, r: 5, st: 'err', rule: 'D-NAMERULE', values: { dg: '수량', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    const after = row({ n: 4, r: 5, st: 'new', values: { dg: '건수', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    expect(inverseEdit(before, after, 'domain')).toEqual({ n: 4, values: { dg: '수량', name: '건수N5' } });
+    // 앞 이름이 계산 값과 같은 행의 구성 칸 편집은 이름을 싣지 않는다(이름이 같아도)
+    const b2 = row({ n: 4, values: { dg: '수량', type: 'N', len: '5', name: '수량N5', abbr: 'QTY_N5' } });
+    expect(inverseEdit(b2, { ...b2, values: { ...b2.values, desc: '설명' } }, 'domain')).toEqual({ n: 4, values: { desc: '' } });
+  });
   it('[F-1390][BH-excel-import-087] ID 지우고 새 항목으로 바꾼 행 — 원래 ID(보정 기록 id)를 다시 붙인다, 코드값 · 보정 기록에 없는 ID는 싣지 않는다', () => {
     const before = row({ n: 4, st: 'err', rule: 'X-DUPID', itemId: 'W-0102', itemVer: 1, values: { name: '산출물' } });
     const after = row({ n: 4, st: 'err', rule: 'X-NAMEDUP', dupOf: 'W-0102', itemId: null, fixed: { id: 'W-0102' } as DictBatchRow['fixed'], values: { name: '산출물' } });

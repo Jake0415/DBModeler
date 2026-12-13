@@ -257,7 +257,11 @@ export class DictBatchService {
           delete rest.name;
           e = { ...e, values: rest };
         }
-        const why = skipWhy(b.kind, view, e, input.source === 'undo', histName);
+        // 결재 대기 행의 예외(TP4002c-R03)는 서버 기록으로 확인한 복원 값만 — 기록 칸의 이름 · 약어 말고 다른 값 · 후보 · 선택 · ID가 함께 오면 받지 않는다
+        const histAt = histName ? [...dictAbbrMark(row0.fixed).prev].reverse().find((x) => x.name === (e.values!.name ?? '')) : undefined;
+        const histOnly = !!histAt && Object.keys(e).every((k) => k === 'n' || k === 'values')
+          && Object.entries(e.values!).every(([k, v]) => k === 'name' || (k === 'abbr' && (v ?? '') === histAt.abbr));
+        const why = skipWhy(b.kind, view, e, input.source === 'undo', histOnly);
         if (why) { skipped.push({ n: e.n, why }); continue; }
         // 항목 ID 바꾸기(T-P4-101 · F-1324): null = 지우고 새 항목으로(BH-excel-import-087), 문자열 = 사전의 같은 이름 항목 변경으로(088 — 그 행의 dupOf만, 아니면 400)
         let row = row0;
@@ -446,7 +450,8 @@ export class DictBatchService {
           }
         }
         // 도메인명이 바뀐 편집(수정 제안 적용 — F-1390, 구성 칸 편집 — TP4002c-03): 화면 되돌리기가 앞 이름을 보내므로 편집 전 이름 · 약어 · 표시 · 이름 유지 상태를 기록 칸에 남긴다(rules dictEditUndoable nameChanged)
-        if (j && w.abbrArgs && !coN.has(w.row.n) && (j.values.name ?? '') !== w.abbrArgs.name0) {
+        //   구성 칸 편집이 이름 유지 상태를 끄면 다시 계산한 이름이 앞 이름과 같아도 기록한다(TP4002c-R02 — 분류 수량 → 건수로 건수N5 그대로)
+        if (j && w.abbrArgs && !coN.has(w.row.n) && ((j.values.name ?? '') !== w.abbrArgs.name0 || (w.abbrArgs.keep0 && partsSent(w.edit)))) {
           const { prev, edit, undoable, name0, keep0 } = w.abbrArgs;
           w.fixed = dictAbbrMarkSet(w.fixed, abbrAfterEdit(prev, { ...edit, rec: dictEditUndoable({ ...undoable, nameChanged: true }), prevName: name0, prevKeep: keep0 }).mark);
         }
@@ -880,10 +885,10 @@ function codeItemOf(w: { row: RowRow; values: DictRowValues; changed: ReadonlySe
 const partsSent = (e: FixEdit): boolean => DICT_DOMAIN_NAME_PARTS.some((k) => !!e.values && k in e.values);
 
 /** 고칠 수 없는 행 · 칸(목업 FR_SKIP) — 이유 문구, 고칠 수 있으면 null */
-function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit, undo = false, histName = false): string | null {
+function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit, undo = false, histOnly = false): string | null {
   const keys = Object.keys(e.values ?? {});
-  // 서버 기록과 맞는 도메인명 되돌리기(TP4002c-04 — 수정 제안 적용으로 결재 대기가 된 행)는 받는다. 그 밖의 결재 대기 · 충돌 · 빠짐 행 값은 고치지 않는다
-  const waitUndo = histName && (row.st === 'waitSame' || row.st === 'waitDiff');
+  // 서버 기록과 맞는 도메인명 · 약어만 되돌리는 요청(TP4002c-04 · R03 — 수정 제안 적용으로 결재 대기가 된 행)은 받는다. 그 밖의 결재 대기 · 충돌 · 빠짐 행 값은 고치지 않는다
+  const waitUndo = histOnly &&(row.st === 'waitSame' || row.st === 'waitDiff');
   if (keys.length && !waitUndo && ['waitSame', 'waitDiff', 'conflict', 'missing'].includes(row.st)) return '결재 대기 · 충돌 · 빠짐 행의 값은 고치지 않습니다';
   for (const k of keys) {
     // 실행 취소의 도메인명 = 수정 제안 적용 전 이름 되살리기(F-1390) — 기록에 있는지는 fix가 rules abbrAfterEdit로 본다
