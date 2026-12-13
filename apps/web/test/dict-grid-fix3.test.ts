@@ -65,7 +65,8 @@ describe('[TPG6F04-R2-04] 화면 자신의 초기 불러오기는 편집 세대�
       await act(async () => slowT.open());
     } else {
       await act(async () => slowT.open());
-      await waitFor(() => expect(sel('term')).toBe('true'));
+      // ids 응답이 반영됐다(고칠 행이 저장본에 들어감) — 첫 탭은 바구니 표까지 읽은 뒤 한 번 정한다(T-P4-003c 수정 3 · TP4003c-R12)
+      await waitFor(() => expect((JSON.parse(localStorage.getItem('neodb-grid-tmod') ?? '{}') as { edit?: { id: string }[] }).edit?.map((e) => e.id)).toContain('T-1'));
       await act(async () => slowW.open());
       await screen.findByText('바구니 1건을 표로 열었습니다');
     }

@@ -88,6 +88,9 @@ import {
   type GridKind,
   type GridRow,
   type GridState,
+  editTabOf,
+  firstTabOf,
+  qkOf,
   WORD_RETRY_MS,
   type Lookup,
   type Mode,
@@ -199,16 +202,17 @@ function DictGridInner() {
   const POL = useCheckPolicy() ?? DEF_POL;
 
   /* ---- 상태(목업 S) ---- */
+  /** 저장본의 탭(주소 탭을 적용하기 전) — 초기 읽기가 끝난 뒤 첫 탭 규칙의 입력 */
+  const savedTab = useRef<GridKind>('class');
   const [S, setS] = useState<GridState>(() => {
     const s = loadState(me.id);
+    savedTab.current = s.tab;
     const m = qs0.get('mode');
     if (qs0.get('ids')) s.mode = 'edit';
     if (m === 'edit' || m === 'new') s.mode = m;
     if (m === 'basket') s.mode = 'basket';
-    const tb = tabOfParam(qs0.get('tab'));
-    if (tb) s.tab = tb;
-    // 도메인분류는 고치기에서 쓰지 않는다 — 첫 고칠 행의 종류, 없으면 단어 탭(목업 989)
-    if (s.mode === 'edit' && s.tab === 'class') s.tab = s.edit[0]?.k ?? 'word';
+    // 읽기 전에 보일 탭 — ?ids= · 바구니를 읽은 뒤 같은 규칙으로 한 번 더 정한다(아래 초기 읽기)
+    s.tab = firstTabOf({ mode: s.mode, saved: s.tab, urlTab: tabOfParam(qs0.get('tab')), ids: false, added: [], edit: s.edit, bk: s.mode === 'basket' ? s.bk : null, picked: null }).tab;
     return s;
   });
   const SR = useRef(S);
@@ -218,7 +222,7 @@ function DictGridInner() {
   const [focus, setFocus] = useState<{ rid: string; f: string; text: string } | null>(null);
   const [kbOpen, setKbOpen] = useState(false);
   const [q, setQ] = useState('');
-  const [qk, setQk] = useState(() => (S.tab === 'entity-term' ? 'entity' : S.mode === 'edit' ? S.tab : ''));
+  const [qk, setQk] = useState(() => (S.tab === 'entity-term' ? 'entity' : S.mode === 'edit' ? qkOf(S.tab) : ''));
   /** L = 고를 수 있는 결과(표시 상한 50) · failL = 상세를 읽지 못한 결과(상한 밖에서 따로 보인다) */
   const [found, setFound] = useState<{ L: DictSearchItem[]; total: number; failL?: DictSearchItem[] } | null>(null);
   /** 찾기 다시 시도(상세를 읽지 못한 항목 — [다시 확인]) */
@@ -239,6 +243,8 @@ function DictGridInner() {
   }, []);
   /** 편집 세대 — 작성 방식을 바꾸거나 칸에 값을 넣으면 올린다. 그 전에 시작한 요청의 늦은 응답은 지금 화면을 바꾸지 않는다(TPG6F04-04) */
   const gen = useRef(0);
+  /** 탭 전환만으로 오른 세대 수(switchTab) — 탭 전환은 표 내용을 바꾸지 않는다 */
+  const tabGen = useRef(0);
   const touch = () => {
     gen.current++;
   };
@@ -563,32 +569,6 @@ function DictGridInner() {
     }
     return { added, bad };
   };
-  useEffect(() => {
-    const ids = qs0.get('ids');
-    if (!ids) return;
-    const g0 = gen.current;
-    void loadEdits(
-      ids
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((id) => ({ id })),
-    ).then(({ added, bad }) => {
-      if (!alive.current) return;
-      // 요청을 시작한 뒤 작성 방식을 바꿨거나 값을 넣었으면 고칠 목록에만 넣는다(TPG6F04-04). 주소에 명시한 탭 · 방식이 우선(TPG6F04-08 — 목업 986 ~ 989)
-      const same = g0 === gen.current;
-      const tb = tabOfParam(qs0.get('tab'));
-      const first = added[0];
-      sysMutate((s) => {
-        const fresh = added.filter((r) => !s.edit.some((e) => e.id === r.id));
-        s.edit.push(...fresh);
-        if (same && !tb && first) s.tab = first.k;
-      });
-      if (same && !tb && first) setQk(first.k === 'entity-term' ? 'entity' : first.k);
-      if (bad.length) toast(`고칠 수 없는 항목은 넣지 않았습니다: ${bad.join(', ')}`, 'info');
-    });
-  }, []);
-
   /* ---- 바구니 표(목업 loadBasket · enterBasket) ---- */
   const loadBk = async (view?: 'new' | 'edit'): Promise<BkSet> => {
     const b = basketSnapshot(me.id);
@@ -596,39 +576,110 @@ function DictGridInner() {
     for (const x of need) if (x.kind !== 'class') await detailOf(x.id!, x.kind);
     return bkSetOf(b.items, b.at, view, details.current);
   };
-  // 바구니 표의 변경 보기에는 도메인분류가 없다 — 도메인분류 탭이면 단어 탭으로(목업 enterBasket 864)
-  const toBkTab = (s: GridState) => {
-    if (s.bk?.view === 'edit' && s.tab === 'class') s.tab = 'word';
-  };
-  const enterBasket = (force: boolean, then?: () => void) => {
-    const b = basketSnapshot(me.id);
+  /** 바구니 표 — 바뀌었거나(force) 처음이면 읽고, 아니면 있는 표(목업 enterBasket 862) */
+  const bkFor = (force: boolean): BkSet | Promise<BkSet> => {
     const cur = SR.current.bk;
-    // 이 함수는 세대를 올리지 않는다 — 화면이 처음 열릴 때도 스스로 부른다(R2-04). 사용자가 부른 자리(setMode · [다시 불러오기])가 올린다
-    if (!force && cur && cur.at === b.at) {
-      sysMutate((s) => {
-        s.mode = 'basket';
-        toBkTab(s);
-      });
-      return then?.();
-    }
-    const g = gen.current;
-    void loadBk(cur?.view).then((B) => {
-      // 읽는 사이 작성 방식을 바꿨거나 값을 넣었으면 늦은 답은 버린다(TPG6F04-04)
-      if (!alive.current || g !== gen.current) return;
+    return !force && cur && cur.at === basketSnapshot(me.id).at ? cur : loadBk(cur?.view);
+  };
+  /**
+   * 사용자가 바구니 표를 연다(작성 방식 버튼 · [다시 불러오기]). 변경 보기에는 도메인분류가 없다 — 단어 탭(목업 enterBasket 864).
+   * 읽는 사이 사용자가 탭을 골랐으면(목업 930 — 탭 전환은 표 내용을 바꾸지 않는다) 그 탭을 둔다. 화면을 처음 열 때는 아래 초기 읽기가 맡는다.
+   */
+  const enterBasket = (force: boolean, then?: () => void) => {
+    const show = (B: BkSet, picked: boolean) => {
+      const t0 = SR.current.tab;
+      const tab = B.view === 'edit' ? editTabOf(t0, B.edit, false) : t0;
       sysMutate((s) => {
         s.bk = B;
         s.mode = 'basket';
-        toBkTab(s);
+        s.tab = tab;
       });
+      if (B.view === 'edit' && tab !== 'class' && picked) setQk(qkOf(tab));
       then?.();
+    };
+    // 이 함수는 세대를 올리지 않는다. 사용자가 부른 자리(setMode · [다시 불러오기])가 올린다
+    const got = bkFor(force);
+    if (!(got instanceof Promise)) return show(got, false);
+    const g = gen.current;
+    const tg = tabGen.current;
+    void got.then((B) => {
+      // 읽는 사이 작성 방식을 바꿨거나 값을 넣었으면 늦은 답은 버린다(TPG6F04-04) — 탭만 옮겼으면 버리지 않는다(TP4003c-03)
+      if (!alive.current || gen.current - g !== tabGen.current - tg) return;
+      show(B, tabGen.current !== tg);
     });
   };
-  // 처음 한 번만 읽는다 — 두 번 읽으면 늦게 온 답이 그사이 고친 칸을 덮는다
-  const bkOnce = useRef(false);
+
+  /*
+   * ---- 초기 읽기(?ids= 고칠 행 · 바구니 표 — 목업 975 ~ 992) ----
+   * 응답 처리기는 행(고칠 행 · 바구니 표)만 넣고 탭을 직접 바꾸지 않는다. 마지막 읽기가 끝날 때 그 행과 함께 첫 탭 규칙(firstTabOf)을 한 번만 적용한다.
+   * 응답마다 탭을 따로 고치면 응답 순서에 따라 다른 갈래가 탭을 덮는다(TP4003c-R11 · R12).
+   * 처음 한 번만 읽는다 — 두 번 읽으면 늦게 온 답이 그사이 고친 칸을 덮는다(R2-04). 이 읽기는 세대를 올리지 않는다.
+   */
+  const initOnce = useRef(false);
   useEffect(() => {
-    if (bkOnce.current) return;
-    bkOnce.current = true;
-    if (S.mode === 'basket') enterBasket(qs0.get('mode') === 'basket');
+    if (initOnce.current) return;
+    initOnce.current = true;
+    const ids = (qs0.get('ids') ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const openBk = SR.current.mode === 'basket';
+    let left = (ids.length ? 1 : 0) + (openBk ? 1 : 0);
+    if (!left) return;
+    const g = gen.current;
+    const tg = tabGen.current;
+    /** 읽는 사이 사용자 동작이 탭 전환뿐인가(없음 포함) — 작성 방식을 바꿨거나 값을 넣었으면 false(TPG6F04-04) */
+    const onlyTabs = () => gen.current - g === tabGen.current - tg;
+    // 이 읽기에서 받은 것 — 상태가 아직 화면에 반영되기 전에 다음 응답이 와도 규칙 입력이 빠지지 않게 따로 둔다
+    let added: EditRow[] = [];
+    let gotBk: BkSet | null = null;
+    /** 응답 하나를 반영한다 — fresh = 넣을 고칠 행, B = 넣을 바구니 표 */
+    const finish = (fresh: EditRow[], B: BkSet | null) => {
+      left--;
+      const cur = SR.current;
+      const mode = gotBk ? 'basket' : cur.mode;
+      const ft =
+        left === 0 && onlyTabs()
+          ? firstTabOf({
+              mode,
+              saved: savedTab.current,
+              urlTab: tabOfParam(qs0.get('tab')),
+              ids: ids.length > 0,
+              added,
+              edit: [...cur.edit, ...added.filter((r) => !cur.edit.some((e) => e.id === r.id))],
+              bk: mode === 'basket' ? (gotBk ?? cur.bk) : null,
+              // 읽는 사이 사용자가 탭을 골랐으면 그 탭을 둔다(목업 930 · TP4003c-03)
+              picked: tabGen.current !== tg ? cur.tab : null,
+            })
+          : null;
+      sysMutate((s) => {
+        s.edit.push(...fresh.filter((r) => !s.edit.some((e) => e.id === r.id)));
+        if (B) {
+          s.bk = B;
+          s.mode = 'basket';
+        }
+        if (ft) s.tab = ft.tab;
+      });
+      if (ft?.qk) setQk(ft.qk);
+    };
+    if (ids.length)
+      void loadEdits(ids.map((id) => ({ id }))).then((L) => {
+        if (!alive.current) return;
+        // 실제로 새로 넣는 행만 — 이미 고칠 행에 있는 항목 · 주소에 두 번 적힌 항목은 건너뛴다(목업 958 addEditIds · TP4003c-R15).
+        // 첫 탭 규칙은 이 행으로 정한다: 모두 건너뛰었으면 마지막 저장 행 종류(목업 982)
+        const have = new Set(SR.current.edit.map((e) => e.id));
+        added = L.added.filter((r) => !have.has(r.id) && !!have.add(r.id));
+        // 요청을 시작한 뒤 작성 방식을 바꿨거나 값을 넣었어도 고칠 목록에는 넣는다(TPG6F04-04)
+        finish(added, null);
+        if (L.bad.length) toast(`고칠 수 없는 항목은 넣지 않았습니다: ${L.bad.join(', ')}`, 'info');
+      });
+    if (openBk)
+      void Promise.resolve(bkFor(qs0.get('mode') === 'basket')).then((B) => {
+        if (!alive.current) return;
+        // 읽는 사이 작성 방식을 바꿨거나 값을 넣었으면 늦은 바구니 표는 버린다(TPG6F04-04) — 탭만 옮겼으면 버리지 않는다(TP4003c-03)
+        if (onlyTabs()) gotBk = B;
+        finish([], gotBk);
+      });
   }, []);
 
   /* ---- 찾기(고치기 방식) ---- */
@@ -1276,20 +1327,21 @@ function DictGridInner() {
     hidePaste();
     if (m === 'basket') return enterBasket(false);
     // 도메인분류는 이 화면에서 고치지 않는다 — 고치기로 가면 단어 탭부터(목업 922)
-    const tab = m === 'edit' && cur.tab === 'class' ? 'word' : cur.tab;
+    const tab = m === 'edit' ? editTabOf(cur.tab, cur.edit, false) : cur.tab;
     mutate((s) => { // 사용자 동작: 작성 방식 버튼
       s.mode = m;
       s.tab = tab;
     });
-    if (m === 'edit') setQk(tab === 'entity-term' ? 'entity' : tab);
+    if (m === 'edit') setQk(qkOf(tab));
   };
   const switchTab = (kk: GridKind) => {
     if (kk === S.tab) return;
     touch(); // 세대를 올리는 곳 ④ — 사용자 동작: 종류 탭(클릭 · ← →). 표 내용은 바꾸지 않아 판정 대기 중에도 받는다
+    tabGen.current++; // 탭만 옮긴 세대 — 바구니 표 읽기는 이것만 올랐으면 답을 버리지 않는다(TP4003c-03)
     sysMutate((s) => {
       s.tab = kk;
     });
-    if (isEdit && kk !== 'class') setQk(kk === 'entity-term' ? 'entity' : kk);
+    if (isEdit && kk !== 'class') setQk(qkOf(kk));
   };
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -1619,7 +1671,7 @@ function DictGridInner() {
                         v !== B.view &&
                         mutate((s) => { // 사용자 동작: 바구니 보기(추가 · 변경) 전환
                           s.bk!.view = v;
-                          if (v === 'edit' && s.tab === 'class') s.tab = 'word';
+                          if (v === 'edit') s.tab = editTabOf(s.tab, s.bk!.edit, false);
                         })
                       }
                     >

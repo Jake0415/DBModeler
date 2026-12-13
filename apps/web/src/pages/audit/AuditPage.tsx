@@ -13,10 +13,10 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { AuditEventPage } from '@neodb/api-client';
-import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
+import { ERRORS, type ApiError } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { auditViewScope } from '../../session/access';
-import { rawCodeOf } from '../../session/authError';
+import { domainText, rawCodeOf } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
@@ -39,7 +39,7 @@ class ListError extends Error {
 function failText(e: unknown): string {
   if (!(e instanceof ListError)) return failureSentence('불러오지 못했습니다');
   const err = e.error;
-  const known = rawCodeOf(err) === null && ERRORS[err.code] ? formatMessage(ERRORS[err.code].key) : null;
+  const known = rawCodeOf(err) === null && ERRORS[err.code] ? domainText(err) : null;
   return failureSentence('불러오지 못했습니다', known ? { message: known } : undefined);
 }
 

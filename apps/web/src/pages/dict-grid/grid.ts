@@ -112,6 +112,66 @@ export const blankRow = (k: GridKind): GridRow => ({ rid: newRid(), v: { ...DEF[
 export const emptyRows = (): Record<GridKind, GridRow[]> => ({ class: [], word: [], domain: [], term: [], 'entity-term': [], code: [] });
 /** 직접 등록을 열면 첫 탭은 도메인분류(목업 fresh() — F-1325 · F-1236) */
 export const freshState = (): GridState => ({ ver: 3, mode: 'new', tab: 'class', rows: emptyRows(), edit: [], bk: null });
+
+/**
+ * 첫 탭 규칙(F-1325 · F-1343) — 새 작업은 도메인분류(fresh)지만 고치기 표(고치기 방식 · 바구니 변경 보기)에는 도메인분류가 없다.
+ * 도메인분류 탭이면: 화면을 처음 열 때(주소 탭을 적용한 뒤 · 목업 988 ~ 989)는 첫 고칠 행의 종류, 없으면 단어.
+ * 사용자가 작성 방식 · 바구니 보기를 바꿀 때(목업 864 · 922)는 단어.
+ */
+export function editTabOf(tab: GridKind, edit: readonly EditRow[], opening: boolean): GridKind {
+  if (tab !== 'class') return tab;
+  return (opening ? edit[0]?.k : undefined) ?? 'word';
+}
+/** 탭에 맞춘 찾기 종류 값(목업 $('qk').value = S.tab — 개체용어 탭은 entity) */
+export const qkOf = (tab: GridKind): string => (tab === 'entity-term' ? 'entity' : tab);
+
+/** 화면을 처음 열 때 첫 탭을 정하는 입력 — 초기 읽기(?ids= · 바구니 표)가 모두 끝난 뒤의 값 */
+export interface FirstTabIn {
+  /** 최종 작성 방식(?ids= 면 고치기, 주소 mode가 그보다 우선 · 목업 979 · 985) */
+  mode: Mode;
+  /** 저장본의 탭(주소 탭을 적용하기 전) */
+  saved: GridKind;
+  /** 주소의 ?tab=(없거나 모르는 값이면 null) */
+  urlTab: GridKind | null;
+  /** 주소에 ?ids= 가 있었는가 */
+  ids: boolean;
+  /** ?ids= 로 새로 넣은 고칠 행(넣은 차례) — 저장본에 이미 있던 행은 빼고 실제로 새로 넣은 행만(목업 958 · TP4003c-R15) */
+  added: readonly EditRow[];
+  /** 고치기 방식의 고칠 행 전체(저장본 + 새로 넣은 행) */
+  edit: readonly EditRow[];
+  /** 읽은 바구니 표(바구니 열기일 때 · 못 읽었으면 null) */
+  bk: Pick<BkSet, 'view' | 'edit'> | null;
+  /** 읽는 사이 사용자가 고른 탭(없으면 null) — 고른 탭을 둔다(목업 930 · TP4003c-03). 바구니 변경 보기에서 도메인분류면 첫 변경 행 종류(TP4003c-R14) */
+  picked: GridKind | null;
+}
+/**
+ * 첫 탭 규칙(F-1325 · F-1343 · TP4003c-R11 · R12) — 목업 dict-grid.html 975 ~ 992를 한 번에 차례대로:
+ * ① ?ids= 첫 넣은 행(없으면 고칠 행 끝) 종류, 둘 다 없고 도메인분류면 단어 ② 바구니 변경 보기에서 도메인분류면 단어(864)
+ * ③ 주소 탭 ④ 고치기 표(고치기 · 바구니 변경 보기)에서 도메인분류면 첫 고칠 행 종류, 없으면 단어 ⑤ 고치기 표면 찾기 종류 = 탭.
+ * 읽는 사이 사용자가 탭을 골랐으면 ①~④ 대신 그 탭 — 바구니 변경 보기에서 도메인분류면 첫 변경 행 종류, 없으면 단어(TP4003c-R14).
+ * qk = null 이면 찾기 종류를 바꾸지 않는다.
+ */
+export function firstTabOf(x: FirstTabIn): { tab: GridKind; qk: string | null } {
+  const bkEdit = x.mode === 'basket' && x.bk?.view === 'edit';
+  const isEdit = x.mode === 'edit' || bkEdit;
+  let tab = x.saved;
+  if (x.picked) {
+    tab = x.picked;
+    // 고른 탭은 둔다(TP4003c-03) — 변경 보기에 보일 수 있는 탭일 때만. 변경 보기에는 도메인분류 표가 없다:
+    // 바구니 변경 보기 진입 보정(목업 864 · 989)대로 첫 변경 행 종류, 없으면 단어(TP4003c-R14)
+    if (bkEdit && tab === 'class') tab = x.bk?.edit[0]?.k ?? 'word';
+  } else {
+    if (x.ids) {
+      const first = x.added[0] ?? x.edit[x.edit.length - 1];
+      if (first) tab = first.k;
+      else if (tab === 'class') tab = 'word';
+    }
+    if (bkEdit && tab === 'class') tab = 'word';
+    if (x.urlTab) tab = x.urlTab;
+    if (isEdit && tab === 'class') tab = ((bkEdit ? x.bk?.edit : x.edit) ?? [])[0]?.k ?? 'word';
+  }
+  return { tab, qk: isEdit && tab !== 'class' ? qkOf(tab) : null };
+}
 const t = (s: unknown) => String(s ?? '').trim();
 export const split = (s: string | undefined) =>
   String(s ?? '')
