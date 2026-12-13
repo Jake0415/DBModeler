@@ -26,8 +26,8 @@ import { savedToastText, sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
 import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
 import {
-  AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_CANCELED, LOOSE_TITLE, NO_CONFIRMER, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
-  infoEdit, infoView, lastChangeText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
+  AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, PARTIAL_INFO_SAVED, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
+  infoEdit, infoView, lastChangeText, looseCanceledText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
 
@@ -360,6 +360,7 @@ export function OrgTab({
       setInfo(null);
       changes.push('기관 정보');
     }
+    const infoSaved = changes.length > 0;
     if (why === null) {
       setAsking(null);
       setSync(null);
@@ -387,6 +388,8 @@ export function OrgTab({
       return;
     }
     const x = sysFailure(r, 'save');
+    // 기관 정보는 이미 저장됐다 — 무엇이 저장됐고 무엇이 초안으로 남았는지 나눠 알린다(TP4103-01)
+    if (infoSaved) toast(PARTIAL_INFO_SAVED, 'info');
     if (x.kind === 'session') {
       setSync(null);
       return toLogin(r);
@@ -646,8 +649,10 @@ export function OrgTab({
           onOk={(w) => void save(w, asking.kind === 'loose' ? asking.keys : [])}
           onClose={() => {
             if (asking.kind === 'loose') {
-              toast(LOOSE_CANCELED, 'info');
-              setDraft(dropLoose(draft, asking.keys));
+              // D-132 ③ — 나머지도 보내지 않고 저장 바에 남긴다. 남은 수를 함께 알린다(TP4103-01)
+              const rest = dropLoose(draft, asking.keys);
+              toast(looseCanceledText(orgDirtyN(p, rest) + infoN), 'info');
+              setDraft(rest);
             }
             setAsking(null);
           }}

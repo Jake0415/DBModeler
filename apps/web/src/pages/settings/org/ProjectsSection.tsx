@@ -49,8 +49,8 @@ function useProjects() {
   });
 }
 
-/** 사업 종료 창 */
-function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: () => void; onDone: () => void }) {
+/** 사업 종료 창 — 제출 중에는 취소 · Esc · 입력을 잠그고, 결과는 onDone(제출한 사업 id)로만 알린다(TP4103-02) */
+function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: () => void; onDone: (id: string) => void }) {
   const api = useApi();
   const toast = useToast();
   const id = useId();
@@ -87,10 +87,13 @@ function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
-      onClose();
+      if (!busy) onClose();
       return;
     }
     trapTab(e, boxRef.current);
+  };
+  const cancel = () => {
+    if (!busy) onClose();
   };
   const go = async () => {
     if (!p || busy) return;
@@ -105,14 +108,14 @@ function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: 
     setBusy(false);
     if (r.ok) {
       toast(pjCloseDoneText(project.name, r.data.stopped.length, r.data.docs + r.data.areas + r.data.batches), 'success');
-      onDone();
+      onDone(project.id);
       return;
     }
     const f = r as Fail;
     const d = detailOf(f);
     const t = f.error.code === 'CONFLICT_STATE' ? pjCloseConflictText(d.reason, d.docs ?? []) : null;
     toast(t ?? failText(f, '사업을 종료하지 못했습니다'), 'danger');
-    if (d.reason === 'project_ended' || f.error.code === 'CONFLICT_STALE_REVISION') onDone();
+    if (d.reason === 'project_ended' || f.error.code === 'CONFLICT_STALE_REVISION') onDone(project.id);
   };
   const kindOf = (k: string) => ACCT_KIND[k as keyof typeof ACCT_KIND] ?? k;
   const rolesOf = (rs: readonly string[]) => rs.map((x) => ROLE_NAME[x as keyof typeof ROLE_NAME] ?? x).join('·');
@@ -137,6 +140,7 @@ function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: 
                             type="checkbox"
                             data-pje-u={u.id}
                             checked={picked.includes(u.id)}
+                            disabled={busy}
                             onChange={(e) => setPick(e.target.checked ? [...picked, u.id] : picked.filter((x) => x !== u.id))}
                           />{' '}
                           {u.name} <span className="mono faint">{u.id}</span> · {kindOf(u.kind)} · {rolesOf(u.roles) || '조회만'}
@@ -165,7 +169,7 @@ function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: 
               </li>
               <li>
                 <b>인수자</b> <span className="caption muted">대상 시스템({p.project.systems.join(', ')})을 편집할 수 있는 내부 모델러</span>{' '}
-                <select className="input u-w-150" id="pje-to" aria-label="인수자" value={heirNow ?? ''} onChange={(e) => setHeir(e.target.value || null)}>
+                <select className="input u-w-150" id="pje-to" aria-label="인수자" disabled={busy} value={heirNow ?? ''} onChange={(e) => setHeir(e.target.value || null)}>
                   {p.heirs.map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.name} · {rolesOf(u.roles)}
@@ -180,7 +184,7 @@ function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: 
                   <label htmlFor="pje-why">
                     종료 사유 <b>*</b>
                   </label>
-                  <input className="input" id="pje-why" ref={whyRef} placeholder="사유 (예: 2단계 사업 종료 · 검수 완료)" value={why} onChange={(e) => setWhy(e.target.value)} />
+                  <input className="input" id="pje-why" ref={whyRef} placeholder="사유 (예: 2단계 사업 종료 · 검수 완료)" disabled={busy} value={why} onChange={(e) => setWhy(e.target.value)} />
                 </div>
                 <div className="caption muted">중지된 계정의 이력 · 결재 기록은 그대로 남고, 사업은 ‘끝남’으로 저장돼 계정 양식에서 더 고를 수 없습니다.</div>
               </li>
@@ -188,7 +192,7 @@ function CloseDialog({ project, onClose, onDone }: { project: Project; onClose: 
           )}
         </div>
         <div className="m-foot">
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" aria-disabled={busy || undefined} onClick={cancel}>
             취소
           </button>
           <span className="grow" />
@@ -214,6 +218,8 @@ export function ProjectsSection() {
   const canClose = canNow(me, 'users', today);
   const [ask, setAsk] = useState<{ p: Project; to: string } | null>(null);
   const [closing, setClosing] = useState<Project | null>(null);
+  /** 종료일 변경 요청 중인 사업 — 응답까지 그 행 종료일 칸을 잠근다(TP4103-06) */
+  const [pending, setPending] = useState<string | null>(null);
   /** 종료일 칸을 원래 값으로 다시 그리기(거절 · 취소) */
   const [reset, setReset] = useState(0);
   const [form, setForm] = useState({ name: '', vendor: '', kind: 'out' as 'out' | 'aud', from: '', to: '' });
@@ -236,8 +242,13 @@ export function ProjectsSection() {
     if (!ask) return;
     const { p, to } = ask;
     setAsk(null);
+    setPending(p.id);
     const r = await orgApi.updateProject(api, p.id, { to }, p.rev);
+    setPending(null);
     if (r.ok) {
+      // 성공 응답의 사업(새 rev)으로 바로 갱신 — 다시 받기를 기다리지 않는다
+      const next = r.data.project;
+      qc.setQueryData<Project[]>(PROJECTS_KEY, (xs) => xs?.map((x) => (x.id === next.id ? next : x)));
       toast(pjToDoneText(p.name, r.data.project.to, r.data.usersUpdated), 'success');
       refresh();
       return;
@@ -298,7 +309,7 @@ export function ProjectsSection() {
                     defaultValue={p.to}
                     data-pjto={p.id}
                     aria-label={`${p.name} 종료일 — 바꾸면 기간 연장`}
-                    disabled={!!p.endedAt}
+                    disabled={!!p.endedAt || pending === p.id}
                     onChange={(e) => changeTo(p, e.target.value)}
                   />
                   {b && (
@@ -354,7 +365,7 @@ export function ProjectsSection() {
       {ask && (
         <ConfirmDialog
           title="사업 기간 변경"
-          body={pjToConfirmBody(ask.p.name, ask.p.to, ask.to, ask.p.accounts)}
+          body={pjToConfirmBody(ask.p.name, ask.p.to, ask.to, ask.p.accounts > 0)}
           ok="기간 변경"
           danger={false}
           onCancel={() => {
@@ -366,10 +377,12 @@ export function ProjectsSection() {
       )}
       {closing && (
         <CloseDialog
+          key={closing.id}
           project={closing}
           onClose={() => setClosing(null)}
-          onDone={() => {
-            setClosing(null);
+          onDone={(id) => {
+            // 늦게 온 결과가 그사이 열린 다른 사업 창을 닫지 않는다(TP4103-02)
+            setClosing((c) => (c?.id === id ? null : c));
             refresh();
           }}
         />

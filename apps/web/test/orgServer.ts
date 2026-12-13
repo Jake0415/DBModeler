@@ -1,7 +1,6 @@
 // 설정 › 기관 · 사업(T-P4-103) 모의 서버 — org 조각(org.openapi.json) 경로 + 결재 정책 저장의 느슨해짐 → 관리 변경 요청(approvals 조각 approvalsUpdatePolicy).
 // 결재 · 정책 읽기 · 그 밖 경로는 fakeAppr에 넘긴다. 차례 응답(queue[키])이 있으면 그것을 먼저 준다.
-import type { ApprovalPolicy, System, UserItem } from '@neodb/api-client';
-import type { Me } from '@neodb/domain';
+import type { ApprovalPolicy, Me, System, UserItem } from '@neodb/api-client';
 import { fakeAppr, type FakeAppr } from './apprServer';
 import { sys } from './catalogServer';
 import { userItem } from './fixtures';
@@ -30,6 +29,8 @@ export interface FakeOrg {
   /** 결재 정책 저장에서 확인할 기관 담당자가 없다고 볼지(409 no_confirmer) */
   noConfirmer: boolean;
   queue: Partial<Record<string, Canned[]>>;
+  /** 응답을 붙잡아 둘 경로 키(close · updateProject) — 약속이 풀릴 때까지 기다렸다가 답한다(요청 중 상태 시험) */
+  hold: Partial<Record<string, Promise<void>>>;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
   responder: (url: string, init: RequestInit) => Promise<{ status: number; body?: unknown }> | { status: number; body?: unknown };
 }
@@ -46,6 +47,7 @@ export function fakeOrg(me: Me, policy: Partial<ApprovalPolicy> = {}): FakeOrg {
     systems: [sys({ code: 'ERP', name: '전사 ERP' })],
     noConfirmer: false,
     queue: {},
+    hold: {},
     sent: [],
     responder: async (url, init) => {
       const method = init.method ?? 'GET';
@@ -88,6 +90,7 @@ export function fakeOrg(me: Me, policy: Partial<ApprovalPolicy> = {}): FakeOrg {
         if (!p) return err(404, 'NOT_FOUND');
         if (pm[2] === '/close-plan') return take('closePlan') ?? { status: 200, body: f.plans[p.id] ?? { project: p, stop: [], inner: [], docs: [], areas: [], batches: [], heirs: [] } };
         if (pm[2] === '/close') {
+          if (f.hold.close) await f.hold.close;
           const c = take('close');
           if (c) return c;
           if (headers.get('if-match') !== String(p.rev)) return err(409, 'CONFLICT_STALE_REVISION');
@@ -99,6 +102,7 @@ export function fakeOrg(me: Me, policy: Partial<ApprovalPolicy> = {}): FakeOrg {
           return { status: 200, body: { project: ended, stopped: b.pick, unlinked: plan?.inner.map((x) => x.id) ?? [], docs: n(plan?.docs), areas: n(plan?.areas), batches: n(plan?.batches), heir: b.heir } };
         }
         // PATCH 종료일
+        if (f.hold.updateProject) await f.hold.updateProject;
         const c = take('updateProject');
         if (c) return c;
         if (headers.get('if-match') !== String(p.rev)) return err(409, 'CONFLICT_STALE_REVISION');

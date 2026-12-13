@@ -7,7 +7,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import type { ApprovalPolicy } from '@neodb/api-client';
 import { renderApp } from './render';
 import { meOf, userItem } from './fixtures';
-import { adminReq, fakeOrg, orgSent, type FakeOrg } from './orgServer';
+import { adminReq, fakeOrg, orgSent, project, type FakeOrg } from './orgServer';
 import { arBanText, daysUntil, dropLoose, hasConfirmer, infoEdit, looseOf } from '../src/pages/settings/org/orgRules';
 import { pjBadge, pjCloseCheck, pjCloseConflictText, pjToConfirmBody } from '../src/pages/settings/org/projRules';
 
@@ -37,9 +37,9 @@ describe('순수 함수', () => {
     expect(pjBadge({ to: '2027-06-30', endedAt: null }, '2026-12-07')).toBeNull();
     expect(pjBadge({ to: '2025-12-31', endedAt: '2025-12-31' }, '2026-12-07')).toEqual({ text: '끝남', warn: false });
   });
-  it('[BH-settings-008] 기간 변경 확인 문장 — 계정 수가 있으면 함께 바뀐다는 문장', () => {
-    expect(pjToConfirmBody('차세대', '2026-12-20', '2027-03-31', 3)).toBe('차세대 종료일을 2026-12-20 → 2027-03-31로 바꿉니다. 이 사업 계정 3명의 사용 기한도 함께 바뀝니다. 바로 적용되고 감사 로그에 남습니다.');
-    expect(pjToConfirmBody('차세대', '2026-12-20', '2027-03-31', 0)).toBe('차세대 종료일을 2026-12-20 → 2027-03-31로 바꿉니다. 바로 적용되고 감사 로그에 남습니다.');
+  it('[BH-settings-008] 기간 변경 확인 문장 — 연결 계정이 있으면 함께 바뀐다는 문장(수치 없음 — 정확한 수를 주는 계약이 없다, TP4103-03)', () => {
+    expect(pjToConfirmBody('차세대', '2026-12-20', '2027-03-31', true)).toBe('차세대 종료일을 2026-12-20 → 2027-03-31로 바꿉니다. 사용 기한이 옛 종료일과 같은 이 사업 계정의 기한도 함께 바뀝니다. 바로 적용되고 감사 로그에 남습니다.');
+    expect(pjToConfirmBody('차세대', '2026-12-20', '2027-03-31', false)).toBe('차세대 종료일을 2026-12-20 → 2027-03-31로 바꿉니다. 바로 적용되고 감사 로그에 남습니다.');
   });
   it('[BH-settings-013][BH-settings-014][BH-settings-015] 사업 종료 실행 전 검사 순서 — 계정 · 사유 · 인수자', () => {
     const work = { docs: [{ req: 'out1' }], areas: [], batches: [] };
@@ -133,7 +133,9 @@ describe('사업 · 외부 계정', () => {
     const r = await pjRow('PJ-01');
     fireEvent.change(r.querySelector('[data-pjto]')!, { target: { value: '2027-03-31' } });
     const dlg = await screen.findByRole('dialog', { name: '사업 기간 변경' });
-    expect(dlg.textContent).toContain('차세대 1단계 종료일을 2026-12-20 → 2027-03-31로 바꿉니다. 이 사업 계정 3명의 사용 기한도 함께 바뀝니다. 바로 적용되고 감사 로그에 남습니다.');
+    expect(dlg.textContent).toContain('차세대 1단계 종료일을 2026-12-20 → 2027-03-31로 바꿉니다. 사용 기한이 옛 종료일과 같은 이 사업 계정의 기한도 함께 바뀝니다. 바로 적용되고 감사 로그에 남습니다.');
+    // 연결 계정 전체 수(3)를 ‘바뀔 계정 수’처럼 보이지 않는다(TP4103-03)
+    expect(dlg.textContent).not.toContain('3명');
     expect(within(dlg).getByRole('button', { name: '기간 변경' })).toBeTruthy();
     fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
     await waitFor(() => expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.value).toBe('2026-12-20'));
@@ -150,6 +152,19 @@ describe('사업 · 외부 계정', () => {
     expect(s.body).toEqual({ to: '2027-03-31' });
     expect(await toastText('차세대 1단계 종료일을 2027-03-31로 바꿨습니다 — 계정 2명의 기한도 함께')).toBeTruthy();
     await waitFor(() => expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.value).toBe('2027-03-31'));
+  });
+  it('[BH-settings-009] 기간 변경 요청 중에는 그 행 종료일 칸을 잠그고, 성공 응답의 사업으로 바로 갱신(TP4103-06)', async () => {
+    const { f } = open();
+    let go!: () => void;
+    f.hold.updateProject = new Promise<void>((r) => (go = r));
+    const r = await pjRow('PJ-01');
+    fireEvent.change(r.querySelector('[data-pjto]')!, { target: { value: '2027-03-31' } });
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '사업 기간 변경' })).getByRole('button', { name: '기간 변경' }));
+    await waitFor(() => expect(orgSent(f, 'PATCH', '/api/v1/projects/PJ-01').length).toBe(1));
+    expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.disabled).toBe(true);
+    go();
+    await waitFor(() => expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.value).toBe('2027-03-31'));
+    expect($<HTMLInputElement>('[data-pj="PJ-01"] [data-pjto]')!.disabled).toBe(false);
   });
   it('[BH-settings-010] 사업 추가 — 빈 값 · 종료일이 앞이면 오류, 보내지 않음', async () => {
     const { f } = open();
@@ -284,6 +299,57 @@ describe('사업 종료 창', () => {
   });
 });
 
+describe('사업 종료 창 — 제출 중 잠금(TP4103-02)', () => {
+  const plan = (f: FakeOrg, id: string) => {
+    const p = f.projects.find((x) => x.id === id)!;
+    f.plans[id] = { project: p, stop: [{ id: `o-${id}`, name: `외주 ${id}`, kind: 'out', roles: [] }], inner: [], docs: [], areas: [], batches: [], heirs: [{ id: 'm1', name: '모델러 최', kind: 'in', roles: ['modeler'] }] };
+  };
+  const setup = (x: FakeOrg) => {
+    x.projects = [...x.projects, project({ id: 'PJ-03', name: '차세대 2단계' })];
+    plan(x, 'PJ-01');
+    plan(x, 'PJ-03');
+  };
+  const openFor = async (id: string, name: string) => {
+    fireEvent.click(within(await pjRow(id)).getByRole('button', { name: '사업 종료…' }));
+    const dlg = await screen.findByRole('dialog', { name: `사업 종료 — ${name}` });
+    await waitFor(() => expect(dlg.textContent).toContain('중지할 외부 계정 1명'));
+    return dlg;
+  };
+  it('[BH-settings-018] 제출 중에는 취소 · Esc · 입력이 잠기고, 응답이 오면 닫힌다', async () => {
+    const { f } = open(setup);
+    let go!: () => void;
+    f.hold.close = new Promise<void>((r) => (go = r));
+    const dlg = await openFor('PJ-01', '차세대 1단계');
+    fireEvent.click(within(dlg).getByRole('button', { name: '인계하고 계정 일괄 중지' }));
+    await waitFor(() => expect(orgSent(f, 'POST', '/api/v1/projects/PJ-01/close').length).toBe(1));
+    fireEvent.keyDown(dlg, { key: 'Escape' });
+    fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
+    expect(screen.getByRole('dialog', { name: '사업 종료 — 차세대 1단계' })).toBeTruthy();
+    expect(within(dlg).getByRole('button', { name: '취소' }).getAttribute('aria-disabled')).toBe('true');
+    expect((within(dlg).getByLabelText(/종료 사유/) as HTMLInputElement).disabled).toBe(true);
+    expect((dlg.querySelector('[data-pje-u]') as HTMLInputElement).disabled).toBe(true);
+    expect((within(dlg).getByLabelText('인수자') as HTMLSelectElement).disabled).toBe(true);
+    go();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '사업 종료 — 차세대 1단계' })).toBeNull());
+  });
+  it('[BH-settings-018] 늦은 성공은 제출한 사업의 창에만 — 다른 사업 창을 닫지 않는다', async () => {
+    const { f } = open(setup);
+    let go!: () => void;
+    f.hold.close = new Promise<void>((r) => (go = r));
+    const dlg = await openFor('PJ-01', '차세대 1단계');
+    fireEvent.click(within(dlg).getByRole('button', { name: '인계하고 계정 일괄 중지' }));
+    await waitFor(() => expect(orgSent(f, 'POST', '/api/v1/projects/PJ-01/close').length).toBe(1));
+    // (잠금을 우회해) 다른 사업 종료 창이 열린 상태에서 앞 요청이 성공한다
+    const other = await openFor('PJ-03', '차세대 2단계');
+    go();
+    expect(await toastText('차세대 1단계: 계정 1명을 중지했습니다 · 인계 0건 · 감사 로그에 기록')).toBeTruthy();
+    await waitFor(() => expect($('[data-pj="PJ-01"]')?.textContent).toContain('끝남'));
+    expect(screen.getByRole('dialog', { name: '사업 종료 — 차세대 2단계' })).toBe(other);
+    expect((within(other).getByLabelText(/종료 사유/) as HTMLInputElement).value).toBe('차세대 2단계 종료');
+    expect((within(other).getByLabelText(/종료 사유/) as HTMLInputElement).disabled).toBe(false);
+  });
+});
+
 describe('결재 정책 — 확인 대기 띠 · 느슨해지는 변경', () => {
   it('[BH-settings-019][R-01] 확인 대기 띠 — 번호 · 제목 · 일시 신청자 · 적용 안내, 신청자 본인에게만 [요청 취소]', async () => {
     open((f) => {
@@ -334,7 +400,9 @@ describe('결재 정책 — 확인 대기 띠 · 느슨해지는 변경', () => 
     fireEvent.click($('#self-on')!);
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     const dlg = await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
-    expect(dlg.textContent).toContain('자기 승인 허용 — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다. 나머지 변경은 지금 저장합니다.');
+    expect(dlg.textContent).toContain('자기 승인 허용 — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다. 나머지 변경도 이 사유로 함께 저장합니다 — 취소하면 아무것도 저장하지 않고 저장 바에 남깁니다.');
+    // D-132 ③ — 실제 동작과 다른 ‘나머지 변경은 지금 저장합니다’를 남기지 않는다(TP4103-01)
+    expect(dlg.textContent).not.toContain('나머지 변경은 지금 저장합니다');
     expect(within(dlg).getByLabelText(/^사유/)).toBeTruthy();
   });
   it('[BH-settings-041] 사유를 비우고 ‘확인’ → ‘사유을(를) 적어 주세요’ · 칸 포커스 · 보내지 않음', async () => {
@@ -398,6 +466,58 @@ describe('결재 정책 — 확인 대기 띠 · 느슨해지는 변경', () => 
     fireEvent.click(within(await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' })).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(screen.getAllByText('확인 요청을 만들지 않았습니다 — 느슨해지는 변경은 적용되지 않았습니다').length).toBeGreaterThanOrEqual(1));
     expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
+  });
+  it('[BH-settings-043][TP4103-01] 기관 정보 · 조이기와 함께일 때 사유 창 취소 → 아무것도 보내지 않고 나머지는 저장 바에 남았다고 안내', async () => {
+    const { f } = open();
+    f.appr.policy = { ...f.appr.policy, finalDict: false, selfAppr: false };
+    await ready();
+    await waitFor(() => expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false));
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText('기관명') as HTMLInputElement;
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    fireEvent.change(name, { target: { value: '한국데이터원' } });
+    fireEvent.click($('#fin-dict')!); // 조이기
+    fireEvent.click($('#self-on')!); // 느슨해짐
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' })).getByRole('button', { name: '취소' }));
+    expect(await toastText('확인 요청을 만들지 않았습니다 — 느슨해지는 변경은 적용되지 않았습니다. 나머지 변경 2건도 저장하지 않았습니다 — 저장 바에 남아 있습니다')).toBeTruthy();
+    expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(0);
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(0);
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 2건');
+    expect((screen.getByLabelText('기관명') as HTMLInputElement).value).toBe('한국데이터원');
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
+    expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
+  });
+  it('[TP4103-01] 기관 정보 + 결재 정책 함께 저장 — 정책이 실패하면 기관 정보는 저장됨 · 결재 정책은 저장 안 됨(이유)으로 나눠 안내', async () => {
+    const { f } = open((x) => {
+      x.appr.policy = { ...x.appr.policy, selfAppr: true };
+    });
+    await ready();
+    await waitFor(() => expect($<HTMLInputElement>('#self-on')!.checked).toBe(true));
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText('기관명') as HTMLInputElement;
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    fireEvent.change(name, { target: { value: '한국데이터원' } });
+    fireEvent.click($('#self-off')!); // 조이기 — 사유를 받아 저장(계약 그대로)
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dlg = await screen.findByRole('dialog', { name: '결재 정책 저장' });
+    fireEvent.change(within(dlg).getByLabelText(/변경 사유/), { target: { value: '자기 승인 막기' } });
+    f.queue.updatePolicy = [{ status: 500 }];
+    fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
+    expect(await toastText('기관 정보는 저장했습니다 — 결재 정책은 저장하지 않았습니다(이유는 다음 알림). 결재 정책 변경은 저장 바에 남아 있습니다')).toBeTruthy();
+    expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(1);
+    expect(f.info.name).toBe('한국데이터원');
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy')[0]!.body).toMatchObject({ selfAppr: false, why: '자기 승인 막기' });
+    // 저장 바에는 결재 정책 1건만 남는다(기관 정보는 저장됨)
+    await waitFor(() => expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건'));
+    expect((screen.getByLabelText('기관명') as HTMLInputElement).value).toBe('한국데이터원');
+    expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
+    // ‘저장했습니다 — 기관 정보 …’ 한 줄로 전부 저장된 것처럼 보이지 않는다
+    expect(screen.queryByText(/^저장했습니다 — 기관 정보/)).toBeNull();
   });
   it('[BH-settings-044] 나 말고 확인할 기관 담당자가 없으면 → 사유를 묻지 않고 오류 · 느슨해지는 부분은 그대로', async () => {
     const { f } = open((x) => {

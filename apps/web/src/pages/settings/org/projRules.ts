@@ -26,8 +26,12 @@ export const pjAddOk = (name: string, from: string, to: string): boolean => !!na
 export const pjToOk = (from: string, to: string): boolean => !!to && to >= from;
 
 /** 사업 기간 변경 확인 창 본문(목업 askConfirm) — n = 함께 바뀔 계정 수(모르면 0 → 그 문장 생략) */
-export const pjToConfirmBody = (name: string, from: string, to: string, n: number) =>
-  `${name} 종료일을 ${from} → ${to}로 바꿉니다.${n ? ` 이 사업 계정 ${n}명의 사용 기한도 함께 바뀝니다.` : ''} 바로 적용되고 감사 로그에 남습니다.`;
+/**
+ * 기간 변경 확인 문장 — 목업(settings.html 778줄)은 ‘이 사업 계정 n명’이지만 바뀔 계정(기한 = 옛 종료일인 외주 · 감리)의 정확한 수를 주는 계약이 없어
+ * 수치를 뺀다(TP4103-03). 실제 바뀐 수는 저장 결과 usersUpdated로 알린다(pjToDoneText). linked = 이 사업에 연결된 계정이 있는지
+ */
+export const pjToConfirmBody = (name: string, from: string, to: string, linked: boolean) =>
+  `${name} 종료일을 ${from} → ${to}로 바꿉니다.${linked ? ' 사용 기한이 옛 종료일과 같은 이 사업 계정의 기한도 함께 바뀝니다.' : ''} 바로 적용되고 감사 로그에 남습니다.`;
 export const pjToDoneText = (name: string, to: string, n: number) => `${name} 종료일을 ${to}로 바꿨습니다${n ? ` — 계정 ${n}명의 기한도 함께` : ''}`;
 export const pjAddDoneText = (name: string) => `사업 ‘${name}’을(를) 등록했습니다 — 계정 양식의 사업에서 고를 수 있습니다`;
 export const pjCloseDoneText = (name: string, stopped: number, handed: number) => `${name}: 계정 ${stopped}명을 중지했습니다 · 인계 ${handed}건 · 감사 로그에 기록`;

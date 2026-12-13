@@ -1,6 +1,8 @@
 // 설정 › 기관 · 사업 E2E(T-P4-103) — 목업 docs/ux/mockups/settings.html 57 ~ 97 · 466 ~ 506 · 767 ~ 822줄 + behaviors/settings.json BH-settings-001 ~ 044 · MS-settings-1 · 3.
 // - 실제 API · 실제 DB(org 서버 = T-P4-102). **102 병합 뒤 실행** — 그 전에는 /api/v1/org/* · /projects · /admin-requests가 없어 실패한다(실패로 둔다 — skip · fixme 없음).
 // - 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll). DB 직접 insert 없음 — 사업은 tadm이 API로 만든다.
+// - 시작 상태를 가정하지 않는다(TP4103-04): 계약상 처음엔 기관명 · 기관 사전 이름이 비어 있고 결재 정책이 없으면 자기 승인 허용이다.
+//   기관 정보 · 결재 정책이 필요한 시험은 시작 전에 tadm API로 상태를 맞추고(orgUpdateInfo · approvalsUpdatePolicy — 조이는 방향만) 다시 읽어 확인한다.
 // - 계정을 사업에 잇는 계약(사용자 양식의 사업)은 T-P4-104 몫이라 이 파일은 연결 계정이 없는 사업으로 본다(BH-settings-013 · 종료 창 표시).
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
@@ -34,6 +36,34 @@ const plusDays = (n: number) => ymd(new Date(Date.now() + n * 86_400_000));
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
 const row = (page: Page, name: string) => page.locator('#pj-box tbody tr').filter({ hasText: name });
 const auditActs = async (api: APIRequestContext) => ((await (await api.get('/api/v1/audit/events?limit=50')).json()) as { items: Array<{ act: string }> }).items.map((x) => x.act);
+
+/** 기관 정보를 주어진 값으로 맞추고 다시 읽어 확인한다(API — DB 직접 insert 없음) */
+async function ensureOrgInfo(api: APIRequestContext, want: { name: string; dictName: string }) {
+  const g = await api.get('/api/v1/org/info');
+  expect(g.status()).toBe(200);
+  const cur = (await g.json()) as { name: string; dictName: string; rev: number };
+  if (cur.name !== want.name || cur.dictName !== want.dictName) {
+    const r = await api.put('/api/v1/org/info', { headers: { 'if-match': String(cur.rev) }, data: want });
+    if (r.status() !== 200) throw new Error(`기관 정보 준비 실패 ${r.status()} ${await r.text()}`);
+  }
+  const after = (await (await api.get('/api/v1/org/info')).json()) as { name: string; dictName: string };
+  expect({ name: after.name, dictName: after.dictName }).toEqual(want);
+}
+/** 결재 정책을 사전 최종 승인 켬 · 자기 승인 비허용으로 맞추고 확인한다 — 둘 다 조이는 방향이라 확인 요청 없이 바로 적용된다 */
+async function ensureStrictPolicy(api: APIRequestContext) {
+  const want = { finalDict: true, selfAppr: false };
+  const g = await api.get('/api/v1/approval-policy');
+  expect(g.status()).toBe(200);
+  const cur = (await g.json()) as { finalDict: boolean; selfAppr: boolean; ver: number };
+  if (cur.finalDict !== want.finalDict || cur.selfAppr !== want.selfAppr) {
+    const r = await api.put('/api/v1/approval-policy', { headers: { 'if-match': String(cur.ver) }, data: { ...want, why: 'E2E 시작 상태 준비' } });
+    if (r.status() !== 200) throw new Error(`결재 정책 준비 실패 ${r.status()} ${await r.text()}`);
+    expect(((await r.json()) as { adminRequest: unknown }).adminRequest).toBeNull();
+  }
+  const after = (await (await api.get('/api/v1/approval-policy')).json()) as { finalDict: boolean; selfAppr: boolean };
+  expect({ finalDict: after.finalDict, selfAppr: after.selfAppr }).toEqual(want);
+}
+const ORG = { name: 'E2E 기관', dictName: 'E2E 기관 사전' };
 
 let adm: APIRequestContext;
 const SOON = '차세대 E2E 1단계';
@@ -71,15 +101,19 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
   });
 
   test('[BH-settings-005][BH-settings-004][BH-settings-033][BH-settings-034][F-779] 기관 사전 이름 수정 → 탭 점 · 저장 바 · 변경 보기 → 저장하면 값이 남고 감사 로그 @tadm', async ({ page, accountAuth: auth }) => {
+    // 기관명이 비어 있으면 저장이 막히므로(둘 다 필수) 시작 상태를 API로 맞춘다(TP4103-04)
+    await ensureOrgInfo(adm, ORG);
     await open(page, auth, 'tadm', '/settings#org');
     const dict = page.getByLabel('기관 사전 이름');
     await expect(dict).toBeEnabled();
-    const before = await dict.inputValue();
+    await expect(page.getByLabel('기관명')).toHaveValue(ORG.name);
+    await expect(dict).toHaveValue(ORG.dictName);
+    const before = ORG.dictName;
     await dict.fill('E2E 기관 표준사전');
     await expect(page.getByRole('tab', { name: '기관 — 저장하지 않은 변경 1건' })).toHaveClass(/dirty/);
     await expect(page.locator('#sb-msg')).toContainText('저장하지 않은 변경 1건 · 기관');
     await page.getByRole('button', { name: '변경 보기' }).click();
-    await expect(page.locator('#sb-pop li')).toHaveText([`기관 · 기관 정보 · 기관 사전 이름 ${before || '(빈 값)'} → E2E 기관 표준사전`]);
+    await expect(page.locator('#sb-pop li')).toHaveText([`기관 · 기관 정보 · 기관 사전 이름 ${before} → E2E 기관 표준사전`]);
     await page.keyboard.press('Escape');
     await expect(page.locator('#sb-pop')).toBeHidden();
     await page.getByRole('button', { name: '저장', exact: true }).click();
@@ -90,11 +124,13 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
   });
 
   test('[BH-settings-035][BH-settings-036][BH-settings-037] 되돌리기 · Ctrl+S(변경 없음) · 떠나기 확인 @tadm', async ({ page, accountAuth: auth }) => {
+    await ensureOrgInfo(adm, ORG);
     await open(page, auth, 'tadm', '/settings#org');
     await page.keyboard.press('Control+s');
     await expect(toast(page, '바뀐 설정이 없습니다')).toBeVisible();
     const name = page.getByLabel('기관명');
-    const v = await name.inputValue();
+    await expect(name).toHaveValue(ORG.name);
+    const v = ORG.name;
     await name.fill('바뀐 기관명');
     await page.getByRole('button', { name: '되돌리기' }).click();
     await expect(toast(page, '마지막 저장값으로 되돌렸습니다')).toBeVisible();
@@ -180,11 +216,14 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
   });
 
   test('[BH-settings-040][BH-settings-041][BH-settings-043][R-01] 자기 승인 허용 저장 → 확인 요청 사유 창 · 빈 사유 오류 · 취소 @tadm', async ({ page, accountAuth: auth }) => {
+    // 정책이 없으면 자기 승인 허용이 기본 — 비허용으로 맞춘 뒤 시작한다(TP4103-04)
+    await ensureStrictPolicy(adm);
     await open(page, auth, 'tadm', '/settings#org');
+    await expect(page.locator('#self-off')).toBeChecked();
     await page.locator('#self-on').check();
     await page.getByRole('button', { name: '저장', exact: true }).click();
     const dlg = page.getByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
-    await expect(dlg).toContainText('자기 승인 허용 — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다. 나머지 변경은 지금 저장합니다.');
+    await expect(dlg).toContainText('자기 승인 허용 — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다. 나머지 변경도 이 사유로 함께 저장합니다 — 취소하면 아무것도 저장하지 않고 저장 바에 남깁니다.');
     await dlg.getByRole('button', { name: '확인' }).click();
     await expect(dlg).toContainText('사유을(를) 적어 주세요');
     await expect(dlg.getByLabel(/^사유/)).toBeFocused();
@@ -194,7 +233,10 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
   });
 
   test('[BH-settings-042][BH-settings-019][BH-settings-020][R-01] 사유 입력 → 확인 요청 · 확인 대기 띠 · 요청 취소 @tadm', async ({ page, accountAuth: auth }) => {
+    await ensureStrictPolicy(adm);
     await open(page, auth, 'tadm', '/settings#org');
+    await expect(page.locator('#self-off')).toBeChecked();
+    await expect(page.locator('#ar-ban .banner')).toHaveCount(0);
     await page.locator('#self-on').check();
     await page.getByRole('button', { name: '저장', exact: true }).click();
     const dlg = page.getByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
@@ -214,6 +256,8 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
   });
 
   test('[BH-settings-042][BH-settings-040] 최종 승인 끄기 저장 → 적용 안 됨 + 확인 요청 · 기관 담당자가 확인할 수 있는 대기 요청 @town', async ({ baseURL }) => {
+    // 최종 승인이 켜져 있어야 ‘끄기’가 느슨해지는 변경이다 — 시작 상태를 맞추고 확인한다(TP4103-04)
+    await ensureStrictPolicy(adm);
     const r = await adm.get('/api/v1/approval-policy');
     const ver = ((await r.json()) as { ver: number }).ver;
     const put = await adm.put('/api/v1/approval-policy', { headers: { 'if-match': String(ver) }, data: { finalDict: false, selfAppr: false, why: '최종 승인 끄기 E2E' } });
