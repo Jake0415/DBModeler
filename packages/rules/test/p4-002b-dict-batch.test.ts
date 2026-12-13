@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
-import { abbrAfterEdit, classifyDictRow, DICT_ABBR_PREV_MAX, DICT_BATCH_UNDO_MAX, dictAbbrManual, dictAbbrMark, dictAbbrMarkSet, dictEditUndoable, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
+import { abbrAfterEdit, classifyDictRow, DICT_ABBR_PREV_MAX, DICT_BATCH_UNDO_MAX, dictAbbrManual, dictAbbrMark, dictAbbrMarkSet, dictEditUndoable, dictFixedCells, dictNameKept, dictRow088, dictRowItem, dictRowNewItem, dictUndoRestores, type DictBatchCtx, type DictRowInput } from '../src/index.js';
 
 /** T-P4-002b — E2E에서 드러난 판정 결함(F-1351 · F-1352) */
 const W = (id: string, name: string, abbr: string): CheckDictEntry => ({ id, kind: 'word', name, abbr, ver: 1, status: 'active' });
@@ -199,9 +199,10 @@ describe('TP4002b-R03 · R05 도메인 자동 약어 표시 — abbrAfterEdit(�
     expect(dictEditUndoable({ valuesChanged: false, pickChanged: true })).toBe(true);
     expect(dictEditUndoable({ valuesChanged: false, choiceChanged: true })).toBe(true);
     expect(dictEditUndoable({ valuesChanged: false, itemIdTo: 'D-1' })).toBe(true);
-    // 다시 계산한 이름 제안 · 자동 수정(지금 값 다시 보냄) · 087 새 항목으로(ID 지우기) · 사용 중지 사유 — 화면 이력에 남지 않는다
+    // 바뀌는 것이 없는 저장(지금 값 다시 보냄) · 사용 중지 사유 — 화면 이력에 남지 않는다
     expect(dictEditUndoable({ valuesChanged: false })).toBe(false);
-    expect(dictEditUndoable({ valuesChanged: false, itemIdTo: null })).toBe(false);
+    // T-P4-002c(F-1390 · D-138): 087 새 항목으로(ID 지우기)도 화면 되돌리기 목록에 든다(목업 as-new pushUndo) — 옛 단언(false)을 새 기준으로 바꿈
+    expect(dictEditUndoable({ valuesChanged: false, itemIdTo: null })).toBe(true);
   });
   // 자동 NM_V91을 50번(화면 되돌리기 상한) 고치고, 화면 이력에 없는 저장 1회를 at번째 편집 뒤에 끼운 뒤 화면 작업 50개를 모두 되돌린다
   const editUndoWithUnrecorded = (at: number) => {
@@ -235,5 +236,190 @@ describe('TP4002b-R03 · R05 도메인 자동 약어 표시 — abbrAfterEdit(�
     expect(dictAbbrMarkSet({}, { auto: false, prev: [] })).toEqual({ '@abbrAuto': '0' });
     expect(dictFixedCells(fx)).toEqual({ abbr: '' });
     expect(dictFixedCells(dictAbbrMarkSet({}, { auto: true, prev: [] }))).toBeNull();
+  });
+});
+
+/* ---------- T-P4-002c(F-1390 · D-138): 이름 다시 계산 제안 · 087 새 항목으로도 되돌린다(목업 excel-import.html 412 · 690 · 723 — pushUndo · undo) ---------- */
+describe('[F-1390] 제안 적용 · 새 항목으로 되돌리기 — 서버 기록(@abbrPrev)과 판정', () => {
+  const CTX5: DictBatchCtx = { ...CTX, classes: [{ name: '수량', active: true }] as never };
+  const S = (abbr: string, auto: boolean, name?: string) => ({ abbr, auto, ...(name !== undefined ? { name } : {}) });
+  it('[F-1390] dictEditUndoable — 이름만 다시 계산된 편집(제안 적용) · ID 지우기(087)도 남는 편집, 빈 ID는 아님', () => {
+    expect(dictEditUndoable({ valuesChanged: false, nameChanged: true })).toBe(true);
+    expect(dictEditUndoable({ valuesChanged: false, itemIdTo: null })).toBe(true);
+    expect(dictEditUndoable({ valuesChanged: false, itemIdTo: '' })).toBe(false);
+    expect(dictEditUndoable({ valuesChanged: false, nameChanged: false })).toBe(false);
+  });
+  it('[F-1390][BH-excel-import-086] 목업 5행 — 제안 적용 CNT_N5 → QTY_N5 → 되돌림 → CNT_N5(이름 건수N5 · D-NAMERULE · 자동 표시까지)', () => {
+    // 처음: 파일 행 그대로(보정 기록 없음 = 자동) — 이름 건수N5 ≠ 분류+타입+길이
+    const first = classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: 'CNT_N5' }, { keepName: true }), CTX5);
+    expect([first.values.name, first.values.abbr, first.st, first.rule]).toEqual(['건수N5', 'CNT_N5', 'err', 'D-NAMERULE']);
+    const start = { abbr: 'CNT_N5', mark: dictAbbrMark(null) };
+    // 제안 적용(구성 칸 지금 값을 다시 보냄 — 이름 · 약어만 다시 계산): 편집 전 이름과 약어 · 표시를 한 칸에 남긴다
+    const sug = abbrAfterEdit(start, { undo: false, rec: dictEditUndoable({ valuesChanged: false, nameChanged: true }), prevName: '건수N5' });
+    expect(sug.mark).toEqual({ auto: true, prev: [S('CNT_N5', true, '건수N5')] });
+    const after = classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: sug.input }, { abbrAuto: sug.mark.auto }), CTX5);
+    expect([after.values.name, after.values.abbr, after.st]).toEqual(['수량N5', 'QTY_N5', 'new']);
+    // 기록은 보정 기록에 [약어, 표시, 이름]으로 남고 다시 읽힌다
+    const fx = dictAbbrMarkSet({}, sug.mark);
+    expect(fx['@abbrPrev']).toBe(JSON.stringify([['CNT_N5', 1, '건수N5']]));
+    expect(dictAbbrMark(fx)).toEqual(sug.mark);
+    // 되돌리기(화면이 앞 이름 · 약어를 보냄) — 기록 칸을 꺼내 이름 · 약어를 그대로 되살린다(다시 짓지 않음)
+    const un = abbrAfterEdit({ abbr: 'QTY_N5', mark: dictAbbrMark(fx) }, { undo: true, abbr: 'CNT_N5', name: '건수N5' });
+    expect(un).toEqual({ input: 'CNT_N5', mark: { auto: true, prev: [] }, name: '건수N5' });
+    const back = classifyDictRow(dom({ name: un.name, dg: '수량', type: 'N', len: '5', abbr: un.input }, { keepName: true }), CTX5);
+    expect([back.values.name, back.values.abbr, back.st, back.rule]).toEqual(['건수N5', 'CNT_N5', 'err', 'D-NAMERULE']);
+    // 자동 표시가 남아 다시 제안을 적용하면 또 QTY_N5
+    const again = abbrAfterEdit({ abbr: 'CNT_N5', mark: un.mark }, { undo: false, rec: true, prevName: '건수N5' });
+    expect(classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: again.input }, { abbrAuto: again.mark.auto }), CTX5).values.abbr).toBe('QTY_N5');
+  });
+  it('[F-1390] 도메인명 유지 표시(@nameKeep) — 켜진 행만 이름을 다시 계산하지 않는다, 응답 · 보정본(dictFixedCells)에는 나가지 않는다', () => {
+    expect(dictNameKept({ '@nameKeep': '1' })).toBe(true);
+    expect(dictNameKept(null)).toBe(false);
+    expect(dictNameKept({ name: '건수N5' })).toBe(false);
+    expect(dictFixedCells({ '@nameKeep': '1', '@idVer': '1' })).toBeNull();
+  });
+  it('[F-1390] 기록에 없는 이름은 되살리지 않는다(name 없음 — API가 계산 칸 편집으로 건너뜀), keepName이 없으면 이름은 늘 다시 계산', () => {
+    const un = abbrAfterEdit({ abbr: 'QTY_N5', mark: { auto: true, prev: [S('CNT_N5', true)] } }, { undo: true, abbr: 'CNT_N5', name: '건수N5' });
+    expect(un.name).toBeUndefined();
+    expect(classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5' }), CTX5).values.name).toBe('수량N5');
+  });
+  it('[F-1390][BH-excel-import-087] 약어를 싣지 않는 작업(새 항목으로 · 후보 · 선택)의 되돌리기는 그 작업이 쓴 기록 칸을 비운다 — 화면 50개와 짝', () => {
+    const start = { abbr: 'NM_V91', mark: dictAbbrMark(null) };
+    const asNew = abbrAfterEdit(start, { undo: false, rec: dictEditUndoable({ valuesChanged: false, itemIdTo: null }) });
+    expect(asNew.mark.prev).toEqual([S('NM_V91', true)]);
+    const un = abbrAfterEdit({ abbr: 'NM_V91', mark: asNew.mark }, { undo: true });
+    expect(un.mark).toEqual({ auto: true, prev: [] });
+    // 지금 상태와 다른 칸은 남긴다(약어 앞 값은 약어 되돌리기가 찾는다)
+    const keep = abbrAfterEdit({ abbr: 'X1_V91', mark: { auto: false, prev: [S('NM_V91', true)] } }, { undo: true });
+    expect(keep.mark.prev).toEqual([S('NM_V91', true)]);
+  });
+  it.each([['앞', 0], ['중간', 25], ['끝', DICT_BATCH_UNDO_MAX - 1]])('[F-1390][TP4002b-R06] 50개 작업 중 하나가 새 항목으로(%s) — 50개 모두 되돌리면 처음 자동 NM_V91', (_w, at) => {
+    let cur = { abbr: 'NM_V91', mark: dictAbbrMark(null) };
+    const ops: Array<{ abbr?: string }> = [];
+    for (let i = 0; i < DICT_BATCH_UNDO_MAX; i += 1) {
+      if (i === at) {
+        cur = { abbr: cur.abbr, mark: abbrAfterEdit(cur, { undo: false, rec: dictEditUndoable({ valuesChanged: false, itemIdTo: null }) }).mark };
+        ops.push({});
+        continue;
+      }
+      const v = `X${i}_V91`;
+      ops.push({ abbr: cur.abbr });
+      cur = { abbr: v, mark: abbrAfterEdit(cur, { abbr: v, undo: false, rec: true }).mark };
+    }
+    expect(cur.mark.prev.length).toBeLessThanOrEqual(DICT_BATCH_UNDO_MAX);
+    for (let i = ops.length - 1; i >= 0; i -= 1) {
+      const o = ops[i]!;
+      const r = abbrAfterEdit(cur, o.abbr !== undefined ? { undo: true, abbr: o.abbr } : { undo: true });
+      cur = { abbr: o.abbr ?? cur.abbr, mark: r.mark };
+    }
+    expect(cur).toEqual({ abbr: 'NM_V91', mark: { auto: true, prev: [] } });
+  });
+});
+
+/* ---------- T-P4-002c 수정 1(리뷰 1 TP4002c-01 · 03): 파일 도메인명 그대로 판정 · 구성 칸 편집 전 이름 유지 상태 기록 ---------- */
+describe('[F-1390][TP4002c-01][TP4002c-03] 파일 도메인명 판정 · 이름 유지 상태 기록', () => {
+  const CTX5: DictBatchCtx = { ...CTX, classes: [{ name: '수량', active: true }] as never };
+  it('[TP4002c-01][BH-excel-import-086] 첫 판정(nameAsIs) — 파일 도메인명이 분류+타입+길이와 다르면 덮어쓰지 않고 D-NAMERULE ‘도메인명 ‘건수N5’ ≠ 분류+타입+길이 ‘수량N5’’(목업 412)', () => {
+    const j = classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: 'CNT_N5' }, { nameAsIs: true }), CTX5);
+    expect([j.values.name, j.values.abbr, j.st, j.rule, j.bad]).toEqual(['건수N5', 'CNT_N5', 'err', 'D-NAMERULE', 'name']);
+    expect(j.why).toBe("도메인명 '건수N5' ≠ 분류+타입+길이 '수량N5'");
+    // 도메인 파일 양식에는 영문약어명 열이 없다 — 약어는 적힌 이름의 분류 단어로 짓는다(목업 5행 건수N5 → 건수 단어 약어 + _N5, 이 사전의 건수 = CNT)
+    const CTXW: DictBatchCtx = { ...CTX5, dict: [...CTX5.dict, W('W-9', '건수', 'CNT')] };
+    const j2 = classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5' }, { nameAsIs: true }), CTXW);
+    expect([j2.values.name, j2.values.abbr, j2.rule]).toEqual(['건수N5', 'CNT_N5', 'D-NAMERULE']);
+    // 자동 약어(abbrAuto)여도 적힌 이름 그대로 판정하는 동안은 그 이름의 분류 단어로
+    expect(classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: 'QTY_N5' }, { nameAsIs: true, abbrAuto: true }), CTXW).values.abbr).toBe('CNT_N5');
+    // 같은 이름 · 빈 이름은 계산 값으로 그대로 판정
+    expect(classifyDictRow(dom({ name: '수량N5', dg: '수량', type: 'N', len: '5' }, { nameAsIs: true }), CTX5).rule).not.toBe('D-NAMERULE');
+    expect(classifyDictRow(dom({ name: '', dg: '수량', type: 'N', len: '5' }, { nameAsIs: true }), CTX5).values.name).toBe('수량N5');
+    // 되살린 이름(keepName)도 같은 사유
+    expect(classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: 'CNT_N5' }, { keepName: true }), CTX5).why).toBe("도메인명 '건수N5' ≠ 분류+타입+길이 '수량N5'");
+  });
+  it('[TP4002c-03] 기록 칸에 이름 유지 상태를 함께 남기고([약어, 표시, 이름, 1]) 되돌리면 그대로 돌려준다(keep)', () => {
+    const start = { abbr: 'CNT_N5', mark: { auto: true, prev: [] } };
+    const ed = abbrAfterEdit(start, { abbr: undefined, undo: false, rec: true, prevName: '건수N5', prevKeep: true });
+    expect(ed.mark.prev).toEqual([{ abbr: 'CNT_N5', auto: true, name: '건수N5', keep: true }]);
+    const fx = dictAbbrMarkSet({}, ed.mark);
+    expect(fx['@abbrPrev']).toBe(JSON.stringify([['CNT_N5', 1, '건수N5', 1]]));
+    expect(dictAbbrMark(fx)).toEqual(ed.mark);
+    expect(abbrAfterEdit({ abbr: 'QTY_N6', mark: dictAbbrMark(fx) }, { undo: true, name: '건수N5' })).toEqual({ input: 'CNT_N5', mark: { auto: true, prev: [] }, name: '건수N5', keep: true });
+    // 유지 상태가 없던 칸은 keep false
+    const plain = abbrAfterEdit(start, { undo: false, rec: true, prevName: '수량N5' });
+    expect(abbrAfterEdit({ abbr: 'QTY_N6', mark: plain.mark }, { undo: true, name: '수량N5' }).keep).toBeFalsy();
+  });
+});
+
+/* ---------- T-P4-002c 수정 3(재리뷰 2 TP4002c-R04 · R03 남은 몫 — 조정자 원인 점검): 편집 전 상태 전체를 한 덩어리로 남기고, 결재 대기 행 되돌리기는 그 덩어리와 정확히 같을 때만 ---------- */
+describe('[TP4002c-R04][TP4002c-R03] 편집 전 상태 덩어리(snap)와 결재 대기 행 되돌리기 판정(dictUndoRestores)', () => {
+  const snap0 = { name: '건수N5', dg: '수량', type: 'N', len: '5', scale: '', keep: true };
+  // 건수N5(이름 유지) · CNT_N5 → 길이 5→6(수량N6 · QTY_N6): 편집 전 상태 덩어리가 이름 · 약어와 함께 남는다
+  const lenEdit = abbrAfterEdit({ abbr: 'CNT_N5', mark: dictAbbrMark(null) }, { undo: false, rec: true, prevName: '건수N5', prevKeep: true, prevSnap: snap0 });
+  const top = lenEdit.mark.prev[lenEdit.mark.prev.length - 1];
+  const cur = { name: '수량N6', abbr: 'QTY_N6', dg: '수량', type: 'N', len: '6', scale: '' };
+  it('기록 칸에 편집 전 상태 덩어리가 남고 보정 기록으로 다시 읽힌다', () => {
+    expect(lenEdit.mark.prev).toEqual([{ abbr: 'CNT_N5', auto: true, name: '건수N5', keep: true, snap: snap0 }]);
+    const fx = dictAbbrMarkSet({}, lenEdit.mark);
+    expect(dictAbbrMark(fx)).toEqual(lenEdit.mark);
+    // 덩어리 없는 옛 칸은 그대로 읽힌다
+    expect(dictAbbrMark({ '@abbrPrev': JSON.stringify([['CNT_N5', 1, '건수N5', 1]]) }).prev).toEqual([{ abbr: 'CNT_N5', auto: true, name: '건수N5', keep: true }]);
+  });
+  it('구성 칸(길이) 편집의 화면 되돌리기 본문(앞 길이 · 이름 · 약어)은 덩어리와 같아 받는다', () => {
+    expect(dictUndoRestores(top, cur, { len: '5', name: '건수N5', abbr: 'CNT_N5' })).toBe(true);
+  });
+  it.each([
+    ['설명을 섞음', { len: '5', name: '건수N5', abbr: 'CNT_N5', desc: '다른 설명' }],
+    ['다른 약어', { len: '5', name: '건수N5', abbr: 'ZZZ_N5' }],
+    ['다른 길이', { len: '7', name: '건수N5', abbr: 'CNT_N5' }],
+    ['길이를 빼고 이름 · 약어만', { name: '건수N5', abbr: 'CNT_N5' }],
+    ['이름 유지 행인데 이름을 빼고 구성 칸만', { len: '5', abbr: 'CNT_N5' }],
+    ['다른 분류를 섞음', { len: '5', name: '건수N5', abbr: 'CNT_N5', dg: '건수' }],
+  ])('덩어리와 다른 요청(%s)은 받지 않는다', (_w, sent) => {
+    expect(dictUndoRestores(top, cur, sent)).toBe(false);
+  });
+  it('덩어리가 없는 칸(옛 기록) · 기록이 없으면 받지 않는다', () => {
+    expect(dictUndoRestores({ abbr: 'CNT_N5', auto: true, name: '건수N5', keep: true }, cur, { len: '5', name: '건수N5', abbr: 'CNT_N5' })).toBe(false);
+    expect(dictUndoRestores(undefined, cur, { len: '5', name: '건수N5', abbr: 'CNT_N5' })).toBe(false);
+  });
+  it('이름 유지가 아닌 행의 분류 편집(건수N5 → 수량N5) — 이름 없이 앞 분류 · 약어만 보내도 덩어리와 같다', () => {
+    const s = { name: '건수N5', dg: '건수', type: 'N', len: '5', scale: '', keep: false };
+    const e = abbrAfterEdit({ abbr: 'CNT_N5', mark: dictAbbrMark(null) }, { undo: false, rec: true, prevName: '건수N5', prevSnap: s });
+    const t = e.mark.prev[e.mark.prev.length - 1];
+    const now = { name: '수량N5', abbr: 'QTY_N5', dg: '수량', type: 'N', len: '5', scale: '' };
+    expect(dictUndoRestores(t, now, { dg: '건수', abbr: 'CNT_N5' })).toBe(true);
+    expect(dictUndoRestores(t, now, { dg: '건수', abbr: 'CNT_N5', name: '건수N5' })).toBe(true);
+    expect(dictUndoRestores(t, now, { dg: '건수', abbr: 'CNT_N5', name: '다른N5' })).toBe(false);
+  });
+  it('이름 다시 계산(제안 적용) — 앞 이름 · 약어만 보내는 되돌리기는 덩어리와 같다', () => {
+    const s = { name: '건수N5', dg: '수량', type: 'N', len: '5', scale: '', keep: true };
+    const e = abbrAfterEdit({ abbr: 'CNT_N5', mark: dictAbbrMark(null) }, { undo: false, rec: true, prevName: '건수N5', prevKeep: true, prevSnap: s });
+    const t = e.mark.prev[0];
+    const now = { name: '수량N5', abbr: 'QTY_N5', dg: '수량', type: 'N', len: '5', scale: '' };
+    expect(dictUndoRestores(t, now, { name: '건수N5', abbr: 'CNT_N5' })).toBe(true);
+    expect(dictUndoRestores(t, now, { name: '건수N5', abbr: 'CNT_N5', desc: 'x' })).toBe(false);
+  });
+  it('[TP4002c-R05] 사람 약어 그대로인 분류 편집 — 앞 분류만 보내는 되돌리기도 덩어리와 같고, 그 검증에 쓴 맨 끝 칸(이름 있는 칸)을 꺼낸다(restores)', () => {
+    const s = { name: '건수N9', dg: '건수', type: 'N', len: '9', scale: '', keep: false };
+    const older = { abbr: 'CNT_N9', auto: true };
+    const e = abbrAfterEdit({ abbr: 'CNTX_N9', mark: { auto: false, prev: [older] } }, { undo: false, rec: true, prevName: '건수N9', prevSnap: s });
+    expect(e.mark.prev).toHaveLength(2);
+    const t = e.mark.prev[e.mark.prev.length - 1];
+    const now = { name: '수량N9', abbr: 'CNTX_N9', dg: '수량', type: 'N', len: '9', scale: '' };
+    expect(dictUndoRestores(t, now, { dg: '건수' })).toBe(true);
+    // 검증에 쓴 칸을 꺼낸다 — 앞 칸(약어 편집 전 상태)만 남는다
+    const u = abbrAfterEdit({ abbr: 'CNTX_N9', mark: e.mark }, { undo: true, restores: true });
+    expect([u.input, u.mark.auto, u.mark.prev]).toEqual(['CNTX_N9', false, [older]]);
+    // restores 없는 되돌리기는 옛 규칙 그대로(이름 있는 칸은 남긴다)
+    expect(abbrAfterEdit({ abbr: 'CNTX_N9', mark: e.mark }, { undo: true }).mark.prev).toHaveLength(2);
+  });
+  it('[TP4002c-R06] 분류 편집과 함께 자동 약어와 같은 문자열을 사람 값으로 저장 — 앞 분류만 보내는 되돌리기는 꺼낸 칸의 자동 표시까지 되살린다', () => {
+    const s = { name: '건수N6', dg: '건수', type: 'N', len: '6', scale: '', keep: false };
+    // 편집 전: CNT_N6 자동 → 분류 수량 + 약어 CNT_N6(사람 값)
+    const e = abbrAfterEdit({ abbr: 'CNT_N6', mark: { auto: true, prev: [] } }, { undo: false, abbr: 'CNT_N6', rec: true, prevName: '건수N6', prevSnap: s });
+    expect([e.input, e.mark.auto, e.mark.prev]).toEqual(['CNT_N6', false, [{ abbr: 'CNT_N6', auto: true, name: '건수N6', snap: s }]]);
+    const now = { name: '수량N6', abbr: 'CNT_N6', dg: '수량', type: 'N', len: '6', scale: '' };
+    expect(dictUndoRestores(e.mark.prev.at(-1), now, { dg: '건수' })).toBe(true);
+    // 칸을 꺼내면 그 칸이 담은 편집 전 상태(자동 표시) 전체를 되살린다 — input '' = 서버가 다시 짓는다
+    const u = abbrAfterEdit({ abbr: 'CNT_N6', mark: e.mark }, { undo: true, restores: true });
+    expect([u.input, u.mark.auto, u.mark.prev]).toEqual(['', true, []]);
   });
 });

@@ -1,7 +1,7 @@
 // T-P4-002b 사전 엑셀 일괄 화면 — 101 계약 구현(설명에 덧붙이기 · 항목 ID 단추 · 재검사 막힘 토스트). 기준: 목업 excel-import.html 441 · 681 ~ 697 · 1015 ~ 1026줄
 import { describe, expect, it } from 'vitest';
 import { DICT_BATCH_DESC_APPEND, DICT_BATCH_HEADER_SPECS, dictBatchRecheckToast } from '@neodb/domain';
-import { mapHeaders, pickRow, type HeaderSpec } from '@neodb/rules';
+import { abbrAfterEdit, dictAbbrMark, dictDomainSnap, dictUndoRestores, mapHeaders, pickRow, type HeaderSpec } from '@neodb/rules';
 import { DESC_APPEND_LABEL, appendable, mapNote, mapRows, mappingOverrides } from '../src/pages/excel-import/excelRules';
 import { idAction, idDoneToast, inverseEdit } from '../src/pages/excel-import/review';
 import { isRecheckBlocked } from '../src/pages/excel-import/submitRules';
@@ -98,5 +98,52 @@ describe('[TP4002b-R05] 되돌리기 본문은 계산 칸을 싣지 않는다(�
     const before = row({ n: 1, values: { name: '고객명', abbr: 'CUST_NM' } });
     const after = row({ n: 1, values: { name: '고객번호', abbr: 'CUST_NO' } });
     expect(inverseEdit(before, after, 'term')).toEqual({ n: 1, values: { name: '고객명' } });
+  });
+});
+
+describe('[F-1390] 되돌리기 본문 — 이름 다시 계산 제안 적용 · ID 지우고 새 항목으로(T-P4-002c · 목업 excel-import.html 690 · 723)', () => {
+  it('[F-1390][BH-excel-import-086] 도메인 수정 제안 적용(구성 칸 그대로 · 이름만 다시 계산) — 앞 도메인명 · 영문약어명을 싣는다', () => {
+    const before = row({ n: 4, r: 5, st: 'err', rule: 'D-NAMERULE', values: { dg: '수량', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    const after = row({ n: 4, r: 5, st: 'new', values: { dg: '수량', type: 'N', len: '5', name: '수량N5', abbr: 'QTY_N5' } });
+    expect(inverseEdit(before, after, 'domain')).toEqual({ n: 4, values: { name: '건수N5', abbr: 'CNT_N5' } });
+    // 용어 약어(계산 칸)는 그대로 싣지 않는다
+    expect(inverseEdit(row({ n: 1, values: { name: '고객명', abbr: 'CUST_NM' } }), row({ n: 1, values: { name: '고객명', abbr: 'CUST_NAME' } }), 'term')).toBeNull();
+  });
+  it('[TP4002c-03][F-1390] 적힌 이름(계산 값과 다름 — 건수N5 · CNT_N5)인 행의 구성 칸 편집(길이 5→6) 되돌리기 — 길이와 함께 앞 도메인명 · 영문약어명을 싣는다', () => {
+    const before = row({ n: 4, r: 5, st: 'err', rule: 'D-NAMERULE', values: { dg: '수량', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    const after = row({ n: 4, r: 5, st: 'new', values: { dg: '수량', type: 'N', len: '6', name: '수량N6', abbr: 'QTY_N6' } });
+    expect(inverseEdit(before, after, 'domain')).toEqual({ n: 4, values: { len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    // 앞 이름이 계산 값과 같으면 이름은 싣지 않는다(서버가 구성 칸으로 다시 계산 — TP4002b-R05)
+    const b2 = row({ n: 4, values: { dg: '수량', type: 'N', len: '5', name: '수량N5', abbr: 'QTY_N5' } });
+    expect(inverseEdit(b2, after, 'domain')).toEqual({ n: 4, values: { len: '5', abbr: 'QTY_N5' } });
+  });
+  it('[TP4002c-R02][F-1390] 되살린 이름(건수N5 · 분류 수량)의 분류를 건수로 바꿔 표시 이름이 그대로여도 — 분류와 함께 앞 도메인명을 싣는다(이름 유지 상태 복원)', () => {
+    const before = row({ n: 4, r: 5, st: 'err', rule: 'D-NAMERULE', values: { dg: '수량', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    const after = row({ n: 4, r: 5, st: 'new', values: { dg: '건수', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' } });
+    expect(inverseEdit(before, after, 'domain')).toEqual({ n: 4, values: { dg: '수량', name: '건수N5' } });
+    // 앞 이름이 계산 값과 같은 행의 구성 칸 편집은 이름을 싣지 않는다(이름이 같아도)
+    const b2 = row({ n: 4, values: { dg: '수량', type: 'N', len: '5', name: '수량N5', abbr: 'QTY_N5' } });
+    expect(inverseEdit(b2, { ...b2, values: { ...b2.values, desc: '설명' } }, 'domain')).toEqual({ n: 4, values: { desc: '' } });
+  });
+  // 결재 대기가 된 행의 화면 되돌리기 본문이 서버 기록 칸의 편집 전 상태 덩어리와 정확히 같은가(TP4002c-R04 — 서버는 dictUndoRestores로 판정)
+  it.each([
+    ['이름 다시 계산(제안 적용)', { dg: '수량', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' }, true, { dg: '수량', type: 'N', len: '5', name: '수량N5', abbr: 'QTY_N5' }],
+    ['분류 편집(건수 → 수량)', { dg: '건수', type: 'N', len: '7', name: '건수N7', abbr: 'CNT_N7' }, false, { dg: '수량', type: 'N', len: '7', name: '수량N7', abbr: 'QTY_N7' }],
+    ['길이 편집(5 → 6, 적힌 이름 건수N5)', { dg: '수량', type: 'N', len: '5', name: '건수N5', abbr: 'CNT_N5' }, true, { dg: '수량', type: 'N', len: '6', name: '수량N6', abbr: 'QTY_N6' }],
+  ] as const)('[TP4002c-R04] %s로 결재 대기 — 되돌리기 본문이 편집 전 상태 덩어리와 같다(설명을 섞으면 다르다)', (_w, b, keep, a) => {
+    const before = row({ n: 4, st: keep ? 'err' : 'new', rule: keep ? 'D-NAMERULE' : null, values: { ...b } });
+    const after = row({ n: 4, st: 'waitSame', values: { ...a } });
+    const rec = abbrAfterEdit({ abbr: b.abbr, mark: dictAbbrMark(null) }, { undo: false, rec: true, prevName: b.name, prevKeep: keep, prevSnap: dictDomainSnap(b, keep) });
+    const top = rec.mark.prev.at(-1);
+    const body = inverseEdit(before, after, 'domain')!;
+    expect(dictUndoRestores(top, after.values, body.values!)).toBe(true);
+    expect(dictUndoRestores(top, after.values, { ...body.values!, desc: '다른 설명' })).toBe(false);
+  });
+  it('[F-1390][BH-excel-import-087] ID 지우고 새 항목으로 바꾼 행 — 원래 ID(보정 기록 id)를 다시 붙인다, 코드값 · 보정 기록에 없는 ID는 싣지 않는다', () => {
+    const before = row({ n: 4, st: 'err', rule: 'X-DUPID', itemId: 'W-0102', itemVer: 1, values: { name: '산출물' } });
+    const after = row({ n: 4, st: 'err', rule: 'X-NAMEDUP', dupOf: 'W-0102', itemId: null, fixed: { id: 'W-0102' } as DictBatchRow['fixed'], values: { name: '산출물' } });
+    expect(inverseEdit(before, after, 'word')).toEqual({ n: 4, itemId: 'W-0102' });
+    expect(inverseEdit(before, { ...after, fixed: null }, 'word')).toBeNull();
+    expect(inverseEdit(before, after, 'code')).toBeNull();
   });
 });

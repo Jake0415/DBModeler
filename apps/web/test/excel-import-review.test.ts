@@ -11,7 +11,7 @@ import { meOf } from './fixtures';
 import { batchOf, fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBatchServer';
 import { ReviewStep } from '../src/pages/excel-import/ReviewStep';
 import type { DictBatchPort } from '../src/pages/excel-import/dictBatchPort';
-import { ToastProvider } from '../src/shell/Toast';
+import { ToastProvider, Toasts } from '../src/shell/Toast';
 import type { DictBatch, DictBatchFixes, DictBatchRow } from '../src/pages/excel-import/types';
 
 const ROWS = (): DictBatchRow[] => [
@@ -1202,5 +1202,78 @@ describe('수정 5(TP3105-R4) — 토스트 [실행 취소] 판정은 차례 줄
     expect(f.rows.find((r) => r.n === 2)!.values.name).toBe('과제종료일자');
     expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
     expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 찾아 바꾸기 1칸 · \d\d:\d\d$/);
+  });
+});
+
+describe('[F-1390] 이름 다시 계산 제안 적용 · ID 지우고 새 항목으로도 되돌리기 목록에(T-P4-002c · 목업 excel-import.html 412 · 690 · 723)', () => {
+  /** 서버 흉내 — 미리보기 · 저장 · 되돌리기를 then(row, body)로 답한다 */
+  const portOf = (start: DictBatchRow, then: (cur: DictBatchRow, b: DictBatchFixes) => DictBatchRow) => {
+    const sent: DictBatchFixes[] = [];
+    let cur = start;
+    const port = {
+      rowsPage: () => Promise.resolve({ ok: true, status: 200, data: { items: [cur], nextCursor: null, total: 1 } }),
+      fixes: (_id: string, rev: number, b: DictBatchFixes) => {
+        sent.push(b);
+        const next = then(cur, b);
+        if (!b.preview) cur = next;
+        return Promise.resolve({ ok: true, status: 200, data: { rev, fixRev: 0, counts: null, rows: [next], skipped: [] } });
+      },
+    } as unknown as DictBatchPort;
+    return { port, sent, saves: () => sent.filter((b) => !b.preview) };
+  };
+  const mount = (kind: 'domain' | 'word', port: DictBatchPort) =>
+    render(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(ToastProvider, null, createElement(ReviewStep, { kind, batch: batchOf({ id: 'b-9', kind, status: 'ready', state: '임시 저장', rev: 1 }), port, canWrite: true, roReason: '', onBatch: () => {}, onHint: () => {}, handleAuth: () => false, chipsRef: createRef<HTMLDivElement>() }), createElement(Toasts)),
+      ),
+    );
+
+  it('[F-1390][BH-excel-import-086][BH-excel-import-045] 목업 5행 — 제안 적용 CNT_N5 → QTY_N5가 되돌리기 목록에 남고 [되돌리기]가 앞 이름 · 약어를 보내 CNT_N5로', async () => {
+    const r5 = rowOf({ n: 4, r: 5, st: 'err', rule: 'D-NAMERULE', bad: 'name', why: "도메인명 '건수N5' ≠ 분류+타입+길이 '수량N5'", values: { dg: '수량', type: 'N', len: '5', desc: '5자리 건수', name: '건수N5', abbr: 'CNT_N5' } });
+    const s = portOf(r5, (cur, b) =>
+      b.source === 'undo' ? r5 : { ...cur, st: 'new', rule: null, bad: null, why: '신규', values: { ...cur.values, name: '수량N5', abbr: 'QTY_N5' }, fixed: { name: '건수N5', abbr: 'CNT_N5' } },
+    );
+    mount('domain', s.port);
+    await waitFor(() => expect(gridNs()).toEqual([4]));
+    fireEvent.click(rowTr(4));
+    const ap = await findEl<HTMLButtonElement>('#apply-fix');
+    await waitFor(() => expect(s.sent.some((b) => b.preview)).toBe(true));
+    fireEvent.click(ap);
+    await waitFor(() => expect(toasts()).toContain('5행을 보정했습니다'));
+    expect(s.saves()).toEqual([{ source: 'suggest', edits: [{ n: 4, values: { dg: '수량' } }] }]);
+    expect(rowTr(4).textContent).toContain('고친 값 수량N5');
+    // 되돌리기 목록 · 토스트 [실행 취소](목업 afterEdit)
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 5행 수정 제안 적용 · \d\d:\d\d$/);
+    expect(toastBtn('실행 취소')).toBeTruthy();
+    fireEvent.click($('#undo-btn')!);
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 5행 수정 제안 적용'));
+    expect(s.saves().filter((b) => b.source === 'undo')).toEqual([{ source: 'undo', edits: [{ n: 4, values: { name: '건수N5', abbr: 'CNT_N5' } }] }]);
+    await waitFor(() => expect(rowTr(4).querySelector('.badge')!.textContent).toBe('오류'));
+    expect(rowTr(4).textContent).toContain('건수N5');
+    expect(rowTr(4).textContent).not.toContain('고친 값');
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (0)');
+  });
+
+  it('[F-1390][BH-excel-import-087][BH-excel-import-045] ‘ID 지우고 새 항목으로’가 되돌리기 목록에 남고 [되돌리기]가 원래 ID를 다시 붙인다', async () => {
+    const r = rowOf({ n: 4, r: 5, st: 'err', rule: 'X-DUPID', bad: 'id', itemId: 'W-0102', itemVer: 1, why: '같은 항목 ID(W-0102)가 4행에도 있음 — 행 복사?', values: { name: '산출물', abbr: 'DLVRBL', eng: 'deliverable', desc: '복사' } });
+    const s = portOf(r, (cur, b) =>
+      b.source === 'undo' ? r : { ...cur, itemId: null, itemVer: null, st: 'err', rule: 'X-NAMEDUP', bad: 'name', dupOf: 'W-0102', why: '같은 이름의 단어가 이미 있음(W-0102)', fixed: { id: 'W-0102' } as DictBatchRow['fixed'] },
+    );
+    mount('word', s.port);
+    await waitFor(() => expect(gridNs()).toEqual([4]));
+    fireEvent.click(rowTr(4));
+    fireEvent.click(await findEl('#as-new'));
+    await waitFor(() => expect(toasts()).toContain('5행: 새 항목으로도 신청할 수 없습니다'));
+    expect(s.saves()).toEqual([{ source: 'choice', edits: [{ n: 4, itemId: null }] }]);
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (1)');
+    expect($('#undo-last')!.textContent).toMatch(/^마지막 작업: 5행 새 항목으로 · \d\d:\d\d$/);
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(toasts()).toContain('되돌렸습니다 — 5행 새 항목으로'));
+    expect(s.saves().filter((b) => b.source === 'undo')).toEqual([{ source: 'undo', edits: [{ n: 4, itemId: 'W-0102' }] }]);
+    await waitFor(() => expect($('#as-new')).toBeTruthy());
+    expect($('#undo-btn')!.textContent).toBe('되돌리기 (0)');
   });
 });

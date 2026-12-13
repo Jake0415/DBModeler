@@ -556,16 +556,16 @@ export function ReviewStep(props: ReviewStepProps) {
   const applySug = async (r: DictBatchRow) => {
     const s = suggestFix(kind, r, props.policy);
     if (!s) return;
-    // 다시 계산한 이름은 서버가 되돌려 받지 않는다 — 되돌리기 기록 · [실행 취소] 없이
-    const done = await save('suggest', [{ n: r.n, values: s.send ?? s.values }], s.send ? null : `${rowNo(r)}행 수정 제안 적용`);
+    // 다시 계산한 이름도 되돌리기 기록에 남는다(목업 fixRow pushUndo — F-1390): 되돌리면 서버가 기록해 둔 앞 이름 · 약어를 되살린다
+    const done = await save('suggest', [{ n: r.n, values: s.send ?? s.values }], `${rowNo(r)}행 수정 제안 적용`);
     const row = done?.rows[0];
-    if (row) afterEdit(`${rowNo(r)}행을 보정했습니다 — ${afterVerdict(row, '아직 오류: ')}`, !s.send);
+    if (row) afterEdit(`${rowNo(r)}행을 보정했습니다 — ${afterVerdict(row, '아직 오류: ')}`);
   };
-  /* ---- 항목 ID 단추(BH-excel-import-087 · 088 — 목업 as-new · as-chg). 기존 항목 변경으로는 되돌리기 기록에 남는다(지운 ID는 서버가 되살리지 않아 기록 없음) ---- */
+  /* ---- 항목 ID 단추(BH-excel-import-087 · 088 — 목업 as-new · as-chg). 둘 다 되돌리기 기록에 남는다(지운 원래 ID는 되돌리면 다시 붙는다 — F-1390) ---- */
   const setId = async (r: DictBatchRow, a: NonNullable<ReturnType<typeof idAction>>) => {
-    const done = await save('choice', [a.edit], a.id === 'as-chg' ? `${rowNo(r)}행 기존 항목 변경으로` : null);
+    const done = await save('choice', [a.edit], a.id === 'as-chg' ? `${rowNo(r)}행 기존 항목 변경으로` : `${rowNo(r)}행 새 항목으로`);
     const row = done?.rows.find((x) => x.n === r.n);
-    if (row) afterEdit(idDoneToast(a.id, row), a.id === 'as-chg');
+    if (row) afterEdit(idDoneToast(a.id, row));
   };
   /* ---- 선택(충돌 · 후보 · 빠짐) — 되돌리기 기록에 남는다(S6) ---- */
   const choose = async (r: DictBatchRow, edit: DictBatchEdit, label: string, source: DictBatchFixSource) => {
@@ -628,14 +628,13 @@ export function ReviewStep(props: ReviewStepProps) {
   const applyAuto = async (picked: AutoItem[]) => {
     const total = autoItems?.length ?? 0;
     setAutoItems(null);
-    const done = await save('auto', picked.map((i) => ({ n: i.r.n, values: i.send ?? i.fix })), picked.every((i) => i.send) ? null : (a) => `자동 수정 ${a.length}건`);
+    const done = await save('auto', picked.map((i) => ({ n: i.r.n, values: i.send ?? i.fix })), (a) => `자동 수정 ${a.length}건`);
     if (!done) return;
     const n = done.rows.length;
     const still = done.rows.filter((r) => r.st === 'err').length;
-    // 되돌리기 기록이 없는 저장(다시 계산한 이름)도 ‘최근 바뀐 행’에는 든다
     setLastRows(new Set(done.rows.map((r) => r.n)));
     if (n > 1) setVf({ st: '', rule: '', recent: true });
-    afterEdit(`자동 수정 ${n}건 적용${still ? ` · ${still}건은 아직 오류` : ''}${skipNote(done.skipped)}${total > picked.length ? ` · ${total - picked.length}건은 고르지 않아 그대로` : ''}`, !picked.every((i) => i.send));
+    afterEdit(`자동 수정 ${n}건 적용${still ? ` · ${still}건은 아직 오류` : ''}${skipNote(done.skipped)}${total > picked.length ? ` · ${total - picked.length}건은 고르지 않아 그대로` : ''}`);
   };
   const openFr = () => {
     if (!canWrite) return roToast();
