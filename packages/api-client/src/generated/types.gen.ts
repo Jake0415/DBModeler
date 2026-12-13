@@ -7967,7 +7967,7 @@ export type OrgGetAdminRequestData = {
     body?: never;
     path: {
         /**
-         * 관리 변경 확인 요청 id
+         * 관리 변경 확인 요청 id 또는 요청 번호(AR-… — 알림 링크, D-142). 열람 범위는 같다(없거나 볼 수 없으면 404)
          */
         id: string;
     };

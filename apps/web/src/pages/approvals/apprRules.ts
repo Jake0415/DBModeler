@@ -63,7 +63,7 @@ export function batchLines(b: ApprBatchRef): { top: Array<[number, string]>; bot
 /* ---------- 이름 ---------- */
 export type Box = 'queue' | 'mine' | 'cc' | 'all';
 /** 주소의 box= — 상자 목록 또는 집계(목업 drawBoxes 248줄) */
-export type BoxView = Box | 'stats';
+export type BoxView = Box | 'stats' | 'confirm';
 export const BOX_LABEL: Readonly<Record<Box, string>> = { queue: '대기함', mine: '내 신청', cc: '참조함', all: '전체' };
 /** box=all — 상자 버튼이 없어 무엇이 보이는지 말한다(목업 252 · 253줄) */
 export const BOX_HINT_ALL = '볼 수 있는 전체 문서 — 대기함 · 내 신청 · 참조함에 없는 문서도 함께 보입니다';
@@ -89,11 +89,11 @@ export function hasQueue(me: Me, today: string): boolean {
 export const defaultBox = (hq: boolean): Box => (hq ? 'queue' : 'mine');
 /** 상자 버튼 — all은 버튼이 없다(목업 247줄). 집계 버튼은 화면이 따로, 확인 요청은 P4 */
 export const boxesFor = (hq: boolean): Box[] => (hq ? ['queue', 'mine', 'cc'] : ['mine', 'cc']);
-/** 주소의 box= → 상자(목업 205 ~ 209줄): 대기함 권한 없음 · 집계 권한 없음 · 확인 요청(이 작업 밖) → 내 신청, 모르는 값 → 기본 상자 */
-export function resolveBox(param: string | null, hq: boolean, stats = false): BoxView {
+/** 주소의 box= → 상자(목업 205 ~ 209줄): 대기함 권한 없음 · 집계 권한 없음 · 확인 요청 박스 없음(confirmRules canArBox) → 내 신청, 모르는 값 → 기본 상자 */
+export function resolveBox(param: string | null, hq: boolean, stats = false, confirm = false): BoxView {
   if (param === 'queue') return hq ? 'queue' : 'mine';
   if (param === 'stats') return stats ? 'stats' : 'mine';
-  if (param === 'confirm') return 'mine';
+  if (param === 'confirm') return confirm ? 'confirm' : 'mine';
   if (param === 'mine' || param === 'cc' || param === 'all') return param;
   return defaultBox(hq);
 }
@@ -107,21 +107,24 @@ export interface ApprUrl {
   type: DocTypeFilter;
   step: StepFilter;
   sel: string | null;
+  /** 확인 요청 탭에서 고른 요청(ar= — 목업 220줄) */
+  ar: string | null;
   isNew: boolean;
   dup: boolean;
 }
 const TYPES: readonly string[] = ['dict', 'model'];
 const STEPS: readonly string[] = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'];
-export function readUrl(search: string, hq: boolean, stats = false): ApprUrl {
+export function readUrl(search: string, hq: boolean, stats = false, confirm = false): ApprUrl {
   const p = new URLSearchParams(search);
   const t = p.get('type') ?? '';
   const s = p.get('step') ?? '';
   return {
-    box: resolveBox(p.get('box'), hq, stats),
+    box: resolveBox(p.get('box'), hq, stats, confirm),
     q: p.get('q') ?? '',
     type: (TYPES.includes(t) ? t : '') as DocTypeFilter,
     step: (STEPS.includes(s) ? s : '') as StepFilter,
     sel: p.get('sel') || p.get('doc') || null,
+    ar: p.get('ar') || null,
     isNew: !!p.get('new'),
     dup: !!p.get('dup'),
   };
@@ -129,12 +132,13 @@ export function readUrl(search: string, hq: boolean, stats = false): ApprUrl {
 /** 이 화면 키만 바꾼다(다른 키는 남김) — 기본 상자 · 빈 값은 쓰지 않는다. doc · new · dup은 지운다(목업 966줄) */
 export function writeUrl(search: string, s: ApprUrl, hq: boolean): string {
   const p = new URLSearchParams(search);
-  for (const k of ['box', 'q', 'type', 'step', 'sel', 'doc', 'new', 'dup']) p.delete(k);
+  for (const k of ['box', 'q', 'type', 'step', 'sel', 'ar', 'doc', 'new', 'dup']) p.delete(k);
   if (s.box !== defaultBox(hq)) p.set('box', s.box);
   if (s.q.trim()) p.set('q', s.q.trim());
   if (s.type) p.set('type', s.type);
   if (s.step) p.set('step', s.step);
   if (s.sel) p.set('sel', s.sel);
+  if (s.box === 'confirm' && s.ar) p.set('ar', s.ar);
   const out = p.toString();
   return out ? `?${out}` : '';
 }

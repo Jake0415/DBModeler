@@ -1471,9 +1471,10 @@ export const ORG_OPS = {
         "required": true,
         "schema": {
           "type": "string",
-          "format": "uuid"
+          "minLength": 1,
+          "maxLength": 64
         },
-        "description": "관리 변경 확인 요청 id"
+        "description": "관리 변경 확인 요청 id 또는 요청 번호(AR-… — 알림 링크, D-142). 열람 범위는 같다(없거나 볼 수 없으면 404)"
       }
     },
     "okStatus": 200,

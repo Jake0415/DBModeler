@@ -79,6 +79,9 @@ import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprD
 import { DocPanel, dropStored, readStored, selfStepText, useAreaEdit, writeStored, type PanelAct } from './DocPanel';
 import { ApprError, apprKeys, postUndo, useBoxList, useDoc, type BoxList } from './useAppr';
 import { StatsBox, canStats } from './StatsBox';
+import { ConfirmBox, useArList } from './ConfirmBox';
+import { arBoxCount, canArBox } from './confirmRules';
+import { PropsNote } from './PropsNote';
 import { StepCell } from './StepCell';
 import { addRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, updateBasketNow } from '../dictionary/request/basketStore';
@@ -156,17 +159,21 @@ export function ApprovalsPage() {
   const nav = useNavigate();
   const hq = hasQueue(me, today);
   const cs = canStats(me, today);
-  const url = readUrl(loc.search, hq, cs);
+  // 확인 요청 박스(T-P4-106) — 목록 권한이 있거나 나를 받는 사람으로 한 요청이 있을 때(목업 canARbox)
+  const arQ = useArList();
+  const ab = canArBox(me, today, arQ.data?.items);
+  const url = readUrl(loc.search, hq, cs, ab);
   const statsOn = url.box === 'stats';
-  // 집계를 보는 동안 목록 자료는 ‘내 신청’을 받아 두기만 한다(그리지 않음)
-  const st: ApprUrl & { box: Box } = { ...url, box: url.box === 'stats' ? 'mine' : url.box };
+  const arOn = url.box === 'confirm';
+  // 집계 · 확인 요청을 보는 동안 목록 자료는 ‘내 신청’을 받아 두기만 한다(그리지 않음). 확인 요청 탭은 결재 문서 상세를 열지 않는다
+  const st: ApprUrl & { box: Box } = { ...url, box: url.box === 'stats' || url.box === 'confirm' ? 'mine' : url.box, sel: arOn ? null : url.sel };
   const [init] = useState(() => st);
   const set = useCallback(
     (patch: Partial<ApprUrl>, push = false) => {
-      const next = writeUrl(loc.search, { ...readUrl(loc.search, hq, cs), ...patch, isNew: false, dup: false }, hq);
+      const next = writeUrl(loc.search, { ...readUrl(loc.search, hq, cs, ab), ...patch, isNew: false, dup: false }, hq);
       if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: !push });
     },
-    [loc.pathname, loc.search, loc.hash, nav, hq, cs],
+    [loc.pathname, loc.search, loc.hash, nav, hq, cs, ab],
   );
   // 처음 열 때 주소를 정리한다(doc= → sel=, new · dup 지움 — 띠는 처음 값으로 그린다)
   useEffect(() => {
@@ -501,7 +508,7 @@ export function ApprovalsPage() {
 
   /* ---------- 단축키(BH-approvals-035 ~ 038 · 157) ---------- */
   const rowsRef = useRef(rows);
-  rowsRef.current = statsOn ? [] : rows;
+  rowsRef.current = statsOn || arOn ? [] : rows;
   const selRef = useRef(st.sel);
   selRef.current = st.sel;
   const setRef = useRef(set);
@@ -581,7 +588,7 @@ export function ApprovalsPage() {
   };
 
   const listQ = src;
-  const live = useLiveCount(listQ.data && !statsOn ? `${rows.length}건` : null);
+  const live = useLiveCount(listQ.data && !statsOn && !arOn ?`${rows.length}건` : null);
   const redirect = listQ.error ? authRedirect(listQ.error.status, listQ.error.error, safeReturnTo(loc.pathname + loc.search + loc.hash)) : null;
   if (redirect && listQ.error?.status === 401) return <Navigate to={redirect.to} replace state={redirect.state} />;
 
@@ -639,6 +646,11 @@ export function ApprovalsPage() {
               {BOX_LABEL[b]} <span className="n">{lists[b]?.data ? lists[b]!.data!.items.length : ''}</span>
             </button>
           ))}
+          {ab && (
+            <button type="button" aria-pressed={arOn} className={arOn ? 'on' : ''} data-box="confirm" onClick={() => pickBox('confirm')}>
+              확인 요청 <span className="num">{arBoxCount(arQ.data?.items, arQ.data?.waitMine)}</span>
+            </button>
+          )}
           {cs && (
             <button type="button" aria-pressed={statsOn} className={statsOn ? 'on' : ''} data-box="stats" onClick={() => pickBox('stats')}>
               <Icon name="table" size={12} /> 집계
@@ -647,6 +659,7 @@ export function ApprovalsPage() {
         </div>
         {guide?.button}
       </div>
+      <PropsNote />
       {guide?.panel}
       <div className="page-body">
         <div className="main">
@@ -663,6 +676,8 @@ export function ApprovalsPage() {
           )}
           {statsOn ? (
             <StatsBox onDoc={(id) => void onFind(id, true)} />
+          ) : arOn ? (
+            <ConfirmBox q={arQ} ar={url.ar} onPick={(id) => set({ ar: id })} />
           ) : (
           <>
           <div className="toolbar" id="tb">
