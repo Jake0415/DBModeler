@@ -22,6 +22,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   tmod2: { roles: ['modeler'], systems: ['ERP'] },
   tda: { roles: ['da'], systems: ['ERP'] },
   tview: { roles: [], systems: ['ERP'] },
+  tpro: { roles: ['modeler'], systems: ['ERP'] },
 };
 
 describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보(T-P4-102)', () => {
@@ -270,7 +271,7 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const ok = await confirm('tadm2', id, 1);
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect((await userRow(pg.db, 'tmod')).name).toBe('모델러새이름');
-      // [BH-settings-158] F-1387 — 승인 감사 이름은 목업(settings.html 753) 그대로
+      // [BH-settings-157] F-1387 — 승인 감사 이름은 목업(settings.html 753) 그대로
       expect((await acts('이름 · 부서 수정(본인 요청 승인)'))[0]).toMatchObject({ actorId: 'tadm2', target: '모델러새이름 (tmod)', why: '이름 시험 tmod → 모델러새이름 · 개명' });
       // 끝난 뒤: 무관한 Admin(tadm)은 목록 · 상세 모두 못 보고(없는 것과 같은 404), 기관 담당자(admin.confirm)는 끝난 것을 모두 본다. 받는 사람은 그대로 본다
       expect(await ids('tadm')).not.toContain(id);
@@ -311,12 +312,40 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const oid = (other.body.request as { id: string }).id;
       expect(reason(await req('POST', `/me/profile-request/withdraw?requestId=${oid}`, { who: 'tda', ifMatch: 1 }))).toBe('request_changed');
       expect((await arRow(oid)).status).toBe('wait');
-      // [BH-settings-157] F-1387 — 거절 감사 이름은 목업(settings.html 744) 그대로, 다른 종류의 ‘관리 변경 거절’이 아니다
+      // [BH-settings-158] F-1387 — 거절 감사 이름은 목업(settings.html 744) 그대로, 다른 종류의 ‘관리 변경 거절’이 아니다
       const before = (await acts('관리 변경 거절')).length;
       const rj = await req('POST', `/admin-requests/${oid}/reject`, { who: 'tadm', ifMatch: 1, body: { why: '근거 없음' } });
       expect(rj.status, JSON.stringify(rj.body)).toBe(200);
       expect((await acts('이름 · 부서 수정 요청 거절'))[0]).toMatchObject({ actorId: 'tadm', target: '시험 tmod2 (tmod2)', why: '이름 시험 tmod2 → 다른 · 근거 없음' });
       expect((await acts('관리 변경 거절')).length).toBe(before);
+    });
+
+    it('[BH-settings-158][TP4102f-01][TP4102f-02] 요청 뒤 이름이 바뀌면 거절 · 값이 바뀜 감사 대상 = 처리 시점 이름, 요청 당시 이름은 변경 내역(before)에 — 감사 로그 설정 칩에 든다', async () => {
+      const r1 = await req('POST', '/me/profile-request', { who: 'tpro', idem: true, body: { name: '요청이름', org: '시험팀', why: '개명' } });
+      expect(r1.status, JSON.stringify(r1.body)).toBe(201);
+      const id1 = (r1.body.request as { id: string }).id;
+      const ren = await req('PATCH', '/users/tpro', { who: 'tadm', body: { name: '중간이름' } });
+      expect(ren.status, JSON.stringify(ren.body)).toBe(200);
+      const rj = await req('POST', `/admin-requests/${id1}/reject`, { who: 'tadm', ifMatch: 1, body: { why: '근거 없음' } });
+      expect(rj.status, JSON.stringify(rj.body)).toBe(200);
+      expect((await acts('이름 · 부서 수정 요청 거절'))[0]).toMatchObject({ actorId: 'tadm', target: '중간이름 (tpro)', why: '이름 시험 tpro → 요청이름 · 근거 없음' });
+      const [ev1] = await pg.db.select({ before: AE.before, after: AE.after }).from(AE).where(eq(AE.act, '이름 · 부서 수정 요청 거절')).orderBy(desc(AE.id)).limit(1);
+      expect(ev1).toMatchObject({ before: { name: '시험 tpro' }, after: { name: '요청이름' } });
+
+      const r2 = await req('POST', '/me/profile-request', { who: 'tpro', idem: true, body: { name: '두번째', org: '시험팀', why: '개명' } });
+      expect(r2.status, JSON.stringify(r2.body)).toBe(201);
+      const id2 = (r2.body.request as { id: string }).id;
+      expect((await req('PATCH', '/users/tpro', { who: 'tadm', body: { name: '마지막이름' } })).status).toBe(200);
+      const st = await confirm('tadm', id2, 1);
+      expect(st.status, JSON.stringify(st.body)).toBe(409);
+      expect(reason(st)).toBe('stale');
+      expect((await acts('이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜'))[0]).toMatchObject({ actorId: 'tadm', target: '마지막이름 (tpro)', why: '이름 중간이름 → 두번째' });
+
+      // 감사 로그 ‘설정’ 칩(kind=set)에 두 기록이 든다
+      const ev = await req('GET', '/audit/events?kind=set&limit=100', { who: 'tadm' });
+      expect(ev.status, JSON.stringify(ev.body)).toBe(200);
+      const got = (ev.body.items as Array<{ act: string; target: string }>).map((x) => `${x.act}|${x.target}`);
+      expect(got).toEqual(expect.arrayContaining(['이름 · 부서 수정 요청 거절|중간이름 (tpro)', '이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜|마지막이름 (tpro)']));
     });
   });
 
