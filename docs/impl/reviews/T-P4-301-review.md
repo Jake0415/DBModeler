@@ -125,3 +125,30 @@
 ```
 
 판정(조정자): R10 = 이번 수정이 만든 회귀(높음, 발급자 문자열이 정규화돼 iss 비교 실패) → 막는 실패. R03 남은 몫(저장 경로 앞뒤 공백 trim)은 원래 지적의 일부라 함께 고친다 → 수정 4(high, 작은 수정).
+
+## 재리뷰 4 (gpt-6.2-sol · high, 커밋 d364a3ff)
+```
+• 치명 0 · 높음 1 · 중간 3 · 낮음 0
+  • R10 · 일부 — 명시한 OIDC·SAML 발급자는 원문으로 저장되고 그대로 비교됩니다. 발급자를 비운 OIDC 설정은 정책 본문을 파
+    싱할 때 IdP 주소 원문을 잃습니다.
+  • R03 · 일부 — 앞뒤 공백이 있는 IdP 주소는 본문 스키마와 parseAuthPolicy에서 거절됩니다. 정책 저장 API의 HTTP 400 응답
+    단언이 빠져 있습니다.
+  [TP4301-R10] 높음 · packages/domain/src/auth-sso.ts:260
+  발급자를 비우고 https://IDP.example.test:443/realm을 입력하면 파싱 결과에는 정규화된 주소와 issuer: null이 남습니다. 이
+  결과로 저장 검사는 ok를 반환하지만, IdP가 입력 당시의 iss를 반환하면 비교에 실패합니다.
+  docs/impl/specs/T-P4-301-fix4.md:11에 따라 환경 변수 우선순위를 유지하면서 대체 발급자 원문을 보존하고, 본문 파싱부터
+  발급자 비교까지 잇는 시험을 추가하세요.
+  [TP4301-R03] 중간 · packages/api-client/test/p4-301-contract.test.ts:137
+  추가된 시험은 스키마의 거절과 파서의 VALIDATION_FORMAT을 확인합니다. docs/impl/specs/T-P4-301-fix4.md:13에서 요구한 저
+  장 경로 검증을 마치려면 PUT /auth/policy에 앞뒤 공백이 있는 주소를 보내고 HTTP 400과 sso.entryUrl을 단언하세요.
+  [TP4301-R11] 중간 · 후속 · packages/rules/src/auth-sso.ts:167
+  NEODB_SSO_ISSUER는 형식 검사 전에 trim()을 거칩니다. 앞뒤 공백을 넣은 환경 변수 값이 공백을 제거한 발급자로 채택되는 것
+  을 확인했습니다. 발급자 환경 변수도 원문을 검사해 공백이 섞인 값을 거절하세요.
+  [TP4301-R12] 중간 · 후속 · packages/domain/src/auth-sso.ts:179
+  SAML 발급자 검사와 저장 검사가 URI 문법에 어긋나는 urn:kda:idp|bad를 허용합니다. ADFS의 http 식별자와 urn은 계속 허용하
+  되, 저장 전에 URI 문법을 검사하세요. Microsoft의 ADFS 식별자 문서, RFC 3986 §3
+  기존 단언 두 건은 수정 지시와 일치하며 검증을 약화하지 않았습니다. 강화된 entryUrl 패턴은 정규화된 저장값과 일치합니다.
+  수정 4의 단위·계약 시험 81개와 git diff --check가 통과했습니다. 실제 IdP 연동과 HTTP 저장 API는 실행하지 않았습니다.
+```
+
+판정(조정자): R10 일부(높음 — 발급자를 비운 OIDC에서 본문 파싱이 IdP 주소 원문을 잃음) → 수정 5(high, 마지막). R03 저장 API 400 단언 · R11 · R12(중간)는 같은 파일이라 함께. 수정 5 뒤에도 막는 실패가 남으면 조정자 결정(D-xxx).
