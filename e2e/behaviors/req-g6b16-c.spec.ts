@@ -795,12 +795,25 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await p.context().close();
   });
 
-  test('[SC-40] 설정 › 기관 — 기관 정보 · 결재(사전 신청 최종 승인 · 자기 승인)', async ({ browser }) => {
+  test('[SC-40] 설정 › 기관 — 기관 정보 · 결재(사전 신청 최종 승인 · 결재선 템플릿 · 자기 승인) · 도메인 그룹', async ({ browser }) => {
     const p = await openAs(browser, BASE, 'tadm');
     await p.goto('/settings#org');
     const pane = p.locator('#st-pane-org');
-    // D-091 덧붙임 9(F-799): P2 절만 — 결재선 템플릿(settings.html 65) · 메일 알림(90) · 도메인 그룹 · 분류(93)는 P4에서 다시 넣는다
-    for (const t of ['기관 정보', '사전 신청 최종 승인', '자기 승인']) await expect(pane).toContainText(t);
+    // F-799(T-P4-109): 결재선 템플릿(settings.html 65 ~ 78) · 도메인 그룹 · 분류(93)를 되살린다. 메일 알림(90 — SMTP · 발신 주소)은 T-P4-304 뒤에 다시 넣는다
+    for (const t of ['기관 정보', '사전 신청 최종 승인', '결재선 템플릿', '자기 승인', '도메인 그룹 · 분류']) await expect(pane).toContainText(t);
+    // 결재선 템플릿 두 장(settings.html 67 ~ 77) — 사전 신청 · 모델 확정, 단계 1 DA 승인(필수) · 2 최종 승인(기관 담당자)
+    const cards = pane.locator('.tl-cards .card');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(0)).toContainText('사전 신청');
+    await expect(cards.nth(0)).toContainText('등록·변경·미사용·삭제·후보 전환');
+    await expect(cards.nth(1)).toContainText('모델 확정');
+    await expect(cards.nth(1)).toContainText('신청 조건: 미준수 0건(사유 있는 예외 제외)');
+    for (const c of [cards.nth(0), cards.nth(1)]) {
+      await expect(c.locator('.tline').filter({ hasText: 'DA 승인' })).toContainText('필수');
+      await expect(c.locator('.tline').filter({ hasText: '최종 승인' })).toContainText('기관 담당자');
+    }
+    // 도메인 그룹 · 분류 — 관리 화면 링크(settings.html 93)
+    await expect(pane.getByRole('link', { name: '표준 사전 › 도메인 그룹 · 분류에서 관리합니다' })).toHaveAttribute('href', '/domain-groups');
     await p.context().close();
   });
 
