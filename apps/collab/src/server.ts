@@ -167,7 +167,13 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     } catch {
       throw deny('session-invalid', 4401);
     }
-    if (!row || row.userId !== ctx.userId) { const why = goneWhy(ctx.userId, todayStr()); closeSession(ctx.sessionId, why); throw deny(why, 4401); }
+    if (!row || row.userId !== ctx.userId) {
+      // 세션 행이 사라졌다 — 만료 처리(D-148)가 알림보다 먼저 보였을 수 있으니 캐시가 아니라 DB에서 사용자를 다시 읽어 이유를 정한다(TP4305-01). 못 읽으면 캐시 그대로
+      await revocation.refresh(ctx.userId).catch(() => undefined);
+      const why = goneWhy(ctx.userId, todayStr());
+      closeSession(ctx.sessionId, why);
+      throw deny(why, 4401);
+    }
     users.set(ctx.userId, { userId: ctx.userId, user: row.user });
     const today = todayStr();
     const v = judgeSession(ctx.sessionId, row, Date.now(), today, cfg.sessionIdleMin);
@@ -315,7 +321,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     if (ids.size === 0) return;
     store.liveSessions([...ids.keys()]).then((live) => {
       const now = Date.now();
-      for (const [id, userId] of ids) { if (live.has(id)) sessionChecked.set(id, now); else void revocation.refresh(userId).then(() => closeSession(id)); }
+      for (const [id, userId] of ids) { if (live.has(id)) sessionChecked.set(id, now); else void revocation.refresh(userId).catch(() => undefined).then(() => closeSession(id, goneWhy(userId, todayStr()))); }
     }).catch(() => undefined); // DB를 못 읽으면 다음 주기에(쓰기 메시지는 매번 확인하므로 그쪽에서 막힌다)
   }, cfg.sessionCheckMs);
   sessionTimer.unref();

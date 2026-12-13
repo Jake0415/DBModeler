@@ -62,6 +62,31 @@ describe('통합: 사용 기한 지남 닫는 이유(T-P4-305 · F-1239)', () =>
     expect(await w.sql('select 1 from model.ydoc_updates where area_id = $1', [areaId])).toHaveLength(0);
   });
 
+  it('[F-1239][RP-R02] TP4305-01 — 문서 적재 중 만료 처리(세션 삭제)가 끝나고 알림보다 등록 직전 재검사가 먼저면 account-expired로 인증 거부', async () => {
+    const areaId = await w.newArea('HR', '기한 적재 중');
+    const tok = await w.newSession('viewer');
+    // 적재가 읽는 체크포인트 표를 잠가 첫 인증 뒤 · 등록 직전 재검사 전에서 멈춘다
+    const lock = await w.pg.owner.pool.connect();
+    await lock.query('begin');
+    await lock.query('lock table model.ydoc_checkpoints in access exclusive mode');
+    let released = false;
+    const release = async () => { if (!released) { released = true; await lock.query('commit'); lock.release(); } };
+    try {
+      const pending = TestClient.tryOpen({ url: srv.url, name: docName(areaId, 1), cookie: tok }, 15_000);
+      await new Promise((r) => setTimeout(r, 300)); // 첫 인증은 끝나고 적재에서 기다리는 중
+      // worker 만료 처리와 같은 쓰기 — 알림은 아직 보내지 않는다(재검사가 알림 처리보다 먼저)
+      await w.sql(`update iam.users set until = current_date - 2, expired_at = now(), sess_rev = sess_rev + 1 where id = 'viewer'`);
+      await w.sql(`delete from iam.sessions where user_id = 'viewer'`);
+      await release();
+      const r = await pending;
+      clients.push(r.client);
+      expect(r.denied).toBe('account-expired');
+      expect(r.client.synced).toBe(false);
+    } finally {
+      await release();
+    }
+  });
+
   it('[F-1239][RP-R02] 회수(rev)만 · 중지는 그대로 session-revoked', async () => {
     const areaId = await w.newArea('HR', '회수 그대로');
     const c = await open(areaId, await w.newSession('mod'));
