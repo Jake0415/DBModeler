@@ -1361,3 +1361,6 @@
 | F-1354 | T-P4-101 재리뷰 1 [TP4101-R11] packages/db/test/integration/p4-101-org.integration.ts:51 · 153 — 준비 단계가 전체 마이그레이션을 올려 0037이 생기면 0036 되돌리기 성공 단언이 실패. 되돌리기 검증 DB는 0036까지만 올리도록 고정. **0037을 만드는 작업이 먼저 고친다** | 중간 | 0037 만드는 계약 작업(301 등) | P4 |
 | F-1355 | T-P4-103 — 102 병합 전이라 생성 api-client에 org operation이 없어 apps/web/src/pages/settings/org/orgApi.ts에 조각 스키마를 옮긴 얇은 타입 + api.request로 부름(조정자 A안). 102 병합 뒤 생성 타입 call(operationId)로 바꾸고 orgApi.ts 지움 | 중간 | 104 또는 103 후속(102 뒤) | P4 |
 | F-1356 | MD-43 후보 검토 알림(candReviewText, 종류 rev) — 사전 문서 최종 승인 때 연결된 후보(dict.candidates docId)의 발생 영역마다 편집 가능한 모델러에게. 고칠 곳 apps/api/src/approvals 최종 승인 · apps/worker notify handlers · rules candidates.ts candReviewNotices. 002b에서 뺌(102와 approvals 겹침) | 중간 | 102 병합 뒤 후보 · 알림 작업 | P4 |
+| F-1357 | 운영 목표(BH-settings-025 ~ 029 · 039 운영 목표 몫) 저장 계약 없음 — 목표 준수율 · 결재 기한 칸 · 범위를 T-P4-201 계약에 넣고 화면은 201 병합 뒤 105가 그린다(D-132 ①) | 높음 | T-P4-201 계약 · 105 | P4 |
+| F-1358 | BH-settings-012 · 014 ~ 018 E2E(계정이 이어진 사업의 기간 변경 · 종료) — 사용자 ↔ 사업 연결(104 · 102) 뒤 104가 e2e/behaviors/settings-org.spec.ts에 보탠다(D-132 ②) | 중간 | T-P4-104 | P4 |
+| F-1359 | 느슨해지는 결재 정책 사유 창 취소 때 나머지 변경을 저장하지 않음(목업은 먼저 저장) — 계약이 사유 필수. 잠정 채택, UX 확인 · 필요하면 계약 사유 선택화(D-132 ③) | 낮음 | UX · 201 계약 | P4 |
