@@ -1,0 +1,55 @@
+# T-P4-301 리뷰 기록
+
+## 리뷰 1 (gpt-6.2-sol · medium, 커밋 0acb44b6)
+```
+• 치명 0 · 높음 5 · 중간 4 · 낮음 0
+  [TP4301-01] 높음 · packages/rules/src/auth-sso.ts:55
+  비상 로그인 규칙은 지정 여부와 추가 인증을 확인하지 않고, 허용망이 비어 있으면 모든 접속 경로를 허용합니다. SSO 전용 전
+  환 검사에는 계정 만료와 임시 비밀번호 만료도 반영되지 않아 실제로 로그인할 수 있는 비상 관리자가 없어도 전환할 수 있습
+  니다. 설계 §13.6과 인증 사양에 맞춰 지정 관리자, 허용망, 추가 인증을 계약에 반영하고, 저장 트랜잭션에서 유효한 비상 계
+  정이 남는지 확인하세요. docs/arch/01-backend-architecture-v1.md:345 · docs/ux/14-user-account-auth.md:103
+  [TP4301-02] 높음 · packages/rules/src/auth-sso.ts:108
+  첫 SSO 연결은 변경·재할당 가능한 클레임이 기존 로그인 ID와 일치하면 허용합니다. link_conflict는 이미 연결된 계정만 보호
+  하므로, 미연결 계정에는 검증된 불변 식별자를 사전 매핑하거나 재할당되지 않는 관리형 클레임을 요구해야 합니다. OIDC
+  UserInfo를 사용할 때는 sub가 검증된 ID 토큰의 sub와 정확히 일치해야 한다는 조건도 콜백 계약에 명시하세요. docs/impl/
+  specs/T-P4-301.md:20 · OpenID Connect Core §5.3.2
+  [TP4301-03] 높음 · packages/rules/src/auth-sso.ts:125
+  SAML 설정은 spEntityId가 없어도 사용 가능하다고 판정하지만, ACS 계약은 이 값으로 Audience를 검증하도록 요구합니다. 정책
+  저장도 적용 시점의 공급자 설정이 완전한지 확인하도록 요구하지 않아 로그인할 수 없는 SAML 설정을 활성화할 수 있습니다.
+  spEntityId를 필수로 하거나 신뢰할 수 있는 기본값의 출처를 정의하고, 활성화 전에 유효 설정을 검증하세요. packages/api-
+  client/contract/fragments/auth-sso.openapi.json:176 · packages/api-client/contract/fragments/auth-sso.openapi.json:669
+  [TP4301-04] 높음 · packages/domain/src/auth-sso.ts:37
+  설정 API에서 받는 비밀 참조는 문자열 형식만 검사합니다. 프로세스가 읽을 수 있는 파일과 환경 변수 중 해당 연동에 할당된
+  비밀만 조회하도록 범위를 제한하지 않으면, OIDC나 SMTP 연결에 다른 용도의 비밀이 사용될 수 있습니다. SSO 참조는 지시서의
+  파일 마운트 범위로 제한하고, SMTP 참조는 설치 시 지정한 파일이나 환경 변수만 허용하세요. docs/impl/specs/T-P4-301.md:20
+  · docs/impl/specs/T-P4-301.md:23 · docs/arch/01-backend-architecture-v1.md:225
+  [TP4301-05] 높음 · packages/api-client/contract/fragments/auth-sso.openapi.json:176
+  콜백 HTML의 meta refresh에 returnTo를 넣지만, 같은 출처 경로 검사와 별도로 필요한 HTML 속성 인코딩이 계약에 빠져 있습니
+  다. C8에 맞춰 200 text/html을 유지한다면 출력 직전 경로 검증과 속성 인코딩을 명시하고, 시작·콜백 응답에 Cache-Control:
+  no-store, 콜백에 Referrer-Policy: no-referrer를 요구하세요. docs/arch/05-api-contract.md:111 · OWASP HTML 속성 인코딩
+  지침
+  [TP4301-06] 중간 · packages/db/migrations/0037_p4_301_auth.sql:76
+  OIDC 흐름에 PKCE 검증값이 없어도 행을 저장할 수 있고, DB는 계약상 600초인 흐름을 최대 1시간까지 허용합니다. neodb_ro의
+  조회는 차단했지만, 소비되거나 만료된 검증값을 지우는 시점과 SAML 단언 ID를 보관할 최소 기간이 계약에 없습니다. OIDC 필
+  수 값과 600초 상한을 DB에 맞추고, 검증값 삭제 시점과 단언의 유효 기간을 포괄하는 재생 방지 기록 보관 기준을 명시하세요.
+  [TP4301-07] 중간 · packages/api-client/contract/fragments/auth-sso.openapi.json:1294
+  테스트 메일은 요청자 주소로만 발송하지만, 요청마다 새 행을 만들고 시각을 업무 키로 사용합니다. 202 응답이 유실돼 재시도
+  하면 같은 메일을 두 번 큐에 넣을 수 있습니다. Idempotency-Key로 최초 큐 등록 결과를 재사용하세요. docs/arch/05-api-
+  contract.md:31
+  [TP4301-08] 중간 · packages/domain/src/mail.ts:89
+  긴 메일 업무 키를 접두부와 길이로 줄이면 접두부와 길이가 같은 서로 다른 요청이 같은 키를 얻습니다. 발송 기록의 유일 인
+  덱스 때문에 정상 메일 한 건이 누락될 수 있습니다. 전체 요청 식별자와 수신자를 포함한 해시로 길이를 줄이고, 서로 다른 긴
+  참조가 구별되는지 검증하세요. packages/db/migrations/0037_p4_301_auth.sql:109
+  [TP4301-09] 중간 · packages/db/test/integration/p4-301-auth.integration.ts:79
+  만료 통합 시험은 SQL 실행 성공만 확인해 갱신이 0건이어도 통과합니다. 시험은 expired_at::date <= until을 쓰지만 문서와
+  스키마 주석은 엄격한 선행 비교를 설명합니다. 업무 시간대와 날짜 비교를 하나로 정하고, 최초 만료 1건·재실행 0건·기한 연
+  장 후 재만료 1건과 sess_rev 변화를 단언하세요. docs/arch/05-api-contract.md:354 · packages/db/src/schema.ts:37
+  커밋 0acb44b6에서 공개 operation 5개, 행위자 확인 제외 2개, PERMS 변경 0건을 확인했습니다. 0037 되돌리기 파일의 해시는
+  실제 SQL과 일치했고, F-1354 시험은 0036까지만 적용하도록 고정했습니다. 잠금 파일은 +205/−2이며 기존 패키지 버전 변경·삭
+  제는 없었습니다. 직접 추가한 라이브러리의 라이선스는 MIT 또는 MIT-0이며, Nodemailer의 Node ≥20 조건은 저장소의 Node 26
+  범위와 맞습니다.
+  git diff --check를 통과했습니다. Vitest는 기본 프로세스 실행이 EPERM으로 막혀 스레드 방식으로 재실행했고, 관련 7개 파일
+  에서 237개 통과했습니다. DB 통합 시험과 설치 묶음 시험은 미실행입니다.
+```
+
+판정(조정자): 높음 01 ~ 05 수정 1([D-136](../decisions/D-136-p4-301-fix1.md)). 01의 추가 인증 · 허용망 기본값은 P6(F-1375). 중간 06 ~ 09는 같은 곳이라 함께 고침(안 하면 F-1376 ~ 1379).
