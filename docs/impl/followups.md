@@ -1424,3 +1424,8 @@
 | F-1423 | [305 재리뷰 1 R01] apps/collab/test/integration/expiry-305.test.ts:76 — 300ms 뒤 최초 인증이 끝났다고 가정. DB에서 문서 적재 쿼리가 잠금 대기 중임을 확인한 뒤 세션 삭제 | 중간 | 공동 편집(시험) | P4 G6 전 |
 | F-1424 | [108 재리뷰 2 R201] e2e/scenarios/s11-two-person-confirm.spec.ts:121 — 만료 handler를 등록명 · cron(135) · DB 예약(140) 확인보다 먼저 실행. 확인 뒤 실행으로 옮김 | 중간 | QA | P4 G6 전 |
 | F-1425 | [305 보고] 307 E2E가 305 병합 전 main에서 시작 — 공동 편집 닫는 이유(account-expired) 단언을 305 뒤 동작에 맞춤 | 중간 | QA | 307 병합 때 |
+| F-1426 | [105 리뷰 1 TP4105-05] apps/web/src/pages/settings/perms/permsRules.ts:58 — 최종 승인 참고 문구에 ‘업무 검토 승인자도 최종 승인 불가’ 조건 빠짐 | 중간 | FE | P4 G6 전 |
+| F-1427 | [105 리뷰 1 TP4105-06] e2e/behaviors/p4-105-settings-sys-perms.spec.ts:265 — BH-settings-075 fixme 본문이 권한 회수 없이 저장만 누름 · 대체 단위 시험이 다른 403을 확인 · BH-settings-142 태그 위치 | 중간 | FE | 105 BE 보강 때 |
+| F-1428 | [105 보고] 설정 시스템 BE API 없음 — 050 · 045(사용 중지) · 066 · 067 · 071 ~ 074 · 144 ~ 148 · 150 ~ 153(시스템 사용 중지 · 삭제 보관 · 복원 · 코드 예약 · 시스템 칸). E2E 7건 fixme | 높음 | BE | 105 병합 뒤 T-P4-105b(P4 G6 전) |
+| F-1429 | [105 보고] 권한표 참고 문구가 목업보다 짧음(permsRules MOCK_NOTE) — PERMS에 참고 문구 · 감리 조회 범위를 담는 계약 필요 | 중간 | 계약 | P5 |
+| F-1430 | [105 보고] 052 최종 승인 끄기 — 목업은 업무 영역별, 계약은 시스템별 | 중간 | UX · 계약 | P5 |
