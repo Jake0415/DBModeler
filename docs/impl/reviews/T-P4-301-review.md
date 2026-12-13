@@ -107,3 +107,21 @@
 ```
 
 판정(조정자): R04 · R07 고침, R03 일부(높음 — 검사는 파싱된 URL, 콜백 생성은 원본 문자열). 원인 점검(수정 3): 같은 주소를 두 가지 모양으로 다룬다 → 정규화한 값 하나만 검사 · 저장 · 생성에 쓰게 한다. 사양 · 계약 · 크기 문제는 아님 → 수정 3(high).
+
+## 재리뷰 3 (gpt-6.2-sol · high, 커밋 aedb6e74)
+```
+• 치명 0 · 높음 1 · 중간 1 · 낮음 0
+  R03 · 일부 고침. 최종 콜백 재검사와 실패 시 sso_config_incomplete 판정은 반영됐습니다. IdP 저장 경로는 앞뒤 공백을 계속
+  허용합니다.
+  • [TP4301-R10] 높음 · packages/rules/src/auth-sso.ts:177 · OIDC 발급자를 비워 둔 기존 설정에서
+    https://idp.example.test:443/realm이 https://idp.example.test/realm으로 바뀝니다. 저장 검사는 ok지만 IdP가 기존 iss를
+    반환하면 발급자 비교가 실패합니다. docs/arch/05-api-contract.md:348의 발급자 검증을 유지하려면 접속 주소는 정규화하고
+    기존 발급자 문자열은 명시값으로 보존해야 합니다.
+  • [TP4301-R03] 중간 · packages/domain/src/auth-sso.ts:245 · parseAuthPolicy가 검사 전에 앞뒤 스페이스를 제거해
+    https://idp.example.test/realm을 저장합니다. docs/impl/specs/T-P4-301-fix3.md:12에 따라 원본을 검사 함수에 넘기고,
+    저장 경로에도 앞뒤 공백 거절 단언을 추가하세요.
+  관련 단위 시험 61개가 스레드 모드에서 통과했고 기존 단언은 유지됐습니다. 실제 IdP 연동과 SAML Destination 검증은 실행하
+  지 않았습니다.
+```
+
+판정(조정자): R10 = 이번 수정이 만든 회귀(높음, 발급자 문자열이 정규화돼 iss 비교 실패) → 막는 실패. R03 남은 몫(저장 경로 앞뒤 공백 trim)은 원래 지적의 일부라 함께 고친다 → 수정 4(high, 작은 수정).
