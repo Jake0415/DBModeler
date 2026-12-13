@@ -375,6 +375,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           const input: DictRowInput = {
             kind, n, r: r.n, values, itemId: h.itemId, itemVer: h.itemVer, cur,
             base: bl && bl.ver === h.itemVer ? bl.values : null, choice: k?.choice ?? null, pick: k?.pick ?? null, fileRule: zero, ...(keepName ? { keepName: true } : {}),
+            // 파일 · 저장 도메인명은 적힌 값 그대로 판정(TP4002c-01 — 분류+타입+길이와 다르면 D-NAMERULE, API 칸 고치기와 같은 규칙)
+            ...(kind === 'domain' ? { nameAsIs: true } : {}),
           };
           take(stream.judge(input));
           await flush(false);

@@ -220,7 +220,9 @@ export function inverseEdit(before: DictBatchRow, after: DictBatchRow, kind?: Di
     const a = val(before, k);
     if (a !== val(after, k)) (values as Record<string, string>)[k] = a;
   }
-  if (kind === 'domain' && val(before, 'name') !== val(after, 'name') && !DOMAIN_PARTS.some((k) => val(before, k) !== val(after, k))) values.name = val(before, 'name');
+  // 구성 칸을 바꾼 작업도 앞 이름이 계산 값과 달랐으면(적힌 이름 그대로 판정한 행 — D-NAMERULE · 되살린 이름) 앞 이름을 싣는다 — 서버가 기록 칸의 이름 · 약어 · 유지 상태를 되살린다(TP4002c-03)
+  if (kind === 'domain' && val(before, 'name') !== val(after, 'name')
+    && (!DOMAIN_PARTS.some((k) => val(before, k) !== val(after, k)) || (!!val(before, 'name') && val(before, 'name') !== domainNameOf(before.values)))) values.name = val(before, 'name');
   const e: DictBatchEdit = { n: before.n };
   if (Object.keys(values).length) e.values = values;
   if ((before.pick ?? null) !== (after.pick ?? null)) e.pick = before.pick ?? null;

@@ -315,3 +315,36 @@ describe('[F-1390] 제안 적용 · 새 항목으로 되돌리기 — 서버 기
     expect(cur).toEqual({ abbr: 'NM_V91', mark: { auto: true, prev: [] } });
   });
 });
+
+/* ---------- T-P4-002c 수정 1(리뷰 1 TP4002c-01 · 03): 파일 도메인명 그대로 판정 · 구성 칸 편집 전 이름 유지 상태 기록 ---------- */
+describe('[F-1390][TP4002c-01][TP4002c-03] 파일 도메인명 판정 · 이름 유지 상태 기록', () => {
+  const CTX5: DictBatchCtx = { ...CTX, classes: [{ name: '수량', active: true }] as never };
+  it('[TP4002c-01][BH-excel-import-086] 첫 판정(nameAsIs) — 파일 도메인명이 분류+타입+길이와 다르면 덮어쓰지 않고 D-NAMERULE ‘도메인명 ‘건수N5’ ≠ 분류+타입+길이 ‘수량N5’’(목업 412)', () => {
+    const j = classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: 'CNT_N5' }, { nameAsIs: true }), CTX5);
+    expect([j.values.name, j.values.abbr, j.st, j.rule, j.bad]).toEqual(['건수N5', 'CNT_N5', 'err', 'D-NAMERULE', 'name']);
+    expect(j.why).toBe("도메인명 '건수N5' ≠ 분류+타입+길이 '수량N5'");
+    // 도메인 파일 양식에는 영문약어명 열이 없다 — 약어는 적힌 이름의 분류 단어로 짓는다(목업 5행 건수N5 → 건수 단어 약어 + _N5, 이 사전의 건수 = CNT)
+    const CTXW: DictBatchCtx = { ...CTX5, dict: [...CTX5.dict, W('W-9', '건수', 'CNT')] };
+    const j2 = classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5' }, { nameAsIs: true }), CTXW);
+    expect([j2.values.name, j2.values.abbr, j2.rule]).toEqual(['건수N5', 'CNT_N5', 'D-NAMERULE']);
+    // 자동 약어(abbrAuto)여도 적힌 이름 그대로 판정하는 동안은 그 이름의 분류 단어로
+    expect(classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: 'QTY_N5' }, { nameAsIs: true, abbrAuto: true }), CTXW).values.abbr).toBe('CNT_N5');
+    // 같은 이름 · 빈 이름은 계산 값으로 그대로 판정
+    expect(classifyDictRow(dom({ name: '수량N5', dg: '수량', type: 'N', len: '5' }, { nameAsIs: true }), CTX5).rule).not.toBe('D-NAMERULE');
+    expect(classifyDictRow(dom({ name: '', dg: '수량', type: 'N', len: '5' }, { nameAsIs: true }), CTX5).values.name).toBe('수량N5');
+    // 되살린 이름(keepName)도 같은 사유
+    expect(classifyDictRow(dom({ name: '건수N5', dg: '수량', type: 'N', len: '5', abbr: 'CNT_N5' }, { keepName: true }), CTX5).why).toBe("도메인명 '건수N5' ≠ 분류+타입+길이 '수량N5'");
+  });
+  it('[TP4002c-03] 기록 칸에 이름 유지 상태를 함께 남기고([약어, 표시, 이름, 1]) 되돌리면 그대로 돌려준다(keep)', () => {
+    const start = { abbr: 'CNT_N5', mark: { auto: true, prev: [] } };
+    const ed = abbrAfterEdit(start, { abbr: undefined, undo: false, rec: true, prevName: '건수N5', prevKeep: true });
+    expect(ed.mark.prev).toEqual([{ abbr: 'CNT_N5', auto: true, name: '건수N5', keep: true }]);
+    const fx = dictAbbrMarkSet({}, ed.mark);
+    expect(fx['@abbrPrev']).toBe(JSON.stringify([['CNT_N5', 1, '건수N5', 1]]));
+    expect(dictAbbrMark(fx)).toEqual(ed.mark);
+    expect(abbrAfterEdit({ abbr: 'QTY_N6', mark: dictAbbrMark(fx) }, { undo: true, name: '건수N5' })).toEqual({ input: 'CNT_N5', mark: { auto: true, prev: [] }, name: '건수N5', keep: true });
+    // 유지 상태가 없던 칸은 keep false
+    const plain = abbrAfterEdit(start, { undo: false, rec: true, prevName: '수량N5' });
+    expect(abbrAfterEdit({ abbr: 'QTY_N6', mark: plain.mark }, { undo: true, name: '수량N5' }).keep).toBeFalsy();
+  });
+});

@@ -10,7 +10,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry, type CheckPolicy } from '@neodb/domain';
 import {
-  abbrAfterEdit, classifyDictRow, DICT_BATCH_CMP_R, dictAbbrMark, dictNameKept, dictRowNewItem, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
+  abbrAfterEdit, classifyDictRow, DICT_BATCH_CMP_R, dictAbbrMark, dictNameKept, dictRowNewItem, domainNameOf, domainNamePrefix, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
   type DictRowJudgement, type DictRowValuesR,
 } from '@neodb/rules';
 
@@ -78,6 +78,8 @@ export class DictIndex {
     }
     // 도메인 영문약어명 = 분류(도메인 그룹) 단어 약어 + _{타입}{길이}(rules classifyDictRow — F-1351 · BH-excel-import-075, D-131 ①)
     if (kind === 'domain') add(this.byName.get((v.dg ?? '').trim()));
+    // 적힌 도메인명이 계산 값과 다르면 약어는 그 이름의 분류 단어로 짓는다(TP4002c-01 — rules domainNamePrefix)
+    if (kind === 'domain') add(this.byName.get(domainNamePrefix((v.name ?? '').trim(), v, this.pol)));
     if (kind === 'word') {
       const abbr = (v.abbr ?? '').trim();
       add(this.wordAbbr.get(abbr));
@@ -154,6 +156,8 @@ export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, 
   return resumeMerged({
     kind, n: Number(r.n), r: r.r == null ? null : Number(r.r), values, itemId, itemVer, cur: e ? env.cur.get(e.id) ?? null : null, base: bl && bl.ver === itemVer ? bl.values : null,
     choice: (r.choice as DictRowInput['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick), ...(keepName ? { keepName: true } : {}),
+    // 저장 도메인명은 적힌 값 그대로 판정(TP4002c-01 — API 칸 고치기 · 업로드 판정과 같은 규칙)
+    ...(kind === 'domain' ? { nameAsIs: true } : {}),
   }, r.three);
 }
 

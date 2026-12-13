@@ -8,7 +8,7 @@
  */
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { canUserSeeDoc, checkCtxNarrower, classifyDictRow, domainNameOf, pairDictRow, parseDomName, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
+import { canUserSeeDoc, checkCtxNarrower, classifyDictRow, domainNameOf, domainNamePrefix, pairDictRow, parseDomName, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
 import { POLICY_BASE_VER, type Actor, type CheckDictEntry, type CheckItem, type CheckPolicy, type CheckType } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
@@ -75,6 +75,8 @@ export interface StoredRow {
   abbrAuto?: boolean;
   /** 도메인명을 다시 계산하지 않고 지금 값으로 판정(rules DictRowInput.keepName — 수정 제안 적용의 실행 취소, F-1390) */
   keepName?: boolean;
+  /** 도메인명을 적힌 값 그대로 판정(rules DictRowInput.nameAsIs — TP4002c-01: 계산 값과 다르면 D-NAMERULE). 구성 칸을 싣는 편집만 끈다 */
+  nameAsIs?: boolean;
   /** 같이 신청하는 다른 행의 검사 항목(rules DictRowInput.peers — 재검사 막힌 행 다시 판정, TP4002b-01) */
   peers?: DictRowInput['peers'];
 }
@@ -215,7 +217,9 @@ function* judgeRowsNarrow(inputs: readonly DictRowInput[], ctx: DictBatchCtx): G
     const ns = [x.values, ...(x.cur ? [x.cur.values] : []), ...(x.base ? [x.base] : [])]
       .flatMap((v) => namesOf(v).map((name) => narrow({ kind: x.kind, name, abbr: v.abbr, dom: v.dom })))
       // 도메인 영문약어명 = 분류(도메인 그룹) 단어 약어 + 끝(rules classifyDictRow — F-1351) — 분류 단어도 본다(worker DictIndex와 같은 범위)
-      .concat(x.kind === 'domain' && (x.values.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.values.dg ?? '').trim() })] : []);
+      .concat(x.kind === 'domain' && (x.values.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.values.dg ?? '').trim() })] : [])
+      // 적힌 도메인명의 분류 단어(TP4002c-01 — 이름이 계산 값과 다르면 약어를 그 단어로, rules domainNamePrefix)
+      .concat(x.kind === 'domain' && domainNamePrefix((x.values.name ?? '').trim(), x.values, ctx.policy) ? [narrow({ kind: 'word', name: domainNamePrefix((x.values.name ?? '').trim(), x.values, ctx.policy) })] : []);
     return ns.length === 1 ? { ...ctx, dict: ns[0]!.dict, open: ns[0]!.open } : { ...ctx, dict: merge(ns.map((n) => n.dict), at), open: merge(ns.map((n) => n.open), openAt) };
   };
   const twins = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();
@@ -341,7 +345,10 @@ async function loadDomNames(q: Q, baselineId: string): Promise<Record<string, st
 /** 이름(짝짓기 · 이름 검사) — 도메인은 계산 이름(소수점 기호 = 정책), 코드는 코드 이름 */
 export const rowName = (kind: DictBatchKindR, v: DictRowValuesR, pol?: CheckPolicy): string => ((kind === 'code' ? v.grp : kind === 'domain' ? (v.name || domainNameOf(v, pol)) : v.name) ?? '').trim();
 /** 짝지을 이름 후보 — 도메인은 정책 이름 · 쉼표 이름 순 */
-const pairNames = (kind: DictBatchKindR, v: DictRowValuesR, pol?: CheckPolicy): string[] => (kind === 'domain' && !v.name ? domainNames(v, pol).map((n) => n.trim()) : [rowName(kind, v, pol)]);
+/** 적힌 도메인명이 계산 값과 다를 수 있어(TP4002c-01 — 적힌 이름 그대로 판정) 계산 이름도 뒤에 본다 — 구성 칸 편집 · 수정 제안이 계산 이름으로 판정할 때 그 이름의 지금 항목 · 결재 중 항목을 읽는다 */
+const pairNames = (kind: DictBatchKindR, v: DictRowValuesR, pol?: CheckPolicy): string[] => (kind === 'domain'
+  ? [...new Set([...(v.name?.trim() ? [v.name.trim()] : []), ...domainNames(v, pol).map((n) => n.trim())])]
+  : [rowName(kind, v, pol)]);
 
 /**
  * 판정 ctx + 행 입력. rows = 다시 판정할 저장 행(파일에서 빠짐 행은 빼고 넘긴다 — 기준본 비교는 하지 않는다).
@@ -393,7 +400,7 @@ export async function loadBatchJudge(
       kind, n: r.n, r: r.r, values: r.values, itemId: kind === 'code' ? null : r.itemId, itemVer: r.itemVer, cur: c,
       base: c && r.itemVer != null ? bases.get(`${c.id}:${r.itemVer}`) ?? null : null,
       choice: r.choice, pick: r.pick, fileRule: gone ? NO_CODE : keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
-      ...(r.abbrAuto ? { abbrAuto: true } : {}), ...(r.keepName ? { keepName: true } : {}), ...(r.peers ? { peers: r.peers } : {}),
+      ...(r.abbrAuto ? { abbrAuto: true } : {}), ...(r.keepName ? { keepName: true } : {}), ...(r.nameAsIs ? { nameAsIs: true } : {}), ...(r.peers ? { peers: r.peers } : {}),
     }, r.three);
   });
   if (kind === 'code') {

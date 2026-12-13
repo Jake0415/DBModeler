@@ -15,7 +15,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictEditUndoable, dictNameKept, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictEditUndoable, dictNameKept, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictAbbrEdit, type DictAbbrMark, type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -55,6 +55,8 @@ const toStored = (r: RowRow): StoredRow => ({
   ...(dictRowNewItem(r.itemId, r.fixed) ? { newItem: true } : {}),
   // 되살린 도메인명은 다시 계산하지 않는다(F-1390 — 도메인명 유지 표시)
   ...(dictNameKept(r.fixed) ? { keepName: true } : {}),
+  // 저장된 도메인명은 적힌 값 그대로 판정한다(TP4002c-01 — 파일 이름이 계산 값과 다르면 D-NAMERULE 유지). 구성 칸을 싣는 편집만 다시 계산(fix)
+  nameAsIs: true,
 });
 
 /** 판정 → 행 칸(값 · 분류 · 문구) */
@@ -242,10 +244,20 @@ export class DictBatchService {
       const seen = new Map(shownRows(h, rows).map((r) => [r.n, r]));
       const skipped: Array<{ n: number; why: string }> = [];
       const work: FixWork[] = [];
-      for (const e of input.edits) {
+      for (const e0 of input.edits) {
+        let e = e0;
         const row0 = byN.get(e.n), view = seen.get(e.n);
         if (!row0 || !view) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
-        const why = skipWhy(b.kind, view, e, input.source === 'undo');
+        // 실행 취소가 보낸 도메인명(TP4002c-03 · 04) — 서버 기록(@abbrPrev)에 그 이름의 칸이 있으면 기록과 맞는 되돌리기.
+        //   구성 칸을 함께 보냈는데 기록에 없으면(기록 상한을 넘긴 옛 작업 등) 이름은 빼고 구성 칸만 되돌려 다시 계산한다
+        const undoName = input.source === 'undo' && b.kind === 'domain' && !!e.values && 'name' in e.values;
+        const histName = undoName && dictAbbrMark(row0.fixed).prev.some((x) => x.name !== undefined && x.name === (e.values!.name ?? ''));
+        if (undoName && !histName && partsSent(e)) {
+          const rest = { ...e.values! };
+          delete rest.name;
+          e = { ...e, values: rest };
+        }
+        const why = skipWhy(b.kind, view, e, input.source === 'undo', histName);
         if (why) { skipped.push({ n: e.n, why }); continue; }
         // 항목 ID 바꾸기(T-P4-101 · F-1324): null = 지우고 새 항목으로(BH-excel-import-087), 문자열 = 사전의 같은 이름 항목 변경으로(088 — 그 행의 dupOf만, 아니면 400)
         let row = row0;
@@ -277,7 +289,8 @@ export class DictBatchService {
           if (row.itemId && !restoreId) fixed[DICT_FIX_088] = '1'; else delete fixed[DICT_FIX_088];
           // 지운 파일 ID의 버전(F-1390) — 087 되돌리기가 함께 되살린다. 파일 ID로 돌아오면 지운다
           if (!row.itemId && row0.itemId && fixed.id === row0.itemId && row0.itemVer != null) fixed[DICT_FIX_ID_VER] = String(row0.itemVer);
-          else if (row.itemId && row.itemId === fileId) delete fixed[DICT_FIX_ID_VER];
+          // 088로 같은 ID를 다시 붙여도(그 뒤 088 되돌리기 → 087 되돌리기) 최초 087의 버전은 087 되돌리기까지 남긴다(TP4002c-02)
+          else if (restoreId) delete fixed[DICT_FIX_ID_VER];
         }
         const changed = new Set<string>();
         for (const [k, v] of Object.entries(e.values ?? {}) as Array<[keyof DictRowValues, string]>) {
@@ -316,11 +329,14 @@ export class DictBatchService {
           }
           fixed = dictAbbrMarkSet(fixed, a.mark);
           // 도메인명 유지 표시(F-1390): 되살리면 켜고, 구성 칸을 싣는 편집(수정 제안 적용 포함)은 끈다 — 켜진 동안 약어도 저장 값 그대로
-          if (a.name !== undefined) fixed[DICT_FIX_NAME_KEEP] = '1';
+          // 되살린 칸의 이름 유지 상태(TP4002c-03)까지 그대로 — 기록 칸이 유지 상태를 함께 남긴다
+          if (a.name !== undefined) { if (a.keep) fixed[DICT_FIX_NAME_KEEP] = '1'; else delete fixed[DICT_FIX_NAME_KEEP]; }
           else if (DICT_DOMAIN_NAME_PARTS.some((k) => e.values && k in e.values)) delete fixed[DICT_FIX_NAME_KEEP];
           abbrAuto = dictNameKept(fixed) ? false : a.mark.auto;
           // 판정 뒤 이름만 다시 계산된 편집(수정 제안 적용)이면 편집 전 이름까지 기록 칸에 남긴다(F-1390 — 아래 저장 단계)
-          if (input.source !== 'undo') abbrArgs = { prev, edit, undoable, name0: row0.name ?? '' };
+          // 편집 전 이름 유지 상태(TP4002c-03) — 유지 표시가 켜졌거나, 적힌 이름이 계산 값과 달라 D-NAMERULE로 그대로 판정한 행
+          const keep0 = dictNameKept(row0.fixed) || (row0.rule === 'D-NAMERULE' && row0.bad === 'name' && !!row0.name && row0.name !== domainNameOf(rowValues(row0)));
+          if (input.source !== 'undo') abbrArgs = { prev, edit, undoable, name0: row0.name ?? '', keep0 };
         }
         // ID를 바꾸면 파일 규칙(X-DUPID — bad id)을 남기지 않고 다시 판정한다
         if (row !== row0) changed.add('id');
@@ -350,6 +366,8 @@ export class DictBatchService {
           ...toStored({ ...w.row, fixed: w.fixed }), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
           // 도메인 자동 약어(TP4002b-03 · R03 · R05) — 자동 표시(abbrAfterEdit)가 있으면 바뀐 분류로 처음부터 다시 짓는다
           ...(b.kind === 'domain' && w.abbrAuto ? { abbrAuto: true } : {}),
+          // 구성 칸(분류 · 타입 · 길이 · 소수점)을 싣는 편집(수정 제안 적용 포함)은 이름을 다시 계산한다(목업 derive — TP4002c-01)
+          nameAsIs: !(b.kind === 'domain' && partsSent(w.edit)),
         })), { baselineId: b.baselineId, fileOf: b.id, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
         assertSameCheck(b, ctx);
         const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
@@ -427,10 +445,10 @@ export class DictBatchService {
             if (orig === (v ?? '')) delete w.fixed[k]; else w.fixed[k] = orig;
           }
         }
-        // 이름만 다시 계산된 편집(수정 제안 적용 — 구성 칸은 그대로, F-1390): 화면 되돌리기 기록에 남으므로 편집 전 이름 · 약어 · 표시를 기록 칸에 남긴다(rules dictEditUndoable nameChanged)
-        if (j && w.abbrArgs && !coN.has(w.row.n) && (j.values.name ?? '') !== w.abbrArgs.name0 && !DICT_DOMAIN_NAME_PARTS.some((k) => w.changed.has(k))) {
-          const { prev, edit, undoable, name0 } = w.abbrArgs;
-          w.fixed = dictAbbrMarkSet(w.fixed, abbrAfterEdit(prev, { ...edit, rec: dictEditUndoable({ ...undoable, nameChanged: true }), prevName: name0 }).mark);
+        // 도메인명이 바뀐 편집(수정 제안 적용 — F-1390, 구성 칸 편집 — TP4002c-03): 화면 되돌리기가 앞 이름을 보내므로 편집 전 이름 · 약어 · 표시 · 이름 유지 상태를 기록 칸에 남긴다(rules dictEditUndoable nameChanged)
+        if (j && w.abbrArgs && !coN.has(w.row.n) && (j.values.name ?? '') !== w.abbrArgs.name0) {
+          const { prev, edit, undoable, name0, keep0 } = w.abbrArgs;
+          w.fixed = dictAbbrMarkSet(w.fixed, abbrAfterEdit(prev, { ...edit, rec: dictEditUndoable({ ...undoable, nameChanged: true }), prevName: name0, prevKeep: keep0 }).mark);
         }
         const next: RowRow = {
           ...w.row, ...items.get(w.row.n), ...(j ? judgedCols(j) : valueCols(w.values)),
@@ -858,10 +876,15 @@ function codeItemOf(w: { row: RowRow; values: DictRowValues; changed: ReadonlySe
   return { itemId, itemVer: itemId === was ? itemVer : null };
 }
 
+/** 도메인명을 이루는 칸(분류 · 타입 · 길이 · 소수점)을 싣는 편집인가 — 이름을 다시 계산한다(목업 derive) */
+const partsSent = (e: FixEdit): boolean => DICT_DOMAIN_NAME_PARTS.some((k) => !!e.values && k in e.values);
+
 /** 고칠 수 없는 행 · 칸(목업 FR_SKIP) — 이유 문구, 고칠 수 있으면 null */
-function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit, undo = false): string | null {
+function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit, undo = false, histName = false): string | null {
   const keys = Object.keys(e.values ?? {});
-  if (keys.length && ['waitSame', 'waitDiff', 'conflict', 'missing'].includes(row.st)) return '결재 대기 · 충돌 · 빠짐 행의 값은 고치지 않습니다';
+  // 서버 기록과 맞는 도메인명 되돌리기(TP4002c-04 — 수정 제안 적용으로 결재 대기가 된 행)는 받는다. 그 밖의 결재 대기 · 충돌 · 빠짐 행 값은 고치지 않는다
+  const waitUndo = histName && (row.st === 'waitSame' || row.st === 'waitDiff');
+  if (keys.length && !waitUndo && ['waitSame', 'waitDiff', 'conflict', 'missing'].includes(row.st)) return '결재 대기 · 충돌 · 빠짐 행의 값은 고치지 않습니다';
   for (const k of keys) {
     // 실행 취소의 도메인명 = 수정 제안 적용 전 이름 되살리기(F-1390) — 기록에 있는지는 fix가 rules abbrAfterEdit로 본다
     if (undo && kind === 'domain' && k === 'name') continue;
@@ -880,7 +903,7 @@ function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit, undo = false): st
 /** abbrArgs = 판정 뒤 이름만 다시 계산됐을 때 기록 칸을 다시 쓰는 재료 */
 type FixWork = {
   row: RowRow; edit: FixEdit; values: DictRowValues; fixed: Record<string, string>; changed: Set<string>; abbrAuto?: boolean;
-  abbrArgs?: { prev: { abbr: string; mark: DictAbbrMark }; edit: DictAbbrEdit; undoable: Parameters<typeof dictEditUndoable>[0]; name0: string };
+  abbrArgs?: { prev: { abbr: string; mark: DictAbbrMark }; edit: DictAbbrEdit; undoable: Parameters<typeof dictEditUndoable>[0]; name0: string; keep0: boolean };
 };
 
 
