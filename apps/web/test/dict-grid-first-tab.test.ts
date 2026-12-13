@@ -2,7 +2,7 @@
 // T-P4-003b — 직접 등록을 열면 첫 탭은 도메인분류(목업 dict-grid.html fresh() tab: 'class' · F-1325 · F-1236 둘째)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
-import { renderApp } from './render';
+import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { detailOf, fakeDict, searchItem } from './dictServer';
@@ -20,6 +20,7 @@ function open(path = '/dict-grid', id = 'tmod') {
 }
 const ready = () => screen.findByRole('heading', { level: 1, name: '직접 등록' });
 const tabs = () => [...document.querySelectorAll<HTMLElement>('#ktabs [role="tab"]')];
+const qkv = () => (document.querySelector('#qk') as HTMLSelectElement).value;
 const selected = () => tabs().find((b) => b.getAttribute('aria-selected') === 'true')?.dataset.k;
 
 describe('직접 등록 — 첫 탭', () => {
@@ -94,25 +95,58 @@ describe('[F-1343] 도메인 변경 행만 담긴 바구니를 주소로 열기'
     const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 })], [DOM]);
     return renderApp(path, fakeRequest(d.responder).responder);
   }
-  it('[F-1343][BH-dict-grid-006] ?mode=basket&tab=class 면 변경 보기의 첫 변경 행 종류(도메인) 탭 — 변경 행이 보인다', async () => {
+  it('[F-1343] ?mode=basket&tab=class 면 변경 보기의 첫 변경 행 종류(도메인) 탭 — 변경 행이 보인다', async () => {
     openBk('/dict-grid?mode=basket&tab=class');
     await ready();
     await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
     await waitFor(() => expect(selected()).toBe('domain'));
     expect(screen.getByDisplayValue('금액N15')).toBeTruthy();
     // 찾기 종류도 그 탭(목업 990)
-    expect((document.querySelector('#qk') as HTMLSelectElement).value).toBe('domain');
+    expect(qkv()).toBe('domain');
   });
-  it('[F-1343] 주소 탭이 없으면 목업 864대로 단어 탭', async () => {
+  it('[F-1343] 주소 탭이 없으면 목업 864대로 단어 탭 — 찾기 종류도 단어(목업 990)', async () => {
     openBk('/dict-grid?mode=basket');
     await ready();
     await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
     await waitFor(() => expect(selected()).toBe('word'));
+    expect(qkv()).toBe('word');
+  });
+  it('[F-1343] 변경 행을 읽는 사이 ← → 로 탭을 옮겨도 바구니 표가 열리고 고른 탭 · 찾기 종류가 남는다(목업 930 · 986)', async () => {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k1', kind: 'domain', op: 'change', id: 'D-1', ver: 2, name: '금액N15', chg: { 설명: ['a', '바꾼 설명'] } }] }, new Date());
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 })], [DOM]);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const inner = fakeRequest(d.responder).responder;
+    const responder: Responder = (url, init) =>
+      new URL(url, 'http://x').pathname === '/api/v1/dictionary/domain/D-1' ? held.then(() => inner(url, init)) : inner(url, init);
+    renderApp('/dict-grid?mode=basket&tab=class', responder);
+    await ready();
+    expect(selected()).toBe('class');
+    fireEvent.keyDown(document.querySelector('#ktabs')!, { key: 'ArrowRight' });
+    await waitFor(() => expect(selected()).toBe('word'));
+    release();
+    await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
+    expect(selected()).toBe('word');
+    expect(qkv()).toBe('word');
+    fireEvent.click(tabs().find((b) => b.dataset.k === 'domain')!);
+    expect(await screen.findByDisplayValue('금액N15')).toBeTruthy();
   });
   it('[F-1343] 주소 탭이 도메인분류가 아니면 그 탭(목업 987)', async () => {
     openBk('/dict-grid?mode=basket&tab=term');
     await ready();
     await waitFor(() => expect(document.querySelector('#crumb')!.textContent).toBe('기관 사전 · 바구니 표 편집'));
     await waitFor(() => expect(selected()).toBe('term'));
+  });
+});
+
+describe('[F-1343] ?ids= 로 고칠 행을 열기 — 읽기가 끝난 뒤 첫 탭 규칙(목업 979 · 989)', () => {
+  it('[F-1343] 새 상태에서 ?ids=<도메인>&tab=class 면 읽은 뒤 도메인 탭 · 찾기 종류 도메인 — 불러온 행이 보인다', async () => {
+    const DOM = detailOf('domain', { id: 'D-1', name: '금액N15', ver: 2 });
+    const d = fakeDict(fakeAuth(meOf('tmod')), [searchItem({ id: 'D-1', kind: 'domain', name: '금액N15', ver: 2 })], [DOM]);
+    renderApp('/dict-grid?ids=D-1&tab=class', fakeRequest(d.responder).responder);
+    await ready();
+    await waitFor(() => expect(selected()).toBe('domain'));
+    expect(qkv()).toBe('domain');
+    expect(await screen.findByDisplayValue('금액N15')).toBeTruthy();
   });
 });

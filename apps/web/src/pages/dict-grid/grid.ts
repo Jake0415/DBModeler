@@ -122,6 +122,8 @@ export function editTabOf(tab: GridKind, edit: readonly EditRow[], opening: bool
   if (tab !== 'class') return tab;
   return (opening ? edit[0]?.k : undefined) ?? 'word';
 }
+/** 탭에 맞춘 찾기 종류 값(목업 $('qk').value = S.tab — 개체용어 탭은 entity) */
+export const qkOf = (tab: GridKind): string => (tab === 'entity-term' ? 'entity' : tab);
 const t = (s: unknown) => String(s ?? '').trim();
 export const split = (s: string | undefined) =>
   String(s ?? '')
