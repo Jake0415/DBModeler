@@ -16,6 +16,7 @@ import {
   filterUsers,
   formOf,
   hasPending,
+  impactBody,
   impactLines,
   impactWhy,
   needsImpact,
@@ -99,6 +100,25 @@ function open(path: string, who = 'tadm', setup?: (f: FakeIam) => void, wrap?: (
 /* ---------- 규칙(순수 함수) ---------- */
 
 describe('규칙 — 확인 대기 · 사업 · 영향 띠 · 문구', () => {
+  it('[BH-settings-110][BH-settings-083] 확인 대기 = 대기 역할 또는 서버의 대기 역할 확인 요청(role_grant · role_widen — 처리된 요청 · 이름 수정 요청은 아님)', () => {
+    const u = ux({ id: 'tmod', roles: ['da'], pendingRoles: [] });
+    expect(hasPending(u)).toBe(false);
+    expect(hasPending(u, [REQ({ id: 'w1', kind: 'role_widen', target: 'tmod' })])).toBe(true);
+    expect(hasPending(u, [REQ({ id: 'w1', kind: 'role_widen', target: 'tmod', status: 'ok' })])).toBe(false);
+    expect(hasPending(u, [REQ({ id: 'p1', kind: 'profile', target: 'tmod' })])).toBe(false);
+    expect(hasPending(u, [REQ({ id: 'w1', kind: 'role_widen', target: 'tin' })])).toBe(false);
+    expect(filterUsers([u], '', 'wait', '2026-12-03', [REQ({ id: 'g1', kind: 'role_grant', target: 'tmod' })]).map((x) => x.id)).toEqual(['tmod']);
+  });
+
+  it('[BH-settings-112][N-01] 영향 보기 본문의 until(D-137) — 수정은 기한이 바뀐 때만, 등록은 기한이 있으면', () => {
+    const u = ux({ id: 'tmod', until: '2026-01-01' });
+    expect(impactBody(u, formOf(u))).not.toHaveProperty('until');
+    expect(impactBody(u, { ...formOf(u), until: '2099-12-31' }).until).toBe('2099-12-31');
+    expect(impactBody(u, { ...formOf(u), until: '' }).until).toBeNull();
+    expect(impactBody(null, { ...emptyForm(), until: '2027-03-31' }).until).toBe('2027-03-31');
+    expect(impactBody(null, emptyForm())).not.toHaveProperty('until');
+  });
+
   it('[BH-settings-083][BH-settings-081] 상태 칩 ‘확인 대기’ = 기관 담당자 확인을 기다리는 역할이 있는 사람만', () => {
     const list = USERS();
     expect(hasPending(list[3]!)).toBe(true);
@@ -217,6 +237,16 @@ describe('목록 — 확인 대기 배지 · 칩', () => {
     expect($('#u-count')!.textContent).toContain('4명 중 1명');
     expect(screen.getByRole('button', { name: '상태 필터 지우기' }).textContent).toContain('상태: 확인 대기');
   });
+
+  it('[BH-settings-110][BH-settings-083] 담당 넓히기(role_widen) 대기도 — 대기 역할(pendingRoles)이 비어도 서버 대기 요청으로 배지 · ‘확인 대기’ 칩에 잡힘', async () => {
+    open('/settings', 'tadm', (x) => {
+      x.users[1] = { ...x.users[1]!, roles: ['da'], pendingRoles: [] } as UserItem;
+      x.requests = [REQ({ id: 'w1', kind: 'role_widen', title: '담당 넓히기 — 시험 모델러(외주): HR', target: 'tmod', before: { roles: ['da'], systems: ['ERP'], areas: [] }, after: { roles: ['da'], systems: ['ERP', 'HR'], areas: [] } })];
+    });
+    await waitFor(() => expect($('#u-rows tr[data-u="tmod"] .badge.b-warning')?.textContent).toBe('확인 대기'));
+    fireEvent.click(screen.getByRole('button', { name: '확인 대기' }));
+    expect(listed()).toEqual(['tmod', 'twait']);
+  });
 });
 
 describe('등록 · 양식 — 사업', () => {
@@ -244,7 +274,7 @@ describe('등록 · 양식 — 사업', () => {
     fireEvent.click(screen.getByRole('button', { name: '등록' }));
     await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/users')).toHaveLength(1));
     expect(sentOf(f, 'POST', '/api/v1/users')[0]!.body).toMatchObject({ projectId: 'PJ-01', kind: 'out', until: '2027-03-31', systems: ['ERP', 'HR'] });
-    expect(sentOf(f, 'POST', '/api/v1/role-impact')[0]!.body).toEqual({ userId: null, roles: ['modeler'], systems: ['ERP', 'HR'], areas: [] });
+    expect(sentOf(f, 'POST', '/api/v1/role-impact')[0]!.body).toEqual({ userId: null, roles: ['modeler'], systems: ['ERP', 'HR'], areas: [], until: '2027-03-31' }); // D-137: 저장할 기한
   });
 
   it('[BH-settings-104][N-06] 저장된 내부 직원에게 외주 사업을 고르면 소속은 내부 그대로', async () => {
@@ -383,6 +413,52 @@ describe('저장 전 영향 띠 · 높은 역할', () => {
     await waitFor(() => expect(toastText()).toContain('시험 내부 정보를 저장했습니다 · 감사 로그에 기록'));
     expect(sentOf(f, 'PATCH', '/api/v1/users/tin')[0]!.body).toEqual({ roles: ['modeler', 'owner'] });
     expect(toastText().some((t) => t.includes('기관 담당자 확인 뒤'))).toBe(false);
+  });
+
+  it('[BH-settings-112][N-01] 만료된 계정의 기한을 늘리며 기관 담당자 — 영향 보기에 수정할 기한을 보내고(D-137) 첫 지정 띠를 거쳐 같은 양식으로 저장', async () => {
+    const { f } = open('/settings?user=tmod', 'tadm', (x) => {
+      x.users[1] = { ...x.users[1]!, until: '2026-01-01' } as UserItem;
+      x.impact = noImpact({ gate: 'boot', activeOwners: 0, confirmers: 0 });
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    type($('#uf-until'), '2099-12-31');
+    fireEvent.click($('#pn-acct input[data-role="owner"]')!);
+    fireEvent.click(screen.getByRole('button', { name: '시험 모델러(외주) 저장' }));
+    await waitFor(() => expect($('#uf-preview')).not.toBeNull());
+    expect(sentOf(f, 'POST', '/api/v1/role-impact')[0]!.body).toEqual({ userId: 'tmod', roles: ['modeler', 'owner'], systems: ['ERP'], areas: [], until: '2099-12-31' });
+    expect($('#uf-preview')!.textContent).toContain(BOOT_LINE);
+    expect($('#uf-noconf')).toBeNull();
+    type($('#pv-why'), '첫 기관 담당자');
+    fireEvent.click($('#pv-yes')!);
+    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/users/tmod')).toHaveLength(1));
+    expect(sentOf(f, 'PATCH', '/api/v1/users/tmod')[0]!.body).toEqual({ roles: ['modeler', 'owner'], until: '2099-12-31' });
+  });
+
+  it('[BH-settings-106] 영향 보기 중에 양식을 바꾸면(DA 추가) 늦게 온 응답은 버림 — 띠 · 확인자 없음 안 뜨고 다른 양식 제출 안 함', async () => {
+    let release: () => void = () => {};
+    const hold = new Promise<void>((r) => (release = r));
+    const { f, view } = open(
+      '/settings?user=tin',
+      'tadm',
+      (x) => {
+        x.impact = noImpact({ gate: 'confirm', confirm: { roles: ['owner'], systems: [], areas: [] }, confirmers: 0 });
+      },
+      (_f, base) => async (url, init) => {
+        if (url.includes('/role-impact')) await hold;
+        return base(url, init);
+      },
+    );
+    await waitFor(() => expect(panelTitle()).toBe('시험 내부'));
+    fireEvent.click($('#pn-acct input[data-role="owner"]')!);
+    fireEvent.click(screen.getByRole('button', { name: '시험 내부 저장' }));
+    await waitFor(() => expect(view.calls.filter((c) => c.url.includes('/role-impact'))).toHaveLength(1));
+    fireEvent.click($('#pn-acct input[data-role="da"]')!);
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect($('#uf-preview')).toBeNull();
+    expect($('#uf-noconf')).toBeNull();
+    expect(sentOf(f, 'PATCH', '/api/v1/users/tin')).toHaveLength(0);
+    expect($<HTMLInputElement>('#pn-acct input[data-role="da"]')!.checked).toBe(true);
   });
 
   it('[BH-settings-102] 외주 계정에 담당 ‘전체’ — 첫 저장은 알림으로 멈추고 다시 누르면 영향 띠를 거쳐 저장', async () => {
@@ -525,6 +601,26 @@ describe('사용자 상세 — 이름 · 부서 수정 요청(FB-11)', () => {
     await waitFor(() => expect(toastText()).toContain('요청을 거절하고 신청자에게 알렸습니다'));
     expect(sentOf(f, 'POST', '/api/v1/admin-requests/p1/reject')[0]!.body).toEqual({ why: '증빙 없음' });
     await waitFor(() => expect($('#pr-ban')).toBeNull());
+  });
+
+  it('[BH-settings-157][BH-settings-158] 창을 연 사이 목록이 갱신돼 다른 요청이 들어오면 — 승인 · 거절을 보내지 않고 창을 닫고 다시 확인하라고 안내(F11-05)', async () => {
+    for (const mode of ['ok', 'deny'] as const) {
+      const { f, view } = open('/settings?user=tmod', 'tadm', (x) => {
+        x.requests = [REQ({ id: 'p1' })];
+      });
+      await waitFor(() => expect($(mode === 'ok' ? '#pr-ok' : '#pr-deny')).not.toBeNull());
+      fireEvent.click($(mode === 'ok' ? '#pr-ok' : '#pr-deny')!);
+      const dlg = await screen.findByRole('dialog');
+      f.requests = [REQ({ id: 'p2', rev: 1, after: { name: '박다른', org: '3팀' } })];
+      await view.queryClient.invalidateQueries({ queryKey: ['org', 'admin-requests', 'wait', 'users'] });
+      await waitFor(() => expect($('#pr-ban')!.textContent).toContain('박다른'));
+      if (mode === 'deny') type(dlg.querySelector('textarea'), '증빙 없음');
+      fireEvent.click([...dlg.querySelectorAll('button')].find((b) => b.textContent === (mode === 'ok' ? '승인' : '확인'))!);
+      await waitFor(() => expect(toastText()).toContain('그사이 요청이 취소되거나 바뀌었습니다 — 다시 확인하세요'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(f.sent.filter((x) => x.method === 'POST' && x.url.includes('/admin-requests/'))).toHaveLength(0);
+      cleanup();
+    }
   });
 
   it('[BH-settings-157] 권한이 바뀌어 403이면 ‘Admin 권한이 없어 처리할 수 없습니다’', async () => {

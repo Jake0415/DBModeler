@@ -105,10 +105,11 @@ export function ProfileRequestBanner({ user, self, reqs }: { user: UserItem; sel
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
-  const [ask, setAsk] = useState<'ok' | 'deny' | null>(null);
+  /** 창을 연 때의 요청 ID · 버전(If-Match)을 고정한다(F11-05) — 확정 전에 목록의 요청이 바뀌었으면 보내지 않는다 */
+  const [ask, setAsk] = useState<{ mode: 'ok' | 'deny'; id: string; rev: number; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const r = profileRequestOf(reqs, user.id);
-  if (!r) return null;
+  if (!r && !ask) return null;
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: USER_AR_KEY });
     void qc.invalidateQueries({ queryKey: USERS_QUERY_KEY });
@@ -122,10 +123,20 @@ export function ProfileRequestBanner({ user, self, reqs }: { user: UserItem; sel
     if (res.status === 409 || res.status === 404) return toast('그사이 요청이 취소되거나 바뀌었습니다 — 다시 확인하세요', 'info');
     return toast(failureSentence(head, res.error), 'danger');
   };
-  const confirm = async () => {
+  type Pinned = NonNullable<typeof ask>;
+  /** 확정 직전 — 지금 목록의 요청이 창을 연 때와 같은지(ID · 버전). 다르면 창을 닫고 다시 확인하라고(목업 F11-05 stillOk) */
+  const same = (a: Pinned) => {
+    if (r && r.id === a.id && r.rev === a.rev) return true;
+    setAsk(null);
+    refresh();
+    toast('그사이 요청이 취소되거나 바뀌었습니다 — 다시 확인하세요', 'info');
+    return false;
+  };
+  const confirm = async (a: Pinned) => {
+    if (!same(a)) return;
     setBusy(true);
     try {
-      const res = await orgApi.confirmAdminRequest(api, r.id, r.rev);
+      const res = await orgApi.confirmAdminRequest(api, a.id, a.rev);
       setAsk(null);
       if (!res.ok) return failed(res, '승인하지 않았습니다');
       refresh();
@@ -134,10 +145,11 @@ export function ProfileRequestBanner({ user, self, reqs }: { user: UserItem; sel
       setBusy(false);
     }
   };
-  const deny = async (why: string) => {
+  const deny = async (a: Pinned, why: string) => {
+    if (!same(a)) return;
     setBusy(true);
     try {
-      const res = await orgApi.rejectAdminRequest(api, r.id, r.rev, why);
+      const res = await orgApi.rejectAdminRequest(api, a.id, a.rev, why);
       setAsk(null);
       if (!res.ok) return failed(res, '거절하지 않았습니다');
       refresh();
@@ -148,45 +160,47 @@ export function ProfileRequestBanner({ user, self, reqs }: { user: UserItem; sel
   };
   return (
     <>
-      <div className="banner info u-mb-12" id="pr-ban">
-        <i data-ic="info">
-          <Icon name="info" size={14} />
-        </i>
-        <div className="grow">
-          <b>이름 · 부서 수정 요청</b> — {r.text} · {at(r.createdAt)}
-          <br />
-          <span className="caption">{r.why}</span>
+      {r && (
+        <div className="banner info u-mb-12" id="pr-ban">
+          <i data-ic="info">
+            <Icon name="info" size={14} />
+          </i>
+          <div className="grow">
+            <b>이름 · 부서 수정 요청</b> — {r.text} · {at(r.createdAt)}
+            <br />
+            <span className="caption">{r.why}</span>
+          </div>
+          {self ? (
+            <span className="caption muted">본인 요청은 다른 Admin이 처리합니다</span>
+          ) : (
+            <>
+              <button className="btn sm" id="pr-deny" type="button" disabled={busy} onClick={() => setAsk({ mode: 'deny', id: r.id, rev: r.rev, text: r.text })}>
+                거절
+              </button>
+              <button className="btn sm primary" id="pr-ok" type="button" disabled={busy} onClick={() => setAsk({ mode: 'ok', id: r.id, rev: r.rev, text: r.text })}>
+                승인
+              </button>
+            </>
+          )}
         </div>
-        {self ? (
-          <span className="caption muted">본인 요청은 다른 Admin이 처리합니다</span>
-        ) : (
-          <>
-            <button className="btn sm" id="pr-deny" type="button" disabled={busy} onClick={() => setAsk('deny')}>
-              거절
-            </button>
-            <button className="btn sm primary" id="pr-ok" type="button" disabled={busy} onClick={() => setAsk('ok')}>
-              승인
-            </button>
-          </>
-        )}
-      </div>
-      {ask === 'ok' && (
+      )}
+      {ask?.mode === 'ok' && (
         <ConfirmDialog
           title="이름 · 부서 수정 승인"
           danger={false}
           body={
             <>
-              <b>{user.name}</b>({user.id}) — {r.text}
+              <b>{user.name}</b>({user.id}) — {ask.text}
               <div className="caption muted u-mt-8">결재 문서 · 감사 기록에 남은 예전 이름은 그대로입니다.</div>
             </>
           }
           ok="승인"
           onCancel={() => setAsk(null)}
-          onOk={() => void confirm()}
+          onOk={() => void confirm(ask)}
         />
       )}
-      {ask === 'deny' && (
-        <AskReason title={`이름 · 부서 수정 요청 거절 — ${user.name}`} label="거절 사유" hint={r.text} busy={busy} onClose={() => setAsk(null)} onOk={(why) => void deny(why)} />
+      {ask?.mode === 'deny' && (
+        <AskReason title={`이름 · 부서 수정 요청 거절 — ${user.name}`} label="거절 사유" hint={ask.text} busy={busy} onClose={() => setAsk(null)} onOk={(why) => void deny(ask, why)} />
       )}
     </>
   );

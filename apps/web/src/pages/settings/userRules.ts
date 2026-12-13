@@ -55,8 +55,12 @@ export const STATUS_CHIPS = [
 export type StatusChip = (typeof STATUS_CHIPS)[number][0];
 export const STATUS_NAME: Record<Exclude<StatusChip, ''>, string> = { active: '사용', stopped: '중지', locked: '잠김', soon: '7일 안 만료', wait: '확인 대기' };
 
-/** 확인 대기 중인 높은 역할이 있는가 — 목록 배지 · 칩(목업 576 · 581줄 pendingRolesOf) */
-export const hasPending = (u: Pick<UserItem, 'pendingRoles'>): boolean => (u.pendingRoles?.length ?? 0) > 0;
+/**
+ * 확인 대기 중인 높은 역할 · 담당 넓히기가 있는가 — 목록 배지 · 칩(목업 576 · 581줄 pendingRolesOf · app.js 1474줄).
+ * 대기 역할(pendingRoles)은 새 역할만 담으므로 담당 넓히기(role_widen)는 서버가 준 대기 요청(reqs)으로도 본다(TP4104-04).
+ */
+export const hasPending = (u: Pick<UserItem, 'id' | 'pendingRoles'>, reqs?: readonly Pick<AdminRequest, 'kind' | 'target' | 'status'>[]): boolean =>
+  (u.pendingRoles?.length ?? 0) > 0 || (reqs ?? []).some((r) => (r.kind === 'role_grant' || r.kind === 'role_widen') && r.target === u.id && r.status === 'wait');
 
 const norm = (s: string) => s.normalize('NFC').toLowerCase();
 
@@ -72,13 +76,13 @@ export function matchText(q: string, fields: readonly string[]): boolean {
 }
 
 /** 목록 거르기 — 목업 576줄. st = 상태 칩 값 */
-export function filterUsers(list: readonly UserItem[], q: string, st: string, today: string): UserItem[] {
+export function filterUsers(list: readonly UserItem[], q: string, st: string, today: string, reqs?: readonly Pick<AdminRequest, 'kind' | 'target' | 'status'>[]): UserItem[] {
   return list.filter((u) => {
     if (st === 'soon') {
       const d = daysLeft(u.until, today);
       if (d === null || d > 7) return false;
     } else if (st === 'wait') {
-      if (!hasPending(u)) return false;
+      if (!hasPending(u, reqs)) return false;
     } else if (st && u.status !== st) return false;
     return matchText(q.trim(), [u.name, u.id, u.company, u.org, u.mail]);
   });
@@ -448,11 +452,16 @@ export function needsImpact(prev: UserItem | null, f: UserForm, self: boolean): 
   return !sameSet(g.roles, prev.roles) || !sameSet(g.systems, prev.systems) || !sameSet(g.areas, prev.areas ?? []) || !!riskyCombo(g.roles);
 }
 
-/** 영향 보기 요청 본문 — 담당에 ‘전체’가 있으면 [‘전체’]만 */
+/**
+ * 영향 보기 요청 본문 — 담당에 ‘전체’가 있으면 [‘전체’]만.
+ * until = 저장할 기한(D-137) — 저장과 같은 ‘변경 후’ 기한으로 첫 기관 담당자를 판단하게. 수정은 기한이 바뀐 때만, 등록은 기한이 있으면
+ */
 export function impactBody(prev: UserItem | null, f: UserForm) {
   const g = grantOf(f);
+  const until = f.until || null;
+  const sendUntil = prev ? until !== prev.until : until !== null;
   // ‘전체’는 다른 코드와 함께 보낼 수 없다(영향 보기 400) — 뜻이 같으므로 ‘전체’ 하나로
-  return { userId: prev ? prev.id : null, ...g, systems: g.systems.includes(ALL_SYSTEMS) ? [ALL_SYSTEMS] : g.systems };
+  return { userId: prev ? prev.id : null, ...g, systems: g.systems.includes(ALL_SYSTEMS) ? [ALL_SYSTEMS] : g.systems, ...(sendUntil ? { until } : {}) };
 }
 
 /** 영향 띠를 보일까 — 수정은 역할 · 담당이 바뀌었거나 겸임 · 확인 대기 · 첫 지정, 등록은 겸임 · 확인 대기 · 첫 지정(목업 694 · 695줄) */

@@ -31,6 +31,7 @@ import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
 import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, hasPending, sysNames, systemOptions, type StatusChip, type UserItem } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
+import { useUserAdminRequests } from './useUserAdmin';
 import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
@@ -74,6 +75,8 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
   const [sp] = useSearchParams();
   const q = useAllUsers(true);
   const failure = useListFailure(q.error);
+  // 서버의 대기 역할 확인 요청 — 담당 넓히기(role_widen)도 ‘확인 대기’ 배지 · 칩에(TP4104-04). 못 읽으면 대기 역할(pendingRoles)만
+  const waitReqs = useUserAdminRequests(true).data;
   const [uq, setUq] = useState('');
   const [ust, setUst] = useState<StatusChip>('');
   const [picked, setPicked] = useState<string | null>(() => sp.get('user'));
@@ -169,7 +172,7 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
     return <div className="pad" aria-busy="true" />;
   }
   const selId = sel?.id ?? null;
-  const rows = filterUsers(list, uq, ust, today);
+  const rows = filterUsers(list, uq, ust, today, waitReqs);
   const filtered = !!uq.trim() || !!ust;
   const choose = (id: string) => {
     if (issuing || (curMode === 'view' && id === selId)) return;
@@ -267,7 +270,7 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
                     <td>
                       {u.name}
                       {u.id === me.id && <span className="caption muted"> (나)</span>} <span className="badge">{ACCT_KIND[u.kind]}</span>
-                      {hasPending(u) && (
+                      {hasPending(u, waitReqs) && (
                         <>
                           {' '}
                           <span className="badge b-warning" title="기관 담당자 확인을 기다리는 역할">

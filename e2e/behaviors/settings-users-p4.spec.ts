@@ -43,6 +43,32 @@ async function getUser(api: APIRequestContext, id: string): Promise<UserDto> {
   if (!r.ok()) throw new Error(`사용자 ${id} 읽기 실패 ${r.status()} ${await r.text()}`);
   return (await r.json()) as UserDto;
 }
+/** 시험 계정이 API로 사전 변경 신청(진행 중 결재 — DB insert 없음, dict-changes-data.ts applyRequest와 같은 경로) */
+async function submitDict(baseURL: string, who: string, title: string): Promise<string> {
+  const me = await apiAs(baseURL, who);
+  try {
+    const name = `E2E104${randomUUID().slice(0, 6)}`;
+    const r = await me.post('/api/v1/approvals', {
+      headers: { 'Idempotency-Key': randomUUID() },
+      data: { type: 'dict', basket: `E2E104-${randomUUID()}`, title, why: 'T-P4-104 E2E', items: [{ key: 'k1', kind: 'word', op: 'add', name, abbr: 'E2EX' }] },
+    });
+    if (!r.ok()) throw new Error(`${who} 신청 실패 ${r.status()} ${await r.text()}`);
+    return ((await r.json()) as { id: string }).id;
+  } finally {
+    await me.dispose();
+  }
+}
+let pjDoc = '';
+async function patchUser(id: string, data: Record<string, unknown>) {
+  const r = await adm.patch(`/api/v1/users/${id}`, { headers: write('tadm'), data });
+  if (!r.ok()) throw new Error(`사용자 ${id} 수정 실패 ${r.status()} ${await r.text()}`);
+  return (await r.json()) as { adminRequest: unknown };
+}
+async function makeProject(name: string, systems: string[]): Promise<string> {
+  const r = await adm.post('/api/v1/projects', { headers: write('tadm'), data: { name, vendor: '(주)E2E', kind: 'out', from: plusDays(-10), to: plusDays(60), systems } });
+  if (r.status() !== 201) throw new Error(`사업 만들기 실패 ${r.status()} ${await r.text()}`);
+  return ((await r.json()) as { id: string }).id;
+}
 async function auditActs(api: APIRequestContext): Promise<string[]> {
   const r = await api.get('/api/v1/audit/events?limit=200');
   if (!r.ok()) throw new Error(`감사 로그 읽기 실패 ${r.status()} ${await r.text()}`);
@@ -296,6 +322,92 @@ test.describe('설정 › 사용자(T-P4-104)', () => {
     expect(u.roles).toContain('owner');
     expect(u.pendingRoles ?? []).toEqual([]);
     expect(await auditActs(adm)).toContain('첫 기관 담당자 지정');
+  });
+
+  // TP4104-02 · D-137 — 영향 보기와 저장이 같은 ‘변경 후’ 기한으로 판단. 앞 시험에서 첫 기관 담당자가 된 tbiz를 API로 중지해 기관 담당자 0명을 만든다
+  test('[BH-settings-112][N-01] 기관 담당자 0명 · 기한이 지난 계정 — 기한을 늘리며 기관 담당자를 주면 ‘확인할 기관 담당자가 없습니다’ 대신 첫 1명 바로 지정 @tadm', async ({ page, accountAuth: auth }) => {
+    const r = await adm.post('/api/v1/users/tbiz/stop', { headers: write('tadm'), data: { why: 'E2E 기관 담당자 0명' } });
+    expect(r.status(), await r.text()).toBe(200);
+    const before = await getUser(adm, 'texp');
+    expect(before.until! < plusDays(0)).toBe(true);
+    await open(page, auth, 'tadm', '/settings?user=texp');
+    await expect(page.locator('#pn-acct h2')).toHaveText('시험 기한 만료');
+    const until = plusDays(120);
+    await page.locator('#uf-until').fill(until);
+    await page.locator('#pn-acct input[data-role="owner"]').check();
+    await page.getByRole('button', { name: '시험 기한 만료 저장' }).click();
+    await expect(page.locator('#uf-preview')).toContainText('기관 담당자가 아무도 없어 첫 1명은 바로 지정합니다(감사 로그 · 알림).');
+    await expect(page.locator('#uf-noconf')).toHaveCount(0);
+    await page.locator('#pv-why').fill('기한 연장 · 기관 담당자 공백');
+    await page.locator('#pv-yes').click();
+    await expect(toast(page, '시험 기한 만료 정보를 저장했습니다 · 감사 로그에 기록')).toBeVisible();
+    const u = await getUser(adm, 'texp');
+    expect(u.roles).toContain('owner');
+    expect(u.until).toBe(until);
+    expect(u.pendingRoles ?? []).toEqual([]);
+  });
+
+  // D-132 ② · TP4104-05 — 계정이 이어진 사업 종료의 거절 경로와 실제 인계 · 내부 계정 사업 연결 해제. 시험 자료는 모두 API로(DB insert 없음).
+  // BH-settings-016(고른 계정을 중지하면 Admin 0명)은 실행자(사용 중 Admin · 중지 대상 아님)가 늘 남아 실제 자료로는 만들 수 없다 — 규칙 단위 시험 몫(보고).
+  test('[BH-settings-015][BH-settings-012] 인계할 일(진행 중 신청)이 있는데 넘겨받을 내부 모델러가 없으면 — ‘인계할 일이 있습니다 — 인수자를 고르세요’, 종료 안 됨 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    await ensureSystem(adm, 'E2EPJ', 'E2E 인계 시험');
+    const name = 'E2E 인수자 없는 사업';
+    const pj = await makeProject(name, ['E2EPJ']);
+    await patchUser('tmod', { projectId: pj });
+    const doc = await submitDict(baseURL!, 'tmod', 'E2E 인계 신청');
+    pjDoc = doc;
+    await open(page, auth, 'tadm', '/settings#org');
+    await pjRow(page, name).getByRole('button', { name: '사업 종료…' }).click();
+    const dlg = page.getByRole('dialog', { name: `사업 종료 — ${name}` });
+    await expect(dlg.getByRole('checkbox', { name: /시험 모델러\(외주\)/ })).toBeChecked();
+    await expect(dlg).toContainText(`진행 중 신청 1건 — ${doc}`);
+    await expect(dlg).toContainText('넘겨받을 내부 모델러');
+    await dlg.getByRole('button', { name: '인계하고 계정 일괄 중지' }).click();
+    await expect(toast(page, '인계할 일이 있습니다 — 인수자를 고르세요')).toBeVisible();
+    await expect(dlg).toBeVisible();
+    expect((await getUser(adm, 'tmod')).status).toBe('active');
+    await dlg.getByRole('button', { name: '취소' }).click();
+  });
+
+  test('[BH-settings-017][BH-settings-018][BH-settings-012][N-06] 인수자가 결재선에 있으면 거절(문서 ID) → 다른 인수자로 실제 인계 · 외부 계정 중지 · 내부 계정은 사업 연결만 해제 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    const name = 'E2E 인계 사업';
+    const pj = await makeProject(name, ['ERP']);
+    await patchUser('tmod', { projectId: pj });
+    await patchUser('tdatmp', { projectId: pj });
+    const doc = pjDoc; // 앞 시험의 tmod 진행 중 신청(사업을 옮겨도 신청자 기준으로 따라온다)
+    expect(doc).toBeTruthy();
+    await open(page, auth, 'tadm', '/settings#org');
+    await pjRow(page, name).getByRole('button', { name: '사업 종료…' }).click();
+    const dlg = page.getByRole('dialog', { name: `사업 종료 — ${name}` });
+    await expect(dlg).toContainText('중지할 외부 계정 1명');
+    await expect(dlg).toContainText('내부 계정 1명(시험 DA(임시 비밀번호))은 중지하지 않고 사업 연결만 풉니다.');
+    await expect(dlg).toContainText(`진행 중 신청 1건 — ${doc}`);
+    // 인수자가 그 문서의 결재선(DA)에 있으면 거절 — BH-settings-017
+    await dlg.getByLabel('인수자').selectOption('tmulti');
+    await dlg.getByRole('button', { name: '인계하고 계정 일괄 중지' }).click();
+    await expect(toast(page, `인수자가 결재선에 있는 문서가 있습니다(${doc}) — 신청자가 되면 직무 분리가 깨집니다. 다른 인수자를 고르세요`)).toBeVisible();
+    expect((await getUser(adm, 'tmod')).status).toBe('active');
+    // 결재선에 없는 내부 모델러로 — 실제 인계(BH-settings-018)
+    await dlg.getByLabel('인수자').selectOption('tmodin');
+    await dlg.getByRole('button', { name: '인계하고 계정 일괄 중지' }).click();
+    await expect(toast(page, `${name}: 계정 1명을 중지했습니다 · 인계 1건 · 감사 로그에 기록`)).toBeVisible();
+    await expect(dlg).toBeHidden();
+    // 진행 중 신청은 인수자 것으로(이력 ‘인계’) — 인수자가 자기 신청으로 연다
+    const heir = await apiAs(baseURL!, 'tmodin');
+    const moved = await heir.get(`/api/v1/approvals/${doc}`);
+    expect(moved.status(), await moved.text()).toBe(200);
+    expect(((await moved.json()) as { req: string }).req).toBe('tmodin');
+    await heir.dispose();
+    const out = await getUser(adm, 'tmod');
+    expect(out.status).toBe('stopped');
+    const inner = await getUser(adm, 'tdatmp');
+    expect(inner.status).toBe('active');
+    expect(inner.projectId ?? null).toBeNull();
+    expect(await auditActs(adm)).toContain('사업 종료 — 계정 일괄 중지');
+    // 끝난 사업은 계정 양식에서 빠진다
+    await page.goto('/settings#users');
+    await page.getByRole('button', { name: '사용자 등록' }).click();
+    await expect(page.getByLabel('사업').locator('option')).not.toContainText([name]);
   });
 
   // 목업 settings.html 746 · 744줄의 감사 이름 — 서버(T-P4-102)는 지금 ‘관리 변경 확인 — 적용’ · ‘관리 변경 거절’로 남긴다(서버 결함으로 보고).

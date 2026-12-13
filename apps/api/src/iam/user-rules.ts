@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { ACCT_KIND, ALL_SYSTEMS, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
-import { canUser } from '@neodb/rules';
+import { canUser, highRoleGate, type GrantR, type HighGateR, type OwnerStandingR } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { FIELD_LABEL, defaultViewScope, type UserState } from './user-input.js';
 
@@ -31,6 +31,18 @@ export type ConflictReason = (typeof CONFLICT_REASONS)[number];
  */
 export { highRoleGate, countsAsActiveOwner } from '@neodb/rules';
 export type { HighGateR as HighGate, OwnerStandingR as OwnerStanding } from '@neodb/rules';
+
+/**
+ * 높은 역할 판정의 한 입구(D-137 · TP4104-02) — 영향 조회(org role-impact) · 등록 · 수정이 모두 이것으로 판단한다.
+ * 대상의 ‘변경 후’ 상태 · 기한으로 첫 기관 담당자(boot)를 가린다: untilChange = 이번에 저장할 기한(undefined = 바꾸지 않음 → until).
+ */
+export function gateAfterChange(
+  prev: GrantR | null,
+  next: GrantR,
+  o: { activeOwners: number; today: string; status: OwnerStandingR['status']; until: string | null; untilChange?: string | null },
+): HighGateR {
+  return highRoleGate(prev, next, { activeOwners: o.activeOwners, targetAfter: { status: o.status, until: o.untilChange !== undefined ? o.untilChange : o.until }, today: o.today });
+}
 
 /** 잠근 뒤 DB에서 다시 읽은 실행자 — sess_rev · lock_until은 판정에만 쓰고 어디에도 내보내지 않는다 */
 export type FreshActor = Actor & { sessRev: number; lockUntil: Date | null };

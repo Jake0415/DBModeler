@@ -6358,6 +6358,10 @@ export type RoleImpactRequest = {
     roles: Array<Role>;
     systems: Array<string>;
     /**
+     * 저장할 사용 기한(D-137) — 저장과 같은 변경 후 기한으로 첫 기관 담당자를 판단. 없으면 지금 기한
+     */
+    until?: string | null;
+    /**
      * null = 새 계정
      */
     userId: string | null;

@@ -120,13 +120,18 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const projectsQ = useProjects();
   const reqsQ = useUserAdminRequests(!isNew);
   /** 저장 전 영향 띠(목업 692 ~ 699줄) — 사유는 화면에서만 받는다(계약에 칸이 없음 — F-1374) */
-  const [preview, setPreview] = useState<{ imp: RoleImpact; why: string; bad: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ imp: RoleImpact; why: string; bad: boolean; key: string } | null>(null);
   /** 확인할 기관 담당자가 없음(목업 684줄 · 409 no_confirmer) */
   const [noConf, setNoConf] = useState(false);
   /** 이번 저장에 쓴 영향(확인 요청 알림 문구) */
   const lastImp = useRef<RoleImpact | null>(null);
   // 양식이 바뀌면 띠는 옛 값이므로 지운다
   const formKey = JSON.stringify(form);
+  /** 지금 양식(영향 보기 응답이 왔을 때 요청 당시 양식과 같은지 — BH-settings-106 · TP4104-03) */
+  const liveForm = useRef(formKey);
+  useLayoutEffect(() => {
+    liveForm.current = formKey;
+  });
   const [seenForm, setSeenForm] = useState(formKey);
   if (formKey !== seenForm) {
     setSeenForm(formKey);
@@ -233,14 +238,17 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     if (!approved) {
       lastImp.current = null;
       if (needsImpact(user, form, self)) {
+        const asked = formKey;
         const r = await call(() => orgApi.roleImpact(api, impactBody(user, form)));
         if (!alive.current) return;
+        // 묻는 사이 양식이 바뀌었으면 옛 양식의 영향 — 버린다(띠 · 확인자 없음 · 저장 모두 하지 않음)
+        if (liveForm.current !== asked) return;
         if (!r?.ok) return fail(r, isNew ? 'create' : 'save');
         const imp = r.data;
         lastImp.current = imp;
         if (imp.gate === 'confirm' && imp.confirmers === 0) return setNoConf(true);
         if (showImpact(user, form, imp)) {
-          setPreview({ imp, why: '', bad: false });
+          setPreview({ imp, why: '', bad: false, key: asked });
           focusNext.current = impactWhy(imp) ? '#pv-why' : '#pv-yes';
           return;
         }
@@ -251,6 +259,11 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   /** 띠의 [이대로 저장] — 사유가 필요한데 비었으면 칸을 빨갛게 + 포커스(목업 704줄) */
   const onYes = () => {
     if (!preview) return;
+    // 띠가 본 양식과 지금 양식이 다르면 저장하지 않는다(BH-settings-106) — 다시 [저장]으로 새 영향을 본다
+    if (preview.key !== formKey) {
+      setPreview(null);
+      return;
+    }
     if (impactWhy(preview.imp) && !preview.why.trim()) {
       setPreview({ ...preview, bad: true });
       focusNext.current = '#pv-why';

@@ -29,7 +29,7 @@ import {
 import {
   actorRecheck,
   describeUserChange,
-  highRoleGate,
+  gateAfterChange,
   leavesNoAdmin,
   selfProtectedChange,
   tempPassword,
@@ -239,7 +239,7 @@ export class UsersService {
       await this.checkProject(tx, input.projectId, null, '등록');
       await this.checkAreas(tx, input); // 입력 검사(400)는 높은 역할 판정(409)보다 먼저 — 목업 problems() → gateHigh
       const today = todayStr();
-      const gate = highRoleGate(null, input, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: 'active', until: input.until }, today });
+      const gate = gateAfterChange(null, input, { activeOwners: await this.activeOwnerCount(tx, today), status: 'active', until: input.until, today });
       // 높은 역할(기관 담당자 확인 필요)은 빼고 저장하고 그 부분은 확인 요청으로(T-P4-102 — D-017 임시 409 대체)
       const save = gate.kind === 'confirm' ? gate.applyNow : { roles: input.roles, systems: input.systems, areas: input.areas };
       await tx.insert(U).values({
@@ -280,7 +280,7 @@ export class UsersService {
       if (projChg) await this.checkProject(tx, patch.projectId, cur.projectId, '저장');
       const areaNames = await this.checkAreas(tx, want, prev.areas);
       const today = todayStr();
-      const gate = highRoleGate(prev, want, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: cur.status, until: want.until }, today });
+      const gate = gateAfterChange(prev, want, { activeOwners: await this.activeOwnerCount(tx, today), status: cur.status, until: want.until, today });
       // 높은 역할 부여 · 담당 넓히기는 빼고 저장(applyNow) — 그 부분은 기관 담당자 확인 요청으로(T-P4-102)
       // ‘전체’로 넓히는 요청이면 rules applyNow.systems가 비므로 지금 담당을 그대로 둔다(확인 전 담당을 잃지 않게)
       if (gate.kind === 'confirm' && gate.systems.includes(ALL_SYSTEMS)) gate.applyNow.systems = [...prev.systems];

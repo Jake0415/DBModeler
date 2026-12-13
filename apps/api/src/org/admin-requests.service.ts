@@ -10,7 +10,6 @@ import {
   applyPolicyLoosen,
   canUser,
   countsAsActiveOwner,
-  highRoleGate,
   permOf,
   profileWithdrawCheck,
   roleChangeImpact,
@@ -26,6 +25,7 @@ import { SessionService, todayStr } from '../auth/session.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { IAM_USERS_LOCK_KEY } from '../iam/users.service.js';
+import { gateAfterChange } from '../iam/user-rules.js';
 import { isUuid, pageCursor, parseEnumQuery, parsePage, parseRejectBody, parseRev, parseRoleImpact } from './org-input.js';
 import {
   AR,
@@ -339,7 +339,8 @@ export class AdminRequestsService {
     const impact = roleChangeImpact(ctx, u ?? null, next, docs);
     const today = todayStr();
     const activeOwners = [...users.values()].filter((x) => x.roles.includes('owner') && countsAsActiveOwner({ status: x.status, until: x.until ?? null }, today)).length;
-    const gate = highRoleGate(u ? { roles: u.roles, systems: u.systems, areas: u.areas ?? [] } : null, next, { activeOwners, targetAfter: { status: u?.status ?? 'active', until: u?.until ?? null }, today });
+    // 저장(users.service update · create)과 같은 판정 — 변경 후 기한(p.until)으로(D-137)
+    const gate = gateAfterChange(u ? { roles: u.roles, systems: u.systems, areas: u.areas ?? [] } : null, next, { activeOwners, status: u?.status ?? 'active', until: u?.until ?? null, ...(p.until !== undefined ? { untilChange: p.until } : {}), today });
     const confirmers = adminConfirmersOf(ctx, { kind: gate.kind === 'confirm' ? gate.reqKind : 'role_grant', status: 'wait', requester: me.id, target: p.userId ?? '\u0000new' }).length;
     return {
       ...impact,
