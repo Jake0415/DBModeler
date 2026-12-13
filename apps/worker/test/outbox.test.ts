@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPICS, outboxRetryDelaySec } from '@neodb/domain';
-import { OUTBOX_DISPATCH, OUTBOX_LIMITS, createOutboxDispatchJob, outboxNextDelaySec } from '../src/jobs/outbox.js';
+import { OUTBOX_DISPATCH, OUTBOX_HELD_TOPICS, OUTBOX_LIMITS, createOutboxDispatchJob, dispatchOutbox, outboxNextDelaySec } from '../src/jobs/outbox.js';
 import { productionJobs, productionRegistry } from '../src/jobs/index.js';
 import { queueOptions } from '../src/jobs/registry.js';
 
@@ -25,6 +25,28 @@ describe('outbox.dispatch 정의', () => {
   it('[ARCH-13.5] 제품 등록표에 outbox.dispatch가 있다(topic 처리기는 intake.read · dict.applied · appr.notify — 나머지는 전달 표시만)', () => {
     expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch']);
     expect(productionRegistry().get('outbox.dispatch')).toBeDefined();
+  });
+});
+
+describe('처리기가 아직 없는 topic(T-P4-301 auth.break_glass · org.admin_request — 처리기는 T-P4-302 · 303)', () => {
+  const fakePool = () => {
+    const calls: { sql: string; params?: unknown[] }[] = [];
+    const client = { query: async (sql: string, params?: unknown[]) => { calls.push({ sql, params }); return { rows: [] }; }, release: () => {} };
+    return { calls, pool: { connect: async () => client } as never };
+  };
+  it('[ARCH-13.5] 처리기가 없으면 가져오지 않고 그대로 둔다(전달 표시 · 실패 처리 없이 다음 전달로)', async () => {
+    expect([...OUTBOX_HELD_TOPICS]).toEqual(['auth.break_glass', 'org.admin_request']);
+    for (const t of OUTBOX_HELD_TOPICS) expect(OUTBOX_TOPICS).toContain(t);
+    const { calls, pool } = fakePool();
+    await dispatchOutbox(pool, { handlers: {} });
+    const pick = calls.find((c) => c.sql.includes('FOR UPDATE SKIP LOCKED'))!;
+    expect(pick.sql).toContain('NOT (topic = ANY($2::text[]))');
+    expect(pick.params).toEqual([OUTBOX_LIMITS.batch, ['auth.break_glass', 'org.admin_request']]);
+  });
+  it('[ARCH-13.5] 처리기를 넘기면 그 topic은 보통처럼 가져간다', async () => {
+    const { calls, pool } = fakePool();
+    await dispatchOutbox(pool, { handlers: { 'auth.break_glass': async () => {} } });
+    expect(calls.find((c) => c.sql.includes('FOR UPDATE SKIP LOCKED'))!.params).toEqual([OUTBOX_LIMITS.batch, ['org.admin_request']]);
   });
 });
 
