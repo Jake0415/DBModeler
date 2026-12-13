@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
-import { useApi, useMeData, useToday } from '../../context';
+import { useApi, useApprToday, useMeData, useToday } from '../../context';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect, withFrom } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
@@ -154,6 +154,8 @@ export function ApprovalsPage() {
   const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
+  // 머문 일 · 기한 넘김 · 오래된 순 정렬만 KST 결재 날짜(기관 집계와 같은 경계) — 권한 판정은 공용 오늘(TP4107-R05)
+  const apprDay = useApprToday();
   const toast = useToast();
   const loc = useLocation();
   const nav = useNavigate();
@@ -225,7 +227,7 @@ export function ApprovalsPage() {
   // L-9: 대기함만 첫 문서를 자동으로 연다 — 처음 열 때 · 대기함 버튼을 누를 때
   // wait = 상자를 바꾸는 중(버튼 · 막다른 곳) — 주소가 그 상자로 바뀔 때까지 기다린다. 막다른 곳 버튼은 대기함이 아니어도 첫 문서를 연다(BH-approvals-043)
   const autoPick = useRef<{ box: Box; wait: boolean } | null>({ box: 'queue', wait: false });
-  const rows = useMemo(() => sortDocs(filterDocs(src.data?.items ?? [], st), today), [src.data, st.q, st.type, st.step, today]); // 거르기 조건이 바뀔 때만 다시 센다
+  const rows = useMemo(() => sortDocs(filterDocs(src.data?.items ?? [], st), apprDay), [src.data, st.q, st.type, st.step, apprDay]); // 거르기 조건이 바뀔 때만 다시 센다
   useEffect(() => {
     const a = autoPick.current;
     if (!a || !src.data) return;
@@ -487,7 +489,7 @@ export function ApprovalsPage() {
       if (bt) acts.push({ label: '반영본 내려받기', fn: () => void downloadApplied(bt) });
       if (st.box === 'queue' && kind !== 'withdraw') {
         const fresh = qc.getQueryData<BoxList>(apprKeys.box(me.id, 'queue'));
-        const L = sortDocs(filterDocs((fresh?.items ?? []).filter((x) => x.id !== d.id), st), today);
+        const L = sortDocs(filterDocs((fresh?.items ?? []).filter((x) => x.id !== d.id), st), apprDay);
         const left = (fresh?.items ?? []).filter((x) => x.id !== d.id).length;
         const next = L[0];
         const tail = next ? `다음 문서(${next.id})를 열었습니다` : left ? `필터에 맞는 대기 문서가 없습니다 · 남은 대기 ${left}건` : '대기함을 모두 처리했습니다';
@@ -835,7 +837,7 @@ export function ApprovalsPage() {
                     </td>
                   </tr>
                 ) : !listQ.data ? null : rows.length ? (
-                  rows.map((d) => <Row key={d.id} d={d} sel={st.sel === d.id} meId={me.id} today={today} onPick={() => choose(d.id)} onKey={(e) => onRowKey(e, d.id)} />)
+                  rows.map((d) => <Row key={d.id} d={d} sel={st.sel === d.id} meId={me.id} today={apprDay} onPick={() => choose(d.id)} onKey={(e) => onRowKey(e, d.id)} />)
                 ) : (
                   <tr className={`er ${empty.kind}`}>
                     <td colSpan={COLS} style={{ padding: '16px 12px' }} className="caption muted">
@@ -866,6 +868,7 @@ export function ApprovalsPage() {
               onRetry={() => void docQ.refetch()}
               me={me}
               today={today}
+              apprDay={apprDay}
               hq={hq}
               marks={marks}
               keep={keep}

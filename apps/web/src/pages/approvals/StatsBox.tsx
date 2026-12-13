@@ -112,7 +112,8 @@ function Cards({ s, meId, onDoc }: { s: ApprovalStats; meId: string; onDoc: (id:
             <>
               <div className="st-sub">가장 오래 기다린 문서</div>
               <ul className="st-old">
-                {s.oldest.map((d) => (
+                {/* 목업 approvals.html 308줄 앞 4건 — 집계는 홈 ‘오래 머무는 결재’용으로 5건까지 준다(TP4107-02) */}
+                {s.oldest.slice(0, 4).map((d) => (
                   <li key={d.id}>
                     <Link
                       className="mono"
