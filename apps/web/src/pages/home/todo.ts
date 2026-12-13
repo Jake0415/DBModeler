@@ -160,8 +160,12 @@ export interface OrgLateDoc {
   step?: ApprovalStep;
 }
 
-/** 내 결재 · 기한 넘김(목업 211 ~ 222줄) — 내 차례 먼저, 기한 넘김 먼저 · 오래된 순, 최대 5줄 */
-export function apprRows(queue: readonly ApprovalSummary[], org: readonly OrgLateDoc[], today: string): { rows: ApprRow[]; rest: number; late: number } {
+/**
+ * 내 결재 · 기한 넘김(목업 211 ~ 222줄) — 내 차례 먼저, 기한 넘김 먼저 · 오래된 순, 최대 5줄.
+ * org = 화면에 쓸 기관 전체 기한 넘김(집계 oldest 상위 5 가운데 넘긴 것), orgTotal = 볼 수 있는 기한 넘김 전체 수(집계 late — 내 차례 기한 넘김 포함).
+ * 머리 건수 · 나머지는 전체 수로 센다(TP4107-02): 기관 전체만 = 전체 − 내 차례 기한 넘김(화면 org보다 작지 않게)
+ */
+export function apprRows(queue: readonly ApprovalSummary[], org: readonly OrgLateDoc[], today: string, orgTotal = 0): { rows: ApprRow[]; rest: number; late: number } {
   const qq = queue
     .map((d): ApprRow => ({ id: d.id, title: d.title, who: '내 차례', age: docAge(d, today) ?? 0, late: docLate(d, today) }))
     .sort((a, b) => Number(b.late) - Number(a.late) || b.age - a.age);
@@ -171,7 +175,9 @@ export function apprRows(queue: readonly ApprovalSummary[], org: readonly OrgLat
     .map((d): ApprRow => ({ id: d.id, title: d.title, who: d.step ? `${STEP_NAME[d.step]} · 기관 전체` : '기관 전체', age: d.days, late: true }))
     .sort((a, b) => b.age - a.age);
   const rows = qq.slice(0, 5).concat(oo.slice(0, Math.max(0, 5 - Math.min(5, qq.length))));
-  return { rows, rest: qq.length + oo.length - rows.length, late: qq.filter((r) => r.late).length + oo.length };
+  const qLate = qq.filter((r) => r.late).length;
+  const orgOnly = Math.max(oo.length, orgTotal - qLate);
+  return { rows, rest: qq.length + orgOnly - rows.length, late: qLate + orgOnly };
 }
 
 /** 내 신청(목업 180 ~ 186줄) — 끝나지 않은 것(보완 필요 먼저) · 완료 */

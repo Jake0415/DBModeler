@@ -144,3 +144,35 @@ describe('[BH-home-016] 결재 공백 — rules lineGaps', () => {
     expect(userToActor(userItem({ id: 'x', until: '2026-12-31', viewScope: 'org' }))).toMatchObject({ until: '2026-12-31', viewScope: 'org' });
   });
 });
+
+describe('[TP4107-01] 머문 일 · 기한 — 현재 단계 진입(stepAt) 기준(rules stepEnteredAt · 목업 app.js docAge 2705줄)', () => {
+  // 오래전 신청 + 오늘 최종 승인 단계 진입
+  const fresh = sum({ id: 'f1', step: 'final', createdAt: '2026-10-01T01:00:00.000Z', stepAt: '2026-12-03T00:30:00.000Z' });
+  it('기한 넘김 아님 — 오늘 할 일 · 긴급 배너 · 내 결재 · 결재 흐름이 같은 값(0일)', () => {
+    const [r] = todoRows({ today: T, roles: ['owner'], until: null, queue: [fresh] });
+    expect(r).toEqual({ w: 100, t: '결재 대기 · 내 차례', n: 1, old: 0, go: ['결재함', '/approvals?box=queue'] });
+    expect(urgentOf({ today: T, roles: ['owner'], queue: [fresh] })).toBeNull();
+    expect(apprRows([fresh], [], T)).toEqual({ rows: [{ id: 'f1', title: '제목 f1', who: '내 차례', age: 0, late: false }], rest: 0, late: 0 });
+    expect(flowBars([fresh], T, 3)).toMatchObject({ bars: [{ l: 'DA 승인 대기', n: 0 }, { l: '최종 승인 대기', n: 1, a: 0 }, { l: '완료' }, { l: '반려·회수' }], worst: null });
+  });
+  it('stepAt이 기한을 넘겼으면 신청일이 최근이어도(같은 날 신청 · 진입) 넘김 — stepAt 없으면 신청일', () => {
+    const old = sum({ id: 'o1', step: 'final', createdAt: '2026-11-29T01:00:00.000Z', stepAt: '2026-11-29T02:00:00.000Z' });
+    expect(urgentOf({ today: T, roles: ['owner'], queue: [old] })).toMatchObject({ lead: '기한 넘긴 결재', n: 1 });
+    expect(apprRows([late('x')], [], T).rows[0]).toMatchObject({ age: 5, late: true });
+  });
+});
+
+describe('[TP4107-02][BH-home-043 · 045 · 046] Admin 내 결재 · 기한 넘김 — 머리 · 나머지는 전체 건수', () => {
+  it('볼 수 있는 기한 초과 6건 + 내 차례 0건 → 머리 6 · 5줄 · 나머지 1건', () => {
+    const org = Array.from({ length: 5 }, (_, i) => ({ id: `o${i}`, title: 't', days: 9 - i }));
+    const a = apprRows([], org, T, 6);
+    expect(a.late).toBe(6);
+    expect(a.rows).toHaveLength(5);
+    expect(a.rest).toBe(1);
+  });
+  it('내 차례 기한 넘김 2건이 전체에 들어 있으면 겹쳐 세지 않는다(전체 4 = 내 차례 2 + 기관만 2)', () => {
+    const a = apprRows([late('q1'), late('q2')], [{ id: 'q1', title: 't', days: 5 }, { id: 'o1', title: 't', days: 4 }], T, 4);
+    expect(a).toMatchObject({ late: 4, rest: 1 });
+    expect(a.rows.map((r) => r.id)).toEqual(['q1', 'q2', 'o1']);
+  });
+});

@@ -145,12 +145,15 @@ const dayOf = (iso: string): number => {
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
 };
 const ymdDay = (ymd: string): number => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10));
-/** 머문 일 — 진행 중 문서만(끝나면 null). 계약에 단계 진입 시각이 없어 신청일부터 센다(목업 docAge는 앞 단계 승인부터) */
-export function docAge(d: Pick<ApprovalSummary, 'step' | 'createdAt'>, today: string): number | null {
+/**
+ * 머문 일 — 진행 중 문서만(끝나면 null). 지금 단계에 들어온 시각(stepAt — 서버가 rules stepEnteredAt으로 계산, 결재 집계와 같은 기준)부터 센다.
+ * 목업 app.js docAge(2705줄): DA는 신청부터, 다음 단계는 앞 단계 승인부터(TP4107-01). stepAt이 없는 응답(옛 서버)만 신청일부터
+ */
+export function docAge(d: Pick<ApprovalSummary, 'step' | 'createdAt' | 'stepAt'>, today: string): number | null {
   if (!isLive(d.step)) return null;
-  return Math.max(0, Math.round((ymdDay(today) - dayOf(d.createdAt)) / 864e5));
+  return Math.max(0, Math.round((ymdDay(today) - dayOf(d.stepAt ?? d.createdAt)) / 864e5));
 }
-export const docLate = (d: Pick<ApprovalSummary, 'step' | 'createdAt'>, today: string): boolean => (docAge(d, today) ?? -1) >= SLA_DAYS;
+export const docLate = (d: Pick<ApprovalSummary, 'step' | 'createdAt' | 'stepAt'>, today: string): boolean => (docAge(d, today) ?? -1) >= SLA_DAYS;
 export const nameOfReq = (d: Pick<ApprovalSummary, 'req' | 'reqName'>): string => d.reqName || d.req;
 
 export interface Filters {

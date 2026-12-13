@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { Role } from '@neodb/domain';
@@ -401,6 +401,21 @@ describe('통합: 결재 API(T-P2-202)', () => {
       expect((await histOf(d.id)).map((h) => [h.act, h.step, h.who])).toEqual([['submit', 'da', 'tmod'], ['approve', 'da', 'tda'], ['approve', 'final', 'town']]);
       // 끝난 문서에 다시 승인 → 409 CONFLICT_STATE(rev 맞음)
       expect((await act('town2', d.id, 'approve', 3)).body).toMatchObject({ code: 'CONFLICT_STATE' });
+    });
+
+    it('[TP4107-01][MD-37] 목록 stepAt — 첫 단계는 신청 시각, 앞 단계 승인 뒤에는 그 승인 시각(오래전 신청이어도) · 끝난 문서는 칸 없음', async () => {
+      const d = await submit('tmod', [word('진입단어')]);
+      await pg.owner.db.update(D).set({ createdAt: sql`'2026-01-05T00:00:00Z'::timestamptz` } as never).where(eq(D.id, d.id));
+      const row = async (who: string, box: string) => ((await req('GET', `/approvals?box=${box}&limit=200`, { who })).body.items as J[]).find((x) => x.id === d.id)!;
+      expect(await row('tda', 'queue')).toMatchObject({ step: 'da', createdAt: '2026-01-05T00:00:00.000Z', stepAt: '2026-01-05T00:00:00.000Z' });
+      expect((await act('tda', d.id, 'approve', 1, { step: 'da' })).status).toBe(200);
+      const at = (await pg.db.select({ at: H.at }).from(H).where(and(eq(H.docId, d.id), eq(H.act, 'approve'))))[0]!.at.toISOString();
+      const fin = await row('town', 'queue');
+      expect(fin).toMatchObject({ step: 'final', createdAt: '2026-01-05T00:00:00.000Z', stepAt: at });
+      expect(Date.parse(fin.stepAt as string)).toBeGreaterThan(Date.parse('2026-12-01T00:00:00Z'));
+      expect(((await req('GET', `/approvals/${encodeURIComponent(d.id)}`, { who: 'town' })).body as J).stepAt).toBe(at);
+      expect((await act('town', d.id, 'approve', 2)).status).toBe(200);
+      expect(await row('tmod', 'mine')).not.toHaveProperty('stepAt');
     });
 
     it('[MD-20] 판정 순서 — rev 어긋남 409 STALE → 단계 다름 409 STATE → 결재선 밖 404 · 볼 수 있지만 처리 못함 403', async () => {

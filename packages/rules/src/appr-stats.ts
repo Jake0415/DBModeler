@@ -73,11 +73,18 @@ export function apprStatsFrom(period: ApprStatsPeriod, now: Date): Date | null {
 
 const isLive = (d: ApprStatDoc) => d.step === 'da' || d.step === 'biz' || d.step === 'final';
 
+/**
+ * 지금 단계에 들어온 시각(ISO) — 앞 단계의 마지막 승인, 앞 단계가 없으면(첫 단계) 신청 시각. 목업 app.js docAge(2705줄)와 같은 기준.
+ * hist는 apprLiveHist로 되돌린 결정을 뺀 것. 결재 집계 · 목록 ApprovalSummary.stepAt(BE)이 이 함수 하나를 쓴다(TP4107-01, D-139).
+ */
+export function stepEnteredAt(d: { line: readonly LineStep[]; step: Step; createdAt: string; hist: ReadonlyArray<{ step: Step; act: string; at: string }> }): string {
+  const prev = d.line[d.line.indexOf(d.step as LineStep) - 1];
+  return (prev ? d.hist.filter((h) => h.step === prev && h.act === 'approve').at(-1)?.at : undefined) ?? d.createdAt;
+}
+
 /** 지금 단계에서 기다린 날 — 앞 단계 승인(없으면 신청)부터 */
 function ageDays(d: ApprStatDoc, now: Date): number {
-  const prev = d.line[d.line.indexOf(d.step as LineStep) - 1];
-  const at = prev ? d.hist.filter((h) => h.step === prev && h.act === 'approve').at(-1)?.at : undefined;
-  return Math.max(0, dayNo(now.getTime()) - dayNo(Date.parse(at ?? d.createdAt)));
+  return Math.max(0, dayNo(now.getTime()) - dayNo(Date.parse(stepEnteredAt(d))));
 }
 
 export function apprStats(docs: readonly ApprStatDoc[], o: { period: ApprStatsPeriod; type: DocType | ''; now: Date; slaDays: number }): ApprStats {
@@ -130,7 +137,7 @@ export function apprStats(docs: readonly ApprStatDoc[], o: { period: ApprStatsPe
     ended: times.length,
     slaDays: o.slaDays,
     waiting: steps.map((step) => { const xs = live.filter((x) => x.d.step === step); return { step, n: xs.length, late: xs.filter((x) => x.late).length }; }),
-    oldest: [...live].sort((a, b) => b.days - a.days).slice(0, 4).map((x) => ({ id: x.d.id, title: x.d.title, days: x.days, late: x.late })),
+    oldest: [...live].sort((a, b) => b.days - a.days).slice(0, 5).map((x) => ({ id: x.d.id, title: x.d.title, days: x.days, late: x.late })),
     reasons: [...reasons].map(([text, r]) => ({ text, kinds: [...r.kinds].sort(), n: r.n })).sort((a, b) => b.n - a.n).slice(0, 5),
     requesters: [...byReq].map(([id, xs]) => ({ id, name: xs[0]!.reqName, n: xs.length, ...count(xs) })).sort((a, b) => b.n - a.n || (a.id < b.id ? -1 : 1)),
   };

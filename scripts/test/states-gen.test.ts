@@ -162,7 +162,9 @@ describe('목업 상태 시험 생성', () => {
       expect(p2).toContain('"ids":{}');
       expect(p2).toContain('mockData');
       expect(activePhases.has('P3')).toBe(false);
-      expect(renderStateSpec(row('MS-home-1'), ['tmulti'])).toMatch(/^test\.fixme\(/);
+      // 뒤 단계(P4) 상태는 배정 작업이 병합되기 전 fixme — MS-home은 T-P4-107(TP4107-05)로 실행, MS-mypage는 아직 fixme
+      expect(renderStateSpec(row('MS-mypage-1'), ['tmulti'])).toMatch(/^test\.fixme\(/);
+      expect(renderStateSpec(row('MS-home-1'), ['tmulti'])).toMatch(/^test\("/);
       // 준비한 영역 이름은 mock-data.ts와 같은 파일(e2e/states/mock-names.json)
       // P3 배정 상태(D-091 덧붙임 13 — MS-approvals-2 · MS-dictionary-1)는 데이터만 미리 준비하고, 배정 P3 작업이 모두 병합되기 전에는 단계 판정으로 fixme(F-970)
       for (const id of Object.keys(mockIds)) {
@@ -248,8 +250,8 @@ describe('목업 상태 시험 생성', () => {
     }
     const activeCount = msRows.filter(isActive).reduce((n: number, row: { id: string }) => n + roles[row.id].length, 0);
     // P1 9 + P2 23 + 병합된 P3 23(MS-dictionary-1 2 + T-P3-116에서 풀린 14 + T-P3-303 MS-domain-groups 2 + T-P3-304 MS-rules 2 + T-P3-403 MS-datatypes 3) 실행(T-P2-G6F13 · G6F34 · F-970), 나머지 뒤 단계 fixme
-    // + T-P3-604 MS-std-common 1 + T-P3-603 MS-term-wizard 2(F-238 — T-P3-054)
-    expect(activeCount).toBe(58);
+    // + T-P3-604 MS-std-common 1 + T-P3-603 MS-term-wizard 2(F-238 — T-P3-054) + T-P4-107 MS-home 3(TP4107-05)
+    expect(activeCount).toBe(61);
     expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(84 - activeCount);
     for (const row of msRows) {
       for (const account of roles[row.id]) {

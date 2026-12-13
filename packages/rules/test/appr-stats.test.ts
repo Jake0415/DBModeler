@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apprStats, apprStatsFrom, type ApprStatDoc } from '@neodb/rules';
+import { apprStats, apprStatsFrom, stepEnteredAt, type ApprStatDoc } from '@neodb/rules';
 
 // T-P3-701 결재함 집계(MD-37 · DX-21) — 목업 approvals.html 275 ~ 336 drawStats · app.js 2703 ~ 2705 docAge · docLate.
 const NOW = new Date('2026-12-11T03:00:00Z'); // 금요일 12:00 KST
@@ -48,7 +48,17 @@ describe('[MD-37] 신청 · 결재 집계', () => {
     expect(s.waiting).toEqual([{ step: 'da', n: 1, late: 1 }, { step: 'final', n: 1, late: 0 }]);
     expect(s.oldest.map((x) => [x.days, x.late])).toEqual([[10, true], [1, false]]);
     expect(run([doc({ type: 'model', line: ['da', 'biz', 'final'] })]).waiting.map((w) => w.step)).toEqual(['da', 'biz', 'final']);
-    expect(run(Array.from({ length: 6 }, () => doc())).oldest).toHaveLength(4);
+    expect(run(Array.from({ length: 6 }, () => doc())).oldest).toHaveLength(5); // 홈 ‘오래 머무는 결재’ 상위 5(목업 home.html 201줄, TP4107-02) — 결재함 집계 화면은 앞 4건만 쓴다
+  });
+
+  it('[MD-37][TP4107-01] 단계 진입 시각 — 앞 단계의 마지막 승인, 첫 단계면 신청 시각', () => {
+    const created = '2026-11-01T00:00:00Z';
+    expect(stepEnteredAt(doc({ createdAt: created }))).toBe(created);
+    const fin = doc({ step: 'final', createdAt: created, hist: [{ step: 'da', act: 'approve', at: '2026-11-02T00:00:00Z', why: '' }, { step: 'final', act: 'reject', at: '2026-11-05T00:00:00Z', why: '' }, { step: 'da', act: 'approve', at: '2026-12-11T01:00:00Z', why: '' }] });
+    expect(stepEnteredAt(fin)).toBe('2026-12-11T01:00:00Z');
+    expect(stepEnteredAt(doc({ step: 'biz', line: ['da', 'biz', 'final'], createdAt: created, hist: [{ step: 'da', act: 'approve', at: '2026-11-03T00:00:00Z', why: '' }] }))).toBe('2026-11-03T00:00:00Z');
+    // 오래전 신청 + 오늘 최종 승인 단계 진입 → 0일 · 기한 넘김 아님
+    expect(run([fin])).toMatchObject({ late: 0, oldest: [{ days: 0, late: false }] });
   });
 
   it('[MD-37] 반려 사유 상위 5 — 문서 반려 · 항목 반려를 합치고 태그는 글자에서 빼며 빈 사유는 ‘(사유 없음)’', () => {

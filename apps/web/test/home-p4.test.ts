@@ -88,6 +88,7 @@ interface World {
   adminReqs?: AdminRequest[];
   myAdminReqs?: AdminRequest[];
   stats?: ApprovalStats;
+  statsFail?: boolean;
   systems?: Array<{ s: System; areas: Area[] }>;
   cand?: number;
   dictTotal?: number;
@@ -105,7 +106,7 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     if (p === '/api/v1/approvals') return ok({ items: w.boxes?.[u.searchParams.get('box') as 'queue'] ?? [], nextCursor: null });
     if (p === '/api/v1/admin-requests') return ok({ items: w.adminReqs ?? [], nextCursor: null, waitMine: (w.adminReqs ?? []).filter((x) => x.canConfirm).length });
     if (p === '/api/v1/me/admin-requests') return ok({ items: w.myAdminReqs ?? [] });
-    if (p === '/api/v1/approval-stats') return ok(w.stats ?? stats());
+    if (p === '/api/v1/approval-stats') return w.statsFail ? { status: 500, body: { code: 'SERVER_ERROR', message: 'x' } } : ok(w.stats ?? stats());
     if (p === '/api/v1/systems') return ok({ items: (w.systems ?? []).map((x) => x.s), nextCursor: null });
     const m = /^\/api\/v1\/systems\/([^/]+)\/areas$/.exec(p);
     if (m) return ok({ items: (w.systems ?? []).find((x) => x.s.code === m[1])?.areas ?? [], nextCursor: null });
@@ -162,6 +163,35 @@ describe('Admin 오늘 할 일 — BH-home-014 · 015 · 016 · 017 · 053 · 00
     expect(screen.queryByRole('row', { name: /결재 공백/ })).toBeNull();
     expect((await todoCalm())).toContain('기한 넘긴 결재 · 기관 전체 0건');
     expect($('#home > .urgent')).toBeNull();
+  });
+
+  it('[TP4107-02][BH-home-043][BH-home-045][BH-home-046] 볼 수 있는 기한 초과 6건 + 내 차례 0건 → 머리 ‘기한 넘김 6’ · 5줄 · 나머지 1건 · 오래 머무는 결재 5줄', async () => {
+    const oldest = Array.from({ length: 5 }, (_, i) => ({ id: `REQ-2026-020${i}`, title: `늦은 ${i}`, days: 10 - i, late: true }));
+    open(meOf('tadm'), users, { ...world, stats: stats({ late: 6, live: 6, oldest }) });
+    const sec = await screen.findByRole('heading', { name: '내 결재 · 기한 넘김' }).then((h) => h.closest('section')!);
+    await within(sec).findByRole('link', { name: 'REQ-2026-0200' });
+    expect(sec.querySelectorAll('tbody tr')).toHaveLength(5);
+    expect(sec.querySelector('.sec-h')!.textContent).toContain('기한 넘김 6');
+    expect(within(sec).getByRole('link', { name: '나머지 1건 결재함에서 보기' }).getAttribute('href')).toBe('/approvals?box=queue');
+    const stale = $('#stale')!;
+    expect([...stale.querySelectorAll('tbody tr a.mono')].map((a) => a.textContent)).toEqual(oldest.map((o) => o.id));
+  });
+
+  it('[TP4107-06][BH-home-015] 기관 담당자 확인 대기 · 내 신청 — 끝까지 읽는 대기 목록에서 내 신청을 센다(최근 50건 밖이어도)', async () => {
+    open(meOf('tadm'), users, { ...world, adminReqs: [...world.adminReqs!, ar({ id: 'g7', kind: 'role_grant', requester: 'tadm' }), ar({ id: 'g8', kind: 'role_grant', requester: 'u9' })], myAdminReqs: [] });
+    expect(await todoRow(/확인 대기 · 내 신청/)).toEqual(['기관 담당자 확인 대기 · 내 신청', '2', '—', '', '확인 요청']);
+  });
+
+  it('[TP4107-07] 집계를 읽지 못하면 내 결재 섹션은 ‘없습니다’ 대신 기한 넘긴 결재를 읽지 못했다는 안내 — 읽은 내 차례는 그대로', async () => {
+    open(meOf('tadm'), users, { ...world, statsFail: true });
+    const sec = await screen.findByRole('heading', { name: '내 결재 · 기한 넘김' }).then((h) => h.closest('section')!);
+    expect(await within(sec).findByText('기관 전체 기한 넘긴 결재를 불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
+    expect(within(sec).queryByText('내 차례 결재와 기한 넘긴 결재가 없습니다.')).toBeNull();
+    cleanup();
+    open(meOf('tadm'), users, { ...world, statsFail: true, boxes: { queue: [sum({ id: 'REQ-2026-0300', myTurn: true })] } });
+    const sec2 = await screen.findByRole('heading', { name: '내 결재 · 기한 넘김' }).then((h) => h.closest('section')!);
+    await within(sec2).findByRole('link', { name: 'REQ-2026-0300' });
+    expect(within(sec2).getByText('기관 전체 기한 넘긴 결재를 불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
   });
 });
 

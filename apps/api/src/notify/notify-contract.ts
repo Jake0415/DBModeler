@@ -456,7 +456,7 @@ export const NOTIFY_SCHEMAS = {
       },
       "oldest": {
         "type": "array",
-        "maxItems": 4,
+        "maxItems": 5,
         "items": {
           "type": "object",
           "additionalProperties": false,

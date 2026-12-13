@@ -45,6 +45,7 @@ function NotYet() {
 const Busy = () => <div className="ok-line" aria-busy="true" />;
 const Fail = ({ text }: { text: string }) => <div className="ok-line u-danger">{text}</div>;
 const LOAD_FAIL = '불러오지 못했습니다. 화면을 새로 고치세요';
+const ORG_LATE_FAIL = '기관 전체 기한 넘긴 결재를 불러오지 못했습니다. 화면을 새로 고치세요';
 
 function Sec({ id, title, end, className, children }: { id?: string; title: string; end?: ReactNode; className?: string; children?: ReactNode }) {
   return (
@@ -199,8 +200,10 @@ export function HomePage() {
   const queue = useBoxList('queue', canList);
   const mine = useBoxList('mine', canList);
   const allDocs = useBoxList('all', canList && (showStats || auditorOnly));
-  const waitAR = useWaitingAdminRequests(can('admin.confirm') || (isAdmin && canUsers));
-  const myAR = useMyAdminRequests(isAdmin);
+  const waitOn = can('admin.confirm') || (isAdmin && canUsers);
+  const waitAR = useWaitingAdminRequests(waitOn);
+  // Admin ‘기관 담당자 확인 대기 · 내 신청’은 끝까지 읽는 대기 목록에서 센다(TP4107-06) — 대기 목록을 못 부를 때만 내 요청(최근 50건)
+  const myAR = useMyAdminRequests(isAdmin && !waitOn);
   const stats = useApprStats(showStats && (can('appr.da') || can('appr.final') || can('settings')));
   const users = useAllUsers(canUsers);
   const usersFail = useListFailure(users.error);
@@ -229,7 +232,7 @@ export function HomePage() {
       .filter((u) => u.status !== 'stopped')
       .map((u) => ({ name: u.name, d: daysLeft(u.until, today) }))
       .filter((x): x is { name: string; d: number } => x.d !== null && x.d >= 0 && x.d <= 7);
-  const myARs = val(myAR);
+  const myARs = isAdmin && waitOn ? ars : val(myAR);
   if (myARs) input.myAdminWait = myARs.filter((x) => x.status === 'wait' && x.requester === me.id && x.kind !== 'profile').length;
   if (isAdmin && saData && users.data) input.gaps = gapSystems(saData, users.data, today);
   if (isAdmin && st) input.orgLate = { n: st.late, old: st.late ? (st.oldest[0]?.days ?? null) : null, sla: st.slaDays };
@@ -260,8 +263,10 @@ export function HomePage() {
     const body = (() => {
       if (queue.isPending || (isAdmin && stats.isPending)) return { n: 0, el: <Busy /> };
       if (!q) return { n: 0, el: <Fail text={LOAD_FAIL} /> };
-      const a = apprRows(q, orgLateDocs, today);
-      if (!a.rows.length) return { n: 0, el: <div className="ok-line">내 차례 결재와 기한 넘긴 결재가 없습니다.</div> };
+      const a = apprRows(q, orgLateDocs, today, isAdmin && st ? st.late : 0);
+      // Admin 집계를 읽지 못하면 기관 전체 기한 넘김은 모른다 — ‘없습니다’ 대신 안내, 읽은 내 차례는 그대로(TP4107-07)
+      const orgFail = isAdmin && !st && stats.isError ? <Fail text={ORG_LATE_FAIL} /> : null;
+      if (!a.rows.length) return { n: 0, el: orgFail ?? <div className="ok-line">내 차례 결재와 기한 넘긴 결재가 없습니다.</div> };
       return {
         n: a.late,
         el: (
@@ -297,6 +302,7 @@ export function HomePage() {
                 <Link to="/approvals?box=queue">나머지 {a.rest}건 결재함에서 보기</Link>
               </div>
             ) : null}
+            {orgFail}
           </>
         ),
       };

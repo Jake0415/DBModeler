@@ -49,6 +49,28 @@ async function patchUser(adm: APIRequestContext, id: string, data: Record<string
   return ok(r, `${id} 수정`);
 }
 
+test.describe('할 일 0건 — 접힘(BH-home-008)', () => {
+  // 파일 첫 시험 — 시드 TEMPLATE으로 되돌린 직후(결재 문서 없음). 감리(taud)는 할 일이 모두 0건 → 섹션이 한 줄로 접힌다(펼친 표 · ‘문제 없음’ 줄 없음)
+  test('[BH-home-008] 처리할 일이 모두 0건 — 섹션 한 줄 ‘처리할 일이 없습니다’ · 툴팁 ‘문제 없음: …’ · 표 없음', async ({ browser, baseURL }) => {
+    const aud = await api(baseURL!, 'taud');
+    const all = await ok<{ items: Array<{ step: string }> }>(await aud.get('/api/v1/approvals?box=all&limit=200'), '감리 결재함 전체');
+    expect(all.items.filter((d) => d.step === 'done'), '전제 — 끝난 결재 문서 0건').toEqual([]);
+    const mine = await ok<{ items: Array<{ step: string }> }>(await aud.get('/api/v1/approvals?box=mine&limit=200'), '감리 내 신청');
+    expect(mine.items.filter((d) => d.step === 'rejected' || d.step === 'withdrawn'), '전제 — 보완 필요 0건').toEqual([]);
+    const p = await page(browser, baseURL!, 'taud');
+    await openHome(p);
+    const sec = p.locator('#home .sec', { has: p.getByRole('heading', { name: '오늘 할 일' }) });
+    await expect(sec).toHaveClass(/\bcalm\b/);
+    await expect(sec.locator('.end')).toHaveText('처리할 일이 없습니다');
+    const tip = await sec.locator('.end').getAttribute('title');
+    expect(tip).toMatch(/^문제 없음: /);
+    expect(tip).toContain('감리 — 끝난 결재 문서 0건');
+    expect(tip).toContain('감리 — 감사 로그 · 산출물 0건');
+    await expect(sec.locator('table')).toHaveCount(0);
+    await expect(sec.locator('.ok-line')).toHaveCount(0);
+  });
+});
+
 test.describe('Admin · 기관 담당자 할 일', () => {
   test('[BH-home-009][BH-home-015][BH-home-053][BH-home-014][BH-home-016] 높은 역할 부여 · 이름 수정 요청 · 사용 기한 · 결재할 사람 없는 시스템 → Admin 표 · 기관 담당자 확인 요청', async ({ browser, baseURL }) => {
     const adm = await api(baseURL!, 'tadm');
@@ -94,6 +116,17 @@ test.describe('Admin · 기관 담당자 할 일', () => {
     await expect(m.locator('#home')).not.toContainText('7일 안 만료 계정');
     await expect(m.locator('#home')).not.toContainText('결재 공백');
   });
+
+  test('[BH-home-017][BH-home-006] Admin — 볼 수 있는 기한 넘김이 없으면 ‘기한 넘긴 결재 · 기관 전체 0건’은 문제 없음 줄 · 기관 전체 긴급 배너 없음', async ({ browser, baseURL }) => {
+    const adm = await api(baseURL!, 'tadm');
+    const st = await ok<{ late: number }>(await adm.get('/api/v1/approval-stats?period=all'), 'Admin 집계');
+    expect(st.late, '전제 — 서버 시각 기준 기한 넘김 0(오늘 만든 문서뿐)').toBe(0);
+    const p = await page(browser, baseURL!, 'tadm');
+    await openHome(p);
+    await expect(p.locator('#home .ok-line', { hasText: '문제 없음:' })).toContainText('기한 넘긴 결재 · 기관 전체 0건');
+    await expect(todo(p, '기한 넘긴 결재 · 기관 전체')).toHaveCount(0);
+    await expect(p.locator('#home > .urgent', { hasText: '기관 전체' })).toHaveCount(0);
+  });
 });
 
 test.describe('결재 · 내 신청', () => {
@@ -136,6 +169,54 @@ test.describe('결재 · 내 신청', () => {
     expect(fix.slice(2, 4)).toEqual(['—', '반려·회수']);
     const ban = pm.locator('#home > .urgent');
     await expect(ban).toContainText(/보완 필요한 내 신청 \d+건/);
+  });
+
+  test('[BH-home-004][BH-home-038][BH-home-039][BH-home-043] DA — 5일 뒤(브라우저 시계) 내 차례 기한 넘김 · 긴급 배너 · 결재 흐름 평균 · 병목 / 오늘 오래 머무는 결재 상위 5', async ({ browser, baseURL }) => {
+    for (let i = 0; i < 4; i++) await requestDict(baseURL!, `홈 흐름 ${i} ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈흐름${i}${RUN}`, abbr: `H${i}${RUN}` }], 'none');
+    const da = await api(baseURL!, 'tda');
+    type D = { id: string; step: string; myTurn: boolean };
+    const queue = (await ok<{ items: D[] }>(await da.get('/api/v1/approvals?box=queue&limit=200'), 'DA 내 차례')).items.filter((d) => d.myTurn);
+    const all = (await ok<{ items: D[] }>(await da.get('/api/v1/approvals?box=all&limit=200'), 'DA 전체')).items;
+    const st = await ok<{ live: number; late: number; oldest: Array<{ id: string; days: number; late: boolean }> }>(await da.get('/api/v1/approval-stats?period=all'), 'DA 집계');
+    expect(queue.length, '전제 — 내 차례 문서').toBeGreaterThanOrEqual(5);
+    expect(st.live, '전제 — 진행 중 6건 이상(상위 5만 보인다)').toBeGreaterThanOrEqual(6);
+    const n = (s: string) => all.filter((d) => d.step === s).length;
+
+    // BH-home-043 — 오늘(서버 시각): 진행 중 상위 5건 · 단계 · 일수, 기한 넘김 없음
+    const now = await page(browser, baseURL!, 'tda');
+    await openHome(now);
+    const stale = now.locator('#stale');
+    await expect(stale.locator('tbody tr')).toHaveCount(5);
+    expect(await stale.locator('tbody tr a.mono').allTextContents()).toEqual(st.oldest.slice(0, 5).map((o) => o.id));
+    for (const o of st.oldest.slice(0, 5)) await expect(stale.locator('tbody tr', { hasText: o.id }).locator('td').last()).toHaveText(`${o.days}일`);
+    await expect(stale.locator('.badge')).toHaveCount(0);
+    await expect(stale.getByRole('link', { name: '결재함' })).toHaveAttribute('href', '/approvals');
+    // BH-home-038 — 오늘: 막대 건수 · 대기 단계 평균 0.0일, 병목 없음
+    const flow = now.locator('#home .sec', { has: now.getByRole('heading', { name: '결재 흐름' }) });
+    const bar = (p: typeof flow, l: string) => p.locator('.hbar', { has: p.page().locator('span', { hasText: new RegExp(`^${l}$`) }) }).locator('.v');
+    await expect(bar(flow, 'DA 승인 대기')).toHaveText(`${n('da')} · 0.0일`);
+    await expect(bar(flow, '최종 승인 대기')).toHaveText(n('final') ? `${n('final')} · 0.0일` : '0');
+    await expect(bar(flow, '완료')).toHaveText(String(n('done')));
+    await expect(bar(flow, '반려·회수')).toHaveText(String(n('rejected') + n('withdrawn')));
+    await expect(flow.locator('.sec-h')).not.toContainText('병목');
+    await expect(now.locator('#home > .urgent', { hasText: '기한 넘긴 결재' })).toHaveCount(0);
+
+    // 5일 뒤(브라우저 시계 — 오늘 단계에 들어온 문서가 모두 5일째 = 기한 3일 넘김)
+    const later = await page(browser, baseURL!, 'tda');
+    await later.clock.setFixedTime(Date.now() + 5 * 864e5);
+    await openHome(later);
+    // BH-home-004 — 긴급 배너 ‘기한 넘긴 결재 N건’ + [결재함 열기], 배너는 하나
+    const ban = later.locator('#home > .urgent');
+    await expect(ban).toHaveCount(1);
+    await expect(ban).toContainText(`기한 넘긴 결재 ${queue.length}건`);
+    await expect(ban.getByRole('link', { name: '결재함 열기' })).toHaveAttribute('href', '/approvals?box=queue');
+    expect(await cells(later, '결재 대기 · 내 차례')).toEqual(['결재 대기 · 내 차례', String(queue.length), '5일', `기한 넘김 ${queue.length}`, '결재함']);
+    // BH-home-038 · 039 — 평균 5.0일, 가장 느린 대기 단계(DA — 같은 값이면 앞 단계) 막대 강조 + 머리 ‘병목 DA 승인 5.0일’
+    const flow5 = later.locator('#home .sec', { has: later.getByRole('heading', { name: '결재 흐름' }) });
+    await expect(bar(flow5, 'DA 승인 대기')).toHaveText(`${n('da')} · 5.0일`);
+    await expect(flow5.locator('.sec-h .badge')).toHaveText('병목 DA 승인 5.0일');
+    await expect(flow5.locator('.hbar i.hi')).toHaveCount(1);
+    await expect(flow5.locator('.hbar', { has: later.locator('span', { hasText: /^DA 승인 대기$/ }) }).locator('i')).toHaveClass(/\bhi\b/);
   });
 });
 
@@ -190,5 +271,23 @@ test.describe('F-1364 상단 바 기관명', () => {
     await p.getByRole('button', { name: '저장', exact: true }).click();
     await expect(p.locator('#toasts')).toContainText('저장했습니다 — 기관 정보');
     await expect(p.locator('.topbar .org')).toHaveText(name, { timeout: 15_000 });
+  });
+});
+
+// 파일 맨 끝 — 직렬 실행이라 실패하면 뒤 시험이 건너뛰어진다. 결재함 확인 요청 탭(T-P4-106)이 main에 들어온 뒤 통과한다(TP4107-03)
+test.describe('[확인 요청] → 결재함 확인 요청 탭', () => {
+  test('[TP4107-03][BH-home-009][BH-home-015] [확인 요청]을 누르면 결재함 확인 요청 탭 — 실제 요청 행이 보인다(기관 담당자 · Admin)', async ({ browser, baseURL }) => {
+    const adm = await api(baseURL!, 'tadm');
+    const wait = await ok<{ items: Array<{ no: string; kind: string; requester: string; target: string | null }> }>(await adm.get('/api/v1/admin-requests?status=wait&limit=50'), '대기 요청');
+    const req = wait.items.find((x) => x.kind === 'role_grant' && x.requester === 'tadm' && x.target === 'tmodin');
+    expect(req, '앞 시험(Admin · 기관 담당자 할 일)이 만든 높은 역할 부여 요청').toBeTruthy();
+    for (const [id, name] of [['town', '관리 변경 확인 요청'], ['tadm', '기관 담당자 확인 대기 · 내 신청']] as const) {
+      const p = await page(browser, baseURL!, id);
+      await openHome(p);
+      await todo(p, name).getByRole('link', { name: '확인 요청' }).click();
+      await expect(p).toHaveURL(/\/approvals\?box=confirm$/);
+      await expect(p.locator('#boxes button[data-box="confirm"]'), `${id} — 확인 요청 탭`).toHaveAttribute('aria-pressed', 'true');
+      await expect(p.locator(`#ar-rows tr[data-ar="${req!.no}"]`), `${id} — 요청 ${req!.no} 행`).toBeVisible();
+    }
   });
 });

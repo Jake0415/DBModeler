@@ -374,6 +374,10 @@ export type ApprovalDetail = {
      * 지금 단계를 처리할 수 있는 사람 수(목업 approversFor(d, d.step).length — 승인 토스트 ‘업무 담당자 N명에게 알렸습니다’ · ‘최종 승인 담당자 N명’ · 0이면 멈춤 문구, approvals.html 912 · 917줄). 끝난 문서는 null. 사전 · 모델 문서 모두
      */
     stepApprovers?: number | null;
+    /**
+     * 지금 단계에 들어온 시각 — 앞 단계의 마지막 승인(실행 취소한 결정 제외), 첫 단계면 신청 시각. 진행 중 문서(da · biz · final)에만 있다. 머문 일 · 기한 넘김을 이 값부터 센다(목업 app.js docAge 2705줄 · rules stepEnteredAt — 결재 집계와 같은 기준, TP4107-01 · D-139). 선택 칸
+     */
+    stepAt?: string;
     title: string;
     type: ApprovalDocType;
     /**
@@ -811,6 +815,10 @@ export type ApprovalSummary = {
     reqName?: string;
     rev: number;
     step: ApprovalStep;
+    /**
+     * 지금 단계에 들어온 시각 — 앞 단계의 마지막 승인(실행 취소한 결정 제외), 첫 단계면 신청 시각. 진행 중 문서(da · biz · final)에만 있다. 머문 일 · 기한 넘김을 이 값부터 센다(목업 app.js docAge 2705줄 · rules stepEnteredAt — 결재 집계와 같은 기준, TP4107-01 · D-139). 선택 칸
+     */
+    stepAt?: string;
     title: string;
     type: ApprovalDocType;
 };
