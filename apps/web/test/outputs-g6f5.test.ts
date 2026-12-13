@@ -2,7 +2,7 @@
 // 변경 이력 카드 설명(BH-outputs-007) · 범위 ‘업무 영역 · <영역> (테이블 수)’(011) · 테이블 정의서 첫 시트 · ‘테이블 없음’(012) ·
 // 실을 항목이 없을 때 문구(016) · 기준 버전이 없을 때 알림(020) · 고를 기준이 없는 열람 제한 안내(009).
 import { describe, expect, it } from 'vitest';
-import { NO_ROWS, NO_VER, chgDescOf, ddlCardHref, exportBasisOf, goRefusedOf, hiddenNoteOf, scopeAreaLabel, sheetHeadOf, sheetIdOf, snapChangedOf, snapValueOf, verOptionsOf } from '../src/pages/outputs/outputsRules';
+import { NO_ROWS, NO_VER, chgDescOf, confDocOf, ddlCardHref, exportBasisOf, goRefusedOf, hiddenNoteOf, scopeAreaLabel, sheetHeadOf, sheetIdOf, snapChangedOf, snapValueOf, verOptionsOf } from '../src/pages/outputs/outputsRules';
 
 const ents = [
   { entityId: 'e1', name: '고객', phys: 'CUST_M' },
@@ -66,6 +66,22 @@ describe('산출물 규칙 — G6F5', () => {
     // 이전 확정본 기준 · DDL 링크
     expect(exportBasisOf('ver:1', 2)).toEqual({ basis: 'confirmed', ver: 1 });
     expect(ddlCardHref('A1', 'ver:1', 2)).toBe('/ddl?area=A1&ver=1');
+  });
+  it('[BH-outputs-006] DDL 카드 — 결재 문서가 있는 확정본은 &snap=<문서>, 문서 기록 없음 · 열람 불가면 &ver=N(목업 outputs.html 151줄)', () => {
+    const vers = [
+      { ver: 3, state: 'confirmed' as const, docId: 'REQ-3', docVisible: true },
+      { ver: 2, state: 'confirmed' as const, docId: 'REQ-2', docVisible: false },
+      { ver: 1, state: 'confirmed' as const, docId: null, docVisible: true },
+    ];
+    const docOf = (n: number) => confDocOf(n, vers, null);
+    expect(ddlCardHref('A1', 'conf', 3, docOf)).toBe('/ddl?area=A1&snap=REQ-3');
+    expect(ddlCardHref('A1', 'ver:2', 3, docOf)).toBe('/ddl?area=A1&ver=2');
+    expect(ddlCardHref('A1', 'ver:1', 3, docOf)).toBe('/ddl?area=A1&ver=1');
+    expect(ddlCardHref('A1', 'work', 3, docOf)).toBe('/ddl?area=A1&src=work');
+    // 주소로 연 확정본 사본 — 그 문서로(버전 목록 전)
+    expect(confDocOf(2, null, { id: 'REQ-2', kind: 'confirmed', ver: 2 })).toBe('REQ-2');
+    expect(confDocOf(1, null, { id: 'REQ-2', kind: 'confirmed', ver: 2 })).toBeNull();
+    expect(confDocOf(2, null, { id: 'REQ-2', kind: 'review', ver: 2 })).toBeNull();
   });
   it('[G6F5-02] 만들기 403 — 사본 열람만 거절(결재선에서 빠짐)과 out.export 권한 회수를 구분, 회수면 계정 정보를 다시 읽는다', () => {
     expect(goRefusedOf(403, { code: 'FORBIDDEN', detail: { reason: 'snapshot' } }, 'REQ-1')).toEqual({ text: '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다', reMe: false });

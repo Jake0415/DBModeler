@@ -246,10 +246,46 @@ export function issueBadge(lv: ImportIssueLevel, stop: boolean): { t: string; cl
   return { t: '경고', cls: 'b-warning' };
 }
 
-/** 테이블 탭 점검 배지(목업 463 ~ 467줄) */
-export function tableCheck(t: PlanTable, stop: boolean, hasPk: boolean): { t: string; cls: string } {
+/** 중복으로 세는 문제 코드(목업 339 · 341 · 353줄 t.dups — 이름 중복 · 대소문자만 다름 · 같은 시스템 다른 영역 물리명). rules model-def-plan BLOCK_CODES_DUP와 같은 범위 */
+const DUP_CODE = /^(DUP_|CASE_ONLY_DIFF$|SYSTEM_TABLE_TAKEN$)/;
+
+/** 테이블을 막은 중복 문제의 문구(목업 471줄 근거 줄 — 테이블 계획 issues 번호 순) */
+export function tableDups(t: PlanTable, issues: readonly ImportIssue[]): string[] {
+  const byN = new Map(issues.map((i) => [i.n, i]));
+  const out: string[] = [];
+  for (const n of t.issues.slice().sort((a, b) => a - b)) {
+    const i = byN.get(n);
+    if (i && DUP_CODE.test(i.code) && !out.includes(i.msg)) out.push(i.msg);
+  }
+  return out;
+}
+
+const HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
+/** where 한 항목 끝의 ‘(근거)’ — 근거는 rules model-def-plan why()의 고정 문구(물리명 · 논리명 일치) */
+const WHY_TAIL = /\(((?:물리명|논리명) 일치[^()]*)\)(?=, |$)/g;
+/**
+ * 건너뜀 테이블의 근거 줄(목업 470줄 — ‘<영역> › <엔터티> <물리명> — <근거>’, 열람 범위 밖은 HIDDEN_TXT).
+ * 계약 PlanMatch에는 엔터티 이름이 없어 같은 테이블의 계획 문제 EXISTING_SKIPPED params.where(‘<영역> › <엔터티> <물리명>(<근거>), …’)를 줄로 바꾼다. 없으면 []
+ */
+export function skipBasisOf(t: PlanTable, issues: readonly ImportIssue[]): string[] {
+  const ns = new Set(t.issues);
+  const i = issues.find((x) => ns.has(x.n) && x.code === 'EXISTING_SKIPPED');
+  const where = typeof i?.params?.where === 'string' ? i.params.where : '';
+  if (!where) return [];
+  const cut = '\u0000';
+  return where
+    .split(HIDDEN_TXT)
+    .join(`${HIDDEN_TXT}${cut}`)
+    .replace(WHY_TAIL, (_m, w: string) => ` — ${w}${cut}`)
+    .split(cut)
+    .map((s) => s.replace(/^, /, '').trim())
+    .filter(Boolean);
+}
+
+/** 테이블 탭 점검 배지(목업 466 ~ 474줄) — 중복으로 빠지면 ‘중복 — 등록 불가|제외’(근거는 tableDups), 그 밖의 막는 오류는 ‘오류 — …’ */
+export function tableCheck(t: PlanTable, stop: boolean, hasPk: boolean, dups: readonly string[] = []): { t: string; cls: string } {
   if (t.action === 'skip') return { t: '건너뜀 — 이미 있음', cls: '' };
-  if (t.action === 'exclude') return { t: `오류 — ${stop ? '등록 불가' : '제외'}`, cls: 'b-danger' };
+  if (t.action === 'exclude') return { t: `${dups.length ? '중복' : '오류'} — ${stop ? '등록 불가' : '제외'}`, cls: 'b-danger' };
   if (t.revive) {
     if (t.action === 'revive') return { t: `되살림 — ${t.revive.source === 'deleted' ? '지운 테이블' : `v${t.revive.ver ?? ''} 확정본에 있음`}`, cls: 'b-info' };
     return { t: '새로 추가 — DROP/CREATE 주의', cls: 'b-warning' };

@@ -24,6 +24,8 @@ import {
   stdEstView,
   summaryCards,
   tableCheck,
+  tableDups,
+  skipBasisOf,
   uploadFailText,
 } from '../src/pages/import-excel/importRules';
 import { uploadModelImport } from '../src/pages/import-excel/uploadPort';
@@ -155,6 +157,43 @@ describe('③ 요약 · 상태 · 아래 줄', () => {
     expect(tableCheck(ptable({ phys: 'A', action: 'add', revive: { entityId: 'e', source: 'deleted', ver: null }, reviveChoice: 'new' }), false, true)).toEqual({ t: '새로 추가 — DROP/CREATE 주의', cls: 'b-warning' });
     expect(tableCheck(ptable({ phys: 'A' }), false, true)).toEqual({ t: '정상', cls: 'b-success' });
     expect(tableCheck(ptable({ phys: 'A' }), false, false)).toEqual({ t: 'PK 없음', cls: 'b-warning' });
+  });
+
+  it('[BH-import-excel-080][BH-import-excel-082] 중복으로 빠진 테이블 — ‘중복 — 등록 불가|제외’ + 근거 문구(목업 471줄 · 339 · 341 · 353줄 t.dups)', () => {
+    const list = [
+      iss('err', 2, '엔터티명 부서 — 2행 · 3행 중복(논리명 일치 · A / B)', { n: 1, code: 'DUP_ENTITY_NAME' }),
+      iss('err', 4, '필수 칸이 비어 있습니다', { n: 2, code: 'REQUIRED_CELL_EMPTY' }),
+      iss('err', 5, '‘A’ ‘a’ 대소문자만 다릅니다', { n: 3, code: 'CASE_ONLY_DIFF' }),
+      iss('err', 6, '‘A’은 같은 시스템 다른 업무 영역(X)에 있습니다', { n: 4, code: 'SYSTEM_TABLE_TAKEN' }),
+      iss('err', 7, '속성명 사원.번호 — 7행 · 8행 중복(논리명 일치 · X / Y)', { n: 5, code: 'DUP_ATTR_NAME' }),
+    ];
+    const t = ptable({ phys: 'A', action: 'exclude', issues: [5, 1, 2, 3, 4] });
+    const dups = tableDups(t, list);
+    expect(dups).toEqual([
+      '엔터티명 부서 — 2행 · 3행 중복(논리명 일치 · A / B)',
+      '‘A’ ‘a’ 대소문자만 다릅니다',
+      '‘A’은 같은 시스템 다른 업무 영역(X)에 있습니다',
+      '속성명 사원.번호 — 7행 · 8행 중복(논리명 일치 · X / Y)',
+    ]);
+    expect(tableCheck(t, true, true, dups)).toEqual({ t: '중복 — 등록 불가', cls: 'b-danger' });
+    expect(tableCheck(t, false, true, dups)).toEqual({ t: '중복 — 제외', cls: 'b-danger' });
+    // 중복 아닌 오류만 — 그대로 ‘오류’
+    const e = ptable({ phys: 'B', action: 'exclude', issues: [2] });
+    expect(tableDups(e, list)).toEqual([]);
+    expect(tableCheck(e, true, true, tableDups(e, list))).toEqual({ t: '오류 — 등록 불가', cls: 'b-danger' });
+    // 건너뜀 근거(목업 470줄 — ‘<영역> › <엔터티> <물리명> — <근거>’ 줄마다) — 계획 문제 EXISTING_SKIPPED의 where에서
+    const H = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
+    const sk = [
+      iss('skip', 3, 'x', { n: 7, code: 'EXISTING_SKIPPED', params: { table: 'S', name: '사원', where: `대상 › 사원(가) S_M(물리명 일치 · 논리명 일치), ${H}, 대상 확정본 v2 › 사원 S_M(논리명 일치 — 빈 논리명은 물리명으로 저장)` } }),
+    ];
+    expect(skipBasisOf(ptable({ phys: 'S', action: 'skip', issues: [7] }), sk)).toEqual([
+      '대상 › 사원(가) S_M — 물리명 일치 · 논리명 일치',
+      H,
+      '대상 확정본 v2 › 사원 S_M — 논리명 일치 — 빈 논리명은 물리명으로 저장',
+    ]);
+    expect(skipBasisOf(ptable({ phys: 'S', action: 'skip', issues: [] }), sk)).toEqual([]);
+    // 건너뜀(이미 있음)은 중복 문구가 있어도 건너뜀
+    expect(tableCheck(ptable({ phys: 'C', action: 'skip', issues: [1] }), true, true, ['x'])).toEqual({ t: '건너뜀 — 이미 있음', cls: '' });
   });
 });
 

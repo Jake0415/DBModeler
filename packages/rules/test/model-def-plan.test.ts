@@ -167,6 +167,21 @@ describe('planModelDef — 기존 영역(추가만)', () => {
     expect(r.plan.relations.find((x) => x.child === 'CODE_M')).toMatchObject({ parentKind: 'target', parentAreaId: TARGET, parentEntityId: 't7', take: true, status: 'new' });
   });
 
+  it('[BH-import-excel-083][D-145] 논리명 일치로 건너뛴 부모 → 대상 영역의 그 기존 엔터티로 target 관계(물리명이 달라도)', () => {
+    const areas = [tgtArea({ working: { ver: 1, entities: [ent('t8', 'EMP_KEEP', '사원대상', [['k', 'EMP_NO', true]])], deleted: [] } })];
+    const rows = [
+      ['NEW_M', '사원대상', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['CH_M', '자식', '', 'CH_ID', '자식아이디', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['CH_M', '자식', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', '', '', '', '', 'NEW_M', 'EMP_NO'],
+    ];
+    const r = planModelDef(input(rows, { target: 'existing_area', areaId: TARGET, areas }));
+    expect(byPhys(r)).toMatchObject({ NEW_M: 'skip', CH_M: 'add' });
+    expect(r.plan.relations.find((x) => x.child === 'CH_M')).toMatchObject({
+      parentKind: 'target', parentAreaId: TARGET, parentEntityId: 't8', parentPhys: 'EMP_KEEP', take: true, status: 'new', columns: [{ col: 'EMP_NO', parentCol: 'EMP_NO' }],
+    });
+    expect(r.issues.some((i) => i.code === 'REF_TABLE_NOT_FOUND')).toBe(false);
+  });
+
   it('[RV-R02] 같은 입력 = 같은 계획 · 계획 문제 번호는 파일 문제 다음부터', () => {
     const i = input([...FILE, ['USER', '예약', '', 'K', '키', 'VARCHAR2', '1', '', 'Y']], { target: 'existing_area', areaId: TARGET, areas: [tgtArea()] });
     const a = planModelDef(i), b = planModelDef(i);

@@ -144,11 +144,25 @@ export function exportBasisOf(value: string, confVer: number): BasisQuery {
   return { basis: 'work' };
 }
 
-/** DDL 카드 [DDL 화면] — 고른 기준을 붙여 이동(BH-outputs-006 · N-05: 확정본은 버전 번호로) */
-export function ddlCardHref(areaId: string, value: string, confVer: number): string {
+/**
+ * 확정본 vN의 결재 문서(DDL 카드 &snap= — 목업 outputs.html 151줄 verDoc()). 주소로 연 그 확정본 사본이면 그 문서,
+ * 아니면 버전 목록의 문서 중 열람이 허락된 것(docVisible — F-449). 문서 기록이 없거나 볼 수 없으면 null(→ &ver=N)
+ */
+export function confDocOf(n: number, versions: ReadonlyArray<VerRow> | null, opened: OpenedSnap | null): string | null {
+  if (opened?.kind === 'confirmed' && opened.ver === n) return opened.id;
+  const row = versions?.find((x) => x.ver === n && x.state === 'confirmed');
+  return row?.docId && row.docVisible !== false ? row.docId : null;
+}
+
+/** DDL 카드 [DDL 화면] — 고른 기준을 붙여 이동(BH-outputs-006 · 목업 151줄): 문서 있는 확정본 &snap=<문서> · 문서 없는 확정본 &ver=N · 사본 &snap= · 작업본 &src=work */
+export function ddlCardHref(areaId: string, value: string, confVer: number, docOf: (ver: number) => string | null = () => null): string {
   const base = `/ddl?area=${encodeURIComponent(areaId)}`;
-  if (value === 'conf') return `${base}&ver=${confVer}`;
-  if (value.startsWith('ver:')) return `${base}&ver=${encodeURIComponent(value.slice(4))}`;
+  const conf = (n: number) => {
+    const d = docOf(n);
+    return d ? `${base}&snap=${encodeURIComponent(d)}` : `${base}&ver=${n}`;
+  };
+  if (value === 'conf') return conf(confVer);
+  if (value.startsWith('ver:')) return conf(Number(value.slice(4)));
   if (value.startsWith('snap:')) return `${base}&snap=${encodeURIComponent(value.slice(5))}`;
   return `${base}&src=work`;
 }

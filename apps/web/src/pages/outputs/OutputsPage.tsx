@@ -38,6 +38,7 @@ import {
   asksReasonFirst,
   cardKeyOf,
   complianceSummaryOf,
+  confDocOf,
   ddlCardHref,
   erdCaptionOf,
   erdTitleOf,
@@ -561,7 +562,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                   <b>DDL 스크립트</b>
                   <div className="caption muted">출력 전 점검을 통과한 스크립트 — DDL 화면에서 .sql 파일로 내려받습니다</div>
                   <div className="f">
-                    <Link className="badge" to={ddlCardHref(areaId, verNow, confVer)}>
+                    <Link className="badge" to={ddlCardHref(areaId, verNow, confVer, (n) => confDocOf(n, versions, opened))}>
                       DDL 화면
                     </Link>
                   </div>
