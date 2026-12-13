@@ -116,6 +116,22 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
       expect(await rolesOf('biz1')).toEqual([]);
       expect((await audits('biz1')).map((a) => a.act)).toEqual(['사용자 정보 수정', '담당 시스템 변경', '역할 변경']);
     });
+
+    it('[BH-settings-110][TP4104-04][D-141] 사용자 목록 · 상세의 확인 대기 여부(pendingWait) — 담당 넓히기도, 요청을 만든 Admin이 아닌 다른 Admin에게도 · 요청 ID · 내용 · 신청자는 싣지 않음', async () => {
+      await mk('biz2', { roles: ['biz'], systems: ['ERP'] });
+      const widen = await patch('biz2', { systems: ['ERP', 'FIN'] });
+      expect(widen.status, JSON.stringify(widen.body)).toBe(200);
+      expect(widen.body).toMatchObject({ adminRequest: { kind: 'role_widen' }, user: { pendingRoles: [], pendingWait: true } });
+      const other = await login('adm2');
+      const list = await get('?limit=200', other);
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      const items = list.body.items as Record<string, unknown>[];
+      const row = items.find((u) => u.id === 'biz2')!;
+      expect(row).toMatchObject({ pendingRoles: [], pendingWait: true });
+      expect(Object.keys(row).filter((k) => /request|requester/i.test(k))).toEqual([]);
+      expect(items.find((u) => u.id === 'adm2')).toMatchObject({ pendingWait: false });
+      expect((await get('/biz2', other)).body).toMatchObject({ pendingWait: true });
+    });
   });
 
   describe('등록 · 임시 비밀번호', () => {

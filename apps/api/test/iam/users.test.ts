@@ -27,6 +27,7 @@ import {
   actorRecheck,
   countsAsActiveOwner,
   describeUserChange,
+  gateAfterChange,
   highRoleGate,
   leavesNoAdmin,
   selfProtectedChange,
@@ -34,6 +35,7 @@ import {
   type FreshActor,
   type OwnerStanding,
 } from '../../src/iam/user-rules.js';
+import { parseRoleImpact } from '../../src/org/org-input.js';
 import { UsersService, isDbError, scrubDbError, type WriteOrigin } from '../../src/iam/users.service.js';
 
 // T-P1-05 사용자 · 역할 · 담당 관리 API — 입력 검사 · 높은 역할(Q-6 임시 동작) · 마지막 Admin · 자기 보호 · 서비스 재검사(순수 · DB 없이).
@@ -536,5 +538,25 @@ describe('서비스 재검사 — 가드를 지나도 실행 직전에 canUser(u
     expect((await caughtAsync(() => svc.stop(admin, 'kim', {}, O))).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'why' });
     expect((await caughtAsync(() => svc.update(admin, 'kim', { areas: ['a'] }, O))).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'areas' });
     expect((await caughtAsync(() => svc.list(admin, { cursor: 'broken' }))).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'cursor' });
+  });
+});
+
+describe('영향 조회 · 저장이 같은 변경 후 기한으로 판단(D-137 · TP4104-02)', () => {
+  it('[BH-settings-112][N-01] 기관 담당자 0명 · 만료된 계정 — 기한을 늘리며 기관 담당자를 주면 첫 지정(boot), 기한을 그대로 두면 확인(confirm)', () => {
+    const prev = { roles: ['modeler'] as Role[], systems: ['ERP'], areas: [] };
+    const next = { roles: ['modeler', 'owner'] as Role[], systems: ['ERP'], areas: [] };
+    const o = { activeOwners: 0, today: '2026-12-13', status: 'active' as const, until: '2026-01-01' };
+    expect(gateAfterChange(prev, next, { ...o, untilChange: '2099-12-31' }).kind).toBe('boot');
+    expect(gateAfterChange(prev, next, { ...o, untilChange: null }).kind).toBe('boot'); // 기한을 지움 = 기한 없음
+    expect(gateAfterChange(prev, next, o).kind).toBe('confirm'); // 바꾸지 않으면 지금 기한(만료)
+    expect(gateAfterChange(prev, next, { ...o, until: '2099-12-31', untilChange: '2026-01-01' }).kind).toBe('confirm');
+  });
+
+  it('영향 조회 본문 — until은 선택(YYYY-MM-DD · null), 형식이 틀리면 400 field until', () => {
+    const b = { userId: 'tmod', roles: ['owner'], systems: ['ERP'] };
+    expect(parseRoleImpact(b).until).toBeUndefined();
+    expect(parseRoleImpact({ ...b, until: '2099-12-31' }).until).toBe('2099-12-31');
+    expect(parseRoleImpact({ ...b, until: null }).until).toBeNull();
+    for (const bad of ['2099-13-40', 'x', 5]) expect(caught(() => parseRoleImpact({ ...b, until: bad }))).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'until' } });
   });
 });

@@ -1,13 +1,24 @@
 /**
  * 설정 › 사용자 · 역할(SC-42) 화면 규칙 — 목업 settings.html 517줄 stBadge · 574 ~ 581줄 목록 · 584줄 fmtPhone · 586 ~ 607줄 problems ·
  * 609 ~ 635줄 양식 · 653줄 할 수 있는 일 · 665 ~ 713줄 저장. 화면(SettingsPage)은 이 함수들의 결과만 그린다.
- * 계약에 없는 칸(사업 · 할당 업무 영역 · 확인 대기 · 삭제)은 다루지 않는다(조정자 판정 ③).
+ * T-P4-104: 사업(projectId — D-135 ①) · 확인 대기(pendingRoles) · 저장 전 영향 띠(orgGetRoleImpact) 문구 · 이름 · 부서 수정 요청 문구.
+ * 계약에 없는 것(계정 삭제 · 인증 방식 저장 · 역할 변경 요청 · 시스템 사용 중지/삭제 표시)은 다루지 않는다.
  */
-import type { CreateUserRequest, UpdateUserRequest, UserItem } from '@neodb/api-client';
-import { ALL_SYSTEMS, type AccountKind, type Actor, type Role } from '@neodb/domain';
-import { PERMS, canUser } from '@neodb/rules';
+import type { CreateUserRequest as CreateUserBase, UpdateUserRequest as UpdateUserBase, UserItem as UserItemBase } from '@neodb/api-client';
+import { ALL_SYSTEMS, ROLE_NAME, type AccountKind, type Actor, type ProfileValues, type Role } from '@neodb/domain';
+import { PERMS, canUser, riskyCombo } from '@neodb/rules';
 import { localToday } from '../../context';
 import { rulesCtxFor } from '../../session/access';
+import type { AdminRequest, RoleImpact } from './org/orgApi';
+
+/**
+ * 계정 · 등록 · 수정 본문에 T-P4-102가 더한 칸(projectId · pendingRoles · adminRequest). 생성 타입은 api-client 빌드(dist)를 따라가므로
+ * 이 화면이 쓰는 칸만 여기서 더한다(org 조각과 같은 이름 · 모양 — F-1355와 같은 사정).
+ */
+export type UserItem = UserItemBase & { projectId?: string | null; pendingRoles?: Role[]; pendingWait?: boolean };
+export type CreateUserRequest = CreateUserBase & { projectId?: string | null };
+export type UpdateUserRequest = UpdateUserBase & { projectId?: string | null };
+export interface PendingAdminRequest { id: string; no: string; kind: 'policy_loosen' | 'role_grant' | 'role_widen'; until: string }
 
 /** 사용 기한까지 남은 날(기한 없으면 null) — 목업 app.js 124줄 daysLeft */
 export function daysLeft(until: string | null, today: string): number | null {
@@ -32,16 +43,25 @@ export function statusBadges(u: Pick<UserItem, 'until' | 'status'>, today: strin
   return out;
 }
 
-/** 상태 칩 — 목업 133줄(‘확인 대기’는 데이터가 없어 뺀다 — 조정자 판정 ③) */
+/** 상태 칩 — 목업 133줄 · 578줄 STN(‘확인 대기’ = 기관 담당자 확인을 기다리는 역할이 있는 사람 — pendingRoles) */
 export const STATUS_CHIPS = [
   ['', '전체'],
   ['active', '사용'],
   ['stopped', '중지'],
   ['locked', '잠김'],
   ['soon', '7일 안 만료'],
+  ['wait', '확인 대기'],
 ] as const;
 export type StatusChip = (typeof STATUS_CHIPS)[number][0];
-export const STATUS_NAME: Record<Exclude<StatusChip, ''>, string> = { active: '사용', stopped: '중지', locked: '잠김', soon: '7일 안 만료' };
+export const STATUS_NAME: Record<Exclude<StatusChip, ''>, string> = { active: '사용', stopped: '중지', locked: '잠김', soon: '7일 안 만료', wait: '확인 대기' };
+
+/**
+ * 확인 대기 중인 높은 역할 · 담당 넓히기가 있는가 — 목록 배지 · 칩(목업 576 · 581줄 pendingRolesOf · app.js 1474줄).
+ * 서버가 사용자 목록에 준 확인 대기 여부(pendingWait — D-141, 요청을 읽을 수 없는 다른 Admin에게도)가 기준이다(TP4104-04).
+ * 그 칸이 없는 응답(옛 서버)에는 대기 역할(pendingRoles) · 읽은 대기 요청(reqs — 담당 넓히기 role_widen)으로 본다.
+ */
+export const hasPending = (u: Pick<UserItem, 'id' | 'pendingRoles' | 'pendingWait'>, reqs?: readonly Pick<AdminRequest, 'kind' | 'target' | 'status'>[]): boolean =>
+  u.pendingWait === true || (u.pendingRoles?.length ?? 0) > 0 ||(reqs ?? []).some((r) => (r.kind === 'role_grant' || r.kind === 'role_widen') && r.target === u.id && r.status === 'wait');
 
 const norm = (s: string) => s.normalize('NFC').toLowerCase();
 
@@ -57,11 +77,13 @@ export function matchText(q: string, fields: readonly string[]): boolean {
 }
 
 /** 목록 거르기 — 목업 576줄. st = 상태 칩 값 */
-export function filterUsers(list: readonly UserItem[], q: string, st: string, today: string): UserItem[] {
+export function filterUsers(list: readonly UserItem[], q: string, st: string, today: string, reqs?: readonly Pick<AdminRequest, 'kind' | 'target' | 'status'>[]): UserItem[] {
   return list.filter((u) => {
     if (st === 'soon') {
       const d = daysLeft(u.until, today);
       if (d === null || d > 7) return false;
+    } else if (st === 'wait') {
+      if (!hasPending(u, reqs)) return false;
     } else if (st && u.status !== st) return false;
     return matchText(q.trim(), [u.name, u.id, u.company, u.org, u.mail]);
   });
@@ -96,6 +118,8 @@ export interface UserForm {
   systems: string[];
   /** 할당 업무 영역 id — 업무 담당자만(FB-7 · 목업 632 ~ 634줄) */
   areas: string[];
+  /** 계정 사업 id(PJ-nn) 또는 '' = 없음 — 목업 620줄 uf-proj · D-135 ① projectId */
+  project: string;
 }
 
 /** 새 등록 양식 — 회사명 기본값 ‘한국데이터진흥원’(목업 611줄) */
@@ -114,6 +138,7 @@ export const emptyForm = (): UserForm => ({
   viewOnly: false,
   systems: [],
   areas: [],
+  project: '',
 });
 
 /** 저장된 계정 → 양식 */
@@ -132,6 +157,7 @@ export const formOf = (u: UserItem): UserForm => ({
   viewOnly: u.roles.length === 0,
   systems: [...u.systems],
   areas: [...(u.areas ?? [])],
+  project: u.projectId ?? '',
 });
 
 /** 외주 · 감리에게 담당 ‘전체’ — 한 번 알리고, 다시 저장하면 그대로(목업 606줄) */
@@ -151,6 +177,7 @@ export const FIELD_LABEL: Record<string, string> = {
   scwhy: '조회 범위 예외 사유',
   kind: '소속',
   areas: '할당 업무 영역',
+  project: '사업',
 };
 
 /** 할당 업무 영역 선택지 — 업무 영역(catalog areasList, 사용 중지 제외) */
@@ -232,6 +259,7 @@ export function createBody(f: UserForm): CreateUserRequest {
     viewOnly: f.viewOnly && f.roles.length === 0,
     systems: [...f.systems],
     ...(f.areas.length ? { areas: [...f.areas] } : {}),
+    ...(f.project ? { projectId: f.project } : {}),
     until: f.until || null,
     viewScope,
     viewWhy: viewScope ? f.scwhy.trim() : null,
@@ -265,6 +293,7 @@ export function patchOf(prev: UserItem, f: UserForm, self: boolean): UpdateUserR
   }
   if (!sameSet(f.systems, prev.systems)) out.systems = [...f.systems];
   if (!sameSet(f.areas, prev.areas ?? [])) out.areas = [...f.areas];
+  if ((f.project || null) !== (prev.projectId ?? null)) out.projectId = f.project || null;
   return out;
 }
 
@@ -282,6 +311,7 @@ const GROUPS: ReadonlyArray<readonly [(f: UserForm) => string, readonly (keyof U
   [(f) => sorted(f.viewOnly ? [] : f.roles), ['roles', 'viewOnly']],
   [(f) => sorted(f.systems), ['systems']],
   [(f) => sorted(f.areas), ['areas']],
+  [(f) => f.project, ['projectId']],
 ];
 
 /**
@@ -381,4 +411,140 @@ export function decideSelection(i: SelectionInput): { pick: string | null; mode:
   if (i.openFor && i.openFor === i.pick && !i.listChanged) return keep;
   const fallback = (i.list.find((u) => u.id !== i.meId) ?? i.list[0])?.id ?? null;
   return { pick: fallback, mode: i.mode };
+}
+
+/* ---------- T-P4-104 — 사업 · 저장 전 영향 · 확인 대기 · 이름 · 부서 수정 요청 ---------- */
+
+/** 계정 양식이 쓰는 사업 값(orgListProjects Project의 일부) */
+export interface ProjectPick {
+  id: string;
+  name: string;
+  to: string;
+  kind: 'out' | 'aud';
+  systems: readonly string[];
+  endedAt: string | null;
+}
+
+/** 사업 선택지 — 끝나지 않은 사업 + 이 계정에 지금 연결된 사업(끝났어도 그대로 둘 수 있다 — 목업 620줄) */
+export const projectChoices = <P extends ProjectPick>(all: readonly P[], current: string): P[] => all.filter((p) => !p.endedAt || p.id === current);
+
+/**
+ * 사업 고르기 — 목업 670줄 projSel.onchange(N-06 · R-09): 사용 기한 = 사업 종료일, 담당 시스템 = 사업 대상 시스템,
+ * 새 계정이 내부로 돼 있으면 소속 = 사업 구분(외주/감리). 이미 저장된 계정의 소속은 그대로(내부 직원이 외주 사업을 맡는 경우).
+ * ‘— 없음’(null)을 고르면 사업 연결만 푼다(기한 · 담당은 그대로 — 목업은 아무것도 바꾸지 않는다).
+ */
+export function applyProject(f: UserForm, p: ProjectPick | null, isNew: boolean): UserForm {
+  if (!p) return { ...f, project: '' };
+  return { ...f, project: p.id, until: p.to, systems: [...p.systems], kind: isNew && f.kind === 'in' ? p.kind : f.kind };
+}
+
+/** 역할 · 담당 시스템 · 할당 영역 값(조회만이면 역할 없음) */
+const grantOf = (f: UserForm) => ({ roles: f.viewOnly ? [] : [...f.roles], systems: [...f.systems], areas: f.viewOnly || !f.roles.includes('biz') ? [] : [...f.areas] });
+
+/**
+ * 저장 전에 영향(orgGetRoleImpact)을 물어야 하는가 — 목업 692줄 previewHtml의 조건.
+ * 등록: 높은 역할 · 위험한 겸임이 있을 수 있으므로 역할이 있으면 묻는다. 수정: 역할 · 담당 시스템 · 할당 영역이 바뀌었거나 위험한 겸임일 때.
+ * 자기 계정은 역할 · 담당을 바꿀 수 없어 묻지 않는다.
+ */
+export function needsImpact(prev: UserItem | null, f: UserForm, self: boolean): boolean {
+  if (self) return false;
+  const g = grantOf(f);
+  if (!prev) return g.roles.length > 0;
+  return !sameSet(g.roles, prev.roles) || !sameSet(g.systems, prev.systems) || !sameSet(g.areas, prev.areas ?? []) || !!riskyCombo(g.roles);
+}
+
+/**
+ * 영향 보기 요청 본문 — 담당에 ‘전체’가 있으면 [‘전체’]만.
+ * until = 저장할 기한(D-137) — 저장과 같은 ‘변경 후’ 기한으로 첫 기관 담당자를 판단하게.
+ * 수정은 **저장 본문(editPatch가 정한 patch)과 같은 값** — patch에 until이 있을 때만 그 값을 보낸다(TP4104-R01: 편집 중 다른 Admin이 기한을 연장해도
+ * 사용자가 기한을 건드리지 않았으면 보내지 않아 서버가 저장과 같은 현재 기한으로 판단). 등록은 기한이 있으면.
+ */
+export function impactBody(prev: UserItem | null, f: UserForm, patch?: UpdateUserRequest) {
+  const g = grantOf(f);
+  const until = prev ? (patch && 'until' in patch ? { until: patch.until ?? null } : {}) : f.until ? { until: f.until } : {};
+  // ‘전체’는 다른 코드와 함께 보낼 수 없다(영향 보기 400) — 뜻이 같으므로 ‘전체’ 하나로
+  return { userId: prev ? prev.id : null, ...g, systems: g.systems.includes(ALL_SYSTEMS) ? [ALL_SYSTEMS] : g.systems, ...until };
+}
+
+/** 영향 띠를 보일까 — 수정은 역할 · 담당이 바뀌었거나 겸임 · 확인 대기 · 첫 지정, 등록은 겸임 · 확인 대기 · 첫 지정(목업 694 · 695줄) */
+export function showImpact(prev: UserItem | null, f: UserForm, imp: RoleImpact): boolean {
+  if (imp.risky || imp.gate !== 'ok') return true;
+  if (!prev) return false;
+  const g = grantOf(f);
+  return !sameSet(g.roles, prev.roles) || !sameSet(g.systems, prev.systems);
+}
+
+/** 확인할 기관 담당자가 없음 — 목업 684줄(서버 409 no_confirmer와 같은 문구) */
+export const NO_CONFIRMER_HEAD = '확인할 기관 담당자가 없습니다';
+export const NO_CONFIRMER_BODY =
+  'DA · 기관 담당자 · Admin · 감리를 주려면 신청자(나)와 받는 사람이 아닌 기관 담당자가 확인한 뒤 적용됩니다. 기관 담당자가 아무도 없을 때만 Admin이 첫 1명을 바로 지정할 수 있습니다.';
+export const BOOT_LINE = '기관 담당자가 아무도 없어 첫 1명은 바로 지정합니다(감사 로그 · 알림).';
+
+export interface ImpactLine {
+  text: string;
+  /** 앞에 굵게 붙는 머리(예: ‘기관 담당자 확인 대기’) */
+  head?: string;
+  warn?: boolean;
+  /** 뒤에 굵게 붙는 말 */
+  tail?: string;
+}
+
+const permName = (id: string) => PERMS.find((p) => p.id === id)?.n ?? id;
+const roleNames = (rs: readonly Role[]) => rs.map((r) => ROLE_NAME[r]).join(' · ');
+
+/** 영향 띠 줄 — 목업 694 ~ 699줄. areaName = 영역 id → 이름 */
+export function impactLines(imp: RoleImpact, areaName: (id: string) => string = (x) => x): ImpactLine[] {
+  const out: ImpactLine[] = [];
+  if (imp.plus.length) out.push({ text: `늘어나는 일: ${imp.plus.map(permName).join(' · ')}` });
+  if (imp.minus.length) out.push({ text: `줄어드는 일: ${imp.minus.map(permName).join(' · ')}` });
+  if (imp.systems && !sameSet(imp.systems.before, imp.systems.after)) out.push({ text: `담당 시스템: ${sysNames(imp.systems.before) || '—'} → ${sysNames(imp.systems.after) || '—'}` });
+  if (imp.lostDocs.length)
+    out.push({
+      text: `처리하던 결재 ${imp.lostDocs.length}건에서 빠집니다 — ${imp.lostDocs.join(', ')}`,
+      warn: true,
+      ...(imp.orphanDocs.length ? { tail: '그중 다른 처리자가 없는 문서가 있습니다' } : {}),
+    });
+  if (imp.gate === 'confirm' && imp.confirm) {
+    const c = imp.confirm;
+    const what = [roleNames(c.roles), c.systems.length ? `담당 시스템 넓히기(${sysNames(c.systems)})` : '', c.areas.length ? `할당 업무 영역 넓히기(${c.areas.map(areaName).join(', ')})` : '']
+      .filter(Boolean)
+      .join(' · ');
+    out.push({ head: '기관 담당자 확인 대기', text: `: ${what} — 확인 전에는 나머지 역할로 일합니다` });
+  }
+  if (imp.gate === 'boot') out.push({ text: BOOT_LINE });
+  if (imp.risky) out.push({ head: '위험한 겸임', text: ` — ${imp.risky}`, warn: true });
+  return out;
+}
+
+/** 사유가 필요한가 · 칸 이름 — 겸임이면 ‘겸임 · 부여 사유’, 확인 대기 · 첫 지정이면 ‘부여 사유’(목업 699줄) */
+export function impactWhy(imp: RoleImpact): string | null {
+  if (imp.risky) return '겸임 · 부여 사유';
+  if (imp.gate !== 'ok') return '부여 사유';
+  return null;
+}
+
+/** 저장 결과가 확인 요청이면 알림 — 목업 553줄 ‘(이름): (역할)는 기관 담당자 확인 뒤 적용됩니다’ */
+export function pendingToast(name: string, roles: readonly Role[], widened: { systems: boolean; areas: boolean }): string {
+  const what = [roleNames(roles), widened.systems ? '담당 시스템 넓히기' : '', widened.areas ? '할당 업무 영역 넓히기' : ''].filter(Boolean).join(' · ');
+  return `${name}: ${what}는 기관 담당자 확인 뒤 적용됩니다`;
+}
+
+/** 계정 패널의 확인 대기 띠 — 목업 623줄 ‘역할 확인 대기 — (요청 제목) · 기관 담당자가 확인하면 적용됩니다’. 요청을 못 읽었으면 대기 역할 이름으로 */
+export function pendingBanner(u: Pick<UserItem, 'id' | 'name' | 'pendingRoles'>, reqs: readonly Pick<AdminRequest, 'kind' | 'target' | 'status' | 'title'>[] | undefined): string | null {
+  const mine = (reqs ?? []).filter((r) => (r.kind === 'role_grant' || r.kind === 'role_widen') && r.target === u.id && r.status === 'wait');
+  if (mine.length) return mine.map((r) => r.title).join(' · ');
+  if (u.pendingRoles?.length) return `역할 부여 — ${u.name}: ${roleNames(u.pendingRoles)}`;
+  return null;
+}
+
+/** 이름 · 부서 수정 요청 문구 — 목업 app.js 696줄 profReqText */
+export function profileText(before: ProfileValues, after: ProfileValues): string {
+  return [after.name !== before.name ? `이름 ${before.name || '—'} → ${after.name}` : '', after.org !== before.org ? `부서 ${before.org || '—'} → ${after.org}` : ''].filter(Boolean).join(' · ');
+}
+const isProfile = (v: unknown): v is ProfileValues => !!v && typeof v === 'object' && typeof (v as ProfileValues).name === 'string' && typeof (v as ProfileValues).org === 'string';
+/** 이 계정의 대기 중인 이름 · 부서 수정 요청(가장 최근 하나) */
+export function profileRequestOf<R extends Pick<AdminRequest, 'kind' | 'target' | 'status' | 'before' | 'after' | 'createdAt'>>(reqs: readonly R[] | undefined, userId: string): (R & { text: string }) | null {
+  const r = (reqs ?? []).filter((x) => x.kind === 'profile' && x.target === userId && x.status === 'wait').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (!r || !isProfile(r.before) || !isProfile(r.after)) return null;
+  return { ...r, text: profileText(r.before, r.after) };
 }

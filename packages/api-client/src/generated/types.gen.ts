@@ -6415,6 +6415,10 @@ export type RoleImpactRequest = {
     roles: Array<Role>;
     systems: Array<string>;
     /**
+     * 저장할 사용 기한(D-137) — 저장과 같은 변경 후 기한으로 첫 기관 담당자를 판단. 없으면 지금 기한
+     */
+    until?: string | null;
+    /**
      * null = 새 계정
      */
     userId: string | null;
@@ -7729,6 +7733,10 @@ export type UserItem = {
      */
     org: string;
     pendingRoles?: UserPendingRoles;
+    /**
+     * 확인 대기 여부 — 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가(D-141). 목록 ‘확인 대기’ 배지 · 칩, 결재 판정에는 쓰지 않음
+     */
+    pendingWait?: boolean;
     phone: string;
     /**
      * 계정 사업(PJ-nn — TP4102-01) — 없으면 null

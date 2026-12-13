@@ -1,5 +1,6 @@
 import { ALL_SYSTEMS, ROLES, type Role } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
+import { validDate } from '../iam/user-input.js';
 
 /** org 입력 검사(T-P4-102) — 조각 org.openapi.json 매개변수 · 본문 모양. domain parse* 로 못 하는 것만 여기 */
 
@@ -88,15 +89,22 @@ export function parseProjectClose(body: unknown): { pick: string[]; heir: string
   return { pick: pick as string[], heir: typeof heir === 'string' ? heir : null, why };
 }
 
-/** 영향 보기 — 본문 RoleImpactRequest { userId, roles, systems(1개 이상), areas? } */
-export function parseRoleImpact(body: unknown): { userId: string | null; roles: Role[]; systems: string[]; areas: string[] | undefined } {
-  if (!isObj(body) || !Object.keys(body).every((k) => ['userId', 'roles', 'systems', 'areas'].includes(k))) throw malformed();
+/** 영향 보기 — 본문 RoleImpactRequest { userId, roles, systems(1개 이상), areas?, until? }. until = 저장할 사용 기한(D-137 — 없으면 지금 기한) */
+export function parseRoleImpact(body: unknown): { userId: string | null; roles: Role[]; systems: string[]; areas: string[] | undefined; until?: string | null } {
+  if (!isObj(body) || !Object.keys(body).every((k) => ['userId', 'roles', 'systems', 'areas', 'until'].includes(k))) throw malformed();
   const fmt = (f: string) => fail('VALIDATION_FORMAT', { label: f }, { field: f });
-  const { userId, roles, systems, areas } = body;
+  const { userId, roles, systems, areas, until } = body;
   if (userId !== null && (typeof userId !== 'string' || !userId || userId.length > 128)) throw fmt('userId');
   if (!Array.isArray(roles) || roles.some((r) => !(ROLES as readonly unknown[]).includes(r)) || new Set(roles).size !== roles.length) throw fmt('roles');
   if (!Array.isArray(systems) || !systems.length || systems.some((s) => typeof s !== 'string' || !s) || new Set(systems).size !== systems.length) throw fmt('systems');
   if (systems.includes(ALL_SYSTEMS) && systems.length > 1) throw fmt('systems');
   if (areas !== undefined && (!Array.isArray(areas) || areas.length > 50 || areas.some((a) => !isUuid(a)))) throw fmt('areas');
-  return { userId: userId as string | null, roles: roles as Role[], systems: systems as string[], areas: areas === undefined ? undefined : (areas as string[]).map((a) => a.toLowerCase()) };
+  if (until !== undefined && until !== null && (typeof until !== 'string' || !validDate(until))) throw fmt('until');
+  return {
+    userId: userId as string | null,
+    roles: roles as Role[],
+    systems: systems as string[],
+    areas: areas === undefined ? undefined : (areas as string[]).map((a) => a.toLowerCase()),
+    ...(until !== undefined ? { until: until as string | null } : {}),
+  };
 }

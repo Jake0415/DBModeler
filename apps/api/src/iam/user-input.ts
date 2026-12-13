@@ -152,7 +152,7 @@ function readFields(body: Record<string, unknown>, allowed: readonly string[]): 
   return out;
 }
 
-const validDate = (s: string) => DATE_RE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+export const validDate = (s: string) => DATE_RE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 
 /**
  * 바뀐 뒤 상태 전체 검사 — 목업 problems() 순서(필수 칸 → 전화 · 이메일 형식 → 역할 → 담당 → 기한) + 조회 범위 예외 사유.

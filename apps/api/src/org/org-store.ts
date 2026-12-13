@@ -191,13 +191,17 @@ export async function createAdminRequest(tx: DbTx, ctx: RulesCtx, me: Actor, ori
 
 export const pendingOf = (r: AdminRequestRow): PendingAdminRequestDto => ({ id: r.id, no: r.no, kind: r.kind as PendingAdminRequestDto['kind'], until: r.until.toISOString() });
 
-/** 계정마다 확인 대기 중인 높은 역할(계정 패널 배지 — 결재 판정에는 쓰지 않는다, rules pendingGrantOf) */
-export async function pendingRolesOf(q: Pick<DbTx, 'select'>, users: ReadonlyArray<{ id: string; roles: readonly Role[] }>): Promise<Map<string, Role[]>> {
-  const out = new Map<string, Role[]>(users.map((u) => [u.id, []]));
+/**
+ * 계정마다 확인 대기 상태(계정 목록 · 패널 배지 — 결재 판정에는 쓰지 않는다, rules pendingGrantOf).
+ * roles = 확인 대기 중인 높은 역할, wait = 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가(D-141 — 요청 ID · 내용 · 신청자는 싣지 않는다.
+ * 요청 열람 범위(canSeeAdminRequest)와 상관없이 사용자 목록을 보는 Admin 누구에게나 ‘확인 대기’ 배지 · 칩이 보이게, TP4104-04)
+ */
+export async function pendingRolesOf(q: Pick<DbTx, 'select'>, users: ReadonlyArray<{ id: string; roles: readonly Role[] }>): Promise<Map<string, { roles: Role[]; wait: boolean }>> {
+  const out = new Map<string, { roles: Role[]; wait: boolean }>(users.map((u) => [u.id, { roles: [], wait: false }]));
   if (!users.length) return out;
   const rows = await q.select({ kind: AR.kind, status: AR.status, target: AR.target, after: AR.after, until: AR.until }).from(AR)
     .where(and(eq(AR.status, 'wait'), inArray(AR.kind, ['role_grant', 'role_widen']), inArray(AR.target, users.map((u) => u.id)))).orderBy(desc(AR.createdAt));
   const live = rows.filter((r) => !isDue(r));
-  for (const u of users) out.set(u.id, pendingGrantOf(live, u.id, u.roles));
+  for (const u of users) out.set(u.id, { roles: pendingGrantOf(live, u.id, u.roles), wait: live.some((r) => r.target === u.id) });
   return out;
 }

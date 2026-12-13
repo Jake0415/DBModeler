@@ -18,7 +18,6 @@
  */
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Navigate, useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
-import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
@@ -30,8 +29,9 @@ import { useToast } from '../../shell/Toast';
 import { IssueVault, NEW_TARGET, useIssueSnap } from './issueVault';
 import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
-import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
+import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, hasPending, sysNames, systemOptions, type StatusChip, type UserItem } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
+import { useUserAdminRequests } from './useUserAdmin';
 import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
@@ -75,6 +75,8 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
   const [sp] = useSearchParams();
   const q = useAllUsers(true);
   const failure = useListFailure(q.error);
+  // ‘확인 대기’ 배지 · 칩 = 사용자 목록의 확인 대기 여부(pendingWait — D-141, 요청을 읽을 수 없는 다른 Admin에게도). 읽은 대기 요청은 보조(TP4104-04)
+  const waitReqs = useUserAdminRequests(true).data;
   const [uq, setUq] = useState('');
   const [ust, setUst] = useState<StatusChip>('');
   const [picked, setPicked] = useState<string | null>(() => sp.get('user'));
@@ -170,7 +172,7 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
     return <div className="pad" aria-busy="true" />;
   }
   const selId = sel?.id ?? null;
-  const rows = filterUsers(list, uq, ust, today);
+  const rows = filterUsers(list, uq, ust, today, waitReqs);
   const filtered = !!uq.trim() || !!ust;
   const choose = (id: string) => {
     if (issuing || (curMode === 'view' && id === selId)) return;
@@ -268,6 +270,14 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
                     <td>
                       {u.name}
                       {u.id === me.id && <span className="caption muted"> (나)</span>} <span className="badge">{ACCT_KIND[u.kind]}</span>
+                      {hasPending(u, waitReqs) && (
+                        <>
+                          {' '}
+                          <span className="badge b-warning" title="기관 담당자 확인을 기다리는 역할">
+                            확인 대기
+                          </span>
+                        </>
+                      )}
                     </td>
                     <td className="mono">{u.id}</td>
                     <td>
