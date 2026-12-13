@@ -48,7 +48,10 @@ describe('T-P4-101 org 스키마(0036)', () => {
     await owner.pool.query(`insert into iam.users (id, name, mail, kind, project_id, until, created_at) values
       ('o1', '외주1', 'o1@example.test', 'out', 'PJ-01', '2027-01-31', '2026-06-01'), ('o2', '외주2', 'o2@example.test', 'out', 'PJ-01', null, '2026-07-01'),
       ('a1', '감리1', 'a1@example.test', 'aud', 'PJ-02', '2026-12-15', '2026-11-01'), ('i1', '내부', 'i1@example.test', 'in', null, null, '2026-01-01')`);
-    await migrate(owner.db, { migrationsFolder: migrations });
+    // F-1354: 0036까지만 올린다 — 0037 이후가 생겨도 ‘마지막 적용 = 0036’ 되돌리기 단언이 성립한다
+    const dir36 = upTo(36);
+    await migrate(owner.db, { migrationsFolder: dir36 });
+    rmSync(dir36, { recursive: true, force: true });
     app = createDb(pg.uri('neodb_app'), 2);
   });
   afterAll(async () => {
@@ -131,7 +134,7 @@ describe('T-P4-101 org 스키마(0036)', () => {
     expect(await q("delete from org.info")).toBe('42501');
   });
   // 마지막에 둔다 — 성공하면 org 스키마를 지운다
-  it('[TP4101-05] 되돌리기(rollback/0036-down.sql) — 마지막 적용이 0036(시각 · 해시)이 아니면 아무것도 바꾸지 않고 멈춘다, 맞으면 org를 떼고 기록을 뺀다', async () => {
+  it('[F-1354][TP4101-05] 되돌리기(rollback/0036-down.sql) — 마지막 적용이 0036(시각 · 해시)이 아니면 아무것도 바꾸지 않고 멈춘다, 맞으면 org를 떼고 기록을 뺀다', async () => {
     const sql = readFileSync(fileURLToPath(new URL('../../rollback/0036-down.sql', import.meta.url)), 'utf8');
     const run = async (): Promise<string> => {
       const c = await owner.pool.connect();

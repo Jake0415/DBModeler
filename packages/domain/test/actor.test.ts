@@ -27,6 +27,8 @@ import {
 const OPEN = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../api-client/contract/open-operations.json'), 'utf8')) as {
   operations: Array<{ operationId: string; method: string; path: string; perm: string }>;
 };
+/** T-P4-301 auth-sso 조각의 공개 operation(앱 문서에 실리기 전 — 302가 open-operations.json으로 옮긴다) */
+const AUTH_SSO_OPEN = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../api-client/test/fixtures/auth-sso.open-operations.json'), 'utf8')) as typeof OPEN;
 
 describe('행위자 확인 오류 코드', () => {
   it('[F-721] SESSION_ACTOR_MISMATCH = 세션 영역 · 409 · error.session.actorMismatch · 근거 D-077 · F-721', () => {
@@ -66,11 +68,12 @@ describe('행위자 헤더 · 대상 규칙', () => {
   });
 
   it('[F-721] 제외 목록 = 로그인 · 로그아웃(이유 있음) — 비밀번호 변경은 대상, 허용 목록 판정이 모두 끝났다', () => {
-    expect(ACTOR_EXEMPT_OPERATIONS.map((e) => e.operationId)).toEqual(['authLogin', 'authLogout']);
+    // T-P4-301: 비상 로그인 · SAML 돌아오기(조각 허용 목록 — 302가 앱 문서 · open-operations.json으로 옮긴다)
+    expect(ACTOR_EXEMPT_OPERATIONS.map((e) => e.operationId)).toEqual(['authLogin', 'authLogout', 'authBreakGlass', 'authSsoSamlAcs']);
     for (const e of ACTOR_EXEMPT_OPERATIONS) expect(e.reason.trim().length).toBeGreaterThan(0);
     // 제외 항목은 허용 목록의 operation과 메서드 · 경로가 같다(지운 · 옮긴 operation이 제외로 남지 않게)
     for (const e of ACTOR_EXEMPT_OPERATIONS) {
-      const o = OPEN.operations.find((x) => x.operationId === e.operationId);
+      const o = [...OPEN.operations, ...AUTH_SSO_OPEN.operations].find((x) => x.operationId === e.operationId);
       expect(o, e.operationId).toBeDefined();
       expect([o!.method, o!.path]).toEqual([e.method, e.path]);
     }

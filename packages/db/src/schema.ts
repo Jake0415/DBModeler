@@ -34,6 +34,8 @@ export const users = iam.table(
     lockUntil: timestamp('lock_until', { withTimezone: true }),
     /** 오르면 그 사람의 열린 세션이 모두 끝난다 (권한 회수 · 중지 · 기한 만료 · 비밀번호 초기화) */
     sessRev: bigint('sess_rev', { mode: 'number' }).notNull().default(0),
+    /** 사용 기한 만료 작업(T-P4-301 · worker iam.users_expire)이 처리한 때 — until < 오늘(KST)이고 (null 또는 처리한 날(KST) ≤ until)인 계정만 다시 처리(기한을 늘렸다 다시 지나면 또 처리). 식은 domain USERS_EXPIRE_WHERE 한 곳 */
+    expiredAt: timestamp('expired_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('users_mail_uq').on(sql`lower(${t.mail})`)],
@@ -167,3 +169,5 @@ export * from './schema-common.js';
 
 // 기관 정보 · 사업 · 관리 변경 확인 요청(T-P4-101)
 export * from './schema-org.js';
+// T-P4-301 — 인증 방식 · SSO 연결 · 흐름 · 재생 막기 · 메일 설정(org.mail) · 메일 기록(notify.mails)
+export * from './schema-auth.js';

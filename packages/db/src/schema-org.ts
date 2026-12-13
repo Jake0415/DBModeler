@@ -113,3 +113,33 @@ export const adminRequests = org.table(
     uniqueIndex('admin_requests_role_open_uq').on(t.target).where(sql`${t.kind} in ('role_grant', 'role_widen') and ${t.status} = 'wait'`),
   ],
 );
+
+/**
+ * 메일 설정(T-P4-301 · 0037 · F-779 SMTP 몫) — 한 행(id = 1). 행이 없거나 host가 null이면 메일 끔(앱 알림만).
+ * 목업 settings.html 91줄 SMTP 서버 · 발신 주소. **비밀번호는 참조만**(password_ref — file:/… · env:…, 값 금지).
+ */
+export const SMTP_SECURITY_DB = ['none', 'starttls', 'tls'] as const;
+export const orgMail = org.table(
+  'mail',
+  {
+    id: smallint('id').primaryKey().default(1),
+    host: text('host'),
+    port: integer('port'),
+    security: text('security', { enum: SMTP_SECURITY_DB }),
+    fromAddr: text('from_addr'),
+    username: text('username'),
+    passwordRef: text('password_ref'),
+    rev: integer('rev').notNull().default(1),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: text('updated_by'),
+  },
+  (t) => [
+    check('mail_one_row_ck', sql`${t.id} = 1`),
+    // 켜짐(host 있음)이면 포트 · 보안 · 발신 주소가 모두 있다, 꺼짐이면 모두 없다
+    check('mail_on_ck', sql`(${t.host} is null) = (${t.port} is null) and (${t.host} is null) = (${t.security} is null) and (${t.host} is null) = (${t.fromAddr} is null)`),
+    check('mail_port_ck', sql`${t.port} is null or ${t.port} between 1 and 65535`),
+    check('mail_security_ck', sql`${t.security} is null or ${t.security} in ${list(SMTP_SECURITY_DB)}`),
+    check('mail_len_ck', sql`char_length(coalesce(${t.host}, '')) <= 253 and char_length(coalesce(${t.fromAddr}, '')) <= 254 and char_length(coalesce(${t.username}, '')) <= 128`),
+    check('mail_password_ref_ck', sql`${t.passwordRef} is null or ((${t.passwordRef} ~ '^file:/[A-Za-z0-9._/-]+$' or ${t.passwordRef} ~ '^env:[A-Z][A-Z0-9_]{0,63}$') and position('/..' in ${t.passwordRef}) = 0 and char_length(${t.passwordRef}) <= 300)`),
+  ],
+);

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, check, index, pgSchema, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, check, index, integer, pgSchema, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { users } from './schema.js';
 
 /**
@@ -78,5 +78,41 @@ export const notifyPrefs = notify.table(
     check('notify_prefs_app_off_ck', sql`${t.appOff} <@ ${arr(NOTIFY_APP_OFF_DB)}`),
     check('notify_prefs_mail_off_ck', sql`${t.mailOff} <@ ${arr(NOTIFY_MAIL_OFF_DB)}`),
     check('notify_prefs_rev_ck', sql`${t.rev} >= 1`),
+  ],
+);
+
+/**
+ * 메일 발송 기록(T-P4-301 · 0037 — 303이 쓴다): 받는 사람마다 한 줄(biz_key = domain mailBizKey — 같은 키는 한 번만).
+ * queued → sent, 실패는 attempts + 1 · next_at 미룸 · last_error, 재시도를 다 쓰면 failed(실패 목록). 결재선 · 확인 요청 · 테스트 발송.
+ * 받는 사람 주소는 보낼 때의 값(to_addr). 본문은 남기지 않는다(제목만).
+ */
+export const MAIL_KINDS_DB = ['appr.line', 'admin.confirm', 'test'] as const;
+export const MAIL_STATUSES_DB = ['queued', 'sent', 'failed'] as const;
+export const mails = notify.table(
+  'mails',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    bizKey: text('biz_key').notNull(),
+    topic: text('topic', { enum: MAIL_KINDS_DB }).notNull(),
+    /** 받는 사람(계정을 지워도 기록은 남는다 — 외래 키 없음) */
+    toUser: text('to_user').notNull(),
+    toAddr: text('to_addr').notNull(),
+    subject: text('subject').notNull(),
+    status: text('status', { enum: MAIL_STATUSES_DB }).notNull().default('queued'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull().defaultNow(),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    failedAt: timestamp('failed_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('mails_biz_key_uq').on(t.bizKey),
+    index('mails_queued_idx').on(t.nextAt, t.id).where(sql`${t.status} = 'queued'`),
+    index('mails_failed_idx').on(t.failedAt).where(sql`${t.status} = 'failed'`),
+    check('mails_topic_ck', sql`${t.topic} in ${list(MAIL_KINDS_DB)}`),
+    check('mails_status_ck', sql`${t.status} in ${list(MAIL_STATUSES_DB)} and (${t.status} = 'sent') = (${t.sentAt} is not null) and (${t.status} = 'failed') = (${t.failedAt} is not null)`),
+    check('mails_attempts_ck', sql`${t.attempts} >= 0`),
+    check('mails_len_ck', sql`char_length(${t.bizKey}) between 1 and 200 and char_length(${t.subject}) between 1 and 200 and char_length(${t.toAddr}) between 3 and 254 and char_length(coalesce(${t.lastError}, '')) <= 500`),
   ],
 );

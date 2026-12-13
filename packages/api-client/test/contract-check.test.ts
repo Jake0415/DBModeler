@@ -662,6 +662,7 @@ describe('[F-721] C14는 문맥으로 끄거나 바꾸지 못한다(TP3001-02 ·
     for (const c of tries) expect(actorReasons(c), JSON.stringify(Object.keys(c))).toEqual(base);
     expect(base.join()).toContain('SESSION_ACTOR_MISMATCH');
     expect(base.join()).toContain('X-NeoDB-Actor');
-    expect(DEFAULT_ACTOR_RULE.exempt.map((e) => `${e.method} ${e.path}`)).toEqual(['POST /api/v1/auth/login', 'POST /api/v1/auth/logout']);
+    // T-P4-301: 비상 로그인 · SAML 돌아오기(로그인 전 · IdP 폼 POST)
+    expect(DEFAULT_ACTOR_RULE.exempt.map((e) => `${e.method} ${e.path}`)).toEqual(['POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/break-glass', 'POST /api/v1/auth/sso/saml/acs']);
   });
 });

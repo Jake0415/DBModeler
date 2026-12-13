@@ -29,6 +29,8 @@ export const ERROR_DEFS = [
   { code: 'AUTH_ACCOUNT_LOCKED', area: 'auth', status: 401, key: 'error.auth.accountLocked', basis: 'mockups/login.html 90줄 · ux/14 20줄(5회 실패 10분 잠김)' },
   { code: 'AUTH_ACCOUNT_STOPPED', area: 'auth', status: 401, key: 'error.auth.accountStopped', basis: 'mockups/login.html 88줄 · ux/14 60줄' },
   { code: 'AUTH_ACCOUNT_EXPIRED', area: 'auth', status: 401, key: 'error.auth.accountExpired', basis: 'mockups/login.html 89줄 · ux/29 R-09(사용 기한)' },
+  // SSO만 모드의 ID · 비밀번호 로그인(비상 로그인 자격 없음 포함) — 비밀번호를 먼저 확인한 뒤에만(ux/14 80줄). 403: 본인은 확인됐고 이 경로가 막힘(T-P4-301)
+  { code: 'AUTH_SSO_ONLY', area: 'auth', status: 403, key: 'error.auth.ssoOnly', basis: 'mockups/login.html 91줄 · ux/14 11 · 83줄(SSO만 — Admin만 비상 로그인)' },
   { code: 'AUTH_TEMP_PASSWORD_EXPIRED', area: 'auth', status: 401, key: 'error.auth.tempPasswordExpired', basis: `mockups/login.html 92줄 · ${ARCH} §13.6(임시 비밀번호 24시간)` },
   { code: 'AUTH_PASSWORD_MISMATCH', area: 'auth', status: 400, key: 'error.auth.passwordMismatch', basis: "apps/api auth.controller.ts 79줄 'wrong_password'" },
   { code: 'AUTH_PASSWORD_WEAK', area: 'auth', status: 400, key: 'error.auth.passwordWeak', basis: "apps/api auth.controller.ts 82줄 'weak_password'" },
@@ -37,6 +39,8 @@ export const ERROR_DEFS = [
   { code: 'SESSION_EXPIRED', area: 'session', status: 401, key: 'error.session.expired', basis: `${ARCH} §13.6(유휴 · 절대 만료) · mockups 세션 만료 안내(login.html 59줄)` },
   { code: 'SESSION_REVOKED', area: 'session', status: 401, key: 'error.session.revoked', basis: `${ARCH} §13.6(회수 · 중지 · 기한 만료 · 초기화 전파) · mypage 세션 로그아웃` },
   { code: 'SESSION_PASSWORD_CHANGE_REQUIRED', area: 'session', status: 403, key: 'error.session.passwordChangeRequired', basis: `${ARCH} §13.6(변경 전용 세션) · apps/api guards.ts 49줄` },
+  // 비밀번호 기한 지남 — 변경 전용 세션에서 다른 요청(T-P4-301 · BH-login-029)
+  { code: 'SESSION_PASSWORD_EXPIRED', area: 'session', status: 403, key: 'error.session.passwordExpired', basis: `mockups/login.html 95 · 96줄 · ux/14 19 · 61줄(90일) · ${ARCH} §7 208줄` },
   { code: 'SESSION_ORIGIN_MISMATCH', area: 'session', status: 403, key: 'error.session.originMismatch', basis: `${ARCH} §13.6(CSRF · Origin 검사) · apps/api guards.ts 43줄` },
   // 행위자 확인(actor.ts) — 쓰기 요청 헤더 계정 ≠ 세션 계정(또는 헤더 없음). 409: 인증은 됐고(401이면 화면이 새 계정 세션을 버리고 로그인으로 감)
   // 권한 문제도 아니다(403이면 권한 거부로 오인) — 화면 상태(계정)가 서버 상태와 어긋난 충돌이라 화면이 다시 읽는다
