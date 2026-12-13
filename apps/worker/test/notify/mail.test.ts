@@ -1,13 +1,14 @@
 // T-P4-303 — 메일 받는 사람(결재선 담당자만) · 재시도 간격 · 비밀 참조 읽기 · SMTP 전송 옵션 · SMTP 종료 기한 · 만료 예정 알림 일수(순수 함수).
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import net from 'node:net';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MAIL_RETRY, type Actor, type NotifyPrefs } from '@neodb/domain';
 import type { NotifyApprDoc, NotifyApprEvent, RulesCtx } from '@neodb/rules';
 import { apprMailTo, mailRetryDelaySec, priorApprovers, readSecretRef, smtpTransportOptions } from '../../src/notify/mail.js';
 import { expiryNoticeDays } from '../../src/jobs/expiry.js';
-import { MAIL_SMTP_DEADLINE_MS, MailUnconfirmedError, sendWithin, smtpDeadlineMs, type MailMessage } from '../../src/notify/mail-send.js';
+import { MAIL_SMTP_DEADLINE_MS, MailUnconfirmedError, sendWithin, smtpDeadlineMs, smtpTransport, type MailMessage } from '../../src/notify/mail-send.js';
 
 const user = (id: string, roles: Actor['roles'], o: Partial<Actor> = {}): Actor => ({ id, name: id, roles, systems: ['ERP'], areas: [], status: 'active', kind: 'in', ...o } as Actor);
 const ctx = (users: Actor[]): RulesCtx => ({
@@ -185,8 +186,146 @@ describe('[TP4303-R06] DATA 끝 표시를 보낸 뒤는 수락 미확인(D-148 �
     outer.abort();
     await expect(p).rejects.toBeInstanceOf(MailUnconfirmedError);
   });
+  it('[TP4303-R10] 전송이 끝 표시가 아직 소켓 쓰기 버퍼에 남았다고 알리면(pending) 기한 오류(deadline) — 비면 수락 미확인', async () => {
+    let left = true;
+    const tr = { sendMail: (m: MailMessage) => { m.onDataEnd?.(() => left); return new Promise(() => undefined); } };
+    const p = sendWithin(tr, msg, 80);
+    await expect(p).rejects.toThrow(/\(deadline\)/);
+    await expect(p).rejects.not.toBeInstanceOf(MailUnconfirmedError);
+    left = false;
+    await expect(sendWithin(tr, msg, 80)).rejects.toBeInstanceOf(MailUnconfirmedError);
+    // 끝 표시가 버퍼에 남은 채 응답 코드 없이 끊기면 서버는 받지 못했다 — 그 오류 그대로(다시 시도)
+    const lost = Object.assign(new Error('Connection closed unexpectedly'), { code: 'ECONNECTION' });
+    await expect(sendWithin({ sendMail: async (m: MailMessage) => { m.onDataEnd?.(() => true); throw lost; } }, msg, 1000)).rejects.toBe(lost);
+  });
   it('최종 250을 받으면 그대로 끝난다', async () => {
     await expect(sendWithin(afterData(async () => ({ response: '250 ok' })), msg, 1000)).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * 실제 nodemailer SMTP 전송(smtpTransport) + 모의 SMTP 서버(TP4303-R10 · D-148 ⑤).
+ * stallBody = 서버가 DATA를 받으면(354를 보내기 전) 보내는 쪽 소켓 쓰기를 멈춘다 — 쓰기 콜백을 부르지 않아 본문 · 끝 표시가 Node 소켓 쓰기 버퍼에 남는다(쓰기 밀림 · 느린 망).
+ * final = DATA 끝 표시를 받은 뒤 최종 응답(없으면 답하지 않음). greet = false면 인사(220)를 보내지 않는다.
+ */
+const smtpWire = async (o: { stallBody?: boolean; final?: string; greet?: boolean } = {}) => {
+  const clients: net.Socket[] = [];
+  const connect = net.connect;
+  const spy = vi.spyOn(net, 'connect').mockImplementation(((...a: unknown[]) => {
+    const s = (connect as (...x: unknown[]) => net.Socket).apply(net, a);
+    clients.push(s);
+    return s;
+  }) as typeof net.connect);
+  const st = { messages: 0, stalled: 0 };
+  const socks = new Set<net.Socket>();
+  const srv = net.createServer((s) => {
+    socks.add(s);
+    s.on('error', () => undefined);
+    const say = (x: string) => { if (!s.destroyed) s.write(`${x}\r\n`); };
+    let buf = '';
+    let data = false;
+    if (o.greet !== false) say('220 fake.neodb.test ESMTP');
+    s.on('data', (d: Buffer) => {
+      buf += d.toString('latin1');
+      for (;;) {
+        if (data) {
+          const end = buf.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          buf = buf.slice(end + 5);
+          data = false;
+          st.messages++;
+          if (o.final) say(o.final);
+          continue;
+        }
+        const nl = buf.indexOf('\r\n');
+        if (nl < 0) return;
+        const cmd = buf.slice(0, Math.min(nl, 4)).toUpperCase();
+        buf = buf.slice(nl + 2);
+        if (cmd === 'EHLO') say('250-fake.neodb.test\r\n250 8BITMIME');
+        else if (cmd === 'DATA') {
+          if (o.stallBody) {
+            // 보내는 쪽은 354를 받아야 본문을 쓴다 — 그 전에 쓰기를 멈춘다(콜백을 부르지 않는 쓰기 = 소켓 쓰기 버퍼에 남음)
+            for (const c of clients) Object.assign(c, { _write: () => undefined, _writev: () => undefined });
+            st.stalled = clients.length;
+          }
+          say('354 go ahead');
+          data = true;
+        } else if (cmd === 'QUIT') { say('221 bye'); s.end(); }
+        else say('250 ok');
+      }
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as net.AddressInfo).port;
+  return {
+    st,
+    clients,
+    transport: smtpTransport({ host: '127.0.0.1', port, security: 'none', from: 'neodb@example.org', user: null, pass: null }),
+    close: async () => {
+      spy.mockRestore();
+      clients.forEach((c) => c.destroy());
+      socks.forEach((s) => s.destroy());
+      await new Promise<void>((r) => srv.close(() => r()));
+    },
+  };
+};
+
+describe('[TP4303-R10] 수락 미확인은 DATA 끝 표시가 소켓에서 넘어간 뒤만(D-148 ⑤) — 실제 nodemailer SMTP 전송', () => {
+  const msg = { from: 'neodb@example.org', to: 'tda@example.org', subject: '제목', text: '본문' };
+  it('쓰기가 밀려 끝 표시가 소켓 쓰기 버퍼에 남은 채 기한이 지나면 기한 오류(deadline) — 다시 시도 대상, 수락 미확인이 아니다', async () => {
+    const w = await smtpWire({ stallBody: true });
+    try {
+      const p = sendWithin(w.transport, msg, 800);
+      await expect(p).rejects.toThrow(/종료 기한.*\(deadline\)/);
+      await expect(p).rejects.not.toBeInstanceOf(MailUnconfirmedError);
+      expect(w.st.stalled).toBe(1); // 실제로 본문 쓰기를 멈췄다
+      expect(w.st.messages).toBe(0); // 서버는 끝 표시를 받지 못했다
+    } finally {
+      w.transport.close?.();
+      await w.close();
+    }
+  });
+  it('끝 표시가 소켓에서 넘어간 뒤 최종 응답 없이 기한이 지나면 수락 미확인(unconfirmed) — 다시 보내지 않는다', async () => {
+    const w = await smtpWire();
+    try {
+      const p = sendWithin(w.transport, msg, 800);
+      await expect(p).rejects.toBeInstanceOf(MailUnconfirmedError);
+      await expect(p).rejects.toThrow(/\(unconfirmed\)/);
+      expect(w.st.messages).toBe(1); // 서버는 끝 표시까지 받았다
+    } finally {
+      w.transport.close?.();
+      await w.close();
+    }
+  });
+  it('끝 표시 뒤 554 거절은 SMTP 오류 그대로(다시 시도 분기) · 인사 단계 기한 초과는 기한 오류(deadline) — 기존 분기 그대로', async () => {
+    const rej = await smtpWire({ final: '554 5.7.1 rejected' });
+    try {
+      const p = sendWithin(rej.transport, msg, 2000);
+      await expect(p).rejects.toMatchObject({ responseCode: 554 });
+      await expect(p).rejects.not.toBeInstanceOf(MailUnconfirmedError);
+    } finally {
+      rej.transport.close?.();
+      await rej.close();
+    }
+    const mute = await smtpWire({ greet: false });
+    try {
+      const p = sendWithin(mute.transport, msg, 500);
+      await expect(p).rejects.toThrow(/종료 기한.*\(deadline\)/);
+      await expect(p).rejects.not.toBeInstanceOf(MailUnconfirmedError);
+    } finally {
+      mute.transport.close?.();
+      await mute.close();
+    }
+  });
+  it('최종 250이면 보냄', async () => {
+    const w = await smtpWire({ final: '250 2.0.0 queued' });
+    try {
+      await expect(sendWithin(w.transport, msg, 2000)).resolves.toBeUndefined();
+      expect(w.st.messages).toBe(1);
+    } finally {
+      w.transport.close?.();
+      await w.close();
+    }
   });
 });
 

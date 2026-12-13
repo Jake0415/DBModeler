@@ -2,10 +2,11 @@
 // 한 줄 = 짧은 트랜잭션 하나: 행을 잠그고(FOR UPDATE SKIP LOCKED — 겹친 실행은 건너뜀) 보낸 뒤 결과를 적는다.
 // 받는 사람 계정 행 잠금(FOR SHARE)은 짧게(D-148): 잠금 기다림 lock_timeout · SMTP 시도 전체 종료 기한(기본 5초 — MAIL_SMTP_DEADLINE_MS) · 자격은 잠금을 얻은 뒤 시각으로.
 // 재시도: 실패하면 시도 수 +1 · 마지막 오류 · 다음 시도(domain MAIL_RETRY — 60초부터 두 배, 상한 1시간). 5번 다 쓰면 failed(실패 목록 — mails_failed_idx).
-// 종료 기한은 DATA 끝 표시 전 단계에만 재시도로 본다 — 끝 표시를 보낸 뒤 최종 응답이 없으면 수락 미확인(unconfirmed)으로 실패 목록, 다시 보내지 않는다(D-148 ⑤).
+// 종료 기한은 DATA 끝 표시 전 단계에만 재시도로 본다 — 끝 표시를 소켓에 넘긴 뒤(쓰기 버퍼에 남지 않음) 최종 응답이 없으면 수락 미확인(unconfirmed)으로 실패 목록, 다시 보내지 않는다(D-148 ⑤ · TP4303-R10).
 // 보내기 직전 받는 사람의 지금 자격(계정 · 문서 열람 · 확인 권한)과 지금 주소를 다시 읽고(TP4303-01), 자격을 잃었으면 보내지 않고 failed(이유 코드). 메일을 껐으면 남은 줄은 failed(‘메일 설정이 꺼져 있습니다’).
 // 비밀번호는 참조(file:/env:)만 저장 — 보낼 때 읽고(notify/mail.ts readSecretRef) 로그 · 오류 · 기록에 값을 남기지 않는다.
-import { PassThrough, pipeline } from 'node:stream';
+import net from 'node:net';
+import { PassThrough, Readable, pipeline } from 'node:stream';
 import { eq, sql } from 'drizzle-orm';
 import nodemailer from 'nodemailer';
 import { schema, type Db, type DbTx } from '@neodb/db';
@@ -18,15 +19,40 @@ import { mailRetryDelaySec, readSecretRef, smtpTransportOptions, type SmtpConfig
 
 /**
  * signal = 종료 기한 · 작업 중지 때 전송 취소(nodemailer SMTP는 연결을 닫는다 — TP4303-R04).
- * onDataEnd = 전송이 DATA 끝 표시(.)를 보내는 순간 부른다(TP4303-R06 · D-148 ⑤) — 이 뒤로는 서버가 메일을 받았을 수 있어 다시 보내지 않는다. 알리지 않는 전송은 끝 표시 전으로 본다.
+ * onDataEnd = 전송이 DATA 끝 표시(.)를 소켓에 넘긴 순간 부른다(TP4303-R06 · R10 · D-148 ⑤) — 이 뒤로는 서버가 메일을 받았을 수 있어 다시 보내지 않는다. 알리지 않는 전송은 끝 표시 전으로 본다.
+ * 넘기는 pending = 끝 표시가 아직 이 프로세스의 소켓 쓰기 버퍼에 남아 있는가(쓰기 밀림 — 서버는 아직 받지 못함). 전송이 알 수 없으면 넘기지 않는다(= 넘어간 것으로 본다).
  */
-export interface MailMessage { from: string; to: string; subject: string; text: string; signal?: AbortSignal; onDataEnd?: () => void }
+export interface MailMessage { from: string; to: string; subject: string; text: string; signal?: AbortSignal; onDataEnd?: (pending?: () => boolean) => void }
 export interface MailTransport { sendMail(m: MailMessage): Promise<unknown>; close?(): void }
 /** 설정 → 전송 — 운영은 nodemailer SMTP, 시험은 nodemailer 시험 전송(jsonTransport · streamTransport) 또는 가짜 */
 export type TransportFactory = (c: SmtpConfig) => MailTransport;
+
 /**
- * 운영 SMTP 전송. DATA 끝 표시 알림(TP4303-R06): 메시지 스트림의 마지막 단계(processFunc)를 하나 덧대, SMTP DATA 스트림이 그 출력을 다 읽으면(end)
- * onDataEnd를 부른다 — nodemailer DATA 스트림은 입력이 끝나는 즉시 끝 표시(.)를 보낸다(smtp-connection data-stream _flush). 본문 전송 중(다 읽기 전)은 끝 표시 전.
+ * 메시지 스트림의 마지막 단계 — nodemailer SMTP 연결이 이 출력을 DATA 스트림(smtp-connection DataStream)으로 pipe 한다(send: message.pipe(dataStream)).
+ * pipe 대상을 붙잡아 알린다(공개 스트림 API — Readable.pipe를 덮어 대상을 본다).
+ */
+class DataEndTap extends PassThrough {
+  constructor(private readonly onPipe: (dest: unknown) => void) { super(); }
+  override pipe<T extends NodeJS.WritableStream>(dest: T, opts?: { end?: boolean }): T {
+    this.onPipe(dest);
+    return super.pipe(dest, opts);
+  }
+}
+
+/**
+ * DATA 스트림이 쓰는 소켓(TLS 소켓 포함 — net.Socket). nodemailer는 DATA 스트림을 만들 때 먼저 소켓에 pipe 한 뒤(_createSendStream) 메시지를 DATA 스트림에 pipe 하므로,
+ * 메시지 pipe 순간 DATA 스트림의 pipe 대상에 소켓이 있다. 그 대상 목록은 Node 내부 필드(_readableState.pipes)로만 볼 수 있다 — nodemailer · Node 공개 API에
+ * DATA 스트림의 소켓을 얻는 길이 없어서다. 못 찾으면(내부 구조가 바뀜) undefined → 판단 불가 = 넘어간 것으로(수락 미확인, D-148 ⑤ 기본값).
+ */
+const pipedSocket = (data: Readable): net.Socket | undefined =>
+  ((data as unknown as { _readableState?: { pipes?: unknown } })._readableState?.pipes as unknown[] | undefined)?.find?.((p): p is net.Socket => p instanceof net.Socket);
+
+/**
+ * 운영 SMTP 전송. DATA 끝 표시 알림(TP4303-R06 · R10 · D-148 ⑤): 메시지 스트림의 마지막 단계(processFunc)를 덧대 nodemailer DATA 스트림과 그 소켓을 붙잡는다.
+ * DATA 스트림은 입력이 끝나면 끝 표시(.)를 내보내고(data-stream _flush) pipe로 socket.write 한다 — DATA 스트림이 끝나면(end) 끝 표시까지 socket.write로 넘어갔다.
+ * 그때 onDataEnd를 부르고, 끝 표시가 아직 소켓 쓰기 버퍼에 남았는지(socket.writableLength > 0 — 쓰기 콜백 전, 커널로 넘어가지 않음)를 pending으로 넘긴다.
+ * 소켓 쓰기가 밀리면 DATA 스트림은 끝나지 않는다(끝 표시가 nodemailer 버퍼에 남음) → onDataEnd 전 = 끝 표시 전(다시 시도). MIME 스트림 끝(이 단계의 end)만으로는 판정하지 않는다(TP4303-R10).
+ * DATA 스트림을 붙잡지 못하면(pipe 대상이 스트림이 아님) 예전처럼 이 단계의 end에 pending 없이 알린다(판단 불가 = 수락 미확인).
  */
 export const smtpTransport: TransportFactory = (c) => {
   const t = nodemailer.createTransport(smtpTransportOptions(c));
@@ -34,8 +60,17 @@ export const smtpTransport: TransportFactory = (c) => {
     const onDataEnd = mail.data.onDataEnd;
     if (typeof onDataEnd === 'function') {
       mail.message.processFunc((input) => {
-        const out = new PassThrough();
-        out.once('end', () => onDataEnd());
+        let data: Readable | undefined;
+        let told = false;
+        const tell = (pending?: () => boolean) => { if (!told) { told = true; onDataEnd(pending); } };
+        const out = new DataEndTap((dest) => {
+          if (data || !(dest instanceof Readable)) return;
+          data = dest;
+          const s = pipedSocket(dest); // DATA 스트림 end 때는 pipe가 이미 풀려(unpipe) 있으므로 지금 붙잡는다
+          // 소켓이 이미 닫혔으면(연결 끊김 · 취소) 버퍼에 남은 값으로 판단할 수 없다 → 넘어간 것으로(수락 미확인)
+          dest.once('end', () => tell(s ? () => !s.destroyed && s.writableLength > 0 : undefined));
+        });
+        out.once('end', () => { if (!data) tell(); });
         pipeline(input, out, () => undefined); // 입력 오류는 out을 깨뜨려 SMTP 쪽 오류로 간다
         return out;
       });
@@ -101,17 +136,21 @@ const hasSmtpReply = (e: unknown): boolean => typeof (e as { responseCode?: unkn
  * 기한 안에 SMTP 인계(TP4303-R04 · D-148 ②) — 연결 · 인사 · 전송 전체에 기한 하나. 기한(또는 바깥 신호 — 작업 중지)에 취소 신호를 보내고
  * (nodemailer SMTP 전송은 그 신호로 연결을 닫는다) 전송이 신호에 답하지 않아도 그 자리에서 실패로 끝낸다 → 호출자가 트랜잭션을 끝내 잠금을 푼다.
  * 단계 구분(TP4303-R06 · D-148 ⑤): 기한 · 중지가 DATA 끝 표시 **전**(연결 · 인사 · MAIL/RCPT · 본문 전송)이면 그 오류(다시 시도 대상),
- * 끝 표시 **뒤**(전송이 onDataEnd를 부른 뒤)면 MailUnconfirmedError. 끝 표시 뒤 SMTP 응답 코드 없이 실패해도(연결 끊김 · 소켓 시간 초과) 수락 미확인,
+ * 끝 표시 **뒤**(전송이 onDataEnd를 부른 뒤 — 끝 표시가 소켓 쓰기 버퍼에 남아 있으면(pending) 아직 전, TP4303-R10)면 MailUnconfirmedError. 끝 표시 뒤 SMTP 응답 코드 없이 실패해도(연결 끊김 · 소켓 시간 초과) 수락 미확인,
  * 응답 코드가 있는 거절은 그 오류 그대로(서버가 받지 않았다).
  */
 export async function sendWithin(t: MailTransport, m: MailMessage, ms: number, outer?: AbortSignal): Promise<void> {
   const ac = new AbortController();
-  let ended = false; // DATA 끝 표시를 보냈다
+  let ended = false; // DATA 끝 표시를 소켓에 넘겼다
+  let pending: (() => boolean) | undefined; // 끝 표시가 아직 소켓 쓰기 버퍼에 남았는가(전송이 알릴 때만)
+  // 서버가 끝 표시를 받았을 수 있다 — 소켓에 넘겼고 쓰기 버퍼에 남아 있지 않다(판단 불가면 받았을 수 있는 것으로, TP4303-R10)
+  const handedOff = () => ended && !(pending?.() ?? false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onOuter: (() => void) | undefined;
   const stop = new Promise<never>((_, reject) => {
     // 기한 오류를 먼저 확정한 뒤 취소 신호(nodemailer는 신호를 받자마자 자기 오류 ‘Message sending aborted’로 끝낸다 — 기록에는 이유가 남게)
-    const cancel = (e: Error, afterData: string) => { reject(ended ? new MailUnconfirmedError(afterData) : e); ac.abort(e); };
+    // 판정은 취소(연결을 닫음) 전 이 순간의 소켓 상태로 한다
+    const cancel = (e: Error, afterData: string) => { reject(handedOff() ? new MailUnconfirmedError(afterData) : e); ac.abort(e); };
     timer = setTimeout(() => cancel(
       new Error(`SMTP 종료 기한(${ms / 1000}초)을 넘겨 전송을 취소했습니다(deadline)`),
       `DATA 끝 표시를 보낸 뒤 최종 응답이 SMTP 종료 기한(${ms / 1000}초) 안에 오지 않았습니다.`,
@@ -121,9 +160,9 @@ export async function sendWithin(t: MailTransport, m: MailMessage, ms: number, o
     else outer?.addEventListener('abort', onOuter, { once: true });
   });
   try {
-    await Promise.race([t.sendMail({ ...m, signal: ac.signal, onDataEnd: () => { ended = true; m.onDataEnd?.(); } }), stop]);
+    await Promise.race([t.sendMail({ ...m, signal: ac.signal, onDataEnd: (p) => { ended = true; pending = p; m.onDataEnd?.(p); } }), stop]);
   } catch (e) {
-    if (ended && !(e instanceof MailUnconfirmedError) && !hasSmtpReply(e)) {
+    if (handedOff() && !(e instanceof MailUnconfirmedError) && !hasSmtpReply(e)) {
       throw new MailUnconfirmedError(`DATA 끝 표시를 보낸 뒤 최종 응답 없이 전송이 끝났습니다(${errText(e).slice(0, 200)}).`);
     }
     throw e;

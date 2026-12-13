@@ -1,7 +1,7 @@
 // 통합(T4) — T-P4-303 만료 · 메일. 앱 계정(neodb_app)으로 돌린다. 시각은 주입한 시계(시험용 경로 없음).
 // 사용 기한 만료(처음 1 · 다시 0 · 연장 뒤 다시 1 + sess_rev + NOTIFY + 세션 행 삭제 + 감사), 관리 변경 7일 자동 취소(감사 · 알림),
 // 만료 예정 알림(한 번), 메일 줄(결재선 담당자만 · 확인 요청 · 꺼짐 · 다시 전달 한 통), 발송(보냄 · 재시도 지수 · 실패 목록 · 비밀번호 가림 · 중지된 받는 사람).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -415,12 +415,21 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
 
   /**
    * 모의 SMTP 서버(TP4303-R06) — greetMs = 인사(220)를 늦춤, finalMs = DATA 끝 표시를 받은 뒤 최종 250을 늦춤. messages = 끝 표시까지 받은 메일 수.
-   * 보내는 쪽은 실제 nodemailer SMTP 전송(smtpTransport — TLS · 인증 없음)
+   * 보내는 쪽은 실제 nodemailer SMTP 전송(smtpTransport — TLS · 인증 없음).
+   * stallBody(TP4303-R10) = DATA를 받으면(354 전) 보내는 쪽 소켓 쓰기를 멈춘다 — 쓰기 콜백을 부르지 않아 본문 · 끝 표시가 Node 소켓 쓰기 버퍼에 남는다(쓰기 밀림)
    */
-  const fakeSmtp = async (o: { greetMs?: number; finalMs?: number } = {}) => {
+  const fakeSmtp = async (o: { greetMs?: number; finalMs?: number; stallBody?: boolean } = {}) => {
     const socks = new Set<net.Socket>();
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     const st = { messages: 0, finals: 0 };
+    const wire = { stalled: 0 }; // 쓰기를 멈춘 보내는 쪽 소켓 수(stallBody)
+    const clients: net.Socket[] = [];
+    const connect = net.connect;
+    const spy = o.stallBody ? vi.spyOn(net, 'connect').mockImplementation(((...a: unknown[]) => {
+      const c = (connect as (...x: unknown[]) => net.Socket).apply(net, a);
+      clients.push(c);
+      return c;
+    }) as typeof net.connect) : undefined;
     const later = (ms: number | undefined, f: () => void) => { if (ms) timers.push(setTimeout(f, ms)); else f(); };
     const srv = net.createServer((s) => {
       socks.add(s);
@@ -447,7 +456,11 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
           const cmd = buf.slice(0, Math.min(nl, 4)).toUpperCase();
           buf = buf.slice(nl + 2);
           if (cmd === 'EHLO') say('250-fake.neodb.test\r\n250 8BITMIME');
-          else if (cmd === 'DATA') { say('354 go ahead'); data = true; }
+          else if (cmd === 'DATA') {
+            if (o.stallBody) { for (const c of clients) Object.assign(c, { _write: () => undefined, _writev: () => undefined }); wire.stalled = clients.length; }
+            say('354 go ahead');
+            data = true;
+          }
           else if (cmd === 'QUIT') { say('221 bye'); s.end(); }
           else say('250 ok');
         }
@@ -457,8 +470,9 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     const port = (srv.address() as net.AddressInfo).port;
     return {
       st,
+      wire,
       transport: ((c) => smtpTransport({ ...c, host: '127.0.0.1', port, security: 'none', user: null, pass: null })) as TransportFactory,
-      close: async () => { timers.forEach(clearTimeout); socks.forEach((s) => s.destroy()); await new Promise<void>((r) => srv.close(() => r())); },
+      close: async () => { spy?.mockRestore(); clients.forEach((c) => c.destroy()); timers.forEach(clearTimeout); socks.forEach((s) => s.destroy()); await new Promise<void>((r) => srv.close(() => r())); },
     };
   };
   const testMail = async (key: string) => {
@@ -503,6 +517,26 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
       const r = await sendQueuedMails(app.db, { transport: smtp.transport, env, batch: 1, smtpDeadlineMs: 1500, now: () => new Date(at0) });
       expect(r).toEqual({ sent: 0, retried: 1, failed: 0 });
       expect(smtp.st.messages).toBe(0);
+      const row = await mailRow(id);
+      expect(row).toMatchObject({ status: 'queued', attempts: 1, failed_at: null, sent_at: null });
+      expect(row.last_error).toMatch(/종료 기한.*\(deadline\)/);
+      expect(row.last_error).not.toMatch(/unconfirmed/);
+      expect(row.next_at.getTime() - at0).toBe(MAIL_RETRY.delaySec * 1000);
+    } finally {
+      await smtp.close();
+      await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    }
+  }, 60_000);
+
+  it('[N-07] 소켓 쓰기가 밀려 DATA 끝 표시가 쓰기 버퍼에 남은 채 기한이 지나면 끝 표시 전 — queued 유지 · 다시 시도 예약(deadline), 수락 미확인이 아니다(TP4303-R10 · D-148 ⑤)', async () => {
+    const id = await testMail('mail:test:it-write-stall');
+    const smtp = await fakeSmtp({ stallBody: true });
+    try {
+      const at0 = Date.now() + 1000;
+      const r = await sendQueuedMails(app.db, { transport: smtp.transport, env, batch: 1, smtpDeadlineMs: 1500, now: () => new Date(at0) });
+      expect(r).toEqual({ sent: 0, retried: 1, failed: 0 });
+      expect(smtp.wire.stalled).toBe(1); // 실제로 본문 쓰기를 멈췄다
+      expect(smtp.st.messages).toBe(0); // 서버는 끝 표시를 받지 못했다
       const row = await mailRow(id);
       expect(row).toMatchObject({ status: 'queued', attempts: 1, failed_at: null, sent_at: null });
       expect(row.last_error).toMatch(/종료 기한.*\(deadline\)/);

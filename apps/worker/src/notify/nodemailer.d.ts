@@ -4,7 +4,7 @@ declare module 'nodemailer' {
    * signal = 전송 취소(nodemailer 10.x SMTP 전송은 취소하면 연결을 닫는다).
    * 알 수 없는 키는 mail.data에 그대로 남는다 — onDataEnd는 이 worker의 stream 플러그인이 읽는다(notify/mail-send.ts smtpTransport)
    */
-  export interface SendMailOptions { from: string; to: string; subject: string; text: string; headers?: Record<string, string>; signal?: AbortSignal; onDataEnd?: () => void }
+  export interface SendMailOptions { from: string; to: string; subject: string; text: string; headers?: Record<string, string>; signal?: AbortSignal; onDataEnd?: (pending?: () => boolean) => void }
   export interface SentMessageInfo { messageId?: string; message?: unknown; [k: string]: unknown }
   /** 플러그인이 보는 메일 — message.processFunc = 메시지 스트림의 마지막 단계(그 출력을 SMTP DATA 스트림이 읽는다) */
   export interface PluginMail {
