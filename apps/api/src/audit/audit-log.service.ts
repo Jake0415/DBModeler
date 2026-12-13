@@ -159,7 +159,7 @@ export class AuditLogService {
     ].filter(Boolean).join(' · ');
     try {
       await this.db.transaction((tx) => insertAudit(tx, {
-        actor: { id: actor.id, name: actor.name }, ip, kind: 'work', act: AUDIT_EXPORT_ACT, target: `감사 로그 ${rows.length}건`, why: flt, sysCode: null, before: null,
+        actor: { id: actor.id, name: actor.name }, ip, ...exportRecordScope(scope), act: AUDIT_EXPORT_ACT, target: `감사 로그 ${rows.length}건`, why: flt, before: null,
         after: { filter: flt, rows: rows.length, scope: sd.kind },
       }));
     } catch {
@@ -207,4 +207,15 @@ export class AuditLogService {
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
   }
+}
+
+/**
+ * 내보내기 감사 기록의 열람 범위 = 내보낸 사람의 조회 범위(TP4202-R01 · R-12 · F-003) — 검색어 · 건수가 더 좁은 감리에게 새지 않게.
+ * 전체 범위(기관 관리)의 내보내기 = 기관 관리 기록(admin, 감리 조회 제외 — F-003과 같은 규칙).
+ * 감리 한 시스템 범위 = 그 시스템 코드(auditScopeSql이 그 시스템을 담당하는 감리에게만 보인다).
+ * 감리 여러 시스템 · 기관 전체 범위 = sys_code 한 칸으로 ‘담당 ⊇ 범위’를 나타낼 수 없으므로 기관 관리 기록(감리에게 숨김 — 새지 않는 쪽).
+ */
+function exportRecordScope(scope: AuditScopeR): { kind: 'admin' | 'work'; sysCode: string | null } {
+  if (scope.kind === 'auditor' && scope.systems !== 'all' && scope.systems.length === 1) return { kind: 'work', sysCode: scope.systems[0]! };
+  return { kind: 'admin', sysCode: null };
 }

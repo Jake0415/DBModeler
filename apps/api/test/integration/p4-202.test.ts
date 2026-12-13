@@ -30,6 +30,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   tmod: { roles: ['modeler'], systems: ['ERP'] },
   tout: { roles: ['modeler'], systems: ['ERP'], kind: 'out' }, // 조회 범위 = 담당(외주 기본)
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
+  taud2: { roles: ['auditor'], systems: ['RQMS'], kind: 'aud' }, // 다른 시스템 감리 — 내보내기 감사 열람 범위(TP4202-R01)
   tview: { roles: [], systems: ['ERP'] }, // 조회만
 };
 
@@ -212,6 +213,15 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       expect(stranger.status).not.toBe(200);
       expect(reason(stranger)).not.toBe('not_delegated');
       expect(await pg.db.select().from(DL).where(and(eq(DL.userId, 'tda'), isNull(DL.endedAt)))).toEqual([]);
+      // 위임이 끝난 뒤 새로 만들어진 문서 — 대리인이 한 번도 대리할 수 없었으므로 대리 맥락이 아니다 → 없는 문서와 똑같은 404(존재 숨김, TP4202-R02)
+      const fresh = await modelDoc();
+      const fb = await getDoc('tda', fresh);
+      const late = await req('POST', `/approvals/${fresh}/reject`, { who: 'tda2', ifMatch: fb.rev, body: { why: '대리 반려' } });
+      const ghost = await req('POST', '/approvals/REQ-2026-9999/reject', { who: 'tda2', ifMatch: fb.rev, body: { why: '대리 반려' } });
+      expect(ghost.status).toBe(404);
+      expect([late.status, late.body], late.raw).toEqual([404, ghost.body]);
+      const fa = await getDoc('tda', fresh);
+      expect([fa.step, fa.rev, fa.history.length]).toEqual(['da', fb.rev, fb.history.length]);
     });
 
     it('[R-08][BH-approvals-111] 같은 잠금 규칙(29-rbac-r2:88) — 위임 끝내기가 사용자 잠금을 쥔 채 먼저 커밋되면 대리 반려는 기다렸다가 끝난 위임으로 다시 판정 → 403 · 상태 그대로', async () => {
@@ -323,6 +333,36 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       // 조회만 = 403(가드 · 서비스 재검사), 잘못된 쿼리 = 400(목록과 같은 검사)
       expect((await req('GET', '/audit/events/export', { who: 'tview' })).status).toBe(403);
       expect((await req('GET', '/audit/events/export?period=7', { who: 'taud' })).status).toBe(400);
+    });
+
+    it('[F-003][BH-audit-003][F-195] 내보내기 감사 기록의 열람 범위 = 내보낸 사람의 조회 범위 — 전체 범위 · 다른 시스템 감리의 내보내기(검색어 · 건수)는 좁은 감리 목록 · CSV 어디에도 없음, 같은 범위는 보임(TP4202-R01)', async () => {
+      const ex = async (who: string, q: string) => {
+        const r = await req('GET', `/audit/events/export?period=all&q=${encodeURIComponent(q)}`, { who });
+        expect(r.status, r.raw).toBe(200);
+      };
+      await ex('tadm', '전체범위비밀어');
+      await ex('taud2', '다른감리비밀어');
+      await ex('taud', '같은범위검색어');
+      const rows = await acts('내려받기 — 감사 로그');
+      expect(rows.find((x) => x.actorId === 'tadm')).toMatchObject({ kind: 'admin' });
+      const seen = async (who: string) => {
+        const l = await req('GET', '/audit/events?period=all&limit=200', { who });
+        expect(l.status, l.raw).toBe(200);
+        const items = l.body.items as Array<{ act: string; actor: { id: string | null } }>;
+        const csv = await req('GET', '/audit/events/export?period=all', { who });
+        expect(csv.status, csv.raw).toBe(200);
+        return { items, text: JSON.stringify(items) + csv.raw };
+      };
+      const narrow = await seen('taud');
+      for (const hidden of ['전체범위비밀어', '다른감리비밀어']) expect(narrow.text, hidden).not.toContain(hidden);
+      expect(narrow.items.filter((x) => x.act === '내려받기 — 감사 로그').every((x) => x.actor.id === 'taud')).toBe(true);
+      expect(narrow.text).toContain('같은범위검색어');
+      const other = await seen('taud2');
+      for (const hidden of ['전체범위비밀어', '같은범위검색어']) expect(other.text, hidden).not.toContain(hidden);
+      expect(other.text).toContain('다른감리비밀어');
+      // 전체 범위는 모두 본다
+      const all = await seen('tadm');
+      for (const t of ['전체범위비밀어', '다른감리비밀어', '같은범위검색어']) expect(all.text, t).toContain(t);
     });
   });
 
