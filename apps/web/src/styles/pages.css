@@ -268,6 +268,9 @@ button.ocard .caption, button.ocard b { display:block; }
 .statbar::-webkit-progress-bar { background:var(--surface-2); border-radius:3px; }
 .statbar::-webkit-progress-value { background:var(--ink); border-radius:3px; }
 .statbar::-moz-progress-bar { background:var(--ink); border-radius:3px; }
+/* 결재함 › 확인 요청(T-P4-106) — 목업 approvals.html <style>의 R-01 · R-03 절 그대로: 목록 | 상세 */
+.ar-wrap { display:grid; grid-template-columns:minmax(0,1fr) 520px; gap:24px; padding:16px 20px; align-items:start; }
+.ar-detail { border:1px solid var(--ds-gray-400); border-radius:8px; padding:16px; }
 
 /* 마이페이지 › 알림 설정(T-P3-703) — 목업 mypage.html <style> 그대로 */
 .ntbl td, .ntbl th { text-align:center; } .ntbl td:first-child, .ntbl th:first-child { text-align:left; }

@@ -106,7 +106,7 @@ describe('상자 · 기본 상자', () => {
 describe('주소 ↔ 상태', () => {
   it('[BH-approvals-008] box · q · type · step · sel을 읽고 같은 값으로 다시 쓴다(doc= 는 sel의 옛 이름)', () => {
     const s = readUrl('?box=mine&q=고객&type=dict&step=da&doc=REQ-1', true);
-    expect(s).toEqual({ box: 'mine', q: '고객', type: 'dict', step: 'da', sel: 'REQ-1', isNew: false, dup: false });
+    expect(s).toEqual({ box: 'mine', q: '고객', type: 'dict', step: 'da', sel: 'REQ-1', ar: null, isNew: false, dup: false });
     const out = writeUrl('?doc=REQ-1&new=1&other=x', s, true);
     const p = new URLSearchParams(out);
     expect(p.get('box')).toBe('mine');
@@ -118,8 +118,8 @@ describe('주소 ↔ 상태', () => {
     expect(readUrl(out, true)).toEqual({ ...s, isNew: false });
   });
   it('[BH-approvals-008] 기본 상자 · 빈 값은 주소에 쓰지 않는다', () => {
-    expect(writeUrl('', { box: 'queue', q: '', type: '', step: '', sel: null, isNew: false, dup: false }, true)).toBe('');
-    expect(writeUrl('', { box: 'mine', q: ' ', type: '', step: '', sel: null, isNew: false, dup: false }, false)).toBe('');
+    expect(writeUrl('', { box: 'queue', q: '', type: '', step: '', sel: null, ar: null, isNew: false, dup: false }, true)).toBe('');
+    expect(writeUrl('', { box: 'mine', q: ' ', type: '', step: '', sel: null, ar: null, isNew: false, dup: false }, false)).toBe('');
   });
   it('[BH-approvals-012] new=1 · dup=1을 읽는다 · 모르는 type · step은 버린다', () => {
     expect(readUrl('?new=1&dup=1&doc=A&type=zz&step=zz', false)).toMatchObject({ isNew: true, dup: true, sel: 'A', type: '', step: '' });

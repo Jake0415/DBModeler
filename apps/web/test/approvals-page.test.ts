@@ -758,9 +758,9 @@ describe('9계정 표 — 상자 · 결재 버튼(서버 actions) · 끝난 문�
     { who: 'tbiz', boxes: ['queue', 'mine', 'cc'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tda', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: true, foot: null },
     { who: 'tmulti', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: true, foot: null },
-    { who: 'town', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
+    { who: 'town', boxes: ['queue', 'mine', 'cc', 'confirm', 'stats'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'taud', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
-    { who: 'tadm', boxes: ['mine', 'cc', 'stats'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
+    { who: 'tadm', boxes: ['mine', 'cc', 'confirm', 'stats'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tview', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tmodin', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
   ];
