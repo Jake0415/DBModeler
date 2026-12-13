@@ -316,6 +316,31 @@ export interface DictAbbrState {
   name?: string;
   /** 편집 전 도메인명 유지 상태(@nameKeep 또는 적힌 이름 그대로 판정한 D-NAMERULE 행 — TP4002c-03). 되돌리면 그대로 돌려준다 */
   keep?: boolean;
+  /** 편집 전 상태 덩어리(TP4002c-R04 — 이름 · 구성 칸 · 이름 유지 상태, 약어는 abbr). 결재 대기 행 되돌리기는 이 덩어리와 정확히 같을 때만 받는다(dictUndoRestores) */
+  snap?: DictDomainSnap;
+}
+/** 도메인 행의 편집 전 상태 덩어리 — 도메인명 · 구성 칸(분류 · 타입 · 길이 · 소수점) · 이름 유지 상태(TP4002c-R04) */
+export interface DictDomainSnap { name: string; dg: string; type: string; len: string; scale: string; keep: boolean }
+/** 행 값 · 이름 유지 상태 → 편집 전 상태 덩어리 */
+export const dictDomainSnap = (v: DictRowValuesR, keep: boolean): DictDomainSnap => ({
+  name: v.name ?? '', dg: v.dg ?? '', type: v.type ?? '', len: v.len ?? '', scale: v.scale ?? '', keep,
+});
+const SNAP_PARTS = ['dg', 'type', 'len', 'scale'] as const;
+const sameSnap = (a: DictDomainSnap | undefined, b: DictDomainSnap | undefined): boolean =>
+  a === b || (!!a && !!b && a.name === b.name && a.keep === b.keep && SNAP_PARTS.every((k) => a[k] === b[k]));
+/**
+ * 결재 대기 행의 되돌리기가 맨 끝 기록 칸(그 행의 마지막 화면 작업 — 편집 전 상태 덩어리)을 정확히 되살리는가(TP4002c-R04 · R03 — 조정자 원인 점검 수정 3).
+ * 일부 칸 비교 규칙을 늘리지 않고 한 덩어리로 본다: 보낸 칸은 이름 · 약어 · 구성 칸만, 보낸 값과(안 보낸 칸은 지금 값과) 덩어리가 모두 같아야 한다.
+ *  - 이름: 보내면 덩어리 이름 · 기록 칸 이름(되살릴 이름)과 같아야 한다. 안 보내면 다시 계산하므로 덩어리의 이름 유지 상태가 꺼져 있어야 한다.
+ *  - 덩어리가 없는 칸(수정 3 이전 옛 기록) · 기록이 없으면 받지 않는다.
+ */
+export function dictUndoRestores(top: DictAbbrState | undefined, cur: DictRowValuesR, sent: Record<string, string | undefined>): boolean {
+  const s = top?.snap;
+  if (!top || !s) return false;
+  if (!Object.keys(sent).every((k) => k === 'name' || k === 'abbr' || (SNAP_PARTS as readonly string[]).includes(k))) return false;
+  const at = (k: 'abbr' | (typeof SNAP_PARTS)[number]) => (k in sent ? sent[k] ?? '' : (cur as Record<string, string | undefined>)[k] ?? '');
+  if (at('abbr') !== top.abbr || !SNAP_PARTS.every((k) => at(k) === s[k])) return false;
+  return 'name' in sent ? (sent.name ?? '') === s.name && top.name === s.name && !!top.keep === s.keep : !s.keep;
 }
 export interface DictAbbrMark { auto: boolean; prev: DictAbbrState[] }
 /** 이번 편집 — abbr = 보낸 영문약어명 칸(안 보냈으면 없음), undo = 실행 취소(앞 값을 다시 보냄). null = 편집 없음(다시 검증 · 함께 다시 판정) */
@@ -328,6 +353,8 @@ export interface DictAbbrEdit {
   prevName?: string;
   /** 남는 편집의 편집 전 도메인명 유지 상태(TP4002c-03 — prevName과 함께) */
   prevKeep?: boolean;
+  /** 남는 편집의 편집 전 상태 덩어리(TP4002c-R04 — 기록 칸에 함께 남긴다) */
+  prevSnap?: DictDomainSnap;
   /** 실행 취소로 되살릴 도메인명(계산 칸 — F-1390). 기록에 그 이름의 칸이 있을 때만 되살린다(결과 name) */
   name?: string;
 }
@@ -341,13 +368,18 @@ export function dictEditUndoable(e: { valuesChanged: boolean; pickChanged?: bool
   return e.valuesChanged || !!e.pickChanged || !!e.choiceChanged || !!e.nameChanged || e.itemIdTo === null || (typeof e.itemIdTo === 'string' && e.itemIdTo !== '');
 }
 
+/** 기록 칸 다섯째 = 편집 전 상태 덩어리 [이름, 분류, 타입, 길이, 소수점, 1|0](TP4002c-R04) */
+const snapOf = (x: unknown): { snap?: DictDomainSnap } =>
+  Array.isArray(x) && x.length === 6 && x.slice(0, 5).every((v) => typeof v === 'string')
+    ? { snap: { name: x[0] as string, dg: x[1] as string, type: x[2] as string, len: x[3] as string, scale: x[4] as string, keep: x[5] === 1 } }
+    : {};
 const prevOf = (raw: unknown): DictAbbrState[] => {
   if (typeof raw !== 'string') return [];
   try {
     const a = JSON.parse(raw) as unknown;
     return Array.isArray(a)
-      ? a.filter((x): x is [string, number, unknown?, unknown?] => Array.isArray(x) && typeof x[0] === 'string')
-        .map((x) => ({ abbr: x[0], auto: x[1] === 1, ...(typeof x[2] === 'string' ? { name: x[2] } : {}), ...(x[3] === 1 ? { keep: true } : {}) }))
+      ? a.filter((x): x is [string, number, unknown?, unknown?, unknown?] => Array.isArray(x) && typeof x[0] === 'string')
+        .map((x) => ({ abbr: x[0], auto: x[1] === 1, ...(typeof x[2] === 'string' ? { name: x[2] } : {}), ...(x[3] === 1 ? { keep: true } : {}), ...snapOf(x[4]) }))
       : [];
   } catch { return []; }
 };
@@ -392,8 +424,12 @@ export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: 
     return out(edit.abbr, auto, hist);
   }
   const top = prev.mark.prev[prev.mark.prev.length - 1];
-  const rec: DictAbbrState = edit.prevName !== undefined ? { ...was, name: edit.prevName, ...(edit.prevKeep ? { keep: true } : {}) } : was;
-  const hist = edit.rec === false ? [...prev.mark.prev] : top && top.abbr === rec.abbr && top.auto === rec.auto && top.name === rec.name && !!top.keep === !!rec.keep ? [...prev.mark.prev] : [...prev.mark.prev, rec].slice(-DICT_ABBR_PREV_MAX);
+  const rec: DictAbbrState = {
+    ...(edit.prevName !== undefined ? { ...was, name: edit.prevName, ...(edit.prevKeep ? { keep: true } : {}) } : was),
+    ...(edit.prevSnap ? { snap: { ...edit.prevSnap } } : {}),
+  };
+  const same = top && top.abbr === rec.abbr && top.auto === rec.auto && top.name === rec.name && !!top.keep === !!rec.keep && sameSnap(top.snap, rec.snap);
+  const hist = edit.rec === false || same ? [...prev.mark.prev] : [...prev.mark.prev, rec].slice(-DICT_ABBR_PREV_MAX);
   if (edit.abbr === undefined) return out(was.abbr, was.auto, hist);
   return out(edit.abbr, !edit.abbr.trim(), hist);
 }
@@ -401,7 +437,13 @@ export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: 
 export function dictAbbrMarkSet<T extends Record<string, string>>(fixed: T, mark: DictAbbrMark): T {
   const out: Record<string, string> = { ...fixed, [DICT_FIX_ABBR_AUTO]: mark.auto ? '1' : '0' };
   delete out[DICT_FIX_ABBR];
-  if (mark.prev.length) out[DICT_FIX_ABBR_PREV] = JSON.stringify(mark.prev.map((s) => (s.name !== undefined ? (s.keep ? [s.abbr, s.auto ? 1 : 0, s.name, 1] : [s.abbr, s.auto ? 1 : 0, s.name]) : [s.abbr, s.auto ? 1 : 0])));
+  const cell = (s: DictAbbrState): unknown[] => {
+    const base = s.name !== undefined ? (s.keep ? [s.abbr, s.auto ? 1 : 0, s.name, 1] : [s.abbr, s.auto ? 1 : 0, s.name]) : [s.abbr, s.auto ? 1 : 0];
+    if (!s.snap) return base;
+    // 덩어리가 있으면 다섯째 칸(TP4002c-R04) — 이름 · 유지 자리는 비워도 null · 0으로 채운다
+    return [s.abbr, s.auto ? 1 : 0, s.name ?? null, s.name !== undefined && s.keep ? 1 : 0, [s.snap.name, s.snap.dg, s.snap.type, s.snap.len, s.snap.scale, s.snap.keep ? 1 : 0]];
+  };
+  if (mark.prev.length) out[DICT_FIX_ABBR_PREV] = JSON.stringify(mark.prev.map(cell));
   else delete out[DICT_FIX_ABBR_PREV];
   return out as T;
 }

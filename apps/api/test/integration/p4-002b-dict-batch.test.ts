@@ -652,6 +652,77 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     expect([b.values.name, b.values.abbr, b.st, b.rule]).toEqual(['건수N5', 'CNT_N5', 'err', 'D-NAMERULE']);
   });
 
+  /* ---------- T-P4-002c 수정 3(재리뷰 2 TP4002c-R04 · R03 남은 몫): 편집 전 상태 덩어리와 정확히 같은 되돌리기만 결재 대기 행에서 받는다 ---------- */
+
+  /** 다른 묶음으로 결재 중인 신규 도메인(분류 수량)을 둔다 — 시험 준비 자료(04와 같은 방식) */
+  async function pendingDomain(len: string): Promise<void> {
+    await O(`insert into dict.domain_groups (id, src, name) values ('G-QT', 'org', '시험수량그룹') on conflict do nothing`);
+    await O(`insert into dict.domain_classes (id, src, group_id, name) values ('DC-QT', 'org', 'G-QT', '수량') on conflict do nothing`);
+    const a = await up('tmod', 'domain', domHead, [['수량', 'N', len, '먼저 신청', '']]);
+    expect((await rows(a))[0]!.values.name).toBe(`수량N${len}`);
+    const plan = await req('GET', `/dict-batches/${a}/plan`, 'tmod');
+    expect(plan.status, plan.raw).toBe(200);
+    const s = await req('POST', `/dict-batches/${a}/submit`, 'tmod', { ifMatch: await rev(a), idem: `s-${a}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+    expect(s.status, s.raw).toBe(201);
+  }
+  const waitWhy = '결재 대기 · 충돌 · 빠짐 행의 값은 고치지 않습니다';
+
+  it('[TP4002c-R04][TP4002c-R03] 분류 수량 · 이름 건수N5(D-NAMERULE) 행의 길이 5→6이 결재 중 수량N6과 겹쳐 결재 대기 — 화면 되돌리기(앞 길이 · 이름 · 약어)는 길이 5 · 건수N5 · CNT_N5 · D-NAMERULE로, 덩어리와 다른 요청은 건너뜀', async () => {
+    await pendingDomain('6');
+    const id = await up('tmod', 'domain', domHead, [['수량', 'N', '5', '5자리 건수', '건수N5']]);
+    const r0 = (await rows(id))[0]!;
+    expect([r0.values.len, r0.values.name, r0.values.abbr, r0.st, r0.rule]).toEqual(['5', '건수N5', 'CNT_N5', 'err', 'D-NAMERULE']);
+    expect((await fix(id, [{ n: 1, values: { len: '6' } }])).status).toBe(200);
+    const w = (await rows(id))[0]!;
+    expect([w.values.len, w.values.name, w.values.abbr, w.st]).toEqual(['6', '수량N6', 'QTY_N6', expect.stringMatching(/^wait(Same|Diff)$/)]);
+    // 덩어리와 다른 되돌리기(설명 · 다른 약어 · 다른 길이 · 길이 빠짐 · 이름 빠짐 · 선택)는 결재 대기 제한 그대로(TP4002c-R03)
+    for (const extra of [
+      { values: { len: '5', name: '건수N5', abbr: 'CNT_N5', desc: '다른 설명' } },
+      { values: { len: '5', name: '건수N5', abbr: 'ZZZ_N5' } },
+      { values: { len: '7', name: '건수N5', abbr: 'CNT_N5' } },
+      { values: { name: '건수N5', abbr: 'CNT_N5' } },
+      { values: { len: '5', abbr: 'CNT_N5' } },
+      { values: { len: '5', name: '건수N5', abbr: 'CNT_N5' }, choice: 'keep' },
+    ]) {
+      const mix = await fixSrc(id, 'undo', [{ n: 1, ...extra }]);
+      expect(mix.status, mix.raw).toBe(200);
+      expect(mix.body.skipped).toEqual([{ n: 1, why: waitWhy }]);
+    }
+    const m = (await rows(id))[0]!;
+    expect([m.values.len, m.values.name, m.values.abbr, m.values.desc, m.st]).toEqual(['6', '수량N6', 'QTY_N6', '5자리 건수', w.st]);
+    // 화면 되돌리기 본문(inverseEdit — 구성 칸 앞 값 + 앞 이름 + 바뀐 약어)
+    const un = await fixSrc(id, 'undo', [{ n: 1, values: { len: '5', name: '건수N5', abbr: 'CNT_N5' } }]);
+    expect(un.status, un.raw).toBe(200);
+    expect(un.body.skipped).toEqual([]);
+    const b = (await rows(id))[0]!;
+    expect([b.values.len, b.values.name, b.values.abbr, b.values.desc, b.st, b.rule]).toEqual(['5', '건수N5', 'CNT_N5', '5자리 건수', 'err', 'D-NAMERULE']);
+    expect(b.why).toBe("도메인명 '건수N5' ≠ 분류+타입+길이 '수량N5'");
+    const st = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed as Record<string, string>;
+    expect([st['@nameKeep'], st['@abbrAuto'], st['@abbrPrev']]).toEqual(['1', '1', undefined]);
+    await revalidate(id);
+    const c = (await rows(id))[0]!;
+    expect([c.values.len, c.values.name, c.values.abbr, c.rule]).toEqual(['5', '건수N5', 'CNT_N5', 'D-NAMERULE']);
+  });
+
+  it('[TP4002c-R04] 분류 편집(건수 → 수량)으로 결재 중 수량N7과 겹쳐 결재 대기 — 화면 되돌리기(앞 분류 · 약어)는 건수 · 건수N7 · CNT_N7로', async () => {
+    await pendingDomain('7');
+    const id = await up('tmod', 'domain', domHead, [['건수', 'N', '7', '7자리 건수', '']]);
+    const r0 = (await rows(id))[0]!;
+    expect([r0.values.dg, r0.values.name, r0.values.abbr]).toEqual(['건수', '건수N7', 'CNT_N7']);
+    expect((await fix(id, [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    const w = (await rows(id))[0]!;
+    expect([w.values.dg, w.values.name, w.values.abbr, w.st]).toEqual(['수량', '수량N7', 'QTY_N7', expect.stringMatching(/^wait(Same|Diff)$/)]);
+    const mix = await fixSrc(id, 'undo', [{ n: 1, values: { dg: '건수', abbr: 'CNT_N7', desc: '다른 설명' } }]);
+    expect(mix.body.skipped).toEqual([{ n: 1, why: waitWhy }]);
+    const un = await fixSrc(id, 'undo', [{ n: 1, values: { dg: '건수', abbr: 'CNT_N7' } }]);
+    expect(un.status, un.raw).toBe(200);
+    expect(un.body.skipped).toEqual([]);
+    const b = (await rows(id))[0]!;
+    expect([b.values.dg, b.values.name, b.values.abbr, b.values.desc, b.st, b.rule]).toEqual(['건수', '건수N7', 'CNT_N7', '7자리 건수', r0.st, r0.rule]);
+    const st = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed as Record<string, string>;
+    expect(st['@abbrPrev']).toBeUndefined();
+  });
+
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
     const base = await req('GET', '/dict-readiness', 'tmod');
     expect(base.status, base.raw).toBe(200);

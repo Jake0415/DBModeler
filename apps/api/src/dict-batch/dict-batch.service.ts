@@ -15,7 +15,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictEditUndoable, dictNameKept, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictDomainSnap, dictEditUndoable, dictNameKept, dictUndoRestores, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictAbbrEdit, type DictAbbrMark, type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -257,11 +257,14 @@ export class DictBatchService {
           delete rest.name;
           e = { ...e, values: rest };
         }
-        // 결재 대기 행의 예외(TP4002c-R03)는 서버 기록으로 확인한 복원 값만 — 기록 칸의 이름 · 약어 말고 다른 값 · 후보 · 선택 · ID가 함께 오면 받지 않는다
-        const histAt = histName ? [...dictAbbrMark(row0.fixed).prev].reverse().find((x) => x.name === (e.values!.name ?? '')) : undefined;
-        const histOnly = !!histAt && Object.keys(e).every((k) => k === 'n' || k === 'values')
-          && Object.entries(e.values!).every(([k, v]) => k === 'name' || (k === 'abbr' && (v ?? '') === histAt.abbr));
-        const why = skipWhy(b.kind, view, e, input.source === 'undo', histOnly);
+        // 편집 전 이름 유지 상태(TP4002c-03) — 유지 표시가 켜졌거나, 적힌 이름이 계산 값과 달라 D-NAMERULE로 그대로 판정한 행
+        const keep0 = dictNameKept(row0.fixed) || (row0.rule === 'D-NAMERULE' && row0.bad === 'name' && !!row0.name && row0.name !== domainNameOf(rowValues(row0)));
+        // 결재 대기 행의 되돌리기(TP4002c-R04 · R03 — 수정 3 원인 점검): 그 행 맨 끝 기록 칸의 편집 전 상태 덩어리(이름 · 약어 · 구성 칸 · 이름 유지)와
+        //   정확히 같은 요청만 받는다 — 다른 값 · 후보 · 선택 · ID가 섞이거나 덩어리와 다르면 결재 대기 제한 그대로(rules dictUndoRestores)
+        const waitUndo = input.source === 'undo' && b.kind === 'domain' && (view.st === 'waitSame' || view.st === 'waitDiff') && !!e.values
+          && Object.keys(e).every((k) => k === 'n' || k === 'values')
+          && dictUndoRestores(dictAbbrMark(row0.fixed).prev.at(-1), { ...rowValues(row0), name: row0.name ?? '' }, e.values);
+        const why = skipWhy(b.kind, view, e, input.source === 'undo', waitUndo);
         if (why) { skipped.push({ n: e.n, why }); continue; }
         // 항목 ID 바꾸기(T-P4-101 · F-1324): null = 지우고 새 항목으로(BH-excel-import-087), 문자열 = 사전의 같은 이름 항목 변경으로(088 — 그 행의 dupOf만, 아니면 400)
         let row = row0;
@@ -323,6 +326,8 @@ export class DictBatchService {
             ...(input.source === 'undo' && e.values && 'name' in e.values ? { name: e.values.name ?? '' } : {}),
             // 화면 되돌리기 기록에 남는 편집만 편집 전 상태 기록 칸을 쓴다(TP4002b-R06 수정 5 — rules dictEditUndoable)
             rec: dictEditUndoable(undoable),
+            // 편집 전 상태 덩어리(TP4002c-R04) — 편집마다 이름 · 구성 칸 · 이름 유지 상태를 기록 칸에 함께 남긴다(약어는 칸의 abbr)
+            ...(input.source !== 'undo' ? { prevSnap: dictDomainSnap({ ...rowValues(row0), name: row0.name ?? '' }, keep0) } : {}),
           };
           const a = abbrAfterEdit(prev, edit);
           if (edit.name !== undefined) {
@@ -338,8 +343,6 @@ export class DictBatchService {
           else if (DICT_DOMAIN_NAME_PARTS.some((k) => e.values && k in e.values)) delete fixed[DICT_FIX_NAME_KEEP];
           abbrAuto = dictNameKept(fixed) ? false : a.mark.auto;
           // 판정 뒤 이름만 다시 계산된 편집(수정 제안 적용)이면 편집 전 이름까지 기록 칸에 남긴다(F-1390 — 아래 저장 단계)
-          // 편집 전 이름 유지 상태(TP4002c-03) — 유지 표시가 켜졌거나, 적힌 이름이 계산 값과 달라 D-NAMERULE로 그대로 판정한 행
-          const keep0 = dictNameKept(row0.fixed) || (row0.rule === 'D-NAMERULE' && row0.bad === 'name' && !!row0.name && row0.name !== domainNameOf(rowValues(row0)));
           if (input.source !== 'undo') abbrArgs = { prev, edit, undoable, name0: row0.name ?? '', keep0 };
         }
         // ID를 바꾸면 파일 규칙(X-DUPID — bad id)을 남기지 않고 다시 판정한다
@@ -885,10 +888,10 @@ function codeItemOf(w: { row: RowRow; values: DictRowValues; changed: ReadonlySe
 const partsSent = (e: FixEdit): boolean => DICT_DOMAIN_NAME_PARTS.some((k) => !!e.values && k in e.values);
 
 /** 고칠 수 없는 행 · 칸(목업 FR_SKIP) — 이유 문구, 고칠 수 있으면 null */
-function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit, undo = false, histOnly = false): string | null {
+function skipWhy(kind: DictBatchKind, row: RowRow, e: FixEdit, undo = false, restores = false): string | null {
   const keys = Object.keys(e.values ?? {});
-  // 서버 기록과 맞는 도메인명 · 약어만 되돌리는 요청(TP4002c-04 · R03 — 수정 제안 적용으로 결재 대기가 된 행)은 받는다. 그 밖의 결재 대기 · 충돌 · 빠짐 행 값은 고치지 않는다
-  const waitUndo = histOnly &&(row.st === 'waitSame' || row.st === 'waitDiff');
+  // 편집 전 상태 덩어리와 정확히 같은 되돌리기(TP4002c-04 · R03 · R04 — 편집으로 결재 대기가 된 행, rules dictUndoRestores)는 받는다. 그 밖의 결재 대기 · 충돌 · 빠짐 행 값은 고치지 않는다
+  const waitUndo = restores && (row.st === 'waitSame' || row.st === 'waitDiff');
   if (keys.length && !waitUndo && ['waitSame', 'waitDiff', 'conflict', 'missing'].includes(row.st)) return '결재 대기 · 충돌 · 빠짐 행의 값은 고치지 않습니다';
   for (const k of keys) {
     // 실행 취소의 도메인명 = 수정 제안 적용 전 이름 되살리기(F-1390) — 기록에 있는지는 fix가 rules abbrAfterEdit로 본다
