@@ -767,6 +767,31 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     expect([st2['@abbrPrev'], st2['@abbrAuto']]).toEqual([undefined, '1']);
   });
 
+  it('[TP4002c-R06] 분류 편집(건수 → 수량)과 함께 자동 약어 CNT_N4를 사람 값으로 저장해 결재 대기 — 앞 분류만 보내는 되돌리기는 자동 표시까지 되살리고 기록 칸을 꺼낸다', async () => {
+    await pendingDomain('4');
+    const id = await up('tmod', 'domain', domHead, [['건수', 'N', '4', '4자리 건수', '']]);
+    const r0 = (await rows(id))[0]!;
+    expect([r0.values.dg, r0.values.name, r0.values.abbr]).toEqual(['건수', '건수N4', 'CNT_N4']);
+    const st0 = ((await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed ?? {}) as Record<string, string>;
+    expect(st0['@abbrAuto'] ?? '1').toBe('1');
+    expect((await fix(id, [{ n: 1, values: { dg: '수량', abbr: 'CNT_N4' } }])).status).toBe(200);
+    const w = (await rows(id))[0]!;
+    expect([w.values.dg, w.values.name, w.values.abbr, w.st]).toEqual(['수량', '수량N4', 'CNT_N4', expect.stringMatching(/^wait(Same|Diff)$/)]);
+    const stw = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed as Record<string, string>;
+    expect(stw['@abbrAuto']).toBe('0');
+    const un = await fixSrc(id, 'undo', [{ n: 1, values: { dg: '건수' } }]);
+    expect(un.status, un.raw).toBe(200);
+    expect(un.body.skipped).toEqual([]);
+    const b = (await rows(id))[0]!;
+    expect([b.values.dg, b.values.name, b.values.abbr, b.st, b.rule]).toEqual(['건수', '건수N4', 'CNT_N4', r0.st, r0.rule]);
+    const st = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed as Record<string, string>;
+    // 꺼낸 칸의 편집 전 상태 = 자동 표시 — 다시 검증해도 자동 약어로 다시 짓는다
+    expect([st['@abbrPrev'], st['@abbrAuto']]).toEqual([undefined, '1']);
+    await revalidate(id);
+    const c = (await rows(id))[0]!;
+    expect([c.values.dg, c.values.name, c.values.abbr]).toEqual(['건수', '건수N4', 'CNT_N4']);
+  });
+
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
     const base = await req('GET', '/dict-readiness', 'tmod');
     expect(base.status, base.raw).toBe(200);

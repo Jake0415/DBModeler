@@ -416,8 +416,12 @@ export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: 
     if (edit.abbr === undefined) {
       // 약어를 싣지 않는 작업(새 항목으로 · 후보 · 선택)의 되돌리기 — 맨 끝 칸이 지금 상태와 같으면 그 작업이 쓴 칸이라 비운다(화면 기록과 짝)
       //   덩어리와 정확히 같은 되돌리기(restores — 약어가 그대로인 분류 편집 등, TP4002c-R05)는 이름이 남은 칸이어도 검증에 쓴 그 칸을 꺼낸다
+      //   칸을 꺼내면 그 칸이 담은 편집 전 상태(약어 · 자동 표시) 전체를 행에 되돌린다(TP4002c-R06 — 사람 값으로 바꾼 자동 약어 문자열도 자동으로)
       const top = hist[hist.length - 1];
-      if (top && (edit.restores || (top.name === undefined && top.abbr === was.abbr && top.auto === was.auto))) hist.pop();
+      if (top && (edit.restores || (top.name === undefined && top.abbr === was.abbr && top.auto === was.auto))) {
+        hist.pop();
+        return out(top.abbr, top.auto, hist);
+      }
       return out(was.abbr, was.auto, hist);
     }
     let i = hist.length - 1;

@@ -411,4 +411,15 @@ describe('[TP4002c-R04][TP4002c-R03] 편집 전 상태 덩어리(snap)와 결재
     // restores 없는 되돌리기는 옛 규칙 그대로(이름 있는 칸은 남긴다)
     expect(abbrAfterEdit({ abbr: 'CNTX_N9', mark: e.mark }, { undo: true }).mark.prev).toHaveLength(2);
   });
+  it('[TP4002c-R06] 분류 편집과 함께 자동 약어와 같은 문자열을 사람 값으로 저장 — 앞 분류만 보내는 되돌리기는 꺼낸 칸의 자동 표시까지 되살린다', () => {
+    const s = { name: '건수N6', dg: '건수', type: 'N', len: '6', scale: '', keep: false };
+    // 편집 전: CNT_N6 자동 → 분류 수량 + 약어 CNT_N6(사람 값)
+    const e = abbrAfterEdit({ abbr: 'CNT_N6', mark: { auto: true, prev: [] } }, { undo: false, abbr: 'CNT_N6', rec: true, prevName: '건수N6', prevSnap: s });
+    expect([e.input, e.mark.auto, e.mark.prev]).toEqual(['CNT_N6', false, [{ abbr: 'CNT_N6', auto: true, name: '건수N6', snap: s }]]);
+    const now = { name: '수량N6', abbr: 'CNT_N6', dg: '수량', type: 'N', len: '6', scale: '' };
+    expect(dictUndoRestores(e.mark.prev.at(-1), now, { dg: '건수' })).toBe(true);
+    // 칸을 꺼내면 그 칸이 담은 편집 전 상태(자동 표시) 전체를 되살린다 — input '' = 서버가 다시 짓는다
+    const u = abbrAfterEdit({ abbr: 'CNT_N6', mark: e.mark }, { undo: true, restores: true });
+    expect([u.input, u.mark.auto, u.mark.prev]).toEqual(['', true, []]);
+  });
 });
