@@ -140,10 +140,8 @@ export function writeUrl(search: string, s: ApprUrl, hq: boolean): string {
 }
 
 /* ---------- 목록 ---------- */
-const dayOf = (iso: string): number => {
-  const d = new Date(iso);
-  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-};
+/** 시각이 든 날의 0시(UTC 자정 수) — 한국 시간(KST) 날짜로 센다. 결재 집계(rules appr-stats dayNo)와 같은 경계(F-1400) */
+const dayOf = (iso: string): number => Math.floor((new Date(iso).getTime() + 9 * 36e5) / 864e5) * 864e5;
 const ymdDay = (ymd: string): number => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10));
 /**
  * 머문 일 — 진행 중 문서만(끝나면 null). 지금 단계에 들어온 시각(stepAt — 서버가 rules stepEnteredAt으로 계산, 결재 집계와 같은 기준)부터 센다.

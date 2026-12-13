@@ -450,7 +450,10 @@ test.describe('결재함 집계', () => {
     await expect(daRow).toHaveText(['DA 승인 대기', 'DA', String(da.n), String(da.late)]);
     await expect(w.getByRole('row').filter({ hasText: '최종 승인 대기' })).toContainText('기관 담당자');
     await expect(w).toContainText(`기한 = 설정 › 기관 › 운영 목표의 결재 기한(${s.slaDays}일)`);
-    await expect(w.locator('.st-old li')).toHaveCount(s.oldest.length);
+    // ‘가장 오래 기다린 문서’ = 응답 앞 4건(집계는 홈용으로 5건까지 준다 — TP4107-02). 행 수 = min(4, 응답 길이), 순서대로 문서 번호 링크
+    const old4 = s.oldest.slice(0, 4);
+    await expect(w.locator('.st-old li')).toHaveCount(Math.min(4, s.oldest.length));
+    for (const [i, o] of old4.entries()) await expect(w.locator('.st-old li').nth(i).getByRole('link')).toHaveText(o.id);
     const mix = p.getByRole('region', { name: '상태 분포' });
     await expect(mix.getByRole('img')).toHaveAttribute('aria-label', new RegExp(`진행 중 ${s.live}건, 완료 \\d+건, 반려 ${s.rejected}건`));
     await expect(mix.locator('.st-leg li').nth(2)).toHaveText(`반려${s.rejected}${Math.round((s.rejected * 100) / s.total)}%`);

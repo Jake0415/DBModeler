@@ -299,7 +299,7 @@ export function HomePage() {
             </table>
             {a.rest > 0 ? (
               <div className="ok-line">
-                <Link to="/approvals?box=queue">나머지 {a.rest}건 결재함에서 보기</Link>
+                <Link to={a.restHref}>나머지 {a.rest}건 결재함에서 보기</Link>
               </div>
             ) : null}
             {orgFail}

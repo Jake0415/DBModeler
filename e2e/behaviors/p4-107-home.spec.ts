@@ -188,7 +188,15 @@ test.describe('결재 · 내 신청', () => {
     const stale = now.locator('#stale');
     await expect(stale.locator('tbody tr')).toHaveCount(5);
     expect(await stale.locator('tbody tr a.mono').allTextContents()).toEqual(st.oldest.slice(0, 5).map((o) => o.id));
-    for (const o of st.oldest.slice(0, 5)) await expect(stale.locator('tbody tr', { hasText: o.id }).locator('td').last()).toHaveText(`${o.days}일`);
+    // 행마다 단계 칸 = API로 만든 문서의 지금 단계 이름(app.js STEP_NAME) · 일수
+    const STEP: Record<string, string> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인' };
+    for (const o of st.oldest.slice(0, 5)) {
+      const step = all.find((d) => d.id === o.id)?.step;
+      expect(step && STEP[step], `${o.id} — 진행 중 단계`).toBeTruthy();
+      const tds = stale.locator('tbody tr', { hasText: o.id }).locator('td');
+      await expect(tds.nth(1)).toHaveText(STEP[step!]!);
+      await expect(tds.last()).toHaveText(`${o.days}일`);
+    }
     await expect(stale.locator('.badge')).toHaveCount(0);
     await expect(stale.getByRole('link', { name: '결재함' })).toHaveAttribute('href', '/approvals');
     // BH-home-038 — 오늘: 막대 건수 · 대기 단계 평균 0.0일, 병목 없음
@@ -218,6 +226,48 @@ test.describe('결재 · 내 신청', () => {
     await expect(flow5.locator('.hbar i.hi')).toHaveCount(1);
     await expect(flow5.locator('.hbar', { has: later.locator('span', { hasText: /^DA 승인 대기$/ }) }).locator('i')).toHaveClass(/\bhi\b/);
   });
+
+  test('[TP4107-R01][BH-home-046][BH-home-045] Admin(+기관 담당자) — 나머지에 기관 전체 문서가 들어 있으면 ‘나머지 n건 결재함에서 보기’는 볼 수 있는 전체(box=all)를 열고, 홈에 없던 문서가 그 목록에 있다', async ({ browser, baseURL }) => {
+    // Admin만으로는 진행 중 문서를 볼 수 없다(결재 문서 열람 = 신청자 · 결재선 — rules docVisibility, 집계도 같은 범위).
+    // 기관 담당자 town2에게 Admin을 더한다(높은 역할 → 기관 담당자 town 확인, 실제 API) — 최종 승인 결재선이라 DA 승인 단계 문서는 보이지만 내 차례가 아니다(기관 전체)
+    const adm = await api(baseURL!, 'tadm');
+    const g = await patchUser(adm, 'town2', { roles: ['owner', 'admin'] });
+    const arId = (g.adminRequest as { id?: string } | null | undefined)?.id;
+    if (arId) await ok(await (await api(baseURL!, 'town')).post(`/api/v1/admin-requests/${arId}/confirm`, { headers: { 'if-match': '1' } }), 'Admin 부여 확인');
+    const t2 = await api(baseURL!, 'town2');
+    type D = { id: string; step: string; myTurn: boolean };
+    const me = await ok<{ roles: string[] }>(await t2.get('/api/v1/auth/me'), 'town2 나');
+    expect(me.roles, '전제 — town2 = 기관 담당자 + Admin').toEqual(expect.arrayContaining(['owner', 'admin']));
+    const queue = (await ok<{ items: D[] }>(await t2.get('/api/v1/approvals?box=queue&limit=200'), 'town2 내 차례')).items.filter((d) => d.myTurn);
+    const live = (await ok<{ items: D[] }>(await t2.get('/api/v1/approvals?box=all&limit=200'), 'town2 전체')).items.filter((d) => ['da', 'biz', 'final'].includes(d.step));
+    expect(live.length, '전제 — 볼 수 있는 진행 중 6건 이상(앞 시험이 만든 문서)').toBeGreaterThanOrEqual(6);
+    expect(live.length - queue.length, '전제 — 내 차례가 아닌 기관 전체 문서가 있다').toBeGreaterThan(0);
+    const p = await page(browser, baseURL!, 'town2');
+    // 5일 뒤(브라우저 시계 — 내 차례 기한 넘김). 서버 시계는 옮길 수 없어 실제 집계 응답의 기한 판정만 ‘넘김’으로 바꾼다 — 문서 · 목록 · 이동은 실제 API
+    await p.clock.setFixedTime(Date.now() + 5 * 864e5);
+    await p.route('**/api/v1/approval-stats**', async (r) => {
+      const res = await r.fetch();
+      const body = (await res.json()) as { live: number; late: number; oldest: Array<{ late: boolean }> };
+      body.late = body.live;
+      for (const o of body.oldest) o.late = true;
+      await r.fulfill({ response: res, json: body });
+    });
+    await openHome(p);
+    const appr = p.locator('#my-appr');
+    await expect(appr, 'Admin(모델러 아님) — 내 결재 · 기한 넘김 섹션').toBeVisible();
+    await expect(appr.locator('.sec-h .badge')).toHaveText(`기한 넘김 ${live.length}`);
+    await expect(appr.locator('tbody tr')).toHaveCount(5);
+    const shown = (await appr.locator('tbody tr a.mono').allTextContents()).map((x) => x.trim());
+    const hidden = live.map((d) => d.id).filter((id) => !shown.includes(id));
+    expect(hidden.length, '홈에 없는 나머지 문서').toBe(live.length - 5);
+    const more = appr.getByRole('link', { name: `나머지 ${live.length - 5}건 결재함에서 보기` });
+    await expect(more).toHaveAttribute('href', '/approvals?box=all');
+    await more.click();
+    await expect(p).toHaveURL(/\/approvals\?box=all$/);
+    // 실제 이동 결과 — 열린 목록에 홈에 없던 나머지 문서(기관 전체 포함)가 모두 있다
+    for (const id of hidden) await expect(p.locator(`#rows tr[data-id="${id}"]`), `나머지 문서 ${id}`).toBeVisible();
+  });
+
 });
 
 test.describe('내 계정 사용 기한 · 할 일 없는 역할', () => {

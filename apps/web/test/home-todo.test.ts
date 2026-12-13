@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApprovalSummary, Area, System } from '@neodb/api-client';
 import { apprRows, daysTo, flowBars, mineSplit, splitTodo, todoRows, urgentOf } from '../src/pages/home/todo';
 import { gapSystems, userToActor } from '../src/pages/home/useHome';
+import { orgToday } from '../src/context';
 import { userItem } from './fixtures';
 
 const T = '2026-12-03';
@@ -152,7 +153,7 @@ describe('[TP4107-01] 머문 일 · 기한 — 현재 단계 진입(stepAt) 기�
     const [r] = todoRows({ today: T, roles: ['owner'], until: null, queue: [fresh] });
     expect(r).toEqual({ w: 100, t: '결재 대기 · 내 차례', n: 1, old: 0, go: ['결재함', '/approvals?box=queue'] });
     expect(urgentOf({ today: T, roles: ['owner'], queue: [fresh] })).toBeNull();
-    expect(apprRows([fresh], [], T)).toEqual({ rows: [{ id: 'f1', title: '제목 f1', who: '내 차례', age: 0, late: false }], rest: 0, late: 0 });
+    expect(apprRows([fresh], [], T)).toEqual({ rows: [{ id: 'f1', title: '제목 f1', who: '내 차례', age: 0, late: false }], rest: 0, late: 0, restHref: '/approvals?box=queue' });
     expect(flowBars([fresh], T, 3)).toMatchObject({ bars: [{ l: 'DA 승인 대기', n: 0 }, { l: '최종 승인 대기', n: 1, a: 0 }, { l: '완료' }, { l: '반려·회수' }], worst: null });
   });
   it('stepAt이 기한을 넘겼으면 신청일이 최근이어도(같은 날 신청 · 진입) 넘김 — stepAt 없으면 신청일', () => {
@@ -174,5 +175,39 @@ describe('[TP4107-02][BH-home-043 · 045 · 046] Admin 내 결재 · 기한 넘�
     const a = apprRows([late('q1'), late('q2')], [{ id: 'q1', title: 't', days: 5 }, { id: 'o1', title: 't', days: 4 }], T, 4);
     expect(a).toMatchObject({ late: 4, rest: 1 });
     expect(a.rows.map((r) => r.id)).toEqual(['q1', 'q2', 'o1']);
+  });
+});
+
+describe('[TP4107-R01][BH-home-046] 나머지 n건 링크 — 기관 전체 문서가 들어 있으면 볼 수 있는 전체(box=all)', () => {
+  it('내 차례 0건 · 기관 전체 기한 넘김 6건 → 나머지 1건은 기관 전체 → box=all', () => {
+    const org = Array.from({ length: 5 }, (_, i) => ({ id: `o${i}`, title: 't', days: 9 - i }));
+    expect(apprRows([], org, T, 6)).toMatchObject({ rest: 1, restHref: '/approvals?box=all' });
+  });
+  it('내 차례 7건 · 기관 전체 없음 → 나머지 2건은 내 차례 → box=queue', () => {
+    const q = Array.from({ length: 7 }, (_, i) => late(`q${i}`));
+    expect(apprRows(q, [], T)).toMatchObject({ rest: 2, restHref: '/approvals?box=queue' });
+  });
+  it('내 차례 6건 + 기관 전체만 1건 → 나머지 2건에 기관 전체가 섞임 → box=all', () => {
+    const q = Array.from({ length: 6 }, (_, i) => late(`q${i}`));
+    expect(apprRows(q, [{ id: 'o1', title: 't', days: 4 }], T, 7)).toMatchObject({ rest: 2, restHref: '/approvals?box=all' });
+  });
+});
+
+describe('[TP4107-R04][F-1400] 기한 넘김 기준 = 한국 시간(기관 집계 appr-stats와 같은 날짜 경계)', () => {
+  it('KST 자정 직후 단계 진입(UTC로는 전날) — 머문 일은 KST 날짜로 센다(브라우저 시간대와 무관)', () => {
+    // 2026-11-29T15:30Z = KST 11-30 00:30 → 12-03까지 3일(기한 3일 = 넘김). UTC 날짜(11-29)로 세면 4일
+    const d = sum({ id: 'k1', step: 'final', createdAt: '2026-11-20T01:00:00.000Z', stepAt: '2026-11-29T15:30:00.000Z' });
+    expect(apprRows([d], [], T).rows[0]).toMatchObject({ age: 3, late: true });
+    // 2026-11-30T14:59Z = KST 11-30 23:59 → 3일
+    const e = sum({ id: 'k2', step: 'final', createdAt: '2026-11-20T01:00:00.000Z', stepAt: '2026-11-30T14:59:00.000Z' });
+    expect(apprRows([e], [], T).rows[0]).toMatchObject({ age: 3, late: true });
+    // 2026-11-30T15:00Z = KST 12-01 00:00 → 2일(넘김 아님)
+    const f = sum({ id: 'k3', step: 'final', createdAt: '2026-11-20T01:00:00.000Z', stepAt: '2026-11-30T15:00:00.000Z' });
+    expect(apprRows([f], [], T).rows[0]).toMatchObject({ age: 2, late: false });
+    expect(urgentOf({ today: T, roles: ['owner'], queue: [f] })).toBeNull();
+  });
+  it('오늘(기관 기준) = KST 날짜 — UTC 15:00 이후는 다음 날', () => {
+    expect(orgToday(new Date('2026-12-02T15:30:00.000Z'))).toBe('2026-12-03');
+    expect(orgToday(new Date('2026-12-02T14:59:59.000Z'))).toBe('2026-12-02');
   });
 });

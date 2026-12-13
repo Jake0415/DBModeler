@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { Navigate, Route, Routes } from 'react-router';
 import type { ApiClient } from '@neodb/api-client';
-import { ApiContext, TodayContext, localToday } from './context';
+import { ApiContext, TodayContext, orgToday } from './context';
 import { ErrorPage } from './pages/ErrorPage';
 import { LoginPage } from './pages/LoginPage';
 import { HomePage } from './pages/home/HomePage';
@@ -43,7 +43,7 @@ import { SessionGate } from './session/SessionGate';
 export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; children: ReactNode }) {
   return (
     <ApiContext.Provider value={props.api}>
-      <TodayContext.Provider value={props.today ?? (() => localToday())}>
+      <TodayContext.Provider value={props.today ?? (() => orgToday())}>
         <QueryClientProvider client={props.queryClient}>{props.children}</QueryClientProvider>
       </TodayContext.Provider>
     </ApiContext.Provider>

@@ -172,7 +172,7 @@ describe('Admin 오늘 할 일 — BH-home-014 · 015 · 016 · 017 · 053 · 00
     await within(sec).findByRole('link', { name: 'REQ-2026-0200' });
     expect(sec.querySelectorAll('tbody tr')).toHaveLength(5);
     expect(sec.querySelector('.sec-h')!.textContent).toContain('기한 넘김 6');
-    expect(within(sec).getByRole('link', { name: '나머지 1건 결재함에서 보기' }).getAttribute('href')).toBe('/approvals?box=queue');
+    expect(within(sec).getByRole('link', { name: '나머지 1건 결재함에서 보기' }).getAttribute('href')).toBe('/approvals?box=all');
     const stale = $('#stale')!;
     expect([...stale.querySelectorAll('tbody tr a.mono')].map((a) => a.textContent)).toEqual(oldest.map((o) => o.id));
   });
