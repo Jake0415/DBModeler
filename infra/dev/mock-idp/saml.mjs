@@ -73,12 +73,14 @@ export const SAML_FAULTS = ['none', 'bad_signature', 'unsigned', 'expired', 'wro
 /**
  * SAML 응답 만들기. user = 고정 시험 사용자, req = parseAuthnRequest 결과(없으면 IdP 시작).
  * 응답 · 단언 둘 다 서명한다(@node-saml 5 기본 — wantAuthnResponseSigned · wantAssertionsSigned).
+ * NameID 기본 = 불변 식별자 sub(persistent — 302 계약 ④). nameIdMode 'login'은 로그인 ID를 unspecified로 보낸다(no_subject 확인용).
+ * assertionId를 주면 그 단언 ID를 그대로 쓴다(replay — 새 흐름의 InResponseTo로 다시 서명해 단언 ID 재생 검사까지 가게 한다).
  */
-export function buildSamlResponse({ issuer, spEntityId, acsUrl, inResponseTo, user, nameIdMode = 'login', fault = 'none', key, certPem, now = new Date() }) {
+export function buildSamlResponse({ issuer, spEntityId, acsUrl, inResponseTo, user, nameIdMode = 'sub', fault = 'none', key, certPem, now = new Date(), assertionId }) {
   const t = (sec) => isoNow(new Date(now.getTime() + sec * 1000));
   const expired = fault === 'expired';
   const respId = newId();
-  const asrtId = newId();
+  const asrtId = assertionId ?? newId();
   const irt = fault === 'in_response_to_mismatch' ? newId() : inResponseTo ?? undefined;
   const iss = fault === 'wrong_issuer' ? `${issuer}/other-idp` : issuer;
   const aud = fault === 'wrong_audience' ? 'urn:neodb:test:other-sp' : spEntityId;
@@ -88,13 +90,13 @@ export function buildSamlResponse({ issuer, spEntityId, acsUrl, inResponseTo, us
     ...(statusOk ? [] : [el('samlp:StatusCode', { attrs: { Value: 'urn:oasis:names:tc:SAML:2.0:status:AuthnFailed' } })])));
   let assertion = '';
   if (statusOk) {
-    const nameId = nameIdMode === 'sub' ? user.sub : user.loginId;
+    const nameId = nameIdMode === 'login' ? user.loginId : user.sub;
     const attrsXml = Object.entries({ uid: user.loginId, employee_no: user.employeeNo, displayName: user.name, sub: user.sub })
       .map(([n, v]) => el('saml:Attribute', { attrs: { Name: n, NameFormat: 'urn:oasis:names:tc:SAML:2.0:attrname-format:basic' } }, el('saml:AttributeValue', {}, text(v)))).join('');
     assertion = el('saml:Assertion', { ns: { saml: NS.saml }, attrs: { ID: asrtId, IssueInstant: issueAt, Version: '2.0' } },
       el('saml:Issuer', {}, text(iss)),
       el('saml:Subject', {},
-        el('saml:NameID', { attrs: { Format: nameIdMode === 'sub' ? 'urn:oasis:names:tc:SAML:2.0:nameid-format:persistent' : 'urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified' } }, text(nameId)),
+        el('saml:NameID', { attrs: { Format: nameIdMode === 'login' ? 'urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified' : 'urn:oasis:names:tc:SAML:2.0:nameid-format:persistent' } }, text(nameId)),
         el('saml:SubjectConfirmation', { attrs: { Method: 'urn:oasis:names:tc:SAML:2.0:cm:bearer' } },
           el('saml:SubjectConfirmationData', { attrs: { InResponseTo: irt, NotOnOrAfter: expired ? t(-3000) : t(300), Recipient: acsUrl } }))),
       el('saml:Conditions', { attrs: { NotBefore: expired ? t(-3660) : t(-60), NotOnOrAfter: expired ? t(-3000) : t(300) } },

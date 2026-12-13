@@ -86,24 +86,24 @@ npm run dev:worker            # 앱 계정(DATABASE_URL = neodb_app)으로 시�
 ## SSO · 메일 시험 도구 (T-P4-306 — 개발 · 시험 전용)
 모의 IdP(SAML 2.0 · OIDC)와 로컬 SMTP 수신기(Mailpit). 운영 compose · 설치 묶음에는 들어가지 않는다(P6). 실제 기관 IdP · 메일 서버 계정은 사람만 줄 수 있다 — 자리만 있다(설정 › 기관 SMTP · 설정 › 인증, `NEODB_SSO_*`).
 - 띄우기 · 내리기(저장소 루트): `docker compose -p neodb-sso-mail -f infra/dev/compose.sso-mail.yml up -d` · `... down`. worktree 작업이 따로 띄울 때는 `-p neodb-<작업ID>`로 이름을 붙이고 끝나면 내린다. 포트는 한 벌만 열리므로(127.0.0.1) 동시에 두 벌을 띄우려면 `MOCK_IDP_PORT` · `MAILPIT_UI_PORT` · `MAILPIT_SMTP_PORT`를 바꾼다.
-- 이미지(태그@sha256 고정): `node:26-alpine`(Node.js — MIT, 이미지는 Docker 공식) · `axllent/mailpit:v1.29`(MIT). 모의 IdP는 의존성 없는 스크립트 `infra/dev/mock-idp/*.mjs`(컨테이너 없이 `node infra/dev/mock-idp/server.mjs`도 된다).
-- 키 · 인증서: 처음 시작할 때 `infra/data/mock-idp/`(.gitignore)에 만든다 — TLS CA(`tls-ca.pem`) · 서버 인증서(localhost · mock-idp · 127.0.0.1) · SAML 서명 인증서(`saml-idp.pem`) · OIDC 서명 키 · OIDC 클라이언트 비밀값(`oidc-client-secret`). 모두 CN에 `TEST ONLY`. 폴더를 지우면 다음 시작 때 새로 만든다(API 설정의 인증서도 새 것을 읽게 된다). 비밀값 내용은 로그 · 문서에 쓰지 않는다.
+- 이미지(태그@sha256 고정): `node:26-alpine`(Node.js — MIT, 이미지는 Docker 공식) · `axllent/mailpit:v1.29`(MIT). 모의 IdP는 의존성 없는 스크립트 `infra/dev/mock-idp/*.mjs`(컨테이너 없이 `node infra/dev/mock-idp/server.mjs`도 된다 — 이때는 **127.0.0.1에만** 바인딩한다. 바깥 인터페이스는 컨테이너 안에서만 `MOCK_IDP_HOST=0.0.0.0`으로 명시하고 호스트 게시는 127.0.0.1뿐).
+- 키 · 인증서: 처음 시작할 때 `infra/data/mock-idp/`(.gitignore)에 만든다 — TLS CA(`tls-ca.pem`) · 서버 인증서(localhost · mock-idp · 127.0.0.1) · SAML 서명 인증서(`saml-idp.pem`) · OIDC 서명 키 · OIDC 클라이언트 비밀값(`oidc-client-secret`). 모두 CN에 `TEST ONLY`. 폴더를 지우면 다음 시작 때 새로 만든다(API 설정의 인증서도 새 것을 읽게 된다). 폴더가 없으면 Docker가 root 소유로 만들므로 compose의 `mock-idp-data`(root로 한 번 실행)가 node 사용자 소유 · 쓰기 가능으로 맞춘 뒤 모의 IdP가 시작한다(rootful Linux Docker 대비 — Docker Desktop에서는 그대로 지나감). 비밀값 내용은 로그 · 문서에 쓰지 않는다.
 
 | 항목 | 값(기본) |
 |---|---|
 | 모의 IdP | `https://localhost:18443` — 첫 화면에 사용자 · 거절 사례 표 |
 | OIDC | 발급자 `https://localhost:18443` · discovery `/.well-known/openid-configuration` · JWKS `/oidc/jwks` · code + PKCE(S256 필수) · client_id `neodb-dev` · 비밀값 `client_secret_basic`/`post` · redirect_uri는 localhost 아무 주소(목록은 `MOCK_OIDC_REDIRECT_URIS`) |
-| SAML | IdP entityID `https://localhost:18443/saml/metadata` · metadata 같은 주소 · SSO `/saml/sso`(HTTP-Redirect · POST 요청) → ACS로 HTTP-POST 응답 · 응답 · 단언 둘 다 RSA-SHA256 서명 · NameID = 로그인 ID(`MOCK_SAML_NAMEID=sub`면 불변 식별자) · 속성 uid · employee_no · displayName · sub |
+| SAML | IdP entityID `https://localhost:18443/saml/metadata` · metadata 같은 주소 · SSO `/saml/sso`(HTTP-Redirect · POST 요청) → ACS로 HTTP-POST 응답 · 응답 · 단언 둘 다 RSA-SHA256 서명 · NameID = 불변 식별자 sub(persistent — 302 계약 ④, `MOCK_SAML_NAMEID=login`이면 로그인 ID · unspecified → no_subject 확인용) · 속성 uid(= 로그인 ID, **첫 연결 클레임**) · employee_no · displayName · sub |
 | Mailpit | SMTP `127.0.0.1:11025`(암호화 없음, 인증 아무 값) · 웹 화면 · API `http://localhost:18025` |
 
-- API(302)에 줄 값 — 모의 IdP의 TLS는 시험 전용 CA라 **API 프로세스에 `NODE_EXTRA_CA_CERTS=<저장소>/infra/data/mock-idp/tls-ca.pem`**. 비밀 참조 범위(D-136 ③) 때문에 `NEODB_SECRETS_DIR=<저장소>/infra/data/mock-idp`. SAML: IdP 주소 `https://localhost:18443/saml/sso` · `NEODB_SSO_ISSUER=https://localhost:18443/saml/metadata` · `NEODB_SSO_SP_ENTITY_ID`(우리 SP 이름, 예 `urn:neodb:dev:sp`) · `NEODB_SSO_IDP_CERT_FILE=…/saml-idp.pem`. OIDC: IdP 주소 · 발급자 `https://localhost:18443` · `NEODB_SSO_CLIENT_ID=neodb-dev` · `NEODB_SSO_CLIENT_SECRET_FILE=…/oidc-client-secret` · `NEODB_PUBLIC_URL`(우리 바깥 주소). 같은 값을 `e2e/fixtures/mock-idp.ts` `mockIdpSsoEnv()`가 돌려준다(경로만).
+- API(302)에 줄 값 — 모의 IdP의 TLS는 시험 전용 CA라 **API 프로세스에 `NODE_EXTRA_CA_CERTS=<저장소>/infra/data/mock-idp/tls-ca.pem`**. 비밀 참조 범위(D-136 ③) 때문에 `NEODB_SECRETS_DIR=<저장소>/infra/data/mock-idp`. SAML: IdP 주소 `https://localhost:18443/saml/sso` · `NEODB_SSO_ISSUER=https://localhost:18443/saml/metadata` · `NEODB_SSO_SP_ENTITY_ID`(우리 SP 이름, 예 `urn:neodb:dev:sp`) · `NEODB_SSO_IDP_CERT_FILE=…/saml-idp.pem` · **연결 클레임 `NEODB_SSO_ID_CLAIM=uid`**(설정 › 인증 idClaim — 비우면 NameID = 불변 식별자라 로그인 ID와 맞지 않는다). OIDC: IdP 주소 · 발급자 `https://localhost:18443` · `NEODB_SSO_CLIENT_ID=neodb-dev` · `NEODB_SSO_CLIENT_SECRET_FILE=…/oidc-client-secret` · `NEODB_PUBLIC_URL`(우리 바깥 주소). 같은 값을 `e2e/fixtures/mock-idp.ts` `mockIdpSsoEnv()`가 돌려준다(경로만).
 - 메일(설정 › 기관 SMTP): 서버 `127.0.0.1` · 포트 `11025` · 보안 없음. 컨테이너 안에서 보내면 서버 이름 `mailpit` · 포트 `1025`(같은 compose 망) 또는 `host.docker.internal:11025`.
 - 고정 시험 사용자(발급자 + 불변 식별자 sub, 비밀번호 없음 — 로그인 화면에서 고른다). 우리 쪽 SSO 계정(tsso1 · tsso2)은 시험 시드에 아직 없다 — 쓰는 작업(302 · 307)이 만든다.
 
 | 키 | sub | 로그인 ID | 기대 |
 |---|---|---|---|
 | tsso1 · tsso2 | mock-sub-0001 · 0002 | tsso1 · tsso2 | SSO 계정이면 첫 로그인에 연결 · 그 뒤 로그인 |
-| tsso1-reused | mock-sub-9001 | tsso1 | 같은 로그인 ID · 다른 식별자 → link_conflict |
+| tsso1-reused | mock-sub-9001 | tsso1 | 같은 로그인 ID(SAML uid · OIDC preferred_username) · 다른 불변 식별자(NameID · sub) → tsso1이 먼저 연결된 뒤 link_conflict |
 | tadm | mock-sub-0100 | tadm | local 계정 → local_account |
 | tstop · texp | mock-sub-0101 · 0102 | tstop · texp | stopped · account_expired |
 | nobody | mock-sub-0404 | nobody-sso | unlinked |
@@ -117,9 +117,9 @@ npm run dev:worker            # 앱 계정(DATABASE_URL = neodb_app)으로 시�
 | expired | 단언 · 확인 데이터 NotOnOrAfter 지남 | exp 지남 | assertion_expired |
 | wrong_audience · wrong_issuer | Audience · Issuer 다름 | aud · iss 다름 | audience · issuer |
 | in_response_to_mismatch | 요청과 다른 InResponseTo | — | in_response_to |
-| replay | 직전 정상 응답을 그대로 다시 보냄 | — | replay |
+| replay | 직전 정상 응답의 단언 ID · 사용자를 그대로 두고 **이번 흐름의 InResponseTo**로 다시 서명(InResponseTo 검사는 지나고 단언 ID 재생 검사에서 걸림) | — | replay |
 | nonce_mismatch · nonce_reuse | — | 다른 nonce · 직전 흐름 nonce | nonce |
-| sub_mismatch | — | UserInfo sub ≠ ID 토큰 sub | subject_mismatch |
+| sub_mismatch | — | ID 토큰에 연결 클레임(preferred_username · name · employee_no)을 넣지 않아 콜백이 UserInfo를 읽게 하고, UserInfo sub ≠ ID 토큰 sub | subject_mismatch |
 | idp_error | Status Responder/AuthnFailed | `error=access_denied` | idp_error |
 
 - E2E: 브라우저는 시험 CA를 모르므로 SSO 시험 파일에 `test.use({ ignoreHTTPSErrors: true })`. 메일은 `e2e/fixtures/mailpit.ts`(`waitForMail({ to, subject })` · `findMail` · `readMail` · `clearMail` — 다른 worktree와 수신기를 같이 쓰므로 비우기보다 받는 사람 · 제목 · `since`로 좁힌다). 주소는 `MOCK_IDP_URL` · `MOCK_IDP_CA_FILE` · `MAILPIT_URL`로 바꾼다.

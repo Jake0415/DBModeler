@@ -72,14 +72,14 @@ async function readBody(req) {
 }
 
 /**
- * 모의 IdP 만들기 — 시험(scripts/test/mock-idp.test.ts)은 이 함수로 같은 프로세스에서 띄운다.
- * @param {{ port?: number, host?: string, publicUrl?: string, dataDir: string, clientId?: string, redirectUris?: string[], samlAcsUrl?: string, nameIdMode?: 'login'|'sub', extraHosts?: string[], log?: (m: string) => void }} o
+ * 모의 IdP 만들기 — 시험(scripts/test/mock-idp.test.ts)은 이 함수로 같은 프로세스에서 띄운다. host 기본 127.0.0.1.
+ * @param {{ port?: number, host?: string,publicUrl?: string, dataDir: string, clientId?: string, redirectUris?: string[], samlAcsUrl?: string, nameIdMode?: 'login'|'sub', extraHosts?: string[], log?: (m: string) => void }} o
  */
 export async function createMockIdp(o) {
   const log = o.log ?? ((m) => console.log(`[mock-idp] ${m}`));
   const listenPort = o.port ?? 8443;
   const clientId = o.clientId ?? 'neodb-dev';
-  const nameIdMode = o.nameIdMode === 'sub' ? 'sub' : 'login';
+  const nameIdMode = o.nameIdMode === 'login' ? 'login' : 'sub';
   let base = o.publicUrl?.replace(/\/+$/, '') ?? null;
   const hostOf = (u) => { try { return new URL(u).hostname; } catch { return null; } };
   const keys = loadOrCreateKeys(o.dataDir, [hostOf(base ?? ''), ...(o.extraHosts ?? [])].filter(Boolean));
@@ -88,7 +88,7 @@ export async function createMockIdp(o) {
     codes: new Map(), // OIDC 인가 코드 → { ... }(한 번만, 60초)
     tokens: new Map(), // 액세스 토큰 → { user, fault }
     next: [], // /_mock/next 한 번짜리 { user, fault, key, proto }
-    lastSaml: new Map(), // SP entityID → { acsUrl, relayState, samlResponse } (replay)
+    lastSaml: new Map(), // SP entityID → { user, assertionId } — 직전 정상 응답(replay)
     lastNonce: new Map(), // client_id → 직전 흐름 nonce(nonce_reuse)
     log: [], // 최근 발급 기록(비밀값 없음)
   };
@@ -126,15 +126,16 @@ export async function createMockIdp(o) {
     if (!user) return send(res, 400, page('오류', '<p>알 수 없는 시험 사용자</p>'));
     if (!SAML_FAULTS.includes(fault)) return send(res, 400, page('오류', '<p>알 수 없는 거절 사례</p>'));
     const last = st.lastSaml.get(flow.sp);
-    if (fault === 'replay') {
-      if (!last) return send(res, 409, page('오류', '<p>다시 보낼 직전 SAML 응답이 없습니다 — 정상 로그인을 먼저 한 번 하세요.</p>'));
-      record({ proto: 'saml', user: userKey, fault, sp: flow.sp });
-      return send(res, 200, autoPost(last.acsUrl, { SAMLResponse: last.samlResponse, RelayState: flow.relayState }));
-    }
-    const { xml, id } = buildSamlResponse({ issuer: issuerSaml(), spEntityId: flow.sp, acsUrl: flow.acsUrl, inResponseTo: flow.requestId, user, nameIdMode, fault, key: keys.samlKey, certPem: keys.samlCert });
+    // replay = 직전 정상 응답의 단언 ID · 사용자를 그대로 두고 **이번 흐름의 InResponseTo**로 다시 서명한다.
+    // 그대로 다시 보내면 302는 ② InResponseTo에서 먼저 거절하므로(in_response_to) ③ 단언 ID 재생 검사(replay)를 확인할 수 없다(TP4306-03).
+    if (fault === 'replay' && !last) return send(res, 409, page('오류', '<p>다시 보낼 직전 SAML 응답이 없습니다 — 정상 로그인을 먼저 한 번 하세요.</p>'));
+    const { xml, id, assertionId } = buildSamlResponse({
+      issuer: issuerSaml(), spEntityId: flow.sp, acsUrl: flow.acsUrl, inResponseTo: flow.requestId, user: fault === 'replay' ? last.user : user, nameIdMode,
+      fault: fault === 'replay' ? 'none' : fault, key: keys.samlKey, certPem: keys.samlCert, assertionId: fault === 'replay' ? last.assertionId : undefined,
+    });
     const samlResponse = Buffer.from(xml, 'utf8').toString('base64');
-    if (fault === 'none') st.lastSaml.set(flow.sp, { acsUrl: flow.acsUrl, samlResponse });
-    record({ proto: 'saml', user: userKey, fault, sp: flow.sp, responseId: id });
+    if (fault === 'none') st.lastSaml.set(flow.sp, { user, assertionId });
+    record({ proto: 'saml', user: fault === 'replay' ? last.user.key : userKey, fault, sp: flow.sp, responseId: id, assertionId });
     return send(res, 200, autoPost(flow.acsUrl, { SAMLResponse: samlResponse, RelayState: flow.relayState }));
   }
 
@@ -263,7 +264,8 @@ export async function createMockIdp(o) {
         ...(c.nonce || f === 'nonce_mismatch' || f === 'nonce_reuse'
           ? { nonce: f === 'nonce_mismatch' ? randomBytes(16).toString('base64url') : f === 'nonce_reuse' ? prevNonce ?? randomBytes(16).toString('base64url') : c.nonce }
           : {}),
-        preferred_username: c.user.loginId, name: c.user.name, employee_no: c.user.employeeNo,
+        // sub_mismatch: 연결 클레임을 ID 토큰에 넣지 않는다 — 콜백이 UserInfo를 읽어야 sub 불일치(subject_mismatch)가 드러난다(TP4306-04)
+        ...(f === 'sub_mismatch' ? {} : { preferred_username: c.user.loginId, name: c.user.name, employee_no: c.user.employeeNo }),
       };
       const idToken = signJwt(claims, f === 'bad_signature' ? keys.wrongKey : keys.oidcKey, keys.jwk.kid);
       const accessToken = randomBytes(24).toString('base64url');
@@ -291,7 +293,8 @@ export async function createMockIdp(o) {
   const server = createServer({ key: keys.tlsKey, cert: keys.tlsCert }, (req, res) => {
     handle(req, res).catch((e) => { log(`오류 ${req.method} ${req.url?.split('?')[0]}: ${e.message}`); if (!res.headersSent) send(res, 500, page('오류', '<p>모의 IdP 내부 오류</p>')); else res.end(); });
   });
-  await new Promise((ok) => server.listen(listenPort, o.host ?? '0.0.0.0', ok));
+  // 기본은 루프백만(TP4306-05) — 모의 인증 · 시험 제어(/_mock)가 바깥에 열리지 않게. 컨테이너만 MOCK_IDP_HOST=0.0.0.0을 명시한다(포트는 127.0.0.1에만 게시)
+  await new Promise((ok, fail) => { server.once('error', fail); server.listen(listenPort, o.host ?? '127.0.0.1', ok); });
   const port = server.address().port;
   if (!base) base = `https://localhost:${port}`;
   log(`시작 ${base} (듣는 포트 ${port}) — OIDC 발급자 ${issuerOidc()} · SAML entityID ${issuerSaml()} · client_id ${clientId}`);
@@ -308,12 +311,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const here = fileURLToPath(new URL('.', import.meta.url));
   createMockIdp({
     port: Number(env.MOCK_IDP_PORT ?? 8443),
+    host: env.MOCK_IDP_HOST || '127.0.0.1',
     publicUrl: env.MOCK_IDP_PUBLIC_URL || undefined,
     dataDir: env.MOCK_IDP_DATA ?? join(here, '..', '..', 'data', 'mock-idp'),
     clientId: env.MOCK_OIDC_CLIENT_ID || undefined,
     redirectUris: env.MOCK_OIDC_REDIRECT_URIS ? env.MOCK_OIDC_REDIRECT_URIS.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
     samlAcsUrl: env.MOCK_SAML_ACS_URL || undefined,
-    nameIdMode: env.MOCK_SAML_NAMEID === 'sub' ? 'sub' : 'login',
+    nameIdMode: env.MOCK_SAML_NAMEID === 'login' ? 'login' : 'sub',
     extraHosts: (env.MOCK_IDP_EXTRA_HOSTS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   }).catch((e) => { console.error(`[mock-idp] 시작 실패: ${e.message}`); process.exit(1); });
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));

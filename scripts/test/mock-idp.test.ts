@@ -3,18 +3,21 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
 import { request } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SAML } from '@node-saml/node-saml';
 import { createLocalJWKSet, decodeJwt, jwtVerify, type JSONWebKeySet } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { oidcUserInfoSubOk, type SsoFailReason } from '@neodb/domain';
+import { ssoLinkDecision } from '@neodb/rules';
 // @ts-expect-error — 의존성 없는 .mjs(타입 선언 없음)
 import { createMockIdp, MOCK_IDP_USERS as SERVER_USERS, OIDC_FAULTS, SAML_FAULTS } from '../../infra/dev/mock-idp/server.mjs';
 import { MOCK_IDP_FAULTS, MOCK_IDP_USERS, mockIdpNext, mockIdpReset } from '../../e2e/fixtures/mock-idp';
 import { clearMail, findMail, readMail, waitForMail } from '../../e2e/fixtures/mailpit';
 
-interface Idp { url: string; port: number; clientId: string; issuer: { oidc: string; saml: string }; files: Record<string, string>; close: () => Promise<void> }
+interface Idp { server: { address(): { address: string; port: number } }; url: string; port: number; clientId: string; issuer: { oidc: string; saml: string }; files: Record<string, string>; close: () => Promise<void> }
 let idp: Idp;
 let dir: string;
 let ca: string;
@@ -41,7 +44,8 @@ const hidden = (html: string, name: string) => new RegExp(`name="${name}" value=
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'mock-idp-'));
-  idp = await createMockIdp({ port: 0, host: '127.0.0.1', dataDir: dir, log: () => {} });
+  // host를 주지 않는다 — 기본 바인딩이 루프백(127.0.0.1)인지 본다(TP4306-05)
+  idp = await createMockIdp({ port: 0, dataDir: dir, log: () => {} });
   ca = readFileSync(idp.files.ca, 'utf8');
   secret = readFileSync(idp.files.clientSecret, 'utf8').trim();
 }, 60_000);
@@ -56,6 +60,9 @@ describe('모의 IdP 기동 · TLS', () => {
     expect(r.status).toBe(200);
     expect(r.body).toContain('시험 전용 모의 IdP');
     expect(idp.url).toBe(`https://localhost:${idp.port}`);
+  });
+  it('host를 주지 않으면 루프백(127.0.0.1)에만 바인딩한다 — 모의 인증 · 시험 제어가 바깥에 열리지 않는다(TP4306-05)', () => {
+    expect(idp.server.address().address).toBe('127.0.0.1');
   });
   it('고정 시험 사용자 목록이 고정물(e2e/fixtures/mock-idp.ts)과 같다', async () => {
     expect(JSON.parse((await call(`${idp.url}/_mock/users`)).body)).toEqual(SERVER_USERS);
@@ -108,10 +115,23 @@ describe('OIDC', () => {
     expect(back.searchParams.get('state')).toBe(state);
     expect(back.searchParams.get('iss')).toBe(idp.url);
     const code = back.searchParams.get('code');
-    if (!code) return { back, nonce };
+    if (!code) return { back, nonce, verifier };
     const basic = Buffer.from(`${encodeURIComponent(idp.clientId)}:${encodeURIComponent(secret)}`).toString('base64');
     const tok = await call(`${idp.url}/oidc/token`, { ...form({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: o.tokenVerifier ?? verifier }), headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${basic}` } });
-    return { back, nonce, code, basic, tok, body: JSON.parse(tok.body) };
+    return { back, nonce, verifier, code, basic, tok, body: JSON.parse(tok.body) };
+  }
+  /**
+   * 302 OIDC 돌아오기 순서 흉내(계약 authSsoOidcCallback ④ ~ ⑤ + 연결 클레임) — 연결 클레임은 ID 토큰에서 먼저 읽고,
+   * 없을 때만 UserInfo를 불러 oidcUserInfoSubOk(domain)로 sub를 맞춘다. 원인 문구(SsoFailReason)까지 돌려준다.
+   */
+  async function oidcCallback(body: { id_token: string; access_token: string }, nonce: string, idClaim = 'preferred_username'): Promise<{ fail: SsoFailReason } | { sub: string; claim: unknown; userinfo: boolean }> {
+    const { payload } = await verify(body.id_token);
+    if (payload.nonce !== nonce) return { fail: 'nonce' };
+    const sub = payload.sub!;
+    if (payload[idClaim] !== undefined) return { sub, claim: payload[idClaim], userinfo: false };
+    const ui = JSON.parse((await call(`${idp.url}/oidc/userinfo`, { headers: { authorization: `Bearer ${body.access_token}` } })).body);
+    if (!oidcUserInfoSubOk(sub, ui.sub)) return { fail: 'subject_mismatch' };
+    return { sub, claim: ui[idClaim], userinfo: true };
   }
   const OIDC_WHY: Record<string, RegExp> = { bad_signature: /signature verification failed/, expired: /"exp" claim timestamp check failed/, wrong_audience: /"aud" claim/, wrong_issuer: /"iss" claim/ };
   const verify = (t: string) => jwtVerify(t, createLocalJWKSet(jwks), { issuer: idp.url, audience: idp.clientId, algorithms: ['RS256'] });
@@ -124,14 +144,18 @@ describe('OIDC', () => {
     expect(payload.email).toBeUndefined();
     const ui = await call(`${idp.url}/oidc/userinfo`, { headers: { authorization: `Bearer ${r.body.access_token}` } });
     expect(JSON.parse(ui.body).sub).toBe(payload.sub);
+    expect(await oidcCallback(r.body, r.nonce)).toEqual({ sub: 'mock-sub-0001', claim: 'tsso1', userinfo: false });
   });
   it('코드는 한 번만 · PKCE 틀리면 · 비밀값 틀리면 거절', async () => {
     const r = await flow();
-    const again = await call(`${idp.url}/oidc/token`, { ...form({ grant_type: 'authorization_code', code: r.code!, redirect_uri: REDIRECT, code_verifier: 'x' }), headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${r.basic}` } });
-    expect(JSON.parse(again.body).error).toBe('invalid_grant');
+    // 첫 교환이 성공한 뒤 같은 코드 · 같은 올바른 검증값으로 다시 — PKCE가 아니라 코드 소비 때문에 거절돼야 한다(TP4306-07)
+    expect(r.tok!.status).toBe(200);
+    const again = await call(`${idp.url}/oidc/token`, { ...form({ grant_type: 'authorization_code', code: r.code!, redirect_uri: REDIRECT, code_verifier: r.verifier }), headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${r.basic}` } });
+    expect(again.status).toBe(400);
+    expect(JSON.parse(again.body)).toEqual({ error: 'invalid_grant', error_description: '코드 없음 · 만료 · 이미 씀' });
     const bad = await flow({ tokenVerifier: 'wrong-verifier-wrong-verifier-wrong-verifier' });
     expect(bad.tok!.status).toBe(400);
-    expect(bad.body.error).toBe('invalid_grant');
+    expect(bad.body).toEqual({ error: 'invalid_grant', error_description: 'PKCE 검증 실패' });
     const wrong = Buffer.from(`${idp.clientId}:nope`).toString('base64');
     const r3 = await call(`${idp.url}/oidc/token`, { ...form({ grant_type: 'authorization_code', code: 'zzz', redirect_uri: REDIRECT, code_verifier: 'x' }), headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${wrong}` } });
     expect(JSON.parse(r3.body).error).toBe('invalid_client');
@@ -157,11 +181,18 @@ describe('OIDC', () => {
     expect(payload.nonce).toBe(first.nonce);
     expect(payload.nonce).not.toBe(r.nonce);
   });
-  it('sub_mismatch — UserInfo sub가 ID 토큰 sub와 다르다', async () => {
+  it('sub_mismatch — ID 토큰에 연결 클레임이 없어 UserInfo를 읽고, UserInfo sub가 달라 subject_mismatch(TP4306-04)', async () => {
     const r = await flow({ fault: 'sub_mismatch' });
-    const idSub = decodeJwt(r.body.id_token).sub;
+    const idTok = decodeJwt(r.body.id_token);
+    expect(idTok.sub).toBe('mock-sub-0001');
+    for (const c of ['preferred_username', 'name', 'employee_no']) expect(idTok[c]).toBeUndefined();
     const ui = JSON.parse((await call(`${idp.url}/oidc/userinfo`, { headers: { authorization: `Bearer ${r.body.access_token}` } })).body);
-    expect(ui.sub).not.toBe(idSub);
+    expect(ui.sub).not.toBe(idTok.sub);
+    expect(ui.preferred_username).toBe('tsso1');
+    expect(await oidcCallback(r.body, r.nonce)).toEqual({ fail: 'subject_mismatch' });
+    // 다른 연결 클레임(employee_no)을 써도 같은 원인
+    const r2 = await flow({ fault: 'sub_mismatch' });
+    expect(await oidcCallback(r2.body, r2.nonce, 'employee_no')).toEqual({ fail: 'subject_mismatch' });
   });
   it('idp_error — 코드 대신 error=access_denied로 돌려보낸다', async () => {
     const r = await flow({ fault: 'idp_error' });
@@ -178,6 +209,33 @@ describe('SAML', () => {
   });
   const SAML_WHY: Record<string, RegExp> = { bad_signature: /signature/i, unsigned: /signature/i, expired: /No valid subject confirmation|expired/i /* 만료된 단언은 SubjectConfirmationData NotOnOrAfter에서 먼저 걸린다 */, wrong_audience: /audience/i, wrong_issuer: /issuer/i, in_response_to_mismatch: /InResponseTo/i, idp_error: /Responder|AuthnFailed/ };
   beforeAll(() => { cert = readFileSync(idp.files.samlCert, 'utf8'); });
+  const PERSISTENT = 'urn:oasis:names:tc:SAML:2.0:nameid-format:persistent';
+  const asrtIdOf = (b64: string) => /<saml:Assertion\b[^>]*\sID="([^"]+)"/.exec(Buffer.from(b64, 'base64').toString('utf8'))?.[1] ?? null;
+  /**
+   * 302 SAML 돌아오기 순서 흉내(계약 authSsoSamlAcs ② ~ ⑤) — ② 검증(@node-saml) ③ 단언 ID 재생(issuer, assertion_id) ④ NameID(persistent) = 불변 식별자
+   * ⑤ rules ssoLinkDecision(연결 클레임 uid). 원인 문구(SsoFailReason)까지 돌려준다. seen · links는 시험마다 새로.
+   */
+  function acs(s: SAML, st: { seen: Set<string>; links: Map<string, string>; accounts: Map<string, { id: string; auth: 'local' | 'sso' }> } = { seen: new Set(), links: new Map(), accounts: new Map() }) {
+    return async (SAMLResponse: string): Promise<{ fail: SsoFailReason; error?: string } | { kind: string; userId?: string; subject: string }> => {
+      let profile;
+      try { ({ profile } = await s.validatePostResponseAsync({ SAMLResponse })); } catch (e) {
+        const m = (e as Error).message;
+        const fail: SsoFailReason = /InResponseTo/i.test(m) ? 'in_response_to' : /signature/i.test(m) ? 'signature' : /audience/i.test(m) ? 'audience' : /issuer/i.test(m) ? 'issuer' : /expired|subject confirmation/i.test(m) ? 'assertion_expired' : /Responder|AuthnFailed/.test(m) ? 'idp_error' : 'state';
+        return { fail, error: m };
+      }
+      const key = `${profile!.issuer}|${asrtIdOf(SAMLResponse)}`;
+      if (st.seen.has(key)) return { fail: 'replay' };
+      st.seen.add(key);
+      if (profile!.nameIDFormat !== PERSISTENT || !profile!.nameID) return { fail: 'no_subject' };
+      const subject = profile!.nameID;
+      const claimAcc = st.accounts.get(String(profile!['uid']));
+      const linkedSubject = claimAcc ? [...st.links].find(([, uid]) => uid === claimAcc.id)?.[0] ?? null : null;
+      const d = ssoLinkDecision({ subject, linkedUserId: st.links.get(subject) ?? null, claimUser: claimAcc ? { ...claimAcc, linkedSubject } : null });
+      if (d.kind === 'fail') return { fail: d.reason };
+      if (d.kind === 'link') st.links.set(subject, d.userId);
+      return { kind: d.kind, userId: d.userId, subject };
+    };
+  }
 
   it('metadata — entityID · HTTP-Redirect SSO 주소 · 서명 인증서', async () => {
     const r = await call(`${idp.url}/saml/metadata`);
@@ -203,12 +261,14 @@ describe('SAML', () => {
     return { SAMLResponse: hidden(page.body, 'SAMLResponse')!, RelayState: hidden(page.body, 'RelayState') };
   }
 
-  it('정상(로그인 화면) — 응답 · 단언 서명, 발급자, Audience, InResponseTo 검증 통과 · NameID = 로그인 ID', async () => {
+  it('정상(로그인 화면) — 응답 · 단언 서명, 발급자, Audience, InResponseTo 검증 통과 · NameID = 불변 식별자(persistent) · uid = 로그인 ID', async () => {
     const s = sp();
     const r = await samlFlow(s, { viaForm: true, user: 'tsso2' });
     expect(r.RelayState).toBe('/home');
     const { profile } = await s.validatePostResponseAsync({ SAMLResponse: r.SAMLResponse });
-    expect(profile?.nameID).toBe('tsso2');
+    expect(profile?.nameID).toBe('mock-sub-0002');
+    expect(profile?.nameIDFormat).toBe(PERSISTENT);
+    expect(profile?.['uid']).toBe('tsso2');
     expect(profile?.issuer).toBe(idp.issuer.saml);
     expect(profile?.['sub']).toBe('mock-sub-0002');
     expect(profile?.['employee_no']).toBe('E1002');
@@ -218,18 +278,72 @@ describe('SAML', () => {
     const r = await samlFlow(s, { fault });
     await expect(s.validatePostResponseAsync({ SAMLResponse: r.SAMLResponse })).rejects.toThrow(SAML_WHY[fault]);
   });
-  it('replay — 직전 정상 응답을 그대로 다시 보내면 두 번째는 거절', async () => {
+  it('tsso1 · tsso1-reused — uid(연결 클레임)는 같고 NameID(persistent)는 달라 두 번째가 link_conflict(TP4306-02)', async () => {
     const s = sp();
+    const st = { seen: new Set<string>(), links: new Map<string, string>(), accounts: new Map([['tsso1', { id: 'u-tsso1', auth: 'sso' as const }]]) };
+    const a = await samlFlow(s, { user: 'tsso1' });
+    const b = await samlFlow(s, { user: 'tsso1-reused' });
+    const run = acs(s, st);
+    expect(await run(a.SAMLResponse)).toEqual({ kind: 'link', userId: 'u-tsso1', subject: 'mock-sub-0001' });
+    expect(await run(b.SAMLResponse)).toEqual({ fail: 'link_conflict' });
+    const xa = Buffer.from(a.SAMLResponse, 'base64').toString('utf8');
+    const xb = Buffer.from(b.SAMLResponse, 'base64').toString('utf8');
+    const nid = (x: string) => /<saml:NameID Format="([^"]+)">([^<]*)</.exec(x)?.slice(1);
+    const uid = (x: string) => /Name="uid"[^>]*><saml:AttributeValue>([^<]*)</.exec(x)?.[1];
+    expect(nid(xa)).toEqual([PERSISTENT, 'mock-sub-0001']);
+    expect(nid(xb)).toEqual([PERSISTENT, 'mock-sub-9001']);
+    expect([uid(xa), uid(xb)]).toEqual(['tsso1', 'tsso1']);
+  });
+  it('replay — 새 흐름의 InResponseTo로 다시 서명하되 직전 단언 ID를 그대로 써서, InResponseTo 검사는 지나고 단언 ID 재생으로 거절(TP4306-03)', async () => {
+    const s = sp();
+    const run = acs(s, { seen: new Set(), links: new Map(), accounts: new Map([['tsso1', { id: 'u-tsso1', auth: 'sso' as const }]]) });
     const ok = await samlFlow(s);
-    await s.validatePostResponseAsync({ SAMLResponse: ok.SAMLResponse });
+    expect(await run(ok.SAMLResponse)).toEqual({ kind: 'link', userId: 'u-tsso1', subject: 'mock-sub-0001' });
     const again = await samlFlow(s, { fault: 'replay' });
-    expect(again.SAMLResponse).toBe(ok.SAMLResponse);
-    await expect(s.validatePostResponseAsync({ SAMLResponse: again.SAMLResponse })).rejects.toThrow();
+    expect(again.SAMLResponse).not.toBe(ok.SAMLResponse);
+    expect(asrtIdOf(again.SAMLResponse)).toBe(asrtIdOf(ok.SAMLResponse));
+    expect(await run(again.SAMLResponse)).toEqual({ fail: 'replay' });
+  });
+  it('거절 사례 in_response_to_mismatch는 302 순서로도 in_response_to', async () => {
+    const s = sp();
+    expect(await acs(s)((await samlFlow(s, { fault: 'in_response_to_mismatch' })).SAMLResponse)).toMatchObject({ fail: 'in_response_to' });
   });
   it('/_mock/reset 뒤에는 대기 사례가 없다', async () => {
     await mockIdpNext({ user: 'tsso1', fault: 'expired', proto: 'saml', key: 'urn:x' }, { baseUrl: idp.url, ca });
     await mockIdpReset({ baseUrl: idp.url, ca });
     expect(JSON.parse((await call(`${idp.url}/_mock/state`)).body).next).toEqual([]);
+  });
+});
+
+describe('응답 없는 서버 — 도우미 요청에도 제한 시간(TP4306-06)', () => {
+  let hang: Server;
+  let tcp: TcpServer;
+  let httpBase: string;
+  let tlsBase: string;
+  const socks: Socket[] = [];
+  beforeAll(async () => {
+    hang = createServer(() => { /* 응답하지 않는다 */ });
+    tcp = createTcpServer((sock) => { socks.push(sock); /* TLS 핸드셰이크에 답하지 않는다 */ });
+    await new Promise<void>((ok) => hang.listen(0, '127.0.0.1', ok));
+    await new Promise<void>((ok) => tcp.listen(0, '127.0.0.1', ok));
+    httpBase = `http://127.0.0.1:${(hang.address() as { port: number }).port}`;
+    tlsBase = `https://127.0.0.1:${(tcp.address() as { port: number }).port}`;
+  });
+  afterAll(async () => {
+    hang.closeAllConnections();
+    await new Promise<void>((ok) => hang.close(() => ok()));
+    for (const x of socks) x.destroy();
+    await new Promise<void>((ok) => { tcp.close(() => ok()); });
+  });
+  it('waitForMail — 서버가 응답을 미뤄도 제한 시간 안에 받는 사람 · 제목을 넣은 오류', async () => {
+    const t0 = Date.now();
+    await expect(waitForMail({ to: 'slow@neodb.test', subject: '지연' }, { baseUrl: httpBase, timeoutMs: 400, intervalMs: 100 })).rejects.toThrow(/slow@neodb\.test.*지연/);
+    expect(Date.now() - t0).toBeLessThan(2500);
+  });
+  it('mockIdpReset — 모의 IdP가 응답하지 않으면 제한 시간 오류', async () => {
+    const t0 = Date.now();
+    await expect(mockIdpReset({ baseUrl: tlsBase, ca, timeoutMs: 400 })).rejects.toThrow(/제한 시간/);
+    expect(Date.now() - t0).toBeLessThan(2500);
   });
 });
 

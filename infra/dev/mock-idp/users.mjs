@@ -1,5 +1,5 @@
 // 모의 IdP 고정 시험 사용자(T-P4-306) — 발급자(서버의 issuer) + 불변 식별자(sub). 비밀번호는 없다(로그인 화면에서 고르기만).
-// loginId = 우리 서비스 로그인 ID와 같은 값(OIDC preferred_username · SAML NameID 기본 · uid 속성). 이메일 클레임은 주지 않는다(domain SSO_FORBIDDEN_ID_CLAIMS).
+// loginId = 우리 서비스 로그인 ID와 같은 값(OIDC preferred_username · SAML uid 속성 — SAML NameID는 불변 식별자 sub(persistent)). 이메일 클레임은 주지 않는다(domain SSO_FORBIDDEN_ID_CLAIMS).
 // e2e/fixtures/mock-idp.ts MOCK_IDP_USERS와 같아야 한다(scripts/test/mock-idp.test.ts가 확인).
 export const MOCK_IDP_USERS = Object.freeze([
   { key: 'tsso1', sub: 'mock-sub-0001', loginId: 'tsso1', employeeNo: 'E1001', name: 'SSO 시험 사용자 1', note: 'SSO 계정(연결 클레임으로 첫 연결)' },

@@ -27,7 +27,8 @@ export const MOCK_IDP_FAULTS = {
 } as const;
 export type MockIdpFault = (typeof MOCK_IDP_FAULTS)['saml' | 'oidc'][number];
 
-export interface MockIdpConn { baseUrl?: string; ca?: string }
+/** timeoutMs = 요청 하나의 응답 제한 시간(기본 10초, TP4306-06) */
+export interface MockIdpConn { baseUrl?: string; ca?: string; timeoutMs?: number }
 /** 모의 IdP 바깥 주소(MOCK_IDP_URL, 기본 https://localhost:18443) */
 export const mockIdpUrl = (): string => (process.env.MOCK_IDP_URL ?? 'https://localhost:18443').replace(/\/+$/, '');
 /** 시험 전용 TLS CA(MOCK_IDP_CA_FILE, 기본 infra/data/mock-idp/tls-ca.pem — 모의 IdP가 처음 시작할 때 만든다) */
@@ -48,7 +49,9 @@ function callJson(method: string, path: string, body: unknown, c: MockIdpConn = 
         try { ok({ status: res.statusCode ?? 0, json: s ? JSON.parse(s) : null }); } catch { fail(new Error(`모의 IdP 응답이 JSON이 아닙니다: ${method} ${path} ${res.statusCode}`)); }
       });
     });
-    r.on('error', (e) => fail(new Error(`모의 IdP(${url})에 닿지 않습니다 — infra/dev/compose.sso-mail.yml을 띄웠는지 확인: ${e.message}`)));
+    const ms = c.timeoutMs ?? 10_000;
+    r.setTimeout(ms, () => r.destroy(new Error(`모의 IdP 응답 제한 시간 ${ms}ms 초과: ${method} ${path}`)));
+    r.on('error', (e) => fail(/제한 시간/.test(e.message) ? e : new Error(`모의 IdP(${url})에 닿지 않습니다 — infra/dev/compose.sso-mail.yml을 띄웠는지 확인: ${e.message}`)));
     r.end(data);
   });
 }
@@ -80,12 +83,13 @@ export async function mockIdpLogin(page: Page, o: { user: MockIdpUserKey; fault?
 
 /**
  * API(302)에 줄 SSO 설정 값 — 모의 IdP 기본값. 비밀값 · 키 내용은 담지 않고 **파일 경로만**(비밀 참조, D-136 ③: 파일은 NEODB_SECRETS_DIR 아래여야 한다).
+ * SAML 연결 클레임은 uid(NameID는 불변 식별자 sub — persistent). OIDC는 비워 두면 preferred_username.
  * dataDir = API가 보는 모의 IdP 데이터 폴더(기본 infra/data/mock-idp 절대 경로 — NEODB_SECRETS_DIR를 이 폴더로 두면 된다).
  */
 export function mockIdpSsoEnv(proto: 'saml' | 'oidc', o: { baseUrl?: string; dataDir?: string; spEntityId?: string; clientId?: string } = {}): Record<string, string> {
   const base = (o.baseUrl ?? mockIdpUrl()).replace(/\/+$/, '');
   const dir = (o.dataDir ?? resolve(__dirname, '..', '..', 'infra', 'data', 'mock-idp')).replace(/\\/g, '/');
   return proto === 'saml'
-    ? { entryUrl: `${base}/saml/sso`, NEODB_SSO_ISSUER: `${base}/saml/metadata`, NEODB_SSO_SP_ENTITY_ID: o.spEntityId ?? 'urn:neodb:dev:sp', NEODB_SSO_IDP_CERT_FILE: `${dir}/saml-idp.pem`, NEODB_SECRETS_DIR: dir, NODE_EXTRA_CA_CERTS: `${dir}/tls-ca.pem` }
+    ? { entryUrl: `${base}/saml/sso`, NEODB_SSO_ISSUER: `${base}/saml/metadata`, NEODB_SSO_SP_ENTITY_ID: o.spEntityId ?? 'urn:neodb:dev:sp', NEODB_SSO_IDP_CERT_FILE: `${dir}/saml-idp.pem`, NEODB_SSO_ID_CLAIM: 'uid', NEODB_SECRETS_DIR: dir, NODE_EXTRA_CA_CERTS: `${dir}/tls-ca.pem` }
     : { entryUrl: base, NEODB_SSO_ISSUER: base, NEODB_SSO_CLIENT_ID: o.clientId ?? 'neodb-dev', NEODB_SSO_CLIENT_SECRET_FILE: `${dir}/oidc-client-secret`, NEODB_SECRETS_DIR: dir, NODE_EXTRA_CA_CERTS: `${dir}/tls-ca.pem` };
 }
