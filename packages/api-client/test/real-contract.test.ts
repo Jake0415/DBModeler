@@ -51,9 +51,12 @@ describe('허용 목록(contract/open-operations.json) — 실제 문서 기준'
 
   it('@session 항목은 경로 값을 받지 않고 쿼리는 칩 · 쪽 나눔뿐이다(자기 자신 대상 — 다른 사용자 id 통로 없음)', () => {
     const sessionOps = openList.operations.filter((o) => o.perm === '@session');
-    expect(sessionOps.map((o) => o.operationId)).toEqual(['authChangePassword', 'authGetMe', 'authLogout', 'eventsSubscribe', 'notifyGetPrefs', 'notifyList', 'notifyMarkRead', 'notifySetPrefs',
-      // T-P4-102(D-130 ① · D-133 ①) — 내 관리 변경 요청 · 이름 · 부서 수정(자기 자신 대상, 경로에 id 없음)
-      'orgCreateMyProfileRequest', 'orgGetMyProfileRequest', 'orgListMyAdminRequests', 'orgWithdrawMyProfileRequest']);
+    expect(sessionOps.map((o) => o.operationId)).toEqual(['authChangePassword', 'authGetMe', 'authLogout', 'eventsSubscribe',
+      // T-P4-202(D-147) — 마이페이지 내 계정 · 권한표 · 결재 위임(자기 자신 대상, 경로에 id 없음)
+      'iamEndMyDelegation', 'iamGetMyAccount', 'iamGetMyDelegation', 'iamGetMyPermissions', 'iamSetMyDelegation',
+      'notifyGetPrefs', 'notifyList', 'notifyMarkRead', 'notifySetPrefs',
+      // T-P4-102(D-130 ① · D-133 ①) — 내 관리 변경 요청 · 이름 · 부서 수정(자기 자신 대상, 경로에 id 없음) · T-P4-202 역할 · 시스템 변경 요청
+      'orgCreateMyProfileRequest', 'orgCreateMyRoleRequest', 'orgGetMyProfileRequest', 'orgGetMyRoleRequest', 'orgListMyAdminRequests', 'orgWithdrawMyProfileRequest', 'orgWithdrawMyRoleRequest']);
     // 허용하는 parameter — header(행위자 확인 F-721 · If-Match · SSE 이어받기)와 알림 목록의 칩 · 쪽 나눔(T-P3-701)
     const WANT: Record<string, string[]> = {
       authChangePassword: ['header X-NeoDB-Actor'], eventsSubscribe: ['header Last-Event-ID'], notifyList: ['query chip', 'query cursor', 'query limit'],
@@ -61,6 +64,11 @@ describe('허용 목록(contract/open-operations.json) — 실제 문서 기준'
       // T-P4-102 — 만들기는 멱등 키, 취소는 화면이 본 내 요청 id(requestId — 내 대기 요청과 다르면 409, 남의 요청을 고를 수 없다) + If-Match(F11-05 · TP4101-02)
       orgCreateMyProfileRequest: ['header Idempotency-Key', 'header X-NeoDB-Actor'],
       orgWithdrawMyProfileRequest: ['header If-Match', 'header X-NeoDB-Actor', 'query requestId'],
+      // T-P4-202 — 역할 변경 요청은 이름 · 부서 수정과 같은 모양, 위임 저장은 본문(대리인 to는 rules delegCandidates 판정) · 끝내기는 화면이 본 내 위임 id + If-Match
+      orgCreateMyRoleRequest: ['header Idempotency-Key', 'header X-NeoDB-Actor'],
+      orgWithdrawMyRoleRequest: ['header If-Match', 'header X-NeoDB-Actor', 'query requestId'],
+      iamSetMyDelegation: ['header X-NeoDB-Actor'],
+      iamEndMyDelegation: ['header If-Match', 'header X-NeoDB-Actor', 'query delegationId'],
     };
     for (const o of sessionOps) {
       expect(o.path).not.toMatch(/\{/);

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import { ACCT_KIND, APPR_REVIEW_STEPS, ROLE_NAME, parseOrgInfo, parseProjectCreate, projectNo, type Actor, type ApprovalDoc, type Role } from '@neodb/domain';
-import { bizIds, canUser, canUserAct, daIds, isProjectHeir, permOf, projectClosePlan, type PermId, type ProjectUserR, type RulesCtx } from '@neodb/rules';
+import { bizIds, canUser, canUserAct, daIds, isProjectHeir, permOf, projectClosePlan, projectPeriodFollowers, type PermId, type ProjectUserR, type RulesCtx } from '@neodb/rules';
 import { loadHist, loadRulesCtx, toApprovalDoc, DOC_COLS, type DocRow } from '../approvals/approvals.sql.js';
 import { isDeadlock } from '../approvals/undo.js';
 import { SessionService, todayStr } from '../auth/session.service.js';
@@ -150,6 +150,18 @@ export class OrgService {
     });
   }
 
+  // ---- 사업 기간 변경 미리보기(F-1365 · T-P4-202)
+
+  /** 종료일을 바꾸면 사용 기한이 함께 바뀔 계정 수 — updateProject와 같은 조건(rules projectPeriodFollowers — 이 사업 · 외주 · 감리 · 기한 = 지금 종료일, 중지 포함). 읽기만 */
+  async periodPlan(actor: Actor, id: string) {
+    await this.fresh(this.db, actor, null, ['settings'], false, '사업 기간을 바꾸');
+    const [p] = await this.db.select().from(PJ).where(eq(PJ.id, id));
+    if (!p) throw fail('NOT_FOUND');
+    const rows = await this.db.select({ id: U.id, projectId: U.projectId, kind: U.kind, until: U.until }).from(U).where(eq(U.projectId, p.id));
+    const follow = projectPeriodFollowers(rows.map((u) => ({ ...u, until: u.until ?? null })), { id: p.id, to: p.dateTo });
+    return { project: p.id, rev: p.rev, to: p.dateTo, usersFollow: follow.length };
+  }
+
   // ---- 사업 종료
 
   /** 판정 입력 — 사업 계정 · 진행 중 신청 · 업무 영역 · 끝나지 않은 엑셀 묶음(이 사업 사람이 가진 것) */
@@ -248,12 +260,12 @@ export class OrgService {
       const name = (uid: string) => users.get(uid)?.name ?? uid;
       // 인계 — 진행 중 신청 · 업무 영역 담당 · 끝나지 않은 엑셀 묶음.
       // 원래 신청자 · 인수자는 이력 why와 감사 after.handover에 남긴다. forId는 대리 처리의 원 담당자 뜻이라 쓰지 않는다(TP4102-06).
-      // 전용 ‘인계’ act는 doc_history act 제약 변경(마이그레이션 0038 — 201 계약 · F-1372) 뒤에 바꾼다 — 그때까지 의견(comment) + why 문구(D-135 ③)
+      // 전용 act ‘인계’ handover(0038 doc_history act 제약 · domain APPR_HIST_ACTS — F-1372 · D-135 ③, T-P4-202) + why 문구
       const handover: Array<{ doc: string; from: string; to: string }> = [];
       for (const d of i.docs.filter((x) => plan.docs.includes(x.row.id))) {
         await tx.update(D).set({ req: heir!.id, rev: sql`${D.rev} + 1`, updatedAt: new Date() }).where(eq(D.id, d.row.id));
         await tx.insert(H).values({
-          docId: d.row.id, step: d.row.step, act: 'comment', who: me.id, forId: null,
+          docId: d.row.id, step: d.row.step, act: 'handover', who: me.id, forId: null,
           why: `인계 — 원래 신청자 ${name(d.row.req)}(${d.row.req}) → 인수자 ${heir!.name}(${heir!.id}) · 사업 종료 ${p.name} · ${b.why}`.slice(0, 1000),
         });
         handover.push({ doc: d.row.id, from: d.row.req, to: heir!.id });

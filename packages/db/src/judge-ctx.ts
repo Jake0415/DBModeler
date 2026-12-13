@@ -16,17 +16,23 @@ const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 /** 판정에 쓰는 사용자 — Actor + 세션 판(sessRev — 권한 바뀜 판정) */
 export type JudgeActor = Actor & { sessRev: number };
 
-/** 사용자 전체(활성 · 중지 포함 — 결재 후보 · 위임 계산) — 역할 · 담당 시스템 · 할당 영역을 함께 */
+/**
+ * 사용자 전체(활성 · 중지 포함 — 결재 후보 · 위임 계산) — 역할 · 담당 시스템 · 할당 영역 · 열린 위임(T-P4-202)을 함께.
+ * deleg = iam.delegations의 열린 행(ended_at null — 사람마다 하나, 0038 delegations_open_uq). 기간 안인지는 판정이 오늘과 비교한다(rules delegActive) —
+ * 기간이 지난 열린 행도 그대로 싣는다(worker iam.delegations_end가 닫기 전이라도 판정이 막는다).
+ */
 export async function loadJudgeActors(db: Q): Promise<JudgeActor[]> {
-  const rows = rowsOf<{ id: string; name: string; status: Actor['status']; kind: AccountKind; until: string | null; view_scope: Actor['viewScope'] | null; pw_temp: boolean; sess_rev: string | number; roles: Role[]; systems: string[]; areas: string[] }>(
+  const rows = rowsOf<{ id: string; name: string; status: Actor['status']; kind: AccountKind; until: string | null; view_scope: Actor['viewScope'] | null; pw_temp: boolean; sess_rev: string | number; roles: Role[]; systems: string[]; areas: string[]; deleg: { to: string; from: string; until: string } | null }>(
     await db.execute(sql`select u.id, u.name, u.status, u.kind, u.until::text as until, u.view_scope, u.pw_temp, u.sess_rev,
       coalesce((select array_agg(r.role order by r.role) from iam.user_roles r where r.user_id = u.id), '{}') as roles,
       coalesce((select array_agg(y.system_code order by y.system_code) from iam.user_systems y where y.user_id = u.id), '{}') as systems,
-      coalesce((select array_agg(a.area_id::text order by a.area_id) from iam.user_areas a where a.user_id = u.id), '{}') as areas
+      coalesce((select array_agg(a.area_id::text order by a.area_id) from iam.user_areas a where a.user_id = u.id), '{}') as areas,
+      (select json_build_object('to', d.to_id, 'from', d.date_from::text, 'until', d.date_until::text) from iam.delegations d where d.user_id = u.id and d.ended_at is null) as deleg
       from iam.users u order by u.id`));
   return rows.map((u) => ({
     id: u.id, name: u.name, roles: u.roles, systems: u.systems, areas: u.areas, status: u.status, kind: u.kind,
     until: u.until ?? undefined, viewScope: u.view_scope ?? undefined, pwTemp: u.pw_temp, sessRev: Number(u.sess_rev), // bigint는 문자열로 온다
+    ...(u.deleg ? { deleg: { to: u.deleg.to, from: u.deleg.from, until: u.deleg.until } } : {}),
   }));
 }
 

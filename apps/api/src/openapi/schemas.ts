@@ -25,6 +25,7 @@ import { DOMAIN_GROUPS_SCHEMAS } from '../dict/domain-groups-contract.js';
 import { CODES_SCHEMAS } from '../dict/codes-contract.js';
 import { TERM_WIZARD_SCHEMAS } from '../term-wizard/term-wizard-contract.js';
 import { ORG_SCHEMAS } from '../org/org-contract.js';
+import { IAM_ME_SCHEMAS } from '../iam/iam-me-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -135,6 +136,8 @@ export const SCHEMAS = {
           older: { type: 'integer', description: '기간보다 오래된 기록 수 — 전체 기간이면 0' },
         },
       },
+      // x-adds-to(iam-me 조각 AuditViewScope — T-P4-202 · F-003): 보는 사람의 감사 조회 범위(감리 보기 띠 · 내보내기 범위 표기)
+      scope: { $ref: '#/components/schemas/AuditViewScope' },
     },
   },
   // ---- 설정 › 사용자(T-P1-05) — pw_hash · sess_rev는 어디에도 없다
@@ -254,7 +257,9 @@ export const SCHEMAS = {
   // ---- 결재(T-P2-202) — 계약 조각 approvals.openapi.json 그대로(DictKind는 dict 조각 것)
   ...APPROVALS_SCHEMAS,
   // T-P4-102 — org 조각 PendingAdminRequest(x-adds-to approvals ApprovalPolicy): 느슨해지는 칸이 확인 대기로 간 요청
-  ApprovalPolicy: { ...APPROVALS_SCHEMAS.ApprovalPolicy, properties: { ...APPROVALS_SCHEMAS.ApprovalPolicy.properties, adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' } } },
+  // T-P4-202 — org 조각 OpsGoal · OpsGoalUpdate(x-adds-to ApprovalPolicy · ApprovalPolicyUpdate — F-1357 운영 목표): 응답은 늘 싣고, 저장 본문은 선택 칸
+  ApprovalPolicy: { ...APPROVALS_SCHEMAS.ApprovalPolicy, properties: { ...APPROVALS_SCHEMAS.ApprovalPolicy.properties, adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' }, ...ORG_SCHEMAS.OpsGoal.properties } },
+  ApprovalPolicyUpdate: { ...APPROVALS_SCHEMAS.ApprovalPolicyUpdate, properties: { ...APPROVALS_SCHEMAS.ApprovalPolicyUpdate.properties, ...ORG_SCHEMAS.OpsGoalUpdate.properties } },
   // ---- 엑셀 정의서 가져오기(T-P2-302) — 계약 조각 model-imports.openapi.json 그대로
   ...MODEL_IMPORTS_SCHEMAS,
   // ---- 사전 엑셀 일괄(T-P3-103) — 계약 조각 dict-batch.openapi.json 그대로(HeaderColumn은 model-imports 것 — 설명만 다른 같은 모양)
@@ -292,6 +297,8 @@ export const SCHEMAS = {
   ...COMMON_EDITIONS_SCHEMAS,
   // ---- 기관 정보 · 사업 · 관리 변경 확인 요청(T-P4-102) — 계약 조각 org.openapi.json 그대로(x-adds-to 칸은 위 UserItem · 결과 · ApprovalPolicy · System에)
   ...ORG_SCHEMAS,
+  // ---- 마이페이지 · 결재 위임 · 감사 범위 칸(T-P4-202) — 계약 조각 iam-me.openapi.json 그대로(AuditViewScope는 x-adds-to AuditEventPage — 위 scope 칸)
+  ...IAM_ME_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

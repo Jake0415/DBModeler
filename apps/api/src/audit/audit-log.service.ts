@@ -1,15 +1,16 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { and, desc, gte, inArray, like, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ROLE_NAME, apiError, type Actor } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError } from '../common/errors.js';
-import { AUDITOR_ACT_RULES, actsOfKind, kindOfAct, type AuditListKind } from './kinds.js';
+import { actsOfKind, kindOfAct, type AuditListKind } from './kinds.js';
 import { auditFilterFingerprint, encodeAuditCursor, escapeLike, periodStart, type AuditListQuery } from './query.js';
 import { searchNorm } from './search-norm.js';
-import { auditViewScope, type AuditViewScope } from './scope.js';
+import { auditScopeDto, auditScopeSql } from './scope.js';
+import { auditScopeOf } from '@neodb/rules';
 
 const t = schema.auditEvents;
 
@@ -54,13 +55,8 @@ export interface AuditListPage {
     /** 기간보다 오래된 기록 수(목업 ‘더 오래된 기록 n건’) — 전체 기간이면 0 */
     older: number;
   };
-}
-
-/** 보는 사람 범위 — 전체는 조건 없음, 감리는 내려받기 · 공표 · 사전 반영만 */
-function scopeCond(scope: Exclude<AuditViewScope, 'none'>): SQL | undefined {
-  if (scope === 'all') return undefined;
-  const rules = AUDITOR_ACT_RULES.map((r) => like(t.act, r.prefix !== undefined ? `${escapeLike(r.prefix)}%` : `%${escapeLike(r.contains!)}%`));
-  return or(...rules);
+  /** 보는 사람의 조회 범위(iam-me 조각 AuditViewScope — x-adds-to AuditEventPage) */
+  scope: { kind: 'all' | 'auditor'; systems: string[] | null };
 }
 
 /** 한 단어가 한 칸 안에서 맞는다 — 칸은 공백을 지운 정규화 값이라 띄어쓰기 차이를 흡수한다(목업 listMatch) */
@@ -110,8 +106,8 @@ export class AuditLogService {
 
   async list(actor: Actor, q: AuditListQuery, now: Date = new Date()): Promise<AuditListPage> {
     // 서비스 재검사 — 가드(@Can('audit.view'))를 지나도 실행 직전에 다시(설계 §3 · §7)
-    const scope = auditViewScope(baseCtx(), actor);
-    if (scope === 'none') {
+    const scope = auditScopeOf(baseCtx(), actor);
+    if (scope.kind === 'none') {
       const who = permOf('audit.view').roles.map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ');
       const e = apiError('FORBIDDEN', { roles: who, action: '감사 로그 조회' });
       throw new AppError(HttpStatus.FORBIDDEN, e.code, e.message);
@@ -119,7 +115,8 @@ export class AuditLogService {
     const from = periodStart(q.period, now);
     // 기간은 at 하한 조건으로만 — 월 파티션 가지치기(하한보다 오래된 파티션을 읽지 않는다).
     // 상한 없음 — 서버 시각 뒤 기록도 숨기지 않는다(그래서 미리 만든 다음 달 같은 서버 시각 뒤 파티션은 읽는다 — 빈 파티션은 비용이 거의 없다)
-    const inScope = scopeCond(scope);
+    // 보는 사람 범위(T-P4-202 · F-003) — 전체는 조건 없음, 감리는 rules auditScopeFilter(관리 기록 · 담당 밖 · 승인 완료 아닌 문서 기록 제외)
+    const inScope = auditScopeSql(scope);
     // 조건이 하나도 없을 수 있다(전체 범위 · 전체 기간)
     const inPeriod = and(inScope, from ? gte(t.at, from) : undefined);
     const matched = and(inPeriod, kindCond(q.kind), searchCond(q.words));
@@ -149,7 +146,7 @@ export class AuditLogService {
           kind: kindOfAct(r.act), category: r.kind, result: r.result, for: r.forId, sysCode: r.sysCode, ip: r.ip, changed: changedKeys(r.before, r.after),
         }));
         const last = items[items.length - 1];
-        return { items, nextCursor: more && last ? encodeAuditCursor({ at: last.at, id: last.id, f: auditFilterFingerprint(q) }) : null, counts };
+        return { items, nextCursor: more && last ? encodeAuditCursor({ at: last.at, id: last.id, f: auditFilterFingerprint(q) }) : null, counts, scope: auditScopeDto(scope) };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );

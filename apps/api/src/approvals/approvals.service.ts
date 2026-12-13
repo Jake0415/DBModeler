@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, OPS_GOAL_AUDIT_ACT, opsGoalAuditWhy, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type DictKind, type ErrorCode, type ModelCheckGroup, type ModelCheckItem, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
@@ -57,7 +57,7 @@ export interface ApprovalSummaryDto {
   /** 공통표준 신청 문서의 묶음 · 반영 상태(T-P3-602a · 계약 ApprovalCommon) — 그 밖은 칸 없음 */
   common?: ApprovalCommonDto | null;
 }
-export interface ApprovalHistoryDto { at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] }
+export interface ApprovalHistoryDto { at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; forName?: string | null; self: boolean; why: string; items: string[] }
 /** 조회 재검사(ApprovalDetail.recheck) — 사전 문서 = items, 모델 문서 = model(둘을 함께 싣지 않는다) */
 export type ApprovalRecheckDto =
   | { rulesVer: number; items: Array<{ key: string; problems: CheckProblem[] }> }
@@ -86,7 +86,7 @@ export interface ApprovalDetailDto extends ApprovalSummaryDto, Partial<ApprovalM
   /** 지금 단계를 처리할 수 있는 사람 수 — 끝난 문서는 null(사전 · 모델 모두) */
   stepApprovers: number | null;
 }
-export interface ApprovalPolicyDto { ver: number; finalDict: boolean; selfAppr: boolean; updatedAt: string | null; updatedBy: string | null }
+export interface ApprovalPolicyDto { ver: number; finalDict: boolean; selfAppr: boolean; updatedAt: string | null; updatedBy: string | null; goalPct: number; slaDays: number }
 
 const ACT_NAME: Record<ActKind, string> = { approve: '승인', reject: '반려', reject_items: '항목 반려', withdraw: '회수' };
 /** 행위 → 가드가 본 권한 id(05 §1-1 OR) — 실행 직전 재검사도 같은 묶음 */
@@ -372,9 +372,11 @@ export class ApprovalsService {
 
   private histDto(h: HistRow, names: Map<string, string>): ApprovalHistoryDto {
     const whoName = names.get(h.who);
+    // 대리 처리면 원 담당자 이름(T-P4-202 · BH-approvals-089 · 124 — 화면 = label + domain apprProxySuffix(forName))
+    const forName = h.forId ? (names.get(h.forId) ?? h.forId) : null;
     return {
       at: iso(h.at)!, step: h.step, act: h.act, label: h.act === 'submit' ? '신청' : apprActLabel(h.step, h.act), who: h.who, ...(whoName ? { whoName } : {}),
-      forId: h.forId, self: h.self, why: h.why, items: [...h.items],
+      forId: h.forId, ...(h.forId ? { forName } : {}), self: h.self, why: h.why, items: [...h.items],
     };
   }
 
@@ -679,7 +681,9 @@ export class ApprovalsService {
     const me = users.get(actor.id);
     if (!me || !STATS_PERMS.some((p) => canUser(baseCtx(), me, p))) throw fail('FORBIDDEN_STALE_PERMISSION');
     const names = new Map([...users.values()].map((u) => [u.id, u.name]));
-    return apprStats(await loadStatDocs(this.db, ctx, me, names), { ...q, now: new Date(), slaDays: APPR_SLA_DAYS });
+    // 결재 기한 = 지금 최신 정책 판의 운영 목표 하나를 진행 중 문서 모두에(D-144 ⑥ · 목업 app.js 2708줄)
+    const { slaDays } = await loadPolicy(this.db);
+    return apprStats(await loadStatDocs(this.db, ctx, me, names), { ...q, now: new Date(), slaDays });
   }
 
   /* ---------- 목록 · 상세(R-07) ---------- */
@@ -1151,7 +1155,7 @@ export class ApprovalsService {
   /* ---------- 결재 정책(MD-41) ---------- */
 
   private policyDto(p: PolicyRow): ApprovalPolicyDto {
-    return { ver: p.ver, finalDict: p.finalDict, selfAppr: p.selfAppr, updatedAt: iso(p.updatedAt), updatedBy: p.updatedBy };
+    return { ver: p.ver, finalDict: p.finalDict, selfAppr: p.selfAppr, updatedAt: iso(p.updatedAt), updatedBy: p.updatedBy, goalPct: p.goalPct, slaDays: p.slaDays };
   }
 
   async getPolicy(actor: Actor): Promise<ApprovalPolicyDto> {
@@ -1179,10 +1183,19 @@ export class ApprovalsService {
       const { loosen, applyNow } = policyUpdateLoosening({ ...ctx.org, finalDict: cur.finalDict, selfAppr: cur.selfAppr }, { finalDict: input.finalDict, selfAppr: input.selfAppr });
       const now = { ...input, finalDict: applyNow.finalDict, selfAppr: applyNow.selfAppr !== false };
       const changes = policyAudits(cur, now);
-      if (!changes.length && !loosen) return { ...this.policyDto(cur), adminRequest: null };
-      if (changes.length) {
+      // 운영 목표(F-1357 · D-144 ⑥) — 세지는 · 느슨해지는 쪽이 없어 바로 새 판에. 결재 기한은 저장 즉시 진행 중 문서 모두에(통계가 최신 판 하나로 센다)
+      const goal = { goalPct: input.goal.goalPct ?? cur.goalPct, slaDays: input.goal.slaDays ?? cur.slaDays };
+      const goalWhy = opsGoalAuditWhy({ goalPct: cur.goalPct, slaDays: cur.slaDays }, goal);
+      if (!changes.length && !loosen && !goalWhy) return { ...this.policyDto(cur), adminRequest: null };
+      if (changes.length || goalWhy) {
         const next = cur.ver + 1;
-        await tx.insert(schema.orgPolicies).values({ ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr, why: input.why, createdBy: me.id });
+        await tx.insert(schema.orgPolicies).values({ ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr, ...goal, why: input.why, createdBy: me.id });
+        if (goalWhy) {
+          await this.audit(tx, me, origin, {
+            act: OPS_GOAL_AUDIT_ACT, target: '기관·시스템 설정', why: `${goalWhy} — ${input.why}`, kind: 'admin',
+            before: { ver: cur.ver, goalPct: cur.goalPct, slaDays: cur.slaDays }, after: { ver: next, ...goal },
+          }, '결재 정책 저장');
+        }
         for (const c of changes) {
           await this.audit(tx, me, origin, {
             act: c.act, target: '기관·시스템 설정', why: `${c.why} — ${input.why}`, kind: 'admin',

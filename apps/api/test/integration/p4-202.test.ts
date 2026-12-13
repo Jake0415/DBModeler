@@ -1,0 +1,380 @@
+import 'reflect-metadata';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { and, desc, eq, isNull } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import { PERMS } from '@neodb/rules';
+import type { Role } from '@neodb/domain';
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { todayStr } from '../../src/auth/session.service.js';
+import { ApprovalsService } from '../../src/approvals/approvals.service.js';
+import type { ModelEffectsPort } from '../../src/approvals/model-effects.js';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+/*
+ * T-P4-202 통합 — 위임 · 감리 서버(실제 DB · 앱 계정 neodb_app):
+ * 마이페이지 API(내 계정 · 권한표 · 결재 위임 등록 · 조회 · 끝내기) · 판정 입력에 실제 위임 공급(judge-ctx deleg) → 대리 반려 · 이력 forId · forName ·
+ * 위임 끝난 뒤 실행 순간 거절 · 감리 감사 조회 범위(관리 기록 · 담당 밖 · 승인 완료 아닌 문서 제외 + scope 칸) · 역할 · 시스템 변경 요청(role_change — 존재 숨김 ·
+ * not_applied · 반영 뒤 ok · 취소) · 사업 기간 미리보기 · 운영 목표 저장 · 사업 종료 인계 act · 조회만 계정 내려받기 거부.
+ */
+const D = schema.documents, H = schema.docHistory, AE = schema.auditEvents, N = schema.notifications, U = schema.users, UR = schema.userRoles, DL = schema.delegations, AR = schema.adminRequests;
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
+interface MkUser { roles: Role[]; systems: string[]; kind?: 'in' | 'out' | 'aud' }
+const ACCOUNTS: Record<string, MkUser> = {
+  tda: { roles: ['da'], systems: ['ERP'] }, // 위임하는 DA(ERP 담당)
+  tda2: { roles: ['da'], systems: ['RQMS'] }, // 대리인 — 내부(조회 범위 기관 전체), ERP 담당이 아니라 혼자서는 ERP 문서를 처리할 수 없다
+  tda3: { roles: ['da'], systems: ['ERP'] }, // 상호 위임 확인용
+  tdaout: { roles: ['da'], systems: ['ERP'], kind: 'out' }, // 외주 DA — 대리인 후보가 아님(delegAgentFits 내부만)
+  tmod: { roles: ['modeler'], systems: ['ERP'] },
+  tout: { roles: ['modeler'], systems: ['ERP'], kind: 'out' }, // 조회 범위 = 담당(외주 기본)
+  taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
+  tview: { roles: [], systems: ['ERP'] }, // 조회만
+};
+
+describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  const ck: Record<string, string> = {};
+  const today = todayStr();
+
+  async function req(method: Method, url: string, o: { who: string; body?: unknown; ifMatch?: number | string; idem?: boolean }): Promise<Reply> {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (o.idem) headers['idempotency-key'] = `k-${randomUUID()}`;
+    return api.call(method, `/api/v1${url}`, { cookie: ck[o.who]!, ...(o.body !== undefined ? { body: o.body } : {}), headers });
+  }
+  async function login(id: string) {
+    const r = await api.login(id, PW);
+    expect(r.status, `${id} 로그인`).toBe(200);
+    ck[id] = r.cookie!;
+  }
+  async function mkUser(id: string, o: MkUser) {
+    await addUser(pg.db, { id, roles: o.roles });
+    await pg.db.update(U).set({ name: `시험 ${id}`, company: '시험회사', org: '시험팀', phone: '010-1234-5678', kind: o.kind ?? 'in', ...(o.kind && o.kind !== 'in' ? { until: '2099-12-31' } : {}) }).where(eq(U.id, id));
+    for (const systemCode of o.systems) await pg.db.insert(schema.userSystems).values({ userId: id, systemCode });
+    await login(id);
+  }
+  const reason = (r: Reply) => (r.body.detail as { reason?: string } | undefined)?.reason;
+  const acts = async (act: string) => pg.owner.db.select({ act: AE.act, target: AE.target, why: AE.why, kind: AE.kind, actorId: AE.actorId }).from(AE).where(eq(AE.act, act)).orderBy(desc(AE.id));
+  type DelegState = { canDelegate: boolean; current: { id: string; to: string; toName: string; from: string; until: string; state: string; rev: number } | null; candidates: Array<{ id: string; name: string; roles: string[] }> };
+  const delegOf = async (who: string) => (await req('GET', '/me/delegation', { who })).body as unknown as DelegState;
+  const setDeleg = (who: string, to: string, from = today, until = '2099-12-31') => req('PUT', '/me/delegation', { who, body: { to, from, until } });
+  const endDeleg = async (who: string) => {
+    const s = await delegOf(who);
+    return req('POST', `/me/delegation/end?delegationId=${s.current!.id}`, { who, ifMatch: s.current!.rev });
+  };
+  /** ERP 모델 문서(DA 단계) — 판정 입력만 필요한 대리 반려 시험용(제출 사본 · 영역 포함) */
+  let seq = 0;
+  async function modelDoc(): Promise<string> {
+    const ar = await req('POST', '/systems/ERP/areas', { who: 'tadm', idem: true, body: { name: `위임 영역 ${++seq}` } });
+    expect(ar.status, ar.raw).toBe(201);
+    const area = ar.body.id as string;
+    const id = `REQ-2026-92${String(seq).padStart(2, '0')}`;
+    const snap = (await pg.owner.pool.query<{ id: string }>(
+      `insert into model.snapshots (area_id, ver, hash, body, seq, "by", check_ver) values ($1, 1, $2, '{}'::jsonb, 0, 'tmod', 1) returning id`, [area, 'c'.repeat(64)])).rows[0]!.id;
+    await pg.owner.db.insert(D).values({
+      id, type: 'model', step: 'da', line: ['da', 'final'], systemCode: 'ERP', policyVer: 0, req: 'tmod', cc: [], key: `model:${area}:1`, area, modelVer: 1, title: `위임 모델 ${seq}`, why: '대리 시험',
+      snapshotId: snap, snapshotHash: 'c'.repeat(64), snapshotLegacy: false,
+    } as never);
+    await pg.owner.db.insert(H).values({ docId: id, step: 'da', act: 'submit', who: 'tmod', why: '대리 시험' });
+    return id;
+  }
+  const getDoc = async (who: string, id: string) => (await req('GET', `/approvals/${id}`, { who })).body as { rev: number; step: string; history: Array<{ act: string; who: string; forId: string | null; forName?: string | null; label: string }>; actions?: Record<string, boolean> };
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    api = await startApi(appUrl(pg));
+    await addUser(pg.db, { id: 'tadm', roles: ['admin'] });
+    await pg.db.update(U).set({ name: '관리자', company: '시험회사', org: '시험팀', phone: '010-1234-5678' }).where(eq(U.id, 'tadm'));
+    await login('tadm');
+    for (const [code, dbms] of [['ERP', 'Oracle'], ['RQMS', 'PostgreSQL']] as const) {
+      const r = await req('POST', '/systems', { who: 'tadm', idem: true, body: { code, name: `${code} 시스템`, dbms, dbmsVersion: '1', schema: code.toLowerCase() } });
+      expect(r.status, r.raw).toBe(201);
+    }
+    await pg.db.insert(schema.userSystems).values({ userId: 'tadm', systemCode: '전체' });
+    for (const [id, o] of Object.entries(ACCOUNTS)) await mkUser(id, o);
+  });
+  afterAll(async () => { await api?.close(); await pg?.stop(); });
+
+  describe('마이페이지 — 내 계정 · 권한표', () => {
+    it('[BH-mypage-012] 내 계정 — 소속 · 기한 · 조회 범위(외주 기본 = 담당) · 결재 위임 행 여부', async () => {
+      const a = await req('GET', '/me/account', { who: 'tout' });
+      expect(a.status, a.raw).toBe(200);
+      expect(a.body).toMatchObject({ id: 'tout', name: '시험 tout', org: '시험팀', kind: 'out', until: '2099-12-31', viewScope: 'sys', viewScopeException: false, viewWhy: null, roles: ['modeler'], systems: ['ERP'], pendingRoles: [], canDelegate: false, project: null });
+      expect(typeof a.body.daysLeft).toBe('number');
+      const d = await req('GET', '/me/account', { who: 'tda' });
+      expect(d.body).toMatchObject({ kind: 'in', viewScope: 'org', until: null, daysLeft: null, canDelegate: true });
+    });
+
+    it('[BH-mypage-014] 권한표 읽기 — PERMS 전체 × 역할 5열 + 나(조회만은 내 칸이 dict.view 같은 모두 권한만)', async () => {
+      const r = await req('GET', '/me/permissions', { who: 'tview' });
+      expect(r.status, r.raw).toBe(200);
+      const t = r.body as { cols: Array<{ role: string }>; rows: Array<{ id: string; cells: boolean[]; mine: boolean }>; note: string };
+      expect(t.cols.map((c) => c.role)).toEqual(['modeler', 'da', 'owner', 'admin', 'auditor']);
+      expect(t.rows.map((x) => x.id)).toEqual(PERMS.map((p) => p.id));
+      expect(t.rows.find((x) => x.id === 'out.export')!.mine).toBe(false);
+      expect(t.rows.find((x) => x.id === 'dict.view')!.mine).toBe(true);
+      expect(t.note).toContain('설정 › 권한표');
+    });
+  });
+
+  describe('결재 위임(R-08)', () => {
+    it('[BH-mypage-023][BH-mypage-024] 후보 = 같은 결재 역할 · 내부 · 조회 범위가 내 담당을 덮음(외주 DA 빠짐) · 모델러는 행 없음', async () => {
+      const s = await delegOf('tda');
+      expect(s).toMatchObject({ canDelegate: true, current: null });
+      expect(s.candidates.map((c) => c.id).sort()).toEqual(['tda2', 'tda3']);
+      expect((await delegOf('tmod')).canDelegate).toBe(false);
+    });
+
+    it('[BH-mypage-026][BH-mypage-027][BH-mypage-028] 저장 거절 — 모델러 403 not_approver · 자기 자신 409 self · 외주 DA 409 not_candidate · 날짜 뒤집힘 400 · 달력에 없는 날짜 400', async () => {
+      const m = await setDeleg('tmod', 'tda');
+      expect([m.status, m.body.code, reason(m)]).toEqual([403, 'FORBIDDEN', 'not_approver']);
+      const s = await setDeleg('tda', 'tda');
+      expect([s.status, s.body.code, reason(s)]).toEqual([409, 'CONFLICT_STATE', 'self']);
+      const o = await setDeleg('tda', 'tdaout');
+      expect([o.status, reason(o)]).toEqual([409, 'not_candidate']);
+      const b = await setDeleg('tda', 'tda2', '2099-12-31', '2099-01-01');
+      expect([b.status, b.body.code]).toEqual([400, 'VALIDATION_FORMAT']);
+      const c = await setDeleg('tda', 'tda2', '2026-02-30', '2099-01-01');
+      expect([c.status, c.body.code]).toEqual([400, 'VALIDATION_FORMAT']);
+      expect(await pg.db.select().from(DL)).toEqual([]);
+    });
+
+    it('[BH-mypage-026][BH-mypage-029] 저장 → 바로 적용 · 감사 ‘결재 위임’ · 대리인 알림 · 다시 저장하면 앞 위임은 replaced', async () => {
+      const r = await setDeleg('tda', 'tda3');
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body).toMatchObject({ current: { to: 'tda3', toName: '시험 tda3', from: today, until: '2099-12-31', state: 'active', rev: 1 } });
+      expect(r.headers.etag).toBe('1');
+      const r2 = await setDeleg('tda', 'tda2');
+      expect(r2.status, r2.raw).toBe(200);
+      const rows = await pg.db.select({ to: DL.toId, endKind: DL.endKind }).from(DL).where(eq(DL.userId, 'tda')).orderBy(DL.createdAt);
+      expect(rows).toEqual([{ to: 'tda3', endKind: 'replaced' }, { to: 'tda2', endKind: null }]);
+      expect((await acts('결재 위임'))[0]).toMatchObject({ target: '시험 tda → 시험 tda2', why: `${today} ~ 2099-12-31`, actorId: 'tda' });
+      const notes = await pg.db.select({ title: N.title, href: N.href }).from(N).where(eq(N.userId, 'tda2'));
+      expect(notes).toContainEqual({ title: '결재 위임 — 시험 tda', href: '/approvals?box=queue' });
+    });
+
+    it('[BH-mypage-028] 상호 위임 — 상대가 지금 나에게 위임 중이면 409 mutual', async () => {
+      const r = await setDeleg('tda2', 'tda');
+      expect([r.status, reason(r)]).toEqual([409, 'mutual']);
+    });
+
+    it('[R-08][BH-approvals-089][BH-approvals-124] 판정 입력에 실제 위임 공급 — 대리인이 원 담당자 차례를 반려 · 이력 forId · forName(대리 — 원 담당자)', async () => {
+      const id = await modelDoc();
+      const before = await getDoc('tda2', id);
+      expect(before.step).toBe('da');
+      // 모델 반영 포트(작업 버전 되돌리기)는 이 시험의 관심 밖 — 판정 · 이력만 본다(approvals-g6f11과 같은 방식)
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      svc.model = { ...real, backToEdit: async () => ({ ver: 1 }) } as ModelEffectsPort;
+      let r: Reply;
+      try {
+        r = await req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: before.rev, body: { why: '대리 반려' } });
+      } finally {
+        svc.model = real;
+      }
+      expect(r.status, r.raw).toBe(200);
+      const h = (await getDoc('tda', id)).history.find((x) => x.act === 'reject')!;
+      expect(h).toMatchObject({ who: 'tda2', forId: 'tda', forName: '시험 tda' });
+      const row = (await pg.db.select({ forId: H.forId }).from(H).where(and(eq(H.docId, id), eq(H.act, 'reject'))))[0]!;
+      expect(row.forId).toBe('tda');
+    });
+
+    it('[BH-mypage-030][BH-approvals-111] 위임 끝 — 화면이 본 위임 id · rev만(다르면 409) · 감사 ‘결재 위임 끝’ · 그 뒤 대리 처리는 실행 순간 거절', async () => {
+      const id = await modelDoc();
+      const s = await delegOf('tda');
+      const wrong = await req('POST', `/me/delegation/end?delegationId=${randomUUID()}`, { who: 'tda', ifMatch: s.current!.rev });
+      expect([wrong.status, reason(wrong)]).toEqual([409, 'request_changed']);
+      const stale = await req('POST', `/me/delegation/end?delegationId=${s.current!.id}`, { who: 'tda', ifMatch: s.current!.rev + 5 });
+      expect([stale.status, stale.body.code]).toEqual([409, 'CONFLICT_STALE_REVISION']);
+      const none = await req('POST', '/me/delegation/end?delegationId=x', { who: 'tda', ifMatch: 1 });
+      expect([none.status, none.body.code]).toEqual([400, 'VALIDATION_MALFORMED']);
+      const e = await endDeleg('tda');
+      expect(e.status, e.raw).toBe(200);
+      expect(e.body).toMatchObject({ current: null });
+      expect((await pg.db.select({ endKind: DL.endKind, endedBy: DL.endedBy }).from(DL).where(and(eq(DL.userId, 'tda'), eq(DL.toId, 'tda2'))))[0]).toEqual({ endKind: 'self', endedBy: 'tda' });
+      expect((await acts('결재 위임 끝'))[0]).toMatchObject({ target: '시험 tda → 시험 tda2', actorId: 'tda' });
+      const again = await req('POST', `/me/delegation/end?delegationId=${s.current!.id}`, { who: 'tda', ifMatch: s.current!.rev + 1 });
+      expect(again.status).toBe(404);
+      // 대리인은 이제 ERP 문서를 처리할 수 없다(실행 순간 canUserAct 재검사 — 403, 상태 그대로)
+      const rev = (await getDoc('tda', id)).rev;
+      const r = await req('POST', `/approvals/${id}/reject`, { who: 'tda2', ifMatch: rev, body: { why: '대리 반려' } });
+      expect(r.status, r.raw).toBeGreaterThanOrEqual(403);
+      expect(r.status).toBeLessThan(500);
+      expect((await pg.db.select({ step: D.step }).from(D).where(eq(D.id, id)))[0]!.step).toBe('da');
+      expect(await pg.db.select().from(DL).where(and(eq(DL.userId, 'tda'), isNull(DL.endedAt)))).toEqual([]);
+    });
+  });
+
+  describe('감리 감사 조회 범위(F-003 서버 몫)', () => {
+    it('[F-003][BH-audit-003][BH-audit-001] 감리 = 기관 관리 기록 · 담당 밖 시스템 · 승인 완료가 아닌 문서 기록 제외 + 응답 scope · 전체 범위는 모두 · 조회만은 403', async () => {
+      const ins = (v: { act: string; target: string; kind?: 'admin' | 'work'; sysCode?: string | null }) =>
+        pg.owner.db.insert(AE).values({ actorId: 'tadm', actorName: '관리자', act: v.act, target: v.target, why: 'F-003', kind: v.kind ?? 'work', sysCode: v.sysCode ?? null } as never);
+      const doc = async (id: string, step: string) => pg.owner.db.insert(D).values({ id, type: 'dict', step, line: ['da', 'final'], systemCode: null, policyVer: 0, req: 'tmod', cc: [], key: `dict:${id}`, title: id, why: 'F-003', doneAt: step === 'da' ? null : new Date() } as never);
+      await doc('AUD-DONE', 'done');
+      await doc('AUD-REJ', 'rejected');
+      await doc('AUD-RUN', 'da');
+      await ins({ act: 'DA 승인', target: '완료 문서(AUD-DONE)', sysCode: 'ERP' });
+      await ins({ act: '반려', target: '반려 문서(AUD-REJ)', sysCode: 'ERP' });
+      await ins({ act: 'DA 승인', target: '진행 문서(AUD-RUN)', sysCode: 'ERP' });
+      await ins({ act: '내려받기 — DDL', target: 'ERP 영역', sysCode: 'ERP' });
+      await ins({ act: '내려받기 — DDL', target: 'RQMS 영역', sysCode: 'RQMS' });
+      await ins({ act: '설정 변경 — 결재선', target: '기관·시스템 설정', kind: 'admin' });
+      const a = await req('GET', '/audit/events?period=all&limit=200', { who: 'taud' });
+      expect(a.status, a.raw).toBe(200);
+      const targets = (a.body.items as Array<{ target: string }>).map((x) => x.target);
+      expect(targets).toContain('완료 문서(AUD-DONE)');
+      expect(targets).toContain('ERP 영역');
+      for (const hidden of ['반려 문서(AUD-REJ)', '진행 문서(AUD-RUN)', 'RQMS 영역', '기관·시스템 설정']) expect(targets, hidden).not.toContain(hidden);
+      expect(a.body.scope).toEqual({ kind: 'auditor', systems: ['ERP'] });
+      const all = await req('GET', '/audit/events?period=all&limit=200', { who: 'tadm' });
+      expect(all.body.scope).toEqual({ kind: 'all', systems: null });
+      const allT = (all.body.items as Array<{ target: string }>).map((x) => x.target);
+      for (const t of ['반려 문서(AUD-REJ)', 'RQMS 영역', '기관·시스템 설정']) expect(allT).toContain(t);
+      expect((await req('GET', '/audit/events', { who: 'tview' })).status).toBe(403);
+    });
+  });
+
+  describe('역할 · 시스템 변경 요청(role_change — F-1260 · D-123 ⑦ · D-144 ③ ④)', () => {
+    type MyRole = { pending: { id: string; rev: number; title: string; kind: string; status: string } | null; options: Array<{ key: string; label: string }> };
+    const myRole = async (who: string) => (await req('GET', '/me/role-request', { who })).body as unknown as MyRole;
+
+    it('[BH-mypage-015][BH-mypage-016] 선택지 — 내게 없는 역할 · 담당 아닌 조회 범위 안 시스템 · 역할 해제(외주는 범위 밖 시스템 선택지 없음)', async () => {
+      const m = await myRole('tmod');
+      expect(m.pending).toBeNull();
+      expect(m.options.map((o) => o.key)).toEqual(['owner', 'da', 'admin', 'sys:RQMS', 'off']);
+      expect(m.options.find((o) => o.key === 'sys:RQMS')!.label).toBe('담당 시스템 추가 — RQMS 시스템');
+      expect((await myRole('tout')).options.map((o) => o.key)).not.toContain('sys:RQMS');
+    });
+
+    it('[BH-mypage-018][BH-mypage-020] 요청 → 대기 하나(둘째 409 pending_exists) · 감사 · Admin 알림 · 고를 수 없는 값 400 · 취소는 본 요청 id + rev', async () => {
+      const bad = await req('POST', '/me/role-request', { who: 'tmod', idem: true, body: { want: 'role', role: 'admin', why: ' ' } });
+      expect([bad.status, bad.body.code, bad.body.field]).toEqual([400, 'VALIDATION_REQUIRED_INPUT', 'why']);
+      const no = await req('POST', '/me/role-request', { who: 'tmod', idem: true, body: { want: 'system', system: 'ERP', why: '이미 담당' } });
+      expect([no.status, no.body.code, no.body.field]).toEqual([400, 'VALIDATION_REQUIRED_SELECT', 'want']);
+      const r = await req('POST', '/me/role-request', { who: 'tmod', idem: true, body: { want: 'role', role: 'da', why: '감사 로그 화면 사용 필요' } });
+      expect(r.status, r.raw).toBe(201);
+      expect(r.body).toMatchObject({ request: { kind: 'role_change', status: 'wait', title: '역할 · 담당 변경 요청 — 시험 tmod: DA 추가', target: 'tmod' } });
+      expect(r.body.confirmers).toBeGreaterThanOrEqual(1);
+      const dup = await req('POST', '/me/role-request', { who: 'tmod', idem: true, body: { want: 'off', why: '둘째' } });
+      expect([dup.status, reason(dup)]).toEqual([409, 'pending_exists']);
+      expect((await pg.db.select({ title: N.title }).from(N).where(eq(N.userId, 'tadm'))).map((x) => x.title)).toContain('역할 · 담당 변경 요청 — 시험 tmod: DA 추가');
+      const p = (await myRole('tmod')).pending!;
+      const wrong = await req('POST', `/me/role-request/withdraw?requestId=${randomUUID()}`, { who: 'tmod', ifMatch: p.rev });
+      expect([wrong.status, reason(wrong)]).toEqual([409, 'request_changed']);
+      const w = await req('POST', `/me/role-request/withdraw?requestId=${p.id}`, { who: 'tmod', ifMatch: p.rev });
+      expect(w.status, w.raw).toBe(200);
+      expect(w.body).toMatchObject({ status: 'withdrawn' });
+      expect((await acts('역할 · 담당 변경 요청 취소'))[0]).toMatchObject({ actorId: 'tmod' });
+      expect((await myRole('tmod')).pending).toBeNull();
+    });
+
+    it('[TP4201-05][D-144] 확인 — 반영 전 409 not_applied(대기 그대로) · Admin이 설정에서 반영한 뒤 확인하면 ok(역할을 다시 바꾸지 않음)', async () => {
+      const r = await req('POST', '/me/role-request', { who: 'tmod', idem: true, body: { want: 'role', role: 'da', why: '결재 참여' } });
+      expect(r.status, r.raw).toBe(201);
+      const id = (r.body.request as { id: string }).id;
+      const c1 = await req('POST', `/admin-requests/${id}/confirm`, { who: 'tadm', ifMatch: 1 });
+      expect([c1.status, c1.body.code, reason(c1), (c1.body.detail as { status?: string }).status]).toEqual([409, 'CONFLICT_STATE', 'not_applied', 'wait']);
+      expect((await pg.db.select({ status: AR.status }).from(AR).where(eq(AR.id, id)))[0]!.status).toBe('wait');
+      // Admin이 설정 › 사용자에서 반영(여기서는 같은 결과를 DB에 — 역할 저장 경로는 iam 시험이 본다)
+      await pg.db.insert(UR).values({ userId: 'tmod', role: 'da' });
+      const c2 = await req('POST', `/admin-requests/${id}/confirm`, { who: 'tadm', ifMatch: 1 });
+      expect(c2.status, c2.raw).toBe(200);
+      expect(c2.body).toMatchObject({ applied: true, request: { status: 'ok' } });
+      expect((await pg.db.select({ r: UR.role }).from(UR).where(eq(UR.userId, 'tmod'))).map((x) => x.r).sort()).toEqual(['da', 'modeler']);
+      expect((await acts('역할 · 담당 변경 요청 처리함'))[0]).toMatchObject({ actorId: 'tadm' });
+    });
+
+    it('[BH-mypage-021][D-144] 존재 숨김 — 외주(조회 범위 = 담당)의 범위 밖 · 없는 시스템 요청은 같은 모양(제목은 넣은 코드 그대로)', async () => {
+      const a = await req('POST', '/me/role-request', { who: 'tout', idem: true, body: { want: 'system', system: 'RQMS', why: 'RQMS 모델 편집 필요' } });
+      expect(a.status, a.raw).toBe(201);
+      const ta = (a.body.request as { title: string }).title;
+      expect(ta).toBe('역할 · 담당 변경 요청 — 시험 tout: 담당 시스템 추가 — RQMS');
+      const p = (await myRole('tout')).pending!;
+      expect((await req('POST', `/me/role-request/withdraw?requestId=${p.id}`, { who: 'tout', ifMatch: p.rev })).status).toBe(200);
+      const b = await req('POST', '/me/role-request', { who: 'tout', idem: true, body: { want: 'system', system: 'ZZZ9', why: 'ZZZ9 모델 편집 필요' } });
+      expect(b.status, b.raw).toBe(201);
+      expect((b.body.request as { title: string }).title).toBe('역할 · 담당 변경 요청 — 시험 tout: 담당 시스템 추가 — ZZZ9');
+    });
+  });
+
+  describe('사업 기간 미리보기 · 운영 목표 · 인계 act', () => {
+    it('[F-1365] 사업 기간 미리보기 — 종료일이 같은 외주 · 감리 계정 수 · settings만(모델러 403) · 없는 사업 404', async () => {
+      const c = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '기간', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2026-12-31', systems: ['ERP'] } });
+      expect(c.status, c.raw).toBe(201);
+      const pj = c.body.id as string;
+      await pg.db.update(U).set({ projectId: pj, until: '2026-12-31' }).where(eq(U.id, 'tout'));
+      const r = await req('GET', `/projects/${pj}/period-plan`, { who: 'tadm' });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body).toMatchObject({ project: pj, rev: 1, to: '2026-12-31', usersFollow: 1 });
+      expect((await req('GET', `/projects/${pj}/period-plan`, { who: 'tmod' })).status).toBe(403);
+      expect((await req('GET', '/projects/NOPE/period-plan', { who: 'tadm' })).status).toBe(404);
+      await pg.db.update(U).set({ projectId: null, until: '2099-12-31' }).where(eq(U.id, 'tout'));
+    });
+
+    it('[F-1357][BH-settings-025][BH-settings-039] 운영 목표 — 응답에 늘 있고(기본 90 · 3) 저장하면 새 판 · 감사 ‘설정 변경 — 운영 목표’ · 범위 밖 400 · 정책 확인으로 새 판이 생겨도 유지', async () => {
+      const p0 = (await req('GET', '/approval-policy', { who: 'tadm' })).body as { ver: number; finalDict: boolean; selfAppr: boolean; goalPct: number; slaDays: number };
+      expect([p0.goalPct, p0.slaDays]).toEqual([90, 3]);
+      const bad = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p0.ver, body: { finalDict: p0.finalDict, selfAppr: p0.selfAppr, why: '목표', slaDays: 31 } });
+      expect([bad.status, bad.body.code, bad.body.field]).toEqual([400, 'VALIDATION_FORMAT', 'slaDays']);
+      const r = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p0.ver, body: { finalDict: p0.finalDict, selfAppr: p0.selfAppr, why: '목표 조정', goalPct: 95, slaDays: 5 } });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body).toMatchObject({ ver: p0.ver + 1, goalPct: 95, slaDays: 5 });
+      expect((await acts('설정 변경 — 운영 목표'))[0]).toMatchObject({ why: '운영 목표: 준수율 90% → 95% · 결재 기한 3일 → 5일 — 목표 조정', kind: 'admin' });
+      // 다른 칸만 저장(조이기 — 바로 적용)해도 운영 목표는 그대로
+      const r2 = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p0.ver + 1, body: { finalDict: p0.finalDict, selfAppr: false, why: '자기 승인 끄기' } });
+      expect(r2.status, r2.raw).toBe(200);
+      const p2 = (await req('GET', '/approval-policy', { who: 'tadm' })).body;
+      expect([p2.goalPct, p2.slaDays]).toEqual([95, 5]);
+    });
+
+    it('[F-1372][D-135] 사업 종료 인계 — 진행 중 신청의 인계 이력 act = handover(라벨 인계)', async () => {
+      const c = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '종료', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2099-12-31', systems: ['ERP'] } });
+      const pj = c.body.id as string;
+      await addUser(pg.db, { id: 'their', roles: ['modeler'] }); // 인수자 — 내부 모델러 · ERP 담당 · 결재선 밖(rules isProjectHeir)
+      await pg.db.update(U).set({ name: '시험 their' }).where(eq(U.id, 'their'));
+      await pg.db.insert(schema.userSystems).values({ userId: 'their', systemCode: 'ERP' });
+      await addUser(pg.db, { id: 'tleave', roles: ['modeler'] });
+      await pg.db.update(U).set({ name: '시험 tleave', kind: 'out', until: '2099-12-31', projectId: pj }).where(eq(U.id, 'tleave'));
+      await pg.db.insert(schema.userSystems).values({ userId: 'tleave', systemCode: 'ERP' });
+      await pg.owner.db.insert(D).values({ id: 'HND-1', type: 'dict', step: 'da', line: ['da', 'final'], systemCode: null, policyVer: 0, req: 'tleave', cc: [], key: 'dict:HND-1', title: '인계 문서', why: '인계' } as never);
+      await pg.owner.db.insert(H).values({ docId: 'HND-1', step: 'da', act: 'submit', who: 'tleave', why: '인계' });
+      const plan = await req('GET', `/projects/${pj}/close-plan`, { who: 'tadm' });
+      expect(plan.status, plan.raw).toBe(200);
+      const close = await req('POST', `/projects/${pj}/close`, { who: 'tadm', idem: true, ifMatch: (plan.body.project as { rev: number }).rev, body: { pick: ['tleave'], heir: 'their', why: '사업 종료' } });
+      expect(close.status, close.raw).toBe(200);
+      const h = await pg.db.select({ act: H.act, why: H.why, forId: H.forId }).from(H).where(eq(H.docId, 'HND-1')).orderBy(H.id);
+      expect(h.map((x) => x.act)).toEqual(['submit', 'handover']);
+      expect(h[1]!.why).toContain('인계 — 원래 신청자 시험 tleave(tleave) → 인수자');
+      expect(h[1]!.forId).toBeNull();
+      await login('their');
+      const lbl = (await getDoc('their', 'HND-1')).history.find((x) => x.act === 'handover');
+      expect(lbl?.label).toBe('인계');
+    });
+  });
+
+  describe('조회만 · 외주 계정(S-17 서버 몫)', () => {
+    it('[F-1237] 외주(조회 범위 = 담당)는 사전 상세 · 검색에서 범위 밖 시스템 코드(targetSystem)를 보지 않는다 — 내부 · 담당 안은 그대로', async () => {
+      await pg.owner.pool.query(`insert into dict.domains (id, src, name, abbr, chosung, data_type, scope, target_system) values ('D-F1237', 'org', '범위시험V9', '', '', 'VARCHAR', 'system', 'RQMS'), ('D-F1238', 'org', '범위시험V8', '', '', 'VARCHAR', 'system', 'ERP')`);
+      const out = await req('GET', '/dictionary/domain/D-F1237', { who: 'tout' });
+      expect(out.status, out.raw).toBe(200);
+      expect([out.body.scope, out.body.targetSystem]).toEqual(['system', null]);
+      const own = await req('GET', '/dictionary/domain/D-F1238', { who: 'tout' });
+      expect([own.body.scope, own.body.targetSystem]).toEqual(['system', 'ERP']);
+      const inner = await req('GET', '/dictionary/domain/D-F1237', { who: 'tmod' });
+      expect([inner.body.scope, inner.body.targetSystem]).toEqual(['system', 'RQMS']);
+      const s = await req('GET', `/dictionary/search?kind=domain&q=${encodeURIComponent('범위시험')}`, { who: 'tout' });
+      expect(s.status, s.raw).toBe(200);
+      const got = Object.fromEntries((s.body.items as Array<{ id: string; targetSystem?: string | null }>).map((x) => [x.id, x.targetSystem]));
+      expect(got).toMatchObject({ 'D-F1237': null, 'D-F1238': 'ERP' });
+    });
+
+    it('[S-17][R-14] 조회만 계정은 산출물 내려받기 403(out.export 없음) — 감사 로그도 403', async () => {
+      const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', idem: true, body: { name: '내려받기 영역' } })).body.id as string;
+      const r = await req('POST', `/areas/${area}/exports`, { who: 'tview', idem: true, body: { kind: 'ddl', format: 'sql' } });
+      expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN']);
+    });
+  });
+});

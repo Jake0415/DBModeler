@@ -116,8 +116,12 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/exports/{id} exportsGet',
       'GET /api/v1/exports/{id}/file exportsDownloadFile',
       'GET /api/v1/exports/{id}/render-input exportsRenderInput',
+      'GET /api/v1/me/account iamGetMyAccount',
       'GET /api/v1/me/admin-requests orgListMyAdminRequests',
+      'GET /api/v1/me/delegation iamGetMyDelegation',
+      'GET /api/v1/me/permissions iamGetMyPermissions',
       'GET /api/v1/me/profile-request orgGetMyProfileRequest',
+      'GET /api/v1/me/role-request orgGetMyRoleRequest',
       'GET /api/v1/model-imports/{id} modelImportsGet',
       'GET /api/v1/model-imports/{id}/issues modelImportsListIssues',
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
@@ -126,6 +130,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/org/info orgGetInfo',
       'GET /api/v1/projects orgListProjects',
       'GET /api/v1/projects/{id}/close-plan orgGetProjectClosePlan',
+      'GET /api/v1/projects/{id}/period-plan orgGetProjectPeriodPlan',
       'GET /api/v1/publication-state publicationsGetState',
       'GET /api/v1/publications publicationsList',
       'GET /api/v1/publications/{round} publicationsGet',
@@ -198,8 +203,11 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/domain-groups domainGroupsCreate',
       'POST /api/v1/domain-groups/{id}/status domainGroupsSetStatus',
       'POST /api/v1/judge-projection/rebuild judgeProjectionRebuild',
+      'POST /api/v1/me/delegation/end iamEndMyDelegation',
       'POST /api/v1/me/profile-request orgCreateMyProfileRequest',
       'POST /api/v1/me/profile-request/withdraw orgWithdrawMyProfileRequest',
+      'POST /api/v1/me/role-request orgCreateMyRoleRequest',
+      'POST /api/v1/me/role-request/withdraw orgWithdrawMyRoleRequest',
       'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
@@ -234,6 +242,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/common-batches/{id}/picks commonBatchesPick',
       'PUT /api/v1/common-batches/{id}/supplements/{codeId} commonBatchesSetSupplement',
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
+      'PUT /api/v1/me/delegation iamSetMyDelegation',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
       'PUT /api/v1/org/info orgUpdateInfo',
@@ -330,7 +339,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(194); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -527,6 +536,16 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/me/profile-request': '@session',
       'POST /api/v1/me/profile-request': '@session',
       'POST /api/v1/me/profile-request/withdraw': '@session',
+      // T-P4-202 — 마이페이지(iam-me 조각) · 내 역할 변경 요청(세션 전용, D-147) · 사업 기간 미리보기(settings)
+      'GET /api/v1/me/account': '@session',
+      'GET /api/v1/me/permissions': '@session',
+      'GET /api/v1/me/delegation': '@session',
+      'PUT /api/v1/me/delegation': '@session',
+      'POST /api/v1/me/delegation/end': '@session',
+      'GET /api/v1/me/role-request': '@session',
+      'POST /api/v1/me/role-request': '@session',
+      'POST /api/v1/me/role-request/withdraw': '@session',
+      'GET /api/v1/projects/{id}/period-plan': 'settings',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -619,7 +638,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(185); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(194); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

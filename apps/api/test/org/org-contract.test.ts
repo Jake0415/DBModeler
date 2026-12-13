@@ -40,8 +40,8 @@ const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.ent
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
 describe('[T-P4-102] org 계약 조각 ↔ 앱 OpenAPI 문서', () => {
-  it('조각의 operation 17개가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
-    expect(OPS).toHaveLength(17);
+  it('조각의 operation 21개(T-P4-202 — 내 역할 변경 요청 3 · 사업 기간 미리보기 1 더함)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+    expect(OPS).toHaveLength(21);
     for (const o of OPS) {
       const g = got(o);
       expect(g, `${o.method} ${o.path}`).toBeDefined();
@@ -81,10 +81,22 @@ describe('[T-P4-102] org 계약 조각 ↔ 앱 OpenAPI 문서', () => {
     expect(s.UserPendingRoles).toEqual(comps(fragment).schemas.UserPendingRoles);
   });
 
-  it('세션 전용 4개 — open-operations.json에 조각 시험용 목록과 같은 줄로 있고 문서의 x-perm이 @session이다(C10)', () => {
+  it('[F-1357][BH-settings-025] x-adds-to — 운영 목표 OpsGoal 칸이 ApprovalPolicy(응답) · OpsGoalUpdate 칸이 ApprovalPolicyUpdate(본문, 선택)에 같은 정의로 있다(T-P4-202)', () => {
+    const s = comps(doc).schemas;
+    const f = comps(fragment).schemas;
+    for (const k of ['goalPct', 'slaDays']) {
+      expect((s.ApprovalPolicy!.properties as Json)[k], k).toEqual((f.OpsGoal!.properties as Json)[k]);
+      expect((s.ApprovalPolicyUpdate!.properties as Json)[k], k).toEqual((f.OpsGoalUpdate!.properties as Json)[k]);
+      expect((s.ApprovalPolicyUpdate!.required as string[]), k).not.toContain(k);
+    }
+    expect(f.OpsGoal!['x-adds-to']).toEqual(['ApprovalPolicy']);
+    expect(f.OpsGoalUpdate!['x-adds-to']).toEqual(['ApprovalPolicyUpdate']);
+  });
+
+  it('세션 전용 7개(T-P4-202 — 내 역할 변경 요청 3 더함, D-147) — open-operations.json에 조각 시험용 목록과 같은 줄로 있고 문서의 x-perm이 @session이다(C10)', () => {
     const open = (read('../../../../packages/api-client/contract/open-operations.json').operations as Json[]);
     const want = (read('../../../../packages/api-client/test/fixtures/org.open-operations.json').operations as Json[]);
-    expect(want).toHaveLength(4);
+    expect(want).toHaveLength(7);
     for (const w of want) {
       expect(open.find((x) => x.operationId === w.operationId), String(w.operationId)).toEqual(w);
       const g = paths(doc)[String(w.path)]?.[String(w.method).toLowerCase()];

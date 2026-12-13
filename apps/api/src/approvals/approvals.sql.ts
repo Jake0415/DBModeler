@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { latestApprovalPolicy, loadJudgeActors, loadJudgeOrgRows, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemKind, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
+  APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, OPS_GOAL_DEFAULT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemKind, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
 import { apprLiveHist, canUserSeeDoc, rulesCtxFrom, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
@@ -88,7 +88,8 @@ export async function loadUsers(db: Q): Promise<Array<Actor & { sessRev: number 
   }));
 }
 
-export interface PolicyRow extends ApprovalPolicy { updatedAt: Date | null; updatedBy: string | null }
+/** 정책 판 + 작성 시각 · 작성자 + 운영 목표(0038 goal_pct · sla_days — F-1357 · T-P4-202, 판이 없으면 domain OPS_GOAL_DEFAULT) */
+export interface PolicyRow extends ApprovalPolicy { updatedAt: Date | null; updatedBy: string | null; goalPct: number; slaDays: number }
 
 /** 지금 결재 정책(최신 판, 없으면 ver 0 기본 — @neodb/domain DEFAULT_APPROVAL_POLICY · 조각 approvalsGetPolicy) */
 export async function loadPolicy(db: Q): Promise<PolicyRow> {
@@ -97,9 +98,10 @@ export async function loadPolicy(db: Q): Promise<PolicyRow> {
 
 /** 이미 읽은 정책 판에 작성 시각 · 작성자만 붙인다(판은 다시 고르지 않는다 — TP4002-02) */
 async function policyRowOf(db: Q, p: ApprovalPolicy | undefined): Promise<PolicyRow> {
-  if (!p) return { ver: 0, finalDict: true, selfAppr: true, updatedAt: null, updatedBy: null };
-  const [m] = await db.select({ at: schema.orgPolicies.createdAt, by: schema.orgPolicies.createdBy }).from(schema.orgPolicies).where(eq(schema.orgPolicies.ver, p.ver));
-  return { ...p, updatedAt: m?.at ?? null, updatedBy: m?.by ?? null };
+  if (!p) return { ver: 0, finalDict: true, selfAppr: true, updatedAt: null, updatedBy: null, ...OPS_GOAL_DEFAULT };
+  const OP = schema.orgPolicies;
+  const [m] = await db.select({ at: OP.createdAt, by: OP.createdBy, goalPct: OP.goalPct, slaDays: OP.slaDays }).from(OP).where(eq(OP.ver, p.ver));
+  return { ...p, updatedAt: m?.at ?? null, updatedBy: m?.by ?? null, goalPct: m?.goalPct ?? OPS_GOAL_DEFAULT.goalPct, slaDays: m?.slaDays ?? OPS_GOAL_DEFAULT.slaDays };
 }
 
 /** RulesCtx — 오늘 · 결재 정책(+ 시스템별 모델 최종 승인) · 사용자 전체 · 영역 → 시스템 */
