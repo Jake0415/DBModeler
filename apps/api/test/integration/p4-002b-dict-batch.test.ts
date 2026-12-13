@@ -723,6 +723,50 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     expect(st['@abbrPrev']).toBeUndefined();
   });
 
+  it('[TP4002c-R03] 분류 편집(건수 → 수량)으로 결재 대기(이름 유지 꺼짐) — 앞 분류 · 약어에 이력에 없는 이름을 섞은 되돌리기는 건너뛰고 행 · 기록 그대로', async () => {
+    await pendingDomain('8');
+    const id = await up('tmod', 'domain', domHead, [['건수', 'N', '8', '8자리 건수', '']]);
+    expect((await fix(id, [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    const w = (await rows(id))[0]!;
+    expect([w.values.dg, w.values.name, w.values.abbr, w.st]).toEqual(['수량', '수량N8', 'QTY_N8', expect.stringMatching(/^wait(Same|Diff)$/)]);
+    const fx0 = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed;
+    for (const name of ['엉뚱N8', '수량N8', '']) {
+      const mix = await fixSrc(id, 'undo', [{ n: 1, values: { dg: '건수', abbr: 'CNT_N8', name } }]);
+      expect(mix.status, mix.raw).toBe(200);
+      expect(mix.body.skipped).toEqual([{ n: 1, why: waitWhy }]);
+    }
+    const m = (await rows(id))[0]!;
+    expect([m.values.dg, m.values.name, m.values.abbr, m.values.desc, m.st]).toEqual(['수량', '수량N8', 'QTY_N8', '8자리 건수', w.st]);
+    expect((await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed).toEqual(fx0);
+    // 덩어리와 같은 화면 되돌리기는 그대로 받는다
+    const un = await fixSrc(id, 'undo', [{ n: 1, values: { dg: '건수', abbr: 'CNT_N8' } }]);
+    expect(un.body.skipped).toEqual([]);
+    expect([(await rows(id))[0]!.values.dg, (await rows(id))[0]!.values.name]).toEqual(['건수', '건수N8']);
+  });
+
+  it('[TP4002c-R05] 사람 약어(CNTX_N9) 그대로인 분류 편집으로 결재 대기 — 앞 분류만 보내는 되돌리기는 복원하고 검증에 쓴 기록 칸도 꺼낸다(다음 되돌리기로 기록이 비워진다)', async () => {
+    await pendingDomain('9');
+    const id = await up('tmod', 'domain', domHead, [['건수', 'N', '9', '9자리 건수', '']]);
+    expect((await fix(id, [{ n: 1, values: { abbr: 'CNTX_N9' } }])).status).toBe(200);
+    expect((await fix(id, [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    const w = (await rows(id))[0]!;
+    expect([w.values.dg, w.values.name, w.values.abbr, w.st]).toEqual(['수량', '수량N9', 'CNTX_N9', expect.stringMatching(/^wait(Same|Diff)$/)]);
+    const un = await fixSrc(id, 'undo', [{ n: 1, values: { dg: '건수' } }]);
+    expect(un.status, un.raw).toBe(200);
+    expect(un.body.skipped).toEqual([]);
+    const b = (await rows(id))[0]!;
+    expect([b.values.dg, b.values.name, b.values.abbr]).toEqual(['건수', '건수N9', 'CNTX_N9']);
+    const st = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed as Record<string, string>;
+    // 남는 칸 = 약어 편집 전 상태 하나(분류 편집 칸은 꺼냈다)
+    expect(JSON.parse(st['@abbrPrev']!)).toEqual([['CNT_N9', 1, null, 0, ['건수N9', '건수', 'N', '9', '', 0]]]);
+    const un2 = await fixSrc(id, 'undo', [{ n: 1, values: { abbr: 'CNT_N9' } }]);
+    expect(un2.body.skipped).toEqual([]);
+    const c = (await rows(id))[0]!;
+    expect([c.values.dg, c.values.name, c.values.abbr]).toEqual(['건수', '건수N9', 'CNT_N9']);
+    const st2 = (await O(`select fixed from intake.dict_batch_rows where batch_id = $1 and n = 1`, [id])).rows[0].fixed as Record<string, string>;
+    expect([st2['@abbrPrev'], st2['@abbrAuto']]).toEqual([undefined, '1']);
+  });
+
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
     const base = await req('GET', '/dict-readiness', 'tmod');
     expect(base.status, base.raw).toBe(200);

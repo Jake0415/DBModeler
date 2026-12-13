@@ -248,6 +248,8 @@ export class DictBatchService {
         let e = e0;
         const row0 = byN.get(e.n), view = seen.get(e.n);
         if (!row0 || !view) { skipped.push({ n: e.n, why: '없는 행' }); continue; }
+        // 결재 대기 행의 되돌리기 판정(TP4002c-R03 수정 4)은 아래에서 이력에 없는 이름을 빼기 **전**, 요청 그대로를 편집 전 상태 덩어리와 비교한다
+        const restoresTop = undoRestoresTop(b.kind, row0, e0, input.source === 'undo');
         // 실행 취소가 보낸 도메인명(TP4002c-03 · 04) — 서버 기록(@abbrPrev)에 그 이름의 칸이 있으면 기록과 맞는 되돌리기.
         //   구성 칸을 함께 보냈는데 기록에 없으면(기록 상한을 넘긴 옛 작업 등) 이름은 빼고 구성 칸만 되돌려 다시 계산한다
         const undoName = input.source === 'undo' && b.kind === 'domain' && !!e.values && 'name' in e.values;
@@ -260,10 +262,8 @@ export class DictBatchService {
         // 편집 전 이름 유지 상태(TP4002c-03) — 유지 표시가 켜졌거나, 적힌 이름이 계산 값과 달라 D-NAMERULE로 그대로 판정한 행
         const keep0 = dictNameKept(row0.fixed) || (row0.rule === 'D-NAMERULE' && row0.bad === 'name' && !!row0.name && row0.name !== domainNameOf(rowValues(row0)));
         // 결재 대기 행의 되돌리기(TP4002c-R04 · R03 — 수정 3 원인 점검): 그 행 맨 끝 기록 칸의 편집 전 상태 덩어리(이름 · 약어 · 구성 칸 · 이름 유지)와
-        //   정확히 같은 요청만 받는다 — 다른 값 · 후보 · 선택 · ID가 섞이거나 덩어리와 다르면 결재 대기 제한 그대로(rules dictUndoRestores)
-        const waitUndo = input.source === 'undo' && b.kind === 'domain' && (view.st === 'waitSame' || view.st === 'waitDiff') && !!e.values
-          && Object.keys(e).every((k) => k === 'n' || k === 'values')
-          && dictUndoRestores(dictAbbrMark(row0.fixed).prev.at(-1), { ...rowValues(row0), name: row0.name ?? '' }, e.values);
+        //   정확히 같은 요청만 받는다 — 다른 값 · 후보 · 선택 · ID · 이력에 없는 이름이 섞이거나 덩어리와 다르면 결재 대기 제한 그대로(rules dictUndoRestores)
+        const waitUndo = restoresTop && (view.st === 'waitSame' || view.st === 'waitDiff');
         const why = skipWhy(b.kind, view, e, input.source === 'undo', waitUndo);
         if (why) { skipped.push({ n: e.n, why }); continue; }
         // 항목 ID 바꾸기(T-P4-101 · F-1324): null = 지우고 새 항목으로(BH-excel-import-087), 문자열 = 사전의 같은 이름 항목 변경으로(088 — 그 행의 dupOf만, 아니면 400)
@@ -324,6 +324,8 @@ export class DictBatchService {
             abbr: e.values && 'abbr' in e.values ? e.values.abbr ?? '' : undefined, undo: input.source === 'undo',
             // 실행 취소가 보낸 도메인명(계산 칸) — 수정 제안 적용 전 이름(F-1390). 기록에 그 이름이 있을 때만 되살린다
             ...(input.source === 'undo' && e.values && 'name' in e.values ? { name: e.values.name ?? '' } : {}),
+            // 맨 끝 기록 칸(덩어리)과 정확히 같은 되돌리기 — 검증에 쓴 그 칸을 꺼낸다(TP4002c-R05)
+            ...(restoresTop ? { restores: true } : {}),
             // 화면 되돌리기 기록에 남는 편집만 편집 전 상태 기록 칸을 쓴다(TP4002b-R06 수정 5 — rules dictEditUndoable)
             rec: dictEditUndoable(undoable),
             // 편집 전 상태 덩어리(TP4002c-R04) — 편집마다 이름 · 구성 칸 · 이름 유지 상태를 기록 칸에 함께 남긴다(약어는 칸의 abbr)
@@ -885,6 +887,14 @@ function codeItemOf(w: { row: RowRow; values: DictRowValues; changed: ReadonlySe
 }
 
 /** 도메인명을 이루는 칸(분류 · 타입 · 길이 · 소수점)을 싣는 편집인가 — 이름을 다시 계산한다(목업 derive) */
+/**
+ * 실행 취소 요청이 그 행 맨 끝 기록 칸의 편집 전 상태 덩어리(이름 · 약어 · 구성 칸 · 이름 유지)와 정확히 같은가(TP4002c-R04 · R03 · R05).
+ * 요청 그대로(이력에 없는 이름을 빼기 전 — R03 수정 4)를 본다. 값 칸 말고 후보 · 선택 · ID가 섞이면 아니다(rules dictUndoRestores)
+ */
+export function undoRestoresTop(kind: DictBatchKind, row0: RowRow, e0: FixEdit, undo: boolean): boolean {
+  return undo && kind === 'domain' && !!e0.values && Object.keys(e0).every((k) => k === 'n' || k === 'values')
+    && dictUndoRestores(dictAbbrMark(row0.fixed).prev.at(-1), { ...rowValues(row0), name: row0.name ?? '' }, e0.values);
+}
 const partsSent = (e: FixEdit): boolean => DICT_DOMAIN_NAME_PARTS.some((k) => !!e.values && k in e.values);
 
 /** 고칠 수 없는 행 · 칸(목업 FR_SKIP) — 이유 문구, 고칠 수 있으면 null */

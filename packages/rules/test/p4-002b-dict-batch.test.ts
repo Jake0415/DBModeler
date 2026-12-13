@@ -397,4 +397,18 @@ describe('[TP4002c-R04][TP4002c-R03] 편집 전 상태 덩어리(snap)와 결재
     expect(dictUndoRestores(t, now, { name: '건수N5', abbr: 'CNT_N5' })).toBe(true);
     expect(dictUndoRestores(t, now, { name: '건수N5', abbr: 'CNT_N5', desc: 'x' })).toBe(false);
   });
+  it('[TP4002c-R05] 사람 약어 그대로인 분류 편집 — 앞 분류만 보내는 되돌리기도 덩어리와 같고, 그 검증에 쓴 맨 끝 칸(이름 있는 칸)을 꺼낸다(restores)', () => {
+    const s = { name: '건수N9', dg: '건수', type: 'N', len: '9', scale: '', keep: false };
+    const older = { abbr: 'CNT_N9', auto: true };
+    const e = abbrAfterEdit({ abbr: 'CNTX_N9', mark: { auto: false, prev: [older] } }, { undo: false, rec: true, prevName: '건수N9', prevSnap: s });
+    expect(e.mark.prev).toHaveLength(2);
+    const t = e.mark.prev[e.mark.prev.length - 1];
+    const now = { name: '수량N9', abbr: 'CNTX_N9', dg: '수량', type: 'N', len: '9', scale: '' };
+    expect(dictUndoRestores(t, now, { dg: '건수' })).toBe(true);
+    // 검증에 쓴 칸을 꺼낸다 — 앞 칸(약어 편집 전 상태)만 남는다
+    const u = abbrAfterEdit({ abbr: 'CNTX_N9', mark: e.mark }, { undo: true, restores: true });
+    expect([u.input, u.mark.auto, u.mark.prev]).toEqual(['CNTX_N9', false, [older]]);
+    // restores 없는 되돌리기는 옛 규칙 그대로(이름 있는 칸은 남긴다)
+    expect(abbrAfterEdit({ abbr: 'CNTX_N9', mark: e.mark }, { undo: true }).mark.prev).toHaveLength(2);
+  });
 });

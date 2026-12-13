@@ -357,6 +357,8 @@ export interface DictAbbrEdit {
   prevSnap?: DictDomainSnap;
   /** 실행 취소로 되살릴 도메인명(계산 칸 — F-1390). 기록에 그 이름의 칸이 있을 때만 되살린다(결과 name) */
   name?: string;
+  /** 실행 취소가 맨 끝 기록 칸(편집 전 상태 덩어리)과 정확히 같은가(dictUndoRestores — TP4002c-R05). 그러면 검증에 쓴 그 칸을 꺼낸다 */
+  restores?: boolean;
 }
 /**
  * 화면 되돌리기 기록에 남는 편집인가(TP4002b-R06 수정 5 — 서버 기록 칸을 화면 작업과 짝짓는 규칙). 화면(inverseEdit)이 되돌릴 본문을 만드는 편집만:
@@ -413,8 +415,9 @@ export function abbrAfterEdit(prev: { abbr: string; mark: DictAbbrMark }, edit: 
     }
     if (edit.abbr === undefined) {
       // 약어를 싣지 않는 작업(새 항목으로 · 후보 · 선택)의 되돌리기 — 맨 끝 칸이 지금 상태와 같으면 그 작업이 쓴 칸이라 비운다(화면 기록과 짝)
+      //   덩어리와 정확히 같은 되돌리기(restores — 약어가 그대로인 분류 편집 등, TP4002c-R05)는 이름이 남은 칸이어도 검증에 쓴 그 칸을 꺼낸다
       const top = hist[hist.length - 1];
-      if (top && top.name === undefined && top.abbr === was.abbr && top.auto === was.auto) hist.pop();
+      if (top && (edit.restores || (top.name === undefined && top.abbr === was.abbr && top.auto === was.auto))) hist.pop();
       return out(was.abbr, was.auto, hist);
     }
     let i = hist.length - 1;
