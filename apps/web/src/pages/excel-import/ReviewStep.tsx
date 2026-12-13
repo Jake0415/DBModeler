@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { DICT_BATCH_KIND_NAME, DICT_ROW_STATE_META, dictBaselineOutNote, type CheckPolicy, type DictBatchKind, type DictRowState } from '@neodb/domain';
+import { DICT_BATCH_UNDO_MAX } from '@neodb/rules';
 import { Icon } from '../../shell/icons';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { failureSentence } from '../../session/failure';
@@ -363,7 +364,8 @@ export function ReviewStep(props: ReviewStepProps) {
     const label = typeof label0 === 'function' ? label0(applied) : label0;
     const inv = applied.map((a) => (before.get(a.n) ? inverseEdit(before.get(a.n)!, a, kind) : null)).filter((x): x is DictBatchEdit => !!x);
     undoRef.current.push({ id: ++undoSeq.current, label, at: localHhmm(new Date().toISOString()), rows: applied.map((a) => a.n), inv });
-    if (undoRef.current.length > 50) undoRef.current.shift();
+    // 최근 DICT_BATCH_UNDO_MAX개만(목업 pushUndo) — 서버의 약어 편집 전 상태 기록(@abbrPrev)도 같은 상한이라 넘친 작업은 둘 다 잊는다(TP4002b-R06)
+    if (undoRef.current.length > DICT_BATCH_UNDO_MAX) undoRef.current.shift();
     setUndoN(undoRef.current.length);
     setLastRows(new Set(applied.map((a) => a.n)));
   };

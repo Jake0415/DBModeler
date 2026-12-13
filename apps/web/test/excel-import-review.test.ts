@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, createRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { DICT_BATCH_UNDO_MAX } from '@neodb/rules';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
 import { batchOf, fakeBatches, rowOf, sentTo, type FakeBatches } from './dictBatchServer';
@@ -293,6 +294,30 @@ describe('되돌리기', () => {
     expect($('#undo-btn')!.textContent).toBe('되돌리기 (0)');
     expect(saves(f).filter((b) => b.source === 'undo').length).toBe(2);
   });
+
+  it('[BH-excel-import-044][TP4002b-R06] 되돌리기 기록은 최근 DICT_BATCH_UNDO_MAX(50)개 — 51번째 작업(가장 오래된)은 목록에서 빠져 서버에 되돌리지 않는다', async () => {
+    expect(DICT_BATCH_UNDO_MAX).toBe(50);
+    const f = setup();
+    await toReview();
+    // 저장된 칸이 다시 오류 칸으로 남게 판정 — 같은 칸을 계속 고칠 수 있게(표에서는 오류 칸만 고친다). 칸 고치기 = 미리보기(홀수 번째) → 저장(짝수 번째)
+    let calls = 0;
+    f.judge = (n, _p, src) => (src !== 'cell' || n.n !== 2 ? n : ++calls % 2 ? { ...n, st: 'new', rule: null, bad: null, why: '신규' } : { ...n, st: 'err', rule: 'D-NOTFOUND', bad: 'dom', why: '없는 도메인' });
+    const N = DICT_BATCH_UNDO_MAX + 1;
+    for (let i = 1; i <= N; i += 1) {
+      await typeCell(2, 'dom', `연월일C${i}`);
+      await waitFor(() => expect($('#undo-btn')!.textContent).toBe(`되돌리기 (${Math.min(i, DICT_BATCH_UNDO_MAX)})`));
+    }
+    for (let i = DICT_BATCH_UNDO_MAX; i >= 1; i -= 1) {
+      fireEvent.click($('#undo-btn')!);
+      await waitFor(() => expect($('#undo-btn')!.textContent).toBe(`되돌리기 (${i - 1})`));
+    }
+    const u = saves(f).filter((b) => b.source === 'undo').map((b) => b.edits[0]!.values?.dom);
+    // N번째부터 2번째 작업까지 되돌림 = 앞 값 연월일C(N-1) … 연월일C1 — 첫 작업(파일 값 연월일C9로 되돌림)은 빠졌다
+    expect(u).toEqual(Array.from({ length: DICT_BATCH_UNDO_MAX }, (_, j) => `연월일C${N - 1 - j}`));
+    fireEvent.click($('#undo-btn')!);
+    await waitFor(() => expect(toasts()).toContain('되돌릴 작업이 없습니다'));
+    expect(saves(f).filter((b) => b.source === 'undo')).toHaveLength(DICT_BATCH_UNDO_MAX);
+  }, 60_000);
 
   it('[BH-excel-import-046] Ctrl+Z — 입력 칸에 포커스가 있거나 창이 열려 있으면 동작하지 않음', async () => {
     const f = setup();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
-import { abbrAfterEdit, classifyDictRow, DICT_ABBR_PREV_MAX, dictAbbrManual, dictAbbrMark, dictAbbrMarkSet, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
+import { abbrAfterEdit, classifyDictRow, DICT_ABBR_PREV_MAX, DICT_BATCH_UNDO_MAX, dictAbbrManual, dictAbbrMark, dictAbbrMarkSet, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
 
 /** T-P4-002b — E2E에서 드러난 판정 결함(F-1351 · F-1352) */
 const W = (id: string, name: string, abbr: string): CheckDictEntry => ({ id, kind: 'word', name, abbr, ver: 1, status: 'active' });
@@ -163,6 +163,35 @@ describe('TP4002b-R03 · R05 도메인 자동 약어 표시 — abbrAfterEdit(�
     for (let i = 0; i < DICT_ABBR_PREV_MAX + 5; i += 1) m = abbrAfterEdit({ abbr: `A${i}`, mark: m }, { abbr: `A${i + 1}`, undo: false }).mark;
     expect(m.prev).toHaveLength(DICT_ABBR_PREV_MAX);
     expect(m.prev.at(-1)).toEqual(S(`A${DICT_ABBR_PREV_MAX + 4}`, false));
+  });
+  it('[TP4002b-R06] 편집 전 상태 기록 상한 = 화면 되돌리기 상한(같은 상수 DICT_BATCH_UNDO_MAX)', () => {
+    expect(DICT_BATCH_UNDO_MAX).toBe(50);
+    expect(DICT_ABBR_PREV_MAX).toBe(DICT_BATCH_UNDO_MAX);
+  });
+  // 자동 NM_V91 행을 k번 사람 값으로 고친 뒤(화면 되돌리기 기록 k개 — 상한을 넘으면 오래된 것부터 빠짐) 화면이 되돌릴 수 있는 작업을 모두 실행 취소(앞 값을 다시 보냄)
+  const editUndo = (k: number) => {
+    let cur = mk(null, 'NM_V91');
+    const vals = ['NM_V91'];
+    for (let i = 1; i <= k; i += 1) {
+      vals.push(`X${i}_V91`);
+      cur = { abbr: vals[i]!, mark: abbrAfterEdit(cur, { abbr: vals[i]!, undo: false }).mark };
+    }
+    const undone = Math.min(k, DICT_BATCH_UNDO_MAX);
+    for (let i = k; i > k - undone; i -= 1) cur = { abbr: vals[i - 1]!, mark: abbrAfterEdit(cur, { abbr: vals[i - 1]!, undo: true }).mark };
+    return cur;
+  };
+  it.each([21, DICT_BATCH_UNDO_MAX])('[TP4002b-R06] 자동 NM_V91을 %i번 고친 뒤 모두 되돌리면 자동 표시가 남아 분류를 수량으로 바꾸면 QTY_V91', (k) => {
+    const cur = editUndo(k);
+    expect(cur.abbr).toBe('NM_V91');
+    expect(cur.mark).toEqual({ auto: true, prev: [] });
+    const qty = abbrAfterEdit(cur, { undo: false });
+    expect(classifyDictRow(dom({ dg: '수량', type: 'V', len: '91', abbr: qty.input }, { abbrAuto: qty.mark.auto }), CTX).values.abbr).toBe('QTY_V91');
+  });
+  it('[TP4002b-R06] 상한을 넘은 51번째(가장 오래된) 편집은 기록에서 빠진다 — 화면도 그 작업을 되돌리지 못한다(되돌리기 기록 50개)', () => {
+    const cur = editUndo(DICT_BATCH_UNDO_MAX + 1);
+    // 화면이 되돌릴 수 있는 50개를 모두 되돌린 상태 = 첫 편집 뒤(X1_V91, 사람 값) — 첫 편집 전(자동 NM_V91) 기록은 남지 않는다
+    expect(cur.abbr).toBe('X1_V91');
+    expect(cur.mark).toEqual({ auto: false, prev: [] });
   });
   it('[TP4002b-R03] dictAbbrMarkSet — 표시 · 기록을 쓰고 수정 2 표시(@abbr)는 지운다, 응답 · 보정본(dictFixedCells)에는 나가지 않는다', () => {
     const fx = dictAbbrMarkSet({ '@abbr': 'manual', abbr: '' }, { auto: true, prev: [S('NM_V91', false)] });

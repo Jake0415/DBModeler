@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { DICT_BATCH_DESC_APPEND, dictBatchRecheckToast, type Role } from '@neodb/domain';
+import { DICT_BATCH_UNDO_MAX } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runDictBatch } from '../../../worker/src/jobs/dict-batch.js';
 import { dictRowSig } from '../../../worker/src/jobs/dict-batch-judge.js';
@@ -426,6 +427,25 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
     expect(await abbrs(id)).toEqual(['QTY_V91']);
   });
+
+  /* ---------- 수정 4(재리뷰 3 TP4002b-R06): 편집 전 상태 기록 상한 = 화면 되돌리기 상한(DICT_BATCH_UNDO_MAX = 50) ---------- */
+
+  it.each([21, DICT_BATCH_UNDO_MAX])('[F-1351][TP4002b-R06] 자동 NM_V91을 %i번 고친 뒤 화면처럼 모두 실행 취소(앞 값을 차례로 보냄) — 자동 표시가 남아 분류를 수량으로 바꾸면 QTY_V91(다시 검증도)', async (k) => {
+    const id = await up('tmod', 'domain', domHead, [['명', 'V', '91', `되돌림 ${k}`, '명V91']]);
+    const vals = ['NM_V91'];
+    for (let i = 1; i <= k; i += 1) {
+      vals.push(`X${i}_V91`);
+      expect((await fixSrc(id, 'cell', [{ n: 1, values: { abbr: vals[i] } }])).status).toBe(200);
+    }
+    expect(await abbrs(id)).toEqual([`X${k}_V91`]);
+    for (let i = k; i >= 1; i -= 1) expect((await fixSrc(id, 'undo', [{ n: 1, values: { abbr: vals[i - 1] } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['NM_V91']);
+    expect((await fixSrc(id, 'cell', [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
+    await revalidate(id);
+    expect(await abbrs(id)).toEqual(['QTY_V91']);
+    await noMarks(id);
+  }, 120_000);
 
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
     const base = await req('GET', '/dict-readiness', 'tmod');
