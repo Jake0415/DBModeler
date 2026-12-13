@@ -15,3 +15,5 @@
 - 1: 102 커밋의 open-operations.json 4줄을 빼면 된다(앱 문서에서도 빠져야 함).
 - 2: adminConfirmPerm의 이름 · 부서 종류 매핑 한 줄.
 - 4: 계약 응답을 200 applied:false로 돌리면 된다(화면은 두 경우를 모두 처리 가능).
+
+7. **(추가 — T-P4-002b 질문)** model-imports.openapi.json HeaderColumn.status enum에도 `append`를 더한다(앱 문서의 HeaderColumn 컴포넌트가 하나라 두 대조 시험이 함께 녹색일 수 없음 · rules HeaderStatus가 이미 5값). 계약 한 줄이라 002b가 고친다(엄격 비교 유지). 되돌리기: 그 enum 값 하나 빼기.
