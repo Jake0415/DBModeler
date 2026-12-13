@@ -1,5 +1,5 @@
 import {
-  AUTH_MODE_LABEL, oidcCallbackUrl, SECRETS_DIR_ENV, secretRefScope, secretsDirFromEnv, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL, SSO_PUBLIC_URL_ENV,
+  AUTH_MODE_LABEL, normalizeHttpsUrl, oidcCallbackUrl, SECRETS_DIR_ENV, secretRefScope, secretsDirFromEnv, SSO_ENV_KEYS, SSO_FORBIDDEN_ID_CLAIMS, SSO_PROTOCOL_LABEL, SSO_PUBLIC_URL_ENV,
   type AuthMode, type AuthOptions, type PwChangeReason, type SsoFailReason, type SsoProtocol, type SsoProviderConfig,
 } from '@neodb/domain';
 
@@ -149,7 +149,7 @@ type FillKey = keyof typeof SSO_ENV_KEYS;
 const FILL_ORDER: readonly FillKey[] = ['issuer', 'clientId', 'spEntityId', 'certRef', 'clientSecretRef', 'idClaim'];
 /** 프로토콜마다 있어야 하는 칸(TP4301-03) — SAML: 발급자 · 인증서 참조 · SP entityID(Audience 검증), OIDC: 발급자(비우면 IdP 주소) · 클라이언트 ID · 비밀값 참조. IdP 주소는 본문 필수 */
 const REQUIRED: Readonly<Record<SsoProtocol, readonly FillKey[]>> = { saml: ['issuer', 'spEntityId', 'certRef'], oidc: ['issuer', 'clientId', 'clientSecretRef'] };
-export type SsoConfigMissing = FillKey | 'callbackUrl';
+export type SsoConfigMissing = 'entryUrl' | FillKey | 'callbackUrl';
 /**
  * 쓸 공급자 설정 = DB 값 + 비운 칸은 환경 변수(SSO_ENV_KEYS). 인증서 · 비밀값 파일 환경 변수는 절대 경로를 file: 참조로 바꾼다.
  * 비밀값 참조는 범위 안이어야 한다(domain secretRefScope — 비밀 폴더 NEODB_SECRETS_DIR 아래 파일 · 정해진 환경 변수 이름, D-136 ③).
@@ -171,8 +171,11 @@ export function effectiveSsoProvider(
     if (v !== null && (k === 'certRef' || k === 'clientSecretRef') && secretRefScope(v, dir) !== 'ok') bad.push(k);
     else if (v !== null && k === 'idClaim' && SSO_FORBIDDEN_ID_CLAIMS.includes(v.toLowerCase())) bad.push(k);
   }
-  if (out.protocol === 'oidc' && out.issuer === null) out.issuer = out.entryUrl;
-  const missing: SsoConfigMissing[] = FILL_ORDER.filter((k) => bad.includes(k) || (REQUIRED[out.protocol].includes(k) && out[k] === null));
+  // IdP 주소도 저장 검사와 같은 함수(domain normalizeHttpsUrl)로 다시 보고 정규화 값만 쓴다(TP4301-R03 수정 3 — 옛 행 · 직접 넣은 값)
+  const entryUrl = normalizeHttpsUrl(out.entryUrl, { query: true });
+  if (entryUrl !== null) out.entryUrl = entryUrl;
+  if (out.protocol === 'oidc' && out.issuer === null && entryUrl !== null) out.issuer = entryUrl;
+  const missing: SsoConfigMissing[] = [...(entryUrl === null ? (['entryUrl'] as const) : []), ...FILL_ORDER.filter((k) => bad.includes(k) || (REQUIRED[out.protocol].includes(k) && out[k] === null))];
   const callbackUrl = out.protocol === 'oidc' ? oidcCallbackUrl(env[SSO_PUBLIC_URL_ENV]) : null;
   if (out.protocol === 'oidc' && callbackUrl === null) missing.push('callbackUrl');
   return missing.length ? { ok: false, missing } : { ok: true, provider: out, callbackUrl };

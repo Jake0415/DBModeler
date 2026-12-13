@@ -7,7 +7,7 @@ import {
   SSO_PROTOCOLS, ssoErrorId, ssoFailPath, ssoFailReturn, PW_DAYS_ENV,
   secretRefScope, secretsDirFromEnv, secretFileInside, normalizeAbsPath, SECRET_REF_SCOPE_TEXT, AUTH_POLICY_CONFLICTS, oidcUserInfoSubOk, oidcCallbackUrl,
   ssoReturnHtml, ssoReturnTarget, SSO_START_HEADERS, SSO_RETURN_HEADERS, mailTestRef, sha256Hex, USERS_EXPIRE_WHERE, kstDate,
-  isHttpsUrl, isUncOrDevicePath, mailTestBizKey, MAIL_TEST_OPERATION,
+  isHttpsUrl, normalizeHttpsUrl, isUncOrDevicePath, mailTestBizKey, MAIL_TEST_OPERATION,
 } from '../src/index.js';
 
 describe('T-P4-301 수정 2 — 주소는 URL 파서로(TP4301-R03)', () => {
@@ -26,6 +26,49 @@ describe('T-P4-301 수정 2 — 주소는 URL 파서로(TP4301-R03)', () => {
     expect(parseAuthPolicy(body('https://sso.kda.local/saml?tenant=1'))).toMatchObject({ ok: true });
     for (const bad of ['https://sso.kda.local:99999/saml', 'https://', 'http://sso.kda.local', 'https://u@sso.kda.local', 'https://sso.kda.local/#f'])
       expect(parseAuthPolicy(body(bad)), bad).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
+  });
+});
+
+describe('T-P4-301 수정 3 — 주소 검사 하나가 원본을 보고 정규화 값을 돌려준다(TP4301-R03)', () => {
+  const CTRL = ['\t', '\n', '\r', '\u0000', '\u001f', '\u007f'];
+  it('normalizeHttpsUrl — 원본의 공백 · 제어 문자 · 사용자 정보 표기(빈 것 포함) 거절, 통과하면 정규화 값', () => {
+    for (const c of CTRL) for (const at of ['end', 'start', 'mid'] as const) {
+      const v = at === 'end' ? `https://neodb.kda.local${c}` : at === 'start' ? `${c}https://neodb.kda.local` : `https://neodb${c}.kda.local/x`;
+      expect(normalizeHttpsUrl(v), JSON.stringify(v)).toBeNull();
+      expect(normalizeHttpsUrl(v, { query: true }), JSON.stringify(v)).toBeNull();
+    }
+    for (const bad of [' https://neodb.kda.local', 'https://neodb.kda.local ', 'https://@neodb.kda.local', 'https://:@neodb.kda.local', 'https://u:p@neodb.kda.local',
+      'https://u@neodb.kda.local', 'https://neodb.kda.local@evil.local', 'https://neodb.kda.local '])
+      expect(normalizeHttpsUrl(bad, { query: true }), JSON.stringify(bad)).toBeNull();
+    expect(normalizeHttpsUrl('https://neodb.kda.local')).toBe('https://neodb.kda.local');
+    expect(normalizeHttpsUrl('https://NEODB.kda.local:443/a/./b/../c')).toBe('https://neodb.kda.local/a/c');
+    expect(normalizeHttpsUrl('https://neodb.kda.local:443')).toBe('https://neodb.kda.local');
+    expect(normalizeHttpsUrl('https://sso.kda.local/saml?login_hint=a@b', { query: true })).toBe('https://sso.kda.local/saml?login_hint=a@b');
+    expect(isHttpsUrl('https://:@neodb.kda.local')).toBe(false);
+  });
+  it('OIDC 돌아오기 주소 — 원본(NEODB_PUBLIC_URL)의 끝 제어 문자 · 앞뒤 공백 · 사용자 정보면 null, 생성 결과는 정규화 값 그대로', () => {
+    for (const c of CTRL) expect(oidcCallbackUrl(`https://neodb.kda.local${c}`), JSON.stringify(c)).toBeNull();
+    for (const bad of [' https://neodb.kda.local', 'https://neodb.kda.local ', 'https://neodb.kda.local\n', 'https://@neodb.kda.local', 'https://:@neodb.kda.local',
+      'https://u:p@neodb.kda.local', `https://neodb.kda.local/${'a'.repeat(AUTH_POLICY_LIMITS.url - 40)}`])
+      expect(oidcCallbackUrl(bad), JSON.stringify(bad)).toBeNull();
+    const ok: [string, string][] = [
+      ['https://neodb.kda.local', 'https://neodb.kda.local/api/v1/auth/sso/oidc/callback'],
+      ['https://neodb.kda.local:443', 'https://neodb.kda.local/api/v1/auth/sso/oidc/callback'],
+      ['https://neodb.kda.local:8443/', 'https://neodb.kda.local:8443/api/v1/auth/sso/oidc/callback'],
+      ['https://neodb.kda.local/neodb', 'https://neodb.kda.local/neodb/api/v1/auth/sso/oidc/callback'],
+      ['https://neodb.kda.local/neodb//', 'https://neodb.kda.local/neodb/api/v1/auth/sso/oidc/callback'],
+    ];
+    for (const [pub, cb] of ok) {
+      expect(oidcCallbackUrl(pub), pub).toBe(cb);
+      expect(normalizeHttpsUrl(cb), cb).toBe(cb);
+    }
+  });
+  it('IdP 주소 — 저장 값은 정규화 값, 제어 문자 · 빈 사용자 정보는 저장 거절', () => {
+    const body = (entryUrl: string) => ({ mode: 'both', sso: { protocol: 'saml', entryUrl } });
+    for (const bad of ['https://sso.kda.local/saml\u0000', 'https://sso.kda.local/sa\tml', 'https://sso.kda.local/saml\t', 'https://sso.kda.local/saml\n', 'https://@sso.kda.local', 'https://:@sso.kda.local/saml'])
+      expect(parseAuthPolicy(body(bad)), JSON.stringify(bad)).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'sso.entryUrl' });
+    const r = parseAuthPolicy(body('https://SSO.kda.local:443/saml'));
+    expect(r.ok && r.value.sso?.entryUrl).toBe('https://sso.kda.local/saml');
   });
 });
 

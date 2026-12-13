@@ -4,7 +4,7 @@ import {
   pwChangeReason, sessionRemaining, ssoAccountState, ssoFlowCheck, ssoGate, ssoLinkDecision, ssoPolicySaveCheck,
   sha256Hex,
 } from '../src/index.js';
-import { sha256Hex as domainSha256Hex } from '@neodb/domain';
+import { AUTH_POLICY_LIMITS, sha256Hex as domainSha256Hex } from '@neodb/domain';
 
 /** T-P4-301 인증 판정(순수 함수) — 흐름 구현은 302(api) · 화면은 304가 같은 함수를 쓴다 */
 const admin = { id: 'tadm', status: 'active' as const, roles: ['admin'], auth: 'local' as const, hasPassword: true, until: null as string | null, pwTemp: false, lockUntil: null as string | null };
@@ -174,6 +174,24 @@ describe('T-P4-301 SSO 돌아오기 판정', () => {
     for (const bad of ['https://neodb.kda.local:99999', 'https://', 'http://neodb.kda.local', 'https://user@neodb.kda.local', 'https://neodb.kda.local#x'])
       expect(ssoPolicySaveCheck({ mode: 'both', sso: oidc }, { NEODB_PUBLIC_URL: bad }), bad).toBe('sso_config_incomplete');
     expect(ssoPolicySaveCheck({ mode: 'sso', sso: { ...oidc, clientSecretRef: null } }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local', NEODB_SSO_CLIENT_SECRET_FILE: '//server/share/x' })).toBe('sso_config_incomplete');
+  });
+  it('수정 3 — 원본 주소의 끝 제어 문자 · 앞뒤 공백 · 사용자 정보 표기 · 생성 콜백이 무효면 409, 정상 · 기본 포트 · 경로는 통과 + 같은 콜백(TP4301-R03)', () => {
+    const oidc = { protocol: 'oidc' as const, entryUrl: 'https://idp.kda.local', issuer: null, clientId: 'neodb', spEntityId: null, certRef: null, clientSecretRef: 'env:NEODB_SSO_CLIENT_SECRET', idClaim: null };
+    for (const bad of ['https://neodb.kda.local\t', 'https://neodb.kda.local\n', 'https://neodb.kda.local\u0000', ' https://neodb.kda.local', 'https://neodb.kda.local ',
+      'https://@neodb.kda.local', 'https://:@neodb.kda.local', 'https://u:p@neodb.kda.local', `https://neodb.kda.local/${'a'.repeat(AUTH_POLICY_LIMITS.url - 40)}`]) {
+      expect(ssoPolicySaveCheck({ mode: 'both', sso: oidc }, { NEODB_PUBLIC_URL: bad }), JSON.stringify(bad)).toBe('sso_config_incomplete');
+      expect(effectiveSsoProvider(oidc, { NEODB_PUBLIC_URL: bad }), JSON.stringify(bad)).toEqual({ ok: false, missing: ['callbackUrl'] });
+    }
+    for (const [pub, cb] of [['https://neodb.kda.local', 'https://neodb.kda.local/api/v1/auth/sso/oidc/callback'], ['https://neodb.kda.local:443/', 'https://neodb.kda.local/api/v1/auth/sso/oidc/callback'],
+      ['https://neodb.kda.local/neodb', 'https://neodb.kda.local/neodb/api/v1/auth/sso/oidc/callback']] as const) {
+      expect(ssoPolicySaveCheck({ mode: 'sso', sso: oidc }, { NEODB_PUBLIC_URL: pub }), pub).toBe('ok');
+      expect(effectiveSsoProvider(oidc, { NEODB_PUBLIC_URL: pub }), pub).toMatchObject({ ok: true, callbackUrl: cb });
+    }
+    // 저장된 IdP 주소도 같은 검사(옛 행) — 무효면 entryUrl이 모자람(OIDC 발급자를 비웠으면 대신 쓸 주소가 없어 issuer도), 유효하면 정규화 값을 쓴다
+    expect(effectiveSsoProvider({ ...oidc, entryUrl: 'https://idp.kda.local\u0000' }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toEqual({ ok: false, missing: ['entryUrl', 'issuer'] });
+    expect(effectiveSsoProvider({ ...oidc, issuer: 'https://idp.kda.local', entryUrl: 'https://:@idp.kda.local' }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toEqual({ ok: false, missing: ['entryUrl'] });
+    expect(ssoPolicySaveCheck({ mode: 'both', sso: { ...oidc, entryUrl: 'https://idp.kda.local\t' } }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toBe('sso_config_incomplete');
+    expect(effectiveSsoProvider({ ...oidc, entryUrl: 'https://IDP.kda.local:443' }, { NEODB_PUBLIC_URL: 'https://neodb.kda.local' })).toMatchObject({ ok: true, provider: { entryUrl: 'https://idp.kda.local', issuer: 'https://idp.kda.local' } });
   });
 });
 

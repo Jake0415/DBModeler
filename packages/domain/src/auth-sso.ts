@@ -122,30 +122,59 @@ export interface SsoProviderConfig {
 export const SSO_PUBLIC_URL_ENV = 'NEODB_PUBLIC_URL';
 export const SSO_OIDC_CALLBACK_PATH = '/api/v1/auth/sso/oidc/callback';
 /**
- * https 주소 검사(TP4301-R03) — 정규식이 아니라 URL 파서(new URL)로 본다: https · 호스트 있음 · 포트 1 ~ 65535(파서가 65535 초과는 거절, 0은 여기서 거절) ·
+ * https 주소 검사(TP4301-R03, 수정 3에서 normalizeHttpsUrl 하나로 합침) — 정규식이 아니라 URL 파서(new URL)로 본다: https · 호스트 있음 · 포트 1 ~ 65535(파서가 65535 초과는 거절, 0은 여기서 거절) ·
  * 사용자 정보(user:pass@) 없음 · 조각(#) 없음 · 공백 · 역슬래시 없음 · `https://` 바로 뒤가 호스트(`https:///a` 같은 관대한 해석 거절).
  * query = 물음표 뒤 칸 허용(IdP 주소는 허용, 우리 서비스 바깥 주소는 아님). SSO IdP 주소(parseAuthPolicy) · OIDC 돌아오기 주소 바탕(NEODB_PUBLIC_URL)이 같이 쓴다.
  */
 /** WHATWG URL 파서 — 브라우저 · Node 모두 전역에 있다. domain은 lib ES2023만 쓰므로(dom · node 타입 없음) 쓰는 칸만 이 모듈 안에서 타입으로 선언한다 */
-interface ParsedUrl { protocol: string; hostname: string; port: string; username: string; password: string; hash: string; search: string }
+interface ParsedUrl { href: string; protocol: string; hostname: string; port: string; username: string; password: string; hash: string; search: string; pathname: string }
 declare const URL: new (input: string) => ParsedUrl;
-export function isHttpsUrl(v: string, opts: { query?: boolean } = {}): boolean {
-  if (!v || v.length > AUTH_POLICY_LIMITS.url || /[\s\\#]/.test(v) || !/^https:\/\/[^/?@]/i.test(v)) return false;
+/** 원본 문자열에서 거절하는 글자(수정 3 — new URL은 앞뒤 제어 문자 · 공백을 조용히 지우므로 파서에 넘기기 전에 본다): 공백류 · 제어 문자 U+0000 ~ U+001F · U+007F · 역슬래시 · # */
+const urlRawBad = (v: string): boolean => {
+  for (let i = 0; i < v.length; i++) {
+    const c = v.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return true;
+  }
+  return /[\s\\#]/.test(v);
+};
+/**
+ * https 주소 검사 하나(TP4301-R03 수정 3) — **원본 문자열**을 먼저 보고(공백 · 제어 문자 · 역슬래시 · 조각 · 사용자 정보 표기 `@` — 빈 사용자 정보 `https://@h` · `https://:@h` 포함),
+ * URL 파서로 확인한 뒤 **정규화한 주소**를 돌려준다(아니면 null). 저장 검사 · 콜백 생성 · IdP 주소는 모두 이 반환값만 쓴다(원본에 경로를 잇지 않는다).
+ * 정규화 = 파서의 href(호스트 소문자 · 기본 포트 443 생략 · 경로의 . / .. 정리). 단, 원본에 경로가 없으면 파서가 붙인 `/`는 뗀다(OIDC 발급자 비교가 글자 그대로라서).
+ */
+export function normalizeHttpsUrl(v: string, opts: { query?: boolean } = {}): string | null {
+  if (typeof v !== 'string' || !v || v.length > AUTH_POLICY_LIMITS.url || urlRawBad(v)) return null;
+  const auth = /^https:\/\/([^/?]+)/i.exec(v)?.[1];
+  if (!auth || auth.includes('@') || (!opts.query && v.includes('?'))) return null;
   let u: ParsedUrl;
   try {
     u = new URL(v);
   } catch {
-    return false;
+    return null;
   }
-  if (u.protocol !== 'https:' || !u.hostname || u.username || u.password || u.hash) return false;
-  if (u.port !== '' && !(Number(u.port) >= 1 && Number(u.port) <= 65535)) return false;
-  return !!opts.query || !u.search;
+  if (u.protocol !== 'https:' || !u.hostname || u.username || u.password || u.hash) return null;
+  if (u.port !== '' && !(Number(u.port) >= 1 && Number(u.port) <= 65535)) return null;
+  if (!opts.query && u.search) return null;
+  let out = u.href;
+  const rest = v.slice('https://'.length + auth.length);
+  if (u.pathname === '/' && (rest === '' || rest.startsWith('?'))) {
+    const i = out.indexOf('/', 'https://'.length);
+    out = out.slice(0, i) + out.slice(i + 1);
+  }
+  return out.length <= AUTH_POLICY_LIMITS.url ? out : null;
 }
+export function isHttpsUrl(v: string, opts: { query?: boolean } = {}): boolean {
+  return normalizeHttpsUrl(v, opts) !== null;
+}
+/**
+ * OIDC 돌아오기 주소 = 정규화한 NEODB_PUBLIC_URL(끝 / 뗌) + 콜백 경로. 원본은 다듬지 않는다(앞뒤 공백 · 제어 문자도 거절).
+ * 만든 콜백 주소도 같은 검사 함수로 다시 보고, 정규화 값이 그대로일 때만 쓴다(아니면 null → 저장 409 sso_config_incomplete).
+ */
 export function oidcCallbackUrl(publicUrl: string | undefined): string | null {
-  const u = publicUrl?.trim().replace(/\/+$/, '');
-  if (!u || !isHttpsUrl(u) || u.includes('?')) return null;
-  const url = u + SSO_OIDC_CALLBACK_PATH;
-  return url.length <= AUTH_POLICY_LIMITS.url ? url : null;
+  const base = publicUrl === undefined ? null : normalizeHttpsUrl(publicUrl);
+  if (!base) return null;
+  const url = base.replace(/\/+$/, '') + SSO_OIDC_CALLBACK_PATH;
+  return normalizeHttpsUrl(url) === url ? url : null;
 }
 export const SSO_ENV_KEYS = Object.freeze({
   issuer: 'NEODB_SSO_ISSUER', clientId: 'NEODB_SSO_CLIENT_ID', spEntityId: 'NEODB_SSO_SP_ENTITY_ID', certRef: 'NEODB_SSO_IDP_CERT_FILE',
@@ -179,7 +208,6 @@ const malformed: Fail = { ok: false, code: 'VALIDATION_MALFORMED', message: '요
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const onlyKeys = (o: Record<string, unknown>, keys: readonly string[]) => Object.keys(o).every((k) => keys.includes(k));
 const fmt = (field: string, message: string): Fail => ({ ok: false, field, code: 'VALIDATION_FORMAT', message });
-const httpsUrl = (v: string) => isHttpsUrl(v, { query: true });
 /** 선택 글자 칸 — 없음 · null · 빈 글자 = null */
 function opt(o: Record<string, unknown>, key: string, max: number, ok: (v: string) => boolean, field: string): OrgParsed<string | null> {
   const v = o[key];
@@ -213,9 +241,11 @@ export function parseAuthPolicy(body: unknown, opts: SecretScopeOpts = {}): OrgP
   if (!isObj(s) || !onlyKeys(s, ['protocol', 'entryUrl', 'issuer', 'clientId', 'spEntityId', 'certRef', 'clientSecretRef', 'idClaim'])) return malformed;
   if (!(SSO_PROTOCOLS as readonly unknown[]).includes(s.protocol)) return fmt('sso.protocol', 'SSO 프로토콜은 SAML 2.0 · OIDC 중 하나입니다');
   if (typeof s.entryUrl !== 'string') return need;
-  const entryUrl = s.entryUrl.trim();
-  if (!entryUrl) return need;
-  if (!httpsUrl(entryUrl)) return fmt('sso.entryUrl', 'IdP 주소는 https://로 시작하는 주소입니다');
+  // 입력 칸의 앞뒤 빈칸(스페이스)만 다듬는다 — 탭 · 줄바꿈 · 제어 문자는 다듬지 않고 검사에서 거절(TP4301-R03 수정 3). 저장 값 = 정규화 값
+  const typed = s.entryUrl.replace(/^ +| +$/g, '');
+  if (!typed) return need;
+  const entryUrl = normalizeHttpsUrl(typed, { query: true });
+  if (entryUrl === null) return fmt('sso.entryUrl', 'IdP 주소는 https://로 시작하는 주소입니다');
   const L = AUTH_POLICY_LIMITS;
   const issuer = opt(s, 'issuer', L.issuer, (v) => !/\s/.test(v), 'sso.issuer');
   if (!issuer.ok) return issuer;
