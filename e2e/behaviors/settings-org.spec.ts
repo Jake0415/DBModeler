@@ -156,13 +156,12 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
     await expect(toast(page, '마지막 저장값으로 되돌렸습니다')).toBeVisible();
     await expect(name).toHaveValue(v);
     await name.fill('떠나기 확인');
-    let asked = false;
-    page.once('dialog', (d) => {
-      asked = d.type() === 'beforeunload';
-      void d.dismiss();
-    });
-    await page.reload({ waitUntil: 'commit' }).catch(() => {});
-    expect(asked).toBe(true);
+    // 떠나기 확인을 거절하면 reload가 끝나지 않아 시험 시간이 다 된다 — 페이지 닫기로 확인 창만 받고 수락한다(dictionary-g6b09와 같은 방식)
+    const dialog = page.waitForEvent('dialog', { timeout: 5_000 });
+    await page.close({ runBeforeUnload: true });
+    const d = await dialog;
+    expect(d.type()).toBe('beforeunload');
+    await d.accept();
   });
 
   test('[BH-settings-006][N-03] 사업 표 — 열 · D-n 배지 · 종료 버튼 @tadm', async ({ page, accountAuth: auth }) => {
@@ -212,8 +211,8 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
     await page.getByLabel('사업명').fill('감리 E2E');
     await page.getByLabel('용역사').fill('(주)감리');
     await page.getByLabel('구분').selectOption('aud');
-    await page.getByLabel('시작일').fill(plusDays(1));
-    await page.getByLabel('종료일').fill(plusDays(200));
+    await page.getByLabel('시작일', { exact: true }).fill(plusDays(1));
+    await page.getByLabel('종료일', { exact: true }).fill(plusDays(200));
     await page.getByRole('button', { name: '사업 추가' }).click();
     await expect(toast(page, '사업 ‘감리 E2E’을(를) 등록했습니다 — 계정 양식의 사업에서 고를 수 있습니다')).toBeVisible();
     await expect(row(page, '감리 E2E')).toContainText('감리');

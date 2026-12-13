@@ -12,10 +12,10 @@ import { actorRefused } from './actor';
 
 export type IamAction = 'create' | 'save' | 'reset' | 'unlock' | 'resume' | 'stop' | 'load';
 /** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
-export type IamFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'stale'; text: string } | { kind: 'text'; text: string } | { kind: 'field'; field: FormField; text: string };
+export type IamFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'stale'; text: string } | { kind: 'text'; text: string } | { kind: 'field'; field: FormField; text: string } | { kind: 'no_confirmer' };
 
 /** 양식 칸 — settings 화면의 uf-* 칸 이름 */
-export type FormField = 'company' | 'org' | 'name' | 'phone' | 'mail' | 'id' | 'kind' | 'until' | 'scwhy' | 'roles' | 'systems' | 'areas';
+export type FormField = 'company' | 'org' | 'name' | 'phone' | 'mail' | 'id' | 'kind' | 'until' | 'scwhy' | 'roles' | 'systems' | 'areas' | 'project';
 
 /** 실패 문구의 첫 문장(§11.2 ‘{동작}하지 않았습니다’) */
 const HEAD: Record<IamAction, string> = {
@@ -53,12 +53,17 @@ const FIELD: Readonly<Record<string, FormField>> = {
   viewOnly: 'roles',
   systems: 'systems',
   areas: 'areas',
+  projectId: 'project',
 };
 
 /** 목업 settings.html 696 · 722줄 */
 export const LAST_ADMIN_ROLE = '마지막 Admin의 Admin 역할은 뺄 수 없습니다 — 다른 사용자에게 먼저 주세요';
 export const LAST_ADMIN_STOP = '마지막 Admin은 중지할 수 없습니다';
 /** 목업 settings.html 598줄 — 삭제된 계정의 예약 ID */
+/** 409 project_ended(T-P4-102) — 그사이 끝난 사업을 골랐다 */
+export const PROJECT_ENDED = '끝난 사업은 고를 수 없습니다 — 다른 사업을 고르세요';
+/** 409 pending_exists(T-P4-102) — 그 사람의 역할 확인 요청이 이미 대기 중 */
+export const PENDING_EXISTS = '이 사람의 역할 확인 요청이 이미 기다리는 중입니다 — 기관 담당자가 확인하거나 요청이 끝난 뒤 다시 저장하세요';
 export const RESERVED_ID = '삭제된 계정이 쓰던 ID라 다시 쓸 수 없습니다(기록이 섞이지 않게)';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -98,6 +103,10 @@ export function iamFailure(r: Failed | undefined, action: IamAction): IamFailure
       const reason = reasonOf(e);
       if (reason === 'last_admin') return { kind: 'text', text: action === 'stop' ? LAST_ADMIN_STOP : LAST_ADMIN_ROLE };
       if (reason === 'needs_owner_confirm') return { kind: 'text', text: ownerConfirmText(e) };
+      // 높은 역할 부여 · 넓히기를 확인할 기관 담당자가 없음 — 화면이 목업 684줄 띠로 보인다(아무것도 저장되지 않음)
+      if (reason === 'no_confirmer') return { kind: 'no_confirmer' };
+      if (reason === 'project_ended') return { kind: 'field', field: 'project', text: PROJECT_ENDED };
+      if (reason === 'pending_exists') return { kind: 'text', text: PENDING_EXISTS };
       return { kind: 'text', text: formatMessage('error.conflict.state', { action: ACTION_WORD[action] }) };
     }
     case 'CONFLICT_DUPLICATE': {

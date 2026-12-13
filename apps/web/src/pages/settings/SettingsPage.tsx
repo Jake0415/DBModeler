@@ -18,7 +18,6 @@
  */
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Navigate, useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
-import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
@@ -30,7 +29,7 @@ import { useToast } from '../../shell/Toast';
 import { IssueVault, NEW_TARGET, useIssueSnap } from './issueVault';
 import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
-import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
+import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, hasPending, sysNames, systemOptions, type StatusChip, type UserItem } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
 import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
@@ -268,6 +267,14 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
                     <td>
                       {u.name}
                       {u.id === me.id && <span className="caption muted"> (나)</span>} <span className="badge">{ACCT_KIND[u.kind]}</span>
+                      {hasPending(u) && (
+                        <>
+                          {' '}
+                          <span className="badge b-warning" title="기관 담당자 확인을 기다리는 역할">
+                            확인 대기
+                          </span>
+                        </>
+                      )}
                     </td>
                     <td className="mono">{u.id}</td>
                     <td>

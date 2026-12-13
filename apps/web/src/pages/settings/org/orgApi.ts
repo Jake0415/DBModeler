@@ -18,6 +18,9 @@ export const ORG_OPS = {
   orgCloseProject: { method: 'POST', url: '/api/v1/projects/{id}/close' },
   orgListAdminRequests: { method: 'GET', url: '/api/v1/admin-requests' },
   orgWithdrawAdminRequest: { method: 'POST', url: '/api/v1/admin-requests/{id}/withdraw' },
+  orgConfirmAdminRequest: { method: 'POST', url: '/api/v1/admin-requests/{id}/confirm' },
+  orgRejectAdminRequest: { method: 'POST', url: '/api/v1/admin-requests/{id}/reject' },
+  orgGetRoleImpact: { method: 'POST', url: '/api/v1/role-impact' },
 } as const;
 export type OrgOpId = keyof typeof ORG_OPS;
 
@@ -55,6 +58,22 @@ export interface PendingAdminRequest { id: string; no: string; kind: 'policy_loo
 /** approvalsUpdatePolicy 응답 — 지금 적용된 정책 + 확인 대기로 간 부분(없으면 null) */
 export type PolicySaved = ApprovalPolicy & { adminRequest?: PendingAdminRequest | null };
 
+/** 영향 보기(T-P4-104) — RoleImpactRequest · RoleImpact */
+export interface RoleImpactRequest { userId: string | null; roles: Role[]; systems: string[]; areas?: string[] }
+export interface RoleImpact {
+  activeOwners: number;
+  confirm: { areas: string[]; roles: Role[]; systems: string[] } | null;
+  confirmers: number;
+  gate: 'ok' | 'boot' | 'confirm';
+  lostDocs: string[];
+  minus: string[];
+  orphanDocs: string[];
+  plus: string[];
+  risky: string | null;
+  systems: { after: string[]; before: string[] } | null;
+}
+export interface AdminRequestDecision { applied: boolean; request: AdminRequest }
+
 /* ---------- 호출 ---------- */
 type Opts = { path?: Record<string, string>; query?: Record<string, string | number | boolean | undefined>; body?: unknown; ifMatch?: string | number; idempotencyKey?: string; signal?: AbortSignal };
 const req = <T>(api: ApiClient, id: OrgOpId, o: Opts = {}): Promise<ApiResult<T>> => api.request<T>(ORG_OPS[id].method, ORG_OPS[id].url, o);
@@ -70,5 +89,10 @@ export const orgApi = {
   closeProject: (api: ApiClient, id: string, body: ProjectClose, rev: number, key: string) => req<ProjectCloseResult>(api, 'orgCloseProject', { path: { id }, body, ifMatch: rev, idempotencyKey: key }),
   listAdminRequests: (api: ApiClient, signal?: AbortSignal) => req<AdminRequestPage>(api, 'orgListAdminRequests', { query: { status: 'wait', limit: 50 }, signal }),
   withdrawAdminRequest: (api: ApiClient, id: string, rev: number) => req<AdminRequest>(api, 'orgWithdrawAdminRequest', { path: { id }, ifMatch: rev }),
+  /** 대기 중인 요청 한 쪽(사용자 패널 — 역할 부여 · 넓히기 · 이름 · 부서 수정) */
+  waitingRequests: (api: ApiClient, cursor: string | null, signal?: AbortSignal) => req<AdminRequestPage>(api, 'orgListAdminRequests', { query: { status: 'wait', limit: 100, cursor: cursor ?? undefined }, signal }),
+  confirmAdminRequest: (api: ApiClient, id: string, rev: number) => req<AdminRequestDecision>(api, 'orgConfirmAdminRequest', { path: { id }, ifMatch: rev }),
+  rejectAdminRequest: (api: ApiClient, id: string, rev: number, why: string) => req<AdminRequestDecision>(api, 'orgRejectAdminRequest', { path: { id }, body: { why }, ifMatch: rev }),
+  roleImpact: (api: ApiClient, body: RoleImpactRequest) => req<RoleImpact>(api, 'orgGetRoleImpact', { body }),
   newKey,
 };

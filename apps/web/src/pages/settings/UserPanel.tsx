@@ -1,6 +1,9 @@
 /**
  * 설정 › 사용자 · 역할 오른쪽 패널 — 등록 · 보기/수정 · 계정 관리(목업 settings.html 609 ~ 725줄).
- * - 양식은 계약에 있는 칸만(사업 · 삭제 · 확인 대기 · 저장 전 영향 띠는 없음 — 조정자 판정 ③). 할당 업무 영역(T-P2-605 · 목업 632 ~ 634줄)은 업무 담당자를 골랐을 때만 켠다
+ * - 양식은 계약에 있는 칸만(계정 삭제 · 역할 변경 요청은 계약이 없어 없음). 할당 업무 영역(T-P2-605 · 목업 632 ~ 634줄)은 업무 담당자를 골랐을 때만 켠다
+ * - T-P4-104: 사업(projectId — 목업 620 · 670줄, N-06) · 역할 확인 대기 띠(623줄) · 저장 전 영향 띠(orgGetRoleImpact — 692 ~ 699줄) ·
+ *   확인할 기관 담당자 없음(684줄 · 409 no_confirmer) · 첫 기관 담당자(N-01) · 이름 · 부서 수정 요청(ProfileRequest) · 사용 중지 확인의 결재 n건(714줄).
+ *   겸임 · 부여 사유는 받지만 계약에 칸이 없어 서버로 보내지 못한다(서버가 고정 문구로 남김 — F-1374)
  * - 검증: userRules.formProblems → 칸 아래 오류 + 맨 위 요약 한 곳(#uf-sum role=alert) + 첫 오류 칸 포커스(14-user-account-auth 91줄)
  * - 수정은 사용자가 바꾼 칸만(editPatch — 편집 시작 때 양식과 비교, 같은 칸을 그사이 서버도 바꿨으면 충돌로 멈춤), 자기 계정은 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게 + 배너 이유, 계정 관리 영역 없음(648 · 654줄)
  * - 서버 오류는 session/iamError 한 곳으로 해석. 사람이 친 값(이름 · 회사 · 부서 · 사유)은 글자로만(FC-03)
@@ -10,8 +13,8 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { UserItem } from '@neodb/api-client';
-import { ACCT_KIND, ROLES, ROLE_NAME, formatMessage, type AccountKind, type Role } from '@neodb/domain';
+import { orgApi, type RoleImpact } from './org/orgApi';
+import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, formatMessage, type AccountKind, type Role } from '@neodb/domain';
 import { useApi, useToday } from '../../context';
 import type { Failed } from '../../session/authError';
 import { LAST_ADMIN_ROLE, LAST_ADMIN_STOP, type IamAction } from '../../session/iamError';
@@ -22,20 +25,36 @@ import {
   ALL_NOTE,
   AREAS_HINT,
   FIELD_LABEL,
+  NO_CONFIRMER_BODY,
+  NO_CONFIRMER_HEAD,
+  applyProject,
   createBody,
   editPatch,
   emptyForm,
   fmtPhone,
   formOf,
   formProblems,
+  impactBody,
+  impactLines,
+  impactWhy,
   localDay,
+  needsImpact,
+  pendingBanner,
+  pendingToast,
   permLines,
+  projectChoices,
+  showImpact,
   statusBadges,
+  type PendingAdminRequest,
   type UserForm,
+  type UserItem,
 } from './userRules';
 import { USERS_QUERY_KEY, useIamFailure } from './useUsers';
 import { NEW_TARGET, type IssueVault } from './issueVault';
 import { useAreaOptions } from './useAreaOptions';
+import { PROJECTS_KEY, useProjects } from './org/ProjectsSection';
+import { USER_AR_KEY, useUserAdminRequests } from './useUserAdmin';
+import { ProfileRequestBanner } from './ProfileRequest';
 
 /** 역할 설명 — 목업 513줄 RD(감리는 목업에 설명이 없다) */
 const RD: Partial<Record<Role, string>> = {
@@ -94,10 +113,26 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const [P, setP] = useState<Record<string, string>>({});
   const [allAck, setAllAck] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState<{ why: string; err: string } | null>(null);
+  const [ask, setAsk] = useState<{ why: string; err: string; mine: number } | null>(null);
   const focusNext = useRef<string | null>(isNew ? '#uf-org' : null);
   const alive = useRef(true);
   const dirty = JSON.stringify(form) !== JSON.stringify(base);
+  const projectsQ = useProjects();
+  const reqsQ = useUserAdminRequests(!isNew);
+  /** 저장 전 영향 띠(목업 692 ~ 699줄) — 사유는 화면에서만 받는다(계약에 칸이 없음 — F-1374) */
+  const [preview, setPreview] = useState<{ imp: RoleImpact; why: string; bad: boolean } | null>(null);
+  /** 확인할 기관 담당자가 없음(목업 684줄 · 409 no_confirmer) */
+  const [noConf, setNoConf] = useState(false);
+  /** 이번 저장에 쓴 영향(확인 요청 알림 문구) */
+  const lastImp = useRef<RoleImpact | null>(null);
+  // 양식이 바뀌면 띠는 옛 값이므로 지운다
+  const formKey = JSON.stringify(form);
+  const [seenForm, setSeenForm] = useState(formKey);
+  if (formKey !== seenForm) {
+    setSeenForm(formKey);
+    if (preview) setPreview(null);
+    if (noConf) setNoConf(false);
+  }
 
   useEffect(() => {
     alive.current = true;
@@ -133,14 +168,27 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const showProblems = (p: Record<string, string>) => {
     setP(p);
     const first = Object.keys(p)[0];
-    if (first) focusNext.current = first === 'roles' ? '#pn-acct input[data-role]:not(:disabled)' : first === 'systems' ? '#pn-acct input[data-sys]:not(:disabled)' : first === 'areas' ? '#pn-acct input[data-area]' : `#uf-${first}`;
+    if (first)
+      focusNext.current =
+        first === 'roles'
+          ? '#pn-acct input[data-role]:not(:disabled)'
+          : first === 'systems'
+            ? '#pn-acct input[data-sys]:not(:disabled)'
+            : first === 'areas'
+              ? '#pn-acct input[data-area]'
+              : first === 'project'
+                ? '#uf-proj'
+                : `#uf-${first}`;
   };
   /** 실패 해석 — 칸이면 그 칸에, 글이면 오류 토스트. 성공이 아니면 false */
   const fail = (r: Failed | undefined, action: IamAction) => {
     const f = failure(r, action);
     // 세션 오류(401 · 변경 전용 세션)를 받으면 발급 보관소도 폐기한다(TP109-16)
     if (f.kind === 'session') vault.dispose();
-    if (f.kind === 'field') showProblems({ [f.field]: f.text });
+    if (f.kind === 'field') {
+      if (f.field === 'project') void qc.invalidateQueries({ queryKey: PROJECTS_KEY }); // 그사이 끝난 사업 — 선택지를 다시 읽는다
+      showProblems({ [f.field]: f.text });
+    } else if (f.kind === 'no_confirmer') setNoConf(true);
     else if (f.kind !== 'session' && f.kind !== 'actor') toast(f.text, 'danger'); // actor = 행위자 거절(셸이 안내 — TP3003-02)
   };
   const call = async <T,>(run: () => Promise<T>): Promise<T | undefined> => {
@@ -153,46 +201,99 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
       if (alive.current) setBusy(false);
     }
   };
-  const refresh = () => void qc.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+    void qc.invalidateQueries({ queryKey: USER_AR_KEY });
+  };
+  /** 확인 요청으로 간 부분의 알림 — 목업 553줄. 영향을 물었으면 그 confirm, 아니면 저장 결과의 대기 역할 */
+  const pendingNote = (name: string, u: UserItem) => {
+    const c = lastImp.current?.confirm;
+    toast(pendingToast(name, c ? c.roles : (u.pendingRoles ?? []), { systems: !!c?.systems.length, areas: !!c?.areas.length }), 'info');
+  };
+  const areaName = (id: string) => areaOpts.data?.find((a) => a.id === id)?.name ?? id;
 
-  const onSave = async () => {
+  /**
+   * 저장 — 검증 → (수정) 바뀐 것 확인 → 역할 · 담당이 바뀌면 영향 보기(orgGetRoleImpact) → 띠 → [이대로 저장](approved).
+   * 확인할 기관 담당자가 없으면 띠 대신 목업 684줄 오류(저장 안 함).
+   */
+  const onSave = async (approved = false) => {
     if (busy) return;
     const p = formProblems(form, { isNew, users, editingId: user?.id ?? null, allAck, ...(areaOpts.data ? { areaOptions: areaOpts.data } : {}) });
     if (p.systems === ALL_NOTE) setAllAck(true);
     if (Object.keys(p).length) return showProblems(p);
     setP({});
-    if (isNew) {
-      // 성공 처리(목록 캐시 · 알림 · 값 보관)는 보관소가 응답을 받을 때 — 이 패널이 그사이 사라져도 한다
-      const r = await call(() =>
-        vault.issue(NEW_TARGET, 'create', (signal) => api.call('iamCreateUser', { body: createBody(form), signal }), (res) => {
-          if (!res.ok) return null;
-          const { user: nu, tempPassword } = res.data;
-          // 새 계정을 목록 캐시에 바로 넣는다 — 다시 읽기 전에도 선택이 새 계정에 고정된다(TP109-08)
-          qc.setQueryData<UserItem[]>(USERS_QUERY_KEY, (old) => (old && !old.some((u) => u.id === nu.id) ? [...old, nu] : old));
-          refresh();
-          toast(`${nu.name}(${nu.id}) 계정을 만들었습니다 · 감사 로그에 기록`, 'success');
-          return { user: nu, tempPassword };
-        }),
-      );
-      // 보관소가 폐기된 뒤(떠남 · 세션 종료)의 결과는 실패로 알리지 않는다
-      if (alive.current && vault.live && !r?.ok) fail(r, 'create');
+    setNoConf(false);
+    if (!isNew) {
+      const prev = user!;
+      if (!self && prev.roles.includes('admin') && !form.roles.includes('admin') && adminCount(users) <= 1) return toast(LAST_ADMIN_ROLE, 'danger');
+      const { patch, conflict } = editPatch(base, form, prev, self);
+      if (conflict) return toast(formatMessage('error.conflict.state', { action: '저장' }), 'danger');
+      if (!Object.keys(patch).length) return toast('바뀐 내용이 없습니다', 'info');
+    }
+    if (!approved) {
+      lastImp.current = null;
+      if (needsImpact(user, form, self)) {
+        const r = await call(() => orgApi.roleImpact(api, impactBody(user, form)));
+        if (!alive.current) return;
+        if (!r?.ok) return fail(r, isNew ? 'create' : 'save');
+        const imp = r.data;
+        lastImp.current = imp;
+        if (imp.gate === 'confirm' && imp.confirmers === 0) return setNoConf(true);
+        if (showImpact(user, form, imp)) {
+          setPreview({ imp, why: '', bad: false });
+          focusNext.current = impactWhy(imp) ? '#pv-why' : '#pv-yes';
+          return;
+        }
+      }
+    }
+    return isNew ? create() : update();
+  };
+  /** 띠의 [이대로 저장] — 사유가 필요한데 비었으면 칸을 빨갛게 + 포커스(목업 704줄) */
+  const onYes = () => {
+    if (!preview) return;
+    if (impactWhy(preview.imp) && !preview.why.trim()) {
+      setPreview({ ...preview, bad: true });
+      focusNext.current = '#pv-why';
       return;
     }
+    setPreview(null);
+    void onSave(true);
+  };
+
+  const create = async () => {
+    // 성공 처리(목록 캐시 · 알림 · 값 보관)는 보관소가 응답을 받을 때 — 이 패널이 그사이 사라져도 한다
+    const r = await call(() =>
+      vault.issue(NEW_TARGET, 'create', (signal) => api.call('iamCreateUser', { body: createBody(form), signal }), (res) => {
+        if (!res.ok) return null;
+        const { user: nu, tempPassword, adminRequest } = res.data as typeof res.data & { user: UserItem; adminRequest?: PendingAdminRequest | null };
+        // 새 계정을 목록 캐시에 바로 넣는다 — 다시 읽기 전에도 선택이 새 계정에 고정된다(TP109-08)
+        qc.setQueryData<UserItem[]>(USERS_QUERY_KEY, (old) => (old && !old.some((u) => u.id === nu.id) ? [...old, nu] : old));
+        refresh();
+        toast(`${nu.name}(${nu.id}) 계정을 만들었습니다 · 감사 로그에 기록`, 'success');
+        if (adminRequest) pendingNote(nu.name, nu);
+        return { user: nu, tempPassword };
+      }),
+    );
+    // 보관소가 폐기된 뒤(떠남 · 세션 종료)의 결과는 실패로 알리지 않는다
+    if (alive.current && vault.live && !r?.ok) fail(r, 'create');
+  };
+
+  const update = async () => {
     const prev = user!;
-    if (!self && prev.roles.includes('admin') && !form.roles.includes('admin') && adminCount(users) <= 1) return toast(LAST_ADMIN_ROLE, 'danger');
-    const { patch, conflict } = editPatch(base, form, prev, self);
-    if (conflict) return toast(formatMessage('error.conflict.state', { action: '저장' }), 'danger');
-    if (!Object.keys(patch).length) return toast('바뀐 내용이 없습니다', 'info');
+    const { patch } = editPatch(base, form, prev, self);
     const r = await call(() => api.call('iamUpdateUser', { path: { id: prev.id }, body: patch }));
     if (!alive.current) return;
     if (!r?.ok) return fail(r, 'save');
-    const saved = formOf(r.data.user);
+    const data = r.data as typeof r.data & { user: UserItem; adminRequest?: PendingAdminRequest | null };
+    const saved = formOf(data.user);
     setBase(saved);
     setForm(saved);
     setAllAck(false);
     refresh();
-    if (!r.data.changed) toast('바뀐 내용이 없습니다', 'info');
-    else toast(`${r.data.user.name} 정보를 저장했습니다 · 감사 로그에 기록`, 'success');
+    if (data.adminRequest) pendingNote(data.user.name, data.user);
+    if (!data.changed) {
+      if (!data.adminRequest) toast('바뀐 내용이 없습니다', 'info');
+    } else toast(`${r.data.user.name} 정보를 저장했습니다 · 감사 로그에 기록`, 'success');
     onSaved();
   };
 
@@ -217,17 +318,27 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     refresh();
     toast(kind === 'unlock' ? `${u.name} 계정 잠금을 풀었습니다` : `${u.name} 계정을 다시 사용합니다`, 'success');
   };
-  const openStop = () => {
+  /**
+   * 사용 중지 확인 띠 — 목업 714줄: 다른 처리자가 없는 결재가 있으면 그 건수(myQueueOf)를 함께 알린다.
+   * 건수는 ‘역할을 모두 뺐을 때의 영향’(orgGetRoleImpact roles [])의 orphanDocs — 못 읽으면 그 줄 없이 연다
+   */
+  const openStop = async () => {
     const u = user!;
     if (u.roles.includes('admin') && adminCount(users) <= 1) return toast(LAST_ADMIN_STOP, 'danger');
-    setAsk({ why: '', err: '' });
+    let mine = 0;
+    if (u.roles.length && u.systems.length) {
+      const r = await call(() => orgApi.roleImpact(api, { userId: u.id, roles: [], systems: [...u.systems] }));
+      if (!alive.current) return;
+      if (r?.ok) mine = r.data.orphanDocs.length;
+    }
+    setAsk({ why: '', err: '', mine });
     focusNext.current = '#ua-why';
   };
   const confirmStop = async () => {
     const u = user!;
     const why = ask?.why.trim() ?? '';
     if (!why) {
-      setAsk({ why: ask?.why ?? '', err: '사유를 입력하세요' });
+      setAsk({ why: ask?.why ?? '', err: '사유를 입력하세요', mine: ask?.mine ?? 0 });
       focusNext.current = '#ua-why';
       return;
     }
@@ -274,6 +385,13 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const dflt = kind === 'in' ? '기관 전체' : '담당 시스템만';
   const other = kind === 'in' ? '담당 시스템만' : '기관 전체';
   const sumKeys = Object.keys(P);
+  // 사업 선택지 — 끝나지 않은 사업 + 지금 연결된 사업(목업 620줄)
+  const projOpts = projectChoices(projectsQ.data ?? [], base.project);
+  const curProjGone = !!form.project && !projOpts.some((p) => p.id === form.project);
+  // 담당 시스템 선택지 — 받은 목록 + 지금 값 + 사업 대상 시스템(사업을 고르면 그 시스템이 칸에 있어야 한다)
+  const sysOpts = [ALL_SYSTEMS, ...[...new Set([...systems, ...form.systems, ...(projectsQ.data ?? []).flatMap((p) => p.systems)])].filter((c) => c !== ALL_SYSTEMS).sort()];
+  const pendingText = user ? pendingBanner(user, reqsQ.data) : null;
+  const whyLabel = preview ? impactWhy(preview.imp) : null;
 
   let head: ReactNode;
   if (isNew) {
@@ -311,7 +429,65 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
             </div>
           </div>
         )}
+        {!isNew && <ProfileRequestBanner user={user} self={self} reqs={reqsQ.data} />}
         <div className="usum" id="uf-sum" role="alert">
+          {noConf && (
+            <div className="banner danger u-mb-12" id="uf-noconf">
+              <i data-ic="err">
+                <Icon name="err" size={14} />
+              </i>
+              <div className="caption">
+                <b>{NO_CONFIRMER_HEAD}</b> — {NO_CONFIRMER_BODY}
+              </div>
+            </div>
+          )}
+          {preview && (
+            <div className="banner info u-mb-8" id="uf-preview">
+              <i data-ic="info">
+                <Icon name="info" size={14} />
+              </i>
+              <div className="grow caption">
+                <b>저장하면 이렇게 바뀝니다</b>
+                {impactLines(preview.imp, areaName).map((l) => (
+                  <div key={`${l.head ?? ''}${l.text}`} className={`u-mt-4${l.warn ? ' u-warning' : ''}`}>
+                    {l.head && <b>{l.head}</b>}
+                    {l.text}
+                    {l.tail && (
+                      <>
+                        {' · '}
+                        <b>{l.tail}</b>
+                      </>
+                    )}
+                  </div>
+                ))}
+                {whyLabel && (
+                  <>
+                    <label className="u-mt-4" htmlFor="pv-why">
+                      {whyLabel} <b>*</b>
+                    </label>
+                    <input
+                      className="input"
+                      id="pv-why"
+                      placeholder="예: 2단계 사업 DA · 소규모 기관 — DA 1명"
+                      aria-required="true"
+                      aria-invalid={preview.bad || undefined}
+                      value={preview.why}
+                      onChange={(e) => setPreview({ ...preview, why: e.target.value, bad: false })}
+                    />
+                  </>
+                )}
+                <div className="flex u-mt-8">
+                  <button className="btn sm" id="pv-no" type="button" onClick={() => setPreview(null)}>
+                    취소
+                  </button>
+                  <span className="grow" />
+                  <button className="btn sm primary" id="pv-yes" type="button" disabled={busy} onClick={onYes}>
+                    이대로 저장
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {sumKeys.length > 0 && (
             <div className="banner danger u-mb-12">
               <i data-ic="warn">
@@ -410,6 +586,31 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
             <div className="hint">내부 직원이 외주 사업을 맡아도 소속은 내부</div>
           </div>
           <div className="ufield">
+            <label htmlFor="uf-proj">사업</label>
+            <select
+              className="input"
+              id="uf-proj"
+              value={form.project}
+              aria-invalid={P.project ? true : undefined}
+              {...(lock ? lockProps : P.project ? { 'aria-describedby': 'ue-project' } : {})}
+              onChange={(e) => {
+                const p = projOpts.find((x) => x.id === e.target.value) ?? null;
+                setForm((f) => applyProject(f, p, isNew));
+              }}
+            >
+              <option value="">— 없음</option>
+              {projOpts.map((p) => (
+                <option value={p.id} key={p.id}>
+                  {p.name} (~{p.to})
+                </option>
+              ))}
+              {curProjGone && <option value={form.project}>{form.project}</option>}
+            </select>
+            {err('project')}
+          </div>
+        </div>
+        <div className="urow2">
+          <div className="ufield">
             <label htmlFor="uf-until">
               사용 기한 {kind !== 'in' && <b>*</b>}
             </label>
@@ -424,29 +625,39 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
             />
             {err('until')}
           </div>
-        </div>
-        <div className="ufield">
-          <span className="u-label">조회 범위</span>
-          <div className="caption" id="uf-scope-t">
-            <b>{form.scx ? other : dflt}</b> {form.scx ? <span className="badge b-warning">예외</span> : <span className="faint">— {ACCT_KIND[kind]} 기본</span>}
+          <div className="ufield">
+            <span className="u-label">조회 범위</span>
+            <div className="caption" id="uf-scope-t">
+              <b>{form.scx ? other : dflt}</b> {form.scx ? <span className="badge b-warning">예외</span> : <span className="faint">— {ACCT_KIND[kind]} 기본</span>}
+            </div>
+            <label className="flex caption">
+              <input type="checkbox" id="uf-scx" checked={form.scx} {...lockProps} onChange={(e) => set('scx', e.target.checked)} /> <span>예외: {other} 조회</span>
+            </label>
+            {form.scx && (
+              <input
+                className="input u-mt-4"
+                id="uf-scwhy"
+                placeholder="예외 사유"
+                aria-label="조회 범위 예외 사유"
+                value={form.scwhy}
+                aria-invalid={P.scwhy ? true : undefined}
+                {...(lock ? lockProps : P.scwhy ? { 'aria-describedby': 'ue-scwhy' } : {})}
+                onChange={(e) => set('scwhy', e.target.value)}
+              />
+            )}
+            {err('scwhy')}
           </div>
-          <label className="flex caption">
-            <input type="checkbox" id="uf-scx" checked={form.scx} {...lockProps} onChange={(e) => set('scx', e.target.checked)} /> <span>예외: {other} 조회</span>
-          </label>
-          {form.scx && (
-            <input
-              className="input u-mt-4"
-              id="uf-scwhy"
-              placeholder="예외 사유"
-              aria-label="조회 범위 예외 사유"
-              value={form.scwhy}
-              aria-invalid={P.scwhy ? true : undefined}
-              {...(lock ? lockProps : P.scwhy ? { 'aria-describedby': 'ue-scwhy' } : {})}
-              onChange={(e) => set('scwhy', e.target.value)}
-            />
-          )}
-          {err('scwhy')}
         </div>
+        {pendingText && (
+          <div className="banner info u-mt-4" id="uf-pending">
+            <i data-ic="info">
+              <Icon name="info" size={14} />
+            </i>
+            <div className="caption">
+              <b>역할 확인 대기</b> — {pendingText} · 기관 담당자가 확인하면 적용됩니다
+            </div>
+          </div>
+        )}
         <div className="section-t">
           역할 <span className="caption muted">여러 개 선택 가능 · DA · 기관 담당자 · Admin · 감리를 새로 주면 기관 담당자 확인</span>
         </div>
@@ -468,7 +679,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
         {err('roles')}
         <div className="section-t">담당 시스템</div>
         <div className="flex u-wrap usys" role="group" aria-label="담당 시스템" aria-describedby="ue-systems">
-          {systems.map((c) => (
+          {sysOpts.map((c) => (
             <label className="flex caption" key={c}>
               <input type="checkbox" data-sys={c} checked={form.systems.includes(c)} {...lockProps} onChange={(e) => toggleSys(c, e.target.checked)} /> {c}
             </label>
@@ -531,7 +742,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
                   다시 사용
                 </button>
               ) : (
-                <button className="btn sm" id="ua-stop" type="button" disabled={busy} onClick={openStop}>
+                <button className="btn sm" id="ua-stop" type="button" disabled={busy} onClick={() => void openStop()}>
                   사용 중지
                 </button>
               )}
@@ -543,7 +754,14 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
                     <Icon name="warn" size={14} />
                   </i>
                   <div className="grow">
-                    <b>{user.name} 계정 사용 중지</b> — 로그인이 막히고, 이력은 그대로 남습니다. 열려 있는 세션은 바로 끝납니다.
+                    <b>{user.name} 계정 사용 중지</b> — 로그인이 막히고, 이력은 그대로 남습니다.
+                    {ask.mine > 0 && (
+                      <>
+                        {` 지금 이 사람의 역할로 처리할 결재가 ${ask.mine}건 있습니다 — `}
+                        <b>자동으로 넘어가지 않으니</b> 중지 전에 처리하거나 결재선의 담당자를 바꾸세요.
+                      </>
+                    )}{' '}
+                    열려 있는 세션은 바로 끝납니다.
                     <div className="field u-mt-8">
                       <label htmlFor="ua-why">사유 *</label>
                       <input
@@ -552,7 +770,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
                         placeholder="예: 퇴사 · 전출 · 휴직"
                         aria-describedby="ua-whyerr"
                         value={ask.why}
-                        onChange={(e) => setAsk({ why: e.target.value, err: ask.err })}
+                        onChange={(e) => setAsk({ ...ask, why: e.target.value })}
                       />
                       <div className="err u-fs-12 u-danger" id="ua-whyerr" role="alert">
                         {ask.err}

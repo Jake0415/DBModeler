@@ -35,10 +35,12 @@ function failText(r: Fail, head: string): string {
   return failureSentence(head);
 }
 
-function useProjects() {
+/** 사업 목록(기관 탭 사업 표 · 사용자 양식의 사업 고르기가 같은 캐시를 쓴다 — T-P4-104) */
+export function useProjects(enabled = true) {
   const api = useApi();
   return useQuery<Project[], Fail>({
     queryKey: PROJECTS_KEY,
+    enabled,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {

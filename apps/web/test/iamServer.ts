@@ -2,6 +2,22 @@
 // 성공한 쓰기는 목록에도 반영한다(화면이 목록을 다시 읽으면 바뀐 값이 보이게). 보낸 요청(본문 포함)을 남긴다.
 import type { Me, UserItem } from '@neodb/api-client';
 import type { Responder } from './render';
+import type { AdminRequest, Project, RoleImpact } from '../src/pages/settings/org/orgApi';
+
+/** 영향 보기 기본 응답 — 바뀌는 것 없음 · 바로 적용(gate ok) · 확인할 사람 1명 */
+export const noImpact = (o: Partial<RoleImpact> = {}): RoleImpact => ({
+  activeOwners: 1,
+  confirm: null,
+  confirmers: 1,
+  gate: 'ok',
+  lostDocs: [],
+  minus: [],
+  orphanDocs: [],
+  plus: [],
+  risky: null,
+  systems: null,
+  ...o,
+});
 
 export type Canned = { status: number; body?: unknown } | 'network';
 
@@ -16,6 +32,12 @@ export interface FakeIam {
   /** 임시 비밀번호(등록 · 초기화가 돌려줄 값) */
   temp: string;
   sent: Array<{ url: string; method: string; body: unknown }>;
+  /** 사업 목록(orgListProjects) */
+  projects: Project[];
+  /** 대기 중인 관리 변경 확인 요청(orgListAdminRequests) */
+  requests: AdminRequest[];
+  /** 영향 보기 응답(orgGetRoleImpact) — 정하지 않으면 noImpact(). 키 impact로 차례 응답도 줄 수 있다 */
+  impact: RoleImpact | null;
 }
 
 const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
@@ -28,6 +50,9 @@ export function fakeIam(me: Me | null, users: UserItem[]): FakeIam {
     queue: {},
     temp: 'Tmp#9xQ2vL7p',
     sent: [],
+    projects: [],
+    requests: [],
+    impact: null,
     responder: (url, init) => {
       const method = init.method ?? 'GET';
       const body = json(init);
@@ -67,6 +92,20 @@ export function fakeIam(me: Me | null, users: UserItem[]): FakeIam {
         delete (nu as Partial<Record<string, unknown>>).viewOnly;
         f.users.push(nu);
         return { status: 201, body: { user: nu, tempPassword: f.temp } };
+      }
+      if (path === '/api/v1/role-impact' && method === 'POST') return take('impact') ?? { status: 200, body: f.impact ?? noImpact() };
+      if (path === '/api/v1/projects' && method === 'GET') return take('projects') ?? { status: 200, body: { items: f.projects, nextCursor: null } };
+      if (path === '/api/v1/admin-requests' && method === 'GET') return take('requests') ?? { status: 200, body: { items: f.requests, nextCursor: null, waitMine: 0 } };
+      const ar = /^\/api\/v1\/admin-requests\/([^/]+)\/(confirm|reject)$/.exec(path);
+      if (ar && method === 'POST') {
+        const r = take(ar[2]!);
+        if (r) return r;
+        const q = f.requests.find((x) => x.id === ar[1]);
+        if (!q) return { status: 404, body: { code: 'NOT_FOUND', message: '요청을 처리하지 않았습니다. 찾는 대상이 없습니다' } };
+        f.requests = f.requests.filter((x) => x !== q);
+        const ok = ar[2] === 'confirm';
+        if (ok && q.kind === 'profile' && q.target) Object.assign(f.users.find((x) => x.id === q.target)!, q.after);
+        return { status: 200, body: { applied: ok, request: { ...q, status: ok ? 'ok' : 'no' } } };
       }
       const m = /^\/api\/v1\/users\/([^/]+)(?:\/(password-reset|resume|stop|unlock))?$/.exec(path);
       if (m) {

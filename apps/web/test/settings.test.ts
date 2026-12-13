@@ -51,6 +51,11 @@ function open(path: string, who = 'tadm', setup?: (f: FakeIam) => void) {
 }
 const listed = () => [...document.querySelectorAll('#u-rows tr[data-u]')].map((r) => r.getAttribute('data-u'));
 const panelTitle = () => $('#pn-acct h2')?.textContent;
+/** 저장 전 영향 띠(T-P4-104)의 [이대로 저장] */
+const clickThrough = async () => {
+  await waitFor(() => expect($('#pv-yes')).not.toBeNull());
+  fireEvent.click($('#pv-yes')!);
+};
 
 describe('설정 진입 가드 — F-190 · settings.html 204줄', () => {
   for (const who of ['tview', 'tmod', 'tmodin', 'tda', 'tda2', 'town', 'town2', 'taud', 'tbiz', 'tmulti', 'texp']) {
@@ -94,7 +99,7 @@ describe('목록 — settings.html 129 ~ 146 · 574 ~ 581줄', () => {
   it('[BH-settings-082][BH-settings-083][BH-settings-084] 찾기 · 상태 칩 → ‘N명 중 M명’ + 거름 칩 · 모두 지우기 · 맞는 사람 없음', async () => {
     open('/settings');
     await waitFor(() => expect(listed()).toHaveLength(5));
-    expect(screen.queryByRole('button', { name: '확인 대기' })).toBeNull();
+    expect([...document.querySelectorAll('#u-st button')].map((b) => b.textContent)).toEqual(['전체', '사용', '중지', '잠김', '7일 안 만료', '확인 대기']);
     fireEvent.click(screen.getByRole('button', { name: '잠김' }));
     expect(listed()).toEqual(['tlock']);
     expect($('#u-count')!.textContent).toContain('5명 중 1명');
@@ -310,6 +315,7 @@ describe('수정 — settings.html 646 ~ 713줄', () => {
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
     fireEvent.click($('#pn-acct input[data-role="da"]')!);
     fireEvent.click(screen.getByRole('button', { name: '시험 모델러(외주) 저장' }));
+    await clickThrough();
     await waitFor(() => expect(toastText()).toContain('마지막 Admin의 Admin 역할은 뺄 수 없습니다 — 다른 사용자에게 먼저 주세요'));
     expect($('.toasts .toast')!.getAttribute('role')).toBe('alert');
   });
@@ -407,6 +413,7 @@ describe('계정 관리 — settings.html 654 ~ 660 · 717 ~ 725줄', () => {
     const { f } = open('/settings?user=tmod');
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
     fireEvent.click(screen.getByRole('button', { name: '사용 중지' }));
+    await waitFor(() => expect($('#ua-why')).not.toBeNull()); // 영향 보기(결재 n건)를 읽은 뒤 띠가 열린다
     const band = $('#ua-ask')!;
     expect(band.textContent).toContain('시험 모델러(외주) 계정 사용 중지 — 로그인이 막히고, 이력은 그대로 남습니다. 열려 있는 세션은 바로 끝납니다.');
     expect(document.activeElement).toBe($('#ua-why'));
@@ -426,6 +433,7 @@ describe('계정 관리 — settings.html 654 ~ 660 · 717 ~ 725줄', () => {
     });
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
     fireEvent.click(screen.getByRole('button', { name: '사용 중지' }));
+    await waitFor(() => expect($('#ua-why')).not.toBeNull()); // 영향 보기(결재 n건)를 읽은 뒤 띠가 열린다
     type($('#ua-why'), '전출');
     fireEvent.click($('#ua-yes')!);
     await waitFor(() => expect(toastText()).toContain('마지막 Admin은 중지할 수 없습니다'));
@@ -601,6 +609,7 @@ describe('수정 1 — TP109-05 마지막 Admin(실제 조건)', () => {
     fireEvent.click($('#pn-acct input[data-role="admin"]')!);
     fireEvent.click($('#pn-acct input[data-role="da"]')!);
     fireEvent.click(screen.getByRole('button', { name: '둘째 Admin 저장' }));
+    await clickThrough();
     await waitFor(() => expect(toastText()).toContain('마지막 Admin의 Admin 역할은 뺄 수 없습니다 — 다른 사용자에게 먼저 주세요'));
     expect(sentOf(f, 'PATCH', '/api/v1/users/tadm2')).toHaveLength(1);
     expect(f.users[1]!.roles).toEqual(['admin']);
@@ -626,6 +635,7 @@ describe('수정 1 — TP109-05 마지막 Admin(실제 조건)', () => {
     await waitFor(() => expect(panelTitle()).toBe('둘째 Admin'));
     f.users[0]!.roles = [];
     fireEvent.click(screen.getByRole('button', { name: '사용 중지' }));
+    await waitFor(() => expect($('#ua-why')).not.toBeNull()); // 영향 보기(결재 n건)를 읽은 뒤 띠가 열린다
     type($('#ua-why'), '전출');
     fireEvent.click($('#ua-yes')!);
     await waitFor(() => expect(toastText()).toContain('마지막 Admin은 중지할 수 없습니다'));
