@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { expect, type Download, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
-import { W, M, chip, getRows, rowAt, seedWords, step, toReview, type Seed } from '../fixtures/dict-batch-data';
+import { W, M, chip, getRows, readyBatch, rowAt, seedWords, step, toReview, type Seed } from '../fixtures/dict-batch-data';
 import { WORD_HEAD, TERM_HEAD, headerOf, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
 import { acct, apiLogin, ok, requestDict, toastWith } from '../fixtures/p3cov-data';
@@ -434,4 +434,78 @@ test('[BH-excel-import-085] 행 상세 · 검수 기준 오류의 ‘기준 보�
   const sec = page.locator('#sec-naming');
   await expect(sec).toHaveClass(/\bhl\b/);
   await expect(sec).toBeInViewport();
+});
+
+/* ───────────── 항목 ID 단추 · 결재 재검사 막힘(T-P4-002b 수정 1 — TP4002b-04) ───────────── */
+
+test('[BH-excel-import-087] 행 상세 · X-DUPID — [ID 지우고 새 항목으로] → 항목 ID를 지우고 새 항목으로 다시 판정, 토스트 ‘{행}행을 새 항목으로 바꿨습니다 — {판정}’, 짝 행은 같은 ID 겹침이 풀린다', async ({ page, accountAuth, baseURL }) => {
+  // 편집용 내려받기(서명된 항목 ID) → 한 행을 복사해 이름 · 약어만 바꾼다(행 복사 — 같은 항목 ID 두 행)
+  const c = await apiLogin(baseURL!, 'tmodin');
+  const ex = await c.post('/api/v1/dict-exports', { data: { kind: 'word', scope: 'org' } });
+  expect(ex.status(), ex.ok() ? '' : await ex.text()).toBe(200);
+  const sheet = (await readXlsx(await ex.body()))['단어']!;
+  const head = sheet[0]!;
+  const [nameCol, abbrCol] = headerOf('word', ['name', 'abbr']).map((l) => head.indexOf(l));
+  const orig = sheet.find((r) => r[nameCol!] === W.same.name)!;
+  const copy = [...orig];
+  copy[nameCol!] = `${M}복사새`;
+  copy[abbrCol!] = 'ZQCPN';
+  const b = await readyBatch(c, 'word', '행복사.xlsx', await smallXlsx(head, [orig, copy]));
+  expect(b.counts?.err, JSON.stringify(b.counts)).toBe(2);
+  await login(page, accountAuth, 'tmodin');
+  await page.goto(`/excel-import?resume=${b.id}`);
+  await expect(badge(page, 3)).toHaveText('오류');
+  await rowAt(page, 3).click();
+  const pn = page.locator('#pn-row');
+  const btn = pn.locator('#as-new');
+  await expect(btn).toHaveText('ID 지우고 새 항목으로');
+  await btn.click();
+  await expect(toastWith(page, /^3행을 새 항목으로 바꿨습니다 — 통과 · 신규/)).toBeVisible();
+  await expect(badge(page, 3)).toHaveText('신규');
+  // 짝 행(원본 — 사전과 같은 값)은 같은 ID 겹침이 풀려 ‘동일’
+  await expect(badge(page, 2)).toHaveText('동일');
+  // 새 항목 의도는 저장된다 — 다시 열어도 항목 ID 없음 · 신규
+  const rows = await getRows(c, b.id);
+  await c.dispose();
+  expect(rows.find((r) => r.r === 3)).toMatchObject({ itemId: null, st: 'new' });
+  await page.reload();
+  await expect(badge(page, 3)).toHaveText('신규');
+});
+
+test('[BH-excel-import-088] 행 상세 · X-NAMEDUP(사전에 같은 이름) — [기존 항목({ID}) 변경으로] → 그 항목 변경으로 다시 판정, 토스트 ‘{행}행을 기존 항목 변경으로 바꿨습니다 — {판정}’', async ({ page, accountAuth }) => {
+  await login(page, accountAuth, 'tmodin');
+  await toReview(page, '단어', '같은이름.xlsx', await smallXlsx(headerOf('word', ['name', 'abbr', 'eng', 'desc']), [[W.same.name, 'ZQSMX', 'same name', '파일의 새 설명']]));
+  await expect(badge(page, 2)).toHaveText('오류');
+  await expect(why(page, 2)).toContainText(`같은 이름이 사전에 있음(${seed.found.same.id})`);
+  await rowAt(page, 2).click();
+  const btn = page.locator('#pn-row #as-chg');
+  await expect(btn).toHaveText(`기존 항목(${seed.found.same.id}) 변경으로`);
+  await btn.click();
+  await expect(toastWith(page, /^2행을 기존 항목 변경으로 바꿨습니다 — 통과 · 변경/)).toBeVisible();
+  await expect(badge(page, 2)).toHaveText('변경');
+});
+
+test('[BH-excel-import-123] 신청 — 결재 재검사에서 막힐 항목이 있으면 신청하지 않고 그 행을 오류로 돌려 5단계 오류 필터로 열고 토스트, 한 행을 고치면 짝 행도 다시 판정돼 바로 신청된다', async ({ page, accountAuth, baseURL }) => {
+  await login(page, accountAuth, 'tmodin');
+  const id = await toReview(page, '단어', '재검사.xlsx', await smallXlsx(headerOf('word', ['name', 'abbr', 'eng', 'desc']), [[`${M}재검가`, 'ZQRCK', 'recheck a', ''], [`${M}재검나`, 'ZQRCK', 'recheck b', '']]));
+  await expect(badge(page, 2)).toHaveText('신규');
+  await expect(badge(page, 3)).toHaveText('신규');
+  await page.locator('#next').click();
+  await expect(step(page)).toContainText('신청');
+  await page.locator('#why6').fill('재검사 막힘 확인');
+  if (await page.locator('#ack6').isVisible()) await page.locator('#ack6').check();
+  await expect(page.locator('#next')).toHaveText('2건 신청');
+  await page.locator('#next').click();
+  await expect(toastWith(page, /^결재 재검사에서 막힐 항목이 2건 있습니다 — /)).toBeVisible({ timeout: 30_000 });
+  await expect(step(page)).toContainText('결과 검토');
+  await expect(chip(page, 'err')).toHaveAttribute('aria-pressed', 'true');
+  await expect(badge(page, 2)).toHaveText('오류');
+  await expect(badge(page, 3)).toHaveText('오류');
+  await expect(why(page, 2)).toContainText('약어 ZQRCK');
+  // 한 행의 약어를 고치면 짝 행도 함께 다시 판정 — 둘 다 신규
+  await fixCell(page, 3, 'abbr', 'ZQRCL');
+  const c = await apiLogin(baseURL!, 'tmodin');
+  await expect.poll(async () => (await getRows(c, id)).map((r) => r.st), { timeout: 15_000 }).toEqual(['new', 'new']);
+  await c.dispose();
+  await submit6(page, 2, '고친 뒤 신청');
 });

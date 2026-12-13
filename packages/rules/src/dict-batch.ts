@@ -226,7 +226,28 @@ export interface DictRowInput {
   pick?: number | null;
   /** 파일 규칙(X-ZERO · X-DUPID) — 그 칸을 고칠 때까지 남는다 */
   fileRule?: { rule: string; bad: string; why: string } | null;
+  /**
+   * 고치기 전 저장 값(칸 고치기 재판정 때만 — TP4002b-03 · F-1351 · D-131 ①). 도메인 행의 영문약어명이 앞 값 그대로이고 그 값이 앞 값으로
+   * 자동 계산한 약어(dictDomainAbbr — 분류 단어 약어 + 끝)와 같으면 자동 약어로 보고 바뀐 분류 · 타입 · 길이로 처음부터 다시 짓는다(분류 단어가 없으면 짓지 않는다).
+   * 사람이 넣은 약어(자동 값과 다름)는 앞부분을 지키고 끝만 바꾼다. 자동 값과 똑같이 넣은 약어는 구분할 수 없어 자동 약어로 본다.
+   */
+  prev?: DictRowValuesR | null;
+  /**
+   * 같이 신청하는 다른 행의 검사 항목(dictRowItem — TP4002b-01 · BH-excel-import-123). 결재 재검사에서 막힌 행을 다시 판정할 때만 넘긴다 —
+   * 결재 재검사(checkItems)처럼 이 행들과의 겹침(약어 · 이름)도 막음으로 본다. 없으면 행 하나만 본다(파일 안 같은 이름은 classifyDictRows가 따로).
+   */
+  peers?: readonly CheckItemP[];
 }
+
+/**
+ * 새 항목으로 바꾼 행(TP4002b-02 · BH-excel-import-087 ‘ID 지우고 새 항목으로’) — 항목 ID가 없고 보정 기록(fixed)에 지운 파일 ID(id 칸)가 남은 행.
+ * 이 행은 이름 + 약어로 사전 항목과 다시 짝짓지 않는다(지운 ID를 되붙이지 않는다). fixed.id = '' 은 파일에 ID가 없던 행에 기존 항목 ID를 붙인 것(088).
+ */
+export const dictRowNewItem = (itemId: string | null | undefined, fixed: unknown): boolean => {
+  if (itemId) return false;
+  const id = fixed && typeof fixed === 'object' ? (fixed as Record<string, unknown>).id : undefined;
+  return typeof id === 'string' && id !== '';
+};
 export interface DictCodeMeta {
   /** 사전에 있는 코드면 ID */
   id: string | null;
@@ -302,6 +323,9 @@ const SAME_NAME_RE = /^같은 이름이 사전에 있음\((.+)\) — 변경으�
 
 const NOT_BLOCK = /승인 전 단어|구성 단어 미승인/;
 const gridF = (kind: DictBatchKindR, f: string | undefined): string | null => (!f ? null : kind === 'term' && f === 'abbr' ? 'name' : f);
+
+/** 행 값 → 결재 검사 항목(재검사 짝 peers용 — rowItem과 같은 모양, 항목 ID는 넣지 않는다) */
+export const dictRowItem = (kind: DictBatchKindR, v: DictRowValuesR, parts: string[] | null = null): CheckItemP => rowItem(kind, v, null, parts);
 
 /** 행 값 → 결재 검사 항목(목업 rowItem) */
 function rowItem(kind: DictBatchKindR, v: DictRowValuesR, cur: DictRowCurrent | null, parts: string[] | null): CheckItemP {
@@ -418,6 +442,9 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
   if (kind === 'domain') {
     values.name = rowDomainName(values, cur?.values.name, ctx.policy);
+    const prev = input.prev;
+    // 앞 값의 자동 계산 약어(TP4002b-03) — 바뀐 분류 단어로 처음부터 다시 짓는다
+    if (prev && (values.abbr ?? '').trim() && (values.abbr ?? '') === (prev.abbr ?? '') && (prev.abbr ?? '') === rowDomainAbbr({ ...prev, name: rowDomainName(prev, cur?.values.name, ctx.policy), abbr: '' }, cur, ctx.dict)) values.abbr = '';
     values.abbr = rowDomainAbbr(values, cur, ctx.dict);
   }
   const name = (values.name ?? '').trim();
@@ -480,7 +507,7 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     }
   }
 
-  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, batch: [], ...(cur ? { self: cur.id } : {}) });
+  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, batch: input.peers ?? [], ...(cur ? { self: cur.id } : {}) });
   const blocks = probs.filter((p) => p.lvl === 'block' && !NOT_BLOCK.test(p.msg));
   // 같은 항목 ID를 다른 신청이 고치는 중(수정 예약) — 결재 때 예약 충돌로 막히는 대신 보류(목업 rejudge 371 · 07 E2). 다른 막는 문제가 있으면 오류에 함께
   const ed = cur ? ctx.edits?.[cur.id] : undefined;

@@ -8,6 +8,7 @@ import { schema } from '@neodb/db';
 import { DICT_BATCH_DESC_APPEND, dictBatchRecheckToast, type Role } from '@neodb/domain';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runDictBatch } from '../../../worker/src/jobs/dict-batch.js';
+import { dictRowSig } from '../../../worker/src/jobs/dict-batch-judge.js';
 import { PW, addUser, appUrl, startApi, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -174,6 +175,110 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     expect(await rev(id)).toBe(r0 + 1);
     const b = (await req('GET', `/dict-batches/${id}`, 'tmod')).body.batch as { status: string; counts: { err: number; new: number } };
     expect(b).toMatchObject({ status: 'ready', counts: { err: 2, new: 1 } });
+  });
+
+  /* ---------- 수정 1(TP4002b-01 ~ 03) ---------- */
+
+  const submitNow = async (id: string, idem: string) => {
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    expect(plan.status, plan.raw).toBe(200);
+    return req('POST', `/dict-batches/${id}/submit`, 'tmod', { ifMatch: await rev(id), idem, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+  };
+
+  it('[BH-excel-import-123][TP4002b-01] 재검사에서 약어가 겹쳐 오류로 저장된 두 행 — 한 행의 약어를 고치면 짝 행도 함께 다시 판정(신규)되고 바로 신청된다', async () => {
+    const id = await up('tmod', 'word', ['단어명', '영문약어', '영문명', '단어설명'], [['짝검사가', 'PAIRK', 'pair a', ''], ['짝검사나', 'PAIRK', 'pair b', '']]);
+    const s1 = await submitNow(id, `p1-${id}`);
+    expect(s1.status, s1.raw).toBe(409);
+    expect((await rows(id)).map((r) => [r.st, r.rule])).toEqual([['err', 'W-DUPABBR'], ['err', 'W-DUPABBR']]);
+    const f = await fix(id, [{ n: 2, values: { abbr: 'PAIRL' } }]);
+    expect(f.status, f.raw).toBe(200);
+    // 짝 행(1)도 응답 · 저장에 신규로
+    expect((f.body.rows as Row[]).map((r) => [r.n, r.st]).sort()).toEqual([[1, 'new'], [2, 'new']]);
+    expect((await rows(id)).map((r) => r.st)).toEqual(['new', 'new']);
+    const s2 = await submitNow(id, `p2-${id}`);
+    expect(s2.status, s2.raw).toBe(201);
+  });
+
+  it('[BH-excel-import-123][TP4002b-01] 세 행이 겹쳐 한 행만 고치면 남은 두 행은 오류 그대로 — 신청 준비는 ‘판정 변경’(409 DICT_BATCH_CHANGED)으로 막지 않고 고친 행만 신청', async () => {
+    const id = await up('tmod', 'word', ['단어명', '영문약어', '영문명', '단어설명'], [['삼중가', 'TRIPK', 't a', ''], ['삼중나', 'TRIPK', 't b', ''], ['삼중다', 'TRIPK', 't c', '']]);
+    expect((await submitNow(id, `t1-${id}`)).status).toBe(409);
+    expect((await fix(id, [{ n: 1, values: { abbr: 'TRIPA' } }])).status).toBe(200);
+    expect((await rows(id)).map((r) => r.st)).toEqual(['new', 'err', 'err']);
+    // 남은 둘은 서로 겹쳐 계속 오류(계획의 판정 변경 아님) — 오류 행은 신청에서 빠지고 고친 행만 신청된다
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    expect((plan.body.blocks as string[]).join('\n')).not.toMatch(/판정이 바뀐 행/);
+    const s = await submitNow(id, `t2-${id}`);
+    expect(s.status, s.raw).toBe(201);
+    expect((await rows(id)).map((r) => r.st)).toEqual(['new', 'err', 'err']);
+  });
+
+  it('[BH-excel-import-087][TP4002b-02] X-DUPID 복사 행 ‘ID 지우고 새 항목으로’ — 이름 · 약어가 같아도 지운 ID를 다시 붙이지 않고(다음 판정 · 신청 계획에서도), 짝 행은 X-DUPID가 풀린다', async () => {
+    const sg = (ver: number) => dictRowSig('it-sig-key', { baselineId: 'BL-20261201-0900', itemId: 'W-3', ver });
+    const head = ['단어명', '영문약어', '영문명', '단어설명', '항목 ID', '버전', '기준본', '행 서명'];
+    const id = await up('tmod', 'word', head, [['산출물', 'DLVRBL', 'deliverable', '원본', 'W-3', '1', 'BL-20261201-0900', sg(1)], ['산출물', 'DLVRBL', 'deliverable', '복사', 'W-3', '1', 'BL-20261201-0900', sg(1)]]);
+    expect((await rows(id)).map((r) => [r.st, r.rule, r.itemId])).toEqual([['err', 'X-DUPID', 'W-3'], ['err', 'X-DUPID', 'W-3']]);
+    const f = await fix(id, [{ n: 2, itemId: null }]);
+    expect(f.status, f.raw).toBe(200);
+    const [a, b] = await rows(id);
+    expect(b).toMatchObject({ itemId: null, st: 'err', rule: 'X-NAMEDUP', dupOf: 'W-3' });
+    expect(b!.fixed).toMatchObject({ id: 'W-3' });
+    expect(a).toMatchObject({ itemId: 'W-3' });
+    expect(a!.rule).not.toBe('X-DUPID');
+    // 다른 칸을 고친 다음 판정에서도 ID를 다시 붙이지 않는다
+    expect((await fix(id, [{ n: 2, values: { desc: '복사 고침' } }])).status).toBe(200);
+    expect((await rows(id))[1]).toMatchObject({ itemId: null, rule: 'X-NAMEDUP' });
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    expect(plan.status, plan.raw).toBe(200);
+    expect((plan.body.blocks as string[]).join('\n')).not.toMatch(/판정이 바뀐 행/);
+    // 다시 검증(worker)도 새 항목 의도를 지킨다
+    const rv = await req('POST', `/dict-batches/${id}/revalidate`, 'tmod', { ifMatch: await rev(id), idem: `rv-${id}`, body: {} });
+    expect(rv.status, rv.raw).toBe(202);
+    expect(await work(id)).toBe('ready');
+    expect((await rows(id)).map((r) => [r.itemId, r.rule])).toEqual([['W-3', null], [null, 'X-NAMEDUP']]);
+  });
+
+  it('[BH-excel-import-087][BH-excel-import-088][TP4002b-02] 지운 복사 행에 다시 기존 항목 변경으로(088) — 원본 행도 같은 ID라 둘 다 X-DUPID(신청 준비와 같은 판정), 088 되돌리기(null)는 받는다', async () => {
+    const sg = dictRowSig('it-sig-key', { baselineId: 'BL-20261201-0900', itemId: 'W-3', ver: 1 });
+    const head = ['단어명', '영문약어', '영문명', '단어설명', '항목 ID', '버전', '기준본', '행 서명'];
+    const id = await up('tmod', 'word', head, [['산출물', 'DLVRBL', 'deliverable', '원본', 'W-3', '1', 'BL-20261201-0900', sg], ['산출물', 'DLVRBL', 'deliverable', '복사', 'W-3', '1', 'BL-20261201-0900', sg]]);
+    expect((await fix(id, [{ n: 2, itemId: null }])).status).toBe(200);
+    expect((await rows(id))[1]!.dupOf).toBe('W-3');
+    const again = await fix(id, [{ n: 2, itemId: 'W-3' }]);
+    expect(again.status, again.raw).toBe(200);
+    const now = await rows(id);
+    expect(now.map((r) => [r.itemId, r.rule])).toEqual([['W-3', 'X-DUPID'], ['W-3', 'X-DUPID']]);
+    // 파일 ID로 돌아왔으므로 보정 기록의 id는 지워진다
+    expect(now[1]!.fixed?.id).toBeUndefined();
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    expect((plan.body.blocks as string[]).join('\n')).not.toMatch(/판정이 바뀐 행/);
+    // 다시 X-DUPID라 ‘ID 지우고 새 항목으로’(null)를 받는다
+    expect((await fix(id, [{ n: 2, itemId: null }])).status).toBe(200);
+    expect((await rows(id)).map((r) => [r.itemId, r.rule])).toEqual([['W-3', null], [null, 'X-NAMEDUP']]);
+  });
+
+  it('[BH-excel-import-087][TP4002b-02] X-DUPID가 아닌 일반 행 · 088로 바꾸지 않은 행의 항목 ID는 지울 수 없다(400)', async () => {
+    const sg = dictRowSig('it-sig-key', { baselineId: 'BL-20261201-0900', itemId: 'W-1', ver: 1 });
+    const head = ['단어명', '영문약어', '영문명', '단어설명', '항목 ID', '버전', '기준본', '행 서명'];
+    const id = await up('tmod', 'word', head, [['일반행', 'NRML', 'normal', '', '', '', '', ''], ['고객', 'CUST', 'customer', '고침', 'W-1', '1', 'BL-20261201-0900', sg]]);
+    expect((await rows(id)).map((r) => [r.itemId, r.rule])).toEqual([[null, null], ['W-1', null]]);
+    for (const n of [1, 2]) {
+      const r = await fix(id, [{ n, itemId: null }]);
+      expect(r.status, r.raw).toBe(400);
+      expect(r.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'itemId' });
+    }
+    expect((await rows(id))[1]).toMatchObject({ itemId: 'W-1', fixed: null });
+  });
+
+  it('[BH-excel-import-075][F-1351][TP4002b-03] 도메인 자동 약어 NM_V91 — 분류 단어가 없는 그룹으로 바꾸면 약어를 짓지 않고, 다른 분류면 그 단어로 다시(다시 검증 worker도 같은 값)', async () => {
+    const id = await up('tmod', 'domain', ['도메인 그룹', '데이터 타입', '길이', '설명', '도메인명'], [['명', 'V', '91', '그룹 바꿈', '명V91'], ['명', 'V', '92', '다른 분류', '명V92']]);
+    expect((await rows(id)).map((r) => r.values.abbr)).toEqual(['NM_V91', 'NM_V92']);
+    expect((await fix(id, [{ n: 1, values: { dg: '없는분류' } }, { n: 2, values: { dg: '수량' } }])).status).toBe(200);
+    const api1 = (await rows(id)).map((r) => r.values.abbr ?? '');
+    expect(api1).toEqual(['', 'QTY_V92']);
+    const rv = await req('POST', `/dict-batches/${id}/revalidate`, 'tmod', { ifMatch: await rev(id), idem: `rv-${id}`, body: {} });
+    expect(rv.status, rv.raw).toBe(202);
+    expect(await work(id)).toBe('ready');
+    expect((await rows(id)).map((r) => r.values.abbr ?? '')).toEqual(api1);
   });
 
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {

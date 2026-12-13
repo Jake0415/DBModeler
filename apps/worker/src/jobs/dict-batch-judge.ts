@@ -10,7 +10,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry, type CheckPolicy } from '@neodb/domain';
 import {
-  classifyDictRow, DICT_BATCH_CMP_R, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
+  classifyDictRow, DICT_BATCH_CMP_R, dictRowNewItem, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
   type DictRowJudgement, type DictRowValuesR,
 } from '@neodb/rules';
 
@@ -143,7 +143,8 @@ export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, 
   const values = storedValues(r);
   const itemId = (r.item_id as string | null) ?? null;
   const itemVer = r.item_ver == null ? null : Number(r.item_ver);
-  const e = pairWithIndex(env.index, kind, itemId, values);
+  // 새 항목으로 바꾼 행(TP4002b-02)은 이름 + 약어로 다시 짝짓지 않는다
+  const e = dictRowNewItem(itemId, r.fixed) ? null : pairWithIndex(env.index, kind, itemId, values);
   const bl = itemId ? baseOf.get(itemId) : undefined;
   // 앞 판정이 자동 병합한 칸은 파일이 안 바꾼 칸 — 저장된 병합 값을 파일 값으로 읽지 않고 지금 사전 값을 따른다(TP3111-01)
   return resumeMerged({

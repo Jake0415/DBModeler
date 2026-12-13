@@ -69,6 +69,12 @@ export interface StoredRow {
   st: string; rule: string | null; bad: string | null; why: string; pick: number | null; choice: 'keep' | 'file' | 'unuse' | null; unuseWhy: string | null;
   /** 행의 three 칸 그대로 — 앞 판정의 자동 병합 기록(rules resumeMerged, TP3111-01) */
   three?: unknown;
+  /** 새 항목으로 바꾼 행(rules dictRowNewItem — TP4002b-02) — 이름 + 약어로 다시 짝짓지 않는다 */
+  newItem?: boolean;
+  /** 칸 고치기 전 저장 값(rules DictRowInput.prev — 도메인 자동 약어 다시 계산, TP4002b-03) */
+  prev?: DictRowValuesR | null;
+  /** 같이 신청하는 다른 행의 검사 항목(rules DictRowInput.peers — 재검사 막힌 행 다시 판정, TP4002b-01) */
+  peers?: DictRowInput['peers'];
 }
 
 
@@ -207,7 +213,9 @@ function* judgeRowsNarrow(inputs: readonly DictRowInput[], ctx: DictBatchCtx): G
     const ns = [x.values, ...(x.cur ? [x.cur.values] : []), ...(x.base ? [x.base] : [])]
       .flatMap((v) => namesOf(v).map((name) => narrow({ kind: x.kind, name, abbr: v.abbr, dom: v.dom })))
       // 도메인 영문약어명 = 분류(도메인 그룹) 단어 약어 + 끝(rules classifyDictRow — F-1351) — 분류 단어도 본다(worker DictIndex와 같은 범위)
-      .concat(x.kind === 'domain' && (x.values.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.values.dg ?? '').trim() })] : []);
+      .concat(x.kind === 'domain' && (x.values.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.values.dg ?? '').trim() })] : [])
+      // 고치기 전 분류 단어(TP4002b-03 — 앞 약어가 자동 약어였는지 견준다)
+      .concat(x.kind === 'domain' && (x.prev?.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.prev!.dg ?? '').trim() })] : []);
     return ns.length === 1 ? { ...ctx, dict: ns[0]!.dict, open: ns[0]!.open } : { ...ctx, dict: merge(ns.map((n) => n.dict), at), open: merge(ns.map((n) => n.open), openAt) };
   };
   const twins = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();
@@ -245,12 +253,14 @@ function* judgeRowsNarrow(inputs: readonly DictRowInput[], ctx: DictBatchCtx): G
 }
 
 /** 저장 행마다 짝지은 사전 항목 — rules pairDictRow에 같은 ID(ID가 있으면) 또는 같은 이름의 항목만 넘긴다(행 수 × 항목 수로 훑지 않게, T-P3-114) */
-export function pairRows(kind: DictBatchKindR, rows: ReadonlyArray<{ itemId: string | null; values: DictRowValuesR }>, entries: readonly CheckDictEntry[], pol?: CheckPolicy): Array<CheckDictEntry | null> {
+export function pairRows(kind: DictBatchKindR, rows: ReadonlyArray<{ itemId: string | null; values: DictRowValuesR; newItem?: boolean }>, entries: readonly CheckDictEntry[], pol?: CheckPolicy): Array<CheckDictEntry | null> {
   const byId = new Map<string, CheckDictEntry[]>(), byName = new Map<string, CheckDictEntry[]>();
   const put = (m: Map<string, CheckDictEntry[]>, k: string, e: CheckDictEntry) => { const l = m.get(k); if (l) l.push(e); else m.set(k, [e]); };
   for (const e of entries) { put(byId, e.id, e); put(byName, e.name, e); }
   return rows.map((r) => {
     if (r.itemId) return pairDictRow({ kind, itemId: r.itemId, values: r.values }, byId.get(r.itemId) ?? []).entry;
+    // 새 항목으로 바꾼 행(TP4002b-02 · BH-excel-import-087) — 지운 ID를 이름 + 약어로 되붙이지 않는다
+    if (r.newItem) return null;
     for (const name of pairNames(kind, r.values, pol)) {
       const hit = pairDictRow({ kind, itemId: null, values: kind === 'domain' ? { ...r.values, name } : r.values }, byName.get(name) ?? []).entry;
       if (hit) return hit;
@@ -345,7 +355,8 @@ export async function loadBatchJudge(
     fileOf?: string } = {},
 ): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; codeKept: KeptParents; retired: RetiredVals; cur: Map<string, DictRowCurrent> }> {
   const pol = await loadCheckPolicy(q);
-  const checks: CheckItem[] = rows.flatMap((r) => pairNames(kind, r.values, pol).map((name): CheckItem => ({ kind, name, abbr: (r.values.abbr ?? '').trim() })));
+  // 고치기 전 값(prev)도 — 도메인 자동 약어 판단(TP4002b-03)에 앞 분류 단어가 필요하다
+  const checks: CheckItem[] = rows.flatMap((r) => [r.values, ...(r.prev ? [r.prev] : [])].flatMap((v) => pairNames(kind, v, pol).map((name): CheckItem => ({ kind, name, abbr: (v.abbr ?? '').trim() }))));
   const env = await loadCheckEnv(q, me, rctx, checks, undefined, pol);
   const ids = [...new Set([...rows.map((r) => r.itemId).filter((x): x is string => !!x), ...(o.extraIds ?? [])])];
   const names = [...new Set(rows.filter((r) => !r.itemId).flatMap((r) => pairNames(kind, r.values, pol)).filter(Boolean))];
@@ -383,6 +394,7 @@ export async function loadBatchJudge(
       kind, n: r.n, r: r.r, values: r.values, itemId: kind === 'code' ? null : r.itemId, itemVer: r.itemVer, cur: c,
       base: c && r.itemVer != null ? bases.get(`${c.id}:${r.itemVer}`) ?? null : null,
       choice: r.choice, pick: r.pick, fileRule: gone ? NO_CODE : keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
+      ...(r.prev ? { prev: r.prev } : {}), ...(r.peers ? { peers: r.peers } : {}),
     }, r.three);
   });
   if (kind === 'code') {
