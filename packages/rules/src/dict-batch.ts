@@ -227,11 +227,10 @@ export interface DictRowInput {
   /** 파일 규칙(X-ZERO · X-DUPID) — 그 칸을 고칠 때까지 남는다 */
   fileRule?: { rule: string; bad: string; why: string } | null;
   /**
-   * 고치기 전 저장 값(칸 고치기 재판정 때만 — TP4002b-03 · F-1351 · D-131 ①). 도메인 행의 영문약어명이 앞 값 그대로이고 그 값이 앞 값으로
-   * 자동 계산한 약어(dictDomainAbbr — 분류 단어 약어 + 끝)와 같으면 자동 약어로 보고 바뀐 분류 · 타입 · 길이로 처음부터 다시 짓는다(분류 단어가 없으면 짓지 않는다).
-   * 사람이 넣은 약어(자동 값과 다름)는 앞부분을 지키고 끝만 바꾼다. 자동 값과 똑같이 넣은 약어는 구분할 수 없어 자동 약어로 본다.
+   * 도메인 영문약어명이 자동 계산 값인가(TP4002b-03 · R03 · F-1351 · D-131 ①) — 보정 기록의 표시(dictAbbrManual)로 정한다(문자열 비교 안 함).
+   * true면 지금 값을 버리고 분류 · 타입 · 길이로 처음부터 다시 짓는다(분류 단어가 없으면 짓지 않는다). 없거나 false면 사람이 넣은 약어 — 앞부분을 지키고 끝만 바꾼다.
    */
-  prev?: DictRowValuesR | null;
+  abbrAuto?: boolean;
   /**
    * 같이 신청하는 다른 행의 검사 항목(dictRowItem — TP4002b-01 · BH-excel-import-123). 결재 재검사에서 막힌 행을 다시 판정할 때만 넘긴다 —
    * 결재 재검사(checkItems)처럼 이 행들과의 겹침(약어 · 이름)도 막음으로 본다. 없으면 행 하나만 본다(파일 안 같은 이름은 classifyDictRows가 따로).
@@ -248,6 +247,23 @@ export const dictRowNewItem = (itemId: string | null | undefined, fixed: unknown
   const id = fixed && typeof fixed === 'object' ? (fixed as Record<string, unknown>).id : undefined;
   return typeof id === 'string' && id !== '';
 };
+
+/**
+ * 보정 기록(fixed)의 내부 표시(TP4002b-R02 · R03) — 칸 이름이 아니라 '@'로 시작한다. 화면 · 응답(fixed) · 보정본 변경점에는 싣지 않는다(dictFixedCells).
+ *  - '@abbr' = 'manual': 도메인 영문약어명을 사람이 넣었다(파일 값 · 칸 고치기). 없으면 자동 계산 약어 — 분류 · 타입 · 길이를 바꾸면 처음부터 다시 짓는다.
+ *  - '@088' = '1': 기존 항목 변경으로(088) 붙인 항목 ID — 파일 ID로 돌아와 fixed.id가 없어도 되돌리기(itemId: null)를 받는다.
+ */
+export const DICT_FIX_ABBR = '@abbr';
+export const DICT_FIX_088 = '@088';
+const fixRec = (fixed: unknown): Record<string, unknown> => (fixed && typeof fixed === 'object' ? (fixed as Record<string, unknown>) : {});
+export const dictAbbrManual = (fixed: unknown): boolean => fixRec(fixed)[DICT_FIX_ABBR] === 'manual';
+export const dictRow088 = (fixed: unknown): boolean => fixRec(fixed)[DICT_FIX_088] === '1';
+/** 보정 기록에서 고친 칸만(내부 표시 '@…' 빼고) — 남는 칸이 없으면 null */
+export function dictFixedCells<T extends Record<string, string>>(fixed: T | null | undefined): T | null {
+  if (!fixed) return null;
+  const out = Object.fromEntries(Object.entries(fixed).filter(([k]) => !k.startsWith('@'))) as T;
+  return Object.keys(out).length ? out : null;
+}
 export interface DictCodeMeta {
   /** 사전에 있는 코드면 ID */
   id: string | null;
@@ -442,9 +458,8 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
   if (kind === 'code') return judgeCode(input, ctx, codeDup, out);
   if (kind === 'domain') {
     values.name = rowDomainName(values, cur?.values.name, ctx.policy);
-    const prev = input.prev;
-    // 앞 값의 자동 계산 약어(TP4002b-03) — 바뀐 분류 단어로 처음부터 다시 짓는다
-    if (prev && (values.abbr ?? '').trim() && (values.abbr ?? '') === (prev.abbr ?? '') && (prev.abbr ?? '') === rowDomainAbbr({ ...prev, name: rowDomainName(prev, cur?.values.name, ctx.policy), abbr: '' }, cur, ctx.dict)) values.abbr = '';
+    // 자동 계산 약어(TP4002b-03 · R03) — 바뀐 분류 단어로 처음부터 다시 짓는다
+    if (input.abbrAuto) values.abbr = '';
     values.abbr = rowDomainAbbr(values, cur, ctx.dict);
   }
   const name = (values.name ?? '').trim();

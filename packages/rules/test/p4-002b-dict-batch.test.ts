@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry } from '@neodb/domain';
-import { classifyDictRow, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
+import { classifyDictRow, dictAbbrManual, dictFixedCells, dictRow088, dictRowItem, dictRowNewItem, type DictBatchCtx, type DictRowInput } from '../src/index.js';
 
 /** T-P4-002b — E2E에서 드러난 판정 결함(F-1351 · F-1352) */
 const W = (id: string, name: string, abbr: string): CheckDictEntry => ({ id, kind: 'word', name, abbr, ver: 1, status: 'active' });
@@ -55,16 +55,31 @@ describe('T-P4-002b 수정 1 — 자동 약어 다시 계산 · 새 항목 의�
     expect(first.values.abbr).toBe('NM_V91');
     const prev = first.values;
     // 분류 단어가 없는 그룹으로 — 옛 약어(NM_V9x)를 쓰지 않는다
-    const none = classifyDictRow(dom({ ...prev, dg: '없는분류', len: '93' }, { prev }), CTX);
+    const none = classifyDictRow(dom({ ...prev, dg: '없는분류', len: '93' }, { abbrAuto: true }), CTX);
     expect(none.values.abbr ?? '').toBe('');
     // 다른 분류 단어로 — 새 분류 단어 약어 + 끝
-    expect(classifyDictRow(dom({ ...prev, dg: '수량', len: '93' }, { prev }), CTX).values.abbr).toBe('QTY_V93');
+    expect(classifyDictRow(dom({ ...prev, dg: '수량', len: '93' }, { abbrAuto: true }), CTX).values.abbr).toBe('QTY_V93');
     // 같은 분류에서 길이만 — 끝만(앞 시험과 같은 결과)
-    expect(classifyDictRow(dom({ ...prev, len: '93' }, { prev }), CTX).values.abbr).toBe('NM_V93');
+    expect(classifyDictRow(dom({ ...prev, len: '93' }, { abbrAuto: true }), CTX).values.abbr).toBe('NM_V93');
   });
   it('[F-1351][TP4002b-03] 사람이 넣은 약어(자동 계산 값과 다름)는 분류를 바꿔도 앞부분을 지키고 끝만 바꾼다', () => {
     const prev = { dg: '명', type: 'V', len: '91', scale: '', desc: '', name: '명V91', abbr: 'NAME_V91' };
-    expect(classifyDictRow(dom({ ...prev, dg: '없는분류', len: '93' }, { prev }), CTX).values.abbr).toBe('NAME_V93');
+    expect(classifyDictRow(dom({ ...prev, dg: '없는분류', len: '93' }), CTX).values.abbr).toBe('NAME_V93');
+  });
+  it('[F-1351][TP4002b-R03] 사람이 넣은 약어가 자동 계산 값과 같아도(NM_V91) 표시(abbrAuto)가 없으면 앞부분을 지킨다 — 문자열로 견주지 않는다', () => {
+    const prev = { dg: '명', type: 'V', len: '91', scale: '', desc: '', name: '명V91', abbr: 'NM_V91' };
+    expect(classifyDictRow(dom({ ...prev, dg: '수량', len: '93' }), CTX).values.abbr).toBe('NM_V93');
+    expect(classifyDictRow(dom({ ...prev, dg: '수량', len: '93' }, { abbrAuto: true }), CTX).values.abbr).toBe('QTY_V93');
+  });
+  it('[TP4002b-R02][TP4002b-R03] 보정 기록 내부 표시 — dictAbbrManual · dictRow088 · dictFixedCells(@ 칸은 화면 · 응답에서 뺀다)', () => {
+    expect(dictAbbrManual({ '@abbr': 'manual' })).toBe(true);
+    expect(dictAbbrManual({ abbr: 'NM_V91' })).toBe(false);
+    expect(dictAbbrManual(null)).toBe(false);
+    expect(dictRow088({ '@088': '1' })).toBe(true);
+    expect(dictRow088({ id: '' })).toBe(false);
+    expect(dictFixedCells({ '@abbr': 'manual', '@088': '1' })).toBeNull();
+    expect(dictFixedCells({ '@abbr': 'manual', abbr: '', id: 'W-1' })).toEqual({ abbr: '', id: 'W-1' });
+    expect(dictFixedCells(null)).toBeNull();
   });
   it('[BH-excel-import-087][TP4002b-02] 새 항목으로 바꾼 행 — dictRowNewItem: 항목 ID가 없고 fixed.id(지운 파일 ID)가 있을 때만', () => {
     expect(dictRowNewItem(null, { id: 'W-9' })).toBe(true);

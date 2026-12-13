@@ -71,8 +71,8 @@ export interface StoredRow {
   three?: unknown;
   /** 새 항목으로 바꾼 행(rules dictRowNewItem — TP4002b-02) — 이름 + 약어로 다시 짝짓지 않는다 */
   newItem?: boolean;
-  /** 칸 고치기 전 저장 값(rules DictRowInput.prev — 도메인 자동 약어 다시 계산, TP4002b-03) */
-  prev?: DictRowValuesR | null;
+  /** 도메인 영문약어명이 자동 계산 값(rules DictRowInput.abbrAuto — 보정 기록 표시로 정한다, TP4002b-03 · R03) */
+  abbrAuto?: boolean;
   /** 같이 신청하는 다른 행의 검사 항목(rules DictRowInput.peers — 재검사 막힌 행 다시 판정, TP4002b-01) */
   peers?: DictRowInput['peers'];
 }
@@ -213,9 +213,7 @@ function* judgeRowsNarrow(inputs: readonly DictRowInput[], ctx: DictBatchCtx): G
     const ns = [x.values, ...(x.cur ? [x.cur.values] : []), ...(x.base ? [x.base] : [])]
       .flatMap((v) => namesOf(v).map((name) => narrow({ kind: x.kind, name, abbr: v.abbr, dom: v.dom })))
       // 도메인 영문약어명 = 분류(도메인 그룹) 단어 약어 + 끝(rules classifyDictRow — F-1351) — 분류 단어도 본다(worker DictIndex와 같은 범위)
-      .concat(x.kind === 'domain' && (x.values.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.values.dg ?? '').trim() })] : [])
-      // 고치기 전 분류 단어(TP4002b-03 — 앞 약어가 자동 약어였는지 견준다)
-      .concat(x.kind === 'domain' && (x.prev?.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.prev!.dg ?? '').trim() })] : []);
+      .concat(x.kind === 'domain' && (x.values.dg ?? '').trim() ? [narrow({ kind: 'word', name: (x.values.dg ?? '').trim() })] : []);
     return ns.length === 1 ? { ...ctx, dict: ns[0]!.dict, open: ns[0]!.open } : { ...ctx, dict: merge(ns.map((n) => n.dict), at), open: merge(ns.map((n) => n.open), openAt) };
   };
   const twins = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();
@@ -355,8 +353,7 @@ export async function loadBatchJudge(
     fileOf?: string } = {},
 ): Promise<{ ctx: DictBatchCtx; inputs: DictRowInput[]; codeIds: Record<string, { id: string; ver: number }>; codeParents: Record<string, Record<string, string | null>>; codeKept: KeptParents; retired: RetiredVals; cur: Map<string, DictRowCurrent> }> {
   const pol = await loadCheckPolicy(q);
-  // 고치기 전 값(prev)도 — 도메인 자동 약어 판단(TP4002b-03)에 앞 분류 단어가 필요하다
-  const checks: CheckItem[] = rows.flatMap((r) => [r.values, ...(r.prev ? [r.prev] : [])].flatMap((v) => pairNames(kind, v, pol).map((name): CheckItem => ({ kind, name, abbr: (v.abbr ?? '').trim() }))));
+  const checks: CheckItem[] = rows.flatMap((r) => [r.values].flatMap((v) => pairNames(kind, v, pol).map((name): CheckItem => ({ kind, name, abbr: (v.abbr ?? '').trim() }))));
   const env = await loadCheckEnv(q, me, rctx, checks, undefined, pol);
   const ids = [...new Set([...rows.map((r) => r.itemId).filter((x): x is string => !!x), ...(o.extraIds ?? [])])];
   const names = [...new Set(rows.filter((r) => !r.itemId).flatMap((r) => pairNames(kind, r.values, pol)).filter(Boolean))];
@@ -394,7 +391,7 @@ export async function loadBatchJudge(
       kind, n: r.n, r: r.r, values: r.values, itemId: kind === 'code' ? null : r.itemId, itemVer: r.itemVer, cur: c,
       base: c && r.itemVer != null ? bases.get(`${c.id}:${r.itemVer}`) ?? null : null,
       choice: r.choice, pick: r.pick, fileRule: gone ? NO_CODE : keepRule && r.rule ? { rule: r.rule, bad: r.bad ?? '', why: r.why } : null,
-      ...(r.prev ? { prev: r.prev } : {}), ...(r.peers ? { peers: r.peers } : {}),
+      ...(r.abbrAuto ? { abbrAuto: true } : {}), ...(r.peers ? { peers: r.peers } : {}),
     }, r.three);
   });
   if (kind === 'code') {

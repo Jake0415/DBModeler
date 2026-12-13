@@ -15,7 +15,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import {
-  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, DICT_FIX_088, DICT_FIX_ABBR, dictAbbrManual, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -251,7 +251,8 @@ export class DictBatchService {
           if (b.kind === 'code') throw badFormat('itemId', '코드값 행의 항목 ID는 코드 그룹이 정합니다');
           if (e.itemId === null) {
             // 지우기(TP4002b-02)는 같은 항목 ID가 겹친 행(X-DUPID — 087)과, 기존 항목 변경으로 바꾼 행의 되돌리기(088로 붙인 ID — fixed.id = '' · 목업 undo)만
-            const undo088 = !!row0.itemId && (row0.fixed as Record<string, string> | null)?.id === '';
+            //   088 표시(@088 — R02)는 파일 ID로 다시 붙여 fixed.id가 지워진 행(087로 지운 뒤 088)도 되돌리기를 받으려고 따로 남긴다
+            const undo088 = !!row0.itemId && ((row0.fixed as Record<string, string> | null)?.id === '' || dictRow088(row0.fixed));
             if (view.rule !== 'X-DUPID' && !undo088) throw badFormat('itemId', '항목 ID는 같은 ID가 겹친 행(X-DUPID)이나 기존 항목 변경으로 바꾼 행에서만 지울 수 있습니다');
           } else if (e.itemId !== rowDupOf(view)) throw badFormat('itemId', '이 행의 같은 이름 사전 항목(dupOf)만 고를 수 있습니다');
           if (e.itemId !== row0.itemId) row = { ...row0, itemId: e.itemId, itemVer: null };
@@ -264,6 +265,8 @@ export class DictBatchService {
           // 항목 ID를 바꾼 기록(TP4002b-02): fixed.id = 파일의 항목 ID(없으면 '') — 새 항목 의도(rules dictRowNewItem)가 다음 판정 · 다시 검증에도 남는다. 파일 값으로 돌아오면 지운다
           const fileId = 'id' in fixed ? fixed.id! : (row0.itemId ?? '');
           if (fileId === (row.itemId ?? '')) delete fixed.id; else fixed.id = fileId;
+          // 088로 붙인 ID인가(R02) — 원래 파일 ID(fixed.id)와 따로 남긴다
+          if (row.itemId) fixed[DICT_FIX_088] = '1'; else delete fixed[DICT_FIX_088];
         }
         const changed = new Set<string>();
         for (const [k, v] of Object.entries(e.values ?? {}) as Array<[keyof DictRowValues, string]>) {
@@ -273,6 +276,10 @@ export class DictBatchService {
           if (orig === v) delete fixed[k]; else fixed[k] = orig;
           values[k] = v;
           changed.add(k);
+        }
+        // 도메인 영문약어명을 사람이 넣었는가(R03) — 값이 바뀌지 않아도(자동 값과 같게 넣어도) 넣었으면 사람 약어, 비우면 자동 약어로 다시 짓는다
+        if (b.kind === 'domain' && e.values && 'abbr' in e.values) {
+          if ((e.values.abbr ?? '').trim()) fixed[DICT_FIX_ABBR] = 'manual'; else delete fixed[DICT_FIX_ABBR];
         }
         // ID를 바꾸면 파일 규칙(X-DUPID — bad id)을 남기지 않고 다시 판정한다
         if (row !== row0) changed.add('id');
@@ -300,8 +307,8 @@ export class DictBatchService {
       } else if (live.length) {
         const { ctx, inputs, retired } = await loadBatchJudge(tx, me, rctx, b.kind, live.map((w): StoredRow => ({
           ...toStored({ ...w.row, fixed: w.fixed }), values: w.values, pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
-          // 도메인 자동 약어(TP4002b-03) — 영문약어명을 직접 고치지 않은 행은 앞 값과 견줘 자동 약어면 바뀐 분류로 다시 짓는다
-          prev: b.kind === 'domain' && !('abbr' in (w.edit.values ?? {})) ? rowValues(w.row) : null,
+          // 도메인 자동 약어(TP4002b-03 · R03) — 영문약어명을 이번에 고치지 않았고 사람 약어 표시(@abbr)가 없으면 바뀐 분류로 처음부터 다시 짓는다
+          ...(b.kind === 'domain' && !('abbr' in (w.edit.values ?? {})) && !dictAbbrManual(w.fixed) ? { abbrAuto: true } : {}),
         })), { baselineId: b.baselineId, fileOf: b.id, changed: new Map(live.map((w) => [w.row.n, w.changed])) });
         assertSameCheck(b, ctx);
         const js = judgeBatchRows(inputs, ctx, retired).map((j, i) => keepPick(j, inputs[i]!.pick ?? null, live[i]!.row.cands));
@@ -348,6 +355,14 @@ export class DictBatchService {
             judged.set(r.n, keepPick(j, pj.inputs[i]!.pick ?? null, r.cands));
             coWork.push(keepWork(r));
           });
+        }
+        // 고친 행끼리 · 짝과 아직 겹치는가(R01 — 겹친 두 행을 한 요청으로 고친 경우): 행 하나로 통과한 고친 행을 같이 신청하는 행(보정 뒤 값)과 다시 판정 — 겹치면 오류 그대로
+        const at = new Map(live.map((w, i) => [w.row.n, i] as const));
+        for (const [n, peers] of partners.edPeers) {
+          const i = at.get(n);
+          if (i === undefined || judged.get(n)?.st === 'err') continue;
+          const j2 = judgeBatchRows([{ ...inputs[i]!, peers }], ctx, retired)[0]!;
+          if (j2.st === 'err') judged.set(n, keepPick(j2, inputs[i]!.pick ?? null, live[i]!.row.cands));
         }
       }
       const coN = new Set(coWork.map((w) => w.row.n));
@@ -884,17 +899,19 @@ async function sameIdRows(tx: DbTx, batchId: string, got: ReadonlyArray<{ n: num
   });
 }
 async function overlapPartners(tx: DbTx, b: BatchRow, edited: ReadonlyArray<{ before: RowRow; after: RowRow; j: DictRowJudgement | undefined }>, h: HiddenRows | null) {
-  const out = { rows: [] as RowRow[], peers: new Map<number, ReturnType<typeof dictRowItem>[]>(), released: new Set<number>() };
+  const out = { rows: [] as RowRow[], peers: new Map<number, ReturnType<typeof dictRowItem>[]>(), released: new Set<number>(), edPeers: new Map<number, ReturnType<typeof dictRowItem>[]>() };
   if (!edited.length || b.kind === 'code') return out;
   const eds = new Set(edited.map((x) => x.before.n));
+  // 저장 오류(결재 재검사 겹침 등)였는데 행 하나 재판정으로 통과한 고친 행(R01) — 신청 준비(judgeAll again)처럼 같이 신청하는 행(고친 다른 행의 새 값 포함)과 다시 본다
+  const again = edited.filter((x) => x.before.st === 'err' && !['X-DUPID', 'X-ZERO'].includes(x.before.rule ?? '') && x.j && x.j.st !== 'err');
   const keys = [...new Set(edited.flatMap((x) => [x.before.name, x.before.abbr]).map((s) => (s ?? '').trim()).filter(Boolean))];
   const ids = [...new Set(edited.map((x) => x.before.itemId).filter((x): x is string => !!x))];
-  if (!keys.length && !ids.length) return out;
+  if (!keys.length && !ids.length && !again.length) return out;
   const notEd = sql`${RW.n} <> all(${sql.param([...eds])}::int[])`;
-  const cand = (await tx.select().from(RW).where(and(eq(RW.batchId, b.id), IN_SCOPE, notEd, eq(RW.st, 'err'), sql`(
+  const cand = keys.length || ids.length ? (await tx.select().from(RW).where(and(eq(RW.batchId, b.id), IN_SCOPE, notEd, eq(RW.st, 'err'), sql`(
     (${RW.rule} not in ('X-DUPID', 'X-ZERO') and (${RW.name} = any(${tarr(keys)}) or ${RW.abbr} = any(${tarr(keys)})))
-    or (${RW.rule} = 'X-DUPID' and ${RW.itemId} = any(${tarr(ids)})))`)).orderBy(RW.n)).filter((r) => !isIdHidden(h, r));
-  if (!cand.length) return out;
+    or (${RW.rule} = 'X-DUPID' and ${RW.itemId} = any(${tarr(ids)})))`)).orderBy(RW.n)).filter((r) => !isIdHidden(h, r)) : [];
+  if (!cand.length && !again.length) return out;
   // X-DUPID 짝 — 그 ID를 쓰는 행 수(고친 행은 새 ID로)
   const dupIds = [...new Set(cand.filter((r) => r.rule === 'X-DUPID').map((r) => r.itemId!))];
   const left = new Map<string, number>();
@@ -907,9 +924,10 @@ async function overlapPartners(tx: DbTx, b: BatchRow, edited: ReadonlyArray<{ be
   const twins = cand.filter((r) => r.rule === 'X-DUPID' && left.get(r.itemId!) === 1);
   for (const r of twins) out.released.add(r.n);
   const overlap = cand.filter((r) => r.rule !== 'X-DUPID');
-  if (overlap.length) {
-    // 같이 신청하는 다른 행 — 이름 · 약어가 짝과 같은 오류 아닌 행 + 고친 행(오류가 아니면 새 값) + 다른 짝
-    const pk = [...new Set(overlap.flatMap((r) => [r.name, r.abbr]).map((s) => (s ?? '').trim()).filter(Boolean))];
+  if (overlap.length || again.length) {
+    // 같이 신청하는 다른 행 — 이름 · 약어가 짝 · 다시 볼 고친 행과 같은 오류 아닌 행 + 고친 행(오류가 아니면 새 값) + 다른 짝
+    const agItems = again.map((x) => ({ n: x.after.n, it: dictRowItem(b.kind, x.j!.values, x.j!.parts) }));
+    const pk = [...new Set([...overlap.flatMap((r) => [r.name, r.abbr]), ...agItems.flatMap((x) => [x.it.name, x.it.abbr])].map((s) => (s ?? '').trim()).filter(Boolean))];
     const others = await tx.select().from(RW).where(and(eq(RW.batchId, b.id), IN_SCOPE, notEd, sql`${RW.st} not in ('err', 'missing', 'out')`,
       sql`(${RW.name} = any(${tarr(pk)}) or ${RW.abbr} = any(${tarr(pk)}))`));
     const pool = [
@@ -920,6 +938,10 @@ async function overlapPartners(tx: DbTx, b: BatchRow, edited: ReadonlyArray<{ be
     for (const r of overlap) {
       const name = (r.name ?? '').trim(), abbr = (r.abbr ?? '').trim();
       out.peers.set(r.n, pool.filter((p) => p.n !== r.n && ((name && p.it.name === name) || (abbr && p.it.abbr === abbr))).map((p) => p.it));
+    }
+    for (const x of agItems) {
+      const peers = pool.filter((p) => p.n !== x.n && ((x.it.name && p.it.name === x.it.name) || (x.it.abbr && p.it.abbr === x.it.abbr))).map((p) => p.it);
+      if (peers.length) out.edPeers.set(x.n, peers);
     }
   }
   out.rows = [...twins, ...overlap].sort((x, y) => x.n - y.n);

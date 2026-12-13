@@ -281,6 +281,88 @@ describe('통합: 사전 엑셀 일괄 101 계약 구현 · 서버 결함(T-P4-0
     expect((await rows(id)).map((r) => r.values.abbr ?? '')).toEqual(api1);
   });
 
+  /* ---------- 수정 2(재리뷰 1 TP4002b-R01 ~ R03) ---------- */
+
+  const blockedPair = async (nm: string, ab: string) => {
+    const id = await up('tmod', 'word', ['단어명', '영문약어', '영문명', '단어설명'], [[`${nm}가`, ab, 'pair a', ''], [`${nm}나`, ab, 'pair b', '']]);
+    expect((await submitNow(id, `${ab}1-${id}`)).status).toBe(409);
+    expect((await rows(id)).map((r) => [r.st, r.rule])).toEqual([['err', 'W-DUPABBR'], ['err', 'W-DUPABBR']]);
+    return id;
+  };
+
+  it('[BH-excel-import-123][TP4002b-R01] 재검사로 약어가 겹친 두 행을 한 요청으로 고치되 약어는 그대로(설명만) — 둘 다 오류 유지, 신청 준비는 판정 변경으로 막지 않는다', async () => {
+    const id = await blockedPair('묶음일', 'QAK');
+    const f = await fix(id, [{ n: 1, values: { desc: '설명 가' } }, { n: 2, values: { desc: '설명 나' } }]);
+    expect(f.status, f.raw).toBe(200);
+    expect((f.body.rows as Row[]).map((r) => [r.n, r.st]).sort()).toEqual([[1, 'err'], [2, 'err']]);
+    expect((await rows(id)).map((r) => [r.st, r.values.desc])).toEqual([['err', '설명 가'], ['err', '설명 나']]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, 'tmod');
+    expect((plan.body.blocks as string[]).join('\n')).not.toMatch(/판정이 바뀐 행/);
+    // 여러 요청으로 한 행씩 고쳐도(약어 그대로) — 고친 행과 고치지 않은 짝을 보정 뒤 값으로 함께 판정해 둘 다 오류
+    expect((await fix(id, [{ n: 1, values: { desc: '다시 가' } }])).status).toBe(200);
+    expect((await rows(id)).map((r) => r.st)).toEqual(['err', 'err']);
+    expect((await fix(id, [{ n: 2, values: { desc: '다시 나' } }])).status).toBe(200);
+    expect((await rows(id)).map((r) => r.st)).toEqual(['err', 'err']);
+  });
+
+  it('[BH-excel-import-123][TP4002b-R01] 두 행을 한 요청으로 같은 새 약어로 고치면 둘 다 오류, 서로 다른 약어로 고치면 둘 다 풀려 바로 신청된다', async () => {
+    const id = await blockedPair('묶음이', 'QCK');
+    const same = await fix(id, [{ n: 1, values: { abbr: 'QDK' } }, { n: 2, values: { abbr: 'QDK' } }]);
+    expect(same.status, same.raw).toBe(200);
+    expect((await rows(id)).map((r) => [r.st, r.values.abbr])).toEqual([['err', 'QDK'], ['err', 'QDK']]);
+    const diff = await fix(id, [{ n: 1, values: { abbr: 'QEA' } }, { n: 2, values: { abbr: 'QEB' } }]);
+    expect(diff.status, diff.raw).toBe(200);
+    expect((await rows(id)).map((r) => r.st)).toEqual(['new', 'new']);
+    const s = await submitNow(id, `qc2-${id}`);
+    expect(s.status, s.raw).toBe(201);
+  });
+
+  it('[BH-excel-import-087][BH-excel-import-088][TP4002b-R02] 같은 ID가 겹친 두 행의 ID를 한 요청으로 지운 뒤 한 행에 088로 원래 ID를 다시 붙여도 — 되돌리기(null) 200 · 새 항목 의도 유지', async () => {
+    const sg = dictRowSig('it-sig-key', { baselineId: 'BL-20261201-0900', itemId: 'W-3', ver: 1 });
+    const head = ['단어명', '영문약어', '영문명', '단어설명', '항목 ID', '버전', '기준본', '행 서명'];
+    const id = await up('tmod', 'word', head, [['산출물', 'DLVRBL', 'deliverable', '가', 'W-3', '1', 'BL-20261201-0900', sg], ['산출물', 'DLVRBL', 'deliverable', '나', 'W-3', '1', 'BL-20261201-0900', sg]]);
+    const both = await fix(id, [{ n: 1, itemId: null }, { n: 2, itemId: null }]);
+    expect(both.status, both.raw).toBe(200);
+    expect((await rows(id)).map((r) => [r.itemId, r.fixed?.id])).toEqual([[null, 'W-3'], [null, 'W-3']]);
+    // 한 행에 088로 원래 ID — 파일 ID로 돌아와 fixed.id는 지워지고, 내부 표시는 응답에 싣지 않는다
+    const a = await fix(id, [{ n: 2, itemId: 'W-3' }]);
+    expect(a.status, a.raw).toBe(200);
+    const mid = await rows(id);
+    expect(mid[1]).toMatchObject({ itemId: 'W-3' });
+    expect(mid[1]!.fixed?.id).toBeUndefined();
+    expect(Object.keys(mid[1]!.fixed ?? {}).some((k) => k.startsWith('@'))).toBe(false);
+    expect(mid[0]).toMatchObject({ itemId: null, fixed: { id: 'W-3' } });
+    // 화면 되돌리기(itemId: null)는 받는다 — 다시 새 항목(지운 파일 ID 기록)
+    const undo = await fix(id, [{ n: 2, itemId: null }]);
+    expect(undo.status, undo.raw).toBe(200);
+    const end = await rows(id);
+    expect(end.map((r) => [r.itemId, r.fixed?.id])).toEqual([[null, 'W-3'], [null, 'W-3']]);
+    // 다음 판정 · 다시 검증에서도 새 항목 의도(ID를 다시 붙이지 않음)
+    expect((await fix(id, [{ n: 2, values: { desc: '나 고침' } }])).status).toBe(200);
+    expect((await rows(id)).map((r) => r.itemId)).toEqual([null, null]);
+    const rv = await req('POST', `/dict-batches/${id}/revalidate`, 'tmod', { ifMatch: await rev(id), idem: `rv-${id}`, body: {} });
+    expect(rv.status, rv.raw).toBe(202);
+    expect(await work(id)).toBe('ready');
+    expect((await rows(id)).map((r) => r.itemId)).toEqual([null, null]);
+  });
+
+  it('[F-1351][TP4002b-R03] 도메인 — 사람이 자동 값과 같은 약어(NM_V91)를 직접 넣으면 분류를 바꿔도 NM 앞부분을 지킨다(API · 다시 검증 worker 같은 값)', async () => {
+    const id = await up('tmod', 'domain', ['도메인 그룹', '데이터 타입', '길이', '설명', '도메인명'], [['명', 'V', '91', '직접 넣음', '명V91']]);
+    expect((await rows(id))[0]!.values.abbr).toBe('NM_V91');
+    expect((await fix(id, [{ n: 1, values: { abbr: 'NM_V91' } }])).status).toBe(200);
+    expect((await fix(id, [{ n: 1, values: { dg: '수량' } }])).status).toBe(200);
+    const r1 = (await rows(id))[0]!;
+    expect(r1.values.abbr).toBe('NM_V91');
+    expect(Object.keys(r1.fixed ?? {}).some((k) => k.startsWith('@'))).toBe(false);
+    const rv = await req('POST', `/dict-batches/${id}/revalidate`, 'tmod', { ifMatch: await rev(id), idem: `rv-${id}`, body: {} });
+    expect(rv.status, rv.raw).toBe(202);
+    expect(await work(id)).toBe('ready');
+    expect((await rows(id))[0]!.values.abbr).toBe('NM_V91');
+    // 약어를 비우면 다시 자동 약어 — 지금 분류(수량)로 짓는다
+    expect((await fix(id, [{ n: 1, values: { abbr: '' } }])).status).toBe(200);
+    expect((await rows(id))[0]!.values.abbr).toBe('QTY_V91');
+  });
+
   it('[BH-import-excel-089][F-1324] 사전 준비도 — 사용 중 단어 · 용어 수(그중 기관)와 결재 중인 단어 · 용어 추가 문서 수(볼 수 있는 문서만)', async () => {
     const base = await req('GET', '/dict-readiness', 'tmod');
     expect(base.status, base.raw).toBe(200);

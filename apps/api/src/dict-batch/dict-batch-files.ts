@@ -23,7 +23,7 @@ import {
   DICT_BASELINE_OUT_STATUS, baselineId as makeBaselineId, dictBaselineOutNote, dictBaselineScopeRecord, dictBatchGuideRows, type DictBaseline, dictBatchUploadFingerprintBody, dictRowSigBody, isFileSha256, type Actor, type DictBatchKind, type DictBatchMode,
   type DictRowValues,
 } from '@neodb/domain';
-import { canUser, canUserSeeDoc } from '@neodb/rules';
+import { canUser, canUserSeeDoc, dictFixedCells } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -266,7 +266,7 @@ export class DictBatchFilesService {
         : [];
       const changes: XlsxSheet = {
         name: '변경점',
-        rows: [['원본 행', '칸', '파일 값', '보정 값'], ...live.flatMap((r) => Object.entries((r.fixed as Record<string, string> | null) ?? {}).map(([k, v]) => [r.r ?? '', label(b.kind, k), v, (rowValues(r) as Record<string, string>)[k] ?? '']))],
+        rows: [['원본 행', '칸', '파일 값', '보정 값'], ...live.flatMap((r) => Object.entries(dictFixedCells(r.fixed as Record<string, string> | null) ?? {}).map(([k, v]) => [r.r ?? '', label(b.kind, k), v, (rowValues(r) as Record<string, string>)[k] ?? '']))],
       };
       const body = writeXlsx([sheet, changes, ...outSheet]);
       return { body, contentType: XLSX_TYPE, disposition: attachment(`${stem(b.fileName)}_보정본.xlsx`), bytes: body.length };

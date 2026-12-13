@@ -15,7 +15,7 @@ import { createDb, schema, type Db, type DbTx } from '@neodb/db';
 import {
   DICT_BASELINE_OUT_STATUS, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_HEADER_SPECS, dictBaselineNarrowed, isOutsideBaseline, type DictBaselineScopeRaw, DICT_BATCH_LIMITS, DICT_ROW_FIELDS, IMPORT_ISSUE_CODES, dictBatchTokenBody, isOverRowLimit, type DictBatchKind, type DictBatchMode,
 } from '@neodb/domain';
-import { fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
+import { dictAbbrManual, fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
 import { keyPath } from '../intake/read-model-def.js';
 import { CsvReadError, streamCsvRows, type CsvEncoding } from '../intake/csv-reader.js';
 import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
@@ -350,8 +350,14 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           const values: DictRowValuesR = {};
           for (const f of DICT_ROW_FIELDS) if (picked[f] !== undefined) (values as Record<string, string>)[f] = picked[f]!;
           const k = keep.get(n);
-          // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다
-          if (k?.fixed) for (const f of Object.keys(k.fixed)) if (f !== 'id') (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
+          // 보정한 칸은 보정 값(행 칸)으로 — fixed에는 그 칸의 파일 값이 남아 있다(id · 내부 표시 '@…'는 칸이 아니다)
+          if (k?.fixed) for (const f of Object.keys(k.fixed)) if (f !== 'id' && !f.startsWith('@')) (values as Record<string, string>)[f] = (k.vals as Record<string, string>)[f] ?? '';
+          // 도메인 영문약어명(TP4002b-R03 — API 칸 고치기와 같은 값): 사람 약어 표시가 있으면 저장 값(자동 값과 같게 넣어 보정 칸이 없어도),
+          // 표시 없이 보정된 약어는 자동 계산 값이라 처음부터 다시 짓는다(도메인 파일 양식에는 영문약어명 열이 없다 — 늘 계산 값에서 시작)
+          if (kind === 'domain' && k?.fixed) {
+            if (dictAbbrManual(k.fixed)) values.abbr = k.vals.abbr ?? '';
+            else if ('abbr' in k.fixed) values.abbr = '';
+          }
           const h = idOf(n, trustedHidden(picked, deps.sigKey));
           if (scopeIds && isOutsideBaseline({ narrowed: true, itemIds: scopeIds }, h.itemId)) {
             buf.push(outRecord(batchId, n, r.n, h.itemId, h.itemVer, values));
