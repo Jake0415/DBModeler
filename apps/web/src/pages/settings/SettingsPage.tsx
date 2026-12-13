@@ -75,7 +75,7 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
   const [sp] = useSearchParams();
   const q = useAllUsers(true);
   const failure = useListFailure(q.error);
-  // 서버의 대기 역할 확인 요청 — 담당 넓히기(role_widen)도 ‘확인 대기’ 배지 · 칩에(TP4104-04). 못 읽으면 대기 역할(pendingRoles)만
+  // ‘확인 대기’ 배지 · 칩 = 사용자 목록의 확인 대기 여부(pendingWait — D-141, 요청을 읽을 수 없는 다른 Admin에게도). 읽은 대기 요청은 보조(TP4104-04)
   const waitReqs = useUserAdminRequests(true).data;
   const [uq, setUq] = useState('');
   const [ust, setUst] = useState<StatusChip>('');

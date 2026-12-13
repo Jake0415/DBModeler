@@ -15,7 +15,7 @@ import type { AdminRequest, RoleImpact } from './org/orgApi';
  * 계정 · 등록 · 수정 본문에 T-P4-102가 더한 칸(projectId · pendingRoles · adminRequest). 생성 타입은 api-client 빌드(dist)를 따라가므로
  * 이 화면이 쓰는 칸만 여기서 더한다(org 조각과 같은 이름 · 모양 — F-1355와 같은 사정).
  */
-export type UserItem = UserItemBase & { projectId?: string | null; pendingRoles?: Role[] };
+export type UserItem = UserItemBase & { projectId?: string | null; pendingRoles?: Role[]; pendingWait?: boolean };
 export type CreateUserRequest = CreateUserBase & { projectId?: string | null };
 export type UpdateUserRequest = UpdateUserBase & { projectId?: string | null };
 export interface PendingAdminRequest { id: string; no: string; kind: 'policy_loosen' | 'role_grant' | 'role_widen'; until: string }
@@ -57,10 +57,11 @@ export const STATUS_NAME: Record<Exclude<StatusChip, ''>, string> = { active: '�
 
 /**
  * 확인 대기 중인 높은 역할 · 담당 넓히기가 있는가 — 목록 배지 · 칩(목업 576 · 581줄 pendingRolesOf · app.js 1474줄).
- * 대기 역할(pendingRoles)은 새 역할만 담으므로 담당 넓히기(role_widen)는 서버가 준 대기 요청(reqs)으로도 본다(TP4104-04).
+ * 서버가 사용자 목록에 준 확인 대기 여부(pendingWait — D-141, 요청을 읽을 수 없는 다른 Admin에게도)가 기준이다(TP4104-04).
+ * 그 칸이 없는 응답(옛 서버)에는 대기 역할(pendingRoles) · 읽은 대기 요청(reqs — 담당 넓히기 role_widen)으로 본다.
  */
-export const hasPending = (u: Pick<UserItem, 'id' | 'pendingRoles'>, reqs?: readonly Pick<AdminRequest, 'kind' | 'target' | 'status'>[]): boolean =>
-  (u.pendingRoles?.length ?? 0) > 0 || (reqs ?? []).some((r) => (r.kind === 'role_grant' || r.kind === 'role_widen') && r.target === u.id && r.status === 'wait');
+export const hasPending = (u: Pick<UserItem, 'id' | 'pendingRoles' | 'pendingWait'>, reqs?: readonly Pick<AdminRequest, 'kind' | 'target' | 'status'>[]): boolean =>
+  u.pendingWait === true || (u.pendingRoles?.length ?? 0) > 0 ||(reqs ?? []).some((r) => (r.kind === 'role_grant' || r.kind === 'role_widen') && r.target === u.id && r.status === 'wait');
 
 const norm = (s: string) => s.normalize('NFC').toLowerCase();
 
@@ -454,14 +455,15 @@ export function needsImpact(prev: UserItem | null, f: UserForm, self: boolean): 
 
 /**
  * 영향 보기 요청 본문 — 담당에 ‘전체’가 있으면 [‘전체’]만.
- * until = 저장할 기한(D-137) — 저장과 같은 ‘변경 후’ 기한으로 첫 기관 담당자를 판단하게. 수정은 기한이 바뀐 때만, 등록은 기한이 있으면
+ * until = 저장할 기한(D-137) — 저장과 같은 ‘변경 후’ 기한으로 첫 기관 담당자를 판단하게.
+ * 수정은 **저장 본문(editPatch가 정한 patch)과 같은 값** — patch에 until이 있을 때만 그 값을 보낸다(TP4104-R01: 편집 중 다른 Admin이 기한을 연장해도
+ * 사용자가 기한을 건드리지 않았으면 보내지 않아 서버가 저장과 같은 현재 기한으로 판단). 등록은 기한이 있으면.
  */
-export function impactBody(prev: UserItem | null, f: UserForm) {
+export function impactBody(prev: UserItem | null, f: UserForm, patch?: UpdateUserRequest) {
   const g = grantOf(f);
-  const until = f.until || null;
-  const sendUntil = prev ? until !== prev.until : until !== null;
+  const until = prev ? (patch && 'until' in patch ? { until: patch.until ?? null } : {}) : f.until ? { until: f.until } : {};
   // ‘전체’는 다른 코드와 함께 보낼 수 없다(영향 보기 400) — 뜻이 같으므로 ‘전체’ 하나로
-  return { userId: prev ? prev.id : null, ...g, systems: g.systems.includes(ALL_SYSTEMS) ? [ALL_SYSTEMS] : g.systems, ...(sendUntil ? { until } : {}) };
+  return { userId: prev ? prev.id : null, ...g, systems: g.systems.includes(ALL_SYSTEMS) ? [ALL_SYSTEMS] : g.systems, ...until };
 }
 
 /** 영향 띠를 보일까 — 수정은 역할 · 담당이 바뀌었거나 겸임 · 확인 대기 · 첫 지정, 등록은 겸임 · 확인 대기 · 첫 지정(목업 694 · 695줄) */

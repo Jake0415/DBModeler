@@ -98,6 +98,8 @@ export interface UserItem {
   projectId: string | null;
   /** 확인 대기 중인 높은 역할(T-P4-102 — org 조각 UserPendingRoles · rules pendingGrantOf, 결재 판정에는 쓰지 않음) */
   pendingRoles: Role[];
+  /** 확인 대기 여부(D-141 — 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가, 요청 ID · 내용 · 신청자 없이). 목록 ‘확인 대기’ 배지 · 칩(TP4104-04) */
+  pendingWait: boolean;
 }
 export interface UserPage { items: UserItem[]; nextCursor: string | null }
 
@@ -112,6 +114,7 @@ const byRoleOrder = (roles: readonly Role[]) => ROLES.filter((r) => roles.includ
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const toItem = (r: ItemRow): UserItem => ({
   pendingRoles: [],
+  pendingWait: false,
   id: r.id, name: r.name, company: r.company, org: r.org, phone: r.phone, mail: r.mail,
   roles: byRoleOrder(r.roles), systems: [...r.systems].sort(), areas: [...r.areas].sort(), auth: r.auth, status: r.status, kind: r.kind,
   until: r.until ?? null, viewScope: r.viewScope ?? null, viewWhy: r.viewWhy ?? null, pwTemp: r.pwTemp, pwAt: iso(r.pwAt), fails: r.fails,
@@ -180,10 +183,10 @@ function uniqueViolation(e: unknown): string | null {
   return null;
 }
 
-/** 계정마다 확인 대기 중인 높은 역할을 채운다(UserItem.pendingRoles) */
+/** 계정마다 확인 대기 중인 높은 역할 · 확인 대기 여부를 채운다(UserItem.pendingRoles · pendingWait — D-141) */
 async function withPending(q: Db | Tx, items: UserItem[]): Promise<UserItem[]> {
   const p = await pendingRolesOf(q, items);
-  return items.map((u) => ({ ...u, pendingRoles: p.get(u.id) ?? [] }));
+  return items.map((u) => ({ ...u, pendingRoles: p.get(u.id)?.roles ?? [], pendingWait: p.get(u.id)?.wait ?? false }));
 }
 
 /**

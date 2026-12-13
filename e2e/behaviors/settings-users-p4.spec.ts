@@ -4,7 +4,7 @@
 // - DB 직접 insert 없음 — 사업 만들기 · 이름 · 부서 수정 요청 · 기관 담당자 중지는 그 권한이 있는 시험 계정이 API로 한다.
 // - 겸임 · 부여 사유는 화면이 받지만 계약에 칸이 없어 서버로 가지 않는다(F-1374) — 이 파일은 칸의 필수 동작만 본다.
 import { randomUUID } from 'node:crypto';
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { apiAs } from '../fixtures/dict-changes-data';
@@ -224,6 +224,47 @@ test.describe('설정 › 사용자(T-P4-104)', () => {
     await page.locator('#pv-yes').click();
     await expect(toast(page, '시험 모델러(외주) 정보를 저장했습니다 · 감사 로그에 기록')).toBeVisible();
     expect((await getUser(adm, 'tmod')).systems).toContain('전체');
+  });
+
+  // TP4104-04 · D-141 — 요청을 만든 Admin이 아닌 다른 Admin(tadm)은 대기 요청을 읽을 수 없어도(열람 범위 그대로) 사용자 목록의 확인 대기 여부로 배지 · 칩이 보인다.
+  // 자료는 모두 API: tadm이 둘째 Admin 등록 → 기관 담당자(town) 확인 → 둘째 Admin이 임시 비밀번호를 바꾸고 tbiz의 담당 시스템을 넓힘(role_widen — 대기 역할은 비어 있음).
+  test('[BH-settings-110][BH-settings-083][TP4104-04] 다른 Admin이 만든 담당 넓히기 확인 대기 — 요청은 안 보여도 목록 배지 · ‘확인 대기’ 칩에 잡힘 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    const ADM2 = 'e2eadm2';
+    await ensureSystem(adm, 'E2EWD', 'E2E 넓히기 시험');
+    const made = await adm.post('/api/v1/users', {
+      headers: write('tadm'),
+      data: { id: ADM2, company: '한국데이터', org: '정보팀', name: '둘째 Admin E2E', phone: '010-5555-0002', mail: `${ADM2}@example.co.kr`, roles: ['admin'], systems: ['전체'] },
+    });
+    expect(made.status(), await made.text()).toBe(201);
+    const { tempPassword, adminRequest } = (await made.json()) as { tempPassword: string; adminRequest: { id: string } | null };
+    expect(adminRequest, '높은 역할(Admin)은 기관 담당자 확인 요청').not.toBeNull();
+    const own = await apiAs(baseURL!, 'town');
+    const ok = await own.post(`/api/v1/admin-requests/${adminRequest!.id}/confirm`, { headers: { 'if-match': '1', 'x-neodb-actor': 'town' } });
+    expect(ok.status(), await ok.text()).toBe(200);
+    const next = `A!7#${randomUUID().replace(/-/g, '').slice(0, 12)}z`;
+    const first = await request.newContext({ baseURL: baseURL!, extraHTTPHeaders: { origin: baseURL! } });
+    expect((await first.post('/api/v1/auth/login', { data: { id: ADM2, password: tempPassword } })).status()).toBe(200);
+    const ch = await first.post('/api/v1/auth/password', { data: { current: tempPassword, next } });
+    expect(ch.status(), await ch.text()).toBeLessThan(300);
+    await first.dispose();
+    const adm2 = await request.newContext({ baseURL: baseURL!, extraHTTPHeaders: { origin: baseURL! } });
+    expect((await adm2.post('/api/v1/auth/login', { data: { id: ADM2, password: next } })).status()).toBe(200);
+    const widen = await adm2.patch('/api/v1/users/tbiz', { headers: write(ADM2), data: { systems: ['E2EWD', 'ERP'] } });
+    expect(widen.status(), await widen.text()).toBe(200);
+    expect(((await widen.json()) as { adminRequest: { kind: string } | null }).adminRequest).toMatchObject({ kind: 'role_widen' });
+    await adm2.dispose();
+    // tadm은 이 요청을 읽을 수 없다(열람 범위 그대로) — 대기 역할도 비어 있다
+    const seen = (await (await adm.get('/api/v1/admin-requests?status=wait&limit=100')).json()) as { items: { kind: string; target: string | null }[] };
+    expect(seen.items.filter((r) => r.target === 'tbiz')).toEqual([]);
+    const tbiz = (await getUser(adm, 'tbiz')) as UserDto & { pendingWait?: boolean };
+    expect(tbiz.pendingRoles).toEqual([]);
+    expect(tbiz.pendingWait).toBe(true);
+
+    await open(page, auth, 'tadm', '/settings#users');
+    await expect(userRow(page, 'tbiz').locator('.badge.b-warning', { hasText: '확인 대기' })).toBeVisible();
+    await page.locator('#u-st').getByRole('button', { name: '확인 대기' }).click();
+    await expect(userRow(page, 'tbiz')).toBeVisible();
+    await expect(page.locator('#u-count')).toContainText('상태: 확인 대기');
   });
 
   test('[BH-settings-119] 자기 계정 — 경고 · 사업 · 역할 · 담당 흐림 · 계정 관리 없음 · ‘내 정보 저장’ @tadm', async ({ page, accountAuth: auth }) => {

@@ -7676,6 +7676,10 @@ export type UserItem = {
      */
     org: string;
     pendingRoles?: UserPendingRoles;
+    /**
+     * 확인 대기 여부 — 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가(D-141). 목록 ‘확인 대기’ 배지 · 칩, 결재 판정에는 쓰지 않음
+     */
+    pendingWait?: boolean;
     phone: string;
     /**
      * 계정 사업(PJ-nn — TP4102-01) — 없으면 null

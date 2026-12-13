@@ -47,6 +47,7 @@ import {
   statusBadges,
   type PendingAdminRequest,
   type UserForm,
+  type UpdateUserRequest,
   type UserItem,
 } from './userRules';
 import { USERS_QUERY_KEY, useIamFailure } from './useUsers';
@@ -228,18 +229,21 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     if (Object.keys(p).length) return showProblems(p);
     setP({});
     setNoConf(false);
+    /** 수정 저장 본문 — 영향 보기도 이 본문의 기한(until)과 같은 값으로 묻는다(D-137 · TP4104-R01) */
+    let editBody: UpdateUserRequest | undefined;
     if (!isNew) {
       const prev = user!;
       if (!self && prev.roles.includes('admin') && !form.roles.includes('admin') && adminCount(users) <= 1) return toast(LAST_ADMIN_ROLE, 'danger');
       const { patch, conflict } = editPatch(base, form, prev, self);
       if (conflict) return toast(formatMessage('error.conflict.state', { action: '저장' }), 'danger');
       if (!Object.keys(patch).length) return toast('바뀐 내용이 없습니다', 'info');
+      editBody = patch;
     }
     if (!approved) {
       lastImp.current = null;
       if (needsImpact(user, form, self)) {
         const asked = formKey;
-        const r = await call(() => orgApi.roleImpact(api, impactBody(user, form)));
+        const r = await call(() => orgApi.roleImpact(api, impactBody(user, form, editBody)));
         if (!alive.current) return;
         // 묻는 사이 양식이 바뀌었으면 옛 양식의 영향 — 버린다(띠 · 확인자 없음 · 저장 모두 하지 않음)
         if (liveForm.current !== asked) return;

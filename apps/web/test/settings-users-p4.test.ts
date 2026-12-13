@@ -30,6 +30,8 @@ import {
   type UserItem,
 } from '../src/pages/settings/userRules';
 import type { AdminRequest, Project } from '../src/pages/settings/org/orgApi';
+import { USERS_QUERY_KEY } from '../src/pages/settings/useUsers';
+import { editPatch } from '../src/pages/settings/userRules';
 
 afterEach(() => {
   cleanup();
@@ -112,11 +114,36 @@ describe('규칙 — 확인 대기 · 사업 · 영향 띠 · 문구', () => {
 
   it('[BH-settings-112][N-01] 영향 보기 본문의 until(D-137) — 수정은 기한이 바뀐 때만, 등록은 기한이 있으면', () => {
     const u = ux({ id: 'tmod', until: '2026-01-01' });
-    expect(impactBody(u, formOf(u))).not.toHaveProperty('until');
-    expect(impactBody(u, { ...formOf(u), until: '2099-12-31' }).until).toBe('2099-12-31');
-    expect(impactBody(u, { ...formOf(u), until: '' }).until).toBeNull();
+    const edit = (f: ReturnType<typeof formOf>) => impactBody(u, f, editPatch(formOf(u), f, u, false).patch);
+    expect(edit(formOf(u))).not.toHaveProperty('until');
+    expect(edit({ ...formOf(u), until: '2099-12-31' }).until).toBe('2099-12-31');
+    expect(edit({ ...formOf(u), until: '' }).until).toBeNull();
     expect(impactBody(null, { ...emptyForm(), until: '2027-03-31' }).until).toBe('2027-03-31');
     expect(impactBody(null, emptyForm())).not.toHaveProperty('until');
+  });
+
+  it('[BH-settings-112][TP4104-R01] 영향 보기 until = 저장(editPatch)이 보낼 기한 — 편집 중 다른 Admin이 기한을 연장해도 옛 기한을 보내지 않는다', () => {
+    const old = ux({ id: 'tmod', roles: ['modeler'], until: '2026-01-01' });
+    const base = formOf(old);
+    const form = { ...base, roles: ['modeler', 'biz'] as UserItem['roles'] };
+    const latest = { ...old, until: '2027-06-30' };
+    const { patch } = editPatch(base, form, latest, false);
+    expect(patch).not.toHaveProperty('until');
+    expect(impactBody(latest, form, patch)).not.toHaveProperty('until');
+    // 기한을 직접 바꿨으면 저장과 같은 값(서버도 같은 칸을 바꿨으면 editPatch가 충돌로 멈춘다)
+    const moved = { ...form, until: '2027-12-31' };
+    expect(editPatch(base, moved, latest, false).conflict).toBe(true);
+    const p2 = editPatch(base, moved, old, false).patch;
+    expect(p2.until).toBe('2027-12-31');
+    expect(impactBody(old, moved, p2).until).toBe('2027-12-31');
+  });
+
+  it('[BH-settings-110][TP4104-04] 사용자 목록의 확인 대기 여부(pendingWait) — 요청을 읽지 못하는 다른 Admin에게도 배지 · 칩', () => {
+    const u = ux({ id: 'tmod', roles: ['da'], pendingRoles: [], pendingWait: true });
+    expect(hasPending(u)).toBe(true);
+    expect(hasPending(u, [])).toBe(true);
+    expect(filterUsers([u, ux({ id: 'tin' })], '', 'wait', '2026-12-03', []).map((x) => x.id)).toEqual(['tmod']);
+    expect(hasPending(ux({ id: 'tin', pendingRoles: [], pendingWait: false }), [])).toBe(false);
   });
 
   it('[BH-settings-083][BH-settings-081] 상태 칩 ‘확인 대기’ = 기관 담당자 확인을 기다리는 역할이 있는 사람만', () => {
@@ -247,6 +274,16 @@ describe('목록 — 확인 대기 배지 · 칩', () => {
     fireEvent.click(screen.getByRole('button', { name: '확인 대기' }));
     expect(listed()).toEqual(['tmod', 'twait']);
   });
+
+  it('[BH-settings-110][TP4104-04] 다른 Admin — 대기 요청 API가 행을 숨기고 대기 역할도 비어도 목록의 확인 대기 여부(pendingWait)로 배지 · 칩', async () => {
+    open('/settings', 'tadm', (x) => {
+      x.users[1] = { ...x.users[1]!, roles: ['da'], pendingRoles: [], pendingWait: true } as UserItem;
+      x.requests = [];
+    });
+    await waitFor(() => expect($('#u-rows tr[data-u="tmod"] .badge.b-warning')?.textContent).toBe('확인 대기'));
+    fireEvent.click(screen.getByRole('button', { name: '확인 대기' }));
+    expect(listed()).toEqual(['tmod', 'twait']);
+  });
 });
 
 describe('등록 · 양식 — 사업', () => {
@@ -319,6 +356,30 @@ describe('저장 전 영향 띠 · 높은 역할', () => {
     fireEvent.click($('#pv-no')!);
     expect($('#uf-preview')).toBeNull();
     expect(sentOf(f, 'PATCH', '/api/v1/users/tin')).toHaveLength(0);
+  });
+
+  it('[BH-settings-112][TP4104-R01] 역할만 편집하는 사이 목록이 다시 읽혀 기한이 연장됨 — 영향 보기도 저장도 기한을 보내지 않는다(D-137)', async () => {
+    const { f, view } = open('/settings?user=tin', 'tadm', (x) => {
+      x.users[2] = { ...x.users[2]!, until: '2026-01-01' } as UserItem;
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 내부'));
+    fireEvent.click($('#pn-acct input[data-role="biz"]')!);
+    // 다른 Admin이 기한 연장 → 목록 다시 읽기
+    f.users[2] = { ...f.users[2]!, until: '2027-06-30' } as UserItem;
+    await view.queryClient.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+    await waitFor(() => expect(view.queryClient.getQueryData<UserItem[]>(USERS_QUERY_KEY)?.find((u) => u.id === 'tin')?.until).toBe('2027-06-30'));
+    fireEvent.click(screen.getByRole('button', { name: '시험 내부 저장' }));
+    await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/role-impact')).toHaveLength(1));
+    expect(sentOf(f, 'POST', '/api/v1/role-impact')[0]!.body).toEqual({ userId: 'tin', roles: ['modeler', 'biz'], systems: ['ERP'], areas: [] });
+    const band = await waitFor(() => {
+      const b = $('#uf-preview');
+      expect(b).not.toBeNull();
+      return b!;
+    });
+    expect(band).not.toBeNull();
+    fireEvent.click($('#pv-yes')!);
+    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/users/tin')).toHaveLength(1));
+    expect(sentOf(f, 'PATCH', '/api/v1/users/tin')[0]!.body).toEqual({ roles: ['modeler', 'biz'] });
   });
 
   it('[BH-settings-108][BH-settings-109] 위험한 겸임 → ‘겸임 · 부여 사유 *’ 칸 — 비우고 [이대로 저장]이면 빨간 표시 · 포커스 · 저장 안 됨, 채우면 저장', async () => {

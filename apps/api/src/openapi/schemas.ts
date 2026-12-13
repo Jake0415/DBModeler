@@ -166,6 +166,8 @@ export const SCHEMAS = {
       projectId: { ...strOrNull, description: '계정 사업(PJ-nn — TP4102-01) — 없으면 null' },
       // T-P4-102 — org 조각 UserPendingRoles(x-adds-to UserItem): 확인 대기 중인 높은 역할(결재 판정에는 쓰지 않음)
       pendingRoles: { $ref: '#/components/schemas/UserPendingRoles' },
+      // D-141(TP4104-04) — 확인 대기 여부만(요청 ID · 내용 · 신청자 없이). 요청 열람 범위와 상관없이 목록을 보는 Admin 누구에게나
+      pendingWait: { ...bool, description: '확인 대기 여부 — 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가(D-141). 목록 ‘확인 대기’ 배지 · 칩, 결재 판정에는 쓰지 않음' },
     },
   },
   UserPage: {
