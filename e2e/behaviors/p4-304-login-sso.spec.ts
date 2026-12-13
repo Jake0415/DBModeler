@@ -120,12 +120,26 @@ test.describe('인증 방식 — 겸용(302 기다림)', () => {
 
   test('[BH-login-022] 모의 IdP 인증을 끝까지 — IdP가 확인한 계정(tsso1)으로 로그인 · 돌아갈 화면 · 로컬 잠금은 그대로', async ({ page, baseURL }) => {
     test.setTimeout(90_000);
-    // SSO 계정 준비: 등록 API(DB insert 없음) → 로컬 비밀번호 5번 실패로 잠금 → 인증을 SSO로(계정 인증을 바꾸는 API가 아직 없어 029 · login.spec처럼 칸만 UPDATE)
+    // SSO 계정 준비: 등록 API(DB insert 없음) → 임시 비밀번호를 API로 바꿔 pwTemp를 푼다(TP4304-R01 — 남겨 두면 /auth/me가 pwChangeRequired로 /login에 되돌린다)
+    // → 로컬 비밀번호 5번 실패로 잠금 → 인증을 SSO로(계정 인증을 바꾸는 API가 아직 없어 029 · login.spec처럼 칸만 UPDATE)
     const id = 'tsso1';
     const made = await admin.post('/api/v1/users', {
       data: { id, name: 'SSO 시험 사용자 1', company: '시험 기관', org: '정보화팀', phone: '02-555-0111', mail: `${id}@example.com`, kind: 'in', roles: ['modeler'], systems: ['ERP'] },
     });
     expect([200, 201], `사용자 등록 ${await made.text()}`).toContain(made.status());
+    const { tempPassword } = (await made.json()) as { tempPassword: string };
+    expect(tempPassword, '등록 응답의 임시 비밀번호').toBeTruthy();
+    const first = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL! } });
+    try {
+      const l = await first.post('/api/v1/auth/login', { data: { id, password: tempPassword } });
+      expect(l.status(), `임시 비밀번호 로그인 ${await l.text()}`).toBe(200);
+      const ch = await first.post('/api/v1/auth/password', { data: { current: tempPassword, next: PASSWORD } });
+      expect(ch.status(), `비밀번호 바꾸기 ${await ch.text()}`).toBe(200);
+      const meLocal = (await (await first.get('/api/v1/auth/me')).json()) as { pwChangeRequired?: boolean };
+      expect(meLocal.pwChangeRequired ?? false, '임시 비밀번호가 풀렸다').toBe(false);
+    } finally {
+      await first.dispose();
+    }
     const anon = await request.newContext({ baseURL });
     try {
       for (let i = 0; i < 5; i++) {
@@ -143,9 +157,19 @@ test.describe('인증 방식 — 겸용(302 기다림)', () => {
       await page.getByRole('button', { name: /사내 SSO로 로그인/ }).click();
       // IdP → ACS(콜백) → 돌아갈 화면
       await page.waitForURL((u) => u.pathname === '/dictionary', { timeout: 30_000 });
+      // 사전 화면이 실제로 그려지고 머문다(세션 확인 뒤 /login으로 되돌아가지 않는다 — TP4304-R01)
+      const heading = page.locator('main').getByRole('heading', { level: 1, name: '표준 사전' });
+      await expect(heading).toBeVisible({ timeout: 15_000 });
+      await page.waitForLoadState('networkidle');
+      await page.waitForTimeout(1_500);
+      await expect(page).toHaveURL((u) => u.pathname === '/dictionary');
+      await expect(heading).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: '로그인' })).toHaveCount(0);
       const me = await page.request.get('/api/v1/auth/me');
       expect(me.status()).toBe(200);
-      expect(((await me.json()) as { id: string }).id, 'IdP가 확인한 계정으로 로그인').toBe(id);
+      const meBody = (await me.json()) as { id: string; pwChangeRequired?: boolean };
+      expect(meBody.id, 'IdP가 확인한 계정으로 로그인').toBe(id);
+      expect(meBody.pwChangeRequired ?? false, '비밀번호 변경 요구 없음').toBe(false);
 
       // 로컬 잠금은 그대로 — 상태 · 잠금 시각이 바뀌지 않고, ID · 비밀번호 로그인은 여전히 거절
       const after = (await (await admin.get(`/api/v1/users/${id}`)).json()) as { status: string; lockUntil: string | null };

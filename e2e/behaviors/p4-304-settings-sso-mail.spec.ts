@@ -131,6 +131,11 @@ test.describe('설정 › 사용자 · 역할 — 인증 방식(302 기다림)',
   test('[BH-settings-076][BH-settings-030] 권한 — Admin이 아니면(tmod) 인증 방식 막대 · SMTP 칸 · [테스트 발송]이 화면에 없다', async ({ page, accountAuth }) => {
     for (const url of ['/settings#users', '/settings#org']) {
       await open(page, accountAuth, url, 'tmod');
+      // 실제 권한 거절 경로(settings-org.spec.ts BH-settings-001과 같다) — 로그인 · 다른 오류 화면에서는 통과하지 않게(TP4304-R02)
+      await expect(page).toHaveURL(/\/error\?code=403&need=Admin&what=/);
+      const box = page.locator('#err');
+      await expect(box.locator('.code')).toHaveText('403 · 권한 없음');
+      await expect(box.getByRole('heading', { level: 1 })).toHaveText('이 화면을 볼 권한이 없습니다');
       await expect(page.getByRole('tab', { name: '기관' })).toHaveCount(0);
       await expect(page.getByRole('tab', { name: /사용자/ })).toHaveCount(0);
       await expect(page.getByRole('group', { name: '인증 방식' })).toHaveCount(0);
