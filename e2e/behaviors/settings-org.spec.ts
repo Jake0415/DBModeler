@@ -101,7 +101,7 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
   test('[MS-settings-1][BH-settings-002][BH-settings-022][BH-settings-032] Admin — 기관 탭 절 · 결재선 템플릿 · 도메인 그룹 링크 @tadm', async ({ page, accountAuth: auth }) => {
     await open(page, auth, 'tadm', '/settings#org');
     await expect(page.getByRole('tab', { name: '기관' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#st-pane-org h3.set-sec')).toHaveText(['기관 정보', '사업 · 외부 계정', '결재', '도메인 그룹 · 분류']);
+    await expect(page.locator('#st-pane-org h3.set-sec')).toHaveText(['기관 정보', '사업 · 외부 계정', '결재', '알림 · 연결']);
     await expect(page.locator('.tl-cards .card')).toHaveCount(2);
     await expect(page.locator('.tl-cards')).toContainText('신청 조건: 미준수 0건(사유 있는 예외 제외)');
     await expect(page.getByRole('link', { name: '표준 사전 › 도메인 그룹 · 분류에서 관리합니다' })).toHaveAttribute('href', '/domain-groups');

@@ -10,7 +10,9 @@
  * - 화면을 떠나면(unmount) 보내던 요청을 끊고, 그 뒤 도착한 응답은 보관값 · 화면 상태 · 이동을 건드리지 않는다(리뷰 TP108-03).
  *   서버 세션이 바뀌었을 수 있으니 나 캐시만 무효로 해 지금 화면이 서버에 다시 묻게 한다.
  * - 배너: revoked(61줄) > fail(58줄 SSO 실패) > expired(59줄, 돌아갈 화면 이름은 글자로만).
- * 만들지 않음(계약에 없음): SSO 버튼 · 비상 로그인(65 ~ 72줄), 90일 변경 주기(95줄).
+ * - SSO · 비상 로그인 · 비밀번호 기한(T-P4-304, 65 ~ 72 · 79 · 91 · 95 ~ 96줄): 인증 방식(authGetOptions)에 따라 ‘또는’ + [사내 SSO로 로그인] ·
+ *   SSO만 화면(폼 숨김 · [SSO 장애 · 관리자 비상 로그인] → 사유 칸 + 폼 → authBreakGlass). 판정 · 문구는 login/loginRules, 호출은 login/authSsoApi.
+ *   돌아오기 실패 ?fail=1|stopped|expired&err=오류 ID — 오류 ID는 모양이 맞을 때만 글자로. 기한 지남(pwChangeReason expired)은 변경 폼 문구만 다르다.
  * - 판 정보 꼬리(109줄) · 로고 옆 기관명: 빌드 때 값(lib/buildInfo — D-027, T-P1-26).
  * - 변경 성공: 106줄 flash ‘비밀번호를 바꿨습니다’(success) — 이동 상태(shell/Toast flashState)에 실어 다음 화면의 셸 토스트로 띄운다(BH-login-035 · F-163).
  */
@@ -30,8 +32,14 @@ import { TransientSecret } from '../session/transientSecret';
 import { ACTOR_SAME_TEXT, actorChangedText, actorRefused, recheckActor, setLoginActor } from '../session/actor';
 import { useDocTitle } from './useDocTitle';
 import { ORG_NAME, versionLine } from '../lib/buildInfo';
+import { SSO_FAIL_BANNER, type AuthOptions } from '@neodb/domain';
+import { authSsoApi } from './login/authSsoApi';
+import {
+  BREAK_BUTTON, BREAK_WHY_EMPTY, BREAK_WHY_LABEL, BREAK_WHY_PH, SSO_BUTTON, SSO_ONLY_HELP, SSO_START_FAILED, TEMP_WHY,
+  authOptionsOf, breakGlassFailure, changeReasonOf, changeWhyText, idpNav, idpRequestOf, loginModeView, ssoReturnOf, ssoStartFailure, submitToIdp,
+} from './login/loginRules';
 
-type LoginField = 'id' | 'pw';
+type LoginField = 'why' | 'id' | 'pw';
 type ChangeField = 'n1' | 'n2';
 type Shown<F> = { text: string; field?: F } | null;
 
@@ -54,7 +62,13 @@ export function LoginPage() {
   const back = safeReturnTo(sp.get('from'));
   const [stage, setStage] = useState<'login' | 'change'>('login');
   const [who, setWho] = useState('');
-  const [err, setErr] = useState<Shown<LoginField>>(null);
+  // SSO 돌아오기 실패 — 중지 · 기한 지남은 #lg-err 문구로(목업 70줄), 나머지는 배너
+  const ssoBack = ssoReturnOf(sp.get('fail'), sp.get('err'));
+  const [err, setErr] = useState<Shown<LoginField>>(ssoBack?.kind === 'error' ? { text: ssoBack.text } : null);
+  const [opts, setOpts] = useState<AuthOptions | null>(null);
+  const [breakGlass, setBreakGlass] = useState(false);
+  const [changeWhy, setChangeWhy] = useState(TEMP_WHY);
+  const view = loginModeView(opts, breakGlass);
   const [cerr, setCerr] = useState<Shown<ChangeField>>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -62,6 +76,7 @@ export function LoginPage() {
   secretRef.current ??= new TransientSecret();
   const secret = secretRef.current;
   const refs = {
+    why: useRef<HTMLInputElement>(null),
     id: useRef<HTMLInputElement>(null),
     pw: useRef<HTMLInputElement>(null),
     n1: useRef<HTMLInputElement>(null),
@@ -74,10 +89,12 @@ export function LoginPage() {
   const inflight = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    // 칸이 그려진 뒤에만 소비한다 — 앞 그리기의 미뤄진 effect가 사유 칸(비상 로그인)이 생기기 전에 요청을 써 버리지 않게
     const f = focusNext.current;
-    if (f) {
+    const el = f ? refs[f].current : null;
+    if (el) {
       focusNext.current = null;
-      refs[f].current?.focus();
+      el.focus();
     }
   });
   useDocTitle('로그인 · NeoDB');
@@ -93,6 +110,17 @@ export function LoginPage() {
   }, [secret]);
   // 로그인 화면에 왔다 = 지금 캐시의 세션을 더는 믿지 않는다(만료 · 회수 · 로그아웃 · 변경 전용 세션 뒤) — TP108-01
   useEffect(() => qc.clear(), [qc]);
+  // 인증 방식(로그인 전 공개 값) — 받지 못하면 ID · 비밀번호 화면 그대로
+  useEffect(() => {
+    const ac = new AbortController();
+    authSsoApi
+      .options(api, ac.signal)
+      .then((r) => {
+        if (!ac.signal.aborted && r.ok) setOpts(authOptionsOf(r.data));
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [api]);
 
   const begin = () => {
     busyRef.current = true;
@@ -138,15 +166,20 @@ export function LoginPage() {
     e.preventDefault();
     if (busyRef.current) return;
     setErr(null);
+    const why = (refs.why.current?.value ?? '').trim();
     const id = (refs.id.current?.value ?? '').trim().toLowerCase();
     const pw = refs.pw.current?.value ?? '';
+    // 비상 로그인은 사유를 먼저 본다(목업 79줄)
+    if (breakGlass && !why) return showErr({ text: BREAK_WHY_EMPTY, field: 'why' });
     if (!id) {
       // F-182: 화면 검사 실패도 서버 실패 때와 같게 비밀번호 칸을 비운다
       clear('pw');
       return showErr({ text: 'ID를 입력하세요', field: 'id' });
     }
     if (!pw) return showErr({ text: '비밀번호를 입력하세요', field: 'pw' });
-    const out = await send((signal) => api.call('authLogin', { body: { id, password: pw }, signal }));
+    const out = await send((signal) =>
+      breakGlass ? authSsoApi.breakGlass(api, { id, password: pw, why }, signal) : api.call('authLogin', { body: { id, password: pw }, signal }),
+    );
     // D-008 TP108-06: 돌아온 뒤 호출부에서도 살아 있음을 다시 본다
     if (out.left || !alive.current) return;
     const r = out.r;
@@ -163,6 +196,7 @@ export function LoginPage() {
         setLoginActor(id);
         setWho(id);
         setCerr(null);
+        setChangeWhy(changeWhyText(changeReasonOf(r.data)));
         setStage('change');
         focusNext.current = 'n1';
         return;
@@ -170,7 +204,28 @@ export function LoginPage() {
       go();
       return;
     }
-    showErr(loginFailure(r));
+    showErr(breakGlass ? breakGlassFailure(r) : loginFailure(r));
+  };
+
+  /** [사내 SSO로 로그인] — 시작 요청(돌아갈 화면) → IdP로(GET 이동 · POST 폼 제출). 로컬 잠금은 서버가 그대로 둔다 */
+  const onSso = async () => {
+    if (busyRef.current) return;
+    setErr(null);
+    const out = await send((signal) => authSsoApi.start(api, back, signal));
+    if (out.left || !alive.current) return;
+    const r = out.r;
+    if (!r?.ok) return showErr({ text: ssoStartFailure(r) });
+    const to = idpRequestOf(r.data);
+    if (!to) return showErr({ text: SSO_START_FAILED });
+    if (to.method === 'GET') idpNav.assign(to.url);
+    else submitToIdp(document, { ...to, method: 'POST' });
+  };
+
+  /** [SSO 장애 · 관리자 비상 로그인] — 버튼이 숨고 사유 칸 + ID · 비밀번호 폼(목업 72줄) */
+  const onBreak = () => {
+    setErr(null);
+    setBreakGlass(true);
+    focusNext.current = 'why';
   };
 
   const backToLogin = (text: string) => {
@@ -248,14 +303,23 @@ export function LoginPage() {
   const revoked = sp.get('revoked'), ssoFail = sp.get('fail'), expired = sp.get('expired');
   const banner = revoked ? (
     <Banner kind="info">계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다. 다시 로그인하세요.</Banner>
-  ) : ssoFail ? (
-    <Banner kind="danger">SSO 인증에 실패했습니다. 다시 시도하거나 기관 IT 지원(내선 1234)에 문의하세요.</Banner>
+  ) : ssoFail && ssoBack?.kind === 'banner' ? (
+    <Banner kind="danger">
+      {SSO_FAIL_BANNER}
+      {ssoBack.errorId && (
+        <>
+          {' '}
+          <span className="mono caption">오류 ID {ssoBack.errorId}</span>
+        </>
+      )}
+    </Banner>
   ) : expired ? (
     <Banner kind="info">
       세션이 만료됐습니다. 편집 중이던 내용은 이 브라우저에 보관돼 있고, 로그인하면 <b>{returnName(back)}</b> 화면으로 돌아가 이어서 작업합니다.
     </Banner>
   ) : null;
 
+  const formShown = stage === 'login' && view.form;
   const inv = (f: LoginField) => (err?.field === f ? { 'aria-invalid': true as const, 'aria-describedby': 'lg-err' } : {});
   const cinv = (f: ChangeField) => (cerr?.field === f ? { 'aria-describedby': 'lg-cerr' } : {});
 
@@ -270,10 +334,16 @@ export function LoginPage() {
             </div>
             <h1 id="lg-t">로그인</h1>
             <div className="sub" id="lg-sub">
-              ID와 비밀번호를 입력하세요.
+              {view.sub}
             </div>
             <div id="lg-banner">{banner}</div>
-            <form id="lg-form" noValidate hidden={stage !== 'login'} onSubmit={(e) => void onLogin(e)}>
+            <form id="lg-form" noValidate hidden={!formShown} onSubmit={(e) => void onLogin(e)}>
+              {view.why && (
+                <div className="field">
+                  <label htmlFor="lg-why">{BREAK_WHY_LABEL}</label>
+                  <input className="input" id="lg-why" ref={refs.why} placeholder={BREAK_WHY_PH} maxLength={200} {...inv('why')} />
+                </div>
+              )}
               <div className="field">
                 <label htmlFor="lg-id">ID</label>
                 <input className="input mono" id="lg-id" ref={refs.id} autoComplete="username" autoCapitalize="off" spellCheck={false} {...inv('id')} />
@@ -283,7 +353,7 @@ export function LoginPage() {
                 <input className="input mono" id="lg-pw" ref={refs.pw} type="password" autoComplete="current-password" {...inv('pw')} />
               </div>
               <div className="lg-err" id="lg-err" role="alert">
-                {err?.text}
+                {formShown ? err?.text : ''}
               </div>
               <button className="btn primary u-mt-8" id="lg-go" type="submit" aria-busy={(busy && stage === 'login') || undefined}>
                 로그인
@@ -294,7 +364,7 @@ export function LoginPage() {
                 <i data-ic="warn">
                   <Icon name="warn" size={14} />
                 </i>
-                <div id="lg-change-why">임시 비밀번호로 로그인했습니다. 새 비밀번호를 정해야 계속할 수 있습니다.</div>
+                <div id="lg-change-why">{changeWhy}</div>
               </div>
               <div className="field">
                 <label htmlFor="lg-n1">새 비밀번호</label>
@@ -314,9 +384,29 @@ export function LoginPage() {
                 비밀번호 바꾸고 계속
               </button>
             </form>
-            <div id="lg-sso" hidden={stage !== 'login'} />
+            <div id="lg-sso" hidden={stage !== 'login'}>
+              {/* TP4304-01: SSO만(폼 숨김)이면 복귀 문구 · 시작 오류를 숨은 폼 안이 아니라 SSO 버튼 위에 보인다 */}
+              {stage === 'login' && !formShown && (
+                <div className="lg-err" id="lg-sso-err" role="alert">
+                  {err?.text}
+                </div>
+              )}
+              {view.sep && <div className="lg-sep">또는</div>}
+              {view.sso && (
+                <button className={view.sso.primary ? 'btn primary' : 'btn'} id="lg-sso-go" type="button" aria-busy={(busy && stage === 'login') || undefined} onClick={() => void onSso()}>
+                  {SSO_BUTTON} <span className="caption muted" style={{ marginLeft: 6 }}>{view.sso.label}</span>
+                </button>
+              )}
+              {view.breakBtn && (
+                <button className="btn ghost sm" id="lg-break" type="button" style={{ marginTop: 12, height: 28, fontSize: 13 }} onClick={onBreak}>
+                  {BREAK_BUTTON}
+                </button>
+              )}
+            </div>
             <div className="caption muted u-mt-16" id="lg-help">
-              비밀번호를 {AUTH_DEFAULTS.lockFails}번 틀리면 {AUTH_DEFAULTS.lockMin}분 동안 잠깁니다. 비밀번호를 잊었으면 관리자에게 초기화를 요청하세요(내선 1234).
+              {view.ssoHelp
+                ? SSO_ONLY_HELP
+                : `비밀번호를 ${AUTH_DEFAULTS.lockFails}번 틀리면 ${AUTH_DEFAULTS.lockMin}분 동안 잠깁니다. 비밀번호를 잊었으면 관리자에게 초기화를 요청하세요(내선 1234).`}
             </div>
             <div className="foot" id="lg-foot">
               {versionLine()}

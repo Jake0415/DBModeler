@@ -8,7 +8,10 @@
  *   응답 = 지금 적용된 정책 + adminRequest → 폼은 적용 중 값, ‘기관 담당자 확인을 요청했습니다 …’ + 확인 대기 띠. 확인할 기관 담당자가 없으면 409 no_confirmer.
  * - 409(정책 판 경합)면 정책을 다시 받아 내가 고친 칸만 최신 판 위에 다시 얹는다(TP2205-01).
  * - 편집값(draft · info)은 설정 페이지가 들고 있다 — 탭을 바꿔도 남고, 다른 화면으로 가면 페이지의 확인 창이 묻는다
- * 운영 목표 · 메일 알림(SMTP)은 저장 계약이 없다(운영 목표 — 계약 없음, SMTP — T-P4-301 · 304).
+ * - 알림 · 연결 › 메일 알림(T-P4-304 · F-779): SMTP 서버(호스트:포트 한 칸) · 발신 주소 — orgGetMail / orgUpdateMail(If-Match rev), 저장 바에 변경으로 잡힌다.
+ *   [테스트 발송] = orgTestMail(멱등 키). 계정 · 비밀번호 참조는 설치 때 정한 값 그대로 — 비밀번호 값은 화면에 없다(판정 settings/authMailRules).
+ *   메일 설정을 못 받으면 두 칸 · [테스트 발송]을 흐리게 + 이유(기관 탭의 나머지는 그대로).
+ * 운영 목표는 저장 계약이 없다.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,13 +29,17 @@ import { savedToastText, sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
 import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
 import {
-  AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, PARTIAL_INFO_SAVED, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
-  infoEdit, infoView, lastChangeText, looseCanceledText, partialInfoLooseDroppedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
+  AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
+  infoEdit, infoView, lastChangeText, looseCanceledText, partialInfoLooseDroppedText, partialSavedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
+import { MAIL_TEST_TOAST, type OrgMail } from '@neodb/domain';
+import { authSsoApi } from '../../login/authSsoApi';
+import { MAIL_FIELD_NAME, mailEdit, mailPlan, mailView, type MailDraft } from '../authMailRules';
 
 export const POLICY_KEY = ['approvals', 'policy'] as const;
 export const INFO_KEY = ['org', 'info'] as const;
+export const MAIL_KEY = ['org', 'mail'] as const;
 export const AR_KEY = ['org', 'admin-requests', 'wait'] as const;
 const hhmm = () => {
   const d = new Date();
@@ -55,6 +62,19 @@ function usePolicy() {
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       const r = await api.call('approvalsGetPolicy', { signal });
+      if (!r.ok) throw new LoadError(r.status);
+      return r.data;
+    },
+  });
+}
+function useOrgMail() {
+  const api = useApi();
+  return useQuery<OrgMail, LoadError>({
+    queryKey: MAIL_KEY,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const r = await authSsoApi.getMail(api, signal);
       if (!r.ok) throw new LoadError(r.status);
       return r.data;
     },
@@ -226,6 +246,8 @@ export function OrgTab({
   setSync,
   info,
   setInfo,
+  mail = null,
+  setMail = () => {},
 }: {
   draft: OrgDraft | null;
   setDraft: (d: OrgDraft | null) => void;
@@ -233,6 +255,8 @@ export function OrgTab({
   setSync: (s: OrgSync) => void;
   info: InfoDraft | null;
   setInfo: (d: InfoDraft | null) => void;
+  mail?: MailDraft | null;
+  setMail?: (d: MailDraft | null) => void;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -243,6 +267,9 @@ export function OrgTab({
   const nav = useNavigate();
   const q = usePolicy();
   const iq = useOrgInfo();
+  const mq = useOrgMail();
+  const [testing, setTesting] = useState(false);
+  const mailRefs = { server: useRef<HTMLInputElement>(null), from: useRef<HTMLInputElement>(null) };
   const users = useAllUsers(canNow(me, 'users', today));
   const [asking, setAsking] = useState<null | { kind: 'plain' } | { kind: 'loose'; what: string; keys: Array<'finalDict' | 'selfAppr'> }>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -317,11 +344,31 @@ export function OrgTab({
   const iBase = iq.data ?? null;
   const iCur = iBase ? infoView(iBase, info) : null;
   const infoN = info ? Object.keys(info).length : 0;
-  const n = orgDirtyN(p, draft) + infoN;
+  const mBase = mq.data ?? null;
+  const mCur = mBase ? mailView(mBase, mail) : null;
+  const mailN = mail ? Object.keys(mail).length : 0;
+  const n = orgDirtyN(p, draft) + infoN + mailN;
   const edit = (patch: OrgDraft) => {
     if (locked) return;
     setSaved(null);
     setDraft(orgEdit(p, draft, patch));
+  };
+  const editMail = (patch: MailDraft) => {
+    if (locked || !mBase) return;
+    setSaved(null);
+    setMail(mailEdit(mBase, mail, patch));
+  };
+  /** [테스트 발송] — 저장된 설정으로 요청한 사람에게(목업 92줄) */
+  const testMail = async () => {
+    if (testing || !mBase) return;
+    setTesting(true);
+    const r = await authSsoApi.testMail(api);
+    setTesting(false);
+    if (r.ok) return toast(MAIL_TEST_TOAST, 'info');
+    const x = sysFailure(r, 'save');
+    if (x.kind === 'session') return toLogin(r);
+    if (x.kind === 'actor') return;
+    toast(r.status === 409 && r.error.message ? r.error.message : x.kind === 'toast' ? x.text : failureSentence('보내지 않았습니다'), 'danger');
   };
   const editInfo = (patch: InfoDraft) => {
     if (locked || !iBase) return;
@@ -336,6 +383,10 @@ export function OrgTab({
   /** 변경 보기 줄 — ‘(탭) · (행 이름 · 칸) 전 → 후’ */
   const diffLines: string[] = [];
   if (iBase && info) for (const k of ['name', 'dictName'] as const) if (info[k] !== undefined) diffLines.push(`기관 · 기관 정보 · ${INFO_FIELD_NAME[k]} ${shown(iBase[k])} → ${shown(info[k]!)}`);
+  if (mBase && mail) {
+    const was = mailView(mBase, null);
+    for (const k of ['server', 'from'] as const) if (mail[k] !== undefined) diffLines.push(`기관 · 메일 알림 · ${MAIL_FIELD_NAME[k]} ${shown(was[k])} → ${shown(mail[k]!)}`);
+  }
   if (draft?.finalDict !== undefined && draft.finalDict !== p.finalDict) diffLines.push(`기관 · 사전 신청 최종 승인 ${onOff(p.finalDict)} → ${onOff(draft.finalDict)}`);
   if (draft?.selfAppr !== undefined && draft.selfAppr !== p.selfAppr) diffLines.push(`기관 · 자기 승인 ${p.selfAppr ? '허용' : '비허용'} → ${draft.selfAppr ? '허용' : '비허용'}`);
 
@@ -343,6 +394,25 @@ export function OrgTab({
   const save = async (why: string | null, looseKeys: Array<'finalDict' | 'selfAppr'> = []) => {
     setSync({ phase: 'saving' });
     const changes: string[] = [];
+    if (mailN && mBase && mCur) {
+      const plan = mailPlan(mBase, mCur);
+      const r = plan.ok ? await authSsoApi.updateMail(api, plan.body, mBase.rev) : null;
+      if (!r?.ok) {
+        setAsking(null);
+        setSync(null);
+        if (!r) return;
+        const x = sysFailure(r as never, 'save');
+        if (x.kind === 'session') return toLogin(r as never);
+        if (x.kind === 'actor') return;
+        const f = r as Fail;
+        toast(f.error.message && (f.status === 400 || f.status === 409) ? f.error.message : x.kind === 'toast' ? x.text : failureSentence('저장하지 않았습니다'), 'danger');
+        if (f.status === 409) void qc.invalidateQueries({ queryKey: MAIL_KEY });
+        return;
+      }
+      qc.setQueryData(MAIL_KEY, r.data);
+      setMail(null);
+      changes.push('메일 알림');
+    }
     if (infoN && iBase && iCur) {
       const r = await orgApi.updateInfo(api, { name: iCur.name.trim(), dictName: iCur.dictName.trim() }, iBase.rev);
       if (!r.ok) {
@@ -351,6 +421,8 @@ export function OrgTab({
         const x = sysFailure(r as never, 'save');
         if (x.kind === 'session') return toLogin(r as never);
         if (x.kind === 'actor') return;
+        // 메일 알림은 이미 저장됐다 — 무엇이 저장됐고 무엇이 저장 바에 남았는지 나눠 알린다(TP4304-02)
+        if (changes.length) toast(partialSavedText(changes, '기관 정보', orgDirtyN(p, draft) ? ['기관 정보', '결재 정책'] : ['기관 정보']), 'info');
         const f = r as Fail;
         toast(f.status === 400 && f.error.message ? `저장하지 않았습니다 — ${f.error.message}` : x.kind === 'toast' ? x.text : failureSentence('저장하지 않았습니다'), 'danger');
         if (f.status === 409) void qc.invalidateQueries({ queryKey: INFO_KEY });
@@ -391,8 +463,8 @@ export function OrgTab({
     const noConfirmer = r.status === 409 && r.error.code === 'CONFLICT_STATE' && reasonOf(r as Fail) === 'no_confirmer';
     // 느슨해지는 부분은 적용 중 값 그대로(편집값에서 뺀다) — 안내는 실제로 남는 변경 기준(TP4103-R01)
     const rest = noConfirmer ? dropLoose(draft, looseKeys) : draft;
-    // 기관 정보는 이미 저장됐다 — 무엇이 저장됐고 무엇이 초안으로 남았는지 나눠 알린다(TP4103-01)
-    if (infoSaved) toast(noConfirmer ? partialInfoLooseDroppedText(orgDirtyN(p, rest)) : PARTIAL_INFO_SAVED, 'info');
+    // 메일 알림 · 기관 정보 중 실제로 저장된 것만 저장됐다고 — 무엇이 초안으로 남았는지 나눠 알린다(TP4103-01 · TP4304-02)
+    if (infoSaved) toast(noConfirmer ? partialInfoLooseDroppedText(orgDirtyN(p, rest), changes) : partialSavedText(changes, '결재 정책', ['결재 정책']), 'info');
     if (x.kind === 'session') {
       setSync(null);
       return toLogin(r);
@@ -413,6 +485,13 @@ export function OrgTab({
     if (locked || asking) return;
     if (!n) return toast('바뀐 설정이 없습니다', 'info');
     if (iCur && infoN && (!iCur.name.trim() || !iCur.dictName.trim())) return toast('저장하지 않았습니다 — 기관명 · 기관 사전 이름을 입력하세요', 'danger');
+    if (mBase && mCur && mailN) {
+      const plan = mailPlan(mBase, mCur);
+      if (!plan.ok) {
+        mailRefs[plan.field].current?.focus();
+        return toast(`저장하지 않았습니다 — ${plan.text}`, 'danger');
+      }
+    }
     if (!orgDirtyN(p, draft)) return void save(null);
     const l = looseOf(p, cur);
     if (!l.keys.length) return setAsking({ kind: 'plain' });
@@ -557,7 +636,61 @@ export function OrgTab({
           <a href="/audit">자기 승인 기록 → 감사 로그</a>
         </div>
       </div>
-      <h3 className="set-sec">도메인 그룹 · 분류</h3>
+      <h3 className="set-sec">알림 · 연결</h3>
+      <div className="set-row">
+        <div className="l">
+          <b>메일 알림</b>
+          <span>결재선 담당자에게만 발송</span>
+        </div>
+        <div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="smtp-host">SMTP 서버</label>
+              <input
+                className="input mono"
+                id="smtp-host"
+                ref={mailRefs.server}
+                value={mCur?.server ?? ''}
+                disabled={!mCur || locked}
+                aria-describedby={mq.error ? 'smtp-err' : undefined}
+                onChange={(e) => editMail({ server: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="smtp-from">발신 주소</label>
+              <input
+                className="input mono"
+                id="smtp-from"
+                ref={mailRefs.from}
+                value={mCur?.from ?? ''}
+                disabled={!mCur || locked}
+                aria-describedby={mq.error ? 'smtp-err' : undefined}
+                onChange={(e) => editMail({ from: e.target.value })}
+              />
+            </div>
+          </div>
+          {mq.error && (
+            <div className="caption muted u-mb-8" id="smtp-err">
+              {failureSentence('메일 설정을 불러오지 못했습니다')}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn sm"
+            id="smtp-test"
+            aria-disabled={!mBase || testing || undefined}
+            aria-busy={testing || undefined}
+            title={mBase ? undefined : '메일 설정을 불러오지 못해 보낼 수 없습니다'}
+            onClick={() => void testMail()}
+          >
+            테스트 발송
+          </button>
+        </div>
+        <div className="aside">
+          <span>결재 요청은 지금 차례 결재자에게, 승인 · 반려 · 회수는 신청자와 앞 단계 결재자에게 보냅니다.</span>
+          <span>참조 · 후보 · 재검토는 앱 알림만 보냅니다.</span>
+        </div>
+      </div>
       <div className="set-row">
         <div className="l">
           <b>도메인 그룹 · 분류</b>
@@ -632,6 +765,7 @@ export function OrgTab({
                 if (locked) return;
                 setDraft(null);
                 setInfo(null);
+                setMail(null);
                 setPop(false);
                 toast('마지막 저장값으로 되돌렸습니다', 'info');
               }}
