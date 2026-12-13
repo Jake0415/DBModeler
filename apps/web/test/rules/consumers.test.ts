@@ -108,8 +108,17 @@ describe('사전 엑셀 검토 — 도메인 이름의 소수점 기호', () => 
     expect(saved[0]!.edits).toEqual([{ n: 1, values: { dg: '금액' } }]);
     expect(f.rows[0]!.values.name).toBe('금액N18_2');
     await waitFor(() => expect($('#grid-body')!.textContent).toContain('금액N18_2'));
-    // 다시 계산한 이름은 되돌릴 수 없다 — [실행 취소]를 내지 않는다
-    expect($('#toasts')!.textContent).not.toContain('실행 취소');
+    // D-138 ② · 목업 excel-import.html 690 · 723 — 이름 다시 계산 제안 적용도 [실행 취소]로 되돌린다(앞 도메인명을 실어 보낸다 — F-1390)
+    const undo = [...document.querySelectorAll<HTMLButtonElement>('#toasts button')].reverse().find((b) => b.textContent === '실행 취소');
+    expect(undo).toBeTruthy();
+    // 서버처럼 — 되돌리기는 편집 전 상태 덩어리를 복원한다(계산 칸을 건너뛰지 않는다)
+    f.skip = null;
+    f.judge = (n, _p, s) => (s === 'undo' ? { ...n, st: 'err', rule: 'D-NAMERULE', bad: 'name', why: '도메인명 규칙' } : n);
+    fireEvent.click(undo!);
+    await waitFor(() => expect(sentTo(f, 'POST', /\/fixes$/).map((s) => s.body as { source?: string; edits: unknown[] }).filter((b) => b.source === 'undo')).toEqual([{ source: 'undo', edits: [{ n: 1, values: { name: '금액' } }] }]));
+    await waitFor(() => expect(f.rows[0]!.values.name).toBe('금액'));
+    expect(f.rows[0]!.st).toBe('err');
+    await waitFor(() => expect($('#grid-body')!.textContent).not.toContain('금액N18_2'));
   });
   it('자동 수정 — 미리보기 · 저장', async () => {
     const { f, bodies } = await openDomain();
