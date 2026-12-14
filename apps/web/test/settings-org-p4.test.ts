@@ -237,6 +237,28 @@ describe('기관 정보', () => {
     await waitFor(() => expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(1));
     expect(orgSent(f, 'PUT', '/api/v1/approval-policy')[0]!.body).toMatchObject({ why: '최종 승인 켜기' });
   });
+  it('[BH-settings-004][BH-settings-038][TP4G6S7-R02] 시스템 탭이 DOM에 반영된 직후 도착한 사용자 확인 응답은 이전 탭의 정책을 저장하지 않는다', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const f = openPolicyCheck('same', hold);
+    const dlg = await tightenAndReason();
+    await waitFor(() => expect((within(dlg).getByLabelText(/변경 사유/) as HTMLTextAreaElement).readOnly).toBe(true));
+
+    // DOM 변경 직후의 마이크로태스크에서 응답한다. fireEvent의 act는 지연된 effect 정리까지 먼저 실행한다.
+    const observer = new MutationObserver(() => {
+      if ($('#st-pane-sys')) release();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+    try {
+      screen.getByRole('tab', { name: /^시스템/ }).click();
+      await hold;
+      await screen.findByRole('tabpanel', { name: /^시스템/ });
+      expect(orgSent(f, 'PUT', '/api/v1/approval-policy')).toHaveLength(0);
+      expect(screen.getByRole('tab', { name: '기관 — 저장하지 않은 변경 1건' })).toBeTruthy();
+    } finally {
+      observer.disconnect();
+    }
+  });
   it('[BH-settings-038][TP4G6S7-R02] 사용자 확인 중 다른 탭으로 가면 그 확인은 취소 — 늦은 응답이 쓰지 않고, 돌아와 만든 새 초안이 지워지지 않는다', async () => {
     let release!: () => void;
     const hold = new Promise<void>((r) => (release = r));
