@@ -27,7 +27,7 @@ export class SysDrafts {
   private readonly drainSubs = new Set<() => void>();
   private readonly finSubs = new Set<(code: string, fin: boolean) => void>();
   private colsLast: ColVal | null = null;
-  private colsInFlight: symbol | null = null;
+  private colsInFlight = false;
 
   /** 남은 초안 수 — 떠나기 확인(차단기 · beforeunload)은 이것 하나로 */
   get size(): number {
@@ -39,7 +39,7 @@ export class SysDrafts {
   }
   /** 시스템 컬럼 저장 요청 중인지 — 요청 중에는 입력이 서버 값과 같아져도 초안을 지우지 않는다(TP4105b-R202) */
   get colsSaving(): boolean {
-    return this.colsInFlight !== null;
+    return this.colsInFlight;
   }
   /**
    * 시스템 컬럼 입력이 바뀜 — base = 지금 서버 값. 요청 중이 아니고 같아지면(되돌림) 초안을 지운다.
@@ -60,29 +60,27 @@ export class SysDrafts {
     this.colsLast = null;
     this.emit();
   }
-  /** 시스템 컬럼 저장 요청을 보냄 — 보낸 값이 마지막 입력(초안)이 된다 */
-  submitCols(sent: ColVal): symbol {
-    const had = !!this.colsLast;
-    const request = Symbol();
-    this.colsInFlight = request;
+  /** 모든 시스템이 같은 컬럼을 저장하므로 응답 전까지 다음 요청을 막는다. */
+  submitCols(sent: ColVal): boolean {
+    if (this.colsInFlight) return false;
+    this.colsInFlight = true;
     this.colsLast ??= sent;
-    if (!had) this.emit();
-    return request;
+    this.emit();
+    return true;
   }
   /** 시스템 컬럼 저장 성공 — 요청 중 표시를 풀고, 저장값이 마지막 입력과 같을 때만 지운다. 초안이 0이 되면 onDrained */
-  settleCols(saved: ColVal, request = this.colsInFlight): void {
-    if (request !== this.colsInFlight) return;
-    this.colsInFlight = null;
-    if (!this.colsLast || !sameCols(this.colsLast, saved)) return;
-    this.colsLast = null;
+  settleCols(saved: ColVal): void {
+    this.colsInFlight = false;
+    const savedLast = this.colsLast !== null && sameCols(this.colsLast, saved);
+    if (savedLast) this.colsLast = null;
     this.emit();
-    if (!this.size) for (const f of [...this.drainSubs]) f();
+    if (savedLast && !this.size) for (const f of [...this.drainSubs]) f();
   }
   /** 시스템 컬럼 저장 실패 — 초안은 그대로(요청 중 표시만 푼다). 마지막 입력이 서버 값(base)과 같으면 그때 지운다 */
-  failCols(base: ColVal | null, request = this.colsInFlight): void {
-    if (request !== this.colsInFlight) return;
-    this.colsInFlight = null;
-    if (base && this.colsLast) this.editCols(base, this.colsLast);
+  failCols(base: ColVal | null): void {
+    this.colsInFlight = false;
+    if (base && this.colsLast && sameCols(base, this.colsLast)) this.colsLast = null;
+    this.emit();
   }
   /** 그 시스템의 마지막 입력 — 폼을 다시 열 때 이어 받는다 */
   get(code: string): SysVal | undefined {

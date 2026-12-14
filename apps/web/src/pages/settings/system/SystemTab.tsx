@@ -163,11 +163,13 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   // 시스템 컬럼은 모든 시스템에서 같은 초안을 편집한다(BH-settings-050).
   const colsQ = useSystemColumns();
   const cv = useSyncExternalStore(drafts.subscribe, () => drafts.cols);
+  const colsSaving = useSyncExternalStore(drafts.subscribe, () => drafts.colsSaving);
   useEffect(() => {
     if (colsQ.data && drafts.cols) drafts.editCols(colsQ.data, drafts.cols);
   }, [drafts, colsQ.data]);
   const shownCols = cv ?? (colsQ.data ? colValOf(colsQ.data) : null);
   const cn = colChanges(colsQ.data, cv);
+  const saveDisabled = busy || (cn > 0 && colsSaving);
   const sn = namingChanges(system.naming, nm) + (fin !== system.finalModel ? 1 : 0);
   const n = sn + cn;
 
@@ -209,7 +211,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   const [asking, setAsking] = useState(false);
   /** why = 확인 요청 사유(끄기일 때만) — 끄기인데 사유가 없으면 사유 창부터 */
   const save = async (why?: string) => {
-    if (busy || !n) return;
+    if (saveDisabled || !n) return;
     const bad = namingTemplateErrors(nm);
     if (bad.length) {
       toast(`저장하지 않았습니다 — 명명 템플릿 ${bad.map((b) => `${b.field.toUpperCase()}: ${b.reason}`).join(' · ')}`, 'danger');
@@ -222,14 +224,14 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       const cb: Partial<ColVal> = {};
       if (cv.hideInLogical !== colsQ.data.hideInLogical) cb.hideInLogical = cv.hideInLogical;
       if (cv.codeTableRegOnly !== colsQ.data.codeTableRegOnly) cb.codeTableRegOnly = cv.codeTableRegOnly;
+      if (!drafts.submitCols(cv)) return;
       setBusy(true);
-      const request = drafts.submitCols(cv);
       const cr = await api.call('systemLifeUpdateColumns', { body: cb, headers: { 'If-Match': String(colsQ.data.rev) } });
       setBusy(false);
       if (!cr.ok) {
         // 실패 — 입력은 초안 그대로. 요청 중 되돌린 입력이 지금 서버 값과 같으면 그때 정리(TP4105b-R202)
         const cur = qc.getQueryData<SystemColumns>(sysColumnsKey());
-        drafts.failCols(cur ?? null, request);
+        drafts.failCols(cur ?? null);
         const x = sysFailure(cr, 'save');
         if (x.kind === 'session') return onSession(cr);
         if (x.kind === 'actor') return;
@@ -238,7 +240,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       }
       const hadDraft = drafts.cols !== null;
       const latest = qc.setQueryData<SystemColumns>(sysColumnsKey(), (cached) => cached && cached.rev > cr.data.rev ? cached : cr.data);
-      drafts.settleCols(latest ?? cr.data, request);
+      drafts.settleCols(latest ?? cr.data);
       if (!sn) {
         if (hadDraft) setSaved(hhmm());
         toast(sysSavedToast({}), 'success');
@@ -396,7 +398,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
             <button type="button" className="btn" id="sb-revert" title="저장하지 않은 변경을 마지막 저장값으로 되돌립니다" onClick={revert}>
               되돌리기
             </button>
-            <button type="button" className="btn primary" id="sb-save" disabled={busy} onClick={() => void save()}>
+            <button type="button" className="btn primary" id="sb-save" disabled={saveDisabled} onClick={() => void save()}>
               저장
             </button>
           </>
@@ -406,7 +408,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
         <ReasonDialog
           kind="loose"
           hint={looseHint(`모델 확정 최종 승인 끔(${system.name})`)}
-          busy={busy}
+          busy={saveDisabled}
           onOk={(w) => void save(w)}
           onClose={() => {
             // 취소하면 아무것도 보내지 않는다 — 편집값은 저장 바에 남는다(기관 탭과 같은 문구, D-132 ③)
