@@ -12,7 +12,8 @@ import {
   kindOfAct,
   type AuditKindInput,
 } from '../../src/audit/kinds.js';
-import { SELF_APPROVE_AUDIT, UNDO_AUDIT_ACT } from '../../src/approvals/approvals.service.js';
+import { SELF_APPROVE_AUDIT, UNDO_AUDIT_ACT, recheckFailAudit } from '../../src/approvals/approvals.service.js';
+import { changedKeys } from '../../src/audit/audit-log.service.js';
 import { SUBMIT_ACT } from '../../src/model-versions/model-versions.service.js';
 import { adminDecisionAudit } from '../../src/org/admin-requests.service.js';
 import { ADMIN_REQUEST_EXPIRED_AUDIT_ACT, adminRequestAudit } from '../../src/org/org-store.js';
@@ -143,6 +144,11 @@ describe('[T-P4-APL 수정 1] 공통표준 일괄 반영 완료 꼬리(TP4APL-01
     // 재검사 실패 — 감사 before.step = 재검사한 단계
     expect(auditKindsOf(row('재검사 실패', { doc: modelDoc('final'), before: { step: 'final', rev: 3 } }))).toEqual(['appr', 'model']);
     expect(auditKindsOf(row('재검사 실패', { doc: modelDoc('da'), before: { step: 'da', rev: 1 } }))).toEqual(['appr']);
+    // TP4APL-R01(BH-audit-004) — 서버가 쓰는 재검사 실패 감사 자료: 단계 · rev 그대로라 before = after, 바뀐 칸 없음 · 모델 확정 칩은 그대로
+    const rfa = recheckFailAudit({ step: 'final', rev: '3' });
+    expect(rfa).toEqual({ before: { step: 'final', rev: 3 }, after: { step: 'final', rev: 3 } });
+    expect(changedKeys(rfa.before, rfa.after)).toEqual([]);
+    expect(auditKindsOf(row('재검사 실패', { doc: modelDoc('final'), ...rfa }))).toEqual(['appr', 'model']);
     // 실행 취소 — 행위 단계 = 되돌린 결정의 단계(after.step). 취소 직전(before.step) · 지금 문서 단계가 final이어도 DA 승인 취소는 모델 확정이 아니다
     expect(auditKindsOf(row(UNDO_AUDIT_ACT, { doc: modelDoc('final'), before: { step: 'final', rev: 2 }, after: { step: 'da', rev: 3, undone: 'approve' } }))).toEqual(['appr']);
     expect(auditKindsOf(row(UNDO_AUDIT_ACT, { doc: modelDoc('final'), before: { step: 'done', rev: 4 }, after: { step: 'final', rev: 5, undone: 'approve' } }))).toEqual(['appr', 'model']);

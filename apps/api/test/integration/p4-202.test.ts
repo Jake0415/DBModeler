@@ -797,7 +797,7 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
   });
 
   describe('[T-P4-APL 수정 1] 공통표준 반영 완료 꼬리(TP4APL-01) · 감사 행위 단계(TP4APL-02) — 목록 · 칩 필터 · CSV', () => {
-    type Item = { id: string; act: string; target: string; why: string; kinds: string[]; doc: { id: string; type: string; step: string } | null; docCompletes: boolean };
+    type Item = { id: string; act: string; target: string; why: string; kinds: string[]; changed: string[]; doc: { id: string; type: string; step: string } | null; docCompletes: boolean };
     const all = async (who: string, q = '') => {
       const out: Item[] = [];
       let cursor: string | null = null;
@@ -877,8 +877,11 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const one = (act: string, id: string) => items.filter((x) => x.act === act && x.target.endsWith(`(${id})`));
       expect(one('재검사 실패', M.fail).map((x) => x.kinds)).toEqual([['appr', 'model']]);
       expect(one('결재 실행 취소', M.undo).map((x) => [x.kinds, x.doc?.step])).toEqual([[['appr'], 'final']]);
-      const rf = (await pg.owner.db.select({ before: AE.before }).from(AE).where(and(eq(AE.act, '재검사 실패'), sql`${AE.target} like ${`%(${M.fail})`}`)))[0]!;
+      const rf = (await pg.owner.db.select({ before: AE.before, after: AE.after }).from(AE).where(and(eq(AE.act, '재검사 실패'), sql`${AE.target} like ${`%(${M.fail})`}`)))[0]!;
       expect(rf.before).toMatchObject({ step: 'final' });
+      // TP4APL-R01(BH-audit-004 · AuditListItem.changed) — 재검사 실패는 단계 · rev가 그대로라 before = after, 바뀐 칸 없음
+      expect(rf.after).toEqual(rf.before);
+      expect(one('재검사 실패', M.fail).map((x) => x.changed)).toEqual([[]]);
       const model = await all('tadm', '&kind=model');
       expect(model.some((x) => x.act === '재검사 실패' && x.target.endsWith(`(${M.fail})`))).toBe(true);
       expect(model.some((x) => x.act === '결재 실행 취소' && x.target.endsWith(`(${M.undo})`))).toBe(false);
