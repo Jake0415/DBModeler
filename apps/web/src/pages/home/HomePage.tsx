@@ -2,7 +2,9 @@
  * 홈(SC-55) — 목업 home.html. 대표 역할(lead)별 배치 · 섹션 제목 · 머리 링크는 목업대로(layout.ts), 값은 계약에 있는 것만:
  * - 긴급 배너(124 ~ 129줄) · 오늘 할 일(89 ~ 133줄 — todo.ts) · 내 결재 · 기한 넘김(211 ~ 222줄) · 내 신청(180 ~ 186줄) ·
  *   결재 흐름 · 막힘 사유 · 오래 머무는 결재(189 ~ 205줄) · DA ‘사전 구축 순서’ 카드(226 ~ 236줄)
- * - 값의 API가 아직 없는 섹션(업무 영역 · 현황 · 사전 변경 · 내 후보)은 빈 상태 ‘아직 연결되지 않았습니다’(조정자 판정 ⑤ — 거짓 ‘없음’ · 0건을 쓰지 않는다)
+ * - 업무 영역(136 ~ 145줄) · 현황(147 ~ 164줄) · 사전 변경 6주(199 ~ 203줄) · 내 후보(168 ~ 169줄) · 머리 판 링크(72줄) — sections.ts(T-P4-G6S8).
+ *   목표 준수율은 settings 권한의 approvalsGetPolicy에만 있어, 못 읽으면 목표선 · 목표 판정을 그리지 않는다(거짓 기본값 금지)
+ * - 값을 부를 권한이 없는 섹션은 빈 상태 ‘아직 연결되지 않았습니다’(조정자 판정 ⑤ — 거짓 ‘없음’ · 0건을 쓰지 않는다)
  * - 값을 읽지 못한 행은 그리지 않고, 그때는 ‘처리할 일이 없습니다’로 접지 않는다(거짓 ‘없음’ 금지). 사람이 친 이름 · 제목은 글자로만(R-01).
  * 권한 영향: 부를 값은 canNow로 정한다 — 관리 변경 요청은 admin.confirm · users, 사용자 · 결재 공백은 users, 집계는 appr.da · appr.final · settings.
  */
@@ -17,9 +19,28 @@ import { useAllUsers, useListFailure } from '../settings/useUsers';
 import { docAge, isLive, STEP_NAME } from '../approvals/apprRules';
 import { useBoxList } from '../approvals/useAppr';
 import type { ApprovalSummary } from '@neodb/api-client';
+import { canUser, inScope } from '@neodb/rules';
+import { meToActor, rulesCtxFor } from '../../session/access';
+import { headBadge } from '../std-common/edition';
+import { SLA_DAYS } from '../approvals/apprRules';
 import { homeDate, homeLayout, leadOf, type SectionId } from './layout';
 import { apprRows, flowBars, mineSplit, splitTodo, todoRows, urgentOf, type OrgLateDoc, type TodoInput, type TodoRow } from './todo';
-import { gapSystems, useApprStats, useCandWait, useDictCount, useMyAdminRequests, useSystemsAreas, useWaitingAdminRequests } from './useHome';
+import { areaRow, lastChangeDays, ledgerRows, monthCount, myCands, weekBars, weeksFrom, type AreaComp, type AreaRow, type LedgerRow } from './sections';
+import {
+  gapSystems,
+  useAllCands,
+  useApprStats,
+  useAreaComps,
+  useCandWait,
+  useDictChanges,
+  useDictCount,
+  useGoal,
+  useHeadEditions,
+  useMyAdminRequests,
+  useRulesVer,
+  useSystemsAreas,
+  useWaitingAdminRequests,
+} from './useHome';
 
 export const NOT_YET = '아직 연결되지 않았습니다';
 /** 값을 읽지 못한 할 일이 있을 때 — 접지 않고 한 줄로 알린다 */
@@ -131,7 +152,7 @@ function Todo({ rows, loading, failed }: { rows: TodoRow[]; loading: boolean; fa
                 <td>{t.t}</td>
                 <td className="r num">{t.n}</td>
                 <td className="r num">{t.old == null ? '—' : `${t.old}일`}</td>
-                <td>{t.st ? <Badge tone={t.st.tone}>{t.st.text}</Badge> : null}</td>
+                <td>{t.st ? <Badge tone={t.st.tone}>{t.st.text}</Badge> : <span className="faint">—</span>}</td>
                 <td className="r">
                   <Go href={t.go[1]}>{t.go[0]}</Go>
                 </td>
@@ -180,6 +201,156 @@ function BuildGuide({ onClose }: { onClose: () => void }) {
   );
 }
 
+const areaQ = (id: string) => `area=${encodeURIComponent(id)}`;
+
+/** 업무 영역 다음 행동(목업 home.html 138 ~ 142줄) — ‘{번호} 완료 후 확정’은 연결 신청 API가 없어 그리지 않는다(BH-home-026 · P5) */
+function NextCell({ a }: { a: AreaRow }) {
+  const n = a.next;
+  switch (n.k) {
+    case 'review':
+      return (
+        <>
+          <Link to={docHref(n.doc)}>{n.doc}</Link> {n.late ? <Badge tone="err">{`${n.age}일`}</Badge> : <span className="muted">{`${n.step} ${n.age}일`}</span>}
+        </>
+      );
+    case 'hidden':
+      return <span className="muted">열람 제한</span>;
+    case 'next':
+      return <Link to={`/model?${areaQ(a.id)}`}>다음 버전 시작</Link>;
+    case 'empty':
+      return n.edit ? (
+        <>
+          <Link to={`/import-excel?${areaQ(a.id)}`}>모델 엑셀 가져오기</Link> · <Link to={`/model?${areaQ(a.id)}`}>모델 시작</Link>
+        </>
+      ) : (
+        <span className="muted">모델 없음</span>
+      );
+    case 'std':
+      return <Link to={`/standardize?${areaQ(a.id)}&f=todo`}>표준 맞추기</Link>;
+    case 'confirm':
+      return <Link to={`/model?${areaQ(a.id)}`}>확정 신청</Link>;
+  }
+}
+
+/** 업무 영역 표(목업 136 ~ 145줄) — goal을 모르면(설정 권한 없음) 목표선 · 목표 미만 색 · 목표 문구 없이 */
+function AreasTable({ rows, goal, rules }: { rows: AreaRow[]; goal: number | null; rules: { ver: number; off: string[] } | null }) {
+  const goalNote = goal !== null ? `막대의 세로 눈금은 목표 준수율 ${goal}%입니다.` : '';
+  // 목업 home.html 148줄 — ‘… v{판}로 계산합니다 · 미적용 규칙 N개.’(꺼 둔 규칙이 있을 때만 링크, 툴팁 = 규칙 이름)
+  const note =
+    goalNote || rules ? (
+      <div className="ok-line">
+        {goalNote}
+        {goalNote && rules ? ' ' : null}
+        {rules ? (
+          <>
+            준수율은 검수 기준 v{rules.ver}로 계산합니다
+            {rules.off.length ? (
+              <>
+                {' · '}
+                <Link className="caption muted" to="/rules?f=off" title={rules.off.join(' · ')}>
+                  미적용 규칙 {rules.off.length}개
+                </Link>
+              </>
+            ) : null}
+            .
+          </>
+        ) : null}
+      </div>
+    ) : null;
+  const failed = rows.some((a) => a.compFail);
+  return (
+    <>
+      <table className="tbl box">
+        <thead>
+          <tr>
+            <th>영역</th>
+            <th>시스템</th>
+            <th>단계</th>
+            <th className="r">준수율</th>
+            <th className="r">미준수</th>
+            <th>다음 행동</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length ? (
+            rows.map((a) => (
+              <tr key={a.id}>
+                <td>
+                  <Link to={`/model?${areaQ(a.id)}`}>{a.name}</Link>
+                </td>
+                <td className="muted">
+                  {a.sys} <span className="faint">{a.dbms}</span>
+                </td>
+                <td>{a.state === 'review' ? <Badge tone="run">검토</Badge> : a.state === 'confirmed' ? <Badge tone="ok">확정</Badge> : <span className="muted">{a.stage}</span>}</td>
+                <td className="r">
+                  {a.compFail ? (
+                    <span className="faint" title="준수율을 불러오지 못했습니다">
+                      —
+                    </span>
+                  ) : !a.comp || !a.comp.tot ? (
+                    <span className="badge b-warning" title="엔터티 · 속성이 없어 준수율을 계산하지 않았습니다">
+                      미산정
+                    </span>
+                  ) : (
+                    <>
+                      <span className="num">{a.comp.rate}%</span>
+                      <span className={a.below ? 'mbar bad' : 'mbar'}>
+                        <i style={{ width: `${a.comp.rate}%` }} />
+                        {goal !== null ? <b style={{ left: `${goal}%` }} /> : null}
+                      </span>
+                    </>
+                  )}
+                </td>
+                <td className="r num">{a.compFail ? <span className="faint">—</span> : a.comp?.bad || '—'}</td>
+                <td>
+                  <NextCell a={a} />
+                </td>
+              </tr>
+            ))
+          ) : (
+            <tr className="er first">
+              <td colSpan={6} className="muted">
+                담당 업무 영역이 없습니다.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      {note}
+      {failed ? <Fail text={LOAD_FAIL} /> : null}
+    </>
+  );
+}
+
+/** 현황 표(목업 147 ~ 164줄) — 좁은 칸이면 기준 열이 숨고 값 아래 작은 글씨(.lb) */
+function Ledger({ rows }: { rows: LedgerRow[] }) {
+  return (
+    <table className="tbl box ledger">
+      <thead>
+        <tr>
+          <th>항목</th>
+          <th className="r">값</th>
+          <th className="bc">기준</th>
+          <th className="r">판정</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.label}>
+            <td>{r.href ? <Go href={r.href}>{r.label}</Go> : r.label}</td>
+            <td className="v">
+              {r.value}
+              {r.basis ? <span className="lb">{r.basis}</span> : null}
+            </td>
+            <td className="muted bc">{r.basis ?? '—'}</td>
+            <td className={r.gap ? `gap ${r.gap.bad ? 'bad' : 'ok'}` : 'gap ok'}>{r.gap ? r.gap.text : '—'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 const val = <T,>(q: { data?: T; isError: boolean }): T | undefined => (q.isError ? undefined : q.data);
 
 export function HomePage() {
@@ -209,9 +380,20 @@ export function HomePage() {
   const stats = useApprStats(showStats && (can('appr.da') || can('appr.final') || can('settings')));
   const users = useAllUsers(canUsers);
   const usersFail = useListFailure(users.error);
-  const sa = useSystemsAreas(can('model.view') && ((isAdmin && canUsers) || has('modeler')));
-  const cand = useCandWait(has('da') && can('dict.view'));
-  const dict = useDictCount(!me.roles.length && can('dict.view'));
+  // 업무 영역 섹션은 모든 배치에 있다 — 모델 조회가 되면 시스템 · 영역을 읽는다(결재 공백 · 미준수 할 일도 같은 값)
+  const sa = useSystemsAreas(can('model.view'));
+  const cand = useCandWait((has('da') || showStats) && can('dict.view'));
+  const dict = useDictCount((!me.roles.length || showStats) && can('dict.view'));
+  const editions = useHeadEditions(can('dict.view'));
+  const goalQ = useGoal(can('settings'));
+  const rulesVer = useRulesVer(can('dict.view'));
+  const chFrom = (() => {
+    const w = weeksFrom(today);
+    const mon = `${today.slice(0, 7)}-01`;
+    return mon < w ? mon : w;
+  })();
+  const changes = useDictChanges(chFrom, showStats && can('dict.view'));
+  const cands = useAllCands(has('modeler') && can('dict.view'));
 
   const st = val(stats);
   const allList = val(allDocs)?.items;
@@ -220,6 +402,31 @@ export function HomePage() {
   const ars = val(waitAR);
   const saData = val(sa);
   const myBad = saData && has('modeler') ? saData.flatMap((x) => (me.systems.includes('전체') || me.systems.includes(x.system.code) ? x.areas : [])).filter((a) => !a.off && a.version.state === 'edit' && (a.bad ?? 0) > 0) : undefined;
+  // 업무 영역 — 모델러 배치는 담당 시스템 영역만, 다른 배치는 전체(목업 86 ~ 87줄). 지운(off) 영역은 빼고
+  const actor = meToActor(me);
+  const rctx = rulesCtxFor(actor, today);
+  const allAreas = saData?.flatMap((x) => x.areas.filter((a) => !a.off).map((area) => ({ area, system: x.system })));
+  const shownAreas = allAreas && (lead === 'modeler' ? allAreas.filter((x) => inScope(me, x.system.code)) : allAreas);
+  const comps = useAreaComps(
+    allAreas?.map((x) => x.area),
+    can('model.view'),
+  );
+  const compMap = val(comps);
+  const goal = can('settings') ? (val(goalQ) ?? null) : null;
+  const rv = val(rulesVer) ?? null;
+  const compOf = (id: string): { comp: AreaComp | null; compFail: boolean } => {
+    const v = compMap?.get(id);
+    return v === 'fail' ? { comp: null, compFail: true } : { comp: v ?? null, compFail: false };
+  };
+  const areaRows =
+    shownAreas && compMap
+      ? shownAreas.map((x) =>
+          areaRow({ area: x.area, sys: { name: x.system.name, dbms: x.system.dbms }, ...compOf(x.area.id), canEdit: canUser(rctx, actor, 'model.edit', { system: x.system.code }) }, goal, apprDay),
+        )
+      : undefined;
+  const ed = val(editions);
+  const chDays = val(changes) ? lastChangeDays(val(changes)!) : undefined;
+  const myC = val(cands) ? myCands(val(cands)!.list, me.id, val(cands)!.placedBy) : undefined;
 
   const input: TodoInput = { today, apprToday: apprDay, roles: me.roles, until: me.until };
   const q = val(queue)?.items;
@@ -228,7 +435,8 @@ export function HomePage() {
   if (m) input.mine = m;
   if (auditorOnly && allList) input.auditDone = allList.filter((d) => d.step === 'done').length;
   if (ars && can('admin.confirm')) input.confirmWait = ars.filter((x) => x.canConfirm).length;
-  if (ars && isAdmin) input.profileReqs = ars.filter((x) => x.kind === 'profile' && x.requester !== me.id).map((x) => ({ id: x.requester, name: x.requesterName }));
+  if (ars && isAdmin) input.roleReqs = ars.filter((x) => x.kind === 'role_change').map((x) => ({ id: x.requester, name: x.requesterName }));
+  if (ars && isAdmin) input.profileReqs =ars.filter((x) => x.kind === 'profile' && x.requester !== me.id).map((x) => ({ id: x.requester, name: x.requesterName }));
   if (users.data && isAdmin)
     input.expiring = users.data
       .filter((u) => u.status !== 'stopped')
@@ -259,7 +467,72 @@ export function HomePage() {
     setClosed(true);
     toast('사전 구축 순서 안내를 닫았습니다', 'info');
   };
-  const { lf, cols } = homeLayout({ lead, canEditModel: can('model.edit'), isDa: has('da'), isModeler: has('modeler'), guideClosed: closed });
+  const { lf, cols } = homeLayout({ lead, canEditModel: can('model.edit'), isDa: has('da'), isModeler: has('modeler'), hasCands: !!myC?.length, guideClosed: closed });
+
+  const areasBody = (): ReactNode => {
+    if (!can('model.view')) return undefined;
+    if (sa.isPending || (allAreas && comps.isPending) || (can('settings') && goalQ.isPending) || (can('dict.view') && rulesVer.isPending)) return <Busy />;
+    if (!areaRows) return <Fail text={LOAD_FAIL} />;
+    return <AreasTable rows={areaRows} goal={goal} rules={rv} />;
+  };
+
+  const ledgerBody = (): ReactNode => {
+    const qs = [sa, comps, stats, dict, cand, changes, goalQ].filter((x) => x.fetchStatus !== 'idle' || x.status !== 'pending');
+    if (qs.some((x) => x.isPending)) return <Busy />;
+    const lr = ledgerRows({
+      goal,
+      sla: st?.slaDays ?? SLA_DAYS,
+      areas: allAreas && compMap ? { comps: allAreas.map((x) => compOf(x.area.id).comp), compFail: allAreas.some((x) => compOf(x.area.id).compFail), confirmed: allAreas.filter((x) => x.area.version.state === 'confirmed').length, review: allAreas.filter((x) => x.area.version.state === 'review').length, total: allAreas.length } : null,
+      late: st ? st.late : null,
+      avgDays: st ? (st.avgMs ?? 0) / 864e5 : null,
+      live: st ? st.live : null,
+      liveHref: has('da') || has('owner') ? '/approvals?box=all' : '/approvals?box=mine',
+      dict: dc ?? null,
+      month: chDays ? monthCount(chDays, today) : null,
+      cand: c ?? null,
+    });
+    const bad = qs.some((x) => x.isError) || allAreas?.some((x) => compOf(x.area.id).compFail);
+    if (!lr.length) return bad ? <Fail text={LOAD_FAIL} /> : undefined;
+    return (
+      <>
+        <Ledger rows={lr} />
+        {bad ? <Fail text={LOAD_FAIL} /> : null}
+      </>
+    );
+  };
+
+  const weeksBody = (): ReactNode => {
+    if (changes.fetchStatus === 'idle' && changes.status === 'pending') return undefined;
+    if (changes.isPending || editions.isPending) return <Busy />;
+    if (!chDays) return <Fail text={LOAD_FAIL} />;
+    const bars = weekBars(chDays, today, ed?.pub.at ?? null);
+    return (
+      <div className="cols6">
+        {bars.map((w, i) => (
+          <div className={w.pub ? 'c pub' : 'c'} key={i}>
+            <b>{w.n || ''}</b>
+            <i style={{ height: `${w.h}px` }} />
+            <span>{w.label}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const candBody = (): ReactNode => (
+    <table className="tbl box">
+      <tbody>
+        {(myC ?? []).map((x) => (
+          <tr key={x.id}>
+            <td>
+              <Link to={`/candidates?c=${encodeURIComponent(x.id)}`}>{x.name}</Link> <span className="muted">{x.kind}</span>
+            </td>
+            <td className="r">{x.state === 'done' ? <Badge tone="ok">{x.label}</Badge> : x.state === 'open' ? <span className="muted">{x.label}</span> : <Badge tone="run">{x.label}</Badge>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 
   const apprSection = () => {
     const body = (() => {
@@ -451,7 +724,11 @@ export function HomePage() {
       case 'guide':
         return <BuildGuide key={s} onClose={closeGuide} />;
       case 'areas':
-        return <Sec key={s} id="areas" title="업무 영역" end={<EndLink to="/system">시스템 홈</EndLink>} />;
+        return (
+          <Sec key={s} id="areas" title="업무 영역" end={<EndLink to="/system">시스템 홈</EndLink>}>
+            {areasBody()}
+          </Sec>
+        );
       case 'flow':
         return (
           <Sec key={s} title="결재 흐름" end={flowWorst ? <span className="end"><Badge tone="err">{`병목 ${flowWorst.l.replace(' 대기', '')} ${flowWorst.a!.toFixed(1)}일`}</Badge></span> : undefined}>
@@ -465,7 +742,11 @@ export function HomePage() {
           </Sec>
         );
       case 'ledger':
-        return <Sec key={s} title="현황" />;
+        return (
+          <Sec key={s} title="현황">
+            {ledgerBody()}
+          </Sec>
+        );
       case 'mine':
         return (
           <Sec key={s} id="mine" title="내 신청" end={<EndLink to="/approvals?box=mine">전체</EndLink>}>
@@ -479,9 +760,17 @@ export function HomePage() {
           </Sec>
         );
       case 'weeks':
-        return <Sec key={s} title="사전 변경 · 최근 6주" end={<EndLink to="/dict-history">변경 내역</EndLink>} />;
+        return (
+          <Sec key={s} title="사전 변경 · 최근 6주" end={<EndLink to="/dict-history">변경 내역</EndLink>}>
+            {weeksBody()}
+          </Sec>
+        );
       case 'cand':
-        return <Sec key={s} title="내 후보" end={<EndLink to="/candidates">후보 큐</EndLink>} />;
+        return (
+          <Sec key={s} title="내 후보" end={<EndLink to="/candidates">후보 큐</EndLink>}>
+            {candBody()}
+          </Sec>
+        );
     }
   };
   return (
@@ -491,6 +780,17 @@ export function HomePage() {
         <span className="d" id="today">
           {homeDate(today)}
         </span>
+        {ed ? (
+          <div className="actions">
+            <span className="caption muted" id="dictver">
+              <Link to="/std-common" title="공통표준 · 행정표준코드 화면 열기">
+                {headBadge(ed.common)}
+              </Link>
+              {' · '}
+              <Link to="/dict-history">{`기관 사전 제정 ${ed.pub.round}차`}</Link>
+            </span>
+          </div>
+        ) : null}
       </div>
       <div className="scroll">
         <div id="home">

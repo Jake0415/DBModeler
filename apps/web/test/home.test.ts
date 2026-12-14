@@ -31,14 +31,11 @@ describe('머리 — home.html 53 ~ 57 · 70줄', () => {
 });
 
 describe('[BH-home-051] 역할별 배치 — home.html 231 ~ 235줄', () => {
-  it('[BH-home-051] 모델러(tmod ≈ 박설계) 8:4 — 오늘 할 일 · 업무 영역 / 내 신청 · 내 후보, 내 결재 섹션 없음', async () => {
+  it('[BH-home-051][BH-home-037] 모델러(tmod ≈ 박설계) 8:4 — 오늘 할 일 · 업무 영역 / 내 신청, 등록한 후보가 없으면 내 후보 섹션 없음 · 내 결재 섹션 없음', async () => {
     open('tmod');
     await screen.findByRole('heading', { level: 1, name: '홈' });
     expect($('#home .hl')!.className).toBe('hl');
-    expect(cols()).toEqual([
-      ['오늘 할 일', '업무 영역'],
-      ['내 신청', '내 후보'],
-    ]);
+    expect(cols()).toEqual([['오늘 할 일', '업무 영역'], ['내 신청']]);
     expect(screen.queryByText('내 결재 · 기한 넘김')).toBeNull();
   });
 
@@ -47,7 +44,7 @@ describe('[BH-home-051] 역할별 배치 — home.html 231 ~ 235줄', () => {
     await screen.findByRole('heading', { level: 1, name: '홈' });
     expect(cols()).toEqual([
       ['오늘 할 일', '사전 구축 순서', '업무 영역', '결재 흐름', '막힘 사유'],
-      ['현황', '내 신청', '오래 머무는 결재', '사전 변경 · 최근 6주', '내 후보'],
+      ['현황', '내 신청', '오래 머무는 결재', '사전 변경 · 최근 6주'],
     ]);
   });
 
@@ -90,14 +87,14 @@ describe('[BH-home-051] 역할별 배치 — home.html 231 ~ 235줄', () => {
     expect(href('검수 기준')).toBe('/rules');
     expect(href('결재함')).toBe('/approvals');
     expect(href('변경 내역')).toBe('/dict-history');
-    expect(href('후보 큐')).toBe('/candidates');
   });
 
-  it('[BH-home-008] 값의 API가 없는 섹션(업무 영역 · 내 후보)은 빈 상태, 값을 읽지 못하면 접지 않고 실패 한 줄 — 거짓 ‘처리할 일이 없습니다’ · 0건을 쓰지 않는다(T-P4-107)', async () => {
+  it('[BH-home-008] 값을 읽지 못하면 접지 않고 실패 한 줄 — 거짓 ‘처리할 일이 없습니다’ · 0건 · 빈 상태를 쓰지 않는다(T-P4-107 · G6S8)', async () => {
     open('tmod');
     await screen.findByRole('heading', { level: 1, name: '홈' });
     expect(await screen.findByText('할 일 일부를 불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
-    expect(screen.getAllByText(NOT_YET).length).toBe(2);
+    expect(screen.queryAllByText(NOT_YET)).toHaveLength(0);
+    expect(await within($('#areas')!).findByText('불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
     expect(document.body.textContent).not.toContain('처리할 일이 없습니다');
     expect(document.body.textContent).not.toMatch(/0건/);
   });
@@ -121,7 +118,7 @@ describe('[BH-home-014] Admin 오늘 할 일 — 7일 안 만료 계정', () => 
 
   it('[BH-home-014] 만료가 가까운 사람이 없으면 ‘문제 없음: 7일 안 만료 계정 0건’ 한 줄', async () => {
     open('tadm', [userItem({ id: 'z', until: null })]);
-    expect(await screen.findByText('문제 없음: 7일 안 만료 계정 0건')).toBeTruthy();
+    expect((await screen.findByText(/^문제 없음: /, { selector: '.ok-line' })).textContent).toContain('7일 안 만료 계정 0건');
   });
 
   it('[BH-home-014] users 권한이 없으면 사용자 목록을 부르지 않고 빈 상태', async () => {

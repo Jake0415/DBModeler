@@ -20,6 +20,8 @@ export interface LayoutInput {
   isDa: boolean;
   /** 모델러 역할 — 내 후보(160줄) · Admin/기관 담당자 배치의 내 신청(233줄) */
   isModeler: boolean;
+  /** 내가 등록한 후보가 있나 — false면 내 후보 섹션 없음(생략 = 있다고 봄) */
+  hasCands?: boolean;
   /** 사용자가 사전 구축 순서를 닫았나(dbm-home-buildguide-<id>) */
   guideClosed: boolean;
 }
@@ -36,7 +38,8 @@ export function leadOf(roles: readonly Role[]): Lead {
 export function homeLayout(i: LayoutInput): { lf: boolean; cols: [SectionId[], SectionId[]] } {
   const modelerLead = i.lead === 'modeler';
   const guide: SectionId[] = i.isDa && !i.guideClosed ? ['guide'] : [];
-  const cand: SectionId[] = i.isModeler ? ['cand'] : [];
+  // 내 후보는 모델러이고 내가 등록한 후보가 있을 때만(목업 180줄 ME.has('modeler') && myC.length — BH-home-037)
+  const cand: SectionId[] = i.isModeler && i.hasCands !== false ? ['cand'] : [];
   const left: SectionId[] = modelerLead ? ['todo', 'areas'] : ['todo', ...guide, 'areas', 'flow', 'block'];
   const lf = i.lead === 'admin' || i.lead === 'owner';
   const right: SectionId[] = modelerLead
