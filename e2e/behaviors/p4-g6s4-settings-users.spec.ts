@@ -1,0 +1,531 @@
+// 설정 › 사용자 · 역할 E2E 보강(T-P4-G6S4 — P4 G6 1회차 수정 ④) — 목업 docs/ux/mockups/settings.html 509 ~ 760줄(목록 · 양식 · 계정 패널 · 계정 관리) + behaviors/settings.json
+// BH-settings-082 · 084 · 085 · 086 · 090 · 103 · 105 · 114 · 116 · 118 · 120 · 124 · 126 · 127 · 130 · 131 · 132 · 133 · 136 · 137 · 141
+// (+ 못 만드는 행 079 · 121 ~ 123 · 125 · 128 · 129 · 134 · 138 ~ 140 · 149는 fixme — 사유는 각 시험).
+// - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll) — 앞 시험 파일이 남긴 계정 상태(중지 · 잠김 · 역할)에 기대지 않는다.
+// - DB 직접 insert 없음 — 잠김은 틀린 비밀번호 로그인(API), 준비 수정은 tadm이 API로 한다.
+import { randomUUID } from 'node:crypto';
+import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
+import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
+import { test } from '../fixtures/account-auth';
+import { apiAs } from '../fixtures/dict-changes-data';
+import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+
+test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+test.describe.configure({ mode: 'serial' });
+
+resetScenarioBeforeAll();
+
+type Login = { login: (a: (typeof TEST_ACCOUNTS)[number]) => Promise<unknown> };
+async function open(page: Page, auth: Login, id: string, url: string) {
+  const account = TEST_ACCOUNTS.find((a) => a.id === id);
+  if (!account) throw new Error(`시험 계정 없음: ${id}`);
+  await auth.login(account);
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+  await page.goto(url);
+  await page.waitForLoadState('networkidle');
+}
+const write = (who: string) => ({ 'idempotency-key': randomUUID(), 'x-neodb-actor': who });
+const toast = (page: Page, text: string | RegExp) => page.locator('.toast').filter({ hasText: text });
+const userRow = (page: Page, id: string) => page.locator(`#u-rows tr[data-u="${id}"]`);
+const panel = (page: Page) => page.locator('#pn-acct');
+const count = (page: Page) => page.locator('#u-count');
+
+type UserDto = { id: string; name: string; status: string; fails: number; pwTemp: boolean; roles: string[]; systems: string[]; lockUntil: string | null };
+async function getUser(api: APIRequestContext, id: string): Promise<UserDto> {
+  const r = await api.get(`/api/v1/users/${id}`);
+  if (!r.ok()) throw new Error(`사용자 ${id} 읽기 실패 ${r.status()} ${await r.text()}`);
+  return (await r.json()) as UserDto;
+}
+type AuditItem = { id: string; act: string; target: string; why: string };
+async function auditItems(api: APIRequestContext): Promise<AuditItem[]> {
+  const r = await api.get('/api/v1/audit/events?limit=100');
+  if (!r.ok()) throw new Error(`감사 로그 읽기 실패 ${r.status()} ${await r.text()}`);
+  return ((await r.json()) as { items: AuditItem[] }).items; // 최신이 앞
+}
+const auditMark = async (api: APIRequestContext) => (await auditItems(api))[0]?.id ?? null;
+async function auditSince(api: APIRequestContext, mark: string | null): Promise<AuditItem[]> {
+  const xs = await auditItems(api);
+  const i = mark === null ? xs.length : xs.findIndex((x) => x.id === mark);
+  if (i < 0) throw new Error(`표시한 감사 이벤트 ${mark}가 최근 100건 밖`);
+  return xs.slice(0, i);
+}
+/** 틀린 비밀번호 5번 — 실패 잠금(목업 ‘비밀번호 5회 실패’). DB 직접 수정 없음 */
+async function lockByFails(baseURL: string, id: string) {
+  const anon = await request.newContext({ baseURL });
+  try {
+    for (let i = 0; i < 5; i++) {
+      const r = await anon.post('/api/v1/auth/login', { data: { id, password: 'Wrong#pass9x' } });
+      expect(r.status(), `틀린 비밀번호 ${i + 1}`).toBe(401);
+    }
+  } finally {
+    await anon.dispose();
+  }
+}
+/** 그 사람의 세션이 살아 있는가 — /auth/me 200이면 살아 있음 */
+const sessionAlive = async (ctx: APIRequestContext) => (await ctx.get('/api/v1/auth/me')).status() === 200;
+
+let adm: APIRequestContext;
+let total = 0;
+
+test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
+  test.beforeAll(async ({ baseURL }) => {
+    adm = await apiAs(baseURL!, 'tadm');
+    const r = await adm.get('/api/v1/users');
+    expect(r.status()).toBe(200);
+    total = ((await r.json()) as { items: unknown[] }).items.length;
+    // 회사 · 부서 검색용 — 한 계정만 다른 회사 · 부서로(API 수정, DB insert 없음)
+    const p = await adm.patch('/api/v1/users/taud', { headers: write('tadm'), data: { company: 'E2E찾기회사', org: 'E2E찾기부서' } });
+    expect(p.status(), await p.text()).toBe(200);
+  });
+  test.afterAll(async () => {
+    await adm?.dispose();
+  });
+
+  test('[BH-settings-082][BH-settings-084] 찾기 — 이름 · ID · 회사 · 부서 · 이메일로 거르고, ‘N명 중 M명’ · 검색/상태 칩(× 지움) · 모두 지우기 · 맞는 사람이 없으면 안내 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#users');
+    const q = page.getByPlaceholder('이름 · ID · 회사 · 부서 찾기');
+    await expect(page.locator('#u-rows tr[data-u]')).toHaveCount(total);
+    await expect(count(page)).toHaveText(`${total}명`);
+    const only = async (ids: string[]) => {
+      await expect(page.locator('#u-rows tr[data-u]')).toHaveCount(ids.length);
+      for (const id of ids) await expect(userRow(page, id)).toBeVisible();
+    };
+    // 이름
+    await q.fill('업무 담당자');
+    await only(['tbiz']);
+    await expect(count(page)).toContainText(`${total}명 중 1명`);
+    const qChip = page.getByRole('button', { name: '검색어 지우기' });
+    await expect(qChip).toHaveText('검색: 업무 담당자');
+    // ID
+    await q.fill('tbiz');
+    await only(['tbiz']);
+    // 회사 · 부서
+    await q.fill('E2E찾기회사');
+    await only(['taud']);
+    await q.fill('E2E찾기부서');
+    await only(['taud']);
+    // 이메일
+    await q.fill('tda2@test.localhost');
+    await only(['tda2']);
+    // 검색 칩 × → 검색어가 지워진다
+    await qChip.click();
+    await expect(q).toHaveValue('');
+    await expect(count(page)).toHaveText(`${total}명`);
+    // 상태
+    await page.getByRole('group', { name: '상태' }).getByRole('button', { name: '중지', exact: true }).click();
+    await only(['tstop']);
+    await expect(count(page)).toContainText(`${total}명 중 1명`);
+    const stChip = page.getByRole('button', { name: '상태 필터 지우기' });
+    await expect(stChip).toHaveText('상태: 중지');
+    await stChip.click();
+    await expect(count(page)).toHaveText(`${total}명`);
+    // 검색 + 상태 → 모두 지우기
+    await q.fill('시험');
+    await page.getByRole('group', { name: '상태' }).getByRole('button', { name: '중지', exact: true }).click();
+    await expect(count(page).getByRole('button', { name: '검색어 지우기' })).toBeVisible();
+    await expect(count(page).getByRole('button', { name: '상태 필터 지우기' })).toBeVisible();
+    await count(page).getByRole('button', { name: '모두 지우기' }).click();
+    await expect(q).toHaveValue('');
+    await expect(count(page)).toHaveText(`${total}명`);
+    // 맞는 사람이 없으면
+    await q.fill('없는사람zzz');
+    await expect(page.locator('#u-rows tr[data-u]')).toHaveCount(0);
+    const none = page.locator('#u-rows tr.none');
+    await expect(none).toContainText('필터에 맞는 사용자가 없습니다');
+    await none.getByRole('button', { name: '모두 지우기' }).click();
+    await expect(page.locator('#u-rows tr[data-u]')).toHaveCount(total);
+  });
+
+  test('[BH-settings-085] 행 클릭 · Enter → 그 계정이 패널에, 저장하지 않은 입력이 있으면 ‘저장하지 않은 입력’ 확인 창 → [버리고 이동] @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#users');
+    await userRow(page, 'tda').click();
+    await expect(panel(page).locator('h2')).toHaveText('시험 DA');
+    await expect(userRow(page, 'tda')).toHaveAttribute('aria-selected', 'true');
+    // Enter
+    await userRow(page, 'tmodin').focus();
+    await page.keyboard.press('Enter');
+    await expect(panel(page).locator('h2')).toHaveText('시험 모델러(내부)');
+    // 저장하지 않은 입력 → 다른 행
+    await page.locator('#uf-phone').fill('010-9999-0005');
+    await userRow(page, 'tda2').click();
+    const dlg = page.getByRole('dialog', { name: '저장하지 않은 입력' });
+    await expect(dlg).toBeVisible();
+    await expect(dlg).toContainText('이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.');
+    await dlg.getByRole('button', { name: '버리고 이동' }).click();
+    await expect(dlg).toBeHidden();
+    await expect(panel(page).locator('h2')).toHaveText('시험 DA2');
+    expect((await adm.get('/api/v1/users/tmodin').then((r) => r.json())).phone, '버린 입력은 저장되지 않았다').toBe('010-0000-0005');
+  });
+
+  test('[BH-settings-086] 주소 ?user=ID → 사용자 · 역할 탭이 열리고 그 계정이 선택됨 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings?user=tda2');
+    await expect(page.getByRole('tab', { name: '사용자 · 역할' })).toHaveAttribute('aria-selected', 'true');
+    await expect(userRow(page, 'tda2')).toHaveAttribute('aria-selected', 'true');
+    await expect(panel(page).locator('h2')).toHaveText('시험 DA2');
+    await expect(page.locator('#uf-name')).toHaveValue('시험 DA2');
+  });
+
+  test('[BH-settings-090][BH-settings-114] 등록 양식 — 필수 칸을 비우고 [등록] → 칸 아래 ‘(이름)을/를 입력하세요’ · 요약 · 첫 칸 포커스, [취소] → 보던 계정으로 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings?user=tda');
+    await expect(panel(page).locator('h2')).toHaveText('시험 DA');
+    await page.getByRole('button', { name: '사용자 등록' }).click();
+    await expect(panel(page).locator('h2')).toHaveText('사용자 등록');
+    for (const k of ['company', 'org', 'name', 'phone', 'mail']) await page.locator(`#uf-${k}`).fill('');
+    await page.locator('#uf-save').click();
+    await expect(page.locator('#ue-company')).toHaveText('회사명을 입력하세요');
+    await expect(page.locator('#ue-org')).toHaveText('부서명을 입력하세요');
+    await expect(page.locator('#ue-name')).toHaveText('이름을 입력하세요');
+    await expect(page.locator('#ue-phone')).toHaveText('전화번호를 입력하세요');
+    await expect(page.locator('#ue-mail')).toHaveText('이메일을 입력하세요');
+    await expect(page.locator('#uf-sum')).toContainText('입력을 확인하세요 — 회사명 · 부서명 · 이름 · 전화번호 · 이메일');
+    await expect(page.locator('#uf-company')).toBeFocused();
+    await expect(page.locator('#uf-company')).toHaveAttribute('aria-invalid', 'true');
+    // BH-settings-114 — [취소] → 등록 양식을 닫고 보던 계정(tda)으로
+    await page.locator('#uf-cancel').click();
+    await expect(panel(page).locator('h2')).toHaveText('시험 DA');
+    await expect(userRow(page, 'tda')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('[BH-settings-103][BH-settings-105] 소속 · 조회 범위 예외 · 사용 기한 * / 조회만 ↔ 역할 · 역할 설명 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#users');
+    await page.getByRole('button', { name: '사용자 등록' }).click();
+    const kind = page.locator('#uf-kind');
+    const scope = page.locator('#uf-scope-t');
+    const untilLbl = page.locator('label[for="uf-until"]');
+    await kind.selectOption('in');
+    await expect(scope).toContainText('기관 전체');
+    await expect(scope).toContainText('내부 기본');
+    await expect(untilLbl).not.toContainText('*');
+    await kind.selectOption('out');
+    await expect(scope).toContainText('담당 시스템만');
+    await expect(scope).toContainText('외주 기본');
+    await expect(untilLbl).toContainText('*');
+    await kind.selectOption('aud');
+    await expect(scope).toContainText('담당 시스템만');
+    await expect(scope).toContainText('감리 기본');
+    await expect(untilLbl).toContainText('*');
+    // 예외 → 반대 범위 + ‘예외’ 배지 + 사유 칸
+    await expect(page.locator('#uf-scwhy')).toHaveCount(0);
+    await page.locator('#uf-scx').check();
+    await expect(scope.locator('b')).toHaveText('기관 전체');
+    await expect(scope.locator('.badge')).toHaveText('예외');
+    await expect(page.getByLabel('조회 범위 예외 사유')).toBeVisible();
+    await kind.selectOption('in');
+    await expect(scope.locator('b')).toHaveText('담당 시스템만');
+    await expect(scope.locator('.badge')).toHaveText('예외');
+    await page.locator('#uf-scx').uncheck();
+    await expect(scope.locator('b')).toHaveText('기관 전체');
+    await expect(page.locator('#uf-scwhy')).toHaveCount(0);
+    // BH-settings-105 — 역할 설명 · 조회만 ↔ 역할
+    const roles = page.getByRole('group', { name: '역할' });
+    for (const [r, d] of [['modeler', '모델 편집·사전 신청'], ['da', '1단계 승인·후보 큐'], ['owner', '최종 승인'], ['admin', '설정·사용자']] as const) {
+      await expect(roles.locator('label').filter({ has: page.locator(`input[data-role="${r}"]`) })).toContainText(d);
+    }
+    await roles.locator('input[data-role="modeler"]').check();
+    await roles.locator('input[data-role="da"]').check();
+    const viewOnly = page.locator('#uf-viewonly');
+    await viewOnly.check();
+    await expect(roles.locator('input[data-role]:checked')).toHaveCount(0);
+    await roles.locator('input[data-role="modeler"]').check();
+    await expect(viewOnly).not.toBeChecked();
+    await expect(roles.locator('input[data-role="modeler"]')).toBeChecked();
+  });
+
+  test('[BH-settings-118][BH-settings-130] 계정 선택 → 이름 · 회사 · 부서 · ID · 로그인 계정 · 소속 · 역할 · 담당 시스템, 계정 관리 버튼은 상태에 따라 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    await lockByFails(baseURL!, 'tview');
+    await open(page, auth, 'tadm', '/settings?user=tda');
+    const p = panel(page);
+    await expect(p.locator('h2')).toHaveText('시험 DA');
+    await expect(p.locator('.rp-sub')).toHaveText('시험기관 · 시험 · tda');
+    const kv = p.locator('dl.kv');
+    const dd = (t: string) => kv.locator('dt', { hasText: t }).locator('xpath=following-sibling::dd[1]');
+    await expect(dd('ID')).toHaveText('tda');
+    await expect(dd('인증')).toHaveText('ID · 비밀번호');
+    await expect(dd('비밀번호')).toHaveText(/^\d{4}-\d{2}-\d{2} 변경$/);
+    await expect(dd('상태')).toHaveText('사용');
+    await expect(dd('등록')).toHaveText(/^\d{4}-\d{2}-\d{2}$/);
+    await expect(p).toContainText('소속 · 사용 기한');
+    await expect(page.locator('#uf-kind')).toHaveValue('in');
+    await expect(page.locator('#uf-scope-t')).toContainText('기관 전체');
+    await expect(p.locator('input[data-role="da"]')).toBeChecked();
+    await expect(p.locator('input[data-role="modeler"]')).not.toBeChecked();
+    await expect(p.getByRole('group', { name: '담당 시스템' }).getByRole('checkbox', { name: 'ERP' })).toBeChecked();
+    // BH-settings-130 — 다른 사람 계정: 계정 관리 = 비밀번호 초기화 · 사용 중지(사용 중), 잠금 해제 · 다시 사용 없음
+    await expect(p).toContainText('계정 관리');
+    await expect(page.locator('#ua-reset')).toHaveText('비밀번호 초기화');
+    await expect(page.locator('#ua-stop')).toHaveText('사용 중지');
+    await expect(page.locator('#ua-unlock')).toHaveCount(0);
+    await expect(page.locator('#ua-resume')).toHaveCount(0);
+    // 임시 비밀번호 배지
+    await userRow(page, 'tdatmp').click();
+    await expect(dd('비밀번호')).toContainText('임시 비밀번호');
+    // 잠김 — ‘잠김’ + ‘비밀번호 5회 실패’ · [잠금 해제]
+    await userRow(page, 'tview').click();
+    await expect(dd('상태')).toContainText('잠김');
+    await expect(dd('상태')).toContainText('비밀번호 5회 실패');
+    await expect(page.locator('#ua-unlock')).toHaveText('잠금 해제');
+    // 중지 — ‘사용 중지’ · [다시 사용](사용 중지 버튼 없음)
+    await userRow(page, 'tstop').click();
+    await expect(dd('상태')).toContainText('사용 중지');
+    await expect(page.locator('#ua-resume')).toHaveText('다시 사용');
+    await expect(page.locator('#ua-stop')).toHaveCount(0);
+    // 자기 계정에는 계정 관리가 없다
+    await userRow(page, 'tadm').click();
+    await expect(p.getByText('계정 관리', { exact: true })).toHaveCount(0);
+  });
+
+  test.fixme('[BH-settings-118][BH-settings-137] 중지 계정의 상태에 중지 사유 표시', async () => {
+    // 제품이 목업과 다름: 사용 중지 사유를 저장할 칸이 없어(api users.service stop 주석 ‘사유 저장 칸이 없어 감사 사유에만 남는다’) 상태에 사유가 안 보인다
+    // (목업 settings.html 상태 dd ‘중지면 사유’). 시험 파일만 고치는 묶음이라 고치지 않는다.
+  });
+
+  test.fixme('[BH-settings-130][BH-settings-138][BH-settings-139][BH-settings-140] 계정 관리 [삭제] · 이력 안내(‘이력이 있어 삭제할 수 없습니다(…)’ / ‘이력이 없는 계정만 삭제할 수 있습니다…’) · 삭제 확인 띠 · ID 예약', async () => {
+    // 화면 · API 없음: 계정 삭제는 계약이 없어 그리지 않는다(apps/web UserPanel.tsx 머리 주석 ‘계정 삭제 · 역할 변경 요청은 계약이 없어 없음’).
+  });
+
+  test('[BH-settings-120] 할 수 있는 일 — 권한표 기준 목록(결재는 ‘— 사전 신청은 기관 전체 · 모델 확정은 (담당 시스템)’), 없으면 ‘보기만 (모델 · 사전 · DDL · 산출물)’ @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings?user=tda');
+    const can = panel(page).locator('ul.ucan li');
+    await expect(panel(page)).toContainText('할 수 있는 일');
+    await expect(can.filter({ hasText: '1단계(DA) 승인 · 반려' })).toHaveText(/^1단계\(DA\) 승인 · 반려 — 사전 신청은 기관 전체 · 모델 확정은 (ERP|통합ERP)$/);
+    await expect(can.filter({ hasText: '후보 큐 판단' })).toHaveText('후보 큐 판단');
+    await expect(can.filter({ hasText: '시스템별 데이터 타입 매핑 수정' })).toHaveText(/^시스템별 데이터 타입 매핑 수정 — (ERP|통합ERP)$/);
+    // 모두에게 주는 보기 권한은 빠진다
+    await expect(can.filter({ hasText: '보기만' })).toHaveCount(0);
+    await userRow(page, 'tview').click();
+    await expect(panel(page).locator('h2')).toHaveText('시험 조회만');
+    await expect(can).toHaveCount(1);
+    await expect(can).toHaveText('보기만 (모델 · 사전 · DDL · 산출물)');
+  });
+
+  test.fixme('[BH-settings-120] 할 수 있는 일의 담당 시스템을 이름으로(‘모델 확정은 통합ERP’)', async () => {
+    // 제품이 목업과 다름(2026-12-14 실행 확인): 화면은 시스템 코드(‘모델 확정은 ERP’)를 보인다 — userRules sysNames ‘시스템 목록 API(F-198) 전이라 코드 그대로’.
+    // 목업 assets/app.js 247줄 sysNames = 이름(sysNameOf). 위 시험은 코드 · 이름 둘 다 받으므로 이름 표시는 이 fixme로 남긴다.
+  });
+
+  test('[BH-settings-124] 바뀐 것 없이 ‘(이름) 저장’ → ‘바뀐 내용이 없습니다’ @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings?user=tda');
+    const mark = await auditMark(adm);
+    await page.getByRole('button', { name: '시험 DA 저장' }).click();
+    await expect(toast(page, '바뀐 내용이 없습니다')).toBeVisible();
+    expect((await auditSince(adm, mark)).map((x) => x.act)).toEqual([]);
+  });
+
+  test('[BH-settings-126] 고쳐서 ‘(이름) 저장’ → 바뀐 것에 따라 감사 ‘사용자 정보 수정’ · ‘소속 · 기한 · 조회 범위 변경’ · ‘담당 시스템 변경’ + ‘(이름) 정보를 저장했습니다 · 감사 로그에 기록’ @tadm', async ({ page, accountAuth: auth }) => {
+    // 저장 한 번에 감사 한 건 — 바뀐 것 중 앞선 것(역할 > 담당 시스템 > 소속 · 기한 · 조회 범위 > 사용자 정보, 목업 settings.html 709줄)이 act, 사유에 바뀐 것 전부
+    await open(page, auth, 'tadm', '/settings?user=tmodin');
+    const saveBtn = page.getByRole('button', { name: '시험 모델러(내부) 저장' });
+    const savedToast = toast(page, '시험 모델러(내부) 정보를 저장했습니다 · 감사 로그에 기록');
+    const one = async (mark: string | null) => {
+      const xs = await auditSince(adm, mark);
+      expect(xs, '저장 한 번에 감사 한 건').toHaveLength(1);
+      return xs[0]!;
+    };
+    // ① 연락처만 → ‘사용자 정보 수정’
+    let mark = await auditMark(adm);
+    await page.locator('#uf-phone').fill('010-7777-0005');
+    await saveBtn.click();
+    await expect(savedToast).toBeVisible();
+    const info = await one(mark);
+    expect(info.act).toBe('사용자 정보 수정');
+    expect(info.why).toContain('전화번호');
+    await savedToast.first().waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => undefined);
+    // ② 조회 범위 예외 → ‘소속 · 기한 · 조회 범위 변경’
+    mark = await auditMark(adm);
+    await page.locator('#uf-scx').check();
+    await page.getByLabel('조회 범위 예외 사유').fill('E2E 예외 사유');
+    await saveBtn.click();
+    const band = page.locator('#uf-preview');
+    await expect(savedToast.or(band)).toBeVisible();
+    if (await band.isVisible()) await band.getByRole('button', { name: '이대로 저장' }).click();
+    await expect(savedToast).toBeVisible();
+    expect((await one(mark)).act).toBe('소속 · 기한 · 조회 범위 변경');
+    await savedToast.first().waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => undefined);
+    // ③ 담당 시스템 바꾸기 → 영향 띠(BH-settings-106) [이대로 저장] → ‘담당 시스템 변경’
+    mark = await auditMark(adm);
+    const sys = panel(page).getByRole('group', { name: '담당 시스템' });
+    await sys.getByRole('checkbox', { name: 'RQMS' }).check();
+    await sys.getByRole('checkbox', { name: 'ERP' }).uncheck();
+    await saveBtn.click();
+    await expect(band).toContainText('저장하면 이렇게 바뀝니다');
+    await expect(band).toContainText('담당 시스템: ERP → RQMS');
+    await band.getByRole('button', { name: '이대로 저장' }).click();
+    await expect(savedToast).toBeVisible();
+    const s = await one(mark);
+    expect(s.act).toBe('담당 시스템 변경');
+    expect(s.why).toMatch(/담당 .*ERP.* → .*RQMS/);
+    const u = await getUser(adm, 'tmodin');
+    expect(u.systems).toEqual(['RQMS']);
+  });
+
+  test('[BH-settings-127][BH-settings-126] 역할을 빼고 저장 → 감사 ‘역할 변경’(전 → 후) · 그 사람의 열린 세션이 끝남 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    const victim = await apiAs(baseURL!, 'tmulti');
+    try {
+      expect(await sessionAlive(victim), '시작 때 tmulti 세션 살아 있음').toBe(true);
+      await open(page, auth, 'tadm', '/settings?user=tmulti');
+      const mark = await auditMark(adm);
+      await panel(page).locator('input[data-role="da"]').uncheck();
+      await page.getByRole('button', { name: '시험 겸임(모델러+DA) 저장' }).click();
+      // 역할을 빼면 영향 띠가 뜰 수 있다 — 띠가 뜨면 [이대로 저장](사유가 필요하면 사유)
+      const yes = page.locator('#pv-yes');
+      const saved = toast(page, '시험 겸임(모델러+DA) 정보를 저장했습니다 · 감사 로그에 기록');
+      await expect(yes.or(saved)).toBeVisible();
+      if (await yes.isVisible()) {
+        if (await page.locator('#pv-why').isVisible()) await page.locator('#pv-why').fill('E2E 역할 빼기');
+        await yes.click();
+      }
+      await expect(saved).toBeVisible();
+      const role = (await auditSince(adm, mark)).find((x) => x.act === '역할 변경');
+      expect(role, '감사 ‘역할 변경’').toBeTruthy();
+      expect(`${role!.why}`).toMatch(/→/);
+      expect((await getUser(adm, 'tmulti')).roles).toEqual(['modeler']);
+      expect(await sessionAlive(victim), '역할을 뺀 뒤 tmulti 세션이 끝남').toBe(false);
+    } finally {
+      await victim.dispose();
+    }
+  });
+
+  test('[BH-settings-116][BH-settings-131] 비밀번호 초기화 → 임시 비밀번호 창 · [복사] ‘임시 비밀번호를 복사했습니다’ / 못 하면 ‘직접 선택해서 복사하세요’ · 잠김 풀림 · 세션 종료 · 감사 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    const victim = await apiAs(baseURL!, 'tbiz');
+    try {
+      await lockByFails(baseURL!, 'tbiz');
+      expect((await getUser(adm, 'tbiz')).status).toBe('locked');
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await open(page, auth, 'tadm', '/settings?user=tbiz');
+      const mark = await auditMark(adm);
+      await page.locator('#ua-reset').click();
+      const dlg = page.getByRole('dialog', { name: '임시 비밀번호 · 시험 업무 담당자' });
+      await expect(dlg).toBeVisible();
+      await expect(dlg).toContainText('24시간 안에');
+      const pw = (await page.locator('#pw-v').innerText()).trim();
+      expect(pw.length).toBeGreaterThanOrEqual(12);
+      await dlg.getByRole('button', { name: '복사' }).click();
+      await expect(toast(page, '임시 비밀번호를 복사했습니다')).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(pw);
+      // 복사를 못 하면(클립보드 거절)
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });
+      });
+      await dlg.getByRole('button', { name: '복사' }).click();
+      await expect(toast(page, '직접 선택해서 복사하세요')).toBeVisible();
+      await dlg.getByRole('button', { name: '닫기' }).click();
+      await expect(dlg).toBeHidden();
+      const u = await getUser(adm, 'tbiz');
+      expect({ status: u.status, pwTemp: u.pwTemp }).toEqual({ status: 'active', pwTemp: true });
+      expect(await sessionAlive(victim), '초기화 뒤 기존 세션 종료').toBe(false);
+      expect((await auditSince(adm, mark)).map((x) => x.act)).toContain('비밀번호 초기화');
+      // 새 임시 비밀번호로 로그인된다
+      const fresh = await request.newContext({ baseURL });
+      try {
+        expect((await fresh.post('/api/v1/auth/login', { data: { id: 'tbiz', password: pw } })).status()).toBe(200);
+      } finally {
+        await fresh.dispose();
+      }
+    } finally {
+      await victim.dispose();
+    }
+  });
+
+  // 제품 결함(2026-12-14 실행 확인): tda2 비밀번호 초기화 뒤 town의 알림 목록이 비어 있다({"items":[]}) — api iam users.service에 알림을 만드는 곳이 없다
+  // (목업 settings.html 717줄 pushNotif ‘결재 역할 계정 비밀번호 초기화 — 이름’ · 본인 ‘비밀번호가 초기화됐습니다’). 시험 파일만 고치는 묶음이라 고치지 않는다.
+  test.fixme('[BH-settings-131] 비밀번호 초기화 알림 — 본인 ‘비밀번호가 초기화됐습니다’, DA 계정이면 기관 담당자에게 ‘결재 역할 계정 비밀번호 초기화 — 이름’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    await open(page, auth, 'tadm', '/settings?user=tda2');
+    await page.locator('#ua-reset').click();
+    const dlg = page.getByRole('dialog', { name: '임시 비밀번호 · 시험 DA2' });
+    await expect(dlg).toBeVisible();
+    await dlg.getByRole('button', { name: '닫기' }).click();
+    const own = await apiAs(baseURL!, 'town');
+    try {
+      const n = JSON.stringify(await (await own.get('/api/v1/notifications')).json());
+      expect(n).toContain('결재 역할 계정 비밀번호 초기화 — 시험 DA2');
+    } finally {
+      await own.dispose();
+    }
+  });
+
+  test('[BH-settings-132] [잠금 해제] → 상태 ‘사용’ · 실패 횟수 0 · 감사 ‘계정 잠금 해제’ · ‘(이름) 계정 잠금을 풀었습니다’ @tadm', async ({ page, accountAuth: auth }) => {
+    // tview는 BH-settings-118 시험에서 잠갔다
+    expect((await getUser(adm, 'tview')).status).toBe('locked');
+    await open(page, auth, 'tadm', '/settings?user=tview');
+    const mark = await auditMark(adm);
+    await page.locator('#ua-unlock').click();
+    await expect(toast(page, '시험 조회만 계정 잠금을 풀었습니다')).toBeVisible();
+    const u = await getUser(adm, 'tview');
+    expect({ status: u.status, fails: u.fails }).toEqual({ status: 'active', fails: 0 });
+    await expect(userRow(page, 'tview')).toContainText('사용');
+    expect((await auditSince(adm, mark)).map((x) => x.act)).toContain('계정 잠금 해제');
+  });
+
+  test('[BH-settings-133] [다시 사용] → 상태 ‘사용’ · 감사 ‘계정 다시 사용’ · ‘(이름) 계정을 다시 사용합니다’ @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings?user=tstop');
+    const mark = await auditMark(adm);
+    await page.locator('#ua-resume').click();
+    await expect(toast(page, '시험 사용 중지 계정을 다시 사용합니다')).toBeVisible();
+    expect((await getUser(adm, 'tstop')).status).toBe('active');
+    await expect(page.locator('#ua-stop')).toBeVisible();
+    expect((await auditSince(adm, mark)).map((x) => x.act)).toContain('계정 다시 사용');
+  });
+
+  test('[BH-settings-136][BH-settings-137] 사용 중지 — 사유를 비우면 ‘사유를 입력하세요’ · 칸 포커스, 사유 입력 → 상태 ‘사용 중지’ · 세션 종료 · 감사 ‘계정 사용 중지’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    const victim = await apiAs(baseURL!, 'tmod');
+    try {
+      await open(page, auth, 'tadm', '/settings?user=tmod');
+      const mark = await auditMark(adm);
+      await page.locator('#ua-stop').click();
+      await expect(page.locator('#ua-why')).toBeFocused();
+      await page.locator('#ua-yes').click();
+      await expect(page.locator('#ua-whyerr')).toHaveText('사유를 입력하세요');
+      await expect(page.locator('#ua-why')).toBeFocused();
+      expect((await getUser(adm, 'tmod')).status, '사유 없이는 중지 안 됨').toBe('active');
+      await page.locator('#ua-why').fill('E2E 계약 종료');
+      await page.locator('#ua-yes').click();
+      await expect(toast(page, '시험 모델러(외주) 계정을 사용 중지했습니다 · 감사 로그에 기록')).toBeVisible();
+      expect((await getUser(adm, 'tmod')).status).toBe('stopped');
+      await expect(userRow(page, 'tmod')).toContainText('사용 중지');
+      await expect(page.locator('#ua-resume')).toBeVisible();
+      expect(await sessionAlive(victim), '중지 뒤 세션 종료').toBe(false);
+      const ev = (await auditSince(adm, mark)).find((x) => x.act === '계정 사용 중지');
+      expect(ev, '감사 ‘계정 사용 중지’').toBeTruthy();
+      expect(ev!.why).toContain('E2E 계약 종료');
+    } finally {
+      await victim.dispose();
+    }
+  });
+
+  test('[BH-settings-141] 저장하지 않은 입력이 있는 채 떠나면 브라우저 떠나기 확인 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings?user=tda');
+    await page.locator('#uf-phone').fill('010-1111-2222');
+    const dialog = page.waitForEvent('dialog', { timeout: 5_000 });
+    await page.close({ runBeforeUnload: true });
+    const d = await dialog;
+    expect(d.type()).toBe('beforeunload');
+    await d.accept();
+  });
+
+  test.fixme('[BH-settings-079] 인증 방식 ‘SSO만’ · 비상 로그인할 수 있는 사용 중 ID · 비밀번호 Admin이 없을 때 저장 → 오류', async () => {
+    // 실제 흐름으로 만들 수 없음(시험 파일 범위): 저장하는 Admin 자신이 ID · 비밀번호 · 사용 중이면 비상 로그인 자격자라 거절 조건이 안 된다.
+    // 자기를 자격 밖으로(실패 잠금) 만들면 그 세션의 쓰기가 403 FORBIDDEN_STALE_PERMISSION(2026-12-14 확인)이라 409 no_break_glass_admin에 닿지 않는다.
+    // SSO Admin으로 로그인하는 경로는 계정 인증을 SSO로 바꾸는 API가 없어 DB UPDATE가 필요하고(p4-304-login-sso와 같은 처지) 모의 IdP가 떠 있어야 한다 — E2E DB 직접 수정 금지.
+  });
+
+  test.fixme('[BH-settings-121][BH-settings-122][BH-settings-123] 계정 패널 · 역할 변경 요청 띠 · [거절] · 저장으로 채워지면 닫힘 · 알림', async () => {
+    // 화면 없음: 마이페이지의 역할 변경 요청(role_change)은 있지만 설정 › 계정 패널에 요청 띠 · [거절]이 없다(UserPanel.tsx 머리 주석 ‘역할 변경 요청은 … 없음’).
+  });
+
+  test.fixme('[BH-settings-125][BH-settings-134] 마지막 Admin의 Admin 역할 빼기 · 마지막 Admin 사용 중지 → 오류', async () => {
+    // 실제 흐름으로 만들 수 없음: 대상 계정 관리는 다른 사람에게만 열리고(자기 계정은 역할 · 계정 관리 잠김), 실행자는 users 권한(PERMS = admin만)이 있는 사용 중 Admin이다
+    // → 대상이 마지막 Admin일 때 실행자도 사용 중 Admin이라 Admin 수가 1이 될 수 없다(서버 leavesNoAdmin · 화면 adminCount 모두 실행자를 센다). 판정은 단위 시험.
+  });
+
+  test.fixme('[BH-settings-128] 사용 중지한 시스템을 담당하는 계정 → ‘사용 중지한 시스템: (이름) — 담당은 그대로 남습니다’ 안내', async () => {
+    // 화면 없음: 계정 패널이 사용 중지 시스템 안내를 그리지 않는다(담당 시스템 선택지는 사용자 목록의 코드뿐 — userRules systemOptions · 목업 settings.html 630줄).
+  });
+
+  test.fixme('[BH-settings-129][BH-settings-137] 저장 · 중지 뒤 모델 확정을 처리할 사람이 없어지는 시스템 → ‘결재 담당자가 없는 시스템이 생겼습니다 — …’ 오류 알림', async () => {
+    // 화면 없음: 저장 · 중지 뒤 결재 공백 경고를 만드는 곳이 없다(apps/web에 문구 없음 — 목업 settings.html ‘결재 담당자가 없는 시스템이 생겼습니다’).
+  });
+
+  test.fixme('[BH-settings-149] 담당 시스템 고르기 · 삭제(30일 보관)된 시스템 → ‘(삭제됨 · n일 뒤 영구 삭제)’ 표시', async () => {
+    // 화면 없음: 사용자 양식의 담당 시스템 선택지는 사용자 목록에 있는 코드뿐이라(userRules systemOptions) 삭제된 시스템 꼬리표가 없다.
+  });
+});
