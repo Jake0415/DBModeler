@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "eec9ed7a66c954d74aeec46598fb793bb259bd19834e685efbd695aaf002a548",
+ "inputsHash": "e178b1fb42a8690719d206cacb33a871d684c161ba75631d183a266f04464c76",
  "rows": [
   {
    "id": "DG-R01",
@@ -47500,11 +47500,11 @@
    ],
    "verify": "test",
    "source": "docs/impl/trace/behaviors/settings.json",
-   "phase": "P4",
+   "phase": "P5",
    "tasks": [
-    "T-P4-105"
+    "P5:모델링 완성도(W2)"
    ],
-   "note": "목업은 (목업) 문구만 — 실제 기능, 범위는 UX · 계약 판단"
+   "note": "T-P5-401이 시스템 컬럼 세트 창 동작으로 고쳐 씀 — P5 · T-P5-406(D-159 ⑨ · TP5401-07)"
   },
   {
    "id": "BH-settings-052",
