@@ -1453,3 +1453,21 @@
 | F-1452 | [G4F7 리뷰 1 TP4G4F7-01] apps/api/test/integration/auth-sso.test.ts:525 /auth/me 통합 시험이 기본 정책값만 확인 — 기본값과 다른 pwDays · warnMin을 저장하고 응답 값 단언 | 중간 | BE(시험) | P4 G6 전 |
 | F-1453 | [G6Q 리뷰 1 TP4G6Q-02] e2e/behaviors/p4-205-approvals-deleg.spec.ts:122 — 활성 위임이 있으면 앞 시험의 위임을 재사용. 각 시험이 API로 기존 위임을 끝내고 자기 위임을 만들게 | 중간 | QA | P4 G6 전 |
 | F-1454 | [G6Q 리뷰 1 TP4G6Q-03] e2e/behaviors/p4-307-notice-mail.spec.ts:44 — 같은 수신자의 다른 최근 메일로 준비 대기가 끝날 수 있음. 시험 발송 제목 일치 + 발송 전 메일 ID 제외 | 중간 | QA | P4 G6 전 |
+| F-1455 | [206 수정 2 보고] apps/web/src/pages/audit/AuditPage.tsx:170 ~ 180 — 표 끝까지 내린 채 기간을 바꾸면 IntersectionObserver 감시 행이 계속 화면 안에 있어 다음 쪽 이어 받기(L-7)가 다시 일어나지 않을 때가 있음. 조건이 바뀌면 감시를 다시 걸거나 보이는 상태면 바로 다음 쪽 요청. 206 수정 3 E2E p4-206 530줄 loadAll이 3회 중 1회 이 현상으로 실패(74행에서 멈춤) — 고치면 E2E 흔들림도 함께 확인 | 중간 | FE | P4 G6 전 |
+| F-1456 | [FEG6 리뷰 1 TP4FEG6-03] apps/web/src/pages/ErrorPage.tsx:219 — 404에서 계정 재조회 중 [검색으로 찾기]를 누르면 홈으로 이동. 목업 error.html:56 검색 동작 유지 — 재조회 끝날 때까지 버튼 비활성 | 중간 | FE | P4 G6 전 |
+| F-1457 | [FEG6 리뷰 1 TP4FEG6-04] apps/web/src/pages/settings/perms/permsRules.ts:29 — 감리 감사 범위 문구 ‘끝난 결재 문서’는 반려 · 회수 포함으로 읽힘. D-144 ⑤에 맞춰 ‘승인 완료된 결재 문서’ | 중간 | FE | P4 G6 전 |
+| F-1458 | [105b 리뷰 1 TP4105b-07] apps/api/src/catalog/system-life.service.ts:89 — 설정 목록의 두 SELECT 사이에 자동 영구 삭제가 커밋되면 상태 행이 없어 500. 시스템과 상태를 한 쿼리로 | 중간 | BE | P4 G6 전 |
+| F-1459 | [APL 리뷰 1 TP4APL-04] apps/api/test/integration/p4-202.test.ts:754 — 영구 삭제 근거 번호 숨김 시험이 진행 중 문서만 확인. 담당 밖 시스템의 완료 문서를 근거로 한 경우 감리 목록 · CSV 모두 숨김 단언 추가(D-144 ⑤) | 중간 | BE(시험) | P4 G6 전 |
+| F-1460 | [204 리뷰 1 TP4204-05] apps/web/src/pages/mypage/WorkTab.tsx:117 — audit.view 없는 계정은 설정 · 관리 기록이 빠지는 이유를 화면에서 알 수 없음. 본인 감사 기록 API(BE) 전까지 목록 제한 안내 | 중간 | FE · BE | P4 G6 전 |
+| F-1461 | [204 리뷰 1 TP4204-06] e2e/behaviors/p4-204-mypage.spec.ts:284 — F-1441 fixme 058 · 060 본문에 단언 없음(D-094). 203b(F-1441) 때 저장 차단 · 오류 칸 초점 · 감사 · 새 메일 주소 단언 | 중간 | QA | 203b 때 |
+| F-1462 | [204 리뷰 1 TP4204-07] e2e/behaviors/p4-204-mypage.spec.ts:314 — BH-mypage-063 표 밀도가 실제 모델 속성 행 높이를 재지 않음 | 중간 | QA | P4 G6 전 |
+| F-1463 | [105b 재리뷰 1 R04] e2e/behaviors/p4-105-settings-sys-perms.spec.ts:96 — 072가 사용 중지 조건을 영역 행 직접 UPDATE로 만듦(W1에 영역 중지 API · 화면 없음). 사용 중지 영역이 있는 전용 시드로 화면 경로 검증 | 중간 | QA | P4 G6 전 |
+| F-1464 | [APL 재리뷰 1 R02] apps/web/test/fixtures.ts:91 — kind만 덮어쓰면 kinds가 기본값 [role]로 남음. 기본 kinds를 최종 kind에서 계산 | 낮음 | FE(시험) | APL 뒤 FE 작업 때 |
+| F-1465 | [207 보고 결함 1] 대리 승인 이력 문구 — 서버 ‘최종 승인 (대리 — …)’, 목업 approvals 905줄 ‘기관 담당자 승인 (대리 — …)’(STEP_ROLE.final). 반려 쪽은 F-1439(APL) | 높음 | BE | T-P4-207b(APL 병합 뒤) |
+| F-1466 | [207 보고 결함 2] 이미 지난 기간 위임(오늘-3 ~ 오늘-1) 저장 시 서버 state active · 마이페이지 ‘위임 중’ 표시(목업 mypage 302줄 delegActive) | 높음 | BE · FE | T-P4-207b(204 병합 뒤) |
+| F-1467 | [207 보고 결함 3] 외주 tmod GET /api/v1/dictionary/word/{RQMS 전용 단어} — 본문 targetSystem은 null이지만 history[].after.targetSystem에 ‘RQMS’ 노출(F-1237 남은 부분) | 높음 | BE | T-P4-207b |
+| F-1468 | [207 리뷰 1 TP4207-05] e2e/scenarios/s10-delegation.spec.ts:186 — 위임 전 승인 거부가 403 · 404 모두 허용, 오류 코드 안 읽음. 404 NOT_FOUND 단언 | 중간 | QA | P4 G6 전 |
+| F-1469 | [207 리뷰 1 TP4207-06] e2e/scenarios/s10-delegation.spec.ts:377 — 만료 위임 배지가 ‘위임 중’ 아님만 봄. 목업 mypage 303줄 ‘예약’ 배지 정확히 단언(F-1466 고친 뒤) | 중간 | QA | 207b 때 |
+| F-1470 | [207 리뷰 1 TP4207-07] e2e/scenarios/s17-auditor-scope.spec.ts:132 · 217 · 233 — 감리 숨김 404 본문 NOT_FOUND 단언, 만료 거부의 로그인 · 세션 오류 코드 단언 | 중간 | QA | P4 G6 전 |
+| F-1471 | [204 수정 1 보고] SSO 시작 화면이 ‘최근 업무 영역’이면 IdP 전이라 사용자를 몰라 /model(기본 영역)로 보냄 — 사람별 마지막 영역은 shell/HomePage 또는 서버 처리 필요 | 낮음 | FE | P5 |
+| F-1472 | [204 재리뷰 1 R03] apps/web/src/pages/mypage/WorkTab.tsx:141 — audit.view 없어도 같은 계정 캐시가 남으면 전체 기간 감사 행 · 잘림 안내가 보일 수 있음. 행 · 안내 모두 canAudit로 제어 | 중간 | FE | P4 G6 전 |
