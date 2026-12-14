@@ -27,7 +27,7 @@ function Cell({ c }: { c: PermCell }) {
     );
   return (
     <td className="pm-r">
-      <span className={`badge${c.text === '전체' ? '' : ' b-info'}`} title={c.text === '조회 범위' ? VIEW_TIP : undefined}>
+      <span className={`badge${c.text === '전체' ? '' : ' b-info'}`} title={c.text === '조회 범위' ? (c.tip ?? VIEW_TIP) : undefined}>
         {c.text}
       </span>
     </td>
