@@ -15,3 +15,15 @@ HomePage.tsx:447). D-094 §6에 따라 할 일 조회가 성공한 상태에서 
 E2E는 재실행하지 않았습니다.
 
 - 판정: 높음 1(TP5004-01 — 사업 배지가 브라우저 시간대로 D-day 계산) → 수정 1(opus-5-5 medium). 중간 1(TP5004-02) → F-1541.
+
+## 재리뷰 1 — 51446cd2 (gpt-6.2-sol · medium, 2026-12-15)
+
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+TP5004-01 고침. 51446cd2의 계산 함수로 KST 02:15에 기존 브라우저 날짜는 D-11, 기관 날짜는 D-10을 반환함을 확인했습니다.
+① apps/web/src/App.tsx:48 — 기관 날짜는 KST로 즉시 계산됩니다. 사업 목록 로딩·실패 시에는 배지가 렌더링되지 않습니다
+(apps/web/src/pages/settings/org/ProjectsSection.tsx:287).
+② apps/web/src/context.ts:22 — useOrgToday만 추가되어 기존 결재·홈·상단 바의 날짜 경로에 영향이 없습니다.
+③ e2e/behaviors/settings-org.spec.ts:180 — 브라우저를 UTC로 설정하고 KST 02:15에 시계를 고정해 기관 오늘로부터 10일 뒤
+에 종료하는 사업의 D-10을 단언합니다. E2E는 재실행하지 않았습니다.
+
+- 판정: 통과 → 병합.

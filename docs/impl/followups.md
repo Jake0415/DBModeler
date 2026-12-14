@@ -1540,3 +1540,5 @@
 | F-1539 | [속도] [P4 G6 2회차 D-158] P1 ~ P4 미완 행 — 건너뜀 · fixme 59 · 단위만 4 · 시험 없음 5(목록은 D-158 표). 이미 후속이 있는 행(F-1271 ~ 1273 · F-1232 · F-1245 · F-1507 · F-1508 등)을 뺀 나머지를 실제 시험으로 바꾸거나 제외 결정 | 중간 | QA · FE | P5 G6 |
 | F-1540 | [속도] [P4 G6 2회차 D-158] 태그 없는 시험 미통과 2 — e2e/behaviors/p4-107-home.spec.ts:307 [F-1364] 건너뜀(상단 바 기관명) · p4-matrix 249(= F-1537) | 낮음 | QA | P5 G6 |
 | F-1541 | [TP5004-02] e2e/behaviors/p4-g6s5-confirm.spec.ts:145 — 확인 뒤 사용자 목록 조회가 실패해도 결재 공백 줄이 숨겨져 0건 단언이 통과(apps/web/src/pages/home/HomePage.tsx:447). 할 일 조회 성공 상태를 함께 단언 | 중간 | QA | P5 G6 |
+| F-1542 | [TP5201-09] docs/impl/trace/behaviors/db-catalog.json:831 — BH-db-catalog-059가 파서 오류(단위)와 미리보기 문구 · 저장 버튼 비활성화(화면)를 unit 한 행으로 묶음. 단위 · E2E 행으로 나누기 | 중간 | UX · QA | T-P5-210 전 |
+| F-1543 | [TP5201-10] docs/impl/trace/behaviors/db-catalog.json:1001 — BH-db-catalog-069가 감사 실패까지 403 · 409로 묶음, 계약 §1(선택 0건 409) ↔ §5(422) 불일치. 조건별 상태 일치 · 감사 실패 500과 되돌림 별도 검증 | 중간 | UX · QA | T-P5-210 전 |
