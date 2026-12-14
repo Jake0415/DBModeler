@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +8,7 @@ import { schema } from '@neodb/db';
 import { apiError, AUTH_POLICY_CONFLICT_TEXT, SSO_ERROR_ID_RE } from '@neodb/domain';
 import { SESSION_COOKIE } from '../../src/auth/session.service.js';
 import { fakeOidc, samlResponse, testKey } from '../auth/sso-fixtures.js';
+import { sameDriveTmpdir } from '../fixtures/secret-tmp.js';
 import { PW, PW2, addUser, appUrl, startApi, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -70,7 +70,7 @@ const auditCount = async (act: string) => (await pg.db.select({ n: count() }).fr
 const outboxCount = async () => (await pg.db.select({ n: count() }).from(schema.outboxEvents).where(eq(schema.outboxEvents.topic, 'auth.break_glass')))[0]!.n;
 
 beforeAll(async () => {
-  secrets = join(mkdtempSync(join(tmpdir(), 'neodb-sso-it-')), 'secrets');
+  secrets = join(sameDriveTmpdir('neodb-sso-it-'), 'secrets'); // 드라이브 없는 참조(posix)가 같은 파일을 가리키게 — 현재 드라이브에
   mkdirSync(secrets);
   writeFileSync(join(secrets, 'idp.pem'), idp.publicPem);
   Object.assign(process.env, { NEODB_SECRETS_DIR: posix(secrets), NEODB_PUBLIC_URL: PUBLIC, NEODB_SSO_TEST_SECRET: 'oidc-secret' });

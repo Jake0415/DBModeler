@@ -24,6 +24,8 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
+// 앱 소스는 정적 import 로만 부른다(F-1278) — 동적 import()(ESM)는 같은 작업자에서 앞 파일이 CommonJS 로 먼저 부른 @neodb/* 의 이름을 못 찾는다(scripts/test/e2e-esm-import.test.ts)
+import { EXPIRY_JOB_CRONS } from '../../packages/domain/src/expiry';
 import { openAs, shot } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 1000 } });
@@ -110,7 +112,6 @@ async function runWorkerAdminExpiry(): Promise<number> {
   const NAME = 'org.admin_requests_expire';
   execFileSync(win ? 'npm.cmd' : 'npm', ['run', 'worker:install'], { cwd: root, stdio: 'ignore', shell: win });
   assertWorkerDistFresh(root);
-  const { EXPIRY_JOB_CRONS } = (await import('@neodb/domain')) as { EXPIRY_JOB_CRONS: Record<string, string> };
   expect(EXPIRY_JOB_CRONS[NAME], `${NAME} 예약 = 매시 정각`).toBe('0 * * * *');
   // 등록표 확인 · handler 실행은 따로 띄운 Node 하나에서 — 등록표의 작업 DB 풀(앱 계정)이 그 프로세스와 함께 끝나 DB 복원(파일 끝)에 연결이 남지 않는다.
   // DATABASE_URL = 이 시나리오 DB(위에서 해석해 비교한 주소)를 명시해 넘긴다. 처리 수는 handler가 남기는 한 줄 로그(‘만료 작업’ count)에서 읽는다.
