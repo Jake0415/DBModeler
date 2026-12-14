@@ -165,14 +165,17 @@ test('[BH-outputs-019] 양식 · 표지 — 기본은 ‘기관 양식’ · 표
   await expect(cover).toBeChecked();
   await expect(p.locator('label', { has: cover })).toHaveText('표지에 버전·확정일·승인자 넣기');
   const go = p.locator('#o-go');
-  const made = new RegExp('을\\(를\\) 만들었습니다 — 최근 만든 산출물에서 내려받으세요');
+  const doneText = '을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요';
+  const made = new RegExp(doneText.replace(/[()]/g, '\\$&'));
+  /** 토스트 글(.tx — 닫기 · 동작 버튼 글 빼고) */
+  const madeTexts = () => toast(p, made).locator('.tx').allTextContents();
   /** 옵션을 하나씩 바꿔 만들기 → 새로 뜬 결과 토스트의 꼬리가 정확히 그 조합(목업 209줄 ‘ · {양식}{ · 표지 포함}’)인지 */
   async function makeAndTail(tail: string): Promise<void> {
-    const before = await toast(p, made).allTextContents();
+    const before = await madeTexts();
     const cnt = (l: string[], t: string) => l.filter((x) => x === t).length;
     /** 누르기 전보다 개수가 늘어난 문구 = 이번 만들기의 결과 토스트(앞 토스트가 사라져도 늘지 않는다) */
     const freshNow = async () => {
-      const now = await toast(p, made).allTextContents();
+      const now = await madeTexts();
       return [...new Set(now)].filter((t) => cnt(now, t) > cnt(before, t));
     };
     await expect(go).not.toHaveAttribute('aria-disabled', 'true');
@@ -180,7 +183,8 @@ test('[BH-outputs-019] 양식 · 표지 — 기본은 ‘기관 양식’ · 표
     await expect.poll(async () => (await freshNow()).length, { timeout: 120_000, message: `새 결과 토스트(${tail})` }).toBeGreaterThan(0);
     const fresh = await freshNow();
     expect(fresh.length, '새 결과 토스트 하나').toBeGreaterThanOrEqual(1);
-    const tailOf = (t: string) => (t.match(/ · (기관 양식|기본 양식)( · 표지 포함)?/) ?? [''])[0];
+    // F-1519 — 첫 정규식 일치만 보면 ‘ · 기본 양식 · 기관 양식’도 통과한다. 완료 문구 뒤 전체를 비교한다
+    const tailOf = (t: string) => t.slice(t.indexOf(doneText) + doneText.length);
     for (const t of new Set(fresh)) expect(tailOf(t), t).toBe(tail);
     await expect(go).not.toHaveAttribute('aria-busy', 'true');
   }

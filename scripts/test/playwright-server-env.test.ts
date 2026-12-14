@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { effectiveSsoProvider } from '@neodb/rules';
 import { mockIdpServerEnv, posixNoDrive, serverEnv } from '../playwright-reporters.mjs';
+import { mockIdpCaFile } from '../../e2e/fixtures/mock-idp';
 
 const SAML = { protocol: 'saml' as const, entryUrl: 'https://localhost:18443/saml/sso', issuer: null, clientId: null, spEntityId: null, certRef: null, clientSecretRef: null, idClaim: null };
 
@@ -64,5 +65,47 @@ describe('serverEnv — api에만 모의 IdP 값', () => {
   });
   it('NEODB_SECRETS_DIR가 있으면 api도 그대로', () => {
     expect(serverEnv({ NEODB_SECRETS_DIR: '/run/secrets' }, 'api').NEODB_SECRETS_DIR).toBeUndefined();
+  });
+});
+
+// F-1501 — 다른 드라이브 · UNC · 상대 경로라 SSO 설정을 넣지 못하면 조용히 넘어가지 않고 실행 전에 이유 · 고칠 방법을 알린다
+describe('mockIdpServerEnv — 넣지 못하는 경로 진단(F-1501)', () => {
+  const cases: Array<[string, Record<string, string>, string, RegExp]> = [
+    ['MOCK_IDP_DATA_DIR가 다른 드라이브', { MOCK_IDP_DATA_DIR: 'D:\\x' }, 'C:\\repo', /MOCK_IDP_DATA_DIR\(D:\\x\).*다른 드라이브.*C:/],
+    ['MOCK_IDP_DATA_DIR가 UNC', { MOCK_IDP_DATA_DIR: '\\\\srv\\share\\idp' }, 'C:\\repo', /MOCK_IDP_DATA_DIR\(\\\\srv\\share\\idp\).*UNC/],
+    ['MOCK_IDP_DATA_DIR가 상대 경로', { MOCK_IDP_DATA_DIR: 'infra/idp' }, 'C:\\repo', /MOCK_IDP_DATA_DIR\(infra\/idp\).*절대 경로/],
+    ['저장소 자체가 UNC', {}, '\\\\srv\\share\\repo', /저장소\(\\\\srv\\share\\repo\).*UNC/],
+  ];
+  for (const [name, env, root, msg] of cases) {
+    it(`${name} — 값 없음 + 경고 한 번(이유 · NEODB_SECRETS_DIR 안내)`, () => {
+      const warns: string[] = [];
+      expect(mockIdpServerEnv(env, root, (m: string) => warns.push(m))).toEqual({});
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatch(msg);
+      expect(warns[0]).toMatch(/SSO 시험.*NEODB_SECRETS_DIR/);
+    });
+  }
+  it('넣을 수 있거나 사람이 정한 값이 있으면 경고하지 않는다', () => {
+    const warns: string[] = [];
+    mockIdpServerEnv({}, 'C:\\repo', (m: string) => warns.push(m));
+    mockIdpServerEnv({ MOCK_IDP_DATA_DIR: 'C:\\idp' }, 'C:\\repo', (m: string) => warns.push(m));
+    mockIdpServerEnv({ NEODB_SECRETS_DIR: '/run/secrets', MOCK_IDP_DATA_DIR: 'D:\\x' }, 'C:\\repo', (m: string) => warns.push(m));
+    expect(warns).toEqual([]);
+  });
+});
+
+// F-1500 — 시험 IdP 제어 요청의 CA = MOCK_IDP_CA_FILE → MOCK_IDP_DATA_DIR/tls-ca.pem(API와 같은 데이터 폴더) → 기본 폴더
+describe('mockIdpCaFile — API와 같은 CA 파일(F-1500)', () => {
+  it('MOCK_IDP_CA_FILE이 가장 먼저', () => {
+    expect(mockIdpCaFile({ MOCK_IDP_CA_FILE: 'C:\\ca\\x.pem', MOCK_IDP_DATA_DIR: 'C:\\idp' })).toBe('C:\\ca\\x.pem');
+  });
+  it('MOCK_IDP_DATA_DIR를 바꾸면 그 폴더의 tls-ca.pem(API NODE_EXTRA_CA_CERTS와 같은 파일)', () => {
+    const f = mockIdpCaFile({ MOCK_IDP_DATA_DIR: 'C:\\idp-data' });
+    expect(f.replace(/\\/g, '/')).toBe('C:/idp-data/tls-ca.pem');
+    const api = mockIdpServerEnv({ MOCK_IDP_DATA_DIR: 'C:\\idp-data' }, 'C:\\repo');
+    expect(f.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')).toBe(api.NODE_EXTRA_CA_CERTS);
+  });
+  it('둘 다 없으면 저장소 infra/data/mock-idp/tls-ca.pem', () => {
+    expect(mockIdpCaFile({}).replace(/\\/g, '/')).toMatch(/\/infra\/data\/mock-idp\/tls-ca\.pem$/);
   });
 });

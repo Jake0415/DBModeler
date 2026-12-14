@@ -102,6 +102,13 @@ const docPanel =['complementary', '결재 문서'];
 const docGone = '문서를 찾을 수 없습니다';
 const selectedTab = '[role=tab][aria-selected=true]';
 const AUDIT_HEADS = ['일시', '사용자', '종류', '대상', '내용 (전 → 후)', '사유', 'IP'];
+/** 감사 표(#ab)에서 열마다 칸 글(칸 자체 또는 칸 안 배지)이 정확히 같은 첫 행 — { 열 머리: 글 } (F-1521) */
+const auditRow = (cells) => `#ab > tr${Object.entries(cells).map(([head, text]) => {
+  const n = AUDIT_HEADS.indexOf(head) + 1;
+  if (!n) throw new Error(`감사 표에 없는 열: ${head}`);
+  const t = `:text-is(${JSON.stringify(text)})`;
+  return `:has(td:nth-child(${n})${t}, td:nth-child(${n}) ${t})`;
+}).join('')} >> nth=0`;
 const NOTIFY_KINDS = ['결재 요청 (내 차례)', '내 신청 결과 (승인·반려·회수)', '참조', '후보 등록·처리 결과', '긴 작업 완료 (엑셀 검증·산출물)', '표준 재검토 가능 · 공동 편집 충돌'];
 const stateOptions = {
   'MS-db-catalog-1': { setup: 'catalog-with-snapshot', history: ['button', '테이블 보기'] },
@@ -153,8 +160,12 @@ const stateOptions = {
   // ── 각 상태 영역 전부를 단언(TP4G6S6-01 · D-094 §6) — 대표 문구만으로 통과하지 않게 ──
   // DA 감사 표: 열 머리 7개(목업 audit.html 37줄) · 목록 머리 · 기록 행. 목록은 50건씩 이어 받아 앞 시험의 기록에 밀리지 않는
   // 방금 한 DA 로그인 기록(맨 위 행)으로 본다 — 결재 기록 행은 다른 시험의 로그인 기록에 밀려 첫 50건 밖으로 나갈 수 있다
+  // 사용자 · 종류는 같은 행의 각 열 칸(F-1521 — tbody 전체에서 따로 찾으면 다른 행끼리도 통과). 열 번호는 AUDIT_HEADS 순서
   'MS-audit-1': {
-    scoped: [['#content table', AUDIT_HEADS.map((h) => ['columnheader', h])], ['#alh', ['최근 30일 · 최근 순']], ['#ab', ['시험 DA', '로그인']]],
+    scoped: [
+      ['#content table', AUDIT_HEADS.map((h) => ['columnheader', h])], ['#alh', ['최근 30일 · 최근 순']],
+      [auditRow({ 사용자: '시험 DA', 종류: '로그인' }), [['cell', '시험 DA'], ['cell', '로그인']]],
+    ],
     rows: { table: '내용 (전 → 후)', has: ['시험 DA'] },
   },
   // SSO 실패 배너와 오류 ID(목업 login.html 58줄 표본 값 — 앱은 IdP가 넘긴 err가 있을 때만 그린다, MS-error-7과 같은 방식)
@@ -197,7 +208,12 @@ const stateOptions = {
       [['tabpanel', '시스템'], [
         ['combobox', '설정할 시스템 고르기'], ['button', '시스템 정보'], ['button', '시스템 등록'], ['heading', 'DBMS · 명명'],
         ['combobox', 'DBMS'], ['textbox', '테이블'], ['textbox', 'PK'], ['textbox', 'FK'], ['heading', '타입 · 컬럼'], ['heading', '결재 · 업무 영역'],
+        // 결재 · 업무 영역 내용(F-1522 — 목업 settings.html 121 ~ 123줄): 제목만 남고 승인 설정 · 영역 목록이 사라지면 실패
+        '모델 확정 최종 승인', '이 시스템의 업무 영역별 모델 확정에 기관 담당자 승인 추가', '새 영역은 시스템 홈에서 만듭니다',
       ]],
+      ['#fin-model input[type=checkbox]', []],
+      // 영역 목록 칸이 그려짐(배지 또는 ‘업무 영역이 없습니다’ — 빈 칸이면 보이지 않아 실패) + [추가]. 준비 영역은 ERP에만 있어(mock-data.ts) 기본 RQMS의 배지 수는 보지 않는다
+      ['#sys-areas', []], ['#sys-area-add', []],
     ],
     rows: { table: '컬럼명', has: ['REG_DT', 'REGR_ID', 'MDFCN_DT', 'MDFR_ID'] },
   },

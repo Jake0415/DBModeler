@@ -269,3 +269,100 @@ describe('목업 상태 시험 생성', () => {
     expect(() => generateStates(rows, manifest, {})).toThrow('수가 다릅니다');
   });
 });
+
+// TP4G6S6-01의 7행 — 생성물 일치 검사만으로는 생성기에서 단언을 빼고 다시 만들어도 통과한다(F-1523). 상태별 필수 값을 직접 본다
+describe('P4 상태 영역 단언의 필수 값(F-1521 ~ F-1524)', () => {
+  const read = (file: string) => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
+  const msRows: Array<{ id: string; kind: string }> = read('docs/impl/trace/requirements.json').rows.filter((r: { kind: string }) => r.kind === 'MS');
+  const roles: Record<string, string[]> = read('e2e/states/expected-roles.json');
+  type Case = ReturnType<typeof stateCases>[number];
+  const caseOf = (id: string): Case => {
+    const row = msRows.find((r) => r.id === id);
+    if (!row) throw new Error(`추적표에 없음: ${id}`);
+    return stateCases(row, roles[id], 'x')[0] as Case;
+  };
+  const scopedOf = (c: Case, where: string | readonly [string, string]) =>
+    (c.scoped ?? []).find(([w]: [unknown]) => JSON.stringify(w) === JSON.stringify(where))?.[1];
+  // 칸 자체 또는 칸 안 요소(종류는 배지 span)의 글이 정확히 같은 행
+  const auditRow = '#ab > tr:has(td:nth-child(2):text-is("시험 DA"), td:nth-child(2) :text-is("시험 DA")):has(td:nth-child(3):text-is("로그인"), td:nth-child(3) :text-is("로그인")) >> nth=0';
+
+  it('[F-1521] MS-audit-1 — 시험 DA와 로그인이 같은 행의 사용자 · 종류 칸(열 순서는 표 머리와 같음)', () => {
+    const c = caseOf('MS-audit-1');
+    const heads = scopedOf(c, '#content table');
+    expect(heads).toEqual(['일시', '사용자', '종류', '대상', '내용 (전 → 후)', '사유', 'IP'].map((h) => ['columnheader', h]));
+    // nth-child는 1부터 — 사용자 = 2번째 · 종류 = 3번째 열
+    expect(heads.findIndex(([, h]: [string, string]) => h === '사용자') + 1).toBe(2);
+    expect(heads.findIndex(([, h]: [string, string]) => h === '종류') + 1).toBe(3);
+    expect(scopedOf(c, auditRow)).toEqual([['cell', '시험 DA'], ['cell', '로그인']]);
+    expect(scopedOf(c, '#ab'), '행을 가르지 않는 tbody 전체 단언은 없어야 한다').toBeUndefined();
+    expect(scopedOf(c, '#alh')).toEqual(['최근 30일 · 최근 순']);
+    expect(c.rows).toEqual({ table: '내용 (전 → 후)', has: ['시험 DA'] });
+  });
+
+  it('[F-1522] MS-settings-2 — 결재 · 업무 영역 제목만이 아니라 최종 승인 체크 · 영역 목록(목업 settings.html 121 ~ 123줄)', () => {
+    const c = caseOf('MS-settings-2');
+    const panel = scopedOf(c, ['tabpanel', '시스템']);
+    for (const want of [['heading', '결재 · 업무 영역'], '모델 확정 최종 승인', '이 시스템의 업무 영역별 모델 확정에 기관 담당자 승인 추가', '새 영역은 시스템 홈에서 만듭니다']) {
+      expect(panel, JSON.stringify(want)).toContainEqual(want);
+    }
+    expect(scopedOf(c, '#fin-model input[type=checkbox]'), '최종 승인 체크').toEqual([]);
+    expect(scopedOf(c, '#sys-areas'), '영역 목록 칸(빈 칸이면 보이지 않음)').toEqual([]);
+    expect(scopedOf(c, '#sys-area-add'), '영역 [추가]').toEqual([]);
+    expect(c.rows).toEqual({ table: '컬럼명', has: ['REG_DT', 'REGR_ID', 'MDFCN_DT', 'MDFR_ID'] });
+  });
+
+  it('[F-1523] 7행의 scoped · rows · query · links 필수 값', () => {
+    const login3 = caseOf('MS-login-3');
+    expect(new URL(login3.url, 'http://x').searchParams.get('err')).toBe('E-20261118-SSO1');
+    expect(scopedOf(login3, '.banner.danger')).toEqual(['SSO 인증에 실패했습니다. 다시 시도하거나 기관 IT 지원(내선 1234)에 문의하세요.', '오류 ID E-20261118-SSO1']);
+
+    const my1 = caseOf('MS-mypage-1');
+    expect(scopedOf(my1, '[role=tab][aria-selected=true]')).toEqual(['프로필']);
+    for (const f of ['company', 'org', 'name', 'id']) expect(scopedOf(my1, `#p-${f}[readonly]`), f).toEqual([]);
+    expect(scopedOf(my1, ['tabpanel', '프로필'])).toEqual(expect.arrayContaining([['textbox', '회사명'], ['textbox', '부서명'], ['textbox', '이름'], ['textbox', 'ID'], ['button', '역할 변경 요청']]));
+
+    const my2 = caseOf('MS-mypage-2');
+    expect(scopedOf(my2, '#mine-body')).toEqual(['{doc}', MOCK.doneTitle, ['link', '{doc} 열기']]);
+    expect(scopedOf(my2, '#mine-sum')).toEqual(['내 신청', '진행 중', '보완 필요', '완료', '최근 신청 순']);
+    expect(my2.rows).toEqual({ table: '신청번호', has: [MOCK.doneTitle] });
+    expect(my2.ids).toEqual({ doc: 'done' });
+
+    const my3 = caseOf('MS-mypage-3');
+    const kinds = ['결재 요청 (내 차례)', '내 신청 결과 (승인·반려·회수)', '참조', '후보 등록·처리 결과', '긴 작업 완료 (엑셀 검증·산출물)', '표준 재검토 가능 · 공동 편집 충돌'];
+    expect(my3.rows).toEqual({ table: '앱 알림', has: kinds });
+    const boxes = scopedOf(my3, ['tabpanel', '알림 설정']).filter((x: unknown) => Array.isArray(x) && x[0] === 'checkbox');
+    expect(boxes.map(([, n]: [string, string]) => n)).toEqual([
+      `${kinds[0]} 앱 알림`, `${kinds[0]} 메일(정책상 필수)`, `${kinds[1]} 앱 알림`, `${kinds[1]} 메일`, ...kinds.slice(2).map((k) => `${k} 앱 알림`),
+    ]);
+
+    const s3 = caseOf('MS-settings-3');
+    expect(s3.links).toEqual([['역할 변경 요청', '/mypage?req=Admin&what=%EC%84%A4%EC%A0%95#profile'], ['홈으로', '/']]);
+    expect(s3.forbidden).toBe(true);
+
+    // 7행 모두 영역 · 표 · 주소 · 링크 중 하나 이상을 단언한다(대표 문구만으로 통과하지 않게)
+    for (const id of ['MS-audit-1', 'MS-login-3', 'MS-mypage-1', 'MS-mypage-2', 'MS-mypage-3', 'MS-settings-2', 'MS-settings-3']) {
+      const c = caseOf(id);
+      expect((c.scoped?.length ?? 0) + (c.rows ? 1 : 0) + (c.links?.length ?? 0), id).toBeGreaterThan(0);
+    }
+  });
+
+  it('[F-1524] 생성기 상태 표의 MS 키가 겹치지 않는다(앞 선언이 조용히 덮이지 않게)', () => {
+    const src = readFileSync(new URL('../states-gen.mjs', import.meta.url), 'utf8');
+    expect(duplicateStateKeys(src)).toEqual([]);
+    // 겹치면 잡는다
+    expect(duplicateStateKeys("const stateOptions = {\n  'MS-a-1': {},\n  'MS-a-1': { fixme: 'x' },\n};\n")).toEqual(['stateOptions: MS-a-1']);
+  });
+});
+
+/** `const 이름 = {` ~ 맨 앞 `};` 덩어리마다 `'MS-…':` 키가 두 번 이상이면 ‘이름: 키’ */
+function duplicateStateKeys(src: string): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(/^(?:export )?const (\w+) = \{\n([\s\S]*?)^\};/gm)) {
+    const seen = new Set<string>();
+    for (const [, key] of m[2].matchAll(/'(MS-[\w-]+)'\s*:/g)) {
+      if (seen.has(key)) out.push(`${m[1]}: ${key}`);
+      seen.add(key);
+    }
+  }
+  return out;
+}

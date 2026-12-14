@@ -134,18 +134,34 @@ export function posixNoDrive(p, root) {
 }
 
 /**
+ * posixNoDrive가 null인 이유(F-1501 진단 문구). @param {string} what @param {string} p @param {string} root
+ */
+function unreachableWhy(what, p, root) {
+  if (p.startsWith('\\\\') || p.startsWith('//')) return `${what}가 UNC 경로라 드라이브 없는 POSIX 경로로 바꿀 수 없습니다`;
+  const drive = /^([A-Za-z]):[\\/]/.exec(p);
+  const rootDrive = /^([A-Za-z]):/.exec(root);
+  if (drive) return `${what}가 다른 드라이브(저장소 ${rootDrive ? `${rootDrive[1].toUpperCase()}:` : root})라 API 작업 폴더 기준으로 풀리지 않습니다`;
+  return `${what}가 절대 경로가 아닙니다`;
+}
+
+/**
  * 시험 API(webServer api)에 줄 모의 IdP SAML 값(T-P4-G6S3 · D-156) — 관문(main .env에 SSO 값 없음)에서도 SSO 시험이 인증 방식을 저장할 수 있게.
  * NEODB_SECRETS_DIR가 이미 있으면(.env · 실행 명령 — 사람이 정한 값) 아무것도 넣지 않는다. 다른 칸도 있는 값은 덮지 않는다.
  * 비밀 폴더 = MOCK_IDP_DATA_DIR(없으면 <저장소>/infra/data/mock-idp — 모의 IdP compose가 처음 시작할 때 인증서를 만드는 곳), 드라이브 없는 POSIX 경로.
  * 값은 e2e/fixtures/mock-idp.ts mockIdpSsoEnv('saml')과 같다. 보안 검사(비밀 참조 범위)는 그대로 — 범위 안 경로를 줄 뿐이다. 운영 설정과 무관(시험 webServer만).
- * @param {Record<string, string | undefined>} env @param {string} root
+ * 드라이브 없는 경로로 바꿀 수 없으면(다른 드라이브 · UNC · 상대 경로) 값을 넣지 않고 warn으로 이유 · 고칠 방법을 한 번 알린다(F-1501 — 조용히 생략하지 않는다).
+ * @param {Record<string, string | undefined>} env @param {string} root @param {(m: string) => void} [warn]
  * @returns {Record<string, string>}
  */
-export function mockIdpServerEnv(env, root) {
+export function mockIdpServerEnv(env, root, warn = (m) => console.warn(m)) {
   if (env.NEODB_SECRETS_DIR) return {};
   const rootP = posixNoDrive(root, root);
-  const dir = env.MOCK_IDP_DATA_DIR ? posixNoDrive(env.MOCK_IDP_DATA_DIR, root) : rootP && `${rootP.replace(/\/+$/, '')}/infra/data/mock-idp`;
-  if (!dir) return {};
+  const given = env.MOCK_IDP_DATA_DIR;
+  const dir = given ? posixNoDrive(given, root) : rootP && `${rootP.replace(/\/+$/, '')}/infra/data/mock-idp`;
+  if (!dir) {
+    warn(`[e2e] 경고: ${unreachableWhy(given ? `MOCK_IDP_DATA_DIR(${given})` : `저장소(${root})`, given ?? root, root)} — 시험 API에 모의 IdP SSO 값을 넣지 않습니다. SSO 시험은 인증 방식 저장(409)에서 실패하니 저장소와 같은 드라이브 절대 경로로 MOCK_IDP_DATA_DIR를 두거나 NEODB_SECRETS_DIR · NEODB_SSO_* 를 직접 주세요`);
+    return {};
+  }
   const base = (env.MOCK_IDP_URL || 'https://localhost:18443').replace(/\/+$/, '');
   const d = dir.replace(/\/+$/, '');
   /** @type {Record<string, string>} */

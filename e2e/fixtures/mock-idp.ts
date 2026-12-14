@@ -32,8 +32,14 @@ export interface MockIdpConn { baseUrl?: string; ca?: string; timeoutMs?: number
 /** 모의 IdP 바깥 주소(MOCK_IDP_URL, 기본 https://localhost:18443) */
 export const mockIdpUrl = (): string => (process.env.MOCK_IDP_URL ?? 'https://localhost:18443').replace(/\/+$/, '');
 /** 시험 전용 TLS CA(MOCK_IDP_CA_FILE, 기본 infra/data/mock-idp/tls-ca.pem — 모의 IdP가 처음 시작할 때 만든다) */
+// F-1500 — MOCK_IDP_CA_FILE → MOCK_IDP_DATA_DIR/tls-ca.pem(시험 API의 NODE_EXTRA_CA_CERTS와 같은 파일, scripts/playwright-reporters.mjs mockIdpServerEnv) → 기본 폴더
+export function mockIdpCaFile(env: Record<string, string | undefined> = process.env): string {
+  if (env.MOCK_IDP_CA_FILE) return env.MOCK_IDP_CA_FILE;
+  if (env.MOCK_IDP_DATA_DIR) return `${env.MOCK_IDP_DATA_DIR.replace(/[\\/]+$/, '')}/tls-ca.pem`;
+  return resolve(__dirname, '..', '..', 'infra', 'data', 'mock-idp', 'tls-ca.pem');
+}
 export function mockIdpCa(): string | undefined {
-  const f = process.env.MOCK_IDP_CA_FILE ?? resolve(__dirname, '..', '..', 'infra', 'data', 'mock-idp', 'tls-ca.pem');
+  const f = mockIdpCaFile();
   return existsSync(f) ? readFileSync(f, 'utf8') : undefined;
 }
 
@@ -93,7 +99,7 @@ export async function mockIdpLogin(page: Page, o: { user: MockIdpUserKey; fault?
 export function mockIdpSsoEnv(proto: 'saml' | 'oidc', o: { baseUrl?: string; dataDir?: string; spEntityId?: string; clientId?: string } = {}): Record<string, string> {
   const base = (o.baseUrl ?? mockIdpUrl()).replace(/\/+$/, '');
   // 드라이브 없는 POSIX 경로(F-1434) — 비밀 참조 범위 검사(domain secretsDirFromEnv)는 `/`로 시작하는 경로만 받는다. 시험 API 값은 scripts/playwright-reporters.mjs mockIdpServerEnv와 같다
-  const dir = (o.dataDir ?? resolve(__dirname, '..', '..', 'infra', 'data', 'mock-idp')).replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/)/, '');
+  const dir = (o.dataDir ?? (process.env.MOCK_IDP_DATA_DIR || undefined) ?? resolve(__dirname, '..', '..', 'infra', 'data', 'mock-idp')).replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/)/, '');
   return proto === 'saml'
     ? { entryUrl: `${base}/saml/sso`, NEODB_SSO_ISSUER: `${base}/saml/metadata`, NEODB_SSO_SP_ENTITY_ID: o.spEntityId ?? 'urn:neodb:dev:sp', NEODB_SSO_IDP_CERT_FILE: `${dir}/saml-idp.pem`, NEODB_SSO_ID_CLAIM: 'uid', NEODB_SECRETS_DIR: dir, NODE_EXTRA_CA_CERTS: `${dir}/tls-ca.pem` }
     : { entryUrl: base, NEODB_SSO_ISSUER: base, NEODB_SSO_CLIENT_ID: o.clientId ?? 'neodb-dev', NEODB_SSO_CLIENT_SECRET_FILE: `${dir}/oidc-client-secret`, NEODB_SECRETS_DIR: dir, NODE_EXTRA_CA_CERTS: `${dir}/tls-ca.pem` };

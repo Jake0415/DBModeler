@@ -1439,15 +1439,20 @@ test.describe('관계 패널', () => {
     await open(p, m, '&mode=L');
     const hit2 = p.locator('.react-flow__edge[data-id="r-ee"] path.hit');
     // 다시 연 직후 캔버스가 아직 자리 잡는 중일 수 있다(맞춤 · 이동 — 관문 실행에서 잰 상자가 빗나감, F-1280) — 두 그림 틀 사이 상자가 같아질 때까지 본다
-    let h2 = await box(hit2);
+    // 고리의 오른쪽 세로 구간 가운데(엔터티 옆 — 위 가로 구간은 위 엔터티 · 도구 막대에 가려질 수 있다, F-1280)
+    // F-1514 — 두 측정값이 모두 있고(관계선이 아직 안 그려져 null이면 null === null로 ‘멈춤’ 판정하지 않는다) 같으며, 그 점의 맨 위 요소가 r-ee일 때까지 기다린다
+    let pt = { x: 0, y: 0 };
     await expect.poll(async () => {
-      const a = await box(hit2);
+      const a = await hit2.boundingBox();
       await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      h2 = await box(hit2);
-      return JSON.stringify(a) === JSON.stringify(h2);
-    }, { message: '재귀 관계선 위치가 멈춤' }).toBe(true);
-    // 고리의 오른쪽 세로 구간 가운데(엔터티 옆 — 위 가로 구간은 위 엔터티 · 도구 막대에 가려질 수 있다, F-1280). 그 점의 맨 위 요소가 이 관계선 클릭 영역인지 먼저 본다
-    const pt = { x: h2.x + h2.width - 1, y: h2.y + h2.height / 2 };
+      const b = await hit2.boundingBox();
+      if (!a || !b) return '재귀 관계선 상자 없음';
+      if (JSON.stringify(a) !== JSON.stringify(b)) return '재귀 관계선이 움직이는 중';
+      pt = { x: b.x + b.width - 1, y: b.y + b.height / 2 };
+      const top = await p.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.react-flow__edge')?.getAttribute('data-id') ?? null, pt);
+      return top === 'r-ee' ? '' : `누를 점의 맨 위 관계선 = ${top}`;
+    }, { message: '재귀 관계선 위치가 멈추고 누를 점 = 재귀 관계선' }).toBe('');
+    // 그 점의 맨 위 요소가 이 관계선 클릭 영역인지 누르기 직전에 다시 본다
     expect(await p.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.react-flow__edge')?.getAttribute('data-id') ?? null, pt), '누를 점 = 재귀 관계선').toBe('r-ee');
     await p.mouse.click(pt.x, pt.y);
     await expect(p.locator('#rp-title')).toHaveText('관계 · 재귀');
