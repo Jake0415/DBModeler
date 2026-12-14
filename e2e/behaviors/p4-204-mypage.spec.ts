@@ -15,7 +15,8 @@ import { collabEnvProblem, loginWith, startFixedCollab, testPassword } from '../
 import { auditItems, eventually, mailToMailpit, seedMail } from '../fixtures/p4-307-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { findMail, waitForMail } from '../fixtures/mailpit';
-import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
+import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
+import { addEntity, addView, transactAtomic } from '../../packages/model-doc/src/index';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 150_000 });
@@ -457,6 +458,41 @@ test('[BH-mypage-051][BH-mypage-052][BH-mypage-063][BH-_shell-077] 테마 · 표
   await seg('표 밀도', '기본 36').click();
   await seg('테마', '라이트').click();
   await expect(html).toHaveAttribute('data-theme', 'light');
+  // 063 — 실제 모델 화면 엔터티 속성 줄 높이(F-1462). 영역 · 작업본은 API · 공동 편집 서버로 만든다(DB 직접 쓰기 없음)
+  const adm = await api(baseURL!, 'tadm');
+  await erp(adm);
+  const area = await mkArea(adm, 'ERP', { name: `밀도${S}`, owner: 'tmod' });
+  const vr = await p.request.get(`/api/v1/areas/${area}/versions`);
+  expect(vr.status(), await vr.text()).toBe(200);
+  const ver = ((await vr.json()) as { items: Array<{ ver: number; state: string }> }).items.find((x) => x.state === 'edit')!.ver;
+  const cc = await CollabClient.open({ url: collab!.url, name: `model:${area}:${ver}`, sid: await sidOf(p.context()) });
+  try {
+    transactAtomic(cc.doc, (w) => {
+      const at = (id: string, name: string, phys: string, pk = false) => ({ id, name, phys, type: 'V', len: 10, scale: null, pk, nn: pk, dom: null, desc: '' });
+      addEntity(w, { id: 'e-den', name: '밀도', phys: 'DEN', attrs: [at('a-1', '번호', 'NO', true), at('a-2', '이름', 'NM'), at('a-3', '비고', 'RMK')] });
+      addView(w, { id: 'all', name: '전체', pos: [{ entity: 'e-den', x: 160, y: 320 }] });
+    });
+    await waitUntil(() => cc.acked > 0, 20_000, '밀도 시험 모델 저장 ACK');
+  } finally {
+    cc.destroy();
+  }
+  /** 모델 화면을 열어 속성 줄 3개의 레이아웃 높이(캔버스 확대와 무관한 offsetHeight) */
+  const rowHeights = async (): Promise<number[]> => {
+    await p.goto(`/model?area=${area}&mode=L`);
+    const rows = p.locator('.react-flow__node[data-id="e-den"] .node .ar');
+    await expect(rows).toHaveCount(3, { timeout: 30_000 });
+    return rows.evaluateAll((els) => els.map((e) => (e as HTMLElement).offsetHeight));
+  };
+  const heights: Record<string, number[]> = {};
+  for (const [label, key, px] of [['촘촘 16', 'compact', 16], ['넓게 24', 'comfy', 24], ['기본 20', 'default', 20]] as const) {
+    await p.goto('/mypage#env');
+    await seg('캔버스 밀도', label).click();
+    await expect(seg('캔버스 밀도', label)).toHaveAttribute('aria-pressed', 'true');
+    heights[key] = await rowHeights();
+    await expect(html, `${label} — 모델 화면 문서 속성`).toHaveAttribute('data-cv-density', key);
+    await expect(html, `${label} — 표 밀도와 따로(기본 36 그대로)`).toHaveAttribute('data-density', 'default');
+    expect(heights[key], `${label} — 모델 화면 엔터티 속성 줄 높이`).toEqual([px, px, px]);
+  }
 });
 
 test('[BH-mypage-064][BH-mypage-054] 닫은 진행 띠 다시 켜기 · 한 글자 단축키 끄고 켜기', async ({ browser, baseURL }) => {

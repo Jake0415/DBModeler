@@ -19,12 +19,14 @@ const type = (el: Element | null, v: string) => fireEvent.change(el!, { target: 
 const toastText = () => [...document.querySelectorAll('.toasts .toast .tx')].map((t) => t.textContent ?? '');
 
 /** 알림 설정도 함께 쓰는 가짜 서버(저장 막대 시험) */
-function open(path = '/mypage', setup?: (m: FakeMy) => void) {
+function open(path = '/mypage', setup?: (m: FakeMy) => void, hold?: { get?: Promise<void>; put?: Promise<void> }) {
   const me = meOf('tmodin');
   const f = fakeIam(me, []);
   const my = fakeMy(me, f.responder, setup);
   const np = { prefs: { rev: 1, appOff: [] as string[], mailOff: [] as string[] }, puts: 0 };
-  const responder: Responder = (url, init) => {
+  const responder: Responder = async (url, init) => {
+    // 시험이 응답을 붙잡아 두는 동안(저장 응답 대기 · 프로필 읽는 중) 화면을 본다
+    if (new URL(url, 'http://x').pathname === '/api/v1/me/profile') await (init.method === 'PUT' ? hold?.put : hold?.get);
     if (url.endsWith('/notify-prefs') && init.method === 'PUT') {
       np.puts++;
       np.prefs = { rev: np.prefs.rev + 1, ...(JSON.parse(String(init.body)) as { appOff: string[]; mailOff: string[] }) };
@@ -237,5 +239,103 @@ describe('[BH-mypage-048 ~ 050] 보안 — 접속 중인 세션 · 최근 로그
     const lines = [...box.querySelectorAll('div')].map((d) => d.textContent);
     expect(lines[0]).toMatch(/^\d\d\/\d\d \d\d:\d\d · 10\.12\.3\.41 · 성공$/);
     expect(lines[1]).toMatch(/ · 실패$/);
+  });
+});
+
+describe('G6 전 보강 — 저장 대기 중 입력 · 중복 메일 재확인 · 읽는 중 / 실패(F-1487 · F-1488 · F-1489)', () => {
+  const gate = () => {
+    let go!: () => void;
+    const p = new Promise<void>((r) => { go = r; });
+    return { p, go };
+  };
+
+  it('[F-1487] 저장 응답을 기다리는 동안 고친 내용은 성공 뒤에도 남는다 — 요청에 실린 변경만 지움', async () => {
+    const g = gate();
+    const { my } = open('/mypage', undefined, { put: g.p });
+    const f = await loaded();
+    type(f.disp, '새 이름');
+    fireEvent.click($('#sb-save')!);
+    await waitFor(() => expect($('#sb-save')!.getAttribute('aria-busy')).toBe('true'));
+    // 응답 대기 중 — 같은 칸을 더 고치고 다른 칸도 고친다
+    type(f.disp, '새 이름 둘');
+    type(f.phone, '0311112222');
+    g.go();
+    await waitFor(() => expect(toastText()).toContain('저장했습니다 — 표시 이름 ‘새 이름’ · 연락처'));
+    expect(myCalls(my, 'PUT', '/api/v1/me/profile')[0]!.body).toEqual({ dispName: '새 이름', phone: '010-1234-5678', mail: 'tmodin@example.go.kr' });
+    await waitFor(() => expect($('#sb-save')!.getAttribute('aria-busy')).toBeNull());
+    expect([f.disp.value, f.phone.value]).toEqual(['새 이름 둘', '031-111-2222']);
+    expect($('#sb-msg')!.textContent).toBe('저장하지 않은 변경 2건 · 프로필');
+    fireEvent.click($('#sb-diff')!);
+    expect([...document.querySelectorAll('#sb-pop li')].map((li) => li.textContent)).toEqual([
+      '프로필 · 연락처 · 전화번호 010-1234-5678 → 031-111-2222',
+      '프로필 · 표시 이름 새 이름 → 새 이름 둘',
+    ]);
+  });
+
+  it('[F-1488] 중복이던 주소를 상대가 바꾼 뒤 다시 저장하면 — 서버에 다시 물어 저장된다(다시 열 필요 없음)', async () => {
+    const { my } = open();
+    const f = await loaded();
+    type(f.mail, 'taken@example.go.kr');
+    fireEvent.click($('#sb-save')!);
+    await waitFor(() => expect($('#p-mail-e')!.textContent).toBe('다른 사용자가 쓰는 이메일입니다'));
+    // 상대가 그 주소를 바꿨다
+    my.otherMails.splice(0);
+    fireEvent.click($('#sb-save')!);
+    await waitFor(() => expect(toastText()).toContain('저장했습니다 — 표시 이름 ‘시험 모델러(내부)’ · 연락처'));
+    expect(myCalls(my, 'GET', '/api/v1/me/profile/mail-check').map((c) => c.query.mail)).toEqual(['taken@example.go.kr', 'taken@example.go.kr']);
+    expect(myCalls(my, 'PUT', '/api/v1/me/profile')).toHaveLength(1);
+    expect(my.profile.mail).toBe('taken@example.go.kr');
+    expect($('#p-mail-e')!.textContent).toBe('');
+  });
+
+  it('[F-1488] 다시 물어도 여전히 쓰는 주소면 오류 그대로 · 저장 안 함', async () => {
+    const { my } = open();
+    const f = await loaded();
+    type(f.mail, 'taken@example.go.kr');
+    fireEvent.click($('#sb-save')!);
+    await waitFor(() => expect($('#p-mail-e')!.textContent).toBe('다른 사용자가 쓰는 이메일입니다'));
+    fireEvent.click($('#sb-save')!);
+    await waitFor(() => expect(myCalls(my, 'GET', '/api/v1/me/profile/mail-check')).toHaveLength(2));
+    await waitFor(() => expect($('#sb-save')!.getAttribute('aria-busy')).toBeNull());
+    expect($('#p-mail-e')!.textContent).toBe('다른 사용자가 쓰는 이메일입니다');
+    expect(myCalls(my, 'PUT', '/api/v1/me/profile')).toHaveLength(0);
+  });
+
+  const reasonOf = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? `(없음 ${id})`).join(' | ');
+
+  it('[F-1489] 읽는 중 — 세 칸 모두 읽기 전용 · aria-busy · 칸마다 ‘불러오는 중…’ 이유 연결 → 다 읽으면 이유 없음', async () => {
+    const g = gate();
+    open('/mypage', undefined, { get: g.p });
+    const d = await screen.findByLabelText<HTMLInputElement>('표시 이름');
+    for (const l of ['전화번호', '이메일', '표시 이름']) {
+      const el = screen.getByLabelText<HTMLInputElement>(l);
+      expect(el.readOnly, l).toBe(true);
+      expect(el.getAttribute('aria-busy'), l).toBe('true');
+      expect(reasonOf(el), l).toBe('불러오는 중…');
+    }
+    g.go();
+    await waitFor(() => expect(d.value).toBe('시험 모델러(내부)'));
+    for (const l of ['전화번호', '이메일', '표시 이름']) {
+      const el = screen.getByLabelText<HTMLInputElement>(l);
+      expect([el.readOnly, el.getAttribute('aria-busy'), el.getAttribute('aria-describedby')], l).toEqual([false, null, null]);
+    }
+    expect($('#p-contact-why')).toBeNull();
+    expect($('#p-disp-why')).toBeNull();
+  });
+
+  it('[F-1489] 읽기 실패 — 로딩 표시 없음 · 세 칸 읽기 전용 · 칸마다 실패 이유(공통 실패 문구) 연결', async () => {
+    open('/mypage', (m) => {
+      m.queue['profile'] = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '서버 오류' } }];
+    });
+    await waitFor(() => expect($('#p-contact-why')?.textContent ?? '').toMatch(/^연락처를 불러오지 못했습니다\. /));
+    const why = $('#p-contact-why')!.textContent!;
+    expect($('#p-contact-why')!.getAttribute('role')).toBe('alert');
+    expect($('#p-disp-why')!.textContent).toBe(why.replace(/^연락처를/, '표시 이름을'));
+    for (const l of ['전화번호', '이메일', '표시 이름']) {
+      const el = screen.getByLabelText<HTMLInputElement>(l);
+      expect(el.readOnly, l).toBe(true);
+      expect(el.getAttribute('aria-busy'), l).toBeNull();
+      expect(reasonOf(el), l).toBe(l === '표시 이름' ? $('#p-disp-why')!.textContent : why);
+    }
   });
 });
