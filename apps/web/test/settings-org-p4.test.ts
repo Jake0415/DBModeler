@@ -224,6 +224,41 @@ describe('기관 정보', () => {
     await waitFor(() => expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(1));
     expect(orgSent(f, 'PUT', '/api/v1/approval-policy')[0]!.body).toMatchObject({ finalDict: true, why: '최종 승인 켜기' });
   });
+  it('[BH-settings-038][TP4G6S7-R01] 사유 창 [저장] 뒤 사용자 확인 중에는 사유 입력도 잠긴다 — 화면 사유 = 감사 로그(요청) 사유', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const f = openPolicyCheck('same', hold);
+    const dlg = await tightenAndReason();
+    const why = within(dlg).getByLabelText(/변경 사유/) as HTMLTextAreaElement;
+    await waitFor(() => expect(why.readOnly).toBe(true));
+    fireEvent.change(why, { target: { value: '바꾼 사유' } });
+    expect(why.value).toBe('최종 승인 켜기');
+    release();
+    await waitFor(() => expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(1));
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy')[0]!.body).toMatchObject({ why: '최종 승인 켜기' });
+  });
+  it('[BH-settings-038][TP4G6S7-R02] 사용자 확인 중 다른 탭으로 가면 그 확인은 취소 — 늦은 응답이 쓰지 않고, 돌아와 만든 새 초안이 지워지지 않는다', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const f = openPolicyCheck('same', hold);
+    await tightenAndReason();
+    await waitFor(() => expect($<HTMLInputElement>('#fin-dict')!.disabled).toBe(true));
+    fireEvent.click(screen.getByRole('tab', { name: /^시스템/ }));
+    await waitFor(() => expect($('#fin-dict')).toBeNull());
+    release();
+    await hold;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(0);
+    // 기관 탭으로 돌아와 새 초안(기관명)을 만든다 — 이전 확인 응답이 이를 저장하거나 지우지 않는다
+    fireEvent.click(screen.getByRole('tab', { name: /^기관/ }));
+    await ready();
+    await waitFor(() => expect($<HTMLInputElement>('#org-name')!.disabled).toBe(false));
+    fireEvent.change($<HTMLInputElement>('#org-name')!, { target: { value: '새 기관명' } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect($<HTMLInputElement>('#org-name')!.value).toBe('새 기관명');
+    expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(0);
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(0);
+  });
 });
 const d0 = (i: HTMLInputElement) => i.disabled || i.readOnly;
 

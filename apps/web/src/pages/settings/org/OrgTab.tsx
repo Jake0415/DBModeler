@@ -173,7 +173,11 @@ export function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain
             aria-invalid={(loose && !!err) || undefined}
             aria-describedby={err ? `${id}-e` : undefined}
             value={why}
-            onChange={(e) => setWhy(e.target.value)}
+            readOnly={busy}
+            // 계정 확인 · 저장 중에는 사유도 잠근다 — 화면 사유와 감사 로그 사유가 어긋나지 않게(TP4G6S7-R01)
+            onChange={(e) => {
+              if (!busy) setWhy(e.target.value);
+            }}
           />
           {loose && (
             <div className="err" id={`${id}-e`}>
@@ -307,6 +311,14 @@ export function OrgTab({
   const locked = sync !== null || checking;
   /** 지금 편집값(초안 · 기관 정보 · 메일) — 사용자 확인 뒤 클릭 당시와 같은지 본다(TP4G6S7-02) */
   const editsRef = useRef<readonly unknown[]>([]);
+  /** 확인 요청 세대 — 언마운트(탭 이동 · 뒤로가기)면 올려서, 늦게 온 확인 응답이 쓰기를 시작하지 않게 한다(TP4G6S7-R02) */
+  const genRef = useRef(0);
+  useEffect(() => {
+    const g = genRef;
+    return () => {
+      g.current += 1;
+    };
+  }, []);
   // ‘저장됨 · HH:MM’은 2.5초 보이고 사라진다(BH-settings-036)
   useEffect(() => {
     if (!saved) return;
@@ -529,8 +541,11 @@ export function OrgTab({
    */
   const confirmUser = async (): Promise<boolean> => {
     const at = editsRef.current;
+    const gen = genRef.current;
     setChecking(true);
     const who = await checkUser(api, me);
+    // 확인 중 화면을 떠났으면(언마운트) 이 요청은 취소 — 쓰지도 · 안내하지도 않는다(TP4G6S7-R02)
+    if (genRef.current !== gen) return false;
     setChecking(false);
     if (who.kind === 'session') {
       toLogin(who);
