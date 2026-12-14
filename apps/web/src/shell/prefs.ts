@@ -118,6 +118,19 @@ export function applyDensity(d: Density): void {
   document.documentElement.dataset.density = d;
 }
 
+/** 시작 화면(로그인 뒤 첫 화면 — 마이페이지 › 환경, 목업 dbm-start ‘홈 · 결재함 · 최근 업무 영역’). 이 브라우저에 저장, 다음 로그인부터 */
+export type StartScreen = 'home' | 'approvals' | 'recent';
+const START_KEY = 'neodb-start';
+const STARTS: readonly StartScreen[] = ['home', 'approvals', 'recent'];
+export const START_NAME: Readonly<Record<StartScreen, string>> = { home: '홈', approvals: '결재함', recent: '최근 업무 영역' };
+export function readStart(): StartScreen {
+  const v = get(START_KEY);
+  return STARTS.includes(v as StartScreen) ? (v as StartScreen) : 'home';
+}
+export function saveStart(s: StartScreen): void {
+  set(START_KEY, s);
+}
+
 export function readSeenVersion(userId: string): string {
   return get(seenKey(userId)) ?? '';
 }

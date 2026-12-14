@@ -24,6 +24,16 @@ function offMap(user: string): Record<string, 1> {
   }
 }
 export const bandClosed = (user: string, area: string): boolean => offMap(user)[area] === 1;
+/** 닫아 둔 띠를 모두 다시 켠다 — 다시 켠 영역 수(마이페이지 › 환경 [닫은 띠 다시 켜기], 목업 app.js flowBandReset · BH-mypage-064) */
+export function reopenBands(user: string): number {
+  const n = Object.keys(offMap(user)).length;
+  try {
+    localStorage.removeItem(offKey(user));
+  } catch {
+    return 0;
+  }
+  return n;
+}
 export function closeBand(user: string, area: string): void {
   const m = offMap(user);
   m[area] = 1;

@@ -6,7 +6,7 @@
  *   current(로그인한 비밀번호)는 이 컴포넌트의 ref(TransientSecret)에만 — 변경 성공 · 로그인 폼 복귀 · 화면 떠남에서 지운다.
  * - 캐시: 로그인 화면에 들어오면 · 로그인에 성공하면(변경 단계로 가는 갈래 포함) 이전 세션의 나(me) · 데이터 캐시를 비운다 — 뒤로 가기 · 보호 주소로
  *   SessionGate에 가도 캐시만으로 이전 계정의 셸을 그리지 않고 서버에 다시 묻는다(리뷰 TP108-01 · R-05 · F-159).
- * - 이동: 성공하면 검사한 from 또는 /(63줄 safe || start — 시작 화면 설정은 마이페이지 작업 몫).
+ * - 이동: 성공하면 검사한 from 또는 시작 화면(63줄 safe || start — 마이페이지 › 환경 ‘시작 화면’, T-P4-204 · loginRules startPath).
  * - 화면을 떠나면(unmount) 보내던 요청을 끊고, 그 뒤 도착한 응답은 보관값 · 화면 상태 · 이동을 건드리지 않는다(리뷰 TP108-03).
  *   서버 세션이 바뀌었을 수 있으니 나 캐시만 무효로 해 지금 화면이 서버에 다시 묻게 한다.
  * - 배너: revoked(61줄) > fail(58줄 SSO 실패) > expired(59줄, 돌아갈 화면 이름은 글자로만).
@@ -36,8 +36,10 @@ import { SSO_FAIL_BANNER, type AuthOptions } from '@neodb/domain';
 import { authSsoApi } from './login/authSsoApi';
 import {
   BREAK_BUTTON, BREAK_WHY_EMPTY, BREAK_WHY_LABEL, BREAK_WHY_PH, SSO_BUTTON, SSO_ONLY_HELP, SSO_START_FAILED, TEMP_WHY,
-  authOptionsOf, breakGlassFailure, changeReasonOf, changeWhyText, idpNav, idpRequestOf, loginModeView, ssoReturnOf, ssoStartFailure, submitToIdp,
+  authOptionsOf, breakGlassFailure, changeReasonOf, changeWhyText, idpNav, idpRequestOf, loginModeView, ssoReturnOf, ssoStartFailure, startPath, submitToIdp,
 } from './login/loginRules';
+import { readStart } from '../shell/prefs';
+import { readTree } from '../shell/treeStore';
 
 type LoginField = 'why' | 'id' | 'pw';
 type ChangeField = 'n1' | 'n2';
@@ -160,7 +162,8 @@ export function LoginPage() {
     end();
     return { left: false, r };
   };
-  const go = (state?: object) => void nav(back ?? '/', { replace: true, state });
+  // 안전한 from이 없으면 시작 화면(마이페이지 › 환경 — 목업 login.html 63줄 go()). 최근 업무 영역 = 그 사람이 마지막에 연 영역(모델 트리 저장 값)
+  const go = (uid: string, state?: object) => void nav(back ?? startPath(readStart(), readTree(uid).area), { replace: true, state });
 
   const onLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -201,7 +204,7 @@ export function LoginPage() {
         focusNext.current = 'n1';
         return;
       }
-      go();
+      go(id);
       return;
     }
     showErr(breakGlass ? breakGlassFailure(r) : loginFailure(r));
@@ -290,7 +293,7 @@ export function LoginPage() {
     if (r?.ok) {
       secret.clear();
       qc.clear();
-      go(flashState('비밀번호를 바꿨습니다', 'success'));
+      go(who, flashState('비밀번호를 바꿨습니다', 'success'));
       return;
     }
     // 행위자 거절 — 업무 실패로 해석하기 전에 거른다. 로그인 화면은 셸 밖이라 거절 감시(ActorMismatchWatch)가 없어 여기서 다시 확인한다(TP3003-01)

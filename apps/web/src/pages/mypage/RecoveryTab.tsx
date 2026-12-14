@@ -3,12 +3,35 @@
  * 이 브라우저(IndexedDB)에 있는 내 복구 사본 목록 — [모델에서 열기](?recover=1&rkey=) · [지우기](확인 창 · 실패 토스트).
  * 들어올 때 만료 사본(30일 지남 · 그 버전 확정 · 영역 없음)을 정리한다. 버전 상태는 영역마다 areasGet으로 읽는다(못 읽으면 나이로만 판정).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useApi, useMeData } from '../../context';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { useToast } from '../../shell/Toast';
 import { RECOVER_DAYS, recoverState, recoverStore, type RecoverCopy, type RecoverStateName, type VersionInfo } from '../model/recover/store';
+import { docItems } from '../model/recover/items';
+
+/** 바뀐 항목 종류(목업 mypage.html 331줄 KIND) */
+const KIND: ReadonlyArray<[string, string]> = [['E', '엔터티'], ['A', '속성'], ['R', '관계'], ['P', '배치'], ['M', '메모'], ['V', '보기'], ['MV', '영역 이동'], ['S', '물리 반영']];
+/** ‘바뀐 항목: 엔터티 n · 속성 n …’ — 사본(copy)과 시작한 서버본(base)의 항목 키가 다른 것. 읽을 수 없으면 빈칸(개수를 지어내지 않음) */
+export function changedBreakdown(c: Pick<RecoverCopy, 'base' | 'copy'>): string {
+  try {
+    const cur = docItems(c.copy);
+    const base = docItems(c.base);
+    const noS = !Object.keys(base).some((k) => k.startsWith('S:'));
+    const n: Record<string, number> = {};
+    for (const k of new Set([...Object.keys(cur), ...Object.keys(base)])) {
+      if (cur[k] === base[k]) continue;
+      const kd = k === 'MV' ? 'MV' : k.split(':')[0]!;
+      if (kd === 'S' && noS) continue;
+      n[kd] = (n[kd] ?? 0) + 1;
+    }
+    const t = KIND.filter(([k]) => n[k]).map(([k, l]) => `${l} ${n[k]}`).join(' · ');
+    return t ? `바뀐 항목: ${t}` : '';
+  } catch {
+    return '';
+  }
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const when = (at: number) => {
@@ -23,7 +46,7 @@ const ST: Record<RecoverStateName, [string, string]> = {
 };
 export const recoveryUrl = (c: Pick<RecoverCopy, 'area' | 'key'>) => `/model?area=${encodeURIComponent(c.area)}&recover=1&rkey=${encodeURIComponent(c.key)}`;
 
-type RowT = { c: RecoverCopy; state: RecoverStateName };
+type RowT = { c: RecoverCopy; state: RecoverStateName; old: boolean };
 
 /** 영역 버전(없음 = null · 못 읽음 = undefined) */
 async function versionsOf(api: ReturnType<typeof useApi>, areas: string[]): Promise<Map<string, VersionInfo | null | undefined>> {
@@ -60,7 +83,7 @@ export function RecoveryTab({ onCount }: { onCount?(n: number): void }) {
       };
       let n = 0;
       if (tick === 0) for (const c of L0) if (stateOf(c) === 'expired' && (await st.del(me.id, c.key))) n += 1;
-      const L = (await st.list(me.id)).map((c) => ({ c, state: stateOf(c) }));
+      const L = (await st.list(me.id)).map((c) => ({ c, state: stateOf(c), old: now - c.at > RECOVER_DAYS * 864e5 }));
       L.sort((a, b) => a.c.areaName.localeCompare(b.c.areaName) || b.c.ver - a.c.ver || b.c.at - a.c.at);
       if (stop) return;
       if (tick === 0) setPurged(n);
@@ -71,11 +94,28 @@ export function RecoveryTab({ onCount }: { onCount?(n: number): void }) {
       stop = true;
     };
   }, [tick]);
+  // 다른 탭에서 사본이 생기거나 지워졌을 수 있다 — 창에 초점이 오면 다시 읽는다(목업 353줄)
+  useEffect(() => {
+    const f = () => setTick((t) => t + 1);
+    window.addEventListener('focus', f);
+    return () => window.removeEventListener('focus', f);
+  }, []);
+  // 지운 뒤 다음 [지우기](없으면 탭)로 초점(목업 347줄) — 표를 다시 그린 뒤
+  const focusNext = useRef(false);
+  useEffect(() => {
+    if (!focusNext.current || rows === null) return;
+    focusNext.current = false;
+    (document.querySelector<HTMLElement>('#rc-body [data-rcdel]') ?? document.querySelector<HTMLElement>('.page-tabs [role="tab"][aria-selected="true"]'))?.focus();
+  }, [rows]);
   const del = async (c: RecoverCopy) => {
     setAsk(null);
     const ok = await recoverStore().del(me.id, c.key);
-    if (!ok) return toast('복구 사본을 지우지 못했습니다. 지금 로그인한 사람의 사본이 아니거나(다른 탭에서 계정이 바뀜) 브라우저 저장소에 접근할 수 없습니다. 새로고침한 뒤 다시 하세요', 'danger');
+    if (!ok) {
+      setTick((t) => t + 1); // 행은 남기고 표를 다시 읽는다
+      return toast('복구 사본을 지우지 못했습니다. 지금 로그인한 사람의 사본이 아니거나(다른 탭에서 계정이 바뀜) 브라우저 저장소에 접근할 수 없습니다. 새로고침한 뒤 다시 하세요', 'danger');
+    }
     toast('복구 사본을 지웠습니다', 'info');
+    focusNext.current = true;
     setTick((t) => t + 1);
   };
   return (
@@ -96,14 +136,23 @@ export function RecoveryTab({ onCount }: { onCount?(n: number): void }) {
         </thead>
         <tbody id="rc-body">
           {rows === null ? null : rows.length ? (
-            rows.map(({ c, state }) => (
+            rows.map(({ c, state, old }) => {
+              // 같은 영역 · 버전의 사본(탭 · 항목 단위 사본) — 최신 순 i/n(ERD-10)
+              const grp = rows.filter((x) => x.c.area === c.area && x.c.ver === c.ver);
+              const brk = changedBreakdown(c);
+              return (
               <tr key={c.key}>
                 <td>{c.areaName || c.area}</td>
                 <td className="mono">v{c.ver}</td>
-                <td className="mono">{when(c.at)}</td>
-                <td className="num">{c.n}건</td>
+                <td className="mono">
+                  {when(c.at)}
+                  {grp.length > 1 && <span className="caption muted"> 같은 버전 사본 {grp.findIndex((x) => x.c.key === c.key) + 1}/{grp.length}</span>}
+                </td>
+                <td className="num">
+                  {c.n}건{brk && <div className="caption muted rc-brk">{brk}</div>}
+                </td>
                 <td>
-                  <span className={`badge ${ST[state][0]}`}>{ST[state][1]}</span>
+                  <span className={`badge ${ST[state][0]}`}>{state === 'expired' ? `만료 — ${old ? '30일 지남' : '버전 확정'}` : ST[state][1]}</span>
                   {c.why ? <div className="caption muted">{c.why}</div> : null}
                 </td>
                 <td>
@@ -112,12 +161,13 @@ export function RecoveryTab({ onCount }: { onCount?(n: number): void }) {
                       모델에서 열기
                     </Link>
                   )}{' '}
-                  <button type="button" className="btn sm ghost" data-rcdel={c.key} onClick={() => setAsk(c)}>
+                  <button type="button" className="btn sm ghost" data-rcdel={c.key} aria-label={`${c.areaName || c.area} v${c.ver} ${when(c.at)} 복구 사본 지우기`} onClick={() => setAsk(c)}>
                     지우기
                   </button>
                 </td>
               </tr>
-            ))
+              );
+            })
           ) : (
             <tr className="er none">
               <td colSpan={6} className="caption muted u-tc u-p-24">

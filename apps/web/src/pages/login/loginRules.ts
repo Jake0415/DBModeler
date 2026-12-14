@@ -131,3 +131,13 @@ export const SSO_ONLY_TEXT = formatMessage('error.auth.ssoOnly');
 
 /** IdP로 떠나기(GET) — 시험이 바꿔 끼울 수 있게 한 곳에 */
 export const idpNav = { assign: (url: string): void => window.location.assign(url) };
+
+/**
+ * 로그인 뒤 시작 화면 주소(목업 login.html 63줄 go() — dbm-start). 안전한 from이 없을 때만 쓴다(BH-login-038 · 041).
+ * 결재함 → /approvals · 최근 업무 영역 → /model?area=<그 사람이 마지막에 연 영역>(없으면 /model) · 그 밖 → 홈.
+ */
+export function startPath(start: 'home' | 'approvals' | 'recent', lastArea: string): string {
+  if (start === 'approvals') return '/approvals';
+  if (start === 'recent') return lastArea ? `/model?area=${encodeURIComponent(lastArea)}` : '/model';
+  return '/';
+}

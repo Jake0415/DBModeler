@@ -7,7 +7,7 @@
  * - [요청 취소] = orgWithdrawMyRoleRequest(If-Match = 요청 rev).
  */
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { MyAccount, RoleChangeRequestBody } from '@neodb/api-client';
 import { ROLE_CHANGE_WITHDRAWN } from '@neodb/domain';
@@ -106,6 +106,8 @@ export function useRoleRequest(acct: MyAccount | null | undefined) {
   const fail = useFail();
   const q = useMyRoleRequest();
   const [sp] = useSearchParams();
+  const nav = useNavigate();
+  const loc = useLocation();
   const want = sp.get('req');
   const sysQ = sp.get('sys');
   const systems = useSystems(want === 'sys' && !!sysQ, { passive: true });
@@ -161,6 +163,15 @@ export function useRoleRequest(acct: MyAccount | null | undefined) {
       역할 변경 요청
     </button>
   );
-  const dialog = open && <RoleDialog opts={open.opts} init={open.init} onClose={() => setOpen(null)} />;
+  // 닫으면 403 · 모델 화면에서 온 req · what · sys를 주소에서 지운다 — 탭을 다녀와도(프로필을 다시 그려도) 다시 열리지 않게(F-1443). 해시(열린 탭)는 그대로
+  const close = () => {
+    setOpen(null);
+    if (!want) return;
+    const q = new URLSearchParams(sp);
+    for (const k of ['req', 'what', 'sys']) q.delete(k);
+    const s = q.toString();
+    void nav({ pathname: loc.pathname, search: s ? `?${s}` : '', hash: loc.hash }, { replace: true });
+  };
+  const dialog = open && <RoleDialog opts={open.opts} init={open.init} onClose={close} />;
   return { state, button, dialog };
 }

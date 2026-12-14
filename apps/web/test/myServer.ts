@@ -1,6 +1,9 @@
 // 마이페이지 가짜 서버(T-P4-203) — 내 계정 · 결재 위임 · 역할/이름 · 부서 수정 요청 · 인증 방식 · 시스템 목록. 나머지는 base(fakeIam)로 넘긴다.
 // 쓰기는 차례로 정한 응답(queue — 키: deleg-set · deleg-end · role-create · role-withdraw · prof-create · prof-withdraw)이 없으면 성공하고 상태에 반영한다.
-import type { AdminRequest, AuthOptions, Me, MyAccount, MyDelegationState, MyRoleRequest } from '@neodb/api-client';
+import type { AdminRequest, AuthOptions, Me, MyAccount, MyDelegationState, MyPermTable, MyRoleRequest } from '@neodb/api-client';
+import { myPermTable } from '@neodb/rules';
+import { PERM_TABLE_NOTE } from '@neodb/domain';
+import { meToActor, rulesCtxFor } from '../src/session/access';
 import type { Responder } from './render';
 import type { Canned } from './iamServer';
 import { daysLeftOf } from '@neodb/domain';
@@ -14,6 +17,8 @@ export interface FakeMy {
   systems: Array<{ code: string; name: string }>;
   queue: Partial<Record<string, Canned[]>>;
   confirmers: number;
+  /** 권한표(GET /me/permissions — 서버 myPermTable 그대로) */
+  perms: MyPermTable;
   sent: Array<{ path: string; method: string; body: unknown; headers: Record<string, string>; query: Record<string, string> }>;
   responder: Responder;
 }
@@ -68,6 +73,13 @@ const ROLE_OPTS = (me: Me) =>
     { key: 'off', label: '역할 해제' },
   ] as Array<{ key: string; label: string }>;
 
+/** 서버(me.service permissions)와 같은 권한표 — rules myPermTable */
+export function permsOf(me: Me, today = '2026-12-03'): MyPermTable {
+  const a = meToActor(me);
+  const t = myPermTable(rulesCtxFor(a, today), a);
+  return { cols: t.cols.map(([role, label]) => ({ role, label })), rows: t.rows.map((r) => ({ ...r })), note: PERM_TABLE_NOTE };
+}
+
 export function fakeMy(me: Me, base: Responder, setup?: (f: FakeMy) => void): FakeMy {
   const f: FakeMy = {
     account: accountOf(me),
@@ -78,6 +90,7 @@ export function fakeMy(me: Me, base: Responder, setup?: (f: FakeMy) => void): Fa
     systems: [],
     queue: {},
     confirmers: 1,
+    perms: permsOf(me),
     sent: [],
     responder: (url, init) => {
       const u = new URL(url, 'http://x');
@@ -93,6 +106,7 @@ export function fakeMy(me: Me, base: Responder, setup?: (f: FakeMy) => void): Fa
       };
       const mine = path.startsWith('/api/v1/me/') || path === '/api/v1/auth/options' || path === '/api/v1/systems';
       if (mine) f.sent.push({ path, method, body, headers, query });
+      if (path === '/api/v1/me/permissions') return take('perms') ?? { status: 200, body: f.perms };
       if (path === '/api/v1/me/account') return take('account') ?? { status: 200, body: f.account };
       if (path === '/api/v1/auth/options') return { status: 200, body: f.options };
       if (path === '/api/v1/systems') return { status: 200, body: { items: f.systems.map((s) => ({ ...s, rev: 1 })), nextCursor: null } };
