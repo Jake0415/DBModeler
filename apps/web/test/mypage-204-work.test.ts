@@ -25,14 +25,16 @@ const cand = (id: string, by: string, at: string, placeCount = 1) => ({ id, rev:
 const place = (by: string, ent: string, attr: string | null, at: string) => ({ areaId: 'a1', areaName: '인사', at, attrId: attr ? `${attr}-id` : null, attrName: attr, by: person(by), entId: `${ent}-id`, entName: ent, systemName: 'ERP', ver: 1 });
 const ev = (id: string, by: string, at: string) => ({ id, act: '분류어 추가', actor: person(by), at, category: 'admin', changed: [], for: null, ip: null, kind: 'set', result: 'ok', sysCode: null, target: `대상${id}`, why: '' });
 
+const doc = (id: string, at: string) => ({ id, type: 'dict', step: 'da', title: `신청${id}`, req: 'tda', reqName: '시험 DA', line: { steps: ['da', 'final'], kind: 'dict' }, area: null, createdAt: at, doneAt: null, rev: 1, myTurn: false, n: 1 });
+
 type Pages = Record<string, { items: unknown[]; nextCursor: string | null }>;
-function server(o: { batches?: Pages; cands?: Pages; audit?: Pages; detail?: Record<string, unknown[]>; fail?: string[]; calls?: string[] }): Responder {
+function server(o: { docs?: unknown[]; batches?: Pages; cands?: Pages; audit?: Pages; detail?: Record<string, unknown[]>; fail?: string[]; calls?: string[] }): Responder {
   const page = (pages: Pages | undefined, cursor: string | null) => pages?.[cursor ?? ''] ?? { items: [], nextCursor: null };
   return (u) => {
     const url = new URL(u, 'http://x');
     const p = url.pathname;
     const cur = url.searchParams.get('cursor');
-    if (p === '/api/v1/approvals') return { status: 200, body: { items: [], nextCursor: null } };
+    if (p === '/api/v1/approvals') return { status: 200, body: { items: url.searchParams.get('box') === 'mine' ? (o.docs ?? []) : [], nextCursor: null } };
     if (p === '/api/v1/dict-batches') {
       o.calls?.push(`batches?${url.searchParams.toString()}`);
       return { status: 200, body: page(o.batches, cur) };
@@ -113,6 +115,8 @@ describe('내 작업 — 다음 쪽 · 사용처 행(TP4204-02 · 03)', () => {
         detail: {
           c3: [place('tmod', '부서', '부서코드', '2026-12-01T00:00:00Z'), place('tda', '사원', '사번', '2026-12-06T01:00:00Z'), place('tda', '급여', null, '2026-12-07T01:00:00Z')],
           c5: [place('tda', '직급', '직급명', '2026-12-02T00:00:00Z'), place('tda', '직위', '직위명', '2026-12-03T00:00:00Z')],
+          // 재리뷰 2 R202: c4의 사용처 하나는 남(tmod)의 것 — 상세는 200이지만 내 작업 행이 되지 않는다
+          c4: [place('tmod', '부서', '부서명', '2026-12-09T00:00:00Z')],
         },
       }),
     );
@@ -122,6 +126,7 @@ describe('내 작업 — 다음 쪽 · 사용처 행(TP4204-02 · 03)', () => {
     expect($$('#work-body a').map((a) => a.getAttribute('href'))).toEqual(['/candidates?c=c3', '/candidates?c=c3', '/candidates?c=c5', '/candidates?c=c5']);
     // 재리뷰 1 TP4204-R01: 사용처가 하나뿐인 남의 후보(c4)도 상세를 읽는다 — 그 하나가 내 것일 수 있다(c4는 남의 것이라 행 없음)
     expect(calls).toContain('cand:c4');
+    expect($('#work-body')!.textContent).not.toContain('후보c4');
   });
 
   it('[TP4204-02] 목록이 상한보다 길면 빈 목록으로 보이지 않게 안내(#work-more)', async () => {
@@ -167,6 +172,7 @@ describe('내 작업 — 재리뷰 1(TP4204-R01 · R02)', () => {
     open(
       'tda',
       server({
+        docs: [doc('REQ-1', '2026-12-01T01:00:00Z')],
         batches: { '': { items: [batch('b1', '2026-12-03T02:00:00Z')], nextCursor: null } },
         cands: { '': { items: [cand('c1', 'tda', '2026-12-02T00:00:00Z'), cand('c2', 'tmod', '2026-12-02T00:00:00Z', 2)], nextCursor: null } },
         detail: { c1: [place('tda', '사원', '사번', '2026-12-02T00:00:00Z')] },
@@ -175,8 +181,10 @@ describe('내 작업 — 재리뷰 1(TP4204-R01 · R02)', () => {
       }),
     );
     await waitFor(() => expect($('#work-cand-error')).not.toBeNull());
-    await waitFor(() => expect(cells().map((r) => r[1])).toEqual(['설정·관리', '엑셀 묶음', '후보 등록']));
+    // 재리뷰 2 R203: 결재 행도 남는다
+    await waitFor(() => expect(cells().map((r) => r[1])).toEqual(['설정·관리', '엑셀 묶음', '후보 등록', '사전 신청']));
     expect(cells()[2]![2]).toBe("단어 '후보c1' · 사원.사번");
+    expect(cells()[3]![2]).toBe('신청REQ-1 REQ-1');
     expect($('#work-cand-error')!.getAttribute('role')).toBe('alert');
     expect($('#work-cand-error')!.textContent).toContain('후보 등록');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
@@ -196,5 +204,93 @@ describe('내 작업 — 재리뷰 1(TP4204-R01 · R02)', () => {
     $('#work-cand-error button')!.click();
     await waitFor(() => expect($('#work-cand-error')).toBeNull());
     await waitFor(() => expect(cells().map((r) => r[1])).toEqual(['엑셀 묶음', '후보 등록']));
+  });
+});
+
+// 재리뷰 2 TP4204-R201(BH-mypage-035): 후보 쿼리의 상태(처음 로딩 · 실패 · 다시 시도 대기 · 성공 · 상세 일부 실패)와 상관없이
+// 결재 · 엑셀 · 감사 행은 자기 응답이 오면 보인다. 다시 시도를 누르면 후보 자리는 오류 안내를 지우고 로딩 표시(#work-cand-loading)로 바뀐다.
+describe('내 작업 — 후보 상태와 다른 행 분리(재리뷰 2 TP4204-R201)', () => {
+  const BASE = ['설정·관리', '엑셀 묶음', '사전 신청'];
+  const ALL = ['설정·관리', '엑셀 묶음', '후보 등록', '사전 신청'];
+  const kinds = () => cells().map((r) => r[1]);
+  /** 후보 목록(/candidates) 응답만 바꿀 수 있는 서버 — ok · fail(500) · hold(release까지 대기) */
+  function gated() {
+    const base = server({
+      docs: [doc('REQ-1', '2026-12-01T01:00:00Z')],
+      batches: { '': { items: [batch('b1', '2026-12-03T02:00:00Z')], nextCursor: null } },
+      cands: { '': { items: [cand('c1', 'tda', '2026-12-02T00:00:00Z')], nextCursor: null } },
+      detail: { c1: [place('tda', '사원', '사번', '2026-12-02T00:00:00Z')] },
+      audit: { '': { items: [ev('e1', 'tda', '2026-12-04T05:00:00Z')], nextCursor: null } },
+    });
+    const s = { mode: 'ok' as 'ok' | 'fail' | 'hold', listCalls: 0, release: () => {} };
+    const responder: Responder = (u, i) => {
+      if (new URL(u, 'http://x').pathname !== '/api/v1/candidates') return base(u, i);
+      s.listCalls++;
+      if (s.mode === 'fail') return { status: 500, body: { error: { code: 'INTERNAL', message: '서버 오류' } } };
+      if (s.mode === 'hold') return new Promise((res) => (s.release = () => res(base(u, i))));
+      return base(u, i);
+    };
+    return { s, responder };
+  }
+
+  it('[TP4204-R201][BH-mypage-035] 후보 처음 로딩 중 — 결재 · 엑셀 · 감사 행은 보이고 후보 자리는 로딩 표시', async () => {
+    const g = gated();
+    g.s.mode = 'hold';
+    open('tda', g.responder);
+    await waitFor(() => expect(kinds()).toEqual(BASE));
+    expect($('#work-cand-loading')).not.toBeNull();
+    expect($('#work-cand-loading')!.getAttribute('role')).toBe('status');
+    expect($('#work-cand-error')).toBeNull();
+    expect($('#work-body')!.closest('table')!.getAttribute('aria-busy')).toBe('true');
+    g.s.release();
+    await waitFor(() => expect(kinds()).toEqual(ALL));
+    expect($('#work-cand-loading')).toBeNull();
+    expect($('#work-body')!.closest('table')!.getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('[TP4204-R201][BH-mypage-035] 후보 목록 500 — 결재 · 엑셀 · 감사 행은 보이고 후보 자리에 오류 안내 + 다시 시도', async () => {
+    const g = gated();
+    g.s.mode = 'fail';
+    open('tda', g.responder);
+    await waitFor(() => expect($('#work-cand-error')).not.toBeNull());
+    expect(kinds()).toEqual(BASE);
+    expect($('#work-cand-error button')!.textContent).toBe('다시 시도');
+    expect($('#work-cand-loading')).toBeNull();
+  });
+
+  it('[TP4204-R201][BH-mypage-035] 다시 시도를 누르고 응답을 기다리는 동안 — 결재 · 엑셀 · 감사 행은 그대로, 후보 자리는 로딩 표시(오류 안내 지움)', async () => {
+    const g = gated();
+    g.s.mode = 'fail';
+    open('tda', g.responder);
+    await waitFor(() => expect($('#work-cand-error')).not.toBeNull());
+    expect(kinds()).toEqual(BASE);
+    g.s.mode = 'hold';
+    $('#work-cand-error button')!.click();
+    await waitFor(() => expect($('#work-cand-loading')).not.toBeNull());
+    await waitFor(() => expect(g.s.listCalls).toBe(2));
+    expect($('#work-cand-error')).toBeNull();
+    expect(kinds()).toEqual(BASE);
+    // 응답이 오기 전까지 계속 남는다
+    await new Promise((r) => setTimeout(r, 50));
+    expect(kinds()).toEqual(BASE);
+    expect($('#work-cand-loading')).not.toBeNull();
+    g.s.release();
+    await waitFor(() => expect(kinds()).toEqual(ALL));
+    expect($('#work-cand-loading')).toBeNull();
+    expect($('#work-cand-error')).toBeNull();
+  });
+
+  it('[TP4204-R201][BH-mypage-035] 다시 시도 성공 — 후보 행이 한 번만(중복 없음) 더해지고 다른 행은 그대로', async () => {
+    const g = gated();
+    g.s.mode = 'fail';
+    open('tda', g.responder);
+    await waitFor(() => expect($('#work-cand-error')).not.toBeNull());
+    g.s.mode = 'ok';
+    $('#work-cand-error button')!.click();
+    await waitFor(() => expect(kinds()).toEqual(ALL));
+    expect(cells().filter((r) => r[2] === "단어 '후보c1' · 사원.사번")).toHaveLength(1);
+    expect($('#work-cand-error')).toBeNull();
+    expect($('#work-cand-loading')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

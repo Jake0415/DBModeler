@@ -6,6 +6,8 @@
  *   감사 로그를 볼 권한이 없는 사람의 설정 · 관리 기록은 서버에 ‘내 기록만’ 읽기가 없어 빠진다(BE 후속 — 보고).
  * - 수정 1(TP4204-02 · 03): 목록은 다음 쪽까지 이어 읽고(상한에 닿으면 #work-more 안내), 후보는 내가 등록한 사용처마다 한 행(workSource).
  * - 수정 2(재리뷰 1 R01 · R02): 사용처가 1개인 남의 후보도 상세를 읽고, 후보 목록 · 상세 실패는 후보 자리(#work-cand-error)에만 알린다(다른 행 유지).
+ * - 수정 3(재리뷰 2 R201): 출처마다 자기 응답이 오면 행을 그린다 — 후보를 처음 읽거나 다시 읽는 동안(pending)에도 결재 · 엑셀 · 감사 행은 남고,
+ *   후보 자리에는 로딩 표시(#work-cand-loading — 읽는 중에는 오류 안내를 지운다).
  * - 제목 · 파일명 · 이름 · 감사 대상은 글자로만(React 텍스트).
  */
 import { Link } from 'react-router';
@@ -119,7 +121,10 @@ export function WorkTab() {
   // 후보는 따로 — 실패해도 다른 목록의 행은 보이고 후보 자리에만 안내(재리뷰 1 R02)
   const qs = [docs, ...(canDict ? [batches] : []), ...(canAudit ? [audit] : [])];
   const failed = qs.find((q) => q.isError);
-  const candFailed = canDict && (cands.isError || (cands.data?.failed ?? 0) > 0);
+  // 재리뷰 2 R201: 후보 쿼리의 상태(처음 로딩 · 다시 시도 대기 = pending)는 후보 자리에만 — 다른 출처의 행은 자기 응답으로 그린다.
+  // 읽는 중(처음 · 다시 시도)에는 오류 안내를 지우고 로딩 표시, 읽기가 끝난 뒤 목록 실패 · 상세 일부 실패면 오류 안내.
+  const candLoading = canDict && cands.isFetching;
+  const candFailed = canDict && !cands.isFetching && (cands.isError || (cands.data?.failed ?? 0) > 0);
   if (failed)
     return (
       <div className="banner danger" role="alert">
@@ -129,35 +134,40 @@ export function WorkTab() {
         </button>
       </div>
     );
-  const ready = qs.every((q) => q.data !== undefined) && (!canDict || cands.data !== undefined || cands.isError);
+  // 모든 출처가 끝났는가(빈 표 안내 · 상한 안내용) — 행 자체는 출처마다 자기 응답이 오면 그린다
+  const settled = qs.every((q) => q.data !== undefined) && (!canDict || cands.data !== undefined || cands.isError) && !candLoading;
+  const busy = qs.some((q) => q.data === undefined) || candLoading;
   const w: WorkRow[] = [];
-  if (ready) {
-    for (const d of docs.data!.items) w.push({ key: `d:${d.id}`, at: d.createdAt, g: TYPE_NAME[d.type], t: d.title, id: d.id, st: STEP_NAME[d.step] ?? d.step, href: `/approvals?box=mine&doc=${encodeURIComponent(d.id)}` });
-    for (const b of batches.data?.items ?? [])
-      w.push({
-        key: `b:${b.id}`,
-        at: b.createdAt,
-        g: '엑셀 묶음',
-        t: `${b.fileName} · ${DICT_BATCH_KIND_NAME[b.kind as DictBatchKind] ?? b.kind} ${b.rowsTotal}행`,
-        id: b.no,
-        st: `${b.state}${holdOf(b)}`,
-        href: `/uploads?b=${encodeURIComponent(b.id)}`,
-      });
-    // 목업 161줄 — 내가 등록한 사용처마다 한 행 ‘종류 '이름' · 엔터티.속성’
-    (cands.data?.items ?? []).forEach(({ cand: c, place: l }, i) =>
-      w.push({ key: `c:${c.id}:${i}`, at: l?.at ?? c.createdAt, g: '후보 등록', t: `${KIND_LABEL[c.kind]} '${c.name}'${l ? ` · ${placeText(l)}` : ''}`, st: STATE_LABEL[c.state], href: `/candidates?c=${encodeURIComponent(c.id)}` }),
-    );
-    for (const a of (audit.data?.items ?? []).filter((x) => x.actor.id === me.id)) w.push({ key: `a:${a.id}`, at: a.at, g: '설정·관리', t: `${a.act} · ${a.target}`, st: '기록됨', href: '/audit' });
-    w.sort(byNewest);
-  }
+  for (const d of docs.data?.items ?? []) w.push({ key: `d:${d.id}`, at: d.createdAt, g: TYPE_NAME[d.type], t: d.title, id: d.id, st: STEP_NAME[d.step] ?? d.step, href: `/approvals?box=mine&doc=${encodeURIComponent(d.id)}` });
+  for (const b of batches.data?.items ?? [])
+    w.push({
+      key: `b:${b.id}`,
+      at: b.createdAt,
+      g: '엑셀 묶음',
+      t: `${b.fileName} · ${DICT_BATCH_KIND_NAME[b.kind as DictBatchKind] ?? b.kind} ${b.rowsTotal}행`,
+      id: b.no,
+      st: `${b.state}${holdOf(b)}`,
+      href: `/uploads?b=${encodeURIComponent(b.id)}`,
+    });
+  // 목업 161줄 — 내가 등록한 사용처마다 한 행 ‘종류 '이름' · 엔터티.속성’(다시 읽는 중에는 지난 결과를 그대로 — 결과가 오면 통째로 바뀌어 겹치지 않는다)
+  (cands.data?.items ?? []).forEach(({ cand: c, place: l }, i) =>
+    w.push({ key: `c:${c.id}:${i}`, at: l?.at ?? c.createdAt, g: '후보 등록', t: `${KIND_LABEL[c.kind]} '${c.name}'${l ? ` · ${placeText(l)}` : ''}`, st: STATE_LABEL[c.state], href: `/candidates?c=${encodeURIComponent(c.id)}` }),
+  );
+  for (const a of (audit.data?.items ?? []).filter((x) => x.actor.id === me.id)) w.push({ key: `a:${a.id}`, at: a.at, g: '설정·관리', t: `${a.act} · ${a.target}`, st: '기록됨', href: '/audit' });
+  w.sort(byNewest);
   // 상한까지 읽고도 남은 목록 — 그 전 작업이 빠졌을 수 있다(빈 목록으로 오도하지 않게)
-  const cut = ready ? ([[batches.data, '엑셀 묶음'], [cands.data, '후보 등록'], [audit.data, '설정·관리']] as const).filter(([d]) => d?.more).map(([, n]) => n) : [];
+  const cut = settled ? ([[batches.data, '엑셀 묶음'], [cands.data, '후보 등록'], [audit.data, '설정·관리']] as const).filter(([d]) => d?.more).map(([, n]) => n) : [];
   return (
     <>
       <div className="caption muted u-mb-8">
         내가 만든 결재 문서·엑셀 묶음·후보 등록·설정 변경을 시간순으로 모았습니다. 지금 내 차례인 결재는 <Link to="/approvals">결재함</Link>에 있습니다.
       </div>
-      {ready && candFailed && (
+      {candLoading && (
+        <div className="caption muted u-mb-8" id="work-cand-loading" role="status">
+          후보 등록 기록을 불러오는 중…
+        </div>
+      )}
+      {candFailed && (
         <div className="banner danger u-mb-8" id="work-cand-error" role="alert">
           <div className="grow">{failureSentence('후보 등록 기록 일부를 불러오지 못했습니다', undefined)}</div>
           <button type="button" className="btn sm" onClick={() => void cands.refetch()}>
@@ -170,7 +180,7 @@ export function WorkTab() {
           목록이 길어 최근 항목까지만 모았습니다({cut.join(' · ')}). 그 전 작업은 각 화면에서 찾아보세요.
         </div>
       )}
-      <table className="tbl" aria-busy={!ready || undefined}>
+      <table className="tbl" aria-busy={busy || undefined}>
         <thead>
           <tr>
             <th>일시</th>
@@ -181,38 +191,37 @@ export function WorkTab() {
           </tr>
         </thead>
         <tbody id="work-body">
-          {ready &&
-            (w.length ? (
-              w.map((x) => (
-                <tr key={x.key}>
-                  <td className="mono">{x.at ? fmtAt(x.at) : '—'}</td>
-                  <td>
-                    <span className="badge">{x.g}</span>
-                  </td>
-                  <td>
-                    {x.t}
-                    {x.id ? (
-                      <>
-                        {' '}
-                        <span className="mono caption">{x.id}</span>
-                      </>
-                    ) : null}
-                  </td>
-                  <td className="caption">{x.st}</td>
-                  <td>
-                    <Link to={x.href} aria-label={`${x.g} ${x.t} 열기`}>
-                      열기
-                    </Link>
-                  </td>
-                </tr>
-              ))
-            ) : (
-              <tr className="er first">
-                <td colSpan={5} className="caption muted u-tc u-p-24">
-                  아직 작업이 없습니다
+          {w.length ? (
+            w.map((x) => (
+              <tr key={x.key}>
+                <td className="mono">{x.at ? fmtAt(x.at) : '—'}</td>
+                <td>
+                  <span className="badge">{x.g}</span>
+                </td>
+                <td>
+                  {x.t}
+                  {x.id ? (
+                    <>
+                      {' '}
+                      <span className="mono caption">{x.id}</span>
+                    </>
+                  ) : null}
+                </td>
+                <td className="caption">{x.st}</td>
+                <td>
+                  <Link to={x.href} aria-label={`${x.g} ${x.t} 열기`}>
+                    열기
+                  </Link>
                 </td>
               </tr>
-            ))}
+            ))
+          ) : settled ? (
+            <tr className="er first">
+              <td colSpan={5} className="caption muted u-tc u-p-24">
+                아직 작업이 없습니다
+              </td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
     </>
