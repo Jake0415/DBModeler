@@ -1546,3 +1546,4 @@
 | F-1545 | [TP5003-04] apps/api/src/common/idempotency.interceptor.ts:42 — 묶음 커밋 직후 성공 기록 전에 프로세스가 끝나면 처리 중 기록 만료 뒤 같은 키로 묶음이 더 생길 수 있음. 묶음 생성과 성공 기록을 한 트랜잭션으로 | 중간 | BE | P6 |
 | F-1546 | [TP5003-05] e2e/behaviors/excel-import-p3.spec.ts:747 — 첫 요청이 서버에서 실패하고 둘째만 성공해도 ‘묶음 1개’ 단언이 통과. 503으로 바꾸기 전 실제 202 · 묶음 ID 확인, 재시도 응답 · 목록에서 그 ID 단언 | 중간 | FE · QA | P5 G6 |
 | F-1547 | [D-160 ⑤] BH-dict-grid-058 · BH-term-wizard-057 · BH-standardize-058 — 제외 근거 분기(CodeValueTable.tsx:177 · TermWizardPage.tsx:729 등)에 태그 단 단위 시험이 없음. 있는 시험에 태그를 붙이거나 하나 더함 | 낮음 | FE | P5 G6 |
+| F-1548 | [TP5007-01] e2e/rbac/p4-bypass.spec.ts:788 — R-26이 취소 요청 전에 저장된 제출 사본을 읽어, 취소가 409를 돌려주면서 실제 작업본을 바꿔도 통과. 거부 뒤 실제 작업본에서 가져온 엔터티 · 속성의 이름 · 물리명 확인(F-1517 마무리) | 중간 | QA | P5 G6 |
