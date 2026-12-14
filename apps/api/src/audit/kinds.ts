@@ -1,3 +1,5 @@
+import { DICT_KIND_NAME, DICT_KINDS, apprActLabel, type DictKind } from '@neodb/domain';
+
 /**
  * 감사 목록의 종류(kind 칩) — 목업 docs/ux/mockups/audit.html 29 ~ 31줄 `data-k` 값과 같은 순서.
  * 전체(빈 값)는 종류가 아니다 — 질의에서 kind를 비우면 모든 종류.
@@ -16,6 +18,11 @@ export type AuditListKind = (typeof AUDIT_LIST_KINDS)[number];
  * 표에 없는 act는 종류 없음 — ‘전체’에서만 보인다(목업 F2처럼 설정으로 넘기지 않는다).
  * 새 act를 쓰는 작업은 이 표와 시험(test/audit/audit-list.test.ts)에 한 줄을 더한다. domain으로 옮기는 것은 후속.
  */
+/** 결재 이력 문구가 감사 act가 되는 행위(approvals.service 결정 · 의견 · 서버 이력) */
+const APPR_LABEL_ACTS = ['approve', 'reject', 'reject_items', 'withdraw', 'comment', 'biz_unassigned', 'final_unassigned'] as const;
+/** F-1439 전 반려 문구(apprActLabel reject = ‘{단계} 반려’) — 이미 쌓인 감사 행 */
+const APPR_LEGACY_REJECT_ACTS = ['DA 반려', '업무 검토 반려', '최종 반려'];
+
 export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   로그인: 'role',
   '로그인 실패': 'role',
@@ -73,7 +80,84 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '이름 · 부서 수정 요청 거절': 'set',
   '이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜': 'set',
   '이름 · 부서 수정 요청 취소': 'set',
+  // T-P4-APL(F-1451) 관리 변경 요청 만들기 · 결정 · 자동 취소(apps/api org/org-store adminRequestAudit · ADMIN_REQUEST_EXPIRED_AUDIT_ACT · admin-requests.service adminDecisionAudit)
+  // — 목업 F2(61줄): ‘역할’이 들면 역할·권한(role), 그 밖은 설정(set) 기본값
+  '이름 · 부서 수정 요청': 'set',
+  '역할 · 담당 변경 요청': 'role',
+  '역할 · 담당 변경 요청 처리함': 'role',
+  '역할 · 담당 변경 요청 거절': 'role',
+  '역할 · 담당 변경 요청 취소': 'role',
+  '역할 · 담당 변경 요청 적용 안 함 — 값이 바뀜': 'role',
+  '관리 변경 확인 요청': 'set',
+  '관리 변경 확인 — 적용': 'set',
+  '관리 변경 거절': 'set',
+  '관리 변경 확인 요청 취소': 'set',
+  '관리 변경 적용 안 함 — 값이 바뀜': 'set',
+  '관리 변경 확인 자동 취소': 'set',
+  // T-P4-APL(F-1449) 결재 이력 감사(아래 APPR_AUDIT_ACTS — 자기 승인 · 확정 신청 · 재검사 실패는 위) — 목업 audit.html 53줄: 결재 이력 행은 모두 결재(appr) 칩
+  ...Object.fromEntries(['신청', '재검사 실패', '결재 실행 취소', ...['da', 'biz', 'final'].flatMap((s) => APPR_LABEL_ACTS.map((a) => apprActLabel(s as 'da', a))), ...APPR_LEGACY_REJECT_ACTS].map((a) => [a, 'appr' as const])),
 });
+
+/**
+ * 결재 감사 act(approvals.service · model-versions.service) — 목업 audit.html 53줄의 결재 이력 행. 이력 문구는 domain apprActLabel 그대로(F-1439):
+ * 신청 · DA/업무 검토/최종 승인 · 반려 · 항목 반려 · 회수 · 의견 · 담당자 없음 두 가지 · 재검사 실패 · 결재 실행 취소(approvals.service UNDO_AUDIT_ACT) ·
+ * 자기 승인(SELF_APPROVE_AUDIT — 첫 종류 self) · 확정 신청(model-versions SUBMIT_ACT). 옛 반려 문구(F-1439 전 ‘DA 반려’ 등)도 결재 기록이다.
+ */
+export const APPR_AUDIT_ACTS: readonly string[] = Object.freeze(Object.keys(ACT_KIND).filter((a) => ACT_KIND[a] === 'appr' || a === '자기 승인'));
+const APPR_AUDIT_SET = new Set(APPR_AUDIT_ACTS);
+/** 단계 승인 감사 act — 문서를 승인 완료(done)로 끝낼 수 있는 결정(사전 반영 칩 · 완료 꼬리) */
+export const APPR_APPROVE_AUDIT_ACTS: readonly string[] = Object.freeze([...new Set([...(['da', 'biz', 'final'] as const).map((s) => apprActLabel(s, 'approve')), '자기 승인'])]);
+const APPROVE_SET = new Set(APPR_APPROVE_AUDIT_ACTS);
+
+/** 종류 판정 입력 — 감사 행 act · before · after와, 대상 끝 ‘(문서 id)’에 맞는 결재 문서(없으면 null) */
+export interface AuditKindInput {
+  act: string;
+  doc: { id: string; type: 'dict' | 'model'; step: string } | null;
+  before: unknown;
+  after: unknown;
+}
+
+const stepIn = (v: unknown): string | null => (v && typeof v === 'object' && typeof (v as { step?: unknown }).step === 'string' ? (v as { step: string }).step : null);
+
+/**
+ * 이 행이 문서를 승인 완료로 끝낸 결정이고 문서가 지금도 완료인가 — 목업 audit.html 54줄 ‘완료 문서의 마지막 이력’ 꼬리(· 확정본 · 사전 반영, BH-audit-005).
+ * 결정 감사 after.step = 결정 뒤 단계(approvals.service). 실행 취소로 되돌아간 문서는 지금 완료가 아니라 꼬리가 없다.
+ */
+export function auditDocCompletes(x: AuditKindInput): boolean {
+  return !!x.doc && x.doc.step === 'done' && APPROVE_SET.has(x.act) && stepIn(x.after) === 'done';
+}
+
+/**
+ * 행의 종류 전부(첫 값 = kindOfAct) — 목업 audit.html 53줄 결재 이력 행 f = 'appr' + (self) + (model) + (dict):
+ * - 결재 감사 act면 appr(자기 승인이면 self가 먼저)
+ * - 모델 문서의 최종 단계 이력(before.step — 없으면 after.step — = final) · ‘확정’이 든 act면 model
+ * - 사전 문서를 승인 완료로 끝낸 승인(auditDocCompletes)이면 dict
+ * 결재 문서가 아닌 기록은 표의 종류 하나(없으면 빈 배열). 목록 칩 거르기(audit-log.service kindCond)도 같은 규칙.
+ */
+export function auditKindsOf(x: AuditKindInput): AuditListKind[] {
+  const first = kindOfAct(x.act);
+  const out = new Set<AuditListKind>(first ? [first] : []);
+  if (APPR_AUDIT_SET.has(x.act)) {
+    out.add('appr');
+    if (x.doc?.type === 'model' && ((stepIn(x.before) ?? stepIn(x.after)) === 'final' || x.act.includes('확정'))) out.add('model');
+    if (x.doc?.type === 'dict' && auditDocCompletes(x)) out.add('dict');
+  }
+  return [...out];
+}
+
+/** 영구 삭제 행의 꼬리 자료 — 목업 audit.html 63줄 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’(BH-audit-008). before = domain dictPurgeAudit { kind · docId } */
+export interface AuditPurgeTail {
+  itemKind: DictKind | null;
+  itemKindName: string | null;
+  docId: string | null;
+}
+
+export function auditPurgeOf(x: Pick<AuditKindInput, 'act' | 'before'>): AuditPurgeTail | null {
+  if (x.act !== '영구 삭제') return null;
+  const b = (x.before && typeof x.before === 'object' ? x.before : {}) as { kind?: unknown; docId?: unknown };
+  const itemKind = (DICT_KINDS as readonly unknown[]).includes(b.kind) ? (b.kind as DictKind) : null;
+  return { itemKind, itemKindName: itemKind ? DICT_KIND_NAME[itemKind] : null, docId: typeof b.docId === 'string' && b.docId ? b.docId : null };
+}
 
 /** act의 종류 — 표에 없으면 null */
 export function kindOfAct(act: string): AuditListKind | null {

@@ -238,6 +238,8 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
     expect(r04).toEqual({
       id: ids.get('r04'), at: '2026-03-01T00:00:00.000000Z', actor: { id: 'admin', name: '관리자' }, act: '설정 변경', target: '보존 기간',
       why: '정책 100%_반영', kind: null, category: 'admin', result: 'ok', for: null, sysCode: 'ERP', ip: null, changed: ['days', 'note'],
+      // T-P4-APL(F-1449 · F-1450) — 종류 칩 전부 · 결재 문서 · 완료 꼬리 · 영구 삭제 꼬리(결재 · 영구 삭제 기록이 아니면 빈 값)
+      kinds: [], doc: null, docCompletes: false, purge: null,
     });
     expect(JSON.stringify(page)).not.toContain('비밀 아님');
     expect(page.items.every((i) => typeof i.id === 'string')).toBe(true);
@@ -464,7 +466,10 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
       const countQ = audit.find((s) => /count\(\*\)/.test(s.text))!; // 첫 count = 기간 안 수
       const read = async (s: { text: string; values: unknown[] }) => {
         const { rows } = await pg.pool.query<{ 'QUERY PLAN': unknown }>(`explain (format json) ${s.text}`, s.values);
-        return [...relations(rows[0]!['QUERY PLAN'])].sort();
+        const rel = [...relations(rows[0]!['QUERY PLAN'])].sort();
+        // 감사 파티션 밖에서 읽는 표는 결재 문서(appr.documents — 행의 문서 · 종류 칩 판정, T-P4-APL)뿐
+        expect(rel.filter((n) => !n.startsWith('events_')).every((n) => n === 'documents'), rel.join(',')).toBe(true);
+        return rel.filter((n) => n.startsWith('events_'));
       };
       return { rows: await read(rowsQ), count: await read(countQ), rowsSql: rowsQ.text };
     }

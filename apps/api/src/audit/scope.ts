@@ -18,7 +18,7 @@ export function auditViewScope(ctx: RulesCtx, actor: Actor): AuditViewScope {
 
 const t = schema.auditEvents;
 /** 감사 대상 글 끝의 ‘(문서 id)’ — 결재 감사는 대상이 `{제목}({신청번호})`다(approvals.service audit). 맞는 결재 문서가 없으면 문서 기록이 아니다 */
-const DOC_ID = sql`substring(${t.target} from '\\(([^()]+)\\)$')`;
+export const DOC_ID = sql`substring(${t.target} from '\\(([^()]+)\\)$')`;
 const IS_DOC = sql`exists (select 1 from appr.documents d where d.id = ${DOC_ID})`;
 
 /**

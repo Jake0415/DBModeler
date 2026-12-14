@@ -2576,6 +2576,47 @@
             },
             "type": "array"
           },
+          "doc": {
+            "description": "결재 기록이면 그 문서(대상 끝 ‘(신청번호)’에 맞는 결재 문서) — 아니면 null. 감리는 범위 안(승인 완료 · 담당 시스템) 문서 기록만 받는다",
+            "properties": {
+              "id": {
+                "description": "신청번호(REQ-…) — 화면 approvals.html?doc= 링크",
+                "type": "string"
+              },
+              "step": {
+                "description": "문서의 지금 단계",
+                "enum": [
+                  "da",
+                  "biz",
+                  "final",
+                  "done",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "dict",
+                  "model"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "step"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "docCompletes": {
+            "description": "문서를 승인 완료로 끝낸 결정이고 문서가 지금도 완료 — 화면 꼬리 ‘ · 확정본’(모델) · ‘ · 사전 반영’(사전) (BH-audit-005)",
+            "type": "boolean"
+          },
           "for": {
             "description": "대리였다면 원 담당자 ID",
             "type": [
@@ -2606,6 +2647,65 @@
             ],
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "kinds": {
+            "description": "이 행이 드는 종류 칩 전부(첫 값 = kind, 대응 없으면 빈 배열) — 결재 이력은 결재 · 자기 승인 · 모델 확정(모델 문서 최종 단계 · 확정) · 사전 반영(사전 문서를 승인 완료로 끝낸 승인)에 함께 든다. 종류 질의(kind)도 같은 규칙",
+            "items": {
+              "enum": [
+                "self",
+                "purge",
+                "appr",
+                "role",
+                "set",
+                "dict",
+                "model"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "purge": {
+            "description": "영구 삭제 행이면 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 자료(BH-audit-008), 아니면 null",
+            "properties": {
+              "docId": {
+                "description": "근거 신청번호 — 없거나 보는 사람 범위 밖(감리: 승인 완료 · 담당 시스템 아님)이면 null",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "itemKind": {
+                "description": "지운 사전 항목 종류",
+                "enum": [
+                  "word",
+                  "domain",
+                  "term",
+                  "entity-term",
+                  "code",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "itemKindName": {
+                "description": "종류 이름(단어 · 도메인 · 용어 · 엔터티 용어 · 코드)",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "itemKind",
+              "itemKindName",
+              "docId"
+            ],
+            "type": [
+              "object",
               "null"
             ]
           },
@@ -2644,7 +2744,11 @@
           "for",
           "sysCode",
           "ip",
-          "changed"
+          "changed",
+          "kinds",
+          "doc",
+          "docCompletes",
+          "purge"
         ],
         "type": "object"
       },

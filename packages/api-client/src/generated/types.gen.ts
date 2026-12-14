@@ -969,6 +969,24 @@ export type AuditListItem = {
      */
     changed: Array<string>;
     /**
+     * 결재 기록이면 그 문서(대상 끝 ‘(신청번호)’에 맞는 결재 문서) — 아니면 null. 감리는 범위 안(승인 완료 · 담당 시스템) 문서 기록만 받는다
+     */
+    doc: {
+        /**
+         * 신청번호(REQ-…) — 화면 approvals.html?doc= 링크
+         */
+        id: string;
+        /**
+         * 문서의 지금 단계
+         */
+        step: 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn';
+        type: 'dict' | 'model';
+    } | null;
+    /**
+     * 문서를 승인 완료로 끝낸 결정이고 문서가 지금도 완료 — 화면 꼬리 ‘ · 확정본’(모델) · ‘ · 사전 반영’(사전) (BH-audit-005)
+     */
+    docCompletes: boolean;
+    /**
      * 대리였다면 원 담당자 ID
      */
     for: string | null;
@@ -978,6 +996,27 @@ export type AuditListItem = {
      * 종류(목업 칩) — 대응 없는 동작은 null(전체에서만)
      */
     kind: 'self' | 'purge' | 'appr' | 'role' | 'set' | 'dict' | 'model' | null;
+    /**
+     * 이 행이 드는 종류 칩 전부(첫 값 = kind, 대응 없으면 빈 배열) — 결재 이력은 결재 · 자기 승인 · 모델 확정(모델 문서 최종 단계 · 확정) · 사전 반영(사전 문서를 승인 완료로 끝낸 승인)에 함께 든다. 종류 질의(kind)도 같은 규칙
+     */
+    kinds: Array<'self' | 'purge' | 'appr' | 'role' | 'set' | 'dict' | 'model'>;
+    /**
+     * 영구 삭제 행이면 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 자료(BH-audit-008), 아니면 null
+     */
+    purge: {
+        /**
+         * 근거 신청번호 — 없거나 보는 사람 범위 밖(감리: 승인 완료 · 담당 시스템 아님)이면 null
+         */
+        docId: string | null;
+        /**
+         * 지운 사전 항목 종류
+         */
+        itemKind: 'word' | 'domain' | 'term' | 'entity-term' | 'code' | null;
+        /**
+         * 종류 이름(단어 · 도메인 · 용어 · 엔터티 용어 · 코드)
+         */
+        itemKindName: string | null;
+    } | null;
     result: 'ok' | 'denied' | 'failed';
     sysCode: string | null;
     target: string;

@@ -242,10 +242,10 @@ describe('결재 전이 — 허용', () => {
 
   it('[ARCH-13.4] 반려 — 사전은 예약 해제, 모델은 버전 edit 복귀(versionTransition과 같은 결과) · 어느 단계든', () => {
     expect(apprTransition(ctx, dictDoc(), { act: 'reject', rev: 3, why: '중복' }, U('tda'))).toMatchObject({
-      ok: true, to: 'rejected', rev: 4, effects: ['reservations.release', 'notify'], hist: { act: 'DA 반려', why: '중복' },
+      ok: true, to: 'rejected', rev: 4, effects: ['reservations.release', 'notify'], hist: { act: '반려', why: '중복' },
     });
     expect(apprTransition(ctx, modelDoc({ step: 'final', hist: daDone }), { act: 'reject', rev: 7, why: '보완' }, U('town'))).toMatchObject({
-      ok: true, to: 'rejected', effects: ['model.version_edit', 'notify'], modelVersion: 'edit', hist: { act: '최종 반려' },
+      ok: true, to: 'rejected', effects: ['model.version_edit', 'notify'], modelVersion: 'edit', hist: { act: '반려' },
     });
   });
 

@@ -92,7 +92,7 @@ export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
     case 'approve':
       return `${s} 승인`;
     case 'reject':
-      return `${s} 반려`;
+      return '반려'; // 목업 approvals.html 940줄 글자 그대로(F-1439) — 단계 접두 없음, 대리면 화면이 apprProxySuffix(‘ (대리 — 원 담당자)’)를 붙인다. ‘승인’이 없어 daIds · bizIds에 걸리지 않는다
     case 'reject_items':
       return '항목 반려';
     case 'withdraw':

@@ -324,7 +324,7 @@ describe('실행 취소 — 전이', () => {
 
   it('[BH-approvals-132] 사전 반려 되돌림 — 예약 다시 잡기(reservations.restore) · 알림', () => {
     const r = apprUndo(ctx, dictDoc({ step: 'rejected' }), last({ code: 'reject' }), { rev: 4 }, U('tda'), ok);
-    expect(r.ok && [r.from, r.to, r.effects, r.hist.why]).toEqual(['rejected', 'da', ['reservations.restore', 'notify'], 'DA 반려']);
+    expect(r.ok && [r.from, r.to, r.effects, r.hist.why]).toEqual(['rejected', 'da', ['reservations.restore', 'notify'], '반려']);
   });
 
   it('[BH-approvals-132] 모델 반려 되돌림 — 모델 버전 edit → review(model.version_review)', () => {
