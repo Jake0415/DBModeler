@@ -1523,3 +1523,8 @@
 | F-1522 | [TP4G6S6-R02] scripts/states-gen.mjs:204 — MS-settings-2가 결재 설정 · 업무 영역 목록이 사라져도 제목만 남으면 통과. 목업 settings.html:121 승인 설정 · 영역 목록 단언 | 중간 | QA | P5 |
 | F-1523 | [TP4G6S6-R03] scripts/test/states-gen.test.ts:240 — 생성물 일치 검사만 있어 생성기에서 단언을 빼고 재생성하면 통과. 7행의 필수 scoped · rows · query · links 값을 상태별로 검증 | 중간 | QA | P5 |
 | F-1524 | [TP4G6S6-R04] scripts/states-gen.mjs:156 — MS-settings-1 키 중복 선언(앞 선언 덮어씀). 하나만 남기기 | 낮음 | QA | P5 |
+| F-1525 | [TP4G6S8-06] apps/web/src/pages/home/HomePage.tsx:380 — 모델러에게 보이지 않는 영역까지 영역별 준수율을 동시에 요청. 표시 대상만 조회 · 동시 요청 수 제한 | 중간 | FE | P5 |
+| F-1526 | [TP4G6S8-07] apps/web/src/pages/home/useHome.ts:217 — 기간 안 변경 이력이 1만 건을 넘으면 일부만 읽고 6주 막대 · 월간 건수를 확정값으로 표시. 상한 도달 시 불완전 표시 | 중간 | FE | P5 |
+| F-1527 | [TP4G6S9-06] apps/api/src/dict/dict.sql.ts:146 — 탭이 붙은 '-'가 목록 · 집계에선 표기 없음, org=- 필터에선 빠짐. SQL 공백 정규화를 normalizeOrg와 맞춤 | 중간 | BE | P5 |
+| F-1528 | [TP4G6S9-07] apps/worker/src/notify/context.ts:73 — 같은 이름의 단어 · 용어 후보가 같은 영역에서 함께 반영되면 한 건으로 집계. 후보 ID 기준 중복 제거 | 중간 | BE | P5 |
+| F-1529 | [TP4G6S7-03 후속] 감사 목록 API(GET /api/v1/audit/events)에 act · target 정확 일치 필터 추가(계약 변경) — 지금은 화면이 10페이지까지 따라가며 찾고 상한이면 '확인할 수 없음'(조정자 A안) | 중간 | 계약 · BE | P5 |
