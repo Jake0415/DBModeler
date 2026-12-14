@@ -9,6 +9,7 @@
  */
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import type { System, SystemAdmin } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { identityEpochNow } from '../../../session/sessionIdentity';
@@ -16,6 +17,7 @@ import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { FormDialog } from '../../system/FormDialog';
 import { useIdempotency } from '../../../lib/idempotency';
+import { refreshLife } from './SysLife';
 import { CODE_RESERVED, lifeKindOf, tidyView, type LifeKind } from './sysLifeRules';
 import { DBMS_OPTIONS, T, dbmsLabel, infoErrors, infoPatch, normalizeCode, regDoneText, regErrors, sysFailure, type RegField, type RegForm, type SysFailure } from './sysRules';
 
@@ -165,6 +167,7 @@ export function SystemRegDialog({ systems, taken = [], reserved = [], from, onCl
 
 export function SystemInfoDialog({ system, systems, admin, onTidy, onRevive, onClose, onSaved, onSession }: { system: System; systems: readonly System[]; admin?: SystemAdmin; onTidy?: (k: LifeKind | 'resume') => void; onRevive?: () => void; onClose: () => void; onSaved: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
   const api = useApi();
+  const qc = useQueryClient();
   const toast = useToast();
   const [f, setF] = useState({ name: system.name, description: system.description, dbmsVersion: system.dbmsVersion, schema: system.schema });
   const [errs, setErrs] = useState<Errs>([]);
@@ -195,6 +198,8 @@ export function SystemInfoDialog({ system, systems, admin, onTidy, onRevive, onC
     }
     const x = sysFailure(r, 'info');
     if (x.kind === 'session') return onSession(r);
+    // 실행 순간 권한 없음(403 — BH-settings-075) — 정리와 같게 설정 목록 · 상단 목록을 서버에서 다시 읽는다(TP4105b-R03)
+    if (r.status === 403) refreshLife(qc);
     if (x.kind === 'actor') return; // 행위자 거절 — 셸이 안내(TP3003-02)
     if (x.kind === 'field') show([[x.field as RegField, x.text]]);
     else {

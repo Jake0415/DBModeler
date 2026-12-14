@@ -278,14 +278,38 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     expect(p.status, JSON.stringify(p.body)).toBe(200);
     const arId = (p.body.adminRequest as { id: string }).id;
     expect((await act('FMX', 'delete', 'tadm', await rev('FMX'))).status).toBe(200);
+    const AR = schema.adminRequests;
     expect((await act('FMX', 'purge', 'tadm', await rev('FMX'), { confirm: true })).status).toBe(200);
+    // TP4105b-R01 — 영구 삭제 트랜잭션 안에서 그 시스템 대상 대기 요청을 무효화한다(생성 시각 비교 없음 — 시계 차이 · 밀리초 절사와 무관)
+    const [gone] = await pg.db.select({ st: AR.status, by: AR.decidedBy, at: AR.decidedAt, rev: AR.rev, no: AR.no, requester: AR.requester }).from(AR).where(eq(AR.id, arId));
+    expect(gone).toMatchObject({ st: 'stale', by: null, rev: 2 });
+    expect(gone!.at).not.toBeNull();
+    const au = await pg.db.select({ act: AE.act, actorId: AE.actorId, why: AE.why }).from(AE).where(like(AE.why, `${gone!.no}%`)).orderBy(AE.id);
+    expect(au.filter((x) => x.act === '관리 변경 적용 안 함 — 값이 바뀜')).toEqual([expect.objectContaining({ actorId: null, why: `${gone!.no} · 시스템 FMX 영구 삭제` })]);
+    const nt = await pg.db.select({ title: schema.notifications.title }).from(schema.notifications).where(and(eq(schema.notifications.userId, gone!.requester), like(schema.notifications.title, `${gone!.no}%`)));
+    expect(nt.map((x) => x.title)).toContain(`${gone!.no} 적용 안 함 — 값이 바뀜`);
     expect((await req('DELETE', '/system-codes/reserved/FMX', { who: 'tadm' })).status).toBe(200);
     await createSystem('FMX', '새최종');
-    const ok = await req('POST', `/admin-requests/${arId}/confirm`, { who: 'town', ifMatch: 1 });
+    const ok = await req('POST', `/admin-requests/${arId}/confirm`, { who: 'town', ifMatch: 2 });
     expect(ok.status, JSON.stringify(ok.body)).toBe(409);
-    expect(ok.body.detail).toMatchObject({ reason: 'stale' });
+    expect(ok.body.detail).toMatchObject({ status: 'stale' });
     expect((await req('GET', '/systems/FMX', { who: 'tadm' })).body).toMatchObject({ name: '새최종', finalModel: true });
-    expect((await pg.db.select({ st: schema.adminRequests.status }).from(schema.adminRequests).where(eq(schema.adminRequests.id, arId)))[0]!.st).toBe('stale');
+    expect((await pg.db.select({ st: AR.status }).from(AR).where(eq(AR.id, arId)))[0]!.st).toBe('stale');
+  });
+
+  it('[TP4105b-R01] 정상 요청(삭제 없음) — 최종 승인 끄기 요청을 확인하면 적용된다 · 다른 시스템 영구 삭제는 이 요청을 건드리지 않는다', async () => {
+    const c0 = await createSystem('FMOK', '정상최종');
+    const p = await req('PATCH', '/systems/FMOK', { who: 'tadm', ifMatch: c0.rev, body: { finalModel: false, why: '소규모' } });
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const arId = (p.body.adminRequest as { id: string }).id;
+    await createSystem('FMDEL', '옆시스템');
+    expect((await act('FMDEL', 'delete', 'tadm', await rev('FMDEL'))).status).toBe(200);
+    expect((await act('FMDEL', 'purge', 'tadm', await rev('FMDEL'), { confirm: true })).status).toBe(200);
+    expect((await pg.db.select({ st: schema.adminRequests.status }).from(schema.adminRequests).where(eq(schema.adminRequests.id, arId)))[0]!.st).toBe('wait');
+    const ok = await req('POST', `/admin-requests/${arId}/confirm`, { who: 'town', ifMatch: 1 });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ applied: true });
+    expect((await req('GET', '/systems/FMOK', { who: 'tadm' })).body).toMatchObject({ name: '정상최종', finalModel: false });
   });
 
   it('[BH-settings-144] 경합 — 같은 시스템을 두 Admin이 동시에 삭제하면 하나만 · 감사 한 건', async () => {

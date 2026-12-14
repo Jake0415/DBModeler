@@ -5,6 +5,8 @@ import { kstDate, type Actor } from '@neodb/domain';
 import { canUser, denyCodeOf, visibleSystems } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
+import { loadRulesCtx } from '../approvals/approvals.sql.js';
+import { staleSystemPolicyRequests } from '../org/org-store.js';
 import { parseIfMatch, systemCodeOrNull } from './catalog-input.js';
 import { CatalogService, editorCounter, toSystem, type SysRow, type SystemDto, type WriteOrigin } from './catalog.service.js';
 
@@ -194,6 +196,8 @@ export class SystemLifeService {
       if (fkViolation(e)) throw conflict('영구 삭제하지 못했습니다 — 이 시스템을 가리키는 가져오기 · 작업 기록이 남아 있습니다. 아무것도 바꾸지 않았습니다', 'in_use');
       throw e;
     }
+    // 그 시스템을 대상으로 한 대기 중 결재 정책 요청은 같은 트랜잭션에서 무효화(TP4105b-R01 — 같은 코드로 다시 등록돼도 옛 요청이 걸리지 않게)
+    await staleSystemPolicyRequests(tx, (await loadRulesCtx(tx)).ctx, s.code);
     const refs = { users: new Set(users.map((x) => x.u)).size, projects: projects.length };
     const refsText = `담당 배정 ${refs.users}명 · 사업 대상 ${refs.projects}건 정리 · 코드 ${s.code} 예약`;
     const row = {

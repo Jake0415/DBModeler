@@ -362,11 +362,26 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     await page.route('**/api/v1/systems/E2EREG/purge', deny('purge'));
     await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
     const dlg = page.getByRole('dialog', { name: '시스템 정보' });
+    // 작업마다 새 403 알림인지 — 이전 알림(오류 알림은 [닫기]로만 닫힘)을 모두 닫아 0개로 만든 뒤, 작업 뒤 정확히 1개 · 목록 다시 읽기 요청을 본다(TP4105b-R03 — .last()가 이전 알림을 잡지 않게)
+    const denied = toast(page, 'Admin만 할 수 있습니다');
+    const clearToasts = async () => {
+      for (let i = 0; i < 10 && (await page.locator('.toast').count()); i++) await page.locator('.toast .tclose').first().click();
+      await expect(page.locator('.toast')).toHaveCount(0);
+    };
+    const rereadOf = () => page.waitForRequest((q) => q.method() === 'GET' && q.url().includes('/api/v1/system-admin/systems'));
+    const expectNewDenied = async (reread: Promise<unknown>) => {
+      await expect(denied).toHaveCount(1);
+      await expect(denied).toBeVisible();
+      await expect(denied).toContainText('Admin만 할 수 있습니다');
+      await reread;
+    };
     // ① 시스템 정보 저장
     await page.locator('#sys-info').click();
     await dlg.locator('#si-desc').fill(`${SA.name} 설명 — 바꿈`);
+    await clearToasts();
+    const reread1 = rereadOf();
     await page.locator('#si-go').click();
-    await expect(toast(page, 'Admin만 할 수 있습니다')).toBeVisible();
+    await expectNewDenied(reread1);
     expect(((await (await adm.get(`/api/v1/systems/${SA.code}`)).json()) as { description: string }).description).not.toContain('바꿈');
     await dlg.getByRole('button', { name: '취소' }).click();
     await expect(dlg).toBeHidden();
@@ -374,10 +389,10 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     await page.locator('#sys-pick').selectOption(OFF.code);
     await page.locator('#sys-info').click();
     await dlg.locator('#si-off').click();
-    const reread = page.waitForRequest((q) => q.method() === 'GET' && q.url().includes('/api/v1/system-admin/systems'));
+    await clearToasts();
+    const reread2 = rereadOf();
     await page.getByRole('dialog', { name: `‘${OFF.name}’ 시스템 사용 중지` }).getByRole('button', { name: '사용 중지' }).click();
-    await expect(toast(page, 'Admin만 할 수 있습니다').last()).toBeVisible();
-    await reread;
+    await expectNewDenied(reread2);
     await expect(page.locator(`#sys-pick option[value="${OFF.code}"]`)).toHaveText(`${OFF.name} · ${OFF.code}`);
     // ③ 영구 삭제(삭제 보관 중인 E2EREG) — 두 번 확인 뒤 서버 403 → 안내 · 그대로 삭제(보관) 상태
     await page.locator('#sys-pick').selectOption('E2EREG');
@@ -385,8 +400,10 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     await dlg.getByRole('button', { name: '영구 삭제' }).click();
     const cf = page.getByRole('dialog', { name: '‘E2E 등록 시스템’ 시스템 영구 삭제' });
     await cf.getByLabel('되돌릴 수 없다는 것을 확인했습니다').check();
+    await clearToasts();
+    const reread3 = rereadOf();
     await cf.getByRole('button', { name: '영구 삭제' }).click();
-    await expect(toast(page, 'Admin만 할 수 있습니다').last()).toBeVisible();
+    await expectNewDenied(reread3);
     await expect(page.locator('#sys-pick option[value="E2EREG"]')).toContainText('(삭제됨');
     expect(hits).toEqual(['patch', 'stop', 'purge']);
     const st = ((await (await adm.get('/api/v1/system-admin/systems')).json()) as { items: Array<{ system: { code: string }; state: string }> }).items;

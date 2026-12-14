@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { replaceUserAreas, schema, type DbTx } from '@neodb/db';
 import { ADMIN_REQUEST_DENY_TEXT, APPR_REVIEW_STEPS, ROLE_NAME, parseProfileRequest, parseRoleChangeRequest, roleChangeLabel, roleChangeTitle, type RoleChangeValues, type Actor, type ApprovalDoc, type AuditValues, type OrgPolicy, type Role } from '@neodb/domain';
 import {
@@ -81,14 +81,14 @@ export async function loadGrant(q: Q, id: string): Promise<(GrantFull & { status
 
 /**
  * 결재 정책 요청의 시스템이 요청 뒤 바뀌었나(TP4105b-02 · 목업 settings.html 312줄 ‘같은 코드로 새 시스템을 등록하면 옛 시스템과는 다른 시스템’).
- * 모델 확정 최종 승인을 끄는 시스템이 영구 삭제됐거나 같은 코드로 다시 등록됐으면(생성 시각이 요청보다 뒤) 시작 값 바뀜(stale)으로 무효화한다.
+ * 영구 삭제는 그 트랜잭션에서 대기 요청을 stale로 끝낸다(org-store staleSystemPolicyRequests — TP4105b-R01). 여기서는 대상 시스템 행이 그대로 있는지만 본다
+ * (없으면 stale — 생성 시각은 비교하지 않는다: 같은 코드로 다시 등록된 새 시스템에는 옛 요청이 이미 끝나 있다).
  */
-export async function systemReborn(q: Q, r: Pick<AdminRequestRow, 'after' | 'createdAt'>): Promise<boolean> {
+export async function systemGone(q: Q, r: Pick<AdminRequestRow, 'after'>): Promise<boolean> {
   const codes = Object.keys((r.after as PolicyLoosenR).finalModel ?? {});
   if (!codes.length) return false;
-  const rows = await q.select({ code: SYS.code, at: SYS.createdAt }).from(SYS).where(inArray(SYS.code, codes));
-  const at = new Map(rows.map((x) => [x.code, x.at]));
-  return codes.some((c) => { const t = at.get(c); return !t || t.getTime() > r.createdAt.getTime(); });
+  const have = new Set((await q.select({ code: SYS.code }).from(SYS).where(inArray(SYS.code, codes))).map((x) => x.code));
+  return codes.some((c) => !have.has(c));
 }
 
 const ACTION: Record<AdminRequestActionR, string> = { confirm: '확인', reject: '거절', withdraw: '취소', expire: '자동 취소' };
@@ -205,7 +205,7 @@ export class AdminRequestsService {
           : await loadGrant(tx, r.target!);
       // 역할 · 시스템 변경 요청(role_change — D-144 ④): 요청한 변경이 반영됐으면 ok, 아직이면 not_applied(대기 그대로), 다른 변경이 먼저면 stale
       const isRc = r.kind === 'role_change';
-      const stale = a === 'confirm' && r.status === 'wait' && ((r.kind === 'policy_loosen' && await systemReborn(tx, r)) || adminRequestStale(r.kind, r.before, r.kind === 'profile' && cur ? { name: (cur as { name: string }).name, org: (cur as { org: string }).org } : cur, today, isRc ? r.after : undefined));
+      const stale = a === 'confirm' && r.status === 'wait' && ((r.kind === 'policy_loosen' && await systemGone(tx, r)) || adminRequestStale(r.kind, r.before, r.kind === 'profile' && cur ? { name: (cur as { name: string }).name, org: (cur as { org: string }).org } : cur, today, isRc ? r.after : undefined));
       const notApplied = a === 'confirm' && r.status === 'wait' && isRc && roleChangeConfirmCheck(r.before as unknown as GrantFull, r.after as unknown as RoleChangeValuesR, cur as Parameters<typeof roleChangeConfirmCheck>[2], today) === 'not_applied';
       const next = adminRequestNext({ status: r.status, until: r.until.toISOString() }, a, { now: nowIso, deny, isRequester: r.requester === me.id, stale, notApplied });
       const done = async (status: AdminRequestRow['status'], by: string | null, rejectWhy: string | null) => {
@@ -275,8 +275,8 @@ export class AdminRequestsService {
       }
       const off = Object.entries(after.finalModel ?? {}).filter(([, v]) => v === false).map(([c]) => c);
       for (const code of off) {
-        // 요청을 만든 뒤 영구 삭제 · 같은 코드로 새로 등록한 시스템(TP4105b-02)에는 적용하지 않는다 — 생성 시각으로 같은 시스템인지 본다
-        const [sys] = await tx.update(SYS).set({ finalModel: false, rev: sql`${SYS.rev} + 1` }).where(and(eq(SYS.code, code), eq(SYS.finalModel, true), lte(SYS.createdAt, r.createdAt))).returning({ name: SYS.name });
+        // 영구 삭제된 시스템의 요청은 삭제 트랜잭션에서 이미 stale로 끝났다(TP4105b-R01) — 여기 오는 코드는 요청 때 그 시스템 그대로
+        const [sys] = await tx.update(SYS).set({ finalModel: false, rev: sql`${SYS.rev} + 1` }).where(and(eq(SYS.code, code), eq(SYS.finalModel, true))).returning({ name: SYS.name });
         if (!sys) continue;
         await orgAudit(tx, me, origin, {
           act: '설정 변경 — 결재선', target: `${sys.name} (${code})`, sysCode: code,

@@ -162,14 +162,17 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   const qc = useQueryClient();
   // 시스템 컬럼(모든 시스템 공통 — BH-settings-050): 두 체크의 편집값. 받은 뒤 한 번 채우고, 바뀐 수를 저장 바 n건에 더한다
   const colsQ = useSystemColumns();
-  // 저장 전 편집값은 설정 페이지의 초안(drafts.cols)에 — 시스템 · 탭을 바꿔도 남고 떠나기 확인에 들어간다(TP4105b-04)
+  // 저장 전 편집값은 설정 페이지의 초안(drafts.cols)에 — 시스템 · 탭을 바꿔도 남고 떠나기 확인에 들어간다(TP4105b-04).
+  // cv = **사용자 입력만**(없으면 null — TP4105b-R02). 서버 값 · 캐시로 cv를 채우지 않는다: 캐시의 옛 값이 재조회 값과 달라 편집 없이 초안이 생기고
+  // 이전 값으로 덮어쓰게 되기 때문. 초안이 없으면 화면은 최신 서버 값(shownCols)을 보인다. 입력이 서버 값과 같아지면 초안을 지운다
   const [cv, setCv] = useState<ColVal | null>(() => drafts.cols);
   useEffect(() => {
-    if (colsQ.data && !cv) setCv(colValOf(colsQ.data));
-  }, [colsQ.data, cv]);
-  useEffect(() => {
-    if (colsQ.data && cv) drafts.editCols(colValOf(colsQ.data), cv);
+    if (!colsQ.data || !cv) return;
+    const base = colValOf(colsQ.data);
+    drafts.editCols(base, cv);
+    if (colChanges(base, cv) === 0) setCv(null);
   }, [drafts, colsQ.data, cv]);
+  const shownCols = cv ?? (colsQ.data ? colValOf(colsQ.data) : null);
   const cn = colChanges(colsQ.data, cv);
   const sn = namingChanges(system.naming, nm) + (fin !== system.finalModel ? 1 : 0);
   const n = sn + cn;
@@ -203,7 +206,8 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   const revert = () => {
     setNm(system.naming);
     setFin(system.finalModel);
-    if (colsQ.data) setCv(colValOf(colsQ.data));
+    if (colsQ.data && cv) drafts.editCols(colValOf(colsQ.data), colValOf(colsQ.data));
+    setCv(null);
     toast(T.reverted, 'info');
   };
   // 최종 승인 끄기(켬 → 끔)는 느슨해지는 변경 — 사유를 받아 서버가 그 칸만 기관 담당자 확인 요청으로 만든다(BH-settings-052 · R-01, 목업 479 ~ 506줄)
@@ -236,6 +240,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       }
       qc.setQueryData(sysColumnsKey(), cr.data);
       drafts.settleCols(colValOf(cr.data));
+      setCv((v) => (v && colChanges(colValOf(cr.data), v) === 0 ? null : v));
       if (!sn) {
         setSaved(hhmm());
         toast(sysSavedToast({}), 'success');
@@ -350,7 +355,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       <h3 className="set-sec">타입 · 컬럼</h3>
       {/* 삭제(30일 보관)한 시스템의 타입 매핑 조회는 404 — 요약 줄을 그리지 않는다(되살리면 다시) */}
       {!deleted && <TypeMapRow code={system.code} />}
-      <SystemColumnsRow cols={colsQ.data} val={cv} onChange={setCv} />
+      <SystemColumnsRow cols={colsQ.data} val={shownCols} onChange={setCv} />
       <h3 className="set-sec">결재 · 업무 영역</h3>
       <div className="set-row">
         <div className="l">

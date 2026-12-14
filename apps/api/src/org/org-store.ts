@@ -130,6 +130,35 @@ export async function orgNotify(tx: DbTx, ctx: RulesCtx, bizKey: string, to: rea
 /** 화면 경로(목업 approvals.html?box=confirm&ar=…) */
 export const adminRequestHref = (no: string): string => `/approvals?box=confirm&ar=${encodeURIComponent(no)}`;
 
+/**
+ * 시스템 영구 삭제 → 그 시스템을 대상으로 한 대기 중 결재 정책 요청(모델 확정 최종 승인 끄기 — after.finalModel에 코드가 있음)을
+ * **영구 삭제 트랜잭션 안에서** 시작 값 바뀜(stale)으로 확정한다(TP4105b-R01 · 목업 settings.html 312줄 ‘같은 코드로 새 시스템을 등록하면 옛 시스템과는 다른 시스템’).
+ * 같은 코드로 다시 등록해도 옛 요청은 이미 끝났으므로 새 시스템에 걸리지 않는다 — 생성 시각을 비교하지 않는다(DB · API 시계 차이 · 밀리초 절사와 무관).
+ * 확인 경로와 같은 감사 동작(‘관리 변경 적용 안 함 — 값이 바뀜’ · 행위자 없음 = 시스템) + 신청자 알림(업무 키 admin-req:<id>:stale)을 한 번 남긴다.
+ * 잠금 순서: 부르는 쪽이 catalog.systems 전역 잠금 → 시스템 행을 잡은 뒤 — 정책 요청 확인(lockPolicy: appr:policy → catalog.systems → 요청 행)과 엇갈리지 않는다.
+ */
+export async function staleSystemPolicyRequests(tx: DbTx, ctx: RulesCtx, code: string, now: Date = new Date()): Promise<number> {
+  const rows = await tx.select().from(AR)
+    .where(and(eq(AR.kind, 'policy_loosen'), eq(AR.status, 'wait'), sql`(${AR.after} -> 'finalModel') ? ${code}`))
+    .orderBy(AR.id).for('update');
+  let n = 0;
+  for (const r of rows) {
+    const [row] = await tx.update(AR).set({ status: 'stale', decidedAt: now, decidedBy: null, rev: r.rev + 1 }).where(and(eq(AR.id, r.id), eq(AR.status, 'wait'))).returning({ id: AR.id });
+    if (!row) continue;
+    n++;
+    try {
+      await insertAudit(tx, {
+        actor: null, kind: 'admin', act: '관리 변경 적용 안 함 — 값이 바뀜', target: r.title, why: `${r.no} · 시스템 ${code} 영구 삭제`,
+        before: { status: 'wait' }, after: { status: 'stale' },
+      });
+    } catch {
+      throw fail('SERVER_AUDIT_FAILED', { verb: '영구 삭제하' });
+    }
+    await orgNotify(tx, { ...ctx, today: kstDate(now) }, `admin-req:${r.id}:stale`, [r.requester], 'res', `${r.no} 적용 안 함 — 값이 바뀜`, r.title, adminRequestHref(r.no));
+  }
+  return n;
+}
+
 /** 관리 변경 요청 자동 취소 감사 동작 이름 — worker jobs/expiry.ts ADMIN_REQUEST_EXPIRED_AUDIT_ACT와 같은 문자열 */
 export const ADMIN_REQUEST_EXPIRED_AUDIT_ACT = '관리 변경 확인 자동 취소';
 

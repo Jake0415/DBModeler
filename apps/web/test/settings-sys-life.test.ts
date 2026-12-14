@@ -262,6 +262,57 @@ describe('설정 › 시스템 탭 — 시스템 정리 화면', () => {
     expect(dlg.textContent).toContain('시스템 설정에 저장하지 않은 변경이 있습니다');
   });
 
+  it('[BH-settings-050][TP4105b-R02] 시스템 컬럼 초안은 사용자 입력으로만 — 다른 관리자가 저장한 뒤 시스템을 바꿔도 편집 없이 초안 · 떠나기 확인이 생기지 않고 최신 서버 값을 보인다', async () => {
+    const { f } = await open('/settings?sys=ERP#sys');
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'REG_DT' })).toBeTruthy());
+    const hide = () => screen.getByLabelText('논리 모델에는 표시하지 않음') as HTMLInputElement;
+    await waitFor(() => expect(hide().checked).toBe(true));
+    // 다른 관리자가 저장(서버 값만 바뀜 — 이 화면의 캐시는 옛 값)
+    f.cols = { ...f.cols, hideInLogical: false, rev: f.cols.rev + 1 };
+    const gets = sentOf(f, 'GET', '/api/v1/system-columns').length;
+    fireEvent.change(document.querySelector('#sys-pick')!, { target: { value: 'EMP' } });
+    await waitFor(() => expect((document.querySelector('#sys-pick') as HTMLSelectElement).value).toBe('EMP'));
+    await waitFor(() => expect(sentOf(f, 'GET', '/api/v1/system-columns').length).toBeGreaterThan(gets));
+    await waitFor(() => expect(hide().checked).toBe(false));
+    expect(document.querySelector('#sb-msg')?.textContent ?? '').not.toContain('저장하지 않은 변경');
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+    await waitFor(() => expect(document.querySelector('#sys-pick')).toBeNull());
+    expect(screen.queryByRole('dialog', { name: '저장하지 않은 변경' })).toBeNull();
+    // 이전 값으로 덮어쓰는 저장이 나가지 않았다
+    expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(0);
+  });
+
+  it('[BH-settings-050][TP4105b-R02] 사용자가 바꾼 시스템 컬럼 초안은 서버 값이 바뀌어도 그대로 · 서버 값과 같아지면 초안이 사라진다', async () => {
+    const { f } = await open('/settings?sys=ERP#sys');
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'REG_DT' })).toBeTruthy());
+    const reg = () => screen.getByLabelText(/코드성 테이블/) as HTMLInputElement;
+    await waitFor(() => expect(reg().checked).toBe(true));
+    fireEvent.click(reg());
+    await waitFor(() => expect(document.querySelector('#sb-msg')!.textContent).toBe('저장하지 않은 변경 1건 · 시스템'));
+    // 다른 관리자가 같은 값으로 저장 → 시스템 전환(재조회) 뒤 사용자 입력 = 서버 값이라 초안이 없어진다
+    f.cols = { ...f.cols, codeTableRegOnly: false, rev: f.cols.rev + 1 };
+    fireEvent.change(document.querySelector('#sys-pick')!, { target: { value: 'EMP' } });
+    await waitFor(() => expect((document.querySelector('#sys-pick') as HTMLSelectElement).value).toBe('EMP'));
+    await waitFor(() => expect(document.querySelector('#sb-msg')?.textContent ?? '').not.toContain('저장하지 않은 변경'));
+    expect(reg().checked).toBe(false);
+  });
+
+  it('[BH-settings-075][TP4105b-R03] 시스템 정보 저장 순간 403 → ‘Admin만 할 수 있습니다’ · 창 그대로 · 설정 목록을 서버에서 다시 읽는다(정리와 같게)', async () => {
+    const { f } = await open('/settings?sys=ERP#sys');
+    await waitFor(() => expect(sentOf(f, 'GET', '/api/v1/system-admin/systems').length).toBeGreaterThan(0));
+    const dlg = await info();
+    fireEvent.change(within(dlg).getByLabelText(/설명/), { target: { value: '바꾼 설명' } });
+    const before = sentOf(f, 'GET', '/api/v1/system-admin/systems').length;
+    f.queue.updateSystem = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }];
+    fireEvent.click(document.querySelector('#si-go')!);
+    expect(await screen.findByText('Admin만 할 수 있습니다', { selector: '.toast *' })).toBeTruthy();
+    await waitFor(() => expect(sentOf(f, 'GET', '/api/v1/system-admin/systems').length).toBeGreaterThan(before));
+    expect(screen.getByRole('dialog', { name: '시스템 정보' })).toBe(dlg);
+  });
+
   it('[BH-settings-147] 탭을 열 때 한 번 자동 영구 삭제 — 지운 것이 있으면 알림', async () => {
     const f = fakeCatalog(meOf('tadm'), [ERP]);
     f.queue.purgeExpired = [{ status: 200, body: { purged: [{ code: 'X1', name: '오래된시스템', refs: { users: 0, projects: 0 } }] } }];
