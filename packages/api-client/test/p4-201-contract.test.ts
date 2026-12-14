@@ -56,7 +56,7 @@ const me = (id: string) => actors.find((a) => a.id === id)!;
 describe('T-P4-201 iam-me 조각 — 계약 검사 · 권한(새 권한 id 없음)', () => {
   it('계약 검사를 통과한다 — 세션 전용 5개는 조각 허용 목록(fixtures/iam-me.open-operations.json)으로', async () => {
     const r = await check('contract/fragments/iam-me.openapi.json', 'test/fixtures/iam-me.open-operations.json');
-    expect(r.out).toContain('계약 검사 통과 — operation 5개');
+    expect(r.out).toContain('계약 검사 통과 — operation 11개'); // T-P4-203b가 6개 더함
     expect(r.code).toBe(0);
   });
   it('[BH-mypage-012][BH-mypage-014][BH-mypage-029] 모두 세션 사용자 자신 대상 — 경로 · 쿼리에 다른 사용자 id 없음, 쓰기는 행위자 헤더', () => {
@@ -66,6 +66,13 @@ describe('T-P4-201 iam-me 조각 — 계약 검사 · 권한(새 권한 id 없�
       ['GET /api/v1/me/delegation', '@session'],
       ['PUT /api/v1/me/delegation', '@session'],
       ['POST /api/v1/me/delegation/end', '@session'],
+      // T-P4-203b(F-1441) — 내 연락처 · 표시 이름 · 이메일 중복 검사 · 세션 · 세션 로그아웃 · 최근 로그인
+      ['GET /api/v1/me/profile', '@session'],
+      ['PUT /api/v1/me/profile', '@session'],
+      ['GET /api/v1/me/profile/mail-check', '@session'],
+      ['GET /api/v1/me/sessions', '@session'],
+      ['POST /api/v1/me/sessions/end', '@session'],
+      ['GET /api/v1/me/logins', '@session'],
     ]);
     for (const id of ['iamSetMyDelegation', 'iamEndMyDelegation']) expect(iamOps[id]!.parameters!.map((p) => p.$ref), id).toContain('#/components/parameters/ActorId');
     expect(iamOps.iamEndMyDelegation!.parameters!.map((p) => p.$ref)).toEqual(['#/components/parameters/DelegationId', '#/components/parameters/IfMatch', '#/components/parameters/ActorId']);
@@ -100,7 +107,7 @@ describe('T-P4-201 결재 위임 계약(R-08)', () => {
 
 describe('T-P4-201 내 계정 · 권한표', () => {
   it('[BH-mypage-012] MyAccount — 외주 계정(사업 · 기한 · 담당 시스템만) 예시가 맞다', () => {
-    const acct = { id: 'tmod', name: '시험 모델러(외주)', org: '용역사', kind: 'out', project: { id: 'PJ-01', name: '2026 차세대' }, until: '2027-01-30', daysLeft: 60, viewScope: 'sys', viewScopeException: false, viewWhy: null, roles: ['modeler'], systems: ['ERP'], areas: [], pwTemp: false, pendingRoles: [], canDelegate: false };
+    const acct = { id: 'tmod', name: '시험 모델러(외주)', company: '용역사(주)', org: '용역사', kind: 'out', project: { id: 'PJ-01', name: '2026 차세대' }, until: '2027-01-30', daysLeft: 60, viewScope: 'sys', viewScopeException: false, viewWhy: null, roles: ['modeler'], systems: ['ERP'], areas: [], pwTemp: false, pendingRoles: [], canDelegate: false };
     expect(vIam('MyAccount', acct)).toBe(true);
     expect(vIam('MyAccount', { ...acct, kind: 'vendor' })).toBe(false);
   });

@@ -52,9 +52,10 @@ export class MeService {
 
   // ---- 내 계정 · 권한표
 
-  async account(actor: Actor): Promise<MyAccount> {
+  /** 내 계정 — domain MyAccount + 회사명(계약 MyAccount.company — T-P4-203b · F-1441) */
+  async account(actor: Actor): Promise<MyAccount & { company: string }> {
     const { ctx, me } = await this.fresh(this.db, actor, null);
-    const [u] = await this.db.select({ org: U.org, kind: U.kind, until: U.until, viewScope: U.viewScope, viewWhy: U.viewWhy, pwTemp: U.pwTemp, projectId: U.projectId, projectName: PJ.name })
+    const [u] = await this.db.select({ company: U.company, org: U.org, kind: U.kind, until: U.until, viewScope: U.viewScope, viewWhy: U.viewWhy, pwTemp: U.pwTemp, projectId: U.projectId, projectName: PJ.name })
       .from(U).leftJoin(PJ, eq(PJ.id, U.projectId)).where(eq(U.id, me.id));
     const until = u!.until ?? null;
     // 예외 범위 = 저장된 view_scope가 소속 기본과 다름(rules viewScopeOf — 저장 값 없으면 소속 기본)
@@ -65,7 +66,7 @@ export class MeService {
       .where(and(eq(AR.target, me.id), eq(AR.status, 'wait'), inArray(AR.kind, ['role_grant', 'role_widen']))).orderBy(AR.createdAt, AR.id))
       .filter((r) => !isDue(r, now));
     return {
-      id: me.id, name: me.name, org: u!.org, kind: u!.kind,
+      id: me.id, name: me.name, company: u!.company, org: u!.org, kind: u!.kind,
       project: u!.projectId ? { id: u!.projectId, name: u!.projectName ?? u!.projectId } : null,
       until, daysLeft: daysLeftOf(until, ctx.today),
       viewScope: viewScopeOf(me), viewScopeException: exception, viewWhy: exception ? (u!.viewWhy ?? null) : null,

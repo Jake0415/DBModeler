@@ -1,12 +1,26 @@
 {
-  "$comment": "T-P4-201 iam-me 조각의 세션 전용 operation — 202(BE)가 앱 문서에 실을 때 contract/open-operations.json에 같은 다섯 줄을 더한다(권한 영향 있음 — 계약 담당 또는 조정자 승인). 모두 세션 사용자 자신이 대상이고 경로 · 쿼리 · 본문에 다른 사용자 id로 남을 고르는 칸이 없다(위임 대리인 to는 후보 판정 rules delegCandidates를 거친다).",
+  "$comment": "T-P4-201 iam-me 조각의 세션 전용 operation — 202(BE)가 앱 문서에 실을 때 contract/open-operations.json에 같은 다섯 줄을 더한다(권한 영향 있음 — 계약 담당 또는 조정자 승인). 모두 세션 사용자 자신이 대상이고 경로 · 쿼리 · 본문에 다른 사용자 id로 남을 고르는 칸이 없다(위임 대리인 to는 후보 판정 rules delegCandidates를 거친다). T-P4-203b: 내 연락처 · 표시 이름 · 이메일 중복 검사 · 세션 · 세션 로그아웃 · 최근 로그인 여섯 줄을 더함(모두 세션 사용자 자신 대상).",
   "operations": [
+    {
+      "operationId": "iamCheckMyMail",
+      "method": "GET",
+      "path": "/api/v1/me/profile/mail-check",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 이 이메일을 다른 사용자가 쓰는지 예/아니오만(나는 빼고, 누가 쓰는지는 싣지 않는다)"
+    },
     {
       "operationId": "iamEndMyDelegation",
       "method": "POST",
       "path": "/api/v1/me/delegation/end",
       "perm": "@session",
       "reason": "자기 자신 대상 — 내 열린 위임 끝내기(쿼리 delegationId + If-Match — 내 위임이 아니면 404)"
+    },
+    {
+      "operationId": "iamEndMySession",
+      "method": "POST",
+      "path": "/api/v1/me/sessions/end",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 세션 하나 끝내기(쿼리 sessionId — 내 세션이 아니면 404, 서비스가 세션 사용자로 다시 거른다)"
     },
     {
       "operationId": "iamGetMyAccount",
@@ -23,6 +37,13 @@
       "reason": "자기 자신 대상 — 내 위임 · 대리인 후보 읽기(경로 · 쿼리 없음)"
     },
     {
+      "operationId": "iamGetMyLogins",
+      "method": "GET",
+      "path": "/api/v1/me/logins",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 최근 로그인 기록 읽기(경로 · 쿼리 없음)"
+    },
+    {
       "operationId": "iamGetMyPermissions",
       "method": "GET",
       "path": "/api/v1/me/permissions",
@@ -30,11 +51,32 @@
       "reason": "자기 자신 대상 — 권한표(공개 규칙)와 내 허용 읽기(경로 · 쿼리 없음)"
     },
     {
+      "operationId": "iamGetMyProfile",
+      "method": "GET",
+      "path": "/api/v1/me/profile",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 연락처 · 표시 이름 읽기(경로 · 쿼리 없음)"
+    },
+    {
+      "operationId": "iamGetMySessions",
+      "method": "GET",
+      "path": "/api/v1/me/sessions",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 열린 세션 읽기(경로 · 쿼리 없음)"
+    },
+    {
       "operationId": "iamSetMyDelegation",
       "method": "PUT",
       "path": "/api/v1/me/delegation",
       "perm": "@session",
       "reason": "자기 자신 대상 — 내 결재 위임 저장(위임하는 사람은 세션 사용자, 대리인은 rules delegationDeny로 다시 판정)"
+    },
+    {
+      "operationId": "iamSetMyProfile",
+      "method": "PUT",
+      "path": "/api/v1/me/profile",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 연락처 · 표시 이름 저장(본문에 사용자 id 칸 없음, 이메일 중복은 409)"
     }
   ]
 }

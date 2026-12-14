@@ -1,0 +1,199 @@
+import 'reflect-metadata';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { desc, eq } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+/*
+ * T-P4-203b 통합(F-1441) — 마이페이지 프로필 · 보안 서버(실제 DB · 앱 계정 neodb_app):
+ * 내 연락처 · 표시 이름 읽기 · 저장(검사 문구 목업 그대로 · 이메일 중복 409 · If-Match · 감사 이전/이후) · 이메일 중복 검사 ·
+ * 접속 중인 세션(기기 · IP · 이 기기) · 세션 로그아웃(끊긴 세션 다음 요청 401 · 남의 세션 404 · 감사) · 최근 로그인(감사 로그에서) · 내 계정 회사명.
+ */
+const U = schema.users, AE = schema.auditEvents;
+type Method = 'GET' | 'POST' | 'PUT';
+const UA_EDGE = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
+const UA_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
+
+describe('통합: 마이페이지 프로필 · 보안 서버(T-P4-203b)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  const ck: Record<string, string> = {};
+
+  async function req(method: Method, url: string, o: { who?: string; cookie?: string; body?: unknown; ifMatch?: number | string; headers?: Record<string, string> }): Promise<Reply> {
+    const headers: Record<string, string> = { ...(o.headers ?? {}) };
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    return api.call(method, `/api/v1${url}`, { cookie: o.cookie ?? ck[o.who!]!, ...(o.body !== undefined ? { body: o.body } : {}), headers });
+  }
+  /** 로그인 — User-Agent를 주면 그 기기로(세션 행의 ua) */
+  async function loginAs(id: string, ua?: string, password = PW): Promise<Reply> {
+    return api.call('POST', '/api/v1/auth/login', { body: { id, password }, headers: ua ? { 'user-agent': ua } : {} });
+  }
+  async function mkUser(id: string, mail: string) {
+    await addUser(pg.db, { id, roles: ['modeler'] });
+    await pg.db.update(U).set({ name: `시험 ${id}`, company: '한국데이터(주)', org: '데이터팀', phone: '010-1234-5678', mail }).where(eq(U.id, id));
+    const r = await loginAs(id, UA_EDGE.replace('Edg/131.0.0.0', '').trim());
+    expect(r.status, r.raw).toBe(200);
+    ck[id] = r.cookie!;
+  }
+  const auditOf = async (act: string, actorId: string) =>
+    pg.owner.db.select({ act: AE.act, target: AE.target, why: AE.why, kind: AE.kind, actorId: AE.actorId, before: AE.before, after: AE.after }).from(AE)
+      .where(eq(AE.act, act)).orderBy(desc(AE.id)).then((rows) => rows.filter((r) => r.actorId === actorId));
+  type Prof = { dispName: string; phone: string; mail: string; rev: number };
+  const prof = async (who: string) => (await req('GET', '/me/profile', { who })).body as unknown as Prof;
+  type Sess = { id: string; device: string; ip: string | null; lastSeen: string; current: boolean };
+  const sessions = async (who: string, cookie?: string) => ((await req('GET', '/me/sessions', { who, cookie })).body as { items: Sess[] }).items;
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    api = await startApi(appUrl(pg));
+    await mkUser('tme', 'tme@example.go.kr');
+    await mkUser('tother', 'Other.Person@Example.go.kr');
+  });
+  afterAll(async () => { await api?.close(); await pg?.stop(); });
+
+  describe('내 계정 · 연락처 · 표시 이름', () => {
+    it('[BH-mypage-003] 내 계정에 회사명', async () => {
+      const a = await req('GET', '/me/account', { who: 'tme' });
+      expect(a.status, a.raw).toBe(200);
+      expect(a.body).toMatchObject({ id: 'tme', company: '한국데이터(주)', org: '데이터팀' });
+    });
+
+    it('[BH-mypage-004] 읽기 — 전화 · 메일 · 표시 이름(저장한 값이 없으면 계정 이름) · rev · ETag', async () => {
+      const r = await req('GET', '/me/profile', { who: 'tme' });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body).toEqual({ dispName: '시험 tme', phone: '010-1234-5678', mail: 'tme@example.go.kr', rev: 1 });
+      expect(r.headers.etag).toBe('1');
+    });
+
+    it('[BH-mypage-005][BH-mypage-006][BH-mypage-008] 검사 — 목업 문구 · 칸, 저장하지 않음', async () => {
+      const put = (body: unknown) => req('PUT', '/me/profile', { who: 'tme', ifMatch: 1, body });
+      const ok = { dispName: '김모델', phone: '010-1234-5678', mail: 'tme@example.go.kr' };
+      let r = await put({ ...ok, dispName: '   ' });
+      expect([r.status, r.body.code, r.body.field, r.body.message]).toEqual([400, 'VALIDATION_REQUIRED_INPUT', 'dispName', '표시 이름을 입력하세요']);
+      r = await put({ ...ok, phone: '010-12-5678' });
+      expect([r.status, r.body.code, r.body.field, r.body.message]).toEqual([400, 'VALIDATION_FORMAT', 'phone', '전화번호 형식이 맞지 않습니다 (예: 010-1234-5678, 02-123-4567)']);
+      r = await put({ ...ok, mail: 'not-mail' });
+      expect([r.status, r.body.code, r.body.field, r.body.message]).toEqual([400, 'VALIDATION_FORMAT', 'mail', '이메일 형식이 맞지 않습니다']);
+      r = await put({ ...ok, userId: 'tother' });
+      expect([r.status, r.body.code]).toEqual([400, 'VALIDATION_MALFORMED']);
+      expect(await prof('tme')).toMatchObject({ dispName: '시험 tme', rev: 1 });
+    });
+
+    it('[BH-mypage-007] 다른 사용자가 쓰는 이메일(대소문자 무시) → 409 CONFLICT_DUPLICATE · 중복 검사 API', async () => {
+      const c = await req('GET', `/me/profile/mail-check?mail=${encodeURIComponent(' OTHER.person@example.GO.KR ')}`, { who: 'tme' });
+      expect(c.status, c.raw).toBe(200);
+      expect(c.body).toEqual({ mail: 'other.person@example.go.kr', taken: true });
+      // 내 메일은 중복이 아님
+      expect((await req('GET', '/me/profile/mail-check?mail=TME@example.go.kr', { who: 'tme' })).body).toEqual({ mail: 'tme@example.go.kr', taken: false });
+      const e = await req('GET', '/me/profile/mail-check', { who: 'tme' });
+      expect([e.status, e.body.code, e.body.field]).toEqual([400, 'VALIDATION_REQUIRED_INPUT', 'mail']);
+      const r = await req('PUT', '/me/profile', { who: 'tme', ifMatch: 1, body: { dispName: '김모델', phone: '010-1234-5678', mail: 'other.PERSON@example.go.kr' } });
+      expect([r.status, r.body.code, r.body.field, r.body.message]).toEqual([409, 'CONFLICT_DUPLICATE', 'mail', '다른 사용자가 쓰는 이메일입니다']);
+    });
+
+    it('[BH-mypage-060] 저장 — 소문자 메일 · 앞뒤 공백 지움 · rev+1 · 감사 ‘내 연락처 수정’ · ‘표시 이름 수정’(이전/이후) · 낡은 If-Match 409', async () => {
+      const r = await req('PUT', '/me/profile', { who: 'tme', ifMatch: 1, body: { dispName: ' 김모델 ', phone: '02-123-4567', mail: ' New.Me@Example.go.kr ' } });
+      expect(r.status, r.raw).toBe(200);
+      expect(r.body).toEqual({ dispName: '김모델', phone: '02-123-4567', mail: 'new.me@example.go.kr', rev: 2 });
+      expect(r.headers.etag).toBe('2');
+      const [u] = await pg.owner.db.select({ mail: U.mail, phone: U.phone, dispName: U.dispName, name: U.name }).from(U).where(eq(U.id, 'tme'));
+      expect(u).toEqual({ mail: 'new.me@example.go.kr', phone: '02-123-4567', dispName: '김모델', name: '시험 tme' });
+      const [c] = await auditOf('내 연락처 수정', 'tme');
+      expect(c).toMatchObject({ target: '시험 tme (tme)', before: { phone: '010-1234-5678', mail: 'tme@example.go.kr' }, after: { phone: '02-123-4567', mail: 'new.me@example.go.kr' } });
+      const [d] = await auditOf('표시 이름 수정', 'tme');
+      expect(d).toMatchObject({ target: '시험 tme (tme)', before: { dispName: '시험 tme' }, after: { dispName: '김모델' } });
+      // 세션 정보(GET /auth/me)의 메일도 새 주소 — 알림 메일은 보낼 때 계정 메일을 읽는다
+      expect(((await api.me(ck.tme!)).body as { mail?: string }).mail).toBe('new.me@example.go.kr');
+      // 낡은 rev
+      const s = await req('PUT', '/me/profile', { who: 'tme', ifMatch: 1, body: { dispName: '다른', phone: '02-123-4567', mail: 'new.me@example.go.kr' } });
+      expect([s.status, s.body.code]).toEqual([409, 'CONFLICT_STALE_REVISION']);
+      const m = await req('PUT', '/me/profile', { who: 'tme', body: { dispName: '다른', phone: '02-123-4567', mail: 'new.me@example.go.kr' } });
+      expect([m.status, m.body.code]).toEqual([400, 'VALIDATION_REQUIRED_INPUT']);
+      // 바뀐 것이 없으면 감사를 더 남기지 않는다(rev만 그대로)
+      const before = (await auditOf('내 연락처 수정', 'tme')).length + (await auditOf('표시 이름 수정', 'tme')).length;
+      const same = await req('PUT', '/me/profile', { who: 'tme', ifMatch: 2, body: { dispName: '김모델', phone: '02-123-4567', mail: 'new.me@example.go.kr' } });
+      expect(same.status, same.raw).toBe(200);
+      expect((await auditOf('내 연락처 수정', 'tme')).length + (await auditOf('표시 이름 수정', 'tme')).length).toBe(before);
+    });
+
+    it('본인만 — 다른 사람 행은 바뀌지 않고, 행위자 헤더가 다르면 409', async () => {
+      const [o] = await pg.owner.db.select({ mail: U.mail, dispName: U.dispName }).from(U).where(eq(U.id, 'tother'));
+      expect(o).toEqual({ mail: 'Other.Person@Example.go.kr', dispName: null });
+      const p = await prof('tme');
+      const r = await req('PUT', '/me/profile', { who: 'tme', ifMatch: p.rev, headers: { 'x-neodb-actor': 'tother' }, body: { dispName: '가로채기', phone: '010-1111-2222', mail: 'x@example.go.kr' } });
+      expect([r.status, r.body.code]).toEqual([409, 'SESSION_ACTOR_MISMATCH']);
+      expect((await prof('tother')).dispName).toBe('시험 tother');
+    });
+  });
+
+  describe('접속 중인 세션 · 로그아웃 · 최근 로그인', () => {
+    it('[BH-mypage-048] 세션 목록 — 기기 · 브라우저 · IP · 이 기기(최근 활동 순) · id는 토큰 해시가 아님', async () => {
+      const edge = await loginAs('tme', UA_EDGE);
+      expect(edge.status, edge.raw).toBe(200);
+      ck.tmeEdge = edge.cookie!;
+      const items = await sessions('tme');
+      expect(items).toHaveLength(2);
+      const cur = items.find((s) => s.current)!;
+      const other = items.find((s) => !s.current)!;
+      expect(cur.device).toBe('Windows · Chrome');
+      expect(other.device).toBe('Windows · Edge');
+      expect(typeof cur.ip).toBe('string');
+      const rows = await pg.owner.db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.userId, 'tme'));
+      for (const s of items) expect(rows.map((x) => x.id)).not.toContain(s.id);
+      // Edge 쪽에서 보면 Edge가 이 기기
+      expect((await sessions('tme', ck.tmeEdge)).find((s) => s.current)!.device).toBe('Windows · Edge');
+    });
+
+    it('[BH-mypage-049] 다른 세션 로그아웃 — 그 세션의 다음 요청 401 · 이 세션은 그대로 · 감사 ‘세션 로그아웃’', async () => {
+      const edge = (await sessions('tme')).find((s) => !s.current)!;
+      const r = await req('POST', `/me/sessions/end?sessionId=${encodeURIComponent(edge.id)}`, { who: 'tme' });
+      expect(r.status, r.raw).toBe(200);
+      expect((r.body as { items: Sess[] }).items.map((s) => s.device)).toEqual(['Windows · Chrome']);
+      const dead = await req('GET', '/me/account', { cookie: ck.tmeEdge! });
+      expect(dead.status).toBe(401);
+      expect((await req('GET', '/me/account', { who: 'tme' })).status).toBe(200);
+      const [a] = await auditOf('세션 로그아웃', 'tme');
+      expect(a).toMatchObject({ target: '시험 tme (tme)' });
+      expect(a!.why).toContain('Windows · Edge');
+      // 이미 끝난 세션 — 404
+      const again = await req('POST', `/me/sessions/end?sessionId=${encodeURIComponent(edge.id)}`, { who: 'tme' });
+      expect([again.status, again.body.code]).toEqual([404, 'NOT_FOUND']);
+    });
+
+    it('남의 세션은 끝낼 수 없다 — 404(있음을 드러내지 않음) · 그 세션은 살아 있음 · 빈 · 틀린 id는 400', async () => {
+      const mac = await loginAs('tother', UA_MAC);
+      ck.tOtherMac = mac.cookie!;
+      const theirs = (await sessions('tother', ck.tOtherMac)).find((s) => s.current)!;
+      expect(theirs.device).toBe('macOS · Safari');
+      const r = await req('POST', `/me/sessions/end?sessionId=${encodeURIComponent(theirs.id)}`, { who: 'tme' });
+      expect([r.status, r.body.code]).toEqual([404, 'NOT_FOUND']);
+      expect((await req('GET', '/me/account', { cookie: ck.tOtherMac })).status).toBe(200);
+      const e = await req('POST', '/me/sessions/end', { who: 'tme' });
+      expect([e.status, e.body.code, e.body.field]).toEqual([400, 'VALIDATION_REQUIRED_INPUT', 'sessionId']);
+      const m = await req('POST', `/me/sessions/end?sessionId=${'x'.repeat(65)}`, { who: 'tme' });
+      expect([m.status, m.body.code]).toEqual([400, 'VALIDATION_MALFORMED']);
+    });
+
+    it('[BH-mypage-050] 최근 로그인 — 감사 로그의 로그인 · 실패(최신 순 · 최대 5건 · 성공/실패) · 남의 기록 없음', async () => {
+      const bad = await loginAs('tme', UA_MAC, 'wrong-password!');
+      expect(bad.status).toBe(401);
+      const r = await req('GET', '/me/logins', { who: 'tme' });
+      expect(r.status, r.raw).toBe(200);
+      const items = (r.body as { items: Array<{ at: string; ip: string | null; result: string }> }).items;
+      expect(items.length).toBe(3); // 첫 로그인 · Edge 로그인 · 실패
+      expect(items[0]!.result).toBe('failed');
+      expect(items.slice(1).map((x) => x.result)).toEqual(['ok', 'ok']);
+      expect(items.map((x) => x.at)).toEqual([...items.map((x) => x.at)].sort().reverse());
+      for (let i = 0; i < 4; i++) expect((await loginAs('tme', UA_MAC)).status).toBe(200);
+      const five = (await req('GET', '/me/logins', { who: 'tme' })).body as { items: unknown[] };
+      expect(five.items).toHaveLength(5);
+      // tother의 기록에는 tme 것이 없다
+      expect(((await req('GET', '/me/logins', { cookie: ck.tOtherMac! })).body as { items: unknown[] }).items).toHaveLength(2);
+    });
+
+    it('로그인하지 않으면 401', async () => {
+      for (const url of ['/me/profile', '/me/sessions', '/me/logins']) expect((await api.call('GET', `/api/v1${url}`)).status, url).toBe(401);
+    });
+  });
+});

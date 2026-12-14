@@ -53,7 +53,8 @@ describe('허용 목록(contract/open-operations.json) — 실제 문서 기준'
     const sessionOps = openList.operations.filter((o) => o.perm === '@session');
     expect(sessionOps.map((o) => o.operationId)).toEqual(['authChangePassword', 'authGetMe', 'authLogout', 'eventsSubscribe',
       // T-P4-202(D-147) — 마이페이지 내 계정 · 권한표 · 결재 위임(자기 자신 대상, 경로에 id 없음)
-      'iamEndMyDelegation', 'iamGetMyAccount', 'iamGetMyDelegation', 'iamGetMyPermissions', 'iamSetMyDelegation',
+      // T-P4-203b(F-1441)가 더함 — 내 연락처 · 표시 이름 · 이메일 중복 검사(iamCheckMyMail) · 세션(iamGetMySessions) · 세션 로그아웃(iamEndMySession) · 최근 로그인(iamGetMyLogins)
+      'iamCheckMyMail', 'iamEndMyDelegation', 'iamEndMySession', 'iamGetMyAccount', 'iamGetMyDelegation', 'iamGetMyLogins', 'iamGetMyPermissions', 'iamGetMyProfile', 'iamGetMySessions', 'iamSetMyDelegation', 'iamSetMyProfile',
       'notifyGetPrefs', 'notifyList', 'notifyMarkRead', 'notifySetPrefs',
       // T-P4-102(D-130 ① · D-133 ①) — 내 관리 변경 요청 · 이름 · 부서 수정(자기 자신 대상, 경로에 id 없음) · T-P4-202 역할 · 시스템 변경 요청
       'orgCreateMyProfileRequest', 'orgCreateMyRoleRequest', 'orgGetMyProfileRequest', 'orgGetMyRoleRequest', 'orgListMyAdminRequests', 'orgWithdrawMyProfileRequest', 'orgWithdrawMyRoleRequest']);
@@ -69,6 +70,10 @@ describe('허용 목록(contract/open-operations.json) — 실제 문서 기준'
       orgWithdrawMyRoleRequest: ['header If-Match', 'header X-NeoDB-Actor', 'query requestId'],
       iamSetMyDelegation: ['header X-NeoDB-Actor'],
       iamEndMyDelegation: ['header If-Match', 'header X-NeoDB-Actor', 'query delegationId'],
+      // T-P4-203b — 프로필 저장은 If-Match, 메일 검사는 검사할 값, 세션 로그아웃은 화면이 본 내 세션 id(남의 세션이면 404)
+      iamSetMyProfile: ['header If-Match', 'header X-NeoDB-Actor'],
+      iamCheckMyMail: ['query mail'],
+      iamEndMySession: ['header X-NeoDB-Actor', 'query sessionId'],
     };
     for (const o of sessionOps) {
       expect(o.path).not.toMatch(/\{/);

@@ -125,9 +125,13 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/me/account iamGetMyAccount',
       'GET /api/v1/me/admin-requests orgListMyAdminRequests',
       'GET /api/v1/me/delegation iamGetMyDelegation',
+      'GET /api/v1/me/logins iamGetMyLogins',
       'GET /api/v1/me/permissions iamGetMyPermissions',
+      'GET /api/v1/me/profile iamGetMyProfile',
       'GET /api/v1/me/profile-request orgGetMyProfileRequest',
+      'GET /api/v1/me/profile/mail-check iamCheckMyMail',
       'GET /api/v1/me/role-request orgGetMyRoleRequest',
+      'GET /api/v1/me/sessions iamGetMySessions',
       'GET /api/v1/model-imports/{id} modelImportsGet',
       'GET /api/v1/model-imports/{id}/issues modelImportsListIssues',
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
@@ -220,6 +224,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/me/profile-request/withdraw orgWithdrawMyProfileRequest',
       'POST /api/v1/me/role-request orgCreateMyRoleRequest',
       'POST /api/v1/me/role-request/withdraw orgWithdrawMyRoleRequest',
+      'POST /api/v1/me/sessions/end iamEndMySession',
       'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
@@ -263,6 +268,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/common-batches/{id}/supplements/{codeId} commonBatchesSetSupplement',
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
       'PUT /api/v1/me/delegation iamSetMyDelegation',
+      'PUT /api/v1/me/profile iamSetMyProfile',
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
       'PUT /api/v1/org/info orgUpdateInfo',
@@ -361,7 +367,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(216); // T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(222); // T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -573,6 +579,13 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/me/delegation': '@session',
       'PUT /api/v1/me/delegation': '@session',
       'POST /api/v1/me/delegation/end': '@session',
+      // T-P4-203b(F-1441) — 마이페이지 프로필 · 보안(자기 자신 대상)
+      'GET /api/v1/me/profile': '@session',
+      'PUT /api/v1/me/profile': '@session',
+      'GET /api/v1/me/profile/mail-check': '@session',
+      'GET /api/v1/me/sessions': '@session',
+      'POST /api/v1/me/sessions/end': '@session',
+      'GET /api/v1/me/logins': '@session',
       'GET /api/v1/me/role-request': '@session',
       'POST /api/v1/me/role-request': '@session',
       'POST /api/v1/me/role-request/withdraw': '@session',
@@ -686,7 +699,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(216); // T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(222); // T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

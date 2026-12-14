@@ -18,6 +18,10 @@ export const users = iam.table(
     org: text('org').notNull().default(''),
     phone: text('phone').notNull().default(''),
     mail: text('mail').notNull(),
+    /** 표시 이름(T-P4-203b — 마이페이지 › 프로필, 목업 mypage.html 43줄). null = 계정 이름 */
+    dispName: text('disp_name'),
+    /** 내 연락처 · 표시 이름 저장의 낙관적 잠금(iamSetMyProfile If-Match) */
+    profileRev: integer('profile_rev').notNull().default(1),
     status: text('status', { enum: ['active', 'stopped', 'locked'] }).notNull().default('active'),
     kind: text('kind', { enum: ['in', 'out', 'aud'] }).notNull().default('in'),
     /** 사업(org.projects — T-P4-101 · 0036, ON DELETE SET NULL · ON UPDATE CASCADE) */

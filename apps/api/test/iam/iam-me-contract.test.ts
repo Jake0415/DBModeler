@@ -42,7 +42,7 @@ const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.ent
 
 describe('[T-P4-202] iam-me 계약 조각 ↔ 앱 OpenAPI 문서', () => {
   it('[BH-mypage-012][BH-mypage-014][BH-mypage-023] 조각의 operation 5개가 메모리 문서 · 내보낸 문서 둘 다에 같은 경로 · 메서드 · operationId · x-perm(@session)으로 있다', () => {
-    expect(OPS).toHaveLength(5);
+    expect(OPS).toHaveLength(11); // T-P4-202 다섯 + T-P4-203b 여섯(F-1441)
     for (const d of [doc, exported]) {
       for (const o of OPS) {
         const g = paths(d)[o.path]?.[o.method];
@@ -98,7 +98,7 @@ describe('[T-P4-202] iam-me 계약 조각 ↔ 앱 OpenAPI 문서', () => {
   it('세션 전용 5개 — open-operations.json에 조각 시험용 목록과 같은 줄로 있다(C10 · D-147)', () => {
     const open = (read('../../../../packages/api-client/contract/open-operations.json').operations as Json[]);
     const want = (read('../../../../packages/api-client/test/fixtures/iam-me.open-operations.json').operations as Json[]);
-    expect(want).toHaveLength(5);
+    expect(want).toHaveLength(11);
     for (const w of want) expect(open.find((x) => x.operationId === w.operationId), String(w.operationId)).toEqual(w);
     const ids = open.map((x) => String(x.operationId));
     expect(ids).toEqual([...ids].sort());
