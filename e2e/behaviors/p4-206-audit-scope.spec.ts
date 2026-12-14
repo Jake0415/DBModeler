@@ -4,12 +4,20 @@
 // - 감리 범위 비교(R-12 · R-15 · BH-audit-003): 같은 자료를 tda(전체)와 taud(감리 · 담당 ERP)로 열어 범위 밖(반려 · 진행 중 문서 · 계정 기록 · DA 내보내기 = 기관 관리)이
 //   감리 화면 · API에 정말 없는지, 범위 안(완료 문서 · 공표 · 영구 삭제 · 감리 자신의 내보내기)은 보이는지 본다.
 // - 빈 상태 017(기록 0건) · 019(기간 안 0건)는 실제 DB에서 만들 수 없다(로그인만 해도 기록이 생기고 모두 최근) — 목록 응답만 page.route로 바꿔 화면 갈래를 본다.
+// - 담당 밖 시스템의 승인 완료 기록(TP4206-02 · T-P4-201 §2): ERP 영역 모델을 확정 신청 → 승인 완료(시스템 = ERP인 결재 문서)로 만들고,
+//   담당이 다른 시스템(QZM)뿐인 감리 계정을 등록 API로 만든다 — DA · 감리 ERP(taud)에는 보이고 감리 QZM에게는 화면 · 목록 API · CSV 모두 없다.
+//   모델 내용은 tmod 세션의 공동 편집(collab WS) 쓰기 — collab은 준비 동안만 띄운다.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { Locator, Page } from '@playwright/test';
+import type { APIRequestContext, Browser, Locator, Page } from '@playwright/test';
+import type * as Y from 'yjs';
+import { addEntity, addRelation, addView, transactAtomic, type AttrInput } from '../../packages/model-doc/src/index';
 import { test } from '../fixtures/account-auth';
 import { acct, apiLogin, expect, makeSystem, ok, requestDict, search, toastWith, type Doc } from '../fixtures/p3cov-data';
+import { apiLoginAs } from '../fixtures/p4-307-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { CollabClient, sidOf, stopCollab, waitUntil } from '../scenarios/collab-server';
+import { collabEnvProblem, startFixedCollab, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
@@ -20,11 +28,115 @@ const base = () => test.info().project.use.baseURL!;
 const M = '이공육';
 const W = { done: { name: `${M}가`, abbr: 'QZUA' }, gone: { name: `${M}나`, abbr: 'QZUB' }, rej: { name: `${M}다`, abbr: 'QZUC' }, wait: { name: `${M}라`, abbr: 'QZUD' } };
 const ODD = `<i>반려</i> & "인용" '홑'`;
-const S = { done: '', gone: '', rej: '', wait: '', goneId: '', round: 0 };
+// BH-audit-021 — 필드마다 다른 기호 글(문서 제목 · 공표 사유 · 영구 삭제 사유). 화면이 요소로 바꾸면 그 태그(b · u · s)가 표에 생긴다
+const ODD_TITLE = `${M} 반려 <b>제목</b> & "쌍" '홑'`;
+const ODD_PUB = `${M} 공표 <u>사유</u> & "쌍" '홑'`;
+const ODD_PURGE = `${M} 정리 <s>사유</s> & "쌍" '홑'`;
+const S = { done: '', gone: '', rej: '', wait: '', goneId: '', round: 0, model: '' };
+/** 담당이 QZM뿐인 감리(등록 API로 만든 시험 전용 계정) · ERP 모델 확정 문서 제목 */
+const AUD2 = 'qzaud206';
+const OTHER = { code: 'QZM', name: '이공육다른시스템' };
+const MODEL_TITLE = `${M} 모델 확정`;
+const RUN = randomUUID().slice(0, 6).toUpperCase();
 
-test.beforeAll(async () => {
-  test.setTimeout(300_000);
+/** 확정 신청할 수 있는 엔터티 둘 + 관계(model-erd-export.spec.ts model과 같은 꼴) */
+function model(d: Y.Doc): void {
+  const k = 'QZ';
+  const A = (id: string, name: string, phys: string, o: Partial<AttrInput> = {}): AttrInput => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: false, nn: false, dom: null, desc: `${name}을 나타낸다`, s: 'ex', exReason: '감사 범위 시험 — 표준 예외', ...o });
+  const p = `e-${k}p-${RUN}`, c = `e-${k}c-${RUN}`;
+  addEntity(d, { id: p, name: `${k}부모`, phys: `${k}_PRNT`, desc: `${k} 부모 정보를 관리한다`, attrs: [A(`a-${k}p1`, `${k}부모번호`, `${k}_PRNT_NO`, { pk: true, nn: true })] });
+  addEntity(d, { id: c, name: `${k}자식`, phys: `${k}_CHLD`, desc: `${k} 자식 정보를 관리한다`, attrs: [A(`a-${k}c1`, `${k}자식번호`, `${k}_CHLD_NO`, { pk: true, nn: true }), A(`a-${k}c2`, `${k}부모번호`, `${k}_PRNT_NO`, { nn: true })] });
+  addView(d, { id: 'all', name: '전체', pos: [{ entity: p, x: 60, y: 60 }, { entity: c, x: 400, y: 300 }] });
+  addRelation(d, { id: `r-${k}-${RUN}`, from: p, to: c, kind: 'nonid', name: '가지다', card: '0n', opt: 'must', fk: [{ child: `a-${k}c2`, parent: `a-${k}p1` }] });
+}
+async function editVer(req: APIRequestContext, areaId: string): Promise<{ ver: number; rev: number }> {
+  const r = await ok<{ items: Array<{ ver: number; state: string; rev: number }> }>(await req.get(`/api/v1/areas/${areaId}/versions`), '버전 목록');
+  return r.items.find((x) => x.state === 'edit')!;
+}
+/** ERP 영역 하나에 모델을 쓰고(collab) 확정 신청 → 결재선 끝까지 승인(done). 반환 = 결재 문서 번호 */
+async function confirmedModel(browser: Browser): Promise<string> {
+  const problem = collabEnvProblem();
+  if (problem) throw new Error(problem);
+  const collab = await startFixedCollab();
+  const adm = await apiLogin(base(), 'tadm');
+  const ctx = await browser.newContext({ baseURL: base() });
+  try {
+    const ar = await adm.post('/api/v1/systems/ERP/areas', { headers: { 'idempotency-key': randomUUID() }, data: { name: `${M} 영역 ${RUN}` } });
+    if (ar.status() !== 201) throw new Error(`영역 만들기 실패 ${ar.status()} ${await ar.text()}`);
+    const areaId = ((await ar.json()) as { id: string }).id;
+    const lg = await ctx.request.post('/api/v1/auth/login', { data: { id: 'tmod', password: testPassword() } });
+    if (lg.status() !== 200) throw new Error(`tmod 로그인 실패 ${lg.status()}`);
+    const { ver } = await editVer(ctx.request, areaId);
+    const ws = await CollabClient.open({ url: collab.url, name: `model:${areaId}:${ver}`, sid: await sidOf(ctx) });
+    try {
+      const before = ws.acked;
+      transactAtomic(ws.doc, model);
+      await waitUntil(() => ws.acked > before || ws.of('reject').length > 0, 20_000, '공동 편집 저장 ACK');
+      if (ws.of('reject').length) throw new Error(`공동 편집 쓰기 거부 ${ws.of('reject').map((x) => x.reason).join(',')}`);
+    } finally {
+      ws.destroy();
+    }
+    const post = async (seq: number) => {
+      const v = await editVer(ctx.request, areaId);
+      return ctx.request.post(`/api/v1/areas/${areaId}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID(), origin: base() }, data: { expectedRev: v.rev, expectedSeq: seq, title: MODEL_TITLE, why: `${M} 확정` } });
+    };
+    let r = await post(0);
+    if (r.status() === 409) {
+      const b = (await r.json()) as { detail?: { frozenSeq?: number } };
+      if (typeof b.detail?.frozenSeq === 'number') r = await post(b.detail.frozenSeq);
+    }
+    if (r.status() !== 201) throw new Error(`확정 신청 실패 ${r.status()} ${await r.text()}`);
+    const { docId } = (await r.json()) as { docId: string };
+    for (let i = 0; i < 5; i++) {
+      const dd = await ok<{ rev: number; step: string; line: { systemCode: string | null } }>(await ctx.request.get(`/api/v1/approvals/${docId}`), '결재 문서');
+      if (dd.line.systemCode !== 'ERP') throw new Error(`모델 결재 문서의 시스템이 ERP가 아님(${dd.line.systemCode})`);
+      if (dd.step === 'done') return docId;
+      const who = await apiLogin(base(), dd.step === 'da' ? 'tda' : dd.step === 'biz' ? 'tbiz' : 'town');
+      try {
+        await ok(await who.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(dd.rev) }, data: { why: `${M} 승인` } }), `승인(${dd.step})`);
+      } finally {
+        await who.dispose();
+      }
+    }
+    throw new Error('모델 결재가 끝나지 않음');
+  } finally {
+    await ctx.close();
+    await adm.dispose();
+    await stopCollab(collab);
+  }
+}
+/** 담당 QZM뿐인 외부 감리(kind aud — 조회 범위 기본 = 담당 시스템, taud와 같은 꼴)를 등록 API로 만든다 → 기관 담당자(town) 확인 → 임시 비밀번호를 시험 비밀번호로 */
+async function makeAuditor(adm: APIRequestContext): Promise<void> {
+  const until = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
+  const r = await adm.post('/api/v1/users', {
+    headers: { 'idempotency-key': randomUUID() },
+    data: { id: AUD2, name: '이공육 감리', company: '감리 법인', org: '감리팀', phone: '02-555-0206', mail: `${AUD2}@example.com`, kind: 'aud', until, roles: ['auditor'], systems: [OTHER.code] },
+  });
+  if (![200, 201].includes(r.status())) throw new Error(`감리 등록 실패 ${r.status()} ${await r.text()}`);
+  const made = (await r.json()) as { tempPassword: string; adminRequest: { id: string } | null };
+  if (made.adminRequest) {
+    const c = await apiLogin(base(), 'town');
+    try {
+      const l = await ok<{ items: Array<{ id: string; rev: number }> }>(await c.get('/api/v1/admin-requests?status=all&limit=200'), '확인 요청 목록');
+      const x = l.items.find((y) => y.id === made.adminRequest!.id);
+      if (!x) throw new Error('감리 등록 확인 요청 없음');
+      await ok(await c.post(`/api/v1/admin-requests/${x.id}/confirm`, { headers: { 'If-Match': String(x.rev) } }), '감리 등록 확인');
+    } finally {
+      await c.dispose();
+    }
+  }
+  const first = await apiLoginAs(base(), AUD2, made.tempPassword);
+  try {
+    await ok(await first.post('/api/v1/auth/password', { data: { current: made.tempPassword, next: testPassword() } }), '감리 비밀번호 바꾸기');
+  } finally {
+    await first.dispose();
+  }
+}
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(420_000);
   await makeSystem(base(), 'ERP', '통합ERP');
+  await makeSystem(base(), OTHER.code, OTHER.name);
   // 범위 안: 승인 완료(done) 문서 둘(추가 · 삭제 보관)
   S.done = (await requestDict(base(), `${M} 완료`, [{ key: 'a', kind: 'word', op: 'add', name: W.done.name, abbr: W.done.abbr }, { key: 'b', kind: 'word', op: 'add', name: W.gone.name, abbr: W.gone.abbr }])).id;
   const g = (await search(base(), W.gone.name, '&src=org')).find((x) => x.name === W.gone.name);
@@ -35,15 +147,15 @@ test.beforeAll(async () => {
     // 영구 삭제(삭제 보관 · 참조 없음)
     const h = (await search(base(), W.gone.name, '&src=org')).find((x) => x.name === W.gone.name) ?? g;
     S.goneId = h.id;
-    const pr = await da.post(`/api/v1/dictionary/word/${h.id}/purge`, { headers: { 'If-Match': String(h.ver), 'Idempotency-Key': randomUUID() }, data: { confirmName: W.gone.name, why: `${M} 정리` } });
+    const pr = await da.post(`/api/v1/dictionary/word/${h.id}/purge`, { headers: { 'If-Match': String(h.ver), 'Idempotency-Key': randomUUID() }, data: { confirmName: W.gone.name, why: ODD_PURGE } });
     if (!pr.ok()) throw new Error(`영구 삭제 실패 ${pr.status()} ${await pr.text()}`);
     // 사전 공표
     const st = await ok<{ round: number; pending: { targetHash: string } }>(await da.get('/api/v1/publication-state'), '공표 상태');
-    const pb = await da.post('/api/v1/publications', { headers: { 'If-Match': String(st.round), 'Idempotency-Key': randomUUID() }, data: { why: `${M} 공표`, targetHash: st.pending.targetHash } });
+    const pb = await da.post('/api/v1/publications', { headers: { 'If-Match': String(st.round), 'Idempotency-Key': randomUUID() }, data: { why: ODD_PUB, targetHash: st.pending.targetHash } });
     if (!pb.ok()) throw new Error(`공표 실패 ${pb.status()} ${await pb.text()}`);
     S.round = st.round + 1;
     // 범위 밖: DA 반려 문서 · 진행 중 문서
-    const rej = await requestDict(base(), `${M} 반려`, [{ key: 'c', kind: 'word', op: 'add', name: W.rej.name, abbr: W.rej.abbr }], 'none');
+    const rej = await requestDict(base(), ODD_TITLE, [{ key: 'c', kind: 'word', op: 'add', name: W.rej.name, abbr: W.rej.abbr }], 'none');
     S.rej = rej.id;
     await ok<Doc>(await da.post(`/api/v1/approvals/${rej.id}/reject`, { headers: { 'If-Match': String(rej.rev) }, data: { why: ODD } }), '반려');
     S.wait = (await requestDict(base(), `${M} 진행`, [{ key: 'w', kind: 'word', op: 'add', name: W.wait.name, abbr: W.wait.abbr }], 'none')).id;
@@ -52,6 +164,14 @@ test.beforeAll(async () => {
     if (!ex.ok()) throw new Error(`DA 내보내기 실패 ${ex.status()}`);
   } finally {
     await da.dispose();
+  }
+  // 담당 밖 시스템의 승인 완료 기록 — ERP 모델 확정(done), 그리고 담당 QZM뿐인 감리(높은 역할 → 기관 담당자 확인)
+  S.model = await confirmedModel(browser);
+  const adm = await apiLogin(base(), 'tadm');
+  try {
+    await makeAuditor(adm);
+  } finally {
+    await adm.dispose();
   }
 });
 
@@ -70,6 +190,17 @@ const cell = (r: Locator, n: number) => r.locator(`td:nth-child(${n})`);
 const withText = (p: Page, t: string | RegExp) => rows(p).filter({ hasText: t });
 const xl = (p: Page) => p.locator('#axl');
 const loaded = async (p: Page) => expect(xl(p)).toHaveText(/^내려받기 \(\d+건\)$/);
+/** 표 끝 감시 행까지 내려 이어 받기(L-7)를 끝낸다 — 첫 페이지 50건 밖의 옛 행(시드 · 처음 자료)까지 본다. 보이는 행 = 건수 줄의 거른 수 */
+const loadAll = async (p: Page) => {
+  await loaded(p);
+  const total = Number(/\((\d+)건\)/.exec(await xl(p).innerText())![1]);
+  for (let i = 0; i < 20 && (await rows(p).count()) < total; i++) {
+    const n = await rows(p).count();
+    await p.locator('#ab tr[aria-hidden="true"]').last().scrollIntoViewIfNeeded();
+    await expect.poll(() => rows(p).count()).toBeGreaterThan(n);
+  }
+  await expect(rows(p)).toHaveCount(total);
+};
 const params = (p: Page) => new URL(p.url()).searchParams;
 const ALLOWED = /^(내려받기|.*공표|.*사전 반영|영구 삭제)/;
 
@@ -102,7 +233,7 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
 
   test('[BH-audit-004][BH-audit-005][BH-audit-007] tda 표 — 7칸 · 최근 순, 결재 이력 = 문서 번호 링크 + 제목 · 반려 빨강, 계정 기록(로그인 · 시험 계정 재생성)도 한 표에', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/audit');
-    await loaded(page);
+    await loadAll(page);
     await expect(main(page).locator('thead th')).toHaveText(['일시', '사용자', '종류', '대상', '내용 (전 → 후)', '사유', 'IP']);
     const ats = await rows(page).locator('td:first-child').allInnerTexts();
     expect(ats.length).toBeGreaterThan(3);
@@ -116,6 +247,7 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     const link = cell(done.first(), 4).getByRole('link', { name: S.done, exact: true });
     await expect(link).toHaveAttribute('href', `/approvals?doc=${S.done}`);
     await expect(link).toHaveClass(/mono/);
+    // F-1450(높음 · T-P4-APL BE): 완료 결재 마지막 이력의 ‘ — 확정본 · 사전 반영’ 꼬리(목업 57줄)는 목록에 문서 단계 · 종류가 없어 아직 없다 — 꼬리가 생기면 정확 문자열로 바꾼다
     await expect(cell(done.first(), 5)).toHaveText(`${M} 완료`);
     // 반려 행 — 빨강 배지
     const rej = withText(page, S.rej).filter({ has: page.locator('.badge.b-danger') });
@@ -134,7 +266,7 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(a).toHaveAttribute('href', `/dict-history?pub=${S.round}#pub-${S.round}`);
     await expect(a).toHaveAttribute('title', `변경 내역에서 제정 ${S.round}차 보기`);
     await expect(cell(pub, 5)).toHaveText('기관 사전 제정차수 +1');
-    await expect(cell(pub, 6)).toHaveText(`${M} 공표`);
+    await expect(cell(pub, 6)).toHaveText(ODD_PUB);
   });
 
   test('[BH-audit-008] 영구 삭제 행 — 빨강 ‘영구 삭제’, 대상 ‘ID 이름’(ID 고정폭), 사유', async ({ page, accountAuth }) => {
@@ -146,26 +278,27 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(cell(r, 3).locator('.badge')).toHaveClass(/b-danger/);
     await expect(cell(r, 4)).toHaveText(`${S.goneId} ${W.gone.name}`);
     await expect(cell(r, 4).locator('.mono')).toHaveText(S.goneId);
-    await expect(cell(r, 6)).toHaveText(`${M} 정리`);
+    await expect(cell(r, 6)).toHaveText(ODD_PURGE);
   });
 
   test('[BH-audit-003][R-12][R-15] 감리(taud) 범위 안 · 밖 비교 — tda에 보이는 반려 · 진행 중 문서 · 계정 기록 · DA 내보내기가 감리에게는 없다', async ({ page, accountAuth }) => {
     // 전체 범위(tda)에는 모두 있다
     await open(page, accountAuth, 'tda', '/audit');
-    await loaded(page);
+    await loadAll(page);
     for (const t of [S.done, S.rej, S.wait, '로그인', '시험 계정 재생성']) expect(await withText(page, t).count(), `tda ${t}`).toBeGreaterThan(0);
     await expect(withText(page, '내려받기 — 감사 로그').filter({ hasText: '시험 DA' })).not.toHaveCount(0);
 
     // 감리 — 띠(시스템 이름) · 범위 밖 없음 · 범위 안 있음
     await open(page, accountAuth, 'taud', '/audit');
-    await loaded(page);
+    await loadAll(page);
     await expect(main(page).locator('.banner.info')).toHaveText('감리 보기 — 조회 범위(통합ERP)의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.');
     for (const t of [S.rej, S.wait, '로그인', '시험 계정 재생성', '내려받기 — 감사 로그']) await expect(withText(page, t), `taud 범위 밖 ${t}`).toHaveCount(0);
     expect(await withText(page, S.done).count()).toBeGreaterThanOrEqual(2);
     await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(1);
     await expect(withText(page, W.gone.name).filter({ hasText: '영구 삭제' })).toHaveCount(1);
     // 감리에게 보이는 행 = 완료 문서의 결재 이력이거나 내려받기 · 공표 · 사전 반영 · 영구 삭제
-    const doneIds = [S.done, S.gone];
+    // 담당 안(ERP) 완료 문서 — 표준사전 신청 둘 + ERP 모델 확정
+    const doneIds = [S.done, S.gone, S.model];
     const n = await rows(page).count();
     expect(n).toBeGreaterThan(0);
     for (let i = 0; i < n; i++) {
@@ -193,6 +326,67 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     } finally {
       await aud.dispose();
       await all.dispose();
+    }
+  });
+
+  test('[BH-audit-003][R-12][R-15][TP4206-02] 담당 밖 시스템의 승인 완료 기록 — DA · 감리(ERP)에게 보이고, 감리(QZM)에게는 화면 · 목록 API · CSV 모두 없다', async ({ page, accountAuth }) => {
+    // 전체 범위(tda) — ERP 모델 확정 문서의 결재 이력(신청 · 승인)이 있고, 내용 = 문서 제목
+    await open(page, accountAuth, 'tda', `/audit?q=${S.model}`);
+    await loaded(page);
+    const all = rows(page);
+    expect(await all.count()).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < (await all.count()); i++) {
+      await expect(cell(all.nth(i), 4)).toHaveText(S.model);
+      await expect(cell(all.nth(i), 5)).toHaveText(MODEL_TITLE);
+    }
+    const daCount = await all.count();
+    // 감리 ERP(taud) — 담당 안 완료 문서라 같은 행이 보인다(대조군)
+    await open(page, accountAuth, 'taud', `/audit?q=${S.model}`);
+    await loaded(page);
+    await expect(rows(page)).toHaveCount(daCount);
+    // 감리 QZM — 띠는 담당 시스템 이름, 같은 검색은 빈 결과, 기본 목록에도 그 문서 행이 없다
+    await page.context().clearCookies();
+    await accountAuth.login({ ...acct('taud'), id: AUD2 });
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+    await page.goto(`/audit?q=${S.model}&per=0`);
+    await expect(main(page).locator('.banner.info')).toContainText(`감리 보기 — 조회 범위(${OTHER.name})`);
+    await expect(main(page).getByText('필터에 맞는 기록이 없습니다')).toBeVisible();
+    await expect(withText(page, S.model)).toHaveCount(0);
+    await page.goto('/audit?per=0');
+    await loadAll(page);
+    await expect(withText(page, S.model)).toHaveCount(0);
+    await expect(withText(page, MODEL_TITLE)).toHaveCount(0);
+    // 감리 QZM의 CSV — 그 문서가 없다(첫 줄 = 감리 범위 QZM)
+    const dl = page.waitForEvent('download');
+    await xl(page).click();
+    const text = readFileSync((await (await dl).path())!, 'utf8').replace(/^﻿/, '');
+    expect(text.split('\r\n')[0]).toBe(`필터: 전체 기간 · 감리 범위(${OTHER.code} · 승인 완료 문서)`);
+    expect(text).not.toContain(S.model);
+    expect(text).not.toContain(MODEL_TITLE);
+
+    // 목록 API · 내보내기 API — DA는 걸리고 감리 QZM은 0건 · 파일에 없음
+    const aud = await apiLogin(base(), AUD2);
+    const da = await apiLogin(base(), 'tda');
+    try {
+      const a = await ok<{ counts: { matched: number }; items: unknown[]; scope: unknown }>(await aud.get(`/api/v1/audit/events?period=all&q=${S.model}`), '감리 QZM 목록');
+      const b = await ok<{ counts: { matched: number } }>(await da.get(`/api/v1/audit/events?period=all&q=${S.model}`), 'DA 목록');
+      expect(a.scope).toEqual({ kind: 'auditor', systems: [OTHER.code] });
+      expect(a.counts.matched).toBe(0);
+      expect(a.items).toEqual([]);
+      expect(b.counts.matched).toBe(daCount);
+      const fa = await aud.get(`/api/v1/audit/events/export?period=all&q=${S.model}`);
+      const fd = await da.get(`/api/v1/audit/events/export?period=all&q=${S.model}`);
+      expect(fa.status()).toBe(200);
+      expect(fd.status()).toBe(200);
+      // 파일 = 첫 줄(필터 — 검색어가 적힌다) · 머리 줄 · 기록 줄. 감리 QZM은 기록 줄 0, DA는 문서 기록 줄이 화면 행 수만큼
+      const body = async (x: typeof fa) => (await x.text()).replace(/^﻿/, '').trim().split('\r\n').slice(2);
+      expect(await body(fa)).toEqual([]);
+      // DA 파일에는 감리 QZM의 내려받기 기록(사유에 검색어)도 걸린다 — 문서 기록 줄(대상 ‘제목(문서 번호)’)만 센다
+      const dRows = (await body(fd)).filter((l) => l.includes(`${MODEL_TITLE}(${S.model})`));
+      expect(dRows).toHaveLength(daCount);
+    } finally {
+      await aud.dispose();
+      await da.dispose();
     }
   });
 
@@ -284,17 +478,59 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(more).toHaveValue('');
     // 기간 — 365 · 0은 주소에, 30은 생략
     const per = main(page).getByRole('combobox', { name: '기간' });
-    await per.selectOption('365');
-    await expect.poll(() => params(page).get('per')).toBe('365');
-    await expect(head(page)).toContainText('최근 1년');
-    await per.selectOption('30');
-    await expect(page).not.toHaveURL(/[?&]per=/);
-    // 주소로 열기
+    // 기간을 바꾼 뒤 실제 행(BH-audit-014 · D-094 §6): 건수 = 서버가 그 기간으로 센 수, 보이는 행의 일시는 모두 그 기간 안, 범위 안 자료(완료 문서)는 남는다.
+    // 기간 밖(30일 · 1년보다 오래된) 기록은 API로 만들 수 없다(감사 행 일시 = 서버 지금) — 빠지는 쪽은 모든 행의 일시 하한으로 본다.
+    const da = await apiLogin(base(), 'tda');
+    const dayStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const inWindow = async (days: number, matched: number) => {
+      await expect(xl(page)).toHaveText(`내려받기 (${matched}건)`);
+      await loadAll(page);
+      const from = dayStr(new Date(Date.now() - days * 86_400_000));
+      const ats = await rows(page).locator('td:first-child').allInnerTexts();
+      // 끝까지 이어 받은 행 = 서버가 그 기간으로 센 수
+      expect(ats.length).toBe(matched);
+      for (const a of ats) expect(a.slice(0, 10) >= from, `${a} ≥ ${from}`).toBe(true);
+      expect(await withText(page, S.done).count()).toBeGreaterThanOrEqual(2);
+    };
+    try {
+      const count = async (period: string) => (await ok<{ counts: { matched: number } }>(await da.get(`/api/v1/audit/events?period=${period}`), `기간 ${period}`)).counts.matched;
+      await per.selectOption('365');
+      await expect.poll(() => params(page).get('per')).toBe('365');
+      await expect(head(page)).toContainText('최근 1년');
+      await inWindow(365, await count('365'));
+      await per.selectOption('30');
+      await expect(page).not.toHaveURL(/[?&]per=/);
+      await expect(head(page)).toContainText('최근 30일');
+      await inWindow(30, await count('30'));
+    } finally {
+      await da.dispose();
+    }
+    // 주소로 열기(BH-audit-016) — 목업 상태 f=self&per=0&q: 자기 승인 기록이 없는 자료라 서버도 0건 → 필터 빈 결과
+    const qbox = main(page).getByRole('textbox', { name: '사용자, 대상, 내용, 사유 찾기' });
     await page.goto(`/audit?f=self&per=0&q=${encodeURIComponent(M)}`);
     await expect(chip('자기 승인')).toHaveAttribute('aria-pressed', 'true');
     await expect(per).toHaveValue('0');
-    await expect(main(page).getByRole('textbox', { name: '사용자, 대상, 내용, 사유 찾기' })).toHaveValue(M);
+    await expect(qbox).toHaveValue(M);
     await expect(head(page)).toContainText('전체 기간');
+    await expect(page.locator('#ab tr.er.none')).toContainText('필터에 맞는 기록이 없습니다');
+    await expect(rows(page)).toHaveCount(0);
+    // 주소로 열기 — 실제 행: 영구 삭제 · 전체 기간 · 검색 M → 영구 삭제 행 하나만 들어오고, M이 든 완료 문서 · 공표 행은 빠진다
+    await page.goto(`/audit?f=purge&per=0&q=${encodeURIComponent(M)}`);
+    await expect(chip('영구 삭제')).toHaveAttribute('aria-pressed', 'true');
+    await expect(qbox).toHaveValue(M);
+    await loaded(page);
+    await expect(rows(page)).toHaveCount(1);
+    await expect(cell(rows(page).first(), 4)).toHaveText(`${S.goneId} ${W.gone.name}`);
+    await expect(withText(page, S.done)).toHaveCount(0);
+    await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(0);
+    // 사전 반영 · 1년 · 검색 M → 공표 행은 들어오고, 영구 삭제 · 결재 행은 빠진다
+    await page.goto(`/audit?f=dict&per=365&q=${encodeURIComponent(M)}`);
+    await expect(more).toHaveValue('dict');
+    await expect(per).toHaveValue('365');
+    await loaded(page);
+    await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(1);
+    await expect(withText(page, W.gone.name)).toHaveCount(0);
+    await expect(rows(page).filter({ has: page.locator('a[href^="/approvals?doc="]') })).toHaveCount(0);
   });
 
   test('[BH-audit-012] 칩 ‘결재’ = 결재 문서의 처리 이력(신청 · 승인 · 반려 — 목업 56줄 f=appr)', async ({ page, accountAuth }) => {
@@ -331,12 +567,38 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(rows(page).first()).toBeVisible();
   });
 
-  test('[BH-audit-021][FC-07] 사유 · 이름의 기호(< > & 따옴표)는 글자 그대로 — 요소로 바뀌지 않는다', async ({ page, accountAuth }) => {
+  test('[BH-audit-021][FC-07] 문서 제목 · 반려 사유 · 공표 사유 · 영구 삭제 항목 · 사유의 기호(< > & 따옴표)는 필드마다 글자 그대로 — 요소로 바뀌지 않는다', async ({ page, accountAuth }) => {
+    const noTags = async () => {
+      for (const t of ['i', 'b', 'u', 's']) await expect(page.locator(`#ab ${t}`), `<${t}> 요소`).toHaveCount(0);
+    };
+    // 결재 이력 — 신청 행 · 반려 행 모두 내용 = 문서 제목 원문, 반려 행 사유 = 반려 사유 원문, 대상 = 문서 번호 링크
     await open(page, accountAuth, 'tda', `/audit?q=${S.rej}`);
     await loaded(page);
-    const r = withText(page, ODD);
+    const doc = rows(page);
+    expect(await doc.count()).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < (await doc.count()); i++) {
+      await expect(cell(doc.nth(i), 4)).toHaveText(S.rej);
+      await expect(cell(doc.nth(i), 5)).toHaveText(ODD_TITLE);
+    }
+    const r = withText(page, ODD).filter({ has: page.locator('.badge.b-danger') });
     await expect(r).toHaveCount(1);
+    await expect(cell(r, 5)).toHaveText(ODD_TITLE);
     await expect(cell(r, 6)).toHaveText(ODD);
-    await expect(page.locator('#ab i')).toHaveCount(0);
+    await noTags();
+    // 공표 — 사유 원문(대상 · 내용은 화면이 만든 링크 · 글)
+    await page.goto('/audit?f=dict');
+    await loaded(page);
+    const pub = withText(page, `제정 ${S.round}차 공표`);
+    await expect(pub).toHaveCount(1);
+    await expect(cell(pub, 6)).toHaveText(ODD_PUB);
+    await noTags();
+    // 영구 삭제 — 항목 ‘ID 이름’ · 사유 원문
+    await page.goto('/audit?f=purge');
+    await loaded(page);
+    const pg = withText(page, W.gone.name);
+    await expect(pg).toHaveCount(1);
+    await expect(cell(pg, 4)).toHaveText(`${S.goneId} ${W.gone.name}`);
+    await expect(cell(pg, 6)).toHaveText(ODD_PURGE);
+    await noTags();
   });
 });

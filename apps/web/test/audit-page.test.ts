@@ -17,7 +17,7 @@ const ok = (p: AuditEventPage) => ({ status: 200, body: p });
 
 /** 인증 가짜 서버 + 감사 목록 — answer가 질의(URLSearchParams)마다 응답을 정한다 */
 type FileReply = Response | { status: number; body?: unknown };
-function server(me: Me, answer: (q: URLSearchParams) => Reply = () => ok(page([item()])), o: { file?: () => FileReply; systems?: Array<{ code: string; name: string }> } = {}) {
+function server(me: Me, answer: (q: URLSearchParams) => Reply = () => ok(page([item()])), o: { file?: () => FileReply | Promise<FileReply>; systems?: Array<{ code: string; name: string }> } = {}) {
   const auth = fakeAuth(me);
   const audit: URLSearchParams[] = [];
   const files: URLSearchParams[] = [];
@@ -647,6 +647,79 @@ describe('T-P4-206 — [내려받기 (N건)] · 내보내기 범위 표기 · �
     renderApp('/audit', server(meOf('tda'), undefined, { file: () => ({ status: 403, body: { code: 'FORBIDDEN', message: '감사 로그를 볼 권한이 없습니다' } }) }).responder);
     fireEvent.click(await screen.findByRole('button', { name: '내려받기 (1건)' }));
     expect((await screen.findByRole('alert')).textContent).toContain('감사 로그를 볼 권한이 없습니다');
+    expect(urls).not.toHaveBeenCalled();
+  });
+
+  /** 내려받기 응답을 release까지 늦춘다 — 받는 동안 계정 · 범위 · 조건이 바뀌는 경우 */
+  const lateFile = () => {
+    let release: () => void = () => {};
+    let signal: AbortSignal | null | undefined;
+    const file = () =>
+      new Promise<FileReply>((r) => {
+        release = () => r(new Response('csv', { status: 200, headers: { 'content-type': 'text/csv', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent('감사로그_최근30일_1건.csv')}` } }));
+      });
+    return { file, release: () => act(async () => release()), signal: () => signal, keep: (s: AbortSignal | null | undefined) => (signal = s) };
+  };
+  const doneText = /엑셀로 내려받았습니다/;
+
+  it('[TP4206-01][R-15][R-12] 전체 권한으로 요청한 CSV가 감리 계정으로 바뀐 뒤 도착하면 저장하지 않는다 — 요청은 취소', async () => {
+    const urls = stubSave();
+    const late = lateFile();
+    const s = server(meOf('tda'), () => (s.auth.state.me?.id === meOf('taud').id ? ok({ ...page([item({ id: 'n', act: '감리 행' })]), scope: { kind: 'auditor', systems: ['ERP'] } }) : ok(page([item()]))), { file: late.file });
+    const responder: Responder = (url, init) => {
+      if (url.includes('/audit/events/export')) late.keep(init.signal);
+      return s.responder(url, init);
+    };
+    const app = renderApp('/audit', responder);
+    fireEvent.click(await screen.findByRole('button', { name: '내려받기 (1건)' }));
+    await waitFor(() => expect(s.files).toHaveLength(1));
+    s.auth.state.me = meOf('taud');
+    await act(() => app.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY }));
+    await screen.findByText('감리 행');
+    expect(late.signal()?.aborted).toBe(true);
+    await late.release();
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(urls).not.toHaveBeenCalled();
+    expect(screen.queryByText(doneText)).toBeNull();
+    // 새 계정 범위로 다시 누를 수 있다
+    expect((screen.getByRole('button', { name: '내려받기 (1건)' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('[TP4206-01][R-12] 받는 동안 조건(종류)이 바뀌면 늦은 응답은 저장 전에 버린다 — 요청은 취소', async () => {
+    const urls = stubSave();
+    const late = lateFile();
+    const s = server(meOf('tda'), undefined, { file: late.file });
+    const responder: Responder = (url, init) => {
+      if (url.includes('/audit/events/export')) late.keep(init.signal);
+      return s.responder(url, init);
+    };
+    renderApp('/audit', responder);
+    fireEvent.click(await screen.findByRole('button', { name: '내려받기 (1건)' }));
+    await waitFor(() => expect(s.files).toHaveLength(1));
+    fireEvent.click(chip('역할·권한'));
+    await waitFor(() => expect(last(s.audit).kind).toBe('role'));
+    expect(late.signal()?.aborted).toBe(true);
+    await late.release();
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(urls).not.toHaveBeenCalled();
+    expect(screen.queryByText(doneText)).toBeNull();
+  });
+
+  it('[TP4206-01][R-15] 받는 동안 화면을 떠나면 요청을 취소하고 늦은 응답은 저장하지 않는다', async () => {
+    const urls = stubSave();
+    const late = lateFile();
+    const s = server(meOf('tda'), undefined, { file: late.file });
+    const responder: Responder = (url, init) => {
+      if (url.includes('/audit/events/export')) late.keep(init.signal);
+      return s.responder(url, init);
+    };
+    renderApp('/audit', responder);
+    fireEvent.click(await screen.findByRole('button', { name: '내려받기 (1건)' }));
+    await waitFor(() => expect(s.files).toHaveLength(1));
+    cleanup();
+    expect(late.signal()?.aborted).toBe(true);
+    await late.release();
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
     expect(urls).not.toHaveBeenCalled();
   });
 

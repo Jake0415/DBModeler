@@ -145,6 +145,22 @@ export function AuditPage() {
   const toast = useToast();
   const downloading = useRef(false);
   const [busy, setBusy] = useState(false);
+  // 내려받기 키 — 누구(계정 · 범위 · 시스템) + 서버 범위 + 내보내기 조건. 바뀌거나 떠나면 진행 중 요청을 취소한다(TP4206-01)
+  const fileKey = [who, viewScope?.kind ?? '', viewScope?.systems?.join(',') ?? '', new URLSearchParams(exportQuery(filters)).toString()].join('|');
+  const fileKeyRef = useRef(fileKey);
+  fileKeyRef.current = fileKey;
+  const fileReq = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      const ctl = fileReq.current;
+      if (!ctl) return;
+      ctl.abort();
+      fileReq.current = null;
+      downloading.current = false;
+      setBusy(false);
+    },
+    [fileKey],
+  );
   const rows = useMemo(() => (pages ? mergePages(pages).map(toRow) : []), [pages]);
   const refetching = list.isPlaceholderData || (list.isFetching && !list.isFetchingNextPage && !!pages);
   const live = useLiveCount(counts && !refetching ? `${counts.matched}건` : null);
@@ -194,8 +210,14 @@ export function AuditPage() {
     if (downloading.current) return;
     downloading.current = true;
     setBusy(true);
+    const ctl = new AbortController();
+    const asked = fileKey;
+    fileReq.current = ctl;
+    // 받는 동안 계정 · 범위 · 조건이 바뀌었거나 화면을 떠났으면 늦은 응답은 저장 · 알림 없이 버린다(R-12 · R-15)
+    const stale = () => ctl.signal.aborted || fileKeyRef.current !== asked;
     try {
-      const r = await api.request<Blob>('GET', '/api/v1/audit/events/export', { query: exportQuery(filters), responseType: 'blob' });
+      const r = await api.request<Blob>('GET', '/api/v1/audit/events/export', { query: exportQuery(filters), responseType: 'blob', signal: ctl.signal });
+      if (stale()) return;
       if (!r.ok) {
         const to = r.status === 401 ? authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search)) : null;
         if (to) return void nav(to.to, { replace: true, state: to.state });
@@ -206,9 +228,14 @@ export function AuditPage() {
       saveBlob(r.data, name);
       const got = Number(/_(\d+)건\.csv$/.exec(name)?.[1] ?? n);
       toast(exportToast(got, exportFilterText(filters, viewScope)), 'info');
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'AbortError')) throw e;
     } finally {
-      downloading.current = false;
-      setBusy(false);
+      if (fileReq.current === ctl) {
+        fileReq.current = null;
+        downloading.current = false;
+        setBusy(false);
+      }
     }
   };
   const sysName = (c: string) => sysQ.data?.find((s) => s.code === c)?.name;
