@@ -1549,3 +1549,9 @@
 | F-1548 | [TP5007-01] e2e/rbac/p4-bypass.spec.ts:788 — R-26이 취소 요청 전에 저장된 제출 사본을 읽어, 취소가 409를 돌려주면서 실제 작업본을 바꿔도 통과. 거부 뒤 실제 작업본에서 가져온 엔터티 · 속성의 이름 · 물리명 확인(F-1517 마무리) | 중간 | QA | P5 G6 |
 | F-1549 | [TP5201-11 나머지] docs/ux/mockups/assets/dbcat.js:697 — ENUM("a),", "b")처럼 MySQL 큰따옴표 문자열이 든 타입 인수는 아직 거부됨(작은따옴표 · '' 이스케이프는 통과). 큰따옴표 문자열도 건너뛰도록 보완. T-P5-104(DDL 가져오기 FE) · rules 파서도 같은 규칙 | 중간 | UX · 계약 | T-P5-101 전 |
 | F-1550 | [TP5003-06] apps/web/src/pages/excel-import/ExcelImportPage.tsx:685 — ?resume= 조회 중 시작한 올리기가 재시도를 기다릴 때, 조회가 끝나 5단계로 이동해도 파일 · 종류 · 방식이 같으면 추가 POST가 나갈 수 있음. 공통 setCur에서 실제 단계가 바뀔 때 uploadGen을 올림 | 중간 | FE | P5 G6 |
+| F-1551 | [TP5106-09] e2e/behaviors/p5-106-model.spec.ts:145 — BH-model-186 · 315가 195에서 만든 관계를 공유. 시험마다 자기 관계를 준비해 단독 실행 가능하게, 195는 생성된 M:N 선을 직접 단언 | 중간 | QA | P5 G6 |
+| F-1552 | [TP5106-10] e2e/behaviors/p5-106-import-excel.spec.ts:276 — 053 fixme 선택자가 목업의 접근 가능한 이름 ‘… 3행 값 보기’를 못 찾음. 행 이름으로 버튼을 찾고 상세 행의 열 이름 · 값까지 검증(제품 결함 고치는 작업과 함께) | 중간 | QA · FE | 결함 수정 작업 |
+| F-1553 | [TP5106-11] e2e/behaviors/p5-106-import-excel.spec.ts:298 — 064 fixme가 파일명 · 토스트만 확인. 내려받은 파일의 원본 시트 · 검사 결과 열 · 요약 시트를 검사하고 그 파일로 065 재업로드까지(결함 수정 작업과 함께) | 중간 | QA · FE | 결함 수정 작업 |
+| F-1554 | [TP5202-05] packages/api-client/contract/fragments/dbcat.openapi.json:2511 — 미리보기 조회 · 폐기 설명은 잠금 시 409를 약속하지만 x-errors에 DBCAT_WRITE_LOCKED가 없고 폐기에는 권한 회수 403도 빠짐. operation별 동작을 확정해 설명 · 오류 목록 · 응답을 맞추고 단언 | 중간 | 계약 · BE | T-P5-203 |
+| F-1555 | [TP5202-06] packages/domain/src/dbcat.ts:229 — COLUMN_ID=1.5가 미리보기 검증을 통과해 저장 때 정수 칼럼에서 거부될 수 있음. 숫자 필드의 유한성 · 정수 범위를 미리보기에서 검사, 행 번호와 함께 표시 | 중간 | 계약 · BE | T-P5-203 |
+| F-1556 | [TP5202-07] dbcat.openapi.json:1915 — 파일 합계가 정확히 100MB여도 멀티파트 헤더 때문에 Content-Length가 100MB를 넘어 413(03-c1 §3, R-08). 요청 전체 크기 상한과 파일 합계 상한을 구분하고 정확히 100MB 경우 시험 | 중간 | BE | T-P5-203 |
