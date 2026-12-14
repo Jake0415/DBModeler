@@ -107,7 +107,7 @@ window.pageInit = function () {
     const P = w2DictPoints(getChanges(), pub, window.MOCK_TODAY || new Date()), at = v => (P.find(p => p.v === v) || {}).at, lab = v => (P.find(p => p.v === v) || {}).label || v;
     const opt = sel => P.map(p => `<option value="${p.v}"${p.v === sel ? ' selected' : ''}>${ex(p.label)}</option>`).join('');
     const defA = P.some(p => p.v === 'pub' + pub.cha) ? 'pub' + pub.cha : 'start';
-    const D = w2Dlg({ id: 'cmpd', size: 'xwide', title: '기준 시각 비교',
+    const D = w2Dlg({ id: 'cmpd', size: 'xwide', title: '기준 시각 비교', back: 'b-cmp',
       body: `<div class="caption muted u-mb-8">두 시점 사이에 반영된 사전 변경을 항목별로 모읍니다 — 같은 항목이 여러 번 바뀌었으면 A 시점 값 → B 시점 값으로 합칩니다. 공표는 시점으로만 씁니다.</div>
         <div class="field-row"><div class="field"><label for="cmp-a">시점 A (앞)</label><select class="input" id="cmp-a" data-first>${opt(a0 && at(a0) ? a0 : defA)}</select></div><div class="field"><label for="cmp-b">시점 B (뒤)</label><select class="input" id="cmp-b">${opt(b0 && at(b0) ? b0 : 'now')}</select></div></div><div id="cmp-res" aria-live="polite"></div>`,
       foot: '<button class="btn" data-x>닫기</button><button class="btn" id="cmp-xls">비교 결과 내려받기</button>' });

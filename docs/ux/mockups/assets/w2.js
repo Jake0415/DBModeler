@@ -5,13 +5,15 @@
   const hx = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   window.w2hx = hx;
 
-  /* ---- 창 하나: Esc 닫기 · 포커스 가둠 · 닫으면 연 요소로 포커스 ---- */
-  window.w2Dlg = ({ id, title, body, foot, size }) => {
+  /* ---- 창 하나: Esc 닫기 · 포커스 가둠 · 닫으면 연 요소로 포커스 ----
+     back: 연 요소가 없거나(주소로 바로 연 창) 닫히며 사라진 경우(메뉴 항목 · 토스트 버튼)의 복귀 대상 — 요소 또는 id */
+  const shown = x => !!x && x !== document.body && x.isConnected && x.offsetParent !== null && x.getAttribute('aria-hidden') !== 'true';
+  window.w2Dlg = ({ id, title, body, foot, size, back }) => {
     const opener = document.activeElement, ov = document.createElement('div');
     ov.className = 'overlay open'; ov.id = 'mo-' + id; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', id + '-t');
     ov.innerHTML = `<div class="modal${size ? ' ' + size : ''}"><div class="m-head"><h3 id="${id}-t">${title}</h3></div><div class="m-body">${body}<div class="caption u-mt-8" id="${id}-msg" role="status" aria-live="polite"></div></div><div class="m-foot">${foot}</div></div>`;
     document.body.appendChild(ov);
-    const close = () => { ov.remove(); if (opener && opener.isConnected) opener.focus(); };
+    const close = () => { ov.remove(); const bk = typeof back === 'string' ? document.getElementById(back) : back, t = shown(opener) ? opener : shown(bk) ? bk : null; if (t) t.focus(); };
     ov.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Escape') { close(); return; } if (ev.key !== 'Tab') return;
       const L = [...ov.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]')].filter(x => x.offsetParent !== null); if (!L.length) return;
       const i = L.indexOf(document.activeElement); if (ev.shiftKey && i <= 0) { ev.preventDefault(); L[L.length - 1].focus(); } else if (!ev.shiftKey && i === L.length - 1) { ev.preventDefault(); L[0].focus(); } });
@@ -83,34 +85,54 @@
     return '';
   };
 
-  /* ---- 보안 직접 지정 (LG-R10) — 상속보다 약하게는 못 한다 ---- */
-  window.W2_SEC = ['없음', '개인정보', '고유식별정보', '민감정보'];
-  window.W2_ENC = ['없음', '단방향(SHA-256)', '양방향(ARIA)'];
-  const secLv = s => !s || s === '없음' ? 0 : s === '개인정보' ? 1 : 2, encLv = s => !s || s === '없음' ? 0 : 1;
-  window.w2SecBase = a => a.secBase ? a.secBase : (a.sec && !a.secWhy ? { sec: a.sec, enc: a.enc || '없음' } : { sec: '없음', enc: '없음' });   // 상속값(도메인)
-  window.w2SecCheck = (a, sec, enc, why) => {
-    const b = w2SecBase(a);
-    if (secLv(sec) < secLv(b.sec)) return `상속값(${b.sec})보다 약하게 지정할 수 없습니다 — 도메인 보안 속성은 표준 사전에서 바꿉니다`;
-    if (encLv(enc) < encLv(b.enc)) return `상속값(암호화 ${b.enc})보다 약하게 지정할 수 없습니다 — 도메인 보안 속성은 표준 사전에서 바꿉니다`;
-    if (sec === (a.sec || '없음') && enc === (a.enc || '없음')) return '바뀐 값이 없습니다';
-    if (String(why || '').trim().length < 5) return '사유를 5자 이상 쓰세요 — 확정 결재에서 DA가 확인합니다';
-    return '';
+  /* ---- 보안 직접 지정 (LG-R10) — packages/rules privacy.ts attrSecurityEdit · finalSecurity와 같은 판정 · 문구(T-P3-803 · D-111) ----
+     강한 순서: 없음 < 일반 개인정보 < (고유식별정보 · 민감정보) — 같은 순위인 고유식별 ↔ 민감은 서로 바꿀 수 없다(도메인을 고친다).
+     암호화는 도메인과 다른 값이면 직접 지정(없음으로 지우기만 못 한다). 법정 근거 · 사유는 500자까지, 바꿨으면 사유 필수. 도메인과 같은 값이면 지정을 지운다.
+     목업 저장 글: 구분 '개인정보'(일반) · '고유식별정보' · '민감정보', 암호화 '단방향(SHA-256)' · '양방향(ARIA)' — 계약 값 none · general · unique · sensitive / none · two · one */
+  window.W2_SEC = [['none', '없음'], ['general', '일반 개인정보'], ['unique', '고유식별정보'], ['sensitive', '민감정보']];
+  window.W2_ENC = [['none', '없음'], ['two', '양방향'], ['one', '단방향']];
+  const KN = Object.fromEntries(window.W2_SEC), EN = Object.fromEntries(window.W2_ENC), RANK = { none: 0, general: 1, unique: 2, sensitive: 2 };
+  const SEC_TXT = { general: '개인정보', unique: '고유식별정보', sensitive: '민감정보' }, ENC_TXT = { two: '양방향(ARIA)', one: '단방향(SHA-256)' };
+  window.w2SecKind = t => { t = String(t || '').replace(/\s+/g, ''); return /^(일반)?개인정보$/.test(t) ? 'general' : /^고유식별(정보)?$/.test(t) ? 'unique' : /^민감(정보)?$/.test(t) ? 'sensitive' : 'none'; };
+  window.w2EncKind = t => { t = String(t || ''); return !t || t === '없음' ? 'none' : t.includes('단방향') ? 'one' : 'two'; };
+  window.w2SecText = (kind, enc) => ({ sec: SEC_TXT[kind] || '', enc: ENC_TXT[enc] || '없음' });
+  window.W2_SEC_LIMIT = { basis: 500, why: 500 };
+  window.W2_NO_BASIS_WHY = '개인정보 구분이 ‘없음’이면 법정 근거를 적지 않습니다 — 구분을 먼저 고르세요';
+  const tlen = s => [...String(s || '').trim()].length;
+  // 도메인(상속) 값 — 직접 지정한 속성은 지정 전 값(secBase)
+  window.w2SecBase = a => { const b = a.secBase ? a.secBase : (a.sec && !a.secWhy ? { sec: a.sec, enc: a.enc || '없음', basis: a.secBasis || '' } : { sec: '', enc: '없음', basis: '' }); return { kind: w2SecKind(b.sec), enc: w2EncKind(b.enc), basis: b.basis || '' }; };
+  // 고른 값 → { ok, value(저장할 직접 지정 · 도메인과 같으면 null) } | { ok:false, problems:[{ field: kind|enc|basis|why, msg }] }
+  window.w2SecEdit = (dom, v) => {
+    const P = [], add = (field, msg) => P.push({ field, msg }), basis = String(v.basis || '').trim(), why = String(v.why || '').trim();
+    const kind = v.kind !== 'none' && v.kind !== dom.kind ? v.kind : null, enc = v.enc !== 'none' && v.enc !== dom.enc ? v.enc : null;
+    if (v.kind !== dom.kind && RANK[v.kind] === RANK[dom.kind]) add('kind', `고유식별정보와 민감정보는 서로 바꿀 수 없습니다 — 도메인(${KN[dom.kind]})을 고치세요`);
+    else if (RANK[v.kind] < RANK[dom.kind]) add('kind', `도메인보다 약하게 바꿀 수 없습니다 — 도메인 값: ${KN[dom.kind]}`);
+    if (v.enc === 'none' && dom.enc !== 'none') add('enc', `도메인에서 정한 암호화를 없앨 수 없습니다 — 도메인 값: ${EN[dom.enc]}`);
+    if (tlen(basis) > W2_SEC_LIMIT.basis) add('basis', `법정 근거는 ${W2_SEC_LIMIT.basis}자까지입니다`);
+    if ((kind || enc) && !why) add('why', '도메인과 다르게 정하는 사유를 적으세요');
+    else if (tlen(why) > W2_SEC_LIMIT.why) add('why', `사유는 ${W2_SEC_LIMIT.why}자까지입니다`);
+    if (P.length) return { ok: false, problems: P };
+    return { ok: true, value: kind || enc ? { kind, enc, basis: basis && basis !== dom.basis ? basis : null, why } : null };
   };
-  window.w2SecWarn = (sec, enc) => secLv(sec) === 2 && encLv(enc) === 0 ? `${sec}는 암호화가 필요합니다 — 암호화 없이 지정하면 모델 검증에서 경고합니다` : '';
+  // 고유식별 · 민감인데 암호화 없음(privacyNeedsEncryption) — 막지 않고 모델 검증에서 경고
+  window.w2SecWarn = (kind, enc) => RANK[kind] === 2 && enc === 'none' ? `${KN[kind]}인데 암호화가 없음 — 모델 검증에서 경고합니다` : '';
 
   /* ---- 공통 엔터티 라이브러리 (RP-R03) — 원본(영역 · 엔터티)별 사용처 ---- */
-  // 라이브러리 = 원본 영역에서 [공통 엔터티로 등록]한 엔터티 + 다른 영역이 참조 중인 엔터티. 사용처의 refVer < 원본 최신 확정본이면 ‘갱신 필요’(변경 알림 대상)
+  // 라이브러리 = 원본 영역의 **최신 확정본**에서 [공통 엔터티로 등록]된 엔터티 + 다른 영역이 참조 중인 엔터티. 사용처의 refVer < 원본 최신 확정본이면 ‘갱신 필요’(변경 알림 대상)
+  // 작업본에서만 등록(또는 해제)한 것은 확정 전이라 다른 영역에 아직 열리지 않는다 — pending ‘확정 대기’(가져오기 없음) · unreg ‘해제 대기’(확정 전까지는 가져올 수 있음)
+  // readBase(k, m) = 그 영역의 최신 확정본(m.base, 없으면 null) · readWork(k, m) = 작업본(사용처 · 확정 대기를 읽는다)
   // 시스템 ERD ‘공통’ 묶음(model.html __importRef)의 공통 엔터티 — 공통 영역 기준이라 판 번호가 없다
   const COMMON = [{ id: 'dept', n: '부서기본', p: 'DEPT_M' }, { id: 'code', n: '공통코드기본', p: 'CMMN_CD_M' }];
-  window.w2Library = (models, readModel) => {
-    const lib = new Map(), key = (a, id) => a + '/' + id;
+  window.w2Library = (models, readBase, readWork) => {
+    const lib = new Map(), key = (a, id) => a + '/' + id, rd = (f, k, m) => { try { return f(k, m) || null; } catch (er) { return null; } };
     COMMON.forEach(c => lib.set(key('_common', c.id), { area: '_common', id: c.id, n: c.n, p: c.p, uses: [], common: 1 }));
-    Object.entries(models).forEach(([k, m]) => { let mo = null; try { mo = readModel(k, m); } catch (er) { mo = null; } if (!mo) return;
-      (mo.E || []).forEach(x => {
-        if (x.lib && !x.ref) { const id = key(k, x.id); if (!lib.has(id)) lib.set(id, { area: k, id: x.id, n: x.n, p: x.p, uses: [] }); }
-        if (x.ref && !x.refArea && COMMON.some(c => c.id === x.id)) { const id = key('_common', x.id); lib.get(id).uses.push({ area: k, name: m.name, ver: 0, common: 1 }); return; }   // 시스템 ERD ‘공통’ 묶음에서 가져온 참조(__importRef)
-        if (x.ref && x.refArea) { const id = key(x.refArea, x.refId || x.id); if (!lib.has(id)) lib.set(id, { area: x.refArea, id: x.refId || x.id, n: x.n, p: x.p, uses: [] }); lib.get(id).uses.push({ area: k, name: m.name, ver: x.refVer || 0 }); } }); });
-    return [...lib.values()].map(o => { const src = models[o.area] || {}; const base = o.common ? 0 : src.base || 0; o.srcName = o.common ? '공통 영역' : src.name || o.area; o.base = base; o.uses.forEach(u => { u.stale = base > u.ver; }); o.stale = o.uses.filter(u => u.stale).length; return o; })
+    Object.entries(models).forEach(([k, m]) => { const B = m.base ? rd(readBase, k, m) : null, W = rd(readWork, k, m);
+      (B && B.E || []).forEach(x => { if (x.lib && !x.ref) lib.set(key(k, x.id), { area: k, id: x.id, n: x.n, p: x.p, uses: [] }); });
+      (W && W.E || []).forEach(x => {
+        if (!x.ref) { const id = key(k, x.id), o = lib.get(id); if (x.lib && !o) lib.set(id, { area: k, id: x.id, n: x.n, p: x.p, uses: [], pending: true }); else if (o && !o.common && !x.lib) o.unreg = true; return; }
+        if (!x.refArea && COMMON.some(c => c.id === x.id)) { lib.get(key('_common', x.id)).uses.push({ area: k, name: m.name, ver: 0, common: 1 }); return; }   // 시스템 ERD ‘공통’ 묶음에서 가져온 참조(__importRef)
+        if (x.refArea) { const id = key(x.refArea, x.refId || x.id); if (!lib.has(id)) lib.set(id, { area: x.refArea, id: x.refId || x.id, n: x.n, p: x.p, uses: [] }); lib.get(id).uses.push({ area: k, name: m.name, ver: x.refVer || 0 }); } }); });
+    return [...lib.values()].map(o => { const src = models[o.area] || {}; const base = o.common ? 0 : src.base || 0; o.srcName = o.common ? '공통 영역' : src.name || o.area; o.base = base; o.uses.forEach(u => { u.stale = !u.common && base > u.ver; }); o.stale = o.uses.filter(u => u.stale).length; return o; })
       .sort((a, b) => b.uses.length - a.uses.length || String(a.n).localeCompare(String(b.n), 'ko'));
   };
 
@@ -144,15 +166,24 @@
     P.push({ v: 'now', at: '9999-12-31 23:59', label: '지금' });
     return P.sort((a, b) => a.at.localeCompare(b.at));
   };
+  /* 반영 순서: 반영 시각(분 단위) → 같은 분이면 반영 순번(seq — 서버가 반영마다 매기는 늘어나는 번호). 목업 변경 기록은 최신이 앞(unshift)이라 seq가 없으면 저장 위치로 매긴다.
+     결과 분류(항목 · 종류별, A 시점 → B 시점 상태):
+       삭제 보관 — 마지막 반영이 ‘삭제 보관’(구간 안에서 추가됐어도 B에는 없음)
+       추가 후 사용 중지 — 구간 안에서 추가되고 마지막 반영이 ‘미사용’
+       추가 — 구간 안에서 추가되고 B에 사용 중
+       사용 중지 — 그 밖에 마지막 반영이 ‘미사용’
+       변경 — 그 밖(다시 사용 포함) */
+  window.W2_CMP_RES = ['추가', '추가 후 사용 중지', '변경', '사용 중지', '삭제 보관'];
   window.w2DictCompare = (changes, aAt, bAt) => {
     if (aAt >= bAt) return { why: '앞 시점(A)이 뒤 시점(B)보다 늦거나 같습니다 — 시점을 바꾸세요', rows: [] };
-    const inR = changes.filter(c => c.act !== '공표' && c.at > aAt && c.at <= bAt).sort((x, y) => x.at.localeCompare(y.at));
+    const N = changes.length, seq = (c, i) => c.seq != null ? +c.seq : N - i;
+    const inR = changes.map((c, i) => ({ c, s: seq(c, i) })).filter(({ c }) => c.act !== '공표' && c.at > aAt && c.at <= bAt).sort((x, y) => x.c.at.localeCompare(y.c.at) || x.s - y.s).map(x => x.c);
     const by = new Map(); inR.forEach(c => { const k = (c.itemId || c.item) + '|' + c.kind; if (!by.has(k)) by.set(k, []); by.get(k).push(c); });
-    const rows = [...by.values()].map(L => { const f = L[0], l = L[L.length - 1], acts = L.map(c => c.act);
-      const res = acts.includes('추가') ? '추가' : l.act === '미사용' ? '사용 중지' : '변경';
+    const rows = [...by.values()].map(L => { const f = L[0], l = L[L.length - 1], added = L.some(c => c.act === '추가');
+      const res = l.act === '삭제 보관' ? '삭제 보관' : added ? (l.act === '미사용' ? '추가 후 사용 중지' : '추가') : l.act === '미사용' ? '사용 중지' : '변경';
       const flds = new Map(); L.forEach(c => (c.fields || []).forEach(x => { if (!flds.has(x[0])) flds.set(x[0], [x[1], x[2]]); else flds.get(x[0])[1] = x[2]; }));
       const det = flds.size ? [...flds.entries()].map(([k, [a, b]]) => `${k}: ${a === '' ? '(빈 값)' : a} → ${b}`).join(' / ') : (l.diff || '');
       return { item: f.item, itemId: f.itemId || '', kind: f.kind, res, n: L.length, det, last: l.at, docs: [...new Set(L.map(c => c.doc).filter(d => d && d !== '—'))] }; });
-    return { why: '', rows, sum: ['추가', '변경', '사용 중지'].map(k => [k, rows.filter(r => r.res === k).length]) };
+    return { why: '', rows, sum: W2_CMP_RES.map(k => [k, rows.filter(r => r.res === k).length]) };
   };
 })();
