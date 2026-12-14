@@ -202,7 +202,7 @@ describe('결재 전이 — 허용', () => {
     const r = apprTransition(ctx, dictDoc(), { act: 'approve', rev: 3 }, U('tda'));
     expect(r).toMatchObject({ ok: true, from: 'da', to: 'final', rev: 4, effects: ['notify'], self: false, forId: null, hist: { step: 'da', act: 'DA 승인', whoId: 'tda' } });
     const f = apprTransition(ctx, dictDoc({ step: 'final', hist: daDone }), { act: 'approve', rev: 3 }, U('town'));
-    expect(f).toMatchObject({ ok: true, from: 'final', to: 'done', effects: ['dict.apply', 'reservations.release', 'notify'], hist: { act: '최종 승인' } });
+    expect(f).toMatchObject({ ok: true, from: 'final', to: 'done', effects: ['dict.apply', 'reservations.release', 'notify'], hist: { act: '기관 담당자 승인' } }); // F-1465 — 목업 STEP_ROLE.final
   });
 
   it('[ARCH-13.4][MD-41] 사전 · 최종 승인 없음(finalDict false) — DA 승인 → done(반영)', () => {

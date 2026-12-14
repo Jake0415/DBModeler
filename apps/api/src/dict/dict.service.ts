@@ -14,6 +14,7 @@ import { hiddenCodeSystems, loadCodeGroups } from './code-groups.js';
 import { encodeDictCursor, parseCodeGroupsQuery, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE, type PendingAdd, type SearchEnv } from './dict.sql.js';
 import { deleteDocOf, loadLives } from './dict-life.js';
+import { maskHistorySystems } from './history-mask.js';
 import { readRelated } from './dict-related.sql.js';
 import { inSnapshot, loadUsageRows, loadUseCounts, loadUsedRefKeys, USAGE_MAX } from './dict-usage.js';
 
@@ -340,12 +341,13 @@ export class DictService {
       if (!h) throw fail('NOT_FOUND');
       return { all, h, codeNow: kind === 'code' ? await this.codeValuesNow(q, id) : [] };
     });
+    const [hv] = await maskHistorySystems(this.db, actor, [h]);
     const name = String(r.name ?? ''), label = `V${ver}`;
     // 코드값은 코드값을 바꾼 반영에만 실린다 — 그 버전 당시 코드값 전체(유효기간 포함)를 반영 기록으로 복원한다(TP3056-01)
     const values = kind === 'code' ? dictVersionValueRows(codeValuesAt(all, ver, codeNow)) : [];
     const rows: Array<Array<string | null>> = [
       ['항목 ID', id], ['종류', DICT_KIND_NAME[kind]], ['버전', label], ['반영 시각', kstMinute(h.at)], ['결재 문서', h.docId], ['처리자', h.byName ?? h.by],
-      [], ['칸', '값'], ...dictVersionFields(h.after).map((f) => [f.label, f.value]),
+      [], ['칸', '값'], ...dictVersionFields(hv!.after).map((f) => [f.label, f.value]),
       ...(values.length ? [[], ...values] : []),
     ];
     try {
@@ -435,7 +437,7 @@ export class DictService {
 
   /** 이력 + docVisible(F-437 · T-P3-005) — 문서 번호는 그대로, 호출자가 그 결재 문서를 볼 수 있을 때만 링크(결재 상세와 같은 판정) */
   private async historyOf(actor: Actor, kind: DictKind, id: string) {
-    const rows = await appliedHistory(this.db, kind, id);
+    const rows = await maskHistorySystems(this.db, actor, await appliedHistory(this.db, kind, id));
     const seen = await docsVisibleTo(this.db, actor.id, rows.map((r) => r.docId));
     return rows.map((r) => ({ ...r, docVisible: seen.get(r.docId) === true }));
   }

@@ -33,6 +33,7 @@ import { loadStatDocs, parseStatsQuery } from './appr-stats.sql.js';
 import { putOutbox } from '../common/outbox.js';
 import { markDictDocHeadsStale } from './judge-stale.js';
 import { loadLives } from '../dict/dict-life.js';
+import { maskHistorySystems } from '../dict/history-mask.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { lockBuckets, RESERVE_LOCK_CLASS } from './lock-buckets.js';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
@@ -376,6 +377,8 @@ export class ApprovalsService {
     const [hist, allItems] = await Promise.all([loadHist(q, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(q, d.id)]);
     const common = (await loadCommonRefs(q, [d])).get(d.id);
     const items = common ? allItems.slice(0, COMMON_ITEMS_MAX) : allItems;
+    // 화면에 내는 항목 전후의 적용 범위 시스템 코드 — 사전 이력과 같은 가림(TP4207b-02 · D-115: 조회 범위 밖 코드 = null). 검사 · 영향 판정은 원본(items) 그대로
+    const shown = await maskHistorySystems(q, me, items);
     // 지금 단계 처리 가능 인원(목업 approversFor(d, d.step).length — 끝난 문서는 null) · 모델 문서 칸(F-519 — 연결 사전 문서는 열람 판정을 통과한 것만, TP2602a2-01)
     const stepApprovers = (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) ? approversFor(ctx, toApprovalDoc(d, hist), d.step).length : null;
     const model = d.type === 'model' ? await modelFieldsOf(q, ctx, me, d) : {};
@@ -402,7 +405,7 @@ export class ApprovalsService {
       ...(block ? { approveBlock: block } : {}),
       stepApprovers,
       why: d.why, cc: [...d.cc],
-      items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, before: x.before, after: publicAfter(x.after), dep: [...x.dep], status: x.status, rejectWhy: x.rejectWhy, ...(x.why ? { why: x.why } : {}) })),
+      items: shown.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, before: x.before, after: publicAfter(x.after), dep: [...x.dep], status: x.status, rejectWhy: x.rejectWhy, ...(x.why ? { why: x.why } : {}) })),
       history: hist.map((h) => this.histDto(h, names)),
       actions,
     };

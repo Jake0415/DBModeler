@@ -382,7 +382,8 @@ describe('상세 패널(PN-21)', () => {
     expect(panelText()).toContain('최종 승인 때 검사를 통과해 반영했습니다. 반영 1건.');
     fireEvent.click(screen.getByRole('tab', { name: /처리 이력/ }));
     const rows = [...document.querySelectorAll('#pn-doc [role=tabpanel] tr')].map((r) => r.children[2]?.textContent);
-    expect(rows).toEqual(['신청', 'DA 승인', '최종 승인']);
+    // 최종 단계 승인 = 목업 approvals.html 905줄 `${stepRole} 승인` · STEP_ROLE.final ‘기관 담당자’(F-1465)
+    expect(rows).toEqual(['신청', 'DA 승인', '기관 담당자 승인']);
   });
   it('[BH-approvals-100] 반려된 내 신청 — 보완해서 다시 신청(/dictionary?redo=)', async () => {
     const r = doc({ id: 'REQ-R', step: 'rejected', req: 'tmod', history: [hist({ act: 'reject', step: 'da', why: '보완' })] });

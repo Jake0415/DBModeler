@@ -21,7 +21,7 @@ describe('결재 계약 상수', () => {
   it('[ARCH-13.4][F-1439] 이력 문구 — 단계별 승인(rules daIds · bizIds가 ‘승인’으로 찾는다), 반려는 목업 approvals.html 940줄 그대로 단계 없이 ‘반려’, 그 밖은 단계 무관', () => {
     expect(apprActLabel('da', 'approve')).toBe('DA 승인');
     expect(apprActLabel('biz', 'approve')).toBe('업무 검토 승인');
-    expect(apprActLabel('final', 'approve')).toBe('최종 승인');
+    expect(apprActLabel('final', 'approve')).toBe('기관 담당자 승인'); // 목업 approvals.html 905줄 `${stepRole(d.step)} 승인` · app.js 49줄 STEP_ROLE.final(F-1465)
     for (const s of ['da', 'biz', 'final', undefined] as const) expect(apprActLabel(s, 'reject'), String(s)).toBe('반려');
     expect(apprActLabel('da', 'reject_items')).toBe('항목 반려');
     expect(apprActLabel('final', 'withdraw')).toBe('회수');
