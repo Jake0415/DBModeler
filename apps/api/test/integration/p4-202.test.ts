@@ -654,6 +654,18 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
   });
 
   describe('조회만 · 외주 계정(S-17 서버 몫)', () => {
+    // F-1485: 사전 이력(F-1467) · 결재 상세(TP4207b-02) 시험이 함께 쓰는 단어 · 완료 결재 문서 — 시험 하나만 골라 돌려도(-t) 있도록 공통 준비
+    beforeAll(async () => {
+      const q = (t: string, v: unknown[] = []) => pg.owner.pool.query(t, v);
+      await q(`insert into dict.words (id, src, name, abbr, chosung, scope, target_system) values ('W-F1467', 'org', '범위이력단어', 'RHW', '', 'system', 'RQMS'), ('W-F1468', 'org', '범위이력단어2', 'RHW2', '', 'system', 'ERP')`);
+      for (const [doc, item, sys, prev] of [['REQ-2026-1467', 'W-F1467', 'RQMS', 'ERP'], ['REQ-2026-1468', 'W-F1468', 'ERP', 'ERP']] as const) {
+        // 외주 tout = 참조자(TP4207b-02 — 결재 상세에서도 같은 가림)
+        await q(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, done_at) values ($1, 'dict', 'done', '{da}', 'tmod', '{tout}', $1, '범위 이력', '사유', now())`, [doc]);
+        await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, status, before, after) values ($1, 'w', 1, 'word', 'change', $2, 2, '범위이력단어', 'RHW', 'applied', $3, $4)`,
+          [doc, item, JSON.stringify({ scope: 'system', targetSystem: prev }), JSON.stringify({ scope: 'system', targetSystem: sys, ver: 2 })]);
+      }
+    });
+
     it('[F-1237] 외주(조회 범위 = 담당)는 사전 상세 · 검색에서 범위 밖 시스템 코드(targetSystem)를 보지 않는다 — 내부 · 담당 안은 그대로', async () => {
       await pg.owner.pool.query(`insert into dict.domains (id, src, name, abbr, chosung, data_type, scope, target_system) values ('D-F1237', 'org', '범위시험V9', '', '', 'VARCHAR', 'system', 'RQMS'), ('D-F1238', 'org', '범위시험V8', '', '', 'VARCHAR', 'system', 'ERP')`);
       const out = await req('GET', '/dictionary/domain/D-F1237', { who: 'tout' });
@@ -670,14 +682,6 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
     });
 
     it('[F-1467][F-1237] 외주는 사전 상세 이력(history[].before · after)에서도 범위 밖 시스템 코드(targetSystem)를 보지 않는다 — 내부 · 담당 안은 그대로', async () => {
-      const q = (t: string, v: unknown[] = []) => pg.owner.pool.query(t, v);
-      await q(`insert into dict.words (id, src, name, abbr, chosung, scope, target_system) values ('W-F1467', 'org', '범위이력단어', 'RHW', '', 'system', 'RQMS'), ('W-F1468', 'org', '범위이력단어2', 'RHW2', '', 'system', 'ERP')`);
-      for (const [doc, item, sys, prev] of [['REQ-2026-1467', 'W-F1467', 'RQMS', 'ERP'], ['REQ-2026-1468', 'W-F1468', 'ERP', 'ERP']] as const) {
-        // 외주 tout = 참조자(TP4207b-02 — 결재 상세에서도 같은 가림)
-        await q(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, done_at) values ($1, 'dict', 'done', '{da}', 'tmod', '{tout}', $1, '범위 이력', '사유', now())`, [doc]);
-        await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, status, before, after) values ($1, 'w', 1, 'word', 'change', $2, 2, '범위이력단어', 'RHW', 'applied', $3, $4)`,
-          [doc, item, JSON.stringify({ scope: 'system', targetSystem: prev }), JSON.stringify({ scope: 'system', targetSystem: sys, ver: 2 })]);
-      }
       const sysOf = (b: Record<string, unknown>) => (b.history as Array<{ before: { targetSystem?: unknown } | null; after: { targetSystem?: unknown } | null }>).map((h) => [h.before?.targetSystem, h.after?.targetSystem]);
       const out = await req('GET', '/dictionary/word/W-F1467', { who: 'tout' });
       expect(out.status, out.raw).toBe(200);

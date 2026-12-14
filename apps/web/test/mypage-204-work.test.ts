@@ -315,9 +315,14 @@ describe('내 작업 — 후보 상태와 다른 행 분리(재리뷰 2 TP4204-R
       if (notice === '상한') expect($('#work-more')?.textContent).toContain('엑셀 묶음 · 설정·관리');
       else expect($('#work-body')?.textContent).toBe('아직 작업이 없습니다');
     };
-    await waitFor(checkNotice);
     const candidates = { queryKey: ['my', 'tda', 'work', 'cands'] };
-    await waitFor(() => expect(queryClient.getQueryState(candidates.queryKey)?.fetchStatus).toBe('idle'));
+    // F-1474: ‘처음 로딩 끝’ 안내는 후보 쿼리가 끝난(idle · 성공 또는 실패로 정착) 뒤에 본다 — 후보 응답 전 잠깐 보인 안내로 통과하지 않게
+    await waitFor(() => {
+      const st = queryClient.getQueryState(candidates.queryKey);
+      expect(st?.fetchStatus).toBe('idle');
+      expect(st?.status).toBe(action === '다시 시도' ? 'error' : 'success');
+    });
+    await waitFor(checkNotice);
     g.s.mode = 'hold';
     if (action === '재조회') void queryClient.refetchQueries(candidates);
     else screen.getByRole('button', { name: '다시 시도' }).click();

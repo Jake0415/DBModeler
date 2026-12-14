@@ -457,6 +457,14 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(String(one('REF_TYPE_MISMATCH').params.parentType)).toContain('NUMBER');
     expect(one('REF_TYPE_UNKNOWN').params).toMatchObject(m('XLSR3_TU_M'));
     expect(String(one('REF_TYPE_UNKNOWN').params.parentType)).toContain('XLSRSECRETBLOB');
+    // F-1490: 원문 msg 전체를 코드마다 직접(부분 포함 검사로는 ZZ · 타입이 남거나 바뀌어도 통과한다)
+    const NOREL = '관계 없이 컬럼만 가져옵니다(모델 검증에서 ‘관계 없는 FK 후보’로 다시 봅니다)';
+    expect(Object.fromEntries(CODES.map((c) => [c, one(c).msg])), '원문 msg — 코드별').toEqual({
+      REF_OTHER_NOT_TAKEN: `${SEC} › XLSR3_NT_M을(를) 참조로 가져오지 않습니다 — ${NOREL}`,
+      REF_COLUMN_NOT_FOUND: `참조 컬럼 ‘ZZ’가 ‘XLSR3_COL_M’에 없습니다 — ${NOREL}`,
+      REF_TYPE_MISMATCH: `참조 컬럼과 타입이 맞지 않습니다(VARCHAR2(5) / NUMBER(9)) — ${NOREL}`,
+      REF_TYPE_UNKNOWN: `참조 컬럼과 타입 계열을 판정할 수 없습니다(VARCHAR2(5) / XLSRSECRETBLOB) — ${NOREL}`,
+    });
     expect((await get('tmod')).items).toEqual(own.items);
     // 담당 회수 뒤 올린 사람 본인 — 코드마다 숨김 문구 · lv 그대로 · 영역 이름 · id · 부모 타입이 응답 어디에도 없다
     await pg.db.delete(US).where(and(eq(US.userId, 'txout3'), eq(US.systemCode, 'ERP')));
@@ -469,6 +477,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
       const why = `참조 테이블 ‘${t}’은 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다`;
       expect(c, code).toMatchObject({ code: 'REF_OTHER_UNAVAILABLE', lv: o.lv });
       expect(c.params, code).toEqual({ why, refTable: t, matches: [B] });
+      // F-1490: 회수 뒤 msg 전체 = 가림 문구 + 관계 없음 안내(코드마다 직접 — 원문의 ZZ · 영역 · 타입이 남으면 실패)
+      expect(c.msg, `${code} 회수 뒤 msg`).toBe(`${why} — ${NOREL}`);
       for (const s of [SEC, sec, 'NUMBER', 'XLSRSECRETBLOB']) expect(JSON.stringify(c), `${code} ${s}`).not.toContain(s);
     }
     for (const s of [SEC, sec, 'NUMBER', 'XLSRSECRETBLOB']) expect(cut.raw, s).not.toContain(s);

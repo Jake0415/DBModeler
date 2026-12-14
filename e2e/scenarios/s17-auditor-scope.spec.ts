@@ -152,6 +152,9 @@ test.describe('S-17 감리 범위 · 조회만 · 외주 · 감리 기한', () =
     const [w, g] = [await aud.get(`/api/v1/approvals/${S.wait}`), await aud.get(`/api/v1/approvals/${ghost}`)];
     const norm = (t: string, id: string) => t.split(id).join('<ID>');
     expect([w.status(), g.status()]).toEqual([404, 404]);
+    // F-1470: 본문 오류 코드까지 — 숨김 = 없는 문서와 같은 NOT_FOUND
+    const code = async (res: typeof w) => ((await res.json()) as ErrBody).code;
+    expect([await code(w), await code(g)], '진행 중 · 없는 문서 오류 코드').toEqual(['NOT_FOUND', 'NOT_FOUND']);
     expect(norm(await w.text(), S.wait), '진행 중 = 없는 문서와 같은 본문').toBe(norm(await g.text(), ghost));
     // 같은 문서가 DA(tda)에게는 보인다 — 범위 밖이 정말 숨겨진 것인지 비교
     expect((await (await api(baseURL!, 'tda')).get(`/api/v1/approvals/${S.wait}`)).status()).toBe(200);
@@ -246,7 +249,8 @@ test.describe('S-17 감리 범위 · 조회만 · 외주 · 감리 기한', () =
     const p = await ctx.newPage();
     pages.push(p);
     const r = await loginWith(p, 'texp', testPassword());
-    expect(r.status()).toBe(401);
+    // F-1470: 로그인 거절 오류 코드까지 — 기한 지난 계정(AUTH_ACCOUNT_EXPIRED)
+    expect([r.status(), ((await r.json()) as ErrBody).code], '기한 지난 계정 로그인').toEqual([401, 'AUTH_ACCOUNT_EXPIRED']);
     await expect(p.getByRole('alert')).toHaveText(/^사용 기한\(\d{4}-\d{2}-\d{2}\)이 지난 계정입니다\. 사업 담당자나 관리자에게 기한 연장을 요청하세요$/);
     await expect(p).toHaveURL(/\/login/);
 
@@ -261,12 +265,15 @@ test.describe('S-17 감리 범위 · 조회만 · 외주 · 감리 기한', () =
       const ch = await ok<{ adminRequest: unknown; user: { until: string } }>(await adm.patch('/api/v1/users/taud', { headers: idem(), data: { until: kst(-1) } }), 'taud 기한 줄이기');
       expect([ch.adminRequest, ch.user.until]).toEqual([null, kst(-1)]);
       // 열린 API 세션 — 다음 요청부터 거절(권한 없음)
-      const me = await aud.get('/api/v1/auth/me');
-      expect(me.status()).toBe(401);
-      const ap = await aud.get('/api/v1/approvals?box=all');
-      expect(ap.status(), '기한 지난 감리 — 결재함 API 거절').toBe(401);
-      expect((await aud.get(`/api/v1/approvals/${S.done}`)).status(), '끝난 문서도 더는 못 봄').toBe(401);
-      expect((await aud.get('/api/v1/audit/events')).status(), '감사 로그도 못 봄').toBe(401);
+      // F-1470: 상태와 세션 오류 코드를 함께 — 계정 사용 기한 지남 = SESSION_EXPIRED(회수 SESSION_REVOKED · 쿠키 없음 AUTH_REQUIRED와 구별)
+      const denied = async (path: string) => {
+        const res = await aud.get(path);
+        return [res.status(), ((await res.json().catch(() => ({}))) as ErrBody).code];
+      };
+      expect(await denied('/api/v1/auth/me'), '열린 세션 — 내 정보').toEqual([401, 'SESSION_EXPIRED']);
+      expect(await denied('/api/v1/approvals?box=all'), '기한 지난 감리 — 결재함 API 거절').toEqual([401, 'SESSION_EXPIRED']);
+      expect(await denied(`/api/v1/approvals/${S.done}`), '끝난 문서도 더는 못 봄').toEqual([401, 'SESSION_EXPIRED']);
+      expect(await denied('/api/v1/audit/events'), '감사 로그도 못 봄').toEqual([401, 'SESSION_EXPIRED']);
     } finally {
       await aud.dispose();
     }
@@ -276,7 +283,7 @@ test.describe('S-17 감리 범위 · 조회만 · 외주 · 감리 기한', () =
     await shot(a, 's17-taud-expired');
     // 다시 로그인 — 기한 문구로 거절
     const r2 = await loginWith(a, 'taud', testPassword());
-    expect(r2.status()).toBe(401);
+    expect([r2.status(), ((await r2.json()) as ErrBody).code], '기한 지난 감리 다시 로그인').toEqual([401, 'AUTH_ACCOUNT_EXPIRED']);
     await expect(a.getByRole('alert')).toHaveText(`사용 기한(${kst(-1)})이 지난 계정입니다. 사업 담당자나 관리자에게 기한 연장을 요청하세요`);
   });
   // 외주는 감리 기한(④)과 상관없어 맨 끝 — 상세 응답의 누출 단언은 soft(화면 단언까지 판정)
