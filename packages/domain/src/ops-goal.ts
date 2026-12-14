@@ -30,6 +30,9 @@ export function opsGoalError(f: OpsGoalField, raw: string): string | null {
 /** 범위 밖 값이 있는 채 저장(BH-settings-029) — 아무것도 저장하지 않는다 */
 export const opsGoalSaveBlocked = (n: number): string => `저장하지 않았습니다 — 허용 범위를 벗어난 값 ${n}건을 고쳐 주세요`;
 
+/** 범위 밖 · 형식 틀린 칸 목록(BH-settings-029 — 첫 칸의 탭을 열어 포커스, 건수 = 길이) — 입력 글자 그대로 */
+export const opsGoalBadFields = (raw: Readonly<Record<OpsGoalField, string>>): OpsGoalField[] => OPS_GOAL_FIELDS.filter((f) => opsGoalError(f, raw[f]) !== null);
+
 type GFail = { ok: false; field: OpsGoalField; code: 'VALIDATION_FORMAT'; message: string };
 /** 서버 입력 검사 — 본문에서 두 칸만 본다(없는 칸 = 바꾸지 않음). 정수 · 범위 밖은 400 VALIDATION_FORMAT(field) */
 export function parseOpsGoal(o: Record<string, unknown>): { ok: true; value: Partial<OpsGoal> } | GFail {

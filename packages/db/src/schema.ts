@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, boolean, date, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, date, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { projects } from './schema-org.js';
 
 /**
@@ -41,8 +41,18 @@ export const users = iam.table(
     /** 사용 기한 만료 작업(T-P4-301 · worker iam.users_expire)이 처리한 때 — until < 오늘(KST)이고 (null 또는 처리한 날(KST) ≤ until)인 계정만 다시 처리(기한을 늘렸다 다시 지나면 또 처리). 식은 domain USERS_EXPIRE_WHERE 한 곳 */
     expiredAt: timestamp('expired_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * 사용 중지 사유 · 때 · 한 사람(T-P5-001 · F-1507 · 0042 — 계정 패널 상태 ‘사용 중지 — 사유’, BH-settings-118 · 137). 중지(iamStopUser)가 세 칸을 채우고
+     * 다시 사용(iamResumeUser)이 비운다. 0042 이전에 중지된 행 · 다른 경로(시드)로 중지된 행은 비어 있다(화면은 ‘사용 중지’만 — domain userStopNote).
+     */
+    stopWhy: text('stop_why'),
+    stoppedAt: timestamp('stopped_at', { withTimezone: true }),
+    stoppedBy: text('stopped_by'),
   },
-  (t) => [uniqueIndex('users_mail_uq').on(sql`lower(${t.mail})`)],
+  (t) => [
+    uniqueIndex('users_mail_uq').on(sql`lower(${t.mail})`),
+    check('users_stop_why_ck', sql`${t.stopWhy} is null or char_length(btrim(${t.stopWhy})) between 1 and 200`),
+  ],
 );
 
 export const userRoles = iam.table(

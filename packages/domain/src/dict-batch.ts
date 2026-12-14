@@ -477,6 +477,20 @@ export function isOutsideBaseline(bl: { narrowed: boolean; itemIds: ReadonlySet<
 }
 /** 보정본 파일의 범위 밖 행 상태 글 · 안내 문구(‘기준본 {ID} 범위({범위}) 밖 n행은 비교·신청에서 뺐습니다’) */
 export const DICT_BASELINE_OUT_STATUS = '기준본 범위 밖 — 비교·신청 안 함';
+/**
+ * 진행 중인 다른 신청과 겹침(BH-excel-import-124 · F-1273 · D-159 ⑮) — 제품에서 생긴다: 검증(계획 토큰)과 [신청] 사이에 다른 사람의 신청이 같은 항목을 예약하면
+ * 신청 트랜잭션의 재판정(rules classifyDictRow)이 그 행을 결재 대기(waitSame · waitDiff)로 바꾸고 서버는 409 DICT_BATCH_CHANGED(detail.what dict · rows)로 막는다.
+ * 겹친 행 = 재판정 전 신청 대상(결재 대기 아님)이었는데 재판정 뒤 결재 대기가 된 행. 서버는 detail.overlap에 그 행(n · 이름, 앞 DICT_BATCH_OVERLAP_MAX건)을 싣고,
+ * 화면은 overlap이 있으면 dictBatchOverlapToast(목업 excel-import.html 1027줄), 없으면 기존 DICT_BATCH_CHANGED 문구를 띄운다.
+ */
+export const DICT_BATCH_OVERLAP_MAX = 20;
+const WAIT_ST: readonly string[] = ['waitSame', 'waitDiff'];
+export function dictBatchOverlapRows(rows: ReadonlyArray<{ n: number; name: string; before: string; after: string }>): Array<{ n: number; name: string }> {
+  return rows.filter((r) => !WAIT_ST.includes(r.before) && WAIT_ST.includes(r.after)).slice(0, DICT_BATCH_OVERLAP_MAX).map((r) => ({ n: r.n, name: r.name }));
+}
+/** 토스트 — 이름 앞 5개 + 외 n건 */
+export const dictBatchOverlapToast = (names: readonly string[]): string =>
+  `진행 중인 다른 신청과 겹치는 행이 있습니다 — ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}건` : ''}. 결과 검토에서 그 행을 다시 확인하세요`;
 export const dictBaselineOutNote = (id: string, scopeLabel: string, n: number): string => `기준본 ${id} 범위(${scopeLabel}) 밖 ${n}행은 비교·신청에서 뺐습니다`;
 
 /**

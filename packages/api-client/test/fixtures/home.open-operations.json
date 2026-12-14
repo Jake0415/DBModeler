@@ -1,0 +1,6 @@
+{
+  "$comment": "T-P5-001 home 조각의 세션 전용 operation — T-P5-002(BE)가 앱 문서에 실을 때 contract/open-operations.json에 같은 한 줄을 더한다(권한 영향 있음 — 대상은 세션 사용자 자신의 홈 집계).",
+  "operations": [
+    { "operationId": "homeGetSummary", "method": "GET", "path": "/api/v1/home/summary", "perm": "@session", "reason": "자기 자신 대상 — 내 홈 집계(모든 수는 부른 사람이 볼 수 있는 것만 · 경로에 id 없음)" }
+  ]
+}

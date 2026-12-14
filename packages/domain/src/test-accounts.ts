@@ -43,3 +43,12 @@ export const TEST_ACCOUNTS: readonly TestAccount[] = [
   { id: 'tmulti', name: '시험 겸임(모델러+DA)', phone: '010-0000-0013', roles: ['modeler', 'da'], systems: ['ERP'], note: '자기 승인 규칙' },
   { id: 'tbiz', name: '시험 업무 담당자', phone: '010-0000-0014', roles: ['biz'], systems: ['ERP'], areas: ['e_hr'], note: '할당 영역(인사관리) 업무 검토 · 통합ERP 모든 영역 수정 · 사전 신청 (FB-7)' },
 ];
+
+/**
+ * 선택 시드 계정(T-P5-001 · F-1499 · F-1537) — TEST_ACCOUNTS와 따로 둔다: 권한 검사 표(buildPermMatrix)는 TEST_ACCOUNTS만 보므로 권한표가 바뀌지 않는다.
+ * db:seed:test를 SEED_FIXTURES=admin2 로 돌릴 때만 만든다(packages/db seedFixtures). tadm2 = 두 번째 Admin(담당 시스템 ‘전체’) —
+ * ‘tadm이 다른 Admin(tadm2)의 요청을 확인’하는 admin.confirm 칸 · 이름 · 부서 수정 확인 시나리오용.
+ */
+export const TEST_FIXTURE_ACCOUNTS: readonly TestAccount[] = [
+  { id: 'tadm2', name: '시험 Admin2', phone: '010-0000-0015', roles: ['admin'], systems: ['전체'], note: '두 번째 Admin — 다른 Admin의 요청 확인(F-1499)' },
+];

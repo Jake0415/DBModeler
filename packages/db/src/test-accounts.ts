@@ -1,10 +1,11 @@
 import { hash } from '@node-rs/argon2';
-import { TEMP_PASSWORD_HOURS, TEST_ACCOUNTS } from '@neodb/domain';
+import { TEMP_PASSWORD_HOURS, TEST_ACCOUNTS, TEST_FIXTURE_ACCOUNTS } from '@neodb/domain';
 import { and, inArray, sql } from 'drizzle-orm';
 import { createDb, describeDbTarget, ownerDbUrl } from './index.js';
 import { ownerPreflight } from './roles.js';
 import { users, userRoles, userSystems, sessions, auditEvents, projects } from './schema.js';
 import { seedTestTypes } from './type-seed.js';
+import { seedCatalogDefaults } from './catalog-seed.js';
 
 /**
  * 개발 · 시험 전용 계정을 만든다(npm run db:seed:test — 스크립트 src/scripts/seed-test.ts는 runSeedTest를 부르기만 한다).
@@ -120,7 +121,72 @@ export async function seedTestAccounts({ url, password, assertTarget = assertDev
   }
 }
 
-/** npm run db:seed:test 판정 — 운영 · 인자 · 비밀번호 · 소유 주소를 확인하고 대상을 알린 뒤, 개발 DB에만 만든다 */
+/**
+ * 선택 시드(T-P5-001) — SEED_FIXTURES=admin2,legacy 로 db:seed:test를 돌릴 때만(기본 시드는 ‘시스템 · 영역 없음’ 그대로 — D-043).
+ * - admin2(F-1499 · F-1537): 두 번째 Admin tadm2(@neodb/domain TEST_FIXTURE_ACCOUNTS — 권한 검사 표 밖). 다시 돌리면 시드 계정만 지우고 새로 만든다.
+ * - legacy(F-1275 · BH-outputs-008): 결재 문서 없는 확정본 — 시스템 LEGACY(이전확정시험) · 영역 ‘이전 확정 영역’의 v1 · v2가 모두 confirmed이고
+ *   스냅샷은 origin legacy(0009가 옛 행을 채운 것과 같은 빈 제출본 + legacy 표시), 그 스냅샷을 가리키는 결재 문서는 없다. 스냅샷은 지울 수 없어서
+ *   시스템이 이미 있으면 건너뛴다(다시 돌려도 같다). 내부 조회 범위 계정(tda · town · tmodin)이 볼 수 있다.
+ * E2E는 DB에 직접 쓰지 않는다 — 이 시드를 관문 준비(e2e:db:prepare 앞)에서 돌린다.
+ */
+export const SEED_FIXTURES = ['admin2', 'legacy'] as const;
+export type SeedFixture = (typeof SEED_FIXTURES)[number];
+export const LEGACY_FIXTURE = { system: 'LEGACY', systemName: '이전확정시험', area: '이전 확정 영역' } as const;
+const LEGACY_BODY = '{"schemaVer":1,"entities":[],"relations":[],"views":[],"memos":[],"legacy":{"migration":"seed","reason":"시험 시드 — 결재 문서 없는 확정본(F-1275)"}}';
+
+export async function seedFixtures({ url, password, fixtures, assertTarget = assertDevDatabase }: SeedTestAccountsOptions & { fixtures: readonly SeedFixture[] }): Promise<SeedFixture[]> {
+  const bad = fixtures.filter((f) => !(SEED_FIXTURES as readonly string[]).includes(f));
+  if (bad.length) throw new Error(`모르는 선택 시드입니다: ${bad.join(', ')} (가능: ${SEED_FIXTURES.join(', ')})`);
+  assertTarget(url);
+  const { db, pool } = createDb(url, 1);
+  try {
+    await ownerPreflight(pool);
+    const pwHash = fixtures.includes('admin2') ? await hash(password) : '';
+    const now = new Date();
+    // 시스템 등록(FK — 기본 명명 템플릿 판 1)보다 먼저: 운영 시드와 같은 기본값(있으면 건드리지 않음)
+    if (fixtures.includes('legacy')) await seedCatalogDefaults(db);
+    await db.transaction(async (tx) => {
+      if (fixtures.includes('admin2')) {
+        const ids = TEST_FIXTURE_ACCOUNTS.map((a) => a.id);
+        const existing = await tx.select({ id: users.id, mail: users.mail }).from(users).where(inArray(users.id, ids)).for('update');
+        const foreign = existing.filter((r) => !r.mail.toLowerCase().endsWith(TEST_MAIL_DOMAIN));
+        if (foreign.length) throw new Error(`선택 시드 계정과 같은 ID의 다른 계정이 있어 중단합니다: ${foreign.map((r) => r.id).join(', ')}`);
+        await tx.delete(users).where(and(inArray(users.id, ids), sql`lower(${users.mail}) like ${'%' + TEST_MAIL_DOMAIN}`));
+        for (const a of TEST_FIXTURE_ACCOUNTS) {
+          await tx.insert(users).values({ id: a.id, name: a.name, company: '시험기관', org: '시험', phone: a.phone, mail: `${a.id}${TEST_MAIL_DOMAIN}`, status: 'active', kind: 'in', pwHash, pwAt: now });
+          if (a.roles.length) await tx.insert(userRoles).values(a.roles.map((role) => ({ userId: a.id, role })));
+          if (a.systems.length) await tx.insert(userSystems).values(a.systems.map((systemCode) => ({ userId: a.id, systemCode })));
+        }
+      }
+      if (fixtures.includes('legacy')) {
+        const { system, systemName, area } = LEGACY_FIXTURE;
+        const has = await tx.execute<{ n: number }>(sql`select count(*)::int as n from catalog.systems where code = ${system}`);
+        if (!Number(has.rows[0]?.n)) {
+          await tx.execute(sql`insert into catalog.systems (code, name, description, dbms, schema_name, created_by) values (${system}, ${systemName}, '결재 문서 없는 확정본 시험(F-1275)', 'Oracle', ${system}, ${SEED_ACTOR})`);
+          const a = await tx.execute<{ id: string }>(sql`insert into catalog.areas (system_code, name, created_by) values (${system}, ${area}, ${SEED_ACTOR}) returning id`);
+          const areaId = a.rows[0]!.id; // 트리거 areas_first_version이 v1 edit을 만든다
+          const legacyHash = sql`encode(sha256(convert_to('{"entities":[],"memos":[],"relations":[],"views":[]}', 'UTF8')), 'hex')`;
+          for (const ver of [1, 2]) {
+            if (ver > 1) await tx.execute(sql`insert into model.model_versions (area_id, ver, state, base_ver) values (${areaId}, ${ver}, 'edit', ${ver - 1})`);
+            const base = ver > 1 ? sql`${ver - 1}, ${legacyHash}` : sql`null, null`;
+            const s = await tx.execute<{ id: string }>(sql`insert into model.snapshots (area_id, ver, hash, body, seq, base_ver, base_hash, origin, by)
+              values (${areaId}, ${ver}, ${legacyHash}, ${LEGACY_BODY}::jsonb, 0, ${base}, 'legacy', ${SEED_ACTOR}) returning id`);
+            await tx.execute(sql`update model.model_versions set state = 'confirmed', snapshot_id = ${s.rows[0]!.id}, updated_at = now() where area_id = ${areaId} and ver = ${ver}`);
+          }
+        }
+      }
+      await tx.insert(auditEvents).values({ actorId: SEED_ACTOR, actorName: '시험 시드', act: '시험 선택 시드', target: fixtures.join(','), why: '개발 · 시험 전용 선택 시드(SEED_FIXTURES)', kind: 'admin' });
+    });
+    return [...fixtures];
+  } finally {
+    await pool.end();
+  }
+}
+
+/** SEED_FIXTURES 환경 변수 → 목록(쉼표 · 공백 구분, 빈 값 = 없음) */
+export const parseSeedFixtures = (raw: string | undefined): SeedFixture[] => (raw ?? '').split(/[\s,]+/).filter(Boolean) as SeedFixture[];
+
+/** npm run db:seed:test 판정 —운영 · 인자 · 비밀번호 · 소유 주소를 확인하고 대상을 알린 뒤, 개발 DB에만 만든다 */
 export async function runSeedTest(argv: readonly string[], env: Record<string, string | undefined>, log: (line: string) => void = console.log): Promise<void> {
   if (env.NODE_ENV === 'production') throw new Error('운영(NODE_ENV=production)에서는 시험 계정을 만들지 않습니다.');
   if (!argv.includes('--test-accounts')) throw new Error('시험 계정 시드는 --test-accounts 인자가 있어야 실행합니다(npm run db:seed:test).');
@@ -130,4 +196,6 @@ export async function runSeedTest(argv: readonly string[], env: Record<string, s
   log(describeDbTarget(env, 'DATABASE_OWNER_URL'));
   const ids = await seedTestAccounts({ url, password: pw }); // 대상 판정은 기본값(개발 DB만) 그대로
   log(`시험 계정 ${ids.length}개를 만들었습니다: ${ids.join(', ')} (비밀번호 = TEST_PASSWORD)`);
+  const fixtures = parseSeedFixtures(env.SEED_FIXTURES);
+  if (fixtures.length) log(`선택 시드를 넣었습니다: ${(await seedFixtures({ url, password: pw, fixtures })).join(', ')}`);
 }

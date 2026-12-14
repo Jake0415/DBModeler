@@ -66,6 +66,48 @@ export const PERMS: readonly Perm[] = [
   { id: 'users', g: '관리', n: '사용자 · 역할 · 인증 관리', roles: ['admin'], scope: 'org' },
 ];
 
+/**
+ * 권한표 화면의 참고 칸 문구(F-1429 · T-P5-001) — 목업 PERMS note(assets/app.js 81 ~ 112줄) 글자 그대로. 표시 전용 — 권한 판정에 쓰지 않는다.
+ * PERMS.note(권한 검사 표 rbac-matrix.md에 싣는 짧은 문구)는 바꾸지 않는다 — 권한표를 건드리지 않고 화면 문구만 목업에 맞추려고 따로 둔다.
+ * 화면은 permUiNote(p)로 읽는다(여기 없으면 PERMS.note).
+ */
+export const PERM_UI_NOTES: Readonly<Partial<Record<PermId, string>>> = Object.freeze({
+  'model.view': '계정의 조회 범위대로 — 내부는 기관 전체, 외주 · 감리는 담당 시스템만 (R-11)',
+  'model.edit': '업무 담당자는 담당 시스템 안 모든 업무 영역(할당 밖 포함) — FB-7a',
+  'area.create': 'DA는 주제 영역 체계를 먼저 잡는다 (R-19)',
+  'area.info': '결재 없이 감사 로그 (25)',
+  'area.manage': '결재 중인 영역은 회수 뒤 (25)',
+  'model.submit': '회수는 신청한 사람만 — 사업 종료 인계 때는 인수자 · DA',
+  'out.export': '모델러는 담당 시스템 · 내려받을 때마다 감사 로그 · 개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만, 사유 (R-14)',
+  'dbcat.view': '계정의 조회 범위대로 · 구조 정보만 (사용자 승인 2026-12-01, 고객 피드백 FB-8)',
+  'dbcat.collect': 'DA · Admin · 그 시스템 담당 모델러 (CAT-4)',
+  'dbcat.source': '접속 정보(C4)도 Admin만',
+  'dict.purge': 'Admin은 표준 내용을 바꾸지 않는다 (R-04)',
+  'dict.group': '결재 없이 기록 · 감사 로그. 분류는 신청',
+  'dict.common': '반영은 일반 품의(DA → 최종 승인)',
+  'excel.viewall': '나머지는 자기 묶음만',
+  'type.std': '결재 없이 바로 — 영향 확인 · 감사 로그 · 되돌리기 (27)',
+  'type.add': '공통 또는 시스템 전용 · 축약명 2~3자',
+  'type.map': '담당 시스템만 · 시스템을 등록하면 기본 매핑이 자동으로 생긴다',
+  'type.request': '등록은 DA',
+  'appr.da': '사전 신청은 기관 전체, 모델 확정은 담당 시스템만',
+  'appr.biz': '할당된 업무 영역의 모델 확정 문서만 — 할당 밖 영역은 수정만, 승인 불가(FB-7a) · 신청자 · DA 승인자는 할 수 없음',
+  'appr.final': '사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자와 1단계 승인자는 최종 승인할 수 없다',
+  'appr.viewall': '결재 중 문서는 신청자 · 결재선만 · 감리는 조회 범위 안 · 나머지는 자기 신청 · 참조 문서만',
+  'admin.confirm': '신청자 · 역할을 받는 사람은 확인할 수 없다 · 7일 지나면 자동 취소 (R-01 · R-03)',
+  'audit.view': '감리는 기관 관리 기록(설정 · 계정) 빼고 조회 범위 안 (R-12 · R-15)',
+  settings: '느슨해지는 결재 정책은 기관 담당자 확인 뒤 적용 (R-01)',
+  'rules.edit': '표준 사전 › 검수 기준 — 모두 조회 (R-19)',
+  users: '자기 역할 · 상태는 바꿀 수 없다 · DA · 기관 담당자 · Admin · 감리 부여는 기관 담당자 확인 (R-03)',
+});
+export const permUiNote = (p: Pick<Perm, 'id' | 'note'>): string => PERM_UI_NOTES[p.id] ?? p.note ?? '';
+
+/**
+ * 감리 조회 범위(F-1429 — 권한표 감사 로그 칸 ‘조회 범위’ 툴팁). 판정은 auditScopeOf · auditScopeFilter(감리: 기관 관리 기록 빼고 · 담당 밖 시스템 빼고 ·
+ * 문서 기록은 승인 완료만 — 그 밖은 내려받기 · 공표 · 사전 반영 · 영구 삭제)이고 이 글은 그 범위를 말로 옮긴 것이다(표시 전용).
+ */
+export const AUDITOR_VIEW_SCOPE_NOTE = '감리는 기관 관리 기록(설정 · 계정)을 빼고 조회 범위 안의 내려받기 · 공표 · 사전 반영 · 영구 삭제 · 승인 완료된 결재 문서 기록만';
+
 /** 임시 비밀번호를 바꾸기 전에는 열리지 않는 권한 (29 R-05) */
 export const APPROVAL_PERMS: readonly PermId[] = ['appr.da', 'appr.biz', 'appr.final', 'admin.confirm', 'cand.decide', 'dict.publish'];
 
