@@ -80,11 +80,14 @@ describe('행위자 헤더 · 대상 규칙', () => {
     // 허용 목록의 쓰기 operation 중 제외가 아닌 것 = 대상(비밀번호 변경 · 알림 읽음 · 알림 설정 저장 · 내 소속 변경 요청 · 그 요청 회수 — D-130 ①, 자기 자신 대상 쓰기)
     // T-P4-201: 내 위임 지정 · 끝내기 · 내 역할 변경 요청 · 그 요청 회수도 대상이다 — 세션 계정 자신을 바꾸는 쓰기라
     // 다른 탭에서 계정이 바뀌었으면 새 계정의 위임 · 역할 요청이 만들어진다(비밀번호 변경과 같은 이유). 제외 목록(로그인 · 로그아웃 · 비상 로그인 · SAML 돌아오기)은 그대로.
+    // T-P4-203b: 내 세션 종료 · 내 프로필 저장도 대상이다 — 같은 이유(다른 탭에서 계정이 바뀌었으면 새 계정의 세션 · 프로필이 바뀐다). 서버 세션 가드가 검사(auth/guards.ts actorRejectReason)
     const writes = OPEN.operations.filter((o) => isActorMethod(o.method));
     expect(writes.filter((o) => needsActorHeader(o.method, o.path)).map((o) => o.operationId)).toEqual([
       'authChangePassword',
       'iamEndMyDelegation',
+      'iamEndMySession',
       'iamSetMyDelegation',
+      'iamSetMyProfile',
       'notifyMarkRead',
       'notifySetPrefs',
       'orgCreateMyProfileRequest',
