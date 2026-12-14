@@ -49,24 +49,30 @@ describe('시스템 전환 · 되돌리기 중 공통 컬럼 저장', () => {
     return { f, save, release: (index: number) => act(async () => releases[index]!()) };
   };
 
-  const saveBoth = async () => {
+  const saveAAndEditB = async (error?: { status: number; body: { code: string; message: string } }) => {
     const t = await openColumns();
+    if (error) t.f.queue.updateColumns = [error];
     fireEvent.click(hide());
     await t.save();
     fireEvent.change($('#sys-pick'), { target: { value: 'RQMS' } });
-    // B가 다시 읽은 공통 컬럼은 A의 저장이 반영된 rev 2다. 응답 전달만 보류했다.
-    await waitFor(() => expect($('#setbar').classList.contains('show')).toBe(false));
+    if (!error) await waitFor(() => expect($('#setbar').classList.contains('show')).toBe(false));
     fireEvent.click(reg());
-    await t.save();
-    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns').map(r => r.headers.get('if-match'))).toEqual(['1', '2']);
+    expect(reg().checked).toBe(false);
     return t;
   };
 
-  it('[BH-settings-050][TP4105b-R301] A 응답 뒤에도 B의 저장 중 마지막 입력을 보존하고 새 버전으로 저장한다', async () => {
-    const t = await saveBoth();
+  it('[BH-settings-050][TP4105b-R301][TP4105b-R401] A 저장 중 B 체크는 편집되고 저장은 비활성, A 성공 뒤 B 입력을 새 버전으로 저장한다', async () => {
+    const t = await saveAAndEditB();
+    expect($<HTMLButtonElement>('#sb-save').disabled).toBe(true);
     await t.release(0);
-    fireEvent.click(reg()); // B의 마지막 입력을 B 저장 전 값으로 되돌림
+    await waitFor(() => expect($<HTMLButtonElement>('#sb-save').disabled).toBe(false));
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+    expect(hide().checked).toBe(false);
+    expect(reg().checked).toBe(false);
     expect(unloadBlocked()).toBe(true);
+    await t.save();
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns').map(r => r.headers.get('if-match'))).toEqual(['1', '2']);
+    fireEvent.click(reg());
     await t.release(1);
     await waitFor(() => expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템'));
     expect(reg().checked).toBe(true);
@@ -76,17 +82,39 @@ describe('시스템 전환 · 되돌리기 중 공통 컬럼 저장', () => {
     await waitFor(() => expect(unloadBlocked()).toBe(false));
   });
 
-  it('[BH-settings-050][TP4105b-R301] B 응답이 먼저 오면 늦은 A 응답 뒤에도 B의 저장값과 버전을 유지한다', async () => {
-    const t = await saveBoth();
+  it('[BH-settings-050][TP4105b-R301][TP4105b-R401] B 저장을 시도해도 PUT은 한 건이고 마지막 입력이 A 성공값이면 대기 중인 이동을 이어 간다', async () => {
+    const t = await saveAAndEditB();
+    fireEvent.click($('#sb-save'));
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns')).toHaveLength(1);
+    fireEvent.click(reg());
+    expect(reg().checked).toBe(true);
+    await toUsersTab();
+    fireEvent.click(home());
+    await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    await t.release(0);
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(screen.queryByRole('dialog', { name: '저장하지 않은 변경' })).toBeNull();
+    expect(unloadBlocked()).toBe(false);
+  });
+
+  it.each([
+    [409, 'CONFLICT_STALE_REVISION', /그사이 다른 사람이 먼저 바꿨습니다/],
+    [403, 'AUTH_FORBIDDEN', /Admin만 할 수 있습니다/],
+  ] as const)('[BH-settings-050][TP4105b-R401] A 저장 실패(%i) 뒤 오류를 알리고 두 입력을 유지한 채 B에서 재시도한다', async (status, code, message) => {
+    const t = await saveAAndEditB({ status, body: { code, message: 'x' } });
+    expect($<HTMLButtonElement>('#sb-save').disabled).toBe(true);
+    await t.release(0);
+    await screen.findByText(message, { selector: '.toast *' });
+    expect($<HTMLButtonElement>('#sb-save').disabled).toBe(false);
+    expect(hide().checked).toBe(false);
+    expect(reg().checked).toBe(false);
+    expect(unloadBlocked()).toBe(true);
+    await t.save();
+    const puts = sentOf(t.f, 'PUT', '/api/v1/system-columns');
+    expect(puts.map(r => r.headers.get('if-match'))).toEqual(['1', '1']);
+    expect(puts[1]!.body).toEqual({ hideInLogical: false, codeTableRegOnly: false });
     await t.release(1);
     await waitFor(() => expect(unloadBlocked()).toBe(false));
-    await t.release(0);
-    expect(reg().checked).toBe(false);
-    expect(unloadBlocked()).toBe(false);
-    fireEvent.click(reg());
-    await t.save();
-    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns')[2]!.headers.get('if-match')).toBe('3');
-    await t.release(2);
   });
 
   it.each([
