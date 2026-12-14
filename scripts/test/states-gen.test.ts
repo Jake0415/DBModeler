@@ -239,7 +239,7 @@ describe('목업 상태 시험 생성', () => {
     const generated = readFileSync(new URL('../../e2e/states/mockup-states.spec.ts', import.meta.url), 'utf8');
     expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
-    expect(decls).toHaveLength(84);
+    expect(decls).toHaveLength(90);
     // D-091 덧붙임 13 세 상태는 trace:extract가 P3로 배정해 단계 판정으로 fixme —
     // 배정 작업(T-P3-009 · T-P3-107)이 모두 병합돼 실행한다(F-970 · T-P3-116)
     const lateAssigned = new Map([['MS-approvals-2', true], ['MS-dictionary-1', true], ['MS-dictionary-3', true]]);
@@ -258,7 +258,7 @@ describe('목업 상태 시험 생성', () => {
     // + T-P3-604 MS-std-common 1 + T-P3-603 MS-term-wizard 2(F-238 — T-P3-054) + T-P4-107 MS-home 3(TP4107-05)
     // + TP4G6S6-01 P4 병합 7(MS-audit-1 · login-3 · mypage-1 ~ 3 · settings-2 · 3) + settings-1(제품 결함 고쳐져 실행 — T-P5-007) 1
     expect(activeCount).toBe(69);
-    expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(84 - activeCount);
+    expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(90 - activeCount);
     for (const row of msRows) {
       for (const account of roles[row.id]) {
         const title = `[${row.id}] ${row.title} @${account}`;

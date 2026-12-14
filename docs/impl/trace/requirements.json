@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "ca360d731d30d5ae1d18f55d6a95a735ec3a4d0ae794da21c003bce379dcd3e1",
+ "inputsHash": "f1d872a7648922a4ec5b8b7962d1eb5d678c7956742806c019073b6ec8cd6b42",
  "rows": [
   {
    "id": "DG-R01",
@@ -2962,6 +2962,76 @@
    "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 표준 준수",
    "screen": "db-catalog.html",
    "url": "db-catalog.html?system=RQMS&tab=conform",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-10",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — DDL 파일 미리보기(C3)",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?system=RQMS&demo=ddl",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-11",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 모델로 가져오기 창(C3)",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-12",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 기관 담당자 — 가져오기 숨김(C3)",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?system=RQMS&tab=match&as=hyun",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-13",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 삭제한 시스템 보관(Admin, C3)",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?archive=1&as=lee",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-14",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 보관 — 볼 권한 없음(모델러, C3)",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?archive=1",
    "source": "docs/impl/screen-manifest.json",
    "phase": "P5",
    "tasks": [
@@ -12885,7 +12955,7 @@
   {
    "id": "BH-db-catalog-028",
    "kind": "BH",
-   "title": "원천 관리 패널 · [원천 관리] 클릭 → 그 시스템의 원천 표(원천 · 환경 · 스키마 · 상태 · [고치기])와 지금 원천 고치기 폼(환경 고정 · 대상 스키마 · 상태 사용/중지 · 수집 방식 ‘파일 수집 지금 · 접속 수집 다음 단계’). 남은 환경이 있으면 [새 원천]",
+   "title": "원천 관리 패널 · [원천 관리] 클릭 → 그 시스템의 원천 표(원천 · 환경 · 스키마 · 상태 · [고치기])와 지금 원천 고치기 폼(환경 고정 · 대상 스키마 · 상태 사용/중지 · 수집 방식 ‘파일 수집(CSV · DDL) 지금 · 접속 수집 다음 단계’(C3 변경)). 남은 환경이 있으면 [새 원천]",
    "screen": "db-catalog.html",
    "roles": "admin(dbcat.source)",
    "refs": [
@@ -12980,7 +13050,7 @@
   {
    "id": "BH-db-catalog-033",
    "kind": "BH",
-   "title": "하단 · 어느 탭이든 → 안내 한 줄 ‘DB에만 있는 테이블을 모델로 가져오기는 다음 단계(C3)에서, 접속 수집(서버가 직접 조회)은 그 뒤(C4)에 열립니다.’ (C2)",
+   "title": "하단 · 어느 탭이든 → 안내 한 줄 ‘접속 수집(서버가 직접 조회)은 다음 단계(C4)에서 열립니다.’ (C2 · C3 변경 — 가져오기는 C3에서 열림, 보관 화면에는 없음)",
    "screen": "db-catalog.html",
    "roles": "전체",
    "refs": [],
@@ -13236,7 +13306,7 @@
   {
    "id": "BH-db-catalog-046",
    "kind": "BH",
-   "title": "모델 비교 · 필터 칩(전체 · 다름 · 모델에만 · DB에만 · 일치 · 제외) · 찾기 → 컬럼 목록을 거르고 건수 표시, 주소 mf · mq. 맞는 것이 없으면 ‘조건에 맞는 컬럼이 없습니다’ + [필터 지우기]. DB에만 있는 테이블 행은 ‘모델로 가져오기는 다음 단계(C3)’ (C2)",
+   "title": "모델 비교 · 필터 칩(전체 · 다름 · 모델에만 · DB에만 · 일치 · 제외) · 찾기 → 컬럼 목록을 거르고 건수 표시, 주소 mf · mq. 맞는 것이 없으면 ‘조건에 맞는 컬럼이 없습니다’ + [필터 지우기]. DB에만 있는 테이블 행은 ‘위 ‘DB에만 있는 테이블’에서 모델로 가져올 수 있음’ (C2 · C3 변경)",
    "screen": "db-catalog.html",
    "roles": "전체",
    "refs": [
@@ -13421,6 +13491,382 @@
    ],
    "states": [
     "db-catalog.html?system=RQMS&as=lee"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-056",
+   "kind": "BH",
+   "title": "수집 탭 · 수집 탭 열기(dbcat.collect) → 세 단계 아래 안내 ‘DDL 파일로도 수집할 수 있습니다 — 추출 SQL을 돌릴 수 없으면 DBA가 준 테이블 정의 파일(.sql · .ddl, CREATE TABLE · 제약 · COMMENT)을 [파일 고르기]로 올리세요. 같은 미리보기 · 판 저장을 거치고, 행 수 · 통계는 비어 있습니다. CSV와 함께 올릴 수는 없습니다.’ 수집을 못 하는 계정 · 상태면 BH-db-catalog-010 · 011 · 039와 같이 흐림",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.collect",
+   "refs": [
+    "dbcat.collect",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-057",
+   "kind": "BH",
+   "title": "수집 탭 · [예시 DDL로 채우기] 클릭 → 예시 DDL(테이블 3 · 이름 없는 PK · FK · COMMENT · CREATE INDEX · CREATE SEQUENCE)로 DDL 미리보기",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.collect",
+   "refs": [
+    "dbcat.collect",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&demo=ddl"
+   ],
+   "verify": "exempt",
+   "exemptReason": "목업 전용 데모 기능(예시 DDL — D-159 ④와 같음)",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-058",
+   "kind": "BH",
+   "title": "수집 탭 · 미리보기 · [파일 고르기]로 .sql · .ddl 파일(하나 이상) 고르기 → 같은 미리보기 상자에 배지 ‘DDL 파일’, 파일 · 테이블 · 컬럼 · 제약 수 · 이전 판 대비 변경, 경고(저장 가능): 스키마 없는 이름 — 원천 첫 스키마로 봄 · 이름 없는 제약 — 이름을 붙여 저장(<테이블>_PK · _UK n · _FK n) · CREATE INDEX(넣지 않음) · CHECK 제약(넣지 않음) · 읽지 않은 문장(뷰 · 시퀀스 · 권한 등, 줄 번호) · 없는 테이블에 대한 ALTER · 대상이 없는 COM",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.collect",
+   "refs": [
+    "dbcat.collect",
+    "RV-R01",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&demo=ddl"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-059",
+   "kind": "BH",
+   "title": "수집 탭 · 미리보기 · DDL 파일에 막는 문제가 있을 때 → ‘저장할 수 없습니다 — 막는 문제 n건’에 파일 · 줄 번호와 함께: 닫히지 않은 따옴표 · 주석, 문장 전체의 괄호가 맞지 않음(닫는 괄호 하나 더 포함), 타입 인수를 읽을 수 없음(예: NUMBER(NOPE) · VARCHAR2(ABC) · 빈 인수 NUMBER(10,) — 줄 번호는 그 컬럼이 있는 줄, 따옴표 안 괄호 · 쉼표는 세지 않아 ENUM('a)', 'b')는 통과), 같은 테이블을 두 번 만듦, 같은 컬럼이 두 번, 컬럼 정의 · 타입을 읽을 수 ",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.collect",
+   "refs": [
+    "dbcat.collect",
+    "RV-R01",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS"
+   ],
+   "verify": "unit",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-060",
+   "kind": "BH",
+   "title": "수집 탭 · CSV와 .sql · .ddl을 함께 고르기 → 토스트 ‘CSV와 DDL 파일을 함께 올릴 수 없습니다 — 한 가지 방식만 고르세요’, 읽지 않고 미리보기를 바꾸지 않음. 그 밖의 확장자는 ‘목업은 CSV · DDL만 읽습니다 …’ 안내",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.collect",
+   "refs": [
+    "dbcat.collect",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-061",
+   "kind": "BH",
+   "title": "수집 이력 · DDL 미리보기를 [판으로 저장] → 판 저장(불변) — 방식 ‘DDL 파일’로 수집 이력 ‘방식’ 칸에 보이고, 감사 ‘DB 카탈로그 판 저장’(원천 · DDL 파일 · 테이블 · 컬럼 · 제약 · 파일), 원천 · 스키마 · 수집 중지 · 시스템 상태 · 권한 재확인은 CSV와 같음",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.collect",
+   "refs": [
+    "dbcat.collect",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&demo=ddl"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-062",
+   "kind": "BH",
+   "title": "DDL 읽기 규칙 · (순수 규칙) DDL을 형식 v1 판으로 바꿀 때 → 따옴표 없는 이름은 DBMS가 접는 대로(Oracle · Tibero 대문자, PostgreSQL 소문자, MySQL 그대로), 따옴표 이름은 그대로. 스키마 없는 이름은 원천 첫 스키마. 타입: NUMBER(p,s) → 정밀도 · 소수점, 문자형(n BYTE|CHAR) → 길이 · 단위, 그 밖 인수는 타입 글에(TIMESTAMP(6) WITH TIME ZONE). NOT NULL · 인라인 PK → NULLABLE N. 인라인 · 표 제약 · ALTER ",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "RV-R01",
+    "T-P5-101",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&demo=ddl"
+   ],
+   "verify": "unit",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-063",
+   "kind": "BH",
+   "title": "모델 비교 · DB에만 있는 테이블 · 모델 비교 탭에 DB에만 있는 테이블(영역 미배정 · 제외 아님)이 있을 때 → 일치율 영역 표 아래 상자 ‘DB에만 있는 테이블 n개 — 모델(어느 업무 영역의 작업본 · 확정본)에도 없는 테이블 · 뷰와 제외 규칙에 걸린 것은 뺌’과 표(테이블 · 코멘트 · 컬럼 수). 후보는 [기준 모델](확정본 · 작업본) · 뷰 제외 설정과 상관없이 판 전체로 정함 — 작업본에만 있는 테이블 · 뷰는 들지 않음. 같은 물리명이 여러 스키마에 있으면 앞 스키마 하나만 고를 수 있고 나머지는 흐린 줄 +",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.view",
+   "refs": [
+    "dbcat.view",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-064",
+   "kind": "BH",
+   "title": "모델 비교 · DB에만 있는 테이블 · 편집 역할(dbcat.import · 목업 model.edit)이 아예 없는 계정(기관 담당자 · 감리 · DA만 · Admin 단독)이 열기 → 고르기 칸 · [모델로 가져오기] 숨김, 상자 아래 ‘모델로 가져오기는 이 시스템 업무 영역의 편집 권한이 있는 사람(모델러 · 업무 담당자)이 합니다.’",
+   "screen": "db-catalog.html",
+   "roles": "역할 없음",
+   "refs": [
+    "dbcat.import",
+    "model.edit",
+    "D-159",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&tab=match&as=hyun"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-065",
+   "kind": "BH",
+   "title": "모델 비교 · DB에만 있는 테이블 · dbcat.import는 있지만 지금 못 할 때 → 고르기 칸 · [모델로 가져오기] 흐리게 + 이유 글: 담당 밖 시스템(그 시스템을 볼 수 있는 모델러 · 업무 담당자) ‘담당 시스템이 아니어서 가져올 수 없습니다 — 모델로 가져오기는 담당 시스템의 업무 영역에서만 합니다’ · 시스템 사용 중지 · 삭제 문구 · ‘최신 판에서만 가져올 수 있습니다 — 판을 최신으로 바꾸세요’ · ‘가져올 수 있는 업무 영역이 없습니다 — 모두 결재 중이거나 편집 권한이 없습니다’. 고른 테이블이 없으면 버",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.import",
+   "refs": [
+    "dbcat.import",
+    "R-14",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-066",
+   "kind": "BH",
+   "title": "모델로 가져오기 창 · 테이블을 고르고 [모델로 가져오기 (n)] 클릭 → 오른쪽 창 ‘모델로 가져오기’(판 · 고른 테이블 n개 · ‘DDL 가져오기와 같은 규칙(추가만)’): 대상 업무 영역 고르기(작업 중 버전, 편집할 수 없는 영역은 흐린 선택지 + 이유 — 편집 권한 없음 · 결재 중 등), 건수(추가 · 건너뜀 · 뺌 · 관계 · 관계 없는 FK 후보), 표(테이블 · 논리명(코멘트) · 컬럼 · 결과 배지 + 이유), 안내 3줄(논리명 = 코멘트 · 표준 맞추기 · FK 처리 · 기존 것은 바꾸지 않음 · 취소는 가져오",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.import",
+   "refs": [
+    "dbcat.import",
+    "model.edit",
+    "RV-R01",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-067",
+   "kind": "BH",
+   "title": "모델로 가져오기 창 · 가져올 테이블의 판정 → 같은 시스템 어느 업무 영역(작업본 · 확정본)에 같은 물리명(대소문자 무시)이 있으면 ‘건너뜀 — 이미 ‘<영역>’에 같은 물리명이 있습니다’(열람 밖 영역은 ‘열람 권한 밖의 업무 영역’), 뷰 · 구체화 뷰 · 제외 규칙 패턴은 ‘뺌’ + 이유, 스키마가 다른 같은 물리명을 함께 고르면 스키마 우선순위 앞 하나만 ‘추가’ · 나머지 ‘건너뜀 — 같은 물리명을 앞 스키마 X에서 가져옵니다’, 나머지 ‘추가’. 추가가 0이면 [가져오기] 흐림(‘가져올 테이블이 없습니다(모두 건너뜀 ",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.import",
+   "refs": [
+    "dbcat.import",
+    "RV-R01",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-068",
+   "kind": "BH",
+   "title": "모델로 가져오기 창 · [가져오기 (n)] → 확인 창 [가져오기] → 대상 영역 작업 중 버전에 엔터티 추가(논리명 = DB 코멘트 · 없으면 물리명, 속성 = 컬럼 · 타입 · 길이 · NOT NULL · PK), FK는 함께 가져온 테이블(스키마.테이블까지 같음) · 그 영역 기존 엔터티면 관계, 아니면 FK 후보 표시, 보기 ‘가져온 테이블 (DB 카탈로그 <판>)’, 가져오기 이력 한 건(파일 ‘DB 카탈로그 <판>’ — 묶음 취소 가능), 감사 ‘DB 카탈로그에서 모델로 가져오기’(판 · 원천 → 영역 · 버전 · 테이블",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.import",
+   "refs": [
+    "dbcat.import",
+    "model.edit",
+    "RV-R01",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-069",
+   "kind": "BH",
+   "title": "모델로 가져오기 창 · [가져오기] 순간 상태가 바뀌었을 때 → 쓰기 직전 다시 봄: 권한이 바뀜 → ‘권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요’(창의 미리보기에서도 판의 시스템 · 대상 영역 권한을 지금 권한으로 다시 보고 같은 문구로 막음 — 수정 2), 시스템 사용 중지 · 삭제 → 그 문구, 영역 결재 · 확정 등 → ‘그 업무 영역은 지금 편집할 수 없습니다(<이유>) — 가져오지 않았습니다’, 모델 · 판이 그사이 바뀜 → ‘그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 ",
+   "screen": "db-catalog.html",
+   "roles": "dbcat.import",
+   "refs": [
+    "dbcat.import",
+    "model.edit",
+    "R-14",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-070",
+   "kind": "BH",
+   "title": "머리 · [삭제한 시스템 보관] 표시 → Admin · 감리면 보이고(db-catalog.html?archive=1), 그 밖에는 숨김. 보관 화면 안에서는 숨김",
+   "screen": "db-catalog.html",
+   "roles": "admin · auditor",
+   "refs": [
+    "dbcat.archive",
+    "F-036",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=lee",
+    "db-catalog.html?system=RQMS&tab=match&as=hyun"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-071",
+   "kind": "BH",
+   "title": "보관 화면 · Admin · 감리가 db-catalog.html?archive=1 열기 → 제목 ‘DB 카탈로그 보관’, 배지 ‘삭제한 시스템 보관 · 읽기 전용’, 원천 고르기 ‘<시스템 이름>(<코드>) · <환경> · <스키마>’(영구 삭제로 시스템 목록에 없는 코드의 원천만), 안내 띠 ‘영구 삭제한 시스템 ‘<이름>’(<코드>)의 카탈로그입니다 — <날짜> 영구 삭제. 읽기 전용 보관입니다 — 판 저장 · 모델 비교 · 원천 변경은 할 수 없습니다. 이 원천이 남아 있어 그 시스템 코드는 다시 쓸 수 없습니다(CAT-9).",
+   "screen": "db-catalog.html",
+   "roles": "admin · auditor",
+   "refs": [
+    "dbcat.archive",
+    "F-036",
+    "CAT-9",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?archive=1&as=lee"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-072",
+   "kind": "BH",
+   "title": "보관 화면 · Admin · 감리가 아닌 계정이 보관 주소 열기 → 탭 · 목록 대신 ‘삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다’ + 이유 문구 + [DB 카탈로그로], 머리의 원천 고르기 · 버튼 숨김(서버 403)",
+   "screen": "db-catalog.html",
+   "roles": "그 밖",
+   "refs": [
+    "dbcat.archive",
+    "F-036",
+    "C3",
+    "12-c3-contract"
+   ],
+   "states": [
+    "db-catalog.html?archive=1"
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/db-catalog.json",
