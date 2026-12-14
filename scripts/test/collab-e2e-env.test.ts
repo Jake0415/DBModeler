@@ -124,7 +124,15 @@ describe('비밀 파일 · vite 기본 server.fs.deny', () => {
 describe('serverEnv', () => {
   it('collab 값을 api · web 서버에 넘기고 ci:e2e 의 PGAPPNAME 은 그대로 더한다', () => {
     const env = { COLLAB_PORT: '6880', COLLAB_RPC_PORT: '7880', COLLAB_RPC_URL: 'http://127.0.0.1:7880', COLLAB_RPC_SECRET_FILE: 'C:/r/test-results/collab-rpc.secret', OTHER: 'x' };
-    expect(serverEnv(env, 'api')).toEqual({ COLLAB_PORT: '6880', COLLAB_RPC_PORT: '7880', COLLAB_RPC_URL: 'http://127.0.0.1:7880', COLLAB_RPC_SECRET_FILE: 'C:/r/test-results/collab-rpc.secret' });
+    const collab = { COLLAB_PORT: '6880', COLLAB_RPC_PORT: '7880', COLLAB_RPC_URL: 'http://127.0.0.1:7880', COLLAB_RPC_SECRET_FILE: 'C:/r/test-results/collab-rpc.secret' };
+    const pick = (o: Record<string, string>) => Object.fromEntries(Object.keys(collab).map((k) => [k, o[k]]));
+    // api 는 모의 IdP 값(T-P4-G6S3 — playwright-server-env.test.ts가 덮음)도 받으므로 collab 4개 키만 골라 정확히 비교한다
+    const api = serverEnv(env, 'api');
+    expect(pick(api)).toEqual(collab);
+    expect(api).not.toHaveProperty('OTHER');
+    expect(Object.keys(api).filter((k) => !(k in collab)).every((k) => k === 'NODE_EXTRA_CA_CERTS' || k.startsWith('NEODB_SSO_') || k === 'NEODB_SECRETS_DIR')).toBe(true);
+    // web 은 모의 IdP 값을 받지 않으므로 collab 4개와 정확히 같다
+    expect(serverEnv(env, 'web')).toEqual(collab);
     expect(serverEnv({ ...env, NEODB_CI_RUN: 'run1' }, 'web').PGAPPNAME).toBe('run1-web');
   });
 });
