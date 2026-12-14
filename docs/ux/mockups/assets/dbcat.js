@@ -649,6 +649,10 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
       if (c === '(') dep++; if (c === ')') dep--; if (c === sep && dep === 0) { out.push(cur); cur = ''; continue; } cur += c; }
     out.push(cur); return out.map(x => x.trim()).filter(Boolean); };
   const closeAt = (s, open) => { let dep = 0, q = ''; for (let i = open; i < s.length; i++) { const c = s[i]; if (q) { if (c === q) q = ''; continue; } if (c === "'" || c === '"' || c === '`') { q = c; continue; } if (c === '(') dep++; if (c === ')') { dep--; if (!dep) return i; } } return -1; };
+  /* 문장 전체의 괄호(따옴표 밖) — 닫는 괄호가 먼저 나오거나 남으면 줄 번호(문장 안 상대 줄)와 함께 막는다 (§2-4) */
+  const parenBad = s => { let dep = 0, q = '', ln = 0; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\n') ln++; if (q) { if (c === q) q = ''; continue; } if (c === "'" || c === '"' || c === '`') { q = c; continue; }
+      if (c === '(') dep++; else if (c === ')') { dep--; if (dep < 0) return { ln, why: '닫는 괄호 )가 더 많습니다' }; } } return dep > 0 ? { ln: 0, why: `여는 괄호 (가 ${dep}개 닫히지 않았습니다` } : null; };
+  const INT = /^[+-]?\d+$/;
   const strLit = v => { const m = /^'((?:[^']|'')*)'$/.exec(String(v || '').trim()); return m ? m[1].replace(/''/g, "'") : null; };
   window.dbcatDdlParse = (files, src) => {
     const blocks = [], W = {}, order = [], dbms = src.dbms, sch0 = (src.schemas || [])[0] || '', schSet = new Set((src.schemas || []).map(x => schKey(dbms, x)));
@@ -678,7 +682,11 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
       if (/^(CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK)$/i.test(m[2])) { blocks.push(`${at}행: ${tb.t}의 ${m[2]} 정의를 읽을 수 없습니다`); return; }
       if (C.some(x => x.s === tb.s && x.t === tb.t && x.c === c)) { blocks.push(`${at}행: ${tb.t}에 같은 컬럼 ${c}가 두 번 있습니다`); return; }
       const o = { s: tb.s, t: tb.t, i, c, dt: nm + (tail ? ' ' + tail : ''), len: null, cu: '', p: null, sc: null, nl: /NOT\s+NULL/i.test(rest) || /PRIMARY\s+KEY/i.test(rest) ? 'N' : 'Y', df: '', cm: '' };
-      const a0 = args[0] != null ? args[0].trim() : null;
+      const a0 = args[0] != null ? args[0].trim() : null, badT = w => blocks.push(`${at}행: ${tb.t}.${c}의 타입을 읽을 수 없습니다 — ${m[2]}(${m[4]})${w ? ' · ' + w : ''}`);   // §2-4: 타입 인수 검증
+      if (m[3] != null && !args.length) { badT('괄호 안이 비었습니다'); return; }
+      if (NUMT.test(nm) && (args.length > 2 || (a0 != null && a0 !== '*' && !INT.test(a0)) || (args[1] != null && !INT.test(args[1].trim())))) { badT('정밀도 · 소수점은 정수여야 합니다'); return; }
+      if (CHART.test(nm) && a0 != null && (args.length > 1 || !/^\d+\s*(BYTE|CHAR)?$/i.test(a0))) { badT('길이는 정수(필요하면 BYTE · CHAR)여야 합니다'); return; }
+      if (!NUMT.test(nm) && !CHART.test(nm) && args.some(x => !INT.test(x.trim()) && strLit(x) == null)) { badT('인수는 정수나 따옴표 글이어야 합니다'); return; }
       if (NUMT.test(nm)) { o.dt = 'NUMBER'; if (dbms !== 'Oracle' && dbms !== 'Tibero') o.dt = nm === 'DEC' ? 'DECIMAL' : nm; if (a0 && a0 !== '*') o.p = +a0; if (args[1] != null) o.sc = +args[1]; }
       else if (CHART.test(nm)) { const mm = /^(\d+)\s*(BYTE|CHAR)?$/i.exec(a0 || ''); if (mm) { o.len = +mm[1]; o.cu = mm[2] ? (mm[2].toUpperCase() === 'CHAR' ? 'C' : 'B') : (/CHAR/.test(nm) && dbms !== 'PostgreSQL' && dbms !== 'MySQL' ? 'B' : ''); } }
       else if (args.length) o.dt = `${nm}(${args.join(',')})${tail ? ' ' + tail : ''}`;
@@ -692,7 +700,7 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
       if (f.err) { blocks.push(`${f.name}: 읽지 못했습니다 — ${f.err}`); return; }
       const sp = ddlSplit(f.text); if (sp.err) { blocks.push(`${f.name}: ${sp.err}`); return; }
       sp.stmts.forEach(st => { const s = st.t.trim(), at = `${f.name} ${st.n}`, flat = s.replace(/\s+/g, ' ');
-        let m;
+        let m; const pb = parenBad(s); if (pb) { blocks.push(`${f.name} ${st.n + pb.ln}행: 괄호가 맞지 않습니다(${pb.why}) — ${flat.slice(0, 40)}`); return; }
         if ((m = new RegExp(`^CREATE\\s+(?:GLOBAL\\s+TEMPORARY\\s+|UNLOGGED\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${QN}\\s*\\(`, 'i').exec(s))) {
           const o = s.indexOf('(', m[0].length - 1), e = closeAt(s, o); if (e < 0) { blocks.push(`${at}행: 괄호가 맞지 않습니다 — ${flat.slice(0, 40)}`); return; }
           const nm = qn(m[1]), key = tk(nm.s, nm.t); if (T.has(key)) { blocks.push(`${at}행: 같은 테이블 ${nm.t}을(를) 두 번 만듭니다 — ${T.get(key).at}행`); return; }
@@ -770,8 +778,12 @@ CREATE SEQUENCE ${s}.PRJ_SEQ;
 ` }]; };
 
   /* DB에만 있는 테이블 → 업무 영역 (§3) — RV-R01 DDL 가져오기와 같은 경로(제품: model-imports 출처 dbcat). 추가만 · 같은 시스템에 같은 물리명이 있으면 건너뜀 */
-  /* 표시 규칙(§1, D-159 ②): dbcat.import(대상 영역에 model.edit가 있는 역할, scope sys). 목업 PERMS에 아직 없으면(T-P5-208이 넣음) model.edit로 본다 */
-  window.dbcatImportRole = sys => { const ctx = { system: sys }; return typeof window.can === 'function' && (hasPerm('dbcat.import') ? can('dbcat.import', ctx) : true) && can('model.edit', ctx); };
+  /* 표시 규칙(§1, D-159 ②): dbcat.import(대상 영역에 model.edit가 있는 역할, scope sys). 목업 PERMS에 아직 없으면(T-P5-208이 넣음) model.edit로 본다
+     3단(15-rbac §2 · 29-rbac F-541): 편집 역할이 아예 없으면 숨김(dbcatImportRole = false) / 역할은 있으나 담당 밖 시스템이면 흐리게 + 이유(dbcatImportScopeWhy) / 서버 403 */
+  window.dbcatImportRole = () => typeof window.can === 'function' && (hasPerm('dbcat.import') ? can('dbcat.import') : true) && can('model.edit');   // 범위 없이 — 역할이 있는지만
+  const inSysNow = (sys, live) => { const ctx = { system: sys }, f = live ? canNow : (id, c) => can(id, c); return (hasPerm('dbcat.import') ? f('dbcat.import', ctx) : true) && f('model.edit', ctx); };
+  window.DBCAT_IMPORT_SCOPE_NO = '담당 시스템이 아니어서 가져올 수 없습니다 — 모델로 가져오기는 담당 시스템의 업무 영역에서만 합니다';
+  window.dbcatImportScopeWhy = sys => !dbcatImportRole() ? '' : inSysNow(sys) ? '' : DBCAT_IMPORT_SCOPE_NO;
   const sysAreas = sys => { const all = window.getAllModels ? getAllModels() : {}; return Object.keys(all).filter(id => all[id] && (all[id].system || 'RQMS') === sys && !all[id].off && !all[id].del); };
   /* 가져올 수 있는 업무 영역 — 영역마다 못 하는 이유(권한 · 결재 · 확정 등). 이유가 없으면 가져올 수 있다 */
   window.dbcatImportAreas = sys => { const all = getAllModels(); return sysAreas(sys).map(id => { const m = all[id];
@@ -783,58 +795,85 @@ CREATE SEQUENCE ${s}.PRJ_SEQ;
       docs.forEach(d => ((d && d.E) || []).forEach(e => { if (!e || del(e) || e.ref || e.refArea) return; const p = String(e.p || '').trim().toUpperCase(); if (p && p !== '—' && !out.has(p)) out.set(p, { area: id, name: hid ? '열람 권한 밖의 업무 영역' : (m.name || id), ent: id === area && d === docs[0] ? e : null }); })); });
     return out; };
   const clsOf = p => /_M$/.test(p) ? 'M' : /_D$/.test(p) ? 'A' : /_R$/.test(p) ? 'R' : 'K';
-  /* 가져오기 계획 — 저장하지 않는다. keys = ['스키마.테이블'] */
+  /* 스키마 우선순위 — C2(dbcatMatch)와 같이 원천 스키마 순서(앞이 먼저), 원천 밖은 맨 뒤 */
+  const schRank = (src, s) => { const L = (src.schemas || []).map(x => schKey(src.dbms, x)), i = L.indexOf(schKey(src.dbms, s)); return i < 0 ? 1e6 : i; };
+  /* 가져올 수 있는 테이블(§3-1) — C2 화면의 기준 모델(확정본 · 작업본) · 뷰 제외 설정과 상관없이 판 전체로 판정:
+     종류 TABLE(뷰 · 구체화 뷰는 늘 뺌) · 제외 규칙(테이블)에 안 걸림 · 같은 시스템 어느 영역의 작업본 · 확정본에도 같은 물리명이 없음.
+     같은 물리명이 여러 스키마에 있으면 스키마 우선순위가 가장 앞인 하나만 후보(나머지는 dup — 이유와 함께 보임) */
+  window.dbcatImportCands = snapId => {
+    const snap = dbcatSnap(snapId); if (!snap) return [];
+    const src = allSrc().find(x => x.id === snap.src) || {}, X = exMatcher(dbcatExRules(src)), P = sysPhys(src.sys, ''), D = snap.data, first = new Map();
+    const T = D.tables.filter(t => t.ty === 'TABLE' && !X.table(t.t) && !P.has(String(t.t).toUpperCase()))
+      .sort((a, b) => schRank(src, a.s) - schRank(src, b.s) || String(a.t).localeCompare(String(b.t)));
+    return T.map(t => { const u = String(t.t).toUpperCase(), d = first.get(u); if (!d) first.set(u, t.s);
+      return { key: t.s + '.' + t.t, s: t.s, t: t.t, cm: t.cm || '', total: D.columns.filter(c => c.s === t.s && c.t === t.t).length, dup: d ? `같은 이름이 앞 스키마 ${d}에 있어 그 테이블만 가져옵니다` : '' }; }); };
+  /* 가져오기 계획 — 저장하지 않는다. keys = ['스키마.테이블']. 시스템은 요청이 아니라 **판의 원천에서** 정한다(§3-4 · §5):
+     요청의 sys가 판의 시스템과 다르거나 대상 영역이 그 시스템 소속이 아니면 막음. 미리보기 때도 권한 · 범위를 다시 본다(서버 403) */
   window.dbcatImportPlan = (snapId, sys, keys, area) => {
     const snap = dbcatSnap(snapId); if (!snap) return { ok: false, why: '판을 찾지 못했습니다 — 화면을 새로 고치세요' };
+    const src = allSrc().find(x => x.id === snap.src) || {}, ssys = src.sys;
+    if (!ssys || (sys && sys !== ssys)) return { ok: false, why: '판의 시스템과 요청한 시스템이 다릅니다 — 가져오지 않았습니다', code: 'DBCAT_IMPORT_FORBIDDEN' };
+    if (!dbcatImportRole()) return { ok: false, why: '모델로 가져오기는 이 시스템 업무 영역의 편집 권한이 있는 사람(모델러 · 업무 담당자)이 합니다', code: 'DBCAT_IMPORT_FORBIDDEN' };
+    if (!inSysNow(ssys)) return { ok: false, why: DBCAT_IMPORT_SCOPE_NO, code: 'DBCAT_IMPORT_FORBIDDEN' };
     if ((dbcatSnaps(snap.src)[0] || {}).id !== snap.id) return { ok: false, why: '최신 판에서만 가져올 수 있습니다 — 판을 최신으로 바꾸세요' };
-    const src = allSrc().find(x => x.id === snap.src) || {}, X = exMatcher(dbcatExRules(src)), m = getAllModels()[area];
-    if (!m || (m.system || 'RQMS') !== sys) return { ok: false, why: '대상 업무 영역을 고르세요' };
-    const ver = m.ver, rev = ((window.getModelData && getModelData(area, ver)) || {}).rev || 0, P = sysPhys(sys, area), D = snap.data;
-    const rows = keys.map(k => { const t = D.tables.find(x => x.s + '.' + x.t === k); if (!t) return { key: k, t: k, st: 'out', why: '판에 없는 테이블' };
+    const X = exMatcher(dbcatExRules(src)), m = getAllModels()[area];
+    if (!m || (m.system || 'RQMS') !== ssys || m.off || m.del) return { ok: false, why: '대상 업무 영역이 판의 시스템에 없습니다 — 같은 시스템의 업무 영역을 고르세요', code: 'DBCAT_AREA_MISMATCH' };
+    const ver = m.ver, rev = ((window.getModelData && getModelData(area, ver)) || {}).rev || 0, P = sysPhys(ssys, area), D = snap.data;
+    const kk = [...new Set(keys)].map(k => ({ k, t: D.tables.find(x => x.s + '.' + x.t === k) })).sort((a, b) => (a.t ? schRank(src, a.t.s) : 1e7) - (b.t ? schRank(src, b.t.s) : 1e7));
+    const taken = new Map();   // 이번 계획에서 추가로 판정한 물리명(대문자) → 스키마 — 스키마가 달라도 같은 물리명은 하나만
+    const rows = kk.map(({ k, t }) => { if (!t) return { key: k, t: k, st: 'out', why: '판에 없는 테이블' };
       const cols = D.columns.filter(c => c.s === t.s && c.t === t.t).sort((a, b) => (a.i || 0) - (b.i || 0)), pk = D.cons.filter(c => c.s === t.s && c.t === t.t && c.ty === 'P').map(c => c.c);
-      const r = { key: k, s: t.s, t: t.t, n: t.cm || t.t, cols, pk, st: 'add', why: '' }, hit = P.get(t.t.toUpperCase());
+      const u = String(t.t).toUpperCase(), r = { key: k, s: t.s, t: t.t, n: t.cm || t.t, cols, pk, st: 'add', why: '' }, hit = P.get(u);
       if (t.ty !== 'TABLE') Object.assign(r, { st: 'out', why: '뷰 · 구체화 뷰는 가져오지 않습니다' });
       else if (X.table(t.t)) Object.assign(r, { st: 'out', why: `비교 제외 규칙(${X.table(t.t)})` });
       else if (hit) Object.assign(r, { st: 'skip', why: `이미 ‘${hit.name}’에 같은 물리명이 있습니다` });
+      else if (taken.has(u)) Object.assign(r, { st: 'skip', why: `같은 물리명을 앞 스키마 ${taken.get(u)}에서 가져옵니다` });
+      if (r.st === 'add') taken.set(u, t.s);
       return r; });
-    const add = rows.filter(r => r.st === 'add'), addK = new Set(add.map(r => r.s + '.' + r.t)), rels = [];
+    const add = rows.filter(r => r.st === 'add'), addK = new Set(add.map(r => r.key)), rels = [];
     add.forEach(r => { const fks = {}; D.cons.filter(c => c.s === r.s && c.t === r.t && c.ty === 'R').forEach(c => { (fks[c.k] = fks[c.k] || { k: c.k, cols: [], rs: c.rs || c.s, rt: c.rt, rc: [] }).cols.push(c.c); fks[c.k].rc.push(c.rc); });
-      Object.values(fks).forEach(f => { const pk2 = f.rs + '.' + f.rt, hit = P.get(String(f.rt).toUpperCase());
-        rels.push({ child: r.t, k: f.k, cols: f.cols, rc: f.rc, par: addK.has(pk2) ? { kind: 'add', t: f.rt } : hit && hit.ent ? { kind: 'link', id: hit.ent.id, t: f.rt } : { kind: 'none', t: f.rt } }); }); });
-    const sig = JSON.stringify([area, ver, rev, rows.map(r => [r.key, r.st]), rels.map(x => [x.child, x.k, x.par.kind])]);
-    return { ok: true, snap: snap.id, src: src.id, sys, area, areaName: m.name || area, ver, rev, rows, rels, sig, counts: { add: add.length, skip: rows.filter(r => r.st === 'skip').length, out: rows.filter(r => r.st === 'out').length, rel: rels.filter(x => x.par.kind !== 'none').length, cand: rels.filter(x => x.par.kind === 'none').length } };
+      Object.values(fks).forEach(f => { const pk2 = f.rs + '.' + f.rt, hit = P.get(String(f.rt).toUpperCase());   // 부모는 스키마까지 같아야 함께 가져오는 테이블로 본다
+        rels.push({ child: r.key, k: f.k, cols: f.cols, rc: f.rc, par: addK.has(pk2) ? { kind: 'add', key: pk2, t: f.rt } : hit && hit.ent ? { kind: 'link', id: hit.ent.id, t: f.rt } : { kind: 'none', t: f.rt } }); }); });
+    const sig = JSON.stringify([src.id, snap.id, ssys, area, ver, rev, rows.map(r => [r.key, r.st]), rels.map(x => [x.child, x.k, x.par.kind, x.par.key || x.par.id || ''])]);
+    return { ok: true, snap: snap.id, src: src.id, sys: ssys, area, areaName: m.name || area, ver, rev, rows, rels, sig, counts: { add: add.length, skip: rows.filter(r => r.st === 'skip').length, out: rows.filter(r => r.st === 'out').length, rel: rels.filter(x => x.par.kind !== 'none').length, cand: rels.filter(x => x.par.kind === 'none').length } };
   };
   /* 가져오기 (§3-4) — 쓰기 직전 다시 본다: 권한(dbcat.import + 대상 영역 model.edit) · 시스템 상태 · 영역 편집 가능 · 계획이 그대로인지. 감사 실패면 되돌림 */
   window.dbcatImportSave = plan => {
     if (!plan || !plan.ok) return { ok: false, why: '가져올 계획이 없습니다' };
-    if ((hasPerm('dbcat.import') && !canNow('dbcat.import', { system: plan.sys })) || !canNow('model.edit', { area: plan.area })) return { ok: false, why: LIVE_NO };
-    const off = dbcatSysOff(plan.sys); if (off) return { ok: false, why: off };
+    const snap0 = dbcatSnap(plan.snap), src0 = snap0 && allSrc().find(x => x.id === snap0.src);   // 시스템은 판의 원천에서(§3-4) — 계획에 적힌 sys를 믿지 않는다
+    if (!src0 || src0.sys !== plan.sys || src0.id !== plan.src) return { ok: false, why: '그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요', stale: true };
+    if ((hasPerm('dbcat.import') && !canNow('dbcat.import', { system: src0.sys })) || !canNow('model.edit', { area: plan.area }) || !inSysNow(src0.sys, true)) return { ok: false, why: LIVE_NO };
+    const off = dbcatSysOff(src0.sys); if (off) return { ok: false, why: off };
     const ww = window.modelWriteWhy ? modelWriteWhy(plan.area, plan.ver) : ''; if (ww) return { ok: false, why: `그 업무 영역은 지금 편집할 수 없습니다(${ww}) — 가져오지 않았습니다` };
-    const again = dbcatImportPlan(plan.snap, plan.sys, plan.rows.map(r => r.key), plan.area);
-    if (!again.ok || again.sig !== plan.sig) return { ok: false, why: '그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요', stale: true };
+    const again = dbcatImportPlan(plan.snap, src0.sys, plan.rows.map(r => r.key), plan.area);
+    if (!again.ok || again.sig !== plan.sig) return { ok: false, why: again.code === 'DBCAT_IMPORT_FORBIDDEN' ? LIVE_NO : '그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요', stale: again.code !== 'DBCAT_IMPORT_FORBIDDEN' };
     if (!plan.counts.add) return { ok: false, why: '가져올 테이블이 없습니다(모두 건너뜀 · 뺌)' };
     const area = plan.area, ver = plan.ver, nid = p => (window.newId ? newId(p) : p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-    const raw = getModelData(area, ver, { del: 1 }) || (window.modelOf ? modelOf(area, ver) : null) || { E: [], R: [], M: [], V: [] }, st = JSON.parse(JSON.stringify(raw)), before = JSON.stringify(raw);
+    const raw = getModelData(area, ver, { del: 1 }) || (window.modelOf ? modelOf(area, ver) : null) || { E: [], R: [], M: [], V: [] }, st = JSON.parse(JSON.stringify(raw));
     ['E', 'R', 'M', 'V'].forEach(k => { st[k] = st[k] || []; });
+    /* §3-4 되돌림: 모델 · 가져오기 이력 · ‘가져오기 직전’ 시점을 쓰기 전 그대로 적어 두고, 이력 · 감사 중 하나라도 실패하면 셋을 함께 되돌린다(완료 전) */
+    const keysRb = [`dbm-mdata-${area}-v${ver}`, `dbm-imports-${area}-v${ver}`, `dbm-cps-${area}-v${ver}`], saved = keysRb.map(k => { try { return localStorage.getItem(k); } catch (e) { return null; } });
+    const rollback = () => keysRb.forEach((k, i) => { try { if (saved[i] == null) localStorage.removeItem(k); else localStorage.setItem(k, saved[i]); } catch (e) {} });
     const file = `DB 카탈로그 ${plan.snap}`, imp = window.importStart ? importStart(area, ver, { kind: 'ddl', file }) : nid('imp');   // 제품: 출처 dbcat (§3-5)
     const top = Math.max(0, ...st.E.filter(e => e && e.y != null && !(window.isDel && isDel(e))).map(e => e.y + 260)) || 0, idOf = {}, ents = [], rels = [], linked = [];
     plan.rows.filter(r => r.st === 'add').forEach((r, i) => { const id = nid('e');
       const a = r.cols.map(c => ({ id: nid('a'), n: c.cm || c.c, p: c.c, t: String(c.dt || '').replace(/\(.*$/, ''), len: c.len != null ? c.len : c.p != null ? c.p : undefined, scale: c.sc != null && c.sc !== 0 ? c.sc : undefined, pk: r.pk.includes(c.c) ? 1 : 0, nn: c.nl === 'N' || r.pk.includes(c.c) ? 1 : 0, imp }));
-      st.E.push({ id, n: r.n, p: r.t, c: clsOf(r.t), a, imp, x: 60 + (i % 4) * 380, y: (top ? top + 40 : 60) + Math.floor(i / 4) * 300 }); idOf[r.t] = id; ents.push(id); });
+      st.E.push({ id, n: r.n, p: r.t, c: clsOf(r.t), a, imp, x: 60 + (i % 4) * 380, y: (top ? top + 40 : 60) + Math.floor(i / 4) * 300 }); idOf[r.key] = id; ents.push(id); });
     let gi = 0; plan.rels.forEach(x => { const child = st.E.find(e => e.id === idOf[x.child]); if (!child) return;
-      const pid = x.par.kind === 'add' ? idOf[x.par.t] : x.par.kind === 'link' ? x.par.id : null;
+      const pid = x.par.kind === 'add' ? idOf[x.par.key] : x.par.kind === 'link' ? x.par.id : null;
       x.cols.forEach((c, i) => { const at = child.a.find(y => y.p === c); if (!at) return; if (pid) { at.fk = 1; at.fkp = x.rc[i] || ''; } else at.fkCand = 1; });
       if (!pid) return; const g = 'gd' + Date.now().toString(36) + (gi++), allPk = x.cols.every(c => (child.a.find(y => y.p === c) || {}).pk);
       child.a.forEach(y => { if (x.cols.includes(y.p) && pid) y.fkg = g; });
       const rel = { id: nid('r'), name: '', f: pid, t: child.id, k: allPk ? 'id' : 'nonid', g, card: '0n', opt: x.cols.every(c => (child.a.find(y => y.p === c) || {}).nn) ? 'must' : 'may', imp }; st.R.push(rel); rels.push(rel.id); if (x.par.kind === 'link') linked.push(rel.id); });
     if (!st.V.some(v => v.id === 'all')) st.V.unshift({ id: 'all', n: '전체' });
     const vid = nid('v'); st.V.push({ id: vid, n: `가져온 테이블 (${file})`, ents: ents.slice(), imp });
-    if (setModelData(area, ver, Object.assign(st, { rev: (st.rev || 0) + 1 }), { full: 1 }) === false) return { ok: false, why: '저장하지 못했습니다(브라우저 저장 공간 등) — 가져오지 않았습니다' };
+    if (setModelData(area, ver, Object.assign(st, { rev: (st.rev || 0) + 1 }), { full: 1 }) === false) { rollback(); return { ok: false, why: '저장하지 못했습니다(브라우저 저장 공간 등) — 가져오지 않았습니다' }; }
     const skip = plan.rows.filter(r => r.st === 'skip').map(r => r.t), out = plan.rows.filter(r => r.st === 'out').map(r => ({ p: r.t, why: r.why }));
-    if (window.importDone) { try { importDone(area, ver, imp, { ents, rels, views: [vid], linked, kind: 'ddl', file, out, skip }); } catch (e) {} }
+    if (window.importDone) { let rec = null; try { rec = importDone(area, ver, imp, { ents, rels, views: [vid], linked, kind: 'ddl', file, out, skip }); } catch (e) {}
+      if (!rec) { rollback(); return { ok: false, why: '가져오기 이력을 저장하지 못해 가져오기를 되돌렸습니다(브라우저 저장 공간 등)' }; } }
     const why = `${plan.snap}(${plan.src}) → ${plan.areaName} v${ver} 작업 중 · 테이블 ${ents.length}${skip.length ? ` · 건너뜀 ${skip.length}` : ''}${out.length ? ` · 뺌 ${out.length}` : ''} · 관계 ${rels.length}`;
     if (window.pushAudit && pushAudit({ act: 'DB 카탈로그에서 모델로 가져오기', target: `${plan.areaName} (${area})`, why, sys: plan.sys }) === false) {
-      try { localStorage.setItem(`dbm-mdata-${area}-v${ver}`, before); } catch (e) {} return { ok: false, why: '감사 기록에 실패해 가져오기를 되돌렸습니다' }; }
+      rollback(); return { ok: false, why: '감사 기록에 실패해 가져오기를 되돌렸습니다' }; }
     try { (window.dbmStore || { set: (k, v) => localStorage.setItem(k, v) }).set('dbm-import-last', JSON.stringify({ id: imp, at: new Date().toISOString(), src: 'dbcat', area, dst: 'cur', tables: ents.length, cols: plan.rows.filter(r => r.st === 'add').reduce((n, r) => n + r.cols.length, 0) })); } catch (e) {}
     return { ok: true, imp, area, ver, ents, rels, skip, out }; };
 
