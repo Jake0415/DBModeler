@@ -5,6 +5,7 @@ import {
   ACT_KIND,
   APPR_AUDIT_ACTS,
   AUDIT_LIST_KINDS,
+  auditActStep,
   auditDocCompletes,
   auditKindsOf,
   auditPurgeOf,
@@ -116,5 +117,42 @@ describe('[F-1450][BH-audit-008] 영구 삭제 꼬리 — ‘(종류) 항목 영
     expect(auditPurgeOf(row('영구 삭제', { before: { kind: '이상한', docId: 7 } }))).toEqual({ itemKind: null, itemKindName: null, docId: null });
     expect(auditPurgeOf(row('영구 삭제'))).toEqual({ itemKind: null, itemKindName: null, docId: null });
     expect(auditPurgeOf(row('사전 공표', { before: { kind: 'term', docId: 'REQ-1' } }))).toBeNull();
+  });
+});
+
+describe('[T-P4-APL 수정 1] 공통표준 일괄 반영 완료 꼬리(TP4APL-01) · 감사 행위 단계(TP4APL-02)', () => {
+  const cmn = (step: Step, rev: number) => ({ id: 'REQ-C', type: 'dict' as const, step, rev });
+  const queued = (o: Partial<AuditKindInput>) => row('최종 승인', { before: { step: 'final', rev: 4 }, after: { step: 'final', rev: 5, apply: 'queued', run: 2 }, ...o });
+
+  it('[TP4APL-01][BH-audit-005] 마지막 승인이 반영 대기(apply: queued)면 worker가 문서를 완료(단계 done · rev 그대로)한 뒤에만 사전 반영', () => {
+    // 반영 전 — 문서는 아직 최종 단계
+    expect(auditDocCompletes(queued({ doc: cmn('final', 5) }))).toBe(false);
+    expect(auditKindsOf(queued({ doc: cmn('final', 5) }))).toEqual(['appr']);
+    // 반영 끝 — worker가 같은 rev로 done
+    expect(auditDocCompletes(queued({ doc: cmn('done', 5) }))).toBe(true);
+    expect(auditKindsOf(queued({ doc: cmn('done', 5) }))).toEqual(['appr', 'dict']);
+    expect(auditKindsOf(row(SELF_APPROVE_AUDIT, { doc: cmn('done', 5), before: { step: 'da', rev: 4 }, after: { step: 'da', rev: 5, apply: 'queued', run: 1, self: true } }))).toEqual(['self', 'appr', 'dict']);
+    // 반영 실패 뒤 다시 승인해 끝난 문서 — 앞선(실패한 회차) 대기 승인은 마지막 승인이 아니다
+    expect(auditDocCompletes(queued({ doc: cmn('done', 7), after: { step: 'final', rev: 5, apply: 'queued', run: 1 } }))).toBe(false);
+    // rev를 모르는 문서 자료 · 대기 표시 없는 중간 승인은 완료가 아니다
+    expect(auditDocCompletes(queued({ doc: { id: 'REQ-C', type: 'dict', step: 'done' } }))).toBe(false);
+    expect(auditDocCompletes(row('DA 승인', { doc: cmn('done', 5), before: { step: 'da', rev: 4 }, after: { step: 'final', rev: 5 } }))).toBe(false);
+  });
+
+  it('[TP4APL-02][BH-audit-012] 모델 확정 칩은 감사 행위가 일어난 단계로 — 최종 재검사 실패 포함 · DA 승인 실행 취소 제외', () => {
+    // 재검사 실패 — 감사 before.step = 재검사한 단계
+    expect(auditKindsOf(row('재검사 실패', { doc: modelDoc('final'), before: { step: 'final', rev: 3 } }))).toEqual(['appr', 'model']);
+    expect(auditKindsOf(row('재검사 실패', { doc: modelDoc('da'), before: { step: 'da', rev: 1 } }))).toEqual(['appr']);
+    // 실행 취소 — 행위 단계 = 되돌린 결정의 단계(after.step). 취소 직전(before.step) · 지금 문서 단계가 final이어도 DA 승인 취소는 모델 확정이 아니다
+    expect(auditKindsOf(row(UNDO_AUDIT_ACT, { doc: modelDoc('final'), before: { step: 'final', rev: 2 }, after: { step: 'da', rev: 3, undone: 'approve' } }))).toEqual(['appr']);
+    expect(auditKindsOf(row(UNDO_AUDIT_ACT, { doc: modelDoc('final'), before: { step: 'done', rev: 4 }, after: { step: 'final', rev: 5, undone: 'approve' } }))).toEqual(['appr', 'model']);
+    // 단계 기록이 없는 옛 행 — 행위 종류 표(최종 단계 문구)
+    expect(auditKindsOf(row('최종 승인', { doc: modelDoc('done') }))).toEqual(['appr', 'model']);
+    expect(auditKindsOf(row('최종 승인 담당자 없음 — 담당 지정 필요', { doc: modelDoc('final') }))).toEqual(['appr', 'model']);
+    expect(auditKindsOf(row('DA 승인', { doc: modelDoc('final') }))).toEqual(['appr']);
+    expect(auditKindsOf(row('재검사 실패', { doc: modelDoc('final') }))).toEqual(['appr']);
+    expect(auditActStep(row(UNDO_AUDIT_ACT, { before: { step: 'final' }, after: { step: 'da' } }))).toBe('da');
+    expect(auditActStep(row('업무 검토 승인'))).toBe('biz');
+    expect(auditActStep(row('반려'))).toBeNull();
   });
 });

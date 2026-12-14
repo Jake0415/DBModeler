@@ -8,7 +8,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { csvCell } from '../dict/dict-history.service.js';
 import { attachment } from '../dict-batch/xlsx-write.js';
-import { APPR_APPROVE_AUDIT_ACTS, APPR_AUDIT_ACTS, actsOfKind, auditDocCompletes, auditKindsOf, auditPurgeOf, kindOfAct, type AuditKindInput, type AuditListKind, type AuditPurgeTail } from './kinds.js';
+import { ACT_STEP, APPR_APPROVE_AUDIT_ACTS, APPR_AUDIT_ACTS, actsOfKind, auditDocCompletes, auditKindsOf, auditPurgeOf, kindOfAct, type AuditKindInput, type AuditListKind, type AuditPurgeTail } from './kinds.js';
 import { auditFilterFingerprint, encodeAuditCursor, escapeLike, periodStart, type AuditListQuery, type AuditPeriod } from './query.js';
 import { searchNorm } from './search-norm.js';
 import { DOC_ID, auditScopeDto, auditScopeSql } from './scope.js';
@@ -104,6 +104,14 @@ const actIn = (acts: readonly string[]): SQL => (acts.length ? inArray(t.act, [.
 /** 대상 끝 ‘(문서 id)’에 맞는 결재 문서가 조건을 만족한다 */
 const docWhere = (cond: SQL): SQL => sql`exists (select 1 from appr.documents d where d.id = ${DOC_ID} and ${cond})`;
 
+/** 감사 행위가 일어난 단계 — kinds.ts auditActStep과 같은 규칙(실행 취소 = after.step · 그 밖 before.step → after.step → 행위 종류 표 ACT_STEP) */
+const ACT_STEP_SQL = sql`(case when ${t.act} = '결재 실행 취소' then ${t.after}->>'step' else coalesce(${t.before}->>'step', ${t.after}->>'step', ${JSON.stringify(ACT_STEP)}::jsonb->>${t.act}) end)`;
+/**
+ * 승인 행이 문서를 완료로 끝낸 결정인가(문서 d가 지금 완료라는 조건과 함께) — kinds.ts auditDocCompletes와 같은 규칙:
+ * after.step = done, 또는 공통표준 반영 대기 승인(after.apply = queued)이고 그 뒤 문서 rev가 그대로(worker가 rev를 바꾸지 않고 done으로 끝낸다 — TP4APL-01)
+ */
+const DOC_DONE_BY_ROW = sql`(${t.after}->>'step' = 'done' or (${t.after}->>'apply' = 'queued' and d.rev::text = ${t.after}->>'rev'))`;
+
 /**
  * 종류 칩 조건 — kinds.ts auditKindsOf와 같은 규칙(목업 audit.html 53줄):
  * appr = 결재 감사 act 전부(자기 승인 포함) · self = 자기 승인 · model = 표의 모델 act + 모델 문서의 최종 단계 · ‘확정’ 결재 기록 ·
@@ -113,17 +121,16 @@ function kindCond(kind: AuditListKind | null): SQL | undefined {
   if (!kind) return undefined;
   if (kind === 'appr') return actIn(APPR_AUDIT_ACTS);
   if (kind === 'model') {
-    const step = sql`coalesce(${t.before}->>'step', ${t.after}->>'step')`;
-    return or(actIn(actsOfKind('model')), and(actIn(APPR_AUDIT_ACTS), or(sql`${step} = 'final'`, sql`${t.act} like '%확정%'`), docWhere(sql`d.type = 'model'`)));
+    return or(actIn(actsOfKind('model')), and(actIn(APPR_AUDIT_ACTS), or(sql`${ACT_STEP_SQL} = 'final'`,sql`${t.act} like '%확정%'`), docWhere(sql`d.type = 'model'`)));
   }
   if (kind === 'dict') {
-    return or(actIn(actsOfKind('dict')), and(actIn(APPR_APPROVE_AUDIT_ACTS), sql`${t.after}->>'step' = 'done'`, docWhere(sql`d.type = 'dict' and d.step = 'done'`)));
+    return or(actIn(actsOfKind('dict')), and(actIn(APPR_APPROVE_AUDIT_ACTS), docWhere(sql`d.type = 'dict' and d.step = 'done' and ${DOC_DONE_BY_ROW}`)));
   }
   return actIn(actsOfKind(kind));
 }
 
 /** 행의 결재 문서(대상 끝 ‘(문서 id)’) — 종류 · 지금 단계 */
-const DOC_JSON = sql<AuditDocRef | null>`(select json_build_object('id', d.id, 'type', d.type, 'step', d.step) from appr.documents d where d.id = ${DOC_ID})`;
+const DOC_JSON = sql<AuditDocRef | null>`(select json_build_object('id', d.id, 'type', d.type, 'step', d.step, 'rev', d.rev) from appr.documents d where d.id = ${DOC_ID})`;
 /** 영구 삭제 근거 문서(before.docId)의 단계 · 시스템 — 감리 범위 판정용(응답에 싣지 않는다) */
 const PURGE_DOC_JSON = sql<{ step: string; sys: string | null } | null>`(case when ${t.act} = '영구 삭제' then (select json_build_object('step', d.step, 'sys', d.system_code) from appr.documents d where d.id = ${t.before}->>'docId') end)`;
 const asJson = <T>(v: unknown): T | null => (v == null ? null : typeof v === 'string' ? (JSON.parse(v) as T) : (v as T));
@@ -148,8 +155,10 @@ function purgeDocVisible(scope: AuditScopeR, d: { step: string; sys: string | nu
 type RawRow = { [K in keyof typeof ROW_SELECT]: unknown } & { id: string; at: string; actorId: string | null; actorName: string | null; forId: string | null; act: string; target: string; why: string; sysCode: string | null; kind: 'admin' | 'work'; result: 'ok' | 'denied' | 'failed'; ip: string | null; before: object | null; after: object | null };
 
 function toItem(r: RawRow, scope: AuditScopeR): AuditListItem {
-  const doc = asJson<AuditDocRef>(r.doc);
-  const k: AuditKindInput = { act: r.act, doc, before: r.before, after: r.after };
+  // rev는 판정에만(공통표준 반영 대기 승인 — auditDocCompletes) — 응답 doc은 계약대로 id · type · step
+  const raw = asJson<AuditDocRef & { rev?: number | string | null }>(r.doc);
+  const doc: AuditDocRef | null = raw && { id: raw.id, type: raw.type, step: raw.step };
+  const k: AuditKindInput = { act: r.act, doc: doc && { ...doc, ...(raw?.rev != null ? { rev: Number(raw.rev) } : {}) }, before: r.before, after: r.after };
   const purge = auditPurgeOf(k);
   return {
     id: r.id, at: r.at, actor: { id: r.actorId, name: r.actorName }, act: r.act, target: r.target, why: r.why,

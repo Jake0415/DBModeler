@@ -109,28 +109,64 @@ const APPR_AUDIT_SET = new Set(APPR_AUDIT_ACTS);
 export const APPR_APPROVE_AUDIT_ACTS: readonly string[] = Object.freeze([...new Set([...(['da', 'biz', 'final'] as const).map((s) => apprActLabel(s, 'approve')), '자기 승인'])]);
 const APPROVE_SET = new Set(APPR_APPROVE_AUDIT_ACTS);
 
-/** 종류 판정 입력 — 감사 행 act · before · after와, 대상 끝 ‘(문서 id)’에 맞는 결재 문서(없으면 null) */
+/** 종류 판정 입력 — 감사 행 act · before · after와, 대상 끝 ‘(문서 id)’에 맞는 결재 문서(없으면 null — rev는 판정에만, 응답에 싣지 않는다) */
 export interface AuditKindInput {
   act: string;
-  doc: { id: string; type: 'dict' | 'model'; step: string } | null;
+  doc: { id: string; type: 'dict' | 'model'; step: string; rev?: number } | null;
   before: unknown;
   after: unknown;
 }
 
 const stepIn = (v: unknown): string | null => (v && typeof v === 'object' && typeof (v as { step?: unknown }).step === 'string' ? (v as { step: string }).step : null);
+const fieldIn = (v: unknown, k: string): unknown => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined);
+
+/** 결재 실행 취소 감사 act(approvals.service UNDO_AUDIT_ACT) — before.step = 취소 직전 단계, after.step = 되돌린 결정의 단계 */
+const UNDO_ACT = '결재 실행 취소';
+
+/**
+ * 단계 기록이 없는 감사 행의 행위 단계 — 문구가 한 단계에서만 쓰이는 결재 act(apprActLabel · 옛 반려 문구)만. 여러 단계가 같은 문구(반려 · 회수 · 의견 · 재검사 실패)는 표에 없다.
+ */
+export const ACT_STEP: Readonly<Record<string, 'da' | 'biz' | 'final'>> = Object.freeze(
+  (() => {
+    const seen = new Map<string, Set<'da' | 'biz' | 'final'>>();
+    const add = (a: string, s: 'da' | 'biz' | 'final') => seen.set(a, (seen.get(a) ?? new Set()).add(s));
+    for (const s of ['da', 'biz', 'final'] as const) for (const a of APPR_LABEL_ACTS) if (!a.endsWith('_unassigned')) add(apprActLabel(s, a), s);
+    // 담당자 없음 서버 이력은 그 단계에서만 쓴다(approvals.service — 업무 검토 · 최종)
+    add(apprActLabel('biz', 'biz_unassigned'), 'biz');
+    add(apprActLabel('final', 'final_unassigned'), 'final');
+    add('DA 반려', 'da');
+    add('업무 검토 반려', 'biz');
+    add('최종 반려', 'final');
+    return Object.fromEntries([...seen].filter(([, v]) => v.size === 1).map(([a, v]) => [a, [...v][0]!]));
+  })(),
+);
+
+/**
+ * 감사 행위가 일어난 단계(TP4APL-02) — 결재 결정 · 재검사 실패 · 의견 = before.step(없으면 after.step), 실행 취소 = after.step(되돌린 결정의 단계),
+ * 단계 기록이 없는 옛 행은 행위 종류 표(ACT_STEP). 문서의 지금 단계는 쓰지 않는다. 목록 칩 SQL(audit-log.service ACT_STEP_SQL)도 같은 규칙.
+ */
+export function auditActStep(x: Pick<AuditKindInput, 'act' | 'before' | 'after'>): string | null {
+  if (x.act === UNDO_ACT) return stepIn(x.after);
+  return stepIn(x.before) ?? stepIn(x.after) ?? (Object.hasOwn(ACT_STEP, x.act) ? ACT_STEP[x.act]! : null);
+}
 
 /**
  * 이 행이 문서를 승인 완료로 끝낸 결정이고 문서가 지금도 완료인가 — 목업 audit.html 54줄 ‘완료 문서의 마지막 이력’ 꼬리(· 확정본 · 사전 반영, BH-audit-005).
  * 결정 감사 after.step = 결정 뒤 단계(approvals.service). 실행 취소로 되돌아간 문서는 지금 완료가 아니라 꼬리가 없다.
+ * 공통표준 일괄 반영(TP4APL-01): 마지막 승인 감사는 after = { step: 그대로, rev, apply: 'queued' }이고 worker(common-apply)가 rev를 바꾸지 않고 문서를 done으로 끝낸다 —
+ * 그 대기 승인 뒤 문서가 바뀌지 않았고(지금 rev = after.rev) 지금 완료면 그 승인이 문서를 끝낸 결정. 반영 실패 뒤 다시 승인했으면 rev가 달라 앞선 승인은 아니다.
  */
 export function auditDocCompletes(x: AuditKindInput): boolean {
-  return !!x.doc && x.doc.step === 'done' && APPROVE_SET.has(x.act) && stepIn(x.after) === 'done';
+  if (!x.doc || x.doc.step !== 'done' || !APPROVE_SET.has(x.act)) return false;
+  if (stepIn(x.after) === 'done') return true;
+  const rev = Number(fieldIn(x.after, 'rev'));
+  return fieldIn(x.after, 'apply') === 'queued' && typeof x.doc.rev === 'number' && Number.isFinite(rev) && rev === x.doc.rev;
 }
 
 /**
  * 행의 종류 전부(첫 값 = kindOfAct) — 목업 audit.html 53줄 결재 이력 행 f = 'appr' + (self) + (model) + (dict):
  * - 결재 감사 act면 appr(자기 승인이면 self가 먼저)
- * - 모델 문서의 최종 단계 이력(before.step — 없으면 after.step — = final) · ‘확정’이 든 act면 model
+ * - 모델 문서에서 최종 단계에 일어난 행위(auditActStep = final — 문서의 지금 단계가 아니다) · ‘확정’이 든 act면 model
  * - 사전 문서를 승인 완료로 끝낸 승인(auditDocCompletes)이면 dict
  * 결재 문서가 아닌 기록은 표의 종류 하나(없으면 빈 배열). 목록 칩 거르기(audit-log.service kindCond)도 같은 규칙.
  */
@@ -139,7 +175,7 @@ export function auditKindsOf(x: AuditKindInput): AuditListKind[] {
   const out = new Set<AuditListKind>(first ? [first] : []);
   if (APPR_AUDIT_SET.has(x.act)) {
     out.add('appr');
-    if (x.doc?.type === 'model' && ((stepIn(x.before) ?? stepIn(x.after)) === 'final' || x.act.includes('확정'))) out.add('model');
+    if (x.doc?.type === 'model' && (auditActStep(x) === 'final' || x.act.includes('확정'))) out.add('model');
     if (x.doc?.type === 'dict' && auditDocCompletes(x)) out.add('dict');
   }
   return [...out];

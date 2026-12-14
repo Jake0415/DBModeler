@@ -1018,7 +1018,8 @@ export class ApprovalsService {
         // 모델 문서 이력은 화면 알림과 같은 요약(F-841 — 목업 approvals.html 895줄). 무엇이 막았는지는 감사에 그대로 남긴다
         const why = d.type === 'model' && problems.length ? `${head}${modelRecheckWhy(problems)}` : detail;
         await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why, at: histAt() });
-        await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why: detail, forId: r.forId }, '재검사 기록');
+        // 재검사한 단계(TP4APL-02 — 감사 목록 모델 확정 칩 · 행위 단계 판정). 단계 · rev는 그대로라 before만
+        await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why: detail, forId: r.forId, before: { step: d.step, rev: Number(d.rev) } }, '재검사 기록');
         return { recheck: problems, ...(vers ? { rulesVerAtSubmit: vers.submit, rulesVer: vers.now } : {}) };
       };
       const applyInput = () => ({
