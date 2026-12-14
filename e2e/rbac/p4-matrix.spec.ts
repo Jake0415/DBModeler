@@ -244,15 +244,20 @@ test('허용 계정의 실제 동작 — town · town2가 각각 대기 중인 �
 /*
  * F-1499(G6S6) — tadm의 admin.confirm 칸(기준표: 거부 · 이유 role). 위 기준표 칸 시험은 tadm 자신이 낸 요청으로 판정해 서버 이유가 self_request다.
  * 두 번째 관리자를 시드 없이 API로 만든다: tadm이 Admin 계정 등록 → 높은 역할 확인 요청 → 기관 담당자(town)가 확인 → 임시 비밀번호를 바꾼다(p4-307-data makeUser).
- * 그 관리자가 낸 높은 역할 부여 요청(신청자 ≠ tadm · 받는 사람 ≠ tadm)에서 tadm은 역할 때문에(no_perm) 확인 · 거절할 수 없어야 한다.
+ * 그 관리자가 낸 높은 역할 부여 요청(신청자 ≠ tadm · 받는 사람 ≠ tadm)에서 tadm은 역할 때문에 확인 · 거절할 수 없어야 한다.
+ * 서버는 admin.confirm이 없고 신청자 · 받는 사람도 아닌 계정에게 요청을 숨긴다(계약 orgGetAdminRequest — 볼 수 없는 요청은 404 · canReachAdminRequest).
+ * 그래서 상세 · 목록 · 확인 · 거절 모두 404 NOT_FOUND이고, 요청은 대기 그대로다(F-1537: 두 번째 관리자 등록에 담당 시스템 필수).
  */
-test('[F-1499] admin.confirm — tadm은 다른 관리자가 낸 요청도 역할 때문에(no_perm) 확인할 수 없다: 상세 canConfirm false · 확인 · 거절 403 · 요청 그대로', async () => {
+test('[F-1499] admin.confirm — tadm은 다른 관리자가 낸 요청도 역할 때문에(no_perm) 확인할 수 없다: 상세 · 목록에 없음 · 확인 · 거절 404(숨김) · 요청 그대로', async () => {
   test.setTimeout(120_000);
   const cell = (matrix.perms as Cell[]).find((c) => c.account === 'tadm' && c.perm === 'admin.confirm')!;
   expect(cell, '기준표 tadm admin.confirm 칸').toMatchObject({ allow: false, reason: 'role' });
   const S = Date.now().toString(36).slice(-5);
+  // 사용자 등록은 담당 시스템 하나 이상이 필수(VALIDATION_REQUIRED_SELECT systems — F-1537). 시드 계정 tmod의 담당 시스템을 쓴다
+  const SYS2 = [...(TEST_ACCOUNTS.find((t) => t.id === 'tmod')?.systems ?? [])];
+  expect(SYS2.length, '시드 tmod 담당 시스템').toBeGreaterThan(0);
   const adm2 = `tadm2${S}`;
-  const made = await makeUser(baseURL, adm, { id: adm2, name: `시험 Admin 둘 ${S}`, roles: ['admin'], systems: [] }, { confirmBy: 'town', setPassword: true });
+  const made = await makeUser(baseURL, adm, { id: adm2, name: `시험 Admin 둘 ${S}`, roles: ['admin'], systems: SYS2 }, { confirmBy: 'town', setPassword: true });
   expect(made.adminRequest, '관리자 역할 부여는 확인 요청을 거친다').toBeTruthy();
   const second = await apiLogin(baseURL, adm2);
   const me2 = (await (await second.get('/api/v1/auth/me')).json()) as { roles?: string[] };
@@ -261,22 +266,31 @@ test('[F-1499] admin.confirm — tadm은 다른 관리자가 낸 요청도 역�
     // 두 번째 관리자가 높은 역할 부여 요청을 낸다(받는 사람 = 새 계정 — tadm 아님)
     const r = await second.post('/api/v1/users', {
       headers: { 'idempotency-key': randomUUID() },
-      data: { id: `tgr${S}`, name: `역할 부여 대상 ${S}`, company: '시험 기관', org: '정보화팀', phone: '02-555-1499', mail: `tgr${S}@example.com`, kind: 'in', roles: ['admin'], systems: [] },
+      data: { id: `tgr${S}`, name: `역할 부여 대상 ${S}`, company: '시험 기관', org: '정보화팀', phone: '02-555-1499', mail: `tgr${S}@example.com`, kind: 'in', roles: ['admin'], systems: SYS2 },
     });
     expect([200, 201], `두 번째 관리자의 사용자 등록 — ${await r.text()}`).toContain(r.status());
     const req = ((await r.json()) as { adminRequest: { id: string } | null }).adminRequest;
     expect(req, '높은 역할 부여 확인 요청').toBeTruthy();
-    const before = (await (await adm.get(`/api/v1/admin-requests/${req!.id}`)).json()) as { status: string; rev: number; requester?: unknown; canConfirm: boolean; deny: string | null };
-    expect(before.status).toBe('wait');
-    // tadm — 신청자도 받는 사람도 아니므로 이유는 역할(no_perm)
-    expect({ canConfirm: before.canConfirm, deny: before.deny }, 'tadm 상세 판정').toEqual({ canConfirm: false, deny: 'no_perm' });
+    // 기준 상태 — 신청자(두 번째 관리자)가 보는 요청
+    const before = (await (await second.get(`/api/v1/admin-requests/${req!.id}`)).json()) as { status: string; rev: number; canConfirm: boolean; deny: string | null };
+    expect(before.status, '신청자가 보는 요청 상태').toBe('wait');
+    expect({ canConfirm: before.canConfirm, deny: before.deny }, '신청자 자신 — self_request').toEqual({ canConfirm: false, deny: 'self_request' });
+    // tadm — 신청자도 받는 사람도 아니고 admin.confirm(기준표 칸 거부 · 이유 role)이 없다.
+    // 계약(orgGetAdminRequest): 볼 수 없는 요청은 404(있는지 알리지 않는다) — 상세 · 목록 · 확인 · 거절 모두 막힌다(F-1537)
+    const br = await adm.get(`/api/v1/admin-requests/${req!.id}`);
+    const bb = (await br.json()) as { code?: string };
+    expect([br.status(), bb.code], `tadm 요청 상세 — ${JSON.stringify(bb)}`).toEqual([404, 'NOT_FOUND']);
+    const lr = await adm.get('/api/v1/admin-requests');
+    expect(lr.status(), 'tadm 요청 목록').toBe(200);
+    const ids = ((await lr.json()) as { items: { id: string }[] }).items.map((i) => i.id);
+    expect(ids, 'tadm 목록에 다른 관리자의 역할 요청 없음').not.toContain(req!.id);
     for (const act of ['confirm', 'reject'] as const) {
       const x = await adm.post(`/api/v1/admin-requests/${req!.id}/${act}`, { headers: { 'If-Match': String(before.rev), 'Idempotency-Key': randomUUID() }, data: act === 'reject' ? { why: 'F-1499 거절 시도' } : {} });
       const b = (await x.json()) as { code?: string; message?: string };
-      expect([x.status(), b.code], `tadm ${act} — ${JSON.stringify(b)}`).toEqual([403, 'FORBIDDEN']);
-      expect(b.message ?? '', `${act} 거부 이유 글`).toMatch(/\S/);
+      expect([x.status(), b.code], `tadm ${act} — ${JSON.stringify(b)}`).toEqual([404, 'NOT_FOUND']);
+      expect(b.message ?? '', `${act} 거부 글`).toMatch(/\S/);
     }
-    const after = (await (await adm.get(`/api/v1/admin-requests/${req!.id}`)).json()) as { status: string; rev: number };
+    const after = (await (await second.get(`/api/v1/admin-requests/${req!.id}`)).json()) as { status: string; rev: number };
     expect(after, '거부 뒤 요청 그대로').toMatchObject({ status: 'wait', rev: before.rev });
     // 대조 — 기관 담당자(town)는 같은 요청을 확인할 수 있다(막힌 이유가 요청 쪽이 아님)
     const own = await apiLogin(baseURL, 'town');

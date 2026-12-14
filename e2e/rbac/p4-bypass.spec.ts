@@ -759,12 +759,13 @@ test('[R-26] 엑셀 ERD 가져오기 취소 — 미리보기 뒤 그 버전이 �
   }]);
   const batch = ((await okGet('tmod', `/areas/${areaId}/model-imports`)).items as Array<{ id: string; status: string }>)[0]!;
   expect(batch.status).toBe('applied');
+  // 표준 맞추기를 미리보기 앞에(F-1517) — 미리보기를 받은 뒤 작업본이 바뀌지 않게 하고, 그다음 확정 신청만으로 잠기는지 본다
+  await alignArea(areaId);
   // 확정 신청 전 미리보기 — 작업본이면 허용(잠금 없음)
   const cur0 = (await okGet('tadm', `/model-imports/${batch.id}`)).batch as { rev: number };
   const dry = await call('tmod', 'POST', `/model-imports/${batch.id}/undo`, { dryRun: true }, { 'If-Match': String(cur0.rev) });
   expect(dry.status, `작업본 미리보기 — ${dry.raw.slice(0, 200)}`).toBe(200);
-  // 표준 맞추기 → 확정 신청 — 버전이 결재 중(review)으로 잠긴다
-  await alignArea(areaId);
+  // 확정 신청 — 버전이 결재 중(review)으로 잠긴다
   await submitWork(areaId, 'R-26 잠금 — 결재 중 버전');
   const vers = (await okGet('tmod', `/areas/${areaId}/versions`)).items as Array<{ ver: number; state: string }>;
   expect(vers.find((v) => v.ver === 1)?.state, '준비: v1 결재 중').toBe('review');
@@ -782,6 +783,12 @@ test('[R-26] 엑셀 ERD 가져오기 취소 — 미리보기 뒤 그 버전이 �
   expect((await okGet('tadm', `/model-imports/${batch.id}`)).batch, '막힌 뒤 적용 그대로(상태 · 개정)').toMatchObject({ status: 'applied', rev: cur0.rev });
   const after = (await okGet('tmod', `/areas/${areaId}/versions`)).items as Array<{ ver: number; state: string }>;
   expect(after.find((v) => v.ver === 1)?.state, '버전 그대로 결재 중').toBe('review');
+  // 가져온 모델 내용 그대로(F-1517) — 결재 중 v1 제출 사본에 가져온 엔터티 · 속성(표준 맞춘 물리명)이 남아 있다
+  type Snap = { body: { entities: Array<{ name: string; attrs: Array<{ name: string; phys: string }> }> } };
+  const snap = (await okGet('tmod', `/areas/${areaId}/versions/1/snapshot`)) as Snap;
+  const ent = snap.body.entities.find((e) => e.name === `잠금취소${RUN}`);
+  expect(ent, '막힌 뒤 가져온 엔터티 그대로').toBeTruthy();
+  expect(ent!.attrs.find((a) => a.name === TZ.name), '막힌 뒤 가져온 속성 그대로(이름 · 물리명)').toMatchObject({ name: TZ.name, phys: TZ.abbr });
 });
 
 /** 표준 맞추기(API) — 작업 버전의 ‘사전에 있음’(okapply) 속성에 그 용어를 적용(dictionary-p3cov alignArea와 같은 꼴) */
@@ -930,7 +937,10 @@ test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정(DA
     const p = await okGet('tadm', '/auth/policy');
     return okCall('tadm', 'PUT', '/auth/policy', { mode, sso: mode === 'local' ? null : { protocol: 'saml', entryUrl: sso.entryUrl }, breakGlassNets }, { 'If-Match': String(p.rev) });
   };
-  const anon = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
+  // 접속 주소를 IPv4로 고정(F-1504) — 웹 프록시(localhost)를 거치면 기기 설정에 따라 ::1이 기록돼 허용 망(IPv4/32) 성공 검증에 닿지 못한다.
+  // API(0.0.0.0 — IPv4)에 127.0.0.1로 바로 붙고, 출처 검사(Origin host = Host)를 맞추려고 Origin도 같은 주소로 보낸다.
+  const api4 = `http://127.0.0.1:${Number(process.env.API_PORT || 4310)}`;
+  const anon = await request.newContext({ baseURL: api4, extraHTTPHeaders: { origin: api4 } });
   const bg = (id: string, why: string) => anon.post('/api/v1/auth/break-glass', { data: { id, password: testPassword(), why } });
   const audits = async (): Promise<Array<{ act: string; ip: string | null }>> => ((await okGet('tadm', '/audit/events?limit=100')) as { items: Array<{ act: string; ip: string | null }> }).items;
   try {
@@ -954,6 +964,7 @@ test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정(DA
 
     // 허용 망 제한은 켠 채 — 거절 감사에 남은 실제 접속 주소(IPv4)를 넣은 허용 망에서 지정 Admin 성공 · 감사 ‘관리자 비상 로그인’(사유)(시험 계획 §1 T9 · ux/14 103줄)
     const reqIp = (outHit?.ip ?? '').replace(/^::ffff:/i, '');
+    expect(reqIp, '거절 감사의 접속 주소(IPv4 — 127.0.0.1로 붙음)').toBe('127.0.0.1');
     expect(reqIp, '거절 감사의 접속 주소(IPv4)').toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
     const nets = ['10.255.255.0/24', `${reqIp}/32`];
     await setPolicy('sso', nets);
@@ -967,8 +978,12 @@ test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정(DA
     expect(me.status()).toBe(200);
     expect(((await me.json()) as { id: string }).id).toBe('tadm');
   } finally {
-    await anon.dispose();
-    await setPolicy('local', []);
+    // 정책 복원은 anon 정리가 실패해도 반드시(F-1503 — 중첩 finally)
+    try {
+      await anon.dispose();
+    } finally {
+      await setPolicy('local', []);
+    }
   }
   expect((await okGet('tadm', '/auth/policy')).mode, '되돌림').toBe('local');
 });
