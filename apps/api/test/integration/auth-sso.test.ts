@@ -5,7 +5,7 @@ import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, count, desc, eq, inArray, like, ne, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
-import { apiError, AUTH_POLICY_CONFLICT_TEXT, SSO_ERROR_ID_RE } from '@neodb/domain';
+import { apiError, AUTH_POLICY_CONFLICT_TEXT, AUTH_POLICY_DEFAULTS, SSO_ERROR_ID_RE } from '@neodb/domain';
 import { SESSION_COOKIE } from '../../src/auth/session.service.js';
 import { fakeOidc, samlResponse, testKey } from '../auth/sso-fixtures.js';
 import { sameDriveTmpdir } from '../fixtures/secret-tmp.js';
@@ -530,6 +530,22 @@ describe('통합: 비밀번호 기한 · 세션 남은 시간', () => {
     expect(me.session.warnMin).toBe(5);
     const [s] = await pg.db.select({ e: schema.sessions.expiresAt }).from(schema.sessions).where(eq(schema.sessions.id, sha(sid)));
     expect(me.session.absoluteExpiresAt).toBe(s!.e.toISOString());
+  });
+
+  it('[BH-login-004] /auth/me — 기본값과 다른 정책(pwDays 45 · warnMin 7)을 저장하면 응답이 그 값(F-1452)', async () => {
+    await setPolicy({ mode: 'local', pwDays: 45, warnMin: 7 });
+    try {
+      const sid = (await api.login('adm1', PW)).cookie!;
+      const me = await api.me(sid);
+      expect(me.status).toBe(200);
+      const body = me.body as { pwDays: number; pwChangeRequired: boolean; session: { idleMin: number; warnMin: number } };
+      expect(body.pwDays).toBe(45);
+      expect(body.pwChangeRequired).toBe(false);
+      expect(body.session.warnMin).toBe(7);
+      expect(body.session.idleMin).toBe(30);
+    } finally {
+      await setPolicy({ mode: 'local', pwDays: AUTH_POLICY_DEFAULTS.pwDays, warnMin: AUTH_POLICY_DEFAULTS.warnMin });
+    }
   });
 });
 
