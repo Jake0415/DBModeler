@@ -48,6 +48,7 @@
    - P5에서는 CSV와 xlsx를 받는다.
    - xlsx에 exceljs를 api에도 넣는다. 의존성 추가는 계약 줄(202)에서 ask로 하고, 그 작업은 release-bundle 시험을 돈다.
    - zip은 P6로 미루고 followups에 남긴다.
+   - **고쳐 적음(2026-12-15, T-P5-202 질문)**: api에 exceljs를 더하지 않는다. xlsx 읽기는 이미 exceljs가 있는 worker가 맡는다(미리보기는 비동기 — P3 엑셀 일괄과 같은 모양). 시트를 행 배열로 바꾼 뒤 domain의 같은 검증 함수를 태운다. package.json · 잠금 파일 · release-bundle은 바뀌지 않는다.
 7. **사람 결정 대기로 남은 제외 5행** — 조정자가 위임 모드로 제외를 확정한다.
    - 대상: BH-_shell-110 · BH-dict-grid-058 · BH-standardize-035 · 058 · BH-term-wizard-057.
    - 근거: D-114(구조 차이) · D-121(권한표상 생기지 않는 상황).
