@@ -373,7 +373,11 @@ test('[R-08] 결재 위임 — 위임 자격 · 대리인 자격 · 기간 전 �
       const pre = await docOf('tda', own.id);
       denied(await approve('town2', own.id), '대리인 자기 신청 대리 승인', 403, 'FORBIDDEN', 'own_request');
       const post = await docOf('tda', own.id);
-      expect({ step: post.step, rev: post.rev, hist: post.history.length }, '자기 신청 거부 뒤 문서 그대로').toEqual({ step: pre.step, rev: pre.rev, hist: pre.history.length });
+      // 이력 전체(항목마다 시각 · 단계 · 행위 · 행위자 · 대리 · 사유 · 항목 — ApprovalHistoryEntry 모든 칸, 항목 id 칸은 계약에 없음)를 비교
+      // — 건수만 같고 기존 항목이 바뀐 경우도 잡는다(TP4951-05)
+      expect(pre.history.length, '전제 — 신청 이력 있음').toBeGreaterThan(0);
+      for (const h of pre.history as Array<Record<string, unknown>>) expect(Object.keys(h), '전제 — 이력 항목에 시각 · 단계 · 행위 · 행위자').toEqual(expect.arrayContaining(['at', 'step', 'act', 'who']));
+      expect({ step: post.step, rev: post.rev, history: post.history }, '자기 신청 거부 뒤 문서 · 이력 전체 그대로').toEqual({ step: pre.step, rev: pre.rev, history: pre.history });
     } finally {
       await okCall('tadm', 'PATCH', '/users/town2', { roles: ['owner'], systems: ['RQMS'] });
     }

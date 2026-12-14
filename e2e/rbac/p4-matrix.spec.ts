@@ -33,6 +33,9 @@ const P4_MORE: Record<string, Call[]> = {
     { method: 'GET', path: '/api/v1/projects/PJ-01/period-plan', ok: { status: 200, has: 'usersFollow' } },
     { method: 'GET', path: '/api/v1/org/mail', ok: { status: 200, has: 'passwordRef' } },
     { method: 'PUT', path: '/api/v1/org/mail', ifMatch: '999999', body: {}, ok: { status: 400, code: 'VALIDATION_MALFORMED' } },
+    // 계약(orgUpdateMail 설명 — 비밀번호 참조가 값이면 400 VALIDATION_FORMAT field passwordRef): 나머지 칸은 맞고 비밀번호만 값으로.
+    // 입력 검사가 rev 비교보다 먼저라 저장되지 않는다(If-Match 999999 — 통과했다면 409).
+    { method: 'PUT', path: '/api/v1/org/mail', ifMatch: '999999', body: { host: 'smtp.example.test', port: 587, security: 'starttls', from: 'noreply@example.test', user: null, passwordRef: 'plain-secret-value' }, ok: { status: 400, code: 'VALIDATION_FORMAT', field: 'passwordRef' } },
   ],
   users: [
     { method: 'GET', path: '/api/v1/projects/PJ-01/close-plan', ok: { status: 200, has: 'stop' } },
