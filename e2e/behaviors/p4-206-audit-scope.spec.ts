@@ -196,12 +196,24 @@ const loadAll = async (p: Page) => {
   const total = Number(/\((\d+)건\)/.exec(await xl(p).innerText())![1]);
   for (let i = 0; i < 20 && (await rows(p).count()) < total; i++) {
     const n = await rows(p).count();
-    await p.locator('#ab tr[aria-hidden="true"]').last().scrollIntoViewIfNeeded();
+    // 감시 행이 이미 보여 화면이 다음 쪽을 스스로 받았으면 감시 행이 사라진다 — 있을 때만, 사용자처럼 표 위로 올렸다가 끝으로 내린다
+    // (기간을 바꿀 때 이미 표 끝이 보이던 채면 감시 행이 화면 안에 머물러 새로 닿지 않는다 — followups). 행이 늘었는지는 아래 poll이 보고, 끝까지 못 받으면 poll · toHaveCount가 실패
+    const s = p.locator('#ab tr[aria-hidden="true"]');
+    if (await s.count()) {
+      await rows(p).first().scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => undefined);
+      await s.last().scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => undefined);
+    }
     await expect.poll(() => rows(p).count()).toBeGreaterThan(n);
   }
   await expect(rows(p)).toHaveCount(total);
 };
 const params = (p: Page) => new URL(p.url()).searchParams;
+/**
+ * 화면이 다음에 보내는 감사 목록(또는 CSV) 요청의 기간 매개변수(TP4206-R01) — 기간을 고른 뒤 · 주소로 연 뒤 첫 요청이 그 기간을 그대로 싣는다.
+ * 기간 밖 행이 실제로 빠지는지는 API 통합 시험(apps/api/test/integration/p4-206-audit-period.test.ts — 오늘 · 31일 전 · 400일 전)이 같은 period 값으로 단언한다.
+ */
+const periodSent = (p: Page, path: '/api/v1/audit/events' | '/api/v1/audit/events/export') =>
+  p.waitForRequest((r) => new URL(r.url()).pathname === path).then((r) => new URL(r.url()).searchParams.get('period'));
 const ALLOWED = /^(내려받기|.*공표|.*사전 반영|영구 삭제)/;
 
 test.describe('감사 로그 감리 범위(T-P4-206)', () => {
@@ -451,6 +463,7 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
   });
 
   test('[BH-audit-009][BH-audit-012][BH-audit-013][BH-audit-014][BH-audit-016] 칩 · 더보기 · 기간 · 주소로 열기', async ({ page, accountAuth }) => {
+    test.setTimeout(90_000); // 기간마다 끝까지 이어 받기 · CSV 내려받기 두 번(TP4206-R01)
     await open(page, accountAuth, 'tda', '/audit');
     await loaded(page);
     const chip = (n: string) => main(page).getByRole('group', { name: '종류' }).getByRole('button', { name: n, exact: true });
@@ -494,20 +507,41 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     };
     try {
       const count = async (period: string) => (await ok<{ counts: { matched: number } }>(await da.get(`/api/v1/audit/events?period=${period}`), `기간 ${period}`)).counts.matched;
+      // 고른 기간 → 목록 요청 period · CSV 요청 period(주소 per 365 ↔ API period 365, 30 ↔ 30)
+      const csvPeriod = async () => {
+        const sent = periodSent(page, '/api/v1/audit/events/export');
+        const dl = page.waitForEvent('download');
+        await xl(page).click();
+        await dl;
+        return sent;
+      };
+      let sent = periodSent(page, '/api/v1/audit/events');
       await per.selectOption('365');
+      expect(await sent).toBe('365');
       await expect.poll(() => params(page).get('per')).toBe('365');
       await expect(head(page)).toContainText('최근 1년');
       await inWindow(365, await count('365'));
+      sent = periodSent(page, '/api/v1/audit/events');
       await per.selectOption('30');
+      expect(await sent).toBe('30');
       await expect(page).not.toHaveURL(/[?&]per=/);
       await expect(head(page)).toContainText('최근 30일');
       await inWindow(30, await count('30'));
+      // CSV 요청 기간 — 행 확인이 끝난 뒤에(내려받기 자체가 감사 기록을 하나 더해 이어 받는 중이면 건수가 어긋난다)
+      expect(await csvPeriod()).toBe('30');
+      sent = periodSent(page, '/api/v1/audit/events');
+      await per.selectOption('365');
+      expect(await sent).toBe('365');
+      await loaded(page);
+      expect(await csvPeriod()).toBe('365');
     } finally {
       await da.dispose();
     }
     // 주소로 열기(BH-audit-016) — 목업 상태 f=self&per=0&q: 자기 승인 기록이 없는 자료라 서버도 0건 → 필터 빈 결과
     const qbox = main(page).getByRole('textbox', { name: '사용자, 대상, 내용, 사유 찾기' });
+    let urlSent = periodSent(page, '/api/v1/audit/events');
     await page.goto(`/audit?f=self&per=0&q=${encodeURIComponent(M)}`);
+    expect(await urlSent).toBe('all'); // 주소 per=0 → API period all
     await expect(chip('자기 승인')).toHaveAttribute('aria-pressed', 'true');
     await expect(per).toHaveValue('0');
     await expect(qbox).toHaveValue(M);
@@ -515,7 +549,9 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(page.locator('#ab tr.er.none')).toContainText('필터에 맞는 기록이 없습니다');
     await expect(rows(page)).toHaveCount(0);
     // 주소로 열기 — 실제 행: 영구 삭제 · 전체 기간 · 검색 M → 영구 삭제 행 하나만 들어오고, M이 든 완료 문서 · 공표 행은 빠진다
+    urlSent = periodSent(page, '/api/v1/audit/events');
     await page.goto(`/audit?f=purge&per=0&q=${encodeURIComponent(M)}`);
+    expect(await urlSent).toBe('all');
     await expect(chip('영구 삭제')).toHaveAttribute('aria-pressed', 'true');
     await expect(qbox).toHaveValue(M);
     await loaded(page);
@@ -524,7 +560,9 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(withText(page, S.done)).toHaveCount(0);
     await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(0);
     // 사전 반영 · 1년 · 검색 M → 공표 행은 들어오고, 영구 삭제 · 결재 행은 빠진다
+    urlSent = periodSent(page, '/api/v1/audit/events');
     await page.goto(`/audit?f=dict&per=365&q=${encodeURIComponent(M)}`);
+    expect(await urlSent).toBe('365');
     await expect(more).toHaveValue('dict');
     await expect(per).toHaveValue('365');
     await loaded(page);
