@@ -253,7 +253,14 @@ export async function readPolicy(page: Page): Promise<Policy> {
   return (await r.json()) as Policy;
 }
 
-/** 설정 › 기관 › 결재에서 정책을 바꾸고 사유를 넣어 저장(바뀔 것이 없으면 아무것도 안 함) — 저장 응답 상태 */
+/**
+ * 설정 › 기관 › 결재에서 정책을 바꾸고 사유를 넣어 저장(바뀔 것이 없으면 아무것도 안 함) — 저장 응답 상태.
+ * 변경 전(지금 적용된 정책)과 바꿀 값으로 기대할 사유 창을 정해 그 창만 받는다(TP4G6S1-03, D-135 ②):
+ * - 조이는 변경만(최종 승인 켬 · 자기 승인 비허용) → ‘결재 정책 저장’(변경 사유 · 저장) — 바로 적용, 확인 요청 없음
+ * - 느슨해지는 변경(최종 승인 끔 · 자기 승인 허용)이 하나라도 있으면 → 목업 settings.html 488 askReason ‘결재 정책 — 기관 담당자 확인 요청’(사유 · 확인)
+ *   — 응답에 확인 요청(adminRequest)이 있어야 하고, 기관 담당자가 확인하기 전에는 느슨해지는 칸이 적용되지 않아야 한다(목업 506).
+ *   그다음 기관 담당자(town · 저장한 사람과 다른 계정)가 확인해 적용된 것을 확인한다
+ */
 export async function savePolicy(page: Page, want: { finalDict?: boolean; selfAppr?: boolean }, why: string): Promise<number | null> {
   // 이미 /settings에 있으면 같은 주소 goto는 다시 읽지 않는다(해시만 이동) — 다른 계정이 확인해 적용한 정책이 화면에 없을 수 있어 새로 연다
   if (new URL(page.url()).pathname === '/settings') {
@@ -263,6 +270,7 @@ export async function savePolicy(page: Page, want: { finalDict?: boolean; selfAp
   const fin = page.locator('#fin-dict');
   await expect(fin).toBeVisible();
   await expect(fin).toBeEnabled();
+  const before = await readPolicy(page);
   let n = 0;
   if (want.finalDict !== undefined && (await fin.isChecked()) !== want.finalDict) {
     await fin.setChecked(want.finalDict);
@@ -276,24 +284,29 @@ export async function savePolicy(page: Page, want: { finalDict?: boolean; selfAp
     }
   }
   if (!n) return null;
+  // 느슨해지는 칸 = 지금 적용된 값보다 풀리는 변경(켬 → 끔 최종 승인, 비허용 → 허용 자기 승인)
+  const looseKeys = (['finalDict', 'selfAppr'] as const).filter((k) => (k === 'finalDict' ? before.finalDict && want.finalDict === false : !before.selfAppr && want.selfAppr === true));
+  const isLoose = looseKeys.length > 0;
   await page.locator('#sb-save').click();
-  // 사유 창은 둘 중 하나 — 조이는 변경은 ‘결재 정책 저장’(변경 사유 · 저장), 느슨해지는 변경(최종 승인 끔 · 자기 승인 허용)이 들어 있으면
-  // 목업 settings.html 488 askReason ‘결재 정책 — 기관 담당자 확인 요청’(사유 · 확인)
   const plain = page.getByRole('dialog', { name: '결재 정책 저장' });
   const loose = page.getByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
-  await expect(plain.or(loose)).toBeVisible();
-  const isLoose = await loose.isVisible();
   const dlg = isLoose ? loose : plain;
+  await expect(dlg, isLoose ? '느슨해지는 변경 — 기관 담당자 확인 요청 창' : '조이는 변경 — 결재 정책 저장 창').toBeVisible();
+  await expect(isLoose ? plain : loose, '기대하지 않은 사유 창').toHaveCount(0);
   await dlg.getByLabel(isLoose ? '사유' : '변경 사유').fill(why);
   const [res] = await Promise.all([
     page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approval-policy' && r.request().method() !== 'GET'),
     dlg.getByRole('button', { name: isLoose ? '확인' : '저장', exact: true }).click(),
   ]);
   if (res.status() !== 200) return res.status();
-  // 느슨해지는 칸(최종 승인 끔 · 자기 승인 허용)은 저장 200이어도 바로 적용되지 않는다 — 관리 변경 확인 요청을
-  // 기관 담당자(town · 저장한 사람과 다른 계정)가 확인해야 적용된다(T-P4-102 · R-01 · D-135 ②). 확인한 뒤 정책을 다시 읽어 적용을 확인한다.
   const ar = ((await res.json()) as { adminRequest?: { id: string } | null }).adminRequest;
-  if (ar) await confirmAdminRequest(new URL(page.url()).origin, ar.id, 'town');
+  if (isLoose) {
+    // 느슨해지는 칸은 저장 200이어도 바로 적용되지 않는다 — 확인 요청이 만들어지고, 확인 전 정책은 그 칸이 예전 값 그대로(T-P4-102 · R-01 · D-135 ②)
+    expect(ar?.id, '느슨해지는 변경 — 관리 변경 확인 요청 생성').toBeTruthy();
+    const mid = await readPolicy(page);
+    for (const k of looseKeys) expect(mid[k], `확인 전 결재 정책 ${k} 미적용`).toBe(before[k]);
+    await confirmAdminRequest(new URL(page.url()).origin, ar!.id, 'town');
+  } else expect(ar ?? null, '조이는 변경 — 확인 요청 없이 바로 저장').toBeNull();
   const now = await readPolicy(page);
   for (const k of ['finalDict', 'selfAppr'] as const) if (want[k] !== undefined) expect(now[k], `결재 정책 ${k} 적용`).toBe(want[k]);
   return res.status();

@@ -42,6 +42,26 @@ import { LIFE_DONE, colChanges, purgeDay, sysDesc, sysTag, type LifeKind } from 
 
 const colValOf = (c: SystemColumns): ColVal => ({ hideInLogical: c.hideInLogical, codeTableRegOnly: c.codeTableRegOnly });
 
+/**
+ * 409 뒤 서버 값 다시 확인(D-154, TP4G6S1-01 · 02).
+ * ① 409 전에 시작된 GET은 취소한다 — 늦게 끝나도 그 낡은 응답으로 판정하지 않는다(fetchQuery가 진행 중 GET을 재사용하지 않게)
+ * ② 그 뒤 시스템 컬럼 조회가 실제로 성공할 때마다(이 다시 읽기 · 화면 재조회 · 재연결) 받은 값으로 verifyCols — 첫 다시 읽기가 실패해도 이후 성공이 이어진다.
+ *    저장 응답을 캐시에 넣는 것(setQueryData, manual)은 조회가 아니므로 세지 않는다(저장 성공은 settleCols가 정리)
+ * ③ 새 조회를 시작한다(실패해도 감시는 남아 이후 성공을 기다린다). 감시는 확인 · 되돌리기 · 버리기 · 저장 성공에서 끝난다(drafts.watchCols)
+ */
+async function reverifyCols(qc: ReturnType<typeof useQueryClient>, api: ReturnType<typeof useApi>, drafts: SysDrafts): Promise<void> {
+  const key = sysColumnsKey();
+  await qc.cancelQueries({ queryKey: key, exact: true });
+  const hash = qc.getQueryCache().build(qc, { queryKey: key }).queryHash;
+  drafts.watchCols(
+    qc.getQueryCache().subscribe((ev) => {
+      if (ev.type !== 'updated' || ev.query.queryHash !== hash || ev.action.type !== 'success' || ev.action.manual) return;
+      drafts.verifyCols(colValOf(ev.action.data as SystemColumns));
+    }),
+  );
+  await qc.fetchQuery({ ...sysColumnsQuery(api), staleTime: 0 }).catch(() => {});
+}
+
 /** 미리보기 표본 — 목업 105줄 ‘산출물기본 → 요구사항내역’ */
 const SAMPLE = [{ entityStdName: 'DLVRBL', classSuffix: '_M', parents: ['RQRM_D'] }];
 const NM_FIELDS = [
@@ -242,12 +262,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
         drafts.failCols(cur ?? null, conflict);
         // TP4FEG7-R01 · F-1494: 실제 다시 읽기 결과(fetchQuery가 돌려준 값)로만 비교한다 — 타임스탬프 판정 없음.
         // 실패면 확인 못 한 채로 두고, 오프라인이면 연결된 뒤 끝난 재조회 결과로 판정한다
-        if (conflict) {
-          void qc.fetchQuery({ ...sysColumnsQuery(api), staleTime: 0 }).then(
-            (data) => drafts.verifyCols(colValOf(data)),
-            () => {},
-          );
-        }
+        if (conflict) void reverifyCols(qc, api, drafts);
         const x = sysFailure(cr, 'save');
         if (x.kind === 'session') return onSession(cr);
         if (x.kind === 'actor') return;

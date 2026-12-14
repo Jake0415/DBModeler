@@ -39,7 +39,8 @@ const settle = () =>
  */
 async function staleDraft() {
   const f = fakeCatalog(meOf('tadm'), [ERP, EMP], [area({ id: 'a1', name: '인사관리' })]);
-  const ctl = { failGet: false, putStatus: 0, getN: 0 };
+  /** oldGet = 다음 GET 하나를 붙잡고, 풀면 그 본문(다른 관리자의 저장 전에 읽은 낡은 값)을 돌려준다 — 409 전에 시작된 GET이 늦게 끝나는 경우(TP4G6S1-01) */
+  const ctl: { failGet: boolean; putStatus: number; getN: number; oldGet: { body: unknown; gate: Promise<void> } | null } = { failGet: false, putStatus: 0, getN: 0, oldGet: null };
   let release: () => void = () => {};
   let hold: Promise<void> | null = null;
   const view = renderApp('/settings?sys=ERP#sys', async (url, init) => {
@@ -47,6 +48,12 @@ async function staleDraft() {
     const method = init.method ?? 'GET';
     if (method === 'GET' && path === '/api/v1/system-columns') {
       ctl.getN += 1;
+      if (ctl.oldGet) {
+        const o = ctl.oldGet;
+        ctl.oldGet = null;
+        await o.gate;
+        return { status: 200, body: o.body };
+      }
       if (ctl.failGet) return { status: 500, body: { error: { code: 'INTERNAL', message: '서버 오류' } } };
     }
     if (method === 'PUT' && path === '/api/v1/system-columns' && ctl.putStatus) {
@@ -145,6 +152,74 @@ describe('설정 › 시스템 컬럼 — 서버 값 확인 전 초안 유지(F-
     // 마지막 입력을 서버 값(끔)으로 바꾸면 확인된 서버 값과 같아 초안이 정리된다
     fireEvent.click(hide());
     await waitFor(() => expect(blocked()).toBe(false));
+    expect(msg()).not.toContain('저장하지 않은 변경');
+  });
+
+  it('[TP4G6S1-01][F-1494][BH-settings-050] 409 전에 시작된 GET이 늦게 끝나도(낡은 값) 그 응답을 다시 읽기로 쓰지 않는다 — 409 뒤 새 조회로 판정', async () => {
+    const t = await staleDraft();
+    // 다른 관리자의 저장(끔) 전에 읽은 낡은 응답(켬 · 옛 rev) — 마지막 입력(켬)과 같아 이것으로 판정하면 초안이 지워진다
+    let open: () => void = () => {};
+    const gate = new Promise<void>((r) => (open = r));
+    t.ctl.oldGet = { body: { ...t.f.cols, hideInLogical: true, rev: t.f.cols.rev - 1 }, gate };
+    const g0 = t.ctl.getN;
+    void t.view.queryClient.refetchQueries({ queryKey: sysColumnsKey() }).catch(() => {});
+    await waitFor(() => expect(t.ctl.getN).toBe(g0 + 1)); // 409 전에 시작한 GET — 붙잡힘
+    await t.release(); // 409
+    // 409 뒤 새 GET이 따로 나가야 한다(먼저 시작한 GET 재사용 금지)
+    await waitFor(() => expect(t.ctl.getN).toBe(g0 + 2));
+    await settle();
+    expect(hide().checked).toBe(true);
+    expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템');
+    // 먼저 시작한 GET이 이제 끝난다(낡은 켬) — 초안 · 떠나기 확인을 지우지 않는다
+    await act(async () => open());
+    await settle();
+    expect(hide().checked).toBe(true);
+    expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템');
+    expect(blocked()).toBe(true);
+    // 새 조회로 확인된 서버 값(끔)으로 되돌리면 정리된다
+    fireEvent.click(hide());
+    await waitFor(() => expect(blocked()).toBe(false));
+  });
+
+  it('[TP4G6S1-02][F-1493][BH-settings-050] 409 직후 다시 읽기가 실패해도 이후 성공한 조회로 서버 값을 확인 — 마지막 입력을 서버 값으로 되돌리면 떠나기 확인이 풀린다', async () => {
+    const t = await staleDraft();
+    t.ctl.failGet = true;
+    const g0 = t.ctl.getN;
+    await t.release();
+    await waitFor(() => expect(t.ctl.getN).toBeGreaterThan(g0));
+    await settle();
+    expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템');
+    expect(blocked()).toBe(true);
+    // 이후 조회(창 포커스 · 재시도 등)가 성공 — 서버 값(끔) 확인. 마지막 입력(켬)과 달라 초안은 남는다
+    t.ctl.failGet = false;
+    await act(async () => {
+      await t.view.queryClient.refetchQueries({ queryKey: sysColumnsKey() });
+    });
+    await settle();
+    expect(hide().checked).toBe(true);
+    expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템');
+    // 마지막 입력을 실제 서버 값(끔)으로 되돌림 — 확인된 값과 같아 초안 · 떠나기 확인이 사라진다
+    fireEvent.click(hide());
+    await waitFor(() => expect(blocked()).toBe(false));
+    expect(msg()).not.toContain('저장하지 않은 변경');
+  });
+
+  it('[TP4G6S1-02][BH-settings-050] 409 직후 다시 읽기 실패 → 이후 조회 성공 값이 마지막 입력과 같으면 바로 정리', async () => {
+    const t = await staleDraft();
+    t.ctl.failGet = true;
+    const g0 = t.ctl.getN;
+    await t.release();
+    await waitFor(() => expect(t.ctl.getN).toBeGreaterThan(g0));
+    await settle();
+    expect(blocked()).toBe(true);
+    // 그사이 다른 관리자가 다시 켬으로 저장 — 이후 조회가 받은 서버 값(켬)이 마지막 입력(켬)과 같다
+    t.f.cols = { ...t.f.cols, hideInLogical: true, rev: t.f.cols.rev + 1 };
+    t.ctl.failGet = false;
+    await act(async () => {
+      await t.view.queryClient.refetchQueries({ queryKey: sysColumnsKey() });
+    });
+    await waitFor(() => expect(blocked()).toBe(false));
+    expect(hide().checked).toBe(true);
     expect(msg()).not.toContain('저장하지 않은 변경');
   });
 });
