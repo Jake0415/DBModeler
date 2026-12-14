@@ -10,6 +10,9 @@ import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { useToast } from '../../shell/Toast';
 import { RECOVER_DAYS, recoverState, recoverStore, type RecoverCopy, type RecoverStateName, type VersionInfo } from '../model/recover/store';
 import { docItems } from '../model/recover/items';
+import { readWorkItems } from '../../shell/treeSource';
+import type { Area } from '@neodb/api-client';
+import type { LiveItems } from '@neodb/model-doc';
 
 /** 바뀐 항목 종류(목업 mypage.html 331줄 KIND) */
 const KIND: ReadonlyArray<[string, string]> = [['E', '엔터티'], ['A', '속성'], ['R', '관계'], ['P', '배치'], ['M', '메모'], ['V', '보기'], ['MV', '영역 이동'], ['S', '물리 반영']];
@@ -48,16 +51,18 @@ export const recoveryUrl = (c: Pick<RecoverCopy, 'area' | 'key'>) => `/model?are
 
 type RowT = { c: RecoverCopy; state: RecoverStateName; old: boolean };
 
-/** 영역 버전(없음 = null · 못 읽음 = undefined) */
-async function versionsOf(api: ReturnType<typeof useApi>, areas: string[]): Promise<Map<string, VersionInfo | null | undefined>> {
+/** 영역 버전(없음 = null · 못 읽음 = undefined) · 읽은 영역(작업본을 읽을 때 쓴다) */
+async function versionsOf(api: ReturnType<typeof useApi>, areas: string[]): Promise<{ vers: Map<string, VersionInfo | null | undefined>; got: Map<string, Area> }> {
   const out = new Map<string, VersionInfo | null | undefined>();
+  const got = new Map<string, Area>();
   await Promise.all(
     areas.map(async (id) => {
       const r = await api.call('areasGet', { path: { areaId: id } });
+      if (r.ok) got.set(id, r.data);
       out.set(id, r.ok ? { ver: r.data.version.ver, state: r.data.version.state, baseVer: r.data.version.baseVer } : r.status === 404 ? null : undefined);
     }),
   );
-  return out;
+  return { vers: out, got };
 }
 
 export function RecoveryTab({ onCount }: { onCount?(n: number): void }) {
@@ -70,16 +75,17 @@ export function RecoveryTab({ onCount }: { onCount?(n: number): void }) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let stop = false;
+    const ac = new AbortController();
     void (async () => {
       const st = recoverStore();
       const L0 = await st.list(me.id);
-      const vers = await versionsOf(api, [...new Set(L0.map((c) => c.area))]);
+      const { vers, got } = await versionsOf(api, [...new Set(L0.map((c) => c.area))]);
       const now = Date.now();
       // 못 읽은 영역(undefined)은 나이로만 — 확정 여부를 모르니 지우지 않는다(30일만)
-      const stateOf = (c: RecoverCopy): RecoverStateName => {
+      const stateOf = (c: RecoverCopy, server?: LiveItems): RecoverStateName => {
         const v = vers.get(c.area);
         if (v === undefined) return now - c.at > RECOVER_DAYS * 864e5 ? 'expired' : 'ok';
-        return recoverState(c, { now, version: v });
+        return recoverState(c, { now, version: v, ...(server ? { server } : {}) });
       };
       let n = 0;
       if (tick === 0) for (const c of L0) if (stateOf(c) === 'expired' && (await st.del(me.id, c.key))) n += 1;
@@ -89,9 +95,18 @@ export function RecoveryTab({ onCount }: { onCount?(n: number): void }) {
       if (tick === 0) setPurged(n);
       setRows(L);
       onCount?.(L.length);
+      // TP4204-04: 같은 버전 · 작업 중(ok)이면 지금 서버 작업본(공동 편집 문서 — 잠깐 붙어 한 번 읽음)을 사본의 기준과 비교 —
+      // 동료가 그 사이 편집했으면 ‘서버 작업본이 바뀜’(목업 app.js recState changed). 못 읽으면 버전 판정 그대로
+      const live = [...new Set(L.filter((x) => x.state === 'ok').map((x) => x.c.area))].flatMap((id) => (got.has(id) ? [got.get(id)!] : []));
+      if (!live.length) return;
+      const server = new Map<string, LiveItems>();
+      await Promise.all(live.map((a) => readWorkItems(a, ac.signal).then((it) => void server.set(a.id, it), () => undefined)));
+      if (stop || !server.size) return;
+      setRows(L.map((x) => (x.state === 'ok' && server.has(x.c.area) ? { ...x, state: stateOf(x.c, server.get(x.c.area)) } : x)));
     })();
     return () => {
       stop = true;
+      ac.abort();
     };
   }, [tick]);
   // 다른 탭에서 사본이 생기거나 지워졌을 수 있다 — 창에 초점이 오면 다시 읽는다(목업 353줄)

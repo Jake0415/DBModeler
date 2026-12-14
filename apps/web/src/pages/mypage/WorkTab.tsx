@@ -4,6 +4,7 @@
  * - 결재 문서 = 결재함 ‘내 신청’(useBoxList) · 엑셀 묶음 = dictBatchesList(who=me) · 후보 = candidatesList 중 내가 등록한 것 ·
  *   설정 · 관리 = 감사 로그 중 내가 한 것. 읽을 권한이 없는 목록(PERMS canNow — dict.view · audit.view)은 부르지 않는다.
  *   감사 로그를 볼 권한이 없는 사람의 설정 · 관리 기록은 서버에 ‘내 기록만’ 읽기가 없어 빠진다(BE 후속 — 보고).
+ * - 수정 1(TP4204-02 · 03): 목록은 다음 쪽까지 이어 읽고(상한에 닿으면 #work-more 안내), 후보는 내가 등록한 사용처마다 한 행(workSource).
  * - 제목 · 파일명 · 이름 · 감사 대상은 글자로만(React 텍스트).
  */
 import { Link } from 'react-router';
@@ -15,6 +16,7 @@ import { failureSentence } from '../../session/failure';
 import { STEP_NAME, TYPE_NAME, fmtAt } from '../approvals/apprRules';
 import { useBoxList } from '../approvals/useAppr';
 import { KIND_LABEL, STATE_LABEL } from '../candidates/candRules';
+import { candRowsOf, collectPages, mapLimited, mayHaveMine, placeText, type CandRow } from './workSource';
 
 export interface WorkRow {
   key: string;
@@ -27,6 +29,12 @@ export interface WorkRow {
 }
 
 const LIMIT = 100;
+/** 감사 로그 한 쪽(서버 최대 200) */
+const AUDIT_LIMIT = 200;
+/** 목록마다 이어 읽는 최대 쪽 수 — 넘으면 안내(#work-more) */
+const MAX_PAGES = 5;
+/** 후보 상세를 동시에 읽는 수 */
+const DETAIL_PARALLEL = 4;
 
 /** 묶음의 보류 남은 행(목업 app.js batchHoldLeft — 임시 저장 · 취소는 없음) */
 const holdOf = (b: { state: string; holdLeft: number }) => (b.holdLeft && b.state !== '임시 저장' && b.state !== '취소' ? ` · 보류 ${b.holdLeft} 남음` : '');
@@ -56,9 +64,11 @@ export function WorkTab() {
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
-      const r = await api.call('dictBatchesList', { query: { who: 'me', limit: LIMIT }, signal });
-      if (!r.ok) throw new ListError(r.status, r.error);
-      return r.data.items;
+      return collectPages(async (cursor) => {
+        const r = await api.call('dictBatchesList', { query: { who: 'me', limit: LIMIT, ...(cursor ? { cursor } : {}) }, signal });
+        if (!r.ok) throw new ListError(r.status, r.error);
+        return r.data;
+      }, MAX_PAGES);
     },
   });
   const cands = useQuery({
@@ -67,9 +77,18 @@ export function WorkTab() {
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
-      const r = await api.call('candidatesList', { query: { state: 'all', limit: LIMIT }, signal });
-      if (!r.ok) throw new ListError(r.status, r.error);
-      return r.data.items;
+      const all = await collectPages(async (cursor) => {
+        const r = await api.call('candidatesList', { query: { state: 'all', limit: LIMIT, ...(cursor ? { cursor } : {}) }, signal });
+        if (!r.ok) throw new ListError(r.status, r.error);
+        return r.data;
+      }, MAX_PAGES);
+      // 사용처(등록자 · 엔터티 · 속성)는 상세에만 있다 — 내 사용처가 있을 수 있는 후보만 읽는다
+      const rows = await mapLimited(all.items.filter((c) => mayHaveMine(c, me.id)), DETAIL_PARALLEL, async (c): Promise<CandRow[]> => {
+        const r = await api.call('candidatesGet', { path: { id: c.id }, signal });
+        if (!r.ok && r.status !== 404) throw new ListError(r.status, r.error);
+        return candRowsOf(c, r.ok ? r.data.places : null, me.id);
+      });
+      return { items: rows.flat(), more: all.more };
     },
   });
   const audit = useQuery({
@@ -78,9 +97,12 @@ export function WorkTab() {
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
-      const r = await api.call('auditLogListEvents', { query: { limit: LIMIT }, signal });
-      if (!r.ok) throw new ListError(r.status, r.error);
-      return r.data.items;
+      // 기간 = 전체(목업은 모든 기록) — 기본(최근 30일)이면 그 전 내 기록이 빠진다
+      return collectPages(async (cursor) => {
+        const r = await api.call('auditLogListEvents', { query: { limit: AUDIT_LIMIT, period: 'all', ...(cursor ? { cursor } : {}) }, signal });
+        if (!r.ok) throw new ListError(r.status, r.error);
+        return r.data;
+      }, MAX_PAGES);
     },
   });
   const qs = [docs, ...(canDict ? [batches, cands] : []), ...(canAudit ? [audit] : [])];
@@ -98,7 +120,7 @@ export function WorkTab() {
   const w: WorkRow[] = [];
   if (ready) {
     for (const d of docs.data!.items) w.push({ key: `d:${d.id}`, at: d.createdAt, g: TYPE_NAME[d.type], t: d.title, id: d.id, st: STEP_NAME[d.step] ?? d.step, href: `/approvals?box=mine&doc=${encodeURIComponent(d.id)}` });
-    for (const b of batches.data ?? [])
+    for (const b of batches.data?.items ?? [])
       w.push({
         key: `b:${b.id}`,
         at: b.createdAt,
@@ -108,16 +130,25 @@ export function WorkTab() {
         st: `${b.state}${holdOf(b)}`,
         href: `/uploads?b=${encodeURIComponent(b.id)}`,
       });
-    for (const c of (cands.data ?? []).filter((x) => x.createdBy.id === me.id))
-      w.push({ key: `c:${c.id}`, at: c.createdAt, g: '후보 등록', t: `${KIND_LABEL[c.kind]} '${c.name}'`, st: STATE_LABEL[c.state], href: `/candidates?c=${encodeURIComponent(c.id)}` });
-    for (const a of (audit.data ?? []).filter((x) => x.actor.id === me.id)) w.push({ key: `a:${a.id}`, at: a.at, g: '설정·관리', t: `${a.act} · ${a.target}`, st: '기록됨', href: '/audit' });
+    // 목업 161줄 — 내가 등록한 사용처마다 한 행 ‘종류 '이름' · 엔터티.속성’
+    (cands.data?.items ?? []).forEach(({ cand: c, place: l }, i) =>
+      w.push({ key: `c:${c.id}:${i}`, at: l?.at ?? c.createdAt, g: '후보 등록', t: `${KIND_LABEL[c.kind]} '${c.name}'${l ? ` · ${placeText(l)}` : ''}`, st: STATE_LABEL[c.state], href: `/candidates?c=${encodeURIComponent(c.id)}` }),
+    );
+    for (const a of (audit.data?.items ?? []).filter((x) => x.actor.id === me.id)) w.push({ key: `a:${a.id}`, at: a.at, g: '설정·관리', t: `${a.act} · ${a.target}`, st: '기록됨', href: '/audit' });
     w.sort(byNewest);
   }
+  // 상한까지 읽고도 남은 목록 — 그 전 작업이 빠졌을 수 있다(빈 목록으로 오도하지 않게)
+  const cut = ready ? ([[batches.data, '엑셀 묶음'], [cands.data, '후보 등록'], [audit.data, '설정·관리']] as const).filter(([d]) => d?.more).map(([, n]) => n) : [];
   return (
     <>
       <div className="caption muted u-mb-8">
         내가 만든 결재 문서·엑셀 묶음·후보 등록·설정 변경을 시간순으로 모았습니다. 지금 내 차례인 결재는 <Link to="/approvals">결재함</Link>에 있습니다.
       </div>
+      {cut.length > 0 && (
+        <div className="caption muted u-mb-8" id="work-more" role="note">
+          목록이 길어 최근 항목까지만 모았습니다({cut.join(' · ')}). 그 전 작업은 각 화면에서 찾아보세요.
+        </div>
+      )}
       <table className="tbl" aria-busy={!ready || undefined}>
         <thead>
           <tr>

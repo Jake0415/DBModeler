@@ -154,6 +154,11 @@ describe('내 작업 — mypage.html 57 ~ 60 · 158 ~ 166줄', () => {
       calls.push(`batches?${url.searchParams.toString()}`);
       return { status: 200, body: { items: [batch], nextCursor: null } };
     }
+    // 사용처(목업 161줄 loc — 등록자 · 엔터티 · 속성)는 상세에만 있다(TP4204-03)
+    if (p === '/api/v1/candidates/c1') {
+      const pl = { areaId: 'a1', areaName: '인사', at: '2026-12-01T03:00:00Z', attrId: 'at1', attrName: '사번', by: { id: 'tda', name: '시험 DA' }, entId: 'e1', entName: '사원', systemName: 'ERP', ver: 1 };
+      return { status: 200, body: { ...cand('c1', 'tda', '2026-12-01T03:00:00Z'), places: [pl], requesters: [], why: '', closed: null, openRequest: null } };
+    }
     if (p === '/api/v1/candidates') {
       calls.push('cands');
       return { status: 200, body: { items: [cand('c1', 'tda', '2026-12-01T03:00:00Z'), cand('c2', 'tmod', '2026-12-04T03:00:00Z')], nextCursor: null, total: 2, counts: {} } };
@@ -175,7 +180,7 @@ describe('내 작업 — mypage.html 57 ~ 60 · 158 ~ 166줄', () => {
     expect(rows[1]![2]).toBe('용어<i>.xlsx · 용어 12행 UP-0003');
     expect(rows[1]![3]).toBe('신청됨 · 보류 2 남음');
     expect(rows[2]![2]).toBe('<b>용어</b> 신청 REQ-2026-0009');
-    expect(rows[3]![2]).toBe("단어 '후보c1'");
+    expect(rows[3]![2]).toBe("단어 '후보c1' · 사원.사번");
     expect($('#work-body b')).toBeNull();
     expect($('#work-body i')).toBeNull();
     const hrefs = $$('#work-body a').map((a) => a.getAttribute('href'));

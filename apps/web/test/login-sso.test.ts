@@ -116,6 +116,31 @@ describe('로그인 — SSO 시작', () => {
     expect(new URL(st.url, 'http://x').searchParams.get('returnTo')).toBe('/model?area=rq');
   });
 
+  // TP4204-01 — 목업 login.html 70줄: SSO 성공도 비밀번호 로그인과 같은 go()(시작 화면 판정). 서버는 돌아갈 화면(returnTo)으로 보내므로 시작할 때 정한다
+  it.each([
+    ['approvals', '/approvals'],
+    ['recent', '/model'],
+    ['home', null],
+  ] as const)('[TP4204-01][BH-login-038][BH-login-041] from 없이 SSO — 시작 화면 %s → 돌아갈 화면 %s', async (start, want) => {
+    localStorage.setItem('neodb-start', start);
+    const s = sso('both');
+    renderApp('/login', s.responder);
+    fireEvent.click(await ssoBtn());
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    const st = s.sent.find((x) => x.url.includes('/auth/sso/start'))!;
+    expect(new URL(st.url, 'http://x').searchParams.get('returnTo')).toBe(want);
+  });
+
+  it('[TP4204-01] from이 있으면 시작 화면 설정보다 from이 먼저', async () => {
+    localStorage.setItem('neodb-start', 'approvals');
+    const s = sso('both');
+    renderApp('/login?from=%2Fdictionary', s.responder);
+    fireEvent.click(await ssoBtn());
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    const st = s.sent.find((x) => x.url.includes('/auth/sso/start'))!;
+    expect(new URL(st.url, 'http://x').searchParams.get('returnTo')).toBe('/dictionary');
+  });
+
   it('[BH-login-022] SAML POST — 숨은 폼(값은 속성으로)을 만들어 IdP로 제출', async () => {
     const s = sso('sso', { start: { status: 200, body: { protocol: 'saml', method: 'POST', url: 'https://idp.kda.local/saml/sso', fields: { SAMLRequest: '"><script>x</script>', RelayState: 'st-1' } } } });
     renderApp('/login', s.responder);

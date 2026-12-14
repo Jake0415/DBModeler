@@ -36,7 +36,7 @@ import { SSO_FAIL_BANNER, type AuthOptions } from '@neodb/domain';
 import { authSsoApi } from './login/authSsoApi';
 import {
   BREAK_BUTTON, BREAK_WHY_EMPTY, BREAK_WHY_LABEL, BREAK_WHY_PH, SSO_BUTTON, SSO_ONLY_HELP, SSO_START_FAILED, TEMP_WHY,
-  authOptionsOf, breakGlassFailure, changeReasonOf, changeWhyText, idpNav, idpRequestOf, loginModeView, ssoReturnOf, ssoStartFailure, startPath, submitToIdp,
+  authOptionsOf, breakGlassFailure, changeReasonOf, changeWhyText, idpNav, idpRequestOf, loginModeView, ssoReturnOf, ssoReturnTo, ssoStartFailure, startPath, submitToIdp,
 } from './login/loginRules';
 import { readStart } from '../shell/prefs';
 import { readTree } from '../shell/treeStore';
@@ -214,7 +214,8 @@ export function LoginPage() {
   const onSso = async () => {
     if (busyRef.current) return;
     setErr(null);
-    const out = await send((signal) => authSsoApi.start(api, back, signal));
+    // 돌아갈 화면 = from 또는 시작 화면 설정(TP4204-01 — 비밀번호 로그인의 go()와 같은 판정)
+    const out = await send((signal) => authSsoApi.start(api, ssoReturnTo(back, readStart()), signal));
     if (out.left || !alive.current) return;
     const r = out.r;
     if (!r?.ok) return showErr({ text: ssoStartFailure(r) });

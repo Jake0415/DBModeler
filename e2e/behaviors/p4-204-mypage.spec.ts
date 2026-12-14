@@ -10,12 +10,26 @@ import { test } from '../fixtures/account-auth';
 import { apiLogin, pageAs } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
-import { loginWith, testPassword } from '../scenarios/support';
+import { collabEnvProblem, loginWith, startFixedCollab, testPassword } from '../scenarios/support';
+import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 150_000 });
 
+// 복구 사본 상태(TP4204-04)가 지금 서버 작업본(공동 편집 문서)을 읽는다 — collab은 이 파일이 띄운다(global-search.spec과 같은 꼴).
+// afterAll은 등록 순서대로 — collab 종료를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저
+let collab: CollabHandle | null = null;
+test.afterAll('collab 끄기', async () => {
+  const h = collab;
+  collab = null;
+  await stopCollab(h);
+});
 resetScenarioBeforeAll();
+test.beforeAll('collab 띄우기', async () => {
+  test.setTimeout(150_000);
+  expect(collabEnvProblem()).toBeNull();
+  collab = await startFixedCollab();
+});
 
 const R_203B = 'BE API 없음 — T-P4-203b(F-1441): 내 연락처 · 표시 이름 저장 API가 없어 프로필 칸이 흐리게 + 이유';
 
@@ -423,9 +437,9 @@ const ent = (desc: string, attrs = 1): Ent => ({
 });
 const snap = (area: string, ver: number, e: Ent) => ({ schemaVer: 1, meta: { systemCode: 'ERP', area, ver }, entities: [e], relations: [], views: [], memos: [] });
 /** 모델 화면이 보관하는 것과 같은 꼴(recover/store RecoverCopy v1)로 이 브라우저 저장소에 사본을 둔다 */
-async function putCopy(p: Page, c: { user: string; area: string; areaName: string; ver: number; at: number; load: string; why: string }): Promise<string> {
+async function putCopy(p: Page, c: { user: string; area: string; areaName: string; ver: number; at: number; load: string; why: string; emptyBase?: boolean }): Promise<string> {
   const key = `dbm-recover:${c.user}:${c.area}:v${c.ver}:${c.load}`;
-  const value = { v: 1, key, user: c.user, area: c.area, areaName: c.areaName, ver: c.ver, at: c.at, why: c.why, n: 2, base: snap(c.area, c.ver, ent('처음')), copy: snap(c.area, c.ver, ent('고친 설명', 2)), update: [] as number[], touched: [] as string[] };
+  const value = { v: 1, key, user: c.user, area: c.area, areaName: c.areaName, ver: c.ver, at: c.at, why: c.why, n: 2, base: c.emptyBase ? { ...snap(c.area, c.ver, ent('처음')), entities: [] } : snap(c.area, c.ver, ent('처음')), copy: snap(c.area, c.ver, ent('고친 설명', 2)), update: [] as number[], touched: [] as string[] };
   await p.evaluate(
     async ({ key, value }) => {
       const db = await new Promise<IDBDatabase>((res, rej) => {
@@ -483,7 +497,7 @@ test('[BH-mypage-066][BH-mypage-068][BH-mypage-071] 표 — 같은 버전 사본
   const p = await as(browser, baseURL!, 'tmod', '/mypage#recovery');
   rcPage = p;
   const now = Date.now();
-  const kOld = await putCopy(p, { user: 'tmod', area: rcArea, areaName: rcName, ver: 1, at: now - 3600_000, load: 'A', why: '연결 끊김' });
+  const kOld = await putCopy(p, { user: 'tmod', area: rcArea, areaName: rcName, ver: 1, at: now - 3600_000, load: 'A', why: '연결 끊김', emptyBase: true });
   const kNew = await putCopy(p, { user: 'tmod', area: rcArea, areaName: rcName, ver: 1, at: now - 60_000, load: 'B', why: '서버 저장 실패' });
   await putCopy(p, { user: 'tmod', area: rcArea, areaName: rcName, ver: 9, at: now - 120_000, load: 'L', why: '버전 잠김' });
   await p.reload();
@@ -496,8 +510,11 @@ test('[BH-mypage-066][BH-mypage-068][BH-mypage-071] 표 — 같은 버전 사본
   await expect(rows.nth(0).locator('.badge')).toHaveClass(/b-warning/);
   await expect(rows.nth(1).locator('td').nth(2)).toContainText('같은 버전 사본 1/2');
   await expect(rows.nth(2).locator('td').nth(2)).toContainText('같은 버전 사본 2/2');
-  await expect(rows.nth(1).locator('.badge')).toHaveText('보관 중');
-  await expect(rows.nth(1).locator('.badge')).toHaveClass(/b-info/);
+  // TP4204-04 — 새 영역의 서버 작업본은 비어 있다: 기준이 그와 다른 사본(kNew)은 ‘서버 작업본이 바뀜’, 기준이 같은 사본(kOld — 빈 기준)은 ‘보관 중’
+  await expect(rows.nth(1).locator('.badge')).toHaveText('서버 작업본이 바뀜 — 모델에서 비교');
+  await expect(rows.nth(1).locator('.badge')).toHaveClass(/b-warning/);
+  await expect(rows.nth(2).locator('.badge')).toHaveText('보관 중');
+  await expect(rows.nth(2).locator('.badge')).toHaveClass(/b-info/);
   await expect(rows.nth(1).locator('td').nth(2)).toHaveText(/^\d{4}-\d\d-\d\d \d\d:\d\d/);
   await expect(rows.nth(1).locator('td').nth(3)).toContainText('2건');
   await expect(rows.nth(1).locator('.rc-brk')).toHaveText('바뀐 항목: 엔터티 1 · 속성 1');

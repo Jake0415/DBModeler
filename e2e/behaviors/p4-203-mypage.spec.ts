@@ -74,9 +74,10 @@ test('[BH-mypage-001][BH-mypage-002][BH-mypage-065][MS-mypage-1] 머리(아바�
   await expect(p.getByRole('heading', { level: 1 })).toHaveText('시험 겸임(모델러+DA)');
   await expect(p.locator('#rb .badge')).toHaveText(['모델러', 'DA']);
   const tabs = p.getByRole('tab');
-  await expect(tabs).toHaveText(['프로필', '내 신청', /^복구 사본/, '알림 설정', '보안']);
+  // 목업 mypage.html 26 ~ 34줄 — 탭 7개(T-P4-204가 내 작업 · 환경을 더함). 보안 = 6번째(nth 5)
+  await expect(tabs).toHaveText(['프로필', '내 신청', '내 작업', /^복구 사본/, '알림 설정', '보안', '환경']);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
-  await tabs.nth(4).click();
+  await tabs.nth(5).click();
   await expect(p.getByLabel('지금 비밀번호')).toBeVisible();
   await p.goto('/mypage#recovery');
   await expect(p.getByRole('tab', { name: /^복구 사본/ })).toHaveAttribute('aria-selected', 'true');
