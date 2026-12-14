@@ -14,6 +14,7 @@ import pg from 'pg';
 import { startFixedCollab } from '../fixtures/area-admin-data';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { testPassword } from '../fixtures/dict-data';
+import { mockIdpSsoEnv } from '../fixtures/mock-idp';
 import { databaseUrl, dbName, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 /** 관리 변경 요청 한 행의 시각만 앞당긴다(s11 ⑦ 선례 — 앱 계정은 이 표를 못 고쳐 소유자 계정으로, 같은 worktree DB인지 확인한 뒤 한 행만) */
@@ -816,7 +817,7 @@ test('마이페이지(T-P4-203b) — 남의 세션 끝내기 · 남의 연락처
 /* ───────────── 비상 로그인 ───────────── */
 
 test('비상 로그인(T-P4-302) — 로컬 모드에서는 Admin도 꺼짐(409) · 세션 안 생김 · 틀린 비밀번호 · 중지 · 기한 지남 401 · 인증 방식(비상 허용 망) 저장은 users만', async () => {
-  // SSO만 모드의 Admin 아닌 계정 403 · 허용 망 밖 403 · 성공 감사는 모의 IdP 인증서(infra/data/mock-idp)가 이 worktree에 없어 미실행 — 보고 참고
+  // SSO만 모드의 Admin 아닌 계정 403 · 허용 망 밖 403 · 성공 감사는 아래 시험(F-1498)
   const anon = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
   const bg = (id: string, password = testPassword()) => anon.post('/api/v1/auth/break-glass', { data: { id, password, why: `권한 감사 ${id}` } });
   try {
@@ -842,6 +843,56 @@ test('비상 로그인(T-P4-302) — 로컬 모드에서는 Admin도 꺼짐(409)
     denied(await call(id, 'PUT', '/auth/policy', { mode: 'local', sso: null, breakGlassNets: ['0.0.0.0/0'] }, { 'If-Match': String(pol.rev) }), `${id} 비상 허용 망 저장`, 403, 'FORBIDDEN');
   }
   expect((await okGet('tadm', '/auth/policy')).rev, '거부 뒤 그대로').toBe(pol.rev);
+});
+
+test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정(DA 포함) 403 AUTH_SSO_ONLY · 허용 망 밖 Admin 403 · 거절 감사(이유) · 실제 접속 주소가 든 허용 망에서 Admin 성공 감사 · 끝나면 ID만으로 되돌림', async () => {
+  // 시험 API에 모의 IdP SAML 값(scripts/playwright-reporters.mjs mockIdpServerEnv — 비밀 폴더 · 인증서 · 발급자 · SP)이 있어 IdP 주소만으로 SSO만을 저장할 수 있다
+  const sso = mockIdpSsoEnv('saml');
+  const setPolicy = async (mode: 'local' | 'sso', breakGlassNets: string[]) => {
+    const p = await okGet('tadm', '/auth/policy');
+    return okCall('tadm', 'PUT', '/auth/policy', { mode, sso: mode === 'local' ? null : { protocol: 'saml', entryUrl: sso.entryUrl }, breakGlassNets }, { 'If-Match': String(p.rev) });
+  };
+  const anon = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
+  const bg = (id: string, why: string) => anon.post('/api/v1/auth/break-glass', { data: { id, password: testPassword(), why } });
+  const audits = async (): Promise<Array<{ act: string; ip: string | null }>> => ((await okGet('tadm', '/audit/events?limit=100')) as { items: Array<{ act: string; ip: string | null }> }).items;
+  try {
+    // 허용 망 밖(시험은 이 기기 주소 — 10.255.255.0/24 밖)
+    await setPolicy('sso', ['10.255.255.0/24']);
+    for (const id of ['tmod', 'tda', 'town', 'taud', 'tview']) {
+      const why = `권한 감사 ${id} ${RUN}`;
+      const r = await bg(id, why);
+      expect.soft(r.status(), `${id} SSO만 비상 로그인`).toBe(403);
+      expect.soft(((await r.json()) as { code: string }).code, `${id} 코드`).toBe('AUTH_SSO_ONLY');
+      const hit = (await audits()).find((a) => a.act === '비상 로그인 거절' && JSON.stringify(a).includes(why));
+      expect.soft(JSON.stringify(hit ?? null), `${id} 거절 감사(Admin 아님)`).toContain('not_admin');
+    }
+    const outWhy = `권한 감사 망 밖 ${RUN}`;
+    const out = await bg('tadm', outWhy);
+    expect(out.status(), 'Admin이라도 허용 망 밖이면 403').toBe(403);
+    expect(((await out.json()) as { code: string }).code).toBe('AUTH_SSO_ONLY');
+    const outHit = (await audits()).find((a) => a.act === '비상 로그인 거절' && JSON.stringify(a).includes(outWhy));
+    expect(JSON.stringify(outHit ?? null), '거절 감사(망 밖)').toContain('network');
+    expect((await anon.get('/api/v1/auth/me')).status(), '거절 뒤 세션 없음').toBe(401);
+
+    // 허용 망 제한은 켠 채 — 거절 감사에 남은 실제 접속 주소(IPv4)를 넣은 허용 망에서 지정 Admin 성공 · 감사 ‘관리자 비상 로그인’(사유)(시험 계획 §1 T9 · ux/14 103줄)
+    const reqIp = (outHit?.ip ?? '').replace(/^::ffff:/i, '');
+    expect(reqIp, '거절 감사의 접속 주소(IPv4)').toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+    const nets = ['10.255.255.0/24', `${reqIp}/32`];
+    await setPolicy('sso', nets);
+    expect((await okGet('tadm', '/auth/policy')).breakGlassNets, '허용 망 저장').toEqual(nets);
+    const okWhy = `권한 감사 성공 ${RUN}`;
+    const ok = await bg('tadm', okWhy);
+    expect(ok.status(), 'Admin 비상 로그인').toBe(200);
+    const okHit = (await audits()).find((a) => a.act === '관리자 비상 로그인' && JSON.stringify(a).includes(okWhy));
+    expect(okHit, '성공 감사 ‘관리자 비상 로그인’').toBeTruthy();
+    const me = await anon.get('/api/v1/auth/me');
+    expect(me.status()).toBe(200);
+    expect(((await me.json()) as { id: string }).id).toBe('tadm');
+  } finally {
+    await anon.dispose();
+    await setPolicy('local', []);
+  }
+  expect((await okGet('tadm', '/auth/policy')).mode, '되돌림').toBe('local');
 });
 
 /* ───────────── 볼 수 없는 번호 · 이름이 새는 곳 ───────────── */

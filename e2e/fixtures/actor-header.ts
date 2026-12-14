@@ -26,6 +26,8 @@ export const ACTOR_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export const ACTOR_EXEMPT = [
   { method: 'POST', path: '/api/v1/auth/login' },
   { method: 'POST', path: '/api/v1/auth/logout' },
+  { method: 'POST', path: '/api/v1/auth/break-glass' }, // 관리자 비상 로그인(T-P4-301)
+  { method: 'POST', path: '/api/v1/auth/sso/saml/acs' }, // SAML 돌아오기(T-P4-301 — IdP 폼 POST)
 ] as const;
 /** 세션 쿠키 이름(apps/api auth/session.service.ts SESSION_COOKIE) */
 export const SESSION_COOKIE = 'neodb_sid';

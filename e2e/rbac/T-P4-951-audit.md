@@ -46,7 +46,7 @@
 ## 미실행 · 남은 것
 
 1. **R-26 잠금 재확인**: 적용한 가져오기 버전을 확정 신청(결재 중)으로 만들어야 하는데, 가져온 모델이 모델 검증(엔터티 정의 · 표준 용어)에 막혀 422. 코드상 `model-imports.service.ts` undo가 review면 409 LOCK_HELD. 시험 자료(검증을 통과하는 가져오기 파일)가 필요.
-2. **비상 로그인 SSO만 모드**(Admin 아닌 계정 403 · 허용 망 밖 403 · 성공 · 거절 감사): 모의 IdP 인증서(`infra/data/mock-idp`)가 이 worktree에 없어 SSO 모드 저장이 409(설정 모자람). `p4-304-login-sso.spec.ts`가 같은 내용을 본다(그 환경에서).
+2. ~~**비상 로그인 SSO만 모드**~~ → T-P4-G6S3(F-1498)에서 실행: `p4-bypass.spec.ts` ‘비상 로그인 SSO만 모드(F-1498 · D-155)’ — Admin 아닌 계정 403 AUTH_SSO_ONLY · 허용 망 밖 Admin 403 · 거절 감사(not_admin · network) · 성공 감사 · 끝나면 ID만으로 되돌림. 시험 API는 `scripts/playwright-reporters.mjs` mockIdpServerEnv로 모의 IdP SAML 값을 받는다(D-156).
 3. 기준표 area.manage 14칸(API 없음 — P6) · dbcat.* 98칸(view 42 · collect 42 · source 14 — P5).
 - 덜 덮은 문장: R-09 ‘사용자 목록 소속 · 기한 열 · 7일 안 만료 거르기’, R-25 ‘중지 창의 처리할 결재’, R-01 ‘대기 중 설정 띠’는 화면 동작이라 behaviors 시험(settings-users-p4 · settings-org · p4-106)에 맡기고 여기서는 권한 우회만 봤다.
 

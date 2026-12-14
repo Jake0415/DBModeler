@@ -69,6 +69,13 @@
 - **E2E DB 초기화(T-P1-11c)**: worktree 시드(`worktree-env.ps1 -Seed -TestAccounts`) 뒤 `npm run e2e:db:reset -- --snapshot` 한 번 → 시나리오 · 권한 감사마다 `npm run e2e:db:reset`(fixture는 `scripts/e2e-db-reset-lib.mjs`의 `resetScenarioDb()`). 시드 · 마이그레이션을 다시 하면 `--snapshot`도 다시. main 관문은 `e2e:db:prepare`가 `neodb_gate_tpl`을 만들므로 `--snapshot` 없이 `npm run e2e:db:reset`(main 브랜치의 기본 체크아웃에서만). 종료 0 성공 · 2 거부(아무것도 안 바꿈) · 1 실행 실패.
 - **E2E 일괄 실행(T-P1-01b — `npm run ci:e2e [-- --phase Pn]`)**: G3 묶음 통합 · G6 main 관문에서 `npm run ci` 다음에 실행한다(단계 끝 관문은 그 단계를 넘긴다, 기본 P1). 시작 전에 `.env`와 환경 변수의 두 DB 주소를 **각각** 기대 DB(worktree = 배정 DB, main = `neodb_gate`)와 대조하고 `current_database()`로 실제 접속을 확인하며, E2E 중 서버 접속 DB를 `pg_stat_activity`(PGAPPNAME)로 확인한다. 판정은 시험마다 — 실패 · `test.fail` · skip · fixme 0(배정 단계가 뒤인 MS fixme만 예외, 목록 보고) · 설정 프로젝트마다 실행 > 0. 서버는 Playwright webServer가 내리고, 남은 점유는 이번 실행 자손만 끄며 남의 프로세스는 보고만 한다. 결과: `playwright-report/ci-e2e.json`(가린 판). 이 체크아웃의 `API_PORT` · `WEB_PORT`에 서버가 떠 있으면 실패하니 먼저 끈다. main에서는 내부에서 `e2e:db:prepare`를 실행한다.
 
+### 3-2. 관문(G6 · G7) 전 — 모의 IdP를 main에서 띄우기 (2026-12-14, D-157)
+- 관문 시험 API는 모의 IdP 인증서(`infra/data/mock-idp/`)를 main 체크아웃 기준으로 읽는다. worktree에서 띄운 `neodb-sso-mail` compose 묶음이 있으면 먼저 내린다(작업 폴더 라벨로 확인).
+1. main 루트(D:/project/DBModeler)에서 `docker compose -p neodb-sso-mail -f infra/dev/compose.sso-mail.yml up -d mock-idp-data mock-idp`.
+2. 인증서는 처음 시작할 때 `D:/project/DBModeler/infra/data/mock-idp/`에 생긴다(saml-idp.pem · tls-ca.pem · tls-server.* · oidc-* — .gitignore).
+3. 확인: `docker ps --format "{{.Names}} {{.Status}} {{.Label \"com.docker.compose.project.working_dir\"}}"`에서 mock-idp가 healthy이고 작업 폴더가 D:\project\DBModeler\infra\dev인지, `saml-idp.pem`이 있는지, `curl -sk https://localhost:18443/_mock/state`가 응답하는지.
+4. main .env에 NEODB_SECRETS_DIR를 넣지 않는다. 넣으면 mockIdpServerEnv가 비켜 선다. 꼭 넣어야 하면 드라이브 글자 없는 경로(/project/DBModeler/infra/data/mock-idp)로 넣는다.
+
 ## 4. 사람이 보는 것
 - **[progress.md](progress.md) 맨 위 ‘확인 필요’** — 자체 결정 · 보류. ‘응답’ 칸에 확인 / 뒤집기 / 방향 제시를 적고 조정자에게 “확인 필요 응답 반영하고 계속해”.
 - Orca 알림(작업 끝 · 입력 필요) · 사용량 표시(80%면 조정자가 새 배정을 멈춘다).
