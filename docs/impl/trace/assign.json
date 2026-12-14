@@ -464,7 +464,7 @@
         "BH-approvals-166":  { "phase":  "P3", "tasks":  [ "T-P3-006" ], "note":  "장부 G6B11 — 실행 취소 · 재추가 종류(D-072 · F-690)" },
         "BH-standardize-056":  { "phase":  "P3", "tasks":  [ "T-P3-603" ], "note":  "장부 G6B14 — 용어 자동분석 마법사" },
         "BH-standardize-058":  { "verify": "exempt", "decision": "D-114", "exemptReason": "구조 차이 — 용어 자동분석 결과를 서버가 바로 모델에 반영해 미반영 상태가 생기지 않음(T-P3-603)" },
-        "BH-standardize-035":  { "verify": "exempt", "decision": "D-114", "exemptReason": "구조 차이 — 표준 제외 규칙은 rules의 고정 규칙(STD_NA_RULES)이라 추가 신청을 받을 곳이 없음(목업 행도 ‘목업에서 확인 필요’)" },
+        "BH-standardize-035":  { "phase": "P2", "verify": "test", "decision": "D-160", "note": "D-160 ④ 제외 해제 — dictionary-p3cov-b.spec.ts:374가 P4 G6에서 통과" },
         "BH-dict-grid-013":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
         "BH-dict-grid-014":  { "phase":  "P3", "tasks":  [ "T-P3-009" ], "note":  "D-094 덧붙임 2 — 제품 결함" },
         "BH-ddl-024":  { "phase":  "P4", "tasks":  [ "T-P4-109" ], "note":  "장부 G6B15 — 담당 시스템 밖 모델러(담당 넓히기 두 사람 확인)" },
@@ -493,6 +493,7 @@
         "BH-approvals-078":  { "decision":  "Q-4" },
         "BH-approvals-135":  { "decision":  "Q-4" },
         "BH-candidates-037":  { "decision":  "Q-4" },
+        "BH-candidates-022":  { "verify":  "exempt", "decision":  "D-160", "exemptReason":  "구조 차이 — 임시 비밀번호 세션은 변경 화면으로만 가 후보 화면에 들어갈 수 없음(단위 apps/web/test/candidates), D-160 ③" },
         "BH-datatypes-088":  { "decision":  "Q-4" },
         "BH-db-catalog-013":  { "decision":  "Q-4" },
         "BH-dictionary-210":  { "decision":  "Q-4" },
@@ -545,6 +546,7 @@
         "BH-rules-051":  { "decision":  "Q-4" },
         "BH-system-066":  { "decision":  "Q-4" },
         "BH-uploads-038":  { "decision":  "Q-4" },
+        "BH-uploads-029":  { "verify":  "exempt", "decision":  "D-160", "exemptReason":  "화면 흐름으로 만들 수 없음 — 보류 행이 없으면 #hold-re가 숨고, 다른 탭이 먼저 이어 받으면 rev 충돌이 먼저(단위 apps/web/test/uploads-page.test.ts 563 · 572), D-160 ③" },
                  "RP-R01":  {
                                 "phase":  "P2",
                                 "tasks":  [
@@ -1974,7 +1976,7 @@
                                                          "T-P3-604"
                                                      ],
                                            "note":  "구현 = 실제 원본 파일 선택 · 읽기 · 차이(목업은 고정 예시)",
-                                           "verify":  "test"
+                                           "verify":  "exempt", "decision":  "D-160", "exemptReason":  "목업 전용 데모 — 실제 파일 선택 · 읽기 없음(고정 예시 차이), D-160 ③"
                                        },
                  "BH-_shell-076":  {
                                        "phase":  "P3",

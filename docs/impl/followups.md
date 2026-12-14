@@ -1542,3 +1542,7 @@
 | F-1541 | [TP5004-02] e2e/behaviors/p4-g6s5-confirm.spec.ts:145 — 확인 뒤 사용자 목록 조회가 실패해도 결재 공백 줄이 숨겨져 0건 단언이 통과(apps/web/src/pages/home/HomePage.tsx:447). 할 일 조회 성공 상태를 함께 단언 | 중간 | QA | P5 G6 |
 | F-1542 | [TP5201-09] docs/impl/trace/behaviors/db-catalog.json:831 — BH-db-catalog-059가 파서 오류(단위)와 미리보기 문구 · 저장 버튼 비활성화(화면)를 unit 한 행으로 묶음. 단위 · E2E 행으로 나누기 | 중간 | UX · QA | T-P5-210 전 |
 | F-1543 | [TP5201-10] docs/impl/trace/behaviors/db-catalog.json:1001 — BH-db-catalog-069가 감사 실패까지 403 · 409로 묶음, 계약 §1(선택 0건 409) ↔ §5(422) 불일치. 조건별 상태 일치 · 감사 실패 500과 되돌림 별도 검증 | 중간 | UX · QA | T-P5-210 전 |
+| F-1544 | [TP5003-03] apps/web/src/pages/excel-import/ExcelImportPage.tsx:461 — P4 G6 스냅샷의 업로드 실패(2단계 머묾)가 서버 예외인지 네트워크 실패인지 미확정(같은 문구). 다음 관문에서 POST 상태 · 요청 ID를 기록해 원인 확인 | 중간 | QA | P5 G6 |
+| F-1545 | [TP5003-04] apps/api/src/common/idempotency.interceptor.ts:42 — 묶음 커밋 직후 성공 기록 전에 프로세스가 끝나면 처리 중 기록 만료 뒤 같은 키로 묶음이 더 생길 수 있음. 묶음 생성과 성공 기록을 한 트랜잭션으로 | 중간 | BE | P6 |
+| F-1546 | [TP5003-05] e2e/behaviors/excel-import-p3.spec.ts:747 — 첫 요청이 서버에서 실패하고 둘째만 성공해도 ‘묶음 1개’ 단언이 통과. 503으로 바꾸기 전 실제 202 · 묶음 ID 확인, 재시도 응답 · 목록에서 그 ID 단언 | 중간 | FE · QA | P5 G6 |
+| F-1547 | [D-160 ⑤] BH-dict-grid-058 · BH-term-wizard-057 · BH-standardize-058 — 제외 근거 분기(CodeValueTable.tsx:177 · TermWizardPage.tsx:729 등)에 태그 단 단위 시험이 없음. 있는 시험에 태그를 붙이거나 하나 더함 | 낮음 | FE | P5 G6 |
