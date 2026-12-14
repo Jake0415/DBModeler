@@ -845,7 +845,7 @@ test('비상 로그인(T-P4-302) — 로컬 모드에서는 Admin도 꺼짐(409)
   expect((await okGet('tadm', '/auth/policy')).rev, '거부 뒤 그대로').toBe(pol.rev);
 });
 
-test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정 403 AUTH_SSO_ONLY · 허용 망 밖 Admin 403 · 거절 감사(이유) · 허용 안 Admin 성공 감사 · 끝나면 ID만으로 되돌림', async () => {
+test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정(DA 포함) 403 AUTH_SSO_ONLY · 허용 망 밖 Admin 403 · 거절 감사(이유) · 실제 접속 주소가 든 허용 망에서 Admin 성공 감사 · 끝나면 ID만으로 되돌림', async () => {
   // 시험 API에 모의 IdP SAML 값(scripts/playwright-reporters.mjs mockIdpServerEnv — 비밀 폴더 · 인증서 · 발급자 · SP)이 있어 IdP 주소만으로 SSO만을 저장할 수 있다
   const sso = mockIdpSsoEnv('saml');
   const setPolicy = async (mode: 'local' | 'sso', breakGlassNets: string[]) => {
@@ -854,11 +854,11 @@ test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정 40
   };
   const anon = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
   const bg = (id: string, why: string) => anon.post('/api/v1/auth/break-glass', { data: { id, password: testPassword(), why } });
-  const audits = async (): Promise<Array<{ act: string }>> => ((await okGet('tadm', '/audit/events?limit=100')) as { items: Array<{ act: string }> }).items;
+  const audits = async (): Promise<Array<{ act: string; ip: string | null }>> => ((await okGet('tadm', '/audit/events?limit=100')) as { items: Array<{ act: string; ip: string | null }> }).items;
   try {
     // 허용 망 밖(시험은 이 기기 주소 — 10.255.255.0/24 밖)
     await setPolicy('sso', ['10.255.255.0/24']);
-    for (const id of ['tmod', 'town', 'taud', 'tview']) {
+    for (const id of ['tmod', 'tda', 'town', 'taud', 'tview']) {
       const why = `권한 감사 ${id} ${RUN}`;
       const r = await bg(id, why);
       expect.soft(r.status(), `${id} SSO만 비상 로그인`).toBe(403);
@@ -874,8 +874,12 @@ test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정 40
     expect(JSON.stringify(outHit ?? null), '거절 감사(망 밖)').toContain('network');
     expect((await anon.get('/api/v1/auth/me')).status(), '거절 뒤 세션 없음').toBe(401);
 
-    // 허용 망 제한 없음 — 지정 Admin 성공 · 감사 ‘관리자 비상 로그인’(사유)
-    await setPolicy('sso', []);
+    // 허용 망 제한은 켠 채 — 거절 감사에 남은 실제 접속 주소(IPv4)를 넣은 허용 망에서 지정 Admin 성공 · 감사 ‘관리자 비상 로그인’(사유)(시험 계획 §1 T9 · ux/14 103줄)
+    const reqIp = (outHit?.ip ?? '').replace(/^::ffff:/i, '');
+    expect(reqIp, '거절 감사의 접속 주소(IPv4)').toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+    const nets = ['10.255.255.0/24', `${reqIp}/32`];
+    await setPolicy('sso', nets);
+    expect((await okGet('tadm', '/auth/policy')).breakGlassNets, '허용 망 저장').toEqual(nets);
     const okWhy = `권한 감사 성공 ${RUN}`;
     const ok = await bg('tadm', okWhy);
     expect(ok.status(), 'Admin 비상 로그인').toBe(200);

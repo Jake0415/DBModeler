@@ -532,7 +532,7 @@ describe('통합: 비밀번호 기한 · 세션 남은 시간', () => {
     expect(me.session.absoluteExpiresAt).toBe(s!.e.toISOString());
   });
 
-  it('[BH-login-004] /auth/me — 기본값과 다른 정책(pwDays 45 · warnMin 7)을 저장하면 응답이 그 값(F-1452)', async () => {
+  it('[F-1452] /auth/me — 기본값과 다른 정책(pwDays 45 · warnMin 7)을 저장하면 응답이 그 값(F-1452)', async () => {
     await setPolicy({ mode: 'local', pwDays: 45, warnMin: 7 });
     try {
       const sid = (await api.login('adm1', PW)).cookie!;
