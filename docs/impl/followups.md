@@ -1531,3 +1531,4 @@
 | F-1530 | [TP4G6S9-01 후속] MD-43 열람권 없는 수신자용 문구 함수(문서 번호 · 상태 없음)를 apps/worker에서 packages/domain(candReviewText 옆)으로 옮김 — 계약 담당 | 낮음 | 계약 | P5 |
 | F-1531 | [TP4G6S8-R03] apps/web/src/pages/home/useHome.ts:274 — 후보가 많으면 전체 상세 조회가 끝날 때까지 '내 후보'가 늦게 뜸. 목록 API에서 본인 참여 여부를 함께 조회(계약 · BE) | 중간 | FE · BE | P5 |
 | F-1532 | [TP4G6S8-R04] apps/web/src/pages/home/useHome.ts:166 — 첫 결재가 목록 조회 직후 회수되면 기본 조회가 작업본 준수율을 이전 '검토' 행에 붙임. 응답 판 검증 · 불일치 시 영역 목록 갱신 | 중간 | FE | P5 |
+| F-1533 | [TP4G6S8-R201] apps/web/test/home-g6s8.test.ts:369 — 관리자 단일 영역 시험에 BH-home-024(모델러 담당 시스템 필터) 태그가 붙어 잘못 집계될 수 있음. 태그 제거 | 낮음 | FE | P5 |
