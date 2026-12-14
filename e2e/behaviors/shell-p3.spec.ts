@@ -1022,9 +1022,13 @@ test.describe('공용 부품 — 대화 상자 · 탭 · 칩 · 표 행 · 작�
     const n = await tabs.count();
     await p.getByRole('tab', { name: '보안' }).focus();
     await p.keyboard.press('ArrowLeft');
-    await expect(p.getByRole('tab', { name: '내 신청' }), '보안 왼쪽 이웃').toBeFocused();
-    await expect(p.getByRole('tab', { name: '내 신청' })).toHaveAttribute('aria-selected', 'true');
+    // 탭 순서 = 목업 mypage.html 27 ~ 33줄(프로필 · 내 신청 · 내 작업 · 복구 사본 · 알림 설정 · 보안 · 환경) — 보안 왼쪽 이웃은 알림 설정
+    await expect(p.getByRole('tab', { name: '알림 설정' }), '보안 왼쪽 이웃').toBeFocused();
+    await expect(p.getByRole('tab', { name: '알림 설정' })).toHaveAttribute('aria-selected', 'true');
     await p.keyboard.press('ArrowLeft');
+    await expect(p.getByRole('tab', { name: /^복구 사본/ }), '알림 설정 왼쪽 이웃').toBeFocused();
+    await expect(p.getByRole('tab', { name: /^복구 사본/ })).toHaveAttribute('aria-selected', 'true');
+    await p.keyboard.press('Home');
     await expect(tabs.nth(0)).toBeFocused();
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await p.keyboard.press('ArrowLeft');

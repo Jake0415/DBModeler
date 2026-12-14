@@ -2,7 +2,7 @@
 // 정의: docs/impl/01-task-list.md S-12 — 사업 종료 → 인계(진행 중 신청 · 업무 영역 담당 · 엑셀 묶음) → 일괄 중지.
 // 기대 근거(목업 = 사양): settings.html 783 ~ 810줄 openPjEnd(창 문구 · 인수자 · 일괄 중지 · 감사 ‘사업 종료 — 계정 일괄 중지’ · 인수자 알림 ‘인계 — 사업명’ · 알림 문구),
 //   org.openapi.json orgGetProjectClosePlan · orgCloseProject(users + settings — Admin만), S-13(중지 → 열린 세션 401 SESSION_REVOKED · 로그인 AUTH_ACCOUNT_STOPPED · collab 4401).
-// - 결재 이력의 인계 기록(D-135 ③): 목업은 이력 act ‘인계’, 지금 main은 T-P4-201/202 계약(doc_history act 제약 변경) 전이라 의견(comment) + 사유
+// - 결재 이력의 인계 기록(D-135 ③): 목업 이력 act ‘인계’ = 계약 act handover(T-P4-201/202 · 0038) + 사유
 //   ‘인계 — 원래 신청자 이름(id) → 인수자 이름(id) · 사업 종료 사업명 · 종료 사유’로 남긴다(org.service.ts closeTx 주석) — 지금 main의 모양 그대로 단언한다.
 // - 준비(시스템 · 영역 담당 · 진행 중 신청)는 API, 엑셀 묶음은 tmod가 화면(엑셀 가져오기 › 올리기)으로 만든다. 종료 · 인계 · 확인은 화면 조작 + API · 감사 · 알림.
 // - 차례로 이어지는 흐름이라 serial. collab은 이 파일이 빈 포트로 띄운다(collab-server.ts startCollab — 시작 DB 복원 뒤).
@@ -185,8 +185,9 @@ test('[S-12] ④ 인계 — 신청은 인수자 것 · 결재 이력에 인계 �
     expect(d.req, '신청자 = 인수자').toBe('tmodin');
     const h = d.history.find((x) => x.why.startsWith('인계 — '));
     expect(h, `이력에 인계 기록 — ${JSON.stringify(d.history.map((x) => [x.act, x.why]))}`).toBeTruthy();
-    // D-135 ③ — 지금 main의 모양: 의견(comment) + 사유(원래 신청자 · 인수자 · 사업 · 종료 사유). 목업 act ‘인계’는 201/202 계약 뒤
-    expect(h!.act).toBe('comment');
+    // D-135 ③ — 사유(원래 신청자 · 인수자 · 사업 · 종료 사유)
+    // 전용 act 인계(handover) — domain APPR_NOTE_ACTS · apprActLabel ‘인계’(0038 · T-P4-202), 목업 settings.html 805줄 addHist act ‘인계’
+    expect(h!.act).toBe('handover');
     expect(h!.who).toBe('tadm');
     expect(h!.why).toBe(`인계 — 원래 신청자 시험 모델러(외주)(tmod) → 인수자 시험 모델러(내부)(tmodin) · 사업 종료 ${PJ.name} · ${WHY}`);
     // 인수자 알림(목업 pushNotif — ‘인계 — 사업명’ · ‘신청 1건 · 업무 영역 1곳 · 엑셀 묶음 1개를 넘겨받았습니다’)

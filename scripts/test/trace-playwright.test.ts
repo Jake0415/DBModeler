@@ -516,6 +516,21 @@ describe('[F-1285] 실행 중 표시(test.fixme(조건, 이유) · test.skip() �
     const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
     expect(d).toEqual([[1, false], [3, false], [5, false], [6, false], [8, true], [9, true], [10, false]]);
   });
+  // F-1296 · TP4009-05: 재할당할 수 있는 바인딩(let · var · 매개변수)은 초기값이 글이어도 함수가 될 수 있다 — 선언으로 남긴다. const 글 변수만 이유로 본다
+  it('TP4009-05 testDecls: let 변수를 함수로 재할당한 test.fail(title, body)는 선언, const 글 이유는 표시', () => {
+    const src = [
+      "const title = '미해결';", // 1
+      "let body: string | (() => Promise<void>) = '';", // 2
+      'body = async () => {};', // 3
+      'test.fail(title, body);', // 4 재할당된 let — 함수일 수 있다 → 선언
+      "var WHY2 = '이유';", // 5
+      'test.fixme(isMobile, WHY2);', // 6 var — 재할당될 수 있다 → 선언
+      "const WHY = '이유';", // 7
+      'test.fixme(isMobile, WHY);', // 8 const 글 — 이유(표시)
+    ].join('\n');
+    const d = testDecls(src, F).map((x: { line: number; annotation?: boolean }) => [x.line, x.annotation === true]);
+    expect(d).toEqual([[4, false], [6, false], [8, true]]);
+  });
   const COND_BODY = "test.fail(title, 'webkit' === browser ? async () => {} : body);\ntest('[BH-a-9] 보통', async () => {});";
   it('TP4009-01 test.fail(title, 조건식 본문) 결과만 빠지면 실행 사실 없음 → ‘제목 확인 불가’로 막는다', () => {
     const decls = testDecls(COND_BODY, F);
