@@ -53,7 +53,7 @@ const screens = {
   settings: ['설정', [['기관 정보'], ['시스템 등록'], ['Admin', '역할 변경 요청']]],
   audit: ['감사 로그', [[['combobox', '기간']]]],
   'ops-status': ['시스템 상태', [['정상', '서비스'], ['주의', '열린 알림'], ['장애', '서비스'], ['확인 안 됨'], ['다시 시도']]],
-  mypage: ['마이페이지', [['계정'], ['신청번호'], ['알림 받기']]],
+  mypage: ['마이페이지', [['계정'], ['신청번호', '{doc}'], ['알림 받기']]],
   login: ['로그인', [['ID와 비밀번호를 입력하세요.'], ['세션이 만료됐습니다.'], ['SSO']]],
   error: ['', [
     ['403 · 권한 없음', 'Admin'], ['404 · 찾을 수 없음', ['button', '검색으로 찾기'], ['button', '이전 화면']],
@@ -100,6 +100,9 @@ const catalogPanels = {
 
 const docPanel =['complementary', '결재 문서'];
 const docGone = '문서를 찾을 수 없습니다';
+const selectedTab = '[role=tab][aria-selected=true]';
+const AUDIT_HEADS = ['일시', '사용자', '종류', '대상', '내용 (전 → 후)', '사유', 'IP'];
+const NOTIFY_KINDS = ['결재 요청 (내 차례)', '내 신청 결과 (승인·반려·회수)', '참조', '후보 등록·처리 결과', '긴 작업 완료 (엑셀 검증·산출물)', '표준 재검토 가능 · 공동 편집 충돌'];
 const stateOptions = {
   'MS-db-catalog-1': { setup: 'catalog-with-snapshot', history: ['button', '테이블 보기'] },
   'MS-db-catalog-2': { tab: '수집 이력' },
@@ -147,6 +150,63 @@ const stateOptions = {
   },
   // 시험 계정(tmulti)의 기본 시스템은 담당 ERP — 목업 kim의 기본 RQMS 자리(README)
   'MS-system-1': { heading: '통합ERP', system: 'ERP' },
+  // 제품 결함 — 배정 작업은 병합됐지만 해시 없는 /settings의 기본 탭이 목업과 다르다(a5dd62ac)
+  'MS-settings-1': { fixme: '제품 결함(G6S6): 해시 없이 /settings를 열면 사용자 · 역할 탭이 열림(apps/web/src/pages/settings/SettingsPage.tsx 423 ~ 426줄) — 목업 settings.html 49줄은 기관 탭이 기본(on)' },
+  // 제품 결함 — 배정 작업은 병합됐지만 해시 없는 /settings의 기본 탭이 목업과 다르다
+  'MS-settings-1': { fixme: '제품 결함(G6S6): 해시 없이 /settings를 열면 사용자 · 역할 탭이 열림(apps/web/src/pages/settings/SettingsPage.tsx 423 ~ 426줄) — 목업 settings.html 49줄은 기관 탭이 기본(on)' },
+  // ── 각 상태 영역 전부를 단언(TP4G6S6-01 · D-094 §6) — 대표 문구만으로 통과하지 않게 ──
+  // DA 감사 표: 열 머리 7개(목업 audit.html 37줄) · 목록 머리 · 기록 행. 목록은 50건씩 이어 받아 앞 시험의 기록에 밀리지 않는
+  // 방금 한 DA 로그인 기록(맨 위 행)으로 본다 — 결재 기록 행은 다른 시험의 로그인 기록에 밀려 첫 50건 밖으로 나갈 수 있다
+  'MS-audit-1': {
+    scoped: [['#content table', AUDIT_HEADS.map((h) => ['columnheader', h])], ['#alh', ['최근 30일 · 최근 순']], ['#ab', ['시험 DA', '로그인']]],
+    rows: { table: '내용 (전 → 후)', has: ['시험 DA'] },
+  },
+  // SSO 실패 배너와 오류 ID(목업 login.html 58줄 표본 값 — 앱은 IdP가 넘긴 err가 있을 때만 그린다, MS-error-7과 같은 방식)
+  'MS-login-3': { query: { err: 'E-20261118-SSO1' }, scoped: [['.banner.danger', ['SSO 인증에 실패했습니다. 다시 시도하거나 기관 IT 지원(내선 1234)에 문의하세요.', '오류 ID E-20261118-SSO1']]] },
+  // 프로필 읽기 전용 칸(목업 mypage.html 37 ~ 49줄)
+  'MS-mypage-1': {
+    scoped: [
+      [selectedTab, ['프로필']],
+      [['tabpanel', '프로필'], [['heading', '계정'], '조회 전용', ['textbox', '회사명'], ['textbox', '부서명'], ['textbox', '이름'], ['textbox', 'ID'], ['heading', '역할'], ['button', '역할 변경 요청']]],
+      ...['company', 'org', 'name', 'id'].map((f) => [`#p-${f}[readonly]`, []]),
+    ],
+  },
+  // 내 신청 요약과 행(목업 mypage.html 53 ~ 54 · 153줄)
+  'MS-mypage-2': {
+    scoped: [
+      [selectedTab, ['내 신청']],
+      ['#mine-sum', ['내 신청', '진행 중', '보완 필요', '완료', '최근 신청 순']],
+      [['tabpanel', '내 신청'], ['신청번호', '유형', '제목', '현재 단계', '신청일'].map((h) => ['columnheader', h])],
+      ['#mine-body', ['{doc}', MOCK.doneTitle, ['link', '{doc} 열기']]],
+    ],
+    rows: { table: '신청번호', has: [MOCK.doneTitle] },
+  },
+  // 알림 설정 표 — 종류 6개 · 앱 알림 · 메일(목업 mypage.html 71 ~ 72줄, app.js NOTIFY_KINDS)
+  'MS-mypage-3': {
+    scoped: [
+      [selectedTab, ['알림 설정']],
+      [['tabpanel', '알림 설정'], [
+        '알림 받기', ...['종류', '앱 알림', '메일'].map((h) => ['columnheader', h]),
+        ['checkbox', `${NOTIFY_KINDS[0]} 앱 알림`], ['checkbox', `${NOTIFY_KINDS[0]} 메일(정책상 필수)`],
+        ['checkbox', `${NOTIFY_KINDS[1]} 앱 알림`], ['checkbox', `${NOTIFY_KINDS[1]} 메일`],
+        ...NOTIFY_KINDS.slice(2).map((k) => ['checkbox', `${k} 앱 알림`]),
+      ]],
+    ],
+    rows: { table: '앱 알림', has: NOTIFY_KINDS },
+  },
+  // 활성 시스템 탭과 내용(목업 settings.html 98줄 ~ — DBMS · 명명 · 타입 · 컬럼 · 결재 · 업무 영역, 시스템 컬럼 4개)
+  'MS-settings-2': {
+    scoped: [
+      [selectedTab, ['시스템']],
+      [['tabpanel', '시스템'], [
+        ['combobox', '설정할 시스템 고르기'], ['button', '시스템 정보'], ['button', '시스템 등록'], ['heading', 'DBMS · 명명'],
+        ['combobox', 'DBMS'], ['textbox', '테이블'], ['textbox', 'PK'], ['textbox', 'FK'], ['heading', '타입 · 컬럼'], ['heading', '결재 · 업무 영역'],
+      ]],
+    ],
+    rows: { table: '컬럼명', has: ['REG_DT', 'REGR_ID', 'MDFCN_DT', 'MDFR_ID'] },
+  },
+  // Admin 아님 → 403 화면의 링크(MS-error-1과 같은 주소)
+  'MS-settings-3': { links: [['역할 변경 요청', `/mypage?${new URLSearchParams({ req: 'Admin', what: '설정' })}#profile`], ['홈으로', '/']] },
 };
 
 /**
@@ -167,6 +227,8 @@ export const mockIds = {
   'MS-ddl-1': { area: 'rq' }, 'MS-outputs-1': { area: 'rq' },
   // 신청된 엑셀 일괄 묶음의 업로드 번호(UP-…)
   'MS-excel-import-3': { resume: 'excel' }, 'MS-excel-import-4': { verify: 'excel' }, 'MS-uploads-2': { b: 'excel' },
+  // 내 신청 행 — 준비한 완료 문서(신청자 tmulti, a5dd62ac)
+  'MS-mypage-2': { doc: 'done' },
 };
 
 const entry = {
@@ -227,6 +289,8 @@ export const mergedTasks = new Set([
   'T-P3-701', 'T-P3-702', 'T-P3-703', 'T-P3-705', 'T-P3-707', 'T-P3-708',
   // P4 — 홈(MS-home-1 · 2 · 3, TP4107-05: 이 작업 병합과 함께 실행)
   'T-P4-107',
+  // P4 — 감사 로그 · 로그인 SSO · 마이페이지 · 설정(TP4G6S6-01: a5dd62ac에서 손으로 푼 fixme를 생성기에 반영 — 모두 main 병합)
+  'T-P4-103', 'T-P4-104', 'T-P4-105', 'T-P4-203', 'T-P4-204', 'T-P4-206', 'T-P4-304',
 ]);
 /** 상태 행의 배정 단계 작업이 하나 이상 있고 모두 병합됐는가(앞 단계 작업 — 예: T-P1-16 — 은 이미 끝난 단계라 보지 않는다) */
 export function phaseTasksMerged(row) {
