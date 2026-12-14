@@ -70,8 +70,8 @@ export const userDenied = (u: { status: string; until: string | null }, today: s
 export interface PeekState { expiresAt: number; lastSeen: number }
 /** until = 이 프로세스가 마지막으로 읽은 그 계정의 사용 기한 — 빠른 거부가 ‘기한 지남’과 회수를 가르는 데만 쓴다 */
 interface Seen extends PeekState { userId: string; rev: number; until: string | null }
-/** 시각만으로 아직 살아 있을 수 있는 세션인가 — resolve의 만료 판정(절대 · 유휴)과 같은 식 */
-const liveAt = (k: Pick<Seen, 'expiresAt' | 'lastSeen'>, now: number) => k.expiresAt >= now && now - k.lastSeen <= IDLE_MIN * 60 * 1000;
+/** 시각만으로 아직 살아 있는 세션인가 — 세션 만료 판정(절대 · 유휴)의 단 하나의 식. 가드(resolve) · 쓰기 직전 재확인(마이페이지 lockMe — TP4MPG6-01)이 함께 쓴다 */
+export const liveAt = (k: PeekState, now: number) => k.expiresAt >= now && now - k.lastSeen <= IDLE_MIN * 60 * 1000;
 type UserRow = typeof U.$inferSelect;
 const name = sql.identifier;
 /** 바깥 문장의 사용자 행 — 조인 문장에서도, 사용자만 읽는 문장에서도 풀리게 테이블 이름으로 가리킨다 */
@@ -197,9 +197,8 @@ export class SessionService {
       return { reason: denied };
     }
     // 세션 단위 무효(절대 · 유휴 만료, 이미 회수된 rev) — 이 세션 행만 지운다
-    const idleOver = now - s.lastSeen.getTime() > IDLE_MIN * 60 * 1000;
     const revoked = s.rev !== u.sessRev;
-    if (s.expiresAt.getTime() < now || idleOver || revoked) {
+    if (!liveAt({ expiresAt: s.expiresAt.getTime(), lastSeen: s.lastSeen.getTime() }, now) || revoked) {
       if (revoked) this.remember(id, u.id, s, u.until); else this.seen.delete(id);
       await this.db.delete(schema.sessions).where(eq(schema.sessions.id, id));
       return { reason: revoked ? 'SESSION_REVOKED' : 'SESSION_EXPIRED' };

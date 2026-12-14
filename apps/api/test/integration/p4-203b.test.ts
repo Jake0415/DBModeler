@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -334,5 +334,62 @@ describe('통합: 마이페이지 프로필 · 보안 서버(T-P4-203b)', () => 
       expect((await sessions('trevk2', mac.cookie!)).map((s) => s.id)).toContain(target.id);
       expect(await auditOf('세션 로그아웃', 'trevk2')).toEqual([]);
     });
+
+    /**
+     * TP4MPG6-01 — 가드를 통과해 사용자 행 잠금을 기다리는 사이 이 세션이 만료(절대 · 유휴)되면 행 · rev가 남아 있어도 401 SESSION_EXPIRED.
+     * 만료 시각은 이 worktree DB의 세션 행 값만 바꿔 만든다(잠금을 쥔 트랜잭션 안 — 요청의 가드는 커밋 전 값을 읽어 통과한다).
+     */
+    async function whileExpiring(id: string, kind: 'abs' | 'idle', send: (cookie: string) => Promise<Reply>): Promise<Reply> {
+      const holder = await pg.pool.connect();
+      try {
+        await holder.query('begin');
+        const pid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+        await holder.query('select id from iam.users where id = $1 for update', [id]);
+        const set = kind === 'abs' ? "expires_at = now() - interval '1 second'" : "last_seen = now() - interval '1 day'";
+        const up = await holder.query(`update iam.sessions set ${set} where user_id = $1 and ua is distinct from $2`, [id, UA_MAC]);
+        expect(up.rowCount, '이 세션(맥이 아닌 기기) 한 행만 만료시킨다').toBe(1);
+        const pending = send(ck[id]!);
+        let n = 0;
+        for (let i = 0; i < 200 && n < 1; i++) {
+          n = (await pg.pool.query<{ n: number }>('select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).rows[0]!.n;
+          if (n < 1) await new Promise((r) => setTimeout(r, 25));
+        }
+        expect(n, '요청이 가드를 통과해 사용자 행 잠금을 기다려야 한다').toBe(1);
+        await holder.query('commit');
+        return await pending;
+      } finally {
+        await holder.query('rollback').catch(() => undefined);
+        holder.release();
+      }
+    }
+
+    for (const kind of ['abs', 'idle'] as const) {
+      const label = kind === 'abs' ? '절대 만료' : '유휴 만료';
+      it(`[F-1486 · TP4MPG6-01] 저장이 잠금을 기다리는 동안 ${label}되면 — 저장 401 SESSION_EXPIRED · 값 · rev · 감사 그대로`, async () => {
+        const id = `texp${kind}`;
+        await mkUser(id, `${id}@example.go.kr`);
+        const p = await prof(id);
+        const r = await whileExpiring(id, kind, (cookie) => req('PUT', '/me/profile', { cookie, ifMatch: p.rev, body: { dispName: '만료 뒤 저장', phone: '010-9999-0000', mail: p.mail } }));
+        expect([r.status, r.body.code], r.raw).toEqual([401, 'SESSION_EXPIRED']);
+        const [u] = await pg.owner.db.select({ d: U.dispName, phone: U.phone, rev: U.profileRev }).from(U).where(eq(U.id, id));
+        expect(u).toEqual({ d: null, phone: '010-1234-5678', rev: p.rev });
+        expect(await auditOf('표시 이름 수정', id)).toEqual([]);
+        expect(await auditOf('내 연락처 수정', id)).toEqual([]);
+      });
+
+      it(`[F-1486 · TP4MPG6-01] 세션 로그아웃도 — 잠금 대기 중 요청 세션이 ${label}되면 401 SESSION_EXPIRED · 다른 세션 그대로 · 감사 없음`, async () => {
+        const id = `texp2${kind}`;
+        await mkUser(id, `${id}@example.go.kr`);
+        const mac = await loginAs(id, UA_MAC);
+        expect(mac.status, mac.raw).toBe(200);
+        const target = (await sessions(id, mac.cookie!)).find((s) => !s.current)!;
+        expect(target).toBeTruthy();
+        const r = await whileExpiring(id, kind, (cookie) => req('POST', `/me/sessions/end?sessionId=${encodeURIComponent(target.id)}`, { cookie }));
+        expect([r.status, r.body.code], r.raw).toEqual([401, 'SESSION_EXPIRED']);
+        const [left] = await pg.owner.db.select({ n: sql<number>`count(*)::int` }).from(schema.sessions).where(eq(schema.sessions.userId, id));
+        expect(left!.n, '세션 행이 지워지지 않았다(로그아웃 진행 안 됨)').toBe(2);
+        expect(await auditOf('세션 로그아웃', id)).toEqual([]);
+      });
+    }
   });
 });

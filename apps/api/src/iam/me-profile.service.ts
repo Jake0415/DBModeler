@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
 import type { Actor } from '@neodb/domain';
-import { IDLE_MIN, SessionService, todayStr, userDenied } from '../auth/session.service.js';
+import { SessionService, liveAt, todayStr, userDenied } from '../auth/session.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { parseRev } from '../org/org-input.js';
@@ -48,8 +48,10 @@ export class MeProfileService {
     const stale = () => fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
     const [u] = await tx.select().from(U).where(eq(U.id, actor.id)).for('update');
     if (!u || origin.rev === null || u.sessRev !== origin.rev || !sessionId) throw stale();
-    const [s] = await tx.select({ rev: S.rev }).from(S).where(and(eq(S.id, sessionId), eq(S.userId, u.id))).for('share');
+    const [s] = await tx.select({ rev: S.rev, expiresAt: S.expiresAt, lastSeen: S.lastSeen }).from(S).where(and(eq(S.id, sessionId), eq(S.userId, u.id))).for('share');
     if (!s || s.rev !== u.sessRev) throw stale();
+    // 잠금을 기다리는 사이 절대 · 유휴 만료가 지났으면 — 가드와 같은 판정(liveAt) · 같은 코드(401 SESSION_EXPIRED), TP4MPG6-01
+    if (!liveAt({ expiresAt: s.expiresAt.getTime(), lastSeen: s.lastSeen.getTime() }, Date.now())) throw fail('SESSION_EXPIRED');
     const denied = userDenied(u, todayStr());
     if (denied) throw fail(denied);
     return u;
@@ -115,7 +117,7 @@ export class MeProfileService {
     const rows = await q.select({ id: S.id, ua: S.ua, ip: S.ip, lastSeen: S.lastSeen, expiresAt: S.expiresAt, rev: S.rev, userRev: U.sessRev })
       .from(S).innerJoin(U, eq(U.id, S.userId)).where(eq(S.userId, actor.id));
     const now = Date.now();
-    const live = rows.filter((r) => r.rev === r.userRev && r.expiresAt.getTime() >= now && now - r.lastSeen.getTime() <= IDLE_MIN * 60 * 1000);
+    const live = rows.filter((r) => r.rev === r.userRev && liveAt({ expiresAt: r.expiresAt.getTime(), lastSeen: r.lastSeen.getTime() }, now));
     live.sort((a, b) => Number(b.id === currentRowId) - Number(a.id === currentRowId) || b.lastSeen.getTime() - a.lastSeen.getTime());
     return { items: live.map((r) => ({ id: publicSessionId(r.id), device: deviceOf(r.ua), ip: r.ip ?? null, lastSeen: r.lastSeen.toISOString(), current: r.id === currentRowId })) };
   }
