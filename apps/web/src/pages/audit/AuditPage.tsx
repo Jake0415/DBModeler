@@ -7,7 +7,8 @@
  * - 목록 요청(첫 페이지 · 커서 모두)의 401 · 403은 SessionGate와 같은 갈래(session/authRedirect)
  * - 이어 받기가 실패하면 감시 행 자동 요청을 멈추고 [다시 시도]로만 다시 받는다 — 연결 복구 · 창 포커스 재조회도 없다(목업에 없음)
  * - 질의 키에 화면을 열 때마다 새 번호를 붙인다 — 요청 중에 떠났다 와도 이전 열림의 캐시 · 늦은 응답을 쓰지 않고, 떠날 때 진행 중 요청은 취소한다
- * [내려받기]는 내보내기 API가 생길 때까지 그리지 않는다(조정자 판정 ② · F-195).
+ * [내려받기 (N건)]은 지금 조건 그대로 내보내기 API(F-195 · D-150 — 감리 범위 · 내보내기 감사는 서버), 알림에 필터 · 감리 범위를 적는다(T-P4-206).
+ * 감리 보기 띠 · 내보내기 범위는 응답 scope(서버 = rules auditScopeOf)를 따르고, 받기 전에는 같은 rules 판정(auditViewScope)으로 그린다 — 화면에서 행을 다시 거르지 않는다.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,8 +22,11 @@ import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
+import { useToast } from '../../shell/Toast';
+import { saveBlob } from '../ddl/outputsPort';
+import { useSystems } from '../system/useCatalog';
 import { useDocTitle } from '../useDocTitle';
-import { AUDIT_NEED, AUDIT_WHAT, CHIP_KINDS, DEFAULT_FILTERS, KN, MORE_KINDS, PERS, PN, countText, emptyKind, isFiltered, listQuery, readFilters, writeFilters, type Filters, type Kind, type Per } from './filters';
+import { AUDIT_NEED, AUDIT_WHAT, CHIP_KINDS, DEFAULT_FILTERS, KN, MORE_KINDS, PERS, PN, bannerSystems, countText, emptyKind, exportFilterText, exportQuery, exportToast, isFiltered, listQuery, readFilters, writeFilters, type Filters, type Kind, type Per } from './filters';
 import { mergePages, toRow } from './rows';
 import { usePageGuide } from '../../shell/PageGuide';
 
@@ -134,6 +138,29 @@ export function AuditPage() {
   const filtered = isFiltered(filters);
   const pages = list.data?.pages;
   const counts = pages?.[0]?.counts ?? null;
+  // 감리 보기 · 내보내기 범위 — 서버 응답 scope(rules auditScopeOf 판정)가 오면 그것, 오기 전에는 같은 rules 판정(T-P4-206)
+  const viewScope = pages?.[0]?.scope;
+  const auditor = viewScope ? viewScope.kind === 'auditor' : scope === 'auditor';
+  const sysQ = useSystems(auditor, { passive: true });
+  const toast = useToast();
+  const downloading = useRef(false);
+  const [busy, setBusy] = useState(false);
+  // 내려받기 키 — 누구(계정 · 범위 · 시스템) + 서버 범위 + 내보내기 조건. 바뀌거나 떠나면 진행 중 요청을 취소한다(TP4206-01)
+  const fileKey = [who, viewScope?.kind ?? '', viewScope?.systems?.join(',') ?? '', new URLSearchParams(exportQuery(filters)).toString()].join('|');
+  const fileKeyRef = useRef(fileKey);
+  fileKeyRef.current = fileKey;
+  const fileReq = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      const ctl = fileReq.current;
+      if (!ctl) return;
+      ctl.abort();
+      fileReq.current = null;
+      downloading.current = false;
+      setBusy(false);
+    },
+    [fileKey],
+  );
   const rows = useMemo(() => (pages ? mergePages(pages).map(toRow) : []), [pages]);
   const refetching = list.isPlaceholderData || (list.isFetching && !list.isFetchingNextPage && !!pages);
   const live = useLiveCount(counts && !refetching ? `${counts.matched}건` : null);
@@ -178,6 +205,40 @@ export function AuditPage() {
     setText('');
     setFilters((x) => ({ ...x, q: '' }));
   };
+  /** [내려받기 (N건)] — 지금 조건 그대로 서버가 만든 CSV(감리 범위 · 내보내기 감사도 서버, F-195 · D-150). 알림 = 목업 107줄 + 감리 범위 */
+  const download = async () => {
+    if (downloading.current) return;
+    downloading.current = true;
+    setBusy(true);
+    const ctl = new AbortController();
+    const asked = fileKey;
+    fileReq.current = ctl;
+    // 받는 동안 계정 · 범위 · 조건이 바뀌었거나 화면을 떠났으면 늦은 응답은 저장 · 알림 없이 버린다(R-12 · R-15)
+    const stale = () => ctl.signal.aborted || fileKeyRef.current !== asked;
+    try {
+      const r = await api.request<Blob>('GET', '/api/v1/audit/events/export', { query: exportQuery(filters), responseType: 'blob', signal: ctl.signal });
+      if (stale()) return;
+      if (!r.ok) {
+        const to = r.status === 401 ? authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search)) : null;
+        if (to) return void nav(to.to, { replace: true, state: to.state });
+        return toast(r.status === 403 ? r.error.message : failureSentence('내려받지 못했습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
+      }
+      const n = counts?.matched ?? 0;
+      const name = r.fileName || `감사로그_${PN[filters.per].replace(/ /g, '')}_${n}건.csv`;
+      saveBlob(r.data, name);
+      const got = Number(/_(\d+)건\.csv$/.exec(name)?.[1] ?? n);
+      toast(exportToast(got, exportFilterText(filters, viewScope)), 'info');
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'AbortError')) throw e;
+    } finally {
+      if (fileReq.current === ctl) {
+        fileReq.current = null;
+        downloading.current = false;
+        setBusy(false);
+      }
+    }
+  };
+  const sysName = (c: string) => sysQ.data?.find((s) => s.code === c)?.name;
 
   const q = filters.q.trim();
   const fchips: Array<['q' | 'f', string]> = [];
@@ -186,6 +247,7 @@ export function AuditPage() {
 
   // 건수 줄 — 결과가 있으면 건수, 실제로 요청 중이면 '불러오는 중', 첫 요청이 실패했으면 건수를 비운다(er fail이 표에 있다)
   const headCount = counts && !refetching ? countText(counts, filtered) : list.isFetching ? '불러오는 중' : null;
+  const ready = !!counts && !refetching;
 
   let body;
   if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
@@ -202,12 +264,17 @@ export function AuditPage() {
               <span className={r.badge.cls}>{r.badge.text}</span>
             </td>
             <td className="wrap">
+              {/* 목업 50 · 60 · 63 · 64줄 — 문서 번호 링크는 고정폭, 공표 링크 · 감사 대상 글은 보통 글, 영구 삭제는 ‘ID(고정폭) 이름’ */}
               {r.target.href ? (
-                <Link className="mono" to={r.target.href}>
+                <Link className={r.target.title ? undefined : 'mono'} to={r.target.href} title={r.target.title ?? undefined}>
                   {r.target.text}
                 </Link>
+              ) : r.target.code ? (
+                <>
+                  <span className="mono">{r.target.code}</span> {r.target.text}
+                </>
               ) : (
-                <span className="mono">{r.target.text}</span>
+                r.target.text
               )}
             </td>
             <td className="wrap" style={{ minWidth: 200 }}>
@@ -237,17 +304,23 @@ export function AuditPage() {
         <span className="badge" title="수정·삭제 불가 · 5년 보관">
           보존 5년
         </span>
+        <div className="actions">
+          {/* 이름 = 지금 거른 건수(응답 counts — 다시 거르는 중 · 받기 전에는 건수 없이 흐리게) */}
+          <button className="btn" type="button" id="axl" disabled={!ready || busy} aria-busy={busy || undefined} onClick={() => void download()}>
+            {ready ? `내려받기 (${counts?.matched ?? 0}건)` : '내려받기'}
+          </button>
+        </div>
         {guide?.button}
       </div>
       {guide?.panel}
-      {scope === 'auditor' ? (
+      {auditor ? (
         <div className="pad u-pb-0">
           <div className="banner info">
             <i data-ic="info">
               <Icon name="info" size={14} />
             </i>
             <div className="caption">
-              <b>감리 보기</b> — 조회 범위({me.systems.join(' · ') || '—'})의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.
+              <b>감리 보기</b> — 조회 범위({bannerSystems(viewScope, me.systems, sysName)})의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.
             </div>
           </div>
         </div>
