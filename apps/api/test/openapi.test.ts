@@ -56,6 +56,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
       'DELETE /api/v1/areas/{areaId}/term-draft termDraftDelete',
+      'DELETE /api/v1/system-codes/reserved/{code} systemLifeReleaseCode',
       'GET /api/v1/admin-requests orgListAdminRequests',
       'GET /api/v1/admin-requests/{id} orgGetAdminRequest',
       'GET /api/v1/approval-policy approvalsGetPolicy',
@@ -146,6 +147,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/rule-policy/versions rulePolicyListVersions',
       'GET /api/v1/rule-policy/versions/{ver} rulePolicyGetVersion',
       'GET /api/v1/search searchGlobal',
+      'GET /api/v1/system-admin/systems systemLifeList',
+      'GET /api/v1/system-codes/reserved systemLifeListReservedCodes',
+      'GET /api/v1/system-columns systemLifeGetColumns',
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
@@ -229,9 +233,15 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/rule-policy/proposals rulePolicyPropose',
       'POST /api/v1/rule-policy/proposals/{id}/decide rulePolicyDecideProposal',
       'POST /api/v1/systems catalogCreateSystem',
+      'POST /api/v1/systems/purge-expired systemLifePurgeExpired',
       'POST /api/v1/systems/{code}/areas areasCreate',
+      'POST /api/v1/systems/{code}/delete systemLifeRemove',
       'POST /api/v1/systems/{code}/model-imports modelImportsUpload',
       'POST /api/v1/systems/{code}/naming-preview catalogPreviewNaming',
+      'POST /api/v1/systems/{code}/purge systemLifePurge',
+      'POST /api/v1/systems/{code}/restore systemLifeRestore',
+      'POST /api/v1/systems/{code}/resume systemLifeResume',
+      'POST /api/v1/systems/{code}/stop systemLifeStop',
       'POST /api/v1/type-impacts typesPreviewImpact',
       'POST /api/v1/type-requests typeRequestsCreate',
       'POST /api/v1/type-requests/{id}/reject typeRequestsReject',
@@ -258,6 +268,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/org/info orgUpdateInfo',
       'PUT /api/v1/org/mail orgUpdateMail',
       'PUT /api/v1/rule-policy rulePolicySave',
+      'PUT /api/v1/system-columns systemLifeUpdateColumns',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
       'PUT /api/v1/types/{ab} typesUpdate',
     ]);
@@ -350,7 +361,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(205); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(216); // T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -570,6 +581,18 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/org/mail': 'settings',
       'PUT /api/v1/org/mail': 'settings',
       'POST /api/v1/org/mail/test': 'settings',
+      // T-P4-105b — 시스템 정리 · 삭제 보관 · 코드 예약 · 시스템 컬럼(설정 = settings, 컬럼 읽기 · 만료 정리 = model.view)
+      'GET /api/v1/system-admin/systems': 'settings',
+      'GET /api/v1/system-codes/reserved': 'settings',
+      'DELETE /api/v1/system-codes/reserved/{code}': 'settings',
+      'GET /api/v1/system-columns': 'model.view',
+      'PUT /api/v1/system-columns': 'settings',
+      'POST /api/v1/systems/purge-expired': 'model.view',
+      'POST /api/v1/systems/{code}/delete': 'settings',
+      'POST /api/v1/systems/{code}/purge': 'settings',
+      'POST /api/v1/systems/{code}/restore': 'settings',
+      'POST /api/v1/systems/{code}/resume': 'settings',
+      'POST /api/v1/systems/{code}/stop': 'settings',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -663,7 +686,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(205); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(216); // T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -27,6 +27,126 @@ const open = async (path = '/settings#sys', who = 'tadm') => {
   return { f, view };
 };
 
+describe('시스템 전환 · 되돌리기 중 공통 컬럼 저장', () => {
+  const hide = () => screen.getByLabelText<HTMLInputElement>('논리 모델에는 표시하지 않음');
+  const reg = () => screen.getByLabelText<HTMLInputElement>(/코드성 테이블/);
+  const openColumns = async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP, RQMS]);
+    const releases: Array<() => void> = [];
+    renderApp('/settings?sys=ERP#sys', async (url, init) => {
+      const reply = await f.responder(url, init);
+      if (init.method === 'PUT' && new URL(url, 'http://x').pathname === '/api/v1/system-columns') {
+        await new Promise<void>((resolve) => releases.push(resolve));
+      }
+      return reply;
+    });
+    await screen.findByLabelText('논리 모델에는 표시하지 않음');
+    const save = async () => {
+      const count = releases.length;
+      fireEvent.click($('#sb-save'));
+      await waitFor(() => expect(releases).toHaveLength(count + 1));
+    };
+    return { f, save, release: (index: number) => act(async () => releases[index]!()) };
+  };
+
+  const saveAAndEditB = async (error?: { status: number; body: { code: string; message: string } }) => {
+    const t = await openColumns();
+    if (error) t.f.queue.updateColumns = [error];
+    fireEvent.click(hide());
+    await t.save();
+    fireEvent.change($('#sys-pick'), { target: { value: 'RQMS' } });
+    if (!error) await waitFor(() => expect($('#setbar').classList.contains('show')).toBe(false));
+    fireEvent.click(reg());
+    expect(reg().checked).toBe(false);
+    return t;
+  };
+
+  it('[BH-settings-050][TP4105b-R301][TP4105b-R401] A 저장 중 B 체크는 편집되고 저장은 비활성, A 성공 뒤 B 입력을 새 버전으로 저장한다', async () => {
+    const t = await saveAAndEditB();
+    expect($<HTMLButtonElement>('#sb-save').disabled).toBe(true);
+    await t.release(0);
+    await waitFor(() => expect($<HTMLButtonElement>('#sb-save').disabled).toBe(false));
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+    expect(hide().checked).toBe(false);
+    expect(reg().checked).toBe(false);
+    expect(unloadBlocked()).toBe(true);
+    await t.save();
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns').map(r => r.headers.get('if-match'))).toEqual(['1', '2']);
+    fireEvent.click(reg());
+    await t.release(1);
+    await waitFor(() => expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템'));
+    expect(reg().checked).toBe(true);
+    await t.save();
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns')[2]!.headers.get('if-match')).toBe('3');
+    await t.release(2);
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+  });
+
+  it('[BH-settings-050][TP4105b-R301][TP4105b-R401] B 저장을 시도해도 PUT은 한 건이고 마지막 입력이 A 성공값이면 대기 중인 이동을 이어 간다', async () => {
+    const t = await saveAAndEditB();
+    fireEvent.click($('#sb-save'));
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns')).toHaveLength(1);
+    fireEvent.click(reg());
+    expect(reg().checked).toBe(true);
+    await toUsersTab();
+    fireEvent.click(home());
+    await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    await t.release(0);
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(screen.queryByRole('dialog', { name: '저장하지 않은 변경' })).toBeNull();
+    expect(unloadBlocked()).toBe(false);
+  });
+
+  it.each([
+    [409, 'CONFLICT_STALE_REVISION', /그사이 다른 사람이 먼저 바꿨습니다/],
+    [403, 'AUTH_FORBIDDEN', /Admin만 할 수 있습니다/],
+  ] as const)('[BH-settings-050][TP4105b-R401] A 저장 실패(%i) 뒤 오류를 알리고 두 입력을 유지한 채 B에서 재시도한다', async (status, code, message) => {
+    const t = await saveAAndEditB({ status, body: { code, message: 'x' } });
+    expect($<HTMLButtonElement>('#sb-save').disabled).toBe(true);
+    await t.release(0);
+    await screen.findByText(message, { selector: '.toast *' });
+    expect($<HTMLButtonElement>('#sb-save').disabled).toBe(false);
+    expect(hide().checked).toBe(false);
+    expect(reg().checked).toBe(false);
+    expect(unloadBlocked()).toBe(true);
+    await t.save();
+    const puts = sentOf(t.f, 'PUT', '/api/v1/system-columns');
+    expect(puts.map(r => r.headers.get('if-match'))).toEqual(['1', '1']);
+    expect(puts[1]!.body).toEqual({ hideInLogical: false, codeTableRegOnly: false });
+    await t.release(1);
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+  });
+
+  it.each([
+    [200, '', /저장했습니다 — 시스템/],
+    [409, 'CONFLICT_STALE_REVISION', /그사이 다른 사람이 먼저 바꿨습니다/],
+    [403, 'AUTH_FORBIDDEN', /Admin만 할 수 있습니다/],
+  ] as const)('[BH-settings-050][TP4105b-R302] 저장 중 되돌리면 %i 응답 전후 모두 초안이 없고 결과를 안내한다', async (status, code, message) => {
+    const t = await openColumns();
+    if (status !== 200) t.f.queue.updateColumns = [{ status, body: { code, message: 'x' } }];
+    fireEvent.click(hide());
+    await t.save();
+    fireEvent.click($('#sb-revert'));
+    expect(hide().checked).toBe(true);
+    expect(unloadBlocked()).toBe(false);
+    await t.release(0);
+    await screen.findByText(message, { selector: '.toast *' });
+    await waitFor(() => expect(hide().checked).toBe(status !== 200));
+    expect($('#setbar').classList.contains('show')).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+  });
+
+  it('[BH-settings-050][TP4105b-R302] 저장 없이 되돌리면 마지막 저장값을 표시하고 이탈 확인을 해제한다', async () => {
+    const { f } = await openColumns();
+    fireEvent.click(hide());
+    fireEvent.click($('#sb-revert'));
+    expect(hide().checked).toBe(true);
+    expect($('#setbar').classList.contains('show')).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+    expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(0);
+  });
+});
+
 describe('탭 · 권한', () => {
   it('[MS-settings-2][SC-41] Admin — 시스템 탭(목업 순서: 기관 · 시스템 · 사용자 · 역할 — 기관 탭은 T-P2-205), #sys로 열림', async () => {
     await open();
@@ -346,7 +466,8 @@ describe('시스템 정보 창', () => {
   });
   it('시스템 목록 실패 → 실패 문구 + [다시 시도]', async () => {
     const f = fakeCatalog(meOf('tadm'), [ERP]);
-    f.queue.systems = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }];
+    // 시스템 탭의 고르기 목록은 설정 목록(systemLifeList — T-P4-105b)
+    f.queue.admin = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }];
     renderApp('/settings#sys', f.responder);
     fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());

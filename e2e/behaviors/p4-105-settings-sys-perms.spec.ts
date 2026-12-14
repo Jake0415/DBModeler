@@ -2,7 +2,12 @@
 // BH-settings-045 ~ 075 · 142 ~ 148 · 150 ~ 153 · MS-settings-2. 화면 검사만으로 볼 행(055 · 057 ~ 063 · 068 — verify unit)은 apps/web/test/settings-system-rules.test.ts.
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll). DB 직접 insert 없음 — 시스템은 tadm이 API로 만든다.
 // - BH-settings-047 · 051은 exempt(T-P4-010 범위 결정: 047 = P6, 051 = P5) — 시험하지 않는다.
-// - 서버 계약이 없어 화면을 만들 수 없는 행(시스템 컬럼 · 시스템 상태 · 정리 · 삭제 보관 · 영구 삭제 · 코드 예약)은 단언을 그대로 두고 본문 첫 줄 test.fixme(BE 후속 — 이유).
+// - 시스템 컬럼 · 시스템 상태 · 정리 · 삭제 보관 · 영구 삭제 · 코드 예약(T-P4-105b · F-1428)은 실제 API로 켰다. 자동 영구 삭제(147)만 보관 기간 시각을 한 행 UPDATE로 앞당긴다(shiftRow).
+// - 072(사용 중지)는 화면에서 [사용 중지] → 확인 창 → 알림까지 본다. 사용 중지 조건(남은 영역이 모두 사용 중지)을 만들려고 API로 만든 영역 한 행만 off로 UPDATE한다(shiftRow — area.manage는 W1 밖이라 API 없음).
+// - 152(남은 담당 배정이면 예약을 풀지 않음)는 그 코드를 가리키는 배정을 API로 만들 수 없어(없는 시스템 코드는 담당으로 저장되지 않음) 서버 판정은 통합 시험 system-life.test.ts,
+//   화면의 거절 안내는 서버의 409 응답(본문 형식 그대로)을 page.route로 돌려주어 본다.
+// - 075(실행 순간 settings를 잃음)는 열린 화면의 권한만 빼는 경로가 없어(권한을 빼면 세션이 끝남) 실제 서버가 settings 없는 계정에 준 403 본문을 page.route로 돌려준다.
+//   서버 재검사 403 자체는 통합 시험 system-life.test.ts ‘[BH-settings-145] 되살리기 — 실행 직전 계정 재확인’(역할 행 삭제 뒤 403)이 덮는다.
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { PERMS } from '../../packages/rules/src/perms';
@@ -10,6 +15,7 @@ import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { shiftRow } from '../fixtures/p4-307-data';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
@@ -35,16 +41,21 @@ async function makeSystem(api: APIRequestContext, code: string, name: string, ex
   return (await r.json()) as Sys;
 }
 const toast = (page: Page, text: string | RegExp) => page.locator('.toast').filter({ hasText: text });
-async function auditActs(api: APIRequestContext): Promise<string[]> {
+type AuditItem = { act: string; why: string; actor: unknown };
+async function auditEvents(api: APIRequestContext): Promise<AuditItem[]> {
   const r = await api.get('/api/v1/audit/events?limit=100');
   if (!r.ok()) throw new Error(`감사 로그 읽기 실패 ${r.status()} ${await r.text()}`);
-  return ((await r.json()) as { items: Array<{ act: string }> }).items.map((x) => x.act);
+  return ((await r.json()) as { items: AuditItem[] }).items;
 }
-const BE = (why: string) => test.fixme(true, `T-P4-105 BE 후속 — ${why}`);
+async function auditActs(api: APIRequestContext): Promise<string[]> {
+  return (await auditEvents(api)).map((x) => x.act);
+}
 
 let adm: APIRequestContext;
 const SA = { code: 'E2ESA', name: 'E2E 시스템가' };
 const SB = { code: 'E2ESB', name: 'E2E 시스템나' };
+/** 사용 중지 · 다시 사용(045 · 072 · 074) — 이름이 SA · SB 뒤에 오게(고르기 상자 기본 선택을 바꾸지 않음) */
+const OFF = { code: 'E2EOFF', name: 'E2E 중지 시스템' };
 
 test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
   test.beforeAll(async ({ baseURL }) => {
@@ -77,10 +88,32 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     expect(await topSys()).toBe(top);
   });
 
-  test('[BH-settings-045] 사용 중지한 시스템은 고르기 상자에 ‘(사용 중지)’ @tadm', async ({ page, accountAuth: auth }) => {
-    BE('시스템 계약(System)에 사용 중지 상태 칸 · 사용 중지 API가 없음');
+  test('[BH-settings-045][BH-settings-072] 사용 중지한 시스템은 고르기 상자에 ‘(사용 중지)’ · 상단 시스템 목록에서 빠짐 · 감사 ‘시스템 사용 중지’ @tadm', async ({ page, accountAuth: auth }) => {
+    // 사용 중지할 시스템 — 영역 하나를 API로 만들고 그 행만 사용 중지(area.manage는 W1 밖 — API 없음)로 바꿔 ‘남은 영역이 모두 사용 중지’ 상태를 만든다
+    await makeSystem(adm, OFF.code, OFF.name);
+    const made = await adm.post(`/api/v1/systems/${OFF.code}/areas`, { headers: write(), data: { name: 'E2E중지영역', description: '' } });
+    expect(made.status(), await made.text()).toBe(201);
+    await shiftRow('update catalog.areas set off = true where id = $1', [((await made.json()) as { id: string | number }).id]);
+    await open(page, auth, 'tadm', `/settings?sys=${OFF.code}#sys`);
+    await page.locator('#sys-info').click();
+    const dlg = page.getByRole('dialog', { name: '시스템 정보' });
+    await expect(dlg.locator('#si-off')).toHaveText('사용 중지');
+    await dlg.locator('#si-off').click();
+    // 첫 클릭은 확인 창만(WC-11) — 확인을 눌러야 실행한다
+    const cf = page.getByRole('dialog', { name: `‘${OFF.name}’ 시스템 사용 중지` });
+    await expect(cf).toContainText('상단 시스템 목록에서 빠지고');
+    expect(((await (await adm.get('/api/v1/system-admin/systems')).json()) as { items: Array<{ system: { code: string }; state: string }> }).items.find((x) => x.system.code === OFF.code)!.state).toBe('active');
+    await cf.getByRole('button', { name: '사용 중지' }).click();
+    await expect(toast(page, `‘${OFF.name}’을(를) 사용 중지했습니다 — 상단 시스템 목록에서 빠집니다`)).toBeVisible();
+    await expect(page.locator(`#sys-pick option[value="${OFF.code}"]`)).toHaveText(`${OFF.name} · ${OFF.code} (사용 중지)`);
+    expect(await auditActs(adm)).toContain('시스템 사용 중지');
+    const top = (await (await adm.get('/api/v1/systems?limit=200')).json()) as { items: Array<{ code: string }> };
+    expect(top.items.map((x) => x.code)).not.toContain(OFF.code);
     await open(page, auth, 'tadm', '/settings#sys');
     await expect(page.locator('#sys-pick option', { hasText: '(사용 중지)' })).toHaveCount(1);
+    await expect(page.locator(`#sys-pick option[value="${OFF.code}"]`)).toHaveText(`${OFF.name} · ${OFF.code} (사용 중지)`);
+    await page.locator('#sys-pick').selectOption(OFF.code);
+    await expect(page.locator('#sys-desc')).toHaveText(`사용 중지한 시스템 · ${OFF.name} 설명`);
   });
 
   test('[BH-settings-046] DBMS 흐리게 · 버전 · 스키마 읽기 전용 · 안내와 명명 경고 @tadm', async ({ page, accountAuth: auth }) => {
@@ -116,11 +149,21 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
   });
 
   test('[BH-settings-050] 시스템 컬럼 표 · ‘논리 모델에는 표시하지 않음’ · ‘코드성 테이블(_R)은 등록 컬럼만’ 체크 저장 @tadm', async ({ page, accountAuth: auth }) => {
-    BE('시스템 컬럼(공통 컬럼 표 · 두 체크) 계약 · 저장 API가 없음');
     await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
-    await expect(page.getByRole('cell', { name: 'REG_DT' })).toBeVisible();
+    for (const c of ['REG_DT', 'REGR_ID', 'MDFCN_DT', 'MDFR_ID']) await expect(page.getByRole('cell', { name: c })).toBeVisible();
+    await expect(page.getByLabel('논리 모델에는 표시하지 않음')).toBeChecked();
+    await expect(page.getByLabel('코드성 테이블(_R)은 등록 컬럼만')).toBeChecked();
     await page.getByLabel('논리 모델에는 표시하지 않음').uncheck();
     await expect(page.locator('#sb-msg')).toHaveText('저장하지 않은 변경 1건 · 시스템');
+    await page.locator('#sb-save').click();
+    await expect(page.locator('#sb-msg')).toContainText('저장됨');
+    // 저장하면 남는다 — 다시 열어도 · API도
+    await page.reload();
+    await expect(page.getByLabel('논리 모델에는 표시하지 않음')).not.toBeChecked();
+    await expect(page.getByLabel('코드성 테이블(_R)은 등록 컬럼만')).toBeChecked();
+    const cols = (await (await adm.get('/api/v1/system-columns')).json()) as { hideInLogical: boolean; codeTableRegOnly: boolean };
+    expect(cols).toMatchObject({ hideInLogical: false, codeTableRegOnly: true });
+    expect(await auditActs(adm)).toContain('설정 변경 — 시스템 컬럼');
   });
 
   test('[BH-settings-052][R-01] 최종 승인 켜기는 바로 · 끄기는 사유 → 기관 담당자 확인 요청(적용 중 값 그대로) @tadm', async ({ page, accountAuth: auth }) => {
@@ -254,58 +297,190 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     await expect(toast(page, '다른 탭에서 같은 이름을 먼저 썼습니다 — 다시 열어 확인하세요')).toBeVisible();
   });
 
-  test('[BH-settings-066][BH-settings-067][BH-settings-071][BH-settings-072][BH-settings-073][BH-settings-074] 시스템 정리 — 사용 중지 · 삭제 · 다시 사용(두 번 확인 · 남은 영역이면 흐리게) @tadm', async ({ page, accountAuth: auth }) => {
-    BE('시스템 사용 중지 · 삭제 · 다시 사용 API와 시스템 상태 칸이 없음(SystemDialogs 머리 ‘W1 밖’)');
+  test('[BH-settings-066][BH-settings-067][BH-settings-071][BH-settings-073][BH-settings-074] 시스템 정리 — 남은 영역이면 흐리게 + 이유 · 다시 사용 · 삭제는 확인 창 뒤(첫 클릭은 실행 안 함) @tadm', async ({ page, accountAuth: auth }) => {
     await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
     await page.locator('#sys-info').click();
     const dlg = page.getByRole('dialog', { name: '시스템 정보' });
-    const tidy = dlg.getByRole('button', { name: '사용 중지' });
+    // 067: 사용 중인 업무 영역이 남음 → 정리 버튼 흐리게 + 이유(누르면 이유 알림)
+    const tidy = dlg.locator('#si-off');
+    await expect(tidy).toHaveText('사용 중지');
     await expect(tidy).toBeDisabled();
-    await expect(dlg).toContainText('업무 영역 1개(E2E영역가)가 있어 정리할 수 없습니다 — 먼저 옮기거나 사용 중지하세요.');
+    await expect(dlg.locator('#si-off-t')).toHaveText('업무 영역 1개(E2E영역가)가 있어 정리할 수 없습니다 — 먼저 옮기거나 사용 중지 · 삭제하세요.');
+    await tidy.click({ force: true });
+    await expect(toast(page, '업무 영역 1개(E2E영역가)가 있어 정리할 수 없습니다')).toBeVisible();
+    await page.keyboard.press('Escape');
+    // 074: 사용 중지한 시스템 → [다시 사용] 바로
+    await page.locator('#sys-pick').selectOption(OFF.code);
+    await page.locator('#sys-info').click();
+    await expect(dlg.locator('#si-off-t')).toHaveText('사용 중지한 시스템입니다. 다시 쓰면 상단 시스템 목록에 나타납니다.');
+    await dlg.getByRole('button', { name: '다시 사용' }).click();
+    await expect(toast(page, `‘${OFF.name}’을(를) 다시 씁니다`)).toBeVisible();
+    await expect(page.locator(`#sys-pick option[value="${OFF.code}"]`)).toHaveText(`${OFF.name} · ${OFF.code}`);
+    expect(await auditActs(adm)).toContain('시스템 다시 사용');
+    // 066 · 071 · 073: 영역 없는 시스템 → ‘삭제(30일 보관)’ — 첫 클릭은 확인 창만(실행 안 함), 취소하면 그대로
     await page.locator('#sys-pick').selectOption('E2EREG');
     await page.locator('#sys-info').click();
-    await dlg.getByRole('button', { name: '삭제' }).click();
-    await expect(dlg).toContainText('한 번 더 누르면 삭제합니다 — 되돌릴 수 없습니다.');
-    await dlg.getByRole('button', { name: '삭제 확인' }).click();
-    await expect(toast(page, '‘E2E 등록 시스템’ 시스템을 삭제했습니다')).toBeVisible();
-    expect(await auditActs(adm)).toEqual(expect.arrayContaining(['시스템 삭제', '시스템 사용 중지', '시스템 다시 사용']));
+    await expect(dlg.locator('#si-off-t')).toHaveText('업무 영역이 없어 삭제할 수 있습니다. 삭제한 시스템은 30일 동안 보관한 뒤 자동으로 영구 삭제되고, 그동안은 여기서 되살릴 수 있습니다.');
+    await dlg.getByRole('button', { name: '삭제(30일 보관)' }).click();
+    const cf = page.getByRole('dialog', { name: '‘E2E 등록 시스템’ 시스템 삭제(30일 보관)' });
+    await expect(cf).toContainText('삭제하면 상단 시스템 목록에서 빠지고 30일 동안 보관됩니다');
+    await expect(cf.getByRole('button', { name: '취소' })).toBeFocused();
+    await cf.getByRole('button', { name: '취소' }).click();
+    await expect(page.getByRole('dialog', { name: '시스템 정보' })).toBeVisible();
+    expect(((await (await adm.get('/api/v1/system-admin/systems')).json()) as { items: Array<{ system: { code: string }; state: string }> }).items.find((x) => x.system.code === 'E2EREG')!.state).toBe('active');
+    await dlg.getByRole('button', { name: '삭제(30일 보관)' }).click();
+    await cf.getByRole('button', { name: '삭제(30일 보관)' }).click();
+    await expect(toast(page, /^‘E2E 등록 시스템’ 시스템을 삭제했습니다 — \d{4}-\d{2}-\d{2}까지 \[시스템 정보\]에서 되살릴 수 있습니다 · 감사 로그에 기록/)).toBeVisible();
+    await expect(page.locator('#sys-desc')).toContainText('삭제한 시스템 —');
+    await expect(page.locator('#sys-pick option[value="E2EREG"]')).toContainText('(삭제됨 · 30일 뒤 영구 삭제)');
+    expect(await auditActs(adm)).toEqual(expect.arrayContaining(['시스템 삭제(30일 보관)', '시스템 사용 중지', '시스템 다시 사용']));
   });
 
-  test('[BH-settings-075] 실행 순간 settings를 잃은 사용자가 저장 → ‘Admin만 할 수 있습니다’ @tadm', async ({ page, accountAuth: auth }) => {
-    BE('E2E에서 열린 화면의 Admin 권한만 실행 순간에 빼는 경로가 없음 — 권한을 빼면 서버가 그 사람의 세션을 끝낸다(15-rbac). 403 문구는 단위 시험 settings-system.test.ts [BH-settings-075]');
+  test('[BH-settings-075] 실행 순간 settings를 잃은 사용자가 시스템 정보 저장 · 사용 중지 · 영구 삭제 → 서버 403 → ‘Admin만 할 수 있습니다’ · 바뀐 것 없음 · 목록 다시 읽기 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    // 실제 서버가 settings 없는 계정(tda)에 주는 403 본문을 그대로 받아 둔다 — 열린 화면의 tadm 요청에 그 응답을 돌려준다(권한을 실제로 빼면 세션이 끝나 화면이 남지 않음)
+    const da = await apiAs(baseURL!, 'tda');
+    const offRev = String((await (await adm.get(`/api/v1/systems/${OFF.code}`)).json() as { rev: number }).rev);
+    const real = {
+      patch: await da.patch(`/api/v1/systems/${SA.code}`, { headers: { 'if-match': '1' }, data: { description: 'x' } }),
+      stop: await da.post(`/api/v1/systems/${OFF.code}/stop`, { headers: { 'if-match': offRev } }),
+      purge: await da.post('/api/v1/systems/E2EREG/purge', { headers: { 'if-match': '1' }, data: { confirm: true } }),
+    };
+    const bodies: Record<string, string> = {};
+    for (const [k, r] of Object.entries(real)) {
+      expect(r.status(), `${k} ${await r.text()}`).toBe(403);
+      bodies[k] = await r.text();
+    }
+    await da.dispose();
+    const hits: string[] = [];
+    const deny = (k: string) => async (route: import('@playwright/test').Route) => {
+      if (route.request().method() === 'GET') return route.continue();
+      hits.push(k);
+      return route.fulfill({ status: 403, contentType: 'application/json', body: bodies[k]! });
+    };
+    await page.route(`**/api/v1/systems/${SA.code}`, deny('patch'));
+    await page.route(`**/api/v1/systems/${OFF.code}/stop`, deny('stop'));
+    await page.route('**/api/v1/systems/E2EREG/purge', deny('purge'));
     await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    const dlg = page.getByRole('dialog', { name: '시스템 정보' });
+    // 작업마다 새 403 알림인지 — 이전 알림(오류 알림은 [닫기]로만 닫힘)을 모두 닫아 0개로 만든 뒤, 작업 뒤 정확히 1개 · 목록 다시 읽기 요청을 본다(TP4105b-R03 — .last()가 이전 알림을 잡지 않게)
+    const denied = toast(page, 'Admin만 할 수 있습니다');
+    const clearToasts = async () => {
+      for (let i = 0; i < 10 && (await page.locator('.toast').count()); i++) await page.locator('.toast .tclose').first().click();
+      await expect(page.locator('.toast')).toHaveCount(0);
+    };
+    const rereadOf = () => page.waitForRequest((q) => q.method() === 'GET' && q.url().includes('/api/v1/system-admin/systems'));
+    const expectNewDenied = async (reread: Promise<unknown>) => {
+      await expect(denied).toHaveCount(1);
+      await expect(denied).toBeVisible();
+      await expect(denied).toContainText('Admin만 할 수 있습니다');
+      await reread;
+    };
+    // ① 시스템 정보 저장
     await page.locator('#sys-info').click();
+    await dlg.locator('#si-desc').fill(`${SA.name} 설명 — 바꿈`);
+    await clearToasts();
+    const reread1 = rereadOf();
     await page.locator('#si-go').click();
-    await expect(toast(page, 'Admin만 할 수 있습니다')).toBeVisible();
+    await expectNewDenied(reread1);
+    expect(((await (await adm.get(`/api/v1/systems/${SA.code}`)).json()) as { description: string }).description).not.toContain('바꿈');
+    await dlg.getByRole('button', { name: '취소' }).click();
+    await expect(dlg).toBeHidden();
+    // ② 사용 중지(정리) — 확인 창 뒤 서버 403 → 안내 · 상태 그대로 · 설정 목록 다시 읽기
+    await page.locator('#sys-pick').selectOption(OFF.code);
+    await page.locator('#sys-info').click();
+    await dlg.locator('#si-off').click();
+    await clearToasts();
+    const reread2 = rereadOf();
+    await page.getByRole('dialog', { name: `‘${OFF.name}’ 시스템 사용 중지` }).getByRole('button', { name: '사용 중지' }).click();
+    await expectNewDenied(reread2);
+    await expect(page.locator(`#sys-pick option[value="${OFF.code}"]`)).toHaveText(`${OFF.name} · ${OFF.code}`);
+    // ③ 영구 삭제(삭제 보관 중인 E2EREG) — 두 번 확인 뒤 서버 403 → 안내 · 그대로 삭제(보관) 상태
+    await page.locator('#sys-pick').selectOption('E2EREG');
+    await page.locator('#sys-info').click();
+    await dlg.getByRole('button', { name: '영구 삭제' }).click();
+    const cf = page.getByRole('dialog', { name: '‘E2E 등록 시스템’ 시스템 영구 삭제' });
+    await cf.getByLabel('되돌릴 수 없다는 것을 확인했습니다').check();
+    await clearToasts();
+    const reread3 = rereadOf();
+    await cf.getByRole('button', { name: '영구 삭제' }).click();
+    await expectNewDenied(reread3);
+    await expect(page.locator('#sys-pick option[value="E2EREG"]')).toContainText('(삭제됨');
+    expect(hits).toEqual(['patch', 'stop', 'purge']);
+    const st = ((await (await adm.get('/api/v1/system-admin/systems')).json()) as { items: Array<{ system: { code: string }; state: string }> }).items;
+    expect(st.find((x) => x.system.code === OFF.code)!.state).toBe('active');
+    expect(st.find((x) => x.system.code === 'E2EREG')!.state).toBe('deleted');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
-  test('[BH-settings-144][BH-settings-145][BH-settings-146][BH-settings-147][BH-settings-148] 삭제(30일 보관) · 되살리기 · 영구 삭제 · 자동 영구 삭제 · 영구 삭제 코드로 등록 막음 @tadm', async ({ page, accountAuth: auth }) => {
-    BE('시스템 삭제 보관(30일) · 되살리기 · 영구 삭제 · 자동 영구 삭제 API와 삭제됨 상태 칸이 없음(W-6)');
+  test('[BH-settings-144][BH-settings-145][BH-settings-146][BH-settings-148][BH-settings-153] 삭제(30일 보관) · 되살리기 · 영구 삭제(두 번 확인) · 영구 삭제 코드로 등록 막음 @tadm', async ({ page, accountAuth: auth }) => {
+    // 앞 시험이 E2EREG를 삭제(30일 보관)했다 — 145 되살리기
     await open(page, auth, 'tadm', '/settings?sys=E2EREG#sys');
-    await page.locator('#sys-info').click();
-    await page.getByRole('button', { name: '삭제(30일 보관)…' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
     await expect(page.locator('#sys-desc')).toContainText('삭제한 시스템 —');
     await page.locator('#sys-info').click();
-    await page.getByRole('button', { name: '되살리기' }).click();
-    expect(await auditActs(adm)).toContain('삭제(30일 보관)에서 되살림');
+    const dlg = page.getByRole('dialog', { name: '시스템 정보' });
+    await expect(dlg.locator('#si-off-t')).toContainText('에 자동으로 영구 삭제됩니다. 되살리면 상단 시스템 목록에 다시 나타납니다.');
+    await dlg.getByRole('button', { name: '되살리기' }).click();
+    await expect(toast(page, '‘E2E 등록 시스템’ 시스템을 되살렸습니다 — 상단 시스템 목록에 다시 나타납니다 · 감사 로그에 기록')).toBeVisible();
+    await expect(page.locator('#sys-pick option[value="E2EREG"]')).toHaveText('E2E 등록 시스템 · E2EREG');
+    const acts = await auditEvents(adm);
+    expect(acts).toContainEqual(expect.objectContaining({ act: '시스템 되살리기', why: '삭제(30일 보관)에서 되살림' }));
+    // 144 다시 삭제(30일 보관)
     await page.locator('#sys-info').click();
-    await page.getByRole('button', { name: '영구 삭제' }).click();
+    await dlg.getByRole('button', { name: '삭제(30일 보관)' }).click();
+    await page.getByRole('dialog', { name: '‘E2E 등록 시스템’ 시스템 삭제(30일 보관)' }).getByRole('button', { name: '삭제(30일 보관)' }).click();
+    await expect(toast(page, '‘E2E 등록 시스템’ 시스템을 삭제했습니다')).toBeVisible();
+    // 146 영구 삭제 — 확인 창 + 확인 칸(두 번 확인)
+    await page.locator('#sys-info').click();
+    await dlg.getByRole('button', { name: '영구 삭제' }).click();
+    const cf = page.getByRole('dialog', { name: '‘E2E 등록 시스템’ 시스템 영구 삭제' });
+    await expect(cf).toContainText('지금 영구 삭제하면 되돌릴 수 없습니다.');
+    await cf.getByRole('button', { name: '영구 삭제' }).click();
+    await expect(cf.locator('#sd-e')).toHaveText('되돌릴 수 없다는 것을 확인해 주세요');
+    expect(((await (await adm.get('/api/v1/system-admin/systems')).json()) as { items: Array<{ system: { code: string }; state: string }> }).items.find((x) => x.system.code === 'E2EREG')!.state).toBe('deleted');
+    await cf.getByLabel('되돌릴 수 없다는 것을 확인했습니다').check();
+    await cf.getByRole('button', { name: '영구 삭제' }).click();
+    await expect(toast(page, '‘E2E 등록 시스템’ 시스템을 영구 삭제했습니다 · 감사 로그에 기록')).toBeVisible();
+    await expect(page.locator('#sys-pick option[value="E2EREG"]')).toHaveCount(0);
     expect(await auditActs(adm)).toContain('시스템 영구 삭제');
+    // 148 · 153 같은 코드로 등록 → 막음
     await page.locator('#sys-reg').click();
+    await page.locator('#sr-name').fill('E2E 다시 등록');
     await page.locator('#sr-code').fill('E2EREG');
+    await page.locator('#sr-schema').fill('E2EREG');
+    await page.locator('#sr-ok').check();
     await page.locator('#sr-go').click();
-    await expect(page.locator('#sr-sum')).toContainText('영구 삭제한 시스템의 코드입니다');
+    await expect(page.locator('#sr-sum')).toContainText('영구 삭제한 시스템의 코드입니다 — 다시 쓰려면 Admin이 [영구 삭제한 시스템 코드]에서 예약을 먼저 풉니다');
+    await expect(page.locator('#sr-code')).toBeFocused();
+    // 서버도 같은 코드를 막는다(화면 검사를 건너뛴 요청)
+    const r = await adm.post('/api/v1/systems', { headers: write(), data: { code: 'E2EREG', name: 'E2E 다시 등록', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'E2EREG' } });
+    expect(r.status()).toBe(409);
+    expect(((await r.json()) as { message: string }).message).toBe('영구 삭제한 시스템의 코드입니다 — 다시 쓰려면 Admin이 [영구 삭제한 시스템 코드]에서 예약을 먼저 풉니다');
   });
 
-  test('[BH-settings-150][BH-settings-151][BH-settings-152][BH-settings-153] 영구 삭제한 시스템 코드 — 예약 줄 · [예약 풀기] · 풀 수 없는 이유 · 예약된 코드로 등록 막음 @tadm', async ({ page, accountAuth: auth }) => {
-    BE('영구 삭제 코드 예약 목록 · 예약 풀기 API(F-032)가 없음');
+  test('[BH-settings-150][BH-settings-151][BH-settings-152] 영구 삭제한 시스템 코드 — 예약 줄 · [예약 풀기](확인 창) → 감사 · 줄 숨김 · 그 코드로 등록 가능 @tadm', async ({ page, accountAuth: auth }) => {
     await open(page, auth, 'tadm', '/settings#sys');
-    await expect(page.locator('#resv-row')).toBeHidden();
+    await expect(page.locator('#resv-row')).toBeVisible();
     await expect(page.locator('#resv-list .badge')).toHaveText(['E2EREG']);
     await page.getByRole('button', { name: '코드 E2EREG 예약 풀기' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '예약 풀기' }).click();
+    const cf = page.getByRole('dialog', { name: '코드 E2EREG 예약 풀기' });
+    await expect(cf).toContainText('옛 담당 배정은 넘어가지 않습니다');
+    // 152: 그 코드를 가리키는 담당 배정이 남았으면 서버가 409 refs로 거절 → 화면은 서버 문구로 알리고 예약 줄을 그대로 둔다(본문 형식 = 서버 releaseCode)
+    const refsMsg = '코드 E2EREG을(를) 가리키는 담당 배정이 남아 있어 예약을 풀지 않았습니다 — 사용자 담당 시스템 1명 · 사업 대상 시스템 0건을 먼저 정리하세요';
+    await page.route('**/api/v1/system-codes/reserved/E2EREG', (route) => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT_STATE', message: refsMsg, detail: { reason: 'refs', users: 1, projects: 0 } }) })
+      : route.continue());
+    await cf.getByRole('button', { name: '예약 풀기' }).click();
+    await expect(toast(page, refsMsg)).toBeVisible();
+    await expect(page.locator('#resv-list .badge')).toHaveText(['E2EREG']);
+    expect(await auditActs(adm)).not.toContain('시스템 코드 예약 해제');
+    await page.unroute('**/api/v1/system-codes/reserved/E2EREG');
+    await page.getByRole('button', { name: '코드 E2EREG 예약 풀기' }).click();
+    await cf.getByRole('button', { name: '예약 풀기' }).click();
+    await expect(toast(page, '코드 E2EREG의 예약을 풀었습니다 — 이제 [시스템 등록]에서 쓸 수 있습니다 · 감사 로그에 기록')).toBeVisible();
+    await expect(page.locator('#resv-row')).toBeHidden();
     expect(await auditActs(adm)).toContain('시스템 코드 예약 해제');
+    const r = await adm.post('/api/v1/systems', { headers: write(), data: { code: 'E2EREG', name: 'E2E 다시 등록', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'E2EREG' } });
+    expect(r.status(), await r.text()).toBe(201);
   });
 
   /* ---------- 권한표 탭 ---------- */
@@ -350,9 +525,19 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     });
   }
 
-  test('[BH-settings-147] 페이지를 열 때 보관 기간이 끝난 삭제 시스템 → 자동 영구 삭제(감사 who ‘시스템’) @tadm', async ({ page, accountAuth: auth }) => {
-    BE('시스템 삭제 보관 · 자동 영구 삭제(W-6) API가 없음');
+  test('[BH-settings-147] 페이지를 열 때 보관 기간이 끝난 삭제 시스템 → 자동 영구 삭제(감사 who ‘시스템’) · 코드 예약 @tadm', async ({ page, accountAuth: auth }) => {
+    const s = await makeSystem(adm, 'E2EAUTO', 'E2E 자동 삭제');
+    const d = await adm.post('/api/v1/systems/E2EAUTO/delete', { headers: { 'if-match': String(s.rev) } });
+    expect(d.status(), await d.text()).toBe(200);
+    // 보관 기간 끝(예정일 = 그저께) — 시각 앞당기기만 한 행 UPDATE(shiftRow 선례)
+    await shiftRow(`UPDATE catalog.systems SET purge_at = now() - interval '2 days' WHERE code = $1`, ['E2EAUTO']);
     await open(page, auth, 'tadm', '/settings#sys');
-    expect(await auditActs(adm)).toContain('시스템 자동 영구 삭제');
+    await expect(toast(page, '보관 기간(30일)이 지난 삭제 시스템 1개를 자동으로 영구 삭제했습니다 — E2E 자동 삭제 · 감사 로그에 기록')).toBeVisible();
+    await expect(page.locator('#sys-pick option[value="E2EAUTO"]')).toHaveCount(0);
+    await expect(page.locator('#resv-list .badge')).toHaveText(['E2EAUTO']);
+    const ev = (await auditEvents(adm)).find((x) => x.act === '시스템 자동 영구 삭제');
+    expect(ev, '자동 영구 삭제 감사').toBeDefined();
+    expect(ev!.actor).toEqual({ id: null, name: null }); // 한 사람 = ‘시스템’(사람 계정 없음)
+    expect(ev!.why).toContain('삭제(30일 보관) 기간 만료');
   });
 });

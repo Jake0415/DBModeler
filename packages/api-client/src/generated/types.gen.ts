@@ -6754,6 +6754,22 @@ export type PurgeStaleConflict = {
     requestId?: string;
 };
 
+export type ReservedSystemCode = {
+    code: string;
+    /**
+     * 영구 삭제한 시스템 이름
+     */
+    name: string;
+    purgedAt: string;
+};
+
+export type ReservedSystemCodeList = {
+    /**
+     * 코드 순. 비면 화면은 줄을 숨긴다(BH-settings-150)
+     */
+    items: Array<ReservedSystemCode>;
+};
+
 export type RestorePlanChangedError = {
     code: 'RESTORE_PLAN_CHANGED';
     /**
@@ -7495,6 +7511,76 @@ export type System = {
     schema: string;
 };
 
+export type SystemAdmin = {
+    areas: SystemAreaSummary;
+    /**
+     * 삭제(30일 보관)한 시각 — deleted일 때만
+     */
+    deletedAt: string | null;
+    /**
+     * 삭제한 사람 이름 — deleted일 때만(계정이 지워졌으면 id)
+     */
+    deletedByName: string | null;
+    /**
+     * 자동 영구 삭제 예정일(KST 날짜) — deleted일 때만. 이 날이 지나면 되살릴 수 없다
+     */
+    purgeAt: string | null;
+    state: SystemState;
+    system: System;
+};
+
+export type SystemAdminList = {
+    /**
+     * 모든 시스템(사용 중지 · 삭제됨 포함) — 이름(한국어 순) → 코드
+     */
+    items: Array<SystemAdmin>;
+};
+
+export type SystemAreaSummary = {
+    /**
+     * 사용 중인 업무 영역 이름(사용 중지 · 삭제 아닌 것 — 이름 순). 하나라도 있으면 정리할 수 없다
+     */
+    live: Array<string>;
+    /**
+     * 업무 영역 수(사용 중지 · 삭제 보관 포함). 0이면 삭제(30일 보관), 아니면 사용 중지
+     */
+    total: number;
+};
+
+export type SystemColumn = {
+    /**
+     * 컬럼명
+     */
+    name: string;
+    /**
+     * 필수
+     */
+    req: boolean;
+    /**
+     * 표준 용어
+     */
+    term: string;
+    type: string;
+};
+
+export type SystemColumns = {
+    /**
+     * 코드성 테이블(_R)은 등록 컬럼만
+     */
+    codeTableRegOnly: boolean;
+    cols: Array<SystemColumn>;
+    /**
+     * 논리 모델에는 표시하지 않음
+     */
+    hideInLogical: boolean;
+    rev: number;
+};
+
+export type SystemColumnsUpdate = {
+    codeTableRegOnly?: boolean;
+    hideInLogical?: boolean;
+};
+
 export type SystemCreate = {
     code: string;
     dbms: Dbms;
@@ -7509,6 +7595,40 @@ export type SystemPage = {
     items: Array<System>;
     nextCursor: string | null;
 };
+
+export type SystemPurgeExpired = {
+    /**
+     * 이번에 자동 영구 삭제한 시스템(없으면 빈 목록) — 설정 권한 · 조회 범위 안인 호출자에게만 싣는다
+     */
+    purged: Array<SystemPurged>;
+};
+
+export type SystemPurgeRequest = {
+    /**
+     * ‘되돌릴 수 없다는 것을 확인했습니다’ 체크(두 번째 확인) — true가 아니면 400 field confirm
+     */
+    confirm: true;
+};
+
+export type SystemPurged = {
+    code: string;
+    name: string;
+    refs: {
+        /**
+         * 정리한 사업 대상 시스템(사업 수)
+         */
+        projects: number;
+        /**
+         * 정리한 담당 배정(계정 수)
+         */
+        users: number;
+    };
+};
+
+/**
+ * active 사용 중 · off 사용 중지(상단 시스템 목록에서 빠짐) · deleted 삭제(30일 보관 — 되살리기 · 영구 삭제)
+ */
+export type SystemState = 'active' | 'off' | 'deleted';
 
 export type SystemTypeMap = {
     dbms: Dbms;
@@ -17858,6 +17978,238 @@ export type SearchGlobalResponses = {
 
 export type SearchGlobalResponse = SearchGlobalResponses[keyof SearchGlobalResponses];
 
+export type SystemLifeListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system-admin/systems';
+};
+
+export type SystemLifeListErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type SystemLifeListError = SystemLifeListErrors[keyof SystemLifeListErrors];
+
+export type SystemLifeListResponses = {
+    /**
+     * 모든 시스템(상태 · 영역 요약)
+     */
+    200: SystemAdminList;
+};
+
+export type SystemLifeListResponse = SystemLifeListResponses[keyof SystemLifeListResponses];
+
+export type SystemLifeListReservedCodesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system-codes/reserved';
+};
+
+export type SystemLifeListReservedCodesErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type SystemLifeListReservedCodesError = SystemLifeListReservedCodesErrors[keyof SystemLifeListReservedCodesErrors];
+
+export type SystemLifeListReservedCodesResponses = {
+    /**
+     * 예약된 코드
+     */
+    200: ReservedSystemCodeList;
+};
+
+export type SystemLifeListReservedCodesResponse = SystemLifeListReservedCodesResponses[keyof SystemLifeListReservedCodesResponses];
+
+export type SystemLifeReleaseCodeData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/system-codes/reserved/{code}';
+};
+
+export type SystemLifeReleaseCodeErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeReleaseCodeError = SystemLifeReleaseCodeErrors[keyof SystemLifeReleaseCodeErrors];
+
+export type SystemLifeReleaseCodeResponses = {
+    /**
+     * 예약을 풀었음
+     */
+    200: {
+        code: string;
+    };
+};
+
+export type SystemLifeReleaseCodeResponse = SystemLifeReleaseCodeResponses[keyof SystemLifeReleaseCodeResponses];
+
+export type SystemLifeGetColumnsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system-columns';
+};
+
+export type SystemLifeGetColumnsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type SystemLifeGetColumnsError = SystemLifeGetColumnsErrors[keyof SystemLifeGetColumnsErrors];
+
+export type SystemLifeGetColumnsResponses = {
+    /**
+     * 시스템 컬럼
+     */
+    200: SystemColumns;
+};
+
+export type SystemLifeGetColumnsResponse = SystemLifeGetColumnsResponses[keyof SystemLifeGetColumnsResponses];
+
+export type SystemLifeUpdateColumnsData = {
+    body: SystemColumnsUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/system-columns';
+};
+
+export type SystemLifeUpdateColumnsErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeUpdateColumnsError = SystemLifeUpdateColumnsErrors[keyof SystemLifeUpdateColumnsErrors];
+
+export type SystemLifeUpdateColumnsResponses = {
+    /**
+     * 저장함(바뀐 것이 없으면 지금 값)
+     */
+    200: SystemColumns;
+};
+
+export type SystemLifeUpdateColumnsResponse = SystemLifeUpdateColumnsResponses[keyof SystemLifeUpdateColumnsResponses];
+
 export type CatalogListSystemsData = {
     body?: never;
     path?: never;
@@ -17959,6 +18311,61 @@ export type CatalogCreateSystemResponses = {
 };
 
 export type CatalogCreateSystemResponse = CatalogCreateSystemResponses[keyof CatalogCreateSystemResponses];
+
+export type SystemLifePurgeExpiredData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/systems/purge-expired';
+};
+
+export type SystemLifePurgeExpiredErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type SystemLifePurgeExpiredError = SystemLifePurgeExpiredErrors[keyof SystemLifePurgeExpiredErrors];
+
+export type SystemLifePurgeExpiredResponses = {
+    /**
+     * 이번에 자동 영구 삭제한 시스템(설정 권한 · 조회 범위 안만 — 그 밖은 빈 목록)
+     */
+    200: SystemPurgeExpired;
+};
+
+export type SystemLifePurgeExpiredResponse = SystemLifePurgeExpiredResponses[keyof SystemLifePurgeExpiredResponses];
 
 export type CatalogGetSystemData = {
     body?: never;
@@ -18198,6 +18605,74 @@ export type AreasCreateResponses = {
 
 export type AreasCreateResponse = AreasCreateResponses[keyof AreasCreateResponses];
 
+export type SystemLifeRemoveData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/delete';
+};
+
+export type SystemLifeRemoveErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeRemoveError = SystemLifeRemoveErrors[keyof SystemLifeRemoveErrors];
+
+export type SystemLifeRemoveResponses = {
+    /**
+     * 삭제함(30일 보관)
+     */
+    200: SystemAdmin;
+};
+
+export type SystemLifeRemoveResponse = SystemLifeRemoveResponses[keyof SystemLifeRemoveResponses];
+
 export type ModelImportsUploadData = {
     body: ModelImportUpload;
     headers: {
@@ -18329,6 +18804,278 @@ export type CatalogPreviewNamingResponses = {
 };
 
 export type CatalogPreviewNamingResponse = CatalogPreviewNamingResponses[keyof CatalogPreviewNamingResponses];
+
+export type SystemLifePurgeData = {
+    body: SystemPurgeRequest;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/purge';
+};
+
+export type SystemLifePurgeErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifePurgeError = SystemLifePurgeErrors[keyof SystemLifePurgeErrors];
+
+export type SystemLifePurgeResponses = {
+    /**
+     * 영구 삭제함
+     */
+    200: SystemPurged;
+};
+
+export type SystemLifePurgeResponse = SystemLifePurgeResponses[keyof SystemLifePurgeResponses];
+
+export type SystemLifeRestoreData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/restore';
+};
+
+export type SystemLifeRestoreErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeRestoreError = SystemLifeRestoreErrors[keyof SystemLifeRestoreErrors];
+
+export type SystemLifeRestoreResponses = {
+    /**
+     * 되살림
+     */
+    200: SystemAdmin;
+};
+
+export type SystemLifeRestoreResponse = SystemLifeRestoreResponses[keyof SystemLifeRestoreResponses];
+
+export type SystemLifeResumeData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/resume';
+};
+
+export type SystemLifeResumeErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeResumeError = SystemLifeResumeErrors[keyof SystemLifeResumeErrors];
+
+export type SystemLifeResumeResponses = {
+    /**
+     * 다시 사용함
+     */
+    200: SystemAdmin;
+};
+
+export type SystemLifeResumeResponse = SystemLifeResumeResponses[keyof SystemLifeResumeResponses];
+
+export type SystemLifeStopData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/stop';
+};
+
+export type SystemLifeStopErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeStopError = SystemLifeStopErrors[keyof SystemLifeStopErrors];
+
+export type SystemLifeStopResponses = {
+    /**
+     * 사용 중지함
+     */
+    200: SystemAdmin;
+};
+
+export type SystemLifeStopResponse = SystemLifeStopResponses[keyof SystemLifeStopResponses];
 
 export type TypesGetSystemMapData = {
     body?: never;

@@ -3,6 +3,7 @@ import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
 import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CANDIDATES_SCHEMAS } from '../candidates/candidates-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
+import { SYSTEM_LIFE_SCHEMAS } from '../catalog/system-life-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.js';
@@ -277,6 +278,8 @@ export const SCHEMAS = {
   // ---- 공표 차수 · 영구 삭제 · 연관 재진단(T-P3-202b) — 계약 조각 dict-publish.openapi.json 그대로(x-adds-to 칸은 가리킨 조각 사본에 옮김)
   ...DICT_PUBLISH_SCHEMAS,
   ...CATALOG_SCHEMAS,
+  // ---- 시스템 정리 · 삭제 보관 · 코드 예약 · 시스템 컬럼(T-P4-105b · F-1428) — System은 그대로 두고 SystemAdmin이 감싼다
+  ...SYSTEM_LIFE_SCHEMAS,
   // T-P4-102 — org 조각 PendingAdminRequest(x-adds-to catalog System): 모델 확정 최종 승인 끄기가 확인 대기로 간 요청
   System: { ...CATALOG_SCHEMAS.System, properties: { ...CATALOG_SCHEMAS.System.properties, adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' } } },
   // ---- 결재(T-P2-202) — 계약 조각 approvals.openapi.json 그대로(DictKind는 dict 조각 것)

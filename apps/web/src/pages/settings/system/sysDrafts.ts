@@ -5,6 +5,7 @@
  * - 저장 성공(settle): 응답의 저장값 === 지금 마지막 입력일 때만 지운다. 다르면 마지막 입력을 남기고 기준값을 저장값으로
  * - 저장 실패(fail): 초안을 그대로 둔다(요청 중 표시만 푼다)
  * - 저장 성공으로 초안이 0이 되면 onDrained 구독자에게 알린다 — 설정 페이지가 열린 버리기 확인 창을 닫고 대기 중 이동을 이어 간다
+ * - 시스템 컬럼(공통 설정)도 같은 규칙 — 요청 중(submitCols ~ settleCols · failCols)에는 되돌려도 마지막 입력을 남기고 응답 값과 비교해 정리한다(TP4105b-R202)
  * 화면 전환(탭 · 시스템 바꿈)과 무관하게 동작한다 — 편집 폼이 닫혀도 저장 응답은 여기로 온다.
  */
 import type { System } from '@neodb/api-client';
@@ -12,6 +13,9 @@ import type { NamingTemplate } from '@neodb/domain';
 import { namingChanges } from './sysRules';
 
 export type SysVal = { nm: NamingTemplate; fin: boolean };
+/** 시스템 컬럼 두 체크(모든 시스템 공통 — BH-settings-050). 시스템 초안과 같은 떠나기 확인 · 탭 표시에 센다(TP4105b-04) */
+export type ColVal = { hideInLogical: boolean; codeTableRegOnly: boolean };
+const sameCols = (a: ColVal, b: ColVal) => a.hideInLogical === b.hideInLogical && a.codeTableRegOnly === b.codeTableRegOnly;
 type Entry = { last: SysVal; inFlight: SysVal | null; base: SysVal };
 
 export const valOf = (s: System): SysVal => ({ nm: s.naming, fin: s.finalModel });
@@ -22,10 +26,61 @@ export class SysDrafts {
   private readonly subs = new Set<() => void>();
   private readonly drainSubs = new Set<() => void>();
   private readonly finSubs = new Set<(code: string, fin: boolean) => void>();
+  private colsLast: ColVal | null = null;
+  private colsInFlight = false;
 
   /** 남은 초안 수 — 떠나기 확인(차단기 · beforeunload)은 이것 하나로 */
   get size(): number {
-    return this.m.size;
+    return this.m.size + (this.colsLast ? 1 : 0);
+  }
+  /** 시스템 컬럼의 마지막 입력(없으면 null) — 폼을 다시 열 때 이어 받는다 */
+  get cols(): ColVal | null {
+    return this.colsLast;
+  }
+  /** 시스템 컬럼 저장 요청 중인지 — 요청 중에는 입력이 서버 값과 같아져도 초안을 지우지 않는다(TP4105b-R202) */
+  get colsSaving(): boolean {
+    return this.colsInFlight;
+  }
+  /**
+   * 시스템 컬럼 입력이 바뀜 — base = 지금 서버 값. 요청 중이 아니고 같아지면(되돌림) 초안을 지운다.
+   * 요청 중이면 같아져도 마지막 입력으로 남긴다 — 응답이 오면 settleCols가 응답 값과 비교해 정리한다(TP4105b-R202)
+   */
+  editCols(base: ColVal, last: ColVal): void {
+    if (!this.colsInFlight && sameCols(base, last)) {
+      this.revertCols();
+      return;
+    }
+    if (this.colsLast && sameCols(this.colsLast, last)) return;
+    this.colsLast = last;
+    this.emit();
+  }
+  /** 되돌리기 버튼은 진행 중인 저장과 무관하게 편집값을 버린다. */
+  revertCols(): void {
+    if (!this.colsLast) return;
+    this.colsLast = null;
+    this.emit();
+  }
+  /** 모든 시스템이 같은 컬럼을 저장하므로 응답 전까지 다음 요청을 막는다. */
+  submitCols(sent: ColVal): boolean {
+    if (this.colsInFlight) return false;
+    this.colsInFlight = true;
+    this.colsLast ??= sent;
+    this.emit();
+    return true;
+  }
+  /** 시스템 컬럼 저장 성공 — 요청 중 표시를 풀고, 저장값이 마지막 입력과 같을 때만 지운다. 초안이 0이 되면 onDrained */
+  settleCols(saved: ColVal): void {
+    this.colsInFlight = false;
+    const savedLast = this.colsLast !== null && sameCols(this.colsLast, saved);
+    if (savedLast) this.colsLast = null;
+    this.emit();
+    if (savedLast && !this.size) for (const f of [...this.drainSubs]) f();
+  }
+  /** 시스템 컬럼 저장 실패 — 초안은 그대로(요청 중 표시만 푼다). 마지막 입력이 서버 값(base)과 같으면 그때 지운다 */
+  failCols(base: ColVal | null): void {
+    this.colsInFlight = false;
+    if (base && this.colsLast && sameCols(base, this.colsLast)) this.colsLast = null;
+    this.emit();
   }
   /** 그 시스템의 마지막 입력 — 폼을 다시 열 때 이어 받는다 */
   get(code: string): SysVal | undefined {
@@ -81,7 +136,7 @@ export class SysDrafts {
     }
     this.m.delete(saved.code);
     this.emit();
-    if (!this.m.size) for (const f of [...this.drainSubs]) f();
+    if (!this.size) for (const f of [...this.drainSubs]) f();
   }
   /** 저장 실패 — 초안은 그대로(요청 중 표시만 푼다) */
   fail(code: string): void {
@@ -103,7 +158,7 @@ export class SysDrafts {
     for (const f of [...this.finSubs]) f(code, to);
     if (!drop) return;
     this.emit();
-    if (!this.m.size) for (const f of [...this.drainSubs]) f();
+    if (!this.size) for (const f of [...this.drainSubs]) f();
   }
   /** dropFin으로 마지막 입력의 fin이 바뀌면 알림 — 그 시스템의 열린 폼(새로 마운트된 폼 포함)이 체크를 맞춘다 */
   onFin(f: (code: string, fin: boolean) => void): () => void {
@@ -114,8 +169,9 @@ export class SysDrafts {
   }
   /** 버리고 이동 */
   clear(): void {
-    if (!this.m.size) return;
+    if (!this.size) return;
     this.m.clear();
+    this.colsLast = null;
     this.emit();
   }
 }
