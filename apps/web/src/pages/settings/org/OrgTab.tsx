@@ -22,6 +22,8 @@ import { canNow } from '../../../session/access';
 import { authRedirect } from '../../../session/authRedirect';
 import { failureSentence } from '../../../session/failure';
 import { safeReturnTo } from '../../../session/returnTo';
+import { exitState } from '../../../session/sessionExit';
+import { checkUser, staleUserText, USER_UNKNOWN } from '../../../session/userCheck';
 import { inertOutside, trapTab } from '../../../shell/modal';
 import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
@@ -275,6 +277,8 @@ export function OrgTab({
   const [asking, setAsking] = useState<null | { kind: 'plain' } | { kind: 'loose'; what: string; keys: Array<'finalDict' | 'selfAppr'> }>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [pop, setPop] = useState(false);
+  /** 저장 전 사용자 확인 중(BH-settings-038) */
+  const [checking, setChecking] = useState(false);
   const diffRef = useRef<HTMLButtonElement>(null);
   /** 저장 중 · 409 뒤 최신 정책을 받는 중 · 받지 못함 — 끝날 때까지 편집 · 되돌리기 · 저장을 잠근다(TP2205-R1-01 · R2-01) */
   const busy = sync?.phase === 'saving';
@@ -318,7 +322,8 @@ export function OrgTab({
   }, []);
   const toLogin = (r: { status: number; error: Parameters<typeof authRedirect>[1] }) => {
     const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search + loc.hash));
-    void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
+    // 세션 종료 표지(exitState) — 저장하지 않은 변경 확인(useBlocker)에 막히지 않고 로그인으로 간다(TP109-14 · BH-settings-038)
+    void nav(to ? to.to : '/login', { replace: true, state: exitState((to?.state as object | null) ?? null) });
   };
   /** 409 뒤 — 캐시가 아니라 서버의 최신 판을 직접 받는다. 받지 못하면 잠근 채 [다시 시도](TP2205-R2-01) */
   const resync = async (base: ApprovalPolicy, mine: OrgDraft | null) => {
@@ -483,7 +488,7 @@ export function OrgTab({
   };
   /** [저장] · Ctrl+S — 느슨해지는 변경이면 확인 요청 사유 창, 그 밖 결재 정책 변경은 저장 사유 창, 기관 정보만이면 바로 */
   const start = () => {
-    if (locked || asking) return;
+    if (locked || asking || checking) return;
     if (!n) return toast('바뀐 설정이 없습니다', 'info');
     if (iCur && infoN && (!iCur.name.trim() || !iCur.dictName.trim())) return toast('저장하지 않았습니다 — 기관명 · 기관 사전 이름을 입력하세요', 'danger');
     if (mBase && mCur && mailN) {
@@ -493,6 +498,19 @@ export function OrgTab({
         return toast(`저장하지 않았습니다 — ${plan.text}`, 'danger');
       }
     }
+    void startChecked();
+  };
+  /**
+   * 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 보내지 않는다 — 안내 + [새로고침], 입력은 그대로(BH-settings-038 · 목업 liveRoleChanged → staleRoleToast).
+   * 서버의 행위자 거절(409)은 그대로 — 화면이 저장 전에 먼저 알아차린다. 확인 중에는 저장 바를 잠근다(두 번 누름 방지)
+   */
+  const startChecked = async () => {
+    setChecking(true);
+    const who = await checkUser(api, me);
+    setChecking(false);
+    if (who.kind === 'session') return toLogin(who);
+    if (who.kind === 'other') return toast(staleUserText(who.now), 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+    if (who.kind === 'unknown') return toast(USER_UNKNOWN, 'danger');
     if (!orgDirtyN(p, draft)) return void save(null);
     const l = looseOf(p, cur);
     if (!l.keys.length) return setAsking({ kind: 'plain' });

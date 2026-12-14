@@ -253,7 +253,7 @@ describe('규칙 — 확인 대기 · 사업 · 영향 띠 · 문구', () => {
 
 describe('목록 — 확인 대기 배지 · 칩', () => {
   it('[BH-settings-081][BH-settings-083] 확인 대기 역할이 있는 사람에 ‘확인 대기’ 배지, 칩으로 거름', async () => {
-    open('/settings');
+    open('/settings#users');
     await waitFor(() => expect(listed()).toHaveLength(4));
     const badge = $('#u-rows tr[data-u="twait"] .badge.b-warning');
     expect(badge?.textContent).toBe('확인 대기');
@@ -266,7 +266,7 @@ describe('목록 — 확인 대기 배지 · 칩', () => {
   });
 
   it('[BH-settings-110][BH-settings-083] 담당 넓히기(role_widen) 대기도 — 대기 역할(pendingRoles)이 비어도 서버 대기 요청으로 배지 · ‘확인 대기’ 칩에 잡힘', async () => {
-    open('/settings', 'tadm', (x) => {
+    open('/settings#users', 'tadm', (x) => {
       x.users[1] = { ...x.users[1]!, roles: ['da'], pendingRoles: [] } as UserItem;
       x.requests = [REQ({ id: 'w1', kind: 'role_widen', title: '담당 넓히기 — 시험 모델러(외주): HR', target: 'tmod', before: { roles: ['da'], systems: ['ERP'], areas: [] }, after: { roles: ['da'], systems: ['ERP', 'HR'], areas: [] } })];
     });
@@ -276,7 +276,7 @@ describe('목록 — 확인 대기 배지 · 칩', () => {
   });
 
   it('[BH-settings-110][TP4104-04] 다른 Admin — 대기 요청 API가 행을 숨기고 대기 역할도 비어도 목록의 확인 대기 여부(pendingWait)로 배지 · 칩', async () => {
-    open('/settings', 'tadm', (x) => {
+    open('/settings#users', 'tadm', (x) => {
       x.users[1] = { ...x.users[1]!, roles: ['da'], pendingRoles: [], pendingWait: true } as UserItem;
       x.requests = [];
     });
@@ -288,7 +288,7 @@ describe('목록 — 확인 대기 배지 · 칩', () => {
 
 describe('등록 · 양식 — 사업', () => {
   it('[BH-settings-104][N-06] 새 계정에서 사업을 고르면 기한 · 담당 · 소속이 채워지고 등록 본문에 projectId, 끝난 사업은 고를 수 없다', async () => {
-    const { f } = open('/settings');
+    const { f } = open('/settings#users');
     await waitFor(() => expect(listed()).toHaveLength(4));
     fireEvent.click(screen.getByRole('button', { name: '사용자 등록' }));
     const proj = await waitFor(() => {

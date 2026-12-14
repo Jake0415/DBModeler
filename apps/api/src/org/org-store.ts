@@ -127,6 +127,19 @@ export async function orgNotify(tx: DbTx, ctx: RulesCtx, bizKey: string, to: rea
   await writeNotifications(tx, finishNotices(ctx, [draft], bizKey, prefs));
 }
 
+/**
+ * 알릴 기관 담당자(목업 ownersActive().filter(x => x.id !== ME.id)) — 결재 정책을 확인할 수 있는 사람(권한표 admin.confirm)과 같다:
+ * 사용 중 · 기한 안 · 임시 비밀번호 아님 · 나 아님. 사람 고르기는 rules(adminConfirmersOf) 한 곳
+ */
+export const ownersToTell = (ctx: RulesCtx, meId: string): string[] =>
+  adminConfirmersOf(ctx, { kind: 'policy_loosen', status: 'wait', requester: meId, target: null }).map((u) => u.id);
+
+/** 결재 정책이 바로 바뀜(결재선 · 자기 승인 · 시스템 모델 확정 최종 승인) → 다른 기관 담당자에게 알림(BH-settings-039 · 목업 settings.html 501) */
+export async function notifyPolicyChanged(tx: DbTx, ctx: RulesCtx, meId: string, bizKey: string, changes: readonly string[]): Promise<void> {
+  if (!changes.length) return;
+  await orgNotify(tx, ctx, bizKey, ownersToTell(ctx, meId), 'sys', '결재 정책이 바뀌었습니다', changes.join(' · '), '/audit');
+}
+
 /** 화면 경로(목업 approvals.html?box=confirm&ar=…) */
 export const adminRequestHref = (no: string): string => `/approvals?box=confirm&ar=${encodeURIComponent(no)}`;
 

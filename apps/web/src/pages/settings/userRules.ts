@@ -343,8 +343,8 @@ export function systemOptions(users: readonly Pick<UserItem, 'systems'>[]): stri
   return [ALL_SYSTEMS, ...[...codes].sort()];
 }
 
-/** 시스템 이름 — 시스템 목록 API(F-198) 전이라 코드 그대로 */
-export const sysNames = (systems: readonly string[]): string => systems.join(', ');
+/** 시스템 이름(목업 app.js 247 sysNames = sysNameOf) — nameOf = 시스템 목록의 코드 → 이름(목록에 없으면 코드 그대로). 없으면 코드 그대로 */
+export const sysNames = (systems: readonly string[], nameOf: (code: string) => string = (c) => c): string => systems.map(nameOf).join(', ');
 
 /** 계정 → 권한 판정용 Actor(저장된 역할 · 담당 · 상태 · 기한) */
 export function actorOfUser(u: UserItem): Actor {
@@ -355,11 +355,11 @@ export function actorOfUser(u: UserItem): Actor {
 }
 
 /** 할 수 있는 일 — 목업 653줄: 그 계정이 할 수 있는 권한(모두에게 열린 것 빼고) + 담당 범위 꼬리 */
-export function permLines(u: UserItem, today: string): string[] {
+export function permLines(u: UserItem, today: string, nameOf?: (code: string) => string): string[] {
   const actor = actorOfUser(u);
   const ctx = rulesCtxFor(actor, today);
   const all = u.systems.includes(ALL_SYSTEMS);
-  const where = all ? '모든 시스템' : sysNames(u.systems);
+  const where = all ? '모든 시스템' : sysNames(u.systems, nameOf);
   const lines = PERMS.filter((p) => !p.roles.includes('*') && canUser(ctx, actor, p.id)).map((p) => {
     if (p.id.startsWith('appr.') && p.scope === 'sys') return `${p.n} — 사전 신청은 기관 전체 · 모델 확정은 ${where}`;
     if (p.scope === 'sys' && !(p.adminAll && u.roles.includes('admin'))) return `${p.n} — ${where}`;

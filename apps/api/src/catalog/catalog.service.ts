@@ -7,7 +7,7 @@ import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
-import { createAdminRequest, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
+import { createAdminRequest, notifyPolicyChanged, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
 import { areaWorkFields } from '../model-versions/area-work.sql.js';
 import { areaBads } from '../outputs/area-bad.js';
 import { loadLogicalTypes } from '../types/type-rows.js';
@@ -355,6 +355,9 @@ export class CatalogService {
           act: '설정 변경 — 결재선', target, why: why(`${on(cur.finalModel)} → ${on(p.finalModel!)} · 다음 신청부터 결재선이 바뀝니다 · 진행 중 문서는 신청 때 결재선 그대로`), sysCode: code,
           before: { finalModel: cur.finalModel }, after: { finalModel: p.finalModel! },
         }, '저장하');
+        // 다른 기관 담당자에게 ‘결재 정책이 바뀌었습니다’(BH-settings-039 · 목업 501 ‘결재선: … 모델 최종 승인 (이름) 켬’)
+        const { ctx } = await loadRulesCtx(tx);
+        await notifyPolicyChanged(tx, ctx, actor.id, `sys-final:${code}:${set.rev}`, [`결재선: 모델 최종 승인 ${info.name} ${p.finalModel ? '켬' : '끔'}`]);
       }
       if (loosen) {
         const { ctx, users } = await loadRulesCtx(tx);

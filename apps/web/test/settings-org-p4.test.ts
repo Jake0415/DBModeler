@@ -101,8 +101,94 @@ describe('기관 정보', () => {
     // 결재 정책은 보내지 않는다(사유 창 없음)
     expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(0);
   });
+  /** 저장 직전 /auth/me — switched면 다른 사용자(tmulti), fail이면 500 */
+  const openSwitch = (mode: { switched: boolean; fail?: boolean; gone?: boolean; network?: boolean }) => {
+    const f = fakeOrg(meOf('tadm', '2026-12-07'), POLICY);
+    const base = f.responder;
+    let booted = false;
+    const responder: typeof base = async (url, init) => {
+      if (new URL(url, 'http://x').pathname.endsWith('/auth/me')) {
+        if (!booted) booted = true;
+        else if (mode.network) throw new TypeError('Failed to fetch');
+        else if (mode.gone) return { status: 401, body: { code: 'SESSION_EXPIRED', message: '로그인이 필요합니다' } };
+        else if (mode.fail) return { status: 500, body: { error: { code: 'INTERNAL', message: 'x' } } };
+        else if (mode.switched) return { status: 200, body: meOf('tmulti', '2026-12-07') };
+      }
+      return base(url, init);
+    };
+    renderApp('/settings#org', responder, '2026-12-07');
+    return f;
+  };
+  it('[BH-settings-038] 다른 탭에서 사용자가 바뀐 뒤 저장 → 안내 + [새로고침] · 보내지 않음 · 입력은 그대로(목업 staleRoleToast)', async () => {
+    const f = openSwitch({ switched: true });
+    await ready();
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText('기관명') as HTMLInputElement;
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    fireEvent.change(name, { target: { value: '다른 탭 기관' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const t = await screen.findByText(/^다른 탭에서 사용자가 바뀌었습니다\(지금 .+\) — 새로고침한 뒤 다시 처리하세요$/, { selector: '.toast *' });
+    expect(t.closest('.toast')!.querySelector('button')?.textContent).toBe('새로고침');
+    expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(0);
+    expect((screen.getByLabelText('기관명') as HTMLInputElement).value).toBe('다른 탭 기관');
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건 · 기관');
+    expect(loc()).toContain('/settings');
+  });
+  it('[BH-settings-038] 사용자 확인 실패 → ‘지금 사용자를 확인하지 못했습니다’ · 보내지 않음', async () => {
+    const f = openSwitch({ switched: false, fail: true });
+    await ready();
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText('기관명') as HTMLInputElement;
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    fireEvent.change(name, { target: { value: '다른 탭 기관' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await toastText('지금 사용자를 확인하지 못했습니다 — 잠시 뒤 다시 누르세요')).toBeTruthy();
+    expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(0);
+  });
+  const editName = async () => {
+    await ready();
+    const name = await waitFor(() => {
+      const d = screen.getByLabelText('기관명') as HTMLInputElement;
+      expect(d.value).toBe('한국데이터진흥원');
+      return d;
+    });
+    fireEvent.change(name, { target: { value: '다른 탭 기관' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  };
+  it('[BH-settings-038] 통신 실패로 사용자를 확인하지 못해도 보내지 않는다', async () => {
+    const f = openSwitch({ switched: false, network: true });
+    await editName();
+    expect(await toastText('지금 사용자를 확인하지 못했습니다 — 잠시 뒤 다시 누르세요')).toBeTruthy();
+    expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(0);
+  });
+  it('[BH-settings-038] 로그인이 끝났으면(401) 보내지 않고 로그인 화면으로', async () => {
+    const f = openSwitch({ switched: false, gone: true });
+    await editName();
+    await waitFor(() => expect(loc()).toMatch(/^\/login/));
+    expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(0);
+  });
 });
 const d0 = (i: HTMLInputElement) => i.disabled || i.readOnly;
+
+describe('해시 없이 들어올 때 여는 탭(MS-settings-1)', () => {
+  const selected = () => screen.findByRole('tab', { selected: true });
+  it('[MS-settings-1] Admin이 /settings로 들어오면 기관 탭이 열린다(목업 — 첫 탭)', async () => {
+    open(() => {}, 'tadm', '');
+    expect((await selected()).textContent).toContain('기관');
+    await ready();
+  });
+  it('[MS-settings-1] 사용자를 가리키는 주소(?user= · ?tab=users)는 사용자 · 역할 탭', async () => {
+    renderApp('/settings?user=town', fakeOrg(meOf('tadm', '2026-12-07'), POLICY).responder, '2026-12-07');
+    expect((await selected()).textContent).toContain('사용자 · 역할');
+    cleanup();
+    renderApp('/settings?tab=users', fakeOrg(meOf('tadm', '2026-12-07'), POLICY).responder, '2026-12-07');
+    expect((await selected()).textContent).toContain('사용자 · 역할');
+  });
+});
 
 describe('사업 · 외부 계정', () => {
   it('[BH-settings-006][N-03] 사업 표 — 사업 · 용역사 · 구분 · 기간 · 대상 시스템 · 계정, D-n · 끝남(칸 흐림 · 종료 버튼 없음)', async () => {

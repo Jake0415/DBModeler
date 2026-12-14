@@ -321,6 +321,28 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
       expect(JSON.stringify(a)).not.toContain(pw);
     });
 
+    it('[BH-settings-131] 비밀번호 초기화 알림 — 본인 ‘비밀번호가 초기화됐습니다’ · 결재 역할(da · owner · auditor)이면 다른 활성 기관 담당자에게 ‘결재 역할 계정 비밀번호 초기화 — 이름’(목업 settings.html 717)', async () => {
+      const N = schema.notifications;
+      const notes = async (id: string) => pg.db.select({ kind: N.kind, title: N.title, body: N.body, href: N.href }).from(N).where(eq(N.userId, id)).orderBy(N.id);
+      await mk('own.a', { roles: ['owner'], systems: ['RQMS'] });
+      await mk('own.stop', { roles: ['owner'], systems: ['RQMS'], status: 'stopped' });
+      await mk('da.reset', { roles: ['da'], name: '시험 결재자' });
+      await mk('mod.reset', { roles: ['modeler'] });
+      expect((await post('/da.reset/password-reset')).status).toBe(200);
+      expect(await notes('da.reset')).toEqual([{ kind: 'sys', title: '비밀번호가 초기화됐습니다', body: '관리자일이(가) 초기화 · 본인이 요청하지 않았다면 보안 담당에게 알리세요', href: '/mypage#security' }]);
+      expect(await notes('own.a')).toEqual([{ kind: 'sys', title: '결재 역할 계정 비밀번호 초기화 — 시험 결재자', body: '관리자일 · 본인이 첫 로그인해 바꾸기 전에는 결재 역할이 열리지 않습니다', href: '/audit' }]);
+      // 중지된 기관 담당자 · 기관 담당자가 아닌 사람(Admin 본인 · 다른 Admin)은 받지 않는다
+      for (const id of ['own.stop', 'adm1', 'adm2', 'mod.reset']) expect(await notes(id), id).toEqual([]);
+      // 결재 역할이 아닌 계정 — 본인 알림만, 기관 담당자에게는 없다
+      expect((await post('/mod.reset/password-reset')).status).toBe(200);
+      expect((await notes('mod.reset')).map((n) => n.title)).toEqual(['비밀번호가 초기화됐습니다']);
+      expect(await notes('own.a')).toHaveLength(1);
+      // 같은 계정을 다시 초기화하면 다시 알린다(업무 키가 겹쳐 건너뛰지 않음)
+      expect((await post('/da.reset/password-reset')).status).toBe(200);
+      expect(await notes('da.reset')).toHaveLength(2);
+      expect(await notes('own.a')).toHaveLength(2);
+    });
+
     it('SSO 계정 초기화는 409(sso_account) · 잠기지 않은 계정 잠금 해제는 409(not_locked) · 없는 사용자 404', async () => {
       await mk('sso.user', { auth: 'sso' });
       expect(reason(await post('/sso.user/password-reset'))).toBe('sso_account');

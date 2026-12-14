@@ -12,11 +12,10 @@ import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { ApiClient, Area, Me, System, UserItem } from '@neodb/api-client';
-import type { ApiError } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
-import { isPwChangeOnly } from '../../session/authError';
+import { checkUser, staleUserText, USER_UNKNOWN } from '../../session/userCheck';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { DropMenu } from '../../shell/DropMenu';
@@ -66,23 +65,8 @@ const safeDecode = (v: string): string | null => {
   }
 };
 
-/**
- * 다른 탭에서 사용자가 바뀌었나(같은 세션 쿠키 — 목업 liveRoleChanged app.js 1424) — 실행 직전 나를 다시 묻는다.
- * same = 같은 사용자, other = 바뀜(지금 사용자), unknown = 확인 실패 — 확인 실패를 같은 사용자로 보지 않는다(TPG6F07-01: 쓰기를 보내지 않고 다시 누르게)
- * session = 로그인이 끝남(401 · 비밀번호 변경 전용 세션) — 다시 눌러도 같으니 로그인 화면으로 보낸다(F-857)
- */
-type UserCheck = { kind: 'same' } | { kind: 'other'; now: Me } | { kind: 'unknown' } | { kind: 'session'; status: number; error: ApiError };
-async function checkUser(api: ApiClient, me: Pick<Me, 'id'>): Promise<UserCheck> {
-  try {
-    const r = await api.call('authGetMe', {});
-    if (!r.ok) return r.status === 401 || isPwChangeOnly(r.status, r.error) ? { kind: 'session', status: r.status, error: r.error } : { kind: 'unknown' };
-    return r.data.id !== me.id ? { kind: 'other', now: r.data } : { kind: 'same' };
-  } catch {
-    return { kind: 'unknown' };
-  }
-}
-/** 사용자 확인 실패(TPG6F07-01) — 창 · 입력은 그대로, 다시 누르면 다시 확인 */
-export const USER_UNKNOWN = '지금 사용자를 확인하지 못했습니다 — 잠시 뒤 다시 누르세요';
+// 다른 탭 사용자 확인(checkUser · USER_UNKNOWN · staleUserText)은 session/userCheck로 옮겼다(설정 › 기관 저장도 함께 씀 — BH-settings-038)
+export { USER_UNKNOWN };
 
 /** 창이 열려 있는 동안만 true — 닫거나 취소한 뒤 돌아온 확인 · 요청 결과는 버린다(TPG6F07-02) */
 function useAlive() {
@@ -95,8 +79,6 @@ function useAlive() {
   }, []);
   return alive;
 }
-/** 목업 staleRoleToast(app.js 1428) 문구 */
-const staleUserText = (now: Pick<Me, 'name'>) => `다른 탭에서 사용자가 바뀌었습니다(지금 ${now.name}) — 새로고침한 뒤 다시 처리하세요`;
 /** 영역 항목 실행 직전 사용자 바뀜(목업 areaActWhy 288) */
 const ROLE_CHANGED = '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요';
 

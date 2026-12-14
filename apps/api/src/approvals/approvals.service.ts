@@ -40,7 +40,7 @@ import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/mod
 import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands } from '../candidates/candidate-links.js';
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 import { isApplying, loadCommonRefs, type ApprovalCommonDto } from '../common-editions/common-editions.refs.js';
-import { createAdminRequest, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
+import { createAdminRequest, notifyPolicyChanged, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
 import { IAM_USERS_LOCK_KEY } from '../iam/users.service.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
@@ -1256,6 +1256,8 @@ export class ApprovalsService {
             before: { ver: cur.ver, finalDict: cur.finalDict, selfAppr: cur.selfAppr }, after: { ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr },
           }, '결재 정책 저장');
         }
+        // 결재선 · 자기 승인이 바로 바뀌면 다른 기관 담당자에게 알림(BH-settings-039 · 목업 501 — 운영 목표만이면 알리지 않음)
+        await notifyPolicyChanged(tx, ctx, me.id, `policy:${next}`, changes.map((c) => c.why));
       }
       let adminRequest: PendingAdminRequestDto | null = null;
       if (loosen) {
