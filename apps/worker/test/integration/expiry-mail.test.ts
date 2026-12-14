@@ -424,7 +424,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     const socks = new Set<net.Socket>();
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     const st = { messages: 0, finals: 0 };
-    const cmds: string[] = []; // 서버가 받은 명령(앞 4글자) 차례 — RCPT · DATA 경계 확인용(F-1422)
+    const cmds: string[] = []; // 서버가 받은 명령 줄 전체(CRLF 뺀) 차례 — RCPT · DATA 경계 · 주소 확인용(F-1422 · F-1436)
     const wire = { stalled: 0 }; // 쓰기를 멈춘 보내는 쪽 소켓 수(stallBody)
     const clients: net.Socket[] = [];
     const connect = net.connect;
@@ -465,9 +465,10 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
           }
           const nl = buf.indexOf('\r\n');
           if (nl < 0) return;
-          const cmd = buf.slice(0, Math.min(nl, 4)).toUpperCase();
+          const line = buf.slice(0, nl);
+          const cmd = line.slice(0, 4).toUpperCase();
           buf = buf.slice(nl + 2);
-          cmds.push(cmd);
+          cmds.push(line);
           if (cmd === 'EHLO') say('250-fake.neodb.test\r\n250 8BITMIME');
           else if (cmd === 'DATA') {
             if (o.stallBody) { clients.forEach(stall); wire.stalled = clients.length; }
@@ -495,6 +496,8 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
     return Number((await one<{ id: string }>(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ($1, 'test', 'tda', 'tda@neodb.test', '테스트') returning id`, [key])).id);
   };
+  /** 그 메일 받는 계정(to_user)의 지금 주소(iam.users.mail) — 보내기 직전 다시 읽어 쓰는 주소(mail-send recheckMailTarget) */
+  const toAddr = async (id: number) => (await one<{ mail: string }>('select lower(trim(u.mail)) as mail from notify.mails m join iam.users u on u.id = m.to_user where m.id = $1', [id])).mail;
   const mailRow = (id: number) => one<{ status: string; attempts: number; last_error: string | null; failed_at: Date | null; sent_at: Date | null; next_at: Date }>('select status, attempts, last_error, failed_at, sent_at, next_at from notify.mails where id = $1', [id]);
 
   it('[N-07] DATA 끝 표시를 보낸 뒤 최종 250이 기한(기본 5초)을 넘겨 6초에 오면 다시 보내지 않는다 — 수락 미확인(unconfirmed)으로 실패 목록(TP4303-R06 · D-148 ⑤)', async () => {
@@ -578,8 +581,10 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
       expect(r).toEqual({ sent: 0, retried: 1, failed: 0 });
       expect(smtp.st.messages).toBe(0);
       // D-151 ②·③ 경계: 서버는 RCPT TO까지 받았고(무응답) DATA는 받지 않았다(F-1422)
-      expect(smtp.cmds).toContain('RCPT');
-      expect(smtp.cmds).not.toContain('DATA');
+      // 명령 줄 전체로 본다(F-1436) — 받는 주소가 틀린 RCPT 명령 · 앞 네 글자만 같은 명령은 통과하지 않는다
+      expect(smtp.cmds.filter((c) => /^RCPT /i.test(c)), 'RCPT TO 줄').toEqual([`RCPT TO:<${await toAddr(id)}>`]);
+      expect(smtp.cmds.filter((c) => /^DATA$/i.test(c.trim())), 'DATA 받지 않음').toEqual([]);
+      expect(smtp.cmds.map((c) => c.slice(0, 4).toUpperCase()), '받은 명령 차례').toEqual(['EHLO', 'MAIL', 'RCPT']);
       const row = await mailRow(id);
       expect(row).toMatchObject({ status: 'queued', attempts: 1, failed_at: null, sent_at: null });
       expect(row.last_error).toMatch(/종료 기한.*\(deadline\)/);

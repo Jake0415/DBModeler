@@ -224,7 +224,7 @@ const smtpWire = async (o: { stallBody?: boolean; final?: string; greet?: boolea
     return s;
   }) as typeof net.connect);
   const st = { messages: 0, stalled: 0 };
-  /** 서버가 받은 명령(앞 4글자) 차례 — RCPT · DATA 경계 확인용(F-1422) */
+  /** 서버가 받은 명령 줄 전체(CRLF 뺀) 차례 — RCPT · DATA 경계 · 주소 확인용(F-1422 · F-1436) */
   const cmds: string[] = [];
   const socks = new Set<net.Socket>();
   const srv = net.createServer((s) => {
@@ -248,9 +248,10 @@ const smtpWire = async (o: { stallBody?: boolean; final?: string; greet?: boolea
         }
         const nl = buf.indexOf('\r\n');
         if (nl < 0) return;
-        const cmd = buf.slice(0, Math.min(nl, 4)).toUpperCase();
+        const line = buf.slice(0, nl);
+        const cmd = line.slice(0, 4).toUpperCase();
         buf = buf.slice(nl + 2);
-        cmds.push(cmd);
+        cmds.push(line);
         if (cmd === 'EHLO') say('250-fake.neodb.test\r\n250 8BITMIME');
         else if (cmd === 'DATA') {
           if (o.stallBody) {
@@ -322,8 +323,11 @@ describe('[TP4303-R10] [TP4303-R11] 수락 미확인은 서버가 DATA를 받아
       await expect(p).rejects.not.toBeInstanceOf(MailUnconfirmedError);
       expect(w.st.messages).toBe(0);
       // D-151 ②·③ 경계: 서버는 RCPT TO까지 받았고(무응답) DATA는 받지 않았다 — 354 전 단계에서 기한이 지났다(F-1422)
-      expect(w.cmds).toContain('RCPT');
-      expect(w.cmds).not.toContain('DATA');
+      // 명령 줄 전체로 본다(F-1436) — 보낸 주소 · 받는 주소가 틀린 RCPT 명령 · 앞 네 글자만 같은 명령은 통과하지 않는다
+      expect(w.cmds.filter((c) => /^MAIL /i.test(c)), 'MAIL FROM 줄').toEqual([expect.stringMatching(/^MAIL FROM:<neodb@example\.org>(?: .*)?$/)]);
+      expect(w.cmds.filter((c) => /^RCPT /i.test(c)), 'RCPT TO 줄').toEqual(['RCPT TO:<tda@example.org>']);
+      expect(w.cmds.filter((c) => /^DATA$/i.test(c.trim())), 'DATA 받지 않음').toEqual([]);
+      expect(w.cmds.map((c) => c.slice(0, 4).toUpperCase()), '받은 명령 차례').toEqual(['EHLO', 'MAIL', 'RCPT']);
     } finally {
       w.transport.close?.();
       await w.close();

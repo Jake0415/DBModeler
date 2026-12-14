@@ -7,6 +7,7 @@
 //   받는 사람 · 제목(요청 번호 · 문서 번호) · since로 좁힌다(e2e/fixtures/mailpit.ts).
 // - 시험 전용 Admin(t307adm)은 등록 API로 만든다(높은 역할 → 기관 담당자 town이 확인 API로 적용). 파일 시작 · 끝에 DB를 시드 TEMPLATE으로(resetScenarioBeforeAll).
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
@@ -30,11 +31,17 @@ resetScenarioBeforeAll();
 let admin: APIRequestContext;
 let BASE = '';
 test.beforeAll('준비 — worker · tadm API · 메일 켜기', async ({ baseURL }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   BASE = baseURL!;
   worker = await startImportWorker();
   admin = await apiLoginAs(BASE, 'tadm');
   await mailToMailpit(admin);
+  // F-1438: 메일 길(worker 깨우기 채널 · pg-boss · SMTP)이 준비됐는지 — 테스트 발송(받는 사람 = tadm, 업무 상태를 바꾸지 않음)이
+  // Mailpit에 닿을 때까지 기다린다(worker 시작 직후 깨우기를 놓치면 1분 cron 안전망으로 밀려 첫 메일 시험의 30초를 넘긴다).
+  const warmSince = new Date(Date.now() - 2_000);
+  const t = await admin.post('/api/v1/org/mail/test', { headers: { 'idempotency-key': randomUUID() } });
+  expect(t.status(), `테스트 발송 ${await t.text()}`).toBe(202);
+  await waitForMail({ to: seedMail('tadm'), since: warmSince }, { timeoutMs: 90_000 });
 });
 test.afterAll(async () => {
   await admin?.dispose();
@@ -88,16 +95,22 @@ async function eventMails(docId: string, seen: MailSeen, want: ReadonlyArray<rea
     await sleep(500);
     got = await mine();
   }
-  // 안정 구간 — 마지막 조회 뒤 3초 동안 새 도착이 없음을 확인해야 통과. 확인하지 못한 채 제한 시간(15초)에 닿으면 실패(TP4307-R202)
-  const settle = Date.now() + 15_000;
+  // 안정 구간 — 마지막 조회 뒤 3초 동안 새 도착이 없음을 확인해야 통과. 확인하지 못한 채 제한 시간(15초)에 닿으면 실패(TP4307-R202).
+  // 확인한 조회가 끝난 시각까지 제한 안이어야 한다 — 조회가 늦게 끝나 15초를 넘기면 그 확인은 세지 않는다(F-1437)
+  const SETTLE_MS = 15_000;
+  const settleFrom = Date.now();
   let stable = false;
-  while (!stable && Date.now() < settle) {
+  let stableAt = -1;
+  while (!stable && Date.now() - settleFrom < SETTLE_MS) {
     await sleep(3_000);
     const again = await mine();
-    stable = again.length === got.length && again.every((m) => got.some((g) => g.id === m.id));
+    const doneAt = Date.now() - settleFrom;
+    stable = doneAt <= SETTLE_MS && again.length === got.length && again.every((m) => got.some((g) => g.id === m.id));
+    if (stable) stableAt = doneAt;
     got = again;
   }
   expect(stable, `${what} 뒤 메일이 15초 안에 멈추지 않음(3초 동안 새 도착 없음을 확인하지 못함)`).toBe(true);
+  expect(stableAt, `${what} 안정 구간을 확인한 조회가 끝난 시각(ms) ≤ 15초`).toBeLessThanOrEqual(SETTLE_MS);
   expect(mailPairs(got), `${what} 뒤 메일(받는 사람 | 제목) 전체`).toEqual(expected);
   for (const m of got) seen.ids.add(m.id);
   return got;

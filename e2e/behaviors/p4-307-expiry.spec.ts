@@ -11,7 +11,7 @@
 //   화면의 기한 만료 잠금 안내(모델 편집기 lockNow('expired'))는 이 시험에서 보이지 않는다 — 화면은 SSE bye로 로그인 화면으로 가므로 편집기에 머물지 않는다.
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Page, type Route } from '@playwright/test';
 import { EXPIRY_JOBS } from '../../packages/domain/src/expiry';
 import { test } from '../fixtures/account-auth';
 import { startFixedCollab } from '../fixtures/area-admin-data';
@@ -91,6 +91,11 @@ test('사용 기한이 지난 뒤 만료 작업 실행 — 감사 ‘사용 기�
   await expect(page.locator('#btn-user')).toHaveAttribute('aria-label', /시험 기한 만료 예정/);
   // 화면의 첫 요청이 다 끝난 뒤 기한을 바꾼다 — 기한이 지난 뒤 화면이 보낸 요청은 api의 상태 기반 회수(작업과 별개)를 일으킨다
   await page.waitForLoadState('networkidle');
+  // F-1433: 기한을 바꾼 뒤 만료 작업 감사가 생길 때까지 화면이 새로 보내는 API 요청(목록 · 알림 · SSE 다시 연결 등)을 붙잡아 둔다 —
+  // 그 사이 요청이 api의 상태 기반 회수를 일으키면 끊김이 작업 때문인지 가릴 수 없다. 이미 열린 SSE 연결은 그대로(붙잡지 않음).
+  const held: Route[] = [];
+  const hold = (r: Route) => void held.push(r);
+  await page.route('**/api/v1/**', hold);
 
   // 2) 사용 기한을 어제(KST)로 — 그 행 한 줄. 작업 전에는 처리 표시가 없다
   expect((await auditItems(admin, USER)).filter((x) => x.act === '사용 기한 만료'), '작업 전 감사 없음').toHaveLength(0);
@@ -110,6 +115,9 @@ test('사용 기한이 지난 뒤 만료 작업 실행 — 감사 ‘사용 기�
   );
   expect(String(audit[0].target)).toContain(`(${USER})`);
   expect(audit[0].why).toBe(`사용 기한 ${until} 지남 — 세션 회수`);
+  // 붙잡아 둔 화면 요청을 놓아 준다(작업이 이미 세션을 지웠다 — 이후 요청은 401)
+  await page.unroute('**/api/v1/**', hold);
+  for (const r of held.splice(0)) await r.continue().catch(() => undefined);
 
   // 4) 열린 세션 끊김 — API 401 · SSE bye SESSION_REVOKED 뒤 스트림 끝 · 공동 편집 연결 닫힘(이유) · 화면은 로그인 화면으로
   await eventually(async () => (await s.ctx.get('/api/v1/auth/me')).status(), (st) => st === 401, '열린 API 세션이 끊기지 않았다', 15_000);

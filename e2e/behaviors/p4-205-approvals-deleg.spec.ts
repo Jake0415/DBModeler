@@ -15,9 +15,15 @@ import { stopCollab } from '../scenarios/collab-server';
 import { collabEnvProblem, startFixedCollab } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 1000 } });
-test.describe.configure({ mode: 'serial', timeout: 180_000 });
+// 시험마다 자기 문서 · 위임을 스스로 준비한다(F-1440 — 직렬 모드 · 시험 사이 공유 자료 없음: 앞 시험이 실패해도 뒤 시험이 따로 판정된다)
+test.describe.configure({ timeout: 180_000 });
 
 resetScenarioBeforeAll();
+// 시드에는 시스템이 없다 — tda · tmod의 담당 시스템(ERP)을 API로 만든다(파일 준비 — DB 복원 뒤. 이미 있으면 그대로)
+test.beforeAll('준비 — 담당 시스템 ERP', async ({ baseURL }) => {
+  const adm = await api(baseURL!, 'tadm');
+  if ((await adm.get('/api/v1/systems/ERP')).status() !== 200) await makeSystem(baseURL!, 'ERP', '통합ERP');
+});
 
 const RUN = randomUUID().slice(0, 6).toUpperCase();
 const actor = (id: string) => ({ 'X-NeoDB-Actor': id });
@@ -95,23 +101,42 @@ async function histRows(p: Page): Promise<string[][]> {
   return rows.evaluateAll((trs) => trs.map((tr) => [...tr.children].slice(1, 3).map((td) => (td.textContent ?? '').trim())));
 }
 
-const S = { x: '', y: '', z: '', delegId: '', delegRev: 0 };
+/** 이 시험이 쓸 ERP 모델 문서(DA 단계 — 원 담당자 tda 차례). 확정 신청은 collab에서 제출 사본을 받는다 — 신청하는 동안만 고정 collab을 띄운다 */
+async function erpDocs(baseURL: string, names: string[]): Promise<string[]> {
+  const envProblem = collabEnvProblem();
+  expect(envProblem, envProblem ?? '').toBeNull();
+  const collab = await startFixedCollab();
+  try {
+    const out: string[] = [];
+    for (const n of names) out.push(await erpModelDoc(baseURL, `${n} ${RUN}`));
+    return out;
+  } finally {
+    await stopCollab(collab);
+  }
+}
+type Deleg = { id: string; rev: number; to: string; state: string };
+/** tda → tda2 위임(오늘 하루)이 켜져 있게 — 이미 켜져 있으면 그대로, 없으면 API로 만든다. 반환 = 지금 위임 */
+async function ensureDeleg(baseURL: string): Promise<Deleg> {
+  const da = await api(baseURL, 'tda');
+  const cur = (await ok<{ current: Deleg | null }>(await da.get('/api/v1/me/delegation'), '위임 상태')).current;
+  if (cur && cur.to === 'tda2' && cur.state === 'active') return cur;
+  const set = await ok<{ current: Deleg | null }>(await da.put('/api/v1/me/delegation', { headers: actor('tda'), data: { to: 'tda2', from: todayKst(), until: todayKst() } }), '위임');
+  expect(set.current).toMatchObject({ to: 'tda2', state: 'active' });
+  return set.current!;
+}
+/** tda의 위임이 있으면 끝낸다(위임 전 상태에서 시작하는 시험의 준비) */
+async function endDeleg(baseURL: string): Promise<void> {
+  const da = await api(baseURL, 'tda');
+  const cur = (await ok<{ current: Deleg | null }>(await da.get('/api/v1/me/delegation'), '위임 상태')).current;
+  if (cur) await ok(await da.post(`/api/v1/me/delegation/end?delegationId=${encodeURIComponent(cur.id)}`, { headers: { ...actor('tda'), 'If-Match': String(cur.rev) } }), '앞 위임 끝내기');
+}
 
 test.describe('결재함 대리 · 감리(T-P4-205)', () => {
   test('[BH-approvals-033][BH-approvals-001][R-08] 위임 기간 중 원 담당자 차례 문서가 대리인 대기함에 뜨고, 대리인은 대기함이 기본 · 첫 문서 자동 선택 — 결재 역할 없는 사람은 내 신청', async ({ browser, baseURL }) => {
-    // 시드에는 시스템이 없다 — tda · tmod의 담당 시스템(ERP)을 API로 만든다
-    await makeSystem(baseURL!, 'ERP', '통합ERP');
-    // 확정 신청은 공동 편집 서버(collab)에서 제출 사본을 받는다 — 신청하는 동안만 띄운다(dictionary-p3cov와 같은 고정 collab)
-    const envProblem = collabEnvProblem();
-    expect(envProblem, envProblem ?? '').toBeNull();
-    const collab = await startFixedCollab();
-    try {
-      S.x = await erpModelDoc(baseURL!, `P205 대리 승인 ${RUN}`);
-      S.y = await erpModelDoc(baseURL!, `P205 대리 반려 ${RUN}`);
-      S.z = await erpModelDoc(baseURL!, `P205 위임 끝 ${RUN}`);
-    } finally {
-      await stopCollab(collab);
-    }
+    // 위임 전 상태에서 시작 — 이 시험의 문서 셋(원 담당자 tda 차례)
+    await endDeleg(baseURL!);
+    const S = { x: '', y: '', z: '' };
+    [S.x, S.y, S.z] = await erpDocs(baseURL!, ['P205 대리 대기 1', 'P205 대리 대기 2', 'P205 대리 대기 3']);
     const da2 = await api(baseURL!, 'tda2');
     // 위임 전: RQMS 담당 DA는 ERP 모델 문서를 처리할 수 없다(대기함에 없음)
     const before = await queueIds(da2);
@@ -132,8 +157,6 @@ test.describe('결재함 대리 · 감리(T-P4-205)', () => {
       '위임',
     );
     expect(set.current).toMatchObject({ to: 'tda2', state: 'active' });
-    S.delegId = set.current!.id;
-    S.delegRev = set.current!.rev;
     // 위임 뒤: 원 담당자(tda) 차례 문서 셋이 대리인 대기함에
     expect((await queueIds(da2)).filter((id) => [S.x, S.y, S.z].includes(id)).sort()).toEqual([S.x, S.y, S.z].sort());
 
@@ -154,6 +177,9 @@ test.describe('결재함 대리 · 감리(T-P4-205)', () => {
   });
 
   test('[BH-approvals-091][R-08] 대리인의 내 차례 문서 — ‘DA로서’ + 반려 + 승인, 왼쪽에 ‘J K 이동 A 승인 R 반려’', async ({ browser, baseURL }) => {
+    const [x] = await erpDocs(baseURL!, ['P205 대리 버튼']);
+    await ensureDeleg(baseURL!);
+    const S = { x: x! };
     const p = await page(browser, baseURL!, 'tda2');
     await openAppr(p, `?sel=${S.x}`);
     const foot = pn(p).locator('.rp-foot');
@@ -167,6 +193,9 @@ test.describe('결재함 대리 · 감리(T-P4-205)', () => {
   });
 
   test('[BH-approvals-124][BH-approvals-089][R-08] 대리인이 승인 · 반려하면 이력에 ‘DA 승인 (대리 — 시험 DA)’ · ‘반려 (대리 — 시험 DA)’', async ({ browser, baseURL }) => {
+    const [x, y] = await erpDocs(baseURL!, ['P205 대리 승인', 'P205 대리 반려']);
+    await ensureDeleg(baseURL!);
+    const S = { x: x!, y: y! };
     const p = await page(browser, baseURL!, 'tda2');
     await openAppr(p, `?sel=${S.x}`);
     await pn(p).locator('#btn-apr').click();
@@ -199,6 +228,9 @@ test.describe('결재함 대리 · 감리(T-P4-205)', () => {
   });
 
   test('[BH-approvals-111][R-08] 실행 순간 위임이 끝나면 ‘지금 역할(DA)로는 ID의 DA 단계를 처리할 수 없습니다’ — 처리 안 됨', async ({ browser, baseURL }) => {
+    const [zId] = await erpDocs(baseURL!, ['P205 위임 끝']);
+    const deleg = await ensureDeleg(baseURL!);
+    const S = { z: zId!, delegId: deleg.id };
     const p = await page(browser, baseURL!, 'tda2');
     await openAppr(p, `?sel=${S.z}`);
     await expect(pn(p).locator('#btn-apr')).toBeEnabled();
@@ -245,7 +277,10 @@ test.describe('결재함 대리 · 감리(T-P4-205)', () => {
     expect(collabEnvProblem(), collabEnvProblem() ?? '').toBeNull();
     const collab = await startFixedCollab();
     let inDoc = '', outDoc = '';
+    // 결재 중(DA 단계) 모델 문서 — 감리 조회 범위(통합ERP) 안이지만 끝나지 않았다
+    const S = { x: '' };
     try {
+      S.x = await modelDoc(baseURL!, `P205 감리 결재 중 ${RUN}`);
       inDoc = await modelDoc(baseURL!, `P205 감리 범위 안 ${RUN}`);
       await patchUser('tmodin', { systems: ['ERP', 'RQMS'] });
       try {

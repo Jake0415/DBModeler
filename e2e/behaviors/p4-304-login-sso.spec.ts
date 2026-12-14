@@ -115,7 +115,11 @@ test.describe('인증 방식 — 겸용(302 기다림)', () => {
     ]);
     expect(start.status()).toBe(200);
     expect(new URL(start.url()).searchParams.get('returnTo')).toBe('/dictionary');
-    expect(out.method()).toBe('POST');
+    // SAML AuthnRequest는 HTTP-Redirect 바인딩(설계 02-dev-setup SAML 행 · sso-saml) — GET + 쿼리에 SAMLRequest · RelayState(F-1431)
+    expect(out.method()).toBe('GET');
+    const outUrl = new URL(out.url());
+    expect(outUrl.searchParams.get('SAMLRequest'), 'IdP 주소 쿼리의 SAMLRequest').toBeTruthy();
+    expect(outUrl.searchParams.get('RelayState'), 'IdP 주소 쿼리의 RelayState').toBeTruthy();
   });
 
   test('[BH-login-022] 모의 IdP 인증을 끝까지 — IdP가 확인한 계정(tsso1)으로 로그인 · 돌아갈 화면 · 로컬 잠금은 그대로', async ({ page, baseURL }) => {
