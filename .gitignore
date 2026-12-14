@@ -10,6 +10,8 @@ spikes/yjs-sync/store/
 node_modules/
 dist/
 coverage/
+# Vitest 변환 모듈 캐시 — 체크아웃마다 따로(T-P4-G4F8, vitest.config.ts fsModuleCachePath)
+.vitest-cache/
 *.tsbuildinfo
 .env
 .env.*
