@@ -414,6 +414,68 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect((await get('tmod')).items).toEqual(own.items);
   });
 
+  it('[TP4XLSR-02][F-1480] 확정본 부모의 REF_OTHER_NOT_TAKEN · REF_COLUMN_NOT_FOUND · REF_TYPE_MISMATCH · REF_TYPE_UNKNOWN도 — 볼 수 있으면 원문, 담당 회수 뒤에는 영역 이름 · id · 부모 타입이 응답 어디에도 없다(lv 유지)', async () => {
+    await addUser(pg.db, { id: 'txout3', roles: ['modeler'] });
+    await pg.db.update(schema.users).set({ kind: 'out' }).where(eq(schema.users.id, 'txout3'));
+    await pg.db.insert(US).values({ userId: 'txout3', systemCode: 'ERP' });
+    ck.txout3 = (await api.login('txout3', PW)).cookie!;
+    const SEC = 'XLSR3 비밀 확정 영역';
+    const sec = await createArea(SEC);
+    const k = (p: string, type: string, len: number | null) => [{ p, type, len, pk: true }];
+    await seedVer1(sec, [
+      { phys: 'XLSR3_NT_M', cols: k('NK', 'VARCHAR2', 5) },
+      { phys: 'XLSR3_COL_M', cols: k('CK', 'VARCHAR2', 5) },
+      { phys: 'XLSR3_TM_M', cols: k('TK', 'NUMBER', 9) },
+      { phys: 'XLSR3_TU_M', cols: k('UK', 'XLSRSECRETBLOB', null) },
+    ], true);
+    const C = (c: string, nm: string, rt: string, rc: string) => ['XLSR3_EMP_M', 'XLSR3사원', '', c, nm, 'VARCHAR2', '5', '', '', '', '', '', rt, rc];
+    const rows = [
+      ['XLSR3_EMP_M', 'XLSR3사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      C('F_NT', '안가져옴', 'XLSR3_NT_M', 'NK'),
+      C('F_COL', '없는컬럼', 'XLSR3_COL_M', 'ZZ'),
+      C('F_TM', '타입다름', 'XLSR3_TM_M', 'TK'),
+      C('F_TU', '타입모름', 'XLSR3_TU_M', 'UK'),
+    ];
+    const { id } = await uploadReady('txout3', { areaName: 'XLSR3 새 영역' }, rows);
+    type Row = { n: number; code: string; lv: string; msg: string; params: Record<string, unknown> };
+    const get = async (who: string) => {
+      const r = await req('GET', `/model-imports/${id}/issues?limit=200`, { who });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const items = r.body.items as Row[];
+      return { raw: r.raw, items, byN: new Map(items.map((x) => [x.n, x])) };
+    };
+    const CODES = ['REF_OTHER_NOT_TAKEN', 'REF_COLUMN_NOT_FOUND', 'REF_TYPE_MISMATCH', 'REF_TYPE_UNKNOWN'] as const;
+    const own = await get('txout3');
+    const one = (code: string) => own.items.find((x) => x.code === code)!;
+    for (const c of CODES) expect(own.items.map((x) => x.code), c).toContain(c);
+    const m = (table: string) => ({ refTable: table, matches: [{ areaId: sec, area: SEC, entity: table, table, why: '', hidden: false }] });
+    // 볼 수 있는 조회자 = 원문(영역 이름 · 부모 타입)
+    expect(one('REF_OTHER_NOT_TAKEN').params).toEqual({ area: SEC, parent: 'XLSR3_NT_M', ...m('XLSR3_NT_M') });
+    expect(one('REF_OTHER_NOT_TAKEN').msg).toContain(`${SEC} › XLSR3_NT_M`);
+    expect(one('REF_COLUMN_NOT_FOUND').params).toMatchObject({ parent: 'XLSR3_COL_M', ...m('XLSR3_COL_M') });
+    expect(one('REF_TYPE_MISMATCH').params).toMatchObject(m('XLSR3_TM_M'));
+    expect(String(one('REF_TYPE_MISMATCH').params.parentType)).toContain('NUMBER');
+    expect(one('REF_TYPE_UNKNOWN').params).toMatchObject(m('XLSR3_TU_M'));
+    expect(String(one('REF_TYPE_UNKNOWN').params.parentType)).toContain('XLSRSECRETBLOB');
+    expect((await get('tmod')).items).toEqual(own.items);
+    // 담당 회수 뒤 올린 사람 본인 — 코드마다 숨김 문구 · lv 그대로 · 영역 이름 · id · 부모 타입이 응답 어디에도 없다
+    await pg.db.delete(US).where(and(eq(US.userId, 'txout3'), eq(US.systemCode, 'ERP')));
+    const cut = await get('txout3');
+    expect(cut.items.map((x) => x.n)).toEqual(own.items.map((x) => x.n));
+    const B = { areaId: '', area: '', entity: '', table: '', why: '', hidden: true };
+    for (const code of CODES) {
+      const o = one(code), c = cut.byN.get(o.n)!;
+      const t = String(o.params.refTable);
+      const why = `참조 테이블 ‘${t}’은 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다`;
+      expect(c, code).toMatchObject({ code: 'REF_OTHER_UNAVAILABLE', lv: o.lv });
+      expect(c.params, code).toEqual({ why, refTable: t, matches: [B] });
+      for (const s of [SEC, sec, 'NUMBER', 'XLSRSECRETBLOB']) expect(JSON.stringify(c), `${code} ${s}`).not.toContain(s);
+    }
+    for (const s of [SEC, sec, 'NUMBER', 'XLSRSECRETBLOB']) expect(cut.raw, s).not.toContain(s);
+    // 볼 수 있는 조회자는 여전히 원문
+    expect((await get('tmod')).items).toEqual(own.items);
+  });
+
   it('[RV-R02] ③ 적용 직전 작업본이 바뀌면 409 IMPORT_PLAN_CHANGED(새 계획 저장 · ready 그대로)', async () => {
     const { id, rev } = await uploadReady('tmod', { areaName: '바뀜 영역' }, [['CHG_M', '바뀜', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
     const other = await createArea('끼어든 영역');

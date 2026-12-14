@@ -15,8 +15,12 @@ const SKIP = 'EXISTING_SKIPPED';
 /** 조회자 기준으로 다시 볼 문제 코드(이 밖의 코드만 있는 쪽은 열람 영역을 읽지 않는다) */
 export const VIEWER_CODES = /^(EXISTING_SKIPPED$|SYSTEM_TABLE_TAKEN$|ENTITY_NAME_OTHER_AREA$|REF_)/;
 const AREA_CODES: ReadonlySet<string> = new Set(['SYSTEM_TABLE_TAKEN', 'ENTITY_NAME_OTHER_AREA']);
-/** 영역 정보가 없는 옛 행이라도 늘 다른 영역 부모인 참조 코드(그 밖 REF_*는 파일 · 대상 부모일 수 있어 옛 행을 판정할 수 없다) */
-const REF_ALWAYS_OTHER: ReadonlySet<string> = new Set(['REF_OTHER_UNAVAILABLE', 'REF_OTHER_NOT_TAKEN']);
+/**
+ * 부모와 상관없는 참조 코드(쌍 불완전 · 어디에도 없는 테이블 — 파일이 적은 이름뿐) — 옛 행이어도 그대로.
+ * 그 밖 REF_*(부모 컬럼 · 타입 · 키 이름을 담음)는 matches가 없으면 부모 출처를 판정할 수 없으므로 항상 가린다(TP4XLSR 수정 1).
+ * 새 행은 계획이 다른 영역 부모면 matches, 파일 · 대상 부모면 빈 matches를 단다.
+ */
+const REF_NO_PARENT: ReadonlySet<string> = new Set(['REF_PAIR_INCOMPLETE', 'REF_TABLE_NOT_FOUND']);
 const UNAVAILABLE = 'REF_OTHER_UNAVAILABLE';
 const HIDDEN_REF_TAIL = modelDefHiddenRefWhy().slice('참조 테이블이 '.length);
 
@@ -69,13 +73,14 @@ function areaForViewer(r: IssueRow, p: Record<string, unknown>, visible: Readonl
 
 /**
  * 참조 문제 — 다른 영역 부모(matches 있음)를 조회자가 못 보면 계획이 그 조회자에게 냈을 문제(REF_OTHER_UNAVAILABLE 숨김 문구)로 바꾼다.
- * 부모 이름 · 컬럼 · 타입 · 키 이름(parent · ref · parentType · missing)은 모두 버린다. 파일 · 대상 부모(matches 없음)는 그대로.
+ * 부모 이름 · 컬럼 · 타입 · 키 이름(parent · ref · parentType · missing)은 모두 버린다. 파일 · 대상 부모(빈 matches)는 그대로,
+ * matches 없는 옛 행(부모 출처 모름)은 이름 없는 숨김 문구로.
  */
 function refForViewer(r: IssueRow, p: Record<string, unknown>, visible: ReadonlySet<string>): IssueRow {
   const raw = rawMatches(p);
   const refTable = typeof p.refTable === 'string' && p.refTable ? p.refTable : undefined;
   if (!raw) {
-    if (!REF_ALWAYS_OTHER.has(r.code)) return r;
+    if (REF_NO_PARENT.has(r.code)) return r;
     if (r.code === UNAVAILABLE && typeof p.why === 'string' && p.why.endsWith(HIDDEN_REF_TAIL)) return r; // 계획 때 이미 숨김
     return withParams(r, UNAVAILABLE, { why: modelDefHiddenRefWhy(refTable), matches: [blank()] });
   }

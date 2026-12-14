@@ -57,8 +57,14 @@ describe('issueForViewer — 조회자 권한으로 건너뜀 근거 다시 가�
   it('[TP4XLSP-01][TP4XLSR-02] 다른 영역과 상관없는 문제 코드 · 파일 부모 참조 문제 · params 없음은 그대로', () => {
     const r = row({ type: '‘TEXTY’는', dbms: 'Oracle 19c' }, 'TYPE_NOT_MAPPED');
     expect(issueForViewer(r, new Set())).toBe(r);
-    const f = row({ ref: '‘A_M.X3’이' }, 'REF_NOT_PK');
+    // 파일 · 대상 부모 = 계획이 빈 matches를 단다(TP4XLSR 수정 1) — 다른 영역 정보 없음이 확실하므로 그대로
+    const f = row({ ref: '‘A_M.X3’이', matches: [] }, 'REF_NOT_PK');
     expect(issueForViewer(f, new Set())).toBe(f);
+    // 부모와 상관없는 참조 문제(쌍 불완전 · 어디에도 없는 테이블 — 파일이 적은 이름뿐)는 옛 행이어도 그대로
+    const pi = row({ field: '참조 컬럼' }, 'REF_PAIR_INCOMPLETE');
+    expect(issueForViewer(pi, new Set())).toBe(pi);
+    const tn = row({ table: '‘NONE_M’이', inTarget: '' }, 'REF_TABLE_NOT_FOUND');
+    expect(issueForViewer(tn, new Set())).toBe(tn);
     const n = { ...full(), params: null };
     expect(issueForViewer(n, new Set())).toBe(n);
   });
@@ -135,5 +141,24 @@ describe('issueForViewer — 다른 영역 이름(where · why)도 조회자 권
     }
     const oldHid = row({ why: '참조 테이블 ‘CMM_CODE’는 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다' }, 'REF_OTHER_UNAVAILABLE');
     expect(issueForViewer(oldHid, new Set())).toBe(oldHid);
+  });
+  it('[TP4XLSR 수정 1][TP4XLSR-01] 부모 출처(matches · refTable)가 없는 옛 REF_NOT_PK · COLUMN_NOT_FOUND · TYPE_* · PARTIAL_PK는 판정할 수 없으므로 항상 이름 없는 숨김 문구 — 부모 테이블 · 컬럼 · 타입 · 키 이름이 응답 어디에도 없고 lv · 위치는 그대로', () => {
+    const G = '참조 테이블이 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다';
+    const olds = [
+      row({ ref: '‘cmm_code.SECRET_K’이' }, 'REF_NOT_PK'),
+      row({ column: '‘CD’가', parent: 'cmm_code' }, 'REF_COLUMN_NOT_FOUND'),
+      row({ type: 'VARCHAR2(5)', parentType: 'SECRET_NUMBER(9)' }, 'REF_TYPE_MISMATCH'),
+      row({ type: 'VARCHAR2(5)', parentType: 'SECRET_BLOB' }, 'REF_TYPE_UNKNOWN'),
+      row({ parent: 'cmm_code', count: 2, missing: 'SECRET_K2' }, 'REF_PARTIAL_PK'),
+    ];
+    for (const old of olds) {
+      for (const vis of [new Set<string>(), new Set([X, Y, Z])]) {
+        const r = issueForViewer(old, vis);
+        expect(r, old.code).toMatchObject({ code: 'REF_OTHER_UNAVAILABLE', lv: old.lv, n: old.n, sheet: old.sheet, row: old.row, col: old.col, whole: old.whole });
+        expect(r.params).toEqual({ why: G, matches: [mH] });
+        expect(r.msg).toBe(modelDefIssueMsg('REF_OTHER_UNAVAILABLE', { why: G }));
+        for (const s of ['cmm_code', 'SECRET', 'CD', 'NUMBER', 'BLOB']) expect(JSON.stringify(r), `${old.code} ${s}`).not.toContain(s);
+      }
+    }
   });
 });

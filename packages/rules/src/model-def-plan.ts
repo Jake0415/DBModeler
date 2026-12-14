@@ -253,7 +253,8 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
     return null;
   };
   // F-1480 — 다른 영역 부모의 참조 문제에는 그 영역 정보를 구조화 값으로(refTable = 파일이 적은 참조 테이블 — API가 가릴 때 숨김 문구에 쓴다)
-  const refOf = (par: Parent): ModelDefIssueParams => (par.kind !== 'other' ? {} : {
+  // 파일 · 대상 부모 = 빈 matches(다른 영역 정보 없음이 확실 — API가 출처 없는 옛 행과 구별해 그대로 보인다, TP4XLSR 수정 1)
+  const refOf = (par: Parent): ModelDefIssueParams => (par.kind !== 'other' ? { matches: [] } : {
     refTable: par.asked ?? par.p,
     matches: [par.hidden || !par.areaId ? HIDDEN_MATCH() : { areaId: par.areaId, area: par.areaLabel, entity: par.en ?? '', table: par.p, why: '', hidden: false }],
   });

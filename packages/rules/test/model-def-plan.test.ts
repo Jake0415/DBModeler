@@ -266,9 +266,11 @@ describe('F-1480 — 다른 영역 정보를 구조화 값(params.matches)으로
     expect(h.params).toEqual({ why: modelDefHiddenRefWhy('CMM_CODE'), refTable: 'CMM_CODE', matches: [B] });
     expect(modelDefHiddenRefWhy('CMM_CODE')).toBe('참조 테이블 ‘CMM_CODE’는 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다');
     expect(modelDefHiddenRefWhy()).toBe('참조 테이블이 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다');
-    // 파일 부모의 참조 문제에는 영역 정보가 없다
+    // 파일 부모의 참조 문제 = 빈 matches(다른 영역 정보 없음이 확실 — API가 출처 없는 옛 행과 구별, TP4XLSR 수정 1) · refTable 없음
     const own = planModelDef(input([['A_M', '가', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y'], ['A_M', '가', '', 'X3', '셋', 'VARCHAR2', '5', '', '', '', '', '', 'A_M', 'X3']]));
-    expect(own.issues.find((i) => i.code === 'REF_NOT_PK')!.params).not.toHaveProperty('matches');
+    const op = own.issues.find((i) => i.code === 'REF_NOT_PK')!.params;
+    expect(op).toMatchObject({ matches: [] });
+    expect(op).not.toHaveProperty('refTable');
   });
 });
 
