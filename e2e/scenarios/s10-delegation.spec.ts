@@ -57,6 +57,11 @@ type Deleg = { id: string; rev: number; to: string; from: string; until: string;
 async function docOf(c: APIRequestContext, id: string): Promise<DocDto> {
   return ok(await c.get(`/api/v1/approvals/${id}`), `문서 ${id}`);
 }
+/** 거부 전후 비교용 — 단계 · 개정 번호 · 이력 길이 · 마지막 이력 행(TP4207-02) */
+const snapOf = (d: DocDto) => ({ step: d.step, rev: d.rev, hist: d.history.length, last: d.history.at(-1) ?? null });
+async function snap(c: APIRequestContext, id: string) {
+  return snapOf(await docOf(c, id));
+}
 async function queueIds(c: APIRequestContext): Promise<string[]> {
   return (await ok<{ items: Array<{ id: string }> }>(await c.get('/api/v1/approvals?box=queue&limit=200'), '대기함')).items.map((x) => x.id);
 }
@@ -90,7 +95,7 @@ async function endDeleg(baseURL: string, id: string): Promise<void> {
   if (cur) await ok(await c.post(`/api/v1/me/delegation/end?delegationId=${encodeURIComponent(cur.id)}`, { headers: { ...actor(id), 'If-Match': String(cur.rev) } }), `${id} 위임 끝`);
 }
 /** 감사 로그(tda — 기관 전체) 최근 행 */
-type AuditEv = { act: string; target: string; why: string; actor: { id: string | null; name?: string | null } };
+type AuditEv = { act: string; target: string; why: string; actor: { id: string | null; name?: string | null }; for: string | null };
 async function audit(baseURL: string): Promise<AuditEv[]> {
   return (await ok<{ items: AuditEv[] }>(await (await api(baseURL, 'tda')).get('/api/v1/audit/events?period=all&limit=200'), '감사 로그')).items;
 }
@@ -230,8 +235,9 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     expect(mine, '대리 승인 이력 한 줄').toHaveLength(1);
     expect(mine[0]![1].endsWith(` 승인 (대리 — ${ORIG})`), mine[0]![1]).toBe(true);
     await shot(p, 's10-town2-proxy-approved');
-    const ev = (await audit(baseURL!)).filter((e) => e.actor.id === 'town2' && e.target.includes(S.a));
-    expect(ev.length, `대리 승인 감사 행(town2 · ${S.a})`).toBeGreaterThan(0);
+    // 감사 행 — 행위 · 문서 · 대리인(처리자) · 원 담당자(for) 모두(TP4207-03)
+    const ev = (await audit(baseURL!)).filter((e) => e.target.endsWith(`(${S.a})`) && e.actor.id === 'town2');
+    expect(ev.map((e) => ({ act: e.act, actor: e.actor.id, for: e.for })), `대리 승인 감사 행(${S.a})`).toEqual([{ act: '최종 승인', actor: 'town2', for: 'town' }]);
   });
 
   test('[S-10][R-08] ④ 대리 반려 — 사유를 넣어 반려 → 반려됨 · 이력 ‘반려 (대리 — 원 담당자)’', async ({ browser, baseURL }) => {
@@ -251,6 +257,9 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     expect(mine, '대리 반려 이력 한 줄').toHaveLength(1);
     // 끝에 ‘반려 (대리 — 원 담당자)’. 문구 전체(목업 940줄 — 단계 이름 없음, F-1439)는 ⑨에서 본다
     expect(mine[0]![1].endsWith(`반려 (대리 — ${ORIG})`), mine[0]![1]).toBe(true);
+    // 감사 행 — 행위 · 문서 · 대리인 · 원 담당자(for)(TP4207-03)
+    const ev = (await audit(baseURL!)).filter((e) => e.target.endsWith(`(${S.b})`) && e.actor.id === 'town2');
+    expect(ev.map((e) => ({ act: e.act, actor: e.actor.id, for: e.for })), `대리 반려 감사 행(${S.b})`).toEqual([{ act: '최종 반려', actor: 'town2', for: 'town' }]);
   });
 
   test('[S-10][R-08] ⑤ 거부: 위임 기간 지남 — 화면을 연 뒤 위임 기간이 과거(오늘-3 ~ 오늘-1)로 바뀌면 대리 승인은 403 not_delegated · 문서 그대로 · 대기함에서 빠짐', async ({ browser, baseURL }) => {
@@ -262,11 +271,10 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     // 원 담당자가 위임 기간을 과거로 다시 저장(API — 서버 저장은 날짜 순서만 본다, DB 시각 칸 UPDATE 없음)
     const set = await ok<{ current: Deleg | null }>(await own.put('/api/v1/me/delegation', { headers: actor('town'), data: { to: 'town2', from: kst(-3), until: kst(-1) } }), '과거 기간 위임');
     expect(set.current).toMatchObject({ to: 'town2', from: kst(-3), until: kst(-1) });
-    const pre = await docOf(own, S.c);
+    const pre = await snap(own, S.c);
     const res = await approveInPanel(p, S.c);
     S.toast = await expectProxyDenied(p, res, S.c, 'not_delegated');
-    const after = await docOf(own, S.c);
-    expect({ step: after.step, rev: after.rev, hist: after.history.length }, '처리 안 됨').toEqual({ step: pre.step, rev: pre.rev, hist: pre.history.length });
+    expect(await snap(own, S.c), '처리 안 됨 — 단계 · 개정 번호 · 이력').toEqual(pre);
     expect(await queueIds(await api(baseURL!, 'town2')), '기간 지난 위임 — 대기함에 없음').not.toContain(S.c);
     // 화면 — town2 결재함에 이 문서 행이 없다 · 바로 열면 처리 버튼 없음
     await openAppr(p);
@@ -295,11 +303,11 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     const t2 = await api(baseURL!, 'town2');
     expect(await queueIds(t2), '자기 신청 문서는 대기함에 없음').not.toContain(doc.id);
     expect(await queueIds(own), '원 담당자 town은 처리 가능').toContain(doc.id);
-    const pre = await docOf(own, doc.id);
+    const pre = await snap(own, doc.id);
     const r = await approveRaw(t2, doc.id, 'town2', pre.rev);
     const body = (await r.json()) as ErrBody;
     expect([r.status(), body.code, body.detail?.reason], `자기 신청 대리 승인 거절 — ${JSON.stringify(body)}`).toEqual([403, 'FORBIDDEN', 'own_request']);
-    expect((await docOf(own, doc.id)).step).toBe('final');
+    expect(await snap(own, doc.id), '처리 안 됨 — 단계 · 개정 번호 · 이력').toEqual(pre);
     // 화면 — 신청자로서만(승인 버튼 없음)
     const p = await as(browser, baseURL!, 'town2');
     await openAppr(p, `?box=mine&sel=${doc.id}`);
@@ -308,7 +316,7 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     await setUser(baseURL!, 'town2', { roles: ['owner'], systems: ['RQMS'] });
   });
 
-  test('[S-10][R-08] ⑦ 거부: 재위임 — 대리인 town2가 다시 tda2에게 위임해도 tda2는 town 차례 문서를 처리할 수 없다', async ({ baseURL }) => {
+  test('[S-10][R-08] ⑦ 거부: 재위임 — 대리인 town2가 다시 tda2에게 위임해도 tda2는 town 차례 문서를 처리할 수 없다', async ({ browser, baseURL }) => {
     // tda2에게 기관 담당자 역할(높은 역할 → town 확인) — town2의 대리인 후보가 되게
     const u = await setUser(baseURL!, 'tda2', { roles: ['da', 'owner'], systems: ['RQMS'] });
     expect(u.roles.sort()).toEqual(['da', 'owner']);
@@ -319,12 +327,25 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     expect(await queueIds(x), '재위임 받은 tda2 대기함에 town 차례 문서 없음').not.toContain(S.e);
     expect(await queueIds(t2), 'town2(직접 대리인)는 그대로 처리 가능').toContain(S.e);
     const own = await api(baseURL!, 'town');
-    const pre = await docOf(own, S.e);
+    const pre = await snap(own, S.e);
     const r = await approveRaw(x, S.e, 'tda2', pre.rev);
     const body = (await r.json()) as ErrBody;
     // tda2에게 위임한 town2 자신도 자기 자격으로는 이 단계를 못 한다 — 서버는 존재 숨김(404) 또는 403 대리 거절
     expect([r.status(), body.code, body.detail?.reason], `재위임 거절 — ${JSON.stringify(body)}`).toEqual([403, 'FORBIDDEN', 'orig_cannot']);
-    expect((await docOf(own, S.e)).step).toBe('final');
+    expect(await snap(own, S.e), '처리 안 됨 — 단계 · 개정 번호 · 이력').toEqual(pre);
+    // 화면(TP4207-01) — 재위임은 아무것도 주지 않는다: tda2(담당 RQMS)는 통합ERP 진행 문서의 결재선이 아니다(목업 app.js 1687 ~ 1688줄 onLine · canUserSeeDoc).
+    //   대기함 · 전체에 행 없음 · 바로 열면 ‘문서를 찾을 수 없습니다’(approvals.html 696줄) — 승인 · 반려 버튼 없음
+    const p = await as(browser, baseURL!, 'tda2');
+    await openAppr(p);
+    await expect(p.locator(`#rows tr[data-id="${S.e}"]`)).toHaveCount(0);
+    await openAppr(p, `?box=all&sel=${S.e}`);
+    await expect(p.locator(`#rows tr[data-id="${S.e}"]`)).toHaveCount(0);
+    await expect(pn(p).getByRole('heading', { name: '문서를 찾을 수 없습니다' })).toBeVisible();
+    await expect(pn(p)).toContainText(`${S.e} 결재 문서가 없거나 볼 수 없습니다`);
+    await expect(pn(p).locator('#btn-apr')).toHaveCount(0);
+    await expect(pn(p).getByRole('button', { name: '반려', exact: true })).toHaveCount(0);
+    await shot(p, 's10-tda2-redeleg');
+    expect(await snap(own, S.e), '화면을 열어도 그대로').toEqual(pre);
     await endDeleg(baseURL!, 'town2');
   });
 
@@ -332,7 +353,7 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     const own = await api(baseURL!, 'town');
     expect(await delegOf(own)).toMatchObject({ to: 'town2', state: 'active' });
     expect(await queueIds(await api(baseURL!, 'town2')), '자격 잃기 전 — 대기함에 있음').toContain(S.d);
-    const pre = await docOf(own, S.d);
+    const pre = await snap(own, S.d);
     // 담당 변경 — 조회 범위를 담당 시스템만으로(줄이기, 바로 적용 · 세션 회수): 대리인 조회 범위가 원 담당자 담당(통합ERP)을 못 덮는다(delegAgentFits)
     const u = await setUser(baseURL!, 'town2', { roles: ['owner'], systems: ['RQMS'], viewScope: 'sys', viewWhy: 'S-10 대리인 자격 잃음' });
     expect(u.viewScope).toBe('sys');
@@ -351,13 +372,24 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     // 역할 잃음 — 기관 담당자 역할을 뺀다(줄이기): 대기함에서 빠지고 API도 거절(결재 역할이 없어 agent_role)
     await setUser(baseURL!, 'town2', { roles: ['modeler'], systems: ['RQMS'], viewScope: null, viewWhy: null });
     const t3 = await api(baseURL!, 'town2');
-    expect(await queueIds(t3).catch(() => [] as string[]), '역할 잃은 town2 대기함').not.toContain(S.d);
+    // 대기함 조회 오류는 실패로 둔다(빈 목록으로 바꾸지 않음 — TP4207-02)
+    expect(await queueIds(t3), '역할 잃은 town2 대기함').not.toContain(S.d);
     const r2 = await approveRaw(t3, S.d, 'town2', pre.rev);
     const b2 = (await r2.json()) as ErrBody;
     // 결재 권한이 하나도 없으니 가드가 먼저 막는다 — 403 · 필요한 권한 목록(appr.final 포함)
     expect([r2.status(), b2.code, b2.detail?.perm?.includes('appr.final')], `역할 잃음 거절 — ${JSON.stringify(b2)}`).toEqual([403, 'FORBIDDEN', true]);
-    const after = await docOf(own, S.d);
-    expect({ step: after.step, rev: after.rev, hist: after.history.length }, '처리 안 됨').toEqual({ step: pre.step, rev: pre.rev, hist: pre.history.length });
+    expect(await snap(own, S.d), '처리 안 됨 — 단계 · 개정 번호 · 이력').toEqual(pre);
+    // 화면(TP4207-01) — 결재 역할이 없는 town2는 진행 중 문서의 결재선이 아니다(목업 app.js 1687 ~ 1688줄 onLine · canUserSeeDoc):
+    //   대기함에 행 없음 · 바로 열면 ‘문서를 찾을 수 없습니다’(approvals.html 696줄) — 승인 버튼 없음
+    const q = await as(browser, baseURL!, 'town2');
+    await openAppr(q);
+    await expect(q.locator(`#rows tr[data-id="${S.d}"]`)).toHaveCount(0);
+    await openAppr(q, `?box=all&sel=${S.d}`);
+    await expect(pn(q).getByRole('heading', { name: '문서를 찾을 수 없습니다' })).toBeVisible();
+    await expect(pn(q)).toContainText(`${S.d} 결재 문서가 없거나 볼 수 없습니다`);
+    await expect(pn(q).locator('#btn-apr')).toHaveCount(0);
+    await shot(q, 's10-town2-role-lost');
+    expect(await snap(own, S.d), '화면을 열어도 그대로').toEqual(pre);
   });
 
   // 화면 문구 · 표시는 흐름과 따로 마지막에 한 번에 본다(직렬 흐름이 문구 차이로 멈추지 않게 — 단언은 목업 글자 그대로, 약하게 바꾸지 않음).

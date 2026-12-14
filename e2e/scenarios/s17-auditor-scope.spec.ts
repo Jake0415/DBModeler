@@ -64,7 +64,21 @@ const W = {
   wait: { name: `감리중${RUN}`, abbr: `QW${RUN}` },
   rq: { name: `요구전용${RUN}`, abbr: `QQ${RUN}` },
 };
-const S = { done: '', rej: '', wait: '', rqWord: '', area: '', model: '' };
+const S = { done: '', rej: '', wait: '', rqWord: '', area: '', model: '', rqModel: '' };
+
+/** tadm이 사용자를 바꾸고, 확인 요청이 생기면 기관 담당자 town이 확인(실제 API — DB 직접 쓰기 없음). 바뀐 사람의 열린 API 세션은 버린다(세션 회수) */
+async function setUser(baseURL: string, id: string, data: Record<string, unknown>): Promise<{ roles: string[]; systems: string[] }> {
+  const adm = await api(baseURL, 'tadm');
+  const r = await ok<{ adminRequest: { id: string } | null }>(await adm.patch(`/api/v1/users/${id}`, { headers: idem(), data }), `${id} 수정`);
+  if (r.adminRequest) {
+    const own = await api(baseURL, 'town');
+    const x = await ok<{ id: string; rev: number }>(await own.get(`/api/v1/admin-requests/${r.adminRequest.id}`), `${id} 수정 요청`);
+    await ok(await own.post(`/api/v1/admin-requests/${x.id}/confirm`, { headers: { 'If-Match': String(x.rev) } }), `${id} 수정 확인`);
+  }
+  await ctxs.get(id)?.dispose().catch(() => undefined);
+  ctxs.delete(id);
+  return ok(await adm.get(`/api/v1/users/${id}`), `${id} 읽기`);
+}
 
 test.beforeAll('준비 — 시스템 · 완료 · 반려 · 진행 중 문서 · RQMS 전용 단어 · 영역', async ({ baseURL }) => {
   test.setTimeout(300_000);
@@ -86,25 +100,33 @@ test.beforeAll('준비 — 시스템 · 완료 · 반려 · 진행 중 문서 ·
   const collab = await startFixedCollab();
   try {
     S.model = await submitArea(baseURL!, S.area, `S17 모델 확정 ${RUN}`);
+    // 다른 시스템(RQMS) 모델의 승인 완료 결재 기록(TP4207-04 · D-144 ⑤) — 감리(담당 ERP) 감사에서는 시스템 범위로 빠져야 한다.
+    //   RQMS 결재선: 신청 tmodin(담당 RQMS로 옮김) → DA tda2(담당 RQMS) → 기관 담당자 town2(담당 RQMS로 옮김). 모두 사용자 · 결재 API
+    expect((await setUser(baseURL!, 'tmodin', { roles: ['modeler'], systems: ['RQMS'] })).systems, '준비 — tmodin 담당 = RQMS').toEqual(['RQMS']);
+    expect((await setUser(baseURL!, 'town2', { roles: ['owner'], systems: ['RQMS'] })).systems, '준비 — town2 담당 = RQMS').toEqual(['RQMS']);
+    const rqArea = (await ok<{ id: string }>(await (await api(baseURL!, 'tadm')).post('/api/v1/systems/RQMS/areas', { headers: idem(), data: { name: `S17 다른 시스템 ${RUN}` } }), 'RQMS 영역')).id;
+    S.rqModel = await submitArea(baseURL!, rqArea, `S17 다른 시스템 모델 확정 ${RUN}`, 'tmodin');
   } finally {
     await stopCollab(collab);
   }
-  for (const who of ['tda', 'town']) {
-    const c = await api(baseURL!, who);
-    const d = await ok<{ rev: number }>(await c.get(`/api/v1/approvals/${S.model}`), `${S.model} 읽기`);
-    await ok(await c.post(`/api/v1/approvals/${S.model}/approve`, { headers: { 'X-NeoDB-Actor': who, 'If-Match': String(d.rev) }, data: {} }), `${S.model} 승인(${who})`);
+  for (const [doc, line] of [[S.model, ['tda', 'town']], [S.rqModel, ['tda2', 'town2']]] as const) {
+    for (const who of line) {
+      const c = await api(baseURL!, who);
+      const d = await ok<{ rev: number }>(await c.get(`/api/v1/approvals/${doc}`), `${doc} 읽기`);
+      await ok(await c.post(`/api/v1/approvals/${doc}/approve`, { headers: { 'X-NeoDB-Actor': who, 'If-Match': String(d.rev) }, data: {} }), `${doc} 승인(${who})`);
+    }
+    expect((await ok<{ step: string }>(await (await api(baseURL!, 'tda')).get(`/api/v1/approvals/${doc}`), `모델 문서 ${doc}`)).step, `${doc} 승인 완료`).toBe('done');
   }
-  expect((await ok<{ step: string }>(await (await api(baseURL!, 'tda')).get(`/api/v1/approvals/${S.model}`), '모델 문서')).step).toBe('done');
 });
 
 type Ver = { ver: number; rev: number; state: string };
 /** 영역의 작업 버전을 tmod가 확정 신청 — 반환 = 결재 문서 id(확정 신청은 collab에서 제출 사본을 받는다) */
-async function submitArea(baseURL: string, area: string, title: string): Promise<string> {
-  const mod = await api(baseURL, 'tmod');
+async function submitArea(baseURL: string, area: string, title: string, by = 'tmod'): Promise<string> {
+  const mod = await api(baseURL, by);
   const post = async (seq: number) => {
     const v = (await ok<{ items: Ver[] }>(await mod.get(`/api/v1/areas/${area}/versions`), '버전 목록')).items.find((x) => x.state === 'edit');
     if (!v) throw new Error(`작업 버전 없음: ${area}`);
-    return mod.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'X-NeoDB-Actor': 'tmod', ...idem() }, data: { expectedRev: v.rev, expectedSeq: seq, title, why: `S-17 ${title}` } });
+    return mod.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'X-NeoDB-Actor': by, ...idem() }, data: { expectedRev: v.rev, expectedSeq: seq, title, why: `S-17 ${title}` } });
   };
   let r = await post(0);
   if (r.status() === 409) {
@@ -154,24 +176,34 @@ test.describe('S-17 감리 범위 · 조회만 · 외주 · 감리 기한', () =
     expect(aud.scope).toEqual({ kind: 'auditor', systems: ['ERP'] });
     expect(all.scope).toEqual({ kind: 'all', systems: null });
     const t = (l: AuditList) => l.items.map((x) => `${x.act} ${x.target}`).join('\n');
-    for (const id of [S.done, S.rej, S.wait]) expect(t(all), `DA에는 ${id}`).toContain(id);
+    for (const id of [S.done, S.rej, S.wait, S.rqModel]) expect(t(all), `DA에는 ${id}`).toContain(id);
+    // 다른 시스템(RQMS) 모델의 승인 완료 기록 — DA에는 승인 행(DA · 최종)이 있고 감리에는 없다(시스템 범위, D-144 ⑤)
+    expect(all.items.filter((x) => x.target.endsWith(`(${S.rqModel})`) && ['tda2', 'town2'].includes(x.actor.id ?? '')).map((x) => x.actor.id).sort(), `DA — ${S.rqModel} 승인 기록`).toEqual(['tda2', 'town2']);
     expect(t(aud), '감리에는 끝난 문서 기록').toContain(S.done);
     expect(t(aud), '감리에는 담당(통합ERP) 모델 확정 완료 기록').toContain(S.model);
-    for (const id of [S.rej, S.wait]) expect(t(aud), `감리에 범위 밖 ${id} 없음`).not.toContain(id);
+    for (const id of [S.rej, S.wait, S.rqModel]) expect(t(aud), `감리에 범위 밖 ${id} 없음`).not.toContain(id);
     expect(all.items.some((x) => x.act.startsWith('로그인')), '전제 — DA에는 로그인 기록').toBe(true);
     expect(aud.items.filter((x) => x.act.startsWith('로그인')), '감리에 기관 관리 기록(로그인) 없음').toEqual([]);
     // 검색으로 찾아도 없다 — 같은 검색이 DA에는 걸린다
-    expect((await audit(await api(baseURL!, 'taud'), S.wait)).counts.matched).toBe(0);
-    expect((await audit(await api(baseURL!, 'tda'), S.wait)).counts.matched).toBeGreaterThan(0);
+    for (const id of [S.wait, S.rqModel]) {
+      expect((await audit(await api(baseURL!, 'taud'), id)).counts.matched, `감리 검색 ${id}`).toBe(0);
+      expect((await audit(await api(baseURL!, 'tda'), id)).counts.matched, `DA 검색 ${id}`).toBeGreaterThan(0);
+    }
 
     const p = await as(browser, baseURL!, 'taud');
     await p.goto('/audit');
     await p.waitForLoadState('networkidle');
     await expect(p.locator('main .banner.info')).toHaveText('감리 보기 — 조회 범위(통합ERP)의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.');
     await expect(auditRows(p).filter({ hasText: S.done }).first()).toBeVisible();
-    for (const x of [S.rej, S.wait, '로그인']) await expect(auditRows(p).filter({ hasText: x }), `감리 화면 범위 밖 ${x}`).toHaveCount(0);
-    await p.goto(`/audit?q=${S.wait}&per=0`);
-    await expect(p.locator('main').getByText('필터에 맞는 기록이 없습니다')).toBeVisible();
+    for (const x of [S.rej, S.wait, S.rqModel, '로그인']) await expect(auditRows(p).filter({ hasText: x }), `감리 화면 범위 밖 ${x}`).toHaveCount(0);
+    for (const x of [S.wait, S.rqModel]) {
+      await p.goto(`/audit?q=${x}&per=0`);
+      await expect(p.locator('main').getByText('필터에 맞는 기록이 없습니다'), `감리 화면 검색 ${x}`).toBeVisible();
+    }
+    // 같은 검색을 DA 화면에서 하면 다른 시스템 기록이 보인다 — 감리 화면에서 빠진 것이 범위 때문인지 비교
+    const d = await as(browser, baseURL!, 'tda');
+    await d.goto(`/audit?q=${S.rqModel}&per=0`);
+    await expect(auditRows(d).filter({ hasText: S.rqModel }).first()).toBeVisible();
     await shot(p, 's17-taud-audit');
   });
 
