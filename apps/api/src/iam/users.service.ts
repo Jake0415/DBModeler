@@ -273,7 +273,8 @@ export class UsersService {
     const patch = parseUpdateUser(body);
     const ip = origin.ip;
     return this.write(actor, origin, async (tx) => {
-      const cur = await this.load(tx, id);
+      // 대상 행을 먼저 잠근다 — 마이페이지 본인 저장(같은 행 잠금)과 겹치면 그 커밋을 기다린 뒤 지금 값으로 판정(TP4203b-01, 설계 §6 If-Match)
+      const cur = await this.load(tx, id, true);
       const prev = toState(cur);
       // 자기 보호는 입력 검사보다 먼저(15:75) — 합친 값으로 판정
       const projChg = patch.projectId !== undefined && patch.projectId !== cur.projectId;
@@ -294,12 +295,18 @@ export class UsersService {
       if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: activeAfter })) throw conflict('last_admin', '저장');
       if (next.mail !== prev.mail) await this.assertUnique(tx, { mail: next.mail, exceptId: id });
 
+      // 프로필 칸(연락처 · 이름)은 바뀐 것만 쓴다 — 관리자가 보내지 않은 칸을 덮어쓰지 않게(TP4203b-01)
+      const profileSet = {
+        ...(next.name !== prev.name ? { name: next.name } : {}),
+        ...(next.phone !== prev.phone ? { phone: next.phone } : {}),
+        ...(next.mail !== prev.mail ? { mail: next.mail } : {}),
+      };
       await tx.update(U).set({
-        company: next.company, org: next.org, name: next.name, phone: next.phone, mail: next.mail,
+        company: next.company, org: next.org, ...profileSet,
         kind: next.kind, until: next.until, viewScope: next.viewScope, viewWhy: next.viewWhy,
         ...(projChg ? { projectId: patch.projectId ?? null } : {}),
         // 마이페이지가 지키는 칸(연락처 · 이름 = 표시 이름 기본값)이 바뀌면 프로필 rev를 올린다 — 먼저 연 마이페이지의 저장이 덮어쓰지 않게(If-Match, TP4203b-01)
-        ...(next.phone !== prev.phone || next.mail !== prev.mail || next.name !== prev.name ? { profileRev: sql`${U.profileRev} + 1` } : {}),
+        ...(Object.keys(profileSet).length ? { profileRev: sql`${U.profileRev} + 1` } : {}),
       }).where(eq(U.id, id));
       const rolesOut = prev.roles.filter((r) => !next.roles.includes(r)), rolesIn = next.roles.filter((r) => !prev.roles.includes(r));
       if (rolesOut.length) await tx.delete(UR).where(and(eq(UR.userId, id), inArray(UR.role, rolesOut)));
@@ -438,7 +445,9 @@ export class UsersService {
     return (await withPending(db, [toItem(r)]))[0]!;
   }
 
-  private async load(tx: Tx, id: string): Promise<StateRow> {
+  /** lock — 대상 사용자 행을 FOR UPDATE로 잠근 뒤 읽는다(겹친 본인 저장이 커밋된 최신 값) */
+  private async load(tx: Tx, id: string, lock = false): Promise<StateRow> {
+    if (lock) await tx.select({ id: U.id }).from(U).where(eq(U.id, id)).for('update');
     const [r] = await tx.select(STATE_COLS).from(U).where(eq(U.id, id));
     if (!r) throw notFound();
     return r;

@@ -222,6 +222,42 @@ describe('통합: 마이페이지 프로필 · 보안 서버(T-P4-203b)', () => 
       expect((await prof('trev')).rev).toBe(now.rev + 1);
     });
 
+    it('[TP4203b-01] 본인 연락처 저장과 관리자 부서 수정이 겹쳐도 — 관리자는 대상 행 잠금을 기다린 뒤 최신 값으로 판정 · 본인이 저장한 연락처 유지 · rev 일관', async () => {
+      await mkUser('trace', 'trace@example.go.kr');
+      await pg.db.insert(schema.userSystems).values({ userId: 'trace', systemCode: 'RQMS' });
+      const a = await loginAs('tradm');
+      expect(a.status, a.raw).toBe(200);
+      const before = await prof('trace');
+      // 본인 저장 트랜잭션(마이페이지 setProfile과 같은 순서 — 사용자 행 잠금 → 연락처 · rev+1)이 열려 있는 동안 관리자 부서 수정을 보낸다
+      const holder = await pg.pool.connect();
+      let adminReply: Reply;
+      try {
+        await holder.query('begin');
+        const pid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+        await holder.query('select id from iam.users where id = $1 for update', ['trace']);
+        await holder.query('update iam.users set phone = $2, mail = $3, profile_rev = profile_rev + 1 where id = $1', ['trace', '031-555-0000', 'trace.self@example.go.kr']);
+        const pending = api.call('PATCH', '/api/v1/users/trace', { cookie: a.cookie!, body: { org: '경합팀' } });
+        let n = 0;
+        for (let i = 0; i < 200 && n < 1; i++) {
+          n = (await pg.pool.query<{ n: number }>('select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).rows[0]!.n;
+          if (n < 1) await new Promise((r) => setTimeout(r, 25));
+        }
+        expect(n, '관리자 수정이 본인 저장의 행 잠금을 기다려야 한다').toBe(1);
+        await holder.query('commit');
+        adminReply = await pending;
+      } finally {
+        await holder.query('rollback').catch(() => undefined);
+        holder.release();
+      }
+      expect(adminReply.status, adminReply.raw).toBe(200);
+      expect((adminReply.body as { user: { phone: string; mail: string; org: string } }).user).toMatchObject({ phone: '031-555-0000', mail: 'trace.self@example.go.kr', org: '경합팀' });
+      // 관리자는 프로필 칸을 바꾸지 않았으니 rev는 본인 저장의 +1 그대로 — 최신 rev로 다시 저장하면 성공
+      const now = await prof('trace');
+      expect(now).toMatchObject({ phone: '031-555-0000', mail: 'trace.self@example.go.kr', rev: before.rev + 1 });
+      const s = await req('PUT', '/me/profile', { who: 'trace', ifMatch: now.rev, body: { dispName: '경합 뒤', phone: now.phone, mail: now.mail } });
+      expect(s.status, s.raw).toBe(200);
+    });
+
     it('[TP4203b-02] 로컬 비밀번호가 잠긴 계정의 유효한 세션(SSO 등)으로 프로필 저장 · 다른 기기 로그아웃 성공 — 중지 · 기한 지남은 401', async () => {
       await mkUser('tlock', 'tlock@example.go.kr');
       const mac = await loginAs('tlock', UA_MAC);

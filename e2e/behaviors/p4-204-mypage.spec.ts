@@ -8,10 +8,11 @@ import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { apiLogin, pageAs } from '../fixtures/p3cov-data';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import pg from 'pg';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
 import { collabEnvProblem, loginWith, startFixedCollab, testPassword } from '../scenarios/support';
-import { auditItems, mailToMailpit, seedMail } from '../fixtures/p4-307-data';
+import { auditItems, eventually, mailToMailpit, seedMail } from '../fixtures/p4-307-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { findMail, waitForMail } from '../fixtures/mailpit';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
@@ -340,6 +341,19 @@ test('[BH-mypage-058] 저장 때 프로필 오류가 있으면 아무것도 저�
   await expect(disp).toHaveValue(before.dispName);
 });
 
+/** 결재 알림 보낼 줄(notify.mails) 읽기 — 이 worktree 시나리오 DB에서 SELECT만(쓰기 없음). 그 문서 id로 시작하는 제목의 줄 */
+async function mailRowsOf(docId: string): Promise<Array<{ toUser: string; toAddr: string; status: string }>> {
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    const r = await c.query<{ toUser: string; toAddr: string; status: string }>(
+      'select to_user as "toUser", to_addr as "toAddr", status from notify.mails where starts_with(subject, $1) order by id', [docId]);
+    return r.rows;
+  } finally {
+    await c.end();
+  }
+}
+
 test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 연락처 수정’ · 결재 알림 메일이 새 주소로', async ({ browser, baseURL }) => {
   test.setTimeout(300_000);
   // 결재 알림을 받는 사람 = 사전 신청 DA 차례 결재자(tda2 — p4-307 DA_TURN). tda2가 마이페이지에서 연락처를 바꾼 뒤 tmod가 신청하면 새 주소로만 와야 한다
@@ -380,9 +394,14 @@ test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 
     // 새 주소로 왔다(worker 시작 직후 깨우기를 놓치면 1분 cron 안전망 — 90초)
     const got = await waitForMail({ to: newMail, subject, since }, { timeoutMs: 90_000 });
     expect(got.subject).toBe(subject);
-    // 같은 사건의 다른 결재자(tda) 메일까지 도착한 뒤에도 옛 주소로는 한 통도 없다
-    await waitForMail({ to: seedMail('tda'), subject, since }, { timeoutMs: 30_000 });
-    await new Promise((r) => setTimeout(r, 3_000));
+    // 고정 대기 없이(TP4203b-03): 이 결재 사건의 보낼 줄(notify.mails — 사건 하나의 받는 사람 줄은 한 트랜잭션에 들어간다)이 모두
+    // 보냄 · 실패로 확정될 때까지(재시도 대기 queued가 남지 않게) 읽기 전용으로 본 뒤에 옛 주소 0통을 단언한다
+    const rows = await eventually(() => mailRowsOf(doc.id), (rs) => rs.length > 0 && rs.every((r) => r.status !== 'queued'), `${doc.id} 결재 알림 발송 처리 끝`, 120_000, 1_000);
+    expect(rows.filter((r) => r.toUser === who).map((r) => [r.toAddr, r.status]), '바뀐 사람의 줄은 새 주소로 보냄').toEqual([[newMail, 'sent']]);
+    expect(rows.filter((r) => r.toAddr === before.mail), '옛 주소로 넣은 줄').toEqual([]);
+    // 보낸 줄은 모두 Mailpit에 도착(SMTP 수락 = 보냄) — 그 뒤 옛 주소로는 한 통도 없다
+    const sent = rows.filter((r) => r.status === 'sent').length;
+    await eventually(() => findMail({ subject: doc.id, since }), (ms) => ms.length >= sent, `${doc.id} 보낸 메일 ${sent}통 도착`, 30_000, 500);
     expect(await findMail({ to: before.mail, subject: doc.id, since }), '옛 주소로 간 결재 알림').toEqual([]);
   } finally {
     stopImportWorker(worker);
