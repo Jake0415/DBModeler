@@ -333,10 +333,10 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     expect({ ver: after.ver, selfAppr: after.selfAppr }, '정책 안 바뀜').toEqual({ ver: before.ver, selfAppr: true });
   });
 
-  test.fixme('[BH-settings-016][R-10] 사업 종료 창 · 고른 계정을 중지하면 Admin이 0명 → ‘마지막 Admin은 중지할 수 없습니다’', async () => {
+  test.fixme('[BH-settings-016] 사업 종료 창 · 고른 계정을 중지하면 Admin이 0명 → ‘마지막 Admin은 중지할 수 없습니다’', async () => {
     // 실제 흐름으로 만들 수 없음: 사업 종료는 settings · users 권한(PERMS = admin만)이 있는 사용 중 Admin만 실행하고, 실행자 본인은 중지 목록에서 빠진다
     // (packages/rules org.ts projectClosePlan stoppable = 나 제외) → 고른 계정을 모두 중지해도 실행자가 사용 중 Admin으로 남아 last_admin(350줄)에 닿지 않는다.
-    // 판정은 rules 단위 시험(projectClosePlan last_admin)이 본다 — 조정자 판단 필요(행을 단위 시험 행으로 돌릴지).
+    // 판정은 rules 단위 시험(projectClosePlan last_admin)이 본다 — 조정자 판단 필요(행을 단위 시험 행으로 돌릴지). 마지막 Admin 부분은 rules 단위 — D-160
   });
 
   test.fixme('[BH-settings-047] 시스템 탭 · [영향 미리보기] → ‘(목업)’ 알림', async () => {
