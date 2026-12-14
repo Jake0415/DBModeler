@@ -339,11 +339,29 @@ test('[BH-excel-import-076] 용어 — 용어명을 고쳐 미등록 단어가 �
   // soft — 실패해도 시험은 실패로 끝나고, 아래 이름 고친 재판정까지 확인한다
   await expect.soft(why(page, 3)).toContainText(/미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요/);
   const first = (await why(page, 3).innerText()).trim();
-  // 이름을 고친 재판정 — 같은 이름이면 같은 사유(미등록 단어명 포함)
-  await fixCell(page, 2, 'name', unk);
-  await expect(why(page, 2)).toContainText('T-UNKWORD');
-  await expect(why(page, 2)).toContainText(/미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요/);
-  await expect(why(page, 2)).toHaveText(first);
+  expect(first.startsWith('T-UNKWORD '), `3행 사유 ‘${first}’`).toBe(true);
+  const firstMsg = first.slice('T-UNKWORD '.length);
+  // 이름을 고친 재판정 — 같은 이름이면 같은 사유(미등록 단어명 포함).
+  // 목업 E-08(excel-import.html commitCell): 다시 분해한 결과가 같은 칸(용어명) 오류면 저장하지 않고 칸 메시지 · 칸 표시로 사유를 보인다(F-1395 — 행 사유 열은 그대로)
+  const [pre] = await Promise.all([
+    // 칸 보정 미리보기만(행을 고르면 나가는 ‘수정 제안’ 미리보기 source=suggest는 제외)
+    page.waitForResponse((r) => /\/api\/v1\/dict-batches\/[^/]+\/fixes$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST' && (r.request().postDataJSON() as { source?: string }).source === 'cell'),
+    fixCell(page, 2, 'name', unk),
+  ]);
+  expect(pre.status()).toBe(200);
+  const preBody = pre.request().postDataJSON() as { preview?: boolean };
+  expect(preBody.preview, '다시 분해는 미리보기(저장 없음) 판정').toBe(true);
+  const sim = ((await pre.json()) as { rows: { n: number; st: string; rule: string | null; why: string; bad?: string }[] }).rows[0]!;
+  // 서버 재판정 = 오류 T-UNKWORD · 용어명 칸 · 처음부터 미등록인 3행과 같은 사유
+  expect([sim.st, sim.rule, sim.bad, sim.why]).toEqual(['err', 'T-UNKWORD', 'name', firstMsg]);
+  expect(sim.why).toMatch(/미등록 단어: [^—]*쀍[^—]* — 단어부터 등록하세요/);
+  // 화면 — 칸 메시지(role=alert)와 고친 칸(입력 값 확인 안 됨)에 같은 사유
+  await expect(page.locator('#cellmsg')).toBeVisible();
+  await expect(page.locator('#cellmsg')).toHaveText(`2행 용어명 ‘${unk}’ — ${firstMsg}. 저장하지 않았습니다 · 고친 뒤 Enter, 파일 값으로 되돌리려면 Esc`);
+  const bad = rowAt(page, 2).locator('td[data-f="name"]');
+  await expect(bad).toHaveAttribute('aria-invalid', 'true');
+  await expect(bad).toHaveAttribute('title', firstMsg);
+  await expect(bad).toHaveText(unk);
 });
 
 test('[BH-excel-import-076] 용어 — 용어명을 고치면 다시 분해해 약어를 다시 계산, 구성 단어가 다른 신청에서 승인 전이면 ‘선행 승인 필요’ 보류(‘단어 ‘{단어}’ 승인 후 재검증({신청})’)', async ({ page, accountAuth }) => {
