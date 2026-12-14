@@ -327,11 +327,12 @@ test('[BH-excel-import-086][F-1390][TP4002c-01] 도메인 목업 5행 — 파일
   expect([f2.values.name, f2.values.abbr, f2.st, f2.rule]).toEqual(['건수N5', 'NOCS_N5', 'err', 'D-NAMERULE']);
 });
 
-test('[BH-excel-import-076] 용어 — 용어명을 고쳐 미등록 단어가 생기면 다시 분해해 오류 T-UNKWORD ‘미등록 단어: {단어명} — 단어부터 등록하세요’(처음부터 미등록인 행과 같은 사유)', async ({ page, accountAuth }) => {
+test('[BH-excel-import-076] 용어 — 용어명을 고쳐 미등록 단어가 생기면 다시 분해해 오류 T-UNKWORD ‘미등록 단어: {단어명} — 단어부터 등록하세요’(처음부터 미등록인 행과 같은 사유)', async ({ page, accountAuth, baseURL }) => {
   await login(page, accountAuth, 'tmodin');
   // 공백이 든 이름(T-SPACE — 이름 칸 오류)으로 시작해 이름을 고친다. 3행 = 처음부터 같은 이름(비교 기준)
   const unk = `${W.same.name}없는말쀍`;
-  await toReview(page, '용어', '용어고침.xlsx', await smallXlsx(TERM_HEAD, [[`${W.same.name} ${W.chg.name}`, '여부C1', '이름 고칠 용어'], [unk, '여부C1', '처음부터 미등록']], '용어'));
+  const orig = `${W.same.name} ${W.chg.name}`;
+  const id = await toReview(page, '용어', '용어고침.xlsx', await smallXlsx(TERM_HEAD, [[orig, '여부C1', '이름 고칠 용어'], [unk, '여부C1', '처음부터 미등록']], '용어'));
   await expect(badge(page, 2)).toHaveText('오류');
   await expect(badge(page, 3)).toHaveText('오류');
   // 처음 판정 — 미등록 단어명이 사유에 있다(쀍이 든 조각)
@@ -343,6 +344,13 @@ test('[BH-excel-import-076] 용어 — 용어명을 고쳐 미등록 단어가 �
   const firstMsg = first.slice('T-UNKWORD '.length);
   // 이름을 고친 재판정 — 같은 이름이면 같은 사유(미등록 단어명 포함).
   // 목업 E-08(excel-import.html commitCell): 다시 분해한 결과가 같은 칸(용어명) 오류면 저장하지 않고 칸 메시지 · 칸 표시로 사유를 보인다(F-1395 — 행 사유 열은 그대로)
+  // 저장 요청(미리보기가 아닌 POST fixes)이 하나라도 나가면 잡는다(TP4G6Q-01)
+  const saves: string[] = [];
+  page.on('request', (q) => {
+    if (q.method() !== 'POST' || !/\/api\/v1\/dict-batches\/[^/]+\/fixes$/.test(new URL(q.url()).pathname)) return;
+    const b = (q.postDataJSON() ?? {}) as { preview?: boolean; source?: string };
+    if (b.preview !== true) saves.push(`source=${b.source} ${q.postData() ?? ''}`);
+  });
   const [pre] = await Promise.all([
     // 칸 보정 미리보기만(행을 고르면 나가는 ‘수정 제안’ 미리보기 source=suggest는 제외)
     page.waitForResponse((r) => /\/api\/v1\/dict-batches\/[^/]+\/fixes$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST' && (r.request().postDataJSON() as { source?: string }).source === 'cell'),
@@ -362,6 +370,14 @@ test('[BH-excel-import-076] 용어 — 용어명을 고쳐 미등록 단어가 �
   await expect(bad).toHaveAttribute('aria-invalid', 'true');
   await expect(bad).toHaveAttribute('title', firstMsg);
   await expect(bad).toHaveText(unk);
+  // 저장하지 않았다 — 저장 요청이 없고, 서버에서 2행을 다시 읽으면 원래 용어명 · 처음 판정(T-SPACE 오류) 그대로(목업 E-08 · D-094 §6)
+  const c = await apiLogin(baseURL!, 'tmodin');
+  const row2 = (await getRows(c, id)).find((r) => r.r === 2) as unknown as { st: string; rule: string | null; values: Record<string, string> } | undefined;
+  await c.dispose();
+  expect(saves, '용어명 칸 오류 뒤 저장(미리보기 아님) POST fixes').toEqual([]);
+  expect(row2, '서버 2행').toBeDefined();
+  expect([row2!.values.name, row2!.st]).toEqual([orig, 'err']);
+  expect(row2!.values.name).not.toBe(unk);
 });
 
 test('[BH-excel-import-076] 용어 — 용어명을 고치면 다시 분해해 약어를 다시 계산, 구성 단어가 다른 신청에서 승인 전이면 ‘선행 승인 필요’ 보류(‘단어 ‘{단어}’ 승인 후 재검증({신청})’)', async ({ page, accountAuth }) => {
