@@ -4,7 +4,7 @@
 // @neodb/api-client를 다른 worktree의 낡은 dist에서 불러왔다(main G4 6회째 — mypage 시험 34건 실패).
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { dirname, relative, resolve, sep } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import base from '../../vitest.config';
 import slow from '../../vitest.slow.config';
@@ -17,9 +17,9 @@ describe('Vitest 모듈 캐시 위치 — 체크아웃마다 따로(T-P4-G4F8)',
     it(`${name}: fsModuleCachePath가 이 체크아웃 안 · node_modules 밖`, () => {
       const p = cfg.test?.fsModuleCachePath;
       expect(typeof p).toBe('string');
-      const rel = relative(root, resolve(p!));
-      expect(rel.startsWith('..')).toBe(false);
-      expect(rel.split(sep)).not.toContain('node_modules');
+      // F-1479 — relative() 대신 기대 경로 <체크아웃>/.vitest-cache 와 직접 비교(대소문자 · 구분자는 resolve로 맞춤)
+      expect(resolve(p!)).toBe(resolve(root, '.vitest-cache'));
+      expect(resolve(p!).split(sep)).not.toContain('node_modules');
     });
   }
 

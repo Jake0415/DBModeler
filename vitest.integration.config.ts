@@ -1,8 +1,11 @@
 import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
 // 통합 시험(T4) — Testcontainers(Postgres)로 새 DB를 띄워 돌린다. `npm run test:integration`
 // Docker가 없으면 컨테이너 시작이 실패해 시험이 실패로 끝난다(건너뜀 없음 — 시험 계획 §0-2).
-const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`, import.meta.url));
+// 설정 파일 폴더(= 체크아웃 루트) — import.meta.url이 file:이 아닌 환경(jsdom)에서도 깨지지 않게(vitest.config.ts 설명 참고)
+const configDir = import.meta.url.startsWith('file:') ? dirname(fileURLToPath(import.meta.url)) : process.cwd();
+const src = (p: string) => resolve(configDir, 'packages', p, 'src', 'index.ts');
 export default defineConfig({
   resolve: { alias: { '@neodb/domain': src('domain'), '@neodb/rules': src('rules'), '@neodb/db': src('db'), '@neodb/model-doc': src('model-doc') } },
   test: {
@@ -16,6 +19,6 @@ export default defineConfig({
     // 파일마다 컨테이너를 따로 띄우므로 동시에 너무 많이 돌지 않게
     fileParallelism: false,
     // 변환 모듈 캐시는 체크아웃마다 따로(T-P4-G4F8 — vitest.config.ts 설명 참고)
-    fsModuleCachePath: fileURLToPath(new URL('./.vitest-cache', import.meta.url)),
+    fsModuleCachePath: resolve(configDir, '.vitest-cache'),
   },
 });
