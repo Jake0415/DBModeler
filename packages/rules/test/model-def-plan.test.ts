@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_IMPORT_CHOICES, importCommitGate, MODEL_DEF_HEADER_SPEC, planSignature, viewPlan, type ImportChoices } from '@neodb/domain';
 import { checkModelDef, modelDefIssueMsg, type SheetRows } from '../src/model-def-check.js';
-import { draftDiff, planModelDef, systemTypeNames, typeFamily, type ModelDefPlanInput, type PlanArea, type PlanEntity } from '../src/model-def-plan.js';
+import { draftDiff, firstIssueRows, planModelDef, systemTypeNames, typeFamily, type ModelDefPlanInput, type PlanArea, type PlanEntity } from '../src/model-def-plan.js';
 
 // T-P2-302 추가 계획 — 목업 import-excel.html check() 대상 판정(M-4 · W-3 · W-8 · R2-06 · Q-F4 · F-013).
 const NEW14 = MODEL_DEF_HEADER_SPEC.keys.map((k) => MODEL_DEF_HEADER_SPEC.labels[k]);
@@ -135,6 +135,30 @@ describe('planModelDef — 기존 영역(추가만)', () => {
     expect(r.plan.summary).toMatchObject({ ok: 1, skipped: 2 });
     // 관계: EMP_M은 건너뛰므로 skip
     expect(r.plan.relations.find((x) => x.child === 'EMP_M')!.status).toBe('skip');
+  });
+
+  it('[RV-R02] F-1407 — EXISTING_SKIPPED params.matches = 일치 항목 구조화 값(이름에 쉼표 · 괄호 · 근거 문구 · 숨김 안내가 있어도 그대로, 범위 밖은 hidden · 이름 비움 · 한 번만)', () => {
+    const H = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
+    const r = planModelDef(input(FILE, {
+      target: 'existing_area', areaId: TARGET,
+      areas: [
+        area(TARGET, '대상, 둘(물리명 일치)', { working: { ver: 1, entities: [ent('t1', 'EMP_M', '사원, 갑(물리명 일치)')], deleted: [] } }),
+        area(OTHER, `${H} 팀`, { working: { ver: 1, entities: [ent('o1', 'emp_m', `${H}, 을`)], deleted: [] } }),
+        area(HIDDEN, '비밀', { visible: false, working: { ver: 1, entities: [ent('h1', 'EMP_M', '숨은사원'), ent('h2', 'X_M', '사원')], deleted: [] } }),
+      ],
+    }));
+    const sk = r.issues.find((i) => i.code === 'EXISTING_SKIPPED' && i.params.table === 'EMP_M')!;
+    expect(sk.params.matches).toEqual([
+      { area: '대상, 둘(물리명 일치)', entity: '사원, 갑(물리명 일치)', table: 'EMP_M', why: '물리명 일치', hidden: false },
+      { area: `${H} 팀`, entity: `${H}, 을`, table: 'emp_m', why: '물리명 일치', hidden: false },
+      { area: '', entity: '', table: '', why: '', hidden: true },
+    ]);
+    // 기존 where · 문구는 그대로(서버 메시지 호환)
+    expect(sk.params.where).toBe(`대상, 둘(물리명 일치) › 사원, 갑(물리명 일치) EMP_M(물리명 일치), ${H} 팀 › ${H}, 을 emp_m(물리명 일치), ${H}`);
+    // 저장 행(batch_issues)에도 그대로 실린다
+    const row = firstIssueRows([], r).find((x) => x.code === 'EXISTING_SKIPPED' && (x.params as { table?: string }).table === 'EMP_M')!;
+    expect(row.params!.matches).toEqual(sk.params.matches);
+    expect(row.msg).toContain(`EMP_M(사원) — 이미 있음 · 건너뜀: 대상, 둘(물리명 일치) › 사원, 갑(물리명 일치) EMP_M(물리명 일치)`);
   });
 
   it('[RV-R02] 되살리기 — 지운 테이블은 원래 id로(기본), new를 고르면 새로 추가', () => {

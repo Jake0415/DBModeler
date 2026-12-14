@@ -282,13 +282,26 @@ function dupShortOf(i: ImportIssue): string {
 const HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
 /** where 한 항목 끝의 ‘(근거)’ — 근거는 rules model-def-plan why()의 고정 문구(물리명 · 논리명 일치) */
 const WHY_TAIL = /\(((?:물리명|논리명) 일치[^()]*)\)(?=, |$)/g;
+/** rules ModelDefSkipMatch(EXISTING_SKIPPED params.matches) 모양 — 한 항목이라도 어긋나거나 비면 null(옛 응답처럼 where로) */
+interface SkipMatch { area: string; entity: string; table: string; why: string; hidden: boolean }
+const isSkipMatch = (v: unknown): v is SkipMatch => {
+  if (!v || typeof v !== 'object') return false;
+  const m = v as Record<string, unknown>;
+  return typeof m.hidden === 'boolean' && ['area', 'entity', 'table', 'why'].every((k) => typeof m[k] === 'string');
+};
+function skipMatchesOf(v: unknown): SkipMatch[] | null {
+  return Array.isArray(v) && v.length > 0 && v.every(isSkipMatch) ? v : null;
+}
 /**
  * 건너뜀 테이블의 근거 줄(목업 470줄 — ‘<영역> › <엔터티> <물리명> — <근거>’, 열람 범위 밖은 HIDDEN_TXT).
- * 계약 PlanMatch에는 엔터티 이름이 없어 같은 테이블의 계획 문제 EXISTING_SKIPPED params.where(‘<영역> › <엔터티> <물리명>(<근거>), …’)를 줄로 바꾼다. 없으면 []
+ * 계약 PlanMatch에는 엔터티 이름이 없어 같은 테이블의 계획 문제 EXISTING_SKIPPED params.matches(구조화 값 — F-1407)를 한 항목씩 줄로 바꾼다.
+ * matches가 없는 옛 응답은 params.where(‘<영역> › <엔터티> <물리명>(<근거>), …’)를 잘라 읽는다. 없으면 []
  */
 export function skipBasisOf(t: PlanTable, issues: readonly ImportIssue[]): string[] {
   const ns = new Set(t.issues);
   const i = issues.find((x) => ns.has(x.n) && x.code === 'EXISTING_SKIPPED');
+  const ms = skipMatchesOf(i?.params?.matches);
+  if (ms) return [...new Set(ms.map((m) => (m.hidden ? HIDDEN_TXT : `${m.area} › ${m.entity}${m.table ? ` ${m.table}` : ''}${m.why ? ` — ${m.why}` : ''}`)))];
   const where = typeof i?.params?.where === 'string' ? i.params.where : '';
   if (!where) return [];
   const cut = '\u0000';
