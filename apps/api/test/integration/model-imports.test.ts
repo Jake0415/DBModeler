@@ -305,10 +305,12 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     const tgt = await createArea('XLSP 대상 영역');
     const sec = await createArea('XLSP 비밀 영역');
     await seedDoc(tgt, [{ phys: 'XLSP_DEPT_M', name: 'XLSP부서', cols: [['DEPT_CD', true]] }]);
-    await seedDoc(sec, [{ phys: 'XLSP_EMP_M', name: 'XLSP비밀사원', cols: [['EMP_NO', true]] }]);
+    await seedDoc(sec, [{ phys: 'XLSP_EMP_M', name: 'XLSP비밀사원', cols: [['EMP_NO', true]] }, { phys: 'XLSP_SEC_HID', name: 'XLSP비밀직원', cols: [['STF_NO', true]] }]);
     const rows = [
       ['XLSP_EMP_M', 'XLSP사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
       ['XLSP_DEPT_M', 'XLSP부서', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      // TP4XLSP-R102 — 논리명만 일치하고 물리명은 다른 경우(가린 응답에 대상 물리명 XLSP_SEC_HID가 없는지 따로 확인)
+      ['XLSP_STAFF_X', 'XLSP비밀직원', '', 'STF_NO', '직원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
     ];
     const { id } = await uploadReady('txout', { target: 'existing_area', areaId: tgt }, rows);
     type Row = { code: string; msg: string; params: { table: string; where: string; matches: Array<Record<string, unknown>> } };
@@ -316,13 +318,14 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
       const r = await req('GET', `/model-imports/${id}/issues?limit=200`, { who });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       const sk = (r.body.items as Row[]).filter((x) => x.code === 'EXISTING_SKIPPED');
-      return { raw: r.raw, emp: sk.find((x) => x.params.table === 'XLSP_EMP_M')!, dept: sk.find((x) => x.params.table === 'XLSP_DEPT_M')! };
+      return { raw: r.raw, emp: sk.find((x) => x.params.table === 'XLSP_EMP_M')!, dept: sk.find((x) => x.params.table === 'XLSP_DEPT_M')!, stf: sk.find((x) => x.params.table === 'XLSP_STAFF_X')! };
     };
     const NAMES = ['XLSP 비밀 영역', 'XLSP비밀사원', sec];
     // 올린 사람(지금도 ERP 담당) — 이름 그대로
     const own = await get('txout');
     expect(own.emp.msg).toBe('XLSP_EMP_M(XLSP사원) — 이미 있음 · 건너뜀: XLSP 비밀 영역 › XLSP비밀사원 XLSP_EMP_M(물리명 일치)');
     expect(own.emp.params.matches).toEqual([{ areaId: sec, area: 'XLSP 비밀 영역', entity: 'XLSP비밀사원', table: 'XLSP_EMP_M', why: '물리명 일치', hidden: false }]);
+    expect(own.stf.params.matches).toEqual([{ areaId: sec, area: 'XLSP 비밀 영역', entity: 'XLSP비밀직원', table: 'XLSP_SEC_HID', why: '논리명 일치', hidden: false }]);
     // 둘 다 볼 수 있는 다른 조회자(내부 모델러) — 그대로
     const both = await get('tmod');
     expect(both.emp.msg).toBe(own.emp.msg);
@@ -336,7 +339,9 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(cut.emp.params.where).toBe(H);
     expect(cut.emp.msg).toBe(`XLSP_EMP_M(XLSP사원) — 이미 있음 · 건너뜀: ${H}`);
     expect(cut.dept.msg).toBe(`XLSP_DEPT_M(XLSP부서) — 이미 있음 · 건너뜀: ${H}`);
-    for (const s of [...NAMES, 'XLSP 대상 영역', tgt]) expect(cut.raw, s).not.toContain(s); // 응답 본문 전체 문자열
+    expect(cut.stf.params.matches).toEqual([{ areaId: '', area: '', entity: '', table: '', why: '', hidden: true }]);
+    expect(cut.stf.msg).toBe(`XLSP_STAFF_X(XLSP비밀직원) — 이미 있음 · 건너뜀: ${H}`);
+    for (const s of [...NAMES, 'XLSP_SEC_HID', 'XLSP 대상 영역', tgt]) expect(cut.raw, s).not.toContain(s); // 응답 본문 전체 문자열
     // 저장 원본은 그대로(응답에서만 가림)
     const [st] = await pg.db.select({ msg: I.msg }).from(I).where(and(eq(I.batchId, id), eq(I.code, 'EXISTING_SKIPPED'), like(I.msg, 'XLSP_EMP_M%')));
     expect(st!.msg).toBe(own.emp.msg);

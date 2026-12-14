@@ -117,9 +117,8 @@ export class ModelImportsService {
     // TP4XLSP-01 — 건너뜀 근거는 지금 조회자의 영역별 열람 권한으로 다시 가린다(저장 원본은 올린 사람 권한 · 응답에서만)
     let items = page;
     if (page.some((r) => r.code === 'EXISTING_SKIPPED')) {
-      const [d] = await this.db.select({ plan: D.plan }).from(D).where(eq(D.batchId, b.id));
       const visible = await visibleAreas(this.db, actor, b.systemCode);
-      items = page.map((r) => issueForViewer(r, visible, (d?.plan as unknown as ModelDefPlan | null) ?? null));
+      items = page.map((r) => issueForViewer(r, visible));
     }
     return { items, nextCursor: rows.length > q.limit ? encodeCursor(String(items[items.length - 1]!.n)) : null };
   }

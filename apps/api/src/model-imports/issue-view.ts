@@ -3,7 +3,6 @@
  * 저장 행은 올린 사람(재계획이면 그 시점 올린 사람) 권한으로 만들어졌으므로 묶음을 볼 수 있어도 일치한 다른 영역을 못 보는 조회자에게
  * 영역명 · 엔터티명 · 물리명이 새지 않게 matches · where · msg를 응답에서만 다시 만든다(저장 원본은 그대로).
  */
-import type { ModelDefPlan } from '@neodb/domain';
 import { MODEL_DEF_HIDDEN_TXT, modelDefIssueMsg, type IssueRow, type ModelDefIssueParams, type ModelDefSkipMatch } from '@neodb/rules';
 
 const SKIP = 'EXISTING_SKIPPED';
@@ -13,21 +12,19 @@ const txtOf = (m: ModelDefSkipMatch) => (m.hidden ? MODEL_DEF_HIDDEN_TXT : `${m.
 
 /**
  * 조회자에게 보일 문제 행. 바뀔 것이 없으면 같은 객체를 돌려준다.
- * 영역 id 없는 옛 행(F-1407 이전 · where만)은 계획의 일치 영역을 조회자가 다 볼 때만 그대로, 아니면 숨김 안내만(판정 못 하면 가림).
+ * 일치 항목은 영역 id가 있고 조회자가 그 영역을 볼 때만 그대로, 아니면 숨김 항목으로.
+ * 영역 id 없는 옛 항목 · matches 없는 옛 행(F-1407 이전 · where만)은 일치 영역을 확인할 수 없으므로 계획을 다시 맞춰 보지 않고 항상 가린다(TP4XLSP-R101).
  */
-export function issueForViewer(r: IssueRow, visible: ReadonlySet<string>, plan: ModelDefPlan | null): IssueRow {
+export function issueForViewer(r: IssueRow, visible: ReadonlySet<string>): IssueRow {
   if (r.code !== SKIP || !r.params) return r;
   const p = r.params;
-  const phys = typeof p.table === 'string' ? p.table : r.tablePhys;
-  const t = phys == null ? undefined : plan?.tables.find((x) => x.phys === phys);
-  const allSeen = !!t && t.matches.every((m) => visible.has(m.areaId));
   const raw = Array.isArray(p.matches) ? (p.matches as ModelDefSkipMatch[]) : null;
   if (!raw) {
-    if (allSeen) return r;
+    if (p.where === MODEL_DEF_HIDDEN_TXT) return r;
     const params = { ...p, where: MODEL_DEF_HIDDEN_TXT };
     return { ...r, params, msg: modelDefIssueMsg(SKIP, params as ModelDefIssueParams) };
   }
-  const ms = raw.map((m) => (!m || m.hidden ? blank() : (m.areaId ? visible.has(m.areaId) : allSeen) ? m : blank()));
+  const ms = raw.map((m) => (m && !m.hidden && typeof m.areaId === 'string' && m.areaId !== '' && visible.has(m.areaId) ? m : blank()));
   const keys = ms.map((m) => JSON.stringify(m));
   const matches = ms.filter((_m, k) => keys.indexOf(keys[k]!) === k);
   if (JSON.stringify(matches) === JSON.stringify(raw)) return r;
