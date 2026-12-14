@@ -2,7 +2,7 @@
 // T-P4-107 홈 P4 — 오늘 할 일(확인 대기 · 결재 공백 · 만료 예정 계정 · 이름 · 부서 수정 요청) · 내 계정 사용 기한 D-n(N-04) ·
 // 할 일 없는 역할(조회만 · 감리) 안내 · 긴급 배너 · 내 결재 · 내 신청 · 결재 흐름 · 막힘 사유 · 오래 머무는 결재 + F-1364 상단 바 기관명.
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, screen, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import type { ApprovalStats, ApprovalSummary, Area, Me, System, UserItem } from '@neodb/api-client';
 import type { AdminRequest } from '../src/pages/settings/org/orgApi';
 import { INFO_KEY } from '../src/pages/settings/org/OrgTab';
@@ -120,7 +120,16 @@ function open(me: Me, users: UserItem[], w: World = {}) {
   return { sent, view };
 }
 
-const todoRow = async (name: RegExp) => within(await screen.findByRole('row', { name })).getAllByRole('cell').map((c) => c.textContent);
+/** 오늘 할 일 표의 행(현황 표에도 같은 이름의 줄이 있다 — G6S8) */
+const todoTr = async (name: RegExp) => {
+  let tr: HTMLElement | undefined;
+  await waitFor(() => {
+    tr = screen.getAllByRole('row', { name }).find((x) => x.closest('table.todo'));
+    expect(tr).toBeTruthy();
+  });
+  return tr!;
+};
+const todoRow = async (name: RegExp) => within(await todoTr(name)).getAllByRole('cell').map((c) => c.textContent);
 const todoCalm = async () => (await screen.findByText(/^문제 없음: /, { selector: '.ok-line' })).textContent;
 const heading = () => screen.findByRole('heading', { level: 1, name: '홈' });
 
@@ -145,13 +154,13 @@ describe('Admin 오늘 할 일 — BH-home-014 · 015 · 016 · 017 · 053 · 00
     expect(await todoRow(/결재 공백/)).toEqual(['결재 공백 — 처리할 사람이 없는 시스템', '1', '—', '통합ERP', '사용자 · 역할']);
     const names = [...document.querySelectorAll('#home table.todo tbody tr td:first-child')].map((x) => x.textContent);
     expect(names).toEqual(['결재 공백 — 처리할 사람이 없는 시스템', '7일 안 만료 계정', '이름 · 부서 수정 요청', '기관 담당자 확인 대기 · 내 신청', '기한 넘긴 결재 · 기관 전체']);
-    expect(await todoRow(/이름 · 부서 수정 요청/)).toEqual(['이름 · 부서 수정 요청', '1', '—', '', '<b>요청자</b>']);
+    expect(await todoRow(/이름 · 부서 수정 요청/)).toEqual(['이름 · 부서 수정 요청', '1', '—', '—','<b>요청자</b>']);
     const pr = screen.getByRole('row', { name: /이름 · 부서 수정 요청/ });
     expect(within(pr).getByRole('link').getAttribute('href')).toBe('/settings?user=u9');
     expect(pr.querySelector('b')).toBeNull();
-    expect(await todoRow(/확인 대기 · 내 신청/)).toEqual(['기관 담당자 확인 대기 · 내 신청', '1', '—', '', '확인 요청']);
+    expect(await todoRow(/확인 대기 · 내 신청/)).toEqual(['기관 담당자 확인 대기 · 내 신청', '1', '—', '—','확인 요청']);
     expect(await todoRow(/^기한 넘긴 결재 · 기관 전체/)).toEqual(['기한 넘긴 결재 · 기관 전체', '2', '6일', '3일 넘김', '오래 머무는 결재']);
-    expect(within(screen.getByRole('row', { name: /^기한 넘긴 결재 · 기관 전체/ })).getByRole('link').getAttribute('href')).toBe('#stale');
+    expect(within(await todoTr(/^기한 넘긴 결재 · 기관 전체/)).getByRole('link').getAttribute('href')).toBe('#stale');
     // BH-home-006 긴급 배너 — 기관 전체 기한 넘김
     const ban = $('#home > .urgent')!;
     expect(ban.textContent).toContain('기관 전체 기한 넘긴 결재 2건');
@@ -181,7 +190,7 @@ describe('Admin 오늘 할 일 — BH-home-014 · 015 · 016 · 017 · 053 · 00
 
   it('[TP4107-06][BH-home-015] 기관 담당자 확인 대기 · 내 신청 — 끝까지 읽는 대기 목록에서 내 신청을 센다(최근 50건 밖이어도)', async () => {
     open(meOf('tadm'), users, { ...world, adminReqs: [...world.adminReqs!, ar({ id: 'g7', kind: 'role_grant', requester: 'tadm' }), ar({ id: 'g8', kind: 'role_grant', requester: 'u9' })], myAdminReqs: [] });
-    expect(await todoRow(/확인 대기 · 내 신청/)).toEqual(['기관 담당자 확인 대기 · 내 신청', '2', '—', '', '확인 요청']);
+    expect(await todoRow(/확인 대기 · 내 신청/)).toEqual(['기관 담당자 확인 대기 · 내 신청', '2', '—', '—','확인 요청']);
   });
 
   it('[TP4107-07] 집계를 읽지 못하면 내 결재 섹션은 ‘없습니다’ 대신 기한 넘긴 결재를 읽지 못했다는 안내 — 읽은 내 차례는 그대로', async () => {
@@ -273,7 +282,7 @@ describe('모델러 — N-04 · BH-home-018 · 022 · 005 · 020 · 033 · 034 �
     const ban = $('#home > .urgent')!;
     expect(ban.textContent).toContain('보완 필요한 내 신청 1건');
     expect(within(ban).getByRole('link', { name: 'REQ-2026-0021 열기' }).getAttribute('href')).toBe('/approvals?doc=REQ-2026-0021');
-    expect(await todoRow(/미준수 · 내 업무 영역/)).toEqual(['미준수 · 내 업무 영역', '3', '—', '', '표준 맞추기']);
+    expect(await todoRow(/미준수 · 내 업무 영역/)).toEqual(['미준수 · 내 업무 영역', '3', '—', '—','표준 맞추기']);
     expect(within(screen.getByRole('row', { name: /미준수/ })).getByRole('link').getAttribute('href')).toBe('/standardize?area=e1&f=todo');
   });
 
@@ -301,14 +310,14 @@ describe('모델러 — N-04 · BH-home-018 · 022 · 005 · 020 · 033 · 034 �
 describe('할 일 없는 역할 안내 — BH-home-019 · 008', () => {
   it('[BH-home-019] 조회만 — ‘조회 — 표준 사전’ 사전 항목 수 · [표준 사전], 관리 · 집계 값은 부르지 않는다', async () => {
     const { sent } = open(meOf('tview'), [], { dictTotal: 120 });
-    expect(await todoRow(/조회 — 표준 사전/)).toEqual(['조회 — 표준 사전', '120', '—', '', '표준 사전']);
+    expect(await todoRow(/조회 — 표준 사전/)).toEqual(['조회 — 표준 사전', '120', '—', '—','표준 사전']);
     expect(within(screen.getByRole('row', { name: /조회 — 표준 사전/ })).getByRole('link').getAttribute('href')).toBe('/dictionary');
     expect(sent.filter((s) => /admin-requests|approval-stats|\/users$/.test(s))).toEqual([]);
   });
 
   it('[BH-home-019] 감리 — ‘감리 — 끝난 결재 문서’ 수 · [결재함 전체], 감사 로그 안내는 문제 없음 줄에', async () => {
     open(meOf('taud'), [], { boxes: { all: [sum({ id: 'D1', step: 'done' }), sum({ id: 'D2', step: 'done' }), sum({ id: 'L1', step: 'da' })] } });
-    expect(await todoRow(/감리 — 끝난 결재 문서/)).toEqual(['감리 — 끝난 결재 문서', '2', '—', '', '결재함 전체']);
+    expect(await todoRow(/감리 — 끝난 결재 문서/)).toEqual(['감리 — 끝난 결재 문서', '2', '—', '—','결재함 전체']);
     expect((await todoCalm())).toContain('감리 — 감사 로그 · 산출물 0건');
   });
 
@@ -321,7 +330,7 @@ describe('할 일 없는 역할 안내 — BH-home-019 · 008', () => {
 
   it('[BH-home-011] DA — 후보 큐 · 판단 대기 N건 · [후보 큐]', async () => {
     open(meOf('tda'), [], { cand: 4 });
-    expect(await todoRow(/후보 큐 · 판단 대기/)).toEqual(['후보 큐 · 판단 대기', '4', '—', '', '후보 큐']);
+    expect(await todoRow(/후보 큐 · 판단 대기/)).toEqual(['후보 큐 · 판단 대기', '4', '—', '—','후보 큐']);
   });
 });
 

@@ -7,7 +7,8 @@
  * - 기관 전체 기한 넘김 · 오래 머무는 결재 · 막힘 사유: approvalsGetStats(기관 전체 집계 — Admin은 진행 중 문서를 다 볼 수 없어 목록으로 셀 수 없다)
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Area, ApprovalStats, System, UserItem } from '@neodb/api-client';
+import type { Area, ApprovalStats, Candidate, CommonEdition, DictChange, PublicationState, System, UserItem } from '@neodb/api-client';
+import { kstDay, type AreaComp } from './sections';
 import type { AdminRequest } from '../settings/org/orgApi';
 import type { Actor } from '@neodb/domain';
 import { lineGaps, type RulesCtx } from '@neodb/rules';
@@ -128,6 +129,112 @@ export function useSystemsAreas(enabled: boolean) {
         })),
       );
     },
+  });
+}
+
+/** 영역마다 준수(outputsGetCompliance — 모델 화면과 같은 수). 영역 id → 준수 */
+export function useAreaComps(areas: readonly Area[] | undefined, enabled: boolean) {
+  const api = useApi();
+  const me = useMeData();
+  const ids = (areas ?? []).map((a) => a.id);
+  return useQuery<Map<string, AreaComp>>({
+    ...opts,
+    queryKey: ['home', 'compliance', me.id, ids],
+    enabled: enabled && !!areas,
+    queryFn: async ({ signal }) => {
+      const out = new Map<string, AreaComp>();
+      await Promise.all(
+        ids.map(async (areaId) => {
+          const r = await api.call('outputsGetCompliance', { path: { areaId }, signal });
+          if (!r.ok) throw new Error('home load');
+          const { tot, bad } = r.data;
+          out.set(areaId, { tot, bad, rate: tot ? Math.floor(((tot - bad) / tot) * 100) : null });
+        }),
+      );
+      return out;
+    },
+  });
+}
+
+/** 운영 목표 준수율(approvalsGetPolicy goalPct — settings 권한에만 있는 값) */
+export function useGoal(enabled: boolean) {
+  const api = useApi();
+  const me = useMeData();
+  return useQuery<number | null>({
+    ...opts,
+    queryKey: ['home', 'goal', me.id],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('approvalsGetPolicy', { signal });
+      if (!r.ok) throw new Error('home load');
+      return r.data.goalPct ?? null;
+    },
+  });
+}
+
+/** 검수 기준 판(rulePolicyGet ver) */
+export function useRulesVer(enabled: boolean) {
+  const api = useApi();
+  const me = useMeData();
+  return useQuery<number>({
+    ...opts,
+    queryKey: ['home', 'rules-ver', me.id],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('rulePolicyGet', { signal });
+      if (!r.ok) throw new Error('home load');
+      return r.data.ver;
+    },
+  });
+}
+
+/** 머리 판 링크 — 공통표준 현재 판 · 기관 사전 공표 상태 */
+export function useHeadEditions(enabled: boolean) {
+  const api = useApi();
+  const me = useMeData();
+  return useQuery<{ common: CommonEdition[]; pub: PublicationState }>({
+    ...opts,
+    queryKey: ['home', 'editions', me.id],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const [c, p] = await Promise.all([api.call('dictionaryListCommonEditions', { signal }), api.call('publicationsGetState', { signal })]);
+      if (!c.ok || !p.ok) throw new Error('home load');
+      return { common: c.data.items, pub: p.data };
+    },
+  });
+}
+
+/** 사전 변경(최신부터) — from(YYYY-MM-DD, 한국 날짜)보다 오래된 쪽은 더 읽지 않는다 */
+export function useDictChanges(from: string, enabled: boolean) {
+  const api = useApi();
+  const me = useMeData();
+  return useQuery<DictChange[]>({
+    ...opts,
+    queryKey: ['home', 'dict-changes', me.id, from],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const out: DictChange[] = [];
+      for (let page = 1; page <= 50; page++) {
+        const r = await api.call('dictionaryListChanges', { query: { per: 'all', act: 'all', limit: PAGE, page }, signal });
+        if (!r.ok) throw new Error('home load');
+        out.push(...r.data.items);
+        const last = r.data.items[r.data.items.length - 1];
+        if (!last || out.length >= r.data.total || kstDay(last.at) < from) break;
+      }
+      return out.filter((c) => kstDay(c.at) >= from);
+    },
+  });
+}
+
+/** 후보 전체(내 후보 — 등록한 사람으로 거른다) */
+export function useAllCands(enabled: boolean) {
+  const api = useApi();
+  const me = useMeData();
+  return useQuery<Candidate[]>({
+    ...opts,
+    queryKey: ['home', 'cands', me.id],
+    enabled,
+    queryFn: ({ signal }) => all<Candidate>((cursor) => api.call('candidatesList', { query: { state: 'all', limit: PAGE, ...(cursor ? { cursor } : {}) }, signal })),
   });
 }
 

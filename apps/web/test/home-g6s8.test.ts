@@ -1,0 +1,272 @@
+// @vitest-environment jsdom
+// T-P4-G6S8 — 홈(SC-55) 미구현 섹션: 머리 판 링크(home.html 72줄) · 역할 요청 할 일(112줄) · 상태 없는 칸 ‘—’(135줄) ·
+// 업무 영역(136 ~ 145줄) · 현황(147 ~ 164줄) · 내 후보(168 ~ 169 · 180줄) · 사전 변경 6주(199 ~ 203줄).
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, screen, within } from '@testing-library/react';
+import type { Area, ApprovalStats, Candidate, DictChange, Me, System, UserItem } from '@neodb/api-client';
+import type { AdminRequest } from '../src/pages/settings/org/orgApi';
+import { renderApp } from './render';
+import { meOf, userItem } from './fixtures';
+import { fakeIam } from './iamServer';
+import { areaRow, lastChangeDays, ledgerRows, monthCount, myCands, totalRate, weekBars, weeksFrom } from '../src/pages/home/sections';
+import { homeLayout } from '../src/pages/home/layout';
+import { todoRows } from '../src/pages/home/todo';
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
+
+const sys = (o: Partial<System> & { code: string }): System =>
+  ({ dbms: 'Oracle', dbmsVersion: '19c', description: '', editorCount: 1, finalModel: true, name: `시스템 ${o.code}`, naming: {}, namingRef: null, rev: 1, schema: 'S', ...o }) as unknown as System;
+const area = (o: Partial<Area> & { id: string; systemCode: string }, state: 'edit' | 'review' | 'confirmed' = 'edit'): Area =>
+  ({ description: '', name: `영역 ${o.id}`, off: false, owner: null, ownerName: null, rev: 1, reviewStep: null, submittedAt: null, tables: 3, version: { baseVer: null, rev: 1, state, ver: 1, work: null }, ...o }) as unknown as Area;
+const stats = (o: Partial<ApprovalStats> = {}): ApprovalStats =>
+  ({ approvePct: null, avgMs: null, done: 0, ended: 0, from: null, itemRejected: 0, items: 0, late: 0, live: 0, oldest: [], period: 'all', reasons: [], rejected: 0, requesters: [], slaDays: 3, total: 0, totalAll: 0, type: '', waiting: [], withdrawn: 0, ...o }) as ApprovalStats;
+const ar = (o: Partial<AdminRequest> & { id: string }): AdminRequest =>
+  ({ after: {}, before: {}, canConfirm: false, createdAt: '2026-12-02T01:00:00.000Z', decidedAt: null, decidedBy: null, decidedByName: null, deny: null, impact: '', kind: 'role_change', no: `AR-${o.id}`, rejectWhy: null, requester: 'u1', requesterName: '요청자', rev: 1, status: 'wait', target: null, targetName: null, title: '역할 변경', until: '2026-12-09T01:00:00.000Z', why: '', ...o }) as AdminRequest;
+const cand = (o: Partial<Candidate> & { id: string }): Candidate =>
+  ({ abbr: 'X', createdAt: '2026-12-01T01:00:00.000Z', createdBy: { id: 'tmod', name: '모델러' }, doc: null, kind: 'word', name: `후보 ${o.id}`, placeCount: 1, rev: 1, similar: null, state: 'open', ...o }) as Candidate;
+const chg = (item: string, at: string): DictChange =>
+  ({ act: 'add', at, by: null, byName: null, docId: 'D', fields: [], item, itemId: item, kind: 'word', origin: 'approved', pub: null, req: 'u', reqName: null, ver: 1 }) as DictChange;
+
+interface World {
+  systems?: Array<{ s: System; areas: Area[] }>;
+  comp?: Record<string, { tot: number; bad: number }>;
+  compFail?: boolean;
+  goal?: number;
+  adminReqs?: AdminRequest[];
+  cands?: Candidate[];
+  changes?: DictChange[];
+  stats?: ApprovalStats;
+  dictTotal?: number;
+  candOpen?: number;
+}
+
+function open(me: Me, users: UserItem[], w: World = {}) {
+  const iam = fakeIam(me, users);
+  const sent: string[] = [];
+  renderApp('/', (url, init) => {
+    const u = new URL(url, 'http://x');
+    const p = u.pathname;
+    sent.push(`${init.method ?? 'GET'} ${p}${u.search}`);
+    const ok = (body: unknown) => ({ status: 200, body });
+    if (p === '/api/v1/approvals') return ok({ items: [], nextCursor: null });
+    if (p === '/api/v1/admin-requests') return ok({ items: w.adminReqs ?? [], nextCursor: null, waitMine: 0 });
+    if (p === '/api/v1/me/admin-requests') return ok({ items: [] });
+    if (p === '/api/v1/approval-stats') return ok(w.stats ?? stats());
+    if (p === '/api/v1/approval-policy') return ok({ finalDict: true, selfAppr: false, ver: 2, goalPct: w.goal ?? 90, slaDays: 3, updatedAt: null, updatedBy: null });
+    if (p === '/api/v1/rule-policy') return ok({ at: null, body: {}, by: null, ver: 7 });
+    if (p === '/api/v1/dictionary/common-editions') return ok({ items: [{ round: 8, ver: '2025.11', current: true }] });
+    if (p === '/api/v1/publication-state') return ok({ at: '2026-11-30T03:00:00.000Z', by: null, pending: {}, round: 4, why: null });
+    if (p === '/api/v1/dictionary/changes') return ok({ base: 0, items: w.changes ?? [], since: null, total: (w.changes ?? []).length });
+    if (p === '/api/v1/systems') return ok({ items: (w.systems ?? []).map((x) => x.s), nextCursor: null });
+    const m = /^\/api\/v1\/systems\/([^/]+)\/areas$/.exec(p);
+    if (m) return ok({ items: (w.systems ?? []).find((x) => x.s.code === m[1])?.areas ?? [], nextCursor: null });
+    const c = /^\/api\/v1\/areas\/([^/]+)\/compliance$/.exec(p);
+    if (c) return w.compFail ? { status: 500, body: { code: 'SERVER_ERROR', message: 'x' } } : ok({ bad: 0, tot: 0, ...(w.comp?.[c[1]!] ?? {}) });
+    if (p === '/api/v1/candidates') {
+      const st = u.searchParams.get('state');
+      return ok({ items: st === 'open' ? Array.from({ length: w.candOpen ?? 0 }, (_, i) => cand({ id: `o${i}` })) : (w.cands ?? []), nextCursor: null });
+    }
+    if (p === '/api/v1/dictionary/search') return ok({ items: [], mode: 'all', nextCursor: null, total: w.dictTotal ?? 0, totalCapped: false });
+    return iam.responder(url, init);
+  });
+  return { sent };
+}
+const heading = () => screen.findByRole('heading', { level: 1, name: '홈' });
+const rowsOf = (el: Element) => [...el.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
+
+describe('머리 판 링크 — BH-home-002 · 003', () => {
+  it('[BH-home-002][BH-home-003] ‘공통표준 8차(2025.11)’ → /std-common(툴팁) · ‘기관 사전 제정 4차’ → /dict-history', async () => {
+    open(meOf('tmod'), []);
+    await heading();
+    const dv = await screen.findByText(/공통표준 8차/, { selector: '#dictver a' }).then((a) => a.closest('#dictver')!);
+    expect(dv.textContent).toBe('공통표준 8차(2025.11) · 기관 사전 제정 4차');
+    const a = within(dv as HTMLElement).getByRole('link', { name: '공통표준 8차(2025.11)' });
+    expect(a.getAttribute('href')).toBe('/std-common');
+    expect(a.getAttribute('title')).toBe('공통표준 · 행정표준코드 화면 열기');
+    expect(within(dv as HTMLElement).getByRole('link', { name: '기관 사전 제정 4차' }).getAttribute('href')).toBe('/dict-history');
+  });
+});
+
+describe('업무 영역 — BH-home-023 · 024 · 025 · 026 · 027 · 028 · 052', () => {
+  const world: World = {
+    systems: [
+      { s: sys({ code: 'ERP', name: '통합ERP' }), areas: [area({ id: 'e1', systemCode: 'ERP', name: '인사' }), area({ id: 'e2', systemCode: 'ERP', name: '빈', tables: 0 }), area({ id: 'e3', systemCode: 'ERP', name: '확정' }, 'confirmed')] },
+      { s: sys({ code: 'HR', name: '인사시스템', dbms: 'PostgreSQL' as System['dbms'] }), areas: [area({ id: 'h1', systemCode: 'HR', name: '급여' }, 'review'), area({ id: 'h2', systemCode: 'HR', name: '지움', off: true })] },
+    ],
+    comp: { e1: { tot: 10, bad: 2 }, e3: { tot: 4, bad: 0 }, h1: { tot: 5, bad: 0 } },
+  };
+
+  it('[BH-home-023][BH-home-024][BH-home-026][BH-home-027][BH-home-028] Admin — 전체 영역 표 · 미산정 · 다음 행동 · 목표선 · 목표 미만 색 · 아래 안내', async () => {
+    const h1 = { ...world.systems![1]!.areas[0]!, reviewDocId: 'MDL-2026-0009', reviewStep: 'da', submittedAt: '2026-11-28T01:00:00.000Z' } as Area;
+    open(meOf('tadm'), [], { ...world, systems: [world.systems![0]!, { ...world.systems![1]!, areas: [h1, world.systems![1]!.areas[1]!] }], goal: 85 });
+    await heading();
+    const sec = $('#areas')!;
+    await within(sec).findByRole('link', { name: '인사' });
+    expect([...sec.querySelectorAll('thead th')].map((x) => x.textContent)).toEqual(['영역', '시스템', '단계', '준수율', '미준수', '다음 행동']);
+    expect(rowsOf(sec)).toEqual([
+      ['인사', '통합ERP Oracle', '표준 맞추기', '80%', '2', '표준 맞추기'],
+      ['빈', '통합ERP Oracle', '작업', '미산정', '—', '모델 없음'],
+      ['확정', '통합ERP Oracle', '확정', '100%', '—', '다음 버전 시작'],
+      ['급여', '인사시스템 PostgreSQL', '검토', '100%', '—', 'MDL-2026-0009 5일'],
+    ]);
+    // 목표 85% — 80%는 목표 미만(빨강), 목표선 left 85%
+    const bars = sec.querySelectorAll<HTMLElement>('.mbar');
+    expect(bars[0]!.className).toBe('mbar bad');
+    expect(bars[1]!.className).toBe('mbar');
+    expect(bars[0]!.querySelector<HTMLElement>('b')!.style.left).toBe('85%');
+    expect(bars[0]!.querySelector<HTMLElement>('i')!.style.width).toBe('80%');
+    expect(sec.querySelector('.badge.b-warning')!.getAttribute('title')).toBe('엔터티 · 속성이 없어 준수율을 계산하지 않았습니다');
+    expect(within(sec).getByRole('link', { name: 'MDL-2026-0009' }).getAttribute('href')).toBe('/approvals?doc=MDL-2026-0009');
+    expect(within(sec).getAllByRole('link', { name: '표준 맞추기' })[0]!.getAttribute('href')).toBe('/standardize?area=e1&f=todo');
+    expect(within(sec).getByRole('link', { name: '다음 버전 시작' }).getAttribute('href')).toBe('/model?area=e3');
+    expect(sec.querySelector('.ok-line')!.textContent).toBe('막대의 세로 눈금은 목표 준수율 85%입니다. 준수율은 검수 기준 v7로 계산합니다.');
+  });
+
+  it('[BH-home-024][BH-home-052][BH-home-026] 모델러 — 담당 시스템(ERP) 영역만 · 빈 영역은 [모델 엑셀 가져오기] · [모델 시작] · 미준수 없는 작업 영역은 [확정 신청]', async () => {
+    open(meOf('tmod'), [], { ...world, comp: { ...world.comp, e1: { tot: 10, bad: 0 } } });
+    await heading();
+    const sec = $('#areas')!;
+    await within(sec).findByRole('link', { name: '인사' });
+    expect(rowsOf(sec).map((r) => r[0])).toEqual(['인사', '빈', '확정']);
+    expect(within(sec).getByRole('link', { name: '모델 엑셀 가져오기' }).getAttribute('href')).toBe('/import-excel?area=e2');
+    expect(within(sec).getByRole('link', { name: '모델 시작' }).getAttribute('href')).toBe('/model?area=e2');
+    expect(within(sec).getByRole('link', { name: '확정 신청' }).getAttribute('href')).toBe('/model?area=e1');
+    // 목표는 settings 권한에만 — 모델러는 목표선 · 목표 문구 없이(거짓 기본값을 쓰지 않는다)
+    expect(sec.querySelector('.mbar b')).toBeNull();
+    expect(sec.querySelector('.ok-line')!.textContent).toBe('준수율은 검수 기준 v7로 계산합니다.');
+  });
+
+  it('[BH-home-025] 보여 줄 영역이 없으면 ‘담당 업무 영역이 없습니다.’ · 준수를 읽지 못하면 실패 한 줄', async () => {
+    open(meOf('tmod'), [], { systems: [] });
+    await heading();
+    expect(await within($('#areas')!).findByText('담당 업무 영역이 없습니다.')).toBeTruthy();
+    cleanup();
+    open(meOf('tmod'), [], { ...world, compFail: true });
+    await heading();
+    expect(await within($('#areas')!).findByText('불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
+  });
+});
+
+describe('현황 · 사전 변경 — BH-home-030 · 031 · 032 · 044', () => {
+  it('[BH-home-030][BH-home-031][BH-home-032][BH-home-044] Admin — 현황 7줄 · 링크 · 좁은 칸 기준(.lb) · 6주 막대 · 공표 주', async () => {
+    open(meOf('tadm'), [], {
+      systems: [{ s: sys({ code: 'ERP', name: '통합ERP' }), areas: [area({ id: 'e1', systemCode: 'ERP' }), area({ id: 'e3', systemCode: 'ERP' }, 'confirmed')] }],
+      comp: { e1: { tot: 10, bad: 3 }, e3: { tot: 10, bad: 0 } },
+      goal: 90,
+      stats: stats({ late: 2, live: 5, avgMs: 4.5 * 864e5 }),
+      dictTotal: 321,
+      candOpen: 3,
+      changes: [chg('a', '2026-12-02T02:00:00.000Z'), chg('a', '2026-12-01T02:00:00.000Z'), chg('b', '2026-12-01T02:00:00.000Z'), chg('c', '2026-11-25T02:00:00.000Z'), chg('d', '2026-10-01T02:00:00.000Z')],
+    });
+    await heading();
+    const sec = await screen.findByRole('heading', { name: '현황' }).then((h) => h.closest('section')!);
+    await within(sec).findByRole('link', { name: '표준 준수율' });
+    expect([...sec.querySelectorAll('thead th')].map((x) => x.textContent)).toEqual(['항목', '값', '기준', '판정']);
+    expect(rowsOf(sec)).toEqual([
+      ['표준 준수율', '85%목표 90%', '목표 90%', '5%p 부족'],
+      ['기한 넘긴 결재 · 기관 전체', '20건', '0건', '2건 넘김'],
+      ['평균 처리 기간', '4.5일3일 이내', '3일 이내', '1.5일 초과'],
+      ['진행 중 결재', '5', '—', '—'],
+      ['확정된 업무 영역', '1/2', '—', '검토 중 0'],
+      ['표준 사전 항목', '321', '—', '이번 달 2건 변경'],
+      ['후보 큐 대기', '3', '—', '—'],
+    ]);
+    const href = (n: string) => within(sec).getByRole('link', { name: n }).getAttribute('href');
+    expect([href('표준 준수율'), href('기한 넘긴 결재 · 기관 전체'), href('진행 중 결재'), href('확정된 업무 영역'), href('표준 사전 항목'), href('후보 큐 대기')]).toEqual([
+      '#areas',
+      '#stale',
+      '/approvals?box=mine',
+      '#areas',
+      '/dictionary',
+      '/candidates',
+    ]);
+    expect(within(sec).queryByRole('link', { name: '평균 처리 기간' })).toBeNull();
+    expect(sec.querySelectorAll('td.gap.bad')).toHaveLength(3);
+    expect(sec.querySelectorAll('th.bc')).toHaveLength(1);
+    expect(sec.querySelectorAll('.lb')).toHaveLength(3);
+    // 사전 변경 6주 — 오늘 12/3(목): 주 끝 10/29 · 11/5 · 11/12 · 11/19 · 11/26 · 12/3, 공표 11/30이 든 주 강조
+    const w = await screen.findByRole('heading', { name: '사전 변경 · 최근 6주' }).then((h) => h.closest('section')!);
+    const cs = [...w.querySelectorAll('.cols6 .c')];
+    expect(cs.map((c) => c.querySelector('span')!.textContent)).toEqual(['10/29', '11/5', '11/12', '11/19', '11/26', '12/3 공표']);
+    expect(cs.map((c) => c.querySelector('b')!.textContent)).toEqual(['', '', '', '', '1', '2']);
+    expect(cs.map((c) => c.className)).toEqual(['c', 'c', 'c', 'c', 'c', 'c pub']);
+    expect((cs[5]!.querySelector('i') as HTMLElement).style.height).toBe('64px');
+    expect((cs[4]!.querySelector('i') as HTMLElement).style.height).toBe('32px');
+  });
+});
+
+describe('역할 요청 · 상태 칸 — BH-home-013 · 007', () => {
+  it('[BH-home-013][BH-home-007] Admin — ‘역할 요청’ N건 · 첫 요청자 이름(settings?user=…) · 상태 없는 칸은 ‘—’', async () => {
+    open(meOf('tadm'), [], { adminReqs: [ar({ id: 'r1', requester: 'u7', requesterName: '홍길동' }), ar({ id: 'r2', requester: 'u8', requesterName: '김철수' }), ar({ id: 'p1', kind: 'profile', requester: 'u9', requesterName: '이름' })] });
+    const row = await screen.findByRole('row', { name: /^역할 요청/ });
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['역할 요청', '2', '—', '—', '홍길동']);
+    expect(within(row).getByRole('link').getAttribute('href')).toBe('/settings?user=u7');
+    expect(row.querySelectorAll('td')[3]!.querySelector('.faint')).toBeTruthy();
+  });
+
+  it('[BH-home-013] 역할 요청이 없으면 ‘문제 없음’(모두 0건이라 접힌 줄의 툴팁)에 ‘역할 요청 0건’', async () => {
+    open(meOf('tadm'), [userItem({ id: 'tadm', roles: ['admin'] })]);
+    const end = await screen.findByText('처리할 일이 없습니다');
+    expect(end.getAttribute('title')).toContain('역할 요청 0건');
+  });
+});
+
+describe('내 후보 — BH-home-037', () => {
+  it('[BH-home-037] 모델러가 등록한 후보만 — 이름(candidates?c=…) · 종류 · 상태 + [후보 큐]', async () => {
+    open(meOf('tmod'), [], { cands: [cand({ id: 'c1', name: '고객번호' }), cand({ id: 'c2', name: '주문', kind: 'term', state: 'done' }), cand({ id: 'c3', name: '전환', state: 'converting' }), cand({ id: 'x', createdBy: { id: 'other', name: '남' } })] });
+    const sec = await screen.findByRole('heading', { name: '내 후보' }).then((h) => h.closest('section')!);
+    expect(rowsOf(sec)).toEqual([
+      ['고객번호 단어', '판단 대기'],
+      ['주문 용어', '등록 완료'],
+      ['전환 단어', '신청 전환'],
+    ]);
+    expect(within(sec).getByRole('link', { name: '고객번호' }).getAttribute('href')).toBe('/candidates?c=c1');
+    expect(within(sec).getByRole('link', { name: '후보 큐' }).getAttribute('href')).toBe('/candidates');
+    expect(sec.querySelector('.badge.b-success')!.textContent).toBe('등록 완료');
+  });
+});
+
+describe('순수 함수', () => {
+  it('sections — areaRow 분기 · totalRate · ledgerRows(못 읽은 값은 줄 없음) · weeks · myCands', () => {
+    const base = { sys: { name: 'S', dbms: 'Oracle 19c' }, canEdit: false };
+    expect(areaRow({ ...base, area: area({ id: 'a', systemCode: 'S' }), comp: null }, null, '2026-12-03').next).toEqual({ k: 'confirm' });
+    expect(areaRow({ ...base, area: area({ id: 'a', systemCode: 'S' }), comp: null }, null, '2026-12-03').dbms).toBe('Oracle');
+    expect(areaRow({ ...base, area: area({ id: 'a', systemCode: 'S', bad: 2 }), comp: null }, 90, '2026-12-03').stage).toBe('표준 맞추기');
+    const rv = areaRow({ ...base, area: { ...area({ id: 'a', systemCode: 'S' }, 'review'), reviewDocId: 'D1', reviewStep: 'final', submittedAt: '2026-12-02T01:00:00.000Z' } as Area, comp: { tot: 1, bad: 0, rate: 100 } }, 90, '2026-12-03');
+    expect(rv.next).toEqual({ k: 'review', doc: 'D1', late: false, age: 1, step: '최종 승인' });
+    expect(totalRate([null, { tot: 3, bad: 1, rate: 66 }])).toEqual({ tot: 3, rate: 66 });
+    expect(totalRate([])).toEqual({ tot: 0, rate: 0 });
+    const none = { goal: null, sla: 3, areas: null, late: null, avgDays: null, live: null, liveHref: '/approvals?box=all', dict: null, month: null, cand: null };
+    expect(ledgerRows(none)).toEqual([]);
+    const l = ledgerRows({ ...none, areas: { comps: [{ tot: 0, bad: 0, rate: null }], confirmed: 0, review: 1, total: 1 }, dict: 5, avgDays: 2 });
+    expect(l.map((r) => [r.label, r.value, r.basis, r.gap?.text ?? null])).toEqual([
+      ['표준 준수율', '미산정', null, null],
+      ['평균 처리 기간', '2.0일', '3일 이내', '충족'],
+      ['확정된 업무 영역', '0/1', null, '검토 중 1'],
+      ['표준 사전 항목', '5', null, null],
+    ]);
+    expect(ledgerRows({ ...none, late: 0, areas: { comps: [{ tot: 10, bad: 0, rate: 100 }], confirmed: 1, review: 0, total: 1 }, goal: 90 }).map((r) => r.gap?.text)).toEqual(['충족', '충족', '검토 중 0']);
+    expect(weeksFrom('2026-12-03')).toBe('2026-10-23');
+    const days = lastChangeDays([chg('a', '2026-12-01T16:00:00.000Z'), chg('a', '2026-11-01T01:00:00.000Z')]);
+    expect(days).toEqual(['2026-12-02']);
+    expect(monthCount(days, '2026-12-03')).toBe(1);
+    expect(weekBars([], '2026-12-03', null).every((w) => !w.pub && w.n === 0 && w.h === 0)).toBe(true);
+    expect(myCands([cand({ id: 'g', state: 'guided' }), cand({ id: 'r', state: 'rejected', kind: 'term' })], 'tmod').map((c) => [c.kind, c.label])).toEqual([
+      ['단어', '기존 표준어 안내'],
+      ['용어', '반려'],
+    ]);
+  });
+
+  it('layout — 모델러라도 등록한 후보가 없으면 내 후보 없음 · todo — 역할 요청 없으면 [사용자·역할](settings)', () => {
+    const L = { lead: 'modeler' as const, canEditModel: true, isDa: false, isModeler: true, guideClosed: false };
+    expect(homeLayout({ ...L, hasCands: false }).cols[1]).toEqual(['mine']);
+    expect(homeLayout({ ...L, hasCands: true }).cols[1]).toEqual(['mine', 'cand']);
+    const r = todoRows({ today: '2026-12-03', roles: ['admin'], until: null, roleReqs: [] }).find((x) => x.t === '역할 요청')!;
+    expect([r.n, r.go]).toEqual([0, ['사용자·역할', '/settings']]);
+  });
+});

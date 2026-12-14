@@ -41,6 +41,8 @@ export interface TodoInput {
   confirmWait?: number;
   /** 다른 사용자의 이름 · 부서 수정 요청(대기) */
   profileReqs?: readonly NamedId[];
+  /** 역할 요청(대기 · role_change) — 요청한 사람(목업 home.html 112줄) */
+  roleReqs?: readonly NamedId[];
   /** 7일 안 만료 계정 — 이름 · 남은 일 */
   expiring?: ReadonlyArray<{ name: string; d: number }>;
   /** 내가 낸 관리 변경 중 확인 대기 수 */
@@ -84,6 +86,10 @@ export function todoRows(i: TodoInput): TodoRow[] {
   if (has(i, 'admin')) {
     const pq = i.profileReqs ?? [];
     if (pq.length) T.push({ w: 92, t: '이름 · 부서 수정 요청', n: pq.length, old: null, go: [pq[0]!.name, `/settings?user=${encodeURIComponent(pq[0]!.id)}`] });
+    if (i.roleReqs) {
+      const rq = i.roleReqs;
+      T.push({ w: 92, t: '역할 요청', n: rq.length, old: null, go: rq.length ? [rq[0]!.name, `/settings?user=${encodeURIComponent(rq[0]!.id)}`] : ['사용자·역할', '/settings'] });
+    }
     if (i.expiring) {
       const row: TodoRow = { w: 93, t: '7일 안 만료 계정', n: i.expiring.length, old: null, go: ['사용자 · 역할', '/settings?tab=users'] };
       if (i.expiring.length) row.st = { tone: 'warn', text: i.expiring.map((u) => `${u.name} D-${u.d}`).join(' · ') };
