@@ -12,7 +12,7 @@ import { canUser, gateBPasses } from '@neodb/rules';
 import type { DdlPreset, DdlScope } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
-import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { authRedirect, deniedSystem, forbiddenPath } from '../../session/authRedirect';
 import { ME_QUERY_KEY } from '../../session/SessionGate';
 import { CATALOG_KEY } from '../system/useCatalog';
 import { ReasonDialog, isReasonRequired } from './ReasonDialog';
@@ -316,7 +316,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
         return;
       }
       if (r.status === 403 && r.error.code === 'FORBIDDEN_SCOPE') {
-        nav(forbiddenPath(NEED_VIEW, `${system!.name} DDL`), { replace: true });
+        nav(forbiddenPath(NEED_VIEW, `${system!.name} DDL`, deniedSystem(r.error)), { replace: true });
         return;
       }
       const f = downloadFailOf(r.status, r.error, view.basis);

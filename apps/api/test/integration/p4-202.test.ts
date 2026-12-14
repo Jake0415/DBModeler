@@ -527,6 +527,10 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       expect(r.status, r.raw).toBe(201);
       expect(r.body).toMatchObject({ request: { kind: 'role_change', status: 'wait', title: '역할 · 담당 변경 요청 — 시험 tmod: DA 추가', target: 'tmod' } });
       expect(r.body.confirmers).toBeGreaterThanOrEqual(1);
+      // 감사 = org-contract orgCreateMyRoleRequest ‘역할 · 담당 변경 요청’(T-P4-203 수정 2 — ‘관리 변경 확인 요청’이 아님)
+      const no1 = (r.body.request as { no: string }).no;
+      expect((await acts('역할 · 담당 변경 요청'))[0]).toMatchObject({ kind: 'admin', actorId: 'tmod', target: '역할 · 담당 변경 요청 — 시험 tmod: DA 추가', why: `${no1} · 감사 로그 화면 사용 필요` });
+      expect((await acts('관리 변경 확인 요청')).filter((x) => x.actorId === 'tmod')).toEqual([]);
       const dup = await req('POST', '/me/role-request', { who: 'tmod', idem: true, body: { want: 'off', why: '둘째' } });
       expect([dup.status, reason(dup)]).toEqual([409, 'pending_exists']);
       expect((await pg.db.select({ title: N.title }).from(N).where(eq(N.userId, 'tadm'))).map((x) => x.title)).toContain('역할 · 담당 변경 요청 — 시험 tmod: DA 추가');

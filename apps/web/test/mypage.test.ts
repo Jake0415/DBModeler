@@ -5,6 +5,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { renderApp } from './render';
 import { meOf } from './fixtures';
 import { fakeIam, sentOf, type FakeIam } from './iamServer';
+import { fakeMy, type FakeMy } from './myServer';
 
 afterEach(() => {
   cleanup();
@@ -19,12 +20,13 @@ const toastText = () => [...document.querySelectorAll('.toasts .toast .tx')].map
 const CUR = 'Old!pw1234';
 const NEXT = 'Fresh!pw2y';
 
-function open(path: string, who = 'tmodin', setup?: (f: FakeIam, me: ReturnType<typeof meOf>) => void) {
+function open(path: string, who = 'tmodin', setup?: (f: FakeIam, me: ReturnType<typeof meOf>) => void, mySetup?: (m: FakeMy) => void) {
   const me = meOf(who);
   const f = fakeIam(me, []);
   setup?.(f, me);
-  const view = renderApp(path, f.responder);
-  return { f, view };
+  const my = fakeMy(me, f.responder, mySetup);
+  const view = renderApp(path, my.responder);
+  return { f, view, my };
 }
 
 describe('머리 · 탭 — mypage.html 22 ~ 34줄', () => {
@@ -41,27 +43,27 @@ describe('머리 · 탭 — mypage.html 22 ~ 34줄', () => {
     expect($('#rb')!.textContent).toBe('조회만');
   });
 
-  it('[BH-mypage-002] 탭은 프로필 · 내 신청(T-P3-042) · 보안 · 복구 사본(T-P2-406r D-051) · 알림 설정(T-P3-703) (밑줄 탭 — tablist · aria-selected · 화살표 키) · 주소 #security로 바로 열기', async () => {
+  it('[BH-mypage-002] 탭은 목업 순서 — 프로필 · 내 신청(T-P3-042) · 복구 사본(T-P2-406r D-051) · 알림 설정(T-P3-703) · 보안 (밑줄 탭 — tablist · aria-selected · 화살표 키) · 주소 #security로 바로 열기', async () => {
     open('/mypage#security');
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['프로필', '내 신청', '보안', '복구 사본', '알림 설정']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['프로필', '내 신청', '복구 사본', '알림 설정', '보안']);
     expect(screen.getByRole('tablist')).toBeTruthy();
-    expect(tabs[2]!.getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[2]!.id);
+    expect(tabs[4]!.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[4]!.id);
     expect(screen.getByLabelText('지금 비밀번호')).toBeTruthy();
-    fireEvent.keyDown(tabs[2]!, { key: 'ArrowLeft' });
-    expect(tabs[1]!.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs[1]);
+    fireEvent.keyDown(tabs[4]!, { key: 'ArrowLeft' });
+    expect(tabs[3]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs[3]);
     expect(screen.queryByLabelText('지금 비밀번호')).toBeNull();
-    fireEvent.click(tabs[2]!);
-    expect(tabs[2]!.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(tabs[4]!);
+    expect(tabs[4]!.getAttribute('aria-selected')).toBe('true');
   });
 
-  it('[BH-mypage-002] 맞는 탭이 없는 해시는 첫 탭(프로필), 403 화면에서 온 ?req=&what=은 무시', async () => {
-    open('/mypage?req=Admin&what=%EC%84%A4%EC%A0%95#nowhere');
+  it('[BH-mypage-002] 맞는 탭이 없는 해시는 첫 탭(프로필)', async () => {
+    open('/mypage#nowhere');
     const tabs = await screen.findAllByRole('tab');
     expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(screen.queryByRole('button', { name: '역할 변경 요청' })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('저장하지 않은 변경이 없으면 저장 바가 보이지 않는다', async () => {
@@ -73,14 +75,16 @@ describe('머리 · 탭 — mypage.html 22 ~ 34줄', () => {
 });
 
 describe('프로필 — mypage.html 38 ~ 47 · 286 ~ 296줄', () => {
-  it('[BH-mypage-003] 이름 · ID 읽기 전용 + 안내 두 줄(회사 · 부서는 Me에 없어 그리지 않음)', async () => {
+  it('[BH-mypage-003] 회사명 · 부서명(내 계정 org) · 이름 · ID 읽기 전용 + 안내 두 줄(회사명은 계약에 없어 빈 칸 — BE 후속)', async () => {
     open('/mypage', 'tmod');
     const nm = await screen.findByLabelText<HTMLInputElement>('이름');
     expect(nm.readOnly).toBe(true);
     expect(nm.value).toBe('시험 모델러(외주)');
     expect(screen.getByLabelText<HTMLInputElement>('ID').value).toBe('tmod');
     expect(screen.getByLabelText<HTMLInputElement>('ID').readOnly).toBe(true);
-    expect(screen.queryByLabelText('회사명')).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('회사명').readOnly).toBe(true);
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('부서명').value).toBe('정보화팀'));
+    expect(screen.getByLabelText<HTMLInputElement>('부서명').readOnly).toBe(true);
     const page = document.body.textContent!;
     expect(page).toContain('회사 · 부서 · 이름은 관리자가 바꿉니다.');
     expect(page).toContain('틀렸으면 관리자에게 수정을 요청하세요.');

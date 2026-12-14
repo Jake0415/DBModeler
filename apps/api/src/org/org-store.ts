@@ -172,11 +172,31 @@ export const orgConflict = (reason: string, action: string, extra: Record<string
 export const orgBad = (f: { code: 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_MALFORMED'; message: string; field?: string }): AppError =>
   new AppError(400, f.code, f.message, f.field);
 
+/** 이름 · 부서 수정 글(목업 profReqText) — 바뀐 칸만 */
+export function profileText(b: { name: string; org: string }, a: { name: string; org: string }): string {
+  return [b.name !== a.name ? `이름 ${b.name} → ${a.name}` : '', b.org !== a.org ? `부서 ${b.org || '(없음)'} → ${a.org}` : ''].filter(Boolean).join(' · ');
+}
+
+/**
+ * 관리 변경 확인 요청을 만들 때의 감사 act · 대상 · 사유 — 종류 → 문구 표는 여기 한 곳(결정 쪽은 admin-requests.service adminDecisionAudit).
+ * - profile: 목업 mypage.html 204줄 · org-contract orgCreateMyProfileRequest ‘이름 · 부서 수정 요청’, 대상 ‘지금 이름 (id)’, 사유 ‘바뀐 칸 · 신청 사유’.
+ * - role_change: org-contract orgCreateMyRoleRequest ‘역할 · 담당 변경 요청’, 대상 = 제목, 사유 = 요청 번호 · 신청 사유(결정 감사와 같은 모양).
+ * - 그 밖(정책 느슨해짐 · 역할 부여 · 담당 넓히기): ‘관리 변경 확인 요청’, 대상 ‘요청 번호 제목’, 사유 그대로.
+ */
+export function adminRequestAudit(r: { kind: string; no: string; title: string; target: string | null; why: string | null; before: unknown; after: unknown }): { act: string; target: string; why: string } {
+  if (r.kind === 'profile') {
+    const b = r.before as { name: string; org: string };
+    return { act: '이름 · 부서 수정 요청', target: `${b.name} (${r.target})`, why: [profileText(b, r.after as { name: string; org: string }), r.why].filter(Boolean).join(' · ') };
+  }
+  if (r.kind === 'role_change') return { act: '역할 · 담당 변경 요청', target: r.title, why: [r.no, r.why].filter(Boolean).join(' · ') };
+  return { act: '관리 변경 확인 요청', target: `${r.no} ${r.title}`, why: r.why ?? '' };
+}
+
 /**
  * 관리 변경 확인 요청 만들기(공개 명령 — 호출자의 트랜잭션 안에서, 대상 잠금 뒤).
  * - 확인할 사람(rules adminConfirmersOf — 신청자 · 받는 사람 아닌 확인 권한자)이 없으면: 정책 · 역할은 409 no_confirmer(호출자 트랜잭션이 되돌린다), 이름 · 부서는 만든다.
  * - 같은 대상의 대기 요청이 있으면 409 pending_exists(역할 · 이름 · 부서 = 부분 유일 색인, 정책 = 같은 칸).
- * - 감사 ‘관리 변경 확인 요청’ + 확인할 사람에게 알림(정책 · 역할 appr, 이름 · 부서 sys).
+ * - 감사(종류별 문구 — adminRequestAudit) + 확인할 사람에게 알림(정책 · 역할 appr, 이름 · 부서 sys).
  */
 export async function createAdminRequest(tx: DbTx, ctx: RulesCtx, me: Actor, origin: Pick<OrgOrigin, 'ip'>, input: {
   kind: AdminRequestKindR; target: string | null; title: string; why: string; impact?: string; before: Record<string, unknown>; after: Record<string, unknown>;
@@ -212,7 +232,7 @@ export async function createAdminRequest(tx: DbTx, ctx: RulesCtx, me: Actor, ori
     if (c === 'admin_requests_role_open_uq' || c === 'admin_requests_profile_open_uq' || c === 'admin_requests_rolechg_open_uq') throw orgConflict('pending_exists', input.action);
     throw e;
   }
-  await orgAudit(tx, me, origin, { act: '관리 변경 확인 요청', target: `${row.no} ${row.title}`, why: row.why, before: input.before as AuditValues, after: input.after as AuditValues }, input.action);
+  await orgAudit(tx, me, origin, { ...adminRequestAudit(row), before: input.before as AuditValues, after: input.after as AuditValues }, input.action);
   const n = input.notice ?? { title: `${row.no} 확인 요청 — ${row.title}`, body: `${me.name} · ${row.why}`, href: adminRequestHref(row.no) };
   await orgNotify(tx, ctx, `admin-req:${row.id}:wait`, confirmers, input.kind === 'profile' || input.kind === 'role_change' ? 'sys' : 'appr', n.title, n.body, n.href);
   // 확인 요청 메일(N-07 · T-P4-303) — worker가 받는 사람(rules adminConfirmersOf)을 다시 정해 notify.mails에 넣는다(메일이 꺼져 있으면 넣지 않는다)

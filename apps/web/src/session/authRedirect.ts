@@ -6,6 +6,7 @@
  * - 그 밖 → null(부르는 쪽이 정한다)
  * 온 곳(here)은 session/returnTo로 검사한 값만 넘긴다.
  */
+import { scopeDeniedDetail } from '@neodb/domain';
 import { isPwChangeOnly } from './authError';
 
 export type Redirect = { to: string; state: { reason: string } | null };
@@ -19,24 +20,36 @@ export function withFrom(path: string, from: string | null, extra: Record<string
   return s ? `${path}?${s}` : path;
 }
 
-/** 403 오류 화면 주소 — need · what은 URLSearchParams로(손으로 이어 붙이지 않음) */
-export function forbiddenPath(need?: string, what?: string): string {
+/**
+ * 범위 거부의 시스템 코드(F-1260 · D-123 ⑤) — 서버가 403 FORBIDDEN_SCOPE의 detail.systemCode로 돌려준 사용자 입력 코드만(꼴 검사 domain scopeDeniedDetail).
+ * 업무 영역으로 거부하면 서버가 싣지 않으므로 없음 — 화면이 영역 → 시스템을 짐작해 채우지 않는다(존재 숨김).
+ */
+export function deniedSystem(e: { code: string; detail?: unknown }): string | undefined {
+  if (e.code !== 'FORBIDDEN_SCOPE' || typeof e.detail !== 'object' || e.detail === null) return undefined;
+  return scopeDeniedDetail((e.detail as { systemCode?: unknown }).systemCode)?.systemCode;
+}
+
+/** 403 오류 화면 주소 — need · what · scope는 URLSearchParams로(손으로 이어 붙이지 않음). scope(범위 밖 시스템 코드)가 있으면 오류 화면이 범위 문구 + [담당 시스템 추가 요청](목업 error.html 46 ~ 55줄) */
+export function forbiddenPath(need?: string, what?: string, scope?: string): string {
   const p = new URLSearchParams({ code: '403' });
   if (need) p.set('need', need);
   if (what) p.set('what', what);
+  const sc = scopeDeniedDetail(scope)?.systemCode;
+  if (sc) p.set('scope', sc);
   return `/error?${p.toString()}`;
 }
 
-export function authRedirect(status: number, e: { code: string; message: string }, here: string | null, forbidden?: { need: string; what: string }): Redirect | null {
+export function authRedirect(status: number, e: { code: string; message: string; detail?: unknown }, here: string | null, forbidden?: { need: string; what: string }): Redirect | null {
   if (status === 401) {
     const extra: Record<string, string> = e.code === 'SESSION_EXPIRED' ? { expired: '1' } : e.code === 'SESSION_REVOKED' ? { revoked: '1' } : {};
     return { to: withFrom('/login', here, extra), state: null };
   }
   if (isPwChangeOnly(status, e)) return { to: withFrom('/login', here), state: null };
   if (status === 403) {
-    if (forbidden) return { to: forbiddenPath(forbidden.need, forbidden.what), state: null };
+    const scope = deniedSystem(e);
+    if (forbidden) return { to: forbiddenPath(forbidden.need, forbidden.what, scope), state: null };
     // 소문자 code는 api-client가 서버 문구를 버려 SERVER_INTERNAL의 일반 문구만 남는다 — 이유로 쓰지 않는다
-    return { to: '/error?code=403', state: e.code !== 'SERVER_INTERNAL' && e.message ? { reason: e.message } : null };
+    return { to: scope ? forbiddenPath(undefined, undefined, scope) : '/error?code=403', state: e.code !== 'SERVER_INTERNAL' && e.message ? { reason: e.message } : null };
   }
   return null;
 }

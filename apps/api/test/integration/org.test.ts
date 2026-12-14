@@ -261,6 +261,9 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       expect(c.status, JSON.stringify(c.body)).toBe(201);
       expect(c.body).toMatchObject({ request: { kind: 'profile', target: 'tmod', before: { name: '시험 tmod', org: '시험팀' }, after: { name: '모델러새이름', org: '시험팀' } } });
       expect(c.body.confirmers).toBe(2);
+      // 감사 = 목업 mypage.html 204줄 ‘이름 · 부서 수정 요청’ · 대상 ‘이름 (id)’ · 사유 ‘바뀐 칸 · 신청 사유’(T-P4-203 수정 2 — ‘관리 변경 확인 요청’이 아님)
+      expect((await acts('이름 · 부서 수정 요청'))[0]).toMatchObject({ kind: 'admin', actorId: 'tmod', target: '시험 tmod (tmod)', why: '이름 시험 tmod → 모델러새이름 · 개명' });
+      expect((await acts('관리 변경 확인 요청')).filter((x) => x.actorId === 'tmod')).toEqual([]);
       const g = await req('GET', '/me/profile-request', { who: 'tmod' });
       expect(g.status).toBe(200);
       expect(g.headers.etag).toBe('1');

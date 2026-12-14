@@ -46,6 +46,7 @@ import {
   orgBad,
   orgConflict,
   orgNotify,
+  profileText,
   shownStatus,
   toAdminRequestDto,
   type AdminRequestDto,
@@ -473,7 +474,5 @@ export function adminDecisionAudit(
   return { act, target: r.title, why: to === 'stale' ? r.no : [r.no, why].filter(Boolean).join(' · ') };
 }
 
-/** 이름 · 부서 수정 글(목업 profReqText) — 바뀐 칸만 */
-export function profileText(b: { name: string; org: string }, a: { name: string; org: string }): string {
-  return [b.name !== a.name ? `이름 ${b.name} → ${a.name}` : '', b.org !== a.org ? `부서 ${b.org || '(없음)'} → ${a.org}` : ''].filter(Boolean).join(' · ');
-}
+/** 이름 · 부서 수정 글(목업 profReqText) — org-store로 옮김(만들기 감사 adminRequestAudit와 함께 쓴다) */
+export { profileText };

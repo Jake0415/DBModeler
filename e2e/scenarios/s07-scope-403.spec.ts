@@ -108,8 +108,21 @@ async function shot(id: Id, step: string): Promise<void> {
   await P[id].screenshot({ path: resolve(SHOT_DIR, `${step}-${id}.png`), fullPage: false }).catch(() => undefined);
 }
 
-/** 403 화면(목업 error.html) — 바뀜은 단언, 문구는 소프트. whatAlt = 시스템 이름 없는 형(존재 숨김 — 관찰) */
-async function screen403(id: Id, label: string, what: string, need: string, whatAlt?: string): Promise<void> {
+/**
+ * 403 화면의 분기 — 요청마다 미리 고정한 기대값(TP4203-R201: 응답의 scope 유무를 보고 분기를 고르지 않는다).
+ * D-123 ⑤: 시스템 코드는 요청 경로에 사용자가 넣은 값을 되돌려 줄 때만 싣는다.
+ * - 'scope' = ?system=<범위 밖 코드>(/system · /import-excel): 403 + &scope=<그 코드> → error.html 46 ~ 48 · 55줄 범위 문구 + [담당 시스템 추가 요청](미리 채움 sys).
+ * - 'role'  = ?area=<범위 밖 영역>(/ddl · /outputs · /import-excel — 영역만 거부, 서버가 코드를 싣지 않음): scope 없음 + 지금 역할 문구 + [역할 변경 요청].
+ *   (목업 app.js 997줄은 ?area=에도 sysCodeOfArea로 &scope=를 붙이지만, 존재 숨김 D-123 ⑤가 우선 — 조정자 지시 T-P4-203 수정 3)
+ */
+type Branch403 = 'scope' | 'role';
+const BRANCH_403 = { system: 'scope', area: 'role' } as const satisfies Record<'system' | 'area', Branch403>;
+
+/**
+ * 403 화면(목업 error.html) — 바뀜은 단언, 문구는 소프트. whatAlt = 시스템 이름 없는 형(존재 숨김 — 관찰).
+ * branch = 이 요청의 기대 분기(BRANCH_403 — 호출하는 쪽이 요청 주소 종류로 고정해 넘긴다).
+ */
+async function screen403(id: Id, label: string, what: string, need: string, whatAlt: string | undefined, branch: Branch403): Promise<void> {
   const p = P[id];
   if (!(await sx(p, `${label} 403 화면으로 바뀜`).toHaveURL(/\/error\?code=403/, { timeout: 15_000 }))) return;
   const q = new URL(p.url()).searchParams;
@@ -117,6 +130,9 @@ async function screen403(id: Id, label: string, what: string, need: string, what
   await sx(box.locator('.code'), `${label} 머리`).toHaveText('403 · 권한 없음');
   await sx(box.getByRole('heading', { level: 1 }), `${label} 제목`).toHaveText('이 화면을 볼 권한이 없습니다');
   await sx(q.get('need'), `${label} need(필요한 것)`).toBe(need);
+  // scope 유무도 요청별 기대값으로 단언한다 — ?system=은 입력한 코드 그대로, ?area=는 없음(서버가 영역의 시스템 코드를 알려 주지 않음)
+  if (branch === 'scope') await sx(q.get('scope'), `${label} scope(범위 밖 시스템 코드 — 입력값 되돌림, D-123 ⑤)`).toBe(SCM.code);
+  else await sx(q.get('scope'), `${label} scope 없음(영역만 거부 — 시스템 코드를 싣지 않음, D-123 ⑤)`).toBeNull();
   const gotWhat = q.get('what');
   if (whatAlt !== undefined && gotWhat === whatAlt) {
     note(`${label}: what = ‘${whatAlt}’(목업 ‘${what}’ — 범위 밖 시스템 이름은 존재 숨김으로 모름, 조정자 채택 · s08과 같이 받음)`);
@@ -128,8 +144,20 @@ async function screen403(id: Id, label: string, what: string, need: string, what
     const c = w.charCodeAt(w.length - 1);
     return w + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0 ? '은' : '는');
   };
-  await sx(box.locator('p'), `${label} 이유 줄`).toHaveText(`${josa(gotWhat === whatAlt && whatAlt !== undefined ? whatAlt : what)} ${need} 역할이 필요합니다. 지금 역할: ${roleLine(acct(id).roles)}.`);
+  const shownWhat = gotWhat === whatAlt && whatAlt !== undefined ? whatAlt : what;
+  if (branch === 'scope') {
+    // 범위 문구(error.html 48줄) — 조회 범위 = 내 담당 시스템 이름(이 계정 = 통합ERP), 역할 문구 · [역할 변경 요청]은 없다
+    const mine = acct(id).systems.map((c) => [ERP, SCM, RQMS].find((s) => s.code === c)?.name ?? c).join(', ') || '없음';
+    await sx(box.locator('p'), `${label} 이유 줄(범위)`).toHaveText(`${josa(shownWhat)} 내 조회 범위 밖이라 볼 수 없습니다. 조회 범위: 내 담당 시스템(${mine}).`);
+    const req = box.getByRole('link', { name: '담당 시스템 추가 요청', exact: true });
+    await sx(req, `${label} 담당 시스템 추가 요청`).toBeVisible();
+    await sx(req, `${label} 담당 시스템 추가 요청 — 미리 채움(error.html 55줄)`).toHaveAttribute('href', `/mypage?req=sys&sys=${encodeURIComponent(SCM.code)}`);
+    await sx(box.getByRole('link', { name: '역할 변경 요청', exact: true }), `${label} 역할 변경 요청 없음(범위 403)`).toHaveCount(0);
+    return;
+  }
+  await sx(box.locator('p'), `${label} 이유 줄`).toHaveText(`${josa(shownWhat)} ${need} 역할이 필요합니다. 지금 역할: ${roleLine(acct(id).roles)}.`);
   await sx(box.getByRole('link', { name: '역할 변경 요청', exact: true }), `${label} 역할 변경 요청`).toBeVisible();
+  await sx(box.getByRole('link', { name: '담당 시스템 추가 요청', exact: true }), `${label} 담당 시스템 추가 요청 없음(영역 거부)`).toHaveCount(0);
 }
 
 /**
@@ -230,7 +258,7 @@ test('[S-07] ① 준비 — tadm: 시스템 ERP · SCM · RQMS, 영역 ERP 인�
 
 test('[S-07][BH-_shell-080] ② tmod: 주소 직접 입력 /system?system=SCM → 403 화면(app.js 990줄)', async () => {
   await P.tmod.goto(`/system?system=${SCM.code}`);
-  await screen403('tmod', '② tmod /system SCM', SCM.name, NEED_SHELL, '이 시스템');
+  await screen403('tmod', '② tmod /system SCM', SCM.name, NEED_SHELL, '이 시스템', BRANCH_403.system);
   await shot('tmod', '02-system-scm');
 });
 
@@ -244,13 +272,13 @@ test('[S-07][BH-ddl-001][BH-outputs-001] ④ tmod: /ddl · /outputs · /import-e
   test.setTimeout(120_000);
   const p = P.tmod;
   await p.goto(`/ddl?area=${AREA.scm}`);
-  await screen403('tmod', '④ tmod /ddl SCM', `${SCM.name} DDL`, NEED_VIEW, 'DDL');
+  await screen403('tmod', '④ tmod /ddl SCM', `${SCM.name} DDL`, NEED_VIEW, 'DDL', BRANCH_403.area);
   await p.goto(`/outputs?area=${AREA.scm}`);
-  await screen403('tmod', '④ tmod /outputs SCM', `${SCM.name} 산출물`, NEED_VIEW, '산출물');
+  await screen403('tmod', '④ tmod /outputs SCM', `${SCM.name} 산출물`, NEED_VIEW, '산출물', BRANCH_403.area);
   await p.goto(`/import-excel?area=${AREA.scm}`);
-  await screen403('tmod', '④ tmod /import-excel ?area=SCM', SCM.name, NEED_SHELL, '이 시스템');
+  await screen403('tmod', '④ tmod /import-excel ?area=SCM', SCM.name, NEED_SHELL, '이 시스템', BRANCH_403.area);
   await p.goto(`/import-excel?system=${SCM.code}`);
-  await screen403('tmod', '④ tmod /import-excel ?system=SCM', SCM.name, NEED_SHELL, '이 시스템');
+  await screen403('tmod', '④ tmod /import-excel ?system=SCM', SCM.name, NEED_SHELL, '이 시스템', BRANCH_403.system);
   await shot('tmod', '04-import-scm');
 });
 
@@ -310,17 +338,17 @@ test('[S-07][BH-model-002][BH-ddl-001][BH-outputs-001] ⑦ taud(감리 · ERP): 
   test.setTimeout(120_000);
   const p = P.taud;
   await p.goto(`/system?system=${SCM.code}`);
-  await screen403('taud', '⑦ taud /system SCM', SCM.name, NEED_SHELL, '이 시스템');
+  await screen403('taud', '⑦ taud /system SCM', SCM.name, NEED_SHELL, '이 시스템', BRANCH_403.system);
   // 모델 화면 주소는 403 화면이 아니라 볼 수 있는 첫 영역(조회 전용) + 안내 — D-084 ①
   await screenMoved('taud', '⑦ taud /model SCM');
   await p.goto(`/ddl?area=${AREA.scm}`);
-  await screen403('taud', '⑦ taud /ddl SCM', `${SCM.name} DDL`, NEED_VIEW, 'DDL');
+  await screen403('taud', '⑦ taud /ddl SCM', `${SCM.name} DDL`, NEED_VIEW, 'DDL', BRANCH_403.area);
   await p.goto(`/outputs?area=${AREA.scm}`);
-  await screen403('taud', '⑦ taud /outputs SCM', `${SCM.name} 산출물`, NEED_VIEW, '산출물');
+  await screen403('taud', '⑦ taud /outputs SCM', `${SCM.name} 산출물`, NEED_VIEW, '산출물', BRANCH_403.area);
   await p.goto(`/import-excel?area=${AREA.scm}`);
-  await screen403('taud', '⑦ taud /import-excel ?area=SCM', SCM.name, NEED_SHELL, '이 시스템');
+  await screen403('taud', '⑦ taud /import-excel ?area=SCM', SCM.name, NEED_SHELL, '이 시스템', BRANCH_403.area);
   await p.goto(`/import-excel?system=${SCM.code}`);
-  await screen403('taud', '⑦ taud /import-excel ?system=SCM', SCM.name, NEED_SHELL, '이 시스템');
+  await screen403('taud', '⑦ taud /import-excel ?system=SCM', SCM.name, NEED_SHELL, '이 시스템', BRANCH_403.system);
   await shot('taud', '07-outputs-scm');
   await scopeApis('taud', '⑦');
 });

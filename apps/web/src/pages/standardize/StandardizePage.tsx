@@ -15,7 +15,7 @@ import { naRuleToast, sendNaRule } from './naRule';
 import type { Area } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
-import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { authRedirect, deniedSystem, forbiddenPath } from '../../session/authRedirect';
 import { failureText } from '../../session/failure';
 import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
@@ -1026,7 +1026,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
 
   if (listQ.error instanceof ListError) {
     const e = listQ.error;
-    if (e.status === 403 && e.error.code === 'FORBIDDEN_SCOPE') return <Navigate to={forbiddenPath(NEED_VIEW, '표준 맞추기')} replace />;
+    if (e.status === 403 && e.error.code === 'FORBIDDEN_SCOPE') return <Navigate to={forbiddenPath(NEED_VIEW, '표준 맞추기', deniedSystem(e.error))} replace />;
     const red = authRedirect(e.status, e.error, here);
     if (red) return <Navigate to={red.to} state={red.state} replace />;
   }
