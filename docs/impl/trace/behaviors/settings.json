@@ -721,14 +721,16 @@
       "id": "BH-settings-051",
       "where": "시스템 탭 · 시스템 컬럼",
       "trigger": "버튼 '용어로 추가' 클릭",
-      "expected": "'사전에서 표준 용어를 골라 시스템 컬럼을 추가합니다(목업)' 알림",
+      "expected": "창 ‘시스템 컬럼 추가 — 사전 표준 용어에서 고르기’: 찾기(용어 · 물리명) + 사용 중인 표준 용어 목록(30개까지 — 용어 · 물리명 · 도메인 · 타입), 이미 세트에 있는 용어는 ‘이미 있음’ 배지 + 고를 수 없음, 찾는 용어가 없으면 ‘찾는 표준 용어가 없습니다 — 새 용어는 표준 사전에서 신청합니다’. 고르기 전에는 [추가] 흐리게 + ‘추가할 용어를 고르세요’ + ‘필수(NOT NULL)’ 체크",
       "roles": "settings 가진 Admin",
-      "refs": [],
+      "refs": [
+        "PH-R05",
+        "settings"
+      ],
       "states": [
         "settings.html?as=lee#sys"
       ],
-      "verify": "exempt",
-      "exemptReason": "목업 자리표시 — 버튼이 '(목업)' 문구만 띄움. 범위 결정(2026-12-13 T-P4-010): P5 — 사전 용어로 시스템 컬럼 세트 만들기는 PH-R05(W2 · 20-priority #35)"
+      "verify": "e2e"
     },
     {
       "id": "BH-settings-052",
@@ -2136,8 +2138,13 @@
       "trigger": "역할에 ‘업무 담당자’를 고르고 할당 업무 영역 체크",
       "expected": "역할 설명 ‘할당 영역 업무 검토·담당 시스템 모델 수정·사전 신청’, 할당 업무 영역 체크(시스템 › 영역). 업무 담당자가 아니면서 영역을 고르면 ‘할당 업무 영역은 업무 담당자 역할에만 둡니다’, 담당 시스템 밖 영역이면 ‘담당 시스템 밖 업무 영역은 할당할 수 없습니다 — …’. 부여는 기관 담당자 확인(높은 역할) (FB-7)",
       "roles": "admin",
-      "refs": ["users", "appr.biz"],
-      "states": ["settings.html?as=lee"],
+      "refs": [
+        "users",
+        "appr.biz"
+      ],
+      "states": [
+        "settings.html?as=lee"
+      ],
       "verify": "e2e"
     },
     {
@@ -2182,6 +2189,66 @@
       ],
       "states": [
         "settings.html?as=lee&user=park"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-159",
+      "where": "시스템 탭 · 시스템 컬럼",
+      "trigger": "화면 표시",
+      "expected": "표(#, 용어, 컬럼명, 타입, 필수, 표준 검사 ‘비대상’, 빼기)가 저장된 기관 공통 세트 하나를 보임(처음 4개 — 등록일시 · 등록자ID · 수정일시 · 수정자ID). 모두 빼면 ‘시스템 컬럼이 없습니다 — [용어로 추가]로 사전 표준 용어를 고르세요’. 아래 ‘제외할 테이블 유형’ 칸(없음 · 외부 · 외부 · 가상 · 외부 · 가상 · 폐기) + 도움말 ‘… 유형별 세트는 두지 않습니다(기관 공통 세트 하나)’",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "PH-R05",
+        "settings"
+      ],
+      "states": [
+        "settings.html?as=lee#sys"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-160",
+      "where": "시스템 컬럼 추가 창",
+      "trigger": "용어 고르고 [추가] 클릭",
+      "expected": "창이 닫히고 표 끝에 행(용어 · 컬럼명 · 도메인의 물리 타입 · 필수) — 바로 저장(저장 바 아님), 감사 로그 ‘설정 변경 — 시스템 컬럼 추가’(사전 용어 ID), 토스트 ‘시스템 컬럼 ‘<용어>’(<컬럼명>)을(를) 추가했습니다 — 모든 시스템의 물리 보기에 바로 붙고, 다음 DDL 만들기부터 DDL에도 붙습니다 · 감사 로그에 기록’. DDL에 붙는 규칙(대상 · 제외 유형 · 같은 물리명 겹침 · 순서 · NOT NULL · 키 제외 · 주석 · 증분 DDL)은 docs/ux/33-w2-mockup.md §3-1",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "PH-R05",
+        "settings"
+      ],
+      "states": [
+        "settings.html?as=lee#sys"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-161",
+      "where": "시스템 탭 · 시스템 컬럼",
+      "trigger": "행의 빼기(×) 클릭",
+      "expected": "행이 빠지고 바로 저장, 감사 로그 ‘설정 변경 — 시스템 컬럼 빼기’, 토스트 ‘시스템 컬럼 ‘<용어>’(<컬럼명>)을(를) 뺐습니다 — 모든 시스템의 물리 보기에서 바로 빠지고, 다음 DDL 만들기부터 DDL에서도 빠집니다 · 감사 로그에 기록’ + [되돌리기](같은 자리로 되살림 · 감사 로그). 포커스는 [용어로 추가]. 이미 만든 DDL 파일은 그대로(33 §3-1)",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "PH-R05",
+        "settings"
+      ],
+      "states": [
+        "settings.html?as=lee#sys"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-162",
+      "where": "시스템 탭 · 시스템 컬럼",
+      "trigger": "‘제외할 테이블 유형’ 바꾸기",
+      "expected": "저장 바에 변경 1건(시스템)으로 잡히고 [저장]하면 남음 — 그 뒤 모델 화면에서 그 유형의 엔터티에는 시스템 컬럼이 붙지 않음. [되돌리기]면 원래 값",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "PH-R05",
+        "settings"
+      ],
+      "states": [
+        "settings.html?as=lee#sys"
       ],
       "verify": "e2e"
     }
