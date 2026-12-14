@@ -37,3 +37,18 @@
     해야 한다. 근거는 BH-mypage-060이다.
   1cae58e7 정적 검토와 git diff --check를 완료했다. 통합 테스트와 E2E는 실행하지 않았다.
 ```
+
+## 재리뷰 2 (gpt-6.2-sol · medium) — 통과 → 병합 7372c220
+
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+  • TP4203b-01 고침 · 관리자 부서 수정과 본인 연락처 저장이 겹쳐도 최신 연락처와 본인 저장 리비전이 유지된다.
+  • TP4203b-03 고침 · 해당 결재 알림의 발송 처리가 끝난 뒤 옛 주소 수신 0통을 단언한다.
+  • ① apps/api/src/iam/users.service.ts:277 · FOR UPDATE 후 최신 값을 읽고, 바뀐 프로필 칸만 갱신하며 그때만 profile_rev
+    를 올린다. 부서·역할·상태 처리, If-Match 불일치 시 409, 감사 기록 경로에 회귀를 발견하지 못했다.
+  • ② apps/api/test/integration/p4-203b.test.ts:242 · pg_blocking_pids로 실제 잠금 대기를 확인하고, 커밋 뒤 최신 전화·메
+    일과 rev + 1을 단언한다.
+  • ③ e2e/behaviors/p4-204-mypage.spec.ts:399 · 읽기 전용 SELECT로 해당 문서의 발송 행이 모두 sent 또는 failed인지 확인하
+    고, Mailpit 도착을 기다린 뒤 옛 주소 0통을 단언한다.
+  2442b35f 변경분의 git diff --check를 통과했다. 통합·E2E 테스트는 재실행하지 않았다.
+```
