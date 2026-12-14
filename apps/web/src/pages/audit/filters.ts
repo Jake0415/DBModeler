@@ -81,3 +81,33 @@ export function emptyKind(c: Counts, filtered: boolean): Empty {
 
 /** 건수 줄의 앞 글 — 응답 counts로(받은 행 수로 세지 않음) */
 export const countText = (c: Counts, filtered: boolean): string => (filtered ? `${c.inPeriod}건 중 ${c.matched}건` : `${c.matched}건`);
+
+/* ---------- T-P4-206 감리 범위 · 내보내기 범위 표기 ---------- */
+
+/** 응답 scope 칸(서버 판정 = rules auditScopeOf · auditScopeFilter) — 감리 보기 띠 · 내보내기 범위 표기 */
+export type ViewScope = NonNullable<AuditEventPage['scope']>;
+
+/**
+ * 감리 보기 띠의 조회 범위 글 — 목업 54줄 sysNames(코드 → 이름, ‘전체’는 그대로, ‘, ’로 잇기 · 비면 ‘—’).
+ * 응답 scope가 있으면 그 시스템(null = 기관 전체 → ‘전체’), 응답 전이면 계정 systems(rules 판정과 같은 값). 이름을 모르면 코드
+ */
+export function bannerSystems(scope: ViewScope | undefined, mine: readonly string[], nameOf: (code: string) => string | undefined): string {
+  const codes = scope?.kind === 'auditor' ? (scope.systems ?? ['전체']) : mine;
+  return codes.map((c) => (c === '전체' ? c : (nameOf(c) ?? c))).join(', ') || '—';
+}
+
+/** 내보내기 질의 — 목록과 같은 기간 · 종류 · 검색(커서 · 건수 한도 없음, 서버가 맞은 행 전부) */
+export function exportQuery(f: Filters): Omit<ListQuery, 'limit' | 'cursor'> {
+  const { limit: _l, cursor: _c, ...q } = listQuery(f);
+  return q;
+}
+
+/** 내려받기 알림의 필터 글 — 목업 107줄(기간 · 종류 · 검색) + 감리면 서버 파일 첫 줄과 같은 감리 범위(audit-log.service exportCsv) */
+export function exportFilterText(f: Filters, scope: ViewScope | undefined): string {
+  const q = f.q.trim();
+  const sc = scope?.kind === 'auditor' ? `감리 범위(${scope.systems ? scope.systems.join(' · ') : '기관 전체'} · 승인 완료 문서)` : '';
+  return [PN[f.per], f.f && `종류 ${KN[f.f]}`, q && `검색 ‘${q}’`, sc].filter(Boolean).join(' · ');
+}
+
+/** 내려받기 알림 — 목업 107줄 글자 그대로 */
+export const exportToast = (n: number, filter: string): string => `감사 로그 ${n}건을 엑셀로 내려받았습니다 — 필터: ${filter} (파일 첫 줄에 기록)`;

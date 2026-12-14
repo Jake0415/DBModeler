@@ -16,10 +16,19 @@ const page = (items: AuditListItem[], counts = { inPeriod: items.length, matched
 const ok = (p: AuditEventPage) => ({ status: 200, body: p });
 
 /** 인증 가짜 서버 + 감사 목록 — answer가 질의(URLSearchParams)마다 응답을 정한다 */
-function server(me: Me, answer: (q: URLSearchParams) => Reply = () => ok(page([item()]))) {
+type FileReply = Response | { status: number; body?: unknown };
+function server(me: Me, answer: (q: URLSearchParams) => Reply = () => ok(page([item()])), o: { file?: () => FileReply; systems?: Array<{ code: string; name: string }> } = {}) {
   const auth = fakeAuth(me);
   const audit: URLSearchParams[] = [];
+  const files: URLSearchParams[] = [];
   const responder: Responder = (url, init) => {
+    const path = new URL(url, 'http://x').pathname;
+    if (path === '/api/v1/audit/events/export') {
+      files.push(new URL(url, 'http://x').searchParams);
+      const name = encodeURIComponent('감사로그_최근30일_1건.csv');
+      return o.file?.() ?? new Response('csv', { status: 200, headers: { 'content-type': 'text/csv', 'content-disposition': `attachment; filename*=UTF-8''${name}` } });
+    }
+    if (o.systems && path === '/api/v1/systems') return { status: 200, body: { items: o.systems, nextCursor: null } };
     if (url.includes('/api/v1/audit/events')) {
       const q = new URL(url, 'http://x').searchParams;
       audit.push(q);
@@ -29,7 +38,7 @@ function server(me: Me, answer: (q: URLSearchParams) => Reply = () => ok(page([i
     }
     return auth.responder(url, init);
   };
-  return { responder, audit, auth };
+  return { responder, audit, auth, files };
 }
 
 const location = () => screen.getByTestId('location').textContent;
@@ -98,13 +107,13 @@ describe('경로 진입 가드(F-190) — 권한 없으면 화면 · 목록 요�
     }
   });
 
-  it('[BH-audit-002] 화면에 고치기 · 지우기 조작이 없다 · [내려받기]는 F-195 전까지 그리지 않음', async () => {
+  it('[BH-audit-002] 화면에 고치기 · 지우기 조작이 없다 — 머리는 [내려받기 (N건)](목업 23줄 · F-195 내보내기 API) · [화면 안내]뿐', async () => {
     renderApp('/audit', server(meOf('tda')).responder);
     await screen.findByText('시험 DA');
     // 셸 밖 이 화면의 버튼 = 종류 칩뿐(머리 · 표에 조작 없음, 칩 ‘영구 삭제’는 거르기)
     const names = (sel: string) => [...document.querySelectorAll(`${sel} button`)].map((b) => b.textContent);
-    // 머리의 단추는 화면 안내뿐(목업 app.js 2832줄 — 감사 로그는 머리 끝에 [화면 안내], BH-_shell-053) — 고치기 · 지우기 조작 없음
-    expect(names('.page-header')).toEqual(['화면 안내']);
+    // 머리의 단추는 내려받기 · 화면 안내뿐(목업 app.js 2832줄 — 감사 로그는 머리 끝에 [화면 안내], BH-_shell-053) — 고치기 · 지우기 조작 없음
+    await waitFor(() => expect(names('.page-header')).toEqual(['내려받기 (1건)', '화면 안내']));
     expect(names('#ab')).toEqual([]);
     expect(names('.toolbar')).toEqual(['전체', '자기 승인', '영구 삭제', '결재', '역할·권한', '설정']);
   });
@@ -136,11 +145,23 @@ describe('목록 · 건수 줄 · 감리 띠', () => {
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/approvals?doc=REQ-2026-0016']);
   });
 
-  it('[BH-audit-003][R-15] 감리(taud)는 감리 보기 띠 — 조회 범위 = 시스템 코드', async () => {
+  it('[BH-audit-003][R-15] 감리(taud)는 감리 보기 띠 — 조회 범위 = 시스템 이름(목업 sysNames), 목록을 못 읽으면 코드', async () => {
     renderApp('/audit', server(meOf('taud')).responder);
     await screen.findByRole('heading', { name: '감사 로그' });
     const b = document.querySelector('.banner.info');
     expect(b?.textContent).toBe('감리 보기 — 조회 범위(ERP)의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.');
+    cleanup();
+    renderApp('/audit', server(meOf('taud'), undefined, { systems: [{ code: 'ERP', name: '통합ERP' }] }).responder);
+    await waitFor(() => expect(document.querySelector('.banner.info')?.textContent).toContain('조회 범위(통합ERP)의 끝난 결재'));
+  });
+
+  it('[BH-audit-003][R-12] 띠의 범위는 서버 응답 scope를 따른다 — 응답이 기관 전체(systems null)면 ‘전체’, 응답이 all이면 띠 없음', async () => {
+    renderApp('/audit', server(meOf('taud'), () => ok({ ...page([item()]), scope: { kind: 'auditor', systems: null } })).responder);
+    await waitFor(() => expect(document.querySelector('.banner.info')?.textContent).toContain('조회 범위(전체)의'));
+    cleanup();
+    renderApp('/audit', server(meOf('taud'), () => ok({ ...page([item()]), scope: { kind: 'all', systems: null } })).responder);
+    await screen.findByText('시험 DA');
+    expect(document.querySelector('.banner.info')).toBeNull();
   });
 
   it('[BH-audit-003] 겸임(tmulti) · DA는 띠 없음', async () => {
@@ -584,5 +605,69 @@ describe('수정 2 — 요청 중에 떠났다 와도 이전 행 0 · 오류가 
     await screen.findByText('두번째');
     expect(s.audit.length).toBe(n + 1);
     expect(last(s.audit).cursor).toBe('c2');
+  });
+});
+
+describe('T-P4-206 — [내려받기 (N건)] · 내보내기 범위 표기 · 결재 · 공표 · 영구 삭제 행', () => {
+  const stubSave = () => {
+    const urls = vi.fn(() => 'blob:x');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: urls, revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    return urls;
+  };
+
+  it('[BH-audit-020] 이름에 지금 거른 건수(응답 counts.matched), 누르면 지금 조건 그대로 내보내기 API · 알림 글(기간 · 종류 · 검색 · 파일 첫 줄)', async () => {
+    const urls = stubSave();
+    const s = server(meOf('tda'), () => ok(page([item()], { inPeriod: 9, matched: 4, older: 0 })), {
+      file: () => new Response('csv', { status: 200, headers: { 'content-type': 'text/csv', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent('감사로그_최근1년_4건.csv')}` } }),
+    });
+    renderApp('/audit?q=고객&f=role&per=365', s.responder);
+    const b = await screen.findByRole('button', { name: '내려받기 (4건)' });
+    fireEvent.click(b);
+    expect(await screen.findByText('감사 로그 4건을 엑셀로 내려받았습니다 — 필터: 최근 1년 · 종류 역할·권한 · 검색 ‘고객’ (파일 첫 줄에 기록)')).toBeTruthy();
+    expect(Object.fromEntries(s.files[0]!)).toEqual({ period: '365', kind: 'role', q: '고객' });
+    expect(urls).toHaveBeenCalledTimes(1);
+  });
+
+  it('[BH-audit-020][BH-audit-003][R-12] 감리가 내려받으면 알림 필터에 서버 파일 첫 줄과 같은 감리 범위 표기', async () => {
+    stubSave();
+    const s = server(meOf('taud'), () => ok({ ...page([item()]), scope: { kind: 'auditor', systems: ['ERP'] } }));
+    renderApp('/audit', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '내려받기 (1건)' }));
+    expect(await screen.findByText('감사 로그 1건을 엑셀로 내려받았습니다 — 필터: 최근 30일 · 감리 범위(ERP · 승인 완료 문서) (파일 첫 줄에 기록)')).toBeTruthy();
+    expect(Object.fromEntries(s.files[0]!)).toEqual({ period: '30' });
+  });
+
+  it('[BH-audit-020] 실패하면 파일 없이 알림(문구 표), 403은 서버 문구', async () => {
+    const urls = stubSave();
+    renderApp('/audit', server(meOf('tda'), undefined, { file: () => ({ status: 500, body: { code: 'SERVER_AUDIT_FAILED', message: 'x' } }) }).responder);
+    fireEvent.click(await screen.findByRole('button', { name: '내려받기 (1건)' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('내려받지 못했습니다');
+    cleanup();
+    renderApp('/audit', server(meOf('tda'), undefined, { file: () => ({ status: 403, body: { code: 'FORBIDDEN', message: '감사 로그를 볼 권한이 없습니다' } }) }).responder);
+    fireEvent.click(await screen.findByRole('button', { name: '내려받기 (1건)' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('감사 로그를 볼 권한이 없습니다');
+    expect(urls).not.toHaveBeenCalled();
+  });
+
+  it('[BH-audit-005][BH-audit-006][BH-audit-008] 결재 행 대상 = 문서 번호 링크 · 내용 = 제목, 공표 행 = 변경 내역 링크 · 제정차수 +1, 영구 삭제 = ‘ID 이름’', async () => {
+    const s = server(meOf('tda'), () =>
+      ok(page([
+        item({ id: 'd', act: 'DA 승인', kind: 'appr', target: '고객 추가(REQ-2026-0031)' }),
+        item({ id: 'p', act: '사전 공표', kind: 'dict', target: '제정 3차 공표', why: '정기' }),
+        item({ id: 'x', act: '영구 삭제', kind: 'purge', target: '고객 (W-1)', why: '중복' }),
+      ])),
+    );
+    renderApp('/audit', s.responder);
+    await waitFor(() => expect(rowsText()).toHaveLength(3));
+    const cells = (i: number) => [...document.querySelectorAll(`#ab tr:nth-child(${i}) td`)].map((t) => t.textContent);
+    expect(cells(1).slice(2, 5)).toEqual(['DA 승인', 'REQ-2026-0031', '고객 추가']);
+    expect(cells(2).slice(2, 6)).toEqual(['공표', '제정 3차 공표', '기관 사전 제정차수 +1', '정기']);
+    expect(cells(3).slice(2, 4)).toEqual(['영구 삭제', 'W-1 고객']);
+    const a = [...document.querySelectorAll('#ab a')];
+    expect(a.map((x) => x.getAttribute('href'))).toEqual(['/approvals?doc=REQ-2026-0031', '/dict-history?pub=3#pub-3']);
+    expect(a[1]?.getAttribute('title')).toBe('변경 내역에서 제정 3차 보기');
+    expect(document.querySelector('#ab tr:nth-child(3) .badge')?.className).toBe('badge b-danger');
+    expect(document.querySelector('#ab tr:nth-child(3) td:nth-child(4) .mono')?.textContent).toBe('W-1');
   });
 });

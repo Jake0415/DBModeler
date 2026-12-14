@@ -1,8 +1,8 @@
 // 감사 로그(SC-58) 순수 함수 — 기간 · 주소 대응, 행 표시(값은 글자로만), 빈 결과 판정, 감리 판정, 경로 가드의 need 글, 세션 갈래 함수.
 import { afterEach, describe, expect, it } from 'vitest';
 import { ROLE_NAME } from '@neodb/domain';
-import { permOf } from '@neodb/rules';
-import { AUDIT_NEED, AUDIT_WHAT, KN, PN, countText, emptyKind, listQuery, periodOf, readFilters, writeFilters } from '../src/pages/audit/filters';
+import { auditRowVisible, permOf, type AuditScopeR } from '@neodb/rules';
+import { AUDIT_NEED, AUDIT_WHAT, KN, PN, bannerSystems, countText, emptyKind, exportFilterText, exportQuery, exportToast, listQuery, periodOf, readFilters, writeFilters } from '../src/pages/audit/filters';
 import { fmtAt, mergePages, toRow } from '../src/pages/audit/rows';
 import { auditViewScope } from '../src/session/access';
 import { authRedirect, forbiddenPath } from '../src/session/authRedirect';
@@ -145,9 +145,9 @@ describe('행 표시 — AuditListItem → 화면 칸(값은 글자로만)', () 
   });
 
   it('[BH-audit-021] 대상 링크는 REQ- 로 시작할 때만, 문서 번호는 encodeURIComponent', () => {
-    expect(toRow(item({ target: 'REQ-2026-0016' })).target).toEqual({ text: 'REQ-2026-0016', href: '/approvals?doc=REQ-2026-0016' });
+    expect(toRow(item({ target: 'REQ-2026-0016' })).target).toEqual({ text: 'REQ-2026-0016', href: '/approvals?doc=REQ-2026-0016', title: null, code: null });
     expect(toRow(item({ target: 'REQ-1&doc=x#<b>' })).target.href).toBe(`/approvals?doc=${encodeURIComponent('REQ-1&doc=x#<b>')}`);
-    for (const t of ['req-1', 'tda', 'javascript:REQ-1', ' REQ-1']) expect(toRow(item({ target: t })).target, t).toEqual({ text: t, href: null });
+    for (const t of ['req-1', 'tda', 'javascript:REQ-1', ' REQ-1']) expect(toRow(item({ target: t })).target, t).toEqual({ text: t, href: null, title: null, code: null });
   });
 
   it('[BH-audit-021] 기호가 든 이름 · 대상 · 사유는 바꾸지 않고 글자 그대로 넘긴다', () => {
@@ -188,5 +188,65 @@ describe('세션 갈래 함수 — SessionGate와 감사 목록이 함께 쓴다
 
   it('그 밖(400 · 500 · 네트워크 0)은 갈래 없음(null) — 부르는 쪽이 정한다', () => {
     for (const s of [0, 400, 404, 500, 503]) expect(authRedirect(s, { code: 'SERVER_INTERNAL', message: 'x' }, '/audit'), String(s)).toBeNull();
+  });
+});
+
+describe('T-P4-206 — 목업과 다른 P1 표시 고침 · 감리 범위 · 내보내기 범위 표기', () => {
+  it('[BH-audit-005] 결재 감사 대상 ‘제목(REQ-…)’ → 대상 = 문서 번호 링크(결재함), 내용 = 문서 제목(목업 59줄 docLink · d.title)', () => {
+    const r = toRow(item({ act: 'DA 승인', kind: 'appr', target: '고객 <단어> 추가(REQ-2026-0031)', changed: ['step'] }));
+    expect(r.target).toEqual({ text: 'REQ-2026-0031', href: '/approvals?doc=REQ-2026-0031', title: null, code: null });
+    expect(r.content).toBe('고객 <단어> 추가');
+    // 괄호가 든 제목 — 끝의 ‘(REQ-…)’만 문서 번호
+    expect(toRow(item({ target: '이름(별칭) 바꿈(REQ-2026-0001)' })).content).toBe('이름(별칭) 바꿈');
+    // REQ- 가 아닌 끝 괄호는 문서가 아니다 — 받은 글 그대로
+    expect(toRow(item({ target: '감사 로그(3건)' })).target).toEqual({ text: '감사 로그(3건)', href: null, title: null, code: null });
+  });
+
+  it('[BH-audit-006] 사전 공표 행 — 보라 ‘공표’ 배지, 대상 ‘제정 n차 공표’ = 변경 내역 링크(?pub=n#pub-n · 툴팁), 내용 ‘기관 사전 제정차수 +1’', () => {
+    const r = toRow(item({ act: '사전 공표', kind: 'dict', target: '제정 7차 공표', why: '정기 공표' }));
+    expect(r.badge).toEqual({ text: '공표', cls: 'badge b-violet' });
+    expect(r.target).toEqual({ text: '제정 7차 공표', href: '/dict-history?pub=7#pub-7', title: '변경 내역에서 제정 7차 보기', code: null });
+    expect(r.content).toBe('기관 사전 제정차수 +1');
+    expect(r.why).toBe('정기 공표');
+  });
+
+  it('[BH-audit-008] 영구 삭제 행 — 빨간 ‘영구 삭제’ 배지, 대상 ‘ID 이름’(서버 ‘이름 (ID)’를 바꿔 그림 · ID는 고정폭), 사유', () => {
+    const r = toRow(item({ act: '영구 삭제', kind: 'purge', target: '고객 <b> (W-000123)', why: '중복' }));
+    expect(r.badge).toEqual({ text: '영구 삭제', cls: 'badge b-danger' });
+    expect(r.target).toEqual({ text: '고객 <b>', href: null, title: null, code: 'W-000123' });
+    expect(r.why).toBe('중복');
+  });
+
+  it('[BH-audit-003][R-12] 감리 띠의 조회 범위 = 서버 응답 scope의 시스템 이름(목업 sysNames — ‘, ’), 기관 전체(null) = ‘전체’, 이름을 모르면 코드', () => {
+    const names = (c: string) => ({ ERP: '통합ERP', RQMS: '요구사항관리' })[c];
+    expect(bannerSystems({ kind: 'auditor', systems: ['ERP', 'RQMS'] }, ['X'], names)).toBe('통합ERP, 요구사항관리');
+    expect(bannerSystems({ kind: 'auditor', systems: null }, ['ERP'], names)).toBe('전체');
+    expect(bannerSystems({ kind: 'auditor', systems: ['ZZ'] }, [], names)).toBe('ZZ');
+    // 응답 전에는 rules 판정 계정 systems로
+    expect(bannerSystems(undefined, ['ERP'], names)).toBe('통합ERP');
+    expect(bannerSystems(undefined, [], names)).toBe('—');
+  });
+
+  it('[BH-audit-020] 내려받기 필터 글 — 기간 · 종류 · 검색, 감리면 서버 파일 첫 줄과 같은 ‘감리 범위(… · 승인 완료 문서)’', () => {
+    expect(exportFilterText({ q: '', f: '', per: '30' }, undefined)).toBe('최근 30일');
+    expect(exportFilterText({ q: ' 고객 ', f: 'role', per: '0' }, { kind: 'all', systems: null })).toBe('전체 기간 · 종류 역할·권한 · 검색 ‘고객’');
+    expect(exportFilterText({ q: '', f: 'dict', per: '365' }, { kind: 'auditor', systems: ['ERP', 'RQMS'] })).toBe('최근 1년 · 종류 사전 반영 · 감리 범위(ERP · RQMS · 승인 완료 문서)');
+    expect(exportFilterText({ q: '', f: '', per: '30' }, { kind: 'auditor', systems: null })).toBe('최근 30일 · 감리 범위(기관 전체 · 승인 완료 문서)');
+    expect(exportToast(12, '최근 30일 · 감리 범위(ERP · 승인 완료 문서)')).toBe('감사 로그 12건을 엑셀로 내려받았습니다 — 필터: 최근 30일 · 감리 범위(ERP · 승인 완료 문서) (파일 첫 줄에 기록)');
+  });
+
+  it('[BH-audit-020] 내려받기 질의 = 목록과 같은 기간 · 종류 · 검색, 커서 · 건수 한도 없음', () => {
+    expect(exportQuery({ q: ' 고객 ', f: 'self', per: '365' })).toEqual({ period: '365', kind: 'self', q: '고객' });
+    expect(exportQuery({ q: '', f: '', per: '0' })).toEqual({ period: 'all' });
+  });
+
+  it('[BH-audit-003][R-12][R-15] 감리 범위 판정은 rules auditRowVisible — 관리 기록 · 담당 밖 · 끝나지 않은 문서는 안 보임(화면은 서버 행을 다시 거르지 않음)', () => {
+    const aud: AuditScopeR = { kind: 'auditor', systems: ['ERP'] };
+    expect(auditRowVisible(aud, { kind: 'admin', sysCode: null, act: '설정 변경', docStep: null })).toBe(false);
+    expect(auditRowVisible(aud, { kind: 'work', sysCode: 'RQMS', act: '내려받기 — DDL', docStep: null })).toBe(false);
+    expect(auditRowVisible(aud, { kind: 'work', sysCode: 'ERP', act: '내려받기 — DDL', docStep: null })).toBe(true);
+    expect(auditRowVisible(aud, { kind: 'work', sysCode: null, act: 'DA 반려', docStep: 'rejected' })).toBe(false);
+    expect(auditRowVisible(aud, { kind: 'work', sysCode: null, act: 'DA 승인', docStep: 'done' })).toBe(true);
+    expect(auditRowVisible({ kind: 'all' }, { kind: 'admin', sysCode: null, act: '설정 변경', docStep: null })).toBe(true);
   });
 });
