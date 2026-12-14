@@ -19,7 +19,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
 import { collabFailureError } from './collab-apply.client.js';
-import { issueForViewer } from './issue-view.js';
+import { issueForViewer, VIEWER_CODES } from './issue-view.js';
 import {
   AREA, B, CB, D, I, MV, SYS, audit, batchForView, deny, notFound, openVersion, recheckActor, toDto, uniqueViolation, userName, visibleAreas, writePerms,
   type BatchRow, type ModelImportDto, type WriteOrigin,
@@ -114,9 +114,9 @@ export class ModelImportsService {
       .where(and(eq(I.batchId, b.id), gt(I.n, after), q.lv ? eq(I.lv, q.lv) : undefined))
       .orderBy(asc(I.n)).limit(q.limit + 1);
     const page: IssueRow[] = rows.slice(0, q.limit).map((r) => ({ n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params ?? null, tablePhys: r.tablePhys }));
-    // TP4XLSP-01 — 건너뜀 근거는 지금 조회자의 영역별 열람 권한으로 다시 가린다(저장 원본은 올린 사람 권한 · 응답에서만)
+    // TP4XLSP-01 · TP4XLSR-02 — 다른 영역 정보(건너뜀 근거 · 다른 영역 물리명 · 엔터티명 · 다른 영역 부모 참조)는 지금 조회자의 영역별 열람 권한으로 다시 가린다(저장 원본은 올린 사람 권한 · 응답에서만)
     let items = page;
-    if (page.some((r) => r.code === 'EXISTING_SKIPPED')) {
+    if (page.some((r) => VIEWER_CODES.test(r.code))) {
       const visible = await visibleAreas(this.db, actor, b.systemCode);
       items = page.map((r) => issueForViewer(r, visible));
     }

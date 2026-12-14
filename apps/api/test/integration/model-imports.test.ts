@@ -349,6 +349,71 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect((await get('tmod')).emp.msg).toBe(own.emp.msg);
   });
 
+  it('[TP4XLSR-02][R2-01][F-1480] 다른 영역 물리명 · 엔터티명(where) · 다른 영역 부모 참조(why · 부모 구조)도 지금 조회자 권한으로 — 못 보면 영역명 · 엔터티명 · 부모 컬럼 이름이 응답 어디에도 없다', async () => {
+    await addUser(pg.db, { id: 'txout2', roles: ['modeler'] });
+    await pg.db.update(schema.users).set({ kind: 'out' }).where(eq(schema.users.id, 'txout2'));
+    await pg.db.insert(US).values({ userId: 'txout2', systemCode: 'ERP' });
+    ck.txout2 = (await api.login('txout2', PW)).cookie!;
+    const sec = await createArea('XLSR 비밀 영역');
+    await seedDoc(sec, [
+      { phys: 'XLSR_DEPT_M', name: 'XLSR비밀부서', cols: [['DEPT_CD', true]] },
+      { phys: 'XLSR_SCODE_M', name: 'XLSR비밀코드', cols: [['SCD', true]] },
+      { phys: 'XLSR_PAR_M', name: 'XLSR비밀부모', cols: [['SECRET_K', true], ['XLSR_NONPK', false]] },
+      { phys: 'XLSR_PAR2_M', name: 'XLSR비밀부모2', cols: [['XLSR_P2A', true], ['XLSR_HIDDEN_K2', true]] },
+    ]);
+    const rows = [
+      ['XLSR_DEPT_M', 'XLSR부서', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      ['XLSR_CD_X', 'XLSR비밀코드', '', 'CD', '코드', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      ['XLSR_EMP_M', 'XLSR사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      ['XLSR_EMP_M', 'XLSR사원', '', 'P_CD', '부모코드', 'VARCHAR2', '5', '', '', '', '', '', 'XLSR_PAR_M', 'SECRET_K'],
+      ['XLSR_EMP_M', 'XLSR사원', '', 'P_NP', '부모비키', 'VARCHAR2', '5', '', '', '', '', '', 'XLSR_PAR_M', 'XLSR_NONPK'],
+      ['XLSR_EMP_M', 'XLSR사원', '', 'P2_A', '부모2', 'VARCHAR2', '5', '', '', '', '', '', 'XLSR_PAR2_M', 'XLSR_P2A'],
+    ];
+    const { id } = await uploadReady('txout2', { areaName: 'XLSR 새 영역' }, rows);
+    type Row = { n: number; code: string; lv: string; msg: string; params: Record<string, unknown> };
+    const get = async (who: string) => {
+      const r = await req('GET', `/model-imports/${id}/issues?limit=200`, { who });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const items = r.body.items as Row[];
+      return { raw: r.raw, items, byN: new Map(items.map((x) => [x.n, x])) };
+    };
+    // 올린 사람(지금 ERP 담당) — 다른 영역 이름 · 구조화 값 그대로
+    const own = await get('txout2');
+    const codes = own.items.map((x) => x.code);
+    for (const c of ['SYSTEM_TABLE_TAKEN', 'ENTITY_NAME_OTHER_AREA', 'REF_OTHER_UNAVAILABLE', 'REF_NOT_PK', 'REF_PARTIAL_PK']) expect(codes, c).toContain(c);
+    const one = (code: string) => own.items.find((x) => x.code === code)!;
+    expect(one('SYSTEM_TABLE_TAKEN').params).toMatchObject({ table: 'XLSR_DEPT_M', where: 'XLSR 비밀 영역 › XLSR비밀부서', matches: [{ areaId: sec, area: 'XLSR 비밀 영역', entity: 'XLSR비밀부서', table: 'XLSR_DEPT_M', why: '', hidden: false }] });
+    expect(one('ENTITY_NAME_OTHER_AREA').params).toEqual({ name: 'XLSR비밀코드', where: 'XLSR 비밀 영역 › XLSR비밀코드', matches: [{ areaId: sec, area: 'XLSR 비밀 영역', entity: 'XLSR비밀코드', table: 'XLSR_SCODE_M', why: '', hidden: false }] });
+    expect(one('REF_OTHER_UNAVAILABLE').params).toEqual({ why: 'XLSR 비밀 영역에 확정본이 없어 참조할 수 없습니다', refTable: 'XLSR_PAR_M', matches: [{ areaId: sec, area: 'XLSR 비밀 영역', entity: 'XLSR비밀부모', table: 'XLSR_PAR_M', why: '', hidden: false }] });
+    expect(one('REF_PARTIAL_PK').msg).toContain('XLSR_HIDDEN_K2');
+    // 같은 시스템을 모두 보는 다른 조회자(내부 모델러) — 그대로
+    const both = await get('tmod');
+    expect(both.items).toEqual(own.items);
+    // 담당 회수 뒤 올린 사람 본인 — 다른 영역 이름 · 부모 구조가 어디에도 없다
+    await pg.db.delete(US).where(and(eq(US.userId, 'txout2'), eq(US.systemCode, 'ERP')));
+    const cut = await get('txout2');
+    expect(cut.items.map((x) => x.n)).toEqual(own.items.map((x) => x.n));
+    const HA = '열람 권한 밖의 업무 영역';
+    const B = { areaId: '', area: '', entity: '', table: '', why: '', hidden: true };
+    const cOf = (code: string) => cut.byN.get(one(code).n)!;
+    expect(cOf('SYSTEM_TABLE_TAKEN').params).toMatchObject({ table: 'XLSR_DEPT_M', where: HA, matches: [B] });
+    expect(cOf('SYSTEM_TABLE_TAKEN').msg).toBe(`‘XLSR_DEPT_M’은 같은 시스템 다른 업무 영역(${HA})에 있습니다. 물리명은 시스템 안에서 유일해야 합니다`);
+    expect(cOf('ENTITY_NAME_OTHER_AREA').params).toEqual({ name: 'XLSR비밀코드', where: HA, matches: [B] });
+    for (const code of ['REF_OTHER_UNAVAILABLE', 'REF_NOT_PK', 'REF_PARTIAL_PK']) {
+      const c = cOf(code), o = one(code);
+      expect(c.code, code).toBe('REF_OTHER_UNAVAILABLE');
+      expect(c.lv).toBe(o.lv);
+      expect(c.params.matches).toEqual([B]);
+      expect(String(c.params.why)).toMatch(/^참조 테이블 ‘XLSR_PAR2?_M’은 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다$/);
+    }
+    // 응답 본문 전체 문자열 — 다른 영역 이름 · id · 엔터티명 · 파일에 없는 물리명 · 부모 키 이름
+    for (const s of ['XLSR 비밀 영역', sec, 'XLSR비밀부서', 'XLSR_SCODE_M', 'XLSR비밀부모', 'XLSR_HIDDEN_K2']) expect(cut.raw, s).not.toContain(s);
+    // 저장 원본은 그대로(응답에서만 가림) · 볼 수 있는 조회자는 여전히 원문
+    const [st] = await pg.db.select({ msg: I.msg }).from(I).where(and(eq(I.batchId, id), eq(I.code, 'SYSTEM_TABLE_TAKEN')));
+    expect(st!.msg).toBe(one('SYSTEM_TABLE_TAKEN').msg);
+    expect((await get('tmod')).items).toEqual(own.items);
+  });
+
   it('[RV-R02] ③ 적용 직전 작업본이 바뀌면 409 IMPORT_PLAN_CHANGED(새 계획 저장 · ready 그대로)', async () => {
     const { id, rev } = await uploadReady('tmod', { areaName: '바뀜 영역' }, [['CHG_M', '바뀜', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
     const other = await createArea('끼어든 영역');

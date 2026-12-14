@@ -60,6 +60,22 @@ export const MODEL_DEF_RESERVED = new Set(['USER', 'DATE', 'LEVEL', 'SIZE', 'COM
 export const MODEL_DEF_HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
 const HIDDEN_TXT = MODEL_DEF_HIDDEN_TXT;
 const HIDDEN_AREA = '열람 권한 밖의 업무 영역';
+/** 범위 밖 다른 영역 항목(F-1407 · F-1480) — 이름 · 근거를 비우고 hidden */
+const HIDDEN_MATCH = (): ModelDefSkipMatch => ({ areaId: '', area: '', entity: '', table: '', why: '', hidden: true });
+const uniqMatches = (sm: ModelDefSkipMatch[]): ModelDefSkipMatch[] => { const k = sm.map((m) => JSON.stringify(m)); return sm.filter((_m, i) => k.indexOf(k[i]!) === i); };
+
+/**
+ * SYSTEM_TABLE_TAKEN · ENTITY_NAME_OTHER_AREA의 where(F-1480) — ‘영역 › 엔터티’를 쉼표로, 범위 밖이 섞이면 ‘ 외 열람 권한 밖 영역’, 모두 범위 밖이면 숨김 문구.
+ * 계획(올린 사람 권한)과 API 응답(조회자 권한으로 matches를 다시 가린 뒤)이 같은 함수로 만든다.
+ */
+export function modelDefAreaWhere(ms: readonly ModelDefSkipMatch[]): string {
+  const vis = [...new Set(ms.filter((m) => !m.hidden).map((m) => `${m.area} › ${m.entity}`))], hid = ms.some((m) => m.hidden);
+  return vis.length ? `${vis.join(', ')}${hid ? ' 외 열람 권한 밖 영역' : ''}` : HIDDEN_AREA;
+}
+/** 참조 테이블이 범위 밖 영역에만 있을 때의 REF_OTHER_UNAVAILABLE why(R2-01). 이름을 모르는 옛 행은 이름 없이(F-1480) */
+export function modelDefHiddenRefWhy(table?: string): string {
+  return table ? `참조 테이블 ${quoteJosa(table, '은/는')} ${HIDDEN_AREA}에 있어 참조로 가져올 수 없습니다` : `참조 테이블이 ${HIDDEN_AREA}에 있어 참조로 가져올 수 없습니다`;
+}
 
 /** 시스템 타입 매핑(논리 축약 → 규칙) → 물리 타입 바탕 이름(TYPE_NOT_MAPPED 판정) */
 export function systemTypeNames(map: TypeMap): string[] {
@@ -104,7 +120,7 @@ export function draftDiff(t: ModelDefDraftTable, e: PlanEntity): string[] {
 }
 
 interface SysEnt { area: PlanArea; source: 'working' | 'confirmed'; ver: number | null; e: PlanEntity; label: string }
-interface Parent { kind: 'file' | 'target' | 'other'; p: string; areaId: string | null; id: string | null; ok: boolean; hidden?: boolean; why: string; areaLabel: string; cols: Array<{ p: string; t: string; pk: boolean }> }
+interface Parent { kind: 'file' | 'target' | 'other'; p: string; areaId: string | null; id: string | null; ok: boolean; hidden?: boolean; why: string; areaLabel: string; cols: Array<{ p: string; t: string; pk: boolean }>; asked?: string; en?: string }
 
 const BLOCK_CODES_DUP = /^(DUP_|CASE_ONLY_DIFF$|SYSTEM_TABLE_TAKEN$)/;
 
@@ -141,10 +157,9 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
   const working: SysEnt[] = input.areas.flatMap((a) => (a.working?.entities ?? []).filter((e) => !e.ref).map((e) => ({ area: a, source: 'working' as const, ver: null, e, label: a.name })));
   const confirmed: SysEnt[] = input.areas.flatMap((a) => (a.confirmed?.entities ?? []).filter((e) => !e.ref).map((e) => ({ area: a, source: 'confirmed' as const, ver: a.confirmed!.ver, e, label: `${a.name} 확정본 v${a.confirmed!.ver}` })));
   const fin = (t: ModelDefDraftTable) => lowName(t.logical);
-  const whereOf = (es: SysEnt[]) => {
-    const vis = [...new Set(es.filter((x) => x.area.visible).map((x) => `${x.label} › ${x.e.name}`))], hid = es.some((x) => !x.area.visible);
-    return vis.length ? `${vis.join(', ')}${hid ? ' 외 열람 권한 밖 영역' : ''}` : HIDDEN_AREA;
-  };
+  // F-1480 — 다른 영역 일치를 구조화 값으로도(API가 조회자 권한으로 다시 가리는 열쇠 = areaId). where는 같은 값으로 만든 호환 문자열
+  const areaMatches = (es: SysEnt[]) => uniqMatches(es.map((x) => (x.area.visible ? { areaId: x.area.areaId, area: x.label, entity: x.e.name, table: x.e.phys, why: '', hidden: false } : HIDDEN_MATCH())));
+  const whereOf = (es: SysEnt[]) => { const matches = areaMatches(es); return { where: modelDefAreaWhere(matches), matches }; };
   const toMatch = (x: SysEnt, samePhys: boolean, t: ModelDefDraftTable): PlanMatch => ({ areaId: x.area.areaId, entityId: x.e.id, source: x.source, ver: x.ver, samePhys, fileDiff: draftDiff(t, x.e) });
   const dedupe = (ms: PlanMatch[]) => ms.filter((m, i) => ms.findIndex((y) => y.areaId === m.areaId && y.entityId === m.entityId) === i);
 
@@ -160,11 +175,11 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       const lg = EX.filter((x) => !ph.includes(x) && lowName(x.e.name) === fin(t));
       if (ph.length) {
         matchesOf.set(t.phys, dedupe(ph.map((x) => toMatch(x, true, t))));
-        const i = W('SYSTEM_TABLE_TAKEN', t.at, '테이블 물리명', { table: t.phys, where: whereOf(ph) }, [t.phys]);
+        const i = W('SYSTEM_TABLE_TAKEN', t.at, '테이블 물리명', { table: t.phys, ...whereOf(ph) }, [t.phys]);
         attach(t.phys, i);
         sysTaken.set(t.phys, 1);
       }
-      if (lg.length) W('ENTITY_NAME_OTHER_AREA', t.at, '테이블 논리명', { name: t.logical, where: whereOf(lg) });
+      if (lg.length) W('ENTITY_NAME_OTHER_AREA', t.at, '테이블 논리명', { name: t.logical, ...whereOf(lg) });
     }
   } else {
     for (const t of draft.tables) {
@@ -176,9 +191,7 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       const txt = [...new Set(hit.map((x) => (x.area.visible ? `${x.label} › ${x.e.name}${x.e.phys ? ` ${x.e.phys}` : ''}(${why(x)})` : HIDDEN_TXT)))].join(', ');
       matchesOf.set(t.phys, dedupe(hit.map((x) => toMatch(x, !!x.e.phys && lowName(x.e.phys) === lowName(t.phys), t))));
       // F-1407 — 같은 일치 항목을 구조화 값으로도(FE가 where를 잘라 읽지 않게). 범위 밖은 이름 · 근거를 비우고 한 번만
-      const sm: ModelDefSkipMatch[] = hit.map((x) => (x.area.visible ? { areaId: x.area.areaId, area: x.label, entity: x.e.name, table: x.e.phys, why: why(x), hidden: false } : { areaId: '', area: '', entity: '', table: '', why: '', hidden: true }));
-      const smKeys = sm.map((m) => JSON.stringify(m));
-      const matches = sm.filter((_m, k) => smKeys.indexOf(smKeys[k]!) === k);
+      const matches = uniqMatches(hit.map((x) => (x.area.visible ? { areaId: x.area.areaId, area: x.label, entity: x.e.name, table: x.e.phys, why: why(x), hidden: false } : HIDDEN_MATCH())));
       attach(t.phys, W('EXISTING_SKIPPED', t.at, '테이블', { table: t.phys, name: t.logical, where: txt, matches }));
     }
   }
@@ -225,20 +238,25 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       const hit = (es: PlanEntity[] | undefined) => es?.find((e) => !e.ref && lowName(e.phys) === lowName(name));
       if (!a.visible) { if (hit(a.confirmed?.entities) || hit(a.working?.entities)) hiddenHit = true; continue; }
       const ce = hit(a.confirmed?.entities);
-      if (ce) return { kind: 'other', p: ce.phys, areaId: a.areaId, id: ce.id, ok: true, hidden: false, why: '', areaLabel: a.name, cols: ce.attrs.map((x) => ({ p: x.phys, t: attrType(x), pk: x.pk })) };
+      if (ce) return { kind: 'other', p: ce.phys, areaId: a.areaId, id: ce.id, ok: true, hidden: false, why: '', areaLabel: a.name, asked: name, en: ce.name, cols: ce.attrs.map((x) => ({ p: x.phys, t: attrType(x), pk: x.pk })) };
       if (!fallback) {
         const oe = hit(a.working?.entities);
         if (oe) fallback = {
-          kind: 'other', p: oe.phys, areaId: a.areaId, id: null, ok: false, hidden: false, areaLabel: a.name,
+          kind: 'other', p: oe.phys, areaId: a.areaId, id: null, ok: false, hidden: false, areaLabel: a.name, asked: name, en: oe.name,
           why: a.confirmed ? `${a.name} 확정본에 이 테이블이 없습니다(작업 중에 새로 만든 테이블)` : `${a.name}에 확정본이 없어 참조할 수 없습니다`,
           cols: oe.attrs.map((x) => ({ p: x.phys, t: attrType(x), pk: x.pk })),
         };
       }
     }
     if (fallback) return fallback;
-    if (hiddenHit) return { kind: 'other', p: name, areaId: null, id: null, ok: false, hidden: true, areaLabel: HIDDEN_AREA, why: `참조 테이블 ${quoteJosa(name, '은/는')} 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다`, cols: [] };
+    if (hiddenHit) return { kind: 'other', p: name, areaId: null, id: null, ok: false, hidden: true, areaLabel: HIDDEN_AREA, why: modelDefHiddenRefWhy(name), cols: [], asked: name };
     return null;
   };
+  // F-1480 — 다른 영역 부모의 참조 문제에는 그 영역 정보를 구조화 값으로(refTable = 파일이 적은 참조 테이블 — API가 가릴 때 숨김 문구에 쓴다)
+  const refOf = (par: Parent): ModelDefIssueParams => (par.kind !== 'other' ? {} : {
+    refTable: par.asked ?? par.p,
+    matches: [par.hidden || !par.areaId ? HIDDEN_MATCH() : { areaId: par.areaId, area: par.areaLabel, entity: par.en ?? '', table: par.p, why: '', hidden: false }],
+  });
   const asRef = new Set(choices.asReference.map(lowName));
   const relations: PlanRelation[] = [];
   for (const t of draft.tables) {
@@ -249,13 +267,13 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       if (!rt || !rc) { W('REF_PAIR_INCOMPLETE', c.at, rt ? '참조 컬럼' : '참조 테이블'); continue; }
       const par = findParent(rt);
       if (!par) { W('REF_TABLE_NOT_FOUND', c.at, '참조 테이블', { table: quoteJosa(rt, '이/가'), inTarget: tgt ? ' 대상 영역에도' : '' }); continue; }
-      if (par.hidden) { W('REF_OTHER_UNAVAILABLE', c.at, '참조 테이블', { why: par.why }); continue; }
+      if (par.hidden) { W('REF_OTHER_UNAVAILABLE', c.at, '참조 테이블', { why: par.why, ...refOf(par) }); continue; }
       const pc = par.cols.find((x) => lowName(x.p) === lowName(rc));
-      if (!pc) { W('REF_COLUMN_NOT_FOUND', c.at, '참조 컬럼', { column: quoteJosa(rc, '이/가'), parent: par.p }); continue; }
-      if (!pc.pk) { W('REF_NOT_PK', c.at, '참조 컬럼', { ref: quoteJosa(`${par.p}.${pc.p}`, '이/가') }); continue; }
+      if (!pc) { W('REF_COLUMN_NOT_FOUND', c.at, '참조 컬럼', { column: quoteJosa(rc, '이/가'), parent: par.p, ...refOf(par) }); continue; }
+      if (!pc.pk) { W('REF_NOT_PK', c.at, '참조 컬럼', { ref: quoteJosa(`${par.p}.${pc.p}`, '이/가'), ...refOf(par) }); continue; }
       const ct = colType(c), f1 = typeFamily(ct), f2 = typeFamily(pc.t);
-      if (f1 && f2 && f1 !== f2) { W('REF_TYPE_MISMATCH', c.at, '컬럼 타입', { type: ct, parentType: pc.t }); continue; }
-      if (!f1 || !f2) { W('REF_TYPE_UNKNOWN', c.at, '컬럼 타입', { type: ct, parentType: pc.t }); continue; }
+      if (f1 && f2 && f1 !== f2) { W('REF_TYPE_MISMATCH', c.at, '컬럼 타입', { type: ct, parentType: pc.t, ...refOf(par) }); continue; }
+      if (!f1 || !f2) { W('REF_TYPE_UNKNOWN', c.at, '컬럼 타입', { type: ct, parentType: pc.t, ...refOf(par) }); continue; }
       const key = `${lowName(par.p)}|${par.areaId ?? ''}`;
       const gs = groups.get(key) ?? [];
       groups.set(key, gs);
@@ -265,15 +283,15 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
     }
     for (const gs of groups.values()) for (const g of gs) {
       const parPk = g.par.cols.filter((x) => x.pk).map((x) => x.p), missing = parPk.filter((p) => !g.cols.some((x) => x.pc === p));
-      if (missing.length) { W('REF_PARTIAL_PK', g.cols[0]!.c.at, '참조 컬럼', { parent: g.par.p, count: parPk.length, missing: missing.join(', ') }); continue; }
+      if (missing.length) { W('REF_PARTIAL_PK', g.cols[0]!.c.at, '참조 컬럼', { parent: g.par.p, count: parPk.length, missing: missing.join(', '), ...refOf(g.par) }); continue; }
       const status = isOk(t) || wide ? 'new' : 'skip';
       const take = g.par.kind !== 'other' ? true : g.par.ok && !g.par.hidden && asRef.has(lowName(g.par.p));
       const rel: PlanRelation = {
         child: t.phys, parentKind: g.par.kind, parentPhys: g.par.p, parentAreaId: g.par.areaId, parentEntityId: g.par.id,
         columns: g.cols.map((x) => ({ col: x.c.phys, parentCol: x.pc })), status, take,
       };
-      if (status === 'new' && g.par.kind === 'other' && !g.par.ok) W('REF_OTHER_UNAVAILABLE', g.cols[0]!.c.at, '참조 테이블', { why: g.par.why });
-      else if (status === 'new' && g.par.kind === 'other' && !take) W('REF_OTHER_NOT_TAKEN', g.cols[0]!.c.at, '참조 테이블', { area: g.par.areaLabel, parent: g.par.p });
+      if (status === 'new' && g.par.kind === 'other' && !g.par.ok) W('REF_OTHER_UNAVAILABLE', g.cols[0]!.c.at, '참조 테이블', { why: g.par.why, ...refOf(g.par) });
+      else if (status === 'new' && g.par.kind === 'other' && !take) W('REF_OTHER_NOT_TAKEN', g.cols[0]!.c.at, '참조 테이블', { area: g.par.areaLabel, parent: g.par.p, ...refOf(g.par) });
       relations.push(rel);
     }
   }

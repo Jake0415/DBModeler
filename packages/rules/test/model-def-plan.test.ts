@@ -41,7 +41,7 @@ describe('planModelDef — 새 영역', () => {
     expect(modelDefIssueMsg('SYSTEM_TABLE_TAKEN', taken.params)).toBe('‘DEPT_M’은 같은 시스템 다른 업무 영역(인사 › 조직 외 열람 권한 밖 영역)에 있습니다. 물리명은 시스템 안에서 유일해야 합니다');
     expect(JSON.stringify(r.issues)).not.toContain('비밀');
     const w = r.issues.find((i) => i.code === 'ENTITY_NAME_OTHER_AREA')!;
-    expect(w.params).toEqual({ name: '코드', where: '열람 권한 밖의 업무 영역' });
+    expect(w.params).toEqual({ name: '코드', where: '열람 권한 밖의 업무 영역', matches: [{ areaId: '', area: '', entity: '', table: '', why: '', hidden: true }] });
     expect(byPhys(r).DEPT_M).toBe('exclude');
     expect(r.plan.tables.find((t) => t.phys === 'DEPT_M')!.matches.map((m) => m.areaId)).toEqual([OTHER, HIDDEN]);
     expect(r.plan.summary.blocking).toBe(1);
@@ -213,6 +213,62 @@ describe('planModelDef — 기존 영역(추가만)', () => {
     expect(JSON.stringify(a)).toBe(JSON.stringify(b));
     const maxFile = Math.max(0, ...i.fileIssues.map((f) => f.n));
     expect(a.issues[0]!.n).toBe(maxFile + 1);
+  });
+});
+
+describe('F-1480 — 다른 영역 정보를 구조화 값(params.matches)으로도', () => {
+  const B = { areaId: '', area: '', entity: '', table: '', why: '', hidden: true };
+  it('[TP4XLSR-01] SYSTEM_TABLE_TAKEN · ENTITY_NAME_OTHER_AREA — 영역 id · 이름 · 엔터티 · 테이블(범위 밖은 hidden · 한 번만), where 문자열은 그대로이고 modelDefAreaWhere(matches)와 같다', async () => {
+    const { modelDefAreaWhere } = await import('../src/model-def-plan.js');
+    const r = planModelDef(input(FILE, {
+      areas: [
+        area(OTHER, '인사', { working: { ver: 1, entities: [ent('e1', 'DEPT_M', '조직'), ent('e4', 'Y_M', '사원')], deleted: [] }, confirmed: { ver: 2, entities: [ent('e1', 'DEPT_M', '조직')] } }),
+        area(HIDDEN, '비밀', { visible: false, working: { ver: 1, entities: [ent('e2', 'DEPT_M', '부서2'), ent('e3', 'X_M', '코드'), ent('e5', 'X2_M', '코드')], deleted: [] } }),
+      ],
+    }));
+    const taken = r.issues.find((i) => i.code === 'SYSTEM_TABLE_TAKEN')!;
+    expect(taken.params.where).toBe('인사 › 조직, 인사 확정본 v2 › 조직 외 열람 권한 밖 영역');
+    expect(taken.params.matches).toEqual([
+      { areaId: OTHER, area: '인사', entity: '조직', table: 'DEPT_M', why: '', hidden: false },
+      B,
+      { areaId: OTHER, area: '인사 확정본 v2', entity: '조직', table: 'DEPT_M', why: '', hidden: false },
+    ]);
+    expect(modelDefAreaWhere(taken.params.matches as never)).toBe(taken.params.where);
+    const names = r.issues.filter((i) => i.code === 'ENTITY_NAME_OTHER_AREA');
+    expect(names.map((i) => i.params)).toEqual([
+      { name: '사원', where: '인사 › 사원', matches: [{ areaId: OTHER, area: '인사', entity: '사원', table: 'Y_M', why: '', hidden: false }] },
+      { name: '코드', where: '열람 권한 밖의 업무 영역', matches: [B] },
+    ]);
+    for (const i of names) expect(modelDefAreaWhere(i.params.matches as never)).toBe(i.params.where);
+    expect(JSON.stringify(r.issues)).not.toContain('비밀');
+    expect(JSON.stringify(r.issues)).not.toContain(HIDDEN);
+  });
+
+  it('[TP4XLSR-01] 다른 영역 부모의 REF_* — matches(영역 id · 이름 · 엔터티 · 테이블) + refTable(파일이 적은 참조 테이블), 파일 · 대상 부모는 붙이지 않는다', async () => {
+    const { modelDefHiddenRefWhy } = await import('../src/model-def-plan.js');
+    const C = (id: string, nm: string, ...a: Array<[string, string, boolean]>) => ent(id, 'CMM_CODE', nm, a);
+    const m = (nm: string) => ({ areaId: OTHER, area: '공통', entity: nm, table: 'CMM_CODE', why: '', hidden: false });
+    // 확정본 없음(작업본만) → REF_OTHER_UNAVAILABLE(영역 이름이 why에)
+    const un = planModelDef(input(FILE, { areas: [area(OTHER, '공통', { working: { ver: 1, entities: [C('w1', '공통코드', ['wa', 'CD', true])], deleted: [] } })] }));
+    const u = un.issues.find((i) => i.code === 'REF_OTHER_UNAVAILABLE')!;
+    expect(u.params).toEqual({ why: '공통에 확정본이 없어 참조할 수 없습니다', refTable: 'CMM_CODE', matches: [m('공통코드')] });
+    // 확정본 부모를 고르지 않음 → REF_OTHER_NOT_TAKEN
+    const nt = planModelDef(input(FILE, { areas: [area(OTHER, '공통', { confirmed: { ver: 2, entities: [C('c1', '공통코드', ['ca', 'CD', true])] } })] }));
+    expect(nt.issues.find((i) => i.code === 'REF_OTHER_NOT_TAKEN')!.params).toEqual({ area: '공통', parent: 'CMM_CODE', refTable: 'CMM_CODE', matches: [m('공통코드')] });
+    // 다른 영역 부모의 구조 문제(PK 아님 · 없는 컬럼)도 영역 정보를
+    const pk = planModelDef(input(FILE, { areas: [area(OTHER, '공통', { confirmed: { ver: 2, entities: [C('c1', '공통코드', ['ca', 'CD', false])] } })] }));
+    expect(pk.issues.find((i) => i.code === 'REF_NOT_PK')!.params).toMatchObject({ refTable: 'CMM_CODE', matches: [m('공통코드')] });
+    const nc = planModelDef(input(FILE, { areas: [area(OTHER, '공통', { confirmed: { ver: 2, entities: [C('c1', '공통코드', ['ca', 'ZZ', true])] } })] }));
+    expect(nc.issues.find((i) => i.code === 'REF_COLUMN_NOT_FOUND')!.params).toMatchObject({ refTable: 'CMM_CODE', matches: [m('공통코드')] });
+    // 범위 밖 영역에만 있음 → 숨김 항목 하나 · why = modelDefHiddenRefWhy
+    const hid = planModelDef(input(FILE, { areas: [area(HIDDEN, '비밀', { visible: false, confirmed: { ver: 1, entities: [C('s1', '비밀코드', ['sa', 'CD', true])] } })] }));
+    const h = hid.issues.find((i) => i.code === 'REF_OTHER_UNAVAILABLE')!;
+    expect(h.params).toEqual({ why: modelDefHiddenRefWhy('CMM_CODE'), refTable: 'CMM_CODE', matches: [B] });
+    expect(modelDefHiddenRefWhy('CMM_CODE')).toBe('참조 테이블 ‘CMM_CODE’는 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다');
+    expect(modelDefHiddenRefWhy()).toBe('참조 테이블이 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다');
+    // 파일 부모의 참조 문제에는 영역 정보가 없다
+    const own = planModelDef(input([['A_M', '가', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y'], ['A_M', '가', '', 'X3', '셋', 'VARCHAR2', '5', '', '', '', '', '', 'A_M', 'X3']]));
+    expect(own.issues.find((i) => i.code === 'REF_NOT_PK')!.params).not.toHaveProperty('matches');
   });
 });
 
