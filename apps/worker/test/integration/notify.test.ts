@@ -147,7 +147,8 @@ describe('[MD-43] 후보 승인 뒤 반영 — 재검토 가능(rev)', () => {
   }
   beforeAll(async () => {
     HR_AREA = await ensureArea(owner.pool, { system: 'HR', area: '급여' });
-    await dictDoc('CR-1', { step: 'done', rev: 3 });
+    // 참조자 tmod2 · tmod9는 문서를 볼 수 있다. tcc(업무 담당 — 영역 편집은 되지만 결재선 · 참조 밖, appr.viewall 없음)는 볼 수 없다(설계 §13.2 · TP4G6S9-01)
+    await dictDoc('CR-1', { step: 'done', rev: 3, cc: ['tmod2', 'tmod9'] });
     await sql(`insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status, reject_why) values
       ('CR-1', 'k1', 1, 'word', 'add', '후보단어', 'CWA', '{}', 'applied', null), ('CR-1', 'k2', 2, 'word', 'add', '후보둘', 'CWB', '{}', 'applied', null),
       ('CR-1', 'k3', 3, 'word', 'add', '반려후보', 'CWC', '{}', 'rejected', '약어 중복')`);
@@ -157,10 +158,20 @@ describe('[MD-43] 후보 승인 뒤 반영 — 재검토 가능(rev)', () => {
     await cand('반려후보', 'CR-1', 'k3', [AREA]);
   });
 
-  it('[MD-43] 반영되면 후보가 나온 영역마다 그 영역을 편집할 수 있는 사람(모델러 · 업무 담당)에게 한 건 — 다른 시스템 · 중지 계정 · 반려 항목 제외, 다시 전달해도 한 번', async () => {
+  it('[MD-43] 반영되면 후보가 나온 영역마다 그 영역을 편집할 수 있는 사람(모델러 · 업무 담당)에게 한 건 — 문서 열람권 없는 사람은 문서 번호 · 상태 없는 문구, 다른 시스템 · 중지 계정 · 반려 항목 제외, 다시 전달해도 한 번', async () => {
     await put(apprRow('CR-1', 'approve', 'final', 'done', 3));
     await deliver();
     expect(await who(`appr:CR-1:3:notify:cand:${AREA}%`, 'rev')).toEqual(['tcc', 'tmod', 'tmod2']);
+    // tcc는 영역 편집 권한만 있고 CR-1을 열람할 수 없다 — 문서 번호 · 반영 상태 없는 문구(목업 model.html 2783줄 토스트 · 설계 §13.2 · TP4G6S9-01)
+    const blind = (await notes(`appr:CR-1:3:notify:cand:${AREA}%`)).find((n) => n.user_id === 'tcc')!;
+    expect(blind).toMatchObject({
+      kind: 'rev', title: '후보였던 2건이 표준이 됐습니다. 인사 재검토 가능', body: '후보단어, 후보둘 · [표준 맞추기]에서 다시 판정하세요', href: `/standardize?area=${encodeURIComponent(AREA)}`,
+    });
+    for (const s of [blind.title, blind.body, blind.href]) {
+      expect(s).not.toContain('CR-1');
+      expect(s).not.toMatch(/반영|승인|결재/);
+    }
+    expect((await notes(`appr:CR-1:3:notify:cand:${AREA}%`)).find((n) => n.user_id === 'tmod2')?.title).toBe('CR-1 반영 — 후보였던 2건이 표준이 됐습니다. 인사 재검토 가능');
     expect(await who(`appr:CR-1:3:notify:cand:${HR_AREA}%`, 'rev')).toEqual(['tmod9']);
     expect((await notes(`appr:CR-1:3:notify:cand:${AREA}%`)).find((n) => n.user_id === 'tmod')).toMatchObject({
       kind: 'rev', title: 'CR-1 반영 — 후보였던 2건이 표준이 됐습니다. 인사 재검토 가능', body: '후보단어, 후보둘 · [표준 맞추기]에서 다시 판정하세요', href: `/standardize?area=${encodeURIComponent(AREA)}`,
@@ -191,6 +202,19 @@ describe('[MD-43] 후보 승인 뒤 반영 — 재검토 가능(rev)', () => {
     await put(apprRow('CR-3', 'approve', 'final', 'done', 3));
     expect((await deliver()).failed).toBe(0);
     expect(await who('appr:CR-3:%', 'rev')).toEqual([]);
+  });
+
+  it('[MD-43] 사용 중지(off) 영역은 재검토 알림 없음 — 같은 문서의 살아 있는 영역에는 간다(TP4G6S9-02)', async () => {
+    const off = await ensureArea(owner.pool, { system: 'ERP', area: '중지영역' });
+    await sql('update catalog.areas set off = true where id = $1', [off]);
+    await dictDoc('CR-4', { step: 'done', rev: 3 });
+    await sql("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status) values ('CR-4', 'k1', 1, 'word', 'add', '중지후보', 'CWF', '{}', 'applied')");
+    await sql("insert into appr.doc_history (doc_id, step, act, who, why) values ('CR-4', 'da', 'approve', 'tda', ''), ('CR-4', 'final', 'approve', 'town', '')");
+    await cand('중지후보', 'CR-4', 'k1', [off, AREA]);
+    await put(apprRow('CR-4', 'approve', 'final', 'done', 3));
+    expect((await deliver()).failed).toBe(0);
+    expect(await who(`appr:CR-4:3:notify:cand:${off}%`, 'rev')).toEqual([]);
+    expect(await who(`appr:CR-4:3:notify:cand:${AREA}%`, 'rev')).toEqual(['tcc', 'tmod', 'tmod2']);
   });
 });
 

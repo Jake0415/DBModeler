@@ -13,7 +13,8 @@ import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-w
 import { findMail, waitForMail } from '../fixtures/mailpit';
 import { mailToMailpit, seedMail } from '../fixtures/p4-307-data';
 import { apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Doc } from '../fixtures/p3cov-data';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import pg from 'pg';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
@@ -83,10 +84,29 @@ const DOC_TITLE = 'G6S6 알림 시험';
 async function mailWho(subject: string, since: Date): Promise<string[]> {
   return [...new Set((await findMail({ subject, since })).flatMap((m) => m.to).map((a) => a.replace(/@test\.localhost$/i, '')))].sort();
 }
-/** 그 제목 메일이 그 사람들에게 모두 올 때까지 기다린 뒤 받는 사람 집합 */
+/** 그 제목이 든 보낼 줄(notify.mails) — 이 worktree 시나리오 DB에서 SELECT만(쓰기 없음, p4-204-mypage mailRowsOf와 같은 방식) */
+async function mailRowsOf(subject: string): Promise<Array<{ toUser: string; status: string }>> {
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    return (await c.query<{ toUser: string; status: string }>('select to_user as "toUser", status from notify.mails where position($1 in subject) > 0 order by id', [subject])).rows;
+  } finally {
+    await c.end();
+  }
+}
+/**
+ * 그 제목 메일의 받는 사람 전체 — 첫 메일 도착 즉시가 아니라 발송 작업이 모두 끝난 뒤(TP4G6S9-03 · MD-27 · D-094 §6):
+ * 기대한 사람에게 온 것을 본 뒤, 그 사건의 보낼 줄이 모두 보냄 · 실패로 확정되고(queued 없음) 보낸 줄 수만큼 Mailpit에 도착할 때까지 기다리고 나서 전체 집합을 읽는다.
+ */
 async function mailSettled(subject: string, since: Date, want: readonly string[]): Promise<string[]> {
   for (const id of want) await waitForMail({ to: seedMail(id), subject, since }, { timeoutMs: 30_000 });
-  return mailWho(subject, since);
+  const rows = await eventually(() => mailRowsOf(subject), (rs) => rs.length > 0 && rs.every((r) => r.status !== 'queued'), `${subject} 메일 발송 처리 끝`, 120_000);
+  const sent = rows.filter((r) => r.status === 'sent');
+  expect(rows.filter((r) => r.status !== 'sent'), `${subject} — 실패 · 보류된 보낼 줄 없음`).toEqual([]);
+  await eventually(() => findMail({ subject, since }), (ms) => ms.length >= sent.length, `${subject} 보낸 메일 ${sent.length}통 도착`);
+  const got = await mailWho(subject, since);
+  expect(got, `${subject} — 보낼 줄의 받는 사람과 도착한 메일의 받는 사람이 같다`).toEqual([...new Set(sent.map((r) => r.toUser))].sort());
+  return got;
 }
 
 let doc: Doc;
@@ -229,13 +249,15 @@ test('[MD-43] DA가 후보 큐에서 승인(단어 신청으로 전환) → 같�
   expect(found.items.some((x) => x.name === CAND && x.kind === 'word'), '사전에 반영').toBe(true);
 });
 
-test('[MD-43] 반영 뒤 후보가 나온 업무 영역의 모델러에게 ‘재검토 가능’ 알림(rev) — {문서} 반영 — 후보였던 n건이 표준이 됐습니다. {영역} 재검토 가능 → 표준 맞추기', async ({ browser }) => {
+test('[MD-43] 반영 뒤 후보가 나온 업무 영역의 모델러에게 ‘재검토 가능’ 알림(rev) — 결재 문서를 열람할 수 없으면 문서 번호 · 상태 없이 ‘후보였던 n건이 표준이 됐습니다. {영역} 재검토 가능’ → 표준 맞추기', async ({ browser }) => {
   expect(area && candId && candDoc, 'MD-43 앞 시험(후보 승인 · 반영)이 먼저 돌아야 한다').toBeTruthy();
   const docId = candDoc;
-  const want = `${docId} 반영 — 후보였던 1건이 표준이 됐습니다. ${areaName} 재검토 가능`;
+  // tmod는 그 결재 문서(신청자 tda · 결재선 tda2 · town)를 열람할 수 없다 — 문서 번호 · 결재 상태 없는 문구(설계 §13.2 · TP4G6S9-01, 목업 model.html 2783줄 토스트)
+  const want = `후보였던 1건이 표준이 됐습니다. ${areaName} 재검토 가능`;
   const ns = await eventually(() => notices('tmod'), (xs) => xs.some((n) => n.title === want), '영역 모델러 재검토 알림');
   const n = ns.find((x) => x.title === want)!;
   expect(n.href).toBe(`/standardize?area=${encodeURIComponent(area)}`);
+  expect((await notices('tmod')).filter((x) => x.title.includes(docId) && x.title.endsWith('재검토 가능')), '열람 불가 문서의 번호가 든 재검토 알림 없음').toEqual([]);
   // 영역을 편집할 수 없는 사람(DA · 기관 담당 · 조회 · 감사 · 관리자)에게는 없다
   for (const id of ['tda', 'tda2', 'town', 'tview', 'taud', 'tadm']) expect((await notices(id)).filter((x) => x.title.endsWith('재검토 가능')).map((x) => x.title), `${id} — 재검토 알림 없음`).not.toContain(want);
   // 화면 — 알림 센터에 보이고 누르면 그 영역 표준 맞추기
