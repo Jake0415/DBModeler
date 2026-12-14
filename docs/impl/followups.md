@@ -1528,3 +1528,4 @@
 | F-1527 | [TP4G6S9-06] apps/api/src/dict/dict.sql.ts:146 — 탭이 붙은 '-'가 목록 · 집계에선 표기 없음, org=- 필터에선 빠짐. SQL 공백 정규화를 normalizeOrg와 맞춤 | 중간 | BE | P5 |
 | F-1528 | [TP4G6S9-07] apps/worker/src/notify/context.ts:73 — 같은 이름의 단어 · 용어 후보가 같은 영역에서 함께 반영되면 한 건으로 집계. 후보 ID 기준 중복 제거 | 중간 | BE | P5 |
 | F-1529 | [TP4G6S7-03 후속] 감사 목록 API(GET /api/v1/audit/events)에 act · target 정확 일치 필터 추가(계약 변경) — 지금은 화면이 10페이지까지 따라가며 찾고 상한이면 '확인할 수 없음'(조정자 A안) | 중간 | 계약 · BE | P5 |
+| F-1530 | [TP4G6S9-01 후속] MD-43 열람권 없는 수신자용 문구 함수(문서 번호 · 상태 없음)를 apps/worker에서 packages/domain(candReviewText 옆)으로 옮김 — 계약 담당 | 낮음 | 계약 | P5 |
