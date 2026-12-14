@@ -1518,3 +1518,4 @@
 | F-1517 | [TP4G6S6-09] e2e/rbac/p4-bypass.spec.ts:763 — R-26 표준 맞추기를 미리보기 앞으로 옮기고, 잠금 거부 뒤 가져온 모델 내용까지 확인 | 중간 | QA | P5 |
 | F-1518 | BH-mypage-060 메일 wake 불안정 — 전체 실행 4번 중 2번 notify.mails 3줄이 90초 queued(worker 메일 깨우기 놓침 · 1분 cron 안전망도 안 돎으로 보임). 단독 · 관문은 통과(G6S6 보고) | 중간 | BE · QA | P5 |
 | F-1519 | [TP4G6S5-R01] e2e/behaviors/p4-g6s5-outputs.spec.ts:183 — 토스트 첫 정규식 일치만 비교해 ‘기본 양식 · 기관 양식’도 통과. 완료 문구 뒤 전체 비교 | 중간 | QA | P5 |
+| F-1520 | [TP4G6S1-R01] apps/web/src/pages/settings/system/SystemTab.tsx:57 — 세션 종료 · 버리고 이동 뒤 늦은 409가 오면 이전 초안 감시가 캐시에 남음. 설정 페이지가 내려갈 때 감시 해제 · 이후 등록 막기 | 중간 | FE | P5 |
