@@ -43,16 +43,19 @@ export function useReservedCodes() {
     },
   });
 }
+/** 시스템 컬럼 조회 옵션 — 화면 조회(useSystemColumns)와 409 뒤 다시 읽기(fetchQuery — 실제 재조회 결과로 판정, F-1494)가 같이 쓴다 */
+export const sysColumnsQuery = (api: ReturnType<typeof useApi>) => ({
+  queryKey: sysColumnsKey(),
+  queryFn: async ({ signal }: { signal: AbortSignal }): Promise<SystemColumns> => {
+    const r = await api.call('systemLifeGetColumns', { signal });
+    if (!r.ok) throw new CatalogError(r.status, r.error);
+    return r.data;
+  },
+});
+
 export function useSystemColumns() {
   const api = useApi();
-  return useQuery({
-    queryKey: sysColumnsKey(),
-    queryFn: async ({ signal }): Promise<SystemColumns> => {
-      const r = await api.call('systemLifeGetColumns', { signal });
-      if (!r.ok) throw new CatalogError(r.status, r.error);
-      return r.data;
-    },
-  });
+  return useQuery(sysColumnsQuery(api));
 }
 
 /** 시스템 상태가 바뀜 — 설정 목록 · 상단 시스템 목록 · 예약 목록을 다시 읽는다 */

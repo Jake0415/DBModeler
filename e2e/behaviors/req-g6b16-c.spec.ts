@@ -18,7 +18,7 @@ import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
-import { basketWords, collabEnvProblem, openAs, startFixedCollab, submitBasket, testPassword } from '../scenarios/support';
+import { basketWords, collabEnvProblem, confirmAdminRequest, openAs, startFixedCollab, submitBasket, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 }, acceptDownloads: true });
 
@@ -849,22 +849,40 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     // 등록 직후에는 시스템 목록을 다시 받아 편집 칸을 새로 그린다 — 그 사이 토글이 사라지지 않게 서버 값으로 다시 연 뒤 바꾼다(상태 기반, 고정 대기 없음)
     await p.goto('/settings?sys=G16P#sys');
     await opened();
-    // 모델 확정 최종 승인 사용 여부(settings.html 122) — 바꿔 저장 → 다시 열어 확인
+    // 모델 확정 최종 승인 사용 여부(settings.html 122) — 새 시스템은 켬으로 시작한다. 바꿔 저장 → 다시 열어 확인
     const fin = p.locator('#fin-model input[type="checkbox"]');
-    const was = await fin.isChecked();
-    await fin.setChecked(!was);
+    await expect(fin).toBeChecked();
+    const patch = () => p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/systems/G16P' && r.request().method() === 'PATCH');
+    // ① 끄기(켬 → 끔)는 느슨해지는 변경 — 목업 settings.html 479 ~ 506: 사유 창 ‘결재 정책 — 기관 담당자 확인 요청’ → 확인 요청 · 확인 전에는 켬 그대로
+    await fin.setChecked(false);
     await expect(p.locator('#sb-msg')).toContainText('저장하지 않은 변경 1건');
-    const [sv] = await Promise.all([
-      p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/systems/G16P' && r.request().method() === 'PATCH'),
-      p.locator('#sb-save').click(),
-    ]);
-    expect(sv.status(), await sv.text()).toBe(200);
-    // 목업 settings.html 499: ‘저장했습니다 — 결재선: … 모델 최종 승인 …’ + 저장 바 ‘저장됨’(429)
-    await expect(p.locator('.toast').last()).toContainText(`저장했습니다 — 결재선: 모델 확정 최종 승인 ${was ? '끔' : '켬'}`);
-    await expect(p.locator('#sb-msg')).toContainText('저장됨');
-    await p.goto('/settings?sys=G16P#sys');
+    await p.locator('#sb-save').click();
+    const ask = p.getByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+    await expect(ask).toContainText('모델 확정 최종 승인 끔');
+    await ask.getByLabel('사유').fill('MD-40 모델 확정 최종 승인 끔');
+    const [off] = await Promise.all([patch(), ask.getByRole('button', { name: '확인', exact: true }).click()]);
+    expect(off.status(), await off.text()).toBe(200);
+    const ar = ((await off.json()) as { adminRequest?: { id: string } | null }).adminRequest;
+    expect(ar, '확인 요청').toBeTruthy();
+    // 목업 506: ‘기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다(7일 안)’
+    await expect(p.locator('.toasts')).toContainText('기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다');
+    await expect(fin).toBeChecked();
+    // 기관 담당자(town — 저장한 사람과 다른 계정)가 확인하면 적용 → 다시 열어도 끔
+    await confirmAdminRequest(BASE, ar!.id, 'town');
+    // 같은 주소 goto는 해시 이동이라 다시 읽지 않는다 — 새로 열어 서버 값을 본다
+    await p.reload();
     await opened();
-    await expect(p.locator('#fin-model input[type="checkbox"]')).toBeChecked({ checked: !was });
+    await expect(fin).not.toBeChecked();
+    // ② 켜기(끔 → 켬)는 조이는 변경 — 바로 저장. 목업 settings.html 499: ‘저장했습니다 — 결재선: … 모델 최종 승인 …’ + 저장 바 ‘저장됨’(429)
+    await fin.setChecked(true);
+    await expect(p.locator('#sb-msg')).toContainText('저장하지 않은 변경 1건');
+    const [sv] = await Promise.all([patch(), p.locator('#sb-save').click()]);
+    expect(sv.status(), await sv.text()).toBe(200);
+    await expect(p.locator('.toast').last()).toContainText('저장했습니다 — 결재선: 모델 확정 최종 승인 켬');
+    await expect(p.locator('#sb-msg')).toContainText('저장됨');
+    await p.reload(); // 다시 열어 서버 값으로(같은 주소 goto는 다시 읽지 않음)
+    await opened();
+    await expect(p.locator('#fin-model input[type="checkbox"]')).toBeChecked();
     // 시스템 홈 배지도 등록한 기준(system.html — DBMS 버전 · 스키마)
     await p.goto('/system?system=G16P');
     await expect(p.locator('#sys-badge')).toHaveText('PostgreSQL 16 · G16PS');
