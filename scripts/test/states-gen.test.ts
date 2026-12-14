@@ -165,8 +165,8 @@ describe('목업 상태 시험 생성', () => {
       // 뒤 단계(P4) 상태는 배정 작업이 병합되기 전 fixme — MS-home은 T-P4-107(TP4107-05), MS-mypage는 T-P4-203 · 204(TP4G6S6-01)로 실행, MS-db-catalog는 아직 fixme
       expect(renderStateSpec(row('MS-mypage-1'), ['tmulti'])).toMatch(/^test\("/);
       expect(renderStateSpec(row('MS-db-catalog-1'), ['tmulti'])).toMatch(/^test\.fixme\(/);
-      // 배정 작업이 병합됐어도 제품 결함이면 stateOptions.fixme 사유로 fixme(MS-settings-1)
-      expect(renderStateSpec(row('MS-settings-1'), ['tadm'])).toMatch(/^test\.fixme\(.*제품 결함\(G6S6\)/);
+      // MS-settings-1 — 제품 결함(G6S6 해시 없는 /settings 기본 탭)이 고쳐져 stateOptions.fixme를 뺐다(T-P5-007) — 이제 실행한다
+      expect(renderStateSpec(row('MS-settings-1'), ['tadm'])).toMatch(/^test\("\[MS-settings-1\]/);
       expect(renderStateSpec(row('MS-home-1'), ['tmulti'])).toMatch(/^test\("/);
       // 준비한 영역 이름은 mock-data.ts와 같은 파일(e2e/states/mock-names.json)
       // P3 배정 상태(D-091 덧붙임 13 — MS-approvals-2 · MS-dictionary-1)는 데이터만 미리 준비하고, 배정 P3 작업이 모두 병합되기 전에는 단계 판정으로 fixme(F-970)
@@ -243,8 +243,8 @@ describe('목업 상태 시험 생성', () => {
     // D-091 덧붙임 13 세 상태는 trace:extract가 P3로 배정해 단계 판정으로 fixme —
     // 배정 작업(T-P3-009 · T-P3-107)이 모두 병합돼 실행한다(F-970 · T-P3-116)
     const lateAssigned = new Map([['MS-approvals-2', true], ['MS-dictionary-1', true], ['MS-dictionary-3', true]]);
-    // 배정 작업이 병합됐어도 제품 결함으로 fixme인 상태(stateOptions.fixme — TP4G6S6-01)
-    const productDefect = new Set(['MS-settings-1']);
+    // 배정 작업이 병합됐어도 제품 결함으로 fixme인 상태(stateOptions.fixme — TP4G6S6-01). 지금은 없음 — MS-settings-1은 고쳐져 실행(T-P5-007)
+    const productDefect = new Set<string>();
     const isActive = (row: { id: string; phase: string; tasks: string[] }) =>
       (activePhases.has(row.phase) || phaseTasksMerged(row)) && !productDefect.has(row.id);
     const msRows = rows.filter(({ kind }: { kind: string }) => kind === 'MS');
@@ -256,8 +256,8 @@ describe('목업 상태 시험 생성', () => {
     const activeCount = msRows.filter(isActive).reduce((n: number, row: { id: string }) => n + roles[row.id].length, 0);
     // P1 9 + P2 23 + 병합된 P3 23(MS-dictionary-1 2 + T-P3-116에서 풀린 14 + T-P3-303 MS-domain-groups 2 + T-P3-304 MS-rules 2 + T-P3-403 MS-datatypes 3) 실행(T-P2-G6F13 · G6F34 · F-970), 나머지 뒤 단계 fixme
     // + T-P3-604 MS-std-common 1 + T-P3-603 MS-term-wizard 2(F-238 — T-P3-054) + T-P4-107 MS-home 3(TP4107-05)
-    // + TP4G6S6-01 P4 병합 7(MS-audit-1 · login-3 · mypage-1 ~ 3 · settings-2 · 3) — settings-1은 병합됐지만 제품 결함 fixme
-    expect(activeCount).toBe(68);
+    // + TP4G6S6-01 P4 병합 7(MS-audit-1 · login-3 · mypage-1 ~ 3 · settings-2 · 3) + settings-1(제품 결함 고쳐져 실행 — T-P5-007) 1
+    expect(activeCount).toBe(69);
     expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(84 - activeCount);
     for (const row of msRows) {
       for (const account of roles[row.id]) {
