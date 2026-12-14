@@ -1514,3 +1514,6 @@
 | F-1513 | [TP4G6S1-06] e2e/scenarios/s04-self-approval.spec.ts:66 — 시작 정책이 목표값이면 저장을 건너뛰면서도 tadm 저장을 단언. 시작 정책을 명시적으로 준비 | 중간 | QA | P5 |
 | F-1514 | [TP4G6S2-01] e2e/behaviors/model-g6b04.spec.ts:1447 — 재귀 관계선이 안 보여 boundingBox()가 두 번 null이면 안정됐다고 판정 → h2.x에서 중단. 두 측정값 유효 · 클릭 지점이 r-ee에 닿을 때까지 대기 | 중간 | QA | P5 |
 | F-1515 | [속도] BH-settings-079 SSO Admin 저장 거절 — 사용자 등록 · 수정 API가 인증 유형을 받지 않아 E2E로 SSO 계정을 만들 수 없음(기존 SSO 시험은 DB UPDATE). 인증 유형 변경 API 또는 시험용 계약 필요(D-157) | 높음 | 계약 · BE · QA | P5 |
+| F-1516 | [TP4G6S6-08] e2e/behaviors/p4-204-mypage.spec.ts:566 — 트리 강조가 최근 영역 저장 확인보다 앞설 수 있음. 두 파일에서 저장 완료 대기 · 첫 이동 경로와 area 함께 단언 | 중간 | QA | P5 |
+| F-1517 | [TP4G6S6-09] e2e/rbac/p4-bypass.spec.ts:763 — R-26 표준 맞추기를 미리보기 앞으로 옮기고, 잠금 거부 뒤 가져온 모델 내용까지 확인 | 중간 | QA | P5 |
+| F-1518 | BH-mypage-060 메일 wake 불안정 — 전체 실행 4번 중 2번 notify.mails 3줄이 90초 queued(worker 메일 깨우기 놓침 · 1분 cron 안전망도 안 돎으로 보임). 단독 · 관문은 통과(G6S6 보고) | 중간 | BE · QA | P5 |
