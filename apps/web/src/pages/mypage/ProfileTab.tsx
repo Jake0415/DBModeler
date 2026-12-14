@@ -139,11 +139,15 @@ function AcctLines({ a }: { a: MyAccount }) {
   );
 }
 
-/** 고칠 수 있는 칸 — 오류는 칸 아래 caption(#p-{칸}-e), 있으면 aria-invalid + aria-describedby(목업 markField) */
-function EditField({ form, f, label, ...rest }: { form: ProfileForm; f: ProfField; label: string; className: string; inputMode?: 'tel'; type?: string; placeholder?: string }) {
+/**
+ * 고칠 수 있는 칸 — 오류는 칸 아래 caption(#p-{칸}-e), 있으면 aria-invalid + aria-describedby(목업 markField).
+ * 서버 값을 아직 못 받았으면 읽기 전용 + 잠긴 이유(why — 읽는 중 · 읽기 실패 문구)를 aria-describedby로 잇는다. aria-busy는 읽는 중에만(F-1489).
+ */
+function EditField({ form, f, label, why, ...rest }: { form: ProfileForm; f: ProfField; label: string; why: string; className: string; inputMode?: 'tel'; type?: string; placeholder?: string }) {
   const id = `p-${f}`;
   const err = form.errs[f] ?? '';
   const ready = !!form.q.data;
+  const desc = [err ? `${id}-e` : '', ready ? '' : why].filter(Boolean).join(' ');
   return (
     <>
       <label htmlFor={id}>{label}</label>
@@ -152,15 +156,31 @@ function EditField({ form, f, label, ...rest }: { form: ProfileForm; f: ProfFiel
         id={id}
         value={form.value(f)}
         readOnly={!ready}
-        aria-busy={!ready || undefined}
+        aria-busy={(!ready && !form.q.isError) || undefined}
         aria-invalid={err ? true : undefined}
-        aria-describedby={err ? `${id}-e` : undefined}
+        aria-describedby={desc || undefined}
         onChange={(e) => form.set(f, e.target.value)}
       />
       <div className="caption u-danger" id={`${id}-e`}>
         {err}
       </div>
     </>
+  );
+}
+
+/** 프로필 칸이 잠긴 이유 — 읽는 중 ‘불러오는 중…’ · 읽기 실패는 셸 공통 실패 문구(failureSentence). 다 읽으면 없음(F-1489) */
+function ProfileWhy({ form, id, what, alert = false }: { form: ProfileForm; id: string; what: string; alert?: boolean }) {
+  if (form.q.data) return null;
+  if (!form.q.isError)
+    return (
+      <div className="caption muted" id={id}>
+        불러오는 중…
+      </div>
+    );
+  return (
+    <div className="caption u-danger" id={id} role={alert ? 'alert' : undefined}>
+      {failureSentence(`${what} 불러오지 못했습니다`, form.q.error.status < 500 ? form.q.error.error : undefined)}
+    </div>
   );
 }
 
@@ -215,17 +235,13 @@ export function ProfileTab({ me, barOn = false, form }: { me: Me; barOn?: boolea
         <div>
           <div className="field-row">
             <div className="field">
-              <EditField form={form} f="phone" label="전화번호" className="input mono" inputMode="tel" placeholder="010-1234-5678" />
+              <EditField form={form} f="phone" label="전화번호" className="input mono" inputMode="tel" placeholder="010-1234-5678" why="p-contact-why" />
             </div>
             <div className="field">
-              <EditField form={form} f="mail" label="이메일" className="input mono" type="email" />
+              <EditField form={form} f="mail" label="이메일" className="input mono" type="email" why="p-contact-why" />
             </div>
           </div>
-          {form.q.isError && !form.q.data && (
-            <div className="caption u-danger" role="alert">
-              {failureSentence('연락처를 불러오지 못했습니다', form.q.error.status < 500 ? form.q.error.error : undefined)}
-            </div>
-          )}
+          <ProfileWhy form={form} id="p-contact-why" what="연락처를" alert />
         </div>
         <div className="aside">
           <span>결재 알림 메일이 이 주소로 갑니다.</span>
@@ -237,7 +253,8 @@ export function ProfileTab({ me, barOn = false, form }: { me: Me; barOn?: boolea
           <b>표시 이름</b>
         </div>
         <div className="field short">
-          <EditField form={form} f="disp" label="표시 이름" className="input" />
+          <EditField form={form} f="disp" label="표시 이름" className="input" why="p-disp-why" />
+          <ProfileWhy form={form} id="p-disp-why" what="표시 이름을" />
         </div>
         <div className="aside">
           <span>결재 문서 · 공동 편집 커서에 보이는 이름입니다.</span>

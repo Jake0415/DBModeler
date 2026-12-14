@@ -106,7 +106,7 @@ export class IamController {
   @HttpCode(200)
   @Put('profile')
   async setMyProfile(@CurrentActor() me: Actor, @Body() body: unknown, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    return revTag(reply, await this.prof.setProfile(me, body, ifMatch, origin(req)));
+    return revTag(reply, await this.prof.setProfile(me, body, ifMatch, origin(req), req.session?.sessionId ?? null));
   }
 
   @SessionOnly()

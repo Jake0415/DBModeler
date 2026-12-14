@@ -65,20 +65,22 @@ export function useProfileForm() {
   };
   const focus = (field: ProfField) => setFocusReq({ field, n: ++seq.current });
 
-  /** 저장 전 검사 — 오류 칸 목록(목업 PROF_CHECK 순서). 이메일이 바뀌었고 형식이 맞으면 서버 중복 검사 */
+  /**
+   * 저장 전 검사 — 오류 칸 목록(목업 PROF_CHECK 순서). 이메일이 바뀌었고 형식이 맞으면 서버 중복 검사.
+   * 전에 중복이라던 주소도 저장할 때마다 서버에 다시 묻는다(F-1488 — 그사이 상대가 주소를 바꿨으면 저장된다). 물을 수 없으면 앞 판정을 쓴다.
+   */
   const check = async (): Promise<ProfField[]> => {
     const v = values();
     let dupMail = dup;
-    let e = localErrs(v, dupMail);
     const mail = norm(v.mail);
-    if (!e.mail && saved && mail !== norm(saved.mail)) {
+    if (!localErrs(v, null).mail && saved && mail !== norm(saved.mail)) {
       const r = await api.call('iamCheckMyMail', { query: { mail } });
-      if (r.ok && r.data.taken) {
-        dupMail = mail;
-        setDup(mail);
-        e = localErrs(v, dupMail);
+      if (r.ok) {
+        dupMail = r.data.taken ? mail : dup === mail ? null : dup;
+        setDup(dupMail);
       }
     }
+    const e = localErrs(v, dupMail);
     setErrs(e);
     return CHECK_ORDER.filter((f) => e[f]);
   };
@@ -91,7 +93,8 @@ export function useProfileForm() {
     const r = await api.call('iamSetMyProfile', { body, headers: { 'If-Match': String(d.rev) } });
     if (r.ok) {
       qc.setQueryData(key, r.data);
-      setDraft({});
+      // 요청에 실린 값만 지운다 — 응답을 기다리는 동안 고친 칸은 남아 다음 저장 대상이 된다(F-1487)
+      setDraft((x) => Object.fromEntries(Object.entries(x).filter(([f, val]) => val !== v[f as ProfField])) as Partial<ProfValues>);
       setErrs({});
       return { kind: 'ok', label: `표시 이름 ‘${r.data.dispName}’ · 연락처` };
     }

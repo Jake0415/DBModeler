@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
 import type { Actor } from '@neodb/domain';
-import { IDLE_MIN, SessionService, todayStr, userDenied } from '../auth/session.service.js';
+import { SessionService, liveAt, todayStr, userDenied } from '../auth/session.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { parseRev } from '../org/org-input.js';
@@ -39,12 +39,19 @@ export class MeProfileService {
 
   /**
    * 쓰기 직전 — 사용자 행을 잠그고 세션 rev가 지금 rev인지(회수된 세션이면 401 stale).
+   * 요청 세션 행도 같은 트랜잭션에서 다시 읽는다(FOR SHARE — F-1486): 가드를 통과한 뒤 잠금을 기다리는 사이 다른 기기의 ‘세션 로그아웃’이
+   * 이 세션 행을 지웠으면 401 stale(회수 뒤에 저장이 커밋되지 않는다). 읽은 뒤에는 공유 잠금이 커밋까지 삭제를 기다리게 한다.
    * 계정 상태는 세션 공통 기준(userDenied — 중지 = 회수 · 사용 기한 지남 = 만료)으로만 본다: 로컬 비밀번호 잠김(locked)은 로그인만 막고
    * 이미 열린 세션(SSO 등)은 그대로 쓸 수 있다(docs/ux/14-user-account-auth.md 83줄, TP4203b-02).
    */
-  private async lockMe(tx: DbTx, actor: Actor, origin: OrgOrigin) {
+  private async lockMe(tx: DbTx, actor: Actor, origin: OrgOrigin, sessionId: string | null) {
+    const stale = () => fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
     const [u] = await tx.select().from(U).where(eq(U.id, actor.id)).for('update');
-    if (!u || origin.rev === null || u.sessRev !== origin.rev) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+    if (!u || origin.rev === null || u.sessRev !== origin.rev || !sessionId) throw stale();
+    const [s] = await tx.select({ rev: S.rev, expiresAt: S.expiresAt, lastSeen: S.lastSeen }).from(S).where(and(eq(S.id, sessionId), eq(S.userId, u.id))).for('share');
+    if (!s || s.rev !== u.sessRev) throw stale();
+    // 잠금을 기다리는 사이 절대 · 유휴 만료가 지났으면 — 가드와 같은 판정(liveAt) · 같은 코드(401 SESSION_EXPIRED), TP4MPG6-01
+    if (!liveAt({ expiresAt: s.expiresAt.getTime(), lastSeen: s.lastSeen.getTime() }, Date.now())) throw fail('SESSION_EXPIRED');
     const denied = userDenied(u, todayStr());
     if (denied) throw fail(denied);
     return u;
@@ -75,7 +82,7 @@ export class MeProfileService {
   }
 
   /** 저장 — 목업 saveProfile: 화면이 저장한 값 그대로 보이게 앞뒤 공백 지움 · 메일 소문자. 감사는 바뀐 것만(연락처 · 표시 이름 따로) */
-  async setProfile(actor: Actor, body: unknown, ifMatch: string | undefined, origin: OrgOrigin): Promise<MyProfileDto> {
+  async setProfile(actor: Actor, body: unknown, ifMatch: string | undefined, origin: OrgOrigin, sessionId: string | null): Promise<MyProfileDto> {
     const p = parseProfileBody(body);
     if (!p.ok && p.kind === 'malformed') throw fail('VALIDATION_MALFORMED');
     if (!p.ok && p.kind === 'invalid') throw new AppError(400, p.code, p.message, p.field);
@@ -83,7 +90,7 @@ export class MeProfileService {
     const rev = parseRev(ifMatch);
     try {
       return await this.db.transaction(async (tx) => {
-        const u = await this.lockMe(tx, actor, origin);
+        const u = await this.lockMe(tx, actor, origin, sessionId);
         if (u.profileRev !== rev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: u.profileRev } });
         if (await this.mailTaken(tx, u.id, v.mail)) throw new AppError(409, 'CONFLICT_DUPLICATE', PROFILE_TEXT.mailTaken, 'mail');
         const contact = u.phone !== v.phone || u.mail !== v.mail;
@@ -110,7 +117,7 @@ export class MeProfileService {
     const rows = await q.select({ id: S.id, ua: S.ua, ip: S.ip, lastSeen: S.lastSeen, expiresAt: S.expiresAt, rev: S.rev, userRev: U.sessRev })
       .from(S).innerJoin(U, eq(U.id, S.userId)).where(eq(S.userId, actor.id));
     const now = Date.now();
-    const live = rows.filter((r) => r.rev === r.userRev && r.expiresAt.getTime() >= now && now - r.lastSeen.getTime() <= IDLE_MIN * 60 * 1000);
+    const live = rows.filter((r) => r.rev === r.userRev && liveAt({ expiresAt: r.expiresAt.getTime(), lastSeen: r.lastSeen.getTime() }, now));
     live.sort((a, b) => Number(b.id === currentRowId) - Number(a.id === currentRowId) || b.lastSeen.getTime() - a.lastSeen.getTime());
     return { items: live.map((r) => ({ id: publicSessionId(r.id), device: deviceOf(r.ua), ip: r.ip ?? null, lastSeen: r.lastSeen.toISOString(), current: r.id === currentRowId })) };
   }
@@ -120,7 +127,7 @@ export class MeProfileService {
     if (raw === undefined || raw === '') throw fail('VALIDATION_REQUIRED_INPUT', { label: 'sessionId' }, { field: 'sessionId' });
     if (typeof raw !== 'string' || !SESSION_ID_RE.test(raw)) throw fail('VALIDATION_MALFORMED');
     await this.db.transaction(async (tx) => {
-      const u = await this.lockMe(tx, actor, origin);
+      const u = await this.lockMe(tx, actor, origin, currentRowId);
       const mine = await tx.select({ id: S.id, ua: S.ua, ip: S.ip }).from(S).where(eq(S.userId, u.id));
       const hit = mine.find((r) => publicSessionId(r.id) === raw);
       if (!hit) throw fail('NOT_FOUND');
