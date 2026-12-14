@@ -179,7 +179,8 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       }
       expect(r.status, r.raw).toBe(200);
       const h = (await getDoc('tda', id)).history.find((x) => x.act === 'reject')!;
-      expect(h).toMatchObject({ who: 'tda2', forId: 'tda', forName: '시험 tda' });
+      // [F-1439] 이력 문구 = 목업 940줄 ‘반려’(단계 접두 없음) — 화면이 forName으로 ‘ (대리 — 시험 tda)’를 붙인다
+      expect(h).toMatchObject({ who: 'tda2', forId: 'tda', forName: '시험 tda', label: '반려' });
       const row = (await pg.db.select({ forId: H.forId }).from(H).where(and(eq(H.docId, id), eq(H.act, 'reject'))))[0]!;
       expect(row.forId).toBe('tda');
     });
@@ -650,4 +651,247 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN']);
     });
   });
+  describe('[T-P4-APL] 감사 종류 · 행 꼬리 자료(F-1449 · F-1450) — 결재 이력 반려 문구(F-1439)', () => {
+    type Item = { id: string; act: string; target: string; for: string | null; kind: string | null; kinds: string[]; doc: { id: string; type: string; step: string } | null; docCompletes: boolean; purge: { itemKind: string | null; itemKindName: string | null; docId: string | null } | null };
+    /** 끝까지 이어 받기(기간 전체) */
+    const all = async (who: string, q = '') => {
+      const out: Item[] = [];
+      let cursor: string | null = null;
+      do {
+        const r = await req('GET', `/audit/events?period=all&limit=200${q}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { who });
+        expect(r.status, r.raw).toBe(200);
+        out.push(...(r.body.items as Item[]));
+        cursor = r.body.nextCursor as string | null;
+      } while (cursor);
+      return out;
+    };
+    const S = { done: '', rej: '' };
+
+    beforeAll(async () => {
+      await mkUser('town', { roles: ['owner'], systems: ['ERP'] });
+      const s = await delegOf('tda');
+      if (s.current?.to !== 'tda2') {
+        if (s.current) expect((await endDeleg('tda')).status).toBe(200);
+        expect((await setDeleg('tda', 'tda2')).status).toBe(200);
+      }
+      // 실제 결재 API — ERP 모델 문서 둘: ① 대리 DA 승인(tda2 → 원 담당자 tda) → 최종 승인(town) = 완료 · ② 대리 반려(tda2 → tda)
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      // 모델 반영 포트(확정 · 재검사 · 작업 버전 되돌리기)는 관심 밖 — 판정 · 이력 · 감사만 본다(R-08 · F-003 시험과 같은 방식)
+      svc.model = { ...real, recheckBeforeConfirm: async () => ({ ok: true }), confirm: async () => ({ ver: 1 }), backToEdit: async () => ({ ver: 1 }) } as ModelEffectsPort;
+      try {
+        S.done = await modelDoc('ERP', ['da', 'final']);
+        S.rej = await modelDoc('ERP', ['da', 'final']);
+        const a1 = await req('POST', `/approvals/${S.done}/approve`, { who: 'tda2', ifMatch: (await getDoc('tda2', S.done)).rev, body: {} });
+        expect(a1.status, a1.raw).toBe(200);
+        const a2 = await req('POST', `/approvals/${S.done}/approve`, { who: 'town', ifMatch: (await getDoc('town', S.done)).rev, body: {} });
+        expect(a2.status, a2.raw).toBe(200);
+        expect((await getDoc('town', S.done)).step).toBe('done');
+        const rj = await req('POST', `/approvals/${S.rej}/reject`, { who: 'tda2', ifMatch: (await getDoc('tda2', S.rej)).rev, body: { why: 'APL 대리 반려' } });
+        expect(rj.status, rj.raw).toBe(200);
+      } finally {
+        svc.model = real;
+      }
+      // 사전 문서 · 영구 삭제 감사 — 판정 입력(문서 단계 · before · after)만 필요한 행은 직접 넣는다
+      const doc = (id: string, step: string) => pg.owner.db.insert(D).values({ id, type: 'dict', step, line: ['da', 'final'], systemCode: null, policyVer: 0, req: 'tmod', cc: [], key: `dict:${id}`, title: id, why: 'APL', doneAt: step === 'done' ? new Date() : null } as never);
+      await doc('APL-DICT', 'done');
+      await doc('APL-SELF', 'done');
+      await doc('APL-BACK', 'final'); // 완료했다가 실행 취소로 되돌아간 문서
+      await doc('APL-RUN', 'da');
+      const ins = (act: string, target: string, before: object | null, after: object | null) =>
+        pg.owner.db.insert(AE).values({ actorId: 'tda', actorName: '시험 tda', act, target, why: 'APL', kind: 'work', sysCode: null, before, after } as never);
+      await ins('DA 승인', '사전 신청(APL-DICT)', { step: 'da' }, { step: 'final' });
+      await ins('최종 승인', '사전 신청(APL-DICT)', { step: 'final' }, { step: 'done' });
+      await ins('자기 승인', '사전 신청(APL-SELF)', { step: 'da' }, { step: 'done', self: true });
+      await ins('최종 승인', '사전 신청(APL-BACK)', { step: 'final' }, { step: 'done' });
+      await ins('DA 반려', '옛 반려 문구(APL-RUN)', { step: 'da' }, { step: 'rejected' });
+      await ins('영구 삭제', '고객번호 (T-APL1)', { kind: 'term', id: 'T-APL1', name: '고객번호', ver: 2, docId: 'APL-DICT' }, null);
+      await ins('영구 삭제', '고객 (W-APL2)', { kind: 'word', id: 'W-APL2', name: '고객', ver: 1, docId: 'APL-RUN' }, null);
+      await ins('역할 · 담당 변경 요청', '역할 추가 — DA', null, null);
+      await ins('이름 · 부서 수정 요청', '시험 tmod (tmod)', null, null);
+    });
+
+    it('[F-1439][BH-approvals-124] 대리 반려 감사 = ‘반려’ + 원 담당자(for) — 결재 칩, 문서 = 반려됨', async () => {
+      const rows = await pg.owner.db.select({ act: AE.act, forId: AE.forId }).from(AE).where(sql`${AE.target} like ${`%(${S.rej})`}`);
+      expect(rows).toContainEqual({ act: '반려', forId: 'tda' });
+      const row = (await all('tadm')).find((x) => x.target.endsWith(`(${S.rej})`) && x.act === '반려')!;
+      expect(row).toMatchObject({ for: 'tda', kind: 'appr', kinds: ['appr'], doc: { id: S.rej, type: 'model', step: 'rejected' }, docCompletes: false, purge: null });
+    });
+
+    it('[F-1449][F-1450][BH-audit-005][BH-audit-012] 결재 이력 행 — 종류 칩 전부 · 문서 · 완료 꼬리(모델 = 확정본 자료 · 사전 = 사전 반영 자료)', async () => {
+      const items = await all('tadm');
+      const one = (act: string, docId: string) => items.find((x) => x.act === act && x.target.endsWith(`(${docId})`))!;
+      expect(one('DA 승인', S.done)).toMatchObject({ for: 'tda', kind: 'appr', kinds: ['appr'], doc: { id: S.done, type: 'model', step: 'done' }, docCompletes: false });
+      expect(one('최종 승인', S.done)).toMatchObject({ kind: 'appr', kinds: ['appr', 'model'], doc: { id: S.done, type: 'model', step: 'done' }, docCompletes: true });
+      expect(one('최종 승인', 'APL-DICT')).toMatchObject({ kinds: ['appr', 'dict'], doc: { id: 'APL-DICT', type: 'dict', step: 'done' }, docCompletes: true });
+      expect(one('DA 승인', 'APL-DICT')).toMatchObject({ kinds: ['appr'], docCompletes: false });
+      expect(one('자기 승인', 'APL-SELF')).toMatchObject({ kind: 'self', kinds: ['self', 'appr', 'dict'], docCompletes: true });
+      expect(one('최종 승인', 'APL-BACK')).toMatchObject({ kinds: ['appr'], doc: { step: 'final' }, docCompletes: false });
+      expect(one('DA 반려', 'APL-RUN')).toMatchObject({ kind: 'appr', kinds: ['appr'] });
+      // 신청 감사(모델 = 확정 신청 · 사전 = 신청)도 결재 칩 — 모델 확정 신청은 모델 확정 칩에도
+      expect(items.find((x) => x.act === '역할 · 담당 변경 요청')).toMatchObject({ kind: 'role', kinds: ['role'], doc: null, docCompletes: false, purge: null });
+      expect(items.find((x) => x.act === '이름 · 부서 수정 요청')).toMatchObject({ kind: 'set', kinds: ['set'], doc: null });
+      // doc = 대상 끝 ‘(신청번호)’의 그 문서뿐 — 결재 문서가 아닌 기록(영구 삭제 ‘이름 (항목 id)’ · 사용자 ‘이름 (id)’ 등)은 null
+      for (const x of items) if (x.doc) expect(x.target.endsWith(`(${x.doc.id})`), `${x.act} ${x.target}`).toBe(true);
+      for (const x of items.filter((i) => i.act === '영구 삭제' || i.act === '이름 · 부서 수정 요청')) expect(x.doc, `${x.act} ${x.target}`).toBeNull();
+    });
+
+    it('[F-1449][BH-audit-012] 종류 질의(kind) = 응답 kinds와 같은 규칙 — 칩마다 서버가 거른 행 = 전체 행 가운데 그 칩이 든 행', async () => {
+      const every = await all('tadm');
+      for (const k of ['self', 'purge', 'appr', 'role', 'set', 'dict', 'model']) {
+        const got = (await all('tadm', `&kind=${k}`)).map((x) => x.id).sort();
+        const want = every.filter((x) => x.kinds.includes(k)).map((x) => x.id).sort();
+        expect(got, k).toEqual(want);
+        expect(got.length, k).toBeGreaterThan(0);
+      }
+      const model = await all('tadm', '&kind=model');
+      expect(model.some((x) => x.act === '최종 승인' && x.target.endsWith(`(${S.done})`))).toBe(true);
+      expect(model.some((x) => x.act === 'DA 승인' && x.target.endsWith(`(${S.done})`))).toBe(false);
+      const dict = await all('tadm', '&kind=dict');
+      expect(dict.filter((x) => /\(APL-/.test(x.target)).map((x) => x.target).sort()).toEqual(['사전 신청(APL-DICT)', '사전 신청(APL-SELF)']);
+    });
+
+    it('[F-1450][BH-audit-008] 영구 삭제 꼬리 — 항목 종류 · 근거 신청번호, 감리에게는 범위 밖(진행 중) 근거 번호를 숨긴다', async () => {
+      const purge = (items: Item[]) => Object.fromEntries(items.filter((x) => x.act === '영구 삭제' && /APL/.test(x.target)).map((x) => [x.target, x.purge]));
+      expect(purge(await all('tadm'))).toEqual({
+        '고객번호 (T-APL1)': { itemKind: 'term', itemKindName: '용어', docId: 'APL-DICT' },
+        '고객 (W-APL2)': { itemKind: 'word', itemKindName: '단어', docId: 'APL-RUN' },
+      });
+      expect(purge(await all('taud'))).toEqual({
+        '고객번호 (T-APL1)': { itemKind: 'term', itemKindName: '용어', docId: 'APL-DICT' },
+        '고객 (W-APL2)': { itemKind: 'word', itemKindName: '단어', docId: null },
+      });
+    });
+
+    it('[F-003][R-12][BH-audit-003] 감리 — 새 칸도 범위 그대로: 담당(ERP) 승인 완료 문서 기록만 · 대리 처리는 원 담당자(for)까지 목업처럼 · 반려 · 진행 중 · 다른 시스템 정보 없음', async () => {
+      const a = await req('GET', '/audit/events?period=all&limit=200', { who: 'taud' });
+      expect(a.status, a.raw).toBe(200);
+      const items = a.body.items as Item[];
+      // 완료 문서의 대리 DA 승인 — 목업 감리 보기도 ‘DA 승인 (대리 — 원 담당자)’를 보인다
+      expect(items.find((x) => x.act === 'DA 승인' && x.target.endsWith(`(${S.done})`))).toMatchObject({ for: 'tda', doc: { id: S.done, type: 'model', step: 'done' } });
+      expect(items.find((x) => x.act === '최종 승인' && x.target.endsWith(`(${S.done})`))).toMatchObject({ kinds: ['appr', 'model'], docCompletes: true });
+      // 대리 반려(반려됨 문서) · 진행 중 · 되돌아간 문서 기록 · 관리 변경 요청은 감리에게 없다
+      for (const x of items) {
+        expect(x.doc === null || x.doc.step === 'done', `${x.act} ${x.target}`).toBe(true);
+        expect([S.rej, 'APL-RUN', 'APL-BACK'].some((id) => x.target.endsWith(`(${id})`)), x.target).toBe(false);
+      }
+      expect(items.some((x) => /변경 요청|수정 요청/.test(x.act))).toBe(false);
+      // 새 칸이 다른 시스템(RQMS) 코드 · 이름을 드러내지 않는다
+      expect(a.raw).not.toContain('RQMS');
+      const kinds = await req('GET', '/audit/events?period=all&limit=200&kind=model', { who: 'taud' });
+      for (const x of kinds.body.items as Item[]) expect(x.doc === null || x.doc.step === 'done').toBe(true);
+    });
+
+    it('[F-1449][F-1450][F-195] 내보내기 — 종류 칸(칩 이름 전부) · 문서 종류 · 문서 단계 · 내용 보충(확정본 · 사전 반영 · 영구 삭제 꼬리)', async () => {
+      const ex = await req('GET', '/audit/events/export?period=all', { who: 'tadm' });
+      expect(ex.status, ex.raw).toBe(200);
+      const lines = ex.raw.replace(/^\ufeff/, '').trimEnd().split('\r\n');
+      expect(lines[1]).toBe('시각(UTC),사용자,아이디,종류,내용,대상,사유,구분,결과,대리(원 담당자),시스템,IP,문서 종류,문서 단계,내용 보충');
+      const line = (act: string, target: string) => lines.find((l) => l.includes(`,${act},${target},`))!;
+      expect(line('최종 승인', `위임 모델 ${seq - 1}(${S.done})`)).toMatch(/,결재 · 모델 확정,최종 승인,.*,모델,완료,확정본$/);
+      expect(line('자기 승인', '사전 신청(APL-SELF)')).toMatch(/,자기 승인 · 결재 · 사전 반영,자기 승인,.*,사전,완료,사전 반영$/);
+      expect(line('반려', `위임 모델 ${seq}(${S.rej})`)).toMatch(/,결재,반려,.*,tda,.*,모델,반려됨,$/);
+      expect(line('영구 삭제', '고객번호 (T-APL1)')).toMatch(/,영구 삭제,영구 삭제,.*,,,용어 항목 영구 삭제 · 근거 APL-DICT$/);
+      expect(line('역할 · 담당 변경 요청', '역할 추가 — DA')).toMatch(/,역할·권한,역할 · 담당 변경 요청,/);
+    });
+  });
+
+  describe('[T-P4-APL 수정 1] 공통표준 반영 완료 꼬리(TP4APL-01) · 감사 행위 단계(TP4APL-02) — 목록 · 칩 필터 · CSV', () => {
+    type Item = { id: string; act: string; target: string; why: string; kinds: string[]; changed: string[]; doc: { id: string; type: string; step: string } | null; docCompletes: boolean };
+    const all = async (who: string, q = '') => {
+      const out: Item[] = [];
+      let cursor: string | null = null;
+      do {
+        const r = await req('GET', `/audit/events?period=all&limit=200${q}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { who });
+        expect(r.status, r.raw).toBe(200);
+        out.push(...(r.body.items as Item[]));
+        cursor = r.body.nextCursor as string | null;
+      } while (cursor);
+      return out;
+    };
+    const csv = async () => {
+      const ex = await req('GET', '/audit/events/export?period=all', { who: 'tadm' });
+      expect(ex.status, ex.raw).toBe(200);
+      return ex.raw.replace(/^\ufeff/, '').trimEnd().split('\r\n');
+    };
+    const M = { fail: '', undo: '' };
+
+    beforeAll(async () => {
+      // 공통표준 신청(APL-CMN) — 반영 1회째 실패(rev 4 대기 승인) 뒤 다시 승인(rev 5 대기 승인), 문서는 아직 최종 단계(worker 반영 전)
+      await pg.owner.db.insert(D).values({ id: 'APL-CMN', type: 'dict', step: 'final', rev: 5, line: ['da', 'final'], systemCode: null, policyVer: 0, req: 'tmod', cc: [], key: 'dict:APL-CMN', title: '공통표준', why: 'APL' } as never);
+      const ins = (why: string, before: object, after: object) =>
+        pg.owner.db.insert(AE).values({ actorId: 'tda', actorName: '시험 tda', act: '최종 승인', target: '공통표준(APL-CMN)', why, kind: 'work', sysCode: null, before, after } as never);
+      await ins('APL 회차1', { step: 'final', rev: 3 }, { step: 'final', rev: 4, apply: 'queued', run: 1 });
+      await ins('APL 회차2', { step: 'final', rev: 4 }, { step: 'final', rev: 5, apply: 'queued', run: 2 });
+
+      // 모델 문서 — 실제 결재 API: ① 최종 단계 재검사 실패 ② DA 승인 → 실행 취소 → 다시 DA 승인(지금 단계 final)
+      if ((await delegOf('tda')).current) expect((await endDeleg('tda')).status).toBe(200);
+      const svc = api.app.get(ApprovalsService) as unknown as { model: ModelEffectsPort };
+      const real = svc.model;
+      let failFinal = false;
+      svc.model = {
+        ...real,
+        recheckBeforeConfirm: async () => (failFinal ? { ok: false, problems: [{ key: 'APL', message: '미준수' }] } : { ok: true }),
+        confirm: async () => ({ ver: 1 }), backToEdit: async () => ({ ver: 1 }), backToReview: async () => true,
+      } as ModelEffectsPort;
+      try {
+        M.fail = await modelDoc('ERP', ['da', 'final']);
+        M.undo = await modelDoc('ERP', ['da', 'final']);
+        const a = await req('POST', `/approvals/${M.fail}/approve`, { who: 'tda', ifMatch: (await getDoc('tda', M.fail)).rev, body: {} });
+        expect(a.status, a.raw).toBe(200);
+        failFinal = true;
+        await req('POST', `/approvals/${M.fail}/approve`, { who: 'town', ifMatch: (await getDoc('town', M.fail)).rev, body: {} });
+        failFinal = false;
+        expect((await getDoc('town', M.fail)).step).toBe('final');
+        const b = await req('POST', `/approvals/${M.undo}/approve`, { who: 'tda', ifMatch: (await getDoc('tda', M.undo)).rev, body: {} });
+        expect(b.status, b.raw).toBe(200);
+        const u = await req('POST', `/approvals/${M.undo}/undo`, { who: 'tda', ifMatch: (b.body as { rev: number }).rev });
+        expect(u.status, u.raw).toBe(200);
+        const c = await req('POST', `/approvals/${M.undo}/approve`, { who: 'tda', ifMatch: (u.body as { rev: number }).rev, body: {} });
+        expect(c.status, c.raw).toBe(200);
+        expect((await getDoc('tda', M.undo)).step).toBe('final');
+      } finally {
+        svc.model = real;
+      }
+    });
+
+    it('[TP4APL-01][BH-audit-005] 공통표준 마지막 승인(반영 대기) — 반영 전에는 사전 반영 아님, worker가 완료한 뒤 마지막 대기 승인만 사전 반영(목록 · 칩 · CSV)', async () => {
+      const cmn = (items: Item[]) => Object.fromEntries(items.filter((x) => x.target === '공통표준(APL-CMN)').map((x) => [x.why, [x.kinds, x.docCompletes]]));
+      const tail = (lines: string[], why: string) => lines.find((l) => l.includes(`,최종 승인,공통표준(APL-CMN),${why},`))!.split(',').slice(-3).join(',');
+      // 반영 전
+      expect(cmn(await all('tadm'))).toEqual({ 'APL 회차1': [['appr'], false], 'APL 회차2': [['appr'], false] });
+      expect(cmn(await all('tadm', '&kind=dict'))).toEqual({});
+      expect(tail(await csv(), 'APL 회차2')).toBe('사전,최종 승인,');
+      // worker(common-apply)가 반영을 끝낸다 — 같은 rev로 done(apps/worker jobs/common-apply.ts ⑤와 같은 갱신)
+      await pg.owner.db.execute(sql`update appr.documents set step = 'done', done_at = now(), updated_at = now() where id = 'APL-CMN' and rev = 5`);
+      expect(cmn(await all('tadm'))).toEqual({ 'APL 회차1': [['appr'], false], 'APL 회차2': [['appr', 'dict'], true] });
+      expect(cmn(await all('tadm', '&kind=dict'))).toEqual({ 'APL 회차2': [['appr', 'dict'], true] });
+      const lines = await csv();
+      expect(tail(lines, 'APL 회차2')).toBe('사전,완료,사전 반영');
+      expect(tail(lines, 'APL 회차1')).toBe('사전,완료,');
+      expect(lines.find((l) => l.includes(',공통표준(APL-CMN),APL 회차2,'))).toMatch(/,결재 · 사전 반영,최종 승인,/);
+    });
+
+    it('[TP4APL-02][BH-audit-012] 모델 확정 칩 = 감사 행위가 일어난 단계 — 최종 재검사 실패 포함 · DA 승인 실행 취소는 지금 단계가 final이어도 제외(목록 · 칩 · CSV)', async () => {
+      const items = await all('tadm');
+      const one = (act: string, id: string) => items.filter((x) => x.act === act && x.target.endsWith(`(${id})`));
+      expect(one('재검사 실패', M.fail).map((x) => x.kinds)).toEqual([['appr', 'model']]);
+      expect(one('결재 실행 취소', M.undo).map((x) => [x.kinds, x.doc?.step])).toEqual([[['appr'], 'final']]);
+      const rf = (await pg.owner.db.select({ before: AE.before, after: AE.after }).from(AE).where(and(eq(AE.act, '재검사 실패'), sql`${AE.target} like ${`%(${M.fail})`}`)))[0]!;
+      expect(rf.before).toMatchObject({ step: 'final' });
+      // TP4APL-R01(BH-audit-004 · AuditListItem.changed) — 재검사 실패는 단계 · rev가 그대로라 before = after, 바뀐 칸 없음
+      expect(rf.after).toEqual(rf.before);
+      expect(one('재검사 실패', M.fail).map((x) => x.changed)).toEqual([[]]);
+      const model = await all('tadm', '&kind=model');
+      expect(model.some((x) => x.act === '재검사 실패' && x.target.endsWith(`(${M.fail})`))).toBe(true);
+      expect(model.some((x) => x.act === '결재 실행 취소' && x.target.endsWith(`(${M.undo})`))).toBe(false);
+      expect(model.some((x) => x.act === 'DA 승인' && x.target.endsWith(`(${M.undo})`))).toBe(false);
+      const appr = await all('tadm', '&kind=appr');
+      expect(appr.some((x) => x.act === '결재 실행 취소' && x.target.endsWith(`(${M.undo})`))).toBe(true);
+      const lines = await csv();
+      expect(lines.find((l) => l.includes(',재검사 실패,') && l.includes(`(${M.fail}),`))).toMatch(/,결재 · 모델 확정,재검사 실패,/);
+      expect(lines.find((l) => l.includes(',결재 실행 취소,') && l.includes(`(${M.undo}),`))).toMatch(/,결재,결재 실행 취소,.*,모델,최종 승인,$/);
+    });
+  });
 });
+

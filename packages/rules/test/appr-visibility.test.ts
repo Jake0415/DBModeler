@@ -16,7 +16,7 @@ const HISTS: H[] = [
   [{ step: 'da', act: 'DA 승인', whoId: 'tda2', forId: 'tda' }],
   [{ step: 'da', act: 'DA 승인', whoId: 'tmulti', self: true }],
   [{ step: 'da', act: 'DA 승인', whoId: 'tda' }, { step: 'biz', act: '업무 검토 승인', whoId: 'tbiz' }],
-  [{ step: 'final', act: '최종 반려', whoId: 'town' }],
+  [{ step: 'final', act: '반려', whoId: 'town' }],
 ];
 
 /** 문서 사례 — 유형 × 단계 × 신청자 × 이력 × 참조 × 결재선 × 영역(시스템) */

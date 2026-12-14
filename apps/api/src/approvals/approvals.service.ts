@@ -175,6 +175,11 @@ export const UNDO_AUDIT_ACT = '결재 실행 취소';
 export const RECHECK_STATE_MSG = '검사하지 않았습니다. 결재 중인 사전 신청 문서만 다시 검사할 수 있습니다';
 /** 자기 승인 감사 종류(목업 approvals.html 143줄 — ‘사유는 결재 이력과 감사 로그에 ‘자기 승인’으로 남습니다’) */
 export const SELF_APPROVE_AUDIT = '자기 승인';
+/**
+ * 재검사 실패 감사 before · after(TP4APL-R01 · BH-audit-004) — 재검사한 단계 · rev. 전이가 없어 둘 다 같은 값이다.
+ * before만 남기면 AuditListItem.changed가 step · rev를 바뀐 칸으로 보인다 — 같은 값을 둘 다 두어 바뀐 칸 없음(changed = [])
+ */
+export const recheckFailAudit = (d: { step: string; rev: number | string }) => ({ before: { step: d.step, rev: Number(d.rev) }, after: { step: d.step, rev: Number(d.rev) } });
 /** doc_items.after에만 두는 서버 칸 — 응답 after에는 싣지 않는다(닫힌 계약. 최상위 warnAtSubmit 노출은 계약 작업 G6F15 뒤) */
 export { AFTER_WARN_KEY };
 /** 응답용 after — 서버 칸(warnAtSubmit)을 뺀다 */
@@ -1018,7 +1023,8 @@ export class ApprovalsService {
         // 모델 문서 이력은 화면 알림과 같은 요약(F-841 — 목업 approvals.html 895줄). 무엇이 막았는지는 감사에 그대로 남긴다
         const why = d.type === 'model' && problems.length ? `${head}${modelRecheckWhy(problems)}` : detail;
         await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why, at: histAt() });
-        await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why: detail, forId: r.forId }, '재검사 기록');
+        // 재검사한 단계(TP4APL-02 — 감사 목록 모델 확정 칩 · 행위 단계 판정). 단계 · rev는 그대로라 before = after(TP4APL-R01 — 바뀐 칸 없음)
+        await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why: detail, forId: r.forId, ...recheckFailAudit(d) }, '재검사 기록');
         return { recheck: problems, ...(vers ? { rulesVerAtSubmit: vers.submit, rulesVer: vers.now } : {}) };
       };
       const applyInput = () => ({

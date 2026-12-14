@@ -34,6 +34,31 @@ describe('서버 이력 act와 단계 승인자(daIds · bizIds)', () => {
   });
 });
 
+describe('[F-1439] 반려 문구(목업 approvals.html 940줄 ‘반려’ · ‘반려 (대리 — 원 담당자)’)와 단계 승인자', () => {
+  // 반려 이력 문구가 ‘DA 반려’ → ‘반려’로 바뀌어도 daIds · bizIds는 같은 결과 — 반려 행은 승인으로 세지 않고, 그 앞 단계 승인자를 그대로 고른다
+  const proxyReject = (step: DocHistoryEntry['step'], whoId: string, forId: string): DocHistoryEntry => ({ step, act: `${apprActLabel(step, 'reject')} (대리 — ${forId})`, whoId, forId });
+
+  it('반려 행 문구는 단계와 무관하게 ‘반려’ — ‘승인’이 없어 단계 승인자 판정에 걸리지 않는다', () => {
+    for (const s of ['da', 'biz', 'final'] as const) expect(h(s, 'reject', 'x').act).toBe('반려');
+    expect(daIds(doc([h('da', 'reject', 'tda')]))).toEqual([]);
+    expect(bizIds(doc([h('da', 'approve', 'tda'), h('biz', 'reject', 'tbiz')]))).toEqual([]);
+  });
+
+  it('대리 반려 행(‘반려 (대리 — 원 담당자)’ · forId)도 승인자가 아니다 — 대리인 · 원 담당자 모두 daIds · bizIds에 들지 않는다', () => {
+    const d = doc([h('da', 'approve', 'tda'), proxyReject('biz', 'tbiz2', 'tbiz')], { req: 'tmod' });
+    expect(d.hist![1]!.act).toBe('반려 (대리 — tbiz)');
+    expect(daIds(d)).toEqual(['tda']);
+    expect(bizIds(d)).toEqual([]);
+    expect(daIds(doc([proxyReject('da', 'tda2', 'tda')]))).toEqual([]);
+  });
+
+  it('반려 뒤 실행 취소 · 다시 승인 — 마지막 ‘승인’ 행의 승인자(대리면 원 담당자 함께)를 고른다', () => {
+    const d = doc([h('da', 'reject', 'tda'), h('da', 'undo', 'tda'), h('da', 'approve', 'tda2', 'tda'), h('biz', 'approve', 'tbiz')], { req: 'tmod' });
+    expect(daIds(d)).toEqual(['tda2', 'tda']);
+    expect(bizIds(d)).toEqual(['tbiz']);
+  });
+});
+
 describe('서버 이력 act는 요청 행위가 아니다', () => {
   const ctx: RulesCtx = { ...matrixCtx(TEST_ACCOUNTS.map((a) => actorOf(a))), org: { finalDict: true, finalModel: {} } };
   const tda = actorOf(TEST_ACCOUNTS.find((a) => a.id === 'tda')!);

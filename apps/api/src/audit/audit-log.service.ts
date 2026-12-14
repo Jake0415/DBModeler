@@ -8,11 +8,11 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { csvCell } from '../dict/dict-history.service.js';
 import { attachment } from '../dict-batch/xlsx-write.js';
-import { actsOfKind, kindOfAct, type AuditListKind } from './kinds.js';
+import { ACT_STEP, APPR_APPROVE_AUDIT_ACTS, APPR_AUDIT_ACTS, actsOfKind, auditDocCompletes, auditKindsOf, auditPurgeOf, kindOfAct, type AuditKindInput, type AuditListKind, type AuditPurgeTail } from './kinds.js';
 import { auditFilterFingerprint, encodeAuditCursor, escapeLike, periodStart, type AuditListQuery, type AuditPeriod } from './query.js';
 import { searchNorm } from './search-norm.js';
-import { auditScopeDto, auditScopeSql } from './scope.js';
-import { auditScopeOf, type AuditScopeR } from '@neodb/rules';
+import { DOC_ID, auditScopeDto, auditScopeSql } from './scope.js';
+import { auditScopeFilter, auditScopeOf, type AuditScopeR } from '@neodb/rules';
 
 const t = schema.auditEvents;
 
@@ -23,7 +23,10 @@ export const AUDIT_EXPORT_MAX = 10_000;
 const AUDIT_PERIOD_NAME: Record<AuditPeriod, string> = { '30': '최근 30일', '365': '최근 1년', all: '전체 기간' };
 const AUDIT_KIND_NAME: Record<string, string> = { self: '자기 승인', purge: '영구 삭제', appr: '결재', role: '역할·권한', set: '설정', dict: '사전 반영', model: '모델 확정' };
 const AUDIT_RESULT_NAME: Record<string, string> = { ok: '성공', denied: '거부', failed: '실패' };
-const AUDIT_EXPORT_HEAD = ['시각(UTC)', '사용자', '아이디', '종류', '내용', '대상', '사유', '구분', '결과', '대리(원 담당자)', '시스템', 'IP'];
+const AUDIT_EXPORT_HEAD = ['시각(UTC)', '사용자', '아이디', '종류', '내용', '대상', '사유', '구분', '결과', '대리(원 담당자)', '시스템', 'IP', '문서 종류', '문서 단계', '내용 보충'];
+/** 문서 종류 · 단계 이름(목업 app.js STEP_NAME) — CSV 칸 */
+const AUDIT_DOC_TYPE_NAME: Record<string, string> = { dict: '사전', model: '모델' };
+const AUDIT_DOC_STEP_NAME: Record<string, string> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
 
 /** at을 DB 정밀도(마이크로초) 그대로 UTC 글자로 — 커서가 밀리초로 잘려 같은 밀리초의 행을 빠뜨리거나 겹치지 않게 */
 const AT_TEXT = sql<string>`to_char(${t.at} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
@@ -53,6 +56,20 @@ export interface AuditListItem {
   ip: string | null;
   /** 바뀐 칸 이름(전후 값은 목록에 넣지 않는다) */
   changed: string[];
+  /** 이 행이 드는 종류 칩 전부(첫 값 = kind) — 결재 이력은 결재 · 자기 승인 · 모델 확정 · 사전 반영에 함께 든다(목업 audit.html 53줄, F-1449) */
+  kinds: AuditListKind[];
+  /** 결재 기록이면 그 문서(대상 끝 ‘(문서 id)’) — 종류 · 지금 단계(F-1450). 아니면 null */
+  doc: AuditDocRef | null;
+  /** 문서를 승인 완료로 끝낸 결정이고 문서가 지금도 완료 — 화면 꼬리 ‘ · 확정본’(모델) · ‘ · 사전 반영’(사전) (BH-audit-005) */
+  docCompletes: boolean;
+  /** 영구 삭제 행이면 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 자료(BH-audit-008). 근거 문서가 보는 사람 범위 밖이면 docId null */
+  purge: AuditPurgeTail | null;
+}
+
+export interface AuditDocRef {
+  id: string;
+  type: 'dict' | 'model';
+  step: string;
 }
 
 export interface AuditListPage {
@@ -83,10 +100,79 @@ function searchCond(words: string[]): SQL | undefined {
   return words.length > 1 ? or(wordCond(words.join('')), all) : all;
 }
 
+const actIn = (acts: readonly string[]): SQL => (acts.length ? inArray(t.act, [...acts]) : sql`false`);
+/** 대상 끝 ‘(문서 id)’에 맞는 결재 문서가 조건을 만족한다 */
+const docWhere = (cond: SQL): SQL => sql`exists (select 1 from appr.documents d where d.id = ${DOC_ID} and ${cond})`;
+
+/** 감사 행위가 일어난 단계 — kinds.ts auditActStep과 같은 규칙(실행 취소 = after.step · 그 밖 before.step → after.step → 행위 종류 표 ACT_STEP) */
+const ACT_STEP_SQL = sql`(case when ${t.act} = '결재 실행 취소' then ${t.after}->>'step' else coalesce(${t.before}->>'step', ${t.after}->>'step', ${JSON.stringify(ACT_STEP)}::jsonb->>${t.act}) end)`;
+/**
+ * 승인 행이 문서를 완료로 끝낸 결정인가(문서 d가 지금 완료라는 조건과 함께) — kinds.ts auditDocCompletes와 같은 규칙:
+ * after.step = done, 또는 공통표준 반영 대기 승인(after.apply = queued)이고 그 뒤 문서 rev가 그대로(worker가 rev를 바꾸지 않고 done으로 끝낸다 — TP4APL-01)
+ */
+const DOC_DONE_BY_ROW = sql`(${t.after}->>'step' = 'done' or (${t.after}->>'apply' = 'queued' and d.rev::text = ${t.after}->>'rev'))`;
+
+/**
+ * 종류 칩 조건 — kinds.ts auditKindsOf와 같은 규칙(목업 audit.html 53줄):
+ * appr = 결재 감사 act 전부(자기 승인 포함) · self = 자기 승인 · model = 표의 모델 act + 모델 문서의 최종 단계 · ‘확정’ 결재 기록 ·
+ * dict = 표의 사전 act + 사전 문서를 승인 완료로 끝낸 승인(문서가 지금도 완료) · 그 밖 = 표 그대로
+ */
 function kindCond(kind: AuditListKind | null): SQL | undefined {
   if (!kind) return undefined;
-  const acts = actsOfKind(kind);
-  return acts.length ? inArray(t.act, acts) : sql`false`;
+  if (kind === 'appr') return actIn(APPR_AUDIT_ACTS);
+  if (kind === 'model') {
+    return or(actIn(actsOfKind('model')), and(actIn(APPR_AUDIT_ACTS), or(sql`${ACT_STEP_SQL} = 'final'`,sql`${t.act} like '%확정%'`), docWhere(sql`d.type = 'model'`)));
+  }
+  if (kind === 'dict') {
+    return or(actIn(actsOfKind('dict')), and(actIn(APPR_APPROVE_AUDIT_ACTS), docWhere(sql`d.type = 'dict' and d.step = 'done' and ${DOC_DONE_BY_ROW}`)));
+  }
+  return actIn(actsOfKind(kind));
+}
+
+/** 행의 결재 문서(대상 끝 ‘(문서 id)’) — 종류 · 지금 단계 */
+const DOC_JSON = sql<AuditDocRef | null>`(select json_build_object('id', d.id, 'type', d.type, 'step', d.step, 'rev', d.rev) from appr.documents d where d.id = ${DOC_ID})`;
+/** 영구 삭제 근거 문서(before.docId)의 단계 · 시스템 — 감리 범위 판정용(응답에 싣지 않는다) */
+const PURGE_DOC_JSON = sql<{ step: string; sys: string | null } | null>`(case when ${t.act} = '영구 삭제' then (select json_build_object('step', d.step, 'sys', d.system_code) from appr.documents d where d.id = ${t.before}->>'docId') end)`;
+const asJson = <T>(v: unknown): T | null => (v == null ? null : typeof v === 'string' ? (JSON.parse(v) as T) : (v as T));
+
+/** 목록 · 내보내기가 같은 칸으로 읽는다 */
+const ROW_SELECT = {
+  id: ID_TEXT, at: AT_TEXT, actorId: t.actorId, actorName: t.actorName, forId: t.forId, act: t.act, target: t.target, why: t.why,
+  sysCode: t.sysCode, kind: t.kind, result: t.result, ip: t.ip, before: t.before, after: t.after, doc: DOC_JSON, purgeDoc: PURGE_DOC_JSON,
+};
+
+/**
+ * 근거 문서 번호를 보는 사람에게 보여도 되는가 — 전체 범위는 그대로, 감리는 근거 문서가 감리 범위(승인 완료 · 담당 시스템 · 시스템 없는 사전)일 때만.
+ * 결재 기록 행 자체는 auditScopeSql이 감리 범위 안 문서만 남기므로 doc은 따로 거르지 않는다.
+ */
+function purgeDocVisible(scope: AuditScopeR, d: { step: string; sys: string | null } | null): boolean {
+  const f = auditScopeFilter(scope);
+  if (f === null) return true;
+  if (f === 'none' || !d) return false;
+  return (f.docSteps as string[]).includes(d.step) && (d.sys === null || f.systems === 'all' || f.systems.includes(d.sys));
+}
+
+type RawRow = { [K in keyof typeof ROW_SELECT]: unknown } & { id: string; at: string; actorId: string | null; actorName: string | null; forId: string | null; act: string; target: string; why: string; sysCode: string | null; kind: 'admin' | 'work'; result: 'ok' | 'denied' | 'failed'; ip: string | null; before: object | null; after: object | null };
+
+function toItem(r: RawRow, scope: AuditScopeR): AuditListItem {
+  // rev는 판정에만(공통표준 반영 대기 승인 — auditDocCompletes) — 응답 doc은 계약대로 id · type · step
+  const raw = asJson<AuditDocRef & { rev?: number | string | null }>(r.doc);
+  const doc: AuditDocRef | null = raw && { id: raw.id, type: raw.type, step: raw.step };
+  const k: AuditKindInput = { act: r.act, doc: doc && { ...doc, ...(raw?.rev != null ? { rev: Number(raw.rev) } : {}) }, before: r.before, after: r.after };
+  const purge = auditPurgeOf(k);
+  return {
+    id: r.id, at: r.at, actor: { id: r.actorId, name: r.actorName }, act: r.act, target: r.target, why: r.why,
+    kind: kindOfAct(r.act), category: r.kind, result: r.result, for: r.forId, sysCode: r.sysCode, ip: r.ip, changed: changedKeys(r.before, r.after),
+    kinds: auditKindsOf(k), doc, docCompletes: auditDocCompletes(k),
+    purge: purge && purge.docId && !purgeDocVisible(scope, asJson(r.purgeDoc)) ? { ...purge, docId: null } : purge,
+  };
+}
+
+/** CSV ‘내용 보충’ — 화면 꼬리와 같은 글(확정본 · 사전 반영 · ‘(종류) 항목 영구 삭제 · 근거 …’) */
+function tailText(i: AuditListItem): string {
+  if (i.docCompletes && i.doc) return i.doc.type === 'model' ? '확정본' : '사전 반영';
+  if (i.purge) return `${i.purge.itemKindName ?? ''} 항목 영구 삭제 · 근거 ${i.purge.docId ?? '—'}`.trim();
+  return '';
 }
 
 /** 키 순서와 무관한 JSON 글(객체 키는 정렬, 배열 순서는 그대로) — 바뀐 칸 비교용 */
@@ -147,9 +233,7 @@ export class AuditLogService {
     const scope = this.scopeOf(actor, '감사 로그 내보내기');
     const { matched } = this.conds(scope, q, now);
     const rows = await this.db.transaction(
-      (tx) => tx
-        .select({ at: AT_TEXT, actorId: t.actorId, actorName: t.actorName, forId: t.forId, act: t.act, target: t.target, why: t.why, sysCode: t.sysCode, kind: t.kind, result: t.result, ip: t.ip })
-        .from(t).where(matched).orderBy(desc(t.at), desc(t.id)).limit(AUDIT_EXPORT_MAX),
+      async (tx) => (await tx.select(ROW_SELECT).from(t).where(matched).orderBy(desc(t.at), desc(t.id)).limit(AUDIT_EXPORT_MAX)).map((r) => toItem(r as RawRow, scope)),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
     const sd = auditScopeDto(scope);
@@ -166,8 +250,9 @@ export class AuditLogService {
       throw fail('SERVER_AUDIT_FAILED', { verb: '내보내기' });
     }
     const lines = rows.map((r) => [
-      r.at, r.actorName ?? '', r.actorId ?? '', AUDIT_KIND_NAME[kindOfAct(r.act) ?? ''] ?? '', r.act, r.target, r.why, r.kind === 'admin' ? '관리' : '업무',
-      AUDIT_RESULT_NAME[r.result] ?? r.result, r.forId ?? '', r.sysCode ?? '', r.ip ?? '',
+      r.at, r.actor.name ?? '', r.actor.id ?? '', r.kinds.map((k) => AUDIT_KIND_NAME[k]).join(' · '), r.act, r.target, r.why, r.category === 'admin' ? '관리' : '업무',
+      AUDIT_RESULT_NAME[r.result] ?? r.result, r.for ?? '', r.sysCode ?? '', r.ip ?? '',
+      r.doc ? AUDIT_DOC_TYPE_NAME[r.doc.type] ?? r.doc.type : '', r.doc ? AUDIT_DOC_STEP_NAME[r.doc.step] ?? r.doc.step : '', tailText(r),
     ]);
     const body = `\ufeff${[csvCell(`필터: ${flt}`), ...[AUDIT_EXPORT_HEAD, ...lines].map((l) => l.map(csvCell).join(','))].join('\r\n')}\r\n`;
     return { body, disposition: attachment(`감사로그_${AUDIT_PERIOD_NAME[q.period].replace(/ /g, '')}_${rows.length}건.csv`), rows: rows.length };
@@ -182,10 +267,7 @@ export class AuditLogService {
     return this.db.transaction(
       async (tx) => {
         const rows = await tx
-          .select({
-            id: ID_TEXT, at: AT_TEXT, actorId: t.actorId, actorName: t.actorName, forId: t.forId, act: t.act, target: t.target, why: t.why,
-            sysCode: t.sysCode, kind: t.kind, result: t.result, ip: t.ip, before: t.before, after: t.after,
-          })
+          .select(ROW_SELECT)
           .from(t)
           .where(page)
           .orderBy(desc(t.at), desc(t.id))
@@ -197,10 +279,7 @@ export class AuditLogService {
           older: from ? await count(and(inScope, lt(t.at, from))) : 0,
         };
         const more = rows.length > q.limit;
-        const items = rows.slice(0, q.limit).map<AuditListItem>((r) => ({
-          id: r.id, at: r.at, actor: { id: r.actorId, name: r.actorName }, act: r.act, target: r.target, why: r.why,
-          kind: kindOfAct(r.act), category: r.kind, result: r.result, for: r.forId, sysCode: r.sysCode, ip: r.ip, changed: changedKeys(r.before, r.after),
-        }));
+        const items = rows.slice(0, q.limit).map((r) => toItem(r as RawRow, scope));
         const last = items[items.length - 1];
         return { items, nextCursor: more && last ? encodeAuditCursor({ at: last.at, id: last.id, f: auditFilterFingerprint(q) }) : null, counts, scope: auditScopeDto(scope) };
       },

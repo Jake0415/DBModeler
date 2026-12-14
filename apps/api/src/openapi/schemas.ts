@@ -1,4 +1,4 @@
-import { ACTOR_HEADER, ACTOR_ID_MAX, ACTOR_MISMATCH_CODE, ACTOR_MISMATCH_REASONS, ERROR_CODES, ROLES } from '@neodb/domain';
+import { ACTOR_HEADER, ACTOR_ID_MAX, ACTOR_MISMATCH_CODE, ACTOR_MISMATCH_REASONS, APPR_STEPS, DICT_KINDS, ERROR_CODES, ROLES } from '@neodb/domain';
 import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
 import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CANDIDATES_SCHEMAS } from '../candidates/candidates-contract.js';
@@ -109,7 +109,7 @@ export const SCHEMAS = {
   },
   AuditListItem: {
     type: 'object',
-    required: ['id', 'at', 'actor', 'act', 'target', 'why', 'kind', 'category', 'result', 'for', 'sysCode', 'ip', 'changed'],
+    required: ['id', 'at', 'actor', 'act', 'target', 'why', 'kind', 'category', 'result', 'for', 'sysCode', 'ip', 'changed', 'kinds', 'doc', 'docCompletes', 'purge'],
     properties: {
       id: { type: 'string' },
       at: { type: 'string', format: 'date-time', description: 'UTC · 마이크로초까지' },
@@ -124,6 +124,26 @@ export const SCHEMAS = {
       sysCode: strOrNull,
       ip: strOrNull,
       changed: { type: 'array', items: str, description: '바뀐 칸 이름(전후 값은 목록에 넣지 않는다)' },
+      // T-P4-APL(F-1449 · F-1450) — 종류 칩 전부 · 결재 문서 · 완료 꼬리 · 영구 삭제 꼬리(목업 audit.html 53 · 54 · 63줄)
+      kinds: {
+        type: 'array', items: { type: 'string', enum: [...AUDIT_LIST_KINDS] },
+        description: '이 행이 드는 종류 칩 전부(첫 값 = kind, 대응 없으면 빈 배열) — 결재 이력은 결재 · 자기 승인 · 모델 확정(모델 문서 최종 단계 · 확정) · 사전 반영(사전 문서를 승인 완료로 끝낸 승인)에 함께 든다. 종류 질의(kind)도 같은 규칙',
+      },
+      doc: {
+        type: ['object', 'null'], required: ['id', 'type', 'step'],
+        properties: { id: { ...str, description: '신청번호(REQ-…) — 화면 approvals.html?doc= 링크' }, type: { type: 'string', enum: ['dict', 'model'] }, step: { type: 'string', enum: [...APPR_STEPS], description: '문서의 지금 단계' } },
+        description: '결재 기록이면 그 문서(대상 끝 ‘(신청번호)’에 맞는 결재 문서) — 아니면 null. 감리는 범위 안(승인 완료 · 담당 시스템) 문서 기록만 받는다',
+      },
+      docCompletes: { ...bool, description: '문서를 승인 완료로 끝낸 결정이고 문서가 지금도 완료 — 화면 꼬리 ‘ · 확정본’(모델) · ‘ · 사전 반영’(사전) (BH-audit-005)' },
+      purge: {
+        type: ['object', 'null'], required: ['itemKind', 'itemKindName', 'docId'],
+        properties: {
+          itemKind: { type: ['string', 'null'], enum: [...DICT_KINDS, null], description: '지운 사전 항목 종류' },
+          itemKindName: { ...strOrNull, description: '종류 이름(단어 · 도메인 · 용어 · 엔터티 용어 · 코드)' },
+          docId: { ...strOrNull, description: '근거 신청번호 — 없거나 보는 사람 범위 밖(감리: 승인 완료 · 담당 시스템 아님)이면 null' },
+        },
+        description: '영구 삭제 행이면 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 자료(BH-audit-008), 아니면 null',
+      },
     },
   },
   AuditEventPage: {

@@ -223,8 +223,8 @@ test.describe('결재함 대리 · 감리(T-P4-205)', () => {
     expect(rows[0]).toEqual(['시험 모델러(외주)', '신청']);
     const rj2 = rows.filter((r) => r[0] === '시험 DA2');
     expect(rj2, '대리 반려 이력 한 줄').toHaveLength(1);
-    // 지금 서버 label = ‘DA 반려’(domain apprActLabel). 목업 940줄 ‘반려 (대리 — 원 담당자)’와 다름 — F-1439(계약 작업에서 맞춘 뒤 이 줄도 목업 글자로)
-    expect(rj2[0]![1]).toBe('DA 반려 (대리 — 시험 DA)');
+    // 목업 940줄 글자 그대로 ‘반려 (대리 — 원 담당자)’(F-1439 — domain apprActLabel reject = ‘반려’)
+    expect(rj2[0]![1]).toBe('반려 (대리 — 시험 DA)');
   });
 
   test('[BH-approvals-111][R-08] 실행 순간 위임이 끝나면 ‘지금 역할(DA)로는 ID의 DA 단계를 처리할 수 없습니다’ — 처리 안 됨', async ({ browser, baseURL }) => {

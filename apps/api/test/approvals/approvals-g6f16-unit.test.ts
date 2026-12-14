@@ -17,7 +17,7 @@ describe('[T-P2-G6F16] 결재 참여 판정(APPR_PART_ACTS)', () => {
       row('recheck_fail', 'r1'), row('reject_items', 'j1'), row('reject', 'j2'), row('withdraw', 'req')];
     const d = toApprovalDoc(doc, hist);
     expect((d.hist ?? []).map((h) => h.whoId)).toEqual(['a1', 'r1', 'j1', 'j2', 'req']);
-    expect((d.hist ?? []).map((h) => h.act)).toEqual(['DA 승인', '재검사 실패. 승인 취소', '항목 반려', 'DA 반려', '회수']);
+    expect((d.hist ?? []).map((h) => h.act)).toEqual(['DA 승인', '재검사 실패. 승인 취소', '항목 반려', '반려', '회수']);
   });
 
   it('[BH-approvals-090][TPG6F15-01] 의견만 남긴 사람은 참여자가 아니다 — 끝난 문서도 못 본다. 승인한 사람은 본다', () => {

@@ -48,7 +48,9 @@ describe('T-P4-201 결재 위임 — 값 · 문구 · 입력', () => {
   });
   it('[BH-approvals-089][BH-approvals-124] 결재 이력 ‘대리(원 담당자)’ — 처리 문구 뒤에 ‘ (대리 — 원 담당자)’', () => {
     expect(apprActLabel('da', 'approve') + apprProxySuffix('김DA')).toBe('DA 승인 (대리 — 김DA)');
-    expect(apprActLabel('final', 'reject') + apprProxySuffix('박기관')).toBe('최종 반려 (대리 — 박기관)');
+    // [F-1439] 목업 approvals.html 940줄 — ‘반려’ + (대리 — 원 담당자), 단계 접두 없음
+    expect(apprActLabel('final', 'reject') + apprProxySuffix('박기관')).toBe('반려 (대리 — 박기관)');
+    expect(apprActLabel('da', 'reject') + apprProxySuffix('김DA')).toBe('반려 (대리 — 김DA)');
     expect(apprProxySuffix(null)).toBe('');
   });
 });

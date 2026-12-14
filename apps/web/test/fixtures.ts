@@ -87,5 +87,10 @@ export const auditItem = (over: Partial<AuditListItem> = {}): AuditListItem => (
   sysCode: null,
   ip: '127.0.0.1',
   changed: [],
+  // T-P4-APL(F-1450) 계약 AuditListItem 필수 칸 — 결재 문서 · 영구 삭제가 아닌 기록의 기본값(kinds = kind 하나)
+  kinds: ['role'],
+  doc: null,
+  docCompletes: false,
+  purge: null,
   ...over,
 });

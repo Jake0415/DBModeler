@@ -474,7 +474,7 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       expect(un.status, JSON.stringify(un.body)).toBe(200);
       expect(un.body).toMatchObject({ step: 'da', rev: 3, doneAt: null });
       expect(un.headers.etag).toBe('3');
-      expect((un.body.history as Array<{ act: string; label: string; why: string }>).at(-1)).toMatchObject({ act: 'undo', label: '실행 취소', why: 'DA 반려' });
+      expect((un.body.history as Array<{ act: string; label: string; why: string }>).at(-1)).toMatchObject({ act: 'undo', label: '실행 취소', why: '반려' });
       expect(await verRow(a)).toMatchObject({ state: 'review', snapshotId: snap });
       // [F-741] 버전 목록 docVisible — 신청자는 문서 링크 true, 결재선 밖 모델러는 docId · docVisible 없음(false)
       const v1 = async (who: string) => ((await req('GET', `/areas/${a}/versions`, { who })).body.items as Array<{ ver: number; docId: string | null; docVisible: boolean }>).find((x) => x.ver === 1)!;
