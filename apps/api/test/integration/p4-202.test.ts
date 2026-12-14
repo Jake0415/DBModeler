@@ -707,16 +707,16 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const csvOf = async (who: string) => {
         const r = await req('GET', `/dictionary/changes/export?q=${encodeURIComponent('범위이력단어')}`, { who });
         expect(r.status, r.raw).toBe(200);
-        return r.raw.split(/\r?\n/).filter((l) => l.includes('W-F1467') && l.includes('대상 시스템'));
+        return { raw: r.raw, lines: r.raw.split(/\r?\n/).filter((l) => l.includes('W-F1467') && l.includes('대상 시스템')) };
       };
       const csvOut = await csvOf('tout');
-      expect(csvOut.length, 'CSV W-F1467 대상 시스템 줄').toBe(1);
-      expect(csvOut[0]).toContain('ERP');
-      expect(csvOut[0]).not.toContain('RQMS');
+      expect(csvOut.lines.length, 'CSV W-F1467 대상 시스템 줄').toBe(1);
+      expect(csvOut.lines[0]).toContain('ERP');
+      // TP4207b-03 — 대상 줄만이 아니라 외주 CSV 전체에 범위 밖 코드가 없어야 한다(다른 줄 노출도 실패)
+      expect(csvOut.raw, '외주 CSV 전체').not.toContain('RQMS');
       const csvIn = await csvOf('tmod');
-      expect(csvIn.length).toBe(1);
-      expect(csvIn[0]).toContain('RQMS');
-      // 버전 엑셀(V2) — 내려받은 파일의 ‘대상 시스템’ 줄: 범위 밖은 값이 없어 줄이 빠지고(가림) 범위 안은 그대로
+      expect(csvIn.lines.length).toBe(1);
+      expect(csvIn.lines[0]).toContain('RQMS');      // 버전 엑셀(V2) — 내려받은 파일의 ‘대상 시스템’ 줄: 범위 밖은 값이 없어 줄이 빠지고(가림) 범위 안은 그대로
       const xlsxSys = async (who: string, id: string) => {
         const res = await api.app.inject({ method: 'GET', url: `/api/v1/dictionary/word/${id}/versions/2/xlsx`, cookies: { neodb_sid: ck[who]! } });
         expect(res.statusCode, res.body).toBe(200);

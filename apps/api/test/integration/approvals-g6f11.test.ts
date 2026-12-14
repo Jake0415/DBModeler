@@ -197,7 +197,11 @@ describe('통합: 사전 신청 · 결재 규칙(T-P2-G6F11)', () => {
     const mine = (list.body.items as Array<{ act: string; kind: string | null; target: string; why: string }>).filter((e) => e.target.includes(d.id));
     expect(mine).toEqual([expect.objectContaining({ act: '자기 승인', kind: 'self', why: 'G6F11 자기 승인 사유' })]);
     const appr = await req('GET', '/audit/events?kind=appr&limit=200', { who: 'tadm' });
-    expect((appr.body.items as Array<{ act: string }>).some((e) => e.act === '자기 승인'), '결재 칩에는 넣지 않는다(자기 승인 칩이 따로)').toBe(false);
+    // 목업 audit.html 55줄: 결재 이력 행은 f = 'appr' + (h.self ? ' self' : '') — 자기 승인 행은 ‘자기 승인’ 칩과 ‘결재’ 칩 둘 다에 나온다
+    // (82줄 r.f.split(' ').includes(kind)). T-P4-APL APPR_AUDIT_ACTS가 목업대로 ‘자기 승인’을 결재 칩에 넣는다.
+    expect(appr.status, appr.raw).toBe(200);
+    const apprMine = (appr.body.items as Array<{ act: string; target: string; why: string }>).filter((e) => e.target.includes(d.id) && e.act === '자기 승인');
+    expect(apprMine, '결재 칩에도 자기 승인 행이 정확히 한 건').toEqual([expect.objectContaining({ act: '자기 승인', why: 'G6F11 자기 승인 사유' })]);
     // 남의 문서 승인은 그대로 ‘DA 승인’
     await setPolicy(true, true);
     const o = await submit('tmod', [word('남의말')]);
