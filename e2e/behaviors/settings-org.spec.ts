@@ -177,8 +177,9 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
   });
 
   test.describe('날짜 경계 — KST 새벽(UTC 전날)', () => {
-    test.use({ timezoneId: 'Asia/Seoul' });
-    test('[BH-settings-006][N-03] KST 02:15(UTC 전날 17:15)에 종료일 = 기관 오늘 + 10 → D-10 @tadm', async ({ page, accountAuth: auth }) => {
+    // 브라우저는 UTC — 브라우저 날짜(전날)로 세면 D-11이 된다. 화면이 기관 날짜(KST)로 세는지 본다(TP5004-01, 서울 고정으로 가리지 않음)
+    test.use({ timezoneId: 'UTC' });
+    test('[BH-settings-006][N-03] KST 02:15(UTC 전날 17:15) · UTC 브라우저에서 종료일 = 기관 오늘 + 10 → D-10 @tadm', async ({ page, accountAuth: auth }) => {
       // 관문은 KST 02:15 ~ 05:42(UTC 전날)에 돈다(D-158) — 그 시각으로 시계를 고정해 시험 자료 · 화면이 같은 날(기관 기준)로 세는지 본다
       const kstToday = ymd(new Date());
       const at = Date.parse(`${kstToday}T02:15:00+09:00`);

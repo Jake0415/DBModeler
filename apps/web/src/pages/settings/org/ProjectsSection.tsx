@@ -9,7 +9,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
-import { useApi, useMeData, useToday } from '../../../context';
+import { useApi, useMeData, useOrgToday, useToday } from '../../../context';
 import { canNow } from '../../../session/access';
 import { failureSentence } from '../../../session/failure';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
@@ -212,6 +212,8 @@ export function ProjectsSection() {
   const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
+  /** 사업 D-n · 끝남 배지는 기관 날짜(KST)로 센다 — 브라우저 시간대가 달라도 같은 날(F-1536 · TP5004-01) */
+  const orgDay = useOrgToday();
   const toast = useToast();
   const q = useProjects();
   const systems = useSystems(true, { passive: true }).data;
@@ -298,7 +300,7 @@ export function ProjectsSection() {
         </thead>
         <tbody>
           {q.data.map((p) => {
-            const b = pjBadge(p, today);
+            const b = pjBadge(p, orgDay);
             return (
               <tr key={p.id} data-pj={p.id}>
                 <td>{p.name}</td>
