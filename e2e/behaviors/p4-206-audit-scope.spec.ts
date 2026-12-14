@@ -214,6 +214,14 @@ const params = (p: Page) => new URL(p.url()).searchParams;
  */
 const periodSent = (p: Page, path: '/api/v1/audit/events' | '/api/v1/audit/events/export') =>
   p.waitForRequest((r) => new URL(r.url()).pathname === path).then((r) => new URL(r.url()).searchParams.get('period'));
+/** 내려받기를 눌러 보낸 CSV 요청의 기간 매개변수(TP4206-R01) — 내려받기가 끝날 때까지 기다린다. */
+const csvPeriod = async (p: Page) => {
+  const sent = periodSent(p, '/api/v1/audit/events/export');
+  const dl = p.waitForEvent('download');
+  await xl(p).click();
+  await dl;
+  return sent;
+};
 const ALLOWED = /^(내려받기|.*공표|.*사전 반영|영구 삭제)/;
 
 test.describe('감사 로그 감리 범위(T-P4-206)', () => {
@@ -463,7 +471,7 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
   });
 
   test('[BH-audit-009][BH-audit-012][BH-audit-013][BH-audit-014][BH-audit-016] 칩 · 더보기 · 기간 · 주소로 열기', async ({ page, accountAuth }) => {
-    test.setTimeout(90_000); // 기간마다 끝까지 이어 받기 · CSV 내려받기 두 번(TP4206-R01)
+    test.setTimeout(150_000); // 기간마다 끝까지 이어 받기 · CSV 내려받기 다섯 번(TP4206-R01 — 고른 30 · 1년 · 전체, 주소 per=0 · 365)
     await open(page, accountAuth, 'tda', '/audit');
     await loaded(page);
     const chip = (n: string) => main(page).getByRole('group', { name: '종류' }).getByRole('button', { name: n, exact: true });
@@ -508,13 +516,6 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     try {
       const count = async (period: string) => (await ok<{ counts: { matched: number } }>(await da.get(`/api/v1/audit/events?period=${period}`), `기간 ${period}`)).counts.matched;
       // 고른 기간 → 목록 요청 period · CSV 요청 period(주소 per 365 ↔ API period 365, 30 ↔ 30)
-      const csvPeriod = async () => {
-        const sent = periodSent(page, '/api/v1/audit/events/export');
-        const dl = page.waitForEvent('download');
-        await xl(page).click();
-        await dl;
-        return sent;
-      };
       let sent = periodSent(page, '/api/v1/audit/events');
       await per.selectOption('365');
       expect(await sent).toBe('365');
@@ -528,12 +529,20 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
       await expect(head(page)).toContainText('최근 30일');
       await inWindow(30, await count('30'));
       // CSV 요청 기간 — 행 확인이 끝난 뒤에(내려받기 자체가 감사 기록을 하나 더해 이어 받는 중이면 건수가 어긋난다)
-      expect(await csvPeriod()).toBe('30');
+      expect(await csvPeriod(page)).toBe('30');
       sent = periodSent(page, '/api/v1/audit/events');
       await per.selectOption('365');
       expect(await sent).toBe('365');
       await loaded(page);
-      expect(await csvPeriod()).toBe('365');
+      expect(await csvPeriod(page)).toBe('365');
+      // 화면에서 전체 선택(TP4206-R01) — 목록 요청 · CSV 요청 모두 period=all, 주소 per=0
+      sent = periodSent(page, '/api/v1/audit/events');
+      await per.selectOption('0');
+      expect(await sent).toBe('all');
+      await expect.poll(() => params(page).get('per')).toBe('0');
+      await expect(head(page)).toContainText('전체 기간');
+      await loaded(page);
+      expect(await csvPeriod(page)).toBe('all');
     } finally {
       await da.dispose();
     }
@@ -559,6 +568,8 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(cell(rows(page).first(), 4)).toHaveText(`${S.goneId} ${W.gone.name}`);
     await expect(withText(page, S.done)).toHaveCount(0);
     await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(0);
+    // 주소 per=0으로 연 뒤 CSV 요청도 period=all(TP4206-R01)
+    expect(await csvPeriod(page)).toBe('all');
     // 사전 반영 · 1년 · 검색 M → 공표 행은 들어오고, 영구 삭제 · 결재 행은 빠진다
     urlSent = periodSent(page, '/api/v1/audit/events');
     await page.goto(`/audit?f=dict&per=365&q=${encodeURIComponent(M)}`);
@@ -569,6 +580,8 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(1);
     await expect(withText(page, W.gone.name)).toHaveCount(0);
     await expect(rows(page).filter({ has: page.locator('a[href^="/approvals?doc="]') })).toHaveCount(0);
+    // 주소 per=365로 연 뒤 CSV 요청도 period=365(TP4206-R01)
+    expect(await csvPeriod(page)).toBe('365');
   });
 
   test('[BH-audit-012] 칩 ‘결재’ = 결재 문서의 처리 이력(신청 · 승인 · 반려 — 목업 56줄 f=appr)', async ({ page, accountAuth }) => {
