@@ -150,10 +150,6 @@ const stateOptions = {
   },
   // 시험 계정(tmulti)의 기본 시스템은 담당 ERP — 목업 kim의 기본 RQMS 자리(README)
   'MS-system-1': { heading: '통합ERP', system: 'ERP' },
-  // 제품 결함 — 배정 작업은 병합됐지만 해시 없는 /settings의 기본 탭이 목업과 다르다(a5dd62ac)
-  'MS-settings-1': { fixme: '제품 결함(G6S6): 해시 없이 /settings를 열면 사용자 · 역할 탭이 열림(apps/web/src/pages/settings/SettingsPage.tsx 423 ~ 426줄) — 목업 settings.html 49줄은 기관 탭이 기본(on)' },
-  // 제품 결함 — 배정 작업은 병합됐지만 해시 없는 /settings의 기본 탭이 목업과 다르다
-  'MS-settings-1': { fixme: '제품 결함(G6S6): 해시 없이 /settings를 열면 사용자 · 역할 탭이 열림(apps/web/src/pages/settings/SettingsPage.tsx 423 ~ 426줄) — 목업 settings.html 49줄은 기관 탭이 기본(on)' },
   // ── 각 상태 영역 전부를 단언(TP4G6S6-01 · D-094 §6) — 대표 문구만으로 통과하지 않게 ──
   // DA 감사 표: 열 머리 7개(목업 audit.html 37줄) · 목록 머리 · 기록 행. 목록은 50건씩 이어 받아 앞 시험의 기록에 밀리지 않는
   // 방금 한 DA 로그인 기록(맨 위 행)으로 본다 — 결재 기록 행은 다른 시험의 로그인 기록에 밀려 첫 50건 밖으로 나갈 수 있다
