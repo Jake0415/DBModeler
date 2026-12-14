@@ -391,6 +391,19 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
         svc.model = real;
       }
     });
+
+    it('[F-1466][BH-mypage-029] 기간이 모두 지난 위임 저장 — 상태는 위임 중(active)이 아니라 예약(목업 mypage 302 · 303줄 delegActive = 기간 안) · 판정 날짜 = DB 시각(KST)', async () => {
+      const dbDay = async (off: number) => ((await pg.owner.pool.query<{ d: string }>(`select to_char((now() at time zone 'Asia/Seoul')::date + $1::int, 'YYYY-MM-DD') as d`, [off])).rows[0]!.d);
+      const [d3, d1, d0, p1] = [await dbDay(-3), await dbDay(-1), await dbDay(0), await dbDay(1)];
+      const past = await setDeleg('tda3', 'tda2', d3, d1);
+      expect(past.status, past.raw).toBe(200);
+      expect(past.body).toMatchObject({ current: { from: d3, until: d1, state: 'scheduled' } });
+      expect((await delegOf('tda3')).current).toMatchObject({ from: d3, until: d1, state: 'scheduled' });
+      // 경계 — 오늘 하루(시작 = 끝 = 오늘)는 위임 중, 내일 시작은 예약
+      expect((await setDeleg('tda3', 'tda2', d0, d0)).body).toMatchObject({ current: { from: d0, until: d0, state: 'active' } });
+      expect((await setDeleg('tda3', 'tda2', p1, p1)).body).toMatchObject({ current: { from: p1, until: p1, state: 'scheduled' } });
+      expect((await endDeleg('tda3')).status).toBe(200);
+    });
   });
 
   describe('감리 감사 조회 범위(F-003 서버 몫)', () => {
@@ -645,6 +658,38 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       expect(got).toMatchObject({ 'D-F1237': null, 'D-F1238': 'ERP' });
     });
 
+    it('[F-1467][F-1237] 외주는 사전 상세 이력(history[].before · after)에서도 범위 밖 시스템 코드(targetSystem)를 보지 않는다 — 내부 · 담당 안은 그대로', async () => {
+      const q = (t: string, v: unknown[] = []) => pg.owner.pool.query(t, v);
+      await q(`insert into dict.words (id, src, name, abbr, chosung, scope, target_system) values ('W-F1467', 'org', '범위이력단어', 'RHW', '', 'system', 'RQMS'), ('W-F1468', 'org', '범위이력단어2', 'RHW2', '', 'system', 'ERP')`);
+      for (const [doc, item, sys, prev] of [['REQ-2026-1467', 'W-F1467', 'RQMS', 'ERP'], ['REQ-2026-1468', 'W-F1468', 'ERP', 'ERP']] as const) {
+        await q(`insert into appr.documents (id, type, step, line, req, key, title, why, done_at) values ($1, 'dict', 'done', '{da}', 'tmod', $1, '범위 이력', '사유', now())`, [doc]);
+        await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, status, before, after) values ($1, 'w', 1, 'word', 'change', $2, 2, '범위이력단어', 'RHW', 'applied', $3, $4)`,
+          [doc, item, JSON.stringify({ scope: 'system', targetSystem: prev }), JSON.stringify({ scope: 'system', targetSystem: sys, ver: 2 })]);
+      }
+      const sysOf = (b: Record<string, unknown>) => (b.history as Array<{ before: { targetSystem?: unknown } | null; after: { targetSystem?: unknown } | null }>).map((h) => [h.before?.targetSystem, h.after?.targetSystem]);
+      const out = await req('GET', '/dictionary/word/W-F1467', { who: 'tout' });
+      expect(out.status, out.raw).toBe(200);
+      expect(out.body.targetSystem).toBeNull();
+      expect(sysOf(out.body)).toEqual([['ERP', null]]);
+      expect(out.raw).not.toContain('RQMS');
+      const own = await req('GET', '/dictionary/word/W-F1468', { who: 'tout' });
+      expect(sysOf(own.body)).toEqual([['ERP', 'ERP']]);
+      const inner = await req('GET', '/dictionary/word/W-F1467', { who: 'tmod' });
+      expect(sysOf(inner.body)).toEqual([['ERP', 'RQMS']]);
+      // 변경 내역(SC-16) 목록 · CSV의 칸별 전후도 같은 판정
+      const chg = (who: string) => req('GET', `/dictionary/changes?q=${encodeURIComponent('범위이력단어')}`, { who });
+      const sysField = (b: Record<string, unknown>) => (b.items as Array<{ itemId: string; fields: Array<{ label: string; before: string; after: string }> }>)
+        .filter((i) => i.itemId === 'W-F1467').map((i) => i.fields.filter((fl) => fl.label === '대상 시스템').map((fl) => [fl.before, fl.after]));
+      const oc = await chg('tout');
+      expect(oc.status, oc.raw).toBe(200);
+      expect(oc.raw).not.toContain('RQMS');
+      expect(sysField((await chg('tmod')).body)).toEqual([[['ERP', 'RQMS']]]);
+      const csv = await req('GET', `/dictionary/changes/export?q=${encodeURIComponent('범위이력단어')}`, { who: 'tout' });
+      expect(csv.status, csv.raw).toBe(200);
+      expect(csv.raw).toContain('W-F1467');
+      expect(csv.raw).not.toContain('RQMS');
+    });
+
     it('[S-17][R-14] 조회만 계정은 산출물 내려받기 403(out.export 없음) — 감사 로그도 403', async () => {
       const area = (await req('POST', '/systems/ERP/areas', { who: 'tadm', idem: true, body: { name: '내려받기 영역' } })).body.id as string;
       const r = await req('POST', `/areas/${area}/exports`, { who: 'tview', idem: true, body: { kind: 'ddl', format: 'sql' } });
@@ -722,7 +767,7 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const items = await all('tadm');
       const one = (act: string, docId: string) => items.find((x) => x.act === act && x.target.endsWith(`(${docId})`))!;
       expect(one('DA 승인', S.done)).toMatchObject({ for: 'tda', kind: 'appr', kinds: ['appr'], doc: { id: S.done, type: 'model', step: 'done' }, docCompletes: false });
-      expect(one('최종 승인', S.done)).toMatchObject({ kind: 'appr', kinds: ['appr', 'model'], doc: { id: S.done, type: 'model', step: 'done' }, docCompletes: true });
+      expect(one('기관 담당자 승인', S.done)).toMatchObject({ kind: 'appr', kinds: ['appr', 'model'], doc: { id: S.done, type: 'model', step: 'done' }, docCompletes: true });
       expect(one('최종 승인', 'APL-DICT')).toMatchObject({ kinds: ['appr', 'dict'], doc: { id: 'APL-DICT', type: 'dict', step: 'done' }, docCompletes: true });
       expect(one('DA 승인', 'APL-DICT')).toMatchObject({ kinds: ['appr'], docCompletes: false });
       expect(one('자기 승인', 'APL-SELF')).toMatchObject({ kind: 'self', kinds: ['self', 'appr', 'dict'], docCompletes: true });
@@ -745,7 +790,7 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
         expect(got.length, k).toBeGreaterThan(0);
       }
       const model = await all('tadm', '&kind=model');
-      expect(model.some((x) => x.act === '최종 승인' && x.target.endsWith(`(${S.done})`))).toBe(true);
+      expect(model.some((x) => x.act === '기관 담당자 승인' && x.target.endsWith(`(${S.done})`))).toBe(true);
       expect(model.some((x) => x.act === 'DA 승인' && x.target.endsWith(`(${S.done})`))).toBe(false);
       const dict = await all('tadm', '&kind=dict');
       expect(dict.filter((x) => /\(APL-/.test(x.target)).map((x) => x.target).sort()).toEqual(['사전 신청(APL-DICT)', '사전 신청(APL-SELF)']);
@@ -769,7 +814,7 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const items = a.body.items as Item[];
       // 완료 문서의 대리 DA 승인 — 목업 감리 보기도 ‘DA 승인 (대리 — 원 담당자)’를 보인다
       expect(items.find((x) => x.act === 'DA 승인' && x.target.endsWith(`(${S.done})`))).toMatchObject({ for: 'tda', doc: { id: S.done, type: 'model', step: 'done' } });
-      expect(items.find((x) => x.act === '최종 승인' && x.target.endsWith(`(${S.done})`))).toMatchObject({ kinds: ['appr', 'model'], docCompletes: true });
+      expect(items.find((x) => x.act === '기관 담당자 승인' && x.target.endsWith(`(${S.done})`))).toMatchObject({ kinds: ['appr', 'model'], docCompletes: true });
       // 대리 반려(반려됨 문서) · 진행 중 · 되돌아간 문서 기록 · 관리 변경 요청은 감리에게 없다
       for (const x of items) {
         expect(x.doc === null || x.doc.step === 'done', `${x.act} ${x.target}`).toBe(true);
@@ -788,7 +833,7 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const lines = ex.raw.replace(/^\ufeff/, '').trimEnd().split('\r\n');
       expect(lines[1]).toBe('시각(UTC),사용자,아이디,종류,내용,대상,사유,구분,결과,대리(원 담당자),시스템,IP,문서 종류,문서 단계,내용 보충');
       const line = (act: string, target: string) => lines.find((l) => l.includes(`,${act},${target},`))!;
-      expect(line('최종 승인', `위임 모델 ${seq - 1}(${S.done})`)).toMatch(/,결재 · 모델 확정,최종 승인,.*,모델,완료,확정본$/);
+      expect(line('기관 담당자 승인', `위임 모델 ${seq - 1}(${S.done})`)).toMatch(/,결재 · 모델 확정,기관 담당자 승인,.*,모델,완료,확정본$/);
       expect(line('자기 승인', '사전 신청(APL-SELF)')).toMatch(/,자기 승인 · 결재 · 사전 반영,자기 승인,.*,사전,완료,사전 반영$/);
       expect(line('반려', `위임 모델 ${seq}(${S.rej})`)).toMatch(/,결재,반려,.*,tda,.*,모델,반려됨,$/);
       expect(line('영구 삭제', '고객번호 (T-APL1)')).toMatch(/,영구 삭제,영구 삭제,.*,,,용어 항목 영구 삭제 · 근거 APL-DICT$/);

@@ -25,6 +25,18 @@ const U = schema.users, PJ = schema.projects, DL = schema.delegations;
 type Q = Db | DbTx;
 type DelegRow = typeof DL.$inferSelect;
 
+/** 오늘(KST 날짜) = DB 시계 — 대리 판정(approvals.service proxyDenyError의 now() · date_from at time zone 'Asia/Seoul')과 같은 시계로 위임 기간을 본다(F-1466) */
+async function dbToday(q: Q): Promise<string> {
+  const r = await q.execute<{ d: string }>(sql`select to_char(now() at time zone 'Asia/Seoul', 'YYYY-MM-DD') as d`);
+  return r.rows[0]!.d;
+}
+
+/**
+ * 위임 상태 — 기간 안(시작 ≤ 오늘 ≤ 끝)일 때만 active ‘위임 중’(목업 app.js 155줄 delegActive · mypage 302줄). 그 밖은 scheduled ‘예약’ —
+ * 목업 303줄 배지가 active가 아니면 모두 ‘예약’이고 계약 상태 값은 두 개뿐이다(끝이 지난 위임은 worker iam.delegations_end가 period로 닫는다).
+ */
+const delegStateAt = (d: { from: string; until: string }, today: string): 'active' | 'scheduled' => (d.until < today ? 'scheduled' : delegState(d, today));
+
 export interface MyDelegationDto { id: string; to: string; toName: string; from: string; until: string; state: 'active' | 'scheduled'; createdAt: string; rev: number }
 export interface MyDelegationStateDto { canDelegate: boolean; current: MyDelegationDto | null; candidates: Array<{ id: string; name: string; roles: Role[] }> }
 
@@ -89,13 +101,14 @@ export class MeService {
     return r ?? null;
   }
 
-  private stateOf(ctx: RulesCtx, me: Actor, open: DelegRow | null): MyDelegationStateDto {
+  private async stateOf(q: Q, ctx: RulesCtx, me: Actor, open: DelegRow | null): Promise<MyDelegationStateDto> {
+    const today = open ? await dbToday(q) : '';
     const name = (id: string) => ctx.users.find((u) => u.id === id)?.name ?? id;
     return {
       canDelegate: canDelegate(ctx, me),
       current: open ? {
         id: open.id, to: open.toId, toName: name(open.toId), from: open.dateFrom, until: open.dateUntil,
-        state: delegState({ from: open.dateFrom, until: open.dateUntil }, ctx.today), createdAt: open.createdAt.toISOString(), rev: open.rev,
+        state: delegStateAt({ from: open.dateFrom, until: open.dateUntil }, today), createdAt: open.createdAt.toISOString(), rev: open.rev,
       } : null,
       candidates: delegCandidates(ctx, me).map((u) => ({ id: u.id, name: u.name, roles: [...u.roles] })),
     };
@@ -103,7 +116,7 @@ export class MeService {
 
   async delegation(actor: Actor): Promise<MyDelegationStateDto> {
     const { ctx, me } = await this.fresh(this.db, actor, null);
-    return this.stateOf(ctx, me, await this.openOf(this.db, me.id));
+    return this.stateOf(this.db, ctx, me, await this.openOf(this.db, me.id));
   }
 
   /** 위임 저장(바로 적용) — 열린 위임은 replaced로 닫고 새 행. 판정 = rules delegationDeny(같은 트랜잭션에서 다시 읽은 사용자) */
@@ -125,7 +138,7 @@ export class MeService {
       await this.audit(tx, me, origin, DELEG_AUDIT_ACTS.set, `${me.name} → ${agent.name}`, `${p.value.from} ~ ${p.value.until}`);
       const n = delegNotice(me.name, p.value.from, p.value.until);
       await orgNotify(tx, ctx, `deleg:${row!.id}`, [agent.id], 'sys', n.t, n.m, '/approvals?box=queue');
-      return this.stateOf(ctx, me, row!);
+      return this.stateOf(tx, ctx, me, row!);
     });
   }
 
@@ -145,7 +158,7 @@ export class MeService {
       await tx.update(DL).set({ endedAt: sql`clock_timestamp()`, endedBy: me.id, endKind: 'self', rev: cur!.rev + 1 }).where(eq(DL.id, cur!.id));
       const agentName = ctx.users.find((u) => u.id === cur!.toId)?.name ?? cur!.toId;
       await this.audit(tx, me, origin, DELEG_AUDIT_ACTS.end, `${me.name} → ${agentName}`, `${cur!.dateFrom} ~ ${cur!.dateUntil}`);
-      return this.stateOf(ctx, me, null);
+      return this.stateOf(tx, ctx, me, null);
     });
   }
 

@@ -22,6 +22,8 @@ export type AuditListKind = (typeof AUDIT_LIST_KINDS)[number];
 const APPR_LABEL_ACTS = ['approve', 'reject', 'reject_items', 'withdraw', 'comment', 'biz_unassigned', 'final_unassigned'] as const;
 /** F-1439 전 반려 문구(apprActLabel reject = ‘{단계} 반려’) — 이미 쌓인 감사 행 */
 const APPR_LEGACY_REJECT_ACTS = ['DA 반려', '업무 검토 반려', '최종 반려'];
+/** F-1465 전 최종 단계 승인 문구(apprActLabel final approve = ‘최종 승인’ → 목업 STEP_ROLE.final ‘기관 담당자 승인’) — 이미 쌓인 감사 행 */
+const APPR_LEGACY_FINAL_APPROVE = '최종 승인';
 
 export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   로그인: 'role',
@@ -95,18 +97,18 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '관리 변경 적용 안 함 — 값이 바뀜': 'set',
   '관리 변경 확인 자동 취소': 'set',
   // T-P4-APL(F-1449) 결재 이력 감사(아래 APPR_AUDIT_ACTS — 자기 승인 · 확정 신청 · 재검사 실패는 위) — 목업 audit.html 53줄: 결재 이력 행은 모두 결재(appr) 칩
-  ...Object.fromEntries(['신청', '재검사 실패', '결재 실행 취소', ...['da', 'biz', 'final'].flatMap((s) => APPR_LABEL_ACTS.map((a) => apprActLabel(s as 'da', a))), ...APPR_LEGACY_REJECT_ACTS].map((a) => [a, 'appr' as const])),
+  ...Object.fromEntries(['신청', '재검사 실패', '결재 실행 취소', ...['da', 'biz', 'final'].flatMap((s) => APPR_LABEL_ACTS.map((a) => apprActLabel(s as 'da', a))), ...APPR_LEGACY_REJECT_ACTS, APPR_LEGACY_FINAL_APPROVE].map((a) => [a, 'appr' as const])),
 });
 
 /**
  * 결재 감사 act(approvals.service · model-versions.service) — 목업 audit.html 53줄의 결재 이력 행. 이력 문구는 domain apprActLabel 그대로(F-1439):
  * 신청 · DA/업무 검토/최종 승인 · 반려 · 항목 반려 · 회수 · 의견 · 담당자 없음 두 가지 · 재검사 실패 · 결재 실행 취소(approvals.service UNDO_AUDIT_ACT) ·
- * 자기 승인(SELF_APPROVE_AUDIT — 첫 종류 self) · 확정 신청(model-versions SUBMIT_ACT). 옛 반려 문구(F-1439 전 ‘DA 반려’ 등)도 결재 기록이다.
+ * 자기 승인(SELF_APPROVE_AUDIT — 첫 종류 self) · 확정 신청(model-versions SUBMIT_ACT). 옛 반려 문구(F-1439 전 ‘DA 반려’ 등) · 옛 최종 승인 문구(F-1465 전 ‘최종 승인’)도 결재 기록이다.
  */
 export const APPR_AUDIT_ACTS: readonly string[] = Object.freeze(Object.keys(ACT_KIND).filter((a) => ACT_KIND[a] === 'appr' || a === '자기 승인'));
 const APPR_AUDIT_SET = new Set(APPR_AUDIT_ACTS);
 /** 단계 승인 감사 act — 문서를 승인 완료(done)로 끝낼 수 있는 결정(사전 반영 칩 · 완료 꼬리) */
-export const APPR_APPROVE_AUDIT_ACTS: readonly string[] = Object.freeze([...new Set([...(['da', 'biz', 'final'] as const).map((s) => apprActLabel(s, 'approve')), '자기 승인'])]);
+export const APPR_APPROVE_AUDIT_ACTS: readonly string[] = Object.freeze([...new Set([...(['da', 'biz', 'final'] as const).map((s) => apprActLabel(s, 'approve')), APPR_LEGACY_FINAL_APPROVE, '자기 승인'])]);
 const APPROVE_SET = new Set(APPR_APPROVE_AUDIT_ACTS);
 
 /** 종류 판정 입력 — 감사 행 act · before · after와, 대상 끝 ‘(문서 id)’에 맞는 결재 문서(없으면 null — rev는 판정에만, 응답에 싣지 않는다) */
@@ -137,6 +139,7 @@ export const ACT_STEP: Readonly<Record<string, 'da' | 'biz' | 'final'>> = Object
     add('DA 반려', 'da');
     add('업무 검토 반려', 'biz');
     add('최종 반려', 'final');
+    add(APPR_LEGACY_FINAL_APPROVE, 'final');
     return Object.fromEntries([...seen].filter(([, v]) => v.size === 1).map(([a, v]) => [a, [...v][0]!]));
   })(),
 );
