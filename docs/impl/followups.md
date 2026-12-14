@@ -1451,3 +1451,5 @@
 | F-1450 | [206 보고] 감사 목록 항목에 문서 단계 · 종류 · before 값이 없어 BH-audit-005 꼬리(· 확정본 · 사전 반영) · 008 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 링크를 못 그림 · 206 리뷰 1 TP4206-03(목업 57줄 · BH-audit-005 완료 결재 꼬리) | 높음 | BE · FE | P4 G6 전 — T-P4-APL |
 | F-1451 | [203 수정 2 보고] 새 감사 문구 ‘이름 · 부서 수정 요청’ · ‘역할 · 담당 변경 요청’을 apps/api audit/kinds.ts 종류 표에 — 감사 칩 · CSV 종류 | 중간 | BE | T-P4-APL |
 | F-1452 | [G4F7 리뷰 1 TP4G4F7-01] apps/api/test/integration/auth-sso.test.ts:525 /auth/me 통합 시험이 기본 정책값만 확인 — 기본값과 다른 pwDays · warnMin을 저장하고 응답 값 단언 | 중간 | BE(시험) | P4 G6 전 |
+| F-1453 | [G6Q 리뷰 1 TP4G6Q-02] e2e/behaviors/p4-205-approvals-deleg.spec.ts:122 — 활성 위임이 있으면 앞 시험의 위임을 재사용. 각 시험이 API로 기존 위임을 끝내고 자기 위임을 만들게 | 중간 | QA | P4 G6 전 |
+| F-1454 | [G6Q 리뷰 1 TP4G6Q-03] e2e/behaviors/p4-307-notice-mail.spec.ts:44 — 같은 수신자의 다른 최근 메일로 준비 대기가 끝날 수 있음. 시험 발송 제목 일치 + 발송 전 메일 ID 제외 | 중간 | QA | P4 G6 전 |

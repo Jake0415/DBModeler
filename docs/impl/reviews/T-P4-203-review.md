@@ -60,3 +60,12 @@
   한으로 등록하세요.
   git diff --check 통과. 테스트는 재실행하지 않았습니다.
 ```
+
+## 재리뷰 3 (gpt-6.2-sol · high, 커밋 b3bd5518) — 통과
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  R201 고침 · D-123 ⑤에 맞춰 ?area= 6곳은 scope 없음과 역할 변경 링크를, ?system= 4곳은 입력 코드와 담당 시스템 추가 요청
+  링크를 검증합니다. e2e/scenarios/s07-scope-403.spec.ts:119
+  기존 시스템 이름·코드 숨김 단언을 확인했습니다. e2e/scenarios/s07-scope-403.spec.ts:140
+  git diff --check 통과. E2E는 재실행하지 않았습니다.
+```
