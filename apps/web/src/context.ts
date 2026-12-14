@@ -18,6 +18,8 @@ export function useApi(): ApiClient {
 export const useToday = (): string => useContext(TodayContext)();
 /** 결재 머문 일 · 기한 · 기관 집계에만 — 권한 · 사용 기한 판정은 useToday */
 export const useApprToday = (): string => useContext(ApprTodayContext)();
+/** 기관 오늘(KST) — 사업 종료일 D-n처럼 기관 날짜로 세는 표시(F-1536 · TP5004-01). 결재 날짜와 같은 기준(ApprTodayContext)을 쓴다 */
+export const useOrgToday = (): string => useContext(ApprTodayContext)();
 
 /** 세션 확인(SessionGate)을 지난 화면에서만 쓴다 */
 export function useMeData(): Me {

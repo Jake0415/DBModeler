@@ -95,7 +95,8 @@ test.describe('Admin · 기관 담당자 할 일', () => {
     const pr = todo(p, '이름 · 부서 수정 요청');
     await expect(pr.locator('td').nth(1)).toHaveText('1');
     await expect(pr.getByRole('link')).toHaveAttribute('href', '/settings?user=tmod');
-    expect(await cells(p, '기관 담당자 확인 대기 · 내 신청')).toEqual(['기관 담당자 확인 대기 · 내 신청', '1', '—', '', '확인 요청']);
+    // 상태 칸이 비면 ‘—’(목업 home.html 128줄 `t.st || '<span class="faint">—</span>'` — 109줄 이 행은 st '')
+    expect(await cells(p, '기관 담당자 확인 대기 · 내 신청')).toEqual(['기관 담당자 확인 대기 · 내 신청', '1', '—', '—', '확인 요청']);
     await expect(todo(p, '기관 담당자 확인 대기 · 내 신청').getByRole('link')).toHaveAttribute('href', '/approvals?box=confirm');
     // 급한 순서(목업 w) — 결재 공백 96 > 만료 93 > 이름 · 부서 92 > 내 신청 확인 대기 91
     const order = (await p.locator('#home table.todo tbody tr td:first-child').allTextContents()).filter((t) => /결재 공백|7일 안 만료|이름 · 부서|확인 대기 · 내 신청/.test(t));

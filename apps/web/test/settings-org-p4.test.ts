@@ -918,3 +918,15 @@ describe('저장 바 · 탭 · 주소', () => {
     expect($('#fin-dict')).not.toBeNull();
   });
 });
+
+describe('사업 D-n — 기관 날짜(KST) 기준', () => {
+  it('[BH-settings-006][N-03][F-1536] KST 새벽(브라우저 날짜는 UTC 전날)에도 D-n은 기관 오늘로 센다', async () => {
+    const f = fakeOrg(meOf('tadm', '2026-12-07'), POLICY);
+    f.projects = [project({ id: 'PJ-KST', name: '경계 사업', to: '2026-12-17' })];
+    // 브라우저 날짜(today) = 12-06(UTC 17:15) · 기관 날짜(apprToday, KST 02:15) = 12-07 → 종료일 12-17은 D-10
+    renderApp('/settings#org', f.responder, '2026-12-06', undefined, { apprToday: '2026-12-07' });
+    const r = await pjRow('PJ-KST');
+    await waitFor(() => expect(r.textContent).toContain('D-10'));
+    expect(r.textContent).not.toContain('D-11');
+  });
+});
