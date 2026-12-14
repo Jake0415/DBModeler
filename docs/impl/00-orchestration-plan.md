@@ -65,12 +65,13 @@
 
 ### 3.2 난이도별 모델 · effort (처음 실행)
 > **2026-12-04 사용자 지시(토큰 절약)**: Fable 사용 금지(Astra도 쓰지 않음). 난이도와 상관없이 처음 = 구현 Opus 5.5 · medium, 리뷰 · QA · 권한 감사 = Sol · medium. **수정 3회부터 high**(Opus · high, Sol · high). 아래 표는 이 규칙으로 고쳤다.
+> **2026-12-14 사용자 지시(D-153)**: 수정 3 · 4 · 5의 구현은 Opus · high 대신 **Codex Astra · high**(`worker-start --agent codex --model gpt-6.3-astra --effort high`). 지금 Codex 로그인(ChatGPT 계정 · CLI 0.177.0)이 `gpt-6.3-astra`를 거부해 쓸 수 있게 될 때까지 `gpt-6.2-astra`(응답 확인)로 대신한다. 리뷰는 그대로 Sol · high.
 
 | 난이도 | 구현 (Claude) | 리뷰 · QA · 권한 감사 (Codex) |
 |---|---|---|
 | L1 ~ L4 | Opus 5.5 · medium | Sol · medium |
 
-모델 ID: Opus 5.5 `claude-opus-5-5`, GPT-6.2 Sol `gpt-6.2-sol`. (Fable 5.2 `claude-fable-5-2` · GPT-6.2 Astra `gpt-6.2-astra`는 2026-12-04부터 쓰지 않는다.) **다른 모델(하위 모델 포함) 사용 금지** — 바꾸려면 사용자 승인. 새 최신 모델이 나오면 사용자 승인 뒤 이 표를 갱신한다.
+모델 ID: Opus 5.5 `claude-opus-5-5`, GPT-6.2 Sol `gpt-6.2-sol`. (Fable 5.2 `claude-fable-5-2`는 2026-12-04부터 쓰지 않는다. Astra `gpt-6.3-astra`(대신 `gpt-6.2-astra`)는 2026-12-14부터 수정 3 ~ 5 구현에만 쓴다 — D-153.) **다른 모델(하위 모델 포함) 사용 금지** — 바꾸려면 사용자 승인. 새 최신 모델이 나오면 사용자 승인 뒤 이 표를 갱신한다.
 
 난이도(L1 ~ L4)는 작업 크기 · 위험 표시로만 남기고 모델 · effort는 바꾸지 않는다.
 

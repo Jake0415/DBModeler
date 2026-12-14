@@ -28,8 +28,8 @@
 | 회차 | 구현 | 리뷰 · QA · 권한 감사 |
 |---|---|---|
 | 처음 · 수정 1 · 2 | Opus 5.5 (`claude-opus-5-5`) · medium | GPT-6.2 Sol · medium |
-| 수정 3 · 4 · 5 | Opus 5.5 · high | Sol · high |
-- 난이도(L1 ~ L4)와 상관없다. **Fable · Astra 사용 금지**(2026-12-04 사용자 지시, 토큰 절약).
+| 수정 3 · 4 · 5 | **Codex Astra · high**(`--agent codex --model gpt-6.3-astra`, 지금 로그인에서 안 되면 `gpt-6.2-astra`) | Sol · high |
+- 난이도(L1 ~ L4)와 상관없다. **Fable 사용 금지**(2026-12-04). Astra는 수정 3 ~ 5 구현에만 쓴다(2026-12-14 사용자 지시, D-153).
 - 조정자: Opus 5.5 · high 고정. 하위 모델로 내려가지 않는다. 모델을 바꾸려면 사용자 승인.
 
 ## 작업 한 건의 흐름
