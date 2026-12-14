@@ -195,7 +195,16 @@ test('모든 API — 로그인하지 않으면 401(공개 표시한 것만 빼�
   }
   await c.dispose();
   expect(n).toBeGreaterThan(130);
-  expect(OPS.filter((x) => x.perms.includes('@public')).map((o) => `${o.method} ${o.path}`).sort()).toEqual(['GET /api/v1/exports/{id}/render-input', 'POST /api/v1/auth/login']);
+  expect(OPS.filter((x) => x.perms.includes('@public')).map((o) => `${o.method} ${o.path}`).sort()).toEqual([
+    // P4(T-P4-302 · 304) — 로그인 전 인증 방식 · SSO 시작 · 돌아오기 · 비상 로그인(계약 auth-sso @public)
+    'GET /api/v1/auth/options',
+    'GET /api/v1/auth/sso/oidc/callback',
+    'GET /api/v1/auth/sso/start',
+    'GET /api/v1/exports/{id}/render-input',
+    'POST /api/v1/auth/break-glass',
+    'POST /api/v1/auth/login',
+    'POST /api/v1/auth/sso/saml/acs',
+  ]);
   expect(OPS.filter((x) => !x.perms.length).map((o) => o.path), '권한 표시가 없는 operation').toEqual([]);
 });
 
