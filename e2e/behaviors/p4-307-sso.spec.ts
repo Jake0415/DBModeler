@@ -6,7 +6,7 @@
 // - 자료: SSO 계정 tsso1은 등록 API로 만든다(DB insert 없음). 계정 인증 칸(auth = sso)만 p4-304 BH-login-022처럼 그 행 한 줄 UPDATE(계정 인증을 바꾸는 API가 없다).
 //   파일 시작 · 끝에 DB를 시드 TEMPLATE으로(resetScenarioBeforeAll) — 인증 방식 · 계정은 파일 끝에 되돌아간다.
 // - 각 거절은 화면(배너 · 문구 · 오류 ID)과 API(감사 행의 원인 · 같은 오류 ID · 결과 denied, 세션 없음)를 함께 단언한다.
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { mockIdpNext, mockIdpReset, mockIdpSsoEnv, type MockIdpFault, type MockIdpUserKey } from '../fixtures/mock-idp';
 import { apiLoginAs, auditItems, makeUser, setAuthMode, shiftRow } from '../fixtures/p4-307-data';
@@ -67,6 +67,13 @@ async function expectNoSession(page: Page): Promise<void> {
   const me = await page.request.get('/api/v1/auth/me');
   expect(me.status(), '로그인되지 않음(/auth/me)').toBe(401);
 }
+/** 사용자 잠금 상태 — 관리자 API(GET /users/:id)의 상태 · 잠금 시각 · 실패 횟수 */
+async function userLock(id: string): Promise<{ status: string; lockUntil: string | null; fails: number }> {
+  const r = await admin.get(`/api/v1/users/${id}`);
+  expect(r.status(), `사용자 ${id} 읽기 ${r.status()}`).toBe(200);
+  const b = (await r.json()) as { status: string; lockUntil: string | null; fails: number };
+  return { status: b.status, lockUntil: b.lockUntil, fails: b.fails };
+}
 /** 감사 ‘SSO 로그인 실패’ — 원인 · 화면과 같은 오류 ID · 결과 denied */
 async function expectFailAudit(reason: string, errId: string): Promise<void> {
   const hit = (await auditItems(admin)).find((x) => x.act === 'SSO 로그인 실패' && String(x.why ?? '').includes(errId));
@@ -76,15 +83,39 @@ async function expectFailAudit(reason: string, errId: string): Promise<void> {
 }
 
 test.describe('SSO 로그인 성공', () => {
-  test('[BH-login-022] 모의 IdP 정상 응답 — IdP가 확인한 계정으로 로그인 · 돌아갈 화면 · 감사 ‘SSO 로그인’(처음 연결 → 다음부터 연결 그대로) · 같은 단언 재생은 거절', async ({ page }) => {
-    test.setTimeout(120_000);
-    // 1) 첫 로그인 — 발급자 + 불변 식별자로 연결(처음 연결)
+  test('[BH-login-022] 모의 IdP 정상 응답 — IdP가 확인한 계정으로 로그인(로컬 비밀번호 잠금 상태여도) · 로컬 잠금은 그대로 · 돌아갈 화면 · 감사 ‘SSO 로그인’(처음 연결 → 다음부터 연결 그대로) · 같은 단언 재생은 거절', async ({ page, baseURL }) => {
+    test.setTimeout(180_000);
+    // 0) 로컬 잠금 만들기(TP4307-02) — 비밀번호 5회 실패(로그인 API, DB insert 없음). 실패 기록은 ID · 비밀번호 계정에만 쌓이므로
+    //    잠그는 동안만 인증 칸을 local로(같은 한 줄 UPDATE — beforeAll), 잠근 뒤 sso로 되돌린다.
+    await shiftRow(`UPDATE iam.users SET auth = 'local' WHERE id = $1 AND auth = 'sso'`, [SSO_USER]);
+    try {
+      const anon = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL! } });
+      try {
+        for (let i = 0; i < 5; i++) {
+          const r = await anon.post('/api/v1/auth/login', { data: { id: SSO_USER, password: `wrong-${i}-Password!` } });
+          expect(r.status(), `틀린 비밀번호 ${i + 1}회`).toBeGreaterThanOrEqual(400);
+        }
+      } finally {
+        await anon.dispose();
+      }
+    } finally {
+      await shiftRow(`UPDATE iam.users SET auth = 'sso' WHERE id = $1 AND auth = 'local'`, [SSO_USER]);
+    }
+    const before = await userLock(SSO_USER);
+    expect(before.status, '잠금 만든 뒤 — 로컬 잠금').toBe('locked');
+    expect(before.lockUntil, '잠금 시각 있음').not.toBeNull();
+    expect(new Date(before.lockUntil!).getTime(), '잠금 시각이 지금보다 뒤').toBeGreaterThan(Date.now());
+
+    // 1) 첫 로그인 — 발급자 + 불변 식별자로 연결(처음 연결). 로컬 잠금은 SSO 로그인을 막지 않는다
     const u1 = await ssoRound(page, SSO_USER, 'none');
     expect(u1.pathname, `돌아온 화면 ${u1.href}`).toBe('/dictionary');
     await expect(page.locator('main').getByRole('heading', { level: 1, name: '표준 사전' })).toBeVisible({ timeout: 15_000 });
     const me = await page.request.get('/api/v1/auth/me');
     expect(me.status()).toBe(200);
     expect(((await me.json()) as { id: string }).id, 'IdP가 확인한 계정').toBe(SSO_USER);
+    // 로컬 잠금은 그대로 — SSO 성공 전후 상태 · 잠금 시각 · 실패 횟수가 같다(SSO 성공이 잠금을 풀지 않는다)
+    const after = await userLock(SSO_USER);
+    expect(after, 'SSO 로그인 뒤에도 로컬 잠금 그대로(상태 · 잠금 시각 · 실패 횟수)').toEqual(before);
     const ok1 = (await auditItems(admin)).filter((x) => x.act === 'SSO 로그인' && String(x.target ?? '').includes(`(${SSO_USER})`));
     expect(ok1.length, '감사 ‘SSO 로그인’ 1건').toBe(1);
     expect(ok1[0].why).toBe('처음 연결');
@@ -163,7 +194,8 @@ test.describe('SSO 거절 — 계정', () => {
     });
   });
 
-  test('[BH-login-004] IdP가 확인한 SSO 계정의 사용 기한이 지남(texp) — 기한 지남 문구 · 세션 없음 · 감사 account_expired', async ({ page }) => {
+  // 행 태그 없음 — BH-login-004는 fail=1 빨간 배너 + 오류 ID(위 ‘응답 검증’ · 아래 마지막 시험이 덮는다), 기한 지남(fail=expired) 문구는 login.json에 행이 없다(TP4307-01)
+  test('IdP가 확인한 SSO 계정의 사용 기한이 지남(texp) — 기한 지남 문구 · 세션 없음 · 감사 account_expired', async ({ page }) => {
     await asSsoAccount('texp', async () => {
       const u = await ssoRound(page, 'texp', 'none');
       expect(u.searchParams.get('fail'), u.href).toBe('expired');
