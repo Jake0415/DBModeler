@@ -255,7 +255,7 @@ const DETAIL_PAR = 4;
 
 /**
  * 후보 전체 + 발생 위치를 더한 사람(내 후보 — 목업 home.html 179줄 c.loc.some(l => l.by === ME.id), TP4G6S8-03 · BH-home-037).
- * 목록에는 최초 요청자만 있어, 내가 만들지 않은 후보는 상세(candidatesGet places[].by.id)로 확인한다. 볼 수 없게 된 후보(403 · 404)는 건너뛴다
+ * 목록에는 최초 요청자만 있어, 내가 만들지 않은 후보는 상세(candidatesGet places[].by.id)로 확인한다. 볼 수 없거나 상세를 읽지 못한 후보는 건너뛴다(401만 전체 실패)
  */
 export function useAllCands(enabled: boolean) {
   const api = useApi();
@@ -272,8 +272,9 @@ export function useAllCands(enabled: boolean) {
         await Promise.all(
           todo.slice(i, i + DETAIL_PAR).map(async (c) => {
             const r = await api.call('candidatesGet', { path: { id: c.id }, signal });
+            // 상세 오류는 그 후보 판정에만 — 판정 못한 후보는 넣지 않고 나머지(목록에서 확인된 내 후보 포함)는 그대로(TP4G6S8-R02). 세션이 끝난 401만 전체 실패
             if (r.ok) placedBy.set(c.id, r.data.places.map((p) => p.by.id));
-            else if (r.status !== 403 && r.status !== 404) throw new Error('home load');
+            else if (r.status === 401) throw new Error('home load');
           }),
         );
       }

@@ -16,6 +16,8 @@ export interface AreaComp {
 
 export type NextAct =
   | { k: 'review'; doc: string; late: boolean; age: number; step: string }
+  /** 결재 중이나 결재 문서를 볼 수 없음(reviewDocId 없음) — 흐린 ‘열람 제한’(목업 areaView label, TP4G6S8-R01) */
+  | { k: 'hidden' }
   | { k: 'next' }
   | { k: 'empty'; edit: boolean }
   | { k: 'std' }
@@ -54,10 +56,13 @@ export function areaRow(i: AreaInput, goal: number | null, today: string): AreaR
   const bad = i.comp ? i.comp.bad : (a.bad ?? 0);
   const stage = st === 'confirmed' ? '확정' : st === 'review' ? '검토' : !a.tables ? '작업' : bad ? '표준 맞추기' : '확정 신청 전';
   let next: NextAct;
-  if (st === 'review' && a.reviewDocId) {
-    const d = { step: a.reviewStep ?? 'da', createdAt: a.submittedAt ?? '' } as const;
-    const ok = !!a.submittedAt;
-    next = { k: 'review', doc: a.reviewDocId, late: ok && docLate(d, today), age: ok ? (docAge(d, today) ?? 0) : 0, step: STEP_NAME[a.reviewStep ?? 'da'] };
+  // 결재 중 분기를 빈 영역 · 미준수 분기보다 먼저 — 문서를 볼 수 없어도 ‘모델 시작’ · ‘표준 맞추기’를 띄우지 않는다(BH-home-026 · TP4G6S8-R01)
+  if (st === 'review') {
+    if (a.reviewDocId) {
+      const d = { step: a.reviewStep ?? 'da', createdAt: a.submittedAt ?? '' } as const;
+      const ok = !!a.submittedAt;
+      next = { k: 'review', doc: a.reviewDocId, late: ok && docLate(d, today), age: ok ? (docAge(d, today) ?? 0) : 0, step: STEP_NAME[a.reviewStep ?? 'da'] };
+    } else next = { k: 'hidden' };
   } else if (st === 'confirmed') next = { k: 'next' };
   else if (!a.tables) next = { k: 'empty', edit: i.canEdit };
   else if (bad) next = { k: 'std' };

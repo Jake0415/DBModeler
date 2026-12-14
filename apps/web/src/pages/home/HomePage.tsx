@@ -213,6 +213,8 @@ function NextCell({ a }: { a: AreaRow }) {
           <Link to={docHref(n.doc)}>{n.doc}</Link> {n.late ? <Badge tone="err">{`${n.age}일`}</Badge> : <span className="muted">{`${n.step} ${n.age}일`}</span>}
         </>
       );
+    case 'hidden':
+      return <span className="muted">열람 제한</span>;
     case 'next':
       return <Link to={`/model?${areaQ(a.id)}`}>다음 버전 시작</Link>;
     case 'empty':

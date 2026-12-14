@@ -44,6 +44,8 @@ interface World {
   ruleBody?: unknown;
   /** 후보 상세 — 발생 위치를 더한 사람 id */
   placesBy?: Record<string, string[]>;
+  /** 후보 상세가 500인 후보 id */
+  candFail?: string[];
   goal?: number;
   adminReqs?: AdminRequest[];
   cands?: Candidate[];
@@ -84,6 +86,7 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     if (cd) {
       const x = (w.cands ?? []).find((y) => y.id === cd[1]);
       if (!x) return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
+      if (w.candFail?.includes(x.id)) return { status: 500, body: { code: 'SERVER_ERROR', message: 'x' } };
       const by = [x.createdBy.id, ...(w.placesBy?.[x.id] ?? [])];
       return ok({ ...x, places: by.map((id, i) => ({ areaId: null, areaName: null, at: x.createdAt, attrId: null, attrName: null, by: { id, name: id }, entId: null, entName: `E${i}`, systemName: null, ver: null })), requesters: [x.createdBy], openRequest: null });
     }
@@ -362,6 +365,34 @@ describe('수정 1 — 준수 기준 판 · 행 하나만 실패 · 미적용 �
   });
 });
 
+describe('수정 2 — 열람 제한 결재 중 행 · 후보 상세 한 건 실패(TP4G6S8-R01 · R02)', () => {
+  it('[BH-home-023][BH-home-024] 첫 확정 전 결재 중이고 결재 사본을 볼 수 없으면 그 행은 실패 ‘—’ + 다음 행동 ‘열람 제한’ — ‘모델 시작’ · ‘표준 맞추기’를 띄우지 않는다(TP4G6S8-R01)', async () => {
+    const h1 = area({ id: 'h1', systemCode: 'HR', name: '급여', tables: 0, bad: 2 }, 'review');
+    const compAt = (id: string, q: URLSearchParams) =>
+      id === 'h1' ? (q.get('basis') === 'review' ? { status: 403, body: { code: 'FORBIDDEN', message: 'x' } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } }) : { status: 200, body: { tot: 4, bad: 0 } };
+    open(meOf('tadm'), [], { systems: [{ s: sys({ code: 'HR', name: '인사시스템' }), areas: [h1] }], compAt, goal: 85 });
+    await heading();
+    const sec = $('#areas')!;
+    await within(sec).findByRole('link', { name: '급여' });
+    expect(rowsOf(sec)).toEqual([['급여', '인사시스템 Oracle', '검토', '—', '—', '열람 제한']]);
+    const last = sec.querySelectorAll('tbody tr td')[5]!;
+    expect(last.querySelector('a')).toBeNull();
+    expect(last.querySelector('.muted')!.textContent).toBe('열람 제한');
+  });
+
+  it('[BH-home-037] 다른 사람 후보 상세 한 건이 500이어도 내 후보는 남는다 — 확인된 후보만, 판정 못한 후보는 넣지 않는다(TP4G6S8-R02)', async () => {
+    const other = { id: 'other', name: '남' };
+    open(meOf('tmod'), [], {
+      cands: [cand({ id: 'c1', name: '고객번호' }), cand({ id: 'j1', name: '공동', createdBy: other }), cand({ id: 'f1', name: '실패', createdBy: other })],
+      placesBy: { j1: ['tmod'], f1: ['tmod'] },
+      candFail: ['f1'],
+    });
+    const sec = await screen.findByRole('heading', { name: '내 후보' }).then((h) => h.closest('section')!);
+    await within(sec).findByRole('link', { name: '공동' });
+    expect(rowsOf(sec).map((r) => r[0])).toEqual(['고객번호 단어', '공동 단어']);
+  });
+});
+
 describe('순수 함수', () => {
   it('sections — areaRow 분기 · totalRate · ledgerRows(못 읽은 값은 줄 없음) · weeks · myCands', () => {
     const base = { sys: { name: 'S', dbms: 'Oracle 19c' }, canEdit: false };
@@ -370,6 +401,9 @@ describe('순수 함수', () => {
     expect(areaRow({ ...base, area: area({ id: 'a', systemCode: 'S', bad: 2 }), comp: null }, 90, '2026-12-03').stage).toBe('표준 맞추기');
     const rv = areaRow({ ...base, area: { ...area({ id: 'a', systemCode: 'S' }, 'review'), reviewDocId: 'D1', reviewStep: 'final', submittedAt: '2026-12-02T01:00:00.000Z' } as Area, comp: { tot: 1, bad: 0, rate: 100 } }, 90, '2026-12-03');
     expect(rv.next).toEqual({ k: 'review', doc: 'D1', late: false, age: 1, step: '최종 승인' });
+    // 결재 중인데 문서를 볼 수 없으면(reviewDocId 없음) 빈 영역 · 미준수 분기보다 먼저 ‘열람 제한’(TP4G6S8-R01)
+    expect(areaRow({ ...base, canEdit: true, area: area({ id: 'a', systemCode: 'S', tables: 0 }, 'review'), comp: null, compFail: true }, 90, '2026-12-03').next).toEqual({ k: 'hidden' });
+    expect(areaRow({ ...base, area: area({ id: 'a', systemCode: 'S', bad: 2 }, 'review'), comp: null }, 90, '2026-12-03').next).toEqual({ k: 'hidden' });
     expect(totalRate([null, { tot: 3, bad: 1, rate: 66 }])).toEqual({ tot: 3, rate: 66 });
     expect(totalRate([])).toEqual({ tot: 0, rate: 0 });
     const none = { goal: null, sla: 3, areas: null, late: null, avgDays: null, live: null, liveHref: '/approvals?box=all', dict: null, month: null, cand: null };
