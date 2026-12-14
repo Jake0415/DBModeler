@@ -1,6 +1,6 @@
 /**
  * 결재함(SC-20) · 문서 상세(PN-21) 순수 함수 — 목업 docs/ux/mockups/approvals.html.
- * - 상자: BOX 186 ~ 190줄 · hasQueue 204줄(appr.da · appr.biz · appr.final — 위임은 P4) · 기본 상자 205 · 965줄(DEF_BOX) · drawBoxes 246줄
+ * - 상자: BOX 186 ~ 190줄 · hasQueue 204줄(appr.da · appr.biz · appr.final — 위임받은 대리인 포함, 아래 hasQueue 주석) · 기본 상자 205 · 965줄(DEF_BOX) · drawBoxes 246줄
  * - 주소: syncUrl 966줄(box · q · type · step · sel — doc= 는 sel의 옛 이름, new · dup은 처음 열 때만)
  * - 결재선: line() 342 ~ 366줄, 바닥: panel() 702 ~ 712줄, 실행 실패: act() 867 ~ 880줄
  * 문서별 버튼은 서버 상세의 actions(202가 apprTransition으로 계산)를 그대로 따른다 — 화면에서 전이 판정을 다시 하지 않는다.
@@ -82,7 +82,10 @@ export const SELF_NO_FINAL = '자기 승인은 신청자가 아닌 최종 승인
 export const KBD_HINT = { move: '이동', approve: '승인', reject: '반려' } as const;
 
 /* ---------- 상자 ---------- */
-/** 결재 차례를 받을 수 있는 사람 — 목업 hasQueue 204줄. ‘지금’ 기준(임시 비밀번호 · 기한 만료는 차례가 오지 않는다, BH-approvals-034) */
+/** 결재 차례를 받을 수 있는 사람 — 목업 hasQueue 204줄. ‘지금’ 기준(임시 비밀번호 · 기한 만료는 차례가 오지 않는다, BH-approvals-034)
+ * 목업의 delegFor(위임받은 대리인, R-08 · BH-approvals-001 · 033)는 따로 보지 않는다: 대리인은 같은 결재 역할이 있고 임시 비밀번호가 아니어야 하므로
+ * (rules agentOk · delegation sharesRole) 대리 자격이 있으면 위 역할 판정이 이미 참이다. 대리 문서 목록은 서버 box=queue(canUserAct — 위임 포함)가 준다.
+ */
 export function hasQueue(me: Me, today: string): boolean {
   return canNow(me, 'appr.da', today) || canNow(me, 'appr.biz', today) || canNow(me, 'appr.final', today);
 }

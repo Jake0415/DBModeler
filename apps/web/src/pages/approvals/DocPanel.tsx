@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { ApprovalDetail, ApprovalItem, Me } from '@neodb/api-client';
-import { apprActLabel } from '@neodb/domain';
+import { apprActLabel, apprProxySuffix } from '@neodb/domain';
 import { BASKET_KIND_NAME, type BasketKind } from '../dictionary/request/basket';
 import { useGroupName } from '../domain-groups/useDomainGroups';
 import { useCurSystemEdit } from '../system/curSystem';
@@ -695,6 +695,8 @@ function HistTable({ rows }: { rows: ApprovalDetail['history'] }) {
             <td>{h.whoName || h.who}</td>
             <td>
               {h.act === 'submit' ? '신청' : h.act === 'reject_items' && h.items.length ? `항목 ${h.items.length}건 반려` : h.label || apprActLabel(h.step, h.act)}
+              {/* 대리 처리(R-08 · BH-approvals-089 · 124 — 목업 905 · 940줄) — 서버가 준 원 담당자 이름(처리 당시) */}
+              {h.forId ? apprProxySuffix(h.forName ?? h.forId) : ''}
               {h.self && <span className="muted"> (자기 승인)</span>}
             </td>
             <td className="caption">{h.why}</td>
