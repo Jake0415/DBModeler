@@ -1532,3 +1532,10 @@
 | F-1531 | [TP4G6S8-R03] apps/web/src/pages/home/useHome.ts:274 — 후보가 많으면 전체 상세 조회가 끝날 때까지 '내 후보'가 늦게 뜸. 목록 API에서 본인 참여 여부를 함께 조회(계약 · BE) | 중간 | FE · BE | P5 |
 | F-1532 | [TP4G6S8-R04] apps/web/src/pages/home/useHome.ts:166 — 첫 결재가 목록 조회 직후 회수되면 기본 조회가 작업본 준수율을 이전 '검토' 행에 붙임. 응답 판 검증 · 불일치 시 영역 목록 갱신 | 중간 | FE | P5 |
 | F-1533 | [TP4G6S8-R201] apps/web/test/home-g6s8.test.ts:369 — 관리자 단일 영역 시험에 BH-home-024(모델러 담당 시스템 필터) 태그가 붙어 잘못 집계될 수 있음. 태그 제거 | 낮음 | FE | P5 |
+| F-1534 | [속도] [P4 G6 2회차 D-158] e2e/behaviors/excel-import-p3.spec.ts:284 — 자동 수정 미리보기 흐름에서 `#map-ok`가 60초 안에 안 보임(BH-excel-import-057 · 095 · 097 ~ 100). 1회차는 통과 — G6 묶음 병합 뒤 회귀인지 부하인지 단독 실행으로 가르고 고침 | 높음 | FE · QA | P5 G6 |
+| F-1535 | [속도] [P4 G6 2회차 D-158] 홈 오늘 할 일 — e2e/behaviors/p4-107-home.spec.ts:75 행 목록 불일치 · p4-g6s5-confirm.spec.ts:108 확인 뒤에도 `#home`에 ‘확인공백…’이 남음(BH-home-009 · 014 · 015 · 016 · 053). G6S8 홈 구현과 G6S5 · 107 시험 기대 맞추기, 공유 관문 DB에서 다른 시험 자료가 섞이지 않게 | 높음 | FE · QA | P5 G6 |
+| F-1536 | [속도] [P4 G6 2회차 D-158] e2e/behaviors/settings-org.spec.ts:167 — 사업 목록 D-day 기대 D-10 · 실제 D-9(N-03 · BH-settings-006). KST 02시(UTC 전날)에 실행 — 화면 · 서버 · 시험 중 날짜를 UTC로 세는 곳 찾아 KST 기준으로 통일 | 높음 | FE · BE · QA | P5 G6 |
+| F-1537 | [속도] [P4 G6 2회차 D-158] e2e/rbac/p4-matrix.spec.ts:249 — 두 번째 관리자(tadm2…) 등록이 VALIDATION_REQUIRED_SELECT(systems)로 실패(N-05 · F-1499). 시험 자료에 담당 시스템을 넣어 admin.confirm 칸 판정 | 높음 | QA | P5 G6 |
+| F-1538 | [속도] [P4 G6 2회차 D-158] e2e/scenarios/s04-self-approval.spec.ts:56 — 결재 정책 저장 뒤 `[data-last="자기 승인"]` ‘마지막 변경: 이름 · 날짜’가 빈 값(S-04 · R-02). 저장 흐름(G6S1 · G6S7) 뒤 마지막 변경 표시 · 날짜 경계 확인 | 높음 | FE · QA | P5 G6 |
+| F-1539 | [속도] [P4 G6 2회차 D-158] P1 ~ P4 미완 행 — 건너뜀 · fixme 59 · 단위만 4 · 시험 없음 5(목록은 D-158 표). 이미 후속이 있는 행(F-1271 ~ 1273 · F-1232 · F-1245 · F-1507 · F-1508 등)을 뺀 나머지를 실제 시험으로 바꾸거나 제외 결정 | 중간 | QA · FE | P5 G6 |
+| F-1540 | [속도] [P4 G6 2회차 D-158] 태그 없는 시험 미통과 2 — e2e/behaviors/p4-107-home.spec.ts:307 [F-1364] 건너뜀(상단 바 기관명) · p4-matrix 249(= F-1537) | 낮음 | QA | P5 G6 |
