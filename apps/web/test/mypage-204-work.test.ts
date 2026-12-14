@@ -63,7 +63,7 @@ function open(who: string, extra: Responder) {
   const me = meOf(who);
   const f = fakeIam(me, []);
   const my = fakeMy(me, f.responder);
-  renderApp('/mypage#work', (u, i) => extra(u, i) ?? my.responder(u, i));
+  return renderApp('/mypage#work', (u, i) => extra(u, i) ?? my.responder(u, i));
 }
 
 describe('collectPages — 다음 쪽 이어 읽기', () => {
@@ -214,14 +214,13 @@ describe('내 작업 — 후보 상태와 다른 행 분리(재리뷰 2 TP4204-R
   const ALL = ['설정·관리', '엑셀 묶음', '후보 등록', '사전 신청'];
   const kinds = () => cells().map((r) => r[1]);
   /** 후보 목록(/candidates) 응답만 바꿀 수 있는 서버 — ok · fail(500) · hold(release까지 대기) */
-  function gated() {
-    const base = server({
+  function gated(base = server({
       docs: [doc('REQ-1', '2026-12-01T01:00:00Z')],
       batches: { '': { items: [batch('b1', '2026-12-03T02:00:00Z')], nextCursor: null } },
       cands: { '': { items: [cand('c1', 'tda', '2026-12-02T00:00:00Z')], nextCursor: null } },
       detail: { c1: [place('tda', '사원', '사번', '2026-12-02T00:00:00Z')] },
       audit: { '': { items: [ev('e1', 'tda', '2026-12-04T05:00:00Z')], nextCursor: null } },
-    });
+    })) {
     const s = { mode: 'ok' as 'ok' | 'fail' | 'hold', listCalls: 0, release: () => {} };
     const responder: Responder = (u, i) => {
       if (new URL(u, 'http://x').pathname !== '/api/v1/candidates') return base(u, i);
@@ -292,5 +291,41 @@ describe('내 작업 — 후보 상태와 다른 행 분리(재리뷰 2 TP4204-R
     expect($('#work-cand-error')).toBeNull();
     expect($('#work-cand-loading')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['재조회', '상한'], ['재조회', '빈 표'],
+    ['다시 시도', '상한'], ['다시 시도', '빈 표'],
+  ])('[TP4204-R301][TP4204-02] 후보 %s 전·대기 중·성공 후 %s 안내 유지', async (action, notice) => {
+    const batches: Pages = {};
+    const audit: Pages = {};
+    if (notice === '상한') {
+      const at = '2026-12-03T02:00:00Z';
+      for (let i = 0; i < 5; i++) {
+        const cursor = i ? String(i) : '';
+        const nextCursor = String(i + 1);
+        batches[cursor] = { items: Array.from({ length: 100 }, (_, j) => batch(`b${i}-${j}`, at)), nextCursor };
+        audit[cursor] = { items: Array.from({ length: 200 }, (_, j) => ev(`e${i}-${j}`, j === 0 ? 'tda' : 'tmod', at)), nextCursor };
+      }
+    }
+    const g = gated(server({ batches, audit }));
+    if (action === '다시 시도') g.s.mode = 'fail';
+    const { queryClient } = open('tda', g.responder);
+    const checkNotice = () => {
+      if (notice === '상한') expect($('#work-more')?.textContent).toContain('엑셀 묶음 · 설정·관리');
+      else expect($('#work-body')?.textContent).toBe('아직 작업이 없습니다');
+    };
+    await waitFor(checkNotice);
+    const candidates = { queryKey: ['my', 'tda', 'work', 'cands'] };
+    await waitFor(() => expect(queryClient.getQueryState(candidates.queryKey)?.fetchStatus).toBe('idle'));
+    g.s.mode = 'hold';
+    if (action === '재조회') void queryClient.refetchQueries(candidates);
+    else screen.getByRole('button', { name: '다시 시도' }).click();
+    await waitFor(() => expect($('#work-cand-loading')).not.toBeNull());
+    checkNotice();
+    g.s.release();
+    await waitFor(() => expect($('#work-cand-loading')).toBeNull());
+    expect(queryClient.getQueryState(candidates.queryKey)?.status).toBe('success');
+    checkNotice();
   });
 });
