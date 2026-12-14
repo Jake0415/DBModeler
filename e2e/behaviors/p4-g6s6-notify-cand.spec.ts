@@ -10,8 +10,8 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
 import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
-import { waitForMail } from '../fixtures/mailpit';
-import { mailToMailpit } from '../fixtures/p4-307-data';
+import { mailpitUrl, waitForMail } from '../fixtures/mailpit';
+import { mailToMailpit, seedMail } from '../fixtures/p4-307-data';
 import { apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Doc } from '../fixtures/p3cov-data';
 import pg from 'pg';
 import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -104,14 +104,22 @@ async function mailRowsOfEvent(docId: string, rev: number): Promise<MailRow[]> {
 /**
  * 그 결재 사건(문서 · rev) 메일의 받는 사람 전체 — 발송 작업이 모두 끝난 뒤(TP4G6S9-03 · MD-27 · D-094 §6):
  * 그 사건의 보낼 줄이 모두 보냄 · 실패로 확정되고(queued 없음 — 한 사건의 줄은 worker 한 트랜잭션에 함께 들어간다) 실패 줄이 없으며,
- * 보낸 줄마다 (받는 주소 · 제목) 메일이 Mailpit에 도착한 것을 본 뒤 받는 사람 집합을 돌려준다(제목이 다른 줄도 빠짐없이).
+ * 보낸 줄의 사용자 집합과 Mailpit에 도착한 메일의 To · Cc · Bcc 주소 집합이 각각 기대값과 일치해야 한다.
  */
-async function mailSettled(docId: string, rev: number, since: Date): Promise<string[]> {
+async function expectEventMail(docId: string, rev: number, since: Date, expectedUsers: string[]): Promise<void> {
   const what = `${docId} rev ${rev} 결재선 메일`;
   const rows = await eventually(() => mailRowsOfEvent(docId, rev), (rs) => rs.length > 0 && rs.every((r) => r.status === 'sent' || r.status === 'failed'), `${what} 발송 처리 끝`, 120_000);
   expect(rows.filter((r) => r.status !== 'sent'), `${what} — 실패한 보낼 줄 없음`).toEqual([]);
-  for (const r of rows) await waitForMail({ to: r.toAddr, subject: r.subject, since }, { timeoutMs: 30_000 });
-  return [...new Set(rows.map((r) => r.toUser))].sort();
+  expect(new Set(rows.map((r) => r.toUser)), `${what} 발송 대상`).toEqual(new Set(expectedUsers));
+  const addresses = new Set<string>();
+  for (const r of rows) {
+    const mail = await waitForMail({ to: r.toAddr, subject: r.subject, since }, { timeoutMs: 30_000 });
+    const response = await fetch(`${mailpitUrl()}/api/v1/message/${encodeURIComponent(mail.id)}`, { signal: AbortSignal.timeout(10_000) });
+    expect(response.ok, `${what} Mailpit 상세 조회 (${response.status})`).toBe(true);
+    const detail: Record<'To' | 'Cc' | 'Bcc', { Address: string }[] | null> = await response.json();
+    for (const recipient of [...(detail.To ?? []), ...(detail.Cc ?? []), ...(detail.Bcc ?? [])]) addresses.add(recipient.Address);
+  }
+  expect(addresses, `${what} Mailpit To · Cc · Bcc`).toEqual(new Set(expectedUsers.map(seedMail)));
 }
 
 let doc: Doc;
@@ -177,7 +185,7 @@ test('[MD-27] 최종 승인(반영) — 신청자에게 결과 · 참조자에�
   expect((await titlesOf('town', doc.id)).filter((t) => !t.endsWith('최종 승인 차례')), '승인한 사람 — 결과 알림 없음').toEqual([]);
   for (const id of OUTSIDE.filter((x) => x !== CC_ID)) expect(await titlesOf(id, doc.id), `${id} — 결재선 밖`).toEqual([]);
   // 메일 — 결과는 신청자(tmod)와 앞 단계 결재자(tda)에게만. 승인한 사람 · 참조자 · 결재선 밖에는 없음
-  expect(await mailSettled(doc.id, done.rev, since), '최종 승인 사건 메일 — 신청자 · 앞 단계 결재자만').toEqual(['tda', 'tmod']);
+  await expectEventMail(doc.id, done.rev, since, ['tda', 'tmod']);
 });
 
 test('[MD-27] 회수 — 회수 메일은 앞 단계 결재자에게(신청자 본인이 회수 — 본인에게는 없음), 앱 결과 알림 없음 · 다음 차례 결재자 · 결재선 밖 없음', async () => {
@@ -191,7 +199,7 @@ test('[MD-27] 회수 — 회수 메일은 앞 단계 결재자에게(신청자 �
   const cur = await ok<Doc>(await c.get(`/api/v1/approvals/${d0.id}`), `${d0.id} 조회`);
   const w = await ok<Doc>(await c.post(`/api/v1/approvals/${d0.id}/withdraw`, { headers: { 'If-Match': String(cur.rev) }, data: { why: 'G6S9 회수 시험' } }), '회수');
   expect(w.step).toBe('withdrawn');
-  expect(await mailSettled(d0.id, w.rev, since), '회수 사건 메일 — 앞 단계 결재자만').toEqual(['tda']);
+  await expectEventMail(d0.id, w.rev, since, ['tda']);
   // 앱 — 회수는 알림 없음(목업과 같음): 신청자 알림은 그대로, 다음 차례였던 최종 결재자 · 결재선 밖에도 새 알림 없음
   expect(await titlesOf('tmod', d0.id)).toEqual(before);
   for (const id of [...FINAL_TURN, ...OUTSIDE]) expect((await titlesOf(id, d0.id)).filter((t) => !t.endsWith('최종 승인 차례')), `${id} — 회수 알림 없음`).toEqual([]);
