@@ -154,7 +154,7 @@ test.describe('UIR-03 · RP-R04 비활성 = 사유 + 해결 동작', () => {
 
   test('[UIR-03][RP-R04] 설정 › 자기 계정: 역할 · 소속 · 담당 시스템은 흐리게(비활성) + 사유를 읽을 수 있고, 바꿀 수 있는 연락처는 열려 있다', async ({ page, accountAuth }) => {
     await signIn(page, accountAuth.login, 'tadm');
-    await page.goto('/settings');
+    await page.goto('/settings#users');
     await page.getByRole('row').filter({ hasText: 'tadm' }).click();
     const panel = page.getByRole('complementary', { name: '계정' });
     await expect(panel.getByRole('heading', { name: '시험 Admin' })).toBeVisible();
@@ -176,7 +176,7 @@ test.describe('UIR-03 · RP-R04 비활성 = 사유 + 해결 동작', () => {
 test.describe('UIR-08 편집은 패널 · 확인창은 파괴적 동작만', () => {
   test('[UIR-08] 사용자 편집은 오른쪽 패널(모달 아님), 필터 · 검색 같은 비파괴 동작은 확인창이 없다', async ({ page, accountAuth }) => {
     await signIn(page, accountAuth.login, 'tadm');
-    await page.goto('/settings');
+    await page.goto('/settings#users');
     await page.getByRole('row').filter({ hasText: 'tview' }).click();
     await expect(page.getByRole('complementary', { name: '계정' }).getByRole('heading', { name: '시험 조회만' })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -189,7 +189,7 @@ test.describe('UIR-08 편집은 패널 · 확인창은 파괴적 동작만', () 
 
   test('[UIR-08] 파괴적 동작(사용 중지)은 확인(대상 · 결과 설명 + 사유 필수 + 취소)을 거친다 — 취소하면 아무것도 바뀌지 않음', async ({ page, accountAuth }) => {
     await signIn(page, accountAuth.login, 'tadm');
-    await page.goto('/settings');
+    await page.goto('/settings#users');
     await page.getByRole('row').filter({ hasText: 'tview' }).click();
     const panel = page.getByRole('complementary', { name: '계정' });
     await panel.getByRole('button', { name: '사용 중지', exact: true }).click();
@@ -207,7 +207,7 @@ test.describe('UIR-08 편집은 패널 · 확인창은 파괴적 동작만', () 
 
   test('[UIR-08] 저장하지 않은 입력을 버리는 이동은 확인창 ‘저장하지 않은 입력’을 띄우고, [취소]면 그대로 남는다', async ({ page, accountAuth }) => {
     await signIn(page, accountAuth.login, 'tadm');
-    await page.goto('/settings');
+    await page.goto('/settings#users');
     await page.getByRole('row').filter({ hasText: 'tview' }).click();
     const panel = page.getByRole('complementary', { name: '계정' });
     await panel.getByLabel(/부서명/).fill('시험-바뀜');
@@ -311,7 +311,7 @@ test.describe('UIR-01 처리 결과는 항상 표시(0건도) + 요약', () => {
 
   test('[UIR-01] 설정 › 사용자 찾기 0명: ‘N명 중 0명’ 요약 · ‘필터에 맞는 사용자가 없습니다’ + [모두 지우기]', async ({ page, accountAuth }) => {
     await signIn(page, accountAuth.login, 'tadm');
-    await page.goto('/settings');
+    await page.goto('/settings#users');
     await page.getByRole('searchbox', { name: '사용자 찾기' }).fill('zz-없는-사용자');
     const main = page.getByRole('main');
     await expect(main.getByText(/명 중 0명/)).toBeVisible();

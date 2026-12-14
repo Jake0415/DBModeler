@@ -26,7 +26,7 @@ async function meOf(page: Page) {
 
 /** tadm: 설정 › 사용자에서 tmod 행을 고른다 */
 async function openTmod(adm: Page) {
-  await adm.goto('/settings');
+  await adm.goto('/settings#users');
   await adm.locator('#u-rows tr[data-u="tmod"]').click();
   await expect(adm.locator('#uf-save')).toHaveText('시험 모델러(외주) 저장');
 }
