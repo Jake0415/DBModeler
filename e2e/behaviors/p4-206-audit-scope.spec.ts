@@ -598,12 +598,44 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
   });
 
   test('[BH-audit-012] 칩 ‘결재’ = 결재 문서의 처리 이력(신청 · 승인 · 반려 — 목업 56줄 f=appr)', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tda', '/audit?f=appr');
-    await loaded(page);
-    await expect(withText(page, S.done).first()).toBeVisible();
-    await expect(withText(page, S.rej).first()).toBeVisible();
+    // 전체로 연 뒤 칩을 실제로 누른다(TP4AUDF-01 · D-094 §6) — 누르기 전에는 다른 종류(공표 · 영구 삭제 · 내려받기) 행이 보이고, 누른 뒤 빠진다
+    await open(page, accountAuth, 'tda', '/audit');
+    await loadAll(page);
+    const chip = (n: string) => main(page).getByRole('group', { name: '종류' }).getByRole('button', { name: n, exact: true });
+    const others = [`제정 ${S.round}차 공표`, `${S.goneId} ${W.gone.name}`, '내려받기 — 감사 로그'];
+    for (const t of others) await expect(withText(page, t).first()).toBeVisible();
+    await expect(chip('전체')).toHaveAttribute('aria-pressed', 'true');
+    await chip('결재').click();
+    // 칩 켜짐(목업 chip on = aria-pressed) · 다른 칩 꺼짐 · 주소 f=appr
+    await expect(chip('결재')).toHaveAttribute('aria-pressed', 'true');
+    for (const c of ['전체', '자기 승인', '영구 삭제', '역할·권한', '설정']) await expect(chip(c)).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => params(page).get('f')).toBe('appr');
+    // 다시 받은 결과가 그려진 뒤(건수 줄 ‘N건 중 M건’)에 끝까지 이어 받아 센다
+    await expect(head(page)).toHaveText(/^\d+건 중 \d+건/);
+    await loadAll(page);
+    // 문서별 처리 이력 배지(셋째 칸) — 행 하나 = 문서 번호 링크 하나
+    const badges = async (id: string) => (await rows(page).filter({ has: page.locator(`a[href="/approvals?doc=${id}"]`) }).locator('td:nth-child(3) .badge').allInnerTexts()).map((t) => t.trim());
+    // 승인 완료 문서: 신청 + 승인(DA 승인 등)
+    const done = await badges(S.done);
+    expect(done, `완료 문서 ${S.done} 배지`).toContain('신청');
+    expect(done.some((t) => / 승인$/.test(t)), `완료 문서 ${S.done} 배지 ${done.join(',')}`).toBe(true);
+    // 반려 문서: 신청 + 반려(빨강)
+    const rej = await badges(S.rej);
+    expect(rej, `반려 문서 ${S.rej} 배지`).toContain('신청');
+    expect(rej, `반려 문서 ${S.rej} 배지`).toContain('반려');
+    const rejRow = rows(page).filter({ has: page.locator(`a[href="/approvals?doc=${S.rej}"]`) }).filter({ has: page.locator('td:nth-child(3) .badge', { hasText: /^반려$/ }) });
+    await expect(rejRow.locator('td:nth-child(3) .badge')).toHaveClass(/b-danger/);
+    // 진행 중 문서: 신청만
+    expect(await badges(S.wait), `진행 중 문서 ${S.wait} 배지`).toEqual(['신청']);
+    // 다른 종류 행은 빠진다 — 공표 · 영구 삭제 · 감사 로그 내보내기 · 계정 기록
+    for (const t of others) await expect(withText(page, t)).toHaveCount(0);
     const n = await rows(page).count();
-    for (let i = 0; i < n; i++) await expect(cell(rows(page).nth(i), 4).locator('a[href^="/approvals?doc="]')).toHaveCount(1);
+    expect(n).toBeGreaterThan(0);
+    for (let i = 0; i < n; i++) {
+      const r = rows(page).nth(i);
+      await expect(cell(r, 4).locator('a[href^="/approvals?doc="]')).toHaveCount(1);
+      expect(await cell(r, 3).innerText()).not.toMatch(/공표|영구 삭제|내려받기|로그인|로그아웃|역할|비밀번호/);
+    }
   });
 
   test('[BH-audit-017][BH-audit-018][BH-audit-019] 빈 상태 세 갈래 — 필터 때문(실제 DB) · 기록 없음 · 기간 때문(목록 응답만 바꿈)', async ({ page, accountAuth }) => {
