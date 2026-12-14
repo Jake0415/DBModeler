@@ -234,6 +234,9 @@ describe('dbcat 계약 조각 — operation · x-perm · x-errors', () => {
     expect(o.description).toContain('domain dbcatMatchRunKey');
     expect(o.description).toContain('작업본 변경 시퀀스');
     expect(o.description).toContain('match_runs.input_key');
+    // 수정 2 — 영역 순서 보존(TP5202-08) · 유일 색인은 키 해시(TP5202-09)
+    expect(o.description).toContain('키는 영역 순서를 보존한다');
+    expect(o.description).toContain('input_hash');
     const used = deref(deref(S.DbcatMatch!).properties!.used!.items!);
     expect(used.required).toEqual(['area', 'name', 'ver', 'label', 'basis', 'seq']);
     expect(used.properties!.basis!.enum).toEqual(['conf', 'work']);

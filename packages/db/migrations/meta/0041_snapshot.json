@@ -13020,6 +13020,16 @@
           "primaryKey": false,
           "notNull": true
         },
+        "input_hash": {
+          "name": "input_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "generated": {
+            "as": "dbcat.run_key_hash(input_key)",
+            "type": "stored"
+          }
+        },
         "summary": {
           "name": "summary",
           "type": "jsonb",
@@ -13084,7 +13094,7 @@
               "nulls": "last"
             },
             {
-              "expression": "input_key",
+              "expression": "input_hash",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -13122,7 +13132,7 @@
         },
         "match_runs_input_ck": {
           "name": "match_runs_input_ck",
-          "value": "split_part(\"dbcat\".\"match_runs\".\"input_key\", '|', 1) = \"dbcat\".\"match_runs\".\"kind\" and length(\"dbcat\".\"match_runs\".\"input_key\") between 8 and 8000"
+          "value": "split_part(\"dbcat\".\"match_runs\".\"input_key\", '|', 1) = \"dbcat\".\"match_runs\".\"kind\" and length(\"dbcat\".\"match_runs\".\"input_key\") between 8 and 262144"
         },
         "match_runs_basis_ck": {
           "name": "match_runs_basis_ck",

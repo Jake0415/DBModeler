@@ -119,15 +119,16 @@ export interface DbcatRunRef { area: string; name?: string; ver: number | null; 
 
 /**
  * 비교 실행 재사용 키(05-c2 §3 · TP5202-03) — 판 × 요청 기준 × 제외 규칙 rev × 영역마다 실제 비교본(areaView 결과 — 확정본 · 작업본) · 버전 · 작업본 변경 시퀀스.
- * 같은 버전에서 작업본을 더 고치면 seq가 달라 새로 비교한다. 영역 순서와 무관. 작업본인데 seq가 없으면 키를 만들지 않는다(오래된 결과 재사용 방지).
- * BE는 dbcat.match_runs.input_key에 이 값을 넣고 (snapshot_id, kind, input_key) 하나로 다시 쓴다.
+ * 같은 버전에서 작업본을 더 고치면 seq가 달라 새로 비교한다. 작업본인데 seq가 없으면 키를 만들지 않는다(오래된 결과 재사용 방지).
+ * 영역 순서를 보존한다(수정 2 TP5202-08) — 같은 물리 테이블이 두 영역에 있으면 앞 영역의 모델로 비교하므로(dup) 순서가 결과를 바꾼다. 순서만 다른 요청은 다른 실행.
+ * BE는 dbcat.match_runs.input_key에 이 값을 넣고 (snapshot_id, kind, input_key) 하나로 다시 쓴다(유일 색인은 DB가 계산한 키 해시 input_hash).
  */
 export function dbcatMatchRunKey(i: { basis: DbcatBasis; exRev: number; used: readonly DbcatRunRef[] }): string {
   const refs = i.used.map((u) => {
     if (u.basis === 'work' && (u.seq == null || !Number.isInteger(u.seq) || u.seq < 0)) throw new TypeError(`작업본 비교에는 변경 시퀀스가 필요합니다(영역 ${u.area})`);
     return u.basis === 'work' ? `${u.area}:work:v${u.ver ?? '-'}:s${u.seq}` : `${u.area}:conf:v${u.ver ?? '-'}`;
   });
-  return `match|${i.basis}|ex${i.exRev}|${refs.sort().join(',')}`;
+  return `match|${i.basis}|ex${i.exRev}|${refs.join(',')}`;
 }
 /** 준수 실행 재사용 키 — 판 × 제외 규칙 rev × 사전 세대(BE가 정한 표준 사전 판 표시) */
 export function dbcatConformRunKey(i: { exRev: number; dict: string }): string {

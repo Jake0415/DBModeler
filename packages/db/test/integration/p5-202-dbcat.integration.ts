@@ -150,6 +150,43 @@ describe('T-P5-202 dbcat 스키마(0041)', () => {
     expect((await owner.pool.query("select (select count(*) from dbcat.snap_tables where snapshot_id = 'CAT-RQMS-OP-1')::int as t, (select count(*) from dbcat.snap_columns where snapshot_id = 'CAT-RQMS-OP-1')::int as c")).rows[0]).toEqual(before);
   });
 
+  it('[TP5202-01][BH-db-catalog-017] 아직 보이지 않는 부모(다른 세션이 만드는 중인 판 · 실행)에는 행을 넣을 수 없다 — 그 뒤 부모가 커밋돼도 끼어든 행이 남지 않는다', async () => {
+    const a = await app.pool.connect();
+    try {
+      await a.query('begin');
+      await a.query(`${SNAP} ('CAT-RQMS-OP-5', 'SRC-RQMS-OP', 5, 'f', '[]', '{}')`);
+      await a.query("insert into dbcat.snap_tables (snapshot_id, schema_name, table_name) values ('CAT-RQMS-OP-5', 'RQMS', 'OWN_M')");
+      const r = await a.query("insert into dbcat.match_runs (snapshot_id, kind, ex, summary, input_key) values ('CAT-RQMS-OP-1', 'conform', '{}', '{}', 'conform|ex1|dict:race') returning id");
+      // 다른 세션 — 부모가 안 보인다. 외래 키 검사는 A의 커밋을 기다렸다 통과하므로 트리거가 먼저 거부해야 한다
+      const late = [
+        pgErr(app.pool.query("insert into dbcat.snap_tables (snapshot_id, schema_name, table_name) values ('CAT-RQMS-OP-5', 'RQMS', 'RACE_M')")),
+        pgErr(owner.pool.query("insert into dbcat.snap_tables (snapshot_id, schema_name, table_name) values ('CAT-RQMS-OP-5', 'RQMS', 'RACE_O')")),
+        pgErr(app.pool.query("insert into dbcat.conform_items (run_id, schema_name, table_name, column_name, status) values ($1, 'RQMS', 'PRJ_M', 'RACE', 'word')", [r.rows[0].id])),
+      ];
+      await new Promise((res) => setTimeout(res, 300));
+      await a.query('commit');
+      expect(await Promise.all(late)).toEqual(['23514 dbcat_sealed', '23514 dbcat_sealed', '23514 dbcat_sealed']);
+    } finally {
+      a.release();
+    }
+    expect((await owner.pool.query("select table_name from dbcat.snap_tables where snapshot_id = 'CAT-RQMS-OP-5'")).rows.map((x) => x.table_name)).toEqual(['OWN_M']);
+    expect((await owner.pool.query("select count(*)::int as n from dbcat.conform_items i join dbcat.match_runs r on r.id = i.run_id where r.input_key = 'conform|ex1|dict:race'")).rows[0].n).toBe(0);
+    // 부모가 아예 없어도 같은 거부(판 · 실행은 그 트랜잭션에서 만든 것만)
+    expect(await pgErr(app.pool.query("insert into dbcat.snap_tables (snapshot_id, schema_name, table_name) values ('CAT-NONE-OP-1', 'RQMS', 'X')"))).toBe('23514 dbcat_sealed');
+  });
+
+  it('[TP5202-09][BH-db-catalog-043] 영역이 많은 시스템(200개)의 긴 재사용 키도 저장 · 재사용(유일) — 색인은 키의 sha256', async () => {
+    const used = Array.from({ length: 200 }, (_, i) => ({ area: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, ver: 12, basis: 'work' as const, seq: 123456 + i }));
+    const key = dbcatMatchRunKey({ basis: 'work', exRev: 7, used });
+    expect(key.length).toBeGreaterThan(8000);
+    await inTx(app, (q) => q(`${RUN} ('CAT-RQMS-OP-1', 'match', 'work', '{}', '{}', $1, 'tmod')`, [key]));
+    expect(await pgErr(app.pool.query(`${RUN} ('CAT-RQMS-OP-1', 'match', 'work', '{}', '{}', $1, 'tmod')`, [key]))).toBe('23505 match_runs_input_uq');
+    const row = (await app.pool.query("select input_hash, input_hash = encode(sha256(convert_to(input_key, 'UTF8')), 'hex') as ok from dbcat.match_runs where input_key = $1", [key])).rows[0];
+    expect(row).toEqual({ input_hash: expect.stringMatching(/^[0-9a-f]{64}$/), ok: true });
+    // 키 해시는 DB가 계산한다 — 앱이 다른 값을 넣지 못한다
+    expect(await pgErr(app.pool.query(`insert into dbcat.match_runs (snapshot_id, kind, ex, summary, input_key, input_hash) values ('CAT-RQMS-OP-1', 'conform', '{}', '{}', 'conform|ex1|dict:h', 'x')`))).toBe('428C9');
+  });
+
   it('[TP5202-01][BH-db-catalog-017] 판을 만드는 트랜잭션 안에서는 저장점(savepoint · 중첩 트랜잭션)을 거쳐도 판 행을 넣을 수 있다', async () => {
     await inTx(app, async (q) => {
       await q('savepoint a');

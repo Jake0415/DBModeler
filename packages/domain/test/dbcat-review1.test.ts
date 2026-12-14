@@ -45,11 +45,27 @@ describe('[TP5202-04] PostgreSQL 추출 SQL — 타입 인수(atttypmod) 보존 
 describe('[TP5202-03] 비교 · 준수 실행 재사용 키 — 실제 비교본 · 작업본 변경 시퀀스까지(05-c2 §3)', () => {
   const base = { basis: 'work' as const, exRev: 3, used: [{ area: 'A2', basis: 'conf' as const, ver: 1, seq: null }, { area: 'A1', basis: 'work' as const, ver: 4, seq: 17 }] };
 
-  it('[BH-db-catalog-043] 같은 입력은 같은 키 — 영역 순서와 무관 · 확정본 영역은 seq를 보지 않는다', () => {
+  it('[BH-db-catalog-043] 같은 입력은 같은 키 — 확정본 영역은 seq를 보지 않는다', () => {
     const k = dbcatMatchRunKey(base);
-    expect(k).toBe('match|work|ex3|A1:work:v4:s17,A2:conf:v1');
-    expect(dbcatMatchRunKey({ ...base, used: [...base.used].reverse() })).toBe(k);
+    expect(k).toBe('match|work|ex3|A2:conf:v1,A1:work:v4:s17');
+    expect(dbcatMatchRunKey({ ...base, used: [...base.used] })).toBe(k);
     expect(dbcatMatchRunKey({ ...base, used: [{ ...base.used[0]!, seq: 99 }, base.used[1]!] })).toBe(k);
+  });
+
+  it('[TP5202-08][BH-db-catalog-043] 영역 순서가 다르면 다른 키 — 중복 물리 테이블은 앞 영역 모델로 비교하므로 순서가 결과를 바꾼다(05-c2 §3)', () => {
+    expect(dbcatMatchRunKey({ ...base, used: [...base.used].reverse() })).not.toBe(dbcatMatchRunKey(base));
+    // 같은 물리 테이블 PRJ_M이 두 영역에 — 순서만 다른 두 입력은 비교 결과(keep · 일치)가 다르다 → 같은 키로 재사용하면 안 된다
+    const data = dbcatParse([
+      { name: 'tables.csv', size: 1, text: csv(['SCHEMA_NAME', 'TABLE_NAME', 'TABLE_TYPE'], [['sales', 'PRJ_M', 'TABLE']]) },
+      { name: 'columns.csv', size: 1, text: csv(COLS, [['sales', 'PRJ_M', 1, 'PRJ_ID', 'CHARACTER VARYING(10)', 10, 'C', '', '', 'N', '', '']]) },
+    ], PG).data;
+    const area = (id: string, name: string, raw: string) => ({ area: id, name, ver: 1, label: 'v1', basis: 'conf' as const, seq: null, tables: [{ t: 'PRJ_M', cols: [{ c: 'PRJ_ID', raw, pk: false, nn: true }] }] });
+    const a1 = area('A1', '주문', 'VARCHAR(10)'), a2 = area('A2', '인사', 'VARCHAR(20)');
+    const r1 = dbcatMatch({ id: 'S', data }, PG, { noConf: [], areas: [a1, a2] }), r2 = dbcatMatch({ id: 'S', data }, PG, { noConf: [], areas: [a2, a1] });
+    expect(r1.dup[0]!.keep).toBe('주문');
+    expect(r2.dup[0]!.keep).toBe('인사');
+    expect(r1.counts.same).not.toBe(r2.counts.same);
+    expect(dbcatMatchRunKey({ basis: 'conf', exRev: 1, used: r1.used })).not.toBe(dbcatMatchRunKey({ basis: 'conf', exRev: 1, used: r2.used }));
   });
 
   it('[BH-db-catalog-043] 같은 버전에서 작업본을 더 고치면(seq) · 제외 규칙 rev · 요청 기준 · 실제 비교본이 바뀌면 다른 키', () => {

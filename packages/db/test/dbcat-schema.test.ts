@@ -30,7 +30,13 @@ describe('dbcat 스키마 ↔ domain 값 목록', () => {
     // TP5202-03 — 비교 · 준수 실행 재사용 키(domain dbcatMatchRunKey · dbcatConformRunKey)는 판 × 종류마다 하나
     const run = getTableConfig(dbcatMatchRuns);
     expect(run.columns.find((c) => c.name === 'input_key')).toMatchObject({ notNull: true });
-    expect(run.indexes.map((i) => `${i.config.name} ${i.config.unique} ${i.config.columns.map((c) => (c as { name: string }).name).join(',')}`)).toContain('match_runs_input_uq true snapshot_id,kind,input_key');
+    // TP5202-09 — 긴 키(영역이 많은 시스템)는 B-tree 행 크기 제한을 넘으므로 유일 색인은 키의 sha256(input_hash, DB가 계산)에 건다
+    const hash = run.columns.find((c) => c.name === 'input_hash');
+    expect(hash).toMatchObject({ notNull: true });
+    expect(hash?.generated).toBeDefined();
+    const ix = run.indexes.map((i) => `${i.config.name} ${i.config.unique} ${i.config.columns.map((c) => (c as { name: string }).name).join(',')}`);
+    expect(ix).toContain('match_runs_input_uq true snapshot_id,kind,input_hash');
+    expect(ix.filter((x) => x.includes('input_key'))).toEqual([]);
     // 원천은 catalog.systems 외래 키가 없다(CAT-9 — 시스템을 영구 삭제해도 보관)
     expect(cfg[0]!.foreignKeys).toEqual([]);
   });
