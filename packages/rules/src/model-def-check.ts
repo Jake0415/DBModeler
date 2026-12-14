@@ -37,8 +37,8 @@ export function modelDefIssueMsg(code: ModelDefIssueCode, params: Readonly<Recor
   return modelDefIssueDef(code).msg.replace(/\{(\w+)\}/g, (_m, k: string) => (params[k] == null ? '' : String(params[k])));
 }
 
-/** EXISTING_SKIPPED 일치 항목 한 개(F-1407) — 열람 범위 밖은 hidden: true이고 이름 · 근거는 비운다(params.where 문자열을 잘라 읽지 않게) */
-export interface ModelDefSkipMatch { area: string; entity: string; table: string; why: string; hidden: boolean }
+/** EXISTING_SKIPPED 일치 항목 한 개(F-1407) — 열람 범위 밖은 hidden: true이고 이름 · 근거는 비운다(params.where 문자열을 잘라 읽지 않게). areaId = 응답 때 조회자 권한으로 다시 가리는 열쇠(TP4XLSP-01) */
+export interface ModelDefSkipMatch { areaId: string; area: string; entity: string; table: string; why: string; hidden: boolean }
 /** 문제 params — 문구 자리표시 값(문자 · 숫자) + 구조화 값(matches) */
 export type ModelDefIssueParams = Record<string, string | number | ModelDefSkipMatch[]>;
 

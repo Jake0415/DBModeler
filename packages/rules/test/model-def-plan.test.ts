@@ -149,10 +149,11 @@ describe('planModelDef — 기존 영역(추가만)', () => {
     }));
     const sk = r.issues.find((i) => i.code === 'EXISTING_SKIPPED' && i.params.table === 'EMP_M')!;
     expect(sk.params.matches).toEqual([
-      { area: '대상, 둘(물리명 일치)', entity: '사원, 갑(물리명 일치)', table: 'EMP_M', why: '물리명 일치', hidden: false },
-      { area: `${H} 팀`, entity: `${H}, 을`, table: 'emp_m', why: '물리명 일치', hidden: false },
-      { area: '', entity: '', table: '', why: '', hidden: true },
+      { areaId: TARGET, area: '대상, 둘(물리명 일치)', entity: '사원, 갑(물리명 일치)', table: 'EMP_M', why: '물리명 일치', hidden: false },
+      { areaId: OTHER, area: `${H} 팀`, entity: `${H}, 을`, table: 'emp_m', why: '물리명 일치', hidden: false },
+      { areaId: '', area: '', entity: '', table: '', why: '', hidden: true },
     ]);
+    // TP4XLSP-01 — 응답 때 조회자 권한으로 다시 가리려고 보이는 항목은 영역 id를 함께 둔다(범위 밖은 id도 비움)
     // 기존 where · 문구는 그대로(서버 메시지 호환)
     expect(sk.params.where).toBe(`대상, 둘(물리명 일치) › 사원, 갑(물리명 일치) EMP_M(물리명 일치), ${H} 팀 › ${H}, 을 emp_m(물리명 일치), ${H}`);
     // 저장 행(batch_issues)에도 그대로 실린다
