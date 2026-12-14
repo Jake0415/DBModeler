@@ -168,7 +168,8 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
     if (colsQ.data && drafts.cols) drafts.editCols(colsQ.data, drafts.cols);
   }, [drafts, colsQ.data]);
   const shownCols = cv ?? (colsQ.data ? colValOf(colsQ.data) : null);
-  const cn = colChanges(colsQ.data, cv);
+  // 초안이 남았는데 캐시와 같다 = 409 뒤 다시 읽기가 실패해 서버 값을 확인하지 못한 마지막 입력(TP4FEG7-R01) — 요청 중이 아니면 1건으로 보여 저장 · 되돌리기를 남긴다
+  const cn = colChanges(colsQ.data, cv) || (cv && colsQ.data && !colsSaving ? 1 : 0);
   const saveDisabled = busy || (cn > 0 && colsSaving);
   const sn = namingChanges(system.naming, nm) + (fin !== system.finalModel ? 1 : 0);
   const n = sn + cn;
@@ -224,14 +225,29 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       const cb: Partial<ColVal> = {};
       if (cv.hideInLogical !== colsQ.data.hideInLogical) cb.hideInLogical = cv.hideInLogical;
       if (cv.codeTableRegOnly !== colsQ.data.codeTableRegOnly) cb.codeTableRegOnly = cv.codeTableRegOnly;
+      // 캐시와 같은 초안(확인 못 한 마지막 입력, TP4FEG7-R01)은 두 값을 모두 보내 서버가 rev로 판정하게 한다
+      if (cb.hideInLogical === undefined && cb.codeTableRegOnly === undefined) Object.assign(cb, { hideInLogical: cv.hideInLogical, codeTableRegOnly: cv.codeTableRegOnly });
       if (!drafts.submitCols(cv)) return;
       setBusy(true);
       const cr = await api.call('systemLifeUpdateColumns', { body: cb, headers: { 'If-Match': String(colsQ.data.rev) } });
       setBusy(false);
       if (!cr.ok) {
         // 실패 — 입력은 초안 그대로. 요청 중 되돌린 입력이 지금 서버 값과 같으면 그때 정리(TP4105b-R202)
-        const cur = qc.getQueryData<SystemColumns>(sysColumnsKey());
+        // F-1475(TP4105b-R303): 409(낡은 rev 등)면 캐시가 낡은 것 — 캐시와 비교해 지우지 않고 최신 서버 값을 다시 읽는다.
+        // 다시 읽은 값이 오면 그 값과 그때의 마지막 입력을 직접 비교해 같을 때만 정리한다(TP4FEG7-03) —
+        // 응답 전에 재조회가 이미 최신 값을 반영했으면 다시 읽어도 같은 데이터 참조라 편집 효과(editCols)가 다시 돌지 않는다
+        const conflict = cr.status === 409;
+        const cur = conflict ? undefined : qc.getQueryData<SystemColumns>(sysColumnsKey());
         drafts.failCols(cur ?? null);
+        // TP4FEG7-R01: 다시 읽기가 성공해 이 시점 뒤에 받은 값으로만 비교한다 — 실패 · 다시 읽지 않음(캐시 낡음)이면 초안 · 떠나기 확인을 그대로 둔다
+        if (conflict) {
+          const t0 = Date.now();
+          void qc.invalidateQueries({ queryKey: sysColumnsKey() }).then(() => {
+            const st = qc.getQueryState<SystemColumns>(sysColumnsKey());
+            if (!st || st.status !== 'success' || st.dataUpdatedAt < t0 || st.errorUpdatedAt >= st.dataUpdatedAt) return;
+            if (st.data && drafts.cols) drafts.editCols(st.data, drafts.cols);
+          });
+        }
         const x = sysFailure(cr, 'save');
         if (x.kind === 'session') return onSession(cr);
         if (x.kind === 'actor') return;
