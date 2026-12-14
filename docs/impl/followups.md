@@ -1559,3 +1559,10 @@
 | F-1558 | [TP5008-02] e2e/behaviors/system-p3cov-b.spec.ts:82 — 두 번째 BH-login-038이 트리 강조 뒤 저장 완료를 기다리지 않음(F-1516과 같은 문제) | 중간 | QA | P5 G6 |
 | F-1559 | [TP5008-03] scripts/test/states-gen.test.ts:358 — CRLF에서 중복 검사 정규식이 상태 표를 못 읽어 중복 키도 통과. 개행 정규화 + CRLF 사례 | 낮음 | QA | P6 |
 | F-1560 | [T-P5-008 보고] e2e/behaviors/model-g6b04 BH-model-251(632줄 근처) — 전체 실행에서 a-amt ‘· 후보’ 없음으로 간헐 실패(008 판 4번 중 3번, main 판 2번 통과). 리뷰어는 008 변경의 영향 경로 없음으로 판단 — 데이터 · 시간 의존 불안정 의심 | 중간 | QA | P5 G6 |
+| F-1561 | [TP5202-10] packages/domain/src/dbcat-match.ts:118 — 응답 타입의 name · label이 선택값으로 완화됐지만 계약에서는 필수 | 중간 | 계약 | T-P5-203 전 |
+| F-1562 | [TP5401-08] docs/ux/mockups/outputs.html:226 — BH-outputs-038 완료 토스트가 시작 때 고른 부록 대신 1.2초 뒤 화면 선택을 읽음. 클릭 시 부록 옵션을 형식과 함께 확정 | 중간 | UX | T-P5-302 전 |
+| F-1563 | [TP5401-09] docs/ux/mockups/model.html:1277 — 전략 저장 토스트가 [물리에 반영]으로 적용된다고 안내하지만 계약 §4는 미리보기 · 저장까지만. 토스트 · BH-model-546 정리 | 중간 | UX | T-P5-405 전 |
+| F-1564 | [TP5401-10] docs/ux/33-w2-mockup.md:53 — 기관 공통 시스템 컬럼 세트에 현재 시스템의 물리 타입을 저장하면 다른 DBMS 타입 기준이 없음. 표준 용어 · 도메인 ID + DBMS별 타입 해석 · 매핑 실패 처리를 계약에 | 중간 | 계약 | T-P5-402 |
+| F-1565 | [TP5401-11] docs/ux/33-w2-mockup.md:12 — 시스템 컬럼 · 공통 창의 BH-model-561 · 562 참조가 뒤바뀜 | 낮음 | UX | T-P5-402 |
+| F-1566 | [TP5106-14] e2e/behaviors/p5-106-import-excel.spec.ts:427 — 새 [BH-import-excel-064] 시험은 버튼 표시까지만 확인. 다운로드 동작 태그는 기존 다운로드 시험으로 | 중간 | QA | T-P5-010 |
+| F-1567 | [TP5106-15] e2e/behaviors/p5-106-model.spec.ts:319 — 비식별 전환 시험이 앞 시험(315)이 만든 관계에 기대 단독 실행 시 실패 | 중간 | QA | T-P5-010 |
