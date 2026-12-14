@@ -13,6 +13,7 @@ import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { apiLogin, pageAs } from '../fixtures/p3cov-data';
 import { testPassword } from '../fixtures/dict-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { makeUser } from '../fixtures/p4-307-data';
 import matrix from './perm-matrix.json';
 import surfaceMap from './surface-map.json';
 
@@ -237,5 +238,58 @@ test('허용 계정의 실제 동작 — town · town2가 각각 대기 중인 �
   } finally {
     await own.dispose();
     await t2.dispose();
+  }
+});
+
+/*
+ * F-1499(G6S6) — tadm의 admin.confirm 칸(기준표: 거부 · 이유 role). 위 기준표 칸 시험은 tadm 자신이 낸 요청으로 판정해 서버 이유가 self_request다.
+ * 두 번째 관리자를 시드 없이 API로 만든다: tadm이 Admin 계정 등록 → 높은 역할 확인 요청 → 기관 담당자(town)가 확인 → 임시 비밀번호를 바꾼다(p4-307-data makeUser).
+ * 그 관리자가 낸 높은 역할 부여 요청(신청자 ≠ tadm · 받는 사람 ≠ tadm)에서 tadm은 역할 때문에(no_perm) 확인 · 거절할 수 없어야 한다.
+ */
+test('[F-1499] admin.confirm — tadm은 다른 관리자가 낸 요청도 역할 때문에(no_perm) 확인할 수 없다: 상세 canConfirm false · 확인 · 거절 403 · 요청 그대로', async () => {
+  test.setTimeout(120_000);
+  const cell = (matrix.perms as Cell[]).find((c) => c.account === 'tadm' && c.perm === 'admin.confirm')!;
+  expect(cell, '기준표 tadm admin.confirm 칸').toMatchObject({ allow: false, reason: 'role' });
+  const S = Date.now().toString(36).slice(-5);
+  const adm2 = `tadm2${S}`;
+  const made = await makeUser(baseURL, adm, { id: adm2, name: `시험 Admin 둘 ${S}`, roles: ['admin'], systems: [] }, { confirmBy: 'town', setPassword: true });
+  expect(made.adminRequest, '관리자 역할 부여는 확인 요청을 거친다').toBeTruthy();
+  const second = await apiLogin(baseURL, adm2);
+  const me2 = (await (await second.get('/api/v1/auth/me')).json()) as { roles?: string[] };
+  expect(me2.roles, '확인 뒤 두 번째 관리자').toContain('admin');
+  try {
+    // 두 번째 관리자가 높은 역할 부여 요청을 낸다(받는 사람 = 새 계정 — tadm 아님)
+    const r = await second.post('/api/v1/users', {
+      headers: { 'idempotency-key': randomUUID() },
+      data: { id: `tgr${S}`, name: `역할 부여 대상 ${S}`, company: '시험 기관', org: '정보화팀', phone: '02-555-1499', mail: `tgr${S}@example.com`, kind: 'in', roles: ['admin'], systems: [] },
+    });
+    expect([200, 201], `두 번째 관리자의 사용자 등록 — ${await r.text()}`).toContain(r.status());
+    const req = ((await r.json()) as { adminRequest: { id: string } | null }).adminRequest;
+    expect(req, '높은 역할 부여 확인 요청').toBeTruthy();
+    const before = (await (await adm.get(`/api/v1/admin-requests/${req!.id}`)).json()) as { status: string; rev: number; requester?: unknown; canConfirm: boolean; deny: string | null };
+    expect(before.status).toBe('wait');
+    // tadm — 신청자도 받는 사람도 아니므로 이유는 역할(no_perm)
+    expect({ canConfirm: before.canConfirm, deny: before.deny }, 'tadm 상세 판정').toEqual({ canConfirm: false, deny: 'no_perm' });
+    for (const act of ['confirm', 'reject'] as const) {
+      const x = await adm.post(`/api/v1/admin-requests/${req!.id}/${act}`, { headers: { 'If-Match': String(before.rev), 'Idempotency-Key': randomUUID() }, data: act === 'reject' ? { why: 'F-1499 거절 시도' } : {} });
+      const b = (await x.json()) as { code?: string; message?: string };
+      expect([x.status(), b.code], `tadm ${act} — ${JSON.stringify(b)}`).toEqual([403, 'FORBIDDEN']);
+      expect(b.message ?? '', `${act} 거부 이유 글`).toMatch(/\S/);
+    }
+    const after = (await (await adm.get(`/api/v1/admin-requests/${req!.id}`)).json()) as { status: string; rev: number };
+    expect(after, '거부 뒤 요청 그대로').toMatchObject({ status: 'wait', rev: before.rev });
+    // 대조 — 기관 담당자(town)는 같은 요청을 확인할 수 있다(막힌 이유가 요청 쪽이 아님)
+    const own = await apiLogin(baseURL, 'town');
+    try {
+      const d = (await (await own.get(`/api/v1/admin-requests/${req!.id}`)).json()) as { canConfirm: boolean; deny: string | null };
+      expect(d, 'town 판정').toMatchObject({ canConfirm: true, deny: null });
+    } finally {
+      await own.dispose();
+    }
+    // 정리 — 신청자가 거둬들인다(뒤 시험 · 관문이 대기 요청에 기대지 않게)
+    const w = await second.post(`/api/v1/admin-requests/${req!.id}/withdraw`, { headers: { 'If-Match': String(after.rev), 'Idempotency-Key': randomUUID() }, data: {} });
+    expect(w.status(), `요청 회수 — ${await w.text()}`).toBe(200);
+  } finally {
+    await second.dispose();
   }
 });
