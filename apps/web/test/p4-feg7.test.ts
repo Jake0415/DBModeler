@@ -14,6 +14,7 @@ import { fakeIam } from './iamServer';
 import { fakeMy } from './myServer';
 import { fakeAuth } from './authServer';
 import { area, fakeCatalog, sentOf, sys } from './catalogServer';
+import { sysColumnsKey } from '../src/pages/settings/system/SysLife';
 
 /** IntersectionObserver 대역 — 시험이 감시 콜백을 직접 부른다(해제된 감시의 콜백도 부를 수 있게 따로 보관) */
 let ioFires: Array<() => void> = [];
@@ -166,20 +167,90 @@ describe('설정 › 시스템 컬럼 — 실제 409에서 마지막 입력 보�
     expect(f.cols).toMatchObject({ hideInLogical: true, rev: 3 });
   });
 
-  it('[F-1475][TP4105b-R303][BH-settings-050] 409 뒤 다시 읽은 서버 값이 마지막 입력과 같으면 그때 초안을 정리한다', async () => {
+  const blocked = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it('[F-1475][TP4105b-R303][TP4FEG7-01][BH-settings-050] 409 뒤 다시 읽기 응답 전에는 초안 · 떠나기 확인이 남고, 응답 값이 마지막 입력과 같으면 그때 초안을 정리한다', async () => {
     const f = fakeCatalog(meOf('tadm'), [ERP], [area({ id: 'a1', name: '인사관리' })]);
-    renderApp('/settings?sys=ERP#sys', f.responder);
+    let release: () => void = () => {};
+    let holdGet: Promise<void> | null = null;
+    let getN = 0;
+    renderApp('/settings?sys=ERP#sys', async (url, init) => {
+      const get = (init.method ?? 'GET') === 'GET' && new URL(url, 'http://x').pathname === '/api/v1/system-columns';
+      if (get) getN += 1;
+      if (get && holdGet) {
+        const h = holdGet;
+        holdGet = null;
+        await h;
+      }
+      return f.responder(url, init);
+    });
     await waitFor(() => expect(screen.getByRole('cell', { name: 'REG_DT' })).toBeTruthy());
     const hide = () => screen.getByLabelText('논리 모델에는 표시하지 않음') as HTMLInputElement;
     const msg = () => document.querySelector('#sb-msg')?.textContent ?? '';
+    const gets = () => getN; // 보낸 요청(응답을 붙잡은 것 포함)
     await waitFor(() => expect(hide().checked).toBe(true));
     // 다른 관리자가 같은 값(끔)으로 저장 — 이 화면의 캐시는 켬 · rev 1
     f.cols = { ...f.cols, hideInLogical: false, rev: f.cols.rev + 1 };
     fireEvent.click(hide());
     await waitFor(() => expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    const g0 = gets();
+    holdGet = new Promise<void>((r) => (release = r));
     fireEvent.click(document.querySelector('#sb-save')!);
     await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(1));
-    await waitFor(() => expect(msg()).not.toContain('저장하지 않은 변경'));
+    // 409 — 다시 읽기 요청은 나갔지만 응답 전: 마지막 입력(끔)과 떠나기 확인이 그대로 남는다(낡은 캐시와 비교해 지우지 않음)
+    await waitFor(() => expect(gets()).toBeGreaterThan(g0));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hide().checked).toBe(false);
+    expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템');
+    expect(blocked()).toBe(true);
+    // 응답 — 서버 값(끔)이 마지막 입력과 같아 초안을 정리하고 떠나기 확인도 풀린다(저장 바 문구만이 아니라 차단까지)
+    await act(async () => release());
+    await waitFor(() => expect(blocked()).toBe(false));
+    expect(msg()).not.toContain('저장하지 않은 변경');
+    expect(hide().checked).toBe(false);
+  });
+
+  it('[F-1475][TP4FEG7-03][BH-settings-050] 저장 응답 전에 다시 읽기가 이미 최신 값을 반영 → 409 뒤 다시 읽어도 같은 데이터 참조 — 응답 값과 마지막 입력을 직접 비교해 정리한다', async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP], [area({ id: 'a1', name: '인사관리' })]);
+    let release: () => void = () => {};
+    let hold: Promise<void> | null = null;
+    const { queryClient } = renderApp('/settings?sys=ERP#sys', async (url, init) => {
+      const r = await f.responder(url, init);
+      if (hold && (init.method ?? 'GET') === 'PUT' && new URL(url, 'http://x').pathname === '/api/v1/system-columns') {
+        const h = hold;
+        hold = null;
+        await h;
+      }
+      return r;
+    });
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'REG_DT' })).toBeTruthy());
+    const hide = () => screen.getByLabelText('논리 모델에는 표시하지 않음') as HTMLInputElement;
+    const msg = () => document.querySelector('#sb-msg')?.textContent ?? '';
+    const gets = () => sentOf(f, 'GET', '/api/v1/system-columns').length;
+    await waitFor(() => expect(hide().checked).toBe(true));
+    f.cols = { ...f.cols, hideInLogical: false, rev: f.cols.rev + 1 };
+    fireEvent.click(hide()); // 켬 → 끔
+    await waitFor(() => expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    hold = new Promise<void>((r) => (release = r));
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(1));
+    // 저장 응답 전에 다시 읽기 — 캐시가 최신(끔 · rev 2)이 되지만 요청 중이라 초안은 남는다
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: sysColumnsKey() });
+      await new Promise((r) => setTimeout(r, 20)); // 화면이 최신 값으로 다시 그려진 뒤(편집 효과가 요청 중에 한 번 돈 뒤) 저장 응답
+    });
+    expect(queryClient.getQueryData<{ rev: number }>(sysColumnsKey())?.rev).toBe(2);
+    expect(blocked()).toBe(true);
+    const g0 = gets();
+    await act(async () => release());
+    // 409 → 다시 읽기(같은 값이라 같은 데이터 참조) — 응답 값(끔)과 마지막 입력(끔)이 같아 초안 · 떠나기 확인이 풀린다
+    await waitFor(() => expect(gets()).toBeGreaterThan(g0));
+    await waitFor(() => expect(blocked()).toBe(false));
+    expect(msg()).not.toContain('저장하지 않은 변경');
     expect(hide().checked).toBe(false);
   });
 });
@@ -233,5 +304,44 @@ describe('감사 로그 — 같은 커서는 한 번만(F-1483)', () => {
     await screen.findByText('세번째');
     expect(audit.filter((q) => q.get('cursor') === 'c3')).toHaveLength(1);
     expect(audit.filter((q) => q.get('cursor') === 'c2')).toHaveLength(1);
+  });
+
+  it('[F-1483][TP4FEG7-02][L-7] 필터를 바꾸면 한 번도 실행하지 않은 이전 감시는 해제로 무효 — 늦게 와도 요청하지 않고, 새 감시만 다음 쪽을 한 번 받는다', async () => {
+    const auth = fakeAuth(meOf('tda'));
+    const audit: URLSearchParams[] = [];
+    let firsts = 0;
+    const responder: Responder = async (url, init) => {
+      if (!url.includes('/api/v1/audit/events')) return auth.responder(url, init);
+      const q = new URL(url, 'http://x').searchParams;
+      audit.push(q);
+      const c = q.get('cursor');
+      if (c === 'n2') return { status: 200, body: page([auditItem({ id: 'nb', act: '새둘째' })]) };
+      if (c) return { status: 200, body: page([auditItem({ id: 'x', act: '옛다음' })]) };
+      firsts += 1;
+      return firsts === 1 ? { status: 200, body: page([auditItem({ id: 'a', act: '첫번째' })], 'c2') } : { status: 200, body: page([auditItem({ id: 'na', act: '새첫째' })], 'n2') };
+    };
+    renderApp('/audit', responder);
+    await screen.findByText('첫번째');
+    const old = ioFires.at(-1)!; // 이 감시의 콜백은 한 번도 부르지 않는다
+    const n0 = ioFires.length;
+    fireEvent.change(document.querySelector('#aper')!, { target: { value: '365' } });
+    await screen.findByText('새첫째');
+    await waitFor(() => expect(ioFires.length).toBeGreaterThan(n0));
+    const cursors = () => audit.map((q) => q.get('cursor')).filter(Boolean);
+    expect(cursors()).toEqual([]);
+    // 해제된 이전 감시의 늦은 콜백 — 다음 쪽(옛 c2든 새 n2든)을 요청하지 않는다
+    act(() => old());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cursors()).toEqual([]);
+    expect(screen.queryByText('새둘째')).toBeNull();
+    // 새 감시만 다음 쪽(n2)을 한 번 받는다
+    const fresh = ioFires.at(-1)!;
+    expect(fresh).not.toBe(old);
+    act(() => {
+      fresh();
+      fresh();
+    });
+    await screen.findByText('새둘째');
+    expect(cursors()).toEqual(['n2']);
   });
 });

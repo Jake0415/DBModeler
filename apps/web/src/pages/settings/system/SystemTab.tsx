@@ -231,11 +231,16 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       if (!cr.ok) {
         // 실패 — 입력은 초안 그대로. 요청 중 되돌린 입력이 지금 서버 값과 같으면 그때 정리(TP4105b-R202)
         // F-1475(TP4105b-R303): 409(낡은 rev 등)면 캐시가 낡은 것 — 캐시와 비교해 지우지 않고 최신 서버 값을 다시 읽는다.
-        // 다시 읽은 값이 오면 편집 효과(editCols)가 마지막 입력과 비교해 같을 때만 정리한다
+        // 다시 읽은 값이 오면 그 값과 그때의 마지막 입력을 직접 비교해 같을 때만 정리한다(TP4FEG7-03) —
+        // 응답 전에 재조회가 이미 최신 값을 반영했으면 다시 읽어도 같은 데이터 참조라 편집 효과(editCols)가 다시 돌지 않는다
         const conflict = cr.status === 409;
         const cur = conflict ? undefined : qc.getQueryData<SystemColumns>(sysColumnsKey());
         drafts.failCols(cur ?? null);
-        if (conflict) void qc.invalidateQueries({ queryKey: sysColumnsKey() });
+        if (conflict)
+          void qc.invalidateQueries({ queryKey: sysColumnsKey() }).then(() => {
+            const fresh = qc.getQueryData<SystemColumns>(sysColumnsKey());
+            if (fresh && drafts.cols) drafts.editCols(fresh, drafts.cols);
+          });
         const x = sysFailure(cr, 'save');
         if (x.kind === 'session') return onSession(cr);
         if (x.kind === 'actor') return;
