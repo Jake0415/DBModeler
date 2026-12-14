@@ -186,10 +186,12 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     const t2 = await api(baseURL!, 'town2');
     expect((await queueIds(t2)).filter((id) => [S.a, S.b].includes(id)), '위임 전 town2 대기함').toEqual([]);
     expect(await queueIds(await api(baseURL!, 'town')), '원 담당자 town 대기함').toEqual(expect.arrayContaining([S.a, S.b, S.c, S.d, S.e]));
-    const pre = await docOf(await api(baseURL!, 'town'), S.a);
+    const own = await api(baseURL!, 'town');
+    const pre = await snap(own, S.a);
+    expect(pre.step).toBe('final');
     const r = await approveRaw(t2, S.a, 'town2', pre.rev);
     expect([403, 404], `위임 전 직접 승인 거절 — ${r.status()}`).toContain(r.status());
-    expect((await docOf(await api(baseURL!, 'town'), S.a)).step).toBe('final');
+    expect(await snap(own, S.a), '처리 안 됨 — 단계 · 개정 번호 · 이력').toEqual(pre);
   });
 
   test('[S-10][R-08] ② 마이페이지 › 결재 위임 — town이 town2에게 오늘 ~ +2일 위임(바로 적용 · 감사 · 대리인 알림)', async ({ browser, baseURL }) => {
@@ -257,9 +259,9 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     expect(mine, '대리 반려 이력 한 줄').toHaveLength(1);
     // 끝에 ‘반려 (대리 — 원 담당자)’. 문구 전체(목업 940줄 — 단계 이름 없음, F-1439)는 ⑨에서 본다
     expect(mine[0]![1].endsWith(`반려 (대리 — ${ORIG})`), mine[0]![1]).toBe(true);
-    // 감사 행 — 행위 · 문서 · 대리인 · 원 담당자(for)(TP4207-03)
+    // 감사 행 — 행위 · 문서 · 대리인 · 원 담당자(for)(TP4207-03). 반려 행위 이름은 단계 접두 없이 ‘반려’(목업 approvals.html 940줄 · F-1439 — main c3db5707 T-P4-APL)
     const ev = (await audit(baseURL!)).filter((e) => e.target.endsWith(`(${S.b})`) && e.actor.id === 'town2');
-    expect(ev.map((e) => ({ act: e.act, actor: e.actor.id, for: e.for })), `대리 반려 감사 행(${S.b})`).toEqual([{ act: '최종 반려', actor: 'town2', for: 'town' }]);
+    expect(ev.map((e) => ({ act: e.act, actor: e.actor.id, for: e.for })), `대리 반려 감사 행(${S.b})`).toEqual([{ act: '반려', actor: 'town2', for: 'town' }]);
   });
 
   test('[S-10][R-08] ⑤ 거부: 위임 기간 지남 — 화면을 연 뒤 위임 기간이 과거(오늘-3 ~ 오늘-1)로 바뀌면 대리 승인은 403 not_delegated · 문서 그대로 · 대기함에서 빠짐', async ({ browser, baseURL }) => {
@@ -363,6 +365,8 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     const body = (await r.json()) as ErrBody;
     // 위임은 아직 열려 있고 원 담당자는 이 문서를 볼 수 있다 → 존재 숨김이 아니라 403 + 대리 거절 이유(서버 approvals.service ③ · rules proxyDeny)
     expect([r.status(), body.code, body.detail?.reason], `담당 변경 거절 — ${JSON.stringify(body)}`).toEqual([403, 'FORBIDDEN', 'agent_role']);
+    // 거부 직후(역할 회수 전) 비교 — 단계 · 개정 번호 · 이력 길이 · 마지막 이력 행 그대로(TP4207-R01)
+    expect(await snap(own, S.d), '담당 변경 거절 직후 처리 안 됨 — 단계 · 개정 번호 · 이력').toEqual(pre);
     const p = await as(browser, baseURL!, 'town2');
     await openAppr(p);
     await expect(p.locator(`#rows tr[data-id="${S.d}"]`)).toHaveCount(0);
