@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import { expect, request, test, type APIRequestContext } from '@playwright/test';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx } from '../fixtures/model-def-data';
-import { apiLogin, importModel, makeSystem, pageAs, requestDict } from '../fixtures/p3cov-data';
+import { apiLogin, importModel, makeSystem, pageAs, requestDict, search } from '../fixtures/p3cov-data';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -14,6 +14,7 @@ import pg from 'pg';
 import { startFixedCollab } from '../fixtures/area-admin-data';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { testPassword } from '../fixtures/dict-data';
+import { mockIdpSsoEnv } from '../fixtures/mock-idp';
 import { databaseUrl, dbName, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 /** 관리 변경 요청 한 행의 시각만 앞당긴다(s11 ⑦ 선례 — 앱 계정은 이 표를 못 고쳐 소유자 계정으로, 같은 worktree DB인지 확인한 뒤 한 행만) */
@@ -733,11 +734,89 @@ test('[R-26] 엑셀 ERD 가져오기 버리기 · 취소 — 그 시점 권한(�
   });
   expect((await okGet('tadm', `/model-imports/${batch.id}`)).batch, '막힌 뒤 적용 그대로(상태 · 개정)').toMatchObject({ status: 'applied', rev: cur0.rev });
   // 대조 — 담당을 되돌린 본인은 같은 seq로 실제 취소할 수 있다(막힌 이유가 묶음 · seq 쪽이 아님)
-  // 잠금(결재 중 버전) 재확인은 확정 신청이 모델 검증(표준 용어 · 정의)에 막혀 이 시험에서 만들지 못함 — 보고 ‘미실행’
+  // 잠금(결재 중 버전) 재확인은 아래 ‘[R-26] … 결재 중 잠금’ 시험(F-1497)
   const done = await realUndo('tmod');
   expect(done.status, `본인 가져오기 취소 — ${done.raw.slice(0, 200)}`).toBe(200);
   expect((await okGet('tadm', `/model-imports/${batch.id}`)).batch.status, '본인 취소 뒤 상태 바뀜').not.toBe('applied');
 });
+
+test('[R-26] 엑셀 ERD 가져오기 취소 — 미리보기 뒤 그 버전이 확정 신청(결재 중)되면 실제 취소를 그 시점 잠금으로 다시 보고 409 LOCK_HELD · 적용 그대로(F-1497)', async () => {
+  test.setTimeout(300_000);
+  worker ??= await startImportWorker();
+  // 확정 신청이 모델 검증(표준 용어 · 도메인 · 정의 · PK)에 막히지 않게 — 이 시험 전용 단어 둘 · 용어 하나(공통 도메인 ‘명V20’)를 반영하고,
+  // 컬럼 타입을 도메인에 맞추고 엔터티 · 속성 설명 · PK를 채운 정의서로 새 영역을 가져온다(dictionary-p3cov BH-dictionary-216과 같은 꼴)
+  const DZ = '명V20';
+  expect((await search(baseURL, DZ, '&kind=domain&src=common')).some((x) => x.name === DZ), `준비: 공통 도메인 ${DZ}`).toBe(true);
+  const w1 = { name: `잠금가${RUN}`, abbr: `LA${RUN}` }; // 단어 약어 6자 이하(검수 기준 v3 word.abbr.max)
+  const w2 = { name: `잠금나${RUN}`, abbr: `LB${RUN}` };
+  const TZ = { name: `${w1.name}${w2.name}`, abbr: `${w1.abbr}_${w2.abbr}` };
+  await requestDict(baseURL, `R-26 잠금 단어 ${RUN}`, [w1, w2].map((w, i) => ({ key: `w${i}`, kind: 'word' as const, op: 'add' as const, name: w.name, abbr: w.abbr })));
+  await requestDict(baseURL, `R-26 잠금 용어 ${RUN}`, [{ key: 't', kind: 'term', op: 'add', name: TZ.name, abbr: TZ.abbr, dom: DZ, parts: [w1.name, w2.name] }]);
+  expect((await search(baseURL, TZ.name, '&kind=term&src=org')).some((x) => x.name === TZ.name), `준비: 용어 ${TZ.name} 반영`).toBe(true);
+  const areaId = await importModel(baseURL, 'ERP', `R26 잠금 ${RUN}`, [{
+    table_name: `LCK_R26_${RUN}`, table_logical_name: `잠금취소${RUN}`, column_name: TZ.abbr, column_logical_name: TZ.name,
+    data_type: 'VARCHAR2', length: '20', pk_yn: 'Y', required: 'Y', table_description: 'R-26 잠금 시험 엔터티', description: 'R-26 잠금 시험 속성',
+  }]);
+  const batch = ((await okGet('tmod', `/areas/${areaId}/model-imports`)).items as Array<{ id: string; status: string }>)[0]!;
+  expect(batch.status).toBe('applied');
+  // 확정 신청 전 미리보기 — 작업본이면 허용(잠금 없음)
+  const cur0 = (await okGet('tadm', `/model-imports/${batch.id}`)).batch as { rev: number };
+  const dry = await call('tmod', 'POST', `/model-imports/${batch.id}/undo`, { dryRun: true }, { 'If-Match': String(cur0.rev) });
+  expect(dry.status, `작업본 미리보기 — ${dry.raw.slice(0, 200)}`).toBe(200);
+  // 표준 맞추기 → 확정 신청 — 버전이 결재 중(review)으로 잠긴다
+  await alignArea(areaId);
+  await submitWork(areaId, 'R-26 잠금 — 결재 중 버전');
+  const vers = (await okGet('tmod', `/areas/${areaId}/versions`)).items as Array<{ ver: number; state: string }>;
+  expect(vers.find((v) => v.ver === 1)?.state, '준비: v1 결재 중').toBe('review');
+  // 미리보기를 받은 본인 · 관리자가 같은 seq로 실제 취소 → 취소 시점 잠금 재검사로 막힘(권한은 있음)
+  const realUndo = (who: string) => call(who, 'POST', `/model-imports/${batch.id}/undo`, { dryRun: false, seq: dry.body.seq }, { 'If-Match': String(cur0.rev) });
+  const locked = await realUndo('tmod');
+  expect(locked.status, `결재 중 실제 취소 — ${locked.raw.slice(0, 200)}`).toBe(409);
+  expect(locked.code, '결재 중 실제 취소 코드').toBe('LOCK_HELD');
+  expect(locked.body?.detail?.reason, '잠금 이유').toBe('review');
+  // 미리보기도 지금 잠금을 본다
+  const dry2 = await call('tmod', 'POST', `/model-imports/${batch.id}/undo`, { dryRun: true }, { 'If-Match': String(cur0.rev) });
+  expect([dry2.status, dry2.code], `결재 중 미리보기 — ${dry2.raw.slice(0, 200)}`).toEqual([409, 'LOCK_HELD']);
+  // 권한 없는 계정은 잠금보다 권한이 먼저(403) — 잠금 상태를 새지 않는다
+  denied(await realUndo('tview'), '조회만 결재 중 실제 취소', 403, 'FORBIDDEN');
+  expect((await okGet('tadm', `/model-imports/${batch.id}`)).batch, '막힌 뒤 적용 그대로(상태 · 개정)').toMatchObject({ status: 'applied', rev: cur0.rev });
+  const after = (await okGet('tmod', `/areas/${areaId}/versions`)).items as Array<{ ver: number; state: string }>;
+  expect(after.find((v) => v.ver === 1)?.state, '버전 그대로 결재 중').toBe('review');
+});
+
+/** 표준 맞추기(API) — 작업 버전의 ‘사전에 있음’(okapply) 속성에 그 용어를 적용(dictionary-p3cov alignArea와 같은 꼴) */
+async function alignArea(area: string): Promise<void> {
+  const vs = (await okGet('tmod', `/areas/${area}/versions`)).items as Array<{ ver: number; state: string }>;
+  const v = vs.find((x) => x.state === 'edit');
+  if (!v) throw new Error(`작업 버전 없음: ${area}`);
+  const path = `/areas/${area}/versions/${v.ver}/std-align`;
+  type Row = { itemId: string; kind: string; st: string; termId: string | null; proposal?: { termId?: string } | null };
+  let all: Row[] = [];
+  let rows: Row[] = [];
+  for (let i = 0; i < 60 && !rows.length; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1_000));
+    all = (await okGet('tmod', `${path}?limit=200`)).items as Row[];
+    rows = all.filter((r) => r.kind === 'attr' && r.st === 'okapply');
+  }
+  if (!rows.length) throw new Error(`표준 맞추기: 60초 뒤에도 ‘사전에 있음’ 속성 없음(${area}) — ${JSON.stringify(all).slice(0, 600)}`);
+  const picks = rows.map((r) => ({ itemId: r.itemId, kind: r.kind, action: 'apply_term', termId: r.termId ?? r.proposal?.termId }));
+  const pv = await okCall('tmod', 'POST', `${path}/preview`, { picks }) as { basis: unknown; changes: Array<{ itemId: string; was: unknown }> };
+  const was = new Map(pv.changes.map((c) => [c.itemId, c.was]));
+  await okCall('tmod', 'POST', `${path}/apply`, { basis: pv.basis, picks: picks.map((p) => ({ ...p, was: was.get(p.itemId) })) });
+}
+
+/** 작업 버전 확정 신청 — 409 frozenSeq면 그 순번으로 한 번 더(dictionary-p3cov submitArea와 같은 꼴) */
+async function submitWork(area: string, why: string): Promise<void> {
+  const post = async (s: number) => {
+    const vs = (await okGet('tmod', `/areas/${area}/versions`)).items as Array<{ ver: number; rev: number; state: string }>;
+    const v = vs.find((x) => x.state === 'edit');
+    if (!v) throw new Error(`작업 버전 없음: ${area}`);
+    return call('tmod', 'POST', `/areas/${area}/versions/${v.ver}/submit`, { expectedRev: v.rev, expectedSeq: s, title: why, why });
+  };
+  let r = await post(0);
+  if (r.status === 409 && typeof r.body?.detail?.frozenSeq === 'number') r = await post(r.body.detail.frozenSeq);
+  expect(r.status, `확정 신청 ${why} — ${r.raw.slice(0, 300)}`).toBeLessThan(300);
+}
 
 /** tmodin(모델러 — 편집 권한 있음)의 담당을 잠시 RQMS로 — 통합ERP 묶음에는 범위 밖. 끝나면 ERP로 되돌린다 */
 async function otherSystemModeler(fn: () => Promise<void>): Promise<void> {
@@ -816,7 +895,7 @@ test('마이페이지(T-P4-203b) — 남의 세션 끝내기 · 남의 연락처
 /* ───────────── 비상 로그인 ───────────── */
 
 test('비상 로그인(T-P4-302) — 로컬 모드에서는 Admin도 꺼짐(409) · 세션 안 생김 · 틀린 비밀번호 · 중지 · 기한 지남 401 · 인증 방식(비상 허용 망) 저장은 users만', async () => {
-  // SSO만 모드의 Admin 아닌 계정 403 · 허용 망 밖 403 · 성공 감사는 모의 IdP 인증서(infra/data/mock-idp)가 이 worktree에 없어 미실행 — 보고 참고
+  // SSO만 모드의 Admin 아닌 계정 403 · 허용 망 밖 403 · 성공 감사는 아래 시험(F-1498)
   const anon = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
   const bg = (id: string, password = testPassword()) => anon.post('/api/v1/auth/break-glass', { data: { id, password, why: `권한 감사 ${id}` } });
   try {
@@ -842,6 +921,56 @@ test('비상 로그인(T-P4-302) — 로컬 모드에서는 Admin도 꺼짐(409)
     denied(await call(id, 'PUT', '/auth/policy', { mode: 'local', sso: null, breakGlassNets: ['0.0.0.0/0'] }, { 'If-Match': String(pol.rev) }), `${id} 비상 허용 망 저장`, 403, 'FORBIDDEN');
   }
   expect((await okGet('tadm', '/auth/policy')).rev, '거부 뒤 그대로').toBe(pol.rev);
+});
+
+test('비상 로그인 SSO만 모드(F-1498 · D-155) — Admin 아닌 계정(DA 포함) 403 AUTH_SSO_ONLY · 허용 망 밖 Admin 403 · 거절 감사(이유) · 실제 접속 주소가 든 허용 망에서 Admin 성공 감사 · 끝나면 ID만으로 되돌림', async () => {
+  // 시험 API에 모의 IdP SAML 값(scripts/playwright-reporters.mjs mockIdpServerEnv — 비밀 폴더 · 인증서 · 발급자 · SP)이 있어 IdP 주소만으로 SSO만을 저장할 수 있다
+  const sso = mockIdpSsoEnv('saml');
+  const setPolicy = async (mode: 'local' | 'sso', breakGlassNets: string[]) => {
+    const p = await okGet('tadm', '/auth/policy');
+    return okCall('tadm', 'PUT', '/auth/policy', { mode, sso: mode === 'local' ? null : { protocol: 'saml', entryUrl: sso.entryUrl }, breakGlassNets }, { 'If-Match': String(p.rev) });
+  };
+  const anon = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
+  const bg = (id: string, why: string) => anon.post('/api/v1/auth/break-glass', { data: { id, password: testPassword(), why } });
+  const audits = async (): Promise<Array<{ act: string; ip: string | null }>> => ((await okGet('tadm', '/audit/events?limit=100')) as { items: Array<{ act: string; ip: string | null }> }).items;
+  try {
+    // 허용 망 밖(시험은 이 기기 주소 — 10.255.255.0/24 밖)
+    await setPolicy('sso', ['10.255.255.0/24']);
+    for (const id of ['tmod', 'tda', 'town', 'taud', 'tview']) {
+      const why = `권한 감사 ${id} ${RUN}`;
+      const r = await bg(id, why);
+      expect.soft(r.status(), `${id} SSO만 비상 로그인`).toBe(403);
+      expect.soft(((await r.json()) as { code: string }).code, `${id} 코드`).toBe('AUTH_SSO_ONLY');
+      const hit = (await audits()).find((a) => a.act === '비상 로그인 거절' && JSON.stringify(a).includes(why));
+      expect.soft(JSON.stringify(hit ?? null), `${id} 거절 감사(Admin 아님)`).toContain('not_admin');
+    }
+    const outWhy = `권한 감사 망 밖 ${RUN}`;
+    const out = await bg('tadm', outWhy);
+    expect(out.status(), 'Admin이라도 허용 망 밖이면 403').toBe(403);
+    expect(((await out.json()) as { code: string }).code).toBe('AUTH_SSO_ONLY');
+    const outHit = (await audits()).find((a) => a.act === '비상 로그인 거절' && JSON.stringify(a).includes(outWhy));
+    expect(JSON.stringify(outHit ?? null), '거절 감사(망 밖)').toContain('network');
+    expect((await anon.get('/api/v1/auth/me')).status(), '거절 뒤 세션 없음').toBe(401);
+
+    // 허용 망 제한은 켠 채 — 거절 감사에 남은 실제 접속 주소(IPv4)를 넣은 허용 망에서 지정 Admin 성공 · 감사 ‘관리자 비상 로그인’(사유)(시험 계획 §1 T9 · ux/14 103줄)
+    const reqIp = (outHit?.ip ?? '').replace(/^::ffff:/i, '');
+    expect(reqIp, '거절 감사의 접속 주소(IPv4)').toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+    const nets = ['10.255.255.0/24', `${reqIp}/32`];
+    await setPolicy('sso', nets);
+    expect((await okGet('tadm', '/auth/policy')).breakGlassNets, '허용 망 저장').toEqual(nets);
+    const okWhy = `권한 감사 성공 ${RUN}`;
+    const ok = await bg('tadm', okWhy);
+    expect(ok.status(), 'Admin 비상 로그인').toBe(200);
+    const okHit = (await audits()).find((a) => a.act === '관리자 비상 로그인' && JSON.stringify(a).includes(okWhy));
+    expect(okHit, '성공 감사 ‘관리자 비상 로그인’').toBeTruthy();
+    const me = await anon.get('/api/v1/auth/me');
+    expect(me.status()).toBe(200);
+    expect(((await me.json()) as { id: string }).id).toBe('tadm');
+  } finally {
+    await anon.dispose();
+    await setPolicy('local', []);
+  }
+  expect((await okGet('tadm', '/auth/policy')).mode, '되돌림').toBe('local');
 });
 
 /* ───────────── 볼 수 없는 번호 · 이름이 새는 곳 ───────────── */

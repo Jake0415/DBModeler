@@ -552,11 +552,21 @@ test('[BH-login-038] 시작 화면 = 최근 업무 영역 — 최근 영역이 �
   const area = await mkArea(adm, 'ERP', { name: `최근${S}`, owner: 'tmod' });
   const fresh = await as(browser, baseURL!, 'tmod', '/mypage#env');
   await setStart(fresh, '최근 업무 영역');
+  // G6S6 — 로그인이 보낸 주소(첫 이동)를 본다: 영역 없는 /model은 모델 화면이 곧 기본 영역(?area=)으로 바꾸므로 지금 주소만 보면 경합이다
+  const navs: string[] = [];
+  fresh.on('framenavigated', (f) => {
+    if (f === fresh.mainFrame()) navs.push(f.url());
+  });
   await relogin(fresh, 'tmod');
-  await expect(fresh).toHaveURL((u) => u.pathname === '/model' && !u.searchParams.has('area'));
+  await expect.poll(() => navs.map((u) => new URL(u)).find((u) => u.pathname !== '/login')?.toString() ?? '').toMatch(/\/model$/);
+  await expect(fresh).toHaveURL((u) => u.pathname === '/model');
   await fresh.goto(`/model?area=${area}`);
-  await expect(fresh.getByRole('navigation', { name: '모델 트리' })).toBeVisible();
+  const tree = fresh.getByRole('navigation', { name: '모델 트리' });
+  // 마지막에 연 영역으로 기억될 때까지(트리가 그 영역을 ‘지금 영역’으로 그림) 기다린 뒤 다시 로그인한다
+  await expect(tree.locator('[role="treeitem"][aria-current="true"]')).toContainText(`최근${S}`);
+  navs.length = 0;
   await relogin(fresh, 'tmod');
+  await expect.poll(() => navs.map((u) => new URL(u)).find((u) => u.pathname !== '/login')?.search ?? '').toBe(`?area=${area}`);
   await expect(fresh).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === area);
   await setStart(fresh, '홈');
 });

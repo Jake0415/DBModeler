@@ -169,6 +169,13 @@ const readProgress =(page: Page) => page.evaluate(() => [...((window as unknown 
 let batchId = '';
 /** 첫 시험이 잰 화면 진행 막대(aria-valuenow) 표본 */
 const uiProgress: number[] = [];
+/** 첫 시험의 검증 · 분류 시간(ms) — 진행률 표본 수 기대의 근거(F-1279) */
+let verifyMs = 0;
+/**
+ * 진행률 중간 표본 최소 수(F-1279) — 작업기는 rows_done을 1초 · 5% 간격으로만 쓴다(apps/worker dict-batch.ts progressEvery { ms: 1000, pct: 5 }).
+ * 검증이 3초 이상 걸렸으면 중간 쓰기가 둘 이상 있어야 하고, 그보다 빠르면(관문 실행 0 → 14000 → 끝) 설계상 하나만 있을 수 있다 — 하나는 언제나 있어야 한다.
+ */
+const midNeed = (ms: number) => (ms >= 3000 ? 2 : 1);
 
 async function sql<T extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values: unknown[] = []): Promise<T[]> {
   const c = new pg.Client({ connectionString: databaseUrl() });
@@ -231,6 +238,7 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
     b = await getBatch(c, up.id);
   }
   const ms = Date.now() - t0;
+  verifyMs = ms;
   const ui = await readProgress(page);
   note('화면 진행률', `진행 막대 aria-valuenow 표본(관찰 — 바뀔 때마다) ${ui.join(' → ')}`);
   await c.dispose();
@@ -242,7 +250,7 @@ test('[T11] 3만 행 올리기 → 검증 · 분류 완료, 진행률이 실제�
   expect(b.counts).toMatchObject({ new: ROWS - bigErrors(ROWS), err: bigErrors(ROWS) });
   // 진행률 — 0과 전체 사이 값이 둘 이상, 줄지 않는다
   const mid = samples.filter((n) => n > 0 && n < ROWS);
-  expect(mid.length, `중간 진행률 표본 ${samples.join(' → ')}`).toBeGreaterThanOrEqual(2);
+  expect(mid.length, `중간 진행률 표본 ${samples.join(' → ')} · 검증 ${secs(ms)}`).toBeGreaterThanOrEqual(midNeed(ms));
   expect([...samples].sort((x, y) => x - y), '줄지 않음').toEqual(samples);
   // 화면 진행 막대 판정은 맨 끝 시험이 한다(뒤 시험이 이 묶음을 쓰므로 여기서 멈추지 않게)
   uiProgress.push(...ui);
@@ -459,6 +467,6 @@ test('[T11] 3만 행 검증 중 화면 진행 막대가 오른다(첫 시험 표
   expect(uiProgress.length, '첫 시험이 화면 진행 막대를 쟀다').toBeGreaterThan(0);
   // TP4003-03: 서로 다른 중간값 둘 이상(같은 값을 두 번 본 것은 세지 않는다)
   const mid = [...new Set(uiProgress.filter((n) => n > 0 && n < 100))];
-  expect(mid.length, `화면 진행 막대 표본 ${uiProgress.join(' → ')} — 0과 100 사이 서로 다른 값이 둘 이상`).toBeGreaterThanOrEqual(2);
+  expect(mid.length, `화면 진행 막대 표본 ${uiProgress.join(' → ')} — 0과 100 사이 서로 다른 값(검증 ${secs(verifyMs)} → ${midNeed(verifyMs)}개 이상)`).toBeGreaterThanOrEqual(midNeed(verifyMs));
   expect([...uiProgress].sort((x, y) => x - y), '줄지 않음').toEqual(uiProgress);
 });

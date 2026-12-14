@@ -327,13 +327,15 @@ let parsedCache = { src: null, file: null, calls: null, binds: null };
 function parsedCalls(src, file) {
   if (parsedCache.src === src && parsedCache.file === file) return parsedCache;
   const kind = /\.tsx$/.test(file ?? '') ? ts.ScriptKind.TSX : /\.m?js$/.test(file ?? '') ? ts.ScriptKind.JS : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(file || 'x.ts', src, ts.ScriptTarget.Latest, false, kind);
+  // setParentNodes — getCombinedNodeFlags 가 선언 목록(const · let · var)까지 올라가 본다(F-1296)
+  const sf = ts.createSourceFile(file || 'x.ts', src, ts.ScriptTarget.Latest, true, kind);
   const calls = new Map(); // 호출을 여는 '(' 오프셋 → CallExpression (인자 목록 pos 는 '(' 바로 뒤)
   const binds = new Map(); // 이름 → 초기값 노드들(값을 모르면 null)
   const bind = (name, init) => { if (!binds.has(name)) binds.set(name, []); binds.get(name).push(init); };
   const visit = (n) => {
     if (ts.isCallExpression(n)) calls.set(n.arguments.pos - 1, n);
-    else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) bind(n.name.text, n.initializer ?? null);
+    // 초기값을 믿는 것은 재할당할 수 없는 const 만(F-1296 · TP4009-05) — let · var 는 뒤에서 함수로 바뀔 수 있어 값을 모름(null → 선언으로 남김)
+    else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) bind(n.name.text, ts.getCombinedNodeFlags(n) & ts.NodeFlags.Const ? n.initializer ?? null : null);
     else if ((ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) && n.name) bind(n.name.text, n);
     else if ((ts.isParameter(n) || ts.isBindingElement(n)) && ts.isIdentifier(n.name)) bind(n.name.text, null);
     else if ((ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n)) && n.name) bind(n.name.text, null);

@@ -28,6 +28,24 @@ export class SysDrafts {
   private readonly finSubs = new Set<(code: string, fin: boolean) => void>();
   private colsLast: ColVal | null = null;
   private colsInFlight = false;
+  /**
+   * 409 뒤 서버 값을 아직 확인하지 못함(F-1492 · F-1493 · F-1494, D-154) — 캐시가 낡았을 수 있어 캐시와 같아도 초안을 지우지 않는다.
+   * 실제 다시 읽기 성공(verifyCols) · 저장 성공(settleCols) · 되돌리기 · 버리기에서만 푼다
+   */
+  private colsStale = false;
+  /** 409 뒤 서버 값 확인을 기다리는 조회 감시(TP4G6S1-01 · 02) — 확인 · 되돌리기 · 버리기 · 저장 성공에서 끝낸다 */
+  private colsWatch: (() => void) | null = null;
+  /** 409 뒤 서버 값 확인 감시를 건다 — 이전 감시는 끝낸다. 이미 확인됐으면 바로 끝낸다 */
+  watchCols(stop: () => void): void {
+    this.stopColsWatch();
+    if (!this.colsStale) return stop();
+    this.colsWatch = stop;
+  }
+  private stopColsWatch(): void {
+    const w = this.colsWatch;
+    this.colsWatch = null;
+    w?.();
+  }
 
   /** 남은 초안 수 — 떠나기 확인(차단기 · beforeunload)은 이것 하나로 */
   get size(): number {
@@ -46,7 +64,8 @@ export class SysDrafts {
    * 요청 중이면 같아져도 마지막 입력으로 남긴다 — 응답이 오면 settleCols가 응답 값과 비교해 정리한다(TP4105b-R202)
    */
   editCols(base: ColVal, last: ColVal): void {
-    if (!this.colsInFlight && sameCols(base, last)) {
+    // 서버 값을 확인하지 못한 동안(colsStale)은 base가 낡은 캐시일 수 있어 같아도 지우지 않는다 — 폼 재진입 포함(F-1492)
+    if (!this.colsInFlight && !this.colsStale && sameCols(base, last)) {
       this.revertCols();
       return;
     }
@@ -56,9 +75,28 @@ export class SysDrafts {
   }
   /** 되돌리기 버튼은 진행 중인 저장과 무관하게 편집값을 버린다. */
   revertCols(): void {
+    this.colsStale = false;
+    this.stopColsWatch();
     if (!this.colsLast) return;
     this.colsLast = null;
     this.emit();
+  }
+  /** 서버 값을 확인하지 못한 초안이 있는지(409 뒤 다시 읽기 전 · 실패) */
+  get colsUnverified(): boolean {
+    return this.colsStale;
+  }
+  /**
+   * 실제 다시 읽기 성공(F-1494 — 타임스탬프가 아닌 재조회 결과) — 받은 서버 값과 마지막 입력을 직접 비교해 같으면 정리한다.
+   * 요청 중이면 응답(settleCols · failCols)이 정리하므로 확인 표시만 푼다
+   */
+  verifyCols(server: ColVal): void {
+    this.colsStale = false;
+    this.stopColsWatch();
+    if (this.colsInFlight) return;
+    if (this.colsLast && sameCols(this.colsLast, server)) {
+      this.colsLast = null;
+      this.emit();
+    }
   }
   /** 모든 시스템이 같은 컬럼을 저장하므로 응답 전까지 다음 요청을 막는다. */
   submitCols(sent: ColVal): boolean {
@@ -71,15 +109,21 @@ export class SysDrafts {
   /** 시스템 컬럼 저장 성공 — 요청 중 표시를 풀고, 저장값이 마지막 입력과 같을 때만 지운다. 초안이 0이 되면 onDrained */
   settleCols(saved: ColVal): void {
     this.colsInFlight = false;
+    this.colsStale = false;
+    this.stopColsWatch();
     const savedLast = this.colsLast !== null && sameCols(this.colsLast, saved);
     if (savedLast) this.colsLast = null;
     this.emit();
     if (savedLast && !this.size) for (const f of [...this.drainSubs]) f();
   }
-  /** 시스템 컬럼 저장 실패 — 초안은 그대로(요청 중 표시만 푼다). 마지막 입력이 서버 값(base)과 같으면 그때 지운다 */
-  failCols(base: ColVal | null): void {
+  /**
+   * 시스템 컬럼 저장 실패 — 초안은 그대로(요청 중 표시만 푼다). 마지막 입력이 서버 값(base)과 같으면 그때 지운다.
+   * stale = 409(캐시가 낡음) — 서버 값을 다시 확인할 때까지 표시. 이미 확인 못 한 상태면 다른 실패(500 등)에서도 base(낡은 캐시)와 비교하지 않는다(F-1493)
+   */
+  failCols(base: ColVal | null, stale = false): void {
     this.colsInFlight = false;
-    if (base && this.colsLast && sameCols(base, this.colsLast)) this.colsLast = null;
+    if (stale) this.colsStale = true;
+    if (!this.colsStale && base && this.colsLast && sameCols(base, this.colsLast)) this.colsLast = null;
     this.emit();
   }
   /** 그 시스템의 마지막 입력 — 폼을 다시 열 때 이어 받는다 */
@@ -169,6 +213,8 @@ export class SysDrafts {
   }
   /** 버리고 이동 */
   clear(): void {
+    this.colsStale = false;
+    this.stopColsWatch();
     if (!this.size) return;
     this.m.clear();
     this.colsLast = null;

@@ -206,7 +206,8 @@ test.describe.serial('S-23 사전 엑셀 일괄 왕복', () => {
     expect(await searchWord(p, N.hold), '보류 행은 반영되지 않음').not.toContain(N.hold);
     expect((await getBatch(p, batchId)).batch.state).toBe('반영됨');
     const acts = (await auditRows(P.town, docId)).map((e) => e.act);
-    expect(acts).toEqual(expect.arrayContaining(['신청', 'DA 승인', '최종 승인', '사전 반영']));
+    // 최종 단계 승인 = 목업 approvals.html 905줄 `${stepRole(d.step)} 승인` · app.js 49줄 STEP_ROLE.final ‘기관 담당자’
+    expect(acts).toEqual(expect.arrayContaining(['신청', 'DA 승인', '기관 담당자 승인', '사전 반영']));
   });
 
   // 사양: 목업 uploads.html 74줄 · 07-dict-excel-roundtrip.md 71줄 · 계약 DictBatchRevalidate.holds ‘보류 행만 새 묶음으로’(T-P3-111이 고침).

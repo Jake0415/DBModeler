@@ -331,7 +331,8 @@ describe('임시 비밀번호 변경 단계', () => {
     expect($('#lg-change-why').textContent).toBe('임시 비밀번호로 로그인했습니다. 새 비밀번호를 정해야 계속할 수 있습니다.');
     expect($('#lg-change .banner').className).toBe('banner warning u-mb-12');
     expect($('#lg-rule').textContent).toBe('9자 이상 · 영문 · 숫자 · 특수문자(!@#$ 등, 공백 불가) · ID 미포함 · 같은 문자 3번 연속 금지 · 이전 비밀번호와 달라야 합니다');
-    expect(document.activeElement).toBe(n1Box());
+    // 포커스는 변경 폼이 그려진 뒤 effect가 옮긴다 — 로그인 응답(비동기)으로 생긴 그리기라 effect가 다음 틱에 돌 수 있다(관문 부하에서 hidden 확인 직후 아직 ID 칸, G6 1회차)
+    await waitFor(() => expect(document.activeElement).toBe(n1Box()));
     expect(n1Box().getAttribute('autocomplete')).toBe('new-password');
     expect(n2Box().getAttribute('autocomplete')).toBe('new-password');
     expect(n1Box().type).toBe('password');

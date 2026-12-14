@@ -92,7 +92,8 @@ export async function mockIdpLogin(page: Page, o: { user: MockIdpUserKey; fault?
  */
 export function mockIdpSsoEnv(proto: 'saml' | 'oidc', o: { baseUrl?: string; dataDir?: string; spEntityId?: string; clientId?: string } = {}): Record<string, string> {
   const base = (o.baseUrl ?? mockIdpUrl()).replace(/\/+$/, '');
-  const dir = (o.dataDir ?? resolve(__dirname, '..', '..', 'infra', 'data', 'mock-idp')).replace(/\\/g, '/');
+  // 드라이브 없는 POSIX 경로(F-1434) — 비밀 참조 범위 검사(domain secretsDirFromEnv)는 `/`로 시작하는 경로만 받는다. 시험 API 값은 scripts/playwright-reporters.mjs mockIdpServerEnv와 같다
+  const dir = (o.dataDir ?? resolve(__dirname, '..', '..', 'infra', 'data', 'mock-idp')).replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/)/, '');
   return proto === 'saml'
     ? { entryUrl: `${base}/saml/sso`, NEODB_SSO_ISSUER: `${base}/saml/metadata`, NEODB_SSO_SP_ENTITY_ID: o.spEntityId ?? 'urn:neodb:dev:sp', NEODB_SSO_IDP_CERT_FILE: `${dir}/saml-idp.pem`, NEODB_SSO_ID_CLAIM: 'uid', NEODB_SECRETS_DIR: dir, NODE_EXTRA_CA_CERTS: `${dir}/tls-ca.pem` }
     : { entryUrl: base, NEODB_SSO_ISSUER: base, NEODB_SSO_CLIENT_ID: o.clientId ?? 'neodb-dev', NEODB_SSO_CLIENT_SECRET_FILE: `${dir}/oidc-client-secret`, NEODB_SECRETS_DIR: dir, NODE_EXTRA_CA_CERTS: `${dir}/tls-ca.pem` };
