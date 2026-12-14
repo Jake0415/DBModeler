@@ -296,6 +296,59 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(1); // 초안은 남는다
   });
 
+  it('[TP4XLSP-01][R2-01][F-1407] 건너뜀 근거(matches · where · msg)는 지금 조회자의 영역별 열람 권한으로 — 올릴 때 X를 봤어도 지금 못 보면 X의 영역명 · 엔터티명 · 물리명이 응답 어디에도 없다', async () => {
+    // model.view는 시스템 범위라 묶음을 볼 수 있는 다른 사람은 같은 시스템 영역을 모두 본다 — 권한이 달라지는 경로 = 올린 외부 사용자(담당 시스템만)의 담당이 회수된 뒤 본인 조회(묶음 조회는 올린 사람이면 통과)
+    await addUser(pg.db, { id: 'txout', roles: ['modeler'] });
+    await pg.db.update(schema.users).set({ kind: 'out' }).where(eq(schema.users.id, 'txout'));
+    await pg.db.insert(US).values({ userId: 'txout', systemCode: 'ERP' });
+    ck.txout = (await api.login('txout', PW)).cookie!;
+    const tgt = await createArea('XLSP 대상 영역');
+    const sec = await createArea('XLSP 비밀 영역');
+    await seedDoc(tgt, [{ phys: 'XLSP_DEPT_M', name: 'XLSP부서', cols: [['DEPT_CD', true]] }]);
+    await seedDoc(sec, [{ phys: 'XLSP_EMP_M', name: 'XLSP비밀사원', cols: [['EMP_NO', true]] }, { phys: 'XLSP_SEC_HID', name: 'XLSP비밀직원', cols: [['STF_NO', true]] }]);
+    const rows = [
+      ['XLSP_EMP_M', 'XLSP사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['XLSP_DEPT_M', 'XLSP부서', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', 'Y', 'Y'],
+      // TP4XLSP-R102 — 논리명만 일치하고 물리명은 다른 경우(가린 응답에 대상 물리명 XLSP_SEC_HID가 없는지 따로 확인)
+      ['XLSP_STAFF_X', 'XLSP비밀직원', '', 'STF_NO', '직원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+    ];
+    const { id } = await uploadReady('txout', { target: 'existing_area', areaId: tgt }, rows);
+    type Row = { code: string; msg: string; params: { table: string; where: string; matches: Array<Record<string, unknown>> } };
+    const get = async (who: string) => {
+      const r = await req('GET', `/model-imports/${id}/issues?limit=200`, { who });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const sk = (r.body.items as Row[]).filter((x) => x.code === 'EXISTING_SKIPPED');
+      return { raw: r.raw, emp: sk.find((x) => x.params.table === 'XLSP_EMP_M')!, dept: sk.find((x) => x.params.table === 'XLSP_DEPT_M')!, stf: sk.find((x) => x.params.table === 'XLSP_STAFF_X')! };
+    };
+    const NAMES = ['XLSP 비밀 영역', 'XLSP비밀사원', sec];
+    // 올린 사람(지금도 ERP 담당) — 이름 그대로
+    const own = await get('txout');
+    expect(own.emp.msg).toBe('XLSP_EMP_M(XLSP사원) — 이미 있음 · 건너뜀: XLSP 비밀 영역 › XLSP비밀사원 XLSP_EMP_M(물리명 일치)');
+    expect(own.emp.params.matches).toEqual([{ areaId: sec, area: 'XLSP 비밀 영역', entity: 'XLSP비밀사원', table: 'XLSP_EMP_M', why: '물리명 일치', hidden: false }]);
+    expect(own.stf.params.matches).toEqual([{ areaId: sec, area: 'XLSP 비밀 영역', entity: 'XLSP비밀직원', table: 'XLSP_SEC_HID', why: '논리명 일치', hidden: false }]);
+    // 둘 다 볼 수 있는 다른 조회자(내부 모델러) — 그대로
+    const both = await get('tmod');
+    expect(both.emp.msg).toBe(own.emp.msg);
+    expect(both.emp.params).toEqual(own.emp.params);
+    expect(both.dept.msg).toBe(own.dept.msg);
+    // 담당 회수 뒤 올린 사람 본인 — 어디에도 이름이 없다(숨김 안내만)
+    await pg.db.delete(US).where(and(eq(US.userId, 'txout'), eq(US.systemCode, 'ERP')));
+    const cut = await get('txout');
+    const H = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
+    expect(cut.emp.params.matches).toEqual([{ areaId: '', area: '', entity: '', table: '', why: '', hidden: true }]);
+    expect(cut.emp.params.where).toBe(H);
+    expect(cut.emp.msg).toBe(`XLSP_EMP_M(XLSP사원) — 이미 있음 · 건너뜀: ${H}`);
+    expect(cut.dept.msg).toBe(`XLSP_DEPT_M(XLSP부서) — 이미 있음 · 건너뜀: ${H}`);
+    expect(cut.stf.params.matches).toEqual([{ areaId: '', area: '', entity: '', table: '', why: '', hidden: true }]);
+    expect(cut.stf.msg).toBe(`XLSP_STAFF_X(XLSP비밀직원) — 이미 있음 · 건너뜀: ${H}`);
+    for (const s of [...NAMES, 'XLSP_SEC_HID', 'XLSP 대상 영역', tgt]) expect(cut.raw, s).not.toContain(s); // 응답 본문 전체 문자열
+    // 저장 원본은 그대로(응답에서만 가림)
+    const [st] = await pg.db.select({ msg: I.msg }).from(I).where(and(eq(I.batchId, id), eq(I.code, 'EXISTING_SKIPPED'), like(I.msg, 'XLSP_EMP_M%')));
+    expect(st!.msg).toBe(own.emp.msg);
+    // 다른 조회자는 여전히 그대로
+    expect((await get('tmod')).emp.msg).toBe(own.emp.msg);
+  });
+
   it('[RV-R02] ③ 적용 직전 작업본이 바뀌면 409 IMPORT_PLAN_CHANGED(새 계획 저장 · ready 그대로)', async () => {
     const { id, rev } = await uploadReady('tmod', { areaName: '바뀜 영역' }, [['CHG_M', '바뀜', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
     const other = await createArea('끼어든 영역');

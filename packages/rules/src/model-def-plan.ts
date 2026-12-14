@@ -9,7 +9,7 @@
  * 열람 범위 밖 영역(visible = false)의 이름 · 엔터티는 문구에 넣지 않는다(R2-01) — 응답은 domain viewPlan이 다시 거른다.
  */
 import { DBMS_NAME_MAX, type Dbms, type ImportChoices, type ImportIssueLevel, type ImportTarget, type ModelDefDraft, type ModelDefDraftColumn, type ModelDefDraftTable, type ModelDefPlan, type ModelDefPlanTable, type PlanMatch, type PlanRelation, type PlanRevive, type SourceAt, type TypeMap } from '@neodb/domain';
-import { baseType, lowName, makeIssue, modelDefIssueMsg, quoteJosa, type ModelDefIssue, type ModelDefIssueCode } from './model-def-check.js';
+import { baseType, lowName, makeIssue, modelDefIssueMsg, quoteJosa, type ModelDefIssue, type ModelDefIssueCode, type ModelDefIssueParams, type ModelDefSkipMatch } from './model-def-check.js';
 
 export interface PlanAttr { id: string; phys: string; name: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; desc: string }
 export interface PlanEntity { id: string; phys: string; name: string; desc: string; ref: boolean; attrs: PlanAttr[] }
@@ -56,7 +56,9 @@ export interface ModelDefPlanResult {
 
 /** 목업 RESERVED(check() 앞 — 시스템 예약어 경고) */
 export const MODEL_DEF_RESERVED = new Set(['USER', 'DATE', 'LEVEL', 'SIZE', 'COMMENT', 'ORDER', 'GROUP', 'TABLE', 'NUMBER', 'ROWID', 'UID', 'MODE', 'ACCESS', 'FILE', 'SESSION', 'INDEX', 'VIEW']);
-const HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
+/** 범위 밖 일치 안내(R2-01) — API가 조회자 권한으로 다시 가릴 때도 같은 문구 */
+export const MODEL_DEF_HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
+const HIDDEN_TXT = MODEL_DEF_HIDDEN_TXT;
 const HIDDEN_AREA = '열람 권한 밖의 업무 영역';
 
 /** 시스템 타입 매핑(논리 축약 → 규칙) → 물리 타입 바탕 이름(TYPE_NOT_MAPPED 판정) */
@@ -117,7 +119,7 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
   const dbmsShort = input.dbmsLabel.split(' ')[0] || input.dbms;
   const typeSet = new Set(input.typeNames.map(baseType));
   const issues: ModelDefIssue[] = [];
-  const W = (code: ModelDefIssueCode, at: SourceAt, col: string, params: Record<string, string | number> = {}, tables: string[] = []) => { const i = makeIssue(code, at, col, params, tables); issues.push(i); return i; };
+  const W = (code: ModelDefIssueCode, at: SourceAt, col: string, params: ModelDefIssueParams = {}, tables: string[] = []) => { const i = makeIssue(code, at, col, params, tables); issues.push(i); return i; };
 
   // 파일 문제가 막는 테이블
   const blockedBy = new Map<string, { ns: number[]; dup: boolean }>();
@@ -173,7 +175,11 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       const why = (x: SysEnt) => [x.e.phys && lowName(x.e.phys) === lowName(t.phys) ? '물리명 일치' : '', lowName(x.e.name) === fin(t) ? `논리명 일치${blankNote}` : ''].filter(Boolean).join(' · ');
       const txt = [...new Set(hit.map((x) => (x.area.visible ? `${x.label} › ${x.e.name}${x.e.phys ? ` ${x.e.phys}` : ''}(${why(x)})` : HIDDEN_TXT)))].join(', ');
       matchesOf.set(t.phys, dedupe(hit.map((x) => toMatch(x, !!x.e.phys && lowName(x.e.phys) === lowName(t.phys), t))));
-      attach(t.phys, W('EXISTING_SKIPPED', t.at, '테이블', { table: t.phys, name: t.logical, where: txt }));
+      // F-1407 — 같은 일치 항목을 구조화 값으로도(FE가 where를 잘라 읽지 않게). 범위 밖은 이름 · 근거를 비우고 한 번만
+      const sm: ModelDefSkipMatch[] = hit.map((x) => (x.area.visible ? { areaId: x.area.areaId, area: x.label, entity: x.e.name, table: x.e.phys, why: why(x), hidden: false } : { areaId: '', area: '', entity: '', table: '', why: '', hidden: true }));
+      const smKeys = sm.map((m) => JSON.stringify(m));
+      const matches = sm.filter((_m, k) => smKeys.indexOf(smKeys[k]!) === k);
+      attach(t.phys, W('EXISTING_SKIPPED', t.at, '테이블', { table: t.phys, name: t.logical, where: txt, matches }));
     }
   }
 

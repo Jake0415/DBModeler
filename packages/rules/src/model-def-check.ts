@@ -37,6 +37,11 @@ export function modelDefIssueMsg(code: ModelDefIssueCode, params: Readonly<Recor
   return modelDefIssueDef(code).msg.replace(/\{(\w+)\}/g, (_m, k: string) => (params[k] == null ? '' : String(params[k])));
 }
 
+/** EXISTING_SKIPPED 일치 항목 한 개(F-1407) — 열람 범위 밖은 hidden: true이고 이름 · 근거는 비운다(params.where 문자열을 잘라 읽지 않게). areaId = 응답 때 조회자 권한으로 다시 가리는 열쇠(TP4XLSP-01) */
+export interface ModelDefSkipMatch { areaId: string; area: string; entity: string; table: string; why: string; hidden: boolean }
+/** 문제 params — 문구 자리표시 값(문자 · 숫자) + 구조화 값(matches) */
+export type ModelDefIssueParams = Record<string, string | number | ModelDefSkipMatch[]>;
+
 /** 문제 하나(번호 · 단계 조정 전). tables = 이 문제가 막는 테이블(행 단위 오류 · 중복 — 파일에서 쓴 물리명) */
 export interface ModelDefIssue {
   code: ModelDefIssueCode;
@@ -45,12 +50,12 @@ export interface ModelDefIssue {
   sheet: string;
   row: number;
   col: string;
-  params: Record<string, string | number>;
+  params: ModelDefIssueParams;
   tablePhys: string | null;
   tables: string[];
 }
 
-export function makeIssue(code: ModelDefIssueCode, at: { sheet: string; row: number }, col: string, params: Record<string, string | number> = {}, tables: string[] = []): ModelDefIssue {
+export function makeIssue(code: ModelDefIssueCode, at: { sheet: string; row: number }, col: string, params: ModelDefIssueParams = {}, tables: string[] = []): ModelDefIssue {
   const d = modelDefIssueDef(code);
   return { code, lv: d.lv === 'excluded' ? 'err' : d.lv, whole: d.whole, sheet: at.sheet, row: at.row, col, params, tablePhys: tables[0] ?? null, tables };
 }

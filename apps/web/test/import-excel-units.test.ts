@@ -193,6 +193,22 @@ describe('③ 요약 · 상태 · 아래 줄', () => {
       '대상 확정본 v2 › 사원 S_M — 논리명 일치 — 빈 논리명은 물리명으로 저장',
     ]);
     expect(skipBasisOf(ptable({ phys: 'S', action: 'skip', issues: [] }), sk)).toEqual([]);
+    // F-1407 — params.matches(구조화 값)가 있으면 한 항목씩: 이름 안의 쉼표 · ‘(물리명 일치)’ · 숨김 안내 문구를 그대로 둔다(where는 보지 않음)
+    const mk = [
+      iss('skip', 3, 'x', { n: 8, code: 'EXISTING_SKIPPED', params: { table: 'S', name: '사원', where: '깨진 문자열(물리명 일치), 무시', matches: [
+        { area: '대상, 둘(물리명 일치)', entity: '사원, 갑(물리명 일치)', table: 'S_M', why: '물리명 일치', hidden: false },
+        { area: `${H} 팀`, entity: `${H}, 을`, table: '', why: '논리명 일치 — 빈 논리명은 물리명으로 저장', hidden: false },
+        { area: '', entity: '', table: '', why: '', hidden: true },
+      ] } }),
+    ];
+    expect(skipBasisOf(ptable({ phys: 'S', action: 'skip', issues: [8] }), mk)).toEqual([
+      '대상, 둘(물리명 일치) › 사원, 갑(물리명 일치) S_M — 물리명 일치',
+      `${H} 팀 › ${H}, 을 — 논리명 일치 — 빈 논리명은 물리명으로 저장`,
+      H,
+    ]);
+    // matches가 비었거나 모양이 틀리면 where 해석으로(옛 응답 뒤 호환)
+    const bad = [iss('skip', 3, 'x', { n: 9, code: 'EXISTING_SKIPPED', params: { table: 'S', where: '대상 › 사원 S_M(물리명 일치)', matches: [{ area: 1 }] } })];
+    expect(skipBasisOf(ptable({ phys: 'S', action: 'skip', issues: [9] }), bad)).toEqual(['대상 › 사원 S_M — 물리명 일치']);
     // 건너뜀(이미 있음)은 중복 문구가 있어도 건너뜀
     expect(tableCheck(ptable({ phys: 'C', action: 'skip', issues: [1] }), true, true, ['x'])).toEqual({ t: '건너뜀 — 이미 있음', cls: '' });
   });
