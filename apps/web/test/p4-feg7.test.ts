@@ -253,6 +253,67 @@ describe('설정 › 시스템 컬럼 — 실제 409에서 마지막 입력 보�
     expect(msg()).not.toContain('저장하지 않은 변경');
     expect(hide().checked).toBe(false);
   });
+
+  it('[F-1475][TP4FEG7-R01][BH-settings-050] 요청 중 낡은 캐시 값으로 되돌림 → 409 → 다시 읽기도 실패: 낡은 캐시와 비교하지 않고 초안 · 떠나기 확인을 남긴다', async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP], [area({ id: 'a1', name: '인사관리' })]);
+    let release: () => void = () => {};
+    let hold: Promise<void> | null = null;
+    let failGet = false;
+    let getN = 0;
+    renderApp('/settings?sys=ERP#sys', async (url, init) => {
+      const path = new URL(url, 'http://x').pathname;
+      const method = init.method ?? 'GET';
+      if (method === 'GET' && path === '/api/v1/system-columns') {
+        getN += 1;
+        if (failGet) return { status: 500, body: { error: { code: 'INTERNAL', message: '서버 오류' } } };
+      }
+      const r = await f.responder(url, init);
+      if (hold && method === 'PUT' && path === '/api/v1/system-columns') {
+        const h = hold;
+        hold = null;
+        await h;
+      }
+      return r;
+    });
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'REG_DT' })).toBeTruthy());
+    const hide = () => screen.getByLabelText('논리 모델에는 표시하지 않음') as HTMLInputElement;
+    const msg = () => document.querySelector('#sb-msg')?.textContent ?? '';
+    await waitFor(() => expect(hide().checked).toBe(true));
+    // 다른 관리자가 끔으로 저장 — 이 화면의 캐시는 옛 값(켬, rev 1)
+    f.cols = { ...f.cols, hideInLogical: false, rev: f.cols.rev + 1 };
+    fireEvent.click(hide()); // 켬 → 끔
+    await waitFor(() => expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    hold = new Promise<void>((r) => (release = r));
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(1));
+    fireEvent.click(hide()); // 응답 전 끔 → 켬(낡은 캐시 값과 같다, 서버 값은 끔)
+    await waitFor(() => expect(hide().checked).toBe(true));
+    failGet = true;
+    const g0 = getN;
+    await act(async () => release());
+    // 409 → 다시 읽기 실패 — 확인된 서버 값이 없으니 낡은 캐시(켬)와 비교해 지우지 않는다
+    await waitFor(() => expect(getN).toBeGreaterThan(g0));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(hide().checked).toBe(true);
+    expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템');
+    expect(blocked()).toBe(true);
+    // 연결이 돌아와 다시 저장 — 캐시와 같은 초안이라 두 값을 모두 보내고(낡은 rev 1), 409 뒤 다시 읽은 서버 값(끔)과 달라 초안이 남는다
+    failGet = false;
+    const g1 = getN;
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(2));
+    expect(sentOf(f, 'PUT', '/api/v1/system-columns')[1]!.body).toEqual({ hideInLogical: true, codeTableRegOnly: f.cols.codeTableRegOnly });
+    expect(sentOf(f, 'PUT', '/api/v1/system-columns')[1]!.headers.get('if-match')).toBe('1');
+    await waitFor(() => expect(getN).toBeGreaterThan(g1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(hide().checked).toBe(true);
+    expect(msg()).toBe('저장하지 않은 변경 1건 · 시스템');
+    expect(blocked()).toBe(true);
+  });
 });
 
 // ───────── 감사 로그 무한 스크롤(F-1483) ─────────
