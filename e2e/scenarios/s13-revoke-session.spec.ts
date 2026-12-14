@@ -35,9 +35,12 @@ async function saveTmod(adm: Page) {
   // 시드 시험 계정은 전화번호가 비어 있다 — 목업 양식은 전화번호가 필수(settings.html 사용자 양식 *)라 관리자가 채워 저장한다
   const phone = adm.locator('#uf-phone');
   if (!(await phone.inputValue())) await phone.fill('010-1234-5678');
+  // 역할이 바뀌면 [저장]은 먼저 영향 띠를 보이고 [이대로 저장]에서 저장한다(목업 settings.html 538 ~ 548 ‘저장하면 이렇게 바뀝니다’ · pv-yes, T-P4-104)
+  await adm.locator('#uf-save').click();
+  await expect(adm.getByText('저장하면 이렇게 바뀝니다')).toBeVisible();
   const [res] = await Promise.all([
     adm.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/users/tmod' && r.request().method() === 'PATCH'),
-    adm.locator('#uf-save').click(),
+    adm.locator('#pv-yes').click(),
   ]);
   expect(res.status()).toBe(200);
 }
@@ -268,6 +271,9 @@ test.describe('앱 안 이동: 회수 · 중지 직후 열린 창에서 메뉴 �
 
 // 종료 정리(TP113-03): afterAll 과 같은 정리 함수로 되돌리고, 다음 파일이 받을 tmod 상태가 시드와 같은지 본다(afterAll 은 따로 스스로 확인한다).
 test('[S-13] 종료 정리: tmod를 중지 · 회수한 상태에서 시드로 되돌리면 활성 · 모델러 · 계정 지문이 시작 때와 같다(다음 파일이 받는 상태)', async ({ browser, baseURL }) => {
+  // DB 초기화(TEMPLATE 복제)를 두 번 한다 — 한 번에 15 ~ 30초(관문 · 동시 작업 부하)라 기본 30초로는 도중에 끊기고,
+  // 끊긴 초기화가 afterAll 초기화와 겹쳐 DB 복제가 충돌한다(G6S1 관문 실패 원인). 단언은 그대로
+  test.setTimeout(180_000);
   // 앞 시험(앱 안 이동 — tmod 중지로 끝남)의 남은 상태와 무관하게 시드에서 시작한다
   await restoreSeed();
   const { adm, mod } = await openWindows(browser, baseURL);

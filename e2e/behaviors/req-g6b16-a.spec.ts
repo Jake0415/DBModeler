@@ -708,15 +708,27 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     const start = await readPolicy(page);
     let failed = false;
     try {
+      // 최종 승인 끄기는 느슨해지는 변경이라 기관 담당자 확인 뒤 적용된다(목업 settings.html 478 ~ 506 — 다른 창 · 확인 요청).
+      // 이 시험은 ‘저장하면 바로 그 값’인 켜기(조이는 변경)를 본다 — 시작 값이 켬이면 도우미로 끄고(town 확인) 시작한다(앞 시험 상태에 기대지 않음)
+      if (start.finalDict) {
+        const st = await savePolicy(page, { finalDict: false }, 'G6B16 기관 사전 설정 — 시험 준비(최종 승인 끔)');
+        if (st !== null) expect(st, '준비 정책 저장').toBe(200);
+      }
       await page.goto('/settings#org');
+      // town이 확인해 적용한 정책을 화면에 — 같은 주소 goto는 해시 이동이라 다시 읽지 않는다
+      await page.reload();
       const pane = page.locator('#st-pane-org');
+      // settings.html 59: 기관명 · 기관 사전 이름은 필수 — 앞 시험이 기관명을 비웠으면 채운다(저장 바 ‘기관명 · 기관 사전 이름을 입력하세요’)
+      const orgName = pane.getByLabel('기관명', { exact: true });
+      if (!(await orgName.inputValue()).trim()) await orgName.fill('시험기관');
       // settings.html 59: 기관 사전 이름(기관 정보) — 바꿔 결재 정책과 함께 저장한다
       const DICT = `G6B16 표준사전 ${Date.now() % 10000}`;
       await pane.getByLabel('기관 사전 이름').fill(DICT);
-      // 사전 신청 최종 승인 사용 여부(settings.html 64)를 지금 값의 반대로 바꿔 저장한다
+      // 사전 신청 최종 승인 사용 여부(settings.html 64)를 끔 → 켬으로 바꿔 저장한다
       const fin = page.locator('#fin-dict');
       await expect(fin).toBeVisible();
       const was = await fin.isChecked();
+      expect(was, '시작 값 끔').toBe(false);
       await fin.setChecked(!was);
       await page.locator('#sb-save').click();
       // 계약이 사유를 요구해 저장할 때 사유 창을 한 번 묻는다(OrgTab — 목업 저장 바에는 사유 칸 없음)
@@ -725,7 +737,9 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
       await dlg.getByLabel(/사유/).fill('G6B16 기관 사전 설정');
       await dlg.getByRole('button', { name: '저장', exact: true }).click();
       // 목업 settings.html 499: ‘저장했습니다 — 결재선: 사전 최종 승인 켬|끔. …’
-      await expect(page.locator('.toast').last()).toContainText(`저장했습니다 — 결재선: 사전 최종 승인 ${was ? '끔' : '켬'}`);
+      // 제품은 같이 저장한 기관 정보도 앞에 적는다(‘저장했습니다 — 기관 정보 · 결재선: …’ — T-P4-103, 목업과 작은 차이는 followups) — 두 부분을 모두 본다
+      const saved = page.locator('.toast').filter({ hasText: '저장했습니다 — ' }).last();
+      await expect(saved).toContainText(`저장했습니다 — 기관 정보 · 결재선: 사전 최종 승인 ${was ? '끔' : '켬'}`);
       await page.reload();
       await expect(page.locator('#st-pane-org').getByLabel('기관 사전 이름')).toHaveValue(DICT);
       // 다시 열어도 최종 승인 사용 여부가 저장한 값(서버 정책도 같은 값)

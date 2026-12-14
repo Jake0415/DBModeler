@@ -255,7 +255,11 @@ export async function readPolicy(page: Page): Promise<Policy> {
 
 /** 설정 › 기관 › 결재에서 정책을 바꾸고 사유를 넣어 저장(바뀔 것이 없으면 아무것도 안 함) — 저장 응답 상태 */
 export async function savePolicy(page: Page, want: { finalDict?: boolean; selfAppr?: boolean }, why: string): Promise<number | null> {
-  await page.goto('/settings#org');
+  // 이미 /settings에 있으면 같은 주소 goto는 다시 읽지 않는다(해시만 이동) — 다른 계정이 확인해 적용한 정책이 화면에 없을 수 있어 새로 연다
+  if (new URL(page.url()).pathname === '/settings') {
+    await page.goto('/settings#org');
+    await page.reload();
+  } else await page.goto('/settings#org');
   const fin = page.locator('#fin-dict');
   await expect(fin).toBeVisible();
   await expect(fin).toBeEnabled();
@@ -273,12 +277,17 @@ export async function savePolicy(page: Page, want: { finalDict?: boolean; selfAp
   }
   if (!n) return null;
   await page.locator('#sb-save').click();
-  const dlg = page.getByRole('dialog', { name: '결재 정책 저장' });
-  await expect(dlg).toBeVisible();
-  await dlg.getByLabel('변경 사유').fill(why);
+  // 사유 창은 둘 중 하나 — 조이는 변경은 ‘결재 정책 저장’(변경 사유 · 저장), 느슨해지는 변경(최종 승인 끔 · 자기 승인 허용)이 들어 있으면
+  // 목업 settings.html 488 askReason ‘결재 정책 — 기관 담당자 확인 요청’(사유 · 확인)
+  const plain = page.getByRole('dialog', { name: '결재 정책 저장' });
+  const loose = page.getByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+  await expect(plain.or(loose)).toBeVisible();
+  const isLoose = await loose.isVisible();
+  const dlg = isLoose ? loose : plain;
+  await dlg.getByLabel(isLoose ? '사유' : '변경 사유').fill(why);
   const [res] = await Promise.all([
     page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approval-policy' && r.request().method() !== 'GET'),
-    dlg.getByRole('button', { name: '저장', exact: true }).click(),
+    dlg.getByRole('button', { name: isLoose ? '확인' : '저장', exact: true }).click(),
   ]);
   if (res.status() !== 200) return res.status();
   // 느슨해지는 칸(최종 승인 끔 · 자기 승인 허용)은 저장 200이어도 바로 적용되지 않는다 — 관리 변경 확인 요청을

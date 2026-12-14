@@ -61,13 +61,21 @@ test.describe.serial('S-04 자기 승인 → 최종 승인 자동 부착 · 비�
     const st = await savePolicy(adm, { selfAppr: true, finalDict: false }, 'E2E206C S-04 — 자기 승인 허용 · 최종 승인 끔');
     if (st !== null) expect(st, '정책 저장').toBe(200);
     const now = await readPolicy(adm);
-    expect(now).toMatchObject({ selfAppr: true, finalDict: false, updatedBy: 'tadm' });
+    // 자기 승인 허용 · 최종 승인 끔은 느슨해지는 변경 — 기관 담당자(town)가 확인해 적용한다(목업 settings.html 478 ~ 506 · app.js applyAdminReq, R-01 · D-135).
+    // 그래서 적용한 사람(정책 updatedBy · ‘마지막 변경’ · 설정 변경 감사의 행위자)은 확인한 town, 시작 정책이 이미 그 값이면 저장한 tadm
+    const loosened = startPolicy.finalDict || !startPolicy.selfAppr;
+    const applier = loosened ? { id: 'town', name: '시험 기관 담당자' } : { id: 'tadm', name: '시험 Admin' };
+    expect(now).toMatchObject({ selfAppr: true, finalDict: false, updatedBy: applier.id });
     if (st !== null) expect(now.ver, '새 판').toBe(startPolicy.ver + 1);
-    await expect(adm.locator('#sb-msg')).toContainText('저장됨');
-    await expect(adm.locator('[data-last="자기 승인"]')).toHaveText(`마지막 변경: 시험 Admin · ${ymd()}`);
-    await expect(adm.locator('[data-last="결재선"]')).toHaveText(`마지막 변경: 시험 Admin · ${ymd()}`);
+    // 저장 결과 안내 — 느슨해지는 변경은 확인 요청 알림(목업 506), 아니면 저장 바 ‘저장됨’
+    if (loosened) await expect(adm.locator('.toasts')).toContainText('기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다');
+    else await expect(adm.locator('#sb-msg')).toContainText('저장됨');
+    // town이 확인해 적용한 값은 다시 열어야 보인다
+    await adm.reload();
+    await expect(adm.locator('[data-last="자기 승인"]')).toHaveText(`마지막 변경: ${applier.name} · ${ymd()}`);
+    await expect(adm.locator('[data-last="결재선"]')).toHaveText(`마지막 변경: ${applier.name} · ${ymd()}`);
     await shot(adm, 's04-0-tadm');
-    const ev = (await auditRows(adm, '설정 변경')).filter((e) => Date.parse(e.at) >= Date.parse(since) && e.actor.id === 'tadm');
+    const ev = (await auditRows(adm, '설정 변경')).filter((e) => Date.parse(e.at) >= Date.parse(since) && e.actor.id === applier.id);
     if (!startPolicy.selfAppr) expect(ev.find((e) => e.act === '설정 변경 — 자기 승인'), '감사 ‘설정 변경 — 자기 승인’').toBeTruthy();
     if (startPolicy.finalDict) expect(ev.find((e) => e.act === '설정 변경 — 결재선'), '감사 ‘설정 변경 — 결재선’').toBeTruthy();
     for (const e of ev) expect(e.why, '감사 사유').toContain('E2E206C S-04');

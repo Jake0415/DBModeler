@@ -37,7 +37,7 @@ import { ReasonDialog } from '../org/OrgTab';
 const reasonOf = (d: unknown): string | undefined => (d && typeof d === 'object' ? (d as { reason?: string }).reason : undefined);
 import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, sysSavedToast, typeMapSummary, verSchema } from './sysRules';
 import { valOf, type ColVal, type SysDrafts } from './sysDrafts';
-import { LifeConfirm, ReservedRow, SystemColumnsRow, lifeFailure, refreshLife, sysAdminKey as sysAdminKeyOf, sysColumnsKey, useAutoPurge, useReservedCodes, useSystemAdmin, useSystemColumns } from './SysLife';
+import { LifeConfirm, ReservedRow, SystemColumnsRow, lifeFailure, refreshLife, sysAdminKey as sysAdminKeyOf, sysColumnsKey, sysColumnsQuery, useAutoPurge, useReservedCodes, useSystemAdmin, useSystemColumns } from './SysLife';
 import { LIFE_DONE, colChanges, purgeDay, sysDesc, sysTag, type LifeKind } from './sysLifeRules';
 
 const colValOf = (c: SystemColumns): ColVal => ({ hideInLogical: c.hideInLogical, codeTableRegOnly: c.codeTableRegOnly });
@@ -238,15 +238,15 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
         // 응답 전에 재조회가 이미 최신 값을 반영했으면 다시 읽어도 같은 데이터 참조라 편집 효과(editCols)가 다시 돌지 않는다
         const conflict = cr.status === 409;
         const cur = conflict ? undefined : qc.getQueryData<SystemColumns>(sysColumnsKey());
-        drafts.failCols(cur ?? null);
-        // TP4FEG7-R01: 다시 읽기가 성공해 이 시점 뒤에 받은 값으로만 비교한다 — 실패 · 다시 읽지 않음(캐시 낡음)이면 초안 · 떠나기 확인을 그대로 둔다
+        // 409면 서버 값을 다시 확인할 때까지 ‘확인 못 함’ — 폼 재진입(F-1492) · 다음 저장 실패(F-1493)에서도 낡은 캐시와 비교하지 않는다
+        drafts.failCols(cur ?? null, conflict);
+        // TP4FEG7-R01 · F-1494: 실제 다시 읽기 결과(fetchQuery가 돌려준 값)로만 비교한다 — 타임스탬프 판정 없음.
+        // 실패면 확인 못 한 채로 두고, 오프라인이면 연결된 뒤 끝난 재조회 결과로 판정한다
         if (conflict) {
-          const t0 = Date.now();
-          void qc.invalidateQueries({ queryKey: sysColumnsKey() }).then(() => {
-            const st = qc.getQueryState<SystemColumns>(sysColumnsKey());
-            if (!st || st.status !== 'success' || st.dataUpdatedAt < t0 || st.errorUpdatedAt >= st.dataUpdatedAt) return;
-            if (st.data && drafts.cols) drafts.editCols(st.data, drafts.cols);
-          });
+          void qc.fetchQuery({ ...sysColumnsQuery(api), staleTime: 0 }).then(
+            (data) => drafts.verifyCols(colValOf(data)),
+            () => {},
+          );
         }
         const x = sysFailure(cr, 'save');
         if (x.kind === 'session') return onSession(cr);

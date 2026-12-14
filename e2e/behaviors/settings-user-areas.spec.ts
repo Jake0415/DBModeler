@@ -91,12 +91,30 @@ test.describe('[BH-settings-155] 설정 › 사용자 할당 업무 영역(FB-7)
     expect(await areasOf(adm)).toEqual([eHr]);
   });
 
-  test('[BH-settings-155][F7-01] 넓히기 저장 → 기관 담당자 확인 필요 안내(409) · 저장 안 됨', async ({ page, accountAuth }) => {
+  test('[BH-settings-155][F7-01] 넓히기 저장 → 영향 띠 ‘기관 담당자 확인 대기: 할당 업무 영역 넓히기’ · 부여 사유 → 확인 요청 알림 · 확인 전에는 저장 안 됨', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tadm', '/settings?user=tbiz');
     await box(page, pay).check();
     await save(page);
-    await expect(page.locator('.toasts')).toContainText('할당 업무 영역 넓히기 — 기관 담당자 확인 필요');
+    // 목업 settings.html 546: 저장 전 영향 띠 — ‘기관 담당자 확인 대기: 할당 업무 영역 넓히기(급여) — 확인 전에는 나머지 역할로 일합니다’ + 부여 사유 *
+    const band = page.getByRole('alert').filter({ hasText: '저장하면 이렇게 바뀝니다' });
+    await expect(band).toContainText('기관 담당자 확인 대기: 할당 업무 영역 넓히기(급여) — 확인 전에는 나머지 역할로 일합니다');
+    // 사유 없이 [이대로 저장] → 저장하지 않고 사유 칸으로(목업 704)
+    await band.getByRole('button', { name: '이대로 저장' }).click();
+    await expect(page.locator('#pv-why')).toBeFocused();
+    await page.locator('#pv-why').fill('G6S1 넓히기 확인 요청');
+    const [res] = await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/users/tbiz' && r.request().method() === 'PATCH'),
+      band.getByRole('button', { name: '이대로 저장' }).click(),
+    ]);
+    expect(res.status(), await res.text()).toBe(200);
+    // 목업 553: ‘(이름): 할당 업무 영역 넓히기는 기관 담당자 확인 뒤 적용됩니다’ — 확인 전에는 할당이 그대로
+    await expect(page.locator('.toasts')).toContainText('시험 업무 담당자: 할당 업무 영역 넓히기는 기관 담당자 확인 뒤 적용됩니다');
     expect(await areasOf(adm)).toEqual([eHr]);
+    // 다음 시험(줄이기)이 대기 요청에 기대지 않게 만든 확인 요청을 취소한다
+    const ar = ((await res.json()) as { adminRequest?: { id: string } | null }).adminRequest;
+    expect(ar, '확인 요청').toBeTruthy();
+    const c = await adm.post(`/api/v1/admin-requests/${ar!.id}/withdraw`, { headers: { 'if-match': String((ar as { rev?: number }).rev ?? 1) } });
+    expect(c.status(), await c.text()).toBe(200);
   });
 
   test('[BH-settings-155][F7-03] 줄이기 저장 → 바로 저장 · 알림', async ({ page, accountAuth }) => {
