@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="assets/app.css">
 <link rel="stylesheet" href="assets/model.css">
 <script src="assets/app.js"></script>
+<script src="assets/w2.js"></script>
 </head>
 <body data-page="model">
 <div id="app">
@@ -24,6 +25,7 @@
           <a class="mi" role="menuitem" href="import-excel.html"><i data-ic=upload></i>모델 엑셀 가져오기</a>
           <a class="mi" role="menuitem" href="import.html"><i data-ic=upload></i>DDL 가져오기</a>
           <button class="mi" role="menuitem" id="mi-export"><i data-ic=download></i>이미지로 내보내기</button>
+          <button class="mi" role="menuitem" id="mi-lib"><i data-ic=book></i>공통 엔터티 라이브러리</button>
           <div class="msep"></div>
           <button class="mi" role="menuitem" data-toast="v4 확정본 대비: 엔터티 +2, 속성 +6, 변경 5" data-toast-type="info"><i data-ic=compare></i>v4 확정본과 비교</button>
           <!-- 반복 작업 흐름 (docs/ux/review/work-cycle/01-plan.md): 돌아가는 세 가지 — 작업본 시점 · 지운 항목 · 가져오기 취소. 편집 역할이 없으면 뒤의 둘은 숨김, 지금 막혀 있으면 흐리게 + 이유(R-17) -->
@@ -106,7 +108,7 @@
         <div class="banner" id="ban-view"><i data-ic=info></i><div class="grow"><b>조회 전용</b> — 모델 편집은 <b>모델러</b> 역할만 할 수 있습니다. 지금 역할: <span id="ban-view-r"></span></div></div>
         <div class="banner danger" id="ban-off"><i data-ic=warn></i><div class="grow"><b>연결 끊김</b> — 서버에 저장되지 않은 편집은 이 브라우저에 복구 사본으로 보관합니다(마이페이지 › 복구 사본). 다시 연결되면 서버본이 그대로일 때 바로 저장하고, 그 사이 바뀌었으면 비교해서 고르게 합니다.</div><button class="btn sm" id="b-reconnect">다시 연결</button></div>
         <div class="banner warning" id="ban-rec" style="display:none" role="status"><i data-ic=warn></i><div class="grow" id="ban-rec-t"></div><button class="btn sm" id="rec-cmp">비교</button><button class="btn sm" id="rec-apply">적용</button><button class="btn sm ghost" id="rec-del">버리기</button><button class="btn sm ghost" id="rec-view">복구 사본 보기</button></div>
-        <div class="banner info" id="ban-sync" style="display:none"><i data-ic=info></i><div class="grow" id="ban-sync-t"></div><button class="btn sm" id="sync-view">변경 보기</button><button class="btn sm" id="sync-go">물리에 반영</button></div>
+        <div class="banner info" id="ban-sync" style="display:none"><i data-ic=info></i><div class="grow" id="ban-sync-t"></div><button class="btn sm" id="sync-view">변경 보기</button><button class="btn sm" id="sync-prev">반영 미리보기</button><button class="btn sm" id="sync-go">물리에 반영</button></div>
         <div class="banner" id="ban-imp" style="display:none" role="status"><i data-ic=info></i><div class="grow" id="ban-imp-t"></div><button class="btn sm" id="imp-undo">가져오기 취소…</button><button class="btn sm ghost" id="imp-hide" aria-label="가져오기 안내 닫기">닫기</button></div>
         <div class="banner warning" id="ban-gate"><i data-ic=warn></i><div class="grow" id="ban-gate-t"></div><button class="btn sm" id="b-nextum" hidden>다음 미매핑으로</button><button class="btn sm ghost" id="b-pmemo" hidden></button><button class="btn sm" id="b-gate">점검 보기</button></div>
         <div class="banner warning" id="ban-big" style="display:none"><i data-ic=warn></i><div class="grow" id="ban-big-t"></div></div>
@@ -212,7 +214,7 @@ window.pageInit = function () {
     .concat([{ n: '제출일자', p: 'SBMT_YMD', d: '연월일C8', t: 'CHAR(8)', s: 'ok', tag: '공통' }, { n: '제출여부', p: 'SBMT_YN', d: '여부C1', t: 'CHAR(1)', s: 'ok', tag: '공통' }, { n: '등록일시', p: 'REG_DT', d: '일시T', t: 'DATE', s: 'ok', tag: '공통' }, { n: '비고내용', p: 'RMRK_CN', d: '내용V1000', t: 'VARCHAR2(1000)', s: 'ok', tag: '공통' }, { n: '제출자명', p: 'SBMTR_NM', d: '명V100', t: 'VARCHAR2(100)', s: 'ok', tag: '기관', sec: '개인정보', enc: '없음' }]);
   const DOMS = DOMT;   // 27: the bulk domain change offers every domain the system can map
   const XTYPES = typesFor(MSYS).filter(t => t.kind !== 'std');   // 27: added · DBMS-only types this system can take (표준 외 타입)
-  const SYS_COLS = [['등록일시', 'REG_DT', 'DATE'], ['등록자ID', 'REGR_ID', 'VARCHAR2(20)'], ['수정일시', 'MDFCN_DT', 'DATE'], ['수정자ID', 'MDFR_ID', 'VARCHAR2(20)']];
+  /* 시스템 컬럼: 설정 › 시스템 컬럼 세트(assets/w2.js w2SysCols — 기관 공통 세트 하나 + 제외할 테이블 유형, T-P5-401) */
   const tagCls = t => t === '공통' ? 'b-common' : t === '신청 중' ? 'b-info' : 'b-org';
   const renderDict = () => { const v = ($('dict-q').value || '').trim(); const A = TERMS.map((t, i) => [t, i]).filter(([t]) => !v || t.n.includes(v) || t.p.includes(v.toUpperCase())), L = A.slice(0, 80);   // 13,000+ common terms: draw the first 80, the rest by typing
     $('dict').innerHTML = L.map(([t, i]) => `<div class="dict-item" draggable="true" data-ti="${i}"><div class="l1"><b>${hx(t.n)}</b><span class="badge ${tagCls(t.tag)}">${hx(t.tag)}${t.doc ? ' · ' + hx(t.doc) : ''}</span>${t.sec ? '<span class="badge b-danger" style="height:16px">개인정보</span>' : ''}</div><div class="l2">${hx(t.p)} · ${hx(t.d)}</div></div>`).join('') || `<div class="caption muted" style="padding:12px">‘${hx(v)}’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.</div>`;
@@ -618,7 +620,7 @@ window.pageInit = function () {
     const subP = e.sub ? `<div class="subt"><div class="cap">${mode === 'A' ? '물리: ' : '서브타입 → '}한 테이블로 합침 · 구분 컬럼 <span class="mono">DLVRBL_TYPE_CD</span></div></div>` : '';   /* 28 §7-4: '합침', so it never reads like the 통합 view */
     const subt = mode === 'L' ? subL : mode === 'P' ? subP : subL + subP;
     const umN = e.ref ? 0 : (e.p === '—' ? 1 : 0) + e.a.filter(a => !a.edit && a.s !== 'na' && (a.p === '—' || a.t === '—')).length;
-    const sysc = mode !== 'L' && !e.ref ? `<div class="sysc">시스템 컬럼 ${SYS_COLS.length} · ${SYS_COLS.map(c => c[1]).join(' · ')}</div>` : '';
+    const SC = w2SysCols(e), sysc = mode !== 'L' && !e.ref ? (SC.length ? `<div class="sysc">시스템 컬럼 ${SC.length} · ${SC.map(c => c[1]).join(' · ')}</div>` : `<div class="sysc">시스템 컬럼 제외 · 유형 ${hx(w2Type(e))}</div>`) : '';   // T-P5-401: 설정 › 시스템 컬럼 세트 · 제외할 테이블 유형
     return `${tag}<div class="nh" data-drag="${e.id}"><span class="cls">${hx(e.c)}</span>${title}${b ? `<span class="nbad" title="미준수 속성 ${b}개">미준수 ${b}</span>` : ''}${mode === 'A' && umN ? `<span class="nbad num" title="물리명 · 타입이 없는 항목 ${umN}개">미매핑 ${umN}</span>` : ''}${e.st ? '<span class="dot-i s-comb" title="엔터티 용어 신청 중"></span>' : ''}<span class="sub">${mode === 'A' && e.p === '—' ? '<span class="um">— 미매핑</span>' : hx(mode !== 'P' ? e.p : e.n)}</span></div>
       <div class="pk">${pk.map(row).join('')}</div>${rest.map(row).join('')}<div class="more">+ ${rest.length}개 속성</div>${subt}${sysc}`;
   }
@@ -1215,11 +1217,134 @@ window.pageInit = function () {
     return `<table class="tbl"><thead><tr><th>종류</th><th>이름</th><th>컬럼</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       <div class="flex u-mt-8"><button class="btn sm" id="ix-add"><i data-ic=plus></i>인덱스</button><button class="btn sm" id="uk-add"><i data-ic=plus></i>UK</button><span class="grow"></span><span class="caption muted">이름은 <a href="settings.html#sys">명명 템플릿</a>을 따릅니다</span></div>`;
   }
+  /* ==== W2 (T-P5-401 · docs/ux/33-w2-mockup.md): 엔터티 분류 · 단계 · 유형 · 공통 엔터티 라이브러리 · 보안 직접 지정 · UK 묶기 · 서브타입 물리 변환 · 논리 변경 반영 미리보기
+     권한: 고치는 일은 model.edit(이 영역) — 역할이 없으면 버튼을 그리지 않고(noEditRole), 역할은 있는데 지금 막혀 있으면 흐리게 + 이유(R-17, whyNoEdit). 보기는 model.view. */
+  const w2Why = () => { if (canEdit()) return ''; let w = ''; try { w = whyNoEdit(); } catch (er) { w = ''; } return w || '지금은 이 영역을 편집할 수 없습니다'; };   // whyNoEdit is declared further down — the first panel draw may come before it
+  const w2Tab = (t, fid) => { const b = document.querySelector(`#rp [data-tab="${t}"]`); if (b) b.click(); const f = fid && $(fid); if (f) f.focus(); };
+  const w2Blocked = b => { if (b && b.getAttribute('aria-disabled') === 'true') { toast(b.title, 'info'); return true; } return false; };
+  function entClsRows(e) {
+    const ed = canEdit() && !e.ref, opt = (v, l, cur) => `<option value="${hx(v)}"${v === cur ? ' selected' : ''}>${hx(l)}</option>`;
+    const ex = w2SysExcluded(e) ? ' <span class="badge" title="설정 › 시스템 컬럼 › 제외할 테이블 유형">시스템 컬럼 제외</span>' : '';
+    if (!ed) return `<dt>분류</dt><dd>${hx(w2ClsName(e.c))}</dd><dt>단계</dt><dd>${hx(w2Level(e) || '—')}</dd><dt>유형</dt><dd>${hx(w2Type(e))}${ex}</dd>`;
+    const cls = ['', 'K', 'M', 'A'].concat(e.c && !W2_CLS[e.c] ? [e.c] : []);
+    return `<dt><label for="ent-cls">분류</label></dt><dd><select class="input" id="ent-cls" aria-describedby="ent-cls-h">${cls.map(c => opt(c, w2ClsName(c), e.c || '')).join('')}</select></dd>
+      <dt><label for="ent-lv">단계</label></dt><dd><select class="input" id="ent-lv" aria-describedby="ent-cls-h">${opt('', '정하지 않음', w2Level(e))}${W2_LV.map(v => opt(v, v, w2Level(e))).join('')}</select><span class="help" id="ent-cls-h">분류를 바꾸면 단계가 따라 바뀝니다 — 키 · 메인 → 본질적, 행위 → 실용적. 단계는 따로 고칠 수 있습니다</span></dd>
+      <dt><label for="ent-ty">유형</label></dt><dd><select class="input" id="ent-ty">${W2_TY.map(v => opt(v, v, w2Type(e))).join('')}</select>${ex}</dd>`;
+  }
+  function libRow(e) {
+    if (e.ref) return '';
+    const why = w2Why();
+    return `<div class="flex u-gap-8 u-mt-8 u-wrap"><span class="caption muted grow" id="lib-st">공통 엔터티 라이브러리: ${e.lib ? '<b>등록됨</b> — 이 영역이 확정되면 다른 업무 영역이 참조로 가져올 수 있습니다' : '등록 안 됨'}</span>${noEditRole ? '' : `<button type="button" class="btn sm${why ? ' disabled' : ''}" id="lib-reg"${why ? ` aria-disabled="true" title="${hx(why)}"` : ''}>${e.lib ? '등록 해제' : '공통 엔터티로 등록'}</button>`}<button type="button" class="btn sm ghost" id="lib-use">사용처</button></div>`;
+  }
+  function secChg(e, a, ai) {
+    if (e.ref || noEditRole || a.edit) return '';
+    const why = w2Why();
+    return `<button type="button" class="linkbtn${why ? ' disabled' : ''}" data-secchg="${ai}"${why ? ` aria-disabled="true" title="${hx(why)}"` : ''} aria-label="${hx(a.n)} 보안 속성 변경">변경</button>`;
+  }
+  const libUses = e => w2Library(getModels(), (k, m) => k === AREA ? { E } : modelOf(k, m.ver)).find(o => o.area === AREA && o.id === e.id);
+  function w2Wire(e) {
+    const cs = $('ent-cls'), lv = $('ent-lv'), ty = $('ent-ty');
+    if (cs) cs.onchange = () => { if (guard()) { cs.value = e.c || ''; return; } snap('분류 변경'); const nl = w2SetClass(e, cs.value); render(); w2Tab('ent', 'ent-cls');
+      toast(nl ? `분류를 ‘${hx(w2ClsName(e.c))}’(으)로 바꿨습니다 — 단계를 ‘${nl}’(으)로 맞췄습니다(연동 규칙)` : `분류를 ‘${hx(w2ClsName(e.c))}’(으)로 바꿨습니다`, 'success', undoAction()); };
+    if (lv) lv.onchange = () => { if (guard()) { lv.value = w2Level(e); return; } snap('단계 변경'); if (lv.value) e.lv = lv.value; else delete e.lv; render(); w2Tab('ent', 'ent-lv');
+      const d = W2_CLS[e.c] ? W2_CLS[e.c][1] : ''; toast(`단계를 ‘${e.lv || '정하지 않음'}’(으)로 바꿨습니다${d && e.lv && e.lv !== d ? ` — 분류 ‘${hx(w2ClsName(e.c))}’의 기본 단계(${d})와 다릅니다` : ''}`, 'success', undoAction()); };
+    if (ty) ty.onchange = () => { if (guard()) { ty.value = w2Type(e); return; } snap('유형 변경'); if (ty.value && ty.value !== '일반') e.ty = ty.value; else delete e.ty; render(); w2Tab('ent', 'ent-ty');
+      toast(`유형을 ‘${w2Type(e)}’(으)로 바꿨습니다${w2SysExcluded(e) ? ' — 이 유형은 시스템 컬럼을 붙이지 않습니다(설정 › 시스템 컬럼 › 제외할 테이블 유형)' : ''}`, 'success', undoAction()); };
+    const sp = $('sub-prev'); if (sp) sp.onclick = () => openSubPrev(e);
+    const lr = $('lib-reg'); if (lr) lr.onclick = () => { if (w2Blocked(lr) || guard() || refGuard(e)) return;
+      if (e.lib) { const u = libUses(e), n = u ? u.uses.length : 0; if (n) { toast(`다른 업무 영역 ${n}곳이 참조 중이라 등록을 해제할 수 없습니다 — [사용처]에서 참조하는 영역을 확인하세요`, 'danger'); return; }
+        snap('라이브러리 등록 해제'); delete e.lib; render(); w2Tab('ent', 'lib-reg'); toast(`‘${hx(e.n)}’을(를) 공통 엔터티 라이브러리에서 뺐습니다`, 'info', undoAction()); return; }
+      snap('라이브러리 등록'); e.lib = 1; render(); w2Tab('ent', 'lib-reg'); toast(`‘${hx(e.n)}’을(를) 공통 엔터티로 등록했습니다 — 이 영역이 확정되면 다른 업무 영역이 라이브러리에서 참조로 가져올 수 있습니다`, 'success', undoAction()); };
+    const lu = $('lib-use'); if (lu) lu.onclick = () => openLib(e.id);
+    $('rp-body').querySelectorAll('[data-secchg]').forEach(b => { b.onclick = () => openSec(e, +b.dataset.secchg, b); });
+    const uk = $('uk-add'); if (uk) uk.onclick = () => openUk(e);
+  }
+  function openSubPrev(e) {
+    const cur = w2SubStrat(e), why = e.ref ? '참조 엔터티는 원본 영역에서만 바꿀 수 있습니다' : w2Why();
+    const D = w2Dlg({ id: 'subp', size: 'xwide', title: `서브타입 물리 변환 — ${hx(e.n)}`,
+      body: `<div class="caption muted u-mb-8">${hx(e.sub.kind)} 서브타입 · 구분 ${hx(e.sub.disc)} · ${hx(e.sub.kids.join(', '))}. 고른 전략으로 물리 보기 · DDL에 만들어질 테이블을 미리 봅니다 — 논리 모델은 바뀌지 않습니다.</div>
+        <div role="radiogroup" aria-label="물리 변환 전략" class="u-mb-8">${Object.entries(W2_SUB).map(([k, [l, d]]) => `<label class="flex caption u-mb-4"><input type="radio" name="subp-s" value="${k}"${k === cur ? ' checked data-first' : ''}> <b>${l}</b>${k === cur ? ' <span class="badge">지금</span>' : ''} <span class="muted">— ${d}</span></label>`).join('')}</div><div id="subp-prev"></div>`,
+      foot: `<button class="btn" data-x>닫기</button>${noEditRole || e.ref ? '' : '<button class="btn primary" id="subp-go">이 전략으로 정하기</button>'}` });
+    const pick = () => D.q('input[name="subp-s"]:checked').value;
+    const draw = () => { const s = pick(), P = w2SubSplit(e, E, R, s);
+      D.q('#subp-prev').innerHTML = `${P.warn ? `<div class="banner warning u-mb-8"><i data-ic=warn></i><div>${hx(P.warn)}</div></div>` : ''}<div class="caption u-mb-4" id="subp-sum"><b>테이블 ${P.tables.length}개</b> · 컬럼 ${P.tables.reduce((n, t) => n + t.cols.length, 0)}개 (시스템 컬럼 제외)</div>
+        ${P.tables.map(t => `<div class="caption u-mt-8"><b class="mono">${hx(t.p)}</b> ${hx(t.n)}</div><table class="tbl u-mb-8"><thead><tr><th>컬럼</th><th>속성</th><th>타입</th><th>키</th><th>출처</th></tr></thead><tbody>${t.cols.map(c => `<tr><td class="mono">${hx(c.p)}</td><td>${hx(c.n)}</td><td class="mono">${hx(c.t)}</td><td>${c.pk ? 'PK' : ''}${c.fk ? ' FK' : ''}</td><td class="caption">${c.from ? hx(c.from) : ''}${c.nul ? ' · 널 허용' : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="caption muted">컬럼 없음</td></tr>'}</tbody></table>`).join('')}`;
+      const go = D.q('#subp-go'); if (go) w2Dim(go, why || (s === cur ? '지금 전략과 같습니다' : '')); };
+    D.ov.addEventListener('change', ev => { if (ev.target.name === 'subp-s') draw(); }); draw();
+    const go = D.q('#subp-go'); if (go) go.onclick = () => { if (go.getAttribute('aria-disabled') === 'true') { D.msg(hx(go.title)); return; } if (guard()) return; const s = pick();
+      snap('서브타입 물리 변환'); if (s === 'one') delete e.sub.phys; else e.sub.phys = s; D.close(); render(); w2Tab('ent', 'sub-prev');
+      toast(`‘${hx(e.n)}’ 서브타입 물리 변환을 ‘${W2_SUB[s][0]}’(으)로 정했습니다 — 물리 보기 · DDL은 [물리에 반영] 때 이 전략으로 만듭니다`, 'success', undoAction()); };
+  }
+  function openUk(e) {
+    if (guard() || refGuard(e)) return;
+    const C = e.a.filter(a => !a.edit && !a.ghost && a.p && a.p !== '—'), next = `${e.p}_UK${(e.uk || []).length + 1}`;
+    const D = w2Dlg({ id: 'ukd', title: `UK 묶기 — ${hx(e.p)}`,
+      body: `<div class="caption muted u-mb-8">한 UK로 묶을 컬럼을 고르세요. 고른 순서가 UK 컬럼 순서이고, 이름은 명명 템플릿(<span class="mono">${hx(next)}</span>)을 따릅니다.</div>
+        <table class="tbl"><thead><tr><th><span class="sr-only">고르기</span></th><th>컬럼</th><th>속성</th><th>키</th></tr></thead><tbody>${C.map((a, i) => `<tr><td><input type="checkbox" data-uk="${i}" aria-label="${hx(a.p)} 고르기"${i === 0 ? ' data-first' : ''}></td><td class="mono">${hx(a.p)}</td><td>${hx(a.n)}</td><td>${a.pk ? 'PK' : ''}${a.fk ? ' FK' : ''}</td></tr>`).join('')}</tbody></table>
+        <div class="caption u-mt-8">묶을 컬럼: <b class="mono" id="ukd-cols">—</b></div>`,
+      foot: '<button class="btn" data-x>취소</button><button class="btn primary" id="ukd-go">UK 만들기</button>' });
+    const order = [], cols = () => order.map(i => C[i].p);
+    const sync = () => { const L = cols(), w = w2UkCheck(e, L); D.q('#ukd-cols').textContent = L.join(', ') || '—'; w2Dim(D.q('#ukd-go'), w); D.msg(L.length && w ? hx(w) : ''); };
+    D.ov.addEventListener('change', ev => { const i = ev.target.dataset.uk; if (i == null) return; const k = +i, at = order.indexOf(k); if (ev.target.checked && at < 0) order.push(k); if (!ev.target.checked && at >= 0) order.splice(at, 1); sync(); }); sync();
+    D.q('#ukd-go').onclick = () => { const b = D.q('#ukd-go'); if (b.getAttribute('aria-disabled') === 'true') { D.msg(hx(b.title)); return; } if (guard()) return; const L = cols();
+      snap('UK 묶기'); (e.uk = e.uk || []).push(L.join(', ')); const nm = `${e.p}_UK${e.uk.length}`; D.close(); render(); w2Tab('cons', 'uk-add');
+      toast(`UK ${hx(nm)}(${hx(L.join(', '))})를 만들었습니다 · 이름은 명명 템플릿을 따릅니다`, 'success', undoAction()); };
+  }
+  function openSec(e, ai, btn) {
+    const a = e.a[ai]; if (!a || w2Blocked(btn) || guard() || refGuard(e)) return;
+    const base = w2SecBase(a), opt = (L, cur) => L.map(v => `<option${v === cur ? ' selected' : ''}>${hx(v)}</option>`).join('');
+    const D = w2Dlg({ id: 'secd', title: `보안 속성 직접 지정 — ${hx(e.n)}.${hx(a.n)}`,
+      body: `<div class="caption muted u-mb-8">상속값: 개인정보 <b>${hx(base.sec)}</b> · 암호화 <b>${hx(base.enc)}</b>${a.dom ? ` (도메인 ${hx(a.dom)})` : ''}. 상속값보다 <b>강하게만</b> 지정할 수 있고, 사유가 남아 확정 결재에서 DA가 확인합니다.</div>
+        <div class="field-row"><div class="field"><label for="secd-sec">개인정보</label><select class="input" id="secd-sec" data-first>${opt(W2_SEC, a.sec || '없음')}</select></div><div class="field"><label for="secd-enc">암호화</label><select class="input" id="secd-enc">${opt(W2_ENC, a.enc || '없음')}</select></div></div>
+        <div class="field"><label for="secd-why">사유 <span class="faint">(필수 · 5자 이상)</span></label><textarea class="input" id="secd-why" rows="2" placeholder="예: 고객 연락처라 암호화해 저장 — 개인정보 보호법 제24조">${hx(a.secWhy || '')}</textarea></div><div class="caption u-warning" id="secd-warn" role="status"></div>`,
+      foot: `<button class="btn" data-x>취소</button>${a.secWhy ? '<button class="btn" id="secd-back">상속으로 되돌리기</button>' : ''}<button class="btn primary" id="secd-go">지정</button>` });
+    const v = () => [D.q('#secd-sec').value, D.q('#secd-enc').value, D.q('#secd-why').value];
+    const sync = () => { const [s, c, w] = v(); w2Dim(D.q('#secd-go'), w2SecCheck(a, s, c, w)); D.q('#secd-warn').textContent = w2SecWarn(s, c); };
+    D.ov.addEventListener('input', sync); D.ov.addEventListener('change', sync); sync();
+    D.q('#secd-go').onclick = () => { const [s, c, w] = v(), why = w2SecCheck(a, s, c, w); if (why) { D.msg(hx(why)); return; } if (guard()) return;
+      snap('보안 직접 지정'); if (!a.secWhy) a.secBase = base; a.sec = s === '없음' ? '' : s; a.enc = c; a.secWhy = w.trim(); a.secSrc = '직접 지정';
+      pushAudit({ act: '보안 속성 직접 지정', target: `${e.p}.${a.p}`, why: `개인정보 ${s} · 암호화 ${c} — ${a.secWhy}` }); D.close(); render(); w2Tab('sec');
+      toast(`‘${hx(e.n)}.${hx(a.n)}’ 보안 속성을 직접 지정했습니다(개인정보 ${hx(s)} · 암호화 ${hx(c)}) — 사유가 남고 확정 결재에서 DA가 확인합니다`, 'success', undoAction()); };
+    const bk = D.q('#secd-back'); if (bk) bk.onclick = () => { if (guard()) return; snap('보안 상속으로'); const b0 = a.secBase || base; a.sec = b0.sec === '없음' ? '' : b0.sec; a.enc = b0.enc; ['secWhy', 'secBase', 'secSrc'].forEach(k => delete a[k]);
+      pushAudit({ act: '보안 속성 상속으로 되돌림', target: `${e.p}.${a.p}`, why: '' }); D.close(); render(); w2Tab('sec'); toast(`‘${hx(e.n)}.${hx(a.n)}’ 보안 속성을 상속값으로 되돌렸습니다`, 'info', undoAction()); };
+  }
+  function openLib(fid) {
+    const L = w2Library(getModels(), (k, m) => k === AREA ? { E } : modelOf(k, m.ver)), why = w2Why(), here = id => E.some(x => x.ref && (x.refId || x.id) === id);
+    const act = o => { if (o.area === AREA) return '<span class="caption muted">이 영역의 원본</span>';
+      if (o.common) { if (ent(o.id)) return '<span class="badge">참조 중</span>'; if (noEditRole) return ''; return `<button type="button" class="btn sm${why ? ' disabled' : ''}" data-libcm="${hx(o.id)}"${why ? ` aria-disabled="true" title="${hx(why)}"` : ''}>참조로 가져오기</button>`; }
+      const mine = E.find(x => x.ref && x.refArea === o.area && (x.refId || x.id) === o.id);
+      if (mine) { const st = refStale(mine); return st && !noEditRole ? `<button type="button" class="btn sm${why ? ' disabled' : ''}" data-libup="${hx(mine.id)}"${why ? ` aria-disabled="true" title="${hx(why)}"` : ''}>원본 v${st}로 갱신</button>` : '<span class="badge">참조 중</span>'; }
+      if (noEditRole) return '';
+      const w = why || (!o.base ? '원본 영역에 확정본이 없어 아직 참조할 수 없습니다' : here(o.id) ? '이 영역에 같은 엔터티가 이미 있습니다' : '');
+      return `<button type="button" class="btn sm${w ? ' disabled' : ''}" data-libadd="${hx(o.area)}|${hx(o.id)}"${w ? ` aria-disabled="true" title="${hx(w)}"` : ''}>참조로 가져오기</button>`; };
+    const D = w2Dlg({ id: 'libd', size: 'xwide', title: `공통 엔터티 라이브러리 — ${L.length}개`,
+      body: `<div class="caption muted u-mb-8">원본 영역에서 등록한 공통 엔터티와 다른 영역이 참조 중인 엔터티입니다. 참조는 원본의 <b>최신 확정본</b>을 따르고, 원본이 새로 확정되면 사용처 영역의 담당 모델러에게 알림(공통 엔터티 변경)이 갑니다.</div>
+        ${L.length ? `<table class="tbl"><thead><tr><th>엔터티</th><th>원본 영역</th><th>원본 확정본</th><th>사용처</th><th>변경 알림</th><th></th></tr></thead><tbody>${L.map(o => `<tr${o.id === fid && o.area === AREA ? ' class="hl" data-first-row' : ''}><td><b>${hx(o.n)}</b> <span class="mono faint">${hx(o.p)}</span></td><td>${hx(o.srcName)}</td><td>${o.common ? '<span class="faint">공통 영역 기준</span>' : o.base ? 'v' + o.base : '<span class="faint">없음</span>'}</td>
+          <td class="caption">${o.uses.length ? o.uses.map(u => `${hx(u.name)}${u.common ? '' : ` <span class="mono">v${u.ver}</span>`}${u.stale ? ' <span class="badge b-warning">갱신 필요</span>' : ''}`).join('<br>') : '<span class="faint">없음</span>'}</td>
+          <td>${o.stale ? `<span class="badge b-warning">알림 ${o.stale}곳</span>` : '<span class="faint">—</span>'}</td><td>${act(o)}</td></tr>`).join('')}</tbody></table>`
+          : '<div class="caption muted u-tc u-p-32">등록된 공통 엔터티가 없습니다 — 엔터티 탭의 [공통 엔터티로 등록]으로 등록합니다</div>'}`,
+      foot: '<button class="btn" data-x>닫기</button>' });
+    D.ov.addEventListener('click', ev => { const a = ev.target.closest('[data-libadd]'), u = ev.target.closest('[data-libup]'), cm = ev.target.closest('[data-libcm]'); if (!a && !u && !cm) return; const b = a || u || cm;
+      if (b.getAttribute('aria-disabled') === 'true') { D.msg(hx(b.title)); return; }
+      if (cm) { D.close(); window.__importRef(cm.dataset.libcm); return; }
+      if (a) { const [k, id] = a.dataset.libadd.split('|'); D.close(); addRef(k, id); return; }
+      D.close(); refreshRef(ent(u.dataset.libup)); });
+    const hl = D.ov.querySelector('[data-first-row]'); if (hl) hl.scrollIntoView({ block: 'nearest' });
+  }
+  function openSyncPrev() {
+    const L = syncList(); if (!L.length) { toast('물리에 반영할 논리 변경이 없습니다', 'info'); return; }
+    const G = w2SyncGroups(L), why = w2Why();
+    const D = w2Dlg({ id: 'syp', size: 'xwide', title: `물리에 반영 미리보기 — 논리 변경 ${L.length}건`,
+      body: `<div class="caption muted u-mb-8">[반영]하면 물리 보기 · 작업본 DDL이 지금 논리 모델과 같아집니다. 반영 전에는 확정 신청이 막히고, 반영은 실행 취소 한 번으로 되돌릴 수 있습니다.</div>
+        ${G.map(g => `<div class="section-t">${g.name} <span class="n">${g.rows.length}</span></div><table class="tbl u-mb-8"><thead><tr><th>작업</th><th>대상</th><th>변경</th></tr></thead><tbody>${g.rows.map(r => `<tr><td><span class="badge${r.op === '삭제' ? ' b-danger' : r.op === '추가' ? ' b-success' : ''}">${r.op}</span></td><td>${hx(r.en || '')}${r.a ? '.' + hx(r.a) : ''}</td><td class="caption">${hx(r.msg)}</td></tr>`).join('')}</tbody></table>`).join('')}`,
+      foot: `<button class="btn" data-x>닫기</button>${noEditRole ? '' : `<button class="btn primary" id="syp-go">반영 (${L.length}건)</button>`}` });
+    const go = D.q('#syp-go'); if (go) { w2Dim(go, why); go.onclick = () => { if (go.getAttribute('aria-disabled') === 'true') { D.msg(hx(go.title)); return; } D.close(); syncApply(); }; }
+  }
   function secRows(e) {
     const list = e.a.filter(a => a.sec);
     return `<div class="caption muted u-mb-8">도메인의 보안 속성을 상속합니다. 직접 바꾸면 사유가 남고 확정 결재에서 DA가 확인합니다.</div>
       <table class="tbl"><thead><tr><th>${mode === 'L' ? '속성' : mode === 'A' ? '속성 · 컬럼' : '컬럼'}</th><th>개인정보</th><th>암호화</th><th>출처</th></tr></thead><tbody>
-      ${e.a.map(a => `<tr><td>${mode === 'L' ? hx(a.n) : mode === 'A' ? `${hx(a.n)} <span class="mono faint">${hx(a.p)}</span>` : hx(a.p)}</td><td>${a.sec ? `<span class="badge b-danger">${hx(a.sec)}</span>` : '<span class="faint">—</span>'}</td><td>${a.enc && a.enc !== '없음' ? `<span class="mono">${hx(a.enc)}</span>` : '<span class="faint">없음</span>'}</td><td class="caption">${a.sec ? hx(a.secSrc || '도메인 상속') : ''} <a href="#" data-toast="사유를 입력하면 보안 속성을 직접 지정할 수 있습니다(목업)" data-toast-type="info">변경</a></td></tr>`).join('')}</tbody></table>
+      ${e.a.map((a, ai) => `<tr><td>${mode === 'L' ? hx(a.n) : mode === 'A' ? `${hx(a.n)} <span class="mono faint">${hx(a.p)}</span>` : hx(a.p)}</td><td>${a.sec ? `<span class="badge b-danger">${hx(a.sec)}</span>` : '<span class="faint">—</span>'}</td><td>${a.enc && a.enc !== '없음' ? `<span class="mono">${hx(a.enc)}</span>` : '<span class="faint">없음</span>'}</td><td class="caption">${a.sec ? hx(a.secSrc || '도메인 상속') : ''}${a.secWhy ? ` <span class="badge b-warning" title="사유: ${hx(a.secWhy)}">직접 지정</span>` : ''} ${secChg(e, a, ai)}</td></tr>`).join('')}</tbody></table>
       ${list.length ? `<div class="caption u-mt-8">개인정보 ${list.length}개 · 암호화 ${list.filter(a => a.enc && a.enc !== '없음').length}개 — 산출물 ‘개인정보 컬럼 목록’에 포함됩니다.</div>` : ''}`;
   }
   function panel() {
@@ -1247,7 +1372,7 @@ window.pageInit = function () {
     const e = ent(sel);
     t.textContent = mode !== 'P' ? e.n : e.p; sub.textContent = (mode !== 'P' ? e.p : e.n) + ' · 분류 ' + e.c + (e.ref ? ' · 공통 참조' : '');
     const rels = R.filter(r => r.f === e.id || r.t === e.id).map(r => `${hx(ent(r.f).n)} → ${hx(ent(r.t).n)} <span class="faint">(${({ nonid: '1:N 비식별', id: '1:N 식별', one: '1:1', mn: 'M:N' })[r.k]}${r.xg ? ' · 배타' : ''})</span>`);
-    const sysRows = mode !== 'L' && !e.ref ? SYS_COLS.map(c => `<tr class="ag-sys"><td colspan="2"><span class="badge">시스템</span></td><td class="ag-n">${c[1]}<span class="s2">${c[0]} · ${c[2]}</span></td><td class="faint">—</td><td></td></tr>`).join('') : '';
+    const sysRows = mode !== 'L' && !e.ref ? w2SysCols(e).map(c => `<tr class="ag-sys"><td colspan="2"><span class="badge">시스템</span></td><td class="ag-n">${c[1]}<span class="s2">${c[0]} · ${c[2]}</span></td><td class="faint">—</td><td></td></tr>`).join('') : '';
     const rst = refStale(e);
     body.innerHTML = `${e.ref ? `<div class="banner${rst ? ' warning' : ''} u-mb-12"><i data-ic=${rst ? 'warn' : 'info'}></i><div class="grow"><b>${hx(e.refName || '공통 영역')} v${e.refVer || '?'} 확정본의 참조</b>입니다. 이 영역에서는 관계만 맺고, 수정은 원본 영역에서 합니다.${rst ? `<br><b>원본 v${rst} 확정본</b>이 나왔습니다 — 갱신하면 속성이 새 확정본으로 바뀝니다.` : ''}
       <div class="flex u-gap-8 u-mt-8">${e.refArea ? `<a class="btn sm" href="model.html?area=${e.refArea}&focus=${e.refId || e.id}">원본 열기</a>` : ''}${rst && canEdit() ? `<button class="btn sm primary" id="ref-up">원본 v${rst}로 갱신</button>` : ''}</div></div></div>` : ''}
@@ -1257,7 +1382,7 @@ window.pageInit = function () {
       <div class="pane on" data-pane="attrs">${attrGrid(e, sysRows)}</div>
       ${mode !== 'L' ? `<div class="pane" data-pane="cons">${consRows(e)}</div>` : ''}
       <div class="pane" data-pane="sec">${secRows(e)}</div>
-      <div class="pane" data-pane="ent"><dl class="kv"><dt>엔터티명</dt><dd>${hx(e.n)}</dd><dt>테이블명</dt><dd class="mono">${hx(e.p)}</dd><dt>분류</dt><dd>${hx(e.c)}</dd><dt>표준화</dt><dd>대상</dd>${e.sub ? `<dt>서브타입</dt><dd>${hx(e.sub.kind)} · 구분 ${hx(e.sub.disc)} · ${hx(e.sub.kids.join(', '))}<br><span class="caption muted">물리 변환: 한 테이블로 합침(기본) · <a href="#" data-toast="서브타입별 테이블로 분할하는 변환을 미리 봅니다(목업)" data-toast-type="info">분할 미리보기</a></span></dd>` : ''}${!canEdit() || e.ref ? `<dt>정의</dt><dd class="wrap">${e.desc ? hx(e.desc) : '<span class="faint">없음</span>'}</dd>` : ''}</dl>
+      <div class="pane" data-pane="ent"><dl class="kv"><dt>엔터티명</dt><dd>${hx(e.n)}</dd><dt>테이블명</dt><dd class="mono">${hx(e.p)}</dd>${entClsRows(e)}<dt>표준화</dt><dd>대상</dd>${e.sub ? `<dt>서브타입</dt><dd>${hx(e.sub.kind)} · 구분 ${hx(e.sub.disc)} · ${hx(e.sub.kids.join(', '))}<br><span class="caption muted" id="sub-strat">물리 변환: ${W2_SUB[w2SubStrat(e)][0]}${w2SubStrat(e) === 'one' ? '(기본)' : ''} · <button type="button" class="linkbtn" id="sub-prev">분할 미리보기</button></span></dd>` : ''}${!canEdit() || e.ref ? `<dt>정의</dt><dd class="wrap">${e.desc ? hx(e.desc) : '<span class="faint">없음</span>'}</dd>` : ''}</dl>${libRow(e)}
         ${!canEdit() || e.ref ? '' : `<div class="field u-mt-8"><label for="ent-desc">정의 <span class="faint">— 테이블 정의서와 테이블 주석(COMMENT)에 들어갑니다</span></label><textarea class="input" id="ent-desc" rows="3" placeholder="예: 프로젝트의 기본 정보를 관리한다" aria-describedby="ent-desc-h">${hx(e.desc || '')}</textarea><span class="help" id="ent-desc-h">엑셀 정의서로 가져온 테이블 설명도 여기에 들어옵니다 · 비어 있으면 모델 검증에서 ${mcLast.rules.defEmpty === 'block' ? '막음' : '경고'}</span></div>`}</div>
       <div class="pane" data-pane="rel"><div class="caption u-lh-22">${rels.join('<br>') || '관계 없음'}</div></div>`;
     $('rp-add').onclick = () => addAttr();
@@ -1267,7 +1392,7 @@ window.pageInit = function () {
     agRestore(body);
     const ru = $('ref-up'); if (ru) ru.onclick = () => refreshRef(e);
     const ix = $('ix-add'); if (ix) ix.onclick = () => { if (guard() || refGuard(e)) return; snap(); (e.ix = e.ix || []).push({ n: `${e.p}_IX${String(90 + (e.ix.length)).padStart(2, '0')}`, c: e.a[1] ? e.a[1].p : e.a[0].p }); render(); document.querySelector('#rp [data-tab="cons"]').click(); toast('인덱스를 추가했습니다 · 이름은 명명 템플릿을 따릅니다'); };
-    const uk = $('uk-add'); if (uk) uk.onclick = () => toast('UK로 묶을 컬럼을 고르세요(목업)', 'info');
+    w2Wire(e);   // T-P5-401: 분류 · 단계 · 유형 · 서브타입 물리 변환 · 라이브러리 · 보안 직접 지정 · UK 묶기
   }
 
   $('exr-go').onclick = () => {   // was 'ex-go' — collided with the export button's id, so this dialog did nothing
@@ -2644,6 +2769,10 @@ window.pageInit = function () {
     toast(`논리 변경 ${n}건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다`, 'success', undoAction()); }
   $('sync-go').onclick = () => { if ($('sync-go').getAttribute('aria-disabled') === 'true') { toast($('sync-go').title, 'info'); return; } syncApply(); };
   $('sync-view').onclick = () => { openCheck(); const g = $('ck-body').querySelector('.mc-g[data-g="sync"]'); if (g) { g.open = true; g.scrollIntoView({ block: 'start' }); const f = g.querySelector('summary'); if (f) f.focus({ preventScroll: true }); } };
+  $('sync-prev').onclick = openSyncPrev;   // T-P5-401: 반영 미리보기 — 바뀔 항목을 종류별로 보고 [반영]
+  $('mi-lib').onclick = () => { setMore(false); openLib(); };
+  // T-P5-401 변경 알림: 참조 중인 공통 엔터티의 원본에 새 확정본이 있으면 열 때 한 번 알림(편집 역할이 있을 때)
+  setTimeout(() => { if (noEditRole || SNAP || DEMO) return; const st = E.filter(x => x.ref && refStale(x)); if (st.length) toast(`공통 엔터티 ${st.length}개(${st.map(x => hx(x.n)).join(', ')})의 원본에 새 확정본이 있습니다 — 갱신하면 속성이 새 확정본으로 바뀝니다`, 'info', { label: '라이브러리 열기', fn: () => openLib() }); }, 900);
   function drawGate() {
     const rows = gateRows(), um = rows.filter(r => r[2].includes('미매핑') || r[2].includes('테이블명')).length, tn = rows.filter(r => r[2].includes('타입')).length;
     $('ban-gate-t').innerHTML = rows.length ? `<b>게이트 A · 경고 ${rows.length}</b> — 미매핑 ${um} · 타입 미정 ${tn}. ${mode === 'A' ? '물리에 반영하기 전에 고칠 항목입니다 — [다음 미매핑으로]로 차례로 보세요.' : '진행은 막지 않습니다.'}` : '<b>게이트 A · 통과</b> — 물리 반영 전 점검에서 남은 경고가 없습니다.';
