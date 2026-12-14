@@ -1440,3 +1440,14 @@
 | F-1439 | [205 리뷰 1 TP4205-01 · 205 보고] domain apprActLabel(packages/domain/src/approval.ts:95) 반려 문구 "DA 반려" · "업무 검토 반려"가 목업(app.js 940 "반려 (대리 — …)")과 다름. 계약 작업으로 목업에 맞춤(rules daIds · bizIds 정규식 · 서버 저장 라벨 · 시험 함께). BH-approvals-041 행 문장을 감리 존재 숨김(404)에 맞춤 | 높음 | 계약 · UX | P4 G6 전 |
 | F-1440 | [205 리뷰 1 TP4205-05] p4-205-approvals-deleg.spec.ts:18 serial + 공유 데이터 — 앞 시험 실패 시 뒤 시험 건너뜀. 시험별 자체 준비 | 중간 | QA | P4 G6 전 |
 | F-1441 | [203 보고] 마이페이지 BE API 없음 — 내 연락처(전화 · 이메일 · 중복 메일 검사 · 감사) · 표시 이름 저장 · 접속 중인 세션 · 로그아웃 · 최근 로그인 · MyAccount 회사명. 화면은 흐리게 + 이유. BH-mypage-004 ~ 009(단위만) · 048 ~ 050 미충족 | 높음 | BE | 105b 뒤 T-P4-203b(P4 G6 전 — 마이그레이션 한 번에 하나) |
+| F-1442 | [203 리뷰 1 TP4203-06] apps/web/src/pages/mypage/ProfileTab.tsx:194 비활성 연락처 옆 [저장] 안내 · 보안 탭 세션 · 최근 로그인 항목이 이유 없이 빠짐 — 203b API 연결 때 함께 | 중간 | FE | T-P4-203b |
+| F-1443 | [203 리뷰 1 TP4203-07] RoleRequest.tsx:111 미리 채운 창을 닫고 탭을 다녀오면 ?req로 다시 열림 | 중간 | FE | P4 G6 전 |
+| F-1444 | [203 리뷰 1 TP4203-08] ProfileTab.tsx:49 권한표 역할 열 · 허용 칸을 화면이 다시 계산 — iamGetMyPermissions 값 사용 | 중간 | FE | P4 G6 전 |
+| F-1445 | [203 수정 1 보고] s07 ②(/system?system=SCM) 403이 이제 &scope=로 범위 문구(목업 app.js 994줄과 같음) — 시나리오의 역할 문구 소프트 단언과 어긋날 수 있음. G6 전에 s07 실행 확인 | 중간 | QA | P4 G6 전 |
+| F-1446 | [203 수정 1 보고] 임시 비밀번호 배지(BH-mypage-013 후반) — 임시 비밀번호 세션은 변경 전용이라 마이페이지가 열리지 않아 단위 시험만. 목업과 동작 확인 | 낮음 | UX · FE | P5 |
+| F-1447 | [203 재리뷰 1 R03] e2e/behaviors/p4-203-mypage.spec.ts:420 BH-mypage-047 — 비밀번호 변경 감사 기록이 빠져도 통과. 변경한 계정의 새 감사 이벤트 단언 | 중간 | QA | P4 G6 전 |
+| F-1448 | [203 재리뷰 1 R02] apps/web/src/pages/import-excel/ImportExcelPage.tsx:89 — 영역 · 시스템 조회가 모두 403이면 영역 오류를 먼저 골라 서버가 준 시스템 코드를 놓침 | 중간 | FE | P4 G6 전 |
+| F-1449 | [206 보고] apps/api audit/kinds.ts ACT_KIND에 결재 이력 act(신청 · DA 승인 · 업무 승인 · 최종 승인 · 반려 · 회수 · 의견) 없음 — ‘결재’ · ‘자기 승인’ · 모델 확정 칩이 결재 이력을 못 거름 · CSV 종류 칸 빔. BH-audit-012 fixme | 높음 | BE(+ F-1439 계약과 함께) | P4 G6 전 — T-P4-APL |
+| F-1450 | [206 보고] 감사 목록 항목에 문서 단계 · 종류 · before 값이 없어 BH-audit-005 꼬리(· 확정본 · 사전 반영) · 008 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 링크를 못 그림 · 206 리뷰 1 TP4206-03(목업 57줄 · BH-audit-005 완료 결재 꼬리) | 높음 | BE · FE | P4 G6 전 — T-P4-APL |
+| F-1451 | [203 수정 2 보고] 새 감사 문구 ‘이름 · 부서 수정 요청’ · ‘역할 · 담당 변경 요청’을 apps/api audit/kinds.ts 종류 표에 — 감사 칩 · CSV 종류 | 중간 | BE | T-P4-APL |
+| F-1452 | [G4F7 리뷰 1 TP4G4F7-01] apps/api/test/integration/auth-sso.test.ts:525 /auth/me 통합 시험이 기본 정책값만 확인 — 기본값과 다른 pwDays · warnMin을 저장하고 응답 값 단언 | 중간 | BE(시험) | P4 G6 전 |

@@ -22,3 +22,17 @@
     세요. 근거 docs/impl/decisions/D-094-p3-coverage-fill.md:14.
   커밋 26d66fc4를 정적 검토했습니다. git diff --check는 통과했고 테스트는 실행하지 않았습니다.
 ```
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 커밋 6229c2e6) — 통과(지적 0)
+```
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0
+  • TP4205-02 고침. 대리인 본인의 신청과 대리인이 1단계 승인한 문서가 대기함에서 빠지는지 대조 문서와 함께 확인합니다.
+    임시 비밀번호 계정의 위임 지정은 409 CONFLICT_STATE와 not_candidate를 검증합니다. (e2e/behaviors/p4-205-approvals-
+    deleg.spec.ts:128, 337)
+  • TP4205-03 고침. 감리 범위 안의 완료 문서는 읽기 전용으로 열리고, 범위 밖의 완료 문서는 없는 문서와 같은 404를 반환
+    하며 문서 번호를 제외한 응답 본문도 일치하는지 검증합니다. (e2e/behaviors/p4-205-approvals-deleg.spec.ts:268)
+  • TP4205-04 고침. 화면이 보낸 실제 승인 요청의 403 FORBIDDEN과 not_delegated, 요청 전후 단계·리비전·이력 개수의 일치
+    를 검증합니다. (e2e/behaviors/p4-205-approvals-deleg.spec.ts:218)
+  시험 데이터는 API로 준비합니다. F-1439의 서버 문구 단언을 확인했습니다. 6229c2e6의 git diff --check는 통과했고 테스
+  트는 재실행하지 않았습니다.
+```
