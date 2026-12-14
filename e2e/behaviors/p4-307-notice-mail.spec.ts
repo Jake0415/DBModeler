@@ -57,29 +57,47 @@ const DA_TURN = [APPROVER.da, 'tda2', 'tmulti'] as const;
 const NEXT_TURN: Readonly<Record<string, readonly string[]>> = { final: [APPROVER.final, 'town2'] };
 /** 결재 단계 대기 문구(packages/domain notify.ts STEP_WAIT — 목업 app.js 229 · approvals.html 913 · 918) */
 const STEP_WAIT: Readonly<Record<string, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인' };
-/** 기준점 — 지금까지 받은 메일 ID(문서 번호를 알면 그 제목 조각으로, 모르면 최근 목록) */
-async function mailBase(subject?: string): Promise<{ ids: Set<string>; at: Date }> {
-  const at = new Date(Date.now() - 2_000);
-  return { ids: new Set((await findMail(subject ? { subject } : {})).map((m) => m.id)), at };
-}
 /**
- * 한 사건의 메일 — 기준점 뒤 도착한 그 문서의 메일만. 기대(받는 사람 → 제목 전체)가 모두 올 때까지 기다린 뒤, 전달이 끝날 시간(3초)을 두고
- * 도착분 전체(받는 사람 · 제목 쌍)가 기대와 정확히 같은지 단언한다 — 잘못된 사람에게 간 것 · 빠진 것 · 다른 제목 모두 실패.
+ * 제외 집합 — 시험 시작 전 이미 받은 메일 ID(pre) + 앞 사건에서 정확히 검증을 마친 메일 ID(ids). 사건마다 기준점을 새로 찍지 않는다(TP4307-R101):
+ * 앞 사건 검증 뒤 늦게 도착한 잘못된 메일(예: 신청 직후 최종 결재자 town에게 간 것)은 제외 집합 밖이라 다음 사건 검사에서 잡힌다.
  */
-async function eventMails(docId: string, base: { ids: Set<string>; at: Date }, want: ReadonlyArray<readonly [string, string]>, what: string): Promise<MailSummary[]> {
-  const mine = async () => (await findMail({ subject: docId, since: base.at }))
-    .filter((m) => !base.ids.has(m.id) && (m.subject.startsWith(`${docId} `) || m.subject.startsWith(`${docId}.`)));
-  const pairs = (list: MailSummary[]) => list.flatMap((m) => m.to.map((a) => `${a.replace(/@test\.localhost$/i, '')} | ${m.subject}`)).sort();
-  const expected = want.map(([id, s]) => `${id} | ${s}`).sort();
+interface MailSeen { pre: ReadonlySet<string>; ids: Set<string>; at: Date }
+async function mailStart(): Promise<MailSeen> {
+  const at = new Date(Date.now() - 2_000);
+  const pre = new Set((await findMail({})).map((m) => m.id));
+  return { pre, ids: new Set(pre), at };
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** 그 문서의 메일(제목이 ‘{문서 번호} ’ · ‘{문서 번호}.’로 시작) 가운데 시험 시작 뒤 도착하고 제외 집합 밖인 것 전부 */
+const docMails = async (docId: string, at: Date, skip: ReadonlySet<string>) => (await findMail({ subject: docId, since: at }))
+  .filter((m) => !skip.has(m.id) && (m.subject.startsWith(`${docId} `) || m.subject.startsWith(`${docId}.`)));
+/** 받는 사람(시드 계정 id) | 제목 — 한 통에 받는 사람이 여럿이면 쌍도 여럿 */
+const mailPairs = (list: MailSummary[]) => list.flatMap((m) => m.to.map((a) => `${a.replace(/@test\.localhost$/i, '')} | ${m.subject}`)).sort();
+const wantPairs = (want: ReadonlyArray<readonly [string, string]>) => want.map(([id, s]) => `${id} | ${s}`).sort();
+/**
+ * 한 사건의 메일 — 제외 집합 밖의 그 문서 메일 전부. 기대(받는 사람 → 제목 전체)가 모두 올 때까지 폴링(30초)한 뒤, 3초 동안 새 도착이 없을 때까지
+ * 안정 구간을 두고(최대 15초) 도착분 전체(받는 사람 · 제목 쌍)가 기대와 정확히 같은지 단언한다 — 잘못된 사람에게 간 것 · 빠진 것 · 다른 제목 ·
+ * 앞 사건 뒤 늦게 온 것 모두 실패. 통과하면 이 사건 메일 ID만 제외 집합에 넣는다.
+ */
+async function eventMails(docId: string, seen: MailSeen, want: ReadonlyArray<readonly [string, string]>, what: string): Promise<MailSummary[]> {
+  const mine = () => docMails(docId, seen.at, seen.ids);
+  const expected = wantPairs(want);
   const until = Date.now() + 30_000;
   let got = await mine();
-  while (!expected.every((e) => pairs(got).includes(e)) && Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 500));
+  while (!expected.every((e) => mailPairs(got).includes(e)) && Date.now() < until) {
+    await sleep(500);
     got = await mine();
   }
-  await new Promise((r) => setTimeout(r, 3_000));
-  got = await mine();
-  expect(pairs(got), `${what} 뒤 메일(받는 사람 | 제목) 전체`).toEqual(expected);
+  const settle = Date.now() + 15_000;
+  for (;;) {
+    await sleep(3_000);
+    const again = await mine();
+    const same = again.length === got.length && again.every((m) => got.some((g) => g.id === m.id));
+    got = again;
+    if (same || Date.now() >= settle) break;
+  }
+  expect(mailPairs(got), `${what} 뒤 메일(받는 사람 | 제목) 전체`).toEqual(expected);
+  for (const m of got) seen.ids.add(m.id);
   return got;
 }
 async function as(browser: Browser, id: string, path = '/'): Promise<Page> {
@@ -175,17 +193,16 @@ test.describe('메일 수신 확인', () => {
 
   test('결재선 메일 — 신청하면 지금 차례 결재자(DA)에게 · 승인하면 다음 차례 결재자에게 · 반려하면 신청자와 앞 단계 결재자에게, 결재선 밖에는 없음', async () => {
     test.setTimeout(180_000);
-    const since = new Date(Date.now() - 2_000);
-    // 사건마다 기준점(그때까지 받은 메일 ID) — 그 뒤 도착분만 보고, 제목(정확히) · 받는 사람 전체 집합을 단언한다(TP4307-03)
-    const base1 = await mailBase();
+    // 제외 집합은 시험 시작 전 메일 + 검증을 마친 메일 ID뿐 — 사건마다 기준점을 새로 찍지 않는다(TP4307-03 · R101). 제목(정확히) · 받는 사람 전체 집합을 단언
+    const seen = await mailStart();
     const doc: Doc = await requestDict(BASE, '메일 시험 신청 307', [{ key: 'k', kind: 'word', op: 'add', name: '메일시험삼공칠', abbr: 'ML307', after: { eng: 'Mail Test' } }], 'none', 'tmod');
     expect(doc.step).toBe('da');
     // 1) 신청 → 지금 차례 DA 결재자 전원(tda · tda2 · tmulti)에게만 ‘결재 요청’(제목 = 목업 app.js 229 꼴)
-    const e1 = await eventMails(doc.id, base1, DA_TURN.map((id) => [id, `${doc.id} 사전 신청 — DA 승인 차례`] as const), '신청');
+    const want1 = DA_TURN.map((id) => [id, `${doc.id} 사전 신청 — DA 승인 차례`] as const);
+    const e1 = await eventMails(doc.id, seen, want1, '신청');
     const b1 = await readMail(e1[0].id);
     expect(b1.from).toBe(MAIL_FROM);
     expect(b1.text).toContain(b1.subject);
-    const base2 = await mailBase(doc.id);
     // 2) DA 승인 → 다음 차례 결재자
     const tda = await apiLoginAs(BASE, APPROVER.da);
     let next: Doc;
@@ -202,8 +219,8 @@ test.describe('메일 수신 확인', () => {
     expect(wait, `다음 단계 ${next.step}`).toBeTruthy();
     expect(NEXT_TURN[next.step], `다음 단계 ${next.step} 결재자 표`).toBeTruthy();
     // DA 승인 뒤 — 다음 차례 결재자 전원에게 ‘결재 요청’, 신청자(tmod)에게 승인 결과. DA(실행한 사람) · 그 밖에는 없음
-    await eventMails(doc.id, base2, [...(NEXT_TURN[next.step] ?? []).map((id) => [id, `${doc.id}. ${wait} 차례`] as const), ['tmod', `${doc.id} DA 승인됨. ${wait} 대기`]], 'DA 승인');
-    const base3 = await mailBase(doc.id);
+    const want2 = [...(NEXT_TURN[next.step] ?? []).map((id) => [id, `${doc.id}. ${wait} 차례`] as const), ['tmod', `${doc.id} DA 승인됨. ${wait} 대기`] as const];
+    await eventMails(doc.id, seen, want2, 'DA 승인');
     // 3) 다음 차례 결재자가 반려 → 신청자(tmod)와 앞 단계 결재자(tda)에게 결과 메일
     const nx = await apiLoginAs(BASE, nextWho);
     try {
@@ -214,9 +231,14 @@ test.describe('메일 수신 확인', () => {
     }
     // 반려 뒤 — 신청자(tmod)와 앞 단계 결재자(tda)에게만 같은 결과 제목. 반려한 사람(실행한 사람) · 결재선 밖에는 없음
     const subj = `${doc.id} 반려됨. 보완 필요`;
-    await eventMails(doc.id, base3, [['tmod', subj], [APPROVER.da, subj]], '반려');
-    // 세 사건 전체 — 결재선 밖(tadm · tview · taud · tmodin)에는 한 통도 없다
-    const all = await recipientsOf(doc.id, since);
-    for (const out of ['tadm', 'tview', 'taud', 'tmodin']) expect(all, `결재선 밖 ${out}`).not.toContain(out);
+    const want3 = [['tmod', subj], [APPROVER.da, subj]] as const;
+    await eventMails(doc.id, seen, want3, '반려');
+    // 세 사건 전체 — 시험 시작 뒤 그 문서 메일 전부(시작 전 메일만 제외)가 세 사건 기대의 합과 정확히 같다(어느 사건 뒤 늦게 온 것도 실패)
+    const all = mailPairs(await docMails(doc.id, seen.at, seen.pre));
+    expect(all, '세 사건 전체 메일(받는 사람 | 제목)').toEqual(wantPairs([...want1, ...want2, ...want3]));
+    // 금지 수신자 — 결재선 밖(tadm · tview · taud · tmodin)에는 한 통도 없고, 최종 결재자 town은 ‘최종 승인 차례’ 한 통뿐(신청 · 반려 메일 없음)
+    const who = all.map((p) => p.split(' | ')[0]);
+    for (const out of ['tadm', 'tview', 'taud', 'tmodin']) expect(who, `결재선 밖 ${out}`).not.toContain(out);
+    expect(all.filter((p) => p.startsWith(`${APPROVER.final} | `)), `최종 결재자 ${APPROVER.final}`).toEqual(wantPairs(want2.filter(([id]) => id === APPROVER.final)));
   });
 });
