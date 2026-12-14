@@ -346,7 +346,8 @@ describe('시스템 정보 창', () => {
   });
   it('시스템 목록 실패 → 실패 문구 + [다시 시도]', async () => {
     const f = fakeCatalog(meOf('tadm'), [ERP]);
-    f.queue.systems = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }];
+    // 시스템 탭의 고르기 목록은 설정 목록(systemLifeList — T-P4-105b)
+    f.queue.admin = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }];
     renderApp('/settings#sys', f.responder);
     fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());

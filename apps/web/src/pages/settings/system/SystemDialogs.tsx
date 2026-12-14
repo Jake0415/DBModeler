@@ -3,17 +3,20 @@
  * - 등록: 이름에 포커스, 코드 입력 정리(대문자 · 숫자 10자), 오류 요약 + 칸 빨간 표시 + 첫 오류 칸 포커스, ‘DBMS는 등록 뒤 바꿀 수 없습니다’ 경고와 확인 체크
  * - 정보: 코드 · DBMS 읽기 전용(바꾸는 방법 안내), 바뀐 것 없음 → 닫고 ‘바뀐 내용이 없습니다’, 저장 → 바뀐 칸만 PATCH(If-Match rev)
  * - 서버 400 · 409 · 403도 화면 검사와 같은 문구(sysRules.sysFailure)
- * W1 밖(만들지 않음): 정보 창 아래 ‘시스템 정리’(사용 중지 · 삭제 · 다시 사용 · 되살리기 · 영구 삭제), 등록 성공 토스트의 ‘(지금 시스템) 시스템 홈’ 단추(토스트에 단추 칸이 없음).
+ * - 정보 창 아래 ‘시스템 정리’(T-P4-105b — 목업 182 · 341 ~ 352줄): 상태별 버튼(사용 중지 · 다시 사용 · 삭제(30일 보관) · 영구 삭제) · 설명 · [되살리기],
+ *   사용 중인 영역이 남으면 흐리게 + 이유(aria-describedby — 누르면 이유 알림). 실행은 부모(SystemTab)가 — 사용 중지 · 삭제 · 영구 삭제는 확인 창 뒤
+ * - 등록: 영구 삭제해 예약된 코드는 화면에서 먼저 막는다(BH-settings-153 — 서버도 409 reason code_reserved)
  */
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { System } from '@neodb/api-client';
+import type { System, SystemAdmin } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { identityEpochNow } from '../../../session/sessionIdentity';
 import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { FormDialog } from '../../system/FormDialog';
 import { useIdempotency } from '../../../lib/idempotency';
+import { CODE_RESERVED, lifeKindOf, tidyView, type LifeKind } from './sysLifeRules';
 import { DBMS_OPTIONS, T, dbmsLabel, infoErrors, infoPatch, normalizeCode, regDoneText, regErrors, sysFailure, type RegField, type RegForm, type SysFailure } from './sysRules';
 
 type Errs = ReadonlyArray<readonly [string, string]>;
@@ -43,7 +46,7 @@ const focusFirst = (prefix: string, list: Errs) => {
 const bad = (list: Errs, f: string) => (list.some(([k]) => k === f) ? true : undefined);
 
 /** from = 등록을 시작할 때의 지금 시스템(목업 curSys()) — 등록 알림의 ‘(지금 시스템) 시스템 홈’ 단추 대상(BH-settings-064 · 목업 settings.html 339줄) */
-export function SystemRegDialog({ systems, from, onClose, onDone, onSession }: { systems: readonly System[]; from?: System | undefined; onClose: () => void; onDone: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
+export function SystemRegDialog({ systems, taken = [], reserved = [], from, onClose, onDone, onSession }: { systems: readonly System[]; taken?: readonly string[]; reserved?: readonly string[]; from?: System | undefined; onClose: () => void; onDone: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
   const api = useApi();
   const toast = useToast();
   const nav = useNavigate();
@@ -60,6 +63,12 @@ export function SystemRegDialog({ systems, from, onClose, onDone, onSession }: {
   const go = async () => {
     if (busy) return;
     const list = regErrors(f, systems);
+    // 삭제 보관 중인 시스템의 코드(기본 키) · 영구 삭제해 예약된 코드(목업 329줄 sysCodeGone)
+    if (!list.some(([k]) => k === 'code')) {
+      const c = f.code.trim();
+      if (reserved.includes(c)) list.push(['code', CODE_RESERVED]);
+      else if (taken.includes(c)) list.push(['code', T.codeDup]);
+    }
     if (list.length) return show(list);
     setBusy(true);
     const body = { code: f.code.trim(), name: f.name.trim(), description: f.description.trim(), dbms: f.dbms as System['dbms'], dbmsVersion: f.dbmsVersion.trim(), schema: f.schema.trim() };
@@ -74,6 +83,7 @@ export function SystemRegDialog({ systems, from, onClose, onDone, onSession }: {
     }
     const x: SysFailure = sysFailure(r, 'reg');
     if (x.kind === 'session') return onSession(r);
+    if (r.status === 409 && (r.error.detail as { reason?: string } | undefined)?.reason === 'code_reserved') return show([['code', CODE_RESERVED]]);
     if (x.kind === 'actor') return; // 행위자 거절 — 셸이 안내(TP3003-02)
     if (x.kind === 'field') show([[x.field, x.text]]);
     else toast(x.text, 'danger');
@@ -153,7 +163,7 @@ export function SystemRegDialog({ systems, from, onClose, onDone, onSession }: {
   );
 }
 
-export function SystemInfoDialog({ system, systems, onClose, onSaved, onSession }: { system: System; systems: readonly System[]; onClose: () => void; onSaved: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
+export function SystemInfoDialog({ system, systems, admin, onTidy, onRevive, onClose, onSaved, onSession }: { system: System; systems: readonly System[]; admin?: SystemAdmin; onTidy?: (k: LifeKind | 'resume') => void; onRevive?: () => void; onClose: () => void; onSaved: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
   const api = useApi();
   const toast = useToast();
   const [f, setF] = useState({ name: system.name, description: system.description, dbmsVersion: system.dbmsVersion, schema: system.schema });
@@ -243,6 +253,43 @@ export function SystemInfoDialog({ system, systems, onClose, onSaved, onSession 
         <label htmlFor="si-schema">기본 스키마 *</label>
         <input className="input mono" id="si-schema" spellCheck={false} value={f.schema} aria-invalid={bad(errs, 'schema')} onChange={(e) => set('schema', e.target.value)} />
       </div>
+      {admin && <Tidy admin={admin} onTidy={onTidy} onRevive={onRevive} />}
     </FormDialog>
+  );
+}
+
+/** 시스템 정보 창 아래 ‘시스템 정리’(목업 182 · 341 ~ 352 · 368 ~ 372줄) — 상태별 버튼 · 설명, 사용 중인 영역이 남으면 흐리게 + 이유(누르면 이유 알림) */
+function Tidy({ admin, onTidy, onRevive }: { admin: SystemAdmin; onTidy?: ((k: LifeKind | 'resume') => void) | undefined; onRevive?: (() => void) | undefined }) {
+  const toast = useToast();
+  const v = tidyView(admin);
+  const click = () => {
+    if (v.blocked) return toast(v.text, 'info');
+    if (v.st === 'off') return onTidy?.('resume');
+    const k = lifeKindOf(v.st);
+    if (k) onTidy?.(k);
+  };
+  return (
+    <div className="dz">
+      <div className="section-t u-mt-0">시스템 정리</div>
+      <div className="caption muted" id="si-off-t">
+        {v.text}
+      </div>
+      <div className="flex u-mt-8">
+        {v.st === 'del' && (
+          <button type="button" className="btn sm" id="si-revive" onClick={() => onRevive?.()}>
+            되살리기
+          </button>
+        )}
+        <button
+          type="button"
+          className={`btn sm${v.danger ? ' danger' : ''}${v.blocked ? ' disabled' : ''}`}
+          id="si-off"
+          {...(v.blocked ? { 'aria-disabled': true, 'aria-describedby': 'si-off-t' } : {})}
+          onClick={click}
+        >
+          {v.label}
+        </button>
+      </div>
+    </div>
   );
 }

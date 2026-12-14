@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, foreignKey, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, foreignKey, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from './schema.js';
 
 /**
@@ -60,6 +60,8 @@ export const systems = catalog.table(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     deletedBy: text('deleted_by'),
     purgeAt: timestamp('purge_at', { withTimezone: true }),
+    /** 사용 중지(T-P4-105b · BH-settings-045 · 072 · 074) — 상단 시스템 목록 · 새 업무 영역에서 빠진다. 상태는 deleted_at이 먼저(삭제 보관 = deleted), 삭제할 때도 off를 켠다(목업 settings.html 394줄) */
+    off: boolean('off').notNull().default(false),
   },
   (t) => [
     check('systems_code_ck', sql`${t.code} ~ '^[A-Z][A-Z0-9]{1,9}$'`),
@@ -67,6 +69,41 @@ export const systems = catalog.table(
     check('systems_dbms_ck', sql`${t.dbms} in ${DBMS_SQL}`),
     foreignKey({ name: 'systems_naming_fk', columns: [t.namingTemplateId, t.namingTemplateVer], foreignColumns: [namingTemplates.id, namingTemplates.ver] }),
   ],
+);
+
+/**
+ * 영구 삭제한 시스템 코드 예약(T-P4-105b · W-6 · F-032 — 목업 app.js dbm-sys-del) — 영구 삭제하면 같은 트랜잭션에서 넣고, 있는 동안 그 코드로 등록하지 못한다.
+ * Admin이 [예약 풀기]로 지운다(담당 배정 · 사업 대상 시스템이 그 코드를 가리키면 풀지 않음). 시스템 행이 지워진 뒤라 외래 키 없음
+ */
+export const reservedSystemCodes = catalog.table(
+  'reserved_system_codes',
+  {
+    code: text('code').primaryKey(),
+    /** 영구 삭제 때 시스템 이름(목록 · 감사 표시) */
+    name: text('name').notNull(),
+    purgedAt: timestamp('purged_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 영구 삭제한 사용자 id — 자동 영구 삭제는 null(‘시스템’) */
+    purgedBy: text('purged_by'),
+  },
+  (t) => [check('reserved_system_codes_code_ck', sql`${t.code} ~ '^[A-Z][A-Z0-9]{1,9}$'`)],
+);
+
+/**
+ * 시스템 컬럼(T-P4-105b · BH-settings-050 — 목업 settings.html 111 ~ 120줄) — 물리 반영 때 모든 테이블에 붙는 공통 컬럼, **모든 시스템 공통**이라 한 행(id = 1).
+ * cols = [{ term, name, type, req }] 순서대로(추가 [용어로 추가]는 P5 — 지금은 기본 네 줄), 두 체크 = 논리 모델에 숨김 · 코드성 테이블(_R)은 등록 컬럼만.
+ */
+export const systemColumns = catalog.table(
+  'system_columns',
+  {
+    id: smallint('id').primaryKey().default(1),
+    cols: jsonb('cols').$type<Array<{ term: string; name: string; type: string; req: boolean }>>().notNull(),
+    hideInLogical: boolean('hide_in_logical').notNull().default(true),
+    codeTableRegOnly: boolean('code_table_reg_only').notNull().default(true),
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: text('updated_by'),
+  },
+  (t) => [check('system_columns_one_ck', sql`${t.id} = 1`)],
 );
 
 /** 업무 영역 — 이름은 시스템 안 유일(살아 있는 것끼리). 만들면 트리거가 같은 트랜잭션에서 model_versions ver 1 · edit를 쓴다 */

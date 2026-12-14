@@ -1,6 +1,6 @@
 // catalog(시스템 · 업무 영역 · 타입 매핑 · 명명 미리보기) + 인증 가짜 서버 — 화면 시험용(iamServer.ts 방식). 모양은 계약 조각(catalog.openapi.json)의 스키마 그대로.
 // 목록은 커서로 나눠 주고, 쓰기 요청은 차례로 정한 응답(없으면 성공)을 준다. 성공한 쓰기는 목록에 반영하고 rev를 올린다(If-Match가 다르면 409). 보낸 요청을 남긴다.
-import type { Area, Me, NamingPreview, System, SystemTypeMap } from '@neodb/api-client';
+import type { Area, Me, NamingPreview, ReservedSystemCode, System, SystemAdmin, SystemColumns, SystemTypeMap } from '@neodb/api-client';
 import { DEFAULT_NAMING_TEMPLATE } from '@neodb/domain';
 import { lookupDenyCode, namingPreview } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../src/session/access';
@@ -18,6 +18,10 @@ export interface FakeCatalog {
   pageSize: number;
   /** 요청별 차례 응답 — 키: systems · system · createSystem · updateSystem · areas · getArea · createArea · updateArea · typeMap · preview */
   queue: Partial<Record<string, Canned[]>>;
+  /** T-P4-105b 시스템 상태(없으면 active) · 영구 삭제 코드 예약 · 시스템 컬럼 — 키: admin · stop · resume · delete · restore · purge · purgeExpired · reserved · release · columns · updateColumns */
+  life: Record<string, Pick<SystemAdmin, 'state' | 'deletedAt' | 'deletedByName' | 'purgeAt'>>;
+  reserved: ReservedSystemCode[];
+  cols: SystemColumns;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
 }
 
@@ -72,6 +76,19 @@ export function fakeCatalog(me: Me | null, systems: System[], areas: Area[] = []
     systems: systems.map((s) => ({ ...s })),
     areas: areas.map((a) => ({ ...a })),
     maps: {},
+    life: {},
+    reserved: [],
+    cols: {
+      cols: [
+        { term: '등록일시', name: 'REG_DT', type: 'DATE', req: true },
+        { term: '등록자ID', name: 'REGR_ID', type: 'VARCHAR2(20)', req: true },
+        { term: '수정일시', name: 'MDFCN_DT', type: 'DATE', req: false },
+        { term: '수정자ID', name: 'MDFR_ID', type: 'VARCHAR2(20)', req: false },
+      ],
+      hideInLogical: true,
+      codeTableRegOnly: true,
+      rev: 1,
+    },
     pageSize: 50,
     queue: {},
     sent: [],
@@ -104,6 +121,53 @@ export function fakeCatalog(me: Me | null, systems: System[], areas: Area[] = []
         const s = sys({ ...b, code: b.code!, description: b.description ?? '', dbmsVersion: b.dbmsVersion ?? '', finalModel: b.finalModel ?? true });
         f.systems.push(s);
         return { status: 201, body: s };
+      }
+      // ---- T-P4-105b 시스템 정리 · 코드 예약 · 시스템 컬럼
+      const adminOf = (x: System): SystemAdmin => {
+        const l = f.life[x.code] ?? { state: 'active', deletedAt: null, deletedByName: null, purgeAt: null };
+        const mine = f.areas.filter((a) => a.systemCode === x.code);
+        return { system: x, ...l, areas: { live: mine.filter((a) => !a.off).map((a) => a.name), total: mine.length } };
+      };
+      if (path === '/api/v1/system-admin/systems' && method === 'GET') return take('admin') ?? { status: 200, body: { items: f.systems.map(adminOf) } };
+      if (path === '/api/v1/systems/purge-expired' && method === 'POST') return take('purgeExpired') ?? { status: 200, body: { purged: [] } };
+      if (path === '/api/v1/system-codes/reserved' && method === 'GET') return take('reserved') ?? { status: 200, body: { items: f.reserved } };
+      const rv = /^\/api\/v1\/system-codes\/reserved\/([^/]+)$/.exec(path);
+      if (rv && method === 'DELETE') {
+        const r = take('release');
+        if (r) return r;
+        const code = decodeURIComponent(rv[1]!);
+        if (!f.reserved.some((x) => x.code === code)) return notFound;
+        f.reserved = f.reserved.filter((x) => x.code !== code);
+        return { status: 200, body: { code } };
+      }
+      if (path === '/api/v1/system-columns' && method === 'GET') return take('columns') ?? { status: 200, body: f.cols };
+      if (path === '/api/v1/system-columns' && method === 'PUT') {
+        const r = take('updateColumns');
+        if (r) return r;
+        if (stale(f.cols.rev)) return staleBody;
+        f.cols = { ...f.cols, ...(body as Partial<SystemColumns>), rev: f.cols.rev + 1 };
+        return { status: 200, body: f.cols };
+      }
+      const lm = /^\/api\/v1\/systems\/([^/]+)\/(stop|resume|delete|restore|purge)$/.exec(path);
+      if (lm && method === 'POST') {
+        const code = decodeURIComponent(lm[1]!);
+        const op = lm[2]!;
+        const r = take(op);
+        if (r) return r;
+        const x = f.systems.find((y) => y.code === code);
+        if (!x) return notFound;
+        if (stale(x.rev)) return staleBody;
+        if (op === 'purge') {
+          f.systems = f.systems.filter((y) => y !== x);
+          f.reserved.push({ code, name: x.name, purgedAt: '2026-12-14T00:00:00.000Z' });
+          return { status: 200, body: { code, name: x.name, refs: { users: 0, projects: 0 } } };
+        }
+        x.rev += 1;
+        f.life[code] =
+          op === 'stop' ? { state: 'off', deletedAt: null, deletedByName: null, purgeAt: null }
+          : op === 'delete' ? { state: 'deleted', deletedAt: '2026-12-14T01:02:00.000Z', deletedByName: '시험 Admin', purgeAt: '2027-01-13' }
+          : { state: 'active', deletedAt: null, deletedByName: null, purgeAt: null };
+        return { status: 200, body: adminOf(x) };
       }
       let m = /^\/api\/v1\/systems\/([^/]+)(?:\/(areas|type-map|naming-preview))?$/.exec(path);
       if (m) {

@@ -21,6 +21,7 @@ import {
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
 
+const RSV = schema.reservedSystemCodes;
 const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, NT = schema.namingTemplates, TM = schema.typeMaps;
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
 
@@ -54,8 +55,8 @@ const SYS_COLS = {
   finalModel: SYS.finalModel, rev: SYS.rev, tid: SYS.namingTemplateId, tver: SYS.namingTemplateVer,
   table: NT.tablePattern, pk: NT.pkPattern, fk: NT.fkPattern, index: NT.indexPattern,
 };
-type SysRow = { code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schemaName: string; finalModel: boolean; rev: number; tid: string; tver: number; table: string; pk: string; fk: string; index: string };
-const toSystem = (r: SysRow, editorCount: number): SystemDto => ({
+export type SysRow = { code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schemaName: string; finalModel: boolean; rev: number; tid: string; tver: number; table: string; pk: string; fk: string; index: string };
+export const toSystem = (r: SysRow, editorCount: number): SystemDto => ({
   code: r.code, name: r.name, description: r.description, dbms: r.dbms, dbmsVersion: r.dbmsVersion, schema: r.schemaName,
   naming: { table: r.table, pk: r.pk, fk: r.fk, index: r.index }, namingRef: { id: r.tid, ver: r.tver }, finalModel: r.finalModel, rev: r.rev, editorCount,
 });
@@ -80,6 +81,8 @@ const byName = (a: { name: string }, b: { name: string }) => KO.compare(a.name, 
 
 const notFound = () => fail('NOT_FOUND');
 const stale = () => fail('CONFLICT_STALE_REVISION');
+/** 영구 삭제해 예약된 코드로 등록(BH-settings-153 — 목업 settings.html 329줄 문구). catalogCreateSystem의 계약 x-errors 안(409 CONFLICT_DUPLICATE field code) · detail.reason code_reserved */
+export const codeReserved = () => new AppError(409, 'CONFLICT_DUPLICATE', '영구 삭제한 시스템의 코드입니다 — 다시 쓰려면 Admin이 [영구 삭제한 시스템 코드]에서 예약을 먼저 풉니다', 'code', { reason: 'code_reserved' });
 const duplicate = (field: 'code' | 'name') => fail('CONFLICT_DUPLICATE', { label: field === 'code' ? '시스템 코드' : '이름' }, { field });
 
 function uniqueViolation(e: unknown): string | null {
@@ -97,7 +100,7 @@ function uniqueViolation(e: unknown): string | null {
  * 시스템 → 편집할 수 있는 활성 계정 수(BH-system-014 · 목업 system.html 141 ma-go) — 지금 DB의 계정마다 @neodb/rules systemEditorCount(canUser(model.edit, { system })):
  * 사용 중지 · 기한 지남은 canUser가 거른다. 영역 담당 범위(biz 할당)와 상관없이 시스템 범위로 본다(계약 catalog System.editorCount · Area.noEditor). 계정은 한 번만 읽는다.
  */
-async function editorCounter(db: Db | DbTx): Promise<(system: string) => number> {
+export async function editorCounter(db: Db | DbTx): Promise<(system: string) => number> {
   const { ctx, users } = await loadRulesCtx(db);
   const all = [...users.values()];
   return (system) => systemEditorCount(ctx, all, system);
@@ -126,12 +129,12 @@ export class CatalogService {
 
   // ---- 판정
 
-  private ctx(areaSystem: Record<string, string> = {}): RulesCtx {
+  ctx(areaSystem: Record<string, string> = {}): RulesCtx {
     return { ...baseCtx(), systemOfArea: (a) => areaSystem[a] ?? null };
   }
 
   /** 거부 코드 → 오류(FORBIDDEN 문구는 가드와 같은 결 — 조치 이름) */
-  private deny(code: 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'NOT_FOUND', action: string, pid: PermId, askedSystem?: string | null): AppError {
+  deny(code: 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'NOT_FOUND', action: string, pid: PermId, askedSystem?: string | null): AppError {
     if (code === 'NOT_FOUND') return notFound();
     // 범위 거부 detail.systemCode(D-123 ⑤ · F-1297) — 요청 경로에 넣은 시스템 코드 그대로만(있는 · 없는 시스템 같은 모양, 영역 거부는 칸 없음)
     if (code === 'FORBIDDEN_SCOPE') { const detail = scopeDeniedDetail(askedSystem); return fail('FORBIDDEN_SCOPE', { action }, detail ? { detail } : {}); }
@@ -162,7 +165,7 @@ export class CatalogService {
    * ② 잠금을 얻은 **뒤** 실행자를 DB에서 다시 읽어 같은 권한 · 대상으로 판정(TP2404-02 — 잠금 대기 중 회수 · 중지 · 기한 · 세션 회수) →
    * ③ fn: 쓰기. 고유 제약 위반(경합)은 409로, 그 밖의 오류는 그대로.
    */
-  private async write<L, T>(
+  async write<L, T>(
     actor: Actor, origin: WriteOrigin, pid: PermId,
     lock: (tx: DbTx) => Promise<{ system: string | null; locked: L }>, fn: (tx: DbTx, locked: L) => Promise<T>, dup?: (constraint: string) => AppError,
   ): Promise<T> {
@@ -195,14 +198,14 @@ export class CatalogService {
    * 시스템 단위 업무 잠금 — 대상 시스템 행을 FOR NO KEY UPDATE로 잠근다(같은 시스템의 영역 만들기 · 타입 매핑 수정 · 시스템 정보 수정끼리 직렬화,
    * 다른 표의 외래 키 검사(KEY SHARE)는 막지 않음). 실행자 재검사 · 어떤 INSERT · UPDATE보다 먼저 부른다(TP2404-R1-01 · 02). 없으면 404.
    */
-  private async lockSystem(tx: DbTx, code: string, liveOnly: boolean): Promise<{ dbms: string }> {
-    const [s] = await tx.select({ dbms: SYS.dbms }).from(SYS)
+  private async lockSystem(tx: DbTx, code: string, liveOnly: boolean): Promise<{ dbms: string; off: boolean }> {
+    const [s] = await tx.select({ dbms: SYS.dbms, off: SYS.off }).from(SYS)
       .where(liveOnly ? and(eq(SYS.code, code), isNull(SYS.deletedAt)) : eq(SYS.code, code)).for('no key update');
     if (!s) throw notFound();
     return s;
   }
 
-  private async audit(tx: DbTx, actor: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; sysCode: string; kind?: 'admin' | 'work'; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
+  async audit(tx: DbTx, actor: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; sysCode: string | null; kind?: 'admin' | 'work'; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
     try {
       await insertAudit(tx, { actor: { id: actor.id, name: actor.name }, ip: origin.ip, kind: a.kind ?? 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: a.before ?? null, after: a.after ?? null });
     } catch {
@@ -212,7 +215,7 @@ export class CatalogService {
 
   // ---- 시스템
 
-  private sysQuery(db: Db | DbTx) {
+  sysQuery(db: Db | DbTx) {
     return db.select(SYS_COLS).from(SYS).innerJoin(NT, and(eq(NT.id, SYS.namingTemplateId), eq(NT.ver, SYS.namingTemplateVer)));
   }
   private async findSystem(db: Db | DbTx, code: string): Promise<SystemDto> {
@@ -230,7 +233,7 @@ export class CatalogService {
     if (d) throw this.deny(d, '시스템 조회', 'model.view');
     const q = parseListQuery(raw);
     const editors = await editorCounter(this.db);
-    const rows = (await this.sysQuery(this.db).where(isNull(SYS.deletedAt)).orderBy(asc(SYS.name), asc(SYS.code))).map((r) => toSystem(r as SysRow, editors(r.code)));
+    const rows = (await this.sysQuery(this.db).where(and(isNull(SYS.deletedAt), eq(SYS.off, false))).orderBy(asc(SYS.name), asc(SYS.code))).map((r) => toSystem(r as SysRow, editors(r.code)));
     const vis = new Set(visibleSystems(this.ctx(), actor, 'model.view', rows.map((r) => r.code)));
     const mine = new Set(actor.systems);
     const sorted = rows.filter((r) => vis.has(r.code)).sort((a, b) => Number(mine.has(b.code)) - Number(mine.has(a.code)) || byName(a, b) || (a.code < b.code ? -1 : 1));
@@ -257,6 +260,8 @@ export class CatalogService {
       return { system: null, locked: null };
     }, async (tx) => {
       await this.assertSystemUnique(tx, { code: s.code, name: s.name });
+      // 영구 삭제한 시스템 코드(예약)는 다시 등록하지 못한다(BH-settings-148 · 153 — 예약 풀기와 같은 잠금 catalog.systems 안에서 본다)
+      if ((await tx.select({ c: RSV.code }).from(RSV).where(eq(RSV.code, s.code))).length) throw codeReserved();
       await tx.insert(SYS).values({ code: s.code, name: s.name, description: s.description, dbms: s.dbms, dbmsVersion: s.dbmsVersion, schemaName: s.schema, finalModel: s.finalModel, createdBy: actor.id });
       const types = await loadLogicalTypes(tx);
       await tx.insert(TM).values({ systemCode: s.code, rules: defaultTypeMap(s.dbms, types), updatedBy: actor.id });
@@ -460,7 +465,9 @@ export class CatalogService {
     const code = await this.systemGate(actor, 'area.create', systemCodeOrNull(rawCode), '업무 영역 만들기');
     const p = parseAreaCreate(body);
     return this.write(actor, origin, 'area.create', async (tx) => {
-      await this.lockSystem(tx, code, true); // 업무 잠금(TP2404-R1-01) — 실행자 재검사 · INSERT보다 먼저
+      const sys = await this.lockSystem(tx, code, true); // 업무 잠금(TP2404-R1-01) — 실행자 재검사 · INSERT보다 먼저
+      // 사용 중지한 시스템에는 새 업무 영역을 만들 수 없다(T-P4-105b — 목업 settings.html 376줄 사용 중지 확인 창)
+      if (sys.off) throw new AppError(404, 'NOT_FOUND', '사용 중지한 시스템에는 업무 영역을 만들 수 없습니다 — 설정 › 시스템 › [시스템 정보]에서 다시 사용으로 바꾼 뒤 만드세요');
       return { system: code, locked: null };
     }, async (tx) => {
       await this.assertOwner(tx, p.owner, code);
