@@ -48,6 +48,13 @@ async function openHome(p: Page): Promise<void> {
   await p.waitForLoadState('networkidle');
   await expect(p.locator('#home [aria-busy="true"]')).toHaveCount(0);
 }
+/** 이 계정이 볼 수 있는 관리 변경 요청 전부(확인함 status=all + 내가 낸 · 나를 대상으로 한 요청) — 저장하지 않은 변경이 요청을 만들지 않았는지 비교 */
+async function reqIds(who: APIRequestContext): Promise<{ all: string[]; mine: string[] }> {
+  const all = await ok<{ items: Array<{ id: string }>; nextCursor: string | null }>(await who.get('/api/v1/admin-requests?status=all&limit=100'), '확인 요청 목록');
+  expect(all.nextCursor, '한 쪽에 다 들어와야 비교가 된다').toBeNull();
+  const mine = await ok<{ items: Array<{ id: string }> }>(await who.get('/api/v1/me/admin-requests'), '내 관리 변경 요청');
+  return { all: all.items.map((x) => x.id).sort(), mine: mine.items.map((x) => x.id).sort() };
+}
 const gapRow = (p: Page) => p.locator('#home table.todo tbody tr').filter({ has: p.locator('td:first-child', { hasText: '결재 공백 — 처리할 사람이 없는 시스템' }) });
 
 test.afterAll(async ({ baseURL }) => {
@@ -105,6 +112,11 @@ test('[N-05] 확인 대기 중인 DA는 결재 판정에 들어가지 않는다 
   const mi = await api(baseURL!, 'tmodin');
   const da = await api(baseURL!, 'tda');
   const rev = async () => (await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${doc.id}`), '문서')).rev;
+  // approversFor — 지금 단계(DA)를 처리할 수 있는 사람 수(stepApprovers). 대기 DA(tmodin)는 세지 않는다 → 확인 뒤에야 1 늘어난다
+  const approvers = async () => (await ok<{ step: string; stepApprovers: number | null }>(await da.get(`/api/v1/approvals/${doc.id}`), '문서 결재자 수'));
+  const a0 = await approvers();
+  expect(a0.step, '사전 신청은 DA 단계에서 시작').toBe('da');
+  expect(typeof a0.stepApprovers, '검토 단계라 결재자 수가 있다').toBe('number');
 
   // canUser — 대기 DA는 없는 역할: 승인 권한(appr.da)이 없다고 403, 결재 대기함에도 없음
   const deny = await mi.post(`/api/v1/approvals/${doc.id}/approve`, { headers: { 'if-match': String(await rev()) }, data: { why: 'N-05 대기 DA' } });
@@ -122,6 +134,10 @@ test('[N-05] 확인 대기 중인 DA는 결재 판정에 들어가지 않는다 
   const c = await confirm(own, pendingReq);
   expect(c.status(), await c.text()).toBe(200);
   expect((await getUser(await api(baseURL!, 'tadm'), 'tmodin')).roles.sort()).toEqual(['da', 'modeler']);
+  // approversFor — 확인된 DA가 이제 결재자 수에 든다(대기 중에 이미 셌다면 늘지 않는다 — 회귀 검출)
+  const a1 = await approvers();
+  expect(a1.step).toBe('da');
+  expect(a1.stepApprovers, '확인 전 결재자 수 + tmodin 1명').toBe(a0.stepApprovers! + 1);
   // 이제 결재 판정에 들어간다 — 승인 · 공백 해소
   const mi2 = await api(baseURL!, 'tmodin');
   const q1 = await ok<{ items: Array<{ id: string }> }>(await mi2.get('/api/v1/approvals?box=queue&limit=100'), '확인 뒤 결재 대기함');
@@ -143,10 +159,21 @@ test('[N-02] 겸임이 바꿀 때 다른 기관 담당자가 없으면 — 저�
   const p = await page(browser, baseURL!, 'town2');
   await p.goto('/settings?user=tbiz');
   await expect(p.locator('#pn-acct h2')).toHaveText('시험 업무 담당자');
+  await p.waitForLoadState('networkidle');
+  const before = await reqIds(town2);
+  // 저장 단계에서 먼저 알리고 저장하지 않는다 — 계정 수정(PATCH /users/…)을 아예 보내지 않는다(목업 settings.html 684줄: 확인할 사람이 없으면 return)
+  const sent: string[] = [];
+  p.on('request', (q) => {
+    const path = new URL(q.url()).pathname;
+    if (q.method() !== 'GET' && (path.startsWith('/api/v1/users') || path.startsWith('/api/v1/admin-requests'))) sent.push(`${q.method()} ${path}`);
+  });
   await p.locator('#pn-acct input[data-role="da"]').check();
   await p.getByRole('button', { name: '시험 업무 담당자 저장' }).click();
   await expect(p.locator('#uf-noconf')).toContainText('확인할 기관 담당자가 없습니다');
   await expect(p.locator('#uf-preview')).toHaveCount(0);
+  await p.waitForLoadState('networkidle');
+  expect(sent, '저장 클릭이 계정 수정 · 요청을 보내지 않음').toEqual([]);
+  expect(await reqIds(town2), '화면 저장 뒤 요청 목록 그대로').toEqual(before);
   // API로 바로 보내도 요청을 만들지 않는다
   const r = await town2.patch('/api/v1/users/tbiz', { headers: key(), data: { roles: ['biz', 'da'] } });
   expect(r.status(), await r.text()).toBe(409);
@@ -154,4 +181,5 @@ test('[N-02] 겸임이 바꿀 때 다른 기관 담당자가 없으면 — 저�
   const u = await getUser(adm, 'tbiz');
   expect(u.roles).toEqual(['biz']);
   expect(u.pendingRoles ?? []).toEqual([]);
+  expect(await reqIds(town2), '409 뒤에도 대기 요청이 생기지 않음(직접 호출 전후 목록 같음)').toEqual(before);
 });

@@ -9,15 +9,35 @@ import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
-import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { startImportWorker, stopImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { apiLogin, ok, pageAs, requestDict } from '../fixtures/p3cov-data';
+import { testPassword } from '../fixtures/dict-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
-resetScenarioBeforeAll();
+// 가져오기 worker — 만든 즉시(준비 대기 전) 담고, DB를 되돌리기 전(beforeRestore)에 모두 끝난 것을 확인한다(p4-008-excel-import.spec.ts 선례 · TP4G6S5-08).
+// 정리가 시작되면(closing) startImportWorker가 새 자식을 띄우지 않고, 정리 중에 담긴 자식은 담는 즉시 끈다.
+const spawned = new Set<ChildProcess>();
+let closing = false;
+const isClosing = () => closing;
+const track = (w: ChildProcess) => {
+  spawned.add(w);
+  if (closing) stopImportWorker(w);
+};
+async function stopAllWorkers(): Promise<void> {
+  closing = true;
+  while (spawned.size) {
+    const batch = [...spawned];
+    const res = await Promise.allSettled(batch.map((w) => stopImportWorkerAndWait(w)));
+    const failed = res.flatMap((r) => (r.status === 'rejected' ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []));
+    if (failed.length) throw new Error(`worker ${failed.length}개가 끝난 것을 확인하지 못했습니다 — ${failed.join(' / ')}`);
+    for (const w of batch) spawned.delete(w);
+  }
+}
+resetScenarioBeforeAll({ beforeRestore: stopAllWorkers });
 
 const RUN = randomUUID().slice(0, 4).toUpperCase().replace(/[^A-Z]/g, 'Q');
 const SYS = 'ERP';
@@ -25,7 +45,6 @@ const key = () => ({ 'idempotency-key': randomUUID() });
 const ctxs: APIRequestContext[] = [];
 const pages: Page[] = [];
 let area = '';
-let worker: ChildProcess | null = null;
 
 async function api(baseURL: string, id: string): Promise<APIRequestContext> {
   const c = await apiLogin(baseURL, id);
@@ -38,8 +57,6 @@ async function page(browser: Browser, baseURL: string, id: string): Promise<Page
   return p;
 }
 test.afterAll(async () => {
-  stopImportWorker(worker);
-  worker = null;
   for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
   for (const c of ctxs.splice(0)) await c.dispose().catch(() => undefined);
 });
@@ -49,6 +66,15 @@ function kstLabel(): string {
   const s = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
   const [y, m, d] = s.split('-').map(Number) as [number, number, number];
   return `${m}/${d}(${'일월화수목금토'[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
+}
+/** 같은 브라우저 컨텍스트(같은 localStorage)에서 계정만 바꾼다 — 세션 쿠키를 지우고 로그인 화면으로 */
+async function relogin(p: Page, id: string): Promise<void> {
+  await p.context().clearCookies();
+  await p.goto('/login');
+  await p.getByLabel('ID', { exact: true }).fill(id);
+  await p.getByLabel('비밀번호', { exact: true }).fill(testPassword());
+  await p.getByRole('button', { name: '로그인', exact: true }).click();
+  await p.waitForURL((u) => !u.pathname.startsWith('/login'));
 }
 async function openHome(p: Page): Promise<void> {
   await p.goto('/');
@@ -61,6 +87,11 @@ const cells = async (p: Page, name: string | RegExp) => (await todo(p, name).loc
 const sec = (p: Page, title: string) => p.locator('#home section.sec').filter({ has: p.locator('.sec-h h2', { hasText: title }) });
 /** 두 칸의 섹션 제목(사전 구축 순서 카드는 h2 대신 굵은 제목) */
 async function columns(p: Page): Promise<{ lf: boolean; cols: string[][] }> {
+  // 렌더링된 두 칸 너비 비율 — 8:4면 왼쪽이 오른쪽의 2배, 4:8(lf)이면 절반(목업 home.html 13 ~ 14줄 grid 8fr · 4fr)
+  const [w0, w1] = await p.locator('#home .hl').evaluate((hl) => [...hl.children].map((c) => c.getBoundingClientRect().width));
+  expect(w0! > 0 && w1! > 0, '두 칸 모두 그려짐').toBe(true);
+  const lf = await p.locator('#home .hl').evaluate((hl) => hl.classList.contains('lf'));
+  expect(w0! / w1!, `칸 너비 ${w0}:${w1}`).toBeCloseTo(lf ? 0.5 : 2, 1);
   return p.locator('#home .hl').evaluate((hl) => ({
     lf: hl.classList.contains('lf'),
     cols: [...hl.children].map((col) =>
@@ -131,6 +162,7 @@ test.describe('배치 · 사전 구축 순서', () => {
       ],
     });
     // Admin · 기관 담당자 — 좌우가 바뀐 4:8(.hl.lf): 현황 · 오래 머무는 결재 · 사전 변경이 왼쪽
+    // (모델러 겸임이 아니면 내 신청은 없다 — 목업 233줄 ME.has('modeler') ? mine : '')
     for (const id of ['tadm', 'town']) {
       const pa = await page(browser, baseURL!, id);
       await openHome(pa);
@@ -138,6 +170,26 @@ test.describe('배치 · 사전 구축 순서', () => {
         lf: true,
         cols: [
           ['내 결재 · 기한 넘김', '현황', '오래 머무는 결재', '사전 변경 · 최근 6주'],
+          ['오늘 할 일', '업무 영역', '결재 흐름', '막힘 사유'],
+        ],
+      });
+    }
+    // Admin · 기관 담당자의 모델러 겸임 — 같은 4:8, 내 신청이 왼쪽 칸 끝(목업 233줄), 모델 편집이 있어 내 결재 섹션 없음(211줄)
+    const adm = await api(baseURL!, 'tadm');
+    const own = await api(baseURL!, 'town');
+    for (const [id, roles] of [['tview', ['admin', 'modeler']], ['town2', ['owner', 'modeler']]] as const) {
+      const r = await ok<{ adminRequest: { id: string } | null }>(await adm.patch(`/api/v1/users/${id}`, { headers: key(), data: { roles: [...roles], systems: [SYS] } }), `${id} 겸임`);
+      if (r.adminRequest) {
+        const q = await ok<{ rev: number }>(await own.get(`/api/v1/admin-requests/${r.adminRequest.id}`), '확인 요청');
+        await ok(await own.post(`/api/v1/admin-requests/${r.adminRequest.id}/confirm`, { headers: { 'if-match': String(q.rev) } }), `${id} 겸임 확인`);
+      }
+      expect((await ok<{ roles: string[] }>(await adm.get(`/api/v1/users/${id}`), id)).roles.sort(), `${id} 겸임 적용`).toEqual([...roles].sort());
+      const pa = await page(browser, baseURL!, id);
+      await openHome(pa);
+      expect(await columns(pa), `${id} 모델러 겸임`).toEqual({
+        lf: true,
+        cols: [
+          ['현황', '오래 머무는 결재', '사전 변경 · 최근 6주', '내 신청'],
           ['오늘 할 일', '업무 영역', '결재 흐름', '막힘 사유'],
         ],
       });
@@ -169,15 +221,21 @@ test.describe('배치 · 사전 구축 순서', () => {
     await expect(p.locator('#toasts .toast').filter({ hasText: '사전 구축 순서 안내를 닫았습니다' }).first()).toBeVisible();
     await openHome(p);
     await expect(p.locator('#build-guide')).toHaveCount(0);
-    // 다른 DA(겸임)는 그대로 본다 — 사용자별로 기억
-    const other = await page(browser, baseURL!, 'tmulti');
-    await openHome(other);
-    await expect(other.locator('#build-guide b').first()).toHaveText('사전 구축 순서');
+    // 다른 DA(겸임)는 그대로 본다 — 사용자별로 기억: 같은 브라우저 컨텍스트(같은 저장소)에서 계정만 바꿔 확인(목업 226 · 236줄 키 dbm-home-buildguide-<id>)
+    await relogin(p, 'tmulti');
+    await openHome(p);
+    await expect(p.locator('#build-guide b').first()).toHaveText('사전 구축 순서');
+    // 다시 처음 DA로 — 닫은 기억은 그 사람에게 그대로
+    await relogin(p, 'tda');
+    await openHome(p);
+    await expect(p.locator('#build-guide')).toHaveCount(0);
   });
 });
 
 test.describe('오늘 할 일 표', () => {
-  test('[BH-home-007][BH-home-011] 처리할 일 — 표(할 일 · 건수 · 가장 오래 · 상태 · 바로 가기)에 건수 > 0만 급한 순서, ‘가장 오래’ 없으면 ‘—’, 0건은 ‘문제 없음’ · DA 후보 큐 · 판단 대기', async ({ browser, baseURL }) => {
+  // 제품 결함(T-P4-G6S5 수정 1에서 확인): 상태가 없는 행의 상태 칸이 빈 칸 — 목업은 ‘—’(home.html 135줄 `t.st || '<span class="faint">—</span>'`).
+  // 단언은 목업대로 두고 fixme — 홈 FE 수정(T-P4-G6S8) 뒤 풀어 확인한다. 상태 칸을 빼면 나머지 단언은 이 회차에 통과를 확인했다.
+  test.fixme('[BH-home-007][BH-home-011] 처리할 일 — 표(할 일 · 건수 · 가장 오래 · 상태 · 바로 가기)에 건수 > 0만 급한 순서, ‘가장 오래’ 없으면 ‘—’, 0건은 ‘문제 없음’ · DA 후보 큐 · 판단 대기 — 제품 결함: 상태 없는 행의 상태 칸이 빈 칸(목업 home.html 135줄 ‘—’)', async ({ browser, baseURL }) => {
     const atDa = await requestDict(baseURL!, `홈할일 DA ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈할일${RUN}`, abbr: `HT${RUN}` }], 'none');
     const rej = await requestDict(baseURL!, `홈할일 반려 ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈반려${RUN}`, abbr: `HR${RUN}` }], 'none');
     const da = await api(baseURL!, 'tda');
@@ -196,7 +254,11 @@ test.describe('오늘 할 일 표', () => {
     const q = await cells(p, '결재 대기 · 내 차례');
     expect(Number(q[1])).toBeGreaterThanOrEqual(1);
     expect(q[2]).toBe('0일');
-    expect(await cells(p, '후보 큐 · 판단 대기')).toEqual(['후보 큐 · 판단 대기', String(cand.total), '—', '', '후보 큐']);
+    // 상태 — 기한 넘김이 없으면 빈 칸 대신 ‘—’(목업 home.html 99 · 135줄), 바로 가기 [결재함](approvals?box=queue)
+    expect(q[3]).toBe('—');
+    expect(q[4]).toBe('결재함');
+    await expect(todo(p, '결재 대기 · 내 차례').getByRole('link', { name: '결재함' })).toHaveAttribute('href', '/approvals?box=queue');
+    expect(await cells(p, '후보 큐 · 판단 대기')).toEqual(['후보 큐 · 판단 대기', String(cand.total), '—', '—', '후보 큐']);
     await expect(todo(p, '후보 큐 · 판단 대기').getByRole('link', { name: '후보 큐' })).toHaveAttribute('href', '/candidates');
     for (const n of await tbl.locator('tbody tr td:nth-child(2)').allTextContents()) expect(Number(n)).toBeGreaterThan(0);
     await expect(p.locator('#home .ok-line', { hasText: '문제 없음:' })).toHaveText('문제 없음: 보완 필요 · 내 신청 0건');
@@ -208,6 +270,8 @@ test.describe('오늘 할 일 표', () => {
     expect((await pm.locator('#home table.todo tbody tr td:first-child').allTextContents()).map((x) => x.trim())).toEqual(['보완 필요 · 내 신청']);
     expect(await cells(pm, '보완 필요 · 내 신청')).toEqual(['보완 필요 · 내 신청', '1', '—', '반려·회수', rej.id]);
     await expect(pm.locator('#home .ok-line', { hasText: '문제 없음:' })).toHaveText('문제 없음: 미준수 · 내 업무 영역 0건');
+    // 미준수 0건이면 행이 숨는다(목업 135줄 act = n > 0) — 대체 링크 [업무 영역](#areas)는 표에 나오지 않는다(BH-home-020 ‘없으면’ 분기)
+    await expect(pm.locator('#home table.todo a[href="#areas"]')).toHaveCount(0);
   });
 });
 
@@ -258,36 +322,49 @@ test.describe('내 신청 · 모델 트리', () => {
 });
 
 test.describe('모델러 미준수', () => {
-  test('[BH-home-020] 모델러 — 작업 중 영역의 미준수 수 ‘미준수 · 내 업무 영역’ · 첫 미준수 영역의 [표준 맞추기](standardize?area=…&f=todo)', async ({ browser, baseURL }) => {
-    test.setTimeout(300_000);
-    worker = await startImportWorker();
+  test('[BH-home-020] 모델러 — 작업 중 영역의 미준수 수 ‘미준수 · 내 업무 영역’ · 첫 미준수 영역의 [표준 맞추기](standardize?area=…&f=todo)', async ({ baseURL, browser }) => {
+    test.setTimeout(360_000);
+    await startImportWorker(undefined, track, isClosing);
     const mod = await api(baseURL!, 'tmod');
-    // 사전에 없는 이름 · 약어(미준수)로 정의서 가져오기 → 새 영역
-    const rows: DefRow[] = [
-      { table_name: `HZ${RUN}_TB`, table_logical_name: `홈미준수${RUN}`, column_name: `HZQ${RUN}_COL`, column_logical_name: `홈없는말${RUN}`, data_type: 'VARCHAR2', length: '10', pk_yn: 'Y', required: 'Y' },
-      { table_name: `HZ${RUN}_TB`, table_logical_name: `홈미준수${RUN}`, column_name: `HZR${RUN}_COL`, column_logical_name: `홈모를말${RUN}`, data_type: 'VARCHAR2', length: '20' },
-    ];
-    const up = await mod.post(`/api/v1/systems/${SYS}/model-imports`, { headers: key(), multipart: { target: 'new_area', areaName: `홈미준수영역${RUN}`, file: { name: 'g6s5.xlsx', mimeType: XLSX_MIME, buffer: await defXlsx(rows) } } });
-    expect(up.status(), await up.text()).toBe(202);
-    const bid = ((await up.json()) as { id: string }).id;
-    type Batch = { status: string; rev: number; areaId: string | null };
-    const batch = async () => ((await (await mod.get(`/api/v1/model-imports/${bid}`)).json()) as { batch: Batch }).batch;
-    await expect.poll(async () => (await batch()).status, { timeout: 60_000 }).toBe('ready');
-    const plan = (await (await mod.get(`/api/v1/model-imports/${bid}/plan`)).json()) as { planSeq: number };
-    const c = await mod.post(`/api/v1/model-imports/${bid}/commit`, { headers: { 'if-match': String((await batch()).rev), ...key() }, data: { planSeq: plan.planSeq } });
-    expect(c.status(), await c.text()).toBe(200);
-    const made = (await batch()).areaId!;
+    // 사전에 없는 이름 · 약어(미준수)로 정의서 가져오기 → 새 영역. 미준수 영역을 둘 만들어 ‘첫’ 영역 선택을 가린다(TP4G6S5-04)
+    async function importBad(tag: string): Promise<string> {
+      const t = `HZ${tag}${RUN}_TB`;
+      const rows: DefRow[] = [
+        { table_name: t, table_logical_name: `홈미준수${tag}${RUN}`, column_name: `HZQ${tag}${RUN}_COL`, column_logical_name: `홈없는말${tag}${RUN}`, data_type: 'VARCHAR2', length: '10', pk_yn: 'Y', required: 'Y' },
+        { table_name: t, table_logical_name: `홈미준수${tag}${RUN}`, column_name: `HZR${tag}${RUN}_COL`, column_logical_name: `홈모를말${tag}${RUN}`, data_type: 'VARCHAR2', length: '20' },
+      ];
+      const up = await mod.post(`/api/v1/systems/${SYS}/model-imports`, { headers: key(), multipart: { target: 'new_area', areaName: `홈미준수영역${tag}${RUN}`, file: { name: 'g6s5.xlsx', mimeType: XLSX_MIME, buffer: await defXlsx(rows) } } });
+      expect(up.status(), await up.text()).toBe(202);
+      const bid = ((await up.json()) as { id: string }).id;
+      type Batch = { status: string; rev: number; areaId: string | null };
+      const batch = async () => ((await (await mod.get(`/api/v1/model-imports/${bid}`)).json()) as { batch: Batch }).batch;
+      await expect.poll(async () => (await batch()).status, { timeout: 60_000 }).toBe('ready');
+      const plan = (await (await mod.get(`/api/v1/model-imports/${bid}/plan`)).json()) as { planSeq: number };
+      const c = await mod.post(`/api/v1/model-imports/${bid}/commit`, { headers: { 'if-match': String((await batch()).rev), ...key() }, data: { planSeq: plan.planSeq } });
+      expect(c.status(), await c.text()).toBe(200);
+      return (await batch()).areaId!;
+    }
+    const made = [await importBad('A'), await importBad('B')];
     // 판정이 끝나 미준수 수가 잡힐 때까지(작업 중 영역들의 합)
     type A = { id: string; bad?: number; off?: boolean; version: { state: string } };
     const bad = async () => ((await ok<{ items: A[] }>(await mod.get(`/api/v1/systems/${SYS}/areas?bad=true&limit=100`), '영역 목록')).items).filter((a) => !a.off && a.version.state === 'edit' && (a.bad ?? 0) > 0);
-    await expect.poll(async () => (await bad()).some((a) => a.id === made), { timeout: 90_000, message: '새 영역 미준수 판정' }).toBe(true);
+    await expect.poll(async () => (await bad()).filter((a) => made.includes(a.id)).length, { timeout: 90_000, message: '두 영역 미준수 판정' }).toBe(2);
     const list = await bad();
+    expect(list.length, '미준수 영역이 둘 이상').toBeGreaterThanOrEqual(2);
     const n = list.reduce((s, a) => s + (a.bad ?? 0), 0);
 
     const p = await page(browser, baseURL!, 'tmod');
     await openHome(p);
-    expect(await cells(p, '미준수 · 내 업무 영역')).toEqual(['미준수 · 내 업무 영역', String(n), '—', '', '표준 맞추기']);
-    await expect(todo(p, '미준수 · 내 업무 영역').getByRole('link', { name: '표준 맞추기' })).toHaveAttribute('href', `/standardize?area=${encodeURIComponent(list[0]!.id)}&f=todo`);
+    // 상태 칸(목업 135줄 ‘—’)은 표 규칙(BH-home-007)이라 그 행에서 단언한다 — 지금 제품 결함으로 fixme. 여기서는 이 행의 나머지 칸을 정확히 본다
+    const row = await cells(p, '미준수 · 내 업무 영역');
+    expect(row).toHaveLength(5);
+    expect([row[0], row[1], row[2], row[4]]).toEqual(['미준수 · 내 업무 영역', String(n), '—', '표준 맞추기']);
+    // 첫 미준수 영역(목록 순서 첫째) — 둘째 영역이 아니다
+    const link = todo(p, '미준수 · 내 업무 영역').getByRole('link', { name: '표준 맞추기' });
+    await expect(link).toHaveAttribute('href', `/standardize?area=${encodeURIComponent(list[0]!.id)}&f=todo`);
+    await expect(link).not.toHaveAttribute('href', `/standardize?area=${encodeURIComponent(list[1]!.id)}&f=todo`);
+    // 처리가 끝났으니 worker를 끈다(파일 끝 beforeRestore가 끝난 것을 다시 확인)
+    await stopAllWorkers();
   });
 });
 

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { expect, request, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
-import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { startImportWorker, stopImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
 import { makeSystem } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
@@ -19,17 +19,33 @@ test.describe.configure({ mode: 'serial', timeout: 180_000 });
 const BASE = `http://localhost:${process.env.WEB_PORT || 5173}`;
 const AREA = 'G6S5 산출 양식';
 let collab: CollabHandle | null = null;
-let worker: ChildProcess | null = null;
 let area = '';
+// 가져오기 worker — 만든 즉시(준비 대기 전) 담고, DB를 되돌리기 전(beforeRestore)에 모두 끝난 것을 확인한다(p4-008-excel-import.spec.ts 선례 · TP4G6S5-08).
+const spawned = new Set<ChildProcess>();
+let closing = false;
+const isClosing = () => closing;
+const track = (w: ChildProcess) => {
+  spawned.add(w);
+  if (closing) stopImportWorker(w);
+};
+async function stopAllWorkers(): Promise<void> {
+  closing = true;
+  while (spawned.size) {
+    const batch = [...spawned];
+    const res = await Promise.allSettled(batch.map((w) => stopImportWorkerAndWait(w)));
+    const failed = res.flatMap((r) => (r.status === 'rejected' ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []));
+    if (failed.length) throw new Error(`worker ${failed.length}개가 끝난 것을 확인하지 못했습니다 — ${failed.join(' / ')}`);
+    for (const w of batch) spawned.delete(w);
+  }
+}
 
-test.afterAll('collab · worker 끄기', async () => {
-  stopImportWorker(worker);
-  worker = null;
+test.afterAll('collab 끄기', async () => {
   const h = collab;
   collab = null;
   await stopCollab(h);
 });
-resetScenarioBeforeAll();
+// worker 끄기는 별도 afterAll이 아니라 DB 되돌리기 훅 안의 관문으로 — 끝난 것을 확인하지 못하면 DB를 되돌리지 않는다
+resetScenarioBeforeAll({ beforeRestore: stopAllWorkers });
 
 async function apiAs(id: string): Promise<APIRequestContext> {
   const ctx = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { origin: BASE } });
@@ -127,11 +143,12 @@ test.beforeAll('준비 — collab · worker · 영역 v1 확정본', async ({ br
   const why = collabEnvProblem();
   if (why) throw new Error(why);
   collab = await startFixedCollab();
-  worker = await startImportWorker();
+  await startImportWorker(undefined, track, isClosing);
   await makeSystem(BASE, 'ERP', '통합ERP');
   area = await importArea(AREA, ROWS);
   await applyStd(browser, area);
   await approveAll(await submit(area));
+  // worker는 산출물 만들기(내보내기 작업)에도 쓰므로 켜 둔다 — 파일 끝 beforeRestore에서 끄고 끝난 것을 확인
 });
 
 const toast = (p: Page, t: string | RegExp) => p.locator('#toasts .toast').filter({ hasText: t });
@@ -148,26 +165,38 @@ test('[BH-outputs-019] 양식 · 표지 — 기본은 ‘기관 양식’ · 표
   await expect(cover).toBeChecked();
   await expect(p.locator('label', { has: cover })).toHaveText('표지에 버전·확정일·승인자 넣기');
   const go = p.locator('#o-go');
-  const made = /을\(를\) 만들었습니다 — 최근 만든 산출물에서 내려받으세요/;
+  const made = new RegExp('을\\(를\\) 만들었습니다 — 최근 만든 산출물에서 내려받으세요');
+  /** 옵션을 하나씩 바꿔 만들기 → 새로 뜬 결과 토스트의 꼬리가 정확히 그 조합(목업 209줄 ‘ · {양식}{ · 표지 포함}’)인지 */
+  async function makeAndTail(tail: string): Promise<void> {
+    const before = await toast(p, made).allTextContents();
+    const cnt = (l: string[], t: string) => l.filter((x) => x === t).length;
+    /** 누르기 전보다 개수가 늘어난 문구 = 이번 만들기의 결과 토스트(앞 토스트가 사라져도 늘지 않는다) */
+    const freshNow = async () => {
+      const now = await toast(p, made).allTextContents();
+      return [...new Set(now)].filter((t) => cnt(now, t) > cnt(before, t));
+    };
+    await expect(go).not.toHaveAttribute('aria-disabled', 'true');
+    await go.click();
+    await expect.poll(async () => (await freshNow()).length, { timeout: 120_000, message: `새 결과 토스트(${tail})` }).toBeGreaterThan(0);
+    const fresh = await freshNow();
+    expect(fresh.length, '새 결과 토스트 하나').toBeGreaterThanOrEqual(1);
+    const tailOf = (t: string) => (t.match(/ · (기관 양식|기본 양식)( · 표지 포함)?/) ?? [''])[0];
+    for (const t of new Set(fresh)) expect(tailOf(t), t).toBe(tail);
+    await expect(go).not.toHaveAttribute('aria-busy', 'true');
+  }
 
-  // ① 기본값 그대로 — ‘ · 기관 양식 · 표지 포함’
-  await expect(go).not.toHaveAttribute('aria-disabled', 'true');
-  await go.click();
-  const t1 = toast(p, made).first();
-  await expect(t1).toBeVisible({ timeout: 120_000 });
-  await expect(t1).toContainText(' · 기관 양식 · 표지 포함');
-  await expect(go).not.toHaveAttribute('aria-busy', 'true');
-  const n1 = await toast(p, made).count();
-
-  // ② 기본 양식 · 표지 끔 — ‘ · 기본 양식’(표지 포함 없음)
-  await tpl.selectOption({ label: '기본 양식' });
+  // ① 기본값 그대로 — 기관 양식 · 표지 켬
+  await makeAndTail(' · 기관 양식 · 표지 포함');
+  // ② 표지만 끔(양식은 기관 양식 그대로) — 표지 문구가 체크박스를 따른다
   await cover.uncheck();
-  await go.click();
-  await expect(toast(p, made)).toHaveCount(n1 + 1, { timeout: 120_000 });
-  const t2 = toast(p, made).filter({ hasText: '기본 양식' }).first();
-  await expect(t2).toBeVisible();
-  await expect(t2).not.toContainText('표지 포함');
-  await expect(t2).not.toContainText('기관 양식');
+  await makeAndTail(' · 기관 양식');
+  // ③ 표지 다시 켜고 양식만 기본 양식으로 — 양식 이름이 선택을 따르고 표지 문구는 그대로
+  await cover.check();
+  await tpl.selectOption({ label: '기본 양식' });
+  await makeAndTail(' · 기본 양식 · 표지 포함');
+  // ④ 양식 기본 그대로 표지만 끔
+  await cover.uncheck();
+  await makeAndTail(' · 기본 양식');
   await p.context().close();
 });
 
