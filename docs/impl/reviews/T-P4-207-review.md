@@ -43,3 +43,14 @@
   교를 요구합니다. 범위 축소로 받은 403 agent_role 직후에도 역할을 회수하기 전에 snap을 비교하세요.
   f0e7dc3f 정적 재리뷰와 git show --check를 완료했습니다. E2E는 재실행하지 않았습니다.
 ```
+
+## 재리뷰 2 (gpt-6.2-sol · medium) — R01 고침 · R201 높음은 브랜치 기준(c3db5707 이전) 차이 — 조정자 비차단 판정, 병합
+```
+• 치명 0 · 높음 1 · 중간 0 · 낮음 0
+  TP4207-R01 고침. e2e/scenarios/s10-delegation.spec.ts:368에서 403 agent_role 직후 역할을 회수하기 전에 상태를 비교합
+  니다. 거부 경로 6개 모두 단계·개정 번호·이력 길이·마지막 이력 행을 비교합니다.
+  [TP4207-R201] 높음 · e2e/scenarios/s10-delegation.spec.ts:263 · ④의 기대값 반려는 main의 c3db5707과 docs/ux/mockups/
+  approvals.html:940에 맞습니다. 다만 ea24bd08에는 F-1439가 없어 작업 브랜치의 API는 최종 반려를 반환하므로 새 단언이
+  실패합니다. F-1439를 포함한 기준으로 브랜치를 갱신한 뒤 G1 E2E를 다시 확인하세요.
+  git show --check 통과. E2E는 실행하지 않았습니다.
+```

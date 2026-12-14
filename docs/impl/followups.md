@@ -1471,3 +1471,21 @@
 | F-1470 | [207 리뷰 1 TP4207-07] e2e/scenarios/s17-auditor-scope.spec.ts:132 · 217 · 233 — 감리 숨김 404 본문 NOT_FOUND 단언, 만료 거부의 로그인 · 세션 오류 코드 단언 | 중간 | QA | P4 G6 전 |
 | F-1471 | [204 수정 1 보고] SSO 시작 화면이 ‘최근 업무 영역’이면 IdP 전이라 사용자를 몰라 /model(기본 영역)로 보냄 — 사람별 마지막 영역은 shell/HomePage 또는 서버 처리 필요 | 낮음 | FE | P5 |
 | F-1472 | [204 재리뷰 1 R03] apps/web/src/pages/mypage/WorkTab.tsx:141 — audit.view 없어도 같은 계정 캐시가 남으면 전체 기간 감사 행 · 잘림 안내가 보일 수 있음. 행 · 안내 모두 canAudit로 제어 | 중간 | FE | P4 G6 전 |
+| F-1473 | [204 재리뷰 3 R302] apps/web/src/pages/mypage/WorkTab.tsx:126 — 오프라인에서 후보 다시 시도 시 pending/paused로 오류 · 로딩 표시가 모두 사라짐. 연결 대기 상태 표시 | 중간 | FE | P4 G6 전 |
+| F-1474 | [204 재리뷰 4 R401] apps/web/test/mypage-204-work.test.ts:318 — ‘처음 로딩 끝’ 안내 단언이 후보 조회 끝나기 전에 검사될 수 있음. 후보 쿼리 idle 뒤 단언 | 중간 | FE(시험) | P4 G6 전 |
+| F-1475 | [105b 재리뷰 3 R303] apps/web/src/pages/settings/system/SystemTab.tsx:239 — 실제 409에서 낡은 캐시와 값이 같으면 마지막 입력을 지움. 최신 서버 값 확인 때까지 보존 | 중간 | FE | P4 G6 전 |
+| F-1476 | [105b 재리뷰 3 R304] apps/api/test/integration/system-life.test.ts:394 — 정기 작업 뒤 stale 요청 알림 중복 미확인. 작업 전후 알림 비교 | 중간 | BE(시험) | P4 G6 전 |
+| F-1477 | [G4F8 리뷰 01] vitest.config.ts:13 — 원인 설명(캐시 키에 루트 · 모듈 ID 포함) 재확인 · 설명 고침 | 중간 | 도구 | P6 |
+| F-1478 | [G4F8 리뷰 02] spikes/collab-pin/vitest.config.ts:6 — 독립 실행 시 공용 node_modules/.vitest-cache 사용. 체크아웃 내부 캐시 경로 지정 | 중간 | 도구 | P6 |
+| F-1479 | [G4F8 리뷰 03] scripts/test/vitest-module-cache.test.ts:20 — 드라이브가 다르면 relative()가 절대 경로라 단언이 통과. 기대 경로와 직접 비교 | 낮음 | 도구 | P6 **처리: T-P4-G4F8 수정 1(543f6c1a)** |
+| F-1480 | [XLSP 수정 1 보고] 엑셀 가져오기 문제 목록의 SYSTEM_TABLE_TAKEN · ENTITY_NAME_OTHER_AREA where(올린 사람 권한으로 영역명 › 엔터티명) · REF_OTHER_UNAVAILABLE · REF_* why(다른 영역 이름)도 조회자 권한 재검사 없음 — issueForViewer와 같은 방식으로 조회자 기준 가림(구조화된 영역 id 필요) | 높음 | 계약(rules) + BE | P4 G6 전 **처리: T-P4-XLSR(f448f892)** |
+| F-1481 | [G4F8 수정 1 재리뷰 1 R101] vitest.config.ts:15 · vitest.integration.config.ts:7 — file: 아닌 URL 분기에서도 설정 파일이 속한 체크아웃 루트 기준으로(지금은 cwd라 scripts/에서 돌리면 scripts/ 기준) | 중간 | QA | P6 |
+| F-1482 | [207b 리뷰 1 TP4207b-01 — 조정자 비차단] iam-me 계약 설명 state scheduled = ‘시작 전’ → 목업 mypage 302(열린 비활성 위임 = 예약, 기간 지난 것 포함)에 맞게 설명 고침 · 만료 작업이 지난 위임 행을 닫을지 결정 | 중간 | 계약 · BE | P4 G6 전 |
+| F-1483 | [AUDF 리뷰 1 TP4AUDF-02] apps/web/src/pages/audit/AuditPage.tsx:176 무한 스크롤 감시 콜백이 렌더 전에 두 번 오면 같은 커서 재요청 — 해제 뒤 늦은 콜백 무효화 · cancelRefetch:false | 중간 | FE | P4 G6 전 |
+| F-1484 | [AUDF 재리뷰 1 R01] e2e/behaviors/p4-206-audit-scope.spec.ts:615 loadAll — 두 번 행 수 읽는 사이 마지막 쪽이 붙으면 더 늘기를 기다리다 시간 초과. 반복마다 한 번 읽어 종료 · 증가 판정 | 중간 | QA | P4 G6 전 |
+| F-1485 | [207b 재리뷰 1 R01] apps/api/test/integration/p4-202.test.ts:735 결재 상세 시험 단독 실행 시 앞 시험이 문서를 안 만들어 404 — 문서 준비를 공통 beforeAll로 | 중간 | BE | P4 G6 전 |
+| F-1486 | [203b 리뷰 1 R04] apps/api/src/iam/me-profile.service.ts:40 쓰기 직전 계정 리비전만 확인 — 개별 로그아웃 전에 가드 통과한 쓰기가 회수 뒤 커밋될 수 있음. 트랜잭션 안에서 요청 세션 유효 재확인 | 중간 | BE | P4 G6 전 |
+| F-1487 | [203b 리뷰 1 R05] apps/web/src/pages/mypage/profileForm.ts:94 저장 응답 대기 중 입력한 내용이 성공 시 지워짐 — 저장 중 편집 잠금 또는 요청에 든 변경만 지움 | 중간 | FE | P4 G6 전 |
+| F-1488 | [203b 리뷰 1 R06] apps/web/src/pages/mypage/profileForm.ts:74 중복 판정 주소가 재검사에서 빠져 상대가 주소를 바꾼 뒤에도 다시 열기 전까지 저장 불가 — 저장 재시도 때 서버 재확인 | 중간 | FE | P4 G6 전 |
+| F-1489 | [203b 리뷰 1 R07] apps/web/src/pages/mypage/ProfileTab.tsx:154 프로필 조회 실패해도 로딩 표시 · 표시 이름 칸에 잠긴 이유 연결 없음 — 로딩 · 실패 구분, 칸마다 이유 연결 | 중간 | FE | P4 G6 전 |
+| F-1490 | [XLSR 재리뷰 1 R01] apps/api/test/integration/model-imports.test.ts:453 — REF_* 세 코드 원문 msg · 네 코드 회수 뒤 msg 전체를 직접 단언하지 않음(예: REF_COLUMN_NOT_FOUND msg에 ZZ 남아도 통과). 코드별 원문 · 가림 문구 전체 단언 | 중간 | BE | P4 G6 전 |
