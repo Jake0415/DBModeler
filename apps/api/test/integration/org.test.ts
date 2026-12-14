@@ -29,6 +29,12 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
   let pg: TestPg;
   let api: TestApi;
   const ck: Record<string, string> = {};
+  /** 실행일(KST) 기준 날짜(F-1382 — 고정 날짜는 그 날이 지나면 기한 지남으로 실패한다) */
+  const kstDay = (days: number): string => new Date(Date.now() + 9 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+  const PJ_FROM = kstDay(-30); // 사업 시작(지난 날)
+  const PJ_TO = kstDay(60); // 사업 종료 = 외주 계정 기한(아직 남음 — 로그인 가능)
+  const PJ_EXT = kstDay(240); // 기간 연장 뒤 종료
+  const EXT2_UNTIL = kstDay(-14); // 이미 지난 기한(로그인 불가)
 
   async function req(method: Method, url: string, o: { who: string; body?: unknown; ifMatch?: number | string; idem?: boolean } = { who: 'tadm' }): Promise<Reply> {
     const headers: Record<string, string> = {};
@@ -379,10 +385,10 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
     });
 
     it('[N-03][R-10][S-12] 사업 등록 · 기간 연장(같은 종료일 계정 기한 함께) · 종료(인계 → 일괄 중지 → sess_rev · 내부 계정 연결 풂)', async () => {
-      const bad = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '차세대', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2026-12-31', systems: ['NOPE'] } });
+      const bad = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '차세대', vendor: '용역사', kind: 'out', from: PJ_FROM, to: PJ_TO, systems: ['NOPE'] } });
       expect(bad.status).toBe(400);
       expect(bad.body).toMatchObject({ field: 'systems' });
-      const c = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '차세대', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2026-12-31', systems: ['ERP'] } });
+      const c = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '차세대', vendor: '용역사', kind: 'out', from: PJ_FROM, to: PJ_TO, systems: ['ERP'] } });
       expect(c.status, JSON.stringify(c.body)).toBe(201);
       const pj = c.body.id as string;
       expect(pj).toMatch(/^PJ-\d{2}$/);
@@ -390,15 +396,15 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const extBody = (id: string, until: string, projectId: unknown) => ({
         id, company: '용역사', org: '개발팀', name: `시험 ${id}`, phone: '010-1234-5678', mail: `${id}@example.test`, roles: ['modeler'], systems: ['ERP'], kind: 'out', until, projectId,
       });
-      const noPj = await req('POST', '/users', { who: 'tadm', body: extBody('ext0', '2026-12-31', 'PJ-99') });
+      const noPj = await req('POST', '/users', { who: 'tadm', body: extBody('ext0', PJ_TO, 'PJ-99') });
       expect(noPj.status).toBe(400);
       expect(noPj.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'projectId' });
-      expect((await req('POST', '/users', { who: 'tadm', body: extBody('ext0', '2026-12-31', 'x') })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'projectId' });
-      for (const [id, until] of [['ext1', '2026-12-31'], ['ext2', '2026-11-30']] as const) {
+      expect((await req('POST', '/users', { who: 'tadm', body: extBody('ext0', PJ_TO, 'x') })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'projectId' });
+      for (const [id, until] of [['ext1', PJ_TO], ['ext2', EXT2_UNTIL]] as const) {
         const r = await req('POST', '/users', { who: 'tadm', body: extBody(id, until, pj) });
         expect(r.status, JSON.stringify(r.body)).toBe(201);
         expect(r.body).toMatchObject({ user: { id, projectId: pj, kind: 'out', until } });
-        if (id !== 'ext1') continue; // ext2는 기한(2026-11-30)이 지나 로그인할 수 없다 — 세션은 ext1만(중지 뒤 401 확인)
+        if (id !== 'ext1') continue; // ext2는 기한(EXT2_UNTIL — 실행일 14일 전)이 지나 로그인할 수 없다 — 세션은 ext1만(중지 뒤 401 확인)
         const l = await api.login(id, r.body.tempPassword as string);
         expect(l.status, `${id} 로그인`).toBe(200);
         ck[id] = l.cookie!;
@@ -412,12 +418,12 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       expect((await acts('소속 · 기한 · 조회 범위 변경'))[0]).toMatchObject({ target: '시험 tmod2 (tmod2)', why: `사업 없음 → ${pj}` });
       // 같은 사업을 다시 보내면 바뀐 것 없음
       expect((await req('PATCH', '/users/tmod2', { who: 'tadm', body: { projectId: pj } })).body).toMatchObject({ changed: false });
-      const ext = await req('PATCH', `/projects/${pj}`, { who: 'tadm', ifMatch: 1, body: { to: '2027-06-30' } });
+      const ext = await req('PATCH', `/projects/${pj}`, { who: 'tadm', ifMatch: 1, body: { to: PJ_EXT } });
       expect(ext.status, JSON.stringify(ext.body)).toBe(200);
-      expect(ext.body).toMatchObject({ usersUpdated: 1, project: { to: '2027-06-30', accounts: 3 } });
-      expect((await userRow(pg.db, 'ext1')).until).toBe('2027-06-30');
-      expect((await userRow(pg.db, 'ext2')).until).toBe('2026-11-30');
-      expect((await req('PATCH', `/projects/${pj}`, { who: 'tadm', ifMatch: 2, body: { to: '2025-01-01' } })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'to' });
+      expect(ext.body).toMatchObject({ usersUpdated: 1, project: { to: PJ_EXT, accounts: 3 } });
+      expect((await userRow(pg.db, 'ext1')).until).toBe(PJ_EXT);
+      expect((await userRow(pg.db, 'ext2')).until).toBe(EXT2_UNTIL);
+      expect((await req('PATCH', `/projects/${pj}`, { who: 'tadm', ifMatch: 2, body: { to: kstDay(-400) } })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'to' });
 
       // ext1이 담당한 업무 영역 — 인계 대상
       const area = await req('POST', '/systems/ERP/areas', { who: 'tadm', idem: true, body: { name: '인계영역' } });
@@ -479,7 +485,7 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       if (!p0.finalDict) expect((await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p0.ver, body: { finalDict: true, selfAppr: p0.selfAppr, why: '시험 — 최종 승인 켬' } })).status).toBe(200);
       expect((await policy()).finalDict).toBe(true);
 
-      const c = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '고도화', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2026-12-31', systems: ['ERP'] } });
+      const c = await req('POST', '/projects', { who: 'tadm', idem: true, body: { name: '고도화', vendor: '용역사', kind: 'out', from: PJ_FROM, to: PJ_TO, systems: ['ERP'] } });
       expect(c.status, JSON.stringify(c.body)).toBe(201);
       const pj = c.body.id as string;
       for (const id of ['ext3', 'ext4']) {
