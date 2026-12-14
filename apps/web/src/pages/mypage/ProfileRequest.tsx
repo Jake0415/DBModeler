@@ -12,7 +12,7 @@ import { useIdempotency } from '../../lib/idempotency';
 import { useToast } from '../../shell/Toast';
 import { FormDialog } from '../system/FormDialog';
 import { myKeys, useFail, useMyProfileRequest } from './myApi';
-import { fmtReqAt, profileReqError, profileReqText } from './myRules';
+import { fmtReqAt, NO_CONFIRMER, profileReqError, profileReqText } from './myRules';
 
 const BUSY_WHY = '처리 중인 요청이 있습니다 — 취소한 뒤 다시 요청하세요';
 
@@ -46,7 +46,7 @@ function ProfDialog(p: { cur: { name: string; org: string }; onClose: () => void
     qc.setQueryData(myKeys.prof(me.id), r.data.request);
     p.onClose();
     toast(
-      r.data.confirmers ? '관리자에게 이름 · 부서 수정을 요청했습니다 — 처리되면 알림으로 알려 드립니다' : '요청을 남겼지만 처리할 다른 관리자가 없습니다 — 관리자 지정이 필요합니다',
+      r.data.confirmers ? '관리자에게 이름 · 부서 수정을 요청했습니다 — 처리되면 알림으로 알려 드립니다' : NO_CONFIRMER,
       r.data.confirmers ? 'success' : 'danger',
     );
   };

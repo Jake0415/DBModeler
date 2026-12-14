@@ -15,7 +15,8 @@ import {
   scopeLine,
 } from '../src/pages/mypage/myRules';
 
-describe('[BH-mypage-004] 전화번호 하이픈 자동 — 목업 147줄', () => {
+// 순수 함수 시험만 — 화면 입력 칸 연결은 미구현(행 004 ~ 009는 F-1441 T-P4-203b가 API · 화면 · E2E로 덮는다, TP4203-04)
+describe('전화번호 하이픈 자동(행 004 순수 함수) — 목업 147줄', () => {
   it.each([
     ['01012345678', '010-1234-5678'],
     ['0212345678', '02-1234-5678'],
@@ -30,23 +31,23 @@ describe('[BH-mypage-004] 전화번호 하이픈 자동 — 목업 147줄', () =
   ])('%s → %s', (raw, out) => expect(fmtPhone(raw)).toBe(out));
 });
 
-describe('[BH-mypage-005 ~ 009] 프로필 검사 — 목업 174 ~ 179줄', () => {
+describe('프로필 검사(행 005 ~ 009 순수 함수) — 목업 174 ~ 179줄', () => {
   const others = ['used@neodb.kr'];
-  it('[BH-mypage-005] 전화번호 형식', () => {
+  it('(행 005) 전화번호 형식', () => {
     expect(checkProfile({ disp: 'a', phone: '010-12-5678', mail: 'a@b.kr' }, others)).toEqual([['phone', '전화번호 형식이 맞지 않습니다 (예: 010-1234-5678, 02-123-4567)']]);
     expect(checkProfile({ disp: 'a', phone: '02-123-4567', mail: 'a@b.kr' }, others)).toEqual([]);
   });
-  it('[BH-mypage-006] 이메일 형식', () => {
+  it('(행 006) 이메일 형식', () => {
     expect(checkProfile({ disp: 'a', phone: '010-1234-5678', mail: 'nope' }, others)).toEqual([['mail', '이메일 형식이 맞지 않습니다']]);
   });
-  it('[BH-mypage-007] 다른 사용자가 쓰는 이메일(대소문자 무시)', () => {
+  it('(행 007) 다른 사용자가 쓰는 이메일(대소문자 무시)', () => {
     expect(checkProfile({ disp: 'a', phone: '010-1234-5678', mail: 'USED@neodb.kr' }, others)).toEqual([['mail', '다른 사용자가 쓰는 이메일입니다']]);
   });
-  it('[BH-mypage-008] 표시 이름이 빔(공백만 포함) · 오류는 칸 순서(표시 이름 · 전화 · 메일)', () => {
+  it('(행 008) 표시 이름이 빔(공백만 포함) · 오류는 칸 순서(표시 이름 · 전화 · 메일)', () => {
     expect(checkProfile({ disp: '  ', phone: 'x', mail: 'y' }, others).map((e) => e[0])).toEqual(['disp', 'phone', 'mail']);
     expect(checkProfile({ disp: '', phone: '010-1234-5678', mail: 'a@b.kr' }, others)).toEqual([['disp', '표시 이름을 입력하세요']]);
   });
-  it('[BH-mypage-009] 고치면 그 칸 오류가 사라진다(같은 판정을 다시 부름)', () => {
+  it('(행 009) 고치면 그 칸 오류가 사라진다(같은 판정을 다시 부름)', () => {
     expect(checkProfile({ disp: 'a', phone: '010-1234-5678', mail: 'a@b.kr' }, others)).toEqual([]);
   });
 });

@@ -384,6 +384,27 @@ describe('영역 읽기 실패', () => {
   });
 });
 
+describe('범위 거부의 시스템 코드(F-1260 · D-123 ⑤ · TP4203-01)', () => {
+  const need = encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+');
+  it('[TP4203-01] 서버가 detail.systemCode(사용자 입력 코드)를 돌려주면 403 주소에 &scope= — 오류 화면 [담당 시스템 추가 요청]으로 이어진다', async () => {
+    const f = fakeOutputs(meOf('tmod'));
+    f.queue.ddl = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x', detail: { systemCode: 'SCM' } } }];
+    renderApp('/ddl?area=a1', f.responder);
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${need}&what=${encodeURIComponent('통합ERP DDL').replace(/%20/g, '+')}&scope=SCM`));
+    cleanup();
+    const g = fakeOutputs(meOf('tmod'));
+    g.queue.area = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x', detail: { systemCode: 'SCM' } } }];
+    renderApp('/ddl?area=a1', g.responder);
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${need}&what=DDL&scope=SCM`));
+  });
+  it('[TP4203-01] 코드가 없거나(영역 거부) 꼴이 틀리면 · FORBIDDEN이면 scope를 싣지 않는다(존재 숨김)', async () => {
+    const f = fakeOutputs(meOf('tmod'));
+    f.queue.area = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x', detail: { systemCode: 'a b<' } } }];
+    renderApp('/ddl?area=a1', f.responder);
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${need}&what=DDL`));
+  });
+});
+
 describe('계약 밖 선택 칸(D-041 ②) · 상태', () => {
   it('[BH-ddl-042] 물리 미반영 n건 — 경고 띠 + [모델에서 반영](model.edit만)', async () => {
     await open('/ddl?area=a1&src=work', 'tmodin', (f) => {

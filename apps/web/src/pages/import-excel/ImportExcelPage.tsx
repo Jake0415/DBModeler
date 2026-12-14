@@ -18,7 +18,7 @@ import { Icon } from '../../shell/icons';
 import { useOpenedSystem } from '../../shell/openedSystem';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
-import { forbiddenPath } from '../../session/authRedirect';
+import { deniedSystem, forbiddenPath } from '../../session/authRedirect';
 import { useIdentityEpoch } from '../../session/sessionIdentity';
 import { useArea } from '../ddl/AreaHead';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
@@ -86,7 +86,7 @@ export function ImportExcelPage() {
   const scope = { need: NEED_SCOPE, what: SCOPE_WHAT };
   // 진행 중에는 캐시에 남은 오류로도 판정하지 않는다 — 이번 답을 기다린다
   if (deciding) return <div className="pad" aria-busy="true" />;
-  if (isScope403(areaErr) || isScope403(req.error)) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT)} replace />;
+  if (isScope403(areaErr) || isScope403(req.error)) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT, deniedSystem(((isScope403(areaErr) ? areaErr : req.error) as CatalogError).error))} replace />;
   if (areaErr) return <CatalogFail error={areaErr} onRetry={() => void ar.refetch()} />;
   if (req.error) return <CatalogFail error={req.error} onRetry={() => void req.refetch()} scope={scope} />;
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;

@@ -65,6 +65,8 @@ export function roleReqLabel(r: { title: string }): string {
 }
 /** 요청 토스트 ‘{역할}을/를 관리자에게 요청했습니다 — …’(목업 josa — 받침이 없거나 한글이 아니면 ‘를’) */
 export const roleReqToast = (label: string): string => `${josaM(label, '을/를')} ${ROLE_CHANGE_SENT}`;
+/** 처리할 다른 관리자가 없음(응답 confirmers 0 — 계약 org-contract 화면 경고 · 목업 205줄) — 요청은 남았다 */
+export const NO_CONFIRMER = '요청을 남겼지만 처리할 다른 관리자가 없습니다 — 관리자 지정이 필요합니다';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 /** 요청 시각 — YYYY-MM-DD HH:mm(이 기기 시간대, 목업 nowStr) */

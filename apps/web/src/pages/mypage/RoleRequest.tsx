@@ -18,7 +18,7 @@ import { useToast } from '../../shell/Toast';
 import { FormDialog } from '../system/FormDialog';
 import { useSystems } from '../system/useCatalog';
 import { myKeys, useFail, useMyRoleRequest } from './myApi';
-import { fmtReqAt, roleReqLabel, roleReqToast } from './myRules';
+import { fmtReqAt, NO_CONFIRMER, roleReqLabel, roleReqToast } from './myRules';
 
 const NEED_WHY = '사유를 입력해야 합니다';
 
@@ -51,7 +51,9 @@ function RoleDialog(p: { opts: ReadonlyArray<{ key: string; label: string }>; in
     const label = p.opts.find((o) => o.key === key)?.label ?? roleReqLabel(r.data.request);
     void qc.invalidateQueries({ queryKey: myKeys.role(me.id) });
     p.onClose();
-    toast(roleReqToast(label), 'success');
+    // 처리할 관리자가 없으면(confirmers 0) 요청은 남았지만 관리자 지정이 필요하다고 알린다(계약 org-contract · 목업 205줄과 같은 결)
+    if (r.data.confirmers) toast(roleReqToast(label), 'success');
+    else toast(NO_CONFIRMER, 'danger');
   };
   return (
     <FormDialog

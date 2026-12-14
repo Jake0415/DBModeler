@@ -133,6 +133,25 @@ describe('역할 변경 요청 — BH-mypage-015 ~ 022', () => {
     expect($('#rr-state .badge')!.className).toBe('badge b-info');
   });
 
+  it('[BH-mypage-018][TP4203-02] 처리할 관리자가 없으면(confirmers 0) 요청은 남기고 ‘관리자 지정이 필요합니다’ 오류 알림 — 성공 문구 없음', async () => {
+    const { my } = open('/mypage', 'tmod', (m) => {
+      m.confirmers = 0;
+    });
+    const btn = await screen.findByRole('button', { name: '역할 변경 요청' });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(btn);
+    fireEvent.change(screen.getByLabelText('요청 역할'), { target: { value: 'da' } });
+    type(screen.getByLabelText('사유 *'), '사전 검토 필요');
+    fireEvent.click(screen.getByRole('button', { name: '요청' }));
+    const t = '요청을 남겼지만 처리할 다른 관리자가 없습니다 — 관리자 지정이 필요합니다';
+    await waitFor(() => expect(toastText()).toContain(t));
+    expect(toastRole(t)).toBe('alert');
+    expect(toastText()).not.toContain('처리되면 알림으로 알려 드립니다');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(myCalls(my, 'POST', '/api/v1/me/role-request')).toHaveLength(1);
+    await waitFor(() => expect($('#rr-state')!.textContent).toContain('요청 중 DA 추가'));
+  });
+
   it('[BH-mypage-018] 시스템 · 역할 해제 본문 — sys:코드 → want system, off → want off', async () => {
     const { roleBody } = await import('../src/pages/mypage/RoleRequest');
     expect(roleBody('sys:ERP', 'w')).toEqual({ want: 'system', system: 'ERP', why: 'w' });

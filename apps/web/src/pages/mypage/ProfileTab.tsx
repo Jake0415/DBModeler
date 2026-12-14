@@ -191,7 +191,7 @@ export function ProfileTab({ me, barOn = false }: { me: Me; barOn?: boolean }) {
         </div>
         <div className="aside">
           <span>결재 알림 메일이 이 주소로 갑니다.</span>
-          <span>아래 [저장]을 누르면 바로 적용되고 감사 로그에 남습니다.</span>
+          <span>서버 연결 뒤 [저장]으로 바꿀 수 있습니다(지금은 바꿀 수 없음).</span>
         </div>
       </div>
       <div className="set-row">

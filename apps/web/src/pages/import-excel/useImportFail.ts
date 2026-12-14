@@ -5,7 +5,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { formatMessage, type ApiError } from '@neodb/domain';
-import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { authRedirect, deniedSystem, forbiddenPath } from '../../session/authRedirect';
 import { isPwChangeOnly } from '../../session/authError';
 import { actorRefused } from '../../session/actor';
 import { safeReturnTo } from '../../session/returnTo';
@@ -31,7 +31,7 @@ export function useImportFail() {
     if (actorRefused(r)) return true;
     // 범위 밖(시스템 · 영역 열람 범위)은 쓰기도 공통 403 화면으로(TP2303-04)
     if (r.error.code === 'FORBIDDEN_SCOPE') {
-      void nav(forbiddenPath(IMPORT_NEED, IMPORT_WHAT), { replace: true });
+      void nav(forbiddenPath(IMPORT_NEED, IMPORT_WHAT, deniedSystem(r.error)), { replace: true });
       return true;
     }
     if (r.error.code === 'FORBIDDEN_STALE_PERMISSION') {
