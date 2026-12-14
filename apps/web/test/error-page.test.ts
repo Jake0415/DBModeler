@@ -7,6 +7,7 @@ import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { ME_QUERY_KEY } from '../src/session/SessionGate';
+import { onlineManager } from '@tanstack/react-query';
 
 const location = () => screen.getByTestId('location').textContent;
 const box = () => document.querySelector<HTMLElement>('.err')!;
@@ -151,6 +152,29 @@ describe('404 · 찾을 수 없음', () => {
     await waitFor(() => expect(hasShell()).toBe(true));
     expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
     expect(screen.getByRole('heading', { name: '찾는 화면이나 문서가 없습니다' })).toBeTruthy();
+  });
+  it('[F-1404][TP4FEG6-01] 오프라인이라 계정 다시 읽기가 대기(paused)여도 — 낡은 권한의 메뉴 · 셸을 그리지 않고, 연결되어 다시 읽은 뒤에 새 계정 셸', async () => {
+    const f = fakeAuth(meOf('tadm'));
+    const view = renderApp('/error?code=404', f.responder);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '관리' })).not.toBeNull());
+    view.go('/print/erd/x');
+    await waitFor(() => expect(location()).toBe('/print/erd/x'));
+    f.state.me = meOf('tmod');
+    onlineManager.setOnline(false);
+    try {
+      await view.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY, refetchType: 'none' });
+      view.go('/error?code=404');
+      await waitFor(() => expect(location()).toBe('/error?code=404'));
+      expect(await screen.findByRole('heading', { name: '찾는 화면이나 문서가 없습니다' })).toBeTruthy();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(view.queryClient.getQueryState(ME_QUERY_KEY)!.fetchStatus).toBe('paused');
+      expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
+      expect(hasShell()).toBe(false);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    await waitFor(() => expect(hasShell()).toBe(true));
+    expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
   });
   it('[F-1404] 범위 밖 403(?scope=)도 다시 읽는 동안은 낡은 ‘내 담당 시스템’ 문구 · 셸 없이, 끝나면 새 계정으로', async () => {
     const f = fakeAuth(meOf('tadm'));

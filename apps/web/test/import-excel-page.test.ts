@@ -831,12 +831,40 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     expect(query().get('need')).toBe(NEED);
     expect(query().get('scope')).toBe('SCM');
   });
-  it('[F-1448] ?area=<범위 밖>만 403(시스템 코드 실림) — 영역 쪽 scope 그대로', async () => {
+  it('[F-1448][TP4FEG6-02][D-123 ⑤] ?area=<범위 밖>만 403 — 주소에 시스템이 없으니 scope 없음(존재 숨김) · 역할 문구 + [역할 변경 요청]', async () => {
     const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
-    cat.queue.getArea = [{ status: 403, body: { ...scope403.body, detail: { systemCode: 'SCM' } } }];
+    // 업무 영역 거부는 사용자가 넣은 시스템 코드가 없어 서버가 코드를 싣지 않는다(D-123 ⑤)
+    cat.queue.getArea = [scope403, scope403];
     renderApp('/import-excel?area=scm_buy', cat.responder);
     await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    expect(query().get('need')).toBe(NEED);
+    expect(query().has('scope')).toBe(false);
+    expect(await screen.findByRole('link', { name: '역할 변경 요청' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '담당 시스템 추가 요청' })).toBeNull();
+  });
+  it('[TP4FEG6-02][D-123 ⑤] ?area=<범위 밖>만 403 — 영역 응답에 코드가 실려 와도 주소의 시스템이 아니므로 scope로 쓰지 않음', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue.getArea = [
+      { status: 403, body: { ...scope403.body, detail: { systemCode: 'SCM' } } },
+      { status: 403, body: { ...scope403.body, detail: { systemCode: 'SCM' } } },
+    ];
+    renderApp('/import-excel?area=scm_buy', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    expect(query().get('need')).toBe(NEED);
+    expect(query().has('scope')).toBe(false);
+    expect(await screen.findByRole('link', { name: '역할 변경 요청' })).toBeTruthy();
+  });
+  it('[TP4FEG6-02][D-123 ⑤] ?system=<범위 밖>만 403 — scope=<시스템 코드> · [담당 시스템 추가 요청]', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue.system = [
+      { status: 403, body: { ...scope403.body, detail: { systemCode: 'SCM' } } },
+      { status: 403, body: { ...scope403.body, detail: { systemCode: 'SCM' } } },
+    ];
+    renderApp('/import-excel?system=SCM', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
     expect(query().get('scope')).toBe('SCM');
+    expect(await screen.findByRole('link', { name: '담당 시스템 추가 요청' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '역할 변경 요청' })).toBeNull();
   });
   it('[TP2407f-01] ?system=&area= — ?system= 조회가 끝나기 전에는 가져오기 화면을 열지 않음', async () => {
     const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);

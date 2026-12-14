@@ -259,8 +259,10 @@ function Bare({ children }: { children: ReactNode }) {
  */
 function WithSession({ code }: { code: Code }) {
   const q = useMe();
-  const [checked, setChecked] = useState(() => !q.isFetching);
-  if (!checked && !q.isFetching) setChecked(true);
+  // 오프라인이면 다시 읽기가 대기(paused)라 isFetching=false — 대기도 ‘아직 다시 읽는 중’으로 본다(TP4FEG6-01)
+  const busy = q.fetchStatus !== 'idle';
+  const [checked, setChecked] = useState(() => !busy);
+  if (!checked && !busy) setChecked(true);
   if (q.isPending) return <div id="app" className="bare" aria-busy="true" />;
   if (!checked && q.isSuccess)
     return (
