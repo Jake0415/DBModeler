@@ -172,11 +172,19 @@ export function AuditPage() {
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !hasNextPage || refetching || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
+    // F-1483(TP4AUDF-02): 이 감시는 다음 쪽을 한 번만 — 렌더(isFetchingNextPage 반영) 전에 콜백이 두 번 와도, 해제 뒤 늦게 와도 같은 커서를 다시 부르지 않는다.
+    // 진행 중 요청이 있으면 취소 · 재요청하지 않고 그것을 쓴다(cancelRefetch: false)
+    let used = false;
     const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+      if (used || isFetchingNextPage || !es.some((e) => e.isIntersecting)) return;
+      used = true;
+      void fetchNextPage({ cancelRefetch: false });
     });
     io.observe(el);
-    return () => io.disconnect();
+    return () => {
+      used = true;
+      io.disconnect();
+    };
   }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, refetching, pages]);
 
   // 지운 뒤 포커스 — 남은 필터 칩, 없으면 검색 칸(목업 102줄)

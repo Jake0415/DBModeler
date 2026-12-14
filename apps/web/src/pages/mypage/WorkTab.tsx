@@ -123,8 +123,14 @@ export function WorkTab() {
   const failed = qs.find((q) => q.isError);
   // 재리뷰 2 R201: 후보 쿼리의 상태(처음 로딩 · 다시 시도 대기 = pending)는 후보 자리에만 — 다른 출처의 행은 자기 응답으로 그린다.
   // 읽는 중(처음 · 다시 시도)에는 오류 안내를 지우고 로딩 표시, 읽기가 끝난 뒤 목록 실패 · 상세 일부 실패면 오류 안내.
-  const candLoading = canDict && cands.isFetching;
-  const candFailed = canDict && !cands.isFetching && (cands.isError || (cands.data?.failed ?? 0) > 0);
+  // F-1473(재리뷰 3 R302): 오프라인에서 다시 시도하면 쿼리가 대기(paused — isFetching=false, 오류도 지워짐)가 된다 — 대기도 ‘읽는 중’으로 본다(ErrorPage TP4FEG6-01과 같게)
+  const candWaiting = cands.fetchStatus !== 'idle';
+  const candLoading = canDict && candWaiting;
+  const candFailed = canDict && !candWaiting && (cands.isError || (cands.data?.failed ?? 0) > 0);
+  // F-1472(재리뷰 1 R03): 읽을 권한(PERMS canNow)이 없는 출처는 같은 계정 캐시가 남아 있어도 행 · 잘림 안내에 쓰지 않는다
+  const batchData = canDict ? batches.data : undefined;
+  const candData = canDict ? cands.data : undefined;
+  const auditData = canAudit ? audit.data : undefined;
   if (failed)
     return (
       <div className="banner danger" role="alert">
@@ -139,7 +145,7 @@ export function WorkTab() {
   const busy = qs.some((q) => q.data === undefined) || candLoading;
   const w: WorkRow[] = [];
   for (const d of docs.data?.items ?? []) w.push({ key: `d:${d.id}`, at: d.createdAt, g: TYPE_NAME[d.type], t: d.title, id: d.id, st: STEP_NAME[d.step] ?? d.step, href: `/approvals?box=mine&doc=${encodeURIComponent(d.id)}` });
-  for (const b of batches.data?.items ?? [])
+  for (const b of batchData?.items ?? [])
     w.push({
       key: `b:${b.id}`,
       at: b.createdAt,
@@ -150,13 +156,13 @@ export function WorkTab() {
       href: `/uploads?b=${encodeURIComponent(b.id)}`,
     });
   // 목업 161줄 — 내가 등록한 사용처마다 한 행 ‘종류 '이름' · 엔터티.속성’(다시 읽는 중에는 지난 결과를 그대로 — 결과가 오면 통째로 바뀌어 겹치지 않는다)
-  (cands.data?.items ?? []).forEach(({ cand: c, place: l }, i) =>
+  (candData?.items ?? []).forEach(({ cand: c, place: l }, i) =>
     w.push({ key: `c:${c.id}:${i}`, at: l?.at ?? c.createdAt, g: '후보 등록', t: `${KIND_LABEL[c.kind]} '${c.name}'${l ? ` · ${placeText(l)}` : ''}`, st: STATE_LABEL[c.state], href: `/candidates?c=${encodeURIComponent(c.id)}` }),
   );
-  for (const a of (audit.data?.items ?? []).filter((x) => x.actor.id === me.id)) w.push({ key: `a:${a.id}`, at: a.at, g: '설정·관리', t: `${a.act} · ${a.target}`, st: '기록됨', href: '/audit' });
+  for (const a of (auditData?.items ?? []).filter((x) => x.actor.id === me.id)) w.push({ key: `a:${a.id}`, at: a.at, g: '설정·관리', t: `${a.act} · ${a.target}`, st: '기록됨', href: '/audit' });
   w.sort(byNewest);
   // 상한까지 읽고도 남은 목록 — 그 전 작업이 빠졌을 수 있다(빈 목록으로 오도하지 않게)
-  const cut = ([[batches.data, '엑셀 묶음'], [cands.data, '후보 등록'], [audit.data, '설정·관리']] as const).filter(([d]) => d?.more).map(([, n]) => n);
+  const cut = ([[batchData, '엑셀 묶음'], [candData, '후보 등록'], [auditData, '설정·관리']] as const).filter(([d]) => d?.more).map(([, n]) => n);
   return (
     <>
       <div className="caption muted u-mb-8">

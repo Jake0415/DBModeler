@@ -230,8 +230,12 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       setBusy(false);
       if (!cr.ok) {
         // 실패 — 입력은 초안 그대로. 요청 중 되돌린 입력이 지금 서버 값과 같으면 그때 정리(TP4105b-R202)
-        const cur = qc.getQueryData<SystemColumns>(sysColumnsKey());
+        // F-1475(TP4105b-R303): 409(낡은 rev 등)면 캐시가 낡은 것 — 캐시와 비교해 지우지 않고 최신 서버 값을 다시 읽는다.
+        // 다시 읽은 값이 오면 편집 효과(editCols)가 마지막 입력과 비교해 같을 때만 정리한다
+        const conflict = cr.status === 409;
+        const cur = conflict ? undefined : qc.getQueryData<SystemColumns>(sysColumnsKey());
         drafts.failCols(cur ?? null);
+        if (conflict) void qc.invalidateQueries({ queryKey: sysColumnsKey() });
         const x = sysFailure(cr, 'save');
         if (x.kind === 'session') return onSession(cr);
         if (x.kind === 'actor') return;
