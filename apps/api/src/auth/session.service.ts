@@ -42,6 +42,10 @@ export interface SessionInfo {
   profile: { org: string; mail: string };
   /** 세션 절대 만료(iam.sessions.expires_at) — /auth/me 세션 남은 시간(SessionTiming absoluteExpiresAt, T-P4-302) */
   expiresAt: Date;
+  /** 세션 계정의 인증 방식 · 비밀번호 바꾼 때 · 임시 여부 — /auth/me 비밀번호 기한(T-P4-302). 세션 판정 문장이 함께 읽은 값(설계 §13.6 — DB 한 번) */
+  account: { auth: UserRow['auth']; pwAt: Date | null; pwTemp: boolean };
+  /** 인증 정책 행(iam.auth_policy id 1)의 비밀번호 기한 · 알림 분 — 행이 없으면 기본값. 세션 판정 문장의 하위 질의(같은 스냅샷 · DB 한 번) */
+  policy: { pwDays: number; warnMin: number };
 }
 /** 트랜잭션 핸들 — 업무 변경과 세션 변경을 한 트랜잭션으로 묶을 때 넘긴다(설계 §13.5) */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -58,7 +62,7 @@ export type Resolved = { session: SessionInfo } | { reason: SessionDenied };
 /** 로그인 성공 처리 결과 — 거절이면 아무것도 바뀌지 않았다: locked = 검증한 뒤 잠겼다(판정 ⑤) / stale = 회수 · 중지가 끼어들었다 */
 export type LoginStart = { token: string } | { refused: 'locked'; lockUntil: Date } | { refused: 'stale' };
 
-const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
+const U = schema.users, UR = schema.userRoles, US = schema.userSystems, P = schema.authPolicy;
 /** 사람 단위 무효의 이유 — 중지 = 회수(목업 app.js 77줄 revoked=1), 기한만 지남 = 만료(126줄 expired=1). 유효하면 null */
 const userDenied = (u: { status: string; until: string | null }, today: string): 'SESSION_REVOKED' | 'SESSION_EXPIRED' | null =>
   (u.status === 'stopped' ? 'SESSION_REVOKED' : u.until && u.until < today ? 'SESSION_EXPIRED' : null);
@@ -77,6 +81,11 @@ const OUTER_USER_ID = sql`${name(getTableName(U))}.${name(U.id.name)}`;
  * 따로 읽으면 세션 검사와 역할 조회 사이에 ‘역할 부여 + 회수’가 커밋될 때 옛 세션에 새 권한이 붙는다.
  */
 const ROLES_OF_USER = sql<Role[]>`coalesce((select array_agg(r.${name(UR.role.name)}) from ${UR} r where r.${name(UR.userId.name)} = ${OUTER_USER_ID}), '{}')`;
+/**
+ * 인증 정책(한 행 — id 1)의 비밀번호 기한 · 알림 분 — 세션 판정과 **같은 문장**의 하위 질의(설계 §13.6: /auth/me 한 번에 DB 한 번).
+ * 행이 없으면 null → 기본값(AUTH_POLICY_DEFAULTS — readPolicy와 같은 규칙).
+ */
+const POLICY_OF_SESSION = sql<{ pwDays: number; warnMin: number } | null>`(select json_build_object('pwDays', p.${name(P.pwDays.name)}, 'warnMin', p.${name(P.warnMin.name)}) from ${P} p where p.${name(P.id.name)} = 1)`;
 const SYSTEMS_OF_USER = sql<string[]>`coalesce((select array_agg(y.${name(US.systemCode.name)}) from ${US} y where y.${name(US.userId.name)} = ${OUTER_USER_ID}), '{}')`;
 /** 사람 단위 무효(중지 · 사용 기한 지남) — 상태 기반 회수의 조건. 대상 조회와 조건부 UPDATE가 같은 식을 쓴다 */
 const stateRevoked = (today: string) => or(eq(U.status, 'stopped'), lt(U.until, today));
@@ -165,7 +174,7 @@ export class SessionService {
       // 세션 행은 회수 트랜잭션이 이미 지웠다. 기억은 남겨 둔다 — 같은 쿠키가 다시 와도 회수로 답한다(SEEN_MAX · 만료 시각으로 한정)
       return { reason: known.until && known.until < todayStr() ? 'SESSION_EXPIRED' : 'SESSION_REVOKED' };
     }
-    const [row] = await this.db.select({ s: schema.sessions, u: U, roles: ROLES_OF_USER, systems: SYSTEMS_OF_USER })
+    const [row] = await this.db.select({ s: schema.sessions, u: U, roles: ROLES_OF_USER, systems: SYSTEMS_OF_USER, policy: POLICY_OF_SESSION })
       .from(schema.sessions).innerJoin(U, eq(schema.sessions.userId, U.id)).where(eq(schema.sessions.id, id));
     if (!row) {
       this.seen.delete(id);
@@ -201,7 +210,9 @@ export class SessionService {
       await this.db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
     }
     this.remember(id, u.id, { ...s, lastSeen }, u.until);
-    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail }, expiresAt: s.expiresAt } };
+    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail }, expiresAt: s.expiresAt,
+      account: { auth: u.auth, pwAt: u.pwAt, pwTemp: u.pwTemp },
+      policy: { pwDays: row.policy?.pwDays ?? AUTH_POLICY_DEFAULTS.pwDays, warnMin: row.policy?.warnMin ?? AUTH_POLICY_DEFAULTS.warnMin } } };
   }
 
   /**

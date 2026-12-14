@@ -282,10 +282,9 @@ export class AuthController implements OnModuleInit {
     // 소속 · 메일은 세션 계정 자기 것만(입력으로 다른 계정을 고를 수 없다) — 사용자 메뉴 머리(app.js 3721). 세션 판정이 읽은 값이라 DB를 더 다녀오지 않는다
     const { org, mail } = req.session!.profile;
     // T-P4-302 MeAuthFields — 계정 인증 · 세션 남은 시간 값 · 비밀번호 기한(rules pwChangeReason · passwordAge)
-    const [u] = await this.db.select({ auth: schema.users.auth, pwAt: schema.users.pwAt, pwTemp: schema.users.pwTemp }).from(schema.users).where(eq(schema.users.id, me.id));
-    const policy = await readPolicy(this.db);
+    // 계정 값 · 정책(기한 · 알림 분)도 세션 판정 문장이 함께 읽었다 — /auth/me 한 번에 DB 한 번(설계 §13.6 · session.race [ARCH-13.6])
+    const { account: acct, policy } = req.session!;
     const pwDays = effectivePwDays(policy), now = new Date();
-    const acct = u ?? { auth: 'local' as const, pwAt: null, pwTemp: !!me.pwTemp };
     const reason = pwChangeReason(acct, now, pwDays);
     return {
       org, mail,

@@ -1,15 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SECRETS_DIR_ENV } from '@neodb/domain';
 import { SecretRefError, readSecretRef } from '../../src/auth/secret-ref.js';
+import { sameDriveTmpdir } from '../fixtures/secret-tmp.js';
 
 // T-P4-302 — 비밀값 참조 읽기(D-136 ③): 비밀 폴더 아래 파일 · 정해진 환경 변수 이름만, 바로가기는 실제 경로로 다시 확인
 const posix = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '');
 let root: string, dir: string, outside: string;
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'neodb-secret-'));
+  root = sameDriveTmpdir('neodb-secret-'); // 드라이브 없는 참조가 같은 파일을 가리키게 — 현재 드라이브에(G4: D: 저장소 · C: 임시 폴더)
   dir = join(root, 'secrets');
   outside = join(root, 'outside');
   mkdirSync(dir);
