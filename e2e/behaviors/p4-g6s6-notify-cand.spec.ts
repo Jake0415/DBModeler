@@ -10,8 +10,8 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
 import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
-import { findMail, waitForMail } from '../fixtures/mailpit';
-import { mailToMailpit, seedMail } from '../fixtures/p4-307-data';
+import { waitForMail } from '../fixtures/mailpit';
+import { mailToMailpit } from '../fixtures/p4-307-data';
 import { apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Doc } from '../fixtures/p3cov-data';
 import pg from 'pg';
 import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -80,33 +80,38 @@ const OUTSIDE = ['tadm', 'tview', 'taud', 'tmodin', 'tbiz'];
 /** 참조자(결재권 없음 — 결재선 밖이므로 결재 중 알림 · 메일은 없다) */
 const CC_ID = 'tview';
 const DOC_TITLE = 'G6S6 알림 시험';
-/** 그 문서 번호 · 제목 조각 메일의 받는 사람(시드 계정 id) 전부 — since 뒤 */
-async function mailWho(subject: string, since: Date): Promise<string[]> {
-  return [...new Set((await findMail({ subject, since })).flatMap((m) => m.to).map((a) => a.replace(/@test\.localhost$/i, '')))].sort();
-}
-/** 그 제목이 든 보낼 줄(notify.mails) — 이 worktree 시나리오 DB에서 SELECT만(쓰기 없음, p4-204-mypage mailRowsOf와 같은 방식) */
-async function mailRowsOf(subject: string): Promise<Array<{ toUser: string; status: string }>> {
+interface MailRow { toUser: string; toAddr: string; subject: string; status: string }
+/**
+ * 그 결재 사건의 보낼 줄(notify.mails) 전체 — 제목이 아니라 업무 키로 모은다(TP4G6S9-03): 결재선 메일 biz_key = domain mailBizKey('appr.line', outbox 업무 키, 받는 사람)
+ * = `mail:appr.line:appr:{문서}:{rev}:notify:{받는 사람}`(approvals.service putOutbox · worker queueMails). 같은 사건이면 제목이 달라도 모두 잡힌다.
+ * 이 worktree 시나리오 DB에서 SELECT만(쓰기 없음, p4-204-mypage mailRowsOf와 같은 방식). LIKE 대신 앞부분 비교(문서 번호의 _ · %를 와일드카드로 읽지 않게).
+ */
+async function mailRowsOfEvent(docId: string, rev: number): Promise<MailRow[]> {
+  const prefix = `mail:appr.line:appr:${docId}:${rev}:notify:`;
   const c = new pg.Client({ connectionString: databaseUrl() });
   await c.connect();
   try {
-    return (await c.query<{ toUser: string; status: string }>('select to_user as "toUser", status from notify.mails where position($1 in subject) > 0 order by id', [subject])).rows;
+    return (
+      await c.query<MailRow>(
+        `select to_user as "toUser", to_addr as "toAddr", subject, status from notify.mails where topic = 'appr.line' and left(biz_key, char_length($1)) = $1 order by id`,
+        [prefix],
+      )
+    ).rows;
   } finally {
     await c.end();
   }
 }
 /**
- * 그 제목 메일의 받는 사람 전체 — 첫 메일 도착 즉시가 아니라 발송 작업이 모두 끝난 뒤(TP4G6S9-03 · MD-27 · D-094 §6):
- * 기대한 사람에게 온 것을 본 뒤, 그 사건의 보낼 줄이 모두 보냄 · 실패로 확정되고(queued 없음) 보낸 줄 수만큼 Mailpit에 도착할 때까지 기다리고 나서 전체 집합을 읽는다.
+ * 그 결재 사건(문서 · rev) 메일의 받는 사람 전체 — 발송 작업이 모두 끝난 뒤(TP4G6S9-03 · MD-27 · D-094 §6):
+ * 그 사건의 보낼 줄이 모두 보냄 · 실패로 확정되고(queued 없음 — 한 사건의 줄은 worker 한 트랜잭션에 함께 들어간다) 실패 줄이 없으며,
+ * 보낸 줄마다 (받는 주소 · 제목) 메일이 Mailpit에 도착한 것을 본 뒤 받는 사람 집합을 돌려준다(제목이 다른 줄도 빠짐없이).
  */
-async function mailSettled(subject: string, since: Date, want: readonly string[]): Promise<string[]> {
-  for (const id of want) await waitForMail({ to: seedMail(id), subject, since }, { timeoutMs: 30_000 });
-  const rows = await eventually(() => mailRowsOf(subject), (rs) => rs.length > 0 && rs.every((r) => r.status !== 'queued'), `${subject} 메일 발송 처리 끝`, 120_000);
-  const sent = rows.filter((r) => r.status === 'sent');
-  expect(rows.filter((r) => r.status !== 'sent'), `${subject} — 실패 · 보류된 보낼 줄 없음`).toEqual([]);
-  await eventually(() => findMail({ subject, since }), (ms) => ms.length >= sent.length, `${subject} 보낸 메일 ${sent.length}통 도착`);
-  const got = await mailWho(subject, since);
-  expect(got, `${subject} — 보낼 줄의 받는 사람과 도착한 메일의 받는 사람이 같다`).toEqual([...new Set(sent.map((r) => r.toUser))].sort());
-  return got;
+async function mailSettled(docId: string, rev: number, since: Date): Promise<string[]> {
+  const what = `${docId} rev ${rev} 결재선 메일`;
+  const rows = await eventually(() => mailRowsOfEvent(docId, rev), (rs) => rs.length > 0 && rs.every((r) => r.status === 'sent' || r.status === 'failed'), `${what} 발송 처리 끝`, 120_000);
+  expect(rows.filter((r) => r.status !== 'sent'), `${what} — 실패한 보낼 줄 없음`).toEqual([]);
+  for (const r of rows) await waitForMail({ to: r.toAddr, subject: r.subject, since }, { timeoutMs: 30_000 });
+  return [...new Set(rows.map((r) => r.toUser))].sort();
 }
 
 let doc: Doc;
@@ -172,7 +177,7 @@ test('[MD-27] 최종 승인(반영) — 신청자에게 결과 · 참조자에�
   expect((await titlesOf('town', doc.id)).filter((t) => !t.endsWith('최종 승인 차례')), '승인한 사람 — 결과 알림 없음').toEqual([]);
   for (const id of OUTSIDE.filter((x) => x !== CC_ID)) expect(await titlesOf(id, doc.id), `${id} — 결재선 밖`).toEqual([]);
   // 메일 — 결과는 신청자(tmod)와 앞 단계 결재자(tda)에게만. 승인한 사람 · 참조자 · 결재선 밖에는 없음
-  expect(await mailSettled(res, since, ['tmod', 'tda'])).toEqual(['tda', 'tmod']);
+  expect(await mailSettled(doc.id, done.rev, since), '최종 승인 사건 메일 — 신청자 · 앞 단계 결재자만').toEqual(['tda', 'tmod']);
 });
 
 test('[MD-27] 회수 — 회수 메일은 앞 단계 결재자에게(신청자 본인이 회수 — 본인에게는 없음), 앱 결과 알림 없음 · 다음 차례 결재자 · 결재선 밖 없음', async () => {
@@ -186,8 +191,7 @@ test('[MD-27] 회수 — 회수 메일은 앞 단계 결재자에게(신청자 �
   const cur = await ok<Doc>(await c.get(`/api/v1/approvals/${d0.id}`), `${d0.id} 조회`);
   const w = await ok<Doc>(await c.post(`/api/v1/approvals/${d0.id}/withdraw`, { headers: { 'If-Match': String(cur.rev) }, data: { why: 'G6S9 회수 시험' } }), '회수');
   expect(w.step).toBe('withdrawn');
-  const subj = `${d0.id} 회수`;
-  expect(await mailSettled(subj, since, ['tda']), '회수 메일 — 앞 단계 결재자만').toEqual(['tda']);
+  expect(await mailSettled(d0.id, w.rev, since), '회수 사건 메일 — 앞 단계 결재자만').toEqual(['tda']);
   // 앱 — 회수는 알림 없음(목업과 같음): 신청자 알림은 그대로, 다음 차례였던 최종 결재자 · 결재선 밖에도 새 알림 없음
   expect(await titlesOf('tmod', d0.id)).toEqual(before);
   for (const id of [...FINAL_TURN, ...OUTSIDE]) expect((await titlesOf(id, d0.id)).filter((t) => !t.endsWith('최종 승인 차례')), `${id} — 회수 알림 없음`).toEqual([]);
