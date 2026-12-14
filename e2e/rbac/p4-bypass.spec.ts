@@ -270,22 +270,71 @@ test('[R-03] 위험한 겸임(DA + 기관 담당자)도 API로 바로 적용되�
 /* ───────────── 영향 보기(R-16) ───────────── */
 
 test('[R-16] 역할 영향 보기 — users 권한만 · 늘고 주는 권한 · 확인 대상 판정 · 감사에 역할 · 담당 시스템(코드) 전후', async () => {
+  test.setTimeout(150_000);
   for (const id of ['tmod', 'tda', 'town', 'taud', 'tview']) denied(await call(id, 'POST', '/role-impact', { userId: 'tmodin', roles: ['modeler', 'owner'], systems: ['ERP'] }), `${id} 영향 보기`, 403, 'FORBIDDEN');
   const imp = await okCall('tadm', 'POST', '/role-impact', { userId: 'tmodin', roles: ['modeler', 'owner'], systems: ['ERP'] });
   expect(imp.plus).toEqual(expect.arrayContaining(['admin.confirm', 'appr.final']));
   expect(imp.gate).toBe('confirm');
   const down = await okCall('tadm', 'POST', '/role-impact', { userId: 'tda', roles: ['modeler'], systems: ['ERP'] });
   expect(down.minus).toEqual(expect.arrayContaining(['appr.da']));
-  // 낮은 역할 · 담당 바꾸기를 저장하면 감사에 역할 · 시스템 코드 전후
-  await okCall('tadm', 'PATCH', '/users/tmodin', { roles: ['modeler'], systems: ['RQMS'] });
-  const ev = (await okGet('tadm', `/audit/events?period=all&limit=50&q=${encodeURIComponent('tmodin')}`)).items as Array<{ before?: any; after?: any; why: string }>;
-  const hit = ev.find((e) => /ERP\s*→\s*RQMS/.test(e.why));
-  expect(hit, `감사 전후(시스템 코드) — ${JSON.stringify(ev.slice(0, 3)).slice(0, 400)}`).toBeTruthy();
-  // 역할 전후 — 대기 중이던 역할 거절 뒤 남은 행 중 역할 변경(R-03에서 더하고 뺀 조회만 tview)
-  const ev2 = (await okGet('tadm', `/audit/events?period=all&limit=50&q=${encodeURIComponent('tview')}`)).items as Array<{ act: string; why: string }>;
-  expect(ev2.some((e) => e.act === '역할 변경' && /조회만|모델러/.test(e.why) && /→/.test(e.why)), `역할 전후 — ${JSON.stringify(ev2.slice(0, 3)).slice(0, 300)}`).toBe(true);
-  await okCall('tadm', 'PATCH', '/users/tmodin', { roles: ['modeler'], systems: ['ERP'] });
+
+  // 영향받는 진행 결재 · 비는 결재 단계 — 이 시험이 만든 자료로(TP4951-08)
+  // ① 사전 문서(DA 단계) — tda가 DA를 잃으면 빠지지만 다른 DA(tda2 · tmulti — 사전은 기관 전체)가 있어 비지 않음
+  const dd = await requestDict(baseURL, 'R-16 영향 사전', word('영향'), 'none');
+  expect(dd.step).toBe('da');
+  const dImp = await okCall('tadm', 'POST', '/role-impact', { userId: 'tda', roles: ['modeler'], systems: ['ERP'] });
+  expect(dImp.lostDocs, `tda 빠지는 문서 — ${JSON.stringify(dImp)}`).toContain(dd.id);
+  expect(dImp.orphanDocs, 'tda 빠져도 다른 DA가 있음').not.toContain(dd.id);
+  // ② 요구사항관리 모델 문서(DA 단계) — 담당 DA가 tda2뿐 → tda2가 DA를 잃으면 이 단계는 처리자가 없음
+  // 낮은 역할 · 담당 바꾸기를 저장하면 그 저장이 남긴 감사 행에 시스템 코드 전후(앞 시험 기록에 기대지 않음)
+  const go = await newAudit('tmodin', async () => {
+    await okCall('tadm', 'PATCH', '/users/tmodin', { roles: ['modeler'], systems: ['RQMS'] });
+  });
+  expect(go.map((e) => e.why).join(' | '), `옮긴 저장의 감사 — 담당 시스템 코드 전후 ${JSON.stringify(go).slice(0, 400)}`).toMatch(/ERP\s*→\s*RQMS/);
+  // 요구사항관리에는 최종 승인 담당자(기관 담당자)가 없어 확정 신청이 409(gaps final) — 그 시스템 최종 승인을 끄면(두 사람 확인) 결재선 = DA 하나
+  const finalRqms = async (on: boolean) => {
+    const s = await okGet('tadm', '/systems/RQMS');
+    if (s.finalModel === on) return;
+    const r = await okCall('tadm', 'PATCH', '/systems/RQMS', { name: s.name, description: s.description, dbmsVersion: s.dbmsVersion, schema: s.schema, finalModel: on, ...(on ? {} : { why: 'R-16 영향 보기 자료' }) }, { 'If-Match': String(s.rev) });
+    if (r.adminRequest) expect((await decide('town', r.adminRequest.id, 'confirm')).status).toBe(200);
+    expect((await okGet('tadm', '/systems/RQMS')).finalModel).toBe(on);
+  };
+  try {
+    await finalRqms(false);
+    const rq = await submitArea('RQMS', 'tmodin', `R16 영향 모델 ${RUN}`);
+    expect((await docOf('tda2', rq.doc)).step).toBe('da');
+    const mImp = await okCall('tadm', 'POST', '/role-impact', { userId: 'tda2', roles: ['modeler'], systems: ['RQMS'] });
+    expect(mImp.lostDocs, `tda2 빠지는 문서 — ${JSON.stringify(mImp)}`).toContain(rq.doc);
+    expect(mImp.orphanDocs, 'tda2가 빠지면 RQMS 모델 DA 단계가 빔').toContain(rq.doc);
+    expect(mImp.minus).toEqual(expect.arrayContaining(['appr.da']));
+    // 영향 보기는 저장이 아니다 — tda2 역할 그대로
+    expect((await user('tda2')).roles).toEqual(['da']);
+  } finally {
+    await finalRqms(true);
+    const back = await newAudit('tmodin', async () => {
+      await okCall('tadm', 'PATCH', '/users/tmodin', { roles: ['modeler'], systems: ['ERP'] });
+    });
+    expect(back.map((e) => e.why).join(' | '), `되돌린 저장의 감사 — 담당 시스템 코드 전후 ${JSON.stringify(back).slice(0, 400)}`).toMatch(/RQMS\s*→\s*ERP/);
+  }
+  // 역할 전후 — 이 시험이 tview에 모델러를 더했다 빼고, 그 두 저장이 남긴 감사 행을 본다
+  const plus = await newAudit('tview', async () => {
+    await okCall('tadm', 'PATCH', '/users/tview', { roles: ['modeler'], systems: ['ERP'] });
+  });
+  const minus = await newAudit('tview', async () => {
+    await okCall('tadm', 'PATCH', '/users/tview', { roles: [], viewOnly: true });
+  });
+  expect(plus.find((e) => e.act === '역할 변경')?.why, `더한 저장 감사 — ${JSON.stringify(plus).slice(0, 300)}`).toMatch(/조회만\s*→\s*모델러/);
+  expect(minus.find((e) => e.act === '역할 변경')?.why, `뺀 저장 감사 — ${JSON.stringify(minus).slice(0, 300)}`).toMatch(/모델러\s*→\s*조회만/);
+  expect((await user('tview')).roles).toEqual([]);
 });
+
+/** fn 앞뒤로 감사 로그(대상 q)를 읽어 fn이 새로 남긴 행만 */
+async function newAudit(q: string, fn: () => Promise<void>): Promise<Array<{ id: string; act: string; why: string; before?: unknown; after?: unknown }>> {
+  const read = async () => (await okGet('tadm', `/audit/events?period=all&limit=200&q=${encodeURIComponent(q)}`)).items as Array<{ id: string; act: string; why: string }>;
+  const seen = new Set((await read()).map((e) => JSON.stringify(e)));
+  await fn();
+  return (await read()).filter((e) => !seen.has(JSON.stringify(e)));
+}
 
 /* ───────────── 결재 위임(R-08) ───────────── */
 
@@ -312,6 +361,22 @@ test('[R-08] 결재 위임 — 위임 자격 · 대리인 자격 · 기간 전 �
     await okCall('town', 'PUT', '/me/delegation', { to: 'town2', from: kst(), until: kst(2) });
     const ok2 = await approve('town2', fin2);
     expect(ok2.status, `기간 안 대리 승인(대조) — ${ok2.raw.slice(0, 200)}`).toBe(200);
+    // 정상 대리 승인은 이력에 원 담당자(town)가 남는다(TP4951-05)
+    const h2 = (await docOf('tda', fin2)).history as Array<{ act: string; who: string; forId: string | null; step: string }>;
+    expect(h2.at(-1), `대리 승인 이력 — ${JSON.stringify(h2.at(-1))}`).toMatchObject({ act: 'approve', who: 'town2', forId: 'town', step: 'final' });
+    // 대리인의 자기 신청 — town2가 신청한 사전 문서(최종 단계)는 town의 위임으로도 못 함(403 own_request · 문서 그대로)
+    // 신청하려면 신청 역할(모델러)이 있어야 한다 — 낮은 역할이라 바로(S-10 ⑥과 같은 길)
+    await okCall('tadm', 'PATCH', '/users/town2', { roles: ['owner', 'modeler'], systems: ['RQMS'] });
+    try {
+      const own = await requestDict(baseURL, `R-08 대리인 자기 신청 ${RUN}`, word('자기'), 'da', 'town2');
+      expect(own.step, '자기 신청 문서 — 최종 단계').toBe('final');
+      const pre = await docOf('tda', own.id);
+      denied(await approve('town2', own.id), '대리인 자기 신청 대리 승인', 403, 'FORBIDDEN', 'own_request');
+      const post = await docOf('tda', own.id);
+      expect({ step: post.step, rev: post.rev, hist: post.history.length }, '자기 신청 거부 뒤 문서 그대로').toEqual({ step: pre.step, rev: pre.rev, hist: pre.history.length });
+    } finally {
+      await okCall('tadm', 'PATCH', '/users/town2', { roles: ['owner'], systems: ['RQMS'] });
+    }
     const da = await requestDict(baseURL, 'R-08 DA 단계 문서', word('범위'), 'none');
     expect(da.step).toBe('da');
     denied(await approve('town2', da.id), '대리인 — 원 담당자 단계 밖(DA) 문서', [403, 404]);
@@ -334,16 +399,23 @@ test('[R-08] 결재 위임 — 위임 자격 · 대리인 자격 · 기간 전 �
 
 /** 통합ERP 빈 영역 → tmod 확정 신청 → tda 승인 = 최종(기관 담당자) 단계 모델 문서 id(S-10 finalStepDoc과 같은 길) */
 async function finalModelDoc(name: string): Promise<string> {
-  const ar = await okCall('tadm', 'POST', '/systems/ERP/areas', { name });
-  const v = ((await okGet('tmod', `/areas/${ar.id}/versions`)).items as Array<{ ver: number; rev: number; state: string }>).find((x) => x.state === 'edit')!;
-  const send = (s: number) => call('tmod', 'POST', `/areas/${ar.id}/versions/${v.ver}/submit`, { expectedRev: v.rev, expectedSeq: s, title: name, why: `감사 ${name}` });
+  return (await finalModelArea(name)).doc;
+}
+async function finalModelArea(name: string): Promise<{ doc: string; area: string }> {
+  const s = await submitArea('ERP', 'tmod', name);
+  expect((await approve('tda', s.doc)).status).toBe(200);
+  expect((await docOf('tda', s.doc)).step).toBe('final');
+  return s;
+}
+/** 시스템 sys에 빈 영역을 만들고 who가 확정 신청 → DA 단계 모델 문서 */
+async function submitArea(sys: string, who: string, name: string): Promise<{ doc: string; area: string }> {
+  const ar = await okCall('tadm', 'POST', `/systems/${sys}/areas`, { name });
+  const v = ((await okGet(who, `/areas/${ar.id}/versions`)).items as Array<{ ver: number; rev: number; state: string }>).find((x) => x.state === 'edit')!;
+  const send = (s: number) => call(who, 'POST', `/areas/${ar.id}/versions/${v.ver}/submit`, { expectedRev: v.rev, expectedSeq: s, title: name, why: `감사 ${name}` });
   let r = await send(0);
   if (r.status === 409 && typeof r.body?.detail?.frozenSeq === 'number') r = await send(r.body.detail.frozenSeq);
   expect(r.status, `확정 신청 ${name} — ${r.raw.slice(0, 200)}`).toBeLessThan(300);
-  const id = r.body.docId as string;
-  expect((await approve('tda', id)).status).toBe(200);
-  expect((await docOf('tda', id)).step).toBe('final');
-  return id;
+  return { doc: r.body.docId as string, area: ar.id as string };
 }
 
 /* ───────────── 계정 소속 · 기한(R-09) ───────────── */
@@ -352,13 +424,17 @@ test('[R-09] 외주 · 감리 계정은 기한 필수 · 기한 지난 계정은
   for (const kind of ['out', 'aud'] as const) {
     const id = `tk${kind}${RUN}`;
     const r = await call('tadm', 'POST', '/users', { id, name: '감사 기한 없음', company: '시험회사', org: '시험', phone: '010-0000-9998', mail: `${id}@test.localhost`, kind, roles: kind === 'aud' ? ['auditor'] : ['modeler'], systems: ['ERP'], projectId: kind === 'out' ? 'PJ-01' : 'PJ-02' });
-    denied(r, `${kind} 기한 없이 계정 만들기`, 400);
+    denied(r, `${kind} 기한 없이 계정 만들기`, 400, 'VALIDATION_REQUIRED_SELECT');
+    expect.soft(r.body?.field, `${kind} 기한 없이 — 필드`).toBe('until');
     expect((await get('tadm', `/users/${id}`)).status, `${kind} 계정 안 만들어짐`).toBe(404);
   }
-  // 있는 외주 계정의 기한 지우기도 막힘
+  // 있는 외주 계정의 기한 지우기도 막힘 — 시도 전후 기한 값 같음
+  const u0 = await user('tmod');
+  expect(u0.until, '전제 — 외주 기한 있음').toMatch(/^\d{4}-\d{2}-\d{2}/);
   const clr = await call('tadm', 'PATCH', '/users/tmod', { roles: ['modeler'], systems: ['ERP'], until: null });
-  denied(clr, '외주 기한 지우기', 400);
-  expect((await user('tmod')).until, '기한 그대로').not.toBeNull();
+  denied(clr, '외주 기한 지우기', 400, 'VALIDATION_REQUIRED_SELECT');
+  expect.soft(clr.body?.field, '외주 기한 지우기 — 필드').toBe('until');
+  expect((await user('tmod')).until, '기한 그대로(전후 같음)').toBe(u0.until);
   const ctx = await request.newContext({ baseURL, extraHTTPHeaders: { origin: baseURL } });
   try {
     const l = await ctx.post('/api/v1/auth/login', { data: { id: 'texp', password: testPassword() } });
@@ -381,23 +457,26 @@ test('[R-10] 사업 종료 — users 권한만 · 인수자 · 대상 계정 잘
     denied(await call(id, 'POST', `/projects/${pj.id}/close`, { pick: ['tmod'], heir: 'tmodin', why: '우회' }, { 'If-Match': String(pj.rev) }), `${id} 사업 종료`, 403, 'FORBIDDEN');
   }
   // Admin — 인수자를 종료 대상 자신 · 권한 없는 조회만 · 중지 계정으로
+  // 계약 409 CONFLICT_STATE detail.reason(domain PROJECT_CLOSE_CONFLICTS — heir_invalid · pick_required) · 개정 번호 다름 CONFLICT_STALE_REVISION
   for (const heir of ['tmod', 'tview', 'tstop', 'nobody']) {
     const r = await call('tadm', 'POST', `/projects/${pj.id}/close`, { pick: ['tmod'], heir, why: '우회' }, { 'If-Match': String(pj.rev) });
-    expect.soft([400, 409], `인수자 ${heir} → ${r.status} ${r.raw.slice(0, 200)}`).toContain(r.status);
+    denied(r, `인수자 ${heir}`, 409, 'CONFLICT_STATE', 'heir_invalid');
   }
-  // 이 사업에 없는 계정을 일괄 중지 대상으로
+  // 이 사업에 없는 계정을 일괄 중지 대상으로(rules projectClose — 이 사업 밖을 고르면 pick_required)
   const other = await call('tadm', 'POST', `/projects/${pj.id}/close`, { pick: ['tmod', 'tda'], heir: 'tmodin', why: '우회' }, { 'If-Match': String(pj.rev) });
-  expect.soft([400, 409], `사업 밖 계정 중지 → ${other.status} ${other.raw.slice(0, 200)}`).toContain(other.status);
+  denied(other, '사업 밖 계정 중지', 409, 'CONFLICT_STATE', 'pick_required');
   const stale = await call('tadm', 'POST', `/projects/${pj.id}/close`, { pick: ['tmod'], heir: 'tmodin', why: '우회' }, { 'If-Match': String(pj.rev + 5) });
-  expect.soft(stale.status, `개정 번호 다름 → ${stale.raw.slice(0, 160)}`).toBe(409);
+  denied(stale, '개정 번호 다름', 409, 'CONFLICT_STALE_REVISION');
+  expect.soft(stale.body?.detail?.rev, '개정 번호 다름 — 지금 개정').toBe(pj.rev);
   for (const id of ['tmod', 'tda']) expect((await user(id)).status, `${id} 그대로 사용 중`).toBe('active');
-  expect(((await okGet('tadm', '/projects')).items as Array<{ id: string; endedAt: string | null }>).find((p) => p.id === 'PJ-01')!.endedAt).toBeNull();
+  const after = ((await okGet('tadm', '/projects')).items as Array<{ id: string; endedAt: string | null; rev: number }>).find((p) => p.id === 'PJ-01')!;
+  expect({ endedAt: after.endedAt, rev: after.rev }, '사업 그대로(종료 안 됨 · 개정 같음)').toEqual({ endedAt: null, rev: pj.rev });
 });
 
 /* ───────────── 감리 · 조회만 범위(R-12) ───────────── */
 
 test('[R-12] 감리 — 진행 중 결재 404(존재 숨김) · 끝난 문서만 · 범위 밖 시스템 · 기관 관리 기록 감사 안 보임 · 쓰기 403 / 조회만 내려받기 거부', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   const done = await requestDict(baseURL, 'R-12 끝난 문서', word('감리끝'));
   const wait = await requestDict(baseURL, 'R-12 진행 문서', word('감리중'), 'none');
   expect((await get('taud', `/approvals/${done.id}`)).status, '끝난 문서 열람').toBe(200);
@@ -420,21 +499,52 @@ test('[R-12] 감리 — 진행 중 결재 404(존재 숨김) · 끝난 문서만
     ['GET', '/projects', undefined],
     ['POST', '/role-impact', { userId: 'tmod', roles: ['modeler'], systems: ['ERP'] }],
   ] as const) denied(await call('taud', m, p, d), `감리 ${m} ${p}`, 403);
-  // 진행 중 문서에 쓰기 — 볼 수 없으므로 404(존재 숨김) 또는 403
-  for (const [p, d] of [[`/approvals/${wait.id}/comments`, { text: '감리 댓글' }], [`/approvals/${wait.id}/approve`, {}], [`/approvals/${wait.id}/reject`, { why: '감리 반려' }]] as const) {
-    denied(await call('taud', 'POST', p, d, { 'If-Match': '1' }), `감리 POST ${p}`, [403, 404]);
+  // 진행 중 문서에 쓰기 — 댓글은 볼 수 없으므로 404(존재 숨김), 승인 · 반려는 결재 권한 가드에서 403(문서와 무관한 역할 판정 — 존재를 알리지 않음).
+  // 시도 전후 문서 · 댓글 · 결재 이력 같음(TP4951-04)
+  const snap = async () => {
+    const d = (await docOf('tda', wait.id)) as { step: string; rev: number; history: unknown[] };
+    return { step: d.step, rev: d.rev, history: JSON.stringify(d.history) };
+  };
+  const pre = await snap();
+  denied(await call('taud', 'POST', `/approvals/${wait.id}/comments`, { text: '감리 댓글' }, { 'If-Match': String(pre.rev) }), '감리 진행 문서 댓글', 404, 'NOT_FOUND');
+  for (const [p, d] of [[`/approvals/${wait.id}/approve`, {}], [`/approvals/${wait.id}/reject`, { why: '감리 반려' }]] as const) {
+    const r = await call('taud', 'POST', p, d, { 'If-Match': String(pre.rev) });
+    denied(r, `감리 POST ${p}`, 403, 'FORBIDDEN');
+    expect.soft(r.body?.detail?.perm, `감리 POST ${p} — 막은 권한`).toEqual(['appr.da', 'appr.biz', 'appr.final']);
   }
-  expect((await docOf('tda', wait.id)).step, '진행 문서 그대로').toBe('da');
-  // 감리 기한 지우기 막힘(기한 필수)
-  denied(await call('tadm', 'PATCH', '/users/taud', { roles: ['auditor'], systems: ['ERP'], until: null }), '감리 기한 지우기', 400);
+  const post = await snap();
+  expect(post, '진행 문서 · 댓글 · 결재 이력 그대로').toEqual(pre);
+  expect(post.step).toBe('da');
+  expect(post.history, '감리 댓글이 이력에 없음').not.toContain('감리 댓글');
+  // 감리 기한 지우기 막힘(기한 필수) — 전후 기한 같음
+  const until0 = (await user('taud')).until;
+  const cl = await call('tadm', 'PATCH', '/users/taud', { roles: ['auditor'], systems: ['ERP'], until: null });
+  denied(cl, '감리 기한 지우기', 400, 'VALIDATION_REQUIRED_SELECT');
+  expect.soft(cl.body?.field).toBe('until');
+  expect((await user('taud')).until, '감리 기한 그대로').toBe(until0);
   // 조회만 — 감사 로그 · 내려받기 · 산출물 만들기 거부
   denied(await get('tview', '/audit/events?period=all'), '조회만 감사 로그', 403, 'FORBIDDEN');
   denied(await get('tview', '/audit/events/export?period=all'), '조회만 감사 내려받기', 403, 'FORBIDDEN');
-  const area = await okCall('tadm', 'POST', '/systems/ERP/areas', { name: `R12 산출물 ${RUN}` });
-  denied(await call('tview', 'POST', `/areas/${area.id}/exports`, { kind: 'pii_cols', format: 'xlsx' }), '조회만 산출물 내려받기', 403, 'FORBIDDEN');
-  // 감리는 산출물 · 감사 내려받기 가능(범위 안)
+  // 확정본이 있는 ERP 영역(최종 승인까지) — 산출물을 실제로 만들 수 있는 자료
+  const fa = await finalModelArea(`R12 산출물 ${RUN}`);
+  expect((await approve('town', fa.doc)).status).toBe(200);
+  await expect.poll(async () => ((await okGet('tmod', `/areas/${fa.area}/versions`)).items as Array<{ state: string }>).some((x) => x.state !== 'edit'), { timeout: 60_000 }).toBe(true);
+  const ver = Math.max(...((await okGet('tmod', `/areas/${fa.area}/versions`)).items as Array<{ ver: number; state: string }>).filter((x) => x.state !== 'edit').map((x) => x.ver));
+  const exBody = { kind: 'pii_cols', basis: 'confirmed', ver, reason: 'R-12 감리 산출물' };
+  denied(await call('tview', 'POST', `/areas/${fa.area}/exports`, exBody), '조회만 산출물 내려받기', 403, 'FORBIDDEN');
+  // 감리는 산출물 · 감사 내려받기 가능(범위 안) — 정상 응답 + 파일
   const ex = await get('taud', '/audit/events/export?period=all');
-  expect.soft([401, 403], `감리 감사 내려받기 → ${ex.status}`).not.toContain(ex.status);
+  expect(ex.status, `감리 감사 내려받기 — ${ex.raw.slice(0, 200)}`).toBe(200);
+  expect(ex.raw, '감리 감사 CSV — 머리줄 · 감리 범위 표시').toContain('시각(UTC),사용자,아이디,종류,내용');
+  expect(ex.raw).toContain('감리 범위(ERP');
+  worker ??= await startImportWorker();
+  const made = await call('taud', 'POST', `/areas/${fa.area}/exports`, exBody);
+  expect(made.status, `감리 산출물 만들기 — ${made.raw.slice(0, 200)}`).toBe(202);
+  await expect.poll(async () => (await okGet('taud', `/exports/${made.body.id}`)).status, { timeout: 120_000 }).toBe('done');
+  const f = await api.taud!.get(`/api/v1/exports/${made.body.id}/file`);
+  expect(f.status(), '감리 산출물 파일 받기').toBe(200);
+  expect(f.headers()['content-disposition'] ?? '').toMatch(/^attachment; filename=/);
+  expect((await f.body()).length, '파일 내용 있음').toBeGreaterThan(0);
 });
 
 /* ───────────── 외주 담당 ‘전체’(R-13) ───────────── */
@@ -489,8 +599,17 @@ test('[R-21][R-22] 권한표 — 모든 활성 계정이 마이페이지에서 �
   try {
     await a.goto('/settings#perms');
     const row = (id: string) => a.locator('#perm-tbl tbody tr:not(.grp)').filter({ has: a.locator('.pm-n .mono', { hasText: new RegExp(`^${id.replace('.', '\\.')}$`) }) });
-    for (const id of ['appr.da', 'appr.final']) await expect(row(id).locator('td.pm-r .badge').first()).toBeVisible();
-    await expect(row('appr.da').locator('td.pm-r').nth(1).locator('.badge')).toHaveText(['사전 전체', '모델 담당']);
+    // 결재 두 줄 — 줄 전체에 배지는 그 역할 칸의 두 개뿐(‘사전 전체 · 모델 담당’), 나머지 역할 칸은 ‘—’(TP4951-07)
+    // 열 순서 = 모델러 · DA · 기관 담당자 · Admin · 감리 · 조회만(permsRules PERM_COLS)
+    for (const [id, col] of [['appr.da', 1], ['appr.final', 2]] as const) {
+      await expect(row(id), id).toHaveCount(1);
+      await expect(row(id).locator('td.pm-r .badge'), `${id} 줄 배지`).toHaveText(['사전 전체', '모델 담당']);
+      await expect(row(id).locator('td.pm-r').nth(col).locator('.badge'), `${id} 역할 칸 배지`).toHaveText(['사전 전체', '모델 담당']);
+      await expect(row(id).locator('td.pm-r'), `${id} 역할 칸`).toHaveText(['—', '—', '—', '—', '—', '—'].map((x, i) => (i === col ? /사전 전체\s*모델 담당/ : x)));
+    }
+    // 회수 줄 — 확정 신청(model.submit) 참고 칸 ‘회수는 신청한 사람만’ · 영역 관리(area.manage) 참고 칸 ‘결재 중인 영역은 회수 뒤’
+    await expect(row('model.submit').locator('td').last(), '회수 줄 참고').toHaveText('회수는 신청한 사람만 — 사업 종료 인계 때는 인수자 · DA');
+    await expect(row('area.manage').locator('td').last(), '영역 관리 회수 참고').toHaveText('결재 중인 영역은 회수 뒤 (25)');
     for (const id of ['area.manage', 'out.export', 'audit.view']) await expect(row(id)).toHaveCount(1);
   } finally {
     await a.context().close();
@@ -562,7 +681,7 @@ test('[R-25] can() 판정 — 설정 메뉴 숨김 · 주소 직접 입력 403 �
 
 test('[R-26] 엑셀 ERD 가져오기 버리기 · 취소 — 그 시점 권한(담당 회수 뒤 · 편집 권한 없음 · 다른 시스템) · 잠금(결재 중)을 다시 확인', async () => {
   test.setTimeout(240_000);
-  worker = await startImportWorker();
+  worker ??= await startImportWorker();
   const xlsx = await defXlsx([{ table_name: 'AUD_R26', table_logical_name: '감사취소', column_name: 'AUD_ID', column_logical_name: '감사아이디', data_type: 'VARCHAR2(20)' }]);
   const up = await api.tmod!.post('/api/v1/systems/ERP/model-imports', { headers: key(), multipart: { target: 'new_area', areaName: `R26 ${RUN}`, file: { name: 'r26.xlsx', mimeType: XLSX_MIME, buffer: xlsx } } });
   expect(up.status(), await up.text()).toBe(202);
@@ -575,15 +694,20 @@ test('[R-26] 엑셀 ERD 가져오기 버리기 · 취소 — 그 시점 권한(�
   expect(b.status).not.toBe('reading');
   const discard = (who: string) => call(who, 'POST', `/model-imports/${id}/discard`, {}, { 'If-Match': String(b.rev) });
   // 편집 권한 없음 · 다른 시스템(계약: model.edit 담당 시스템 — 같은 시스템 모델러는 누구나 버릴 수 있다)
-  denied(await discard('tda'), 'DA(편집 권한 없음) 버리기', 403, 'FORBIDDEN');
-  denied(await discard('tda2'), '다른 시스템 DA 버리기', 403);
+  // 편집 권한(model.edit)과 시스템 범위를 따로 본다(TP4951-03): DA(ERP) = 범위 맞고 편집 권한 없음 → FORBIDDEN,
+  // 모델러(RQMS) = 편집 권한 있고 범위 밖 → FORBIDDEN_SCOPE(계약 model-imports VIEW 오류)
+  denied(await discard('tda'), 'DA(편집 권한 없음 · 같은 시스템) 버리기', 403, 'FORBIDDEN');
+  denied(await discard('tda2'), '다른 시스템 DA 버리기', 403, 'FORBIDDEN');
   denied(await discard('taud'), '감리 버리기', 403, 'FORBIDDEN');
   denied(await discard('tview'), '조회만 버리기', 403, 'FORBIDDEN');
-  // 본인 — 담당 시스템을 회수당한 뒤(올릴 때는 권한 있었음)
-  await revokeTmod(async () => {
-    denied(await discard('tmod'), '담당 회수 뒤 본인 버리기', [401, 403]);
+  await otherSystemModeler(async () => {
+    denied(await discard('tmodin'), '다른 시스템 모델러(편집 권한 있음 · 범위 밖) 버리기', 403, 'FORBIDDEN_SCOPE');
   });
-  expect((await okGet('tadm', `/model-imports/${id}`)).batch.status, '거부 뒤 그대로').toBe(b.status);
+  // 본인 — 담당 시스템을 회수당한 뒤(올릴 때는 권한 있었음). 회수로 세션이 끊기면 다시 로그인해 새 권한으로 보낸다
+  await revokeTmod(async () => {
+    denied(await discard('tmod'), '담당 회수 뒤 본인 버리기', 403, 'FORBIDDEN_SCOPE');
+  });
+  expect((await okGet('tadm', `/model-imports/${id}`)).batch, '거부 뒤 그대로(상태 · 개정)').toMatchObject({ status: b.status, rev: b.rev });
   const ok = await discard('tmod');
   expect(ok.status, `본인 버리기 — ${ok.raw.slice(0, 200)}`).toBe(200);
 
@@ -591,22 +715,36 @@ test('[R-26] 엑셀 ERD 가져오기 버리기 · 취소 — 그 시점 권한(�
   const areaId = await importModel(baseURL, 'ERP', `R26 적용 ${RUN}`, [{ table_name: 'AUD_R26B', table_logical_name: '감사취소둘', column_name: 'AUD_ID', column_logical_name: '감사아이디', data_type: 'VARCHAR2(20)' }]);
   const batch = ((await okGet('tmod', `/areas/${areaId}/model-imports`)).items as Array<{ id: string; rev: number; status: string }>)[0]!;
   expect(batch.status).toBe('applied');
-  const undo = async (who: string) => {
-    const cur = (await okGet('tadm', `/model-imports/${batch.id}`)).batch as { rev: number };
-    const dry = await call(who, 'POST', `/model-imports/${batch.id}/undo`, { dryRun: true }, { 'If-Match': String(cur.rev) });
-    if (dry.status !== 200) return dry;
-    return call(who, 'POST', `/model-imports/${batch.id}/undo`, { dryRun: false, seq: dry.body.seq }, { 'If-Match': String(cur.rev) });
-  };
-  for (const who of ['tda', 'taud', 'tview', 'tda2']) denied(await undo(who), `${who} 가져오기 취소`, 403);
-  await revokeTmod(async () => {
-    denied(await undo('tmod'), '담당 회수 뒤 본인 가져오기 취소', [401, 403]);
+  // 미리보기(dryRun)는 허용 계정(tmod)이 받아 seq를 얻고, 거부 계정은 그 seq로 **실제 취소(dryRun false)**를 보낸다 — 미리보기에서 멈추지 않게(TP4951-03)
+  const cur0 = (await okGet('tadm', `/model-imports/${batch.id}`)).batch as { rev: number; status: string };
+  const dry = await call('tmod', 'POST', `/model-imports/${batch.id}/undo`, { dryRun: true }, { 'If-Match': String(cur0.rev) });
+  expect(dry.status, `본인 미리보기 — ${dry.raw.slice(0, 200)}`).toBe(200);
+  const realUndo = (who: string) => call(who, 'POST', `/model-imports/${batch.id}/undo`, { dryRun: false, seq: dry.body.seq }, { 'If-Match': String(cur0.rev) });
+  for (const who of ['tda', 'taud', 'tview', 'tda2']) denied(await realUndo(who), `${who} 실제 가져오기 취소`, 403, 'FORBIDDEN');
+  await otherSystemModeler(async () => {
+    denied(await realUndo('tmodin'), '다른 시스템 모델러(편집 권한 있음 · 범위 밖) 실제 가져오기 취소', 403, 'FORBIDDEN_SCOPE');
   });
-  expect((await okGet('tadm', `/model-imports/${batch.id}`)).batch.status, '막힌 뒤 적용 그대로').toBe('applied');
-  // 대조 — 담당을 되돌린 본인은 취소할 수 있다(막힌 이유가 묶음 쪽이 아님)
+  await revokeTmod(async () => {
+    denied(await realUndo('tmod'), '담당 회수 뒤 본인 실제 가져오기 취소', 403, 'FORBIDDEN_SCOPE');
+  });
+  expect((await okGet('tadm', `/model-imports/${batch.id}`)).batch, '막힌 뒤 적용 그대로(상태 · 개정)').toMatchObject({ status: 'applied', rev: cur0.rev });
+  // 대조 — 담당을 되돌린 본인은 같은 seq로 실제 취소할 수 있다(막힌 이유가 묶음 · seq 쪽이 아님)
   // 잠금(결재 중 버전) 재확인은 확정 신청이 모델 검증(표준 용어 · 정의)에 막혀 이 시험에서 만들지 못함 — 보고 ‘미실행’
-  const done = await undo('tmod');
+  const done = await realUndo('tmod');
   expect(done.status, `본인 가져오기 취소 — ${done.raw.slice(0, 200)}`).toBe(200);
+  expect((await okGet('tadm', `/model-imports/${batch.id}`)).batch.status, '본인 취소 뒤 상태 바뀜').not.toBe('applied');
 });
+
+/** tmodin(모델러 — 편집 권한 있음)의 담당을 잠시 RQMS로 — 통합ERP 묶음에는 범위 밖. 끝나면 ERP로 되돌린다 */
+async function otherSystemModeler(fn: () => Promise<void>): Promise<void> {
+  await okCall('tadm', 'PATCH', '/users/tmodin', { roles: ['modeler'], systems: ['RQMS'] });
+  expect((await user('tmodin')).systems).toEqual(['RQMS']);
+  try {
+    await fn();
+  } finally {
+    await okCall('tadm', 'PATCH', '/users/tmodin', { roles: ['modeler'], systems: ['ERP'] });
+  }
+}
 
 /** tmod 담당 시스템을 잠시 RQMS로(회수) — 끝나면 ERP로 되돌리고, 회수로 세션이 끊겼으면 다시 로그인 */
 async function revokeTmod(fn: () => Promise<void>): Promise<void> {
