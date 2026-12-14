@@ -31,8 +31,9 @@ async function ensureSystem(api: APIRequestContext, code: string, name: string) 
   const r = await api.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code, name, dbms: 'PostgreSQL', dbmsVersion: '16', schema: code.toLowerCase() } });
   if (r.status() !== 201) throw new Error(`시스템 ${code} 만들기 실패 ${r.status()} ${await r.text()}`);
 }
-const ymd = (d: Date) => d.toISOString().slice(0, 10);
-const plusDays = (n: number) => ymd(new Date(Date.now() + n * 86_400_000));
+// F-1536: 날짜는 기관 기준(한국 시간)으로 센다 — UTC(toISOString)로 세면 KST 0 ~ 9시(UTC 전날)에 하루 앞당겨져 D-n이 하나 모자란다
+const ymd = (d: Date) => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
+const plusDays = (n: number, base = Date.now()) => ymd(new Date(base + n * 86_400_000));
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
 const row = (page: Page, name: string) => page.locator('#pj-box tbody tr').filter({ hasText: name });
 type AuditItem = { id: string; act: string; changed: string[] };
@@ -173,6 +174,22 @@ test.describe('설정 › 기관 · 사업(T-P4-103)', () => {
     await expect(r).toContainText('D-10');
     await expect(r).toContainText('통합ERP');
     await expect(r.getByRole('button', { name: '사업 종료…' })).toBeVisible();
+  });
+
+  test.describe('날짜 경계 — KST 새벽(UTC 전날)', () => {
+    test.use({ timezoneId: 'Asia/Seoul' });
+    test('[BH-settings-006][N-03] KST 02:15(UTC 전날 17:15)에 종료일 = 기관 오늘 + 10 → D-10 @tadm', async ({ page, accountAuth: auth }) => {
+      // 관문은 KST 02:15 ~ 05:42(UTC 전날)에 돈다(D-158) — 그 시각으로 시계를 고정해 시험 자료 · 화면이 같은 날(기관 기준)로 세는지 본다
+      const kstToday = ymd(new Date());
+      const at = Date.parse(`${kstToday}T02:15:00+09:00`);
+      expect(new Date(at).toISOString().slice(0, 10), '전제 — 고정 시각은 UTC로 전날').not.toBe(kstToday);
+      const name = `경계 E2E ${randomUUID().slice(0, 4)}`;
+      const r0 = await adm.post('/api/v1/projects', { headers: { 'idempotency-key': randomUUID() }, data: { name, vendor: '(주)경계', kind: 'aud', from: plusDays(-30, at), to: plusDays(10, at), systems: ['ERP'] } });
+      expect(r0.status(), await r0.text()).toBe(201);
+      await page.clock.setFixedTime(at);
+      await open(page, auth, 'tadm', '/settings#org');
+      await expect(row(page, name)).toContainText('D-10');
+    });
   });
 
   test('[BH-settings-007] 종료일을 시작일보다 앞으로 → 오류 · 원래 값 @tadm', async ({ page, accountAuth: auth }) => {

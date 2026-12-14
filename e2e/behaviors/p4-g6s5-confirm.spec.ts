@@ -4,7 +4,7 @@
 //        저장 단계에서 ‘확인할 기관 담당자가 없습니다’를 먼저 알리고 저장하지 않음.
 //   N-05 확인 대기 중인 역할이 결재 판정에 들어가지 않게 — 대기 역할은 canUser · approversFor · lineGaps에서 없는 것으로 친다.
 // - 실제 API · 화면. 자료는 API로만(DB 직접 쓰기 없음). 파일 시작에 DB를 시드 TEMPLATE으로 되돌리고(resetScenarioBeforeAll),
-//   이 파일이 중지한 기관 담당자는 끝에 되돌린다(뒤 시험이 기관 담당자 상태에 기대지 않게).
+//   이 파일이 중지한 기관 담당자는 종료 정리의 시드 복원이 되돌린다(뒤 시험이 기관 담당자 상태에 기대지 않게).
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
@@ -20,7 +20,6 @@ const RUN = randomUUID().slice(0, 4).toUpperCase().replace(/[^A-Z]/g, 'Q');
 const key = () => ({ 'idempotency-key': randomUUID() });
 const ctxs: APIRequestContext[] = [];
 const pages: Page[] = [];
-let townStopped = false;
 
 async function api(baseURL: string, id: string): Promise<APIRequestContext> {
   const c = await apiLogin(baseURL, id);
@@ -57,13 +56,9 @@ async function reqIds(who: APIRequestContext): Promise<{ all: string[]; mine: st
 }
 const gapRow = (p: Page) => p.locator('#home table.todo tbody tr').filter({ has: p.locator('td:first-child', { hasText: '결재 공백 — 처리할 사람이 없는 시스템' }) });
 
-test.afterAll(async ({ baseURL }) => {
-  // 이 파일이 중지한 기관 담당자(town)를 되돌린다
-  if (townStopped) {
-    const adm = await apiLogin(baseURL!, 'tadm');
-    await adm.post('/api/v1/users/town/resume', { headers: key(), data: { why: 'G6S5 시험 끝 — 되돌림' } }).catch(() => undefined);
-    await adm.dispose();
-  }
+test.afterAll(async () => {
+  // 이 파일이 중지한 기관 담당자(town) · 겸임 역할 · 담당은 종료 정리(resetScenarioBeforeAll)의 시드 복원이 되돌리고 지문을 검사한다
+  // (F-1510 — 시드 복원 뒤에 도는 재개 요청은 중복이라 두지 않는다)
   for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
   for (const c of ctxs.splice(0)) await c.dispose().catch(() => undefined);
 });
@@ -145,7 +140,9 @@ test('[N-05] 확인 대기 중인 DA는 결재 판정에 들어가지 않는다 
   const approve = await mi2.post(`/api/v1/approvals/${doc.id}/approve`, { headers: { 'if-match': String(await rev()) }, data: { why: 'N-05 확인 뒤 DA' } });
   expect(approve.status(), await approve.text()).toBe(200);
   await openHome(pa);
-  await expect(pa.locator('#home')).not.toContainText(`확인공백${RUN}`);
+  // 공백 해소 = ‘결재 공백’ 줄에서 이 시스템이 빠진다. 시스템 이름은 업무 영역 표(시스템 열)에는 그대로 남는다(목업 home.html 업무 영역) —
+  // #home 전체가 아니라 그 줄만 본다(F-1535)
+  await expect(gapRow(pa).filter({ hasText: `확인공백${RUN}` })).toHaveCount(0);
 });
 
 test('[N-02] 겸임이 바꿀 때 다른 기관 담당자가 없으면 — 저장 단계에서 ‘확인할 기관 담당자가 없습니다’ · 저장하지 않음(API 409 no_confirmer)', async ({ browser, baseURL }) => {
@@ -153,7 +150,6 @@ test('[N-02] 겸임이 바꿀 때 다른 기관 담당자가 없으면 — 저�
   // 다른 기관 담당자(town)를 중지 — 남은 기관 담당자는 신청자 자신(town2)뿐
   const st = await adm.post('/api/v1/users/town/stop', { headers: key(), data: { why: 'G6S5 N-02 시험' } });
   expect(st.status(), await st.text()).toBe(200);
-  townStopped = true;
 
   // 화면: 겸임(town2)이 tbiz에게 DA를 주려 저장 → 먼저 알리고 저장하지 않음
   const p = await page(browser, baseURL!, 'town2');

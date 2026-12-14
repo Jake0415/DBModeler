@@ -57,27 +57,31 @@ test.describe.serial('S-04 자기 승인 → 최종 승인 자동 부착 · 비�
     adm = await openAs(browser, baseURL, 'tadm');
     startPolicy = await readPolicy(adm);
     test.info().annotations.push({ type: '시작 정책', description: JSON.stringify({ ver: startPolicy.ver, finalDict: startPolicy.finalDict, selfAppr: startPolicy.selfAppr }) });
+    // F-1513: 시작 정책을 명시적으로 준비 — 자기 승인 비허용 · 최종 승인 켬(조이는 변경이라 tadm이 바로 저장). 시드가 이미 목표값(허용)이면
+    // 아래 저장에서 그 칸이 바뀌지 않아 ‘설정 변경 — 자기 승인’ 감사가 없고 ‘마지막 변경’이 빈 글이 된다(목업 settings.html 436 — 감사 없으면 빈 글)
+    const pst = await savePolicy(adm, { selfAppr: false, finalDict: true }, 'E2E206C S-04 준비 — 자기 승인 비허용 · 최종 승인 켬');
+    if (pst !== null) expect(pst, '준비 정책 저장').toBe(200);
+    const prep = await readPolicy(adm);
+    expect(prep, '준비된 시작 정책').toMatchObject({ selfAppr: false, finalDict: true });
     const since = sinceIso();
     const st = await savePolicy(adm, { selfAppr: true, finalDict: false }, 'E2E206C S-04 — 자기 승인 허용 · 최종 승인 끔');
-    if (st !== null) expect(st, '정책 저장').toBe(200);
+    expect(st, '정책 저장(두 칸 모두 바뀐다)').toBe(200);
     const now = await readPolicy(adm);
     // 자기 승인 허용 · 최종 승인 끔은 느슨해지는 변경 — 기관 담당자(town)가 확인해 적용한다(목업 settings.html 478 ~ 506 · app.js applyAdminReq, R-01 · D-135).
-    // 그래서 적용한 사람(정책 updatedBy · ‘마지막 변경’ · 설정 변경 감사의 행위자)은 확인한 town, 시작 정책이 이미 그 값이면 저장한 tadm
-    const loosened = startPolicy.finalDict || !startPolicy.selfAppr;
-    const applier = loosened ? { id: 'town', name: '시험 기관 담당자' } : { id: 'tadm', name: '시험 Admin' };
+    // 그래서 적용한 사람(정책 updatedBy · ‘마지막 변경’ · 설정 변경 감사의 행위자)은 확인한 town
+    const applier = { id: 'town', name: '시험 기관 담당자' };
     expect(now).toMatchObject({ selfAppr: true, finalDict: false, updatedBy: applier.id });
-    if (st !== null) expect(now.ver, '새 판').toBe(startPolicy.ver + 1);
-    // 저장 결과 안내 — 느슨해지는 변경은 확인 요청 알림(목업 506), 아니면 저장 바 ‘저장됨’
-    if (loosened) await expect(adm.locator('.toasts')).toContainText('기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다');
-    else await expect(adm.locator('#sb-msg')).toContainText('저장됨');
+    expect(now.ver, '새 판').toBe(prep.ver + 1);
+    // 저장 결과 안내 — 느슨해지는 변경은 확인 요청 알림(목업 506)
+    await expect(adm.locator('.toasts')).toContainText('기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다');
     // town이 확인해 적용한 값은 다시 열어야 보인다
     await adm.reload();
     await expect(adm.locator('[data-last="자기 승인"]')).toHaveText(`마지막 변경: ${applier.name} · ${ymd()}`);
     await expect(adm.locator('[data-last="결재선"]')).toHaveText(`마지막 변경: ${applier.name} · ${ymd()}`);
     await shot(adm, 's04-0-tadm');
     const ev = (await auditRows(adm, '설정 변경')).filter((e) => Date.parse(e.at) >= Date.parse(since) && e.actor.id === applier.id);
-    if (!startPolicy.selfAppr) expect(ev.find((e) => e.act === '설정 변경 — 자기 승인'), '감사 ‘설정 변경 — 자기 승인’').toBeTruthy();
-    if (startPolicy.finalDict) expect(ev.find((e) => e.act === '설정 변경 — 결재선'), '감사 ‘설정 변경 — 결재선’').toBeTruthy();
+    expect(ev.find((e) => e.act === '설정 변경 — 자기 승인'), '감사 ‘설정 변경 — 자기 승인’').toBeTruthy();
+    expect(ev.find((e) => e.act === '설정 변경 — 결재선'), '감사 ‘설정 변경 — 결재선’').toBeTruthy();
     for (const e of ev) expect(e.why, '감사 사유').toContain('E2E206C S-04');
     multi = await openAs(browser, baseURL, 'tmulti');
     own = await openAs(browser, baseURL, 'town');
