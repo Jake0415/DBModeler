@@ -110,7 +110,7 @@ function useWaitingPolicyRequests() {
 /**
  * 사유 창 — plain = 결재 정책 저장(사유가 비면 확인을 흐리게 + 이유), loose = 목업 askReason(‘확인’ 누를 때 ‘사유을(를) 적어 주세요’ + 칸 포커스)
  */
-function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain' | 'loose'; hint?: string; busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
+export function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain' | 'loose'; hint?: string; busy: boolean; onOk: (why: string) => void; onClose: () => void }) {
   const [why, setWhy] = useState('');
   const [tried, setTried] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -131,7 +131,8 @@ function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain' | 'lo
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
-      onClose();
+      // 응답을 기다리는 동안은 닫지 않는다 — 서버가 접수했을 수 있는데 ‘만들지 않았습니다’라고 안내하지 않게(TP4105-02)
+      if (!busy) onClose();
       return;
     }
     trapTab(e, boxRef.current);
@@ -182,7 +183,7 @@ function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain' | 'lo
               {err}
             </span>
           )}
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             취소
           </button>
           {loose && <span className="grow" />}

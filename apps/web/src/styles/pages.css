@@ -42,6 +42,12 @@
 .s-err { color:var(--danger-deep); min-height:16px; margin-top:4px; }
 #p-perms th.pm-r, #p-perms td.pm-r { text-align:center; }
 
+/* 설정 › 권한표(T-P4-105) — 목업 settings.html 13 · 15 · 39줄. 묶음 행 tr.grp는 모델 화면 .grp(model.css, 절대 위치 상자)가 먼저 읽혔어도 표 행으로 둔다 */
+#perm-tbl { table-layout:fixed; } #perm-tbl .pm-c1 { width:440px; } #perm-tbl .pm-cr { width:116px; }
+#perm-tbl th.pm-r, #perm-tbl td.pm-r { text-align:center; } #perm-tbl .pm-n { display:flex; align-items:baseline; gap:12px; } #perm-tbl .pm-n .mono { margin-left:auto; flex:none; }
+#perm-tbl tr.grp { position:static; border:0; border-radius:0; background:none; padding:0; }
+.pm-intro { margin-bottom:12px; max-width:880px; } .pm-list { margin:0; padding-left:18px; line-height:22px; max-width:880px; }
+
 /* 설정 › 사용자 · 역할(SC-42) — 목업 settings.html 21 ~ 37 · 131 · 132줄 */
 .st-pane { flex:1; min-height:0; display:flex; flex-direction:column; padding:20px; }
 .page-body.u-users { flex:1; min-height:420px; border-top:1px solid var(--ds-gray-400); overflow:hidden; }

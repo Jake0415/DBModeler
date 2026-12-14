@@ -21,6 +21,7 @@ export class SysDrafts {
   private readonly m = new Map<string, Entry>();
   private readonly subs = new Set<() => void>();
   private readonly drainSubs = new Set<() => void>();
+  private readonly finSubs = new Set<(code: string, fin: boolean) => void>();
 
   /** 남은 초안 수 — 떠나기 확인(차단기 · beforeunload)은 이것 하나로 */
   get size(): number {
@@ -86,6 +87,30 @@ export class SysDrafts {
   fail(code: string): void {
     const e = this.m.get(code);
     if (e) this.m.set(code, { ...e, inFlight: null });
+  }
+  /**
+   * 최종 승인 끄기를 보낸 결과가 ‘확인 요청으로 감’ 또는 ‘409 no_confirmer’ — 끄기는 저장되지 않았으므로 초안에서 뺀다(TP4105-01 · BH-settings-052).
+   * 마지막 입력의 fin이 아직 보낸 값(sent)일 때만 적용 중 값(to)으로 돌린다 — 요청 뒤 사용자가 바꾼 값(명명 템플릿 · 다시 켠 체크)은 그대로.
+   * settle · fail 뒤에 부른다(요청 중 표시가 풀린 뒤). 마지막 입력이 기준값과 같아지면 초안을 지운다. 열린 폼은 onFin으로 체크를 맞춘다
+   */
+  dropFin(code: string, sent: boolean, to: boolean): void {
+    const e = this.m.get(code);
+    if (!e || e.last.fin !== sent) return;
+    const last = { ...e.last, fin: to };
+    const drop = !e.inFlight && same(last, e.base);
+    if (drop) this.m.delete(code);
+    else this.m.set(code, { ...e, last });
+    for (const f of [...this.finSubs]) f(code, to);
+    if (!drop) return;
+    this.emit();
+    if (!this.m.size) for (const f of [...this.drainSubs]) f();
+  }
+  /** dropFin으로 마지막 입력의 fin이 바뀌면 알림 — 그 시스템의 열린 폼(새로 마운트된 폼 포함)이 체크를 맞춘다 */
+  onFin(f: (code: string, fin: boolean) => void): () => void {
+    this.finSubs.add(f);
+    return () => {
+      this.finSubs.delete(f);
+    };
   }
   /** 버리고 이동 */
   clear(): void {

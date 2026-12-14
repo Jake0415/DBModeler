@@ -1,0 +1,358 @@
+// 설정 › 시스템 · 권한표 E2E(T-P4-105) — 목업 docs/ux/mockups/settings.html 97 ~ 125 · 148 ~ 160 · 274 ~ 312 · 823 ~ 826줄 + behaviors/settings.json
+// BH-settings-045 ~ 075 · 142 ~ 148 · 150 ~ 153 · MS-settings-2. 화면 검사만으로 볼 행(055 · 057 ~ 063 · 068 — verify unit)은 apps/web/test/settings-system-rules.test.ts.
+// - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll). DB 직접 insert 없음 — 시스템은 tadm이 API로 만든다.
+// - BH-settings-047 · 051은 exempt(T-P4-010 범위 결정: 047 = P6, 051 = P5) — 시험하지 않는다.
+// - 서버 계약이 없어 화면을 만들 수 없는 행(시스템 컬럼 · 시스템 상태 · 정리 · 삭제 보관 · 영구 삭제 · 코드 예약)은 단언을 그대로 두고 본문 첫 줄 test.fixme(BE 후속 — 이유).
+import { randomUUID } from 'node:crypto';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { PERMS } from '../../packages/rules/src/perms';
+import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
+import { test } from '../fixtures/account-auth';
+import { apiAs } from '../fixtures/dict-changes-data';
+import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+
+test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+test.describe.configure({ mode: 'serial' });
+
+resetScenarioBeforeAll();
+
+type Login = { login: (a: (typeof TEST_ACCOUNTS)[number]) => Promise<unknown> };
+async function open(page: Page, auth: Login, id: string, url: string) {
+  const account = TEST_ACCOUNTS.find((a) => a.id === id);
+  if (!account) throw new Error(`시험 계정 없음: ${id}`);
+  await auth.login(account);
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+  await page.goto(url);
+  await page.waitForLoadState('networkidle');
+}
+const write = () => ({ 'idempotency-key': randomUUID() });
+type Sys = { code: string; name: string; description: string; finalModel: boolean; rev: number; naming: { table: string; pk: string; fk: string } };
+async function makeSystem(api: APIRequestContext, code: string, name: string, extra: Record<string, unknown> = {}): Promise<Sys> {
+  const g = await api.get(`/api/v1/systems/${code}`);
+  if (g.ok()) return (await g.json()) as Sys;
+  const r = await api.post('/api/v1/systems', { headers: write(), data: { code, name, description: `${name} 설명`, dbms: 'PostgreSQL', dbmsVersion: '16', schema: code, ...extra } });
+  if (r.status() !== 201) throw new Error(`시스템 ${code} 만들기 실패 ${r.status()} ${await r.text()}`);
+  return (await r.json()) as Sys;
+}
+const toast = (page: Page, text: string | RegExp) => page.locator('.toast').filter({ hasText: text });
+async function auditActs(api: APIRequestContext): Promise<string[]> {
+  const r = await api.get('/api/v1/audit/events?limit=100');
+  if (!r.ok()) throw new Error(`감사 로그 읽기 실패 ${r.status()} ${await r.text()}`);
+  return ((await r.json()) as { items: Array<{ act: string }> }).items.map((x) => x.act);
+}
+const BE = (why: string) => test.fixme(true, `T-P4-105 BE 후속 — ${why}`);
+
+let adm: APIRequestContext;
+const SA = { code: 'E2ESA', name: 'E2E 시스템가' };
+const SB = { code: 'E2ESB', name: 'E2E 시스템나' };
+
+test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
+  test.beforeAll(async ({ baseURL }) => {
+    adm = await apiAs(baseURL!, 'tadm');
+    await makeSystem(adm, SA.code, SA.name);
+    await makeSystem(adm, SB.code, SB.name, { dbms: 'Oracle', dbmsVersion: '19c', finalModel: false });
+  });
+  test.afterAll(async () => {
+    await adm?.dispose();
+  });
+
+  /* ---------- 시스템 탭 ---------- */
+
+  test('[MS-settings-2][BH-settings-045] 시스템 고르기 — 설명 · DBMS · 버전 · 스키마 · 최종 승인이 고른 시스템으로, 상단 바 시스템은 그대로 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await expect(page.getByRole('tab', { name: '시스템' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#sys-pick')).toHaveValue(SA.code);
+    await expect(page.locator('#sys-desc')).toHaveText(`${SA.name} 설명`);
+    await expect(page.locator('#sys-dbms')).toHaveValue('PostgreSQL');
+    await expect(page.locator('#sys-ver')).toHaveValue(`16 · ${SA.code}`);
+    await expect(page.locator('#fin-model-on')).toBeChecked();
+    // 상단(모델 트리)의 지금 시스템 줄 — 고르기 상자는 이것을 바꾸지 않는다
+    const topSys = async () => ((await page.locator('.tsys-a').count()) ? await page.locator('.tsys-a').first().textContent() : null);
+    const top = await topSys();
+    await page.locator('#sys-pick').selectOption(SB.code);
+    await expect(page.locator('#sys-desc')).toHaveText(`${SB.name} 설명`);
+    await expect(page.locator('#sys-dbms')).toHaveValue('Oracle');
+    await expect(page.locator('#sys-ver')).toHaveValue(`19c · ${SB.code}`);
+    await expect(page.locator('#fin-model-on')).not.toBeChecked();
+    expect(await topSys()).toBe(top);
+  });
+
+  test('[BH-settings-045] 사용 중지한 시스템은 고르기 상자에 ‘(사용 중지)’ @tadm', async ({ page, accountAuth: auth }) => {
+    BE('시스템 계약(System)에 사용 중지 상태 칸 · 사용 중지 API가 없음');
+    await open(page, auth, 'tadm', '/settings#sys');
+    await expect(page.locator('#sys-pick option', { hasText: '(사용 중지)' })).toHaveCount(1);
+  });
+
+  test('[BH-settings-046] DBMS 흐리게 · 버전 · 스키마 읽기 전용 · 안내와 명명 경고 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await expect(page.locator('#sys-dbms')).toBeDisabled();
+    await expect(page.locator('#sys-ver')).toHaveAttribute('readonly', '');
+    await expect(page.locator('#sys-ro')).toHaveText('DBMS는 시스템을 등록할 때 정하고 바꿀 수 없습니다. 버전 · 스키마는 위 [시스템 정보]에서 고칩니다.');
+    await expect(page.locator('.set-row .warn').first()).toContainText('명명 템플릿을 바꾸면 컬럼');
+    await expect(page.locator('.set-row .warn').first()).toContainText('개의 타입 · 이름을 다시 점검해야 합니다.');
+    // 047(영향 미리보기)은 P6 — 버튼을 그리지 않는다
+    await expect(page.getByRole('button', { name: '영향 미리보기' })).toHaveCount(0);
+  });
+
+  test('[BH-settings-048] 명명 템플릿 PK 수정 → 미리보기 · 저장 바 1건 → 저장하면 다시 열어도 남고 감사 ‘설정 변경 — 명명 템플릿’ @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await expect(page.locator('#nm-prev')).toHaveText('DLVRBL_M · DLVRBL_M_PK · DLVRBL_M_RQRM_D_FK1');
+    await page.locator('#nm-pk').fill('PK_%(TableName)');
+    await expect(page.locator('#nm-prev')).toHaveText('DLVRBL_M · PK_DLVRBL_M · DLVRBL_M_RQRM_D_FK1');
+    await expect(page.locator('#sb-msg')).toHaveText('저장하지 않은 변경 1건 · 시스템');
+    await page.locator('#sb-save').click();
+    await expect(page.locator('#sb-msg')).toHaveText(/^저장됨 · \d\d:\d\d$/);
+    await page.reload();
+    await expect(page.locator('#nm-pk')).toHaveValue('PK_%(TableName)');
+    expect(await auditActs(adm)).toContain('설정 변경 — 명명 템플릿');
+  });
+
+  test('[BH-settings-049] 데이터 타입 매핑 요약 · 정책 판 · 표준 사전 링크 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await expect(page.locator('#tm-sum')).toHaveText(/^논리 타입 \d+개 \(표준 \d+ · 추가 · DBMS 전용 \d+\)( · 모두 매핑됨| · 매핑 없음 \d+ — .+) · 정책 v\d+$/);
+    await expect(page.locator('#tm-link')).toHaveAttribute('href', `/datatypes?sys=${SA.code}#map`);
+    await page.locator('#tm-link').click();
+    await expect(page).toHaveURL(new RegExp(`/datatypes\\?sys=${SA.code}#map$`));
+  });
+
+  test('[BH-settings-050] 시스템 컬럼 표 · ‘논리 모델에는 표시하지 않음’ · ‘코드성 테이블(_R)은 등록 컬럼만’ 체크 저장 @tadm', async ({ page, accountAuth: auth }) => {
+    BE('시스템 컬럼(공통 컬럼 표 · 두 체크) 계약 · 저장 API가 없음');
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await expect(page.getByRole('cell', { name: 'REG_DT' })).toBeVisible();
+    await page.getByLabel('논리 모델에는 표시하지 않음').uncheck();
+    await expect(page.locator('#sb-msg')).toHaveText('저장하지 않은 변경 1건 · 시스템');
+  });
+
+  test('[BH-settings-052][R-01] 최종 승인 켜기는 바로 · 끄기는 사유 → 기관 담당자 확인 요청(적용 중 값 그대로) @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', `/settings?sys=${SB.code}#sys`);
+    // 켜기 — 바로 적용 · 감사 ‘설정 변경 — 결재선’
+    await page.locator('#fin-model-on').check();
+    await page.locator('#sb-save').click();
+    await expect(toast(page, '결재선: 모델 확정 최종 승인 켬')).toBeVisible();
+    expect(((await (await adm.get(`/api/v1/systems/${SB.code}`)).json()) as Sys).finalModel).toBe(true);
+    expect(await auditActs(adm)).toContain('설정 변경 — 결재선');
+    // 끄기 — 사유 창(빈 사유 오류) → 확인 요청, 적용 중 값(켬) 그대로
+    await page.locator('#fin-model-on').uncheck();
+    await page.locator('#sb-save').click();
+    const dlg = page.getByRole('dialog', { name: '결재 정책 — 기관 담당자 확인 요청' });
+    await expect(dlg).toContainText(`모델 확정 최종 승인 끔(${SB.name}) — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다.`);
+    await dlg.getByRole('button', { name: '확인' }).click();
+    await expect(dlg).toContainText('사유을(를) 적어 주세요');
+    await dlg.getByRole('textbox').fill('E2E 시범 운영');
+    await dlg.getByRole('button', { name: '확인' }).click();
+    await expect(toast(page, /^기관 담당자 확인을 요청했습니다 — 확인되면 적용됩니다\(\d+일 안\)/)).toBeVisible();
+    await expect(dlg).toHaveCount(0);
+    await expect(page.locator('#fin-model-on')).toBeChecked();
+    expect(((await (await adm.get(`/api/v1/systems/${SB.code}`)).json()) as Sys).finalModel).toBe(true);
+    const wait = (await (await adm.get('/api/v1/admin-requests?status=wait&limit=100')).json()) as { items: Array<{ kind: string; why: string }> };
+    expect(wait.items.some((x) => x.kind === 'policy_loosen' && x.why === 'E2E 시범 운영')).toBe(true);
+  });
+
+  test('[BH-settings-053] 업무 영역 배지(사용 중지 표시) · 지금 시스템일 때만 [추가], 다르면 상단 바 안내 @tadm', async ({ page, accountAuth: auth }) => {
+    const made = await adm.post(`/api/v1/systems/${SA.code}/areas`, { headers: write(), data: { name: 'E2E영역가', description: '' } });
+    expect(made.status(), await made.text()).toBe(201);
+    // 시스템 홈을 열어 지금 시스템을 SA로
+    await open(page, auth, 'tadm', `/system?system=${SA.code}`);
+    await page.goto(`/settings?sys=${SA.code}#sys`);
+    await expect(page.locator('#sys-areas')).toContainText('E2E영역가');
+    await expect(page.locator('#sys-area-add')).toHaveAttribute('href', `/system?system=${SA.code}#new`);
+    await expect(page.locator('#sys-area-hint')).toHaveText('');
+    await page.locator('#sys-pick').selectOption(SB.code);
+    await expect(page.locator('#sys-areas')).toHaveText('업무 영역이 없습니다');
+    await expect(page.locator('#sys-area-add')).toHaveCount(0);
+    await expect(page.locator('#sys-area-hint')).toHaveText(`상단 바에서 ${SB.name}를 고른 뒤 시스템 홈에서 추가합니다`);
+  });
+
+  test('[BH-settings-054][BH-settings-056] 등록 창 — 빈 값 · 이름 포커스 · DBMS 경고 · 빈 이름으로 등록하면 오류 요약 + 첫 오류 칸 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#sys');
+    await page.locator('#sys-reg').click();
+    const dlg = page.getByRole('dialog', { name: '시스템 등록' });
+    await expect(dlg).toBeVisible();
+    await expect(page.locator('#sr-name')).toBeFocused();
+    await expect(page.locator('#sr-name')).toHaveValue('');
+    await expect(page.locator('#sr-code')).toHaveValue('');
+    await expect(dlg).toContainText('DBMS는 등록 뒤 바꿀 수 없습니다.');
+    await expect(page.locator('#sr-ok')).not.toBeChecked();
+    await page.locator('#sr-go').click();
+    await expect(page.locator('#sr-sum')).toContainText(/저장하지 않았습니다 — 오류 \d+건/);
+    await expect(page.locator('#sr-sum')).toContainText('시스템 이름을 입력하세요');
+    await expect(page.locator('#sr-name')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#sr-name')).toBeFocused();
+  });
+
+  test('[BH-settings-064] 올바르게 등록 → 고르기 상자에서 새 시스템 · 등록 알림 · 기본 타입 매핑 · 감사 ‘시스템 등록’ @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#sys');
+    // 지금 시스템(목업 curSys — 연 시스템이 없으면 목록 첫 시스템 = 고르기 상자의 기본 선택) — 등록 알림의 ‘(지금 시스템) 시스템 홈’ 단추 대상
+    const fromCode = await page.locator('#sys-pick').inputValue();
+    const fromName = ((await page.locator('#sys-pick option:checked').textContent()) ?? '').split(' · ')[0]!.trim();
+    expect(fromCode).not.toBe('');
+    await page.locator('#sys-reg').click();
+    await page.locator('#sr-name').fill('E2E 등록 시스템');
+    await page.locator('#sr-code').fill('e2ereg');
+    await expect(page.locator('#sr-code')).toHaveValue('E2EREG');
+    await page.locator('#sr-ver').fill('16');
+    await page.locator('#sr-schema').fill('E2EREG');
+    await page.locator('#sr-ok').check();
+    await page.locator('#sr-go').click();
+    await expect(page.getByRole('dialog', { name: '시스템 등록' })).toHaveCount(0);
+    await expect(toast(page, '시스템 ‘E2E 등록 시스템’을(를) 등록했습니다 — 옮길 업무 영역이 있으면 원래 시스템 홈의 영역 ⋯ › [다른 시스템으로 옮기기 · 복제]')).toBeVisible();
+    await expect(page.locator('#sys-pick')).toHaveValue('E2EREG');
+    await expect(page.locator('#tm-sum')).toContainText('논리 타입');
+    expect((await adm.get('/api/v1/systems/E2EREG/type-map')).ok()).toBe(true);
+    expect(await auditActs(adm)).toContain('시스템 등록');
+    // [TP4105-04] 알림의 ‘(지금 시스템) 시스템 홈’ 단추 — 보이고, 누르면 등록 전 지금 시스템의 시스템 홈으로(새 시스템이 아님)
+    const go = toast(page, '등록했습니다').getByRole('button', { name: `${fromName} 시스템 홈` });
+    await expect(go).toBeVisible();
+    await go.click();
+    await expect(page).toHaveURL(new RegExp(`/system\\?system=${fromCode}$`));
+  });
+
+  test('[BH-settings-065] 그사이 다른 탭에서 같은 코드를 먼저 등록 → 오류 · 등록 안 됨 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#sys');
+    await page.locator('#sys-reg').click();
+    await page.locator('#sr-name').fill('E2E 경합 시스템');
+    await page.locator('#sr-code').fill('E2ERACE');
+    await page.locator('#sr-ver').fill('16');
+    await page.locator('#sr-schema').fill('E2ERACE');
+    await page.locator('#sr-ok').check();
+    await makeSystem(adm, 'E2ERACE', 'E2E 경합 먼저');
+    await page.locator('#sr-go').click();
+    await expect(page.getByRole('dialog', { name: '시스템 등록' })).toContainText('다른 탭에서 같은 코드 · 이름의 시스템을 먼저 등록했습니다');
+    expect(((await (await adm.get('/api/v1/systems/E2ERACE')).json()) as Sys).name).toBe('E2E 경합 먼저');
+  });
+
+  test('[BH-settings-066][BH-settings-069][BH-settings-070] 시스템 정보 창 — 채워진 값 · 바뀐 것 없으면 닫고 안내 · 설명 고쳐 저장 → 감사 ‘시스템 정보 수정’ @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await page.locator('#sys-info').click();
+    const dlg = page.getByRole('dialog', { name: '시스템 정보' });
+    await expect(page.locator('#si-name')).toHaveValue(SA.name);
+    await expect(page.locator('#si-code')).toHaveAttribute('readonly', '');
+    await expect(page.locator('#si-code')).toHaveValue(SA.code);
+    await expect(page.locator('#si-dbms')).toHaveAttribute('readonly', '');
+    await expect(page.locator('#si-ver')).toHaveValue('16');
+    await expect(page.locator('#si-schema')).toHaveValue(SA.code);
+    await page.locator('#si-go').click();
+    await expect(dlg).toHaveCount(0);
+    await expect(toast(page, '바뀐 내용이 없습니다')).toBeVisible();
+    await page.locator('#sys-info').click();
+    await page.locator('#si-desc').fill('E2E 고친 설명');
+    await page.locator('#si-go').click();
+    await expect(toast(page, '시스템 정보를 저장했습니다 — 확정본과 이미 만든 DDL은 당시 값으로 남습니다 · 감사 로그에 기록')).toBeVisible();
+    await expect(page.locator('#sys-desc')).toHaveText('E2E 고친 설명');
+    expect(((await (await adm.get(`/api/v1/systems/${SB.code}`)).json()) as Sys).description).toBe(`${SB.name} 설명`);
+    expect(await auditActs(adm)).toContain('시스템 정보 수정');
+  });
+
+  test('[BH-settings-070] 그사이 다른 탭이 같은 이름을 먼저 씀 → ‘다른 탭에서 같은 이름을 먼저 썼습니다’ @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await page.locator('#sys-info').click();
+    await page.locator('#si-name').fill('E2E 겹칠 이름');
+    const sb = (await (await adm.get(`/api/v1/systems/${SB.code}`)).json()) as Sys;
+    const r = await adm.patch(`/api/v1/systems/${SB.code}`, { headers: { ...write(), 'if-match': String(sb.rev) }, data: { name: 'E2E 겹칠 이름' } });
+    expect(r.ok(), await r.text()).toBe(true);
+    await page.locator('#si-go').click();
+    await expect(toast(page, '다른 탭에서 같은 이름을 먼저 썼습니다 — 다시 열어 확인하세요')).toBeVisible();
+  });
+
+  test('[BH-settings-066][BH-settings-067][BH-settings-071][BH-settings-072][BH-settings-073][BH-settings-074] 시스템 정리 — 사용 중지 · 삭제 · 다시 사용(두 번 확인 · 남은 영역이면 흐리게) @tadm', async ({ page, accountAuth: auth }) => {
+    BE('시스템 사용 중지 · 삭제 · 다시 사용 API와 시스템 상태 칸이 없음(SystemDialogs 머리 ‘W1 밖’)');
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await page.locator('#sys-info').click();
+    const dlg = page.getByRole('dialog', { name: '시스템 정보' });
+    const tidy = dlg.getByRole('button', { name: '사용 중지' });
+    await expect(tidy).toBeDisabled();
+    await expect(dlg).toContainText('업무 영역 1개(E2E영역가)가 있어 정리할 수 없습니다 — 먼저 옮기거나 사용 중지하세요.');
+    await page.locator('#sys-pick').selectOption('E2EREG');
+    await page.locator('#sys-info').click();
+    await dlg.getByRole('button', { name: '삭제' }).click();
+    await expect(dlg).toContainText('한 번 더 누르면 삭제합니다 — 되돌릴 수 없습니다.');
+    await dlg.getByRole('button', { name: '삭제 확인' }).click();
+    await expect(toast(page, '‘E2E 등록 시스템’ 시스템을 삭제했습니다')).toBeVisible();
+    expect(await auditActs(adm)).toEqual(expect.arrayContaining(['시스템 삭제', '시스템 사용 중지', '시스템 다시 사용']));
+  });
+
+  test('[BH-settings-075] 실행 순간 settings를 잃은 사용자가 저장 → ‘Admin만 할 수 있습니다’ @tadm', async ({ page, accountAuth: auth }) => {
+    BE('E2E에서 열린 화면의 Admin 권한만 실행 순간에 빼는 경로가 없음 — 권한을 빼면 서버가 그 사람의 세션을 끝낸다(15-rbac). 403 문구는 단위 시험 settings-system.test.ts [BH-settings-075]');
+    await open(page, auth, 'tadm', `/settings?sys=${SA.code}#sys`);
+    await page.locator('#sys-info').click();
+    await page.locator('#si-go').click();
+    await expect(toast(page, 'Admin만 할 수 있습니다')).toBeVisible();
+  });
+
+  test('[BH-settings-144][BH-settings-145][BH-settings-146][BH-settings-147][BH-settings-148] 삭제(30일 보관) · 되살리기 · 영구 삭제 · 자동 영구 삭제 · 영구 삭제 코드로 등록 막음 @tadm', async ({ page, accountAuth: auth }) => {
+    BE('시스템 삭제 보관(30일) · 되살리기 · 영구 삭제 · 자동 영구 삭제 API와 삭제됨 상태 칸이 없음(W-6)');
+    await open(page, auth, 'tadm', '/settings?sys=E2EREG#sys');
+    await page.locator('#sys-info').click();
+    await page.getByRole('button', { name: '삭제(30일 보관)…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
+    await expect(page.locator('#sys-desc')).toContainText('삭제한 시스템 —');
+    await page.locator('#sys-info').click();
+    await page.getByRole('button', { name: '되살리기' }).click();
+    expect(await auditActs(adm)).toContain('삭제(30일 보관)에서 되살림');
+    await page.locator('#sys-info').click();
+    await page.getByRole('button', { name: '영구 삭제' }).click();
+    expect(await auditActs(adm)).toContain('시스템 영구 삭제');
+    await page.locator('#sys-reg').click();
+    await page.locator('#sr-code').fill('E2EREG');
+    await page.locator('#sr-go').click();
+    await expect(page.locator('#sr-sum')).toContainText('영구 삭제한 시스템의 코드입니다');
+  });
+
+  test('[BH-settings-150][BH-settings-151][BH-settings-152][BH-settings-153] 영구 삭제한 시스템 코드 — 예약 줄 · [예약 풀기] · 풀 수 없는 이유 · 예약된 코드로 등록 막음 @tadm', async ({ page, accountAuth: auth }) => {
+    BE('영구 삭제 코드 예약 목록 · 예약 풀기 API(F-032)가 없음');
+    await open(page, auth, 'tadm', '/settings#sys');
+    await expect(page.locator('#resv-row')).toBeHidden();
+    await expect(page.locator('#resv-list .badge')).toHaveText(['E2EREG']);
+    await page.getByRole('button', { name: '코드 E2EREG 예약 풀기' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '예약 풀기' }).click();
+    expect(await auditActs(adm)).toContain('시스템 코드 예약 해제');
+  });
+
+  /* ---------- 권한표 탭 ---------- */
+
+  test('[BH-settings-142][R-22] 권한표 — 안내 · 묶음 행 · 6열(가운데) · 칸 배지 · 결재 두 배지 · 회수 · 영역 관리 · 내보내기 · 감리 줄(PERMS와 같은 데이터) @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#perms');
+    await expect(page.getByRole('tab', { name: '권한표' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab')).toHaveText(['기관', '시스템', '사용자 · 역할', '권한표']);
+    await expect(page.locator('.pm-intro')).toContainText('역할은 겹칠 수 있고, 겹치면 할 수 있는 일을 합칩니다.');
+    await expect(page.locator('#perm-tbl thead th')).toHaveText(['할 수 있는 일', '모델러', 'DA', '기관 담당자', 'Admin', '감리', '조회만', '참고']);
+    expect(await page.locator('#perm-tbl thead th.pm-r').evaluateAll((l) => l.map((e) => getComputedStyle(e).textAlign))).toEqual(Array(6).fill('center'));
+    await expect(page.locator('#perm-tbl tr.grp')).toHaveText(['모델', 'DB 카탈로그', '표준 사전', '결재', '관리']);
+    await expect(page.locator('#perm-tbl tbody tr:not(.grp) .pm-n .mono')).toHaveText(PERMS.map((p) => p.id));
+    const row = (id: string) => page.locator('#perm-tbl tbody tr:not(.grp)').filter({ has: page.locator('.pm-n .mono', { hasText: new RegExp(`^${id.replace('.', '\\.')}$`) }) });
+    const cells = (id: string) => row(id).locator('td.pm-r');
+    await expect(cells('model.view').first().locator('.badge')).toHaveAttribute('title', '내부는 기관 전체 · 외주 · 감리는 담당 시스템만');
+    await expect(cells('area.manage')).toHaveText(['—', '—', '—', '전체', '—', '—']);
+    await expect(cells('out.export')).toHaveText(['담당 시스템', '조회 범위', '조회 범위', '—', '조회 범위', '—']);
+    await expect(cells('audit.view')).toHaveText(['—', '전체', '전체', '전체', '조회 범위', '—']);
+    await expect(cells('appr.da').nth(1).locator('.badge')).toHaveText(['사전 전체', '모델 담당']);
+    await expect(row('model.submit').locator('td').last()).toHaveText('회수는 신청한 사람만 — 사업 종료 인계 때는 인수자 · DA');
+    await expect(row('area.manage').locator('td').last()).toHaveText('결재 중인 영역은 회수 뒤 (25)');
+    await expect(row('audit.view').locator('td').last()).toHaveText('감리는 기관 관리 기록(설정 · 계정) 빼고 조회 범위 안 (R-12 · R-15)');
+  });
+
+  test('[BH-settings-143][R-02] 표 아래 ‘함께 지키는 규칙’ 네 줄 @tadm', async ({ page, accountAuth: auth }) => {
+    await open(page, auth, 'tadm', '/settings#perms');
+    await expect(page.locator('.section-t', { hasText: '함께 지키는 규칙' })).toBeVisible();
+    await expect(page.locator('.pm-list li')).toHaveCount(4);
+    await expect(page.locator('.pm-list li').nth(1)).toHaveText('자기 역할과 계정 상태는 스스로 바꿀 수 없고, 마지막 Admin의 Admin 역할은 뺄 수 없습니다.');
+    await expect(page.locator('.pm-list li').nth(3)).toHaveText('확정 결재 중이거나 확정된 버전은 권한과 상관없이 조회만 됩니다.');
+  });
+
+  for (const who of ['town', 'taud', 'tmod'] as const) {
+    test(`[BH-settings-001][BH-settings-142] settings 없는 역할(${who})은 설정 › 권한표도 403 — 권한표는 마이페이지 [권한표 보기]로 @${who}`, async ({ page, accountAuth: auth }) => {
+      await open(page, auth, who, '/settings#perms');
+      await expect(page).toHaveURL(/\/error\?code=403/);
+      await expect(page.locator('#perm-tbl')).toHaveCount(0);
+      await page.goto('/mypage');
+      await page.locator('#p-perms-open').click();
+      await expect(page.locator('#p-perms table')).toBeVisible();
+    });
+  }
+
+  test('[BH-settings-147] 페이지를 열 때 보관 기간이 끝난 삭제 시스템 → 자동 영구 삭제(감사 who ‘시스템’) @tadm', async ({ page, accountAuth: auth }) => {
+    BE('시스템 삭제 보관 · 자동 영구 삭제(W-6) API가 없음');
+    await open(page, auth, 'tadm', '/settings#sys');
+    expect(await auditActs(adm)).toContain('시스템 자동 영구 삭제');
+  });
+});

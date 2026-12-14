@@ -1,5 +1,5 @@
 /**
- * 설정(SC-42) — 목업 settings.html. ‘사용자 · 역할’ 탭 + ‘시스템’ 탭(SC-41 — system/SystemTab, T-P2-405). 기관 · 권한표 · 인증 방식 줄은 뒤 작업(조정자 판정 ②).
+ * 설정(SC-42) — 목업 settings.html. ‘사용자 · 역할’ 탭 + ‘시스템’ 탭(SC-41 — system/SystemTab, T-P2-405). 기관 탭(org/OrgTab) · 권한표 탭(perms/PermsTab, T-P4-105 — 조회 전용, settings 권한일 때 맨 끝).
  * - 탭은 users 권한일 때만(15-rbac 113줄 — 역할 이름이 아니라 권한으로). 주소 #users · #user · #auth · ?tab=users · ?user=ID(206 ~ 210 · 511줄)
  * - 목록: iamListUsers 전체(useAllUsers) → 화면이 찾기 · 상태 칩으로 거른다(574 ~ 581줄). 행 클릭 · Enter → 오른쪽 패널
  * - 저장하지 않은 입력이 있으면: 다른 행 · [사용자 등록] → 확인 창, 다른 화면으로 이동(링크 · 뒤로 · 앞으로)은 useBlocker로 확인 창(TP109-04),
@@ -35,6 +35,7 @@ import { useUserAdminRequests } from './useUserAdmin';
 import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
+import { PermsTab } from './perms/PermsTab';
 import type { InfoDraft, OrgDraft, OrgSync } from './org/orgRules';
 import { AuthBar } from './AuthBar';
 import type { MailDraft } from './authMailRules';
@@ -45,6 +46,8 @@ const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 const SYS_TAB: TabDef = { id: 'sys', label: '시스템' };
 /** 기관 탭(SC-40) — settings 권한일 때. T-P2-205는 ‘결재’ 절 최소분만 */
 const ORG_TAB: TabDef = { id: 'org', label: '기관' };
+/** 권한표 탭(15-rbac §2) — settings 권한일 때, 목업 순서 맨 끝 */
+const PERMS_TAB: TabDef = { id: 'perms', label: '권한표' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
 const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users', system: 'sys' };
 /** 옛 주소 — 검수 기준은 표준 사전 › 검수 기준(rules)으로 옮겼다(R-19 · BH-settings-003) */
@@ -417,8 +420,8 @@ export function SettingsPage() {
   const orgOnly = !uh.holding && !sysCount && (!!orgDraft || !!orgInfo || !!orgMail);
   // 탭 점 표시 — 기관 · 시스템 탭에 저장하지 않은 변경 n건(BH-settings-004)
   const orgN = Object.keys(orgDraft ?? {}).length + Object.keys(orgInfo ?? {}).length + Object.keys(orgMail ?? {}).length;
-  // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(기관 · 시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 #org로)
-  const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [{ ...ORG_TAB, dirty: orgN }, { ...SYS_TAB, dirty: sysCount }] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
+  // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(기관 · 시스템 · 사용자 · 역할 · 권한표), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 #org로)
+  const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [{ ...ORG_TAB, dirty: orgN }, { ...SYS_TAB, dirty: sysCount }] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : []), ...(canNow(me, 'settings', today) ? [PERMS_TAB] : [])];
   const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
   const [tab0, setTab] = useHashTab(byDefault.length ? byDefault : [USERS_TAB], HASH_ALIAS);
   // 해시가 우선(#sys · #system · #users …, 목업 206 ~ 209줄) — 맞는 해시가 없을 때만 ?tab=users(목업 207줄).
@@ -441,6 +444,7 @@ export function SettingsPage() {
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
             {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
+            {tab === 'perms' && <PermsTab />}
             {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} sync={orgSync} setSync={setOrgSync} info={orgInfo} setInfo={setOrgInfo} mail={orgMail} setMail={setOrgMail} />}
           </TabPanel>
         </>

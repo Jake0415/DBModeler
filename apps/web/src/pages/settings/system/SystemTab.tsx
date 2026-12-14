@@ -6,7 +6,8 @@
  * - 모델 확정 최종 승인: 계약은 시스템 단위(finalModel) — 체크 하나(052, 끄기의 기관 담당자 확인은 P4)
  * - 업무 영역 배지(없으면 ‘업무 영역이 없습니다’) + [추가] → 그 시스템의 시스템 홈 #new(053)
  * - 저장 바: ‘저장하지 않은 변경 n건 · 시스템’ · [되돌리기] · [저장](catalogUpdateSystem, If-Match rev) → ‘저장됨 · HH:MM’
- * 계약에 없어 그리지 않는 것: 시스템 컬럼(050) · 컬럼 수(046 경고의 n — ‘—’) · [변경 보기] · 영구 삭제한 시스템 코드(W1 밖).
+ * 계약에 없어 그리지 않는 것: 시스템 컬럼(050) · 컬럼 수(046 경고의 n — ‘—’) · [변경 보기] · 시스템 상태(사용 중지 · 삭제됨 표시) · 영구 삭제한 시스템 코드(150 ~ 153) — BE 후속(T-P4-105 보고).
+ * 범위 결정(T-P4-010 · 02-flows 623줄): [영향 미리보기](047) = P6, [용어로 추가](051) = P5 — 그리지 않는다.
  */
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -23,6 +24,14 @@ import { CatalogFail } from '../../system/CatalogFail';
 import { identityEpochNow } from '../../../session/sessionIdentity';
 import { putSystemInList, useAreas, useSystems, useTypeMap } from '../../system/useCatalog';
 import { SystemInfoDialog, SystemRegDialog } from './SystemDialogs';
+import { useCurrentSystem } from '../../../shell/openedSystem';
+import { josaM } from '../../system/areaRules';
+import type { PendingAdminRequest } from '../org/orgApi';
+import { NO_CONFIRMER, daysUntil, looseCanceledText, looseHint, looseMadeText } from '../org/orgRules';
+import { ReasonDialog } from '../org/OrgTab';
+
+/** 실패 응답 detail의 reason(409 no_confirmer 등) */
+const reasonOf = (d: unknown): string | undefined => (d && typeof d === 'object' ? (d as { reason?: string }).reason : undefined);
 import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, sysSavedToast, typeMapSummary, verSchema } from './sysRules';
 import { valOf, type SysDrafts } from './sysDrafts';
 
@@ -89,9 +98,14 @@ function TypeMapRow({ code }: { code: string }) {
   );
 }
 
-function AreasRow({ code }: { code: string }) {
+/**
+ * 업무 영역 줄(BH-settings-053, 목업 299 ~ 303줄) — 그 시스템의 영역 배지(사용 중지는 ‘ · 사용 중지’). [추가]는 고른 시스템이 지금(상단 바) 시스템일 때만,
+ * 다르면 ‘상단 바에서 (시스템)을 고른 뒤 시스템 홈에서 추가합니다’(새 영역은 상단 바에서 고른 시스템에 만든다)
+ */
+function AreasRow({ code, name }: { code: string; name: string }) {
   const q = useAreas(code);
-  const live = (q.data ?? []).filter((a) => !a.off);
+  const here = useCurrentSystem() === code;
+  const all = q.data ?? [];
   return (
     <div className="set-row">
       <div className="l">
@@ -100,12 +114,27 @@ function AreasRow({ code }: { code: string }) {
       </div>
       <div className="flex u-wrap">
         <span id="sys-areas" className="flex u-wrap">
-          {q.data && (live.length ? live.map((a) => <span key={a.id} className="badge">{a.name}</span>) : <span className="caption muted">업무 영역이 없습니다</span>)}
+          {q.data &&
+            (all.length ? (
+              all.map((a) => (
+                <span key={a.id} className="badge">
+                  {a.name}
+                  {a.off ? ' · 사용 중지' : ''}
+                </span>
+              ))
+            ) : (
+              <span className="caption muted">업무 영역이 없습니다</span>
+            ))}
         </span>
-        <Link className="btn ghost sm" id="sys-area-add" to={`/system?system=${encodeURIComponent(code)}#new`}>
-          <Icon name="plus" />
-          추가
-        </Link>
+        {here && (
+          <Link className="btn ghost sm" id="sys-area-add" to={`/system?system=${encodeURIComponent(code)}#new`}>
+            <Icon name="plus" />
+            추가
+          </Link>
+        )}
+        <span className="caption muted" id="sys-area-hint">
+          {here ? '' : `상단 바에서 ${josaM(name, '을/를')} 고른 뒤 시스템 홈에서 추가합니다`}
+        </span>
         {q.error ? <CatalogFail error={q.error} onRetry={() => void q.refetch()} /> : null}
       </div>
     </div>
@@ -147,13 +176,19 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
   useEffect(() => {
     drafts.edit(system.code, valOf(system), { nm, fin });
   }, [drafts, system, nm, fin]);
+  // 끄기 요청 결과(확인 요청 · no_confirmer)로 초안의 끄기가 빠지면 이 폼의 체크도 맞춘다 — 요청을 보낸 폼이 닫혔다 다시 열린 경우 포함(TP4105-01)
+  useEffect(() => drafts.onFin((c, v) => (c === system.code ? setFin(v) : undefined)), [drafts, system.code]);
 
   const revert = () => {
     setNm(system.naming);
     setFin(system.finalModel);
     toast(T.reverted, 'info');
   };
-  const save = async () => {
+  // 최종 승인 끄기(켬 → 끔)는 느슨해지는 변경 — 사유를 받아 서버가 그 칸만 기관 담당자 확인 요청으로 만든다(BH-settings-052 · R-01, 목업 479 ~ 506줄)
+  const loosen = system.finalModel && !fin;
+  const [asking, setAsking] = useState(false);
+  /** why = 확인 요청 사유(끄기일 때만) — 끄기인데 사유가 없으면 사유 창부터 */
+  const save = async (why?: string) => {
     if (busy || !n) return;
     const bad = namingTemplateErrors(nm);
     if (bad.length) {
@@ -161,28 +196,46 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
       document.getElementById(`nm-${bad[0]!.field}`)?.focus();
       return;
     }
-    const body: { naming?: NamingTemplate; finalModel?: boolean } = {};
+    if (loosen && why === undefined) return setAsking(true);
+    const body: { naming?: NamingTemplate; finalModel?: boolean; why?: string } = {};
     if (namingChanges(system.naming, nm)) body.naming = nm;
     if (fin !== system.finalModel) body.finalModel = fin;
+    if (loosen && why) body.why = why;
     setBusy(true);
     drafts.submit(system.code, valOf(system), { nm, fin });
     const ep = identityEpochNow(); // 시작한 계정 — 완료 때 바뀌었으면 공유 목록에 넣지 않음(TP2407f-R4-01)
     const r = await api.call('catalogUpdateSystem', { path: { code: system.code }, body, headers: { 'If-Match': String(system.rev) } });
     setBusy(false);
+    setAsking(false);
     if (r.ok) {
+      // 응답 = 지금 적용된 값 + adminRequest(이번 저장에서 확인 대기로 간 부분). 끄기는 확인될 때까지 적용 중 값(켬)이므로 폼도 적용 중 값으로
+      const { adminRequest, ...applied } = r.data as System & { adminRequest?: PendingAdminRequest | null };
       // 초안 정리는 drafts가 — 응답 저장값 === 지금 마지막 입력일 때만 지운다. 그사이 탭 · 시스템을 바꿔 이 폼이 닫혔어도 같다
       // (TP2405-R1-02 · R2-01, 목업 settings.html 413 ~ 429 · 462). 열려 있는 폼은 새 저장값으로 다시 센다
       // 저장 결과의 목록 캐시 반영을 먼저 끝낸다 — 초안 정리 · 막힌 이동 처리와 분리(TP2405-R3-01)
-      onSaved(r.data, ep);
-      drafts.settle(r.data);
-      setSaved(hhmm());
-      toast(sysSavedToast(body), 'success');
+      onSaved(applied, ep);
+      drafts.settle(applied);
+      // 끄기가 확인 요청으로 갔으면 끄기는 초안에서 뺀다 — 폼이 닫혔어도(뒤로가기 · 탭 전환) 공유 초안에 반영, 열린 폼은 onFin으로 체크를 맞춘다(TP4105-01)
+      if (adminRequest && body.finalModel === false) drafts.dropFin(system.code, false, applied.finalModel);
+      // 끄기만 확인 요청으로 갔으면 저장된 것이 없다 — ‘저장됨’ · 저장 알림은 실제로 저장된 칸이 있을 때만
+      if (!adminRequest || body.naming) setSaved(hhmm());
+      if (!adminRequest) toast(sysSavedToast(body), 'success');
+      else {
+        if (body.naming) toast(sysSavedToast({}), 'success');
+        toast(looseMadeText(daysUntil(adminRequest.until, new Date())), 'info');
+      }
       return;
     }
     drafts.fail(system.code);
     const x = sysFailure(r, 'save');
     if (x.kind === 'session') return onSession(r);
     if (x.kind === 'actor') return; // 행위자 거절 — 셸이 안내(TP3003-02)
+    // 확인할 기관 담당자(나 말고)가 없으면 아무것도 저장하지 않았다 — 끄기는 편집값에서 뺀다(나머지 변경은 저장 바에 남김, 기관 탭 BH-settings-044와 같은 문구)
+    if (loosen && r.status === 409 && r.error.code === 'CONFLICT_STATE' && reasonOf(r.error.detail) === 'no_confirmer') {
+      drafts.dropFin(system.code, false, system.finalModel); // 폼이 닫혔어도 공유 초안에서 뺀다(TP4105-01)
+      toast(NO_CONFIRMER, 'danger');
+      return;
+    }
     toast(x.text, 'danger');
   };
 
@@ -266,7 +319,7 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
           <span>저장하면 다음 확정 신청부터 적용됩니다.</span>
         </div>
       </div>
-      <AreasRow code={system.code} />
+      <AreasRow code={system.code} name={system.name} />
       <div className={`setbar${n || saved ? ' show' : ''}`} id="setbar" role="region" aria-label="저장하지 않은 변경">
         <span id="sb-msg" aria-live="polite">
           {n ? (
@@ -293,6 +346,19 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
           </>
         )}
       </div>
+      {asking && (
+        <ReasonDialog
+          kind="loose"
+          hint={looseHint(`모델 확정 최종 승인 끔(${system.name})`)}
+          busy={busy}
+          onOk={(w) => void save(w)}
+          onClose={() => {
+            // 취소하면 아무것도 보내지 않는다 — 편집값은 저장 바에 남는다(기관 탭과 같은 문구, D-132 ③)
+            setAsking(false);
+            toast(looseCanceledText(n - 1), 'info');
+          }}
+        />
+      )}
     </>
   );
 }
@@ -303,6 +369,7 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
   const qc = useQueryClient();
   const onSession = useSessionNav();
   const q = useSystems();
+  const cur = useCurrentSystem(); // 등록 알림의 ‘(지금 시스템) 시스템 홈’ 단추 대상(BH-settings-064)
   const want = new URLSearchParams(loc.search).get('sys');
   const [picked, setPicked] = useState<string | null>(want);
   const [dlg, setDlg] = useState<'reg' | 'info' | null>(null);
@@ -340,6 +407,7 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
       {dlg === 'reg' && (
         <SystemRegDialog
           systems={list}
+          from={list.find((s) => s.code === cur)}
           onClose={() => setDlg(null)}
           onSession={onSession}
           onDone={(s, ep) => {
