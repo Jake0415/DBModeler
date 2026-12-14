@@ -55,7 +55,7 @@ export const SYSTEM_LIFE_SCHEMAS = {
   SystemPurgeExpired: {
     type: 'object',
     required: ['purged'],
-    properties: { purged: { type: 'array', items: { $ref: '#/components/schemas/SystemPurged' }, description: '이번에 자동 영구 삭제한 시스템(없으면 빈 목록)' } },
+    properties: { purged: { type: 'array', items: { $ref: '#/components/schemas/SystemPurged' }, description: '이번에 자동 영구 삭제한 시스템(없으면 빈 목록) — 설정 권한 · 조회 범위 안인 호출자에게만 싣는다' } },
   },
   ReservedSystemCode: {
     type: 'object',
@@ -100,7 +100,7 @@ export const SYSTEM_LIFE_OPS = {
   remove: { summary: '시스템 삭제(30일 보관)(BH-settings-144) — 업무 영역이 하나도 없을 때', description: '상단 시스템 목록에서 빠지고 30일 보관 · 예정일에 자동 영구 삭제. 그사이 영역이 생겼으면 409 CONFLICT_STATE reason has_areas(‘그사이 업무 영역이 생겨 삭제할 수 없습니다…’). 감사 ‘시스템 삭제(30일 보관)’.', params: { code, 'If-Match': ifMatch } },
   restore: { summary: '삭제(30일 보관)한 시스템 되살리기(BH-settings-145)', description: '실행 직전 계정 재확인 · 삭제 상태 · 보관 기간(지났으면 409 CONFLICT_STATE reason expired) · 같은 이름의 사용 중 시스템(409 CONFLICT_DUPLICATE field name). 감사 ‘시스템 되살리기’(삭제(30일 보관)에서 되살림).', params: { code, 'If-Match': ifMatch } },
   purge: { summary: '삭제한 시스템 영구 삭제(BH-settings-146) — 한 트랜잭션: 코드 예약 · 담당 배정 · 사업 대상 시스템 정리 · 시스템 행 삭제 · 감사', description: '삭제(30일 보관) 상태가 아니면 409 CONFLICT_STATE reason state. 업무 영역 · 가져오기 기록이 남아 있으면 409 reason in_use(아무것도 바꾸지 않음). 감사를 남기지 못하면 500 SERVER_AUDIT_FAILED(모두 되돌림).', params: { code, 'If-Match': ifMatch } },
-  purgeExpired: { summary: '보관 기간(30일)이 끝난 삭제 시스템 자동 영구 삭제(BH-settings-147) — 페이지를 열 때 · 주기 작업', description: '역할과 무관(model.view). 영역 · 기록이 남은 시스템은 건드리지 않는다. 감사 한 사람 = 시스템(actor 없음) · ‘시스템 자동 영구 삭제’ · 코드 예약.', params: {} },
+  purgeExpired: { summary: '보관 기간(30일)이 끝난 삭제 시스템 자동 영구 삭제(BH-settings-147) — 페이지를 열 때 · 주기 작업', description: '역할과 무관(model.view). 응답의 지운 시스템 세부(이름 · 코드 · 정리 건수)는 설정(settings) 권한이 있고 조회 범위 안인 호출자에게만 — 그 밖은 빈 목록(D-123 ⑤ 존재 숨김 · TP4105b-01). 영역 · 기록이 남은 시스템은 건드리지 않는다. 감사 한 사람 = 시스템(actor 없음) · ‘시스템 자동 영구 삭제’ · 코드 예약.', params: {} },
   listReservedCodes: { summary: '영구 삭제한 시스템 코드(예약) 목록(BH-settings-150)', params: {} },
   releaseCode: { summary: '시스템 코드 예약 풀기(BH-settings-151 · 152)', description: '실행 직전 권한 재확인. 예약이 없으면 404. 그 코드를 가리키는 담당 배정(사용자 담당 시스템) · 사업 대상 시스템이 남았거나 같은 코드의 시스템이 있으면 409 CONFLICT_STATE reason refs · exists(예약 · 감사 변화 없음). 감사 ‘시스템 코드 예약 해제’.', params: { code } },
   getColumns: { summary: '시스템 컬럼(모든 시스템 공통) — 공통 컬럼 표 · 두 체크(BH-settings-050)', params: {} },

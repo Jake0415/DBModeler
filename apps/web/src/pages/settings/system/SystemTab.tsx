@@ -25,7 +25,7 @@ import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { CatalogFail } from '../../system/CatalogFail';
 import { identityEpochNow } from '../../../session/sessionIdentity';
-import { putSystemInList, useAreas, useTypeMap } from '../../system/useCatalog';
+import { putSystemInList, systemsKey, useAreas, useTypeMap } from '../../system/useCatalog';
 import { SystemInfoDialog, SystemRegDialog } from './SystemDialogs';
 import { useCurrentSystem } from '../../../shell/openedSystem';
 import { josaM } from '../../system/areaRules';
@@ -36,11 +36,10 @@ import { ReasonDialog } from '../org/OrgTab';
 /** 실패 응답 detail의 reason(409 no_confirmer 등) */
 const reasonOf = (d: unknown): string | undefined => (d && typeof d === 'object' ? (d as { reason?: string }).reason : undefined);
 import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, sysSavedToast, typeMapSummary, verSchema } from './sysRules';
-import { valOf, type SysDrafts } from './sysDrafts';
+import { valOf, type ColVal, type SysDrafts } from './sysDrafts';
 import { LifeConfirm, ReservedRow, SystemColumnsRow, lifeFailure, refreshLife, sysAdminKey as sysAdminKeyOf, sysColumnsKey, useAutoPurge, useReservedCodes, useSystemAdmin, useSystemColumns } from './SysLife';
 import { LIFE_DONE, colChanges, purgeDay, sysDesc, sysTag, type LifeKind } from './sysLifeRules';
 
-type ColVal = { hideInLogical: boolean; codeTableRegOnly: boolean };
 const colValOf = (c: SystemColumns): ColVal => ({ hideInLogical: c.hideInLogical, codeTableRegOnly: c.codeTableRegOnly });
 
 /** 미리보기 표본 — 목업 105줄 ‘산출물기본 → 요구사항내역’ */
@@ -163,10 +162,14 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   const qc = useQueryClient();
   // 시스템 컬럼(모든 시스템 공통 — BH-settings-050): 두 체크의 편집값. 받은 뒤 한 번 채우고, 바뀐 수를 저장 바 n건에 더한다
   const colsQ = useSystemColumns();
-  const [cv, setCv] = useState<ColVal | null>(null);
+  // 저장 전 편집값은 설정 페이지의 초안(drafts.cols)에 — 시스템 · 탭을 바꿔도 남고 떠나기 확인에 들어간다(TP4105b-04)
+  const [cv, setCv] = useState<ColVal | null>(() => drafts.cols);
   useEffect(() => {
     if (colsQ.data && !cv) setCv(colValOf(colsQ.data));
   }, [colsQ.data, cv]);
+  useEffect(() => {
+    if (colsQ.data && cv) drafts.editCols(colValOf(colsQ.data), cv);
+  }, [drafts, colsQ.data, cv]);
   const cn = colChanges(colsQ.data, cv);
   const sn = namingChanges(system.naming, nm) + (fin !== system.finalModel ? 1 : 0);
   const n = sn + cn;
@@ -232,6 +235,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
         return;
       }
       qc.setQueryData(sysColumnsKey(), cr.data);
+      drafts.settleCols(colValOf(cr.data));
       if (!sn) {
         setSaved(hhmm());
         toast(sysSavedToast({}), 'success');
@@ -431,7 +435,10 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
   const sel = selA?.system;
   /** 받은 시스템 하나를 목록 캐시에 넣는다(다시 읽지 않아도 고르기 · 표시가 맞게) — 변경을 시작한 계정 정체가 지금과 같을 때만(TP2407f-R4-01) */
   const put = (s: System, startEpoch: number) => {
-    putSystemInList(qc, s, startEpoch);
+    // 사용 중지 · 삭제(보관)한 시스템은 상단 목록에 없다 — 공용 목록 캐시에 넣지 않고 서버에서 다시 읽는다(TP4105b-03 · BH-settings-072)
+    const st = admins.find((a) => a.system.code === s.code)?.state;
+    if (st && st !== 'active') void qc.invalidateQueries({ queryKey: systemsKey(), exact: true });
+    else putSystemInList(qc, s, startEpoch);
     // 설정 목록(고르기 상자)도 그 자리에서 — 다시 읽기를 기다리지 않게(초안 정리 · 저장 바가 새 저장값으로 센다). 계정이 바뀌었으면 무효화만(TP2407f-R4-01)
     if (startEpoch !== identityEpochNow()) void qc.invalidateQueries({ queryKey: sysAdminKeyOf() });
     else qc.setQueryData<SystemAdmin[]>(sysAdminKeyOf(), (xs) => (xs ? (xs.some((x) => x.system.code === s.code) ? xs.map((x) => (x.system.code === s.code ? { ...x, system: s } : x)) : [...xs, { system: s, state: 'active', deletedAt: null, deletedByName: null, purgeAt: null, areas: { live: [], total: 0 } }]) : xs));

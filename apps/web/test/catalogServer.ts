@@ -113,7 +113,8 @@ export function fakeCatalog(me: Me | null, systems: System[], areas: Area[] = []
       const staleBody = { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요' } };
 
       if (path === '/api/v1/auth/me') return f.me ? { status: 200, body: f.me } : { status: 401, body: { code: 'AUTH_REQUIRED', message: 'x' } };
-      if (path === '/api/v1/systems' && method === 'GET') return take('systems') ?? page(f.systems);
+      // 상단 시스템 목록 — 실제 서버처럼 사용 중지 · 삭제(보관)한 시스템은 빠진다(catalog.listSystems)
+      if (path === '/api/v1/systems' && method === 'GET') return take('systems') ?? page(f.systems.filter((x) => (f.life[x.code]?.state ?? 'active') === 'active'));
       if (path === '/api/v1/systems' && method === 'POST') {
         const r = take('createSystem');
         if (r) return r;

@@ -7559,7 +7559,7 @@ export type SystemPage = {
 
 export type SystemPurgeExpired = {
     /**
-     * 이번에 자동 영구 삭제한 시스템(없으면 빈 목록)
+     * 이번에 자동 영구 삭제한 시스템(없으면 빈 목록) — 설정 권한 · 조회 범위 안인 호출자에게만 싣는다
      */
     purged: Array<SystemPurged>;
 };
@@ -18321,7 +18321,7 @@ export type SystemLifePurgeExpiredError = SystemLifePurgeExpiredErrors[keyof Sys
 
 export type SystemLifePurgeExpiredResponses = {
     /**
-     * 이번에 자동 영구 삭제한 시스템
+     * 이번에 자동 영구 삭제한 시스템(설정 권한 · 조회 범위 안만 — 그 밖은 빈 목록)
      */
     200: SystemPurgeExpired;
 };

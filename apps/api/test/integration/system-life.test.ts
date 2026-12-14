@@ -11,12 +11,13 @@ import { startMigratedPg, type TestPg } from './pg.js';
 // 시각 앞당기기(보관 기간 만료)와 영역 사용 중지(area.manage는 W1 밖 — API 없음)만 DB를 직접 고친다.
 
 const SYS = schema.systems, AREA = schema.areas, AE = schema.auditEvents, US = schema.userSystems, RSV = schema.reservedSystemCodes, PJ = schema.projects, UR = schema.userRoles;
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 const ACCOUNTS: Record<string, { roles: Role[]; systems: string[] }> = {
   tadm: { roles: ['admin'], systems: ['전체'] },
   tadm2: { roles: ['admin'], systems: ['전체'] },
   tda: { roles: ['da'], systems: ['LIVE'] },
   tmod: { roles: ['modeler'], systems: ['LIVE'] },
+  town: { roles: ['owner'], systems: ['전체'] },
 };
 
 describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스템 컬럼(T-P4-105b)', () => {
@@ -218,12 +219,15 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     await pg.owner.db.update(SYS).set({ purgeAt: sql`now()` }).where(eq(SYS.code, 'KEEP'));
     const [a, b] = await Promise.all([req('POST', '/systems/purge-expired', { who: 'tmod' }), req('POST', '/systems/purge-expired', { who: 'tda' })]);
     expect([a.status, b.status]).toEqual([200, 200]);
-    const all = [...(a.body.purged as Array<{ code: string }>), ...(b.body.purged as Array<{ code: string }>)].map((x) => x.code);
-    expect(all).toEqual(['AUTO']); // 둘이 동시에 불러도 한 번만
+    // [TP4105b-01] settings 권한이 없는 호출자에게는 지운 시스템의 이름 · 코드 · 정리 건수를 알리지 않는다(PERMS model.view · D-123 ⑤ 존재 숨김)
+    expect(a.body).toEqual({ purged: [] });
+    expect(b.body).toEqual({ purged: [] });
+    expect(a.raw + b.raw).not.toContain('자동삭제');
+    expect(a.raw + b.raw).not.toContain('AUTO');
     expect(await pg.db.select().from(SYS).where(eq(SYS.code, 'AUTO'))).toEqual([]);
     expect((await adminOf('KEEP'))!.state).toBe('deleted');
     const au = await audits('자동삭제');
-    expect(au.filter((x) => x.act === '시스템 자동 영구 삭제')).toHaveLength(1);
+    expect(au.filter((x) => x.act === '시스템 자동 영구 삭제')).toHaveLength(1); // 둘이 동시에 불러도 한 번만
     expect(au).toContainEqual(expect.objectContaining({ act: '시스템 자동 영구 삭제', actorId: null, why: expect.stringContaining('삭제(30일 보관) 기간 만료') }));
     expect(await pg.db.select({ by: RSV.purgedBy }).from(RSV).where(eq(RSV.code, 'AUTO'))).toEqual([{ by: null }]);
     // 기록이 남아 막힌 시스템(HELD)은 건드리지 않는다
@@ -256,6 +260,32 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     l = await req('GET', '/system-codes/reserved', { who: 'tadm' });
     expect((l.body.items as Array<{ code: string }>).map((x) => x.code)).toEqual(['AUTO']);
     await createSystem('GONE', '새시스템');
+  });
+
+  it('[BH-settings-147][TP4105b-01] 자동 영구 삭제 응답 — Admin(settings)에게만 지운 시스템 세부(이름 · 코드 · 정리 건수)를 싣는다', async () => {
+    await createSystem('ADMV', '관리자확인');
+    expect((await act('ADMV', 'delete', 'tadm', await rev('ADMV'))).status).toBe(200);
+    await pg.owner.db.update(SYS).set({ purgeAt: sql`now() - interval '2 days'` }).where(eq(SYS.code, 'ADMV'));
+    const r = await req('POST', '/systems/purge-expired', { who: 'tadm' });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ purged: [{ code: 'ADMV', name: '관리자확인', refs: { users: 0, projects: 0 } }] });
+    await pg.owner.db.delete(RSV).where(eq(RSV.code, 'ADMV'));
+  });
+
+  it('[TP4105b-02] 코드 재사용 — 옛 시스템의 최종 승인 끄기 요청을 새 시스템 등록 뒤 확인하면 stale로 무효화 · 새 시스템은 그대로', async () => {
+    const c0 = await createSystem('FMX', '옛최종');
+    const p = await req('PATCH', '/systems/FMX', { who: 'tadm', ifMatch: c0.rev, body: { finalModel: false, why: '소규모' } });
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const arId = (p.body.adminRequest as { id: string }).id;
+    expect((await act('FMX', 'delete', 'tadm', await rev('FMX'))).status).toBe(200);
+    expect((await act('FMX', 'purge', 'tadm', await rev('FMX'), { confirm: true })).status).toBe(200);
+    expect((await req('DELETE', '/system-codes/reserved/FMX', { who: 'tadm' })).status).toBe(200);
+    await createSystem('FMX', '새최종');
+    const ok = await req('POST', `/admin-requests/${arId}/confirm`, { who: 'town', ifMatch: 1 });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(409);
+    expect(ok.body.detail).toMatchObject({ reason: 'stale' });
+    expect((await req('GET', '/systems/FMX', { who: 'tadm' })).body).toMatchObject({ name: '새최종', finalModel: true });
+    expect((await pg.db.select({ st: schema.adminRequests.status }).from(schema.adminRequests).where(eq(schema.adminRequests.id, arId)))[0]!.st).toBe('stale');
   });
 
   it('[BH-settings-144] 경합 — 같은 시스템을 두 Admin이 동시에 삭제하면 하나만 · 감사 한 건', async () => {

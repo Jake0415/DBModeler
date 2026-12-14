@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
 import { kstDate, type Actor } from '@neodb/domain';
-import { denyCodeOf } from '@neodb/rules';
+import { canUser, denyCodeOf, visibleSystems } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { parseIfMatch, systemCodeOrNull } from './catalog-input.js';
@@ -232,7 +232,7 @@ export class SystemLifeService {
    * 자동 영구 삭제(BH-settings-147 · W-6) — 예정일이 지난 삭제 시스템을 하나씩(각자 트랜잭션 — 하나가 막혀도 나머지는 한다).
    * 영역 · 기록이 남은 시스템은 건드리지 않는다(Admin이 처리). 여러 곳이 동시에 불러도 같은 잠금 · 다시 읽기로 한 번만 지운다
    */
-  async purgeExpired(): Promise<{ purged: SystemPurgedDto[] }> {
+  async purgeExpired(viewer?: Actor): Promise<{ purged: SystemPurgedDto[] }> {
     const cand = await this.db.select({ code: SYS.code, purgeAt: SYS.purgeAt }).from(SYS).where(isNotNull(SYS.deletedAt)).orderBy(asc(SYS.code));
     const purged: SystemPurgedDto[] = [];
     for (const c of cand.filter((x) => expired(x.purgeAt))) {
@@ -247,7 +247,18 @@ export class SystemLifeService {
         this.log.warn(`자동 영구 삭제 건너뜀 ${c.code}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    return { purged };
+    return { purged: viewer === undefined ? purged : this.shownTo(viewer, purged) };
+  }
+
+  /**
+   * 자동 영구 삭제 응답에 싣는 세부(TP4105b-01 · D-123 ⑤ 존재 숨김) — 지운 시스템의 이름 · 코드 · 정리 건수는 설정(settings) 권한이 있고
+   * 그 시스템이 조회 범위(model.view) 안인 호출자에게만. 그 밖의 호출자(역할 무관 — 페이지를 열 때 부름)는 빈 목록(정리는 그대로 한다)
+   */
+  private shownTo(viewer: Actor, purged: SystemPurgedDto[]): SystemPurgedDto[] {
+    const ctx = this.catalog.ctx();
+    if (!canUser(ctx, viewer, 'settings')) return [];
+    const vis = new Set(visibleSystems(ctx, viewer, 'model.view', purged.map((p) => p.code)));
+    return purged.filter((p) => vis.has(p.code));
   }
 
   async listReservedCodes(actor: Actor): Promise<{ items: Array<{ code: string; name: string; purgedAt: string }> }> {

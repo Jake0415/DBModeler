@@ -98,11 +98,11 @@ export class SystemLifeController {
   @Can('model.view')
   @Errors('SERVER_INTERNAL')
   @ApiOperation({ tags: ['catalog'], summary: OPS.purgeExpired.summary, description: OPS.purgeExpired.description })
-  @ApiOkResponse({ description: '이번에 자동 영구 삭제한 시스템', schema: ref('SystemPurgeExpired') })
+  @ApiOkResponse({ description: '이번에 자동 영구 삭제한 시스템(설정 권한 · 조회 범위 안만 — 그 밖은 빈 목록)', schema: ref('SystemPurgeExpired') })
   @HttpCode(200)
   @Post('systems/purge-expired')
-  purgeExpired() {
-    return this.svc.purgeExpired();
+  purgeExpired(@CurrentActor() me: Actor) {
+    return this.svc.purgeExpired(me);
   }
 
   @Can('settings')

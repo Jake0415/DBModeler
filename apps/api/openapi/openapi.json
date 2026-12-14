@@ -22129,7 +22129,7 @@
       "SystemPurgeExpired": {
         "properties": {
           "purged": {
-            "description": "이번에 자동 영구 삭제한 시스템(없으면 빈 목록)",
+            "description": "이번에 자동 영구 삭제한 시스템(없으면 빈 목록) — 설정 권한 · 조회 범위 안인 호출자에게만 싣는다",
             "items": {
               "$ref": "#/components/schemas/SystemPurged"
             },
@@ -63525,7 +63525,7 @@
     },
     "/api/v1/systems/purge-expired": {
       "post": {
-        "description": "역할과 무관(model.view). 영역 · 기록이 남은 시스템은 건드리지 않는다. 감사 한 사람 = 시스템(actor 없음) · ‘시스템 자동 영구 삭제’ · 코드 예약.",
+        "description": "역할과 무관(model.view). 응답의 지운 시스템 세부(이름 · 코드 · 정리 건수)는 설정(settings) 권한이 있고 조회 범위 안인 호출자에게만 — 그 밖은 빈 목록(D-123 ⑤ 존재 숨김 · TP4105b-01). 영역 · 기록이 남은 시스템은 건드리지 않는다. 감사 한 사람 = 시스템(actor 없음) · ‘시스템 자동 영구 삭제’ · 코드 예약.",
         "operationId": "systemLifePurgeExpired",
         "parameters": [
           {
@@ -63541,7 +63541,7 @@
                 }
               }
             },
-            "description": "이번에 자동 영구 삭제한 시스템"
+            "description": "이번에 자동 영구 삭제한 시스템(설정 권한 · 조회 범위 안만 — 그 밖은 빈 목록)"
           },
           "400": {
             "content": {

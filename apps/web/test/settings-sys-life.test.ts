@@ -7,6 +7,7 @@ import type { SystemAdmin } from '@neodb/api-client';
 import { renderApp } from './render';
 import { area, fakeCatalog, sentOf, sys } from './catalogServer';
 import { meOf } from './fixtures';
+import { systemsKey } from '../src/pages/system/useCatalog';
 import { colChanges, leftDays, lifeConfirm, lifeKindOf, purgeDay, sysDesc, sysTag, tidyView } from '../src/pages/settings/system/sysLifeRules';
 
 afterEach(() => cleanup());
@@ -220,6 +221,45 @@ describe('설정 › 시스템 탭 — 시스템 정리 화면', () => {
     fireEvent.click(document.querySelector('#sb-save')!);
     await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(2));
     expect(document.querySelector('#sb-msg')!.textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+  });
+
+  it('[BH-settings-072][TP4105b-03] 사용 중지한 시스템의 정보를 저장해도 상단 시스템 목록(공용 캐시)에 다시 넣지 않는다 — 설정 목록에만 반영', async () => {
+    const { view } = await open('/settings?sys=OLD#sys');
+    let dlg = await info();
+    fireEvent.click(within(dlg).getByRole('button', { name: '사용 중지' }));
+    const cf = await screen.findByRole('dialog', { name: '‘옛시스템’ 시스템 사용 중지' });
+    fireEvent.click(within(cf).getByRole('button', { name: '사용 중지' }));
+    await waitFor(() => expect(document.querySelector('#sys-pick option[value="OLD"]')!.textContent).toBe('옛시스템 · OLD (사용 중지)'));
+    const top = () => (view.queryClient.getQueryData<Array<{ code: string }>>(systemsKey()) ?? []).map((s) => s.code);
+    expect(top()).not.toContain('OLD');
+    dlg = await info();
+    fireEvent.change(document.querySelector('#si-ver')!, { target: { value: '21c' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('시스템 정보를 저장했습니다 — 확정본과 이미 만든 DDL은 당시 값으로 남습니다 · 감사 로그에 기록', { selector: '.toast *' })).toBeTruthy();
+    expect(top()).not.toContain('OLD');
+    expect(document.querySelector('#sys-pick option[value="OLD"]')!.textContent).toBe('옛시스템 · OLD (사용 중지)');
+  });
+
+  it('[BH-settings-050][TP4105b-04] 시스템 컬럼 미저장 변경 — 시스템 · 탭을 바꿔도 남고 · 다른 화면으로 떠날 때 확인 · 창 닫기 확인', async () => {
+    await open('/settings?sys=ERP#sys');
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'REG_DT' })).toBeTruthy());
+    const hide = () => screen.getByLabelText('논리 모델에는 표시하지 않음') as HTMLInputElement;
+    fireEvent.click(hide());
+    await waitFor(() => expect(document.querySelector('#sb-msg')!.textContent).toBe('저장하지 않은 변경 1건 · 시스템'));
+    fireEvent.change(document.querySelector('#sys-pick')!, { target: { value: 'EMP' } });
+    await waitFor(() => expect((document.querySelector('#sys-pick') as HTMLSelectElement).value).toBe('EMP'));
+    await waitFor(() => expect(hide().checked).toBe(false));
+    expect(document.querySelector('#sb-msg')!.textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+    fireEvent.click(screen.getByRole('tab', { name: /^사용자/ }));
+    await waitFor(() => expect(document.querySelector('#sys-pick')).toBeNull());
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    fireEvent.click(screen.getByRole('tab', { name: /^시스템/ }));
+    await waitFor(() => expect(hide().checked).toBe(false));
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+    const dlg = await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    expect(dlg.textContent).toContain('시스템 설정에 저장하지 않은 변경이 있습니다');
   });
 
   it('[BH-settings-147] 탭을 열 때 한 번 자동 영구 삭제 — 지운 것이 있으면 알림', async () => {
