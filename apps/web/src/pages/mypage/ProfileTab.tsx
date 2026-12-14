@@ -1,14 +1,14 @@
 /**
  * 마이페이지 › 프로필(T-P4-203) — 목업 mypage.html 36 ~ 49 · 130 ~ 132 · 147 ~ 149 · 286 ~ 311줄.
- * - 기본 정보(BH-mypage-003): 회사명 · 부서명 · 이름 · ID 읽기 전용. 부서 = 내 계정(iamGetMyAccount org), 회사명은 계약에 없어 빈 칸(BE 후속).
+ * - 기본 정보(BH-mypage-003): 회사명 · 부서명 · 이름 · ID 읽기 전용. 회사명 · 부서 = 내 계정(iamGetMyAccount company · org — T-P4-203b).
  * - 이름 · 부서 수정(BH-mypage-074 ~ 076): ProfileRequestRow.
- * - 연락처 · 표시 이름(BH-mypage-004 ~ 010): 내 연락처 · 표시 이름을 저장하는 서버 API가 없다 — 칸은 목업 자리에 흐리게 + 이유로 둔다
- *   (판정 · 하이픈은 myRules fmtPhone · checkProfile로 시험, 저장 연결은 BE 후속). 표시 이름 = 계정 이름.
+ * - 연락처 · 표시 이름(BH-mypage-004 ~ 010 — T-P4-203b · F-1441 · F-1442): 서버 값(iamGetMyProfile)을 고치고 아래 저장 막대로 저장(profileForm).
+ *   오류는 칸 아래(aria-invalid · aria-describedby), 저장 막대가 오류를 찾으면 첫 오류 칸에 초점.
  * - 역할(BH-mypage-011 ~ 022): 역할 배지 · 담당 시스템 · 계정 줄(종류 · 사업 · 기한 · D-n · 조회 범위 · 확인 대기 역할 · 임시 비밀번호) ·
  *   권한표 보기(서버 iamGetMyPermissions — 설정 › 권한표와 같은 데이터, F-1444) · 역할 변경 요청(RoleRequest).
  * - 결재 위임(BH-mypage-023 ~ 030): DelegationRow — 내 계정 canDelegate가 아니면 숨김.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Me, MyAccount } from '@neodb/api-client';
 import { ALL_SYSTEMS, daysLeftOf } from '@neodb/domain';
 import { failureSentence } from '../../session/failure';
@@ -18,9 +18,10 @@ import { ProfileRequestRow } from './ProfileRequest';
 import { useMyAccount, useMyPermissions } from './myApi';
 import { acctLine, scopeLine } from './myRules';
 import { useRoleRequest } from './RoleRequest';
+import type { ProfileForm } from './profileForm';
+import type { ProfField } from './myRules';
 
 const sysText = (systems: readonly string[]) => (systems.includes(ALL_SYSTEMS) ? ALL_SYSTEMS : systems.join(', '));
-const CONTACT_OFF = '연락처 · 표시 이름은 아직 이 화면에서 바꿀 수 없습니다 — 서버 연결 준비 중';
 
 /** 권한표 보기 — 열 · 칸 · 나는 서버 권한표(iamGetMyPermissions — 설정 › 권한표와 같은 데이터) 그대로, 화면이 다시 계산하지 않는다(F-1444) */
 function PermTable() {
@@ -138,12 +139,43 @@ function AcctLines({ a }: { a: MyAccount }) {
   );
 }
 
-export function ProfileTab({ me, barOn = false }: { me: Me; barOn?: boolean }) {
+/** 고칠 수 있는 칸 — 오류는 칸 아래 caption(#p-{칸}-e), 있으면 aria-invalid + aria-describedby(목업 markField) */
+function EditField({ form, f, label, ...rest }: { form: ProfileForm; f: ProfField; label: string; className: string; inputMode?: 'tel'; type?: string; placeholder?: string }) {
+  const id = `p-${f}`;
+  const err = form.errs[f] ?? '';
+  const ready = !!form.q.data;
+  return (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <input
+        {...rest}
+        id={id}
+        value={form.value(f)}
+        readOnly={!ready}
+        aria-busy={!ready || undefined}
+        aria-invalid={err ? true : undefined}
+        aria-describedby={err ? `${id}-e` : undefined}
+        onChange={(e) => form.set(f, e.target.value)}
+      />
+      <div className="caption u-danger" id={`${id}-e`}>
+        {err}
+      </div>
+    </>
+  );
+}
+
+export function ProfileTab({ me, barOn = false, form }: { me: Me; barOn?: boolean; form: ProfileForm }) {
   const acct = useMyAccount();
   const a = acct.data ?? null;
   const rr = useRoleRequest(a);
   const ro = { readOnly: true };
-  const off = { disabled: true, 'aria-disabled': true, 'aria-describedby': 'p-contact-why', title: CONTACT_OFF };
+  // 저장 막대가 오류를 찾으면 그 칸에 초점(프로필 탭을 연 뒤 — 목업 sb-save)
+  const fr = form.focusReq;
+  useEffect(() => {
+    if (!fr || form.focusSeen.current === fr.n) return;
+    form.focusSeen.current = fr.n;
+    document.getElementById(`p-${fr.field}`)?.focus();
+  }, [fr, form.focusSeen]);
   return (
     <>
       <h3 className="set-sec first">계정</h3>
@@ -155,7 +187,7 @@ export function ProfileTab({ me, barOn = false }: { me: Me; barOn?: boolean }) {
         <div className="field-row">
           <div className="field">
             <label htmlFor="p-company">회사명</label>
-            <input className="input" id="p-company" {...ro} value="" />
+            <input className="input" id="p-company" {...ro} value={a?.company ?? ''} />
           </div>
           <div className="field">
             <label htmlFor="p-org">부서명</label>
@@ -183,21 +215,21 @@ export function ProfileTab({ me, barOn = false }: { me: Me; barOn?: boolean }) {
         <div>
           <div className="field-row">
             <div className="field">
-              <label htmlFor="p-phone">전화번호</label>
-              <input className="input mono" id="p-phone" inputMode="tel" placeholder="010-1234-5678" {...off} value="" readOnly />
+              <EditField form={form} f="phone" label="전화번호" className="input mono" inputMode="tel" placeholder="010-1234-5678" />
             </div>
             <div className="field">
-              <label htmlFor="p-mail">이메일</label>
-              <input className="input mono" id="p-mail" type="email" {...off} value={me.mail ?? ''} readOnly />
+              <EditField form={form} f="mail" label="이메일" className="input mono" type="email" />
             </div>
           </div>
-          <div className="caption muted" id="p-contact-why">
-            {CONTACT_OFF}
-          </div>
+          {form.q.isError && !form.q.data && (
+            <div className="caption u-danger" role="alert">
+              {failureSentence('연락처를 불러오지 못했습니다', form.q.error.status < 500 ? form.q.error.error : undefined)}
+            </div>
+          )}
         </div>
         <div className="aside">
           <span>결재 알림 메일이 이 주소로 갑니다.</span>
-          <span>서버 연결 뒤 [저장]으로 바꿀 수 있습니다(지금은 바꿀 수 없음).</span>
+          <span>아래 [저장]을 누르면 바로 적용되고 감사 로그에 남습니다.</span>
         </div>
       </div>
       <div className="set-row">
@@ -205,8 +237,7 @@ export function ProfileTab({ me, barOn = false }: { me: Me; barOn?: boolean }) {
           <b>표시 이름</b>
         </div>
         <div className="field short">
-          <label htmlFor="p-disp">표시 이름</label>
-          <input className="input" id="p-disp" {...off} value={me.name} readOnly />
+          <EditField form={form} f="disp" label="표시 이름" className="input" />
         </div>
         <div className="aside">
           <span>결재 문서 · 공동 편집 커서에 보이는 이름입니다.</span>

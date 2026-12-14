@@ -1,11 +1,12 @@
 /**
  * 마이페이지 서버 읽기(T-P4-203) — T-P4-201 계약 · T-P4-202 서버: 내 계정(iamGetMyAccount) · 결재 위임(iamGetMyDelegation) ·
- * 역할 · 시스템 변경 요청(orgGetMyRoleRequest) · 이름 · 부서 수정 요청(orgGetMyProfileRequest — 없으면 204 → null).
+ * 역할 · 시스템 변경 요청(orgGetMyRoleRequest) · 이름 · 부서 수정 요청(orgGetMyProfileRequest — 없으면 204 → null) ·
+ * 내 연락처 · 표시 이름 · 접속 중인 세션 · 최근 로그인(T-P4-203b — iamGetMyProfile · iamGetMySessions · iamGetMyLogins).
  * 모두 세션만 있으면 열린다(@session). 401이면 세션 확인을 다시 한다.
  */
 import { useEffect } from 'react';
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import type { AdminRequest, ApiClient, ApiResult, ClientError, MyAccount, MyDelegationState, MyPermTable, MyRoleRequest } from '@neodb/api-client';
+import type { AdminRequest, ApiClient, ApiResult, ClientError, MyAccount, MyDelegationState, MyLogins, MyPermTable, MyProfile, MyRoleRequest, MySessions } from '@neodb/api-client';
 import { useApi, useMeData } from '../../context';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
@@ -28,6 +29,9 @@ export const myKeys = {
   role: (id: string) => ['my', id, 'role-request'] as const,
   prof: (id: string) => ['my', id, 'profile-request'] as const,
   perms: (id: string) => ['my', id, 'permissions'] as const,
+  profile: (id: string) => ['my', id, 'profile'] as const,
+  sessions: (id: string) => ['my', id, 'sessions'] as const,
+  logins: (id: string) => ['my', id, 'logins'] as const,
 };
 
 function useMyQuery<T>(key: QueryKey, run: (api: ApiClient, signal: AbortSignal) => Promise<ApiResult<T>>, enabled = true, empty204 = false) {
@@ -85,4 +89,18 @@ export function useMyProfileRequest() {
 export function useMyPermissions(enabled: boolean) {
   const me = useMeData();
   return useMyQuery<MyPermTable>(myKeys.perms(me.id), (api, signal) => api.call('iamGetMyPermissions', { signal }), enabled);
+}
+/** 내 연락처 · 표시 이름(iamGetMyProfile — T-P4-203b) */
+export function useMyProfile() {
+  const me = useMeData();
+  return useMyQuery<MyProfile>(myKeys.profile(me.id), (api, signal) => api.call('iamGetMyProfile', { signal }));
+}
+/** 접속 중인 세션(iamGetMySessions) · 최근 로그인(iamGetMyLogins) — 보안 탭을 열 때만 읽는다 */
+export function useMySessions(enabled: boolean) {
+  const me = useMeData();
+  return useMyQuery<MySessions>(myKeys.sessions(me.id), (api, signal) => api.call('iamGetMySessions', { signal }), enabled);
+}
+export function useMyLogins(enabled: boolean) {
+  const me = useMeData();
+  return useMyQuery<MyLogins>(myKeys.logins(me.id), (api, signal) => api.call('iamGetMyLogins', { signal }), enabled);
 }

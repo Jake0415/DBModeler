@@ -169,7 +169,9 @@ describe('보안 › 비밀번호 변경 — mypage.html 78 ~ 85 · 134 ~ 145줄
     expect($('#sec-pwat')!.textContent).toBe('마지막 변경 — · 90일마다 바꿉니다');
     expect(document.body.textContent).toContain('바로 적용');
     expect(document.body.textContent).toContain('바꾸면 다른 기기의 세션은 다시 로그인해야 합니다.');
-    expect(screen.queryByText('접속 중인 세션')).toBeNull();
+    // T-P4-203b(F-1442) — 접속 기록(접속 중인 세션 · 최근 로그인)도 목업대로 그린다(예전: API가 없어 빠짐)
+    expect(screen.getByText('접속 중인 세션')).toBeTruthy();
+    expect(screen.getByText('최근 로그인')).toBeTruthy();
   });
 
   it('[BH-mypage-044] 규칙 위반 → ‘비밀번호 규칙: …’ · 새 비밀번호 칸 포커스 · 세 칸 비움 · 요청 없음 · 칸이 오류와 연결', async () => {

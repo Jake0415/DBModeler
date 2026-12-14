@@ -2,8 +2,9 @@
  * 마이페이지 › 알림 설정(T-P3-703 · BH-_shell-038) — 목업 mypage.html 70 ~ 75 · 105 ~ 110 · 166 ~ 170 · 224 ~ 283줄.
  * 표의 줄 · 글자 · ‘필수’는 @neodb/domain NOTIFY_PREF_SPECS. 서버에는 끈 것만 저장한다(If-Match = rev).
  * 저장이 실패하면 마지막 저장값으로 되돌린다. 다른 곳에서 먼저 바꿨으면(409) 서버의 지금 값으로 맞춘다.
+ * 저장 막대 · Ctrl+S · 떠나기 확인 · 성공 토스트는 프로필(연락처 · 표시 이름)과 함께 SaveBar(T-P4-203b)가 맡는다 — 여기는 값 · 저장(commit)만.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NotifyPrefs } from '@neodb/api-client';
 import { NOTIFY_PREF_SPECS, type NotifyAppOffKind, type NotifyKind, type NotifyMailOffKind } from '@neodb/domain';
@@ -20,17 +21,6 @@ type Draft = Readonly<Record<string, boolean>>;
 const keyOf = (kind: NotifyKind, ch: Ch) => `${kind}:${ch}`;
 const savedOn = (d: NotifyPrefs, kind: NotifyKind, ch: Ch) => !((ch === 'app' ? d.appOff : d.mailOff) as readonly string[]).includes(kind);
 const cells = (ch: Ch) => NOTIFY_PREF_SPECS.filter((s) => s[ch] === 'opt').map((s) => s.kind);
-const hhmm = () => {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-};
-const SAVED_MS = 2500;
-/** 저장 · 되돌리기 뒤 바의 단추가 사라진다 — 초점이 거기 있었으면 열린 탭으로(목업 237줄) */
-function focusTab(): void {
-  const a = document.activeElement;
-  if (!a || a === document.body || a.closest('#setbar')) document.querySelector<HTMLElement>('.page-tabs [role="tab"][aria-selected="true"]')?.focus();
-}
-
 /** on = 이 탭이 열렸나 — 열기 전에는 읽지 않는다 */
 export function useNotifyPrefs(on: boolean) {
   const me = useMeData();
@@ -39,7 +29,8 @@ export function useNotifyPrefs(on: boolean) {
   const toast = useToast();
   const [draft, setDraft] = useState<Draft>({});
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState('');
+  /** 이 화면에서 한 번 저장했나 — 끈 종류가 없으면 ‘모든 앱 알림 받음’(목업 saveNotify) */
+  const [saved, setSaved] = useState(false);
   const key = notifyKeys.prefs(me.id);
   const q = useQuery<NotifyPrefs, NotifyError>({
     queryKey: key,
@@ -57,11 +48,6 @@ export function useNotifyPrefs(on: boolean) {
   }, [q.error, qc]);
   // 계정이 바뀌면 앞 사람이 고치던 값을 버린다
   useEffect(() => setDraft({}), [me.id]);
-  useEffect(() => {
-    if (!saved) return;
-    const t = setTimeout(() => setSaved(''), SAVED_MS);
-    return () => clearTimeout(t);
-  }, [saved]);
   const d = q.data;
   const isOn = (kind: NotifyKind, ch: Ch): boolean => draft[keyOf(kind, ch)] ?? (d ? savedOn(d, kind, ch) : true);
   /** 저장하지 않은 변경 — 칸 이름(목업 fName: 줄 이름 · 칸의 aria-label)과 바꾼 뒤 값(앞 값은 그 반대) */
@@ -74,63 +60,38 @@ export function useNotifyPrefs(on: boolean) {
     : [];
   const n = changes.length;
   const set = (kind: NotifyKind, ch: Ch, v: boolean) => {
-    setSaved('');
     setDraft((x) => ({ ...x, [keyOf(kind, ch)]: v }));
   };
-  const revert = () => {
-    setDraft({});
-    toast('마지막 저장값으로 되돌렸습니다', 'info');
-  };
-  const running = useRef(false);
-  const save = async () => {
-    if (!d || !n || running.current) return;
-    running.current = true;
+  const revert = () => setDraft({});
+  /** 저장 — 성공이면 true(성공 토스트는 저장 막대가 한 번에). 실패는 여기서 알리고 마지막 저장값으로 되돌린다 */
+  const commit = async (): Promise<boolean> => {
+    if (!d || !n) return false;
     setBusy(true);
     const ep = identityEpochNow();
     try {
       const body = { appOff: cells('app').filter((k) => !isOn(k, 'app')) as NotifyAppOffKind[], mailOff: cells('mail').filter((k) => !isOn(k, 'mail')) as NotifyMailOffKind[] };
       const r = await api.call('notifySetPrefs', { body, headers: { 'If-Match': String(d.rev) } });
-      if (identityEpochNow() !== ep) return;
+      if (identityEpochNow() !== ep) return false;
       if (r.ok) {
         qc.setQueryData(key, r.data);
         setDraft({});
-        setSaved(hhmm());
-        toast('저장했습니다 — 알림 설정', 'success');
-        return;
+        setSaved(true);
+        return true;
       }
       setDraft({});
-      if (actorRefused(r)) return; // 행위자 거절 — 셸이 다시 확인 · 안내
-      if (r.status === 401) return void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      if (actorRefused(r)) return false; // 행위자 거절 — 셸이 다시 확인 · 안내
+      if (r.status === 401) {
+        void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        return false;
+      }
       if (r.status === 409) await qc.invalidateQueries({ queryKey: key });
       toast(failureSentence('저장하지 않았습니다', r.error), 'danger');
+      return false;
     } finally {
-      running.current = false;
       setBusy(false);
     }
   };
-  // Ctrl+S · Cmd+S = 저장 — 마이페이지 어느 탭에서든(목업 279줄 R-13)
-  const onKey = useRef<() => void>(() => {});
-  onKey.current = () => {
-    if (n) void save().then(focusTab);
-    else if (!running.current) toast('바뀐 내용이 없습니다', 'info');
-  };
-  useEffect(() => {
-    const f = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
-      e.preventDefault();
-      onKey.current();
-    };
-    document.addEventListener('keydown', f);
-    return () => document.removeEventListener('keydown', f);
-  }, []);
-  // 저장하지 않은 변경이 있으면 새로고침 · 닫기를 한 번 묻는다(목업 281줄)
-  useEffect(() => {
-    if (!n) return;
-    const f = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', f);
-    return () => window.removeEventListener('beforeunload', f);
-  }, [n]);
-  return { q, n, changes, busy, saved, isOn, set, revert, save };
+  return { q, n, changes, busy, saved, isOn, set, revert, commit };
 }
 export type NotifyPrefsState = ReturnType<typeof useNotifyPrefs>;
 
@@ -200,96 +161,6 @@ export function NotifyTable({ p }: { p: NotifyPrefsState }) {
           {off.length ? `앱 알림 끔: ${off.join(', ')}` : p.saved ? '모든 앱 알림 받음' : ''}
         </span>
       </div>
-    </div>
-  );
-}
-
-/** [변경 보기] — 저장하지 않은 변경의 앞 → 뒤 값(목업 253 ~ 267줄) */
-function ChangesButton({ p }: { p: NotifyPrefsState }) {
-  const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    pop.current?.focus();
-    const onClick = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!pop.current?.contains(t) && !btn.current?.contains(t)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setOpen(false);
-      btn.current?.focus();
-    };
-    document.addEventListener('click', onClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('click', onClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-  return (
-    <span className="u-rel">
-      <button ref={btn} type="button" className="btn ghost sm" id="sb-diff" aria-expanded={open} aria-controls={open ? 'sb-pop' : undefined} onClick={() => setOpen(!open)}>
-        변경 보기
-      </button>
-      {open && (
-        <div ref={pop} className="menu sb-pop open" id="sb-pop" role="dialog" aria-label="저장하지 않은 변경" tabIndex={-1}>
-          <div className="caption muted u-mb-8">저장하지 않은 변경 {p.n}건</div>
-          <ul className="sb-list">
-            {p.changes.map((c) => (
-              <li key={c.key}>
-                <b>알림 설정</b> · {c.name}
-                <span className="muted"> {c.to ? '끔' : '켬'} → </span>
-                <b>{c.to ? '켬' : '끔'}</b>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </span>
-  );
-}
-
-/** 저장 바 — 어느 탭에서든 저장하지 않은 변경이 있으면 보인다 */
-export function NotifyBar({ p }: { p: NotifyPrefsState }) {
-  return (
-    <div className={`setbar${p.n || p.saved ? ' show' : ''}`} id="setbar" role="region" aria-label="저장하지 않은 변경">
-      <span id="sb-msg" aria-live="polite">
-        {p.n ? (
-          <span className="savest">
-            <span className="sdot run" />
-            저장하지 않은 변경 <b className="mono">{p.n}</b>건 · 알림 설정
-          </span>
-        ) : p.saved ? (
-          <span className="savest">
-            <span className="sdot ok" />
-            저장됨 · {p.saved}
-          </span>
-        ) : null}
-      </span>
-      {p.n > 0 && <ChangesButton p={p} />}
-      <span className="grow" />
-      {p.n > 0 && (
-        <>
-          <button
-            type="button"
-            className="btn"
-            id="sb-revert"
-            title="모든 탭의 저장하지 않은 변경을 마지막 저장값으로 되돌립니다"
-            disabled={p.busy}
-            onClick={() => {
-              p.revert();
-              focusTab();
-            }}
-          >
-            되돌리기
-          </button>
-          <button type="button" className="btn primary" id="sb-save" aria-busy={p.busy || undefined} onClick={() => void p.save().then(focusTab)}>
-            저장
-          </button>
-        </>
-      )}
     </div>
   );
 }

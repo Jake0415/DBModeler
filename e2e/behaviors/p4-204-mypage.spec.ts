@@ -3,7 +3,7 @@
 //   docs/impl/trace/behaviors/mypage.json · _shell.json 077 · login.json 038 · 041 행 문장.
 // - 실제 브라우저 · 실제 API. 서버 자료는 API로만 만든다(DB 직접 쓰기 없음). 파일 시작에 DB를 시드 TEMPLATE으로 되돌린다.
 // - 복구 사본은 설계상 이 브라우저(IndexedDB neodb-recover)에만 있다 — 모델 화면이 보관하는 것과 같은 꼴의 사본을 브라우저 저장소에 넣어 둔다(서버 DB가 아님).
-// - 연락처 · 표시 이름 저장(058 프로필 오류 · 060 연락처 감사)은 서버 API가 없어 fixme(F-1441 — T-P4-203b).
+// - 연락처 · 표시 이름 저장(058 프로필 오류 · 060 연락처 감사 · 새 메일 주소)은 T-P4-203b(F-1441 · F-1461) 서버 API로.
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
@@ -11,6 +11,7 @@ import { apiLogin, pageAs } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
 import { collabEnvProblem, loginWith, startFixedCollab, testPassword } from '../scenarios/support';
+import { auditItems, mailToMailpit } from '../fixtures/p4-307-data';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -31,7 +32,6 @@ test.beforeAll('collab 띄우기', async () => {
   collab = await startFixedCollab();
 });
 
-const R_203B = 'BE API 없음 — T-P4-203b(F-1441): 내 연락처 · 표시 이름 저장 API가 없어 프로필 칸이 흐리게 + 이유';
 
 const ctxs: APIRequestContext[] = [];
 const pages: Page[] = [];
@@ -295,11 +295,81 @@ test('[BH-mypage-062] 저장하지 않은 변경이 있는 채 떠나면 브라�
   await p.getByRole('checkbox', { name: '참조 앱 알림' }).check();
 });
 
-test('[BH-mypage-058] 저장 때 프로필 오류가 있으면 아무것도 저장하지 않고 프로필 첫 오류 칸에 초점', async () => {
-  test.fixme(true, R_203B);
+type Prof = { dispName: string; phone: string; mail: string; rev: number };
+async function profOf(c: APIRequestContext): Promise<Prof> {
+  const r = await c.get('/api/v1/me/profile');
+  expect(r.status(), await r.text()).toBe(200);
+  return (await r.json()) as Prof;
+}
+
+test('[BH-mypage-058] 저장 때 프로필 오류가 있으면 아무것도 저장하지 않고 프로필 첫 오류 칸에 초점 · 오류 N건 토스트', async ({ browser, baseURL }) => {
+  const c = await api(baseURL!, 'tmodin');
+  const before = await profOf(c);
+  const prefs0 = await (await c.get('/api/v1/notify-prefs')).json() as { appOff: string[]; rev: number };
+  const p = await as(browser, baseURL!, 'tmodin', '/mypage#notify');
+  // 알림 설정도 바꿔 둔다 — 프로필 오류가 있으면 이것도 저장하지 않는다
+  await p.getByRole('checkbox', { name: '참조 앱 알림' }).uncheck();
+  await p.getByRole('tab', { name: '프로필' }).click();
+  const disp = p.getByLabel('표시 이름', { exact: true });
+  const phone = p.getByLabel('전화번호', { exact: true });
+  await expect(disp).toHaveValue(before.dispName);
+  await disp.fill('');
+  await phone.fill('010-12');
+  await expect(phone).toHaveValue('010-12');
+  await p.getByRole('tab', { name: /^알림 설정/ }).click();
+  await expect(p.locator('#sb-msg')).toHaveText('저장하지 않은 변경 3건 · 프로필, 알림 설정');
+  await p.locator('#sb-save').click();
+  await expect(toast(p, '저장하지 않았습니다 — 프로필의 오류 2건을 고쳐 주세요')).toBeVisible();
+  // 프로필 탭을 열고 첫 오류 칸(표시 이름)에 초점 · 칸 아래 문구 · aria-invalid
+  await expect(p.getByRole('tab', { name: /^프로필/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(disp).toBeFocused();
+  await expect(p.locator('#p-disp-e')).toHaveText('표시 이름을 입력하세요');
+  await expect(p.locator('#p-phone-e')).toHaveText('전화번호 형식이 맞지 않습니다 (예: 010-1234-5678, 02-123-4567)');
+  await expect(disp).toHaveAttribute('aria-invalid', 'true');
+  await expect(phone).toHaveAttribute('aria-describedby', 'p-phone-e');
+  // 아무것도 저장하지 않음 — 서버 값 그대로(프로필 rev · 알림 설정)
+  expect(await profOf(c)).toEqual(before);
+  const prefs1 = await (await c.get('/api/v1/notify-prefs')).json() as { appOff: string[]; rev: number };
+  expect(prefs1).toEqual(prefs0);
+  // 막대는 그대로(3건), 되돌리기로 정리
+  await expect(p.locator('#sb-msg')).toHaveText('저장하지 않은 변경 3건 · 프로필, 알림 설정');
+  await p.locator('#sb-revert').click();
+  await expect(p.locator('#p-disp-e')).toHaveText('');
+  await expect(disp).toHaveValue(before.dispName);
 });
-test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 연락처 수정’ · 결재 알림 메일이 새 주소로', async () => {
-  test.fixme(true, R_203B);
+
+test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 연락처 수정’ · 결재 알림 메일이 새 주소로', async ({ browser, baseURL }) => {
+  const admin = await api(baseURL!, 'tadm'); // 감사 로그 보기(audit.view) · 메일 설정 · 테스트 발송
+  const before = await profOf(admin);
+  const newMail = `tadm.new${S.toLowerCase()}@test.localhost`;
+  const p = await as(browser, baseURL!, 'tadm');
+  const mail = p.getByLabel('이메일', { exact: true });
+  await expect(mail).toHaveValue(before.mail);
+  await p.getByLabel('전화번호', { exact: true }).fill('0212345678');
+  await mail.fill(newMail.toUpperCase());
+  await p.locator('#sb-save').click();
+  await expect(toast(p, `저장했습니다 — 표시 이름 ‘${before.dispName}’ · 연락처`)).toBeVisible();
+  // 저장값 그대로 화면에(메일 소문자)
+  await expect(mail).toHaveValue(newMail);
+  await expect(p.getByLabel('전화번호', { exact: true })).toHaveValue('02-1234-5678');
+  // 감사 — ‘내 연락처 수정’ · 대상(누가 · 무엇)
+  const a = (await auditItems(admin, '내 연락처 수정')).find((x) => x.act === '내 연락처 수정' && String(x.target).includes('(tadm)'));
+  expect(a, '감사 ‘내 연락처 수정’').toBeTruthy();
+  // 감사 목록은 바뀐 칸 이름만 싣는다(값 이전/이후는 서버 통합 시험 p4-203b가 본다) — 비밀 값 없음
+  expect(a!.result).toBe('ok');
+  expect([...(a!.changed as string[])].sort()).toEqual(['mail', 'phone']);
+  // 화면 › 감사 로그에도 보인다
+  await p.goto('/audit');
+  await expect(p.getByText('내 연락처 수정').first()).toBeVisible();
+  // 알림 메일은 보낼 때 계정 메일로 — 메일을 켜고 테스트 발송하면 받는 사람 = 새 주소
+  await mailToMailpit(admin);
+  const t = await admin.post('/api/v1/org/mail/test', { headers: { 'idempotency-key': randomUUID() } });
+  expect(t.status(), await t.text()).toBe(202);
+  expect(((await t.json()) as { to: string }).to).toBe(newMail);
+  // 되돌린다(뒤 시험이 시드 메일을 본다)
+  const now = await profOf(admin);
+  const back = await admin.put('/api/v1/me/profile', { headers: { 'if-match': String(now.rev) }, data: { dispName: before.dispName, phone: before.phone, mail: before.mail } });
+  expect(back.status(), await back.text()).toBe(200);
 });
 
 /* ───────────── 환경 · 모든 화면 표 밀도 · 테마 ───────────── */
