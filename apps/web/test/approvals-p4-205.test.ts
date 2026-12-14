@@ -30,7 +30,8 @@ describe('처리 이력 — 대리 표기', () => {
       req: 'tmod',
       history: [
         hist({ act: 'approve', step: 'da', label: 'DA 승인', who: 'tda2', whoName: '시험 DA2', forId: 'tda', forName: '시험 DA' }),
-        hist({ act: 'reject', step: 'final', label: '반려', who: 'town2', whoName: '시험 기관 담당자2', forId: 'town', forName: '시험 기관 담당자', why: '보완' }),
+        // label = 실제 서버 값(domain apprActLabel('final', 'reject') = ‘최종 반려’). 목업 940줄은 ‘반려’ — 단계 접두는 계약 문구(F-1439, 계약 작업에서 맞춤)
+        hist({ act: 'reject', step: 'final', label: '최종 반려', who: 'town2', whoName: '시험 기관 담당자2', forId: 'town', forName: '시험 기관 담당자', why: '보완' }),
       ],
     });
     const P = doc({ id: 'REQ-2026-0008', step: 'final', req: 'tmod', history: [hist({ act: 'approve', step: 'da', label: 'DA 승인' })] });
@@ -39,7 +40,7 @@ describe('처리 이력 — 대리 표기', () => {
     expect(histRows()).toEqual([
       ['시험 모델러(외주)', '신청'],
       ['시험 DA2', 'DA 승인 (대리 — 시험 DA)'],
-      ['시험 기관 담당자2', '반려 (대리 — 시험 기관 담당자)'],
+      ['시험 기관 담당자2', '최종 반려 (대리 — 시험 기관 담당자)'], // F-1439
     ]);
     // 직접 처리(forId 없음)는 대리 표기를 붙이지 않는다
     fireEvent.click(document.querySelector<HTMLElement>('#rows tr[data-id="REQ-2026-0008"]')!);
