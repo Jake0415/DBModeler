@@ -456,6 +456,12 @@ test('[BH-mypage-051][BH-mypage-052][BH-mypage-063][BH-_shell-077] 테마 · 표
   expect(await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--row').trim())).toBe('44px');
   await p.goto('/mypage#env');
   await seg('표 밀도', '기본 36').click();
+  await expect(seg('표 밀도', '기본 36')).toHaveAttribute('aria-pressed', 'true');
+  // _shell-077 — 기본 밀도도 저장돼 다른 화면에서 실제 한 줄 높이 --row = 36px(TP4G6S9-04 — data-density만 보지 않는다)
+  await p.goto('/approvals');
+  await expect(html).toHaveAttribute('data-density', 'default');
+  expect(await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--row').trim()), '/approvals 기본 밀도 한 줄 높이').toBe('36px');
+  await p.goto('/mypage#env');
   await seg('테마', '라이트').click();
   await expect(html).toHaveAttribute('data-theme', 'light');
   // 063 — 실제 모델 화면 엔터티 속성 줄 높이(F-1462). 영역 · 작업본은 API · 공동 편집 서버로 만든다(DB 직접 쓰기 없음)
