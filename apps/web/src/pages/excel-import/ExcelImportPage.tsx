@@ -234,6 +234,8 @@ export function ExcelImportPage() {
   const recent = recentOf?.all === viewAll ? recentOf.items : recentMine?.length ? recentMine : null;
   const fileIn = useRef<HTMLInputElement>(null);
   const pollGen = useRef(0);
+  /** 올리기 세대 — 새 올리기 · [이전] · 단계 이동이면 올림. 기다리던 다시 보내기는 세대가 바뀌면 보내지 않는다(TP5003-01) */
+  const uploadGen = useRef(0);
   const mounted = useRef(true);
   // StrictMode는 effect를 정리 → 다시 설정한다 — 설정 때 true로 되돌려야 응답을 버리지 않는다(TP3104-01)
   useEffect(() => {
@@ -456,13 +458,15 @@ export function ExcelImportPage() {
     }
     const sig = JSON.stringify([file.name, file.size, file.lastModified, kind, mode]);
     const send = () => port.upload({ file, kind, mode, idempotencyKey: uploadIdem.key(sig) });
+    const gen = ++uploadGen.current;
     let r = await send();
     uploadIdem.settle(r);
     // 결과가 불명확한 실패(네트워크 · 5xx · 같은 키 처리 중)는 같은 키로 잠시 뒤 다시 보낸다 — 서버가 키로 중복을 막는다(F-1534)
+    // 기다리는 사이 단계를 떠났거나([이전] · 이동) 새 올리기가 시작됐거나 파일 · 종류 · 방식이 바뀌었거나 화면을 떠났으면 보내지 않는다(TP5003-01)
     for (let i = 1; i <= UPLOAD_RETRIES && idemOutcome(r) === 'unclear'; i++) {
       await sleep(DICT_BATCH_POLL_MS * i);
       const now = nowRef.current;
-      if (!live() || goneRef.current || now.file !== file || now.kind !== kind || now.mode !== mode) return null;
+      if (!live() || goneRef.current || gen !== uploadGen.current || now.file !== file || now.kind !== kind || now.mode !== mode) return null;
       r = await send();
       uploadIdem.settle(r);
     }
@@ -1016,12 +1020,14 @@ export function ExcelImportPage() {
   }, [focusHead]);
   const goto = (k: XStep) => {
     pollGen.current++;
+    uploadGen.current++;
     setCur(k);
     setFocusHead((n) => n + 1);
   };
   const onPrev = () => {
     if (cur === 1 || cur === 4) return;
     pollGen.current++;
+    uploadGen.current++;
     setCur(cur === 5 ? 3 : ((cur - 1) as XStep));
   };
   const onNext = async () => {

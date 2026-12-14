@@ -737,7 +737,8 @@ test('[BH-excel-import-057] 소문자 영문약어 — 자동 수정(대문자�
 
 // F-1534(P4 G6 2회차 — 284줄 시험이 올리기 한 번의 일시 오류로 ‘올리지 못했습니다’에 멈춤): 서버는 처리했지만 응답을 잃은 경우(5xx)를 만든다.
 // 화면은 같은 Idempotency-Key로 다시 보내 3단계로 가고, 서버는 같은 키라 묶음을 하나만 만든다(결과를 지어내지 않고 실제 응답을 503으로 바꿀 뿐).
-test('[BH-excel-import-057][BH-excel-import-095] 올리기 응답이 일시 오류(503)면 같은 키로 다시 보내 열 매핑으로 — 묶음은 하나', async ({ page, accountAuth, baseURL }) => {
+// 자동 수정 미리보기(BH-057 · 095)를 열지 않는 시험이라 행 태그를 달지 않는다(TP5003-02 · D-094 §6)
+test('올리기 응답이 일시 오류(503)면 같은 키로 다시 보내 열 매핑으로 — 묶음은 하나', async ({ page, accountAuth, baseURL }) => {
   await login(page, accountAuth, 'tmodin');
   const keys: string[] = [];
   await page.route('**/api/v1/dict-batches', async (route) => {

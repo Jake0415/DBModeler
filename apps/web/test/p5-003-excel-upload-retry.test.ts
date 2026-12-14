@@ -46,7 +46,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('[BH-excel-import-057][BH-excel-import-095] 올리기 일시 오류 — 같은 키로 다시 보냄(F-1534)', () => {
+// 자동 수정 미리보기(BH-057 · 095)를 열지 않는 시험이라 행 태그를 달지 않는다(TP5003-02 · D-094 §6)
+describe('올리기 일시 오류 — 같은 키로 다시 보냄(F-1534)', () => {
+  it('다시 보내기를 기다리는 중 [이전]으로 1단계에 가면 — 파일이 그대로여도 더 보내지 않는다(TP5003-01)', async () => {
+    const f = setup((x) => x.upload.push(E503));
+    await upload();
+    await waitFor(() => expect(posts(f)).toHaveLength(1));
+    fireEvent.click($('#prev')!);
+    await waitFor(() => expect(onStep()).toBe('1'));
+    await new Promise((r) => setTimeout(r, 3500));
+    expect(posts(f)).toHaveLength(1);
+    expect(onStep()).toBe('1');
+  }, 20_000);
+
   it('5xx 한 번 뒤 성공 — 알림 없이 3단계(열 매핑), 두 요청은 같은 Idempotency-Key', async () => {
     const f = setup((x) => x.upload.push(E503));
     await upload();
