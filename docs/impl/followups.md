@@ -1435,3 +1435,8 @@
 | F-1434 | [307 보고] G6 실행 환경 — Windows에서 API의 NEODB_SECRETS_DIR · NEODB_SSO_IDP_CERT_FILE은 드라이브 문자 없는 경로(/Users/...)로(그렇지 않으면 인증 방식 저장 409). worktree-env -Reset 뒤 npm run e2e:db:reset -- --snapshot 필요 · -Name 불일치 거부. 관문 스크립트 · 지침에 반영 | 중간 | 조정자 · 도구 | P4 G6 전 |
 | F-1435 | [105 재리뷰 1 R101] apps/web/src/pages/settings/perms/PermsTab.tsx:30 — 감리 감사 로그 ‘조회 범위’ 배지 도움말이 공통 문구(담당 시스템만). 실제는 기록 유형으로 거름(기관 관리 기록 제외) — 감사 로그 행 전용 도움말 | 중간 | FE | P4 G6 전 |
 | F-1436 | [G6P 리뷰 1 TP4G6P-01] apps/worker/test/notify/mail.test.ts:325 · test/integration/expiry-mail.test.ts:580 — 모의 SMTP가 명령 앞 네 글자만 기록해 잘못된 RCPT 명령도 통과. 명령 줄 전체 보존 · RCPT TO 수신 · DATA 미수신 단언(F-1422 마무리) | 중간 | QA | P4 G6 전 |
+| F-1437 | [307 재리뷰 3 R202 일부] 폴링이 15초를 넘어도 ID가 그대로면 통과 — 경과 시간 상한 단언 추가 | 중간 | QA | P4 G6 전 |
+| F-1438 | [307 보고] N-07 첫 실행 메일 시간 초과 불안정 — pg-boss · SMTP 준비 대기 | 중간 | QA | P4 G6 전 |
+| F-1439 | [205 리뷰 1 TP4205-01 · 205 보고] domain apprActLabel(packages/domain/src/approval.ts:95) 반려 문구 "DA 반려" · "업무 검토 반려"가 목업(app.js 940 "반려 (대리 — …)")과 다름. 계약 작업으로 목업에 맞춤(rules daIds · bizIds 정규식 · 서버 저장 라벨 · 시험 함께). BH-approvals-041 행 문장을 감리 존재 숨김(404)에 맞춤 | 높음 | 계약 · UX | P4 G6 전 |
+| F-1440 | [205 리뷰 1 TP4205-05] p4-205-approvals-deleg.spec.ts:18 serial + 공유 데이터 — 앞 시험 실패 시 뒤 시험 건너뜀. 시험별 자체 준비 | 중간 | QA | P4 G6 전 |
+| F-1441 | [203 보고] 마이페이지 BE API 없음 — 내 연락처(전화 · 이메일 · 중복 메일 검사 · 감사) · 표시 이름 저장 · 접속 중인 세션 · 로그아웃 · 최근 로그인 · MyAccount 회사명. 화면은 흐리게 + 이유. BH-mypage-004 ~ 009(단위만) · 048 ~ 050 미충족 | 높음 | BE | 105b 뒤 T-P4-203b(P4 G6 전 — 마이그레이션 한 번에 하나) |
