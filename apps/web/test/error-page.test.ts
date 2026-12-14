@@ -153,6 +153,32 @@ describe('404 · 찾을 수 없음', () => {
     expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
     expect(screen.getByRole('heading', { name: '찾는 화면이나 문서가 없습니다' })).toBeTruthy();
   });
+  it('[F-1456][BH-error-008] 404에서 계정을 다시 읽는 동안 [검색으로 찾기]는 비활성(홈으로 가지 않음) — 끝나면 전체 검색을 연다(목업 error.html 56줄)', async () => {
+    const f = fakeAuth(meOf('tda'));
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    const view = renderApp('/error?code=404&what=REQ-2026-0001', (url, init) => (hold && url.endsWith('/api/v1/auth/me') ? hold.then(() => f.responder(url, init)) : f.responder(url, init)));
+    await waitFor(() => expect(hasShell()).toBe(true));
+    view.go('/print/erd/x');
+    await waitFor(() => expect(location()).toBe('/print/erd/x'));
+    hold = new Promise<void>((r) => (release = r));
+    await view.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY, refetchType: 'none' });
+    view.go('/error?code=404&what=REQ-2026-0001');
+    await screen.findByRole('heading', { name: '찾는 화면이나 문서가 없습니다' });
+    const btn = () => acts().getByRole('button', { name: '검색으로 찾기' }) as HTMLButtonElement;
+    expect(btn().disabled).toBe(true);
+    fireEvent.click(btn());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(location()).toBe('/error?code=404&what=REQ-2026-0001');
+    release();
+    await waitFor(() => expect(hasShell()).toBe(true));
+    await waitFor(() => expect(btn().disabled).toBe(false));
+    fireEvent.click(btn());
+    const dlg = await screen.findByRole('dialog', { name: '전체 검색' });
+    expect((within(dlg).getByRole('searchbox', { name: '검색어' }) as HTMLInputElement).value).toBe('REQ-2026-0001');
+    expect(location()).toBe('/error?code=404&what=REQ-2026-0001');
+  });
+
   it('[F-1404][TP4FEG6-01] 오프라인이라 계정 다시 읽기가 대기(paused)여도 — 낡은 권한의 메뉴 · 셸을 그리지 않고, 연결되어 다시 읽은 뒤에 새 계정 셸', async () => {
     const f = fakeAuth(meOf('tadm'));
     const view = renderApp('/error?code=404', f.responder);

@@ -108,7 +108,8 @@ describe('표', () => {
     expect(badge.textContent).toBe('조회 범위');
     expect(badge.getAttribute('title')).toBe(AUDIT_VIEW_TIP);
     expect(AUDIT_VIEW_TIP).not.toBe(VIEW_TIP);
-    expect(AUDIT_VIEW_TIP).toBe('감리는 기관 관리 기록(설정 · 계정)을 빼고 조회 범위 안의 내려받기 · 공표 · 사전 반영 · 영구 삭제 · 끝난 결재 문서 기록만');
+    // F-1457 · D-144 ⑤ — 반려 · 회수로 끝난 문서는 감리 범위가 아니다(‘끝난’이 아니라 ‘승인 완료된’)
+    expect(AUDIT_VIEW_TIP).toBe('감리는 기관 관리 기록(설정 · 계정)을 빼고 조회 범위 안의 내려받기 · 공표 · 사전 반영 · 영구 삭제 · 승인 완료된 결재 문서 기록만');
     // 다른 줄의 조회 범위는 공통 도움말 그대로
     expect(rowOf('appr.viewall').querySelector('td:nth-child(6) .badge')!.getAttribute('title')).toBe(VIEW_TIP);
   });

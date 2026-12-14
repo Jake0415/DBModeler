@@ -216,7 +216,8 @@ function Body({ code, me, checking = false }: { code: Code; me: Me | null; check
           <Link className="btn primary" to="/">
             홈으로
           </Link>
-          <button className="btn" id="go-search" type="button" onClick={() => (me ? dialogs.open('search', undefined, what ?? '') : void nav('/'))}>
+          {/* F-1456: 계정을 다시 읽는 동안(checking — 셸 없음)은 누르지 못하게 — 끝나면 셸의 전체 검색(목업 56줄), 세션이 없으면 홈 */}
+          <button className="btn" id="go-search" type="button" disabled={checking} onClick={() => (me ? dialogs.open('search', undefined, what ?? '') : void nav('/'))}>
             <Icon name="search" size={14} /> 검색으로 찾기
           </button>
           <button className="btn ghost" type="button" onClick={() => void nav(-1)}>

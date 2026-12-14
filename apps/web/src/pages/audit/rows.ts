@@ -13,6 +13,11 @@ export interface AuditRowView {
   /** title = 링크 툴팁, code = 앞에 고정폭으로 붙일 ID(영구 삭제 ‘ID 이름’) */
   target: { text: string; href: string | null; title: string | null; code: string | null };
   content: string;
+  /**
+   * 내용 뒤 꼬리 — done: 완료 결재 ‘ · <b>확정본 | 사전 반영</b>’(목업 57줄 · BH-audit-005),
+   * ref: 영구 삭제 ‘ · 근거 <문서 링크 | 글자 | —>’(목업 64줄 docLink · BH-audit-008)
+   */
+  tail: { kind: 'done'; text: '확정본' | '사전 반영' } | { kind: 'ref'; docId: string | null; href: string | null } | null;
   why: string;
   ip: string;
 }
@@ -55,18 +60,27 @@ export function toRow(i: AuditListItem): AuditRowView {
     // 결재 문서 번호만 결재함 링크(목업 50줄)
     target: { text: i.target, href: i.target.startsWith('REQ-') ? docHref(i.target) : null, title: null, code: null },
     content: i.changed.join(' · ') || '—',
+    tail: null,
     why: i.why,
     ip: i.ip || '—',
   };
   // 공표 행(목업 60 · 61줄): 대상 = 변경 내역의 그 차수 링크, 내용 = 제정차수 +1
   const pub = i.act === DICT_PUBLISH_ACT ? PUB_TARGET.exec(i.target) : null;
   if (pub) return { ...base, target: { text: i.target, href: `/dict-history?pub=${pub[1]}#pub-${pub[1]}`, title: `변경 내역에서 제정 ${pub[1]}차 보기`, code: null }, content: '기관 사전 제정차수 +1' };
-  // 영구 삭제 행(목업 64줄): 대상 = ‘ID 이름’
+  // 영구 삭제 행(목업 64줄): 대상 = ‘ID 이름’, 내용 = ‘(종류) 항목 영구 삭제 · 근거 REQ-…’(서버 purge 자료가 있을 때만 — 지어내지 않음)
   const purge = i.kind === 'purge' ? PURGE_TARGET.exec(i.target) : null;
-  if (purge) return { ...base, target: { text: purge[1]!, href: null, title: null, code: purge[2]! } };
-  // 결재 이력 행(목업 56 · 57줄): 대상 = 문서 번호 링크, 내용 = 문서 제목
+  if (purge) {
+    const row: AuditRowView = { ...base, target: { text: purge[1]!, href: null, title: null, code: purge[2]! } };
+    if (!i.purge) return row;
+    const { docId, itemKindName } = i.purge;
+    return { ...row, content: `${itemKindName ? `${itemKindName} ` : ''}항목 영구 삭제`, tail: { kind: 'ref', docId, href: docId?.startsWith('REQ-') ? docHref(docId) : null } };
+  }
+  // 결재 이력 행(목업 56 · 57줄): 대상 = 문서 번호 링크, 내용 = 문서 제목 + 완료 결재면 ‘ · 확정본’(모델) · ‘ · 사전 반영’(사전)
   const doc = DOC_TARGET.exec(i.target);
-  if (doc) return { ...base, target: { text: doc[2]!, href: docHref(doc[2]!), title: null, code: null }, content: doc[1]! };
+  if (doc) {
+    const tail: AuditRowView['tail'] = i.doc && i.docCompletes ? { kind: 'done', text: i.doc.type === 'model' ? '확정본' : '사전 반영' } : null;
+    return { ...base, target: { text: doc[2]!, href: docHref(doc[2]!), title: null, code: null }, content: doc[1]!, tail };
+  }
   return base;
 }
 
