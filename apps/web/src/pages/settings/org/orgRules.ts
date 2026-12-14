@@ -23,12 +23,21 @@ export function finText(on: boolean, owners: number | null): string {
 }
 
 const p2 = (n: number) => String(n).padStart(2, '0');
-/** 마지막 변경 — 정책 판의 누가 · 언제(감사 로그 기준 행 대신 정책 저장 기록 하나 — 결재선 · 자기 승인 행에 같이) */
-export function lastChangeText(p: Pick<ApprovalPolicy, 'updatedAt' | 'updatedBy'>, nameOf: (id: string) => string): string {
-  if (!p.updatedAt) return '';
-  const d = new Date(p.updatedAt);
-  const ymd = Number.isNaN(d.getTime()) ? p.updatedAt.slice(0, 10) : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-  return `마지막 변경: ${p.updatedBy ? nameOf(p.updatedBy) : '—'} · ${ymd}`;
+/** 기관 정책 행의 감사 대상(시스템 탭의 ‘설정 변경 — 결재선’은 대상이 시스템이라 빠진다) */
+export const ORG_AUDIT_TARGET = '기관·시스템 설정';
+/** 마지막 변경 행 이름(목업 data-last) */
+export type LastRow = '결재선' | '자기 승인';
+type AuditLite = { at: string; act: string; target: string; actor: { id: string | null; name: string | null } };
+/**
+ * 마지막 변경 — 그 행의 최신 감사(행 이름이 든 act · 대상 ‘기관·시스템 설정’)의 사람 · 날짜(목업 settings.html 436 · BH-settings-024).
+ * items = 최신이 앞. 없으면 빈 글
+ */
+export function rowLastText(items: readonly AuditLite[] | undefined, row: LastRow): string {
+  const a = items?.find((x) => x.act.includes(row) && x.target === ORG_AUDIT_TARGET);
+  if (!a) return '';
+  const d = new Date(a.at);
+  const ymd = Number.isNaN(d.getTime()) ? a.at.slice(0, 10) : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  return `마지막 변경: ${a.actor.name ?? a.actor.id ?? '—'} · ${ymd}`;
 }
 
 /** 저장한 결재 정책 변경 문장(목업 settings.html 493 ~ 495줄 — ‘자기 승인: 허용 → 비허용’ · ‘결재선: 사전 최종 승인 켬’) */

@@ -8,7 +8,6 @@ import { expect, request, type APIRequestContext, type Browser, type Page } from
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { apiAs } from '../fixtures/dict-changes-data';
-import { testPassword } from '../fixtures/dict-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { expectApiError, loginWith, testPassword } from '../scenarios/support';
 
@@ -309,6 +308,11 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
   });
 
   test('[BH-settings-120] 할 수 있는 일 — 권한표 기준 목록(결재는 ‘— 사전 신청은 기관 전체 · 모델 확정은 (담당 시스템)’), 없으면 ‘보기만 (모델 · 사전 · DDL · 산출물)’ @tadm', async ({ page, accountAuth: auth }) => {
+    // 준비: tda의 담당 시스템 ERP를 이름 ‘통합ERP’로 등록(API — 시나리오 DB에는 시스템이 없다. 목록에 없는 코드는 코드 그대로 보인다)
+    if (!(await adm.get('/api/v1/systems/ERP')).ok()) {
+      const r = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' } });
+      expect(r.status(), `시스템 ERP — ${await r.text()}`).toBe(201);
+    }
     await open(page, auth, 'tadm', '/settings?user=tda');
     const can = panel(page).locator('ul.ucan li');
     await expect(panel(page)).toContainText('할 수 있는 일');

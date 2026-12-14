@@ -6,18 +6,27 @@ import type { ApprovalPolicy } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAppr, sentOf } from './apprServer';
 import { meOf, userItem } from './fixtures';
-import { finText, lastChangeText, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView } from '../src/pages/settings/org/orgRules';
+import { finText, rowLastText, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView } from '../src/pages/settings/org/orgRules';
 
 afterEach(() => cleanup());
 
 const POLICY: ApprovalPolicy = { finalDict: true, selfAppr: false, ver: 3, updatedAt: '2026-12-01T02:00:00.000Z', updatedBy: 'tadm' };
+const ev = (act: string, target: string, id: string, name: string, at: string) => ({ id: String(Math.random()), at, actor: { id, name }, act, target, why: '' });
+/** 감사(최신이 앞) — 결재선은 시험 Admin(12-01), 자기 승인은 기관 담당(12-03), 시스템 대상 결재선 변경(12-05)은 기관 행 기준이 아니다 */
+const AUDIT = [ev('설정 변경 — 결재선', '통합ERP (ERP)', 'tadm', '시험 Admin', '2026-12-05T02:00:00.000Z'), ev('설정 변경 — 자기 승인', '기관·시스템 설정', 'town', '기관 담당', '2026-12-03T02:00:00.000Z'), ev('설정 변경 — 결재선', '기관·시스템 설정', 'tadm', '시험 Admin', '2026-12-01T02:00:00.000Z')];
 const loc = () => screen.getByTestId('location').textContent ?? '';
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s);
 /** 결재 정책 + 사용자 목록(기관 담당자 수 · 마지막 변경 이름) */
 const open = async (path = '/settings#org', who = 'tadm', policy: Partial<ApprovalPolicy> = POLICY) => {
   const f = fakeAppr(meOf(who), [], policy);
   const users = [userItem({ id: 'tadm', name: '시험 Admin', roles: ['admin'] }), userItem({ id: 'town', roles: ['owner'] }), userItem({ id: 'town2', roles: ['owner'], status: 'stopped' })];
-  const responder: Responder = (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/users' ? { status: 200, body: { items: users, nextCursor: null } } : f.responder(url, init));
+  const responder: Responder = (url, init) => {
+    const u = new URL(url, 'http://x');
+    if (u.pathname === '/api/v1/users') return { status: 200, body: { items: users, nextCursor: null } };
+    // 감사 목록(최신이 앞) — 행 이름 검색(q)으로 거른다. 행마다 마지막 변경이 다르다(BH-settings-024)
+    if (u.pathname === '/api/v1/audit/events') { const q = u.searchParams.get('q') ?? ''; return { status: 200, body: { items: AUDIT.filter((x) => x.act.includes(q.replace(/^설정 변경 — /, ''))), nextCursor: null } }; }
+    return f.responder(url, init);
+  };
   const view = renderApp(path, responder, '2026-12-07');
   return { f, view };
 };
@@ -36,8 +45,11 @@ describe('순수 함수', () => {
     expect(finText(false, 3)).toBe('사용 안 함 — DA 승인으로 반영');
   });
   it('[BH-settings-024] 마지막 변경 — 이름 · 날짜, 기록이 없으면 빈 글', () => {
-    expect(lastChangeText(POLICY, (id) => (id === 'tadm' ? '시험 Admin' : id))).toBe('마지막 변경: 시험 Admin · 2026-12-01');
-    expect(lastChangeText({ ...POLICY, updatedAt: null, updatedBy: null }, (id) => id)).toBe('');
+    // 목업 settings.html 436 — 행 이름이 든 최신 감사(대상 ‘기관·시스템 설정’)의 사람 · 날짜, 없으면 빈 글
+    expect(rowLastText(AUDIT, '결재선')).toBe('마지막 변경: 시험 Admin · 2026-12-01');
+    expect(rowLastText(AUDIT, '자기 승인')).toBe('마지막 변경: 기관 담당 · 2026-12-03');
+    expect(rowLastText([], '결재선')).toBe('');
+    expect(rowLastText(undefined, '결재선')).toBe('');
   });
   it('[SC-40] 저장 알림 문장 — 바뀐 칸만(목업 settings.html 493 ~ 495)', () => {
     expect(orgChanges(POLICY, POLICY)).toEqual([]);
@@ -253,6 +265,7 @@ describe('기관 탭 · 결재', () => {
     expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
     expect($<HTMLInputElement>('#self-on')!.checked).toBe(false);
     await waitFor(() => expect($('[data-last="결재선"]')?.textContent).toBe('마지막 변경: 시험 Admin · 2026-12-01'));
+    await waitFor(() => expect($('[data-last="자기 승인"]')?.textContent).toBe('마지막 변경: 기관 담당 · 2026-12-03'));
     expect($('.set-wrap')?.textContent).toContain('저장하면 다음 신청부터 적용됩니다.');
     expect($('.set-wrap')?.textContent).toContain('결재함의 [자기 승인] 버튼이 이 설정을 따릅니다.');
     expect($('.set-wrap')?.textContent).toContain('결재선 템플릿');

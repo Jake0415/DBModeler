@@ -32,7 +32,7 @@ import { useAllUsers } from '../useUsers';
 import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
 import {
   AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
-  infoEdit, infoView, lastChangeText, looseCanceledText, partialInfoLooseDroppedText, partialSavedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
+  infoEdit, infoView, rowLastText, type LastRow, looseCanceledText, partialInfoLooseDroppedText, partialSavedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
 import { MAIL_TEST_TOAST, type OrgMail } from '@neodb/domain';
@@ -274,6 +274,20 @@ export function OrgTab({
   const [testing, setTesting] = useState(false);
   const mailRefs = { server: useRef<HTMLInputElement>(null), from: useRef<HTMLInputElement>(null) };
   const users = useAllUsers(canNow(me, 'users', today));
+  // 마지막 변경 — 행마다 그 행의 최신 감사(목업 436 · BH-settings-024). 정책 판(ver)이 바뀌면 다시 읽는다. 감사를 볼 수 없거나 못 받으면 빈 글
+  const lastQ = useQuery({
+    queryKey: ['settings', 'org-last', q.data?.ver ?? null],
+    enabled: !!q.data && canNow(me, 'audit.view', today),
+    queryFn: async ({ signal }) => {
+      const out = {} as Record<LastRow, Array<{ at: string; act: string; target: string; actor: { id: string | null; name: string | null } }>>;
+      for (const row of ['결재선', '자기 승인'] as const) {
+        const r = await api.call('auditLogListEvents', { query: { q: `설정 변경 — ${row}`, period: 'all', limit: 100 }, signal });
+        if (!r.ok) throw new Error(r.error.code);
+        out[row] = r.data.items;
+      }
+      return out;
+    },
+  });
   const [asking, setAsking] = useState<null | { kind: 'plain' } | { kind: 'loose'; what: string; keys: Array<'finalDict' | 'selfAppr'> }>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [pop, setPop] = useState(false);
@@ -382,8 +396,8 @@ export function OrgTab({
     setInfo(infoEdit(iBase, info, patch));
   };
   const owners = users.data ? users.data.filter((u) => u.roles.includes('owner') && u.status === 'active').length : null;
-  const nameOf = (id: string) => users.data?.find((u) => u.id === id)?.name ?? id;
-  const last = lastChangeText(p, nameOf);
+  const lastLine = rowLastText(lastQ.data?.['결재선'], '결재선');
+  const lastSelf = rowLastText(lastQ.data?.['자기 승인'], '자기 승인');
   const onOff = (on: boolean) => (on ? '켬' : '끔');
   const shown = (v: string) => (v === '' ? '(빈 값)' : v);
   /** 변경 보기 줄 — ‘(탭) · (행 이름 · 칸) 전 → 후’ */
@@ -571,7 +585,7 @@ export function OrgTab({
         </div>
         <div className="aside">
           <span className="lastchg" data-last="결재선">
-            {last}
+            {lastLine}
           </span>
           <span>저장하면 다음 신청부터 적용됩니다.</span>
           <span>진행 중인 결재는 신청 당시 결재선을 따릅니다.</span>
@@ -649,7 +663,7 @@ export function OrgTab({
         </div>
         <div className="aside">
           <span className="lastchg" data-last="자기 승인">
-            {last}
+            {lastSelf}
           </span>
           <span>결재함의 [자기 승인] 버튼이 이 설정을 따릅니다.</span>
           <a href="/audit">자기 승인 기록 → 감사 로그</a>
