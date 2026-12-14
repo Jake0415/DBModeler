@@ -114,24 +114,29 @@ async function runWorkerAdminExpiry(): Promise<number> {
   expect(EXPIRY_JOB_CRONS[NAME], `${NAME} 예약 = 매시 정각`).toBe('0 * * * *');
   // 등록표 확인 · handler 실행은 따로 띄운 Node 하나에서 — 등록표의 작업 DB 풀(앱 계정)이 그 프로세스와 함께 끝나 DB 복원(파일 끝)에 연결이 남지 않는다.
   // DATABASE_URL = 이 시나리오 DB(위에서 해석해 비교한 주소)를 명시해 넘긴다. 처리 수는 handler가 남기는 한 줄 로그(‘만료 작업’ count)에서 읽는다.
-  const script = [
+  // 등록명 · cron · DB 예약을 먼저 확인하고, 모두 맞을 때만 handler를 실행한다(F-1424) — 같은 스크립트를 run = false(확인만) · true(실행)로 두 번 띄운다.
+  const script = (run: boolean) => [
     `const { productionRegistry } = await import(${JSON.stringify(pathToFileURL(resolve(root, 'apps/worker/dist/jobs/index.js')).href)});`,
     `const d = productionRegistry().get(${JSON.stringify(NAME)});`,
     `console.log(JSON.stringify({ probe: 'registry', name: d ? d.name : null, cron: d ? d.cron ?? null : null }));`,
-    `if (d) await d.handler({}, { id: 'e2e-s11', name: d.name, retryCount: 0, signal: new AbortController().signal });`,
+    run ? `if (d) await d.handler({}, { id: 'e2e-s11', name: d.name, retryCount: 0, signal: new AbortController().signal });` : '',
     `process.exit(0);`,
   ].join('\n');
   const app = databaseUrl();
   pgTarget(app, 'DATABASE_URL');
-  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, env: { ...process.env, DATABASE_URL: app }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 120_000 });
-  const lines = out.split('\n').filter(Boolean).flatMap((l) => {
-    try {
-      return [JSON.parse(l) as { probe?: string; name?: string | null; cron?: string | null; msg?: string; job?: string; count?: number }];
-    } catch {
-      return [];
-    }
-  });
-  const reg = lines.find((j) => j.probe === 'registry');
+  const exec = (run: boolean) => {
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script(run)], { cwd: root, env: { ...process.env, DATABASE_URL: app }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 120_000 });
+    return out.split('\n').filter(Boolean).flatMap((l) => {
+      try {
+        return [JSON.parse(l) as { probe?: string; name?: string | null; cron?: string | null; msg?: string; job?: string; count?: number }];
+      } catch {
+        return [];
+      }
+    });
+  };
+  const probe = exec(false);
+  expect(probe.filter((j) => j.msg === '만료 작업'), '확인 단계에서는 handler를 실행하지 않는다').toEqual([]);
+  const reg = probe.find((j) => j.probe === 'registry');
   expect(reg?.name, `운영 등록표(productionRegistry)에 ${NAME}`).toBe(NAME);
   expect(reg?.cron, `등록표의 ${NAME} 예약 = domain EXPIRY_JOB_CRONS`).toBe(EXPIRY_JOB_CRONS[NAME]);
   const c = new pg.Client({ connectionString: app });
@@ -142,6 +147,9 @@ async function runWorkerAdminExpiry(): Promise<number> {
   } finally {
     await c.end();
   }
+  // 등록명 · cron · DB 예약이 모두 맞은 뒤에만 등록된 handler를 실행
+  const lines = exec(true);
+  expect(lines.find((j) => j.probe === 'registry')?.name, `실행 단계의 등록표에도 ${NAME}`).toBe(NAME);
   const done = lines.filter((j) => j.msg === '만료 작업' && j.job === NAME);
   expect(done, `등록된 handler의 ‘만료 작업’ 로그 한 줄(${NAME})`).toHaveLength(1);
   return done[0].count!;
