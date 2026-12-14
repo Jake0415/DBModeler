@@ -88,14 +88,16 @@ async function eventMails(docId: string, seen: MailSeen, want: ReadonlyArray<rea
     await sleep(500);
     got = await mine();
   }
+  // 안정 구간 — 마지막 조회 뒤 3초 동안 새 도착이 없음을 확인해야 통과. 확인하지 못한 채 제한 시간(15초)에 닿으면 실패(TP4307-R202)
   const settle = Date.now() + 15_000;
-  for (;;) {
+  let stable = false;
+  while (!stable && Date.now() < settle) {
     await sleep(3_000);
     const again = await mine();
-    const same = again.length === got.length && again.every((m) => got.some((g) => g.id === m.id));
+    stable = again.length === got.length && again.every((m) => got.some((g) => g.id === m.id));
     got = again;
-    if (same || Date.now() >= settle) break;
   }
+  expect(stable, `${what} 뒤 메일이 15초 안에 멈추지 않음(3초 동안 새 도착 없음을 확인하지 못함)`).toBe(true);
   expect(mailPairs(got), `${what} 뒤 메일(받는 사람 | 제목) 전체`).toEqual(expected);
   for (const m of got) seen.ids.add(m.id);
   return got;
@@ -233,8 +235,9 @@ test.describe('메일 수신 확인', () => {
     const subj = `${doc.id} 반려됨. 보완 필요`;
     const want3 = [['tmod', subj], [APPROVER.da, subj]] as const;
     await eventMails(doc.id, seen, want3, '반려');
-    // 세 사건 전체 — 시험 시작 뒤 그 문서 메일 전부(시작 전 메일만 제외)가 세 사건 기대의 합과 정확히 같다(어느 사건 뒤 늦게 온 것도 실패)
-    const all = mailPairs(await docMails(doc.id, seen.at, seen.pre));
+    // 세 사건 전체 — 시험 시작 뒤 제목 어디에든 문서 번호가 든 메일 전부(‘Re: {문서 번호} …’ 같은 접두어 포함 · 시작 전 메일만 제외)가
+    // 세 사건 기대의 합과 정확히 같다(어느 사건 뒤 늦게 온 것 · 다른 제목 꼴로 잘못 간 것도 실패 — TP4307-R201)
+    const all = mailPairs((await findMail({ subject: doc.id, since: seen.at })).filter((m) => !seen.pre.has(m.id)));
     expect(all, '세 사건 전체 메일(받는 사람 | 제목)').toEqual(wantPairs([...want1, ...want2, ...want3]));
     // 금지 수신자 — 결재선 밖(tadm · tview · taud · tmodin)에는 한 통도 없고, 최종 결재자 town은 ‘최종 승인 차례’ 한 통뿐(신청 · 반려 메일 없음)
     const who = all.map((p) => p.split(' | ')[0]);
