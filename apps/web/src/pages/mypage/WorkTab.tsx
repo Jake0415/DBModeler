@@ -134,8 +134,8 @@ export function WorkTab() {
         </button>
       </div>
     );
-  // 모든 출처가 끝났는가(빈 표 안내 · 상한 안내용) — 행 자체는 출처마다 자기 응답이 오면 그린다
-  const settled = qs.every((q) => q.data !== undefined) && (!canDict || cands.data !== undefined || cands.isError) && !candLoading;
+  // 후보 첫 조회가 끝나면 빈 표도 표시한다. 재조회 · 재시도 중에는 이전 표를 유지한다.
+  const canShowEmpty = qs.every((q) => q.data !== undefined) && (!canDict || cands.isFetched);
   const busy = qs.some((q) => q.data === undefined) || candLoading;
   const w: WorkRow[] = [];
   for (const d of docs.data?.items ?? []) w.push({ key: `d:${d.id}`, at: d.createdAt, g: TYPE_NAME[d.type], t: d.title, id: d.id, st: STEP_NAME[d.step] ?? d.step, href: `/approvals?box=mine&doc=${encodeURIComponent(d.id)}` });
@@ -156,7 +156,7 @@ export function WorkTab() {
   for (const a of (audit.data?.items ?? []).filter((x) => x.actor.id === me.id)) w.push({ key: `a:${a.id}`, at: a.at, g: '설정·관리', t: `${a.act} · ${a.target}`, st: '기록됨', href: '/audit' });
   w.sort(byNewest);
   // 상한까지 읽고도 남은 목록 — 그 전 작업이 빠졌을 수 있다(빈 목록으로 오도하지 않게)
-  const cut = settled ? ([[batches.data, '엑셀 묶음'], [cands.data, '후보 등록'], [audit.data, '설정·관리']] as const).filter(([d]) => d?.more).map(([, n]) => n) : [];
+  const cut = ([[batches.data, '엑셀 묶음'], [cands.data, '후보 등록'], [audit.data, '설정·관리']] as const).filter(([d]) => d?.more).map(([, n]) => n);
   return (
     <>
       <div className="caption muted u-mb-8">
@@ -215,7 +215,7 @@ export function WorkTab() {
                 </td>
               </tr>
             ))
-          ) : settled ? (
+          ) : canShowEmpty ? (
             <tr className="er first">
               <td colSpan={5} className="caption muted u-tc u-p-24">
                 아직 작업이 없습니다
