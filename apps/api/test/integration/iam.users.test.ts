@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { verify } from '@node-rs/argon2';
 import { eq, like } from 'drizzle-orm';
 import { schema } from '@neodb/db';
@@ -319,6 +319,34 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
       const [a] = await audits('reset.user');
       expect(a).toMatchObject({ act: '비밀번호 초기화', why: '임시 비밀번호 발급(24시간) · 기존 세션 종료' });
       expect(JSON.stringify(a)).not.toContain(pw);
+    });
+
+    // TP4G6S7-07 — 만료값을 직접 넣지 않고 초기화 API로 발급한 임시 비밀번호로 본다: 발급 시각(pwAt)에서 정확히 24시간 · 그 직전까지 로그인 · 그 시각부터 거절.
+    // 만료는 DB 시계로 발급되고 API(같은 프로세스)의 Date.now()로 판정하므로 Date만 가짜 시계로 옮긴다(타이머 · 입출력은 그대로)
+    it('[BH-settings-131] 초기화로 발급한 임시 비밀번호 — 발급 시각 + 24시간 경계: 1초 전 로그인 · 경계 · 뒤는 AUTH_TEMP_PASSWORD_EXPIRED', async () => {
+      await mk('reset.exp', { roles: ['da'] });
+      const r = await post('/reset.exp/password-reset');
+      expect(r.status).toBe(200);
+      const pw = r.body.tempPassword as string;
+      const row = await userRow(pg.db, 'reset.exp');
+      expect(row.pwTemp).toBe(true);
+      expect(row.pwTempUntil!.getTime() - row.pwAt!.getTime(), '유효기간 = 발급 시각 + 24시간').toBe(24 * 3_600_000);
+      const until = row.pwTempUntil!.getTime();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(until - 1000);
+        expect((await api.login('reset.exp', pw)).body, '24시간 1초 전').toEqual({ ok: true, pwChangeRequired: true, pwChangeReason: 'temp', pwDays: 90 });
+        for (const at of [until, until + 1000, until + 3_600_000]) {
+          vi.setSystemTime(at);
+          const x = await api.login('reset.exp', pw);
+          expect(x.status, `발급 + 24시간 ${(at - until) / 1000}초`).toBe(401);
+          expect(x.body).toMatchObject({ code: 'AUTH_TEMP_PASSWORD_EXPIRED' });
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+      // 만료 뒤에도 계정은 그대로(임시 비밀번호 상태) — 다시 초기화해야 한다
+      expect((await userRow(pg.db, 'reset.exp')).pwTemp).toBe(true);
     });
 
     it('[BH-settings-131] 비밀번호 초기화 알림 — 본인 ‘비밀번호가 초기화됐습니다’ · 결재 역할(da · owner · auditor)이면 다른 활성 기관 담당자에게 ‘결재 역할 계정 비밀번호 초기화 — 이름’(목업 settings.html 717)', async () => {

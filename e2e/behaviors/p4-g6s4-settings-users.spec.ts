@@ -540,7 +540,8 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
 
   // 목업 settings.html 717줄 — 결재 역할(da · owner · auditor) 계정 초기화: 기관 담당자(나 말고 · 사용 중)에게 ‘결재 역할 계정 비밀번호 초기화 — 이름’, 본인에게 ‘비밀번호가 초기화됐습니다’,
   // 그리고 ‘본인이 첫 로그인해 바꾸기 전에는 결재 역할이 열리지 않습니다’ = 임시 비밀번호 세션은 결재 API가 막힌다(403 SESSION_PASSWORD_CHANGE_REQUIRED).
-  // 임시 비밀번호 24시간 만료 자체(기한이 지나면 로그인 · 변경 거절)는 시계를 넘길 수 없어 통합 시험 auth.session.test.ts(pwTempUntil 지남 → AUTH_TEMP_PASSWORD_EXPIRED)가 본다
+  // 임시 비밀번호 24시간 만료 자체는 E2E에서 시계를 넘길 수 없어 통합 시험 iam.users.test.ts ‘초기화로 발급한 임시 비밀번호 — 발급 시각 + 24시간 경계’가 본다 —
+  // 만료값을 직접 넣지 않고 초기화 API로 발급한 값으로 24시간(pwAt 기준) · 1초 전 로그인 · 경계 · 뒤 AUTH_TEMP_PASSWORD_EXPIRED를 확인한다(TP4G6S7-07)
   test('[BH-settings-131] 결재 역할(DA) 계정 초기화 → 기관 담당자 · 본인 알림 · 옛 비밀번호 거절 · 임시 비밀번호 세션은 바꾸기 전 결재 막힘 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     type Note = { title: string; body: string; href: string };
     const notes = async (who: string): Promise<Note[]> => {

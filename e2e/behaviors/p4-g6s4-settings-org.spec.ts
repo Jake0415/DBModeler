@@ -1,5 +1,6 @@
 // 설정 › 기관 · 결재 E2E 보강(T-P4-G6S4 — P4 G6 1회차 수정 ④) — 목업 docs/ux/mockups/settings.html 430 ~ 501줄(결재 · 저장 바 · 감사 · 알림) + behaviors/settings.json
-// BH-settings-021 · 023 · 024 · 038 · 039 · 044(+ 못 만드는 행 016 · 029 · 047 · 051과 제품 결함 024(행마다 감사 기준)는 fixme — 사유는 각 시험).
+// BH-settings-021 · 023 · 038 · 044(+ 못 만드는 행 016 · 029 · 047 · 051은 fixme — 사유는 각 시험). 024 · 039는 운영 목표 화면이 없어(F-1508 P5) 행 태그를 운영 목표 fixme에만 둔다 —
+// 결재선 · 자기 승인 부분 시험은 태그 없이 실행한다(TP4G6S7-04).
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll) — 앞 시험 파일이 남긴 결재 정책 · 계정 상태에 기대지 않는다.
 // - DB 직접 insert 없음 — 준비(정책 끄기 확인 · 기관 담당자 중지)는 그 권한이 있는 시험 계정이 API로 한다.
 // - 시작 상태(시드): 사전 최종 승인 켬 · 자기 승인 허용 · 정책 저장 기록 없음(updatedAt null), 사용 중 기관 담당자 = town · town2.
@@ -118,7 +119,8 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(page).toHaveURL((u) => u.pathname === '/audit');
   });
 
-  test('[BH-settings-024] 마지막 변경 — 기록이 없으면 결재선 · 자기 승인 행이 비어 있음 @tadm', async ({ page, accountAuth: auth }) => {
+  // BH-settings-024 · 039 행 태그는 운영 목표 fixme에만 둔다 — 운영 목표 화면이 없어(F-1508 P5) 행 전체를 통과로 세지 않는다(TP4G6S7-04 · D-094 §6). 아래 결재선 · 자기 승인 부분 시험은 태그 없이 그대로
+  test('마지막 변경(BH-settings-024 결재선 · 자기 승인 부분) — 기록이 없으면 결재선 · 자기 승인 행이 비어 있음 @tadm', async ({ page, accountAuth: auth }) => {
     const p = await policy(adm);
     expect(p.updatedAt, '시드 = 정책 저장 기록 없음').toBeNull();
     await open(page, auth, 'tadm', '/settings#org');
@@ -127,7 +129,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(lastOf(page, '자기 승인')).toHaveText('');
   });
 
-  test('[BH-settings-039][R-01] 조이는 변경(최종 승인 켜기 · 자기 승인 비허용) 저장 → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  test('[R-01] 조이는 변경(BH-settings-039 결재선 · 자기 승인 부분 — 최종 승인 켜기 · 자기 승인 비허용) 저장 → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     // 준비: 사전 최종 승인 끄기(느슨해지는 변경 → 기관 담당자 확인 요청) → town이 확인(API)
     const cur = await policy(adm);
     const r = await adm.put('/api/v1/approval-policy', { headers: { ...write('tadm'), 'if-match': String(cur.ver) }, data: { finalDict: false, selfAppr: true, why: 'E2E 준비 — 최종 승인 끄기' } });
@@ -180,7 +182,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     // BH-settings-024(행마다 감사 기준)는 아래 한 행씩 바꾸는 시험이 본다 — 두 행을 같이 바꿔 같은 값을 기대하면 정책 전체 수정일로도 통과한다(TP4G6S4-01)
   });
 
-  test('[BH-settings-039][R-01] 시스템 탭 · 모델 확정 최종 승인 켜기(조이는 변경) → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · 기관 담당자 알림 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  test('[R-01] 시스템 탭(BH-settings-039 결재선 부분) · 모델 확정 최종 승인 켜기(조이는 변경) → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · 기관 담당자 알림 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     // 준비: 시험 전용 시스템을 ‘모델 확정 최종 승인 안 함’으로 등록(API — 시나리오 DB에는 시스템이 없다)
     type Sys = { code: string; name: string; finalModel: boolean; rev: number };
     const CODE = 'G6SF';
@@ -214,7 +216,8 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
   });
 
   test.fixme('[BH-settings-029][BH-settings-024][BH-settings-039] 운영 목표(준수율 · 결재 기한) 행 — 범위 밖 저장 오류 · 마지막 변경 · ‘설정 변경 — 운영 목표’', async () => {
-    // 화면 없음: 설정 › 기관에 운영 목표 행이 없다(apps/web OrgTab.tsx 머리 주석 ‘운영 목표는 저장 계약이 없다’). GET approval-policy는 goalPct · slaDays를 돌려주지만
+    // 사유: 화면 없음 — F-1508 P5. 이 fixme가 BH-settings-024 · 039 행의 태그를 갖는다(운영 목표 부분이 빠진 채 행을 통과로 세지 않게 — TP4G6S7-04 · D-094 §6).
+    // 설정 › 기관에 운영 목표 행이 없다(apps/web OrgTab.tsx 머리 주석 ‘운영 목표는 저장 계약이 없다’). GET approval-policy는 goalPct · slaDays를 돌려주지만
     // 화면 · 저장 경로가 없어 목업 settings.html 434 · 494줄 동작(범위 밖 → ‘저장하지 않았습니다 — 허용 범위를 벗어난 값 n건을 고쳐 주세요’ · 감사)을 만들 수 없다.
   });
 
@@ -244,7 +247,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
   });
 
   // 목업 settings.html · BH-settings-024 = 행마다 그 행의 최신 감사 기준(T-P4-G6S7 — 정책 판 전체 저장자가 아니라)
-  test('[BH-settings-024] 마지막 변경 — 결재선 · 자기 승인 행마다 그 행의 최신 감사(‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)의 이름 · 날짜 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  test('마지막 변경(BH-settings-024 결재선 · 자기 승인 부분) — 결재선 · 자기 승인 행마다 그 행의 최신 감사(‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)의 이름 · 날짜 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     // 준비(API): 한 번에 한 행만 바꾼다 — 결재선의 마지막 변경 = tadm(조이는 변경, 바로 적용), 자기 승인의 마지막 변경 = town(느슨해지는 변경을 town이 확인해 적용)
     const own = await apiAs(baseURL!, 'town');
     const put = async (next: { finalDict: boolean; selfAppr: boolean }, why: string) => {
@@ -304,6 +307,30 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
     const info1 = (await (await adm.get('/api/v1/org/info')).json()) as { name: string; rev: number };
     expect(info1, '저장 안 됨').toEqual(info0);
+  });
+
+  // TP4G6S7-01 — 사유 창을 연 뒤 다른 탭에서 계정이 바뀌면, 사유 창 [저장](쓰기 직전)에서 다시 묻고 보내지 않는다. 창 · 사유 · 편집값은 그대로
+  test('[BH-settings-038] 결재 정책 사유 창을 연 뒤 다른 탭에서 사용자가 바뀜 → 사유 창 [저장]에서 안내 + [새로고침] · 정책 안 바뀜 · 입력 유지 @tadm', async ({ page, accountAuth: auth }) => {
+    // 앞 시험(024) 뒤 정책 = 최종 승인 켬 · 자기 승인 허용 → 자기 승인 비허용 = 조이는 변경(사유 창)
+    const before = await policy(adm);
+    expect(before.selfAppr).toBe(true);
+    await open(page, auth, 'tadm', '/settings#org');
+    await page.locator('#self-off').check();
+    await saveBar(page).getByRole('button', { name: '저장', exact: true }).click();
+    const dlg = page.getByRole('dialog', { name: '결재 정책 저장' });
+    await dlg.getByLabel('변경 사유').fill('E2E 다른 탭 사유 창');
+    // 사유 창이 열린 채 같은 브라우저(쿠키)에서 다른 사용자로 로그인
+    const login = await page.context().request.post('/api/v1/auth/login', { data: { id: 'tmulti', password: testPassword() } });
+    expect(login.status()).toBe(200);
+    await dlg.getByRole('button', { name: '저장', exact: true }).click();
+    const t = toast(page, '다른 탭에서 사용자가 바뀌었습니다(지금 시험 겸임(모델러+DA)) — 새로고침한 뒤 다시 처리하세요');
+    await expect(t).toBeVisible();
+    await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
+    await expect(dlg).toBeVisible();
+    await expect(dlg.getByLabel('변경 사유')).toHaveValue('E2E 다른 탭 사유 창');
+    await expect(page.locator('#self-off')).toBeChecked();
+    const after = await policy(adm);
+    expect({ ver: after.ver, selfAppr: after.selfAppr }, '정책 안 바뀜').toEqual({ ver: before.ver, selfAppr: true });
   });
 
   test.fixme('[BH-settings-016][R-10] 사업 종료 창 · 고른 계정을 중지하면 Admin이 0명 → ‘마지막 Admin은 중지할 수 없습니다’', async () => {

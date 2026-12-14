@@ -171,6 +171,59 @@ describe('기관 정보', () => {
     await waitFor(() => expect(loc()).toMatch(/^\/login/));
     expect(orgSent(f, 'PUT', '/api/v1/org/info').length).toBe(0);
   });
+  /** 결재 정책(조이기 — 사유 창) 경로: /auth/me 호출 순서대로 응답을 정한다 — 1번째 = 화면 시작, 2번째 = [저장], 3번째 = 사유 창 [저장] */
+  const openPolicyCheck = (third: 'switched' | 'same', hold?: Promise<void>) => {
+    const f = fakeOrg(meOf('tadm', '2026-12-07'), { ...POLICY, finalDict: false });
+    const base = f.responder;
+    let n = 0;
+    const responder: typeof base = async (url, init) => {
+      if (new URL(url, 'http://x').pathname.endsWith('/auth/me')) {
+        n += 1;
+        if (n === 3) {
+          if (hold) await hold;
+          if (third === 'switched') return { status: 200, body: meOf('tmulti', '2026-12-07') };
+        }
+      }
+      return base(url, init);
+    };
+    renderApp('/settings#org', responder, '2026-12-07');
+    return f;
+  };
+  const tightenAndReason = async () => {
+    await ready();
+    await waitFor(() => expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false));
+    fireEvent.click($('#fin-dict')!);
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dlg = await screen.findByRole('dialog', { name: '결재 정책 저장' });
+    fireEvent.change(within(dlg).getByLabelText(/변경 사유/), { target: { value: '최종 승인 켜기' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
+    return dlg;
+  };
+  it('[BH-settings-038][TP4G6S7-01] 사유 창을 연 뒤 다른 탭에서 사용자가 바뀌면 사유 창 [저장]에서 다시 확인 → 안내 + [새로고침] · 보내지 않음 · 입력 유지', async () => {
+    const f = openPolicyCheck('switched');
+    const dlg = await tightenAndReason();
+    const t = await screen.findByText(/^다른 탭에서 사용자가 바뀌었습니다\(지금 .+\) — 새로고침한 뒤 다시 처리하세요$/, { selector: '.toast *' });
+    expect(t.closest('.toast')!.querySelector('button')?.textContent).toBe('새로고침');
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(0);
+    // 사유 창 · 사유 · 편집값은 그대로
+    expect(dlg.isConnected).toBe(true);
+    expect((within(dlg).getByLabelText(/변경 사유/) as HTMLTextAreaElement).value).toBe('최종 승인 켜기');
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건 · 기관');
+  });
+  it('[BH-settings-038][TP4G6S7-02] 사유 창 [저장] 뒤 사용자 확인을 기다리는 동안 편집 · 되돌리기는 잠기고, 확인되면 그 값으로 저장', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const f = openPolicyCheck('same', hold);
+    await tightenAndReason();
+    await waitFor(() => expect($<HTMLInputElement>('#fin-dict')!.disabled).toBe(true));
+    expect($<HTMLButtonElement>('#sb-revert')!.disabled).toBe(true);
+    expect($<HTMLInputElement>('#org-name')!.disabled).toBe(true);
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(0);
+    release();
+    await waitFor(() => expect(orgSent(f, 'PUT', '/api/v1/approval-policy').length).toBe(1));
+    expect(orgSent(f, 'PUT', '/api/v1/approval-policy')[0]!.body).toMatchObject({ finalDict: true, why: '최종 승인 켜기' });
+  });
 });
 const d0 = (i: HTMLInputElement) => i.disabled || i.readOnly;
 

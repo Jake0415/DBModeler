@@ -1256,8 +1256,9 @@ export class ApprovalsService {
             before: { ver: cur.ver, finalDict: cur.finalDict, selfAppr: cur.selfAppr }, after: { ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr },
           }, '결재 정책 저장');
         }
-        // 결재선 · 자기 승인이 바로 바뀌면 다른 기관 담당자에게 알림(BH-settings-039 · 목업 501 — 운영 목표만이면 알리지 않음)
-        await notifyPolicyChanged(tx, ctx, me.id, `policy:${next}`, changes.map((c) => c.why));
+        // 결재선 · 자기 승인이 바로 바뀌면 다른 기관 담당자에게 알림(BH-settings-039 · 목업 501 — 운영 목표만이면 알리지 않음).
+        // 본문 = 즉시 적용된 변경 전부(목업 494 ~ 501 changes — 운영 목표 · 자기 승인 · 결재선 순, TP4G6S7-05)
+        if (changes.length) await notifyPolicyChanged(tx, ctx, me.id, `policy:${next}`, [...(goalWhy ? [goalWhy] : []), ...changes.map((c) => c.why)]);
       }
       let adminRequest: PendingAdminRequestDto | null = null;
       if (loosen) {

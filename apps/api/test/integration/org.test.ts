@@ -161,6 +161,16 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
         const p2 = await policy();
         expect((await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p2.ver, body: { finalDict: p2.finalDict, selfAppr: false, slaDays: 6, why: '목표' } })).status).toBe(200);
         expect((await changed('town')).length).toBe(n0 + 1);
+        // TP4G6S7-05 — 운영 목표와 자기 승인을 함께 바꾸면 본문에 즉시 적용된 변경 전부(목업 494 ~ 501: 운영 목표 · 자기 승인 · 결재선 순)
+        const lo = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: (await policy()).ver, body: { finalDict: p2.finalDict, selfAppr: true, why: '준비' } });
+        expect((await confirm('town', (lo.body.adminRequest as { id: string }).id, 1)).status).toBe(200);
+        const p3 = await policy();
+        expect(p3).toMatchObject({ selfAppr: true, slaDays: 6 });
+        const both = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p3.ver, body: { finalDict: p3.finalDict, selfAppr: false, slaDays: 7, why: '함께' } });
+        expect(both.status, JSON.stringify(both.body)).toBe(200);
+        const got2 = await changed('town');
+        expect(got2.length).toBe(n0 + 2);
+        expect(got2[0]).toEqual({ kind: 'sys', title: '결재 정책이 바뀌었습니다', body: '운영 목표: 결재 기한 6일 → 7일 · 자기 승인: 허용 → 비허용', href: '/audit' });
       } finally {
         expect((await req('POST', '/users/town2/resume', { who: 'tadm' })).status).toBe(200);
         await login('town2');

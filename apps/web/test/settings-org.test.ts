@@ -6,7 +6,7 @@ import type { ApprovalPolicy } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAppr, sentOf } from './apprServer';
 import { meOf, userItem } from './fixtures';
-import { finText, rowLastText, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView } from '../src/pages/settings/org/orgRules';
+import { LAST_PAGE_MAX, LAST_UNKNOWN, findRowLast, isRowAudit, lastText, finText, rowLastText, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView } from '../src/pages/settings/org/orgRules';
 
 afterEach(() => cleanup());
 
@@ -50,6 +50,42 @@ describe('순수 함수', () => {
     expect(rowLastText(AUDIT, '자기 승인')).toBe('마지막 변경: 기관 담당 · 2026-12-03');
     expect(rowLastText([], '결재선')).toBe('');
     expect(rowLastText(undefined, '결재선')).toBe('');
+  });
+  // TP4G6S7-03 — 첫 페이지에 기대지 않는다: act · 대상 정확 일치 · 다음 페이지 · 상한
+  const pages = (...ps: Array<ReturnType<typeof ev>[]>) => {
+    const asked: Array<string | null> = [];
+    const page = async (cursor: string | null) => {
+      asked.push(cursor);
+      const i = cursor === null ? 0 : Number(cursor);
+      return { items: ps[i] ?? [], nextCursor: i + 1 < ps.length ? String(i + 1) : null };
+    };
+    return { page, asked };
+  };
+  const sysLine = (n: number) => Array.from({ length: n }, (_, i) => ev('설정 변경 — 결재선', '통합ERP (ERP)', 'tadm', '시험 Admin', `2026-12-10T0${i % 10}:00:00.000Z`));
+  it('[TP4G6S7-03] 마지막 변경 — act · 대상이 정확히 맞는 건만(부분 일치 · 시스템 대상 · 다른 행은 빼고)', async () => {
+    const goal = ev('설정 변경 — 결재선 · 운영 목표', '기관·시스템 설정', 'tda', '시험 DA', '2026-12-09T00:00:00.000Z');
+    const hit = ev('설정 변경 — 결재선', '기관·시스템 설정', 'town', '기관 담당', '2026-12-02T00:00:00.000Z');
+    const { page } = pages([goal, ...sysLine(3), hit]);
+    expect(lastText(await findRowLast(page, '결재선'))).toBe('마지막 변경: 기관 담당 · 2026-12-02');
+    expect(isRowAudit(goal, '결재선')).toBe(false);
+  });
+  it('[TP4G6S7-03] 마지막 변경 — 첫 페이지가 시스템 결재선 감사로 차도 다음 페이지(nextCursor)에서 찾는다', async () => {
+    const hit = ev('설정 변경 — 결재선', '기관·시스템 설정', 'town', '기관 담당', '2026-12-01T00:00:00.000Z');
+    const { page, asked } = pages(sysLine(100), sysLine(100), [hit]);
+    expect(lastText(await findRowLast(page, '결재선'))).toBe('마지막 변경: 기관 담당 · 2026-12-01');
+    expect(asked).toEqual([null, '1', '2']);
+    // 끝까지 없으면 빈 글(기록 없음)
+    expect(lastText(await findRowLast(pages(sysLine(2), sysLine(2)).page, '결재선'))).toBe('');
+  });
+  it('[TP4G6S7-03] 마지막 변경 — 상한(LAST_PAGE_MAX)까지 못 찾고 더 있으면 틀린 이름 · 날짜 대신 ‘확인할 수 없음’', async () => {
+    const hit = ev('설정 변경 — 결재선', '기관·시스템 설정', 'town', '기관 담당', '2026-12-01T00:00:00.000Z');
+    const many = Array.from({ length: LAST_PAGE_MAX }, () => sysLine(5));
+    const { page, asked } = pages(...many, [hit]);
+    const r = await findRowLast(page, '결재선');
+    expect(r).toBe('unknown');
+    expect(asked.length).toBe(LAST_PAGE_MAX);
+    expect(lastText(r)).toBe(LAST_UNKNOWN);
+    expect(LAST_UNKNOWN).toBe('마지막 변경: 확인할 수 없음(감사 로그에서 찾기)');
   });
   it('[SC-40] 저장 알림 문장 — 바뀐 칸만(목업 settings.html 493 ~ 495)', () => {
     expect(orgChanges(POLICY, POLICY)).toEqual([]);

@@ -522,6 +522,20 @@ describe('저장 전 영향 띠 · 높은 역할', () => {
     expect($<HTMLInputElement>('#pn-acct input[data-role="da"]')!.checked).toBe(true);
   });
 
+  it('[TP4G6S7-06] 할 수 있는 일 — 담당 배정이 남은 중지 시스템도 이름으로(조회 목록에 없으면 관리 목록 — 중지 포함)', async () => {
+    const sys = (code: string, name: string, state: string) => ({ system: { code, name }, state, areas: {}, deletedAt: null, deletedByName: null, purgeAt: null });
+    open('/settings?user=tmod', 'tadm', (x) => {
+      x.users.find((u) => u.id === 'tmod')!.systems = ['ERP', 'OLD'];
+    }, (_f, base) => async (url, init) => {
+      const p = new URL(url, 'http://x').pathname;
+      // 조회 목록 = 사용 중 시스템만(중지 OLD 없음) · 관리 목록 = 중지 포함
+      if (p === '/api/v1/systems') return { status: 200, body: { items: [{ code: 'ERP', name: '통합ERP' }], nextCursor: null } };
+      if (p === '/api/v1/system-admin/systems') return { status: 200, body: { items: [sys('ERP', '통합ERP', 'active'), sys('OLD', '옛 인사', 'stopped')], live: ['ERP'], total: 2 } };
+      return base(url, init);
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    await waitFor(() => expect($('.ucan')!.textContent).toContain('모델 편집 · 표준 맞추기 · DDL 가져오기 — 통합ERP, 옛 인사'));
+  });
   it('[BH-settings-102] 외주 계정에 담당 ‘전체’ — 첫 저장은 알림으로 멈추고 다시 누르면 영향 띠를 거쳐 저장', async () => {
     const { f } = open('/settings?user=tmod');
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
