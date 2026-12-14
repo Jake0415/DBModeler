@@ -1566,3 +1566,4 @@
 | F-1565 | [TP5401-11] docs/ux/33-w2-mockup.md:12 — 시스템 컬럼 · 공통 창의 BH-model-561 · 562 참조가 뒤바뀜 | 낮음 | UX | T-P5-402 |
 | F-1566 | [TP5106-14] e2e/behaviors/p5-106-import-excel.spec.ts:427 — 새 [BH-import-excel-064] 시험은 버튼 표시까지만 확인. 다운로드 동작 태그는 기존 다운로드 시험으로 | 중간 | QA | T-P5-010 |
 | F-1567 | [TP5106-15] e2e/behaviors/p5-106-model.spec.ts:319 — 비식별 전환 시험이 앞 시험(315)이 만든 관계에 기대 단독 실행 시 실패 | 중간 | QA | T-P5-010 |
+| F-1568 | [TP5202-11] packages/db/test/integration/p5-202-dbcat.integration.ts:166 — 경합 시험의 300ms 대기가 자식 삽입이 부모 커밋 전에 DB에 닿았음을 보장하지 않음(앱 풀 2개 중 하나를 부모가 점유). pg_stat_activity · 잠금 대기 확인으로 바꿀 것 | 중간 | 계약 | P5 G6 |
