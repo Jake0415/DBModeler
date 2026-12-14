@@ -5,7 +5,10 @@
 // - 실제 브라우저 · 실제 API · worker · collab(고정 포트 — e2e/fixtures/area-admin-data.ts startFixedCollab). 자료는 API로만(DB insert 없음).
 // - 시각 앞당기기: 시험 전용 계정(t307exp — 등록 API)의 사용 기한(until)을 어제(KST)로 그 행 한 줄 UPDATE(login.spec 029 · p4-304 선례).
 //   작업 실행: 시험이 띄운 worker의 pg-boss 큐로 iam.users_expire 한 건(예약이 하는 일과 같다 — e2e/fixtures/p4-307-data.ts runWorkerJob).
-// - 공동 편집이 닫는 이유: 지금 main(305 병합 전)의 값을 단언한다 — T-P4-305가 ‘사용 기한 지남’을 session-revoked와 나누면 COLLAB_EXPIRED_REASON을 바꾼다.
+// - 공동 편집이 닫는 이유: T-P4-305(F-1239 · F-1425)가 ‘사용 기한 지남’을 session-revoked와 나눈 account-expired(model-doc protocol DenyReason ·
+//   apps/collab server goneWhy — 만료 작업이 세션 행을 지울 때 다시 읽은 사용자가 기한 지남이면 account-expired). 옛 쿠키로 다시 붙으면 세션 행이 없어
+//   session-expired(apps/collab auth/session — 행 없음이 기한 검사보다 먼저).
+//   화면의 기한 만료 잠금 안내(모델 편집기 lockNow('expired'))는 이 시험에서 보이지 않는다 — 화면은 SSE bye로 로그인 화면으로 가므로 편집기에 머물지 않는다.
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
@@ -21,8 +24,8 @@ import { CollabClient, stopCollab, waitUntil, type CollabHandle } from '../scena
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 1000 } });
 
-/** 공동 편집 연결을 닫는 이유 — 지금 main(305 전)은 세션 회수와 같은 값. 305 병합 뒤 ‘사용 기한 지남’ 전용 값으로 바꾼다 */
-const COLLAB_EXPIRED_REASON = 'session-revoked';
+/** 공동 편집 연결을 닫는 이유 — ‘사용 기한 지남’ 전용 값(T-P4-305 · F-1425) */
+const COLLAB_EXPIRED_REASON = 'account-expired';
 const USER = 't307exp';
 const API = `http://localhost:${process.env.API_PORT || 4310}`;
 
@@ -113,7 +116,7 @@ test('사용 기한이 지난 뒤 만료 작업 실행 — 감사 ‘사용 기�
   await waitUntil(() => sse.ended, 15_000, 'SSE 스트림 닫힘');
   expect(sse.of('bye'), 'SSE bye').toEqual([expect.objectContaining({ code: 'SESSION_REVOKED' })]);
   await waitUntil(() => open.client.closeReasons.some((x) => x !== ''), 15_000, '공동 편집 연결 닫힘');
-  expect(open.client.closeReasons.find((x) => x !== ''), '공동 편집 닫는 이유(305 전 main)').toBe(COLLAB_EXPIRED_REASON);
+  expect(open.client.closeReasons.find((x) => x !== ''), '공동 편집 닫는 이유(사용 기한 지남)').toBe(COLLAB_EXPIRED_REASON);
   await expect(page).toHaveURL((u) => u.pathname === '/login', { timeout: 30_000 });
   await expect(page.locator('#lg-banner')).toHaveText('계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다. 다시 로그인하세요.');
   // 옛 쿠키로 다시 붙기 — 세션 행이 지워졌다(session-expired = 세션 행 없음)
