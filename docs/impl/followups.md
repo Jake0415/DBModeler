@@ -1513,3 +1513,13 @@
 | F-1512 | [TP4G6S1-05] e2e/behaviors/req-g6b16-a.spec.ts:742 — MD-41 저장 알림이 ‘기관 정보 · 결재선’(목업 499는 결재선만). 알림 문구 차이 추적 | 중간 | FE · UX | P5 |
 | F-1513 | [TP4G6S1-06] e2e/scenarios/s04-self-approval.spec.ts:66 — 시작 정책이 목표값이면 저장을 건너뛰면서도 tadm 저장을 단언. 시작 정책을 명시적으로 준비 | 중간 | QA | P5 |
 | F-1514 | [TP4G6S2-01] e2e/behaviors/model-g6b04.spec.ts:1447 — 재귀 관계선이 안 보여 boundingBox()가 두 번 null이면 안정됐다고 판정 → h2.x에서 중단. 두 측정값 유효 · 클릭 지점이 r-ee에 닿을 때까지 대기 | 중간 | QA | P5 |
+| F-1515 | [속도] BH-settings-079 SSO Admin 저장 거절 — 사용자 등록 · 수정 API가 인증 유형을 받지 않아 E2E로 SSO 계정을 만들 수 없음(기존 SSO 시험은 DB UPDATE). 인증 유형 변경 API 또는 시험용 계약 필요(D-157) | 높음 | 계약 · BE · QA | P5 |
+| F-1516 | [TP4G6S6-08] e2e/behaviors/p4-204-mypage.spec.ts:566 — 트리 강조가 최근 영역 저장 확인보다 앞설 수 있음. 두 파일에서 저장 완료 대기 · 첫 이동 경로와 area 함께 단언 | 중간 | QA | P5 |
+| F-1517 | [TP4G6S6-09] e2e/rbac/p4-bypass.spec.ts:763 — R-26 표준 맞추기를 미리보기 앞으로 옮기고, 잠금 거부 뒤 가져온 모델 내용까지 확인 | 중간 | QA | P5 |
+| F-1518 | BH-mypage-060 메일 wake 불안정 — 전체 실행 4번 중 2번 notify.mails 3줄이 90초 queued(worker 메일 깨우기 놓침 · 1분 cron 안전망도 안 돎으로 보임). 단독 · 관문은 통과(G6S6 보고) | 중간 | BE · QA | P5 |
+| F-1519 | [TP4G6S5-R01] e2e/behaviors/p4-g6s5-outputs.spec.ts:183 — 토스트 첫 정규식 일치만 비교해 ‘기본 양식 · 기관 양식’도 통과. 완료 문구 뒤 전체 비교 | 중간 | QA | P5 |
+| F-1520 | [TP4G6S1-R01] apps/web/src/pages/settings/system/SystemTab.tsx:57 — 세션 종료 · 버리고 이동 뒤 늦은 409가 오면 이전 초안 감시가 캐시에 남음. 설정 페이지가 내려갈 때 감시 해제 · 이후 등록 막기 | 중간 | FE | P5 |
+| F-1521 | [TP4G6S6-R01] scripts/states-gen.mjs:161 — MS-audit-1 단언이 시험 DA와 로그인 문구가 다른 행이어도 통과. 같은 행의 사용자 · 종류 셀을 확인 | 중간 | QA | P5 |
+| F-1522 | [TP4G6S6-R02] scripts/states-gen.mjs:204 — MS-settings-2가 결재 설정 · 업무 영역 목록이 사라져도 제목만 남으면 통과. 목업 settings.html:121 승인 설정 · 영역 목록 단언 | 중간 | QA | P5 |
+| F-1523 | [TP4G6S6-R03] scripts/test/states-gen.test.ts:240 — 생성물 일치 검사만 있어 생성기에서 단언을 빼고 재생성하면 통과. 7행의 필수 scoped · rows · query · links 값을 상태별로 검증 | 중간 | QA | P5 |
+| F-1524 | [TP4G6S6-R04] scripts/states-gen.mjs:156 — MS-settings-1 키 중복 선언(앞 선언 덮어씀). 하나만 남기기 | 낮음 | QA | P5 |
