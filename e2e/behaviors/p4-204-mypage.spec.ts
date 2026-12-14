@@ -570,9 +570,13 @@ test('[BH-login-038] 시작 화면 = 최근 업무 영역 — 최근 영역이 �
   const tree = fresh.getByRole('navigation', { name: '모델 트리' });
   // 마지막에 연 영역으로 기억될 때까지(트리가 그 영역을 ‘지금 영역’으로 그림) 기다린 뒤 다시 로그인한다
   await expect(tree.locator('[role="treeitem"][aria-current="true"]')).toContainText(`최근${S}`);
+  // F-1516 — 트리 강조가 저장보다 먼저 그려질 수 있다. 이 브라우저의 최근 영역(neodb-tree3-<사용자> .area, 로그인이 읽는 값)이 그 영역으로 저장될 때까지 기다린다
+  await expect.poll(() => fresh.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('neodb-tree3-'))
+    .map((k) => (JSON.parse(localStorage.getItem(k) ?? 'null') as { area?: unknown } | null)?.area)), { message: '최근 영역 저장' }).toEqual([area]);
   navs.length = 0;
   await relogin(fresh, 'tmod');
-  await expect.poll(() => navs.map((u) => new URL(u)).find((u) => u.pathname !== '/login')?.search ?? '').toBe(`?area=${area}`);
+  // 첫 이동의 경로와 area를 함께 본다(다른 화면 ?area=… 로 가도 통과하지 않게)
+  await expect.poll(() => { const u = navs.map((x) => new URL(x)).find((x) => x.pathname !== '/login'); return u ? `${u.pathname}${u.search}` : ''; }).toBe(`/model?area=${area}`);
   await expect(fresh).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === area);
   await setStart(fresh, '홈');
 });
