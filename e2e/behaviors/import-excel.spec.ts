@@ -76,6 +76,10 @@ async function open(page: Page, auth: { login: (a: (typeof TEST_ACCOUNTS)[number
   await expect(page.locator('#xi-crumb')).toHaveText(SYS.name);
 }
 const step = (page: Page) => page.locator('#steps [aria-current="step"]');
+const sumK = (page: Page) => page.locator('#xi-sum > div > .k');
+const sumV = (page: Page) => page.locator('#xi-sum > div > .v');
+/** 문제 탭 구분 배지(정렬된 순서) */
+const issLv = (page: Page) => page.locator('#xi-iss tr td:first-child .badge');
 const put = async (page: Page, name: string, buffer: Buffer, mimeType = XLSX_MIME) => page.locator('#xi-file').setInputFiles({ name, mimeType, buffer });
 
 /** ① 파일 → ② (새 영역 이름) → [다음] → ③ 미리보기. 읽는 중 진행 문구를 본다(UIR-04) */
@@ -104,44 +108,95 @@ test('[SC-36a][RV-R02][UIR-04][UIR-05][BH-import-excel-001][BH-import-excel-003]
   await sawReading;
   await expect(step(page)).toContainText('검사 · 미리보기', { timeout: 60_000 });
   await expect(page.locator('#xi-dst-line')).toHaveText('E2E인사_양식.xlsx → 새 업무 영역 ‘E2E인사’');
-  const card = (k: string) => page.locator('#xi-sum > div', { has: page.locator('.k', { hasText: k }) }).locator('.v');
-  await expect(card('등록 가능')).toHaveText('2');
-  await expect(card('만들 관계')).toHaveText('1');
-  await expect(page.locator('#xi-tabs [role="tab"]')).toHaveText([/^문제 \d+$/, '테이블 2', '관계 1']);
+  // 049 문제 없음 — 상태 배지 하나(초록) · 요약 카드 전부(빨강 · 노랑 없음) · 아래 줄(목업 448 · 454 ~ 456)
+  await expect(page.locator('#xi-state .badge')).toHaveText(['문제 없음']);
+  await expect(page.locator('#xi-state .badge')).toHaveClass(/\bb-success\b/);
+  await expect(sumK(page)).toHaveText(['등록 가능', '제외', '컬럼', '만들 관계', '막는 오류', '경고']);
+  await expect(sumV(page)).toHaveText(['2', '0', '5', '1', '0', '0']);
+  await expect(page.locator('#xi-sum .v.bad, #xi-sum .v.warn')).toHaveCount(0);
+  await expect(page.locator('#xi-sum .xi-line')).toHaveText('등록 가능 2 · 제외 0');
+  await expect(page.locator('#xi-tabs [role="tab"]')).toHaveText(['문제 0', '테이블 2', '관계 1']);
+  // 052 문제가 없으면 ‘문제가 없습니다’ 한 줄
+  await page.locator('#xt-iss').click();
+  await expect(page.locator('#xi-iss tr')).toHaveText(['문제가 없습니다']);
   await page.locator('#xt-rel').click();
   await expect(page.locator('#xi-rel tr').first()).toContainText('E2E303_DEPT_M');
-  await expect(page.locator('#xi-foot')).toContainText('2개를 추가합니다');
+  await expect(page.locator('#xi-foot')).toHaveText('2개를 추가합니다');
   await page.locator('#xi-next').click();
   await expect(step(page)).toHaveText('4완료', { timeout: 30_000 });
+  // 073 완료 — 제목 · 목록(새 업무 영역 · 건수 · 만든 관계, 건너뜀 · 뺀 테이블 · 경고 · FK 후보 줄 없음)
   await expect(page.locator('#xi-done-t')).toHaveText('가져왔습니다 — E2E인사 v1 작업 중');
-  await expect(page.locator('#xi-done')).toContainText('새 업무 영역 · 테이블 2개 추가');
+  const li = page.locator('#xi-done .xi-card ul.xi-ul > li');
+  await expect(li.first()).toHaveText(/^새 업무 영역 · 테이블 2개 추가 · 만든 관계 1( · |$)/);
+  await expect(li.first()).not.toContainText('건너뜀');
+  await expect(li.first()).not.toContainText('막혀서 뺀');
+  await expect(li.filter({ hasText: /^경고 |관계 없는 FK 후보/ })).toHaveCount(0);
+  // 074 [표준 맞추기](주 버튼) · [모델 열기] — 새로 만든 영역으로
   const std = page.getByRole('link', { name: '표준 맞추기' });
   await expect(std).toHaveAttribute('href', /^\/standardize\?area=[^&]+&from=import&imp=[^&]+$/);
-  await expect(page.getByRole('link', { name: '모델 열기' })).toHaveAttribute('href', /^\/model\?area=/);
+  await expect(std).toHaveClass(/\bprimary\b/);
+  const area = new URL((await std.getAttribute('href'))!, BASE).searchParams.get('area')!;
+  const openM = page.getByRole('link', { name: '모델 열기' });
+  await expect(openM).toHaveAttribute('href', `/model?area=${encodeURIComponent(area)}`);
+  await expect(openM).not.toHaveClass(/\bprimary\b/);
   await expect(page.locator('#xi-done-hist tbody tr')).toHaveCount(1);
+  await openM.click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/model');
+  expect(new URL(page.url()).searchParams.get('area'), '새로 만든 영역의 모델 화면').toBe(area);
+  await expect(page).toHaveTitle(/^모델 · E2E인사 · /, { timeout: 30_000 });
 });
 
 test('[BH-import-excel-095][BH-import-excel-063][BH-import-excel-061][BH-import-excel-052][BH-import-excel-034][BH-import-excel-033] 막는 오류 — tmodin: 문제 탭 오류(서버 문구) · [막힌 테이블만 빼고 가져오기] 고르면 가져오기 가능', async ({ page, accountAuth }) => {
   test.setTimeout(120_000);
   await open(page, accountAuth, 'tmodin');
   await toPreview(page, 'E2E오류.xlsx', await defXlsx(badRows()));
-  await expect(page.locator('#xi-state')).toContainText('막힌 테이블');
+  // 049 새 영역 막힘 — 상태 배지(빨강) · 카드(등록 가능 0 전체 막힘 · 제외 · 막는 오류 빨강) · 아래 줄(목업 448 · 453 ~ 456)
+  await expect(page.locator('#xi-state .badge')).toHaveText(['막힌 테이블 2 — 빼고 가져오기를 고르거나 고쳐 올리기']);
+  await expect(page.locator('#xi-state .badge')).toHaveClass(/\bb-danger\b/);
+  await expect(sumK(page)).toHaveText(['등록 가능', '제외', '컬럼', '만들 관계', '막는 오류', '경고']);
+  await expect(sumV(page).nth(0)).toHaveText(/^0\s*\(전체 막힘\)$/);
+  await expect(sumV(page).nth(1)).toHaveText(/^3\s*\(오류 2 · 함께 막힘 1\)$/);
+  await expect(sumV(page).nth(1)).toHaveClass(/\bbad\b/);
+  await expect(sumV(page).nth(4)).toHaveClass(/\bbad\b/);
+  await expect(sumV(page).nth(4)).not.toHaveText('0');
+  await expect(page.locator('#xi-sum .xi-line')).toHaveText(/^등록 가능 0\(막힌 테이블을 빼거나 고칠 때까지 전체 막힘\) · 제외 3\(오류 2 · 함께 막힘 1\)/);
+  // 061 [가져오기] 흐리게 + 빨간 사유(목업 foot 412 — 새 영역 막힌 테이블)
   await expect(page.locator('#xi-next')).toBeDisabled();
-  await expect(page.locator('#xi-foot')).toContainText('[막힌 테이블만 빼고 가져오기]를 고르세요');
+  await expect(page.locator('#xi-foot')).toHaveText('막는 오류가 있는 테이블 2개 — 엑셀에서 고쳐 다시 올리거나, 위의 [막힌 테이블만 빼고 가져오기]를 고르세요');
+  await expect(page.locator('#xi-foot')).toHaveClass(/\bu-danger\b/);
+  // 052 문제 탭 — 막힌 동안 오류 행은 ‘오류’(빨강), 오류가 경고보다 먼저 · 같은 구분은 행 순
   const iss = page.locator('#xi-iss');
   await expect(iss).toContainText('컬럼 타입이 비어 있습니다');
   await expect(iss).toContainText('E2E303B_DUP_M');
-  await expect(iss.locator('tr').first().locator('td').first()).toHaveText('오류');
+  const rowsOf = () => iss.locator('tr').evaluateAll((trs) => trs.map((tr) => [tr.querySelector('td .badge')?.textContent?.trim() ?? '', Number(tr.querySelectorAll('td')[2]?.textContent)]));
+  const lvRank = { '오류': 0, '오류 · 제외': 1, '건너뜀': 2, '경고': 3 } as Record<string, number>;
+  const sortedOk = (rs: Array<[string, number]>) => rs.every((r, i) => !i || lvRank[rs[i - 1]![0]]! < lvRank[r[0]]! || (lvRank[rs[i - 1]![0]] === lvRank[r[0]] && rs[i - 1]![1] <= r[1]));
+  const before = (await rowsOf()) as Array<[string, number]>;
+  expect(before.filter((r) => r[0] === '오류').length, '오류 행').toBeGreaterThanOrEqual(2);
+  expect(before.every((r) => r[0] === '오류' || r[0] === '경고'), `새 영역 막힘 — 구분은 오류 · 경고만: ${JSON.stringify(before)}`).toBe(true);
+  expect(sortedOk(before), `정렬: ${JSON.stringify(before)}`).toBe(true);
+  await expect(issLv(page).first()).toHaveClass(/\bb-danger\b/);
   await page.locator('#xi-skipbad').check();
   await expect(page.locator('#xi-next')).toBeEnabled();
   await expect(page.locator('#xi-foot')).toContainText('막힌 테이블 2개는 빼고 1개를 추가합니다');
-  await expect(page.locator('#xi-state')).toContainText('제외 2 — 빼고 추가');
+  // 049 빼고 가져오기를 고르면 — ‘제외 2 — 빼고 추가’(노랑) · 등록 가능 1 · 제외 2(오류 1 · 중복 1)
+  await expect(page.locator('#xi-state .badge')).toHaveText(['제외 2 — 빼고 추가']);
+  await expect(page.locator('#xi-state .badge')).toHaveClass(/\bb-warning\b/);
+  await expect(sumV(page).nth(0)).toHaveText('1');
+  await expect(sumV(page).nth(1)).toHaveText(/^2\s*\(오류 1 · 중복 1\)$/);
+  await expect(sumV(page).nth(4)).toHaveText('0');
+  await expect(sumV(page).nth(4)).not.toHaveClass(/\bbad\b/);
+  // 052 이제 오류 행은 그 테이블만 빠지는 ‘오류 · 제외’
+  const after = (await rowsOf()) as Array<[string, number]>;
+  expect(after.filter((r) => r[0] === '오류'), `오류 → 오류 · 제외: ${JSON.stringify(after)}`).toHaveLength(0);
+  expect(after.filter((r) => r[0] === '오류 · 제외').length).toBe(before.filter((r) => r[0] === '오류').length);
+  expect(sortedOk(after), `정렬: ${JSON.stringify(after)}`).toBe(true);
   await page.locator('#xi-next').click();
   await expect(page.locator('#xi-done-t')).toHaveText('가져왔습니다 — E2E오류 v1 작업 중', { timeout: 30_000 });
   await expect(page.locator('#xi-done')).toContainText('막혀서 뺀 테이블 2');
 });
 
-test('[RV-R02][BH-import-excel-020][BH-import-excel-057][BH-import-excel-094][BH-import-excel-084][BH-import-excel-062][F-014][MS-import-excel-2] 기존 영역 추가만 — tbiz: ‘새 업무 영역’ 흐리게 + 이유 · 추가 계획 탭 · 건너뜀 배지', async ({ page, accountAuth }) => {
+test('[RV-R02][BH-import-excel-020][BH-import-excel-049][BH-import-excel-057][BH-import-excel-094][BH-import-excel-084][BH-import-excel-062][F-014][MS-import-excel-2] 기존 영역 추가만 — tbiz: ‘새 업무 영역’ 흐리게 + 이유 · 추가 계획 탭 · 건너뜀 배지', async ({ page, accountAuth }) => {
   test.setTimeout(120_000);
   await open(page, accountAuth, 'tbiz');
   await put(page, 'E2E추가.xlsx', await defXlsx(addRows('E2E303_DEPT_M')));
@@ -155,7 +210,15 @@ test('[RV-R02][BH-import-excel-020][BH-import-excel-057][BH-import-excel-094][BH
   await expect(page.locator('#xi-dst-line')).toHaveText('E2E추가.xlsx → E2E인사 · 추가만');
   await expect(page.locator('#xi-tabs [role="tab"]')).toHaveText([/^문제 \d+$/, '테이블 2', /^관계 \d+$/, '추가 계획']);
   await expect(page.locator('#xi-exist')).toContainText('이미 있는 테이블 1개는 건너뜁니다');
-  await expect(page.locator('#xi-state')).toContainText('건너뜀 1');
+  // 049 기존 영역 · 이미 있음만 — 중립 배지 ‘건너뜀 1 — 이미 있음’ · 건너뜀 카드 · 빨강 · 노랑 없음
+  await expect(page.locator('#xi-state .badge')).toHaveText(['건너뜀 1 — 이미 있음']);
+  await expect(page.locator('#xi-state .badge')).not.toHaveClass(/\bb-(danger|warning|success)\b/);
+  await expect(sumK(page)).toHaveText(['등록 가능', '건너뜀', '제외', '컬럼', '만들 관계', '막는 오류', '경고']);
+  await expect(sumV(page).nth(0)).toHaveText('1');
+  await expect(sumV(page).nth(1)).toHaveText(/^1\s*\(이미 있음\)$/);
+  await expect(sumV(page).nth(2)).toHaveText('0');
+  await expect(page.locator('#xi-sum .v.bad, #xi-sum .v.warn')).toHaveCount(0);
+  await expect(page.locator('#xi-sum .xi-line')).toHaveText('등록 가능 1 · 건너뜀 1(이미 있음) · 제외 0');
   await page.locator('#xt-tbl').click();
   await expect(page.locator('#xi-tbl tr', { hasText: 'E2E303_DEPT_M' })).toContainText('건너뜀 — 이미 있음');
   await page.locator('#xt-plan').click();
