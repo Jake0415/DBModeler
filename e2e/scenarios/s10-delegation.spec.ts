@@ -239,9 +239,10 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     expect(mine, '대리 승인 이력 한 줄').toHaveLength(1);
     expect(mine[0]![1].endsWith(` 승인 (대리 — ${ORIG})`), mine[0]![1]).toBe(true);
     await shot(p, 's10-town2-proxy-approved');
-    // 감사 행 — 행위 · 문서 · 대리인(처리자) · 원 담당자(for) 모두(TP4207-03)
+    // 감사 행 — 행위 · 문서 · 대리인(처리자) · 원 담당자(for) 모두(TP4207-03). 행위 이름 = `${STEP_ROLE.final} 승인`(목업 approvals.html 905줄 · app.js 49줄 STEP_ROLE.final ‘기관 담당자’,
+    //   audit.html 55 ~ 56줄은 이력 act를 그대로 행으로 — 대리 꼬리 ‘(대리 — 원 담당자)’는 API에서 for로 따로 온다. F-1465 · main 2fd837f7 T-P4-207b)
     const ev = (await audit(baseURL!)).filter((e) => e.target.endsWith(`(${S.a})`) && e.actor.id === 'town2');
-    expect(ev.map((e) => ({ act: e.act, actor: e.actor.id, for: e.for })), `대리 승인 감사 행(${S.a})`).toEqual([{ act: '최종 승인', actor: 'town2', for: 'town' }]);
+    expect(ev.map((e) => ({ act: e.act, actor: e.actor.id, for: e.for })), `대리 승인 감사 행(${S.a})`).toEqual([{ act: '기관 담당자 승인', actor: 'town2', for: 'town' }]);
   });
 
   test('[S-10][R-08] ④ 대리 반려 — 사유를 넣어 반려 → 반려됨 · 이력 ‘반려 (대리 — 원 담당자)’', async ({ browser, baseURL }) => {
