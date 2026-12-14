@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { PERMS } from '@neodb/rules';
@@ -21,6 +22,16 @@ import { startMigratedPg, type TestPg } from './pg.js';
  */
 const D = schema.documents, H = schema.docHistory, AE = schema.auditEvents, N = schema.notifications, U = schema.users, UR = schema.userRoles, DL = schema.delegations, AR = schema.adminRequests;
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
+/** xlsx(zip) 안 파일 하나를 글자로 — 쓰는 쪽(xlsx-write)은 deflate 또는 저장만 쓴다(dict-version.test와 같은 방식) */
+function zipText(buf: Buffer, name: string): string {
+  for (let o = 0; o + 30 <= buf.length && buf.readUInt32LE(o) === 0x04034b50;) {
+    const method = buf.readUInt16LE(o + 8), size = buf.readUInt32LE(o + 18), nl = buf.readUInt16LE(o + 26), xl = buf.readUInt16LE(o + 28);
+    const n = buf.subarray(o + 30, o + 30 + nl).toString('utf8'), at = o + 30 + nl + xl, data = buf.subarray(at, at + size);
+    if (n === name) return (method === 8 ? inflateRawSync(data) : data).toString('utf8');
+    o = at + size;
+  }
+  throw new Error(`zip에 ${name}이 없다`);
+}
 interface MkUser { roles: Role[]; systems: string[]; kind?: 'in' | 'out' | 'aud' }
 const ACCOUNTS: Record<string, MkUser> = {
   tda: { roles: ['da'], systems: ['ERP'] }, // 위임하는 DA(ERP 담당)
@@ -662,7 +673,8 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const q = (t: string, v: unknown[] = []) => pg.owner.pool.query(t, v);
       await q(`insert into dict.words (id, src, name, abbr, chosung, scope, target_system) values ('W-F1467', 'org', '범위이력단어', 'RHW', '', 'system', 'RQMS'), ('W-F1468', 'org', '범위이력단어2', 'RHW2', '', 'system', 'ERP')`);
       for (const [doc, item, sys, prev] of [['REQ-2026-1467', 'W-F1467', 'RQMS', 'ERP'], ['REQ-2026-1468', 'W-F1468', 'ERP', 'ERP']] as const) {
-        await q(`insert into appr.documents (id, type, step, line, req, key, title, why, done_at) values ($1, 'dict', 'done', '{da}', 'tmod', $1, '범위 이력', '사유', now())`, [doc]);
+        // 외주 tout = 참조자(TP4207b-02 — 결재 상세에서도 같은 가림)
+        await q(`insert into appr.documents (id, type, step, line, req, cc, key, title, why, done_at) values ($1, 'dict', 'done', '{da}', 'tmod', '{tout}', $1, '범위 이력', '사유', now())`, [doc]);
         await q(`insert into appr.doc_items (doc_id, key, seq, kind, op, item_id, item_ver, name, abbr, status, before, after) values ($1, 'w', 1, 'word', 'change', $2, 2, '범위이력단어', 'RHW', 'applied', $3, $4)`,
           [doc, item, JSON.stringify({ scope: 'system', targetSystem: prev }), JSON.stringify({ scope: 'system', targetSystem: sys, ver: 2 })]);
       }
@@ -680,14 +692,60 @@ describe('통합: 위임 · 감리 서버(T-P4-202)', () => {
       const chg = (who: string) => req('GET', `/dictionary/changes?q=${encodeURIComponent('범위이력단어')}`, { who });
       const sysField = (b: Record<string, unknown>) => (b.items as Array<{ itemId: string; fields: Array<{ label: string; before: string; after: string }> }>)
         .filter((i) => i.itemId === 'W-F1467').map((i) => i.fields.filter((fl) => fl.label === '대상 시스템').map((fl) => [fl.before, fl.after]));
+      // 대상 행이 응답에 있는지 먼저(TP4207b-03 — 행이 빠지면 실패) · 범위 밖은 가리고 범위 안(W-F1468 ERP)은 그대로
+      const sysOfRow = (b: Record<string, unknown>, id: string) => {
+        const rows = (b.items as Array<{ itemId: string; fields: Array<{ label: string; before: string; after: string }> }>).filter((i) => i.itemId === id);
+        expect(rows.length, `${id} 행`).toBe(1);
+        return rows[0]!.fields.filter((fl) => fl.label === '대상 시스템').map((fl) => [fl.before, fl.after]);
+      };
       const oc = await chg('tout');
       expect(oc.status, oc.raw).toBe(200);
       expect(oc.raw).not.toContain('RQMS');
+      expect(sysOfRow(oc.body, 'W-F1467')).toEqual([['ERP', '']]);
+      expect(sysOfRow(oc.body, 'W-F1468')).toEqual([]); // ERP → ERP — 바뀌지 않은 칸은 없다
       expect(sysField((await chg('tmod')).body)).toEqual([[['ERP', 'RQMS']]]);
-      const csv = await req('GET', `/dictionary/changes/export?q=${encodeURIComponent('범위이력단어')}`, { who: 'tout' });
-      expect(csv.status, csv.raw).toBe(200);
-      expect(csv.raw).toContain('W-F1467');
-      expect(csv.raw).not.toContain('RQMS');
+      const csvOf = async (who: string) => {
+        const r = await req('GET', `/dictionary/changes/export?q=${encodeURIComponent('범위이력단어')}`, { who });
+        expect(r.status, r.raw).toBe(200);
+        return r.raw.split(/\r?\n/).filter((l) => l.includes('W-F1467') && l.includes('대상 시스템'));
+      };
+      const csvOut = await csvOf('tout');
+      expect(csvOut.length, 'CSV W-F1467 대상 시스템 줄').toBe(1);
+      expect(csvOut[0]).toContain('ERP');
+      expect(csvOut[0]).not.toContain('RQMS');
+      const csvIn = await csvOf('tmod');
+      expect(csvIn.length).toBe(1);
+      expect(csvIn[0]).toContain('RQMS');
+      // 버전 엑셀(V2) — 내려받은 파일의 ‘대상 시스템’ 줄: 범위 밖은 값이 없어 줄이 빠지고(가림) 범위 안은 그대로
+      const xlsxSys = async (who: string, id: string) => {
+        const res = await api.app.inject({ method: 'GET', url: `/api/v1/dictionary/word/${id}/versions/2/xlsx`, cookies: { neodb_sid: ck[who]! } });
+        expect(res.statusCode, res.body).toBe(200);
+        const xml = zipText(res.rawPayload, 'xl/worksheets/sheet1.xml');
+        const rows = [...xml.matchAll(/<row [^>]*>(.*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<t[^>]*>(.*?)<\/t>|<v>(.*?)<\/v>/g)].map((c) => c[1] ?? c[2]!));
+        expect(rows.some((r) => r[0] === '항목 ID' && r[1] === id), `${id} 엑셀 머리`).toBe(true);
+        return { xml, sys: rows.filter((r) => r[0] === '대상 시스템').map((r) => r[1] ?? '') };
+      };
+      const xo = await xlsxSys('tout', 'W-F1467');
+      expect(xo.xml).not.toContain('RQMS');
+      expect(xo.sys).toEqual([]);
+      expect((await xlsxSys('tout', 'W-F1468')).sys).toEqual(['ERP']);
+      expect((await xlsxSys('tmod', 'W-F1467')).sys).toEqual(['RQMS']);
+    });
+
+    it('[TP4207b-02][F-1467][D-115] 외주 참조자는 완료된 사전 결재 상세(items[].before · after)에서도 범위 밖 시스템 코드를 보지 않는다 — 범위 안 사용자 · 범위 안 코드는 그대로', async () => {
+      type It = { itemId: string; before: { targetSystem?: unknown } | null; after: { targetSystem?: unknown } | null };
+      const docSys = async (who: string, id: string) => {
+        const r = await req('GET', `/approvals/${id}`, { who });
+        expect(r.status, r.raw).toBe(200);
+        const items = r.body.items as It[];
+        expect(items.length, `${id} 항목`).toBe(1);
+        return { raw: r.raw, sys: items.map((x) => [x.before?.targetSystem, x.after?.targetSystem]) };
+      };
+      const out = await docSys('tout', 'REQ-2026-1467');
+      expect(out.sys).toEqual([['ERP', null]]);
+      expect(out.raw).not.toContain('RQMS');
+      expect((await docSys('tout', 'REQ-2026-1468')).sys).toEqual([['ERP', 'ERP']]);
+      expect((await docSys('tmod', 'REQ-2026-1467')).sys).toEqual([['ERP', 'RQMS']]);
     });
 
     it('[S-17][R-14] 조회만 계정은 산출물 내려받기 403(out.export 없음) — 감사 로그도 403', async () => {
