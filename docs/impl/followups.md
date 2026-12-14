@@ -1547,3 +1547,5 @@
 | F-1546 | [TP5003-05] e2e/behaviors/excel-import-p3.spec.ts:747 — 첫 요청이 서버에서 실패하고 둘째만 성공해도 ‘묶음 1개’ 단언이 통과. 503으로 바꾸기 전 실제 202 · 묶음 ID 확인, 재시도 응답 · 목록에서 그 ID 단언 | 중간 | FE · QA | P5 G6 |
 | F-1547 | [D-160 ⑤] BH-dict-grid-058 · BH-term-wizard-057 · BH-standardize-058 — 제외 근거 분기(CodeValueTable.tsx:177 · TermWizardPage.tsx:729 등)에 태그 단 단위 시험이 없음. 있는 시험에 태그를 붙이거나 하나 더함 | 낮음 | FE | P5 G6 |
 | F-1548 | [TP5007-01] e2e/rbac/p4-bypass.spec.ts:788 — R-26이 취소 요청 전에 저장된 제출 사본을 읽어, 취소가 409를 돌려주면서 실제 작업본을 바꿔도 통과. 거부 뒤 실제 작업본에서 가져온 엔터티 · 속성의 이름 · 물리명 확인(F-1517 마무리) | 중간 | QA | P5 G6 |
+| F-1549 | [TP5201-11 나머지] docs/ux/mockups/assets/dbcat.js:697 — ENUM("a),", "b")처럼 MySQL 큰따옴표 문자열이 든 타입 인수는 아직 거부됨(작은따옴표 · '' 이스케이프는 통과). 큰따옴표 문자열도 건너뛰도록 보완. T-P5-104(DDL 가져오기 FE) · rules 파서도 같은 규칙 | 중간 | UX · 계약 | T-P5-101 전 |
+| F-1550 | [TP5003-06] apps/web/src/pages/excel-import/ExcelImportPage.tsx:685 — ?resume= 조회 중 시작한 올리기가 재시도를 기다릴 때, 조회가 끝나 5단계로 이동해도 파일 · 종류 · 방식이 같으면 추가 POST가 나갈 수 있음. 공통 setCur에서 실제 단계가 바뀔 때 uploadGen을 올림 | 중간 | FE | P5 G6 |
