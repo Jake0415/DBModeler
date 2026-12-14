@@ -5,6 +5,7 @@
  *   설정 · 관리 = 감사 로그 중 내가 한 것. 읽을 권한이 없는 목록(PERMS canNow — dict.view · audit.view)은 부르지 않는다.
  *   감사 로그를 볼 권한이 없는 사람의 설정 · 관리 기록은 서버에 ‘내 기록만’ 읽기가 없어 빠진다(BE 후속 — 보고).
  * - 수정 1(TP4204-02 · 03): 목록은 다음 쪽까지 이어 읽고(상한에 닿으면 #work-more 안내), 후보는 내가 등록한 사용처마다 한 행(workSource).
+ * - 수정 2(재리뷰 1 R01 · R02): 사용처가 1개인 남의 후보도 상세를 읽고, 후보 목록 · 상세 실패는 후보 자리(#work-cand-error)에만 알린다(다른 행 유지).
  * - 제목 · 파일명 · 이름 · 감사 대상은 글자로만(React 텍스트).
  */
 import { Link } from 'react-router';
@@ -16,6 +17,7 @@ import { failureSentence } from '../../session/failure';
 import { STEP_NAME, TYPE_NAME, fmtAt } from '../approvals/apprRules';
 import { useBoxList } from '../approvals/useAppr';
 import { KIND_LABEL, STATE_LABEL } from '../candidates/candRules';
+import type { CandPlace } from '@neodb/api-client';
 import { candRowsOf, collectPages, mapLimited, mayHaveMine, placeText, type CandRow } from './workSource';
 
 export interface WorkRow {
@@ -82,13 +84,22 @@ export function WorkTab() {
         if (!r.ok) throw new ListError(r.status, r.error);
         return r.data;
       }, MAX_PAGES);
-      // 사용처(등록자 · 엔터티 · 속성)는 상세에만 있다 — 내 사용처가 있을 수 있는 후보만 읽는다
+      // 사용처(등록자 · 엔터티 · 속성)는 상세에만 있다 — 내 사용처가 있을 수 있는 후보만 읽는다.
+      // 재리뷰 1 R02: 상세 하나가 실패해도 나머지 행은 살린다 — 실패 수만 세어 후보 자리에 안내(내가 만든 후보는 이름만으로 한 행)
+      let failed = 0;
       const rows = await mapLimited(all.items.filter((c) => mayHaveMine(c, me.id)), DETAIL_PARALLEL, async (c): Promise<CandRow[]> => {
-        const r = await api.call('candidatesGet', { path: { id: c.id }, signal });
-        if (!r.ok && r.status !== 404) throw new ListError(r.status, r.error);
-        return candRowsOf(c, r.ok ? r.data.places : null, me.id);
+        let places: CandPlace[] | null = null;
+        try {
+          const r = await api.call('candidatesGet', { path: { id: c.id }, signal });
+          if (r.ok) places = r.data.places;
+          else if (r.status !== 404) failed++;
+        } catch (e) {
+          if (signal.aborted) throw e;
+          failed++;
+        }
+        return candRowsOf(c, places, me.id);
       });
-      return { items: rows.flat(), more: all.more };
+      return { items: rows.flat(), more: all.more, failed };
     },
   });
   const audit = useQuery({
@@ -105,8 +116,10 @@ export function WorkTab() {
       }, MAX_PAGES);
     },
   });
-  const qs = [docs, ...(canDict ? [batches, cands] : []), ...(canAudit ? [audit] : [])];
+  // 후보는 따로 — 실패해도 다른 목록의 행은 보이고 후보 자리에만 안내(재리뷰 1 R02)
+  const qs = [docs, ...(canDict ? [batches] : []), ...(canAudit ? [audit] : [])];
   const failed = qs.find((q) => q.isError);
+  const candFailed = canDict && (cands.isError || (cands.data?.failed ?? 0) > 0);
   if (failed)
     return (
       <div className="banner danger" role="alert">
@@ -116,7 +129,7 @@ export function WorkTab() {
         </button>
       </div>
     );
-  const ready = qs.every((q) => q.data !== undefined);
+  const ready = qs.every((q) => q.data !== undefined) && (!canDict || cands.data !== undefined || cands.isError);
   const w: WorkRow[] = [];
   if (ready) {
     for (const d of docs.data!.items) w.push({ key: `d:${d.id}`, at: d.createdAt, g: TYPE_NAME[d.type], t: d.title, id: d.id, st: STEP_NAME[d.step] ?? d.step, href: `/approvals?box=mine&doc=${encodeURIComponent(d.id)}` });
@@ -144,6 +157,14 @@ export function WorkTab() {
       <div className="caption muted u-mb-8">
         내가 만든 결재 문서·엑셀 묶음·후보 등록·설정 변경을 시간순으로 모았습니다. 지금 내 차례인 결재는 <Link to="/approvals">결재함</Link>에 있습니다.
       </div>
+      {ready && candFailed && (
+        <div className="banner danger u-mb-8" id="work-cand-error" role="alert">
+          <div className="grow">{failureSentence('후보 등록 기록 일부를 불러오지 못했습니다', undefined)}</div>
+          <button type="button" className="btn sm" onClick={() => void cands.refetch()}>
+            다시 시도
+          </button>
+        </div>
+      )}
       {cut.length > 0 && (
         <div className="caption muted u-mb-8" id="work-more" role="note">
           목록이 길어 최근 항목까지만 모았습니다({cut.join(' · ')}). 그 전 작업은 각 화면에서 찾아보세요.

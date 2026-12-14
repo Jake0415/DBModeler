@@ -3,7 +3,7 @@
  * - 02: 목록 API는 쪽(nextCursor)으로 온다. 첫 쪽만 받고 내 것을 거르면 다음 쪽의 내 기록이 빠져 빈 목록처럼 보인다 —
  *   끝까지(상한까지) 이어 읽고, 상한에 닿으면 more로 알린다(화면이 안내). 서버에 ‘내 기록만’ 읽기가 생기면 그쪽으로(BE 후속).
  * - 03: 목업 mypage.html 161줄 — 후보의 사용처(loc) 중 내가 등록한 것마다 한 행(남이 만든 후보에 내가 더한 사용처도).
- *   목록 응답에는 사용처가 없어 상세(candidatesGet places)를 읽는다. 사용처가 하나뿐인 남의 후보는 그 사람이 등록한 것이라 읽지 않는다.
+ *   목록 응답에는 사용처가 없어 상세(candidatesGet places)를 읽는다. 사용처가 없는 남의 후보만 읽지 않는다(재리뷰 1 R01).
  */
 import type { CandPlace, Candidate } from '@neodb/api-client';
 
@@ -25,8 +25,11 @@ export async function collectPages<T>(fetch: (cursor?: string) => Promise<Page<T
   return { items, more: true };
 }
 
-/** 상세를 읽어 볼 후보 — 내가 만든 것 · 사용처가 둘 이상인 것(남이 만든 후보에 내가 더했을 수 있음) */
-export const mayHaveMine = (c: Pick<Candidate, 'createdBy' | 'placeCount'>, me: string): boolean => c.createdBy.id === me || c.placeCount > 1;
+/**
+ * 상세를 읽어 볼 후보 — 내가 만든 것 · 사용처가 하나라도 있는 것(남이 만든 후보에 내가 더했을 수 있음).
+ * 재리뷰 1 TP4204-R01: 남이 사용처 없이 만든 후보에 내가 첫 사용처를 더하면 사용처가 1개다(candidates.ts 등록 허용) — 1개도 읽는다.
+ */
+export const mayHaveMine = (c: Pick<Candidate, 'createdBy' | 'placeCount'>, me: string): boolean => c.createdBy.id === me || c.placeCount > 0;
 
 export interface CandRow {
   cand: Pick<Candidate, 'id' | 'kind' | 'name' | 'state' | 'createdAt' | 'createdBy'>;
