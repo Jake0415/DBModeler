@@ -196,4 +196,53 @@ describe('통합: 마이페이지 프로필 · 보안 서버(T-P4-203b)', () => 
       for (const url of ['/me/profile', '/me/sessions', '/me/logins']) expect((await api.call('GET', `/api/v1${url}`)).status, url).toBe(401);
     });
   });
+
+  describe('수정 1 — 리비전 · 세션 유효성(TP4203b-01 · 02)', () => {
+    it('[TP4203b-01] 관리자가 연락처 · 이름을 바꾸면 profile rev가 오른다 — 먼저 연 마이페이지(옛 rev)로 표시 이름만 저장해도 409 · 최신 연락처 유지', async () => {
+      await mkUser('trev', 'trev@example.go.kr');
+      await pg.db.insert(schema.userSystems).values({ userId: 'trev', systemCode: 'RQMS' });
+      await addUser(pg.db, { id: 'tradm', roles: ['admin'] });
+      await pg.db.insert(schema.userSystems).values({ userId: 'tradm', systemCode: '전체' });
+      const a = await loginAs('tradm');
+      expect(a.status, a.raw).toBe(200);
+      const old = await prof('trev'); // 마이페이지를 먼저 연 상태
+      const p = await api.call('PATCH', `/api/v1/users/trev`, { cookie: a.cookie!, body: { phone: '02-777-8888', mail: 'trev.new@example.go.kr' } });
+      expect(p.status, p.raw).toBe(200);
+      const now = await prof('trev');
+      expect(now.rev).toBe(old.rev + 1);
+      const s = await req('PUT', '/me/profile', { who: 'trev', ifMatch: old.rev, body: { dispName: '새 표시 이름', phone: old.phone, mail: old.mail } });
+      expect([s.status, s.body.code]).toEqual([409, 'CONFLICT_STALE_REVISION']);
+      expect(await prof('trev')).toMatchObject({ phone: '02-777-8888', mail: 'trev.new@example.go.kr', dispName: '시험 trev', rev: now.rev });
+      // 이름만 바꿔도(표시 이름 기본값이 계정 이름) rev가 오른다. 프로필 칸이 아닌 변경(부서)은 그대로
+      const n = await api.call('PATCH', `/api/v1/users/trev`, { cookie: a.cookie!, body: { name: '바뀐 이름' } });
+      expect(n.status, n.raw).toBe(200);
+      expect(await prof('trev')).toMatchObject({ dispName: '바뀐 이름', rev: now.rev + 1 });
+      const o = await api.call('PATCH', `/api/v1/users/trev`, { cookie: a.cookie!, body: { org: '다른팀' } });
+      expect(o.status, o.raw).toBe(200);
+      expect((await prof('trev')).rev).toBe(now.rev + 1);
+    });
+
+    it('[TP4203b-02] 로컬 비밀번호가 잠긴 계정의 유효한 세션(SSO 등)으로 프로필 저장 · 다른 기기 로그아웃 성공 — 중지 · 기한 지남은 401', async () => {
+      await mkUser('tlock', 'tlock@example.go.kr');
+      const mac = await loginAs('tlock', UA_MAC);
+      expect(mac.status, mac.raw).toBe(200);
+      // 로컬 비밀번호 잠김(로그인 실패 누적) — 이미 열린 세션은 공통 세션 기준(중지 · 기한)으로만 판정한다
+      await pg.owner.db.update(U).set({ status: 'locked', fails: 5, lockUntil: new Date(Date.now() + 3600_000) }).where(eq(U.id, 'tlock'));
+      const p = await prof('tlock');
+      const r = await req('PUT', '/me/profile', { who: 'tlock', ifMatch: p.rev, body: { dispName: '잠김 사용자', phone: p.phone, mail: p.mail } });
+      expect(r.status, r.raw).toBe(200);
+      const other = (await sessions('tlock')).find((s) => !s.current)!;
+      const e = await req('POST', `/me/sessions/end?sessionId=${encodeURIComponent(other.id)}`, { who: 'tlock' });
+      expect(e.status, e.raw).toBe(200);
+      // 중지 → 401
+      await pg.owner.db.update(U).set({ status: 'stopped' }).where(eq(U.id, 'tlock'));
+      const q = await req('PUT', '/me/profile', { who: 'tlock', ifMatch: p.rev + 1, body: { dispName: '중지', phone: p.phone, mail: p.mail } });
+      expect(q.status, q.raw).toBe(401);
+      // 기한 지남 → 401
+      await pg.owner.db.update(U).set({ status: 'active', until: '2000-01-01' }).where(eq(U.id, 'tlock'));
+      const x = await req('PUT', '/me/profile', { who: 'tlock', ifMatch: p.rev + 1, body: { dispName: '기한', phone: p.phone, mail: p.mail } });
+      expect(x.status, x.raw).toBe(401);
+      expect((await pg.owner.db.select({ d: U.dispName }).from(U).where(eq(U.id, 'tlock')))[0]!.d).toBe('잠김 사용자');
+    });
+  });
 });

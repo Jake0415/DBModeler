@@ -298,6 +298,8 @@ export class UsersService {
         company: next.company, org: next.org, name: next.name, phone: next.phone, mail: next.mail,
         kind: next.kind, until: next.until, viewScope: next.viewScope, viewWhy: next.viewWhy,
         ...(projChg ? { projectId: patch.projectId ?? null } : {}),
+        // 마이페이지가 지키는 칸(연락처 · 이름 = 표시 이름 기본값)이 바뀌면 프로필 rev를 올린다 — 먼저 연 마이페이지의 저장이 덮어쓰지 않게(If-Match, TP4203b-01)
+        ...(next.phone !== prev.phone || next.mail !== prev.mail || next.name !== prev.name ? { profileRev: sql`${U.profileRev} + 1` } : {}),
       }).where(eq(U.id, id));
       const rolesOut = prev.roles.filter((r) => !next.roles.includes(r)), rolesIn = next.roles.filter((r) => !prev.roles.includes(r));
       if (rolesOut.length) await tx.delete(UR).where(and(eq(UR.userId, id), inArray(UR.role, rolesOut)));

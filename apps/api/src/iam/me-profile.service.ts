@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
 import type { Actor } from '@neodb/domain';
-import { IDLE_MIN, SessionService } from '../auth/session.service.js';
+import { IDLE_MIN, SessionService, todayStr, userDenied } from '../auth/session.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { parseRev } from '../org/org-input.js';
@@ -37,10 +37,16 @@ export class MeProfileService {
     private readonly sess: SessionService,
   ) {}
 
-  /** 쓰기 직전 — 사용자 행을 잠그고 세션 rev가 지금 rev인지(회수된 세션이면 401 stale) */
+  /**
+   * 쓰기 직전 — 사용자 행을 잠그고 세션 rev가 지금 rev인지(회수된 세션이면 401 stale).
+   * 계정 상태는 세션 공통 기준(userDenied — 중지 = 회수 · 사용 기한 지남 = 만료)으로만 본다: 로컬 비밀번호 잠김(locked)은 로그인만 막고
+   * 이미 열린 세션(SSO 등)은 그대로 쓸 수 있다(docs/ux/14-user-account-auth.md 83줄, TP4203b-02).
+   */
   private async lockMe(tx: DbTx, actor: Actor, origin: OrgOrigin) {
     const [u] = await tx.select().from(U).where(eq(U.id, actor.id)).for('update');
-    if (!u || origin.rev === null || u.sessRev !== origin.rev || u.status !== 'active') throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+    if (!u || origin.rev === null || u.sessRev !== origin.rev) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+    const denied = userDenied(u, todayStr());
+    if (denied) throw fail(denied);
     return u;
   }
 

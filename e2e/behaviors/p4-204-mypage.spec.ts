@@ -11,7 +11,9 @@ import { apiLogin, pageAs } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
 import { collabEnvProblem, loginWith, startFixedCollab, testPassword } from '../scenarios/support';
-import { auditItems, mailToMailpit } from '../fixtures/p4-307-data';
+import { auditItems, mailToMailpit, seedMail } from '../fixtures/p4-307-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { findMail, waitForMail } from '../fixtures/mailpit';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -339,10 +341,15 @@ test('[BH-mypage-058] 저장 때 프로필 오류가 있으면 아무것도 저�
 });
 
 test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 연락처 수정’ · 결재 알림 메일이 새 주소로', async ({ browser, baseURL }) => {
-  const admin = await api(baseURL!, 'tadm'); // 감사 로그 보기(audit.view) · 메일 설정 · 테스트 발송
-  const before = await profOf(admin);
-  const newMail = `tadm.new${S.toLowerCase()}@test.localhost`;
-  const p = await as(browser, baseURL!, 'tadm');
+  test.setTimeout(300_000);
+  // 결재 알림을 받는 사람 = 사전 신청 DA 차례 결재자(tda2 — p4-307 DA_TURN). tda2가 마이페이지에서 연락처를 바꾼 뒤 tmod가 신청하면 새 주소로만 와야 한다
+  const who = 'tda2';
+  const admin = await api(baseURL!, 'tadm'); // 감사 로그 보기(audit.view) · 메일 설정
+  const me = await api(baseURL!, who);
+  const before = await profOf(me);
+  expect(before.mail, '시드 메일').toBe(seedMail(who));
+  const newMail = `${who}.new${S.toLowerCase()}@test.localhost`;
+  const p = await as(browser, baseURL!, who);
   const mail = p.getByLabel('이메일', { exact: true });
   await expect(mail).toHaveValue(before.mail);
   await p.getByLabel('전화번호', { exact: true }).fill('0212345678');
@@ -353,22 +360,36 @@ test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 
   await expect(mail).toHaveValue(newMail);
   await expect(p.getByLabel('전화번호', { exact: true })).toHaveValue('02-1234-5678');
   // 감사 — ‘내 연락처 수정’ · 대상(누가 · 무엇)
-  const a = (await auditItems(admin, '내 연락처 수정')).find((x) => x.act === '내 연락처 수정' && String(x.target).includes('(tadm)'));
+  const a = (await auditItems(admin, '내 연락처 수정')).find((x) => x.act === '내 연락처 수정' && String(x.target).includes(`(${who})`));
   expect(a, '감사 ‘내 연락처 수정’').toBeTruthy();
   // 감사 목록은 바뀐 칸 이름만 싣는다(값 이전/이후는 서버 통합 시험 p4-203b가 본다) — 비밀 값 없음
   expect(a!.result).toBe('ok');
   expect([...(a!.changed as string[])].sort()).toEqual(['mail', 'phone']);
-  // 화면 › 감사 로그에도 보인다
-  await p.goto('/audit');
-  await expect(p.getByText('내 연락처 수정').first()).toBeVisible();
-  // 알림 메일은 보낼 때 계정 메일로 — 메일을 켜고 테스트 발송하면 받는 사람 = 새 주소
-  await mailToMailpit(admin);
-  const t = await admin.post('/api/v1/org/mail/test', { headers: { 'idempotency-key': randomUUID() } });
-  expect(t.status(), await t.text()).toBe(202);
-  expect(((await t.json()) as { to: string }).to).toBe(newMail);
+  // 화면 › 감사 로그에도 보인다(감사 로그를 볼 수 있는 tadm 화면)
+  const ap = await as(browser, baseURL!, 'tadm', '/audit');
+  await expect(ap.getByText('내 연락처 수정').first()).toBeVisible();
+  // 실제 결재 알림 — worker(outbox → 메일) · Mailpit. 메일을 켜고 tmod가 사전 신청하면 DA 차례 결재자 tda2에게 ‘결재 요청’ 메일
+  const worker = await startImportWorker();
+  try {
+    await mailToMailpit(admin);
+    const since = new Date(Date.now() - 2_000);
+    const tm = await api(baseURL!, 'tmod');
+    const doc = await mkDoc(tm, '연락처 변경 뒤 결재 알림 시험');
+    expect(doc.step).toBe('da');
+    const subject = `${doc.id} 사전 신청 — DA 승인 차례`;
+    // 새 주소로 왔다(worker 시작 직후 깨우기를 놓치면 1분 cron 안전망 — 90초)
+    const got = await waitForMail({ to: newMail, subject, since }, { timeoutMs: 90_000 });
+    expect(got.subject).toBe(subject);
+    // 같은 사건의 다른 결재자(tda) 메일까지 도착한 뒤에도 옛 주소로는 한 통도 없다
+    await waitForMail({ to: seedMail('tda'), subject, since }, { timeoutMs: 30_000 });
+    await new Promise((r) => setTimeout(r, 3_000));
+    expect(await findMail({ to: before.mail, subject: doc.id, since }), '옛 주소로 간 결재 알림').toEqual([]);
+  } finally {
+    stopImportWorker(worker);
+  }
   // 되돌린다(뒤 시험이 시드 메일을 본다)
-  const now = await profOf(admin);
-  const back = await admin.put('/api/v1/me/profile', { headers: { 'if-match': String(now.rev) }, data: { dispName: before.dispName, phone: before.phone, mail: before.mail } });
+  const now = await profOf(me);
+  const back = await me.put('/api/v1/me/profile', { headers: { 'if-match': String(now.rev) }, data: { dispName: before.dispName, phone: before.phone, mail: before.mail } });
   expect(back.status(), await back.text()).toBe(200);
 });
 
