@@ -177,3 +177,5 @@ export * from './schema-org.js';
 export * from './schema-auth.js';
 // T-P4-201 — 결재 위임(iam.delegations)
 export * from './schema-deleg.js';
+// T-P5-202 — DB 카탈로그(dbcat) 원천 · 판 · 판 행 · 비교 · 준수 실행
+export * from './schema-dbcat.js';

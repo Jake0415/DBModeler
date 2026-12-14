@@ -104,6 +104,7 @@ neodb/
 | `outputs` | DDL · 산출물(엑셀 · 정의서) · 공식 ERD · 내려받기 감사 | DDL · 산출물 |
 | `audit` | 추가만 하는 감사 로그 · 영구 삭제 기록 · 내려받기 기록 | 감사 로그 |
 | `notify` | 앱 알림 · 메일(결재선 담당자만) · 알림 설정 | 상단 알림 |
+| `dbcat` | DB 카탈로그(T-P5-202 · F-041) — 수집 원천(시스템 × 환경 · DBMS · 스키마 · 비교 제외 규칙) · 추출 SQL · 파일 올리기 · 미리보기(엑셀은 worker가 읽음) · 판(불변) · 판 비교 · 모델-DB 비교 · ALTER 초안 · DB 기준 표준 준수 · 시스템 홈 · ddl 패널 · 산출물 숫자. `catalog`(시스템 · 업무 영역)와 다른 모듈. 계약 = `packages/api-client/contract/fragments/dbcat.openapi.json`, 판정 = `@neodb/domain` dbcat · dbcat-match | DB 카탈로그(db-catalog.html) · 시스템 홈 · DDL · 산출물 |
 
 **모듈 사이 규칙**
 - 모듈은 자기 테이블만 쓴다. 다른 모듈 데이터는 서비스 호출 또는 **도메인 이벤트**(같은 트랜잭션 안 outbox 테이블)로 받는다. 예: `approval`이 사전 신청을 최종 승인 → `dictionary.applyDocument()` 호출(같은 트랜잭션) → `audit` · `notify`는 outbox 이벤트로.
@@ -133,6 +134,7 @@ neodb/
 | `outputs` | `exports`(파일 · 버전 · 보안 컬럼 수 · 사유) | 내려받기 감사와 연결 |
 | `audit` | `events`(at, who, act, target, why, sys_code, kind 관리/업무) | 감리 열람 범위는 `kind` · `sys_code`로 |
 | `notify` | `notifications` · `notify_prefs` · `mail_outbox` | |
+| `dbcat` | `sources`(id SRC-<시스템>-<OP · QA · DV>, system_code — **catalog 외래 키 없음**, env · dbms · method — 만든 뒤 고정, schemas[], status, ex 비교 제외 규칙, rev) · `snapshots`(source_id, seq, fingerprint, files[name · size · sha256], counts, warns — **불변**) · `previews`(미리보기 — status reading/ready/failed, files[key], result, data, expires_at 1시간 — 판이 아니라 바뀌고 지워짐) · `snap_tables` · `snap_columns` · `snap_constraints`(판 행, 이름 원래 철자) · `match_runs`(kind match · conform, basis, ex, basis_detail, summary) · `match_items` · `conform_items` | 0041(T-P5-202). 판 · 판 행 · 실행은 앱 계정 SELECT · INSERT만 + 트리거 `dbcat.no_change`(소유 계정도 못 바꿈), 원천은 지우지 않음. **CAT-9**: 시스템을 영구 삭제해도 원천 · 판은 보관하고, 그 코드의 원천이 있으면 `catalog.reserved_system_codes` 행을 지우지 못한다(트리거 `dbcat.code_held` → 409 DBCAT_CODE_HELD). 모델 쪽 값은 업무 영역 서비스(확정본 · 작업본 — areaView 열람 판정)로, 사전은 `dictionary` 서비스로 읽고 판정은 `@neodb/domain` dbcatMatch · dbcatConform(순수 함수 — 화면 · 서버 같음). 엑셀 수집은 worker(exceljs)가 행 배열로 바꿔 dbcatParseRows. 접속 비밀(`secrets`) · 관리 항목(`annotations`)은 C4 · R6/R7에서 |
 | `jobs` | pg-boss 테이블 | |
 
 ## 5. 핵심 흐름의 서버 설계

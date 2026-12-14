@@ -21,6 +21,7 @@ export interface ErrorDef {
 }
 
 const ARCH = 'arch/01-backend-architecture-v1';
+const DBCAT_C1 = 'ux/review/customer-feedback-1201/03-c1-contract.md';
 
 export const ERROR_DEFS = [
   // 인증 — 401 (지금 apps/api는 소문자 코드 'unauthenticated' 하나 — BE가 이 목록으로 옮긴다)
@@ -79,6 +80,19 @@ export const ERROR_DEFS = [
   { code: 'RESTORE_PLAN_CHANGED', area: 'conflict', status: 409, key: 'error.restore.planChanged', basis: `${ARCH} §13.1 316줄(동료 편집 보호 — baseSeq 뒤 남이 바꾼 항목) · BH-model-521(그사이 저장본이 바뀌면 다시 비교해 보여 주고 멈춤) · 05-api-contract §1(경합 = 409)` },
   // 사전 엑셀 일괄 신청(T-P3-101) — 검증 토큰(파일 + 기준본 + 사전 세대 + 검수 기준 판 + 보정 판)이 신청 때 다름 → 다시 검증. detail = { what: 'policy' | 'dict' | 'fix', rows?: 달라진 행 순번 }
   { code: 'DICT_BATCH_CHANGED', area: 'conflict', status: 409, key: 'error.dictBatch.changed', basis: `ux/07 §4(검증 토큰 · 정책 버전) · E2(낡은 제출 차단 — 달라진 행만 다시 확인) · ${ARCH} §13.7 · mockups/excel-import.html 1012줄` },
+  // DB 카탈로그(T-P5-202 · 03-c1-contract · 05-c2-contract) — 파일 상한은 100MB(CAT-5 · R-08, 읽기 전에 크기로), 종류는 CSV · xlsx(CAT-1 · D-159 ⑥)
+  { code: 'DBCAT_FILE_TOO_LARGE', area: 'validation', status: 413, key: 'error.dbcat.fileTooLarge', basis: `${DBCAT_C1} §3(상한 100MB · 읽기 전에) · mockups/assets/dbcat.js 312줄` },
+  { code: 'DBCAT_FILE_TYPE', area: 'validation', status: 400, key: 'error.dbcat.fileType', basis: `${DBCAT_C1} §3 · §8 CAT-1(CSV + 엑셀, zip은 P6)` },
+  // 판 저장 — 미리보기에 막는 문제가 남음(형식은 맞지만 업무 규칙에 걸림 → 422). detail = { blocks: string[] }
+  { code: 'DBCAT_BLOCKED', area: 'validation', status: 422, key: 'error.dbcat.blocked', basis: `${DBCAT_C1} §4(막음) · mockups/assets/dbcat.js 384줄` },
+  // 판 저장 — 미리보기를 만든 원천 id · 스키마 지문이 지금 원천과 다름(R-04). detail = { fingerprint: 지금 지문 }
+  { code: 'DBCAT_PREVIEW_CHANGED', area: 'conflict', status: 409, key: 'error.dbcat.previewChanged', basis: `${DBCAT_C1} §5 dbcatSave(R-04) · mockups/assets/dbcat.js 386줄` },
+  // 판 저장 — 엑셀 미리보기를 worker가 아직 읽는 중(비동기)이거나 읽기에 실패함. detail = { status }
+  { code: 'DBCAT_PREVIEW_NOT_READY', area: 'conflict', status: 409, key: 'error.dbcat.previewNotReady', basis: 'T-P5-202 조정자 답(2026-12-15 — 엑셀은 worker가 읽고 미리보기는 비동기)' },
+  // 수집 · 원천 변경 — 시스템 사용 중지 · 삭제 · 대체 시스템(SYS_REDIRECT) · 원천 수집 중지(R-14). detail = { reason: DbcatWriteLockReason, why } — domain dbcatWriteGate
+  { code: 'DBCAT_WRITE_LOCKED', area: 'conflict', status: 409, key: 'error.dbcat.writeLocked', basis: `${DBCAT_C1} §1 (1회차) 시스템 상태 R-14 · mockups/assets/dbcat.js 55 · 387 · 388줄` },
+  // 영구 삭제한 시스템 코드 예약 풀기 — 그 코드의 원천 · 판이 보관 중(CAT-9). DB 트리거 dbcat.code_held가 막고 BE가 이 코드로 바꾼다
+  { code: 'DBCAT_CODE_HELD', area: 'conflict', status: 409, key: 'error.dbcat.codeHeld', basis: `${DBCAT_C1} §2 (1회차) CAT-9 · F-036` },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

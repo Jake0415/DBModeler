@@ -138,3 +138,5 @@ export * from './delegation.js';
 export * from './ops-goal.js';
 export * from './me.js';
 export * from './sha256.js';
+export * from './dbcat.js';
+export * from './dbcat-match.js';
