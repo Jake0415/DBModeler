@@ -27,6 +27,98 @@ const open = async (path = '/settings#sys', who = 'tadm') => {
   return { f, view };
 };
 
+describe('시스템 전환 · 되돌리기 중 공통 컬럼 저장', () => {
+  const hide = () => screen.getByLabelText<HTMLInputElement>('논리 모델에는 표시하지 않음');
+  const reg = () => screen.getByLabelText<HTMLInputElement>(/코드성 테이블/);
+  const openColumns = async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP, RQMS]);
+    const releases: Array<() => void> = [];
+    renderApp('/settings?sys=ERP#sys', async (url, init) => {
+      const reply = await f.responder(url, init);
+      if (init.method === 'PUT' && new URL(url, 'http://x').pathname === '/api/v1/system-columns') {
+        await new Promise<void>((resolve) => releases.push(resolve));
+      }
+      return reply;
+    });
+    await screen.findByLabelText('논리 모델에는 표시하지 않음');
+    const save = async () => {
+      const count = releases.length;
+      fireEvent.click($('#sb-save'));
+      await waitFor(() => expect(releases).toHaveLength(count + 1));
+    };
+    return { f, save, release: (index: number) => act(async () => releases[index]!()) };
+  };
+
+  const saveBoth = async () => {
+    const t = await openColumns();
+    fireEvent.click(hide());
+    await t.save();
+    fireEvent.change($('#sys-pick'), { target: { value: 'RQMS' } });
+    // B가 다시 읽은 공통 컬럼은 A의 저장이 반영된 rev 2다. 응답 전달만 보류했다.
+    await waitFor(() => expect($('#setbar').classList.contains('show')).toBe(false));
+    fireEvent.click(reg());
+    await t.save();
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns').map(r => r.headers.get('if-match'))).toEqual(['1', '2']);
+    return t;
+  };
+
+  it('[BH-settings-050][TP4105b-R301] A 응답 뒤에도 B의 저장 중 마지막 입력을 보존하고 새 버전으로 저장한다', async () => {
+    const t = await saveBoth();
+    await t.release(0);
+    fireEvent.click(reg()); // B의 마지막 입력을 B 저장 전 값으로 되돌림
+    expect(unloadBlocked()).toBe(true);
+    await t.release(1);
+    await waitFor(() => expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템'));
+    expect(reg().checked).toBe(true);
+    await t.save();
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns')[2]!.headers.get('if-match')).toBe('3');
+    await t.release(2);
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+  });
+
+  it('[BH-settings-050][TP4105b-R301] B 응답이 먼저 오면 늦은 A 응답 뒤에도 B의 저장값과 버전을 유지한다', async () => {
+    const t = await saveBoth();
+    await t.release(1);
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+    await t.release(0);
+    expect(reg().checked).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+    fireEvent.click(reg());
+    await t.save();
+    expect(sentOf(t.f, 'PUT', '/api/v1/system-columns')[2]!.headers.get('if-match')).toBe('3');
+    await t.release(2);
+  });
+
+  it.each([
+    [200, '', /저장했습니다 — 시스템/],
+    [409, 'CONFLICT_STALE_REVISION', /그사이 다른 사람이 먼저 바꿨습니다/],
+    [403, 'AUTH_FORBIDDEN', /Admin만 할 수 있습니다/],
+  ] as const)('[BH-settings-050][TP4105b-R302] 저장 중 되돌리면 %i 응답 전후 모두 초안이 없고 결과를 안내한다', async (status, code, message) => {
+    const t = await openColumns();
+    if (status !== 200) t.f.queue.updateColumns = [{ status, body: { code, message: 'x' } }];
+    fireEvent.click(hide());
+    await t.save();
+    fireEvent.click($('#sb-revert'));
+    expect(hide().checked).toBe(true);
+    expect(unloadBlocked()).toBe(false);
+    await t.release(0);
+    await screen.findByText(message, { selector: '.toast *' });
+    await waitFor(() => expect(hide().checked).toBe(status !== 200));
+    expect($('#setbar').classList.contains('show')).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+  });
+
+  it('[BH-settings-050][TP4105b-R302] 저장 없이 되돌리면 마지막 저장값을 표시하고 이탈 확인을 해제한다', async () => {
+    const { f } = await openColumns();
+    fireEvent.click(hide());
+    fireEvent.click($('#sb-revert'));
+    expect(hide().checked).toBe(true);
+    expect($('#setbar').classList.contains('show')).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+    expect(sentOf(f, 'PUT', '/api/v1/system-columns')).toHaveLength(0);
+  });
+});
+
 describe('탭 · 권한', () => {
   it('[MS-settings-2][SC-41] Admin — 시스템 탭(목업 순서: 기관 · 시스템 · 사용자 · 역할 — 기관 탭은 T-P2-205), #sys로 열림', async () => {
     await open();
