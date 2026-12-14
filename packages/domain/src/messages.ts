@@ -135,6 +135,14 @@ export const MESSAGES = {
   'error.import.planChanged': { kind: 'failure', text: '가져오지 않았습니다. 그사이 대상 영역이 바뀌어 가져오기 계획이 달라졌습니다. 바뀐 목록을 확인한 뒤 다시 가져오세요' },
   'error.import.blocked': { kind: 'failure', text: '가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요' },
   // 산출물 — 출력 전 점검 차단(T-P2-701, 목업 ddl.html ‘차단 항목을 고쳐야 내려받을 수 있습니다’)
+  // DB 카탈로그(T-P5-202) — 문구는 목업 assets/dbcat.js 글을 §11.2 형식으로
+  'error.dbcat.fileTooLarge': { kind: 'failure', text: '읽지 않았습니다. 파일 합계가 상한(100MB)을 넘습니다. 스키마를 나눠 추출하거나 파일을 줄인 뒤 다시 올리세요' },
+  'error.dbcat.fileType': { kind: 'failure', text: '읽지 않았습니다. ‘{file}’은(는) CSV · 엑셀(.xlsx) 파일이 아닙니다. 추출 SQL 결과를 CSV나 엑셀로 저장해 올리세요' },
+  'error.dbcat.blocked': { kind: 'failure', text: '판을 저장하지 않았습니다. 막는 문제 {count}건이 남아 있습니다. 막는 문제를 먼저 해결하세요' },
+  'error.dbcat.previewChanged': { kind: 'failure', text: '판을 저장하지 않았습니다. 미리보기를 만든 뒤 원천이나 대상 스키마가 바뀌었습니다. 파일을 다시 올려 미리보기를 새로 만드세요' },
+  'error.dbcat.previewNotReady': { kind: 'failure', text: '판을 저장하지 않았습니다. 파일을 아직 읽고 있거나 읽지 못했습니다. 미리보기가 끝난 뒤 다시 저장하세요' },
+  'error.dbcat.writeLocked': { kind: 'failure', text: '{action}하지 않았습니다. 지금 이 시스템 · 원천은 수집 · 원천 변경을 할 수 없습니다. 안내된 이유를 확인하세요' },
+  'error.dbcat.codeHeld': { kind: 'failure', text: '예약을 풀지 않았습니다. 이 코드의 DB 카탈로그 원천 · 판이 보관되어 있어 옛 판이 같은 코드의 새 시스템에 붙을 수 있습니다. 새 시스템은 다른 코드로 등록하세요' },
   'error.output.gateBlocked': { kind: 'failure', text: '내려받지 않았습니다. 출력 전 점검에 차단 항목 {count}건이 있습니다. 차단 항목을 고친 뒤 다시 내려받으세요' },
   // 모델 확정 신청(T-P2-601)
   'error.model.frozen': { kind: 'failure', text: '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요' },
