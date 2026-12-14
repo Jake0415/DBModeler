@@ -1555,3 +1555,7 @@
 | F-1554 | [TP5202-05] packages/api-client/contract/fragments/dbcat.openapi.json:2511 — 미리보기 조회 · 폐기 설명은 잠금 시 409를 약속하지만 x-errors에 DBCAT_WRITE_LOCKED가 없고 폐기에는 권한 회수 403도 빠짐. operation별 동작을 확정해 설명 · 오류 목록 · 응답을 맞추고 단언 | 중간 | 계약 · BE | T-P5-203 |
 | F-1555 | [TP5202-06] packages/domain/src/dbcat.ts:229 — COLUMN_ID=1.5가 미리보기 검증을 통과해 저장 때 정수 칼럼에서 거부될 수 있음. 숫자 필드의 유한성 · 정수 범위를 미리보기에서 검사, 행 번호와 함께 표시 | 중간 | 계약 · BE | T-P5-203 |
 | F-1556 | [TP5202-07] dbcat.openapi.json:1915 — 파일 합계가 정확히 100MB여도 멀티파트 헤더 때문에 Content-Length가 100MB를 넘어 413(03-c1 §3, R-08). 요청 전체 크기 상한과 파일 합계 상한을 구분하고 정확히 100MB 경우 시험 | 중간 | BE | T-P5-203 |
+| F-1557 | [TP5008-01] scripts/playwright-reporters.mjs:160 — `/\srv\share\idp` 같은 혼합 구분자 UNC 경로가 경고 없이 API로 넘어가 거부됨. 구분자 통일 뒤 UNC 판별 + 시험 | 중간 | QA | P5 G6 |
+| F-1558 | [TP5008-02] e2e/behaviors/system-p3cov-b.spec.ts:82 — 두 번째 BH-login-038이 트리 강조 뒤 저장 완료를 기다리지 않음(F-1516과 같은 문제) | 중간 | QA | P5 G6 |
+| F-1559 | [TP5008-03] scripts/test/states-gen.test.ts:358 — CRLF에서 중복 검사 정규식이 상태 표를 못 읽어 중복 키도 통과. 개행 정규화 + CRLF 사례 | 낮음 | QA | P6 |
+| F-1560 | [T-P5-008 보고] e2e/behaviors/model-g6b04 BH-model-251(632줄 근처) — 전체 실행에서 a-amt ‘· 후보’ 없음으로 간헐 실패(008 판 4번 중 3번, main 판 2번 통과). 리뷰어는 008 변경의 영향 경로 없음으로 판단 — 데이터 · 시간 의존 불안정 의심 | 중간 | QA | P5 G6 |
