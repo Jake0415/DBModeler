@@ -33,9 +33,10 @@ export const APPR_SYS_ACTS = ['attach_final', 'biz_unassigned', 'final_unassigne
 export type ApprSysAct = (typeof APPR_SYS_ACTS)[number];
 /**
  * 결재에 영향이 없는 이력 act(T-P2-G6F15 · D-072) — 전이표에 없고 단계 · 상태 · rev를 바꾸지 않는다.
+ *   handover 사업 종료 인계(T-P4-201 · F-1372 · D-135 ③ · 0038) — 사업 종료가 진행 중 신청을 인수자에게 넘길 때 남긴다. step = 그때 문서 단계 · who = 종료를 실행한 사람 · why = ‘인계 — 원래 신청자 … → 인수자 …’. forId는 쓰지 않는다(대리 뜻)
  *   comment  의견 남기기(POST /approvals/{id}/comments — 진행 중 사전 문서, 문서를 볼 수 있는 사람. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글, 목업 approvals.html 699 · 731 ~ 732 · 768 ~ 776줄)
  */
-export const APPR_NOTE_ACTS = ['comment'] as const;
+export const APPR_NOTE_ACTS = ['comment', 'handover'] as const;
 export type ApprNoteAct = (typeof APPR_NOTE_ACTS)[number];
 /**
  * 처리 [실행 취소] 이력 act(T-P3-004 · BH-approvals-132 · F-690) — POST /approvals/{id}/undo가 남긴다. 전이표(APPR_TRANSITIONS)에 없고
@@ -106,6 +107,8 @@ export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
       return '최종 승인 담당자 없음 — 담당 지정 필요';
     case 'comment':
       return '의견';
+    case 'handover':
+      return '인계';
     case 'undo':
       return '실행 취소'; // ‘취소’가 들어 있어 rules NOT_STEP_APPROVAL이 단계 승인에서 거른다
   }

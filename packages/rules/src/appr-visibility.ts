@@ -1,5 +1,5 @@
 import { ALL_SYSTEMS, DEFAULT_APPROVAL_POLICY, type Actor, type ApprovalDoc, type ApprovalPolicy, type DocType, type LineStep, type OrgPolicy, type Step } from '@neodb/domain';
-import { bizIds, daIds, delegatorsOf, expired, viewScopeOf, type RulesCtx } from './access.js';
+import { bizIds, daIds, expired, fitDelegatorsOf, viewScopeOf, type RulesCtx } from './access.js';
 import { permOf, type PermId } from './perms.js';
 
 /**
@@ -93,7 +93,8 @@ export function docVisibility(ctx: RulesCtx, u: Actor | undefined): DocVisibilit
 
   // 대리(위임) — 지금 단계만, 원 담당자가 직접 처리할 수 있는 문서(자기 승인 정책 · 독립성 포함). 대리인도 같은 결재 역할 · 임시 비밀번호 아님
   if (!u.pwTemp) {
-    for (const x of delegatorsOf(ctx, u)) {
+    // 대리 자격(delegAgentFits — 내부 · 조회 범위가 원 담당자 담당을 덮음)을 상세 · 대리 실행과 같이 본다(TP4201-R01)
+    for (const x of fitDelegatorsOf(ctx, u)) {
       if (u.roles.includes('da')) {
         for (const c of sysPermScope(x, 'appr.da') ?? []) {
           any.push(both(c, { steps: ['da'], reqNot: [u.id, ...(ctx.org.selfAppr === false ? [x.id] : [])] }));

@@ -2,11 +2,13 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_SLA_DAYS, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, PROXY_DENY_TEXT, ROLE_NAME, OPS_GOAL_AUDIT_ACT, opsGoalAuditWhy, APPR_UNDO_ACTS, APPR_UNDO_HIST_ACT, type ApprovalModelFields, APPR_DONE_STEPS, APPR_REVIEW_STEPS, COMMON_DOC_KEY, ERRORS, MODEL_CHECK_GROUPS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprApproveBlock,
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type DictKind, type ErrorCode, type ModelCheckGroup, type ModelCheckItem, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
-  apprLiveHist, apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeyText, stepEnteredAt,
+  apprLiveHist, apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, proxyDeny, recheckTargets, reservationKeyText,
+  // 결재 집계용 단계 진입 시각(TP4107-01) — 이 파일의 stepEnteredAt(TP4202-R02 — 실행 취소 복귀를 재진입으로)과 이름이 겹쳐 별칭
+  stepEnteredAt as rulesStepEnteredAt,
   policyLoosenWhat, policyUpdateLoosening, selfApprovalHasFinal, type ApprFlowDoc, type ApprStats, type ApprTransitionResult, type PermId, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -21,7 +23,7 @@ import {
 } from './approvals-input.js';
 import { dbNow, isDeadlock, isOpIdUsedConflict, laterDecisionOf, opIdUsedError, undoError, undoRevOf, undoTargetOf } from './undo.js';
 import {
-  DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
+  DOC_COLS, LIST_ORDER, afterCursor, docCounts, handledAnyOf, histAt, loadDoc, loadDocSnapshot, loadHist, loadItems, loadPolicy, loadRulesCtx, modelFieldsOf, nextApprDocId, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
 import { classBefore, classNameLocks, isDictItem, itemReservation, lockClassGroups, lockClassRows, orderItems, type BasketItem } from './class-items.js';
 import { APPR_ITEM_CHECK, isOpenClash, itemCheckFail, warnsOf, type ItemCheckPort } from './item-check.port.js';
@@ -38,6 +40,7 @@ import { assertCandLinksAllowed, checkCandLinks, convertCands, lockLinkedCands }
 import { loadBatchRefs, type ApprovalBatchRefDto } from '../dict-batch/dict-batch.refs.js';
 import { isApplying, loadCommonRefs, type ApprovalCommonDto } from '../common-editions/common-editions.refs.js';
 import { createAdminRequest, pendingOf, type PendingAdminRequestDto } from '../org/org-store.js';
+import { IAM_USERS_LOCK_KEY } from '../iam/users.service.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -59,7 +62,7 @@ export interface ApprovalSummaryDto {
   /** 공통표준 신청 문서의 묶음 · 반영 상태(T-P3-602a · 계약 ApprovalCommon) — 그 밖은 칸 없음 */
   common?: ApprovalCommonDto | null;
 }
-export interface ApprovalHistoryDto { at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; self: boolean; why: string; items: string[] }
+export interface ApprovalHistoryDto { at: string; step: Step; act: string; label: string; who: string; whoName?: string; forId: string | null; forName?: string | null; self: boolean; why: string; items: string[] }
 /** 조회 재검사(ApprovalDetail.recheck) — 사전 문서 = items, 모델 문서 = model(둘을 함께 싣지 않는다) */
 export type ApprovalRecheckDto =
   | { rulesVer: number; items: Array<{ key: string; problems: CheckProblem[] }> }
@@ -88,7 +91,7 @@ export interface ApprovalDetailDto extends ApprovalSummaryDto, Partial<ApprovalM
   /** 지금 단계를 처리할 수 있는 사람 수 — 끝난 문서는 null(사전 · 모델 모두) */
   stepApprovers: number | null;
 }
-export interface ApprovalPolicyDto { ver: number; finalDict: boolean; selfAppr: boolean; updatedAt: string | null; updatedBy: string | null }
+export interface ApprovalPolicyDto { ver: number; finalDict: boolean; selfAppr: boolean; updatedAt: string | null; updatedBy: string | null; goalPct: number; slaDays: number }
 
 const ACT_NAME: Record<ActKind, string> = { approve: '승인', reject: '반려', reject_items: '항목 반려', withdraw: '회수' };
 /** 행위 → 가드가 본 권한 id(05 §1-1 OR) — 실행 직전 재검사도 같은 묶음 */
@@ -194,7 +197,7 @@ export function warnAtSubmitOf(items: ReadonlyArray<{ key: string; name: string;
 const iso = (d: Date | string | null): string | null => (d === null ? null : d instanceof Date ? d.toISOString() : new Date(d).toISOString());
 /** 지금 단계 진입 시각(TP4107-01) — 결재 집계(appr-stats.sql loadStatDocs)와 같은 입력: 실행 취소한 결정을 뺀 이력 + rules stepEnteredAt */
 const stepAtOf = (d: DocRow, hist: readonly HistRow[]): string =>
-  stepEnteredAt({ line: d.line, step: d.step, createdAt: iso(d.createdAt)!, hist: apprLiveHist(hist.map((h) => ({ ...h, whoId: h.who }))).map((h) => ({ step: h.step, act: h.act, at: iso(h.at)! })) });
+  rulesStepEnteredAt({ line: d.line, step: d.step, createdAt: iso(d.createdAt)!, hist: apprLiveHist(hist.map((h) => ({ ...h, whoId: h.who }))).map((h) => ({ step: h.step, act: h.act, at: iso(h.at)! })) });
 const notFound = () => fail('NOT_FOUND');
 const forbidden = (msg: string, detail?: unknown) => new AppError(ERRORS.FORBIDDEN.status, 'FORBIDDEN', msg, undefined, detail);
 
@@ -310,6 +313,30 @@ export class ApprovalsService {
     }
   }
 
+  /**
+   * 대리 처리 거절(BH-approvals-111 · TP4202-03) — 나에게 위임한 적 있는 원 담당자(끝난 위임 포함 · 최근 순) 가운데 이 문서를 볼 수 있는 사람이 있으면
+   * 그 위임으로 이 단계를 대리할 수 없는 이유(rules proxyDeny)를 403으로. 해당 없으면 null(부르는 쪽이 원래 404 · 403).
+   * 위임을 받은 적 없는 사람에게는 늘 null — 일반 문서의 존재 숨김은 그대로다. 판정 입력(ctx)은 사용자 잠금 뒤에 읽은 것.
+   * 실제 대리 맥락만(TP4202-R02): 위임의 유효 구간[max(등록 시각, 시작일 0시 KST), min(끝낸 시각, 끝 날 다음 0시 KST)]이 문서가 지금 단계에 들어온 뒤(entered ~ 지금)와 겹칠 때만 —
+   * 위임이 끝난 뒤 그 단계에 들어온 문서는 대리인이 한 번도 대리할 수 없었으므로 대리 거절이 아니라 없는 문서와 같은 404(존재 숨김)다.
+   */
+  private async proxyDenyError(tx: DbTx, ctx: RulesCtx, me: Actor, flow: ApprFlowDoc, step: Step, entered: SQL): Promise<AppError | null> {
+    const start = sql`greatest(created_at, date_from::timestamp at time zone 'Asia/Seoul')`;
+    const end = sql`least(coalesce(ended_at, 'infinity'::timestamptz), (date_until + 1)::timestamp at time zone 'Asia/Seoul')`;
+    const rows = (await tx.execute(sql`select user_id from iam.delegations
+      where to_id = ${me.id} and ${start} < ${end} and ${start} <= now() and ${end} > ${entered}
+      group by user_id order by max(created_at) desc`)).rows as Array<{ user_id: string }>;
+    for (const { user_id: origId } of rows) {
+      const orig = ctx.users.find((u) => u.id === origId);
+      if (!orig || !canUserSeeDoc(ctx, orig, flow)) continue;
+      const why = proxyDeny(ctx, me, origId, flow, step);
+      if (!why) continue;
+      const roles = me.roles.map((x) => ROLE_NAME[x]).join(' · ') || '역할 없음';
+      return forbidden(`지금 역할(${roles})로는 ${flow.id}의 ${STEP_NAME[step] ?? step} 단계를 처리할 수 없습니다 — ${PROXY_DENY_TEXT[why]}`, { reason: why, step });
+    }
+    return null;
+  }
+
   private flowDoc(d: DocRow, hist: readonly HistRow[], items: readonly ItemRow[]): ApprFlowDoc {
     return { ...toApprovalDoc(d, hist), rev: d.rev, items: items.map((x) => ({ key: x.key, status: x.status })) };
   }
@@ -378,9 +405,11 @@ export class ApprovalsService {
 
   private histDto(h: HistRow, names: Map<string, string>): ApprovalHistoryDto {
     const whoName = names.get(h.who);
+    // 대리 처리면 원 담당자 이름(T-P4-202 · BH-approvals-089 · 124 — 화면 = label + domain apprProxySuffix(forName))
+    const forName = h.forId ? (names.get(h.forId) ?? h.forId) : null;
     return {
       at: iso(h.at)!, step: h.step, act: h.act, label: h.act === 'submit' ? '신청' : apprActLabel(h.step, h.act), who: h.who, ...(whoName ? { whoName } : {}),
-      forId: h.forId, self: h.self, why: h.why, items: [...h.items],
+      forId: h.forId, ...(h.forId ? { forName } : {}), self: h.self, why: h.why, items: [...h.items],
     };
   }
 
@@ -604,7 +633,7 @@ export class ApprovalsService {
         });
         for (let c = 0; c < itemRows.length; c += 1000) await tx.insert(I).values(itemRows.slice(c, c + 1000));
         await this.writeReservations(tx, id, keys);
-        await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: input.why });
+        await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: input.why, at: histAt() });
         await this.audit(tx, me, origin, {
           act: '신청', target: `${input.title}(${id})`, why: input.why,
           after: { type: 'dict', basket: input.basket, items: ordered.length, line: line.join(' → '), policyVer: policy.ver },
@@ -685,7 +714,9 @@ export class ApprovalsService {
     const me = users.get(actor.id);
     if (!me || !STATS_PERMS.some((p) => canUser(baseCtx(), me, p))) throw fail('FORBIDDEN_STALE_PERMISSION');
     const names = new Map([...users.values()].map((u) => [u.id, u.name]));
-    return apprStats(await loadStatDocs(this.db, ctx, me, names), { ...q, now: new Date(), slaDays: APPR_SLA_DAYS });
+    // 결재 기한 = 지금 최신 정책 판의 운영 목표 하나를 진행 중 문서 모두에(D-144 ⑥ · 목업 app.js 2708줄)
+    const { slaDays } = await loadPolicy(this.db);
+    return apprStats(await loadStatDocs(this.db, ctx, me, names), { ...q, now: new Date(), slaDays });
   }
 
   /* ---------- 목록 · 상세(R-07) ---------- */
@@ -769,7 +800,7 @@ export class ApprovalsService {
       const me = fresh;
       if (d.type !== 'dict' || DONE.has(d.step)) throw fail('CONFLICT_STATE', { action: '의견 남기기' }, { detail: { reason: d.type !== 'dict' ? 'NOT_ALLOWED' : 'FINISHED', step: d.step } });
       const text = parseCommentBody(raw);
-      const [row] = await tx.insert(H).values({ docId: d.id, step: d.step, act: 'comment', who: me.id, why: text }).returning({ id: H.id, at: H.at });
+      const [row] = await tx.insert(H).values({ docId: d.id, step: d.step, act: 'comment', who: me.id, why: text, at: histAt() }).returning({ id: H.id, at: H.at });
       await this.audit(tx, me, origin, { act: apprActLabel(d.step, 'comment'), target: `${d.title}(${d.id})`, why: text, after: { step: d.step, rev: Number(d.rev) } }, '의견 기록');
       if (me.id !== d.req) {
         await putOutbox(tx, {
@@ -856,8 +887,8 @@ export class ApprovalsService {
         if (r.effects.includes('model.version_review') && !(await this.model.backToReview(tx, this.modelDoc(d)))) throw undoError('UNDO_CHANGED');
         // 사전 문서가 다시 진행 중 — 그 이름을 참조하는 영역 판정 투영을 stale로(반려 때와 같은 함수, F-704)
         if (d.type === 'dict' && (r.undone === 'reject' || back.length)) await markDictDocHeadsStale(tx, items);
-        // ③ 이력 · 감사 · 알림
-        await tx.insert(H).values({ docId: d.id, step: r.hist.step, act: r.hist.code, who: me.id, why: r.hist.why, items: r.hist.items ?? [] });
+        // ③ 이력 · 감사 · 알림 — 이력 시각 = 문서 잠금을 얻은 뒤 지금(histAt, TP4202-R02): 단계 재진입 시각이라 잠금 대기 중 확정된 위임 종료보다 뒤여야 한다
+        await tx.insert(H).values({ docId: d.id, step: r.hist.step, act: r.hist.code, who: me.id, why: r.hist.why, items: r.hist.items ?? [], at: histAt() });
         await this.audit(tx, me, origin, {
           act: UNDO_AUDIT_ACT, target: `${d.title}(${d.id})`, why: r.hist.why,
           before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
@@ -942,6 +973,11 @@ export class ApprovalsService {
     const body = parseActBody(act, raw);
     if (!id) throw notFound();
     const out = await this.db.transaction(async (tx): Promise<{ ok: ApprovalDetailDto } | { recheck: ApplyProblem[]; rulesVerAtSubmit?: number; rulesVer?: number }> => {
+      // ⓪ 사용자 잠금(공유) — 29-rbac-r2:88 ‘위임 종료 · 원 담당자 자격 변경과 결재가 같은 잠금 규칙’(TP4202-02).
+      //    위임 등록 · 끝내기(me.service) · 역할 · 담당 · 중지(users.service) · 역할 변경 반영(admin-requests) · 사업 종료(org)는 모두 같은 키를 배타로 먼저 잡는다.
+      //    결재는 공유로 맨 앞에서(문서 · 버전 잠금보다 먼저 — 사업 종료가 배타 잠금 뒤 문서를 잡으므로 순서가 같아야 교착이 없다) 잡고,
+      //    판정 입력(위임 · 원 담당자 자격)은 ② 잠금 뒤에 읽는다 → 먼저 커밋된 위임 끝 · 자격 변경이 보이고, 결재가 커밋되기 전에는 그것들이 기다린다
+      await tx.execute(sql`select pg_advisory_xact_lock_shared(${IAM_USERS_LOCK_KEY}::bigint)`);
       // ① 업무 잠금 — §13.4 한 순서(클래스 주석): 모델 문서는 버전 행 → 문서 행(TP3005-R1-01 — 실행 취소 · 모델 확정 신청과 같은 쪽).
       //    문서 행을 먼저 잡고 모델 효과 포트에서 버전을 기다리면, 버전을 쥔 채 문서를 기다리는 실행 취소와 교착한다
       const pre = await loadDoc(tx, id);
@@ -953,8 +989,10 @@ export class ApprovalsService {
       const { ctx, me: fresh, names, denied } = await this.freshActor(tx, actor, origin, ACT_PERMS[act]);
       const [hist, items] = await Promise.all([loadHist(tx, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(tx, d.id)]);
       const flow = this.flowDoc(d, hist, items);
-      // ③ 볼 수 없으면(지금 DB의 실행자 기준) 재검사 결과와 관계없이 없는 문서와 같은 404 — 403 · 401은 볼 수 있는 문서에서만(§13.2 · R-07, TP2202-02)
-      if (!fresh || !canUserSeeDoc(ctx, fresh, flow)) throw notFound();
+      // ③ 볼 수 없으면(지금 DB의 실행자 기준) 재검사 결과와 관계없이 없는 문서와 같은 404 — 403 · 401은 볼 수 있는 문서에서만(§13.2 · R-07, TP2202-02).
+      //    예외: 나에게 위임했던 원 담당자가 볼 수 있는 문서면 대리 처리 요청이다 — 위임이 끝나 열람 자격도 사라졌어도 존재 숨김이 아니라 403 + 대리 거절 사유(BH-approvals-111 · TP4202-03)
+      if (!fresh) throw notFound();
+      if (!canUserSeeDoc(ctx, fresh, flow)) throw (!denied && (await this.proxyDenyError(tx, ctx, fresh, flow, d.step as Step, stepEnteredSql(d, hist)))) || notFound();
       if (denied) throw denied;
       const me = fresh;
       this.assertNotApplying((await loadCommonRefs(tx, [d])).get(d.id), ACT_NAME[act]);
@@ -963,6 +1001,11 @@ export class ApprovalsService {
       if (!r.ok) {
         // 자기 승인 사유 = 상세 approveBlock과 같은 함수 · 같은 입력(지금 정책 · 지금 사용자 · 이 문서). 승인은 방금 거부됐으므로 canApprove = false(TPG6F16-03)
         const block = act === 'approve' ? this.approveBlockOf(ctx, me, flow, false) : undefined;
+        // 차례가 아님(NOT_ACTOR)이고 자기 승인 사유가 아니면 — 대리 처리였는지 보고 대리 거절 사유로(위임 끝 · 원 담당자 자격 변경 · 재위임, BH-approvals-111)
+        if (r.reason === 'NOT_ACTOR' && !block) {
+          const px = await this.proxyDenyError(tx, ctx, me, flow, d.step as Step, stepEnteredSql(d, hist));
+          if (px) throw px;
+        }
         throw denyError(r.reason, { act, ...(block ? { block } : {}), step: d.step, rev: Number(d.rev) });
       }
       // ④-1 처리 id 한 번(TP3004-R2-01) — 이 문서에서 이미 결정(승인 · 반려) 행이 쓴 opId면 409 OP_ID_USED(쓰기 없음). DB 0026 doc_history_op_uq가 한 번 더 막는다(아래 catch)
@@ -974,7 +1017,7 @@ export class ApprovalsService {
         const detail = `${head}${problems.map((p) => `${p.key}: ${p.message}`).join(' · ') || '재검사 실패'}`.slice(0, 1000);
         // 모델 문서 이력은 화면 알림과 같은 요약(F-841 — 목업 approvals.html 895줄). 무엇이 막았는지는 감사에 그대로 남긴다
         const why = d.type === 'model' && problems.length ? `${head}${modelRecheckWhy(problems)}` : detail;
-        await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
+        await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why, at: histAt() });
         await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why: detail, forId: r.forId }, '재검사 기록');
         return { recheck: problems, ...(vers ? { rulesVerAtSubmit: vers.submit, rulesVer: vers.now } : {}) };
       };
@@ -1064,7 +1107,7 @@ export class ApprovalsService {
       .where(and(eq(B.id, d.commonBatchId!), inArray(B.applyState, ['none', 'failed']))).returning({ run: B.applyRun });
     if (!upd.length || !b) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(d.rev) } });
     const why = r.hist.why ?? '';
-    await tx.insert(H).values({ docId: d.id, step: r.from, act: 'approve', who: me.id, forId: r.forId, self: r.self, why, items: [], opId: opId ?? null });
+    await tx.insert(H).values({ docId: d.id, step: r.from, act: 'approve', who: me.id, forId: r.forId, self: r.self, why, items: [], opId: opId ?? null, at: histAt() });
     await this.audit(tx, me, origin, {
       act: r.self ? SELF_APPROVE_AUDIT : r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,
       before: { step: d.step, rev: Number(d.rev) }, after: { step: d.step, rev: Number(upd[0]!.rev), apply: 'queued', run: b.run, ...(r.self ? { self: true } : {}) },
@@ -1105,10 +1148,10 @@ export class ApprovalsService {
     }
     await tx.insert(H).values({ docId: d.id, step: r.from, act: r.act, who: me.id, forId: r.forId, self: r.self, why, items: r.rejectedItems ?? [],
       // 처리 id(TP3004-R1-02) — 반려 표시 + 승인을 한 번의 처리로 한 두 요청의 같은 opId. 승인 · 항목별 반려만(그 밖은 본문에서 받지 않는다)
-      opId: opId ?? null });
+      opId: opId ?? null, at: histAt() });
     // 자기 승인으로 최종 단계를 붙였으면 승인 이력 다음에 서버 이력(F-438 · 목업 903줄 — 같은 트랜잭션, step da · who = 승인자)
     if (r.effects.includes('line.attach_final')) {
-      await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });
+      await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY, at: histAt() });
     }
     const vers = r.act === 'approve' ? await this.rulesVers(tx, d, judged) : null;
     await this.audit(tx, me, origin, {
@@ -1128,7 +1171,7 @@ export class ApprovalsService {
       bizTo = approversFor(ctx, toApprovalDoc({ ...d, step: 'biz', line: r.line }, hist), 'biz').map((u) => u.id);
       if (!bizTo.length) {
         const unassigned = '이 업무 영역에 결재할 수 있는 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요';
-        await tx.insert(H).values({ docId: d.id, step: 'biz', act: 'biz_unassigned', who: me.id, why: unassigned });
+        await tx.insert(H).values({ docId: d.id, step: 'biz', act: 'biz_unassigned', who: me.id, why: unassigned, at: histAt() });
         await this.audit(tx, me, origin, { act: apprActLabel('biz', 'biz_unassigned'), target: `${d.title}(${d.id})`, why: unassigned, after: { step: 'biz', area: d.area ?? '' } }, '할당 필요 기록');
       }
     }
@@ -1136,7 +1179,7 @@ export class ApprovalsService {
     if (r.to === 'final') {
       const hist = (await loadHist(tx, [d.id])).get(d.id) ?? [];
       if (!approversFor(ctx, toApprovalDoc({ ...d, step: 'final', line: r.line }, hist), 'final').length) {
-        await tx.insert(H).values({ docId: d.id, step: 'final', act: 'final_unassigned', who: me.id, why: FINAL_UNASSIGNED_WHY });
+        await tx.insert(H).values({ docId: d.id, step: 'final', act: 'final_unassigned', who: me.id, why: FINAL_UNASSIGNED_WHY, at: histAt() });
         await this.audit(tx, me, origin, { act: apprActLabel('final', 'final_unassigned'), target: `${d.title}(${d.id})`, why: FINAL_UNASSIGNED_WHY, after: { step: 'final', systemCode: d.systemCode ?? '' } }, '담당 지정 필요 기록');
       }
     }
@@ -1157,7 +1200,7 @@ export class ApprovalsService {
   /* ---------- 결재 정책(MD-41) ---------- */
 
   private policyDto(p: PolicyRow): ApprovalPolicyDto {
-    return { ver: p.ver, finalDict: p.finalDict, selfAppr: p.selfAppr, updatedAt: iso(p.updatedAt), updatedBy: p.updatedBy };
+    return { ver: p.ver, finalDict: p.finalDict, selfAppr: p.selfAppr, updatedAt: iso(p.updatedAt), updatedBy: p.updatedBy, goalPct: p.goalPct, slaDays: p.slaDays };
   }
 
   async getPolicy(actor: Actor): Promise<ApprovalPolicyDto> {
@@ -1185,10 +1228,19 @@ export class ApprovalsService {
       const { loosen, applyNow } = policyUpdateLoosening({ ...ctx.org, finalDict: cur.finalDict, selfAppr: cur.selfAppr }, { finalDict: input.finalDict, selfAppr: input.selfAppr });
       const now = { ...input, finalDict: applyNow.finalDict, selfAppr: applyNow.selfAppr !== false };
       const changes = policyAudits(cur, now);
-      if (!changes.length && !loosen) return { ...this.policyDto(cur), adminRequest: null };
-      if (changes.length) {
+      // 운영 목표(F-1357 · D-144 ⑥) — 세지는 · 느슨해지는 쪽이 없어 바로 새 판에. 결재 기한은 저장 즉시 진행 중 문서 모두에(통계가 최신 판 하나로 센다)
+      const goal = { goalPct: input.goal.goalPct ?? cur.goalPct, slaDays: input.goal.slaDays ?? cur.slaDays };
+      const goalWhy = opsGoalAuditWhy({ goalPct: cur.goalPct, slaDays: cur.slaDays }, goal);
+      if (!changes.length && !loosen && !goalWhy) return { ...this.policyDto(cur), adminRequest: null };
+      if (changes.length || goalWhy) {
         const next = cur.ver + 1;
-        await tx.insert(schema.orgPolicies).values({ ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr, why: input.why, createdBy: me.id });
+        await tx.insert(schema.orgPolicies).values({ ver: next, finalDict: now.finalDict, selfAppr: now.selfAppr, ...goal, why: input.why, createdBy: me.id });
+        if (goalWhy) {
+          await this.audit(tx, me, origin, {
+            act: OPS_GOAL_AUDIT_ACT, target: '기관·시스템 설정', why: `${goalWhy} — ${input.why}`, kind: 'admin',
+            before: { ver: cur.ver, goalPct: cur.goalPct, slaDays: cur.slaDays }, after: { ver: next, ...goal },
+          }, '결재 정책 저장');
+        }
         for (const c of changes) {
           await this.audit(tx, me, origin, {
             act: c.act, target: '기관·시스템 설정', why: `${c.why} — ${input.why}`, kind: 'admin',
@@ -1208,4 +1260,29 @@ export class ApprovalsService {
       return { ...this.policyDto(await loadPolicy(tx)), adminRequest };
     });
   }
+}
+
+/**
+ * 문서가 지금 단계에 (다시) 들어온 시각(TP4202-R02) — 이력을 뒤에서부터 보아 단계를 옮긴 마지막 이력, 없으면 첫 이력(신청) · 문서 생성 시각.
+ * 단계를 옮긴 이력 = ① 다른 단계에서 한 처리(승인 · 반려 · 회수는 처리한 단계로 기록 — 그 처리로 지금 단계에 왔다)
+ *   ② 실행 취소(복귀한 단계로 기록 — 다른 단계 · 같은 단계(반려 되돌림) 모두 그 단계 재진입).
+ * 같은 단계에 남는 이력(의견 · 재검사 실패 · 인계 · 할당 필요)은 건너뛴다.
+ */
+export function stepEnteredAt(d: { step: string; createdAt: Date }, hist: readonly HistRow[]): Date {
+  return stepEnteredRow(d, hist)?.at ?? d.createdAt;
+}
+/** 단계 진입 이력 행(stepEnteredAt과 같은 규칙) — 이력이 없으면 undefined(문서 생성 시각) */
+export function stepEnteredRow(d: { step: string }, hist: readonly HistRow[]): HistRow | undefined {
+  for (let i = hist.length - 1; i >= 0; i--) if (hist[i]!.step !== d.step || hist[i]!.act === APPR_UNDO_HIST_ACT) return hist[i]!;
+  return hist[0];
+}
+/**
+ * 단계 진입 시각을 DB 값 그대로 읽는 SQL 식(TP4202-R02) — JavaScript Date는 밀리초로 잘려, 같은 밀리초 안에서 먼저 끝난 위임(ended_at — 마이크로초)도
+ * 겹친 것으로 판정된다. 비교는 SQL 안에서 timestamptz끼리(proxyDenyError). 이력 id가 없는 행(DB에서 읽지 않은 입력)만 Date 값으로.
+ */
+export function stepEnteredSql(d: { id: string; step: string }, hist: readonly HistRow[]): SQL {
+  const h = stepEnteredRow(d, hist);
+  if (h?.id != null) return sql`(select at from appr.doc_history where id = ${h.id})`;
+  if (h) return sql`${h.at.toISOString()}::timestamptz`;
+  return sql`(select created_at from appr.documents where id = ${d.id})`;
 }

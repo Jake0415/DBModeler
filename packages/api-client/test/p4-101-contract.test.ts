@@ -49,9 +49,9 @@ async function check(path: string, open: string): Promise<{ code: number; out: s
 }
 
 describe('T-P4-101 org 계약 조각 — 계약 검사 · 경로 · 권한', () => {
-  it('계약 검사를 통과한다 — 세션 전용 4개는 조각 허용 목록(fixtures/org.open-operations.json)으로', async () => {
+  it('계약 검사를 통과한다 — 세션 전용 7개(T-P4-201 역할 변경 요청 3개 더함)는 조각 허용 목록(fixtures/org.open-operations.json)으로', async () => {
     const r = await check(file('org'), 'test/fixtures/org.open-operations.json');
-    expect(r.out).toContain('계약 검사 통과 — operation 17개');
+    expect(r.out).toContain('계약 검사 통과 — operation 21개');
     expect(r.code).toBe(0);
   });
   it('[D-017] 권한 — 확인 · 거절은 admin.confirm · users(종류별로 서비스가 다시 판정), 사업은 settings · 종료는 users, 세션 전용은 자기 자신 대상만(경로에 id 없음)', () => {
@@ -73,6 +73,11 @@ describe('T-P4-101 org 계약 조각 — 계약 검사 · 경로 · 권한', () 
       ['GET /api/v1/me/profile-request', '@session'],
       ['POST /api/v1/me/profile-request', '@session'],
       ['POST /api/v1/me/profile-request/withdraw', '@session'],
+      // T-P4-201 — 역할 · 시스템 변경 요청(F-1260) · 사업 기간 변경 미리보기(F-1365)
+      ['GET /api/v1/me/role-request', '@session'],
+      ['POST /api/v1/me/role-request', '@session'],
+      ['POST /api/v1/me/role-request/withdraw', '@session'],
+      ['GET /api/v1/projects/{id}/period-plan', 'settings'],
     ]);
     for (const o of Object.values(ops)) for (const p of [o['x-perm']].flat()) if (!p.startsWith('@')) expect(PERM_IDS as readonly string[]).toContain(p);
     for (const o of Object.values(ops).filter((x) => x['x-perm'] === '@session')) expect(o.at).not.toMatch(/\{/);
@@ -95,7 +100,7 @@ describe('T-P4-101 org 계약 조각 — 계약 검사 · 경로 · 권한', () 
   });
   it('[TP4101-06] If-Match 필수 operation은 x-errors · 400 예시에 VALIDATION_REQUIRED_INPUT(field If-Match)를 함께 선언한다', () => {
     const withIfMatch = Object.values(ops).filter((o) => (o.parameters ?? []).some((p) => p.$ref === '#/components/parameters/IfMatch'));
-    expect(withIfMatch.map((o) => o.operationId).sort()).toEqual(['orgCloseProject', 'orgConfirmAdminRequest', 'orgRejectAdminRequest', 'orgUpdateInfo', 'orgUpdateProject', 'orgWithdrawAdminRequest', 'orgWithdrawMyProfileRequest']);
+    expect(withIfMatch.map((o) => o.operationId).sort()).toEqual(['orgCloseProject', 'orgConfirmAdminRequest', 'orgRejectAdminRequest', 'orgUpdateInfo', 'orgUpdateProject', 'orgWithdrawAdminRequest', 'orgWithdrawMyProfileRequest', 'orgWithdrawMyRoleRequest']);
     for (const o of withIfMatch) {
       expect(o['x-errors'], o.operationId).toContain('VALIDATION_REQUIRED_INPUT');
       const ex = Object.values(o.responses['400']?.content?.['application/json']?.examples ?? {}).map((x) => x.value as { code: string; field?: string });

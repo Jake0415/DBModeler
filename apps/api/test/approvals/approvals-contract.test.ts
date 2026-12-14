@@ -21,6 +21,12 @@ const exported = read('../../openapi/openapi.json');
     fc[n] = sch;
   }
   if (!fc.PendingAdminRequest) throw new Error('조각 org PendingAdminRequest x-adds-to ApprovalPolicy 없음');
+  // T-P4-202 — 운영 목표(F-1357): org OpsGoal(x-adds-to ApprovalPolicy — 응답) · OpsGoalUpdate(x-adds-to ApprovalPolicyUpdate — 본문 선택 칸)의 칸을 그대로 더한다
+  for (const [n, target] of [['OpsGoal', 'ApprovalPolicy'], ['OpsGoalUpdate', 'ApprovalPolicyUpdate']] as const) {
+    const g = org[n];
+    if (!(g?.['x-adds-to'] as string[] | undefined)?.includes(target)) throw new Error(`조각 org ${n} x-adds-to ${target} 없음`);
+    fc[target] = { ...fc[target]!, properties: { ...(fc[target]!.properties as Json), ...(g!.properties as Json) } };
+  }
 }
 // 후보 조각이 신청 본문에 더한 선택 칸(x-adds-to — candLinks, T-P3-202a)은 앱 문서에만 옮겨져 있다
 {

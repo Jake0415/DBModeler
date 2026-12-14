@@ -120,8 +120,9 @@ describe('만료 예정 알림 · 위임 끝 자리', () => {
     expect(rows).toEqual([{ title: '사용 기한이 7일 뒤 끝납니다', kind: 'sys' }, { title: '사용 기한이 1일 뒤 끝납니다', kind: 'sys' }]);
     await sql("update iam.users set until = null where id = 'tsoon'");
   });
-  it('위임 표(T-P4-201)가 없으면 0건 · 준비 안 됨', async () => {
-    expect(await endDelegations(app.db, new Date())).toEqual({ count: 0, ready: false });
+  // 위임 표(iam.delegations)는 0038(T-P4-201)로 생겼다 — 준비됨. 기간 끝 닫기는 아직 자리만(0건, worker 채우기는 followups)
+  it('위임 표(T-P4-201 · 0038)가 있으면 준비됨 · 닫기는 아직 자리만 0건', async () => {
+    expect(await endDelegations(app.db, new Date())).toEqual({ count: 0, ready: true });
   });
   it('정기 작업 4개 — 이름 · 주기(domain EXPIRY_JOBS · EXPIRY_JOB_CRONS)', () => {
     const jobs = createExpiryJobs({ getDb: () => app.db });

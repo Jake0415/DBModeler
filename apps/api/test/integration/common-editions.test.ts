@@ -450,7 +450,8 @@ describe('통합: 공통표준 새 판(T-P3-602a)', () => {
     const found = ((await req('GET', `/dictionary/search?q=${encodeURIComponent('전용겹침C9')}&kind=domain`, 'tout')).body.items as Array<{ id: string; name: string; abbr: string }>).map((x) => ({ id: x.id, name: x.name, abbr: x.abbr, domain: null }));
     expect(found).toEqual([{ id: 'D-SYS1', name: '전용겹침C9', abbr: '', domain: null }]);
     expect(hit.issues).toEqual([{ code: 'same_name', level: 'block', n: 1, items: found }]);
-    expect((await req('GET', '/dictionary/domain/D-SYS1', 'tout')).body).toMatchObject({ name: '전용겹침C9', scope: 'system', targetSystem: 'ERP' });
+    // 도메인 자체는 그대로 보이고(R-28), 조회 범위 밖 시스템 코드만 숨긴다(F-1237 · T-P4-202 — 외주 tout은 RQMS 담당)
+    expect((await req('GET', '/dictionary/domain/D-SYS1', 'tout')).body).toMatchObject({ name: '전용겹침C9', scope: 'system', targetSystem: null });
     await req('POST', `/common-batches/${b.id}/discard`, 'tout', { rev: b.rev });
   }, 60_000);
 

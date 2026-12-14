@@ -1,6 +1,7 @@
 import { ALL_SYSTEMS, type Actor, type ApprovalDoc, type OrgPolicy, type Role } from '@neodb/domain';
 import { canUser, canUserAct, expired, inScope, type RulesCtx } from './access.js';
 import { PERMS, type PermId } from './perms.js';
+import type { RoleChangeValuesR } from './me.js';
 
 /**
  * org 판정(T-P4-101) — 관리 변경 확인 요청(결재 정책 느슨해짐 · 높은 역할 부여 · 담당 넓히기 · 이름 · 부서 수정)과 사업 종료.
@@ -10,7 +11,7 @@ import { PERMS, type PermId } from './perms.js';
  * 값 목록 · 모양 · 문구는 @neodb/domain org.ts. worktree에서는 @neodb/domain이 main 체크아웃 dist로 접합돼 새 기호를 import하면 typecheck가 깨지므로
  * (header-map HeaderSpec과 같은 이유) 값 목록을 여기에 한 번 더 적고 시험이 domain과 같은지 본다.
  */
-export const ADMIN_REQUEST_KINDS_R = ['policy_loosen', 'role_grant', 'role_widen', 'profile'] as const;
+export const ADMIN_REQUEST_KINDS_R = ['policy_loosen', 'role_grant', 'role_widen', 'profile', 'role_change'] as const;
 export type AdminRequestKindR = (typeof ADMIN_REQUEST_KINDS_R)[number];
 export const ADMIN_REQUEST_STATUSES_R = ['wait', 'ok', 'no', 'withdrawn', 'expired', 'stale'] as const;
 export type AdminRequestStatusR = (typeof ADMIN_REQUEST_STATUSES_R)[number];
@@ -101,6 +102,12 @@ export const countsAsActiveOwner = (s: OwnerStandingR, today: string): boolean =
  * 넓히기 = 가진 높은 역할을 유지하며 담당 시스템을 더함(지금 ‘전체’면 없음) · 업무 담당자의 할당 영역을 더함(F7-01). 빼기 · 줄이기는 언제나 바로.
  * 첫 기관 담당자 예외(D-017 임시 409를 대체)는 기관 담당자 0명 · 더하는 높은 역할이 기관 담당자 하나뿐 · 넓히기 없음 · 변경 뒤 사용 중일 때만.
  */
+/** 넓히기 확인 대기 중 지금 적용할 담당 — 새 시스템을 뺀 나머지, ‘전체’를 더하는 것이면 지금 담당도 유지(F-1366) */
+function nowSystems(prev: readonly string[], next: readonly string[], add: readonly string[]): string[] {
+  const keep = next.filter((c) => !add.includes(c));
+  return add.includes(ALL_SYSTEMS) ? [...keep, ...prev.filter((c) => !keep.includes(c))] : keep;
+}
+
 export function highRoleGate(prev: GrantR | null, next: GrantR, o: { activeOwners: number; targetAfter: OwnerStandingR; today: string }): HighGateR {
   const prevRoles = prev?.roles ?? [];
   const add = next.roles.filter((r) => isHighRole(r) && !prevRoles.includes(r));
@@ -119,7 +126,8 @@ export function highRoleGate(prev: GrantR | null, next: GrantR, o: { activeOwner
     roles: add,
     systems: sysWiden ? sysAdd : [],
     areas: areaAdd,
-    applyNow: { roles: nowRoles, systems: sysWiden ? next.systems.filter((c) => !sysAdd.includes(c)) : [...next.systems], areas: nowRoles.includes('biz') ? nextAreas.filter((a) => prevAreas.includes(a)) : [] },
+    // F-1366: ‘전체’로 넓히면 sysAdd = ['전체']라 새 목록에서 빼면 빈 목록이 된다 — 지금 담당(prev)을 그대로 둔다(확인되면 after로 ‘전체’)
+    applyNow: { roles: nowRoles, systems: sysWiden ? nowSystems(prev!.systems, next.systems, sysAdd) : [...next.systems], areas: nowRoles.includes('biz') ? nextAreas.filter((a) => prevAreas.includes(a)) : [] },
     after: { roles: [...next.roles], systems: [...next.systems], areas: nextAreas },
   };
 }
@@ -141,8 +149,8 @@ export function pendingGrantOf(reqs: ReadonlyArray<{ kind: AdminRequestKindR; st
 
 export interface AdminRequestWho { kind: AdminRequestKindR; status: AdminRequestStatusR; requester: string; target: string | null }
 
-/** 확인 권한 — 정책 · 역할 = 기관 담당자(admin.confirm), 이름 · 부서 수정 = Admin(users — 목업 mypage ‘관리자(Admin)가 승인’) */
-export const adminConfirmPerm = (k: AdminRequestKindR): PermId => (k === 'profile' ? 'users' : 'admin.confirm');
+/** 확인 권한 — 정책 · 역할 = 기관 담당자(admin.confirm), 이름 · 부서 수정 · 역할 변경 요청(T-P4-201) = Admin(users — 목업 mypage ‘관리자(Admin)가 승인’ · ‘관리자에게 요청’) */
+export const adminConfirmPerm = (k: AdminRequestKindR): PermId => (k === 'profile' || k === 'role_change' ? 'users' : 'admin.confirm');
 
 /** 이 사람이 확인 · 거절할 수 없는 이유(없으면 null) — 신청자 → 받는 사람 → 권한 순(목업 approvals.html 문구 순서) */
 export function adminConfirmDeny(ctx: RulesCtx, u: Actor | undefined, r: Pick<AdminRequestWho, 'kind' | 'requester' | 'target'>): AdminRequestDenyR | null {
@@ -160,20 +168,23 @@ export type AdminRequestNextR =
   /** already_decided(409 — to: 'expired'면 기한이 지나 자동 취소로 저장한 뒤) · not_due(기한 전 자동 취소 — worker만) · not_requester(403) · 확인 불가 이유(403) */
   /** stale(TP4101-01 · D-130 ④) = 시작 값이 바뀜 — 서버는 status stale + 감사 기록을 저장한 뒤 409 CONFLICT_STATE(detail { reason: stale, status: stale }) */
   | { ok: false; error: 'already_decided' | 'not_due' | 'not_requester' | AdminRequestDenyR; to?: 'expired' }
-  | { ok: false; error: 'stale'; to: 'stale' };
+  | { ok: false; error: 'stale'; to: 'stale' }
+  /** not_applied(TP4201-05 · D-144 ④) = role_change를 Admin이 아직 반영하지 않고 확인 — 저장하지 않고(대기 그대로) 409 CONFLICT_STATE(detail { reason: not_applied, status: wait }) */
+  | { ok: false; error: 'not_applied' };
 
 /**
  * 상태 머신 — wait에서만 움직인다(아래 표). now · until = ISO 시각. 서버는 대상 행을 잠근 뒤 이 함수로 판정한다.
  * | 지금 | 동작 | 조건 | 다음 |
  * | wait | confirm | 확인 가능(deny null) · 시작 값 그대로 | ok(적용) |
  * | wait | confirm | 확인 가능 · 시작 값 바뀜(adminRequestStale) | stale로 저장(적용 안 함) + 409 CONFLICT_STATE stale |
+ * | wait | confirm | 확인 가능 · role_change를 아직 반영 안 함(roleChangeConfirmCheck not_applied) | 그대로 wait + 409 CONFLICT_STATE not_applied |
  * | wait | reject | 확인 가능(사유 필수 — 서버 입력 검사) | no |
  * | wait | withdraw | 신청자 | withdrawn |
  * | wait | expire | now ≥ until(worker) | expired |
  * | wait | 그 밖 | now ≥ until | expired로 저장 + 409 already_decided |
  * | 끝난 상태 | 무엇이든 | — | 409 already_decided(이미 처리됨) |
  */
-export function adminRequestNext(r: { status: AdminRequestStatusR; until: string }, a: AdminRequestActionR, o: { now: string; deny: AdminRequestDenyR | null; isRequester: boolean; stale?: boolean }): AdminRequestNextR {
+export function adminRequestNext(r: { status: AdminRequestStatusR; until: string }, a: AdminRequestActionR, o: { now: string; deny: AdminRequestDenyR | null; isRequester: boolean; stale?: boolean; notApplied?: boolean }): AdminRequestNextR {
   if (r.status !== 'wait') return { ok: false, error: 'already_decided' };
   const due = Date.parse(o.now) >= Date.parse(r.until);
   if (a === 'expire') return due ? { ok: true, to: 'expired' } : { ok: false, error: 'not_due' };
@@ -181,7 +192,8 @@ export function adminRequestNext(r: { status: AdminRequestStatusR; until: string
   if (a === 'withdraw') return o.isRequester ? { ok: true, to: 'withdrawn' } : { ok: false, error: 'not_requester' };
   if (o.deny) return { ok: false, error: o.deny };
   if (a === 'reject') return { ok: true, to: 'no' };
-  return o.stale ? { ok: false, error: 'stale', to: 'stale' } : { ok: true, to: 'ok' };
+  if (o.stale) return { ok: false, error: 'stale', to: 'stale' };
+  return o.notApplied ? { ok: false, error: 'not_applied' } : { ok: true, to: 'ok' };
 }
 
 /**
@@ -201,9 +213,12 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.lengt
  * 시작 값이 바뀌었는가(목업 arStale — 확인 직전 다시 본다). true면 적용하지 않고 stale.
  * - policy_loosen: 요청의 before 칸만 — 지금 값이 before와 다름(finalModel은 시스템마다 켬 · 끔, selfAppr 없음 = 허용)
  * - role_grant · role_widen: 대상 없음 · 중지 · 기한 지남 · 역할 · 담당 시스템 · 할당 영역 집합이 before와 다름
+ * - role_change(T-P4-201): **roleChangeConfirmCheck(before, after, cur) === 'stale'** — 요청한 변경이 반영된 것은 stale이 아니다(TP4201-05 · D-144 ④).
+ *   after를 주지 않으면 role_grant와 같은 비교(옛 동작).
  * - profile: 대상 없음 · 이름 · 부서가 before와 다름
  */
-export function adminRequestStale(kind: AdminRequestKindR, before: unknown, cur: unknown, today = ''): boolean {
+export function adminRequestStale(kind: AdminRequestKindR, before: unknown, cur: unknown, today = '', after?: unknown): boolean {
+  if (kind === 'role_change' && after !== undefined) return roleChangeConfirmCheck(before as GrantFull, after as RoleChangeValuesR, cur as (GrantFull & OwnerStandingR) | null, today) === 'stale';
   if (kind === 'policy_loosen') {
     const b = before as PolicyLoosenR;
     const c = cur as OrgPolicy;
@@ -220,6 +235,22 @@ export function adminRequestStale(kind: AdminRequestKindR, before: unknown, cur:
   const b = before as GrantFull;
   const c = cur as GrantFull & OwnerStandingR;
   return c.status === 'stopped' || (!!c.until && c.until < today) || !sameSet(c.roles, b.roles) || !sameSet(c.systems, b.systems) || !sameSet(c.areas ?? [], b.areas ?? []);
+}
+
+/**
+ * 역할 · 시스템 변경 요청(role_change) 확인 판정(TP4201-05 · D-144 ④) — Admin은 설정 › 사용자에서 실제 역할 · 담당을 바꾼 뒤 이 요청을 확인한다.
+ * before = 요청 때 역할 · 담당 · 할당 영역, want = 요청 값(after), cur = 지금 대상(없으면 null).
+ * - stale: 대상 없음 · 중지 · 기한 지남, 또는 요청한 변경이 반영되지 않았는데 시작 값과 달라짐(다른 변경이 먼저) → stale로 저장 + 409 stale
+ * - ok: 요청한 변경이 반영됨(role = 그 역할이 있음 · system = 그 시스템이 담당 범위 안(전체 포함) · off = 요청 때 역할 중 하나 이상이 빠짐) — 함께 바뀐 다른 값은 따지지 않는다
+ * - not_applied: 아직 반영하지 않음(시작 값 그대로) → 저장하지 않고 409 CONFLICT_STATE not_applied(대기 그대로 — 반영한 뒤 다시 확인 · 또는 거절)
+ */
+export function roleChangeConfirmCheck(before: GrantFull, want: RoleChangeValuesR, cur: (GrantFull & OwnerStandingR) | null | undefined, today: string): 'ok' | 'not_applied' | 'stale' {
+  if (!cur || cur.status === 'stopped' || (!!cur.until && cur.until < today)) return 'stale';
+  const applied =
+    want.want === 'role' ? cur.roles.includes(want.role as Role) : want.want === 'system' ? inScope(cur, want.system) : before.roles.some((r) => !cur.roles.includes(r));
+  if (applied) return 'ok';
+  const same = sameSet(cur.roles, before.roles) && sameSet(cur.systems, before.systems) && sameSet(cur.areas ?? [], before.areas ?? []);
+  return same ? 'not_applied' : 'stale';
 }
 
 // ---- 역할 · 담당 변경 영향 보기 (R-16 — 목업 previewHtml) ----

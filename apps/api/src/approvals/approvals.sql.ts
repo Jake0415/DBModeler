@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { latestApprovalPolicy, loadJudgeActors, loadJudgeOrgRows, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemKind, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
+  APPR_PART_ACTS, APPR_REVIEW_STEPS, APPR_UNDO_HIST_ACT, OPS_GOAL_DEFAULT, apprActLabel, isApprPartAct, approvalModelFields, parseApprovalModelSubmitMeta, type Actor, type ApprovalModelFields, type ApprHistAct, type ApprItemKind, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
 import { apprLiveHist, canUserSeeDoc, rulesCtxFrom, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
@@ -17,6 +17,13 @@ import type { Db } from '../common/db.provider.js';
  *   lastApproverNot{step, ids} → 그 단계의 마지막 승인 이력(act = 'approve', at 최신)의 who · for_id가 ids에 없음(없으면 참)
  */
 type Q = Db | DbTx;
+
+/**
+ * 이력 시각(TP4202-R02) — 문서 행 잠금을 얻은 뒤 이 행을 쓰는 순간(clock_timestamp). 열 기본값 now()는 트랜잭션 시작 시각이라,
+ * 잠금을 기다리는 사이 확정된 위임 종료(iam.delegations.ended_at — 같은 DB 시계)보다 단계 진입이 앞선 것처럼 기록된다(stepEnteredAt · proxyDenyError).
+ * 이력을 쓰는 곳은 모두 이 값을 쓴다 — 한 트랜잭션 안 여러 행(승인 + 할당 필요 등)의 순서(at, id)도 쓴 순서 그대로.
+ */
+export const histAt = (): SQL => sql`clock_timestamp()`;
 const D = schema.documents, H = schema.docHistory, I = schema.docItems, U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas;
 
 /* ---------- 열람 범위 → SQL ---------- */
@@ -88,7 +95,8 @@ export async function loadUsers(db: Q): Promise<Array<Actor & { sessRev: number 
   }));
 }
 
-export interface PolicyRow extends ApprovalPolicy { updatedAt: Date | null; updatedBy: string | null }
+/** 정책 판 + 작성 시각 · 작성자 + 운영 목표(0038 goal_pct · sla_days — F-1357 · T-P4-202, 판이 없으면 domain OPS_GOAL_DEFAULT) */
+export interface PolicyRow extends ApprovalPolicy { updatedAt: Date | null; updatedBy: string | null; goalPct: number; slaDays: number }
 
 /** 지금 결재 정책(최신 판, 없으면 ver 0 기본 — @neodb/domain DEFAULT_APPROVAL_POLICY · 조각 approvalsGetPolicy) */
 export async function loadPolicy(db: Q): Promise<PolicyRow> {
@@ -97,9 +105,10 @@ export async function loadPolicy(db: Q): Promise<PolicyRow> {
 
 /** 이미 읽은 정책 판에 작성 시각 · 작성자만 붙인다(판은 다시 고르지 않는다 — TP4002-02) */
 async function policyRowOf(db: Q, p: ApprovalPolicy | undefined): Promise<PolicyRow> {
-  if (!p) return { ver: 0, finalDict: true, selfAppr: true, updatedAt: null, updatedBy: null };
-  const [m] = await db.select({ at: schema.orgPolicies.createdAt, by: schema.orgPolicies.createdBy }).from(schema.orgPolicies).where(eq(schema.orgPolicies.ver, p.ver));
-  return { ...p, updatedAt: m?.at ?? null, updatedBy: m?.by ?? null };
+  if (!p) return { ver: 0, finalDict: true, selfAppr: true, updatedAt: null, updatedBy: null, ...OPS_GOAL_DEFAULT };
+  const OP = schema.orgPolicies;
+  const [m] = await db.select({ at: OP.createdAt, by: OP.createdBy, goalPct: OP.goalPct, slaDays: OP.slaDays }).from(OP).where(eq(OP.ver, p.ver));
+  return { ...p, updatedAt: m?.at ?? null, updatedBy: m?.by ?? null, goalPct: m?.goalPct ?? OPS_GOAL_DEFAULT.goalPct, slaDays: m?.slaDays ?? OPS_GOAL_DEFAULT.slaDays };
 }
 
 /** RulesCtx — 오늘 · 결재 정책(+ 시스템별 모델 최종 승인) · 사용자 전체 · 영역 → 시스템 */

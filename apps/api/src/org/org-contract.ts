@@ -555,6 +555,9 @@ export const ORG_SCHEMAS = {
       },
       {
         "$ref": "#/components/schemas/ProfileValues"
+      },
+      {
+        "$ref": "#/components/schemas/RoleChangeValues"
       }
     ]
   },
@@ -601,7 +604,8 @@ export const ORG_SCHEMAS = {
           "policy_loosen",
           "role_grant",
           "role_widen",
-          "profile"
+          "profile",
+          "role_change"
         ]
       },
       "status": {
@@ -1060,6 +1064,197 @@ export const ORG_SCHEMAS = {
     "x-adds-to": [
       "openapi.json#/components/schemas/UserItem"
     ]
+  },
+  "RoleChangeValues": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "want"
+    ],
+    "description": "역할 · 시스템 변경 요청(kind role_change)의 after — 바라는 것 하나(T-P4-201 · F-1260 · domain RoleChangeValues). want role = 역할 추가(role), system = 담당 시스템 추가(system), off = 역할 해제. before = 요청 때 역할 · 담당(RoleGrantValues — 바뀌면 stale)",
+    "properties": {
+      "want": {
+        "type": "string",
+        "enum": [
+          "role",
+          "system",
+          "off"
+        ]
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "da",
+          "modeler",
+          "admin"
+        ],
+        "description": "want role일 때만"
+      },
+      "system": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+        "description": "want system일 때만 — 시스템 코드"
+      }
+    }
+  },
+  "RoleChangeRequestBody": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "want",
+      "why"
+    ],
+    "description": "역할 · 시스템 변경 요청 본문(목업 mypage.html 119 ~ 123줄 — 요청 역할 · 사유 *). 검사 = domain parseRoleChangeRequest(사유 공백만 = 400 VALIDATION_REQUIRED_INPUT ‘사유를 입력해야 합니다’) + rules roleChangeDeny(고를 수 없는 값 = 400 VALIDATION_REQUIRED_SELECT field want)",
+    "properties": {
+      "want": {
+        "type": "string",
+        "enum": [
+          "role",
+          "system",
+          "off"
+        ]
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "da",
+          "modeler",
+          "admin"
+        ]
+      },
+      "system": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+      },
+      "why": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      }
+    }
+  },
+  "RoleChangeOption": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "key",
+      "label"
+    ],
+    "description": "요청 창 선택지(rules roleChangeOptions — 목업 RQ): key = 역할(owner · da · modeler · admin) · sys:<시스템 코드> · off, label = 목업 글자(‘DA 추가’ · ‘담당 시스템 추가 — {시스템}’ · ‘역할 해제’). 시스템 선택지는 요청한 사람의 조회 범위 안 시스템만(rules visibleSystems — TP4201-04 · D-144 ③)",
+    "properties": {
+      "key": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    }
+  },
+  "MyRoleRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "pending",
+      "options"
+    ],
+    "description": "내 역할 · 시스템 변경 요청 상태 — pending = 대기 중인 것(사람마다 하나 — 0038 admin_requests_rolechg_open_uq, 없으면 null), options = 지금 고를 수 있는 값(사용 중 시스템 중 조회 범위 안 기준 — rules visibleSystems). 403 화면 · 모델 화면에서 온 주소의 미리 채우기는 rules roleChangePrefill(BH-mypage-021 · 022 — 조회 범위 밖 코드는 넣은 코드 그대로, D-144 ③)",
+    "properties": {
+      "pending": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AdminRequest"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "options": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/RoleChangeOption"
+        }
+      }
+    }
+  },
+  "ProjectPeriodPlan": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "project",
+      "rev",
+      "to",
+      "usersFollow"
+    ],
+    "description": "사업 기간 변경 미리보기(F-1365 · 목업 settings.html 778줄) — 종료일을 바꾸면 사용 기한이 함께 바뀔 계정 수. 대상 = rules projectPeriodFollowers(이 사업 · 외주 · 감리 · 사용 기한 = 지금 종료일, 중지 포함 — orgUpdateProject와 같은 조건). 확인 창 문구 = domain projectPeriodConfirmText",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "사업 rev — orgUpdateProject If-Match에 그대로"
+      },
+      "to": {
+        "type": "string",
+        "format": "date",
+        "description": "지금 종료일"
+      },
+      "usersFollow": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "함께 바뀔 계정 수(새 종료일이 지금과 같으면 orgUpdateProject는 0명을 바꾼다)"
+      }
+    }
+  },
+  "OpsGoal": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "goalPct",
+      "slaDays"
+    ],
+    "x-adds-to": [
+      "ApprovalPolicy"
+    ],
+    "description": "운영 목표(F-1357 · D-132 ① · 목업 settings.html 85 ~ 88줄) — ApprovalPolicy 응답에 더하는 칸. 저장 = appr.org_policies goal_pct · sla_days(0038, 판마다). 정책 판이 없으면(ver 0) domain OPS_GOAL_DEFAULT(90 · 3). 홈 현황 · 통계의 목표선 · ‘기한 넘김’ 기준(rules apprStats slaDays). 결재 기한은 지금 최신 판의 값 하나를 진행 중 문서 모두에 적용한다(문서별 정책 판을 쓰지 않음 — D-144 ⑥ · 목업 app.js 2708줄)",
+    "properties": {
+      "goalPct": {
+        "type": "integer",
+        "minimum": 50,
+        "maximum": 100,
+        "description": "목표 준수율(%)"
+      },
+      "slaDays": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30,
+        "description": "결재 기한(일, 달력 기준)"
+      }
+    }
+  },
+  "OpsGoalUpdate": {
+    "type": "object",
+    "additionalProperties": false,
+    "x-adds-to": [
+      "ApprovalPolicyUpdate"
+    ],
+    "description": "운영 목표 저장(approvalsUpdatePolicy 본문에 더하는 선택 칸 — 없으면 그대로). 세지는 · 느슨해지는 쪽이 없어 바로 적용(BH-settings-039). 결재 기한은 저장 즉시 진행 중 문서 모두에 적용한다 — 문서의 신청 시점 · policy_ver와 상관없이 현재 기관 설정 하나로 ‘기한 넘김’을 다시 센다(D-144 ⑥ · 목업 app.js 2708줄). 검사 = domain parseOpsGoal(정수 · 범위 밖 = 400 VALIDATION_FORMAT field goalPct · slaDays, 문구 = opsGoalError — BH-settings-025 ~ 029). 감사 ‘설정 변경 — 운영 목표’(opsGoalAuditWhy — 바뀐 칸만). 사유 why는 계약대로 필수(F-1359 — 바꾸지 않음)",
+    "properties": {
+      "goalPct": {
+        "type": "integer",
+        "minimum": 50,
+        "maximum": 100
+      },
+      "slaDays": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30
+      }
+    }
   }
 } as const;
 
@@ -1494,7 +1689,7 @@ export const ORG_OPS = {
     "path": "/api/v1/admin-requests/{id}/confirm",
     "method": "post",
     "summary": "확인하고 적용(BH-approvals-151)",
-    "description": "권한: 종류별 — 정책 · 역할 = admin.confirm, 이름 · 부서 = users(rules adminConfirmPerm). 한 트랜잭션: 요청 · 대상(정책 행 · 계정) 잠금 → rules adminConfirmDeny(신청자 · 받는 사람 · 권한 — 403 FORBIDDEN detail.reason) → rules adminRequestNext(confirm, stale = rules adminRequestStale(kind, before, 지금 값, 오늘)) → ok면 after 적용(정책 = rules applyPolicyLoosen으로 새 판 · 시스템 final_model, 역할 = user_roles · user_systems · user_areas를 after로, 이름 · 부서 = users.name · org) + 역할이면 대상 sess_rev 올림 → stale이면 적용하지 않고 status stale + 감사 기록(‘적용 안 함 — 값이 바뀜’)을 저장(커밋)한 뒤 409 CONFLICT_STATE(detail { reason: stale, status: stale } — 신청자에게 ‘적용 안 함 — 값이 바뀜’ 알림, 화면은 ‘다른 변경이 먼저 반영돼 적용하지 않았습니다’ · TP4101-01 · D-130 ④). 끝난 요청 · 기한 지남은 409 CONFLICT_STATE(detail { reason: already_decided, status }).",
+    "description": "권한: 종류별 — 정책 · 역할 = admin.confirm, 이름 · 부서 = users(rules adminConfirmPerm). 한 트랜잭션: 요청 · 대상(정책 행 · 계정) 잠금 → rules adminConfirmDeny(신청자 · 받는 사람 · 권한 — 403 FORBIDDEN detail.reason) → rules adminRequestNext(confirm, stale = rules adminRequestStale(kind, before, 지금 값, 오늘, after), notApplied — role_change만) → ok면 after 적용(정책 = rules applyPolicyLoosen으로 새 판 · 시스템 final_model, 역할 = user_roles · user_systems · user_areas를 after로, 이름 · 부서 = users.name · org) + 역할이면 대상 sess_rev 올림 → stale이면 적용하지 않고 status stale + 감사 기록(‘적용 안 함 — 값이 바뀜’)을 저장(커밋)한 뒤 409 CONFLICT_STATE(detail { reason: stale, status: stale } — 신청자에게 ‘적용 안 함 — 값이 바뀜’ 알림, 화면은 ‘다른 변경이 먼저 반영돼 적용하지 않았습니다’ · TP4101-01 · D-130 ④). 끝난 요청 · 기한 지남은 409 CONFLICT_STATE(detail { reason: already_decided, status }). **역할 · 시스템 변경 요청(role_change — T-P4-201 · D-144 ④)**: 확인해도 역할을 바꾸지 않는다(after를 적용하지 않음) — 판정 = rules roleChangeConfirmCheck(before, after, 지금 역할 · 담당 · 상태, 오늘): ok = Admin이 요청한 변경을 설정 › 사용자에서 반영함(함께 바뀐 다른 값은 따지지 않음) → status ok(처리함) · not_applied = 아직 반영하지 않음(시작 값 그대로) → 저장하지 않고 409 CONFLICT_STATE(detail { reason: not_applied, status: wait } — ‘요청한 변경을 먼저 반영한 뒤 확인하세요’, 대기 그대로) · stale = 대상 없음 · 중지 · 기한 지남 또는 반영 없이 다른 변경이 먼저 → 위 stale 흐름.",
     "perm": [
       "admin.confirm",
       "users"
@@ -1804,6 +1999,144 @@ export const ORG_OPS = {
     "okStatus": 200,
     "ok": {
       "description": "취소함"
+    }
+  },
+  "orgGetMyRoleRequest": {
+    "path": "/api/v1/me/role-request",
+    "method": "get",
+    "summary": "내 역할 · 시스템 변경 요청 — 대기 중인 것 + 고를 수 있는 값(BH-mypage-015 · 016 · 018)",
+    "description": "자기 자신 대상 — 세션 사용자의 대기 중 role_change 요청(없으면 pending null)과 요청 창 선택지(rules roleChangeOptions — 내게 없는 역할 추가 · 담당이 아닌 사용 중 시스템 중 **조회 범위 안**(rules visibleSystems) · 역할 해제). 403 화면의 [역할 변경 요청] · [담당 시스템 추가 요청]은 마이페이지로 와서 이 선택지로 미리 채운다(F-1260 · rules roleChangePrefill(q, options, 사용 중 시스템, 나)). 범위 거부 403의 systemCode는 D-123 ⑤ 그대로(사용자가 넣은 값만 되돌림 — 존재를 알리지 않음). **존재 숨김(TP4201-04 · D-144 ③)**: 조회 범위가 담당 시스템인 사람(외주 · 감리 기본)에게는 범위 밖 시스템을 선택지에 싣지 않고, 미리 채우기는 사용자가 넣은 코드 그대로(key sys:<코드> · label ‘담당 시스템 추가 — {코드}’ — 서버가 이름을 찾아 채우지 않음)라 범위 밖 시스템과 없는 시스템이 같은 모양이다. pending의 제목 · 이름 표시도 조회 범위 안 시스템만 이름, 밖은 코드.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SERVER_INTERNAL"
+    ],
+    "params": {},
+    "okStatus": 200,
+    "ok": {
+      "description": "요청 상태"
+    }
+  },
+  "orgCreateMyRoleRequest": {
+    "path": "/api/v1/me/role-request",
+    "method": "post",
+    "summary": "역할 · 시스템 변경 요청(BH-mypage-018 · F-1260 · D-123 ⑦)",
+    "description": "자기 자신 대상 — org.admin_requests에 kind role_change(target = 나 · before = 지금 역할 · 담당 · after = RoleChangeValues · 제목 = domain roleChangeTitle(이름, roleChangeLabel) · until = 신청 시각 + 기한 설정값)로 넣는다. **확인해도 역할을 바로 바꾸지 않는다** — Admin이 설정 › 사용자에서 바꾸고(높은 역할은 role_grant · role_widen 두 사람 확인) 이 요청을 확인(처리함) · 거절한다(adminConfirmPerm role_change = users). 사람마다 대기 하나 — 둘째는 409 CONFLICT_STATE(detail.reason pending_exists — ‘처리 중인 요청이 있습니다 — 취소한 뒤 다시 요청하세요’). 고를 수 없는 값(rules roleChangeDeny(options, 값, 나) not_option)은 400 VALIDATION_REQUIRED_SELECT(field want) — 조회 범위가 담당인 사람의 시스템 요청은 선택지에 없어도 내 담당이 아닌 코드면 받는다(있는 · 없는 시스템이 같은 응답 · 같은 제목 꼴 — 제목의 시스템 이름은 신청자 조회 범위 안일 때만, 밖은 코드 그대로 · D-144 ③). 사용자 관리 권한이 있는 다른 활성 사용자(rules adminConfirmersOf)에게 공지 알림 ‘역할 · 담당 변경 요청 — {이름}: {역할}’(settings.html?user=…) — 0명이어도 요청은 남기고 응답 confirmers 0(화면 경고). 감사 ‘역할 · 담당 변경 요청’.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SERVER_INTERNAL",
+      "SESSION_ORIGIN_MISMATCH",
+      "SESSION_ACTOR_MISMATCH",
+      "VALIDATION_MALFORMED",
+      "SERVER_AUDIT_FAILED",
+      "VALIDATION_REQUIRED_INPUT",
+      "VALIDATION_REQUIRED_SELECT",
+      "VALIDATION_FORMAT",
+      "CONFLICT_STATE"
+    ],
+    "params": {
+      "Idempotency-Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "description": "같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)"
+      }
+    },
+    "okStatus": 201,
+    "ok": {
+      "description": "요청함"
+    }
+  },
+  "orgWithdrawMyRoleRequest": {
+    "path": "/api/v1/me/role-request/withdraw",
+    "method": "post",
+    "summary": "내 역할 · 시스템 변경 요청 취소(BH-mypage-020)",
+    "description": "자기 자신 대상 — 세션 사용자의 대기 중 role_change 요청 하나(경로에 id 없음). 화면에 보인 요청 id(쿼리 requestId) + rev(If-Match) — 판정 = rules profileWithdrawCheck와 같은 함수(not_found → 404, request_changed → 409 CONFLICT_STATE detail { reason: request_changed }, stale_revision → 409 CONFLICT_STALE_REVISION). 감사 ‘역할 · 담당 변경 요청 취소’, 토스트 ‘역할 변경 요청을 취소했습니다’.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SERVER_INTERNAL",
+      "SESSION_ORIGIN_MISMATCH",
+      "SESSION_ACTOR_MISMATCH",
+      "VALIDATION_MALFORMED",
+      "VALIDATION_REQUIRED_INPUT",
+      "SERVER_AUDIT_FAILED",
+      "NOT_FOUND",
+      "CONFLICT_STATE",
+      "CONFLICT_STALE_REVISION"
+    ],
+    "params": {
+      "requestId": {
+        "name": "requestId",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "화면에 보인 내 역할 · 시스템 변경 요청 id(orgGetMyRoleRequest pending.id) — If-Match(rev)와 함께 본다(rules profileWithdrawCheck와 같은 판정)"
+      },
+      "If-Match": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)"
+      }
+    },
+    "okStatus": 200,
+    "ok": {
+      "description": "취소함"
+    }
+  },
+  "orgGetProjectPeriodPlan": {
+    "path": "/api/v1/projects/{id}/period-plan",
+    "method": "get",
+    "summary": "사업 기간 변경 미리보기 — 사용 기한이 함께 바뀔 계정 수(F-1365 · 목업 settings.html 778줄)",
+    "description": "권한: settings(orgUpdateProject와 같음). 읽기만. 확인 창 ‘… 이 사업 계정 n명의 사용 기한도 함께 바뀝니다’의 n(close-plan 미리보기와 같은 방식). 끝난 사업도 읽을 수 있다(바꾸기는 409 project_ended). 없는 사업은 404.",
+    "perm": "settings",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "FORBIDDEN",
+      "SERVER_INTERNAL",
+      "NOT_FOUND"
+    ],
+    "params": {
+      "id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "description": "사업 ID(PJ-01)"
+      }
+    },
+    "okStatus": 200,
+    "ok": {
+      "description": "미리보기"
     }
   }
 } as const;

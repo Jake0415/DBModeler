@@ -6,12 +6,13 @@
  * 판정(느슨해짐 · 확인 가능자 · 시작 값 바뀜 · 상태 전이 · 영향)은 @neodb/rules org.ts — 여기는 모양 · 값 목록 · 문구 · 입력 검사.
  */
 import type { Role } from './index.js';
+import { SYSTEM_CODE_RE } from './catalog.js';
 
 /** 관리 변경 종류 — 정책 느슨해짐 · 높은 역할 부여 · 높은 역할 담당 넓히기(담당 시스템 · 할당 업무 영역) · 이름 · 부서 수정(D-123 ⑦) */
-export const ADMIN_REQUEST_KINDS = ['policy_loosen', 'role_grant', 'role_widen', 'profile'] as const;
+export const ADMIN_REQUEST_KINDS = ['policy_loosen', 'role_grant', 'role_widen', 'profile', 'role_change'] as const;
 export type AdminRequestKind = (typeof ADMIN_REQUEST_KINDS)[number];
 export const ADMIN_REQUEST_KIND_LABEL: Record<AdminRequestKind, string> = {
-  policy_loosen: '결재 정책 느슨해짐', role_grant: '높은 역할 부여', role_widen: '높은 역할 담당 넓히기', profile: '이름 · 부서 수정',
+  policy_loosen: '결재 정책 느슨해짐', role_grant: '높은 역할 부여', role_widen: '높은 역할 담당 넓히기', profile: '이름 · 부서 수정', role_change: '역할 · 담당 변경',
 };
 
 /**
@@ -78,9 +79,10 @@ export const ADMIN_REQUEST_DENY_TEXT: Record<AdminRequestDeny, string> = {
  * no_confirmer = 확인할 수 있는 다른 사람이 없어 요청을 만들지 않음(목업 ‘확인할 기관 담당자(나 말고)가 없습니다 — 바꾸지 않았습니다’) ·
  * pending_exists = 같은 대상의 같은 종류 요청이 이미 대기(이름 · 부서 수정은 하나만 — 목업 ‘처리 중인 요청이 이미 있습니다’) ·
  * no_change = 바뀐 것이 없음 · stale = 확인 직전 시작 값이 바뀜(status stale + 감사 기록을 저장한 뒤 409 — detail.status stale, rules adminRequestNext · D-130 ④) ·
- * request_changed = 내 이름 · 부서 요청 취소에서 화면이 본 요청과 지금 대기 요청이 다름(rules profileWithdrawCheck — F11-05).
+ * request_changed = 내 이름 · 부서 요청 취소에서 화면이 본 요청과 지금 대기 요청이 다름(rules profileWithdrawCheck — F11-05) ·
+ * not_applied = 역할 · 시스템 변경 요청(role_change)을 Admin이 아직 반영하지 않고 확인함 — 저장하지 않고 대기 그대로(detail.status wait, rules roleChangeConfirmCheck — TP4201-05 · D-144 ④).
  */
-export const ADMIN_REQUEST_CONFLICTS = ['already_decided', 'no_confirmer', 'pending_exists', 'no_change', 'stale', 'request_changed'] as const;
+export const ADMIN_REQUEST_CONFLICTS = ['already_decided', 'no_confirmer', 'pending_exists', 'no_change', 'stale', 'request_changed', 'not_applied'] as const;
 export type AdminRequestConflict = (typeof ADMIN_REQUEST_CONFLICTS)[number];
 
 /** before · after 칸 이름(목업 approvals.html 상세 표) */
@@ -93,7 +95,9 @@ export interface PolicyLoosenValues { finalDict?: boolean; selfAppr?: boolean; f
 /** 역할 · 담당 — 변경 전 전체 값과 확인되면 적용할 전체 값(부분이 아님 — 목업 applyAdminReq가 그대로 덮는다) */
 export interface RoleGrantValues { roles: Role[]; systems: string[]; areas: string[] }
 export interface ProfileValues { name: string; org: string }
-export type AdminRequestValues = PolicyLoosenValues | RoleGrantValues | ProfileValues;
+/** 역할 · 시스템 변경 요청(T-P4-201 · F-1260) — after = 바라는 것, before = 요청 때 역할 · 담당(RoleGrantValues — 바뀌면 stale) */
+export type RoleChangeValues = { want: 'role'; role: RoleChangeRole } | { want: 'system'; system: string } | { want: 'off' };
+export type AdminRequestValues = PolicyLoosenValues | RoleGrantValues | ProfileValues | RoleChangeValues;
 
 /** 관리 변경 확인 요청 한 건(API 응답 — org.openapi.json AdminRequest) */
 export interface AdminRequest {
@@ -151,6 +155,50 @@ export function parseProfileRequest(body: unknown, now: ProfileValues): OrgParse
   const why = text(body, 'why', PROFILE_REQUEST_LIMITS.why, '사유를 입력하세요');
   if (!why.ok) return why;
   return { ok: true, value: { name: name.value, org: org.value, why: why.value } };
+}
+
+/**
+ * 역할 · 시스템 변경 요청(T-P4-201 · F-1260 · D-123 ⑦ — org.admin_requests 요청 종류 role_change, 목업 mypage.html 119 ~ 123 · 187 ~ 210줄).
+ * 받는 사람 = 신청자 자신(target = requester), 처리 = Admin(users — 목업 ‘관리자에게 요청’). 사람마다 대기 중인 요청은 하나(0038 admin_requests_rolechg_open_uq — 둘째는 409 pending_exists).
+ * **확인해도 역할을 바로 바꾸지 않는다** — Admin이 설정 › 사용자에서 바꾸고(높은 역할이면 두 사람 확인 role_grant · role_widen을 거친다) 이 요청을 ‘확인(처리함)’ 또는 거절한다.
+ * 고를 수 있는 값은 rules roleChangeOptions(내게 없는 역할 추가 · 담당 아닌 사용 중 시스템 · 역할 해제) — 서버는 rules roleChangeDeny로 다시 본다.
+ */
+export const ROLE_CHANGE_ROLES = ['owner', 'da', 'modeler', 'admin'] as const satisfies readonly Role[];
+export type RoleChangeRole = (typeof ROLE_CHANGE_ROLES)[number];
+export const ROLE_CHANGE_WANTS = ['role', 'system', 'off'] as const;
+export type RoleChangeWant = (typeof ROLE_CHANGE_WANTS)[number];
+export const ROLE_CHANGE_ROLE_LABEL: Record<RoleChangeRole, string> = { owner: '기관 담당자 추가', da: 'DA 추가', modeler: '모델러 추가', admin: 'Admin 추가' };
+export const ROLE_CHANGE_OFF_LABEL = '역할 해제';
+/** 요청 종류 이름(목업 RQ 목록 글자) — sysName = 시스템 코드 → 이름(없으면 코드) */
+export function roleChangeLabel(v: RoleChangeValues, sysName: Readonly<Record<string, string>>): string {
+  if (v.want === 'role') return ROLE_CHANGE_ROLE_LABEL[v.role];
+  if (v.want === 'system') return `담당 시스템 추가 — ${sysName[v.system] ?? v.system}`;
+  return ROLE_CHANGE_OFF_LABEL;
+}
+/** 요청 제목 · Admin 알림 제목(목업 210줄 ‘역할 · 담당 변경 요청 — {이름}: {역할}’) */
+export const roleChangeTitle = (name: string, label: string): string => `역할 · 담당 변경 요청 — ${name}: ${label}`;
+/** 요청 토스트(목업 210줄) — 받침에 맞는 조사는 화면이 붙인다 */
+export const ROLE_CHANGE_SENT = '관리자에게 요청했습니다 — 처리되면 알림으로 알려 드립니다';
+export const ROLE_CHANGE_WITHDRAWN = '역할 변경 요청을 취소했습니다';
+export const ROLE_CHANGE_WHY_MAX = 1000;
+export type RoleChangeBody = RoleChangeValues & { why: string };
+export function parseRoleChangeRequest(body: unknown): OrgParsed<RoleChangeBody> {
+  if (!isObj(body)) return malformed;
+  const want = body.want;
+  if (typeof want !== 'string' || !(ROLE_CHANGE_WANTS as readonly string[]).includes(want)) return { ok: false, field: 'want', code: 'VALIDATION_REQUIRED_SELECT', message: '요청 역할을 고르세요' };
+  const keys = want === 'role' ? ['want', 'role', 'why'] : want === 'system' ? ['want', 'system', 'why'] : ['want', 'why'];
+  if (!onlyKeys(body, keys)) return malformed;
+  let v: RoleChangeValues;
+  if (want === 'role') {
+    if (typeof body.role !== 'string' || !(ROLE_CHANGE_ROLES as readonly string[]).includes(body.role)) return { ok: false, field: 'role', code: 'VALIDATION_REQUIRED_SELECT', message: '요청 역할을 고르세요' };
+    v = { want, role: body.role as RoleChangeRole };
+  } else if (want === 'system') {
+    if (typeof body.system !== 'string' || !SYSTEM_CODE_RE.test(body.system)) return { ok: false, field: 'system', code: 'VALIDATION_REQUIRED_SELECT', message: '요청 역할을 고르세요' };
+    v = { want, system: body.system };
+  } else v = { want: 'off' };
+  const why = text(body, 'why', ROLE_CHANGE_WHY_MAX, '사유를 입력해야 합니다');
+  if (!why.ok) return why;
+  return { ok: true, value: { ...v, why: why.value } };
 }
 
 /** 기관 정보(settings.html 58줄 — 기관명 · 기관 사전 이름). SMTP 서버 · 발신 주소는 T-P4-301 몫이라 여기서 받지 않는다(F-779) */
