@@ -1529,3 +1529,5 @@
 | F-1528 | [TP4G6S9-07] apps/worker/src/notify/context.ts:73 — 같은 이름의 단어 · 용어 후보가 같은 영역에서 함께 반영되면 한 건으로 집계. 후보 ID 기준 중복 제거 | 중간 | BE | P5 |
 | F-1529 | [TP4G6S7-03 후속] 감사 목록 API(GET /api/v1/audit/events)에 act · target 정확 일치 필터 추가(계약 변경) — 지금은 화면이 10페이지까지 따라가며 찾고 상한이면 '확인할 수 없음'(조정자 A안) | 중간 | 계약 · BE | P5 |
 | F-1530 | [TP4G6S9-01 후속] MD-43 열람권 없는 수신자용 문구 함수(문서 번호 · 상태 없음)를 apps/worker에서 packages/domain(candReviewText 옆)으로 옮김 — 계약 담당 | 낮음 | 계약 | P5 |
+| F-1531 | [TP4G6S8-R03] apps/web/src/pages/home/useHome.ts:274 — 후보가 많으면 전체 상세 조회가 끝날 때까지 '내 후보'가 늦게 뜸. 목록 API에서 본인 참여 여부를 함께 조회(계약 · BE) | 중간 | FE · BE | P5 |
+| F-1532 | [TP4G6S8-R04] apps/web/src/pages/home/useHome.ts:166 — 첫 결재가 목록 조회 직후 회수되면 기본 조회가 작업본 준수율을 이전 '검토' 행에 붙임. 응답 판 검증 · 불일치 시 영역 목록 갱신 | 중간 | FE | P5 |
