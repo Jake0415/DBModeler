@@ -15,5 +15,7 @@ export default defineConfig({
     testTimeout: 60_000,
     // 파일마다 컨테이너를 따로 띄우므로 동시에 너무 많이 돌지 않게
     fileParallelism: false,
+    // 변환 모듈 캐시는 체크아웃마다 따로(T-P4-G4F8 — vitest.config.ts 설명 참고)
+    fsModuleCachePath: fileURLToPath(new URL('./.vitest-cache', import.meta.url)),
   },
 });

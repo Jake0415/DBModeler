@@ -10,10 +10,14 @@ const runLimits = { maxWorkers, testTimeout };
 // 포함 여부는 trace:test meta.json vitestLimits.includeSlow 에 같은 함수로 기록된다.
 const includeSlow = includeSlowTests();
 const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`, import.meta.url));
+// 변환 모듈 캐시(fsModuleCache)는 체크아웃마다 따로(T-P4-G4F8) — 기본 위치 node_modules/.vitest-cache 는 worktree들이 junction으로
+// 같이 쓰는 main의 node_modules 안이라, 다른 worktree에서 변환된 모듈(import가 그 worktree 절대 경로)을 main이 그대로 써
+// @neodb/api-client를 다른 worktree의 낡은 dist에서 불러왔다(main G4 6회째 mypage 시험 34건 실패). .gitignore에 .vitest-cache/.
+export const fsModuleCachePath = fileURLToPath(new URL('./.vitest-cache', import.meta.url));
 // 통합 시험(apps/*/test/integration)은 Docker가 필요해 따로 돈다 — npm run test:integration (vitest.integration.config.ts)
 export default defineConfig({
   resolve: { alias: { '@neodb/domain': src('domain'), '@neodb/rules': src('rules'), '@neodb/model-doc': src('model-doc') } },
   test: { include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'scripts/test/**/*.test.ts'], exclude: ['**/node_modules/**', 'apps/*/test/integration/**', ...(includeSlow ? [] : SLOW_TESTS)], environment: 'node',
     // 실행 조건 한 곳(T-P2-G6F32, D-091) — 동시 실행 수(VITEST_MAX_FORKS, 없으면 3) · 시험 시간 제한 20초. trace:test · G4 · G1 이 같은 값으로 돈다
-    ...runLimits },
+    ...runLimits, fsModuleCachePath },
 });
