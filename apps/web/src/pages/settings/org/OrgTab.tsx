@@ -313,7 +313,7 @@ export function OrgTab({
   const editsRef = useRef<readonly unknown[]>([]);
   /** 확인 요청 세대 — 언마운트(탭 이동 · 뒤로가기)면 올려서, 늦게 온 확인 응답이 쓰기를 시작하지 않게 한다(TP4G6S7-R02) */
   const genRef = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const g = genRef;
     return () => {
       g.current += 1;
