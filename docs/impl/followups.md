@@ -1513,3 +1513,4 @@
 | F-1512 | [TP4G6S1-05] e2e/behaviors/req-g6b16-a.spec.ts:742 — MD-41 저장 알림이 ‘기관 정보 · 결재선’(목업 499는 결재선만). 알림 문구 차이 추적 | 중간 | FE · UX | P5 |
 | F-1513 | [TP4G6S1-06] e2e/scenarios/s04-self-approval.spec.ts:66 — 시작 정책이 목표값이면 저장을 건너뛰면서도 tadm 저장을 단언. 시작 정책을 명시적으로 준비 | 중간 | QA | P5 |
 | F-1514 | [TP4G6S2-01] e2e/behaviors/model-g6b04.spec.ts:1447 — 재귀 관계선이 안 보여 boundingBox()가 두 번 null이면 안정됐다고 판정 → h2.x에서 중단. 두 측정값 유효 · 클릭 지점이 r-ee에 닿을 때까지 대기 | 중간 | QA | P5 |
+| F-1515 | [속도] BH-settings-079 SSO Admin 저장 거절 — 사용자 등록 · 수정 API가 인증 유형을 받지 않아 E2E로 SSO 계정을 만들 수 없음(기존 SSO 시험은 DB UPDATE). 인증 유형 변경 API 또는 시험용 계약 필요(D-157) | 높음 | 계약 · BE · QA | P5 |
