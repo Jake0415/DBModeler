@@ -1,10 +1,11 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, Req, Res } from '@nestjs/common';
 import { ApiOkResponse, ApiQuery } from '@nestjs/swagger';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
-import { AuditLogService } from './audit-log.service.js';
+import { AUDIT_EXPORT_ACT, AUDIT_EXPORT_MAX, AuditLogService } from './audit-log.service.js';
 import { AUDIT_LIST_KINDS } from './kinds.js';
 import { AUDIT_LIST_LIMIT_DEFAULT, AUDIT_LIST_LIMIT_MAX, AUDIT_PERIODS, AUDIT_Q_MAX, parseAuditListQuery } from './query.js';
 
@@ -24,5 +25,21 @@ export class AuditLogController {
   @Get('events')
   listEvents(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
     return this.audit.list(me, parseAuditListQuery(query));
+  }
+
+  // 감사 로그 내보내기(F-195 · T-P4-202 · D-150) — 목록과 같은 쿼리(기간 · 종류 · 검색) · 같은 범위 판정, 커서 없이 맞은 행 전부. 내보내기 감사를 남긴 뒤에만 파일을 준다
+  @Can('audit.view')
+  @Errors('VALIDATION_MALFORMED', 'SERVER_AUDIT_FAILED')
+  @ApiQuery({ name: 'period', required: false, description: '기간 — 목록과 같다', schema: { type: 'string', enum: [...AUDIT_PERIODS], default: '30' } })
+  @ApiQuery({ name: 'kind', required: false, description: '종류 — 목록과 같다(비우면 전체)', schema: { type: 'string', enum: [...AUDIT_LIST_KINDS] } })
+  @ApiQuery({ name: 'q', required: false, description: `검색어 — 목록과 같다(${AUDIT_Q_MAX}자까지)`, schema: { type: 'string', maxLength: AUDIT_Q_MAX } })
+  @ApiOkResponse({ description: `감사 로그 CSV(UTF-8 BOM) — 첫 줄 필터(기간 · 종류 · 검색 · 감리 범위), 둘째 줄 칸 이름, 최근 순 ${AUDIT_EXPORT_MAX}행까지. 감리는 목록과 같은 좁은 범위. 내보내기 자체가 감사 ‘${AUDIT_EXPORT_ACT}’(필터 · 행 수)`, content: { 'text/csv; charset=utf-8': { schema: { type: 'string' } } } })
+  @Get('events/export')
+  async exportEvents(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const { cursor: _c, limit: _l, ...rest } = query ?? {};
+    const q = parseAuditListQuery(rest);
+    const f = await this.audit.exportCsv(me, q, typeof rest.q === 'string' ? rest.q.trim() : '', req.ip ?? null);
+    void reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', f.disposition).header('Cache-Control', 'no-store');
+    return f.body;
   }
 }

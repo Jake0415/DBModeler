@@ -90,6 +90,16 @@ export class OrgController {
     return this.org.updateProject(me, id, ifMatch, body, origin(req));
   }
 
+  @Can('settings')
+  @errs(P.orgGetProjectPeriodPlan)
+  @ApiOperation({ tags: ['org'], summary: P.orgGetProjectPeriodPlan.summary, description: P.orgGetProjectPeriodPlan.description })
+  @ApiParam(P.orgGetProjectPeriodPlan.params.id as never)
+  @ApiOkResponse({ description: P.orgGetProjectPeriodPlan.ok.description, schema: ref('ProjectPeriodPlan') })
+  @Get('projects/:id/period-plan')
+  getProjectPeriodPlan(@CurrentActor() me: Actor, @Param('id') id: string) {
+    return this.org.periodPlan(me, id);
+  }
+
   @Can('users')
   @errs(P.orgGetProjectClosePlan)
   @ApiOperation({ tags: ['org'], summary: P.orgGetProjectClosePlan.summary, description: P.orgGetProjectClosePlan.description })
@@ -234,5 +244,38 @@ export class OrgController {
   @Post('me/profile-request/withdraw')
   withdrawMyProfileRequest(@CurrentActor() me: Actor, @Query('requestId') requestId: unknown, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest) {
     return this.ar.withdrawMyProfile(me, requestId, ifMatch, origin(req));
+  }
+  // ---- 역할 · 시스템 변경 요청(세션 전용 — T-P4-202 · F-1260, 자기 자신 대상)
+
+  @SessionOnly()
+  @errs(P.orgGetMyRoleRequest)
+  @ApiOperation({ tags: ['org'], summary: P.orgGetMyRoleRequest.summary, description: P.orgGetMyRoleRequest.description })
+  @ApiOkResponse({ description: P.orgGetMyRoleRequest.ok.description, schema: ref('MyRoleRequest') })
+  @Get('me/role-request')
+  getMyRoleRequest(@CurrentActor() me: Actor) {
+    return this.ar.getMyRole(me);
+  }
+
+  @SessionOnly()
+  @errs(P.orgCreateMyRoleRequest)
+  @ApiOperation({ tags: ['org'], summary: P.orgCreateMyRoleRequest.summary, description: P.orgCreateMyRoleRequest.description })
+  @ApiHeader(P.orgCreateMyRoleRequest.params['Idempotency-Key'])
+  @ApiBody({ required: true, schema: ref('RoleChangeRequestBody') })
+  @ApiCreatedResponse({ description: P.orgCreateMyRoleRequest.ok.description, schema: ref('ProfileRequestResult') })
+  @Post('me/role-request')
+  createMyRoleRequest(@CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest) {
+    return this.ar.createMyRole(me, body, origin(req));
+  }
+
+  @SessionOnly()
+  @errs(P.orgWithdrawMyRoleRequest)
+  @ApiOperation({ tags: ['org'], summary: P.orgWithdrawMyRoleRequest.summary, description: P.orgWithdrawMyRoleRequest.description })
+  @ApiQuery(P.orgWithdrawMyRoleRequest.params.requestId as never)
+  @ApiHeader(P.orgWithdrawMyRoleRequest.params['If-Match'])
+  @ApiOkResponse({ description: P.orgWithdrawMyRoleRequest.ok.description, schema: ref('AdminRequest') })
+  @HttpCode(200)
+  @Post('me/role-request/withdraw')
+  withdrawMyRoleRequest(@CurrentActor() me: Actor, @Query('requestId') requestId: unknown, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest) {
+    return this.ar.withdrawMyRole(me, requestId, ifMatch, origin(req));
   }
 }

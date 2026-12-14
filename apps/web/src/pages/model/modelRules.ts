@@ -102,7 +102,9 @@ export const toolTip = (title: string, a: EditAccess): string => (a.state === 'd
 
 /** 편집을 시작할 때마다 다시 보는 실행 시점 확인 — 막으면 토스트 이유, 되면 null(BH-model-426 ~ 433) */
 /** 편집 역할은 남은 채 역할 · 담당이 바뀜(BH-model-427) */
-const ROLE_CHANGED = '다른 탭에서 계정 · 역할이 바뀌었습니다';
+/** 사용 기한이 지난 계정(T-P4-305 · F-1239) — 로그인 화면 문구(login.html 89줄 · SSO_ACCOUNT_EXPIRED)와 같은 안내 */
+const ACCOUNT_EXPIRED = '사용 기한이 지난 계정입니다. 사업 담당자나 관리자에게 기한 연장을 요청하세요';
+const ROLE_CHANGED ='다른 탭에서 계정 · 역할이 바뀌었습니다';
 export function runtimeBlock(a: EditAccess, lock: AccessInput['lock']): string | null {
   if (lock) {
     switch (lock.reason) {
@@ -110,6 +112,8 @@ export function runtimeBlock(a: EditAccess, lock: AccessInput['lock']): string |
         return '다른 탭에서 이 버전을 먼저 저장했습니다 — 덮어쓰지 않도록 편집을 막았습니다. 새로고침하세요';
       case 'revoked':
         return '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다';
+      case 'expired':
+        return ACCOUNT_EXPIRED;
       case 'role-changed':
         return `${ROLE_CHANGED} — 새로고침한 뒤 다시 하세요`; // 목업 app.js 2501 liveRoleChanged
       case 'area-gone':
@@ -152,6 +156,8 @@ export function lockToast(lock: { reason: LockReason; ver?: number }, ver: numbe
       return `v${ver}은 다른 탭에서 확정되고 v${lock.ver ?? ver + 1} 작업이 시작됐습니다 — 이 탭의 편집은 저장하지 않았습니다`;
     case 'revoked':
       return `편집 권한이 회수되어 이 탭의 편집은 서버에 저장하지 않았습니다 — ${keep}`;
+    case 'expired':
+      return `사용 기한이 지난 계정이라 이 탭의 편집은 서버에 저장하지 않았습니다 — ${keep}. 사업 담당자나 관리자에게 기한 연장을 요청하세요`;
     case 'role-changed':
       return `${ROLE_CHANGED} — 이 탭의 편집은 서버에 저장하지 않았습니다. ${keep} — 새로고침한 뒤 다시 하세요`;
     case 'area-gone':

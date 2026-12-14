@@ -533,9 +533,11 @@ describe('자동 수정 미리보기', () => {
     fireEvent.click($('#auto-all')!);
     await findEl('#mo-auto .overlay.open');
     expect($$('#auto-rules .chip').map((c) => c.textContent)).toEqual(['전체 3', 'T-SPACE 이름 공백 2', 'X-CHECK 결재 재검사 1']);
+    // 창이 열 때의 첫 포커스(Dialog 효과)가 끝나 포커스가 창 안으로 옮겨진 뒤에 칩을 누른다 — 부하에서 효과가 늦게 돌면 칩 포커스를 덮어쓴다(F-1417)
+    await waitFor(() => expect($('#mo-auto')!.contains(document.activeElement)).toBe(true));
     fireEvent.click($('#auto-rules [data-ar="X-CHECK"]')!);
     await waitFor(() => expect($$('#auto-body tr').length).toBe(1));
-    expect(document.activeElement).toBe($('#auto-rules [data-ar="X-CHECK"]'));
+    await waitFor(() => expect(document.activeElement).toBe($('#auto-rules [data-ar="X-CHECK"]')));
     expect($('#auto-go')!.textContent).toBe('2건 적용(다른 규칙 1건 포함)');
     fireEvent.click($('#auto-go')!);
     await waitFor(() => expect($('#mo-auto')).toBeNull());

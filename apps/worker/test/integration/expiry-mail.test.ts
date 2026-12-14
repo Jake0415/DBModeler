@@ -120,8 +120,9 @@ describe('만료 예정 알림 · 위임 끝 자리', () => {
     expect(rows).toEqual([{ title: '사용 기한이 7일 뒤 끝납니다', kind: 'sys' }, { title: '사용 기한이 1일 뒤 끝납니다', kind: 'sys' }]);
     await sql("update iam.users set until = null where id = 'tsoon'");
   });
-  it('위임 표(T-P4-201)가 없으면 0건 · 준비 안 됨', async () => {
-    expect(await endDelegations(app.db, new Date())).toEqual({ count: 0, ready: false });
+  // 위임 표(iam.delegations)는 0038(T-P4-201)로 생겼다 — 준비됨. 기간 끝 닫기는 아직 자리만(0건, worker 채우기는 followups)
+  it('위임 표(T-P4-201 · 0038)가 있으면 준비됨 · 닫기는 아직 자리만 0건', async () => {
+    expect(await endDelegations(app.db, new Date())).toEqual({ count: 0, ready: true });
   });
   it('정기 작업 4개 — 이름 · 주기(domain EXPIRY_JOBS · EXPIRY_JOB_CRONS)', () => {
     const jobs = createExpiryJobs({ getDb: () => app.db });
@@ -423,6 +424,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     const socks = new Set<net.Socket>();
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     const st = { messages: 0, finals: 0 };
+    const cmds: string[] = []; // 서버가 받은 명령(앞 4글자) 차례 — RCPT · DATA 경계 확인용(F-1422)
     const wire = { stalled: 0 }; // 쓰기를 멈춘 보내는 쪽 소켓 수(stallBody)
     const clients: net.Socket[] = [];
     const connect = net.connect;
@@ -465,6 +467,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
           if (nl < 0) return;
           const cmd = buf.slice(0, Math.min(nl, 4)).toUpperCase();
           buf = buf.slice(nl + 2);
+          cmds.push(cmd);
           if (cmd === 'EHLO') say('250-fake.neodb.test\r\n250 8BITMIME');
           else if (cmd === 'DATA') {
             if (o.stallBody) { clients.forEach(stall); wire.stalled = clients.length; }
@@ -482,6 +485,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     return {
       st,
       wire,
+      cmds,
       resume: () => { restore.splice(0).forEach((f) => f()); held.splice(0).forEach((f) => f()); },
       transport: ((c) => smtpTransport({ ...c, host: '127.0.0.1', port, security: 'none', user: null, pass: null })) as TransportFactory,
       close: async () => { spy?.mockRestore(); clients.forEach((c) => c.destroy()); timers.forEach(clearTimeout); socks.forEach((s) => s.destroy()); await new Promise<void>((r) => srv.close(() => r())); },
@@ -573,6 +577,9 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
       const r = await sendQueuedMails(app.db, { transport: smtp.transport, env, batch: 1, smtpDeadlineMs: 1500, now: () => new Date(at0) });
       expect(r).toEqual({ sent: 0, retried: 1, failed: 0 });
       expect(smtp.st.messages).toBe(0);
+      // D-151 ②·③ 경계: 서버는 RCPT TO까지 받았고(무응답) DATA는 받지 않았다(F-1422)
+      expect(smtp.cmds).toContain('RCPT');
+      expect(smtp.cmds).not.toContain('DATA');
       const row = await mailRow(id);
       expect(row).toMatchObject({ status: 'queued', attempts: 1, failed_at: null, sent_at: null });
       expect(row.last_error).toMatch(/종료 기한.*\(deadline\)/);

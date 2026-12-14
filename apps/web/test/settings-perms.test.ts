@@ -75,7 +75,7 @@ describe('표', () => {
     expect(none.classList.contains('faint')).toBe(true);
     // 내보내기 — 모델러만 담당 시스템, 나머지 조회 범위, 감리 줄 포함
     expect(cellsOf('out.export')).toEqual(['담당 시스템', '조회 범위', '조회 범위', '—', '조회 범위', '—']);
-    // 감리 — 감사 로그 보기(감리 단독은 rules auditViewScope = 좁은 범위 → ‘조회 범위’, 15-rbac §50 · TP4105-03) · 끝난 결재 문서 보기
+    // 감리 — 감사 로그 보기(감리 단독은 rules auditScopeOf = 좁은 범위 → ‘조회 범위’, 15-rbac §50 · TP4105-03) · 끝난 결재 문서 보기
     expect(cellsOf('audit.view')).toEqual(['—', '전체', '전체', '전체', '조회 범위', '—']);
     expect(cellsOf('appr.viewall')).toEqual(['—', '조회 범위', '조회 범위', '—', '조회 범위', '—']);
     expect(cellsOf('dict.view')).toEqual(['전체', '전체', '전체', '전체', '전체', '전체']);
@@ -124,7 +124,7 @@ describe('permsRules', () => {
     expect(permCell(p('appr.da'), 'da')).toEqual({ kind: 'appr' });
     expect(permCell(p('model.view'), '_view')).toEqual({ kind: 'one', text: '조회 범위' });
     expect(permCell(p('model.edit'), '_view')).toEqual({ kind: 'none' });
-    // 감사 로그 — rules auditViewScope 판정: 감리 단독 = 좁은 범위(조회 범위), 나머지 허용 역할 = 전체(TP4105-03)
+    // 감사 로그 — rules auditScopeOf 판정: 감리 단독 = 좁은 범위(조회 범위), 나머지 허용 역할 = 전체(TP4105-03)
     expect(permCell(p('audit.view'), 'auditor')).toEqual({ kind: 'one', text: '조회 범위' });
     expect(permCell(p('audit.view'), 'da')).toEqual({ kind: 'one', text: '전체' });
     expect(permCell(p('audit.view'), 'modeler')).toEqual({ kind: 'none' });

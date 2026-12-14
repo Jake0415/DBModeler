@@ -6,7 +6,7 @@
  */
 import type { Me } from '@neodb/api-client';
 import { formatMessage, type Actor } from '@neodb/domain';
-import { auditViewScope as rulesAuditViewScope, canUser, type PermId, type RulesCtx } from '@neodb/rules';
+import { auditScopeOf, canUser, type PermId, type RulesCtx } from '@neodb/rules';
 
 export type Access = { state: 'show' } | { state: 'hidden' } | { state: 'dim'; reason: string };
 
@@ -53,10 +53,10 @@ export function accessFor(me: Me, perms: PermId | readonly PermId[] | null, toda
 export type AuditScope = 'all' | 'auditor' | 'none';
 
 /**
- * 감리 보기 판정(목업 audit.html 52줄) — 서버 목록 거르기와 같은 @neodb/rules auditViewScope 하나로 판정한다.
+ * 감리 보기 판정(목업 audit.html 52줄) — 서버 목록 거르기와 같은 @neodb/rules auditScopeOf 하나로 판정한다(T-P4-201).
  * 응답에 ‘감리 범위로 걸렀음’ 표시가 없어 화면이 같은 규칙으로 판정한다.
  */
 export function auditViewScope(me: Me, today: string): AuditScope {
   const now = meToActor(me);
-  return rulesAuditViewScope(rulesCtxFor(now, today), now);
+  return auditScopeOf(rulesCtxFor(now, today), now).kind;
 }

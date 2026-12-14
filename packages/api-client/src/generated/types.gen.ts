@@ -30,7 +30,7 @@ export type AdminRequest = {
      * 영향 한 줄(목업 impact)
      */
     impact: string;
-    kind: 'policy_loosen' | 'role_grant' | 'role_widen' | 'profile';
+    kind: 'policy_loosen' | 'role_grant' | 'role_widen' | 'profile' | 'role_change';
     no: string;
     rejectWhy: string | null;
     requester: string;
@@ -78,7 +78,7 @@ export type AdminRequestRejectBody = {
     why: string;
 };
 
-export type AdminRequestValues = PolicyLoosenValues | RoleGrantValues | ProfileValues;
+export type AdminRequestValues = PolicyLoosenValues | RoleGrantValues | ProfileValues | RoleChangeValues;
 
 export type AlignBasisChangedError = {
     code: 'ALIGN_BASIS_CHANGED';
@@ -413,14 +413,18 @@ export type ApprovalExItem = {
 
 export type ApprovalHistoryEntry = {
     /**
-     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). · undo = 처리 [실행 취소](T-P3-004 — why = 되돌린 결정 문구, 되돌린 결정 행은 그대로 남는다)
+     * 이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7). final_unassigned = 최종 승인 단계로 넘어갔는데 결재할 수 있는 사람(approversFor final)이 0명 — 그 전이를 만든 승인과 같은 트랜잭션, step final · who = 그 승인자 · label 최종 승인 담당자 없음 — 담당 지정 필요(목업 approvals.html 917줄, BH-approvals-118 · T-P2-G6F15). comment = 의견(POST /approvals/{id}/comments — 결재에 영향 없음: 단계 · 상태 · rev를 바꾸지 않는다. step = 그때 문서 단계 · who = 쓴 사람 · why = 의견 글 · label 의견, 목업 699 · 731줄, BH-approvals-090). act comment 행은 상세 · 목록의 결재 참여(열람) 판정과 ‘처리함’ 목록에서 세지 않는다 — 참여로 세는 행은 @neodb/domain APPR_PART_ACTS(approve · reject · reject_items · withdraw · recheck_fail)뿐이다(신청 submit · 서버 이력 attach_final · biz_unassigned · final_unassigned도 세지 않는다). 서버는 열람 판정(@neodb/rules canUserSeeDoc · docVisibility)에 넣는 이력(ApprovalDoc.hist)과 목록 SQL의 ‘이미 처리한 사람’ 조건을 이 묶음의 행으로만 만든다(목업: 의견은 d.comments에 따로 두고 열람 판정은 d.hist만 본다 — approvals.html 699 · 773줄, app.js 1679줄). · undo = 처리 [실행 취소](T-P3-004 — why = 되돌린 결정 문구, 되돌린 결정 행은 그대로 남는다) handover(T-P4-201 · F-1372) = 사업 종료가 진행 중 신청을 인수자에게 넘김 — 사업 종료 트랜잭션이 남긴다(step = 그때 단계 · who = 종료 실행자 · why = ‘인계 — 원래 신청자 … → 인수자 …’ · forId 없음) · label 인계.
      */
-    act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail' | 'attach_final' | 'biz_unassigned' | 'final_unassigned' | 'comment' | 'undo';
+    act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail' | 'attach_final' | 'biz_unassigned' | 'final_unassigned' | 'comment' | 'handover' | 'undo';
     at: string;
     /**
      * 대리 처리면 원 담당자
      */
     forId: string | null;
+    /**
+     * 대리 처리면 원 담당자 이름(처리 당시 — T-P4-201 선택 칸). 화면 = label + @neodb/domain apprProxySuffix(forName) → ‘DA 승인 (대리 — 김DA)’(BH-approvals-089 · 124)
+     */
+    forName?: string | null;
     /**
      * 항목별 반려 대상
      */
@@ -574,9 +578,17 @@ export type ApprovalPolicy = {
      */
     finalDict: boolean;
     /**
+     * 목표 준수율(%)
+     */
+    goalPct?: number;
+    /**
      * 자기 승인 허용(허용하면 최종 승인 자동 부착)
      */
     selfAppr: boolean;
+    /**
+     * 결재 기한(일, 달력 기준)
+     */
+    slaDays?: number;
     updatedAt: string | null;
     updatedBy: string | null;
     /**
@@ -587,7 +599,9 @@ export type ApprovalPolicy = {
 
 export type ApprovalPolicyUpdate = {
     finalDict: boolean;
+    goalPct?: number;
     selfAppr: boolean;
+    slaDays?: number;
     why: string;
 };
 
@@ -927,6 +941,7 @@ export type AuditEventPage = {
      * 다음 페이지 커서 — 마지막 페이지면 null
      */
     nextCursor: string | null;
+    scope?: AuditViewScope;
 };
 
 export type AuditListItem = {
@@ -970,6 +985,14 @@ export type AuditListItem = {
      * 사유
      */
     why: string;
+};
+
+/**
+ * 감사 목록 응답에 더하는 칸 scope(T-P4-201 · F-003 — 감리 보기 띠 · 내보내기 범위 표기, T-P4-206). 판정 = rules auditScopeOf(all = 감리 역할을 빼도 audit.view, auditor = 감리 역할로만), 질의 = rules auditScopeFilter(감리: 기관 관리 기록 kind admin 제외 · 담당 밖 sys_code 제외(기관 전체 null은 보임) · 문서 기록은 승인 완료(done) 문서만 — 반려 · 회수 · 진행 중 제외, D-144 ⑤ · 그 밖은 내려받기 · 공표 · 사전 반영 · 영구 삭제). 권한 없음(none)은 403. systems = 감리의 조회 범위(시스템 코드, 기관 전체면 null), all이면 null
+ */
+export type AuditViewScope = {
+    kind: 'all' | 'auditor';
+    systems: Array<string> | null;
 };
 
 export type AuthOptions = {
@@ -2119,6 +2142,24 @@ export type DdlView = {
      * 선택 칸(F-434) — 그 기준 사본의 범위 안 엔터티(참조 사본 제외), 물리명 순(물리명 없는 것은 뒤에 논리명 순). 선택한 테이블 고르기(BH-ddl-007)
      */
     tables?: Array<DdlTable>;
+};
+
+/**
+ * 대리인 후보(rules delegCandidates — 같은 결재 역할 · 내부 · 활성 · 임시 비밀번호 아님 · 나 아님 · 조회 범위가 내 담당 시스템을 덮음(조회 범위 기관 전체면 통과, 담당뿐이면 담당 ⊇ 내 담당 — rules delegAgentFits, D-144 ② 수정)). 화면 ‘이름 · 역할’
+ */
+export type DelegCandidate = {
+    id: string;
+    name: string;
+    roles: Array<Role>;
+};
+
+/**
+ * 위임 저장 본문 — 검사 = domain parseDelegationBody(빈 칸 · 날짜 꼴 · 종료일 < 시작일 = 400, 문구 DELEG_DENY_TEXT.bad_period — BH-mypage-026)
+ */
+export type DelegationBody = {
+    from: string;
+    to: string;
+    until: string;
 };
 
 /**
@@ -5533,6 +5574,107 @@ export type ModelerCandidateList = {
     truncated: boolean;
 };
 
+/**
+ * 내 계정(R-09 · R-11 · 목업 mypage.html 290 ~ 292줄 — domain MyAccount). 조회 범위 문구 = domain myScopeLine, 기한 경고 = daysLeft ≤ UNTIL_WARN_DAYS(30)
+ */
+export type MyAccount = {
+    areas: Array<string>;
+    /**
+     * rules canDelegate — 결재 위임 행을 보이는가(BH-mypage-023)
+     */
+    canDelegate: boolean;
+    /**
+     * 남은 날(domain daysLeftOf — 오늘 0)
+     */
+    daysLeft: number | null;
+    id: string;
+    kind: 'in' | 'out' | 'aud';
+    name: string;
+    /**
+     * 부서
+     */
+    org: string;
+    /**
+     * 확인 대기 역할(관리 변경 요청 — rules pendingGrantOf, 결재 판정 밖)
+     */
+    pendingRoles: Array<{
+        no: string;
+        title: string;
+    }>;
+    project: {
+        id: string;
+        name: string;
+    } | null;
+    pwTemp: boolean;
+    roles: Array<Role>;
+    /**
+     * 시스템 코드 또는 [‘전체’]
+     */
+    systems: Array<string>;
+    /**
+     * 사용 기한(쓸 수 있는 마지막 날, KST)
+     */
+    until: string | null;
+    viewScope: 'org' | 'sys';
+    /**
+     * 소속 기본과 다른 예외 범위
+     */
+    viewScopeException: boolean;
+    viewWhy: string | null;
+};
+
+/**
+ * 내 열린 위임 하나(iam.delegations ended_at null — 사람마다 하나). state = domain delegState(기간 안 active ‘위임 중’ · 시작 전 scheduled ‘예약’)
+ */
+export type MyDelegation = {
+    createdAt: string;
+    from: string;
+    id: string;
+    rev: number;
+    state: 'active' | 'scheduled';
+    to: string;
+    toName: string;
+    until: string;
+};
+
+/**
+ * 결재 위임 행(목업 mypage.html 297 ~ 311줄). canDelegate false면 행을 숨긴다(BH-mypage-023), candidates가 비면 domain DELEG_NO_CANDIDATE 경고(BH-mypage-025)
+ */
+export type MyDelegationState = {
+    canDelegate: boolean;
+    candidates: Array<DelegCandidate>;
+    current: MyDelegation | null;
+};
+
+/**
+ * 권한표(읽기 전용 — BH-mypage-014 · rules myPermTable). 설정 › 권한표와 같은 PERMS. cells = cols 순서의 역할 허용, mine = 나(canUser, 대상 없음 — 범위는 설정 › 권한표)
+ */
+export type MyPermTable = {
+    cols: Array<{
+        label: string;
+        role: Role;
+    }>;
+    /**
+     * domain PERM_TABLE_NOTE
+     */
+    note: string;
+    rows: Array<{
+        cells: Array<boolean>;
+        g: string;
+        id: string;
+        mine: boolean;
+        n: string;
+    }>;
+};
+
+/**
+ * 내 역할 · 시스템 변경 요청 상태 — pending = 대기 중인 것(사람마다 하나 — 0038 admin_requests_rolechg_open_uq, 없으면 null), options = 지금 고를 수 있는 값(사용 중 시스템 중 조회 범위 안 기준 — rules visibleSystems). 403 화면 · 모델 화면에서 온 주소의 미리 채우기는 rules roleChangePrefill(BH-mypage-021 · 022 — 조회 범위 밖 코드는 넣은 코드 그대로, D-144 ③)
+ */
+export type MyRoleRequest = {
+    options: Array<RoleChangeOption>;
+    pending: AdminRequest | null;
+};
+
 export type NamingPreview = {
     after: NamingTemplate;
     before: NamingTemplate;
@@ -5648,6 +5790,28 @@ export type NullableCheckpointStats = CheckpointStats | null;
 
 export type Ok = {
     ok: true;
+};
+
+/**
+ * 운영 목표(F-1357 · D-132 ① · 목업 settings.html 85 ~ 88줄) — ApprovalPolicy 응답에 더하는 칸. 저장 = appr.org_policies goal_pct · sla_days(0038, 판마다). 정책 판이 없으면(ver 0) domain OPS_GOAL_DEFAULT(90 · 3). 홈 현황 · 통계의 목표선 · ‘기한 넘김’ 기준(rules apprStats slaDays). 결재 기한은 지금 최신 판의 값 하나를 진행 중 문서 모두에 적용한다(문서별 정책 판을 쓰지 않음 — D-144 ⑥ · 목업 app.js 2708줄)
+ */
+export type OpsGoal = {
+    /**
+     * 목표 준수율(%)
+     */
+    goalPct: number;
+    /**
+     * 결재 기한(일, 달력 기준)
+     */
+    slaDays: number;
+};
+
+/**
+ * 운영 목표 저장(approvalsUpdatePolicy 본문에 더하는 선택 칸 — 없으면 그대로). 세지는 · 느슨해지는 쪽이 없어 바로 적용(BH-settings-039). 결재 기한은 저장 즉시 진행 중 문서 모두에 적용한다 — 문서의 신청 시점 · policy_ver와 상관없이 현재 기관 설정 하나로 ‘기한 넘김’을 다시 센다(D-144 ⑥ · 목업 app.js 2708줄). 검사 = domain parseOpsGoal(정수 · 범위 밖 = 400 VALIDATION_FORMAT field goalPct · slaDays, 문구 = opsGoalError — BH-settings-025 ~ 029). 감사 ‘설정 변경 — 운영 목표’(opsGoalAuditWhy — 바뀐 칸만). 사유 why는 계약대로 필수(F-1359 — 바꾸지 않음)
+ */
+export type OpsGoalUpdate = {
+    goalPct?: number;
+    slaDays?: number;
 };
 
 export type OrgInfo = {
@@ -6303,6 +6467,25 @@ export type ProjectPage = {
     nextCursor: string | null;
 };
 
+/**
+ * 사업 기간 변경 미리보기(F-1365 · 목업 settings.html 778줄) — 종료일을 바꾸면 사용 기한이 함께 바뀔 계정 수. 대상 = rules projectPeriodFollowers(이 사업 · 외주 · 감리 · 사용 기한 = 지금 종료일, 중지 포함 — orgUpdateProject와 같은 조건). 확인 창 문구 = domain projectPeriodConfirmText
+ */
+export type ProjectPeriodPlan = {
+    project: string;
+    /**
+     * 사업 rev — orgUpdateProject If-Match에 그대로
+     */
+    rev: number;
+    /**
+     * 지금 종료일
+     */
+    to: string;
+    /**
+     * 함께 바뀔 계정 수(새 종료일이 지금과 같으면 orgUpdateProject는 0명을 바꾼다)
+     */
+    usersFollow: number;
+};
+
 export type ProjectUpdate = {
     /**
      * 새 종료일(시작일 이후)
@@ -6569,6 +6752,39 @@ export type RestoreStateConflict = {
 };
 
 export type Role = 'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor';
+
+/**
+ * 요청 창 선택지(rules roleChangeOptions — 목업 RQ): key = 역할(owner · da · modeler · admin) · sys:<시스템 코드> · off, label = 목업 글자(‘DA 추가’ · ‘담당 시스템 추가 — {시스템}’ · ‘역할 해제’). 시스템 선택지는 요청한 사람의 조회 범위 안 시스템만(rules visibleSystems — TP4201-04 · D-144 ③)
+ */
+export type RoleChangeOption = {
+    key: string;
+    label: string;
+};
+
+/**
+ * 역할 · 시스템 변경 요청 본문(목업 mypage.html 119 ~ 123줄 — 요청 역할 · 사유 *). 검사 = domain parseRoleChangeRequest(사유 공백만 = 400 VALIDATION_REQUIRED_INPUT ‘사유를 입력해야 합니다’) + rules roleChangeDeny(고를 수 없는 값 = 400 VALIDATION_REQUIRED_SELECT field want)
+ */
+export type RoleChangeRequestBody = {
+    role?: 'owner' | 'da' | 'modeler' | 'admin';
+    system?: string;
+    want: 'role' | 'system' | 'off';
+    why: string;
+};
+
+/**
+ * 역할 · 시스템 변경 요청(kind role_change)의 after — 바라는 것 하나(T-P4-201 · F-1260 · domain RoleChangeValues). want role = 역할 추가(role), system = 담당 시스템 추가(system), off = 역할 해제. before = 요청 때 역할 · 담당(RoleGrantValues — 바뀌면 stale)
+ */
+export type RoleChangeValues = {
+    /**
+     * want role일 때만
+     */
+    role?: 'owner' | 'da' | 'modeler' | 'admin';
+    /**
+     * want system일 때만 — 시스템 코드
+     */
+    system?: string;
+    want: 'role' | 'system' | 'off';
+};
 
 /**
  * 역할 · 담당 전체 값(domain RoleGrantValues)
@@ -11344,6 +11560,56 @@ export type AuditLogListEventsResponses = {
 
 export type AuditLogListEventsResponse = AuditLogListEventsResponses[keyof AuditLogListEventsResponses];
 
+export type AuditLogExportEventsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 검색어 — 목록과 같다(100자까지)
+         */
+        q?: string;
+        /**
+         * 종류 — 목록과 같다(비우면 전체)
+         */
+        kind?: 'self' | 'purge' | 'appr' | 'role' | 'set' | 'dict' | 'model';
+        /**
+         * 기간 — 목록과 같다
+         */
+        period?: '30' | '365' | 'all';
+    };
+    url: '/api/v1/audit/events/export';
+};
+
+export type AuditLogExportEventsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AuditLogExportEventsError = AuditLogExportEventsErrors[keyof AuditLogExportEventsErrors];
+
+export type AuditLogExportEventsResponses = {
+    /**
+     * 감사 로그 CSV(UTF-8 BOM) — 첫 줄 필터(기간 · 종류 · 검색 · 감리 범위), 둘째 줄 칸 이름, 최근 순 10000행까지. 감리는 목록과 같은 좁은 범위. 내보내기 자체가 감사 ‘내려받기 — 감사 로그’(필터 · 행 수)
+     */
+    200: string;
+};
+
+export type AuditLogExportEventsResponse = AuditLogExportEventsResponses[keyof AuditLogExportEventsResponses];
+
 export type AuthBreakGlassData = {
     body: BreakGlassBody;
     path?: never;
@@ -15043,6 +15309,39 @@ export type JudgeProjectionRebuildResponses = {
 
 export type JudgeProjectionRebuildResponse = JudgeProjectionRebuildResponses[keyof JudgeProjectionRebuildResponses];
 
+export type IamGetMyAccountData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/account';
+};
+
+export type IamGetMyAccountErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetMyAccountError = IamGetMyAccountErrors[keyof IamGetMyAccountErrors];
+
+export type IamGetMyAccountResponses = {
+    /**
+     * 내 계정
+     */
+    200: MyAccount;
+};
+
+export type IamGetMyAccountResponse = IamGetMyAccountResponses[keyof IamGetMyAccountResponses];
+
 export type OrgListMyAdminRequestsData = {
     body?: never;
     path?: never;
@@ -15075,6 +15374,195 @@ export type OrgListMyAdminRequestsResponses = {
 };
 
 export type OrgListMyAdminRequestsResponse = OrgListMyAdminRequestsResponses[keyof OrgListMyAdminRequestsResponses];
+
+export type IamGetMyDelegationData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/delegation';
+};
+
+export type IamGetMyDelegationErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetMyDelegationError = IamGetMyDelegationErrors[keyof IamGetMyDelegationErrors];
+
+export type IamGetMyDelegationResponses = {
+    /**
+     * 위임 상태
+     */
+    200: MyDelegationState;
+};
+
+export type IamGetMyDelegationResponse = IamGetMyDelegationResponses[keyof IamGetMyDelegationResponses];
+
+export type IamSetMyDelegationData = {
+    body: DelegationBody;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/delegation';
+};
+
+export type IamSetMyDelegationErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamSetMyDelegationError = IamSetMyDelegationErrors[keyof IamSetMyDelegationErrors];
+
+export type IamSetMyDelegationResponses = {
+    /**
+     * 저장함
+     */
+    200: MyDelegationState;
+};
+
+export type IamSetMyDelegationResponse = IamSetMyDelegationResponses[keyof IamSetMyDelegationResponses];
+
+export type IamEndMyDelegationData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query: {
+        /**
+         * 화면에 보인 내 위임 id(iamGetMyDelegation current.id) — If-Match(rev)와 함께 본다
+         */
+        delegationId: string;
+    };
+    url: '/api/v1/me/delegation/end';
+};
+
+export type IamEndMyDelegationErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamEndMyDelegationError = IamEndMyDelegationErrors[keyof IamEndMyDelegationErrors];
+
+export type IamEndMyDelegationResponses = {
+    /**
+     * 끝냄
+     */
+    200: MyDelegationState;
+};
+
+export type IamEndMyDelegationResponse = IamEndMyDelegationResponses[keyof IamEndMyDelegationResponses];
+
+export type IamGetMyPermissionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/permissions';
+};
+
+export type IamGetMyPermissionsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetMyPermissionsError = IamGetMyPermissionsErrors[keyof IamGetMyPermissionsErrors];
+
+export type IamGetMyPermissionsResponses = {
+    /**
+     * 권한표
+     */
+    200: MyPermTable;
+};
+
+export type IamGetMyPermissionsResponse = IamGetMyPermissionsResponses[keyof IamGetMyPermissionsResponses];
 
 export type OrgGetMyProfileRequestData = {
     body?: never;
@@ -15239,6 +15727,166 @@ export type OrgWithdrawMyProfileRequestResponses = {
 };
 
 export type OrgWithdrawMyProfileRequestResponse = OrgWithdrawMyProfileRequestResponses[keyof OrgWithdrawMyProfileRequestResponses];
+
+export type OrgGetMyRoleRequestData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/role-request';
+};
+
+export type OrgGetMyRoleRequestErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgGetMyRoleRequestError = OrgGetMyRoleRequestErrors[keyof OrgGetMyRoleRequestErrors];
+
+export type OrgGetMyRoleRequestResponses = {
+    /**
+     * 요청 상태
+     */
+    200: MyRoleRequest;
+};
+
+export type OrgGetMyRoleRequestResponse = OrgGetMyRoleRequestResponses[keyof OrgGetMyRoleRequestResponses];
+
+export type OrgCreateMyRoleRequestData = {
+    body: RoleChangeRequestBody;
+    headers: {
+        /**
+         * 같은 요청 재시도를 한 번만 처리하는 키(@neodb/domain isIdempotencyKey)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/role-request';
+};
+
+export type OrgCreateMyRoleRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgCreateMyRoleRequestError = OrgCreateMyRoleRequestErrors[keyof OrgCreateMyRoleRequestErrors];
+
+export type OrgCreateMyRoleRequestResponses = {
+    /**
+     * 요청함
+     */
+    201: ProfileRequestResult;
+};
+
+export type OrgCreateMyRoleRequestResponse = OrgCreateMyRoleRequestResponses[keyof OrgCreateMyRoleRequestResponses];
+
+export type OrgWithdrawMyRoleRequestData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query: {
+        /**
+         * 화면에 보인 내 역할 · 시스템 변경 요청 id(orgGetMyRoleRequest pending.id) — If-Match(rev)와 함께 본다(rules profileWithdrawCheck와 같은 판정)
+         */
+        requestId: string;
+    };
+    url: '/api/v1/me/role-request/withdraw';
+};
+
+export type OrgWithdrawMyRoleRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OrgWithdrawMyRoleRequestError = OrgWithdrawMyRoleRequestErrors[keyof OrgWithdrawMyRoleRequestErrors];
+
+export type OrgWithdrawMyRoleRequestResponses = {
+    /**
+     * 취소함
+     */
+    200: AdminRequest;
+};
+
+export type OrgWithdrawMyRoleRequestResponse = OrgWithdrawMyRoleRequestResponses[keyof OrgWithdrawMyRoleRequestResponses];
 
 export type ModelImportsGetData = {
     body?: never;
@@ -16393,6 +17041,48 @@ export type OrgGetProjectClosePlanResponses = {
 };
 
 export type OrgGetProjectClosePlanResponse = OrgGetProjectClosePlanResponses[keyof OrgGetProjectClosePlanResponses];
+
+export type OrgGetProjectPeriodPlanData = {
+    body?: never;
+    path: {
+        /**
+         * 사업 ID(PJ-01)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{id}/period-plan';
+};
+
+export type OrgGetProjectPeriodPlanErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OrgGetProjectPeriodPlanError = OrgGetProjectPeriodPlanErrors[keyof OrgGetProjectPeriodPlanErrors];
+
+export type OrgGetProjectPeriodPlanResponses = {
+    /**
+     * 미리보기
+     */
+    200: ProjectPeriodPlan;
+};
+
+export type OrgGetProjectPeriodPlanResponse = OrgGetProjectPeriodPlanResponses[keyof OrgGetProjectPeriodPlanResponses];
 
 export type PublicationsGetStateData = {
     body?: never;

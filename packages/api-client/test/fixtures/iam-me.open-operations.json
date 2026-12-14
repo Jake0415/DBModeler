@@ -1,0 +1,40 @@
+{
+  "$comment": "T-P4-201 iam-me 조각의 세션 전용 operation — 202(BE)가 앱 문서에 실을 때 contract/open-operations.json에 같은 다섯 줄을 더한다(권한 영향 있음 — 계약 담당 또는 조정자 승인). 모두 세션 사용자 자신이 대상이고 경로 · 쿼리 · 본문에 다른 사용자 id로 남을 고르는 칸이 없다(위임 대리인 to는 후보 판정 rules delegCandidates를 거친다).",
+  "operations": [
+    {
+      "operationId": "iamEndMyDelegation",
+      "method": "POST",
+      "path": "/api/v1/me/delegation/end",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 열린 위임 끝내기(쿼리 delegationId + If-Match — 내 위임이 아니면 404)"
+    },
+    {
+      "operationId": "iamGetMyAccount",
+      "method": "GET",
+      "path": "/api/v1/me/account",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 소속 · 기한 · 조회 범위 읽기(경로 · 쿼리 없음)"
+    },
+    {
+      "operationId": "iamGetMyDelegation",
+      "method": "GET",
+      "path": "/api/v1/me/delegation",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 위임 · 대리인 후보 읽기(경로 · 쿼리 없음)"
+    },
+    {
+      "operationId": "iamGetMyPermissions",
+      "method": "GET",
+      "path": "/api/v1/me/permissions",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 권한표(공개 규칙)와 내 허용 읽기(경로 · 쿼리 없음)"
+    },
+    {
+      "operationId": "iamSetMyDelegation",
+      "method": "PUT",
+      "path": "/api/v1/me/delegation",
+      "perm": "@session",
+      "reason": "자기 자신 대상 — 내 결재 위임 저장(위임하는 사람은 세션 사용자, 대리인은 rules delegationDeny로 다시 판정)"
+    }
+  ]
+}

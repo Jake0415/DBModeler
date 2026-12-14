@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { replaceUserAreas, schema, type DbTx } from '@neodb/db';
-import { ADMIN_REQUEST_DENY_TEXT, APPR_REVIEW_STEPS, ROLE_NAME, parseProfileRequest, type Actor, type ApprovalDoc, type AuditValues, type OrgPolicy, type Role } from '@neodb/domain';
+import { ADMIN_REQUEST_DENY_TEXT, APPR_REVIEW_STEPS, ROLE_NAME, parseProfileRequest, parseRoleChangeRequest, roleChangeLabel, roleChangeTitle, type RoleChangeValues, type Actor, type ApprovalDoc, type AuditValues, type OrgPolicy, type Role } from '@neodb/domain';
 import {
   adminConfirmDeny,
   adminConfirmersOf,
@@ -10,9 +10,15 @@ import {
   applyPolicyLoosen,
   canUser,
   countsAsActiveOwner,
+  inScope,
+  viewScopeOf,
   permOf,
   profileWithdrawCheck,
+  roleChangeConfirmCheck,
+  roleChangeDeny,
+  roleChangeOptions,
   roleChangeImpact,
+  type RoleChangeValuesR,
   type AdminRequestActionR,
   type GrantFull,
   type PermId,
@@ -185,8 +191,11 @@ export class AdminRequestsService {
       const cur = a !== 'confirm' || r.status !== 'wait' ? null
         : r.kind === 'policy_loosen' ? (ctx.org as OrgPolicy)
           : await loadGrant(tx, r.target!);
-      const stale = a === 'confirm' && r.status === 'wait' && adminRequestStale(r.kind, r.before, r.kind === 'profile' && cur ? { name: (cur as { name: string }).name, org: (cur as { org: string }).org } : cur, today);
-      const next = adminRequestNext({ status: r.status, until: r.until.toISOString() }, a, { now: nowIso, deny, isRequester: r.requester === me.id, stale });
+      // 역할 · 시스템 변경 요청(role_change — D-144 ④): 요청한 변경이 반영됐으면 ok, 아직이면 not_applied(대기 그대로), 다른 변경이 먼저면 stale
+      const isRc = r.kind === 'role_change';
+      const stale = a === 'confirm' && r.status === 'wait' && adminRequestStale(r.kind, r.before, r.kind === 'profile' && cur ? { name: (cur as { name: string }).name, org: (cur as { org: string }).org } : cur, today, isRc ? r.after : undefined);
+      const notApplied = a === 'confirm' && r.status === 'wait' && isRc && roleChangeConfirmCheck(r.before as unknown as GrantFull, r.after as unknown as RoleChangeValuesR, cur as Parameters<typeof roleChangeConfirmCheck>[2], today) === 'not_applied';
+      const next = adminRequestNext({ status: r.status, until: r.until.toISOString() }, a, { now: nowIso, deny, isRequester: r.requester === me.id, stale, notApplied });
       const done = async (status: AdminRequestRow['status'], by: string | null, rejectWhy: string | null) => {
         const [row] = await tx.update(AR).set({ status, decidedAt: new Date(), decidedBy: by, rejectWhy, rev: r.rev + 1 }).where(eq(AR.id, r.id)).returning();
         return row!;
@@ -214,6 +223,9 @@ export class AdminRequestsService {
         await orgNotify(tx, ctx, `admin-req:${r.id}:stale`, [r.requester], 'res', `${r.no} 적용 안 함 — 값이 바뀜`, r.title, adminRequestHref(r.no));
         return { request: (await this.dto(tx, [row], ctx, me))[0]!, applied: false, after: orgConflict('stale', verb, { status: 'stale' }) };
       }
+      if (!next.ok && next.error === 'not_applied') {
+        throw new AppError(409, 'CONFLICT_STATE', '처리하지 않았습니다. 요청한 역할 · 담당 변경이 아직 반영되지 않았습니다. 설정 › 사용자에서 먼저 반영한 뒤 확인하세요', undefined, { reason: 'not_applied', status: 'wait' });
+      }
       if (!next.ok) throw orgConflict(next.error, verb);
       if (next.to === 'ok') await this.apply(tx, r, me, policy, origin);
       const row = await done(next.to, me.id, next.to === 'no' ? why : null);
@@ -230,6 +242,8 @@ export class AdminRequestsService {
 
   /** 확인되면 after 적용(목업 applyAdminReq) — 정책 = 새 판 · 시스템 final_model, 역할 = 역할 · 담당 · 할당 영역 + 대상 sess_rev, 이름 · 부서 = 사용자 행 */
   private async apply(tx: DbTx, r: AdminRequestRow, me: Actor, policy: PolicyRow, origin: OrgOrigin): Promise<void> {
+    // 역할 · 시스템 변경 요청은 확인해도 바꾸지 않는다 — Admin이 설정 › 사용자에서 이미 반영했다(roleChangeConfirmCheck ok)
+    if (r.kind === 'role_change') return;
     if (r.kind === 'policy_loosen') {
       const after = r.after as PolicyLoosenR;
       const cur: OrgPolicy = { finalDict: policy.finalDict, selfAppr: policy.selfAppr, finalModel: {} };
@@ -238,7 +252,7 @@ export class AdminRequestsService {
       const changes = policyAudits(policy, now);
       if (changes.length) {
         const ver = policy.ver + 1;
-        await tx.insert(schema.orgPolicies).values({ ver, ...now, why: `${r.no} 확인 — ${r.why}`.slice(0, 1000), createdBy: me.id });
+        await tx.insert(schema.orgPolicies).values({ ver, ...now, goalPct: policy.goalPct, slaDays: policy.slaDays, why: `${r.no} 확인 — ${r.why}`.slice(0, 1000), createdBy: me.id });
         // 정책이 실제로 바뀌는 순간의 감사(저장 경로와 같은 act — ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)
         for (const c of changes) {
           await orgAudit(tx, me, origin, {
@@ -335,6 +349,71 @@ export class AdminRequestsService {
     });
   }
 
+  // ---- 역할 · 시스템 변경 요청(role_change — T-P4-202 · F-1260 · D-123 ⑦ · D-144 ③ ④, 세션 전용)
+
+  /** 사용 중 시스템(지우지 않은 것) — 요청 창 선택지 · 이름 표시의 바탕. 이름은 신청자 조회 범위 안일 때만 쓴다(rules roleChangeOptions · Prefill) */
+  private async liveSystems(q: Q): Promise<Array<{ code: string; name: string }>> {
+    return q.select({ code: SYS.code, name: SYS.name }).from(SYS).where(isNull(SYS.deletedAt)).orderBy(SYS.code);
+  }
+
+  /** 기한이 지난 내 대기 role_change는 expired로(부분 유일 색인이 새 요청을 막지 않게) */
+  private async expireMyRole(tx: DbTx, me: string): Promise<AdminRequestRow | null> {
+    const [r] = await tx.select().from(AR).where(and(eq(AR.kind, 'role_change'), eq(AR.status, 'wait'), eq(AR.requester, me))).for('update');
+    if (!r) return null;
+    if (!isDue(r)) return r;
+    await tx.update(AR).set({ status: 'expired', decidedAt: new Date(), decidedBy: null, rev: r.rev + 1 }).where(eq(AR.id, r.id));
+    return null;
+  }
+
+  async getMyRole(actor: Actor): Promise<{ pending: AdminRequestDto | null; options: Array<{ key: string; label: string }> }> {
+    const { ctx, me } = await this.fresh(this.db, actor, null, null, '');
+    const [r] = await this.db.select().from(AR).where(and(eq(AR.kind, 'role_change'), eq(AR.status, 'wait'), eq(AR.requester, me.id)));
+    const options = roleChangeOptions(me, await this.liveSystems(this.db));
+    return { pending: r && !isDue(r) ? (await this.dto(this.db, [r], ctx, me))[0]! : null, options };
+  }
+
+  async createMyRole(actor: Actor, body: unknown, origin: OrgOrigin): Promise<{ request: AdminRequestDto; confirmers: number }> {
+    const p = parseRoleChangeRequest(body);
+    if (!p.ok) throw new AppError(400, p.code, p.code === 'VALIDATION_MALFORMED' ? fail('VALIDATION_MALFORMED').message : `요청하지 않았습니다. ${p.message}`, p.field);
+    return this.db.transaction(async (tx) => {
+      await lockUsers(tx);
+      const { ctx, me } = await this.fresh(tx, actor, origin, null, '역할 · 담당 변경을 요청');
+      const systems = await this.liveSystems(tx);
+      const { why, ...want } = p.value;
+      // 서버 재검사 — 고를 수 없는 값은 400(조회 범위가 담당인 사람의 범위 밖 · 없는 시스템 코드는 같은 응답으로 받는다 — D-144 ③)
+      if (roleChangeDeny(roleChangeOptions(me, systems), want as RoleChangeValuesR, me)) throw new AppError(400, 'VALIDATION_REQUIRED_SELECT', '요청하지 않았습니다. 요청 역할을 고르세요', 'want');
+      if (await this.expireMyRole(tx, me.id)) throw new AppError(409, 'CONFLICT_STATE', '요청하지 않았습니다. 처리 중인 요청이 있습니다 — 취소한 뒤 다시 요청하세요', undefined, { reason: 'pending_exists' });
+      const g = (await loadGrant(tx, me.id))!;
+      // 제목의 시스템 이름은 신청자 조회 범위 안 시스템만(밖은 넣은 코드 그대로 — 존재를 알리지 않음)
+      const seen = Object.fromEntries(systems.filter((s) => viewScopeOf(me) === 'org' || inScope(me, s.code)).map((s) => [s.code, s.name]));
+      const title = roleChangeTitle(me.name, roleChangeLabel(want as RoleChangeValues, seen));
+      const { row, confirmers } = await createAdminRequest(tx, ctx, me, origin, {
+        kind: 'role_change', target: me.id, title, why,
+        before: { roles: g.roles, systems: g.systems, areas: g.areas ?? [] }, after: { ...want }, action: '역할 · 담당 변경을 요청',
+        notice: { title, body: why, href: `/settings?user=${encodeURIComponent(me.id)}` },
+      });
+      return { request: (await this.dto(tx, [row], ctx, me))[0]!, confirmers };
+    });
+  }
+
+  async withdrawMyRole(actor: Actor, rawRequestId: unknown, ifMatch: string | undefined, origin: OrgOrigin): Promise<AdminRequestDto> {
+    if (rawRequestId === undefined || rawRequestId === '') throw new AppError(400, 'VALIDATION_REQUIRED_INPUT', '처리하지 않았습니다. 취소할 요청이 정해지지 않았습니다. 화면을 새로 고친 뒤 다시 하세요', 'requestId');
+    if (typeof rawRequestId !== 'string') throw fail('VALIDATION_MALFORMED');
+    const rev = parseRev(ifMatch);
+    return this.db.transaction(async (tx) => {
+      await lockUsers(tx);
+      const { ctx, me } = await this.fresh(tx, actor, origin, null, '역할 · 담당 변경 요청을 취소');
+      const cur = await this.expireMyRole(tx, me.id);
+      const check = profileWithdrawCheck(cur ? { id: cur.id, rev: cur.rev } : null, { id: rawRequestId.toLowerCase(), rev });
+      if (check === 'not_found') throw fail('NOT_FOUND');
+      if (check === 'request_changed') throw new AppError(409, 'CONFLICT_STATE', '처리하지 않았습니다. 요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다', undefined, { reason: 'request_changed' });
+      if (check === 'stale_revision') throw new AppError(409, 'CONFLICT_STALE_REVISION', '요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다', undefined, { rev: cur!.rev });
+      const [row] = await tx.update(AR).set({ status: 'withdrawn', decidedAt: new Date(), decidedBy: me.id, rev: cur!.rev + 1 }).where(eq(AR.id, cur!.id)).returning();
+      await orgAudit(tx, me, origin, { ...adminDecisionAudit(cur!, 'withdrawn', null), before: cur!.before as AuditValues, after: cur!.after as AuditValues }, '역할 · 담당 변경 요청을 취소하');
+      return (await this.dto(tx, [row!], ctx, me))[0]!;
+    });
+  }
+
   // ---- 역할 · 담당 변경 영향(읽기만)
 
   async impact(actor: Actor, body: unknown, origin: OrgOrigin) {
@@ -385,6 +464,10 @@ export function adminDecisionAudit(
     if (to === 'no') return { act: '이름 · 부서 수정 요청 거절', target: who(now), why: [text, why].filter(Boolean).join(' · ') };
     if (to === 'stale') return { act: '이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜', target: who(now), why: text };
     return { act: '이름 · 부서 수정 요청 취소', target: who(now), why: text };
+  }
+  if (r.kind === 'role_change') {
+    const act = { ok: '역할 · 담당 변경 요청 처리함', no: '역할 · 담당 변경 요청 거절', withdrawn: '역할 · 담당 변경 요청 취소', stale: '역할 · 담당 변경 요청 적용 안 함 — 값이 바뀜' }[to];
+    return { act, target: r.title, why: to === 'stale' ? r.no : [r.no, to === 'no' ? why : r.why].filter(Boolean).join(' · ') };
   }
   const act = { ok: '관리 변경 확인 — 적용', no: '관리 변경 거절', withdrawn: '관리 변경 확인 요청 취소', stale: '관리 변경 적용 안 함 — 값이 바뀜' }[to];
   return { act, target: r.title, why: to === 'stale' ? r.no : [r.no, why].filter(Boolean).join(' · ') };

@@ -1,6 +1,5 @@
 export * from './perms.js';
 export * from './access.js';
-export * from './audit-scope.js';
 export * from './matrix.js';
 export * from './dict-search.js';
 export * from './model-version.js';
@@ -54,3 +53,6 @@ export * from './domain-groups.js';
 export * from './judge-ctx.js';
 export * from './org.js';
 export * from './auth-sso.js';
+export * from './delegation.js';
+export * from './audit-scope.js';
+export * from './me.js';

@@ -1,4 +1,5 @@
 import { APPR_BOXES, APPR_COMMENT_MAX, APPR_DOC_TYPES, APPR_REASON_MAX, ERRORS, apprCommentText, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, checkApprovalClassItem, type ApprAct, type ApprBox, type ApprItemKind, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
+import { OPS_GOAL_FIELDS, parseOpsGoal, type OpsGoal } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 import type { CandLink } from '../candidates/candidate-links.js';
 import { normalizeSecurityAfter, pickAfter } from './apply.sql.js';
@@ -231,10 +232,13 @@ export function parseRecheckBody(v: unknown): string[] {
 
 /* ---------- 결재 정책 ---------- */
 
-export interface PolicyUpdateInput { finalDict: boolean; selfAppr: boolean; why: string }
+/** goal = 운영 목표(F-1357 · OpsGoalUpdate — 선택 칸, 없는 칸은 그대로) */
+export interface PolicyUpdateInput { finalDict: boolean; selfAppr: boolean; why: string; goal: Partial<OpsGoal> }
 export function parsePolicyUpdate(v: unknown): PolicyUpdateInput {
-  const o = body(v, ['finalDict', 'selfAppr', 'why']);
-  return { finalDict: bool(o, 'finalDict'), selfAppr: bool(o, 'selfAppr'), why: reasonOf(o) };
+  const o = body(v, ['finalDict', 'selfAppr', 'why', ...OPS_GOAL_FIELDS]);
+  const g = parseOpsGoal(o);
+  if (!g.ok) throw new AppError(400, g.code, g.message, g.field);
+  return { finalDict: bool(o, 'finalDict'), selfAppr: bool(o, 'selfAppr'), why: reasonOf(o), goal: g.value };
 }
 
 /* ---------- 머리 ---------- */

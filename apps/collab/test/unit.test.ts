@@ -5,7 +5,7 @@ import type { Actor, Role } from '@neodb/domain';
 import { loadConfig } from '../src/config.js';
 import { WriteSection } from '../src/section.js';
 import { RateGate } from '../src/rate.js';
-import { judgeSession, parseCookie, sha256Hex, type SessionRow } from '../src/auth/session.js';
+import { judgeSession, parseCookie, sha256Hex, userDenyReason, type SessionRow } from '../src/auth/session.js';
 import { originAllowed } from '../src/auth/origin.js';
 import { SESS_REV_CHANNEL } from '../src/auth/revocation.js';
 import { judgeAccess } from '../src/access.js';
@@ -99,9 +99,16 @@ describe('세션 판정(api session.service.ts resolve와 같은 답 — 읽기�
     expect(j({ ...base, user: { ...base.user, sessRev: 4 } })).toEqual({ reason: 'session-revoked' });
     expect(j({ ...base, pwChangeOnly: true })).toEqual({ reason: 'session-invalid' });
   });
-  it('[RP-R02] 중지 · 사용 기한 지남 = session-revoked · 절대 만료 · 유휴 30분 = session-expired · 정상 = Actor', () => {
+  it('[RP-R02][F-1239] 중지 = session-revoked · 사용 기한 지남 = account-expired · 절대 만료 · 유휴 30분 = session-expired · 정상 = Actor', () => {
     expect(j({ ...base, user: { ...base.user, status: 'stopped' } })).toEqual({ reason: 'session-revoked' });
-    expect(j({ ...base, user: { ...base.user, until: '2026-12-07' } })).toEqual({ reason: 'session-revoked' });
+    expect(j({ ...base, user: { ...base.user, until: '2026-12-07' } })).toEqual({ reason: 'account-expired' });
+    // worker 만료 처리(D-148)는 rev도 올린다 — 기한 지남이 회수보다 먼저 · 중지와 겹치면 중지(관리자 조치)가 먼저
+    expect(j({ ...base, user: { ...base.user, until: '2026-12-07', sessRev: 4 } })).toEqual({ reason: 'account-expired' });
+    expect(j({ ...base, user: { ...base.user, until: '2026-12-07', status: 'stopped' } })).toEqual({ reason: 'session-revoked' });
+    expect(j({ ...base, user: { ...base.user, until: '2026-12-08' } })).toMatchObject({ rev: 3 }); // 기한 당일은 아직 쓸 수 있다
+    expect(userDenyReason({ status: 'active', until: null }, '2026-12-08')).toBeNull();
+    expect(userDenyReason({ status: 'active', until: '2026-12-07' }, '2026-12-08')).toBe('account-expired');
+    expect(userDenyReason({ status: 'stopped', until: null }, '2026-12-08')).toBe('session-revoked');
     expect(j({ ...base, expiresAt: new Date(now - 1) })).toEqual({ reason: 'session-expired' });
     expect(j({ ...base, lastSeen: new Date(now - 31 * 60_000) })).toEqual({ reason: 'session-expired' });
     const ok = j(base);
