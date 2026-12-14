@@ -644,10 +644,11 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
     push(); return { stmts: out };
   };
   const ID = '(?:"[^"]+"|`[^`]+`|[A-Za-z_][\\w$#]*)', QN = `(${ID}(?:\\s*\\.\\s*${ID})?)`;
-  const splitTop = (s, sep) => { const out = []; let dep = 0, q = '', cur = ''; for (let i = 0; i < s.length; i++) { const c = s[i];
+  /* 따옴표('' 이스케이프 포함) 밖 · 괄호 밖의 sep로 나눈다. keep = 빈 칸도 남김(타입 인수 NUMBER(10,) 검사 — 수정 2 TP5201-06) */
+  const splitTop = (s, sep, keep) => { const out = []; let dep = 0, q = '', cur = ''; for (let i = 0; i < s.length; i++) { const c = s[i];
       if (q) { cur += c; if (c === q) q = ''; continue; } if (c === "'" || c === '"' || c === '`') { q = c; cur += c; continue; }
       if (c === '(') dep++; if (c === ')') dep--; if (c === sep && dep === 0) { out.push(cur); cur = ''; continue; } cur += c; }
-    out.push(cur); return out.map(x => x.trim()).filter(Boolean); };
+    out.push(cur); const t = out.map(x => x.trim()); return keep ? t : t.filter(Boolean); };
   const closeAt = (s, open) => { let dep = 0, q = ''; for (let i = open; i < s.length; i++) { const c = s[i]; if (q) { if (c === q) q = ''; continue; } if (c === "'" || c === '"' || c === '`') { q = c; continue; } if (c === '(') dep++; if (c === ')') { dep--; if (!dep) return i; } } return -1; };
   /* 문장 전체의 괄호(따옴표 밖) — 닫는 괄호가 먼저 나오거나 남으면 줄 번호(문장 안 상대 줄)와 함께 막는다 (§2-4) */
   const parenBad = s => { let dep = 0, q = '', ln = 0; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\n') ln++; if (q) { if (c === q) q = ''; continue; } if (c === "'" || c === '"' || c === '`') { q = c; continue; }
@@ -676,14 +677,21 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
         const r = qn(m[1]); FKX.push({ tb, k, cl, r, rc: m[2] ? splitTop(m[2], ',').map(fold) : null, dr: m[3] ? m[3].toUpperCase().replace(/\s+/g, ' ') : 'NO ACTION', at }); return; }
       cl.forEach((c, i) => K.push({ s: tb.s, t: tb.t, k, ty, c, pos: i + 1, rs: '', rt: '', rc: '', dr: '' })); };
     const NUMT = /^(NUMBER|NUMERIC|DECIMAL|DEC)$/i, CHART = /^(VARCHAR2|NVARCHAR2|VARCHAR|NVARCHAR|CHAR|NCHAR|CHARACTER VARYING|CHARACTER|RAW|VARBINARY|BINARY|BIT VARYING|BIT)$/i;
-    const colOf = (tb, def, i, at) => { const m = new RegExp(`^(${ID})\\s+([A-Za-z][A-Za-z0-9_]*(?:\\s+(?:VARYING|PRECISION|UNSIGNED))?)\\s*(\\(([^)]*)\\))?((?:\\s+WITH(?:OUT)?(?:\\s+LOCAL)?\\s+TIME\\s+ZONE)?)([\\s\\S]*)$`, 'i').exec(def);
+    /* 컬럼 정의 — 타입 인수는 정규식이 아니라 closeAt으로 짝 괄호까지 읽는다: ENUM('a)', 'b')처럼 따옴표 안 괄호 · 쉼표는 건너뜀(수정 2 TP5201-11) */
+    const colRe = (() => { const r = new RegExp(`^(${ID})\\s+([A-Za-z][A-Za-z0-9_]*(?:\\s+(?:VARYING|PRECISION|UNSIGNED))?)([\\s\\S]*)$`, 'i');
+      return def => { const h = r.exec(def); if (!h) return null; let after = h[3], m3 = null, m4 = null; const lead = /^\s*/.exec(after)[0].length;
+        if (after[lead] === '(') { const e = closeAt(after, lead); if (e < 0) return null; m4 = after.slice(lead + 1, e); m3 = `(${m4})`; after = after.slice(e + 1); }
+        const tz = /^((?:\s+WITH(?:OUT)?(?:\s+LOCAL)?\s+TIME\s+ZONE)?)([\s\S]*)$/i.exec(after);
+        return [h[0], h[1], h[2], m3, m4, tz[1], tz[2]]; }; })();
+    const colOf = (tb, def, i, at) => { const m = colRe(def);
       if (!m) { blocks.push(`${at}행: ${tb.t}의 컬럼 정의를 읽을 수 없습니다 — ${def.slice(0, 40)}`); return; }
-      const c = fold(m[1]), nm = m[2].toUpperCase().replace(/\s+/g, ' '), args = m[4] != null ? splitTop(m[4], ',') : [], tail = (m[5] || '').toUpperCase().replace(/\s+/g, ' ').trim(), rest = m[6] || '';
+      const c = fold(m[1]), nm = m[2].toUpperCase().replace(/\s+/g, ' '), args = m[4] != null ? splitTop(m[4], ',', true) : [], tail = (m[5] || '').toUpperCase().replace(/\s+/g, ' ').trim(), rest = m[6] || '';
       if (/^(CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK)$/i.test(m[2])) { blocks.push(`${at}행: ${tb.t}의 ${m[2]} 정의를 읽을 수 없습니다`); return; }
       if (C.some(x => x.s === tb.s && x.t === tb.t && x.c === c)) { blocks.push(`${at}행: ${tb.t}에 같은 컬럼 ${c}가 두 번 있습니다`); return; }
       const o = { s: tb.s, t: tb.t, i, c, dt: nm + (tail ? ' ' + tail : ''), len: null, cu: '', p: null, sc: null, nl: /NOT\s+NULL/i.test(rest) || /PRIMARY\s+KEY/i.test(rest) ? 'N' : 'Y', df: '', cm: '' };
       const a0 = args[0] != null ? args[0].trim() : null, badT = w => blocks.push(`${at}행: ${tb.t}.${c}의 타입을 읽을 수 없습니다 — ${m[2]}(${m[4]})${w ? ' · ' + w : ''}`);   // §2-4: 타입 인수 검증
-      if (m[3] != null && !args.length) { badT('괄호 안이 비었습니다'); return; }
+      if (m[3] != null && args.length === 1 && !args[0]) { badT('괄호 안이 비었습니다'); return; }
+      if (args.some(x => !x)) { badT('빈 인수가 있습니다'); return; }
       if (NUMT.test(nm) && (args.length > 2 || (a0 != null && a0 !== '*' && !INT.test(a0)) || (args[1] != null && !INT.test(args[1].trim())))) { badT('정밀도 · 소수점은 정수여야 합니다'); return; }
       if (CHART.test(nm) && a0 != null && (args.length > 1 || !/^\d+\s*(BYTE|CHAR)?$/i.test(a0))) { badT('길이는 정수(필요하면 BYTE · CHAR)여야 합니다'); return; }
       if (!NUMT.test(nm) && !CHART.test(nm) && args.some(x => !INT.test(x.trim()) && strLit(x) == null)) { badT('인수는 정수나 따옴표 글이어야 합니다'); return; }
@@ -707,7 +715,10 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
           const tb = { s: nm.s, t: nm.t, ty: 'TABLE', cm: '', rows: null, an: '', pt: /PARTITION\s+BY/i.test(s.slice(e)) ? 'Y' : 'N', at, nk: {} }; T.set(key, tb);
           const tcm = /COMMENT\s*=?\s*('(?:[^']|'')*')/i.exec(s.slice(e)); if (tcm) tb.cm = strLit(tcm[1]) || '';   // MySQL 테이블 COMMENT
           const items = splitTop(s.slice(o + 1, e), ','); if (!items.length) { blocks.push(`${at}행: ${tb.t}에 컬럼이 없습니다`); return; }
-          let ci = 0; items.forEach(it => { const cn = new RegExp(`^CONSTRAINT\\s+(${ID})\\s+([\\s\\S]+)$`, 'i').exec(it);
+          /* 줄 번호는 문장 첫 줄이 아니라 그 컬럼 · 제약이 있는 줄(수정 2 TP5201-06) — 항목은 문장 안에 순서대로 있으므로 앞에서부터 찾는다 */
+          let ci = 0, cur = o + 1; items.forEach(it0 => { const p = s.indexOf(it0, cur); if (p >= 0) cur = p + it0.length;
+            const at = `${f.name} ${st.n + ((p >= 0 ? s.slice(0, p) : '').match(/\n/g) || []).length}`, it = it0;
+            const cn = new RegExp(`^CONSTRAINT\\s+(${ID})\\s+([\\s\\S]+)$`, 'i').exec(it);
             if (cn) addCons(tb, cn[1], cn[2].trim(), at); else if (/^(PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK)\b/i.test(it)) addCons(tb, null, it.replace(/^UNIQUE\s+(KEY|INDEX)\s+\S+\s*/i, 'UNIQUE '), at);
             else if (/^(KEY|INDEX|FULLTEXT|SPATIAL)\b/i.test(it)) idx.push(`${tb.t}`); else colOf(tb, it, ++ci, at); });
           return; }
@@ -815,9 +826,12 @@ CREATE SEQUENCE ${s}.PRJ_SEQ;
     if (!ssys || (sys && sys !== ssys)) return { ok: false, why: '판의 시스템과 요청한 시스템이 다릅니다 — 가져오지 않았습니다', code: 'DBCAT_IMPORT_FORBIDDEN' };
     if (!dbcatImportRole()) return { ok: false, why: '모델로 가져오기는 이 시스템 업무 영역의 편집 권한이 있는 사람(모델러 · 업무 담당자)이 합니다', code: 'DBCAT_IMPORT_FORBIDDEN' };
     if (!inSysNow(ssys)) return { ok: false, why: DBCAT_IMPORT_SCOPE_NO, code: 'DBCAT_IMPORT_FORBIDDEN' };
+    if (!inSysNow(ssys, true)) return { ok: false, why: LIVE_NO, code: 'DBCAT_IMPORT_FORBIDDEN' };   // 미리보기도 지금 권한(liveCan)으로 다시 — 저장과 같은 403 문구(수정 2 TP5201-02)
     if ((dbcatSnaps(snap.src)[0] || {}).id !== snap.id) return { ok: false, why: '최신 판에서만 가져올 수 있습니다 — 판을 최신으로 바꾸세요' };
     const X = exMatcher(dbcatExRules(src)), m = getAllModels()[area];
     if (!m || (m.system || 'RQMS') !== ssys || m.off || m.del) return { ok: false, why: '대상 업무 영역이 판의 시스템에 없습니다 — 같은 시스템의 업무 영역을 고르세요', code: 'DBCAT_AREA_MISMATCH' };
+    if (!can('model.edit', { area })) return { ok: false, why: '이 업무 영역의 편집 권한이 없습니다', code: 'DBCAT_IMPORT_FORBIDDEN' };
+    if (!canNow('model.edit', { area })) return { ok: false, why: LIVE_NO, code: 'DBCAT_IMPORT_FORBIDDEN' };
     const ver = m.ver, rev = ((window.getModelData && getModelData(area, ver)) || {}).rev || 0, P = sysPhys(ssys, area), D = snap.data;
     const kk = [...new Set(keys)].map(k => ({ k, t: D.tables.find(x => x.s + '.' + x.t === k) })).sort((a, b) => (a.t ? schRank(src, a.t.s) : 1e7) - (b.t ? schRank(src, b.t.s) : 1e7));
     const taken = new Map();   // 이번 계획에서 추가로 판정한 물리명(대문자) → 스키마 — 스키마가 달라도 같은 물리명은 하나만
