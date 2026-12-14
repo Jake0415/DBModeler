@@ -9,7 +9,7 @@ import { check, date, index, integer, jsonb, pgSchema, smallint, text, timestamp
  */
 export const org = pgSchema('org');
 
-export const ADMIN_REQUEST_KINDS_DB = ['policy_loosen', 'role_grant', 'role_widen', 'profile'] as const;
+export const ADMIN_REQUEST_KINDS_DB = ['policy_loosen', 'role_grant', 'role_widen', 'profile', 'role_change'] as const;
 export const ADMIN_REQUEST_STATUSES_DB = ['wait', 'ok', 'no', 'withdrawn', 'expired', 'stale'] as const;
 export const PROJECT_KINDS_DB = ['out', 'aud'] as const;
 const list = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
@@ -110,6 +110,9 @@ export const adminRequests = org.table(
     index('admin_requests_requester_idx').on(t.requester),
     // 이름 · 부서 수정은 사람마다 하나(목업 ‘처리 중인 요청이 이미 있습니다’), 역할 요청은 받는 사람마다 하나 — 둘째는 409 pending_exists
     uniqueIndex('admin_requests_profile_open_uq').on(t.requester).where(sql`${t.kind} = 'profile' and ${t.status} = 'wait'`),
+    // T-P4-201 역할 · 시스템 변경 요청(role_change)도 사람마다 하나 · 받는 사람 = 신청자 자신(0038)
+    uniqueIndex('admin_requests_rolechg_open_uq').on(t.requester).where(sql`${t.kind} = 'role_change' and ${t.status} = 'wait'`),
+    check('admin_requests_rolechg_target_ck', sql`${t.kind} <> 'role_change' or ${t.target} = ${t.requester}`),
     uniqueIndex('admin_requests_role_open_uq').on(t.target).where(sql`${t.kind} in ('role_grant', 'role_widen') and ${t.status} = 'wait'`),
   ],
 );

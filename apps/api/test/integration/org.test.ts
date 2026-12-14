@@ -533,7 +533,8 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
 
       // 인계 이력(TP4102-06) — forId(대리 처리의 원 담당자)에 원래 신청자를 넣지 않고, 원래 신청자 · 인수자는 why와 감사에
       const hA = await pg.db.select({ act: H.act, who: H.who, forId: H.forId, why: H.why }).from(H).where(eq(H.docId, A)).orderBy(desc(H.id));
-      expect(hA[0]).toMatchObject({ act: 'comment', who: 'tadm', forId: null, why: expect.stringContaining('인계 — 원래 신청자 시험 ext3(ext3) → 인수자 시험 tmod2(tmod2)') });
+      // 인계 이력 act = handover(0038 · F-1372 · D-135 ③ — T-P4-202가 의견(comment)에서 바꿈)
+      expect(hA[0]).toMatchObject({ act: 'handover', who: 'tadm', forId: null, why: expect.stringContaining('인계 — 원래 신청자 시험 ext3(ext3) → 인수자 시험 tmod2(tmod2)') });
       const au = (await pg.db.select({ after: AE.after }).from(AE).where(eq(AE.act, '사업 종료 — 계정 일괄 중지')).orderBy(desc(AE.id)))[0]!;
       expect((au.after as { handover: unknown[] }).handover).toContainEqual({ doc: A, from: 'ext3', to: 'tmod2' });
     });

@@ -134,4 +134,7 @@ export * from './org.js';
 export * from './auth-sso.js';
 export * from './mail.js';
 export * from './expiry.js';
+export * from './delegation.js';
+export * from './ops-goal.js';
+export * from './me.js';
 export * from './sha256.js';

@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, APPR_REVIEW_STEPS, DICT_KIND_NAME, DICT_KINDS, type Actor, type CommonCodeSummary, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, chosungOf, commonCodeSummary, listMatchName, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
+import { canUser, capTotal, chosungOf, visibleSystems, commonCodeSummary, listMatchName, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
 import { insertAudit, type DbTx } from '@neodb/db';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
@@ -194,7 +194,9 @@ export class DictService {
       const b = base.get(k);
       const p = pend.get(k) ?? { pending: false, pendingDoc: null, pendingMine: false };
       // 적용 범위 — 다섯 종류 모두(0022 · F-693), 영문명 · 제정차수 원문(F-814 · F-819)
-      const scope = b?.scope === 'common' || b?.scope === 'system' ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? b.target_system ?? null : null } : {};
+      // 시스템 코드는 조회 범위 안일 때만(F-1237 — 상세와 같은 규칙)
+      const sysShown = (c: string | null | undefined) => (c && visibleSystems(ctx, me, 'model.view', [c]).length ? c : null);
+      const scope = b?.scope === 'common' || b?.scope === 'system' ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? sysShown(b.target_system) : null } : {};
       const life = lives.get(k);
       const more = { ...(b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {}), ...(life ? { life } : {}), ...(it.kind === 'domain' && b ? { domainFormat: domainFormatOf(b) } : {}) };
       return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope, ...more };
@@ -247,6 +249,13 @@ export class DictService {
   }
 
   /** 이 사람에게 숨길 코드의 시스템(T-P3-902 · R-28) — 지금 DB의 계정으로 */
+  /** 적용 범위 시스템 코드를 보여도 되나(F-1237) — 조회 범위(model.view) 밖이면 null. 상세 · 검색 한 쪽이 같은 판정 */
+  private async shownSystem(actor: Actor, code: string | null): Promise<string | null> {
+    if (code === null) return null;
+    const { ctx, users } = await loadRulesCtx(this.db);
+    return visibleSystems(ctx, users.get(actor.id), 'model.view', [code]).length ? code : null;
+  }
+
   private async hiddenSystems(actor: Actor): Promise<string[]> {
     const { ctx, users } = await loadRulesCtx(this.db);
     return hiddenCodeSystems(this.db, ctx, users.get(actor.id));
@@ -414,7 +423,8 @@ export class DictService {
       id: r.id, kind, src: r.src, editionVer: r.edition_ver ?? null, status: r.status, ver: r.ver, name: r.name, abbr: r.abbr, eng: r.eng, description: r.description,
       synonyms: r.synonyms ?? [], forbidden: r.forbidden ?? [], enactRound: r.enact_round, updatedAt: iso(r.updated_at),
       // 적용 범위(다섯 종류 모두 — 0022 · D-073 · F-693): 변경 신청 after.scope · targetSystem의 원본
-      scope: r.scope, targetSystem: r.scope === 'system' ? (r.target_system ?? null) : null,
+      // 시스템 코드는 조회 범위(model.view) 안일 때만 — 외주 · 감리(조회 범위 = 담당)에게 범위 밖 시스템 코드를 알리지 않는다(F-1237 · T-P4-202, 시스템 목록과 같은 규칙)
+      scope: r.scope, targetSystem: r.scope === 'system' ? await this.shownSystem(actor, (r.target_system as string | null) ?? null) : null,
       word, domain, term, code, relations: rel,
       // 사용처 = 판정 투영(attr_idx · entity_idx)에서 이 항목을 쓰는 모델 속성 · 엔터티 — 조회 범위(model.view) 밖 시스템은 뺀다(T-P2-G6F11, dict-usage.ts).
       // 이력 = 반영된 결재 문서 항목(최신 먼저 — 끝난 변경만이라 열람 필터 없음, T-P2-203).

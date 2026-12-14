@@ -12,7 +12,7 @@ import { canUser, canUserSeeDoc, ccCandidatesOf, lineFor, lineGaps, planWorkSet,
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { putOutbox } from '../common/outbox.js';
-import { loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '../approvals/approvals.sql.js';
+import { histAt, loadDoc, loadHist, loadRulesCtx, nextApprDocId, toApprovalDoc } from '../approvals/approvals.sql.js';
 import { areaFor, type AreaInfo, type SystemInfo } from '../outputs/basis.js';
 import { COLLAB_RPC, CollabRpcError, type CollabRpc } from './collab-rpc.client.js';
 import { blockedDetailOf, checkModelOf, physModelFor, runModelCheck, submitMetaOf, type ModelCheckRun } from './model-check.ctx.js';
@@ -502,7 +502,7 @@ export class ModelVersionsService {
           key: apprDocKey({ type: 'model', area: p.area.id }), area: p.area.id, modelVer: v.ver, title: p.input.title, why: p.input.why,
           snapshotId: snap!.id, snapshotHash: b.hash, submitMeta: meta as unknown as Record<string, unknown>,
         });
-        await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: p.input.why });
+        await tx.insert(H).values({ docId: id, step: 'da', act: 'submit', who: me.id, why: p.input.why, at: histAt() });
         await tx.update(MV).set({
           state: 'review', snapshotId: snap!.id, frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null,
           rev: sql`${MV.rev} + 1`, updatedAt: sql`now()`,

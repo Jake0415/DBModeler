@@ -1429,3 +1429,9 @@
 | F-1428 | [105 보고] 설정 시스템 BE API 없음 — 050 · 045(사용 중지) · 066 · 067 · 071 ~ 074 · 144 ~ 148 · 150 ~ 153(시스템 사용 중지 · 삭제 보관 · 복원 · 코드 예약 · 시스템 칸). E2E 7건 fixme | 높음 | BE | 105 병합 뒤 T-P4-105b(P4 G6 전) |
 | F-1429 | [105 보고] 권한표 참고 문구가 목업보다 짧음(permsRules MOCK_NOTE) — PERMS에 참고 문구 · 감리 조회 범위를 담는 계약 필요 | 중간 | 계약 | P5 |
 | F-1430 | [105 보고] 052 최종 승인 끄기 — 목업은 업무 영역별, 계약은 시스템별 | 중간 | UX · 계약 | P5 |
+| F-1431 | [307 보고] e2e/behaviors/p4-304-login-sso.spec.ts:107 — IdP로 가는 요청을 POST로 기대하나 제품은 GET(HTTP-Redirect). 시험 기대값을 제품 · 설계(SAML 바인딩)에 맞춤(F-1418 main E2E 때 함께) | 높음 | QA | P4 G6 전 |
+| F-1432 | [307 보고] 확인 요청 메일 본문에 화면 링크 없음(제목 + “NeoDB에서 확인하세요”). 목업 · 설계 · N-07 근거 없음 — 링크가 필요한지 UX 판단 | 낮음 | UX · BE | P5 |
+| F-1433 | [307 보고] p4-307-expiry — 만료 작업 직전 SSE · 공동 편집 열림 단언이 그 사이 화면 요청(요청 시 기한 지남 → 세션 끊김)과 겹치면 실패할 수 있음. 첫 로딩 요청 대기 뒤 3회 연속 통과 | 중간 | QA | P4 G6 전 |
+| F-1434 | [307 보고] G6 실행 환경 — Windows에서 API의 NEODB_SECRETS_DIR · NEODB_SSO_IDP_CERT_FILE은 드라이브 문자 없는 경로(/Users/...)로(그렇지 않으면 인증 방식 저장 409). worktree-env -Reset 뒤 npm run e2e:db:reset -- --snapshot 필요 · -Name 불일치 거부. 관문 스크립트 · 지침에 반영 | 중간 | 조정자 · 도구 | P4 G6 전 |
+| F-1435 | [105 재리뷰 1 R101] apps/web/src/pages/settings/perms/PermsTab.tsx:30 — 감리 감사 로그 ‘조회 범위’ 배지 도움말이 공통 문구(담당 시스템만). 실제는 기록 유형으로 거름(기관 관리 기록 제외) — 감사 로그 행 전용 도움말 | 중간 | FE | P4 G6 전 |
+| F-1436 | [G6P 리뷰 1 TP4G6P-01] apps/worker/test/notify/mail.test.ts:325 · test/integration/expiry-mail.test.ts:580 — 모의 SMTP가 명령 앞 네 글자만 기록해 잘못된 RCPT 명령도 통과. 명령 줄 전체 보존 · RCPT TO 수신 · DATA 미수신 단언(F-1422 마무리) | 중간 | QA | P4 G6 전 |

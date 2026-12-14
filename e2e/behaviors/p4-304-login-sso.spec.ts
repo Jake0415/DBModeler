@@ -135,8 +135,11 @@ test.describe('인증 방식 — 겸용(302 기다림)', () => {
       expect(l.status(), `임시 비밀번호 로그인 ${await l.text()}`).toBe(200);
       const ch = await first.post('/api/v1/auth/password', { data: { current: tempPassword, next: PASSWORD } });
       expect(ch.status(), `비밀번호 바꾸기 ${await ch.text()}`).toBe(200);
-      const meLocal = (await (await first.get('/api/v1/auth/me')).json()) as { pwChangeRequired?: boolean };
-      expect(meLocal.pwChangeRequired ?? false, '임시 비밀번호가 풀렸다').toBe(false);
+      // /auth/me = 200 · pwChangeRequired: false를 명시 단언(칸이 빠지거나 다른 상태 코드면 실패 — F-1414)
+      const meRes = await first.get('/api/v1/auth/me');
+      expect(meRes.status(), `/auth/me ${await meRes.text()}`).toBe(200);
+      const meLocal = (await meRes.json()) as { pwChangeRequired?: boolean };
+      expect(meLocal, '임시 비밀번호가 풀렸다').toHaveProperty('pwChangeRequired', false);
     } finally {
       await first.dispose();
     }

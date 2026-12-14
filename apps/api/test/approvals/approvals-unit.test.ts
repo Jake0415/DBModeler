@@ -56,7 +56,7 @@ describe('[T-P2-202] 행위 · 정책 · 머리 · 목록 입력', () => {
     expect(err(() => parseActBody('approve', { step: 'done' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'step' });
   });
   it('정책 — 두 값 고르기 필수 · 사유 필수 · If-Match(정책 0 허용, 문서 1부터) · Idempotency-Key 필수 · 128자', () => {
-    expect(parsePolicyUpdate({ finalDict: true, selfAppr: false, why: '정책' })).toEqual({ finalDict: true, selfAppr: false, why: '정책' });
+    expect(parsePolicyUpdate({ finalDict: true, selfAppr: false, why: '정책' })).toEqual({ finalDict: true, selfAppr: false, why: '정책', goal: {} });
     expect(err(() => parsePolicyUpdate({ finalDict: true, why: '정책' }))).toMatchObject({ code: 'VALIDATION_REQUIRED_SELECT', field: 'selfAppr' });
     expect(err(() => parsePolicyUpdate({ finalDict: true, selfAppr: 'y', why: '정책' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'selfAppr' });
     expect(err(() => parsePolicyUpdate({ finalDict: true, selfAppr: true, why: ' ' }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'why' });
@@ -64,6 +64,14 @@ describe('[T-P2-202] 행위 · 정책 · 머리 · 목록 입력', () => {
     expect(parseIfMatch('0', 0)).toBe(0);
     expect(err(() => parseIfMatch('0'))).toMatchObject({ code: 'VALIDATION_FORMAT' });
     expect(err(() => parseIfMatch(undefined))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'If-Match' });
+  });
+  it('[F-1357][BH-settings-025][BH-settings-026] 운영 목표 선택 칸 — 목표 준수율 · 결재 기한(정수 · 범위 밖은 400 VALIDATION_FORMAT field), 없는 칸은 그대로(T-P4-202)', () => {
+    expect(parsePolicyUpdate({ finalDict: true, selfAppr: true, why: '목표', goalPct: 95, slaDays: 5 }).goal).toEqual({ goalPct: 95, slaDays: 5 });
+    expect(parsePolicyUpdate({ finalDict: true, selfAppr: true, why: '목표', slaDays: 1 }).goal).toEqual({ slaDays: 1 });
+    expect(err(() => parsePolicyUpdate({ finalDict: true, selfAppr: true, why: '목표', goalPct: 49 }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'goalPct' });
+    expect(err(() => parsePolicyUpdate({ finalDict: true, selfAppr: true, why: '목표', slaDays: 31 }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'slaDays' });
+    expect(err(() => parsePolicyUpdate({ finalDict: true, selfAppr: true, why: '목표', slaDays: '3' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'slaDays' });
+    expect(err(() => parsePolicyUpdate({ finalDict: true, selfAppr: true, why: '목표', other: 1 }))).toMatchObject({ code: 'VALIDATION_MALFORMED' });
   });
   it('목록 질의 — 기본 queue · 50, 잘못된 box · step · limit · cursor는 400 VALIDATION_FORMAT', () => {
     expect(parseListQuery({})).toEqual({ box: 'queue', limit: 50, cursor: null });

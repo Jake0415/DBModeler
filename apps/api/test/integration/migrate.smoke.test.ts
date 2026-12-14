@@ -25,6 +25,8 @@ describe('통합 연기 시험: 마이그레이션 · 트랜잭션', () => {
       'audit.events', 'audit.events_legacy',
       // 0037(T-P4-301): SSO · 인증 정책 표
       'iam.auth_policy',
+      // 0038(T-P4-201): 결재 위임
+      'iam.delegations',
       'iam.reserved_ids', 'iam.sessions',
       'iam.sso_flows', 'iam.sso_links', 'iam.sso_seen',
       'iam.user_areas', 'iam.user_roles', 'iam.user_systems', 'iam.users',

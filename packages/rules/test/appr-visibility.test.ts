@@ -79,6 +79,20 @@ describe('열람 범위 — docVisibility ↔ canUserSeeDoc', () => {
     expect(docMatchesVisibility(docVisibility(ctxOf(), base.find((u) => u.id === 'tda2')!), d, ctx.systemOfArea)).toBe(false);
   });
 
+  it('[ARCH-13.2] 위임 중 대리인의 조회 범위가 원 담당자 담당을 못 덮게 줄면 목록 · 상세 모두 대리 문서를 뺀다(TP4201-R01 · D-144 ②)', () => {
+    // tda(ERP 담당) → tda2 위임. tda2 조회 범위를 담당 시스템(RQMS)으로 줄인다 — delegAgentFits 거짓
+    const narrowed = base.map((u) =>
+      u.id === 'tda' ? { ...u, deleg: { to: 'tda2', from: '2026-11-01', until: '2026-12-31' } }
+        : u.id === 'tda2' ? { ...u, viewScope: 'sys' as const, systems: ['RQMS'] } : u);
+    const ctx = ctxOf({}, narrowed);
+    const agent = narrowed.find((u) => u.id === 'tda2')!;
+    const d: ApprovalDoc = { id: 'X', type: 'model', step: 'da', req: 'tmod', area: 'e_hr', sysAt: { code: 'ERP' }, line: ['da', 'final'], hist: [] };
+    expect(canUserSeeDoc(ctx, agent, d)).toBe(false);
+    expect(docMatchesVisibility(docVisibility(ctx, agent), d, ctx.systemOfArea)).toBe(false);
+    expect(compare(ctx, '대리범위축소').bad).toEqual([]);
+    expect(compare(ctxOf({ selfAppr: false }, narrowed), '대리범위축소+자기승인꺼짐').bad).toEqual([]);
+  });
+
   it('[ARCH-13.2] 결재 중 문서 = 신청자 · 결재선만 — 감리 · 조회만 · 관리자 · 참조자는 못 보고, 끝나면 조회 범위대로 본다', () => {
     const ctx = ctxOf();
     const seen = (id: string, d: ApprovalDoc) => docMatchesVisibility(docVisibility(ctx, base.find((u) => u.id === id)!), d, ctx.systemOfArea);

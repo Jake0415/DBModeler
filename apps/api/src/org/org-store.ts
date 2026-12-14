@@ -186,7 +186,8 @@ export async function createAdminRequest(tx: DbTx, ctx: RulesCtx, me: Actor, ori
 }): Promise<{ row: AdminRequestRow; confirmers: number }> {
   const who = { kind: input.kind, status: 'wait' as const, requester: me.id, target: input.target };
   const confirmers = adminConfirmersOf(ctx, who).map((u) => u.id);
-  if (!confirmers.length && input.kind !== 'profile') throw orgConflict('no_confirmer', input.action);
+  // 이름 · 부서 수정 · 역할 · 시스템 변경 요청(role_change — 본인 요청, T-P4-202)은 확인할 사람이 0명이어도 남긴다(응답 confirmers 0 — 화면 경고)
+  if (!confirmers.length && input.kind !== 'profile' && input.kind !== 'role_change') throw orgConflict('no_confirmer', input.action);
   if (input.kind === 'policy_loosen') {
     // 같은 칸(사전 최종 승인 · 자기 승인 · 시스템별 모델 확정 최종 승인) 대기 요청이 있으면 409 pending_exists
     const keysOf = (v: Record<string, unknown>) => [
@@ -208,12 +209,12 @@ export async function createAdminRequest(tx: DbTx, ctx: RulesCtx, me: Actor, ori
     }).returning() as [AdminRequestRow];
   } catch (e) {
     const c = uniqueViolation(e);
-    if (c === 'admin_requests_role_open_uq' || c === 'admin_requests_profile_open_uq') throw orgConflict('pending_exists', input.action);
+    if (c === 'admin_requests_role_open_uq' || c === 'admin_requests_profile_open_uq' || c === 'admin_requests_rolechg_open_uq') throw orgConflict('pending_exists', input.action);
     throw e;
   }
   await orgAudit(tx, me, origin, { act: '관리 변경 확인 요청', target: `${row.no} ${row.title}`, why: row.why, before: input.before as AuditValues, after: input.after as AuditValues }, input.action);
   const n = input.notice ?? { title: `${row.no} 확인 요청 — ${row.title}`, body: `${me.name} · ${row.why}`, href: adminRequestHref(row.no) };
-  await orgNotify(tx, ctx, `admin-req:${row.id}:wait`, confirmers, input.kind === 'profile' ? 'sys' : 'appr', n.title, n.body, n.href);
+  await orgNotify(tx, ctx, `admin-req:${row.id}:wait`, confirmers, input.kind === 'profile' || input.kind === 'role_change' ? 'sys' : 'appr', n.title, n.body, n.href);
   // 확인 요청 메일(N-07 · T-P4-303) — worker가 받는 사람(rules adminConfirmersOf)을 다시 정해 notify.mails에 넣는다(메일이 꺼져 있으면 넣지 않는다)
   const mail: AdminRequestNotifyPayload = { requestId: row.id, no: row.no, kind: row.kind, requester: me.id, title: row.title };
   await putOutbox(tx, { bizKey: `org:admin_request:${row.id}:wait`, topic: 'org.admin_request', payload: { ...mail } });
