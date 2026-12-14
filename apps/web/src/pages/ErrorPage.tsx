@@ -11,7 +11,7 @@
  *   복사: 클립보드 → 목업 토스트 문구, 안 되면 목업 대체 동작(‘오류 ID를 복사하세요’ 입력 창). 셸 없는 화면에도 토스트 자리를 둔다.
  * 판 정보 꼬리(49줄): 빌드 때 값(lib/buildInfo — D-027, T-P1-26). [검색으로 찾기] = 전체 검색 창(what을 검색어로 — 56줄), 셸이 없으면(세션 없음) 홈으로.
  */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { Me } from '@neodb/api-client';
 import { MeContext } from '../context';
@@ -38,7 +38,8 @@ function josa(w: string, pair: string): string {
   return w + (has ? a : b);
 }
 
-function Body({ code, me }: { code: Code; me: Me | null }) {
+/** checking = 계정 정보를 다시 읽는 중(셸 없이) — 계정에 따라 달라지는 문구(내 담당 시스템)는 그리지 않는다 */
+function Body({ code, me, checking = false }: { code: Code; me: Me | null; checking?: boolean }) {
   const [sp] = useSearchParams();
   const loc = useLocation();
   const nav = useNavigate();
@@ -73,7 +74,13 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
         [head, title] = ['403 · 권한 없음', '이 화면을 볼 권한이 없습니다'];
         text = (
           <>
-            <span>{josa(what ?? '이 화면', '은/는')}</span> 내 조회 범위 밖이라 볼 수 없습니다. 조회 범위: 내 담당 시스템(<span>{mine}</span>).
+            <span>{josa(what ?? '이 화면', '은/는')}</span> 내 조회 범위 밖이라 볼 수 없습니다.
+            {checking ? null : (
+              <>
+                {' '}
+                조회 범위: 내 담당 시스템(<span>{mine}</span>).
+              </>
+            )}
           </>
         );
         acts = (
@@ -245,10 +252,24 @@ function Bare({ children }: { children: ReactNode }) {
   );
 }
 
-/** 세션이 있으면 셸 안 — 세션 확인 요청을 한 번 한다 */
+/**
+ * 세션이 있으면 셸 안 — 세션 확인 요청을 한 번 한다.
+ * 들어올 때 캐시된 계정 정보를 다시 읽는 중이면(권한 회수 뒤 낡음 표시 — OutputsPage FORBIDDEN_SCOPE 등) 다시 읽기가 끝날 때까지
+ * 본문만 셸 없이 그린다 — 낡은 권한의 메뉴 · 역할 문구를 먼저 그리지 않는다(F-1404 · TP4G4F3-02).
+ */
 function WithSession({ code }: { code: Code }) {
   const q = useMe();
+  // 오프라인이면 다시 읽기가 대기(paused)라 isFetching=false — 대기도 ‘아직 다시 읽는 중’으로 본다(TP4FEG6-01)
+  const busy = q.fetchStatus !== 'idle';
+  const [checked, setChecked] = useState(() => !busy);
+  if (!checked && !busy) setChecked(true);
   if (q.isPending) return <div id="app" className="bare" aria-busy="true" />;
+  if (!checked && q.isSuccess)
+    return (
+      <Bare>
+        <Body code={code} me={null} checking />
+      </Bare>
+    );
   if (q.isSuccess && !q.data.pwChangeRequired)
     return (
       <MeContext.Provider value={q.data}>

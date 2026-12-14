@@ -86,7 +86,9 @@ export function ImportExcelPage() {
   const scope = { need: NEED_SCOPE, what: SCOPE_WHAT };
   // 진행 중에는 캐시에 남은 오류로도 판정하지 않는다 — 이번 답을 기다린다
   if (deciding) return <div className="pad" aria-busy="true" />;
-  if (isScope403(areaErr) || isScope403(req.error)) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT, deniedSystem(((isScope403(areaErr) ? areaErr : req.error) as CatalogError).error))} replace />;
+  // 둘 다 범위 밖이면 서버가 시스템 코드를 실어 준 쪽을 쓴다 — 업무 영역 거부는 코드가 없을 수 있다(F-1448 · TP4203-R02 · D-123 ⑤: scope → [담당 시스템 추가 요청])
+  // 단, scope는 주소에 사용자가 넣은 시스템(?system=)이 거부됐을 때만 — 업무 영역만 거부면 scope 없음(존재 숨김 · 역할 문구 + [역할 변경 요청], TP4FEG6-02)
+  if (isScope403(areaErr) || isScope403(req.error)) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT, isScope403(req.error) ? deniedSystem((req.error as CatalogError).error) : undefined)} replace />;
   if (areaErr) return <CatalogFail error={areaErr} onRetry={() => void ar.refetch()} />;
   if (req.error) return <CatalogFail error={req.error} onRetry={() => void req.refetch()} scope={scope} />;
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;

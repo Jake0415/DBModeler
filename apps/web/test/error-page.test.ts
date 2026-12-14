@@ -6,6 +6,8 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
+import { ME_QUERY_KEY } from '../src/session/SessionGate';
+import { onlineManager } from '@tanstack/react-query';
 
 const location = () => screen.getByTestId('location').textContent;
 const box = () => document.querySelector<HTMLElement>('.err')!;
@@ -126,6 +128,74 @@ describe('404 · 찾을 수 없음', () => {
     expect(acts().getByRole('button', { name: '이전 화면' }).className).toBe('btn ghost');
   });
 
+  it('[F-1404][TP4G4F3-02] 낡은 계정 정보(권한 회수 뒤)로 들어오면 — 본문은 바로, 권한 메뉴가 있는 셸은 계정 다시 읽기가 끝난 뒤에', async () => {
+    const f = fakeAuth(meOf('tadm'));
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    const view = renderApp('/error?code=404', (url, init) => (hold && url.endsWith('/api/v1/auth/me') ? hold.then(() => f.responder(url, init)) : f.responder(url, init)));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '관리' })).not.toBeNull());
+    // 다른 화면으로 나갔다가(계정 캐시는 남음) 그사이 권한이 바뀜(Admin → 모델러) — 화면은 계정 정보를 낡음으로만 표시하고 오류 화면으로(OutputsPage FORBIDDEN_SCOPE와 같은 방식)
+    view.go('/print/erd/x');
+    await waitFor(() => expect(location()).toBe('/print/erd/x'));
+    f.state.me = meOf('tmod');
+    hold = new Promise<void>((r) => (release = r));
+    await view.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY, refetchType: 'none' });
+    view.go('/error?code=404');
+    await waitFor(() => expect(location()).toBe('/error?code=404'));
+    // 다시 읽는 동안: 본문은 보이고, 낡은 권한(Admin)의 메뉴 · 셸은 그리지 않는다
+    expect(await screen.findByRole('heading', { name: '찾는 화면이나 문서가 없습니다' })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
+    expect(hasShell()).toBe(false);
+    release();
+    // 다시 읽은 뒤: 새 권한(모델러)의 셸 — ‘관리’ 없음
+    await waitFor(() => expect(hasShell()).toBe(true));
+    expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
+    expect(screen.getByRole('heading', { name: '찾는 화면이나 문서가 없습니다' })).toBeTruthy();
+  });
+  it('[F-1404][TP4FEG6-01] 오프라인이라 계정 다시 읽기가 대기(paused)여도 — 낡은 권한의 메뉴 · 셸을 그리지 않고, 연결되어 다시 읽은 뒤에 새 계정 셸', async () => {
+    const f = fakeAuth(meOf('tadm'));
+    const view = renderApp('/error?code=404', f.responder);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '관리' })).not.toBeNull());
+    view.go('/print/erd/x');
+    await waitFor(() => expect(location()).toBe('/print/erd/x'));
+    f.state.me = meOf('tmod');
+    onlineManager.setOnline(false);
+    try {
+      await view.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY, refetchType: 'none' });
+      view.go('/error?code=404');
+      await waitFor(() => expect(location()).toBe('/error?code=404'));
+      expect(await screen.findByRole('heading', { name: '찾는 화면이나 문서가 없습니다' })).toBeTruthy();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(view.queryClient.getQueryState(ME_QUERY_KEY)!.fetchStatus).toBe('paused');
+      expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
+      expect(hasShell()).toBe(false);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    await waitFor(() => expect(hasShell()).toBe(true));
+    expect(screen.queryByRole('button', { name: '관리' })).toBeNull();
+  });
+  it('[F-1404] 범위 밖 403(?scope=)도 다시 읽는 동안은 낡은 ‘내 담당 시스템’ 문구 · 셸 없이, 끝나면 새 계정으로', async () => {
+    const f = fakeAuth(meOf('tadm'));
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    const view = renderApp('/error?code=404', (url, init) => (hold && url.endsWith('/api/v1/auth/me') ? hold.then(() => f.responder(url, init)) : f.responder(url, init)));
+    await waitFor(() => expect(hasShell()).toBe(true));
+    view.go('/print/erd/x');
+    await waitFor(() => expect(location()).toBe('/print/erd/x'));
+    f.state.me = meOf('tmod');
+    hold = new Promise<void>((r) => (release = r));
+    await view.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY, refetchType: 'none' });
+    view.go(`/error?code=403&what=${encodeURIComponent('공급망 산출물')}&scope=SCM`);
+    await screen.findByRole('heading', { name: '이 화면을 볼 권한이 없습니다' });
+    expect(para().textContent).toBe('공급망 산출물은 내 조회 범위 밖이라 볼 수 없습니다.');
+    expect(acts().getByRole('link', { name: '담당 시스템 추가 요청' })).toBeTruthy();
+    expect(hasShell()).toBe(false);
+    release();
+    await waitFor(() => expect(hasShell()).toBe(true));
+    expect(para().textContent).toMatch(/^공급망 산출물은 내 조회 범위 밖이라 볼 수 없습니다\. 조회 범위: 내 담당 시스템\(.+\)\.$/);
+  });
   it('셸 안의 없는 경로는 404 안내로 바뀐다', async () => {
     renderApp('/nope', fakeAuth(meOf('tmod')).responder);
     await waitFor(() => expect(location()).toBe('/error?code=404'));

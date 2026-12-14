@@ -6,7 +6,7 @@ import { PERMS } from '@neodb/rules';
 import { renderApp } from './render';
 import { fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
-import { PERM_COLS, permCell, permNote } from '../src/pages/settings/perms/permsRules';
+import { AUDIT_VIEW_TIP, PERM_COLS, VIEW_TIP, permCell, permNote } from '../src/pages/settings/perms/permsRules';
 
 afterEach(() => cleanup());
 
@@ -99,7 +99,18 @@ describe('표', () => {
     expect(note('area.manage')).toBe('결재 중인 영역은 회수 뒤 (25)');
     expect(note('out.export')).toBe('모델러는 담당 시스템 · 내려받을 때마다 감사 로그 · 개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만, 사유 (R-14)');
     expect(note('audit.view')).toBe('감리는 기관 관리 기록(설정 · 계정) 빼고 조회 범위 안 (R-12 · R-15)');
-    expect(note('appr.final')).toBe('사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자와 1단계 승인자는 최종 승인할 수 없다');
+    // F-1426(TP4105-05) — 업무 검토 승인자도 최종 승인 불가(15-rbac §2-1 · rules actSelf final: !bizIds)
+    expect(note('appr.final')).toBe('사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자 · 1단계 승인자 · 업무 검토 승인자는 최종 승인할 수 없다');
+  });
+  it('[BH-settings-142] F-1435(TP4105-R101) 감리 감사 로그 ‘조회 범위’ 배지 — 공통 도움말이 아니라 기록 유형으로 거르는 전용 도움말', async () => {
+    await open();
+    const badge = rowOf('audit.view').querySelector('td:nth-child(6) .badge')!;
+    expect(badge.textContent).toBe('조회 범위');
+    expect(badge.getAttribute('title')).toBe(AUDIT_VIEW_TIP);
+    expect(AUDIT_VIEW_TIP).not.toBe(VIEW_TIP);
+    expect(AUDIT_VIEW_TIP).toBe('감리는 기관 관리 기록(설정 · 계정)을 빼고 조회 범위 안의 내려받기 · 공표 · 사전 반영 · 영구 삭제 · 끝난 결재 문서 기록만');
+    // 다른 줄의 조회 범위는 공통 도움말 그대로
+    expect(rowOf('appr.viewall').querySelector('td:nth-child(6) .badge')!.getAttribute('title')).toBe(VIEW_TIP);
   });
   it('[BH-settings-143][R-02] 표 아래 ‘함께 지키는 규칙’ 네 줄', async () => {
     await open();
@@ -125,7 +136,7 @@ describe('permsRules', () => {
     expect(permCell(p('model.view'), '_view')).toEqual({ kind: 'one', text: '조회 범위' });
     expect(permCell(p('model.edit'), '_view')).toEqual({ kind: 'none' });
     // 감사 로그 — rules auditScopeOf 판정: 감리 단독 = 좁은 범위(조회 범위), 나머지 허용 역할 = 전체(TP4105-03)
-    expect(permCell(p('audit.view'), 'auditor')).toEqual({ kind: 'one', text: '조회 범위' });
+    expect(permCell(p('audit.view'), 'auditor')).toEqual({ kind: 'one', text: '조회 범위', tip: AUDIT_VIEW_TIP });
     expect(permCell(p('audit.view'), 'da')).toEqual({ kind: 'one', text: '전체' });
     expect(permCell(p('audit.view'), 'modeler')).toEqual({ kind: 'none' });
     // 목업 note가 없는 권한은 PERMS note, 둘 다 없으면 빈 글

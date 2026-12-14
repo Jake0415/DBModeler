@@ -17,10 +17,16 @@ export const PERM_COLS: ReadonlyArray<readonly [PermCol, string]> = [
 ];
 
 /** 칸 하나 — 없음(‘—’) · 결재 두 배지(사전 전체 + 모델 담당, R-22) · 배지 하나(전체 · 담당 시스템 · 조회 범위) */
-export type PermCell = { kind: 'none' } | { kind: 'appr' } | { kind: 'one'; text: '전체' | '담당 시스템' | '조회 범위' };
+export type PermCell = { kind: 'none' } | { kind: 'appr' } | { kind: 'one'; text: '전체' | '담당 시스템' | '조회 범위'; tip?: string };
 
 /** 조회 범위 배지 툴팁 */
 export const VIEW_TIP = '내부는 기관 전체 · 외주 · 감리는 담당 시스템만';
+
+/**
+ * 감리 감사 로그 ‘조회 범위’ 배지 툴팁(F-1435 · TP4105-R101) — 감리 감사 범위는 시스템만이 아니라 기록 유형으로 거른다
+ * (rules AUDITOR_ACT_RULES_R + 끝난 결재 문서 — 서버 audit-log.service와 같은 판정, 15-rbac §50). 기관 관리 기록(설정 · 계정)은 빠진다.
+ */
+export const AUDIT_VIEW_TIP = '감리는 기관 관리 기록(설정 · 계정)을 빼고 조회 범위 안의 내려받기 · 공표 · 사전 반영 · 영구 삭제 · 끝난 결재 문서 기록만';
 
 /** 역할 열 하나만 가진 사용 중 계정 — 기한 · 임시 비밀번호 없음(칸은 역할만의 판정) */
 const colActor = (col: Role): Actor => ({ id: `_col_${col}`, name: col, roles: [col], systems: [], status: 'active' });
@@ -32,7 +38,7 @@ export function permCell(p: Perm, col: PermCol): PermCell {
   // 감사 로그 — 감리 단독의 좁은 범위는 PERMS scope가 아니라 rules auditScopeOf가 정한다(서버 목록 거르기와 같은 판정, 15-rbac §50 · TP4105-03 · T-P4-201)
   if (p.id === 'audit.view') {
     const a = colActor(col);
-    if (auditScopeOf(colCtx(a), a).kind === 'auditor') return { kind: 'one', text: '조회 범위' };
+    if (auditScopeOf(colCtx(a), a).kind === 'auditor') return { kind: 'one', text: '조회 범위', tip: AUDIT_VIEW_TIP };
   }
   // 결재 줄 중 담당 시스템 범위 — 사전 신청은 기관 전체, 모델 확정은 담당 시스템(두 배지)
   if (p.id.startsWith('appr.') && p.scope === 'sys') return { kind: 'appr' };
@@ -64,7 +70,7 @@ const MOCK_NOTE: Readonly<Partial<Record<Perm['id'], string>>> = {
   'type.map': '담당 시스템만 · 시스템을 등록하면 기본 매핑이 자동으로 생긴다',
   'type.request': '등록은 DA',
   'appr.biz': '할당된 업무 영역의 모델 확정 문서만 — 할당 밖 영역은 수정만, 승인 불가(FB-7a) · 신청자 · DA 승인자는 할 수 없음',
-  'appr.final': '사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자와 1단계 승인자는 최종 승인할 수 없다',
+  'appr.final': '사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자 · 1단계 승인자 · 업무 검토 승인자는 최종 승인할 수 없다',
   'appr.viewall': '결재 중 문서는 신청자 · 결재선만 · 감리는 조회 범위 안 · 나머지는 자기 신청 · 참조 문서만',
   'admin.confirm': '신청자 · 역할을 받는 사람은 확인할 수 없다 · 7일 지나면 자동 취소 (R-01 · R-03)',
   'audit.view': '감리는 기관 관리 기록(설정 · 계정) 빼고 조회 범위 안 (R-12 · R-15)',

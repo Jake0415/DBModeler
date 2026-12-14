@@ -206,9 +206,16 @@ test('[BH-model-497] 엔터티명 · 속성명 · 정의에 HTML 같은 글자 �
   const exp = p.locator('#tr-exp');
   if (await exp.isVisible()) await exp.click();
   await expect(p.locator('#tr-obj')).toContainText(EN);
-  // 엔터티를 골라 속성 그리드 · 패널 — 정의 글자 그대로
+  // 엔터티를 골라 속성 그리드 · 패널 — 정의 글자 그대로(F-1406 · D-146 ③).
+  // 목업 model.html 1009 · 1068 ~ 1074 · 1260 ~ 1261: 엔터티 머리를 누르면 속성 탭(그리드엔 정의 열 없음) — 속성 정의는 행을 고른 상세(ag-desc),
+  // 엔터티 정의는 ‘엔터티’ 탭(ent-desc). 편집 권한(tmod)이면 두 곳 모두 입력 칸이라 칸의 값이 글자 그대로인지 본다.
   await node.locator('.nh').click();
-  await expect(p.getByText(DESC, { exact: false }).first()).toBeVisible();
+  const panel = p.getByRole('complementary', { name: '우측 패널' });
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText(EN);
+  await panel.locator('tbody tr').filter({ hasText: AN }).first().locator('td').nth(2).click();
+  await expect(panel.locator('#ag-desc')).toHaveValue(DESC);
+  await panel.getByRole('tab', { name: '엔터티' }).click();
+  await expect(panel.locator('#ent-desc')).toHaveValue(DESC);
   expect(await p.evaluate(() => (window as unknown as { __x497?: unknown }).__x497), '스크립트가 실행되지 않음').toBeUndefined();
   await expect(p.locator('img[src="x"], [data-x497]'), '끼워 넣은 요소 없음').toHaveCount(0);
 });
