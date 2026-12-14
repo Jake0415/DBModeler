@@ -89,8 +89,17 @@ test.beforeAll(async ({}, info) => {
     for (const k of ['r1', 'r2', 'rdone']) area[k] = await mkArea(adm, 'RQMS', { name: `권감 RQMS ${k}` });
     // 요구사항관리는 최종 승인을 할 기관 담당자가 없다(시험 계정 모두 통합ERP) — 끝낼 문서를 위해 이 시스템의 최종 승인을 끈다
     const s = await adm.get('/api/v1/systems/RQMS');
-    const r = await adm.patch('/api/v1/systems/RQMS', { headers: { 'If-Match': String(((await s.json()) as { rev: number }).rev), 'idempotency-key': randomUUID() }, data: { finalModel: false } });
+    const r = await adm.patch('/api/v1/systems/RQMS', { headers: { 'If-Match': String(((await s.json()) as { rev: number }).rev), 'idempotency-key': randomUUID() }, data: { finalModel: false, why: '권한 감사 — RQMS 기관 담당자 없음' } });
     expect(r.status(), `RQMS 최종 승인 끔 — ${await r.text()}`).toBe(200);
+    // P4(R-01): 끄기는 느슨해지는 변경 — 기관 담당자 확인 뒤 적용
+    const ar = ((await r.json()) as { adminRequest: { id: string } | null }).adminRequest;
+    expect(ar, 'RQMS 최종 승인 끄기 = 확인 요청').toBeTruthy();
+    await withUser('town', async (own) => {
+      const x = (await (await own.get(`/api/v1/admin-requests/${ar!.id}`)).json()) as { rev: number };
+      const c = await own.post(`/api/v1/admin-requests/${ar!.id}/confirm`, { headers: { 'If-Match': String(x.rev) } });
+      expect(c.status(), `RQMS 최종 승인 끄기 확인 — ${await c.text()}`).toBe(200);
+    });
+    expect(((await (await adm.get('/api/v1/systems/RQMS')).json()) as { finalModel: boolean }).finalModel).toBe(false);
   });
   // tbiz 할당 = biz1 ~ biz3(E2E 시드 명령 — D-044)
   execFileSync(process.execPath, ['scripts/e2e-seed-user-areas.mjs', '--user', 'tbiz', '--area', [area.biz1, area.biz2, area.biz3].join(',')], { cwd: ROOT, stdio: 'pipe' });

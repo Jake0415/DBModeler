@@ -440,9 +440,22 @@
       }
     },
     "admin.confirm": {
-      "surface": null,
       "phase": "P4",
-      "why": "관리 변경 확인(두 사람)은 P4 — API 없음"
+      "surface": {
+        "spec": "e2e/rbac/p4-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/admin-requests/{id}/confirm",
+          "ifMatch": "1",
+          "note": "tadm이 낸 결재 정책 느슨하게(policy_loosen) 요청 하나로 판정 — 허용 = canConfirm true + 실제 거절 200, 거부 = 실제 확인 403"
+        },
+        "screen": {
+          "path": "/approvals?box=confirm",
+          "show": "#ar-rows tr[data-ar]",
+          "as": "town",
+          "not": "tmod"
+        }
+      }
     },
     "audit.view": {
       "phase": "P1",
