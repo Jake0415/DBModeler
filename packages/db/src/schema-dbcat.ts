@@ -197,6 +197,8 @@ export const dbcatSnapConstraints = dbcat.table(
 /**
  * 비교 · 준수 실행(05-c2-contract §2 — 제품은 실행 단위로 남긴다) — 판 × 기준(모델 버전 · 사전 세대) × 제외 규칙. 불변.
  * kind = match(basis 필수, basis_detail = 영역 · 버전 · 실제 기준 글) · conform(basis 없음, basis_detail = 사전 세대). summary = 일치율 · 준수율 · 건수.
+ * input_key = 재사용 키(domain dbcatMatchRunKey — 요청 기준 × 제외 규칙 rev × 영역마다 실제 비교본 · 버전 · 작업본 변경 시퀀스 / dbcatConformRunKey).
+ * (snapshot_id, kind, input_key) 하나 — 같은 입력은 이 행을 다시 쓰고, 작업본을 더 고치면(seq) 새 실행(TP5202-03).
  */
 export const dbcatMatchRuns = dbcat.table(
   'match_runs',
@@ -207,6 +209,7 @@ export const dbcatMatchRuns = dbcat.table(
     basis: text('basis', { enum: DBCAT_BASES_DB }),
     ex: jsonb('ex').notNull(),
     basisDetail: jsonb('basis_detail').notNull().default(sql`'{}'::jsonb`),
+    inputKey: text('input_key').notNull(),
     summary: jsonb('summary').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: text('created_by'),
@@ -214,7 +217,9 @@ export const dbcatMatchRuns = dbcat.table(
   (t) => [
     foreignKey({ name: 'match_runs_snapshot_fk', columns: [t.snapshotId], foreignColumns: [dbcatSnapshots.id] }),
     index('match_runs_snapshot_ix').on(t.snapshotId, t.kind, t.createdAt),
+    uniqueIndex('match_runs_input_uq').on(t.snapshotId, t.kind, t.inputKey),
     check('match_runs_kind_ck', sql`${t.kind} in ${list(DBCAT_RUN_KINDS_DB)}`),
+    check('match_runs_input_ck', sql`split_part(${t.inputKey}, '|', 1) = ${t.kind} and length(${t.inputKey}) between 8 and 8000`),
     check('match_runs_basis_ck', sql`(${t.kind} = 'match' and ${t.basis} is not null and ${t.basis} in ${list(DBCAT_BASES_DB)}) or (${t.kind} = 'conform' and ${t.basis} is null)`),
   ],
 );

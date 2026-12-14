@@ -85,6 +85,10 @@ export interface DbcatModelArea {
   area: string; name: string; ver: number | null;
   /** 실제 기준 글 — ‘v3 확정본’ · ‘v1 확정본 (v2 결재 중 · 열람 제한) — 결재 중 사본은 열람 제한이라 확정본으로 비교’(C2X-01) */
   label: string;
+  /** 실제 비교본 — areaView 판정 결과(작업본 열람 제한이면 확정본). 없으면 요청 기준 */
+  basis?: DbcatBasis;
+  /** 작업본 변경 시퀀스(model 작업본의 (ver, seq)의 seq) — 실제 비교본이 작업본이면 필수, 확정본이면 null */
+  seq?: number | null;
   tables: DbcatModelTable[];
 }
 export interface DbcatModelInput { areas: DbcatModelArea[]; /** 확정본 기준에서 확정본이 없어 빠진 영역 이름 */ noConf: string[] }
@@ -106,8 +110,28 @@ export interface DbcatMatchResult {
   counts: Record<DbcatMatchKind, number>;
   ex: { tables: string[]; cols: number; views: string[]; rules: DbcatExRules; isDefault: boolean };
   noConf: string[]; dup: Array<{ t: string; keep: string; skip: string }>; dbDup: string[];
-  basis: DbcatBasis; used: Array<{ area: string; name: string; ver: number | null; label: string }>;
+  basis: DbcatBasis; used: DbcatRunRef[];
   snap: string; src: string; dbms: DbcatDbms;
+}
+
+/** 비교에 실제로 쓴 영역 하나 — 재사용 키(dbcatMatchRunKey)의 입력 */
+export interface DbcatRunRef { area: string; name?: string; ver: number | null; label?: string; basis: DbcatBasis; seq: number | null }
+
+/**
+ * 비교 실행 재사용 키(05-c2 §3 · TP5202-03) — 판 × 요청 기준 × 제외 규칙 rev × 영역마다 실제 비교본(areaView 결과 — 확정본 · 작업본) · 버전 · 작업본 변경 시퀀스.
+ * 같은 버전에서 작업본을 더 고치면 seq가 달라 새로 비교한다. 영역 순서와 무관. 작업본인데 seq가 없으면 키를 만들지 않는다(오래된 결과 재사용 방지).
+ * BE는 dbcat.match_runs.input_key에 이 값을 넣고 (snapshot_id, kind, input_key) 하나로 다시 쓴다.
+ */
+export function dbcatMatchRunKey(i: { basis: DbcatBasis; exRev: number; used: readonly DbcatRunRef[] }): string {
+  const refs = i.used.map((u) => {
+    if (u.basis === 'work' && (u.seq == null || !Number.isInteger(u.seq) || u.seq < 0)) throw new TypeError(`작업본 비교에는 변경 시퀀스가 필요합니다(영역 ${u.area})`);
+    return u.basis === 'work' ? `${u.area}:work:v${u.ver ?? '-'}:s${u.seq}` : `${u.area}:conf:v${u.ver ?? '-'}`;
+  });
+  return `match|${i.basis}|ex${i.exRev}|${refs.sort().join(',')}`;
+}
+/** 준수 실행 재사용 키 — 판 × 제외 규칙 rev × 사전 세대(BE가 정한 표준 사전 판 표시) */
+export function dbcatConformRunKey(i: { exRev: number; dict: string }): string {
+  return `conform|ex${i.exRev}|dict:${i.dict}`;
 }
 
 const pct = (a: number, b: number) => (b ? +((a / b) * 100).toFixed(1) : null);
@@ -208,7 +232,7 @@ export function dbcatMatch(
     rows, tables, areas, sys: { same: counts.same, total, rate: pct(counts.same, total) }, counts,
     ex: { tables: exT, cols: exCols, views, rules: ex, isDefault: dbcatExIsDefault(ex) },
     noConf: model.noConf.slice(), dup, dbDup, basis,
-    used: model.areas.map((a) => ({ area: a.area, name: a.name, ver: a.ver, label: a.label })),
+    used: model.areas.map((a) => { const b = a.basis ?? basis; return { area: a.area, name: a.name, ver: a.ver, label: a.label, basis: b, seq: b === 'work' ? (a.seq ?? null) : null }; }),
     snap: snap.id, src: src.id, dbms: src.dbms,
   };
 }

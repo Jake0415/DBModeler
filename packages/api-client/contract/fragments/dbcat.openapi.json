@@ -3885,7 +3885,7 @@
           "dbcat"
         ],
         "summary": "모델-DB 비교(일치율 · 항목)",
-        "description": "BH-db-catalog-043 ~ 047 · 05-c2 §3. 모델 = 그 시스템의 사용 중인 업무 영역(model 투영 · 확정본 또는 작업본 — 볼 수 없는 모델이 드러나지 않게 dbcat.view 범위 = model.view 범위). 서버는 같은 입력(판 × 기준 · 모델 버전 × 제외 규칙 rev)의 실행이 있으면 다시 쓰고, 없으면 dbcat.match_runs · match_items에 남긴다(runId). 권한 dbcat.view — 범위 view(계정의 조회 범위: 내부는 기관 전체, 외주 · 감리는 담당 시스템). 없으면 403 FORBIDDEN(화면은 탭 대신 ‘DB 카탈로그를 볼 권한이 없습니다’ 안내), 범위 밖 시스템은 404가 아닌 403 FORBIDDEN_SCOPE. 구조 정보만(데이터 값 없음).",
+        "description": "BH-db-catalog-043 ~ 047 · 05-c2 §3. 모델 = 그 시스템의 사용 중인 업무 영역(model 투영 · 확정본 또는 작업본 — 볼 수 없는 모델이 드러나지 않게 dbcat.view 범위 = model.view 범위). 서버는 같은 입력의 실행이 있으면 다시 쓰고, 없으면 dbcat.match_runs · match_items에 남긴다(runId). 같은 입력 = 재사용 키 domain dbcatMatchRunKey(판 × 요청 기준 × 제외 규칙 rev × 영역마다 areaView가 정한 실제 비교본(확정본 · 작업본) · 버전 · 작업본 변경 시퀀스(seq)) — 같은 버전에서 작업본을 더 고치면 seq가 달라 새로 비교한다(05-c2 §3). 키는 match_runs.input_key에 넣고 (snapshot_id, kind, input_key) 유일 색인으로 하나만 남긴다(동시에 두 요청이 와도 한 실행). 응답 used[]에 영역마다 실제 비교본 basis · seq가 실린다. 권한 dbcat.view — 범위 view(계정의 조회 범위: 내부는 기관 전체, 외주 · 감리는 담당 시스템). 없으면 403 FORBIDDEN(화면은 탭 대신 ‘DB 카탈로그를 볼 권한이 없습니다’ 안내), 범위 밖 시스템은 404가 아닌 403 FORBIDDEN_SCOPE. 구조 정보만(데이터 값 없음).",
         "x-perm": "dbcat.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -3938,7 +3938,9 @@
                       "area": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
                       "name": "요구사항",
                       "ver": 3,
-                      "label": "v3 확정본"
+                      "label": "v3 확정본",
+                      "basis": "conf",
+                      "seq": null
                     }
                   ],
                   "noConf": [
@@ -5152,7 +5154,7 @@
           "dbcat"
         ],
         "summary": "ddl 화면 ‘DBMS 비교’ 패널 — 이 업무 영역 비교 요약",
-        "description": "05-c2 §7 ddl.html · C2U-02. 영역의 시스템 범위로 판정(범위 밖은 403 FORBIDDEN_SCOPE). 권한 dbcat.view — 범위 view(계정의 조회 범위: 내부는 기관 전체, 외주 · 감리는 담당 시스템). 없으면 403 FORBIDDEN(화면은 탭 대신 ‘DB 카탈로그를 볼 권한이 없습니다’ 안내), 범위 밖 시스템은 404가 아닌 403 FORBIDDEN_SCOPE. 구조 정보만(데이터 값 없음).",
+        "description": "05-c2 §7 ddl.html · C2U-02 · C2X-12. 요청 sourceId · basis = 패널에서 고른 원천 · 기준 모델(바꾸면 다시 부른다). sourceId가 없으면 판이 있는 원천에서 domain dbcatPickSource(판이 있는 운영 사용 → 판이 있는 사용 → 판이 있는 것)로 정한다 — 카탈로그 기본값 · 시스템 홈과 같은 규칙. basis가 없으면 이 영역에 확정본이 있으면 conf, 없으면 work(목업 기본값). 다른 시스템의 원천 · 판이 없는 원천이면 404 NOT_FOUND, 형식이 틀리면 400 VALIDATION_FORMAT. 응답 sourceId · basis = 실제로 쓴 원천 · 요청 기준, used = 이 영역의 실제 비교본(basis · 버전 · 작업본 변경 시퀀스 — 결재 중 열람 제한이면 확정본). 비교 실행은 dbcatGetMatch와 같은 재사용 키(dbcatMatchRunKey)로 다시 쓴다. 영역의 시스템 범위로 판정(범위 밖은 403 FORBIDDEN_SCOPE). 권한 dbcat.view — 범위 view(계정의 조회 범위: 내부는 기관 전체, 외주 · 감리는 담당 시스템). 없으면 403 FORBIDDEN(화면은 탭 대신 ‘DB 카탈로그를 볼 권한이 없습니다’ 안내), 범위 밖 시스템은 404가 아닌 403 FORBIDDEN_SCOPE. 구조 정보만(데이터 값 없음).",
         "x-perm": "dbcat.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -5164,11 +5166,35 @@
           "FORBIDDEN_SCOPE",
           "NOT_FOUND",
           "VALIDATION_MALFORMED",
-          "SERVER_INTERNAL"
+          "SERVER_INTERNAL",
+          "VALIDATION_FORMAT"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/AreaId"
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^SRC-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)$"
+            },
+            "description": "비교할 원천(패널의 원천 고르기 — ddl.html C2X-12). 이 영역 시스템의 판이 있는 원천"
+          },
+          {
+            "name": "basis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "conf",
+                "work"
+              ]
+            },
+            "description": "기준 모델 — 확정본 · 작업본(패널의 기준 고르기). 작업본은 areaView 판정(결재 중 열람 제한이면 확정본)"
           }
         ],
         "responses": {
@@ -5182,6 +5208,15 @@
                 "example": {
                   "sourceId": "SRC-RQMS-OP",
                   "snapshotId": "CAT-RQMS-OP-2",
+                  "basis": "work",
+                  "used": {
+                    "area": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
+                    "name": "요구사항",
+                    "ver": 4,
+                    "label": "v4 작업본",
+                    "basis": "work",
+                    "seq": 17
+                  },
                   "counts": {
                     "model": 2,
                     "db": 1,
@@ -6951,31 +6986,7 @@
           "used": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "area",
-                "name",
-                "ver",
-                "label"
-              ],
-              "properties": {
-                "area": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "ver": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "label": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/components/schemas/DbcatRunRef"
             }
           },
           "noConf": {
@@ -7466,6 +7477,8 @@
         "required": [
           "sourceId",
           "snapshotId",
+          "basis",
+          "used",
           "counts",
           "rate",
           "rows"
@@ -7482,6 +7495,25 @@
               "string",
               "null"
             ]
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "conf",
+              "work"
+            ],
+            "description": "요청 기준(없으면 확정본이 있으면 conf, 없으면 work)"
+          },
+          "used": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DbcatRunRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 영역의 실제 비교본 — 판이 없거나 확정본 기준에서 확정본이 없어 빠지면 null"
           },
           "counts": {
             "oneOf": [
@@ -7523,7 +7555,7 @@
             }
           }
         },
-        "description": "ddl.html ‘DBMS 비교’ 패널(05-c2 §7) — 이 업무 영역을 운영 원천 최신 판과 비교(작업본 기준, 이 영역 테이블만). rows = 다른 행 앞 6개. 판이 없으면 snapshotId null(‘수집한 판이 없습니다’)"
+        "description": "ddl.html ‘DBMS 비교’ 패널(05-c2 §7) — 이 업무 영역을 고른 원천(없으면 dbcatPickSource)의 최신 판과 고른 기준(확정본 · 작업본)으로 비교(이 영역 테이블만). rows = 다른 행 앞 6개. 판이 없으면 snapshotId null(‘수집한 판이 없습니다’)"
       },
       "DbcatOutputCard": {
         "type": "object",
@@ -7603,6 +7635,52 @@
             "description": "CSV(UTF-8 · CP949, 첫 줄 = 열 이름) · 엑셀(.xlsx — 첫 시트 첫 행 = 열 이름). 종류(테이블 · 컬럼 · 제약)는 열 구성으로 판별(파일 이름 무관)"
           }
         }
+      },
+      "DbcatRunRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "area",
+          "name",
+          "ver",
+          "label",
+          "basis",
+          "seq"
+        ],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ver": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "conf",
+              "work"
+            ],
+            "description": "실제 비교본 — areaView 판정 결과(요청이 작업본이어도 결재 중 열람 제한이면 conf, C2X-01)"
+          },
+          "seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "작업본 변경 시퀀스(model 작업본 (ver, seq)의 seq) — basis = work면 값, conf면 null"
+          }
+        },
+        "description": "비교에 실제로 쓴 영역 하나(domain DbcatRunRef) — 재사용 키 dbcatMatchRunKey의 입력. label = 실제 기준 글"
       }
     }
   }

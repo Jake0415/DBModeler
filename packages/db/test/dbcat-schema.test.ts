@@ -27,6 +27,10 @@ describe('dbcat 스키마 ↔ domain 값 목록', () => {
     expect(cfg[2]!.primaryKeys[0]!.columns.map((c) => c.name)).toEqual(['snapshot_id', 'schema_name', 'table_name']);
     expect(cfg[3]!.primaryKeys[0]!.columns.map((c) => c.name)).toEqual(['snapshot_id', 'schema_name', 'table_name', 'column_name']);
     expect(cfg[4]!.primaryKeys[0]!.columns.map((c) => c.name)).toEqual(['snapshot_id', 'schema_name', 'table_name', 'constraint_name', 'column_name']);
+    // TP5202-03 — 비교 · 준수 실행 재사용 키(domain dbcatMatchRunKey · dbcatConformRunKey)는 판 × 종류마다 하나
+    const run = getTableConfig(dbcatMatchRuns);
+    expect(run.columns.find((c) => c.name === 'input_key')).toMatchObject({ notNull: true });
+    expect(run.indexes.map((i) => `${i.config.name} ${i.config.unique} ${i.config.columns.map((c) => (c as { name: string }).name).join(',')}`)).toContain('match_runs_input_uq true snapshot_id,kind,input_key');
     // 원천은 catalog.systems 외래 키가 없다(CAT-9 — 시스템을 영구 삭제해도 보관)
     expect(cfg[0]!.foreignKeys).toEqual([]);
   });

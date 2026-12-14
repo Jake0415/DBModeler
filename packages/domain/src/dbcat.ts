@@ -500,7 +500,7 @@ SELECT n.nspname AS "SCHEMA_NAME", c.relname AS "TABLE_NAME",
 
 -- 2) columns.csv
 SELECT n.nspname AS "SCHEMA_NAME", c.relname AS "TABLE_NAME", a.attnum AS "COLUMN_ID", a.attname AS "COLUMN_NAME",
-       upper(format_type(a.atttypid, NULL)) AS "DATA_TYPE",
+       upper(format_type(a.atttypid, a.atttypmod)) AS "DATA_TYPE",
        CASE WHEN a.atttypid IN (1042, 1043) AND a.atttypmod > 0 THEN a.atttypmod - 4 END AS "DATA_LENGTH",
        CASE WHEN a.atttypid IN (1042, 1043) THEN 'C' END AS "CHAR_USED",
        CASE WHEN a.atttypid = 1700 AND a.atttypmod > 0 THEN ((a.atttypmod - 4) >> 16) & 65535 END AS "DATA_PRECISION",

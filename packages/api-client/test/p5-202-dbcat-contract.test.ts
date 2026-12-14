@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PERMS } from '@neodb/rules';
-import { DBCAT_LIMIT, ERRORS, dbcatCheckSchemas, dbcatExRules, dbcatFingerprint, dbcatSnapshotId, dbcatSourceId, type ErrorCode } from '@neodb/domain';
+import { DBCAT_LIMIT, ERRORS, dbcatMatchRunKey, dbcatCheckSchemas, dbcatExRules, dbcatFingerprint, dbcatSnapshotId, dbcatSourceId, type ErrorCode } from '@neodb/domain';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -210,6 +210,37 @@ describe('dbcat 계약 조각 — operation · x-perm · x-errors', () => {
       }
     }
     expect(bad).toEqual([]);
+  });
+
+  it('[TP5202-02][BH-db-catalog-044] ddl 비교 패널 — 영역 요약은 원천 · 기준(확정본 · 작업본)을 받고, 없으면 dbcatPickSource · 확정본이 있으면 확정본', () => {
+    const o = op('dbcatGetAreaSummary');
+    expect(params('dbcatGetAreaSummary')).toEqual(['AreaId', 'query:sourceId', 'query:basis']);
+    const q = (n: string) => (o.parameters as Array<{ name?: string; in?: string; required?: boolean; schema?: Schema }>).find((p) => p.name === n)!;
+    expect(q('sourceId')).toMatchObject({ in: 'query', required: false, schema: { pattern: doc.components.parameters.SourceId!.schema.pattern } });
+    expect(q('basis')).toMatchObject({ in: 'query', required: false, schema: { enum: ['conf', 'work'] } });
+    expect(q('basis').schema!).not.toHaveProperty('default');
+    expect(o.description).toContain('sourceId가 없으면 판이 있는 원천에서 domain dbcatPickSource');
+    expect(o.description).toContain('basis가 없으면 이 영역에 확정본이 있으면 conf, 없으면 work');
+    expect(o.description).toContain('다른 시스템의 원천 · 판이 없는 원천이면 404 NOT_FOUND');
+    expect(o['x-errors']).toEqual(expect.arrayContaining(['NOT_FOUND', 'VALIDATION_FORMAT']));
+    const sch = deref(S.DbcatAreaSummary!);
+    expect(sch.required).toEqual(expect.arrayContaining(['sourceId', 'snapshotId', 'basis', 'used']));
+    expect(deref(sch.properties!.basis!).enum).toEqual(['conf', 'work']);
+    expect(o.responses['200']!.content!['application/json']!.example).toMatchObject({ sourceId: 'SRC-RQMS-OP', basis: 'work', used: { basis: 'work', seq: expect.any(Number) } });
+  });
+
+  it('[TP5202-03][BH-db-catalog-043] 비교 재사용 키 = 판 × 기준 × 제외 규칙 rev × 영역마다 실제 비교본 · 버전 · 작업본 변경 시퀀스(dbcatMatchRunKey)', () => {
+    const o = op('dbcatGetMatch');
+    expect(o.description).toContain('domain dbcatMatchRunKey');
+    expect(o.description).toContain('작업본 변경 시퀀스');
+    expect(o.description).toContain('match_runs.input_key');
+    const used = deref(deref(S.DbcatMatch!).properties!.used!.items!);
+    expect(used.required).toEqual(['area', 'name', 'ver', 'label', 'basis', 'seq']);
+    expect(used.properties!.basis!.enum).toEqual(['conf', 'work']);
+    expect(used.properties!.seq!.type).toEqual(['integer', 'null']);
+    // 예시의 used로 키를 만들 수 있다(작업본이면 seq가 있다)
+    const ex = o.responses['200']!.content!['application/json']!.example as { basis: 'conf' | 'work'; used: Array<{ area: string; ver: number | null; basis: 'conf' | 'work'; seq: number | null }> };
+    expect(dbcatMatchRunKey({ basis: ex.basis, exRev: 1, used: ex.used })).toBe('match|conf|ex1|3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824:conf:v3');
   });
 
   it('[ARCH-13.7] 조각이 계약 검사(api:check 규칙 C1 ~ C13)를 통과한다', async () => {
