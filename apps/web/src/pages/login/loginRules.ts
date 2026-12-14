@@ -131,3 +131,23 @@ export const SSO_ONLY_TEXT = formatMessage('error.auth.ssoOnly');
 
 /** IdP로 떠나기(GET) — 시험이 바꿔 끼울 수 있게 한 곳에 */
 export const idpNav = { assign: (url: string): void => window.location.assign(url) };
+
+/**
+ * 로그인 뒤 시작 화면 주소(목업 login.html 63줄 go() — dbm-start). 안전한 from이 없을 때만 쓴다(BH-login-038 · 041).
+ * 결재함 → /approvals · 최근 업무 영역 → /model?area=<그 사람이 마지막에 연 영역>(없으면 /model) · 그 밖 → 홈.
+ */
+export function startPath(start: 'home' | 'approvals' | 'recent', lastArea: string): string {
+  if (start === 'approvals') return '/approvals';
+  if (start === 'recent') return lastArea ? `/model?area=${encodeURIComponent(lastArea)}` : '/model';
+  return '/';
+}
+
+/**
+ * SSO 시작 때 넘길 돌아갈 화면(TP4204-01 — 목업 login.html 70줄: SSO 성공도 같은 go()). 서버는 IdP에서 돌아오면 이 주소로 보내므로
+ * 시작할 때 정한다: 안전한 from이 먼저, 없으면 시작 화면 설정. 홈이면 비운다(서버 기본 ‘/’).
+ * 최근 업무 영역은 IdP가 사람을 정하기 전이라 누구의 마지막 영역인지 모른다 — /model(모델 화면이 기본 영역을 연다).
+ */
+export function ssoReturnTo(back: string | null, start: 'home' | 'approvals' | 'recent'): string | null {
+  if (back) return back;
+  return start === 'home' ? null : startPath(start, '');
+}

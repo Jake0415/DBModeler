@@ -46,17 +46,17 @@ describe('머리 · 탭 — mypage.html 22 ~ 34줄', () => {
   it('[BH-mypage-002] 탭은 목업 순서 — 프로필 · 내 신청(T-P3-042) · 복구 사본(T-P2-406r D-051) · 알림 설정(T-P3-703) · 보안 (밑줄 탭 — tablist · aria-selected · 화살표 키) · 주소 #security로 바로 열기', async () => {
     open('/mypage#security');
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['프로필', '내 신청', '복구 사본', '알림 설정', '보안']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['프로필', '내 신청', '내 작업', '복구 사본', '알림 설정', '보안', '환경']);
     expect(screen.getByRole('tablist')).toBeTruthy();
-    expect(tabs[4]!.getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[4]!.id);
+    expect(tabs[5]!.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[5]!.id);
     expect(screen.getByLabelText('지금 비밀번호')).toBeTruthy();
-    fireEvent.keyDown(tabs[4]!, { key: 'ArrowLeft' });
-    expect(tabs[3]!.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs[3]);
-    expect(screen.queryByLabelText('지금 비밀번호')).toBeNull();
-    fireEvent.click(tabs[4]!);
+    fireEvent.keyDown(tabs[5]!, { key: 'ArrowLeft' });
     expect(tabs[4]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs[4]);
+    expect(screen.queryByLabelText('지금 비밀번호')).toBeNull();
+    fireEvent.click(tabs[5]!);
+    expect(tabs[5]!.getAttribute('aria-selected')).toBe('true');
   });
 
   it('[BH-mypage-002] 맞는 탭이 없는 해시는 첫 탭(프로필)', async () => {
@@ -117,7 +117,7 @@ describe('프로필 — mypage.html 38 ~ 47 · 286 ~ 296줄', () => {
     expect($('#p-acct')!.textContent).not.toContain('사용 기한');
   });
 
-  it('[BH-mypage-014] [권한표 보기] — 펼침 · 접힘(aria-expanded), 할 수 있는 일 × 역할 5 + 나(Me.can)', async () => {
+  it('[BH-mypage-014] [권한표 보기] — 펼침 · 접힘(aria-expanded), 할 수 있는 일 × 역할 5 + 나(서버 권한표 iamGetMyPermissions — F-1444)', async () => {
     open('/mypage', 'tmod', (_f, me) => {
       me.can = ['model.edit'];
     });
@@ -125,6 +125,7 @@ describe('프로필 — mypage.html 38 ~ 47 · 286 ~ 296줄', () => {
     expect(btn.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(btn);
     expect(btn.getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect($('#p-perms table')).toBeTruthy());
     const tbl = $('#p-perms table')!;
     expect([...tbl.querySelectorAll('thead th')].map((t) => t.textContent)).toEqual(['할 수 있는 일', '모델러', 'DA', '기관 담당자', 'Admin', '감리', '나']);
     const row = [...tbl.querySelectorAll('tbody tr')].find((r) => r.firstElementChild!.textContent === '모델 편집 · 표준 맞추기 · DDL 가져오기')!;

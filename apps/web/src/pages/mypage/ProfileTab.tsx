@@ -5,34 +5,28 @@
  * - 연락처 · 표시 이름(BH-mypage-004 ~ 010): 내 연락처 · 표시 이름을 저장하는 서버 API가 없다 — 칸은 목업 자리에 흐리게 + 이유로 둔다
  *   (판정 · 하이픈은 myRules fmtPhone · checkProfile로 시험, 저장 연결은 BE 후속). 표시 이름 = 계정 이름.
  * - 역할(BH-mypage-011 ~ 022): 역할 배지 · 담당 시스템 · 계정 줄(종류 · 사업 · 기한 · D-n · 조회 범위 · 확인 대기 역할 · 임시 비밀번호) ·
- *   권한표 보기(PERMS — 설정 › 권한표와 같은 데이터) · 역할 변경 요청(RoleRequest).
+ *   권한표 보기(서버 iamGetMyPermissions — 설정 › 권한표와 같은 데이터, F-1444) · 역할 변경 요청(RoleRequest).
  * - 결재 위임(BH-mypage-023 ~ 030): DelegationRow — 내 계정 canDelegate가 아니면 숨김.
  */
 import { useState } from 'react';
 import type { Me, MyAccount } from '@neodb/api-client';
-import { ALL_SYSTEMS, ROLE_NAME, daysLeftOf, type Role } from '@neodb/domain';
-import { PERMS } from '@neodb/rules';
+import { ALL_SYSTEMS, daysLeftOf } from '@neodb/domain';
+import { failureSentence } from '../../session/failure';
 import { useToday } from '../../context';
 import { DelegationRow } from './Delegation';
 import { ProfileRequestRow } from './ProfileRequest';
-import { useMyAccount } from './myApi';
+import { useMyAccount, useMyPermissions } from './myApi';
 import { acctLine, scopeLine } from './myRules';
 import { useRoleRequest } from './RoleRequest';
-
-/** 권한표 열 — 목업 295줄 COLS */
-const COLS: ReadonlyArray<[Role, string]> = [
-  ['modeler', ROLE_NAME.modeler],
-  ['da', ROLE_NAME.da],
-  ['owner', ROLE_NAME.owner],
-  ['admin', ROLE_NAME.admin],
-  ['auditor', ROLE_NAME.auditor],
-];
 
 const sysText = (systems: readonly string[]) => (systems.includes(ALL_SYSTEMS) ? ALL_SYSTEMS : systems.join(', '));
 const CONTACT_OFF = '연락처 · 표시 이름은 아직 이 화면에서 바꿀 수 없습니다 — 서버 연결 준비 중';
 
-function PermTable({ me }: { me: Me }) {
+/** 권한표 보기 — 열 · 칸 · 나는 서버 권한표(iamGetMyPermissions — 설정 › 권한표와 같은 데이터) 그대로, 화면이 다시 계산하지 않는다(F-1444) */
+function PermTable() {
   const [open, setOpen] = useState(false);
+  const q = useMyPermissions(open);
+  const t = q.data;
   return (
     <>
       <div className="u-mt-8">
@@ -41,37 +35,49 @@ function PermTable({ me }: { me: Me }) {
         </button>
       </div>
       <div id="p-perms" hidden={!open}>
-        {open && (
-          <>
-            <table className="tbl set-tbl u-mt-8">
-              <thead>
-                <tr>
-                  <th>할 수 있는 일</th>
-                  {COLS.map(([r, n]) => (
-                    <th className="pm-r" key={r}>
-                      {n}
-                    </th>
-                  ))}
-                  <th className="pm-r">나</th>
-                </tr>
-              </thead>
-              <tbody>
-                {PERMS.map((p) => (
-                  <tr key={p.id}>
-                    <td>{p.n}</td>
-                    {COLS.map(([r]) => (
-                      <td className="pm-r" key={r}>
-                        {p.roles.includes('*') || p.roles.includes(r) ? '●' : <span className="faint">—</span>}
-                      </td>
+        {open &&
+          (q.isError ? (
+            <div className="banner danger u-mt-8" role="alert">
+              <div className="grow">{failureSentence('권한표를 불러오지 못했습니다', q.error.status < 500 ? q.error.error : undefined)}</div>
+              <button className="btn sm" type="button" onClick={() => void q.refetch()}>
+                다시 시도
+              </button>
+            </div>
+          ) : t ? (
+            <>
+              <table className="tbl set-tbl u-mt-8">
+                <thead>
+                  <tr>
+                    <th>할 수 있는 일</th>
+                    {t.cols.map((c) => (
+                      <th className="pm-r" key={c.role}>
+                        {c.label}
+                      </th>
                     ))}
-                    <td className="pm-r">{me.can.includes(p.id) ? <b>●</b> : <span className="faint">—</span>}</td>
+                    <th className="pm-r">나</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="caption muted u-mt-4">설정 › 권한표와 같은 데이터입니다. 범위(전체 · 담당 시스템 · 조회 범위)는 설정 › 권한표에서 봅니다.</div>
-          </>
-        )}
+                </thead>
+                <tbody>
+                  {t.rows.map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.n}</td>
+                      {t.cols.map((c, i) => (
+                        <td className="pm-r" key={c.role}>
+                          {p.cells[i] ? '●' : <span className="faint">—</span>}
+                        </td>
+                      ))}
+                      <td className="pm-r">{p.mine ? <b>●</b> : <span className="faint">—</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="caption muted u-mt-4">{t.note}</div>
+            </>
+          ) : (
+            <div className="caption muted u-mt-8" aria-busy="true">
+              불러오는 중입니다
+            </div>
+          ))}
       </div>
     </>
   );
@@ -230,7 +236,7 @@ export function ProfileTab({ me, barOn = false }: { me: Me; barOn?: boolean }) {
           </div>
           <div className="u-mt-8" id="p-acct">
             {a ? <AcctLines a={a} /> : <MeLine me={me} />}
-            <PermTable me={me} />
+            <PermTable />
           </div>
           {rr.state}
         </div>

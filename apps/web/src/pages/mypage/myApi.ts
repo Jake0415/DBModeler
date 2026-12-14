@@ -5,7 +5,7 @@
  */
 import { useEffect } from 'react';
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import type { AdminRequest, ApiClient, ApiResult, ClientError, MyAccount, MyDelegationState, MyRoleRequest } from '@neodb/api-client';
+import type { AdminRequest, ApiClient, ApiResult, ClientError, MyAccount, MyDelegationState, MyPermTable, MyRoleRequest } from '@neodb/api-client';
 import { useApi, useMeData } from '../../context';
 import { actorRefused } from '../../session/actor';
 import { failureSentence } from '../../session/failure';
@@ -27,6 +27,7 @@ export const myKeys = {
   deleg: (id: string) => ['my', id, 'deleg'] as const,
   role: (id: string) => ['my', id, 'role-request'] as const,
   prof: (id: string) => ['my', id, 'profile-request'] as const,
+  perms: (id: string) => ['my', id, 'permissions'] as const,
 };
 
 function useMyQuery<T>(key: QueryKey, run: (api: ApiClient, signal: AbortSignal) => Promise<ApiResult<T>>, enabled = true, empty204 = false) {
@@ -79,4 +80,9 @@ export function useMyRoleRequest() {
 export function useMyProfileRequest() {
   const me = useMeData();
   return useMyQuery<AdminRequest>(myKeys.prof(me.id), (api, signal) => api.call('orgGetMyProfileRequest', { signal }) as Promise<ApiResult<AdminRequest>>, true, true);
+}
+/** 내 권한표(iamGetMyPermissions — 열 · 칸 · 나는 서버 값 그대로, F-1444). 권한표를 펼칠 때만 읽는다 */
+export function useMyPermissions(enabled: boolean) {
+  const me = useMeData();
+  return useMyQuery<MyPermTable>(myKeys.perms(me.id), (api, signal) => api.call('iamGetMyPermissions', { signal }), enabled);
 }

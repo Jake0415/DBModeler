@@ -1088,7 +1088,7 @@ describe('마이페이지 › 복구 사본', () => {
 
   it('[BH-mypage-065][BH-mypage-066][Q-S2][BH-model-507] 내 사본만 · 만료 정리 안내 · [모델에서 열기] = ?recover=1&rkey=', async () => {
     const { store } = await openMy({ old: true });
-    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '내 신청', '복구 사본 1', '알림 설정', '보안']));
+    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '내 신청', '내 작업', '복구 사본 1', '알림 설정', '보안', '환경']));
     const row = $$('#rc-body tr')[0]!;
     expect(row.textContent).toContain('인사관리');
     expect(row.textContent).toContain('v3');
@@ -1113,7 +1113,61 @@ describe('마이페이지 › 복구 사본', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
     await waitFor(() => expect(toasts()).toContain('복구 사본을 지웠습니다'));
     await waitFor(() => expect($('#rc-body')!.textContent).toBe('이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다'));
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '내 신청', '복구 사본', '알림 설정', '보안']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '내 신청', '내 작업', '복구 사본', '알림 설정', '보안', '환경']);
+  });
+
+  // T-P4-204 — 목업 mypage.html 327 ~ 353줄(같은 버전 사본 i/n · 바뀐 항목 · 지우기 이름 · 다음 [지우기]로 초점 · 창 초점에 다시 읽기)
+  async function openTwo() {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    await createRecoverStore(kv, { loadId: 'A', now: () => Date.now() - 2 * 3600_000 }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy: copyOf('하나'), update: new Uint8Array() });
+    await createRecoverStore(kv, { loadId: 'B' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '서버 저장 실패', base, copy: copyOf('둘'), update: new Uint8Array() });
+    restores.push(installRecoverStore(store));
+    renderApp('/mypage#recovery', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($$('#rc-body tr')).toHaveLength(2));
+    return { store, kv };
+  }
+
+  it('[BH-mypage-066][BH-mypage-071] 같은 영역 · 버전 사본 둘 — 최신 순 · ‘같은 버전 사본 i/n’ · 바뀐 항목 종류별 · [모델에서 열기]는 고른 사본의 키', async () => {
+    const { store } = await openTwo();
+    const L = await store.list('tmod');
+    const keyB = L.find((c) => c.key.endsWith(':B'))!.key;
+    const keyA = L.find((c) => c.key.endsWith(':A'))!.key;
+    const rows = $$('#rc-body tr');
+    expect(rows[0]!.textContent).toContain('같은 버전 사본 1/2');
+    expect(rows[1]!.textContent).toContain('같은 버전 사본 2/2');
+    expect(rows[0]!.textContent).toContain('서버 저장 실패');
+    expect(rows[0]!.querySelector('.rc-brk')!.textContent).toBe('바뀐 항목: 엔터티 1');
+    const links = $$('#rc-body a').map((a) => a.getAttribute('href'));
+    expect(links).toEqual([`/model?area=a1&recover=1&rkey=${encodeURIComponent(keyB)}`, `/model?area=a1&recover=1&rkey=${encodeURIComponent(keyA)}`]);
+    const t0 = rows[0]!.querySelectorAll('td')[2]!.textContent!.slice(0, 16);
+    expect(within(rows[0]!).getByRole('button', { name: `인사관리 v3 ${t0} 복구 사본 지우기` })).toBeTruthy();
+  });
+
+  it('[BH-mypage-069][BH-mypage-073] 지우면 다음 [지우기]로 초점 · 못 지우면 행을 남기고 실패 토스트', async () => {
+    const { kv } = await openTwo();
+    kv.fail = true;
+    fireEvent.click($$('[data-rcdel]')[0]!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
+    await waitFor(() => expect(toasts().some((t) => t.startsWith('복구 사본을 지우지 못했습니다.') && t.endsWith('새로고침한 뒤 다시 하세요'))).toBe(true));
+    expect($$('#rc-body tr')).toHaveLength(2);
+    kv.fail = false;
+    fireEvent.click($$('[data-rcdel]')[0]!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
+    await waitFor(() => expect($$('#rc-body tr')).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe($('[data-rcdel]')));
+    fireEvent.click($('[data-rcdel]')!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
+    await waitFor(() => expect($$('#rc-body tr.er')).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^복구 사본/ })));
+  });
+
+  it('[BH-mypage-070] 다른 탭에서 사본이 생긴 뒤 이 창에 초점이 오면 목록을 다시 읽는다', async () => {
+    const { kv } = await openMy();
+    await createRecoverStore(kv, { loadId: 'Z' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy: copyOf('셋'), update: new Uint8Array() });
+    expect($$('#rc-body tr')).toHaveLength(1);
+    fireEvent.focus(window);
+    await waitFor(() => expect($$('#rc-body tr')).toHaveLength(2));
   });
 });
 

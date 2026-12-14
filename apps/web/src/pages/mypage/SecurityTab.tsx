@@ -42,7 +42,7 @@ function AuthKind({ me }: { me: Me }) {
   );
 }
 
-function PwRow({ me }: { me: Me }) {
+function PwRow({ me, barOn }: { me: Me; barOn: boolean }) {
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -142,7 +142,7 @@ function PwRow({ me }: { me: Me }) {
           {err}
         </div>
         <div className="flex u-gap-8 u-mt-8">
-          <button className="btn primary" type="submit" data-now aria-busy={busy || undefined}>
+          <button className={`btn${barOn ? "" : " primary"}`} type="submit" data-now aria-busy={busy || undefined}>
             비밀번호 변경
           </button>
           <span className="now-tag">바로 적용</span>
@@ -158,7 +158,8 @@ function PwRow({ me }: { me: Me }) {
   );
 }
 
-export function SecurityTab({ me }: { me: Me }) {
+/** barOn = 아래 저장 막대가 떠 있나 — 그동안 바로 적용 버튼([비밀번호 변경])은 보조 버튼(한 화면에 주 버튼 하나, BH-mypage-055) */
+export function SecurityTab({ me, barOn = false }: { me: Me; barOn?: boolean }) {
   return (
     <>
       <h3 className="set-sec first">인증</h3>
@@ -171,7 +172,7 @@ export function SecurityTab({ me }: { me: Me }) {
           <span>로그인 방식은 관리자가 정합니다.</span>
         </div>
       </div>
-      {me.auth !== 'sso' && <PwRow me={me} />}
+      {me.auth !== 'sso' && <PwRow me={me} barOn={barOn} />}
     </>
   );
 }
