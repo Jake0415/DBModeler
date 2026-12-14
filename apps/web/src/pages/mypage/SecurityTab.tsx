@@ -4,7 +4,9 @@
  *   자체 계정이면 ‘ID · 비밀번호’ + ‘이 시스템의 자체 계정입니다’(로그인 방식이 SSO 겸용이면 ‘ · 로그인 화면에서 SSO도 쓸 수 있습니다’ — authGetOptions).
  * - 비밀번호 변경(authChangePassword). 비밀번호 값은 입력 칸(DOM)에만 — 상태 · 캐시 · 저장소 · 주소에 넣지 않는다.
  *   실패하면 세 칸을 비운다(F-182와 같은 규칙). 마지막 변경 = 오늘 − Me.pwAgeDays, 주기 = Me.pwDays.
- * - 접속 중인 세션 · 최근 로그인(BH-mypage-048 ~ 050)은 서버 API가 없어 그리지 않는다(BE 후속).
+ * - 접속 중인 세션(BH-mypage-048 · 049 — T-P4-203b): iamGetMySessions 표(기기 · 브라우저 · IP · 마지막 활동), 이 기기는 ‘이 기기’ 배지 · 로그아웃 단추 없음.
+ *   다른 세션 [로그아웃] = iamEndMySession(바로 적용) → 행이 사라지고 토스트. 실패(이미 끝남 404 등)면 서버 문구 + 목록 다시 읽기.
+ * - 최근 로그인(BH-mypage-050): iamGetMyLogins ‘MM/DD HH:mm · IP · 성공|실패’ 줄.
  */
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,8 +16,123 @@ import { ME_QUERY_KEY } from '../../session/SessionGate';
 import { myPwFailure } from '../../session/authError';
 import { myPwRuleText } from '../../session/pwRules';
 import { useToast } from '../../shell/Toast';
+import { actorRefused } from '../../session/actor';
+import { failureSentence } from '../../session/failure';
 import { checkPwChange, type PwField } from './pwCheck';
 import { pwChangedAt } from './myRules';
+import { myKeys, useMyLogins, useMySessions } from './myApi';
+
+const p2 = (n: number) => String(n).padStart(2, '0');
+/** 목업 ‘11/16 18:40’ — 이 기기 시간대 */
+export function fmtShortAt(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+/** 접속 중인 세션(목업 87 ~ 91줄) */
+function SessionsRow({ me }: { me: Me }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useMySessions(true);
+  const key = myKeys.sessions(me.id);
+  const [busy, setBusy] = useState<string | null>(null);
+  const end = async (id: string, device: string) => {
+    if (busy) return;
+    setBusy(id);
+    try {
+      const r = await api.call('iamEndMySession', { query: { sessionId: id } });
+      if (r.ok) {
+        qc.setQueryData(key, r.data);
+        void qc.invalidateQueries({ queryKey: myKeys.logins(me.id) });
+        toast(`${device} 세션을 로그아웃했습니다 — 그 기기는 다시 로그인해야 합니다`, 'success');
+        return;
+      }
+      if (actorRefused(r)) return;
+      if (r.status === 401) return void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: key });
+      toast(r.status === 0 || r.status >= 500 ? failureSentence('로그아웃하지 않았습니다', r.error) : r.error.message, 'danger');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const items = q.data?.items ?? [];
+  return (
+    <div className="set-row wide">
+      <div className="l">
+        <b>접속 중인 세션</b>
+        <span className="now-tag">로그아웃 바로 적용</span>
+      </div>
+      <div>
+        {q.isError && !q.data ? (
+          <div className="caption u-danger" role="alert">
+            {failureSentence('세션 목록을 불러오지 못했습니다', q.error.status < 500 ? q.error.error : undefined)}
+          </div>
+        ) : (
+          <table className="tbl set-tbl" aria-label="접속 중인 세션" aria-busy={!q.data || undefined}>
+            <thead>
+              <tr>
+                <th>기기 · 브라우저</th>
+                <th>IP</th>
+                <th>마지막 활동</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="sec-sessions">
+              {items.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    {s.device}
+                    {s.current && (
+                      <>
+                        {' '}
+                        <span className="badge b-success">이 기기</span>
+                      </>
+                    )}
+                  </td>
+                  <td className="mono">{s.ip ?? '—'}</td>
+                  <td className="mono">{s.current ? '방금' : fmtShortAt(s.lastSeen)}</td>
+                  <td>
+                    {!s.current && (
+                      <button className="btn sm" type="button" aria-label={`${s.device} 세션 로그아웃 — 바로 적용`} aria-busy={busy === s.id || undefined} onClick={() => void end(s.id, s.device)}>
+                        로그아웃
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div className="aside">
+        <span>[로그아웃]을 누르면 그 기기의 세션이 바로 끝납니다.</span>
+        <span>
+          {me.session.idleMin}분 동안 입력이 없으면 세션이 끝나고, {me.session.warnMin}분 전에 알립니다.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** 최근 로그인(목업 92줄) */
+function LoginsRow() {
+  const q = useMyLogins(true);
+  return (
+    <div className="set-row">
+      <div className="l">
+        <b>최근 로그인</b>
+      </div>
+      <div className="caption mono" data-testid="sec-logins" aria-busy={!q.data || undefined}>
+        {q.isError && !q.data ? (
+          <span className="u-danger">{failureSentence('최근 로그인을 불러오지 못했습니다', q.error.status < 500 ? q.error.error : undefined)}</span>
+        ) : (
+          q.data?.items.map((l) => <div key={`${l.at}-${l.ip ?? ''}-${l.result}`}>{`${fmtShortAt(l.at)} · ${l.ip ?? '—'} · ${l.result === 'ok' ? '성공' : '실패'}`}</div>)
+        )}
+      </div>
+    </div>
+  );
+}
 
 function AuthKind({ me }: { me: Me }) {
   const api = useApi();
@@ -173,6 +290,9 @@ export function SecurityTab({ me, barOn = false }: { me: Me; barOn?: boolean }) 
         </div>
       </div>
       {me.auth !== 'sso' && <PwRow me={me} barOn={barOn} />}
+      <h3 className="set-sec">접속 기록</h3>
+      <SessionsRow me={me} />
+      <LoginsRow />
     </>
   );
 }

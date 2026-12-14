@@ -68,18 +68,18 @@ describe('[BH-mypage-012 · 013] 계정 줄 — 내 계정(iamGetMyAccount)', ()
   });
 });
 
-describe('[BH-mypage-010] 연락처 · 표시 이름 — 저장 API 없음(흐리게 + 이유)', () => {
-  it('표시 이름 = 계정 이름 · 안내 · 칸은 aria-disabled + 이유와 연결', async () => {
+describe('[BH-mypage-010] 연락처 · 표시 이름 — 서버 값(T-P4-203b가 저장 연결 — 흐리게 + 이유 없앰)', () => {
+  it('표시 이름 = 저장값(없으면 계정 이름 — 서버 dispName) · 안내 · 칸은 고칠 수 있다', async () => {
     open('/mypage', 'tmodin');
     const disp = await screen.findByLabelText<HTMLInputElement>('표시 이름');
-    expect(disp.value).toBe('시험 모델러(내부)');
+    await waitFor(() => expect(disp.value).toBe('시험 모델러(내부)'));
     expect(document.body.textContent).toContain('결재 문서 · 공동 편집 커서에 보이는 이름입니다.');
     for (const l of ['표시 이름', '전화번호', '이메일']) {
       const el = screen.getByLabelText<HTMLInputElement>(l);
-      expect(el.getAttribute('aria-disabled')).toBe('true');
-      expect(el.getAttribute('aria-describedby')).toBe('p-contact-why');
+      expect(el.getAttribute('aria-disabled')).toBeNull();
+      expect(el.readOnly).toBe(false);
     }
-    expect($('#p-contact-why')!.textContent).toContain('서버 연결 준비 중');
+    expect($('#p-contact-why')).toBeNull();
   });
 });
 

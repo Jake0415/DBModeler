@@ -3,8 +3,8 @@
 //   docs/impl/trace/behaviors/mypage.json 행 문장. 서버 = T-P4-202(iamGetMyAccount · iam*MyDelegation · org*MyRoleRequest · org*MyProfileRequest).
 // - 실제 브라우저 · 실제 API. 자료는 API로만 만든다(DB 직접 쓰기 없음). 파일 시작 · 끝에 DB를 시드 TEMPLATE으로 되돌린다.
 // - 시험은 차례대로(위임 · 요청 상태를 앞 시험이 만들고 뒤 시험이 본다).
-// - 연락처 · 표시 이름 저장(행 004 ~ 009) · 접속 중인 세션 · 최근 로그인(행 048 ~ 050)은 서버 API가 없어 미구현 — 이 파일에 없다(F-1441 T-P4-203b, BE 후속 — 보고서).
-//   연락처 칸이 흐리게 + 이유로 있는 것만 본다(BH-mypage-010).
+// - 연락처 · 표시 이름 검사 · 저장(행 004 ~ 009) · 접속 중인 세션 · 최근 로그인(행 048 ~ 050)은 T-P4-203b(F-1441)가 붙였다 — 그 시험은 p4-203b-mypage-account.spec.ts.
+//   이 파일은 표시 이름 칸(BH-mypage-010 — 저장값 · 고칠 수 있음 · 저장하면 다시 열어도 유지)만 본다.
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import pg from 'pg';
@@ -93,9 +93,21 @@ test('[BH-mypage-003][BH-mypage-010][BH-mypage-011][BH-mypage-012][BH-mypage-014
   await expect(p.getByLabel('ID', { exact: true })).toHaveValue('tmod');
   await expect(p.getByText('회사 · 부서 · 이름은 관리자가 바꿉니다.')).toBeVisible();
   await expect(p.getByText('틀렸으면 관리자에게 수정을 요청하세요.')).toBeVisible();
-  // 010 — 표시 이름 = 계정 이름, 저장 API가 없어 흐리게 + 이유
-  await expect(p.getByLabel('표시 이름', { exact: true })).toHaveValue('시험 모델러(외주)');
-  await expect(p.getByLabel('표시 이름', { exact: true })).toHaveAttribute('aria-disabled', 'true');
+  // 010 — 표시 이름 = 저장값(없으면 계정 이름) · 고칠 수 있음(T-P4-203b — 흐리게 + 이유 없앰)
+  const disp = p.getByLabel('표시 이름', { exact: true });
+  await expect(disp).toHaveValue('시험 모델러(외주)');
+  await expect(disp).toBeEditable();
+  await expect(disp).not.toHaveAttribute('readonly', /.*/);
+  await expect(disp).not.toHaveAttribute('aria-disabled', /.*/);
+  // 저장하면 다시 열어도 그 값(서버 iamSetMyProfile) — 끝에 계정 이름으로 되돌린다
+  await disp.fill('외주 모델러');
+  await p.locator('#sb-save').click();
+  await expect(toast(p, '저장했습니다 — 표시 이름 ‘외주 모델러’ · 연락처')).toBeVisible();
+  await p.reload();
+  await expect(p.getByLabel('표시 이름', { exact: true })).toHaveValue('외주 모델러');
+  await p.getByLabel('표시 이름', { exact: true }).fill('시험 모델러(외주)');
+  await p.locator('#sb-save').click();
+  await expect(toast(p, '저장했습니다 — 표시 이름 ‘시험 모델러(외주)’ · 연락처')).toBeVisible();
   await expect(p.getByText('결재 문서 · 공동 편집 커서에 보이는 이름입니다.')).toBeVisible();
   // 011
   await expect(p.locator('#p-roles')).toHaveText('모델러');

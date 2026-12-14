@@ -41,6 +41,7 @@ import { OrgController } from './org/org.controller.js';
 import { OrgService } from './org/org.service.js';
 import { IamController as IamMeController } from './iam/me.controller.js';
 import { MeService } from './iam/me.service.js';
+import { MeProfileService } from './iam/me-profile.service.js';
 import { OrgController as OrgMailController } from './org/mail.controller.js';
 import { MailService } from './org/mail.service.js';
 
@@ -50,7 +51,7 @@ import { MailService } from './org/mail.service.js';
   // 알림 · SSE(notify/ — T-P3-702)도 세션 확인(SessionService) · 회수 수신(SessRevListener)을 같은 인스턴스로 쓴다
   // 기관 · 사업 · 관리 변경 확인 요청(org/ — T-P4-102)도 회수(SessionService — 역할 확인 · 사업 종료 sess_rev)를 같은 인스턴스로 쓴다
   controllers: [HealthController, AuthController, AuthSsoController, IamController, NotifyController, EventsController, OrgController, OrgMailController, IamMeController],
-  providers: [SessRevListener, SessionService, SsoService, AuthPolicyService, SessionSweeper, IdempotencySweeper, IdempotencyInterceptor, AuditService, UsersService, NotifyService, EventsHub, OrgService, AdminRequestsService, MailService, MeService, { provide: APP_GUARD, useClass: AppGuard },
+  providers: [SessRevListener, SessionService, SsoService, AuthPolicyService, SessionSweeper, IdempotencySweeper, IdempotencyInterceptor, AuditService, UsersService, NotifyService, EventsHub, OrgService, AdminRequestsService, MailService, MeService, MeProfileService, { provide: APP_GUARD, useClass: AppGuard },
     // 오류 응답은 모두 domain 모양(F-138) — 프레임워크 기본 응답(404 · 본문 해석 · 처리 못 한 예외)까지
     { provide: APP_FILTER, useClass: DomainErrorFilter },
     // 계약에 Idempotency-Key가 있는 operation만 — 같은 키 재전송 = 첫 응답(05 §1 · T-P2-011). 가드 뒤에 돈다

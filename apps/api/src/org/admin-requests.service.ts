@@ -290,7 +290,8 @@ export class AdminRequestsService {
     const t = r.target!;
     if (r.kind === 'profile') {
       const after = r.after as { name: string; org: string };
-      await tx.update(U).set({ name: after.name, org: after.org }).where(eq(U.id, t));
+      // 이름은 표시 이름의 기본값 — 바뀌면 마이페이지 프로필 rev도 올린다(If-Match, TP4203b-01)
+      await tx.update(U).set({ name: after.name, org: after.org, profileRev: sql`${U.profileRev} + case when ${U.name} is distinct from ${after.name} then 1 else 0 end` }).where(eq(U.id, t));
       return;
     }
     const after = r.after as unknown as GrantFull;

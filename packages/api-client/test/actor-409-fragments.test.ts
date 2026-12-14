@@ -54,9 +54,9 @@ function targets(file: string) {
 const ALL = FILES.flatMap((f) => targets(f).map((t) => ({ file: f, ...t })));
 
 describe('[F-721] 409 응답 스키마가 행위자 확인 거절 본문을 받는다(TP3001-01)', () => {
-  it('[F-721] 대조 대상 — 조각 28개(T-P4-201 iam-me 쓰기 2개 · org 역할 변경 요청 쓰기 2개 · T-P4-301 auth-sso 쓰기 3개 — 공개 비상 로그인 · SAML 돌아오기는 제외 · T-P4-101 org 쓰기 10개 · T-P3-056 dict-version — 쓰기 없음)의 행위자 대상 쓰기 operation 94개(T-P3-601 common-editions 5개 · term-analysis 3개 · T-P3-901 codes 1개 · T-P3-401 datatypes 9개 · T-P3-301 rules 4개 · domain-groups 3개 · T-P3-201 candidates 5개 · dict-publish 3개 · T-P3-011 model-p3 2개 · T-P3-701 notify 2개 · T-P3-101 dict-batch 8개 · T-P3-004 approvals 실행 취소 · 반려 표시 재검사 + client-audit 1개 추가)', () => {
+  it('[F-721] 대조 대상 — 조각 28개(T-P4-201 iam-me 쓰기 2개 + T-P4-203b 2개 · org 역할 변경 요청 쓰기 2개 · T-P4-301 auth-sso 쓰기 3개 — 공개 비상 로그인 · SAML 돌아오기는 제외 · T-P4-101 org 쓰기 10개 · T-P3-056 dict-version — 쓰기 없음)의 행위자 대상 쓰기 operation 94개(T-P3-601 common-editions 5개 · term-analysis 3개 · T-P3-901 codes 1개 · T-P3-401 datatypes 9개 · T-P3-301 rules 4개 · domain-groups 3개 · T-P3-201 candidates 5개 · dict-publish 3개 · T-P3-011 model-p3 2개 · T-P3-701 notify 2개 · T-P3-101 dict-batch 8개 · T-P3-004 approvals 실행 취소 · 반려 표시 재검사 + client-audit 1개 추가)', () => {
     expect(FILES).toHaveLength(28);
-    expect(ALL).toHaveLength(94);
+    expect(ALL).toHaveLength(96); // T-P4-203b iamSetMyProfile · iamEndMySession
   });
 
   it.each(ALL.map((t) => [`${t.file} ${t.opId}`, t] as const))('[F-721] %s — missing · mismatch 본문이 409 스키마에 맞는다', (_n, t) => {

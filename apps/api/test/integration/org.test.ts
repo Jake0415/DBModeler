@@ -263,6 +263,7 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
   describe('이름 · 부서 수정 요청(BH-mypage-074 ~ 076 · D-123⑦)', () => {
     it('[BH-mypage-074][BH-mypage-075] 만들기 → 대기 하나 · 두 번째 409 pending_exists → Admin이 확인하면 이름 · 부서 바뀜, Admin 자기 요청은 self_request · 남의 요청 취소는 not_requester', async () => {
       await login('tmod'); // 앞 시험에서 담당을 줄여 세션이 끝났다
+      const prevRev = (await userRow(pg.db, 'tmod')).profileRev;
       const c = await req('POST', '/me/profile-request', { who: 'tmod', idem: true, body: { name: '모델러새이름', org: '시험팀', why: '개명' } });
       expect(c.status, JSON.stringify(c.body)).toBe(201);
       expect(c.body).toMatchObject({ request: { kind: 'profile', target: 'tmod', before: { name: '시험 tmod', org: '시험팀' }, after: { name: '모델러새이름', org: '시험팀' } } });
@@ -291,6 +292,8 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const ok = await confirm('tadm2', id, 1);
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect((await userRow(pg.db, 'tmod')).name).toBe('모델러새이름');
+      // 이름은 표시 이름 기본값 — 확인으로 바뀌면 마이페이지 프로필 rev도 오른다(TP4203b-01 If-Match)
+      expect((await userRow(pg.db, 'tmod')).profileRev).toBe(prevRev + 1);
       // [BH-settings-157] F-1387 — 승인 감사 이름은 목업(settings.html 753) 그대로
       expect((await acts('이름 · 부서 수정(본인 요청 승인)'))[0]).toMatchObject({ actorId: 'tadm2', target: '모델러새이름 (tmod)', why: '이름 시험 tmod → 모델러새이름 · 개명' });
       // 끝난 뒤: 무관한 Admin(tadm)은 목록 · 상세 모두 못 보고(없는 것과 같은 404), 기관 담당자(admin.confirm)는 끝난 것을 모두 본다. 받는 사람은 그대로 본다

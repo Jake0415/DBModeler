@@ -64,7 +64,7 @@ export type LoginStart = { token: string } | { refused: 'locked'; lockUntil: Dat
 
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems, P = schema.authPolicy;
 /** 사람 단위 무효의 이유 — 중지 = 회수(목업 app.js 77줄 revoked=1), 기한만 지남 = 만료(126줄 expired=1). 유효하면 null */
-const userDenied = (u: { status: string; until: string | null }, today: string): 'SESSION_REVOKED' | 'SESSION_EXPIRED' | null =>
+export const userDenied = (u: { status: string; until: string | null }, today: string): 'SESSION_REVOKED' | 'SESSION_EXPIRED' | null =>
   (u.status === 'stopped' ? 'SESSION_REVOKED' : u.until && u.until < today ? 'SESSION_EXPIRED' : null);
 /** 세션의 시각 값 — 절대 만료 · 마지막 사용(ms) */
 export interface PeekState { expiresAt: number; lastSeen: number }

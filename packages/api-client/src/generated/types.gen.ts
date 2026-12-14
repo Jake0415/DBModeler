@@ -4944,6 +4944,17 @@ export type LoginResult = {
     pwDays: number;
 };
 
+/**
+ * 이메일 중복 검사 결과 — taken = 다른 사용자가 쓰는 이메일(대소문자 무시)
+ */
+export type MailCheck = {
+    /**
+     * 검사한 값(앞뒤 공백 지움 · 소문자)
+     */
+    mail: string;
+    taken: boolean;
+};
+
 export type MailTestResult = {
     /**
      * notify.mails id
@@ -5623,6 +5634,10 @@ export type MyAccount = {
      */
     canDelegate: boolean;
     /**
+     * 회사명(iam.users.company — 관리자가 바꾼다, 목업 mypage.html 39줄 기본 정보 · F-1441)
+     */
+    company: string;
+    /**
      * 남은 날(domain daysLeftOf — 오늘 0)
      */
     daysLeft: number | null;
@@ -5686,6 +5701,22 @@ export type MyDelegationState = {
 };
 
 /**
+ * 로그인 기록 한 줄(목업 mypage.html 92줄 ‘11/18 08:52 · 10.12.3.41 · 성공’)
+ */
+export type MyLogin = {
+    at: string;
+    ip: string | null;
+    result: 'ok' | 'failed';
+};
+
+/**
+ * 최근 로그인 — 최신 순 최대 5건
+ */
+export type MyLogins = {
+    items: Array<MyLogin>;
+};
+
+/**
  * 권한표(읽기 전용 — BH-mypage-014 · rules myPermTable). 설정 › 권한표와 같은 PERMS. cells = cols 순서의 역할 허용, mine = 나(canUser, 대상 없음 — 범위는 설정 › 권한표)
  */
 export type MyPermTable = {
@@ -5707,11 +5738,60 @@ export type MyPermTable = {
 };
 
 /**
+ * 내 연락처 · 표시 이름(목업 mypage.html 41 ~ 43줄). dispName = 저장한 표시 이름(없으면 계정 이름). rev = If-Match(ETag)
+ */
+export type MyProfile = {
+    dispName: string;
+    mail: string;
+    /**
+     * 빈 값이면 아직 없음
+     */
+    phone: string;
+    rev: number;
+};
+
+/**
+ * 저장 본문 — 세 칸 모두(목업은 프로필 탭의 칸을 한 번에 검사하고 저장한다). 앞뒤 공백은 서버가 지운다
+ */
+export type MyProfileBody = {
+    dispName: string;
+    mail: string;
+    phone: string;
+};
+
+/**
  * 내 역할 · 시스템 변경 요청 상태 — pending = 대기 중인 것(사람마다 하나 — 0038 admin_requests_rolechg_open_uq, 없으면 null), options = 지금 고를 수 있는 값(사용 중 시스템 중 조회 범위 안 기준 — rules visibleSystems). 403 화면 · 모델 화면에서 온 주소의 미리 채우기는 rules roleChangePrefill(BH-mypage-021 · 022 — 조회 범위 밖 코드는 넣은 코드 그대로, D-144 ③)
  */
 export type MyRoleRequest = {
     options: Array<RoleChangeOption>;
     pending: AdminRequest | null;
+};
+
+/**
+ * 접속 중인 세션 한 줄(목업 mypage.html 88 ~ 90줄 — 기기 · 브라우저 · IP · 마지막 활동)
+ */
+export type MySession = {
+    /**
+     * 이 요청의 세션(‘이 기기’)
+     */
+    current: boolean;
+    /**
+     * ‘Windows · Chrome’ 꼴(모르면 ‘알 수 없는 기기’)
+     */
+    device: string;
+    /**
+     * 세션 식별자(토큰 · 토큰 해시가 아님)
+     */
+    id: string;
+    ip: string | null;
+    lastSeen: string;
+};
+
+/**
+ * 내 세션 목록 — 최근 활동 순
+ */
+export type MySessions = {
+    items: Array<MySession>;
 };
 
 export type NamingPreview = {
@@ -15690,6 +15770,39 @@ export type IamEndMyDelegationResponses = {
 
 export type IamEndMyDelegationResponse = IamEndMyDelegationResponses[keyof IamEndMyDelegationResponses];
 
+export type IamGetMyLoginsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/logins';
+};
+
+export type IamGetMyLoginsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetMyLoginsError = IamGetMyLoginsErrors[keyof IamGetMyLoginsErrors];
+
+export type IamGetMyLoginsResponses = {
+    /**
+     * 최근 로그인
+     */
+    200: MyLogins;
+};
+
+export type IamGetMyLoginsResponse = IamGetMyLoginsResponses[keyof IamGetMyLoginsResponses];
+
 export type IamGetMyPermissionsData = {
     body?: never;
     path?: never;
@@ -15722,6 +15835,98 @@ export type IamGetMyPermissionsResponses = {
 };
 
 export type IamGetMyPermissionsResponse = IamGetMyPermissionsResponses[keyof IamGetMyPermissionsResponses];
+
+export type IamGetMyProfileData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/profile';
+};
+
+export type IamGetMyProfileErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetMyProfileError = IamGetMyProfileErrors[keyof IamGetMyProfileErrors];
+
+export type IamGetMyProfileResponses = {
+    /**
+     * 내 연락처 · 표시 이름
+     */
+    200: MyProfile;
+};
+
+export type IamGetMyProfileResponse = IamGetMyProfileResponses[keyof IamGetMyProfileResponses];
+
+export type IamSetMyProfileData = {
+    body: MyProfileBody;
+    headers: {
+        /**
+         * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/profile';
+};
+
+export type IamSetMyProfileErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamSetMyProfileError = IamSetMyProfileErrors[keyof IamSetMyProfileErrors];
+
+export type IamSetMyProfileResponses = {
+    /**
+     * 저장함
+     */
+    200: MyProfile;
+};
+
+export type IamSetMyProfileResponse = IamSetMyProfileResponses[keyof IamSetMyProfileResponses];
 
 export type OrgGetMyProfileRequestData = {
     body?: never;
@@ -15887,6 +16092,48 @@ export type OrgWithdrawMyProfileRequestResponses = {
 
 export type OrgWithdrawMyProfileRequestResponse = OrgWithdrawMyProfileRequestResponses[keyof OrgWithdrawMyProfileRequestResponses];
 
+export type IamCheckMyMailData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * 검사할 이메일
+         */
+        mail: string;
+    };
+    url: '/api/v1/me/profile/mail-check';
+};
+
+export type IamCheckMyMailErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamCheckMyMailError = IamCheckMyMailErrors[keyof IamCheckMyMailErrors];
+
+export type IamCheckMyMailResponses = {
+    /**
+     * 검사 결과
+     */
+    200: MailCheck;
+};
+
+export type IamCheckMyMailResponse = IamCheckMyMailResponses[keyof IamCheckMyMailResponses];
+
 export type OrgGetMyRoleRequestData = {
     body?: never;
     path?: never;
@@ -16046,6 +16293,103 @@ export type OrgWithdrawMyRoleRequestResponses = {
 };
 
 export type OrgWithdrawMyRoleRequestResponse = OrgWithdrawMyRoleRequestResponses[keyof OrgWithdrawMyRoleRequestResponses];
+
+export type IamGetMySessionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/sessions';
+};
+
+export type IamGetMySessionsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetMySessionsError = IamGetMySessionsErrors[keyof IamGetMySessionsErrors];
+
+export type IamGetMySessionsResponses = {
+    /**
+     * 내 세션 목록
+     */
+    200: MySessions;
+};
+
+export type IamGetMySessionsResponse = IamGetMySessionsResponses[keyof IamGetMySessionsResponses];
+
+export type IamEndMySessionData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query: {
+        /**
+         * 끝낼 내 세션(iamGetMySessions items[].id)
+         */
+        sessionId: string;
+    };
+    url: '/api/v1/me/sessions/end';
+};
+
+export type IamEndMySessionErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamEndMySessionError = IamEndMySessionErrors[keyof IamEndMySessionErrors];
+
+export type IamEndMySessionResponses = {
+    /**
+     * 끝냄
+     */
+    200: MySessions;
+};
+
+export type IamEndMySessionResponse = IamEndMySessionResponses[keyof IamEndMySessionResponses];
 
 export type ModelImportsGetData = {
     body?: never;

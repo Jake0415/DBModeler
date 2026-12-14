@@ -3,14 +3,18 @@
 //   docs/impl/trace/behaviors/mypage.json · _shell.json 077 · login.json 038 · 041 행 문장.
 // - 실제 브라우저 · 실제 API. 서버 자료는 API로만 만든다(DB 직접 쓰기 없음). 파일 시작에 DB를 시드 TEMPLATE으로 되돌린다.
 // - 복구 사본은 설계상 이 브라우저(IndexedDB neodb-recover)에만 있다 — 모델 화면이 보관하는 것과 같은 꼴의 사본을 브라우저 저장소에 넣어 둔다(서버 DB가 아님).
-// - 연락처 · 표시 이름 저장(058 프로필 오류 · 060 연락처 감사)은 서버 API가 없어 fixme(F-1441 — T-P4-203b).
+// - 연락처 · 표시 이름 저장(058 프로필 오류 · 060 연락처 감사 · 새 메일 주소)은 T-P4-203b(F-1441 · F-1461) 서버 API로.
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { apiLogin, pageAs } from '../fixtures/p3cov-data';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import pg from 'pg';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
 import { collabEnvProblem, loginWith, startFixedCollab, testPassword } from '../scenarios/support';
+import { auditItems, eventually, mailToMailpit, seedMail } from '../fixtures/p4-307-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { findMail, waitForMail } from '../fixtures/mailpit';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -31,7 +35,6 @@ test.beforeAll('collab 띄우기', async () => {
   collab = await startFixedCollab();
 });
 
-const R_203B = 'BE API 없음 — T-P4-203b(F-1441): 내 연락처 · 표시 이름 저장 API가 없어 프로필 칸이 흐리게 + 이유';
 
 const ctxs: APIRequestContext[] = [];
 const pages: Page[] = [];
@@ -295,11 +298,118 @@ test('[BH-mypage-062] 저장하지 않은 변경이 있는 채 떠나면 브라�
   await p.getByRole('checkbox', { name: '참조 앱 알림' }).check();
 });
 
-test('[BH-mypage-058] 저장 때 프로필 오류가 있으면 아무것도 저장하지 않고 프로필 첫 오류 칸에 초점', async () => {
-  test.fixme(true, R_203B);
+type Prof = { dispName: string; phone: string; mail: string; rev: number };
+async function profOf(c: APIRequestContext): Promise<Prof> {
+  const r = await c.get('/api/v1/me/profile');
+  expect(r.status(), await r.text()).toBe(200);
+  return (await r.json()) as Prof;
+}
+
+test('[BH-mypage-058] 저장 때 프로필 오류가 있으면 아무것도 저장하지 않고 프로필 첫 오류 칸에 초점 · 오류 N건 토스트', async ({ browser, baseURL }) => {
+  const c = await api(baseURL!, 'tmodin');
+  const before = await profOf(c);
+  const prefs0 = await (await c.get('/api/v1/notify-prefs')).json() as { appOff: string[]; rev: number };
+  const p = await as(browser, baseURL!, 'tmodin', '/mypage#notify');
+  // 알림 설정도 바꿔 둔다 — 프로필 오류가 있으면 이것도 저장하지 않는다
+  await p.getByRole('checkbox', { name: '참조 앱 알림' }).uncheck();
+  await p.getByRole('tab', { name: '프로필' }).click();
+  const disp = p.getByLabel('표시 이름', { exact: true });
+  const phone = p.getByLabel('전화번호', { exact: true });
+  await expect(disp).toHaveValue(before.dispName);
+  await disp.fill('');
+  await phone.fill('010-12');
+  await expect(phone).toHaveValue('010-12');
+  await p.getByRole('tab', { name: /^알림 설정/ }).click();
+  await expect(p.locator('#sb-msg')).toHaveText('저장하지 않은 변경 3건 · 프로필, 알림 설정');
+  await p.locator('#sb-save').click();
+  await expect(toast(p, '저장하지 않았습니다 — 프로필의 오류 2건을 고쳐 주세요')).toBeVisible();
+  // 프로필 탭을 열고 첫 오류 칸(표시 이름)에 초점 · 칸 아래 문구 · aria-invalid
+  await expect(p.getByRole('tab', { name: /^프로필/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(disp).toBeFocused();
+  await expect(p.locator('#p-disp-e')).toHaveText('표시 이름을 입력하세요');
+  await expect(p.locator('#p-phone-e')).toHaveText('전화번호 형식이 맞지 않습니다 (예: 010-1234-5678, 02-123-4567)');
+  await expect(disp).toHaveAttribute('aria-invalid', 'true');
+  await expect(phone).toHaveAttribute('aria-describedby', 'p-phone-e');
+  // 아무것도 저장하지 않음 — 서버 값 그대로(프로필 rev · 알림 설정)
+  expect(await profOf(c)).toEqual(before);
+  const prefs1 = await (await c.get('/api/v1/notify-prefs')).json() as { appOff: string[]; rev: number };
+  expect(prefs1).toEqual(prefs0);
+  // 막대는 그대로(3건), 되돌리기로 정리
+  await expect(p.locator('#sb-msg')).toHaveText('저장하지 않은 변경 3건 · 프로필, 알림 설정');
+  await p.locator('#sb-revert').click();
+  await expect(p.locator('#p-disp-e')).toHaveText('');
+  await expect(disp).toHaveValue(before.dispName);
 });
-test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 연락처 수정’ · 결재 알림 메일이 새 주소로', async () => {
-  test.fixme(true, R_203B);
+
+/** 결재 알림 보낼 줄(notify.mails) 읽기 — 이 worktree 시나리오 DB에서 SELECT만(쓰기 없음). 그 문서 id로 시작하는 제목의 줄 */
+async function mailRowsOf(docId: string): Promise<Array<{ toUser: string; toAddr: string; status: string }>> {
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    const r = await c.query<{ toUser: string; toAddr: string; status: string }>(
+      'select to_user as "toUser", to_addr as "toAddr", status from notify.mails where starts_with(subject, $1) order by id', [docId]);
+    return r.rows;
+  } finally {
+    await c.end();
+  }
+}
+
+test('[BH-mypage-060] 연락처가 바뀐 채 저장하면 감사 로그 ‘내 연락처 수정’ · 결재 알림 메일이 새 주소로', async ({ browser, baseURL }) => {
+  test.setTimeout(300_000);
+  // 결재 알림을 받는 사람 = 사전 신청 DA 차례 결재자(tda2 — p4-307 DA_TURN). tda2가 마이페이지에서 연락처를 바꾼 뒤 tmod가 신청하면 새 주소로만 와야 한다
+  const who = 'tda2';
+  const admin = await api(baseURL!, 'tadm'); // 감사 로그 보기(audit.view) · 메일 설정
+  const me = await api(baseURL!, who);
+  const before = await profOf(me);
+  expect(before.mail, '시드 메일').toBe(seedMail(who));
+  const newMail = `${who}.new${S.toLowerCase()}@test.localhost`;
+  const p = await as(browser, baseURL!, who);
+  const mail = p.getByLabel('이메일', { exact: true });
+  await expect(mail).toHaveValue(before.mail);
+  await p.getByLabel('전화번호', { exact: true }).fill('0212345678');
+  await mail.fill(newMail.toUpperCase());
+  await p.locator('#sb-save').click();
+  await expect(toast(p, `저장했습니다 — 표시 이름 ‘${before.dispName}’ · 연락처`)).toBeVisible();
+  // 저장값 그대로 화면에(메일 소문자)
+  await expect(mail).toHaveValue(newMail);
+  await expect(p.getByLabel('전화번호', { exact: true })).toHaveValue('02-1234-5678');
+  // 감사 — ‘내 연락처 수정’ · 대상(누가 · 무엇)
+  const a = (await auditItems(admin, '내 연락처 수정')).find((x) => x.act === '내 연락처 수정' && String(x.target).includes(`(${who})`));
+  expect(a, '감사 ‘내 연락처 수정’').toBeTruthy();
+  // 감사 목록은 바뀐 칸 이름만 싣는다(값 이전/이후는 서버 통합 시험 p4-203b가 본다) — 비밀 값 없음
+  expect(a!.result).toBe('ok');
+  expect([...(a!.changed as string[])].sort()).toEqual(['mail', 'phone']);
+  // 화면 › 감사 로그에도 보인다(감사 로그를 볼 수 있는 tadm 화면)
+  const ap = await as(browser, baseURL!, 'tadm', '/audit');
+  await expect(ap.getByText('내 연락처 수정').first()).toBeVisible();
+  // 실제 결재 알림 — worker(outbox → 메일) · Mailpit. 메일을 켜고 tmod가 사전 신청하면 DA 차례 결재자 tda2에게 ‘결재 요청’ 메일
+  const worker = await startImportWorker();
+  try {
+    await mailToMailpit(admin);
+    const since = new Date(Date.now() - 2_000);
+    const tm = await api(baseURL!, 'tmod');
+    const doc = await mkDoc(tm, '연락처 변경 뒤 결재 알림 시험');
+    expect(doc.step).toBe('da');
+    const subject = `${doc.id} 사전 신청 — DA 승인 차례`;
+    // 새 주소로 왔다(worker 시작 직후 깨우기를 놓치면 1분 cron 안전망 — 90초)
+    const got = await waitForMail({ to: newMail, subject, since }, { timeoutMs: 90_000 });
+    expect(got.subject).toBe(subject);
+    // 고정 대기 없이(TP4203b-03): 이 결재 사건의 보낼 줄(notify.mails — 사건 하나의 받는 사람 줄은 한 트랜잭션에 들어간다)이 모두
+    // 보냄 · 실패로 확정될 때까지(재시도 대기 queued가 남지 않게) 읽기 전용으로 본 뒤에 옛 주소 0통을 단언한다
+    const rows = await eventually(() => mailRowsOf(doc.id), (rs) => rs.length > 0 && rs.every((r) => r.status !== 'queued'), `${doc.id} 결재 알림 발송 처리 끝`, 120_000, 1_000);
+    expect(rows.filter((r) => r.toUser === who).map((r) => [r.toAddr, r.status]), '바뀐 사람의 줄은 새 주소로 보냄').toEqual([[newMail, 'sent']]);
+    expect(rows.filter((r) => r.toAddr === before.mail), '옛 주소로 넣은 줄').toEqual([]);
+    // 보낸 줄은 모두 Mailpit에 도착(SMTP 수락 = 보냄) — 그 뒤 옛 주소로는 한 통도 없다
+    const sent = rows.filter((r) => r.status === 'sent').length;
+    await eventually(() => findMail({ subject: doc.id, since }), (ms) => ms.length >= sent, `${doc.id} 보낸 메일 ${sent}통 도착`, 30_000, 500);
+    expect(await findMail({ to: before.mail, subject: doc.id, since }), '옛 주소로 간 결재 알림').toEqual([]);
+  } finally {
+    stopImportWorker(worker);
+  }
+  // 되돌린다(뒤 시험이 시드 메일을 본다)
+  const now = await profOf(me);
+  const back = await me.put('/api/v1/me/profile', { headers: { 'if-match': String(now.rev) }, data: { dispName: before.dispName, phone: before.phone, mail: before.mail } });
+  expect(back.status(), await back.text()).toBe(200);
 });
 
 /* ───────────── 환경 · 모든 화면 표 밀도 · 테마 ───────────── */

@@ -21,6 +21,7 @@ export const IAM_ME_SCHEMAS = {
     "required": [
       "id",
       "name",
+      "company",
       "org",
       "kind",
       "project",
@@ -43,6 +44,10 @@ export const IAM_ME_SCHEMAS = {
       },
       "name": {
         "type": "string"
+      },
+      "company": {
+        "type": "string",
+        "description": "회사명(iam.users.company — 관리자가 바꾼다, 목업 mypage.html 39줄 기본 정보 · F-1441)"
       },
       "org": {
         "type": "string",
@@ -386,6 +391,174 @@ export const IAM_ME_SCHEMAS = {
         }
       }
     }
+  },
+  "MyProfile": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "dispName",
+      "phone",
+      "mail",
+      "rev"
+    ],
+    "description": "내 연락처 · 표시 이름(목업 mypage.html 41 ~ 43줄). dispName = 저장한 표시 이름(없으면 계정 이름). rev = If-Match(ETag)",
+    "properties": {
+      "dispName": {
+        "type": "string"
+      },
+      "phone": {
+        "type": "string",
+        "description": "빈 값이면 아직 없음"
+      },
+      "mail": {
+        "type": "string"
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "MyProfileBody": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "dispName",
+      "phone",
+      "mail"
+    ],
+    "description": "저장 본문 — 세 칸 모두(목업은 프로필 탭의 칸을 한 번에 검사하고 저장한다). 앞뒤 공백은 서버가 지운다",
+    "properties": {
+      "dispName": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "phone": {
+        "type": "string",
+        "maxLength": 20
+      },
+      "mail": {
+        "type": "string",
+        "maxLength": 254
+      }
+    }
+  },
+  "MailCheck": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mail",
+      "taken"
+    ],
+    "description": "이메일 중복 검사 결과 — taken = 다른 사용자가 쓰는 이메일(대소문자 무시)",
+    "properties": {
+      "mail": {
+        "type": "string",
+        "description": "검사한 값(앞뒤 공백 지움 · 소문자)"
+      },
+      "taken": {
+        "type": "boolean"
+      }
+    }
+  },
+  "MySession": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "device",
+      "ip",
+      "lastSeen",
+      "current"
+    ],
+    "description": "접속 중인 세션 한 줄(목업 mypage.html 88 ~ 90줄 — 기기 · 브라우저 · IP · 마지막 활동)",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "세션 식별자(토큰 · 토큰 해시가 아님)"
+      },
+      "device": {
+        "type": "string",
+        "description": "‘Windows · Chrome’ 꼴(모르면 ‘알 수 없는 기기’)"
+      },
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "lastSeen": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "current": {
+        "type": "boolean",
+        "description": "이 요청의 세션(‘이 기기’)"
+      }
+    }
+  },
+  "MySessions": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items"
+    ],
+    "description": "내 세션 목록 — 최근 활동 순",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/MySession"
+        }
+      }
+    }
+  },
+  "MyLogin": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "at",
+      "ip",
+      "result"
+    ],
+    "description": "로그인 기록 한 줄(목업 mypage.html 92줄 ‘11/18 08:52 · 10.12.3.41 · 성공’)",
+    "properties": {
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "result": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "failed"
+        ]
+      }
+    }
+  },
+  "MyLogins": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items"
+    ],
+    "description": "최근 로그인 — 최신 순 최대 5건",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/MyLogin"
+        }
+      }
+    }
   }
 } as const;
 
@@ -524,6 +697,174 @@ export const IAM_ME_OPS = {
     "okStatus": 200,
     "ok": {
       "description": "끝냄"
+    }
+  },
+  "iamGetMyProfile": {
+    "path": "/api/v1/me/profile",
+    "method": "get",
+    "summary": "내 연락처 · 표시 이름(BH-mypage-004 ~ 010)",
+    "description": "자기 자신 대상 — 세션 사용자 한 명. 전화번호 · 이메일 · 표시 이름(저장한 값이 없으면 계정 이름) · rev(ETag). 읽기만.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SESSION_PASSWORD_EXPIRED",
+      "SERVER_INTERNAL"
+    ],
+    "params": {},
+    "okStatus": 200,
+    "ok": {
+      "description": "내 연락처 · 표시 이름"
+    }
+  },
+  "iamSetMyProfile": {
+    "path": "/api/v1/me/profile",
+    "method": "put",
+    "summary": "내 연락처 · 표시 이름 저장 — 바로 적용(BH-mypage-005 ~ 008 · 058 · 060)",
+    "description": "자기 자신 대상(경로 · 본문에 남을 고르는 칸이 없다 — 서비스가 세션 사용자를 DB에서 다시 읽는다). 검사는 목업 mypage.html 174 ~ 179줄 그대로: 표시 이름 빈 값 → 400 VALIDATION_REQUIRED_INPUT(field dispName) · 전화번호 형식 → 400 VALIDATION_FORMAT(field phone) · 이메일 형식 → 400 VALIDATION_FORMAT(field mail) · 다른 사용자가 쓰는 이메일(대소문자 무시) → 409 CONFLICT_DUPLICATE(field mail). 이메일은 소문자로 저장한다. If-Match = rev(다르면 409 CONFLICT_STALE_REVISION). 한 트랜잭션: 저장 + 감사(연락처가 바뀌면 ‘내 연락처 수정’, 표시 이름이 바뀌면 ‘표시 이름 수정’ — 이전 · 이후 값, 비밀 값 없음). 결재 알림 메일은 보낼 때의 계정 메일로 가므로 저장 뒤 새 주소로 간다.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SESSION_PASSWORD_EXPIRED",
+      "SERVER_INTERNAL",
+      "SESSION_ORIGIN_MISMATCH",
+      "SESSION_ACTOR_MISMATCH",
+      "VALIDATION_MALFORMED",
+      "SERVER_AUDIT_FAILED",
+      "VALIDATION_REQUIRED_INPUT",
+      "VALIDATION_FORMAT",
+      "CONFLICT_DUPLICATE",
+      "CONFLICT_STALE_REVISION"
+    ],
+    "params": {
+      "If-Match": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)"
+      }
+    },
+    "okStatus": 200,
+    "ok": {
+      "description": "저장함"
+    }
+  },
+  "iamCheckMyMail": {
+    "path": "/api/v1/me/profile/mail-check",
+    "method": "get",
+    "summary": "이메일 중복 검사(BH-mypage-007)",
+    "description": "자기 자신 대상 — 이 이메일을 다른 사용자가 쓰는가(대소문자 무시 · 나는 빼고). 저장 전에 화면이 아무것도 저장하지 않고 오류를 보이기 위해 부른다(BH-mypage-058). 형식은 보지 않는다(저장이 다시 검사한다).",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SESSION_PASSWORD_EXPIRED",
+      "SERVER_INTERNAL",
+      "VALIDATION_REQUIRED_INPUT"
+    ],
+    "params": {
+      "mail": {
+        "name": "mail",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "description": "검사할 이메일"
+      }
+    },
+    "okStatus": 200,
+    "ok": {
+      "description": "검사 결과"
+    }
+  },
+  "iamGetMySessions": {
+    "path": "/api/v1/me/sessions",
+    "method": "get",
+    "summary": "접속 중인 세션(BH-mypage-048)",
+    "description": "자기 자신 대상 — 내 열린 세션(iam.sessions, 만료 · 유휴 지난 것 제외) 최근 활동 순. 기기 · 브라우저는 세션을 만들 때의 User-Agent로 서버가 만든 글자, current = 이 요청의 세션(‘이 기기’ — 로그아웃 단추 없음). id는 세션 토큰도 · 토큰 해시도 아닌 별도 식별자다.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SESSION_PASSWORD_EXPIRED",
+      "SERVER_INTERNAL"
+    ],
+    "params": {},
+    "okStatus": 200,
+    "ok": {
+      "description": "내 세션 목록"
+    }
+  },
+  "iamEndMySession": {
+    "path": "/api/v1/me/sessions/end",
+    "method": "post",
+    "summary": "세션 로그아웃 — 바로 적용(BH-mypage-049)",
+    "description": "자기 자신 대상 — 내 세션 하나(쿼리 sessionId = iamGetMySessions items[].id)를 끝낸다. 세션 행을 지워 그 기기의 다음 요청은 401(SESSION_EXPIRED)이 된다(refresh 토큰은 없다 — 세션 쿠키 하나). 내 세션이 아니거나 이미 끝났으면 404 NOT_FOUND(남의 세션 있음을 드러내지 않는다). 이 기기의 세션도 끝낼 수 있다(화면은 이 기기에 단추를 두지 않는다 — 이 기기는 사용자 메뉴 로그아웃). 감사 ‘세션 로그아웃’(기기 · IP). 응답 = 남은 세션 목록.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SESSION_PASSWORD_EXPIRED",
+      "SERVER_INTERNAL",
+      "SESSION_ORIGIN_MISMATCH",
+      "SESSION_ACTOR_MISMATCH",
+      "VALIDATION_MALFORMED",
+      "SERVER_AUDIT_FAILED",
+      "VALIDATION_REQUIRED_INPUT",
+      "NOT_FOUND"
+    ],
+    "params": {
+      "sessionId": {
+        "name": "sessionId",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": "끝낼 내 세션(iamGetMySessions items[].id)"
+      }
+    },
+    "okStatus": 200,
+    "ok": {
+      "description": "끝냄"
+    }
+  },
+  "iamGetMyLogins": {
+    "path": "/api/v1/me/logins",
+    "method": "get",
+    "summary": "최근 로그인(BH-mypage-050)",
+    "description": "자기 자신 대상 — 내 로그인 기록 최근 5건(감사 로그의 로그인 · 로그인 실패 · 계정 잠김 · SSO 로그인 · SSO 로그인 실패 · 비상 로그인 행, 새 표 없음). result ok = 성공, failed = 실패. 비밀번호 · 토큰 값은 싣지 않는다.",
+    "perm": "@session",
+    "errors": [
+      "AUTH_REQUIRED",
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED",
+      "SESSION_PASSWORD_CHANGE_REQUIRED",
+      "SESSION_PASSWORD_EXPIRED",
+      "SERVER_INTERNAL"
+    ],
+    "params": {},
+    "okStatus": 200,
+    "ok": {
+      "description": "최근 로그인"
     }
   }
 } as const;
