@@ -496,9 +496,7 @@ test.describe('사용자 메뉴 · 제품 정보 · 단축키', () => {
     await closePages(p);
   });
 
-  test('[BH-_shell-077] 마이페이지에서 고른 표 밀도(촘촘 32 · 기본 36 · 넓게 44)가 모든 화면에', async () => {
-    test.fixme(true, 'P4 배정 화면 필요 — 표 밀도를 고르는 마이페이지 ‘환경’ 탭은 BH-mypage-052(P4)다. 셸은 저장 값(neodb-density)을 문서 data-density로 이미 단다(prefs · PrefsApply). 환경 탭이 생기면 푼다');
-  });
+  // BH-_shell-077(표 밀도가 모든 화면에) — 마이페이지 환경 탭(P4)이 생겨 p4-204-mypage.spec.ts ‘[BH-mypage-051][BH-mypage-052][BH-mypage-063][BH-_shell-077]’이 덮는다(T-P4-G6S9 — 낡은 fixme 자리 지움).
 
   test('[PN-54][BH-_shell-043][BH-_shell-052][BH-_shell-048] ‘단축키 ?’ → 메뉴 닫고 단축키 창, ‘한 글자 단축키(V·E·R·M) 사용’을 끄면 저장(키 하나), 닫기', async ({ browser, baseURL }) => {
     const p = await pageAs(browser, baseURL, 'tda');

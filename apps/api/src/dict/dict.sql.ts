@@ -143,7 +143,7 @@ export function condSql(kind: DictKind, q: DictSearchQuery, env: SearchEnv, ph: 
   // 공통 행정표준코드 목록(T-P4-002 · F-1262 — kind=code · src=common에만 값이 온다): 소관기관('-' = 표기 없음) · 원문 일부/전체 · 칸별 일치(match=list — 쪽 · 건수 전에)
   if (kind === 'code') {
     const cc = q.common;
-    if (cc?.org) out.push(cc.org === COMMON_CODE_RULE.orgNone ? `btrim(${t}.org_name) = ''` : `btrim(normalize(${t}.org_name, NFC)) = ${ph(cc.org)}`);
+    if (cc?.org) out.push(cc.org === COMMON_CODE_RULE.orgNone ? `btrim(${t}.org_name) in ('', '-')` : `btrim(normalize(${t}.org_name, NFC)) = ${ph(cc.org)}`);
     if (cc?.part) out.push(cc.part === 'p' ? `${t}.partial` : `not ${t}.partial`);
     if (env.listIds) out.push(`${t}.id = any(${ph(env.listIds)}::text[])`);
   } else if (env.listIds) return null;

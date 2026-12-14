@@ -147,4 +147,19 @@ describe('통합: 공통 행정표준코드 목록 검색(T-P4-002)', () => {
     const by = new Map((await search({})).items.map((x) => [x.id, x.supplemented]));
     expect(Object.fromEntries(by)).toEqual({ 'CC-1': true, 'CC-2': false, 'CC-3': false });
   });
+
+  it('[BH-std-common-004][BH-std-common-006] 원문 표기 ‘-’도 소관기관 표기 없음 — 행 · 상세 orgName null · 집계 org null(맨 끝) · ‘-’ 고르기에 들어감(T-P4-G6S9, 목업 std-common.html 235 ~ 243)', async () => {
+    await owner(`update dict.codes set org_name = ' - ' where id = 'CC-3'`);
+    try {
+      const p = await search({});
+      expect(p.items.find((x) => x.id === 'CC-3')).toMatchObject({ orgName: null });
+      expect(p.commonCodeSummary?.orgs).toEqual([{ org: '외교부', count: 1 }, { org: '행정안전부', count: 1 }, { org: null, count: 1 }]);
+      expect(ids(await search({ org: '-' }))).toEqual(['CC-3']);
+      const d = await api.app.inject({ method: 'GET', url: '/api/v1/dictionary/code/CC-3', cookies: { neodb_sid: ck.terp! } });
+      expect(d.statusCode).toBe(200);
+      expect((d.json() as { code?: { orgName: string | null } }).code?.orgName).toBeNull();
+    } finally {
+      await owner(`update dict.codes set org_name = '' where id = 'CC-3'`);
+    }
+  });
 });

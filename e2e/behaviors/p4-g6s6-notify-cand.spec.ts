@@ -9,7 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
-import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
+import { findMail, waitForMail } from '../fixtures/mailpit';
+import { mailToMailpit, seedMail } from '../fixtures/p4-307-data';
 import { apiLogin, gotoIdle, ok, pageAs, requestDict, toastWith, type Doc } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
@@ -28,7 +30,8 @@ test.afterAll('worker · 세션 정리', async () => {
   for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
   for (const c of ctxs.values()) await c.dispose().catch(() => undefined);
   ctxs.clear();
-  stopImportWorker(worker);
+  // 다음 파일의 DB 되돌리기 전에 worker가 정말 끝났는지 기다린다(TP4G6S6-07 — 시나리오 정리 계약)
+  await stopImportWorkerAndWait(worker);
   worker = null;
 });
 resetScenarioBeforeAll();
@@ -36,6 +39,8 @@ test.beforeAll('worker', async ({ baseURL }) => {
   test.setTimeout(180_000);
   base = baseURL!;
   worker = await startImportWorker();
+  // MD-27 결과 · 회수 메일(결재선 담당자에게만)을 Mailpit으로 본다 — p4-307-notice-mail.spec.ts와 같은 설정
+  await mailToMailpit(await as('tadm'));
 });
 
 interface Notice {
@@ -71,10 +76,30 @@ const DA_TURN = ['tda', 'tda2', 'tmulti'];
 const FINAL_TURN = ['town', 'town2'];
 /** 결재선 밖 — 결재 알림을 받지 않는다 */
 const OUTSIDE = ['tadm', 'tview', 'taud', 'tmodin', 'tbiz'];
+/** 참조자(결재권 없음 — 결재선 밖이므로 결재 중 알림 · 메일은 없다) */
+const CC_ID = 'tview';
+const DOC_TITLE = 'G6S6 알림 시험';
+/** 그 문서 번호 · 제목 조각 메일의 받는 사람(시드 계정 id) 전부 — since 뒤 */
+async function mailWho(subject: string, since: Date): Promise<string[]> {
+  return [...new Set((await findMail({ subject, since })).flatMap((m) => m.to).map((a) => a.replace(/@test\.localhost$/i, '')))].sort();
+}
+/** 그 제목 메일이 그 사람들에게 모두 올 때까지 기다린 뒤 받는 사람 집합 */
+async function mailSettled(subject: string, since: Date, want: readonly string[]): Promise<string[]> {
+  for (const id of want) await waitForMail({ to: seedMail(id), subject, since }, { timeoutMs: 30_000 });
+  return mailWho(subject, since);
+}
 
 let doc: Doc;
 test('[MD-27] 앱 알림 — 신청하면 지금 차례 결재자 전원에게 ‘결재 요청’(알림 센터 · 결재함 대기 배지), 신청자 · 결재선 밖에는 없음', async ({ browser }) => {
-  doc = await requestDict(base, 'G6S6 알림 시험', [{ key: 'k', kind: 'word', op: 'add', name: '알림시험육', abbr: 'NTG6S', after: { eng: 'Notice Test' } } as never], 'none', 'tmod');
+  // 참조자 CC_ID — 결재 중에는 알림이 없고, 끝나면 ‘참조’(아래 최종 승인 시험)
+  doc = await ok<Doc>(
+    await (await as('tmod')).post('/api/v1/approvals', {
+      headers: { 'Idempotency-Key': randomUUID() },
+      data: { type: 'dict', basket: `G6S9-${randomUUID()}`, title: DOC_TITLE, why: 'G6S6 알림 시험', cc: [CC_ID], items: [{ key: 'k', kind: 'word', op: 'add', name: '알림시험육', abbr: 'NTG6S', after: { eng: 'Notice Test' } }] },
+      timeout: 120_000,
+    }),
+    '신청(참조자 포함)',
+  );
   expect(doc.step).toBe('da');
   const want = `${doc.id} 사전 신청 — DA 승인 차례`;
   for (const id of DA_TURN) await eventually(() => titlesOf(id, doc.id), (t) => t.includes(want), `${id} 결재 요청 알림`);
@@ -113,15 +138,53 @@ test('[MD-27] 앱 알림 — 승인하면 다음 차례 결재자에게 요청 �
   await expect(bell.locator('.ni').filter({ hasText: res })).toBeVisible({ timeout: 20_000 });
 });
 
+test('[MD-27] 최종 승인(반영) — 신청자에게 결과 · 참조자에게 참조(앱), 결과 메일은 신청자와 앞 단계 결재자에게만(30-metadata-design.md 139줄)', async () => {
+  const since = new Date(Date.now() - 2_000);
+  const done = await approve('town', doc.id);
+  expect(done.step).toBe('done');
+  const res = `${doc.id} 반영됨 — 반영 1`;
+  // 앱 — 신청자 결과(res) · 참조자 참조(cc). 앞 단계 결재자(tda) · 승인한 사람(town)에게는 앱 알림이 더 생기지 않는다
+  await eventually(() => titlesOf('tmod', doc.id), (t) => t.includes(res), '신청자 반영 결과 알림');
+  const cc = `참조: ${doc.id} ${DOC_TITLE}`;
+  await eventually(() => titlesOf(CC_ID, doc.id), (t) => t.includes(cc), '참조자 참조 알림');
+  expect(await titlesOf(CC_ID, doc.id), '참조자 — 끝난 뒤 참조 한 건뿐').toEqual([cc]);
+  expect(await titlesOf('tda', doc.id), '앞 단계 결재자 — 앱 알림은 결재 요청뿐').toEqual([`${doc.id} 사전 신청 — DA 승인 차례`]);
+  expect((await titlesOf('town', doc.id)).filter((t) => !t.endsWith('최종 승인 차례')), '승인한 사람 — 결과 알림 없음').toEqual([]);
+  for (const id of OUTSIDE.filter((x) => x !== CC_ID)) expect(await titlesOf(id, doc.id), `${id} — 결재선 밖`).toEqual([]);
+  // 메일 — 결과는 신청자(tmod)와 앞 단계 결재자(tda)에게만. 승인한 사람 · 참조자 · 결재선 밖에는 없음
+  expect(await mailSettled(res, since, ['tmod', 'tda'])).toEqual(['tda', 'tmod']);
+});
+
+test('[MD-27] 회수 — 회수 메일은 앞 단계 결재자에게(신청자 본인이 회수 — 본인에게는 없음), 앱 결과 알림 없음 · 다음 차례 결재자 · 결재선 밖 없음', async () => {
+  const d0 = await requestDict(base, 'G6S9 회수 시험', [{ key: 'k', kind: 'word', op: 'add', name: '회수시험구', abbr: 'WDG6S', after: { eng: 'Withdraw Test' } } as never], 'none', 'tmod');
+  const d1 = await approve('tda', d0.id);
+  expect(d1.step).toBe('final');
+  await eventually(() => titlesOf('tmod', d0.id), (t) => t.includes(`${d0.id} DA 승인됨. 최종 승인 대기`), '신청자 DA 승인 결과');
+  const since = new Date(Date.now() - 2_000);
+  const before = await titlesOf('tmod', d0.id);
+  const c = await as('tmod');
+  const cur = await ok<Doc>(await c.get(`/api/v1/approvals/${d0.id}`), `${d0.id} 조회`);
+  const w = await ok<Doc>(await c.post(`/api/v1/approvals/${d0.id}/withdraw`, { headers: { 'If-Match': String(cur.rev) }, data: { why: 'G6S9 회수 시험' } }), '회수');
+  expect(w.step).toBe('withdrawn');
+  const subj = `${d0.id} 회수`;
+  expect(await mailSettled(subj, since, ['tda']), '회수 메일 — 앞 단계 결재자만').toEqual(['tda']);
+  // 앱 — 회수는 알림 없음(목업과 같음): 신청자 알림은 그대로, 다음 차례였던 최종 결재자 · 결재선 밖에도 새 알림 없음
+  expect(await titlesOf('tmod', d0.id)).toEqual(before);
+  for (const id of [...FINAL_TURN, ...OUTSIDE]) expect((await titlesOf(id, d0.id)).filter((t) => !t.endsWith('최종 승인 차례')), `${id} — 회수 알림 없음`).toEqual([]);
+});
+
 /* ───────────── MD-43 후보 승인 ───────────── */
 
 let area = '';
 let candId = '';
+let areaName = '';
+let candDoc = '';
 const CAND = '후보승인육';
 test('[MD-43] DA가 후보 큐에서 승인(단어 신청으로 전환) → 같은 결재 경로(DA · 최종) → 반영되면 후보 ‘등록 완료’ · 요청자에게 전환 알림', async ({ browser }) => {
   const adm = await as('tadm');
   if ((await adm.get('/api/v1/systems/ERP')).status() !== 200) await mkSystem(adm, { code: 'ERP', name: '통합ERP', dbms: 'Oracle', ver: '19c', schema: 'ERP' });
-  area = await mkArea(adm, 'ERP', { name: `후보영역${Date.now().toString(36)}`, owner: 'tmod' });
+  areaName = `후보영역${Date.now().toString(36)}`;
+  area = await mkArea(adm, 'ERP', { name: areaName, owner: 'tmod' });
   // 모델러(tmod)가 후보 등록(발생 위치 = 그 영역의 속성)
   const r = await ok<{ items: Array<{ candidate: { id: string } }> }>(
     await (await as('tmod')).post('/api/v1/candidates', {
@@ -147,6 +210,7 @@ test('[MD-43] DA가 후보 큐에서 승인(단어 신청으로 전환) → 같�
   const [res] = await Promise.all([p.waitForResponse((x) => x.url().endsWith('/api/v1/approvals') && x.request().method() === 'POST', { timeout: 30_000 }), p.locator('#rq-go').click()]);
   expect(res.status()).toBe(201);
   const d = (await res.json()) as Doc;
+  candDoc = d.id;
   // 같은 결재 경로 — 일반 사전 신청과 같이 DA 승인 차례에서 시작
   expect(d.step).toBe('da');
   await gotoIdle(p, `/candidates?c=${candId}`);
@@ -165,13 +229,23 @@ test('[MD-43] DA가 후보 큐에서 승인(단어 신청으로 전환) → 같�
   expect(found.items.some((x) => x.name === CAND && x.kind === 'word'), '사전에 반영').toBe(true);
 });
 
-test.fixme(
-  '[MD-43] 반영 뒤 후보가 나온 업무 영역의 모델러에게 ‘재검토 가능’ 알림(rev) — {문서} 반영 — 후보였던 n건이 표준이 됐습니다. {영역} 재검토 가능 → 표준 맞추기',
-  { annotation: { type: 'fixme', description: '제품 미구현(G6S6): 알림 문구 packages/domain notify.ts candReviewText(330줄 — T-P4-101)만 있고 api · worker 어디에서도 보내지 않음 — BE 작업 필요' } },
-  async () => {
-    const titles = (await notices('tmod')).map((n) => n.title);
-    expect(titles.some((t) => t.includes('후보였던 1건이 표준이 됐습니다') && t.endsWith('재검토 가능'))).toBe(true);
-    const n = (await notices('tmod')).find((x) => x.title.endsWith('재검토 가능'))!;
-    expect(n.href).toBe(`/standardize?area=${encodeURIComponent(area)}`);
-  },
-);
+test('[MD-43] 반영 뒤 후보가 나온 업무 영역의 모델러에게 ‘재검토 가능’ 알림(rev) — {문서} 반영 — 후보였던 n건이 표준이 됐습니다. {영역} 재검토 가능 → 표준 맞추기', async ({ browser }) => {
+  expect(area && candId && candDoc, 'MD-43 앞 시험(후보 승인 · 반영)이 먼저 돌아야 한다').toBeTruthy();
+  const docId = candDoc;
+  const want = `${docId} 반영 — 후보였던 1건이 표준이 됐습니다. ${areaName} 재검토 가능`;
+  const ns = await eventually(() => notices('tmod'), (xs) => xs.some((n) => n.title === want), '영역 모델러 재검토 알림');
+  const n = ns.find((x) => x.title === want)!;
+  expect(n.href).toBe(`/standardize?area=${encodeURIComponent(area)}`);
+  // 영역을 편집할 수 없는 사람(DA · 기관 담당 · 조회 · 감사 · 관리자)에게는 없다
+  for (const id of ['tda', 'tda2', 'town', 'tview', 'taud', 'tadm']) expect((await notices(id)).filter((x) => x.title.endsWith('재검토 가능')).map((x) => x.title), `${id} — 재검토 알림 없음`).not.toContain(want);
+  // 화면 — 알림 센터에 보이고 누르면 그 영역 표준 맞추기
+  const p = await pageAs(browser, base, 'tmod');
+  pages.push(p);
+  await gotoIdle(p, '/');
+  await p.locator('#btn-bell').click();
+  const bell = p.getByRole('dialog', { name: '알림', exact: true });
+  const item = bell.locator('.ni').filter({ hasText: want });
+  await expect(item).toBeVisible({ timeout: 20_000 });
+  await item.click();
+  await expect(p).toHaveURL((u) => u.pathname === '/standardize' && u.searchParams.get('area') === area);
+});

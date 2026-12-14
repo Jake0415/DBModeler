@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, APPR_REVIEW_STEPS, DICT_KIND_NAME, DICT_KINDS, type Actor, type CommonCodeSummary, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, chosungOf, visibleSystems, commonCodeSummary, listMatchName, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
+import { canUser, capTotal, COMMON_CODE_RULE, chosungOf, visibleSystems, commonCodeSummary, listMatchName, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
 import { insertAudit, type DbTx } from '@neodb/db';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
@@ -37,8 +37,11 @@ export interface CommonCodeRow {
   id: string; name: string; abbr: string; orgName: string | null; partial: boolean; scope: 'common' | 'system'; targetSystem: string | null;
   valueCount: number; terms: Array<{ name: string; abbr: string }>; linkedTermCount: number;
 }
-/** 소관기관 표기 — 앞뒤 공백을 지우고 NFC, 빈 값은 표기 없음(null — 질의 org ‘-’) */
-const normalizeOrg = (v: string | null | undefined): string | null => (v ?? '').normalize('NFC').trim() || null;
+/** 소관기관 표기 — 앞뒤 공백을 지우고 NFC, 빈 값 · 원문 표기 ‘-’는 표기 없음(null — 질의 org ‘-’, 목업 std-common.html c.org || '-' · 243줄 흐린 ‘—’, T-P4-G6S9) */
+const normalizeOrg = (v: string | null | undefined): string | null => {
+  const o = (v ?? '').normalize('NFC').trim();
+  return o && o !== COMMON_CODE_RULE.orgNone ? o : null;
+};
 type SearchRow ={ counted: number; rows: DictSearchItem[] };
 /** 검색 항목의 선택 칸(조각 DictSearchItem — T-P2-G6F15) */
 export interface DictSearchExtra {
@@ -399,7 +402,7 @@ export class DictService {
       const values = (await this.pool.query<Record<string, unknown>>(
         'select value, meaning, parent_value, sort, valid_from::text as valid_from, valid_to::text as valid_to, status from dict.code_values where code_id = $1 order by sort, value', [id])).rows;
       code = {
-        scope: r.scope, targetSystem: r.target_system ?? null, structure: r.structure, codeType: r.code_type, orgName: r.org_name, partial: r.partial,
+        scope: r.scope, targetSystem: r.target_system ?? null, structure: r.structure, codeType: r.code_type, orgName: normalizeOrg(r.org_name as string | null), partial: r.partial,
         ownType: r.own_type ?? null, ownLength: r.own_length ?? null,
         values: values.map((v) => ({ value: v.value, meaning: v.meaning, parentValue: v.parent_value ?? null, sort: v.sort, validFrom: ymd(v.valid_from), validTo: ymd(v.valid_to), status: v.status })),
       };

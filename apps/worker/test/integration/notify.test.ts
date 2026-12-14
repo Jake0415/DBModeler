@@ -136,6 +136,64 @@ describe('[MD-27] 결재 알림(appr.notify)', () => {
   });
 });
 
+describe('[MD-43] 후보 승인 뒤 반영 — 재검토 가능(rev)', () => {
+  let HR_AREA = '';
+  /** 후보 하나 — 신청 항목에 잇고 발생 위치(영역)들 */
+  async function cand(name: string, docId: string, itemKey: string, areas: string[]): Promise<void> {
+    const r = await sql(`insert into dict.candidates (kind, name, name_key, doc_id, doc_item_key, created_by) values ('word', $1, $1, $2, $3, 'tmod') returning id`, [name, docId, itemKey]);
+    for (const [i, a] of areas.entries()) {
+      await sql(`insert into dict.candidate_places (cand_id, area_id, ver, ent_id, ent_name, attr_id, attr_name, by) values ($1, $2, 1, $3, '엔터티', $4, $5, 'tmod')`, [r.rows[0].id, a, `e-${name}-${i}`, `a-${name}-${i}`, name]);
+    }
+  }
+  beforeAll(async () => {
+    HR_AREA = await ensureArea(owner.pool, { system: 'HR', area: '급여' });
+    await dictDoc('CR-1', { step: 'done', rev: 3 });
+    await sql(`insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status, reject_why) values
+      ('CR-1', 'k1', 1, 'word', 'add', '후보단어', 'CWA', '{}', 'applied', null), ('CR-1', 'k2', 2, 'word', 'add', '후보둘', 'CWB', '{}', 'applied', null),
+      ('CR-1', 'k3', 3, 'word', 'add', '반려후보', 'CWC', '{}', 'rejected', '약어 중복')`);
+    await sql("insert into appr.doc_history (doc_id, step, act, who, why) values ('CR-1', 'da', 'approve', 'tda', ''), ('CR-1', 'final', 'approve', 'town', '')");
+    await cand('후보단어', 'CR-1', 'k1', [AREA, HR_AREA]);
+    await cand('후보둘', 'CR-1', 'k2', [AREA, AREA]);
+    await cand('반려후보', 'CR-1', 'k3', [AREA]);
+  });
+
+  it('[MD-43] 반영되면 후보가 나온 영역마다 그 영역을 편집할 수 있는 사람(모델러 · 업무 담당)에게 한 건 — 다른 시스템 · 중지 계정 · 반려 항목 제외, 다시 전달해도 한 번', async () => {
+    await put(apprRow('CR-1', 'approve', 'final', 'done', 3));
+    await deliver();
+    expect(await who(`appr:CR-1:3:notify:cand:${AREA}%`, 'rev')).toEqual(['tcc', 'tmod', 'tmod2']);
+    expect(await who(`appr:CR-1:3:notify:cand:${HR_AREA}%`, 'rev')).toEqual(['tmod9']);
+    expect((await notes(`appr:CR-1:3:notify:cand:${AREA}%`)).find((n) => n.user_id === 'tmod')).toMatchObject({
+      kind: 'rev', title: 'CR-1 반영 — 후보였던 2건이 표준이 됐습니다. 인사 재검토 가능', body: '후보단어, 후보둘 · [표준 맞추기]에서 다시 판정하세요', href: `/standardize?area=${encodeURIComponent(AREA)}`,
+    });
+    expect((await notes(`appr:CR-1:3:notify:cand:${HR_AREA}%`))[0]).toMatchObject({ title: 'CR-1 반영 — 후보였던 1건이 표준이 됐습니다. 급여 재검토 가능', body: '후보단어 · [표준 맞추기]에서 다시 판정하세요' });
+    // 신청자 결과 알림(res)은 그대로
+    expect(await who('appr:CR-1:3:notify%', 'res')).toEqual(['tmod']);
+    await redeliver('appr:CR-1:3:notify');
+    await deliver();
+    expect(await who('appr:CR-1:%', 'rev')).toEqual(['tcc', 'tmod', 'tmod2', 'tmod9']);
+  });
+
+  it('[MD-43] 반영 전(다음 차례) · 후보 없는 문서 · 지운 영역은 재검토 알림 없음', async () => {
+    await dictDoc('CR-2', { step: 'final', rev: 2 });
+    await sql("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status) values ('CR-2', 'k1', 1, 'word', 'add', '대기후보', 'CWD', '{}', 'pending')");
+    await sql("insert into appr.doc_history (doc_id, step, act, who, why) values ('CR-2', 'da', 'approve', 'tda', '')");
+    await cand('대기후보', 'CR-2', 'k1', [AREA]);
+    await put(apprRow('CR-2', 'approve', 'da', 'final', 2));
+    await deliver();
+    expect(await who('appr:CR-2:%', 'rev')).toEqual([]);
+    // 지운 영역에서만 나온 후보
+    const gone = await ensureArea(owner.pool, { system: 'ERP', area: '지운영역' });
+    await sql("update catalog.areas set deleted_at = now() where id = $1", [gone]);
+    await dictDoc('CR-3', { step: 'done', rev: 3 });
+    await sql("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status) values ('CR-3', 'k1', 1, 'word', 'add', '지운후보', 'CWE', '{}', 'applied')");
+    await sql("insert into appr.doc_history (doc_id, step, act, who, why) values ('CR-3', 'da', 'approve', 'tda', ''), ('CR-3', 'final', 'approve', 'town', '')");
+    await cand('지운후보', 'CR-3', 'k1', [gone]);
+    await put(apprRow('CR-3', 'approve', 'final', 'done', 3));
+    expect((await deliver()).failed).toBe(0);
+    expect(await who('appr:CR-3:%', 'rev')).toEqual([]);
+  });
+});
+
 describe('[MD-27] 모델 · 작업 알림', () => {
   const work = (rev: number, st: 'doing' | 'done', cause: 'set' | 'touch') => notifyOutbox('model.work', { areaId: AREA, ver: 1, rev, st, by: 'tmod', cause });
   it('[BH-model-531][MD-27] 작업 완료 표시 → 그 시스템 DA + 영역 담당(본인 · 중지 제외)에게 참조', async () => {

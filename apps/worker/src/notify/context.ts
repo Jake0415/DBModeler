@@ -60,3 +60,26 @@ export async function loadPrefs(db: Q, ids: readonly string[]): Promise<Map<stri
   const rows = await db.select({ id: P.userId, appOff: P.appOff, mailOff: P.mailOff }).from(P).where(inArray(P.userId, [...ids]));
   return new Map(rows.map((r) => [r.id, { appOff: r.appOff as NotifyPrefs['appOff'], mailOff: r.mailOff as NotifyPrefs['mailOff'] }]));
 }
+
+/** 후보 재검토(MD-43) 한 영역 — 그 영역에서 나온 후보 가운데 이 문서로 반영된 이름(가나다 순) */
+export interface CandReviewArea { areaId: string; areaName: string; live: NotifyLiveArea; names: string[] }
+
+/**
+ * 이 문서로 반영된 후보(연결 항목 applied · DA가 닫지 않음)의 발생 위치를 지금 살아 있는 영역별로 묶는다(MD-43 · T-P4-G6S9).
+ * 지운 영역 · 영역 없는 위치(영역이 지워져 null)는 뺀다. 같은 후보가 한 영역에 여러 위치여도 이름은 한 번.
+ */
+export async function loadCandReview(db: Q, docId: string): Promise<CandReviewArea[]> {
+  const rows = (await db.execute<{ area_id: string; area_name: string; system_code: string; name: string }>(sql`
+    select distinct a.id::text as area_id, a.name as area_name, a.system_code, c.name
+      from dict.candidates c
+      join appr.doc_items i on i.doc_id = c.doc_id and i.key = c.doc_item_key
+      join dict.candidate_places p on p.cand_id = c.id
+      join catalog.areas a on a.id = p.area_id
+     where c.doc_id = ${docId} and c.closed is null and i.status = 'applied' and a.deleted_at is null`)).rows;
+  const by = new Map<string, CandReviewArea>();
+  for (const r of rows) {
+    const g = by.get(r.area_id) ?? by.set(r.area_id, { areaId: r.area_id, areaName: r.area_name, live: { systemCode: r.system_code }, names: [] }).get(r.area_id)!;
+    g.names.push(r.name);
+  }
+  return [...by.values()].map((g) => ({ ...g, names: [...new Set(g.names)].sort((x, y) => x.localeCompare(y, 'ko')) })).sort((x, y) => x.areaId.localeCompare(y.areaId));
+}
