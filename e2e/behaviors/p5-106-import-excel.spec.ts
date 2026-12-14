@@ -99,26 +99,31 @@ test('[BH-import-excel-002] 머리 ‘가져올 형식’ — ‘모델 엑셀(�
   expect(new URL(page.url()).search).toBe('');
 });
 
-test('[BH-import-excel-027] ② [다음: 검사 · 미리보기] — 고른 위치 기준으로 검사해 ③ ‘문제’ 탭으로 열고, 오류 없이 다른 영역 참조가 있으면 ‘관계’ 탭으로', async ({ page, accountAuth }) => {
-  test.setTimeout(300_000);
-  const O = `P106O${RUN}`, N = `P106N${RUN}`;
-  await openImport(page, accountAuth);
-  // 다른 영역(확정본) — 부모 테이블 O_DEPT_M. 작업본은 tmod 세션으로 공동 편집에 쓴다
+/** 다른 영역(확정본) — 부모 테이블 `${O}_DEPT_M`. 작업본은 지금 로그인 세션으로 공동 편집에 쓰고 API로 확정한다(DB 직접 쓰기 없음) */
+async function otherConfirmedArea(page: Page, O: string, name: string): Promise<void> {
   const adm = await apiAs(BASEURL, 'tadm');
-  const other = await mkArea(adm, SYS.code, { name: `P106다른${RUN}` }).finally(() => adm.dispose());
+  const other = await mkArea(adm, SYS.code, { name }).finally(() => adm.dispose());
   const vs = (await (await mod!.get(`/api/v1/areas/${other}/versions`)).json()) as { items: Array<{ ver: number; state: string }> };
   const ver = vs.items.find((x) => x.state === 'edit')!.ver;
   const c = await CollabClient.open({ url: collab!.url, name: `model:${other}:${ver}`, sid: await sidOf(page.context()) });
+  const eid = `e-${O.toLowerCase()}`;
   try {
     transactAtomic(c.doc, (w) => {
-      addEntity(w, { id: `e-p106-${RUN}`, name: '다른부서', phys: `${O}_DEPT_M`, desc: '다른 영역 부서 정의', attrs: [{ id: `a-p106-${RUN}`, name: '부서코드', phys: 'DEPT_CD', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '부서 코드 설명', s: 'ex', exReason: 'P106 시험 예외' }] });
-      addView(w, { id: 'all', name: '전체', pos: [{ entity: `e-p106-${RUN}`, x: 160, y: 320 }] });
+      addEntity(w, { id: eid, name: '다른부서', phys: `${O}_DEPT_M`, desc: '다른 영역 부서 정의', attrs: [{ id: `a-${O.toLowerCase()}`, name: '부서코드', phys: 'DEPT_CD', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '부서 코드 설명', s: 'ex', exReason: 'P106 시험 예외' }] });
+      addView(w, { id: 'all', name: '전체', pos: [{ entity: eid, x: 160, y: 320 }] });
     });
     await waitUntil(() => c.acked > 0, 20_000, '다른 영역 작업본 저장 ACK');
   } finally {
     c.destroy();
   }
-  await confirmArea(BASEURL, mod!, other, `P106 다른 영역 확정 ${RUN}`);
+  await confirmArea(BASEURL, mod!, other, `P106 다른 영역 확정 ${name}`);
+}
+
+test('[BH-import-excel-027] ② [다음: 검사 · 미리보기] — 고른 위치 기준으로 검사해 ③ ‘문제’ 탭으로 열고, 오류 없이 다른 영역 참조가 있으면 ‘관계’ 탭으로', async ({ page, accountAuth }) => {
+  test.setTimeout(300_000);
+  const O = `P106O${RUN}`, N = `P106N${RUN}`;
+  await openImport(page, accountAuth);
+  await otherConfirmedArea(page, O, `P106다른${RUN}`);
   // 1) 다른 영역 참조 없음 — 새 영역 · 문제 탭
   await page.goto(`/import-excel?system=${SYS.code}`);
   await expect(page.locator('#xi-crumb')).toHaveText(SYS.name);
@@ -140,6 +145,57 @@ test('[BH-import-excel-027] ② [다음: 검사 · 미리보기] — 고른 위�
   await expect(tab(page, 'rel')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#xp-rel')).toBeVisible();
   await expect(page.locator('#xi-rel')).toContainText(`${O}_DEPT_M`);
+  // 다른 영역 참조 수 · 만들 관계 수(목업 449 others · 455 [다른 영역 참조 n — 고르기] · made) — 부모를 찾은 참조는 기본 ‘참조로 가져오기’
+  await expect(page.locator('#xi-go-rel')).toHaveText('다른 영역 참조 1 — 고르기');
+  expect((await cardsOf(page)).find((x) => x[0] === '만들 관계'), '만들 관계').toEqual(['만들 관계', '1', '']);
+  // 가져오기 → 완료 목록 ‘만든 관계 1’(정확한 수 — 10 등은 실패). ‘다른 영역 참조 엔터티 1’ 줄은 제품 결함 — 아래 fixme
+  await page.locator('#xi-next').click();
+  await expect(page.locator('#xi-done-t')).toHaveText(`가져왔습니다 — P106참조${RUN} v1 작업 중`, { timeout: 30_000 });
+  await expect(page.locator('#xi-done .xi-card ul.xi-ul > li').first()).toHaveText(/^새 업무 영역 · 테이블 1개 추가 · 만든 관계 1( · |$)/);
+});
+
+test('[BH-import-excel-073] 완료 목록 · 다른 영역 참조 엔터티 수 — ‘… · 만든 관계 1 · 다른 영역 참조 엔터티 1 · ‘가져온 테이블’ 보기’', async ({ page, accountAuth }) => {
+  test.fixme(true, '제품 결함(T-P5-106 수정 1 보고 · 아래 073 fixme와 같은 원인): 완료 목록에 ‘다른 영역 참조 엔터티 n’ · ‘‘가져온 테이블’ 보기’가 없다 — 목업 import-excel.html 660(done li · res.refs). apps/web import-excel Done.tsx DoneCard line은 만든 관계 수까지만');
+  test.setTimeout(300_000);
+  const O = `P106Q${RUN}`, N = `P106R${RUN}`;
+  await openImport(page, accountAuth);
+  await otherConfirmedArea(page, O, `P106다른참조${RUN}`);
+  await page.goto(`/import-excel?system=${SYS.code}`);
+  await expect(page.locator('#xi-crumb')).toHaveText(SYS.name);
+  await put(page, `P106참조수${RUN}.xlsx`, await defXlsx([
+    col(`${N}_EMP_M`, '참조수사원', 'EMP_NO', '사원번호', 'VARCHAR2', PK),
+    col(`${N}_EMP_M`, '참조수사원', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', fk_ref_table: `${O}_DEPT_M`, fk_ref_column: 'DEPT_CD' }),
+  ]));
+  await page.locator('#xi-new').fill(`P106참조수${RUN}`);
+  await toPreview(page);
+  await page.locator('#xi-next').click();
+  await expect(page.locator('#xi-done-t')).toHaveText(`가져왔습니다 — P106참조수${RUN} v1 작업 중`, { timeout: 30_000 });
+  await expect(page.locator('#xi-done .xi-card ul.xi-ul > li').first()).toHaveText('새 업무 영역 · 테이블 1개 추가 · 만든 관계 1 · 다른 영역 참조 엔터티 1 · ‘가져온 테이블’ 보기');
+});
+
+test('[BH-import-excel-073] 완료 목록 · FK 후보 — 참조 테이블이 어디에도 없으면 관계 0 · ‘관계 없는 FK 후보 컬럼 1개’(노랑) · 경고 1', async ({ page, accountAuth }) => {
+  const P = `P106F${RUN}`;
+  await openImport(page, accountAuth);
+  await put(page, `P106후보${RUN}.xlsx`, await defXlsx([
+    col(`${P}_EMP_M`, '후보사원', 'EMP_NO', '사원번호', 'VARCHAR2', PK), // 2행
+    col(`${P}_EMP_M`, '후보사원', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', fk_ref_table: `${P}_NONE_M`, fk_ref_column: 'DEPT_CD' }), // 3행
+  ]));
+  await page.locator('#xi-new').fill(`P106후보${RUN}`);
+  await toPreview(page);
+  // 목업 385 — 부모 없음 → 경고(참조 테이블) + FK 후보, 관계는 만들지 않는다
+  expect((await cardsOf(page)).filter((x) => ['만들 관계', '경고'].includes(x[0]))).toEqual([['만들 관계', '0', ''], ['경고', '1', 'warn']]);
+  const iss = await issuesOf(page);
+  expect(iss.map((r) => r.slice(0, 4))).toEqual([['경고', '테이블 설계', '3', '참조 테이블']]);
+  // 목업 385 · 281(jo — ‘이름’ + 조사) · 283(NOREL), 새 영역이라 ‘대상 영역에도’ 없음
+  expect(iss[0]![4]).toBe(`참조 테이블 ‘${P}_NONE_M’이 이 파일에도 같은 시스템의 다른 영역에도 없습니다 — 관계 없이 컬럼만 가져옵니다(모델 검증에서 ‘관계 없는 FK 후보’로 다시 봅니다)`);
+  await page.locator('#xi-next').click();
+  await expect(page.locator('#xi-done-t')).toHaveText(`가져왔습니다 — P106후보${RUN} v1 작업 중`, { timeout: 30_000 });
+  const li = page.locator('#xi-done .xi-card ul.xi-ul > li');
+  await expect(li.first()).toHaveText(/^새 업무 영역 · 테이블 1개 추가 · 만든 관계 0( · |$)/);
+  const cand = li.filter({ hasText: '관계 없는 FK 후보' });
+  await expect(cand).toHaveText(['관계 없는 FK 후보 컬럼 1개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요']);
+  await expect(cand).toHaveClass(/\bu-warning\b/);
+  await expect(li.filter({ hasText: /^경고 / })).toHaveText(['경고 1건 — 가져온 뒤 모델 검증에서 다시 봅니다']);
 });
 
 test('[BH-import-excel-039] 검사 규칙 · PK — PK 컬럼이 없는 테이블 → 경고 ‘<표>에 PK가 없습니다’(가져오기는 막지 않음)', async ({ page, accountAuth }) => {
@@ -356,11 +412,19 @@ async function expectCardColor(page: Page, k: string, token: string): Promise<vo
 }
 /** 상태 배지 줄 — [글자, class(b-*) 또는 ''] */
 const stateOf = (page: Page) => page.locator('#xi-state .badge').evaluateAll((els) => els.map((e) => [e.textContent!.trim(), [...e.classList].find((c) => c.startsWith('b-')) ?? '']));
-/** 문제 탭 행 — [구분, 행, 내용] */
-async function issuesOf(page: Page): Promise<Array<[string, string, string]>> {
+/**
+ * 문제 탭 요약 행 — [구분, 시트, 행, 열, 내용](목업 464). 구분 칸에 배지가 있는 행만 읽는다 — 목업 464의 숨은 상세 행(`<tr hidden data-rowd>`,
+ * 첫 칸 비어 있음 · [행 보기]로 펼침)이 구현돼도 요약 목록이 그대로이게.
+ */
+const issRows = (page: Page) => page.locator('#xi-iss tr:has(> td:first-child .badge)');
+async function issuesOf(page: Page): Promise<Array<[string, string, string, string, string]>> {
   await tab(page, 'iss').click();
-  return page.locator('#xi-iss tr').evaluateAll((trs) => trs.map((tr) => { const td = tr.querySelectorAll('td'); return [td[0]!.textContent!.trim(), td[2]?.textContent!.trim() ?? '', td[4]?.textContent!.trim() ?? '']; }));
+  return issRows(page).evaluateAll((trs) => trs.map((tr) => { const td = [...tr.querySelectorAll(':scope > td')].map((d) => d.textContent!.trim()); return [td[0] ?? '', td[1] ?? '', td[2] ?? '', td[3] ?? '', td[4] ?? '']; }));
 }
+const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// 파일 오류 사유(목업 import-excel.html 416 foot why) — 앞부분 + 끝 내려받기 안내
+const WHY_HEAD = '막는 오류 1건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요';
+const WHY_TAIL = ' — [검사 결과 표시된 엑셀 내려받기]로 위치를 확인할 수 있습니다';
 
 test('[BH-import-excel-049][BH-import-excel-052] ③ 경고만 — 상태 배지 ‘경고만 있음’(노랑) · 경고 카드 노랑 · 아래 줄 ‘경고 N — 가져온 뒤 모델 검증에서 다시 봅니다’ · 문제 탭 ‘경고’', async ({ page, accountAuth }) => {
   const P = `P106W${RUN}`;
@@ -379,7 +443,7 @@ test('[BH-import-excel-049][BH-import-excel-052] ③ 경고만 — 상태 배지
   ]);
   await expectCardColor(page, '경고', '--ds-amber-900');
   await expect(page.locator('#xi-sum .xi-line')).toHaveText('등록 가능 1 · 제외 0 · 경고 1 — 가져온 뒤 모델 검증에서 다시 봅니다');
-  expect(await issuesOf(page)).toEqual([['경고', '2', `${P}_LOG_M에 PK가 없습니다`]]);
+  expect(await issuesOf(page)).toEqual([['경고', '테이블 설계', '2', 'PK', `${P}_LOG_M에 PK가 없습니다`]]);
   await expect(page.locator('#xi-next')).toBeEnabled();
   await expect(page.locator('#xi-foot')).toHaveText('1개를 추가합니다 · 경고 1건은 표시만 하고 가져옵니다');
 });
@@ -400,7 +464,6 @@ test('[BH-import-excel-049][BH-import-excel-052][BH-import-excel-061] ③ 파일
   const target = `P106빈대상${RUN}`;
   await importArea(mod!, SYS.code, target, [col(`${P}_X_M`, '빈대상', 'X_ID', '빈대상아이디', 'VARCHAR2', PK)]);
   const NO_DATA = '테이블 데이터가 없습니다 — ‘테이블 설계’ 시트에 한 행 이상 쓰세요';
-  const WHY = '막는 오류 1건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요';
   await openImport(page, accountAuth);
   for (const dst of ['new', target] as const) {
     if (dst !== 'new') {
@@ -415,11 +478,13 @@ test('[BH-import-excel-049][BH-import-excel-052][BH-import-excel-061] ③ 파일
     expect(cs.find((c) => c[0] === '경고'), `${dst} 경고`).toEqual(['경고', '0', '']);
     await expectCardColor(page, '막는 오류', '--danger-deep');
     await expect(page.locator('#xi-sum .xi-line')).toHaveText(/^등록 가능 0\(파일 형식 · 시스템 테이블명 중복 — 전체 막힘\) · /);
-    expect(await issuesOf(page), `${dst} 문제 탭`).toEqual([['오류', '—', NO_DATA]]);
+    // 파일 오류는 시트 · 열이 없다(목업 252 — sheet '' · col '' · row 0 → ‘—’)
+    expect(await issuesOf(page), `${dst} 문제 탭`).toEqual([['오류', '', '—', '', NO_DATA]]);
     // 061 — [가져오기] 흐리게 + 빨간 사유(새 영역 · 기존 영역 같은 문구 — 목업 foot 411)
     await expect(page.locator('#xi-next'), `${dst} 가져오기 흐리게`).toBeDisabled();
     await expect(page.locator('#xi-next')).toHaveAttribute('aria-describedby', 'xi-foot');
-    await expect(page.locator('#xi-foot')).toHaveText(WHY);
+    // 사유 앞부분은 정확히, 끝의 내려받기 안내(목업 416 — 제품 결함, 아래 fixme)는 있어도 없어도 통과 — 제품이 고쳐져도 깨지지 않게
+    await expect(page.locator('#xi-foot')).toHaveText(new RegExp(`^${reEsc(WHY_HEAD)}(${reEsc(WHY_TAIL)})?$`));
     await expect(page.locator('#xi-foot')).toHaveClass(/\bu-danger\b/);
   }
 });
@@ -428,7 +493,7 @@ test('[BH-import-excel-061][BH-import-excel-064] ③ 파일 오류 사유 끝 �
   test.fixme(true, '제품 결함(T-P5-106 보고 · 064와 같은 원인): 막는 오류 사유에 ‘— [검사 결과 표시된 엑셀 내려받기]로 위치를 확인할 수 있습니다’ 꼬리가 없다 — 목업 import-excel.html 411(foot why). apps/web import-excel importRules.ts footOf가 그 버튼(064 — 제품에 없음)이 없어 꼬리를 뺐다');
   await openImport(page, accountAuth);
   await emptyFileTo(page, 'new');
-  await expect(page.locator('#xi-foot')).toHaveText('막는 오류 1건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요 — [검사 결과 표시된 엑셀 내려받기]로 위치를 확인할 수 있습니다');
+  await expect(page.locator('#xi-foot')).toHaveText(WHY_HEAD + WHY_TAIL);
   await expect(page.getByRole('button', { name: '검사 결과 표시된 엑셀 내려받기' })).toBeVisible();
 });
 
@@ -471,10 +536,12 @@ test('[BH-import-excel-049][BH-import-excel-052][BH-import-excel-073] 기존 영
   await expect(page.locator('#xi-sum .xi-line')).toHaveText('등록 가능 2 · 건너뜀 1(이미 있음) · 제외 1(오류 1 · 중복 0) · 경고 1 — 가져온 뒤 모델 검증에서 다시 봅니다');
   // 052 문제 탭 — 오류 · 제외(행 6) → 건너뜀(행 3) → 경고(행 2): 파일 행 순서와 반대
   const iss = await issuesOf(page);
-  expect(iss.map((r) => [r[0], r[1]])).toEqual([['오류 · 제외', '6'], ['건너뜀', '3'], ['경고', '2']]);
-  expect(iss[0]![2]).toContain('컬럼 타입이 비어 있습니다');
-  expect(iss[2]![2]).toBe(`${P}_LOG_M에 PK가 없습니다`);
-  const lvCls = await page.locator('#xi-iss tr td:first-child .badge').evaluateAll((els) => els.map((e) => [...e.classList].find((c) => c.startsWith('b-')) ?? ''));
+  // [구분, 시트, 행, 열] — 열 칸은 목업 325(컬럼 타입) · 359(테이블) · 337(PK)
+  expect(iss.map((r) => r.slice(0, 4))).toEqual([['오류 · 제외', '테이블 설계', '6', '컬럼 타입'], ['건너뜀', '테이블 설계', '3', '테이블'], ['경고', '테이블 설계', '2', 'PK']]);
+  expect(iss[0]![4]).toContain('컬럼 타입이 비어 있습니다');
+  expect(iss[1]![4]).toMatch(new RegExp(`^${P}_DEPT_M\\(혼부서\\) — 이미 있음 · 건너뜀: `));
+  expect(iss[2]![4]).toBe(`${P}_LOG_M에 PK가 없습니다`);
+  const lvCls = await issRows(page).locator(':scope > td:first-child .badge').evaluateAll((els) => els.map((e) => [...e.classList].find((c) => c.startsWith('b-')) ?? ''));
   expect(lvCls, '오류 · 제외 빨강 · 건너뜀 중립 · 경고 노랑').toEqual(['b-danger', '', 'b-warning']);
   await expect(page.locator('#xi-foot')).toHaveText('이미 있는 테이블 1개는 건너뛰고, 막힌 테이블 1개는 빼고 2개를 추가합니다 · 경고 1건은 표시만 하고 가져옵니다');
   // 073 가져오기 → 완료
@@ -482,7 +549,7 @@ test('[BH-import-excel-049][BH-import-excel-052][BH-import-excel-073] 기존 영
   await expect(step(page)).toHaveText('4완료', { timeout: 30_000 });
   await expect(page.locator('#xi-done-t')).toHaveText(`가져왔습니다 — ${target} v1 작업 중`);
   const li = page.locator('#xi-done .xi-card ul.xi-ul > li');
-  await expect(li.first()).toHaveText(new RegExp(`^추가만 · 테이블 2개 추가 · 이미 있어 건너뜀 1\\(${P}_DEPT_M\\) · 막혀서 뺀 테이블 1\\(${P}_BAD_M\\) — 고친 파일을 이 영역에 다시 올리면 남은 것만 더합니다 · 만든 관계 1`));
+  await expect(li.first()).toHaveText(new RegExp(`^추가만 · 테이블 2개 추가 · 이미 있어 건너뜀 1\\(${P}_DEPT_M\\) · 막혀서 뺀 테이블 1\\(${P}_BAD_M\\) — 고친 파일을 이 영역에 다시 올리면 남은 것만 더합니다 · 만든 관계 1(\\(기존 부모 연결 1\\))?( · |$)`));
   await expect(li.filter({ hasText: /^경고 / })).toHaveText(['경고 1건 — 가져온 뒤 모델 검증에서 다시 봅니다']);
   await expect(li.filter({ hasText: '관계 없는 FK 후보' }), 'FK 후보 없음(참조는 관계가 됨)').toHaveCount(0);
   await expect(page.getByRole('link', { name: '표준 맞추기' })).toHaveClass(/\bprimary\b/);

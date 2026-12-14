@@ -79,7 +79,7 @@ const step = (page: Page) => page.locator('#steps [aria-current="step"]');
 const sumK = (page: Page) => page.locator('#xi-sum > div > .k');
 const sumV = (page: Page) => page.locator('#xi-sum > div > .v');
 /** 문제 탭 구분 배지(정렬된 순서) */
-const issLv = (page: Page) => page.locator('#xi-iss tr td:first-child .badge');
+const issLv = (page: Page) => page.locator('#xi-iss tr > td:first-child .badge');
 const put = async (page: Page, name: string, buffer: Buffer, mimeType = XLSX_MIME) => page.locator('#xi-file').setInputFiles({ name, mimeType, buffer });
 
 /** ① 파일 → ② (새 영역 이름) → [다음] → ③ 미리보기. 읽는 중 진행 문구를 본다(UIR-04) */
@@ -157,8 +157,13 @@ test('[BH-import-excel-095][BH-import-excel-063][BH-import-excel-061][BH-import-
   await expect(sumV(page).nth(0)).toHaveText(/^0\s*\(전체 막힘\)$/);
   await expect(sumV(page).nth(1)).toHaveText(/^3\s*\(오류 2 · 함께 막힘 1\)$/);
   await expect(sumV(page).nth(1)).toHaveClass(/\bbad\b/);
+  // 카드 수치(목업 436 counts · 453 xi-sum): 만들 관계 0 · 막는 오류 = 파일 오류 0 + 막힌 동안 행 오류(타입 빈 NT_ID · 중복 DUP_ID) 2 · 경고 0
+  //   (컬럼 카드는 제품 결함 — 아래 fixme ‘막힌 동안 컬럼 카드’)
+  await expect(sumV(page).nth(3)).toHaveText('0');
+  await expect(sumV(page).nth(4)).toHaveText('2');
   await expect(sumV(page).nth(4)).toHaveClass(/\bbad\b/);
-  await expect(sumV(page).nth(4)).not.toHaveText('0');
+  await expect(sumV(page).nth(5)).toHaveText('0');
+  await expect(sumV(page).nth(5)).not.toHaveClass(/\bwarn\b/);
   await expect(page.locator('#xi-sum .xi-line')).toHaveText(/^등록 가능 0\(막힌 테이블을 빼거나 고칠 때까지 전체 막힘\) · 제외 3\(오류 2 · 함께 막힘 1\)/);
   // 061 [가져오기] 흐리게 + 빨간 사유(목업 foot 412 — 새 영역 막힌 테이블)
   await expect(page.locator('#xi-next')).toBeDisabled();
@@ -168,7 +173,8 @@ test('[BH-import-excel-095][BH-import-excel-063][BH-import-excel-061][BH-import-
   const iss = page.locator('#xi-iss');
   await expect(iss).toContainText('컬럼 타입이 비어 있습니다');
   await expect(iss).toContainText('E2E303B_DUP_M');
-  const rowsOf = () => iss.locator('tr').evaluateAll((trs) => trs.map((tr) => [tr.querySelector('td .badge')?.textContent?.trim() ?? '', Number(tr.querySelectorAll('td')[2]?.textContent)]));
+  // 요약 행만(구분 칸에 배지) — 목업 464의 숨은 상세 행(<tr hidden data-rowd>, 첫 칸 비어 있음)이 구현돼도 그대로
+  const rowsOf = () => iss.locator('tr:has(> td:first-child .badge)').evaluateAll((trs) => trs.map((tr) => [tr.querySelector('td .badge')?.textContent?.trim() ?? '', Number(tr.querySelectorAll('td')[2]?.textContent)]));
   const lvRank = { '오류': 0, '오류 · 제외': 1, '건너뜀': 2, '경고': 3 } as Record<string, number>;
   const sortedOk = (rs: Array<[string, number]>) => rs.every((r, i) => !i || lvRank[rs[i - 1]![0]]! < lvRank[r[0]]! || (lvRank[rs[i - 1]![0]] === lvRank[r[0]] && rs[i - 1]![1] <= r[1]));
   const before = (await rowsOf()) as Array<[string, number]>;
@@ -194,6 +200,15 @@ test('[BH-import-excel-095][BH-import-excel-063][BH-import-excel-061][BH-import-
   await page.locator('#xi-next').click();
   await expect(page.locator('#xi-done-t')).toHaveText('가져왔습니다 — E2E오류 v1 작업 중', { timeout: 30_000 });
   await expect(page.locator('#xi-done')).toContainText('막혀서 뺀 테이블 2');
+});
+
+test('[BH-import-excel-049] 막는 오류 — tmodin: 막힌 동안 컬럼 카드 = 새 테이블 전부의 컬럼 수 3(목업 449 cols)', async ({ page, accountAuth }) => {
+  test.fixme(true, '제품 결함(T-P5-106 수정 2 보고): 막힌 동안 ‘컬럼’ 카드가 1(가져올 수 있는 OK_M만) — 목업 import-excel.html 449 cols는 이미 있지 않은 테이블 전부(OK_M 1 · NOTYPE_M 1 · DUP_M 1 — 같은 물리명 컬럼은 하나, 목업 335)의 컬럼 수 3');
+  test.setTimeout(120_000);
+  await open(page, accountAuth, 'tmodin');
+  await toPreview(page, 'E2E오류.xlsx', await defXlsx(badRows()));
+  await expect(sumK(page).nth(2)).toHaveText('컬럼');
+  await expect(sumV(page).nth(2)).toHaveText('3');
 });
 
 test('[RV-R02][BH-import-excel-020][BH-import-excel-049][BH-import-excel-057][BH-import-excel-094][BH-import-excel-084][BH-import-excel-062][F-014][MS-import-excel-2] 기존 영역 추가만 — tbiz: ‘새 업무 영역’ 흐리게 + 이유 · 추가 계획 탭 · 건너뜀 배지', async ({ page, accountAuth }) => {
