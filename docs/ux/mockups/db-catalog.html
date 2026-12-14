@@ -236,8 +236,13 @@ window.pageInit = function () {
   }
   function impPanel() {
     const s = curSrc(), L = s ? dbcatSnaps(s.id) : [], snap = dbcatSnap(snapId); if (!snap || !dbcatImportRole() || dbcatImportScopeWhy(sysCode)) return;
-    const A = dbcatImportAreas(sysCode); if (!A.some(a => a.id === imArea && !a.why)) imArea = (A.find(a => !a.why) || {}).id || '';
-    const P = imArea ? dbcatImportPlan(snap.id, sysCode, [...imSel], imArea) : { ok: false, why: '가져올 수 있는 업무 영역이 없습니다' }, why = impWhy(L, snap) || (P.ok ? '' : P.why);
+    const A = dbcatImportAreas(sysCode), plan = area => dbcatImportPlan(snap.id, sysCode, [...imSel], area);
+    let P = imArea ? plan(imArea) : null;
+    if (!P || (P.code !== 'DBCAT_IMPORT_FORBIDDEN' && !A.some(a => a.id === imArea && !a.why))) {
+      imArea = (A.find(a => !a.why) || {}).id || '';
+      P = imArea ? plan(imArea) : { ok: false, why: '가져올 수 있는 업무 영역이 없습니다' };
+    }
+    const why = P.code === 'DBCAT_IMPORT_FORBIDDEN' ? LIVE_NO : impWhy(L, snap) || (P.ok ? '' : P.why);
     const ST = { add: ['추가', 'b-success'], skip: ['건너뜀', 'b-warning'], out: ['뺌', ''] };
     $('pn-dc').dataset.p = 'imp';
     $('pn-dc').innerHTML = `<div class="rp-head"><div class="t"><h2>모델로 가져오기</h2><button class="iconbtn close u-w-28 u-h-28" data-close-pn aria-label="닫기"><i data-ic=x></i></button></div><div class="caption muted">판 <span class="mono">${hx(snap.id)}</span> ${imDone ? '' : ` · 고른 테이블 ${imSel.size}개`} · DDL 가져오기와 같은 규칙(추가만)</div></div>
