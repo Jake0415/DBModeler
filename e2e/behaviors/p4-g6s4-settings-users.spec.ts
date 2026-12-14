@@ -308,23 +308,40 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
   });
 
   test('[BH-settings-120] 할 수 있는 일 — 권한표 기준 목록(결재는 ‘— 사전 신청은 기관 전체 · 모델 확정은 (담당 시스템)’), 없으면 ‘보기만 (모델 · 사전 · DDL · 산출물)’ @tadm', async ({ page, accountAuth: auth }) => {
+    // 준비: tda의 담당 시스템 ERP를 이름 ‘통합ERP’로 등록(API — 시나리오 DB에는 시스템이 없다. 목록에 없는 코드는 코드 그대로 보인다)
+    if (!(await adm.get('/api/v1/systems/ERP')).ok()) {
+      const r = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'ERP' } });
+      expect(r.status(), `시스템 ERP — ${await r.text()}`).toBe(201);
+    }
     await open(page, auth, 'tadm', '/settings?user=tda');
     const can = panel(page).locator('ul.ucan li');
     await expect(panel(page)).toContainText('할 수 있는 일');
-    await expect(can.filter({ hasText: '1단계(DA) 승인 · 반려' })).toHaveText(/^1단계\(DA\) 승인 · 반려 — 사전 신청은 기관 전체 · 모델 확정은 (ERP|통합ERP)$/);
-    await expect(can.filter({ hasText: '후보 큐 판단' })).toHaveText('후보 큐 판단');
-    await expect(can.filter({ hasText: '시스템별 데이터 타입 매핑 수정' })).toHaveText(/^시스템별 데이터 타입 매핑 수정 — (ERP|통합ERP)$/);
-    // 모두에게 주는 보기 권한은 빠진다
+    // 권한표(packages/rules PERMS) 기준 DA(담당 ERP)의 목록 전체 — 모두에게 주는 보기 권한은 빠지고, 담당 범위 일에는 시스템 이름(목업 app.js 247 sysNames = 이름)
+    await expect(can).toHaveText([
+      '업무 영역 만들기 — 통합ERP',
+      'DDL · ERD · 산출물 내려받기',
+      'DB 카탈로그 보기',
+      '추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장 — 통합ERP',
+      '사전 신청 · 사전 엑셀 일괄 · 후보 등록',
+      '후보 큐 판단',
+      '사전 공표',
+      '삭제 보관 항목 영구 삭제',
+      '도메인 그룹 직접 관리',
+      '공통표준 새 판 올리기(신청)',
+      '다른 사람의 엑셀 업로드 묶음 보기',
+      '표준 논리 타입 추가 · 수정 · 사용 중지',
+      '추가 · DBMS 전용 타입과 축약명 등록',
+      '시스템별 데이터 타입 매핑 수정 — 통합ERP',
+      '1단계(DA) 승인 · 반려 — 사전 신청은 기관 전체 · 모델 확정은 통합ERP',
+      '끝난 결재 문서 보기',
+      '감사 로그 보기',
+      '검수 기준 고치기',
+    ]);
     await expect(can.filter({ hasText: '보기만' })).toHaveCount(0);
     await userRow(page, 'tview').click();
     await expect(panel(page).locator('h2')).toHaveText('시험 조회만');
     await expect(can).toHaveCount(1);
     await expect(can).toHaveText('보기만 (모델 · 사전 · DDL · 산출물)');
-  });
-
-  test.fixme('[BH-settings-120] 할 수 있는 일의 담당 시스템을 이름으로(‘모델 확정은 통합ERP’)', async () => {
-    // 제품이 목업과 다름(2026-12-14 실행 확인): 화면은 시스템 코드(‘모델 확정은 ERP’)를 보인다 — userRules sysNames ‘시스템 목록 API(F-198) 전이라 코드 그대로’.
-    // 목업 assets/app.js 247줄 sysNames = 이름(sysNameOf). 위 시험은 코드 · 이름 둘 다 받으므로 이름 표시는 이 fixme로 남긴다.
   });
 
   test('[BH-settings-124] 바뀐 것 없이 ‘(이름) 저장’ → ‘바뀐 내용이 없습니다’ @tadm', async ({ page, accountAuth: auth }) => {
@@ -521,21 +538,57 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     }
   });
 
-  // 제품 결함(2026-12-14 실행 확인): tda2 비밀번호 초기화 뒤 town의 알림 목록이 비어 있다({"items":[]}) — api iam users.service에 알림을 만드는 곳이 없다
-  // (목업 settings.html 717줄 pushNotif ‘결재 역할 계정 비밀번호 초기화 — 이름’ · 본인 ‘비밀번호가 초기화됐습니다’). 시험 파일만 고치는 묶음이라 고치지 않는다.
-  test.fixme('[BH-settings-131] 비밀번호 초기화 알림 — 본인 ‘비밀번호가 초기화됐습니다’, DA 계정이면 기관 담당자에게 ‘결재 역할 계정 비밀번호 초기화 — 이름’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  // 목업 settings.html 717줄 — 결재 역할(da · owner · auditor) 계정 초기화: 기관 담당자(나 말고 · 사용 중)에게 ‘결재 역할 계정 비밀번호 초기화 — 이름’, 본인에게 ‘비밀번호가 초기화됐습니다’,
+  // 그리고 ‘본인이 첫 로그인해 바꾸기 전에는 결재 역할이 열리지 않습니다’ = 임시 비밀번호 세션은 결재 API가 막힌다(403 SESSION_PASSWORD_CHANGE_REQUIRED).
+  // 임시 비밀번호 24시간 만료 자체는 E2E에서 시계를 넘길 수 없어 통합 시험 iam.users.test.ts ‘초기화로 발급한 임시 비밀번호 — 발급 시각 + 24시간 경계’가 본다 —
+  // 만료값을 직접 넣지 않고 초기화 API로 발급한 값으로 24시간(pwAt 기준) · 1초 전 로그인 · 경계 · 뒤 AUTH_TEMP_PASSWORD_EXPIRED를 확인한다(TP4G6S7-07)
+  test('[BH-settings-131] 결재 역할(DA) 계정 초기화 → 기관 담당자 · 본인 알림 · 옛 비밀번호 거절 · 임시 비밀번호 세션은 바꾸기 전 결재 막힘 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    type Note = { title: string; body: string; href: string };
+    const notes = async (who: string): Promise<Note[]> => {
+      const c = await apiAs(baseURL!, who);
+      try {
+        const r = await c.get('/api/v1/notifications?limit=50');
+        expect(r.status(), await r.text()).toBe(200);
+        return ((await r.json()) as { items: Note[] }).items;
+      } finally {
+        await c.dispose();
+      }
+    };
+    const titled = (xs: Note[], t: string) => xs.filter((x) => x.title === t);
+    const T_OWN = '결재 역할 계정 비밀번호 초기화 — 시험 DA2';
+    const before = { town: titled(await notes('town'), T_OWN).length, tmod: titled(await notes('tmod'), T_OWN).length };
     await open(page, auth, 'tadm', '/settings?user=tda2');
     await page.locator('#ua-reset').click();
     const dlg = page.getByRole('dialog', { name: '임시 비밀번호 · 시험 DA2' });
     await expect(dlg).toBeVisible();
+    await expect(dlg).toContainText('24시간 안에');
+    const pw = (await page.locator('#pw-v').innerText()).trim();
     await dlg.getByRole('button', { name: '닫기' }).click();
-    const own = await apiAs(baseURL!, 'town');
+    // 기관 담당자 알림(받는 사람 · 문구 · 경로 그대로) — 기관 담당자가 아닌 사람은 받지 않는다
+    const own = titled(await notes('town'), T_OWN);
+    expect(own.length).toBe(before.town + 1);
+    expect(own[0]).toMatchObject({ body: '시험 Admin · 본인이 첫 로그인해 바꾸기 전에는 결재 역할이 열리지 않습니다', href: '/audit' });
+    expect(titled(await notes('tmod'), T_OWN).length).toBe(before.tmod);
+    expect(titled(await notes('tadm'), T_OWN)).toEqual([]);
+    // 옛 비밀번호는 거절, 임시 비밀번호는 변경 전용 세션
+    const anon = await request.newContext({ baseURL });
     try {
-      const n = JSON.stringify(await (await own.get('/api/v1/notifications')).json());
-      expect(n).toContain('결재 역할 계정 비밀번호 초기화 — 시험 DA2');
+      expect((await anon.post('/api/v1/auth/login', { data: { id: 'tda2', password: testPassword() } })).status()).toBe(401);
+      const li = await anon.post('/api/v1/auth/login', { data: { id: 'tda2', password: pw } });
+      expect(await li.json()).toMatchObject({ ok: true, pwChangeRequired: true, pwChangeReason: 'temp' });
+      // 바꾸기 전 결재 역할은 열리지 않는다 — 결재함 · 승인 모두 403(비밀번호 변경 필요)
+      for (const r of [await anon.get('/api/v1/approvals?box=queue'), await anon.post('/api/v1/approvals/REQ-0000-0000/approve', { headers: write('tda2'), data: {} })]) {
+        expect(r.status(), await r.text()).toBe(403);
+        expect(((await r.json()) as { code: string }).code).toBe('SESSION_PASSWORD_CHANGE_REQUIRED');
+      }
+      // 본인 알림 — 비밀번호를 바꾸면 보인다(변경 전용 세션은 알림도 막힘)
+      const ch = await anon.post('/api/v1/auth/password', { headers: write('tda2'), data: { current: pw, next: testPassword() } });
+      expect(ch.status(), await ch.text()).toBe(200);
     } finally {
-      await own.dispose();
+      await anon.dispose();
     }
+    const mine = titled(await notes('tda2'), '비밀번호가 초기화됐습니다');
+    expect(mine[0]).toMatchObject({ body: '시험 Admin이(가) 초기화 · 본인이 요청하지 않았다면 보안 담당에게 알리세요', href: '/mypage#security' });
   });
 
   test('[BH-settings-132] [잠금 해제] → 상태 ‘사용’ · 실패 횟수 0 · 감사 ‘계정 잠금 해제’ · ‘(이름) 계정 잠금을 풀었습니다’ @tadm', async ({ page, accountAuth: auth }) => {

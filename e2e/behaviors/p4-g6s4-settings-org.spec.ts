@@ -1,5 +1,6 @@
 // 설정 › 기관 · 결재 E2E 보강(T-P4-G6S4 — P4 G6 1회차 수정 ④) — 목업 docs/ux/mockups/settings.html 430 ~ 501줄(결재 · 저장 바 · 감사 · 알림) + behaviors/settings.json
-// BH-settings-021 · 023 · 024 · 038 · 039 · 044(+ 못 만드는 행 016 · 029 · 047 · 051과 제품 결함 024(행마다 감사 기준)는 fixme — 사유는 각 시험).
+// BH-settings-021 · 023 · 038 · 044(+ 못 만드는 행 016 · 029 · 047 · 051은 fixme — 사유는 각 시험). 024 · 039는 운영 목표 화면이 없어(F-1508 P5) 행 태그를 운영 목표 fixme에만 둔다 —
+// 결재선 · 자기 승인 부분 시험은 태그 없이 실행한다(TP4G6S7-04).
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll) — 앞 시험 파일이 남긴 결재 정책 · 계정 상태에 기대지 않는다.
 // - DB 직접 insert 없음 — 준비(정책 끄기 확인 · 기관 담당자 중지)는 그 권한이 있는 시험 계정이 API로 한다.
 // - 시작 상태(시드): 사전 최종 승인 켬 · 자기 승인 허용 · 정책 저장 기록 없음(updatedAt null), 사용 중 기관 담당자 = town · town2.
@@ -46,6 +47,18 @@ async function auditSince(api: APIRequestContext, mark: string | null): Promise<
   const i = mark === null ? xs.length : xs.findIndex((x) => x.id === mark);
   if (i < 0) throw new Error(`표시한 감사 이벤트 ${mark}가 최근 100건 밖`);
   return xs.slice(0, i);
+}
+/** 그 사람의 ‘결재 정책이 바뀌었습니다’ 알림(최신이 앞) — 목업 settings.html 501 */
+type Note = { title: string; body: string; href: string };
+async function policyNotes(baseURL: string, who: string): Promise<Note[]> {
+  const c = await apiAs(baseURL, who);
+  try {
+    const r = await c.get('/api/v1/notifications?limit=50');
+    if (!r.ok()) throw new Error(`알림 읽기 실패 ${r.status()} ${await r.text()}`);
+    return ((await r.json()) as { items: Note[] }).items.filter((x) => x.title === '결재 정책이 바뀌었습니다');
+  } finally {
+    await c.dispose();
+  }
 }
 const finBox = (page: Page) => page.locator('#fin-dict');
 const finText = (page: Page) => page.locator('#fin-dict-t');
@@ -106,7 +119,8 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(page).toHaveURL((u) => u.pathname === '/audit');
   });
 
-  test('[BH-settings-024] 마지막 변경 — 기록이 없으면 결재선 · 자기 승인 행이 비어 있음 @tadm', async ({ page, accountAuth: auth }) => {
+  // BH-settings-024 · 039 행 태그는 운영 목표 fixme에만 둔다 — 운영 목표 화면이 없어(F-1508 P5) 행 전체를 통과로 세지 않는다(TP4G6S7-04 · D-094 §6). 아래 결재선 · 자기 승인 부분 시험은 태그 없이 그대로
+  test('마지막 변경(BH-settings-024 결재선 · 자기 승인 부분) — 기록이 없으면 결재선 · 자기 승인 행이 비어 있음 @tadm', async ({ page, accountAuth: auth }) => {
     const p = await policy(adm);
     expect(p.updatedAt, '시드 = 정책 저장 기록 없음').toBeNull();
     await open(page, auth, 'tadm', '/settings#org');
@@ -115,7 +129,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(lastOf(page, '자기 승인')).toHaveText('');
   });
 
-  test('[BH-settings-039][R-01] 조이는 변경(최종 승인 켜기 · 자기 승인 비허용) 저장 → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  test('[R-01] 조이는 변경(BH-settings-039 결재선 · 자기 승인 부분 — 최종 승인 켜기 · 자기 승인 비허용) 저장 → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     // 준비: 사전 최종 승인 끄기(느슨해지는 변경 → 기관 담당자 확인 요청) → town이 확인(API)
     const cur = await policy(adm);
     const r = await adm.put('/api/v1/approval-policy', { headers: { ...write('tadm'), 'if-match': String(cur.ver) }, data: { finalDict: false, selfAppr: true, why: 'E2E 준비 — 최종 승인 끄기' } });
@@ -131,6 +145,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     }
     expect((await policy(adm)).finalDict, '확인 뒤 최종 승인 끔').toBe(false);
     const mark = await auditMark(adm);
+    const n0 = { town: (await policyNotes(baseURL!, 'town')).length, town2: (await policyNotes(baseURL!, 'town2')).length, tda: (await policyNotes(baseURL!, 'tda')).length };
 
     await open(page, auth, 'tadm', '/settings#org');
     await expect(finBox(page)).not.toBeChecked();
@@ -156,16 +171,53 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     expect(line!.actor.id).toBe('tadm');
     expect(self, '감사 ‘설정 변경 — 자기 승인’').toBeTruthy();
     expect(self!.why).toContain('자기 승인: 허용 → 비허용');
+    // 다른 기관 담당자(town · town2)에게 ‘결재 정책이 바뀌었습니다’ — 바뀐 내용 그대로. 저장한 본인 · 기관 담당자 아닌 사람은 받지 않음(목업 501)
+    for (const o of ['town', 'town2'] as const) {
+      const got = await policyNotes(baseURL!, o);
+      expect(got.length, o).toBe(n0[o] + 1);
+      expect(got[0], o).toEqual(expect.objectContaining({ body: '자기 승인: 허용 → 비허용 · 결재선: 사전 최종 승인 켬', href: '/audit' }));
+    }
+    expect((await policyNotes(baseURL!, 'tda')).length).toBe(n0.tda);
+    expect(await policyNotes(baseURL!, 'tadm')).toEqual([]);
     // BH-settings-024(행마다 감사 기준)는 아래 한 행씩 바꾸는 시험이 본다 — 두 행을 같이 바꿔 같은 값을 기대하면 정책 전체 수정일로도 통과한다(TP4G6S4-01)
   });
 
-  test.fixme('[BH-settings-039] 결재선 · 자기 승인이 바뀌면 다른 기관 담당자에게 ‘결재 정책이 바뀌었습니다’ 알림', async () => {
-    // 제품 결함(2026-12-14 확인): 정책 저장(PUT /api/v1/approval-policy) 뒤 town의 알림 목록이 비어 있다 — api에 ‘결재 정책이 바뀌었습니다’ 알림을 만드는 곳이 없다
-    // (목업 settings.html 501줄 pushNotif ownersActive). 시험 파일만 고치는 묶음이라 고치지 않는다.
+  test('[R-01] 시스템 탭(BH-settings-039 결재선 부분) · 모델 확정 최종 승인 켜기(조이는 변경) → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · 기관 담당자 알림 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    // 준비: 시험 전용 시스템을 ‘모델 확정 최종 승인 안 함’으로 등록(API — 시나리오 DB에는 시스템이 없다)
+    type Sys = { code: string; name: string; finalModel: boolean; rev: number };
+    const CODE = 'G6SF';
+    const sys = async () => {
+      const r = await adm.get(`/api/v1/systems/${CODE}`);
+      expect(r.status(), await r.text()).toBe(200);
+      return (await r.json()) as Sys;
+    };
+    const mk = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: CODE, name: '알림시험', description: 'E2E 최종 승인 알림', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'g6sf', finalModel: false } });
+    expect(mk.status(), await mk.text()).toBe(201);
+    expect((await sys()).finalModel, '준비 = 끔').toBe(false);
+    const mark = await auditMark(adm);
+    const n0 = { town: (await policyNotes(baseURL!, 'town')).length, town2: (await policyNotes(baseURL!, 'town2')).length, tda: (await policyNotes(baseURL!, 'tda')).length };
+    await open(page, auth, 'tadm', `/settings?sys=${CODE}#sys`);
+    await page.locator('#fin-model-on').check();
+    await page.locator('#sb-save').click();
+    await expect(toast(page, '결재선: 모델 확정 최종 승인 켬')).toBeVisible();
+    const s1 = await sys();
+    expect(s1.finalModel, '켜기는 바로 적용').toBe(true);
+    const line = (await auditSince(adm, mark)).find((x) => x.act === '설정 변경 — 결재선');
+    expect(line, '감사 ‘설정 변경 — 결재선’').toBeTruthy();
+    expect(line!.why).toContain('모델 확정 최종 승인 안 함 → 모델 확정 최종 승인 사용');
+    expect(line!.actor.id).toBe('tadm');
+    for (const o of ['town', 'town2'] as const) {
+      const got = await policyNotes(baseURL!, o);
+      expect(got.length, o).toBe(n0[o] + 1);
+      expect(got[0], o).toEqual(expect.objectContaining({ body: `결재선: 모델 최종 승인 ${s1.name} 켬`, href: '/audit' }));
+    }
+    expect((await policyNotes(baseURL!, 'tda')).length).toBe(n0.tda);
+    expect(await policyNotes(baseURL!, 'tadm')).toEqual([]);
   });
 
   test.fixme('[BH-settings-029][BH-settings-024][BH-settings-039] 운영 목표(준수율 · 결재 기한) 행 — 범위 밖 저장 오류 · 마지막 변경 · ‘설정 변경 — 운영 목표’', async () => {
-    // 화면 없음: 설정 › 기관에 운영 목표 행이 없다(apps/web OrgTab.tsx 머리 주석 ‘운영 목표는 저장 계약이 없다’). GET approval-policy는 goalPct · slaDays를 돌려주지만
+    // 사유: 화면 없음 — F-1508 P5. 이 fixme가 BH-settings-024 · 039 행의 태그를 갖는다(운영 목표 부분이 빠진 채 행을 통과로 세지 않게 — TP4G6S7-04 · D-094 §6).
+    // 설정 › 기관에 운영 목표 행이 없다(apps/web OrgTab.tsx 머리 주석 ‘운영 목표는 저장 계약이 없다’). GET approval-policy는 goalPct · slaDays를 돌려주지만
     // 화면 · 저장 경로가 없어 목업 settings.html 434 · 494줄 동작(범위 밖 → ‘저장하지 않았습니다 — 허용 범위를 벗어난 값 n건을 고쳐 주세요’ · 감사)을 만들 수 없다.
   });
 
@@ -194,10 +246,8 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     }
   });
 
-  // 제품 결함(2026-12-14 실행 확인 — TP4G6S4-01 수정 1): 결재선만 tadm이 바꾸고 자기 승인만 town이 확인해 바꾼 뒤, 결재선 행이 그 행의 최신 감사(시험 Admin)가 아니라
-  // 정책 판 전체의 마지막 저장자 ‘마지막 변경: 시험 기관 담당자 · 날짜’를 보인다(apps/web org/orgRules.ts lastChangeText — ‘감사 로그 기준 행 대신 정책 저장 기록 하나’).
-  // 목업 settings.html · BH-settings-024 = 행마다 감사 로그 기준. 시험 파일만 고치는 묶음이라 제품은 고치지 않는다 — 고쳐지면 fixme를 떼면 그대로 통과해야 한다.
-  test.fixme('[BH-settings-024] 마지막 변경 — 결재선 · 자기 승인 행마다 그 행의 최신 감사(‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)의 이름 · 날짜 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  // 목업 settings.html · BH-settings-024 = 행마다 그 행의 최신 감사 기준(T-P4-G6S7 — 정책 판 전체 저장자가 아니라)
+  test('마지막 변경(BH-settings-024 결재선 · 자기 승인 부분) — 결재선 · 자기 승인 행마다 그 행의 최신 감사(‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)의 이름 · 날짜 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     // 준비(API): 한 번에 한 행만 바꾼다 — 결재선의 마지막 변경 = tadm(조이는 변경, 바로 적용), 자기 승인의 마지막 변경 = town(느슨해지는 변경을 town이 확인해 적용)
     const own = await apiAs(baseURL!, 'town');
     const put = async (next: { finalDict: boolean; selfAppr: boolean }, why: string) => {
@@ -240,9 +290,8 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(lastOf(page, '자기 승인')).toHaveText(`마지막 변경: ${nameOf('town')} · ${ymd(self!.at)}`);
   });
 
-  // 제품이 목업과 다름(2026-12-14 실행 확인): 같은 브라우저에서 tmulti로 로그인한 뒤 [저장]을 누르면 안내 토스트 없이 화면 전체가 tmulti 기준 403(‘이 화면을 볼 권한이 없습니다’)으로 바뀐다.
-  // 목업 settings.html 저장 바(liveRoleChanged → ‘다른 탭에서 사용자가 바뀌었습니다(지금 이름) — 새로고침한 뒤 다시 처리하세요’ + [새로고침])와 다르다 — 시험 파일만 고치는 묶음이라 제품은 고치지 않는다.
-  test.fixme('[BH-settings-038] 다른 탭에서 로그인 사용자가 바뀐 뒤 저장 → ‘다른 탭에서 사용자가 바뀌었습니다(지금 이름) — 새로고침한 뒤 다시 처리하세요’ + [새로고침] · 저장 안 됨 @tadm', async ({ page, accountAuth: auth }) => {
+  // 목업 settings.html 저장 바(liveRoleChanged → staleRoleToast ‘다른 탭에서 사용자가 바뀌었습니다(지금 이름) — 새로고침한 뒤 다시 처리하세요’ + [새로고침]) — 화면이 저장 전에 지금 사용자를 다시 묻는다(T-P4-G6S7)
+  test('[BH-settings-038] 다른 탭에서 로그인 사용자가 바뀐 뒤 저장 → ‘다른 탭에서 사용자가 바뀌었습니다(지금 이름) — 새로고침한 뒤 다시 처리하세요’ + [새로고침] · 저장 안 됨 @tadm', async ({ page, accountAuth: auth }) => {
     // 저장 바의 바로 저장되는 변경(기관 정보 — 사유 창 없음)으로 본다. 결재 정책 변경은 사유 창이 먼저 뜬다
     const info0 = (await (await adm.get('/api/v1/org/info')).json()) as { name: string; rev: number };
     await open(page, auth, 'tadm', '/settings#org');
@@ -258,6 +307,30 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
     const info1 = (await (await adm.get('/api/v1/org/info')).json()) as { name: string; rev: number };
     expect(info1, '저장 안 됨').toEqual(info0);
+  });
+
+  // TP4G6S7-01 — 사유 창을 연 뒤 다른 탭에서 계정이 바뀌면, 사유 창 [저장](쓰기 직전)에서 다시 묻고 보내지 않는다. 창 · 사유 · 편집값은 그대로
+  test('[BH-settings-038] 결재 정책 사유 창을 연 뒤 다른 탭에서 사용자가 바뀜 → 사유 창 [저장]에서 안내 + [새로고침] · 정책 안 바뀜 · 입력 유지 @tadm', async ({ page, accountAuth: auth }) => {
+    // 앞 시험(024) 뒤 정책 = 최종 승인 켬 · 자기 승인 허용 → 자기 승인 비허용 = 조이는 변경(사유 창)
+    const before = await policy(adm);
+    expect(before.selfAppr).toBe(true);
+    await open(page, auth, 'tadm', '/settings#org');
+    await page.locator('#self-off').check();
+    await saveBar(page).getByRole('button', { name: '저장', exact: true }).click();
+    const dlg = page.getByRole('dialog', { name: '결재 정책 저장' });
+    await dlg.getByLabel('변경 사유').fill('E2E 다른 탭 사유 창');
+    // 사유 창이 열린 채 같은 브라우저(쿠키)에서 다른 사용자로 로그인
+    const login = await page.context().request.post('/api/v1/auth/login', { data: { id: 'tmulti', password: testPassword() } });
+    expect(login.status()).toBe(200);
+    await dlg.getByRole('button', { name: '저장', exact: true }).click();
+    const t = toast(page, '다른 탭에서 사용자가 바뀌었습니다(지금 시험 겸임(모델러+DA)) — 새로고침한 뒤 다시 처리하세요');
+    await expect(t).toBeVisible();
+    await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
+    await expect(dlg).toBeVisible();
+    await expect(dlg.getByLabel('변경 사유')).toHaveValue('E2E 다른 탭 사유 창');
+    await expect(page.locator('#self-off')).toBeChecked();
+    const after = await policy(adm);
+    expect({ ver: after.ver, selfAppr: after.selfAppr }, '정책 안 바뀜').toEqual({ ver: before.ver, selfAppr: true });
   });
 
   test.fixme('[BH-settings-016][R-10] 사업 종료 창 · 고른 계정을 중지하면 Admin이 0명 → ‘마지막 Admin은 중지할 수 없습니다’', async () => {

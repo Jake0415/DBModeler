@@ -129,6 +129,70 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
     });
   });
 
+  describe('결재 정책 변경 알림(BH-settings-039 · 목업 settings.html 501)', () => {
+    const changed = async (id: string) => (await pg.db.select({ kind: N.kind, title: N.title, body: N.body, href: N.href }).from(N).where(eq(N.userId, id)).orderBy(desc(N.id))).filter((n) => n.title === '결재 정책이 바뀌었습니다');
+    it('[BH-settings-039][R-01] 결재선 · 자기 승인이 바로 바뀌면 다른 활성 기관 담당자에게 ‘결재 정책이 바뀌었습니다’ — 저장한 본인 · 중지 계정 · 기관 담당자 아닌 사람은 받지 않음', async () => {
+      expect((await req('POST', '/users/town2/stop', { who: 'tadm', body: { why: '시험' } })).status).toBe(200);
+      try {
+        const p0 = await policy();
+        if (p0.selfAppr === false) {
+          // 비허용 → 허용은 느슨해짐 — 먼저 확인받아 허용으로 만든다
+          const lo = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p0.ver, body: { finalDict: p0.finalDict, selfAppr: true, why: '준비' } });
+          const ar = lo.body.adminRequest as { id: string };
+          expect((await confirm('town', ar.id, 1)).status).toBe(200);
+        }
+        const p1 = await policy();
+        expect(p1.selfAppr).toBe(true);
+        // 앞 시험의 조이기(R-01)로 이미 받은 알림이 있을 수 있다 — 이번 저장 전후 수로 본다
+        const others = ['town2', 'tda', 'tmod', 'tview'];
+        const n0 = (await changed('town')).length;
+        const base: Record<string, number> = {};
+        for (const id of others) base[id] = (await changed(id)).length;
+        // 자기 승인 비허용(조이는 변경 — 바로 적용)
+        const r = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p1.ver, body: { finalDict: p1.finalDict, selfAppr: false, why: '알림 시험' } });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect(r.body).toMatchObject({ selfAppr: false, adminRequest: null });
+        const got = await changed('town');
+        expect(got.length).toBe(n0 + 1);
+        expect(got[0]).toEqual({ kind: 'sys', title: '결재 정책이 바뀌었습니다', body: '자기 승인: 허용 → 비허용', href: '/audit' });
+        for (const id of others) expect((await changed(id)).length, id).toBe(base[id]);
+        expect(await changed('tadm')).toEqual([]);
+        // 운영 목표만 바뀌면(결재선 · 자기 승인 그대로) 알리지 않는다(목업 — lineChg · 자기 승인만)
+        const p2 = await policy();
+        expect((await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p2.ver, body: { finalDict: p2.finalDict, selfAppr: false, slaDays: 6, why: '목표' } })).status).toBe(200);
+        expect((await changed('town')).length).toBe(n0 + 1);
+        // TP4G6S7-05 — 운영 목표와 자기 승인을 함께 바꾸면 본문에 즉시 적용된 변경 전부(목업 494 ~ 501: 운영 목표 · 자기 승인 · 결재선 순)
+        const lo = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: (await policy()).ver, body: { finalDict: p2.finalDict, selfAppr: true, why: '준비' } });
+        expect((await confirm('town', (lo.body.adminRequest as { id: string }).id, 1)).status).toBe(200);
+        const p3 = await policy();
+        expect(p3).toMatchObject({ selfAppr: true, slaDays: 6 });
+        const both = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p3.ver, body: { finalDict: p3.finalDict, selfAppr: false, slaDays: 7, why: '함께' } });
+        expect(both.status, JSON.stringify(both.body)).toBe(200);
+        const got2 = await changed('town');
+        expect(got2.length).toBe(n0 + 2);
+        expect(got2[0]).toEqual({ kind: 'sys', title: '결재 정책이 바뀌었습니다', body: '운영 목표: 결재 기한 6일 → 7일 · 자기 승인: 허용 → 비허용', href: '/audit' });
+      } finally {
+        expect((await req('POST', '/users/town2/resume', { who: 'tadm' })).status).toBe(200);
+        await login('town2');
+      }
+    });
+    it('[BH-settings-039] 시스템 모델 확정 최종 승인 켜기(바로 적용) → 기관 담당자 알림 ‘결재선: 모델 최종 승인 (시스템 이름) 켬’', async () => {
+      const s = (await req('GET', '/systems/RQMS', { who: 'tadm' })).body as { rev: number; finalModel: boolean };
+      if (s.finalModel) {
+        const off = await req('PATCH', '/systems/RQMS', { who: 'tadm', ifMatch: s.rev, body: { finalModel: false, why: '준비' } });
+        expect((await confirm('town', (off.body.adminRequest as { id: string }).id, 1)).status).toBe(200);
+      }
+      const n0 = (await changed('town2')).length;
+      const rev = ((await req('GET', '/systems/RQMS', { who: 'tadm' })).body as { rev: number }).rev;
+      const on = await req('PATCH', '/systems/RQMS', { who: 'tadm', ifMatch: rev, body: { finalModel: true } });
+      expect(on.status, JSON.stringify(on.body)).toBe(200);
+      const got = await changed('town2');
+      expect(got.length).toBe(n0 + 1);
+      expect(got[0]).toEqual({ kind: 'sys', title: '결재 정책이 바뀌었습니다', body: '결재선: 모델 최종 승인 RQMS 시스템 켬', href: '/audit' });
+      expect(await changed('tadm')).toEqual([]);
+    });
+  });
+
   describe('시스템 모델 확정 최종 승인 끄기(F-322)', () => {
     it('[F-322][R-01] 사유 없이 끄면 400 field why · 사유와 함께면 확인 요청(다른 칸은 바로) · 같은 칸 대기면 409 pending_exists · 확인되면 꺼짐', async () => {
       const s0 = await req('GET', '/systems/ERP', { who: 'tadm' });

@@ -21,6 +21,7 @@ import {
   permLines,
   statusBadges,
   systemOptions,
+  sysNames,
 } from '../src/pages/settings/userRules';
 
 const TODAY = '2026-12-03';
@@ -251,6 +252,16 @@ describe('담당 시스템 선택지 · 할 수 있는 일', () => {
     expect(permLines(user({ id: 'v', roles: [], systems: [] }), TODAY)).toEqual(['보기만 (모델 · 사전 · DDL · 산출물)']);
     const all = permLines(user({ id: 'a', roles: ['modeler'], systems: ['전체'] }), TODAY);
     expect(all).toContain('모델 편집 · 표준 맞추기 · DDL 가져오기 — 모든 시스템');
+  });
+
+  it('[BH-settings-120] 담당 시스템은 이름으로(목업 app.js 247 sysNames = sysNameOf) — 목록에 없는 코드는 코드 그대로', () => {
+    const names: Record<string, string> = { ERP: '통합ERP', RQMS: '요구사항관리' };
+    const nameOf = (c: string) => names[c] ?? c;
+    const lines = permLines(user({ id: 'd', roles: ['da'], systems: ['ERP', 'OLD'] }), TODAY, nameOf);
+    expect(lines).toContain('1단계(DA) 승인 · 반려 — 사전 신청은 기관 전체 · 모델 확정은 통합ERP, OLD');
+    expect(lines).toContain('시스템별 데이터 타입 매핑 수정 — 통합ERP, OLD');
+    expect(sysNames(['RQMS', 'ERP'], nameOf)).toBe('요구사항관리, 통합ERP');
+    expect(sysNames(['RQMS'])).toBe('RQMS');
   });
 });
 

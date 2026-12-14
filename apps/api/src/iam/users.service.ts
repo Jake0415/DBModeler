@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { hash } from '@node-rs/argon2';
+import { randomUUID } from 'node:crypto';
 import { DrizzleQueryError, and, asc, eq, getTableName, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { replaceUserAreas, schema } from '@neodb/db';
 import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
@@ -10,7 +11,7 @@ import { SessionService, todayStr, type Tx } from '../auth/session.service.js';
 import { AuditService } from '../common/audit.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
-import { createAdminRequest, pendingOf, pendingRolesOf, type PendingAdminRequestDto } from '../org/org-store.js';
+import { createAdminRequest, orgNotify, ownersToTell, pendingOf, pendingRolesOf, type PendingAdminRequestDto } from '../org/org-store.js';
 import { AppError, fail } from '../common/errors.js';
 import {
   SOON_DAYS,
@@ -109,6 +110,8 @@ export interface UserPage { items: UserItem[]; nextCursor: string | null }
  */
 export const IAM_USERS_LOCK_KEY = 0x69616d5f75; // 'iam_u'
 const TEMP_PASSWORD_HOURS = 24;
+/** 결재 역할(목업 settings.html 717 — 초기화하면 기관 담당자에게 알림) */
+const APPROVAL_ROLES: readonly Role[] = ['da', 'owner', 'auditor'];
 
 const byRoleOrder = (roles: readonly Role[]) => ROLES.filter((r) => roles.includes(r));
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -343,6 +346,13 @@ export class UsersService {
           fails: 0, lockUntil: null, ...(cur.status === 'locked' ? { status: 'active' as const } : {}),
         }).where(eq(U.id, id));
         await this.sessions.revokeAll(id, tx);
+        // 알림(BH-settings-131 · 목업 settings.html 717) — 결재 역할 계정이면 다른 기관 담당자에게, 그리고 본인에게. 초기화마다 새 업무 키
+        const { ctx } = await loadRulesCtx(tx);
+        const key = `pw-reset:${id}:${randomUUID()}`;
+        if (cur.roles.some((r) => APPROVAL_ROLES.includes(r))) {
+          await orgNotify(tx, ctx, `${key}:owners`, ownersToTell(ctx, actor.id), 'sys', `결재 역할 계정 비밀번호 초기화 — ${cur.name}`, `${actor.name} · 본인이 첫 로그인해 바꾸기 전에는 결재 역할이 열리지 않습니다`, '/audit');
+        }
+        await orgNotify(tx, ctx, key, [id], 'sys', '비밀번호가 초기화됐습니다', `${actor.name}이(가) 초기화 · 본인이 요청하지 않았다면 보안 담당에게 알리세요`, '/mypage#security');
         return { act: '비밀번호 초기화', why: `임시 비밀번호 발급(${TEMP_PASSWORD_HOURS}시간) · 기존 세션 종료` };
       },
     });

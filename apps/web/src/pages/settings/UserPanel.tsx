@@ -56,6 +56,8 @@ import { useAreaOptions } from './useAreaOptions';
 import { PROJECTS_KEY, useProjects } from './org/ProjectsSection';
 import { USER_AR_KEY, useUserAdminRequests } from './useUserAdmin';
 import { ProfileRequestBanner } from './ProfileRequest';
+import { useSystems } from '../system/useCatalog';
+import { useSystemAdmin } from './system/SysLife';
 
 /** 역할 설명 — 목업 513줄 RD(감리는 목업에 설명이 없다) */
 const RD: Partial<Record<Role, string>> = {
@@ -102,6 +104,11 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const qc = useQueryClient();
   const toast = useToast();
   const today = useToday();
+  // 할 수 있는 일의 담당 시스템은 이름으로(BH-settings-120 · 목업 sysNames) — 목록을 못 받으면 코드 그대로
+  // 조회 목록(사용 중)에 없는 중지 시스템도 담당 배정이 남을 수 있다 — 중지를 포함하는 관리 목록으로 먼저 찾는다(TP4G6S7-06). 관리 목록을 못 받으면 조회 목록 → 코드
+  const sysQ = useSystems(!!user, { passive: true });
+  const adminSysQ = useSystemAdmin(!!user);
+  const sysName = (c: string) => adminSysQ.data?.find((x) => x.system.code === c)?.system.name ?? sysQ.data?.find((x) => x.code === c)?.name ?? c;
   const failure = useIamFailure();
   const areaOpts = useAreaOptions();
   // 지운(목록에 없는) 영역 할당 — 저장된 할당에만 남은 영역도 칸으로 보여 회수할 수 있게(TP2605-03). 새로 추가는 못 한다(저장된 할당에 있는 것만)
@@ -734,7 +741,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
               할 수 있는 일 <span className="caption muted">권한표 기준 · 저장된 역할과 담당 시스템</span>
             </div>
             <ul className="caption ucan">
-              {permLines(user, today).map((l) => (
+              {permLines(user, today, sysName).map((l) => (
                 <li key={l}>{l}</li>
               ))}
             </ul>

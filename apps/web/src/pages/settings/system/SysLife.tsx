@@ -21,10 +21,11 @@ export const sysAdminKey = () => [...CATALOG_KEY, 'system-admin'] as const;
 export const reservedKey = () => [...CATALOG_KEY, 'reserved-codes'] as const;
 export const sysColumnsKey = () => [...CATALOG_KEY, 'system-columns'] as const;
 
-export function useSystemAdmin() {
+export function useSystemAdmin(enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: sysAdminKey(),
+    enabled,
     queryFn: async ({ signal }): Promise<SystemAdmin[]> => {
       const r = await api.call('systemLifeList', { signal });
       if (!r.ok) throw new CatalogError(r.status, r.error);
