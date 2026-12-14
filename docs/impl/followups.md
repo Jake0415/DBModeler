@@ -1498,3 +1498,18 @@
 | F-1497 | [속도] [951 미실행] R-26 가져오기 취소의 잠금 재검사 — 모델 검증을 통과하는 가져오기 자료가 있어야 만들 수 있음. 자료 준비 뒤 편집 권한 · 시스템 범위 · 잠금 재검사 E2E(D-155) | 높음 | QA | P4 G6 |
 | F-1498 | [속도] [951 미실행] SSO 비상 로그인 모드 권한 행 — infra/data/mock-idp 모의 IdP 인증서가 있어야 실행 가능. 인증서 준비 뒤 E2E(D-155) | 높음 | QA | P4 G6 |
 | F-1499 | [속도] [951 미실행] tadm의 admin.confirm 칸 — 요청은 tadm만 만들 수 있어 ‘tadm이 다른 사람 요청을 확인’ 상황을 만들 수 없음. 두 번째 관리자 계정 시드 또는 칸 판정 근거를 정리(D-155) | 중간 | QA · 계약 | P4 G6 |
+| F-1500 | [TP4G6S3-03] e2e/fixtures/mock-idp.ts:36 — MOCK_IDP_DATA_DIR를 바꾸면 API는 새 CA, 시험 IdP 제어 요청은 기본 폴더 CA를 읽어 TLS 실패 가능. MOCK_IDP_CA_FILE 우선 → API와 같은 데이터 폴더 | 중간 | QA | P5 |
+| F-1501 | [TP4G6S3-04] scripts/playwright-reporters.mjs:147 — 다른 드라이브 · UNC 경로에서 SSO 설정 주입이 조용히 생략. 실행 전 진단 · 같은 드라이브 경로 안내 | 중간 | QA | P5 |
+| F-1502 | [TP4G6S3-05] auth-sso.test.ts:542 — F-1452 기본값 고정 회귀 · F-1498 권한 · 감사 회귀 각각의 RED 기록 남기기 | 중간 | QA | P5 |
+| F-1503 | [TP4G6S3-R01] e2e/rbac/p4-bypass.spec.ts:892 — anon.dispose() 실패 시 정책 복원이 건너뜀. 중첩 finally로 복원 보장 | 중간 | QA | P5 |
+| F-1504 | [TP4G6S3-R02] e2e/rbac/p4-bypass.spec.ts:878 — IPv6 주소가 기록되면 Admin 성공 검증에 도달 못 함. 관문 시험 API 접속을 IPv4로 고정 | 중간 | QA | P5 |
+| F-1505 | [TP4G6S4-10] p4-g6s4-settings-users.spec.ts:456 — 잠금 해제 · 재사용 · 중지 감사가 다른 계정 기록이어도 통과. 감사 target에 대상 계정 ID까지 단언 | 중간 | QA | P5 |
+| F-1506 | [TP4G6S4-11] p4-g6s4-settings-users.spec.ts:282 — BH-settings-139 마지막 Admin 분기(실행자 포함 Admin 수)를 삭제 화면 부재와 구분해 시험 | 중간 | QA | P5 |
+| F-1507 | [속도] BH-settings-118 · 137 계정 중지 사유 — 서버 칸이 없어 화면 · E2E 불가(D-157) | 높음 | 계약 · BE · FE | P5 |
+| F-1508 | [속도] 설정 화면 · 계약 없는 행 — BH-settings-029(운영 목표) · 121 ~ 123(역할 변경 요청 띠) · 128(사용 중지 시스템 안내) · 129(결재 담당자 없는 시스템 경고) · 130 · 138 ~ 140(계정 삭제) · 149(삭제된 시스템 꼬리표)(D-157) | 높음 | 계약 · BE · FE | P5 |
+| F-1509 | 결재 이력 biz 단계 라벨 — domain apprActLabel ‘업무 검토 승인’ vs 목업 STEP_ROLE.biz ‘업무 담당자’ + ‘승인’. 계약 · 목업 중 기준 확인(D-157) | 중간 | 계약 · UX | P5 |
+| F-1510 | [TP4G6S5-09] e2e/behaviors/p4-g6s5-confirm.spec.ts:53 — town 재개 요청이 시드 복원 뒤 실행되고 응답도 검사 안 함. 시드 복원이 되돌리므로 중복 POST 제거 | 중간 | QA | P5 |
+| F-1511 | [TP4G6S1-04] apps/web/src/pages/settings/system/SystemTab.tsx:374 — 409 뒤 미확인 상태가 내부에만 있어 ‘서버 값 확인 못 함’이 화면에 안 보임. 컬럼 행에 연결 · 조회 성공 시 해제 | 중간 | FE | P5 |
+| F-1512 | [TP4G6S1-05] e2e/behaviors/req-g6b16-a.spec.ts:742 — MD-41 저장 알림이 ‘기관 정보 · 결재선’(목업 499는 결재선만). 알림 문구 차이 추적 | 중간 | FE · UX | P5 |
+| F-1513 | [TP4G6S1-06] e2e/scenarios/s04-self-approval.spec.ts:66 — 시작 정책이 목표값이면 저장을 건너뛰면서도 tadm 저장을 단언. 시작 정책을 명시적으로 준비 | 중간 | QA | P5 |
+| F-1514 | [TP4G6S2-01] e2e/behaviors/model-g6b04.spec.ts:1447 — 재귀 관계선이 안 보여 boundingBox()가 두 번 null이면 안정됐다고 판정 → h2.x에서 중단. 두 측정값 유효 · 클릭 지점이 r-ee에 닿을 때까지 대기 | 중간 | QA | P5 |

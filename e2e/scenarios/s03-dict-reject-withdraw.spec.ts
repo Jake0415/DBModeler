@@ -155,7 +155,8 @@ test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', (
     // 목업 approvals.html 844줄 addHist: ‘항목 {n}건 반려’ — 한 항목만 반려
     await expect(pn.locator('#dp-hist')).toContainText('항목 1건 반려');
     await expect(pn.locator('#dp-hist')).toContainText('DA 승인');
-    await expect(pn.locator('#dp-hist')).toContainText('최종 승인');
+    // 최종 단계 승인 문구 = 목업 approvals.html 905줄 `${stepRole(d.step)} 승인` · app.js 49줄 STEP_ROLE.final ‘기관 담당자’
+    await expect(pn.locator('#dp-hist')).toContainText('기관 담당자 승인');
     await shot(own, 's03-B-town');
   });
 

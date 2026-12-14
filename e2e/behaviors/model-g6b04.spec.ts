@@ -1438,7 +1438,14 @@ test.describe('관계 패널', () => {
     // 재귀 관계선도 캔버스에서 직접
     await open(p, m, '&mode=L');
     const hit2 = p.locator('.react-flow__edge[data-id="r-ee"] path.hit');
-    const h2 = await box(hit2);
+    // 다시 연 직후 캔버스가 아직 자리 잡는 중일 수 있다(맞춤 · 이동 — 관문 실행에서 잰 상자가 빗나감, F-1280) — 두 그림 틀 사이 상자가 같아질 때까지 본다
+    let h2 = await box(hit2);
+    await expect.poll(async () => {
+      const a = await box(hit2);
+      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      h2 = await box(hit2);
+      return JSON.stringify(a) === JSON.stringify(h2);
+    }, { message: '재귀 관계선 위치가 멈춤' }).toBe(true);
     // 고리의 오른쪽 세로 구간 가운데(엔터티 옆 — 위 가로 구간은 위 엔터티 · 도구 막대에 가려질 수 있다, F-1280). 그 점의 맨 위 요소가 이 관계선 클릭 영역인지 먼저 본다
     const pt = { x: h2.x + h2.width - 1, y: h2.y + h2.height / 2 };
     expect(await p.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.react-flow__edge')?.getAttribute('data-id') ?? null, pt), '누를 점 = 재귀 관계선').toBe('r-ee');
