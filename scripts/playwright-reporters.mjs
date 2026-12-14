@@ -106,9 +106,55 @@ export function applyCollabEnv(env, root, warn = (m) => console.warn(m)) {
  * webServer(api · web)에 넘길 env — ciServerEnv 값에 collab 값을 더한다.
  * @param {Record<string, string | undefined>} env @param {string} name
  */
-export function serverEnv(env, name) {
+export function serverEnv(env, name, root = REPO_ROOT) {
   /** @type {Record<string, string>} */
   const out = {};
   for (const k of ['COLLAB_PORT', 'COLLAB_RPC_PORT', 'COLLAB_RPC_URL', 'COLLAB_RPC_SECRET_FILE']) if (env[k]) out[k] = /** @type {string} */ (env[k]);
-  return { ...out, ...(ciServerEnv(env, name) ?? {}) };
+  return { ...out, ...(name === 'api' ? mockIdpServerEnv(env, root) : {}), ...(ciServerEnv(env, name) ?? {}) };
+}
+
+// 저장소 루트 — playwright.config.ts가 이 파일을 CommonJS로 바꿔 읽어 import.meta를 쓸 수 없다(__dirname이 있다). 없으면(ESM 직접 실행) 작업 폴더
+const REPO_ROOT = typeof __dirname === 'string' ? resolve(__dirname, '..') : process.cwd();
+
+/**
+ * 드라이브 없는 POSIX 절대 경로(F-1434) — 비밀 참조 범위 검사(domain secretsDirFromEnv · normalizeAbsPath)는 `/`로 시작하는 경로만 받는다.
+ * Windows 경로(`C:\…`)는 저장소(root)와 **같은 드라이브**일 때만 드라이브를 떼고 `/`로 바꾼다(API 프로세스는 저장소 안에서 돌아 같은 드라이브로 푼다).
+ * 다른 드라이브 · 상대 경로 · UNC(`\\server\…`)는 null.
+ * @param {string} p @param {string} root
+ */
+export function posixNoDrive(p, root) {
+  if (p.startsWith('\\\\') || p.startsWith('//')) return null;
+  const drive = /^([A-Za-z]):[\\/]/.exec(p);
+  if (drive) {
+    const rootDrive = /^([A-Za-z]):/.exec(root);
+    if (!rootDrive || rootDrive[1].toLowerCase() !== drive[1].toLowerCase()) return null;
+    return p.slice(2).replace(/\\/g, '/');
+  }
+  return p.startsWith('/') ? p : null;
+}
+
+/**
+ * 시험 API(webServer api)에 줄 모의 IdP SAML 값(T-P4-G6S3 · D-156) — 관문(main .env에 SSO 값 없음)에서도 SSO 시험이 인증 방식을 저장할 수 있게.
+ * NEODB_SECRETS_DIR가 이미 있으면(.env · 실행 명령 — 사람이 정한 값) 아무것도 넣지 않는다. 다른 칸도 있는 값은 덮지 않는다.
+ * 비밀 폴더 = MOCK_IDP_DATA_DIR(없으면 <저장소>/infra/data/mock-idp — 모의 IdP compose가 처음 시작할 때 인증서를 만드는 곳), 드라이브 없는 POSIX 경로.
+ * 값은 e2e/fixtures/mock-idp.ts mockIdpSsoEnv('saml')과 같다. 보안 검사(비밀 참조 범위)는 그대로 — 범위 안 경로를 줄 뿐이다. 운영 설정과 무관(시험 webServer만).
+ * @param {Record<string, string | undefined>} env @param {string} root
+ * @returns {Record<string, string>}
+ */
+export function mockIdpServerEnv(env, root) {
+  if (env.NEODB_SECRETS_DIR) return {};
+  const rootP = posixNoDrive(root, root);
+  const dir = env.MOCK_IDP_DATA_DIR ? posixNoDrive(env.MOCK_IDP_DATA_DIR, root) : rootP && `${rootP.replace(/\/+$/, '')}/infra/data/mock-idp`;
+  if (!dir) return {};
+  const base = (env.MOCK_IDP_URL || 'https://localhost:18443').replace(/\/+$/, '');
+  const d = dir.replace(/\/+$/, '');
+  /** @type {Record<string, string>} */
+  const want = {
+    NEODB_SSO_IDP_CERT_FILE: `${d}/saml-idp.pem`, NEODB_SSO_ISSUER: `${base}/saml/metadata`, NEODB_SSO_SP_ENTITY_ID: 'urn:neodb:dev:sp',
+    NEODB_SSO_ID_CLAIM: 'uid', NODE_EXTRA_CA_CERTS: `${d}/tls-ca.pem`,
+  };
+  /** @type {Record<string, string>} */
+  const out = { NEODB_SECRETS_DIR: d };
+  for (const [k, v] of Object.entries(want)) if (!env[k]) out[k] = v;
+  return out;
 }
