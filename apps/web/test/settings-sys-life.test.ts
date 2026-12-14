@@ -8,6 +8,7 @@ import { renderApp } from './render';
 import { area, fakeCatalog, sentOf, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { systemsKey } from '../src/pages/system/useCatalog';
+import { SysDrafts } from '../src/pages/settings/system/sysDrafts';
 import { colChanges, leftDays, lifeConfirm, lifeKindOf, purgeDay, sysDesc, sysTag, tidyView } from '../src/pages/settings/system/sysLifeRules';
 
 afterEach(() => cleanup());
@@ -58,6 +59,53 @@ describe('sysLifeRules — 정리 상태 · 문구(목업 343 ~ 352줄)', () => 
     expect(colChanges(b, b)).toBe(0);
     expect(colChanges(b, { hideInLogical: false, codeTableRegOnly: false })).toBe(2);
     expect(colChanges(undefined, b)).toBe(0);
+  });
+});
+
+describe('SysDrafts — 시스템 컬럼 초안(저장 응답 대기 중 입력 — TP4105b-R202)', () => {
+  const S = { hideInLogical: true, codeTableRegOnly: true };
+  const H = { hideInLogical: false, codeTableRegOnly: true };
+  const HR = { hideInLogical: false, codeTableRegOnly: false };
+  it('[TP4105b-R202] 요청 중 원래 값으로 되돌림 → 초안 유지 · 응답 값과 다르면 남고 같으면 정리 · drain 알림', () => {
+    const d = new SysDrafts();
+    let drained = 0;
+    d.onDrained(() => drained++);
+    d.editCols(S, H);
+    d.submitCols(H);
+    expect(d.colsSaving).toBe(true);
+    d.editCols(S, S); // 요청 중 되돌림 — 지우지 않는다
+    expect(d.cols).toEqual(S);
+    d.settleCols(H); // 응답 값 ≠ 마지막 입력 → 남는다
+    expect(d.colsSaving).toBe(false);
+    expect(d.cols).toEqual(S);
+    expect(d.size).toBe(1);
+    d.submitCols(S);
+    d.editCols(H, HR);
+    d.editCols(H, S); // 다른 칸 바꿨다 되돌림 = 보낸 값
+    d.settleCols(S);
+    expect(d.cols).toBeNull();
+    expect(drained).toBe(1);
+  });
+  it('[TP4105b-R202] 요청 중 추가 변경은 남고 · 실패하면 초안 그대로 · 실패 때 마지막 입력 = 서버 값이면 정리', () => {
+    const d = new SysDrafts();
+    d.editCols(S, H);
+    d.submitCols(H);
+    d.editCols(S, HR);
+    d.settleCols(H);
+    expect(d.cols).toEqual(HR);
+    d.submitCols(HR);
+    d.failCols(H);
+    expect(d.colsSaving).toBe(false);
+    expect(d.cols).toEqual(HR);
+    d.submitCols(HR);
+    d.editCols(H, H); // 요청 중 서버 값으로 되돌림
+    expect(d.cols).toEqual(H);
+    d.failCols(H);
+    expect(d.cols).toBeNull();
+    d.submitCols(H); // 초안 없이 보냄 → 보낸 값이 초안
+    expect(d.cols).toEqual(H);
+    d.failCols(null);
+    expect(d.cols).toEqual(H);
   });
 });
 
@@ -298,6 +346,139 @@ describe('설정 › 시스템 탭 — 시스템 정리 화면', () => {
     await waitFor(() => expect((document.querySelector('#sys-pick') as HTMLSelectElement).value).toBe('EMP'));
     await waitFor(() => expect(document.querySelector('#sb-msg')?.textContent ?? '').not.toContain('저장하지 않은 변경'));
     expect(reg().checked).toBe(false);
+  });
+
+  // TP4105b-R202 — 저장 응답을 기다리는 동안의 입력(지시서 수정 3 ② 경우표). 서버는 저장을 마쳤고 응답만 늦는다(PUT 응답을 hold가 풀릴 때 보냄)
+  const openHeld = async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP, OLD, EMP], [area({ id: 'a1', name: '인사관리' })]);
+    let release: () => void = () => {};
+    let hold: Promise<void> | null = null;
+    const holdNext = () => {
+      hold = new Promise<void>((r) => (release = r));
+    };
+    renderApp('/settings?sys=ERP#sys', async (url, init) => {
+      const r = await f.responder(url, init);
+      if (hold && (init.method ?? 'GET') === 'PUT' && new URL(url, 'http://x').pathname === '/api/v1/system-columns') {
+        const h = hold;
+        hold = null;
+        await h;
+      }
+      return r;
+    });
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'REG_DT' })).toBeTruthy());
+    const hide = () => screen.getByLabelText('논리 모델에는 표시하지 않음') as HTMLInputElement;
+    const reg = () => screen.getByLabelText(/코드성 테이블/) as HTMLInputElement;
+    await waitFor(() => expect(hide().checked).toBe(true));
+    const msg = () => document.querySelector('#sb-msg')?.textContent ?? '';
+    const puts = () => sentOf(f, 'PUT', '/api/v1/system-columns');
+    return { f, hide, reg, msg, puts, holdNext, release: () => release() };
+  };
+
+  it('[BH-settings-050][TP4105b-R202] 저장 → 응답 전 원래 값으로 되돌림 → 응답 도착: 마지막 입력이 남고 응답 값과 다르니 초안 유지 · 떠나기 확인', async () => {
+    const t = await openHeld();
+    fireEvent.click(t.hide()); // true → false
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    t.holdNext();
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(1));
+    fireEvent.click(t.hide()); // 응답 전 false → true(원래 값)
+    await waitFor(() => expect(t.hide().checked).toBe(true));
+    t.release();
+    await waitFor(() => expect(t.f.cols.hideInLogical).toBe(false));
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    expect(t.hide().checked).toBe(true); // 마지막 입력
+    expect(t.puts()[0]!.body).toEqual({ hideInLogical: false });
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    // 다시 저장하면 마지막 입력(true)이 새 rev로 나간다
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(2));
+    expect(t.puts()[1]!.body).toEqual({ hideInLogical: true });
+    expect(t.puts()[1]!.headers.get('if-match')).toBe('2');
+    await waitFor(() => expect(t.msg()).not.toContain('저장하지 않은 변경'));
+  });
+
+  it('[BH-settings-050][TP4105b-R202] 저장 → 응답 전 다른 칸을 바꿨다 되돌려 마지막 입력 = 응답 값 → 응답 도착: 초안 정리 · 서버 값', async () => {
+    const t = await openHeld();
+    fireEvent.click(t.hide());
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    t.holdNext();
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(1));
+    fireEvent.click(t.reg());
+    await waitFor(() => expect(t.reg().checked).toBe(false));
+    fireEvent.click(t.reg());
+    await waitFor(() => expect(t.reg().checked).toBe(true));
+    t.release();
+    await waitFor(() => expect(t.msg()).toContain('저장됨'));
+    expect(t.msg()).not.toContain('저장하지 않은 변경');
+    expect(t.hide().checked).toBe(false);
+    expect(t.reg().checked).toBe(true);
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+
+  it('[BH-settings-050][TP4105b-R202] 저장 → 응답 전 다른 칸 추가 변경 → 응답 도착: 추가 변경이 초안으로 남는다', async () => {
+    const t = await openHeld();
+    fireEvent.click(t.hide());
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    t.holdNext();
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(1));
+    fireEvent.click(t.reg()); // 응답 전 true → false
+    await waitFor(() => expect(t.reg().checked).toBe(false));
+    t.release();
+    await waitFor(() => expect(t.f.cols.rev).toBe(2));
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    expect(t.hide().checked).toBe(false);
+    expect(t.reg().checked).toBe(false);
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(2));
+    expect(t.puts()[1]!.body).toEqual({ codeTableRegOnly: false });
+  });
+
+  it('[BH-settings-050][TP4105b-R202] 저장 → 응답 도착(중간 입력 없음): 초안 정리 · 서버 값 표시', async () => {
+    const t = await openHeld();
+    fireEvent.click(t.hide());
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    t.holdNext();
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(1));
+    expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'); // 응답 전에는 초안 그대로
+    t.release();
+    await waitFor(() => expect(t.msg()).toContain('저장됨'));
+    expect(t.hide().checked).toBe(false);
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+
+  it.each([
+    [403, { code: 'AUTH_FORBIDDEN', message: 'x' }],
+    [409, { code: 'CONFLICT_STALE_REVISION', message: 'x' }],
+  ])('[BH-settings-050][TP4105b-R202] 저장 실패(%i) — 입력 그대로 초안 유지(응답 전 되돌림 포함)', async (status, body) => {
+    const t = await openHeld();
+    fireEvent.click(t.hide());
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    t.f.queue.updateColumns = [{ status, body }];
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(1));
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 1건 · 시스템'));
+    expect(t.hide().checked).toBe(false);
+    // 실패가 응답 전 되돌림과 겹쳐도 — 되돌린 값 = 서버 값이면 초안 없음, 아니면 마지막 입력 유지
+    t.f.queue.updateColumns = [{ status, body }];
+    t.holdNext();
+    fireEvent.click(document.querySelector('#sb-save')!);
+    await waitFor(() => expect(t.puts()).toHaveLength(2));
+    fireEvent.click(t.reg());
+    await waitFor(() => expect(t.reg().checked).toBe(false));
+    t.release();
+    await waitFor(() => expect(t.msg()).toBe('저장하지 않은 변경 2건 · 시스템'));
+    expect(t.hide().checked).toBe(false);
+    expect(t.reg().checked).toBe(false);
+    expect(t.f.cols).toMatchObject({ hideInLogical: true, codeTableRegOnly: true, rev: 1 });
   });
 
   it('[BH-settings-075][TP4105b-R03] 시스템 정보 저장 순간 403 → ‘Admin만 할 수 있습니다’ · 창 그대로 · 설정 목록을 서버에서 다시 읽는다(정리와 같게)', async () => {

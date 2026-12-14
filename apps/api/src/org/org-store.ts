@@ -135,6 +135,8 @@ export const adminRequestHref = (no: string): string => `/approvals?box=confirm&
  * **영구 삭제 트랜잭션 안에서** 시작 값 바뀜(stale)으로 확정한다(TP4105b-R01 · 목업 settings.html 312줄 ‘같은 코드로 새 시스템을 등록하면 옛 시스템과는 다른 시스템’).
  * 같은 코드로 다시 등록해도 옛 요청은 이미 끝났으므로 새 시스템에 걸리지 않는다 — 생성 시각을 비교하지 않는다(DB · API 시계 차이 · 밀리초 절사와 무관).
  * 확인 경로와 같은 감사 동작(‘관리 변경 적용 안 함 — 값이 바뀜’ · 행위자 없음 = 시스템) + 신청자 알림(업무 키 admin-req:<id>:stale)을 한 번 남긴다.
+ * 단, 확인 기한이 이미 지난 대기 요청(정기 작업이 아직 돌지 않음)은 stale이 아니라 expireAdminRequestRow — 기존 자동 취소와 같은 상태 · 감사 · 알림(TP4105b-R201 · T-P4-102 ③).
+ * 반환 = 끝낸 요청 수(stale + expired).
  * 잠금 순서: 부르는 쪽이 catalog.systems 전역 잠금 → 시스템 행을 잡은 뒤 — 정책 요청 확인(lockPolicy: appr:policy → catalog.systems → 요청 행)과 엇갈리지 않는다.
  */
 export async function staleSystemPolicyRequests(tx: DbTx, ctx: RulesCtx, code: string, now: Date = new Date()): Promise<number> {
@@ -143,6 +145,11 @@ export async function staleSystemPolicyRequests(tx: DbTx, ctx: RulesCtx, code: s
     .orderBy(AR.id).for('update');
   let n = 0;
   for (const r of rows) {
+    // TP4105b-R201 — 기한이 지난 대기 요청(정기 작업 전)은 stale이 아니라 기존 expired 처리(자동 취소 감사 · 알림 — worker와 같은 모양 · wait일 때만이라 중복 없음)
+    if (isDue(r, now.getTime())) {
+      if (await expireAdminRequestRow(tx, ctx, r, now)) n++;
+      continue;
+    }
     const [row] = await tx.update(AR).set({ status: 'stale', decidedAt: now, decidedBy: null, rev: r.rev + 1 }).where(and(eq(AR.id, r.id), eq(AR.status, 'wait'))).returning({ id: AR.id });
     if (!row) continue;
     n++;

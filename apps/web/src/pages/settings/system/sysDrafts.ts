@@ -5,6 +5,7 @@
  * - 저장 성공(settle): 응답의 저장값 === 지금 마지막 입력일 때만 지운다. 다르면 마지막 입력을 남기고 기준값을 저장값으로
  * - 저장 실패(fail): 초안을 그대로 둔다(요청 중 표시만 푼다)
  * - 저장 성공으로 초안이 0이 되면 onDrained 구독자에게 알린다 — 설정 페이지가 열린 버리기 확인 창을 닫고 대기 중 이동을 이어 간다
+ * - 시스템 컬럼(공통 설정)도 같은 규칙 — 요청 중(submitCols ~ settleCols · failCols)에는 되돌려도 마지막 입력을 남기고 응답 값과 비교해 정리한다(TP4105b-R202)
  * 화면 전환(탭 · 시스템 바꿈)과 무관하게 동작한다 — 편집 폼이 닫혀도 저장 응답은 여기로 온다.
  */
 import type { System } from '@neodb/api-client';
@@ -26,6 +27,7 @@ export class SysDrafts {
   private readonly drainSubs = new Set<() => void>();
   private readonly finSubs = new Set<(code: string, fin: boolean) => void>();
   private colsLast: ColVal | null = null;
+  private colsInFlight = false;
 
   /** 남은 초안 수 — 떠나기 확인(차단기 · beforeunload)은 이것 하나로 */
   get size(): number {
@@ -35,10 +37,17 @@ export class SysDrafts {
   get cols(): ColVal | null {
     return this.colsLast;
   }
-  /** 시스템 컬럼 입력이 바뀜 — base = 지금 서버 값. 같아지면(되돌림) 초안을 지운다 */
+  /** 시스템 컬럼 저장 요청 중인지 — 요청 중에는 입력이 서버 값과 같아져도 초안을 지우지 않는다(TP4105b-R202) */
+  get colsSaving(): boolean {
+    return this.colsInFlight;
+  }
+  /**
+   * 시스템 컬럼 입력이 바뀜 — base = 지금 서버 값. 요청 중이 아니고 같아지면(되돌림) 초안을 지운다.
+   * 요청 중이면 같아져도 마지막 입력으로 남긴다 — 응답이 오면 settleCols가 응답 값과 비교해 정리한다(TP4105b-R202)
+   */
   editCols(base: ColVal, last: ColVal): void {
     const had = !!this.colsLast;
-    if (sameCols(base, last)) {
+    if (!this.colsInFlight && sameCols(base, last)) {
       if (!had) return;
       this.colsLast = null;
       this.emit();
@@ -47,12 +56,25 @@ export class SysDrafts {
     this.colsLast = last;
     if (!had) this.emit();
   }
-  /** 시스템 컬럼 저장 성공 — 저장값이 마지막 입력과 같을 때만 지운다. 초안이 0이 되면 onDrained */
+  /** 시스템 컬럼 저장 요청을 보냄 — 보낸 값이 마지막 입력(초안)이 된다 */
+  submitCols(sent: ColVal): void {
+    const had = !!this.colsLast;
+    this.colsInFlight = true;
+    this.colsLast ??= sent;
+    if (!had) this.emit();
+  }
+  /** 시스템 컬럼 저장 성공 — 요청 중 표시를 풀고, 저장값이 마지막 입력과 같을 때만 지운다. 초안이 0이 되면 onDrained */
   settleCols(saved: ColVal): void {
+    this.colsInFlight = false;
     if (!this.colsLast || !sameCols(this.colsLast, saved)) return;
     this.colsLast = null;
     this.emit();
     if (!this.size) for (const f of [...this.drainSubs]) f();
+  }
+  /** 시스템 컬럼 저장 실패 — 초안은 그대로(요청 중 표시만 푼다). 마지막 입력이 서버 값(base)과 같으면 그때 지운다 */
+  failCols(base: ColVal | null): void {
+    this.colsInFlight = false;
+    if (base && this.colsLast) this.editCols(base, this.colsLast);
   }
   /** 그 시스템의 마지막 입력 — 폼을 다시 열 때 이어 받는다 */
   get(code: string): SysVal | undefined {

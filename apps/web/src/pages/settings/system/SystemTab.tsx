@@ -170,7 +170,8 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
     if (!colsQ.data || !cv) return;
     const base = colValOf(colsQ.data);
     drafts.editCols(base, cv);
-    if (colChanges(base, cv) === 0) setCv(null);
+    // 지울지는 drafts가 정한다 — 저장 응답을 기다리는 중이면 서버 값과 같아져도 마지막 입력을 남긴다(TP4105b-R202)
+    if (!drafts.cols) setCv(null);
   }, [drafts, colsQ.data, cv]);
   const shownCols = cv ?? (colsQ.data ? colValOf(colsQ.data) : null);
   const cn = colChanges(colsQ.data, cv);
@@ -229,9 +230,14 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       if (cv.hideInLogical !== colsQ.data.hideInLogical) cb.hideInLogical = cv.hideInLogical;
       if (cv.codeTableRegOnly !== colsQ.data.codeTableRegOnly) cb.codeTableRegOnly = cv.codeTableRegOnly;
       setBusy(true);
+      drafts.submitCols(cv);
       const cr = await api.call('systemLifeUpdateColumns', { body: cb, headers: { 'If-Match': String(colsQ.data.rev) } });
       setBusy(false);
       if (!cr.ok) {
+        // 실패 — 입력은 초안 그대로. 요청 중 되돌린 입력이 지금 서버 값과 같으면 그때 정리(TP4105b-R202)
+        const cur = qc.getQueryData<SystemColumns>(sysColumnsKey());
+        drafts.failCols(cur ? colValOf(cur) : null);
+        if (!drafts.cols) setCv(null);
         const x = sysFailure(cr, 'save');
         if (x.kind === 'session') return onSession(cr);
         if (x.kind === 'actor') return;

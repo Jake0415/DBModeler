@@ -5,6 +5,7 @@ import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js
 import { kstDate, type Role } from '@neodb/domain';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
+import { ADMIN_REQUEST_EXPIRED_AUDIT_ACT, expireAdminRequests } from '../../../worker/src/jobs/expiry.js';
 
 // T-P4-105b 통합 — 시스템 정리(사용 중지 · 다시 사용 · 삭제(30일 보관) · 되살리기 · 영구 삭제 · 자동 영구 삭제) · 코드 예약 · 시스템 컬럼(F-1428).
 // 실제 DB(Testcontainers · 앱 계정 neodb_app). 권한(가드 403 · 실행 직전 재검사) · 경합(같은 시스템 동시 삭제 · rev) · 감사(같은 트랜잭션 · actor 없음 = 시스템)를 본다.
@@ -311,6 +312,89 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     expect(ok.body).toMatchObject({ applied: true });
     expect((await req('GET', '/systems/FMOK', { who: 'tadm' })).body).toMatchObject({ name: '정상최종', finalModel: false });
   });
+
+  // TP4105b-R201 — 영구 삭제(수동 · 자동) 때 대상 시스템의 대기 결재 정책 요청 경우표(지시서 수정 3 ①):
+  // 기한 안 대기 → stale(감사 · 알림 1) · 기한 지난 대기(정기 작업 전) → 기존 expired 자동 취소와 같은 감사 · 알림 · 다른 시스템 대상 대기 → 그대로 · 이미 끝난 요청 → 그대로.
+  // 뒤이어 정기 작업(worker expireAdminRequests)이 돌아도 같은 요청에 감사 · 알림이 두 번 나가지 않는다.
+  for (const mode of ['manual', 'auto'] as const) {
+    it(`[TP4105b-R201] 영구 삭제(${mode === 'manual' ? '수동' : '자동'}) — 기한 안 대기 stale · 기한 지난 대기 expired(자동 취소) · 다른 시스템 · 끝난 요청 그대로 · 정기 작업 뒤 중복 없음`, async () => {
+      const AR = schema.adminRequests, NT = schema.notifications;
+      const P = mode === 'manual' ? 'RM' : 'RA';
+      const loosen = async (code: string): Promise<string> => {
+        const v = (await req('GET', `/systems/${code}`, { who: 'tadm' })).body.rev as number;
+        const p = await req('PATCH', `/systems/${code}`, { who: 'tadm', ifMatch: v, body: { finalModel: false, why: '소규모' } });
+        expect(p.status, JSON.stringify(p.body)).toBe(200);
+        return (p.body.adminRequest as { id: string }).id;
+      };
+      const row = async (id: string) => (await pg.db.select().from(AR).where(eq(AR.id, id)))[0]!;
+      const auditsOf = async (no: string) => (await pg.db.select({ act: AE.act, actorId: AE.actorId, target: AE.target, why: AE.why }).from(AE)
+        .where(sql`${AE.target} like ${`${no}%`} or ${AE.why} like ${`${no}%`}`).orderBy(AE.id));
+      // 요청이 끝날 때 남는 감사(stale · expired) — 둘 중 하나만 한 번
+      const endAct = (x: { act: string }) => x.act === '관리 변경 적용 안 함 — 값이 바뀜' || x.act === ADMIN_REQUEST_EXPIRED_AUDIT_ACT;
+      const noticesOf = async (no: string, to: string) => (await pg.db.select({ title: NT.title }).from(NT).where(and(eq(NT.userId, to), like(NT.title, `${no}%`)))).map((x) => x.title);
+
+      // 기한 안 대기(IN) · 끝난 요청 뒤 기한 지난 대기(DUE) · 다른 시스템 대상 대기(OTH)
+      await createSystem(`${P}IN`, `${P}기한안`);
+      const inId = await loosen(`${P}IN`);
+      await createSystem(`${P}DUE`, `${P}기한지남`);
+      const doneId = await loosen(`${P}DUE`);
+      const w = await req('POST', `/admin-requests/${doneId}/withdraw`, { who: 'tadm', ifMatch: 1 });
+      expect(w.body, JSON.stringify(w.body)).toMatchObject({ status: 'withdrawn' });
+      const dueId = await loosen(`${P}DUE`);
+      await pg.owner.db.update(AR).set({ createdAt: new Date(Date.now() - 8 * 86_400_000), until: new Date(Date.now() - 60_000) }).where(eq(AR.id, dueId));
+      await createSystem(`${P}OTH`, `${P}옆시스템`);
+      const othId = await loosen(`${P}OTH`);
+      const [in0, due0, done0, oth0] = await Promise.all([row(inId), row(dueId), row(doneId), row(othId)]);
+      const doneAudits0 = await auditsOf(done0.no), othAudits0 = await auditsOf(oth0.no);
+      const doneNotices0 = await noticesOf(done0.no, done0.requester), othNotices0 = await noticesOf(oth0.no, oth0.requester);
+
+      for (const c of [`${P}IN`, `${P}DUE`]) expect((await act(c, 'delete', 'tadm', await rev(c))).status).toBe(200);
+      if (mode === 'manual') {
+        for (const c of [`${P}IN`, `${P}DUE`]) expect((await act(c, 'purge', 'tadm', await rev(c), { confirm: true })).status).toBe(200);
+      } else {
+        await pg.owner.db.update(SYS).set({ purgeAt: sql`now() - interval '2 days'` }).where(sql`${SYS.code} in (${`${P}IN`}, ${`${P}DUE`})`);
+        const r = await req('POST', '/systems/purge-expired', { who: 'tadm' });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect((r.body.purged as Array<{ code: string }>).map((x) => x.code)).toEqual(expect.arrayContaining([`${P}IN`, `${P}DUE`]));
+      }
+
+      // ① 기한 안 대기 → stale · 감사 1 · 신청자 알림 1
+      const in1 = await row(inId);
+      expect(in1).toMatchObject({ status: 'stale', decidedBy: null, rev: in0.rev + 1 });
+      expect((await auditsOf(in0.no)).filter(endAct)).toEqual([
+        expect.objectContaining({ act: '관리 변경 적용 안 함 — 값이 바뀜', actorId: null, why: `${in0.no} · 시스템 ${P}IN 영구 삭제` }),
+      ]);
+      expect(await noticesOf(in0.no, in0.requester)).toEqual(expect.arrayContaining([`${in0.no} 적용 안 함 — 값이 바뀜`]));
+      expect((await noticesOf(in0.no, in0.requester)).filter((t) => t.includes('적용 안 함') || t.includes('자동 취소'))).toHaveLength(1);
+
+      // ② 기한 지난 대기 → 기존 expired(자동 취소)와 같은 상태 · 감사 · 알림(stale 아님)
+      const due1 = await row(dueId);
+      expect(due1).toMatchObject({ status: 'expired', decidedBy: null, rev: due0.rev + 1 });
+      const dueAudits = (await auditsOf(due0.no)).filter(endAct);
+      expect(dueAudits).toEqual([expect.objectContaining({
+        act: ADMIN_REQUEST_EXPIRED_AUDIT_ACT, actorId: null, target: `${due0.no} ${due0.title}`, why: `확인 기한(${due1.until.toISOString()})까지 확인되지 않음`,
+      })]);
+      const dueNotices = (await noticesOf(due0.no, due0.requester)).filter((t) => t.includes('적용 안 함') || t.includes('자동 취소'));
+      expect(dueNotices).toEqual([`${due0.no} 자동 취소 — 확인 기한 지남`]);
+
+      // ③ 다른 시스템 대상 대기 · ④ 이미 끝난 요청 → 그대로 · 새 감사 · 알림 없음
+      expect(await row(othId)).toMatchObject({ status: 'wait', rev: oth0.rev, decidedAt: null });
+      expect(await row(doneId)).toMatchObject({ status: 'withdrawn', rev: done0.rev, decidedBy: done0.decidedBy });
+      expect(await auditsOf(oth0.no)).toEqual(othAudits0);
+      expect(await auditsOf(done0.no)).toEqual(doneAudits0);
+      expect(await noticesOf(oth0.no, oth0.requester)).toEqual(othNotices0);
+      expect(await noticesOf(done0.no, done0.requester)).toEqual(doneNotices0);
+
+      // 뒤이어 정기 작업 — 이미 끝난 요청이라 다시 남기지 않는다(감사 · 알림 각 1 그대로)
+      await expireAdminRequests(pg.db, new Date());
+      expect((await row(dueId)).rev).toBe(due1.rev);
+      expect((await auditsOf(due0.no)).filter(endAct)).toEqual(dueAudits);
+      expect((await noticesOf(due0.no, due0.requester)).filter((t) => t.includes('적용 안 함') || t.includes('자동 취소'))).toEqual(dueNotices);
+      expect((await row(inId)).rev).toBe(in1.rev);
+      expect((await auditsOf(in0.no)).filter(endAct)).toHaveLength(1);
+      expect(await row(othId)).toMatchObject({ status: 'wait', rev: oth0.rev });
+    });
+  }
 
   it('[BH-settings-144] 경합 — 같은 시스템을 두 Admin이 동시에 삭제하면 하나만 · 감사 한 건', async () => {
     await createSystem('RACE', '경합시스템');
