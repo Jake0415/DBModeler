@@ -167,9 +167,9 @@ test.describe.serial('S-02 사전 신청 → DA 승인 → 최종 승인 → 반
     const ev = (await auditRows(own, docId)).filter((e) => e.target.includes(docId));
     const pick = (act: string, who: string | null) => ev.find((e) => e.act === act && (who === null || e.actor.id === who));
     expect(pick('신청', 'tmodin'), `신청 행 — 본 행: ${ev.map((e) => `${e.act}/${e.actor.id}`).join(', ')}`).toBeTruthy();
-    // 감사 내용은 단계 이름이 붙은 승인(domain apprActLabel — ‘DA 승인’ · ‘최종 승인’)
+    // 감사 내용은 단계 이름이 붙은 승인(domain apprActLabel — ‘DA 승인’ · 최종 단계는 목업 approvals.html 905줄 `${stepRole(d.step)} 승인` · app.js 49줄 STEP_ROLE.final = ‘기관 담당자 승인’)
     expect(pick('DA 승인', 'tda'), 'DA 승인(tda)').toBeTruthy();
-    expect(pick('최종 승인', 'town'), '최종 승인(town)').toBeTruthy();
+    expect(pick('기관 담당자 승인', 'town'), '기관 담당자 승인(town)').toBeTruthy();
     expect(pick('사전 반영', null), '사전 반영').toBeTruthy();
     await own.goto('/audit');
     await own.locator('#aq').fill(docId);
@@ -178,7 +178,7 @@ test.describe.serial('S-02 사전 신청 → DA 승인 → 최종 승인 → 반
     await expect(ab).toContainText('사전 반영');
     await expect(ab.locator('tr', { hasText: '신청' }).first()).toContainText('시험');
     await expect(ab.locator('tr', { hasText: 'DA 승인' }).first()).toContainText('시험');
-    await expect(ab.locator('tr', { hasText: '최종 승인' }).first()).toContainText('시험');
+    await expect(ab.locator('tr', { hasText: '기관 담당자 승인' }).first()).toContainText('시험');
     await shot(own, 's02-7-town-audit');
   });
 });

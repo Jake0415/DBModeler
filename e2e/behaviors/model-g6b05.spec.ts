@@ -500,9 +500,15 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
 
   test('[BH-model-346] 막음이 남아 있을 때 — [확정 신청 계속 (막음 <n>건)] 흐리게 · 이유 ‘막음 <n>건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다’(aria-describedby)', async () => {
     const pn = await openCheck(p);
-    const n = ((await pn.locator('#ck-n').textContent()) ?? '').replace(/\D/g, '');
     const go = pn.locator('#ck-go');
-    await expect(go).toHaveText(`확정 신청 계속 (막음 ${n}건)`);
+    // 배지(#ck-n)와 버튼 숫자는 검증이 끝난 뒤 같은 값이어야 한다 — 패널을 연 직후 배지가 앞선 검증 값(공유 모델을 앞 시험이 바꾼 뒤)일 수 있어
+    // 한 번 읽은 값에 묶지 않고, 배지를 다시 읽어 버튼과 같아질 때까지 본다(값이 끝내 다르면 실패)
+    let n = '';
+    await expect(async () => {
+      n = ((await pn.locator('#ck-n').textContent()) ?? '').replace(/\D/g, '');
+      expect(n, '배지 막음 수').toMatch(/^[1-9]\d*$/);
+      await expect(go).toHaveText(`확정 신청 계속 (막음 ${n}건)`, { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await expect(go).toHaveClass(/disabled/);
     const why = pn.locator('#ck-go-why');
     await expect(why).toBeVisible();
