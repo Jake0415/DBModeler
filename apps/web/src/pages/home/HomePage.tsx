@@ -25,7 +25,7 @@ import { headBadge } from '../std-common/edition';
 import { SLA_DAYS } from '../approvals/apprRules';
 import { homeDate, homeLayout, leadOf, type SectionId } from './layout';
 import { apprRows, flowBars, mineSplit, splitTodo, todoRows, urgentOf, type OrgLateDoc, type TodoInput, type TodoRow } from './todo';
-import { areaRow, lastChangeDays, ledgerRows, monthCount, myCands, weekBars, weeksFrom, type AreaRow, type LedgerRow } from './sections';
+import { areaRow, lastChangeDays, ledgerRows, monthCount, myCands, weekBars, weeksFrom, type AreaComp, type AreaRow, type LedgerRow } from './sections';
 import {
   gapSystems,
   useAllCands,
@@ -231,8 +231,31 @@ function NextCell({ a }: { a: AreaRow }) {
 }
 
 /** 업무 영역 표(목업 136 ~ 145줄) — goal을 모르면(설정 권한 없음) 목표선 · 목표 미만 색 · 목표 문구 없이 */
-function AreasTable({ rows, goal, rulesVer }: { rows: AreaRow[]; goal: number | null; rulesVer: number | null }) {
-  const note = [goal !== null ? `막대의 세로 눈금은 목표 준수율 ${goal}%입니다.` : '', rulesVer !== null ? `준수율은 검수 기준 v${rulesVer}로 계산합니다.` : ''].filter(Boolean).join(' ');
+function AreasTable({ rows, goal, rules }: { rows: AreaRow[]; goal: number | null; rules: { ver: number; off: string[] } | null }) {
+  const goalNote = goal !== null ? `막대의 세로 눈금은 목표 준수율 ${goal}%입니다.` : '';
+  // 목업 home.html 148줄 — ‘… v{판}로 계산합니다 · 미적용 규칙 N개.’(꺼 둔 규칙이 있을 때만 링크, 툴팁 = 규칙 이름)
+  const note =
+    goalNote || rules ? (
+      <div className="ok-line">
+        {goalNote}
+        {goalNote && rules ? ' ' : null}
+        {rules ? (
+          <>
+            준수율은 검수 기준 v{rules.ver}로 계산합니다
+            {rules.off.length ? (
+              <>
+                {' · '}
+                <Link className="caption muted" to="/rules?f=off" title={rules.off.join(' · ')}>
+                  미적용 규칙 {rules.off.length}개
+                </Link>
+              </>
+            ) : null}
+            .
+          </>
+        ) : null}
+      </div>
+    ) : null;
+  const failed = rows.some((a) => a.compFail);
   return (
     <>
       <table className="tbl box">
@@ -258,7 +281,11 @@ function AreasTable({ rows, goal, rulesVer }: { rows: AreaRow[]; goal: number | 
                 </td>
                 <td>{a.state === 'review' ? <Badge tone="run">검토</Badge> : a.state === 'confirmed' ? <Badge tone="ok">확정</Badge> : <span className="muted">{a.stage}</span>}</td>
                 <td className="r">
-                  {!a.comp || !a.comp.tot ? (
+                  {a.compFail ? (
+                    <span className="faint" title="준수율을 불러오지 못했습니다">
+                      —
+                    </span>
+                  ) : !a.comp || !a.comp.tot ? (
                     <span className="badge b-warning" title="엔터티 · 속성이 없어 준수율을 계산하지 않았습니다">
                       미산정
                     </span>
@@ -272,7 +299,7 @@ function AreasTable({ rows, goal, rulesVer }: { rows: AreaRow[]; goal: number | 
                     </>
                   )}
                 </td>
-                <td className="r num">{a.comp?.bad || '—'}</td>
+                <td className="r num">{a.compFail ? <span className="faint">—</span> : a.comp?.bad || '—'}</td>
                 <td>
                   <NextCell a={a} />
                 </td>
@@ -287,7 +314,8 @@ function AreasTable({ rows, goal, rulesVer }: { rows: AreaRow[]; goal: number | 
           )}
         </tbody>
       </table>
-      {note ? <div className="ok-line">{note}</div> : null}
+      {note}
+      {failed ? <Fail text={LOAD_FAIL} /> : null}
     </>
   );
 }
@@ -384,15 +412,19 @@ export function HomePage() {
   const compMap = val(comps);
   const goal = can('settings') ? (val(goalQ) ?? null) : null;
   const rv = val(rulesVer) ?? null;
+  const compOf = (id: string): { comp: AreaComp | null; compFail: boolean } => {
+    const v = compMap?.get(id);
+    return v === 'fail' ? { comp: null, compFail: true } : { comp: v ?? null, compFail: false };
+  };
   const areaRows =
     shownAreas && compMap
       ? shownAreas.map((x) =>
-          areaRow({ area: x.area, sys: { name: x.system.name, dbms: x.system.dbms }, comp: compMap.get(x.area.id) ?? null, canEdit: canUser(rctx, actor, 'model.edit', { system: x.system.code }) }, goal, apprDay),
+          areaRow({ area: x.area, sys: { name: x.system.name, dbms: x.system.dbms }, ...compOf(x.area.id), canEdit: canUser(rctx, actor, 'model.edit', { system: x.system.code }) }, goal, apprDay),
         )
       : undefined;
   const ed = val(editions);
   const chDays = val(changes) ? lastChangeDays(val(changes)!) : undefined;
-  const myC = val(cands) ? myCands(val(cands)!, me.id) : undefined;
+  const myC = val(cands) ? myCands(val(cands)!.list, me.id, val(cands)!.placedBy) : undefined;
 
   const input: TodoInput = { today, apprToday: apprDay, roles: me.roles, until: me.until };
   const q = val(queue)?.items;
@@ -439,7 +471,7 @@ export function HomePage() {
     if (!can('model.view')) return undefined;
     if (sa.isPending || (allAreas && comps.isPending) || (can('settings') && goalQ.isPending) || (can('dict.view') && rulesVer.isPending)) return <Busy />;
     if (!areaRows) return <Fail text={LOAD_FAIL} />;
-    return <AreasTable rows={areaRows} goal={goal} rulesVer={rv} />;
+    return <AreasTable rows={areaRows} goal={goal} rules={rv} />;
   };
 
   const ledgerBody = (): ReactNode => {
@@ -448,7 +480,7 @@ export function HomePage() {
     const lr = ledgerRows({
       goal,
       sla: st?.slaDays ?? SLA_DAYS,
-      areas: allAreas && compMap ? { comps: allAreas.map((x) => compMap.get(x.area.id) ?? null), confirmed: allAreas.filter((x) => x.area.version.state === 'confirmed').length, review: allAreas.filter((x) => x.area.version.state === 'review').length, total: allAreas.length } : null,
+      areas: allAreas && compMap ? { comps: allAreas.map((x) => compOf(x.area.id).comp), compFail: allAreas.some((x) => compOf(x.area.id).compFail), confirmed: allAreas.filter((x) => x.area.version.state === 'confirmed').length, review: allAreas.filter((x) => x.area.version.state === 'review').length, total: allAreas.length } : null,
       late: st ? st.late : null,
       avgDays: st ? (st.avgMs ?? 0) / 864e5 : null,
       live: st ? st.live : null,
@@ -457,11 +489,12 @@ export function HomePage() {
       month: chDays ? monthCount(chDays, today) : null,
       cand: c ?? null,
     });
-    if (!lr.length) return qs.some((x) => x.isError) ? <Fail text={LOAD_FAIL} /> : undefined;
+    const bad = qs.some((x) => x.isError) || allAreas?.some((x) => compOf(x.area.id).compFail);
+    if (!lr.length) return bad ? <Fail text={LOAD_FAIL} /> : undefined;
     return (
       <>
         <Ledger rows={lr} />
-        {qs.some((x) => x.isError) ? <Fail text={LOAD_FAIL} /> : null}
+        {bad ? <Fail text={LOAD_FAIL} /> : null}
       </>
     );
   };

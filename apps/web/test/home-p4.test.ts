@@ -283,7 +283,7 @@ describe('모델러 — N-04 · BH-home-018 · 022 · 005 · 020 · 033 · 034 �
     expect(ban.textContent).toContain('보완 필요한 내 신청 1건');
     expect(within(ban).getByRole('link', { name: 'REQ-2026-0021 열기' }).getAttribute('href')).toBe('/approvals?doc=REQ-2026-0021');
     expect(await todoRow(/미준수 · 내 업무 영역/)).toEqual(['미준수 · 내 업무 영역', '3', '—', '—','표준 맞추기']);
-    expect(within(screen.getByRole('row', { name: /미준수/ })).getByRole('link').getAttribute('href')).toBe('/standardize?area=e1&f=todo');
+    expect(within(screen.getByRole('row', { name: /미준수 · 내 업무 영역/ })).getByRole('link').getAttribute('href')).toBe('/standardize?area=e1&f=todo');
   });
 
   it('[BH-home-033][BH-home-035] 내 신청 — 보완 필요 먼저 · 진행 중만 머문 일 · 완료 N건 끝 4자리', async () => {

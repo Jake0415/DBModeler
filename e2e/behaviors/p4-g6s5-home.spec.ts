@@ -14,6 +14,8 @@ import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { apiLogin, ok, pageAs, requestDict } from '../fixtures/p3cov-data';
 import { testPassword } from '../fixtures/dict-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { offRules } from '../../packages/rules/src/policy';
+import type { PolicyBody } from '../../packages/domain/src/policy';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
@@ -462,6 +464,9 @@ test.describe('홈 섹션(T-P4-G6S8)', () => {
 
   test('[BH-home-037] 내 후보 — 모델러가 등록한 후보(이름 → candidates?c=… · 종류 · 상태) + [후보 큐], 등록한 후보가 없으면 섹션 없음', async ({ browser, baseURL }) => {
     const mod = await api(baseURL!, 'tmod');
+    // 공동 등록(TP4G6S8-03 · 목업 home.html 179줄 c.loc.some(l => l.by === ME.id)) — tmulti가 등록한 후보에 tmod가 발생 위치를 더하면 tmod의 내 후보
+    const joint = `홈겸후보${RUN}`;
+    await ok(await mod.post('/api/v1/candidates', { headers: key(), data: { items: [{ kind: 'word', name: joint, places: [{ areaId: area, ver: 1, entId: 'e-홈공동', entName: '홈공동', attrId: `a-홈공동-${joint}`, attrName: joint }] }] } }), '공동 등록');
     type C = { id: string; name: string; kind: 'word' | 'term'; state: string; createdBy: { id: string } };
     const all: C[] = [];
     let cursor = '';
@@ -470,7 +475,15 @@ test.describe('홈 섹션(T-P4-G6S8)', () => {
       all.push(...r.items);
       cursor = r.nextCursor ?? '';
     } while (cursor);
-    const mine = all.filter((c) => c.createdBy.id === 'tmod');
+    const placedBy = new Map<string, string[]>();
+    for (const c of all.filter((x) => x.createdBy.id !== 'tmod')) {
+      const d = await mod.get(`/api/v1/candidates/${encodeURIComponent(c.id)}`);
+      if (d.ok()) placedBy.set(c.id, ((await d.json()) as { places: Array<{ by: { id: string } }> }).places.map((x) => x.by.id));
+    }
+    const mine = all.filter((c) => c.createdBy.id === 'tmod' || !!placedBy.get(c.id)?.includes('tmod'));
+    const jc = all.find((c) => c.name === joint);
+    expect(jc?.createdBy.id, '전제 — 공동 등록 후보는 tmulti가 먼저 등록').toBe('tmulti');
+    expect(mine.map((c) => c.name), '공동 등록 후보도 내 후보').toContain(joint);
     expect(mine.length, '전제 — BH-home-051에서 tmod가 등록한 후보').toBeGreaterThanOrEqual(1);
     const KIND = { word: '단어', term: '용어' } as const;
     const ST: Record<string, string> = { open: '판단 대기', converting: '신청 전환', done: '등록 완료', rejected: '반려', guided: '기존 표준어 안내' };
@@ -500,7 +513,10 @@ test.describe('홈 섹션(T-P4-G6S8)', () => {
     await ok(await adm.post(`/api/v1/systems/${other}/areas`, { headers: key(), data: { name: `홈밖영역${RUN}` } }), '다른 시스템 영역');
     const goal = (await ok<{ goalPct?: number }>(await adm.get('/api/v1/approval-policy'), '결재 정책')).goalPct;
     expect(typeof goal, '전제 — 운영 목표').toBe('number');
-    const ver = (await ok<{ ver: number }>(await adm.get('/api/v1/rule-policy'), '검수 기준')).ver;
+    const pol = await ok<{ ver: number; body: PolicyBody }>(await adm.get('/api/v1/rule-policy'), '검수 기준');
+    const ver = pol.ver;
+    // 꺼 둔 규칙(목업 home.html 148줄 offRulesHtml — TP4G6S8-04): 있으면 ‘ · 미적용 규칙 N개’ 링크(/rules?f=off, 툴팁 = 규칙 이름)
+    const off = offRules(pol.body);
     const every = await areasOf(adm);
 
     // Admin — 모든 시스템의 영역(024), 머리 · 빈 영역(023 미산정 · 052 모델 없음) · 미준수 영역(027 막대) · 아래 안내(028)
@@ -523,7 +539,12 @@ test.describe('홈 섹션(T-P4-G6S8)', () => {
     await expect(rowA.locator('.mbar b')).toHaveAttribute('style', `left: ${goal}%;`);
     await expect(rowA.getByRole('link', { name: '표준 맞추기' })).toHaveAttribute('href', `/standardize?area=${encodeURIComponent(badA.a.id)}&f=todo`);
     await expect(rowA.getByRole('link', { name: `홈미준수영역A${RUN}` })).toHaveAttribute('href', `/model?area=${encodeURIComponent(badA.a.id)}`);
-    await expect(s.locator('.ok-line')).toHaveText(`막대의 세로 눈금은 목표 준수율 ${goal}%입니다. 준수율은 검수 기준 v${ver}로 계산합니다.`);
+    await expect(s.locator('.ok-line')).toHaveText(`막대의 세로 눈금은 목표 준수율 ${goal}%입니다. 준수율은 검수 기준 v${ver}로 계산합니다${off.length ? ` · 미적용 규칙 ${off.length}개` : ''}.`);
+    if (off.length) {
+      const offLink = s.locator('.ok-line').getByRole('link', { name: `미적용 규칙 ${off.length}개` });
+      await expect(offLink).toHaveAttribute('href', '/rules?f=off');
+      await expect(offLink).toHaveAttribute('title', off.join(' · '));
+    } else await expect(s.locator('.ok-line a')).toHaveCount(0);
     await expect(areaRowOf(p, `홈밖영역${RUN}`)).toHaveCount(1);
 
     // 모델러(ERP 담당) — 담당 시스템 영역만(024), 편집이 있어 빈 영역은 [모델 엑셀 가져오기] · [모델 시작](052 대조)

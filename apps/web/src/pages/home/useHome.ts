@@ -11,7 +11,7 @@ import type { Area, ApprovalStats, Candidate, CommonEdition, DictChange, Publica
 import { kstDay, type AreaComp } from './sections';
 import type { AdminRequest } from '../settings/org/orgApi';
 import type { Actor } from '@neodb/domain';
-import { lineGaps, type RulesCtx } from '@neodb/rules';
+import { lineGaps, offRules, type RulesCtx } from '@neodb/rules';
 import { useApi, useMeData } from '../../context';
 
 const PAGE = 200;
@@ -132,23 +132,47 @@ export function useSystemsAreas(enabled: boolean) {
   });
 }
 
+type CompQuery = { basis?: 'confirmed' | 'review' | 'work'; ver?: number };
+
+/**
+ * 준수율 조회 기준 — areasList의 미준수 수(api outputs/area-bad.ts areaBads)와 같은 판(TP4G6S8-01 · BH-home-027):
+ * 작업 중 = 작업본, 확정 = 그 확정본, 결재 중 = 제출 사본(볼 수 없으면 기본값 = 마지막 확정본 — app.js areaView)
+ */
+export function compQueries(v: Area['version']): CompQuery[] {
+  if (v.state === 'edit') return [{ basis: 'work' }];
+  if (v.state === 'confirmed') return [{ basis: 'confirmed', ver: v.ver }];
+  return [{ basis: 'review' }, {}];
+}
+
+/** 영역 하나의 준수 — 못 읽으면 'fail'(그 행만 ‘—’, TP4G6S8-02 · BH-home-023 · 024). 세션이 끝난 401만 전체 실패 */
+export type CompVal = AreaComp | 'fail';
+
 /** 영역마다 준수(outputsGetCompliance — 모델 화면과 같은 수). 영역 id → 준수 */
 export function useAreaComps(areas: readonly Area[] | undefined, enabled: boolean) {
   const api = useApi();
   const me = useMeData();
-  const ids = (areas ?? []).map((a) => a.id);
-  return useQuery<Map<string, AreaComp>>({
+  const keys = (areas ?? []).map((a) => [a.id, a.version.state, a.version.ver] as const);
+  return useQuery<Map<string, CompVal>>({
     ...opts,
-    queryKey: ['home', 'compliance', me.id, ids],
+    queryKey: ['home', 'compliance', me.id, keys],
     enabled: enabled && !!areas,
     queryFn: async ({ signal }) => {
-      const out = new Map<string, AreaComp>();
+      const out = new Map<string, CompVal>();
       await Promise.all(
-        ids.map(async (areaId) => {
-          const r = await api.call('outputsGetCompliance', { path: { areaId }, signal });
-          if (!r.ok) throw new Error('home load');
-          const { tot, bad } = r.data;
-          out.set(areaId, { tot, bad, rate: tot ? Math.floor(((tot - bad) / tot) * 100) : null });
+        (areas ?? []).map(async (a) => {
+          let v: CompVal = 'fail';
+          for (const q of compQueries(a.version)) {
+            const r = await api.call('outputsGetCompliance', { path: { areaId: a.id }, ...(q.basis ? { query: q } : {}), signal });
+            if (r.ok) {
+              const { tot, bad } = r.data;
+              v = { tot, bad, rate: tot ? Math.floor(((tot - bad) / tot) * 100) : null };
+              break;
+            }
+            if (r.status === 401) throw new Error('home load');
+            // 제출 사본을 볼 수 없거나 그사이 바뀐 버전(403 · 404)만 다음 기준으로 — 그 밖의 실패는 이 행만 ‘—’
+            if (r.status !== 403 && r.status !== 404) break;
+          }
+          out.set(a.id, v);
         }),
       );
       return out;
@@ -172,18 +196,18 @@ export function useGoal(enabled: boolean) {
   });
 }
 
-/** 검수 기준 판(rulePolicyGet ver) */
+/** 검수 기준 판(rulePolicyGet ver) · 꺼 둔 규칙 이름(@neodb/rules offRules — 목업 offRulesHtml, BH-home-028) */
 export function useRulesVer(enabled: boolean) {
   const api = useApi();
   const me = useMeData();
-  return useQuery<number>({
+  return useQuery<{ ver: number; off: string[] }>({
     ...opts,
     queryKey: ['home', 'rules-ver', me.id],
     enabled,
     queryFn: async ({ signal }) => {
       const r = await api.call('rulePolicyGet', { signal });
       if (!r.ok) throw new Error('home load');
-      return r.data.ver;
+      return { ver: r.data.ver, off: offRules(r.data.body) };
     },
   });
 }
@@ -226,15 +250,35 @@ export function useDictChanges(from: string, enabled: boolean) {
   });
 }
 
-/** 후보 전체(내 후보 — 등록한 사람으로 거른다) */
+/** 상세를 동시에 몇 건까지 부르나 */
+const DETAIL_PAR = 4;
+
+/**
+ * 후보 전체 + 발생 위치를 더한 사람(내 후보 — 목업 home.html 179줄 c.loc.some(l => l.by === ME.id), TP4G6S8-03 · BH-home-037).
+ * 목록에는 최초 요청자만 있어, 내가 만들지 않은 후보는 상세(candidatesGet places[].by.id)로 확인한다. 볼 수 없게 된 후보(403 · 404)는 건너뛴다
+ */
 export function useAllCands(enabled: boolean) {
   const api = useApi();
   const me = useMeData();
-  return useQuery<Candidate[]>({
+  return useQuery<{ list: Candidate[]; placedBy: Map<string, string[]> }>({
     ...opts,
     queryKey: ['home', 'cands', me.id],
     enabled,
-    queryFn: ({ signal }) => all<Candidate>((cursor) => api.call('candidatesList', { query: { state: 'all', limit: PAGE, ...(cursor ? { cursor } : {}) }, signal })),
+    queryFn: async ({ signal }) => {
+      const list = await all<Candidate>((cursor) => api.call('candidatesList', { query: { state: 'all', limit: PAGE, ...(cursor ? { cursor } : {}) }, signal }));
+      const todo = list.filter((c) => c.createdBy.id !== me.id);
+      const placedBy = new Map<string, string[]>();
+      for (let i = 0; i < todo.length; i += DETAIL_PAR) {
+        await Promise.all(
+          todo.slice(i, i + DETAIL_PAR).map(async (c) => {
+            const r = await api.call('candidatesGet', { path: { id: c.id }, signal });
+            if (r.ok) placedBy.set(c.id, r.data.places.map((p) => p.by.id));
+            else if (r.status !== 403 && r.status !== 404) throw new Error('home load');
+          }),
+        );
+      }
+      return { list, placedBy };
+    },
   });
 }
 

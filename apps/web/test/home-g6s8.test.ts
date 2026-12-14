@@ -2,7 +2,9 @@
 // T-P4-G6S8 — 홈(SC-55) 미구현 섹션: 머리 판 링크(home.html 72줄) · 역할 요청 할 일(112줄) · 상태 없는 칸 ‘—’(135줄) ·
 // 업무 영역(136 ~ 145줄) · 현황(147 ~ 164줄) · 내 후보(168 ~ 169 · 180줄) · 사전 변경 6주(199 ~ 203줄).
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, screen, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { defaultPolicyBody, type PolicyBody } from '@neodb/domain';
+import { offRules } from '@neodb/rules';
 import type { Area, ApprovalStats, Candidate, DictChange, Me, System, UserItem } from '@neodb/api-client';
 import type { AdminRequest } from '../src/pages/settings/org/orgApi';
 import { renderApp } from './render';
@@ -36,6 +38,12 @@ interface World {
   systems?: Array<{ s: System; areas: Area[] }>;
   comp?: Record<string, { tot: number; bad: number }>;
   compFail?: boolean;
+  /** 영역 · 쿼리마다 준수 응답(없으면 comp) — basis 확인 · 행 하나만 실패 */
+  compAt?: (areaId: string, q: URLSearchParams) => { status: number; body: unknown } | undefined;
+  /** 검수 기준 본문(없으면 빈 객체) */
+  ruleBody?: unknown;
+  /** 후보 상세 — 발생 위치를 더한 사람 id */
+  placesBy?: Record<string, string[]>;
   goal?: number;
   adminReqs?: AdminRequest[];
   cands?: Candidate[];
@@ -58,7 +66,7 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     if (p === '/api/v1/me/admin-requests') return ok({ items: [] });
     if (p === '/api/v1/approval-stats') return ok(w.stats ?? stats());
     if (p === '/api/v1/approval-policy') return ok({ finalDict: true, selfAppr: false, ver: 2, goalPct: w.goal ?? 90, slaDays: 3, updatedAt: null, updatedBy: null });
-    if (p === '/api/v1/rule-policy') return ok({ at: null, body: {}, by: null, ver: 7 });
+    if (p === '/api/v1/rule-policy') return ok({ at: null, body: w.ruleBody ?? offFree(), by: null, ver: 7 });
     if (p === '/api/v1/dictionary/common-editions') return ok({ items: [{ round: 8, ver: '2025.11', current: true }] });
     if (p === '/api/v1/publication-state') return ok({ at: '2026-11-30T03:00:00.000Z', by: null, pending: {}, round: 4, why: null });
     if (p === '/api/v1/dictionary/changes') return ok({ base: 0, items: w.changes ?? [], since: null, total: (w.changes ?? []).length });
@@ -66,10 +74,18 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     const m = /^\/api\/v1\/systems\/([^/]+)\/areas$/.exec(p);
     if (m) return ok({ items: (w.systems ?? []).find((x) => x.s.code === m[1])?.areas ?? [], nextCursor: null });
     const c = /^\/api\/v1\/areas\/([^/]+)\/compliance$/.exec(p);
+    if (c && w.compAt?.(c[1]!, u.searchParams)) return w.compAt(c[1]!, u.searchParams)!;
     if (c) return w.compFail ? { status: 500, body: { code: 'SERVER_ERROR', message: 'x' } } : ok({ bad: 0, tot: 0, ...(w.comp?.[c[1]!] ?? {}) });
     if (p === '/api/v1/candidates') {
       const st = u.searchParams.get('state');
       return ok({ items: st === 'open' ? Array.from({ length: w.candOpen ?? 0 }, (_, i) => cand({ id: `o${i}` })) : (w.cands ?? []), nextCursor: null });
+    }
+    const cd = /^\/api\/v1\/candidates\/([^/]+)$/.exec(p);
+    if (cd) {
+      const x = (w.cands ?? []).find((y) => y.id === cd[1]);
+      if (!x) return { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
+      const by = [x.createdBy.id, ...(w.placesBy?.[x.id] ?? [])];
+      return ok({ ...x, places: by.map((id, i) => ({ areaId: null, areaName: null, at: x.createdAt, attrId: null, attrName: null, by: { id, name: id }, entId: null, entName: `E${i}`, systemName: null, ver: null })), requesters: [x.createdBy], openRequest: null });
     }
     if (p === '/api/v1/dictionary/search') return ok({ items: [], mode: 'all', nextCursor: null, total: w.dictTotal ?? 0, totalCapped: false });
     return iam.responder(url, init);
@@ -77,6 +93,12 @@ function open(me: Me, users: UserItem[], w: World = {}) {
   return { sent };
 }
 const heading = () => screen.findByRole('heading', { level: 1, name: '홈' });
+/** 꺼 둔 규칙이 하나도 없는 검수 기준(기본값의 off를 warn으로) */
+const offFree = (): PolicyBody => JSON.parse(JSON.stringify(defaultPolicyBody()).replace(/"off"/g, '"warn"')) as PolicyBody;
+const waitLedger = async (): Promise<Element> => {
+  await waitFor(() => expect(document.querySelector('table.ledger tbody tr')).not.toBeNull());
+  return document.querySelector('table.ledger')!;
+};
 const rowsOf = (el: Element) => [...el.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
 
 describe('머리 판 링크 — BH-home-002 · 003', () => {
@@ -92,7 +114,8 @@ describe('머리 판 링크 — BH-home-002 · 003', () => {
   });
 });
 
-describe('업무 영역 — BH-home-023 · 024 · 025 · 026 · 027 · 028 · 052', () => {
+// BH-home-026은 연결 신청 분기(‘{번호} 완료 후 확정’)가 미구현이라 E2E가 fixme — 부분 시험에는 태그를 달지 않는다(D-094 §6)
+describe('업무 영역 — BH-home-023 · 024 · 025 · 027 · 028 · 052', () => {
   const world: World = {
     systems: [
       { s: sys({ code: 'ERP', name: '통합ERP' }), areas: [area({ id: 'e1', systemCode: 'ERP', name: '인사' }), area({ id: 'e2', systemCode: 'ERP', name: '빈', tables: 0 }), area({ id: 'e3', systemCode: 'ERP', name: '확정' }, 'confirmed')] },
@@ -101,7 +124,7 @@ describe('업무 영역 — BH-home-023 · 024 · 025 · 026 · 027 · 028 · 05
     comp: { e1: { tot: 10, bad: 2 }, e3: { tot: 4, bad: 0 }, h1: { tot: 5, bad: 0 } },
   };
 
-  it('[BH-home-023][BH-home-024][BH-home-026][BH-home-027][BH-home-028] Admin — 전체 영역 표 · 미산정 · 다음 행동 · 목표선 · 목표 미만 색 · 아래 안내', async () => {
+  it('[BH-home-023][BH-home-024][BH-home-027][BH-home-028] Admin — 전체 영역 표 · 미산정 · 다음 행동 · 목표선 · 목표 미만 색 · 아래 안내', async () => {
     const h1 = { ...world.systems![1]!.areas[0]!, reviewDocId: 'MDL-2026-0009', reviewStep: 'da', submittedAt: '2026-11-28T01:00:00.000Z' } as Area;
     open(meOf('tadm'), [], { ...world, systems: [world.systems![0]!, { ...world.systems![1]!, areas: [h1, world.systems![1]!.areas[1]!] }], goal: 85 });
     await heading();
@@ -127,7 +150,7 @@ describe('업무 영역 — BH-home-023 · 024 · 025 · 026 · 027 · 028 · 05
     expect(sec.querySelector('.ok-line')!.textContent).toBe('막대의 세로 눈금은 목표 준수율 85%입니다. 준수율은 검수 기준 v7로 계산합니다.');
   });
 
-  it('[BH-home-024][BH-home-052][BH-home-026] 모델러 — 담당 시스템(ERP) 영역만 · 빈 영역은 [모델 엑셀 가져오기] · [모델 시작] · 미준수 없는 작업 영역은 [확정 신청]', async () => {
+  it('[BH-home-024][BH-home-052] 모델러 — 담당 시스템(ERP) 영역만 · 빈 영역은 [모델 엑셀 가져오기] · [모델 시작] · 미준수 없는 작업 영역은 [확정 신청]', async () => {
     open(meOf('tmod'), [], { ...world, comp: { ...world.comp, e1: { tot: 10, bad: 0 } } });
     await heading();
     const sec = $('#areas')!;
@@ -228,6 +251,114 @@ describe('내 후보 — BH-home-037', () => {
     expect(within(sec).getByRole('link', { name: '고객번호' }).getAttribute('href')).toBe('/candidates?c=c1');
     expect(within(sec).getByRole('link', { name: '후보 큐' }).getAttribute('href')).toBe('/candidates');
     expect(sec.querySelector('.badge.b-success')!.textContent).toBe('등록 완료');
+  });
+});
+
+describe('수정 1 — 준수 기준 판 · 행 하나만 실패 · 미적용 규칙 · 공동 등록 후보(TP4G6S8-01 ~ 04)', () => {
+  const two = (h1: Area): World['systems'] => [
+    { s: sys({ code: 'ERP', name: '통합ERP' }), areas: [area({ id: 'e1', systemCode: 'ERP', name: '인사', bad: 2 }), area({ id: 'e3', systemCode: 'ERP', name: '확정' }, 'confirmed')] },
+    { s: sys({ code: 'HR', name: '인사시스템' }), areas: [h1] },
+  ];
+  const e3v = (s: World['systems']) => {
+    s![0]!.areas[1] = { ...s![0]!.areas[1]!, version: { ...s![0]!.areas[1]!.version, ver: 3 } } as Area;
+    return s;
+  };
+
+  it('[BH-home-027] 준수율은 areasList와 같은 판 — 작업본 basis=work · 확정본 basis=confirmed&ver · 결재 중 basis=review(TP4G6S8-01)', async () => {
+    const systems = e3v(two(area({ id: 'h1', systemCode: 'HR', name: '급여' }, 'review')));
+    // 최신 확정본(기본값)과 작업본의 미준수가 다르다 — 화면은 작업본 값을 써야 한다
+    const compAt = (id: string, q: URLSearchParams) => {
+      const b = q.get('basis');
+      if (id === 'e1') return { status: 200, body: b === 'work' ? { tot: 10, bad: 2 } : { tot: 10, bad: 0 } };
+      if (id === 'e3') return { status: 200, body: b === 'confirmed' && q.get('ver') === '3' ? { tot: 4, bad: 1 } : { tot: 4, bad: 0 } };
+      if (id === 'h1') return { status: 200, body: b === 'review' ? { tot: 5, bad: 5 } : { tot: 5, bad: 0 } };
+      return undefined;
+    };
+    const { sent } = open(meOf('tadm'), [], { systems, compAt, goal: 85 });
+    await heading();
+    const sec = $('#areas')!;
+    await within(sec).findByRole('link', { name: '인사' });
+    expect(sent.filter((x) => x.includes('/compliance')).sort()).toEqual([
+      'GET /api/v1/areas/e1/compliance?basis=work',
+      'GET /api/v1/areas/e3/compliance?basis=confirmed&ver=3',
+      'GET /api/v1/areas/h1/compliance?basis=review',
+    ]);
+    expect(rowsOf(sec).map((r) => r.slice(0, 5))).toEqual([
+      ['인사', '통합ERP Oracle', '표준 맞추기', '80%', '2'],
+      ['확정', '통합ERP Oracle', '확정', '75%', '1'],
+      ['급여', '인사시스템 Oracle', '검토', '0%', '5'],
+    ]);
+  });
+
+  it('[BH-home-027] 결재 중 영역의 제출 사본을 볼 수 없으면(403) 기본값(마지막 확정본)으로 다시 읽는다', async () => {
+    const compAt = (id: string, q: URLSearchParams) =>
+      id === 'h1' ? (q.get('basis') === 'review' ? { status: 403, body: { code: 'FORBIDDEN', message: 'x' } } : { status: 200, body: { tot: 5, bad: 1 } }) : { status: 200, body: { tot: 4, bad: 0 } };
+    const { sent } = open(meOf('tadm'), [], { systems: two(area({ id: 'h1', systemCode: 'HR', name: '급여' }, 'review')), compAt, goal: 85 });
+    await heading();
+    const sec = $('#areas')!;
+    await within(sec).findByRole('link', { name: '급여' });
+    expect(sent).toContain('GET /api/v1/areas/h1/compliance');
+    expect(rowsOf(sec)[2]!.slice(0, 5)).toEqual(['급여', '인사시스템 Oracle', '검토', '80%', '1']);
+  });
+
+  it('[BH-home-023][BH-home-024] 영역 하나의 준수 조회가 403이어도 표는 남는다 — 그 행만 흐린 ‘—’, 확인된 행 · 현황은 그대로(TP4G6S8-02)', async () => {
+    const compAt = (id: string) => (id === 'h1' ? { status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } } : { status: 200, body: id === 'e1' ? { tot: 10, bad: 2 } : { tot: 4, bad: 0 } });
+    open(meOf('tadm'), [], { systems: two(area({ id: 'h1', systemCode: 'HR', name: '급여', bad: 3 })), compAt, goal: 85 });
+    await heading();
+    const sec = $('#areas')!;
+    await within(sec).findByRole('link', { name: '급여' });
+    expect(rowsOf(sec)).toEqual([
+      ['인사', '통합ERP Oracle', '표준 맞추기', '80%', '2', '표준 맞추기'],
+      ['확정', '통합ERP Oracle', '확정', '100%', '—', '다음 버전 시작'],
+      ['급여', '인사시스템 Oracle', '표준 맞추기', '—', '—', '표준 맞추기'],
+    ]);
+    const tr = sec.querySelectorAll('tbody tr')[2]!;
+    expect(tr.querySelector('td.r .faint')!.getAttribute('title')).toBe('준수율을 불러오지 못했습니다');
+    expect(tr.querySelector('.mbar')).toBeNull();
+    // 실패 안내 한 줄은 표 아래에 — 표는 그대로
+    expect(within(sec).getByText('불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
+    // 현황 — 확정된 업무 영역은 그대로, 일부만 읽은 표준 준수율은 거짓 값이 되므로 줄을 만들지 않는다
+    const led = await waitLedger();
+    expect(rowsOf(led).map((r) => r[0])).toContain('확정된 업무 영역');
+    expect(rowsOf(led).map((r) => r[0])).not.toContain('표준 준수율');
+  });
+
+  it('[BH-home-028] 꺼 둔 규칙이 있으면 안내 끝에 ‘미적용 규칙 N개’ → /rules?f=off(툴팁 = 규칙 이름) · 없으면 안내 없음(TP4G6S8-04)', async () => {
+    const body = defaultPolicyBody();
+    body.fields.word.desc.lvl = 'off';
+    body.naming.splitSuspectLvl = 'off';
+    const names = offRules(body);
+    expect(names.length).toBeGreaterThanOrEqual(2);
+    open(meOf('tadm'), [], { systems: two(area({ id: 'h1', systemCode: 'HR' })), goal: 85, ruleBody: body });
+    await heading();
+    const sec = $('#areas')!;
+    const a = await within(sec).findByRole('link', { name: `미적용 규칙 ${names.length}개` });
+    expect(a.getAttribute('href')).toBe('/rules?f=off');
+    expect(a.getAttribute('title')).toBe(names.join(' · '));
+    expect(a.className).toBe('caption muted');
+    expect(sec.querySelector('.ok-line')!.textContent).toBe(`막대의 세로 눈금은 목표 준수율 85%입니다. 준수율은 검수 기준 v7로 계산합니다 · 미적용 규칙 ${names.length}개.`);
+    cleanup();
+    open(meOf('tadm'), [], { systems: two(area({ id: 'h1', systemCode: 'HR' })), goal: 85, ruleBody: offFree() });
+    await heading();
+    await within($('#areas')!).findByRole('link', { name: '인사' });
+    expect($('#areas .ok-line')!.textContent).toBe('막대의 세로 눈금은 목표 준수율 85%입니다. 준수율은 검수 기준 v7로 계산합니다.');
+  });
+
+  it('[BH-home-037] 다른 사람이 등록한 후보에 내가 발생 위치를 더했으면 내 후보(places[].by.id) · 아니면 없음(TP4G6S8-03)', async () => {
+    const other = { id: 'other', name: '남' };
+    open(meOf('tmod'), [], {
+      cands: [cand({ id: 'c1', name: '고객번호' }), cand({ id: 'j1', name: '공동', createdBy: other }), cand({ id: 'x', name: '남의것', createdBy: other })],
+      placesBy: { j1: ['tmod'] },
+    });
+    const sec = await screen.findByRole('heading', { name: '내 후보' }).then((h) => h.closest('section')!);
+    await within(sec).findByRole('link', { name: '공동' });
+    expect(rowsOf(sec).map((r) => r[0])).toEqual(['고객번호 단어', '공동 단어']);
+    cleanup();
+    // 발생 위치를 더한 후보도 없으면 섹션 없음
+    open(meOf('tmod'), [], { cands: [cand({ id: 'x', createdBy: other })] });
+    await heading();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('heading', { name: '내 후보' })).toBeNull();
   });
 });
 

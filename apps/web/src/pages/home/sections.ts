@@ -30,6 +30,8 @@ export interface AreaRow {
   /** 작업 중 단계 이름(목업 stage) */
   stage: string;
   comp: AreaComp | null;
+  /** 준수를 읽지 못함 — 준수율 · 미준수 자리는 흐린 ‘—’(TP4G6S8-02). 단계 · 다음 행동은 영역 목록의 미준수 수(같은 판)로 */
+  compFail: boolean;
   /** 목표 미만(F-016 — 빈 영역은 판정 없음). 목표를 모르면 false */
   below: boolean;
   next: NextAct;
@@ -39,6 +41,8 @@ export interface AreaInput {
   area: Area;
   sys: { name: string; dbms: string };
   comp: AreaComp | null;
+  /** 준수를 읽지 못함(comp는 null) */
+  compFail?: boolean;
   /** canNow(model.edit, { area }) */
   canEdit: boolean;
 }
@@ -59,7 +63,7 @@ export function areaRow(i: AreaInput, goal: number | null, today: string): AreaR
   else if (bad) next = { k: 'std' };
   else next = { k: 'confirm' };
   const below = !!i.comp && i.comp.tot > 0 && goal !== null && i.comp.rate !== null && i.comp.rate < goal;
-  return { id: a.id, name: a.name, sys: i.sys.name, dbms: i.sys.dbms.split(' ')[0] ?? i.sys.dbms, state: st, stage, comp: i.comp, below, next };
+  return { id: a.id, name: a.name, sys: i.sys.name, dbms: i.sys.dbms.split(' ')[0] ?? i.sys.dbms, state: st, stage, comp: i.comp, compFail: !!i.compFail, below, next };
 }
 
 /** 표준 준수율 합(목업 RATE) — 모든 영역의 엔터티 · 속성 중 준수 비율(내림) */
@@ -82,7 +86,8 @@ export interface LedgerRow {
 export interface LedgerInput {
   goal: number | null;
   sla: number;
-  areas: { comps: ReadonlyArray<AreaComp | null>; confirmed: number; review: number; total: number } | null;
+  /** compFail = 준수를 못 읽은 영역이 있음 — 일부만 더한 표준 준수율은 거짓 값이라 그 줄은 만들지 않는다(TP4G6S8-02) */
+  areas: { comps: ReadonlyArray<AreaComp | null>; compFail?: boolean; confirmed: number; review: number; total: number } | null;
   late: number | null;
   avgDays: number | null;
   live: number | null;
@@ -97,7 +102,7 @@ const judge = (bad: boolean, text: string) => ({ bad, text });
 /** 현황 표(목업 156 ~ 162줄) — 값을 못 읽은 줄은 만들지 않는다(거짓 0건 금지) */
 export function ledgerRows(i: LedgerInput): LedgerRow[] {
   const R: LedgerRow[] = [];
-  if (i.areas) {
+  if (i.areas && !i.areas.compFail) {
     const { tot, rate } = totalRate(i.areas.comps);
     const g = i.goal;
     R.push({
@@ -181,7 +186,10 @@ export interface MyCand {
 const KIND: Readonly<Record<CandKind, string>> = { word: '단어', term: '용어' };
 const STATE: Readonly<Record<CandState, string>> = { open: '판단 대기', converting: '신청 전환', done: '등록 완료', rejected: '반려', guided: '기존 표준어 안내' };
 
-/** 내 후보(목업 168 ~ 169줄) — 내가 등록한 후보. 없으면 빈 배열(섹션 없음) */
-export function myCands(list: readonly Candidate[], me: string): MyCand[] {
-  return list.filter((c) => c.createdBy.id === me).map((c) => ({ id: c.id, name: c.name, kind: KIND[c.kind], state: c.state, label: STATE[c.state] }));
+/**
+ * 내 후보(목업 168 ~ 169 · 179줄 c.loc.some(l => l.by === ME.id)) — 내가 등록했거나 발생 위치를 더한 후보(placedBy = 후보 id → 위치를 더한 사람 id).
+ * 없으면 빈 배열(섹션 없음)
+ */
+export function myCands(list: readonly Candidate[], me: string, placedBy: ReadonlyMap<string, readonly string[]> = new Map()): MyCand[] {
+  return list.filter((c) => c.createdBy.id === me || !!placedBy.get(c.id)?.includes(me)).map((c) => ({ id: c.id, name: c.name, kind: KIND[c.kind], state: c.state, label: STATE[c.state] }));
 }

@@ -26,13 +26,15 @@ const main = (page: Page) => page.locator('main');
 const h2 = (page: Page, name: string) => main(page).getByRole('heading', { level: 2, name, exact: true });
 
 test.describe('홈', () => {
-  test('[SC-55] 모델러(tmod) — 제목 옆 오늘 날짜 M/D(요일), 오늘 할 일 · 업무 영역 · 내 신청 · 내 후보만 보이고 결재 · 현황 카드는 없다', async ({ page, accountAuth }) => {
+  test('[SC-55] 모델러(tmod) — 제목 옆 오늘 날짜 M/D(요일), 오늘 할 일 · 업무 영역 · 내 신청이 보이고 결재 · 현황 카드는 없다', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', '/');
     const now = new Date();
     const today = `${now.getMonth() + 1}/${now.getDate()}(${'일월화수목금토'[now.getDay()]})`;
     await expect(main(page).getByRole('heading', { level: 1, name: '홈' })).toBeVisible();
     await expect(main(page).getByText(today, { exact: true })).toBeVisible();
-    for (const name of ['오늘 할 일', '업무 영역', '내 신청', '내 후보']) await expect(h2(page, name)).toBeVisible();
+    // ‘내 후보’는 등록했거나 발생 위치를 더한 후보가 있을 때만(목업 home.html 179줄 · BH-home-037 — 없으면 섹션 없음).
+    // 이 묶음은 DB를 초기화하지 않아 tmod의 후보 유무가 앞 시험에 달려 있으므로 여기서는 보지 않는다 — 있고 없음은 p4-g6s5-home BH-home-037에서 본다
+    for (const name of ['오늘 할 일', '업무 영역', '내 신청']) await expect(h2(page, name)).toBeVisible();
     for (const name of ['내 결재 · 기한 넘김', '현황', '오래 머무는 결재', '결재 흐름', '사전 구축 순서']) await expect(h2(page, name)).toHaveCount(0);
     // 모델러는 model.edit 이 있어 ‘트리를 접어 두었습니다’ 안내가 없다(BH-home-047 의 반대 경우)
     await expect(main(page).getByText('모델 편집 권한이 없어 왼쪽 모델 트리는 접어 두었습니다', { exact: false })).toHaveCount(0);
