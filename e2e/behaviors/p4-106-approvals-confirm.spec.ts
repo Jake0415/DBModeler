@@ -329,7 +329,8 @@ test.describe('결재함 › 확인 요청 탭', () => {
     await expect(det(p)).not.toContainText('자동 취소됩니다.');
     await expect(p.locator('#ar-ok')).toHaveCount(0);
     await expect(p.locator('#ar-no')).toHaveCount(0);
-    await p.unroute(/\/api\/v1\/admin-requests\?/);
+    // 진행 중인 경로 처리(route.fetch → fulfill)가 끝날 때까지 기다린 뒤 거둔다(F-1403 · TP4106-R06 — 늦은 fulfill의 ‘이미 처리됨’ 경합 없게)
+    await p.unrouteAll({ behavior: 'wait' });
     // 뒤 시험이 대기 수를 세지 않도록 거둔다
     const w = await adm.post(`/api/v1/admin-requests/${x.id}/withdraw`, { headers: { 'If-Match': String(x.rev) } });
     expect(w.status(), await w.text()).toBe(200);
@@ -467,6 +468,7 @@ test.describe('결재함 › 확인 요청 탭', () => {
     await expect(det(p).locator('h3')).toContainText(`${x.no} · ${x.title}`);
     await expect(p.locator('#ar-ok')).toBeVisible();
     await expect(p).toHaveURL(new RegExp(`ar=${encodeURIComponent(x.no)}`));
-    await p.unroute(/\/api\/v1\/admin-requests\?/);
+    // 진행 중인 경로 처리가 끝날 때까지 기다린 뒤 거둔다(F-1403 · TP4106-R06)
+    await p.unrouteAll({ behavior: 'wait' });
   });
 });
