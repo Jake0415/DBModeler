@@ -80,6 +80,14 @@
       K('PRJ_MBR_D', 'PRJ_MBR_D_PK', 'P', 'PRJ_ID', 1), K('PRJ_MBR_D', 'PRJ_MBR_D_PK', 'P', 'TMBR_EMP_NO', 2), K('PRJ_MBR_D', 'PRJ_MBR_D_PRJ_M_FK', 'R', 'PRJ_ID', 1, 'PRJ_M', 'PRJ_ID'), K('PRJ_MBR_D', 'PRJ_MBR_D_EMP_M_FK', 'R', 'TMBR_EMP_NO', 1, 'EMP_M', 'EMP_NO'),
       K('CD_M', 'CD_M_PK', 'P', 'CD_GRP', 1), K('CD_M', 'CD_M_PK', 'P', 'CD', 2)]
   });
+  /* C3 보관 시드 (12-c3-contract §4) — 영구 삭제한 ‘구 민원관리’의 마지막 판(DDL 파일로 수집했던 것) */
+  const ARCH0 = () => { const s = 'CVPL', t = (n, cm) => ({ s, t: n, ty: 'TABLE', cm, rows: null, an: '', pt: 'N' }), c = (tb, i, n, dt, len, p, nl, cm) => ({ s, t: tb, i, c: n, dt, len: len == null ? null : len, cu: len == null ? '' : 'B', p: p == null ? null : p, sc: p == null ? null : 0, nl, df: '', cm });
+    const d = { tables: [t('CVPL_RCPT_M', '민원접수'), t('CVPL_PRCS_D', '민원처리내역')],
+      columns: [c('CVPL_RCPT_M', 1, 'RCPT_NO', 'VARCHAR2', 20, null, 'N', '접수번호'), c('CVPL_RCPT_M', 2, 'RCPT_YMD', 'CHAR', 8, null, 'N', '접수일자'), c('CVPL_RCPT_M', 3, 'CVPL_TTL', 'VARCHAR2', 300, null, 'N', '민원제목'),
+        c('CVPL_PRCS_D', 1, 'RCPT_NO', 'VARCHAR2', 20, null, 'N', '접수번호'), c('CVPL_PRCS_D', 2, 'PRCS_SN', 'NUMBER', null, 5, 'N', '처리순번'), c('CVPL_PRCS_D', 3, 'PRCS_CN', 'VARCHAR2', 4000, null, 'Y', '처리내용')],
+      cons: [{ s, t: 'CVPL_RCPT_M', k: 'CVPL_RCPT_M_PK', ty: 'P', c: 'RCPT_NO', pos: 1, rs: '', rt: '', rc: '', dr: '' }, { s, t: 'CVPL_PRCS_D', k: 'CVPL_PRCS_D_PK', ty: 'P', c: 'RCPT_NO', pos: 1, rs: '', rt: '', rc: '', dr: '' }, { s, t: 'CVPL_PRCS_D', k: 'CVPL_PRCS_D_PK', ty: 'P', c: 'PRCS_SN', pos: 2, rs: '', rt: '', rc: '', dr: '' },
+        { s, t: 'CVPL_PRCS_D', k: 'CVPL_PRCS_D_FK1', ty: 'R', c: 'RCPT_NO', pos: 1, rs: s, rt: 'CVPL_RCPT_M', rc: 'RCPT_NO', dr: 'NO ACTION' }] };
+    return { id: 'CAT-LEGACY-OP-1', src: 'SRC-LEGACY-OP', seq: 1, at: '2026-05-20 14:05', by: 'lee', method: 'ddl', fmt: 'ddl', files: [{ name: 'cvpl_schema.sql', size: 2140, hash: '6b0d…e3a1' }], counts: counts(d), warns: ['DDL에는 행 수 · 통계가 없습니다(행 수 칸은 비어 있음) — cvpl_schema.sql'], data: d }; };
   const counts = d => ({ t: d.tables.length, c: d.columns.length, k: new Set(d.cons.map(x => x.s + '.' + x.t + '.' + x.k)).size });
   const seedSnaps = () => {
     const a = BASE(), b = BASE();
@@ -91,12 +99,15 @@
     const w = ['PK 없는 테이블 1건 — RQRM_D_BAK', '코멘트 없는 테이블 1건 — RQRM_D_BAK'];
     return [
       { id: 'CAT-RQMS-OP-2', src: 'SRC-RQMS-OP', seq: 2, at: '2026-11-17 10:12', by: 'kim', method: 'file', fmt: 'v1', files: [{ name: 'rqms_tables_1117.csv', size: 1180, hash: '9c1e…a40b' }, { name: 'rqms_columns_1117.csv', size: 4210, hash: '51d2…77e0' }, { name: 'rqms_constraints_1117.csv', size: 1630, hash: 'e08a…19cc' }], counts: counts(b), warns: w, data: b },
-      { id: 'CAT-RQMS-OP-1', src: 'SRC-RQMS-OP', seq: 1, at: '2026-11-05 16:40', by: 'lee', method: 'file', fmt: 'v1', files: [{ name: 'rqms_tables.csv', size: 1050, hash: '3f70…c2d1' }, { name: 'rqms_columns.csv', size: 3820, hash: 'a91b…0e5f' }, { name: 'rqms_constraints.csv', size: 1420, hash: '77c3…b812' }], counts: counts(a), warns: w, data: a }
+      { id: 'CAT-RQMS-OP-1', src: 'SRC-RQMS-OP', seq: 1, at: '2026-11-05 16:40', by: 'lee', method: 'file', fmt: 'v1', files: [{ name: 'rqms_tables.csv', size: 1050, hash: '3f70…c2d1' }, { name: 'rqms_columns.csv', size: 3820, hash: 'a91b…0e5f' }, { name: 'rqms_constraints.csv', size: 1420, hash: '77c3…b812' }], counts: counts(a), warns: w, data: a },
+      ARCH0()
     ];
   };
   const SRC0 = [
     { id: 'SRC-RQMS-OP', sys: 'RQMS', env: '운영', dbms: 'Oracle', schemas: ['RQMS'], st: '사용', by: 'lee', at: '2026-11-05' },
-    { id: 'SRC-ERP-OP', sys: 'ERP', env: '운영', dbms: 'Oracle', schemas: ['ERP'], st: '사용', by: 'lee', at: '2026-11-05' }
+    { id: 'SRC-ERP-OP', sys: 'ERP', env: '운영', dbms: 'Oracle', schemas: ['ERP'], st: '사용', by: 'lee', at: '2026-11-05' },
+    /* C3 (12-c3-contract §4 · CAT-9): 영구 삭제한 시스템 ‘구 민원관리(LEGACY)’의 원천 — 시스템 목록에 없고 보관만. arch = 영구 삭제 때 남긴 시스템 이름 · 날짜 */
+    { id: 'SRC-LEGACY-OP', sys: 'LEGACY', env: '운영', dbms: 'Oracle', schemas: ['CVPL'], st: '중지', by: 'lee', at: '2025-03-04', arch: { name: '구 민원관리', at: '2026-06-30' } }
   ];
   const allSrc = () => J(K_SRC, null) || SRC0.map(x => Object.assign({}, x));
   const allSnap = () => J(K_SNAP, null) || seedSnaps();
@@ -389,12 +400,12 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
     if (window.liveCan && !liveCan('dbcat.collect', { system: fresh.sys })) return { ok: false, why: LIVE_NO };
     const all = allSnap(), mine = all.filter(x => x.src === fresh.id), seq = mine.reduce((m, x) => Math.max(m, x.seq), 0) + 1;
     const now = window.isoToday ? isoToday() : ''; const d = new Date();
-    const snap = { id: `CAT-${fresh.id.replace(/^SRC-/, '')}-${seq}`, src: fresh.id, seq, at: `${now} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, by: (window.ME || {}).id, method: 'file', fmt: 'v1',
+    const snap = { id: `CAT-${fresh.id.replace(/^SRC-/, '')}-${seq}`, src: fresh.id, seq, at: `${now} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, by: (window.ME || {}).id, method: parsed.method === 'ddl' ? 'ddl' : 'file', fmt: parsed.method === 'ddl' ? 'ddl' : 'v1',   // C3: DDL 파일 판도 같은 저장
       files: files.map(f => ({ name: f.name, size: f.size, hash: hashOf(f.text) })), counts: parsed.counts, warns: parsed.warns.map(dbcatWarnText), data: parsed.data };
     const prev = mine.sort((a, b) => b.seq - a.seq)[0] || null;
     const before = localStorage.getItem(K_SNAP);
     if (!S(K_SNAP, [snap].concat(all))) return { ok: false, why: '저장하지 못했습니다(저장 공간이 부족할 수 있음)' };
-    if (window.pushAudit && !pushAudit({ act: 'DB 카탈로그 판 저장', target: snap.id, why: `${fresh.id} · 테이블 ${snap.counts.t} · 컬럼 ${snap.counts.c} · 제약 ${snap.counts.k} · 파일 ${snap.files.map(f => f.name).join(', ')}`, kind: '업무', sys: fresh.sys })) {
+    if (window.pushAudit && !pushAudit({ act: 'DB 카탈로그 판 저장', target: snap.id, why: `${fresh.id}${snap.method === 'ddl' ? ' · DDL 파일' : ''} · 테이블 ${snap.counts.t} · 컬럼 ${snap.counts.c} · 제약 ${snap.counts.k} · 파일 ${snap.files.map(f => f.name).join(', ')}`, kind: '업무', sys: fresh.sys })) {
       if (before == null) localStorage.removeItem(K_SNAP); else localStorage.setItem(K_SNAP, before); return { ok: false, why: '감사 기록에 실패해 저장을 되돌렸습니다' }; }
     return { ok: true, snap, diff: prev ? dbcatDiff(prev, snap) : null };
   };
@@ -611,4 +622,225 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
     const day = String(snap.at).slice(0, 10), today = window.isoToday ? isoToday() : day, days = Math.round((new Date(today) - new Date(day)) / 86400000);
     let match = null, conf = null; try { match = dbcatMatch(snap, sys, { basis: 'conf' }); } catch (e) {} try { conf = dbcatConform(snap, sys); } catch (e) {}
     return { src, snap, day, days, match, conf }; };
+
+  /* ================= C3 — DDL 파일 수집 · DB에만 있는 테이블 → 업무 영역 · 삭제한 시스템 보관 (12-c3-contract) ================= */
+  const hasPerm = id => (window.PERMS || []).some(p => p && p.id === id);
+  const canNow = (id, ctx) => typeof window.liveCan === 'function' ? liveCan(id, ctx) : (typeof window.can === 'function' ? can(id, ctx) : false);
+
+  /* DDL 파일 읽기 (§2) — 제품은 T-P5-101 자체 파서(packages/rules)를 공유한다. 목업은 같은 범위(CREATE TABLE · 제약 · COMMENT · CREATE INDEX)의 작은 판.
+     결과는 CSV 읽기(dbcatParse)와 같은 모양 → 같은 미리보기 · 판 저장(dbcatSave). 판의 방식 = 'ddl', 형식 = 'ddl' */
+  const ddlSplit = text => {   // 주석을 빈칸으로(줄 번호 유지) · 따옴표 안 ; 무시 · 바깥 ; 또는 한 줄의 / 로 문장을 나눈다
+    const out = [], s = String(text || ''); let buf = '', line = 1, start = 1, i = 0, q = '', qLine = 0;
+    const push = () => { if (buf.trim()) out.push({ n: start + (buf.match(/^\s*/)[0].match(/\n/g) || []).length, t: buf }); buf = ''; start = line; };
+    while (i < s.length) { const c = s[i], d = s[i + 1];
+      if (q) { buf += c; if (c === '\n') line++; if (c === q) { if (q === "'" && d === "'") { buf += d; i += 2; continue; } q = ''; } i++; continue; }
+      if (c === "'" || c === '"' || c === '`') { q = c; qLine = line; buf += c; i++; continue; }
+      if (c === '-' && d === '-') { while (i < s.length && s[i] !== '\n') { buf += ' '; i++; } continue; }
+      if (c === '/' && d === '*') { const e = s.indexOf('*/', i + 2), end = e < 0 ? s.length : e + 2; for (; i < end; i++) { if (s[i] === '\n') { line++; buf += '\n'; } else buf += ' '; } if (e < 0) return { err: `${qLine || line}행: 닫히지 않은 주석(/* … */)` }; continue; }
+      if (c === ';') { push(); i++; continue; }
+      if (c === '\n') { line++; buf += c; i++; if (/^[ \t]*\/[ \t]*(\r?\n|$)/.test(s.slice(i))) { push(); const nl = s.indexOf('\n', i); i = nl < 0 ? s.length : nl; } continue; }
+      buf += c; i++; }
+    if (q) return { err: `${qLine}행: 닫히지 않은 따옴표(${q})` };
+    push(); return { stmts: out };
+  };
+  const ID = '(?:"[^"]+"|`[^`]+`|[A-Za-z_][\\w$#]*)', QN = `(${ID}(?:\\s*\\.\\s*${ID})?)`;
+  const splitTop = (s, sep) => { const out = []; let dep = 0, q = '', cur = ''; for (let i = 0; i < s.length; i++) { const c = s[i];
+      if (q) { cur += c; if (c === q) q = ''; continue; } if (c === "'" || c === '"' || c === '`') { q = c; cur += c; continue; }
+      if (c === '(') dep++; if (c === ')') dep--; if (c === sep && dep === 0) { out.push(cur); cur = ''; continue; } cur += c; }
+    out.push(cur); return out.map(x => x.trim()).filter(Boolean); };
+  const closeAt = (s, open) => { let dep = 0, q = ''; for (let i = open; i < s.length; i++) { const c = s[i]; if (q) { if (c === q) q = ''; continue; } if (c === "'" || c === '"' || c === '`') { q = c; continue; } if (c === '(') dep++; if (c === ')') { dep--; if (!dep) return i; } } return -1; };
+  const strLit = v => { const m = /^'((?:[^']|'')*)'$/.exec(String(v || '').trim()); return m ? m[1].replace(/''/g, "'") : null; };
+  window.dbcatDdlParse = (files, src) => {
+    const blocks = [], W = {}, order = [], dbms = src.dbms, sch0 = (src.schemas || [])[0] || '', schSet = new Set((src.schemas || []).map(x => schKey(dbms, x)));
+    const warn = (k, n, samples) => { if (!W[k]) { W[k] = { n: 0, s: [], tot: 0 }; order.push(k); } const w = W[k]; w.n = n == null ? null : (w.n || 0) + n; (samples || []).forEach(x => { w.tot++; if (w.s.length < 5) w.s.push(x); }); };
+    const bind = { src: src.id, sch: (src.schemas || []).join('|') }, empty = { tables: [], columns: [], cons: [] };
+    const done = data => ({ ok: !blocks.length, blocks, warns: order.map(k => { const w = W[k]; return { k, n: w.n, sample: w.s.join(', ') + (w.tot > 5 ? ` 외 ${w.tot - 5}` : '') }; }), data, counts: counts2(data), kinds: { ddl: files.map(f => f.name).join(', ') }, bind, method: 'ddl' });
+    if (!files.length) { blocks.push('파일을 고르세요'); return done(empty); }
+    const size = files.reduce((n, f) => n + (f.size || 0), 0);
+    if (size > DBCAT_LIMIT.bytes) { blocks.push(`파일 합계가 상한(100MB)을 넘어 읽지 않았습니다 — ${(size / 1048576).toFixed(1)}MB`); return done(empty); }
+    /* 이름 (§2-3): 따옴표 이름은 그대로, 따옴표 없는 이름은 DBMS가 접는 대로 — Oracle · Tibero 대문자, PostgreSQL 소문자, MySQL 그대로 */
+    const fold = x => { const t = String(x).trim(); if (/^".*"$|^`.*`$/.test(t)) return t.slice(1, -1); return dbms === 'PostgreSQL' ? t.toLowerCase() : dbms === 'MySQL' ? t : t.toUpperCase(); };
+    let noSch = 0; const qn = raw => { const p = String(raw).match(new RegExp(ID, 'g')) || []; if (p.length > 1) return { s: fold(p[0]), t: fold(p[1]) }; noSch++; return { s: sch0, t: fold(p[0] || '') }; };
+    const T = new Map(), C = [], K = [], CM = [], FKX = [], unk = [], idx = [], chk = [], anon = [];
+    const tk = (s, t) => s + SEP + t;
+    const addCons = (tb, name, spec, at) => { const ty = /^PRIMARY\s+KEY/i.test(spec) ? 'P' : /^UNIQUE/i.test(spec) ? 'U' : /^FOREIGN\s+KEY/i.test(spec) ? 'R' : /^CHECK/i.test(spec) ? 'C' : '';
+      if (!ty) { unk.push(`${at}행 ${spec.slice(0, 24)}`); return; }
+      if (ty === 'C') { chk.push(`${tb.t} ${at}행`); return; }   // CHECK — 컬럼을 정할 수 없어 넣지 않음(경고)
+      const cols = (/\(([^)]*)\)/.exec(spec) || [])[1]; if (!cols) { blocks.push(`${at}행: ${tb.t}의 제약에 컬럼 목록이 없습니다`); return; }
+      const cl = splitTop(cols, ',').map(fold), n = tb.nk[ty] = (tb.nk[ty] || 0) + 1, k = name ? fold(name) : `${tb.t}_${ty === 'P' ? 'PK' : ty === 'U' ? 'UK' + n : 'FK' + n}`; if (!name) anon.push(`${tb.t}.${k}`);
+      if (ty === 'R') { const m = new RegExp(`REFERENCES\\s+${QN}\\s*(?:\\(([^)]*)\\))?(?:[\\s\\S]*?ON\\s+DELETE\\s+(CASCADE|SET\\s+NULL|NO\\s+ACTION|RESTRICT))?`, 'i').exec(spec); if (!m) { blocks.push(`${at}행: ${tb.t}의 FK에 REFERENCES가 없습니다`); return; }
+        const r = qn(m[1]); FKX.push({ tb, k, cl, r, rc: m[2] ? splitTop(m[2], ',').map(fold) : null, dr: m[3] ? m[3].toUpperCase().replace(/\s+/g, ' ') : 'NO ACTION', at }); return; }
+      cl.forEach((c, i) => K.push({ s: tb.s, t: tb.t, k, ty, c, pos: i + 1, rs: '', rt: '', rc: '', dr: '' })); };
+    const NUMT = /^(NUMBER|NUMERIC|DECIMAL|DEC)$/i, CHART = /^(VARCHAR2|NVARCHAR2|VARCHAR|NVARCHAR|CHAR|NCHAR|CHARACTER VARYING|CHARACTER|RAW|VARBINARY|BINARY|BIT VARYING|BIT)$/i;
+    const colOf = (tb, def, i, at) => { const m = new RegExp(`^(${ID})\\s+([A-Za-z][A-Za-z0-9_]*(?:\\s+(?:VARYING|PRECISION|UNSIGNED))?)\\s*(\\(([^)]*)\\))?((?:\\s+WITH(?:OUT)?(?:\\s+LOCAL)?\\s+TIME\\s+ZONE)?)([\\s\\S]*)$`, 'i').exec(def);
+      if (!m) { blocks.push(`${at}행: ${tb.t}의 컬럼 정의를 읽을 수 없습니다 — ${def.slice(0, 40)}`); return; }
+      const c = fold(m[1]), nm = m[2].toUpperCase().replace(/\s+/g, ' '), args = m[4] != null ? splitTop(m[4], ',') : [], tail = (m[5] || '').toUpperCase().replace(/\s+/g, ' ').trim(), rest = m[6] || '';
+      if (/^(CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK)$/i.test(m[2])) { blocks.push(`${at}행: ${tb.t}의 ${m[2]} 정의를 읽을 수 없습니다`); return; }
+      if (C.some(x => x.s === tb.s && x.t === tb.t && x.c === c)) { blocks.push(`${at}행: ${tb.t}에 같은 컬럼 ${c}가 두 번 있습니다`); return; }
+      const o = { s: tb.s, t: tb.t, i, c, dt: nm + (tail ? ' ' + tail : ''), len: null, cu: '', p: null, sc: null, nl: /NOT\s+NULL/i.test(rest) || /PRIMARY\s+KEY/i.test(rest) ? 'N' : 'Y', df: '', cm: '' };
+      const a0 = args[0] != null ? args[0].trim() : null;
+      if (NUMT.test(nm)) { o.dt = 'NUMBER'; if (dbms !== 'Oracle' && dbms !== 'Tibero') o.dt = nm === 'DEC' ? 'DECIMAL' : nm; if (a0 && a0 !== '*') o.p = +a0; if (args[1] != null) o.sc = +args[1]; }
+      else if (CHART.test(nm)) { const mm = /^(\d+)\s*(BYTE|CHAR)?$/i.exec(a0 || ''); if (mm) { o.len = +mm[1]; o.cu = mm[2] ? (mm[2].toUpperCase() === 'CHAR' ? 'C' : 'B') : (/CHAR/.test(nm) && dbms !== 'PostgreSQL' && dbms !== 'MySQL' ? 'B' : ''); } }
+      else if (args.length) o.dt = `${nm}(${args.join(',')})${tail ? ' ' + tail : ''}`;
+      const df = /DEFAULT\s+('(?:[^']|'')*'|[^\s,]+(?:\([^)]*\))?)/i.exec(rest); if (df) o.df = df[1];
+      const cmm = /COMMENT\s+('(?:[^']|'')*')/i.exec(rest); if (cmm) o.cm = strLit(cmm[1]) || '';   // MySQL 컬럼 COMMENT
+      C.push(o);
+      if (/PRIMARY\s+KEY/i.test(rest)) addCons(tb, null, `PRIMARY KEY (${m[1]})`, at);
+      if (/\bUNIQUE\b/i.test(rest)) addCons(tb, null, `UNIQUE (${m[1]})`, at);
+      const ref = new RegExp(`REFERENCES\\s+${QN}\\s*(\\([^)]*\\))?`, 'i').exec(rest); if (ref) addCons(tb, null, `FOREIGN KEY (${m[1]}) REFERENCES ${ref[1]} ${ref[2] || ''}`, at); };
+    files.forEach(f => {
+      if (f.err) { blocks.push(`${f.name}: 읽지 못했습니다 — ${f.err}`); return; }
+      const sp = ddlSplit(f.text); if (sp.err) { blocks.push(`${f.name}: ${sp.err}`); return; }
+      sp.stmts.forEach(st => { const s = st.t.trim(), at = `${f.name} ${st.n}`, flat = s.replace(/\s+/g, ' ');
+        let m;
+        if ((m = new RegExp(`^CREATE\\s+(?:GLOBAL\\s+TEMPORARY\\s+|UNLOGGED\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${QN}\\s*\\(`, 'i').exec(s))) {
+          const o = s.indexOf('(', m[0].length - 1), e = closeAt(s, o); if (e < 0) { blocks.push(`${at}행: 괄호가 맞지 않습니다 — ${flat.slice(0, 40)}`); return; }
+          const nm = qn(m[1]), key = tk(nm.s, nm.t); if (T.has(key)) { blocks.push(`${at}행: 같은 테이블 ${nm.t}을(를) 두 번 만듭니다 — ${T.get(key).at}행`); return; }
+          const tb = { s: nm.s, t: nm.t, ty: 'TABLE', cm: '', rows: null, an: '', pt: /PARTITION\s+BY/i.test(s.slice(e)) ? 'Y' : 'N', at, nk: {} }; T.set(key, tb);
+          const tcm = /COMMENT\s*=?\s*('(?:[^']|'')*')/i.exec(s.slice(e)); if (tcm) tb.cm = strLit(tcm[1]) || '';   // MySQL 테이블 COMMENT
+          const items = splitTop(s.slice(o + 1, e), ','); if (!items.length) { blocks.push(`${at}행: ${tb.t}에 컬럼이 없습니다`); return; }
+          let ci = 0; items.forEach(it => { const cn = new RegExp(`^CONSTRAINT\\s+(${ID})\\s+([\\s\\S]+)$`, 'i').exec(it);
+            if (cn) addCons(tb, cn[1], cn[2].trim(), at); else if (/^(PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK)\b/i.test(it)) addCons(tb, null, it.replace(/^UNIQUE\s+(KEY|INDEX)\s+\S+\s*/i, 'UNIQUE '), at);
+            else if (/^(KEY|INDEX|FULLTEXT|SPATIAL)\b/i.test(it)) idx.push(`${tb.t}`); else colOf(tb, it, ++ci, at); });
+          return; }
+        if ((m = new RegExp(`^ALTER\\s+TABLE\\s+(?:ONLY\\s+)?${QN}\\s+ADD\\s+(?:CONSTRAINT\\s+(${ID})\\s+)?((?:PRIMARY\\s+KEY|UNIQUE|FOREIGN\\s+KEY|CHECK)[\\s\\S]*)$`, 'i').exec(s))) {
+          const nm = qn(m[1]), tb = T.get(tk(nm.s, nm.t)); if (!tb) { warn('없는 테이블에 대한 ALTER(넣지 않음)', 1, [`${at}행 ${nm.t}`]); return; }
+          addCons(tb, m[2] || null, m[3].trim(), at); return; }
+        if ((m = new RegExp(`^COMMENT\\s+ON\\s+(TABLE|COLUMN)\\s+(${ID}(?:\\s*\\.\\s*${ID}){0,2})\\s+IS\\s+('(?:[^']|'')*')\\s*$`, 'i').exec(s))) { CM.push({ kind: m[1].toUpperCase(), name: m[2], v: strLit(m[3]) || '', at }); return; }
+        if (/^CREATE\s+(UNIQUE\s+)?(BITMAP\s+)?INDEX\b/i.test(s)) { idx.push(`${at}행`); return; }
+        unk.push(`${at}행 ${flat.split(' ').slice(0, 3).join(' ')}`); });
+    });
+    /* COMMENT ON — 대상이 없으면 경고 */
+    CM.forEach(x => { const p = (x.name.match(new RegExp(ID, 'g')) || []).map(fold), miss = () => warn('대상이 없는 COMMENT(넣지 않음)', 1, [`${x.at}행 ${p.join('.')}`]);
+      if (x.kind === 'TABLE') { const nm = p.length > 1 ? { s: p[0], t: p[1] } : { s: sch0, t: p[0] }, tb = T.get(tk(nm.s, nm.t)); if (tb) tb.cm = x.v; else miss(); return; }
+      const nm = p.length > 2 ? { s: p[0], t: p[1], c: p[2] } : { s: sch0, t: p[0], c: p[1] }, c = C.find(y => y.s === nm.s && y.t === nm.t && y.c === nm.c); if (c) c.cm = x.v; else miss(); });
+    /* FK — 참조 컬럼이 없으면 부모의 PK 컬럼 */
+    FKX.forEach(f => { const rc = f.rc || K.filter(k => k.s === f.r.s && k.t === f.r.t && k.ty === 'P').sort((a, b) => a.pos - b.pos).map(k => k.c);
+      f.cl.forEach((c, i) => K.push({ s: f.tb.s, t: f.tb.t, k: f.k, ty: 'R', c, pos: i + 1, rs: f.r.s, rt: f.r.t, rc: rc[i] || '', dr: f.dr })); });
+    if (!T.size && !blocks.length) blocks.push('CREATE TABLE 문이 없습니다 — 테이블 정의(DDL) 파일인지 확인하세요');
+    /* 원천 스키마 밖(CSV와 같은 규칙) */
+    const inS = x => schSet.has(schKey(dbms, x.s)); let tables = [...T.values()];
+    const outT = tables.filter(x => !inS(x)); if (outT.length) warn('원천 스키마 밖 테이블(빼고 저장)', outT.length, outT.map(x => `${x.s}.${x.t}`));
+    tables = tables.filter(inS); const keep = new Set(tables.map(x => tk(x.s, x.t)));
+    const columns = C.filter(x => keep.has(tk(x.s, x.t))), cons = K.filter(x => keep.has(tk(x.s, x.t)));
+    if (T.size && !tables.length && !blocks.length) blocks.push(`저장할 테이블이 없습니다 — 모든 테이블이 원천 스키마(${(src.schemas || []).join(', ')}) 밖입니다`);
+    if (noSch) warn(`스키마 없는 이름 — 원천 첫 스키마 ${sch0}(으)로 봄`, noSch, []);
+    if (anon.length) warn('이름 없는 제약 — 이름을 붙여 저장(<테이블>_PK · _UK n · _FK n)', anon.length, anon);
+    if (idx.length) warn('CREATE INDEX · 인덱스 정의(카탈로그 형식에 인덱스가 없어 넣지 않음)', idx.length, idx);
+    if (chk.length) warn('CHECK 제약(컬럼을 정할 수 없어 넣지 않음)', chk.length, chk);
+    if (unk.length) warn('읽지 않은 문장(넣지 않음 — 뷰 · 시퀀스 · 권한 등)', unk.length, unk);
+    warn('DDL에는 행 수 · 통계가 없습니다(행 수 칸은 비어 있음)', null, [files.map(f => f.name).join(', ')]);
+    const pkT = new Set(cons.filter(x => x.ty === 'P').map(x => tk(x.s, x.t)));
+    const noPk = tables.filter(x => !pkT.has(tk(x.s, x.t))).map(x => x.t); if (noPk.length) warn('PK 없는 테이블', noPk.length, noPk);
+    const fkBad = [...new Set(cons.filter(x => x.ty === 'R' && schSet.has(schKey(dbms, x.rs)) && !keep.has(tk(x.rs, x.rt))).map(x => `${x.k} → ${x.rt}`))]; if (fkBad.length) warn('참조 테이블이 이 DDL에 없는 FK', fkBad.length, fkBad);
+    const noCm = tables.filter(x => !x.cm).map(x => x.t); if (noCm.length) warn('코멘트 없는 테이블', noCm.length, noCm);
+    return done({ tables: tables.map(({ at, nk, ...x }) => x), columns, cons });
+  };
+  window.dbcatIsDdl = f => /\.(sql|ddl)$/i.test(f.name || '');
+  window.dbcatMethodText = m => m === 'ddl' ? 'DDL 파일' : m === 'file' ? '파일' : String(m || '');
+  /* 예시 DDL — 목업에서 파일 없이 DDL 미리보기를 볼 때(제품에는 없음) */
+  window.dbcatSampleDdl = src => { const s = (src.schemas || [])[0] || 'RQMS';
+    return [{ name: `${s.toLowerCase()}_schema.sql`, size: 1480, text: `-- ${s} 운영 DDL (DBA 제공)
+CREATE TABLE ${s}.PRJ_M (
+  PRJ_ID       VARCHAR2(10 BYTE) NOT NULL,
+  PRJ_NM       VARCHAR2(100) NOT NULL,
+  ORDR_OFC_NM  VARCHAR2(100),
+  WINCON_AMT   NUMBER(15),
+  CONSTRAINT PRJ_M_PK PRIMARY KEY (PRJ_ID)
+);
+CREATE TABLE ${s}.CD_M (
+  CD_GRP  VARCHAR2(20) NOT NULL,
+  CD      VARCHAR2(20) NOT NULL,
+  CD_NM   VARCHAR2(100) NOT NULL,
+  USE_YN  CHAR(1) DEFAULT 'Y',
+  PRIMARY KEY (CD_GRP, CD)
+);
+CREATE TABLE ${s}.CD_HIST_D (
+  CD_GRP  VARCHAR2(20) NOT NULL,
+  CD      VARCHAR2(20) NOT NULL,
+  CHG_DT  DATE NOT NULL,
+  CHG_CN  VARCHAR2(4000)
+);
+ALTER TABLE ${s}.CD_HIST_D ADD CONSTRAINT CD_HIST_D_CD_M_FK FOREIGN KEY (CD_GRP, CD) REFERENCES ${s}.CD_M (CD_GRP, CD);
+COMMENT ON TABLE ${s}.PRJ_M IS '프로젝트';
+COMMENT ON TABLE ${s}.CD_M IS '공통코드';
+COMMENT ON COLUMN ${s}.CD_M.CD_NM IS '코드명';
+CREATE INDEX CD_M_IX1 ON ${s}.CD_M (CD_NM);
+CREATE SEQUENCE ${s}.PRJ_SEQ;
+` }]; };
+
+  /* DB에만 있는 테이블 → 업무 영역 (§3) — RV-R01 DDL 가져오기와 같은 경로(제품: model-imports 출처 dbcat). 추가만 · 같은 시스템에 같은 물리명이 있으면 건너뜀 */
+  /* 표시 규칙(§1, D-159 ②): dbcat.import(대상 영역에 model.edit가 있는 역할, scope sys). 목업 PERMS에 아직 없으면(T-P5-208이 넣음) model.edit로 본다 */
+  window.dbcatImportRole = sys => { const ctx = { system: sys }; return typeof window.can === 'function' && (hasPerm('dbcat.import') ? can('dbcat.import', ctx) : true) && can('model.edit', ctx); };
+  const sysAreas = sys => { const all = window.getAllModels ? getAllModels() : {}; return Object.keys(all).filter(id => all[id] && (all[id].system || 'RQMS') === sys && !all[id].off && !all[id].del); };
+  /* 가져올 수 있는 업무 영역 — 영역마다 못 하는 이유(권한 · 결재 · 확정 등). 이유가 없으면 가져올 수 있다 */
+  window.dbcatImportAreas = sys => { const all = getAllModels(); return sysAreas(sys).map(id => { const m = all[id];
+    const why = !can('model.edit', { area: id }) ? '이 업무 영역의 편집 권한이 없습니다' : (window.modelWriteWhy ? (modelWriteWhy(id, m.ver) || '') : '');
+    return { id, name: m.name || id, ver: m.ver, why }; }); };
+  const sysPhys = (sys, area) => { const out = new Map(), del = x => window.isDel && isDel(x);   // 같은 시스템 안 물리명(대문자) → 영역 이름 — 작업본 · 확정본 모두
+    sysAreas(sys).forEach(id => { const m = getAllModels()[id]; let hid = false; try { hid = id !== area && !!(window.areaView && areaView(id).hidden); } catch (e) { hid = true; }
+      const docs = []; try { docs.push(getModelData(id, m.ver)); } catch (e) {} try { if (m.base) docs.push(confirmedCopy(id)); } catch (e) {}
+      docs.forEach(d => ((d && d.E) || []).forEach(e => { if (!e || del(e) || e.ref || e.refArea) return; const p = String(e.p || '').trim().toUpperCase(); if (p && p !== '—' && !out.has(p)) out.set(p, { area: id, name: hid ? '열람 권한 밖의 업무 영역' : (m.name || id), ent: id === area && d === docs[0] ? e : null }); })); });
+    return out; };
+  const clsOf = p => /_M$/.test(p) ? 'M' : /_D$/.test(p) ? 'A' : /_R$/.test(p) ? 'R' : 'K';
+  /* 가져오기 계획 — 저장하지 않는다. keys = ['스키마.테이블'] */
+  window.dbcatImportPlan = (snapId, sys, keys, area) => {
+    const snap = dbcatSnap(snapId); if (!snap) return { ok: false, why: '판을 찾지 못했습니다 — 화면을 새로 고치세요' };
+    if ((dbcatSnaps(snap.src)[0] || {}).id !== snap.id) return { ok: false, why: '최신 판에서만 가져올 수 있습니다 — 판을 최신으로 바꾸세요' };
+    const src = allSrc().find(x => x.id === snap.src) || {}, X = exMatcher(dbcatExRules(src)), m = getAllModels()[area];
+    if (!m || (m.system || 'RQMS') !== sys) return { ok: false, why: '대상 업무 영역을 고르세요' };
+    const ver = m.ver, rev = ((window.getModelData && getModelData(area, ver)) || {}).rev || 0, P = sysPhys(sys, area), D = snap.data;
+    const rows = keys.map(k => { const t = D.tables.find(x => x.s + '.' + x.t === k); if (!t) return { key: k, t: k, st: 'out', why: '판에 없는 테이블' };
+      const cols = D.columns.filter(c => c.s === t.s && c.t === t.t).sort((a, b) => (a.i || 0) - (b.i || 0)), pk = D.cons.filter(c => c.s === t.s && c.t === t.t && c.ty === 'P').map(c => c.c);
+      const r = { key: k, s: t.s, t: t.t, n: t.cm || t.t, cols, pk, st: 'add', why: '' }, hit = P.get(t.t.toUpperCase());
+      if (t.ty !== 'TABLE') Object.assign(r, { st: 'out', why: '뷰 · 구체화 뷰는 가져오지 않습니다' });
+      else if (X.table(t.t)) Object.assign(r, { st: 'out', why: `비교 제외 규칙(${X.table(t.t)})` });
+      else if (hit) Object.assign(r, { st: 'skip', why: `이미 ‘${hit.name}’에 같은 물리명이 있습니다` });
+      return r; });
+    const add = rows.filter(r => r.st === 'add'), addK = new Set(add.map(r => r.s + '.' + r.t)), rels = [];
+    add.forEach(r => { const fks = {}; D.cons.filter(c => c.s === r.s && c.t === r.t && c.ty === 'R').forEach(c => { (fks[c.k] = fks[c.k] || { k: c.k, cols: [], rs: c.rs || c.s, rt: c.rt, rc: [] }).cols.push(c.c); fks[c.k].rc.push(c.rc); });
+      Object.values(fks).forEach(f => { const pk2 = f.rs + '.' + f.rt, hit = P.get(String(f.rt).toUpperCase());
+        rels.push({ child: r.t, k: f.k, cols: f.cols, rc: f.rc, par: addK.has(pk2) ? { kind: 'add', t: f.rt } : hit && hit.ent ? { kind: 'link', id: hit.ent.id, t: f.rt } : { kind: 'none', t: f.rt } }); }); });
+    const sig = JSON.stringify([area, ver, rev, rows.map(r => [r.key, r.st]), rels.map(x => [x.child, x.k, x.par.kind])]);
+    return { ok: true, snap: snap.id, src: src.id, sys, area, areaName: m.name || area, ver, rev, rows, rels, sig, counts: { add: add.length, skip: rows.filter(r => r.st === 'skip').length, out: rows.filter(r => r.st === 'out').length, rel: rels.filter(x => x.par.kind !== 'none').length, cand: rels.filter(x => x.par.kind === 'none').length } };
+  };
+  /* 가져오기 (§3-4) — 쓰기 직전 다시 본다: 권한(dbcat.import + 대상 영역 model.edit) · 시스템 상태 · 영역 편집 가능 · 계획이 그대로인지. 감사 실패면 되돌림 */
+  window.dbcatImportSave = plan => {
+    if (!plan || !plan.ok) return { ok: false, why: '가져올 계획이 없습니다' };
+    if ((hasPerm('dbcat.import') && !canNow('dbcat.import', { system: plan.sys })) || !canNow('model.edit', { area: plan.area })) return { ok: false, why: LIVE_NO };
+    const off = dbcatSysOff(plan.sys); if (off) return { ok: false, why: off };
+    const ww = window.modelWriteWhy ? modelWriteWhy(plan.area, plan.ver) : ''; if (ww) return { ok: false, why: `그 업무 영역은 지금 편집할 수 없습니다(${ww}) — 가져오지 않았습니다` };
+    const again = dbcatImportPlan(plan.snap, plan.sys, plan.rows.map(r => r.key), plan.area);
+    if (!again.ok || again.sig !== plan.sig) return { ok: false, why: '그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요', stale: true };
+    if (!plan.counts.add) return { ok: false, why: '가져올 테이블이 없습니다(모두 건너뜀 · 뺌)' };
+    const area = plan.area, ver = plan.ver, nid = p => (window.newId ? newId(p) : p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    const raw = getModelData(area, ver, { del: 1 }) || (window.modelOf ? modelOf(area, ver) : null) || { E: [], R: [], M: [], V: [] }, st = JSON.parse(JSON.stringify(raw)), before = JSON.stringify(raw);
+    ['E', 'R', 'M', 'V'].forEach(k => { st[k] = st[k] || []; });
+    const file = `DB 카탈로그 ${plan.snap}`, imp = window.importStart ? importStart(area, ver, { kind: 'ddl', file }) : nid('imp');   // 제품: 출처 dbcat (§3-5)
+    const top = Math.max(0, ...st.E.filter(e => e && e.y != null && !(window.isDel && isDel(e))).map(e => e.y + 260)) || 0, idOf = {}, ents = [], rels = [], linked = [];
+    plan.rows.filter(r => r.st === 'add').forEach((r, i) => { const id = nid('e');
+      const a = r.cols.map(c => ({ id: nid('a'), n: c.cm || c.c, p: c.c, t: String(c.dt || '').replace(/\(.*$/, ''), len: c.len != null ? c.len : c.p != null ? c.p : undefined, scale: c.sc != null && c.sc !== 0 ? c.sc : undefined, pk: r.pk.includes(c.c) ? 1 : 0, nn: c.nl === 'N' || r.pk.includes(c.c) ? 1 : 0, imp }));
+      st.E.push({ id, n: r.n, p: r.t, c: clsOf(r.t), a, imp, x: 60 + (i % 4) * 380, y: (top ? top + 40 : 60) + Math.floor(i / 4) * 300 }); idOf[r.t] = id; ents.push(id); });
+    let gi = 0; plan.rels.forEach(x => { const child = st.E.find(e => e.id === idOf[x.child]); if (!child) return;
+      const pid = x.par.kind === 'add' ? idOf[x.par.t] : x.par.kind === 'link' ? x.par.id : null;
+      x.cols.forEach((c, i) => { const at = child.a.find(y => y.p === c); if (!at) return; if (pid) { at.fk = 1; at.fkp = x.rc[i] || ''; } else at.fkCand = 1; });
+      if (!pid) return; const g = 'gd' + Date.now().toString(36) + (gi++), allPk = x.cols.every(c => (child.a.find(y => y.p === c) || {}).pk);
+      child.a.forEach(y => { if (x.cols.includes(y.p) && pid) y.fkg = g; });
+      const rel = { id: nid('r'), name: '', f: pid, t: child.id, k: allPk ? 'id' : 'nonid', g, card: '0n', opt: x.cols.every(c => (child.a.find(y => y.p === c) || {}).nn) ? 'must' : 'may', imp }; st.R.push(rel); rels.push(rel.id); if (x.par.kind === 'link') linked.push(rel.id); });
+    if (!st.V.some(v => v.id === 'all')) st.V.unshift({ id: 'all', n: '전체' });
+    const vid = nid('v'); st.V.push({ id: vid, n: `가져온 테이블 (${file})`, ents: ents.slice(), imp });
+    if (setModelData(area, ver, Object.assign(st, { rev: (st.rev || 0) + 1 }), { full: 1 }) === false) return { ok: false, why: '저장하지 못했습니다(브라우저 저장 공간 등) — 가져오지 않았습니다' };
+    const skip = plan.rows.filter(r => r.st === 'skip').map(r => r.t), out = plan.rows.filter(r => r.st === 'out').map(r => ({ p: r.t, why: r.why }));
+    if (window.importDone) { try { importDone(area, ver, imp, { ents, rels, views: [vid], linked, kind: 'ddl', file, out, skip }); } catch (e) {} }
+    const why = `${plan.snap}(${plan.src}) → ${plan.areaName} v${ver} 작업 중 · 테이블 ${ents.length}${skip.length ? ` · 건너뜀 ${skip.length}` : ''}${out.length ? ` · 뺌 ${out.length}` : ''} · 관계 ${rels.length}`;
+    if (window.pushAudit && pushAudit({ act: 'DB 카탈로그에서 모델로 가져오기', target: `${plan.areaName} (${area})`, why, sys: plan.sys }) === false) {
+      try { localStorage.setItem(`dbm-mdata-${area}-v${ver}`, before); } catch (e) {} return { ok: false, why: '감사 기록에 실패해 가져오기를 되돌렸습니다' }; }
+    try { (window.dbmStore || { set: (k, v) => localStorage.setItem(k, v) }).set('dbm-import-last', JSON.stringify({ id: imp, at: new Date().toISOString(), src: 'dbcat', area, dst: 'cur', tables: ents.length, cols: plan.rows.filter(r => r.st === 'add').reduce((n, r) => n + r.cols.length, 0) })); } catch (e) {}
+    return { ok: true, imp, area, ver, ents, rels, skip, out }; };
+
+  /* 삭제한 시스템 카탈로그 보관 (§4, F-036 · CAT-9) — 영구 삭제로 시스템 목록에 없는 코드의 원천 · 판. Admin · 감리 읽기 전용 */
+  window.dbcatArchiveCan = () => { if (typeof window.can !== 'function') return false; if (hasPerm('dbcat.archive')) return can('dbcat.archive');
+    const me = window.ME || {}; return (me.roles || []).some(r => r === 'admin' || r === 'auditor'); };
+  window.dbcatArchived = () => { const L = J('dbm-systems', null) || window.SYSLIST || [], live = new Set(L.filter(x => x && x.code).map(x => x.code));
+    return allSrc().filter(x => !live.has(x.sys)).map(x => Object.assign({}, x, { archName: (x.arch && x.arch.name) || x.sys, archAt: (x.arch && x.arch.at) || '' })); };
 })();

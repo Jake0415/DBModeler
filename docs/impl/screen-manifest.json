@@ -288,6 +288,26 @@
     {
      "label": "표준 준수",
      "url": "db-catalog.html?system=RQMS&tab=conform"
+    },
+    {
+     "label": "DDL 파일 미리보기(C3)",
+     "url": "db-catalog.html?system=RQMS&demo=ddl"
+    },
+    {
+     "label": "모델로 가져오기 창(C3)",
+     "url": "db-catalog.html?system=RQMS&tab=match&imp=RQMS.CD_M"
+    },
+    {
+     "label": "기관 담당자 — 가져오기 숨김(C3)",
+     "url": "db-catalog.html?system=RQMS&tab=match&as=hyun"
+    },
+    {
+     "label": "삭제한 시스템 보관(Admin, C3)",
+     "url": "db-catalog.html?archive=1&as=lee"
+    },
+    {
+     "label": "보관 — 볼 권한 없음(모델러, C3)",
+     "url": "db-catalog.html?archive=1"
     }
    ]
   },
