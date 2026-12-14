@@ -54,7 +54,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       const id = await addUser(pg.db, { id: 'rotate' });
       const first = await api.login(id, PW);
       expect(first.status).toBe(200);
-      expect(first.body).toEqual({ ok: true, pwChangeRequired: false });
+      expect(first.body).toEqual({ ok: true, pwChangeRequired: false, pwChangeReason: null, pwDays: 90 });
       const c1 = first.cookie!;
       expect((await api.me(c1)).status).toBe(200);
 
@@ -151,7 +151,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       const id = await addUser(pg.db, { id: 'temp', temp: true, roles: ['admin'] });
       const other = (await api.login(id, PW)).cookie!; // 다른 기기에서 같은 임시 비밀번호로 연 세션
       const first = await api.login(id, PW);
-      expect(first.body).toEqual({ ok: true, pwChangeRequired: true });
+      expect(first.body).toEqual({ ok: true, pwChangeRequired: true, pwChangeReason: 'temp', pwDays: 90 });
       const c1 = first.cookie!;
       // 바꾸기 전: 변경 전용 — 다른 일(감사 로그 보기)은 403
       const blocked = await api.call('GET', '/api/v1/audit/events', { cookie: c1 });
@@ -186,7 +186,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect((await api.call('GET', '/api/v1/audit/events', { cookie: c2 })).status).toBe(200);
       // 임시 비밀번호는 일회용 — 다시 쓸 수 없다
       expect((await api.login(id, PW)).status).toBe(401);
-      expect((await api.login(id, PW2)).body).toEqual({ ok: true, pwChangeRequired: false });
+      expect((await api.login(id, PW2)).body).toEqual({ ok: true, pwChangeRequired: false, pwChangeReason: null, pwDays: 90 });
     });
 
     it('[ARCH-13.6][R-05] 같은 임시 비밀번호로 동시에 두 번 바꾸면 한 번만 성공한다(원자적 소비)', async () => {

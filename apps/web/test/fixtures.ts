@@ -1,6 +1,6 @@
 // 시험용 Me — packages/domain TEST_ACCOUNTS(시드와 같은 목록)에서 만든다. 서버(authGetMe)가 주는 모양 그대로.
 import type { AuditListItem, Me, UserItem } from '@neodb/api-client';
-import { ROLE_NAME, TEST_ACCOUNTS } from '@neodb/domain';
+import { AUTH_POLICY_DEFAULTS, ROLE_NAME, TEST_ACCOUNTS } from '@neodb/domain';
 import { PERMS } from '@neodb/rules';
 
 export const TODAY = '2026-12-03';
@@ -37,6 +37,13 @@ export function meOf(id: string, today = TODAY): Me {
     until: a.untilDays === undefined ? null : addDays(today, a.untilDays),
     pwChangeRequired: !!a.pwTemp,
     can: [],
+    // T-P4-302 MeAuthFields — 서버 getMe가 시드 계정에 주는 값: local 인증(시드에 SSO 계정 없음) · 바꾼 때(pw_at) 없음 → 기한 null ·
+    // 이유는 rules pwChangeReason(임시 비밀번호면 temp) · 기한 일수 기본 90(AUTH_POLICY_DEFAULTS) · 세션 유휴 30분 · 경고 5분 · 절대 만료 12시간
+    auth: 'local',
+    pwAgeDays: null,
+    pwChangeReason: a.pwTemp ? 'temp' : null,
+    pwDays: AUTH_POLICY_DEFAULTS.pwDays,
+    session: { idleMin: AUTH_POLICY_DEFAULTS.idleMin, warnMin: AUTH_POLICY_DEFAULTS.warnMin, absoluteExpiresAt: `${today}T12:00:00.000Z` },
   };
 }
 

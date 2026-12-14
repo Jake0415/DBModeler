@@ -84,6 +84,10 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/audit/events/export auditLogExportEvents',
       'GET /api/v1/auth/me authGetMe',
+      'GET /api/v1/auth/options authGetOptions',
+      'GET /api/v1/auth/policy authGetPolicy',
+      'GET /api/v1/auth/sso/oidc/callback authSsoOidcCallback',
+      'GET /api/v1/auth/sso/start authSsoStart',
       'GET /api/v1/candidates candidatesList',
       'GET /api/v1/candidates/{id} candidatesGet',
       'GET /api/v1/common-batches commonBatchesList',
@@ -129,6 +133,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/notifications notifyList',
       'GET /api/v1/notify-prefs notifyGetPrefs',
       'GET /api/v1/org/info orgGetInfo',
+      'GET /api/v1/org/mail orgGetMail',
       'GET /api/v1/projects orgListProjects',
       'GET /api/v1/projects/{id}/close-plan orgGetProjectClosePlan',
       'GET /api/v1/projects/{id}/period-plan orgGetProjectPeriodPlan',
@@ -179,9 +184,11 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/areas/{areaId}/versions/{ver}/term-analysis termAnalysisRun',
       'POST /api/v1/areas/{areaId}/versions/{ver}/trash/purge modelVersionsPurgeTrash',
       'POST /api/v1/audit/client-events auditClientEvent',
+      'POST /api/v1/auth/break-glass authBreakGlass',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
+      'POST /api/v1/auth/sso/saml/acs authSsoSamlAcs',
       'POST /api/v1/candidates candidatesRegister',
       'POST /api/v1/candidates/{id}/guide candidatesGuide',
       'POST /api/v1/candidates/{id}/link candidatesLink',
@@ -213,6 +220,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
       'POST /api/v1/notifications/read notifyMarkRead',
+      'POST /api/v1/org/mail/test orgTestMail',
       'POST /api/v1/projects orgCreateProject',
       'POST /api/v1/projects/{id}/close orgCloseProject',
       'POST /api/v1/publications publicationsCreate',
@@ -240,6 +248,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
       'PUT /api/v1/areas/{areaId}/term-draft termDraftSave',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work modelVersionsSetWork',
+      'PUT /api/v1/auth/policy authUpdatePolicy',
       'PUT /api/v1/common-batches/{id}/picks commonBatchesPick',
       'PUT /api/v1/common-batches/{id}/supplements/{codeId} commonBatchesSetSupplement',
       'PUT /api/v1/dict-batches/{id}/mapping dictBatchesUpdateMapping',
@@ -247,6 +256,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/notify-prefs notifySetPrefs',
       'PUT /api/v1/org/info orgUpdateInfo',
+      'PUT /api/v1/org/mail orgUpdateMail',
       'PUT /api/v1/rule-policy rulePolicySave',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
       'PUT /api/v1/types/{ab} typesUpdate',
@@ -305,7 +315,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 
   it('x-errors는 가드 메타데이터 + 핸들러 @Errors에서 자동 — 로그인 · 감사 목록', () => {
     expect(opOf(built, 'POST', '/api/v1/auth/login')!['x-errors']).toEqual([
-      'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'SESSION_ORIGIN_MISMATCH',
+      'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_SSO_ONLY', 'AUTH_TEMP_PASSWORD_EXPIRED', 'SESSION_ORIGIN_MISMATCH',
       'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
     ]);
     // [TPF138-06] 로그인의 400 · 413 · 415 VALIDATION_MALFORMED와 500 SERVER_INTERNAL이 응답 칸에 있다
@@ -315,7 +325,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       expect(login.responses[st]?.description, st).toContain(code);
     }
     expect(opOf(built, 'GET', '/api/v1/audit/events')!['x-errors']).toEqual([
-      'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'FORBIDDEN', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
+      'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'SESSION_PASSWORD_EXPIRED', 'FORBIDDEN', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
     ]);
     expect(opOf(built, 'GET', '/api/v1/auth/me')!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SERVER_INTERNAL']);
   });
@@ -340,7 +350,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(195); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(205); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -351,6 +361,14 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/logout': '@session',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
+      // T-P4-302 — 인증 방식 · SSO · 비상 로그인(공개 다섯은 open-operations.json, D-143)
+      'GET /api/v1/auth/options': '@public',
+      'GET /api/v1/auth/sso/start': '@public',
+      'POST /api/v1/auth/sso/saml/acs': '@public',
+      'GET /api/v1/auth/sso/oidc/callback': '@public',
+      'POST /api/v1/auth/break-glass': '@public',
+      'GET /api/v1/auth/policy': 'users',
+      'PUT /api/v1/auth/policy': 'users',
       'GET /api/v1/audit/events': 'audit.view',
       'GET /api/v1/audit/events/export': 'audit.view',
       'POST /api/v1/audit/client-events': ['model.edit', 'out.export', 'model.view'],
@@ -548,6 +566,10 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/me/role-request': '@session',
       'POST /api/v1/me/role-request/withdraw': '@session',
       'GET /api/v1/projects/{id}/period-plan': 'settings',
+      // T-P4-303 메일 설정 · 시험 발송(D-143 ③ — 계약 auth-sso.openapi.json)
+      'GET /api/v1/org/mail': 'settings',
+      'PUT /api/v1/org/mail': 'settings',
+      'POST /api/v1/org/mail/test': 'settings',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -602,7 +624,8 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     const actor = { id: 'u1', name: '시험', roles: [], systems: [], status: 'active' } as unknown as Actor;
     // 쓰기 요청은 공용 클라이언트처럼 세션 계정의 행위자 헤더를 붙인다(F-721) — 헤더 없는 경우는 아래에서 따로
     const run = async (r: RouteInfo, session: unknown, headers: Record<string, string> = { 'x-neodb-actor': actor.id }) => {
-      const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }) } as never);
+      // pwDays — 임시 비밀번호가 아닌 변경 전용 세션(기한 지남)의 문구 값(TP4302-06)
+      const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }), pwDays: async () => 90 } as never);
       const req = { method: r.method, url: r.path, headers, cookies: { neodb_sid: 't' } };
       const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => r.handler, getClass: () => r.controller } as never;
       try { return await guard.canActivate(ctx); } catch (e) { return (e as HttpException).getStatus(); }
@@ -640,7 +663,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(195); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(205); // T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

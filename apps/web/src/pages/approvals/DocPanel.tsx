@@ -743,6 +743,8 @@ export interface DocPanelProps {
   onRetry: () => void;
   me: Me;
   today: string;
+  /** 결재 날짜(KST) — 머문 일 · 기한 넘김에만(TP4107-R05). 권한 판정은 today */
+  apprDay: string;
   hq: boolean;
   marks: Marks;
   keep: Keeps;
@@ -836,7 +838,7 @@ export function DocPanel(p: DocPanelProps) {
     for (const x of depsOf(d, key, p.marks, p.keep)) nk[`${key}>${x.key}`] = true;
     p.setMarks(p.marks, nk, `${key}|data-unrej`);
   };
-  const age = docAge(d, p.today);
+  const age = docAge(d, p.apprDay);
   const rj = rejTotal(d, m);
   const mFail = modelRecheckFails(d);
   const tabs: Array<[TabKey, ReactNode]> = [
@@ -919,7 +921,7 @@ export function DocPanel(p: DocPanelProps) {
             )}
             <span className="sep" aria-hidden="true" />
             <span>
-              {age}일째{docLate(d, p.today) && <b className="u-danger"> · 기한 넘김</b>}
+              {age}일째{docLate(d, p.apprDay) && <b className="u-danger"> · 기한 넘김</b>}
             </span>
           </div>
         )}

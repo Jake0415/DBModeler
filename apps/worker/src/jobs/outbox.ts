@@ -1,7 +1,7 @@
 // outbox 전달(T-P2-201, 설계 §13.5) — 업무 트랜잭션이 outbox.events에 쓴 행을 topic별 처리기로 넘기고 전달 표시한다.
 // 업무 키 중복 억제는 쓰는 쪽(@neodb/db writeOutbox — biz_key 고유), 겹치는 전달은 행 잠금(FOR UPDATE SKIP LOCKED)이 막는다.
 // 행 재시도: 실패하면 시도 수 +1 · 마지막 오류 · 다음 시도 시각(30초 × 2^(n−1), 최대 1시간). 상한(5회)을 넘으면 실패 목록(failed_at).
-// 처리기 없는 topic은 전달 표시만 한다.
+// 처리기 없는 topic은 전달 표시만 한다 — 단 OUTBOX_HELD_TOPICS(처리기 예정)는 처리기가 올 때까지 가져오지 않는다.
 // 깨우기(T-P2-203 · 조정자 결정): 1분 cron 예약(OUTBOX_DISPATCH_CRON — 설치가 등록). 업무 트랜잭션 직후 즉시 보내기는 하지 않는다(최대 1분 지연).
 //
 // 처리기 계약(F-338) — 처리기는 같은 행(같은 biz_key)으로 두 번 이상 불릴 수 있다. 반드시 멱등이어야 한다:
@@ -20,10 +20,16 @@ export const OUTBOX_LIMITS = Object.freeze({
   maxAttempts: 5,
   retryBaseSec: 30,
   retryMaxSec: 3600,
-  topics: ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done'] as const,
+  topics: ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request'] as const,
   /** 한 번에 가져올 행 */
   batch: 50,
 });
+
+/**
+ * 처리기가 아직 없는 topic(T-P4-301이 목록에 더함 — 비상 로그인 공지 = T-P4-302, 확인 요청 메일 = T-P4-303이 처리기를 단다).
+ * 처리기가 넘겨지지 않으면 가져오지 않고 그대로 둔다 — 전달 표시(공지 · 메일 유실)도 실패 처리(시도 수 소모)도 하지 않고, 처리기가 생긴 뒤 전달이 가져간다.
+ */
+export const OUTBOX_HELD_TOPICS = Object.freeze(['auth.break_glass', 'org.admin_request'] as const);
 
 export const outboxNextDelaySec = (attempts: number): number =>
   Math.min(OUTBOX_LIMITS.retryMaxSec, OUTBOX_LIMITS.retryBaseSec * 2 ** Math.max(0, attempts - 1));
@@ -56,7 +62,7 @@ export interface DispatchResult {
 type Queryable = Pick<pg.Pool, 'connect'>;
 
 const PICK_SQL = `SELECT id, biz_key, topic, payload, attempts FROM outbox.events
-  WHERE delivered_at IS NULL AND failed_at IS NULL AND available_at <= now()
+  WHERE delivered_at IS NULL AND failed_at IS NULL AND available_at <= now() AND NOT (topic = ANY($2::text[]))
   ORDER BY available_at, id LIMIT $1 FOR UPDATE SKIP LOCKED`;
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 2000);
@@ -68,9 +74,10 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).sli
 export async function dispatchOutbox(pool: Queryable, opts: { handlers: OutboxHandlers; batch?: number; signal?: AbortSignal }): Promise<DispatchResult> {
   const out: DispatchResult = { delivered: 0, retried: 0, failed: 0 };
   const c = await pool.connect();
+  const held = OUTBOX_HELD_TOPICS.filter((t) => !(opts.handlers as Record<string, OutboxHandler | undefined>)[t]);
   try {
     await c.query('BEGIN');
-    const { rows } = await c.query<{ id: string; biz_key: string; topic: string; payload: Record<string, unknown>; attempts: number }>(PICK_SQL, [opts.batch ?? OUTBOX_LIMITS.batch]);
+    const { rows } = await c.query<{ id: string; biz_key: string; topic: string; payload: Record<string, unknown>; attempts: number }>(PICK_SQL, [opts.batch ?? OUTBOX_LIMITS.batch, held]);
     for (const r of rows) {
       if (opts.signal?.aborted) break;
       const attempt = r.attempts + 1;

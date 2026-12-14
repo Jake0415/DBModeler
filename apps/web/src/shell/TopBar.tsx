@@ -6,7 +6,7 @@
  */
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { useApi, useMeData, useToday } from '../context';
+import { useApi, useApprToday, useMeData, useToday } from '../context';
 import { docLate, hasQueue } from '../pages/approvals/apprRules';
 import { useShellDialogs } from './ShellDialogs';
 import { BASKET_PERM, resolveTopMenu, type ResolvedEntry, type ResolvedTop } from '../nav/menu';
@@ -18,6 +18,7 @@ import { Icon, Mark, SearchIcon } from './icons';
 import { DimLink } from './Reason';
 import { UserMenu } from './UserMenu';
 import { ORG_NAME } from '../lib/buildInfo';
+import { orgApi, type OrgInfo } from '../pages/settings/org/orgApi';
 import { useBasket } from '../pages/dictionary/request/basketStore';
 
 function MenuItems({ items, pathname, close }: { items: ResolvedEntry[]; pathname: string; close: () => void }) {
@@ -62,6 +63,7 @@ function useApprQueue(): { n: number; late: boolean } {
   const me = useMeData();
   const api = useApi();
   const today = useToday();
+  const apprDay = useApprToday(); // 기한 넘김 = 결재 날짜(KST), 권한(hasQueue)은 공용 오늘(TP4107-R05)
   const q = useQuery({
     queryKey: ['approvals', 'list', 'top-count', me.id],
     queryFn: async ({ signal }) => {
@@ -74,7 +76,7 @@ function useApprQueue(): { n: number; late: boolean } {
     retry: false,
   });
   const mine = q.data ?? [];
-  return { n: mine.length, late: mine.some((d) => docLate(d, today)) };
+  return { n: mine.length, late: mine.some((d) => docLate(d, apprDay)) };
 }
 
 function ApprLink({ item, on, pathname }: { item: ResolvedTop; on: boolean; pathname: string }) {
@@ -136,6 +138,28 @@ export function BasketLink({ count }: { count: number }) {
   );
 }
 
+/** 설정 › 기관의 기관 정보와 같은 쿼리 키(OrgTab INFO_KEY) — 저장하면 그 화면이 setQueryData로 바로 바꿔 상단 바에도 곧장 반영된다(F-1364) */
+export const ORG_INFO_KEY = ['org', 'info'] as const;
+
+/** 상단 바 기관명 — orgGetInfo(dict.view). 읽기 전 · 실패 · 권한 없음은 빌드 설정값(ORG_NAME) */
+function useOrgName(enabled: boolean): string {
+  const api = useApi();
+  const q = useQuery<OrgInfo>({
+    queryKey: ORG_INFO_KEY,
+    enabled,
+    retry: false,
+    // 화면을 옮길 때마다 다시 읽지 않는다 — 저장은 설정 › 기관이 같은 키에 setQueryData로 바로 넣는다
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const r = await orgApi.getInfo(api, signal);
+      if (!r.ok) throw new Error(r.error.message);
+      return r.data;
+    },
+  });
+  return q.data?.name.trim() || ORG_NAME;
+}
+
 export function TopBar({ family, pathname }: { family: Family | undefined; pathname: string }) {
   const me = useMeData();
   const today = useToday();
@@ -143,13 +167,14 @@ export function TopBar({ family, pathname }: { family: Family | undefined; pathn
   const basket = accessFor(me, BASKET_PERM, today);
   const basketCount = useBasketCount();
   const dialogs = useShellDialogs();
+  const orgName = useOrgName(accessFor(me, 'dict.view', today).state === 'show');
   return (
     <header className="topbar">
       <Link className="brand" to="/" aria-label="NeoDB 홈" aria-current={family === 'home' ? 'page' : undefined}>
         <Mark />
         <span className="wm">NeoDB</span>
       </Link>
-      <span className="org">{ORG_NAME}</span>
+      <span className="org">{orgName}</span>
       <nav className="tmenu" aria-label="주 메뉴">
         {top.map((t) => (
           <TopItem key={t.key} item={t} on={t.family === family} pathname={pathname} />

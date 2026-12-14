@@ -25,7 +25,13 @@ export type RejectReason = 'read-only' | 'frozen' | 'update-too-large' | 'rate-l
 export type DenyReason =
   | 'session-invalid' // 쿠키 없음 · 변경 전용 세션 — HTTP 401 AUTH_REQUIRED에 해당
   | 'session-expired' // 세션 행 없음 · 유휴 · 절대 만료
-  | 'session-revoked' // 회수(rev) · 계정 중지 · 사용 기한 지남
+  | 'session-revoked' // 회수(rev) · 계정 중지 · 세션 행 삭제(로그아웃 · 토큰 교체)
+  /**
+   * 사용 기한(until)이 지난 계정(T-P4-305 · F-1239) — 닫는 코드는 session-revoked와 같은 4401. 중지와 겹치면 session-revoked가 먼저다.
+   * worker 만료 처리(D-148: rev + 1 · 세션 행 삭제)로 닫힐 때도 이 사유다. 다시 붙어도 열리지 않는다(세션 행이 없으면 session-expired).
+   * 이 사유를 모르는 클라이언트는 session-revoked와 같이 다루면 된다(편집 멈춤 · 다시 로그인).
+   */
+  | 'account-expired'
   | 'role-changed' // 역할 · 담당이 바뀌어 회수됐지만 이 시스템을 여전히 편집할 수 있음(F-804 · @neodb/domain COLLAB_ROLE_CHANGED) — 다시 로그인하면 이어서 편집
   | 'not-found' // 문서 이름 형식 밖 · 없는 영역 · 지운 영역 · 없는 버전 · 조회 범위 밖 — 모두 같은 답(존재 숨김 §13.2)
   | 'unsupported-sync-type' // 받지 않는 동기화 하위형

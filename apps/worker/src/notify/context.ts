@@ -2,17 +2,18 @@
 // apps/api approvals.sql.ts loadRulesCtx · toApprovalDoc과 같은 내용(앱끼리 가져올 수 없음 — intake/plan-context.ts와 같은 사정).
 import { asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type Db, type DbTx } from '@neodb/db';
-import { apprActLabel, isApprPartAct, type Actor, type ApprHistAct, type LineStep, type NotifyPrefs, type Role, type Step } from '@neodb/domain';
+import { apprActLabel, isApprPartAct, kstDate, type Actor, type ApprHistAct, type LineStep, type NotifyPrefs, type Role, type Step } from '@neodb/domain';
 import { apprLiveHist, orgPolicyOf, type NotifyApprDoc, type NotifyLiveArea, type RulesCtx } from '@neodb/rules';
 import type { NotifyHistRow, NotifyItemRow } from './appr-event.js';
 
 type Q = Db | DbTx;
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas, D = schema.documents, H = schema.docHistory, I = schema.docItems, P = schema.notifyPrefs;
 
-/** 기관 기준 오늘 — apps/api todayStr와 같은 식(서버 시간대) */
-const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-export async function loadNotifyCtx(db: Q): Promise<RulesCtx> {
+/**
+ * 기관 기준 오늘 = KST 날짜(TP4303-07 · docs/arch/05-api-contract.md 354줄 — 만료 작업 · 메일 발송과 같은 domain kstDate). 서버 시간대를 따르지 않는다:
+ * UTC 서버에서 KST 자정을 넘긴 뒤 기한이 지난 계정을 받는 사람으로 세지 않게. now = 주입한 시계(시험)
+ */
+export async function loadNotifyCtx(db: Q, now: Date = new Date()): Promise<RulesCtx> {
   const policy = await latestApprovalPolicy(db);
   const users = await db.select({
     u: U,
@@ -23,7 +24,7 @@ export async function loadNotifyCtx(db: Q): Promise<RulesCtx> {
   const systems = await db.select({ code: schema.systems.code, finalModel: schema.systems.finalModel }).from(schema.systems).where(isNull(schema.systems.deletedAt));
   const areaSys = new Map((await db.select({ id: schema.areas.id, code: schema.areas.systemCode }).from(schema.areas)).map((a) => [a.id, a.code]));
   return {
-    today: today(), org: orgPolicyOf(policy, systems), systemOfArea: (a) => areaSys.get(a) ?? null,
+    today: kstDate(now), org: orgPolicyOf(policy, systems), systemOfArea: (a) => areaSys.get(a) ?? null,
     users: users.map(({ u, roles, systems: sys, areas }): Actor => ({ id: u.id, name: u.name, roles, systems: sys, areas, status: u.status, kind: u.kind, until: u.until ?? undefined, viewScope: u.viewScope ?? undefined, pwTemp: u.pwTemp })),
   };
 }

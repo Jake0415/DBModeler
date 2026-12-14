@@ -20,6 +20,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SESSION_ORIGIN_MISMATCH",
           "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
@@ -171,6 +172,12 @@
                     "value": {
                       "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
                       "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 먼저 정하세요"
                     }
                   },
                   "FORBIDDEN": {
@@ -379,6 +386,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "NOT_FOUND",
@@ -489,6 +497,12 @@
                       "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
                     }
                   },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "code": "FORBIDDEN",
@@ -556,6 +570,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SESSION_ORIGIN_MISMATCH",
           "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
@@ -693,6 +708,12 @@
                     "value": {
                       "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
                       "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 먼저 정하세요"
                     }
                   },
                   "FORBIDDEN": {
@@ -858,6 +879,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "NOT_FOUND",
@@ -958,6 +980,12 @@
                       "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
                     }
                   },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "code": "FORBIDDEN",
@@ -1027,6 +1055,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "FORBIDDEN_SCOPE",
           "NOT_FOUND",
@@ -1121,6 +1150,12 @@
                     "value": {
                       "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
                       "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 먼저 정하세요"
                     }
                   },
                   "FORBIDDEN": {

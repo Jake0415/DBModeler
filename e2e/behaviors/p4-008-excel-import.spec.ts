@@ -295,6 +295,38 @@ test('[BH-excel-import-075] 도메인 — 분류 · 타입 · 길이를 고치�
   await expect(abbr).toContainText(/_V93/);
 });
 
+test('[BH-excel-import-086][F-1390][TP4002c-01] 도메인 목업 5행 — 파일 도메인명 건수N5 ≠ 분류+타입+길이면 D-NAMERULE, [제안 적용]으로 수량N5 · QTY_N5 → [되돌리기]로 건수N5 · 앞 약어 · D-NAMERULE 복원', async ({ page, accountAuth, baseURL }) => {
+  await login(page, accountAuth, 'tmodin');
+  // 자료는 업로드 파일로만(DB 직접 쓰기 없음). 도메인 파일 양식에는 영문약어명 열이 없어 약어는 적힌 이름의 분류 단어(건수)로 짓는다 — 공통 시드 건수 = NOCS(목업 CNT_N5 자리)
+  const id = await toReview(page, '도메인', '도메인5행.xlsx', await smallXlsx(headerOf('domain', ['dg', 'type', 'len', 'desc', 'name']), [['수량', 'N', '5', '5자리 건수', '건수N5']], '도메인'));
+  const c = await apiLogin(baseURL!, 'tmodin');
+  const one = async () => (await getRows(c, id)).find((r) => r.r === 2)! as unknown as { st: string; rule: string | null; why: string; values: Record<string, string> };
+  // 첫 판정 — 파일 이름을 덮어쓰지 않는다(목업 412: ‘도메인명 ‘건수N5’ ≠ 분류+타입+길이 ‘수량N5’’)
+  await expect(badge(page, 2)).toHaveText('오류');
+  // 이름 칸(오류 칸 — 접근 가능한 이름은 aria-label이라 표시 텍스트로 본다, ReviewStep 오류 칸 data-f)
+  const nameCell = rowAt(page, 2).locator('td[data-f="name"]');
+  await expect(nameCell).toHaveText('건수N5');
+  const f0 = await one();
+  expect([f0.values.name, f0.st, f0.rule, f0.why]).toEqual(['건수N5', 'err', 'D-NAMERULE', "도메인명 '건수N5' ≠ 분류+타입+길이 '수량N5'"]);
+  // 첫 약어 = 적힌 이름의 분류 단어(공통 시드 건수 = NOCS) + _N5
+  expect(f0.values.abbr).toBe('NOCS_N5');
+  // 행 상세 수정 제안 → [제안 적용]
+  await rowAt(page, 2).click();
+  await page.locator('#pn-row #apply-fix').click();
+  await expect(toastWith(page, /^2행을 보정했습니다 — /)).toBeVisible();
+  await expect(rowAt(page, 2).locator('td').filter({ hasText: '수량N5' }).first()).toBeVisible();
+  const f1 = await one();
+  expect([f1.values.name, f1.values.abbr]).toEqual(['수량N5', 'QTY_N5']);
+  // 도구 줄 [되돌리기] — 제안 적용 전 이름 · 약어 · 판정으로
+  await page.locator('#undo-btn').click();
+  await expect(toastWith(page, /되돌렸습니다 — 2행 수정 제안 적용/)).toBeVisible();
+  await expect(nameCell).toHaveText('건수N5');
+  await expect(badge(page, 2)).toHaveText('오류');
+  const f2 = await one();
+  await c.dispose();
+  expect([f2.values.name, f2.values.abbr, f2.st, f2.rule]).toEqual(['건수N5', 'NOCS_N5', 'err', 'D-NAMERULE']);
+});
+
 test('[BH-excel-import-076] 용어 — 용어명을 고쳐 미등록 단어가 생기면 다시 분해해 오류 T-UNKWORD ‘미등록 단어: {단어명} — 단어부터 등록하세요’(처음부터 미등록인 행과 같은 사유)', async ({ page, accountAuth }) => {
   await login(page, accountAuth, 'tmodin');
   // 공백이 든 이름(T-SPACE — 이름 칸 오류)으로 시작해 이름을 고친다. 3행 = 처음부터 같은 이름(비교 기준)

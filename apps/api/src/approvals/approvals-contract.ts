@@ -296,6 +296,11 @@ export const APPROVALS_SCHEMAS = {
         "type": "boolean",
         "description": "지금 단계를 내가 처리할 수 있음(canUserAct)"
       },
+      "stepAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "지금 단계에 들어온 시각 — 앞 단계의 마지막 승인(실행 취소한 결정 제외), 첫 단계면 신청 시각. 진행 중 문서(da · biz · final)에만 있다. 머문 일 · 기한 넘김을 이 값부터 센다(목업 app.js docAge 2705줄 · rules stepEnteredAt — 결재 집계와 같은 기준, TP4107-01 · D-139). 선택 칸"
+      },
       "n": {
         "type": "integer",
         "minimum": 0,
@@ -411,6 +416,11 @@ export const APPROVALS_SCHEMAS = {
       "myTurn": {
         "type": "boolean",
         "description": "지금 단계를 내가 처리할 수 있음(canUserAct)"
+      },
+      "stepAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "지금 단계에 들어온 시각 — 앞 단계의 마지막 승인(실행 취소한 결정 제외), 첫 단계면 신청 시각. 진행 중 문서(da · biz · final)에만 있다. 머문 일 · 기한 넘김을 이 값부터 센다(목업 app.js docAge 2705줄 · rules stepEnteredAt — 결재 집계와 같은 기준, TP4107-01 · D-139). 선택 칸"
       },
       "n": {
         "type": "integer",

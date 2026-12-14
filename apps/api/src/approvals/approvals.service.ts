@@ -6,7 +6,9 @@ import {
   type ApprDenyReason, type AuditValues, type CheckProblem, type Dbms, type DictBasketItem, type DictItemOp, type DictKind, type ErrorCode, type ModelCheckGroup, type ModelCheckItem, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
-  apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, proxyDeny, recheckTargets, reservationKeyText,
+  apprLiveHist, apprRecheckKeys, apprStats, apprTransition, apprUndo, approversFor, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, proxyDeny, recheckTargets, reservationKeyText,
+  // 결재 집계용 단계 진입 시각(TP4107-01) — 이 파일의 stepEnteredAt(TP4202-R02 — 실행 취소 복귀를 재진입으로)과 이름이 겹쳐 별칭
+  stepEnteredAt as rulesStepEnteredAt,
   policyLoosenWhat, policyUpdateLoosening, selfApprovalHasFinal, type ApprFlowDoc, type ApprStats, type ApprTransitionResult, type PermId, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -51,6 +53,8 @@ type ActKind = Exclude<ApprAct, 'recheck_fail'>;
 export interface ApprovalSummaryDto {
   id: string; type: 'dict' | 'model'; step: Step; title: string; req: string; reqName?: string;
   line: { steps: string[]; systemCode: string | null; policyVer: number }; area: string | null; createdAt: string; doneAt: string | null; rev: number; myTurn: boolean;
+  /** 지금 단계에 들어온 시각 — 진행 중 문서만(rules stepEnteredAt, TP4107-01 · D-139) */
+  stepAt?: string;
   /** 건수 — 사전 = 신청 항목 수 · 모델 = 제출 사본의 엔터티 수(T-P2-G6F16) */
   n: number;
   /** 엑셀 일괄 문서의 묶음(T-P3-103 · 계약 ApprovalBatchRef) — 바구니 · 모델 문서는 칸 없음 */
@@ -191,6 +195,9 @@ export function warnAtSubmitOf(items: ReadonlyArray<{ key: string; name: string;
 }
 
 const iso = (d: Date | string | null): string | null => (d === null ? null : d instanceof Date ? d.toISOString() : new Date(d).toISOString());
+/** 지금 단계 진입 시각(TP4107-01) — 결재 집계(appr-stats.sql loadStatDocs)와 같은 입력: 실행 취소한 결정을 뺀 이력 + rules stepEnteredAt */
+const stepAtOf = (d: DocRow, hist: readonly HistRow[]): string =>
+  rulesStepEnteredAt({ line: d.line, step: d.step, createdAt: iso(d.createdAt)!, hist: apprLiveHist(hist.map((h) => ({ ...h, whoId: h.who }))).map((h) => ({ step: h.step, act: h.act, at: iso(h.at)! })) });
 const notFound = () => fail('NOT_FOUND');
 const forbidden = (msg: string, detail?: unknown) => new AppError(ERRORS.FORBIDDEN.status, 'FORBIDDEN', msg, undefined, detail);
 
@@ -342,6 +349,7 @@ export class ApprovalsService {
       line: { steps: [...d.line], systemCode: d.systemCode, policyVer: d.policyVer }, area: d.area,
       createdAt: iso(d.createdAt)!, doneAt: iso(d.doneAt), rev: Number(d.rev),
       myTurn: (APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) && canUserAct(ctx, me, doc, d.step),
+      ...((APPR_REVIEW_STEPS as readonly Step[]).includes(d.step) ? { stepAt: stepAtOf(d, hist) } : {}),
       n,
       ...(batch ? { batch } : {}),
       ...(common ? { common } : {}),

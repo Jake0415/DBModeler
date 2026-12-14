@@ -26,6 +26,8 @@ import { CODES_SCHEMAS } from '../dict/codes-contract.js';
 import { TERM_WIZARD_SCHEMAS } from '../term-wizard/term-wizard-contract.js';
 import { ORG_SCHEMAS } from '../org/org-contract.js';
 import { IAM_ME_SCHEMAS } from '../iam/iam-me-contract.js';
+import { AUTH_SSO_SCHEMAS } from '../auth/auth-sso-contract.js';
+import { MAIL_SCHEMAS } from '../org/mail-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -81,13 +83,15 @@ export const SCHEMAS = {
   LoginRequest: { type: 'object', required: ['id', 'password'], properties: { id: str, password: str } },
   LoginResult: {
     type: 'object',
-    required: ['ok', 'pwChangeRequired'],
-    properties: { ok: { const: true }, pwChangeRequired: { ...bool, description: '임시 비밀번호 — 바꾸기 전에는 비밀번호 변경만 된다' } },
+    // T-P4-302 — auth-sso 조각 LoginAuthFields(x-adds-to LoginResult): 새 비밀번호 단계 이유 · 기한 일수
+    required: ['ok', 'pwChangeRequired', ...AUTH_SSO_SCHEMAS.LoginAuthFields.required],
+    properties: { ok: { const: true }, pwChangeRequired: { ...bool, description: '임시 비밀번호 · 비밀번호 기한 지남 — 바꾸기 전에는 비밀번호 변경만 된다' }, ...AUTH_SSO_SCHEMAS.LoginAuthFields.properties },
   },
   ChangePasswordRequest: { type: 'object', required: ['current', 'next'], properties: { current: str, next: str } },
   Me: {
     type: 'object',
-    required: ['id', 'name', 'roles', 'roleNames', 'systems', 'kind', 'until', 'pwChangeRequired', 'can'],
+    // T-P4-302 — auth-sso 조각 MeAuthFields(x-adds-to Me): 계정 인증 · 세션 남은 시간 값 · 비밀번호 기한
+    required: ['id', 'name', 'roles', 'roleNames', 'systems', 'kind', 'until', 'pwChangeRequired', 'can', ...AUTH_SSO_SCHEMAS.MeAuthFields.required],
     properties: {
       id: str,
       name: str,
@@ -100,6 +104,7 @@ export const SCHEMAS = {
       can: { type: 'array', items: str, description: '할 수 있는 권한 id(packages/rules PERMS)' },
       org: { ...str, description: '선택 칸(T-P3-045 · BH-_shell-039) — 내 소속(부서). 적지 않았으면 빈 글자' },
       mail: { ...str, description: '선택 칸(T-P3-045 · BH-_shell-039) — 내 메일' },
+      ...AUTH_SSO_SCHEMAS.MeAuthFields.properties,
     },
   },
   AuditListItem: {
@@ -299,6 +304,10 @@ export const SCHEMAS = {
   ...ORG_SCHEMAS,
   // ---- 마이페이지 · 결재 위임 · 감사 범위 칸(T-P4-202) — 계약 조각 iam-me.openapi.json 그대로(AuditViewScope는 x-adds-to AuditEventPage — 위 scope 칸)
   ...IAM_ME_SCHEMAS,
+  // ---- 인증 방식 · SSO · 비상 로그인 · 세션 남은 시간(T-P4-302) — 계약 조각 auth-sso.openapi.json 그대로(x-adds-to 칸은 위 Me · LoginResult에)
+  ...AUTH_SSO_SCHEMAS,
+  // ---- 메일 설정 · 시험 발송(T-P4-303 · D-143 ③) — 계약 조각 auth-sso.openapi.json의 /org/mail 3개 그대로
+  ...MAIL_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

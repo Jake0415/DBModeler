@@ -114,6 +114,17 @@ describe('outbox 전달', () => {
     expect(calls).toBe(1);
   });
 
+  it('[ARCH-13.5] 처리기가 아직 없는 topic(auth.break_glass · org.admin_request)은 전달 표시 · 시도 소모 없이 그대로 두고, 처리기가 오면 그때 전달한다', async () => {
+    for (const topic of ['auth.break_glass', 'org.admin_request'] as const) await appDb.db.transaction((tx) => writeOutbox(tx, { bizKey: `held:${topic}`, topic, payload: { k: topic } }));
+    await dispatchOutbox(appPool, { handlers: {} });
+    for (const topic of ['auth.break_glass', 'org.admin_request']) expect(await row(`held:${topic}`)).toMatchObject({ attempts: 0, delivered_at: null, failed_at: null, last_error: null });
+    const got: string[] = [];
+    await dispatchOutbox(appPool, { handlers: { 'auth.break_glass': async (e) => void got.push(e.bizKey) } });
+    expect(got).toEqual(['held:auth.break_glass']);
+    expect((await row('held:auth.break_glass')).delivered_at).toBeInstanceOf(Date);
+    expect(await row('held:org.admin_request')).toMatchObject({ attempts: 0, delivered_at: null });
+  });
+
   it('[F-338] 같은 업무 키를 두 번 쓰면 한 행만 남는다(두 번째 written: false)', async () => {
     const a = await put('dict.applied:D-338');
     const b = await put('dict.applied:D-338');

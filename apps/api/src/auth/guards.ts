@@ -42,8 +42,9 @@ export class AppGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<FastifyRequest>();
     // 권한 표시는 OpenAPI 내보내기(x-perm)와 같은 읽기 함수로(05 §4-1 2)
-    const { perm, pwChangeAllowed } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const { perm, pwChangeAllowed, crossSiteForm } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
+    // 출처 검사 제외는 공개 경로의 CrossSiteForm 표시(SAML ACS — IdP 사이트의 폼 POST)뿐이다(readPermMeta가 공개일 때만 true)
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !crossSiteForm) {
       const origin = req.headers.origin;
       if (origin && !sameHost(origin, req.headers.host)) throw fail('SESSION_ORIGIN_MISMATCH');
     }
@@ -58,7 +59,11 @@ export class AppGuard implements CanActivate {
     // 쓰기 전에 409. 앞 계정 권한으로 판정되거나 403 이유로 새 계정 권한이 드러나지 않게 먼저 본다. 설정으로 끄지 않는다
     const actorReason = actorRejectReason(req, r.session.actor.id);
     if (actorReason) throw fail('SESSION_ACTOR_MISMATCH', undefined, { detail: { reason: actorReason } satisfies ActorMismatchDetail });
-    if (req.session.pwChangeOnly && !pwChangeAllowed) throw fail('SESSION_PASSWORD_CHANGE_REQUIRED');
+    // 변경 전용 세션 — 임시 비밀번호면 SESSION_PASSWORD_CHANGE_REQUIRED, 아니면 비밀번호 기한 지남(로그인 pwChangeReason expired)이라 SESSION_PASSWORD_EXPIRED(TP4302-06)
+    if (req.session.pwChangeOnly && !pwChangeAllowed) {
+      if (req.session.actor.pwTemp) throw fail('SESSION_PASSWORD_CHANGE_REQUIRED');
+      throw fail('SESSION_PASSWORD_EXPIRED', { days: await this.sessions.pwDays() });
+    }
     // '@session' · 표시 없음(undefined)은 세션만 확인한다
     // 권한 id 배열(05 §1-1 OR)은 그중 하나라도 있으면 통과 — 어느 것이 맞는지는 서비스가 대상 상태로 다시 판정(T-P2-202)
     const pids = permIdsOf(perm);

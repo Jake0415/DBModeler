@@ -380,7 +380,7 @@ describe('[F-363] 409 복구가 끝난 뒤 늦게 실패한 일반 조회', () =
 });
 
 describe('기관 정보(T-P2-G6F07 → T-P4-103 orgGetInfo)', () => {
-  it('[SC-40] 설정 › 기관 절 순서(목업) — 기관 정보 · 사업 · 외부 계정 · 결재 · 도메인 그룹 · 분류. 기관 정보를 읽지 못하면 칸을 잠그고 이유', async () => {
+  it('[SC-40] 설정 › 기관 절 순서(목업 57 ~ 97줄) — 기관 정보 · 사업 · 외부 계정 · 결재 · 알림 · 연결(메일 알림 · 도메인 그룹 · 분류 — T-P4-304). 기관 정보를 읽지 못하면 칸을 잠그고 이유', async () => {
     await open();
     const pane = await waitFor(() => {
       const p = document.querySelector<HTMLElement>('#st-pane-org');
@@ -388,7 +388,9 @@ describe('기관 정보(T-P2-G6F07 → T-P4-103 orgGetInfo)', () => {
       return p!;
     });
     const secs = [...pane.querySelectorAll('h3.set-sec')].map((h) => h.textContent);
-    expect(secs).toEqual(['기관 정보', '사업 · 외부 계정', '결재', '도메인 그룹 · 분류']);
+    expect(secs).toEqual(['기관 정보', '사업 · 외부 계정', '결재', '알림 · 연결']);
+    // 알림 · 연결 절 = 메일 알림 행 다음 도메인 그룹 · 분류 행(목업 89 ~ 94줄)
+    expect([...pane.querySelectorAll('.set-row .l > b')].slice(-2).map((b) => b.textContent)).toEqual(['메일 알림', '도메인 그룹 · 분류']);
     // 이 시험의 모의 서버는 /api/v1/org/info를 주지 않는다 — 편집 칸은 잠기고 이유가 보인다(결재 절은 그대로)
     await waitFor(() => expect(document.getElementById('org-info-err')?.textContent).toContain('기관 정보를 불러오지 못했습니다'));
     expect((screen.getByLabelText('기관명') as HTMLInputElement).disabled).toBe(true);

@@ -19,8 +19,12 @@ const ROOT = resolve(__dirname, '../..');
 
 export interface CollabHandle { proc: ChildProcess; port: number; url: string; secretFile: string }
 
-/** collab을 띄우고 듣기 시작할 때까지 기다린다 */
-export async function startCollab(timeoutMs = 90_000): Promise<CollabHandle> {
+/**
+ * collab을 띄우고 듣기 시작할 때까지 기다린다.
+ * onSpawn(선택 — TP4108-R03): 자식 프로세스를 띄운 **즉시** 핸들(port 0 · url '')을 넘긴다. 준비 실패 · 그 뒤 종료 확인 실패로 이 함수가 던져도
+ * 호출부가 그 프로세스를 알고 DB 복원 전에 끝났는지 확인할 수 있게. 넘기지 않으면 예전과 같다.
+ */
+export async function startCollab(timeoutMs = 90_000, onSpawn?: (h: CollabHandle) => void): Promise<CollabHandle> {
   const win = process.platform === 'win32';
   if (!existsSync(resolve(ROOT, 'apps/collab/dist/main.js'))) execFileSync(win ? 'npx.cmd' : 'npx', ['tsc', '-b', 'apps/collab'], { cwd: ROOT, stdio: 'ignore', shell: win });
   const dir = resolve(ROOT, 'test-results');
@@ -32,6 +36,7 @@ export async function startCollab(timeoutMs = 90_000): Promise<CollabHandle> {
     env: { ...process.env, COLLAB_HOST: '127.0.0.1', COLLAB_PORT: '0', COLLAB_RPC_PORT: '0', COLLAB_RPC_SECRET_FILE: secretFile },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  onSpawn?.({ proc, port: 0, url: '', secretFile });
   let errTail = '';
   let port: number;
   try {

@@ -64,7 +64,8 @@ async function toPreview(page: Page): Promise<void> {
   await sawReading;
   await expect(step(page)).toContainText('검사 · 미리보기', { timeout: 60_000 });
 }
-const tblRow = (page: Page, phys: string) => page.locator('#xi-tbl tr').filter({ has: page.locator('td', { hasText: new RegExp(`^${phys}$`) }) });
+// 물리명 칸(첫 칸)으로만 찾는다 — 빈 논리명 테이블은 논리명 칸에 물리명이 보여(목업 317줄 t.n) 다른 행의 논리명과 같을 수 있다(T-P4-109f · 조정자 허락)
+const tblRow = (page: Page, phys: string) => page.locator('#xi-tbl tr').filter({ has: page.locator('td:first-child', { hasText: new RegExp(`^${phys}$`) }) });
 
 test('[BH-import-excel-080][BH-import-excel-082] 엔터티명 · 속성명 중복(논리명, 빈 논리명은 물리명) — 막는 오류 문구(행 · 근거) · 두 테이블 모두 ‘중복 — 등록 불가’ · 빼고 가져오면 요약 ‘제외 n(오류 0 · 중복 n)’', async ({ page, accountAuth }) => {
   const P = `P109D${RUN}`;

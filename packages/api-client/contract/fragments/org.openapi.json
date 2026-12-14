@@ -20,6 +20,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL"
         ],
@@ -136,6 +137,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -364,6 +366,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "VALIDATION_FORMAT"
@@ -523,6 +526,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -748,6 +752,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -1013,6 +1018,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "NOT_FOUND"
@@ -1140,6 +1146,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -1461,6 +1468,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "VALIDATION_FORMAT"
@@ -1657,13 +1665,22 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "NOT_FOUND"
         ],
         "parameters": [
           {
-            "$ref": "#/components/parameters/AdminRequestId"
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "관리 변경 확인 요청 id 또는 요청 번호(AR-… — 알림 링크, D-142). 열람 범위는 같다(없거나 볼 수 없으면 404)"
           }
         ],
         "responses": {
@@ -1836,6 +1853,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -2148,6 +2166,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -2405,6 +2424,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -2631,6 +2651,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
@@ -2870,6 +2891,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL"
         ],
         "responses": {
@@ -3011,6 +3033,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL"
         ],
         "responses": {
@@ -3116,6 +3139,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "SESSION_ACTOR_MISMATCH",
@@ -3363,6 +3387,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "SESSION_ACTOR_MISMATCH",
@@ -3582,6 +3607,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL"
         ],
         "responses": {
@@ -3676,6 +3702,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "SESSION_ACTOR_MISMATCH",
@@ -3898,6 +3925,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "SESSION_ACTOR_MISMATCH",
@@ -4117,6 +4145,7 @@
           "SESSION_EXPIRED",
           "SESSION_REVOKED",
           "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
           "SERVER_INTERNAL",
           "NOT_FOUND"

@@ -708,7 +708,8 @@ describe('저장 바 · 탭 · 주소', () => {
       const { f } = open(undefined, who);
       await waitFor(() => expect(loc()).toBe('/error?code=403&need=Admin&what=%EC%84%A4%EC%A0%95'));
       expect(orgSent(f, 'GET', '/api/v1/projects').length).toBe(0);
-      expect(orgSent(f, 'GET', '/api/v1/org/info').length).toBe(0);
+      // 상단 바 기관명(F-1364 — T-P4-107)만 기관 정보를 한 번 읽는다(dict.view). 설정 화면은 부르지 않는다
+      await waitFor(() => expect(orgSent(f, 'GET', '/api/v1/org/info').length).toBe(1));
       cleanup();
     }
   });

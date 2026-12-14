@@ -208,6 +208,8 @@ export function suggestFix(kind: DictBatchKind, r: DictBatchRow, pol?: Pick<Chec
  * 앞 행 → 뒤 행의 되돌리기 본문. 값은 바뀐 칸만 앞 값으로, 후보 · 선택도 앞 값으로.
  * 사용 중지 사유(unuseWhy)는 되돌리지 않는다(BH-045 · 090 — 나중에 입력한 사유는 유지).
  * 계산 칸(kind의 DICT_BATCH_CALC — 도메인명 · 용어 약어)은 싣지 않는다 — 서버는 계산 칸이 든 편집을 통째로 건너뛰고, 앞 값으로 되돌린 칸에서 다시 계산한다(TP4002b-R05).
+ * 단, 구성 칸(분류 · 타입 · 길이 · 소수점)이 그대로인데 도메인명이 바뀐 작업(수정 제안 적용 — 이름 다시 계산)은 앞 도메인명을 싣는다 — 서버가 기록해 둔 이름 · 약어를 되살린다(F-1390 · 목업 undo).
+ * ID 지우고 새 항목으로(087) 바꾼 행은 원래 ID(보정 기록 id = 파일의 항목 ID)를 다시 붙인다(F-1390) — 코드값 행은 항목 ID를 코드 그룹이 정하므로 싣지 않는다.
  */
 export function inverseEdit(before: DictBatchRow, after: DictBatchRow, kind?: DictBatchKind): DictBatchEdit | null {
   const values: DictRowValues = {};
@@ -218,14 +220,25 @@ export function inverseEdit(before: DictBatchRow, after: DictBatchRow, kind?: Di
     const a = val(before, k);
     if (a !== val(after, k)) (values as Record<string, string>)[k] = a;
   }
+  // 구성 칸을 바꾼 작업도 앞 이름이 계산 값과 달랐으면(적힌 이름 그대로 판정한 행 — D-NAMERULE · 되살린 이름) 앞 이름을 싣는다 — 서버가 기록 칸의 이름 · 약어 · 유지 상태를 되살린다(TP4002c-03)
+  //   구성 칸을 바꿔 다시 계산한 이름이 앞 이름과 같아도(분류 수량 → 건수로 건수N5 그대로) 앞 이름 유지 상태가 꺼졌으므로 싣는다(TP4002c-R02)
+  if (kind === 'domain') {
+    const nb = val(before, 'name');
+    const parts = DOMAIN_PARTS.some((k) => val(before, k) !== val(after, k));
+    if (parts ? !!nb && nb !== domainNameOf(before.values) : nb !== val(after, 'name')) values.name = nb;
+  }
   const e: DictBatchEdit = { n: before.n };
   if (Object.keys(values).length) e.values = values;
   if ((before.pick ?? null) !== (after.pick ?? null)) e.pick = before.pick ?? null;
   if ((before.choice ?? null) !== (after.choice ?? null)) e.choice = before.choice ?? null;
-  // 항목 ID — 기존 항목 변경으로(088) 바꾼 행은 ID를 다시 지운다. 지운 ID(087)를 되살리는 것은 서버가 받지 않아(dupOf만) 되돌리지 않는다
+  // 항목 ID — 기존 항목 변경으로(088) 바꾼 행은 ID를 다시 지운다. 지운 원래 ID(087)는 다시 붙인다(서버는 보정 기록 id와 같을 때만 받는다 — F-1390)
   if (before.itemId === null && after.itemId !== null) e.itemId = null;
+  else if (kind !== 'code' && before.itemId && after.itemId === null && (after.fixed as Record<string, string> | null | undefined)?.id === before.itemId) e.itemId = before.itemId;
   return e.values || 'pick' in e || 'choice' in e || 'itemId' in e ? e : null;
 }
+
+/** 도메인명을 이루는 칸 — 이 칸이 바뀌면 이름은 따라 바뀌어 되돌리기도 이 칸으로 한다 */
+const DOMAIN_PARTS = ['dg', 'type', 'len', 'scale'] as const;
 
 /** 되돌리기 본문이 건드리는 칸 — ‘행:칸’ 열쇠. 계산 칸은 다른 칸을 따라 바뀌므로 빼고, 후보 · 선택도 한 칸으로 센다 */
 const editKeys = (kind: DictBatchKind, e: DictBatchEdit): string[] => [

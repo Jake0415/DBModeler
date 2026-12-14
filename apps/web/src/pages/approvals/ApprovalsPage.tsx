@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
-import { useApi, useMeData, useToday } from '../../context';
+import { useApi, useApprToday, useMeData, useToday } from '../../context';
 import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect, withFrom } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
@@ -79,6 +79,9 @@ import { ApproveDialog, RejectDialog, SelfDialog, WithdrawDialog } from './ApprD
 import { DocPanel, dropStored, readStored, selfStepText, useAreaEdit, writeStored, type PanelAct } from './DocPanel';
 import { ApprError, apprKeys, postUndo, useBoxList, useDoc, type BoxList } from './useAppr';
 import { StatsBox, canStats } from './StatsBox';
+import { ConfirmBox, useArList } from './ConfirmBox';
+import { arBoxCount, canArBox } from './confirmRules';
+import { PropsNote } from './PropsNote';
 import { StepCell } from './StepCell';
 import { addRows, type BasketRow } from '../dictionary/request/basket';
 import { basketSnapshot, updateBasketNow } from '../dictionary/request/basketStore';
@@ -151,22 +154,28 @@ export function ApprovalsPage() {
   const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
+  // 머문 일 · 기한 넘김 · 오래된 순 정렬만 KST 결재 날짜(기관 집계와 같은 경계) — 권한 판정은 공용 오늘(TP4107-R05)
+  const apprDay = useApprToday();
   const toast = useToast();
   const loc = useLocation();
   const nav = useNavigate();
   const hq = hasQueue(me, today);
   const cs = canStats(me, today);
-  const url = readUrl(loc.search, hq, cs);
+  // 확인 요청 박스(T-P4-106) — 목록 권한이 있거나 나를 받는 사람으로 한 요청이 있을 때(목업 canARbox)
+  const arQ = useArList();
+  const ab = canArBox(me, today, arQ.data?.items);
+  const url = readUrl(loc.search, hq, cs, ab);
   const statsOn = url.box === 'stats';
-  // 집계를 보는 동안 목록 자료는 ‘내 신청’을 받아 두기만 한다(그리지 않음)
-  const st: ApprUrl & { box: Box } = { ...url, box: url.box === 'stats' ? 'mine' : url.box };
+  const arOn = url.box === 'confirm';
+  // 집계 · 확인 요청을 보는 동안 목록 자료는 ‘내 신청’을 받아 두기만 한다(그리지 않음). 확인 요청 탭은 결재 문서 상세를 열지 않는다
+  const st: ApprUrl & { box: Box } = { ...url, box: url.box === 'stats' || url.box === 'confirm' ? 'mine' : url.box, sel: arOn ? null : url.sel };
   const [init] = useState(() => st);
   const set = useCallback(
     (patch: Partial<ApprUrl>, push = false) => {
-      const next = writeUrl(loc.search, { ...readUrl(loc.search, hq, cs), ...patch, isNew: false, dup: false }, hq);
+      const next = writeUrl(loc.search, { ...readUrl(loc.search, hq, cs, ab), ...patch, isNew: false, dup: false }, hq);
       if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: !push });
     },
-    [loc.pathname, loc.search, loc.hash, nav, hq, cs],
+    [loc.pathname, loc.search, loc.hash, nav, hq, cs, ab],
   );
   // 처음 열 때 주소를 정리한다(doc= → sel=, new · dup 지움 — 띠는 처음 값으로 그린다)
   useEffect(() => {
@@ -218,7 +227,7 @@ export function ApprovalsPage() {
   // L-9: 대기함만 첫 문서를 자동으로 연다 — 처음 열 때 · 대기함 버튼을 누를 때
   // wait = 상자를 바꾸는 중(버튼 · 막다른 곳) — 주소가 그 상자로 바뀔 때까지 기다린다. 막다른 곳 버튼은 대기함이 아니어도 첫 문서를 연다(BH-approvals-043)
   const autoPick = useRef<{ box: Box; wait: boolean } | null>({ box: 'queue', wait: false });
-  const rows = useMemo(() => sortDocs(filterDocs(src.data?.items ?? [], st), today), [src.data, st.q, st.type, st.step, today]); // 거르기 조건이 바뀔 때만 다시 센다
+  const rows = useMemo(() => sortDocs(filterDocs(src.data?.items ?? [], st), apprDay), [src.data, st.q, st.type, st.step, apprDay]); // 거르기 조건이 바뀔 때만 다시 센다
   useEffect(() => {
     const a = autoPick.current;
     if (!a || !src.data) return;
@@ -480,7 +489,7 @@ export function ApprovalsPage() {
       if (bt) acts.push({ label: '반영본 내려받기', fn: () => void downloadApplied(bt) });
       if (st.box === 'queue' && kind !== 'withdraw') {
         const fresh = qc.getQueryData<BoxList>(apprKeys.box(me.id, 'queue'));
-        const L = sortDocs(filterDocs((fresh?.items ?? []).filter((x) => x.id !== d.id), st), today);
+        const L = sortDocs(filterDocs((fresh?.items ?? []).filter((x) => x.id !== d.id), st), apprDay);
         const left = (fresh?.items ?? []).filter((x) => x.id !== d.id).length;
         const next = L[0];
         const tail = next ? `다음 문서(${next.id})를 열었습니다` : left ? `필터에 맞는 대기 문서가 없습니다 · 남은 대기 ${left}건` : '대기함을 모두 처리했습니다';
@@ -501,7 +510,7 @@ export function ApprovalsPage() {
 
   /* ---------- 단축키(BH-approvals-035 ~ 038 · 157) ---------- */
   const rowsRef = useRef(rows);
-  rowsRef.current = statsOn ? [] : rows;
+  rowsRef.current = statsOn || arOn ? [] : rows;
   const selRef = useRef(st.sel);
   selRef.current = st.sel;
   const setRef = useRef(set);
@@ -581,7 +590,7 @@ export function ApprovalsPage() {
   };
 
   const listQ = src;
-  const live = useLiveCount(listQ.data && !statsOn ? `${rows.length}건` : null);
+  const live = useLiveCount(listQ.data && !statsOn && !arOn ?`${rows.length}건` : null);
   const redirect = listQ.error ? authRedirect(listQ.error.status, listQ.error.error, safeReturnTo(loc.pathname + loc.search + loc.hash)) : null;
   if (redirect && listQ.error?.status === 401) return <Navigate to={redirect.to} replace state={redirect.state} />;
 
@@ -639,6 +648,11 @@ export function ApprovalsPage() {
               {BOX_LABEL[b]} <span className="n">{lists[b]?.data ? lists[b]!.data!.items.length : ''}</span>
             </button>
           ))}
+          {ab && (
+            <button type="button" aria-pressed={arOn} className={arOn ? 'on' : ''} data-box="confirm" onClick={() => pickBox('confirm')}>
+              확인 요청 <span className="num">{arBoxCount(arQ.data?.items, arQ.data?.waitMine)}</span>
+            </button>
+          )}
           {cs && (
             <button type="button" aria-pressed={statsOn} className={statsOn ? 'on' : ''} data-box="stats" onClick={() => pickBox('stats')}>
               <Icon name="table" size={12} /> 집계
@@ -648,6 +662,7 @@ export function ApprovalsPage() {
         {guide?.button}
       </div>
       {guide?.panel}
+      <PropsNote />
       <div className="page-body">
         <div className="main">
           {banner && (
@@ -663,6 +678,8 @@ export function ApprovalsPage() {
           )}
           {statsOn ? (
             <StatsBox onDoc={(id) => void onFind(id, true)} />
+          ) : arOn ? (
+            <ConfirmBox q={arQ} ar={url.ar} onPick={(id) => set({ ar: id })} />
           ) : (
           <>
           <div className="toolbar" id="tb">
@@ -820,7 +837,7 @@ export function ApprovalsPage() {
                     </td>
                   </tr>
                 ) : !listQ.data ? null : rows.length ? (
-                  rows.map((d) => <Row key={d.id} d={d} sel={st.sel === d.id} meId={me.id} today={today} onPick={() => choose(d.id)} onKey={(e) => onRowKey(e, d.id)} />)
+                  rows.map((d) => <Row key={d.id} d={d} sel={st.sel === d.id} meId={me.id} today={apprDay} onPick={() => choose(d.id)} onKey={(e) => onRowKey(e, d.id)} />)
                 ) : (
                   <tr className={`er ${empty.kind}`}>
                     <td colSpan={COLS} style={{ padding: '16px 12px' }} className="caption muted">
@@ -851,6 +868,7 @@ export function ApprovalsPage() {
               onRetry={() => void docQ.refetch()}
               me={me}
               today={today}
+              apprDay={apprDay}
               hq={hq}
               marks={marks}
               keep={keep}

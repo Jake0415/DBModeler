@@ -31,7 +31,7 @@ export interface SaveState {
  * 이후 편집을 막는 이유(BH-model-032 ~ 035 · 426 · 428 · 429) — collab의 state 알림 · 닫기 사유를 화면 사유로 옮긴 것.
  * stale-tab 다른 탭 저장과 충돌(collab에서는 생기지 않음 — 병합) · review 확정 신청됨 · confirmed 확정됨 · next 확정되고 다음 버전 시작 · revoked 권한 회수 · area-gone 영역 삭제 · 사용 중지
  */
-export type LockReason = 'stale-tab' | 'review' | 'confirmed' | 'next' | 'revoked' | 'role-changed' | 'area-gone';
+export type LockReason = 'stale-tab' | 'review' | 'confirmed' | 'next' | 'revoked' | 'expired' | 'role-changed' | 'area-gone';
 export interface Participant {
   id: string;
   name: string;
@@ -223,6 +223,7 @@ export const LOCK_WHY: Record<LockReason, string> = {
   confirmed: '버전 잠김',
   next: '버전 잠김',
   revoked: '권한 변경',
+  expired: '사용 기한 지남',
   'role-changed': '권한 변경',
   'area-gone': '영역 정리됨',
 };

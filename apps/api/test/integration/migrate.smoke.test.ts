@@ -22,8 +22,14 @@ describe('통합 연기 시험: 마이그레이션 · 트랜잭션', () => {
       `select n.nspname || '.' || c.relname as t from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where n.nspname in ('iam','audit') and c.relkind in ('r','p') and not c.relispartition order by 1`);
     expect(rows.map((r) => r.t)).toEqual([
-      // iam.auth_policy · iam.sso_* = 0037(T-P4-301 인증 · SSO), iam.delegations = 0038(T-P4-201 결재 위임) — T-P4-202에서 목록을 실제 스키마에 맞춤
-      'audit.events', 'audit.events_legacy', 'iam.auth_policy', 'iam.delegations', 'iam.reserved_ids', 'iam.sessions', 'iam.sso_flows', 'iam.sso_links', 'iam.sso_seen', 'iam.user_areas', 'iam.user_roles', 'iam.user_systems', 'iam.users',
+      'audit.events', 'audit.events_legacy',
+      // 0037(T-P4-301): SSO · 인증 정책 표
+      'iam.auth_policy',
+      // 0038(T-P4-201): 결재 위임
+      'iam.delegations',
+      'iam.reserved_ids', 'iam.sessions',
+      'iam.sso_flows', 'iam.sso_links', 'iam.sso_seen',
+      'iam.user_areas', 'iam.user_roles', 'iam.user_systems', 'iam.users',
     ]);
     // 마이그레이션 기록(drizzle 스키마)은 소유 계정만 읽는다 — 앱 계정 연결(pg.pool)은 권한이 없다(T-P1-17)
     const applied = await pg.owner.pool.query('select count(*)::int as n from drizzle.__drizzle_migrations');

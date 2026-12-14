@@ -183,7 +183,7 @@ describe('메뉴 닫기 · 오늘 날짜', () => {
     expect(btn.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('오늘 날짜를 주지 않으면 브라우저 시간대의 오늘(YYYY-MM-DD)로 판정한다', async () => {
+  it('오늘 날짜를 주지 않으면 브라우저 시간대의 오늘(YYYY-MM-DD)로 판정한다(결재 머문 일만 KST — TP4107-R05)', async () => {
     expect(localToday(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
     let seen = '';
     const Probe = () => {

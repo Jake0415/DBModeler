@@ -10,7 +10,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DICT_ROW_FIELDS, dictRowSigBody, type CheckDictEntry, type CheckPolicy } from '@neodb/domain';
 import {
-  abbrAfterEdit, classifyDictRow, DICT_BATCH_CMP_R, dictAbbrMark, dictRowNewItem, domainNameOf, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
+  abbrAfterEdit, classifyDictRow, DICT_BATCH_CMP_R, dictAbbrMark, dictNameKept, dictRowNewItem, domainNameOf, domainNamePrefix, pairDictRow, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput,
   type DictRowJudgement, type DictRowValuesR,
 } from '@neodb/rules';
 
@@ -78,6 +78,8 @@ export class DictIndex {
     }
     // 도메인 영문약어명 = 분류(도메인 그룹) 단어 약어 + _{타입}{길이}(rules classifyDictRow — F-1351 · BH-excel-import-075, D-131 ①)
     if (kind === 'domain') add(this.byName.get((v.dg ?? '').trim()));
+    // 적힌 도메인명이 계산 값과 다르면 약어는 그 이름의 분류 단어로 짓는다(TP4002c-01 — rules domainNamePrefix)
+    if (kind === 'domain') add(this.byName.get(domainNamePrefix((v.name ?? '').trim(), v, this.pol)));
     if (kind === 'word') {
       const abbr = (v.abbr ?? '').trim();
       add(this.wordAbbr.get(abbr));
@@ -142,7 +144,9 @@ export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, 
   baseOf: ReadonlyMap<string, { ver: number; values: DictRowValuesR }>): DictRowInput {
   const values = storedValues(r);
   // 도메인 영문약어명(TP4002b-R03 · R05 — rules abbrAfterEdit, 편집 없음): 자동 표시면 지금 분류로 다시 짓고(''), 사람 값 · 표시 없는 옛 행은 저장 값 그대로
-  if (kind === 'domain') values.abbr = abbrAfterEdit({ abbr: values.abbr ?? '', mark: dictAbbrMark(r.fixed) }, null).input;
+  // 되살린 도메인명(F-1390 — 도메인명 유지 표시)은 이름 · 약어를 다시 계산하지 않는다(API 칸 고치기 · 신청 준비와 같은 규칙)
+  const keepName = kind === 'domain' && dictNameKept(r.fixed);
+  if (kind === 'domain' && !keepName) values.abbr = abbrAfterEdit({ abbr: values.abbr ?? '', mark: dictAbbrMark(r.fixed) }, null).input;
   const itemId = (r.item_id as string | null) ?? null;
   const itemVer = r.item_ver == null ? null : Number(r.item_ver);
   // 새 항목으로 바꾼 행(TP4002b-02)은 이름 + 약어로 다시 짝짓지 않는다
@@ -151,7 +155,9 @@ export function storedRowInput(kind: DictBatchKindR, r: Readonly<Record<string, 
   // 앞 판정이 자동 병합한 칸은 파일이 안 바꾼 칸 — 저장된 병합 값을 파일 값으로 읽지 않고 지금 사전 값을 따른다(TP3111-01)
   return resumeMerged({
     kind, n: Number(r.n), r: r.r == null ? null : Number(r.r), values, itemId, itemVer, cur: e ? env.cur.get(e.id) ?? null : null, base: bl && bl.ver === itemVer ? bl.values : null,
-    choice: (r.choice as DictRowInput['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick),
+    choice: (r.choice as DictRowInput['choice']) ?? null, pick: r.pick == null ? null : Number(r.pick), ...(keepName ? { keepName: true } : {}),
+    // 저장 도메인명은 적힌 값 그대로 판정(TP4002c-01 — API 칸 고치기 · 업로드 판정과 같은 규칙)
+    ...(kind === 'domain' ? { nameAsIs: true } : {}),
   }, r.three);
 }
 

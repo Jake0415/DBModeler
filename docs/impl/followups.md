@@ -1402,3 +1402,30 @@
 | F-1397 | [106 재리뷰 1 (1)] BH-approvals 151 — ‘기관 담당자가 확인합니다’ 문구 E2E 단언 없음(숨김만 단언) | 중간 | 106 수정 2(같이 — 못 하면 남음) | P4 G6 |
 | F-1398 | [104 재리뷰 2 R02] userRules.ts:64 — 사용자 목록 pendingWait 캐시(30초) 때문에 다른 화면에서 요청을 처리하고 돌아와도 배지 · 필터가 남음 → 사용자 탭 복귀 때 목록 갱신(BH-settings-083) | 중간 | 104 후속 | P4 G6 |
 | F-1399 | [104 수정 2 보고] docs/arch/05-api-contract.md — 사용자 목록 · 상세 pendingWait 칸(D-141) 설명 추가 | 낮음 | T-P4-201 계약 작업에 붙임 | P4 2묶음 |
+| F-1403 | [106 재리뷰 3 R06] 106 E2E — page.unrouteAll과 진행 중 경로 처리 경합으로 드물게 흔들릴 수 있음 | 중간 | T-P4-106 후속(FE) | P4 G6 전 |
+| F-1404 | [G4F3 리뷰 1 02] 오류 화면 셸이 권한 다시 읽기 전 낡은 권한 메뉴를 먼저 그림 | 중간 | FE 후속 | P4 G6 전 |
+| F-1406 | [109f 보고 · D-146 ③] e2e/behaviors/p4-109-area.spec.ts:209 BH-model-497 — 엔터티 머리를 누른 뒤 정의 글자가 보이지 않음(모델 화면, 109f 범위 밖) | 중간 | 모델 화면 후속(FE) — main에서도 실패하는지 먼저 확인 | P4 G6 전 |
+| F-1407 | [109f 리뷰 1 02] import-excel 건너뜀 근거 — 숨김 안내 문구가 이름 안에 있으면 그 자리에서 줄을 나눔. 일치 항목을 구조화된 값으로 받아야 함(rules params) | 중간 | 계약(rules) + FE | P4 G6 전 |
+| F-1408 | [303 수정 1 보고] notify.mails.to_addr — 앱 계정에 UPDATE 권한이 없어 주소가 바뀐 뒤 새 주소로 보내도 기록에는 큐 등록 때 주소가 남음 | 낮음 | 계약(마이그레이션 권한) | P6 |
+| F-1409 | [303 수정 1 보고] 해시로 줄인 업무 키의 메일은 대상을 찾지 못해 unknown_ref로 보내지 않음(지금은 200자를 넘지 않음) | 낮음 | worker | P6 |
+| F-1410 | [303 · D-148 ⑥] 만료 예고 알림 시험이 [R-09]를 대신 씀 — 알맞은 요구 id를 만들어 바꿈 | 중간 | 계약(추적 id) | P4 G6 전 |
+| F-1411 | [303 재리뷰 R07] 수신자 행 잠금 충돌로 메일이 오래 미뤄지는 것을 감지 · 표시 | 중간 | worker | P6 |
+| F-1412 | [D-150] 감사 목록 · 내보내기 operation을 계약 조각(packages/api-client/contract)으로 옮김 | 낮음 | 계약 | P6 |
+| F-1413 | [302 재리뷰 2 R03] apps/api/test/integration/auth-sso.test.ts:454 sawWait가 다른 DB 대기에도 참 — 두 요청 백엔드 PID + pg_blocking_pids로 정확히 | 낮음 | BE | P6 |
+| F-1414 | [304 재리뷰 2 R03] e2e/behaviors/p4-304-login-sso.spec.ts:138 /auth/me 응답 200 · pwChangeRequired: false를 명시 단언 | 중간 | QA · FE | P4 G6 전 |
+| F-1415 | [302 보고] 시각 없는 잠금은 비상 로그인에서만 잠김으로 봄 · collab SESSION_IDLE_MIN 최소 1이 api와 다름 | 낮음 | BE · 공동 편집 | P6 |
+| F-1416 | [303] MAIL_SMTP_DEADLINE_MS(기본 5초, D-148 ②)를 .env.example · docs/arch/02-dev-setup.md에 적음 | 낮음 | BE · 조정자 | 303 병합 때 |
+| F-1417 | [G4 3회째] apps/web/test/excel-import-review.test.ts [BH-excel-import-096][BH-excel-import-099] 규칙 칩 포커스 — G4 부하에서 한 번 실패(단독 재실행 통과) | 중간 | FE | P4 G6 전 |
+| F-1418 | [304] 302 · 303 병합 뒤 p4-304-login-sso · p4-304-settings-sso-mail E2E 다시 실행(지금은 /auth/policy · /org/mail 404로 실패) | 높음 | 조정자 · QA | 304 병합 때 |
+| F-1419 | [202 보고] worktree vitest idempotency-heartbeat 9건 실패(환경) — 병합 뒤 main G4에서 확인 | 낮음 | 조정자 | 202 병합 때 |
+| F-1420 | [G4 3회째] 통합 login.fails.race.test.ts — 시험 DB 띄우는 중 연결 끊김(Connection terminated, 단독 재실행 9 통과) | 낮음 | 시험 도구 | P6 |
+| F-1421 | [202 재리뷰 1 R03] 감사 내보내기 CSV 1만 행 상한 — 넘을 때 안내 · 나눠 받기 | 중간 | BE · FE | P6 |
+| F-1422 | [303f 리뷰 1 TP4303f-01] apps/worker/test/notify/mail.test.ts:313 · integration/expiry-mail.test.ts:568 RCPT 무응답 시험이 서버가 RCPT TO를 받았고 DATA는 받지 않았음을 단언하지 않음(D-151 ②·③ 경계) | 중간 | BE(시험) | P4 G6 전 |
+| F-1423 | [305 재리뷰 1 R01] apps/collab/test/integration/expiry-305.test.ts:76 — 300ms 뒤 최초 인증이 끝났다고 가정. DB에서 문서 적재 쿼리가 잠금 대기 중임을 확인한 뒤 세션 삭제 | 중간 | 공동 편집(시험) | P4 G6 전 |
+| F-1424 | [108 재리뷰 2 R201] e2e/scenarios/s11-two-person-confirm.spec.ts:121 — 만료 handler를 등록명 · cron(135) · DB 예약(140) 확인보다 먼저 실행. 확인 뒤 실행으로 옮김 | 중간 | QA | P4 G6 전 |
+| F-1425 | [305 보고] 307 E2E가 305 병합 전 main에서 시작 — 공동 편집 닫는 이유(account-expired) 단언을 305 뒤 동작에 맞춤 | 중간 | QA | 307 병합 때 |
+| F-1426 | [105 리뷰 1 TP4105-05] apps/web/src/pages/settings/perms/permsRules.ts:58 — 최종 승인 참고 문구에 ‘업무 검토 승인자도 최종 승인 불가’ 조건 빠짐 | 중간 | FE | P4 G6 전 |
+| F-1427 | [105 리뷰 1 TP4105-06] e2e/behaviors/p4-105-settings-sys-perms.spec.ts:265 — BH-settings-075 fixme 본문이 권한 회수 없이 저장만 누름 · 대체 단위 시험이 다른 403을 확인 · BH-settings-142 태그 위치 | 중간 | FE | 105 BE 보강 때 |
+| F-1428 | [105 보고] 설정 시스템 BE API 없음 — 050 · 045(사용 중지) · 066 · 067 · 071 ~ 074 · 144 ~ 148 · 150 ~ 153(시스템 사용 중지 · 삭제 보관 · 복원 · 코드 예약 · 시스템 칸). E2E 7건 fixme | 높음 | BE | 105 병합 뒤 T-P4-105b(P4 G6 전) |
+| F-1429 | [105 보고] 권한표 참고 문구가 목업보다 짧음(permsRules MOCK_NOTE) — PERMS에 참고 문구 · 감리 조회 범위를 담는 계약 필요 | 중간 | 계약 | P5 |
+| F-1430 | [105 보고] 052 최종 승인 끄기 — 목업은 업무 영역별, 계약은 시스템별 | 중간 | UX · 계약 | P5 |

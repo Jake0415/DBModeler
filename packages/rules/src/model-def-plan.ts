@@ -206,7 +206,10 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
     const t = T.get(name) ?? draft.tables.find((x) => lowName(x.phys) === lowName(name));
     if (t && (isOk(t) || wide)) return { kind: 'file', p: t.phys, areaId: null, id: null, ok: true, why: '', areaLabel: '', cols: t.columns.map((c) => ({ p: c.phys, t: colType(c), pk: c.pk })) };
     if (tgt) {
-      const te = (tgt.working?.entities ?? []).find((e) => lowName(e.phys) === lowName(name));
+      // D-145(BH-import-excel-083): 물리명이 같은 대상 엔터티, 없으면 이 파일 테이블이 대상 영역과 일치해 건너뛰어졌을 때 그 일치 엔터티(논리명 일치 포함)
+      const tes = tgt.working?.entities ?? [];
+      const skipHit = t && exist.has(t.phys) ? matchesOf.get(t.phys)?.find((m) => m.areaId === tgt.areaId && m.source === 'working') : undefined;
+      const te = tes.find((e) => lowName(e.phys) === lowName(name)) ?? (skipHit ? tes.find((e) => e.id === skipHit.entityId) : undefined);
       if (te) return { kind: 'target', p: te.phys, areaId: tgt.areaId, id: te.id, ok: true, why: '', areaLabel: tgt.name, cols: te.attrs.map((a) => ({ p: a.phys, t: attrType(a), pk: a.pk })) };
     }
     // 다른 영역 — 올린 사람이 열람할 수 있는 영역만 부모로(TP2302-04 · §13.2 · 26 §2 R2-01). 볼 수 없는 영역에만 있으면 이름 · 컬럼 · 타입을 쓰지 않고 not_visible

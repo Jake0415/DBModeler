@@ -122,6 +122,13 @@ describe('도구 줄 · 목록', () => {
     expect($('#rows tr[data-id="REQ-2026-0007"]')!.classList.contains('dim')).toBe(true);
     expect($('#rows tr[data-id="REQ-2026-0007"]')!.textContent).toContain('—');
   });
+  it('[TP4107-R05] 머문 일(행 · 상세 요약 줄)은 결재 날짜(KST)로 센다 — 공용 오늘과 따로', async () => {
+    const f = fakeAppr(meOf('tda'), daDocs());
+    renderApp('/approvals?box=all&sel=REQ-2026-0016', f.responder, '2026-12-07', undefined, { apprToday: '2026-12-08' });
+    await waitRows(4);
+    expect($('#rows tr[data-id="REQ-2026-0016"]')!.textContent).toContain('7일 기한 넘김');
+    await waitFor(() => expect($('.sumline')?.textContent).toContain('7일째 · 기한 넘김'));
+  });
   it('[BH-approvals-025] 행 클릭 · Enter → 상세(포커스는 행), ↑ · ↓로 행 이동', async () => {
     await open('/approvals?box=all', 'tda', daDocs());
     await waitRows(4);
@@ -758,9 +765,9 @@ describe('9계정 표 — 상자 · 결재 버튼(서버 actions) · 끝난 문�
     { who: 'tbiz', boxes: ['queue', 'mine', 'cc'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tda', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: true, foot: null },
     { who: 'tmulti', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: true, foot: null },
-    { who: 'town', boxes: ['queue', 'mine', 'cc', 'stats'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
+    { who: 'town', boxes: ['queue', 'mine', 'cc', 'confirm', 'stats'], def: 'queue', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'taud', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
-    { who: 'tadm', boxes: ['mine', 'cc', 'stats'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
+    { who: 'tadm', boxes: ['mine', 'cc', 'confirm', 'stats'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tview', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
     { who: 'tmodin', boxes: ['mine', 'cc'], def: 'mine', acts: false, foot: '지금은 DA 차례입니다 · 내 역할로는 조회만 가능' },
   ];

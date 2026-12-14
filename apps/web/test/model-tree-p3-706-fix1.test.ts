@@ -99,7 +99,9 @@ describe('[02] 최근 연 엔터티(R-11)', () => {
     const uid = meOf('tmod').id;
     noteRecent(uid, rec('a1', '남는것'));
     const s = start('/');
-    s.f.queue.areas = [{ status: 500, body: { code: 'INTERNAL', message: 'x' } }];
+    // 홈(T-P4-107)도 모델러의 미준수 수를 영역 목록(areasList bad=true)으로 읽는다 — 홈과 트리 두 호출 모두 실패로
+    const E500 = { status: 500, body: { code: 'INTERNAL', message: 'x' } };
+    s.f.queue.areas = [E500, E500];
     await waitFor(() => expect(s.f.queue.areas).toHaveLength(0));
     expect($('#tr-rec')!.textContent).not.toContain('남는것');
     expect(listRecent(uid)).toHaveLength(1);

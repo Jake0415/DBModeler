@@ -6,7 +6,7 @@ import {
   encodeListCursor, parseBasket, parseExport, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit,
 } from '../../src/dict-batch/dict-batch-input.js';
 import { dictUploadKey, displayName, editSheet, rowSig, sniffType } from '../../src/dict-batch/dict-batch-files.js';
-import { JS_TRIM_CHARS, batchToken, grpKey, judgementChanged, keepPick, toRequestItems } from '../../src/dict-batch/dict-batch.service.js';
+import { JS_TRIM_CHARS, batchToken, grpKey, judgementChanged, keepPick, toRequestItems, undoRestoresTop } from '../../src/dict-batch/dict-batch.service.js';
 import type { RowRow } from '../../src/dict-batch/dict-batch.sql.js';
 import { attachment, colName, writeXlsx, xlsxParts } from '../../src/dict-batch/xlsx-write.js';
 import type { DictBatchCtx, DictRowInput, DictRowJudgement } from '@neodb/rules';
@@ -232,5 +232,24 @@ describe('[T-P3-G6F1] 수정 4 · 08 코드 그룹 키 — 보정의 SQL 거르�
     for (const g of [`${ch(0xa0)}등급`, `${ch(0x3000)}등급${ch(9)}`, `${ch(0x2003)}등급${ch(0xfeff, 0x2028)}`, ' 등급 ']) expect(grpKey(g)).toBe('등급');
     expect(grpKey(`등${ch(0xa0)}급`)).toBe(`등${ch(0xa0)}급`);
     expect([grpKey(null), grpKey(undefined), grpKey(ch(0xa0, 0x3000))]).toEqual(['', '', '']);
+  });
+});
+
+describe('[TP4002c-R03][TP4002c-R05] 결재 대기 행 되돌리기 — 요청 그대로(이력에 없는 이름을 빼기 전)를 편집 전 상태 덩어리와 비교(undoRestoresTop)', () => {
+  // 건수N9 · CNT_N9(이름 유지 꺼짐) → 분류 수량(수량N9 · QTY_N9): 맨 끝 기록 칸 = 편집 전 상태 덩어리
+  const prev = JSON.stringify([['CNT_N9', 1, '건수N9', 0, ['건수N9', '건수', 'N', '9', '', 0]]]);
+  const row0 = { n: 1, name: '수량N9', abbr: 'QTY_N9', dg: '수량', type: 'N', len: '9', scale: null, descr: '9자리', fixed: { dg: '건수', '@abbrAuto': '1', '@abbrPrev': prev } } as unknown as RowRow;
+  it('앞 분류 · 약어만(이름 없음) — 덩어리와 같다', () => {
+    expect(undoRestoresTop('domain', row0, { n: 1, values: { dg: '건수', abbr: 'CNT_N9' } }, true)).toBe(true);
+    expect(undoRestoresTop('domain', row0, { n: 1, values: { dg: '건수', abbr: 'CNT_N9', name: '건수N9' } }, true)).toBe(true);
+  });
+  it('이력에 없는 이름이 섞이면(이름 유지가 꺼진 행이어도) 다르다 — 이름을 빼고 비교하지 않는다', () => {
+    expect(undoRestoresTop('domain', row0, { n: 1, values: { dg: '건수', abbr: 'CNT_N9', name: '엉뚱N9' } }, true)).toBe(false);
+    expect(undoRestoresTop('domain', row0, { n: 1, values: { dg: '건수', abbr: 'CNT_N9', name: '' } }, true)).toBe(false);
+  });
+  it('실행 취소가 아니거나 · 코드값 묶음 · 선택이 섞이면 다르다', () => {
+    expect(undoRestoresTop('domain', row0, { n: 1, values: { dg: '건수', abbr: 'CNT_N9' } }, false)).toBe(false);
+    expect(undoRestoresTop('code', row0, { n: 1, values: { dg: '건수', abbr: 'CNT_N9' } }, true)).toBe(false);
+    expect(undoRestoresTop('domain', row0, { n: 1, values: { dg: '건수', abbr: 'CNT_N9' }, choice: 'keep' }, true)).toBe(false);
   });
 });
