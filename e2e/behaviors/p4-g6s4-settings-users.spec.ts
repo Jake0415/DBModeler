@@ -4,12 +4,13 @@
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll) — 앞 시험 파일이 남긴 계정 상태(중지 · 잠김 · 역할)에 기대지 않는다.
 // - DB 직접 insert 없음 — 잠김은 틀린 비밀번호 로그인(API), 준비 수정은 tadm이 API로 한다.
 import { randomUUID } from 'node:crypto';
-import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { testPassword } from '../fixtures/dict-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { expectApiError, loginWith, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
@@ -31,7 +32,7 @@ const userRow = (page: Page, id: string) => page.locator(`#u-rows tr[data-u="${i
 const panel = (page: Page) => page.locator('#pn-acct');
 const count = (page: Page) => page.locator('#u-count');
 
-type UserDto = { id: string; name: string; status: string; fails: number; pwTemp: boolean; roles: string[]; systems: string[]; lockUntil: string | null };
+type UserDto = { id: string; name: string; status: string; fails: number; pwTemp: boolean; roles: string[]; systems: string[]; lockUntil: string | null; kind: string; until: string | null; projectId: string | null };
 async function getUser(api: APIRequestContext, id: string): Promise<UserDto> {
   const r = await api.get(`/api/v1/users/${id}`);
   if (!r.ok()) throw new Error(`사용자 ${id} 읽기 실패 ${r.status()} ${await r.text()}`);
@@ -232,8 +233,23 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     await expect(roles.locator('input[data-role="modeler"]')).toBeChecked();
   });
 
-  test('[BH-settings-118][BH-settings-130] 계정 선택 → 이름 · 회사 · 부서 · ID · 로그인 계정 · 소속 · 역할 · 담당 시스템, 계정 관리 버튼은 상태에 따라 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  // BH-settings-130은 [삭제] · 이력 안내가 없어 행 전체를 fixme로 둔다(TP4G6S4-08 · D-094 §6) — 아래 계정 관리 버튼 단언은 118 패널 확인의 일부로만 남긴다
+  test('[BH-settings-118] 계정 선택 → 이름 · 회사 · 부서 · ID · 로그인 계정 · 소속 · 사업 · 사용 기한 · 역할 · 담당 시스템, 계정 관리 버튼은 상태에 따라 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     await lockByFails(baseURL!, 'tview');
+    // 사업 · 사용 기한이 있는 외주 계정(TP4G6S4-03) — tmod(외주 · 사업 있음)의 기한을 API로 정해 둔다(사업 기간 안 — 오늘 + 20일)
+    const mod0 = await getUser(adm, 'tmod');
+    expect(mod0.kind, 'tmod = 외주').toBe('out');
+    expect(mod0.projectId, 'tmod = 사업 있음').toBeTruthy();
+    const pjRes = await adm.get('/api/v1/projects');
+    expect(pjRes.status(), await pjRes.text()).toBe(200);
+    const pj = ((await pjRes.json()) as { items: { id: string; name: string; to: string }[] }).items.find((x) => x.id === mod0.projectId);
+    expect(pj, 'tmod의 사업이 사업 목록에').toBeTruthy();
+    const d20 = new Date(Date.now() + 20 * 86_400_000);
+    const until = `${d20.getFullYear()}-${String(d20.getMonth() + 1).padStart(2, '0')}-${String(d20.getDate()).padStart(2, '0')}`;
+    expect(until <= pj!.to, '기한이 사업 기간 안').toBe(true);
+    const up = await adm.patch('/api/v1/users/tmod', { headers: write('tadm'), data: { until } });
+    expect(up.status(), await up.text()).toBe(200);
+    expect((await getUser(adm, 'tmod')).until).toBe(until);
     await open(page, auth, 'tadm', '/settings?user=tda');
     const p = panel(page);
     await expect(p.locator('h2')).toHaveText('시험 DA');
@@ -251,12 +267,19 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     await expect(p.locator('input[data-role="da"]')).toBeChecked();
     await expect(p.locator('input[data-role="modeler"]')).not.toBeChecked();
     await expect(p.getByRole('group', { name: '담당 시스템' }).getByRole('checkbox', { name: 'ERP' })).toBeChecked();
-    // BH-settings-130 — 다른 사람 계정: 계정 관리 = 비밀번호 초기화 · 사용 중지(사용 중), 잠금 해제 · 다시 사용 없음
+    // 계정 관리 버튼(상태에 따라) — 다른 사람 계정: 비밀번호 초기화 · 사용 중지(사용 중), 잠금 해제 · 다시 사용 없음
     await expect(p).toContainText('계정 관리');
     await expect(page.locator('#ua-reset')).toHaveText('비밀번호 초기화');
     await expect(page.locator('#ua-stop')).toHaveText('사용 중지');
     await expect(page.locator('#ua-unlock')).toHaveCount(0);
     await expect(page.locator('#ua-resume')).toHaveCount(0);
+    // 외주 계정 — 소속 ‘외주’ · 사업(이름 (~끝 날짜)) · 사용 기한(API로 정한 값)
+    await userRow(page, 'tmod').click();
+    await expect(p.locator('h2')).toHaveText('시험 모델러(외주)');
+    await expect(page.locator('#uf-kind')).toHaveValue('out');
+    await expect(page.locator('#uf-proj')).toHaveValue(pj!.id);
+    await expect(page.locator('#uf-proj option:checked')).toHaveText(`${pj!.name} (~${pj!.to})`);
+    await expect(page.locator('#uf-until')).toHaveValue(until);
     // 임시 비밀번호 배지
     await userRow(page, 'tdatmp').click();
     await expect(dd('비밀번호')).toContainText('임시 비밀번호');
@@ -277,11 +300,12 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
 
   test.fixme('[BH-settings-118][BH-settings-137] 중지 계정의 상태에 중지 사유 표시', async () => {
     // 제품이 목업과 다름: 사용 중지 사유를 저장할 칸이 없어(api users.service stop 주석 ‘사유 저장 칸이 없어 감사 사유에만 남는다’) 상태에 사유가 안 보인다
-    // (목업 settings.html 상태 dd ‘중지면 사유’). 시험 파일만 고치는 묶음이라 고치지 않는다.
+    // (목업 settings.html 상태 dd ‘중지면 사유’). 화면 · 계약 없음 — P5. 시험 파일만 고치는 묶음이라 고치지 않는다.
   });
 
   test.fixme('[BH-settings-130][BH-settings-138][BH-settings-139][BH-settings-140] 계정 관리 [삭제] · 이력 안내(‘이력이 있어 삭제할 수 없습니다(…)’ / ‘이력이 없는 계정만 삭제할 수 있습니다…’) · 삭제 확인 띠 · ID 예약', async () => {
-    // 화면 · API 없음: 계정 삭제는 계약이 없어 그리지 않는다(apps/web UserPanel.tsx 머리 주석 ‘계정 삭제 · 역할 변경 요청은 계약이 없어 없음’).
+    // 화면 · 계약 없음 — P5: 계정 삭제는 계약이 없어 그리지 않는다(apps/web UserPanel.tsx 머리 주석 ‘계정 삭제 · 역할 변경 요청은 계약이 없어 없음’).
+    // BH-settings-130의 나머지(계정 관리 버튼)는 [BH-settings-118] 시험이 확인하지만 행은 [삭제] · 이력 안내가 생길 때까지 통과로 세지 않는다(TP4G6S4-08).
   });
 
   test('[BH-settings-120] 할 수 있는 일 — 권한표 기준 목록(결재는 ‘— 사전 신청은 기관 전체 · 모델 확정은 (담당 시스템)’), 없으면 ‘보기만 (모델 · 사전 · DDL · 산출물)’ @tadm', async ({ page, accountAuth: auth }) => {
@@ -369,32 +393,103 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     expect(s.why).toMatch(/담당 .*ERP.* → .*RQMS/);
     const u = await getUser(adm, 'tmodin');
     expect(u.systems).toEqual(['RQMS']);
+    await savedToast.first().waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => undefined);
+    // ④ 사용 중지한 시스템의 담당은 그대로(TP4G6S4-05) — RQMS를 사용 중지(API)한 채 연락처만 고쳐 저장 → 담당 RQMS 유지 · 감사는 ‘사용자 정보 수정’(담당 변경 없음)
+    // 시드에는 RQMS가 담당 코드로만 있다 — 시스템 등록 API로 만든다(p4-105 makeSystem과 같음, DB insert 없음)
+    if ((await adm.get('/api/v1/systems/RQMS')).status() === 404) {
+      const mk = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: 'RQMS', name: 'E2E RQMS', description: 'E2E 중지 시스템', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'RQMS' } });
+      expect(mk.status(), await mk.text()).toBe(201);
+    }
+    const sysRev = async () => {
+      const g = await adm.get('/api/v1/systems/RQMS');
+      expect(g.status(), await g.text()).toBe(200);
+      return String(((await g.json()) as { rev: number }).rev);
+    };
+    const stop = await adm.post('/api/v1/systems/RQMS/stop', { headers: { ...write('tadm'), 'if-match': await sysRev() } });
+    expect(stop.status(), await stop.text()).toBe(200);
+    try {
+      await page.reload();
+      await page.waitForLoadState('networkidle');
+      await expect(panel(page).getByRole('group', { name: '담당 시스템' }).getByRole('checkbox', { name: 'RQMS' })).toBeChecked();
+      mark = await auditMark(adm);
+      await page.locator('#uf-phone').fill('010-7777-0055');
+      await saveBtn.click();
+      await expect(savedToast).toBeVisible();
+      const kept = await one(mark);
+      expect(kept.act).toBe('사용자 정보 수정');
+      expect(kept.why).not.toContain('담당');
+      expect((await getUser(adm, 'tmodin')).systems, '사용 중지한 시스템 담당이 그대로').toEqual(['RQMS']);
+    } finally {
+      const back = await adm.post('/api/v1/systems/RQMS/resume', { headers: { ...write('tadm'), 'if-match': await sysRev() } });
+      expect(back.status(), await back.text()).toBe(200);
+    }
   });
 
-  test('[BH-settings-127][BH-settings-126] 역할을 빼고 저장 → 감사 ‘역할 변경’(전 → 후) · 그 사람의 열린 세션이 끝남 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
-    const victim = await apiAs(baseURL!, 'tmulti');
+  /** 열린 그 사람의 창(따로 로그인한 브라우저) — 회수되면 API는 401 SESSION_REVOKED, 새 화면은 로그인(revoked)으로 */
+  async function victimWindow(browser: Browser, baseURL: string, id: string) {
+    const ctx = await browser.newContext({ baseURL });
+    const vp = await ctx.newPage();
+    expect((await loginWith(vp, id, testPassword())).status(), `${id} 로그인`).toBe(200);
+    await vp.waitForURL((u) => !u.pathname.startsWith('/login'));
+    expect((await vp.request.get('/api/v1/auth/me')).status(), `시작 때 ${id} 세션 살아 있음`).toBe(200);
+    return { ctx, vp };
+  }
+  async function expectRevoked(vp: Page) {
+    await expectApiError(await vp.request.get('/api/v1/auth/me'), 401, 'SESSION_REVOKED');
+    await vp.goto('/approvals');
+    await expect(vp).toHaveURL(/\/login\?.*revoked=1/);
+    await expect(vp.getByRole('navigation', { name: '주 메뉴' })).toHaveCount(0);
+  }
+  /** 저장 → 영향 띠가 뜨면 [이대로 저장](사유가 필요하면 사유) → 저장 토스트 */
+  async function saveThroughBand(page: Page, name: string) {
+    await page.getByRole('button', { name: `${name} 저장` }).click();
+    const yes = page.locator('#pv-yes');
+    const saved = toast(page, `${name} 정보를 저장했습니다 · 감사 로그에 기록`);
+    await expect(yes.or(saved)).toBeVisible();
+    if (await yes.isVisible()) {
+      if (await page.locator('#pv-why').isVisible()) await page.locator('#pv-why').fill('E2E 회수 시험');
+      await yes.click();
+    }
+    await expect(saved).toBeVisible();
+  }
+
+  test('[BH-settings-127][BH-settings-126] 역할을 빼고 저장 → 감사 ‘역할 변경’(전 → 후 역할) · 그 사람의 열린 세션이 끝남(401 SESSION_REVOKED · 화면은 로그인으로) @tadm', async ({ page, accountAuth: auth, browser, baseURL }) => {
+    const { ctx, vp } = await victimWindow(browser, baseURL!, 'tmulti');
     try {
-      expect(await sessionAlive(victim), '시작 때 tmulti 세션 살아 있음').toBe(true);
       await open(page, auth, 'tadm', '/settings?user=tmulti');
       const mark = await auditMark(adm);
       await panel(page).locator('input[data-role="da"]').uncheck();
-      await page.getByRole('button', { name: '시험 겸임(모델러+DA) 저장' }).click();
-      // 역할을 빼면 영향 띠가 뜰 수 있다 — 띠가 뜨면 [이대로 저장](사유가 필요하면 사유)
-      const yes = page.locator('#pv-yes');
-      const saved = toast(page, '시험 겸임(모델러+DA) 정보를 저장했습니다 · 감사 로그에 기록');
-      await expect(yes.or(saved)).toBeVisible();
-      if (await yes.isVisible()) {
-        if (await page.locator('#pv-why').isVisible()) await page.locator('#pv-why').fill('E2E 역할 빼기');
-        await yes.click();
-      }
-      await expect(saved).toBeVisible();
+      await saveThroughBand(page, '시험 겸임(모델러+DA)');
       const role = (await auditSince(adm, mark)).find((x) => x.act === '역할 변경');
       expect(role, '감사 ‘역할 변경’').toBeTruthy();
-      expect(`${role!.why}`).toMatch(/→/);
+      // 변경 전 역할(모델러 · DA) → 변경 뒤 역할(모델러만)
+      expect(role!.why).toMatch(/^역할 (모델러·DA|DA·모델러) → 모델러( · |$)/);
       expect((await getUser(adm, 'tmulti')).roles).toEqual(['modeler']);
-      expect(await sessionAlive(victim), '역할을 뺀 뒤 tmulti 세션이 끝남').toBe(false);
+      await expectRevoked(vp);
     } finally {
-      await victim.dispose();
+      await ctx.close();
+    }
+  });
+
+  test('[BH-settings-127] 담당 시스템을 줄여 저장 → 감사 ‘담당 시스템 변경’ · 그 사람의 열린 세션이 끝남(401 SESSION_REVOKED · 화면은 로그인으로) @tadm', async ({ page, accountAuth: auth, browser, baseURL }) => {
+    // 준비(API): tmodin(모델러 — 높은 역할이 아니라 담당 넓히기가 확인 요청 없이 바로 적용) 담당 = ERP · RQMS(넓히는 변경 — 세션 회수 대상 아님), 그 뒤 tmodin 로그인
+    const add = await adm.patch('/api/v1/users/tmodin', { headers: write('tadm'), data: { systems: ['ERP', 'RQMS'] } });
+    expect(add.status(), await add.text()).toBe(200);
+    expect((await getUser(adm, 'tmodin')).systems).toEqual(['ERP', 'RQMS']);
+    const { ctx, vp } = await victimWindow(browser, baseURL!, 'tmodin');
+    try {
+      await open(page, auth, 'tadm', '/settings?user=tmodin');
+      const mark = await auditMark(adm);
+      await panel(page).getByRole('group', { name: '담당 시스템' }).getByRole('checkbox', { name: 'RQMS' }).uncheck();
+      await saveThroughBand(page, '시험 모델러(내부)');
+      const ev = (await auditSince(adm, mark)).find((x) => x.act === '담당 시스템 변경');
+      expect(ev, '감사 ‘담당 시스템 변경’').toBeTruthy();
+      expect(ev!.why).toMatch(/^담당 (ERP, RQMS|RQMS, ERP) → ERP( · |$)/);
+      expect((await getUser(adm, 'tmodin')).systems).toEqual(['ERP']);
+      expect((await getUser(adm, 'tmodin')).roles, '역할은 그대로 — 담당 축소만으로 회수').toEqual(['modeler']);
+      await expectRevoked(vp);
+    } finally {
+      await ctx.close();
     }
   });
 
@@ -514,7 +609,8 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     expect((await auditSince(adm, mark)).map((x) => x.act)).toContain('계정 다시 사용');
   });
 
-  test('[BH-settings-136][BH-settings-137] 사용 중지 — 사유를 비우면 ‘사유를 입력하세요’ · 칸 포커스, 사유 입력 → 상태 ‘사용 중지’ · 세션 종료 · 감사 ‘계정 사용 중지’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  // BH-settings-137은 중지 사유 표시 · 결재 공백 경고가 없어 행 전체를 fixme로 둔다(TP4G6S4-08 · D-094 §6) — 아래 상태 · 세션 · 감사 단언은 136 흐름의 끝 확인으로만 남긴다
+  test('[BH-settings-136] 사용 중지 — 사유를 비우면 ‘사유를 입력하세요’ · 칸 포커스, 사유 입력 → 상태 ‘사용 중지’ · 세션 종료 · 감사 ‘계정 사용 중지’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     const victim = await apiAs(baseURL!, 'tmod');
     try {
       await open(page, auth, 'tadm', '/settings?user=tmod');
@@ -553,7 +649,9 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
   test.fixme('[BH-settings-079] 인증 방식 ‘SSO만’ · 비상 로그인할 수 있는 사용 중 ID · 비밀번호 Admin이 없을 때 저장 → 오류', async () => {
     // 실제 흐름으로 만들 수 없음(시험 파일 범위): 저장하는 Admin 자신이 ID · 비밀번호 · 사용 중이면 비상 로그인 자격자라 거절 조건이 안 된다.
     // 자기를 자격 밖으로(실패 잠금) 만들면 그 세션의 쓰기가 403 FORBIDDEN_STALE_PERMISSION(2026-12-14 확인)이라 409 no_break_glass_admin에 닿지 않는다.
-    // SSO Admin으로 로그인하는 경로는 계정 인증을 SSO로 바꾸는 API가 없어 DB UPDATE가 필요하고(p4-304-login-sso와 같은 처지) 모의 IdP가 떠 있어야 한다 — E2E DB 직접 수정 금지.
+    // SSO Admin으로 로그인하는 경로는 계정 인증을 SSO로 바꾸는 API가 없다: 사용자 등록 · 수정 API는 auth 칸을 받지 않고(apps/api iam/user-input.ts readFields ‘auth · status 등 — 받지 않는 칸’ → 400),
+    // 선례 p4-304-login-sso.spec.ts:156도 인증 방식 갱신(PUT /auth/policy)은 API지만 계정 인증은 `UPDATE iam.users SET auth = 'sso'`(DB 직접 수정)로 만든다 — 이 묶음은 E2E DB 직접 수정 금지(TP4G6S4-09 재확인, 2026-12-14).
+    // 비상 로그인 자격을 잃게 하는 다른 길(잠금 · 중지 · 기한 지남 · 임시 비밀번호 — rules auth-sso breakGlassCheck)은 모두 저장하는 세션 자체가 401 · 403이 된다. 계정 인증 변경 API(계약)가 생기면 시험한다.
   });
 
   test.fixme('[BH-settings-121][BH-settings-122][BH-settings-123] 계정 패널 · 역할 변경 요청 띠 · [거절] · 저장으로 채워지면 닫힘 · 알림', async () => {
@@ -570,7 +668,7 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
   });
 
   test.fixme('[BH-settings-129][BH-settings-137] 저장 · 중지 뒤 모델 확정을 처리할 사람이 없어지는 시스템 → ‘결재 담당자가 없는 시스템이 생겼습니다 — …’ 오류 알림', async () => {
-    // 화면 없음: 저장 · 중지 뒤 결재 공백 경고를 만드는 곳이 없다(apps/web에 문구 없음 — 목업 settings.html ‘결재 담당자가 없는 시스템이 생겼습니다’).
+    // 화면 · 계약 없음 — P5: 저장 · 중지 뒤 결재 공백 경고를 만드는 곳이 없다(apps/web에 문구 없음 — 목업 settings.html ‘결재 담당자가 없는 시스템이 생겼습니다’).
   });
 
   test.fixme('[BH-settings-149] 담당 시스템 고르기 · 삭제(30일 보관)된 시스템 → ‘(삭제됨 · n일 뒤 영구 삭제)’ 표시', async () => {
