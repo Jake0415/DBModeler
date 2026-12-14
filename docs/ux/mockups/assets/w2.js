@@ -8,8 +8,9 @@
   /* ---- 창 하나: Esc 닫기 · 포커스 가둠 · 닫으면 연 요소로 포커스 ----
      back: 연 요소가 없거나(주소로 바로 연 창) 닫히며 사라진 경우(메뉴 항목 · 토스트 버튼)의 복귀 대상 — 요소 또는 id */
   const shown = x => !!x && x !== document.body && x.isConnected && x.offsetParent !== null && x.getAttribute('aria-hidden') !== 'true';
-  window.w2Dlg = ({ id, title, body, foot, size, back }) => {
-    const opener = document.activeElement, ov = document.createElement('div');
+  // opener: 복귀 대상을 고정할 때(주소로 바로 연 창 — 그 사이 다른 요소가 포커스를 가져가도 그 요소로 돌아가지 않는다, TP5401-06) — 요소 또는 id
+  window.w2Dlg = ({ id, title, body, foot, size, back, opener: fix }) => {
+    const opener = (typeof fix === 'string' ? document.getElementById(fix) : fix) || document.activeElement, ov = document.createElement('div');
     ov.className = 'overlay open'; ov.id = 'mo-' + id; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', id + '-t');
     ov.innerHTML = `<div class="modal${size ? ' ' + size : ''}"><div class="m-head"><h3 id="${id}-t">${title}</h3></div><div class="m-body">${body}<div class="caption u-mt-8" id="${id}-msg" role="status" aria-live="polite"></div></div><div class="m-foot">${foot}</div></div>`;
     document.body.appendChild(ov);
@@ -125,13 +126,16 @@
   const COMMON = [{ id: 'dept', n: '부서기본', p: 'DEPT_M' }, { id: 'code', n: '공통코드기본', p: 'CMMN_CD_M' }];
   window.w2Library = (models, readBase, readWork) => {
     const lib = new Map(), key = (a, id) => a + '/' + id, rd = (f, k, m) => { try { return f(k, m) || null; } catch (er) { return null; } };
-    COMMON.forEach(c => lib.set(key('_common', c.id), { area: '_common', id: c.id, n: c.n, p: c.p, uses: [], common: 1 }));
-    Object.entries(models).forEach(([k, m]) => { const B = m.base ? rd(readBase, k, m) : null, W = rd(readWork, k, m);
-      (B && B.E || []).forEach(x => { if (x.lib && !x.ref) lib.set(key(k, x.id), { area: k, id: x.id, n: x.n, p: x.p, uses: [] }); });
-      (W && W.E || []).forEach(x => {
-        if (!x.ref) { const id = key(k, x.id), o = lib.get(id); if (x.lib && !o) lib.set(id, { area: k, id: x.id, n: x.n, p: x.p, uses: [], pending: true }); else if (o && !o.common && !x.lib) o.unreg = true; return; }
-        if (!x.refArea && COMMON.some(c => c.id === x.id)) { lib.get(key('_common', x.id)).uses.push({ area: k, name: m.name, ver: 0, common: 1 }); return; }   // 시스템 ERD ‘공통’ 묶음에서 가져온 참조(__importRef)
-        if (x.refArea) { const id = key(x.refArea, x.refId || x.id); if (!lib.has(id)) lib.set(id, { area: x.refArea, id: x.refId || x.id, n: x.n, p: x.p, uses: [] }); lib.get(id).uses.push({ area: k, name: m.name, ver: x.refVer || 0 }); } }); });
+    COMMON.forEach(c => lib.set(key('_common', c.id), { area: '_common', id: c.id, n: c.n, p: c.p, uses: [], common: 1, reg: true }));
+    // TP5401-12 · 02(재리뷰 1): ① 모든 영역의 확정본 등록 → ② 작업본(확정 대기 · 해제 대기) → ③ 사용처 집계를 단계로 나눈다 — 영역 순서와 상관없이 사용처가 덮어써지지 않는다.
+    // reg = 원본 최신 확정본에 지금 등록돼 있는가(가져오기 조건). 등록 해제가 확정됐는데 기존 사용처 때문에 남은 행은 reg false — 사용처 · 변경 알림만 보이고 새 참조는 만들 수 없다
+    const ent = (o, x, k) => lib.get(key(k, x.id)) || (lib.set(key(k, x.id), Object.assign({ area: k, id: x.id, n: x.n, p: x.p, uses: [], reg: false }, o)), lib.get(key(k, x.id)));
+    const R = Object.entries(models).map(([k, m]) => [k, m, m.base ? rd(readBase, k, m) : null, rd(readWork, k, m)]);
+    R.forEach(([k, , B]) => (B && B.E || []).forEach(x => { if (x.lib && !x.ref) ent({}, x, k).reg = true; }));
+    R.forEach(([k, , , W]) => (W && W.E || []).forEach(x => { if (x.ref) return; const o = lib.get(key(k, x.id)); if (x.lib && !o) ent({ pending: true }, x, k); else if (o && o.reg && !x.lib) o.unreg = true; }));
+    R.forEach(([k, m, , W]) => (W && W.E || []).forEach(x => { if (!x.ref) return;
+      if (!x.refArea && COMMON.some(c => c.id === x.id)) { lib.get(key('_common', x.id)).uses.push({ area: k, name: m.name, ver: 0, common: 1 }); return; }   // 시스템 ERD ‘공통’ 묶음에서 가져온 참조(__importRef)
+      if (x.refArea) ent({}, { id: x.refId || x.id, n: x.n, p: x.p }, x.refArea).uses.push({ area: k, name: m.name, ver: x.refVer || 0 }); }));
     return [...lib.values()].map(o => { const src = models[o.area] || {}; const base = o.common ? 0 : src.base || 0; o.srcName = o.common ? '공통 영역' : src.name || o.area; o.base = base; o.uses.forEach(u => { u.stale = !u.common && base > u.ver; }); o.stale = o.uses.filter(u => u.stale).length; return o; })
       .sort((a, b) => b.uses.length - a.uses.length || String(a.n).localeCompare(String(b.n), 'ko'));
   };

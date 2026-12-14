@@ -376,14 +376,15 @@
       "id": "BH-dict-history-026",
       "where": "기준 시각 비교 창 · 주소",
       "trigger": "시점 바꾸기 · 주소 열기 · 닫기",
-      "expected": "주소에 ?cmp=<A>~<B>가 붙고 그 주소로 열면 같은 비교 창이 열림. Esc · [닫기]로 닫으면 cmp가 주소에서 빠지고 [기준 시각 비교]로 포커스 — 주소로 바로 열어 연 버튼이 없을 때도 같음",
+      "expected": "주소에 ?cmp=<A>~<B>가 붙고 그 주소로 열면 같은 비교 창이 열림. Esc · [닫기]로 닫으면 cmp가 주소에서 빠지고 [기준 시각 비교]로 포커스 — 주소로 바로 열어 연 버튼이 없을 때도, ?pub=<n>과 함께 열어 공표 행이 먼저 포커스를 가져갔을 때도 같음(복귀 대상 고정)",
       "roles": "전체(dict.view)",
       "refs": [
         "BH-dict-history-013"
       ],
       "states": [
         "dict-history.html",
-        "dict-history.html?cmp=start~now"
+        "dict-history.html?cmp=start~now",
+        "dict-history.html?pub=12&cmp=start~now"
       ],
       "verify": "e2e"
     },
