@@ -22,6 +22,8 @@ import { canNow } from '../../../session/access';
 import { authRedirect } from '../../../session/authRedirect';
 import { failureSentence } from '../../../session/failure';
 import { safeReturnTo } from '../../../session/returnTo';
+import { exitState } from '../../../session/sessionExit';
+import { checkUser, staleUserText, USER_UNKNOWN } from '../../../session/userCheck';
 import { inertOutside, trapTab } from '../../../shell/modal';
 import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
@@ -30,7 +32,7 @@ import { useAllUsers } from '../useUsers';
 import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
 import {
   AR_GONE, AR_NOT_REQUESTER, AR_WAIT_NOTE, INFO_FIELD_NAME, LOOSE_TITLE, NO_CONFIRMER, arBanText, arWithdrawnText, daysUntil, dropLoose, finText, hasConfirmer,
-  infoEdit, infoView, lastChangeText, looseCanceledText, partialInfoLooseDroppedText, partialSavedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
+  infoEdit, infoView, findRowLast, lastText, type LastRow, type RowLast, looseCanceledText, partialInfoLooseDroppedText, partialSavedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
 import { MAIL_TEST_TOAST, type OrgMail } from '@neodb/domain';
@@ -46,6 +48,8 @@ const hhmm = () => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 type Fail = { ok: false; status: number; error: { code: string; message: string; field?: string; detail?: unknown } };
+/** 사용자 확인 중 편집값이 바뀐 경우(TP4G6S7-02) — 잠금으로 막지만, 지나쳐도 클릭 당시 값으로 보내지 않는다 */
+export const EDITED_WHILE_CHECKING = '확인하는 동안 입력이 바뀌어 저장하지 않았습니다 — 다시 저장하세요';
 const reasonOf = (r: Fail): string | undefined => (r.error.detail && typeof r.error.detail === 'object' ? (r.error.detail as { reason?: string }).reason : undefined);
 
 class LoadError extends Error {
@@ -169,7 +173,11 @@ export function ReasonDialog({ kind, hint, busy, onOk, onClose }: { kind: 'plain
             aria-invalid={(loose && !!err) || undefined}
             aria-describedby={err ? `${id}-e` : undefined}
             value={why}
-            onChange={(e) => setWhy(e.target.value)}
+            readOnly={busy}
+            // 계정 확인 · 저장 중에는 사유도 잠근다 — 화면 사유와 감사 로그 사유가 어긋나지 않게(TP4G6S7-R01)
+            onChange={(e) => {
+              if (!busy) setWhy(e.target.value);
+            }}
           />
           {loose && (
             <div className="err" id={`${id}-e`}>
@@ -272,15 +280,45 @@ export function OrgTab({
   const [testing, setTesting] = useState(false);
   const mailRefs = { server: useRef<HTMLInputElement>(null), from: useRef<HTMLInputElement>(null) };
   const users = useAllUsers(canNow(me, 'users', today));
+  // 마지막 변경 — 행마다 그 행의 최신 감사(목업 436 · BH-settings-024). 정책 판(ver)이 바뀌면 다시 읽는다. 감사를 볼 수 없거나 못 받으면 빈 글
+  const lastQ = useQuery({
+    queryKey: ['settings', 'org-last', q.data?.ver ?? null],
+    enabled: !!q.data && canNow(me, 'audit.view', today),
+    queryFn: async ({ signal }) => {
+      // 행마다 nextCursor를 따라가며 act · 대상이 정확히 맞는 최신 한 건(TP4G6S7-03 — 첫 100건에 기대지 않는다)
+      const out = {} as Record<LastRow, RowLast>;
+      for (const row of ['결재선', '자기 승인'] as const) {
+        out[row] = await findRowLast(async (cursor) => {
+          const r = await api.call('auditLogListEvents', { query: { q: `설정 변경 — ${row}`, period: 'all', limit: 100, ...(cursor ? { cursor } : {}) }, signal });
+          if (!r.ok) throw new Error(r.error.code);
+          return r.data;
+        }, row);
+      }
+      return out;
+    },
+  });
   const [asking, setAsking] = useState<null | { kind: 'plain' } | { kind: 'loose'; what: string; keys: Array<'finalDict' | 'selfAppr'> }>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [pop, setPop] = useState(false);
+  /** 저장 전 사용자 확인 중(BH-settings-038) */
+  const [checking, setChecking] = useState(false);
   const diffRef = useRef<HTMLButtonElement>(null);
   /** 저장 중 · 409 뒤 최신 정책을 받는 중 · 받지 못함 — 끝날 때까지 편집 · 되돌리기 · 저장을 잠근다(TP2205-R1-01 · R2-01) */
   const busy = sync?.phase === 'saving';
   const rebasing = sync?.phase === 'rebasing';
   const failed = sync?.phase === 'failed' ? sync : null;
-  const locked = sync !== null;
+  /** 사용자 확인 중에도 편집 · 되돌리기를 잠근다 — 확인 응답 전에 바뀐 값이 클릭 당시 값으로 저장되지 않게(TP4G6S7-02) */
+  const locked = sync !== null || checking;
+  /** 지금 편집값(초안 · 기관 정보 · 메일) — 사용자 확인 뒤 클릭 당시와 같은지 본다(TP4G6S7-02) */
+  const editsRef = useRef<readonly unknown[]>([]);
+  /** 확인 요청 세대 — 언마운트(탭 이동 · 뒤로가기)면 올려서, 늦게 온 확인 응답이 쓰기를 시작하지 않게 한다(TP4G6S7-R02) */
+  const genRef = useRef(0);
+  useLayoutEffect(() => {
+    const g = genRef;
+    return () => {
+      g.current += 1;
+    };
+  }, []);
   // ‘저장됨 · HH:MM’은 2.5초 보이고 사라진다(BH-settings-036)
   useEffect(() => {
     if (!saved) return;
@@ -318,7 +356,8 @@ export function OrgTab({
   }, []);
   const toLogin = (r: { status: number; error: Parameters<typeof authRedirect>[1] }) => {
     const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search + loc.hash));
-    void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
+    // 세션 종료 표지(exitState) — 저장하지 않은 변경 확인(useBlocker)에 막히지 않고 로그인으로 간다(TP109-14 · BH-settings-038)
+    void nav(to ? to.to : '/login', { replace: true, state: exitState((to?.state as object | null) ?? null) });
   };
   /** 409 뒤 — 캐시가 아니라 서버의 최신 판을 직접 받는다. 받지 못하면 잠근 채 [다시 시도](TP2205-R2-01) */
   const resync = async (base: ApprovalPolicy, mine: OrgDraft | null) => {
@@ -349,6 +388,7 @@ export function OrgTab({
   const mCur = mBase ? mailView(mBase, mail) : null;
   const mailN = mail ? Object.keys(mail).length : 0;
   const n = orgDirtyN(p, draft) + infoN + mailN;
+  editsRef.current = [draft, info, mail];
   const edit = (patch: OrgDraft) => {
     if (locked) return;
     setSaved(null);
@@ -377,8 +417,8 @@ export function OrgTab({
     setInfo(infoEdit(iBase, info, patch));
   };
   const owners = users.data ? users.data.filter((u) => u.roles.includes('owner') && u.status === 'active').length : null;
-  const nameOf = (id: string) => users.data?.find((u) => u.id === id)?.name ?? id;
-  const last = lastChangeText(p, nameOf);
+  const lastLine = lastText(lastQ.data?.['결재선']);
+  const lastSelf = lastText(lastQ.data?.['자기 승인']);
   const onOff = (on: boolean) => (on ? '켬' : '끔');
   const shown = (v: string) => (v === '' ? '(빈 값)' : v);
   /** 변경 보기 줄 — ‘(탭) · (행 이름 · 칸) 전 → 후’ */
@@ -483,7 +523,7 @@ export function OrgTab({
   };
   /** [저장] · Ctrl+S — 느슨해지는 변경이면 확인 요청 사유 창, 그 밖 결재 정책 변경은 저장 사유 창, 기관 정보만이면 바로 */
   const start = () => {
-    if (locked || asking) return;
+    if (locked || asking || checking) return;
     if (!n) return toast('바뀐 설정이 없습니다', 'info');
     if (iCur && infoN && (!iCur.name.trim() || !iCur.dictName.trim())) return toast('저장하지 않았습니다 — 기관명 · 기관 사전 이름을 입력하세요', 'danger');
     if (mBase && mCur && mailN) {
@@ -493,6 +533,41 @@ export function OrgTab({
         return toast(`저장하지 않았습니다 — ${plan.text}`, 'danger');
       }
     }
+    void startChecked();
+  };
+  /**
+   * 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 보내지 않는다 — 안내 + [새로고침], 입력은 그대로(BH-settings-038 · 목업 liveRoleChanged → staleRoleToast).
+   * 서버의 행위자 거절(409)은 그대로 — 화면이 저장 전에 먼저 알아차린다. 확인 중에는 저장 바를 잠근다(두 번 누름 방지)
+   */
+  const confirmUser = async (): Promise<boolean> => {
+    const at = editsRef.current;
+    const gen = genRef.current;
+    setChecking(true);
+    const who = await checkUser(api, me);
+    // 확인 중 화면을 떠났으면(언마운트) 이 요청은 취소 — 쓰지도 · 안내하지도 않는다(TP4G6S7-R02)
+    if (genRef.current !== gen) return false;
+    setChecking(false);
+    if (who.kind === 'session') {
+      toLogin(who);
+      return false;
+    }
+    if (who.kind === 'other') {
+      toast(staleUserText(who.now), 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+      return false;
+    }
+    if (who.kind === 'unknown') {
+      toast(USER_UNKNOWN, 'danger');
+      return false;
+    }
+    // 잠금을 지나 편집값이 바뀌었으면 클릭 당시 값으로 보내지 않는다(TP4G6S7-02)
+    if (editsRef.current.some((x, i) => x !== at[i])) {
+      toast(EDITED_WHILE_CHECKING, 'info');
+      return false;
+    }
+    return true;
+  };
+  const startChecked = async () => {
+    if (!(await confirmUser())) return;
     if (!orgDirtyN(p, draft)) return void save(null);
     const l = looseOf(p, cur);
     if (!l.keys.length) return setAsking({ kind: 'plain' });
@@ -553,7 +628,7 @@ export function OrgTab({
         </div>
         <div className="aside">
           <span className="lastchg" data-last="결재선">
-            {last}
+            {lastLine}
           </span>
           <span>저장하면 다음 신청부터 적용됩니다.</span>
           <span>진행 중인 결재는 신청 당시 결재선을 따릅니다.</span>
@@ -631,7 +706,7 @@ export function OrgTab({
         </div>
         <div className="aside">
           <span className="lastchg" data-last="자기 승인">
-            {last}
+            {lastSelf}
           </span>
           <span>결재함의 [자기 승인] 버튼이 이 설정을 따릅니다.</span>
           <a href="/audit">자기 승인 기록 → 감사 로그</a>
@@ -783,8 +858,14 @@ export function OrgTab({
         <ReasonDialog
           kind={asking.kind}
           hint={asking.kind === 'loose' ? looseHint(asking.what) : undefined}
-          busy={busy}
-          onOk={(w) => void save(w, asking.kind === 'loose' ? asking.keys : [])}
+          busy={busy || checking}
+          onOk={(w) => {
+            // 쓰기 직전에 사용자를 다시 확인한다 — 사유 창을 연 뒤 다른 탭에서 계정이 바뀌었을 수 있다(TP4G6S7-01). 바뀌었으면 창 · 사유 · 편집값은 그대로
+            const keys = asking.kind === 'loose' ? asking.keys : [];
+            void (async () => {
+              if (await confirmUser()) await save(w, keys);
+            })();
+          }}
           onClose={() => {
             if (asking.kind === 'loose') {
               // D-132 ③ — 나머지도 보내지 않고 저장 바에 남긴다. 남은 수를 함께 알린다(TP4103-01)

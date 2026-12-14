@@ -68,7 +68,7 @@ describe('설정 진입 가드 — F-190 · settings.html 204줄', () => {
   }
 
   it('[BH-settings-001][SC-42] tadm은 설정 화면 — 머리 ‘설정’ + 사용자 · 역할 탭', async () => {
-    open('/settings');
+    open('/settings#users');
     expect(await screen.findByRole('tab', { name: '사용자 · 역할' })).toHaveProperty('ariaSelected', 'true');
     expect(screen.getByRole('heading', { level: 1, name: '설정' })).toBeTruthy();
     expect(location()).toBe('/settings');
@@ -77,7 +77,7 @@ describe('설정 진입 가드 — F-190 · settings.html 204줄', () => {
 
 describe('목록 — settings.html 129 ~ 146 · 574 ~ 581줄', () => {
   it('[BH-settings-081] 열 · (나) · 소속 배지 · 역할(없으면 조회만) · 상태 배지 — 커서를 따라 모두 불러 한 목록', async () => {
-    const { f } = open('/settings', 'tadm', (x) => {
+    const { f } = open('/settings#users', 'tadm', (x) => {
       x.pageSize = 2;
     });
     await waitFor(() => expect(listed()).toEqual(['tadm', 'tmod', 'tlock', 'tstop', 'tsoon']));
@@ -97,7 +97,7 @@ describe('목록 — settings.html 129 ~ 146 · 574 ~ 581줄', () => {
   });
 
   it('[BH-settings-082][BH-settings-083][BH-settings-084] 찾기 · 상태 칩 → ‘N명 중 M명’ + 거름 칩 · 모두 지우기 · 맞는 사람 없음', async () => {
-    open('/settings');
+    open('/settings#users');
     await waitFor(() => expect(listed()).toHaveLength(5));
     expect([...document.querySelectorAll('#u-st button')].map((b) => b.textContent)).toEqual(['전체', '사용', '중지', '잠김', '7일 안 만료', '확인 대기']);
     fireEvent.click(screen.getByRole('button', { name: '잠김' }));
@@ -114,7 +114,7 @@ describe('목록 — settings.html 129 ~ 146 · 574 ~ 581줄', () => {
   });
 
   it('[BH-settings-085] 행 클릭 · Enter → 오른쪽 패널에 그 계정', async () => {
-    open('/settings');
+    open('/settings#users');
     await waitFor(() => expect(listed()).toHaveLength(5));
     fireEvent.click($('#u-rows tr[data-u="tlock"]')!);
     expect(panelTitle()).toBe('시험 잠김');
@@ -132,7 +132,7 @@ describe('목록 — settings.html 129 ~ 146 · 574 ~ 581줄', () => {
   });
 
   it('목록을 못 불러오면 §11.2 실패 문구', async () => {
-    open('/settings', 'tadm', (x) => {
+    open('/settings#users', 'tadm', (x) => {
       x.queue.list = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' } }];
     });
     expect(await screen.findByText('사용자 목록을 불러오지 않았습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요')).toBeTruthy();
@@ -140,7 +140,7 @@ describe('목록 — settings.html 129 ~ 146 · 574 ~ 581줄', () => {
 });
 
 async function openNew(f?: (x: FakeIam) => void) {
-  const r = open('/settings', 'tadm', f);
+  const r = open('/settings#users', 'tadm', f);
   await waitFor(() => expect(listed()).toHaveLength(5));
   fireEvent.click(screen.getByRole('button', { name: '사용자 등록' }));
   return r;
@@ -558,7 +558,7 @@ describe('수정 1 — 리뷰 높음 TP109-01 ~ 03 · 05', () => {
       }
       return f.responder(url, init);
     };
-    renderApp('/settings', slow);
+    renderApp('/settings#users', slow);
     await waitFor(() => expect(listed()).toHaveLength(5));
     fireEvent.click($('#u-new')!);
     type($('#uf-org'), '2팀');
@@ -754,7 +754,7 @@ describe('수정 2 — 재리뷰 1 높음 TP109-07 ~ 10 · UX-1', () => {
   it('[TP109-08][BH-settings-131] 기본 선택은 한 번 정하면 고정 — 초기화 응답 대기 중 목록에 앞선 ID가 생겨도 패널 · 응답 유지', async () => {
     const f = fakeIam(meOf('tadm'), USERS());
     const { s, responder } = held(f, (url) => url.includes('/password-reset'));
-    const view = renderApp('/settings', responder);
+    const view = renderApp('/settings#users', responder);
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
     fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
     await waitFor(() => expect(s.hit).toBe(true));
@@ -768,7 +768,7 @@ describe('수정 2 — 재리뷰 1 높음 TP109-07 ~ 10 · UX-1', () => {
   });
 
   it('[TP109-08][BH-settings-131] 창이 열린 채 목록에 앞선 ID가 생겨도 선택 · 창은 그 계정 그대로', async () => {
-    const { f, view } = open('/settings');
+    const { f, view } = open('/settings#users');
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
     fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
     await screen.findByRole('dialog', { name: '임시 비밀번호 · 시험 모델러(외주)' });
@@ -783,7 +783,7 @@ describe('수정 2 — 재리뷰 1 높음 TP109-07 ~ 10 · UX-1', () => {
   it('[TP109-08][BH-settings-131] 초기화 응답 대기 중 선택 계정이 목록에서 빠져도 대상 고정 — 응답을 버리지 않는다', async () => {
     const f = fakeIam(meOf('tadm'), USERS());
     const { s, responder } = held(f, (url) => url.includes('/password-reset'));
-    const view = renderApp('/settings', responder);
+    const view = renderApp('/settings#users', responder);
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
     fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
     await waitFor(() => expect(s.hit).toBe(true));
@@ -796,7 +796,7 @@ describe('수정 2 — 재리뷰 1 높음 TP109-07 ~ 10 · UX-1', () => {
   });
 
   it('[TP109-08][BH-settings-131] 창이 열린 채 선택 계정이 목록에서 빠지면(행 이벤트 없이) 선택이 바뀌고 임시 값을 지운다', async () => {
-    const { f, view } = open('/settings');
+    const { f, view } = open('/settings#users');
     await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
     fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
     await screen.findByRole('dialog', { name: '임시 비밀번호 · 시험 모델러(외주)' });
@@ -903,7 +903,7 @@ describe('수정 2 — 선택 고정과 등록 직후', () => {
       if (url.includes('/api/v1/users') && (init.method ?? 'GET') === 'GET' && !url.includes('/users/') && ++lists > 1) await listGate;
       return f.responder(url, init);
     };
-    renderApp('/settings', responder);
+    renderApp('/settings#users', responder);
     await waitFor(() => expect(listed()).toHaveLength(5));
     fireEvent.click($('#u-new')!);
     type($('#uf-org'), '2팀');
@@ -978,7 +978,7 @@ describe('수정 3 — 재리뷰 2 높음 TP109-13 ~ 15(발급 보관소 · 세�
   it('[TP109-13][BH-settings-113] 등록 응답 대기 중 목록 다시 읽기가 500이어도, 뒤에 온 등록 성공 → 새 계정 선택 · 창에 값', async () => {
     const f = fakeIam(meOf('tadm'), USERS());
     const { s, responder } = held(f, (url, m) => m === 'POST' && url.endsWith('/api/v1/users'));
-    const view = renderApp('/settings', responder);
+    const view = renderApp('/settings#users', responder);
     await waitFor(() => expect(listed()).toHaveLength(5));
     fireEvent.click($('#u-new')!);
     fillCreate();
@@ -1054,7 +1054,7 @@ describe('수정 3 — 재리뷰 2 높음 TP109-13 ~ 15(발급 보관소 · 세�
   it('[TP109-15][BH-settings-113] 등록 응답 대기 중 이동 확인 창이 열린 뒤 등록이 성공하면 자동 이동하지 않고 임시 비밀번호 창이 먼저 — 닫으면 이동 확인을 다시 묻는다', async () => {
     const f = fakeIam(meOf('tadm'), USERS());
     const { s, responder } = held(f, (url, m) => m === 'POST' && url.endsWith('/api/v1/users'));
-    const view = renderApp('/settings', responder);
+    const view = renderApp('/settings#users', responder);
     await waitFor(() => expect(listed()).toHaveLength(5));
     fireEvent.click($('#u-new')!);
     fillCreate();
@@ -1141,7 +1141,7 @@ describe('수정 4 — 재리뷰 3 TP109-16 ~ 19(보관소 수명 · 선택 우�
   it('[TP109-16][BH-settings-113] 등록 응답 대기 중 로그아웃 → 뒤에 온 등록 성공은 버린다(목록 캐시에 안 넣고 · 알림 · 값 없음)', async () => {
     const f = fakeIam(meOf('tadm'), USERS());
     const { s, responder } = held(f, isCreate, withLogout(f));
-    const view = renderApp('/settings', responder);
+    const view = renderApp('/settings#users', responder);
     await waitFor(() => expect(listed()).toHaveLength(5));
     fireEvent.click($('#u-new')!);
     type($('#uf-org'), '2팀');

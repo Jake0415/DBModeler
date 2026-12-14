@@ -420,9 +420,10 @@ export function SettingsPage() {
   const orgOnly = !uh.holding && !sysCount && (!!orgDraft || !!orgInfo || !!orgMail);
   // 탭 점 표시 — 기관 · 시스템 탭에 저장하지 않은 변경 n건(BH-settings-004)
   const orgN = Object.keys(orgDraft ?? {}).length + Object.keys(orgInfo ?? {}).length + Object.keys(orgMail ?? {}).length;
-  // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(기관 · 시스템 · 사용자 · 역할 · 권한표), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 #org로)
+  // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(기관 · 시스템 · 사용자 · 역할 · 권한표), 해시가 없을 때 여는 탭은 아래 byDefault
   const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [{ ...ORG_TAB, dirty: orgN }, { ...SYS_TAB, dirty: sysCount }] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : []), ...(canNow(me, 'settings', today) ? [PERMS_TAB] : [])];
-  const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
+  // 해시가 없으면 목업처럼 볼 수 있는 첫 탭(기관 — MS-settings-1). 사용자를 가리키는 주소(?user= — 알림 · 홈 링크)는 사용자 · 역할 탭
+  const byDefault = sp.has('user') ? [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users')) : tabs;
   const [tab0, setTab] = useHashTab(byDefault.length ? byDefault : [USERS_TAB], HASH_ALIAS);
   // 해시가 우선(#sys · #system · #users …, 목업 206 ~ 209줄) — 맞는 해시가 없을 때만 ?tab=users(목업 207줄).
   // 탭 클릭은 해시를 바꾸므로 주소와 활성 탭이 함께 바뀐다(TP2405-03)

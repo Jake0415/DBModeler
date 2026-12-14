@@ -23,12 +23,47 @@ export function finText(on: boolean, owners: number | null): string {
 }
 
 const p2 = (n: number) => String(n).padStart(2, '0');
-/** 마지막 변경 — 정책 판의 누가 · 언제(감사 로그 기준 행 대신 정책 저장 기록 하나 — 결재선 · 자기 승인 행에 같이) */
-export function lastChangeText(p: Pick<ApprovalPolicy, 'updatedAt' | 'updatedBy'>, nameOf: (id: string) => string): string {
-  if (!p.updatedAt) return '';
-  const d = new Date(p.updatedAt);
-  const ymd = Number.isNaN(d.getTime()) ? p.updatedAt.slice(0, 10) : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-  return `마지막 변경: ${p.updatedBy ? nameOf(p.updatedBy) : '—'} · ${ymd}`;
+/** 기관 정책 행의 감사 대상(시스템 탭의 ‘설정 변경 — 결재선’은 대상이 시스템이라 빠진다) */
+export const ORG_AUDIT_TARGET = '기관·시스템 설정';
+/** 마지막 변경 행 이름(목업 data-last) */
+export type LastRow = '결재선' | '자기 승인';
+type AuditLite = { at: string; act: string; target: string; actor: { id: string | null; name: string | null } };
+/**
+ * 마지막 변경 — 그 행의 최신 감사(행 이름이 든 act · 대상 ‘기관·시스템 설정’)의 사람 · 날짜(목업 settings.html 436 · BH-settings-024).
+ * items = 최신이 앞. 없으면 빈 글
+ */
+export function rowLastText(items: readonly AuditLite[] | undefined, row: LastRow): string {
+  return lastText(items?.find((x) => isRowAudit(x, row)) ?? null);
+}
+/** 그 행의 감사 — act가 정확히 ‘설정 변경 — 행 이름’이고 대상이 기관 정책(시스템 탭 · 운영 목표 등 다른 행은 빠진다 — TP4G6S7-03) */
+export const isRowAudit = (x: Pick<AuditLite, 'act' | 'target'>, row: LastRow) => x.act === `설정 변경 — ${row}` && x.target === ORG_AUDIT_TARGET;
+/** 마지막 변경을 찾을 때 따라가는 감사 목록 페이지 수 상한(TP4G6S7-03) — 넘으면 틀린 이름 · 날짜 대신 LAST_UNKNOWN */
+export const LAST_PAGE_MAX = 10;
+export const LAST_UNKNOWN = '마지막 변경: 확인할 수 없음(감사 로그에서 찾기)';
+/** found = 최신 한 건 · null(기록 없음) · 'unknown'(상한까지 못 찾음) */
+export type RowLast = AuditLite | null | 'unknown';
+/**
+ * 그 행의 최신 감사 한 건 — 감사 목록(최신이 앞)을 nextCursor로 따라가며 act · 대상이 정확히 맞는 첫 건을 찾는다(TP4G6S7-03 — 첫 페이지에 기대지 않는다).
+ * 서버 검색(q)은 부분 일치라 시스템 탭 결재선 감사 등이 앞 페이지를 채울 수 있다. maxPages까지 못 찾고 더 있으면 'unknown', 끝까지 없으면 null
+ */
+export async function findRowLast(page: (cursor: string | null) => Promise<{ items: readonly AuditLite[]; nextCursor: string | null }>, row: LastRow, maxPages = LAST_PAGE_MAX): Promise<RowLast> {
+  let cursor: string | null = null;
+  for (let i = 0; i < maxPages; i += 1) {
+    const r = await page(cursor);
+    const hit = r.items.find((x) => isRowAudit(x, row));
+    if (hit) return hit;
+    if (!r.nextCursor) return null;
+    cursor = r.nextCursor;
+  }
+  return 'unknown';
+}
+/** 찾은 결과 → 행 옆 글(없으면 빈 글 · 상한이면 LAST_UNKNOWN) */
+export function lastText(a: RowLast | undefined): string {
+  if (a === 'unknown') return LAST_UNKNOWN;
+  if (!a) return '';
+  const d = new Date(a.at);
+  const ymd = Number.isNaN(d.getTime()) ? a.at.slice(0, 10) : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  return `마지막 변경: ${a.actor.name ?? a.actor.id ?? '—'} · ${ymd}`;
 }
 
 /** 저장한 결재 정책 변경 문장(목업 settings.html 493 ~ 495줄 — ‘자기 승인: 허용 → 비허용’ · ‘결재선: 사전 최종 승인 켬’) */
