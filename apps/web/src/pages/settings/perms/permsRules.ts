@@ -24,9 +24,9 @@ export const VIEW_TIP = '내부는 기관 전체 · 외주 · 감리는 담당 �
 
 /**
  * 감리 감사 로그 ‘조회 범위’ 배지 툴팁(F-1435 · TP4105-R101) — 감리 감사 범위는 시스템만이 아니라 기록 유형으로 거른다
- * (rules AUDITOR_ACT_RULES_R + 끝난 결재 문서 — 서버 audit-log.service와 같은 판정, 15-rbac §50). 기관 관리 기록(설정 · 계정)은 빠진다.
+ * (rules AUDITOR_ACT_RULES_R + 승인 완료된 결재 문서(D-144 ⑤ — 반려 · 회수로 끝난 문서는 빠짐) — 서버 audit-log.service와 같은 판정, 15-rbac §50). 기관 관리 기록(설정 · 계정)은 빠진다.
  */
-export const AUDIT_VIEW_TIP = '감리는 기관 관리 기록(설정 · 계정)을 빼고 조회 범위 안의 내려받기 · 공표 · 사전 반영 · 영구 삭제 · 끝난 결재 문서 기록만';
+export const AUDIT_VIEW_TIP = '감리는 기관 관리 기록(설정 · 계정)을 빼고 조회 범위 안의 내려받기 · 공표 · 사전 반영 · 영구 삭제 · 승인 완료된 결재 문서 기록만';
 
 /** 역할 열 하나만 가진 사용 중 계정 — 기한 · 임시 비밀번호 없음(칸은 역할만의 판정) */
 const colActor = (col: Role): Actor => ({ id: `_col_${col}`, name: col, roles: [col], systems: [], status: 'active' });

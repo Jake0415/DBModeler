@@ -267,8 +267,10 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     const link = cell(done.first(), 4).getByRole('link', { name: S.done, exact: true });
     await expect(link).toHaveAttribute('href', `/approvals?doc=${S.done}`);
     await expect(link).toHaveClass(/mono/);
-    // F-1450(높음 · T-P4-APL BE): 완료 결재 마지막 이력의 ‘ — 확정본 · 사전 반영’ 꼬리(목업 57줄)는 목록에 문서 단계 · 종류가 없어 아직 없다 — 꼬리가 생기면 정확 문자열로 바꾼다
-    await expect(cell(done.first(), 5)).toHaveText(`${M} 완료`);
+    // F-1450: 문서를 승인 완료로 끝낸 마지막 이력(가장 최근 행)에만 꼬리 ‘ · 사전 반영’(사전 문서 — 목업 57줄, 굵게), 앞 이력은 제목만
+    await expect(cell(done.first(), 5)).toHaveText(`${M} 완료 · 사전 반영`);
+    await expect(cell(done.first(), 5).locator('b')).toHaveText('사전 반영');
+    await expect(cell(done.last(), 5)).toHaveText(`${M} 완료`);
     // 반려 행 — 빨강 배지
     const rej = withText(page, S.rej).filter({ has: page.locator('.badge.b-danger') });
     await expect(rej).toHaveCount(1);
@@ -298,6 +300,11 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(cell(r, 3).locator('.badge')).toHaveClass(/b-danger/);
     await expect(cell(r, 4)).toHaveText(`${S.goneId} ${W.gone.name}`);
     await expect(cell(r, 4).locator('.mono')).toHaveText(S.goneId);
+    // F-1450: 내용 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’(목업 64줄) — 근거 = 삭제 보관한 결재 문서, 결재함 링크(고정폭)
+    await expect(cell(r, 5)).toHaveText(`단어 항목 영구 삭제 · 근거 ${S.gone}`);
+    const ref = cell(r, 5).getByRole('link', { name: S.gone, exact: true });
+    await expect(ref).toHaveAttribute('href', `/approvals?doc=${S.gone}`);
+    await expect(ref).toHaveClass(/mono/);
     await expect(cell(r, 6)).toHaveText(ODD_PURGE);
   });
 
@@ -355,10 +362,12 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await loaded(page);
     const all = rows(page);
     expect(await all.count()).toBeGreaterThanOrEqual(2);
+    // F-1450: 문서를 승인 완료로 끝낸 이력(최근 순 첫 행)만 꼬리 ‘ · 확정본’(모델 문서 — 목업 57줄), 앞 이력은 제목만
     for (let i = 0; i < (await all.count()); i++) {
       await expect(cell(all.nth(i), 4)).toHaveText(S.model);
-      await expect(cell(all.nth(i), 5)).toHaveText(MODEL_TITLE);
+      await expect(cell(all.nth(i), 5)).toHaveText(i === 0 ? `${MODEL_TITLE} · 확정본` : MODEL_TITLE);
     }
+    await expect(cell(all.first(), 5).locator('b')).toHaveText('확정본');
     const daCount = await all.count();
     // 감리 ERP(taud) — 담당 안 완료 문서라 같은 행이 보인다(대조군)
     await open(page, accountAuth, 'taud', `/audit?q=${S.model}`);
@@ -570,7 +579,8 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(0);
     // 주소 per=0으로 연 뒤 CSV 요청도 period=all(TP4206-R01)
     expect(await csvPeriod(page)).toBe('all');
-    // 사전 반영 · 1년 · 검색 M → 공표 행은 들어오고, 영구 삭제 · 결재 행은 빠진다
+    // 사전 반영 · 1년 · 검색 M → 공표 행 + 사전 문서를 승인 완료로 끝낸 결재 이력(목업 56줄 f ‘dict’ — 완료 사전 문서의 마지막 승인)만 들어오고,
+    // 영구 삭제 · 앞 단계 결재 이력(신청 등)은 빠진다(F-1449 · F-1450)
     urlSent = periodSent(page, '/api/v1/audit/events');
     await page.goto(`/audit?f=dict&per=365&q=${encodeURIComponent(M)}`);
     expect(await urlSent).toBe('365');
@@ -579,19 +589,53 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
     await loaded(page);
     await expect(withText(page, `제정 ${S.round}차 공표`)).toHaveCount(1);
     await expect(withText(page, W.gone.name)).toHaveCount(0);
-    await expect(rows(page).filter({ has: page.locator('a[href^="/approvals?doc="]') })).toHaveCount(0);
+    const apprRows = rows(page).filter({ has: page.locator('a[href^="/approvals?doc="]') });
+    await expect(apprRows).toHaveCount(2);
+    for (const id of [S.done, S.gone]) await expect(apprRows.filter({ has: page.locator(`a[href="/approvals?doc=${id}"]`) })).toHaveCount(1);
+    for (const t of await apprRows.locator('td:nth-child(5)').allInnerTexts()) expect(t).toMatch(/ · 사전 반영$/);
     // 주소 per=365로 연 뒤 CSV 요청도 period=365(TP4206-R01)
     expect(await csvPeriod(page)).toBe('365');
   });
 
   test('[BH-audit-012] 칩 ‘결재’ = 결재 문서의 처리 이력(신청 · 승인 · 반려 — 목업 56줄 f=appr)', async ({ page, accountAuth }) => {
-    test.fixme(true, 'T-P4-206 BE 후속 — apps/api audit/kinds.ts ACT_KIND에 결재 이력 act(신청 · DA 승인 · 업무 승인 · 최종 승인 · 반려 · 회수 · 의견)가 없어 kind=appr 질의에 결재 이력이 걸리지 않는다(지금은 확정 신청 · 재검사 실패만)');
-    await open(page, accountAuth, 'tda', '/audit?f=appr');
-    await loaded(page);
-    await expect(withText(page, S.done).first()).toBeVisible();
-    await expect(withText(page, S.rej).first()).toBeVisible();
+    // 전체로 연 뒤 칩을 실제로 누른다(TP4AUDF-01 · D-094 §6) — 누르기 전에는 다른 종류(공표 · 영구 삭제 · 내려받기) 행이 보이고, 누른 뒤 빠진다
+    await open(page, accountAuth, 'tda', '/audit');
+    await loadAll(page);
+    const chip = (n: string) => main(page).getByRole('group', { name: '종류' }).getByRole('button', { name: n, exact: true });
+    const others = [`제정 ${S.round}차 공표`, `${S.goneId} ${W.gone.name}`, '내려받기 — 감사 로그'];
+    for (const t of others) await expect(withText(page, t).first()).toBeVisible();
+    await expect(chip('전체')).toHaveAttribute('aria-pressed', 'true');
+    await chip('결재').click();
+    // 칩 켜짐(목업 chip on = aria-pressed) · 다른 칩 꺼짐 · 주소 f=appr
+    await expect(chip('결재')).toHaveAttribute('aria-pressed', 'true');
+    for (const c of ['전체', '자기 승인', '영구 삭제', '역할·권한', '설정']) await expect(chip(c)).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => params(page).get('f')).toBe('appr');
+    // 다시 받은 결과가 그려진 뒤(건수 줄 ‘N건 중 M건’)에 끝까지 이어 받아 센다
+    await expect(head(page)).toHaveText(/^\d+건 중 \d+건/);
+    await loadAll(page);
+    // 문서별 처리 이력 배지(셋째 칸) — 행 하나 = 문서 번호 링크 하나
+    const badges = async (id: string) => (await rows(page).filter({ has: page.locator(`a[href="/approvals?doc=${id}"]`) }).locator('td:nth-child(3) .badge').allInnerTexts()).map((t) => t.trim());
+    // 승인 완료 문서: 신청 + 승인(DA 승인 등)
+    const done = await badges(S.done);
+    expect(done, `완료 문서 ${S.done} 배지`).toContain('신청');
+    expect(done.some((t) => / 승인$/.test(t)), `완료 문서 ${S.done} 배지 ${done.join(',')}`).toBe(true);
+    // 반려 문서: 신청 + 반려(빨강)
+    const rej = await badges(S.rej);
+    expect(rej, `반려 문서 ${S.rej} 배지`).toContain('신청');
+    expect(rej, `반려 문서 ${S.rej} 배지`).toContain('반려');
+    const rejRow = rows(page).filter({ has: page.locator(`a[href="/approvals?doc=${S.rej}"]`) }).filter({ has: page.locator('td:nth-child(3) .badge', { hasText: /^반려$/ }) });
+    await expect(rejRow.locator('td:nth-child(3) .badge')).toHaveClass(/b-danger/);
+    // 진행 중 문서: 신청만
+    expect(await badges(S.wait), `진행 중 문서 ${S.wait} 배지`).toEqual(['신청']);
+    // 다른 종류 행은 빠진다 — 공표 · 영구 삭제 · 감사 로그 내보내기 · 계정 기록
+    for (const t of others) await expect(withText(page, t)).toHaveCount(0);
     const n = await rows(page).count();
-    for (let i = 0; i < n; i++) await expect(cell(rows(page).nth(i), 4).locator('a[href^="/approvals?doc="]')).toHaveCount(1);
+    expect(n).toBeGreaterThan(0);
+    for (let i = 0; i < n; i++) {
+      const r = rows(page).nth(i);
+      await expect(cell(r, 4).locator('a[href^="/approvals?doc="]')).toHaveCount(1);
+      expect(await cell(r, 3).innerText()).not.toMatch(/공표|영구 삭제|내려받기|로그인|로그아웃|역할|비밀번호/);
+    }
   });
 
   test('[BH-audit-017][BH-audit-018][BH-audit-019] 빈 상태 세 갈래 — 필터 때문(실제 DB) · 기록 없음 · 기간 때문(목록 응답만 바꿈)', async ({ page, accountAuth }) => {
@@ -620,7 +664,9 @@ test.describe('감사 로그 감리 범위(T-P4-206)', () => {
 
   test('[BH-audit-021][FC-07] 문서 제목 · 반려 사유 · 공표 사유 · 영구 삭제 항목 · 사유의 기호(< > & 따옴표)는 필드마다 글자 그대로 — 요소로 바뀌지 않는다', async ({ page, accountAuth }) => {
     const noTags = async () => {
-      for (const t of ['i', 'b', 'u', 's']) await expect(page.locator(`#ab ${t}`), `<${t}> 요소`).toHaveCount(0);
+      for (const t of ['i', 'u', 's']) await expect(page.locator(`#ab ${t}`), `<${t}> 요소`).toHaveCount(0);
+      // 화면이 만든 완료 결재 꼬리 <b>확정본 | 사전 반영</b>(목업 57줄)만 굵게 — 기록 값에서 생긴 <b>는 없어야 한다
+      await expect(page.locator('#ab b').filter({ hasNotText: /^(확정본|사전 반영)$/ }), '<b> 요소(꼬리 밖)').toHaveCount(0);
     };
     // 결재 이력 — 신청 행 · 반려 행 모두 내용 = 문서 제목 원문, 반려 행 사유 = 반려 사유 원문, 대상 = 문서 번호 링크
     await open(page, accountAuth, 'tda', `/audit?q=${S.rej}`);

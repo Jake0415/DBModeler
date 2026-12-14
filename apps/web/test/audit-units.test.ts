@@ -217,6 +217,34 @@ describe('T-P4-206 — 목업과 다른 P1 표시 고침 · 감리 범위 · 내
     expect(r.why).toBe('중복');
   });
 
+  it('[BH-audit-005] 완료 결재 꼬리(목업 57줄) — 문서를 승인 완료로 끝낸 결정(docCompletes)이면 모델 ‘확정본’ · 사전 ‘사전 반영’, 아니면 꼬리 없음', () => {
+    const doc = (type: 'dict' | 'model', step: 'done' | 'final' = 'done') => ({ id: 'REQ-2026-0031', step, type });
+    const t = '고객 추가(REQ-2026-0031)';
+    expect(toRow(item({ act: '최종 승인', kind: 'appr', target: t, doc: doc('model'), docCompletes: true })).tail).toEqual({ kind: 'done', text: '확정본' });
+    expect(toRow(item({ act: 'DA 승인', kind: 'appr', target: t, doc: doc('dict'), docCompletes: true })).tail).toEqual({ kind: 'done', text: '사전 반영' });
+    expect(toRow(item({ act: 'DA 승인', kind: 'appr', target: t, doc: doc('dict'), docCompletes: true })).content).toBe('고객 추가');
+    // 완료로 끝낸 결정이 아니면(앞 단계 승인 · 신청) · 문서 정보가 없으면 꼬리 없음
+    expect(toRow(item({ act: '신청', kind: 'appr', target: t, doc: doc('model', 'final'), docCompletes: false })).tail).toBeNull();
+    expect(toRow(item({ act: 'DA 승인', kind: 'appr', target: t, doc: null, docCompletes: true })).tail).toBeNull();
+    // 결재 대상 꼴(‘제목(REQ-…)’)이 아닌 행에는 붙이지 않는다
+    expect(toRow(item({ act: '로그인', target: 'tda', doc: doc('dict'), docCompletes: true })).tail).toBeNull();
+  });
+
+  it('[BH-audit-008] 영구 삭제 내용(목업 64줄) — ‘(종류) 항목 영구 삭제’ + 꼬리 ‘ · 근거 REQ-…’(결재함 링크), 근거가 없거나 범위 밖이면 ‘—’', () => {
+    const p = (docId: string | null, itemKindName: string | null = '단어') => ({ docId, itemKind: itemKindName ? ('word' as const) : null, itemKindName });
+    const r = toRow(item({ act: '영구 삭제', kind: 'purge', target: '고객 (W-1)', purge: p('REQ-2026-0009') }));
+    expect(r.content).toBe('단어 항목 영구 삭제');
+    expect(r.tail).toEqual({ kind: 'ref', docId: 'REQ-2026-0009', href: '/approvals?doc=REQ-2026-0009' });
+    expect(r.target).toEqual({ text: '고객', href: null, title: null, code: 'W-1' });
+    expect(toRow(item({ act: '영구 삭제', kind: 'purge', target: '고객 (W-1)', purge: p(null) })).tail).toEqual({ kind: 'ref', docId: null, href: null });
+    expect(toRow(item({ act: '영구 삭제', kind: 'purge', target: '고객 (W-1)', purge: p(null, null) })).content).toBe('항목 영구 삭제');
+    // REQ- 가 아닌 근거는 링크 없이 글자(목업 docLink)
+    expect(toRow(item({ act: '영구 삭제', kind: 'purge', target: '고객 (W-1)', purge: p('X-1') })).tail).toEqual({ kind: 'ref', docId: 'X-1', href: null });
+    // 서버가 자료를 주지 않은 영구 삭제 행은 지어내지 않는다 — 바뀐 칸 그대로 · 꼬리 없음
+    const bare = toRow(item({ act: '영구 삭제', kind: 'purge', target: '고객 (W-1)', purge: null }));
+    expect([bare.content, bare.tail]).toEqual(['—', null]);
+  });
+
   it('[BH-audit-003][R-12] 감리 띠의 조회 범위 = 서버 응답 scope의 시스템 이름(목업 sysNames — ‘, ’), 기관 전체(null) = ‘전체’, 이름을 모르면 코드', () => {
     const names = (c: string) => ({ ERP: '통합ERP', RQMS: '요구사항관리' })[c];
     expect(bannerSystems({ kind: 'auditor', systems: ['ERP', 'RQMS'] }, ['X'], names)).toBe('통합ERP, 요구사항관리');

@@ -56,11 +56,14 @@ const last = (a: URLSearchParams[]) => Object.fromEntries(a[a.length - 1]!.entri
 
 /** IntersectionObserver 대역 — 시험이 감시 행에 닿게 한다 */
 let ioCallbacks: Array<() => void> = [];
+/** true면 감시 행이 화면 안 — 실제 IntersectionObserver처럼 observe 직후 한 번 알린다 */
+let visible = false;
 class FakeIO {
   private readonly fire = () => this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
   constructor(private cb: IntersectionObserverCallback) {}
   observe() {
     ioCallbacks.push(this.fire);
+    if (visible) queueMicrotask(() => ioCallbacks.includes(this.fire) && this.fire());
   }
   // 끊긴 감시는 더 부르지 않는다(실제 IntersectionObserver와 같게)
   disconnect() {
@@ -72,6 +75,7 @@ class FakeIO {
 beforeEach(() => {
   localStorage.clear();
   ioCallbacks = [];
+  visible = false;
   vi.stubGlobal('IntersectionObserver', FakeIO);
 });
 afterEach(() => {
@@ -183,6 +187,27 @@ describe('목록 · 건수 줄 · 감리 띠', () => {
     await screen.findByText('세번째');
     expect(rowsText()).toHaveLength(3);
     expect(last(s.audit).cursor).toBe('c2');
+  });
+
+  it('[F-1455][L-7] 표 끝이 보이는 채 기간을 바꾸면 — 새 결과가 온 뒤 감시를 다시 걸어(보이면 바로) 새 조건의 다음 쪽을 받는다', async () => {
+    const two = (p: string) => [item({ id: `${p}1`, act: `${p} 첫째` }), item({ id: `${p}2`, act: `${p} 둘째` })];
+    const counts = { inPeriod: 3, matched: 3, older: 0 };
+    const s = server(meOf('tda'), (q) => {
+      const p = q.get('period');
+      if (q.get('cursor')) return ok(page([item({ id: `${p}3`, act: `${p} 셋째` })], counts));
+      return ok(page(two(p!), counts, `c${p}`));
+    });
+    renderApp('/audit', s.responder);
+    await screen.findByText('30 첫째');
+    // 사용자가 표 끝까지 내려 감시 행이 화면 안 — 지금부터 실제 IntersectionObserver처럼 observe 직후 알린다
+    visible = true;
+    fireEvent.change(screen.getByRole('combobox', { name: '기간' }), { target: { value: '365' } });
+    // 새 기간의 첫 쪽(행 수 2로 같다) 뒤 — 감시 행이 그대로 보여도 다음 쪽을 이어 받는다
+    await screen.findByText('365 셋째');
+    expect(last(s.audit)).toMatchObject({ period: '365', cursor: 'c365' });
+    expect(rowsText()).toHaveLength(3);
+    // 앞 조건의 다음 쪽은 새 조건 결과에 섞이지 않는다
+    expect(s.audit.filter((q) => q.get('cursor') === 'c30')).toHaveLength(0);
   });
 });
 
@@ -742,5 +767,29 @@ describe('T-P4-206 — [내려받기 (N건)] · 내보내기 범위 표기 · �
     expect(a[1]?.getAttribute('title')).toBe('변경 내역에서 제정 3차 보기');
     expect(document.querySelector('#ab tr:nth-child(3) .badge')?.className).toBe('badge b-danger');
     expect(document.querySelector('#ab tr:nth-child(3) td:nth-child(4) .mono')?.textContent).toBe('W-1');
+  });
+
+  it('[BH-audit-005][BH-audit-008] 완료 결재 꼬리 ‘ · 확정본’ · ‘ · 사전 반영’(굵게), 영구 삭제 내용 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’(결재함 링크 · 없으면 ‘—’)', async () => {
+    const s = server(meOf('tda'), () =>
+      ok(page([
+        item({ id: 'm', act: '최종 승인', kind: 'appr', target: '주문 모델(REQ-2026-0040)', doc: { id: 'REQ-2026-0040', step: 'done', type: 'model' }, docCompletes: true }),
+        item({ id: 'd', act: 'DA 승인', kind: 'appr', target: '고객 <b>추가</b>(REQ-2026-0031)', doc: { id: 'REQ-2026-0031', step: 'done', type: 'dict' }, docCompletes: true }),
+        item({ id: 'x', act: '영구 삭제', kind: 'purge', target: '고객 (W-1)', purge: { docId: 'REQ-2026-0009', itemKind: 'word', itemKindName: '단어' } }),
+        item({ id: 'y', act: '영구 삭제', kind: 'purge', target: '주소 (D-2)', purge: { docId: null, itemKind: 'domain', itemKindName: '도메인' } }),
+      ])),
+    );
+    renderApp('/audit', s.responder);
+    await waitFor(() => expect(rowsText()).toHaveLength(4));
+    const td5 = (i: number) => document.querySelector<HTMLElement>(`#ab tr:nth-child(${i}) td:nth-child(5)`)!;
+    expect(td5(1).textContent).toBe('주문 모델 · 확정본');
+    expect(td5(1).querySelector('b')?.textContent).toBe('확정본');
+    expect(td5(2).textContent).toBe('고객 <b>추가</b> · 사전 반영');
+    expect([...td5(2).querySelectorAll('b')].map((b) => b.textContent)).toEqual(['사전 반영']);
+    expect(td5(3).textContent).toBe('단어 항목 영구 삭제 · 근거 REQ-2026-0009');
+    const ref = td5(3).querySelector('a');
+    expect(ref?.getAttribute('href')).toBe('/approvals?doc=REQ-2026-0009');
+    expect(ref?.className).toBe('mono');
+    expect(td5(4).textContent).toBe('도메인 항목 영구 삭제 · 근거 —');
+    expect(td5(4).querySelector('a')).toBeNull();
   });
 });

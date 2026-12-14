@@ -167,15 +167,17 @@ export function AuditPage() {
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
 
   // L-7: 표 끝 감시 행에 닿으면 다음 페이지 — 이어 받기 실패가 보이는 동안은 멈춘다([다시 시도]로만)
+  // F-1455: 조건(기간 · 종류 · 검색)을 바꿔 다시 받는 동안은 감시하지 않고, 새 결과(pages)가 올 때마다 감시를 다시 건다 —
+  // 행 수 · 다음 쪽 유무가 앞 조건과 같아도 새로 건 감시의 첫 알림(이미 보이면 바로)으로 새 조건의 다음 쪽을 받는다
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
+    if (!el || !hasNextPage || refetching || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver((es) => {
       if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, refetching, pages]);
 
   // 지운 뒤 포커스 — 남은 필터 칩, 없으면 검색 칸(목업 102줄)
   useEffect(() => {
@@ -279,6 +281,26 @@ export function AuditPage() {
             </td>
             <td className="wrap" style={{ minWidth: 200 }}>
               {r.content}
+              {/* 목업 57줄 ‘ · <b>확정본</b>’ · 64줄 ‘ · 근거 docLink’ — 값은 글자로만 */}
+              {r.tail?.kind === 'done' ? (
+                <>
+                  {' · '}
+                  <b>{r.tail.text}</b>
+                </>
+              ) : r.tail?.kind === 'ref' ? (
+                <>
+                  {' · 근거 '}
+                  {r.tail.href ? (
+                    <Link className="mono" to={r.tail.href}>
+                      {r.tail.docId}
+                    </Link>
+                  ) : r.tail.docId ? (
+                    <span className="mono">{r.tail.docId}</span>
+                  ) : (
+                    '—'
+                  )}
+                </>
+              ) : null}
             </td>
             <td className="caption wrap" style={{ minWidth: 200 }}>
               {r.why}
