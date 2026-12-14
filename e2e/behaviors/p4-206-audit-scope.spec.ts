@@ -194,8 +194,10 @@ const loaded = async (p: Page) => expect(xl(p)).toHaveText(/^내려받기 \(\d+�
 const loadAll = async (p: Page) => {
   await loaded(p);
   const total = Number(/\((\d+)건\)/.exec(await xl(p).innerText())![1]);
-  for (let i = 0; i < 20 && (await rows(p).count()) < total; i++) {
+  // F-1484: 반복마다 행 수를 한 번만 읽어 끝(= 전체) · 더 받기를 함께 판정 — 두 번 읽으면 그 사이 마지막 쪽이 붙어 n = total인 채 ‘더 늘기’를 기다리다 시간 초과
+  for (let i = 0; i < 20; i++) {
     const n = await rows(p).count();
+    if (n >= total) break;
     // 감시 행이 이미 보여 화면이 다음 쪽을 스스로 받았으면 감시 행이 사라진다 — 있을 때만, 사용자처럼 표 위로 올렸다가 끝으로 내린다
     // (기간을 바꿀 때 이미 표 끝이 보이던 채면 감시 행이 화면 안에 머물러 새로 닿지 않는다 — followups). 행이 늘었는지는 아래 poll이 보고, 끝까지 못 받으면 poll · toHaveCount가 실패
     const s = p.locator('#ab tr[aria-hidden="true"]');

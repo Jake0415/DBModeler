@@ -190,7 +190,9 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
     const pre = await snap(own, S.a);
     expect(pre.step).toBe('final');
     const r = await approveRaw(t2, S.a, 'town2', pre.rev);
-    expect([403, 404], `위임 전 직접 승인 거절 — ${r.status()}`).toContain(r.status());
+    // F-1468: 차례가 아닌 사람에게 결재 문서는 없는 문서와 같다(존재 숨김) — 상태 · 오류 코드를 함께 단언
+    const rb = (await r.json().catch(() => ({}))) as { code?: string };
+    expect([r.status(), rb.code], `위임 전 직접 승인 거절 — ${JSON.stringify(rb)}`).toEqual([404, 'NOT_FOUND']);
     expect(await snap(own, S.a), '처리 안 됨 — 단계 · 개정 번호 · 이력').toEqual(pre);
   });
 

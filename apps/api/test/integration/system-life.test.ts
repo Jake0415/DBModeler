@@ -386,12 +386,19 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
       expect(await noticesOf(done0.no, done0.requester)).toEqual(doneNotices0);
 
       // 뒤이어 정기 작업 — 이미 끝난 요청이라 다시 남기지 않는다(감사 · 알림 각 1 그대로)
+      const inAudits1 = (await auditsOf(in0.no)).filter(endAct);
+      const inNotices1 = await noticesOf(in0.no, in0.requester);
       await expireAdminRequests(pg.db, new Date());
       expect((await row(dueId)).rev).toBe(due1.rev);
       expect((await auditsOf(due0.no)).filter(endAct)).toEqual(dueAudits);
       expect((await noticesOf(due0.no, due0.requester)).filter((t) => t.includes('적용 안 함') || t.includes('자동 취소'))).toEqual(dueNotices);
       expect((await row(inId)).rev).toBe(in1.rev);
       expect((await auditsOf(in0.no)).filter(endAct)).toHaveLength(1);
+      expect((await auditsOf(in0.no)).filter(endAct), '정기 작업 뒤 stale 요청 감사 그대로').toEqual(inAudits1);
+      // F-1476: stale 요청 신청자 알림 — 정기 작업 전후 목록이 같고(새 알림 없음) ‘적용 안 함’ 알림은 한 건뿐
+      const inNotices2 = await noticesOf(in0.no, in0.requester);
+      expect(inNotices2, '정기 작업 뒤 stale 요청 알림 그대로(중복 없음)').toEqual(inNotices1);
+      expect(inNotices2.filter((t) => t.includes('적용 안 함') || t.includes('자동 취소')), 'stale 알림 한 건').toEqual([`${in0.no} 적용 안 함 — 값이 바뀜`]);
       expect(await row(othId)).toMatchObject({ status: 'wait', rev: oth0.rev });
     });
   }
