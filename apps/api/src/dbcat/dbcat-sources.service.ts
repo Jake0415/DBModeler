@@ -19,13 +19,16 @@ import {
   SRC, canOn, gateSystem, loadSource, notFound, orderSources, sourceDto, srcTarget, statusOf, sysState, throwGate, writeRecheck,
   type SourceDto, type SourceRow, type WriteOrigin,
 } from './dbcat-access.js';
+import { editableAreaCount } from './dbcat-import.service.js';
+import { importGateOf } from './dbcat-import-plan.js';
 
 export interface GateDto { ok: boolean; reason: string | null; why: string | null }
 export interface SourceListDto {
   sys: { code: string; name: string; dbms: DbcatDbms; off: boolean; deleted: boolean };
   items: SourceDto[];
   picked: string | null;
-  perms: { collect: GateDto; source: boolean };
+  /** import = 모델로 가져오기 표시(C3 §1 3단 · DbcatImportGate) · archive = [삭제한 시스템 보관] 보임(dbcat.archive) — T-P5-208 계약 */
+  perms: { collect: GateDto; source: boolean; import: { role: boolean; why: string | null }; archive: boolean };
 }
 
 const malformed = (field: string) => fail('VALIDATION_MALFORMED', undefined, { field });
@@ -94,7 +97,9 @@ export class DbcatSourcesService {
     return {
       sys: { code: s.code, name: s.name, dbms: s.dbms, off: s.off, deleted: s.deleted },
       items, picked: pick?.id ?? null,
-      perms: { collect: g.ok ? { ok: true, reason: null, why: null } : { ok: false, reason: g.reason, why: g.why }, source: canOn(actor, 'dbcat.source', code) }, // F-1605 — 허용이면 reason null(계약 DbcatGate)
+      perms: { collect: g.ok ? { ok: true, reason: null, why: null } : { ok: false, reason: g.reason, why: g.why }, source: canOn(actor, 'dbcat.source', code), // F-1605 — 허용이면 reason null(계약 DbcatGate)
+        import: importGateOf(actor, s, canOn(actor, 'dbcat.import', code) ? await editableAreaCount(this.db, actor, code) : 0),
+        archive: canUser(rulesCtx(), actor, 'dbcat.archive') },
     };
   }
 

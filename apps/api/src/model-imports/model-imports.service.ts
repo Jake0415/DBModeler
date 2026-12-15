@@ -14,7 +14,7 @@ import {
   type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
 import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
-import { planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
+import { firstIssueRows, planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
@@ -438,6 +438,68 @@ export class ModelImportsService {
     return { areaId, ver, changeBatchId, created: { area: true, ...c } };
   }
 
+  // ---- DB 카탈로그에서 가져오기(T-P5-209 — dbcat 모듈이 부르는 공개 경로)
+
+  /**
+   * DB 카탈로그 판의 DB에만 있는 테이블을 기존 업무 영역 작업 버전에 추가한다(12-c3-contract §3-4 · 조각 dbcatImport · C3-5).
+   * 엑셀 · DDL 가져오기와 같은 경로: 트랜잭션 A에서 prepare(부르는 쪽 재검사 — 권한 · 시스템 · 영역 · 서명)가 낸 초안으로 가져오기 묶음(kind dbcat · existing_area ·
+   * ready) · 초안 · 계획 · 문제를 쓰고 커밋한 뒤, collab 묶음 끝점으로 보낸다. 모델 변경 · 묶음 applied · ‘가져오기 직전’ 시점 · 감사는 collab 트랜잭션 하나 —
+   * 하나라도 실패하면 모두 되돌려지고(감사 실패 SERVER_AUDIT_FAILED) 이 묶음은 discarded로 남는다(이력에 보이지 않음).
+   * 조정자 결정(2026-12-15): collab에 import_dbcat 종류가 아직 없어 import_ddl 종류로 보낸다 — change_batches kind는 import_ddl,
+   * 시점 이름은 ‘DDL 가져오기 전 — DB 카탈로그 <판>’(계약은 import_dbcat · ‘DB 카탈로그 가져오기 전 — …’, F-1650 · collab 별도 작업).
+   * collab 주소가 없으면(개발 · 시험) 409 CONFLICT_STATE(collab_apply_pending) — 엑셀 · DDL 기존 영역과 같다.
+   */
+  async importFromDbcat(
+    actor: Actor, origin: WriteOrigin,
+    a: { systemCode: string; areaId: string; fileName: string; fileKey: string; sig: string; basis: { snapshotId: string; sourceId: string }; audit: { act: string; target: string; why: (s: ModelDefPlanSummary) => string; after: Record<string, unknown> } },
+    prepare: (tx: DbTx) => Promise<{ draft: ModelDefDraft; ver: number; seq: number; ctx: PlanContext }>,
+  ): Promise<{ importId: string; ver: number; changeBatchId: string; summary: ModelDefPlanSummary }> {
+    const s = await this.db.transaction(async (tx) => {
+      const p = await prepare(tx);
+      if (!this.applyPort) throw stateErr('가져오', 'collab_apply_pending');
+      const choices = { ...DEFAULT_IMPORT_CHOICES, skipBlocked: true };
+      const res = planModelDefCtx({ draft: p.draft, fileIssues: [], target: 'existing_area', areaId: a.areaId, dbms: p.ctx.dbms, dbmsLabel: p.ctx.dbmsLabel, typeNames: p.ctx.typeNames, choices }, p.ctx);
+      if (importCommitGate('existing_area', res.plan.summary, choices) !== 'ok') throw fail('DBCAT_IMPORT_EMPTY', undefined, { detail: { summary: res.plan.summary } });
+      const id = randomUUID();
+      const [row] = await tx.insert(B).values({
+        id, kind: 'dbcat', dbms: null, systemCode: a.systemCode, target: 'existing_area', areaId: a.areaId, areaName: null, status: 'ready', progress: 100, by: actor.id,
+        fileName: a.fileName, fileKey: a.fileKey, fileSha256: a.sig, fileBytes: 0, baseVer: p.ver, baseSeq: p.seq,
+        basis: { ...(p.ctx.basis as unknown as Record<string, unknown>), ...a.basis }, choices,
+      }).returning();
+      const rows = firstIssueRows([], res);
+      for (let i = 0; i < rows.length; i += 500) {
+        await tx.insert(I).values(rows.slice(i, i + 500).map((r) => ({ batchId: id, n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params, tablePhys: r.tablePhys })));
+      }
+      await tx.insert(D).values({ batchId: id, draftVer: p.draft.ver, draft: { ...p.draft, sheets: [] } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: p.seq });
+      const req: BatchRequest = {
+        kind: 'import_ddl', requestKey: batchRequestKey('import_ddl', id, row!.rev), baseSeq: p.seq,
+        expect: { importBatchId: id, importBatchRev: row!.rev, planSeq: p.seq },
+        actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
+        origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
+        audit: { act: a.audit.act, kind: 'work', target: a.audit.target, sysCode: a.systemCode, why: a.audit.why(res.plan.summary), after: { ...a.audit.after, importId: id } },
+        payload: {
+          batchId: id, fileHash: a.sig, fileName: a.fileName, draft: p.draft as unknown as ImportExcelPayload['draft'],
+          plan: res.plan as unknown as ImportExcelPayload['plan'], otherEntities: {}, reviveEntities: {},
+        } satisfies ImportExcelPayload,
+      };
+      return { id, ver: p.ver, req, summary: res.plan.summary };
+    });
+    const drop = async () => { await this.db.update(B).set({ status: 'discarded', updatedAt: new Date() }).where(and(eq(B.id, s.id), eq(B.status, 'ready'))).catch(() => {}); };
+    const o = await this.applyPort!.send(a.areaId, s.ver, s.req);
+    if (o.kind === 'ok') return { importId: s.id, ver: s.ver, changeBatchId: o.reply.changeBatchId, summary: s.summary };
+    if (o.kind === 'unknown') {
+      // 결과 불명 — collab이 반영했으면(묶음 applied) 성공 응답, 아니면 버리고 409
+      const [b] = await this.db.select().from(B).where(eq(B.id, s.id));
+      if (b && b.status === 'applied' && b.changeBatchId) return { importId: s.id, ver: s.ver, changeBatchId: b.changeBatchId, summary: s.summary };
+      await drop();
+      throw stateErr('가져오', 'collab_unavailable');
+    }
+    await drop();
+    // 그사이 대상 모델이 바뀜(collab 이름 충돌 · 기준 순번) = 계획 서명이 달라진 것과 같다 — 다시 계산하게 409 DBCAT_IMPORT_STALE
+    if (o.failure?.code === 'plan_changed' || o.failure?.code === 'stale') throw fail('DBCAT_IMPORT_STALE');
+    throw collabFailureError(o.status, o.failure, '가져오');
+  }
+
   // ---- 버리기
 
   async discard(actor: Actor, rawId: string, ifMatch: string | undefined, origin: WriteOrigin): Promise<ModelImportDto> {
@@ -651,7 +713,7 @@ type CommitChanged = { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof 
 /** 가져오기 취소 응답 */
 type UndoRes = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; entityId?: string; entityName?: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
 /** 출처별 감사 조치 이름(계약 modelImportsCommit — ‘모델 엑셀 가져오기’ · ‘모델 DDL 가져오기’) */
-export const importAct = (kind: BatchRow['kind']): string => (kind === 'ddl' ? '모델 DDL 가져오기' : '모델 엑셀 가져오기');
+export const importAct = (kind: BatchRow['kind']): string => (kind === 'ddl' ? '모델 DDL 가져오기' : kind === 'dbcat' ? 'DB 카탈로그에서 모델로 가져오기' : '모델 엑셀 가져오기');
 const undoAct = (kind: BatchRow['kind']): string => `${importAct(kind)} 취소`;
 type CommitDone = { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } };
 /** 기존 영역 묶음 요청(트랜잭션 A가 만들고, 커밋 뒤 보낸다) */
