@@ -1631,3 +1631,4 @@
 | F-1630 | [TP5006-05] apps/web/src/pages/home/todo.ts:92 — 재검사 실패 행 가장 오래 칸 항상 —. 집계 계약에 최장 일수(home.html:102 oldest(fail)) | 중간 | 계약 · FE | P5 G6 전 |
 | F-1631 | [TP5006-06] e2e/behaviors/p4-g6s5-home.spec.ts:709 — BH-home-012가 승인 응답을 버리고 집계 1건 이상만 확인. 이번 문서의 재검사 실패 · 집계 증가 · 문서 링크 단언 | 중간 | FE | P5 G6 전 |
 | F-1632 | [TP5006-07] apps/web/src/pages/excel-import/ExcelImportPage.tsx:947 — 겹침 대상 행 번호가 남아 파일 바꾸면 같은 번호 행 자동 선택. 대상 행을 묶음 ID에 묶고 선택 뒤 초기화 | 중간 | FE | P5 G6 전 |
+| F-1633 | [TP5005-08] apps/web/src/pages/settings/SettingsPage.tsx:455 — 정책 캐시 만료 뒤 조회가 늦으면 30프레임 안에 입력 칸이 안 나타나 BH-settings-029 포커스가 빠짐. 오류 입력 칸이 그려질 때 포커스 | 중간 | FE | P5 G6 전 |

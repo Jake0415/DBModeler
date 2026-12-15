@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "e15606b453a157f35d07261457c629b9851dc26b47ca4783e5721c7c3f62aa5f",
+ "inputsHash": "5a91ff3c8f7657f878f875ff13204bf95244c864eb7bb7e51a98d0e050c3c2e1",
  "rows": [
   {
    "id": "DG-R01",
@@ -47405,7 +47405,6 @@
     "settings.html?as=lee#sys"
    ],
    "verify": "test",
-   "exemptReason": "목업 자리표시 — 버튼이 '(목업)' 문구만 띄움. 범위 결정(2026-12-13 T-P4-010): P6 — 대상 DBMS는 조회 전용(24-settings §176)이라 W1 · P4에 미리볼 바뀜이 없음",
    "source": "docs/impl/trace/behaviors/settings.json",
    "phase": "P4",
    "tasks": [

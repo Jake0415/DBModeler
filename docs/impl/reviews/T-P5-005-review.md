@@ -15,3 +15,7 @@
 
 - 리뷰어 확인: 016 · 125 · 134 남긴 fixme 이유(실행자가 사용 중 Admin) 타당.
 - 조정자 판단: p4-105 047 단언 변경 허락(D-159 ⑨). BH-settings-051은 T-P5-406 몫. trace settings.json BH-settings-047 verify exempt→e2e(F-1288)는 병합 때 조정자가 생성 파일로 반영. naming-preview 계약 설명과 서버 DEFAULT_SAMPLES 차이 → F-1625. BH-settings-141 불안정 → F-1626.
+
+## 재리뷰 1 (2026-12-15, gpt-6.2-sol medium) — 커밋 af12e3f1
+치명 0 · 높음 0 · 중간 1 · 낮음 0 → **통과**. TP5005-01 ~ 04 고쳐짐. TP5005-08(중간) → F-1633.
+- 병합(97db53cb 계열) 때 조정자: trace behaviors settings.json BH-settings-047 verify exempt → e2e(F-1288 — p4-g6s4-settings-org.spec.ts:409에서 단언) · trace:extract.
