@@ -1651,3 +1651,5 @@
 | F-1650 | [속도] 209 DB 카탈로그 가져오기 — change_batches kind가 import_ddl · 시점 이름 'DDL 가져오기 전 — DB 카탈로그 <판>'(C3 계약은 import_dbcat · 'DB 카탈로그 가져오기 전 — …'). collab import_dbcat 종류(packages/model-doc · apps/collab) 작업으로 맞춘다(D-168). 원래 심각도 중간 | 중간 | 공동 편집 · BE | 402 병합 뒤 · P5 G6 전 |
 | F-1651 | [속도] apps/api/test/dbcat/dbcat-contract.test.ts — 208 G4 실패로 비교를 C1 · C2 23개로 좁힘(D-168). 209 구현 뒤 C3 포함 전체 비교로 되돌림 | 높음 | BE | 209 병합 전 |
 | F-1652 | [TP5105-09] 자동 배치 선택 영역만 적용 — 지시서 T-P5-105 19행(DG-R02)에는 있으나 목업 model.html 2351 ~ 2363은 보기 전체 배치만. UX가 목업에 선택 영역 배치를 넣을지 결정 → 넣으면 FE | 중간 | UX · FE | P6 |
+| F-1653 | [TP5104-09 중간] apps/api import-build.ts:149 — BH-import-021 분류 · 3열 배치 · 표준 상태를 DDL 가져오기 때 서버가 저장하지 않음(E2E fixme). 서버 모델 생성 범위 | 중간 | BE | P5 G6 전 |
+| F-1654 | [TP5104-06 중간] apps/web 완료 화면 공용 DoneCard 취소에 시스템 중지 이유가 전달되지 않음(import-excel · import 공용) | 중간 | FE | P5 G6 전 |
