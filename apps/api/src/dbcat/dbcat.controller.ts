@@ -411,14 +411,25 @@ export class DbcatController {
   @IdempotencyScope(async ({ req, actor, moduleRef }) => {
     await moduleRef.get(DbcatImportService, { strict: false }).assertImportScope(actor, String((req.params as { snapshotId?: string }).snapshotId ?? ''));
   })
-  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatImport.summary, description: OPS.dbcatImport.description })
-  @ApiParam(OPS.dbcatImport.params.snapshotId)
-  @ApiHeader(OPS.dbcatImport.params['Idempotency-Key'])
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatImportSnapshot.summary, description: OPS.dbcatImportSnapshot.description })
+  @ApiParam(OPS.dbcatImportSnapshot.params.snapshotId)
+  @ApiHeader(OPS.dbcatImportSnapshot.params['Idempotency-Key'])
   @ApiBody({ schema: ref('DbcatImportRequest') })
   @ApiCreatedResponse({ description: '가져옴(model-imports 이력 한 건)', schema: ref('DbcatImportResult') })
   @Post('dbcat/snapshots/:snapshotId/import')
-  import(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
+  importSnapshot(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
     return this.c3.run(me, id, body, origin(req));
+  }
+
+  // 가져오기 후보(T-P5-214 · F-1665 · C3 §3-1) — 가드 dbcat.view + 서비스가 판 원천 시스템 조회 범위로 다시 판정
+  @Can('dbcat.view')
+  @Errors(...VIEW)
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListImportCandidates.summary, description: OPS.dbcatListImportCandidates.description })
+  @ApiParam(OPS.dbcatListImportCandidates.params.snapshotId)
+  @ApiOkResponse({ description: '성공', schema: ref('DbcatImportCandidates') })
+  @Get('dbcat/snapshots/:snapshotId/import-candidates')
+  listImportCandidates(@CurrentActor() me: Actor, @Param('snapshotId') id: string) {
+    return this.c3.candidates(me, id);
   }
 
   @Can('dbcat.view')

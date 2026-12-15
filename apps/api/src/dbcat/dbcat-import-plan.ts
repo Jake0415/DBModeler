@@ -62,6 +62,15 @@ export interface PlanImportInput {
   tables: readonly string[];
 }
 
+/**
+ * 같은 시스템 모든 영역(작업본 · 확정본)의 엔터티 물리명 대문자 집합 — 후보(dbcatListImportCandidates)와 계획(planImport 건너뜀 판정)이 같은 기준(T-P5-214 · F-1665).
+ */
+export function sysPhysUpper(areas: readonly PlanArea[]): Set<string> {
+  const out = new Set<string>();
+  for (const a of areas) for (const e of [...(a.working?.entities ?? []), ...(a.confirmed?.entities ?? [])]) out.add(String(e.phys).toUpperCase());
+  return out;
+}
+
 const NUM = /^(NUMBER|NUMERIC|DECIMAL|DEC|FLOAT|INTEGER|INT|SMALLINT|BIGINT)$/i;
 const DRAFT_SHEET = 'DB 카탈로그';
 const up = (x: string) => String(x).toUpperCase();

@@ -2,7 +2,7 @@
 // 숨김은 보기 맵의 키 'hide:<관계 id>' = true 하나씩(두 사람이 다른 관계를 동시에 숨겨도 잃지 않음), 보이기는 그 키를 뺀다.
 // 순서는 보기 맵의 ord(분수 순번 — 속성 ord와 같은 방식). 칸 없는 옛 보기는 id 순이고, 처음 옮길 때 지금 순서대로 1, 2, …를 매긴다.
 import type * as Y from 'yjs';
-import { addView, relationsMap, viewsMap, type YMap } from './doc.js';
+import { addView, entitiesMap, relationsMap, viewsMap, type YMap } from './doc.js';
 import { HIDE_PREFIX, hideKey } from './mark-values.js';
 import { byOrder, isLive, viewOrder } from './snapshot.js';
 import type { ViewInput } from './schema.js';
@@ -72,6 +72,22 @@ export function moveView(doc: Y.Doc, viewId: string, beforeId: string | null, or
     }
   }, origin);
   return true;
+}
+
+/** 가져온 테이블 보기 배치 — 목업 dbcat.js(가져오기) · import.html과 같은 칸: 네 개씩 가로 380 · 세로 300 간격, 왼쪽 위 (60, 60)부터 */
+export const IMPORT_VIEW_GRID = { x0: 60, y0: 60, dx: 380, dy: 300, cols: 4 } as const;
+
+/**
+ * 가져온 테이블 보기 만들기(T-P5-214 · 12-c3-contract §3-3 — ‘가져온 테이블 (DB 카탈로그 <판>)’). 엔터티 순서대로 IMPORT_VIEW_GRID 칸에 놓고
+ * 보기에 가져오기 묶음 id(imp)를 단다. 같은 id는 한 번만. 살아 있지 않은 엔터티가 있으면 던지고 문서는 그대로. 보기 순서는 createView와 같다(맨 끝).
+ */
+export function createImportView(doc: Y.Doc, input: { id?: string; name: string; imp: string; entityIds: readonly string[] }, origin?: unknown): string {
+  const ids = [...new Set(input.entityIds)];
+  const ents = entitiesMap(doc);
+  for (const id of ids) if (!isLive(ents.get(id))) throw new Error(`엔터티 ${id}가 없거나 지웠습니다`);
+  const g = IMPORT_VIEW_GRID;
+  const pos = ids.map((entity, i) => ({ entity, x: g.x0 + (i % g.cols) * g.dx, y: g.y0 + Math.floor(i / g.cols) * g.dy }));
+  return createView(doc, { ...(input.id ? { id: input.id } : {}), name: input.name, imp: input.imp, pos }, origin);
 }
 
 /** 보기 만들기 — 순서 칸을 쓰는 문서(보기에 ord가 하나라도 있음)면 맨 끝 순번을 준다. 없으면 옛 방식(id 순) */
