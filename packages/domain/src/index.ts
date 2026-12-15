@@ -144,3 +144,4 @@ export * from './dbcat-match.js';
 export * from './dbcat-c3.js';
 export * from './iam-admin.js';
 export * from './home.js';
+export * from './model-w2.js';

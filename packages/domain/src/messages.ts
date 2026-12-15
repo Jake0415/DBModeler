@@ -161,6 +161,9 @@ export const MESSAGES = {
   'error.align.basisChanged': { kind: 'failure', text: '적용하지 않았습니다. 미리보기 뒤에 사전 · 타입 · 검수 기준이 바뀌었습니다. 다시 미리보기한 뒤 적용하세요' },
   // 사전 엑셀 일괄 신청(T-P3-101) — 검증 뒤 기준이 바뀜(목업 excel-import.html 997 · 1012줄)
   'error.dictBatch.changed': { kind: 'failure', text: '신청하지 않았습니다. 검증한 뒤 기준이 바뀌었습니다. [다시 검증]한 뒤 신청하세요' },
+  // 공통 엔터티 라이브러리(T-P5-402) — domain libraryInUseText와 같은 글
+  'error.library.inUse': { kind: 'notice', text: '다른 업무 영역 {count}곳이 참조 중이라 등록을 해제할 수 없습니다 — [사용처]에서 참조하는 영역을 확인하세요', mockup: { file: 'model.html', line: 1262 } },
+  'error.model.subtypeInvalid': { kind: 'failure', text: '서브타입 정의를 저장하지 않았습니다. 서브타입 정의가 고른 물리 변환 전략의 조건에 맞지 않습니다({reason}). 서브타입 · 구분 속성 · 슈퍼타입 PK를 확인하거나 다른 전략을 고르세요' },
   // 잠금(고정 중)
   'error.lock.held': {
     kind: 'notice',

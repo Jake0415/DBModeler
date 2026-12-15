@@ -4,6 +4,7 @@ import {
   apprTurnText,
   dictChangedText,
   jobDoneText,
+  libChangedText,
   notifyEventKey,
   restoreAllText,
   wantsAppNotify,
@@ -177,6 +178,18 @@ export function restoreAllNotices(ctx: RulesCtx, o: NotifyArea & { editors: read
   const target: NotifyTarget = { t: 'area', areaId: o.areaId, live: o.live };
   const ids = ctx.users.filter((u) => u.id !== o.by && o.editors.includes(u.id) && canUser(ctx, u, 'model.edit', { system: systemCode })).map((u) => u.id);
   return draft(seers(ctx, ids, target), 'rev', target, restoreAllText(o));
+}
+
+/**
+ * 공통 엔터티 원본 새 확정본(토픽 model.lib_changed — T-P5-402 · RP-R03) → 사용처 영역(areaId)의 담당 모델러(modelers — catalog 영역 담당 · 할당) 가운데
+ * 지금 그 시스템에서 편집 권한(model.edit)이 있고 영역을 볼 수 있는 사람 − 확정한 본인. 종류 rev(재검토 · 공동 편집 칩 — 새 종류를 만들지 않는다).
+ */
+export function libChangedNotices(ctx: RulesCtx, o: NotifyArea & { srcAreaId: string; srcAreaName: string; entityNames: readonly string[]; modelers: readonly string[] }): NotifyDraft[] {
+  if (!o.live) return [];
+  const { systemCode } = o.live;
+  const target: NotifyTarget = { t: 'area', areaId: o.areaId, live: o.live };
+  const ids = ctx.users.filter((u) => u.id !== o.by && o.modelers.includes(u.id) && canUser(ctx, u, 'model.edit', { system: systemCode })).map((u) => u.id);
+  return draft(seers(ctx, ids, target), 'rev', target, libChangedText(o));
 }
 
 /** 일괄 처리 완료 → 시킨 사람 */

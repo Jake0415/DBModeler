@@ -36,7 +36,7 @@ describe('0044 DB 카탈로그 C3', () => {
     expect(SQL).not.toMatch(/\b(DROP\s+TABLE|DROP\s+COLUMN|DELETE\s+FROM|TRUNCATE)\b/i);
     expect(SQL).toMatch(/^-- 되돌리기/m);
     const journal = JSON.parse(readFileSync(fileURLToPath(new URL('../migrations/meta/_journal.json', import.meta.url)), 'utf8')) as { entries: Array<{ idx: number; tag: string }> };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 44, tag: '0044_p5_208_dbcat_c3' });
+    expect(journal.entries.find((e) => e.idx === 44)).toMatchObject({ idx: 44, tag: '0044_p5_208_dbcat_c3' });
     expect(SQL).toContain("'import_dbcat'");
     expect(SQL).toContain("('model_def', 'ddl', 'dbcat')");
     expect(SQL).toMatch(/AFTER INSERT ON catalog\.reserved_system_codes/);

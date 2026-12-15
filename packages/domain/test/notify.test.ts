@@ -113,9 +113,10 @@ describe('문구(목업 글자 그대로)', () => {
 });
 
 describe('outbox 토픽 · 본문 · 중복 막기 키', () => {
-  it('[MD-27] 알림 토픽 넷은 모두 outbox 토픽이다', () => {
+  it('[MD-27] 알림 토픽 넷은 모두 outbox 토픽이다 — model.lib_changed는 404가 발행 · 처리기와 함께 켠다(TP5402-01)', () => {
     expect(NOTIFY_TOPICS).toEqual(['appr.notify', 'model.work', 'model.restore_all', 'job.done']);
     for (const t of NOTIFY_TOPICS) expect(OUTBOX_TOPICS).toContain(t);
+    expect(OUTBOX_TOPICS).not.toContain('model.lib_changed');
   });
 
   it('업무 키 — 같은 일은 같은 키 · 다른 일은 다른 키', () => {

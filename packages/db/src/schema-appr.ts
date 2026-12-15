@@ -174,8 +174,15 @@ export const docItems = appr.table(
     rejectedAt: timestamp('rejected_at', { withTimezone: true }),
     /** 항목의 사유(T-P3-301 · 0030) — 분류(class) 사용 중지에만 있다. 그 밖은 문서 사유(documents.why)를 쓰고 비운다 */
     why: text('why'),
+    /**
+     * 반영 순번(T-P5-402 · 0045 — 사전 시점 비교 SC-16 W2, 33 §3-4): 항목이 applied가 되는 순간 트리거(appr.doc_items_apply_seq)가 시퀀스 appr.dict_apply_seq에서 매긴다.
+     * 같은 반영 시각(documents.done_at)이면 이 순번이 작은 것이 먼저 — 앱은 쓰지 않는다. 0045 이전 반영 행은 (done_at, doc_id, seq) 순으로 채웠다. applied가 아니면 null
+     */
+    appliedSeq: bigint('applied_seq', { mode: 'number' }),
   },
   (t) => [
+    check('doc_items_applied_seq_ck', sql`(${t.appliedSeq} is null) or ${t.status} = 'applied'`),
+    uniqueIndex('doc_items_applied_seq_uq').on(t.appliedSeq).where(sql`${t.appliedSeq} is not null`),
     check('doc_items_why_ck', sql`(${t.why} is null or char_length(btrim(${t.why})) between 1 and 1000) and (${t.kind} <> 'class' or (${t.op} <> 'delete' and (${t.op} = 'retire') = (${t.why} is not null)))`),
     primaryKey({ name: 'doc_items_pkey', columns: [t.docId, t.key] }),
     // F-366(T-P3-004 · 0025): 항목별 변경 내역 · 그 항목의 진행 중 신청 찾기 — (종류, 사전 항목 ID). 신규(add) 행은 item_id가 없어 뺀다

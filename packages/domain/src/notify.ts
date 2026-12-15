@@ -166,6 +166,22 @@ export interface JobDonePayload {
   /** 실패 문구(사용자에게 보이는 글) */
   error?: string;
 }
+/**
+ * 공통 엔터티 원본 새 확정본 토픽(RP-R03 · T-P5-402, 33 §3-5) — 아직 발행 가능 목록(OUTBOX_TOPICS · NOTIFY_TOPICS)과 worker 처리기 맵에 없다.
+ * 404가 토픽 값 목록(마이그레이션) · 발행 · 처리기를 한 번에 켠다(TP5402-01 — 처리기 없는 토픽이 알림 없이 전달 완료가 되지 않게).
+ */
+export const LIB_CHANGED_TOPIC = 'model.lib_changed' as const;
+/**
+ * model.lib_changed 본문 — 공통 엔터티 원본 영역이 새로 확정됨. 모델 확정이 커밋되는 트랜잭션에서 API(404)가 쓴다.
+ * targets = 그 판(ver)보다 옛 판으로 원본의 등록 엔터티를 참조하는 영역마다 엔터티 id(@neodb/rules libraryNotifyTargets) — 비면 쓰지 않는다.
+ * 받는 쪽은 영역마다 담당 모델러에게 알림 한 줄(rules libChangedNotices — 종류 rev).
+ */
+export interface LibChangedPayload {
+  srcAreaId: string;
+  ver: number;
+  by: string;
+  targets: Array<{ areaId: string; entityIds: string[] }>;
+}
 export interface NotifyPayloads {
   'appr.notify': ApprNotifyPayload;
   'model.work': ModelWorkPayload;
@@ -176,7 +192,8 @@ export interface NotifyPayloads {
 /** 새 토픽의 outbox 행 — 쓰는 쪽(api · collab · worker)이 업무 트랜잭션에서 @neodb/db writeOutbox에 그대로 넘긴다. appr.notify는 기존 키(`appr:<문서>:<rev>:notify`) */
 export function notifyOutbox<T extends Exclude<NotifyTopic, 'appr.notify'>>(topic: T, payload: NotifyPayloads[T]): OutboxWrite {
   const p = payload as unknown as ModelWorkPayload & RestoreAllPayload & JobDonePayload;
-  const bizKey = topic === 'model.work' ? `work:${p.areaId}:${p.ver}:${p.rev}` : topic === 'model.restore_all' ? `restore-all:${p.changeBatchId}` : `job:${p.job}:${p.id}:${p.run}`;
+  const bizKey =
+    topic === 'model.work' ? `work:${p.areaId}:${p.ver}:${p.rev}` : topic === 'model.restore_all' ? `restore-all:${p.changeBatchId}` : `job:${p.job}:${p.id}:${p.run}`;
   return { bizKey, topic, payload: payload as unknown as Record<string, unknown> };
 }
 
@@ -200,6 +217,17 @@ const PAYLOAD_OK: Record<NotifyTopic, (p: Record<string, unknown>) => boolean> =
 /** outbox 본문 읽기 — 모양이 틀리면 null(받는 쪽은 던져서 실패 목록으로 보낸다) */
 export function parseNotifyPayload<T extends NotifyTopic>(topic: T, payload: unknown): NotifyPayloads[T] | null {
   return isObj(payload) && PAYLOAD_OK[topic](payload) ? (payload as unknown as NotifyPayloads[T]) : null;
+}
+/** model.lib_changed 업무 키 — 원본 영역 · 판마다 하나(404가 토픽을 켤 때 notifyOutbox로 옮긴다) */
+export const libChangedBizKey = (p: Pick<LibChangedPayload, 'srcAreaId' | 'ver'>): string => `lib:${p.srcAreaId}:${p.ver}`;
+/** model.lib_changed 본문 읽기 — 모양이 틀리면 null(404가 토픽을 켤 때 parseNotifyPayload로 옮긴다) */
+export function parseLibChangedPayload(payload: unknown): LibChangedPayload | null {
+  if (!isObj(payload)) return null;
+  const p = payload;
+  const ok =
+    uuid(p.srcAreaId) && int(p.ver, 1) && str(p.by) && Array.isArray(p.targets) && p.targets.length > 0 &&
+    p.targets.every((t) => isObj(t) && uuid(t.areaId) && Array.isArray(t.entityIds) && t.entityIds.length > 0 && t.entityIds.every(str));
+  return ok ? (p as unknown as LibChangedPayload) : null;
 }
 
 /* ---------- 문구 ---------- */
@@ -275,6 +303,10 @@ export const workDoneText = (o: { areaId: string; areaName: string; ver: number;
 /** 전체 되돌리기 — 목업 model.html 2609 */
 export const restoreAllText = (o: { areaId: string; areaName: string; ver: number; byName: string; label: string; applied: number }): NotifyText =>
   text(`${o.areaName} v${o.ver} — 작업본 전체 되돌리기`, `${o.byName} · ‘${o.label}’ 시점으로 ${o.applied}개 항목을 되돌렸습니다. 내 편집이 바뀌었는지 확인하세요(되돌리기 직전 상태는 작업본 기록에 있습니다)`, areaHref(o.areaId));
+
+/** 공통 엔터티 원본에 새 확정본(RP-R03 · T-P5-402 — 목업 model.html 라이브러리 토스트 ‘… 갱신하면 속성이 새 확정본으로 바뀝니다’). 받는 영역(사용처) 화면으로 */
+export const libChangedText = (o: { areaId: string; areaName: string; srcAreaName: string; ver: number; entityNames: readonly string[] }): NotifyText =>
+  text(`${o.areaName} — 공통 엔터티 원본에 새 확정본(${o.srcAreaName} v${o.ver})`, `${o.entityNames.join(' · ')} — 갱신하면 속성이 새 확정본으로 바뀝니다`, areaHref(o.areaId));
 
 const JOB_NAME: Record<NotifyJob, string> = { dict_batch: '엑셀 검증', common_batch: '공통표준 새 판 비교', model_def: '엑셀 정의서 읽기', export: '산출물 만들기' };
 /** 일괄 처리 완료 — 목업 app.js NOTIFS0 n2 */
