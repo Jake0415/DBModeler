@@ -72,15 +72,15 @@ export function syscolTypeOf(d: { name: string; dataType: string; length: number
 /** 사용 중 표준 용어인가 — 활성 · 영문 약어가 컬럼명 규칙(SYSCOL_NAME_RE · 30자)에 맞음 */
 export const termUsable = (t: { status: string; abbr: string }): boolean => t.status === 'active' && SYSCOL_NAME_RE.test(t.abbr) && t.abbr.length <= 30;
 
-export type SyscolPlan = { write: false } | { write: true; next: SystemColumnDef[]; col: SystemColumnDef };
+/** invalid = 추가 후 세트가 규칙에 어긋난 이유(rules syscolsUpdateErrors 첫 cols 오류) — 쓰기 판정(syscolWriteGate)이 리비전 판정 뒤에 400으로 낸다 */
+export type SyscolPlan = { write: false } | { write: true; next: SystemColumnDef[]; col: SystemColumnDef; invalid?: string };
 
-/** 추가 계획 — 같은 컬럼명(대소문자 무시)이 있으면 쓰지 않음. 아니면 끝에 더하고 rules syscolsUpdateErrors로 검사(30줄 · 규칙 → 400 field cols) */
+/** 추가 계획 — 같은 컬럼명(대소문자 무시)이 있으면 쓰지 않음. 아니면 끝에 더하고 rules syscolsUpdateErrors로 검사(30줄 · 규칙 → invalid, 던지지 않음 — TP5404-02) */
 export function planAdd(cur: readonly SystemColumnDef[], col: SystemColumnDef, excl: readonly string[]): SyscolPlan {
   if (cur.some((c) => c.name.toUpperCase() === col.name.toUpperCase())) return { write: false };
   const next = [...cur, col];
-  const errs = syscolsUpdateErrors(next, excl).filter((e) => e.field === 'cols');
-  if (errs.length) throw fail('VALIDATION_FORMAT', { label: '시스템 컬럼' }, { field: 'cols', detail: { reason: errs[0]!.reason } });
-  return { write: true, next, col };
+  const err = syscolsUpdateErrors(next, excl).find((e) => e.field === 'cols');
+  return err ? { write: true, next, col, invalid: err.reason } : { write: true, next, col };
 }
 
 /** 빼기 계획 — 그 컬럼명이 없으면 쓰지 않음 */
@@ -90,10 +90,11 @@ export function planRemove(cur: readonly SystemColumnDef[], name: string): Sysco
   return { write: true, next: cur.filter((c) => c !== col), col };
 }
 
-/** F-1658 판정 순서 — 무변경이면 rev와 상관없이 지금 값(false), 바꿀 것이 있는데 rev가 다르면 409, 아니면 씀(true) */
+/** F-1658 판정 순서 — 무변경이면 rev와 상관없이 지금 값(false), 바꿀 것이 있는데 rev가 다르면 409, 그다음 추가 후 세트가 틀리면 400 field cols, 아니면 씀(true) */
 export function syscolWriteGate(plan: SyscolPlan, curRev: number, ifMatchRev: number): plan is Extract<SyscolPlan, { write: true }> {
   if (!plan.write) return false;
   if (curRev !== ifMatchRev) throw fail('CONFLICT_STALE_REVISION');
+  if (plan.invalid) throw fail('VALIDATION_FORMAT', { label: '시스템 컬럼' }, { field: 'cols', detail: { reason: plan.invalid } });
   return true;
 }
 

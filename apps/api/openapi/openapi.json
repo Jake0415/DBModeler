@@ -14779,6 +14779,39 @@
         "pattern": "^\\d{4}\\.(0[1-9]|1[0-2])$",
         "type": "string"
       },
+      "EntityLibrary": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryEntry"
+            },
+            "type": "array"
+          },
+          "refCopy": {
+            "enum": [
+              "full"
+            ],
+            "type": "string"
+          },
+          "rule": {
+            "enum": [
+              "source-latest-confirmed-lib-flag"
+            ],
+            "type": "string"
+          },
+          "systemCode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemCode",
+          "rule",
+          "refCopy",
+          "items"
+        ],
+        "type": "object"
+      },
       "EntityMoveDeny": {
         "additionalProperties": false,
         "description": "옮기기 거절 오류의 detail — side = 이유가 원본(source) · 대상(target) 영역 중 어디 것인지, msg = 목업 문구(domain entityMoveGate)",
@@ -17049,6 +17082,139 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "LibraryEntry": {
+        "additionalProperties": false,
+        "description": "@neodb/domain LibraryEntry",
+        "properties": {
+          "areaId": {
+            "description": "원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common)",
+            "type": "string"
+          },
+          "areaName": {
+            "type": "string"
+          },
+          "base": {
+            "description": "원본 최신 확정본 ver(없거나 공통 묶음 0)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "common": {
+            "const": true,
+            "type": "boolean"
+          },
+          "entityId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending": {
+            "const": true,
+            "description": "작업본에서만 등록(‘확정 대기’)",
+            "type": "boolean"
+          },
+          "phys": {
+            "type": "string"
+          },
+          "reg": {
+            "description": "원본 최신 확정본에 지금 등록 — 새로 가져올 수 있는 조건",
+            "type": "boolean"
+          },
+          "stale": {
+            "description": "‘알림 <n>곳’",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unreg": {
+            "const": true,
+            "description": "작업본에서 해제(‘해제 대기’ — 확정까지 reg 유지)",
+            "type": "boolean"
+          },
+          "uses": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryUse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "areaId",
+          "areaName",
+          "entityId",
+          "name",
+          "phys",
+          "base",
+          "reg",
+          "uses",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "LibraryRegisterResult": {
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "lib": {
+            "type": "boolean"
+          },
+          "state": {
+            "description": "registered 확정본에도 등록 · pending 확정 대기 · unreg_pending 해제 대기 · unregistered 해제",
+            "enum": [
+              "registered",
+              "pending",
+              "unreg_pending",
+              "unregistered"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "areaId",
+          "entityId",
+          "lib",
+          "state"
+        ],
+        "type": "object"
+      },
+      "LibraryUse": {
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "areaName": {
+            "type": "string"
+          },
+          "common": {
+            "const": true,
+            "type": "boolean"
+          },
+          "stale": {
+            "description": "‘갱신 필요’ — 원본 최신 확정본보다 옛 판",
+            "type": "boolean"
+          },
+          "ver": {
+            "description": "참조한 원본 판(공통 묶음 0)",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "areaId",
+          "areaName",
+          "ver",
+          "stale"
+        ],
         "type": "object"
       },
       "LogicalType": {
@@ -26270,6 +26436,15 @@
         ],
         "type": "object"
       },
+      "SyscolExcludable": {
+        "description": "제외할 테이블 유형(엔터티 유형 — @neodb/domain SYSCOL_EXCLUDABLE)",
+        "enum": [
+          "external",
+          "virtual",
+          "retired"
+        ],
+        "type": "string"
+      },
       "System": {
         "properties": {
           "adminRequest": {
@@ -26423,11 +26598,124 @@
             "description": "표준 용어",
             "type": "string"
           },
+          "termId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "type": {
             "type": "string"
           }
         },
         "required": [
+          "term",
+          "name",
+          "type",
+          "req"
+        ],
+        "type": "object"
+      },
+      "SystemColumnAdd": {
+        "additionalProperties": false,
+        "properties": {
+          "req": {
+            "description": "필수(NOT NULL)",
+            "type": "boolean"
+          },
+          "termId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "termId",
+          "req"
+        ],
+        "type": "object"
+      },
+      "SystemColumnCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "domain": {
+            "description": "도메인 이름(없으면 빈 문자열)",
+            "type": "string"
+          },
+          "dup": {
+            "description": "‘이미 있음’",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "term": {
+            "type": "string"
+          },
+          "termId": {
+            "type": "string"
+          },
+          "type": {
+            "description": "도메인 물리 타입",
+            "type": "string"
+          }
+        },
+        "required": [
+          "termId",
+          "term",
+          "name",
+          "domain",
+          "type",
+          "dup"
+        ],
+        "type": "object"
+      },
+      "SystemColumnCandidateList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemColumnCandidate"
+            },
+            "maxItems": 30,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SystemColumnW2": {
+        "additionalProperties": false,
+        "description": "@neodb/domain SystemColumnDef",
+        "properties": {
+          "name": {
+            "maxLength": 30,
+            "pattern": "^[A-Z][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "req": {
+            "type": "boolean"
+          },
+          "term": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "termId": {
+            "description": "사전 용어 id(옛 기본 네 줄은 null)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "maxLength": 60,
+            "type": "string"
+          }
+        },
+        "required": [
+          "termId",
           "term",
           "name",
           "type",
@@ -26446,6 +26734,13 @@
               "$ref": "#/components/schemas/SystemColumn"
             },
             "type": "array"
+          },
+          "excl": {
+            "items": {
+              "$ref": "#/components/schemas/SyscolExcludable"
+            },
+            "type": "array",
+            "uniqueItems": true
           },
           "hideInLogical": {
             "description": "논리 모델에는 표시하지 않음",
@@ -26471,10 +26766,57 @@
           "codeTableRegOnly": {
             "type": "boolean"
           },
+          "excl": {
+            "items": {
+              "$ref": "#/components/schemas/SyscolExcludable"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "hideInLogical": {
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "SystemColumnsW2": {
+        "additionalProperties": false,
+        "description": "W2 시스템 컬럼 세트(기관 공통 하나 — D-159 ⑧). 기존 SystemColumns(apps/api system-life-contract)에 termId · excl을 더한 모양 — 404가 기존 systemLifeGetColumns · systemLifeUpdateColumns 응답을 이 모양으로 넓힌다(SystemColumnsExtraFields)",
+        "properties": {
+          "codeTableRegOnly": {
+            "description": "코드성 테이블(_R)은 등록(REG…) 컬럼만",
+            "type": "boolean"
+          },
+          "cols": {
+            "items": {
+              "$ref": "#/components/schemas/SystemColumnW2"
+            },
+            "maxItems": 30,
+            "type": "array"
+          },
+          "excl": {
+            "description": "빈 배열 = 제외 없음(목업 W2_EXCL 선택지 — domain SYSCOL_EXCL_PRESETS)",
+            "items": {
+              "$ref": "#/components/schemas/SyscolExcludable"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "hideInLogical": {
+            "type": "boolean"
+          },
+          "rev": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cols",
+          "hideInLogical",
+          "codeTableRegOnly",
+          "excl",
+          "rev"
+        ],
         "type": "object"
       },
       "SystemCreate": {
@@ -36564,6 +36906,591 @@
           "VALIDATION_MALFORMED",
           "NOT_FOUND",
           "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.edit"
+      }
+    },
+    "/api/v1/areas/{areaId}/entity-library/{entityId}": {
+      "delete": {
+        "description": "권한 · 편집 가능 판정(보관 영역 409 CONFLICT_STATE archived 포함)과 참조 · 지운 엔터티 400 VALIDATION_FORMAT detail { reason: ref | deleted }는 등록과 같다. 사용처(rules entityLibrary 행의 uses — 다른 영역 작업본의 참조)가 하나라도 있으면 쓰지 않고 409 LIBRARY_IN_USE detail { count, areas }(rules libraryUnregisterBlock). 실행은 collab 묶음 RPC(lib_flag — lib 칸 지움) + 감사 ‘공통 엔터티 등록 해제’. 이미 해제면 아무것도 쓰지 않는다. state: 확정본에 등록돼 있으면 unreg_pending, 아니면 unregistered.",
+        "operationId": "modelUnregisterLibraryEntity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "원본 영역 작업본의 엔터티 안정 id(model-doc)",
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryRegisterResult"
+                }
+              }
+            },
+            "description": "해제함(이미 해제면 지금 상태)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_FROZEN": {
+                    "value": {
+                      "code": "CONFLICT_FROZEN",
+                      "message": "확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "LIBRARY_IN_USE": {
+                    "value": {
+                      "code": "LIBRARY_IN_USE",
+                      "message": "다른 업무 영역 {count}곳이 참조 중이라 등록을 해제할 수 없습니다 — [사용처]에서 참조하는 영역을 확인하세요"
+                    }
+                  },
+                  "LOCK_HELD": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · CONFLICT_FROZEN · LIBRARY_IN_USE · LOCK_HELD"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_UNAVAILABLE"
+          }
+        },
+        "summary": "공통 엔터티 등록 해제 — 다른 업무 영역이 참조 중이면 409 LIBRARY_IN_USE(BH-model-549)",
+        "tags": [
+          "model-w2"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STATE",
+          "CONFLICT_FROZEN",
+          "LIBRARY_IN_USE",
+          "LOCK_HELD",
+          "SERVER_INTERNAL",
+          "SERVER_UNAVAILABLE",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "model.edit"
+      },
+      "put": {
+        "description": "권한: model.edit(원본 영역 — 가드 + 서비스 재검사, D-169 ①) + 영역 편집 가능(보관 영역(off) 409 CONFLICT_STATE detail { reason: archived }, 확정본 · 결재 중 409 LOCK_HELD, 확정 신청 고정 409 CONFLICT_FROZEN, 담당 아님 403 FORBIDDEN_SCOPE). 실행은 collab 묶음 RPC(종류 lib_flag — 작업본 엔터티 lib = true)이며 collab이 같은 트랜잭션에서 감사 ‘공통 엔터티 등록’을 쓴다(감사 실패 500 SERVER_AUDIT_FAILED · 전부 되돌림). collab을 쓸 수 없으면 503 SERVER_UNAVAILABLE. 참조 · 지운 엔터티는 400 VALIDATION_FORMAT detail { reason: ref | deleted }. 이미 lib이면 아무것도 쓰지 않고 지금 상태. state: 확정본에도 등록 registered, 아니면 pending.",
+        "operationId": "modelRegisterLibraryEntity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "원본 영역 작업본의 엔터티 안정 id(model-doc)",
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryRegisterResult"
+                }
+              }
+            },
+            "description": "등록함(이미 등록이면 지금 상태)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_FROZEN": {
+                    "value": {
+                      "code": "CONFLICT_FROZEN",
+                      "message": "확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "LOCK_HELD": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · CONFLICT_FROZEN · LOCK_HELD"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_UNAVAILABLE"
+          }
+        },
+        "summary": "[공통 엔터티로 등록] — 원본 영역 작업본의 엔터티에 lib 표시(BH-model-548 · 549)",
+        "tags": [
+          "model-w2"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STATE",
+          "CONFLICT_FROZEN",
+          "LOCK_HELD",
+          "SERVER_INTERNAL",
+          "SERVER_UNAVAILABLE",
+          "SERVER_AUDIT_FAILED"
         ],
         "x-perm": "model.edit"
       }
@@ -75291,7 +76218,7 @@
         "x-perm": "model.view"
       },
       "put": {
-        "description": "감사 ‘설정 변경 — 시스템 컬럼’. 바뀐 것이 없으면 저장 · 감사 없이 지금 값.",
+        "description": "감사 ‘설정 변경 — 시스템 컬럼’. excl(T-P5-404) = SYSCOL_EXCLUDABLE의 어떤 부분집합(D-169 ⑥ — 틀리면 400 VALIDATION_FORMAT field excl). 바뀐 것이 없으면 저장 · 감사 없이 지금 값. If-Match가 먼저(세트 전체 값을 정하는 요청).",
         "operationId": "systemLifeUpdateColumns",
         "parameters": [
           {
@@ -75520,7 +76447,7 @@
             "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
           }
         },
-        "summary": "시스템 컬럼 두 체크 저장(BH-settings-050)",
+        "summary": "시스템 컬럼 두 체크 · 제외 유형 저장(BH-settings-050 · 162)",
         "tags": [
           "catalog"
         ],
@@ -75538,6 +76465,629 @@
           "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
           "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "settings"
+      }
+    },
+    "/api/v1/system-columns/candidates": {
+      "get": {
+        "description": "권한: settings. 표준 사전의 사용 중 용어 가운데 영문 약어(컬럼명)가 SYSCOL_NAME_RE에 맞는 것, q(용어 · 영문 약어 부분 일치 — 공백 · 대소문자 무시)로 걸러 SYSCOL_CAND_LIMIT(30)개까지. type = 그 용어 도메인의 물리 타입(기본 DBMS Oracle 매핑). dup = 이미 세트에 있는 컬럼명.",
+        "operationId": "systemLifeListColumnCandidates",
+        "parameters": [
+          {
+            "description": "검색어(용어 · 물리명)",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemColumnCandidateList"
+                }
+              }
+            },
+            "description": "후보"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "시스템 컬럼 [용어로 추가] 후보 — 사용 중인 표준 용어(BH-settings-051)",
+        "tags": [
+          "catalog"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "settings"
+      }
+    },
+    "/api/v1/system-columns/cols": {
+      "post": {
+        "description": "권한: settings(가드 + 실행 직전 재검사). termId = 사용 중인 표준 용어(없거나 사용 중 아님 → 400 VALIDATION_FORMAT field termId). 서버가 용어에서 term · name · type을 읽어 세트 끝에 더한다(30줄 넘음 · 컬럼명 규칙 400 field cols). 판정 순서(F-1658): 같은 컬럼명이 이미 있으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(첫 응답을 잃은 재시도 안전 — Idempotency-Key 없음). 더할 것이 있을 때만 If-Match = SystemColumns.rev를 보고 다르면 409 CONFLICT_STALE_REVISION, 그다음 더한 세트를 검사(30줄 넘음 · 규칙 400 field cols — 리비전 판정 뒤, TP5404-02). 감사 ‘설정 변경 — 시스템 컬럼 추가’(같은 트랜잭션).",
+        "operationId": "systemLifeAddColumn",
+        "parameters": [
+          {
+            "description": "읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemColumnAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemColumnsW2"
+                }
+              }
+            },
+            "description": "더함(이미 있으면 지금 값)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "시스템 컬럼 추가 — 사전 표준 용어로만 · 바로 저장 · 감사(BH-settings-160)",
+        "tags": [
+          "catalog"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "CONFLICT_STALE_REVISION",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "settings"
+      }
+    },
+    "/api/v1/system-columns/cols/{name}": {
+      "delete": {
+        "description": "권한: settings. name = 컬럼명(대소문자 무시). 판정 순서(F-1658): 그 컬럼이 없으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(재시도 안전). 뺄 것이 있을 때만 If-Match를 보고 다르면 409 CONFLICT_STALE_REVISION. If-Match 누락 400 VALIDATION_REQUIRED_INPUT · 형식 400 VALIDATION_FORMAT(field If-Match). 감사 ‘설정 변경 — 시스템 컬럼 빼기’. 증분 DDL에서는 DROP COLUMN(데이터 손실 경고 — rules syscolsDdlDelta).",
+        "operationId": "systemLifeRemoveColumn",
+        "parameters": [
+          {
+            "description": "시스템 컬럼명(대소문자 무시)",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 30,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemColumnsW2"
+                }
+              }
+            },
+            "description": "뺌(없으면 지금 값)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "시스템 컬럼 빼기 — 바로 저장 · 감사(BH-settings-161)",
+        "tags": [
+          "catalog"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
           "CONFLICT_STALE_REVISION",
           "SERVER_INTERNAL",
           "SERVER_AUDIT_FAILED"
@@ -78082,6 +79632,173 @@
           "SERVER_AUDIT_FAILED"
         ],
         "x-perm": "settings"
+      }
+    },
+    "/api/v1/systems/{code}/entity-library": {
+      "get": {
+        "description": "권한: model.view + 시스템 열람 범위(범위 밖 403 FORBIDDEN_SCOPE — 존재를 알리지 않음). 판별 기준(@neodb/domain LIBRARY_RULE): 원본 업무 영역의 최신 확정본 스냅샷에서 lib = true · 참조 아님 · 지우지 않은 엔터티 = reg. 영역 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다. 행 = @neodb/rules entityLibrary — 이 시스템의 업무 영역(호출자 열람 범위 안, 지우지 않음)마다 최신 확정본 ver · 확정본 엔터티 · 작업본 엔터티. uses[].stale = 원본 최신 확정본 ver > 사용처가 참조한 ver(‘갱신 필요’). 참조 사본 범위 LIBRARY_REF_COPY = full.",
+        "operationId": "modelListEntityLibrary",
+        "parameters": [
+          {
+            "description": "시스템 코드",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityLibrary"
+                }
+              }
+            },
+            "description": "라이브러리(사용처 많은 순 → 이름)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "공통 엔터티 라이브러리 — 원본 최신 확정본 등록 · 확정 대기 · 사용처 · 갱신 필요(RP-R03 · BH-model-550 ~ 552)",
+        "tags": [
+          "model-w2"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.view"
       }
     },
     "/api/v1/systems/{code}/model-imports": {

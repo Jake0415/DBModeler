@@ -13,7 +13,8 @@ const origin = (req: FastifyRequest): WriteOrigin => ({
   ip: req.ip ?? null, rev: req.session?.rev ?? null,
   ua: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 500) : null, requestId: typeof req.id === 'string' ? req.id : null,
 });
-const WRITE = ['FORBIDDEN_SCOPE', 'FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_MALFORMED', 'LOCK_HELD', 'CONFLICT_FROZEN', 'SERVER_UNAVAILABLE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED'] as const;
+// 등록 · 해제 공통 — 참조 · 지운 엔터티 400 VALIDATION_FORMAT · 보관 영역 409 CONFLICT_STATE archived(TP5404-01 · 03)
+const WRITE = ['FORBIDDEN_SCOPE', 'FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'LOCK_HELD', 'CONFLICT_FROZEN', 'CONFLICT_STATE', 'SERVER_UNAVAILABLE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED'] as const;
 
 /**
  * 공통 엔터티 라이브러리(T-P5-404) — 계약 조각 model-w2(T-P5-402) operation 3개. operationId = model{핸들러}(컨트롤러 이름 ModelController).
@@ -34,7 +35,7 @@ export class ModelController {
   }
 
   @Can('model.edit')
-  @Errors(...WRITE, 'VALIDATION_FORMAT')
+  @Errors(...WRITE)
   @ApiOperation({ tags: ['model-w2'], summary: OPS.modelRegisterLibraryEntity.summary, description: OPS.modelRegisterLibraryEntity.description })
   @ApiParam(OPS.modelRegisterLibraryEntity.params.areaId)
   @ApiParam(OPS.modelRegisterLibraryEntity.params.entityId)

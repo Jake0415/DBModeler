@@ -14,7 +14,7 @@ import { areaVers, libraryRows, libraryStateOf, libraryStateText, systemAreas, w
  * 공통 엔터티 라이브러리(T-P5-404 · RP-R03 · 33 §2 · §3-2) — 계약 조각 model-w2(T-P5-402) · D-169.
  * - 목록: model.view + 시스템 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). 이 시스템의 영역 가운데 호출자가 볼 수 있는 영역만 행 계산에 넣는다(영역 ↔ 시스템 연결을 넘겨 알리지 않음).
  * - 등록 · 해제: 원본 영역 model.edit — 가드(@Can) + 서비스 재검사 두 번(① 영역 판정 lookupDenyCode ② 실행 직전 recheckActor — 세션 rev · 지금 권한, D-169 ①).
- *   편집 가능 판정(whyNoEdit와 같음): 작업 판 없음(확정본) · 결재 중 409 LOCK_HELD, 확정 신청 고정 409 CONFLICT_FROZEN.
+ *   편집 가능 판정(whyNoEdit와 같음): 보관 영역(off) 409 CONFLICT_STATE archived(TP5404-01), 작업 판 없음(확정본) · 결재 중 409 LOCK_HELD, 확정 신청 고정 409 CONFLICT_FROZEN.
  *   쓰기는 collab 묶음(lib_flag — 감사는 collab이 같은 트랜잭션), 포트 없음 · 연결 실패 503 SERVER_UNAVAILABLE.
  *   이미 원하는 값이면 쓰지 않고 지금 상태(두 번 누름 · 재시도 안전).
  */
@@ -63,6 +63,9 @@ export class EntityLibraryService {
     // ② 실행 직전 재검사 + 편집 가능 · 대상 판정(짧은 읽기 트랜잭션 — 커밋한 뒤 collab을 부른다)
     const pre = await this.db.transaction(async (tx) => {
       await recheckActor(tx, actor, origin, [{ pid: 'model.edit', system: area!.systemCode }]);
+      // 보관 영역(off) — 작업본이 있어도 편집 제한(33 §3-5 · model-edit ready와 같은 409 CONFLICT_STATE archived). 영역 행을 다시 읽어 RPC 전에 거부(TP5404-01)
+      const [now] = await tx.select({ off: AREA.off }).from(AREA).where(eq(AREA.id, area!.id)).for('share');
+      if (now?.off) throw fail('CONFLICT_STATE', { action }, { detail: { reason: 'archived' } });
       const v = await areaVers(tx, area!.id);
       const [wv] = v.work ? await tx.select({ state: MV.state, frozenSeq: MV.frozenSeq, frozenHash: MV.frozenHash, frozenAt: MV.frozenAt, frozenBy: MV.frozenBy, freezeKey: MV.freezeKey, freezeExpiresAt: MV.freezeExpiresAt }).from(MV).where(and(eq(MV.areaId, area!.id), eq(MV.ver, v.work.ver))).for('share') : [];
       if (!v.work || !wv) throw fail('LOCK_HELD', undefined, { detail: { reason: 'confirmed' } });

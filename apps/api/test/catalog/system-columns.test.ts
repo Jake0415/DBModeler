@@ -60,7 +60,17 @@ describe('시스템 컬럼 — 추가 · 빼기 요청', () => {
     expect(p.write && p.next.map((c) => c.name)).toEqual(['REG_DT', 'REGR_ID', 'MDFCN_DT']);
     expect(planAdd(BASE, C('reg_dt'), [])).toEqual({ write: false });
     const full = Array.from({ length: 30 }, (_, i) => C(`C${i}`));
-    expect(code(() => planAdd(full, C('C30'), []))).toBe('400 VALIDATION_FORMAT cols');
+    // 세트 검증은 계획이 아니라 쓰기 판정(syscolWriteGate)에서 — 리비전 판정 뒤(F-1658 · TP5404-02)
+    const over = planAdd(full, C('C30'), []);
+    expect(over).toMatchObject({ write: true, invalid: 'tooMany' });
+    expect(code(() => syscolWriteGate(over, 5, 5))).toBe('400 VALIDATION_FORMAT cols');
+  });
+
+  it('[F-1658][TP5404-02] 판정 순서 — 중복 → 리비전 → 추가 후 세트 검증: 30개 + 옛 If-Match면 400이 아니라 409', () => {
+    const full = Array.from({ length: 30 }, (_, i) => C(`C${i}`));
+    const over = planAdd(full, C('C30'), []);
+    expect(code(() => syscolWriteGate(over, 5, 4))).toBe('409 CONFLICT_STALE_REVISION');
+    expect(syscolWriteGate(planAdd(full, C('c0'), []), 5, 4)).toBe(false);
   });
 
   it('[BH-settings-161] 빼기 계획 — 없으면 쓰지 않음(대소문자 무시)', () => {

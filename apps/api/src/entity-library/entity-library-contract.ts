@@ -68,7 +68,7 @@ export const ENTITY_LIBRARY_OPS = {
   modelRegisterLibraryEntity: {
     summary: '[공통 엔터티로 등록] — 원본 영역 작업본의 엔터티에 lib 표시(BH-model-548 · 549)',
     description:
-      '권한: model.edit(원본 영역 — 가드 + 서비스 재검사, D-169 ①) + 영역 편집 가능(확정본 · 결재 중 409 LOCK_HELD, 확정 신청 고정 409 CONFLICT_FROZEN, 담당 아님 403 FORBIDDEN_SCOPE). ' +
+      '권한: model.edit(원본 영역 — 가드 + 서비스 재검사, D-169 ①) + 영역 편집 가능(보관 영역(off) 409 CONFLICT_STATE detail { reason: archived }, 확정본 · 결재 중 409 LOCK_HELD, 확정 신청 고정 409 CONFLICT_FROZEN, 담당 아님 403 FORBIDDEN_SCOPE). ' +
       '실행은 collab 묶음 RPC(종류 lib_flag — 작업본 엔터티 lib = true)이며 collab이 같은 트랜잭션에서 감사 ‘공통 엔터티 등록’을 쓴다(감사 실패 500 SERVER_AUDIT_FAILED · 전부 되돌림). ' +
       'collab을 쓸 수 없으면 503 SERVER_UNAVAILABLE. 참조 · 지운 엔터티는 400 VALIDATION_FORMAT detail { reason: ref | deleted }. 이미 lib이면 아무것도 쓰지 않고 지금 상태. state: 확정본에도 등록 registered, 아니면 pending.',
     params: { areaId, entityId },
@@ -76,7 +76,7 @@ export const ENTITY_LIBRARY_OPS = {
   modelUnregisterLibraryEntity: {
     summary: '공통 엔터티 등록 해제 — 다른 업무 영역이 참조 중이면 409 LIBRARY_IN_USE(BH-model-549)',
     description:
-      '권한 · 편집 가능 판정은 등록과 같다. 사용처(rules entityLibrary 행의 uses — 다른 영역 작업본의 참조)가 하나라도 있으면 쓰지 않고 409 LIBRARY_IN_USE detail { count, areas }(rules libraryUnregisterBlock). ' +
+      '권한 · 편집 가능 판정(보관 영역 409 CONFLICT_STATE archived 포함)과 참조 · 지운 엔터티 400 VALIDATION_FORMAT detail { reason: ref | deleted }는 등록과 같다. 사용처(rules entityLibrary 행의 uses — 다른 영역 작업본의 참조)가 하나라도 있으면 쓰지 않고 409 LIBRARY_IN_USE detail { count, areas }(rules libraryUnregisterBlock). ' +
       '실행은 collab 묶음 RPC(lib_flag — lib 칸 지움) + 감사 ‘공통 엔터티 등록 해제’. 이미 해제면 아무것도 쓰지 않는다. state: 확정본에 등록돼 있으면 unreg_pending, 아니면 unregistered.',
     params: { areaId, entityId },
   },

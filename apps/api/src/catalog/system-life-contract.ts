@@ -167,14 +167,14 @@ export const SYSTEM_LIFE_OPS = {
     summary: '시스템 컬럼 추가 — 사전 표준 용어로만 · 바로 저장 · 감사(BH-settings-160)',
     description:
       '권한: settings(가드 + 실행 직전 재검사). termId = 사용 중인 표준 용어(없거나 사용 중 아님 → 400 VALIDATION_FORMAT field termId). 서버가 용어에서 term · name · type을 읽어 세트 끝에 더한다(30줄 넘음 · 컬럼명 규칙 400 field cols). ' +
-      '판정 순서(F-1658): 같은 컬럼명이 이미 있으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(첫 응답을 잃은 재시도 안전 — Idempotency-Key 없음). 더할 것이 있을 때만 If-Match = SystemColumns.rev를 보고 다르면 409 CONFLICT_STALE_REVISION. ' +
+      '판정 순서(F-1658): 같은 컬럼명이 이미 있으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(첫 응답을 잃은 재시도 안전 — Idempotency-Key 없음). 더할 것이 있을 때만 If-Match = SystemColumns.rev를 보고 다르면 409 CONFLICT_STALE_REVISION, 그다음 더한 세트를 검사(30줄 넘음 · 규칙 400 field cols — 리비전 판정 뒤, TP5404-02). ' +
       '감사 ‘설정 변경 — 시스템 컬럼 추가’(같은 트랜잭션).',
     params: { 'If-Match': ifMatch },
   },
   removeColumn: {
     summary: '시스템 컬럼 빼기 — 바로 저장 · 감사(BH-settings-161)',
     description:
-      '권한: settings. name = 컬럼명(대소문자 무시). 판정 순서(F-1658): 그 컬럼이 없으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(재시도 안전). 뺄 것이 있을 때만 If-Match를 보고 다르면 409 CONFLICT_STALE_REVISION. ' +
+      '권한: settings. name = 컬럼명(대소문자 무시). 판정 순서(F-1658): 그 컬럼이 없으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(재시도 안전). 뺄 것이 있을 때만 If-Match를 보고 다르면 409 CONFLICT_STALE_REVISION. If-Match 누락 400 VALIDATION_REQUIRED_INPUT · 형식 400 VALIDATION_FORMAT(field If-Match). ' +
       '감사 ‘설정 변경 — 시스템 컬럼 빼기’. 증분 DDL에서는 DROP COLUMN(데이터 손실 경고 — rules syscolsDdlDelta).',
     params: { name: { name: 'name', in: 'path', required: true, schema: { type: 'string', minLength: 1, maxLength: 30 }, description: '시스템 컬럼명(대소문자 무시)' }, 'If-Match': ifMatch },
   },

@@ -40,7 +40,7 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
   const ck: Record<string, string> = {};
   const calls: Array<{ areaId: string; ver: number; body: BatchRequest<{ entityId: string; lib: boolean }> }> = [];
   let mode: 'ok' | 'bad_request' | 'audit_failed' = 'ok';
-  let SRC = '', USE = '', LOCKED = '', REVIEW = '', HR = '';
+  let SRC = '', USE = '', LOCKED = '', REVIEW = '', ARCH = '';
 
   async function req(method: Method, url: string, who: string): Promise<Reply> {
     const res = await api.app.inject({ method, url: `/api/v1${url}`, cookies: { neodb_sid: ck[who]! } });
@@ -112,7 +112,7 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
     process.env.COLLAB_BATCH_CLIENT_TIMEOUT_MS = '1500';
 
     // 영역: 원본(SRC — v1 확정: 고객 lib, v2 작업: 고객 lib · 신규 lib(확정 대기) · 일반 · 참조 · 지움), 사용처(USE — v1 작업: 고객 참조 v1), 확정본만(LOCKED), 결재 중(REVIEW), 다른 시스템(HR)
-    await ensureArea(pg.owner.pool, { system: 'HR', area: '인사' }).then((x) => { HR = x; });
+    await ensureArea(pg.owner.pool, { system: 'HR', area: '인사' });
     SRC = await ensureArea(pg.owner.pool, { system: 'ERP', area: '공통원본' });
     USE = await ensureArea(pg.owner.pool, { system: 'ERP', area: '주문' });
     LOCKED = await ensureArea(pg.owner.pool, { system: 'ERP', area: '확정만' });
@@ -133,6 +133,14 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
     await workVer(USE, 1, du, null);
     await sealedVer(LOCKED, 1, createDoc({ systemCode: 'ERP', area: LOCKED, ver: 1 }), [], 'confirmed');
     await sealedVer(REVIEW, 1, createDoc({ systemCode: 'ERP', area: REVIEW, ver: 1 }), [], 'review');
+    // 보관 영역(ARCH — 작업본은 있지만 영역 사용 중지 off, TP5404-01): 작업 판 엔터티 a1(lib) · a2(일반)
+    ARCH = await ensureArea(pg.owner.pool, { system: 'ERP', area: '보관' });
+    const da = createDoc({ systemCode: 'ERP', area: ARCH, ver: 1 });
+    addEntity(da, { id: 'a1', name: '보관공통', phys: 'TB_ARCH1' });
+    addEntity(da, { id: 'a2', name: '보관일반', phys: 'TB_ARCH2' });
+    entitiesMap(da).get('a1')!.set('lib', true);
+    await workVer(ARCH, 1, da, null);
+    await owner('update catalog.areas set off = true where id = $1', [ARCH]);
 
     api = await startApi(appUrl(pg));
     for (const [id, o] of Object.entries(ACCOUNTS)) {
@@ -189,6 +197,11 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
       const b = await req('PUT', `/areas/${a}/entity-library/x`, 'tmod');
       expect([b.status, b.body.code, (b.body.detail as { reason: string }).reason], reason).toEqual([409, 'LOCK_HELD', reason]);
     }
+    // 보관 영역(off) — 작업본이 있어도 편집 제한(33 §3-5 · model-edit와 같은 409 CONFLICT_STATE archived) · 등록 · 해제 모두 collab까지 가지 않음(TP5404-01)
+    for (const [m, id] of [['PUT', 'a2'], ['DELETE', 'a1']] as const) {
+      const b = await req(m, `/areas/${ARCH}/entity-library/${id}`, 'tmod');
+      expect([b.status, b.body.code, (b.body.detail as { reason: string } | undefined)?.reason], `${m} ${id}`).toEqual([409, 'CONFLICT_STATE', 'archived']);
+    }
     expect(calls).toHaveLength(0);
   });
 
@@ -232,6 +245,12 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
 
   it('[RP-R03] 원본 새 확정 — 같은 트랜잭션에서 model.lib_changed 발행(옛 판 사용처만) · 확정이 롤백되면 남지 않음 · worker가 사용처 담당 모델러에게 rev 알림(확정한 본인 · 권한 없는 사람 빠짐)', async () => {
     // 원본 v2를 결재 중으로(제출 사본 — 고객 lib) → 마지막 승인 확정(ModelEffectsService.confirm, approvals.service가 같은 트랜잭션에서 부르는 그대로)
+    // 최신 판을 이미 참조하는 사용처(CUR — 고객 참조 v2, 담당 tmod): 판 비교(참조 ver < 새 확정 ver)로 outbox 대상 · 알림에서 빠져야 한다(TP5404-04)
+    const CUR = await ensureArea(pg.owner.pool, { system: 'ERP', area: '최신참조' });
+    const dc = createDoc({ systemCode: 'ERP', area: CUR, ver: 1 });
+    addEntity(dc, { id: 'rc2', name: '고객', phys: 'TB_CUST', ref: { area: SRC, id: 'cust', ver: 2 } });
+    await workVer(CUR, 1, dc, null);
+    await owner('update catalog.areas set owner = $1 where id = $2', ['tmod', CUR]);
     const d2 = await docOf(SRC, 2);
     const s = await sealedVer(SRC, 2, d2, ['cust', 'plain'], 'review');
     const effects = new ModelEffectsService();
@@ -243,8 +262,10 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
     await pg.db.transaction((tx) => effects.confirm(tx, mdoc, 'tmod2'));
     const ev = await pg.db.select({ k: OB.bizKey, p: OB.payload }).from(OB).where(eq(OB.topic, 'model.lib_changed'));
     expect(ev).toEqual([{ k: `lib:${SRC}:2`, p: { srcAreaId: SRC, ver: 2, by: 'tmod2', targets: [{ areaId: USE, entityIds: ['cust'] }] } }]);
-    // 목록 — 사용처가 옛 판(v1)을 참조 → 갱신 필요
-    expect(row(await lib(), SRC, 'cust')).toMatchObject({ base: 2, reg: true, uses: [{ areaId: USE, ver: 1, stale: true }], stale: 1 });
+    // 목록 — 사용처 USE는 옛 판(v1)을 참조 → 갱신 필요, CUR은 최신 판(v2) → 갱신 필요 아님
+    const cust = row(await lib(), SRC, 'cust')!;
+    expect(cust).toMatchObject({ base: 2, reg: true, stale: 1 });
+    expect([...cust.uses].sort((a, b) => a.ver - b.ver)).toEqual([{ areaId: USE, ver: 1, stale: true }, { areaId: CUR, ver: 2, stale: false }].map((u) => expect.objectContaining(u)));
     // worker 처리 — 받는 사람 = 사용처 담당(owner tmod · 할당 tmod2 · thr) − 확정한 본인(tmod2) − 권한 없음(thr — HR 담당)
     const h = createNotifyHandlers({ getDb: () => pg.db });
     await dispatchOutbox(pg.pool, { handlers: { 'model.lib_changed': h['model.lib_changed'] } });
@@ -257,7 +278,7 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
     await owner('update outbox.events set delivered_at = null where biz_key = $1', [`lib:${SRC}:2`]);
     await dispatchOutbox(pg.pool, { handlers: { 'model.lib_changed': h['model.lib_changed'] } });
     expect((await pg.pool.query(`select 1 from notify.notifications where event_key like 'lib:%'`)).rows).toHaveLength(1);
-    // HR 영역은 쓰이지 않음(시험 준비 확인)
-    expect(HR).toBeTruthy();
+    // 최신 판 사용처(CUR)는 알림에도 없다 — 담당 tmod가 받을 수 있는 영역이지만 이미 v2를 참조
+    expect((await pg.pool.query(`select 1 from notify.notifications where event_key like $1`, [`lib:%:${CUR}#%`])).rows).toHaveLength(0);
   });
 });

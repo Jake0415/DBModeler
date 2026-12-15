@@ -136,4 +136,19 @@ describe('통합: 시스템 컬럼 세트 W2(T-P5-404)', () => {
     expect(au.at(-1)!.why).toContain('외부 · 가상');
     expect((await req('GET', '/system-columns', { who: 'tmod' })).body).toMatchObject({ excl: ['external', 'virtual'] });
   });
+
+  it('[F-1658][TP5404-02] 판정 순서 — 세트 30개에 옛 If-Match로 새 컬럼을 더하면 400이 아니라 409 · 맞는 If-Match면 400 field cols', async () => {
+    const before = await cur();
+    // 세트를 30개로(시험 준비 — 저장 바 PUT은 cols를 받지 않는다)
+    const full = Array.from({ length: 30 }, (_, i) => ({ termId: null, term: `채움${i}`, name: `FILL_${i}`, type: 'VARCHAR(10)', req: false }));
+    await pg.owner.pool.query('update catalog.system_columns set cols = $1::jsonb, rev = rev + 1 where id = 1', [JSON.stringify(full)]);
+    const s = await cur();
+    expect(s.cols).toHaveLength(30);
+    const stale = await req('POST', '/system-columns/cols', { who: 'tadm', ifMatch: s.rev - 1, body: { termId: 'T-S0001', req: false } });
+    expect([stale.status, stale.body.code], JSON.stringify(stale.body)).toEqual([409, 'CONFLICT_STALE_REVISION']);
+    const over = await req('POST', '/system-columns/cols', { who: 'tadm', ifMatch: s.rev, body: { termId: 'T-S0001', req: false } });
+    expect([over.status, over.body.code, over.body.field]).toEqual([400, 'VALIDATION_FORMAT', 'cols']);
+    expect((await cur()).rev).toBe(s.rev);
+    await pg.owner.pool.query('update catalog.system_columns set cols = $1::jsonb, rev = rev + 1 where id = 1', [JSON.stringify(before.cols)]);
+  });
 });

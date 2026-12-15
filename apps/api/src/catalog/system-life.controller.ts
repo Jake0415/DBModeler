@@ -168,7 +168,7 @@ export class SystemLifeController {
   }
 
   @Can('settings')
-  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['catalog'], summary: OPS.removeColumn.summary, description: OPS.removeColumn.description })
   @ApiParam(OPS.removeColumn.params.name)
   @ApiHeader(OPS.removeColumn.params['If-Match'])

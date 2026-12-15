@@ -62,6 +62,19 @@ describe('[T-P5-404] model-w2 계약 조각 ↔ 앱 OpenAPI 문서(라이브러�
     for (const o of OPS) expect([...(got(o)!['x-errors'] as string[])].sort(), String(o.op.operationId)).toEqual([...(o.op['x-errors'] as string[])].sort());
   });
 
+  it('[TP5404-01][TP5404-03] 실제로 내는 오류가 조각 · 앱 문서 둘 다에 있다 — 해제 VALIDATION_FORMAT(ref · deleted) · 등록 · 해제 CONFLICT_STATE(보관 영역) · 컬럼 빼기 If-Match 누락 · 형식', () => {
+    const want: Record<string, string[]> = {
+      modelRegisterLibraryEntity: ['VALIDATION_FORMAT', 'CONFLICT_STATE'],
+      modelUnregisterLibraryEntity: ['VALIDATION_FORMAT', 'CONFLICT_STATE'],
+      systemLifeRemoveColumn: ['VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT'],
+    };
+    for (const o of OPS.filter((x) => String(x.op.operationId) in want)) {
+      const id = String(o.op.operationId);
+      expect(o.op['x-errors'], `조각 ${id}`).toEqual(expect.arrayContaining(want[id]!));
+      expect(got(o)!['x-errors'], `앱 ${id}`).toEqual(expect.arrayContaining(want[id]!));
+    }
+  });
+
   it('매개변수(행위자 · If-Match 헤더 · 경로 · q)가 같다', () => {
     for (const o of OPS) expect(params(doc, got(o)!), String(o.op.operationId)).toEqual(params(fragment, o.op));
   });
