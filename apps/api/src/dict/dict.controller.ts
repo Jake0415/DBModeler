@@ -12,6 +12,8 @@ import { DICT_CHECK_CONTEXT_OPS as XOPS } from './dict-check-context-contract.js
 import { DICT_PUBLISH_OPS as POPS } from './dict-publish-contract.js';
 import { CODES_OPS as GOPS } from './codes-contract.js';
 import { DictHistoryService } from './dict-history.service.js';
+import { DictCompareService } from './dict-compare.service.js';
+import { DICT_COMPARE_OPS as MOPS } from './dict-compare-contract.js';
 import { DictPurgeService } from './dict-purge.service.js';
 import { DictRelatedService } from './dict-related.service.js';
 import { parseItemParams, parseItemVer, parseSearchQuery } from './dict.query.js';
@@ -28,6 +30,7 @@ export class DictionaryController {
   constructor(
     private readonly dict: DictService, private readonly checks: DictCheckService,
     private readonly history: DictHistoryService, private readonly purges: DictPurgeService, private readonly rel: DictRelatedService,
+    private readonly compares: DictCompareService,
   ) {}
 
   // 신청 미리 검사(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json. 읽기만(감사 · 멱등 없음), 200
@@ -75,6 +78,32 @@ export class DictionaryController {
   @Get('changes')
   listChanges(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
     return this.history.list(me, query ?? {});
+  }
+
+  // 사전 시점 비교(T-P5-301 · SC-16 W2) — dict.view. a ≥ b는 200 + why(화면 경고 띠), 틀린 시점 값은 400
+  @Can('dict.view')
+  @Errors('VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: MOPS.dictionaryCompareChanges.summary, description: MOPS.dictionaryCompareChanges.description })
+  @ApiQuery(MOPS.dictionaryCompareChanges.params.a)
+  @ApiQuery(MOPS.dictionaryCompareChanges.params.b)
+  @ApiOkResponse({ description: '비교 결과', schema: ref('DictCompareResult') })
+  @Get('changes/compare')
+  compareChanges(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
+    return this.compares.compare(me, query ?? {});
+  }
+
+  // 사전 시점 비교 내려받기(T-P5-301 · BH-dict-history-027) — 내려받을 때마다 감사, 감사를 남긴 뒤에만 파일을 준다
+  @Can('dict.view')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_STATE', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['dictionary'], summary: MOPS.dictionaryDownloadCompare.summary, description: MOPS.dictionaryDownloadCompare.description })
+  @ApiBody({ schema: ref('DictCompareDownload') })
+  @ApiOkResponse({ description: MOPS.dictionaryDownloadCompare.ok.description, headers: MOPS.dictionaryDownloadCompare.ok.headers as never, content: MOPS.dictionaryDownloadCompare.ok.content as never })
+  @HttpCode(200)
+  @Post('changes/compare/download')
+  async downloadCompare(@CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const f = await this.compares.download(me, body, req.ip ?? null);
+    void reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', f.disposition).header('Cache-Control', 'no-store');
+    return f.body;
   }
 
   // 변경 내역 내려받기(T-P3-202b) — 감사를 남긴 뒤에만 파일을 준다

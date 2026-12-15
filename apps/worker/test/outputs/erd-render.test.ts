@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +11,7 @@ import { createHmac } from 'node:crypto';
 import {
   chromiumLaunchOptions, erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, pdfPageCount, pngSize, renderErd, workerErdSecret,
 } from '../../src/outputs/erd-render.js';
+import { appendixPages } from '../../src/outputs/generators.js';
 
 // T-P3-502 — 공식 ERD 렌더(헤드리스 Chromium · playwright-core). 인쇄 경로(503) 대신 시험용 정적 HTML(한글 포함)로 같은 약속(window.__erdReady · svg[data-erd-root])을 지킨다.
 
@@ -84,6 +87,50 @@ describe('[OUT-R04] T-P3-502 공식 ERD 렌더(헤드리스 Chromium)', () => {
     await expect(renderErd(browser, { url: printPage('two-said1.html', 420, 297, 1, two), format: 'pdf', options })).rejects.toThrow(/^공식 ERD 쪽 수가 다릅니다: 화면 1 · PDF 2$/);
     expect((await renderErd(browser, { url: printPage('two-said2.html', 420, 297, 2, two), format: 'pdf', options })).meta.pages).toBe(2);
     expect((await renderErd(browser, { url: printPage('two-none.html', 420, 297, 0, two), format: 'pdf', options })).meta.pages).toBe(2);
+  }, 60_000);
+
+  it('[OUT-R05] 부록 쪽(T-P5-301) — ERD 쪽 수를 확인한 뒤 문서 끝에 새 쪽으로 붙인다(meta.pages = 부록까지 넣은 최종 PDF 쪽 수, 부록 없으면 ERD 쪽 수)', async () => {
+    const options = { paper: 'A3', orient: 'landscape', notation: 'logical' } as const;
+    const sheets = [{ name: '부록 A · 미매핑 목록', caption: '1건', headers: ['대상', '물리명', '사유', '비고'], rows: [['부서.부서명', 'DEPT_NM', '미등록', '<b>후보</b>']] }];
+    const appendix = appendixPages('ERD · ERP · v1 확정본', sheets);
+    expect(appendix.html).toContain('&lt;b&gt;후보&lt;/b&gt;');
+    // 운영 CSP(style-src 'self')가 막는 인라인 스타일 · <style> 요소가 없다 — 스타일은 CSSOM(구성 스타일시트)으로 붙인다
+    expect(appendix.html).not.toMatch(/<style|\sstyle=/i);
+    expect(appendix.css).toMatch(/\.neodb-apx\{[^}]*break-before:page/);
+    const r = await renderErd(browser, { url: printPage('apx.html', 420, 297, 1), format: 'pdf', options, appendix });
+    expect(pdfPageCount(r.bytes)).toBe(2);
+    expect(r.meta.pages).toBe(2);
+    const plain = await renderErd(browser, { url: printPage('apx-none.html', 420, 297, 1), format: 'pdf', options });
+    expect([pdfPageCount(plain.bytes), plain.meta.pages]).toEqual([1, 1]);
+    // 화면이 알린 쪽 수가 틀리면 부록을 붙이기 전에 실패한다(ERD 쪽 수 대조는 부록 전)
+    await expect(renderErd(browser, { url: printPage('apx-two.html', 420, 297, 1, '<p>둘째 쪽</p>'), format: 'pdf', options, appendix })).rejects.toThrow(/공식 ERD 쪽 수가 다릅니다/);
+  }, 60_000);
+
+  it('[OUT-R05] 운영과 같은 CSP(nginx security-headers.conf)를 건 인쇄 화면 — 반쪽짜리 ERD 뒤에도 부록이 새 쪽에서 시작한다', async () => {
+    const conf = fs.readFileSync(new URL('../../../../infra/nginx/neodb/security-headers.conf', import.meta.url), 'utf8');
+    const csp = /Content-Security-Policy "([^"]+)"/.exec(conf)![1]!;
+    expect(csp).toContain("style-src 'self'");
+    const css = fs.readFileSync(new URL('../../../web/src/styles/print-erd.css', import.meta.url), 'utf8');
+    const files: Record<string, [string, string]> = {
+      '/print.html': ['text/html; charset=utf-8', `<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="/print-erd.css"></head><body><div id="root"><svg data-erd-root="" xmlns="http://www.w3.org/2000/svg" width="420mm" height="100mm" viewBox="0 0 1587 378"><text x="20" y="50">사원</text></svg></div><script src="/ready.js"></script></body></html>`],
+      '/print-erd.css': ['text/css; charset=utf-8', css],
+      '/ready.js': ['text/javascript; charset=utf-8', 'window.__erdReady = { pages: 1 };'],
+    };
+    const server = http.createServer((req, res) => {
+      const f = files[(req.url ?? '').split('?')[0]!];
+      if (!f) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'content-type': f[0], 'content-security-policy': csp }).end(f[1]);
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const options = { paper: 'A3', orient: 'landscape', notation: 'logical' } as const;
+      const appendix = appendixPages('ERD · 부록', [{ name: '부록 A · 표준 준수율 요약', headers: ['요약'], rows: [['준수율 50%']] }]);
+      const r = await renderErd(browser, { url: `http://127.0.0.1:${port}/print.html`, format: 'pdf', options, appendix });
+      expect([pdfPageCount(r.bytes), r.meta.pages]).toEqual([2, 2]);
+    } finally {
+      await new Promise((ok) => server.close(ok));
+    }
   }, 60_000);
 
   it('[OUT-R04] PNG — 화면 그림 · 픽셀 크기(IHDR) · SVG — svg[data-erd-root] 직렬화(한글 글자 그대로)', async () => {
