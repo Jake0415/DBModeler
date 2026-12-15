@@ -1451,9 +1451,12 @@
   window.DOC_GROUP_NAME = { live: '진행 중', fix: '보완 필요', done: '완료' };
 
   /* ---- organisation settings (SC-40/41): approval line — the final (기관 담당자) step is a setting, snapshotted into each document ---- */
-  window.getOrg = () => J('dbm-org', { finalDict: true, finalModel: { rq: true, risk: true }, mail: '결재 요청은 지금 차례인 결재자에게, 결과는 신청자에게 앱 알림 · 메일은 결재선 담당자에게만' });
+  window.getOrg = () => J('dbm-org', { finalDict: true, finalModel: {}, mail: '결재 요청은 지금 차례인 결재자에게, 결과는 신청자에게 앱 알림 · 메일은 결재선 담당자에게만' });
   window.saveOrg = o => S('dbm-org', o);
-  window.lineFor = (type, area) => { const o = getOrg(); const fin = type === 'model' ? (o.finalModel[area] !== false) : o.finalDict;
+  /* T-P5-009 · F-1430 · D-159 ⑬: 모델 확정 최종 승인은 시스템 단위 — finalModel의 키는 시스템 코드(없으면 켬). 업무 영역은 자기 시스템의 설정을 따른다 */
+  /* TP5009-01: sysOfArea(시스템 이름 · 114행)는 덮어쓰지 않는다 — 결재선은 시스템 코드(sysCodeOfArea)로 찾는다 */
+  const finSysCode = a => a ? (sysCodeOfArea(a) || 'RQMS') : curSys().code;
+  window.lineFor = (type, area) => { const o = getOrg(); const fin = type === 'model' ? ((o.finalModel || {})[finSysCode(area)] !== false) : o.finalDict;
     const biz = type === 'model' && !!area && Object.values(USERS).some(u => u.status !== 'stopped' && !expiredUser(u) && !u.pwTemp && canUser(u, 'appr.biz', { area }));   /* FB-7: 그 업무 영역에 지금 결재할 수 있는 업무 담당자가 있으면 업무 검토 단계(임시 비밀번호 · 담당 시스템 밖은 빼고 — F7-08 · F7-04) */
     return ['da'].concat(biz ? ['biz'] : [], fin ? ['final'] : []); };
   window.hasBiz = d => (d.line || []).includes('biz');

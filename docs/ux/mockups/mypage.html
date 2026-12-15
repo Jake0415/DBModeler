@@ -288,8 +288,9 @@ window.pageInit = function () {
   const $ = id => document.getElementById(id), me = USERS[ME.id] || ME, esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const box = $('p-acct'); if (!box) return;
   const pj = getProjects().find(p => p.id === me.project);
+  /* T-P5-009 · F-1446: ‘임시 비밀번호’ 배지는 뺐다 — 임시 비밀번호 세션은 로그인 › 비밀번호 변경 폼(BH-login-028)으로만 가서 이 화면이 열리지 않는다(D-160 ③과 같은 구조) */
   box.innerHTML = `<div>${ACCT_KIND[me.kind || 'in']}${pj ? ` · 사업 ${esc(pj.name)}` : ''}${me.until ? ` · 사용 기한 <b class="mono">${me.until}</b>${daysLeft(me) !== null && daysLeft(me) <= 30 ? ` <span class="badge b-warning">D-${daysLeft(me)}</span>` : ''}` : ''}</div>
-    <div class="caption u-mt-4">조회 범위: <b>${viewScopeOf(me) === 'org' ? '기관 전체' : '담당 시스템만'}</b>${me.viewScope ? ` (예외 — ${esc(me.viewWhy || '')})` : ` — ${ACCT_KIND[me.kind || 'in']} 기본`}${pendingRolesOf(me.id).length ? ` · <span class="badge b-warning">역할 확인 대기</span> ${pendingRolesOf(me.id).map(r => esc(r.title)).join(' · ')}` : ''}${me.pwTemp ? ' · <span class="badge b-warning">임시 비밀번호</span> 바꾸기 전에는 결재 역할이 열리지 않습니다' : ''}</div>
+    <div class="caption u-mt-4">조회 범위: <b>${viewScopeOf(me) === 'org' ? '기관 전체' : '담당 시스템만'}</b>${me.viewScope ? ` (예외 — ${esc(me.viewWhy || '')})` : ` — ${ACCT_KIND[me.kind || 'in']} 기본`}${pendingRolesOf(me.id).length ? ` · <span class="badge b-warning">역할 확인 대기</span> ${pendingRolesOf(me.id).map(r => esc(r.title)).join(' · ')}` : ''}</div>
     <div class="u-mt-8"><button class="btn sm" id="p-perms-open" aria-expanded="false">권한표 보기</button></div><div id="p-perms" hidden></div>`;
   $('p-perms-open').onclick = () => { const p = $('p-perms'), on = p.hidden; p.hidden = !on; $('p-perms-open').setAttribute('aria-expanded', String(on)); if (!on) return;
     const COLS = [['modeler', '모델러'], ['da', 'DA'], ['owner', '기관 담당자'], ['admin', 'Admin'], ['auditor', '감리']];
