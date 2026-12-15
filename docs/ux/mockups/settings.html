@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="assets/app.css">
 <script src="assets/app.js"></script>
+<script src="assets/w2.js"></script>
 <style>
   /* permission matrix: role columns fixed, the note column takes the rest (it was 694px of 1870) */
   #perm-tbl { table-layout:fixed; } #perm-tbl .pm-c1 { width:440px; } #perm-tbl .pm-cr { width:116px; }
@@ -110,13 +111,9 @@
       <div><div class="caption u-mb-4" id="tm-sum"></div><a id="tm-link" href="datatypes.html#map">표준 사전 › 데이터 타입 · 축약명에서 관리합니다<i data-ic=ext data-s=12 aria-hidden="true"></i></a></div><div class="aside"><span>타입 등록 · 매핑은 DA가 바로 저장합니다(매핑은 담당 시스템 · 사유 · 감사 로그). 시스템을 등록하면 기본 매핑이 자동으로 생깁니다.</span><span>새 시스템은 등록할 때 그 DBMS의 기본 규칙으로 시작합니다.</span></div></div>
     <div class="set-row wide"><div class="l"><b>시스템 컬럼</b><span>물리 반영 때 모든 테이블에 붙는 공통 컬럼. 표준 용어로만 지정 · 모든 시스템 공통</span></div>
       <div>
-        <table class="tbl"><thead><tr><th>#</th><th>용어</th><th>컬럼명</th><th>타입</th><th>필수</th><th>표준 검사</th></tr></thead><tbody>
-          <tr><td class="mono">1</td><td>등록일시</td><td class="mono">REG_DT</td><td class="mono">DATE</td><td><i data-ic=check></i><span class="sr-only">필수</span></td><td><span class="badge">비대상</span></td></tr>
-          <tr><td class="mono">2</td><td>등록자ID</td><td class="mono">REGR_ID</td><td class="mono">VARCHAR2(20)</td><td><i data-ic=check></i><span class="sr-only">필수</span></td><td><span class="badge">비대상</span></td></tr>
-          <tr><td class="mono">3</td><td>수정일시</td><td class="mono">MDFCN_DT</td><td class="mono">DATE</td><td></td><td><span class="badge">비대상</span></td></tr>
-          <tr><td class="mono">4</td><td>수정자ID</td><td class="mono">MDFR_ID</td><td class="mono">VARCHAR2(20)</td><td></td><td><span class="badge">비대상</span></td></tr>
-        </tbody></table>
-        <div class="flex u-mt-8"><button class="btn sm" data-toast="사전에서 표준 용어를 골라 시스템 컬럼을 추가합니다(목업)" data-toast-type="info"><i data-ic=plus></i>용어로 추가</button><label class="flex caption"><input type="checkbox" checked> 논리 모델에는 표시하지 않음</label><label class="flex caption"><input type="checkbox" checked> 코드성 테이블(_R)은 등록 컬럼만</label></div>
+        <table class="tbl" id="sc-tbl"><thead><tr><th>#</th><th>용어</th><th>컬럼명</th><th>타입</th><th>필수</th><th>표준 검사</th><th><span class="sr-only">빼기</span></th></tr></thead><tbody id="sc-body"></tbody></table>
+        <div class="flex u-mt-8"><button class="btn sm" id="sc-add"><i data-ic=plus></i>용어로 추가</button><label class="flex caption"><input type="checkbox" checked> 논리 모델에는 표시하지 않음</label><label class="flex caption"><input type="checkbox" checked> 코드성 테이블(_R)은 등록 컬럼만</label></div>
+        <div class="field u-mt-8"><label for="sc-excl">제외할 테이블 유형</label><select class="input" id="sc-excl" aria-describedby="sc-excl-h"><option value="">없음</option><option value="외부">외부</option><option value="외부,가상">외부 · 가상</option><option value="외부,가상,폐기">외부 · 가상 · 폐기</option></select><span class="help" id="sc-excl-h">이 유형의 테이블(모델 › 엔터티 탭 › 유형)에는 시스템 컬럼을 붙이지 않습니다 · 유형별 세트는 두지 않습니다(기관 공통 세트 하나)</span></div>
       </div></div>
     <h3 class="set-sec">결재 · 업무 영역</h3>
     <div class="set-row"><div class="l"><b>모델 확정 최종 승인</b><span>이 시스템의 업무 영역별 모델 확정에 기관 담당자 승인 추가</span></div><div id="fin-model"></div><div class="aside"><span class="lastchg" data-last="결재선"></span><span>저장하면 다음 확정 신청부터 적용됩니다.</span></div></div>
@@ -397,6 +394,25 @@ window.pageInit = function () {
       if (all.some(([, m]) => !m.off)) { close(); toast('그사이 사용 중인 업무 영역이 생겨 사용 중지할 수 없습니다', 'danger'); return; }
       updateSystems(list => { const x = list.find(y => y.code === code); if (x) x.off = true; }); pushAudit({ act: '시스템 사용 중지', target: `${s.name} (${code})`, why: '남은 업무 영역 모두 사용 중지 · 삭제' }); close(); fillPick(code); toast(`‘${escS(s.name)}’을(를) 사용 중지했습니다 — 상단 시스템 목록에서 빠집니다`, 'info'); };
   }
+  /* T-P5-401 시스템 컬럼 세트 (PH-R05 · D-159 ⑧ — assets/w2.js, 계약 docs/ux/33-w2-mockup.md §4): 기관 공통 세트 하나.
+     사전 표준 용어로만 추가하고, 추가 · 빼기는 타입 매핑처럼 바로 저장(감사 로그). ‘제외할 테이블 유형’ 한 칸은 다른 설정처럼 저장 바로 [저장]. 권한: settings(Admin) — 화면 자체가 Admin 전용 */
+  const drawSc = () => { const L = getSysColSet(); $('sc-body').innerHTML = L.map((r, i) => `<tr><td class="mono">${i + 1}</td><td>${escS(r[0])}</td><td class="mono">${escS(r[1])}</td><td class="mono">${escS(r[2])}</td><td>${r[3] ? '<i data-ic=check></i><span class="sr-only">필수</span>' : ''}</td><td><span class="badge">비대상</span></td><td><button type="button" class="btn ghost sm" data-scdel="${i}" aria-label="${escS(r[0])} 빼기" title="빼기"><i data-ic=x data-s=12></i></button></td></tr>`).join('') || '<tr class="er none"><td colspan="7" class="caption muted u-tc">시스템 컬럼이 없습니다 — [용어로 추가]로 사전 표준 용어를 고르세요</td></tr>'; };
+  drawSc();
+  $('sc-body').addEventListener('click', ev => { const b = ev.target.closest('[data-scdel]'); if (!b) return; const at = +b.dataset.scdel, L = getSysColSet(), r = L[at]; if (!r) return;
+    L.splice(at, 1); saveSysColSet(L); pushAudit({ act: '설정 변경 — 시스템 컬럼 빼기', target: `${r[0]} ${r[1]}`, why: '' }); drawSc(); $('sc-add').focus();
+    toast(`시스템 컬럼 ‘${escS(r[0])}’(${escS(r[1])})을(를) 뺐습니다 — 모든 시스템의 물리 보기에서 바로 빠지고, 다음 DDL 만들기부터 DDL에서도 빠집니다 · 감사 로그에 기록`, 'info', { label: '되돌리기', fn: () => { const M = getSysColSet(); if (M.some(x => x[1] === r[1])) return; M.splice(Math.min(at, M.length), 0, r); saveSysColSet(M); pushAudit({ act: '설정 변경 — 시스템 컬럼 빼기 되돌림', target: `${r[0]} ${r[1]}`, why: '' }); drawSc(); } }); });
+  $('sc-add').onclick = () => {
+    const D = w2Dlg({ id: 'scd', title: '시스템 컬럼 추가 — 사전 표준 용어에서 고르기', size: 'wide',
+      body: '<div class="field"><label for="scd-q">찾기</label><input class="input" id="scd-q" placeholder="용어 · 물리명" data-first></div><div id="scd-list"></div><label class="flex caption u-mt-8"><input type="checkbox" id="scd-nn"> 필수(NOT NULL)</label>',
+      foot: '<button class="btn" data-x>취소</button><button class="btn primary" id="scd-go">추가</button>' });
+    let pick = null, C0 = [];
+    const sync = () => w2Dim(D.q('#scd-go'), pick ? '' : '추가할 용어를 고르세요');
+    const draw = () => { C0 = w2SysTermCands(D.q('#scd-q').value); D.q('#scd-list').innerHTML = C0.length ? `<table class="tbl"><thead><tr><th><span class="sr-only">고르기</span></th><th>용어</th><th>물리명</th><th>도메인 · 타입</th></tr></thead><tbody>${C0.map(c => `<tr><td><input type="radio" name="scd-p" value="${escS(c.id)}"${c.dup ? ' disabled' : ''}${pick && pick.id === c.id ? ' checked' : ''} aria-label="${escS(c.n)} 고르기"></td><td>${escS(c.n)}${c.dup ? ' <span class="badge">이미 있음</span>' : ''}</td><td class="mono">${escS(c.p)}</td><td class="mono">${escS(c.dom)} · ${escS(c.t)}</td></tr>`).join('')}</tbody></table>` : '<div class="caption muted u-tc u-p-32">찾는 표준 용어가 없습니다 — 새 용어는 표준 사전에서 신청합니다</div>'; sync(); };
+    D.q('#scd-q').oninput = draw; D.ov.addEventListener('change', ev => { if (ev.target.name === 'scd-p') { pick = C0.find(c => c.id === ev.target.value) || null; sync(); } }); draw();
+    D.q('#scd-go').onclick = () => { const g = D.q('#scd-go'); if (g.getAttribute('aria-disabled') === 'true') { D.msg(escS(g.title)); return; } const L = getSysColSet(); if (L.some(r => r[1] === pick.p)) { D.msg('이미 시스템 컬럼에 있습니다'); return; }
+      L.push([pick.n, pick.p, pick.t, D.q('#scd-nn').checked ? 1 : 0]); saveSysColSet(L); pushAudit({ act: '설정 변경 — 시스템 컬럼 추가', target: `${pick.n} ${pick.p}`, why: `사전 용어 ${pick.id}` }); D.close(); drawSc();
+      toast(`시스템 컬럼 ‘${escS(pick.n)}’(${escS(pick.p)})을(를) 추가했습니다 — 모든 시스템의 물리 보기에 바로 붙고, 다음 DDL 만들기부터 DDL에도 붙습니다 · 감사 로그에 기록`, 'success'); };
+  };
   // dirty tracking for the tabs saved together (기관 · 시스템); 사용자·역할 saves per user in its panel
   const DT = { org: '기관', sys: '시스템' };
   // R-03: what can be edited is what is saved — fields with their own store (결재선 · 운영 목표 · 자기 승인 · 단어 약어 길이) plus every other editable field, kept in dbm-set-extra

@@ -184,18 +184,20 @@
     },
     {
       "id": "BH-dict-history-013",
-      "where": "도구 막대",
-      "trigger": "화면 열기",
-      "expected": "[기준 시각 비교 (W2)] 자리 표시 버튼은 보이지 않는다(W2에서 진입점과 함께 추가)",
-      "roles": "전체",
+      "where": "머리 오른쪽",
+      "trigger": "화면 열기 · [기준 시각 비교] 클릭",
+      "expected": "[기준 시각 비교] 버튼이 [영구 삭제 로그] · [내려받기] 앞에 보이고, 누르면 창 ‘기준 시각 비교’(시점 A (앞) · 시점 B (뒤) 고르기 + 결과)",
+      "roles": "전체(dict.view)",
       "refs": [
-        "B-13"
+        "B-13",
+        "SC-16",
+        "dict.view"
       ],
       "states": [
         "dict-history.html"
       ],
       "verify": "exempt",
-      "exemptReason": "W2 범위 — 기준 시각 비교는 2차 기능(흐린 자리 표시만)"
+      "exemptReason": "W2 범위 — 기준 시각 비교(SC-16 W2 · D-159 ⑪). 목업은 T-P5-401에서 진입점 · 창 추가(변경 기록 docs/ux/33-w2-mockup.md 2026-12-15)"
     },
     {
       "id": "BH-dict-history-014",
@@ -318,9 +320,88 @@
       "trigger": "이름 · 사유 · 주소 값에 기호(< > & 따옴표)가 있을 때",
       "expected": "항목 이름 · 종류 · 필드별 전후 값 · 처리자 · 삭제 항목 이름 · 삭제 사유가 글자 그대로 보인다. 공표 표시의 공표자 이름도 같음",
       "roles": "전체",
-      "refs": ["FC-07"],
-      "states": ["dict-history.html"],
+      "refs": [
+        "FC-07"
+      ],
+      "states": [
+        "dict-history.html"
+      ],
       "verify": "unit"
+    },
+    {
+      "id": "BH-dict-history-023",
+      "where": "기준 시각 비교 창",
+      "trigger": "창 열기",
+      "expected": "시점 고르기: 처음(기록 시작) · 30일 전 · 7일 전 · 제정 <n>차 공표 · <시각> · 지금 — 시각 순. 기본값 A = 현재 제정 차수의 공표 시각(없으면 처음), B = 지금",
+      "roles": "전체(dict.view)",
+      "refs": [
+        "BH-dict-history-013",
+        "SC-16"
+      ],
+      "states": [
+        "dict-history.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-dict-history-024",
+      "where": "기준 시각 비교 창",
+      "trigger": "시점 고르기",
+      "expected": "두 시점 사이(A 초과 · B 이하)에 반영된 변경(공표 행 제외)을 반영 시각 → 같은 시각이면 반영 순번 순으로 항목 · 종류별로 합친 표: 항목(ID) · 종류 · 결과 · A → B(필드별 첫 변경의 이전 값 → 마지막 변경의 새 값, 없으면 내용) · 변경 수 · 마지막 반영 · 신청(결재 문서 링크). 결과(먼저 맞는 것): 마지막 반영이 ‘삭제 보관’이면 ‘삭제 보관’, 구간 안에서 추가되고 마지막이 ‘미사용’이면 ‘추가 후 사용 중지’, 구간 안에서 추가되면 ‘추가’, 마지막이 ‘미사용’이면 ‘사용 중지’, 그 밖 ‘변경’(33 §3-4). 위에 ‘<n>개 항목 · 추가 <a> · 추가 후 사용 중지 <b> · 변경 <c> · 사용 중지 <d> · 삭제 보관 <e> · <A> → <B>’. 없으면 ‘두 시점 사이에 반영된 변경이 없습니다’",
+      "roles": "전체(dict.view)",
+      "refs": [
+        "BH-dict-history-013",
+        "SC-16"
+      ],
+      "states": [
+        "dict-history.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-dict-history-025",
+      "where": "기준 시각 비교 창",
+      "trigger": "A가 B보다 늦거나 같을 때",
+      "expected": "경고 띠 ‘앞 시점(A)이 뒤 시점(B)보다 늦거나 같습니다 — 시점을 바꾸세요’, 결과 표 없음, [비교 결과 내려받기] 흐리게 + 같은 이유",
+      "roles": "전체(dict.view)",
+      "refs": [
+        "BH-dict-history-013"
+      ],
+      "states": [
+        "dict-history.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-dict-history-026",
+      "where": "기준 시각 비교 창 · 주소",
+      "trigger": "시점 바꾸기 · 주소 열기 · 닫기",
+      "expected": "주소에 ?cmp=<A>~<B>가 붙고 그 주소로 열면 같은 비교 창이 열림. Esc · [닫기]로 닫으면 cmp가 주소에서 빠지고 [기준 시각 비교]로 포커스 — 주소로 바로 열어 연 버튼이 없을 때도, ?pub=<n>과 함께 열어 공표 행이 먼저 포커스를 가져갔을 때도 같음(복귀 대상 고정)",
+      "roles": "전체(dict.view)",
+      "refs": [
+        "BH-dict-history-013"
+      ],
+      "states": [
+        "dict-history.html",
+        "dict-history.html?cmp=start~now",
+        "dict-history.html?pub=12&cmp=start~now"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-dict-history-027",
+      "where": "기준 시각 비교 창",
+      "trigger": "[비교 결과 내려받기] 클릭",
+      "expected": "CSV(첫 줄 ‘시점 비교: <A> → <B>’, 열 항목 · 항목 ID · 종류 · 결과 · A → B · 변경 수 · 마지막 반영 · 신청)를 ‘표준사전_시점비교_<n>건.csv’로 내려받음, 감사 로그 ‘내려받기 — 사전 시점 비교’, 토스트 ‘<파일>을(를) 내려받았습니다 — <A> → <B> · 감사 로그에 기록’. 결과가 없으면 흐리게 + ‘내려받을 변경이 없습니다’",
+      "roles": "전체(dict.view)",
+      "refs": [
+        "BH-dict-history-013",
+        "dict.view"
+      ],
+      "states": [
+        "dict-history.html"
+      ],
+      "verify": "e2e"
     }
   ]
 }

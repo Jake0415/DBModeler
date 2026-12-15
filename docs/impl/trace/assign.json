@@ -1955,11 +1955,11 @@
                                          "verify":  "test"
                                      },
                  "BH-settings-051":  {
-                                         "phase":  "P4",
+                                         "phase":  "P5",
                                          "tasks":  [
-                                                       "T-P4-105"
+                                                       "P5:모델링 완성도(W2)"
                                                    ],
-                                         "note":  "목업은 (목업) 문구만 — 실제 기능, 범위는 UX · 계약 판단",
+                                         "note":  "T-P5-401이 시스템 컬럼 세트 창 동작으로 고쳐 씀 — P5 · T-P5-406(D-159 ⑨ · TP5401-07)",
                                          "verify":  "test"
                                      },
                  "BH-std-common-027":  {

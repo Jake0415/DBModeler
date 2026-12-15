@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="assets/app.css">
 <script src="assets/app.js"></script>
+<script src="assets/w2.js"></script>
 <style>
   /* fixed widths live in the page style, not inline (17 §6.2) */
   #per { width:160px; }
@@ -20,7 +21,7 @@
     
     <h1>표준 사전 변경 내역</h1>
     <span class="badge" id="pubtag"></span>
-    <div class="actions"><button class="btn" id="b-purge" hidden>영구 삭제 로그</button><button class="btn" id="b-xls">내려받기</button><a class="btn primary" id="b-pub" hidden href="dictionary.html#publish">공표</a></div>
+    <div class="actions"><button class="btn" id="b-cmp"><i data-ic=compare></i>기준 시각 비교</button><button class="btn" id="b-purge" hidden>영구 삭제 로그</button><button class="btn" id="b-xls">내려받기</button><a class="btn primary" id="b-pub" hidden href="dictionary.html#publish">공표</a></div>
   </div>
   <!-- list standard: search → chips → the main filter (period, default 30 days) -->
   <div class="toolbar">
@@ -100,6 +101,34 @@ window.pageInit = function () {
     const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     pushAudit({ act: '내려받기 — 사전 변경 내역', target: name, why: `${rows.length}건 · ${flt}` });
     toast(`${ex(name)}을(를) 내려받았습니다 — ${rows.length}건 · 필터: ${ex(flt)}(파일 첫 줄) · 감사 로그에 기록`, 'success'); };   // FC-12
+  /* T-P5-401 사전 시점 비교 (SC-16 W2 · D-159 ⑪ — assets/w2.js w2DictPoints · w2DictCompare, 계약 docs/ux/33-w2-mockup.md §9): 두 시점 사이에 반영된 변경을 항목별로 합친다.
+     권한: 이 화면을 볼 수 있는 사람(dict.view) 모두. 결과 내려받기는 [내려받기]와 같이 감사 로그. 주소 ?cmp=<A>~<B> 로 같은 비교를 다시 연다 */
+  const openCmp = (a0, b0) => {
+    const P = w2DictPoints(getChanges(), pub, window.MOCK_TODAY || new Date()), at = v => (P.find(p => p.v === v) || {}).at, lab = v => (P.find(p => p.v === v) || {}).label || v;
+    const opt = sel => P.map(p => `<option value="${p.v}"${p.v === sel ? ' selected' : ''}>${ex(p.label)}</option>`).join('');
+    const defA = P.some(p => p.v === 'pub' + pub.cha) ? 'pub' + pub.cha : 'start';
+    const D = w2Dlg({ id: 'cmpd', size: 'xwide', title: '기준 시각 비교', back: 'b-cmp', opener: 'b-cmp',
+      body: `<div class="caption muted u-mb-8">두 시점 사이에 반영된 사전 변경을 항목별로 모읍니다 — 같은 항목이 여러 번 바뀌었으면 A 시점 값 → B 시점 값으로 합칩니다. 공표는 시점으로만 씁니다.</div>
+        <div class="field-row"><div class="field"><label for="cmp-a">시점 A (앞)</label><select class="input" id="cmp-a" data-first>${opt(a0 && at(a0) ? a0 : defA)}</select></div><div class="field"><label for="cmp-b">시점 B (뒤)</label><select class="input" id="cmp-b">${opt(b0 && at(b0) ? b0 : 'now')}</select></div></div><div id="cmp-res" aria-live="polite"></div>`,
+      foot: '<button class="btn" data-x>닫기</button><button class="btn" id="cmp-xls">비교 결과 내려받기</button>' });
+    let res = null;
+    const draw = () => { const a = D.q('#cmp-a').value, b = D.q('#cmp-b').value; res = w2DictCompare(getChanges(), at(a), at(b)); urlSync(['cmp'], { cmp: `${a}~${b}` });
+      D.q('#cmp-res').innerHTML = res.why ? `<div class="banner warning"><i data-ic=warn></i><div>${ex(res.why)}</div></div>`
+        : `<div class="caption u-mb-4" id="cmp-sum"><b>${res.rows.length}개 항목</b> · ${res.sum.map(([k, n]) => `${k} ${n}`).join(' · ')} · ${ex(lab(a))} → ${ex(lab(b))}</div><table class="tbl"><thead><tr><th>항목</th><th>종류</th><th>결과</th><th>A → B</th><th>변경 수</th><th>마지막 반영</th><th>신청</th></tr></thead><tbody>${res.rows.map(r => `<tr><td><b>${ex(r.item)}</b>${r.itemId ? `<div class="caption faint mono">${ex(r.itemId)}</div>` : ''}</td><td>${ex(r.kind)}</td><td><span class="badge">${ex(r.res)}</span></td><td class="caption">${ex(r.det) || '—'}</td><td class="mono">${r.n}</td><td class="mono">${ex(r.last)}</td><td>${r.docs.map(d => `<a class="mono" href="approvals.html?doc=${encodeURIComponent(d)}">${ex(d)}</a>`).join(' ') || '—'}</td></tr>`).join('') || '<tr class="er none"><td colspan="7" class="caption muted u-tc u-p-32">두 시점 사이에 반영된 변경이 없습니다</td></tr>'}</tbody></table>`;
+      w2Dim(D.q('#cmp-xls'), res.why || (!res.rows.length ? '내려받을 변경이 없습니다' : '')); };
+    D.ov.addEventListener('change', ev => { if (ev.target.id === 'cmp-a' || ev.target.id === 'cmp-b') draw(); }); draw();
+    D.q('#cmp-xls').onclick = () => { const g = D.q('#cmp-xls'); if (g.getAttribute('aria-disabled') === 'true') { D.msg(ex(g.title)); return; }
+      const a = lab(D.q('#cmp-a').value), b = lab(D.q('#cmp-b').value), cell = v => { const t = String(v == null ? '' : v); return /[",\n\r]/.test(t) || /^[=+\-@]/.test(t) ? '"' + (/^[=+\-@]/.test(t) ? "'" : '') + t.replace(/"/g, '""') + '"' : t; };
+      const lines = [cell(`시점 비교: ${a} → ${b}`), ['항목', '항목 ID', '종류', '결과', 'A → B', '변경 수', '마지막 반영', '신청'].map(cell).join(',')].concat(res.rows.map(r => [r.item, r.itemId, r.kind, r.res, r.det, r.n, r.last, r.docs.join(' ')].map(cell).join(',')));
+      const name = `표준사전_시점비교_${res.rows.length}건.csv`, url = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' }));
+      const l = document.createElement('a'); l.href = url; l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      pushAudit({ act: '내려받기 — 사전 시점 비교', target: name, why: `${a} → ${b} · ${res.rows.length}건` });
+      toast(`${ex(name)}을(를) 내려받았습니다 — ${ex(a)} → ${ex(b)} · 감사 로그에 기록`, 'success'); };
+    const x = D.close; D.ov.querySelectorAll('[data-x]').forEach(bt => { bt.onclick = () => { urlSync(['cmp'], { cmp: '' }); x(); }; });
+    D.ov.addEventListener('keydown', ev => { if (ev.key === 'Escape') urlSync(['cmp'], { cmp: '' }); }, true);
+  };
+  $('b-cmp').onclick = () => openCmp();
+  if (qp.get('cmp')) { const [a, b] = qp.get('cmp').split('~'); setTimeout(() => openCmp(a, b), 0); }
   draw();
   if (HL) { const r = document.getElementById('pub-' + HL) || document.querySelector('#cb tr[data-hl]'); if (r) { r.scrollIntoView({ block: 'center' }); r.tabIndex = -1; r.focus({ preventScroll: true }); } }
 };

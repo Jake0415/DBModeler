@@ -1567,3 +1567,11 @@
 | F-1566 | [TP5106-14] e2e/behaviors/p5-106-import-excel.spec.ts:427 — 새 [BH-import-excel-064] 시험은 버튼 표시까지만 확인. 다운로드 동작 태그는 기존 다운로드 시험으로 | 중간 | QA | T-P5-010 |
 | F-1567 | [TP5106-15] e2e/behaviors/p5-106-model.spec.ts:319 — 비식별 전환 시험이 앞 시험(315)이 만든 관계에 기대 단독 실행 시 실패 | 중간 | QA | T-P5-010 |
 | F-1568 | [TP5202-11] packages/db/test/integration/p5-202-dbcat.integration.ts:166 — 경합 시험의 300ms 대기가 자식 삽입이 부모 커밋 전에 DB에 닿았음을 보장하지 않음(앱 풀 2개 중 하나를 부모가 점유). pg_stat_activity · 잠금 대기 확인으로 바꿀 것 | 중간 | 계약 | P5 G6 |
+| F-1569 | [TP5401-13] docs/impl/trace/behaviors/model.json:7855 — BH-model-557 실행 조건이 [지정]인데 목업 버튼은 [저장] | 중간 | UX | T-P5-406 전 |
+| F-1570 | [TP5401-14] docs/ux/mockups/assets/w2.js:183 — 사전 시점 비교에서 추가 → 사용 중지 → 상태와 무관한 변경을 합치면 B 시점에도 미사용인데 결과가 ‘추가’. 결과 분류에 마지막 사용 상태 반영 | 중간 | UX | T-P5-303 전 |
+| F-1571 | [T-P5-106 수정 2] 엑셀 가져오기 막힌 동안 ‘컬럼’ 카드 — 제품 1, 목업 449 cols는 3(이미 있지 않은 테이블 전부). 기존 혼합 시험의 컬럼 3도 목업 기준 4. 목업이 사양 → 제품 수정 + 시험 기대값 정리. 완료 목록 ‘다른 영역 참조 엔터티 n’ 없음(목업 660)도 함께 | 중간 | FE | T-P5-010 |
+| F-1572 | [TP5106-16] e2e/behaviors/import-excel.spec.ts:209 — 컬럼 카드 fixme 시험이 직렬 선행 시험의 영역명 · E2E303B_OK_M을 재사용해 목업 624 중복 이름 검사에 막혀 미리보기에 못 들어감. fixme를 풀 때 파일명 · 테이블 접두사를 분리(독립 자료로 제품 1 · 목업 3 차이는 리뷰어 확인) | 높음 | FE | T-P5-010 |
+| F-1573 | [TP5401-15] docs/ux/mockups/model.html:1359 — 라이브러리 창을 열어 둔 사이 다른 탭에서 원본 등록 해제가 확정되면 남은 버튼으로 새 참조를 만들 수 있음. 가져오기 실행 때 최신 확정본 등록 여부 재확인(§3-2 — 서버 404 · 406 구현에서도) | 중간 | UX · BE | T-P5-404 |
+| F-1574 | [TP5001-06] packages/domain/src/dict-batch.ts:488 — 재판정 전 대기 상태가 아니면 오류 · 제외 행도 겹침으로 셈. 기존 신청 대상 판정(rules dict-batch.ts:853)을 다시 쓰고 오류 · 제외 행 전이 시험 | 중간 | 계약 | P5 G6 |
+| F-1575 | [TP5001-04 조정자 판단] F-1273(BH-excel-import-124) 겹침 409 — 시드 대신 두 계정 API 순서로 재현. detail.overlap 통합 시험 + 124 토스트 E2E를 BE 붙임 작업이 맡음 | 높음 | BE · QA | T-P5-002 |
+| F-1576 | [P5 401 병합 G4] apps/web/test/dict-grid-fix5.test.ts [F-715][BH-dict-grid-021] ‘Cannot read properties of null (reading rows)’ 1회 실패 · 재실행 통과 — 불안정 | 중간 | FE | P5 G6 |
