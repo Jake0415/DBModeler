@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
+import { COLLAB_RPC_PATHS, COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
   ALL_VIEW, SCHEMA_VER, addEntity, addRelation, applyAutoLayout, createDoc, docName, entitiesMap, importRefCopies, isLive, movePath, relationsMap, setPositions,
   type RefSource,
@@ -71,8 +71,8 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       audit: { act: '엔터티 영역 이동', kind: 'work', target: '고객', why: '원본 → 대상', sysCode: 'HR' },
     };
   }
-  async function post(body: unknown) {
-    const res = await fetch(`${srv.rpcUrl}${movePath(COLLAB_RPC_PREFIX)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
+  async function post(body: unknown, rpcPath = movePath(COLLAB_RPC_PREFIX)) {
+    const res = await fetch(`${srv.rpcUrl}${rpcPath}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
     const text = await res.text();
     return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
   }
@@ -251,6 +251,25 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
   const moveRows = (area: string) => count('model.change_batches', `kind = 'move' and area_id = $1`, [area]);
   /** 서버 문서(접속자 쪽 사본이 아니라 collab이 가진 문서)에서 엔터티가 살아 있는가 */
   const srvLive = (area: string) => isLive(entitiesMap(srv.ctls.get(docName(area, 1))!.document).get('e-cust'));
+
+  it('[ERD-06] TP5103-01 복구 3회 실패 뒤 원본 고정을 거절하고 같은 키 복구 뒤 고정을 허용한다', async () => {
+    const { src, tgt } = await pair();
+    await open(src);
+    const body = await moveBody(src, tgt);
+    beforeIn = async () => { await freeze(tgt, 'pending-target'); };
+    revertFails = 3;
+    const first = await post(body);
+    expect(first).toMatchObject({ status: 423, body: { code: 'locked', step: 'in', reverted: false } });
+    const pin = () => post({ areaId: src, ver: 1, key: 'pending-source', by: 'mod' }, COLLAB_RPC_PATHS.freeze);
+    expect(await pin()).toMatchObject({ status: 200, body: { ok: false, reason: 'not_edit' } });
+    expect(await count('model.ydoc_checkpoints', "area_id = $1 and kind = 'submit'", [src])).toBe(0);
+    await w.sql('update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null where area_id = $1', [tgt]);
+    expect(await post(body)).toEqual({ ...first, body: { ...first.body, reverted: true } });
+    expect(await moveRows(tgt)).toBe(0);
+    expect(await moveRows(src)).toBe(2);
+    expect(srvLive(src)).toBe(true);
+    expect(await pin()).toMatchObject({ status: 200, body: { ok: true, seq: await lastSeq(src) } });
+  });
 
   it('[ERD-06] TP5103-01 복구가 3번 모두 503이면 미완료 복구로 남고(빼기 행만 · 막기 유지 — 되살리는 편집 reject moving) collab 주기 처리가 이어서 원본을 되살린다', async () => {
     const { src, tgt } = await pair();

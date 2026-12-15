@@ -127,11 +127,16 @@ describe('[ERD-06] 수정 2 TP5103-01 — runMove: 복구 실패 저장 · 같�
     expect(r2.body).toMatchObject({ code: 'forbidden', step: 'in', reverted: false });
   });
 
-  it('[ERD-06] TP5103-01 같은 키 재요청 — 권한이 그대로면 보통 흐름(빼기 재응답 → 넣기 다시), 본문 지문 · 실행자 · 원본이 다르면 복구하지 않는다(409는 빼기 재응답이)', async () => {
-    const rec = recFake({ pending: pend(), verdict: null });
-    const f = fakeRun({ move_out: [ok(OUT)], move_in: [ok('44444444-4444-4444-8444-444444444444', ['e-cust'])] });
-    expect((await runMove(depsOf(rec), body, null, f.run)).status).toBe(200);
-    expect(rec.log).not.toContain(`recover ${OUT}`);
+  it('[ERD-06] TP5103-01 권한이 유효한 같은 키 재요청은 넣기 없이 원본을 복구하고 원래 실패를 반환한다', async () => {
+    const failure = { status: 423, body: { code: 'locked', message: '대상 고정 중' } };
+    const rec = recFake({ pending: { ...pend(), failure }, verdict: null });
+    const f = fakeRun({});
+    expect(await runMove(depsOf(rec), body, null, f.run)).toEqual({ status: 423, body: { ...failure.body, step: 'in', reverted: true } });
+    expect(f.calls).toHaveLength(0);
+    expect(rec.log).toContain(`recover ${OUT}`);
+  });
+
+  it('[ERD-06] TP5103-01 본문 지문 · 실행자 · 원본이 다르면 복구하지 않는다(409는 빼기 재응답이)', async () => {
     for (const p of [pend({ fp: 'x'.repeat(64) }), pend({ by: 'other' }), pend({ areaId: TGT })]) {
       const r2 = recFake({ pending: p, verdict: 'revoked' });
       const g = fakeRun({ move_out: [{ status: 409, body: { code: 'stale', message: 'request_key_reused' } }] });
@@ -186,15 +191,20 @@ describe('[ERD-06] 수정 2 TP5103-01 — MoveRecovery: 저장된 미완료 복�
     expect(s.holds.expire()).toEqual([]);
   });
 
-  it('[ERD-06] TP5103-01 recover — stale이면 다시 조회해 이미 끝났으면(넣기 · 되돌리기 커밋) resolved로 막기를 푼다 · 문서에 그 묶음으로 뺀 엔터티가 없으면 gone', async () => {
+  it('[ERD-06] TP5103-01 recover — stale이면 이미 커밋된 넣기를 확인하고 막기를 푼다', async () => {
     const s = setup({ move_revert: [{ status: 409, body: { code: 'stale', message: 'moved_in' } }] });
     s.setRows([pend()]);
     const p = s.rec.recover(pend());
     s.setRows([]);
     expect(await p).toBe('resolved');
     expect(s.holds.has(KEY)).toBe(false);
+  });
+
+  it('[ERD-06] TP5103-09 원본에 빼기 표시가 없어도 되돌리기 커밋이 없으면 복구 실패로 남기고 막기를 유지한다', async () => {
     const g = setup({}, { doc: srcDoc() });
-    expect(await g.rec.recover(pend())).toBe('gone');
+    g.holds.hold(KEY, [{ name: docName(SRC, 1), entity: 'e-cust', keys: ['e-cust'] }]);
+    expect(await g.rec.recover(pend())).toBe('failed');
+    expect(g.holds.has(KEY)).toBe(true);
     expect(g.f.calls).toHaveLength(0);
   });
 
