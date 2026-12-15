@@ -7,7 +7,7 @@ import { consumeErdRenderNonce, readTypeRuleVer, schema, type DbTx } from '@neod
 import {
   DDL_BASIS_KINDS, DDL_RENDERER_VER, ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERD_RENDER_DEFAULTS, ERD_RENDER_TOKEN_REJECTS, ERD_RENDERER_VER, EXPORT_FORMATS, EXPORT_KINDS,
   EXPORT_QUEUE_CHANNEL, EXPORT_SCOPES, PII_EXPORT_ROLES, ROLE_NAME, canExportKind, checkExportCreate, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec,
-  exportNeedsReason, snapHashLabel, EXPORT_COVER_DEFAULT, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATES,
+  exportNeedsReason, snapHashLabel, EXPORT_APPENDIX_KINDS, EXPORT_COVER_DEFAULT, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATES, type ExportAppendix, type ExportAppendixKind,
   type Actor, type ErdRenderInput, type ErdRenderModel, type ErdRenderOptions, type ErdRenderTokenReject, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope, type ExportTemplate,
 } from '@neodb/domain';
 import { InjectDb, POOL, type Db } from '../common/db.provider.js';
@@ -16,7 +16,7 @@ import { erdRenderSecret, verifyErdRenderToken } from './render-token.js';
 import { fail } from '../common/errors.js';
 import { filesDir, keyPath, recheckActor } from '../model-imports/access.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
-import { canUserSeeDoc } from '@neodb/rules';
+import { canUserSeeDoc, exportAppendixEffective } from '@neodb/rules';
 import { REVIEW_STEPS, areaFor, basisCtx, resolveBasis, type BasisCtx, type BasisQuery } from './basis.js';
 import { badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
 import {
@@ -27,7 +27,11 @@ type Q = Db | DbTx;
 const X = schema.outputExports, D = schema.documents, SYS = schema.systems, MV = schema.modelVersions, SNAP = schema.snapshots;
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-export interface CreateInput { basis: BasisQuery; x: ExportCreateInput; reason: string | null; /** 양식 · 표지(T-P4-001 · BH-outputs-019) — 없으면 기본값(org · true) */ template: ExportTemplate; cover: boolean }
+export interface CreateInput {
+  basis: BasisQuery; x: ExportCreateInput; reason: string | null; /** 양식 · 표지(T-P4-001 · BH-outputs-019) — 없으면 기본값(org · true) */ template: ExportTemplate; cover: boolean;
+  /** 부록(T-P5-301 · OUT-R05) — 요청한 그대로. 실제 넣을 것은 appendixOf */
+  appendix?: ExportAppendix;
+}
 
 /** 거절 감사 한 줄(업무 트랜잭션 밖에서 result denied로) */
 interface DeniedAudit { act: string; target: string; why: string; sysCode: string; after: AuditJsonObject | null }
@@ -57,7 +61,27 @@ export function erdModelOf(body: Record<string, unknown>): ErdRenderModel {
   return { entities: arr(body.entities), relations: arr(body.relations), views: arr(body.views), extra };
 }
 
-const CREATE_KEYS = ['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd', 'template', 'cover'];
+const CREATE_KEYS = ['kind', 'format', 'basis', 'ver', 'snap', 'scope', 'entityIds', 'reason', 'fromVer', 'erd', 'template', 'cover', 'appendix'];
+
+/** 부록 본문(T-P5-301 · OUT-R05 — model-w2 ExportAppendix) — 객체 · 자체 키 rate · unmap만 · 불리언. 틀리면 400 VALIDATION_FORMAT(field appendix) */
+function parseAppendix(v: unknown): ExportAppendix {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw badFormat('appendix');
+  const out: ExportAppendix = {};
+  for (const k of Object.getOwnPropertyNames(v)) {
+    const val = (v as Record<string, unknown>)[k];
+    if (!(EXPORT_APPENDIX_KINDS as readonly string[]).includes(k) || typeof val !== 'boolean') throw badFormat('appendix');
+    out[k as ExportAppendixKind] = val;
+  }
+  return out;
+}
+
+/**
+ * 실제 넣을 부록(OUT-R05) · 뺀 부록과 이유(OUT-R03 같은 결과 옵션 중복 제거 · 이미지 형식) — @neodb/rules exportAppendixEffective 그대로(화면 흐리게 + 이유와 같은 판정).
+ * 요청에 부록이 없으면 null(행에 칸을 남기지 않는다). 만든 행의 options.appendix → 응답 Export.appendix.
+ */
+export function appendixOf(kind: ExportKind, format: ExportFormat, req: ExportAppendix | undefined) {
+  return req ? exportAppendixEffective(kind, format, req) : null;
+}
 const ERD_KEYS: Record<string, readonly string[]> = { paper: ERD_PAPERS, orient: ERD_ORIENTS, notation: ERD_NOTATIONS };
 const PROBLEM_LABEL: Record<string, string> = { entityIds: '선택한 테이블', reason: '사유', format: '파일 형식', kind: '산출물 종류', fromVer: '비교 기준 버전', erd: 'ERD 옵션', template: '양식', cover: '표지' };
 const isInt1 = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 1;
@@ -84,6 +108,7 @@ export function parseCreate(v: unknown): CreateInput {
   if (o.fromVer !== undefined && !isInt1(o.fromVer)) throw badFormat('fromVer');
   if (o.template !== undefined && (typeof o.template !== 'string' || !(EXPORT_TEMPLATES as readonly string[]).includes(o.template))) throw badFormat('template');
   if (o.cover !== undefined && typeof o.cover !== 'boolean') throw badFormat('cover');
+  const appendix = o.appendix !== undefined ? parseAppendix(o.appendix) : undefined;
   if (o.erd !== undefined) {
     if (!o.erd || typeof o.erd !== 'object' || Array.isArray(o.erd)) throw badFormat('erd');
     // 허용 목록의 자체 키만(TP3502-01) — __proto__ · constructor · toString 같은 상속 이름은 400
@@ -111,6 +136,7 @@ export function parseCreate(v: unknown): CreateInput {
     basis: { ...(o.basis ? { basis: o.basis as BasisQuery['basis'] } : {}), ...(o.ver !== undefined ? { ver: o.ver as number } : {}), ...(o.snap ? { snap: o.snap as string } : {}) },
     x, reason,
     template: (o.template as ExportTemplate | undefined) ?? EXPORT_TEMPLATE_DEFAULT, cover: (o.cover as boolean | undefined) ?? EXPORT_COVER_DEFAULT,
+    ...(appendix ? { appendix } : {}),
   };
 }
 
@@ -231,11 +257,16 @@ export class ExportsService {
             `${exportWhy({ ...src, pii: 0, reason: null })}${pii.length ? ` · 개인정보 ${pii.length}개` : ''} · 거절: 사유 없음`);
         }
         const fromVer = kind === 'change_log' ? await this.changeFromVer(tx, area.id, basis.ver, input.x.fromVer) : undefined;
+        // 부록(OUT-R05 · OUT-R03) — 넣을 수 없거나 본문과 같은 부록은 400이 아니라 빼고 이유를 행에 남긴다(worker가 options.appendix대로 붙인다)
+        const apx = appendixOf(kind, format, input.appendix);
         await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
         // TP2702-06 — worker가 만들 때 쓰는 판 = 지금 기관의 타입 규칙 판(D-110 3). worker는 그사이 판이 바뀌면 failed
         const row = await insertExport(tx, {
           kind, system, areaId: area.id, basis: { ...basis, typeRulesVer: await readTypeRuleVer(tx) }, preset: null,
-          options: { scope: pick ? 'pick' : 'area', ...(erd ? { erd } : {}), ...(fromVer !== undefined ? { fromVer } : {}), template: input.template, cover: input.cover },
+          options: {
+            scope: pick ? 'pick' : 'area', ...(erd ? { erd } : {}), ...(fromVer !== undefined ? { fromVer } : {}), template: input.template, cover: input.cover,
+            ...(apx ? { appendix: apx } : {}),
+          },
           fileName, fileSha256: null, bytes: null, lineCount: null, piiCols: pii, reason: input.reason, by: me.id, status: 'queued',
           rendererVer: kind === 'erd' ? ERD_RENDERER_VER : DDL_RENDERER_VER, format, entityIds: ids,
         });

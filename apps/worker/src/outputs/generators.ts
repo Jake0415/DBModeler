@@ -3,9 +3,11 @@
 // 준수 판정은 API 준수율(outputs.service judgedModel · complianceEntities)과 같은 계산 — 문서 표시(model-doc toDdlExtra)를 본문 extra 위에 덮고 rules complianceOf.
 // 선택한 테이블(entity_ids)이 있으면 pickModel로 먼저 거른다 — 모든 시트 · 행이 그 테이블만.
 import ExcelJS from 'exceljs';
-import { ENCRYPT_KIND_NAME, EXPORT_PRIVACY_HEADERS, PRIVACY_KIND_NAME, attrSecurityFrom, defaultCheckPolicy, type CheckPolicy, type Dbms } from '@neodb/domain';
+import {
+  ENCRYPT_KIND_NAME, EXPORT_APPENDIX_NAME, EXPORT_PRIVACY_HEADERS, PRIVACY_KIND_NAME, UNMAPPED_HEADERS, UNMAPPED_REASON_NAME, attrSecurityFrom, defaultCheckPolicy, type CheckPolicy, type Dbms,
+} from '@neodb/domain';
 import { toDdlExtra } from '@neodb/model-doc';
-import { complianceAttrOf, complianceJudgeOf, complianceOf, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CodeGroupLookup, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup, type ModelCheckModel } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeByEnt, complianceJudgeOf, complianceOf, complianceUnmapped, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CodeGroupLookup, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup, type ModelCheckModel } from '@neodb/rules';
 
 /* ---------- 입력 모양(스냅샷 본문의 구조적 부분집합) ---------- */
 
@@ -68,33 +70,76 @@ const ST_LABEL: Record<string, string> = { ok: '표준', ex: '예외', req: '신
 
 /* ---------- 표준 준수검사 결과 ---------- */
 
-export function complianceSheets(m: GenModel, c: GenCtx): OutSheet[] {
-  const extra = judgedExtra(m);
-  const judge = complianceJudgeOf(extra);
+/**
+ * 준수 판정 입력 — 판정 extra · 엔터티별 판정 맵 byEnt · 검수 기준(본문 · 부록이 같은 값으로 계산한다).
+ * 판정은 준수율 API(apps/api complianceInput)와 같은 rules complianceJudgeByEnt — 같은 속성 id가 두 엔터티에 있으면 둘 다 표시 없음(F-599, TP5301-03).
+ */
+function complianceInputs(full: GenModel, c: GenCtx) {
+  // TP5301-03 — 판정(extra · byEnt)은 전체 사본에서 만든다. 테이블을 골라도 선택 밖과 겹친 속성 id는 표시 없음 — 집계만 선택 범위로
+  const extra = judgedExtra(full);
+  const byEnt = complianceJudgeByEnt(ddlOf(full, extra));
   const p = c.policy ?? defaultCheckPolicy();
   const policy: CompliancePolicy = { ver: p.ver, dbms: c.dbms as Dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
-  const all = complianceOf(ddlOf(m, extra), judge, policy);
+  return { extra, byEnt, policy };
+}
+/** 요약 줄 두 개 — 표준 준수검사 결과 ‘요약’ 시트 · 부록 A가 같은 글자(BH-outputs-013 · 035) */
+function complianceSummaryRows(all: ReturnType<typeof complianceOf>, policy: CompliancePolicy): string[][] {
+  const sum = `준수율 ${all.rate ?? '—'}% (미준수 ${all.bad}, 예외 ${all.ex}, 신청 중 ${all.req}, 비대상 ${all.na}${all.off ? `, 미적용 규칙 ${all.off}개` : ''})`;
+  return [[sum], [`대상 ${all.tot} · 검수 기준 v${policy.ver ?? ''} — 모델 화면과 같은 계산`]];
+}
+
+/** m = 집계할(선택한) 모델 · full = 판정할 전체 사본(없으면 m) */
+export function complianceSheets(m: GenModel, c: GenCtx, full: GenModel = m): OutSheet[] {
+  const { extra, byEnt, policy } = complianceInputs(full, c);
+  const all = complianceOf(ddlOf(m, extra), {}, policy, undefined, { byEnt });
   const ents = liveEnts(m).sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
   // 엔터티 하나만 든 모델로 같은 계산(목업 compOf({ E: [e] })) — 엔터티 자신도 대상이라 열의 합이 요약과 같다
   const perEnt = ents.map((e) => {
-    const r = complianceOf(ddlOf({ entities: [e], relations: [] }, extra), judge, policy);
+    const r = complianceOf(ddlOf({ entities: [e], relations: [] }, extra), {}, policy, undefined, { byEnt });
     return [e.name, String(r.tot), String(r.bad), String(r.ex), String(r.na), `${r.rate ?? '—'}%`];
   });
   const perAttr: string[][] = [], exc: string[][] = [];
   for (const e of ents) for (const a of e.attrs) {
-    const st = complianceAttrOf(a as never, judge, policy) as string;
+    const st = complianceAttrOf(a as never, byEnt[e.id] ?? {}, policy) as string;
     const x = attrX(extra, a.id);
     const why = st === 'ex' ? String(x.exReason ?? '') : st === 'na' ? String(x.naReason ?? '') : '';
     perAttr.push([e.name, a.name, a.phys || '—', ST_LABEL[st] ?? st, why]);
     if (st === 'ex') exc.push([e.name, a.name, a.phys || '—', why]);
   }
-  const sum = `준수율 ${all.rate ?? '—'}% (미준수 ${all.bad}, 예외 ${all.ex}, 신청 중 ${all.req}, 비대상 ${all.na}${all.off ? `, 미적용 규칙 ${all.off}개` : ''})`;
   return [
-    { name: '요약', headers: ['요약'], rows: [[sum], [`대상 ${all.tot} · 검수 기준 v${policy.ver ?? ''} — 모델 화면과 같은 계산`]] },
+    { name: '요약', headers: ['요약'], rows: complianceSummaryRows(all, policy) },
     { name: '엔터티별', headers: GEN_HEADERS.compliance, rows: perEnt },
     { name: '속성별', headers: ['엔터티', '속성', '물리명', '상태', '사유'], rows: perAttr },
     { name: '예외 사유', headers: ['엔터티', '속성', '물리명', '사유'], rows: exc },
   ];
+}
+
+/* ---------- 부록 (T-P5-301 · OUT-R05 · OUT-R03) ---------- */
+
+/** 실제 넣을 부록(API가 rules exportAppendixEffective로 정해 행 options.appendix에 남긴 값) — 뺀 부록(dropped)은 붙이지 않는다. 모양이 다르면 null */
+export function appendixOptions(options: unknown): { rate: boolean; unmap: boolean } | null {
+  const a = options && typeof options === 'object' ? (options as { appendix?: unknown }).appendix : undefined;
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+  const x = a as { rate?: unknown; unmap?: unknown };
+  return { rate: x.rate === true, unmap: x.unmap === true };
+}
+
+/**
+ * 부록 시트(BH-outputs-035) — ‘부록 A · 표준 준수율 요약’(본문 요약과 같은 계산 · 같은 글자) · ‘부록 B · 미매핑 목록’(rules complianceUnmapped — 같은 판정, 열 UNMAPPED_HEADERS).
+ * 하나만 고르면 그것이 부록 A. 선택한 테이블(pickModel)로 거른 모델 m을 세고, 판정은 전체 사본 full로 한다(TP5301-03).
+ */
+export function appendixSheets(m: GenModel, c: GenCtx, ap: { rate: boolean; unmap: boolean } | null, full: GenModel = m): OutSheet[] {
+  if (!ap || (!ap.rate && !ap.unmap)) return [];
+  const { extra, byEnt, policy } = complianceInputs(full, c);
+  const ddl = ddlOf(m, extra);
+  const out: OutSheet[] = [];
+  const letter = () => String.fromCharCode(65 + out.length);
+  if (ap.rate) out.push({ name: `부록 ${letter()} · ${EXPORT_APPENDIX_NAME.rate}`, headers: ['요약'], rows: complianceSummaryRows(complianceOf(ddl, {}, policy, undefined, { byEnt }), policy) });
+  if (ap.unmap) {
+    const rows = complianceUnmapped(ddl, {}, policy, undefined, { byEnt }).map((r) => [r.label, r.phys, UNMAPPED_REASON_NAME[r.reason], r.cand ? '후보 있음' : '']);
+    out.push({ name: `부록 ${letter()} · ${EXPORT_APPENDIX_NAME.unmap}`, caption: `${rows.length}건`, headers: UNMAPPED_HEADERS, rows });
+  }
+  return out;
 }
 
 /* ---------- 용어 사용 현황 ---------- */
@@ -229,28 +274,50 @@ export function changeLogSheets(prev: GenModel | null, cur: GenModel, fromVer: n
 export async function writeSheetsXlsx(file: string, o: { title: string; sheets: readonly OutSheet[] }): Promise<void> {
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: file, useStyles: true, useSharedStrings: false });
   wb.creator = 'NeoDB';
-  for (const s of o.sheets) {
-    const ws = wb.addWorksheet(s.name.slice(0, 31));
-    ws.addRow([s.caption ? `${o.title} · ${s.caption}` : o.title]).commit();
-    const h = ws.addRow([...s.headers]);
-    h.font = { bold: true };
-    h.commit();
-    for (const r of s.rows) ws.addRow(r).commit();
-    ws.commit();
-  }
+  for (const s of o.sheets) addOutSheet(wb, o.title, s);
   await wb.commit();
+}
+
+/** 시트 하나 쓰기 — 첫 줄 표지(제목 · 설명) → 머리 → 행. 테이블 정의서 xlsx의 부록 시트도 같은 모양(T-P5-301) */
+export function addOutSheet(wb: ExcelJS.stream.xlsx.WorkbookWriter, title: string, s: OutSheet): void {
+  const ws = wb.addWorksheet(s.name.slice(0, 31));
+  ws.addRow([s.caption ? `${title} · ${s.caption}` : title]).commit();
+  const h = ws.addRow([...s.headers]);
+  h.font = { bold: true };
+  h.commit();
+  for (const r of s.rows) ws.addRow(r).commit();
+  ws.commit();
 }
 
 const esc = (v: string) => v.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
 /** html(변경 이력 html · PDF의 원본) — 글자는 모두 이스케이프, 외부 자원 없음 */
 export function sheetsHtml(o: { title: string; sheets: readonly OutSheet[] }): string {
-  const body = o.sheets.map((s) => `<section><h2>${esc(s.name)}${s.caption ? ` <small>${esc(s.caption)}</small>` : ''}</h2><table><thead><tr>${s.headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
-    s.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${s.headers.length}">항목 없음</td></tr>`}</tbody></table></section>`).join('\n');
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(o.title)}</title><style>
-body{font-family:'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:10pt;margin:16px}h1{font-size:14pt}h2{font-size:12pt;margin-top:18px}small{color:#666;font-weight:normal}
-table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}th{background:#eee}section{page-break-inside:auto}tr{page-break-inside:avoid}
+${SHEETS_CSS}
 </style></head><body><h1>${esc(o.title)}</h1>
-${body}
+${sheetsBodyHtml(o.sheets)}
 </body></html>`;
+}
+
+const SHEETS_CSS = `body{font-family:'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:10pt;margin:16px}h1{font-size:14pt}h2{font-size:12pt;margin-top:18px}small{color:#666;font-weight:normal}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}th{background:#eee}section{page-break-inside:auto}tr{page-break-inside:avoid}`;
+
+/** 부록 쪽 스타일 — 새 쪽 시작 · 흰 바탕 + SHEETS_CSS와 같은 모양을 .neodb-apx 안에만 */
+const APX_CSS = `.neodb-apx{break-before:page;page-break-before:always;background:#fff;color:#000;padding:12mm 10mm}.neodb-apx{font-family:'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:10pt}.neodb-apx h1{font-size:14pt}.neodb-apx h2{font-size:12pt;margin-top:18px}.neodb-apx small{color:#666;font-weight:normal}
+.neodb-apx table{border-collapse:collapse;width:100%}.neodb-apx th,.neodb-apx td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}.neodb-apx th{background:#eee}.neodb-apx tr{page-break-inside:avoid}`;
+
+/** 시트들 → 본문 조각(section · 표, 글자는 모두 이스케이프) */
+export function sheetsBodyHtml(sheets: readonly OutSheet[]): string {
+  return sheets.map((s) => `<section><h2>${esc(s.name)}${s.caption ? ` <small>${esc(s.caption)}</small>` : ''}</h2><table><thead><tr>${s.headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
+    s.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${s.headers.length}">항목 없음</td></tr>`}</tbody></table></section>`).join('\n');
+}
+
+/**
+ * ERD PDF 뒤에 붙이는 부록 쪽(T-P5-301 · OUT-R05) — 인쇄 화면 문서 끝에 넣는 조각(html)과 그 스타일(css: 새 쪽에서 시작 · 흰 바탕 · 같은 표 모양, 범위 클래스 .neodb-apx).
+ * 인쇄 화면의 운영 CSP style-src 'self'는 <style> 요소 · style 속성을 막으므로(TP5301-01) html에는 스타일이 없고, css는 renderErd가 CSSOM(구성 스타일시트)으로 붙인다.
+ * 글자는 모두 이스케이프(sheetsBodyHtml), 스크립트 · 외부 자원 없음.
+ */
+export function appendixPages(title: string, sheets: readonly OutSheet[]): { html: string; css: string } {
+  return { html: `<div class="neodb-apx"><h1>${esc(title)}</h1>\n${sheetsBodyHtml(sheets)}</div>`, css: APX_CSS };
 }

@@ -32,7 +32,7 @@ export interface DdlOpts { preset: DdlPreset; scope: DdlScope; tables: string[];
 
 /* ---------- 입력 검사 ---------- */
 
-const LABEL: Record<string, string> = { basis: '기준', ver: '확정본 버전', snap: '결재 문서', preset: '프리셋', scope: '범위', tables: '테이블', comments: '주석 포함', fk: 'FK 포함', expectedHash: '사본 해시', reason: '사유', kind: '산출물 종류' };
+const LABEL: Record<string, string> = { basis: '기준', ver: '확정본 버전', snap: '결재 문서', preset: '프리셋', scope: '범위', tables: '테이블', comments: '주석 포함', fk: 'FK 포함', expectedHash: '사본 해시', reason: '사유', kind: '산출물 종류', appendix: '부록' };
 export const badFormat = (field: string) => fail('VALIDATION_FORMAT', { label: LABEL[field] ?? field }, { field });
 export const malformed = (field?: string) => fail('VALIDATION_MALFORMED', undefined, field ? { field } : {});
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

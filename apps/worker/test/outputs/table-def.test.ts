@@ -69,6 +69,19 @@ describe('[OUT-R04] 테이블 정의서 시트 구성(목업 outputs.html 167줄
     expect(emp.rowCount).toBe(5);
   });
 
+  it('[OUT-R05] 부록 시트(T-P5-301)는 테이블 시트 뒤에 같은 표지 줄 · 머리 · 행으로 붙는다', async () => {
+    const file = path.join(dir, 'apx.xlsx');
+    const appendix = [{ name: '부록 A · 미매핑 목록', caption: '1건', headers: ['대상', '물리명', '사유', '비고'], rows: [['부서.부서명', 'DEPT_NM', '미등록', '후보 있음']] }];
+    await writeTableDefXlsx(file, { title: '테이블 정의서 · ERP · v1 확정본', sheets: tableDefSheets(MODEL, ctx), appendix });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(file);
+    expect(wb.worksheets.map((w) => w.name)).toEqual([TABLE_DEF_LIST_SHEET, 'DEPT 부서', 'EMP 사원', '— 이름없음', '부록 A · 미매핑 목록']);
+    const ws = wb.getWorksheet('부록 A · 미매핑 목록')!;
+    expect(ws.getRow(1).getCell(1).value).toBe('테이블 정의서 · ERP · v1 확정본 · 1건');
+    expect((ws.getRow(2).values as unknown[]).slice(1)).toEqual(['대상', '물리명', '사유', '비고']);
+    expect((ws.getRow(3).values as unknown[]).slice(1)).toEqual(['부서.부서명', 'DEPT_NM', '미등록', '후보 있음']);
+  });
+
   it('[OUT-R04] 300 테이블 × 30 컬럼 — 시간 · 메모리 한 번 측정(스트리밍)', async () => {
     const big: TableDefModel = {
       entities: Array.from({ length: 300 }, (_, i) => ({

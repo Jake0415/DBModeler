@@ -37,8 +37,10 @@ const ok200 = (op: Json) => ((op.responses as Record<string, Json>)['200']!.cont
 const reqBody = (op: Json) => ((op.requestBody as Json | undefined)?.content as Record<string, Json> | undefined)?.['application/json']?.schema;
 
 // T-P3-201 조각 dict-publish가 이 조각의 스키마에 더하는 칸(x-adds-to — 앱 문서에는 들어 있고 조각 원본에는 아직 없다, T-P3-202b)
+// + T-P5-402 조각 model-w2의 DictChangeSeqFields(DictChange.seq — 반영 순번, T-P5-301이 앱 문서에 붙임)
 const added = read('../../../../packages/api-client/contract/fragments/dict-publish.openapi.json');
-const addedTo = (file: string, name: string): Json => Object.assign({}, ...Object.values(comps(added).schemas)
+const addedW2 = read('../../../../packages/api-client/contract/fragments/model-w2.openapi.json');
+const addedTo = (file: string, name: string): Json => Object.assign({}, ...[...Object.values(comps(added).schemas), ...Object.values(comps(addedW2).schemas)]
   .filter((s) => (s['x-adds-to'] as string[] | undefined)?.includes(`${file}#/components/schemas/${name}`)).map((s) => s.properties)) as Json;
 const withAdded = (file: string, name: string, s: Json): Json => {
   const more = addedTo(file, name);
