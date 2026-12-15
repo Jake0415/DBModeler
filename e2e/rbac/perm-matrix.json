@@ -2407,6 +2407,388 @@
   },
   {
    "account": "tadm",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda2",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmod",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "tmodin",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "town",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town2",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "taud",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tview",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "texp",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "expired"
+  },
+  {
+   "account": "tdatmp",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tstop",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": false,
+   "reason": "stopped"
+  },
+  {
+   "account": "tmulti",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "tbiz",
+   "perm": "dbcat.import",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "tadm",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda2",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmod",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": true
+  },
+  {
+   "account": "tmodin",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": true
+  },
+  {
+   "account": "town",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town2",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "taud",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tview",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "texp",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "expired"
+  },
+  {
+   "account": "tdatmp",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tstop",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "stopped"
+  },
+  {
+   "account": "tmulti",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": true
+  },
+  {
+   "account": "tbiz",
+   "perm": "dbcat.import",
+   "target": "sys:ERP",
+   "allow": true
+  },
+  {
+   "account": "tadm",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda2",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmod",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "scope"
+  },
+  {
+   "account": "tmodin",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "scope"
+  },
+  {
+   "account": "town",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town2",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "taud",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tview",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "texp",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "expired"
+  },
+  {
+   "account": "tdatmp",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tstop",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "stopped"
+  },
+  {
+   "account": "tmulti",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "scope"
+  },
+  {
+   "account": "tbiz",
+   "perm": "dbcat.import",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "scope"
+  },
+  {
+   "account": "tadm",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "tda",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda2",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmod",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmodin",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town2",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "taud",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "tview",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "texp",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "expired"
+  },
+  {
+   "account": "tdatmp",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tstop",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "stopped"
+  },
+  {
+   "account": "tmulti",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tbiz",
+   "perm": "dbcat.archive",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tadm",
    "perm": "dict.view",
    "target": "-",
    "allow": true
