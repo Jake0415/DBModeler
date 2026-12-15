@@ -211,6 +211,62 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
     expect(count([0xef, 0xbb, 0x0a, ...L('1\n')])).toEqual([1, 1]);
     expect(count([0xef, 0xbb, 0xbf, 0x0a, ...L('A\n1\n')])).toEqual([1, 1]);
   });
+  it('[F-1593] 전각 공백만 있는 긴 줄(UTF-8 1,366자 · CP949 3,000자)은 빈 줄 — 파서와 같이 세지 않는다(api · worker)', async () => {
+    const count = (b: Buffer) => [CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); c.feed(b); return c.end(); });
+    const IDEO = String.fromCharCode(0x3000);
+    const text = `${H}\nRQMS,T1,TABLE,a\n${IDEO.repeat(1366)}\n  ${IDEO.repeat(3000)}\t\n`;
+    expect(dataRows(text)).toBe(1);
+    expect(count(Buffer.from(text))).toEqual([1, 1]);
+    expect((await both(text, 1)).over).toBeUndefined();
+    const cp = Buffer.concat([Buffer.from(`${H}\nRQMS,T1,TABLE,a\n`), Buffer.alloc(6000, 0xa1), Buffer.from('\n')]);
+    expect(count(cp)).toEqual([1, 1]);
+    // 공백이 아닌 글자가 하나라도 섞이면 데이터 행(긴 줄 끝 · 조각 경계를 넘어도)
+    const tail = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from(IDEO.repeat(2000) + '가\n')]);
+    expect(count(tail)).toEqual([1, 1]);
+    const split = [CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); const b = Buffer.from(`${H}\n${IDEO.repeat(1500)}\n`); c.feed(b.subarray(0, 100)); c.feed(b.subarray(100, 3001)); c.feed(b.subarray(3001)); return c.end(); });
+    expect(split).toEqual([0, 0]);
+  });
+  it('[TP5204-04][F-1593] 파일 전체가 CP949면 UTF-8 공백으로도 풀리는 줄도 CP949 글자 — 한 바이트씩 공급해도 파서와 같은 수(api · worker)', async () => {
+    const { dbcatDecode } = await import('@neodb/domain');
+    // 머리 · ‘EF BB BF E2 80 80’ 줄(UTF-8 = U+FEFF U+2000 공백, CP949 = 글자) · ‘B0 A1’(CP949 ‘가’, UTF-8로는 풀 수 없음 → 파일 전체가 CP949)
+    const WS2 = [0xef, 0xbb, 0xbf, 0xe2, 0x80, 0x80];
+    const b = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from([...WS2, 0x0a, 0xb0, 0xa1, 0x0a])]);
+    const d = dbcatDecode(new Uint8Array(b));
+    expect('enc' in d && d.enc).toBe('cp949');
+    const want = dataRows((d as { text: string }).text);
+    expect(want).toBe(2);
+    const byByte = [CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); for (const x of b) c.feed(Uint8Array.of(x)); return c.end(); });
+    expect(byByte).toEqual([want, want]);
+    expect((await both(b, 1)).over).toBe(2);
+    // 반대로 파일 전체가 UTF-8이면 같은 줄은 공백 줄(세지 않음)
+    const u = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from([...WS2, 0x0a]), Buffer.from('가\n')]);
+    const du = dbcatDecode(new Uint8Array(u)) as { text: string; enc: string };
+    expect(du.enc).toBe('utf-8');
+    expect(dataRows(du.text)).toBe(1);
+    expect([CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); for (const x of u) c.feed(Uint8Array.of(x)); return c.end(); })).toEqual([1, 1]);
+    expect((await both(u, 1)).over).toBeUndefined();
+  });
+  it('[TP5204-04] UTF-8 · CP949 둘 다 풀 수 없는 파일은 행 상한 안이어도 읽기 오류 — 잘라 낸 앞부분(정상 머리)만 파싱하지 않는다(api · worker)', async () => {
+    const { dbcatDecode } = await import('@neodb/domain');
+    // 머리 · 정상 행 2 · ‘FF’(UTF-8도 CP949도 아님) · 정상 행 1 — 데이터 4행, 상한 10 안
+    const b = Buffer.concat([Buffer.from(`${H}\nRQMS,T1,TABLE,a\nRQMS,T2,TABLE,b\n`), Buffer.from([0xff, 0x0a]), Buffer.from('RQMS,T3,TABLE,c\n')]);
+    const want = dbcatDecode(new Uint8Array(b));
+    expect('err' in want).toBe(true);
+    const f = put(b);
+    for (const read of [readCsvBounded, workerCsv]) expect(await read(f, 10)).toEqual({ err: (want as { err: string }).err });
+    // 상한을 넘는 깨진 파일도 같은 읽기 오류(over를 내지 않음)
+    const big = put(Buffer.concat([Buffer.from(`${H}\n${rows(50, '\n')}\n`), Buffer.from([0xff, 0x0a])]));
+    for (const read of [readCsvBounded, workerCsv]) expect(await read(big, 10)).toEqual({ err: (want as { err: string }).err });
+  });
+  it('[TP5204-04] 상한을 넘어 앞부분만 모아도 파일 전체 인코딩(CP949)으로 푼다 — 앞부분이 UTF-8로 풀려도 UTF-8로 읽지 않는다(api · worker)', async () => {
+    // 앞부분: 머리 + ‘EF BB BF E2 80 80’ 행(UTF-8 = 공백 줄, CP949 = 글자) 12개 — 상한 10을 넘는 곳에서 자른다. 파일 끝에 CP949 ‘가’(UTF-8로 풀 수 없음)
+    const WS2 = [0xef, 0xbb, 0xbf, 0xe2, 0x80, 0x80, 0x0a];
+    const b = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from(Array.from({ length: 12 }, () => WS2).flat()), Buffer.from([0xb0, 0xa1, 0x0a])]);
+    const r = await both(b, 10);
+    expect(r.over).toBe(13);
+    // 모은 글을 CP949로 풀었으면 WS2 줄은 글자 = 데이터 행 11(UTF-8로 풀었으면 0)
+    expect(dataRows(r.text)).toBe(11);
+  });
   it('여러 모양을 섞은 파일 — 상한 안이면 글 전체, 셈은 dbcatCsvRows와 같다', async () => {
     const text = `${H}\r\n"RQMS",A1,"x""y",\rRQMS,A2,ab"c,"\n"\n,,,\n"",,,\r\n \r\n` + 'RQMS,A3,TABLE,끝';
     const want = dataRows(text);

@@ -7,8 +7,8 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import {
-  DBCAT_ENVS, DBCAT_ENV_CODES, SYSTEM_CODE_RE, dbcatCheckSchemas, dbcatPickSource, dbcatSourceId, dbcatSql, dbcatSqlFileName, dbcatWriteGate,
-  type Actor, type DbcatDbms, type DbcatEnv,
+  DBCAT_ENVS, DBCAT_ENV_CODES, SYSTEM_CODE_RE, dbcatCheckSchemas, dbcatExCheck, dbcatExRules, dbcatExText, dbcatPickSource, dbcatSourceId, dbcatSql, dbcatSqlFileName,
+  dbcatWriteGate, type Actor, type DbcatDbms, type DbcatEnv, type DbcatExRules,
 } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -16,11 +16,11 @@ import { audit, uniqueViolation } from '../model-imports/access.js';
 import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
 import { canUser } from '@neodb/rules';
 import {
-  SRC, canOn, gateSystem, loadSource, notFound, sourceDto, srcTarget, statusOf, sysState, throwGate, writeRecheck,
+  SRC, canOn, gateSystem, loadSource, notFound, orderSources, sourceDto, srcTarget, statusOf, sysState, throwGate, writeRecheck,
   type SourceDto, type SourceRow, type WriteOrigin,
 } from './dbcat-access.js';
 
-export interface GateDto { ok: boolean; reason: string; why: string | null }
+export interface GateDto { ok: boolean; reason: string | null; why: string | null }
 export interface SourceListDto {
   sys: { code: string; name: string; dbms: DbcatDbms; off: boolean; deleted: boolean };
   items: SourceDto[];
@@ -28,7 +28,6 @@ export interface SourceListDto {
   perms: { collect: GateDto; source: boolean };
 }
 
-const ENV_ORDER = Object.values(DBCAT_ENV_CODES);
 const malformed = (field: string) => fail('VALIDATION_MALFORMED', undefined, { field });
 
 /** 스키마 입력 검사(domain dbcatCheckSchemas) — 비면 400 필수, 그 밖 400 형식(detail.why) */
@@ -50,6 +49,24 @@ export function parseIfMatch(v: string | undefined): number {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
+/**
+ * 제외 규칙 입력(계약 DbcatExRulesInput) — 모양이 틀리면 400 VALIDATION_MALFORMED(field), 다듬은 뒤 글자 규칙이 틀리면 400 VALIDATION_FORMAT(field tables | cols · detail.why).
+ * 다듬기 · 글자 규칙은 domain dbcatExCheck 하나.
+ */
+export function checkExInput(body: unknown): DbcatExRules {
+  if (!isObj(body)) throw malformed('body');
+  const extra = Object.keys(body).find((k) => !['tables', 'cols', 'views'].includes(k));
+  if (extra) throw malformed(extra);
+  for (const f of ['tables', 'cols'] as const) {
+    const v = body[f];
+    if (!Array.isArray(v) || v.length > 100 || v.some((x) => typeof x !== 'string' || x.length > 128)) throw malformed(f);
+  }
+  if (typeof body.views !== 'boolean') throw malformed('views');
+  const r = dbcatExCheck(body as { tables: string[]; cols: string[]; views: boolean });
+  if (!r.ok) throw fail('VALIDATION_FORMAT', { label: r.field === 'tables' ? '제외 테이블 패턴' : '제외 컬럼' }, { field: r.field, detail: { why: r.why } });
+  return r.ex;
+}
+
 /** 시스템 코드(경로) — 형식이 틀리면 찾지 못함 */
 export function systemCodeOf(raw: string): string {
   const c = String(raw ?? '');
@@ -61,20 +78,23 @@ export function systemCodeOf(raw: string): string {
 export class DbcatSourcesService {
   constructor(@InjectDb() private readonly db: Db) {}
 
-  /** 원천 목록(dbcatListSources) — 사용 중지 · 삭제(30일 보관) 시스템은 설정 권한이 있을 때만 열린다(R-14 · SYS_REDIRECT는 화면 몫) */
+  /**
+   * 원천 목록(dbcatListSources) — 사용 중지 · 삭제(30일 보관) 시스템도 열람 범위 안이면 시스템 상태와 함께 돌려준다(F-1602 — 계약 sys.off · deleted).
+   * 설정 권한이 없는 화면은 이 응답의 시스템 이름으로 대체 안내(SYS_REDIRECT · BH-db-catalog-040)를 만든다. 쓰기는 perms.collect(dbcatWriteGate)가 막는다.
+   */
   async list(actor: Actor, rawCode: string): Promise<SourceListDto> {
     const code = systemCodeOf(rawCode);
     const s = await sysState(this.db, code);
     gateSystem(actor, 'dbcat.view', code, !!s, 'DB 카탈로그 보기');
-    if (!s || ((s.off || s.deleted) && !canOn(actor, 'settings', code))) throw notFound();
-    const rows = (await this.db.select().from(SRC).where(eq(SRC.systemCode, code))).sort((a, b) => ENV_ORDER.indexOf(a.env as never) - ENV_ORDER.indexOf(b.env as never));
+    if (!s) throw notFound();
+    const rows = orderSources(await this.db.select().from(SRC).where(eq(SRC.systemCode, code)));
     const items = await Promise.all(rows.map((r) => sourceDto(this.db, r)));
     const pick = dbcatPickSource(items.map((x) => ({ id: x.id, env: x.env, st: x.status, snaps: x.snapCount })));
     const g = dbcatWriteGate({ action: 'collect', can: canOn(actor, 'dbcat.collect', code), sys: s, sourceStatus: pick ? items.find((x) => x.id === pick.id)!.status : null });
     return {
       sys: { code: s.code, name: s.name, dbms: s.dbms, off: s.off, deleted: s.deleted },
       items, picked: pick?.id ?? null,
-      perms: { collect: g.ok ? { ok: true, reason: '', why: null } : { ok: false, reason: g.reason, why: g.why }, source: canOn(actor, 'dbcat.source', code) },
+      perms: { collect: g.ok ? { ok: true, reason: null, why: null } : { ok: false, reason: g.reason, why: g.why }, source: canOn(actor, 'dbcat.source', code) }, // F-1605 — 허용이면 reason null(계약 DbcatGate)
     };
   }
 
@@ -147,6 +167,32 @@ export class DbcatSourcesService {
       await audit(tx, actor, origin, {
         act: 'DB 카탈로그 원천 변경', target: srcTarget(r), sysCode: r.systemCode,
         why: `상태 ${statusOf(r.status)} → ${statusOf(to)}`, before: { status: statusOf(r.status) }, after: { status: statusOf(to) },
+      }, '변경하');
+      return u!;
+    });
+    return sourceDto(this.db, row);
+  }
+
+  /**
+   * 비교 제외 규칙 저장(dbcatSaveExclusions · BH-db-catalog-048 · C2X-11) — Admin(dbcat.source). domain dbcatExCheck로 다듬고 검사(400 VALIDATION_FORMAT field tables | cols).
+   * 원천 행을 잠근 뒤 실행자 · 시스템 상태 재검사(사용 중지 · 삭제 = 409 DBCAT_WRITE_LOCKED) → If-Match → 바뀐 것이 없으면 저장 · 감사 없이 지금 값.
+   * 감사 ‘DB 카탈로그 비교 제외 규칙 변경’(이전 → 이후 dbcatExText)은 같은 트랜잭션. rev가 오르면 비교 · 준수 재사용 키가 바뀌어 다음 조회가 새 실행이 된다.
+   */
+  async saveExclusions(actor: Actor, id: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<SourceDto> {
+    const r0 = await loadSource(this.db, id);
+    gateSystem(actor, 'dbcat.source', r0.systemCode, true, 'DB 카탈로그 비교 제외 규칙 변경');
+    const rev = parseIfMatch(ifMatch);
+    const ex = checkExInput(body);
+    const row = await this.db.transaction(async (tx) => {
+      const r = await loadSource(tx, id, 'update');
+      await writeRecheck(tx, actor, origin, { action: 'source', pid: 'dbcat.source', code: r.systemCode, label: '비교 제외 규칙을 변경' });
+      if (Number(r.rev) !== rev) throw fail('CONFLICT_STALE_REVISION');
+      const before = dbcatExRules(r.ex as never);
+      if (dbcatExText(before) === dbcatExText(ex)) return r;
+      const [u] = await tx.update(SRC).set({ ex, rev: sql`${SRC.rev} + 1`, updatedAt: new Date(), updatedBy: actor.id }).where(eq(SRC.id, id)).returning();
+      await audit(tx, actor, origin, {
+        act: 'DB 카탈로그 비교 제외 규칙 변경', target: srcTarget(r), sysCode: r.systemCode,
+        why: `${dbcatExText(before)} → ${dbcatExText(ex)}`, before: { ex: dbcatExText(before) }, after: { ex: dbcatExText(ex) },
       }, '변경하');
       return u!;
     });

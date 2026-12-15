@@ -120,15 +120,18 @@ export interface DbcatRunRef { area: string; name?: string; ver: number | null; 
 /**
  * 비교 실행 재사용 키(05-c2 §3 · TP5202-03) — 판 × 요청 기준 × 제외 규칙 rev × 영역마다 실제 비교본(areaView 결과 — 확정본 · 작업본) · 버전 · 작업본 변경 시퀀스.
  * 같은 버전에서 작업본을 더 고치면 seq가 달라 새로 비교한다. 작업본인데 seq가 없으면 키를 만들지 않는다(오래된 결과 재사용 방지).
+ * types = 모델 물리 타입 글을 정하는 입력(논리 타입 세대 · 이 시스템 타입 매핑 rev — TP5204-02). 서버는 늘 넘긴다(비교와 같은 스냅샷에서 읽음).
+ * 빠지면 그 칸이 키에 없다(옛 키 모양 — 계약 · DB 시험 예시), 빈 글이면 거부.
  * 영역 순서를 보존한다(수정 2 TP5202-08) — 같은 물리 테이블이 두 영역에 있으면 앞 영역의 모델로 비교하므로(dup) 순서가 결과를 바꾼다. 순서만 다른 요청은 다른 실행.
  * BE는 dbcat.match_runs.input_key에 이 값을 넣고 (snapshot_id, kind, input_key) 하나로 다시 쓴다(유일 색인은 DB가 계산한 키 해시 input_hash).
  */
-export function dbcatMatchRunKey(i: { basis: DbcatBasis; exRev: number; used: readonly DbcatRunRef[] }): string {
+export function dbcatMatchRunKey(i: { basis: DbcatBasis; exRev: number; used: readonly DbcatRunRef[]; types?: string }): string {
   const refs = i.used.map((u) => {
     if (u.basis === 'work' && (u.seq == null || !Number.isInteger(u.seq) || u.seq < 0)) throw new TypeError(`작업본 비교에는 변경 시퀀스가 필요합니다(영역 ${u.area})`);
     return u.basis === 'work' ? `${u.area}:work:v${u.ver ?? '-'}:s${u.seq}` : `${u.area}:conf:v${u.ver ?? '-'}`;
   });
-  return `match|${i.basis}|ex${i.exRev}|${refs.join(',')}`;
+  if (i.types !== undefined && !String(i.types).trim()) throw new TypeError('타입 세대 표시가 비었습니다');
+  return `match|${i.basis}|ex${i.exRev}|${i.types !== undefined ? `types:${i.types}|` : ''}${refs.join(',')}`;
 }
 /** 준수 실행 재사용 키 — 판 × 제외 규칙 rev × 사전 세대(BE가 정한 표준 사전 판 표시) */
 export function dbcatConformRunKey(i: { exRev: number; dict: string }): string {
@@ -253,6 +256,9 @@ export function dbcatAlter(res: DbcatMatchResult, opt: { dbms?: DbcatDbms; now?:
   const q = (x: unknown) => { const s = String(x); return ora && /^[A-Z][A-Z0-9_$#]{0,127}$/.test(s) && !rsv(s) ? s : d === 'MySQL' ? '`' + s.replace(/`/g, '``') + '`' : '"' + s.replace(/"/g, '""') + '"'; };
   const tn = (t: DbcatMatchTable) => (t.s ? q(t.s) + '.' : '') + q(t.dbt);
   const ty = (m: Side) => m.raw || dbcatShapeText(m), nn = (m: Side) => (m.nl === 'N' ? ' NOT NULL' : '');
+  /** 모델 컬럼의 물리 타입을 못 구함(작업본 타입 매핑 없음 등) — 그 컬럼이 든 실행문은 만들지 않고 경고 주석(TP5204-05 · 05-c2 §5) */
+  const unk = (m: Side) => !String(ty(m)).trim();
+  const MAP_HINT = '타입 매핑을 확인하세요';
   const L = [
     '-- NeoDB DB 카탈로그 ALTER 초안 — 모델 기준으로 DB를 맞추는 글 (실행 전 DBA 검토 필수)',
     `-- 원천 ${oneLine(res.src)} · 판 ${oneLine(res.snap)} · 기준 모델 ${oneLine(res.used.map((u) => `${u.name} ${u.label || 'v' + u.ver}`).join(', '))} · ${oneLine(opt.now ?? '')}`,
@@ -268,19 +274,23 @@ export function dbcatAlter(res: DbcatMatchResult, opt: { dbms?: DbcatDbms; now?:
     if (t.side === 'model') {
       const cols = t.mcols, pk = cols.filter((c) => c.pk).map((c) => q(c.c));
       C(`모델에만 있는 테이블 (${t.areaName}) — 제외 규칙과 상관없이 모델의 모든 컬럼`);
-      L.push(`CREATE TABLE ${T} (`, cols.map((c, i) => `  ${q(c.c)} ${ty(c)}${nn(c)}${i < cols.length - 1 || pk.length ? ',' : ''}`).join('\n') + (pk.length ? `\n  CONSTRAINT ${q(String(t.t).split('.').pop() + '_PK')} PRIMARY KEY (${pk.join(', ')})` : ''), ');', '');
+      const stmt = [`CREATE TABLE ${T} (`, ...cols.map((c, i) => `  ${q(c.c)} ${ty(c)}${nn(c)}${i < cols.length - 1 || pk.length ? ',' : ''}`), ...(pk.length ? [`  CONSTRAINT ${q(String(t.t).split('.').pop() + '_PK')} PRIMARY KEY (${pk.join(', ')})`] : []), ');'];
+      const bad = cols.filter(unk);
+      if (bad.length) { C(`경고: 물리 타입을 알 수 없는 컬럼(${bad.map((c) => c.c).join(', ')})이 있어 실행문을 만들지 않았습니다 — ${MAP_HINT}`); stmt.forEach(C); } else L.push(...stmt);
+      L.push('');
       continue;
     }
     if (t.side === 'db') { C(`검토: DB에만 있는 테이블 ${t.t}(영역 미배정) — 모델로 가져오거나 쓰지 않으면 DROP을 검토`); C(`DROP TABLE ${T};`); L.push(''); continue; }
     C(`${t.t} (${t.areaName})`);
     for (const r of R) {
       const m = r.m, dd = r.d, c = q(dd ? dd.c : m!.c);
+      if ((r.kind === 'model' || r.kind === 'diff') && m && unk(m)) { C(`경고: ${r.c}의 물리 타입을 알 수 없어 실행문을 만들지 않았습니다 — ${MAP_HINT}`); if (r.kind === 'model') continue; }
       if (r.kind === 'model') { L.push(ora ? `ALTER TABLE ${T} ADD (${c} ${ty(m!)}${nn(m!)});` : `ALTER TABLE ${T} ADD COLUMN ${c} ${ty(m!)}${nn(m!)};`); continue; }
       if (r.kind === 'db') { C(`검토: DB에만 있는 컬럼 ${r.c} — ALTER TABLE ${T} DROP COLUMN ${c};`); continue; }
       const M = m!, DD = dd!;
       const tyCh = r.items.some((x) => /타입|길이|정밀도|소수점/.test(x)), nlCh = r.items.includes('NULL');
       const isL = (x: string) => /LOB$|^LONG/.test(x), lob = ora && tyCh && isL(DD.dt) !== isL(M.dt);
-      if (lob) C(`주의: ${r.c} ${DD.raw} → ${ty(M)} — LOB · LONG과 다른 타입 사이는 MODIFY로 바꿀 수 없습니다. 새 컬럼을 만들어 옮긴 뒤 바꾸세요(실행문을 만들지 않음)`);
+      if (unk(M)) { /* 타입 미확정 — 위 경고 주석만(TP5204-05) */ } else if (lob) C(`주의: ${r.c} ${DD.raw} → ${ty(M)} — LOB · LONG과 다른 타입 사이는 MODIFY로 바꿀 수 없습니다. 새 컬럼을 만들어 옮긴 뒤 바꾸세요(실행문을 만들지 않음)`);
       else {
         if (tyCh && M.dt !== DD.dt) C(`주의: ${r.c} 타입을 ${DD.raw} → ${ty(M)}로 바꿈 — 기존 데이터가 바뀌는지 먼저 확인하세요`);
         else if (tyCh && ((M.len != null && DD.len != null && M.len < DD.len) || (M.sc != null && DD.sc != null && M.sc < DD.sc))) C(`주의: ${r.c} 길이 · 정밀도 · 소수점을 줄임(${DD.raw} → ${ty(M)}) — 기존 데이터가 들어가는지 먼저 확인하세요`);

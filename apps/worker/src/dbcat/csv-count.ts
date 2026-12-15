@@ -1,15 +1,60 @@
 // CSV 데이터 행을 바이트로 세는 상태 기계(T-P5-203 수정 2 — TP5203-04 · 12).
 // api apps/api/src/dbcat/dbcat-files.ts CsvRowCounter와 같은 사본(앱끼리 코드 공유가 없어 두 벌 — 바꾸면 함께. 같은 답은 api dbcat-unit 시험이 본다).
-const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b: Uint8Array): string } }).TextDecoder;
-/** 칸 하나뿐인 줄의 ASCII 밖 바이트가 모두 공백 글자인가(UTF-8 → CP949 — domain dbcatDecode 순서, trim과 같은 공백) */
-const blankBytes = (b: readonly number[]) => {
-  for (const enc of ['utf-8', 'euc-kr']) {
-    try { return new TD(enc, { fatal: true }).decode(new Uint8Array(b)).trim() === ''; } catch { /* 다음 인코딩 */ }
+const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b?: Uint8Array, o?: { stream: boolean }): string } }).TextDecoder;
+type WsEnc = 'utf-8' | 'euc-kr';
+const DEC: Readonly<Record<WsEnc, { decode(b: Uint8Array): string }>> = { 'utf-8': new TD('utf-8', { fatal: true }), 'euc-kr': new TD('euc-kr', { fatal: true }) };
+const wsCache = new Map<string, boolean | null>();
+/** 글자 하나(바이트 묶음)가 trim이 지우는 공백인가 — 풀 수 없는 바이트면 null */
+const wsOf = (enc: WsEnc, b: readonly number[]): boolean | null => {
+  const k = enc + ':' + b.join(',');
+  let v = wsCache.get(k);
+  if (v === undefined) {
+    try { v = DEC[enc].decode(new Uint8Array(b)).trim() === ''; } catch { v = null; }
+    if (wsCache.size < 4096) wsCache.set(k, v);
   }
-  return false;
+  return v;
 };
-const MB_MAX = 4096;
+/**
+ * 칸 하나뿐인 줄의 ASCII 밖 바이트가 모두 공백 글자인가(F-1593) — 바이트를 모으지 않고 글자마다 판정해 줄 길이 상한이 없다.
+ * 판정은 그 바이트를 이어 붙여 한 번에 푼 것과 같다: UTF-8로 전부 풀리면 UTF-8 글자로, 아니면 CP949(euc-kr)로(domain dbcatDecode 순서 · trim 공백).
+ * 글자 나누기 = UTF-8 첫 바이트가 정한 길이 · CP949 두 바이트(앞 0x81 ~ 0xFE).
+ */
+class BlankBytes {
+  private u: number[] = [];
+  private uNeed = 0;
+  private uBad = false;
+  private uWs = true;
+  private k: number[] = [];
+  private kBad = false;
+  private kWs = true;
+  reset(): void { this.u = []; this.uNeed = 0; this.uBad = false; this.uWs = true; this.k = []; this.kBad = false; this.kWs = true; }
+  /** 뒤에 무엇이 와도 공백 줄이 될 수 없음 */
+  get settled(): boolean { return (this.uBad || !this.uWs) && (this.kBad || !this.kWs); }
+  push(c: number): void {
+    if (!this.uBad) {
+      if (!this.u.length) this.uNeed = c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
+      if (!this.uNeed) this.uBad = true;
+      else {
+        this.u.push(c);
+        if (this.u.length === this.uNeed) { const w = wsOf('utf-8', this.u); if (w === null) this.uBad = true; else if (!w) this.uWs = false; this.u = []; }
+      }
+    }
+    if (!this.kBad) {
+      if (!this.k.length && (c < 0x81 || c > 0xfe)) this.kBad = true;
+      else {
+        this.k.push(c);
+        if (this.k.length === 2) { const w = wsOf('euc-kr', this.k); if (w === null) this.kBad = true; else if (!w) this.kWs = false; this.k = []; }
+      }
+    }
+  }
+  /** 줄 끝 판정 — 파일 전체를 UTF-8로 읽을 때 공백 줄인가(바이트가 없으면 공백). 이 줄이 UTF-8로 안 풀리면 파일도 UTF-8이 아니라 쓰이지 않는다 */
+  blankU(): boolean { return !this.uBad && !this.u.length && this.uWs; }
+  /** 줄 끝 판정 — 파일 전체를 CP949로 읽을 때 공백 줄인가(TP5204-04 — 줄마다 UTF-8을 앞세우지 않는다) */
+  blankK(): boolean { return !this.kBad && !this.k.length && this.kWs; }
+}
 const BOM = [0xef, 0xbb, 0xbf] as const;
+/** 읽기 오류 글 — domain dbcatDecode의 err와 같은 글(단위 시험이 같은지 본다) */
+export const CSV_DECODE_ERR = 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다';
 
 /**
  * domain dbcatCsvRows(R-01) + dbcatParse 셈과 같다:
@@ -17,10 +62,17 @@ const BOM = [0xef, 0xbb, 0xbf] as const;
  * - 맨 앞 UTF-8 BOM은 뗀다(R-12). 아무것도 없는 줄(칸 하나 · 따옴표 없음 · 빈 글)은 레코드가 아니다 — 머리는 그 뒤 첫 레코드.
  * - 머리 뒤 칸 하나뿐이고 따옴표 없고 trim하면 빈 줄은 데이터 행이 아니다(dbcatParse body 걸러 내기).
  * 바이트로 세도 되는 까닭: UTF-8 · CP949 모두 `"` · `,` · CR · LF는 한 바이트이고 다른 글자의 일부로 나오지 않는다.
+ * 인코딩은 파일 단위(TP5204-04 · domain dbcatDecode와 같음): 파일 전체가 엄격한 UTF-8이면 UTF-8, 아니면 CP949로 읽은 셈.
+ * 공백 줄 판정이 두 인코딩에서 다를 수 있어 두 셈(nU · nK)을 함께 세고, 파일 전체 유효성(스트림 디코더)으로 끝에 하나를 고른다.
  */
 export class CsvRowCounter {
-  /** 데이터 행 수(머리를 아직 못 봤으면 -1) */
-  n = -1;
+  private head = false;
+  private nU = 0;
+  private nK = 0;
+  private readonly vU = new TD('utf-8', { fatal: true });
+  private readonly vK = new TD('euc-kr', { fatal: true });
+  private okU = true;
+  private okK = true;
   private pos = 0;
   private q = false;
   private qEnd = false;
@@ -28,25 +80,50 @@ export class CsvRowCounter {
   private start = true;
   private empty = true;
   private blank = true;
-  private mb: number[] = [];
+  private bb = new BlankBytes();
   private cutDone = false;
   /** 맨 앞에서 뗀 BOM 바이트 수(3 = 끝남) */
   private bom = 0;
   constructor(private readonly rowsMax: number) {}
 
-  private endRecord(): boolean {
-    let counted = false;
+  /** 데이터 행 수(머리를 아직 못 봤으면 -1) — 지금까지 본 바이트가 UTF-8로 풀리면 UTF-8 셈, 아니면 CP949 셈 */
+  get n(): number { return this.head ? (this.okU ? this.nU : this.nK) : -1; }
+  /** 파일 전체 인코딩(end() 뒤) — 엄격한 UTF-8이면 utf-8, 아니면 CP949(euc-kr), 둘 다 아니면 null(읽기 오류 — TP5204-04) */
+  get enc(): 'utf-8' | 'euc-kr' | null { return this.okU ? 'utf-8' : this.okK ? 'euc-kr' : null; }
+  /** 모은 바이트를 파일 전체 인코딩으로 푼다(셈과 파싱이 같은 판정 — TP5204-04). 둘 다 아니면 domain dbcatDecode와 같은 읽기 오류 */
+  decode(kept: Uint8Array): { text: string } | { err: string } {
+    const enc = this.enc;
+    if (!enc) return { err: CSV_DECODE_ERR };
+    try { return { text: new TD(enc, { fatal: true }).decode(kept) }; } catch { return { err: CSV_DECODE_ERR }; }
+  }
+
+  private endRecord(): void {
     if (!this.empty) {
-      if (this.n < 0) this.n = 0;
-      else if (!(this.blank && (!this.mb.length || blankBytes(this.mb)))) { this.n++; counted = true; }
+      if (!this.head) this.head = true;
+      else {
+        if (!(this.blank && this.bb.blankU())) this.nU++;
+        if (!(this.blank && this.bb.blankK())) this.nK++;
+      }
     }
-    this.start = true; this.empty = true; this.blank = true; this.mb = [];
-    return counted;
+    this.start = true; this.empty = true; this.blank = true; this.bb.reset();
+  }
+
+  /** 이 파일 인코딩으로 머리 + rowsMax + 1행을 넘겼나 — 아직 둘 다 가능하면 두 셈 모두 넘어야(모은 글이 어느 쪽으로 읽혀도 모자라지 않게) */
+  private crossed(): boolean {
+    const m = this.rowsMax + 1, u = this.nU >= m, k = this.nK >= m;
+    if (!this.okU) return k || !this.okK;
+    return this.okK ? u && k : u;
+  }
+
+  private validate(b: Uint8Array, flush = false): void {
+    if (this.okU) { try { if (flush) this.vU.decode(); else this.vU.decode(b, { stream: true }); } catch { this.okU = false; } }
+    if (this.okK) { try { if (flush) this.vK.decode(); else this.vK.decode(b, { stream: true }); } catch { this.okK = false; } }
   }
 
   /** 조각 하나를 센다 — 머리 + rowsMax + 1번째 데이터 행이 끝난 곳(이 조각 안 바이트 위치)을 처음 한 번 돌려준다, 아니면 -1 */
   feed(b: Uint8Array): number {
     let cut = -1;
+    this.validate(b);
     for (let i = 0; i < b.length; i++, this.pos++) {
       const c = b[i]!;
       if (this.bom === this.pos && this.bom < 3) {
@@ -63,14 +140,15 @@ export class CsvRowCounter {
       if (this.q) { if (c === 0x22) this.qEnd = true; continue; }
       if (c === 0x2c) { this.start = true; this.empty = false; this.blank = false; continue; }
       if (c === 0x0a || c === 0x0d) {
-        if (this.endRecord() && !this.cutDone && this.n === this.rowsMax + 1) { cut = i + 1; this.cutDone = true; }
+        this.endRecord();
+        if (!this.cutDone && this.crossed()) { cut = i + 1; this.cutDone = true; }
         if (c === 0x0d) this.prevCr = true;
         continue;
       }
       if (c === 0x22 && this.start) { this.q = true; this.start = false; this.empty = false; this.blank = false; continue; }
       this.start = false; this.empty = false;
       if (this.blank) {
-        if (c >= 0x80) { if (this.mb.length < MB_MAX) this.mb.push(c); else this.blank = false; }
+        if (c >= 0x80) { this.bb.push(c); if (this.bb.settled) this.blank = false; }
         else if (c !== 0x20 && c !== 0x09 && c !== 0x0b && c !== 0x0c) this.blank = false;
       }
     }
@@ -81,6 +159,7 @@ export class CsvRowCounter {
   end(): number {
     this.qEnd = false;
     if (!this.empty) this.endRecord();
+    this.validate(new Uint8Array(0), true);
     return this.n;
   }
 }
