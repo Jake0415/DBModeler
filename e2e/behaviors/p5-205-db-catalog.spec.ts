@@ -1,9 +1,9 @@
 // DB 카탈로그(SC-50, T-P5-205) — 기대 = 목업 docs/ux/mockups/db-catalog.html + docs/impl/trace/behaviors/db-catalog.json 문장.
 // - 실제 API · 실제 DB. 자료는 화면 · API로만 만든다(DB 직접 insert 금지) — 시스템은 Admin API, 원천은 Admin 화면, 판은 모델러 화면에서 CSV로.
-// - dbcat 서버(T-P5-203)가 아직 main에 없다: 서버가 필요한 행은 단언을 다 쓴 채 test.fixme('203 병합 대기'), 서버 없이 되는 행
-//   (볼 권한 없음 · 조회 범위 밖 직접 진입 · [시스템 홈] · 탭 다섯 · [화면 안내])만 실행한다. 203 병합 뒤 fixme를 푼다.
+// - dbcat 서버(T-P5-203)가 main에 병합돼 서버가 필요한 행도 모두 실행한다(T-P5-213에서 fixme 풂).
 // - 태그는 그 시험이 실제로 확인한 동작에만 붙인다(D-094 §6) — [원천 관리] 표시(004) · 패널 닫힘(006)은 원천 응답이 있어야 확인되므로 서버 필요 행.
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { acct, apiLogin, expect, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
@@ -14,7 +14,6 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 192
 // 시작 · 끝에 이 worktree DB를 시드 TEMPLATE에서 다시 만든다(시험 시스템을 API로 만들므로)
 resetScenarioBeforeAll();
 
-const WAIT = '203 병합 대기 — dbcat 서버(apps/api/src/dbcat) 경로가 아직 없다';
 const SYS = 'ERP';
 const base = () => test.info().project.use.baseURL!;
 type Login = { login: (a: ReturnType<typeof acct>) => Promise<unknown> };
@@ -56,11 +55,40 @@ async function ensureSource(p: Page, env: '운영' | '검증' | '개발', schema
     if (await p.locator('#sf-new').isVisible()) await p.locator('#sf-new').click();
     await p.getByLabel('환경', { exact: true }).selectOption({ label: env });
     await p.getByLabel(/^대상 스키마/).fill(schema);
-    await p.getByRole('button', { name: '원천 만들기', exact: true }).click();
+    // 패널의 저장 단추(빈 상태 안내의 [원천 만들기]와 이름이 같다)
+    await p.locator('#sf-save').click();
   }
   const opt = srcSel(p).getByRole('option', { name, exact: true });
   await expect(opt).toHaveCount(1);
   return (await opt.getAttribute('value'))!;
+}
+/** 쓰기 요청 머리 — 행위자(X-NeoDB-Actor, F-1585) · 멱등 키 · If-Match */
+async function meId(c: Awaited<ReturnType<typeof apiLogin>>): Promise<string> {
+  return (await ok<{ id: string }>(await c.get('/api/v1/auth/me'), '나')).id;
+}
+/** 원천에 판 하나를 API로 저장한다(미리보기 → 저장) — 반환 = 판 id */
+async function apiSnap(who: string, srcId: string, files: ReturnType<typeof csv>[]): Promise<string> {
+  const c = await apiLogin(base(), who);
+  try {
+    const actor = await meId(c);
+    const fd = new FormData();
+    for (const f of files) fd.append('files', new Blob([f.buffer], { type: f.mimeType }), f.name);
+    let pv = await ok<{ id: string; fingerprint: string; status: string }>(
+      await c.post(`/api/v1/dbcat/sources/${srcId}/previews`, { headers: { 'idempotency-key': randomUUID(), 'x-neodb-actor': actor }, multipart: fd }),
+      '미리보기',
+    );
+    for (let i = 0; pv.status === 'reading' && i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      pv = await ok(await c.get(`/api/v1/dbcat/previews/${pv.id}`), '미리보기 상태');
+    }
+    const saved = await ok<{ snapshot: { id: string } }>(
+      await c.post(`/api/v1/dbcat/sources/${srcId}/snapshots`, { headers: { 'idempotency-key': randomUUID(), 'x-neodb-actor': actor }, data: { previewId: pv.id, fingerprint: pv.fingerprint } }),
+      '판 저장',
+    );
+    return saved.snapshot.id;
+  } finally {
+    await c.dispose();
+  }
 }
 async function pickFiles(p: Page, files: ReturnType<typeof csv>[]) {
   const chooser = p.waitForEvent('filechooser');
@@ -146,8 +174,7 @@ test('[BH-db-catalog-041] 머리 오른쪽 [화면 안내] — 펼치면 하는 
 test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
   test.describe.configure({ mode: 'serial' });
 
-  test.fixme('[BH-db-catalog-007][BH-db-catalog-029][BH-db-catalog-028] 원천이 없으면 안내 — Admin [원천 만들기] → SRC-<시스템>-OP가 생기고 골라짐 · 원천 관리 패널 표 · 고치기 폼', async ({ page, accountAuth }) => {
-    void WAIT;
+  test('[BH-db-catalog-007][BH-db-catalog-029][BH-db-catalog-028] 원천이 없으면 안내 — Admin [원천 만들기] → SRC-<시스템>-OP가 생기고 골라짐 · 원천 관리 패널 표 · 고치기 폼', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'town', `/db-catalog?system=${SYS}`);
     if (!(await srcSel(page).getByRole('option').first().getAttribute('value'))) {
       await expect(pane(page)).toContainText('수집 원천이 없습니다');
@@ -168,8 +195,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(pn.locator('#sf-new')).toBeVisible();
   });
 
-  test.fixme('[BH-db-catalog-004] [원천 관리] — 원천 목록을 받은 화면에서 dbcat.source가 있으면(Admin) 보이고, 없으면(기관 담당자) 숨김', async ({ page, accountAuth }) => {
-    void WAIT;
+  test('[BH-db-catalog-004] [원천 관리] — 원천 목록을 받은 화면에서 dbcat.source가 있으면(Admin) 보이고, 없으면(기관 담당자) 숨김', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tadm');
     await expect(srcSel(page).getByRole('option').first()).toHaveAttribute('value', /^SRC-/);
     await expect(page.getByRole('button', { name: '원천 관리', exact: true })).toBeVisible();
@@ -180,10 +206,10 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(page.getByRole('button', { name: '원천 관리', exact: true })).toHaveCount(0);
   });
 
-  test.fixme('[BH-db-catalog-006] 탭 클릭 · ←/→/Home/End — 탭을 옮기고 주소 tab=이 바뀌며, 열린 패널(원천 관리)은 닫힘', async ({ page, accountAuth }) => {
-    void WAIT;
+  test('[BH-db-catalog-006] 탭 클릭 · ←/→/Home/End — 탭을 옮기고 주소 tab=이 바뀌며, 열린 패널(원천 관리)은 닫힘', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tadm');
-    const pn = page.getByRole('complementary', { name: '상세' });
+    // 닫힌 패널은 숨겨져 역할로 찾을 수 없다 — id로 잡아 열림 표시(open)를 본다
+    const pn = page.locator('#pn-dc');
     await page.getByRole('button', { name: '원천 관리', exact: true }).click();
     await expect(pn).toHaveClass(/\bopen\b/);
     await expect(pn.getByRole('heading', { name: '수집 원천 관리' })).toBeVisible();
@@ -204,7 +230,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect.poll(() => q(page).get('tab')).toBe('conform');
   });
 
-  test.fixme('[BH-db-catalog-030][BH-db-catalog-032] 스키마가 비거나 규칙 · 시스템 스키마면 폼 오류 · 저장 안 함, 모든 환경이 있으면 [새 원천] 없음', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-030][BH-db-catalog-032] 스키마가 비거나 규칙 · 시스템 스키마면 폼 오류 · 저장 안 함, 모든 환경이 있으면 [새 원천] 없음', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tadm');
     await page.getByRole('button', { name: '원천 관리', exact: true }).click();
     for (const [v, msg] of [
@@ -225,7 +251,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(page.locator('#pn-dc')).toContainText('이 시스템에는 운영 · 검증 · 개발 원천이 모두 있습니다');
   });
 
-  test.fixme('[BH-db-catalog-001][BH-db-catalog-008][BH-db-catalog-033] 머리 · 원천 고르기 · 주소, 수집 탭 원천 요약 · 3단계 카드 · 하단 안내', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-001][BH-db-catalog-008][BH-db-catalog-033] 머리 · 원천 고르기 · 주소, 수집 탭 원천 요약 · 3단계 카드 · 하단 안내', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti');
     await expect(page.locator('#dc-sys')).toHaveText('통합ERP · Oracle 19c');
     await expect(srcSel(page).getByRole('option', { name: `운영 · ${SYS}`, exact: true })).toHaveCount(1);
@@ -235,20 +261,21 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(pane(page)).toContainText('접속 수집(서버가 직접 조회)은 다음 단계(C4)에서 열립니다.');
   });
 
-  test.fixme('[BH-db-catalog-009] [추출 SQL 내려받기] — neodb-catalog-<원천>-oracle.sql을 받고 ‘DBA에게 전달해 실행하세요’', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-009] [추출 SQL 내려받기] — neodb-catalog-<원천>-oracle.sql을 받고 ‘DBA에게 전달해 실행하세요’', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti');
     const dl = page.waitForEvent('download');
     await page.locator('#dc-sql').click();
     const d = await dl;
     expect(d.suggestedFilename()).toBe(`neodb-catalog-SRC-${SYS}-OP-oracle.sql`);
-    const sql = (await d.createReadStream()).read()?.toString('utf8') ?? '';
+    // 스트림 read()는 데이터가 오기 전이면 null — 내려받은 파일을 다 받은 뒤 통째로 읽는다
+    const sql = await readFile(await d.path(), 'utf8');
     expect(sql.charCodeAt(0)).not.toBe(0xfeff);
     expect(sql).toContain('ALL_TAB_COLUMNS');
     expect(sql).toContain(`'${SYS}'`);
     await expect(toastWith(page, '추출 SQL(Oracle)을 내려받았습니다 — DBA에게 전달해 실행하세요')).toBeVisible();
   });
 
-  test.fixme('[BH-db-catalog-010] 수집 권한이 없는 기관 담당자 — [추출 SQL 내려받기] · [파일 고르기] 흐리게 + 이유, 아래 같은 안내', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-010] 수집 권한이 없는 기관 담당자 — [추출 SQL 내려받기] · [파일 고르기] 흐리게 + 이유, 아래 같은 안내', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'town');
     const W = 'Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다';
     for (const s of ['#dc-sql', '#dc-pick']) {
@@ -258,14 +285,15 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(pane(page)).toContainText(`수집(추출 SQL · 파일 올리기 · 판 저장)은 ${W}. 지금은 수집 이력과 테이블 · 컬럼을 볼 수 있습니다.`);
   });
 
-  test.fixme('[BH-db-catalog-012][BH-db-catalog-014][BH-db-catalog-036][BH-db-catalog-018] CSV 3개 → 미리보기(저장 전) · 수 · 첫 판/이전 판 대비 · 주 버튼 [판으로 저장] 하나 · [취소]', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-012][BH-db-catalog-014][BH-db-catalog-036][BH-db-catalog-018] CSV 3개 → 미리보기(저장 전) · 수 · 첫 판/이전 판 대비 · 주 버튼 [판으로 저장] 하나 · [취소]', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti');
     await expect(page.locator('#dc-pick')).toHaveText('파일 고르기');
     await pickFiles(page, FILES(SYS));
     const box = page.locator('#dc-prev');
     await expect(box.getByRole('heading', { name: '미리보기 — 아직 저장하지 않았습니다' })).toBeVisible();
     await expect(box).toContainText('파일: tables.csv');
-    await expect(box.locator('.dc-kv b')).toHaveText(['2', '3', '4']);
+    // 키 = 제약 이름 수(목업 dbcat.js counts — 스키마.테이블.제약 이름 고유 수): PK_PRJ_M · PK_PRJ_MBR_D · FK_MBR_PRJ = 3(행은 4)
+    await expect(box.locator('.dc-kv b')).toHaveText(['2', '3', '3']);
     await expect(box).toContainText(/첫 판입니다|이전 판\(CAT-/);
     await expect(page.locator('#dc-pick')).toHaveText('파일 다시 고르기');
     await expect(pane(page).locator('.btn.primary')).toHaveText(['판으로 저장']);
@@ -273,7 +301,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(box).toHaveCount(0);
   });
 
-  test.fixme('[BH-db-catalog-015][BH-db-catalog-016] 막는 문제 — 빨간 띠 · [판으로 저장] 흐리게(‘막는 문제를 먼저 해결하세요’), 경고 — 노란 띠 ‘경고 n종 — 저장할 수 있습니다’', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-015][BH-db-catalog-016] 막는 문제 — 빨간 띠 · [판으로 저장] 흐리게(‘막는 문제를 먼저 해결하세요’), 경고 — 노란 띠 ‘경고 n종 — 저장할 수 있습니다’', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti');
     await pickFiles(page, FILES(SYS).slice(0, 2));
     await expect(page.locator('#dc-prev .banner.danger b')).toHaveText(/^저장할 수 없습니다 — 막는 문제 \d+건$/);
@@ -286,8 +314,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await page.locator('#dc-cancel').click();
   });
 
-  test.fixme('[BH-db-catalog-034] 대소문자만 다른 테이블 이름(CI_T · ci_t) — 경고 ‘대소문자만 다른 이름(따로 저장 — …)’, 저장하면 둘 다 원래 철자로 따로 남음', async ({ page, accountAuth }) => {
-    void WAIT;
+  test('[BH-db-catalog-034] 대소문자만 다른 테이블 이름(CI_T · ci_t) — 경고 ‘대소문자만 다른 이름(따로 저장 — …)’, 저장하면 둘 다 원래 철자로 따로 남음', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti');
     // 같은 CSV를 실제 파서에 넣은 건수 = 2(테이블 묶음 CI_T/ci_t + 컬럼 묶음 CI_T.ID/ci_t.ID — 목업 dbcat.js와 같음): apps/web/test/db-catalog-parse.test.ts
     await pickFiles(page, dbcatBh034Csv(SYS).map((f) => csv(f.name, f.text)));
@@ -306,8 +333,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(pane(page).locator(`tr[data-t]`).filter({ hasText: /\bci_t\b/ })).toHaveCount(1);
   });
 
-  test.fixme('[BH-db-catalog-035] 테이블 파일의 모르는 열(COLUMN_NAME)은 ‘모르는 열(무시)’ 경고로 읽고, DATA_TYPE 없는 컬럼 파일은 ‘컬럼 파일로 보이지만 필수 열이 없습니다 — DATA_TYPE’ 하나로 막음(‘컬럼 파일이 없습니다’ 겹치지 않음)', async ({ page, accountAuth }) => {
-    void WAIT;
+  test('[BH-db-catalog-035] 테이블 파일의 모르는 열(COLUMN_NAME)은 ‘모르는 열(무시)’ 경고로 읽고, DATA_TYPE 없는 컬럼 파일은 ‘컬럼 파일로 보이지만 필수 열이 없습니다 — DATA_TYPE’ 하나로 막음(‘컬럼 파일이 없습니다’ 겹치지 않음)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti');
     // ① 테이블 파일에 모르는 열 COLUMN_NAME — 테이블 파일로 읽고 경고만
     const tUnk = csv('tables.csv', `SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS,NUM_ROWS,COLUMN_NAME\n${SYS},PRJ_M,TABLE,프로젝트,10,X\n${SYS},PRJ_MBR_D,TABLE,프로젝트 구성원,20,Y\n`);
@@ -329,7 +355,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await page.locator('#dc-cancel').click();
   });
 
-  test.fixme('[BH-db-catalog-017][BH-db-catalog-019][BH-db-catalog-021] [판으로 저장] → 확인 → 새 판 · 수집 이력 탭 · 안내, 이력 목록 열 · [테이블 보기]', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-017][BH-db-catalog-019][BH-db-catalog-021] [판으로 저장] → 확인 → 새 판 · 수집 이력 탭 · 안내, 이력 목록 열 · [테이블 보기]', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti');
     await pickFiles(page, FILES(SYS));
     await page.locator('#dc-save').click();
@@ -349,7 +375,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect.poll(() => [q(page).get('tab'), q(page).get('snap')]).toEqual(['tables', id]);
   });
 
-  test.fixme('[BH-db-catalog-020][BH-db-catalog-022] 판이 없는 원천은 ‘아직 수집한 판이 없습니다’ + [수집으로], 두 판 비교(같은 판 · 다른 판)', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-020][BH-db-catalog-022] 판이 없는 원천은 ‘아직 수집한 판이 없습니다’ + [수집으로], 두 판 비교(같은 판 · 다른 판)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti', `/db-catalog?system=${SYS}&src=SRC-${SYS}-DV&tab=hist`);
     await expect(pane(page)).toContainText('아직 수집한 판이 없습니다');
     await pane(page).getByRole('button', { name: '수집으로' }).click();
@@ -365,9 +391,13 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(page.locator('#dc-cmp')).toHaveText('서로 다른 두 판을 고르세요');
   });
 
-  test.fixme('[BH-db-catalog-023][BH-db-catalog-024][BH-db-catalog-025][BH-db-catalog-026][BH-db-catalog-027] 테이블 · 컬럼 — 판 고르기(최신) · 찾기(q=) · 칩(f=) · 행 → 패널(sel=) · 판 바꾸면 패널 닫힘', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-023][BH-db-catalog-024][BH-db-catalog-025][BH-db-catalog-026][BH-db-catalog-027] 테이블 · 컬럼 — 판 고르기(최신) · 찾기(q=) · 칩(f=) · 행 → 패널(sel=) · 판 바꾸면 패널 닫힘', async ({ page, accountAuth }) => {
+    // 판 바꾸기(027)를 늘 확인하도록 두 판을 API로 준비한다(F-1585 — 조건부 건너뜀 없음)
+    await apiSnap('tmulti', `SRC-${SYS}-OP`, FILES(SYS));
+    await apiSnap('tmulti', `SRC-${SYS}-OP`, FILES(SYS, `${SYS},T027_T,TABLE,판 바꾸기,1\n`));
     await open(page, accountAuth, 'town', `/db-catalog?system=${SYS}&src=SRC-${SYS}-OP&tab=tables`);
     await expect(page.locator('#dc-snap option').first()).toContainText('(최신)');
+    expect(await page.locator('#dc-snap option').count()).toBeGreaterThanOrEqual(2);
     await expect(pane(page).locator('table.dc-tables thead th')).toHaveText(['테이블', '종류', '코멘트', '컬럼', '행 수(추정)', 'PK']);
     await page.locator('#dc-q').fill('구성원');
     await expect.poll(() => q(page).get('q')).toBe('구성원');
@@ -382,14 +412,12 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(pn.getByRole('heading', { name: 'PRJ_MBR_D' })).toBeVisible();
     await expect(pn.locator('table.dc-cols tbody tr').first()).toContainText('PRJ_ID PK');
     await expect(pn.locator('table.dc-keys')).toContainText('PRJ_M(PRJ_ID) · CASCADE');
-    if ((await page.locator('#dc-snap option').count()) > 1) {
-      await page.locator('#dc-snap').selectOption({ index: 1 });
-      await expect.poll(() => q(page).get('sel')).toBeNull();
-      await expect(pn).not.toHaveClass(/open/);
-    }
+    await page.locator('#dc-snap').selectOption({ index: 1 });
+    await expect.poll(() => q(page).get('sel')).toBeNull();
+    await expect(pn).not.toHaveClass(/open/);
   });
 
-  test.fixme('[BH-db-catalog-003][BH-db-catalog-037] 원천을 바꾸면 미리보기 · 판 · 선택이 풀림', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-003][BH-db-catalog-037] 원천을 바꾸면 미리보기 · 판 · 선택이 풀림', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmulti', `/db-catalog?system=${SYS}&src=SRC-${SYS}-OP`);
     await pickFiles(page, FILES(SYS));
     await expect(page.locator('#dc-prev')).toBeVisible();
@@ -398,7 +426,7 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect.poll(() => q(page).get('src')).toBe(`SRC-${SYS}-QA`);
   });
 
-  test.fixme('[BH-db-catalog-011][BH-db-catalog-031] Admin이 원천을 수집 중지로 저장 → 경고 띠 · 수집 버튼 흐리게, 판은 그대로 보임 → 다시 사용', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-011][BH-db-catalog-031] Admin이 원천을 수집 중지로 저장 → 경고 띠 · 수집 버튼 흐리게, 판은 그대로 보임 → 다시 사용', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tadm', `/db-catalog?system=${SYS}&src=SRC-${SYS}-OP`);
     await page.getByRole('button', { name: '원천 관리', exact: true }).click();
     await page.locator('#sf-st').selectOption('중지');
@@ -414,9 +442,11 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await page.locator('#sf-st').selectOption('사용');
     await page.locator('#sf-save').click();
     await expect(toastWith(page, `원천 SRC-${SYS}-OP을(를) 저장했습니다 — 감사 로그에 남았습니다`)).toBeVisible();
+    // 첫 저장의 같은 글 알림이 남아 있을 수 있어, 다시 사용이 실제로 반영됐는지 원천 고르기로 확인한다(다음 행이 수집하므로)
+    await expect(srcSel(page).locator('option:checked')).toHaveText(`운영 · ${SYS}`);
   });
 
-  test.fixme('[BH-db-catalog-038] 확인 창을 연 사이 원천이 수집 중지되면 저장하지 않고 ‘이 원천은 수집 중지 상태입니다 — 저장하지 않았습니다’', async ({ page, accountAuth, browser }) => {
+  test('[BH-db-catalog-038] 확인 창을 연 사이 원천이 수집 중지되면 저장하지 않고 ‘이 원천은 수집 중지 상태입니다 — 저장하지 않았습니다’', async ({ page, accountAuth, browser }) => {
     await open(page, accountAuth, 'tmulti', `/db-catalog?system=${SYS}&src=SRC-${SYS}-OP`);
     await pickFiles(page, FILES(SYS));
     await page.locator('#dc-save').click();
@@ -424,29 +454,38 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     try {
       const L = await ok<{ items: { id: string; rev: number }[] }>(await adm.get(`/api/v1/systems/${SYS}/dbcat/sources`), '원천');
       const s = L.items.find((x) => x.id === `SRC-${SYS}-OP`)!;
-      await ok(await adm.post(`/api/v1/dbcat/sources/${s.id}/stop`, { headers: { 'if-match': String(s.rev) } }), '수집 중지');
+      const actor = await meId(adm);
+      await ok(await adm.post(`/api/v1/dbcat/sources/${s.id}/stop`, { headers: { 'if-match': String(s.rev), 'x-neodb-actor': actor } }), '수집 중지');
       await page.getByRole('dialog', { name: '판으로 저장' }).getByRole('button', { name: '판으로 저장' }).click();
       await expect(toastWith(page, '이 원천은 수집 중지 상태입니다 — 저장하지 않았습니다')).toBeVisible();
       const L2 = await ok<{ items: { id: string; rev: number }[] }>(await adm.get(`/api/v1/systems/${SYS}/dbcat/sources`), '원천');
-      await ok(await adm.post(`/api/v1/dbcat/sources/${s.id}/resume`, { headers: { 'if-match': String(L2.items.find((x) => x.id === s.id)!.rev) } }), '다시 사용');
+      await ok(await adm.post(`/api/v1/dbcat/sources/${s.id}/resume`, { headers: { 'if-match': String(L2.items.find((x) => x.id === s.id)!.rev), 'x-neodb-actor': actor } }), '다시 사용');
     } finally {
       await adm.dispose();
     }
     void browser;
   });
 
-  test.fixme('[BH-db-catalog-039][BH-db-catalog-040] 사용 중지한 시스템 — Admin은 그대로 열고 경고 띠 · 쓰기 흐림, 설정 권한 없는 계정은 다른 시스템을 열고 안내', async ({ page, accountAuth }) => {
+  test('[BH-db-catalog-039] 사용 중지한 시스템 — Admin은 그대로 열고 경고 띠 · 쓰기 흐림', async ({ page, accountAuth }) => {
     // 시스템 사용 중지 · 되살리기는 시스템 설정 API로(시험 시스템 따로)
     await ensureSystem('DCOFF', '카탈로그중지');
     const adm = await apiLogin(base(), 'tadm');
     try {
       const s = await ok<{ rev: number }>(await adm.get('/api/v1/systems/DCOFF'), '시스템');
-      await ok(await adm.post('/api/v1/systems/DCOFF/stop', { headers: { 'if-match': String(s.rev) }, data: {} }), '사용 중지');
+      await ok(await adm.post('/api/v1/systems/DCOFF/stop', { headers: { 'if-match': String(s.rev), 'x-neodb-actor': await meId(adm) }, data: {} }), '사용 중지');
     } finally {
       await adm.dispose();
     }
     await open(page, accountAuth, 'tadm', '/db-catalog?system=DCOFF');
     await expect(page.locator('#dc-sysw')).toContainText('사용 중지한 시스템입니다 — 수집 · 원천 변경을 할 수 없습니다');
+    expect(await page.locator('#dc-srcnew').getAttribute('aria-disabled')).toBe('true');
+    expect(await whyOf(page, '#dc-srcnew')).toBe('사용 중지한 시스템입니다 — 수집 · 원천 변경을 할 수 없습니다');
+  });
+
+  // 서버 결함(T-P5-204 이어받음): 설정 권한 없는 계정이 사용 중지 시스템의 원천 목록을 부르면 apps/api/src/dbcat/dbcat-sources.service.ts:69가
+  // 404 NOT_FOUND를 돌려줘 화면이 요청한 시스템 이름 · 상태를 알 수 없다(대체 안내 · 흐림 이유를 못 만듦). 서버가 sys(off · deleted)를 주면 푼다.
+  test.fixme('[BH-db-catalog-040] 사용 중지한 시스템을 설정 권한 없는 계정이 열면 다른 시스템을 열고 안내, 주소 system은 요청한 시스템', async ({ page, accountAuth }) => {
+    await ensureSystem('DCOFF', '카탈로그중지');
     await open(page, accountAuth, 'tmulti', '/db-catalog?system=DCOFF');
     await expect(toastWith(page, /^요청한 시스템 ‘카탈로그중지’은\(는\) 사용 중지됨 — 지금은 ‘통합ERP’을\(를\) 엽니다/)).toBeVisible();
     await expect(page.locator('#dc-sysw')).toContainText('지금 보는 것은 ‘통합ERP’입니다');
