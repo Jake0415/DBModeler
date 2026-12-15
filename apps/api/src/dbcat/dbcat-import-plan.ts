@@ -139,10 +139,11 @@ export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: Mo
       }
       // 이름만 다르고 부모 · 연결 컬럼 짝이 같은 FK는 관계 한 건(TP5209-02) — collab buildImport가 같은 부모 · 자식 · FK 짝 관계를 건너뛰는 것과 같은 열쇠.
       // 두 번째부터는 관계로도 FK 후보로도 세지 않는다(미리보기 = 보낸 계획 = 모델 = 감사 건수)
-      const linkKey = parent ? `${t.key}\u0000${parent.kind === 'table' ? `t:${parent.key}` : `e:${parent.id}`}\u0000${fkCols.map((k) => `${up(k.c)}>${up(k.rc)}`).sort().join('|')}` : null;
-      if (linkKey && linked.has(linkKey)) continue;
-      if (linkKey) linked.add(linkKey);
       if (parent && applyParent) {
+        const pairs = fkCols.map((k) => JSON.stringify([up(k.c), up(k.rc)])).sort();
+        const linkKey = JSON.stringify([t.key, parent, pairs]);
+        if (linked.has(linkKey)) continue;
+        linked.add(linkKey);
         rels.push({ child: t.key, k: name, parent, ident: fkCols.every((k) => pk.has(k.c)), mandatory: fkCols.every((k) => pk.has(k.c) || colOf.get(k.c)?.nl === 'N') });
         applyRels.push({ child: t.t, ...applyParent, columns: fkCols.map((k) => ({ col: k.c, parentCol: k.rc })), status: 'new', take: true });
       } else fkOnly += 1;
