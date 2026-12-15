@@ -18,7 +18,8 @@ import type { Ctx, DocCtl } from '../doc-ctl.js';
 import type { RpcReply } from '../rpc/server.js';
 import type { Store } from '../store.js';
 import type { MoveHoldChange, MoveHolds } from '../move-hold.js';
-import { runBatchTx } from './tx.js';
+import { runBatchTx, type BatchTxInput } from './tx.js';
+import { beginMoveIn, type MoveRefs } from './move-follow.js';
 import { BatchError, CommitUnknownError, type BatchKindHandler, type BuildResult, type ExtraDocRef } from './types.js';
 
 export interface BatchDeps {
@@ -237,8 +238,12 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
       if (!ctl || ctl.dead) return fail('unavailable', { message: '문서를 받을 수 없는 상태' });
       const deadline = now() + deps.cfg.batchTimeoutMs;
       let end: () => void;
+      let refs: MoveRefs | undefined;
       try {
-        end = await ctl.batchBegin(deadline, deps.signal);
+        if (req.kind === 'move_in' && Array.isArray(req.audit.after?.refsFollow) && req.audit.after.refsFollow.length) {
+          refs = await beginMoveIn(deps, ctl, req, deadline);
+          end = refs.end;
+        } else end = await ctl.batchBegin(deadline, deps.signal);
       } catch (e) {
         deps.log(`${tag} — 시작 못 함: ${(e as Error).message}`);
         return fail('unavailable', { message: (e as Error).message });
@@ -248,7 +253,7 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
         // 여기(문을 닫고 구간 · 대기열을 비운 뒤)서 고정이 아니면 이 묶음이 끝날 때까지 고정되지 않는다
         // 시스템 복구(move_revert — TP5103-01)는 고정 중에도 원본을 되살린다 — 같은 트랜잭션에서 고정을 무효화(rev + 1 — tx.ts freezeVoidSql · 수정 2 TP5103-06)
         if (ctl.isFrozen && !h.systemRecovery) return fail('locked', { message: '확정 신청 고정 중 — 고정이 풀린 뒤 다시' });
-        return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag, prepared);
+        return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag, prepared, refs);
       } finally {
         end();
       }
@@ -264,13 +269,48 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
 
 async function apply(
   deps: BatchDeps, ctl: DocCtl, h: BatchKindHandler, req: NonNullable<ReturnType<typeof parseBatchRequest>>,
-  areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown,
+  areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown, refs?: MoveRefs,
 ): Promise<RpcReply> {
   // TP2406kc-06: 쓰기 차례를 얻은 뒤 계획을 만들기 전에 같은 요청 키의 첫 결과를 다시 본다 — 겹친 요청이 첫 요청이 바꾼 문서로 계획을 다시 만들지 않게
   const early = await replayWithin(deps.store.db, h, req, deadline, now, deps.signal);
   if (early) { dropIfBehind(deps, ctl.name, early, tag); return ok(early); }
   // T-P5-103 원본 저장 확인(move_out) — 요청이 본 순번 뒤 저장된 편집이 있으면(관련 없는 편집이라도) 409 stale
   if (h.strictBaseSeq && req.baseSeq !== ctl.lastSeq) return fail('stale', { message: `source_unsaved — 요청 순번 ${req.baseSeq} · 문서 순번 ${ctl.lastSeq}` });
+  const plan = planBatch(deps, ctl, h, req, areaId, ver, deadline, now, tag, prepared);
+  if ('status' in plan) return plan;
+  const { input, applied } = plan;
+  const changeBatchId = input.ctx.changeBatchId;
+  if (refs) input.beforeCommit = refs.prepare(input.built.createdIds[0]!, planBatch);
+  let res;
+  try {
+    res = await (deps.runTx ?? runBatchTx)(input);
+  } catch (e) {
+    if (e instanceof CommitUnknownError) {
+      // 커밋 결과가 불명이면 쓰기 문을 닫은 채 저장 행을 확인한다. 같은 커밋에 든 참조도 함께 반영하거나 무효화한다.
+      const committed = await deps.store.batchCommitted(changeBatchId).catch(() => null);
+      if (committed !== true) {
+        deps.log(`${tag} — 커밋 결과 불명(${e.message}) → ${committed === false ? '저장 행 없음' : '확인 실패'}, 문서 무효화`);
+        ctl.invalidate('서버 묶음 커밋 결과 불명');
+        refs?.invalidate();
+        return fail('unavailable', { message: 'collab 커밋 결과 불명 — 다시 시도' });
+      }
+      deps.log(`${tag} — 커밋 결과 불명 → 저장 행 확인됨, 반영`);
+    } else {
+      if (e instanceof BatchError && e.extra.ownerConflict) ctl.ownerConflict();
+      if (!(e instanceof BatchError)) deps.log(`${tag} — 트랜잭션 되돌림: ${(e as Error).message}`);
+      throw e;
+    }
+  }
+  if (res?.kind === 'replayed') { dropIfBehind(deps, ctl.name, res.reply, tag); return ok(res.reply); }
+  refs?.publish();
+  return applied();
+}
+
+/** 쓰기 문을 닫은 문서에서 검증한 갱신과 커밋 뒤에만 부를 반영 함수를 만든다. */
+export function planBatch(
+  deps: BatchDeps, ctl: DocCtl, h: BatchKindHandler, req: BatchRequest,
+  areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown,
+): { input: BatchTxInput; applied: () => RpcReply } | RpcReply {
   const changeBatchId = randomUUID();
   const ctx = { areaId, ver, changeBatchId, at: new Date(now()).toISOString() };
   // ④ 작업용 사본에서 갱신 만들기 — 실제 문서는 커밋 뒤에만 바뀐다
@@ -305,27 +345,8 @@ async function apply(
       deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
       return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}), ...(built.skipped ? { review: built.skipped } : {}) });
     };
-    let res;
-    try {
-      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen });
-    } catch (e) {
-      if (e instanceof CommitUnknownError) {
-        // 커밋 결과 불명 — 쓰기 문을 닫은 채(end 전) 저장 행을 확인한다. 커밋됐으면 문서에 반영하고 성공, 확인할 수 없거나 없으면 문서를 무효화(DB에서 다시 적재)하고 503
-        const committed = await deps.store.batchCommitted(changeBatchId).catch(() => null);
-        if (committed === true) {
-          deps.log(`${tag} — 커밋 결과 불명 → 저장 행 확인됨, 반영`);
-          return applied();
-        }
-        deps.log(`${tag} — 커밋 결과 불명(${e.message}) → ${committed === false ? '저장 행 없음' : '확인 실패'}, 문서 무효화`);
-        ctl.invalidate('서버 묶음 커밋 결과 불명');
-        return fail('unavailable', { message: 'collab 커밋 결과 불명 — 다시 시도' });
-      }
-      if (e instanceof BatchError && e.extra.ownerConflict) ctl.ownerConflict();
-      if (!(e instanceof BatchError)) deps.log(`${tag} — 트랜잭션 되돌림: ${(e as Error).message}`);
-      throw e;
-    }
-    if (res.kind === 'replayed') { dropIfBehind(deps, ctl.name, res.reply, tag); return ok(res.reply); }
-    return applied();
+    const input = { db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen };
+    return { input, applied };
   } finally {
     copy.destroy();
   }

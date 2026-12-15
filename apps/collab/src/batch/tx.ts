@@ -37,7 +37,9 @@ export const freezeVoidSql = (areaId: string, ver: number) =>
   sql`update model.model_versions set rev = rev + 1, updated_at = now() where area_id = ${areaId} and ver = ${ver}`;
 
 export interface BatchTxInput {
-  db: Db;
+  db: Pick<Db, 'transaction'>;
+  /** 이동 대상과 제3영역을 함께 커밋한다. 참조마다 같은 트랜잭션 안에 저장점을 둔다. */
+  beforeCommit?: (tx: DbTx) => Promise<void>;
   areaId: string;
   ver: number;
   req: BatchRequest;
@@ -196,6 +198,10 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
       throw new BatchError('audit_failed', {}, `감사 넣기 실패 — ${(e as Error).message}`);
     }
     left();
+    if (o.beforeCommit) {
+      await o.beforeCommit(tx);
+      left();
+    }
     return { kind: 'done' } as BatchTxResult;
   }
 }
