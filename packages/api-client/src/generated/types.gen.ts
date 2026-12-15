@@ -5283,6 +5283,13 @@ export type EditionItemPage = {
  */
 export type EditionVer = string;
 
+export type EntityLibrary = {
+    items: Array<LibraryEntry>;
+    refCopy: 'full';
+    rule: 'source-latest-confirmed-lib-flag';
+    systemCode: string;
+};
+
 /**
  * 옮기기 거절 오류의 detail — side = 이유가 원본(source) · 대상(target) 영역 중 어디 것인지, msg = 목업 문구(domain entityMoveGate)
  */
@@ -6020,6 +6027,66 @@ export type JudgeRebuildAccepted = {
 export type JudgeRebuildRequest = {
     areaId?: string;
     ver?: number;
+};
+
+/**
+ * @neodb/domain LibraryEntry
+ */
+export type LibraryEntry = {
+    /**
+     * 원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common)
+     */
+    areaId: string;
+    areaName: string;
+    /**
+     * 원본 최신 확정본 ver(없거나 공통 묶음 0)
+     */
+    base: number;
+    common?: true;
+    entityId: string;
+    name: string;
+    /**
+     * 작업본에서만 등록(‘확정 대기’)
+     */
+    pending?: true;
+    phys: string;
+    /**
+     * 원본 최신 확정본에 지금 등록 — 새로 가져올 수 있는 조건
+     */
+    reg: boolean;
+    /**
+     * ‘알림 <n>곳’
+     */
+    stale: number;
+    /**
+     * 작업본에서 해제(‘해제 대기’ — 확정까지 reg 유지)
+     */
+    unreg?: true;
+    uses: Array<LibraryUse>;
+};
+
+export type LibraryRegisterResult = {
+    areaId: string;
+    entityId: string;
+    lib: boolean;
+    /**
+     * registered 확정본에도 등록 · pending 확정 대기 · unreg_pending 해제 대기 · unregistered 해제
+     */
+    state: 'registered' | 'pending' | 'unreg_pending' | 'unregistered';
+};
+
+export type LibraryUse = {
+    areaId: string;
+    areaName: string;
+    common?: true;
+    /**
+     * ‘갱신 필요’ — 원본 최신 확정본보다 옛 판
+     */
+    stale: boolean;
+    /**
+     * 참조한 원본 판(공통 묶음 0)
+     */
+    ver: number;
 };
 
 export type LogicalType = {
@@ -8793,6 +8860,11 @@ export type StopUserRequest = {
     why: string;
 };
 
+/**
+ * 제외할 테이블 유형(엔터티 유형 — @neodb/domain SYSCOL_EXCLUDABLE)
+ */
+export type SyscolExcludable = 'external' | 'virtual' | 'retired';
+
 export type System = {
     adminRequest?: PendingAdminRequest;
     code: string;
@@ -8863,6 +8935,51 @@ export type SystemColumn = {
      * 표준 용어
      */
     term: string;
+    termId?: string | null;
+    type: string;
+};
+
+export type SystemColumnAdd = {
+    /**
+     * 필수(NOT NULL)
+     */
+    req: boolean;
+    termId: string;
+};
+
+export type SystemColumnCandidate = {
+    /**
+     * 도메인 이름(없으면 빈 문자열)
+     */
+    domain: string;
+    /**
+     * ‘이미 있음’
+     */
+    dup: boolean;
+    name: string;
+    term: string;
+    termId: string;
+    /**
+     * 도메인 물리 타입
+     */
+    type: string;
+};
+
+export type SystemColumnCandidateList = {
+    items: Array<SystemColumnCandidate>;
+};
+
+/**
+ * @neodb/domain SystemColumnDef
+ */
+export type SystemColumnW2 = {
+    name: string;
+    req: boolean;
+    term: string;
+    /**
+     * 사전 용어 id(옛 기본 네 줄은 null)
+     */
+    termId: string | null;
     type: string;
 };
 
@@ -8872,6 +8989,7 @@ export type SystemColumns = {
      */
     codeTableRegOnly: boolean;
     cols: Array<SystemColumn>;
+    excl?: Array<SyscolExcludable>;
     /**
      * 논리 모델에는 표시하지 않음
      */
@@ -8881,7 +8999,25 @@ export type SystemColumns = {
 
 export type SystemColumnsUpdate = {
     codeTableRegOnly?: boolean;
+    excl?: Array<SyscolExcludable>;
     hideInLogical?: boolean;
+};
+
+/**
+ * W2 시스템 컬럼 세트(기관 공통 하나 — D-159 ⑧). 기존 SystemColumns(apps/api system-life-contract)에 termId · excl을 더한 모양 — 404가 기존 systemLifeGetColumns · systemLifeUpdateColumns 응답을 이 모양으로 넓힌다(SystemColumnsExtraFields)
+ */
+export type SystemColumnsW2 = {
+    /**
+     * 코드성 테이블(_R)은 등록(REG…) 컬럼만
+     */
+    codeTableRegOnly: boolean;
+    cols: Array<SystemColumnW2>;
+    /**
+     * 빈 배열 = 제외 없음(목업 W2_EXCL 선택지 — domain SYSCOL_EXCL_PRESETS)
+     */
+    excl: Array<SyscolExcludable>;
+    hideInLogical: boolean;
+    rev: number;
 };
 
 export type SystemCreate = {
@@ -11654,6 +11790,144 @@ export type ModelEntitiesGetMovePlanResponses = {
 };
 
 export type ModelEntitiesGetMovePlanResponse = ModelEntitiesGetMovePlanResponses[keyof ModelEntitiesGetMovePlanResponses];
+
+export type ModelUnregisterLibraryEntityData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * 원본 영역 작업본의 엔터티 안정 id(model-doc)
+         */
+        entityId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/entity-library/{entityId}';
+};
+
+export type ModelUnregisterLibraryEntityErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · CONFLICT_FROZEN · LIBRARY_IN_USE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type ModelUnregisterLibraryEntityError = ModelUnregisterLibraryEntityErrors[keyof ModelUnregisterLibraryEntityErrors];
+
+export type ModelUnregisterLibraryEntityResponses = {
+    /**
+     * 해제함(이미 해제면 지금 상태)
+     */
+    200: LibraryRegisterResult;
+};
+
+export type ModelUnregisterLibraryEntityResponse = ModelUnregisterLibraryEntityResponses[keyof ModelUnregisterLibraryEntityResponses];
+
+export type ModelRegisterLibraryEntityData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * 원본 영역 작업본의 엔터티 안정 id(model-doc)
+         */
+        entityId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/entity-library/{entityId}';
+};
+
+export type ModelRegisterLibraryEntityErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · CONFLICT_FROZEN · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type ModelRegisterLibraryEntityError = ModelRegisterLibraryEntityErrors[keyof ModelRegisterLibraryEntityErrors];
+
+export type ModelRegisterLibraryEntityResponses = {
+    /**
+     * 등록함(이미 등록이면 지금 상태)
+     */
+    200: LibraryRegisterResult;
+};
+
+export type ModelRegisterLibraryEntityResponse = ModelRegisterLibraryEntityResponses[keyof ModelRegisterLibraryEntityResponses];
 
 export type ExportsListData = {
     body?: never;
@@ -21579,6 +21853,171 @@ export type SystemLifeUpdateColumnsResponses = {
 
 export type SystemLifeUpdateColumnsResponse = SystemLifeUpdateColumnsResponses[keyof SystemLifeUpdateColumnsResponses];
 
+export type SystemLifeListColumnCandidatesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 검색어(용어 · 물리명)
+         */
+        q?: string;
+    };
+    url: '/api/v1/system-columns/candidates';
+};
+
+export type SystemLifeListColumnCandidatesErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type SystemLifeListColumnCandidatesError = SystemLifeListColumnCandidatesErrors[keyof SystemLifeListColumnCandidatesErrors];
+
+export type SystemLifeListColumnCandidatesResponses = {
+    /**
+     * 후보
+     */
+    200: SystemColumnCandidateList;
+};
+
+export type SystemLifeListColumnCandidatesResponse = SystemLifeListColumnCandidatesResponses[keyof SystemLifeListColumnCandidatesResponses];
+
+export type SystemLifeAddColumnData = {
+    body: SystemColumnAdd;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/system-columns/cols';
+};
+
+export type SystemLifeAddColumnErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeAddColumnError = SystemLifeAddColumnErrors[keyof SystemLifeAddColumnErrors];
+
+export type SystemLifeAddColumnResponses = {
+    /**
+     * 더함(이미 있으면 지금 값)
+     */
+    200: SystemColumnsW2;
+};
+
+export type SystemLifeAddColumnResponse = SystemLifeAddColumnResponses[keyof SystemLifeAddColumnResponses];
+
+export type SystemLifeRemoveColumnData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 컬럼명(대소문자 무시)
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/system-columns/cols/{name}';
+};
+
+export type SystemLifeRemoveColumnErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeRemoveColumnError = SystemLifeRemoveColumnErrors[keyof SystemLifeRemoveColumnErrors];
+
+export type SystemLifeRemoveColumnResponses = {
+    /**
+     * 뺌(없으면 지금 값)
+     */
+    200: SystemColumnsW2;
+};
+
+export type SystemLifeRemoveColumnResponse = SystemLifeRemoveColumnResponses[keyof SystemLifeRemoveColumnResponses];
+
 export type CatalogListSystemsData = {
     body?: never;
     path?: never;
@@ -22247,6 +22686,52 @@ export type SystemLifeRemoveResponses = {
 };
 
 export type SystemLifeRemoveResponse = SystemLifeRemoveResponses[keyof SystemLifeRemoveResponses];
+
+export type ModelListEntityLibraryData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/entity-library';
+};
+
+export type ModelListEntityLibraryErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelListEntityLibraryError = ModelListEntityLibraryErrors[keyof ModelListEntityLibraryErrors];
+
+export type ModelListEntityLibraryResponses = {
+    /**
+     * 라이브러리(사용처 많은 순 → 이름)
+     */
+    200: EntityLibrary;
+};
+
+export type ModelListEntityLibraryResponse = ModelListEntityLibraryResponses[keyof ModelListEntityLibraryResponses];
 
 export type ModelImportsUploadData = {
     body: ModelImportUpload;
