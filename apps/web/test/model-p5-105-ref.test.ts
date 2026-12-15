@@ -141,7 +141,20 @@ describe('addRef', () => {
     expect(d2.placeHere).toHaveBeenCalledWith('r1', { x: 7, y: 9 });
     expect(logical).toHaveBeenCalledTimes(1);
   });
-  it('[BH-model-111] 시스템 ERD 카드 — 이미 참조 중 = ‘이미 이 영역에서 참조 중입니다’ · 같은 엔터티가 이 영역에 = ‘… 참조로 가져올 필요가 없습니다’', async () => {
+  it('[BH-model-395] TP5105-11 조회 응답 전에 표기를 바꿔도 놓을 때의 표기 · 배율로 한 번만 바꾼 좌표를 저장한다', async () => {
+    // 놓을 때 = 통합 보기(배율 2) → 후보 조회 중 논리 보기로 전환
+    let mode: 'A' | 'L' = 'A';
+    const logical = vi.fn((p: { x: number; y: number }) => (mode === 'A' ? { x: p.x / 2, y: p.y / 2 } : p));
+    const base = apiOf().api;
+    const call = base.call as unknown as (op: string, req: unknown) => Promise<unknown>;
+    const api = { call: async (op: string, req: unknown) => ((mode = 'L'), call(op, req)) } as unknown as ApiClient;
+    const doc = docWith();
+    await addRef(SRC, 'cust', deps(doc, api, { logical }), { x: 400, y: 160 });
+    expect(logical).toHaveBeenCalledTimes(1);
+    const pos = (doc.getMap('views').get('all') as Y.Map<unknown>).get('pos') as Y.Map<{ x: number; y: number }>;
+    expect(pos.get('cust')).toEqual({ x: 200, y: 80 });
+  });
+  it('[BH-model-111] 시스템 ERD 카드 — 이미 참조 중 =‘이미 이 영역에서 참조 중입니다’ · 같은 엔터티가 이 영역에 = ‘… 참조로 가져올 필요가 없습니다’', async () => {
     const ref = docWith([{ id: 'r1', name: '고객', phys: 'TB_CUST', ref: { area: SRC, id: 'cust', ver: 1 }, attrs: [] }]);
     const d1 = deps(ref, apiOf().api, { card: true });
     await addRef(SRC, 'cust', d1);

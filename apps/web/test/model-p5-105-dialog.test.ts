@@ -162,7 +162,30 @@ describe('MoveEntityDialog', () => {
     release(OK);
     await waitFor(() => expect(p.onMoved).toHaveBeenCalledWith(OK.data, '주문'));
   });
-  it('[BH-model-419] TP5105-02 현재 대상의 영향을 다 읽기 전엔 [옮기기] 막음 · 대상 바꾸면 이전 영향 지움 · 조회 실패 이유', async () => {
+  it('[BH-model-425] TP5105-01 수정 2 — 옮기기 요청을 보내는 그 틱(화면 반영 전)에 들어온 Esc · [취소]도 창을 닫지 않는다', async () => {
+    let release: (v: unknown) => void = () => {};
+    let p: ReturnType<typeof open> | null = null;
+    const api = {
+      call: vi.fn(async (op: string, req: { query?: { to?: string } }) => {
+        if (op === 'modelEntitiesGetMovePlan') return { ok: true, status: 200, etag: null, data: { ...PLAN(), impact: req.query?.to ? IMPACT : null } };
+        // POST가 시작된 바로 그 틱 — React가 busy='post'를 그리기 전에 Esc · [취소]가 들어온다
+        screen.getByRole('dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        screen.getByRole('button', { name: '취소' }).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        expect(p!.onCancel).not.toHaveBeenCalled();
+        return new Promise((ok) => (release = ok));
+      }),
+    } as unknown as ApiClient;
+    p = open(api);
+    await waitFor(() => expect((goBtn() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(api.call).toHaveBeenCalledWith('modelEntitiesMove', expect.anything()));
+    expect(p.onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    release(OK);
+    await waitFor(() => expect(p!.onMoved).toHaveBeenCalledWith(OK.data, '주문'));
+    expect(p.onCancel).not.toHaveBeenCalled();
+  });
+  it('[BH-model-419] TP5105-02현재 대상의 영향을 다 읽기 전엔 [옮기기] 막음 · 대상 바꾸면 이전 영향 지움 · 조회 실패 이유', async () => {
     const pend: Record<string, (v: unknown) => void> = {};
     const plan = PLAN({ targets: [{ areaId: B, name: '주문', ok: true, reason: null, msg: null }, { areaId: C, name: '정산', ok: true, reason: null, msg: null }] });
     const api = {

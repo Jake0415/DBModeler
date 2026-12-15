@@ -69,6 +69,8 @@ export async function addRef(src: string, id: string, d: RefImportDeps, at?: { x
     }
     return null;
   }
+  // 놓은 자리는 놓을 때의 표기 · 배율로 지금 한 번만 논리 좌표로 바꾼다 — 조회 응답 전에 보기를 바꿔도 그대로(TP5105-11 · 목업 3393)
+  const dropAt = at ? d.logical(at) : null;
   const cand = await d.api.call('modelRefsListCandidates', { path: { areaId: d.here } }).catch(() => undefined);
   if (!cand?.ok) {
     d.toast(failureSentence(IMPORT_FAIL, cand?.error), 'danger');
@@ -117,7 +119,7 @@ export async function addRef(src: string, id: string, d: RefImportDeps, at?: { x
   }
   if (!d.guard()) return null;
   const n = liveItems(d.doc).entities.length;
-  const p = at ? d.logical(at) : { x: 60 + (n % 5) * 60, y: 60 };
+  const p = dropAt ?? { x: 60 + (n % 5) * 60, y: 60 };
   const r = importRefCopies(
     d.doc,
     [{ source: { area: src, id, ver: area.baseVer, entity: { name: entity.name, phys: entity.phys, desc: entity.desc, attrs: entity.attrs.map(({ id: _id, ...a }) => a) } }, localId: row.localId, x: Math.round(p.x / 8) * 8, y: Math.round(p.y / 8) * 8, ...(d.viewId !== ALL ? { view: d.viewId } : {}) }],

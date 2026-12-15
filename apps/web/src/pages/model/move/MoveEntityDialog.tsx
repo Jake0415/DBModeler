@@ -44,6 +44,8 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
   const [why, setWhy] = useState<string | null>(null);
   /** 'plan' = 실행 직전 계획 다시 읽는 중(취소하면 중단) · 'post' = 옮기기 요청을 보냄(결과까지 취소 막음) — TP5105-01 */
   const [busy, setBusy] = useState<false | 'plan' | 'post'>(false);
+  // 실행 단계의 동기 값 — 화면이 busy='post'를 그리기 전에 들어온 [취소] · Esc도 이 값으로 막는다(TP5105-01 · BH-model-425)
+  const stage = useRef<false | 'plan' | 'post'>(false);
   const run = useRef<AbortController | null>(null);
   const sel = useRef<HTMLSelectElement>(null);
   const no = useRef<HTMLButtonElement>(null);
@@ -90,7 +92,7 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
   // 현재 대상의 영향 목록이 준비될 때까지 실행을 막는다(TP5105-02 — 목업 3444 ~ 3454는 열 때 이미 계산돼 있다)
   const blocked = !plan || !!reason || !!busy || (!!cur && cur.ok && !mine?.data);
   const cancel = () => {
-    if (busy === 'post') return; // 보낸 뒤엔 결과 확인까지 닫지 않는다
+    if (stage.current === 'post') return; // 보낸 뒤엔 결과 확인까지 닫지 않는다
     run.current?.abort();
     p.onCancel();
   };
@@ -114,6 +116,7 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
     if (!x.saved()) return setWhy(MOVE_UNSAVED);
     const ctl = new AbortController();
     run.current = ctl;
+    stage.current = 'plan';
     setBusy('plan');
     try {
       // 실행 직전 다시 판정 — 그사이 모델 · 대상 상태가 바뀌었을 수 있다(목업 3467 plan()). 이 사이 [취소] · Esc면 중단하고 보내지 않는다(TP5105-01)
@@ -127,6 +130,7 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
       if (!t || !t.ok) return setWhy(t?.msg ?? '이 영역으로는 옮길 수 없습니다');
       if (!P.current.saved()) return setWhy(MOVE_UNSAVED);
       if (ctl.signal.aborted) return;
+      stage.current = 'post';
       setBusy('post');
       const o = await runMove({ api: x.api, from: x.from, entityId: x.entity.id, to, baseSeq: fresh.data.baseSeq, actor: x.actor, key: newKey() }, undefined, x.waits);
       if (o.kind === 'ok') return P.current.onMoved(o.data, t.name);
@@ -134,7 +138,10 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
       P.current.onFail(o.text);
     } finally {
       if (run.current === ctl) run.current = null;
-      if (!ctl.signal.aborted) setBusy(false);
+      if (!ctl.signal.aborted) {
+        stage.current = false;
+        setBusy(false);
+      }
     }
   };
 

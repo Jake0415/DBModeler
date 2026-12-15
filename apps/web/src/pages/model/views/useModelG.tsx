@@ -384,6 +384,8 @@ export function useModelG(d: GDeps) {
   /** 참조 가져오기 — 트리 끌어 놓기 · 트리 메뉴 · 시스템 전체 ERD 공통 카드(refImport.addRef 하나) */
   const importRef = (src: string, id: string, o: { at?: { x: number; y: number }; card?: boolean } = {}): Promise<string | null> => {
     const x = L.current;
+    // 놓을 때의 표기 · 배율을 잡아 둔다 — 조회 중 보기를 바꿔도 이 값으로 변환(TP5105-11)
+    const lay = x.layout, sp = x.spread;
     return addRef(
       src,
       id,
@@ -401,7 +403,7 @@ export function useModelG(d: GDeps) {
         placeHere,
         inView: (eid) => inView(L.current.items, L.current.viewId, eid),
         // 통합 보기는 펼친 배치로 보인다 — 놓은 자리를 논리 좌표로 한 번만 바꾼다(TP5105-06)
-        logical: (p) => unspreadPos(p, L.current.layout, L.current.spread),
+        logical: (p) => unspreadPos(p, lay, sp),
         card: o.card,
       },
       o.at,
