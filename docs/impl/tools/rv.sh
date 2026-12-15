@@ -1,4 +1,5 @@
 # usage: rv.sh <worktree> <title> <spec> [effort] [tag]
+# RV_MODEL: 리뷰 모델(기본 gpt-6.2-sol). 재리뷰 3회차부터 RV_MODEL=gpt-6.3-astra (2026-12-15 사용자 지시, D-166).
 # Codex 리뷰어를 띄우고 **보고가 나올 때까지 기다린 뒤** 결과 요약을 출력하고 끝난다(백그라운드 실행 권장 — 끝나면 조정자가 깨어남).
 # 2026-12-08: codex read-only 샌드박스는 orca brief · worker_done이 EPERM → 완료 알림이 오지 않아 무한 대기가 생겼다. 그래서
 #   ① 지시 원문을 터미널로 직접 보내고 ② codex 세션 기록(~/.codex/sessions)에서 최종 보고를 감시해 ③ 찾으면 터미널을 닫고 작업을 completed로 바꾼다.
@@ -6,7 +7,7 @@ S=$(cygpath -m "${RV_TMP:-$TEMP}"); DIR=$(cygpath -m "$(cd "$(dirname "$0")" && 
 E=${4:-medium}; TAG=${5:-$(basename "$3" .md | sed 's/^T-P2-//; s/-\(re\)\?review[0-9]*$//')}
 MAXMIN=${RV_MAXMIN:-90}
 START=$(node -e "console.log(Date.now())")
-RTK_DISABLED=1 orca terminal create --worktree "path:C:/Users/ysh/orca/workspaces/DBModeler/$1" --title "$2" --command "codex -s read-only -a never -c windows.sandbox=unelevated -m gpt-6.2-sol -c model_reasoning_effort=$E" --json > $S/tc_$1.json
+RTK_DISABLED=1 orca terminal create --worktree "path:C:/Users/ysh/orca/workspaces/DBModeler/$1" --title "$2" --command "codex -s read-only -a never -c windows.sandbox=unelevated -m ${RV_MODEL:-gpt-6.2-sol} -c model_reasoning_effort=$E" --json > $S/tc_$1.json
 H=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$S/tc_$1.json','utf8')).result.terminal.handle)")
 RTK_DISABLED=1 orca terminal wait --terminal $H --for tui-idle --timeout-ms 60000 --json >/dev/null 2>&1
 RUN=${NEODB_RUN:-$(cat "$(dirname "$0")/RUN" 2>/dev/null | tr -d '\r\n ')}; RUN=${RUN:-run_aa83e9a41350}

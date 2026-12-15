@@ -1632,3 +1632,9 @@
 | F-1631 | [TP5006-06] e2e/behaviors/p4-g6s5-home.spec.ts:709 — BH-home-012가 승인 응답을 버리고 집계 1건 이상만 확인. 이번 문서의 재검사 실패 · 집계 증가 · 문서 링크 단언 | 중간 | FE | P5 G6 전 |
 | F-1632 | [TP5006-07] apps/web/src/pages/excel-import/ExcelImportPage.tsx:947 — 겹침 대상 행 번호가 남아 파일 바꾸면 같은 번호 행 자동 선택. 대상 행을 묶음 ID에 묶고 선택 뒤 초기화 | 중간 | FE | P5 G6 전 |
 | F-1633 | [TP5005-08] apps/web/src/pages/settings/SettingsPage.tsx:455 — 정책 캐시 만료 뒤 조회가 늦으면 30프레임 안에 입력 칸이 안 나타나 BH-settings-029 포커스가 빠짐. 오류 입력 칸이 그려질 때 포커스 | 중간 | FE | P5 G6 전 |
+| F-1634 | [TP5211-03] apps/worker/src/dbcat/csv-count.ts:125 — api · worker가 잘라 버린 뒷부분의 C1(제어 문자)을 놓쳐 전체 바이트 검사가 빠짐 | 중간 | BE | P5 G6 전 |
+| F-1635 | [TP5211-04] apps/api/src/dbcat/dbcat-schema-spelling.ts:17 — 첫 원천 App의 실제 스키마가 비어 있으면 철자 비교 기준이 빠짐 | 중간 | BE | P5 G6 전 |
+| F-1636 | [TP5211-05] apps/api/test/integration/dbcat-dbms-csv.test.ts:90 — API 종료 · PG 연결 종료가 실패하면 DBMS 컨테이너가 남음(finally 정리) | 중간 | 도구 | P5 G6 전 |
+| F-1637 | [속도] [TP5103-12] apps/collab/src/batch/kinds/move.ts:207 — 연쇄 이동(A→B 참조 반영 전 B→C 끝남)에서 사라진 B를 가리키는 제3영역 참조가 refsFollowed에 들어감. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
+| F-1638 | [속도] [TP5103-13] apps/collab/src/batch/move-follow.ts:39 — 참조 결과 감사 저장 실패 시 커밋한 변경이 남고 409. 되돌리고 500 SERVER_AUDIT_FAILED. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
+| F-1639 | [TP5103-14] apps/api/src/model-cross-area/collab-move.client.ts:36 — 503 + audit_failed 본문을 확정 실패로 분류. 503은 결과 불명(CollabApplyClient 선례) | 중간 | BE · T-P5-103b | P5 G6 전 |

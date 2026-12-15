@@ -49,3 +49,16 @@
 ## 재리뷰 4 (2026-12-15, gpt-6.2-sol high) — 커밋 1d500431
 치명 0 · 높음 0 · 중간 1 · 낮음 1 → **통과**. TP5103-01 고쳐짐. TP5103-10(중간) → F-1627, TP5103-11(낮음) → F-1628.
 - 병합 조건(D-161 · D-163): main 병합 · 키 규약 통일 · MODEL_MOVE_PORT 실제 collab 연결 · 실제 collab 재시도 통합 시험 → [수정 5](../specs/T-P5-103-fix5.md)(Codex astra high, 마지막 회차).
+
+- 수정 5 결과(커밋 6d29efdd, Codex astra high): 키 규약 · 실제 포트 · 제3영역 참조 반영(B안) · 실제 collab 재시도 통합 시험. 단위 681 · 통합 38 ~ 39 통과(작업자 보고).
+
+## 재리뷰 5 (2026-12-15, gpt-6.2-sol high) — 커밋 6d29efdd
+치명 0 · 높음 2 · 중간 1 · 낮음 0 → 마지막 회차 — **조정자 결정 D-165: 채택 · 병합, 남은 높음은 T-P5-103b**
+
+| 번호 | 심각도 | 위치 | 내용 | 처리 |
+|---|---|---|---|---|
+| TP5103-12 | 높음 | apps/collab/src/batch/kinds/move.ts:207 | A→B의 참조 반영 전에 B→C가 끝나면 사라진 B를 가리키는 제3영역 참조가 refsFollowed에 들어감 — 연쇄 이동 직렬화 | F-1637 [속도] · 103b |
+| TP5103-13 | 높음 | apps/collab/src/batch/move-follow.ts:39 | 참조 결과 감사 저장 실패 시 커밋한 이동 · 참조 변경이 남고 api 409 — 되돌리고 500 SERVER_AUDIT_FAILED | F-1638 [속도] · 103b |
+| TP5103-14 | 중간 | apps/api/src/model-cross-area/collab-move.client.ts:36 | 503 + audit_failed 본문을 확정 실패로 분류 — 503은 결과 불명(CollabApplyClient 선례) | F-1639 · 103b에 함께 |
+
+- 병합 조건 4개(D-161 · D-163 · 실제 collab 재시도 통합 · TP5103-01 ~ 11)는 지적 없음. 103b는 D-166(사용자 지시)으로 구현 · 리뷰 모두 Codex Astra 6.3 high.
