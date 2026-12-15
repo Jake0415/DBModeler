@@ -142,13 +142,19 @@ export interface ModelImportDto {
 
 const EMPTY_BASIS: ImportBasis = { namingTemplateId: null, namingTemplateVer: null, typeMapRev: null, editionVer: null, rulesVer: null, dictRev: null };
 
+/** 응답 근거 — 계약 ImportBasis 칸만(T-P5-209: dbcat 묶음은 저장 근거에 판 · 원천 id를 더 적는다 — 응답 모양 밖이라 뺀다) */
+function basisOf(v: unknown): ImportBasis {
+  const b = (v ?? {}) as Partial<ImportBasis>;
+  return Object.fromEntries(Object.keys(EMPTY_BASIS).map((k) => [k, b[k as keyof ImportBasis] ?? null])) as unknown as ImportBasis;
+}
+
 export function toDto(b: BatchRow, byName: string): ModelImportDto {
   return {
     id: b.id, kind: b.kind, systemCode: b.systemCode, target: b.target, areaId: b.areaId, areaName: b.areaName, status: b.status, progress: b.progress,
     errorCode: b.errorCode, rev: b.rev, by: b.by, byName, createdAt: b.createdAt.toISOString(), updatedAt: b.updatedAt.toISOString(),
     appliedAt: b.appliedAt ? b.appliedAt.toISOString() : null, changeBatchId: b.changeBatchId, fileName: b.fileName, fileSha256: b.fileSha256,
     fileBytes: b.fileBytes, baseVer: b.baseVer, baseSeq: b.baseSeq,
-    basis: { ...EMPTY_BASIS, ...(b.basis as Partial<ImportBasis>) }, choices: { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) },
+    basis: basisOf(b.basis), choices: { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) },
   };
 }
 

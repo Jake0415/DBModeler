@@ -387,7 +387,8 @@ describe('통합: DB 카탈로그 C2 API(T-P5-204)', () => {
     });
     it('[F-1605] 수집 판정이 허용이면 reason은 null(계약 DbcatGate)', async () => {
       const r = ok(await req('GET', '/systems/RQMS/dbcat/sources', 'tda'));
-      expect(r.perms).toEqual({ collect: { ok: true, reason: null, why: null }, source: false });
+      // T-P5-208 계약 · 209: perms에 import(DA는 dbcat.import 역할 없음 — 숨김 + 안내) · archive(Admin · 감리만)가 더해졌다
+      expect(r.perms).toEqual({ collect: { ok: true, reason: null, why: null }, source: false, import: { role: false, why: '모델로 가져오기는 이 시스템 업무 영역의 편집 권한이 있는 사람(모델러 · 업무 담당자)이 합니다' }, archive: false });
     });
   });
 
