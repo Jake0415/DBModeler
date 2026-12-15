@@ -56,3 +56,5 @@
   외를 단언합니다. 컨테이너 런타임을 찾지 못해 지정 시험은 실행되지 않았습니다.
 
 - 판정: 통과 → 병합.
+
+## G4 실패(병합 60d1b3ae · 2026-12-15) — build · typecheck 2(apps/web/test candidates/server.ts · fixtures.ts — 생성 타입의 새 필수 칸) · vitest 4(api-client p5-001-contract 2 · real-contract 1 · dict-fragment 1 — 구현 뒤 동기화 안 됨) → 병합 되돌림(main reset, push 전 — 백업 backup/main-002merge-g4fail). 수정 3(Codex gpt-6.2-astra high, D-153) — specs/T-P5-002-fix3.md(main 합치기 + web 시험 데이터 · api-client 시험 조정자 예외).
