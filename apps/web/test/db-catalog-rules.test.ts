@@ -43,7 +43,7 @@ const on = { code: 'RQMS', off: false, deleted: false };
 
 describe('주소 상태', () => {
   it('[BH-db-catalog-001][BH-db-catalog-006] system · src · tab · snap · q · sel · f를 읽고 쓴다 — 모르는 탭 · 필터는 기본값', () => {
-    expect(readUrl('?system=RQMS&tab=nope&f=x')).toEqual({ system: 'RQMS', src: '', tab: 'collect', snap: '', q: '', sel: '', f: '', basis: 'conf', mf: '', mq: '', cf: '', cq: '' });
+    expect(readUrl('?system=RQMS&tab=nope&f=x')).toEqual({ system: 'RQMS', src: '', tab: 'collect', snap: '', q: '', sel: '', f: '', basis: 'conf', mf: '', mq: '', cf: '', cq: '', archive: false });
     const s = readUrl('?system=RQMS&src=SRC-RQMS-OP&tab=tables&snap=CAT-RQMS-OP-1&q=prj&sel=RQMS.PRJ_M&f=nopk&as=lee');
     expect(s).toMatchObject({ tab: 'tables', f: 'nopk', sel: 'RQMS.PRJ_M' });
     expect(writeUrl('?as=lee', s)).toBe('?as=lee&system=RQMS&src=SRC-RQMS-OP&tab=tables&snap=CAT-RQMS-OP-1&q=prj&sel=RQMS.PRJ_M&f=nopk');
@@ -127,7 +127,7 @@ describe('표시', () => {
     expect(warnHead(2, true)).toBe('경고 2종 — 막는 문제를 풀면 저장할 수 있습니다');
   });
   it('[BH-db-catalog-012] 받는 파일은 CSV · 엑셀(.xlsx)', () => {
-    expect([isAccepted('a.CSV'), isAccepted('b.xlsx'), isAccepted('c.zip'), isAccepted('d.sql')]).toEqual([true, true, false, false]);
+    expect([isAccepted('a.CSV'), isAccepted('b.xlsx'), isAccepted('c.zip'), isAccepted('d.sql'), isAccepted('e.DDL')]).toEqual([true, true, false, true, true]);
   });
   it('[BH-db-catalog-026] 키 표 — 제약 이름(__proto__ 포함)별로 묶고, 다른 스키마 참조는 ‘스키마.테이블(컬럼)’', () => {
     const K = keysOf(DETAIL.cons);

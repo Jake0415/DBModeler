@@ -23,9 +23,16 @@ import {
   type DbcatConform,
   type DbcatExRulesInput,
   type DbcatMatch,
+  type DbcatImportPlan,
+  type DbcatImportResult,
+  type DbcatArchivedSourceList,
 } from '@neodb/api-client';
 
 export type {
+  DbcatArchivedSource,
+  DbcatImportPlan,
+  DbcatImportResult,
+  DbcatImportGate,
   DbcatColumn,
   DbcatCons,
   DbcatConform,
@@ -124,4 +131,48 @@ export const dbcatPort = {
   },
   dbcatSaveExclusions: (api: ApiClient, sourceId: string, body: DbcatExRulesInput, rev: number): R<DbcatSource> =>
     api.call('dbcatSaveExclusions', { path: { sourceId }, body, headers: { 'If-Match': String(rev) } }),
+  /* C3 — DB에만 있는 테이블 → 업무 영역(미리보기 · 실행), 삭제한 시스템 보관(읽기 전용) */
+  dbcatImportPreview: (api: ApiClient, snapshotId: string, body: { areaId: string; tables: string[] }, signal?: AbortSignal): R<DbcatImportPlan> =>
+    api.call('dbcatImportPreview', { path: { snapshotId }, body, ...sig(signal) }),
+  dbcatImport: (api: ApiClient, snapshotId: string, body: { areaId: string; tables: string[]; sig: string; rev: number }, idempotencyKey: string): R<DbcatImportResult> =>
+    api.call('dbcatImport', { path: { snapshotId }, body, headers: { 'Idempotency-Key': idempotencyKey } }),
+  dbcatListArchivedSources: (api: ApiClient, signal?: AbortSignal): R<DbcatArchivedSourceList> => api.call('dbcatListArchivedSources', { ...sig(signal) }),
+  dbcatListArchivedSnapshots: (api: ApiClient, sourceId: string, signal?: AbortSignal): R<DbcatSnapshotPage> =>
+    api.call('dbcatListArchivedSnapshots', { path: { sourceId }, query: { limit: 200 }, ...sig(signal) }),
+  dbcatDiffArchivedSnapshots: (api: ApiClient, snapshotId: string, from: string, signal?: AbortSignal): R<DbcatDiff> =>
+    api.call('dbcatDiffArchivedSnapshots', { path: { snapshotId }, query: { from }, ...sig(signal) }),
+  dbcatListArchivedTables: (api: ApiClient, snapshotId: string, q: { q: string; f: DbcatTableFilter; cursor: string | null }, signal?: AbortSignal): R<DbcatTablePage> =>
+    api.call('dbcatListArchivedTables', {
+      path: { snapshotId },
+      query: { ...(q.q ? { q: q.q } : {}), f: q.f, limit: 200, ...(q.cursor ? { cursor: q.cursor } : {}) },
+      ...sig(signal),
+    }),
+  dbcatGetArchivedTable: (api: ApiClient, snapshotId: string, schema: string, name: string, signal?: AbortSignal): R<DbcatTableDetail> =>
+    api.call('dbcatGetArchivedTable', { path: { snapshotId }, query: { schema, name }, ...sig(signal) }),
+};
+
+/**
+ * 읽기 경로 고르기 — 보관 화면(?archive=1)은 같은 모양의 보관 조회(dbcat.archive)로, 그 밖에는 원래 조회(dbcat.view)로.
+ * 수집 이력 · 테이블 탭이 그대로 쓴다(C3 §4 — 판 비교 · 테이블 상세 그대로).
+ */
+export interface DbcatReader {
+  arch: boolean;
+  listSnapshots: (api: ApiClient, sourceId: string, signal?: AbortSignal) => R<DbcatSnapshotPage>;
+  diff: (api: ApiClient, snapshotId: string, from: string, signal?: AbortSignal) => R<DbcatDiff>;
+  listTables: (api: ApiClient, snapshotId: string, q: { q: string; f: DbcatTableFilter; cursor: string | null }, signal?: AbortSignal) => R<DbcatTablePage>;
+  getTable: (api: ApiClient, snapshotId: string, schema: string, name: string, signal?: AbortSignal) => R<DbcatTableDetail>;
+}
+export const liveReader: DbcatReader = {
+  arch: false,
+  listSnapshots: dbcatPort.dbcatListSnapshots,
+  diff: dbcatPort.dbcatDiffSnapshots,
+  listTables: dbcatPort.dbcatListTables,
+  getTable: dbcatPort.dbcatGetTable,
+};
+export const archReader: DbcatReader = {
+  arch: true,
+  listSnapshots: dbcatPort.dbcatListArchivedSnapshots,
+  diff: dbcatPort.dbcatDiffArchivedSnapshots,
+  listTables: dbcatPort.dbcatListArchivedTables,
+  getTable: dbcatPort.dbcatGetArchivedTable,
 };
