@@ -1,12 +1,16 @@
 import { Body, Controller, Get, Header, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
-import { ApiBody, ApiCreatedResponse, ApiOkResponse, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
-import type { Actor } from '@neodb/domain';
+import type { Actor, ErrorCode } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
+import { IAM_USERS_OPS as P } from './iam-users-contract.js';
 import { USER_LIST_LIMIT_DEFAULT, USER_LIST_LIMIT_MAX, USER_Q_MAX, USER_STATUS_FILTERS } from './user-input.js';
 import { UsersService, type WriteOrigin } from './users.service.js';
+
+/** x-errors는 조각 그대로(가드 코드는 routes.ts가 합친다) — iam-users 조각 operation(T-P5-002) */
+const errs = (op: { errors: readonly string[] }) => Errors(...(op.errors as readonly ErrorCode[]));
 
 const ID_PARAM = { name: 'id', description: '사용자 ID(로그인 ID)', schema: { type: 'string' } } as const;
 /** 응답에 임시 비밀번호가 실린다 — 어디에도 저장하지 않게(목업 143줄 ‘이 창을 닫으면 다시 볼 수 없습니다’) */
@@ -103,5 +107,42 @@ export class IamController {
   @HttpCode(200)
   resumeUser(@CurrentActor() me: Actor, @Param('id') id: string, @Req() req: FastifyRequest) {
     return this.users.resume(me, id, origin(req));
+  }
+
+  // ---- T-P5-002 — iam-users 조각(T-P5-001): 계정 삭제 · 인증 방식 변경(operationId = 조각 그대로)
+
+  @Can('users')
+  @errs(P.iamGetUserDeleteCheck)
+  @ApiOperation({ tags: ['iam'], summary: P.iamGetUserDeleteCheck.summary, description: P.iamGetUserDeleteCheck.description })
+  @ApiParam(P.iamGetUserDeleteCheck.params.id)
+  @ApiOkResponse({ description: P.iamGetUserDeleteCheck.ok.description, schema: ref('UserDeleteCheck') })
+  @Get(':id/delete-check')
+  getUserDeleteCheck(@CurrentActor() me: Actor, @Param('id') id: string) {
+    return this.users.deleteCheck(me, id);
+  }
+
+  @Can('users')
+  @errs(P.iamDeleteUser)
+  @ApiOperation({ tags: ['iam'], summary: P.iamDeleteUser.summary, description: P.iamDeleteUser.description })
+  @ApiParam(P.iamDeleteUser.params.id)
+  @ApiBody({ schema: ref('UserDeleteRequest') })
+  @ApiOkResponse({ description: P.iamDeleteUser.ok.description, schema: ref('UserDeleteResult') })
+  @Post(':id/delete')
+  @HttpCode(200)
+  deleteUser(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
+    return this.users.deleteUser(me, id, body, origin(req));
+  }
+
+  @Can('users')
+  @errs(P.iamChangeUserAuth)
+  @ApiOperation({ tags: ['iam'], summary: P.iamChangeUserAuth.summary, description: P.iamChangeUserAuth.description })
+  @ApiParam(P.iamChangeUserAuth.params.id)
+  @ApiBody({ schema: ref('UserAuthChangeRequest') })
+  @ApiOkResponse({ description: P.iamChangeUserAuth.ok.description, schema: ref('UserAuthChangeResult') })
+  @Header(...NO_STORE)
+  @Post(':id/auth')
+  @HttpCode(200)
+  changeUserAuth(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
+    return this.users.changeAuth(me, id, body, origin(req));
   }
 }

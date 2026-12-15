@@ -1,6 +1,7 @@
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException, Logger } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { apiError, type ApiError } from '@neodb/domain';
+import { DDL_LIMITS, apiError, type ApiError } from '@neodb/domain';
+import { DDL_PASTE_NAME, isDdlUploadPath } from '../model-imports/ddl-body.js';
 import { AppError } from './errors.js';
 
 /** 413 · 415는 domain에 맞는 코드가 없다 — VALIDATION_MALFORMED + 상태 유지 + 이 사유(판정 ④, 전용 코드는 계약 후속 F-177) */
@@ -62,6 +63,10 @@ export function toDomainError(err: unknown, log?: Pick<Logger, 'error'>, ctx?: E
     return { status, body: withRequestId({ ...body }, ctx) };
   }
   const status = statusOf(err);
+  // DDL 올리기 경로의 본문 한도 초과(TP5102-04) — 서비스의 sql 상한 초과와 같은 계약 코드(413 VALIDATION_FILE_TOO_LARGE). 본문을 읽지 못해 파일 이름은 붙여넣기 기본 이름
+  if (status === 413 && isDdlUploadPath(ctx?.path)) {
+    return { status, body: apiError('VALIDATION_FILE_TOO_LARGE', { file: DDL_PASTE_NAME }, { field: 'sql', detail: { maxBytes: DDL_LIMITS.maxBytes } }) };
+  }
   const reason = status === undefined ? undefined : REASON_BY_STATUS[status];
   if (status !== undefined && reason) return { status, body: apiError('VALIDATION_MALFORMED', undefined, { detail: { reason } }) };
   if (status === 404) return { status, body: apiError('NOT_FOUND') };

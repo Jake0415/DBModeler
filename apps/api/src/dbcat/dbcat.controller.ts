@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import {
   ApiAcceptedResponse, ApiBody, ApiConsumes, ApiCreatedResponse, ApiHeader, ApiNoContentResponse, ApiOkResponse, ApiOperation, ApiParam, ApiProduces, ApiQuery,
 } from '@nestjs/swagger';
@@ -10,6 +10,7 @@ import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import { DBCAT_OPS as OPS } from './dbcat-contract.js';
 import { DbcatCollectService } from './dbcat-collect.service.js';
+import { DbcatMatchService } from './dbcat-match.service.js';
 import { DbcatSourcesService } from './dbcat-sources.service.js';
 import { DbcatUploadReceiver, uploadOfDbcat } from './dbcat-upload.js';
 import type { WriteOrigin } from './dbcat-access.js';
@@ -24,6 +25,11 @@ const withEtag = async <T extends { rev: number }>(reply: FastifyReply, p: Promi
 };
 /** 열람 · 수집 · 원천 공통 오류(가드가 더하는 세션 · 권한 오류 밖) */
 const VIEW = ['FORBIDDEN_SCOPE', 'NOT_FOUND'] as const;
+/** 글 내려받기(CSV는 BOM이 domain 글 안에 있다) — 캐시하지 않는다 */
+const download = (reply: FastifyReply, type: 'text/csv' | 'text/plain', f: { text: string; fileName: string }): string => {
+  void reply.header('Content-Type', `${type}; charset=utf-8`).header('Content-Disposition', `attachment; filename="${f.fileName}"`).header('Cache-Control', 'no-store');
+  return f.text;
+};
 const WRITE = [...VIEW, 'FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED', 'DBCAT_WRITE_LOCKED'] as const;
 
 /**
@@ -34,7 +40,7 @@ const WRITE = [...VIEW, 'FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED', 'DB
  */
 @Controller()
 export class DbcatController {
-  constructor(private readonly sources: DbcatSourcesService, private readonly collect: DbcatCollectService) {}
+  constructor(private readonly sources: DbcatSourcesService, private readonly collect: DbcatCollectService, private readonly c2: DbcatMatchService) {}
 
   @Can('dbcat.view')
   @Errors(...VIEW, 'VALIDATION_MALFORMED')
@@ -95,6 +101,109 @@ export class DbcatController {
   @Post('dbcat/sources/:sourceId/resume')
   resumeSource(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     return withEtag(reply, this.sources.setStatus(me, id, ifMatch, 'active', origin(req)));
+  }
+
+  @Can('dbcat.source')
+  @Errors(...WRITE, 'VALIDATION_MALFORMED', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_STALE_REVISION')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatSaveExclusions.summary, description: OPS.dbcatSaveExclusions.description })
+  @ApiParam(OPS.dbcatSaveExclusions.params.sourceId)
+  @ApiHeader(OPS.dbcatSaveExclusions.params['If-Match'])
+  @ApiBody({ schema: ref('DbcatExRulesInput') })
+  @ApiOkResponse({ description: '성공', schema: ref('DbcatSource'), headers: { ETag: { description: '원천 rev(= If-Match에 보낼 값)', schema: { type: 'string' } } } })
+  @Put('dbcat/sources/:sourceId/exclusions')
+  saveExclusions(
+    @CurrentActor() me: Actor, @Param('sourceId') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.sources.saveExclusions(me, id, ifMatch, body, origin(req)));
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetMatch.summary, description: OPS.dbcatGetMatch.description })
+  @ApiParam(OPS.dbcatGetMatch.params.snapshotId)
+  @ApiQuery(OPS.dbcatGetMatch.params.basis)
+  @ApiOkResponse({ description: '모델 비교', schema: ref('DbcatMatch') })
+  @Get('dbcat/snapshots/:snapshotId/match')
+  getMatch(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query('basis') basis: unknown) {
+    return this.c2.match(me, id, basis);
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatExportMatch.summary, description: OPS.dbcatExportMatch.description })
+  @ApiParam(OPS.dbcatExportMatch.params.snapshotId)
+  @ApiQuery(OPS.dbcatExportMatch.params.basis)
+  @ApiProduces('text/csv')
+  @ApiOkResponse({ description: '비교 결과 CSV(BOM · 수식 주입 무력화)', schema: { type: 'string' }, headers: { 'Content-Disposition': { description: 'attachment; filename="neodb-model-db-match-<판>-<conf|work>.csv"', schema: { type: 'string' } } } })
+  @Get('dbcat/snapshots/:snapshotId/match/export')
+  async exportMatch(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query('basis') basis: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    return download(reply, 'text/csv', await this.c2.exportMatch(me, id, basis));
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatExportAlter.summary, description: OPS.dbcatExportAlter.description })
+  @ApiParam(OPS.dbcatExportAlter.params.snapshotId)
+  @ApiQuery(OPS.dbcatExportAlter.params.basis)
+  @ApiProduces('text/plain')
+  @ApiOkResponse({ description: 'ALTER 초안(UTF-8, BOM 없음 · 실행하지 않음)', schema: { type: 'string' }, headers: { 'Content-Disposition': { description: 'attachment; filename="neodb-alter-<판>.sql"', schema: { type: 'string' } } } })
+  @Get('dbcat/snapshots/:snapshotId/alter')
+  async exportAlter(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query('basis') basis: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    return download(reply, 'text/plain', await this.c2.exportAlter(me, id, basis));
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetConform.summary, description: OPS.dbcatGetConform.description })
+  @ApiParam(OPS.dbcatGetConform.params.snapshotId)
+  @ApiOkResponse({ description: '표준 준수', schema: ref('DbcatConform') })
+  @Get('dbcat/snapshots/:snapshotId/conform')
+  getConform(@CurrentActor() me: Actor, @Param('snapshotId') id: string) {
+    return this.c2.conform(me, id);
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatExportConform.summary, description: OPS.dbcatExportConform.description })
+  @ApiParam(OPS.dbcatExportConform.params.snapshotId)
+  @ApiProduces('text/csv')
+  @ApiOkResponse({ description: '준수 결과 CSV(BOM · 수식 주입 무력화)', schema: { type: 'string' }, headers: { 'Content-Disposition': { description: 'attachment; filename="neodb-db-conform-<판>.csv"', schema: { type: 'string' } } } })
+  @Get('dbcat/snapshots/:snapshotId/conform/export')
+  async exportConform(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    return download(reply, 'text/csv', await this.c2.exportConform(me, id));
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetSystemSummary.summary, description: OPS.dbcatGetSystemSummary.description })
+  @ApiParam(OPS.dbcatGetSystemSummary.params.code)
+  @ApiOkResponse({ description: '시스템 홈 DB 카탈로그 요약', schema: ref('DbcatSystemSummary') })
+  @Get('systems/:code/dbcat/summary')
+  getSystemSummary(@CurrentActor() me: Actor, @Param('code') code: string) {
+    return this.c2.systemSummary(me, code);
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetAreaSummary.summary, description: OPS.dbcatGetAreaSummary.description })
+  @ApiParam(OPS.dbcatGetAreaSummary.params.areaId)
+  @ApiQuery(OPS.dbcatGetAreaSummary.params.sourceId)
+  @ApiQuery(OPS.dbcatGetAreaSummary.params.basis)
+  @ApiOkResponse({ description: 'ddl DBMS 비교 패널 요약', schema: ref('DbcatAreaSummary') })
+  @Get('areas/:areaId/dbcat/summary')
+  getAreaSummary(@CurrentActor() me: Actor, @Param('areaId') areaId: string, @Query() q: Record<string, unknown>) {
+    return this.c2.areaSummary(me, areaId, q ?? {});
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListOutputs.summary, description: OPS.dbcatListOutputs.description })
+  @ApiParam(OPS.dbcatListOutputs.params.code)
+  @ApiOkResponse({ description: '산출물 2종', schema: ref('DbcatOutputList') })
+  @Get('systems/:code/dbcat/outputs')
+  listOutputs(@CurrentActor() me: Actor, @Param('code') code: string) {
+    return this.c2.outputs(me, code);
   }
 
   @Can('dbcat.collect')

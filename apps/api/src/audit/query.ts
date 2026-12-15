@@ -41,9 +41,15 @@ export interface AuditListQuery {
   kind: AuditListKind | null;
   /** 검색 단어(정규화 · 소문자) — 비면 검색 없음 */
   words: string[];
+  /** 감사 내용 · 대상 정확 일치(F-1529 · iam-users 조각 AuditAct · AuditTarget) — 없으면 null. 글자를 바꾸지 않고 그대로 비교 */
+  act: string | null;
+  target: string | null;
   cursor: AuditCursor | null;
   limit: number;
 }
+/** 정확 일치 칸 길이 상한(iam-users 조각 AuditAct · AuditTarget maxLength) */
+export const AUDIT_ACT_MAX = 200;
+export const AUDIT_TARGET_MAX = 500;
 
 /** 질의 값이 틀렸다 — 400 VALIDATION_MALFORMED + 칸 이름 */
 const malformed = (field: string) => {
@@ -66,8 +72,9 @@ export const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
  * 필터 지문 — 기간 · 종류 · 정규화한 검색 단어의 해시(앞 16자). 다른 필터에서 얻은 커서를 거른다.
  * 서명(HMAC)은 하지 않는다 — 위치(at · id)를 위조해도 보는 범위(감리 등)는 서버가 질의마다 걸어 범위 밖이 보이지 않는다.
  */
-export const auditFilterFingerprint = (q: Pick<AuditListQuery, 'period' | 'kind' | 'words'>) =>
-  createHash('sha256').update(JSON.stringify([q.period, q.kind ?? '', q.words])).digest('base64url').slice(0, 16);
+export const auditFilterFingerprint = (q: Pick<AuditListQuery, 'period' | 'kind' | 'words'> & Partial<Pick<AuditListQuery, 'act' | 'target'>>) =>
+  // 정확 일치 칸(F-1529)은 있을 때만 더한다 — 없는 질의의 지문(이미 내준 커서)은 그대로
+  createHash('sha256').update(JSON.stringify([q.period, q.kind ?? '', q.words, ...(q.act || q.target ? [q.act ?? '', q.target ?? ''] : [])])).digest('base64url').slice(0, 16);
 
 /** at: 연 0001 ~ 9999(네 자리 — PostgreSQL timestamptz 범위 안, 연도 0 · 무한대 없음) · 마이크로초 · UTC */
 const CURSOR_AT = /^(\d{4})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -126,7 +133,14 @@ export function parseAuditListQuery(raw: Record<string, unknown>): AuditListQuer
     limit = Number(ls);
   }
 
-  const filter = { period: period as AuditPeriod, kind: k === '' ? null : (k as AuditListKind), words: searchNorm.words(q) };
+  // 정확 일치(F-1529) — 1 ~ 상한 글자, NUL은 400(PostgreSQL text가 담지 못한다)
+  const exact = (name: 'act' | 'target', max: number): string | null => {
+    const v = one(raw, name);
+    if (v === undefined) return null;
+    if (!v.length || v.length > max || v.includes('\u0000')) throw malformed(name);
+    return v;
+  };
+  const filter = { period: period as AuditPeriod, kind: k === '' ? null : (k as AuditListKind), words: searchNorm.words(q), act: exact('act', AUDIT_ACT_MAX), target: exact('target', AUDIT_TARGET_MAX) };
   const cs = one(raw, 'cursor') ?? '';
   const cursor = cs === '' ? null : decodeAuditCursor(cs);
   // 깨진 커서 · 다른 필터(기간 · 종류 · 검색어)에서 얻은 커서

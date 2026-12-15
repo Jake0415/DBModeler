@@ -11,6 +11,7 @@ import { ORG_OPS as OPS } from './org-contract.js';
 import { OrgService } from './org.service.js';
 import type { OrgOrigin } from './org-store.js';
 import type { ErrorCode } from '@neodb/domain';
+import { IAM_USERS_PARAMS } from '../iam/iam-users-contract.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(잠근 뒤 실행자 재확인) */
 const origin = (req: FastifyRequest): OrgOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
@@ -22,6 +23,9 @@ const etag = async <T extends { rev: number }>(reply: FastifyReply, p: Promise<T
 /** x-errors는 조각 그대로(가드 코드는 겹쳐도 한 번만 — routes.ts가 합친다) */
 const errs = (op: { errors: readonly string[] }) => Errors(...(op.errors as readonly ErrorCode[]));
 const P = OPS;
+/** iam-users 조각(T-P5-001)의 관리 요청 목록 질의 매개변수 — 정의 그대로(x-adds-to 칸만 뺌) */
+const { 'x-adds-to': _t, ...ADMIN_REQ_TARGET } = IAM_USERS_PARAMS.AdminRequestTarget;
+const { 'x-adds-to': _k, ...ADMIN_REQ_KIND } = IAM_USERS_PARAMS.AdminRequestKind;
 
 /**
  * org(T-P4-102) — 기관 정보 · 사업 · 사업 종료 · 관리 변경 확인 요청 · 역할 변경 영향 · 내 요청 · 이름 · 부서 수정.
@@ -132,6 +136,9 @@ export class OrgController {
   @ApiQuery(P.orgListAdminRequests.params.status as never)
   @ApiQuery(P.orgListAdminRequests.params.cursor as never)
   @ApiQuery(P.orgListAdminRequests.params.limit as never)
+  // T-P5-002 — iam-users 조각 AdminRequestTarget · AdminRequestKind(x-adds-to 이 operation, BH-settings-121)
+  @ApiQuery(ADMIN_REQ_TARGET as never)
+  @ApiQuery(ADMIN_REQ_KIND as never)
   @ApiOkResponse({ description: P.orgListAdminRequests.ok.description, schema: ref('AdminRequestPage') })
   @Get('admin-requests')
   listAdminRequests(@CurrentActor() me: Actor, @Query() q: Record<string, unknown>) {
@@ -165,7 +172,8 @@ export class OrgController {
   @ApiOperation({ tags: ['org'], summary: P.orgRejectAdminRequest.summary, description: P.orgRejectAdminRequest.description })
   @ApiParam(P.orgRejectAdminRequest.params.id as never)
   @ApiHeader(P.orgRejectAdminRequest.params['If-Match'])
-  @ApiBody({ required: true, schema: ref('AdminRequestRejectBody') })
+  // T-P5-002 — iam-users 조각 AdminRequestRejectByKind: 본문은 두 스키마의 anyOf, 서비스가 요청 행 kind로 다시 검사(role_change = why 선택)
+  @ApiBody({ required: true, schema: { anyOf: [ref('AdminRequestRejectBody'), ref('RoleChangeRejectBody')] } })
   @ApiOkResponse({ description: P.orgRejectAdminRequest.ok.description, schema: ref('AdminRequestDecision') })
   @HttpCode(200)
   @Post('admin-requests/:id/reject')

@@ -50,7 +50,11 @@ const E = {
   // 315 키 이름 충돌 — 두 부모의 PK 이름이 같다(‘코드’ CD)
   shop: { id: `e-shop-${TAG}`, name: '가맹점', phys: `${TAG}_SHOP_M`, desc: '가맹점', attrs: [A('a-shop', '코드', 'CD', true)] },
   item: { id: `e-item-${TAG}`, name: '품목', phys: `${TAG}_ITEM_M`, desc: '품목', attrs: [A('a-item', '코드', 'CD', true)] },
+  // 411 ‘비식별로 전환’ — 이 파일이 스스로 만든 식별 관계(강의기본 → 강의수강, FK 강의번호). 앞 시험(315)이 만든 관계에 기대지 않는다(F-1567)
+  lec: { id: `e-lec-${TAG}`, name: '강의기본', phys: `${TAG}_LEC_M`, desc: '강의', attrs: [A('a-lec', '강의번호', 'LEC_NO', true)] },
+  enr: { id: `e-enr-${TAG}`, name: '강의수강', phys: `${TAG}_ENR_D`, desc: '강의 수강', attrs: [A('a-enrlec', '강의번호', 'LEC_NO', true), A('a-enrseq', '수강순번', 'ENR_SEQ', true)] },
 };
+const R_LE = `r-le-${TAG}`; // 강의기본 → 강의수강 식별 관계(411 비식별로 전환 미리보기)
 const R_DP = `r-dp-${TAG}`; // 부서 ↔ 프로젝트 M:N(452 · 411)
 const R_TR = `r-tr-${TAG}`; // 강사 ↔ 교실 M:N(314 wait)
 const R_SI = `r-si-${TAG}`; // 가맹점 ↔ 품목 M:N(315 키 이름 충돌 → 역할명)
@@ -127,11 +131,12 @@ test.beforeAll('준비 — collab · 시스템 · 영역 · 작업본(엔터티 
   try {
     transactAtomic(c.doc, (w) => {
       const ents = [E.stu, E.sub, E.dept, E.prj, E.tch, E.room];
-      for (const e of [...ents, E.shop, E.item]) addEntity(w, e);
+      for (const e of [...ents, E.shop, E.item, E.lec, E.enr]) addEntity(w, e);
+      addRelation(w, { id: R_LE, from: E.lec.id, to: E.enr.id, kind: 'id', fk: [{ child: E.enr.attrs[0]!.id, parent: E.lec.attrs[0]!.id }] });
       addRelation(w, { id: R_DP, from: E.dept.id, to: E.prj.id, kind: 'mn', fk: [] });
       addRelation(w, { id: R_TR, from: E.tch.id, to: E.room.id, kind: 'mn', fk: [] });
       addRelation(w, { id: R_SI, from: E.shop.id, to: E.item.id, kind: 'mn', fk: [] });
-      addView(w, { id: 'all', name: '전체', pos: [...ents.map((e, i) => ({ entity: e.id, x: 160 + (i % 2) * 520, y: 260 + Math.floor(i / 2) * 260 })), { entity: E.shop.id, x: 1240, y: 260 }, { entity: E.item.id, x: 1240, y: 640 }] });
+      addView(w, { id: 'all', name: '전체', pos: [...ents.map((e, i) => ({ entity: e.id, x: 160 + (i % 2) * 520, y: 260 + Math.floor(i / 2) * 260 })), { entity: E.shop.id, x: 1240, y: 260 }, { entity: E.item.id, x: 1240, y: 640 }, { entity: E.lec.id, x: 1760, y: 260 }, { entity: E.enr.id, x: 1760, y: 640 }] });
       addView(w, { id: V_SUB, name: `강사교실 ${TAG}`, pos: [{ entity: E.tch.id, x: 160, y: 260 }, { entity: E.room.id, x: 680, y: 260 }] });
     });
     await waitUntil(() => c.acked > 0, 20_000, '작업본 저장 ACK');
@@ -312,22 +317,22 @@ test('[BH-model-411] 트리 관계 메뉴 — 관계가 지금 보기에 없으�
   await expect(p.locator(`.react-flow__edge[data-id="${R_DP}"]`)).toHaveCount(1);
   await expect(p.locator('#rp #rp-sub')).toHaveText('부서 → 프로젝트');
   await expect(p.locator('#rp #mn-go')).toBeFocused();
-  // 식별 관계(315가 만든 학생기본 → 학생과목관계) ‘비식별로 전환’ — 다시 다른 보기에서 시작해 전체 보기로 + 유형 변경 미리보기(바꾸지는 않음)
+  // 이 파일이 준비 단계에서 만든 식별 관계(강의기본 → 강의수강 — 315에 기대지 않음, F-1567) ‘비식별로 전환’ — 다시 다른 보기에서 시작해 전체 보기로 + 유형 변경 미리보기(바꾸지는 않음)
   await p.locator('#viewsel').selectOption(V_SUB);
-  await expect(node(p, '학생과목관계')).toHaveCount(0);
+  await expect(node(p, '강의수강')).toHaveCount(0);
   await expandTreeFolders(p);
-  const idRow = mnRow(p, '학생기본', '학생과목관계');
+  const idRow = mnRow(p, '강의기본', '강의수강');
   await idRow.first().click({ button: 'right' });
   const mi = p.locator('#tr-ctx').getByRole('menuitem', { name: /^비식별로 전환/ });
   await expect(mi).toBeVisible();
   await expect(p.locator('#tr-ctx').getByRole('menuitem', { name: /^식별로 전환/ })).toHaveCount(0);
   await mi.click();
   await expect(p.locator('#viewsel')).toHaveValue('all');
-  await expect(p.locator('#rp #rp-sub')).toHaveText('학생기본 → 학생과목관계');
+  await expect(p.locator('#rp #rp-sub')).toHaveText('강의기본 → 강의수강');
   const pend = p.locator('#rel-kind-pend');
   await expect(pend).toBeVisible();
   await expect(pend.locator('b').first()).toHaveText('비식별 관계로 바꾸면');
-  await expect(pend).toContainText('학생과목관계 · FK 1개 (학생번호)가 식별자에서 빠집니다');
+  await expect(pend).toContainText('강의수강 · FK 1개 (강의번호)가 식별자에서 빠집니다');
   await p.locator('#rel-kind-pend [data-rk-no]').click();
   await expect(pend).toBeHidden();
   // 미리보기만 — 여전히 식별

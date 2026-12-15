@@ -28,6 +28,16 @@ const ENV_BY_CODE = Object.fromEntries(Object.entries(DBCAT_ENV_CODES).map(([k, 
 export const envOf = (code: string): DbcatEnv => ENV_BY_CODE[code] ?? '운영';
 export const statusOf = (s: string): DbcatSourceStatus => (s === 'stopped' ? '중지' : '사용');
 
+const ENV_ORDER: readonly string[] = Object.values(DBCAT_ENV_CODES);
+/**
+ * 원천 후보 순서 하나(C2X-12 · TP5204-03) — 환경(운영 → 검증 → 개발) → id. 원천 목록 · 시스템 요약 · 산출물 · ddl 패널이 이 순서로 domain dbcatPickSource를 부른다
+ * (같은 단계 후보가 둘이면 앞의 것 — 순서가 다르면 화면마다 다른 원천을 고른다).
+ */
+export function orderSources<T extends { env: string; id: string }>(rows: readonly T[]): T[] {
+  const rank = (e: string) => { const i = ENV_ORDER.indexOf(e); return i < 0 ? ENV_ORDER.length : i; };
+  return [...rows].sort((a, b) => rank(a.env) - rank(b.env) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 export const notFound = (): AppError => fail('NOT_FOUND');
 
 /** 원천 id 형식(계약 SourceId) — 틀리면 찾지 못함과 같다 */

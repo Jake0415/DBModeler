@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { and, desc, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, schema } from '@neodb/db';
 import { ROLE_NAME, apiError, type Actor } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
@@ -213,7 +213,7 @@ export class AuditLogService {
   }
 
   /** 목록 · 내보내기 공통 조건 — 범위 · 기간 · 종류 · 검색(같은 함수라 내보내기 행 = 목록 행) */
-  private conds(scope: AuditScopeR, q: Pick<AuditListQuery, 'period' | 'kind' | 'words'>, now: Date) {
+  private conds(scope: AuditScopeR, q: Pick<AuditListQuery, 'period' | 'kind' | 'words'> & Partial<Pick<AuditListQuery, 'act' | 'target'>>, now: Date) {
     const from = periodStart(q.period, now);
     // 기간은 at 하한 조건으로만 — 월 파티션 가지치기(하한보다 오래된 파티션을 읽지 않는다).
     // 상한 없음 — 서버 시각 뒤 기록도 숨기지 않는다(그래서 미리 만든 다음 달 같은 서버 시각 뒤 파티션은 읽는다 — 빈 파티션은 비용이 거의 없다)
@@ -221,7 +221,8 @@ export class AuditLogService {
     const inScope = auditScopeSql(scope);
     // 조건이 하나도 없을 수 있다(전체 범위 · 전체 기간)
     const inPeriod = and(inScope, from ? gte(t.at, from) : undefined);
-    const matched = and(inPeriod, kindCond(q.kind), searchCond(q.words));
+    // 정확 일치(F-1529) — 내용 · 대상 글자 그대로(범위 · 기간 · 종류 · 검색과 AND)
+    const matched = and(inPeriod, kindCond(q.kind), searchCond(q.words), q.act ? eq(t.act, q.act) : undefined, q.target ? eq(t.target, q.target) : undefined);
     return { from, inScope, inPeriod, matched };
   }
 
@@ -239,6 +240,7 @@ export class AuditLogService {
     const sd = auditScopeDto(scope);
     const flt = [
       AUDIT_PERIOD_NAME[q.period], q.kind && `종류 ${AUDIT_KIND_NAME[q.kind]}`, qText && `검색 ‘${qText}’`,
+      q.act && `내용 ‘${q.act}’`, q.target && `대상 ‘${q.target}’`,
       sd.kind === 'auditor' && `감리 범위(${sd.systems ? sd.systems.join(' · ') : '기관 전체'} · 승인 완료 문서)`,
     ].filter(Boolean).join(' · ');
     try {

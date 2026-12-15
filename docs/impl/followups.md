@@ -1596,3 +1596,34 @@
 | F-1595 | [TP5101-11] packages/rules/src/ddl-parse.ts:539 — 테이블 중복 검사가 누적 목록을 매번 훑음(2천 · 4천 · 8천 개에 0.46 · 1.85 · 7.86초). 스키마+이름 키 조회 | 중간 | 계약 | T-P5-102 전 |
 | F-1596 | [TP5101-12] packages/rules/test/ddl-parse.test.ts:23 · api-client/test/p5-101-ddl-move-contract.test.ts:136 — 추적 ID가 describe에만. it 제목에 | 중간 | 계약 | T-P5-101 후속 |
 | F-1597 | [TP5010-05] apps/web/src/pages/import-excel/resultFile.ts:151 — 잘못된 XML · 누락 시트 본문을 빈 시트로 처리해 읽기 실패 대신 다운로드 성공 표시. 필수 XML · 시트 연결 검증 · 오류 토스트 | 중간 | FE | P5 G6 |
+| F-1598 | [TP5002-10] apps/worker/test/integration/expiry-mail.test.ts:210 — F-1518 시험이 발송 함수를 직접 부름. 깨우기 누락 뒤 cron이 1분 안에 큐를 비우는지 · 두 경로가 겹쳐도 한 번만 보내는지 검증 | 중간 | BE | P5 G6 |
+| F-1599 | [TP5002-07 후속] packages/db 0036 admin_requests_reject_ck — 역할 요청 거절 사유가 선택(계약)인데 제약이 빈 사유를 막아 BE가 ‘(사유 없음)’ 라벨을 저장. 제약 완화 마이그레이션 뒤 라벨 저장 제거 | 낮음 | 계약 | P6 |
+| F-1600 | [TP5002-09 후속] BH-excel-import-124 — 겹친 신청 409 뒤 화면 토스트 표시 · 결과 검토에서 해당 행 열림을 실제 화면으로 단언(FE 토스트 붙인 뒤) | 높음 | FE · QA | overlap 토스트를 붙이는 FE 작업(005 · 006 묶음) |
+| F-1601 | [TP5002-11] apps/api/test/integration/auth-sso.test.ts:537 — F-1502가 요구한 F-1498 권한 · 감사 시험 보강(F-1498 RED는 e2e/rbac QA 몫) | 중간 | BE · QA | P5 G6 |
+| F-1602 | [213 보고] apps/api/src/dbcat/dbcat-sources.service.ts:69 — 설정 권한 없는 사용자(tmulti)가 사용 중지 시스템을 열면 원천 목록 404 → 화면이 BH-db-catalog-040 대체 안내를 못 만듦. p5-205 E2E 1건 test.fixme | 높음 | BE → FE | T-P5-204 할 것 9 → fixme 풀기는 206 |
+| F-1603 | [TP5213-05] apps/web/test/session-gate.test.ts:131 — 이동 대상 /import가 ScreenPlaceholder(data-screen)에 기대므로 T-P5-104가 실제 화면을 붙이면 같은 회귀가 반복됨. 경로 + 화면 제목으로 세션 승인 전후 구분 | 중간 | FE | T-P5-104(import 화면을 붙이는 작업) |
+| F-1604 | [TP5213-06] e2e/behaviors/p5-205-db-catalog.spec.ts:488 — 남은 BH-040 fixme를 풀 때 BH-039 상태에 기대지 말고 전용 시스템을 직접 중지 · 대체 화면 쓰기 잠금까지 단언 | 중간 | FE | T-P5-206(F-1602 뒤) |
+| F-1605 | [213 리뷰] apps/api/src/dbcat/dbcat-sources.service.ts:77 — 권한 허용 시 reason: '' 반환, 생성 계약은 null | 중간 | BE | T-P5-204 |
+| F-1606 | [TP5002-07 재리뷰 1] apps/api/src/org/org-store.ts:95 — 거절 사유로 ‘(사유 없음)’을 글자 그대로 입력하면 응답 · 목록 · 상세에서 빈 사유로 보임(저장 라벨과 구분 못 함). 조정자 판단: 막는 실패 아님(가능성 매우 낮음) — F-1599 제약 완화로 라벨 저장을 없애면 함께 해결 | 높음(리뷰어) · 조정자 낮춤 | BE · 계약 | P6(F-1599와 함께) |
+| F-1607 | [TP5103-05] packages/model-doc/src/undo.ts:4 — T-P5-103 지시서 할 것 4(이동도 한 단계 되돌리기)와 목업 model.html:3454 · 101 계약(이동은 Ctrl+Z 기록 끊기)이 다름. 구현은 목업대로 — 지시서 · 인수 기준을 목업 규칙으로 정리 | 중간 | 조정자 | P5 G5 |
+| F-1608 | [103 조정자] 영역 이동 체크포인트 종류가 before_bulk — 전용 before_move는 change_batches 체크포인트 종류 마이그레이션 필요 | 낮음 | 계약 | P6 |
+| F-1609 | [103 조정자] 이동 중 편집 막기를 collab 프로세스 메모리에 보관 — collab 재시작 · 여러 인스턴스에서 막기 상태 유실 | 낮음 | 공동 편집 | P6 |
+| F-1610 | [103 조정자] COLLAB_CHECK_NEW_REFS 기본 끔 유지 — 같은 시스템 참조 판정은 102 서버 refImportJudge 몫. 켤지 G6에서 다시 판단 | 낮음 | 조정자 | P5 G6 |
+| F-1611 | [TP5102-06] packages/rules/src/ddl-parse.ts:691 — 이름만 Map 키, 여러 스키마 같은 테이블명이면 선형 탐색. 스키마 · 이름 복합 색인 + 성능 시험 분포 추가 | 중간 | 계약 | P5 G6 |
+| F-1612 | [TP5102-07] apps/api/src/model-imports/ddl-upload.service.ts:179 — DDL 파일을 최종 경로에 직접 씀. 임시 파일 → 원자 게시 | 중간 | BE | P5 G6 |
+| F-1613 | [TP5102-08] apps/api/src/model-imports/ddl-upload.service.ts:72 — 멱등 지문이 알 수 없는 필드 · 잘못된 필드를 다루는 방식 점검 | 중간 | BE | P5 G6 |
+| F-1614 | [102 조정자] DDL 리버스 점검 결과가 201 응답에만 있고 저장 안 됨 — 화면 104가 다시 열 때 필요하면 계약 보강 | 낮음 | 계약 | T-P5-104 |
+| F-1615 | [TP5103-06 · D-162] apps/collab/src/batch/tx.ts:172 — collab 여러 인스턴스면 다른 인스턴스 메모리 고정 직후 · DB 기록 전 복구 시 rev 그대로 → 고정과 복구를 DB 순번으로 직렬화 | 높음 | 공동 편집 | P6(collab 확장 시) |
+| F-1616 | [TP5103-07 · D-162] apps/collab/src/batch/move-recover.ts:222 — 실행 중 이동 키를 로컬에서만 확인, 문서 열기 복구는 대기 시간 없음 → 공유 DB 실행 상태 확인 | 높음 | 공동 편집 | P6(collab 확장 시) |
+| F-1617 | [TP5103-08 · D-162] apps/collab/src/move-hold.ts:72 — 다른 인스턴스가 복구를 끝내도 이 인스턴스 무기한 막기 남음 → 주기 처리에서 DB 완료 대조 해제 | 높음 | 공동 편집 | P6(collab 확장 시) |
+| F-1618 | [103 수정 2] 복구로 판 rev를 올릴 때 api NOTIFY 없음 — 열린 웹 화면은 다음 확정 신청 때 409를 받고 다시 읽음 | 낮음 | 공동 편집 | P5 G6 |
+| F-1619 | [TP5206-06] apps/web/src/pages/db-catalog/SourcePanel.tsx:116 — 제외 규칙만 저장하다 리비전 충돌이면 원천 목록을 다시 조회하지 않아 같은 리비전으로 재시도 | 중간 | FE | P5 G6 |
+| F-1620 | [TP5206-07] e2e/behaviors/p5-206-db-catalog-c2.spec.ts:249 — BH-051 전체 사전 준수율과 공통표준 준수율이 둘 다 14.3%라 같은 값 표시 회귀를 못 잡음. 기관 용어로만 준수하는 컬럼 추가 | 중간 | FE | P5 G6 |
+| F-1621 | [TP5102-09] apps/api/src/model-cross-area/cross-area.service.ts:245 — 이동 완료 기록 조회가 정규화한 to를 써서, 응답 유실 뒤 같은 키에 대상 UUID 대소문자만 바꾸면 기존 결과 재응답. 완료 기록에도 공용 요청 지문 보존 → 409 CONFLICT_DUPLICATE | 중간 | BE | P5 G6 |
+| F-1622 | [TP5005-05] apps/web/src/pages/settings/ProfileRequest.tsx:231 — Admin 본인 요청에도 [거절] 활성, self_request 거절을 권한 없음으로 표시. canConfirm · deny 반영 | 중간 | FE | P5 G6 |
+| F-1623 | [TP5005-06] apps/web/src/pages/settings/system/SysLife.tsx:63 — 시스템 상태 변경 뒤 담당 시스템 선택지 캐시 미무효화(30초) | 중간 | FE | P5 G6 |
+| F-1624 | [TP5005-07] apps/web/src/pages/settings/system/SystemTab.tsx:359 — 삭제 보관 시스템에도 [영향 미리보기] 활성(API 404) → 흐리게 + 되살린 뒤 사용 안내 | 중간 | FE | P5 G6 |
+| F-1625 | [005 보고] naming-preview 계약 설명(작업본 표본)과 서버 구현(DEFAULT_SAMPLES) 차이 | 낮음 | 계약 · BE | P5 G6 |
+| F-1626 | [005 보고] BH-settings-141 E2E 불안정(전체 실행 3번 중 2번 실패, 단독 통과) | 중간 | QA | P5 G6 |
+| F-1627 | [TP5103-10] apps/collab/test/integration/p5-103.move.test.ts:257 — 주기 복구가 먼저 시작됐을 때도 같은 키 요청이 대기하고 처음 423을 재응답하는지 시험 | 중간 | 공동 편집 | P5 G6 전 |
+| F-1628 | [TP5103-11] apps/collab/src/batch/move-run.ts:73 — 처음 실패가 저장되지 않은 개발 중 복구 기록은 재요청에 503 — 대체 응답 문서화 | 낮음 | 공동 편집 | P6 |

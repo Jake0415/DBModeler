@@ -8,6 +8,11 @@ import { ref } from '../openapi/schemas.js';
 import { AUDIT_EXPORT_ACT, AUDIT_EXPORT_MAX, AuditLogService } from './audit-log.service.js';
 import { AUDIT_LIST_KINDS } from './kinds.js';
 import { AUDIT_LIST_LIMIT_DEFAULT, AUDIT_LIST_LIMIT_MAX, AUDIT_PERIODS, AUDIT_Q_MAX, parseAuditListQuery } from './query.js';
+import { IAM_USERS_PARAMS } from '../iam/iam-users-contract.js';
+
+/** 정확 일치 질의(F-1529 — iam-users 조각 AuditAct · AuditTarget 정의 그대로, x-adds-to 칸만 뺌) */
+const { 'x-adds-to': _a, ...AUDIT_ACT_Q } = IAM_USERS_PARAMS.AuditAct;
+const { 'x-adds-to': _t, ...AUDIT_TARGET_Q } = IAM_USERS_PARAMS.AuditTarget;
 
 /** 감사 로그 목록(SC-58 · 목업 audit.html) — 기간 · 종류 · 검색 · 커서 페이지, 최근 순 */
 @Controller('audit')
@@ -22,6 +27,8 @@ export class AuditLogController {
   @ApiQuery({ name: 'cursor', required: false, description: '앞 응답의 nextCursor(첫 페이지는 비움) — 같은 기간 · 종류 · 검색어에서만 쓴다(다르면 400)', schema: { type: 'string' } })
   @ApiQuery({ name: 'limit', required: false, description: `한 번에 받을 수(기본 ${AUDIT_LIST_LIMIT_DEFAULT} · 최대 ${AUDIT_LIST_LIMIT_MAX})`, schema: { type: 'integer', minimum: 1, maximum: AUDIT_LIST_LIMIT_MAX, default: AUDIT_LIST_LIMIT_DEFAULT } })
   @ApiOkResponse({ description: '감사 로그 한 페이지 — 최근 순(at · id 내림차순) · 기간 안 수 · 맞은 수 · 더 오래된 수', schema: ref('AuditEventPage') })
+  @ApiQuery(AUDIT_ACT_Q as never)
+  @ApiQuery(AUDIT_TARGET_Q as never)
   @Get('events')
   listEvents(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
     return this.audit.list(me, parseAuditListQuery(query));
@@ -34,6 +41,8 @@ export class AuditLogController {
   @ApiQuery({ name: 'kind', required: false, description: '종류 — 목록과 같다(비우면 전체)', schema: { type: 'string', enum: [...AUDIT_LIST_KINDS] } })
   @ApiQuery({ name: 'q', required: false, description: `검색어 — 목록과 같다(${AUDIT_Q_MAX}자까지)`, schema: { type: 'string', maxLength: AUDIT_Q_MAX } })
   @ApiOkResponse({ description: `감사 로그 CSV(UTF-8 BOM) — 첫 줄 필터(기간 · 종류 · 검색 · 감리 범위), 둘째 줄 칸 이름, 최근 순 ${AUDIT_EXPORT_MAX}행까지. 감리는 목록과 같은 좁은 범위. 내보내기 자체가 감사 ‘${AUDIT_EXPORT_ACT}’(필터 · 행 수)`, content: { 'text/csv; charset=utf-8': { schema: { type: 'string' } } } })
+  @ApiQuery(AUDIT_ACT_Q as never)
+  @ApiQuery(AUDIT_TARGET_Q as never)
   @Get('events/export')
   async exportEvents(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const { cursor: _c, limit: _l, ...rest } = query ?? {};

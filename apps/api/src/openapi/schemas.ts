@@ -9,6 +9,7 @@ import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.js';
 import { DICT_PUBLISH_SCHEMAS } from '../dict/dict-publish-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
+import { MODEL_CROSS_AREA_SCHEMAS } from '../model-cross-area/cross-area-contract.js';
 import { DICT_BATCH_SCHEMAS } from '../dict-batch/dict-batch-contract.js';
 import { COMMON_EDITIONS_SCHEMAS } from '../common-editions/common-editions-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
@@ -30,6 +31,11 @@ import { IAM_ME_SCHEMAS } from '../iam/iam-me-contract.js';
 import { AUTH_SSO_SCHEMAS } from '../auth/auth-sso-contract.js';
 import { MAIL_SCHEMAS } from '../org/mail-contract.js';
 import { DBCAT_SCHEMAS } from '../dbcat/dbcat-contract.js';
+import { IAM_USERS_SCHEMAS } from '../iam/iam-users-contract.js';
+import { HOME_SCHEMAS } from '../home/home-contract.js';
+
+/** iam-users 조각 x-adds-to 칸 — 조각 정의 그대로(T-P5-002) */
+const U_ADD = IAM_USERS_SCHEMAS;
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -170,7 +176,7 @@ export const SCHEMAS = {
   // ---- 설정 › 사용자(T-P1-05) — pw_hash · sess_rev는 어디에도 없다
   UserItem: {
     type: 'object',
-    required: ['id', 'name', 'company', 'org', 'phone', 'mail', 'roles', 'systems', 'areas', 'auth', 'status', 'kind', 'until', 'viewScope', 'viewWhy', 'pwTemp', 'pwAt', 'fails', 'lockUntil', 'createdAt', 'lastLogin'],
+    required: ['id', 'name', 'company', 'org', 'phone', 'mail', 'roles', 'systems', 'areas', 'auth', 'status', 'kind', 'until', 'viewScope', 'viewWhy', 'pwTemp', 'pwAt', 'fails', 'lockUntil', 'createdAt', 'lastLogin', ...U_ADD.UserStopInfo.required],
     properties: {
       id: { ...str, description: '로그인 ID(소문자) — 바꿀 수 없다' },
       name: str,
@@ -197,6 +203,8 @@ export const SCHEMAS = {
       // T-P4-102 — org 조각 UserPendingRoles(x-adds-to UserItem): 확인 대기 중인 높은 역할(결재 판정에는 쓰지 않음)
       pendingRoles: { $ref: '#/components/schemas/UserPendingRoles' },
       // D-141(TP4104-04) — 확인 대기 여부만(요청 ID · 내용 · 신청자 없이). 요청 열람 범위와 상관없이 목록을 보는 Admin 누구에게나
+      // T-P5-002 — iam-users 조각 UserStopInfo(x-adds-to UserItem, 필수): 중지 사유 · 때 · 한 사람(F-1507)
+      ...U_ADD.UserStopInfo.properties,
       pendingWait: { ...bool, description: '확인 대기 여부 — 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가(D-141). 목록 ‘확인 대기’ 배지 · 칩, 결재 판정에는 쓰지 않음' },
     },
   },
@@ -228,6 +236,8 @@ export const SCHEMAS = {
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null], description: '조회 범위 — 소속 기본값과 다르면 예외(사유 필수)' },
       viewWhy: strOrNull,
       projectId: PROJECT_ID_IN,
+      // T-P5-002 — iam-users 조각 RiskyWhy(x-adds-to, 선택): 위험 조합 사유(F-1496)
+      ...U_ADD.RiskyWhy.properties,
     },
   },
   UpdateUserRequest: {
@@ -249,16 +259,20 @@ export const SCHEMAS = {
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null] },
       viewWhy: strOrNull,
       projectId: PROJECT_ID_IN,
+      // T-P5-002 — iam-users 조각 RiskyWhy(x-adds-to, 선택): 위험 조합 사유(F-1496)
+      ...U_ADD.RiskyWhy.properties,
     },
   },
   UpdateUserResult: {
     type: 'object',
-    required: ['changed', 'user'],
+    required: ['changed', 'user', ...U_ADD.RoleRequestDone.required],
     properties: {
       changed: { ...bool, description: '바뀐 것이 없으면 false(쓰기 · 감사 없음)' },
       user: { $ref: '#/components/schemas/UserItem' },
       // T-P4-102 — org 조각 PendingAdminRequest(x-adds-to): 이번 저장에서 기관 담당자 확인 대기로 간 부분의 요청(없으면 null)
       adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' },
+      // T-P5-002 — iam-users 조각 RoleRequestDone(x-adds-to UpdateUserResult): 이 저장으로 닫은 역할 변경 요청(BH-settings-123)
+      ...U_ADD.RoleRequestDone.properties,
     },
   },
   TempPasswordResult: {
@@ -270,7 +284,7 @@ export const SCHEMAS = {
       adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' },
     },
   },
-  StopUserRequest: { type: 'object', required: ['why'], properties: { why: { ...str, description: '사유(퇴사 · 전출 · 휴직) — 필수' } } },
+  StopUserRequest: { type: 'object', required: ['why'], properties: { why: { ...str, maxLength: 200, description: '사유(퇴사 · 전출 · 휴직) — 필수 · 앞뒤 공백 정리 · 1 ~ 200자(넘으면 400 VALIDATION_FORMAT field why). iam.users.stop_why에 저장(F-1507)' } } },
   // ---- 표준 사전(T-P2-102) — 계약 조각 dict.openapi.json 그대로
   ...DICT_SCHEMAS,
   // ---- 사전 신청 미리 검사 · 변경 내역(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json 그대로(DictKind는 dict 조각 것)
@@ -291,8 +305,45 @@ export const SCHEMAS = {
   ApprovalPolicyUpdate: { ...APPROVALS_SCHEMAS.ApprovalPolicyUpdate, properties: { ...APPROVALS_SCHEMAS.ApprovalPolicyUpdate.properties, ...ORG_SCHEMAS.OpsGoalUpdate.properties } },
   // ---- 엑셀 정의서 가져오기(T-P2-302) — 계약 조각 model-imports.openapi.json 그대로
   ...MODEL_IMPORTS_SCHEMAS,
+  // 영역 넘나들기(T-P5-102) — 계약 조각 model-work-cross-area 그대로
+  ...MODEL_CROSS_AREA_SCHEMAS,
   // ---- 사전 엑셀 일괄(T-P3-103) — 계약 조각 dict-batch.openapi.json 그대로(HeaderColumn은 model-imports 것 — 설명만 다른 같은 모양)
   ...DICT_BATCH_SCHEMAS,
+  // T-P5-002 — iam-users 조각 DictBatchOverlap(x-adds-to 신청 409 DICT_BATCH_CHANGED detail, 선택 칸 — TP5002-06): 겹친 신청 행(F-1575 · BH-excel-import-124).
+  // 기준 · 보정 세대가 바뀐 409(policy · fix)에는 없다
+  DictBatchChangedDetail: {
+    ...DICT_BATCH_SCHEMAS.DictBatchChangedDetail,
+    properties: { ...DICT_BATCH_SCHEMAS.DictBatchChangedDetail.properties, ...U_ADD.DictBatchOverlap.properties },
+  },
+  /** 신청 409 DICT_BATCH_CHANGED — ApiError와 같은 꼴이되 detail = DictBatchChangedDetail(생성 타입으로 detail.overlap을 읽는다) */
+  DictBatchChangedError: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['code', 'message', 'detail'],
+    description: '409 DICT_BATCH_CHANGED — 검증 뒤 기준 · 사전 · 보정이 바뀌었거나 판정이 달라진 행이 있다(다시 확인할 행 rows · 겹친 신청 행 overlap)',
+    properties: {
+      code: { type: 'string', const: 'DICT_BATCH_CHANGED' },
+      message: { type: 'string', description: '디자인 가이드 §11.2 형식 문구' },
+      field: { type: 'string' },
+      detail: { $ref: '#/components/schemas/DictBatchChangedDetail' },
+    },
+  },
+  /** 엑셀 일괄 신청 409의 그 밖 코드 — ApiError와 같은 꼴(detail은 코드마다 — 예: 재검사 막힘 DictBatchRecheckBlocked) */
+  DictBatchSubmitOtherConflict: {
+    type: 'object',
+    required: ['code', 'message'],
+    description: '409 CONFLICT_STATE · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE — ApiError와 같은 꼴',
+    properties: {
+      code: { type: 'string', enum: ['CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE'] },
+      message: { type: 'string', description: '디자인 가이드 §11.2 형식 문구' },
+      field: { type: 'string' },
+      detail: { description: '화면이 쓰는 추가 값' },
+    },
+  },
+  /** 엑셀 일괄 신청(dictBatchesSubmit) 409 — 코드로 갈린다: DICT_BATCH_CHANGED · SESSION_ACTOR_MISMATCH · 그 밖 */
+  DictBatchSubmitConflict: {
+    oneOf: [{ $ref: '#/components/schemas/DictBatchChangedError' }, { $ref: '#/components/schemas/SessionActorMismatchError' }, { $ref: '#/components/schemas/DictBatchSubmitOtherConflict' }],
+  },
   // ---- 산출물(T-P2-702) — 계약 조각 outputs.openapi.json 그대로
   ...OUTPUTS_SCHEMAS,
   // ---- 모델 버전 · 확정 신청(T-P2-602) — 계약 조각 model-versions.openapi.json 그대로
@@ -332,6 +383,16 @@ export const SCHEMAS = {
   ...AUTH_SSO_SCHEMAS,
   // ---- 메일 설정 · 시험 발송(T-P4-303 · D-143 ③) — 계약 조각 auth-sso.openapi.json의 /org/mail 3개 그대로
   ...MAIL_SCHEMAS,
+  // ---- 계정 삭제 · 인증 방식 변경 · 담당 시스템 꼬리표 · 결재 공백(T-P5-002) — 계약 조각 iam-users.openapi.json 그대로(x-adds-to 칸은 위 UserItem · 등록 · 수정 · 결과에)
+  ...IAM_USERS_SCHEMAS,
+  // T-P5-002 — iam-users 조각 CandidateMine(x-adds-to candidates Candidate, 필수 — 목록 · 등록 응답 행): 본인 참여(F-1531)
+  Candidate: {
+    ...CANDIDATES_SCHEMAS.Candidate,
+    required: [...CANDIDATES_SCHEMAS.Candidate.required, ...U_ADD.CandidateMine.required],
+    properties: { ...CANDIDATES_SCHEMAS.Candidate.properties, ...U_ADD.CandidateMine.properties },
+  },
+  // ---- 홈 집계(T-P5-002) — 계약 조각 home.openapi.json 그대로
+  ...HOME_SCHEMAS,
   // ---- DB 카탈로그(T-P5-203) — 계약 조각 dbcat.openapi.json 그대로(C2 칸 포함 — 라우트는 C1만, C2는 T-P5-204)
   ...DBCAT_SCHEMAS,
 } as const;

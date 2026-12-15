@@ -270,6 +270,7 @@ export const histEntry = (o: Partial<ModelImportHistoryEntry> = {}): ModelImport
   excluded: 0,
   fileName: '인사.xlsx',
   id: 'imp-1',
+  kind: 'model_def',
   status: 'applied',
   tables: 2,
   undoable: true,

@@ -51,7 +51,7 @@ describe('허용 목록(contract/open-operations.json) — 실제 문서 기준'
 
   it('@session 항목은 경로 값을 받지 않고 쿼리는 칩 · 쪽 나눔뿐이다(자기 자신 대상 — 다른 사용자 id 통로 없음)', () => {
     const sessionOps = openList.operations.filter((o) => o.perm === '@session');
-    expect(sessionOps.map((o) => o.operationId)).toEqual(['authChangePassword', 'authGetMe', 'authLogout', 'eventsSubscribe',
+    expect(sessionOps.map((o) => o.operationId)).toEqual(['authChangePassword', 'authGetMe', 'authLogout', 'eventsSubscribe', 'homeGetSummary',
       // T-P4-202(D-147) — 마이페이지 내 계정 · 권한표 · 결재 위임(자기 자신 대상, 경로에 id 없음)
       // T-P4-203b(F-1441)가 더함 — 내 연락처 · 표시 이름 · 이메일 중복 검사(iamCheckMyMail) · 세션(iamGetMySessions) · 세션 로그아웃(iamEndMySession) · 최근 로그인(iamGetMyLogins)
       'iamCheckMyMail', 'iamEndMyDelegation', 'iamEndMySession', 'iamGetMyAccount', 'iamGetMyDelegation', 'iamGetMyLogins', 'iamGetMyPermissions', 'iamGetMyProfile', 'iamGetMySessions', 'iamSetMyDelegation', 'iamSetMyProfile',

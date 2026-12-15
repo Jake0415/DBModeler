@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { and, eq } from 'drizzle-orm';
 import { schema, type Db } from '@neodb/db';
-import { DBCAT_LIMIT, dbcatDecode, dbcatFingerprint, type DbcatCsvRow, type DbcatDbms } from '@neodb/domain';
+import { DBCAT_LIMIT, dbcatFingerprint, type DbcatCsvRow, type DbcatDbms } from '@neodb/domain';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from '../jobs/registry.js';
 import { keyPath } from '../intake/read-model-def.js';
 import { streamXlsxRows, XlsxReadError, type ReadLimits } from '../intake/xlsx-reader.js';
@@ -65,7 +65,7 @@ export async function readCsvBounded(file: string, rowsMax: number): Promise<{ t
     }
   }
   const n = ct.end();
-  const d = dbcatDecode(new Uint8Array(Buffer.concat(keep)));
+  const d = ct.decode(new Uint8Array(Buffer.concat(keep))); // 파일 전체 인코딩으로(TP5204-04 — 잘라 낸 앞부분만으로 다시 판정하지 않음)
   if ('err' in d) return { err: d.err };
   return n > rowsMax ? { text: d.text, over: n } : { text: d.text };
 }

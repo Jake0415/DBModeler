@@ -477,3 +477,36 @@ describe('[RV-R03] DDL 파서 — 재리뷰 1 높음(TP5101-01 · 02 · 05, 수�
     expect(my.indexes.map((i) => [i.name, i.cols])).toEqual([['ix', ['n']]]);
   });
 });
+
+describe('DDL 파서 — 테이블이 많을 때(F-1595)', () => {
+  /** n개 테이블 — 테이블마다 COMMENT ON · 앞 테이블로의 FK(ALTER TABLE)까지(이름 조회가 테이블 수만큼 일어남) */
+  const big = (n: number): string => {
+    const out: string[] = [];
+    for (let k = 0; k < n; k += 1) {
+      out.push(`CREATE TABLE app.t${k} (id NUMBER(10) PRIMARY KEY, pid NUMBER(10));`);
+      out.push(`COMMENT ON TABLE app.t${k} IS '테이블 ${k}';`);
+      if (k) out.push(`ALTER TABLE app.t${k} ADD CONSTRAINT fk${k} FOREIGN KEY (pid) REFERENCES app.t${k - 1} (id);`);
+    }
+    return out.join('\n');
+  };
+  const best = (src: string): number => {
+    let min = Infinity;
+    for (let k = 0; k < 3; k += 1) { const t0 = performance.now(); parseDdl(src, 'Oracle'); min = Math.min(min, performance.now() - t0); }
+    return min;
+  };
+
+  it('8천 개 테이블 — 결과가 맞고, 테이블 수를 4배로 늘려도 시간이 8배를 넘지 않는다(중복 · 이름 조회가 스키마+이름 키 조회)', () => {
+    const src8k = big(8000);
+    const r = parseDdl(src8k, 'Oracle');
+    expect(r.stats).toMatchObject({ tables: 8000, warnings: 0, errors: 0 });
+    expect(tbl(r, 't7999').comment).toBe('테이블 7999');
+    expect(tbl(r, 't7999').fks.map((f) => f.refTable)).toEqual(['t7998']);
+    const dup = parseDdl(`${big(3)}\nCREATE TABLE APP.T1 (x int);\nCREATE TABLE other.t1 (x int);`, 'Oracle');
+    expect(notes(dup)).toEqual(['9:DDL_DUP_TABLE']);
+    expect(dup.tables.map((t) => `${t.schema}.${t.name}`)).toEqual(['app.t0', 'app.t1', 'app.t2', 'other.t1']);
+    parseDdl(big(500), 'Oracle'); // 데우기
+    const small = best(big(2000));
+    const large = best(src8k);
+    expect(large / small).toBeLessThan(8);
+  }, 120_000);
+});

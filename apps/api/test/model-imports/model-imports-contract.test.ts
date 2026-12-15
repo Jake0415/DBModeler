@@ -40,8 +40,8 @@ const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.ent
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
 describe('[RV-R02] model-imports 계약 조각 ↔ 앱 OpenAPI 문서', () => {
-  it('[RV-R02] 조각의 operation 9개가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
-    expect(OPS.map((o) => o.op.operationId)).toEqual(['modelImportsUpload', 'modelImportsGet', 'modelImportsListIssues', 'modelImportsGetPlan', 'modelImportsUpdateChoices', 'modelImportsCommit', 'modelImportsDiscard', 'modelImportsUndo', 'modelImportsListByArea']);
+  it('[RV-R02] 조각의 operation 10개(DDL 올리기 포함 — T-P5-101)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+    expect(OPS.map((o) => o.op.operationId)).toEqual(['modelImportsUpload', 'modelImportsGet', 'modelImportsListIssues', 'modelImportsGetPlan', 'modelImportsUpdateChoices', 'modelImportsCommit', 'modelImportsDiscard', 'modelImportsUndo', 'modelImportsListByArea', 'modelImportsUploadDdl']);
     for (const o of OPS) {
       const g = got(o);
       expect(g, `${o.method} ${o.path}`).toBeDefined();

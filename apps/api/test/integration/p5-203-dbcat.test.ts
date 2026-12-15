@@ -125,7 +125,7 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
     it('목록 — 담당 DA: 수집 가능 · 원천 관리 숨김, 소유자: 수집 흐리게(forbidden), 범위 밖 감리 403 FORBIDDEN_SCOPE, 중지 시스템은 설정 권한이 있을 때만', async () => {
       const da = await req('GET', '/systems/RQMS/dbcat/sources', { who: 'tda' });
       expect(da.status).toBe(200);
-      expect(da.body).toMatchObject({ sys: { code: 'RQMS', name: '요구사항관리', dbms: 'Oracle', off: false, deleted: false }, picked: SRC, perms: { collect: { ok: true, reason: '', why: null }, source: false } });
+      expect(da.body).toMatchObject({ sys: { code: 'RQMS', name: '요구사항관리', dbms: 'Oracle', off: false, deleted: false }, picked: SRC, perms: { collect: { ok: true, reason: null, why: null }, source: false } }); // F-1605 — 계약 DbcatGate reason null
       expect((da.body.items as J[]).map((x) => x.id)).toEqual([SRC]);
       expect((await req('GET', '/systems/RQMS/dbcat/sources', { who: 'tadm' })).body.perms).toMatchObject({ source: true });
       const own = await req('GET', '/systems/RQMS/dbcat/sources', { who: 'town' });
@@ -134,7 +134,10 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
       const aud = await req('GET', '/systems/RQMS/dbcat/sources', { who: 'taud' });
       expect(aud.status).toBe(403);
       expect(aud.body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
-      expect((await req('GET', '/systems/OFFS/dbcat/sources', { who: 'town' })).status).toBe(404);
+      // F-1602(T-P5-204) — 설정 권한이 없어도 열람 범위 안이면 시스템 상태와 함께 200(화면이 대체 안내를 만든다), 쓰기는 perms.collect가 막는다
+      const offOwn = await req('GET', '/systems/OFFS/dbcat/sources', { who: 'town' });
+      expect(offOwn.status).toBe(200);
+      expect(offOwn.body).toMatchObject({ sys: { code: 'OFFS', off: true }, perms: { collect: { ok: false }, source: false } });
       const off = await req('GET', '/systems/OFFS/dbcat/sources', { who: 'tadm' });
       expect(off.status).toBe(200);
       expect(off.body).toMatchObject({ sys: { off: true }, picked: null, perms: { collect: { ok: false, reason: 'sys_off' } } });

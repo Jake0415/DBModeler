@@ -2,7 +2,7 @@
  * ③ 검사 · 미리보기 — 목업 import-excel.html 96 ~ 108줄 · preview 441 · drawExist 495 · drawW8 504 · drawRev 514 · drawPlan 524.
  * 모두 서버 응답(계획 · 문제 목록)을 그대로 그린다. 선택(빼고 가져오기 · 참조로 가져오기 · 되살리기)은 onChoices로 서버에 보내고 다시 받는다.
  */
-import { Fragment, useState, type KeyboardEvent } from 'react';
+import { Fragment, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ImportChoices, ImportIssue, ModelImport, ModelImportPlan, PlanRelation, PlanTable } from '@neodb/api-client';
 import { LOW_STD, countsOf, isStop, stdEstView, issueBadge, sortIssues, stateBadges, summaryCards, summaryLine, tableCheck, tableDups, skipBasisOf } from './importRules';
 import { Link } from 'react-router';
@@ -86,6 +86,8 @@ export function Preview(props: {
   onChoices: (c: ImportChoices, focusSel: string) => void;
   onRecheck: () => void;
   busy: boolean;
+  /** [행 보기] 값(목업 464 ~ 465) — 원본을 읽지 못했거나 데이터 행이 아니면 null(버튼 없음) */
+  rowView?: (sheet: string, row: number) => Array<[string, string]> | null;
 }) {
   const { pre, tab, setTab } = props;
   const { plan } = pre.plan;
@@ -156,14 +158,17 @@ export function Preview(props: {
               <th className="num">행</th>
               <th>열</th>
               <th>내용</th>
+              <th>
+                <span className="sr-only">행 값</span>
+              </th>
             </tr>
           </thead>
           <tbody id="xi-iss">
             {pre.issues.length ? (
-              sortIssues(pre.issues).map((x) => {
+              sortIssues(pre.issues).map((x, i) => {
                 const b = issueBadge(x.lv, stop);
                 return (
-                  <tr key={`${x.n}-${x.lv}-${x.row}-${x.code}`}>
+                  <IssueRow key={`${x.n}-${x.lv}-${x.row}-${x.code}`} i={i} sheet={x.sheet} row={x.row} rv={props.rowView?.(x.sheet, x.row) ?? null}>
                     <td>
                       <span className={`badge ${b.cls}`.trim()}>{b.t}</span>
                     </td>
@@ -171,12 +176,12 @@ export function Preview(props: {
                     <td className="num mono">{x.row || '—'}</td>
                     <td>{x.col}</td>
                     <td>{x.msg}</td>
-                  </tr>
+                  </IssueRow>
                 );
               })
             ) : (
               <tr>
-                <td colSpan={5} className="caption muted u-tc u-p-24">
+                <td colSpan={6} className="caption muted u-tc u-p-24">
                   문제가 없습니다
                 </td>
               </tr>
@@ -195,6 +200,46 @@ export function Preview(props: {
       <div role="tabpanel" id="xp-plan" aria-labelledby="xt-plan" hidden={tab !== 'plan'}>
         <div id="xi-plan">{plan.target === 'existing_area' ? <PlanTab pre={pre} targetName={props.targetName} /> : null}</div>
       </div>
+    </>
+  );
+}
+
+/**
+ * 문제 행 + 숨은 상세 행(목업 464 ~ 465 Z-10): [행 보기]를 누르면 그 엑셀 행의 채워진 칸을 ‘열 이름 값’으로 펼치고 버튼은 ‘접기’.
+ * 버튼의 접근 가능한 이름 = ‘<시트> <행>행 값 보기’.
+ */
+// 목업 import-excel.html 29 · 30 .xi-rowv — 공용 CSS(styles/pages.css)가 이 작업 범위 밖이라 같은 값을 여기 둔다(보고 · followups)
+const ROWV = { display: 'flex', flexWrap: 'wrap', gap: '4px 16px', fontSize: 12, color: 'var(--fg-2)', padding: '4px 0 8px' } as const;
+const ROWV_B = { color: 'var(--fg)', fontWeight: 500 } as const;
+function IssueRow({ i, sheet, row, rv, children }: { i: number; sheet: string; row: number; rv: Array<[string, string]> | null; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = `xi-rowd-${i}`;
+  return (
+    <>
+      <tr>
+        {children}
+        <td>
+          {rv ? (
+            <button className="btn sm ghost" type="button" data-rowv={i} aria-expanded={open} aria-controls={id} aria-label={`${sheet} ${row}행 값 보기`} onClick={() => setOpen((o) => !o)}>
+              {open ? '접기' : '행 보기'}
+            </button>
+          ) : null}
+        </td>
+      </tr>
+      {rv ? (
+        <tr hidden={!open} data-rowd={i} id={id}>
+          <td />
+          <td colSpan={5}>
+            <div className="xi-rowv" style={ROWV}>
+              {rv.map(([k, v]) => (
+                <span key={k}>
+                  {k} <b style={ROWV_B}>{v}</b>
+                </span>
+              ))}
+            </div>
+          </td>
+        </tr>
+      ) : null}
     </>
   );
 }
@@ -357,9 +402,9 @@ function TableTab({ pre, stop, draftOf, areaName }: { pre: Pre; stop: boolean; d
             const ri = pre.plan.plan.relations.filter((r) => low(r.child) === low(t.phys)).length;
             const dups = t.action === 'exclude' ? tableDups(t, pre.issues) : [];
             const basis = t.action === 'skip' ? skipBasisOf(t, pre.issues) : [];
-            const chk = tableCheck(t, stop, pk.length > 0, dups);
             const diff = t.fileDiff?.items ?? [];
             const link = pre.plan.plan.relations.some((r) => low(r.child) === low(t.phys) && r.parentKind === 'target' && r.status === 'new');
+            const chk = tableCheck(t, stop, pk.length > 0, dups, link && (t.action === 'add' || t.action === 'revive'));
             const id = `xi-df-${i}`;
             return (
               <tr key={t.phys}>
@@ -369,7 +414,7 @@ function TableTab({ pre, stop, draftOf, areaName }: { pre: Pre; stop: boolean; d
                 <td className="mono caption">{pk.length ? pk.join(', ') : '—'}</td>
                 <td className="num">{ri || '—'}</td>
                 <td>
-                  <span className={`badge ${chk.cls}`.trim()}>{chk.t}</span>
+                  {chk ? <span className={`badge ${chk.cls}`.trim()}>{chk.t}</span> : null}
                   {dups.length ? (
                     <div className="caption muted u-mt-4">
                       {dups.map((m, k) => (
@@ -415,7 +460,7 @@ function TableTab({ pre, stop, draftOf, areaName }: { pre: Pre; stop: boolean; d
                   ) : null}
                   {link && (t.action === 'add' || t.action === 'revive') ? (
                     <>
-                      {' '}
+                      {chk ? ' ' : null}
                       <span className="badge b-info">기존 부모 참조(연결)</span>
                     </>
                   ) : null}

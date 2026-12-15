@@ -8,7 +8,7 @@ import { DBCAT_OPS, DBCAT_SCHEMAS } from '../../src/dbcat/dbcat-contract.js';
 /*
  * T-P5-203 — 계약 조각(dbcat.openapi.json, T-P5-202) ↔ 앱이 만든 OpenAPI 문서(메모리에서 buildOpenApiDocument — 생성 파일 apps/api/openapi는 api:verify 몫).
  * C1 operation 14개: operationId · x-perm · x-errors(응답 오류 코드가 조각 밖으로 나가지 않음) · 매개변수 · 요청 본문 · 성공 상태 · 성공 응답 스키마와 거기서 닿는 스키마 전부.
- * C2 operation(모델 비교 · 준수 · 요약 · 산출물 · 제외 규칙)은 T-P5-204 몫 — 아직 라우트가 없어야 한다(반쯤 만든 라우트 금지).
+ * T-P5-204 — C2 operation 9개(모델 비교 · CSV · ALTER · 준수 · 요약 · 산출물 · 제외 규칙)도 같은 검사를 받는다(조각의 operation 23개 전부).
  */
 type Json = Record<string, unknown>;
 const fragment = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../packages/api-client/contract/fragments/dbcat.openapi.json', import.meta.url)), 'utf8')) as Json;
@@ -43,12 +43,13 @@ const body = (op: Json) => {
 };
 const C1 = ['dbcatListSources', 'dbcatCreateSource', 'dbcatUpdateSource', 'dbcatStopSource', 'dbcatResumeSource', 'dbcatGetExtractSql', 'dbcatCreatePreview', 'dbcatGetPreview', 'dbcatDiscardPreview', 'dbcatSaveSnapshot', 'dbcatListSnapshots', 'dbcatDiffSnapshots', 'dbcatListTables', 'dbcatGetTable'];
 const ALL = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
-const OPS = ALL.filter((o) => C1.includes(String(o.op.operationId)));
+const C2 = ['dbcatSaveExclusions', 'dbcatGetMatch', 'dbcatExportMatch', 'dbcatExportAlter', 'dbcatGetConform', 'dbcatExportConform', 'dbcatGetSystemSummary', 'dbcatGetAreaSummary', 'dbcatListOutputs'];
+const OPS = ALL;
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
-describe('dbcat 계약 조각 ↔ 앱 OpenAPI 문서(C1)', () => {
-  it('조각의 C1 operation 14개가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
-    expect(OPS.map((o) => o.op.operationId).sort()).toEqual([...C1].sort());
+describe('dbcat 계약 조각 ↔ 앱 OpenAPI 문서(C1 · C2)', () => {
+  it('조각의 operation 23개(C1 14 · C2 9)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+    expect(OPS.map((o) => o.op.operationId).sort()).toEqual([...C1, ...C2].sort());
     for (const o of OPS) {
       const g = got(o);
       expect(g, `${o.method} ${o.path}`).toBeDefined();
@@ -57,8 +58,12 @@ describe('dbcat 계약 조각 ↔ 앱 OpenAPI 문서(C1)', () => {
     }
   });
 
-  it('C2 operation은 아직 라우트가 없다(T-P5-204 몫)', () => {
-    for (const o of ALL.filter((x) => !C1.includes(String(x.op.operationId)))) expect(got(o), String(o.op.operationId)).toBeUndefined();
+  it('[T-P5-204] C2 operation 9개가 라우트로 있다(성공 응답 형식 — JSON · text/csv · text/plain)', () => {
+    for (const o of ALL.filter((x) => C2.includes(String(x.op.operationId)))) {
+      const g = got(o);
+      expect(g, String(o.op.operationId)).toBeDefined();
+      expect(Object.keys(((g!.responses as Record<string, Json>)['200']!.content as Json) ?? {}), String(o.op.operationId)).toEqual(Object.keys((o.op.responses as Record<string, Json>)['200']!.content as Json));
+    }
   });
 
   it('x-errors 집합이 같다 — 응답 오류 코드가 조각 밖으로 나가지 않는다(F-1554: 미리보기 읽기 · 버리기는 잠금 409를 내지 않는다)', () => {

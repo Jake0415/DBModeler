@@ -1,0 +1,206 @@
+/**
+ * DDL 가져오기 올리기(T-P5-102 할 일 1) — POST /systems/{code}/model-imports/ddl(JSON: sql · fileName · dialect · target · areaId | areaName).
+ * 계약 조각 model-imports.openapi.json modelImportsUploadDdl(T-P5-101) 그대로.
+ *
+ * 읽기는 동기: @neodb/rules parseDdl(화면과 같은 함수) → checkDdl(엑셀과 같은 초안 · 파일 문제, sheet ‘DDL’ · row = 줄 번호) → 첫 계획(planModelDef —
+ * worker 엑셀 첫 계획과 같은 함수 · 같은 입력) → 리버스 점검(@neodb/domain ddlReverseCheck — PK 없음 · 타입 없음 · 매핑 없는 타입 · 표준 미매핑).
+ * 묶음은 ready(테이블 있음) 또는 failed(DDL_NO_TABLE). 그 뒤 미리보기 · 문제 · 선택 · 적용 · 버리기 · 취소 · 이력은 엑셀과 같은 operation(model-imports.service).
+ * 권한: model.edit(+ 새 영역이면 area.create) — 가드(@Can) + 이 서비스(트랜잭션 안 recheckActor) 두 곳. 대상 시스템이 사용 중지 · 삭제(보관)면 409 CONFLICT_STATE(W-6).
+ * 입력 근거: sql UTF-8 바이트 sha256 → uploads/<yyyy>/<mm>/<sha256>.sql(불변 키), 방언은 intake.batches.dbms.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Injectable } from '@nestjs/common';
+import { and, eq, sql } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import {
+  DDL_DIALECTS, DDL_LIMITS, DEFAULT_IMPORT_CHOICES, ddlLogical, ddlReverseCheck, modelImportFingerprintBody, uploadFileKey,
+  type Actor, type DdlDialect, type DdlNote, type DdlParseStats, type DdlReverseCheck, type StdMark,
+} from '@neodb/domain';
+import { checkDdl, decomposeName, firstIssueRows, lookupDenyCode, parseDdl, type CheckCtxInput } from '@neodb/rules';
+import { InjectDb, type Db } from '../common/db.provider.js';
+import { AppError, fail } from '../common/errors.js';
+import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
+import {
+  AREA, B, D, I, SYS, areaGate, audit, deny, filesDir, keyPath, openVersion, recheckActor, toDto, uniqueViolation, userName, writePerms,
+  type ModelImportDto, type WriteOrigin,
+} from './access.js';
+import { badFormat, malformed, parseTarget, required, type TargetInput } from './model-imports-input.js';
+import { displayName } from './upload.service.js';
+import { loadActorRow, loadDoc, loadPlanContext, planModelDefCtx, rulesCtx } from './plan-context.js';
+
+import { DDL_PASTE_NAME } from './ddl-body.js';
+
+export { DDL_PASTE_NAME };
+/** 감사 · 오류 문구의 조치 이름 */
+export const DDL_ACTION = '모델 DDL 가져오기';
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const FIELDS = new Set(['sql', 'fileName', 'dialect', 'target', 'areaId', 'areaName']);
+
+export interface DdlUploadInput { sql: string; bytes: number; sha256: string; fileName: string; dialect: DdlDialect | null; t: TargetInput }
+
+/** 본문 검사 — 모르는 칸 · 꼴 400, sql 없음 400 VALIDATION_REQUIRED_INPUT, UTF-8 5MB 넘음 413 */
+export function parseDdlUpload(body: unknown): DdlUploadInput {
+  if (!isObj(body)) throw malformed();
+  for (const k of Object.keys(body)) if (!FIELDS.has(k)) throw malformed(k);
+  if (body.sql === undefined || body.sql === null) throw required('sql');
+  if (typeof body.sql !== 'string') throw malformed('sql');
+  if (!body.sql.trim()) throw required('sql');
+  const buf = Buffer.from(body.sql, 'utf8');
+  if (buf.length > DDL_LIMITS.maxBytes) throw fail('VALIDATION_FILE_TOO_LARGE', { file: typeof body.fileName === 'string' ? body.fileName : DDL_PASTE_NAME }, { field: 'sql', detail: { maxBytes: DDL_LIMITS.maxBytes } });
+  let fileName = DDL_PASTE_NAME;
+  if (body.fileName !== undefined) {
+    if (typeof body.fileName !== 'string') throw malformed('fileName');
+    if (!body.fileName.trim()) throw badFormat('fileName');
+    fileName = displayName(body.fileName);
+  }
+  let dialect: DdlDialect | null = null;
+  if (body.dialect !== undefined && body.dialect !== null && body.dialect !== '') {
+    if (typeof body.dialect !== 'string' || !(DDL_DIALECTS as readonly string[]).includes(body.dialect)) throw badFormat('dialect');
+    dialect = body.dialect as DdlDialect;
+  }
+  const t = parseTarget(body);
+  return { sql: body.sql, bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), fileName, dialect, t };
+}
+
+/**
+ * 멱등 지문 본문(계약): 서버가 계산한 sql SHA-256 + dialect + 정규화한 target · areaId · areaName(엑셀 modelImportFingerprintBody와 같은 정규화).
+ * fileName은 넣지 않는다. 꼴이 틀린 본문은 원문 그대로(핸들러가 400을 낸다 — 지문이 달라 재생되지 않음)
+ */
+export function ddlFingerprintBody(body: unknown): unknown {
+  if (!isObj(body) || typeof body.sql !== 'string') return body;
+  try {
+    const sha = createHash('sha256').update(Buffer.from(body.sql, 'utf8')).digest('hex');
+    const s = (v: unknown) => (typeof v === 'string' ? v : null);
+    return { ...modelImportFingerprintBody({ fileSha256: sha, target: s(body.target), areaId: s(body.areaId), areaName: s(body.areaName) }), dialect: s(body.dialect) || null };
+  } catch {
+    return body;
+  }
+}
+
+/** 표준 판정 — 사용 용어 이름이면 ok, 단어 분해가 모두 아는 사용 단어면 comb, 아니면 unreg(엑셀 stdEst와 같은 규칙) */
+export function stdMarkOf(useTerms: ReadonlySet<string>, ctx: CheckCtxInput): (logical: string) => StdMark {
+  return (n) => {
+    if (useTerms.has(n)) return 'ok';
+    const parts = decomposeName(n, ctx, []).parts;
+    return !parts.some((p) => p.unknown) && parts.every((p) => p.ok) ? 'comb' : 'unreg';
+  };
+}
+
+export interface DdlReadDto { dialect: DdlDialect; notes: DdlNote[]; stats: DdlParseStats; reverse: DdlReverseCheck }
+export interface DdlCreatedDto { batch: ModelImportDto; ddl: DdlReadDto }
+
+@Injectable()
+export class DdlUploadService {
+  constructor(@InjectDb() private readonly db: Db) {}
+
+  /** 대상 판정(트랜잭션 전 · 멱등 키 차지 전) — 범위 밖 403 · 권한 403 · 없음 404 · 사용 중지 · 삭제(보관) 409 */
+  async gate(actor: Actor, code: string, t: TargetInput): Promise<void> {
+    const [s] = await this.db.select({ code: SYS.code, off: SYS.off, deletedAt: SYS.deletedAt }).from(SYS).where(eq(SYS.code, code));
+    for (const pid of writePerms(t.target)) {
+      const d = lookupDenyCode(rulesCtx(), actor, pid, { system: code }, !!s);
+      if (d) throw deny(d, DDL_ACTION, pid, code);
+    }
+    if (s && (s.off || s.deletedAt)) throw systemOff(s.deletedAt ? 'deleted' : 'off');
+    if (t.target === 'existing_area' && t.areaId) {
+      const a = await areaGate(this.db, actor, 'model.edit', t.areaId, DDL_ACTION);
+      if (a.systemCode !== code) throw fail('NOT_FOUND');
+    }
+  }
+
+  /** 멱등 범위 검사(@IdempotencyScope) — 꼴이 틀린 대상은 기본값으로 범위만 본다(엑셀 assertScope와 같다) */
+  async assertScope(actor: Actor, code: string, body: unknown): Promise<void> {
+    let t: TargetInput;
+    try { t = parseTarget(isObj(body) ? body : {}); } catch { t = { target: isObj(body) && body.target === 'existing_area' ? 'existing_area' : 'new_area', areaId: null, areaName: null }; }
+    await this.gate(actor, code, t);
+  }
+
+  async upload(actor: Actor, code: string, body: unknown, origin: WriteOrigin, now = new Date()): Promise<DdlCreatedDto> {
+    const inp = parseDdlUpload(body);
+    const { t } = inp;
+    await this.gate(actor, code, t);
+    const [s0] = await this.db.select({ dbms: SYS.dbms }).from(SYS).where(eq(SYS.code, code));
+    if (!s0) throw fail('NOT_FOUND');
+    const dialect = inp.dialect ?? s0.dbms;
+    // 읽기(순수 · 무거움)는 트랜잭션 밖에서 — 같은 입력 = 같은 결과
+    const parsed = parseDdl(inp.sql, dialect);
+    const check = checkDdl(parsed);
+    const key = uploadFileKey(inp.sha256, now).replace(/\.xlsx$/, '.sql');
+    const final = keyPath(filesDir(), key);
+    try {
+      const out = await this.db.transaction(async (tx) => {
+        // 업무 잠금 — 시스템 행(새 영역 이름 · 영역 만들기와 직렬화) · 잠근 뒤 상태 재검사(W-6)
+        const [s] = await tx.select({ off: SYS.off, deletedAt: SYS.deletedAt }).from(SYS).where(eq(SYS.code, code)).for('no key update');
+        if (!s) throw fail('NOT_FOUND');
+        if (s.off || s.deletedAt) throw systemOff(s.deletedAt ? 'deleted' : 'off');
+        let base: { ver: number; seq: number } | null = null;
+        if (t.target === 'existing_area') {
+          const [a] = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.id, t.areaId!), eq(AREA.systemCode, code), sql`${AREA.deletedAt} is null`)).for('share');
+          if (!a) throw fail('NOT_FOUND');
+          const v = await openVersion(tx, a.id, '가져오기', true);
+          base = { ver: v.ver, seq: (await loadDoc(tx, a.id, v.ver))?.seq ?? 0 };
+        }
+        await recheckActor(tx, actor, origin, writePerms(t.target).map((pid) => ({ pid, system: code })));
+        if (t.target === 'new_area') {
+          const dup = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, code), eq(AREA.name, t.areaName!)));
+          if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
+        }
+        const viewer = await loadActorRow(tx, actor.id);
+        const ctx = await loadPlanContext(tx, { systemCode: code, targetAreaId: t.target === 'existing_area' ? t.areaId : null, viewer });
+        if (!ctx) throw fail('NOT_FOUND');
+        const ok = parsed.tables.length > 0;
+        const choices = { ...DEFAULT_IMPORT_CHOICES };
+        const fileIssues = check.issues.map((i, k) => ({ n: k + 1, code: i.code, lv: i.lv, whole: i.whole, tables: i.tables }));
+        const res = ok ? planModelDefCtx({ draft: check.draft, fileIssues, target: t.target, areaId: t.areaId, dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices }, ctx) : null;
+        // 테이블 없음(failed) = 파일 문제(DDL_NO_TABLE 전체 막음)만 — 계획은 세우지 않는다(엑셀 읽기 실패와 같은 모양)
+        const rows = firstIssueRows(check.issues, res ?? ({ fileLevels: [], issues: [] } as unknown as Parameters<typeof firstIssueRows>[1]));
+        const id = randomUUID();
+        const [row] = await tx.insert(B).values({
+          id, kind: 'ddl', dbms: dialect, systemCode: code, target: t.target, areaId: t.areaId, areaName: t.areaName,
+          status: ok ? 'ready' : 'failed', progress: 100, errorCode: ok ? null : 'DDL_NO_TABLE', by: actor.id,
+          fileName: inp.fileName, fileKey: key, fileSha256: inp.sha256, fileBytes: inp.bytes, baseVer: base?.ver ?? null, baseSeq: base?.seq ?? null,
+          basis: ctx.basis as unknown as Record<string, unknown>, choices,
+        }).returning();
+        for (let i = 0; i < rows.length; i += 500) {
+          await tx.insert(I).values(rows.slice(i, i + 500).map((r) => ({ batchId: id, n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params, tablePhys: r.tablePhys })));
+        }
+        if (res) {
+          await tx.insert(D).values({ batchId: id, draftVer: check.draft.ver, draft: { ...check.draft, sheets: [] } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: ctx.target?.seq ?? 0 });
+        }
+        const reverse = ddlReverseCheck(parsed.tables, { typeNames: ctx.typeNames, std: await this.stdJudge(tx, parsed.tables.flatMap((x) => x.columns.map(ddlLogical))) });
+        await audit(tx, actor, origin, {
+          act: '모델 DDL 올리기', target: `${inp.fileName} (${id})`, sysCode: code,
+          why: `${t.target === 'new_area' ? `새 업무 영역 ‘${t.areaName}’` : `기존 업무 영역 ${t.areaId} · 추가만`} · ${dialect} · ${inp.bytes}바이트 · 테이블 ${parsed.stats.tables} · 경고 ${parsed.stats.warnings} · 오류 ${parsed.stats.errors} · sha256 ${inp.sha256.slice(0, 12)}`,
+          after: { fileName: inp.fileName, fileSha256: inp.sha256, fileBytes: inp.bytes, dialect, target: t.target, areaId: t.areaId, areaName: t.areaName, status: ok ? 'ready' : 'failed' },
+        }, '올리');
+        // 입력 근거를 불변 키로 — 같은 해시 · 같은 달이면 이미 있는 파일을 쓴다. 트랜잭션 안에서 써서 실패하면 묶음도 남지 않는다
+        await fs.promises.mkdir(path.dirname(final), { recursive: true });
+        if (!fs.existsSync(final)) await fs.promises.writeFile(final, inp.sql, 'utf8');
+        return { row: row!, reverse };
+      });
+      return {
+        batch: toDto(out.row, await userName(this.db, actor.id)),
+        ddl: { dialect, notes: parsed.notes, stats: parsed.stats, reverse: out.reverse },
+      };
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      if (uniqueViolation(e) !== null) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
+      throw e;
+    }
+  }
+
+  /** 표준 판정 준비 — 논리명 가운데 사용 용어인 것 · 단어 분해 입력(사전 단어 + 결재 중 신규 단어) */
+  private async stdJudge(db: Parameters<Parameters<Db['transaction']>[0]>[0], names: string[]): Promise<(logical: string) => StdMark> {
+    const uniq = [...new Set(names)];
+    if (!uniq.length) return () => 'ok';
+    const T = schema.terms;
+    const used = await db.select({ name: T.name }).from(T).where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active')));
+    const j = await loadStdJudgeInput(db, { entities: [], relations: [] } as never);
+    return stdMarkOf(new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] });
+  }
+}
+
+/** 대상 시스템 사용 중지 · 삭제(보관) — 409 CONFLICT_STATE(목업 import.html SYS_OFF 배너, W-6) */
+export const systemOff = (reason: 'off' | 'deleted', action = 'DDL 가져오기') => fail('CONFLICT_STATE', { action }, { detail: { reason: `system_${reason}` } });

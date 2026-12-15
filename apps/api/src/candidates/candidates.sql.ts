@@ -72,6 +72,8 @@ export interface CandidateDto {
   id: string; rev: number; kind: CandKind; name: string; abbr: string; state: CandState; placeCount: number; createdAt: string; createdBy: PersonDto;
   doc: { id: string | null; visible: boolean } | null; similar: CandStandardDto | null;
   here?: Array<{ ver: number; entId: string; entName: string; attrId: string | null; attrName: string | null }>;
+  /** 부른 사람이 등록했거나 발생 위치를 하나 이상 남겼다(F-1531 · iam-users 조각 CandidateMine — 목록 행 칸, 상세에는 싣지 않는다) */
+  mine?: boolean;
 }
 export interface CandidateDetailDto extends CandidateDto {
   why: string; places: Array<Record<string, unknown>>; requesters: PersonDto[]; openRequest: { docId: string; itemKey: string } | null;
@@ -118,12 +120,15 @@ export async function candDtos(db: Q, ctx: RulesCtx, me: Actor, rows: readonly C
   const here = area ? await db.select({ candId: PL.candId, ver: PL.ver, entId: PL.entId, entName: PL.entName, attrId: PL.attrId, attrName: PL.attrName }).from(PL).where(and(inArray(PL.candId, ids), eq(PL.areaId, area))).orderBy(PL.id) : [];
   const visible = await docsVisibleTo(db, me.id, rows.map((r) => r.docId));
   const similar = await similarOf(db, rows);
+  // 본인 참여(F-1531) — 발생 위치를 남긴 후보(상세 places by와 같은 기준) — 목록 질의에서 한 번에
+  const placedByMe = new Set((await db.selectDistinct({ id: PL.candId }).from(PL).where(and(inArray(PL.candId, ids), eq(PL.by, me.id)))).map((r) => r.id));
   return rows.map((r) => {
     const see = !!r.docId && visible.get(r.docId) === true;
     return {
       id: r.id, rev: r.rev, kind: r.kind, name: r.name, abbr: r.abbr, state: r.state, placeCount: count.get(r.id) ?? 0, createdAt: r.createdAt.toISOString(), createdBy: person(r.createdBy),
       doc: r.docId ? { id: see ? r.docId : null, visible: see } : null, similar: similar.get(r.id) ?? null,
       ...(area ? { here: here.filter((p) => p.candId === r.id).map(({ candId: _, ...p }) => p) } : {}),
+      mine: r.createdBy === me.id || placedByMe.has(r.id),
     };
   });
 }
@@ -161,14 +166,15 @@ export async function liveStandard(db: Q, kind: CandKind, nameKey: string): Prom
 
 export async function candDetail(db: Q, ctx: RulesCtx, me: Actor, c: CandRow): Promise<CandidateDetailDto> {
   const person = personOf(ctx);
-  const [dto] = await candDtos(db, ctx, me, [c]);
+  // 상세(CandidateDetail)는 mine 칸이 없다 — 목록 행 칸(F-1531)만
+  const { mine: _mine, ...dto } = (await candDtos(db, ctx, me, [c]))[0]!;
   // 지워진 영역은 위치를 열 수 없으므로 범위 밖과 같게 가린다
   const places = await db.select({
     areaId: A.id, areaName: A.name, systemCode: A.systemCode, systemName: SYS.name, ver: PL.ver, entId: PL.entId, entName: PL.entName, attrId: PL.attrId, attrName: PL.attrName, by: PL.by, at: PL.at,
   }).from(PL).leftJoin(A, and(eq(A.id, PL.areaId), isNull(A.deletedAt))).leftJoin(SYS, eq(SYS.code, A.systemCode)).where(eq(PL.candId, c.id)).orderBy(PL.id);
   const std = c.guideItemId ? await standardOf(db, c.kind, c.guideItemId) : null;
   return {
-    ...dto!,
+    ...dto,
     why: c.why,
     places: places.map((p) => ({ ...candPlaceView(ctx, me, p), by: person(p.by), at: p.at.toISOString() })),
     requesters: candRequesters(c.createdBy, places).map(person),
