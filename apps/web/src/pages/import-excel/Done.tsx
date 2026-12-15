@@ -65,7 +65,12 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void, checkSy
     const no = ++dryNo.current;
     const sel = re ? [...with_] : null;
     if (checkSystem && !(await checkSystem())) {
-      if (no === dryNo.current) settleWant();
+      if (no !== dryNo.current) return;
+      settleWant();
+      if (sel) {
+        setArmed(null);
+        setLost(sel);
+      }
       return;
     }
     if (no !== dryNo.current) return;
@@ -381,11 +386,11 @@ function HistoryRow({ b, areaId, canRole, sysWhy, checkSystem }: { b: ModelImpor
           </>
         ) : (
           <>
-            <button className="btn sm" type="button" aria-disabled={u.busy || u.waiting || u.lost ? 'true' : undefined} onClick={() => void u.press()}>
+            <button className={`btn sm${u.lost ? ' disabled' : ''}`} type="button" aria-disabled={u.busy || u.waiting || u.lost ? 'true' : undefined} aria-describedby={u.lost ? whyId : undefined} onClick={() => void u.press()}>
               {u.armed ? '취소 확인' : '가져오기 취소'}
             </button>
             {u.lost ? (
-              <div className="caption u-mt-4" role="status">
+              <div className="caption u-mt-4" role="status" id={whyId}>
                 <Lost busy={u.busy} onRetry={() => void u.retry()} />
               </div>
             ) : u.armed ? (
