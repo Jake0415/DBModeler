@@ -25,8 +25,10 @@ import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DictReadinessBand } from './DictReadiness';
 import { DoneCard, History } from './Done';
+import { saveBook } from '../model-confirm/xlsxLite';
+import { readXlsx, resultBook, resultFileName, rowValues, type RawSheet } from './resultFile';
 import { MapSum } from './MapSum';
-import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
+import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, relCounts, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { TemplateButton } from './Template';
 import { uploadModelImport } from './uploadPort';
@@ -45,7 +47,28 @@ interface Done {
   warns: number;
   /** 관계 없는 FK 후보 컬럼 수(BH-import-excel-073) */
   fkCand: number;
+  /** 기존 부모 연결 · 다른 영역 참조 엔터티 수(목업 660) */
+  link: number;
+  refs: number;
 }
+
+/** 파일 → 바이트(FileReader — 브라우저 · 시험 환경 모두) */
+const bytesOf = (f: Blob): Promise<Uint8Array> =>
+  new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(new Uint8Array(r.result as ArrayBuffer));
+    r.onerror = () => no(r.error);
+    r.readAsArrayBuffer(f);
+  });
+
+/** [검사 결과 표시된 엑셀 내려받기] 아이콘(목업 ICON.download — 공용 아이콘 표에 없어 같은 모양을 여기 둔다) */
+const DownloadIcon = () => (
+  <svg className="ic" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M12 15V3" />
+  </svg>
+);
 
 /**
  * 경로 /import-excel — 주소의 영역(?area=)이 확인되면 그 영역의 시스템(app.js 984 — ?system=과 달라도 영역이 이긴다), 아니면 ?system=, 둘 다 없으면 목록의 첫 시스템(시스템 홈과 같은 규칙).
@@ -137,6 +160,22 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const stepNow = useRef<Step>(1);
   stepNow.current = step;
   const [file, setFile] = useState<File | null>(null);
+  // 고른 파일 원본(행 보기 · 결과 파일 — 목업 Z-10). 읽지 못하면 null(버튼 없음 · 내려받기는 이유 토스트)
+  const [raw, setRaw] = useState<RawSheet[] | null>(null);
+  useEffect(() => {
+    setRaw(null);
+    if (!file) return;
+    let live = true;
+    bytesOf(file)
+      .then(readXlsx)
+      .then(
+        (r) => live && setRaw(r),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [file]);
   const [ferr, setFerr] = useState('');
   const [over, setOver] = useState(false);
   const [kindSel, setKindSel] = useState<'new' | 'cur' | null>(null);
@@ -518,6 +557,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
           excluded: ts.filter((t) => t.action === 'exclude').map((t) => t.phys),
           warns: pre.plan.plan.summary.warns,
           fkCand: fkCandLeft(pre.plan),
+          ...relCounts(pre.plan),
         });
         void qc.invalidateQueries({ queryKey: ['catalog'] });
         go(4, '#xi-done-t');
@@ -588,6 +628,13 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const readingText = reading ? `‘${reading.name}’ 읽는 중… ${reading.pct}%` : '';
   const footText = step === 2 ? readingText : step === 3 ? foot.why || foot.text : '';
   const fileName = batch?.fileName || file?.name || '';
+  /** 목업 799 ~ 808 — 원본 시트 + ‘검사 결과’ 열 + ‘검사 요약’ 시트를 ‘<원본>_검사결과.xlsx’로 */
+  const downloadResult = () => {
+    if (!pre) return;
+    if (!raw) return void toast(T.errxNoRaw, 'danger');
+    saveBook(resultFileName(fileName), resultBook(raw, new Set(sheets.filter((x) => x.data).map((x) => x.sheet)), pre.issues));
+    toast(T.errxDone, 'success');
+  };
   const curArea = areas.find((a) => a.id === (pre?.plan.plan.areaId ?? areaId)) ?? null;
   const editableN = areas.filter((a) => !areaWhy(a)).length;
 
@@ -851,6 +898,10 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
               </h2>
               {pre ? <StateBadges pre={pre} /> : null}
               <span className="grow" />
+              <button className="btn sm" id="xi-errx" type="button" onClick={downloadResult}>
+                <DownloadIcon />
+                검사 결과 표시된 엑셀 내려받기
+              </button>
               <button className="btn sm" id="xi-again" type="button" disabled={busy} onClick={() => void again()}>
                 다른 파일 올리기
               </button>
@@ -877,6 +928,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                 setTab={setTab}
                 busy={busy}
                 onChoices={(ch, sel) => void onChoices(ch, sel)}
+                rowView={raw ? (sh, row) => rowValues(raw, sheets, sh, row) : undefined}
                 onRecheck={() => void onChoices(pre.batch.choices, '#xi-recheck || #xi-h3', () => toast(T.recheckToast, 'info'))}
               />
             ) : null}
@@ -895,6 +947,8 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                   excluded={done.excluded}
                   warns={done.warns}
                   fkCand={done.fkCand}
+                  link={done.link}
+                  refs={done.refs}
                   canRole={canEdit}
                   onItemsUndone={() => {
                     toast(T.undoDone, 'info');

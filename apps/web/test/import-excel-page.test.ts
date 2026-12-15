@@ -285,7 +285,10 @@ describe('③ 검사 · 미리보기', () => {
   it('[BH-import-excel-016][BH-import-excel-018][BH-import-excel-019][BH-import-excel-029][BH-import-excel-030][BH-import-excel-031][BH-import-excel-032][BH-import-excel-033][BH-import-excel-034][BH-import-excel-035][BH-import-excel-036][BH-import-excel-037][BH-import-excel-038][BH-import-excel-040][BH-import-excel-041][BH-import-excel-043][BH-import-excel-044][BH-import-excel-045][BH-import-excel-046][BH-import-excel-047][BH-import-excel-048][BH-import-excel-081][BH-import-excel-087][BH-import-excel-088][BH-import-excel-091][BH-import-excel-092][BH-import-excel-052] 서버 검사 결과 = 문제 탭 행(구분 · 시트 · 행 · 열 · 내용) — 서버 msg 그대로, 오류 → 경고 순', async () => {
     setup('tmod', { prep: (f) => ((f.issues = RULE_MSGS), (f.plan = planOf({ gate: 'blocked', summary: { blocking: 2, errors: 6, warns: 11 } }))) });
     await toPreview();
-    const r = rows('#xi-iss');
+    const r6 = rows('#xi-iss');
+    // 마지막 칸 = [행 보기](목업 464 · T-P5-010) — 이 시험의 파일은 읽을 수 없는 자리 파일이라 버튼 없이 빈 칸
+    expect(r6.every((x) => x.length === 6 && x[5] === '')).toBe(true);
+    const r = r6.map((x) => x.slice(0, 5));
     expect(r).toHaveLength(RULE_MSGS.length);
     expect(r[0]).toEqual(['오류', '', '—', '', '테이블 데이터가 없습니다 — ‘테이블 설계’ 시트에 한 행 이상 쓰세요']);
     expect(r[1]).toEqual(['오류', '테이블 설계', '3', '', '‘EMP_M’은 같은 시스템 다른 업무 영역(인사 › 사원)에 있습니다.']);
@@ -525,7 +528,7 @@ describe('반영', () => {
     await waitFor(() => expect(stepNow()).toContain('완료'));
     expect(imp.batch).toBeTruthy();
     const lis = [...document.querySelectorAll('#xi-done .xi-ul li')].map((li) => li.textContent);
-    expect(lis.slice(1)).toEqual(['관계 없는 FK 후보 컬럼 1개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요', '경고 1건 — 가져온 뒤 모델 검증에서 다시 봅니다']);
+    expect(lis.slice(1)).toEqual(['관계 없는 FK 후보 컬럼 1개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요', '경고 1건 — 가져온 뒤 모델 검증에서 다시 봅니다', '관계명은 비어 있습니다 — ERD 관계 패널에서 명사로 입력하세요(소속 · 담당)']);
     expect(document.querySelector('#xi-done .xi-ul li.u-warning')!.textContent).toContain('관계 없는 FK 후보 컬럼 1개');
   });
 
