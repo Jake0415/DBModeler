@@ -231,6 +231,24 @@ describe('[BH-db-catalog-065 · 066] 가져오기 계획 — 추가 · 건너뜀
     expect(apply.relations.map((r) => [r.parentPhys, r.columns.map((c) => c.col).join()])).toEqual([['DEPT_M', 'DEPT_CD'], ['grd_m', 'GRD_CD'], ['DEPT_M', 'DEPT2_CD']]);
     expect(apply.summary.relations).toBe(3);
   });
+
+  it('[TP5209-07] 컬럼 짝 A → B>C와 A>B → C는 서로 다른 관계 두 건이다', () => {
+    const pairs: DbcatData = {
+      ...data,
+      columns: [
+        col('HR', 'EMP_D', 1, 'A', 'NUMBER'), col('HR', 'EMP_D', 2, 'A>B', 'NUMBER'),
+        col('HR', 'DEPT_M', 1, 'B>C', 'NUMBER'), col('HR', 'DEPT_M', 2, 'C', 'NUMBER'),
+      ],
+      cons: [
+        { s: 'HR', t: 'EMP_D', k: 'FK1', ty: 'R', c: 'A', pos: 1, rs: 'HR', rt: 'DEPT_M', rc: 'B>C', dr: '' },
+        { s: 'HR', t: 'EMP_D', k: 'FK2', ty: 'R', c: 'A>B', pos: 1, rs: 'HR', rt: 'DEPT_M', rc: 'C', dr: '' },
+      ],
+    };
+    const { plan, apply } = planImport({ ...base, data: pairs, tables: ['HR.EMP_D', 'HR.DEPT_M'] });
+    expect(plan.counts).toMatchObject({ rels: 2, fkOnly: 0 });
+    expect(plan.rels.map((r) => r.k)).toEqual(['FK1', 'FK2']);
+    expect(apply.relations.map((r) => r.columns)).toEqual([[{ col: 'A', parentCol: 'B>C' }], [{ col: 'A>B', parentCol: 'C' }]]);
+  });
 });
 
 describe('[BH-db-catalog-063] 표시 판정 DbcatPerms.import — 역할 없음 숨김 · 담당 밖 흐림 · 사용 중지 · 영역 없음', () => {

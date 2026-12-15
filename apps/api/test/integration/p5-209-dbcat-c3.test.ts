@@ -404,6 +404,25 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       expect(au[0]!.why).toContain('관계 1');
     });
 
+    it('[TP5209-07] 컬럼 짝 A → B>C와 A>B → C는 미리보기 · 모델 · 감사 모두 관계 두 건이다', async () => {
+      const a = await area('컬럼 이름에 구분자가 있는 FK', 'ERP');
+      const s = await newSnap([
+        'create table pair_p ("B>C" number(10) primary key, c number(10) unique);',
+        'create table pair_c (id number(10) primary key, a number(10), "A>B" number(10),',
+        '  constraint fk_pair_a foreign key (a) references pair_p ("B>C"),',
+        '  constraint fk_pair_b foreign key ("A>B") references pair_p (c));',
+      ].join('\n'));
+      const tables = ['ERP.PAIR_C', 'ERP.PAIR_P'];
+      const p = ok(await preview('tmod', s, a, tables));
+      expect((p.counts as J).rels).toBe(2);
+      expect(p.rels).toHaveLength(2);
+      const r = ok(await run('tmod', s, { areaId: a, tables, sig: p.sig, rev: p.rev }), 201);
+      expect(liveItems((await loadDoc(pg.db, a, 1))!.doc).relations).toHaveLength(2);
+      const au = (await auditsOf('DB 카탈로그에서 모델로 가져오기')).filter((x) => (x.after as J).importId === r.importId);
+      expect(au.map((x) => (x.after as J).relations)).toEqual([2]);
+      expect(au[0]!.why).toContain('관계 2');
+    });
+
     it('[TP5209-05] collab 응답이 유실(503)됐지만 실제로 적용됐으면 — 묶음 행을 잠그고 확인해 최초 성공 결과(201 · 같은 change batch)를 돌려주고, 같은 멱등 키 재요청도 같은 결과', async () => {
       const a = await area('응답 유실', 'ERP');
       const s = await newSnap('create table lost_t (a number);');
