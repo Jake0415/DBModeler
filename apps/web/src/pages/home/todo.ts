@@ -3,7 +3,7 @@
  * 화면과 떨어진 순수 함수: 값을 받아 행을 만든다. 값을 읽지 못한(또는 부르지 않은) 항목은 undefined — 행을 만들지 않는다(거짓 0건 금지, 조정자 판정 ⑤).
  * 권한 판정은 하지 않는다 — 어떤 값을 부를지는 화면이 canNow로 정하고, 여기서는 받은 값만 쓴다(역할 이름 비교는 목업의 배치 조건 lead · has('da')만).
  */
-import type { ApprovalStep, ApprovalSummary } from '@neodb/api-client';
+import type { ApprovalStep, ApprovalSummary, HomeFlow, HomeOrgLate, HomeQueue, HomeSummary } from '@neodb/api-client';
 import { docAge, docLate, isLive, STEP_NAME } from '../approvals/apprRules';
 
 export type Tone = 'warn' | 'err';
@@ -61,6 +61,12 @@ export interface TodoInput {
   recheckFail?: { n: number; first: string | null } | null;
   /** 모델러 — 작업 중 영역의 끝나지 않은 연결 신청 수 · 볼 수 있는 첫 번호(homeGetSummary linkPending, BH-home-021) */
   linkPending?: { n: number; first: string | null } | null;
+  /**
+   * 홈 집계(homeGetSummary)를 읽었으면 그 값 — 서버가 부른 사람의 열람 범위 · 역할로 센다(T-P5-006 TP5006-01).
+   * 없으면(undefined = 모름 — 읽는 중 · 실패) 목록 값으로 센다. 있으면 필드의 null = ‘이 사람에게 그 줄 없음’, 객체 = 0건이어도 줄을 만든다
+   * (예: 위임받은 대리인 — queue가 null이 아니면 0건이어도 ‘결재 대기 · 내 차례’, BH-home-010).
+   */
+  sum?: Pick<HomeSummary, 'slaDays' | 'queue' | 'orgLate' | 'myFix' | 'account' | 'viewOnly'>;
 }
 
 const has = (i: TodoInput, r: string) => i.roles.includes(r);
@@ -71,6 +77,21 @@ const oldest = (L: readonly ApprovalSummary[], today: string): number | null => 
   const a = L.map((d) => docAge(d, today)).filter((x): x is number => x !== null);
   return a.length ? Math.max(...a) : null;
 };
+/** 내 차례 수 · 가장 오래 · 기한 넘김 — 목록이 있으면 결재 날짜로(브라우저 결재 날짜 기준, TP4107-R05), 없으면 집계 queue. 둘 다 없으면 undefined */
+const queueVals = (i: TodoInput): { n: number; old: number | null; late: number } | undefined => {
+  if (i.queue) {
+    const ad = i.apprToday ?? i.today;
+    return { n: i.queue.length, old: oldest(i.queue, ad), late: i.queue.filter((d) => docLate(d, ad)).length };
+  }
+  const q = i.sum?.queue;
+  return q ? { n: q.n, old: q.oldestDays, late: q.late } : undefined;
+};
+/** 기관 전체 기한 넘김 — 집계가 있으면 orgLate(가장 오래 = 기한 넘김 먼저 · 오래된 순 첫 문서), 없으면 결재 집계 값 */
+const orgLateOf = (i: TodoInput): TodoInput['orgLate'] => {
+  if (!i.sum) return i.orgLate;
+  const o = i.sum.orgLate;
+  return o ? { n: o.n, old: o.n ? (o.top[0]?.days ?? null) : null, sla: i.sum.slaDays } : undefined;
+};
 /** 반려 · 회수(목업 docGroup 'fix') */
 export const isFix = (s: ApprovalStep): boolean => s === 'rejected' || s === 'withdrawn';
 const docHref = (id: string) => `/approvals?doc=${encodeURIComponent(id)}`;
@@ -79,11 +100,14 @@ const docHref = (id: string) => `/approvals?doc=${encodeURIComponent(id)}`;
 export function todoRows(i: TodoInput): TodoRow[] {
   const T: TodoRow[] = [];
   if (i.confirmWait) T.push({ w: 110, t: '관리 변경 확인 요청', n: i.confirmWait, old: null, st: { tone: 'warn', text: '7일 안 확인' }, go: ['확인 요청', '/approvals?box=confirm'] });
-  if (i.queue && (has(i, 'da') || has(i, 'owner') || i.queue.length)) {
-    const ad = i.apprToday ?? i.today;
-    const lt = i.queue.filter((d) => docLate(d, ad));
-    const row: TodoRow = { w: 100 + lt.length, t: '결재 대기 · 내 차례', n: i.queue.length, old: oldest(i.queue, ad), go: ['결재함', '/approvals?box=queue'] };
-    if (lt.length) row.st = { tone: 'err', text: `기한 넘김 ${lt.length}` };
+  const s = i.sum;
+  // 줄을 둘지는 집계 queue가 정한다 — null이면 줄 없음(내 차례 결재가 없는 사람), 객체면 0건이어도 줄(DA · 기관 담당자 · 지금 위임받은 사람, BH-home-010).
+  // 집계를 못 받았으면(모름) 예전 조건. 수 · 가장 오래 · 기한 넘김은 내 차례 목록을 결재 날짜(apprToday)로 센다 — 목록이 없을 때만 집계 값
+  const qOn = s ? !!s.queue : !!i.queue && (has(i, 'da') || has(i, 'owner') || i.queue.length > 0);
+  const qv = queueVals(i);
+  if (qOn && qv) {
+    const row: TodoRow = { w: 100 + qv.late, t: '결재 대기 · 내 차례', n: qv.n, old: qv.old, go: ['결재함', '/approvals?box=queue'] };
+    if (qv.late) row.st = { tone: 'err', text: `기한 넘김 ${qv.late}` };
     T.push(row);
   }
   if (has(i, 'da') && i.candWait !== undefined) T.push({ w: 90, t: '후보 큐 · 판단 대기', n: i.candWait, old: null, go: ['후보 큐', '/candidates'] });
@@ -104,20 +128,24 @@ export function todoRows(i: TodoInput): TodoRow[] {
     }
     if (i.myAdminWait) T.push({ w: 91, t: '기관 담당자 확인 대기 · 내 신청', n: i.myAdminWait, old: null, go: ['확인 요청', '/approvals?box=confirm'] });
     if (i.gaps?.length) T.push({ w: 96, t: '결재 공백 — 처리할 사람이 없는 시스템', n: i.gaps.length, old: null, st: { tone: 'err', text: i.gaps.join(' · ') }, go: ['사용자 · 역할', '/settings?tab=users'] });
-    if (i.orgLate) {
-      const row: TodoRow = { w: 80 + i.orgLate.n, t: '기한 넘긴 결재 · 기관 전체', n: i.orgLate.n, old: i.orgLate.old, go: ['오래 머무는 결재', '#stale'] };
-      if (i.orgLate.n) row.st = { tone: 'err', text: `${i.orgLate.sla}일 넘김` };
+    const ol = orgLateOf(i);
+    if (ol) {
+      const row: TodoRow = { w: 80 + ol.n, t: '기한 넘긴 결재 · 기관 전체', n: ol.n, old: ol.old, go: ['오래 머무는 결재', '#stale'] };
+      if (ol.n) row.st = { tone: 'err', text: `${ol.sla}일 넘김` };
       T.push(row);
     }
   }
-  // N-04: 사용 기한이 14일 이하로 남은 계정 — 남은 일 = 진행 중인 내 신청
+  // N-04: 사용 기한이 14일 이하로 남은 계정 — 남은 일 = 진행 중인 내 신청(집계 account가 있으면 그 값, BH-home-018)
+  const acc = s ? s.account : undefined;
+  if (acc) T.push({ w: 120, t: `내 계정 사용 기한 D-${acc.daysLeft} (${acc.until})`, n: acc.openRequests, old: null, st: { tone: 'warn', text: '남은 일: 진행 중 신청' }, go: ['내 신청', '/approvals?box=mine'] });
   const left = daysTo(i.until, i.today);
-  if (left !== null && left <= 14 && i.mine) {
+  if (!s && left !== null && left <= 14 && i.mine) {
     const n = i.mine.filter((d) => isLive(d.step)).length;
     T.push({ w: 120, t: `내 계정 사용 기한 D-${left} (${i.until})`, n, old: null, st: { tone: 'warn', text: '남은 일: 진행 중 신청' }, go: ['내 신청', '/approvals?box=mine'] });
   }
-  // 할 일 없는 역할 안내 — 역할이 없거나(조회만) 감리만
-  if (!i.roles.length && i.dictCount !== undefined) T.push({ w: 50, t: '조회 — 표준 사전', n: i.dictCount, old: null, go: ['표준 사전', '/dictionary'] });
+  // 할 일 없는 역할 안내 — 역할이 없거나(조회만) 감리만. 사전 항목 수는 집계 viewOnly가 있으면 그 값(BH-home-019)
+  const dictN = s?.viewOnly ? s.viewOnly.dictItems : i.dictCount;
+  if (!i.roles.length && dictN !== undefined) T.push({ w: 50, t: '조회 — 표준 사전', n: dictN, old: null, go: ['표준 사전', '/dictionary'] });
   if (i.roles.length === 1 && has(i, 'auditor') && i.auditDone !== undefined) {
     T.push({ w: 50, t: '감리 — 끝난 결재 문서', n: i.auditDone, old: null, go: ['결재함 전체', '/approvals?box=all'] });
     // 목업 117줄 n: null — 건수 없는 안내 줄이라 표가 아니라 ‘문제 없음’ 줄에 이름이 실린다(목업 그대로)
@@ -130,7 +158,13 @@ export function todoRows(i: TodoInput): TodoRow[] {
   // 목업 119줄 — 0건이면 줄 없음
   const lp = i.linkPending;
   if (has(i, 'modeler') && lp?.n) T.push({ w: 70, t: '확정 전 완료할 연결 신청', n: lp.n, old: null, go: lp.first ? [lp.first, docHref(lp.first)] : ['업무 영역', '#areas'] });
-  if (i.mine) {
+  // 보완 필요(BH-home-022) — 집계 myFix가 있으면 그 값(수 · 볼 수 있는 첫 문서)
+  if (s) {
+    const f = s.myFix;
+    const row: TodoRow = { w: 85, t: '보완 필요 · 내 신청', n: f.n, old: null, go: f.n && f.first ? [f.first, docHref(f.first)] : ['내 신청', '/approvals?box=mine'] };
+    if (f.n) row.st = { tone: 'err', text: '반려·회수' };
+    T.push(row);
+  } else if (i.mine) {
     const fix = i.mine.filter((d) => isFix(d.step));
     const row: TodoRow = { w: 85, t: '보완 필요 · 내 신청', n: fix.length, old: null, go: fix.length ? [fix[0]!.id, docHref(fix[0]!.id)] : ['내 신청', '/approvals?box=mine'] };
     if (fix.length) row.st = { tone: 'err', text: '반려·회수' };
@@ -154,7 +188,17 @@ export interface Urgent {
 }
 
 /** 긴급 배너 하나 — 내 차례 기한 넘김 > 보완 필요한 내 신청 > (Admin) 기관 전체 기한 넘김(목업 124 ~ 128줄) */
-export function urgentOf(i: Pick<TodoInput, 'today' | 'apprToday' | 'roles' | 'queue' | 'mine' | 'orgLate'>): Urgent | null {
+export function urgentOf(i: Pick<TodoInput, 'today' | 'apprToday' | 'roles' | 'queue' | 'mine' | 'orgLate' | 'sum'>): Urgent | null {
+  // 집계가 있으면 그 값(BH-home-004 queue.late · 005 myFix · 006 orgLate) — 긴급 배너는 하나만
+  const s = i.sum;
+  if (s) {
+    const ql = s.queue ? (queueVals(i as TodoInput)?.late ?? 0) : 0;
+    if (ql) return { icon: 'clock', lead: '기한 넘긴 결재', n: ql, action: '결재함 열기', href: '/approvals?box=queue' };
+    const f = s.myFix;
+    if (f.n) return { icon: 'warn', lead: '보완 필요한 내 신청', n: f.n, action: f.n === 1 && f.first ? `${f.first} 열기` : '내 신청 열기', href: f.n === 1 && f.first ? docHref(f.first) : '/approvals?box=mine' };
+    if (has(i as TodoInput, 'admin') && s.orgLate?.n) return { icon: 'clock', lead: '기관 전체 기한 넘긴 결재', n: s.orgLate.n, action: '오래 머무는 결재 보기', href: '#stale' };
+    return null;
+  }
   const myLate = (has(i as TodoInput, 'da') || has(i as TodoInput, 'owner')) && i.queue ? i.queue.filter((d) => docLate(d, i.apprToday ?? i.today)) : [];
   if (myLate.length) return { icon: 'clock', lead: '기한 넘긴 결재', n: myLate.length, action: '결재함 열기', href: '/approvals?box=queue' };
   const fix = i.mine ? i.mine.filter((d) => isFix(d.step)) : [];
@@ -232,4 +276,34 @@ export function flowBars(docs: readonly ApprovalSummary[], today: string, sla: n
   bars.push({ l: '완료', n: docs.filter((d) => d.step === 'done').length, a: null }, { l: '반려·회수', n: docs.filter((d) => isFix(d.step)).length, a: null });
   const w0 = bars.filter((f) => f.a !== null && f.n).sort((a, b) => b.a! - a.a!)[0];
   return { bars, worst: w0 && w0.a! >= sla ? w0 : null };
+}
+
+const FLOW_LABEL: Record<'da' | 'biz' | 'final', string> = { da: 'DA 승인 대기', biz: '업무 검토 대기', final: '최종 승인 대기' };
+
+/** 결재 흐름 — 홈 집계 flow(서버가 단계 · 평균 머문 일 · 병목을 셈, BH-home-038 · 039). 병목 = flow.bottleneck 단계 막대 */
+export function flowFromSummary(f: NonNullable<HomeFlow>): { bars: FlowBar[]; worst: FlowBar | null } {
+  const stages = f.stages.map((s) => ({ step: s.step, bar: { l: FLOW_LABEL[s.step], n: s.n, a: s.avgDays ?? 0 } as FlowBar }));
+  const bars: FlowBar[] = [...stages.map((x) => x.bar), { l: '완료', n: f.done, a: null }, { l: '반려·회수', n: f.ended, a: null }];
+  const b = f.bottleneck;
+  const hit = b ? stages.find((x) => x.step === b.step) : undefined;
+  return { bars, worst: hit ? { ...hit.bar, a: b!.avgDays } : null };
+}
+
+/**
+ * 내 결재 · 기한 넘김 — 홈 집계 queue(내 차례 상위 5 · 기한 넘김 먼저) · orgLate(Admin 기관 전체 기한 넘김 상위 5)로(BH-home-045 · 046).
+ * 규칙은 apprRows와 같다: 내 차례 먼저, 남는 칸에 기관 전체만, 머리 건수 · 나머지는 전체 수로.
+ */
+export function apprRowsSum(queue: HomeQueue | null, org: HomeOrgLate | null): { rows: ApprRow[]; rest: number; late: number; restHref: string } {
+  const qn = queue?.n ?? 0;
+  const qLate = queue?.late ?? 0;
+  const qq = (queue?.top ?? []).map((d): ApprRow => ({ id: d.id, title: d.title, who: '내 차례', age: d.days, late: d.late }));
+  const ids = new Set(qq.map((d) => d.id));
+  const oo = (org?.top ?? [])
+    .filter((d) => !ids.has(d.id))
+    .map((d): ApprRow => ({ id: d.id, title: d.title, who: d.step in STEP_NAME ? `${STEP_NAME[d.step as ApprovalStep]} · 기관 전체` : '기관 전체', age: d.days, late: true }));
+  const rows = qq.slice(0, 5).concat(oo.slice(0, Math.max(0, 5 - Math.min(5, qq.length))));
+  const orgOnly = org ? Math.max(oo.length, org.n - qLate) : 0;
+  const shownQ = Math.min(5, qq.length);
+  const restHref = orgOnly > rows.length - shownQ ? '/approvals?box=all' : '/approvals?box=queue';
+  return { rows, rest: qn + orgOnly - rows.length, late: qLate + orgOnly, restHref };
 }

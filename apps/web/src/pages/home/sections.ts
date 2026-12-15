@@ -24,6 +24,8 @@ export type NextAct =
   | { k: 'std' }
   /** 연결 신청 진행 중 — ‘{번호} 완료 후 확정’(목업 a.open · domain homeLinkWaitText, BH-home-026) */
   | { k: 'wait'; text: string }
+  /** 집계를 읽는 중(busy) · 읽지 못함(fail) — 연결 신청 대기 여부를 모르니 ‘확정 신청’을 보류(HomeAreaRow.next, BH-home-026 · TP5006-02) */
+  | { k: 'hold'; fail: boolean }
   | { k: 'confirm' };
 
 export interface AreaRow {
@@ -52,6 +54,8 @@ export interface AreaInput {
   canEdit: boolean;
   /** 홈 집계(homeGetSummary areas[].next)가 linkWait이면 볼 수 있는 연결 신청 번호(빈 목록 = 볼 수 없는 신청만). 아니면 undefined */
   linkWait?: readonly string[] | undefined;
+  /** 홈 집계를 아직 못 받음(busy) · 실패(fail) — 그동안 ‘확정 신청’ 대신 보류. 집계를 받았으면 undefined */
+  linkHold?: 'busy' | 'fail' | undefined;
 }
 
 /** 업무 영역 표 한 줄(목업 137 ~ 143줄) — 엔터티 수 = tables */
@@ -72,6 +76,7 @@ export function areaRow(i: AreaInput, goal: number | null, today: string): AreaR
   else if (!a.tables) next = { k: 'empty', edit: i.canEdit };
   else if (bad) next = { k: 'std' };
   else if (i.linkWait) next = { k: 'wait', text: homeLinkWaitText(i.linkWait) };
+  else if (i.linkHold) next = { k: 'hold', fail: i.linkHold === 'fail' };
   else next = { k: 'confirm' };
   const below = !!i.comp && i.comp.tot > 0 && goal !== null && i.comp.rate !== null && i.comp.rate < goal;
   return { id: a.id, name: a.name, sys: i.sys.name, dbms: i.sys.dbms.split(' ')[0] ?? i.sys.dbms, state: st, stage, comp: i.comp, compFail: !!i.compFail, below, next };

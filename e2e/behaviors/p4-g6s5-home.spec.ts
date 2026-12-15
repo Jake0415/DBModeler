@@ -731,9 +731,25 @@ test.describe('홈 집계 행(T-P5-006)', () => {
     const da = await api(baseURL!, 'tda');
     const cur = await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${rej.id}`), '반려할 문서');
     await ok(await da.post(`/api/v1/approvals/${rej.id}/reject`, { headers: { 'if-match': String(cur.rev), ...key() }, data: { why } }), '반려');
+    // 같은 유형(blockKey — 따옴표 안만 다름)에 서로 다른 반려 사유 4개 · 문서 5건(첫 사유는 2건) — 하위 목록 · 문서 링크 · ‘외 N건’을 조건 없이 본다(TP5006-03)
+    const mark = `홈막힘묶음${RUN}`;
+    const groupWhy = (i: number) => `${mark} 영문약어 ‘X${'ABCD'[i]}’ 표준과 다름`;
+    const groupDocs: Array<{ id: string; why: string }> = [];
+    for (const [i, w] of [0, 0, 1, 2, 3].entries()) {
+      const d = await requestDict(baseURL!, `홈묶음 ${i} ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈묶음${'가나다라마'[i]}${RUN}`, abbr: `B${'ACDEF'[i]}${RUN}` }], 'none');
+      const r = await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${d.id}`), '묶음 반려할 문서');
+      await ok(await da.post(`/api/v1/approvals/${d.id}/reject`, { headers: { 'if-match': String(r.rev), ...key() }, data: { why: groupWhy(w) } }), '묶음 반려');
+      groupDocs.push({ id: d.id, why: groupWhy(w) });
+    }
     const s = await summaryOf(da);
     const top = [...s.blocks!].sort((a, b) => b.n - a.n).slice(0, 5);
     expect(top.some((b) => b.texts.some((t) => t.text === why)), '전제 — 상위 5 안에 이 반려 사유').toBe(true);
+    const grp = top.find((b) => b.texts.some((t) => t.text.startsWith(mark)));
+    expect(grp, '전제 — 상위 5 안에 묶음(문서 5건)').toBeTruthy();
+    expect(grp!.kind).toBe('반려 사유');
+    expect(grp!.n).toBe(5);
+    expect(grp!.texts.map((t) => t.text).sort()).toEqual([0, 1, 2, 3].map(groupWhy).sort());
+    expect(grp!.texts.flatMap((t) => t.docs).sort()).toEqual(groupDocs.map((d) => d.id).sort());
 
     const p = await page(browser, baseURL!, 'tda');
     await openHome(p);
@@ -757,6 +773,16 @@ test.describe('홈 집계 행(T-P5-006)', () => {
     const mine = li.filter({ hasText: why });
     await expect(mine).toHaveText(`${why} 1건 ${rej.id}`);
     await expect(mine.getByRole('link', { name: rej.id })).toHaveAttribute('href', `/approvals?doc=${encodeURIComponent(rej.id)}`);
+    // 묶음 — 머리는 유형 · 5건(문서 번호 없음), 하위 목록은 (글 · 문서) 3개 + ‘외 2건 — 결재함에서 보기’(목업 home.html 188 ~ 196줄 reasonLi)
+    const gli = li.filter({ hasText: mark });
+    await expect(gli).toHaveCount(1);
+    await expect(gli.locator(':scope > span > a.mono')).toHaveCount(0);
+    await expect(gli).toContainText('반려 사유 5건');
+    const ginst = grp!.texts.flatMap((t) => t.docs.map((d) => ({ text: t.text, doc: d })));
+    const gsub = gli.locator('ul.rx > li');
+    await expect(gsub).toHaveText([...ginst.slice(0, 3).map((x) => `${x.text} ${x.doc}`), '외 2건 — 결재함에서 보기']);
+    for (const [j, x] of ginst.slice(0, 3).entries()) await expect(gsub.nth(j).getByRole('link', { name: x.doc })).toHaveAttribute('href', `/approvals?doc=${encodeURIComponent(x.doc)}`);
+    await expect(gsub.last().getByRole('link', { name: '외 2건 — 결재함에서 보기' })).toHaveAttribute('href', '/approvals?box=all');
     await expect(block.locator('.sec-h').getByRole('link', { name: '검수 기준' })).toHaveAttribute('href', '/rules');
   });
 
@@ -858,6 +884,26 @@ test.describe('홈 집계 행(T-P5-006)', () => {
       await expect(last.getByRole('link')).toHaveCount(0);
       // DA에게는 할 일 줄이 없다(모델러만 — 서버도 null)
       expect((await summaryOf(await api(baseURL!, 'tda'))).linkPending).toBeNull();
+
+      // TP5006-02 — 집계가 늦으면(응답 전) · 실패하면 대기 여부를 모르니 ‘확정 신청’ 링크 대신 흐린 보류(HomeAreaRow.next 계약)
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((r) => (release = r));
+      await p.route('**/api/v1/home/summary', async (route) => {
+        await held;
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL', message: '시험 — 집계 실패' }) });
+      });
+      await p.goto('/');
+      await expect(p.getByRole('heading', { level: 1, name: '홈' })).toBeVisible();
+      await expect(last).toHaveText('연결 신청 확인 중');
+      await expect(last.locator('.muted')).toHaveText('연결 신청 확인 중');
+      await expect(last.getByRole('link')).toHaveCount(0);
+      await expect(p.locator('#areas').getByRole('link', { name: '확정 신청' })).toHaveCount(0);
+      release();
+      await expect(last).toHaveText('확정 신청 보류 — 연결 신청 확인 실패');
+      await expect(last.locator('.muted')).toHaveAttribute('title', '연결 신청 대기 여부를 확인하지 못해 확정 신청을 보류합니다');
+      await expect(last.getByRole('link')).toHaveCount(0);
+      await expect(p.locator('#areas').getByRole('link', { name: '확정 신청' })).toHaveCount(0);
+      await p.unroute('**/api/v1/home/summary');
     });
   });
 });

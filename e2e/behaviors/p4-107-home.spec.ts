@@ -232,7 +232,8 @@ test.describe('결재 · 내 신청', () => {
     // Admin만으로는 진행 중 문서를 볼 수 없다(결재 문서 열람 = 신청자 · 결재선 — rules docVisibility, 집계도 같은 범위).
     // 기관 담당자 town2에게 Admin을 더한다(높은 역할 → 기관 담당자 town 확인, 실제 API) — 최종 승인 결재선이라 DA 승인 단계 문서는 보이지만 내 차례가 아니다(기관 전체)
     const adm = await api(baseURL!, 'tadm');
-    const g = await patchUser(adm, 'town2', { roles: ['owner', 'admin'] });
+    // 기관 담당자 + Admin은 위험한 겸임(rules riskyCombo) — 사유가 필수(F-1496 · D-155)
+    const g = await patchUser(adm, 'town2', { roles: ['owner', 'admin'], riskyWhy: 'TP4107-R01 시험 — 기관 전체 기한 넘김 확인' });
     const arId = (g.adminRequest as { id?: string } | null | undefined)?.id;
     if (arId) await ok(await (await api(baseURL!, 'town')).post(`/api/v1/admin-requests/${arId}/confirm`, { headers: { 'if-match': '1' } }), 'Admin 부여 확인');
     const t2 = await api(baseURL!, 'town2');

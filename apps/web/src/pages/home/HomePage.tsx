@@ -19,13 +19,13 @@ import { daysLeft } from '../settings/userRules';
 import { useAllUsers, useListFailure } from '../settings/useUsers';
 import { docAge, isLive, STEP_NAME } from '../approvals/apprRules';
 import { useBoxList } from '../approvals/useAppr';
-import type { ApprovalSummary } from '@neodb/api-client';
+import type { ApprovalStep, ApprovalSummary } from '@neodb/api-client';
 import { canUser, inScope } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { headBadge } from '../std-common/edition';
 import { SLA_DAYS } from '../approvals/apprRules';
 import { homeDate, homeLayout, leadOf, type SectionId } from './layout';
-import { apprRows, flowBars, mineSplit, splitTodo, todoRows, urgentOf, type OrgLateDoc, type TodoInput, type TodoRow } from './todo';
+import { apprRows, apprRowsSum, flowBars, flowFromSummary, mineSplit, type FlowBar, splitTodo, todoRows, urgentOf, type OrgLateDoc, type TodoInput, type TodoRow } from './todo';
 import { areaRow, blockItems, lastChangeDays, recentStartPath, ledgerRows, monthCount, myCands, weekBars, weeksFrom, type AreaComp, type AreaRow, type LedgerRow } from './sections';
 import {
   gapSystems,
@@ -233,6 +233,8 @@ function NextCell({ a }: { a: AreaRow }) {
       return <Link to={`/standardize?${areaQ(a.id)}&f=todo`}>표준 맞추기</Link>;
     case 'wait':
       return <span className="muted">{n.text}</span>;
+    case 'hold':
+      return <span className="muted" title={n.fail ? '연결 신청 대기 여부를 확인하지 못해 확정 신청을 보류합니다' : undefined}>{n.fail ? '확정 신청 보류 — 연결 신청 확인 실패' : '연결 신청 확인 중'}</span>;
     case 'confirm':
       return <Link to={`/model?${areaQ(a.id)}`}>확정 신청</Link>;
   }
@@ -437,10 +439,12 @@ export function HomePage() {
   };
   // 집계 업무 영역 중 연결 신청 대기(linkWait) — 영역 id → 볼 수 있는 신청 번호(BH-home-026)
   const linkWaitOf = new Map((sum?.areas ?? []).filter((a) => a.next.kind === 'linkWait').map((a) => [a.id, a.next.docIds ?? []] as const));
+  // 집계를 못 받았으면(읽는 중 · 실패) 연결 신청 대기 여부를 모른다 — ‘확정 신청’을 보류(TP5006-02)
+  const linkHold: 'busy' | 'fail' | undefined = sum ? undefined : summary.isError ? 'fail' : 'busy';
   const areaRows =
     shownAreas && compMap
       ? shownAreas.map((x) =>
-          areaRow({ area: x.area, sys: { name: x.system.name, dbms: x.system.dbms }, ...compOf(x.area.id), canEdit: canUser(rctx, actor, 'model.edit', { system: x.system.code }), linkWait: linkWaitOf.get(x.area.id) }, goal, apprDay),
+          areaRow({ area: x.area, sys: { name: x.system.name, dbms: x.system.dbms }, ...compOf(x.area.id), canEdit: canUser(rctx, actor, 'model.edit', { system: x.system.code }), linkWait: linkWaitOf.get(x.area.id), linkHold }, goal, apprDay),
         )
       : undefined;
   const ed = val(editions);
@@ -474,6 +478,8 @@ export function HomePage() {
   if (sum) {
     input.recheckFail = sum.recheckFail;
     input.linkPending = sum.linkPending;
+    // 집계의 내 차례 · 기관 전체 기한 넘김 · 보완 필요 · 사용 기한 · 조회만(TP5006-01 — null = 줄 없음, 0건 = 줄)
+    input.sum = sum;
   }
 
   const used = [queue, mine, waitAR, myAR, stats, users, sa, cand, dict, allDocs, summary].filter((x) => x.fetchStatus !== 'idle' || x.status !== 'pending');
@@ -568,11 +574,13 @@ export function HomePage() {
 
   const apprSection = () => {
     const body = (() => {
+      // 머문 일 · 기한 넘김은 목록을 결재 날짜로 센다(TP4107-R05). 목록 · 결재 집계를 못 읽었으면 홈 집계 queue · orgLate로(BH-home-045 · 046, TP5006-01)
       if (queue.isPending || (isAdmin && stats.isPending)) return { n: 0, el: <Busy /> };
-      if (!q) return { n: 0, el: <Fail text={LOAD_FAIL} /> };
-      const a = apprRows(q, orgLateDocs, apprDay, isAdmin && st ? st.late : 0);
+      const useSum = !!sum && (!q || (isAdmin && !st));
+      if (!q && !useSum) return { n: 0, el: <Fail text={LOAD_FAIL} /> };
+      const a = useSum ? apprRowsSum(sum!.queue, isAdmin ? sum!.orgLate : null) : apprRows(q!, orgLateDocs, apprDay, isAdmin && st ? st.late : 0);
       // Admin 집계를 읽지 못하면 기관 전체 기한 넘김은 모른다 — ‘없습니다’ 대신 안내, 읽은 내 차례는 그대로(TP4107-07)
-      const orgFail = isAdmin && !st && stats.isError ? <Fail text={ORG_LATE_FAIL} /> : null;
+      const orgFail = !useSum && isAdmin && !st && stats.isError ? <Fail text={ORG_LATE_FAIL} /> : null;
       if (!a.rows.length) return { n: 0, el: orgFail ?? <div className="ok-line">내 차례 결재와 기한 넘긴 결재가 없습니다.</div> };
       return {
         n: a.late,
@@ -679,10 +687,14 @@ export function HomePage() {
     );
   };
 
+  // 결재 흐름 — 볼 수 있는 목록을 결재 날짜로 센다(평균 머문 일, TP4107-R05). 목록을 못 읽었으면 홈 집계 flow로(BH-home-038 · 039, TP5006-01)
+  const flowOf = (): { bars: FlowBar[]; worst: FlowBar | null } | null => (allList ? flowBars(allList, apprDay, st?.slaDays ?? 3) : sum?.flow ? flowFromSummary(sum.flow) : null);
   const flowBody = (): ReactNode => {
-    if (allDocs.isPending) return <Busy />;
-    if (!allList) return <Fail text={LOAD_FAIL} />;
-    const { bars, worst } = flowBars(allList, apprDay, st?.slaDays ?? 3);
+    if (allDocs.isPending && allDocs.fetchStatus !== 'idle') return <Busy />;
+    if (!allList && !sum?.flow && summary.isPending && summary.fetchStatus !== 'idle') return <Busy />;
+    const fl = flowOf();
+    if (!fl) return <Fail text={LOAD_FAIL} />;
+    const { bars, worst } = fl;
     const max = Math.max(...bars.map((f) => f.n), 1);
     return (
       <div className="hbars">
@@ -698,7 +710,7 @@ export function HomePage() {
       </div>
     );
   };
-  const flowWorst = allList ? flowBars(allList, apprDay, st?.slaDays ?? 3).worst : null;
+  const flowWorst = flowOf()?.worst ?? null;
 
   const blockBody = (): ReactNode => {
     // 홈 집계 blocks — 실제 문구 · 문서 번호(목업 home.html 188 ~ 196줄 reasonLi, BH-home-040)
@@ -741,7 +753,29 @@ export function HomePage() {
   };
 
   const staleBody = (): ReactNode => {
+    // 오래 머무는 결재 — 결재 집계 oldest(먼저 들어온 순). 그것을 못 읽었으면 홈 집계 stale(진행 중 상위 5 · 단계 포함, BH-home-043, TP5006-01)
     if (stats.isPending && stats.fetchStatus !== 'idle') return <Busy />;
+    if (!st && sum?.stale) {
+      if (!sum.stale.length) return <div className="ok-line">진행 중인 결재가 없습니다</div>;
+      return (
+        <table className="tbl box">
+          <tbody>
+            {sum.stale.map((d) => (
+              <tr key={d.id}>
+                <td>
+                  <Link className="mono" to={docHref(d.id)} title={d.title}>
+                    {d.id}
+                  </Link>
+                </td>
+                <td className="muted">{d.step in STEP_NAME ? STEP_NAME[d.step as ApprovalStep] : ''}</td>
+                <td className="r">{d.late ? <Badge tone="err">{`${d.days}일`}</Badge> : <span className="num muted">{d.days}일</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    }
+    if (!st && stats.isError && summary.isPending && summary.fetchStatus !== 'idle') return <Busy />;
     if (!st) return stats.isError ? <Fail text={LOAD_FAIL} /> : undefined;
     const top = st.oldest.slice(0, 5);
     if (!top.length) return <div className="ok-line">진행 중인 결재가 없습니다</div>;
