@@ -16,7 +16,7 @@ import { countsOf, footOf, relCounts, summaryCards, tableCheck } from '../src/pa
 import { doneLine } from '../src/pages/import-excel/Done';
 import { readXlsx, resultBook, resultFileName, rowValues, type RawSheet } from '../src/pages/import-excel/resultFile';
 import { xlsxBook } from '../src/pages/model-confirm/xlsxLite';
-import { NS as BOOK_NS, bookZip, deflateZip, dense, denseBook, sheetOf, zipMethods } from './import-excel-raw';
+import { NS as BOOK_NS, bookZip, colLetters, deflateZip, dense, denseBook, independentCells, sheetOf, zipMethods } from './import-excel-raw';
 
 const LABELS = MODEL_DEF_HEADER_SPEC.keys.map((k) => MODEL_DEF_HEADER_SPEC.labels[k]);
 const mapOf = (sheet: string, headers: string[], data = true): SheetMapping => {
@@ -285,8 +285,15 @@ describe('[BH-import-excel-064] ③ 머리 [검사 결과 표시된 엑셀 내�
     const book = denseBook(await readXlsx(bytes));
     expect(book.map((s) => s.name)).toEqual(['테이블 설계', '작성가이드', '검사 요약']);
     expect(book[0]!.rows[0]).toEqual([...HEAD, '검사 결과']);
-    expect(book[0]!.rows[1]![HEAD.length] ?? '').toBe('');
     expect(book[0]!.rows[2]![HEAD.length]).toBe('[경고] PK: LOG_M에 PK가 없습니다');
+    // TP5010-06 — 독립 리더(node:zlib · 화면 코드 안 씀)로 결과 열 칸을 직접: 머리글 · 문제 없는 2행은 결과 칸이 비어 있음(쓰이지 않음) · 3행은 문제
+    const RC = colLetters(HEAD.length);
+    const cells = independentCells(bytes, 1);
+    expect(cells.get(`${RC}1`)).toBe('검사 결과');
+    expect(cells.get('A2')).toBe(FILE_ROWS[1]![0]); // 2행은 있다(원본 값)
+    expect(cells.has(`${RC}2`)).toBe(false); // 문제 없는 행 — 결과 칸 빈 값
+    expect(cells.get(`${RC}3`)).toBe('[경고] PK: LOG_M에 PK가 없습니다');
+    expect([...cells.keys()].filter((k) => k.replace(/\d+$/, '') === RC)).toEqual([`${RC}1`, `${RC}3`]);
     expect(book[1]!.rows).toEqual([['안내']]);
     expect(book[2]!.rows).toEqual([['구분', '시트', '행', '열', '내용'], ['경고', '테이블 설계', '3', 'PK', 'LOG_M에 PK가 없습니다'], ['경고', '', '0', '', '파일 전체 알림']]);
     expect($('#toasts')!.textContent).toContain('각 시트 끝에 ‘검사 결과’ 열을 붙인 파일을 내려받았습니다 — 고친 뒤 [다른 파일 올리기](검사 결과 열 · 요약 시트는 무시합니다)');

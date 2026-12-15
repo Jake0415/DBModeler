@@ -1,5 +1,5 @@
 /** 시험 도우미 — RawSheet(채워진 칸만) ↔ 표(1행부터, 빈 칸 '') · 엑셀이 쓰는 deflate(8) ZIP 만들기 */
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { RawSheet } from '../src/pages/import-excel/resultFile';
 import { crc32 } from '../src/pages/model-confirm/xlsxLite';
 
@@ -85,3 +85,38 @@ export function dense(s: RawSheet): string[][] {
 }
 
 export const denseBook = (b: readonly RawSheet[]) => b.map((s) => ({ name: s.name, rows: dense(s) }));
+
+/**
+ * 독립 리더(TP5010-06) — 화면 코드(readXlsx)를 쓰지 않고 node:zlib + 정규식으로 결과 파일을 읽는다.
+ * n번째(1부터) 시트(xl/worksheets/sheet<n>.xml)의 칸 주소(‘B3’) → 글자. 파일에 쓰인 칸만 담는다(쓰이지 않은 칸은 없음).
+ */
+export function independentCells(b: Uint8Array, n: number): Map<string, string> {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let e = b.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  const files = new Map<string, string>();
+  let p = dv.getUint32(e + 16, true);
+  for (let i = 0; i < dv.getUint16(e + 10, true); i++) {
+    const method = dv.getUint16(p + 10, true);
+    const size = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true);
+    const local = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(b.subarray(p + 46, p + 46 + nlen));
+    const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+    const z = b.subarray(start, start + size);
+    files.set(name, new TextDecoder().decode(method === 8 ? inflateRawSync(z) : z));
+    p += 46 + nlen + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  const unesc = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const shared = [...(files.get('xl/sharedStrings.xml') ?? '').matchAll(/<si><t[^>]*>([\s\S]*?)<\/t><\/si>/g)].map((m) => unesc(m[1]!));
+  const out = new Map<string, string>();
+  for (const m of (files.get(`xl/worksheets/sheet${n}.xml`) ?? '').matchAll(/<c r="([A-Z]+\d+)"( t="s")?><v>([^<]*)<\/v><\/c>/g)) out.set(m[1]!, m[2] ? shared[Number(m[3])]! : unesc(m[3]!));
+  return out;
+}
+
+/** 열 번호(0부터) → 글자(A · Z · AA) — 독립 리더용 */
+export const colLetters = (c: number): string => {
+  let s = '';
+  for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+};

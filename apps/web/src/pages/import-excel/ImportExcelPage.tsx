@@ -27,7 +27,7 @@ import { DictReadinessBand } from './DictReadiness';
 import { DoneCard, History } from './Done';
 import { makeResult, readXlsx, resultFileName, rowValues, saveBytes, type RawSheet } from './resultFile';
 import { MapSum } from './MapSum';
-import { MAX_BYTES, POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, relCounts, isStop, navOf, uploadFailText, type Step } from './importRules';
+import { MAX_BYTES, POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, errxText, failedText, fileProblem, fkCandLeft, footOf, relCounts, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { TemplateButton } from './Template';
 import { uploadModelImport } from './uploadPort';
@@ -627,12 +627,12 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const footText = step === 2 ? readingText : step === 3 ? foot.why || foot.text : '';
   const fileName = batch?.fileName || file?.name || '';
   /** 목업 799 ~ 808 — 원본 시트 + ‘검사 결과’ 열 + ‘검사 요약’ 시트를 ‘<원본>_검사결과.xlsx’로 */
-  // 압축(deflate)해 만들고, 10MB(다시 올릴 수 없는 크기)를 넘거나 만들다 실패하면 파일 없이 이유(TP5010-03)
+  // 압축(deflate)해 만들고, 압축 후 10MB · 압축 해제 100MB(다시 올릴 수 없는 크기)를 넘거나 만들다 실패하면 파일 없이 이유(TP5010-03)
   const downloadResult = async () => {
     if (!pre) return;
     if (!raw) return void toast(T.errxNoRaw, 'danger');
     const r = await makeResult(raw, new Set(sheets.filter((x) => x.data).map((x) => x.sheet)), pre.issues);
-    if (!r.ok) return void toast(r.why === 'big' ? T.errxBig : T.errxFail, 'danger');
+    if (!r.ok) return void toast(errxText(r.why), 'danger');
     saveBytes(resultFileName(fileName), r.bytes);
     toast(T.errxDone, 'success');
   };

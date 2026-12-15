@@ -94,7 +94,8 @@ function tokens(sec: string): Tok[] {
       const j = sec.indexOf(']', i);
       const end = j < 0 ? sec.length : j;
       const inner = sec.slice(i + 1, end).toLowerCase();
-      if (/^(h+|m+|s+)$/.test(inner)) out.push({ ph: inner[0]! });
+      // 경과 시간(TP5010-04) — ‘\u0001’ 표시를 붙여 시각(h · m · s)과 구분한다: [h] = 누적 시간, [m] = 누적 분, [s] = 누적 초
+      if (/^(h+|m+|s+)$/.test(inner)) out.push({ ph: `\u0001${inner}` });
       i = end;
     } else out.push({ ph: ch });
   }
@@ -129,6 +130,8 @@ function formatDate(v: number, toks: readonly Tok[], date1904: boolean): string 
   const h = Math.floor(secs / 3600);
   const mi = Math.floor((secs % 3600) / 60);
   const s = secs % 60;
+  /** 경과 시간의 누적 초 */
+  const total = Math.round(v * 86400);
   // 같은 글자 묶기 + AM/PM · A/P
   const flat = toks.map((t) => ('ph' in t ? t.ph : `\u0000${t.lit}\u0000`)).join('');
   type G = { k: string; n: number } | { lit: string };
@@ -139,6 +142,15 @@ function formatDate(v: number, toks: readonly Tok[], date1904: boolean): string 
       const j = flat.indexOf('\u0000', i + 1);
       gs.push({ lit: flat.slice(i + 1, j) });
       i = j + 1;
+      continue;
+    }
+    if (ch === '\u0001') {
+      // 경과 시간 자리 — k = ‘eh’ · ‘em’ · ‘es’
+      const lo = flat[i + 1]!.toLowerCase();
+      let n = 1;
+      while (flat[i + 1 + n]?.toLowerCase() === lo) n++;
+      gs.push({ k: `e${lo}`, n });
+      i += 1 + n;
       continue;
     }
     const up = flat.slice(i, i + 5).toUpperCase();
@@ -182,7 +194,7 @@ function formatDate(v: number, toks: readonly Tok[], date1904: boolean): string 
         // 앞 날짜 자리가 h거나 뒤 날짜 자리가 s면 분
         const prev = keys.slice(0, i).reverse().find((x) => x && x !== 'ampm' && x !== 'ap');
         const next = keys.slice(i + 1).find((x) => x && x !== 'ampm' && x !== 'ap');
-        if (n <= 2 && (prev === 'h' || next === 's')) return n === 2 ? pad(mi, 2) : String(mi);
+        if (n <= 2 && (prev === 'h' || prev === 'eh' || next === 's' || next === 'es')) return n === 2 ? pad(mi, 2) : String(mi);
         if (n === 1) return String(M + 1);
         if (n === 2) return pad(M + 1, 2);
         if (n === 3) return MON[M]!.slice(0, 3);
@@ -195,6 +207,10 @@ function formatDate(v: number, toks: readonly Tok[], date1904: boolean): string 
         return n >= 2 ? pad(hh, 2) : String(hh);
       }
       if (k === 's') return n >= 2 ? pad(s, 2) : String(s);
+      // 경과 시간 — 날짜를 넘겨도 누적(1.5일 → [h] 36 · [m] 2160 · [s] 129600)
+      if (k === 'eh') return pad(Math.floor(total / 3600), n);
+      if (k === 'em') return pad(Math.floor(total / 60), n);
+      if (k === 'es') return pad(total, n);
       if (k === 'ampm') return h < 12 ? 'AM' : 'PM';
       return h < 12 ? 'A' : 'P';
     })

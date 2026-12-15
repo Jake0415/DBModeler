@@ -48,7 +48,7 @@ const u32 = (b: Uint8Array, p: number) => (b[p]! | (b[p + 1]! << 8) | (b[p + 2]!
 const aborted = () => new DOMException('읽기 취소', 'AbortError');
 
 /** 남은 해제량(누적) */
-interface Budget {
+export interface Budget {
   left: number;
   signal?: AbortSignal;
 }
@@ -59,14 +59,28 @@ function take(budget: Budget, n: number): void {
   if (budget.left < 0) throw new XlsxLimitError('압축 해제 크기 상한을 넘었습니다');
 }
 
-/** deflate 풀기 — 청크마다 항목(선언 크기) · 누적 상한 · 취소를 본다. 넘으면 스트림을 취소하고 멈춘다 */
-async function inflate(data: Uint8Array, declared: number, budget: Budget): Promise<Uint8Array> {
-  const src = new ReadableStream<Uint8Array>({
-    start(c) {
-      c.enqueue(data);
-      c.close();
+/** 압축 입력 공급 단위(TP5010-01) — Chromium은 한 번에 받은 입력의 해제 결과를 모아 돌려주므로 입력을 잘게 나눠야 청크 사이 검사가 의미 있다 */
+export const INFLATE_CHUNK = 64 * 1024;
+
+/**
+ * deflate 풀기 — 압축 입력을 INFLATE_CHUNK씩 요청할 때만 공급(highWaterMark 0)하고, 공급 전 · 출력 청크마다 항목(선언 크기) · 누적 상한 · 취소를 본다.
+ * 넘으면 남은 입력을 공급하지 않고 스트림을 취소하고 멈춘다.
+ */
+export async function inflate(data: Uint8Array, declared: number, budget: Budget): Promise<Uint8Array> {
+  let fed = 0;
+  let stop: unknown = null;
+  const src = new ReadableStream<Uint8Array>(
+    {
+      pull(c) {
+        if (stop) return;
+        if (budget.signal?.aborted) return void c.error((stop = aborted()));
+        if (budget.left < 0) return void c.error((stop = new XlsxLimitError('압축 해제 크기 상한을 넘었습니다')));
+        if (fed >= data.length) return void c.close();
+        c.enqueue(data.subarray(fed, (fed += INFLATE_CHUNK)));
+      },
     },
-  });
+    { highWaterMark: 0 },
+  );
   const reader = src.pipeThrough(new DecompressionStream('deflate-raw') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>).getReader();
   const parts: Uint8Array[] = [];
   let n = 0;
@@ -209,8 +223,14 @@ function sheetRows(doc: Document, book: Book): Map<number, Map<number, string>> 
     if (!Number.isInteger(ri) || ri < 1 || ri > MAX_ROW) throw new Error(`시트 밖 행 ${rAttr ?? ri}`);
     let ci = -1;
     for (const c of kids(row, 'c')) {
-      const ref = cellRef(c.getAttribute('r') ?? '');
-      ci = ref ? ref[1] : ci + 1;
+      // TP5010-02 — 주소(r)가 실제로 없을 때만 앞 칸 다음 열. 명시된 주소가 형식에 안 맞으면 저장 전에 거부(읽기 실패 안내)
+      const r = c.getAttribute('r');
+      if (r === null) ci += 1;
+      else {
+        const ref = cellRef(r);
+        if (!ref) throw new Error(`잘못된 칸 주소 ${r}`);
+        ci = ref[1];
+      }
       if (ci >= MAX_COL) throw new Error('시트 밖 열');
       const val = valueOf(c, book);
       if (val === '') continue;
@@ -345,7 +365,9 @@ const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
 /** 시트들 → xlsx 바이트(공유 문자열 · deflate 압축 ZIP). 숫자 · 서식은 쓰지 않는다 — 보이던 글자를 그대로 글자 칸으로 */
-export async function resultXlsx(sheets: readonly RawSheet[]): Promise<Uint8Array> {
+export async function resultXlsx(sheets: readonly RawSheet[], opt: { unzippedBytes?: number } = {}): Promise<Uint8Array> {
+  /** TP5010-03 — 항목별 비압축 바이트를 누적해 서버 해제 상한(읽기 쪽과 같은 상수)을 넘으면 그 항목을 압축하기 전에 멈춘다 */
+  let unzipLeft = opt.unzippedBytes ?? MODEL_DEF_LIMITS.unzippedBytes;
   const sst = new Map<string, number>();
   let refs = 0;
   const idx = (v: string) => {
@@ -392,6 +414,8 @@ export async function resultXlsx(sheets: readonly RawSheet[]): Promise<Uint8Arra
   for (const [name, text] of files) {
     const nb = enc.encode(name);
     const d = enc.encode(text);
+    unzipLeft -= d.length;
+    if (unzipLeft < 0) throw new XlsxLimitError('결과 파일의 압축 해제 크기 상한을 넘었습니다');
     const z = await deflate(d);
     const crc = crc32(d);
     const lh = new DataView(new ArrayBuffer(30));
@@ -435,14 +459,24 @@ export async function resultXlsx(sheets: readonly RawSheet[]): Promise<Uint8Arra
   return out;
 }
 
-/** 결과 파일 만들기 — 실패 · 크기 초과(서버가 거부할 10MB 넘음 — 다시 올릴 수 없다)는 이유 */
-export type ResultOutcome = { ok: true; bytes: Uint8Array } | { ok: false; why: 'big' | 'fail' };
-export async function makeResult(raw: readonly RawSheet[], dataSheets: ReadonlySet<string>, issues: readonly ImportIssue[], maxBytes: number = MODEL_DEF_LIMITS.fileBytes): Promise<ResultOutcome> {
+/**
+ * 결과 파일 만들기 — 실패 · 크기 초과는 이유(서버가 거부해 다시 올릴 수 없다 — 065):
+ * big = 압축 후 10MB(목업 781) 넘음 · unzip = 압축 해제 크기 100MiB(설계 §13.7 — 읽기 쪽과 같은 MODEL_DEF_LIMITS) 넘음.
+ */
+export type ResultWhy = 'big' | 'unzip' | 'fail';
+export type ResultOutcome = { ok: true; bytes: Uint8Array } | { ok: false; why: ResultWhy };
+export async function makeResult(
+  raw: readonly RawSheet[],
+  dataSheets: ReadonlySet<string>,
+  issues: readonly ImportIssue[],
+  maxBytes: number = MODEL_DEF_LIMITS.fileBytes,
+  maxUnzipped: number = MODEL_DEF_LIMITS.unzippedBytes,
+): Promise<ResultOutcome> {
   let bytes: Uint8Array;
   try {
-    bytes = await resultXlsx(resultBook(raw, dataSheets, issues));
-  } catch {
-    return { ok: false, why: 'fail' };
+    bytes = await resultXlsx(resultBook(raw, dataSheets, issues), { unzippedBytes: maxUnzipped });
+  } catch (e) {
+    return { ok: false, why: e instanceof XlsxLimitError ? 'unzip' : 'fail' };
   }
   return bytes.length > maxBytes ? { ok: false, why: 'big' } : { ok: true, bytes };
 }
