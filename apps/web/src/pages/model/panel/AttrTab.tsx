@@ -32,6 +32,8 @@ import { stdUrl, useEntityJudge } from '../../standardize/pn33';
 import { AttrLock } from '../privacy/privacyView';
 import { AttrSecLine } from '../privacy/AttrSecLine';
 import type { StdAlignRow } from '../../standardize/port';
+import { useSysSet } from './useSysSet';
+import { sysColsView } from './w2More';
 
 const jr = (w: string, p: '을/를' | '이/가' | '은/는') => josa(w, p).slice(w.length);
 
@@ -158,6 +160,7 @@ function useDomains(on: boolean): DomItem[] {
 export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap }) {
   const today = useToday();
   const api = useApi();
+  const sysSet = useSysSet();
   const ro = ctx.access.state !== 'show' || !!e.ref;
   // PN-33 — 열린 엔터티의 서버 판정(속성 상태 점 · 상세의 표준 상태 · [표준 맞추기])
   const jm = useEntityJudge(ctx.area.id, ctx.area.version.ver, e.ref ? null : e.id);
@@ -300,6 +303,7 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
     }
   };
   const L = ctx.layout !== 'P';
+  const sys = sysColsView(e, sysSet, ctx.layout);
   return (
     <div onKeyDown={(ev) => ev.stopPropagation()}>
       {editing && (
@@ -387,6 +391,22 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
               </tr>
             );
           })}
+          {/* T-P5-406 · BH-model-561: 물리 · 통합 보기의 시스템 컬럼 행(설정 › 시스템 컬럼 세트 — 목업 1404 ag-sys) */}
+          {sys?.cols.map((c) => (
+            <tr className="ag-sys" key={`sys-${c.name}`}>
+              <td colSpan={2}>
+                <span className="badge">시스템</span>
+              </td>
+              <td className="ag-n">
+                {c.name}
+                <span className="s2">
+                  {c.term} · {c.type}
+                </span>
+              </td>
+              <td className="faint">—</td>
+              <td />
+            </tr>
+          ))}
           {adding && (
             <tr className="ag-new">
               <td className="ag-st">

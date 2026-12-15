@@ -202,7 +202,9 @@ test('[BH-model-295][BH-model-296][LG-R10] 보안 탭 [변경] — 사유 없음
   await open(browser, 'tmod');
   await expect(p.locator('#rpp-attrs tr[data-a="a-tel"]').getByRole('img', { name: /민감정보.*직접 지정/ })).toBeVisible({ timeout: 15_000 });
   await openSec(p);
-  await p.getByRole('button', { name: '전화번호 도메인으로 되돌리기' }).click();
+  // T-P5-406(BH-model-558 · 목업 model.html openSec 1323 secd-back): [도메인으로 되돌리기]는 직접 지정 창 안에 있다(행에는 ‘변경’만 — secChg 1247)
+  await p.getByRole('button', { name: '전화번호 보안 속성 변경' }).click();
+  await form.getByRole('button', { name: '전화번호 도메인으로 되돌리기' }).click();
   await expect(secRow(p, '전화번호')).toContainText('일반 개인정보');
   await expect(secRow(p, '전화번호')).toContainText('도메인 상속');
   await expect.poll(() => serverSec(browser, 'a-tel'), { timeout: 15_000 }).toBeNull();

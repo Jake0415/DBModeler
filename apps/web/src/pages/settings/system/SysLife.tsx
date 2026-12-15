@@ -16,6 +16,10 @@ import { useToast } from '../../../shell/Toast';
 import { CatalogError, CATALOG_KEY, systemsKey } from '../../system/useCatalog';
 import { ADMIN_ONLY, sysFailure } from './sysRules';
 import { LIFE_DONE, PURGE_CHECK, PURGE_CHECK_ERR, lifeConfirm, releaseConfirm, type LifeKind } from './sysLifeRules';
+import { createPortal } from 'react-dom';
+import type { ColVal } from './sysDrafts';
+import { EXCL_HELP, SYSCOL_EMPTY, exclKey, exclOptions } from './sysColsW2';
+import { SysColAddDialog, useSysColWrite } from './SysColSet';
 
 export const sysAdminKey = () => [...CATALOG_KEY, 'system-admin'] as const;
 export const reservedKey = () => [...CATALOG_KEY, 'reserved-codes'] as const;
@@ -157,8 +161,15 @@ export function ReservedRow({ onSession }: { onSession: (r: { status: number; er
   );
 }
 
-/** 시스템 컬럼 줄(목업 111 ~ 120줄) — 표는 읽기 전용, 두 체크는 저장 바 변경(부모가 값을 가진다). [용어로 추가]는 P5(051) — 그리지 않는다 */
-export function SystemColumnsRow({ cols, val, onChange, unverified = false }: { cols: SystemColumns | undefined; unverified?: boolean; val: { hideInLogical: boolean; codeTableRegOnly: boolean } | null; onChange: (v: { hideInLogical: boolean; codeTableRegOnly: boolean }) => void }) {
+/**
+ * 시스템 컬럼 줄(목업 settings.html 112 ~ 117줄 · T-P5-406) — 표(빼기 × = 바로 저장) · [용어로 추가] 창(바로 저장) · 두 체크와 ‘제외할 테이블 유형’은 저장 바 변경(부모가 값을 가진다).
+ * 추가 · 빼기는 SysColSet(systemLifeAddColumn · systemLifeRemoveColumn)
+ */
+export function SystemColumnsRow({ cols, val, onChange, unverified = false }: { cols: SystemColumns | undefined; unverified?: boolean; val: ColVal | null; onChange: (v: ColVal) => void }) {
+  const [adding, setAdding] = useState(false);
+  const { remove } = useSysColWrite();
+  const list = cols?.cols ?? [];
+  const excl = val?.excl ?? exclKey(cols?.excl);
   return (
     <div className="set-row wide">
       <div className="l">
@@ -166,7 +177,7 @@ export function SystemColumnsRow({ cols, val, onChange, unverified = false }: { 
         <span>물리 반영 때 모든 테이블에 붙는 공통 컬럼. 표준 용어로만 지정 · 모든 시스템 공통</span>
       </div>
       <div>
-        <table className="tbl">
+        <table className="tbl" id="sc-tbl">
           <thead>
             <tr>
               <th>#</th>
@@ -175,10 +186,13 @@ export function SystemColumnsRow({ cols, val, onChange, unverified = false }: { 
               <th>타입</th>
               <th>필수</th>
               <th>표준 검사</th>
+              <th>
+                <span className="sr-only">빼기</span>
+              </th>
             </tr>
           </thead>
-          <tbody>
-            {(cols?.cols ?? []).map((c, i) => (
+          <tbody id="sc-body">
+            {list.map((c, i) => (
               <tr key={c.name}>
                 <td className="mono">{i + 1}</td>
                 <td>{c.term}</td>
@@ -188,20 +202,54 @@ export function SystemColumnsRow({ cols, val, onChange, unverified = false }: { 
                 <td>
                   <span className="badge">비대상</span>
                 </td>
+                <td>
+                  <button type="button" className="btn ghost sm" aria-label={`${c.term} 빼기`} title="빼기" onClick={() => void remove(c)}>
+                    <Icon name="x" />
+                  </button>
+                </td>
               </tr>
             ))}
+            {cols && !list.length && (
+              <tr className="er none">
+                <td colSpan={7} className="caption muted u-tc">
+                  {SYSCOL_EMPTY}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
+        <div className="flex u-mt-8">
+          <button type="button" className="btn sm" id="sc-add" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            용어로 추가
+          </button>
+          {val && (
+            <>
+              <label className="flex caption">
+                <input type="checkbox" id="col-hide-logical" checked={val.hideInLogical} onChange={(e) => onChange({ ...val, hideInLogical: e.target.checked })} /> 논리 모델에는 표시하지 않음
+              </label>
+              <label className="flex caption">
+                <input type="checkbox" id="col-code-reg" checked={val.codeTableRegOnly} onChange={(e) => onChange({ ...val, codeTableRegOnly: e.target.checked })} /> 코드성 테이블(_R)은 등록 컬럼만
+              </label>
+            </>
+          )}
+        </div>
         {val && (
-          <div className="flex u-mt-8">
-            <label className="flex caption">
-              <input type="checkbox" id="col-hide-logical" checked={val.hideInLogical} onChange={(e) => onChange({ ...val, hideInLogical: e.target.checked })} /> 논리 모델에는 표시하지 않음
-            </label>
-            <label className="flex caption">
-              <input type="checkbox" id="col-code-reg" checked={val.codeTableRegOnly} onChange={(e) => onChange({ ...val, codeTableRegOnly: e.target.checked })} /> 코드성 테이블(_R)은 등록 컬럼만
-            </label>
+          <div className="field u-mt-8">
+            <label htmlFor="sc-excl">제외할 테이블 유형</label>
+            <select className="input" id="sc-excl" aria-describedby="sc-excl-h" value={excl} onChange={(e) => onChange({ ...val, excl: e.target.value })}>
+              {exclOptions(excl).map((o) => (
+                <option key={o.v} value={o.v}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <span className="help" id="sc-excl-h">
+              {EXCL_HELP}
+            </span>
           </div>
         )}
+        {adding && createPortal(<SysColAddDialog onClose={() => setAdding(false)} />, document.body)}
         {/* F-1511 — 409 뒤 서버 값을 다시 읽지 못한 동안(초안은 낡은 캐시와 비교하지 않고 남김) */}
         {unverified && (
           <div className="caption u-warning u-mt-8" id="col-unverified" role="status">

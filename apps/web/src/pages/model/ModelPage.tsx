@@ -29,6 +29,8 @@ import { josa } from '../system/areaRules';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { CANCELLED, layoutDoneText, layoutEngine, runLayout, type LayoutEngine } from './canvas/layout';
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
+import { useSysSet } from './panel/useSysSet';
+import { LibraryHost } from './panel/W2Library';
 import { PENDING, positionsOf, snap, spreadPos, spreadScope, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, REF_REFRESH, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
@@ -1220,12 +1222,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   // 통합 배율(캔버스가 이 영역 · 보기에서 잰 값 — 목업 600 ~ 608줄)이 바뀌면 자리를 다시 계산한다(T-P2-G6F01 수정 2 · 3). spread = 위에서 읽은 그려진 배율
   // 물리 보기 = 마지막 [물리에 반영] 모델(BH-model-508 — 목업 physicalModel). 기준이 없거나 내 물리 편집을 옮기는 중이면 지금 모델 그대로
   const physBase = layout === 'P' && !sync.taking ? sync.base : null;
+  // T-P5-406 · BH-model-561: 설정 › 시스템 컬럼 세트 — 물리 · 통합 노드 줄
+  const sysSet = useSysSet();
   const phys = useMemo(() => {
     if (!physBase) return null;
     const x = physItems(items, physBase);
     return { shown: drawnItems(x.items, viewId), mark: { ...x, place: (id: string) => ghostPlace(doc, viewId, id) } };
   }, [items, physBase, viewId, doc]);
-  const flow = useMemo(() => toFlow(phys?.shown ?? shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread, phys: phys?.mark, gone }), [phys, gone, shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread]);
+  const flow = useMemo(() => toFlow(phys?.shown ?? shown, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread, phys: phys?.mark, gone, sys: sysSet }), [phys, gone, shown, viewId, layout, selected, editing, rename, attrEdit, pending, fresh, spread, sysSet]);
   const nodes = useMemo(() => (drag.size ? flow.nodes.map((n) => (drag.has(n.id) ? { ...n, position: drag.get(n.id)! } : n)) : flow.nodes), [flow, drag]);
 
   /* ----- 키보드(캔버스 안에서만 — BH-model-229) ----- */
@@ -1721,6 +1725,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
       {G.portal}
       {rec.dialog}
       {cands.dialog}
+      {/* T-P5-406 · RP-R03: 공통 엔터티 라이브러리 창 · 열 때 원본 새 확정본 토스트 */}
+      {!perf && !demo && <LibraryHost ctx={ctx} />}
       {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} imported={items.entities.filter((e) => e.imp === undoOf.id)} />}
       {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} pendingInput={() => attrQ.pending() > 0} onDiscard={(x) => void postDiscardLeave(api, { areaId: area.id, ver: area.version.ver, ...x })} />}
       {delEnt && (

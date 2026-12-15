@@ -114,6 +114,10 @@ export function setEntityReqDoc(doc: Y.Doc, id: string, reqDoc: string): void {
 export function setEntityIx(doc: Y.Doc, id: string, ix: readonly IndexSnap[]): void {
   run(doc, (w) => setEntityKeys(w, id, { ix }));
 }
+/** UK 묶음(T-P5-406 · BH-model-554 — 속성 id 목록마다 UNIQUE 하나, 고른 순서) */
+export function setEntityUks(doc: Y.Doc, id: string, uks: ReadonlyArray<readonly string[]>): void {
+  run(doc, (w) => setEntityKeys(w, id, { uks }));
+}
 
 /** 엔터티 지움 = model-doc deleteEntity(제자리 del + 닿은 관계 같은 grp · childFk keep/delete — BH-model-512 · 513) */
 export function removeEntity(doc: Y.Doc, id: string, by: string, childFk: 'keep' | 'delete'): DeleteResult {

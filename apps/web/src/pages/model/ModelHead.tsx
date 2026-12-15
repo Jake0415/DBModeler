@@ -17,6 +17,7 @@ import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
 import type { WorkBtn } from './workRules';
 import { ExportMenu } from './export/ExportMenu';
 import type { ErdExportCtl } from './export/useErdExport';
+import { openLibrary } from './panel/W2Library';
 
 /** 더 보기의 작업본 기록 · 지운 항목 · 가져오기 취소(T-P2-406r — 목업 #mi-work · #mi-trash · #mi-impundo 31 ~ 33 · drawMore 2453). null = 숨김 */
 export interface WorkMenu {
@@ -117,6 +118,12 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
               {erd && (
                 <button type="button" className="mi" role="menuitem" id="mi-export" onClick={() => (close(), setExpOpen(true))}>
                   이미지로 내보내기
+                </button>
+              )}
+              {/* T-P5-406 · BH-model-550: 공통 엔터티 라이브러리(목업 #mi-lib 28줄) — 보기는 전체(model.view) */}
+              {!demo && (
+                <button type="button" className="mi" role="menuitem" id="mi-lib" onClick={() => (close(), openLibrary())}>
+                  공통 엔터티 라이브러리
                 </button>
               )}
               {confirm && <ConfirmMoreItems ctl={confirm} close={close} />}

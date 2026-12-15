@@ -14,8 +14,9 @@ import { namingChanges } from './sysRules';
 
 export type SysVal = { nm: NamingTemplate; fin: boolean };
 /** 시스템 컬럼 두 체크(모든 시스템 공통 — BH-settings-050). 시스템 초안과 같은 떠나기 확인 · 탭 표시에 센다(TP4105b-04) */
-export type ColVal = { hideInLogical: boolean; codeTableRegOnly: boolean };
-const sameCols = (a: ColVal, b: ColVal) => a.hideInLogical === b.hideInLogical && a.codeTableRegOnly === b.codeTableRegOnly;
+/** excl = ‘제외할 테이블 유형’(T-P5-406 · BH-settings-162 — sysColsW2.exclKey 꼴, 없으면 비교하지 않음) */
+export type ColVal = { hideInLogical: boolean; codeTableRegOnly: boolean; excl?: string };
+const sameCols = (a: ColVal, b: ColVal) => a.hideInLogical === b.hideInLogical && a.codeTableRegOnly === b.codeTableRegOnly && (a.excl ?? '') === (b.excl ?? '');
 type Entry = { last: SysVal; inFlight: SysVal | null; base: SysVal };
 
 export const valOf = (s: System): SysVal => ({ nm: s.naming, fin: s.finalModel });

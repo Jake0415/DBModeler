@@ -84,6 +84,10 @@ export function physFkMissing(items: LiveItems, r: RelationSnap): string | null 
 }
 
 /** 제약 · 인덱스 탭(물리 · 통합) — 테이블명이 없으면 경고만 */
+/** 테이블 이름(명명 템플릿 — consOf의 UK 이름 머리와 같다, T-P5-406 [+ UK] 창) */
+export const tableOf = (e: EntitySnap, ctx: PhysCtx): string => namesFor(ctx.naming, { entityStdName: e.phys, parents: [], indexCount: 0 }, ctx.dbms).find((n) => n.kind === 'table')!.name;
+/** 다음 엔터티 UK 이름 — 살아 있는 속성이 남은 UK 묶음 수 + 1(consOf 차례와 같다) */
+export const nextUkName = (e: EntitySnap, ctx: PhysCtx): string => `${tableOf(e, ctx)}_UK${(e.uks ?? []).filter((u) => u.some((id) => e.attrs.some((a) => a.id === id))).length + 1}`;
 export function consOf(items: LiveItems, e: EntitySnap, ctx: PhysCtx): { warn: string | null; rows: ConsRow[] } {
   if (!e.phys) return { warn: '테이블 물리명이 정해지지 않아 제약조건 이름을 만들 수 없습니다 — 게이트 A 경고', rows: [] };
   const byId = (id: string) => items.entities.find((x) => x.id === id);

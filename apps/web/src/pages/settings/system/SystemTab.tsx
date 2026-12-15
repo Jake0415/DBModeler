@@ -9,7 +9,8 @@
  * - 시스템 상태(T-P4-105b): 고르기 목록은 설정 목록(systemLifeList — 사용 중지 · 삭제됨 꼬리표), [시스템 정보] 아래 시스템 정리(사용 중지 · 다시 사용 · 삭제(30일 보관) · 되살리기 · 영구 삭제),
  *   [영구 삭제한 시스템 코드] 줄 · [예약 풀기], 시스템 컬럼 두 체크(저장 바), 탭을 열 때 보관 기간이 끝난 삭제 시스템 자동 영구 삭제(SysLife.tsx)
  * 계약에 없어 그리지 않는 것: 컬럼 수(046 경고의 n — ‘—’) · [변경 보기].
- * [영향 미리보기](047) = D-159 ⑨에 따라 naming-preview API로(NamingImpact.tsx — T-P5-005). [용어로 추가](051)는 그리지 않는다(조정자 판정 대기 — D-159 ⑨).
+ * [영향 미리보기](047) = D-159 ⑨에 따라 naming-preview API로(NamingImpact.tsx — T-P5-005). 시스템 컬럼 세트(T-P5-406 · PH-R05): [용어로 추가](051) · 빼기 = 바로 저장(SysColSet),
+ * ‘제외할 테이블 유형’ = 저장 바(162).
  * 409 뒤 서버 값 확인 못 함은 시스템 컬럼 행에 표시한다(F-1511).
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -38,11 +39,13 @@ import { ReasonDialog } from '../org/OrgTab';
 const reasonOf = (d: unknown): string | undefined => (d && typeof d === 'object' ? (d as { reason?: string }).reason : undefined);
 import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, sysSavedToast, typeMapSummary, verSchema } from './sysRules';
 import { valOf, type ColVal, type SysDrafts } from './sysDrafts';
+import type { SyscolExcludable } from '@neodb/domain';
+import { exclKey, exclOf } from './sysColsW2';
 import { NamingImpactButton } from './NamingImpact';
 import { LifeConfirm, ReservedRow, SystemColumnsRow, lifeFailure, refreshLife, sysAdminKey as sysAdminKeyOf, sysColumnsKey, sysColumnsQuery, useAutoPurge, useReservedCodes, useSystemAdmin, useSystemColumns } from './SysLife';
 import { LIFE_DONE, colChanges, purgeDay, sysDesc, sysTag, type LifeKind } from './sysLifeRules';
 
-const colValOf = (c: SystemColumns): ColVal => ({ hideInLogical: c.hideInLogical, codeTableRegOnly: c.codeTableRegOnly });
+const colValOf = (c: SystemColumns): ColVal => ({ hideInLogical: c.hideInLogical, codeTableRegOnly: c.codeTableRegOnly, excl: exclKey(c.excl) });
 
 /**
  * 409 뒤 서버 값 다시 확인(D-154, TP4G6S1-01 · 02).
@@ -189,7 +192,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false, orgHold }: { sys
   // 409 뒤 서버 값을 아직 확인하지 못함 — 시스템 컬럼 행에 표시(F-1511), 다시 읽기 성공 · 되돌리기 · 버리기에서 사라진다
   const colsUnverified = useSyncExternalStore(drafts.subscribe, () => drafts.colsUnverified);
   useEffect(() => {
-    if (colsQ.data && drafts.cols) drafts.editCols(colsQ.data, drafts.cols);
+    if (colsQ.data && drafts.cols) drafts.editCols(colValOf(colsQ.data), drafts.cols);
   }, [drafts, colsQ.data]);
   const shownCols = cv ?? (colsQ.data ? colValOf(colsQ.data) : null);
   // 초안이 남았는데 캐시와 같다 = 409 뒤 다시 읽기가 실패해 서버 값을 확인하지 못한 마지막 입력(TP4FEG7-R01) — 요청 중이 아니면 1건으로 보여 저장 · 되돌리기를 남긴다
@@ -248,11 +251,14 @@ function SystemPane({ system, drafts, onSaved, deleted = false, orgHold }: { sys
     if (loosen && why === undefined) return setAsking(true);
     // 시스템 컬럼 두 체크 — 모든 시스템 공통 설정이라 따로 저장(systemLifeUpdateColumns, If-Match rev)
     if (cn && colsQ.data && cv) {
-      const cb: Partial<ColVal> = {};
+      const cb: { hideInLogical?: boolean; codeTableRegOnly?: boolean; excl?: SyscolExcludable[] } = {};
       if (cv.hideInLogical !== colsQ.data.hideInLogical) cb.hideInLogical = cv.hideInLogical;
       if (cv.codeTableRegOnly !== colsQ.data.codeTableRegOnly) cb.codeTableRegOnly = cv.codeTableRegOnly;
+      // ‘제외할 테이블 유형’(T-P5-406 · BH-settings-162) — 저장 바 한 건
+      if (cv.excl !== undefined && cv.excl !== exclKey(colsQ.data.excl)) cb.excl = exclOf(cv.excl);
       // 캐시와 같은 초안(확인 못 한 마지막 입력, TP4FEG7-R01)은 두 값을 모두 보내 서버가 rev로 판정하게 한다
-      if (cb.hideInLogical === undefined && cb.codeTableRegOnly === undefined) Object.assign(cb, { hideInLogical: cv.hideInLogical, codeTableRegOnly: cv.codeTableRegOnly });
+      if (cb.hideInLogical === undefined && cb.codeTableRegOnly === undefined && cb.excl === undefined)
+        Object.assign(cb, { hideInLogical: cv.hideInLogical, codeTableRegOnly: cv.codeTableRegOnly });
       if (!drafts.submitCols(cv)) return;
       setBusy(true);
       const cr = await api.call('systemLifeUpdateColumns', { body: cb, headers: { 'If-Match': String(colsQ.data.rev) } });
@@ -265,7 +271,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false, orgHold }: { sys
         const conflict = cr.status === 409;
         const cur = conflict ? undefined : qc.getQueryData<SystemColumns>(sysColumnsKey());
         // 409면 서버 값을 다시 확인할 때까지 ‘확인 못 함’ — 폼 재진입(F-1492) · 다음 저장 실패(F-1493)에서도 낡은 캐시와 비교하지 않는다
-        drafts.failCols(cur ?? null, conflict);
+        drafts.failCols(cur ? colValOf(cur) : null, conflict);
         // TP4FEG7-R01 · F-1494: 실제 다시 읽기 결과(fetchQuery가 돌려준 값)로만 비교한다 — 타임스탬프 판정 없음.
         // 실패면 확인 못 한 채로 두고, 오프라인이면 연결된 뒤 끝난 재조회 결과로 판정한다
         if (conflict) void reverifyCols(qc, api, drafts);
@@ -277,7 +283,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false, orgHold }: { sys
       }
       const hadDraft = drafts.cols !== null;
       const latest = qc.setQueryData<SystemColumns>(sysColumnsKey(), (cached) => cached && cached.rev > cr.data.rev ? cached : cr.data);
-      drafts.settleCols(latest ?? cr.data);
+      drafts.settleCols(colValOf(latest ?? cr.data));
       if (!sn) {
         if (hadDraft) setSaved(hhmm());
         toast(sysSavedToast({}), 'success');
@@ -398,7 +404,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false, orgHold }: { sys
         unverified={colsUnverified}
         val={shownCols}
         onChange={(value) => {
-          if (colsQ.data) drafts.editCols(colsQ.data, value);
+          if (colsQ.data) drafts.editCols(colValOf(colsQ.data), value);
         }}
       />
       <h3 className="set-sec">결재 · 업무 영역</h3>

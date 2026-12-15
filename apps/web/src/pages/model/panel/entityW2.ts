@@ -120,6 +120,9 @@ export function toW2(e: EntitySnap): W2Entity {
     lv: e.lv ?? null,
     ty: e.ty ?? null,
     sub: e.sub ?? null,
+    // T-P5-406: UK 묶음(ukCheck — 같은 UK) · 라이브러리 등록(문서 값)
+    lib: e.lib ?? null,
+    uks: e.uks ?? null,
   };
 }
 export const toW2Rel = (r: Pick<RelationSnap, 'id' | 'from' | 'to'>): W2Relation => ({ id: r.id, from: r.from, to: r.to });
