@@ -204,6 +204,49 @@ describe('[T-P5-002] 통합: 관리 요청 · 운영 목표 · 감사 필터 · 
       expect(JSON.stringify(chk)).not.toContain('homeRej');
     });
 
+    it('[BH-home-040][TP5002-08] 막힘 사유 — 진행 중 공통표준 신청도 공통표준 검사 모드(중복 · 참조만)로 센다, 열람 밖 공통표준 신청은 빼고', async () => {
+      // 공통표준 신청은 key 'common:edition' — 진행 중은 한 번에 하나(documents_key_open_uq)
+      const batch = async () => {
+        const id = crypto.randomUUID();
+        await pg.owner.db.insert(schema.commonBatches).values({ id, no: `CE-2026-${String(9000 + ++seq)}`, status: 'submitted', ver: '2026.12', by: 'da1', fileName: 'c.xlsx', fileKey: `k/${id}`, fileSha256: 'a'.repeat(64), fileBytes: 1, round: 1, token: 'b'.repeat(64), submittedAt: daysAgo(1) } as never);
+        return id;
+      };
+      const common = async (line: string[]) => {
+        const id = `REQ-2026-${String(8000 + ++seq)}`;
+        await pg.owner.db.insert(D).values({ id, type: 'dict', step: 'da', line, req: 'da1', key: 'common:edition', commonBatchId: await batch(), why: '공통표준', title: id, createdAt: daysAgo(1) } as never);
+        // 약어 소문자(형식 규칙 — 공통표준은 보지 않음) · 같은 이름이 다른 신청에서 진행 중(중복 — 공통표준도 봄)
+        await pg.owner.db.insert(schema.docItems).values({ docId: id, key: 'k1', seq: 1, kind: 'word', op: 'add', name: '홈공통중복', abbr: 'homeCom' } as never);
+        return id;
+      };
+      const other = await doc({ req: 'mod1', step: 'da', ageDays: 1, title: '같은 이름 일반 신청' });
+      await pg.owner.db.insert(schema.docItems).values({ docId: other, key: 'k1', seq: 1, kind: 'word', op: 'add', name: '홈공통중복', abbr: 'homeDup' } as never);
+      const textsOf = (body: Record<string, unknown>, id: string) => (body.blocks as Array<{ kind: string; texts: Array<{ text: string; docs: string[] }> }>)
+        .filter((b) => b.kind === '사전 신청 검사 문제').flatMap((b) => b.texts.filter((t) => t.docs.includes(id)).map((t) => t.text));
+
+      // 볼 수 있는 공통표준 신청(결재선에 최종 — 기관 담당자가 봄): 중복 문제는 나오고 형식 규칙(약어 소문자)은 나오지 않는다
+      const seen = await common(['da', 'final']);
+      const r1 = await call('own1', 'GET', '/home/summary');
+      expect(r1.status, JSON.stringify(r1.body)).toBe(200);
+      const t1 = textsOf(r1.body, seen);
+      expect(t1.some((t) => t.includes('같은 이름')), JSON.stringify(r1.body.blocks)).toBe(true);
+      const da1 = await call('da1', 'GET', '/home/summary');
+      const own = textsOf(da1.body, other);
+      expect(own.length, JSON.stringify(da1.body.blocks)).toBeGreaterThan(0);
+      // 일반 신청에는 나오는 형식 규칙 문제가 공통표준 신청에는 없다(공통표준 검사 모드)
+      const ruleOnly = own.filter((t) => !t.includes('같은 이름'));
+      expect(ruleOnly.length, JSON.stringify(own)).toBeGreaterThan(0);
+      for (const t of ruleOnly) expect(textsOf(da1.body, seen)).not.toContain(t);
+      await pg.owner.db.update(D).set({ step: 'withdrawn', doneAt: daysAgo(0) } as never).where(eq(D.id, seen));
+
+      // 열람 밖 공통표준 신청(결재선에 최종 없음 — 기관 담당자는 결재선 밖): 기관 담당자 홈에는 없고, 결재선 위 DA 홈에는 있다
+      const hidden = await common(['da']);
+      const r2 = await call('own1', 'GET', '/home/summary');
+      expect(r2.status).toBe(200);
+      expect(JSON.stringify(r2.body.blocks)).not.toContain(hidden);
+      const r3 = await call('da1', 'GET', '/home/summary');
+      expect(textsOf(r3.body, hidden).some((t) => t.includes('같은 이름')), JSON.stringify(r3.body.blocks)).toBe(true);
+    });
+
     it('[BH-home-006][BH-home-017] Admin — 기관 전체 기한 넘김 칸이 있다(볼 수 있는 문서만 센다)', async () => {
       const r = await call('adm1', 'GET', '/home/summary');
       expect(r.status).toBe(200);

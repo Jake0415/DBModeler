@@ -163,14 +163,15 @@ export class HomeService {
       add(h.act === 'recheck_fail' ? '재검사 실패 규칙' : '반려 사유', h.why, v.row.id);
     }
     // 진행 중 사전 신청 문서의 검사 문제(TP5002-08) — 결재함 상세 재검사(approvals dictRecheck)와 같은 포트 · 오늘 검수 기준, 항목별 반려된 항목은 뺀다.
-    // 공통표준 신청(한 번에 수만 건 — 형식 · 명명 규칙을 보지 않는다)은 홈 집계마다 돌리지 않는다
-    const dictLive = views.filter((v) => v.live && v.row.type === 'dict' && !v.row.commonBatchId);
+    // 공통표준 신청은 결재함 상세와 같이 공통표준 검사 모드(형식 · 명명 규칙은 보지 않고 중복 · 참조 · 진행 중 신청만 — BH-std-common-044)로 센다(재리뷰 TP5002-08).
+    // views가 이미 열람 범위라 볼 수 없는 공통표준 신청은 들어오지 않는다
+    const dictLive = views.filter((v) => v.live && v.row.type === 'dict');
     if (dictLive.length) {
       const pol = await loadCheckPolicy(db);
       for (const v of dictLive) {
         const items = (await loadItems(db, v.row.id)).filter((x) => x.status !== 'rejected');
         if (!items.length) continue;
-        const res = await this.itemCheck.checkAll(db as unknown as DbTx, me, ctx, items.map(recheckInputOf), v.row.id, pol, false);
+        const res = await this.itemCheck.checkAll(db as unknown as DbTx, me, ctx, items.map(recheckInputOf), v.row.id, pol, !!v.row.commonBatchId);
         for (const r of res) for (const p of r.problems) if (p.msg.trim()) add('사전 신청 검사 문제', p.msg, v.row.id);
       }
     }
