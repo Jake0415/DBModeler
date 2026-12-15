@@ -174,6 +174,17 @@ describe('계정 관리 — 삭제(BH-settings-130 · 138 ~ 140)', () => {
   it('iamFailure — 삭제 409 has_history는 detail.history가 없으면 서버 문구', () => {
     expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: '서버 문구', detail: { reason: 'has_history' } } }, 'delete')).toEqual({ kind: 'text', text: '서버 문구' });
     expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'last_admin' } } }, 'stop')).toEqual({ kind: 'text', text: '마지막 Admin은 중지할 수 없습니다' });
+    // 이력 칸이 모자라면(수가 아닌 칸) domain 문구를 만들지 않고 서버 문구
+    expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: '서버 문구', detail: { reason: 'has_history', history: { docs: 1 } } } }, 'delete')).toEqual({ kind: 'text', text: '서버 문구' });
+    // 본인 삭제(403 FORBIDDEN_SELF_ROLE_CHANGE) · 모르는 409 · 담당자 확인 문구(높은 역할 넓히기)
+    expect(iamFailure({ status: 403, error: { code: 'FORBIDDEN_SELF_ROLE_CHANGE', message: 'x' } }, 'delete').kind).toBe('text');
+    expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'other' } } }, 'delete')).toEqual({ kind: 'text', text: expect.stringContaining('삭제') });
+    expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'other' } } }, 'reject')).toEqual({ kind: 'text', text: expect.stringContaining('거절') });
+    expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'needs_owner_confirm', roles: ['da'], systems: ['ERP'], areas: ['a1'] } } }, 'save')).toEqual({
+      kind: 'text',
+      text: 'DA · 담당 시스템 넓히기 · 할당 업무 영역 넓히기 — 기관 담당자 확인 필요(확인 흐름이 생기기 전이라 저장하지 않았습니다)',
+    });
+    expect(iamFailure({ status: 500, error: { code: 'SERVER_INTERNAL', message: 'a. b. c' } }, 'delete')).toEqual({ kind: 'text', text: expect.stringMatching(/^계정을 삭제하지 않았습니다\. /) });
   });
 });
 
