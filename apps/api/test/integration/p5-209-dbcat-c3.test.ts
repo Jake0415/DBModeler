@@ -58,7 +58,8 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
   let files: string;
   let fake: Server;
   /** hold = gate가 풀릴 때까지 응답 · 적용을 미룸 · late = 묶음 행을 잠근 채 503(결과 불명)을 먼저 보내고 잠시 뒤 실제로 적용(응답 유실 — TP5209-05) */
-  let mode: 'apply' | 'audit_failed' | 'hold' | 'late' = 'apply';
+  /** lostHold = 묶음 행을 잠근 채 503(결과 불명)을 먼저 보내고 gate가 풀릴 때까지 커밋을 미룸(응답 유실 뒤 지연된 collab — TP5209-04) */
+  let mode: 'apply' | 'audit_failed' | 'hold' | 'late' | 'lostHold' = 'apply';
   let gate: Promise<void> = Promise.resolve();
   const calls: Array<{ areaId: string; ver: number; body: BatchRequest; valid: boolean }> = [];
   const ck: Record<string, string> = {};
@@ -139,6 +140,11 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
         if (mode === 'audit_failed') return send(500, { code: 'audit_failed' });
         if (mode === 'late') {
           await emulate(m![1]!, Number(m![2]), body, async () => { send(503, { code: 'unavailable' }); await new Promise((r) => setTimeout(r, 400)); });
+          return;
+        }
+        if (mode === 'lostHold') {
+          const g = gate;
+          await emulate(m![1]!, Number(m![2]), body, async () => { send(503, { code: 'unavailable' }); await g; });
           return;
         }
         if (mode === 'hold') await gate;
@@ -359,6 +365,44 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
 
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const newSnap = async (ddl: string) => ((await saveDdl('tmod', SRC, ddl)).snapshot as J).id as string;
+    /**
+     * 원천 행(dbcat.sources) 행 잠금을 기다리는 연결 수(pg_locks — 쿼리 본문은 권한상 안 보여 잠금 표로 본다).
+     * 기다리는 쪽 = 원천 tuple 잠금을 잡거나 기다리며 허가되지 않은 잠금이 있는 연결, 막는 쪽(pg_blocking_pids) = 원천 테이블 잠금을 쥔 연결(가져오기 트랜잭션).
+     * 최대 10초 동안 0이 아니게 될 때까지 다시 본다.
+     */
+    const sourceLockWaits = async (): Promise<number> => {
+      for (let i = 0; i < 200; i++) {
+        const { rows } = await pg.owner.pool.query(`select count(distinct w.pid)::int as n from pg_locks w
+          where not w.granted
+            and exists (select 1 from pg_locks t where t.pid = w.pid and t.locktype = 'tuple' and t.relation = 'dbcat.sources'::regclass)
+            and exists (select 1 from pg_locks h where h.pid = any(pg_blocking_pids(w.pid)) and h.locktype = 'relation' and h.relation = 'dbcat.sources'::regclass and h.granted)`);
+        if (Number(rows[0]!.n) > 0) return Number(rows[0]!.n);
+        await sleep(50);
+      }
+      return 0;
+    };
+
+    it('[TP5209-02] 이름만 다르고 부모 · 연결 컬럼이 같은 FK 두 개는 관계 한 건 — 미리보기 = 보낸 계획 = 모델 = 감사 건수', async () => {
+      const a = await area('같은 연결 FK', 'ERP');
+      const s = await newSnap([
+        'create table dup_p (p_id number(10) primary key);',
+        'create table dup_c (c_id number(10) primary key, p_id number(10),',
+        '  constraint fk_dup_a foreign key (p_id) references dup_p (p_id),',
+        '  constraint fk_dup_b foreign key (p_id) references dup_p (p_id));',
+      ].join('\n'));
+      const tables = ['ERP.DUP_C', 'ERP.DUP_P'];
+      const p = ok(await preview('tmod', s, a, tables));
+      expect((p.counts as J).rels).toBe(1);
+      expect((p.rels as J[]).length).toBe(1);
+      const n = calls.length;
+      const r = ok(await run('tmod', s, { areaId: a, tables, sig: p.sig, rev: p.rev }), 201);
+      expect(calls.length).toBe(n + 1);
+      expect((calls[n]!.body.payload as ImportExcelPayload).plan.relations.length).toBe(1);
+      expect(liveItems((await loadDoc(pg.db, a, 1))!.doc).relations.length).toBe(1);
+      const au = (await auditsOf('DB 카탈로그에서 모델로 가져오기')).filter((x) => (x.after as J).importId === r.importId);
+      expect(au.map((x) => (x.after as J).relations)).toEqual([1]);
+      expect(au[0]!.why).toContain('관계 1');
+    });
 
     it('[TP5209-05] collab 응답이 유실(503)됐지만 실제로 적용됐으면 — 묶음 행을 잠그고 확인해 최초 성공 결과(201 · 같은 change batch)를 돌려주고, 같은 멱등 키 재요청도 같은 결과', async () => {
       const a = await area('응답 유실', 'ERP');
@@ -394,12 +438,47 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
         expect(calls.length).toBe(n + 1);
         let saved = false;
         const saving = newSnap('create table ser_t2 (a number);').then((x) => { saved = true; return x; });
-        await sleep(800);
-        expect(saved).toBe(false); // 원천 행 FOR SHARE를 가져오기가 쥐고 있다
+        // 판 저장(원천 FOR UPDATE)이 가져오기 트랜잭션(원천 FOR SHARE · collab 응답 대기)에 막혀 실제로 잠금을 기다린다(시간 경과만으로 판정하지 않음)
+        expect(await sourceLockWaits()).toBeGreaterThan(0);
+        expect(saved).toBe(false);
         release();
         expect((await running).status).toBe(201);
         await saving;
         expect(saved).toBe(true);
+      } finally { mode = 'apply'; release(); }
+    });
+
+    it('[TP5209-04] 응답 유실(503) 뒤 묶음 결과가 확정될 때까지 원천 잠금을 쥔다 — 그사이 판 저장이 끼어들지 못하고, 지연된 collab 적용이 끝난 뒤에야 저장', async () => {
+      const a = await area('유실 직렬화', 'ERP');
+      const s = await newSnap('create table lh_t (a number);');
+      const p = ok(await preview('tmod', s, a, ['ERP.LH_T']));
+      let release: () => void = () => {};
+      gate = new Promise<void>((r) => { release = r; });
+      mode = 'lostHold';
+      const n = calls.length;
+      try {
+        const running = run('tmod', s, { areaId: a, tables: ['ERP.LH_T'], sig: p.sig, rev: p.rev });
+        for (let i = 0; i < 200 && calls.length === n; i++) await sleep(50);
+        expect(calls.length).toBe(n + 1);
+        // collab은 묶음 행을 잠근 채 503을 보냈다 — API는 결과를 모르는 상태로 묶음 확정을 기다린다
+        let saved = false;
+        let batchAtSave: string | null = null;
+        const saving = newSnap('create table lh_t2 (a number);').then(async (x) => {
+          saved = true;
+          batchAtSave = (await pg.db.select({ st: B.status }).from(B).where(and(eq(B.kind, 'dbcat'), eq(B.areaId, a))))[0]?.st ?? null;
+          return x;
+        });
+        expect(await sourceLockWaits()).toBeGreaterThan(0);
+        expect(saved).toBe(false);
+        release();
+        const out = ok(await running, 201);
+        await saving;
+        expect(saved).toBe(true);
+        // 판 저장은 묶음이 확정(applied)된 뒤에만 — 결과 불명 상태(ready)에서 끼어들지 않았다
+        expect(batchAtSave).toBe('applied');
+        const [b] = await pg.db.select().from(B).where(eq(B.id, out.importId as string));
+        expect(b).toMatchObject({ status: 'applied', changeBatchId: out.changeBatchId });
+        expect(liveItems((await loadDoc(pg.db, a, 1))!.doc).entities.map((e) => e.phys)).toEqual(['LH_T']);
       } finally { mode = 'apply'; release(); }
     });
 

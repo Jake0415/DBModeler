@@ -449,7 +449,7 @@ export class ModelImportsService {
    * 시점 이름은 ‘DDL 가져오기 전 — DB 카탈로그 <판>’(계약은 import_dbcat · ‘DB 카탈로그 가져오기 전 — …’, F-1650 · collab 별도 작업).
    * collab 주소가 없으면(개발 · 시험) 409 CONFLICT_STATE(collab_apply_pending) — 엑셀 · DDL 기존 영역과 같다.
    * prepare가 낸 plan(미리보기 · 서명과 같은 계획)을 그대로 저장 · 보낸다(TP5209-02). beforeApply는 collab 호출을 감싼 트랜잭션에서 먼저 불린다 —
-   * 부르는 쪽이 잠금을 잡고 최신 상태를 다시 보는 자리(TP5209-04). 결과 불명 · 실패는 묶음 행을 잠그고 적용 여부를 본 뒤 버린다(TP5209-05).
+   * 부르는 쪽이 잠금을 잡고 최신 상태를 다시 보는 자리(TP5209-04). 결과 불명 · 실패는 그 잠금을 쥔 채 같은 트랜잭션에서 묶음 행을 잠그고 적용 여부를 본 뒤 버린다(TP5209-04 · 05).
    */
   async importFromDbcat(
     actor: Actor, origin: WriteOrigin,
@@ -491,28 +491,47 @@ export class ModelImportsService {
      * collab이 아직 반영 중이면 그 커밋까지 기다린 뒤 applied를 본다 — 이미 적용됐으면 change_batch_id(최초 성공 결과)를 돌려주고, 아니면 discarded · rev + 1
      * (뒤늦게 도착한 같은 요청은 collab이 status · rev 기대값으로 stale 처리).
      */
-    const settle = () => this.db.transaction(async (tx) => {
+    const settleIn = async (tx: DbTx): Promise<string | null> => {
       const [b] = await tx.select().from(B).where(eq(B.id, s.id)).for('update');
       if (b && b.status === 'applied' && b.changeBatchId) return b.changeBatchId;
       if (b && b.status === 'ready') await tx.update(B).set({ status: 'discarded', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
       return null;
-    });
-    // 적용 직전 재확인(TP5209-04) — beforeApply가 잡은 잠금을 collab 응답까지 쥔다(판 저장 등 부르는 쪽 쓰기와 직렬화)
-    let o: Awaited<ReturnType<ModelApplyPort['send']>> | null = null;
+    };
+    const settle = () => this.db.transaction(settleIn);
+    type Sent = Awaited<ReturnType<ModelApplyPort['send']>>;
+    /**
+     * 적용 직전 재확인 · 적용 · 결과 확정을 한 트랜잭션(같은 연결)에서(TP5209-04 · C3-2) — beforeApply가 잡은 원천 잠금을 collab 응답과
+     * 결과 불명 · 실패의 묶음 확정(settleIn — 묶음 행 FOR UPDATE: 반영 중인 collab 커밋까지 기다린 뒤 applied 확인, 아니면 discarded)까지 쥔다.
+     * 묶음 결과가 정해지기 전에는 판 저장(원천 FOR UPDATE)이 끼어들 수 없다 — 응답을 잃은 뒤 새 판이 저장되고 지연된 collab이 이전 판을 적용하는 일이 없다.
+     * 버리기(discarded)가 함께 커밋돼야 하므로 이 트랜잭션 안에서는 던지지 않고 결과를 돌려준 뒤 밖에서 던진다.
+     */
+    let called = false;
+    type Step = { kind: 'done'; changeBatchId: string } | { kind: 'fail'; out: Exclude<Sent, { kind: 'ok' }> } | { kind: 'error'; e: unknown };
+    let step: Step;
     try {
-      await this.db.transaction(async (tx) => {
+      step = await this.db.transaction(async (tx): Promise<Step> => {
         await beforeApply(tx);
-        o = await this.applyPort!.send(a.areaId, s.ver, s.req);
+        called = true;
+        let out: Sent;
+        try { out = await this.applyPort!.send(a.areaId, s.ver, s.req); } catch (e) {
+          const ap = await settleIn(tx);
+          return ap ? { kind: 'done', changeBatchId: ap } : { kind: 'error', e };
+        }
+        if (out.kind === 'ok') return { kind: 'done', changeBatchId: out.reply.changeBatchId };
+        // 결과 불명 · 실패 — 잠근 묶음 행으로 판정. 이미 적용됐으면 최초 성공 결과(같은 멱등 키로 저장 · 재생), 아니면 버리고 409
+        const ap = await settleIn(tx);
+        return ap ? { kind: 'done', changeBatchId: ap } : { kind: 'fail', out };
       });
     } catch (e) {
-      if (!o) { const ap = await settle(); if (ap) return done(ap); throw e; }
-      // collab 결과를 받은 뒤의 잠금 트랜잭션 오류(커밋 실패 등)는 결과에 영향이 없다 — 받은 결과로 계속
+      // beforeApply 거절(collab을 부르지 않음) 또는 잠금 트랜잭션 자체의 오류(커밋 실패 등 — 버리기가 되돌려졌을 수 있다) — 묶음 행으로 다시 판정
+      const ap = await settle();
+      if (ap) return done(ap);
+      if (!called) throw e;
+      throw stateErr('가져오', 'collab_unavailable');
     }
-    const out = o as unknown as Awaited<ReturnType<ModelApplyPort['send']>>;
-    if (out.kind === 'ok') return done(out.reply.changeBatchId);
-    // 결과 불명 · 실패 — 잠근 묶음 행으로 판정. 이미 적용됐으면 최초 성공 결과(같은 멱등 키로 저장 · 재생), 아니면 버리고 409
-    const applied = await settle();
-    if (applied) return done(applied);
+    if (step.kind === 'done') return done(step.changeBatchId);
+    if (step.kind === 'error') throw step.e;
+    const out = step.out;
     if (out.kind === 'unknown') throw stateErr('가져오', 'collab_unavailable');
     // 그사이 대상 모델이 바뀜(collab 이름 충돌 · 기준 순번) = 계획 서명이 달라진 것과 같다 — 다시 계산하게 409 DBCAT_IMPORT_STALE
     if (out.failure?.code === 'plan_changed' || out.failure?.code === 'stale') throw fail('DBCAT_IMPORT_STALE');

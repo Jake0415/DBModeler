@@ -210,6 +210,27 @@ describe('[BH-db-catalog-065 · 066] 가져오기 계획 — 추가 · 건너뜀
     expect(plan.counts).toMatchObject({ rels: 1, fkOnly: 2 });
     expect(apply.relations.map((r) => r.parentKind)).toEqual(['file']);
   });
+
+  it('[TP5209-02] 이름만 다르고 부모 · 연결 컬럼(대소문자 무시)이 같은 FK는 관계 한 건 — 다른 연결 컬럼 FK는 따로 센다', () => {
+    const dup: DbcatData = {
+      ...data,
+      columns: [...data.columns, col('HR', 'EMP_D', 6, 'DEPT2_CD', 'VARCHAR2', { len: 5 })],
+      cons: [
+        ...data.cons,
+        // FK1과 같은 연결(EMP_D.DEPT_CD → HR.DEPT_M.DEPT_CD) — 이름만 다름
+        { s: 'HR', t: 'EMP_D', k: 'EMP_D_FK0', ty: 'R', c: 'DEPT_CD', pos: 1, rs: 'HR', rt: 'DEPT_M', rc: 'dept_cd', dr: '' },
+        // 같은 부모 · 다른 연결 컬럼 — 별도 관계
+        { s: 'HR', t: 'EMP_D', k: 'EMP_D_FK9', ty: 'R', c: 'DEPT2_CD', pos: 1, rs: 'HR', rt: 'DEPT_M', rc: 'DEPT_CD', dr: '' },
+        // 기존 엔터티 GRD_M으로 같은 연결 — 이름만 다름
+        { s: 'HR', t: 'EMP_D', k: 'EMP_D_FK8', ty: 'R', c: 'GRD_CD', pos: 1, rs: 'HR', rt: 'GRD_M', rc: 'GRD_CD', dr: '' },
+      ],
+    };
+    const { plan, apply } = planImport({ ...base, data: dup, tables: keys });
+    expect(plan.rels.map((r) => r.k)).toEqual(['EMP_D_FK0', 'EMP_D_FK2', 'EMP_D_FK9']);
+    expect(plan.counts).toMatchObject({ rels: 3, fkOnly: 1 });
+    expect(apply.relations.map((r) => [r.parentPhys, r.columns.map((c) => c.col).join()])).toEqual([['DEPT_M', 'DEPT_CD'], ['grd_m', 'GRD_CD'], ['DEPT_M', 'DEPT2_CD']]);
+    expect(apply.summary.relations).toBe(3);
+  });
 });
 
 describe('[BH-db-catalog-063] 표시 판정 DbcatPerms.import — 역할 없음 숨김 · 담당 밖 흐림 · 사용 중지 · 영역 없음', () => {

@@ -107,6 +107,8 @@ export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: Mo
   /** 적용 계획의 관계(미리보기 rels와 같은 순서 · 같은 수 — TP5209-02) */
   const applyRels: PlanRelation[] = [];
   let fkOnly = 0;
+  /** 이미 센 관계의 연결 열쇠(자식 · 부모 · FK 짝 — TP5209-02) */
+  const linked = new Set<string>();
   /** 자식 컬럼(키) → 초안 fkCand */
   const fkCand = new Map<string, { table: string; column: string | null } | null>();
   for (const t of adds) {
@@ -135,6 +137,11 @@ export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: Mo
           applyParent = { parentKind: 'target', parentPhys: e.phys, parentAreaId: i.area.id, parentEntityId: e.id };
         }
       }
+      // 이름만 다르고 부모 · 연결 컬럼 짝이 같은 FK는 관계 한 건(TP5209-02) — collab buildImport가 같은 부모 · 자식 · FK 짝 관계를 건너뛰는 것과 같은 열쇠.
+      // 두 번째부터는 관계로도 FK 후보로도 세지 않는다(미리보기 = 보낸 계획 = 모델 = 감사 건수)
+      const linkKey = parent ? `${t.key}\u0000${parent.kind === 'table' ? `t:${parent.key}` : `e:${parent.id}`}\u0000${fkCols.map((k) => `${up(k.c)}>${up(k.rc)}`).sort().join('|')}` : null;
+      if (linkKey && linked.has(linkKey)) continue;
+      if (linkKey) linked.add(linkKey);
       if (parent && applyParent) {
         rels.push({ child: t.key, k: name, parent, ident: fkCols.every((k) => pk.has(k.c)), mandatory: fkCols.every((k) => pk.has(k.c) || colOf.get(k.c)?.nl === 'N') });
         applyRels.push({ child: t.t, ...applyParent, columns: fkCols.map((k) => ({ col: k.c, parentCol: k.rc })), status: 'new', take: true });
