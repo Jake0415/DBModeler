@@ -16,7 +16,8 @@ import type { Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { mkArea, startFixedCollab, submitArea } from '../fixtures/area-admin-data';
 import { apiLogin, expect, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import pg from 'pg';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { entitiesMap, relationsMap, viewsMap } from '../../packages/model-doc/src/index';
 import { C2_FILES, ENT_A1, SCH, buildModel, putEntities, type C2Model } from '../behaviors/p5-206-db-catalog-c2-data';
 import { CollabClient, stopCollab, type CollabHandle } from './collab-server';
@@ -51,6 +52,8 @@ let OLD_SRC = '';
 let OLD_SNAP = '';
 let SID = '';
 let IMP1 = ''; // 첫 가져오기 이력 id
+let CB1 = ''; // 첫 가져오기 실행 응답의 changeBatchId(model.change_batches id)
+let REV_DOC = ''; // 결재 중 영역 REV의 확정 신청 문서 id
 
 const DDL = [
   '-- S-29 DDL(Oracle)',
@@ -104,6 +107,18 @@ async function planInPanel(p: Page, tables: string[], area: string, counts: RegE
   await expect(p.locator('#im-area option').nth(1)).toBeAttached();
   await p.locator('#im-area').selectOption(area);
   await expect(p.locator('#im-counts')).toHaveText(counts, { timeout: 20_000 });
+}
+/** 이 실행의 시나리오 DB에서 변경 묶음 한 행의 종류를 읽는다(SELECT만 — 쓰기 없음) */
+async function batchKind(id: string): Promise<string | null> {
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    const r = await c.query<{ kind: string }>('select kind from model.change_batches where id = $1', [id]);
+    expect(r.rowCount, `변경 묶음 ${id}`).toBe(1);
+    return r.rows[0]?.kind ?? null;
+  } finally {
+    await c.end();
+  }
 }
 async function runImport(p: Page) {
   await p.locator('#im-go').click();
@@ -178,7 +193,7 @@ test.beforeAll('준비 — collab · ERP 영역 A · B · 결재 중 영역 · C
     REV = await mkArea(adm, SYS, { name: `S29결재 ${RUN}` });
     const vs = (await ok<{ items: Array<{ ver: number; state: string }> }>(await mod.get(`/api/v1/areas/${REV}/versions`), '버전')).items;
     await putEntities(collab.url, SID, REV, vs.find((x) => x.state === 'edit')!.ver, [{ ...ENT_A1[1]!, phys: 'REVW_M', name: '결재시험' }]);
-    await submitArea(mod, REV, `S29 결재 중 ${RUN}`);
+    REV_DOC = (await submitArea(mod, REV, `S29 결재 중 ${RUN}`)).id;
     SRC = await mkSource(adm, SYS, [SCH]);
     SNAP1 = await saveFiles(adm, SRC, C2_FILES());
     await ensureSystem(adm, HRS, '인사급여', 'HRS');
@@ -224,7 +239,7 @@ test.describe('S-29 DB 카탈로그 C3', () => {
     expect((await asApi(base(), 'tmod', async (c) => ok<{ items: Array<{ id: string }> }>(await c.get(`/api/v1/dbcat/sources/${SRC}/snapshots`), '판'))).items.map((x) => x.id)).toEqual([SNAP1]);
   });
 
-  test('[S-29][BH-db-catalog-058][BH-db-catalog-061][MS-db-catalog-10] ② tmod — .sql 미리보기(배지 · 경고) → 판 저장(방식 ‘DDL 파일’ · 감사) → 이전 판과 비교', async ({ page, accountAuth }) => {
+  test('[S-29][BH-db-catalog-058][BH-db-catalog-061][BH-db-catalog-022][MS-db-catalog-10] ② tmod — .sql 미리보기(배지 · 경고) → 판 저장(방식 ‘DDL 파일’ · 감사) → 이전 판과 비교', async ({ page, accountAuth }) => {
     await openAs(page, accountAuth, 'tmod', `/db-catalog?system=${SYS}&src=${SRC}&tab=collect`);
     await page.locator('#dc-file').setInputFiles([sqlFile('catalog.sql', DDL)]);
     const prev = page.locator('#dc-prev');
@@ -355,15 +370,24 @@ test.describe('S-29 DB 카탈로그 C3', () => {
       ['EMP_GRD_D', '사원등급', '2', '추가'],
       ['GRD_M', '등급', '2', '추가'],
     ]);
-    await runImport(page);
+    // 실행 응답(201)의 changeBatchId — ⑥에서 저장된 변경 묶음 종류(import_dbcat)를 이 id로 확인한다(F-1650)
+    const [runRes] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/dbcat/snapshots/${SNAP2}/import`),
+      runImport(page),
+    ]);
+    expect(runRes.status(), '가져오기 실행').toBe(201);
+    const run = (await runRes.json()) as { importId: string; changeBatchId: string };
+    expect(run.changeBatchId, '실행 응답 changeBatchId').toMatch(/^[0-9a-f-]{36}$/);
+    CB1 = run.changeBatchId;
     await expect(page.locator('#im-done-t')).toHaveText(`가져왔습니다 — ${M.bName} v1 작업 중`, { timeout: 30_000 });
     await expect(toastWith(page, `테이블 3개를 ‘${M.bName}’에 가져왔습니다 — 감사 로그에 남았습니다`)).toBeVisible();
     await expect(page.locator('#im-hist')).toHaveAttribute('href', `/import?area=${M.b}`);
     await asApi(base(), 'tmod', async (c) => {
-      const h = await ok<{ items: Array<{ id: string; kind: string; fileName: string; status: string }> }>(await c.get(`/api/v1/areas/${M.b}/model-imports`), '이력');
+      const h = await ok<{ items: Array<{ id: string; kind: string; fileName: string; status: string; changeBatchId: string | null }> }>(await c.get(`/api/v1/areas/${M.b}/model-imports`), '이력');
       const d = h.items.filter((x) => x.kind === 'dbcat');
-      expect(d.map((x) => [x.fileName, x.status])).toEqual([[`DB 카탈로그 ${SNAP2}`, 'applied']]);
+      expect(d.map((x) => [x.fileName, x.status, x.changeBatchId])).toEqual([[`DB 카탈로그 ${SNAP2}`, 'applied', CB1]]);
       IMP1 = d[0]!.id;
+      expect(run.importId, '실행 응답 importId = 이력 id').toBe(IMP1);
       const m = await ok<{ tables: Array<{ t: string; area: string | null }> }>(await c.get(`/api/v1/dbcat/snapshots/${SNAP2}/match?basis=work`), '비교');
       expect(m.tables.filter((t) => ['CD_M', 'GRD_M', 'EMP_GRD_D'].includes(t.t)).map((t) => t.area)).toEqual([M.b, M.b, M.b]);
     });
@@ -411,7 +435,13 @@ test.describe('S-29 DB 카탈로그 C3', () => {
         '표준 맞추기 요약',
       );
       expect(sa.import && [sa.import.id, sa.import.src, sa.import.tables, sa.import.cols]).toEqual([IMP1, 'ddl', 3, 6]);
+      // 이력(API)의 변경 묶음 id = 실행 응답의 changeBatchId
+      const h = await ok<{ items: Array<{ id: string; changeBatchId: string | null }> }>(await c.get(`/api/v1/areas/${M.b}/model-imports`), '이력');
+      expect(h.items.find((x) => x.id === IMP1)?.changeBatchId).toBe(CB1);
     });
+    // 저장된 변경 묶음 종류 — std-align 요약은 import_dbcat · import_ddl 모두 src 'ddl'이라 가리지 못한다(std-align.service.ts:248).
+    // change_batches.kind를 돌려주는 공개 API가 없어(std-align · model-imports · checkpoints 모두 kind 미노출) 실행 응답의 changeBatchId 한 행을 읽기 전용으로 본다(쓰기 없음).
+    expect(await batchKind(CB1)).toBe('import_dbcat');
     // 화면 — 모델 화면의 보기 고르기에 ‘가져온 테이블 (DB 카탈로그 <판>) · 3’
     await openAs(page, accountAuth, 'tmod', `/model?area=${M.b}`);
     await expect(page.locator('#viewsel option', { hasText: VIEW })).toHaveText(`${VIEW} · 3`, { timeout: 30_000 });
@@ -450,6 +480,29 @@ test.describe('S-29 DB 카탈로그 C3', () => {
     expect(cells).toContain('BIZ_T');
     for (const t of ['REVW_M', 'CD_M', 'GRD_M', 'EMP_GRD_D', 'EMP_M', 'DEPT_M']) expect(cells, `상자에 ${t} 없음`).not.toContain(t);
     await expect(box(page).getByRole('checkbox', { name: 'REVW_M 고르기' })).toHaveCount(0);
+
+    // 열람 범위가 다른 계정(F-1665) — tbiz(업무 담당자)는 ERP 카탈로그는 보지만(dbcat.view) 결재선 밖이라 REV의 결재 사본(확정 신청 문서)을 열지 못한다.
+    // 먼저 사본 열람 거부를 확인(신청자 tmod는 200) → 그 계정의 브라우저가 받은 후보 응답과 후보 상자 양쪽에서 REVW_M 제외 · 영역 이름 · id 비노출
+    await asApi(base(), 'tmod', async (c) => expect((await c.get(`/api/v1/approvals/${REV_DOC}`)).status(), '신청자 tmod는 결재 사본을 연다').toBe(200));
+    await asApi(base(), 'tbiz', async (c) => expect(await errOf(await c.get(`/api/v1/approvals/${REV_DOC}`)), 'tbiz 결재 사본 열람 거부').toEqual([404, 'NOT_FOUND']));
+    await asApi(base(), 'tbiz', async (c) => expect((await c.get(`/api/v1/dbcat/snapshots/${SNAP2}/tables`)).status(), 'tbiz 카탈로그 조회').toBe(200));
+    const bizCand = page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === `/api/v1/dbcat/snapshots/${SNAP2}/import-candidates`);
+    await openAs(page, accountAuth, 'tbiz', MATCH());
+    const br = await bizCand;
+    const btext = await br.text();
+    expect(br.status(), btext).toBe(200);
+    for (const w of [M.a, M.b, REV, M.aName, M.bName, REV_NAME]) expect(btext, `tbiz 후보 응답에 영역 ${w} 없음`).not.toContain(w);
+    const bj = JSON.parse(btext) as { snapshotId: string; items: Array<{ key: string }> };
+    expect(bj.snapshotId).toBe(SNAP2);
+    expect(bj.items.map((x) => x.key), 'tbiz 후보 — REVW_M 제외').toEqual([`${SCH}.BIZ_T`]);
+    await boxReady(page);
+    await expect(box(page).locator('h3')).toContainText('DB에만 있는 테이블 1개');
+    const bcells = (await rowsOf(page, '#dc-dbonly')).flat();
+    expect(bcells).toContain('BIZ_T');
+    for (const t of ['REVW_M', 'CD_M', 'GRD_M', 'EMP_GRD_D', 'EMP_M', 'DEPT_M']) expect(bcells, `tbiz 상자에 ${t} 없음`).not.toContain(t);
+    await expect(box(page).getByRole('checkbox', { name: 'REVW_M 고르기' })).toHaveCount(0);
+    const boxText = (await box(page).textContent()) ?? '';
+    for (const w of [M.a, M.b, REV, M.aName, M.bName, REV_NAME]) expect(boxText, `tbiz 상자에 영역 ${w} 없음`).not.toContain(w);
   });
 
   test('[S-29][BH-import-excel-075] ⑧ tmod — 가져오기 이력에서 묶음 취소 → 같은 테이블 다시 가져오기는 건너뜀 없이 다시 추가', async ({ page, accountAuth }) => {
