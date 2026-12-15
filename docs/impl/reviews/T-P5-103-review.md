@@ -45,3 +45,7 @@
 | TP5103-09 | — | move-recover.ts:110 | 고쳐짐 | — |
 
 - 수정 4 결과(커밋 1d500431, RED f3db8c2b): collab 단위 259 · 통합 p5-103.move 17 통과. 재리뷰 4(Sol high) 진행.
+
+## 재리뷰 4 (2026-12-15, gpt-6.2-sol high) — 커밋 1d500431
+치명 0 · 높음 0 · 중간 1 · 낮음 1 → **통과**. TP5103-01 고쳐짐. TP5103-10(중간) → F-1627, TP5103-11(낮음) → F-1628.
+- 병합 조건(D-161 · D-163): main 병합 · 키 규약 통일 · MODEL_MOVE_PORT 실제 collab 연결 · 실제 collab 재시도 통합 시험 → [수정 5](../specs/T-P5-103-fix5.md)(Codex astra high, 마지막 회차).

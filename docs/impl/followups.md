@@ -1625,3 +1625,5 @@
 | F-1624 | [TP5005-07] apps/web/src/pages/settings/system/SystemTab.tsx:359 — 삭제 보관 시스템에도 [영향 미리보기] 활성(API 404) → 흐리게 + 되살린 뒤 사용 안내 | 중간 | FE | P5 G6 |
 | F-1625 | [005 보고] naming-preview 계약 설명(작업본 표본)과 서버 구현(DEFAULT_SAMPLES) 차이 | 낮음 | 계약 · BE | P5 G6 |
 | F-1626 | [005 보고] BH-settings-141 E2E 불안정(전체 실행 3번 중 2번 실패, 단독 통과) | 중간 | QA | P5 G6 |
+| F-1627 | [TP5103-10] apps/collab/test/integration/p5-103.move.test.ts:257 — 주기 복구가 먼저 시작됐을 때도 같은 키 요청이 대기하고 처음 423을 재응답하는지 시험 | 중간 | 공동 편집 | P5 G6 전 |
+| F-1628 | [TP5103-11] apps/collab/src/batch/move-run.ts:73 — 처음 실패가 저장되지 않은 개발 중 복구 기록은 재요청에 503 — 대체 응답 문서화 | 낮음 | 공동 편집 | P6 |
