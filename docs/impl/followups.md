@@ -1659,3 +1659,5 @@
 | F-1658 | [TP5402-06] model-w2.openapi.json:927 — 시스템 컬럼 추가 · 삭제의 무변경 재시도(현재 세트 반환)와 이전 If-Match 409가 첫 응답 유실 재시도에서 겹침. 판정 순서 명시 | 중간 | 계약 · BE | 403 배정 때 |
 | F-1659 | [TP5402-07] model-w2.openapi.json:1546 — 시점 비교 CSV에 셀 이스케이프 · 수식 해석 방지 빠짐. 기존 사전 변경 내역 csvCell 재사용 명시 | 중간 | 계약 · BE | 406 배정 때 |
 | F-1660 | [TP5105-12] e2e/behaviors/model-p3cov.spec.ts:1264 — BH-model-422 대상 참조 사본에 연결된 관계가 없어 실체 전환 중 관계가 끊겨도 통과. 대상 참조에 관계를 연결해 두고 이동 뒤 서버 문서에서 실체에 연결됐는지 단언(resolution-correction-flows X-03) | 중간 | FE | P5 G6 전 |
+| F-1661 | [TP5209-08] apps/api/test/integration/p5-209-dbcat-c3.test.ts:462 — pg_locks 잠금 대기 관측을 RPC 수신 직후부터 해 503 처리 전 대기만으로도 통과할 수 있음. API가 묶음 행 잠금을 기다리는 것을 확인한 뒤 판 저장 시작 | 중간 | BE | P5 G6 전 |
+| F-1662 | [TP5209-09] apps/api/src/model-imports/model-imports.service.ts:525 — collab audit_failed 뒤 로컬 커밋 실패 시 묶음 폐기 재시도가 성공해도 계약 §3-4의 500 대신 409 collab_unavailable. 확정된 RPC 오류를 보존해 기존 응답으로 | 중간 | BE | 214 배정 때 |
