@@ -372,6 +372,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   );
   /** 미리보기 요약 — 영역 전체면 서버 준수율 조회 그대로, 고른 테이블이면 같은 판정으로 고른 것만 센 값(서버 조회는 영역 전체라) */
   const compShown: CompSum | undefined = pickIds ? (typeof compRows === 'string' ? undefined : (compRows.sum ?? undefined)) : compQ.data;
+  /** 요약을 읽지 못함 — 영역 전체면 서버 준수율 조회, 고른 테이블이면 그 집계 자료(사본 · 검수 기준 판, TP5302-05)도 */
+  const compShownError = !!compQ.error || (!!pickIds && compRows === 'error');
   const why = snapPending ? '사본 열람을 확인하는 중' : noVer ? dlWhyOf({ kind: 'hidden', ended: false }, access, '산출물') : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
 
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
@@ -804,7 +806,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
               <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer, endedStep), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, step: endedStep, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compShown} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} polVer={polKnown ? (compPolicy.ver ?? null) : null} entRows={typeof compRows === 'string' ? compRows : compRows.ent} onEntRetry={retrySheet} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
             </div>
             <div className="prev u-mt-8" id="o-apx-prev" hidden={!apxOn.length}>
-              {apxOn.length ? <ApxPreview on={apxOn} comp={compShown} compError={!!compQ.error} unmap={typeof compRows === 'string' ? compRows : (compRows.unmap ?? 'loading')} onRetry={retrySheet} /> : null}
+              {apxOn.length ? <ApxPreview on={apxOn} comp={compShown} compError={compShownError}unmap={typeof compRows === 'string' ? compRows : (compRows.unmap ?? 'loading')} onRetry={retrySheet} /> : null}
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -1035,13 +1037,24 @@ const UNMAP_HEAD = ['엔터티.속성', '물리명', '상태', '비고'] as cons
 function ApxPreview(p: { on: readonly ('rate' | 'unmap')[]; comp: CompSum | undefined; compError: boolean; unmap: SheetState | string[][]; onRetry: () => void }) {
   const rows = typeof p.unmap === 'string' ? null : p.unmap;
   const heads = p.comp ? apxHeadsOf(p.on, p.comp, rows?.length ?? 0) : null;
-  const wait = p.compError ? failureSentence('준수율을 불러오지 못했습니다') : '불러오는 중…';
+  /** 머리를 못 그림 — 오류면 안내 + [다시 시도](미매핑 표의 오류 줄과 같은 재시도, TP5302-05), 아니면 불러오는 중 */
+  const wait = (failed: boolean) =>
+    failed ? (
+      <span role="alert">
+        {failureSentence('준수율을 불러오지 못했습니다')}{' '}
+        <button type="button" className="btn sm ghost" onClick={p.onRetry}>
+          다시 시도
+        </button>
+      </span>
+    ) : (
+      '불러오는 중…'
+    );
   return (
     <>
-      {p.on.includes('rate') ? <div className="ph">{heads?.rate ?? wait}</div> : null}
+      {p.on.includes('rate') ? <div className="ph">{heads?.rate ?? wait(p.compError)}</div> : null}
       {p.on.includes('unmap') ? (
         <>
-          <div className="ph">{rows && heads ? heads.unmap : wait}</div>
+          <div className="ph">{rows && heads ? heads.unmap : wait(p.compError)}</div>
           <table>
             <thead>
               <tr>

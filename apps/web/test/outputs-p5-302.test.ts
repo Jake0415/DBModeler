@@ -25,6 +25,7 @@ beforeEach(() => {
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 });
 afterEach(() => {
+  snapFails = 0;
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -45,6 +46,8 @@ const SNAP_BODY = {
 };
 const PREVIEW: PreviewModel = SNAP_BODY as unknown as PreviewModel;
 
+/** 사본 조회를 이만큼 먼저 실패시킨다(TP5302-05 — 시험마다 0으로) */
+let snapFails = 0;
 async function open(path: string, who = 'tmodin', setup?: (f: FakeOutputs) => void, meta: Record<string, unknown> = {}) {
   const f = fakeOutputs(meOf(who));
   setup?.(f);
@@ -52,6 +55,10 @@ async function open(path: string, who = 'tmodin', setup?: (f: FakeOutputs) => vo
   f.responder = async (url, init) => {
     const u = new URL(url, 'http://x');
     if (/^\/api\/v1\/areas\/a1\/versions\/3\/snapshot$/.test(u.pathname)) {
+      if (snapFails > 0) {
+        snapFails--;
+        return { status: 500, body: { code: 'INTERNAL', message: 'x' } };
+      }
       f.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
       return { status: 200, body: { body: { schemaVer: 1, views: [], memos: [], ...SNAP_BODY }, docId: CONF.docId, kind: 'confirmed', meta: { areaId: 'a1', at: '2026-12-01T00:00:00.000Z', baseHash: null, hash: CONF.snapshotHash, ver: 3, by: 'u1', ...meta } } };
     }
@@ -293,5 +300,47 @@ describe('[BH-outputs-013] 표준 준수검사 결과 미리보기 머리 — �
   it('[BH-outputs-037][TP5302-04] 최근 만든 산출물 — ERD PDF는 서버 쪽 수(renderMeta.pages) 그대로', () => {
     const x = { at: '2026-12-08T09:05:00Z', basisKind: 'confirmed', ver: 3, kind: 'erd', format: 'pdf', by: 'u1', byName: '김모델', renderMeta: { pages: 4 } } as never;
     expect(recentRowOf(x, '인사관리').what).toMatch(/ · 4쪽$/);
+  });
+});
+
+describe('재리뷰 1 수정(TP5302-05) — 선택 테이블 부록 요약의 오류 · 재시도', () => {
+  const FAIL = { status: 500, body: { code: 'INTERNAL', message: 'x' } };
+  /** 선택 범위(DEPT) + 준수율 부록만 — 고른 테이블 요약은 사본 · 검수 기준 판을 읽어야 센다 */
+  async function pickRateOnly() {
+    fireEvent.change($('#o-scope'), { target: { value: 'pick' } });
+    await waitFor(() => expect(document.querySelectorAll('#o-pick input[type="checkbox"]')).toHaveLength(2));
+    fireEvent.click(within($('#o-pick')).getByText('DEPT', { exact: true }));
+    fireEvent.click(box('rate'));
+  }
+  const one = complianceOf({ entities: MODEL_OK.entities.filter((e) => e.id === 'e2'), relations: [] }, JUDGE);
+  const RATE_HEAD = `부록 A · 표준 준수율 — ${one.rate}% (미준수 ${one.bad} · 예외 ${one.ex} · 신청 중 ${one.req} · 비대상 ${one.na}) · 모델 화면과 같은 계산`;
+  /** 오류 안내 + [다시 시도] → 누르면 다시 읽어 요약 */
+  async function failThenRetry() {
+    const head = () => $('#o-apx-prev .ph');
+    await waitFor(() => expect(head().textContent).toMatch(/^준수율을 불러오지 못했습니다/));
+    expect(within(head()).getByRole('alert').textContent).toMatch(/^준수율을 불러오지 못했습니다/);
+    fireEvent.click(within(head()).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(head().textContent).toBe(RATE_HEAD));
+  }
+  it('[OUT-R05][TP5302-05] 사본 조회 실패 — 불러오는 중에 머물지 않고 오류 안내 + [다시 시도], 다시 읽으면 고른 테이블 요약', async () => {
+    snapFails = 1;
+    await open('/outputs?area=a1');
+    await pickRateOnly();
+    await failThenRetry();
+  });
+  it('[OUT-R05][TP5302-05] 검수 기준(사본의 판) 조회 실패 — 오류 안내 + [다시 시도], 다시 읽으면 고른 테이블 요약', async () => {
+    const { ver: _v, ...body } = defaultCheckPolicy();
+    let fails = 1;
+    await open('/outputs?area=a1', 'tmodin', (g) => {
+      const base = g.responder;
+      g.responder = async (url, init) => {
+        const p = new URL(url, 'http://x').pathname;
+        if (p === '/api/v1/rule-policy') return { status: 200, body: { at: null, body, by: null, ver: 7 } };
+        if (p === '/api/v1/rule-policy/versions/2') return fails-- > 0 ? FAIL : { status: 200, body: { at: null, body, by: null, ver: 2 } };
+        return base(url, init);
+      };
+    }, { checkVer: 2 });
+    await pickRateOnly();
+    await failThenRetry();
   });
 });
