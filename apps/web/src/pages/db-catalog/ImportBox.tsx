@@ -41,7 +41,7 @@ import {
   type ImportCand,
 } from './c3';
 import { dbcatPort, type DbcatImportGate, type DbcatImportPlan, type DbcatImportResult, type DbcatSource } from './port';
-import { DBCAT_KEY, DbcatError, candsKey, snapsKey, sourcesKey } from './queries';
+import { DBCAT_KEY, DbcatError, candsKey, snapsKey, sourcesKey, useVisitError } from './queries';
 import type { OnFail } from './parts';
 
 /**
@@ -61,8 +61,10 @@ export function useImportCands(snapId: string): { cands: ImportCand[] | null; er
       return r.data.items;
     },
   });
+  // 이번 방문에 난 실패만(이전 방문의 403이 캐시에 남아 재진입을 막지 않게 — TP5216-02).
   // queryFn은 DbcatError만 던진다(응답 유실도 status 0 결과) — 그 밖 예외는 서버 실패와 같게(다시 시도)
-  const error = q.error instanceof DbcatError ? q.error : q.error ? new DbcatError(0, { code: 'SERVER_INTERNAL', message: q.error.message }) : null;
+  const e = useVisitError(q);
+  const error = e instanceof DbcatError ? e : e ? new DbcatError(0, { code: 'SERVER_INTERNAL', message: e.message }) : null;
   return { cands: q.data ?? null, error, retry: () => void q.refetch() };
 }
 

@@ -1,12 +1,22 @@
 /**
  * DB 카탈로그 읽기 질의 · 실패 글 — 원천 목록 · 판 목록 키는 쓰기 뒤 다시 받는다.
  */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ApiError } from '@neodb/domain';
 import { useApi } from '../../context';
 import { failureText } from '../../session/failure';
 import { dbcatPort, liveReader, type DbcatReader, type DbcatSnapshot, type DbcatSourceList } from './port';
 import { LIVE_NO } from './rules';
+
+/**
+ * 이번 방문(이 화면이 붙은 뒤)에 난 조회 실패만 — 캐시에 남은 이전 방문의 실패(성공한 자료와 함께 남은 403 · 503 포함)는 없는 것으로 본다.
+ * 이전 실패로 접근 거부 · 오류 화면을 먼저 고정하지 않고, 다시 받은 결과로 판단한다(C3 §1 · F-1667 · TP5216-02 · 04).
+ */
+export function useVisitError<E>(q: { error: E | null; errorUpdatedAt: number }): E | null {
+  const [since] = useState(() => Date.now());
+  return q.error && q.errorUpdatedAt >= since ? q.error : null;
+}
 
 export class DbcatError extends Error {
   constructor(

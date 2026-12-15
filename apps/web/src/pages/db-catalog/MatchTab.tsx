@@ -345,8 +345,9 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
               )}
             </tbody>
           </table>
-          {!cands && candsErr && <DbOnlyFail error={candsErr} onRetry={candsRetry} />}
-          {cands && <DbOnlyBox cands={cands} gate={p.imp.gate} why={impWhy} sel={p.imp.sel} setSel={p.imp.setSel} onOpen={() => p.imp.onOpen(snapId, impWhy)} />}
+          {/* 다시 받기 실패(404 · 503 등)는 캐시에 남은 앞 후보보다 우선 — 옛 후보로 가져오지 않게(TP5216-01) */}
+          {candsErr && <DbOnlyFail error={candsErr} onRetry={candsRetry} />}
+          {!candsErr && cands && <DbOnlyBox cands={cands} gate={p.imp.gate} why={impWhy} sel={p.imp.sel} setSel={p.imp.setSel} onOpen={() => p.imp.onOpen(snapId, impWhy)} />}
           <div className="toolbar u-px-0">
             <SearchBox id="dc-mq" value={url.mq} label="테이블, 컬럼 찾기" onCommit={(v) => setUrl({ mq: v })} />
             <span role="group" aria-label="구분 필터" className="flex u-gap-8">

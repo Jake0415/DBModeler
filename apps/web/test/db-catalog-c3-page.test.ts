@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // DB 카탈로그 C3 화면(T-P5-210) — 모델 비교 ‘DB에만 있는 테이블’ 상자 · 가져오기 창 · 삭제한 시스템 보관. 기대 = 목업 db-catalog.html(C3) · 12-c3-contract.
 // 계약 모양의 가짜 서버(db-catalog-server)로 실제 앱을 그린다. 실제 서버 판정 · 쓰기는 E2E(e2e/behaviors/p5-210-db-catalog-c3.spec.ts).
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { candsKey } from '../src/pages/db-catalog/queries';
 import { area } from './catalogServer';
 import { SNAPS, fakeDbcat, src } from './db-catalog-server';
 import { renderApp } from './render';
@@ -251,14 +252,62 @@ describe('④ DB에만 있는 테이블(C3 §3)', () => {
 
     it('[BH-db-catalog-063] 서버 후보가 비면 상자를 그리지 않는다(목업 dbOnlyBox — T.length 0이면 빈 글) · 오류 안내도 없음', async () => {
       const s = erp('tmod', { cands: [] });
-      renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+      // 빈 응답이 화면에 반영된 순간을 잡는다 — 후보 응답을 붙잡아 두고, 받기 전 · 받은 뒤를 따로 본다(TP5216-03)
+      let release!: (r: { status: number; body: unknown }) => void;
+      s.queue[CAND] = [new Promise((res) => (release = res))];
+      const { queryClient } = renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+      const st = () => queryClient.getQueryState(candsKey('CAT-RQMS-OP-2'));
       await waitFor(() => expect(s.sent.some((x) => x.path.endsWith('/import-candidates'))).toBe(true));
       await waitFor(() => expect($('#dc-basis')).toBeTruthy());
+      expect(st()?.status).toBe('pending');
+      release({ status: 200, body: { items: [] } });
+      // 빈 응답이 도착해 반영된 뒤에 단언한다(받기 전에도 통과하는 시험이 되지 않게)
+      await waitFor(() => expect(st()?.status).toBe('success'));
+      expect(st()?.data).toEqual([]);
+      await act(async () => {});
+      expect(s.sent.filter((x) => x.path.endsWith('/import-candidates'))).toHaveLength(1);
+      expect($('#dc-basis')).toBeTruthy();
       expect($('#dc-dbonly')).toBeNull();
       expect($('#dc-dbonly-fail')).toBeNull();
     });
 
-    it('[BH-db-catalog-064] 후보 조회 403(볼 권한 회수 · 범위 밖) → 상자 숨김 + 페이지 접근 거부 화면', async () => {
+    it('[BH-db-catalog-063] 후보를 받은 뒤 다시 받기가 503 · 404로 실패하면 캐시 후보 대신 오류 안내(TP5216-01)', async () => {
+      for (const [st, retry] of [[503, true], [404, false]] as const) {
+        const s = erp('tmod');
+        renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+        await boxReady();
+        s.queue[CAND] = [{ status: st, body: { code: st === 404 ? 'NOT_FOUND' : 'SERVER_UNAVAILABLE', message: 'x' } }];
+        fireEvent.click($('#dt-collect')!);
+        await waitFor(() => expect($('#dc-basis')).toBeNull());
+        fireEvent.click($('#dt-match')!);
+        await waitFor(() => expect(text('#dc-dbonly-fail h3')).toBe('DB에만 있는 테이블을 불러오지 못했습니다'));
+        expect($('#dc-dbonly')).toBeNull();
+        expect(!!$('#dc-dbonly-retry')).toBe(retry);
+        cleanup();
+      }
+    });
+
+    it('[BH-db-catalog-002] 후보 조회가 200 뒤 403 → 권한이 돌아온 뒤 다시 들어오면 이전 403으로 막지 않고 후보를 다시 받아 표시(TP5216-02)', async () => {
+      const s = erp('tmod');
+      const { go } = renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+      await boxReady();
+      // 같은 방문 안 다시 받기에서 403 → 접근 거부(캐시에는 앞 후보와 403이 함께 남는다)
+      s.queue[CAND] = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '이 시스템을 볼 권한이 없습니다' } }];
+      fireEvent.click($('#dt-collect')!);
+      await waitFor(() => expect($('#dc-basis')).toBeNull());
+      fireEvent.click($('#dt-match')!);
+      await waitFor(() => expect($('#dc-gate')).toBeTruthy());
+      // 권한 복구(다음 조회 200) → 다른 화면에 갔다가 다시 들어온다
+      go('/');
+      await waitFor(() => expect($('#dc-gate')).toBeNull());
+      const n = s.sent.filter((x) => x.path.endsWith('/import-candidates')).length;
+      go('/db-catalog?system=ERP&tab=match');
+      await boxReady();
+      expect($('#dc-gate')).toBeNull();
+      expect(s.sent.filter((x) => x.path.endsWith('/import-candidates')).length).toBe(n + 1);
+    });
+
+    it('[BH-db-catalog-002] 후보 조회 403(볼 권한 회수 · 범위 밖) → 상자 숨김 + 페이지 접근 거부 화면', async () => {
       const s = erp('tmod');
       s.queue[CAND] = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '이 시스템을 볼 권한이 없습니다' } }];
       renderApp('/db-catalog?system=ERP&tab=match', s.responder);
@@ -346,6 +395,32 @@ describe('삭제한 시스템 보관(C3 §4)', () => {
     await waitFor(() => expect($('tr[data-t]')).toBeTruthy());
     expect($('#dc-gate')).toBeNull();
     expect($('#dc-tabs')).toBeTruthy();
+  });
+
+  it('[BH-db-catalog-072] 원천 목록이 200 뒤 403으로 캐시에 남아도 다시 열 때 새 응답 전에 거부 화면을 띄우지 않는다(TP5216-04 · F-1667)', async () => {
+    const s = erp('tadm', { archived: [ARCH] });
+    const SRCS = 'GET /api/v1/dbcat/archive/sources';
+    const { go } = renderApp('/db-catalog?archive=1&tab=hist&src=SRC-OLDS-OP', s.responder);
+    await waitFor(() => expect($$('#dc-tabs [role=tab]')).toHaveLength(2));
+    // 두 번째 방문: 원천 목록 403 → 거부(캐시에 앞 목록과 403이 함께 남는다)
+    s.queue[SRCS] = [{ status: 403, body: { code: 'DBCAT_ARCHIVE_FORBIDDEN', message: 'x' } }];
+    go('/db-catalog?system=ERP');
+    await waitFor(() => expect($('#dc-arch')).toBeTruthy());
+    go('/db-catalog?archive=1&tab=hist&src=SRC-OLDS-OP');
+    await waitFor(() => expect(text('#dc-gate .et')).toBe('삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다'));
+    // 세 번째 방문(권한 복구): 응답을 붙잡아 두고 받는 중 화면을 본다
+    let release!: (r: { status: number; body: unknown }) => void;
+    s.queue[SRCS] = [new Promise((res) => (release = res))];
+    go('/db-catalog?system=ERP');
+    await waitFor(() => expect($('#dc-arch')).toBeTruthy());
+    const n = s.sent.filter((x) => x.path === '/api/v1/dbcat/archive/sources').length;
+    go('/db-catalog?archive=1&tab=hist&src=SRC-OLDS-OP');
+    await waitFor(() => expect(s.sent.filter((x) => x.path === '/api/v1/dbcat/archive/sources')).toHaveLength(n + 1));
+    expect($('#dc-gate')).toBeNull();
+    expect($('#dc-src')).toBeTruthy();
+    release({ status: 200, body: { items: [ARCH] } });
+    await waitFor(() => expect(rows('table.dc-hist')[0]?.[0]).toBe('CAT-OLDS-OP-1'));
+    expect($('#dc-gate')).toBeNull();
   });
 
   it('[BH-db-catalog-071] 보관 원천이 없으면 ‘보관된 카탈로그가 없습니다’', async () => {

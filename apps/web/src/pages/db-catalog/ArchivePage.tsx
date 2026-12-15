@@ -17,7 +17,7 @@ import { ARCH_BACK, ARCH_BADGE, ARCH_DENY_WHY, ARCH_EMPTY_WHY, ARCH_TITLE, archB
 import { HistTab, ReadFail } from './HistTab';
 import { TableDetail, TablesTab } from './TablesTab';
 import { archReader, dbcatPort, type DbcatArchivedSource } from './port';
-import { DbcatError, archKey } from './queries';
+import { DbcatError, archKey, useVisitError } from './queries';
 import { TAB_LABEL, writeUrl, type Tab, type UrlState } from './rules';
 
 const ARCH_TABS: readonly Tab[] = ['hist', 'tables'];
@@ -61,7 +61,9 @@ export function ArchivePage({ url }: { url: UrlState }) {
     },
   });
   const lost = useArchLost();
-  const deny = !can || lost || (q.error instanceof DbcatError && q.error.status === 403);
+  // 원천 목록도 하위 조회와 같은 기준 — 이번 방문에 난 실패만(캐시에 남은 이전 403으로 다시 열 때 거부 화면을 먼저 띄우지 않음, TP5216-04 · F-1667)
+  const err = useVisitError(q);
+  const deny = !can || lost || (err instanceof DbcatError && err.status === 403);
   const items = q.data ?? [];
   const cur = items.find((x) => x.id === url.src) ?? items[0] ?? null;
   const tab: Tab = ARCH_TABS.includes(url.tab) ? url.tab : 'hist';
@@ -149,8 +151,8 @@ export function ArchivePage({ url }: { url: UrlState }) {
             ))}
           </div>
           <div className="dc-tabbody" id="dc-pane" role="tabpanel" aria-labelledby={`dt-${tab}`}>
-            {q.error ? (
-              <ReadFail what="보관 원천" error={q.error} onRetry={() => void q.refetch()} />
+            {err ? (
+              <ReadFail what="보관 원천" error={err} onRetry={() => void q.refetch()} />
             ) : !q.data ? (
               <div className="pad" aria-busy="true" />
             ) : !cur ? (
