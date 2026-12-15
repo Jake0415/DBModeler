@@ -175,4 +175,16 @@ describe('[PH-R05][BH-model-561] 시스템 컬럼 표시', () => {
     await waitFor(() => expect(document.querySelector('#n-e-ord .sysc')!.textContent).toBe('시스템 컬럼 4 · REG_DT · REGR_ID · MDFCN_DT · MDFR_ID'));
     expect(document.querySelector('#n-e-ref .sysc')).toBeNull();
   });
+  it('[TP5406-07] 이미 열린 모델 — 다른 탭이 세트를 바꿔 쓰면(crossTab state) 다시 읽어 노드가 새 세트를 따른다', async () => {
+    const { f } = await open('/model?area=a1&focus=e-ord');
+    fireEvent.click($('#lp [data-v="P"]')!);
+    const go = $('#gate-go');
+    if (go) fireEvent.click(go);
+    await waitFor(() => expect(document.querySelector('#n-e-ord .sysc')!.textContent).toBe('시스템 컬럼 4 · REG_DT · REGR_ID · MDFCN_DT · MDFR_ID'));
+    f.cols = { ...f.cols, cols: f.cols.cols.slice(0, -1), rev: f.cols.rev + 1 };
+    const bc = new BroadcastChannel('neodb-cross-tab');
+    bc.postMessage({ kind: 'state' });
+    await waitFor(() => expect(document.querySelector('#n-e-ord .sysc')!.textContent).toBe('시스템 컬럼 3 · REG_DT · REGR_ID · MDFCN_DT'));
+    bc.close();
+  });
 });

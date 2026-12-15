@@ -103,7 +103,8 @@ export function libAction(o: LibraryEntry, here: string, E: readonly EntitySnap[
   if (!o.reg) return { k: 'cannot' };
   if (noRole) return { k: 'none' };
   const same = E.some((x) => (!x.ref && (x.id === o.entityId || (!!o.phys && x.phys === o.phys))) || (x.ref && x.ref.id === o.entityId));
-  return { k: 'import', why: blocked ?? (!o.base ? LIB_NO_BASE : same ? LIB_SAME : null) };
+  // 공통 묶음 행(common — 계약: 판 번호 없음이라 base 0 · 늘 reg)은 확정본 없음으로 막지 않는다(TP5406-02)
+  return { k: 'import', why: blocked ?? (!o.base && !o.common ? LIB_NO_BASE : same ? LIB_SAME : null) };
 }
 /** 이 영역의 참조 가운데 원본에 새 확정본이 있는 것(BH-model-552 — 라이브러리 행의 base 기준) */
 export function libStale(rows: readonly LibraryEntry[] | undefined, E: readonly EntitySnap[]): EntitySnap[] {

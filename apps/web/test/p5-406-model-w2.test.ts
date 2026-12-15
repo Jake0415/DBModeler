@@ -118,6 +118,15 @@ describe('[RP-R03][BH-model-548] ~ [BH-model-552] 공통 엔터티 라이브러�
     expect(libAction(row(), 'B', [ent({ id: 'z', phys: 'CUST_M' })], null, false)).toEqual({ k: 'import', why: LIB_SAME });
     expect(libAction(row({ reg: true, base: 0 }), 'B', E, null, false)).toEqual({ k: 'import', why: LIB_NO_BASE });
   });
+  it('[BH-model-551] 공통 묶음 행(common · base 0 · reg) — 확정본 없음으로 막지 않고 가져올 수 있다(TP5406-02 화면 몫)', () => {
+    const E = [ent({ id: 'x', phys: 'OTHER' })];
+    const c = row({ areaId: '_common', areaName: '공통 영역', entityId: 'dept', name: '부서기본', phys: 'DEPT_B', base: 0, reg: true, common: true });
+    expect(libAction(c, 'B', E, null, false)).toEqual({ k: 'import', why: null });
+    expect(libAction(c, 'B', E, '담당 시스템이 아니라 편집할 수 없습니다', false)).toEqual({ k: 'import', why: '담당 시스템이 아니라 편집할 수 없습니다' });
+    expect(libAction(c, 'B', [ent({ id: 'z', phys: 'DEPT_B' })], null, false)).toEqual({ k: 'import', why: LIB_SAME });
+    expect(libAction(c, 'B', [ent({ id: 'r', ref: { area: '_common', id: 'dept', ver: 0 } })], null, false)).toEqual({ k: 'using' });
+    expect(libStale([c], [ent({ id: 'r', ref: { area: '_common', id: 'dept' } })])).toEqual([]);
+  });
   it('[BH-model-552] 원본 새 확정본이 있는 참조 · 토스트', () => {
     const E = [ent({ id: 'r1', name: '고객', ref: { area: 'A', id: 'e1', ver: 1 } }), ent({ id: 'r2', name: '상품', ref: { area: 'A', id: 'e9', ver: 3 } })];
     expect(libStale([row()], E).map((x) => x.id)).toEqual(['r1']);

@@ -11,9 +11,9 @@ import { SYSCOL_TEXT, syscolSavedText } from '@neodb/domain';
 import { useApi } from '../../../context';
 import { Dialog } from '../../../shell/Dialog';
 import { useToast } from '../../../shell/Toast';
-import { sysColumnsKey } from './SysLife';
+import { sysColumnsKey, sysColumnsQuery } from './SysLife';
 import { sysFailure } from './sysRules';
-import { ADD_TITLE, addWhy, candType } from './sysColsW2';
+import { ADD_TITLE, SYSCOL_FULL, addWhy, candType } from './sysColsW2';
 
 type Col = SystemColumns['cols'][number];
 
@@ -85,9 +85,12 @@ export function SysColAddDialog({ onClose }: { onClose(): void }) {
       return r.data.items;
     },
   });
+  // 지금 세트(설정 화면이 이미 읽은 값) — 상한 · 규칙을 요청 전에 rules syscolsUpdateErrors로 본다(TP5406-04)
+  const cur = useQuery({ ...sysColumnsQuery(api), retry: false }).data ?? null;
   const L = cands.data ?? [];
   const sel = L.find((c) => c.termId === pick) ?? null;
-  const why = addWhy(sel);
+  const why = addWhy(sel, cur);
+  const full = why === SYSCOL_FULL;
   const go = async () => {
     if (why) return setMsg(why);
     if (busy || !sel) return;
@@ -168,7 +171,7 @@ export function SysColAddDialog({ onClose }: { onClose(): void }) {
           <input type="checkbox" id="scd-nn" checked={nn} onChange={(e) => setNn(e.target.checked)} /> 필수(NOT NULL)
         </label>
         <div className="caption u-mt-8" id="scd-msg" role="status" aria-live="polite">
-          {msg}
+          {full ? SYSCOL_FULL : msg}
         </div>
       </Dialog>
     </div>

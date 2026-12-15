@@ -108,6 +108,24 @@ describe('[PH-R05][BH-settings-051][BH-settings-160] [용어로 추가]', () => 
     await waitFor(() => expect(toasts().some((t) => t.includes('그사이 다른 사람이 먼저 바꿨습니다'))).toBe(true));
     expect(screen.getByRole('dialog', { name: '시스템 컬럼 추가 — 사전 표준 용어에서 고르기' })).toBeTruthy();
   });
+  it('[TP5406-04] 세트가 이미 30개면 고른 뒤에도 [추가] 흐리게 + 창 안 이유 · 누르면 요청하지 않음(rules syscolsUpdateErrors)', async () => {
+    const { f, sent } = setup();
+    f.cols = { ...f.cols, cols: Array.from({ length: 30 }, (_, i) => ({ termId: `t${i}`, term: `용어${i}`, name: `COL_${i}`, type: 'VARCHAR(10)', req: false })) };
+    await waitFor(() => expect(rows()).toHaveLength(30));
+    fireEvent.click(document.querySelector('#sc-add')!);
+    const d = await screen.findByRole('dialog', { name: '시스템 컬럼 추가 — 사전 표준 용어에서 고르기' });
+    const go = d.querySelector('#scd-go')!;
+    const FULL = '시스템 컬럼은 30개까지입니다 — 다른 컬럼을 빼고 추가하세요';
+    expect(d.querySelector('#scd-msg')!.textContent).toBe(FULL);
+    fireEvent.click(await within(d).findByRole('radio', { name: '처리일시 고르기' }));
+    expect(go.getAttribute('aria-disabled')).toBe('true');
+    expect(go.getAttribute('title')).toBe(FULL);
+    fireEvent.click(go);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent.some((x) => x.method === 'POST')).toBe(false);
+    expect(d.querySelector('#scd-msg')!.textContent).toBe(FULL);
+    expect(toasts()).toEqual([]);
+  });
 });
 
 describe('[PH-R05][BH-settings-161] 행 빼기', () => {

@@ -344,7 +344,7 @@ test('[PH-R05][BH-settings-162] ‘제외할 테이블 유형’ — 저장 바 
 });
 
 /* ================= 모델 › 시스템 컬럼 표시(BH-model-561) ================= */
-test('[PH-R05][BH-model-561] 물리 · 통합 노드 ‘시스템 컬럼 <n> · <컬럼명>’ · 속성 그리드 시스템 행이 세트를 따르고, 제외 유형 엔터티는 ‘시스템 컬럼 제외 · 유형 외부’', async () => {
+test('[PH-R05][BH-model-561] 물리 · 통합 노드 ‘시스템 컬럼 <n> · <컬럼명>’ · 속성 그리드 시스템 행이 세트를 따르고, 제외 유형 엔터티는 ‘시스템 컬럼 제외 · 유형 외부’ · 이미 열린 모델도 세트 변경을 따름', async ({ browser }) => {
   const p = mod!;
   const cols = (await colsNow()).cols;
   const want = `시스템 컬럼 ${cols.length} · ${cols.map((c) => c.name).join(' · ')}`;
@@ -360,14 +360,39 @@ test('[PH-R05][BH-model-561] 물리 · 통합 노드 ‘시스템 컬럼 <n> · 
   await expect(sys.first().locator('.ag-n')).toHaveText(`${cols[0]!.name}${cols[0]!.term} · ${cols[0]!.type}`);
   await toView(p, 'A');
   await expect(node(p, '주문').locator('.sysc')).toHaveText(want);
-  // 빼기가 바로 보임(다시 그림) — 마지막 줄을 빼고 열면 n-1
+  // 빼기가 이미 열린 모델에도 보임(TP5406-07) — 모델을 연 채로 다른 곳(API)에서 마지막 줄을 빼고 창으로 돌아오면(다시 열지 않음) n-1
   const lastCol = cols.at(-1)!;
   const cur = await colsNow();
   const del = await adm!.delete(`/api/v1/system-columns/cols/${lastCol.name}`, { headers: { 'If-Match': String(cur.rev) } });
   expect(del.status(), await del.text()).toBe(200);
-  await openModel(p, use, ORD.id!);
+  const less = cols.slice(0, -1);
+  const lessText = `시스템 컬럼 ${less.length} · ${less.map((c) => c.name).join(' · ')}`;
+  // 창으로 돌아옴 — 브라우저가 document에 쏘는 visibilitychange(bubbles — window까지)와 같게
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await expect(node(p, '주문').locator('.sysc')).toHaveText(lessText);
   await toView(p, 'P');
-  await expect(node(p, '주문').locator('.sysc')).toHaveText(`시스템 컬럼 ${cols.length - 1} · ${cols.slice(0, -1).map((c) => c.name).join(' · ')}`);
+  await expect(node(p, '주문').locator('.sysc')).toHaveText(lessText);
+  await tab(p, `${TAG}_ORD_M`, `속성 ${ORD.attrs.length}`);
+  await expect(rp(p).locator('tr.ag-sys')).toHaveCount(less.length);
+  // 같은 브라우저의 다른 탭(설정)에서 [용어로 추가]하면 열린 모델이 바로 따른다(새로 고침 · 다시 열기 없음) — 방금 뺀 용어를 다시 더한다
+  expect(lastCol.termId, '160이 사전 용어로 더한 줄').toBeTruthy();
+  const a = await newPage(browser, 'tadm');
+  await openModel(a, use, ORD.id!);
+  await toView(a, 'P');
+  await expect(node(a, '주문').locator('.sysc')).toHaveText(lessText);
+  await tab(a, `${TAG}_ORD_M`, `속성 ${ORD.attrs.length}`);
+  await expect(rp(a).locator('tr.ag-sys')).toHaveCount(less.length);
+  const s = await a.context().newPage();
+  await openSys(s);
+  await s.locator('#sc-add').click();
+  const ad = dlg(s, '시스템 컬럼 추가 — 사전 표준 용어에서 고르기');
+  await ad.getByLabel('찾기').fill(lastCol.name);
+  await ad.getByRole('radio', { name: `${lastCol.term} 고르기` }).check();
+  await ad.locator('#scd-go').click();
+  await expect(ad).toHaveCount(0);
+  await expect(node(a, '주문').locator('.sysc')).toHaveText(want);
+  await expect(rp(a).locator('tr.ag-sys')).toHaveCount(cols.length);
+  await s.close();
   // 제외 유형에서 ‘외부’를 빼면(없음) 외부연계에도 붙는다
   const c2 = await colsNow();
   expect((await adm!.put('/api/v1/system-columns', { headers: { 'If-Match': String(c2.rev) }, data: { excl: [] } })).status()).toBe(200);
@@ -670,6 +695,45 @@ test('[PH-R02][BH-model-560] 조회 역할(tview) — 미리보기는 보이고 
   await expect(d.getByRole('button', { name: '닫기' })).toBeVisible();
 });
 
+test('[PH-R02][BH-model-560] 편집 역할은 있는데 막힘(담당 시스템 밖 모델러 tmodin) — [반영] 흐리게(aria-disabled) + 이유, 누르면 창 아래 이유 · 반영하지 않음', async ({ browser }) => {
+  // 막힘을 실제 흐름으로 — tadm이 tmodin(모델러)의 담당 시스템을 다른 시스템으로 바꾼다(높은 역할 아님 → 바로 적용, model-g6b05 362와 같은 꼴). 끝에 ERP로 되돌린다.
+  // (결재 중 · 확정본은 반영 대기가 있으면 신청이 막혀(rules model-check syncPend block) 대기를 가진 채 만들 수 없다)
+  if (!(await adm!.get('/api/v1/systems/RQMS')).ok()) {
+    const r = await adm!.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code: 'RQMS', name: '품질관리', dbms: 'Oracle', dbmsVersion: '19c', schema: 'rqms' } });
+    expect(r.status(), `시스템 RQMS — ${await r.text()}`).toBe(201);
+  }
+  const r = await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['RQMS'] } });
+  expect(r.status(), `담당 시스템 바꿈 — ${await r.text()}`).toBe(200);
+  try {
+    const why = '담당 시스템이 아니라 편집할 수 없습니다';
+    const v = await newPage(browser, 'tmodin');
+    await openModel(v, use, ORD.id!);
+    await toView(v, 'P');
+    // 띠가 둘(조회 전용 — 담당 시스템 밖 · 논리 변경 대기)이라 접혀 있다 — 펼친다
+    await expect(v.locator('#cv-banner')).toContainText(`조회 전용 — 내 담당 시스템(품질관리)에 통합ERP가 없습니다.`, { timeout: 30_000 });
+    await expect(v.locator('#ban-sync')).toBeAttached({ timeout: 30_000 });
+    if (!(await v.locator('#ban-sync').isVisible())) await v.locator('#ban-toggle').click();
+    await expect(v.locator('#ban-sync')).toBeVisible();
+    await v.locator('#sync-prev').click();
+    const d = v.getByRole('dialog', { name: /^물리에 반영 미리보기 — 논리 변경 \d+건$/ });
+    await expect(d).toBeVisible();
+    const go = d.locator('#syp-go');
+    await expect(go).toHaveAttribute('aria-disabled', 'true');
+    await expect(go).toHaveAttribute('title', why);
+    await expect(go).toHaveClass(/disabled/);
+    await expect(d.locator('#syp-msg')).toHaveText('');
+    await go.click({ force: true });
+    await expect(d.locator('#syp-msg')).toHaveText(why);
+    await expect(d).toBeVisible();
+    await expect(toastWith(v, '물리에 반영했습니다')).toHaveCount(0);
+    await v.keyboard.press('Escape');
+    await expect(v.locator('#ban-sync')).toBeVisible();
+  } finally {
+    const back = await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['ERP'] } });
+    expect(back.status(), `담당 시스템 되돌림 — ${await back.text()}`).toBe(200);
+  }
+});
+
 test('[PH-R02][BH-model-559][BH-model-562] [반영 미리보기] — 종류별 표(작업 배지 · <엔터티>.<속성> · 변경) · Esc는 [반영 미리보기]로 · [반영 (n건)] = [물리에 반영]', async () => {
   const p = mod!;
   await openModel(p, use, ORD.id!);
@@ -714,6 +778,21 @@ test('[R-17][BH-model-548][BH-model-551][BH-model-553][BH-model-555] 결재 중(
   const chg = sec.getByRole('button', { name: '검토번호 보안 속성 변경' });
   await expect(chg).toHaveAttribute('aria-disabled', 'true');
   await expect(chg).toHaveAttribute('title', why);
+  // 흐리게가 실제로 보인다(TP5406-05) — 공용 dim 규칙(비활성 글자 gray-700 · not-allowed · 밑줄 없음), 활성 링크 색(accent)이 아님
+  await expect(chg).toHaveClass(/(^|\s)dim(\s|$)/);
+  const look = await chg.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const probe = (v: string) => {
+      const x = document.createElement('span');
+      x.style.color = `var(${v})`;
+      document.body.append(x);
+      const c = getComputedStyle(x).color;
+      x.remove();
+      return c;
+    };
+    return { cursor: s.cursor, deco: s.textDecorationLine, gray: s.color === probe('--ds-gray-700'), accent: s.color === probe('--accent') };
+  });
+  expect(look).toEqual({ cursor: 'not-allowed', deco: 'none', gray: true, accent: false });
   await chg.click({ force: true });
   await expect(p.getByRole('dialog', { name: '검토번호 보안 속성 직접 지정' })).toHaveCount(0);
   await toView(p, 'P');
