@@ -15,12 +15,13 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { DBCAT_LIMIT } from '@neodb/domain';
+import { DBCAT_LIMIT, dbcatUploadKind } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 import { displayName } from '../model-imports/upload.service.js';
 import { filesDir } from '../model-imports/access.js';
 
-export type DbcatFileExt = 'csv' | 'xlsx';
+/** 파일 종류 — CSV · 엑셀(C1) · DDL(.sql · .ddl — C3 §2-1, 읽기는 @neodb/rules dbcatDdlParse) */
+export type DbcatFileExt = 'csv' | 'xlsx' | 'ddl';
 export interface DbcatReceivedFile { tmpPath: string; name: string; size: number; sha256: string; ext: DbcatFileExt }
 export interface DbcatUpload { files: DbcatReceivedFile[] }
 type UploadRequest = FastifyRequest & { neodbDbcatUpload?: DbcatUpload };
@@ -38,8 +39,19 @@ const malformed = (field: string) => fail('VALIDATION_MALFORMED', undefined, { f
 
 export const extOf = (name: string): DbcatFileExt | null => {
   const n = name.toLowerCase();
-  return n.endsWith('.csv') ? 'csv' : n.endsWith('.xlsx') ? 'xlsx' : null;
+  return n.endsWith('.csv') ? 'csv' : n.endsWith('.xlsx') ? 'xlsx' : n.endsWith('.sql') || n.endsWith('.ddl') ? 'ddl' : null;
 };
+
+/**
+ * 올린 파일 이름들 → 읽을 방식(C3 §2-1 · domain dbcatUploadKind) — 한 판은 한 방식: DDL과 CSV · 엑셀을 함께 고르면 422 DBCAT_MIXED_FORMAT(읽지 않음).
+ * 모르는 꼬리는 받는 동안 이미 400 DBCAT_FILE_TYPE으로 막는다.
+ */
+export function uploadMethodOf(names: readonly string[]): 'file' | 'ddl' {
+  const k = dbcatUploadKind(names);
+  if (k.ok) return k.method;
+  if (k.code === 'DBCAT_FILE_TYPE') throw badType(k.file);
+  throw fail('DBCAT_MIXED_FORMAT', undefined, { field: 'files' });
+}
 
 export const uploadOfDbcat = (req: FastifyRequest): DbcatUpload => {
   const u = (req as UploadRequest).neodbDbcatUpload;
@@ -91,7 +103,7 @@ export class DbcatUploadReceiver implements CanActivate {
               head = Buffer.concat([head, chunk.subarray(0, 4 - head.length)]);
               if (head.length >= 4 && !head.equals(PK)) return cb(badType(name));
             }
-            if (ext === 'csv' && first && chunk.includes(0)) return cb(badType(name));
+            if (ext !== 'xlsx' && first && chunk.includes(0)) return cb(badType(name)); // CSV · DDL은 글 파일 — NUL 바이트면 종류가 틀림
             first = false;
             bytes += chunk.length;
             total += chunk.length;
@@ -114,6 +126,12 @@ export class DbcatUploadReceiver implements CanActivate {
       throw e;
     }
     if (!got.length) throw fail('VALIDATION_REQUIRED_INPUT', { label: '파일' }, { field: 'files' });
+    try {
+      uploadMethodOf(got.map((f) => f.name));
+    } catch (e) {
+      for (const p of tmps) await fs.promises.rm(p, { force: true }).catch(() => {});
+      throw e;
+    }
     req.neodbDbcatUpload = { files: got };
     (req as { body: unknown }).body = { files: got.map((f) => ({ name: f.name, size: f.size, sha256: f.sha256 })) };
     return true;

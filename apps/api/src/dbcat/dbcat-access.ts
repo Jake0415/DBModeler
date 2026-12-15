@@ -14,7 +14,7 @@ import { canUser, lookupDenyCode, type PermId } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { fail, type AppError } from '../common/errors.js';
 import { deny, recheckActor, type WriteOrigin } from '../model-imports/access.js';
-import { rulesCtx } from '../model-imports/plan-context.js';
+import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
 
 export const SRC = schema.dbcatSources, SNAP = schema.dbcatSnapshots, PRV = schema.dbcatPreviews;
 export const ST = schema.dbcatSnapTables, SC = schema.dbcatSnapColumns, SK = schema.dbcatSnapConstraints;
@@ -121,6 +121,24 @@ export async function snapshotOwner(db: Q, snapshotId: string): Promise<{ id: st
   const [r] = await db.select({ id: SNAP.id, sourceId: SNAP.sourceId, seq: SNAP.seq, systemCode: SRC.systemCode })
     .from(SNAP).innerJoin(SRC, eq(SRC.id, SNAP.sourceId)).where(eq(SNAP.id, snapshotId));
   if (!r) throw notFound();
+  return r;
+}
+
+/**
+ * 보관 열람 권한(C3 §1 · §4 · C3-1 · D-164) — dbcat.archive(Admin · 감리, 범위 org). **원천 조회보다 먼저** 부른다:
+ * 세션 계정 · DB에서 다시 읽은 계정 모두 있어야 한다 — 없으면 원천이 있는지도 알리지 않고 403 DBCAT_ARCHIVE_FORBIDDEN.
+ * (역할이 아예 없는 세션은 가드가 먼저 막고, 컨트롤러 필터가 같은 코드로 바꾼다 — ArchiveDenyFilter)
+ */
+export async function assertArchiveReader(db: Q, actor: Actor): Promise<void> {
+  if (!canUser(rulesCtx(), actor, 'dbcat.archive')) throw fail('DBCAT_ARCHIVE_FORBIDDEN');
+  const fresh = await loadActorRow(db, actor.id);
+  if (!fresh || !canUser(rulesCtx(), fresh, 'dbcat.archive')) throw fail('DBCAT_ARCHIVE_FORBIDDEN');
+}
+
+/** 보관 원천인가(C3 §4) — 영구 삭제 끝(archived_at 있음 · 시스템 행 없음)이 아니면 404 NOT_FOUND(살아 있는 시스템은 원래 화면에서 본다) */
+export async function assertArchived(db: Q, sourceId: string): Promise<SourceRow> {
+  const r = await loadSource(db, sourceId);
+  if (!r.archivedAt || (await sysState(db, r.systemCode))) throw notFound();
   return r;
 }
 

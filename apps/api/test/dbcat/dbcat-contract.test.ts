@@ -44,14 +44,14 @@ const body = (op: Json) => {
 const C1 = ['dbcatListSources', 'dbcatCreateSource', 'dbcatUpdateSource', 'dbcatStopSource', 'dbcatResumeSource', 'dbcatGetExtractSql', 'dbcatCreatePreview', 'dbcatGetPreview', 'dbcatDiscardPreview', 'dbcatSaveSnapshot', 'dbcatListSnapshots', 'dbcatDiffSnapshots', 'dbcatListTables', 'dbcatGetTable'];
 const ALL = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
 const C2 = ['dbcatSaveExclusions', 'dbcatGetMatch', 'dbcatExportMatch', 'dbcatExportAlter', 'dbcatGetConform', 'dbcatExportConform', 'dbcatGetSystemSummary', 'dbcatGetAreaSummary', 'dbcatListOutputs'];
-// 208 병합 뒤 조각에 C3 operation 7개가 늘었다(main G4 — 209 첫 커밋). 라우트가 아직 없는 C3는 209 구현 뒤 같은 방식(전체 비교 OPS = ALL)으로 되돌린다.
-// C1 · C2 23개 단언은 그대로 정확히 본다. 옮긴 사본(dbcat-contract.ts) 비교는 지금도 조각 전체(ALL)를 본다.
-const OPS = ALL.filter((o) => [...C1, ...C2].includes(String(o.op.operationId)));
+// T-P5-209 — C3 operation 7개(가져오기 미리보기 · 실행 · 보관 조회 5)도 같은 검사(조각의 operation 30개 전부)
+const C3 = ['dbcatImportPreview', 'dbcatImport', 'dbcatListArchivedSources', 'dbcatListArchivedSnapshots', 'dbcatListArchivedTables', 'dbcatGetArchivedTable', 'dbcatDiffArchivedSnapshots'];
+const OPS = ALL;
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
 describe('dbcat 계약 조각 ↔ 앱 OpenAPI 문서(C1 · C2)', () => {
-  it('조각의 operation 23개(C1 14 · C2 9)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
-    expect(OPS.map((o) => o.op.operationId).sort()).toEqual([...C1, ...C2].sort());
+  it('조각의 operation 30개(C1 14 · C2 9 · C3 7)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+    expect(OPS.map((o) => o.op.operationId).sort()).toEqual([...C1, ...C2, ...C3].sort());
     for (const o of OPS) {
       const g = got(o);
       expect(g, `${o.method} ${o.path}`).toBeDefined();
