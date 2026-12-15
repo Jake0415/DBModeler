@@ -86,7 +86,7 @@ const A = (id: string, name: string, phys: string, type: string, len: number | n
 const FKX = '외부 연계 테이블 — FK를 걸지 않음';
 function sampleEntities(): EntityInput[] {
   return [
-    { id: 'e-cust', name: '고객', phys: 'CUST', uks: [['a-cnm']], attrs: [
+    { id: 'e-cust', name: '고객', phys: 'CUST', cls: 'M', uks:[['a-cnm']], attrs: [
       A('a-cno', '고객번호', 'CUST_NO', 'V', 10, { pk: true, nn: true }),
       A('a-cnm', '고객명', 'CUST_NM', 'V', 100, { s: 'unreg' }),
       A('a-amt', '누적금액', 'ACC_AMT', 'N', 15, { scale: 2, cand: true }),
@@ -467,7 +467,7 @@ test.describe('엔터티 패널(PN-33)', () => {
     const m = await shared(browser);
     const p = await pageOf(browser, 'tmod');
     await open(p, m, '&mode=L&focus=e-cust', '고객');
-    await expect(p.locator('.rp-sub').first()).toHaveText(/^CUST · 분류 [KMA]( · 공통 참조)?$/);
+    await expect(p.locator('.rp-sub').first()).toHaveText('CUST · 분류 M'); // 시드 cls = 'M'(목업 의도) — 분류는 문서 값만 쓴다(T-P5-405 수정 1)
     const tabs = p.getByRole('tablist', { name: '엔터티 패널' }).getByRole('tab');
     await expect(tabs).toHaveText(['속성 3', '보안', '엔터티', '관계 1']);
     let dialogs = 0;

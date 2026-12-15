@@ -680,6 +680,11 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     await draw(mod!, { name: '주문', x: 520, y: 140, pk: { name: '주문번호', term: true } });
     await link(mod!, 'nonid', '고객', '주문');
     await expect(attr(ent(mod!, '주문'), '고객번호')).toHaveCount(1, { timeout: 15_000 });
+    // 175: 캔버스 머리 분류는 문서 cls만 쓴다(이름 추정 없음 — T-P5-405 수정 1) — 화면(엔터티 탭 분류 칸)으로 ‘고객’ 분류를 메인(M, 목업 의도)으로 정한다
+    await pick(mod!, '고객');
+    await mod!.locator('#rp').getByRole('tab', { name: '엔터티' }).click();
+    await mod!.locator('#rp #ent-cls').selectOption('M');
+    await expect(ent(mod!, '고객').locator('.nh .cls')).toHaveText('M');
     await savedServer(mod!);
   });
 
@@ -706,7 +711,7 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     await expect.soft(attr(e, '쀍미등록').locator('[title="미등록 단어"]'), '미등록 속성 — ‘미등록 단어’ 점(표준 점과 다름)').toHaveCount(1);
     await expect.soft(attr(e, '쀍미등록').locator('[title="표준"]'), '미등록 속성에 표준 점 없음').toHaveCount(0);
     await expect.soft(attr(e, '쀍미등록'), '미등록 단어 속성 — 글자 배지 ‘미등록’').toContainText('미등록');
-    await expect.soft(e.locator('.nh'), '머리 분류(K/M/A)').toContainText(/\b[KMA]\b/);
+    await expect.soft(e.locator('.nh .cls'), '머리 분류(K/M/A) — 문서 cls = M').toHaveText('M');
     // 개인정보 자물쇠(model.html 530 LOCKI · 586): 시드 사전에 개인정보 도메인이 없어 이 실행에서는 준비할 속성이 없다(보고에 ‘준비 데이터 없음’)
   });
 
