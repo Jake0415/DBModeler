@@ -115,7 +115,7 @@ export class SystemLifeController {
   }
 
   @Can('settings')
-  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'CONFLICT_STATE', 'DBCAT_CODE_HELD', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['catalog'], summary: OPS.releaseCode.summary, description: OPS.releaseCode.description })
   @ApiParam(OPS.releaseCode.params.code)
   @ApiOkResponse({ description: '예약을 풀었음', schema: { type: 'object', required: ['code'], properties: { code: { type: 'string' } } } })

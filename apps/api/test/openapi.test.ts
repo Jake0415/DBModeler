@@ -56,6 +56,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
       'DELETE /api/v1/areas/{areaId}/term-draft termDraftDelete',
+      'DELETE /api/v1/dbcat/previews/{previewId} dbcatDiscardPreview',
       'DELETE /api/v1/system-codes/reserved/{code} systemLifeReleaseCode',
       'GET /api/v1/admin-requests orgListAdminRequests',
       'GET /api/v1/admin-requests/{id} orgGetAdminRequest',
@@ -97,6 +98,12 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/common-batches/{id}/rows commonBatchesListRows',
       'GET /api/v1/common-editions/compare commonEditionsCompare',
       'GET /api/v1/common-editions/{ver}/items commonEditionsListItems',
+      'GET /api/v1/dbcat/previews/{previewId} dbcatGetPreview',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/diff dbcatDiffSnapshots',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/table dbcatGetTable',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/tables dbcatListTables',
+      'GET /api/v1/dbcat/sources/{sourceId}/extract-sql dbcatGetExtractSql',
+      'GET /api/v1/dbcat/sources/{sourceId}/snapshots dbcatListSnapshots',
       'GET /api/v1/dict-baselines/latest dictBaselinesGetLatest',
       'GET /api/v1/dict-batches dictBatchesList',
       'GET /api/v1/dict-batches/{id} dictBatchesGet',
@@ -157,6 +164,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
+      'GET /api/v1/systems/{code}/dbcat/sources dbcatListSources',
       'GET /api/v1/systems/{code}/type-map typesGetSystemMap',
       'GET /api/v1/type-log typesListLog',
       'GET /api/v1/type-requests typeRequestsList',
@@ -165,6 +173,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/users iamListUsers',
       'GET /api/v1/users/{id} iamGetUser',
       'PATCH /api/v1/areas/{areaId} areasUpdateInfo',
+      'PATCH /api/v1/dbcat/sources/{sourceId} dbcatUpdateSource',
       'PATCH /api/v1/domain-groups/{id} domainGroupsUpdate',
       'PATCH /api/v1/projects/{id} orgUpdateProject',
       'PATCH /api/v1/systems/{code} catalogUpdateSystem',
@@ -205,6 +214,10 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/common-batches commonBatchesUpload',
       'POST /api/v1/common-batches/{id}/discard commonBatchesDiscard',
       'POST /api/v1/common-batches/{id}/submit commonBatchesSubmit',
+      'POST /api/v1/dbcat/sources/{sourceId}/previews dbcatCreatePreview',
+      'POST /api/v1/dbcat/sources/{sourceId}/resume dbcatResumeSource',
+      'POST /api/v1/dbcat/sources/{sourceId}/snapshots dbcatSaveSnapshot',
+      'POST /api/v1/dbcat/sources/{sourceId}/stop dbcatStopSource',
       'POST /api/v1/dict-batches dictBatchesUpload',
       'POST /api/v1/dict-batches/{id}/basket dictBatchesMarkBasket',
       'POST /api/v1/dict-batches/{id}/discard dictBatchesDiscard',
@@ -240,6 +253,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/purge-expired systemLifePurgeExpired',
       'POST /api/v1/systems/{code}/areas areasCreate',
+      'POST /api/v1/systems/{code}/dbcat/sources dbcatCreateSource',
       'POST /api/v1/systems/{code}/delete systemLifeRemove',
       'POST /api/v1/systems/{code}/model-imports modelImportsUpload',
       'POST /api/v1/systems/{code}/naming-preview catalogPreviewNaming',
@@ -367,7 +381,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(222); // T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(236); // T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -606,6 +620,21 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/systems/{code}/restore': 'settings',
       'POST /api/v1/systems/{code}/resume': 'settings',
       'POST /api/v1/systems/{code}/stop': 'settings',
+      // T-P5-203 — DB 카탈로그 C1(보기 dbcat.view · 수집 dbcat.collect · 원천 dbcat.source)
+      'GET /api/v1/systems/{code}/dbcat/sources': 'dbcat.view',
+      'POST /api/v1/systems/{code}/dbcat/sources': 'dbcat.source',
+      'PATCH /api/v1/dbcat/sources/{sourceId}': 'dbcat.source',
+      'POST /api/v1/dbcat/sources/{sourceId}/stop': 'dbcat.source',
+      'POST /api/v1/dbcat/sources/{sourceId}/resume': 'dbcat.source',
+      'GET /api/v1/dbcat/sources/{sourceId}/extract-sql': 'dbcat.collect',
+      'POST /api/v1/dbcat/sources/{sourceId}/previews': 'dbcat.collect',
+      'GET /api/v1/dbcat/previews/{previewId}': 'dbcat.collect',
+      'DELETE /api/v1/dbcat/previews/{previewId}': 'dbcat.collect',
+      'POST /api/v1/dbcat/sources/{sourceId}/snapshots': 'dbcat.collect',
+      'GET /api/v1/dbcat/sources/{sourceId}/snapshots': 'dbcat.view',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/diff': 'dbcat.view',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/tables': 'dbcat.view',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/table': 'dbcat.view',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -699,7 +728,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(222); // T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(236); // T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

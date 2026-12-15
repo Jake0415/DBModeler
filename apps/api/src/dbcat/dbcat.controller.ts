@@ -1,0 +1,217 @@
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import {
+  ApiAcceptedResponse, ApiBody, ApiConsumes, ApiCreatedResponse, ApiHeader, ApiNoContentResponse, ApiOkResponse, ApiOperation, ApiParam, ApiProduces, ApiQuery,
+} from '@nestjs/swagger';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { Actor } from '@neodb/domain';
+import { Can, CurrentActor } from '../auth/guards.js';
+import { Errors } from '../common/error-meta.js';
+import { IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { ref } from '../openapi/schemas.js';
+import { DBCAT_OPS as OPS } from './dbcat-contract.js';
+import { DbcatCollectService } from './dbcat-collect.service.js';
+import { DbcatSourcesService } from './dbcat-sources.service.js';
+import { DbcatUploadReceiver, uploadOfDbcat } from './dbcat-upload.js';
+import type { WriteOrigin } from './dbcat-access.js';
+
+/** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(잠근 뒤 실행자 재확인) */
+const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
+/** 원천 rev를 ETag로(api-client가 다음 변경 요청의 If-Match로 쓴다) */
+const withEtag = async <T extends { rev: number }>(reply: FastifyReply, p: Promise<T>): Promise<T> => {
+  const r = await p;
+  void reply.header('ETag', String(r.rev));
+  return r;
+};
+/** 열람 · 수집 · 원천 공통 오류(가드가 더하는 세션 · 권한 오류 밖) */
+const VIEW = ['FORBIDDEN_SCOPE', 'NOT_FOUND'] as const;
+const WRITE = [...VIEW, 'FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED', 'DBCAT_WRITE_LOCKED'] as const;
+
+/**
+ * DB 카탈로그 C1(T-P5-203) — 수집 원천 · 추출 SQL · 파일 올리기 · 미리보기 · 판 저장 · 수집 이력 · 판 비교 · 테이블/컬럼 조회.
+ * 계약 조각 packages/api-client/contract/fragments/dbcat.openapi.json 그대로(operationId = dbcat{핸들러}).
+ * 권한: 보기 dbcat.view(조회 범위) · 수집 dbcat.collect(담당 시스템, Admin 전체 — CAT-10) · 원천 dbcat.source(Admin · 기관).
+ * 가드(@Can) + 서비스가 대상 시스템 범위로 다시 판정 · 쓰기 직전 실행자 재확인 + dbcatWriteGate(시스템 사용 중지 · 삭제 · 원천 수집 중지 = 409 DBCAT_WRITE_LOCKED).
+ */
+@Controller()
+export class DbcatController {
+  constructor(private readonly sources: DbcatSourcesService, private readonly collect: DbcatCollectService) {}
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListSources.summary, description: OPS.dbcatListSources.description })
+  @ApiParam(OPS.dbcatListSources.params.code)
+  @ApiOkResponse({ description: '원천 목록 · 시스템 상태 · 표시 판정', schema: ref('DbcatSourceList') })
+  @Get('systems/:code/dbcat/sources')
+  listSources(@CurrentActor() me: Actor, @Param('code') code: string) {
+    return this.sources.list(me, code);
+  }
+
+  @Can('dbcat.source')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'CONFLICT_DUPLICATE')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatCreateSource.summary, description: OPS.dbcatCreateSource.description })
+  @ApiParam(OPS.dbcatCreateSource.params.code)
+  @ApiHeader(OPS.dbcatCreateSource.params['Idempotency-Key'])
+  @ApiBody({ schema: ref('DbcatSourceCreate') })
+  @ApiCreatedResponse({ description: '등록함', schema: ref('DbcatSource') })
+  @Post('systems/:code/dbcat/sources')
+  createSource(@CurrentActor() me: Actor, @Param('code') code: string, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.sources.create(me, code, body, origin(req)));
+  }
+
+  @Can('dbcat.source')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_STALE_REVISION')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatUpdateSource.summary, description: OPS.dbcatUpdateSource.description })
+  @ApiParam(OPS.dbcatUpdateSource.params.sourceId)
+  @ApiHeader(OPS.dbcatUpdateSource.params['If-Match'])
+  @ApiBody({ schema: ref('DbcatSourceUpdate') })
+  @ApiOkResponse({ description: '저장함(바뀐 것이 없으면 저장 · 감사 없이 지금 값)', schema: ref('DbcatSource') })
+  @Patch('dbcat/sources/:sourceId')
+  updateSource(
+    @CurrentActor() me: Actor, @Param('sourceId') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.sources.update(me, id, ifMatch, body, origin(req)));
+  }
+
+  @Can('dbcat.source')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatStopSource.summary, description: OPS.dbcatStopSource.description })
+  @ApiParam(OPS.dbcatStopSource.params.sourceId)
+  @ApiHeader(OPS.dbcatStopSource.params['If-Match'])
+  @ApiOkResponse({ description: '수집 중지함', schema: ref('DbcatSource') })
+  @HttpCode(200)
+  @Post('dbcat/sources/:sourceId/stop')
+  stopSource(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.sources.setStatus(me, id, ifMatch, 'stopped', origin(req)));
+  }
+
+  @Can('dbcat.source')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatResumeSource.summary, description: OPS.dbcatResumeSource.description })
+  @ApiParam(OPS.dbcatResumeSource.params.sourceId)
+  @ApiHeader(OPS.dbcatResumeSource.params['If-Match'])
+  @ApiOkResponse({ description: '다시 사용함', schema: ref('DbcatSource') })
+  @HttpCode(200)
+  @Post('dbcat/sources/:sourceId/resume')
+  resumeSource(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.sources.setStatus(me, id, ifMatch, 'active', origin(req)));
+  }
+
+  @Can('dbcat.collect')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'FORBIDDEN_STALE_PERMISSION', 'DBCAT_WRITE_LOCKED')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetExtractSql.summary, description: OPS.dbcatGetExtractSql.description })
+  @ApiParam(OPS.dbcatGetExtractSql.params.sourceId)
+  @ApiProduces('text/plain')
+  @ApiOkResponse({ description: '추출 SQL 글(UTF-8, BOM 없음)', schema: { type: 'string' }, headers: { 'Content-Disposition': { description: 'attachment; filename="neodb-catalog-<원천>-<dbms>.sql"', schema: { type: 'string' } } } })
+  @Get('dbcat/sources/:sourceId/extract-sql')
+  async getExtractSql(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    const f = await this.sources.extractSql(me, id);
+    void reply.header('Content-Type', 'text/plain; charset=utf-8').header('Content-Disposition', `attachment; filename="${f.fileName}"`).header('Cache-Control', 'no-store');
+    return f.text;
+  }
+
+  @Can('dbcat.collect')
+  @UseGuards(DbcatUploadReceiver)
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'DBCAT_FILE_TYPE', 'DBCAT_FILE_TOO_LARGE', 'CONFLICT_DUPLICATE')
+  @IdempotencyScope(async ({ req, actor, moduleRef }) => {
+    await moduleRef.get(DbcatCollectService, { strict: false }).assertCollectScope(actor, String((req.params as { sourceId?: string }).sourceId ?? ''));
+  })
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatCreatePreview.summary, description: OPS.dbcatCreatePreview.description })
+  @ApiParam(OPS.dbcatCreatePreview.params.sourceId)
+  @ApiHeader(OPS.dbcatCreatePreview.params['Idempotency-Key'])
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: ref('DbcatPreviewUpload') })
+  @ApiCreatedResponse({ description: 'CSV — 읽고 판정함(ready)', schema: ref('DbcatPreview') })
+  @ApiAcceptedResponse({ description: '엑셀 — worker가 읽는 중(reading)', schema: ref('DbcatPreview') })
+  @Post('dbcat/sources/:sourceId/previews')
+  async createPreview(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const r = await this.collect.createPreview(me, id, uploadOfDbcat(req), origin(req));
+    void reply.status(r.status);
+    return r.dto;
+  }
+
+  @Can('dbcat.collect')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'FORBIDDEN_STALE_PERMISSION')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetPreview.summary, description: OPS.dbcatGetPreview.description })
+  @ApiParam(OPS.dbcatGetPreview.params.previewId)
+  @ApiOkResponse({ description: '미리보기', schema: ref('DbcatPreview') })
+  @Get('dbcat/previews/:previewId')
+  getPreview(@CurrentActor() me: Actor, @Param('previewId') id: string) {
+    return this.collect.getPreview(me, id);
+  }
+
+  @Can('dbcat.collect')
+  @Errors(...VIEW)
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatDiscardPreview.summary, description: OPS.dbcatDiscardPreview.description })
+  @ApiParam(OPS.dbcatDiscardPreview.params.previewId)
+  @ApiNoContentResponse({ description: '버림' })
+  @HttpCode(204)
+  @Delete('dbcat/previews/:previewId')
+  async discardPreview(@CurrentActor() me: Actor, @Param('previewId') id: string): Promise<void> {
+    await this.collect.discardPreview(me, id);
+  }
+
+  @Can('dbcat.collect')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'CONFLICT_DUPLICATE', 'DBCAT_PREVIEW_CHANGED', 'DBCAT_PREVIEW_NOT_READY', 'DBCAT_BLOCKED')
+  @IdempotencyScope(async ({ req, actor, moduleRef }) => {
+    await moduleRef.get(DbcatCollectService, { strict: false }).assertCollectScope(actor, String((req.params as { sourceId?: string }).sourceId ?? ''));
+  })
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatSaveSnapshot.summary, description: OPS.dbcatSaveSnapshot.description })
+  @ApiParam(OPS.dbcatSaveSnapshot.params.sourceId)
+  @ApiHeader(OPS.dbcatSaveSnapshot.params['Idempotency-Key'])
+  @ApiBody({ schema: ref('DbcatSnapshotSave') })
+  @ApiCreatedResponse({ description: '판을 저장함(불변)', schema: ref('DbcatSnapshotSaved') })
+  @Post('dbcat/sources/:sourceId/snapshots')
+  saveSnapshot(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
+    return this.collect.saveSnapshot(me, id, body, origin(req));
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListSnapshots.summary, description: OPS.dbcatListSnapshots.description })
+  @ApiParam(OPS.dbcatListSnapshots.params.sourceId)
+  @ApiQuery(OPS.dbcatListSnapshots.params.cursor)
+  @ApiQuery(OPS.dbcatListSnapshots.params.limit)
+  @ApiOkResponse({ description: '판 목록(최신 먼저)', schema: ref('DbcatSnapshotPage') })
+  @Get('dbcat/sources/:sourceId/snapshots')
+  listSnapshots(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Query() q: Record<string, unknown>) {
+    return this.collect.listSnapshots(me, id, q ?? {});
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatDiffSnapshots.summary, description: OPS.dbcatDiffSnapshots.description })
+  @ApiParam(OPS.dbcatDiffSnapshots.params.snapshotId)
+  @ApiQuery(OPS.dbcatDiffSnapshots.params.from)
+  @ApiOkResponse({ description: '판 비교(from → 이 판)', schema: ref('DbcatDiff') })
+  @Get('dbcat/snapshots/:snapshotId/diff')
+  diffSnapshots(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query('from') from: unknown) {
+    return this.collect.diff(me, id, from);
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListTables.summary, description: OPS.dbcatListTables.description })
+  @ApiParam(OPS.dbcatListTables.params.snapshotId)
+  @ApiQuery(OPS.dbcatListTables.params.q)
+  @ApiQuery(OPS.dbcatListTables.params.f)
+  @ApiQuery(OPS.dbcatListTables.params.cursor)
+  @ApiQuery(OPS.dbcatListTables.params.limit)
+  @ApiOkResponse({ description: '테이블 한 페이지 · 필터 칩 수', schema: ref('DbcatTablePage') })
+  @Get('dbcat/snapshots/:snapshotId/tables')
+  listTables(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query() q: Record<string, unknown>) {
+    return this.collect.listTables(me, id, q ?? {});
+  }
+
+  @Can('dbcat.view')
+  @Errors(...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_REQUIRED_INPUT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetTable.summary, description: OPS.dbcatGetTable.description })
+  @ApiParam(OPS.dbcatGetTable.params.snapshotId)
+  @ApiQuery(OPS.dbcatGetTable.params.schema)
+  @ApiQuery(OPS.dbcatGetTable.params.name)
+  @ApiOkResponse({ description: '테이블 상세', schema: ref('DbcatTableDetail') })
+  @Get('dbcat/snapshots/:snapshotId/table')
+  getTable(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query('schema') schemaName: unknown, @Query('name') name: unknown) {
+    return this.collect.getTable(me, id, schemaName, name);
+  }
+}

@@ -150,9 +150,18 @@ export function createIntakeOutboxHandler(o: {
   dict?: (dictBatchId: string) => Promise<unknown>;
   /** 공통표준 새 판(T-P3-602a) — payload { commonBatchId, rev } = 읽기 · { commonBatchId, run } = 반영 */
   common?: (p: { commonBatchId: string; rev?: unknown; run?: unknown }) => Promise<unknown>;
+  /** DB 카탈로그 미리보기(T-P5-203) — payload { dbcatPreviewId }(같은 topic, 키로 가른다 — D-159 ⑥ 고쳐 적음) */
+  dbcat?: (previewId: string) => Promise<unknown>;
 }): OutboxHandler {
   return async (e) => {
-    const p = e.payload as { batchId?: unknown; dictBatchId?: unknown; commonBatchId?: unknown; rev?: unknown; run?: unknown };
+    const p = e.payload as { batchId?: unknown; dictBatchId?: unknown; commonBatchId?: unknown; dbcatPreviewId?: unknown; rev?: unknown; run?: unknown };
+    if (p.dbcatPreviewId !== undefined) {
+      const id = String(p.dbcatPreviewId ?? '');
+      if (!UUID.test(id)) throw new Error(`intake.read payload의 카탈로그 미리보기 id가 틀렸습니다(${e.bizKey})`);
+      if (!o.dbcat) throw new Error('카탈로그 미리보기 처리기가 연결되지 않았습니다');
+      await o.dbcat(id);
+      return;
+    }
     if (p.commonBatchId !== undefined) {
       const id = String(p.commonBatchId ?? '');
       if (!UUID.test(id)) throw new Error(`intake.read payload의 공통표준 묶음 id가 틀렸습니다(${e.bizKey})`);
