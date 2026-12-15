@@ -65,7 +65,7 @@ export interface BatchKindHandler {
   kind: BatchKind;
   checkpointKind: 'before_import' | 'before_restore' | 'before_bulk';
   /** change_batches.kind(move = T-P5-103 영역 이동, 마이그레이션 0043) */
-  batchKind: 'import_excel' | 'import_ddl' | 'restore' | 'bulk' | 'move';
+  batchKind: 'import_excel' | 'import_ddl' | 'import_dbcat' | 'restore' | 'bulk' | 'move';
   /** (선택 · T-P5-103 move_out) baseSeq가 문서의 지금 순번과 다르면 409 stale(원본 저장 확인 — 관련 없는 편집이라도) */
   strictBaseSeq?: boolean;
   /**
