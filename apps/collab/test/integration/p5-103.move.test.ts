@@ -129,6 +129,12 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     });
     const batches = (src: string, tgt: string) => w.sql<{ id: string; request_key: string }>(
       "select id, request_key from model.change_batches where kind = 'move' and area_id = any($1::uuid[]) order by request_key", [[src, tgt]]);
+    const nextVersion = async (area: string) => {
+      const snapshot = await insertSnapshot(w.pg.owner.pool, { areaId: area, ver: 1, by: 'mod', checkVer: defaultCheckPolicy().ver });
+      await w.sql("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [area, snapshot.id]);
+      await w.sql("update model.model_versions set state = 'confirmed' where area_id = $1 and ver = 1", [area]);
+      await w.sql("insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)", [area]);
+    };
 
     it('[ERD-06][D-163] 커밋 뒤 응답 유실과 두 영역 판 변경 뒤 같은 키는 처음 두 묶음과 같은 이동 결과를 돌려준다', async () => {
       const { src, tgt } = await pair();
@@ -148,12 +154,7 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       const scope = createHash('sha256').update(`mod:${key}`).digest('hex').slice(0, 32);
       const prefix = `move:i${scope}:${src}:e-cust:${tgt}:0`;
       expect(stored.map((r) => r.request_key)).toEqual([`${prefix}:in`, `${prefix}:out`]);
-      for (const area of [src, tgt]) {
-        const snapshot = await insertSnapshot(w.pg.owner.pool, { areaId: area, ver: 1, by: 'mod', checkVer: defaultCheckPolicy().ver });
-        await w.sql("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [area, snapshot.id]);
-        await w.sql("update model.model_versions set state = 'confirmed' where area_id = $1 and ver = 1", [area]);
-        await w.sql("insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)", [area]);
-      }
+      for (const area of [src, tgt]) await nextVersion(area);
       const retry = await submit(src, tgt, key);
       expect(retry.status, JSON.stringify(retry.body)).toBe(200);
       expect(retry.body).toMatchObject({ fromAreaId: src, toAreaId: tgt, newEntityId: 'e-cust', cut: 1, fkToPlain: 1,
@@ -161,18 +162,71 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       expect(await batches(src, tgt)).toEqual(stored);
     });
 
+    it('[ERD-06][D-163] 제3영역의 참조는 즉시 따라가고 반영 실패는 다음으로 남는다. 응답 유실 뒤에도 같은 결과와 묶음을 유지한다', async () => {
+      const { src, tgt } = await pair();
+      async function reference(name: string) {
+        const areaId = await w.newArea('HR', name);
+        const doc = createDoc({ systemCode: 'HR', area: areaId, ver: 1 });
+        addEntity(doc, { id: 'copy', name: '고객', phys: 'TB_CUST', ref: { area: src, id: 'e-cust', ver: 1 } });
+        await seed(areaId, doc);
+        doc.destroy();
+        return { areaId, name };
+      }
+      const followed = await reference('따라갈 참조'), deferred = await reference('반영 도중 고정할 참조');
+      const a = await open(followed.areaId), b = await open(deferred.areaId);
+      const key = `follow-${src}`;
+      beforeIn = () => freeze(deferred.areaId, `hold-${src}`).then(() => undefined);
+      const send = fetch;
+      const lost = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (...args) => {
+        const committed = await send(...args);
+        if (!committed.ok) return committed;
+        await committed.arrayBuffer();
+        throw new Error('참조 처리 뒤 응답 유실');
+      });
+      try {
+        const first = await submit(src, tgt, key);
+        expect([first.status, first.body.detail]).toEqual([409, { reason: 'collab_unavailable' }]);
+      } finally { lost.mockRestore(); beforeIn = null; }
+      const main = await batches(src, tgt), refs = await batches(followed.areaId, deferred.areaId);
+      expect(main).toHaveLength(2);
+      expect(refs.map((r) => r.request_key)).toEqual([main[1]!.request_key.replace(/:out$/, `:follow:${followed.areaId}`)]);
+      await waitFor(() => entitiesMap(a.doc).get('copy')?.get('ref')?.area === tgt, 3000, '제3영역 참조가 새 원본을 가리킴');
+      expect(entitiesMap(b.doc).get('copy')!.get('ref')).toMatchObject({ area: src, id: 'e-cust' });
+      await w.sql('update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null where area_id = $1', [deferred.areaId]);
+      await nextVersion(followed.areaId);
+      const retry = await submit(src, tgt, key);
+      expect(retry.status, JSON.stringify(retry.body)).toBe(200);
+      expect(retry.body).toMatchObject({ newEntityId: 'e-cust', refsFollowed: [followed], refsLater: [deferred],
+        batches: { source: main[1]!.id, target: main[0]!.id } });
+      expect(await batches(src, tgt)).toEqual(main);
+      expect(await batches(followed.areaId, deferred.areaId)).toEqual(refs);
+      expect(entitiesMap(b.doc).get('copy')!.get('ref')).toMatchObject({ area: src });
+    });
+
     it('[ERD-06][D-163] 대상 423 뒤 고정을 풀어도 같은 키는 처음 실패를 돌려주고 묶음을 추가하지 않는다', async () => {
       const { src, tgt } = await pair();
       beforeIn = () => freeze(tgt, `freeze-${n}`).then(() => undefined);
       const key = `locked-${src}`;
-      const first = await submit(src, tgt, key);
-      expect([first.status, first.body.code]).toEqual([423, 'LOCK_HELD']);
-      const stored = await batches(src, tgt);
-      expect(stored).toHaveLength(2);
-      await w.sql('update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null where area_id = $1', [tgt]);
-      const retry = await submit(src, tgt, key);
-      expect([retry.status, retry.body.code, retry.body.detail]).toEqual([first.status, first.body.code, first.body.detail]);
-      expect(await batches(src, tgt)).toEqual(stored);
+      const rpcFailures: Array<{ status: number; body: unknown }> = [];
+      const send = fetch;
+      const observed = vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+        const response = await send(...args);
+        rpcFailures.push({ status: response.status, body: await response.clone().json() });
+        return response;
+      });
+      try {
+        const first = await submit(src, tgt, key);
+        expect([first.status, first.body.code]).toEqual([409, 'LOCK_HELD']);
+        const stored = await batches(src, tgt);
+        expect(stored).toHaveLength(2);
+        await w.sql('update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null where area_id = $1', [tgt]);
+        await nextVersion(tgt);
+        const retry = await submit(src, tgt, key);
+        expect([retry.status, retry.body.code, retry.body.detail]).toEqual([first.status, first.body.code, first.body.detail]);
+        expect(rpcFailures[0]).toMatchObject({ status: 423, body: { code: 'locked', step: 'in', reverted: true } });
+        expect(rpcFailures).toEqual([rpcFailures[0], rpcFailures[0]]);
+        expect(await batches(src, tgt)).toEqual(stored);
+      } finally { observed.mockRestore(); beforeIn = null; }
     });
   });
 
