@@ -1609,3 +1609,7 @@
 | F-1608 | [103 조정자] 영역 이동 체크포인트 종류가 before_bulk — 전용 before_move는 change_batches 체크포인트 종류 마이그레이션 필요 | 낮음 | 계약 | P6 |
 | F-1609 | [103 조정자] 이동 중 편집 막기를 collab 프로세스 메모리에 보관 — collab 재시작 · 여러 인스턴스에서 막기 상태 유실 | 낮음 | 공동 편집 | P6 |
 | F-1610 | [103 조정자] COLLAB_CHECK_NEW_REFS 기본 끔 유지 — 같은 시스템 참조 판정은 102 서버 refImportJudge 몫. 켤지 G6에서 다시 판단 | 낮음 | 조정자 | P5 G6 |
+| F-1611 | [TP5102-06] packages/rules/src/ddl-parse.ts:691 — 이름만 Map 키, 여러 스키마 같은 테이블명이면 선형 탐색. 스키마 · 이름 복합 색인 + 성능 시험 분포 추가 | 중간 | 계약 | P5 G6 |
+| F-1612 | [TP5102-07] apps/api/src/model-imports/ddl-upload.service.ts:179 — DDL 파일을 최종 경로에 직접 씀. 임시 파일 → 원자 게시 | 중간 | BE | P5 G6 |
+| F-1613 | [TP5102-08] apps/api/src/model-imports/ddl-upload.service.ts:72 — 멱등 지문이 알 수 없는 필드 · 잘못된 필드를 다루는 방식 점검 | 중간 | BE | P5 G6 |
+| F-1614 | [102 조정자] DDL 리버스 점검 결과가 201 응답에만 있고 저장 안 됨 — 화면 104가 다시 열 때 필요하면 계약 보강 | 낮음 | 계약 | T-P5-104 |
