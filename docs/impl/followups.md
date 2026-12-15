@@ -1661,3 +1661,5 @@
 | F-1660 | [TP5105-12] e2e/behaviors/model-p3cov.spec.ts:1264 — BH-model-422 대상 참조 사본에 연결된 관계가 없어 실체 전환 중 관계가 끊겨도 통과. 대상 참조에 관계를 연결해 두고 이동 뒤 서버 문서에서 실체에 연결됐는지 단언(resolution-correction-flows X-03) | 중간 | FE | P5 G6 전 |
 | F-1661 | [TP5209-08] apps/api/test/integration/p5-209-dbcat-c3.test.ts:462 — pg_locks 잠금 대기 관측을 RPC 수신 직후부터 해 503 처리 전 대기만으로도 통과할 수 있음. API가 묶음 행 잠금을 기다리는 것을 확인한 뒤 판 저장 시작 | 중간 | BE | P5 G6 전 |
 | F-1662 | [TP5209-09] apps/api/src/model-imports/model-imports.service.ts:525 — collab audit_failed 뒤 로컬 커밋 실패 시 묶음 폐기 재시도가 성공해도 계약 §3-4의 500 대신 409 collab_unavailable. 확정된 RPC 오류를 보존해 기존 응답으로 | 중간 | BE | 214 배정 때 |
+| F-1663 | [TP5403-05] apps/collab/src/batch/kinds/lib-flag.ts:33 — 같은 값이라 applied: 0인 lib_flag 요청도 순번 · 체크포인트 · 감사를 남김. 402 무변경 계약대로 실제 변경 없으면 저장 · 되돌리기 시점 생성 건너뛰기 | 중간 | 공동 편집 | P5 W2 묶음 끝(406 전) |
+| F-1664 | [TP5209b-01] apps/api dbcat C3 operationId `dbcatImport`(POST snapshots/{snapshotId}/import)가 {모듈}{동사}{대상} 규칙에 {대상}이 없음 — 예 `dbcatImportSnapshot`. 이름 바꾸면 openapi.test 목록 · api-client 생성물 · web 호출부 함께 | 낮음 | BE | T-P5-214 배정 때 |
