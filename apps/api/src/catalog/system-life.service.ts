@@ -10,7 +10,7 @@ import { staleSystemPolicyRequests } from '../org/org-store.js';
 import { loadLogicalTypes } from '../types/type-rows.js';
 import { parseIfMatch, systemCodeOrNull } from './catalog-input.js';
 import { CatalogService, editorCounter, toSystem, type SysRow, type SystemDto, type WriteOrigin } from './catalog.service.js';
-import { exclOf, parseAddBody, parseCandQuery, parseColName, parseExcl, planAdd, planRemove, syscolLine, syscolsOf, syscolTypeOf, syscolWriteGate, termUsable } from './system-columns.js';
+import { exclOf, parseAddBody, parseCandQuery, parseColName, parseExcl, planAdd, planRemove, planRestore, removedFrom, syscolLine, syscolsOf, syscolTypeOf, syscolWriteGate, termUsable } from './system-columns.js';
 
 /** CAT-9 트리거 거절(0041 dbcat.code_held — restrict_violation 23001 · 제약 dbcat_code_held)인가 — drizzle이 감싼 원인까지 본다 */
 export function codeHeld(e: unknown): boolean {
@@ -418,6 +418,35 @@ export class SystemLifeService {
         act: SYSCOL_AUDIT.remove, target: SYSCOL_TARGET, why: `${syscolLine(plan.col)} 빼기 — 증분 DDL에서는 DROP COLUMN(데이터 손실 경고)`, sysCode: null,
         before: { cols: cur.cols.map((c) => c.name), removed: { ...plan.col } }, after: { cols: plan.next.map((c) => c.name) },
       }, '빼');
+      return this.columns(tx);
+    });
+  }
+
+  /**
+   * 시스템 컬럼 빼기 되돌리기(BH-settings-161 · T-P5-407 F-1690) — 그 컬럼명의 가장 최근 빼기 감사 기록에서 원래 값 · 위치를 읽어 되살린다(옛 기본 줄 termId null 그대로).
+   * 판정 순서(F-1658과 같음): 이미 있으면 지금 값 → 빼기 기록 없음 404 → If-Match 409 → 규칙 400 field cols. 감사 SYSCOL_AUDIT.restore(같은 트랜잭션)
+   */
+  async restoreColumn(actor: Actor, rawName: string | undefined, ifMatch: string | undefined, origin: WriteOrigin): Promise<SystemColumnsDto> {
+    this.gate(actor, '시스템 컬럼 되돌리기');
+    const rev = parseIfMatch(ifMatch);
+    const name = parseColName(rawName);
+    return this.catalog.write(actor, origin, 'settings', (tx) => this.lockColumns(tx), async (tx, l) => {
+      const cur = await this.columns(tx);
+      if (cur.cols.some((c) => c.name.toUpperCase() === name.toUpperCase())) return cur;
+      // 빼기 감사는 시스템 컬럼 대상(SYSCOL_TARGET) · 결과 ok만 — 드문 관리 동작이라 최근 것 하나만 읽는다
+      const rows = (await tx.execute(sql`select before from audit.events
+        where act = ${SYSCOL_AUDIT.remove} and target = ${SYSCOL_TARGET} and result = 'ok' and upper(before->'removed'->>'name') = upper(${name})
+        order by at desc, id desc limit 1`)).rows as Array<{ before: unknown }>;
+      const r = rows[0] ? removedFrom(rows[0].before, name) : null;
+      if (!r) throw fail('NOT_FOUND');
+      const plan = planRestore(cur.cols, r, cur.excl);
+      if (!syscolWriteGate(plan, l.rev, rev)) return cur;
+      const at = plan.next.indexOf(plan.col);
+      await tx.update(COLS).set({ cols: plan.next, rev: cur.rev + 1, updatedAt: sql`now()`, updatedBy: actor.id }).where(eq(COLS.id, 1));
+      await this.catalog.audit(tx, actor, origin, {
+        act: SYSCOL_AUDIT.restore, target: SYSCOL_TARGET, why: `${syscolLine(plan.col)} 빼기 되돌림 — ${at + 1}번째 자리 · 모든 시스템의 물리 보기에 바로, DDL은 다음 만들기부터`, sysCode: null,
+        before: { cols: cur.cols.map((c) => c.name) }, after: { cols: plan.next.map((c) => c.name), restored: { ...plan.col }, at },
+      }, '되돌리');
       return this.columns(tx);
     });
   }

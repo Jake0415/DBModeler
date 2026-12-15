@@ -13,7 +13,7 @@
           "model-w2"
         ],
         "summary": "공통 엔터티 라이브러리 — 원본 최신 확정본 등록 · 확정 대기 · 사용처 · 갱신 필요(RP-R03 · BH-model-550 ~ 552)",
-        "description": "권한: model.view + 시스템 열람 범위(범위 밖 403 FORBIDDEN_SCOPE — 존재를 알리지 않음). 목업 model.html 더 보기 › 공통 엔터티 라이브러리 · assets/w2.js w2Library. 판별 기준(@neodb/domain LIBRARY_RULE): 원본 업무 영역의 최신 확정본 스냅샷에서 lib = true · 참조 아님 · 지우지 않은 엔터티 = reg. 영역 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다(T-P5-105의 임시 판정을 대신한다 — 405가 맞춘다). 행 = @neodb/rules entityLibrary(areas, common): 이 시스템의 업무 영역(호출자 열람 범위 안, 사용 중 · 보관 아님)마다 { 최신 확정본 ver · 확정본 엔터티 · 작업본 엔터티 } + 시스템 ERD ‘공통’ 묶음(COMMON_GROUP_AREA). ① 확정본 등록 → ② 작업본 확정 대기(pending) · 해제 대기(unreg) → ③ 작업본 참조(ref) 사용처 순으로 모은다(영역 순서 무관 — TP5401-12). uses[].stale = 원본 최신 확정본 ver > 사용처가 참조한 ver(‘갱신 필요’), stale = 그 수(‘알림 <n>곳’). [참조로 가져오기]는 기존 참조 가져오기(modelRefsListCandidates 후보 · 공동 편집 참조 사본 추가 — T-P5-101 · 103)를 쓰고, 막는 이유는 rules libraryImportBlock(같은 판정을 서버도 한다). 참조 사본 범위(@neodb/domain LIBRARY_REF_COPY = full): 원본 최신 확정본 엔터티 전체 — 목업의 ‘PK · 명 6개’는 사용처 창의 요약 표시. 이유: collab 새 참조 검증(COLLAB_CHECK_NEW_REFS)은 사본이 원본 확정본과 같을 때만 받는다 · FK 만들기에 원본 PK가 필요 · 갱신 필요 판정의 전제.",
+        "description": "권한: model.view + 시스템 열람 범위(범위 밖 403 FORBIDDEN_SCOPE — 존재를 알리지 않음). 목업 model.html 더 보기 › 공통 엔터티 라이브러리 · assets/w2.js w2Library. 판별 기준(@neodb/domain LIBRARY_RULE): 원본 업무 영역의 최신 확정본 스냅샷에서 lib = true · 참조 아님 · 지우지 않은 엔터티 = reg. 영역 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다(T-P5-105의 임시 판정을 대신한다 — 405가 맞춘다). 행 = @neodb/rules entityLibrary(areas, common): 이 시스템의 업무 영역(호출자 열람 범위 안, 사용 중 · 보관 아님)마다 { 최신 확정본 ver · 확정본 엔터티 · 작업본 엔터티 }. 별도 공통 묶음 원천은 없다(D-173 · T-P5-407): 서버는 COMMON_GROUP_AREA(_common) 행을 싣지 않는다 — 여러 영역이 함께 쓰는 엔터티는 그 업무 영역(예: ‘공통’ 영역)에서 등록 · 확정해 라이브러리에 올린다(common · COMMON_GROUP_AREA 칸은 호환을 위해 남김). ① 확정본 등록 → ② 작업본 확정 대기(pending) · 해제 대기(unreg) → ③ 작업본 참조(ref) 사용처 순으로 모은다(영역 순서 무관 — TP5401-12). uses[].stale = 원본 최신 확정본 ver > 사용처가 참조한 ver(‘갱신 필요’), stale = 그 수(‘알림 <n>곳’). [참조로 가져오기]는 기존 참조 가져오기(modelRefsListCandidates 후보 · 공동 편집 참조 사본 추가 — T-P5-101 · 103)를 쓰고, 막는 이유는 rules libraryImportBlock(같은 판정을 서버도 한다). 참조 사본 범위(@neodb/domain LIBRARY_REF_COPY = full): 원본 최신 확정본 엔터티 전체 — 목업의 ‘PK · 명 6개’는 사용처 창의 요약 표시. 이유: collab 새 참조 검증(COLLAB_CHECK_NEW_REFS)은 사본이 원본 확정본과 같을 때만 받는다 · FK 만들기에 원본 PK가 필요 · 갱신 필요 판정의 전제.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -68,26 +68,6 @@
                         }
                       ],
                       "stale": 1
-                    },
-                    {
-                      "areaId": "_common",
-                      "areaName": "공통 영역",
-                      "entityId": "dept",
-                      "name": "부서기본",
-                      "phys": "DEPT_M",
-                      "base": 0,
-                      "reg": true,
-                      "common": true,
-                      "uses": [
-                        {
-                          "areaId": "3b9d2f4e-8c1a-4e7b-9f20-6d5c4b3a2e11",
-                          "areaName": "주문",
-                          "ver": 0,
-                          "stale": false,
-                          "common": true
-                        }
-                      ],
-                      "stale": 0
                     },
                     {
                       "areaId": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e53",
@@ -1377,6 +1357,239 @@
         }
       }
     },
+    "/api/v1/system-columns/cols/{name}/restore": {
+      "post": {
+        "operationId": "systemLifeRestoreColumn",
+        "tags": [
+          "catalog"
+        ],
+        "summary": "시스템 컬럼 빼기 되돌리기 — 원래 위치 · 원래 값으로 되살림 · 바로 저장 · 감사(BH-settings-161)",
+        "description": "권한: settings(가드 + 실행 직전 재검사). 토스트 [되돌리기] — name = 뺀 컬럼명(대소문자 무시). 본문 없음: 서버가 그 컬럼명의 가장 최근 ‘설정 변경 — 시스템 컬럼 빼기’ 감사 기록(before.removed · before.cols)에서 원래 값(termId · term · name · type · req — 옛 기본 줄은 termId null 그대로)과 원래 위치(뺄 때의 순번)를 읽어 그 자리에 되살린다(지금 세트가 더 짧으면 끝). 화면이 값을 보내지 않으므로 ‘사전 용어로만 추가’ 규칙(systemLifeAddColumn)을 우회하지 못한다. 판정 순서(F-1658과 같음 — 무변경이 먼저): 같은 컬럼명이 이미 세트에 있으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(재시도 안전). 되살릴 빼기 기록이 없으면 404 NOT_FOUND. 되살릴 것이 있을 때만 If-Match = rev를 보고 다르면 409 CONFLICT_STALE_REVISION, 되살린 세트가 규칙(rules syscolsUpdateErrors — 30줄 등)에 어긋나면 400 VALIDATION_FORMAT field cols. 감사 ‘설정 변경 — 시스템 컬럼 빼기 되돌림’(SYSCOL_AUDIT.restore — 같은 트랜잭션, after.restored · at). 적용 시점: 모든 시스템의 물리 보기에 바로, DDL은 다음 만들기부터.",
+        "x-perm": "settings",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "NOT_FOUND",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "CONFLICT_STALE_REVISION",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ColName"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "되살림(이미 있으면 지금 값)",
+            "headers": {
+              "ETag": {
+                "description": "현재 rev — 다음 수정 요청의 If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemColumnsW2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "요청 형식 오류 · If-Match 누락(VALIDATION_REQUIRED_INPUT) · 형식(VALIDATION_FORMAT — field If-Match) · 되살린 세트가 규칙에 어긋남(VALIDATION_FORMAT — field cols)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "If-Match을(를) 입력하세요",
+                      "field": "If-Match"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. If-Match 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "If-Match"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 만료",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 · 범위 밖",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 90일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면에서 보낸 요청이 아닙니다. 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "요청을 처리하지 않았습니다. 그사이 권한이 바뀌었습니다. 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "Admin만 시스템 컬럼을 바꿀 수 있습니다"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "되살릴 빼기 기록이 없음(그 컬럼명을 뺀 감사 기록 없음)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌 · 행위자 확인 거절 SESSION_ACTOR_MISMATCH(F-721 — detail { reason: missing | mismatch })",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 계정으로 로그인된 화면입니다. 새로고침한 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  },
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 다른 사람이 먼저 바꿨습니다. 새로 읽은 뒤 다시 하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 서버 오류입니다. 잠시 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "저장하지 않았습니다. 감사 로그를 남기지 못했습니다. 잠시 뒤 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dictionary/changes/compare": {
       "get": {
         "operationId": "dictionaryCompareChanges",
@@ -1957,7 +2170,7 @@
         "properties": {
           "areaId": {
             "type": "string",
-            "description": "원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common)"
+            "description": "원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common). 서버는 공통 묶음 행을 싣지 않는다(D-173 — 호환을 위해 남긴 값)"
           },
           "areaName": {
             "type": "string"

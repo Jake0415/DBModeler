@@ -85,6 +85,12 @@ const physStem = (phys: string): [string, string] => {
   return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)];
 };
 
+/**
+ * 엔터티 용어를 지금 표준으로 쓸 수 있나 — 공표된 판(ver > 0) · 사용 중. 준수율 · 표준 판정(stdJudge entityTerms)과
+ * 모델 화면의 사전 연결 상태(api dict-links entityTerms[].active, T-P5-407 F-1685)가 같은 판정을 쓴다.
+ */
+export const entityTermActive = (t: { ver: number; status: string }): boolean => t.ver > 0 && t.status === 'active';
+
 /** 테이블명이 있는 엔터티의 판정(MD-54) — 문제가 없으면 null */
 function entityTermRow(phys: string, term: StdAlignTerm | undefined): Pick<StdJudgeRow, 'st' | 'code' | 's' | 'reason'> | null {
   if (!term) return { st: 'comb', code: 'E-NAME', s: 'comb', reason: 'entity_term_unset' };
@@ -127,7 +133,7 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   // 열린 신청도 행의 항목 종류로 찾는다(속성 = term, 엔터티 행 = entity-term) — 같은 이름의 다른 종류 신청이 판정을 신청 중으로 풀지 않게(02-flows §5.6.1 · §13.3)
   const openTerm = (name: string, kind: 'term' | 'entity-term') => open.some((x) => x.item.kind === kind && x.item.name === name && (x.item.op ?? 'add') === 'add');
   const gone = goneTermNames(dict);
-  const entTerms = opts.entityTerms?.filter((t) => t.kind === 'entity-term' && t.ver > 0 && t.status === 'active');
+  const entTerms = opts.entityTerms?.filter((t) => t.kind === 'entity-term' && entityTermActive(t));
   const linkState = (docId: string | undefined, name: string, kind: 'term' | 'entity-term'): Link => {
     const d = docId ? docs[docId] : undefined;
     const hit = d?.items?.filter((x) => x.kind === kind && x.name === name) ?? [];

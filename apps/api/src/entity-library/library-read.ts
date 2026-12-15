@@ -107,11 +107,14 @@ export async function libraryAreaInput(db: Q, a: LibAreaRow): Promise<LibraryAre
   return { id: a.id, name: a.name, base: v.base?.ver ?? 0, baseEntities: v.base ? w2EntitiesOfBody(v.base.body) : null, workEntities: await workEntities(db, a.id, v) };
 }
 
-/** 영역들의 라이브러리 행(공통 묶음 원천은 서버에 아직 없다 — 빈 목록) */
+/**
+ * 영역들의 라이브러리 행. 별도 공통 묶음 원천은 두지 않는다(D-173 · T-P5-407 F-1689): 여러 영역이 함께 쓰는 엔터티는 그 업무 영역(예: ‘공통’ 영역)의
+ * 최신 확정본 lib 등록으로만 오른다(LIBRARY_RULE). 그래서 rules entityLibrary의 공통 묶음(COMMON_GROUP_AREA) 인자는 넘기지 않는다
+ */
 export async function libraryRows(db: Q, areas: readonly LibAreaRow[]): Promise<LibraryEntry[]> {
   const inputs: LibraryAreaInput[] = [];
   for (const a of areas) inputs.push(await libraryAreaInput(db, a));
-  return entityLibrary(inputs, []);
+  return entityLibrary(inputs);
 }
 
 export type LibraryState = 'registered' | 'pending' | 'unreg_pending' | 'unregistered';

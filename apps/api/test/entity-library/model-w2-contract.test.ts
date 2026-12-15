@@ -39,7 +39,8 @@ const okHeaders = (op: Json) => Object.fromEntries(Object.entries(((op.responses
 const body = (op: Json) => ((op.requestBody as Json | undefined)?.content as Record<string, Json> | undefined)?.['application/json']?.schema;
 
 // T-P5-301 — 사전 시점 비교 2개(dictionaryCompareChanges · dictionaryDownloadCompare)를 더해 조각의 operation 8개 전부
-const MINE = ['modelListEntityLibrary', 'modelRegisterLibraryEntity', 'modelUnregisterLibraryEntity', 'systemLifeListColumnCandidates', 'systemLifeAddColumn', 'systemLifeRemoveColumn', 'dictionaryCompareChanges', 'dictionaryDownloadCompare'];
+// T-P5-407 — 시스템 컬럼 빼기 되돌리기(systemLifeRestoreColumn)를 더해 9개
+const MINE = ['modelListEntityLibrary', 'modelRegisterLibraryEntity', 'modelUnregisterLibraryEntity', 'systemLifeListColumnCandidates', 'systemLifeAddColumn', 'systemLifeRemoveColumn', 'systemLifeRestoreColumn', 'dictionaryCompareChanges', 'dictionaryDownloadCompare'];
 const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op }))).filter((o) => MINE.includes(String(o.op.operationId)));
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
@@ -48,10 +49,10 @@ const addedTo = (target: string): Json => Object.assign({}, ...Object.values(com
   .filter((s) => (s['x-adds-to'] as string[] | undefined)?.includes(`system-life-contract#/${target}`)).map((s) => s.properties)) as Json;
 
 describe('[T-P5-404] model-w2 계약 조각 ↔ 앱 OpenAPI 문서(라이브러리 · 시스템 컬럼)', () => {
-  it('[SC-16] operation 8개(사전 시점 비교 2 — T-P5-301 포함)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+  it('[SC-16] operation 9개(사전 시점 비교 2 — T-P5-301 · 복원 1 — T-P5-407 포함)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
     expect(OPS.map((o) => `${o.method} ${o.op.operationId} ${o.op['x-perm']}`)).toEqual([
       'get modelListEntityLibrary model.view', 'put modelRegisterLibraryEntity model.edit', 'delete modelUnregisterLibraryEntity model.edit',
-      'get systemLifeListColumnCandidates settings', 'post systemLifeAddColumn settings', 'delete systemLifeRemoveColumn settings',
+      'get systemLifeListColumnCandidates settings', 'post systemLifeAddColumn settings', 'delete systemLifeRemoveColumn settings', 'post systemLifeRestoreColumn settings',
       'get dictionaryCompareChanges dict.view', 'post dictionaryDownloadCompare dict.view',
     ]);
     for (const o of OPS) {
@@ -103,7 +104,7 @@ describe('[T-P5-404] model-w2 계약 조각 ↔ 앱 OpenAPI 문서(라이브러�
     expect(present.map((o) => o.op.operationId)).toEqual(expect.arrayContaining(MINE));
     for (const o of present) expect(okHeaders(got(o)!), String(o.op.operationId)).toEqual(okHeaders(o.op));
     // 시스템 컬럼 더하기 · 빼기는 ETag(현재 rev — 다음 If-Match)를 낸다
-    for (const id of ['systemLifeAddColumn', 'systemLifeRemoveColumn']) expect(Object.keys(okHeaders(got(OPS.find((o) => o.op.operationId === id)!)!)), id).toEqual(['ETag']);
+    for (const id of ['systemLifeAddColumn', 'systemLifeRemoveColumn', 'systemLifeRestoreColumn']) expect(Object.keys(okHeaders(got(OPS.find((o) => o.op.operationId === id)!)!)), id).toEqual(['ETag']);
   });
 
   it('[SC-16][OUT-R05][OUT-R03] x-adds-to — DictChange.seq · ExportCreate.appendix · Export.appendix가 앱 문서에 들어갔다(조각 그대로)', () => {

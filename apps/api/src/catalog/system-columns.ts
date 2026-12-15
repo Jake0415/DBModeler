@@ -90,6 +90,31 @@ export function planRemove(cur: readonly SystemColumnDef[], name: string): Sysco
   return { write: true, next: cur.filter((c) => c !== col), col };
 }
 
+/**
+ * 빼기 감사 기록의 before(T-P5-404 removeColumn — { cols: 뺄 때 세트의 컬럼명 순서, removed: 뺀 행 })에서 그 컬럼명의 원래 값 · 원래 위치(T-P5-407 F-1690).
+ * 원래 값은 그대로(옛 기본 줄 termId null 포함). 순번을 모르면 끝(MAX_SAFE_INTEGER — 계획이 끝으로 줄인다). 모양이 틀리거나 다른 컬럼이면 null.
+ */
+export function removedFrom(before: unknown, name: string): { col: SystemColumnDef; at: number } | null {
+  if (!isObj(before) || !isObj(before.removed)) return null;
+  const r = before.removed;
+  if (typeof r.name !== 'string' || r.name.toUpperCase() !== name.toUpperCase()) return null;
+  if (typeof r.term !== 'string' || typeof r.type !== 'string' || typeof r.req !== 'boolean') return null;
+  if (r.termId !== null && r.termId !== undefined && typeof r.termId !== 'string') return null;
+  const col: SystemColumnDef = { termId: (r.termId as string | null | undefined) ?? null, term: r.term, name: r.name, type: r.type, req: r.req };
+  const cols = Array.isArray(before.cols) ? before.cols : [];
+  const at = cols.findIndex((c) => typeof c === 'string' && c.toUpperCase() === r.name!.toString().toUpperCase());
+  return { col, at: at < 0 ? Number.MAX_SAFE_INTEGER : at };
+}
+
+/** 되살리기 계획 — 같은 컬럼명이 이미 있으면 쓰지 않음(무변경 먼저). 아니면 원래 자리(지금 세트가 짧으면 끝)에 넣고 rules syscolsUpdateErrors로 검사 */
+export function planRestore(cur: readonly SystemColumnDef[], r: { col: SystemColumnDef; at: number }, excl: readonly string[]): SyscolPlan {
+  if (cur.some((c) => c.name.toUpperCase() === r.col.name.toUpperCase())) return { write: false };
+  const next = [...cur];
+  next.splice(Math.min(Math.max(r.at, 0), next.length), 0, r.col);
+  const err = syscolsUpdateErrors(next, excl).find((e) => e.field === 'cols');
+  return err ? { write: true, next, col: r.col, invalid: err.reason } : { write: true, next, col: r.col };
+}
+
 /** F-1658 판정 순서 — 무변경이면 rev와 상관없이 지금 값(false), 바꿀 것이 있는데 rev가 다르면 409, 그다음 추가 후 세트가 틀리면 400 field cols, 아니면 씀(true) */
 export function syscolWriteGate(plan: SyscolPlan, curRev: number, ifMatchRev: number): plan is Extract<SyscolPlan, { write: true }> {
   if (!plan.write) return false;

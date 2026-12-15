@@ -8,6 +8,7 @@ import type { DocTarget } from './access.js';
 import { loadSessionById, type SessionRow, type UserRow } from './auth/session.js';
 import { sourceEntity, type FoundSource, type RefWant } from './ref-source.js';
 import { isDoing, touchWork } from './work.js';
+import { secAuditInputs, type SecChange } from './sec-audit.js';
 
 /** 버전 행 + 고정 칸(0009) */
 export interface VersionRow {
@@ -18,7 +19,9 @@ export interface VersionRow {
 export interface ExpiredFreeze { areaId: string; ver: number; key: string; seq: number; by: string; systemCode: string }
 
 /** 한 갱신 행 — keys = 그 갱신이 바꾼 항목의 안정 id(item_changes) */
-export interface UpdateRow { seq: number; userId: string | null; batchId: string | null; update: Uint8Array; keys: readonly string[] }
+export interface UpdateRow { seq: number; userId: string | null; batchId: string | null; update: Uint8Array; keys: readonly string[]; sec?: SecAuditOf }
+/** 사용자 갱신이 바꾼 보안 칸(T-P5-407 F-1688) — 그 갱신과 같은 트랜잭션에 감사 행으로 넣는다 */
+export interface SecAuditOf { changes: readonly SecChange[]; actor: { id: string; name: string }; sysCode: string }
 /** stats(0015 · T-P2-406kc) = 그 상태의 엔터티 · 속성 · 관계 수(model-doc checkpointStats — 목록에 보이는 시점만 채우고 periodic은 null) */
 export interface CheckpointRow { seq: number; kind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; schemaVer: number; stats?: CheckpointStats | null }
 
@@ -204,8 +207,20 @@ export class Store {
       if (by && doing && !(await isDoing(tx, areaId, ver))) await touchWork(tx, areaId, ver, by);
       const items = rows.flatMap((r) => [...new Set(r.keys)].map((itemKey) => ({ areaId, ver, itemKey, seq: r.seq, userId: r.userId, batchId: r.batchId })));
       for (let i = 0; i < items.length; i += ITEM_CHUNK) await tx.insert(schema.itemChanges).values(items.slice(i, i + ITEM_CHUNK));
+      await this.secAudits(tx, areaId, ver, rows);
       if (cp) await tx.insert(schema.ydocCheckpoints).values(this.cpValues(areaId, ver, cp)).onConflictDoNothing();
     });
+  }
+
+  /** 보안 직접 지정 · 되돌림 감사(T-P5-407 F-1688) — 갱신과 같은 트랜잭션. 넣기가 실패하면 저장 전체가 실패한다(다시 시도 · ACK 보류) */
+  private async secAudits(tx: DbTx, areaId: string, ver: number, rows: readonly UpdateRow[]): Promise<void> {
+    const withSec = rows.filter((r) => r.sec && r.sec.changes.length > 0);
+    if (withSec.length === 0) return;
+    const [a] = (await tx.execute(sql`select name from catalog.areas where id = ${areaId}::uuid`)).rows as Array<{ name: string }>;
+    const areaName = a?.name ?? areaId;
+    for (const r of withSec) {
+      for (const input of secAuditInputs(r.sec!.changes, { areaId, areaName, ver, seq: r.seq, sysCode: r.sec!.sysCode, actor: r.sec!.actor })) await insertAudit(tx, input);
+    }
   }
 
   /** 체크포인트 하나 — 같은 (순번, 종류)가 이미 있으면 아무것도 안 함 */

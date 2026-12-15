@@ -26,7 +26,7 @@ const S = doc.components.schemas;
 const P = new Map(PERMS.map((p) => [p.id, p]));
 
 describe('W2 operation(33 §2 권한 영향 표)', () => {
-  it('operation 8개 — 경로 · 메서드 · x-perm이 PERMS에 있는 id만(새 권한 없음)', () => {
+  it('operation 9개(T-P5-407 복원 포함) — 경로 · 메서드 · x-perm이 PERMS에 있는 id만(새 권한 없음)', () => {
     expect(ops.map((o) => `${o.method} ${o.path} ${o.operationId} ${o['x-perm']}`).sort()).toEqual([
       'DELETE /api/v1/areas/{areaId}/entity-library/{entityId} modelUnregisterLibraryEntity model.edit',
       'DELETE /api/v1/system-columns/cols/{name} systemLifeRemoveColumn settings',
@@ -35,6 +35,7 @@ describe('W2 operation(33 §2 권한 영향 표)', () => {
       'GET /api/v1/systems/{code}/entity-library modelListEntityLibrary model.view',
       'POST /api/v1/dictionary/changes/compare/download dictionaryDownloadCompare dict.view',
       'POST /api/v1/system-columns/cols systemLifeAddColumn settings',
+      'POST /api/v1/system-columns/cols/{name}/restore systemLifeRestoreColumn settings', // T-P5-407 F-1690 — 빼기 [되돌리기]
       'PUT /api/v1/areas/{areaId}/entity-library/{entityId} modelRegisterLibraryEntity model.edit',
     ]);
     for (const o of ops) expect(P.has(o['x-perm'] as never), o.operationId).toBe(true);
@@ -129,7 +130,7 @@ describe('W2 operation(33 §2 권한 영향 표)', () => {
     const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 8개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 9개'); // T-P5-407 systemLifeRestoreColumn
     expect(code).toBe(0);
   });
 });

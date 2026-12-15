@@ -23,7 +23,8 @@ import { moveTouchedEntities } from './move-hold.js';
 import { refWants, type RefWant } from './ref-source.js';
 import { WriteSection, type SectionStats } from './section.js';
 import { asContent } from './send-gate.js';
-import type { Store, UpdateRow } from './store.js';
+import type { SecAuditOf, Store, UpdateRow } from './store.js';
+import { secChangesOfTransaction, type SecChange } from './sec-audit.js';
 
 /** 연결 문맥 — onAuthenticate가 정하고, 회수 · 역할 변경 알림이 actor를 고친다 */
 export interface Ctx {
@@ -49,7 +50,7 @@ export type Conn = Connection<Ctx>;
 export const ORIGIN = { load: 'collab:load', fix: 'collab:fix', trial: 'collab:trial', mirror: 'collab:mirror', server: 'collab:server', batch: 'collab:batch' } as const;
 
 /** group = 같은 커밋에 함께 들어가야 하는 갱신 묶음(사용자 갱신 + 그 보정) — 저장 묶음을 나눌 때 가르지 않는다 */
-type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; group?: number };
+type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; sec?: SecAuditOf; group?: number };
 type AckEntry = { kind: 'ack'; conn: Conn };
 /** p = 진행 중인 넣기(기한을 넘겨도 끝날 때까지 이것을 기다린다 — 다시 시도가 새 쿼리를 열어 공유 풀을 점유하지 않게, 수정 3 TP2403R2-02) */
 type CheckpointEntry = { kind: 'checkpoint'; cpKind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; stats: CheckpointStatsValue | null; done: (seq: number | Error) => void; p?: Promise<Error | null> };
@@ -155,6 +156,8 @@ export class DocCtl implements VersionGate {
   private shadow = new Y.Doc();
   private baseline: StructureBaseline | null = null;
   private lastKeys: string[] = [];
+  /** 마지막 트랜잭션이 바꾼 보안 칸(T-P5-407 F-1688 — 사용자 갱신이면 저장과 함께 감사) */
+  private lastSec: SecChange[] = [];
   private readonly section = new WriteSection<Hold>(this.stats.serial);
   private readonly rates = new WeakMap<object, RateGate>();
   /** 보정이 따르는 쓰기 — 사용자 갱신 · 보정 갱신을 모았다가 unstage에서 한 묶음(같은 커밋 · 연속 seq)으로 대기열에 넣는다 */
@@ -228,7 +231,7 @@ export class DocCtl implements VersionGate {
   /** 적재가 끝난 뒤(아직 연결 없음): 작업용 사본을 만들고 갱신 수신자를 건다 — 이 뒤의 갱신만 저장 대상이다 */
   attach(): void {
     this.cloneShadow();
-    this.document.on('afterTransaction', (tr: Y.Transaction) => { this.lastKeys = itemKeysOfTransaction(tr); });
+    this.document.on('afterTransaction', (tr: Y.Transaction) => { this.lastKeys = itemKeysOfTransaction(tr); this.lastSec = secChangesOfTransaction(tr); });
     this.document.on('update', (update: Uint8Array, origin: unknown) => this.onUpdate(update, origin));
     const every = Math.min(this.cfg.checkpointIntervalMs, 60_000);
     this.tickTimer = setInterval(() => this.maybePeriodic(), every);
@@ -602,6 +605,7 @@ export class DocCtl implements VersionGate {
         Y.applyUpdate(this.shadow, update, ORIGIN.mirror);
         this.baseline = null;
         this.lastKeys = [];
+        this.lastSec = [];
         if (hasPending(this.shadow)) this.drifted();
         return;
       }
@@ -616,7 +620,10 @@ export class DocCtl implements VersionGate {
         if (hasPending(this.shadow)) this.drifted();
       }
       const entry: UpdateEntry = { kind: 'update', update, conn: hasPending(this.document) ? null : conn, userId: conn ? conn.context.userId : null, batchId: null, keys: this.lastKeys };
+      // 사람의 갱신이 바꾼 보안 칸만 감사(서버 보정 · 적재는 사람의 직접 지정이 아님)
+      if (conn !== null && this.lastSec.length > 0) entry.sec = { changes: this.lastSec, actor: { id: conn.context.actor.id, name: conn.context.actor.name }, sysCode: this.systemCode };
       this.lastKeys = [];
+      this.lastSec = [];
       if (hold !== null) hold.entry = entry;
       if (this.staging !== null) this.staging.push(entry);
       else this.enqueue(entry);
@@ -705,7 +712,7 @@ export class DocCtl implements VersionGate {
       const first = this.lastSeq + 1;
       if (!this.attempt) {
         const rows: UpdateRow[] = [];
-        for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys });
+        for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys, ...(e.sec ? { sec: e.sec } : {}) });
         if (rows.length > 0) {
           this.attempt = { first, n, rows, phase: 'retry', p: null, err: null, at: this.now(), v: null };
         }
