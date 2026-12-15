@@ -838,19 +838,61 @@ test.describe('참조 가져오기', () => {
     await expect.poll(() => refsIn(p, dst), { timeout: 20_000 }).toEqual([{ name: 'RC부모', ref: { area: com, id, ver: 1 } }]);
   });
 
-  test('[BH-model-111] 이미 이 영역에 같은 엔터티가 있으면 가져오지 않는다 — 참조 중 = ‘참조 중’ 배지 · 같은 엔터티가 이 영역에 = ‘사용 중’ 배지(목업 2878 ~ 2880)', async ({ browser }) => {
-    const p = await newPage(browser, 'tmod');
-    await openModel(p, dst, '&sys=1');
+  test('[BH-model-111] 이미 이 영역에 같은 엔터티가 있으면 가져오지 않는다 — 참조 중 = ‘이미 이 영역에서 참조 중입니다’ · 같은 엔터티가 이 영역에 = ‘이 업무 영역에 ‘<엔터티>’이(가) 이미 있어 참조로 가져올 필요가 없습니다’ · 서버본 그대로', async ({ browser }) => {
+    // TP5105-08 — 이 시험이 중복 상태를 직접 만든다(110에 기대지 않음). 목업 카드(1954)는 연 때 그린 그대로라 그 뒤 생긴 중복에 [참조로 가져오기]를 누르면 토스트로 막는다.
+    // 화면이 아직 받지 못한 다른 접속자의 편집 = 이 페이지의 collab 받기(서버 → 페이지)만 붙잡아 만든다(510과 같은 방법 — DB 직접 쓰기 없음)
+    const area = await mkArea('참조카드중복P5');
+    const cp = `e-RCp-${RUN}`, cc = `e-RCc-${RUN}`;
+    const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1600, height: 1000 } });
+    const hold = { in: false };
+    await ctx.routeWebSocket(/\/collab/, (ws) => {
+      const srv = ws.connectToServer();
+      ws.onMessage((m) => srv.send(m));
+      srv.onMessage((m) => (hold.in ? undefined : ws.send(m)));
+      ws.onClose((code, reason) => void srv.close({ code, reason }).catch(() => undefined));
+      srv.onClose((code, reason) => void ws.close({ code, reason }).catch(() => undefined));
+    });
+    const lr = await ctx.request.post('/api/v1/auth/login', { data: { id: 'tmod', password: testPassword() } });
+    expect(lr.status(), 'tmod 로그인').toBe(200);
+    const p = await ctx.newPage();
+    pages.push(p);
+    await openModel(p, area, '&sys=1');
     const card = p.getByRole('group', { name: '공통 카드' });
-    // 110에서 가져온 RC부모 = 참조 중(단추 대신 배지) · RC자식 = 이 영역의 RD자식과 물리명(RC_CHLD)이 같아 사용 중
     const parent = card.locator('.refrow').filter({ hasText: 'RC부모' });
     const child = card.locator('.refrow').filter({ hasText: 'RC자식' });
-    await expect(parent.locator('.badge')).toHaveText('참조 중');
-    await expect(parent.getByRole('button')).toHaveCount(0);
-    await expect(child.locator('.badge')).toHaveText('사용 중');
-    await expect(child.getByRole('button')).toHaveCount(0);
-    // 같은 원본을 두 번 넣지 않았다
-    expect((await refsIn(p, dst)).length).toBe(1);
+    await expect(parent.getByRole('button', { name: '참조로 가져오기' })).toBeVisible({ timeout: 20_000 });
+    await expect(child.getByRole('button', { name: '참조로 가져오기' })).toBeVisible();
+    // 다른 접속자가 중복 상태를 만든다 — RC부모 참조 사본(공통 v1 확정본 그대로) · RC자식과 같은 엔터티(같은 id)를 이 영역 자기 엔터티로
+    hold.in = true;
+    const other = await newPage(browser, 'tmod');
+    const X = { s: 'ex' as const, exReason: 'P3COV 시험 — 표준 예외' };
+    await seedDoc(other, area, (d) =>
+      seedEntities(d, [
+        { id: cp, name: 'RC부모', phys: 'RC_PRNT', desc: 'RC 부모 정보를 관리한다', ref: { area: com, id: cp, ver: 1 }, attrs: [A('a-RCp1', 'RC부모번호', 'RC_PRNT_NO', 'V', 10, { pk: true, nn: true, ...X })] },
+        { id: cc, name: 'RC자식', phys: 'RK_SELF', desc: 'RK 자기 정보를 관리한다', attrs: [A('a-RKs1', 'RK자기번호', 'RK_SELF_NO', 'V', 10, { pk: true, nn: true, ...X })] },
+      ]),
+    );
+    const before = async () => (await serverItems(other, area)).entities.map((e) => [e.id, e.name, e.ref?.area ?? null]).sort();
+    const want = [[cc, 'RC자식', null], [cp, 'RC부모', com]].sort();
+    await expect.poll(before, { timeout: 20_000 }).toEqual(want);
+    // 서버 참조 후보도 그 상태를 안다(RC부모 = already_ref · RC자식 = 다른 localId)
+    const judged = async () => {
+      const r = await other.request.get(`/api/v1/areas/${area}/ref-candidates`);
+      const it = ((await r.json()) as { items: Array<{ areaId: string; entities: Array<{ id: string; reason: string | null; localId: string | null }> }> }).items.find((a) => a.areaId === com);
+      return it?.entities.filter((e) => e.id === cp || e.id === cc).map((e) => [e.id, e.reason, e.localId === e.id]).sort();
+    };
+    await expect.poll(judged, { timeout: 20_000 }).toEqual([[cc, null, false], [cp, 'already_ref', false]].sort());
+    // 이 페이지는 아직 모른다(단추 그대로) — 누르면 서버 판정으로 막는다
+    await expect(parent.getByRole('button', { name: '참조로 가져오기' })).toBeVisible();
+    await parent.getByRole('button', { name: '참조로 가져오기' }).click();
+    await expect(toast(p, '이미 이 영역에서 참조 중입니다')).toBeVisible();
+    await p.locator('#b-sys').click();
+    await child.getByRole('button', { name: '참조로 가져오기' }).click();
+    await expect(toast(p, '이 업무 영역에 ‘RC자식’이(가) 이미 있어 참조로 가져올 필요가 없습니다')).toBeVisible();
+    // 서버본 그대로(아무것도 더 넣지 않음)
+    hold.in = false;
+    await p.waitForTimeout(1500);
+    expect(await before(), '서버본 그대로').toEqual(want);
   });
 
   test('[BH-model-395] 트리 끌어 놓기 — 같은 시스템 확정본 있는 영역 엔터티 → 참조로 놓고 ‘… v<n> 확정본에서 참조로 가져왔습니다 — 관계만 맺을 수 있고, 준수율에는 세지 않습니다’ + [실행 취소]', async ({ browser }) => {
@@ -909,6 +951,30 @@ test.describe('참조 가져오기', () => {
     expect((await refsIn(p, dst)).filter((x) => x.name === 'RS부모'), '한 번만').toHaveLength(1);
   });
 
+  test('[BH-model-398] 사용자 보기 — 이미 그 보기에 놓인 참조 = 배치하지 않고 ‘이미 참조하고 있습니다’ · 그 보기에 없는 참조 = 그 보기에 배치', async ({ browser }) => {
+    // TP5105-06 — 목업 3391(curView !== 'all' && !inView → placeHere, 아니면 focusEnt + 토스트). 사용자 보기는 공동 편집 쓰기로 만든다(DB 직접 쓰기 없음)
+    const p = await newPage(browser, 'tmod');
+    const VID = `v398-${RUN}`, rs = `e-RSp-${RUN}`, rc = `e-RCp-${RUN}`;
+    await seedDoc(p, dst, (d) => addView(d, { id: VID, name: 'P3COV 398보기', pos: [{ entity: rs, x: 120, y: 120 }] }));
+    const vpos = async () => Object.fromEntries((await serverItems(p, dst)).views.find((v) => v.id === VID)!.pos.map((q) => [q.entity, [q.x, q.y]]));
+    expect(await vpos()).toEqual({ [rs]: [120, 120] });
+    await openModel(p, dst);
+    await p.getByLabel('다이어그램 보기').selectOption(VID);
+    await expect(node(p, rs)).toBeVisible();
+    await expect(node(p, rc)).toHaveCount(0);
+    // 이미 이 보기에 있는 참조 — 다시 놓지 않고 안내 + 위치 맞춤(선택)
+    await (await otherEnt(p, src, nm('참조원본'), 'RS부모')).dragTo(p.locator('#cv'));
+    await expect(toast(p, '이미 참조하고 있습니다 — ‘RS부모’')).toBeVisible();
+    await expect(p.locator('#rp')).toContainText('RS부모');
+    // 이 보기에 없는 참조(전체 보기에는 있음) — 넣지 않고 이 보기에 배치
+    await (await otherEnt(p, com, `P3COV 공통코드 ${RUN}`, 'RC부모')).dragTo(p.locator('#cv'));
+    await expect(toast(p, '‘RC부모’를 ‘P3COV 398보기’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다')).toBeVisible();
+    await expect(node(p, rc)).toBeVisible();
+    await expect.poll(async () => Object.keys(await vpos()).sort(), { timeout: 20_000 }).toEqual([rc, rs].sort());
+    expect((await vpos())[rs], '이미 놓인 참조 자리 그대로').toEqual([120, 120]);
+    expect((await refsIn(p, dst)).map((x) => x.name).sort(), '참조 사본은 더 넣지 않음').toEqual(['RC부모', 'RS부모']);
+  });
+
   test('[BH-model-415] 트리 메뉴 ‘지금 영역(<영역>)에 참조 추가’ — 끌어 놓기와 같은 참조 추가(같은 시스템 · 확정본 조건)', async ({ browser }) => {
     const p = await newPage(browser, 'tmod');
     await openModel(p, dst);
@@ -918,10 +984,15 @@ test.describe('참조 가져오기', () => {
     await p.getByRole('menuitem', { name: label }).click();
     await expect(toast(p, `‘RS자식’을(를) ${nm('참조원본')} v1 확정본에서 참조로 가져왔습니다 — 관계만 맺을 수 있고, 준수율에는 세지 않습니다`)).toBeVisible();
     await expect.poll(async () => (await refsIn(p, dst)).map((x) => x.name).sort(), { timeout: 20_000 }).toEqual(['RC부모', 'RS부모', 'RS자식']);
-    // 확정본 조건 — 확정본 없는 영역
+    // 확정본 조건 — 확정본 없는 영역: 메뉴를 열 때 이미 흐리게(aria-disabled) + 이유(TP5105-07 · app.js 3359)
+    const noBase = `${nm('참조미확정')}에는 아직 확정본이 없어 참조할 수 없습니다 — 원본이 확정된 뒤 참조합니다`;
     await (await otherEnt(p, nc, nm('참조미확정'), 'RN자식')).click({ button: 'right' });
-    await p.getByRole('menuitem', { name: label }).click();
-    await expect(toast(p, `${nm('참조미확정')}에는 아직 확정본이 없어 참조할 수 없습니다 — 원본이 확정된 뒤 참조합니다`)).toBeVisible();
+    const nb = p.getByRole('menuitem', { name: new RegExp(`^${label.replace(/[()]/g, '\\$&')}`) });
+    await expect(nb).toHaveAttribute('aria-disabled', 'true');
+    await expect(nb).toHaveAttribute('title', noBase);
+    await nb.click({ force: true });
+    await expect(toast(p, noBase)).toBeVisible();
+    expect((await refsIn(p, dst)).map((x) => x.name), 'RN자식 넣지 않음').not.toContain('RN자식');
     // 이미 참조 확인 — 항목이 흐리고 이유
     await (await otherEnt(p, src, nm('참조원본'), 'RS부모')).click({ button: 'right' });
     const dim = p.getByRole('menuitem', { name: new RegExp(`^${label.replace(/[()]/g, '\\$&')}`) });
@@ -1024,8 +1095,18 @@ test.describe('다른 영역으로 옮기기', () => {
 
   test('[BH-model-419] 창 ‘‘<엔터티>’ 다른 영역으로 옮기기’ — 같은 시스템 다른 영역 목록 · 영향 목록 · ‘Ctrl+Z로 되돌릴 수 없습니다 …’', async ({ browser }) => {
     const p = await newPage(browser, 'tmod');
+    // TP5105-02 — 고른 대상의 영향 목록(move-plan?to=)을 읽기 전엔 [옮기기]를 막는다: 그 요청을 붙잡아 둔다
+    const WITH_TO = /\/move-plan\?(.*&)?to=/;
+    const held: Array<() => void> = [];
+    await p.route(WITH_TO, (r) => new Promise<void>((ok) => void held.push(() => void r.continue().then(ok, ok))));
     const dlg = await openMove(p);
     const sel = dlg.getByLabel('옮길 업무 영역');
+    await expect.poll(() => held.length, { message: '영향 목록 요청' }).toBeGreaterThan(0);
+    await expect(dlg.getByRole('button', { name: '옮기기' })).toBeDisabled();
+    await expect(dlg).not.toContainText('이 영역에 남는 엔터티와의 관계');
+    await p.unroute(WITH_TO);
+    held.splice(0).forEach((f) => f());
+    await expect(dlg.getByRole('button', { name: '옮기기' })).toBeEnabled();
     // 같은 시스템의 다른 영역 — 결재 중은 ‘(불가)’로 비활성, 기본 = 첫 가능 영역
     const opts = await sel.locator('option').evaluateAll((os) => os.map((o) => ({ t: o.textContent, off: (o as HTMLOptionElement).disabled, v: (o as HTMLOptionElement).value })));
     expect(opts).toContainEqual({ t: nm('옮기기대상'), off: false, v: dst });
@@ -1040,6 +1121,15 @@ test.describe('다른 영역으로 옮기기', () => {
     await expect(dlg).toContainText('두 영역의 다음 확정 결재 변경 내역에 이동으로 보이고 DA가 확인합니다 · 감사 로그에 남습니다');
     await expect(dlg).toContainText('Ctrl+Z로 되돌릴 수 없습니다 — 되돌리려면 대상 영역에서 다시 옮깁니다');
     await expect(dlg.getByRole('button', { name: '옮기기' })).toBeEnabled();
+    // 대상을 바꾸면 이전 대상의 영향은 지우고, 새 대상의 영향을 읽지 못하면 이유 + [옮기기] 막음
+    const other = opts.find((o) => !o.off && o.v !== dst);
+    expect(other, '다른 가능 영역').toBeTruthy();
+    await p.route(WITH_TO, (r) => r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'SERVER_INTERNAL', message: '읽지 않았습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' }) }));
+    await sel.selectOption(other!.v);
+    await expect(dlg.getByRole('status')).toHaveText('옮길 때의 영향을 읽지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요');
+    await expect(dlg).not.toContainText('MV고객 → MV주문');
+    await expect(dlg.getByRole('button', { name: '옮기기' })).toBeDisabled();
+    await p.unroute(WITH_TO);
   });
 
   test('[BH-model-420] 같은 시스템에 다른 영역이 없을 때 — 안내 ‘같은 시스템에 다른 업무 영역이 없습니다 — 시스템 홈에서 영역을 먼저 만듭니다.’ · [옮기기] 비활성 · 포커스 [취소]', async ({ browser }) => {
@@ -1110,6 +1200,14 @@ test.describe('다른 영역으로 옮기기', () => {
     const src = await serverItems(p, area);
     expect(src.relations.filter((x) => x.from === ids.c || x.to === ids.c), '끊긴 관계').toEqual([]);
     expect(src.entities.find((e) => e.id === ids.o)!.attrs.map((a) => a.name), 'FK → 일반 속성').toContain('MV고객번호');
+    // TP5105-04 — 관계에 묶이지 않은 일반 속성(X-02): 그 속성 그대로(이름 · 물리명 · 타입 · NOT NULL)이고 어느 관계의 FK 쌍(자식 쪽)에도 없다(원본 · 대상 모두)
+    const fkAttr = src.entities.find((e) => e.id === ids.o)!.attrs.find((a) => a.name === 'MV고객번호')!;
+    expect([fkAttr.phys, fkAttr.type, fkAttr.nn, fkAttr.pk], '속성 그대로 · PK 아님').toEqual(['MV_CUST_NO', 'V', true, false]);
+    const tgt = await serverItems(p, dst);
+    for (const [k, d] of [['원본', src], ['대상', tgt]] as const) {
+      expect(d.relations.flatMap((x) => x.fk.map((f) => f.child)), `${k} — FK 쌍에 없음`).not.toContain(fkAttr.id);
+      expect(d.relations.flatMap((x) => x.fk.map((f) => f.parent)), `${k} — 옮긴 엔터티 키와 묶인 쌍 없음`).not.toContain('a-MVc1');
+    }
     // 감사 ‘엔터티 영역 이동’
     const da = await apiAs(BASE, 'tda');
     try {
@@ -1152,6 +1250,82 @@ test.describe('다른 영역으로 옮기기', () => {
     expect(await docOf(p, area)).not.toContain('MV주문');
   });
 
+  test('[BH-model-422] 참조가 있는 엔터티 옮기기 — 대상의 참조는 실체로 · 작업 중 영역의 참조는 새 원본으로 · 잠긴 영역은 다음 버전 안내(X-03)', async ({ browser }) => {
+    // TP5105-03 — 원본(mr) v1 확정 → v2 작업, 그 v1 확정본의 MR부모를 참조하는 영역 셋: 대상(to · 작업 중) · 따라감(fol · 작업 중) · 잠김(lk · 결재 중)
+    test.setTimeout(400_000);
+    const mr = await mkArea('옮기기참조원본'), to = await mkArea('옮기기참조대상'), fol = await mkArea('옮기기참조따라감'), lk = await mkArea('옮기기참조잠김');
+    const p = await newPage(browser, 'tmod');
+    await seedDoc(p, mr, (d) => cleanModel(d, 'MR'));
+    await approveAllModel(p.request, await submitApi(p.request, mr, 'P3COV 옮기기 참조 원본 v1'));
+    const next = await p.request.post(`/api/v1/areas/${mr}/versions/1/next`, { headers: { 'idempotency-key': randomUUID() } });
+    expect([200, 201], `원본 새 작업 버전 — ${await next.text()}`).toContain(next.status());
+    const rid = `e-MRp-${RUN}`;
+    const X = { s: 'ex' as const, exReason: 'P3COV 시험 — 표준 예외' };
+    const refCopy: EntityInput = { id: rid, name: 'MR부모', phys: 'MR_PRNT', desc: 'MR 부모 정보를 관리한다', ref: { area: mr, id: rid, ver: 1 }, attrs: [A('a-MRp1', 'MR부모번호', 'MR_PRNT_NO', 'V', 10, { pk: true, nn: true, ...X })] };
+    for (const a of [to, fol]) await seedDoc(p, a, (d) => seedEntities(d, [refCopy]));
+    await seedDoc(p, lk, (d) => (cleanModel(d, 'MK'), seedEntities(d, [refCopy])));
+    await submitApi(p.request, lk, 'P3COV 옮기기 참조 잠김');
+    // 화면 — 영향 목록에 참조 영역 · [옮기기]
+    const dlg = await openMove(p, 'MR부모', mr);
+    await dlg.getByLabel('옮길 업무 영역').selectOption(to);
+    await expect(dlg).toContainText(/이 엔터티를 참조하는 영역 .+ — 옮기는 영역의 참조는 실체로 바뀌고, 다른 작업 중 영역의 참조는 새 원본을 가리킵니다\(잠긴 영역은 다음 버전에서\)/);
+    for (const a of ['옮기기참조대상', '옮기기참조따라감', '옮기기참조잠김']) await expect(dlg).toContainText(nm(a));
+    await dlg.getByRole('button', { name: '옮기기' }).click();
+    await expect(toast(p, `‘MR부모’을(를) ${nm('옮기기참조대상')}(으)로 옮겼습니다 · 관계 1개 끊김 · ${nm('옮기기참조따라감')}의 참조는 새 원본을 가리킴 · ${nm('옮기기참조잠김')}의 참조는 다음 버전에서 갱신`)).toBeVisible({ timeout: 30_000 });
+    // 실제 collab 문서 — 대상: 참조 사본이 같은 id의 실체로(X-03) · 따라감: 참조가 대상 영역을 가리킴 · 원본: 빠짐
+    const tdoc = await serverItems(p, to);
+    const real = tdoc.entities.filter((e) => e.id === rid);
+    expect(real.map((e) => [e.name, e.ref]), '대상 — 실체 하나').toEqual([['MR부모', null]]);
+    expect(real[0]!.attrs.map((a) => a.name)).toContain('MR부모번호');
+    const fdoc = await serverItems(p, fol);
+    expect(fdoc.entities.filter((e) => e.name === 'MR부모').map((e) => [e.id, e.ref?.area, e.ref?.id]), '따라감 — 새 원본').toEqual([[rid, to, rid]]);
+    expect((await serverItems(p, mr)).entities.map((e) => e.id), '원본에서 빠짐').not.toContain(rid);
+    // 잠긴 영역(결재 중 v1) — 그대로 옛 원본을 가리킨다(다음 버전에서 갱신)
+    const ls = await p.request.get(`/api/v1/areas/${lk}/versions/1/snapshot`);
+    expect(ls.status(), `잠긴 영역 사본 — ${await ls.text()}`).toBe(200);
+    const lent = ((await ls.json()) as { body: { entities: Array<{ id: string; ref?: { area: string } | null }> } }).body.entities.find((e) => e.id === rid);
+    expect(lent?.ref?.area, '잠김 — 옛 원본 그대로').toBe(mr);
+    // 화면 — 따라간 영역을 열면 참조가 새 원본(대상 영역)을 가리킨다
+    await openModel(p, fol);
+    await selectEntity(p, rid);
+    await expect(p.locator('#rp')).toContainText(nm('옮기기참조대상'));
+  });
+
+  test('[BH-model-421] 권한 — 실제 API 403과 이유 · 편집 역할이 없으면 메뉴 숨김 · 작업 상태(결재 중)면 흐리게 + 이유', async ({ browser }) => {
+    // TP5105-05 — 조회 역할(tview)의 실제 옮기기 요청은 403. 화면은 그 응답(detail.msg가 없으면)을 권한 거절 이유로 창 안에 띄운다(원본 저장 실패 문구 아님)
+    const vw = await newPage(browser, 'tview');
+    const real = await vw.request.post(`/api/v1/areas/${area}/entities/${goods}/move`, { headers: { 'idempotency-key': randomUUID() }, data: { to: dst, baseSeq: 0 } });
+    expect(real.status(), `조회 역할 옮기기 — ${await real.text()}`).toBe(403);
+    const body = (await real.json()) as { code: string; detail?: { msg?: string } };
+    expect(['FORBIDDEN', 'FORBIDDEN_SCOPE']).toContain(body.code);
+    const why = body.detail?.msg ?? (body.code === 'FORBIDDEN_SCOPE' ? '내 업무 범위 밖의 영역이라 옮기지 않았습니다 — 관리자에게 범위를 요청하세요' : '두 영역 모두 모델 편집 권한이 있어야 옮길 수 있습니다 — 권한이 없어 옮기지 않았습니다');
+    const p = await newPage(browser, 'tmod');
+    const dlg = await openMove(p, 'MV상품');
+    await dlg.getByLabel('옮길 업무 영역').selectOption(dst);
+    await expect(dlg.getByRole('button', { name: '옮기기' })).toBeEnabled();
+    // 창을 연 사이 권한이 회수된 경우 — 실제 서버 403 응답 그대로를 돌려준다
+    await p.route('**/entities/*/move', (r) => r.fulfill({ status: real.status(), contentType: 'application/json', body: JSON.stringify(body) }));
+    await dlg.getByRole('button', { name: '옮기기' }).click();
+    await expect(dlg.getByRole('status')).toHaveText(why);
+    await expect(dlg.getByRole('button', { name: '옮기기' })).toBeDisabled();
+    await expect(toast(p, '이 영역을 저장하지 못해 옮기지 않았습니다')).toHaveCount(0);
+    await p.unroute('**/entities/*/move');
+    expect(await docOf(p, area), '원본 그대로').toContain('MV상품');
+    // 편집 역할이 없으면 메뉴 숨김
+    await openModel(vw, area);
+    await openTree(vw);
+    await treeRow(vw, 'MV상품').click({ button: 'right' });
+    await expect(vw.getByRole('menuitem', { name: '선택' })).toBeVisible();
+    await expect(vw.getByRole('menuitem', { name: /다른 영역으로 옮기기/ })).toHaveCount(0);
+    // 결재 중 영역 — 흐리게 + 이유
+    await openModel(p, rv);
+    await openTree(p);
+    await treeRow(p, 'MW부모').click({ button: 'right' });
+    const mv = p.getByRole('menuitem', { name: /^다른 영역으로 옮기기…/ });
+    await expect(mv).toHaveAttribute('aria-disabled', 'true');
+    await expect(mv).toHaveAttribute('title', /.+/);
+  });
+
   test('[BH-model-423] [옮기기] — 이 영역 저장 실패 → 아무것도 옮기지 않고 ‘이 영역을 저장하지 못해 옮기지 않았습니다 — 새로고침한 뒤 다시 하세요’', async ({ browser }) => {
     // 원본 반영 실패 응답(collab이 원본 쓰기를 거절 — 409 CONFLICT_STATE collab_rejected)을 받은 경우. 실패를 실제로 만들 수 없어 응답만 바꾼다
     const p = await newPage(browser, 'tmod');
@@ -1190,6 +1364,46 @@ test.describe('다른 영역으로 옮기기', () => {
     await expect(dlg).toBeHidden();
     await expect(treeRow(p, 'MV상품')).toBeFocused();
     expect(await docOf(p, area)).toContain('MV상품');
+  });
+
+  test('[BH-model-425] 실행 직전 계획을 다시 읽는 중 [취소] — 요청을 멈추고 창을 닫으며 옮기지 않음 · 옮기기 요청을 보낸 뒤엔 결과까지 [취소] · Esc 막힘', async ({ browser }) => {
+    // TP5105-01 — model.html 3460 ~ 3465. 다시 읽는 계획 요청(세 번째 move-plan)을 붙잡아 두고 [취소]
+    const p = await newPage(browser, 'tmod');
+    const dlg = await openMove(p, 'MV상품');
+    await dlg.getByLabel('옮길 업무 영역').selectOption(dst);
+    await expect(dlg.getByRole('button', { name: '옮기기' })).toBeEnabled();
+    const moves: string[] = [];
+    p.on('request', (r) => void (r.method() === 'POST' && /\/entities\/[^/]+\/move$/.test(r.url()) && moves.push(r.url())));
+    let release: (() => void) | null = null;
+    await p.route(/\/move-plan(\?|$)/, (r) => new Promise<void>((ok) => (release = () => void r.continue().then(ok, ok))));
+    await dlg.getByRole('button', { name: '옮기기' }).click();
+    await expect.poll(() => !!release, { message: '계획 다시 읽기 요청' }).toBe(true);
+    await expect(dlg.getByRole('button', { name: '취소' })).toBeEnabled();
+    await dlg.getByRole('button', { name: '취소' }).click();
+    await expect(dlg).toBeHidden();
+    (release as (() => void) | null)?.();
+    await p.unroute(/\/move-plan(\?|$)/);
+    await p.waitForTimeout(1500);
+    expect(moves, '닫힌 뒤 옮기기 요청 없음').toEqual([]);
+    expect(await docOf(p, area), '원본 그대로').toContain('MV상품');
+    expect(await docOf(p, dst), '대상에 없음').not.toContain('MV상품');
+    // 옮기기 요청을 보낸 뒤 — 결과가 올 때까지 [취소] 흐리게 · Esc도 닫지 않는다(응답은 대상 실패로 돌려 실제로 옮기지 않는다)
+    const d2 = await openMove(p, 'MV상품', area, false);
+    await d2.getByLabel('옮길 업무 영역').selectOption(dst);
+    await expect(d2.getByRole('button', { name: '옮기기' })).toBeEnabled();
+    let answer: (() => void) | null = null;
+    await p.route('**/entities/*/move', (r) => new Promise<void>((ok) => (answer = () => void r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'SERVER_INTERNAL', message: '저장하지 않았습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' }) }).then(ok, ok))));
+    await d2.getByRole('button', { name: '옮기기' }).click();
+    await expect.poll(() => !!answer, { message: '옮기기 요청' }).toBe(true);
+    await expect(d2.getByRole('button', { name: '취소' })).toBeDisabled();
+    // 단추 · 칸이 모두 흐려 포커스가 창 밖일 수 있다 — 창에 Esc를 직접 보낸다
+    await d2.dispatchEvent('keydown', { key: 'Escape', bubbles: true });
+    await p.waitForTimeout(300);
+    await expect(d2).toBeVisible();
+    (answer as (() => void) | null)?.();
+    await expect(toast(p, '대상 영역에 저장하지 못해 옮기지 않았습니다 — 이 영역은 원래대로 되돌렸습니다')).toBeVisible();
+    await expect(d2).toBeHidden();
+    await p.unroute('**/entities/*/move');
   });
 
   test('[BH-model-510] 연결이 끊겼거나 서버 미저장 편집이 있을 때 [옮기기] → 옮기지 않고 ‘연결이 끊겼거나 서버에 저장되지 않은 편집이 있어 지금은 옮길 수 없습니다 — 서버 저장이 확인된 뒤 옮기세요’', async ({ browser }) => {

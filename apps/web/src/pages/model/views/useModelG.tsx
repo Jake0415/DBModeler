@@ -399,6 +399,9 @@ export function useModelG(d: GDeps) {
         focus: (eid) => (focusEnt(eid), L.current.openPanel()),
         select: (eid) => (L.current.select(eid), L.current.openPanel()),
         placeHere,
+        inView: (eid) => inView(L.current.items, L.current.viewId, eid),
+        // 통합 보기는 펼친 배치로 보인다 — 놓은 자리를 논리 좌표로 한 번만 바꾼다(TP5105-06)
+        logical: (p) => unspreadPos(p, L.current.layout, L.current.spread),
         card: o.card,
       },
       o.at,
@@ -633,7 +636,7 @@ export function useModelG(d: GDeps) {
         // 시스템 전체 ERD = 조회 전용(목업 1992줄 — 편집 키 문구와 다른 짧은 문구, BH-model-112)
         if (relState().sys) return x.toast(SYS_DROP_RO, 'info');
         const at = x.canvas.current?.toFlow(ev.clientX, ev.clientY) ?? { x: 40, y: 40 };
-        if (t.area !== x.area.id) return void importRef(t.area, t.id, { at: unspreadPos(at, x.layout, x.spread) });
+        if (t.area !== x.area.id) return void importRef(t.area, t.id, { at });
         return placeHere(t.id, at);
       }
       let term: DictSearchItem | null = null;

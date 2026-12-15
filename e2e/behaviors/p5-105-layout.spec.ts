@@ -164,6 +164,50 @@ test('[BH-model-106][DG-R02] 적용 → ‘배치 계산 중…’ 비활성 · 
   expect(after).not.toEqual(before);
 });
 
+test('[BH-model-106] 통합 보기에서 자동 배치 → ‘… · 논리 배치에 저장(물리 배치는 그대로) · …’ · 서버본 논리 좌표(전체 보기) 반영 · 물리 좌표(물리 보기) 그대로', async ({ browser }) => {
+  // TP5105-10 — 목업 model.html 2363(m0 === 'A'). 물리 배치(예약 보기 phys)를 공동 편집 쓰기로 먼저 놓는다(DB 직접 쓰기 없음)
+  const p = await newPage(browser, 'tmod');
+  const PHYS = IDS.map((entity, i) => ({ entity, x: 600 + i * 40, y: 500 }));
+  const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${await editVer(p)}`, sid: await sidOf(p.context()) });
+  try {
+    await waitUntil(() => ws.of('seq').length > 0, 15_000, '서버본 반영 순번');
+    const before = ws.acked;
+    transactAtomic(ws.doc, (d) => {
+      if (!liveItems(d).views.some((v) => v.id === 'phys')) addView(d, { id: 'phys', name: '물리', pos: PHYS });
+    });
+    await waitUntil(() => ws.acked > before || ws.of('reject').length > 0, 20_000, '물리 배치 저장 ACK');
+    expect(ws.of('reject')).toEqual([]);
+  } finally {
+    ws.destroy();
+  }
+  const viewPos = async (id: string) => {
+    const c = await CollabClient.open({ url: collab!.url, name: `model:${area}:${await editVer(p)}`, sid: await sidOf(p.context()) });
+    try {
+      await waitUntil(() => c.of('seq').length > 0, 15_000, '서버본 반영 순번');
+      return Object.fromEntries((liveItems(c.doc).views.find((x) => x.id === id)?.pos ?? []).map((q) => [q.entity, { x: q.x, y: q.y }]));
+    } finally {
+      c.destroy();
+    }
+  };
+  const physBefore = await viewPos('phys');
+  expect(Object.keys(physBefore).length, '물리 배치가 놓임').toBe(IDS.length);
+  await openModel(p);
+  // 논리 좌표를 한 줄로 겹쳐 놓아 자동 배치가 반드시 바꾸게 한다(앞 시험이 Ctrl+Z로 되돌려 두었다)
+  const logicalBefore = await serverPos(p);
+  await p.getByRole('button', { name: '통합', exact: true }).click();
+  await expect(p.getByRole('button', { name: '통합', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await p.locator('#b-layout').click();
+  await p.getByRole('dialog', { name: '계층 자동 배치' }).getByRole('button', { name: '자동 배치 적용' }).click();
+  await expect(toast(p, '계층 자동 배치를 적용했습니다 · 논리 배치에 저장(물리 배치는 그대로) · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기')).toBeVisible({ timeout: 30_000 });
+  // 논리 좌표(전체 보기)는 바뀌고 물리 좌표(물리 보기)는 그대로
+  await expect.poll(async () => JSON.stringify(await serverPos(p)) !== JSON.stringify(logicalBefore), { timeout: 20_000, message: '논리 좌표 반영' }).toBe(true);
+  expect(await viewPos('phys'), '물리 좌표 그대로').toEqual(physBefore);
+  // 되돌려 다음 시험의 출발점을 같게
+  await p.locator('#cv').focus();
+  await p.keyboard.press('Control+z');
+  await expect.poll(() => serverPos(p), { timeout: 20_000 }).toEqual(logicalBefore);
+});
+
 test('[BH-model-107] 계산 중 [취소] → 위치 그대로 · ‘자동 배치를 취소했습니다 — 위치는 그대로입니다’', async ({ browser }) => {
   const p = await newPage(browser, 'tmod');
   await openModel(p);

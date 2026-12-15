@@ -5,7 +5,9 @@
  * - 영향 목록 = move-plan?to=(함께 옮길 속성 · 자기 참조, 끊길 관계, 일반 속성으로 남을 FK, 이 엔터티를 참조하는 영역, 결재 · 감사, Ctrl+Z 안내).
  * - [옮기기]: 연결이 끊겼거나 서버에 저장되지 않은 편집이 있으면 서버에 보내지 않는다(510). 실행 직전 계획을 다시 읽어 baseSeq(원본 저장 확인)와 대상 판정을 새로 받고,
  *   결과 불명은 같은 Idempotency-Key로 다시 보낸다(movePort.runMove).
- * - [취소] · Esc = 닫고 연 곳으로 포커스(425 — 부르는 쪽 onCancel).
+ * - [취소] · Esc = 닫고 연 곳으로 포커스(425 — 부르는 쪽 onCancel). 실행 직전 계획을 다시 읽는 중이면 그 요청을 중단해 보내지 않고,
+ *   옮기기 요청을 보낸 뒤에는 결과를 확인할 때까지 [취소] · Esc를 막는다(TP5105-01).
+ * - 현재 대상의 영향 목록을 읽을 때까지 [옮기기]를 막고, 대상을 바꾸면 이전 영향을 지우며, 읽기 실패는 이유를 띄운다(TP5105-02).
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ApiClient, EntityMovePlan, EntityMoveResult } from '@neodb/api-client';
@@ -37,9 +39,12 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
   const [plan, setPlan] = useState<EntityMovePlan | null>(null);
   const [planErr, setPlanErr] = useState<string | null>(null);
   const [to, setTo] = useState<string>('');
-  const [impact, setImpact] = useState<EntityMovePlan['impact']>(null);
+  /** 영향 — 어느 대상의 것인지 함께(TP5105-02: 대상을 바꾸면 이전 대상의 영향은 쓰지 않는다) */
+  const [imp, setImp] = useState<{ to: string; data: EntityMovePlan['impact']; err: string | null } | null>(null);
   const [why, setWhy] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** 'plan' = 실행 직전 계획 다시 읽는 중(취소하면 중단) · 'post' = 옮기기 요청을 보냄(결과까지 취소 막음) — TP5105-01 */
+  const [busy, setBusy] = useState<false | 'plan' | 'post'>(false);
+  const run = useRef<AbortController | null>(null);
   const sel = useRef<HTMLSelectElement>(null);
   const no = useRef<HTMLButtonElement>(null);
   const P = useRef(p);
@@ -61,25 +66,40 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
   }, [p.api, p.from, p.entity.id]);
   // 고른 대상의 영향
   useEffect(() => {
-    if (!to) return setImpact(null);
-    let off = false;
-    void getMovePlan(p.api, p.from, p.entity.id, to).then((r) => {
-      if (!off && r.ok) setImpact(r.data.impact);
-    });
-    return () => {
-      off = true;
-    };
+    setImp(null);
+    if (!to) return;
+    const ctl = new AbortController();
+    void getMovePlan(p.api, p.from, p.entity.id, to, ctl.signal)
+      .then((r) => {
+        if (ctl.signal.aborted) return;
+        setImp(r.ok ? { to, data: r.data.impact, err: null } : { to, data: null, err: failureSentence('옮길 때의 영향을 읽지 못했습니다', r.error) });
+      })
+      .catch(() => {
+        if (!ctl.signal.aborted) setImp({ to, data: null, err: failureSentence('옮길 때의 영향을 읽지 못했습니다') });
+      });
+    return () => ctl.abort();
   }, [p.api, p.from, p.entity.id, to]);
+  // 닫히면(언마운트) 진행 중인 계획 다시 읽기를 멈춘다
+  useEffect(() => () => run.current?.abort(), []);
 
   const targets = plan?.targets ?? [];
   const cur = targets.find((t) => t.areaId === to) ?? null;
-  const reason = planErr ?? why ?? (!plan ? null : !targets.length ? MOVE_NO_OTHER : cur && !cur.ok ? (cur.msg ?? '이 영역으로는 옮길 수 없습니다') : null);
-  const blocked = !plan || !!reason || busy;
+  const mine = imp && imp.to === to ? imp : null;
+  const impact = mine?.data ?? null;
+  const reason = planErr ?? why ?? (!plan ? null : !targets.length ? MOVE_NO_OTHER : cur && !cur.ok ? (cur.msg ?? '이 영역으로는 옮길 수 없습니다') : (mine?.err ?? null));
+  // 현재 대상의 영향 목록이 준비될 때까지 실행을 막는다(TP5105-02 — 목업 3444 ~ 3454는 열 때 이미 계산돼 있다)
+  const blocked = !plan || !!reason || !!busy || (!!cur && cur.ok && !mine?.data);
+  const cancel = () => {
+    if (busy === 'post') return; // 보낸 뒤엔 결과 확인까지 닫지 않는다
+    run.current?.abort();
+    p.onCancel();
+  };
   // 열면 대상 칸(못 옮기면 [취소])에 포커스(목업 3462)
   // 읽는 동안은 [취소]에 두어 Esc가 먹게 하고, 다 읽으면 옮길 수 있을 때만 대상 칸으로(목업 3462 — 못 옮기면 [취소] 그대로)
   const ready = !!plan || !!planErr;
   const canGo = useRef(false);
-  canGo.current = !blocked;
+  // 포커스는 대상이 옮길 수 있는 영역인지로만 정한다(영향 목록은 뒤따라 읽힌다)
+  canGo.current = !!plan && !planErr && !!cur?.ok;
   useEffect(() => {
     no.current?.focus();
   }, []);
@@ -92,22 +112,29 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
     if (!to) return setWhy('대상 영역을 고르세요');
     if (!x.canWrite()) return setWhy('이 영역을 지금 편집할 수 없습니다');
     if (!x.saved()) return setWhy(MOVE_UNSAVED);
-    setBusy(true);
+    const ctl = new AbortController();
+    run.current = ctl;
+    setBusy('plan');
     try {
-      // 실행 직전 다시 판정 — 그사이 모델 · 대상 상태가 바뀌었을 수 있다(목업 3467 plan())
-      const fresh = await getMovePlan(x.api, x.from, x.entity.id, to);
+      // 실행 직전 다시 판정 — 그사이 모델 · 대상 상태가 바뀌었을 수 있다(목업 3467 plan()). 이 사이 [취소] · Esc면 중단하고 보내지 않는다(TP5105-01)
+      const fresh = await getMovePlan(x.api, x.from, x.entity.id, to, ctl.signal).catch(() => null);
+      if (ctl.signal.aborted) return;
+      if (!fresh) return setWhy(failureSentence('옮기지 않았습니다'));
       if (!fresh.ok) return setWhy(failureSentence("옮기지 않았습니다", fresh.error));
       setPlan(fresh.data);
-      setImpact(fresh.data.impact);
+      setImp({ to, data: fresh.data.impact, err: null });
       const t = fresh.data.targets.find((y) => y.areaId === to);
       if (!t || !t.ok) return setWhy(t?.msg ?? '이 영역으로는 옮길 수 없습니다');
       if (!P.current.saved()) return setWhy(MOVE_UNSAVED);
+      if (ctl.signal.aborted) return;
+      setBusy('post');
       const o = await runMove({ api: x.api, from: x.from, entityId: x.entity.id, to, baseSeq: fresh.data.baseSeq, actor: x.actor, key: newKey() }, undefined, x.waits);
       if (o.kind === 'ok') return P.current.onMoved(o.data, t.name);
       if (o.kind === 'deny') return setWhy(o.msg);
       P.current.onFail(o.text);
     } finally {
-      setBusy(false);
+      if (run.current === ctl) run.current = null;
+      if (!ctl.signal.aborted) setBusy(false);
     }
   };
 
@@ -123,7 +150,7 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
       aria-labelledby={`${id}-t`}
       onKeyDown={(ev) => {
         ev.stopPropagation();
-        if (ev.key === 'Escape') p.onCancel();
+        if (ev.key === 'Escape') cancel();
       }}
     >
       <div className="modal">
@@ -133,7 +160,7 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
         <div className="m-body">
           <div className="field">
             <label htmlFor={`${id}-to`}>옮길 업무 영역</label>
-            <select className="input" id={`${id}-to`} ref={sel} aria-describedby={`${id}-why`} value={to} disabled={!plan || busy} onChange={(ev) => (setWhy(null), setTo(ev.target.value))}>
+            <select className="input" id={`${id}-to`} ref={sel} aria-describedby={`${id}-why`} value={to} disabled={!plan || !!busy} onChange={(ev) => (setWhy(null), setTo(ev.target.value))}>
               {targets.map((t) => (
                 <option key={t.areaId} value={t.areaId} disabled={!t.ok}>
                   {t.name}
@@ -176,7 +203,7 @@ export function MoveEntityDialog(p: MoveEntityDialogProps) {
           </ul>
         </div>
         <div className="m-foot">
-          <button type="button" className="btn" ref={no} onClick={p.onCancel}>
+          <button type="button" className="btn" ref={no} disabled={busy === 'post'} title={busy === 'post' ? '옮기는 중입니다 — 결과를 확인한 뒤 닫힙니다' : undefined} onClick={cancel}>
             취소
           </button>
           <button type="button" className="btn primary" disabled={blocked} onClick={() => void go()}>

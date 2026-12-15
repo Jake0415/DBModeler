@@ -1,7 +1,7 @@
 // T-P5-105 — 엔터티 다른 영역으로 옮기기: 결과 분류 · 결과 불명 재시도(같은 Idempotency-Key) · 끝난 토스트 문구(목업 model.html 3427 ~ 3497)
 import { describe, expect, it } from 'vitest';
 import type { ApiClient, ApiResult, EntityMoveResult } from '@neodb/api-client';
-import { classifyMove, movedText, MOVE_SRC_FAIL, MOVE_TGT_FAIL, MOVE_UNKNOWN, MOVE_UNSAVED, runMove } from '../src/pages/model/move/movePort';
+import { classifyMove, movedText, MOVE_FORBIDDEN, MOVE_FORBIDDEN_SCOPE, MOVE_SRC_FAIL, MOVE_TGT_FAIL, MOVE_UNKNOWN, MOVE_UNSAVED, runMove } from '../src/pages/model/move/movePort';
 
 const OK: EntityMoveResult = {
   fromAreaId: 'a', toAreaId: 'b', entityId: 'e1', newEntityId: 'e1', cut: 1, fkToPlain: 1, refsFollowed: [], refsLater: [{ areaId: 'c', name: '정산' }],
@@ -38,6 +38,11 @@ describe('classifyMove', () => {
     const r = classifyMove(fail(401, 'SESSION_EXPIRED'));
     expect(r.kind).toBe('fail');
     expect(r.kind === 'fail' && r.text).toMatch(/^옮기지 않았습니다\. /);
+  });
+  it('[BH-model-421] TP5105-05 detail.msg 없는 403 FORBIDDEN · FORBIDDEN_SCOPE = 권한 거절 이유(원본 저장 실패 아님)', () => {
+    expect(classifyMove(fail(403, 'FORBIDDEN'))).toEqual({ kind: 'deny', msg: MOVE_FORBIDDEN });
+    expect(classifyMove(fail(403, 'FORBIDDEN', { reason: 'no_edit', side: 'target' }))).toEqual({ kind: 'deny', msg: MOVE_FORBIDDEN });
+    expect(classifyMove(fail(403, 'FORBIDDEN_SCOPE'))).toEqual({ kind: 'deny', msg: MOVE_FORBIDDEN_SCOPE });
   });
 });
 
@@ -78,6 +83,11 @@ describe('runMove — 결과 불명은 같은 키로 다시', () => {
 describe('movedText', () => {
   it('[BH-model-422] 끊긴 관계 · 다음 버전 참조', () => {
     expect(movedText('주문내역', '주문', OK)).toBe('‘주문내역’을(를) 주문(으)로 옮겼습니다 · 관계 1개 끊김 · 정산의 참조는 다음 버전에서 갱신');
-    expect(movedText('고객', '영업', { cut: 0, refsLater: [] })).toBe('‘고객’을(를) 영업(으)로 옮겼습니다');
+    expect(movedText('고객', '영업', { cut: 0, refsFollowed: [], refsLater: [] })).toBe('‘고객’을(를) 영업(으)로 옮겼습니다');
+  });
+  it('[BH-model-422] TP5105-03 참조 따라감(refsFollowed) · 다음 버전(refsLater) 둘 다 표시', () => {
+    expect(movedText('고객', '주문', { cut: 0, refsFollowed: [{ areaId: 'd', name: '배송' }], refsLater: [{ areaId: 'c', name: '정산' }] })).toBe(
+      '‘고객’을(를) 주문(으)로 옮겼습니다 · 배송의 참조는 새 원본을 가리킴 · 정산의 참조는 다음 버전에서 갱신',
+    );
   });
 });

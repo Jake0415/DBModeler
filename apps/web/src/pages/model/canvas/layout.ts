@@ -4,7 +4,7 @@
  * 결과(위치)는 화면이 한 번의 transactAtomic(edits.setPositions)으로 쓴다.
  */
 import type { LiveItems } from '@neodb/model-doc';
-import { snap } from './toFlow';
+import { snap, type Layout } from './toFlow';
 
 interface ElkNode {
   id: string;
@@ -22,6 +22,9 @@ export interface LayoutEngine {
 }
 
 export const CANCELLED = '자동 배치를 취소했습니다';
+/** 끝난 토스트(목업 model.html 2363) — 통합 보기(A)는 논리 배치에 저장하고 물리 배치는 그대로라 그 말을 덧붙인다(TP5105-10) */
+export const layoutDoneText = (layout: Layout): string =>
+  `계층 자동 배치를 적용했습니다${layout === 'A' ? ' · 논리 배치에 저장(물리 배치는 그대로)' : ''} · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기`;
 
 export async function runLayout(
   engine: LayoutEngine,

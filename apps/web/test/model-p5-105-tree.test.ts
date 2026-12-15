@@ -34,4 +34,13 @@ describe('트리 메뉴 — 옮기기 · 참조 추가', () => {
     expect(hereWhy(HERE, 'src', 'cust')).toBeNull();
     expect(menu(data(), 'e:cust', { ...HERE, refs: [{ area: 'src', id: 'cust' }] })[0]!.why).toBe('이미 지금 영역에서 참조하고 있습니다');
   });
+  it('[BH-model-415] TP5105-07 원본에 확정본이 없으면 흐리게 + ‘<원본>에는 아직 확정본이 없어 …’(메뉴를 열 때 원본 확정 여부 반영)', () => {
+    const NOBASE = '영업에는 아직 확정본이 없어 참조할 수 없습니다 — 원본이 확정된 뒤 참조합니다';
+    expect(hereWhy(HERE, 'src', 'cust', false, '영업')).toBe(NOBASE);
+    expect(hereWhy(HERE, 'src', 'cust', true, '영업')).toBeNull();
+    const rows = treeRows(data(), new Set(), { q: '', flt: { kind: '', st: '' } as never, areaHit: false });
+    const row = rows.find((r) => r.key === 'e:cust')!;
+    expect(menuOf(data(), row, { here: HERE, srcConfirmed: false })[0]).toMatchObject({ id: 'addref', why: NOBASE });
+    expect(menuOf(data(), row, { here: HERE, srcConfirmed: true })[0]).toMatchObject({ id: 'addref', why: null });
+  });
 });

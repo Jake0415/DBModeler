@@ -113,6 +113,80 @@ describe('MoveEntityDialog', () => {
     await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/^옮길 영역을 읽지 못했습니다\. /));
     expect((goBtn() as HTMLButtonElement).disabled).toBe(true);
   });
+  it('[BH-model-425] TP5105-01 실행 직전 계획을 다시 읽는 중 [취소] = 요청 중단 · 닫힌 뒤 옮기기를 보내지 않음', async () => {
+    let n = 0, release: (v: unknown) => void = () => {}, sig: AbortSignal | undefined;
+    const posts: unknown[] = [];
+    const api = {
+      call: vi.fn(async (op: string, req: { query?: { to?: string }; signal?: AbortSignal }) => {
+        if (op === 'modelEntitiesGetMovePlan') {
+          n++;
+          const v = { ok: true, status: 200, etag: null, data: { ...PLAN(), impact: req.query?.to ? IMPACT : null } };
+          if (n < 3) return v;
+          sig = req.signal;
+          return new Promise((ok) => (release = () => ok(v)));
+        }
+        posts.push(req);
+        return OK;
+      }),
+    } as unknown as ApiClient;
+    const p = open(api);
+    await waitFor(() => expect((goBtn() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(n).toBe(3));
+    const no = screen.getByRole('button', { name: '취소' }) as HTMLButtonElement;
+    expect(no.disabled).toBe(false);
+    fireEvent.click(no);
+    expect(p.onCancel).toHaveBeenCalledTimes(1);
+    expect(sig?.aborted).toBe(true);
+    release(null);
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(posts).toHaveLength(0);
+    expect(p.onMoved).not.toHaveBeenCalled();
+  });
+  it('[BH-model-425] TP5105-01 옮기기 요청을 보낸 뒤에는 결과가 올 때까지 [취소] · Esc 막힘', async () => {
+    let release: (v: unknown) => void = () => {};
+    const api = {
+      call: vi.fn(async (op: string, req: { query?: { to?: string } }) => {
+        if (op === 'modelEntitiesGetMovePlan') return { ok: true, status: 200, etag: null, data: { ...PLAN(), impact: req.query?.to ? IMPACT : null } };
+        return new Promise((ok) => (release = ok));
+      }),
+    } as unknown as ApiClient;
+    const p = open(api);
+    await waitFor(() => expect((goBtn() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(goBtn());
+    const no = screen.getByRole('button', { name: '취소' }) as HTMLButtonElement;
+    await waitFor(() => expect(no.disabled).toBe(true));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent.click(no);
+    expect(p.onCancel).not.toHaveBeenCalled();
+    release(OK);
+    await waitFor(() => expect(p.onMoved).toHaveBeenCalledWith(OK.data, '주문'));
+  });
+  it('[BH-model-419] TP5105-02 현재 대상의 영향을 다 읽기 전엔 [옮기기] 막음 · 대상 바꾸면 이전 영향 지움 · 조회 실패 이유', async () => {
+    const pend: Record<string, (v: unknown) => void> = {};
+    const plan = PLAN({ targets: [{ areaId: B, name: '주문', ok: true, reason: null, msg: null }, { areaId: C, name: '정산', ok: true, reason: null, msg: null }] });
+    const api = {
+      call: vi.fn(async (op: string, req: { query?: { to?: string } }) => {
+        const to = req.query?.to;
+        if (!to) return { ok: true, status: 200, etag: null, data: plan };
+        return new Promise((ok) => (pend[to] = ok));
+      }),
+    } as unknown as ApiClient;
+    open(api);
+    const sel = (await screen.findByLabelText('옮길 업무 영역')) as HTMLSelectElement;
+    await waitFor(() => expect(pend[B]).toBeTruthy());
+    expect((goBtn() as HTMLButtonElement).disabled).toBe(true);
+    pend[B]!({ ok: true, status: 200, etag: null, data: { ...plan, impact: IMPACT } });
+    await waitFor(() => expect((goBtn() as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole('dialog').textContent).toContain('고객 → 주문내역');
+    fireEvent.change(sel, { target: { value: C } });
+    await waitFor(() => expect(pend[C]).toBeTruthy());
+    expect(screen.getByRole('dialog').textContent).not.toContain('고객 → 주문내역');
+    expect((goBtn() as HTMLButtonElement).disabled).toBe(true);
+    pend[C]!({ ok: false, status: 503, error: { code: 'SERVER_INTERNAL', message: '서버 오류. 잠시 뒤 다시 하세요. 계속되면 관리자에게 문의하세요' } });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/^옮길 때의 영향을 읽지 못했습니다\. /));
+    expect((goBtn() as HTMLButtonElement).disabled).toBe(true);
+  });
   it('[BH-model-425] Esc · [취소] = onCancel', async () => {
     const { api } = apiOf();
     const p = open(api);

@@ -45,6 +45,7 @@ function deps(doc: Y.Doc, api: ApiClient, over: Partial<RefImportDeps> = {}): Re
   return {
     api, doc, here: HERE, sysAreas: [{ id: HERE, name: '지금' }, { id: SRC, name: '영업' }, { id: NOCONF, name: '주문' }], viewId: 'all',
     guard: () => true, toast: (t) => void toasts.push(t), undoAct: () => ({ label: '실행 취소', fn: () => undefined }), focus: vi.fn(), placeHere: vi.fn(), select: vi.fn(),
+    inView: () => false, logical: (p) => p,
     toasts, ...over,
   };
 }
@@ -103,6 +104,42 @@ describe('addRef', () => {
     const d = deps(doc, apiOf().api, { viewId: 'v-user' });
     await addRef(SRC, 'cust', d, { x: 1, y: 2 });
     expect(d.placeHere).toHaveBeenCalledWith('r1', { x: 1, y: 2 });
+  });
+  it('[BH-model-111] TP5105-08 카드 — 화면이 아직 모르는 중복도 서버 판정으로 막는다: already_ref = ‘이미 이 영역에서 참조 중입니다’ · 같은 id 엔터티(localId가 다름) = ‘… 참조로 가져올 필요가 없습니다’', async () => {
+    const cand = (row: Record<string, unknown>) => ({
+      ok: true, status: 200, etag: null,
+      data: { areaId: HERE, items: [{ areaId: SRC, name: '영업', baseVer: 2, reason: null, msg: null, entities: [{ id: 'cust', name: '고객', phys: 'TB_CUST', ok: true, reason: null, msg: null, localId: 'cust', ...row }] }] },
+    });
+    const doc = docWith();
+    const d = deps(doc, apiOf({ cand: cand({ ok: false, reason: 'already_ref', msg: '이미 참조하고 있습니다 — ‘고객’', localId: null }) }).api, { card: true });
+    expect(await addRef(SRC, 'cust', d)).toBeNull();
+    expect(d.toasts).toEqual(['이미 이 영역에서 참조 중입니다']);
+    const d2 = deps(doc, apiOf({ cand: cand({ localId: `${SRC}_cust` }) }).api, { card: true });
+    expect(await addRef(SRC, 'cust', d2)).toBeNull();
+    expect(d2.toasts).toEqual(['이 업무 영역에 ‘고객’이(가) 이미 있어 참조로 가져올 필요가 없습니다']);
+    expect(liveItems(doc).entities, '문서 그대로').toHaveLength(0);
+  });
+  it('[BH-model-398] TP5105-06 사용자 보기에 이미 놓인 참조 = 배치하지 않고 ‘이미 참조하고 있습니다’ + 위치 맞춤', async () => {
+    const doc = docWith([{ id: 'r1', name: '고객', phys: 'TB_CUST', ref: { area: SRC, id: 'cust', ver: 1 }, attrs: [] }]);
+    const d = deps(doc, apiOf().api, { viewId: 'v-user', inView: (id) => id === 'r1' });
+    expect(await addRef(SRC, 'cust', d, { x: 1, y: 2 })).toBeNull();
+    expect(d.placeHere).not.toHaveBeenCalled();
+    expect(d.focus).toHaveBeenCalledWith('r1');
+    expect(d.toasts).toEqual(['이미 참조하고 있습니다 — ‘고객’']);
+  });
+  it('[BH-model-398] TP5105-06 놓은 좌표(화면 좌표)는 새로 넣을 때만 논리 좌표로 한 번 바꾼다 · 이미 참조 배치엔 그대로 넘긴다', async () => {
+    const logical = vi.fn((p: { x: number; y: number }) => ({ x: p.x * 2, y: p.y * 2 }));
+    const doc = docWith();
+    const d = deps(doc, apiOf().api, { logical });
+    await addRef(SRC, 'cust', d, { x: 100, y: 48 });
+    expect(logical).toHaveBeenCalledTimes(1);
+    const pos = (doc.getMap('views').get('all') as Y.Map<unknown>).get('pos') as Y.Map<{ x: number; y: number }>;
+    expect(pos.get('cust')).toEqual({ x: 200, y: 96 });
+    const doc2 = docWith([{ id: 'r1', name: '고객', phys: 'TB_CUST', ref: { area: SRC, id: 'cust', ver: 1 }, attrs: [] }]);
+    const d2 = deps(doc2, apiOf().api, { viewId: 'v-user', logical });
+    await addRef(SRC, 'cust', d2, { x: 7, y: 9 });
+    expect(d2.placeHere).toHaveBeenCalledWith('r1', { x: 7, y: 9 });
+    expect(logical).toHaveBeenCalledTimes(1);
   });
   it('[BH-model-111] 시스템 ERD 카드 — 이미 참조 중 = ‘이미 이 영역에서 참조 중입니다’ · 같은 엔터티가 이 영역에 = ‘… 참조로 가져올 필요가 없습니다’', async () => {
     const ref = docWith([{ id: 'r1', name: '고객', phys: 'TB_CUST', ref: { area: SRC, id: 'cust', ver: 1 }, attrs: [] }]);
