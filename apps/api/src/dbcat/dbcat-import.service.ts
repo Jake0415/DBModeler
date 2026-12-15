@@ -7,7 +7,8 @@
  *  ④ 요청 시점 계정(DB에서 다시 읽음 — 실행은 세션 rev까지)이 ②를 잃었으면 403 FORBIDDEN_STALE_PERMISSION
  *  ⑤ 시스템 사용 중지 · 삭제 → 409 DBCAT_WRITE_LOCKED(C1과 같은 코드) · 최신 판 아님 → 409 DBCAT_SNAPSHOT_NOT_LATEST(C3-2)
  *  ⑥ 대상 영역 작업 버전 아님 → 409 CONFLICT_STATE · 결재 중 → 409 LOCK_HELD(model-imports와 같음)
- *  ⑦ 계획(dbcat-import-plan) — 실행은 서명 · rev가 미리보기 때와 다르면 409 DBCAT_IMPORT_STALE
+ *  ⑦ 계획(dbcat-import-plan) — 실행은 서명 · rev가 미리보기 때와 다르면 409 DBCAT_IMPORT_STALE(가져올 것 0의 422보다 먼저), 적용 계획은 미리보기와 같은 계획
+ *  ⑧ 적용 직전 — 원천 행 FOR SHARE를 collab 응답까지 쥐고 최신 판을 다시 봄(판 저장과 직렬화) · 그사이 새 판이면 409 DBCAT_IMPORT_STALE
  * 쓰기는 model-imports 공개 경로(ModelImportsService.importFromDbcat) — 다른 모듈 표를 직접 쓰지 않는다.
  */
 import { Injectable } from '@nestjs/common';
@@ -22,7 +23,7 @@ import { ModelImportsService } from '../model-imports/model-imports.service.js';
 import { loadActorRow, loadPlanContext, rulesCtx, type PlanContext } from '../model-imports/plan-context.js';
 import { lastSnapshotId, loadSource, snapshotOwner, srcTarget, sysState, throwGate, type Q, type WriteOrigin } from './dbcat-access.js';
 import { loadSnapData } from './dbcat-data.js';
-import { parseImportBody, planImport, type ImportCountsDto, type ImportPlanDto } from './dbcat-import-plan.js';
+import { assertImportable, parseImportBody, planImport, type ImportCountsDto, type ImportPlanDto } from './dbcat-import-plan.js';
 
 const AREA = schema.areas, MV = schema.modelVersions;
 const forbidden = (why: string) => fail('DBCAT_IMPORT_FORBIDDEN', undefined, { detail: { why } });
@@ -50,7 +51,7 @@ export class DbcatImportService {
   }
 
   /** ①~⑦ — db = 미리보기는 풀, 실행은 잠그는 트랜잭션 */
-  private async judge(db: Q, actor: Actor, snapshotId: string, areaId: string, tables: readonly string[], tx: { tx: DbTx; origin: WriteOrigin } | null): Promise<{ plan: ImportPlanDto; ctx: PlanContext; draft: ReturnType<typeof planImport>['draft']; seq: number }> {
+  private async judge(db: Q, actor: Actor, snapshotId: string, areaId: string, tables: readonly string[], tx: { tx: DbTx; origin: WriteOrigin } | null): Promise<ReturnType<typeof planImport> & { ctx: PlanContext; seq: number }> {
     const o = await this.assertImportScope(actor, snapshotId);
     const code = o.systemCode;
     const s = await sysState(db, code, !!tx);
@@ -72,18 +73,20 @@ export class DbcatImportService {
     const ctx = await loadPlanContext(db, { systemCode: code, targetAreaId: area.id, viewer: fresh });
     if (!ctx || !ctx.target || ctx.target.ver !== v.ver) throw fail('CONFLICT_STATE', { action: '가져오' }, { detail: { reason: 'confirmed' } });
     const seq = ctx.target.seq;
-    const { plan, draft } = planImport({
+    const r = planImport({
       snap: { id: o.id, sourceId: src.id, systemCode: code }, src: { dbms: src.dbms as DbcatDbms, schemas: src.schemas, ex: src.ex as Partial<DbcatExRules> | null },
       data: await loadSnapData(db, o.id), area: { id: area.id, name: area.name }, ver: v.ver, rev: seq, areas: ctx.areas, tables,
     });
-    return { plan, ctx, draft, seq };
+    return { ...r, ctx, seq };
   }
 
   /** 가져오기 미리보기(dbcatImportPreview) — 저장하지 않는다. 응답 sig · rev를 실행 요청에 그대로 */
   async preview(actor: Actor, snapshotId: string, body: unknown): Promise<ImportPlanDto> {
     await this.assertImportScope(actor, snapshotId); // 본문 검사보다 권한 먼저(있는 판인지 · 범위)
     const b = parseImportBody(body, false);
-    return (await this.judge(this.db, actor, snapshotId, b.areaId, b.tables, null)).plan;
+    const { plan } = await this.judge(this.db, actor, snapshotId, b.areaId, b.tables, null);
+    assertImportable(plan);
+    return plan;
   }
 
   /**
@@ -106,11 +109,18 @@ export class DbcatImportService {
       },
     }, async (tx) => {
       const j = await this.judge(tx, actor, snapshotId, b.areaId, b.tables, { tx, origin });
-      // ⑦ 계획 서명 · 저장본 rev — 미리보기 뒤 모델 · 판 · 판정이 바뀌었으면 쓰지 않는다
+      // ⑦ 계획 서명 · 저장본 rev — 미리보기 뒤 모델 · 판 · 판정이 바뀌었으면 쓰지 않는다. 변경 판정이 먼저, 가져올 것 0(422)은 변경이 없을 때만(TP5209-03)
       if (j.plan.sig !== b.sig || j.plan.rev !== b.rev) throw fail('DBCAT_IMPORT_STALE', undefined, { detail: { rev: j.plan.rev } });
+      assertImportable(j.plan);
       plan = j.plan;
       srcText = srcTarget(await loadSource(tx, o.sourceId));
-      return { draft: j.draft, ver: j.plan.ver, seq: j.seq, ctx: j.ctx };
+      // 적용 계획은 미리보기와 같은 계획(TP5209-02) — model-imports는 다시 판정하지 않고 그대로 저장 · 보낸다
+      return { draft: j.draft, plan: j.apply, ver: j.plan.ver, seq: j.seq, ctx: j.ctx };
+    }, async (tx) => {
+      // 적용 직전(TP5209-04) — 원천 행을 FOR SHARE로 잡고 collab 적용이 끝날 때까지 놓지 않는다(판 저장은 FOR UPDATE라 그동안 기다림).
+      // 준비 트랜잭션 커밋 뒤 그사이 새 판이 저장됐으면 쓰지 않고 409 DBCAT_IMPORT_STALE(why = 최신 판 아님)
+      const src = await loadSource(tx, o.sourceId, 'share');
+      if ((await lastSnapshotId(tx, src.id)) !== o.id) throw fail('DBCAT_IMPORT_STALE', undefined, { detail: { why: DBCAT_IMPORT_WHY.notLatest } });
     });
     const p = plan as unknown as ImportPlanDto;
     return { importId: r.importId, areaId: p.areaId, ver: r.ver, changeBatchId: r.changeBatchId, viewName: dbcatImportViewName(o.id), counts: p.counts };

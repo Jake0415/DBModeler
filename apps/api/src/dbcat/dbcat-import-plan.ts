@@ -6,7 +6,7 @@
  */
 import {
   DBCAT_IMPORT_WHY, MODEL_DEF_DRAFT_VER, dbcatExMatcher, dbcatExRules, dbcatImportCands, dbcatImportSig, dbcatWriteGate,
-  type Actor, type DbcatData, type DbcatDbms, type DbcatExRules, type DbcatImportVerdict, type ModelDefDraft, type ModelDefDraftColumn, type ModelDefDraftTable,
+  type Actor, type DbcatData, type DbcatDbms, type DbcatExRules, type DbcatImportVerdict, type ModelDefDraft, type ModelDefDraftColumn, type ModelDefDraftTable, type ModelDefPlan, type PlanRelation,
 } from '@neodb/domain';
 import { canUser, type PlanArea } from '@neodb/rules';
 import { fail } from '../common/errors.js';
@@ -70,9 +70,10 @@ const up = (x: string) => String(x).toUpperCase();
  * 계획 + 초안. 판정(§3-1 · §3-2): 뷰 · 구체화 뷰 · 제외 규칙(테이블) = 뺌, 같은 시스템 어느 영역의 작업본 · 확정본에 같은 물리명(대소문자 무시) = 건너뜀
  * (열람 밖 영역은 이름 대신 ‘열람 권한 밖의 업무 영역’), 같은 물리명이 앞 스키마에 있으면 건너뜀(앞 하나만), 나머지 추가.
  * 관계(§3-3): FK가 함께 가져오는 테이블(스키마까지 같음) 또는 대상 영역 작업본의 기존 엔터티(물리명)를 가리키면 관계, 아니면 ‘FK 후보’만(counts.fkOnly).
- * 판에 없는 테이블을 고르면 400 VALIDATION_FORMAT, 추가가 0이면 422 DBCAT_IMPORT_EMPTY.
+ * 판에 없는 테이블을 고르면 400 VALIDATION_FORMAT. 추가 0의 422 DBCAT_IMPORT_EMPTY는 부르는 쪽이 assertImportable로(실행은 서명 비교 뒤).
+ * apply = 같은 판정 · 관계의 적용 계획(ModelDefPlan) — model-imports가 그대로 저장 · collab으로 보낸다(미리보기 건수 = 실제 반영 = 감사 건수).
  */
-export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: ModelDefDraft } {
+export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: ModelDefDraft; apply: ModelDefPlan } {
   const byKey = new Map(i.data.tables.map((t) => [`${t.s}.${t.t}`, t]));
   const missing = i.tables.filter((k) => !byKey.has(k));
   if (missing.length) throw fail('VALIDATION_FORMAT', { label: '가져올 테이블' }, { field: 'tables', detail: { missing: missing.slice(0, 20) } });
@@ -95,14 +96,16 @@ export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: Mo
     if (c?.dup) return { ...base, verdict: 'skip', why: c.dup };
     return { ...base, verdict: 'add', why: null };
   });
+  // 추가 0이어도 계획은 낸다 — 실행은 서명 · rev 비교(409 DBCAT_IMPORT_STALE)가 먼저, 그다음 assertImportable(TP5209-03 · C3 §3-4 · §5)
   const adds = tables.filter((t) => t.verdict === 'add');
-  if (!adds.length) throw fail('DBCAT_IMPORT_EMPTY', undefined, { field: 'tables' });
 
   const addKeys = new Set(adds.map((t) => t.key));
   const addNames = new Set(adds.map((t) => up(t.t)));
   const target = i.areas.find((a) => a.areaId === i.area.id);
-  const targetEnt = new Map((target?.working?.entities ?? []).map((e) => [up(e.phys), e.id]));
+  const targetEnt = new Map((target?.working?.entities ?? []).map((e) => [up(e.phys), e]));
   const rels: PlanRelDto[] = [];
+  /** 적용 계획의 관계(미리보기 rels와 같은 순서 · 같은 수 — TP5209-02) */
+  const applyRels: PlanRelation[] = [];
   let fkOnly = 0;
   /** 자식 컬럼(키) → 초안 fkCand */
   const fkCand = new Map<string, { table: string; column: string | null } | null>();
@@ -114,12 +117,27 @@ export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: Mo
     for (const [name, parts] of [...fks.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
       const p0 = parts[0]!;
       const pkey = `${p0.rs}.${p0.rt}`;
-      let parent: PlanParentDto | null = null;
-      if (addKeys.has(pkey)) parent = { kind: 'table', key: pkey, id: null };
-      else if (!addNames.has(up(p0.rt)) && targetEnt.has(up(p0.rt))) parent = { kind: 'entity', key: null, id: targetEnt.get(up(p0.rt))! };
       const fkCols = [...parts].sort((a, b) => a.pos - b.pos);
-      if (parent) {
+      let parent: PlanParentDto | null = null;
+      let applyParent: Pick<PlanRelation, 'parentKind' | 'parentPhys' | 'parentAreaId' | 'parentEntityId'> | null = null;
+      // 연결 컬럼(자식 → 부모)이 모두 실제로 있어야 관계 — collab buildImport가 잇지 못하는 관계(부모 컬럼 없음)는 세지 않고 FK 후보만(TP5209-02)
+      if (addKeys.has(pkey)) {
+        const pcols = new Set((cols.get(pkey) ?? []).map((c) => up(c.c)));
+        if (fkCols.every((k) => k.rc && pcols.has(up(k.rc)))) {
+          parent = { kind: 'table', key: pkey, id: null };
+          applyParent = { parentKind: 'file', parentPhys: p0.rt, parentAreaId: null, parentEntityId: null };
+        }
+      } else if (!addNames.has(up(p0.rt)) && targetEnt.has(up(p0.rt))) {
+        const e = targetEnt.get(up(p0.rt))!;
+        const pcols = new Set(e.attrs.map((a) => up(a.phys)));
+        if (fkCols.every((k) => k.rc && pcols.has(up(k.rc)))) {
+          parent = { kind: 'entity', key: null, id: e.id };
+          applyParent = { parentKind: 'target', parentPhys: e.phys, parentAreaId: i.area.id, parentEntityId: e.id };
+        }
+      }
+      if (parent && applyParent) {
         rels.push({ child: t.key, k: name, parent, ident: fkCols.every((k) => pk.has(k.c)), mandatory: fkCols.every((k) => pk.has(k.c) || colOf.get(k.c)?.nl === 'N') });
+        applyRels.push({ child: t.t, ...applyParent, columns: fkCols.map((k) => ({ col: k.c, parentCol: k.rc })), status: 'new', take: true });
       } else fkOnly += 1;
       // 초안 FK 후보: 부모를 이었거나, 같은 이름의 다른 스키마 테이블을 함께 가져오지 않을 때만(부모를 잘못 잇지 않게 — §3-3)
       const safe = parent !== null || !addNames.has(up(p0.rt));
@@ -154,13 +172,30 @@ export function planImport(i: PlanImportInput): { plan: ImportPlanDto; draft: Mo
     return { phys: t.t, logical: t.cm || t.t, desc: null, logicalAlts: [], descAlts: [], columns, at };
   });
 
+  // 적용 계획(TP5209-02) — 미리보기와 같은 판정 · 관계를 그대로 저장 · collab으로 보낸다(실행 때 model-imports 계획기로 관계를 다시 판정하지 않음)
+  const apply: ModelDefPlan = {
+    target: 'existing_area', areaId: i.area.id,
+    tables: adds.map((t) => ({ phys: t.t, action: 'add', matches: [], revive: null, reviveChoice: null, issues: [] })),
+    relations: applyRels,
+    summary: {
+      ok: counts.add, excluded: counts.out, dup: 0, skipped: counts.skip, revived: 0,
+      columns: draftTables.reduce((n, t) => n + t.columns.length, 0), relations: counts.rels, blocking: 0, errors: 0, warns: 0,
+    },
+  };
+
   return {
     plan: {
       snapshotId: i.snap.id, sourceId: i.snap.sourceId, systemCode: i.snap.systemCode, areaId: i.area.id, areaName: i.area.name, ver: i.ver, rev: i.rev, sig,
       tables, rels, counts,
     },
     draft: { ver: MODEL_DEF_DRAFT_VER, tables: draftTables },
+    apply,
   };
+}
+
+/** 가져올 테이블이 0이면 422 DBCAT_IMPORT_EMPTY — 미리보기는 계획 직후, 실행은 서명 · rev 비교 뒤(C3 §5 · TP5209-03) */
+export function assertImportable(plan: ImportPlanDto): void {
+  if (plan.counts.add < 1) throw fail('DBCAT_IMPORT_EMPTY', undefined, { field: 'tables' });
 }
 
 /**

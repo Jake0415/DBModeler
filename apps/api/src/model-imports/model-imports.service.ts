@@ -14,7 +14,7 @@ import {
   type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
 import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
-import { firstIssueRows, planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
+import { planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
@@ -448,17 +448,21 @@ export class ModelImportsService {
    * 조정자 결정(2026-12-15): collab에 import_dbcat 종류가 아직 없어 import_ddl 종류로 보낸다 — change_batches kind는 import_ddl,
    * 시점 이름은 ‘DDL 가져오기 전 — DB 카탈로그 <판>’(계약은 import_dbcat · ‘DB 카탈로그 가져오기 전 — …’, F-1650 · collab 별도 작업).
    * collab 주소가 없으면(개발 · 시험) 409 CONFLICT_STATE(collab_apply_pending) — 엑셀 · DDL 기존 영역과 같다.
+   * prepare가 낸 plan(미리보기 · 서명과 같은 계획)을 그대로 저장 · 보낸다(TP5209-02). beforeApply는 collab 호출을 감싼 트랜잭션에서 먼저 불린다 —
+   * 부르는 쪽이 잠금을 잡고 최신 상태를 다시 보는 자리(TP5209-04). 결과 불명 · 실패는 묶음 행을 잠그고 적용 여부를 본 뒤 버린다(TP5209-05).
    */
   async importFromDbcat(
     actor: Actor, origin: WriteOrigin,
     a: { systemCode: string; areaId: string; fileName: string; fileKey: string; sig: string; basis: { snapshotId: string; sourceId: string }; audit: { act: string; target: string; why: (s: ModelDefPlanSummary) => string; after: Record<string, unknown> } },
-    prepare: (tx: DbTx) => Promise<{ draft: ModelDefDraft; ver: number; seq: number; ctx: PlanContext }>,
+    prepare: (tx: DbTx) => Promise<{ draft: ModelDefDraft; plan: ModelDefPlan; ver: number; seq: number; ctx: PlanContext }>,
+    beforeApply: (tx: DbTx) => Promise<void>,
   ): Promise<{ importId: string; ver: number; changeBatchId: string; summary: ModelDefPlanSummary }> {
     const s = await this.db.transaction(async (tx) => {
       const p = await prepare(tx);
       if (!this.applyPort) throw stateErr('가져오', 'collab_apply_pending');
       const choices = { ...DEFAULT_IMPORT_CHOICES, skipBlocked: true };
-      const res = planModelDefCtx({ draft: p.draft, fileIssues: [], target: 'existing_area', areaId: a.areaId, dbms: p.ctx.dbms, dbmsLabel: p.ctx.dbmsLabel, typeNames: p.ctx.typeNames, choices }, p.ctx);
+      // 부르는 쪽 계획(미리보기 · 서명 · 감사 건수와 같은 계획)을 그대로 쓴다 — 다른 계획기로 관계를 다시 판정하지 않는다(TP5209-02)
+      const res = { plan: p.plan };
       if (importCommitGate('existing_area', res.plan.summary, choices) !== 'ok') throw fail('DBCAT_IMPORT_EMPTY', undefined, { detail: { summary: res.plan.summary } });
       const id = randomUUID();
       const [row] = await tx.insert(B).values({
@@ -466,10 +470,7 @@ export class ModelImportsService {
         fileName: a.fileName, fileKey: a.fileKey, fileSha256: a.sig, fileBytes: 0, baseVer: p.ver, baseSeq: p.seq,
         basis: { ...(p.ctx.basis as unknown as Record<string, unknown>), ...a.basis }, choices,
       }).returning();
-      const rows = firstIssueRows([], res);
-      for (let i = 0; i < rows.length; i += 500) {
-        await tx.insert(I).values(rows.slice(i, i + 500).map((r) => ({ batchId: id, n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params, tablePhys: r.tablePhys })));
-      }
+      // 문제 행 없음 — 판정(건너뜀 · 뺌)은 부르는 쪽 계획 · 감사에 남는다
       await tx.insert(D).values({ batchId: id, draftVer: p.draft.ver, draft: { ...p.draft, sheets: [] } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: p.seq });
       const req: BatchRequest = {
         kind: 'import_ddl', requestKey: batchRequestKey('import_ddl', id, row!.rev), baseSeq: p.seq,
@@ -484,20 +485,38 @@ export class ModelImportsService {
       };
       return { id, ver: p.ver, req, summary: res.plan.summary };
     });
-    const drop = async () => { await this.db.update(B).set({ status: 'discarded', updatedAt: new Date() }).where(and(eq(B.id, s.id), eq(B.status, 'ready'))).catch(() => {}); };
-    const o = await this.applyPort!.send(a.areaId, s.ver, s.req);
-    if (o.kind === 'ok') return { importId: s.id, ver: s.ver, changeBatchId: o.reply.changeBatchId, summary: s.summary };
-    if (o.kind === 'unknown') {
-      // 결과 불명 — collab이 반영했으면(묶음 applied) 성공 응답, 아니면 버리고 409
-      const [b] = await this.db.select().from(B).where(eq(B.id, s.id));
-      if (b && b.status === 'applied' && b.changeBatchId) return { importId: s.id, ver: s.ver, changeBatchId: b.changeBatchId, summary: s.summary };
-      await drop();
-      throw stateErr('가져오', 'collab_unavailable');
+    const done = (changeBatchId: string) => ({ importId: s.id, ver: s.ver, changeBatchId, summary: s.summary });
+    /**
+     * 묶음 행을 잠그고(FOR UPDATE — collab 묶음 트랜잭션도 같은 행을 잠근다) 적용 여부 확인과 버리기를 한 번에(TP5209-05).
+     * collab이 아직 반영 중이면 그 커밋까지 기다린 뒤 applied를 본다 — 이미 적용됐으면 change_batch_id(최초 성공 결과)를 돌려주고, 아니면 discarded · rev + 1
+     * (뒤늦게 도착한 같은 요청은 collab이 status · rev 기대값으로 stale 처리).
+     */
+    const settle = () => this.db.transaction(async (tx) => {
+      const [b] = await tx.select().from(B).where(eq(B.id, s.id)).for('update');
+      if (b && b.status === 'applied' && b.changeBatchId) return b.changeBatchId;
+      if (b && b.status === 'ready') await tx.update(B).set({ status: 'discarded', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+      return null;
+    });
+    // 적용 직전 재확인(TP5209-04) — beforeApply가 잡은 잠금을 collab 응답까지 쥔다(판 저장 등 부르는 쪽 쓰기와 직렬화)
+    let o: Awaited<ReturnType<ModelApplyPort['send']>> | null = null;
+    try {
+      await this.db.transaction(async (tx) => {
+        await beforeApply(tx);
+        o = await this.applyPort!.send(a.areaId, s.ver, s.req);
+      });
+    } catch (e) {
+      if (!o) { const ap = await settle(); if (ap) return done(ap); throw e; }
+      // collab 결과를 받은 뒤의 잠금 트랜잭션 오류(커밋 실패 등)는 결과에 영향이 없다 — 받은 결과로 계속
     }
-    await drop();
+    const out = o as unknown as Awaited<ReturnType<ModelApplyPort['send']>>;
+    if (out.kind === 'ok') return done(out.reply.changeBatchId);
+    // 결과 불명 · 실패 — 잠근 묶음 행으로 판정. 이미 적용됐으면 최초 성공 결과(같은 멱등 키로 저장 · 재생), 아니면 버리고 409
+    const applied = await settle();
+    if (applied) return done(applied);
+    if (out.kind === 'unknown') throw stateErr('가져오', 'collab_unavailable');
     // 그사이 대상 모델이 바뀜(collab 이름 충돌 · 기준 순번) = 계획 서명이 달라진 것과 같다 — 다시 계산하게 409 DBCAT_IMPORT_STALE
-    if (o.failure?.code === 'plan_changed' || o.failure?.code === 'stale') throw fail('DBCAT_IMPORT_STALE');
-    throw collabFailureError(o.status, o.failure, '가져오');
+    if (out.failure?.code === 'plan_changed' || out.failure?.code === 'stale') throw fail('DBCAT_IMPORT_STALE');
+    throw collabFailureError(out.status, out.failure, '가져오');
   }
 
   // ---- 버리기

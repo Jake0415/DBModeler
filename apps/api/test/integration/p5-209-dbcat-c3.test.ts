@@ -57,7 +57,9 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
   let api: TestApi;
   let files: string;
   let fake: Server;
-  let mode: 'apply' | 'audit_failed' = 'apply';
+  /** hold = gate가 풀릴 때까지 응답 · 적용을 미룸 · late = 묶음 행을 잠근 채 503(결과 불명)을 먼저 보내고 잠시 뒤 실제로 적용(응답 유실 — TP5209-05) */
+  let mode: 'apply' | 'audit_failed' | 'hold' | 'late' = 'apply';
+  let gate: Promise<void> = Promise.resolve();
   const calls: Array<{ areaId: string; ver: number; body: BatchRequest; valid: boolean }> = [];
   const ck: Record<string, string> = {};
   const A: Record<string, string> = {};
@@ -86,7 +88,7 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
   const sysRev = async (c: string) => Number((await pg.owner.pool.query('select rev from catalog.systems where code = $1', [c])).rows[0]!.rev);
 
   /** collab 묶음 트랜잭션이 쓰는 것을 같은 모양으로(갱신 · change_batches · 항목 변경 · 업무 상태 · 감사) */
-  async function emulate(areaId: string, ver: number, r: BatchRequest) {
+  async function emulate(areaId: string, ver: number, r: BatchRequest, locked?: () => Promise<void>) {
     const cur = await loadDoc(pg.db, areaId, ver);
     const doc = new Y.Doc();
     if (cur) Y.applyUpdate(doc, Y.encodeStateAsUpdate(cur.doc));
@@ -98,6 +100,9 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
     const cbId = randomUUID();
     const seq = (cur?.seq ?? 0) + 1;
     await pg.db.transaction(async (tx) => {
+      // collab 묶음 트랜잭션처럼 업무 상태 행을 먼저 잠근다
+      await tx.select().from(B).where(eq(B.id, r.expect.importBatchId!)).for('update');
+      if (locked) await locked();
       await tx.insert(CB).values({ id: cbId, areaId, ver, kind: 'import_ddl', by: r.actor.id, seqFrom: seq, seqTo: seq, createdIds: b.createdIds, linkedRelIds: b.linkedRelIds });
       await tx.insert(schema.ydocUpdates).values({ areaId, ver, seq, userId: r.actor.id, batchId: cbId, update: Buffer.from(Y.encodeStateAsUpdate(doc, sv)) });
       if (keys.size) await tx.insert(schema.itemChanges).values([...keys].map((itemKey) => ({ areaId, ver, itemKey, seq, userId: r.actor.id, batchId: cbId })));
@@ -132,6 +137,11 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
         calls.push({ areaId: m![1]!, ver: Number(m![2]), body, valid: parseBatchRequest(body) !== null });
         const send = (status: number, b: unknown) => { rs.writeHead(status, { 'content-type': 'application/json' }); rs.end(JSON.stringify(b)); };
         if (mode === 'audit_failed') return send(500, { code: 'audit_failed' });
+        if (mode === 'late') {
+          await emulate(m![1]!, Number(m![2]), body, async () => { send(503, { code: 'unavailable' }); await new Promise((r) => setTimeout(r, 400)); });
+          return;
+        }
+        if (mode === 'hold') await gate;
         send(200, await emulate(m![1]!, Number(m![2]), body));
       })().catch((e) => { rs.writeHead(500); rs.end(String(e)); }));
     });
@@ -223,8 +233,9 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       const v = Object.fromEntries((p.tables as J[]).map((t) => [t.key, t.verdict]));
       expect(v).toEqual({ 'ERP.DEPT_M': 'add', 'ERP.EMP_D': 'add', 'ERP.GRD_M': 'skip', 'HR.DEPT_M': 'skip' });
       expect((p.tables as J[]).find((t) => t.key === 'ERP.GRD_M')!.why).toBe('같은 물리명이 업무 영역 ‘인사 작업’에 있습니다');
-      expect((p.rels as J[]).map((r) => [r.child, (r.parent as J).kind])).toEqual([['ERP.EMP_D', 'table'], ['ERP.EMP_D', 'entity']]);
-      expect(p.counts).toEqual({ add: 2, skip: 2, out: 0, rels: 2, fkOnly: 0 });
+      // EMP_D.GRD_CD → GRD_M: 그 영역 GRD_M 엔터티에 GRD_CD 속성이 없어(GRD_M_CD) 관계로 이을 수 없다 → FK 후보만(TP5209-02 — 미리보기 건수 = 실제 반영)
+      expect((p.rels as J[]).map((r) => [r.child, (r.parent as J).kind])).toEqual([['ERP.EMP_D', 'table']]);
+      expect(p.counts).toEqual({ add: 2, skip: 2, out: 0, rels: 1, fkOnly: 1 });
       expect(String(p.sig)).toMatch(/^[0-9a-f]{64}$/);
       // 업무 담당자도 담당 시스템 안이면 할당 밖 영역에 가져온다(15-rbac §2 model.edit)
       expect(ok(await preview('tbiz', snap1, A.other!, ['ERP.DEPT_M'])).counts).toMatchObject({ add: 1 });
@@ -256,7 +267,15 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       expect(calls).toHaveLength(1);
       expect(calls[0]!.valid).toBe(true);
       expect(calls[0]!.body.kind).toBe('import_ddl');
-      expect(calls[0]!.body.audit).toMatchObject({ act: 'DB 카탈로그에서 모델로 가져오기', target: `인사 작업 (${A.work})`, why: `${snap1}(${SRC}) → 인사 작업 v1 작업 중 · 테이블 2 · 건너뜀 2 · 뺌 0 · 관계 2` });
+      expect(calls[0]!.body.audit).toMatchObject({ act: 'DB 카탈로그에서 모델로 가져오기', target: `인사 작업 (${A.work})`, why: `${snap1}(${SRC}) → 인사 작업 v1 작업 중 · 테이블 2 · 건너뜀 2 · 뺌 0 · 관계 1` });
+      // [TP5209-02] 미리보기 건수 = 보낸 계획 = 실제 모델 반영 = 감사 건수(GRD_CD FK — 실행 때 다른 계획기로 관계를 다시 판정하지 않음)
+      const sent = calls[0]!.body.payload as ImportExcelPayload;
+      expect(sent.plan.tables.map((t) => [t.phys, t.action])).toEqual([['DEPT_M', 'add'], ['EMP_D', 'add']]);
+      expect(sent.plan.relations.map((x) => [x.child, x.parentKind, x.parentPhys])).toEqual([['EMP_D', 'file', 'DEPT_M']]);
+      expect(sent.plan.relations.length).toBe((p.counts as J).rels);
+      const relsLive = liveItems((await loadDoc(pg.db, A.work!, 1))!.doc).relations;
+      expect(relsLive.length).toBe((p.counts as J).rels);
+      expect((await auditsOf('DB 카탈로그에서 모델로 가져오기'))[0]!.after).toMatchObject({ tables: 2, skip: 2, out: 0, relations: 1, fkOnly: 1 });
       const [b] = await pg.db.select().from(B).where(eq(B.id, r.importId as string));
       expect(b).toMatchObject({ kind: 'dbcat', status: 'applied', target: 'existing_area', areaId: A.work, fileName: `DB 카탈로그 ${snap1}`, fileKey: `dbcat-snapshot/${snap1}`, fileSha256: p.sig, changeBatchId: r.changeBatchId });
       expect(b!.basis).toMatchObject({ snapshotId: snap1, sourceId: SRC });
@@ -284,6 +303,10 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       expect([bad.status, code(bad)]).toEqual([409, 'DBCAT_IMPORT_STALE']);
       const rev = await run('tmod', s, { areaId: a, tables: ['ERP.STALE_T'], sig: p.sig, rev: Number(p.rev) + 1 });
       expect([rev.status, code(rev)]).toEqual([409, 'DBCAT_IMPORT_STALE']);
+      // [TP5209-03] 미리보기 뒤 그 테이블이 다른 영역에 생겨 가져올 것이 0이 됐어도 — 변경(서명) 판정이 먼저: 422 EMPTY가 아니라 409 STALE
+      await area('스테일 선점', 'ERP', [{ phys: 'STALE_T' }]);
+      const gone = await run('tmod', s, { areaId: a, tables: ['ERP.STALE_T'], sig: p.sig, rev: p.rev });
+      expect([gone.status, code(gone)]).toEqual([409, 'DBCAT_IMPORT_STALE']);
       expect(calls.length).toBe(n);
       expect((await pg.db.select().from(B).where(and(eq(B.kind, 'dbcat'), eq(B.areaId, a)))).length).toBe(0);
     });
@@ -332,6 +355,74 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
         const r = await preview('tbiz', latest, A.other!, ['ERP.NEW_T']);
         expect([r.status, code(r), (r.body.detail as J).why]).toEqual([403, 'DBCAT_IMPORT_FORBIDDEN', DBCAT_IMPORT_WHY.scope]);
       } finally { await pg.owner.db.insert(US).values({ userId: 'tbiz', systemCode: 'ERP' }); }
+    });
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const newSnap = async (ddl: string) => ((await saveDdl('tmod', SRC, ddl)).snapshot as J).id as string;
+
+    it('[TP5209-05] collab 응답이 유실(503)됐지만 실제로 적용됐으면 — 묶음 행을 잠그고 확인해 최초 성공 결과(201 · 같은 change batch)를 돌려주고, 같은 멱등 키 재요청도 같은 결과', async () => {
+      const a = await area('응답 유실', 'ERP');
+      const s = await newSnap('create table lost_t (a number);');
+      const p = ok(await preview('tmod', s, a, ['ERP.LOST_T']));
+      const body = { areaId: a, tables: ['ERP.LOST_T'], sig: p.sig, rev: p.rev };
+      const idem = `im-${randomUUID()}`;
+      const n = calls.length;
+      mode = 'late';
+      let r: Reply | null = null;
+      try { r = await req('POST', `/dbcat/snapshots/${s}/import`, 'tmod', { body, idem }); } finally { mode = 'apply'; }
+      const out = ok(r!, 201);
+      const [b] = await pg.db.select().from(B).where(eq(B.id, out.importId as string));
+      expect(b).toMatchObject({ status: 'applied', changeBatchId: out.changeBatchId });
+      expect(liveItems((await loadDoc(pg.db, a, 1))!.doc).entities.map((e) => e.phys)).toEqual(['LOST_T']);
+      expect(calls.length).toBe(n + 1);
+      const again = ok(await req('POST', `/dbcat/snapshots/${s}/import`, 'tmod', { body, idem }), 201);
+      expect([again.importId, again.changeBatchId]).toEqual([out.importId, out.changeBatchId]);
+      expect(calls.length).toBe(n + 1);
+    });
+
+    it('[TP5209-04] 적용 중(collab 응답 전)에는 같은 원천의 판 저장이 기다린다 — 가져오기와 판 저장이 직렬화', async () => {
+      const a = await area('직렬화', 'ERP');
+      const s = await newSnap('create table ser_t (a number);');
+      const p = ok(await preview('tmod', s, a, ['ERP.SER_T']));
+      let release: () => void = () => {};
+      gate = new Promise<void>((r) => { release = r; });
+      mode = 'hold';
+      const n = calls.length;
+      try {
+        const running = run('tmod', s, { areaId: a, tables: ['ERP.SER_T'], sig: p.sig, rev: p.rev });
+        for (let i = 0; i < 200 && calls.length === n; i++) await sleep(50);
+        expect(calls.length).toBe(n + 1);
+        let saved = false;
+        const saving = newSnap('create table ser_t2 (a number);').then((x) => { saved = true; return x; });
+        await sleep(800);
+        expect(saved).toBe(false); // 원천 행 FOR SHARE를 가져오기가 쥐고 있다
+        release();
+        expect((await running).status).toBe(201);
+        await saving;
+        expect(saved).toBe(true);
+      } finally { mode = 'apply'; release(); }
+    });
+
+    it('[TP5209-04] 준비와 적용 사이에 새 판이 저장되면 409 DBCAT_IMPORT_STALE(최신 판 아님) — collab에 보내지 않고 묶음 discarded', async () => {
+      const a = await area('판 사이', 'ERP');
+      const s = await newSnap('create table gap_t (a number);');
+      const p = ok(await preview('tmod', s, a, ['ERP.GAP_T']));
+      // 준비 트랜잭션(묶음 행 쓰기)과 함께 커밋되는 새 판 — 준비 커밋과 적용 사이에 판 저장이 낀 것과 같은 상태
+      await pg.owner.pool.query(`create function test_gap_snap() returns trigger language plpgsql security definer as $$ begin
+        insert into dbcat.snapshots (id, source_id, seq, fingerprint, files, counts)
+          values ('CAT-GAP-1', '${SRC}', (select coalesce(max(seq), 0) + 1 from dbcat.snapshots where source_id = '${SRC}'), 'gap', '[]', '{}');
+        return new; end $$`);
+      await pg.owner.pool.query(`create trigger test_gap after insert on intake.batches for each row when (new.area_id::text = '${a}') execute function test_gap_snap()`);
+      const n = calls.length;
+      try {
+        const r = await run('tmod', s, { areaId: a, tables: ['ERP.GAP_T'], sig: p.sig, rev: p.rev });
+        expect([r.status, code(r), (r.body.detail as J | undefined)?.why]).toEqual([409, 'DBCAT_IMPORT_STALE', DBCAT_IMPORT_WHY.notLatest]);
+      } finally {
+        await pg.owner.pool.query('drop trigger test_gap on intake.batches; drop function test_gap_snap()');
+      }
+      expect(calls.length).toBe(n);
+      expect((await pg.db.select().from(B).where(and(eq(B.kind, 'dbcat'), eq(B.areaId, a)))).map((x) => x.status)).toEqual(['discarded']);
+      expect(liveItems((await loadDoc(pg.db, a, 1))!.doc).entities).toEqual([]);
     });
   });
 
