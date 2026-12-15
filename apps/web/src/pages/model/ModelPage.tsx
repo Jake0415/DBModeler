@@ -27,7 +27,7 @@ import { safeReturnTo } from '../../session/returnTo';
 import { CatalogError, areasKey, useSystems } from '../system/useCatalog';
 import { josa } from '../system/areaRules';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
-import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/layout';
+import { CANCELLED, layoutDoneText, layoutEngine, runLayout, type LayoutEngine } from './canvas/layout';
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
 import { PENDING, positionsOf, snap, spreadPos, spreadScope, tellSpreadMove, toFlow, unspreadPos, useSpread, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
@@ -674,6 +674,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     const target = open;
     // 지금 보기에 배치된 엔터티만 — pos 키가 보기 소속이라 보기 밖 엔터티를 쓰면 그 보기에 나타난다(TP2406g-01)
     const scope = shown;
+    // 시작한 표기(논리 · 물리 · 통합) — 끝 문구가 다르다(TP5105-10)
+    const m0 = layout;
     const req: LayoutReq = { ctl, why: 'user', engine: null };
     layoutCtl.current = req;
     setLayoutBusy(true);
@@ -695,7 +697,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
         return;
       }
       ed.setPositions(target.session.doc, viewId, fresh);
-      toast('계층 자동 배치를 적용했습니다 · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기', 'success');
+      toast(layoutDoneText(m0), 'success');
     } catch (err) {
       if (target.closed) return;
       if (err instanceof Error && err.message === CANCELLED)
@@ -1353,6 +1355,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     askDelete,
     openTrash: () => setWork('trash'),
     onCand: (w) => candReg.current?.(w, dictPlace(area.id, area.version.ver, items.entities.find((e) => e.id === selected)), (n) => registeredText(w, n)),
+    // 옮기기(T-P5-105 · 510) — 연결됨 + 저장 대기 편집 없음일 때만 서버 저장이 확인된 것
+    saved: () => {
+      const s = session.getState();
+      return s.conn === 'online' && s.unsaved === 0 && (s.pending ?? 0) === 0;
+    },
+    clearUndo: () => {
+      um.clear();
+      setUndoSeq((n) => n + 1);
+    },
   });
   /* ----- 복구 · 되돌리기(T-P2-406r — 복구 띠 · 가져오기 취소 · 작업본 기록 · 이동 가로채기) ----- */
   const q = useMemo(() => new URLSearchParams(here.search), [here.search]);

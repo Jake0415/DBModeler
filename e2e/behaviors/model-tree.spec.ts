@@ -656,13 +656,40 @@ test('[BH-_shell-103] 엔터티 행을 캔버스로 끌기 — 같은 영역은 
   await p.mouse.up();
   await expect(p.locator('#cv [id="n-e7"]')).toBeVisible();
 });
-test.fixme('[BH-_shell-103] 다른 영역 엔터티를 끌어 놓으면 참조로 추가 — 참조 가져오기는 P5(D-094 덧붙임 1 · BH-model-395 ~ 398)', async ({ browser }) => {
+test('[BH-_shell-103] 다른 영역 엔터티를 끌어 놓으면 참조로 추가 — 모델 화면이 참조 가져오기로 처리(T-P5-105 · BH-model-395)', async ({ browser }) => {
+  test.setTimeout(300_000);
+  // 확정본이 있는 원본 영역(같은 시스템) — 막음 없는 모델을 확정 신청 → 결재선 끝까지 승인
+  const SRC = `공유${RUN}`;
+  const src = await mkArea('ERP', SRC);
+  const own = await newPage(browser, 'tmod');
+  const X = { s: 'ex' as const, exReason: '시험 — 표준 예외' };
+  const seq = await seed(own, src, [{ id: 's1', name: '공유코드', phys: 'SH_CD', desc: '공유 코드 정보를 관리한다', attrs: [at('s1a', '공유코드번호', 'SH_CD_NO', { pk: true, nn: true, desc: '공유코드번호를 나타내는 값입니다', ...X })] }]);
+  const v = ((await (await own.request.get(`/api/v1/areas/${src}/versions`)).json()) as { items: Array<{ ver: number; rev: number }> }).items[0]!;
+  const submit = (n: number) => own.request.post(`/api/v1/areas/${src}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: n, title: '트리 참조 원본 확정', why: '트리 참조 원본 확정' } });
+  let s = await submit(seq);
+  if (s.status() === 409) s = await submit(((await s.json()) as { detail?: { frozenSeq?: number } }).detail?.frozenSeq ?? seq);
+  expect(s.status(), `확정 신청 — ${await s.text()}`).toBe(201);
+  const docId = ((await s.json()) as { docId: string }).docId;
+  for (let i = 0; i < 5; i++) {
+    const dd = (await (await own.request.get(`/api/v1/approvals/${docId}`)).json()) as { rev: number; step: string };
+    if (dd.step === 'done') break;
+    const api = await apiAs(BASE, dd.step === 'da' ? 'tda' : dd.step === 'biz' ? 'tbiz' : 'town');
+    try {
+      const r = await api.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(dd.rev) }, data: { why: '트리 시험 승인' } });
+      expect(r.status(), `승인(${dd.step}) — ${await r.text()}`).toBe(200);
+    } finally {
+      await api.dispose();
+    }
+  }
   const p = await model(browser);
-  await expandRow(areaRow(p, FIN));
-  await expandRow(p.locator(`[data-k="${fin}|egrp"]`));
-  await ent(p, '계정과목').dragTo(p.locator('#cv'));
-  await expect(toast(p, '참조')).toBeVisible();
-  await expect(p.locator('#cv').getByText('계정과목')).toBeVisible();
+  await expandRow(areaRow(p, SRC));
+  await expandRow(p.locator(`[data-k="${src}|egrp"]`));
+  await ent(p, '공유코드').dragTo(p.locator('#cv'));
+  await expect(toast(p, `‘공유코드’을(를) ${SRC} v1 확정본에서 참조로 가져왔습니다 — 관계만 맺을 수 있고, 준수율에는 세지 않습니다`)).toBeVisible();
+  await expect(p.locator('#cv [id="n-s1"]')).toBeVisible();
+  // 지금 영역 트리의 ‘다른 영역에서 참조’ 묶음에 들어간다
+  await expandRow(p.locator('[data-k="fgrp"]'));
+  await expect(ent(p, '공유코드').first()).toBeVisible();
 });
 test('[BH-_shell-104] 캔버스에서 고르면 트리가 그 행을 펼쳐 강조 · 보이게 스크롤, 초점은 옮기지 않음', async ({ browser }) => {
   const p = await model(browser);

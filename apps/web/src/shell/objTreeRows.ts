@@ -7,7 +7,7 @@ import { isDocStdStatus, type AttrSnap, type EntitySnap } from '@neodb/model-doc
 import type { Area, Me } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
 import { accessFor, meToActor, rulesCtxFor } from '../session/access';
-import { areaInfoAccess } from '../pages/system/areaRules';
+import { areaInfoAccess, josa } from '../pages/system/areaRules';
 import type { TreeData, TreeRel } from './treeCmdBus';
 
 export type FolderId = 'vgrp' | 'egrp' | 'fgrp' | 'rgrp' | 'prgrp' | 'cgrp' | 'igrp' | 'xgrp' | 'sgrp' | 'tgrp' | 'dgrp';
@@ -387,12 +387,14 @@ export const HIDE_OFF_PAGE = '모델 화면에서 보기를 열고 정합니다'
 export const FK_PK_WHY ='FK의 PK 여부는 관계 유형이 정합니다 — 관계에서 식별/비식별로 전환하세요';
 
 /** 행의 메뉴 — 목업 app.js 3300 ~ 3345(이 화면에서 실행하는 항목만). onPage = 모델 화면이 열려 있나 */
-export function menuOf(d: TreeData, r: Row, o: { onPage?: boolean } = {}): Item[] {
+export function menuOf(d: TreeData, r: Row, o: { onPage?: boolean; here?: HereRef | null; srcConfirmed?: boolean } = {}): Item[] {
   const editWhy = d.editWhy;
   const ed = (id: string, label: string, o: Partial<Item> = {}): Item | null => (editWhy === 'hidden' ? null : { id, label, edit: true, why: editWhy, ...o });
   const L: Array<Item | null> = [];
   if (r.kind === 'entity' || r.kind === 'attr') {
     const ref = r.e.ref ? '다른 영역에서 참조한 객체 — 원본 영역에서만 고칠 수 있습니다' : null;
+    // 모델 화면이 연 영역과 다른 영역의 실체 엔터티 — ‘지금 영역(<영역>)에 참조 추가’(목업 app.js 3379 · BH-model-415)
+    if (r.kind === 'entity' && o.here && !r.e.ref) L.push({ id: 'addref', label: `지금 영역(${o.here.name})에 참조 추가`, why: hereWhy(o.here, d.area, r.e.id, o.srcConfirmed ?? true, d.areaName) });
     L.push({ id: 'select', label: '선택' }, { id: 'fit', label: '위치 맞춤' });
     if (r.kind === 'entity') {
       const all = d.viewId === 'all';
@@ -412,7 +414,7 @@ export function menuOf(d: TreeData, r: Row, o: { onPage?: boolean } = {}): Item[
         ed('place', '보기에 배치…'),
         ed('unplace', '보기에서 빼기', { why: unWhy }),
         { id: 'grid', label: '표 보기 · 일괄 편집' },
-        ...(r.e.ref ? [] : [ed('moveto', '다른 영역으로 옮기기…', { why: editWhy ?? MOVE_LATER })]),
+        ...(r.e.ref ? [] : [ed('moveto', '다른 영역으로 옮기기…')]),
         ed('delete', r.e.ref ? '참조 해제' : P ? '테이블 삭제' : '엔터티 삭제', { key: 'Delete', danger: true }),
       );
     } else {
@@ -464,8 +466,25 @@ const FOLD: readonly Item[] = [
   { id: 'collapse', label: '모두 접기' },
 ];
 export const UNPLACE_OFF_PAGE = '모델 화면에서 보기를 열고 뺍니다';
+/** 모델 화면이 연 영역(참조를 넣을 곳) — 트리 ‘지금 영역(<영역>)에 참조 추가’ 판정 재료 */
+export interface HereRef {
+  area: string;
+  name: string;
+  /** 그 영역의 편집 막힘(areaEditWhy — 'hidden' = 편집 역할 없음) */
+  editWhy: TreeData['editWhy'];
+  /** 그 영역 문서의 참조 사본 원본(영역 · id) */
+  refs: ReadonlyArray<{ area: string; id: string }>;
+}
+/** 목업 app.js 3356 hereWhy — 조회 전용 · 권한 없음 · 원본 확정본 없음(srcConfirmed — 원본 영역 판 상태, TP5105-07) · 이미 참조.
+ *  확정본에 그 엔터티가 있는지는 실행할 때 서버 후보로 본다 */
+export function hereWhy(h: HereRef, srcArea: string, id: string, srcConfirmed = true, srcName = '원본'): string | null {
+  if (h.editWhy === 'hidden') return '지금 영역을 편집할 권한이 없습니다';
+  if (h.editWhy) return `${josa(h.name, '이/가')} 조회 전용이라 참조를 더할 수 없습니다`;
+  if (!srcConfirmed) return `${srcName}에는 아직 확정본이 없어 참조할 수 없습니다 — 원본이 확정된 뒤 참조합니다`;
+  if (h.refs.some((x) => x.area === srcArea && x.id === id)) return '이미 지금 영역에서 참조하고 있습니다';
+  return null;
+}
 /** 아직 없는 기능(P5 · P6) — 흐리게 + 이유 */
-export const MOVE_LATER = '다른 영역으로 옮기기는 아직 준비 중입니다';
 export const AREA_LATER = '영역 옮기기 · 복제 · 사용 중지 · 삭제는 아직 준비 중입니다';
 /** 관계 FK ‘이름 규칙 다시 적용’ — 목업 표시 항목(app.js 3396 · BH-_shell-102) */
 export const RULE_MOCK = '제약조건 이름을 명명 템플릿대로 다시 만듭니다(목업) — 시스템 설정 › 명명 템플릿';

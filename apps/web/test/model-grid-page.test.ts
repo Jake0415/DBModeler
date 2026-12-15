@@ -14,7 +14,7 @@ import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { TREE_CMD_KEY, bridgeState, clearTree, publishTree, sendTree, stashTreeCmd } from '../src/shell/treeCmdBus';
 import { ENT_MIME } from '../src/shell/ModelObjTree';
 import { TERM_MIME } from '../src/pages/model/dict/DictTab';
-import { REF_LATER } from '../src/pages/model/views/useModelG';
+import { REF_OTHER_SYS } from '../src/pages/model/refs/refImport';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { setLayoutEngineFactory, type LayoutEngine } from '../src/pages/model/canvas/layout';
 
@@ -715,7 +715,7 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
     await waitFor(() => expect(($('#dict-q') as HTMLInputElement).value).toBe('고객등급'));
     expect($('#tp-dict')!.hidden).toBe(false);
   });
-  it('[BH-model-392][BH-model-393][BH-model-394] 트리 엔터티 끌기 = 놓기 상태 · 다른 보기에 배치(8px 격자) · 전체 보기 · 이미 있음 · 다른 영역', async () => {
+  it('[BH-model-392][BH-model-393][BH-model-394][BH-model-396] 트리 엔터티 끌기 = 놓기 상태 · 다른 보기에 배치(8px 격자) · 전체 보기 · 이미 있음 · 다른 시스템 영역', async () => {
     const { control } = await openC('/model?area=a1&view=v1');
     fireEvent.dragStart(row('e:e-cust'), { dataTransfer: dt({}) });
     // 트리 엔터티 끌기 = #cv.placing(사전 끌기의 dropping과 다름 — 목업 model.html 3240)
@@ -731,7 +731,8 @@ describe('모델 트리 연동 · 끌어 놓기', () => {
     fireEvent.drop($('#cv')!, { dataTransfer: data });
     expect(toasts()).toContain('‘고객’은 이미 이 보기에 있습니다');
     fireEvent.drop($('#cv')!, { dataTransfer: dt({ [ENT_MIME]: JSON.stringify({ area: 'r1', id: 'x' }) }) });
-    expect(toasts()).toContain(REF_LATER);
+    // 다른 시스템(RQMS) 영역 엔터티 = 참조할 수 없음(T-P5-105 · BH-model-396)
+    await waitFor(() => expect(toasts()).toContain(REF_OTHER_SYS));
     fireEvent.change($('#viewsel')!, { target: { value: 'all' } });
     fireEvent.drop($('#cv')!, { dataTransfer: data });
     expect(toasts()).toContain('전체 보기에는 모든 엔터티가 있습니다 — 다른 보기를 열고 끌어 놓으면 그 보기에 배치됩니다');
@@ -815,7 +816,8 @@ describe('트리 객체 명령 · 이어받기(R-17)', () => {
     expect(toasts()).toContain('이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다');
     act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'rename', area: 'a1', id: 'e-cust', akey: { n: '옛이름', p: 'OLD' } } }));
     expect(toasts()).toContain('‘옛이름’ 속성을 찾지 못해 실행하지 않았습니다');
-    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'moveto', area: 'a1', id: 'e-cust' } }));
+    // ‘다른 영역으로 옮기기…’는 T-P5-105에서 옮기기 창으로 처리 — 처리하지 않는 명령은 모르는 명령으로
+    act(() => void sendTree({ type: 'cmd', cmd: { cmd: 'nosuch', area: 'a1', id: 'e-cust' } }));
     expect(toasts()).toContain('이 명령은 이 화면에서 실행할 수 없습니다');
     expect(sendTree({ type: 'cmd', cmd: { cmd: 'rename', area: 'zz', id: 'e-cust' } })).toBe(false);
   });

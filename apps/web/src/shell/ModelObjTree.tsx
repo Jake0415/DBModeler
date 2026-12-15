@@ -13,7 +13,7 @@ import { useMeData, useToday } from '../context';
 import { josa } from '../pages/system/areaRules';
 import { useToast } from './Toast';
 import { Icon, type IconName } from './icons';
-import { areaMenu, ariaOf, attrStat, entBad, entStat, markParts, menuOf as rowMenu, noPhys, type Item, type Row, type TreeNode } from './objTreeRows';
+import { areaMenu, ariaOf, attrStat, entBad, entStat, markParts, menuOf as rowMenu, noPhys, type HereRef, type Item, type Row, type TreeNode } from './objTreeRows';
 import { sendTree, stashTreeCmd, type TreeCmd, type TreeData } from './treeCmdBus';
 
 export const ENT_MIME = 'application/x-neodb-ent';
@@ -86,7 +86,18 @@ export function ModelObjTree(p: ObjTreeProps) {
   const nav = useNavigate();
   const loc = useLocation();
   const onPageOf = (n: TreeNode) => p.onPage && n.area.id === data?.area;
-  const menuOf = (n: TreeNode): Item[] => (n.row.kind === 'area' ? areaMenu(n.row.area, { me, today, sysName: p.sysName }) : n.data ? rowMenu(n.data, n.row, { onPage: onPageOf(n) }) : []);
+  // 모델 화면이 연 영역(참조를 넣을 곳) — 다른 영역 엔터티 메뉴 ‘지금 영역(<영역>)에 참조 추가’(BH-model-415)
+  const curData = p.onPage && data ? nodes.find((n) => n.area.id === data.area && n.row.kind === 'area')?.data ?? null : null;
+  const here: HereRef | null = curData
+    ? { area: curData.area, name: curData.areaName, editWhy: curData.editWhy, refs: curData.entities.flatMap((e) => (e.ref ? [{ area: e.ref.area, id: e.ref.id }] : [])) }
+    : null;
+  const menuOf = (n: TreeNode): Item[] =>
+    n.row.kind === 'area' ? areaMenu(n.row.area, { me, today, sysName: p.sysName }) : n.data ? rowMenu(n.data, n.row, {
+          onPage: onPageOf(n),
+          here: here && n.area.id !== here.area ? here : null,
+          // 원본에 확정본이 있나(지금 판이 확정본이거나 기준 확정본이 있다) — 없으면 ‘참조 추가’ 흐리게(TP5105-07)
+          srcConfirmed: n.area.version.state === 'confirmed' || n.area.version.baseVer !== null,
+        }) : [];
   const [focus, setFocus] = useState<string | null>(null);
   const [menuAt, setMenu] = useState<{ node: TreeNode; x: number; y: number } | null>(null);
   // 메뉴를 연 행이 사라졌거나 같은 열쇠가 다른 영역 · 버전의 행이 되면 닫는다

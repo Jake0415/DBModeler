@@ -3,11 +3,13 @@
  * 영역 카드(이름 · ‘지금 영역’ · 담당 · 상태) — 3열 격자로 겹치지 않게 놓고, 두 번 클릭 · ‘열기’ = 그 영역 모델 화면(109). 조회 전용 — 편집 키 · 편집 단추는 토스트(112).
  * 확대 막대(30 ~ 200% · ×1.2 · 배율 글 = 100% · 맞춤 = 모든 카드 경계 기준 — 113) · 휠 = 이동 · Ctrl+휠 = 포인터 기준 확대 · 미니맵(카드 · 보이는 범위, 테두리를 끌면 따라가고 밖을 누르면 그 점으로 · 방향키 이동 · Home = 맞춤 — F-517).
  * 카드 머리 ‘엔터티 <n> · 미준수 <m> · <상태>’(목업 2717). 지금 영역은 작업본의 라이브 엔터티 수(참조 제외) · 준수율 막대의 미준수 수(사본 보기 ?snap=이면 서버 집계), 다른 영역은 서버 값(영역 목록 tables · bad). 미준수 수를 모르면(읽는 중 · 볼 수 있는 모델 없음) 그 자리를 뺀다.
- * 공통 카드(.sys-common — 목업 2714) = 머리 · 설명만. 카드 안 공통 엔터티 목록 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
+ * 공통 카드(.sys-common — 목업 2714 · 2877 ~ 2880) = 머리 · 설명 + 공통 영역 확정본 엔터티 행 · [참조로 가져오기](T-P5-105 — modelRefsListCandidates · refImport).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useNavigationType } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { useApi } from '../../../context';
 import { snapOf } from '../../model-confirm/host';
 import type { ModelCtx } from '../registry';
 import { useAreaBads, useAreas } from '../../system/useCatalog';
@@ -38,6 +40,56 @@ function useSysParam(ctx: ModelCtx) {
     if (on && (!p.on || type === 'PUSH' || p.search === loc.search)) setSystemView(ctxRef.current, true);
     else if (!on && p.on) setSystemView(ctxRef.current, false);
   }, [loc.key, loc.search, on, type]);
+}
+
+/** 공통 영역 = 이름에 ‘공통’이 들어간 같은 시스템의 업무 영역(목업 2877 ~ 2880 ‘공통’ 묶음 — 실제 자료에서는 그 영역의 최신 확정본 엔터티) */
+export const isCommonArea = (name: string): boolean => name.includes('공통');
+
+/**
+ * 공통 카드 행(T-P5-105 · BH-model-110 · 111 — 목업 2878 ~ 2880): 공통 영역 최신 확정본의 엔터티마다 이름 · 물리명 · 상태.
+ * 이미 참조 중 = ‘참조 중’ 배지, 이 영역에 같은 엔터티가 있으면 ‘사용 중’, 아니면 [참조로 가져오기](편집 역할이 없으면 숨김, 지금 못 하면 흐리게 + 이유).
+ * 가져오면 캔버스로 돌아가 그 참조를 고른다(목업 __importRef 1958).
+ */
+function CommonRows({ ctx }: { ctx: ModelCtx }) {
+  const api = useApi();
+  const q = useQuery({
+    queryKey: ['ref-candidates', ctx.area.id],
+    staleTime: 10_000,
+    queryFn: async () => {
+      const r = await api.call('modelRefsListCandidates', { path: { areaId: ctx.area.id } }).catch(() => null);
+      return r && r.ok ? r.data.items.filter((a) => isCommonArea(a.name) && a.baseVer !== null) : [];
+    },
+  });
+  if (ctx.access.state === 'hidden' && !q.data?.length) return null;
+  const rows = (q.data ?? []).flatMap((a) => a.entities.map((e) => ({ a, e })));
+  const refd = (src: string, id: string) => ctx.items.entities.some((x) => x.ref && x.ref.area === src && x.ref.id === id);
+  const own = (id: string, phys: string) => ctx.items.entities.some((x) => !x.ref && (x.id === id || (!!phys && x.phys === phys)));
+  const dim = ctx.access.state === 'dim' ? ctx.access.reason : null;
+  // 시스템 전체 ERD는 조회 전용(쓰기 보류) — 캔버스로 먼저 돌아간 뒤 가져오고 그 참조를 고른다(목업 1958 b-sys → sel)
+  const take = async (src: string, id: string) => {
+    setSystemView(ctx, false);
+    const nid = await ctx.g.importRef(src, id, { card: true });
+    if (nid) ctx.actions.select(nid);
+  };
+  return (
+    <>
+      {rows.map(({ a, e }) => (
+        <div className="refrow" key={`${a.areaId}/${e.id}`}>
+          <b className="grow">{e.name}</b>
+          <span className="mono faint">{e.phys}</span>
+          {refd(a.areaId, e.id) || e.reason === 'already_ref' ? (
+            <span className="badge">참조 중</span>
+          ) : own(e.id, e.phys) ? (
+            <span className="badge">사용 중</span>
+          ) : ctx.access.state === 'hidden' ? null : (
+            <button type="button" className="btn sm" aria-disabled={dim ? 'true' : undefined} title={dim ?? undefined} onClick={() => (dim ? ctx.actions.toast(dim, 'info') : void take(a.areaId, e.id))}>
+              참조로 가져오기
+            </button>
+          )}
+        </div>
+      ))}
+    </>
+  );
 }
 
 export function SystemView({ ctx }: { ctx: ModelCtx }) {
@@ -232,6 +284,7 @@ function SysBody({ ctx }: { ctx: ModelCtx }) {
         <div className="grp sys-common" style={{ left: common.x, top: common.y }} role="group" aria-label="공통 카드">
           <h4>공통</h4>
           <div className="caption muted u-mb-8">여러 업무 영역이 함께 쓰는 엔터티</div>
+          <CommonRows ctx={ctx} />
         </div>
       </div>
       {cv ? createPortal(zoomEl, cv) : zoomEl}
