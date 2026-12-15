@@ -1650,3 +1650,4 @@
 | F-1649 | [TP5104-11] e2e/behaviors/p5-104-import-ddl.spec.ts:225 — 서버 403 사유 화면 표시 경로를 실제 서버 E2E로(권한 바뀐 뒤 쓰기 거부) | 중간 | FE · QA | P5 G6 전 |
 | F-1650 | [속도] 209 DB 카탈로그 가져오기 — change_batches kind가 import_ddl · 시점 이름 'DDL 가져오기 전 — DB 카탈로그 <판>'(C3 계약은 import_dbcat · 'DB 카탈로그 가져오기 전 — …'). collab import_dbcat 종류(packages/model-doc · apps/collab) 작업으로 맞춘다(D-168). 원래 심각도 중간 | 중간 | 공동 편집 · BE | 402 병합 뒤 · P5 G6 전 |
 | F-1651 | [속도] apps/api/test/dbcat/dbcat-contract.test.ts — 208 G4 실패로 비교를 C1 · C2 23개로 좁힘(D-168). 209 구현 뒤 C3 포함 전체 비교로 되돌림 | 높음 | BE | 209 병합 전 |
+| F-1652 | [TP5105-09] 자동 배치 선택 영역만 적용 — 지시서 T-P5-105 19행(DG-R02)에는 있으나 목업 model.html 2351 ~ 2363은 보기 전체 배치만. UX가 목업에 선택 영역 배치를 넣을지 결정 → 넣으면 FE | 중간 | UX · FE | P6 |
