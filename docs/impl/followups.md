@@ -1590,3 +1590,4 @@
 | F-1589 | [TP5205-11] HistTab.tsx:87 — F-039 비교 판 선택 주소 복원 · 파일 종류별 추가 · 교체 빠짐 | 중간 | FE | T-P5-206 |
 | F-1590 | [TP5001-09] packages/domain/test/work-state.test.ts:23 — 풀기 버튼 블록이 첫 줄바꿈에서 끝나 같은 분기 안에서 pushAudit를 다음 줄로 옮기기만 해도 실패(블록 표지가 너무 강함) | 중간 | 계약 | P5 G6 |
 | F-1591 | [TP5205-12] apps/web/test/db-catalog-page.test.ts:667 · 726 — 새 BH-040 · 037 태그 시험이 사용 중지 · 삭제 시스템의 쓰기 차단과 원천 변경을 단언하지 않음. 단언 보강 또는 태그 정리(D-094 §6) | 중간 | FE | T-P5-205 후속 |
+| F-1592 | [TP5205-13] apps/web/test/db-catalog-parse.test.ts:16 — [BH-db-catalog-034] 태그가 개별 it 제목에 없음(추적 규칙 00-orchestration-plan:292). it 제목에 태그 | 중간 | FE | T-P5-205 후속 |
