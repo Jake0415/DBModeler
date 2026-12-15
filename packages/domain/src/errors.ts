@@ -110,6 +110,8 @@ export const ERROR_DEFS = [
   { code: 'DBCAT_AREA_MISMATCH', area: 'validation', status: 422, key: 'error.dbcat.areaMismatch', basis: `${DBCAT_C3} §3-4 · §5 · mockups/assets/dbcat.js 832줄` },
   // 보관 조회 권한(dbcat.archive) 없음 — 원천 조회보다 먼저(있는 원천인지 알리지 않음, C3-1)
   { code: 'DBCAT_ARCHIVE_FORBIDDEN', area: 'permission', status: 403, key: 'error.dbcat.archiveForbidden', basis: `${DBCAT_C3} §1 · §5 C3-1 · D-164 · mockups/db-catalog.html 92줄` },
+  // 공통 엔터티 라이브러리 등록 해제 — 다른 업무 영역이 참조 중(T-P5-402 · RP-R03 · 33 §2 ‘해제 시 사용처 있으면 거부(409 성격)’). detail = { count, areas: [영역 id] }(rules libraryUnregisterBlock)
+  { code: 'LIBRARY_IN_USE', area: 'conflict', status: 409, key: 'error.library.inUse', basis: 'ux/33-w2-mockup.md §2 · §3-2 · mockups/model.html 1262줄 · BH-model-549' },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

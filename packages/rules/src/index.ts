@@ -58,3 +58,4 @@ export * from './auth-sso.js';
 export * from './delegation.js';
 export * from './audit-scope.js';
 export * from './me.js';
+export * from './model-w2.js';

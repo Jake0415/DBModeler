@@ -1,4 +1,4 @@
-import { defaultCheckPolicy, type Dbms, type StdStatus } from '@neodb/domain';
+import { defaultCheckPolicy, type Dbms, type StdStatus, type UnmappedReason, type UnmappedRow } from '@neodb/domain';
 import type { DdlModel, DdlPolicy } from './ddl.js';
 import { entitySuffixRe, modelRuleProblems } from './dict-check.js';
 import { ownDict, ownGet } from './own-keys.js';
@@ -153,4 +153,35 @@ export function complianceOf(model: DdlModel, judge: Readonly<Record<string, Com
   }
   r.rate = r.tot ? Math.floor((ok / r.tot) * 100) : null;
   return r;
+}
+
+/**
+ * 미매핑 목록(OUT-R05 부록 B — T-P5-402, 목업 w2Unmapped) — complianceOf가 미준수로 세는 항목만 같은 판정으로 늘어놓는다(따로 계산하지 않는다 — F-780).
+ * 엔터티 행(attrId null): 물리명 없음 · 미준수(bad) · 검수 기준 block 위반(rule) · 연결 용어가 사전에 없음(gone). 속성 행: rule · gone · bad(표시가 unreg면 unreg ‘미등록’).
+ * 참조 사본 · 지운 항목 · 준수(ok · ex · req) · 비대상(na)은 빠진다. cand = 후보 연결(extra.attrs[id].cand) — 비고 ‘후보 있음’. 순서 = 엔터티 순, 엔터티 행이 그 속성들 앞.
+ */
+export function complianceUnmapped(model: DdlModel, judge: Readonly<Record<string, ComplianceJudge>>, policy?: CompliancePolicy, entityTerms?: ComplianceEntityTerms, opts: { byEnt?: Readonly<Record<string, Readonly<Record<string, ComplianceJudge>>>> } = {}): UnmappedRow[] {
+  const out: UnmappedRow[] = [];
+  for (const e of model.entities) {
+    if (e.del || e.ref) continue;
+    const em = ownGet(model.extra?.entities, e.id);
+    let er: UnmappedReason | null = null;
+    if (!e.phys || e.phys === '—') er = 'bad';
+    else if (ruleBlock(policy, 'entity', e.name, e.phys) || suffixBlock(policy, e.name)) er = 'rule';
+    else if (em?.ex) er = null;
+    else if (em?.term) {
+      const t = entityTerms ? ownGet(entityTerms, em.term) : undefined;
+      er = entityTerms && !t ? 'gone' : t?.phys && t.phys !== e.phys ? 'bad' : null;
+    } else if (!em?.reqDoc) er = 'bad';
+    if (er) out.push({ entityId: e.id, attrId: null, label: `${e.name} (엔터티)`, phys: e.phys || '—', reason: er, cand: false });
+    const own = opts.byEnt ? ownGet(opts.byEnt, e.id) ?? {} : judge;
+    for (const a of e.attrs) {
+      if (a.del) continue;
+      const st = complianceAttrOf(a, own, policy);
+      if (st !== 'rule' && st !== 'gone' && st !== 'bad') continue;
+      const reason: UnmappedReason = st === 'bad' ? (ownGet(own, a.id)?.s === 'unreg' ? 'unreg' : 'bad') : st;
+      out.push({ entityId: e.id, attrId: a.id, label: `${e.name}.${a.name}`, phys: a.phys || '—', reason, cand: ownGet(model.extra?.attrs, a.id)?.cand === true });
+    }
+  }
+  return out;
 }

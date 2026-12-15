@@ -113,7 +113,7 @@ export function checkNotifyReadBody(b: unknown): BodyCheck<NotifyReadBody> {
 /* ---------- outbox 토픽 · 본문 · 업무 키 ---------- */
 
 /** 알림을 만드는 토픽. 결재(appr.notify)는 기존 토픽 · 본문 그대로 */
-export const NOTIFY_TOPICS = ['appr.notify', 'model.work', 'model.restore_all', 'job.done'] as const;
+export const NOTIFY_TOPICS = ['appr.notify', 'model.work', 'model.restore_all', 'job.done', 'model.lib_changed'] as const;
 export type NotifyTopic = (typeof NOTIFY_TOPICS)[number];
 
 /** appr.notify — 지금 apps/api approvals · model-versions가 쓰는 본문. 실행자 · 사유 · 항목은 받는 쪽이 이력 · 문서에서 읽는다(그 rev의 이력 행) */
@@ -166,17 +166,30 @@ export interface JobDonePayload {
   /** 실패 문구(사용자에게 보이는 글) */
   error?: string;
 }
+/**
+ * model.lib_changed — 공통 엔터티 원본 영역이 새로 확정됨(RP-R03 · T-P5-402, 33 §3-5). 모델 확정이 커밋되는 트랜잭션에서 API(404)가 쓴다.
+ * targets = 그 판(ver)보다 옛 판으로 원본의 등록 엔터티를 참조하는 영역마다 엔터티 id(@neodb/rules libraryNotifyTargets) — 비면 쓰지 않는다.
+ * 받는 쪽은 영역마다 담당 모델러에게 알림 한 줄(rules libChangedNotices — 종류 rev).
+ */
+export interface LibChangedPayload {
+  srcAreaId: string;
+  ver: number;
+  by: string;
+  targets: Array<{ areaId: string; entityIds: string[] }>;
+}
 export interface NotifyPayloads {
   'appr.notify': ApprNotifyPayload;
   'model.work': ModelWorkPayload;
   'model.restore_all': RestoreAllPayload;
   'job.done': JobDonePayload;
+  'model.lib_changed': LibChangedPayload;
 }
 
 /** 새 토픽의 outbox 행 — 쓰는 쪽(api · collab · worker)이 업무 트랜잭션에서 @neodb/db writeOutbox에 그대로 넘긴다. appr.notify는 기존 키(`appr:<문서>:<rev>:notify`) */
 export function notifyOutbox<T extends Exclude<NotifyTopic, 'appr.notify'>>(topic: T, payload: NotifyPayloads[T]): OutboxWrite {
-  const p = payload as unknown as ModelWorkPayload & RestoreAllPayload & JobDonePayload;
-  const bizKey = topic === 'model.work' ? `work:${p.areaId}:${p.ver}:${p.rev}` : topic === 'model.restore_all' ? `restore-all:${p.changeBatchId}` : `job:${p.job}:${p.id}:${p.run}`;
+  const p = payload as unknown as ModelWorkPayload & RestoreAllPayload & JobDonePayload & LibChangedPayload;
+  const bizKey =
+    topic === 'model.work' ? `work:${p.areaId}:${p.ver}:${p.rev}` : topic === 'model.restore_all' ? `restore-all:${p.changeBatchId}` : topic === 'model.lib_changed' ? `lib:${p.srcAreaId}:${p.ver}` : `job:${p.job}:${p.id}:${p.run}`;
   return { bizKey, topic, payload: payload as unknown as Record<string, unknown> };
 }
 
@@ -196,6 +209,9 @@ const PAYLOAD_OK: Record<NotifyTopic, (p: Record<string, unknown>) => boolean> =
   'job.done': (p) =>
     oneOf(p.job, NOTIFY_JOBS) && str(p.id) && str(p.by) && typeof p.ok === 'boolean' && str(p.name) && int(p.run, 1) &&
     (p.counts === undefined || (isObj(p.counts) && Object.values(p.counts).every((n) => int(n, 0)))) && (p.error === undefined || typeof p.error === 'string'),
+  'model.lib_changed': (p) =>
+    uuid(p.srcAreaId) && int(p.ver, 1) && str(p.by) && Array.isArray(p.targets) && p.targets.length > 0 &&
+    p.targets.every((t) => isObj(t) && uuid(t.areaId) && Array.isArray(t.entityIds) && t.entityIds.length > 0 && t.entityIds.every(str)),
 };
 /** outbox 본문 읽기 — 모양이 틀리면 null(받는 쪽은 던져서 실패 목록으로 보낸다) */
 export function parseNotifyPayload<T extends NotifyTopic>(topic: T, payload: unknown): NotifyPayloads[T] | null {
@@ -275,6 +291,10 @@ export const workDoneText = (o: { areaId: string; areaName: string; ver: number;
 /** 전체 되돌리기 — 목업 model.html 2609 */
 export const restoreAllText = (o: { areaId: string; areaName: string; ver: number; byName: string; label: string; applied: number }): NotifyText =>
   text(`${o.areaName} v${o.ver} — 작업본 전체 되돌리기`, `${o.byName} · ‘${o.label}’ 시점으로 ${o.applied}개 항목을 되돌렸습니다. 내 편집이 바뀌었는지 확인하세요(되돌리기 직전 상태는 작업본 기록에 있습니다)`, areaHref(o.areaId));
+
+/** 공통 엔터티 원본에 새 확정본(RP-R03 · T-P5-402 — 목업 model.html 라이브러리 토스트 ‘… 갱신하면 속성이 새 확정본으로 바뀝니다’). 받는 영역(사용처) 화면으로 */
+export const libChangedText = (o: { areaId: string; areaName: string; srcAreaName: string; ver: number; entityNames: readonly string[] }): NotifyText =>
+  text(`${o.areaName} — 공통 엔터티 원본에 새 확정본(${o.srcAreaName} v${o.ver})`, `${o.entityNames.join(' · ')} — 갱신하면 속성이 새 확정본으로 바뀝니다`, areaHref(o.areaId));
 
 const JOB_NAME: Record<NotifyJob, string> = { dict_batch: '엑셀 검증', common_batch: '공통표준 새 판 비교', model_def: '엑셀 정의서 읽기', export: '산출물 만들기' };
 /** 일괄 처리 완료 — 목업 app.js NOTIFS0 n2 */

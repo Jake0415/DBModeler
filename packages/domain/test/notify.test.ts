@@ -113,8 +113,8 @@ describe('문구(목업 글자 그대로)', () => {
 });
 
 describe('outbox 토픽 · 본문 · 중복 막기 키', () => {
-  it('[MD-27] 알림 토픽 넷은 모두 outbox 토픽이다', () => {
-    expect(NOTIFY_TOPICS).toEqual(['appr.notify', 'model.work', 'model.restore_all', 'job.done']);
+  it('[MD-27] 알림 토픽 다섯은 모두 outbox 토픽이다(T-P5-402 공통 엔터티 변경 model.lib_changed)', () => {
+    expect(NOTIFY_TOPICS).toEqual(['appr.notify', 'model.work', 'model.restore_all', 'job.done', 'model.lib_changed']);
     for (const t of NOTIFY_TOPICS) expect(OUTBOX_TOPICS).toContain(t);
   });
 

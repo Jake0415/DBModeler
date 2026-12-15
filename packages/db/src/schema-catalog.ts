@@ -90,20 +90,25 @@ export const reservedSystemCodes = catalog.table(
 
 /**
  * 시스템 컬럼(T-P4-105b · BH-settings-050 — 목업 settings.html 111 ~ 120줄) — 물리 반영 때 모든 테이블에 붙는 공통 컬럼, **모든 시스템 공통**이라 한 행(id = 1).
- * cols = [{ term, name, type, req }] 순서대로(추가 [용어로 추가]는 P5 — 지금은 기본 네 줄), 두 체크 = 논리 모델에 숨김 · 코드성 테이블(_R)은 등록 컬럼만.
+ * cols = [{ termId?, term, name, type, req }] 순서대로(@neodb/domain SystemColumnDef — termId 사전 용어 id는 T-P5-402부터, 옛 기본 네 줄은 칸 없음),
+ * 두 체크 = 논리 모델에 숨김 · 코드성 테이블(_R)은 등록 컬럼만. excl_types = 제외할 테이블 유형(T-P5-402 · 0045 · D-159 ⑧ — SYSCOL_EXCLUDABLE 부분집합, 빈 배열 = 제외 없음).
  */
 export const systemColumns = catalog.table(
   'system_columns',
   {
     id: smallint('id').primaryKey().default(1),
-    cols: jsonb('cols').$type<Array<{ term: string; name: string; type: string; req: boolean }>>().notNull(),
+    cols: jsonb('cols').$type<Array<{ termId?: string | null; term: string; name: string; type: string; req: boolean }>>().notNull(),
     hideInLogical: boolean('hide_in_logical').notNull().default(true),
     codeTableRegOnly: boolean('code_table_reg_only').notNull().default(true),
+    exclTypes: text('excl_types').array().notNull().default(sql`'{}'::text[]`),
     rev: bigint('rev', { mode: 'number' }).notNull().default(1),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     updatedBy: text('updated_by'),
   },
-  (t) => [check('system_columns_one_ck', sql`${t.id} = 1`)],
+  (t) => [
+    check('system_columns_one_ck', sql`${t.id} = 1`),
+    check('system_columns_excl_ck', sql`${t.exclTypes} <@ array['external', 'virtual', 'retired']::text[] and array_position(${t.exclTypes}, null) is null`),
+  ],
 );
 
 /** 업무 영역 — 이름은 시스템 안 유일(살아 있는 것끼리). 만들면 트리거가 같은 트랜잭션에서 model_versions ver 1 · edit를 쓴다 */
