@@ -1601,3 +1601,6 @@
 | F-1600 | [TP5002-09 후속] BH-excel-import-124 — 겹친 신청 409 뒤 화면 토스트 표시 · 결과 검토에서 해당 행 열림을 실제 화면으로 단언(FE 토스트 붙인 뒤) | 높음 | FE · QA | overlap 토스트를 붙이는 FE 작업(005 · 006 묶음) |
 | F-1601 | [TP5002-11] apps/api/test/integration/auth-sso.test.ts:537 — F-1502가 요구한 F-1498 권한 · 감사 시험 보강(F-1498 RED는 e2e/rbac QA 몫) | 중간 | BE · QA | P5 G6 |
 | F-1602 | [213 보고] apps/api/src/dbcat/dbcat-sources.service.ts:69 — 설정 권한 없는 사용자(tmulti)가 사용 중지 시스템을 열면 원천 목록 404 → 화면이 BH-db-catalog-040 대체 안내를 못 만듦. p5-205 E2E 1건 test.fixme | 높음 | BE → FE | T-P5-204 할 것 9 → fixme 풀기는 206 |
+| F-1603 | [TP5213-05] apps/web/test/session-gate.test.ts:131 — 이동 대상 /import가 ScreenPlaceholder(data-screen)에 기대므로 T-P5-104가 실제 화면을 붙이면 같은 회귀가 반복됨. 경로 + 화면 제목으로 세션 승인 전후 구분 | 중간 | FE | T-P5-104(import 화면을 붙이는 작업) |
+| F-1604 | [TP5213-06] e2e/behaviors/p5-205-db-catalog.spec.ts:488 — 남은 BH-040 fixme를 풀 때 BH-039 상태에 기대지 말고 전용 시스템을 직접 중지 · 대체 화면 쓰기 잠금까지 단언 | 중간 | FE | T-P5-206(F-1602 뒤) |
+| F-1605 | [213 리뷰] apps/api/src/dbcat/dbcat-sources.service.ts:77 — 권한 허용 시 reason: '' 반환, 생성 계약은 null | 중간 | BE | T-P5-204 |

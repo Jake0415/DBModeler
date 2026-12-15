@@ -1,0 +1,29 @@
+# T-P5-213 리뷰
+
+## 리뷰 1 — Jake0415/t-p5-213 27a8ad98 (gpt-6.2-sol · medium, 2026-12-15)
+
+• 치명 0 · 높음 4 · 중간 2 · 낮음 0
+  • [TP5213-01] 높음 · apps/web/test/db-catalog-page.test.ts:703 · BH-001로 바꾼 시험은 없는 시스템의 404 대체 경로를 확
+    인합니다. BH-001이 요구하는 정상 진입의 제목, 원천 목록, tab을 단언하거나 태그를 제거하세요. 근거 docs/impl/trace/
+    behaviors/db-catalog.json:9.
+  • [TP5213-02] 높음 · apps/web/test/db-catalog-page.test.ts:763 · 같은 원천에서 늦게 온 A 응답을 버리는 시험은 V1-04에
+    해당합니다. BH-012의 파일 읽기 규칙이나 R-04의 원천·스키마 변경을 단언하도록 보강하거나 두 태그를 제거하세요. 근거
+    docs/ux/review/customer-feedback-1201/03-c1-contract.md:78.
+  • [TP5213-03] 높음 · e2e/behaviors/p5-205-db-catalog.spec.ts:179 · 원천이 이미 있으면 BH-007 단언을 전부 건너뛰고 통과
+    합니다. API로 원천 없는 전용 시스템을 준비하고 빈 상태 안내를 항상 확인하세요. 근거 docs/impl/trace/behaviors/db-
+    catalog.json:95.
+  • [TP5213-04] 높음 · e2e/behaviors/p5-205-db-catalog.spec.ts:415 · 두 판을 준비하지만 패널 닫힘과 sel 제거만 확인해, 실
+    제 판이 바뀌지 않아도 BH-027이 통과합니다. 준비한 판 ID로 snap 변경을 확인하고 두 판에서 T027_T 표시가 달라지는지 단
+    언하세요. 근거 docs/impl/trace/behaviors/db-catalog.json:365.
+  • [TP5213-05] 중간 · apps/web/test/session-gate.test.ts:131 · /import는 현재 ScreenPlaceholder이고 단언 수는 그대로입니
+    다. T-P5-104가 실제 화면을 붙이면 data-screen 의존 때문에 회귀가 반복될 수 있습니다. 경로와 화면 제목을 함께 확인해
+    세션 승인 전후를 구분하세요.
+  • [TP5213-06] 중간 · e2e/behaviors/p5-205-db-catalog.spec.ts:488 · 남은 BH-040 fixme에는 서버 404 사유가 적혀 있습니다.
+    중지 상태는 앞선 BH-039에 의존하므로, 해제할 때 BH-040에서 전용 시스템을 직접 중지하고 대체 화면의 쓰기 잠금까지 단언
+    하세요.
+  키 수 3은 목업의 고유 제약 집계와 일치합니다(docs/ux/mockups/assets/dbcat.js:311). API 전환, 권한 판정, canOf 기본 동
+  작, 변경 파일 범위에서 추가 지적은 없습니다. 기존 서버는 권한 허용 시 reason: ''를 반환해 생성 계약의 null과 다릅니다
+  (apps/api/src/dbcat/dbcat-sources.service.ts:77). 이번 리뷰에서 시험은 재실행하지 않았습니다.
+
+- 판정: 높음 4(시험 태그 · 조건부 통과 — D-094 §6) → 수정 1(opus-5-5 medium, t-p3-108). TP5213-05 → F-1603, TP5213-06 → F-1604(206이 BH-040 fixme 풀 때), 서버 reason 빈 문자열 vs 계약 null → F-1605(204에 전달).
+- 할 것 0(session-gate) 고침은 문제 없음 — 수정 1 병합 때 함께 main에 들어가 G4 실패를 닫는다.
