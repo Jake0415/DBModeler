@@ -542,4 +542,59 @@ describe('통합: DB 카탈로그 C2 API(T-P5-204)', () => {
       } finally { spy.mockRestore(); await setRoles('trev', ['da']); await relogin('trev'); }
     });
   });
+
+  describe('수정 3 — 결재 문서와 제출 사본의 동일성', () => {
+    const service = () => api.app.get(DbcatMatchService) as unknown as { runMatch: DbcatMatchService['runMatch'] };
+    let previous: Awaited<ReturnType<DbcatMatchService['runMatch']>>;
+    beforeAll(async () => {
+      const url = `/dbcat/snapshots/${snapId}/match/export?basis=work`;
+      const calculation = vi.spyOn(service(), 'runMatch');
+      try {
+        const allowed = await req('GET', url, 'trev');
+        expect(allowed.status).toBe(200);
+        expect(allowed.raw).toContain('H_NEW');
+        previous = await calculation.mock.results[0]!.value;
+        expect(previous.review).toHaveLength(1);
+      } finally { calculation.mockRestore(); }
+
+      // 이전 문서의 DA 열람 자격을 회수하고, 같은 계정이 신청자로 열람하는 새 문서를 준비한다.
+      await pg.owner.db.update(schema.userRoles).set({ role: 'biz' }).where(eq(schema.userRoles.userId, 'trev'));
+      const login = await api.login('trev', PW);
+      expect(login.status).toBe(200);
+      ck.trev = login.cookie!;
+      const hidden = await req('GET', url, 'trev');
+      expect(hidden.status).toBe(200);
+      expect(hidden.raw).not.toContain('H_NEW');
+
+      const replacement = body([ent('hr', 'RQ_HIST', [attr('hr1', 'H_REPLACED')])]);
+      const hash = createHash('sha256').update(JSON.stringify(replacement)).digest('hex');
+      await pg.owner.db.transaction(async (tx) => {
+        await tx.update(D).set({ step: 'withdrawn', doneAt: new Date() }).where(eq(D.id, 'RQ-H2'));
+        const [snap] = await tx.insert(SNAP).values({ areaId: A.hist!, ver: 2, hash, body: replacement, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: CHECK_VER, by: 'trev' }).returning();
+        await tx.update(MV).set({ snapshotId: snap!.id }).where(and(eq(MV.areaId, A.hist!), eq(MV.ver, 2)));
+        await tx.insert(D).values({ id: 'RQ-H2-NEW', type: 'model', step: 'da', line: ['da'], systemCode: 'RQMS', req: 'trev', key: `model:${A.hist}:RQ-H2-NEW`, area: A.hist!, modelVer: 2, why: '재신청', snapshotId: snap!.id, snapshotHash: hash });
+      });
+    });
+
+    it.each(['match/export', 'alter'])('[TP5204-01][C2X-01] %s — 같은 결재 사본은 200, 계산 결과가 다른 문서나 사본을 가리키면 403', async (endpoint) => {
+      const url = `/dbcat/snapshots/${snapId}/${endpoint}?basis=work`;
+      const calculation = vi.spyOn(service(), 'runMatch');
+      try {
+        const allowed = await req('GET', url, 'trev');
+        expect(allowed.status).toBe(200);
+        expect(allowed.raw).toContain('H_REPLACED');
+        expect(allowed.raw).not.toContain('H_NEW');
+        const current = await calculation.mock.results[0]!.value;
+        const [old] = previous.review, [now] = current.review;
+        // 이전 계산을 반환하는 시점만 고정한다. 현재 사본 조회와 권한 판정은 실제 DB를 사용한다.
+        for (const ref of [old!, { ...old!, docId: now!.docId }, { ...old!, snapshotId: now!.snapshotId }]) {
+          calculation.mockResolvedValueOnce({ ...previous, review: [ref] });
+          const denied = await req('GET', url, 'trev');
+          expect(denied.status).toBe(403);
+          expect(denied.body).toMatchObject({ code: 'FORBIDDEN' });
+          expect(denied.raw).not.toContain('H_NEW');
+        }
+      } finally { calculation.mockRestore(); }
+    });
+  });
 });

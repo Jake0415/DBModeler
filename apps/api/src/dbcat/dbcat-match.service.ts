@@ -27,7 +27,7 @@ import {
 } from './dbcat-access.js';
 import { loadSnapData } from './dbcat-data.js';
 import { dictGen, loadDict, typeGen } from './dbcat-dict.js';
-import { loadModel, planModel, recheckReview, systemAreas, systemInfo, type AreaRow } from './dbcat-model.js';
+import { loadModel, planModel, recheckReview, systemAreas, systemInfo, type ReviewCopy } from './dbcat-model.js';
 import { systemCodeOf } from './dbcat-sources.service.js';
 
 const RUN = schema.dbcatMatchRuns, MI = schema.dbcatMatchItems, CI = schema.dbcatConformItems, MV = schema.modelVersions;
@@ -79,8 +79,8 @@ const DL = 'DB 카탈로그 결과 내려받기';
 export const NO_SNAP_TEXT ='아직 수집한 판이 없습니다 — DB 카탈로그에서 판을 저장하면 만들 수 있습니다';
 
 type Owner = { snapshotId: string; sourceId: string; systemCode: string };
-/** review = 계산에 쓴 결재 중 사본 영역(응답 직전 재판정 — TP5204-01) */
-interface MatchRun { res: DbcatMatchResult; runId: string; review: AreaRow[] }
+/** review = 계산에 쓴 결재 문서와 제출 사본(응답 직전 재판정 — TP5204-01) */
+interface MatchRun { res: DbcatMatchResult; runId: string; review: ReviewCopy[] }
 interface ConformRun { res: DbcatConformResult; runId: string; dictGen: string; snapshotId: string; sourceId: string }
 /** 요약 · 산출물이 쓰는 집계(기록된 실행 summary 또는 방금 계산한 결과) */
 export interface DbcatFigures {
@@ -156,7 +156,7 @@ export class DbcatMatchService {
       const model = await loadModel(plan, { dbms: sys.dbms as DbcatDbms, code: sys.code, map: tm.map, types: tm.types });
       const data = await loadSnapData(tx, o.snapshotId);
       const res = dbcatMatch({ id: o.snapshotId, data }, { id: src.id, dbms: src.dbms as DbcatDbms, schemas: src.schemas, ex: src.ex as never }, model, basis);
-      const review = plan.areas.filter((p) => p.review).map((p) => ({ id: p.ref.area, name: p.ref.name }));
+      const review = plan.areas.flatMap((p) => p.review ?? []);
       return { res, key, ex: res.ex.rules, review };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     const runId = await this.record(actor, {
@@ -176,7 +176,7 @@ export class DbcatMatchService {
    * 내려받기 응답 직전 재판정(TP5204-01 · C2X-01) — dbcat.view(freshView) + 계산에 쓴 결재 중 사본 각각의 열람을 최신 계정으로.
    * 하나라도 회수됐으면 403(회수된 사본을 빼고 다시 계산해 돌려주지 않는다).
    */
-  private async freshDownload(actor: Actor, code: string, review: readonly AreaRow[]): Promise<void> {
+  private async freshDownload(actor: Actor, code: string, review: readonly ReviewCopy[]): Promise<void> {
     const fresh = await this.freshView(actor, code, DL);
     if (!review.length) return;
     await this.db.transaction(async (tx) => {
