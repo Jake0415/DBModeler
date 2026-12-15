@@ -1684,3 +1684,5 @@
 | F-1683 | [TP5303-04] apps/web/src/pages/dict-history/CompareDialog.tsx:105 — 조회 중 내려받기를 누르면 결과가 나온 뒤에도 ‘비교하는 중입니다’ 안내가 남음. 조회가 끝나면 진행 중 안내를 지운다. | 중간 | FE | P6 |
 | F-1684 | [TP5216-06] apps/web/src/pages/db-catalog/queries.ts:18 — 이전 실패와 재진입이 같은 밀리초면 `>=` 비교가 이전 403을 이번 방문 실패로 분류. 방문 시작 시점의 오류 갱신 횟수로 새 실패를 구분. | 중간 | FE | P6 |
 | F-1685 | [속도] [TP5302-02 남은 몫 · D-171] 산출물 준수율 부록 화면이 dict-links의 사용 중단(retired) 엔터티 용어를 준수로 셈(서버는 ver>0 && active만). 계약 담당 + BE가 dict-links entityTerms에 active: boolean 추가 · api-client 재생성 → FE가 active=false를 연결 끊김으로. | 높음 | 계약 · BE · FE | P5 G6 전(사용량 회복 뒤) |
+| F-1686 | [TP5302-06] apps/web/src/pages/outputs/OutputsPage.tsx:1057 — 선택 범위에서 사본 · 검수 기준 조회가 실패하면 미매핑 부록 머리와 표에 같은 [다시 시도]가 두 번 보임. 표 오류 행에 한 번만. | 중간 | FE | P6 |
+| F-1687 | G4 불안정 시험 scripts/test/mock-idp.test.ts — infra/dev/mock-idp/x509.mjs:89 무작위 인증서가 가끔 asn1 illegal padding(단독 재실행 33/33 통과, 216 병합 G4). DER 길이 · 패딩 계산 점검. | 낮음 | 계약 | P6 |

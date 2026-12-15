@@ -27,3 +27,4 @@ E2E는 API로 자료를 준비하고, 결재 중 작업본의 테이블이 후�
 
 ### 조정자 판정
 - 통과 → 병합 · G4.
+- 병합 뒤 G4(0dd55a57): build · tc · lint 통과, vitest 707/708 — scripts/test/mock-idp.test.ts 무작위 인증서 asn1 오류(단독 재실행 33/33 통과) → 불안정 F-1687, 통과로 판정.
