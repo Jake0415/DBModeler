@@ -19,3 +19,16 @@
 - 중간 4(TP5402-04 ~ 07) → F-1656 ~ F-1659.
 - 리뷰어가 본 C3 계약 대조 6건 · web 타입 2건은 브랜치가 209 첫 커밋 · 208w 병합 전이라서 — 수정 1에서 git merge main.
 - 작업자 자진 보고한 node -e 사용: 결과 내용 문제 지적 없음(D-169).
+
+## 재리뷰 1 (2026-12-15, gpt-6.2-sol · medium, 커밋 4454b605)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- [TP5402-01] 고쳐짐 · [0045_p5_402_w2.sql](packages/db/migrations/0045_p5_402_w2.sql:4) · `model.lib_changed`는 발행 목록, worker 처리기, DB CHECK 모두에서 비활성 상태이며 T-P5-404에서 함께 켜도록 명시했습니다.
+- [TP5402-02] 고쳐짐 · [model-w2.openapi.json](packages/api-client/contract/fragments/model-w2.openapi.json:389) · 등록·해제의 403 예시에서 `detail.systemCode`를 제거했습니다.
+- [TP5402-03] 고쳐짐 · [model-w2.ts](packages/rules/src/model-w2.ts:57) · `split`은 서브타입, `one`은 구분 속성, `each`는 슈퍼타입 PK를 요구합니다. 전제를 어기면 저장 계약은 422 `MODEL_SUBTYPE_INVALID`를 반환하고 변환 계획은 테이블을 생성하지 않습니다.
+
+`dbcat-read.test.ts`의 `skipped` 3건은 관련 실행 경로의 diff를 근거로 수정 1과 main 병합의 회귀에서 제외했습니다. 테스트는 재실행하지 않았으며 junction 원인은 미확정입니다. 세션에서 지정 모델과 추론 수준은 확인할 수 없었습니다.
+
+### 조정자 판정
+- 통과 → 병합 034ec216, G4 통과(681 파일 · 11983건 — dbcat-read 실패 없음).
