@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DBCAT_ARCHIVE_WHY, DBCAT_DDL_EXTS, DBCAT_IMPORT_VERDICTS, DBCAT_IMPORT_WHY, DBCAT_METHOD_TEXT, DBCAT_METHODS, DBCAT_MIXED_FORMAT_WHY, ERRORS,
+  DBCAT_ARCHIVE_WHY, DBCAT_DDL_EXTS, DBCAT_IMPORT_VERDICTS, DBCAT_IMPORT_WHY, DBCAT_METHOD_TEXT, DBCAT_METHODS, DBCAT_MIXED_FORMAT_WHY, DBCAT_SNAPSHOT_FMTS, ERRORS,
   IMPORT_CHANGE_BATCH_KIND, INTAKE_BATCH_KINDS, MESSAGES, MODEL_BATCH_KINDS,
-  dbcatArchiveLabel, dbcatFileFormat, dbcatImportCands, dbcatImportFileName, dbcatImportSig, dbcatImportSigBody, dbcatImportViewName, dbcatUploadKind,
+  dbcatArchiveLabel, dbcatSnapshotFmt, dbcatFileFormat, dbcatImportCands, dbcatImportFileName, dbcatImportSig, dbcatImportSigBody, dbcatImportViewName, dbcatUploadKind,
   type DbcatData, type DbcatImportSigInput,
 } from '../src/index.js';
 
@@ -17,6 +17,11 @@ describe('C3 수집 방식 · 파일 형식(§2-1)', () => {
     expect(dbcatFileFormat('t.pdf')).toBeNull();
     expect(DBCAT_METHODS).toEqual(['file', 'ddl', 'conn']);
     expect(DBCAT_METHOD_TEXT.ddl).toBe('DDL 파일');
+  });
+
+  it('C3 §2-3 판 형식(TP5208-03) — CSV · 엑셀 · 접속 판은 v1, DDL 판은 method ddl · fmt ddl', () => {
+    expect(DBCAT_SNAPSHOT_FMTS).toEqual(['v1', 'ddl']);
+    expect(DBCAT_METHODS.map((m) => dbcatSnapshotFmt(m))).toEqual(['v1', 'ddl', 'v1']);
   });
 
   it('[BH-db-catalog-059] CSV와 DDL을 함께 고르면 막는다(한 판은 한 방식) · 모르는 꼬리는 DBCAT_FILE_TYPE', () => {

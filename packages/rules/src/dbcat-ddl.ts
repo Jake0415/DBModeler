@@ -13,7 +13,7 @@ import {
   type DbcatColumn, type DbcatCons, type DbcatData, type DbcatDdlParsed, type DbcatInputFile, type DbcatSourceInput, type DbcatTable, type DdlParsedColumn,
   type DdlParsedTable,
 } from '@neodb/domain';
-import { ddlParenIssues, parseDdl } from './ddl-parse.js';
+import { ddlParenIssues, parseDdlFiles } from './ddl-parse.js';
 import { lowName } from './model-def-check.js';
 
 const SEP = '\u0000';
@@ -68,7 +68,7 @@ function typeArgsWhy(nm: string, args: string[] | null): string | null {
 }
 
 interface TableAt { tb: DbcatTable; file: string; line: number; src: DdlParsedTable; colOf: Map<string, string> }
-interface FkTodo { child: TableAt; k: string; cols: string[]; rs: string; rtRaw: string; rsKey: string; refCols: string[] | null; dr: string }
+interface FkTodo { child: TableAt; k: string; cols: string[]; rs: string; rt: string; refCols: string[] | null; dr: string }
 
 /**
  * DDL 파일들 → 형식 v1 판(저장하지 않는다). 결과 모양은 domain dbcatParse와 같고 method = 'ddl', kinds.ddl = 파일 이름.
@@ -98,63 +98,77 @@ export function dbcatDdlParse(files: readonly DbcatInputFile[], src: DbcatSource
   const dbms = src.dbms;
   const sch0 = src.schemas[0] ?? '';
   const schSet = new Set(src.schemas.map((x) => dbcatSchemaKey(dbms, x)));
-  const fold = (name: string, quoted?: boolean): string => (quoted ? name : dbms === 'PostgreSQL' ? name.toLowerCase() : dbms === 'MySQL' ? name : name.toUpperCase());
+  // 이름(§2-3): 파서가 따옴표 없는 이름을 DBMS가 접는 대로 접어 준다(foldNames) — 여기서는 다시 접지 않고 접은 철자로 비교한다.
+  // MySQL은 접지 않고 대소문자 무시로 비교(파서와 같은 규칙).
+  const nk = dbms === 'MySQL' ? lowName : (x: string) => x;
   const T = new Map<string, TableAt>();
-  const byLow = new Map<string, TableAt>(); // 스키마 · 이름 소문자 → 판 테이블(파서와 같이 대소문자 무시로 찾는다)
+  const byKey = new Map<string, TableAt>(); // 스키마 · 이름 비교 열쇠 → 판 테이블
   const C: DbcatColumn[] = [];
   const K: DbcatCons[] = [];
   const FK: FkTodo[] = [];
   let noSch = 0;
   const anon: string[] = [], idx: string[] = [], chk: string[] = [], unk: string[] = [], altMiss: string[] = [], cmMiss: string[] = [], refMiss: string[] = [], colMiss: string[] = [], fkCnt: string[] = [];
-  const lowKey = (s: string, t: string) => lowName(s) + SEP + lowName(t);
+  const tKey = (s: string, t: string) => nk(s) + SEP + nk(t);
+  const at = (file: string, line: number) => `${file} ${line}행`;
 
+  // 업로드 전체를 한 번에 읽는다(§2-1 · §2-2 — ALTER · COMMENT가 다른 파일에 있어도 대상 테이블을 찾음). 줄 번호는 파일별.
+  const srcs: Array<{ name: string; text: string }> = [];
+  const parensOf = new Map<string, ReturnType<typeof ddlParenIssues>>();
   for (const file of files) {
     if (file.err) { blocks.push(`${file.name}: 읽지 못했습니다 — ${file.err}`); continue; }
     const text = file.text ?? '';
-    const at = (line: number) => `${file.name} ${line}행`;
     const parens = ddlParenIssues(text, dbms);
-    for (const p of parens) blocks.push(`${at(p.line)}: 괄호가 맞지 않습니다(${p.why}) — ${p.head}`);
-    const inParen = (line: number) => parens.some((p) => line >= p.from && line <= p.to);
-    const r = parseDdl(text, dbms);
-    for (const n of r.notes) {
-      if (n.lv === 'err') {
-        if (n.code === 'DDL_NO_TABLE') continue; // 전체에 테이블이 없을 때만 한 번 막는다(아래)
-        if (n.code === 'DDL_SYNTAX' && inParen(n.line)) continue; // 같은 문장의 괄호 문제로 이미 막음
-        blocks.push(`${at(n.line)}: ${n.msg}`);
-        continue;
-      }
-      const what = String(n.params.what ?? '');
-      if (n.code === 'DDL_UNKNOWN_STATEMENT') unk.push(`${at(n.line)} ${n.head.split(' ').slice(0, 3).join(' ')}`);
-      else if (n.code === 'DDL_UNSUPPORTED') (what.includes('인덱스') ? idx : unk).push(`${at(n.line)} ${what}`);
-      else if (n.code === 'DDL_TARGET_MISSING') {
-        const tgt = `${at(n.line)} ${String(n.params.table ?? '')}`;
-        if (what.startsWith('COMMENT')) cmMiss.push(tgt);
-        else if (what.startsWith('FOREIGN KEY')) refMiss.push(tgt);
-        else if (what.includes('INDEX')) idx.push(tgt);
-        else altMiss.push(tgt);
-      } else if (n.code === 'DDL_COLUMN_MISSING') colMiss.push(`${at(n.line)} ${String(n.params.table ?? '')}.${String(n.params.column ?? '')}`);
-      else if (n.code === 'DDL_FK_COLS_MISMATCH') fkCnt.push(`${at(n.line)} ${String(n.params.table ?? '')}`);
+    for (const p of parens) blocks.push(`${at(file.name, p.line)}: 괄호가 맞지 않습니다(${p.why}) — ${p.head}`);
+    parensOf.set(file.name, parens);
+    srcs.push({ name: file.name, text });
+  }
+  const inParen = (file: string, line: number) => (parensOf.get(file) ?? []).some((p) => line >= p.from && line <= p.to);
+  const r = parseDdlFiles(srcs, dbms, { foldNames: true });
+  for (const n of r.notes) {
+    const atN = (line: number) => at(n.file, line);
+    if (n.lv === 'err') {
+      if (n.code === 'DDL_NO_TABLE') continue; // 전체에 테이블이 없을 때만 한 번 막는다(아래)
+      if (n.code === 'DDL_SYNTAX' && inParen(n.file, n.line)) continue; // 같은 문장의 괄호 문제로 이미 막음
+      const ff = n.params.firstFile;
+      if (n.code === 'DDL_DUP_TABLE' && ff != null && ff !== n.file) blocks.push(`${atN(n.line)}: 같은 테이블 ${String(n.params.table)}을(를) 두 번 만듭니다 — ${at(String(ff), Number(n.params.first))}`);
+      else blocks.push(`${atN(n.line)}: ${n.msg}`);
+      continue;
     }
-    for (const ix of r.indexes) idx.push(`${at(ix.line)} ${ix.table}`);
+    const what = String(n.params.what ?? '');
+    if (n.code === 'DDL_UNKNOWN_STATEMENT') unk.push(`${atN(n.line)} ${n.head.split(' ').slice(0, 3).join(' ')}`);
+    else if (n.code === 'DDL_UNSUPPORTED') (what.includes('인덱스') ? idx : unk).push(`${atN(n.line)} ${what}`);
+    else if (n.code === 'DDL_TARGET_MISSING') {
+      const tgt = `${atN(n.line)} ${String(n.params.table ?? '')}`;
+      if (what.startsWith('COMMENT')) cmMiss.push(tgt);
+      else if (what.startsWith('FOREIGN KEY')) refMiss.push(tgt);
+      else if (what.includes('INDEX')) idx.push(tgt);
+      else altMiss.push(tgt);
+    } else if (n.code === 'DDL_COLUMN_MISSING') colMiss.push(`${atN(n.line)} ${String(n.params.table ?? '')}.${String(n.params.column ?? '')}`);
+    else if (n.code === 'DDL_FK_COLS_MISMATCH') fkCnt.push(`${atN(n.line)} ${String(n.params.table ?? '')}`);
+  }
+  for (const ix of r.indexes) idx.push(`${at(ix.file ?? '', ix.line)} ${ix.table}`);
 
+  { // 테이블 → 판 행(파일 순 → 줄 순)
     for (const t of r.tables) {
-      const s = t.schema != null ? fold(t.schema, t.schemaQuoted) : (noSch += 1, sch0);
-      const tn = fold(t.name, t.nameQuoted);
-      const key = s + SEP + tn;
+      const atT = (line: number) => at(t.file, line);
+      const s = t.schema != null ? t.schema : (noSch += 1, sch0);
+      const tn = t.name;
+      const key = tKey(s, tn);
       const prev = T.get(key);
-      if (prev) { blocks.push(`${at(t.line)}: 같은 테이블 ${tn}을(를) 두 번 만듭니다 — ${prev.file} ${prev.line}행`); continue; }
+      if (prev) { blocks.push(`${atT(t.line)}: 같은 테이블 ${tn}을(를) 두 번 만듭니다 — ${prev.file} ${prev.line}행`); continue; }
       const tb: DbcatTable = { s, t: tn, ty: 'TABLE', cm: t.comment ?? '', rows: null, an: '', pt: t.partitioned ? 'Y' : 'N' };
-      const rec: TableAt = { tb, file: file.name, line: t.line, src: t, colOf: new Map() };
+      const rec: TableAt = { tb, file: t.file, line: t.line, src: t, colOf: new Map() };
       T.set(key, rec);
-      byLow.set(lowKey(t.schema ?? sch0, t.name), rec);
+      byKey.set(key, rec);
       t.columns.forEach((c: DdlParsedColumn, ci: number) => {
-        const cn = fold(c.name, c.nameQuoted);
-        if (C.some((x) => x.s === s && x.t === tn && x.c === cn) || rec.colOf.has(lowName(c.name))) { blocks.push(`${at(c.line)}: ${tn}에 같은 컬럼 ${cn}가 두 번 있습니다`); return; }
-        if (!c.type || !c.typeText) { blocks.push(`${at(c.line)}: ${tn}.${cn}의 타입을 읽을 수 없습니다`); return; }
+        const cn = c.name;
+        // 같은 컬럼 두 번 — 테이블별 집합(F-1643)
+        if (rec.colOf.has(nk(cn))) { blocks.push(`${atT(c.line)}: ${tn}에 같은 컬럼 ${cn}가 두 번 있습니다`); return; }
+        if (!c.type || !c.typeText) { blocks.push(`${atT(c.line)}: ${tn}.${cn}의 타입을 읽을 수 없습니다`); return; }
         const { nm, args, tail } = typeParts(c.typeText);
         const why = typeArgsWhy(nm, args);
-        if (why) { blocks.push(`${at(c.line)}: ${tn}.${cn}의 타입을 읽을 수 없습니다 — ${c.typeText} · ${why}`); return; }
-        rec.colOf.set(lowName(c.name), cn);
+        if (why) { blocks.push(`${atT(c.line)}: ${tn}.${cn}의 타입을 읽을 수 없습니다 — ${c.typeText} · ${why}`); return; }
+        rec.colOf.set(nk(cn), cn);
         const o: DbcatColumn = { s, t: tn, i: ci + 1, c: cn, dt: c.type, len: null, cu: '', p: null, sc: null, nl: c.notNull || c.pk ? 'N' : 'Y', df: c.defaultValue ?? '', cm: c.comment ?? '' };
         const a0 = args?.[0];
         if (NUMT.test(nm)) {
@@ -168,39 +182,40 @@ export function dbcatDdlParse(files: readonly DbcatInputFile[], src: DbcatSource
         } else if (args && args.length) o.dt = `${nm}(${args.join(',')})${tail ? ` ${tail}` : ''}`;
         C.push(o);
       });
-      const colName = (x: string) => rec.colOf.get(lowName(x)) ?? fold(x);
-      const nk = { U: 0, R: 0 };
+      // 제약 이름 · 컬럼도 파서가 접은 철자 그대로(따옴표 "CamelKey"는 그대로) — 컬럼은 이 테이블의 철자로 맞춘다
+      const colName = (x: string) => rec.colOf.get(nk(x)) ?? x;
+      const seq = { U: 0, R: 0 };
       if (t.pk) {
-        const k = t.pk.name ? fold(t.pk.name) : `${tn}_PK`;
+        const k = t.pk.name ?? `${tn}_PK`;
         if (!t.pk.name) anon.push(`${tn}.${k}`);
         t.pk.cols.forEach((c, i) => K.push({ s, t: tn, k, ty: 'P', c: colName(c), pos: i + 1, rs: '', rt: '', rc: '', dr: '' }));
       }
       for (const u of t.uniques) {
-        nk.U += 1;
-        const k = u.name ? fold(u.name) : `${tn}_UK${nk.U}`;
+        seq.U += 1;
+        const k = u.name ?? `${tn}_UK${seq.U}`;
         if (!u.name) anon.push(`${tn}.${k}`);
         u.cols.forEach((c, i) => K.push({ s, t: tn, k, ty: 'U', c: colName(c), pos: i + 1, rs: '', rt: '', rc: '', dr: '' }));
       }
-      for (const ck of t.checks) chk.push(`${tn} ${at(ck.line)}`);
+      for (const ck of t.checks) chk.push(`${tn} ${at((ck as { file?: string }).file ?? t.file, ck.line)}`);
       for (const fk of t.fks) {
-        nk.R += 1;
-        const k = fk.name ? fold(fk.name) : `${tn}_FK${nk.R}`;
+        seq.R += 1;
+        const k = fk.name ?? `${tn}_FK${seq.R}`;
         if (!fk.name) anon.push(`${tn}.${k}`);
         if (fk.refSchema == null) noSch += 1;
         FK.push({
-          child: rec, k, cols: fk.cols.map(colName), rs: fk.refSchema != null ? fold(fk.refSchema) : sch0, rsKey: fk.refSchema ?? sch0, rtRaw: fk.refTable,
+          child: rec, k, cols: fk.cols.map(colName), rs: fk.refSchema ?? sch0, rt: fk.refTable,
           refCols: fk.refCols, dr: fk.onDelete ? fk.onDelete.toUpperCase().replace(/\s+/g, ' ') : 'NO ACTION',
         });
       }
     }
   }
-  // FK — 부모는 이 DDL 안에서 대소문자 무시로 찾고(찾으면 그 철자), 참조 컬럼이 없으면 부모 PK 컬럼
+  // FK — 부모는 업로드 전체에서 접은 이름(DBMS 규칙)으로 찾고, 참조 컬럼이 없으면 부모 PK 컬럼
   for (const f of FK) {
-    const parent = byLow.get(lowKey(f.rsKey, f.rtRaw));
-    const rt = parent ? parent.tb.t : fold(f.rtRaw);
+    const parent = byKey.get(tKey(f.rs, f.rt));
+    const rt = parent ? parent.tb.t : f.rt;
     const rs = parent ? parent.tb.s : f.rs;
     const rc = f.refCols
-      ? f.refCols.map((x) => parent?.colOf.get(lowName(x)) ?? fold(x))
+      ? f.refCols.map((x) => parent?.colOf.get(nk(x)) ?? x)
       : K.filter((x) => parent && x.s === parent.tb.s && x.t === parent.tb.t && x.ty === 'P').sort((a, b) => a.pos - b.pos).map((x) => x.c);
     f.cols.forEach((c, i) => K.push({ s: f.child.tb.s, t: f.child.tb.t, k: f.k, ty: 'R', c, pos: i + 1, rs, rt, rc: rc[i] ?? '', dr: f.dr }));
   }

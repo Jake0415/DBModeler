@@ -73,6 +73,20 @@ describe('T-P5-208 0044 — 가져오기 출처 dbcat · 삭제한 시스템 보
     expect(await pgErr(app.pool.query("update dbcat.sources set status = 'stopped' where id = 'SRC-LEGACY-OP'"))).toBe('ok');
   });
 
+  it('[TP5208-03] 판 형식 — DDL 판은 method ddl · fmt ddl, 파일 판은 v1(snapshots_fmt_ck) · 모르는 형식 거절', async () => {
+    const snap = (id: string, method: string, fmt: string) => app.pool.query(
+      "insert into dbcat.snapshots (id, source_id, seq, method, fmt, fingerprint, files, counts) values ($1, 'SRC-ERP-OP', $2, $3, $4, 'fp', '[]', '{}')",
+      [id, Number(id.split('-').at(-1)), method, fmt],
+    );
+    expect(await pgErr(snap('CAT-ERP-OP-1', 'ddl', 'ddl'))).toBe('ok');
+    expect(await pgErr(snap('CAT-ERP-OP-2', 'file', 'v1'))).toBe('ok');
+    expect(await pgErr(snap('CAT-ERP-OP-3', 'ddl', 'v1'))).toBe('23514 snapshots_fmt_ck');
+    expect(await pgErr(snap('CAT-ERP-OP-4', 'file', 'ddl'))).toBe('23514 snapshots_fmt_ck');
+    expect(await pgErr(snap('CAT-ERP-OP-5', 'file', 'v2'))).toBe('23514 snapshots_fmt_ck');
+    // 기본값은 파일 판(file · v1)
+    expect((await app.pool.query("insert into dbcat.snapshots (id, source_id, seq, fingerprint, files, counts) values ('CAT-ERP-OP-6', 'SRC-ERP-OP', 6, 'fp', '[]', '{}') returning method, fmt")).rows).toEqual([{ method: 'file', fmt: 'v1' }]);
+  });
+
   it('[C3-6] 사본은 이름 · 날짜가 함께 있거나 함께 없다(sources_arch_ck) · 빈 이름 거절 · 앱 계정 권한은 두 칸 UPDATE', async () => {
     expect(await pgErr(owner.pool.query("update dbcat.sources set sys_name_snapshot = '전사자원' where id = 'SRC-ERP-OP'"))).toBe('23514 sources_arch_ck');
     expect(await pgErr(owner.pool.query("update dbcat.sources set sys_name_snapshot = '  ', archived_at = now() where id = 'SRC-ERP-OP'"))).toBe('23514 sources_arch_ck');

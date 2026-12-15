@@ -20,6 +20,8 @@ export const DBCAT_SOURCE_STATUSES_DB = ['active', 'stopped'] as const;
 export const DBCAT_DBMS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
 /** 수집 방식 — 파일(C1) · DDL 파일(C3) · 접속(C4) */
 export const DBCAT_METHODS_DB = ['file', 'ddl', 'conn'] as const;
+/** 판 형식 — domain DBCAT_SNAPSHOT_FMTS(파일 · 접속 판 v1, DDL 판 ddl — C3 §2-3) */
+export const DBCAT_SNAPSHOT_FMTS_DB = ['v1', 'ddl'] as const;
 export const DBCAT_TABLE_TYPES_DB = ['TABLE', 'VIEW', 'MVIEW'] as const;
 export const DBCAT_CONS_TYPES_DB = ['P', 'U', 'R', 'C'] as const;
 export const DBCAT_RUN_KINDS_DB = ['match', 'conform'] as const;
@@ -115,7 +117,7 @@ export const dbcatSnapshots = dbcat.table(
     sourceId: text('source_id').notNull(),
     seq: integer('seq').notNull(),
     method: text('method', { enum: DBCAT_METHODS_DB }).notNull().default('file'),
-    fmt: text('fmt').notNull().default('v1'),
+    fmt: text('fmt', { enum: DBCAT_SNAPSHOT_FMTS_DB }).notNull().default('v1'),
     fingerprint: text('fingerprint').notNull(),
     files: jsonb('files').notNull(),
     counts: jsonb('counts').notNull(),
@@ -128,6 +130,7 @@ export const dbcatSnapshots = dbcat.table(
     uniqueIndex('snapshots_source_seq_uq').on(t.sourceId, t.seq),
     check('snapshots_seq_ck', sql`${t.seq} > 0`),
     check('snapshots_method_ck', sql`${t.method} in ${list(DBCAT_METHODS_DB)}`),
+    check('snapshots_fmt_ck', sql`${t.fmt} in ${list(DBCAT_SNAPSHOT_FMTS_DB)} and (${t.method} = 'ddl') = (${t.fmt} = 'ddl')`),
     check('snapshots_json_ck', sql`jsonb_typeof(${t.files}) = 'array' and jsonb_typeof(${t.counts}) = 'object' and jsonb_typeof(${t.warns}) = 'array'`),
   ],
 );

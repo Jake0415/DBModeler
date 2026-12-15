@@ -13778,6 +13778,10 @@
           "name": "snapshots_method_ck",
           "value": "\"dbcat\".\"snapshots\".\"method\" in ('file', 'ddl', 'conn')"
         },
+        "snapshots_fmt_ck": {
+          "name": "snapshots_fmt_ck",
+          "value": "\"dbcat\".\"snapshots\".\"fmt\" in ('v1', 'ddl') and (\"dbcat\".\"snapshots\".\"method\" = 'ddl') = (\"dbcat\".\"snapshots\".\"fmt\" = 'ddl')"
+        },
         "snapshots_json_ck": {
           "name": "snapshots_json_ck",
           "value": "jsonb_typeof(\"dbcat\".\"snapshots\".\"files\") = 'array' and jsonb_typeof(\"dbcat\".\"snapshots\".\"counts\") = 'object' and jsonb_typeof(\"dbcat\".\"snapshots\".\"warns\") = 'array'"

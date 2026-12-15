@@ -18,6 +18,11 @@ export const DBCAT_METHODS = ['file', 'ddl', 'conn'] as const;
 export type DbcatMethod = (typeof DBCAT_METHODS)[number];
 /** 수집 이력 ‘방식’ 칸 — 목업 dbcatMethodText */
 export const DBCAT_METHOD_TEXT: Readonly<Record<DbcatMethod, string>> = { file: '파일', ddl: 'DDL 파일', conn: '접속' };
+/** 판 형식(§2-3 · TP5208-03) — CSV · 엑셀 · 접속 판 = 형식 v1, DDL 판 = 'ddl'. DB dbcat.snapshots.fmt(snapshots_fmt_ck: method ddl ⇔ fmt ddl) · OpenAPI DbcatSnapshot.fmt와 같다 */
+export const DBCAT_SNAPSHOT_FMTS = ['v1', 'ddl'] as const;
+export type DbcatSnapshotFmt = (typeof DBCAT_SNAPSHOT_FMTS)[number];
+/** 수집 방식 → 판 형식 — 판을 저장할 때 서버(209)가 쓴다 */
+export const dbcatSnapshotFmt = (method: DbcatMethod): DbcatSnapshotFmt => (method === 'ddl' ? 'ddl' : 'v1');
 
 /** DDL로 읽는 파일 꼬리(대소문자 무시) — 목업 dbcatIsDdl */
 export const DBCAT_DDL_EXTS = ['.sql', '.ddl'] as const;

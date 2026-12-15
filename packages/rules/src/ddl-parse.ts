@@ -36,7 +36,7 @@ interface LexError { line: number; what: string }
 const ID_START = /[\p{L}_]/u;
 const ID_PART = /[\p{L}\p{N}_$#]/u;
 
-function lex(src: string, dialect: DdlDialect): { toks: Tok[]; err: LexError | null } {
+function lex(src: string, dialect: DdlDialect, fold?: (s: string) => string): { toks: Tok[]; err: LexError | null } {
   const toks: Tok[] = [];
   const n = src.length;
   const my = dialect === 'MySQL', pg = dialect === 'PostgreSQL', ora = dialect === 'Oracle' || dialect === 'Tibero';
@@ -159,7 +159,7 @@ function lex(src: string, dialect: DdlDialect): { toks: Tok[]; err: LexError | n
     if (ID_START.test(c)) {
       let j = i + 1;
       while (j < n && ID_PART.test(src[j]!)) j += 1;
-      push({ t: 'id', v: src.slice(i, j), s: i, e: j, line });
+      push({ t: 'id', v: fold ? fold(src.slice(i, j)) : src.slice(i, j), s: i, e: j, line });
       i = j;
       continue;
     }
@@ -279,6 +279,8 @@ interface Pending {
   index?: DdlParsedIndex;
   line: number;
   head: string;
+  /** 여러 파일 읽기(parseDdlFiles)에서 이 문장이 있던 파일 번호 */
+  fi?: number;
 }
 
 /** 컬럼 옵션 · 타입이 끝나는 낱말 */
@@ -299,7 +301,24 @@ interface Ctx {
   pending: Pending[];
   /** 원문 줄(버린 줄 표시용 — 처음 쓸 때 나눔) */
   lines?: string[];
+  /** 지금 읽는(또는 알림을 다는) 파일 번호 — 한 파일이면 늘 0 */
+  fi: number;
+  /** 여러 파일 읽기(parseDdlFiles)일 때만 — 파일 이름 · 테이블 · FK · 알림이 나온 파일 번호 */
+  names?: string[];
+  tableFi?: Map<DdlParsedTable, number>;
+  fkFi?: Map<DdlParsedFk, number>;
+  noteFi?: Map<DdlNote, number>;
 }
+
+/**
+ * 이름 비교 열쇠 — 기본은 대소문자 무시(T-P5-101 가져오기). foldNames(T-P5-208 C3 §2-3)면 낱말 나누기에서 따옴표 없는 이름을
+ * DBMS가 접는 대로 접어 두고 접은 철자로 정확히 비교한다(MySQL은 접지 않고 대소문자 무시 그대로). parseDdl · parseDdlFiles가 읽는 동안만 바꾼다(동기 계산).
+ */
+let nameKey: (s: string) => string = lowName;
+const sameName = (s: string): string => s;
+const FOLD: Partial<Record<DdlDialect, (s: string) => string>> = {
+  Oracle: (s) => s.toUpperCase(), Tibero: (s) => s.toUpperCase(), PostgreSQL: (s) => s.toLowerCase(),
+};
 
 const headOf = (src: string, st: Stmt): string => {
   const t = src.slice(st.s, st.e).replace(/--[^\n]*/g, ' ').replace(/\s+/g, ' ').trim();
@@ -314,7 +333,9 @@ function lineText(ctx: Ctx, line: number): string {
 }
 
 function note(ctx: Ctx, line: number, code: DdlNoteCode, head: string, params: DdlNoteParams = {}): void {
-  ctx.notes.push({ line, code, lv: DDL_NOTE_CODES[code].lv, head, params, msg: ddlNoteMsg(code, params) });
+  const n: DdlNote = { line, code, lv: DDL_NOTE_CODES[code].lv, head, params, msg: ddlNoteMsg(code, params) };
+  ctx.notes.push(n);
+  ctx.noteFi?.set(n, ctx.fi);
 }
 
 const tname = (parts: Tok[]): { schema: string | null; name: string } => ({ schema: parts.length > 1 ? parts[parts.length - 2]!.v : null, name: parts[parts.length - 1]!.v });
@@ -691,8 +712,12 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   }
   if (unsupported && !table.columns.length) return;
   // PK 컬럼 표시 · 같은 테이블 두 번
-  const dup = ctx.byName.get(lowName(table.name))?.find((x) => lowName(x.schema ?? '') === lowName(table.schema ?? ''));
-  if (dup) { note(ctx, st.line, 'DDL_DUP_TABLE', head, { table: table.name, first: dup.line }); return; }
+  const dup = ctx.byName.get(nameKey(table.name))?.find((x) => nameKey(x.schema ?? '') === nameKey(table.schema ?? ''));
+  if (dup) {
+    const firstFile = ctx.names?.[ctx.tableFi?.get(dup) ?? 0];
+    note(ctx, st.line, 'DDL_DUP_TABLE', head, { table: table.name, first: dup.line, ...(firstFile != null ? { firstFile } : {}) });
+    return;
+  }
   markPk(table);
   ctx.tables.push(table);
   indexTable(ctx.byName, table);
@@ -701,7 +726,7 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
 
 function markPk(t: DdlParsedTable): void {
   if (!t.pk) return;
-  for (const c of t.columns) if (t.pk.cols.some((k) => lowName(k) === lowName(c.name))) { c.pk = true; c.notNull = true; }
+  for (const c of t.columns) if (t.pk.cols.some((k) => nameKey(k) === nameKey(c.name))) { c.pk = true; c.notNull = true; }
 }
 
 function alterTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
@@ -822,7 +847,7 @@ function statement(ctx: Ctx, st: Stmt): void {
  */
 type TableIndex = Map<string, DdlParsedTable[]>;
 function indexTable(ix: TableIndex, t: DdlParsedTable): void {
-  const k = lowName(t.name);
+  const k = nameKey(t.name);
   const list = ix.get(k);
   if (list) list.push(t);
   else ix.set(k, [t]);
@@ -833,32 +858,33 @@ function tableIndex(tables: readonly DdlParsedTable[]): TableIndex {
   return ix;
 }
 function findTable(ix: TableIndex, schema: string | null, name: string): DdlParsedTable | undefined {
-  const hits = ix.get(lowName(name)) ?? [];
-  if (schema) return hits.find((t) => t.schema !== null && lowName(t.schema) === lowName(schema));
+  const hits = ix.get(nameKey(name)) ?? [];
+  if (schema) return hits.find((t) => t.schema !== null && nameKey(t.schema) === nameKey(schema));
   return hits.find((t) => t.schema === null) ?? hits[0];
 }
 const qualified = (schema: string | null, name: string): string => (schema ? `${schema}.${name}` : name);
 
 function applyPending(ctx: Ctx, indexes: DdlParsedIndex[]): void {
   for (const p of ctx.pending) {
+    ctx.fi = p.fi ?? 0;
     const t = findTable(ctx.byName, p.schema, p.table);
     if (!t) { note(ctx, p.line, 'DDL_TARGET_MISSING', p.head, { what: p.what, table: qualified(p.schema, p.table) }); continue; }
-    const missing = (cols: string[]) => cols.find((k) => !t.columns.some((x) => lowName(x.name) === lowName(k)));
+    const missing = (cols: string[]) => cols.find((k) => !t.columns.some((x) => nameKey(x.name) === nameKey(k)));
     const colMiss = (k: string) => note(ctx, p.line, 'DDL_COLUMN_MISSING', p.head, { what: p.what, table: qualified(p.schema, t.name), column: k });
     if (p.kind === 'comment_table') { t.comment = p.text ?? null; continue; }
     if (p.kind === 'comment_column') {
-      const col = t.columns.find((x) => lowName(x.name) === lowName(p.column!));
+      const col = t.columns.find((x) => nameKey(x.name) === nameKey(p.column!));
       if (!col) { colMiss(p.column!); continue; }
       col.comment = p.text ?? null;
       continue;
     }
     if (p.kind === 'pk') { const m = missing(p.key!.cols); if (m) { colMiss(m); continue; } t.pk = p.key!; markPk(t); continue; }
     if (p.kind === 'unique') { const m = missing(p.key!.cols); if (m) { colMiss(m); continue; } t.uniques.push(p.key!); continue; }
-    if (p.kind === 'fk') { const m = missing(p.fk!.cols); if (m) { colMiss(m); continue; } t.fks.push(p.fk!); continue; }
-    if (p.kind === 'check') { t.checks.push(p.check!); continue; }
+    if (p.kind === 'fk') { const m = missing(p.fk!.cols); if (m) { colMiss(m); continue; } ctx.fkFi?.set(p.fk!, ctx.fi); t.fks.push(p.fk!); continue; }
+    if (p.kind === 'check') { t.checks.push(ctx.names ? Object.assign(p.check!, { file: ctx.names[ctx.fi]! }) : p.check!); continue; }
     const m = missing(p.index!.cols);
     if (m) { colMiss(m); continue; }
-    indexes.push({ ...p.index!, table: t.name });
+    indexes.push({ ...p.index!, table: t.name, ...(ctx.names ? { file: ctx.names[ctx.fi]! } : {}) });
   }
 }
 
@@ -870,7 +896,8 @@ function applyPending(ctx: Ctx, indexes: DdlParsedIndex[]): void {
 function checkFks(ctx: Ctx): void {
   for (const t of ctx.tables) {
     t.fks = t.fks.filter((f) => {
-      const sameSchemaOutside = !!t.schema && lowName(t.schema) === lowName(f.refSchema ?? '') && !findTable(ctx.byName, null, f.refTable);
+      ctx.fi = ctx.fkFi?.get(f) ?? ctx.tableFi?.get(t) ?? 0;
+      const sameSchemaOutside = !!t.schema && nameKey(t.schema) === nameKey(f.refSchema ?? '') && !findTable(ctx.byName, null, f.refTable);
       if (f.refSchema && !findTable(ctx.byName, f.refSchema, f.refTable) && !sameSchemaOutside) {
         note(ctx, f.line, 'DDL_TARGET_MISSING', '', { what: 'FOREIGN KEY … REFERENCES', table: qualified(f.refSchema, f.refTable) });
         return false;
@@ -909,33 +936,97 @@ export function ddlParenIssues(src: string, dialect: DdlDialect): DdlParenIssue[
   return out;
 }
 
-/** DDL 읽기 — 같은 입력 = 같은 결과(알림 줄은 줄 번호 순, 같은 줄은 나온 순) */
-export function parseDdl(src: string, dialect: DdlDialect): DdlParseResult {
-  const ctx: Ctx = { src, dialect, notes: [], tables: [], byName: new Map(), pending: [] };
-  const { toks, err } = lex(src, dialect);
-  const stmts = splitStatements(toks, dialect);
-  // 닫히지 않은 문자열 · 주석이 있으면 그 앞의 끝난 문장만 읽는다(끝나지 않은 마지막 문장은 버림)
-  const done = err ? stmts.filter((s) => s.endTok) : stmts;
-  for (const st of done) statement(ctx, st);
-  const indexes: DdlParsedIndex[] = [];
-  applyPending(ctx, indexes);
-  checkFks(ctx);
-  if (err) note(ctx, err.line, 'DDL_UNCLOSED', '', { what: err.what });
-  if (!ctx.tables.length) note(ctx, 1, 'DDL_NO_TABLE', '');
-  const notes = ctx.notes.map((x, k) => ({ x, k })).sort((a, b) => a.x.line - b.x.line || a.k - b.k).map((y) => y.x);
+/** 읽기 선택 — foldNames = C3 §2-3 이름 규칙(따옴표 없는 이름은 DBMS가 접는 대로 · 접은 철자로 비교, MySQL은 그대로 · 대소문자 무시) */
+export interface DdlParseOptions { foldNames?: boolean }
+/** 여러 파일 읽기의 입력 — 파일 하나 */
+export interface DdlSourceFile { name: string; text: string }
+/** 여러 파일 읽기 결과 — 알림 · 테이블 · 인덱스에 나온 파일 이름(줄 번호는 그 파일 안), ALTER로 붙은 CHECK에도 file */
+export interface DdlFilesResult extends Omit<DdlParseResult, 'notes' | 'tables' | 'indexes'> {
+  notes: Array<DdlNote & { file: string }>;
+  tables: Array<DdlParsedTable & { file: string }>;
+  indexes: Array<DdlParsedIndex & { file?: string }>;
+}
+
+function run(files: readonly DdlSourceFile[], dialect: DdlDialect, opts: DdlParseOptions, multi: boolean): { ctx: Ctx; indexes: DdlParsedIndex[]; notes: DdlNote[]; statements: number } {
+  const fold = opts.foldNames ? FOLD[dialect] : undefined;
+  const prevKey = nameKey;
+  nameKey = opts.foldNames && dialect !== 'MySQL' ? sameName : lowName;
+  try {
+    const ctx: Ctx = {
+      src: '', dialect, notes: [], tables: [], byName: new Map(), pending: [], fi: 0,
+      ...(multi ? { names: files.map((x) => x.name), tableFi: new Map(), fkFi: new Map(), noteFi: new Map() } : {}),
+    };
+    const unclosed: Array<{ fi: number; err: LexError }> = [];
+    let statements = 0;
+    files.forEach((file, fi) => {
+      ctx.src = file.text;
+      ctx.lines = undefined;
+      ctx.fi = fi;
+      const { toks, err } = lex(file.text, dialect, fold);
+      const stmts = splitStatements(toks, dialect);
+      // 닫히지 않은 문자열 · 주석이 있으면 그 앞의 끝난 문장만 읽는다(끝나지 않은 마지막 문장은 버림) — 다른 파일은 따로 읽는다
+      const done = err ? stmts.filter((s) => s.endTok) : stmts;
+      for (const st of done) {
+        const p0 = ctx.pending.length, t0 = ctx.tables.length;
+        statement(ctx, st);
+        for (let k = p0; k < ctx.pending.length; k += 1) ctx.pending[k]!.fi = fi;
+        for (let k = t0; k < ctx.tables.length; k += 1) ctx.tableFi?.set(ctx.tables[k]!, fi);
+      }
+      statements += done.length;
+      if (err) unclosed.push({ fi, err });
+    });
+    const indexes: DdlParsedIndex[] = [];
+    applyPending(ctx, indexes);
+    checkFks(ctx);
+    for (const u of unclosed) { ctx.fi = u.fi; note(ctx, u.err.line, 'DDL_UNCLOSED', '', { what: u.err.what }); }
+    ctx.fi = 0;
+    if (!ctx.tables.length) note(ctx, 1, 'DDL_NO_TABLE', '');
+    const fiOf = (n: DdlNote) => ctx.noteFi?.get(n) ?? 0;
+    const notes = ctx.notes.map((x, k) => ({ x, k })).sort((a, b) => fiOf(a.x) - fiOf(b.x) || a.x.line - b.x.line || a.k - b.k).map((y) => y.x);
+    return { ctx, indexes, notes, statements };
+  } finally {
+    nameKey = prevKey;
+  }
+}
+
+function result(dialect: DdlDialect, r: ReturnType<typeof run>): DdlParseResult {
+  const { ctx, indexes, notes } = r;
   return {
     dialect,
     tables: ctx.tables,
     indexes,
     notes,
     stats: {
-      statements: done.length,
+      statements: r.statements,
       tables: ctx.tables.length,
       columns: ctx.tables.reduce((s, t) => s + t.columns.length, 0),
       indexes: indexes.length,
       warnings: notes.filter((x) => x.lv === 'warn').length,
       errors: notes.filter((x) => x.lv === 'err').length,
     },
+  };
+}
+
+/** DDL 읽기 — 같은 입력 = 같은 결과(알림 줄은 줄 번호 순, 같은 줄은 나온 순) */
+export function parseDdl(src: string, dialect: DdlDialect, opts: DdlParseOptions = {}): DdlParseResult {
+  return result(dialect, run([{ name: '', text: src }], dialect, opts, false));
+}
+
+/**
+ * 여러 DDL 파일을 한 덩어리로 읽기(T-P5-208 · C3 §2-1 · §2-2) — 문장은 파일마다 따로 나누고(앞 파일의 닫히지 않은 따옴표가 뒤 파일을 삼키지 않음),
+ * ALTER TABLE · COMMENT ON · CREATE INDEX의 대상 테이블과 FK 부모는 업로드 전체에서 찾는다. 알림 · 테이블 · 인덱스의 줄 번호는 그 파일 안의 줄이고 file에 파일 이름.
+ * 알림 순서 = 파일 순 → 줄 순. 같은 테이블을 다른 파일에서 또 만들면 DDL_DUP_TABLE에 params.firstFile.
+ */
+export function parseDdlFiles(files: readonly DdlSourceFile[], dialect: DdlDialect, opts: DdlParseOptions = {}): DdlFilesResult {
+  const r = run(files, dialect, opts, true);
+  const { ctx } = r;
+  const name = (fi: number | undefined) => ctx.names![fi ?? 0] ?? '';
+  const base = result(dialect, r);
+  return {
+    ...base,
+    notes: base.notes.map((n) => ({ ...n, file: name(ctx.noteFi!.get(n)) })),
+    tables: ctx.tables.map((t) => Object.assign(t, { file: name(ctx.tableFi!.get(t)) })),
+    indexes: r.indexes,
   };
 }
 

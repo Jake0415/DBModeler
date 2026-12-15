@@ -113,6 +113,49 @@ describe('[BH-db-catalog-062] DDL → 형식 v1 판 변환(§2-3)', () => {
     expect(my.data.columns.map((x) => x.c)).toEqual(['Emp_No', 'Dept_Cd', 'Dept_Cd']);
   });
 
+  it('[BH-db-catalog-062] 이름 비교도 DBMS 규칙대로(TP5208-01) — PostgreSQL "ID" ≠ id · 따옴표 제약명은 그대로 · FK는 접은 이름으로 부모를 찾는다', () => {
+    const PG: DbcatSourceInput = { id: 'SRC-HR-OP', dbms: 'PostgreSQL', schemas: ['app'] };
+    const pg = dbcatDdlParse([f('CREATE TABLE app.t (\n  "ID" INT,\n  id INT,\n  CONSTRAINT "CamelKey" PRIMARY KEY ("ID"),\n  CONSTRAINT Lower_Uk UNIQUE (ID)\n);\nCOMMENT ON COLUMN app.t."ID" IS \'큰\';\nCOMMENT ON COLUMN app.t.ID IS \'작은\';')], PG);
+    expect(pg.blocks).toEqual([]);
+    expect(pg.data.columns.map((x) => [x.c, x.cm])).toEqual([['ID', '큰'], ['id', '작은']]);
+    expect(pg.data.cons.map((x) => `${x.k}:${x.ty}:${x.c}`)).toEqual(['CamelKey:P:ID', 'lower_uk:U:id']);
+    // "Parent"와 parent는 다른 테이블 — FK는 따옴표 여부대로 접은 이름의 부모에 잇는다
+    const fk = dbcatDdlParse([f('CREATE TABLE app."Parent" (k INT PRIMARY KEY);\nCREATE TABLE app.parent (j INT PRIMARY KEY);\nCREATE TABLE app.c1 (k INT REFERENCES "Parent", j INT REFERENCES PARENT);')], PG);
+    expect(fk.blocks).toEqual([]);
+    expect(fk.data.tables.map((x) => x.t)).toEqual(['Parent', 'parent', 'c1']);
+    expect(fk.data.cons.filter((x) => x.ty === 'R').map((x) => `${x.c}→${x.rt}.${x.rc}`)).toEqual(['k→Parent.k', 'j→parent.j']);
+    // Oracle · Tibero — 따옴표 없는 이름은 대문자로 접어 비교: "id" ≠ ID, 따옴표 없는 Id = ID
+    const ora = dbcatDdlParse([f('CREATE TABLE RQMS.T (\n  "id" NUMBER,\n  Id NUMBER,\n  CONSTRAINT "MixPk" PRIMARY KEY ("id")\n);\nALTER TABLE rqms.t ADD CONSTRAINT t_uk UNIQUE (id);\nCOMMENT ON COLUMN RQMS.T.id IS \'대문자\';')], ORA);
+    expect(ora.blocks).toEqual([]);
+    expect(ora.data.columns.map((x) => [x.c, x.cm])).toEqual([['id', ''], ['ID', '대문자']]);
+    expect(ora.data.cons.map((x) => `${x.k}:${x.c}`)).toEqual(['MixPk:id', 'T_UK:ID']);
+    expect(blocksOf('CREATE TABLE RQMS.T (\n  "ID" NUMBER,\n  id NUMBER\n);')).toEqual(['rqms.sql 3행: T에 같은 컬럼 ID가 두 번 있습니다']);
+    // MySQL — 컬럼 이름은 대소문자를 가리지 않는다(그대로 두고 대소문자 무시로 비교)
+    const MY: DbcatSourceInput = { id: 'SRC-X-OP', dbms: 'MySQL', schemas: ['app'] };
+    expect(dbcatDdlParse([f('CREATE TABLE app.t (\n  `ID` INT,\n  id INT\n);')], MY).blocks).toEqual(['rqms.sql 3행: t에 같은 컬럼 id가 두 번 있습니다']);
+    expect(dbcatDdlParse([f('CREATE TABLE app.Emp (Id INT, CONSTRAINT `MyPk` PRIMARY KEY (ID));')], MY).data.cons.map((x) => `${x.k}:${x.c}`)).toEqual(['MyPk:Id']);
+  });
+
+  it('[BH-db-catalog-062] 여러 파일 — ALTER · COMMENT가 다른 파일에 있어도 업로드 전체에서 대상 테이블을 찾고(TP5208-02) 줄 번호는 파일별', () => {
+    const a = 'CREATE TABLE RQMS.A_M (\n  X NUMBER,\n  Y VARCHAR2(10)\n);';
+    const b = "-- 제약 · 코멘트 파일\nALTER TABLE RQMS.A_M ADD CONSTRAINT A_M_PK PRIMARY KEY (X);\nCOMMENT ON TABLE RQMS.A_M IS '에이';\nCOMMENT ON COLUMN RQMS.A_M.Y IS '와이';\nALTER TABLE RQMS.B_M ADD CONSTRAINT B_M_FK FOREIGN KEY (X) REFERENCES RQMS.A_M;\nALTER TABLE RQMS.ZZ ADD CONSTRAINT ZZ_PK PRIMARY KEY (X);";
+    const c = 'CREATE TABLE RQMS.B_M (X NUMBER);';
+    const r = dbcatDdlParse([f(a, 'a.sql'), f(b, 'b.sql'), f(c, 'c.sql')], ORA);
+    expect(r.blocks).toEqual([]);
+    expect(r.data.tables.map((x) => [x.t, x.cm])).toEqual([['A_M', '에이'], ['B_M', '']]);
+    expect(r.data.columns.map((x) => [x.t, x.c, x.nl, x.cm])).toEqual([['A_M', 'X', 'N', ''], ['A_M', 'Y', 'Y', '와이'], ['B_M', 'X', 'Y', '']]);
+    expect(r.data.cons.map((x) => `${x.t}.${x.k}:${x.ty}:${x.c}→${x.rt}.${x.rc}`)).toEqual(['A_M.A_M_PK:P:X→.', 'B_M.B_M_FK:R:X→A_M.X']);
+    const w = Object.fromEntries(r.warns.map((x) => [x.k, x]));
+    expect(w['없는 테이블에 대한 ALTER(넣지 않음)']).toMatchObject({ n: 1, sample: 'b.sql 6행 RQMS.ZZ' });
+    expect(w['PK 없는 테이블']).toMatchObject({ n: 1, sample: 'B_M' });
+    // 오류 줄 번호는 파일별 — 앞 파일의 닫히지 않은 따옴표가 뒤 파일을 삼키지 않는다
+    const e = dbcatDdlParse([f("CREATE TABLE RQMS.A_M (X NUMBER);\nCOMMENT ON TABLE RQMS.A_M IS 'x;", 'a.sql'), f('\n\nCREATE TABLE RQMS.B_M (X NUMBER,\n  PRIMARY KEY);\nCOMMENT ON TABLE RQMS.A_M IS \'에이\';', 'b.sql')], ORA);
+    expect(e.blocks).toEqual([expect.stringMatching(/^a\.sql 2행: .*닫히지 않은/), expect.stringMatching(/^b\.sql 4행: 문법 오류/)]);
+    expect(e.data.tables.map((x) => [x.t, x.cm])).toEqual([['A_M', '에이'], ['B_M', '']]);
+    // 파일 사이 같은 테이블(같은 스키마)도 파일 · 줄
+    expect(dbcatDdlParse([f('CREATE TABLE RQMS.A (X NUMBER);', 'a.sql'), f('\nCREATE TABLE rqms.a (Y NUMBER);', 'b.sql')], ORA).blocks).toEqual(['b.sql 2행: 같은 테이블 A을(를) 두 번 만듭니다 — a.sql 1행']);
+  });
+
   it('[BH-db-catalog-062] 스키마 없는 이름은 원천 첫 스키마(경고) · 원천 스키마 밖 테이블은 빼고 저장(경고)', () => {
     const r = dbcatDdlParse([f('CREATE TABLE A_M (X NUMBER PRIMARY KEY);\nCREATE TABLE OTHER.B_M (X NUMBER);\nCREATE TABLE ARCH.C_M (X NUMBER REFERENCES A_M);')], { id: 'SRC-RQMS-OP', dbms: 'Oracle', schemas: ['RQMS', 'ARCH'] });
     expect(r.blocks).toEqual([]);

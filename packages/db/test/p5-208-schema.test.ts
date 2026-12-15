@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { DBCAT_METHODS, INTAKE_BATCH_KINDS, MODEL_BATCH_KINDS } from '@neodb/domain';
-import { DBCAT_METHODS_DB, dbcatSources } from '../src/schema-dbcat.js';
+import { DBCAT_METHODS, DBCAT_SNAPSHOT_FMTS, INTAKE_BATCH_KINDS, MODEL_BATCH_KINDS } from '@neodb/domain';
+import { DBCAT_METHODS_DB, DBCAT_SNAPSHOT_FMTS_DB, dbcatSnapshots, dbcatSources } from '../src/schema-dbcat.js';
 import { INTAKE_BATCH_KINDS_DB } from '../src/schema-intake.js';
 import { MODEL_BATCH_KINDS_DB } from '../src/schema-model-store.js';
 
@@ -15,6 +15,14 @@ describe('0044 DB 카탈로그 C3', () => {
     expect(INTAKE_BATCH_KINDS_DB).toEqual(INTAKE_BATCH_KINDS);
     expect(MODEL_BATCH_KINDS_DB).toEqual(MODEL_BATCH_KINDS);
     expect(DBCAT_METHODS_DB).toEqual(DBCAT_METHODS);
+    expect(DBCAT_SNAPSHOT_FMTS_DB).toEqual(DBCAT_SNAPSHOT_FMTS);
+  });
+
+  it('판 형식(TP5208-03) — fmt는 v1 · ddl, DDL 판(method ddl)만 fmt ddl(snapshots_fmt_ck)', () => {
+    const cfg = getTableConfig(dbcatSnapshots);
+    expect(cfg.columns.find((c) => c.name === 'fmt')).toMatchObject({ notNull: true, enumValues: [...DBCAT_SNAPSHOT_FMTS] });
+    expect(cfg.checks.map((c) => c.name)).toContain('snapshots_fmt_ck');
+    expect(SQL).toMatch(/ADD CONSTRAINT "snapshots_fmt_ck" CHECK \("dbcat"\."snapshots"\."fmt" in \('v1', 'ddl'\) and \("dbcat"\."snapshots"\."method" = 'ddl'\) = \("dbcat"\."snapshots"\."fmt" = 'ddl'\)\)/);
   });
 
   it('원천에 시스템 이름 · 영구 삭제일 사본 칸(둘 다 있거나 둘 다 없음)', () => {

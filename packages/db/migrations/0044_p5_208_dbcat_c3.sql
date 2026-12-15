@@ -2,7 +2,7 @@
 -- intake.batches: kind에 'dbcat'(DB 카탈로그에서 모델로 가져오기 — 방언 칸은 비움). model.change_batches: kind에 'import_dbcat'.
 -- dbcat.sources: 보관 사본 sys_name_snapshot · archived_at — 시스템을 영구 삭제하면(catalog.reserved_system_codes에 행이 생김) 트리거가 이름 · 영구 삭제일을 적는다.
 -- 되돌리기: dbcat · import_dbcat 행이 없을 때만 — 트리거 reserved_codes_dbcat_archive · 함수 dbcat.source_archive를 지우고 sources_fixed를 0041 본문으로,
---   sources_arch_ck · 두 칸을 지우고 두 kind 검사를 0043 목록으로 되돌린다.
+--   sources_arch_ck · 두 칸을 지우고 두 kind 검사를 0043 목록으로 되돌린다. snapshots_fmt_ck(판 형식 v1 · ddl, DDL 판만 fmt ddl — C3 §2-3)는 지우기만 하면 된다.
 ALTER TABLE "model"."change_batches" DROP CONSTRAINT "change_batches_kind_ck";--> statement-breakpoint
 ALTER TABLE "intake"."batches" DROP CONSTRAINT "batches_kind_ck";--> statement-breakpoint
 ALTER TABLE "dbcat"."sources" ADD COLUMN "sys_name_snapshot" text;--> statement-breakpoint
@@ -10,6 +10,7 @@ ALTER TABLE "dbcat"."sources" ADD COLUMN "archived_at" timestamp with time zone;
 ALTER TABLE "model"."change_batches" ADD CONSTRAINT "change_batches_kind_ck" CHECK ("model"."change_batches"."kind" in ('import_excel', 'import_ddl', 'bulk', 'restore', 'purge', 'move', 'import_dbcat'));--> statement-breakpoint
 ALTER TABLE "intake"."batches" ADD CONSTRAINT "batches_kind_ck" CHECK ("intake"."batches"."kind" in ('model_def', 'ddl', 'dbcat'));--> statement-breakpoint
 ALTER TABLE "dbcat"."sources" ADD CONSTRAINT "sources_arch_ck" CHECK (("dbcat"."sources"."sys_name_snapshot" is null) = ("dbcat"."sources"."archived_at" is null) and ("dbcat"."sources"."sys_name_snapshot" is null or btrim("dbcat"."sources"."sys_name_snapshot") <> ''));--> statement-breakpoint
+ALTER TABLE "dbcat"."snapshots" ADD CONSTRAINT "snapshots_fmt_ck" CHECK ("dbcat"."snapshots"."fmt" in ('v1', 'ddl') and ("dbcat"."snapshots"."method" = 'ddl') = ("dbcat"."snapshots"."fmt" = 'ddl'));--> statement-breakpoint
 
 -- (손으로 더함) ① 이미 영구 삭제된 시스템의 원천에 사본을 채운다(빈 칸만 — 지우는 데이터 없음)
 UPDATE "dbcat"."sources" s SET "sys_name_snapshot" = r."name", "archived_at" = r."purged_at"

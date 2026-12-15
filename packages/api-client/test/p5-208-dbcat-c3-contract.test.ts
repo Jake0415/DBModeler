@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PERMS } from '@neodb/rules';
-import { DBCAT_IMPORT_VERDICTS, ERRORS, INTAKE_BATCH_KINDS, dbcatImportViewName } from '@neodb/domain';
+import { DBCAT_IMPORT_VERDICTS, DBCAT_SNAPSHOT_FMTS, ERRORS, INTAKE_BATCH_KINDS, dbcatImportViewName } from '@neodb/domain';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
 /**
@@ -53,6 +53,9 @@ describe('C3 operation(§5 API)', () => {
     expect(S.DbcatPreview!.required).toContain('method');
     expect(S.DbcatPreview!.properties!.method!.enum).toEqual(['file', 'ddl']);
     expect(S.DbcatKinds!.properties!.ddl).toMatchObject({ type: 'string' });
+    // 판 형식(TP5208-03 · C3 §2-3) — DDL 판은 method ddl · fmt ddl
+    expect(S.DbcatSnapshot!.properties!.fmt!.enum).toEqual([...DBCAT_SNAPSHOT_FMTS]);
+    expect(S.DbcatSnapshot!.properties!.method!.enum).toEqual(['file', 'ddl', 'conn']);
     const s = op('dbcatSaveSnapshot');
     expect(s['x-errors']).toContain('DBCAT_DDL_INVALID');
     expect(s.responses['422']!.content!['application/json']!.examples!.DBCAT_DDL_INVALID!.value).toMatchObject({ detail: { blocks: expect.arrayContaining([expect.stringMatching(/^rqms\.sql \d+행: /)]) } });
@@ -68,6 +71,16 @@ describe('C3 operation(§5 API)', () => {
       expect(params(id), id).toContain('ActorId');
     }
     expect(op('dbcatImport')['x-errors']).toEqual(expect.arrayContaining(['DBCAT_IMPORT_STALE', 'SERVER_AUDIT_FAILED']));
+    // TP5208-04 · D-167 — C3 표기(SYS_INACTIVE · MODEL_LOCKED · AUDIT_FAILED)는 실제 코드로 대응하고 설명에 적는다. 표기 코드는 x-errors · ERRORS에 없다
+    for (const id of C3_IMPORT) {
+      expect(op(id).description, id).toContain('C3 표기 → 실제 코드(D-167): SYS_INACTIVE → DBCAT_WRITE_LOCKED · MODEL_LOCKED → LOCK_HELD(결재 중) · CONFLICT_STATE(작업 버전 아님)');
+      for (const code of ['SYS_INACTIVE', 'MODEL_LOCKED', 'AUDIT_FAILED']) {
+        expect(op(id)['x-errors'], `${id} ${code}`).not.toContain(code);
+        expect(code in ERRORS, code).toBe(false);
+      }
+    }
+    expect(op('dbcatImport').description).toContain('AUDIT_FAILED → SERVER_AUDIT_FAILED');
+    expect([ERRORS.DBCAT_WRITE_LOCKED.status, ERRORS.LOCK_HELD.status, ERRORS.CONFLICT_STATE.status, ERRORS.SERVER_AUDIT_FAILED.status]).toEqual([409, 409, 409, 500]);
     expect(op('dbcatImportPreview')['x-errors']).not.toContain('DBCAT_IMPORT_STALE');
     expect(params('dbcatImport')).toContain('IdempotencyKey');
     expect(S.DbcatImportRequest!.required).toEqual(['areaId', 'tables', 'sig', 'rev']);
