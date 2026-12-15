@@ -1619,3 +1619,9 @@
 | F-1618 | [103 수정 2] 복구로 판 rev를 올릴 때 api NOTIFY 없음 — 열린 웹 화면은 다음 확정 신청 때 409를 받고 다시 읽음 | 낮음 | 공동 편집 | P5 G6 |
 | F-1619 | [TP5206-06] apps/web/src/pages/db-catalog/SourcePanel.tsx:116 — 제외 규칙만 저장하다 리비전 충돌이면 원천 목록을 다시 조회하지 않아 같은 리비전으로 재시도 | 중간 | FE | P5 G6 |
 | F-1620 | [TP5206-07] e2e/behaviors/p5-206-db-catalog-c2.spec.ts:249 — BH-051 전체 사전 준수율과 공통표준 준수율이 둘 다 14.3%라 같은 값 표시 회귀를 못 잡음. 기관 용어로만 준수하는 컬럼 추가 | 중간 | FE | P5 G6 |
+| F-1621 | [TP5102-09] apps/api/src/model-cross-area/cross-area.service.ts:245 — 이동 완료 기록 조회가 정규화한 to를 써서, 응답 유실 뒤 같은 키에 대상 UUID 대소문자만 바꾸면 기존 결과 재응답. 완료 기록에도 공용 요청 지문 보존 → 409 CONFLICT_DUPLICATE | 중간 | BE | P5 G6 |
+| F-1622 | [TP5005-05] apps/web/src/pages/settings/ProfileRequest.tsx:231 — Admin 본인 요청에도 [거절] 활성, self_request 거절을 권한 없음으로 표시. canConfirm · deny 반영 | 중간 | FE | P5 G6 |
+| F-1623 | [TP5005-06] apps/web/src/pages/settings/system/SysLife.tsx:63 — 시스템 상태 변경 뒤 담당 시스템 선택지 캐시 미무효화(30초) | 중간 | FE | P5 G6 |
+| F-1624 | [TP5005-07] apps/web/src/pages/settings/system/SystemTab.tsx:359 — 삭제 보관 시스템에도 [영향 미리보기] 활성(API 404) → 흐리게 + 되살린 뒤 사용 안내 | 중간 | FE | P5 G6 |
+| F-1625 | [005 보고] naming-preview 계약 설명(작업본 표본)과 서버 구현(DEFAULT_SAMPLES) 차이 | 낮음 | 계약 · BE | P5 G6 |
+| F-1626 | [005 보고] BH-settings-141 E2E 불안정(전체 실행 3번 중 2번 실패, 단독 통과) | 중간 | QA | P5 G6 |

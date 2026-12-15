@@ -167,6 +167,7 @@
 | [D-160](decisions/D-160-p5-007-rows.md) | T-P5-007 질문 4건 — tadm admin.confirm 404(숨김)를 거부로 인정 · 제외 3행(BH-candidates-022 · uploads-029 · std-common-034) · BH-standardize-035 제외 해제 · R-10 태그는 106이 뺌 | 사후 검토 |
 | [D-161](decisions/D-161-p5-move-port.md) | 영역 이동 · DDL 가져오기 문서 반영 — api는 판정 · 권한 · 잠금 · 멱등, 문서 반영은 MODEL_MOVE_PORT로 collab(§13 쓰기 주인), 포트 없으면 409 collab_apply_pending · 103이 move · import_ddl 받는 쪽 | 사후 검토 |
 | [D-162](decisions/D-162-p5-collab-single-process.md) | 영역 이동 복구는 collab 한 프로세스 전제로 판정 — 여러 인스턴스 지적(103 재리뷰 2 높음 3)은 F-1615 ~ 1617로(P6, collab 확장 시) | 사후 검토 |
+| [D-163](decisions/D-163-p5-move-key-convention.md) | 102 재리뷰 2 남은 높음(api ↔ collab 이동 재시도 키 규약)을 103 병합 때 맞추기로 하고 102 통과 판정 | 사후 검토 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.

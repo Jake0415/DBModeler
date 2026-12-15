@@ -21,3 +21,9 @@
 
 - TP5102-01 · 03 · 04 · 05 고쳐짐. 103 연동(collab stale request_key_reused → 409 CONFLICT_STATE) 확인.
 - **TP5102-02 높음(안 고쳐짐)** cross-area.service.ts:243 — 커밋 뒤 응답 유실 + 판 변경이면 같은 Idempotency-Key 재시도가 지금 판으로 키를 다시 만들어 기존 결과를 못 찾음 → 수정 2.
+
+## 재리뷰 2 (2026-12-15, gpt-6.2-sol medium) — 커밋 9171d6e2
+치명 0 · 높음 1 · 중간 1 · 낮음 0 → **[D-163](../decisions/D-163-p5-move-key-convention.md)로 통과 판정**
+
+- TP5102-02(api 범위 고쳐짐). 남은 높음 = api(`move:i…` 접두 조회) ↔ collab(requestKey 재해시 `:out` · `:in` 저장) 키 규약 불일치 → 103 병합 때 포트 연결과 함께 맞춤(D-163).
+- TP5102-09 중간 cross-area.service.ts:245 — 완료 기록 조회가 정규화한 to 사용, 대소문자만 바꾼 재요청에 기존 결과 재응답 가능 → F-1621.
