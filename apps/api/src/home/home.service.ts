@@ -6,7 +6,11 @@ import {
   type Actor, type ApprovalDoc, type HomeAreaNextKind, type HomeFlowStage, type LineStep, type Step,
 } from '@neodb/domain';
 import { apprLiveHist, canUser, canUserAct, canUserSeeDoc, delegatorsOf, docVisibility, inScope, stepEnteredAt, type RulesCtx } from '@neodb/rules';
-import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, visibilitySql, type DocRow, type HistRow } from '../approvals/approvals.sql.js';
+import type { DbTx } from '@neodb/db';
+import { DOC_COLS, loadHist, loadItems, loadRulesCtx, toApprovalDoc, visibilitySql, type DocRow, type HistRow } from '../approvals/approvals.sql.js';
+import { recheckInputOf } from '../approvals/approvals.service.js';
+import { RulesItemCheck } from '../approvals/item-check.port.js';
+import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import { todayStr } from '../auth/session.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -59,6 +63,9 @@ const blockKey = (t: string) => t.replace(/['‘’][^'‘’]*['‘’]/g, '‘
  */
 @Injectable()
 export class HomeService {
+  /** 신청 검사 포트 구현(의존 없음 — 결재함 재검사 · 신청과 같은 rules checkItem) */
+  private readonly itemCheck = new RulesItemCheck();
+
   constructor(@InjectDb() private readonly db: Db) {}
 
   async summary(actor: Actor): Promise<HomeSummaryDto> {
@@ -106,7 +113,7 @@ export class HomeService {
       account, viewOnly,
       flow: showStats ? this.flow(views, sla) : null,
       stale: showStats ? [...live].sort((a, b) => b.days - a.days).slice(0, HOME_TOP).map(rowOf) : null,
-      blocks: showStats ? this.blocks(views) : null,
+      blocks: showStats ? await this.blocks(db, ctx, me, views) : null,
       areas: areas.rows,
     };
   }
@@ -138,17 +145,34 @@ export class HomeService {
     return { stages, done: views.filter((v) => v.row.step === 'done').length, ended: views.filter((v) => v.fix).length, bottleneck: homeBottleneck(stages, sla) };
   }
 
-  /** 막힘 사유(BH-home-040 · 043) — 반려 · 재검사 실패 사유를 유형(blockKey)으로 묶어 문서 수 순 상위 5, 글마다 문서 번호 최대 HOME_BLOCK_DOCS */
-  private blocks(views: readonly DocView[]): NonNullable<HomeSummaryDto['blocks']> {
+  /**
+   * 막힘 사유(BH-home-040 · 043) — 반려 · 재검사 실패 사유와 진행 중 사전 신청 문서의 검사 문제(목업 home.html 191줄 checkDictDoc)를 유형(blockKey)으로 묶어
+   * 문서 수 순 상위 5, 글마다 문서 번호 최대 HOME_BLOCK_DOCS. 문서는 부른 사람이 볼 수 있는 것만(views).
+   */
+  private async blocks(db: Db, ctx: RulesCtx, me: Actor, views: readonly DocView[]): Promise<NonNullable<HomeSummaryDto['blocks']>> {
     const groups = new Map<string, { kind: string; texts: Map<string, Set<string>> }>();
+    // 유형(kind)마다 따로 묶는다 — 같은 글 꼴이라도 반려 사유 · 재검사 실패 규칙 · 신청 검사 문제는 다른 막힘
+    const add = (kind: string, text: string, docId: string) => {
+      const key = `${kind}|${blockKey(text)}`;
+      const g = groups.get(key) ?? { kind, texts: new Map() };
+      g.texts.set(text, (g.texts.get(text) ?? new Set()).add(docId));
+      groups.set(key, g);
+    };
     for (const v of views) for (const h of v.hist) {
       if ((h.act !== 'reject' && h.act !== 'reject_items' && h.act !== 'recheck_fail') || !h.why.trim()) continue;
-      // 유형(kind)마다 따로 묶는다 — 같은 글 꼴이라도 반려 사유와 재검사 실패 규칙은 다른 막힘
-      const kind = h.act === 'recheck_fail' ? '재검사 실패 규칙' : '반려 사유';
-      const key = `${kind}|${blockKey(h.why)}`;
-      const g = groups.get(key) ?? { kind, texts: new Map() };
-      g.texts.set(h.why, (g.texts.get(h.why) ?? new Set()).add(v.row.id));
-      groups.set(key, g);
+      add(h.act === 'recheck_fail' ? '재검사 실패 규칙' : '반려 사유', h.why, v.row.id);
+    }
+    // 진행 중 사전 신청 문서의 검사 문제(TP5002-08) — 결재함 상세 재검사(approvals dictRecheck)와 같은 포트 · 오늘 검수 기준, 항목별 반려된 항목은 뺀다.
+    // 공통표준 신청(한 번에 수만 건 — 형식 · 명명 규칙을 보지 않는다)은 홈 집계마다 돌리지 않는다
+    const dictLive = views.filter((v) => v.live && v.row.type === 'dict' && !v.row.commonBatchId);
+    if (dictLive.length) {
+      const pol = await loadCheckPolicy(db);
+      for (const v of dictLive) {
+        const items = (await loadItems(db, v.row.id)).filter((x) => x.status !== 'rejected');
+        if (!items.length) continue;
+        const res = await this.itemCheck.checkAll(db as unknown as DbTx, me, ctx, items.map(recheckInputOf), v.row.id, pol, false);
+        for (const r of res) for (const p of r.problems) if (p.msg.trim()) add('사전 신청 검사 문제', p.msg, v.row.id);
+      }
     }
     return [...groups.values()]
       .map((g) => ({ kind: g.kind, n: new Set([...g.texts.values()].flatMap((s) => [...s])).size, texts: [...g.texts].map(([text, ids]) => ({ text, docs: [...ids].slice(0, HOME_BLOCK_DOCS), more: Math.max(0, ids.size - HOME_BLOCK_DOCS) })) }))
@@ -207,7 +231,8 @@ export class HomeService {
             : { kind: next.kind, docId: null, step: null, days: null, late: false },
       });
     }
-    return { rows: out, linkPending: { n: blocked.size, first: blockedSeen[0] ?? null } };
+    // 건수 · 첫 문서는 부른 사람이 볼 수 있는 신청만(TP5002-01 — 계약 homeGetSummary 열람 범위). 영역 linkWait 상태는 위 liveLinks(볼 수 없는 신청 포함)로 유지
+    return { rows: out, linkPending: { n: blockedSeen.length, first: blockedSeen[0] ?? null } };
   }
 
   /** 영역의 지금 기준 사본(areaBads와 같은 순서 — 작업본 · 확정본 · 결재 중이면 제출 사본 → 안 되면 마지막 확정본) — 엔터티 수 · 미준수 수 · 연결 신청 문서 */
@@ -218,9 +243,12 @@ export class HomeService {
         const { area, system } = await areaFor(db, b, areaId, 'model.view', '홈 업무 영역을 조회');
         const basis = await resolveBasis(db, b, area, system, q);
         const x = basis.model.extra;
+        // 연결 신청 표시 — 사본 본문 extra(이전 판 · 직접 만든 사본)와 문서의 표준 표시 칸(작업본 · 사본 — model-doc 엔터티 · 속성 s · reqDoc) 둘 다
+        const ents = basis.model.entities as unknown as Array<{ reqDoc?: string | null; attrs?: Array<{ s?: string | null; reqDoc?: string | null }> }>;
         const reqDocs = [...new Set([
           ...Object.values(x?.attrs ?? {}).filter((a) => a.s === 'req' && a.reqDoc).map((a) => a.reqDoc!),
           ...Object.values(x?.entities ?? {}).filter((e) => e.reqDoc).map((e) => e.reqDoc!),
+          ...ents.flatMap((e) => [...(e.reqDoc ? [e.reqDoc] : []), ...(e.attrs ?? []).filter((a) => a.s === 'req' && a.reqDoc).map((a) => a.reqDoc!)]),
         ])];
         return { tables: liveTables(basis.model.entities), bad: (await complianceAt(db, system, basis)).c.bad, reqDocs };
       } catch (e) {

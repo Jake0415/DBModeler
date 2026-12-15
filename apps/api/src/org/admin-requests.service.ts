@@ -47,6 +47,7 @@ import {
   orgConflict,
   orgNotify,
   profileText,
+  ROLE_CHANGE_REJECT_NO_WHY,
   shownStatus,
   toAdminRequestDto,
   type AdminRequestDto,
@@ -92,8 +93,7 @@ export async function systemGone(q: Q, r: Pick<AdminRequestRow, 'after'>): Promi
   return codes.some((c) => !have.has(c));
 }
 
-/** 사유 없이 거절한 역할 변경 요청의 reject_why(DB 제약 admin_requests_reject_ck 때문 — 위 decide 참고) */
-export const ROLE_CHANGE_REJECT_NO_WHY = '(사유 없음)';
+export { ROLE_CHANGE_REJECT_NO_WHY } from './org-store.js';
 const ACTION: Record<AdminRequestActionR, string> = { confirm: '확인', reject: '거절', withdraw: '취소', expire: '자동 취소' };
 
 /**
@@ -176,9 +176,8 @@ export class AdminRequestsService {
   /** 거절 — 본문 검사는 요청 종류별(iam-users 조각 AdminRequestRejectByKind): role_change = why 선택(없으면 빈 글), 그 밖 = why 필수 */
   async reject(actor: Actor, id: string, ifMatch: string | undefined, body: unknown, origin: OrgOrigin) {
     const rev = parseRev(ifMatch);
-    const [k] = isUuid(id) ? await this.db.select({ kind: AR.kind }).from(AR).where(eq(AR.id, id.toLowerCase())) : [];
-    const why = k?.kind === 'role_change' ? parseRoleChangeRejectBody(body) : parseRejectBody(body);
-    return this.decide(actor, id, String(rev), 'reject', why, origin);
+    // 본문 검사는 decide 안에서 접근 확인(canReachAdminRequest) 뒤에(TP5002-04) — 접근할 수 없는 요청은 본문과 무관하게 같은 404(존재 · 종류를 400/404 차이로 드러내지 않음)
+    return this.decide(actor, id, String(rev), 'reject', (kind) => (kind === 'role_change' ? parseRoleChangeRejectBody(body) : parseRejectBody(body)), origin);
   }
 
   async withdraw(actor: Actor, id: string, ifMatch: string | undefined, origin: OrgOrigin): Promise<AdminRequestDto> {
@@ -189,7 +188,9 @@ export class AdminRequestsService {
    * 한 트랜잭션 판정. 끝난 요청은 409 already_decided(detail.status), 기한 지남은 expired로 저장한 뒤 409, 시작 값 바뀜은 stale 저장 + 감사 + 알림을 커밋한 뒤 409(D-130 ④).
    * 409 · 403 · 404 순서: 볼 수 없으면 404 → 끝남 · 기한 409 → rev 409 → 신청자 · 받는 사람 · 권한 403 → 시작 값 바뀜 409.
    */
-  private async decide(actor: Actor, rawId: string, ifMatch: string | undefined, a: 'confirm' | 'reject' | 'withdraw', why: string | null, origin: OrgOrigin): Promise<{ request: AdminRequestDto; applied: boolean }> {
+  private async decide(
+    actor: Actor, rawId: string, ifMatch: string | undefined, a: 'confirm' | 'reject' | 'withdraw', whyOf: string | null | ((kind: AdminRequestRow['kind']) => string), origin: OrgOrigin,
+  ): Promise<{ request: AdminRequestDto; applied: boolean }> {
     const rev = parseRev(ifMatch);
     const id = isUuid(rawId) ? rawId.toLowerCase() : null;
     const [r0] = id ? await this.db.select({ kind: AR.kind }).from(AR).where(eq(AR.id, id)) : [];
@@ -207,6 +208,8 @@ export class AdminRequestsService {
       const [r] = await tx.select().from(AR).where(eq(AR.id, id!)).for('update');
       const { ctx, me, policy } = await this.fresh(tx, actor, origin, pids, verb);
       if (!r || !canReachAdminRequest(ctx, me, r)) throw fail('NOT_FOUND');
+      // 거절 본문(종류별 — role_change = why 선택, 그 밖 = why 필수)은 접근 확인 뒤에 검사한다(400)
+      const why = typeof whyOf === 'function' ? whyOf(r.kind) : whyOf;
       const deny = a === 'withdraw' ? null : adminConfirmDeny(ctx, me, r);
       const nowIso = new Date().toISOString();
       const today = todayStr();
@@ -252,7 +255,7 @@ export class AdminRequestsService {
       if (!next.ok) throw orgConflict(next.error, verb);
       if (next.to === 'ok') await this.apply(tx, r, me, policy, origin);
       // 역할 변경 요청은 사유 없이 거절할 수 있다(계약 RoleChangeRejectBody) — 그러나 DB 제약 admin_requests_reject_ck(거절이면 reject_why 1자 이상)가 있어
-      // 빈 사유는 ‘(사유 없음)’으로 저장한다(계약 ‘빈 글로 저장’과 다름 — T-P5-002 보고 · 조정자 판단). 감사 · 알림에는 사유를 넣지 않는다
+      // 빈 사유는 저장용 라벨 ROLE_CHANGE_REJECT_NO_WHY로 저장한다(제약 완화 F-1599). 응답 rejectWhy는 빈 글(publicRejectWhy — TP5002-07), 감사 why · 알림에는 사유를 넣지 않는다
       const row = await done(next.to, me.id, next.to === 'no' ? (why || (isRc ? ROLE_CHANGE_REJECT_NO_WHY : why)) : null);
       if (next.to === 'no' && isRc) {
         // 역할 변경 요청 거절(BH-settings-122 · iam-users 조각 AdminRequestRejectByKind) — 감사 ‘역할 요청 거절’ · target 받는 사람 이름 · why 요청 라벨(+ 사유), 본인 알림 제목 domain roleChangeRejectedTitle

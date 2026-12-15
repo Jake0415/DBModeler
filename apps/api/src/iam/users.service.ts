@@ -10,7 +10,7 @@ import {
 } from '@neodb/domain';
 import { breakGlassAdmins, canUser, lineGaps, permOf, riskyCombo, roleChangeConfirmCheck, type GrantFull, type RoleChangeValuesR } from '@neodb/rules';
 import { breakGlassUsers } from '../auth/auth-policy.service.js';
-import { readPolicy } from '../auth/auth-policy.js';
+import { lockPolicyExclusive, readPolicy } from '../auth/auth-policy.js';
 import { escapeLike } from '../audit/query.js';
 import { baseCtx } from '../auth/guards.js';
 import { SessionService, todayStr, type Tx } from '../auth/session.service.js';
@@ -455,13 +455,14 @@ export class UsersService {
     const [u] = await this.db.select({ id: U.id }).from(U).where(eq(U.id, id));
     if (!u) throw notFound();
     const history = await userHistory(this.db, id);
-    const lastAdmin = leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(this.db), targetId: id, targetActiveAdminAfter: false });
+    const lastAdmin = leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(this.db), targetId: id, targetActiveAdminAfter: false })
+      || (await this.leavesNoBreakGlass(this.db, id, (await readPolicy(this.db)).mode));
     const reason = userHasHistory(history) ? 'has_history' : lastAdmin ? 'last_admin' : actor.id === id ? 'self' : null;
     return { deletable: reason === null, reason, history, hint: userDeleteHint(history) };
   }
 
   /**
-   * 계정 삭제 — **데이터를 지우는 동작**(이력 없는 계정만, D-159). 한 트랜잭션: 사용자 잠금(advisory) → 실행자 재검사 → 대상 행 FOR UPDATE(없으면 404) →
+   * 계정 삭제 — **데이터를 지우는 동작**(이력 없는 계정만, D-159). 한 트랜잭션: 인증 정책 잠금 · 사용자 잠금(advisory) → 실행자 재검사 → 대상 행 FOR UPDATE(없으면 404) →
    * 자기 자신 403 → 이력(잠근 뒤 다시 셈) 409 has_history → 마지막 Admin 409 last_admin → 대기 확인 요청 stale · 위임 끝냄 → ID 예약 → 감사 → 행 삭제(CASCADE).
    */
   async deleteUser(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ id: string; name: string; reserved: true }> {
@@ -477,6 +478,10 @@ export class UsersService {
       if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: false })) {
         throw new AppError(409, 'CONFLICT_STATE', USER_DELETE_LAST_ADMIN, undefined, { reason: 'last_admin' });
       }
+      // SSO만 모드의 마지막 비상 로그인 Admin(설계 §6 · TP5002-02) — 다른 SSO Admin이 남아도 막는다. 계약 reason 목록 안의 last_admin(문구 = 비상 로그인 조건)
+      if (await this.leavesNoBreakGlass(tx, id, (await readPolicy(tx)).mode)) {
+        throw new AppError(409, 'CONFLICT_STATE', USER_AUTH_CHANGE_TEXT.no_break_glass_admin, undefined, { reason: 'last_admin' });
+      }
       // 지우지 않고 닫는 것 — 이 사람이 신청자 · 받는 사람인 대기 확인 요청(stale) · 위임한 · 위임받은 열린 위임(자격 잃음 invalid)
       await tx.update(AR).set({ status: 'stale', decidedAt: new Date(), decidedBy: actor.id, rev: sql`${AR.rev} + 1` })
         .where(and(eq(AR.status, 'wait'), or(eq(AR.requester, id), eq(AR.target, id))));
@@ -488,7 +493,18 @@ export class UsersService {
       // 행 삭제 — 역할 · 담당 · 세션 · 할당 영역 · SSO 연결 · 받은 알림 · 알림 설정은 CASCADE, 영역 담당자는 SET NULL
       await tx.delete(U).where(eq(U.id, id));
       return { id: cur.id, name: cur.name, reserved: true as const };
-    });
+    }, { policyLock: true });
+  }
+
+  /**
+   * SSO만 모드에서 이 사람이 지금 비상 로그인 Admin이고, 빼면 비상 로그인 Admin이 0명인가(설계 §6 비상 로그인 유지 — rules breakGlassAdmins, 인증 변경과 같은 셈).
+   * 이미 0명인 기관에서 비상 로그인 Admin이 아닌 사람의 삭제는 막지 않는다.
+   */
+  private async leavesNoBreakGlass(q: Db | Tx, id: string, mode: string): Promise<boolean> {
+    if (mode !== 'sso') return false;
+    const now = Date.now();
+    const left = breakGlassAdmins(await breakGlassUsers(q, undefined, now), new Date(now), todayStr());
+    return left.includes(id) && left.length <= 1;
   }
 
   // ---- 인증 방식 변경(F-1515 · BH-settings-079 — iamChangeUserAuth)
@@ -503,7 +519,7 @@ export class UsersService {
     const pw = to === 'local' ? tempPassword() : null;
     const pwHash = pw ? await hash(pw) : null;
     return this.write(actor, origin, async (tx) => {
-      const policy = await readPolicy(tx, true); // 인증 정책 행 잠금 — 정책 저장(SSO만 전환 재검사)과 엇갈리지 않게
+      const policy = await readPolicy(tx, true); // 정책 advisory 잠금(write policyLock) 뒤 — 정책 저장(SSO만 전환 재검사)과 엇갈리지 않게
       await tx.select({ id: U.id }).from(U).where(eq(U.id, id)).for('update');
       const cur = await this.load(tx, id);
       const now = Date.now();
@@ -528,7 +544,7 @@ export class UsersService {
       const a = userAuthAuditRow({ id: cur.id, name: cur.name }, cur.auth, to, why);
       await this.writeAudit(tx, actor, origin.ip, USER_AUTH_AUDIT_ACT, a.target, a.why, '인증 방식을 바꾸', { before: a.before, after: a.after });
       return { changed: true, id, auth: to, tempPassword: pw, tempPasswordUntil: iso(until), sessionsEnded: true };
-    });
+    }, { policyLock: true });
   }
 
   // ---- 담당 시스템 꼬리표 · 결재 공백(BH-settings-128 · 129 · 149)
@@ -608,9 +624,11 @@ export class UsersService {
    * 쓰기 트랜잭션 — 맨 앞에서 advisory 잠금으로 줄 세우고, 곧바로 실행자를 다시 확인한다(TP105-01). fn(대상 읽기 · 판정 · 쓰기 · 돌려줄 값)은 그 뒤에만.
    * 경합으로 생긴 고유 제약 위반은 409 중복으로, 그 밖의 DB 오류는 쿼리 값을 뺀 정제 오류로(TP105-03).
    */
-  private async write<T>(actor: Actor, origin: WriteOrigin, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  private async write<T>(actor: Actor, origin: WriteOrigin, fn: (tx: Tx) => Promise<T>, o: { policyLock?: boolean } = {}): Promise<T> {
     try {
       return await this.db.transaction(async (tx) => {
+        // 비상 로그인 수를 판정하는 쓰기(인증 변경 · 삭제)는 인증 정책 advisory 잠금(배타)을 맨 먼저 — 정책 저장(정책 잠금 → 실행자 행)과 같은 순서(TP5002-03 교착 방지)
+        if (o.policyLock) await lockPolicyExclusive(tx);
         await tx.execute(sql`select pg_advisory_xact_lock(${IAM_USERS_LOCK_KEY}::bigint)`);
         await this.recheckActor(tx, actor, origin);
         return fn(tx);

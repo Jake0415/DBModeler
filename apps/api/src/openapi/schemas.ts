@@ -305,6 +305,41 @@ export const SCHEMAS = {
   ...MODEL_IMPORTS_SCHEMAS,
   // ---- 사전 엑셀 일괄(T-P3-103) — 계약 조각 dict-batch.openapi.json 그대로(HeaderColumn은 model-imports 것 — 설명만 다른 같은 모양)
   ...DICT_BATCH_SCHEMAS,
+  // T-P5-002 — iam-users 조각 DictBatchOverlap(x-adds-to 신청 409 DICT_BATCH_CHANGED detail, 선택 칸 — TP5002-06): 겹친 신청 행(F-1575 · BH-excel-import-124).
+  // 기준 · 보정 세대가 바뀐 409(policy · fix)에는 없다
+  DictBatchChangedDetail: {
+    ...DICT_BATCH_SCHEMAS.DictBatchChangedDetail,
+    properties: { ...DICT_BATCH_SCHEMAS.DictBatchChangedDetail.properties, ...U_ADD.DictBatchOverlap.properties },
+  },
+  /** 신청 409 DICT_BATCH_CHANGED — ApiError와 같은 꼴이되 detail = DictBatchChangedDetail(생성 타입으로 detail.overlap을 읽는다) */
+  DictBatchChangedError: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['code', 'message', 'detail'],
+    description: '409 DICT_BATCH_CHANGED — 검증 뒤 기준 · 사전 · 보정이 바뀌었거나 판정이 달라진 행이 있다(다시 확인할 행 rows · 겹친 신청 행 overlap)',
+    properties: {
+      code: { type: 'string', const: 'DICT_BATCH_CHANGED' },
+      message: { type: 'string', description: '디자인 가이드 §11.2 형식 문구' },
+      field: { type: 'string' },
+      detail: { $ref: '#/components/schemas/DictBatchChangedDetail' },
+    },
+  },
+  /** 엑셀 일괄 신청 409의 그 밖 코드 — ApiError와 같은 꼴(detail은 코드마다 — 예: 재검사 막힘 DictBatchRecheckBlocked) */
+  DictBatchSubmitOtherConflict: {
+    type: 'object',
+    required: ['code', 'message'],
+    description: '409 CONFLICT_STATE · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE — ApiError와 같은 꼴',
+    properties: {
+      code: { type: 'string', enum: ['CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE'] },
+      message: { type: 'string', description: '디자인 가이드 §11.2 형식 문구' },
+      field: { type: 'string' },
+      detail: { description: '화면이 쓰는 추가 값' },
+    },
+  },
+  /** 엑셀 일괄 신청(dictBatchesSubmit) 409 — 코드로 갈린다: DICT_BATCH_CHANGED · SESSION_ACTOR_MISMATCH · 그 밖 */
+  DictBatchSubmitConflict: {
+    oneOf: [{ $ref: '#/components/schemas/DictBatchChangedError' }, { $ref: '#/components/schemas/SessionActorMismatchError' }, { $ref: '#/components/schemas/DictBatchSubmitOtherConflict' }],
+  },
   // ---- 산출물(T-P2-702) — 계약 조각 outputs.openapi.json 그대로
   ...OUTPUTS_SCHEMAS,
   // ---- 모델 버전 · 확정 신청(T-P2-602) — 계약 조각 model-versions.openapi.json 그대로

@@ -274,6 +274,62 @@ describe('[T-P5-002] 통합: 설정 › 사용자 계약 보강(iam-users)', () 
         await pg.db.update(U).set({ auth: 'local' });
       }
     });
+
+    it('[TP5002-02] SSO만 모드에서 다른 SSO Admin이 남아 있어도 마지막 비상 로그인 Admin은 삭제 확인 · 실제 삭제 모두 막는다(설계 §6 비상 로그인 유지)', async () => {
+      await setMode('both');
+      await mk('bg.del', { roles: ['admin'], systems: ['전체'], name: '비상관리자' });
+      await pg.db.update(U).set({ pwTemp: false, pwTempUntil: null }).where(eq(U.id, 'bg.del'));
+      // bg.del 말고 모든 계정을 SSO로 — 사용 중 Admin은 adm1 · adm2(SSO)가 남지만 비상 로그인할 수 있는 Admin은 bg.del 하나
+      await pg.db.update(U).set({ auth: 'sso' }).where(ne(U.id, 'bg.del'));
+      try {
+        // + SSO 선택 모드에서는 비상 로그인 유지 조건이 없다 — 이력 없으면 지울 수 있다
+        expect((await get('/bg.del/delete-check')).body).toMatchObject({ deletable: true, reason: null });
+        await setMode('sso');
+        const chk = await get('/bg.del/delete-check');
+        expect(chk.status).toBe(200);
+        expect(chk.body).toMatchObject({ deletable: false, reason: 'last_admin' });
+        const r = await post('/bg.del/delete', { confirmId: 'bg.del' });
+        expect(r.status, JSON.stringify(r.body)).toBe(409);
+        expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', message: USER_AUTH_CHANGE_TEXT.no_break_glass_admin, detail: { reason: 'last_admin' } });
+        expect(await pg.db.select().from(U).where(eq(U.id, 'bg.del'))).toHaveLength(1);
+        expect((await auditOf('사용자 삭제')).filter((x) => x.target.endsWith('(bg.del)'))).toHaveLength(0);
+      } finally {
+        await setMode('local');
+        await pg.db.update(U).set({ auth: 'local' });
+      }
+    });
+
+    it('[TP5002-03] 계정 인증 변경과 인증 정책 저장이 동시에 — 정책 저장 실행자 = 변경 대상이어도 교착 없이 둘 다 끝난다(같은 정책 잠금을 먼저)', async () => {
+      await setMode('local');
+      await mk('dl.adm', { roles: ['admin'], systems: ['전체'] });
+      await pg.db.update(U).set({ pwTemp: false, pwTempUntil: null }).where(eq(U.id, 'dl.adm'));
+      const dl = await login('dl.adm');
+      const rev = (await api.call('GET', '/api/v1/auth/policy', { cookie: dl })).body.rev as number;
+      const waiting = async () => Number((await superPool.query("select count(*)::int as n from pg_locks l join pg_stat_activity a on a.pid = l.pid where not l.granted and a.datname = current_database()")).rows[0].n);
+      const until = async (n: number) => { for (let i = 0; i < 200 && (await waiting()) < n; i++) await new Promise((ok) => setTimeout(ok, 25)); expect(await waiting()).toBeGreaterThanOrEqual(n); };
+      // 문: 정책 행을 잠가 두 요청을 같은 자리에서 기다리게 한다 — ① 인증 변경(adm1 → dl.adm) 먼저 ② 정책 저장(실행자 dl.adm) 다음
+      let release!: () => void;
+      const gate = new Promise<void>((ok) => { release = ok; });
+      let held!: () => void;
+      const holding = new Promise<void>((ok) => { held = ok; });
+      const door = pg.owner.db.transaction(async (tx) => {
+        await tx.select({ id: schema.authPolicy.id }).from(schema.authPolicy).for('update');
+        held();
+        await gate;
+      });
+      await holding;
+      const change = post('/dl.adm/auth', { auth: 'sso', why: '동시 전환' });
+      await until(1);
+      const save = api.call('PUT', '/api/v1/auth/policy', { cookie: dl, body: { mode: 'local' }, headers: { 'if-match': String(rev), 'x-neodb-actor': 'dl.adm' } });
+      await until(2);
+      release();
+      await door;
+      const [c, s] = await Promise.all([change, save]);
+      // 교착(40P01)이면 한쪽이 500 — 고친 뒤에는 인증 변경 409 sso_off(ID만 모드) · 정책 저장 200
+      expect(c.status, JSON.stringify(c.body)).toBe(409);
+      expect(c.body).toMatchObject({ detail: { reason: 'sso_off' } });
+      expect(s.status, JSON.stringify(s.body)).toBe(200);
+    });
   });
 
   describe('[F-1496] 위험 조합 사유', () => {

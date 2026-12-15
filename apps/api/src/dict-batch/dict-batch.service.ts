@@ -659,6 +659,14 @@ export class DictBatchService {
           items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept),
         }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx: sp, afterRowLock }));
       } catch (e) {
+        // ③-0 예약 잠금을 기다리는 사이 다른 신청이 같은 항목을 먼저 커밋했다(TP5002-05 · F-1575) — 결재 신청은 예약 잠금을 잡은 뒤 겹침을 보고 CONFLICT_DUPLICATE를 낸다.
+        //      잠금을 잡은 뒤의 상태로 다시 판정해, 결재 대기로 바뀐 행이 있으면 ①-1과 같은 409 DICT_BATCH_CHANGED + detail.overlap(다른 신청 문서 번호는 싣지 않음)
+        if (e instanceof AppError && (e.getResponse() as { code?: string }).code === 'CONFLICT_DUPLICATE') {
+          const again = await this.judgeAll(tx, me, rctx, b);
+          if (again.changedRows.length) {
+            throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: again.changedRows, overlap: again.overlap } });
+          }
+        }
         const hit = recheckHits(e, b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[]);
         if (!hit) throw e;
         return { blocked: await this.saveRecheckBlocked(tx, me, rctx, b, hit) };

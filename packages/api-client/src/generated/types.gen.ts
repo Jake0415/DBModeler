@@ -2548,12 +2548,29 @@ export type DictBatchBasket = {
 
 export type DictBatchChangedDetail = {
     from?: number;
+    overlap?: Array<{
+        n: number;
+        name: string;
+    }>;
     /**
      * 다시 확인할 행 순번(달라진 행만)
      */
     rows: Array<number>;
     to?: number;
     what: 'policy' | 'dict' | 'fix';
+};
+
+/**
+ * 409 DICT_BATCH_CHANGED — 검증 뒤 기준 · 사전 · 보정이 바뀌었거나 판정이 달라진 행이 있다(다시 확인할 행 rows · 겹친 신청 행 overlap)
+ */
+export type DictBatchChangedError = {
+    code: 'DICT_BATCH_CHANGED';
+    detail: DictBatchChangedDetail;
+    field?: string;
+    /**
+     * 디자인 가이드 §11.2 형식 문구
+     */
+    message: string;
 };
 
 export type DictBatchCounts = {
@@ -2812,6 +2829,24 @@ export type DictBatchSubmit = {
      */
     token: string;
     why: string;
+};
+
+export type DictBatchSubmitConflict = DictBatchChangedError | SessionActorMismatchError | DictBatchSubmitOtherConflict;
+
+/**
+ * 409 CONFLICT_STATE · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE — ApiError와 같은 꼴
+ */
+export type DictBatchSubmitOtherConflict = {
+    code: 'CONFLICT_STATE' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE';
+    /**
+     * 화면이 쓰는 추가 값
+     */
+    detail?: unknown;
+    field?: string;
+    /**
+     * 디자인 가이드 §11.2 형식 문구
+     */
+    message: string;
 };
 
 export type DictBatchSubmitResult = {
@@ -14417,7 +14452,7 @@ export type DictBatchesSubmitErrors = {
     /**
      * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · DICT_BATCH_CHANGED
      */
-    409: ApiError;
+    409: DictBatchSubmitConflict;
     /**
      * 오류 — VALIDATION_MALFORMED
      */

@@ -86,6 +86,30 @@ describe('[T-P5-002] iam-users · home 계약 조각 ↔ 앱 OpenAPI 문서', ()
     expect(comps(doc).schemas.UpdateUserResult!.required as string[]).toContain('roleRequestDone');
   });
 
+  it('[F-1575][TP5002-06] x-adds-to — DictBatchOverlap(선택)이 엑셀 일괄 신청 409 DICT_BATCH_CHANGED detail에 같은 정의로 연결된다(생성 타입으로 detail.overlap)', () => {
+    const f = comps(iam).schemas.DictBatchOverlap!;
+    expect(f['x-adds-to']).toEqual(['dict-batch.openapi.json#/paths/~1api~1v1~1dict-batches~1{id}~1submit/post']);
+    // detail 스키마에 overlap 칸 — 조각 정의 그대로, 필수 아님(기준 · 보정 세대가 바뀐 409에는 없다)
+    expect(prop('DictBatchChangedDetail', 'overlap')).toEqual((f.properties as Json).overlap);
+    expect(comps(doc).schemas.DictBatchChangedDetail!.required as string[]).not.toContain('overlap');
+    // 신청 409 응답 스키마가 DICT_BATCH_CHANGED 오류(detail = DictBatchChangedDetail)를 가리킨다
+    const res = (paths(doc)['/api/v1/dict-batches/{id}/submit']!.post!.responses as Json)['409'] as Json;
+    const sch = ((res.content as Json)['application/json'] as Json).schema as Json;
+    expect(sch).toEqual({ $ref: '#/components/schemas/DictBatchSubmitConflict' });
+    const branches = (comps(doc).schemas.DictBatchSubmitConflict!.oneOf as Json[]).map((x) => x.$ref);
+    expect(branches).toEqual(['#/components/schemas/DictBatchChangedError', '#/components/schemas/SessionActorMismatchError', '#/components/schemas/DictBatchSubmitOtherConflict']);
+    // 분기는 code로 겹치지 않는다 — 409 x-errors 전부가 꼭 한 분기에
+    const codesOf = (n: string) => { const c = (comps(doc).schemas[n]!.properties as Json).code as Json; return (c.const ? [c.const] : c.enum) as string[]; };
+    const c409 = (paths(doc)['/api/v1/dict-batches/{id}/submit']!.post!['x-errors'] as string[]).filter((c) => ['DICT_BATCH_CHANGED', 'SESSION_ACTOR_MISMATCH', 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE'].includes(c));
+    expect([...codesOf('DictBatchChangedError'), ...codesOf('SessionActorMismatchError'), ...codesOf('DictBatchSubmitOtherConflict')].sort()).toEqual([...c409].sort());
+    const err = comps(doc).schemas.DictBatchChangedError!;
+    expect((err.properties as Json).code).toEqual({ type: 'string', const: 'DICT_BATCH_CHANGED' });
+    expect((err.properties as Json).detail).toEqual({ $ref: '#/components/schemas/DictBatchChangedDetail' });
+    expect(err.required).toEqual(['code', 'message', 'detail']);
+    // 409 오류 목록(x-errors)은 그대로 — DICT_BATCH_CHANGED가 들어 있다
+    expect(paths(doc)['/api/v1/dict-batches/{id}/submit']!.post!['x-errors']).toContain('DICT_BATCH_CHANGED');
+  });
+
   it('[BH-settings-121][BH-settings-122][F-1529][F-1531] x-adds-to — 관리 요청 목록 kind · target, 거절 본문 anyOf, 감사 목록 · 내보내기 act · target, Candidate.mine(필수)', () => {
     const fp = comps(iam).parameters!;
     const strip = (p: Json) => { const { 'x-adds-to': _x, ...rest } = p; return { name: rest.name, in: rest.in, required: rest.required ?? false, schema: rest.schema }; };

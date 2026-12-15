@@ -2,6 +2,7 @@
 // 내 신청은 409 DICT_BATCH_CHANGED + detail.overlap(행 번호 · 이름)이다. 시드 없이 두 계정의 API 순서로만 재현한다(DB 직접 쓰기 없음).
 // 기대 = 계약 iam-users.openapi.json DictBatchOverlap · @neodb/domain dictBatchOverlapRows · 목업 excel-import.html 1027줄(토스트 글은 domain dictBatchOverlapToast).
 // 화면 토스트는 FE(T-P5-003)가 붙인다 — 여기서는 서버가 토스트에 쓸 값(overlap)을 실제 스택(api + 읽기 worker)으로 단언하고, 토스트 글을 domain 함수로 만든다.
+// 화면 동작(토스트 표시 · 결과 검토에서 그 행 열기)은 아직 단언하지 않으므로 동작 태그 BH-excel-import-124는 붙이지 않는다(TP5002-09) — 화면 단언이 생길 때(F-1600) 붙인다.
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext } from '@playwright/test';
@@ -35,7 +36,7 @@ test.beforeAll('읽기 worker · 기관 단어 하나(신청 → 승인, API)', 
   await requestDict(baseURL!, `${P} 기관 단어`, [{ key: 'w', kind: 'word', op: 'add', name: WORD.name, abbr: WORD.abbr, after: { eng: WORD.eng, description: '처음 설명' } }]);
 });
 
-test('[BH-excel-import-124][F-1575][F-1273] 검증 뒤 다른 계정이 같은 항목을 먼저 신청하면 — 내 [신청]은 409 DICT_BATCH_CHANGED · detail.overlap = 그 행(번호 · 이름), 겹치지 않은 행은 없음', async ({ baseURL }) => {
+test('[F-1575][F-1273] API — 검증 뒤 다른 계정이 같은 항목을 먼저 신청하면 신청 API는 409 DICT_BATCH_CHANGED · detail.overlap = 그 행(번호 · 이름), 겹치지 않은 행은 없음 · 토스트 문구 함수 값(화면 표시는 F-1600)', async ({ baseURL }) => {
   test.setTimeout(180_000);
   expect(worker).not.toBeNull();
   const a: APIRequestContext = await apiLogin(baseURL!, 'tmod');
