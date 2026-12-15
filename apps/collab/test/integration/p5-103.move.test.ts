@@ -162,10 +162,10 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       expect(await batches(src, tgt)).toEqual(stored);
     });
 
-    async function reference(src: string, name: string) {
+    async function reference(src: string, name: string, id = 'copy') {
       const areaId = await w.newArea('HR', name);
       const doc = createDoc({ systemCode: 'HR', area: areaId, ver: 1 });
-      addEntity(doc, { id: 'copy', name: '고객', phys: 'TB_CUST', ref: { area: src, id: 'e-cust', ver: 1 } });
+      addEntity(doc, { id, name: '고객', phys: 'TB_CUST', ref: { area: src, id: 'e-cust', ver: 1 } });
       await seed(areaId, doc);
       doc.destroy();
       return { areaId, name };
@@ -194,6 +194,28 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       }
       await waitFor(() => (entitiesMap(client.doc).get('copy')?.get('ref') as { area?: string })?.area === final, 3000, 'C를 가리킴');
       expect(entitiesMap(client.doc).get('copy')!.get('ref')).toMatchObject({ area: final, id: bc.body.newEntityId });
+    });
+
+    it('[ERD-06][TP5103-12] C도 A의 참조이고 C를 먼저 잠그는 B→C가 겹쳐도 참조를 미루지 않고 C에서 실체로 바꾼다', async () => {
+      const { src, tgt } = await pair();
+      const other = await reference(src, '연쇄 이동 승격', 'e-cust');
+      const [c, b] = [tgt, other.areaId].sort() as [string, string];
+      const client = await open(c);
+      const gate = Promise.withResolvers<void>();
+      const insert = vi.spyOn(latchedIn, 'businessTx').mockImplementationOnce(() => gate.promise);
+      const first = submit(src, b, `promote1-${src}`);
+      let second;
+      try {
+        await waitFor(() => insert.mock.calls.length === 1, 5000, 'B에 저장 중');
+        second = submit(b, c, `promote2-${src}`, 1);
+        await vi.waitFor(async () => expect(await count('pg_locks', 'not granted', [])).toBeGreaterThan(0), { timeout: 5000 });
+      } finally { gate.resolve(); insert.mockRestore(); }
+      const [ab, bc] = await Promise.all([first, second]);
+      expect([ab.status, bc.status]).toEqual([200, 200]);
+      expect(ab.body).toMatchObject({ refsFollowed: [{ areaId: c }], refsLater: [] });
+      expect(bc.body).toMatchObject({ newEntityId: 'e-cust', refsFollowed: [], refsLater: [] });
+      await waitFor(() => entitiesMap(client.doc).get('e-cust')?.get('ref') === undefined, 3000, 'C에서 실체로 승격');
+      expect(isLive(entitiesMap(client.doc).get('e-cust'))).toBe(true);
     });
 
     it('[ERD-06][TP5103-13] 참조 결과 감사 실패는 세 문서를 복원하고 같은 키 재시도도 500 SERVER_AUDIT_FAILED', async () => {
