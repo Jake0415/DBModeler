@@ -7,6 +7,7 @@ import { checkpointRestoreKind } from './checkpoint-restore.js';
 import { bulkKind } from './bulk.js';
 import { MOVE_BATCH_KINDS } from './move.js';
 import { importDdlKind } from './import-ddl.js';
+import { libFlagKind } from './lib-flag.js';
 
 /** 기본 등록표 — move_* = 엔터티 영역 이동(T-P5-103) */
 export function defaultBatchKinds(): Map<BatchKind, BatchKindHandler> {
@@ -14,5 +15,6 @@ export function defaultBatchKinds(): Map<BatchKind, BatchKindHandler> {
     [importExcelKind.kind, importExcelKind], [restoreKind.kind, restoreKind], [checkpointRestoreKind.kind, checkpointRestoreKind], [bulkKind.kind, bulkKind],
     [importDdlKind.kind, importDdlKind],
     ...MOVE_BATCH_KINDS.map((h) => [h.kind, h] as [BatchKind, BatchKindHandler]),
+    [libFlagKind.kind, libFlagKind], // lib_flag = 공통 엔터티 라이브러리 등록 · 해제(T-P5-403 · D-169 §7)
   ]);
 }

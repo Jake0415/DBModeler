@@ -1,12 +1,12 @@
 // liveItems · toSnapshot · fromSnapshot · canonicalize (§13.1 — 지운 항목은 스냅샷 · 제출본 해시 · DDL에서 제외)
 import * as Y from 'yjs';
-import { attrCodeIdOf, attrSecurityFrom } from '@neodb/domain';
+import { attrCodeIdOf, attrSecurityFrom, subtypeDefFrom } from '@neodb/domain';
 import { addAttr, addEntity, addMemo, addRelation, addView, attrsOf, entitiesMap, initDoc, memosMap, metaMap, relationsMap, viewsMap, type YMap } from './doc.js';
 import {
   REL_KINDS, SCHEMA_VER, isDocStdStatus, isSupportedSchemaVer,
   type AttrSnap, type DocMeta, type EntityRef, type EntitySnap, type LiveItems, type MemoSnap, type PhysBasis, type RelKind, type RelationSnap, type Snapshot, type ViewSnap,
 } from './schema.js';
-import { HIDE_PREFIX, isFilledStr, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList, sigValue } from './mark-values.js';
+import { HIDE_PREFIX, isFilledStr, isIndexList, isLvValue, isOrderNum, isPhysBasis, isRefVer, isTermSig, isTyValue, isUkList, sigValue } from './mark-values.js';
 
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -75,10 +75,18 @@ function attrSnap(a: YMap): AttrSnap & { ord: number } {
 }
 
 /** T-P2-602m 엔터티 선택 칸 — ix · uks는 살아 있는 속성 id만 남기고 빈 열 · 묶음은 뺀다(지운 속성을 확정본 · DDL에 넣지 않음) */
-function entityExtra(e: YMap, live: ReadonlySet<string>): Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason' | 'cls' | 'sig'> {
-  const out: Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason' | 'cls' | 'sig'> = filled(e, ['reqDoc', 'term', 'exReason', 'cls'] as const);
+type EntityExtra = Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason' | 'cls' | 'sig' | 'lv' | 'ty' | 'sub' | 'lib'>;
+function entityExtra(e: YMap, live: ReadonlySet<string>): EntityExtra {
+  const out: EntityExtra = filled(e, ['reqDoc', 'term', 'exReason', 'cls'] as const);
   const sig = e.get('sig');
   if (isTermSig(sig)) out.sig = sigValue(sig);
+  // T-P5-403 W2 칸 — 형식이 맞을 때만(틀리면 칸 없음). sub의 kids는 엔터티 하나만으로는 살았는지 모르므로 liveItems가 거른다 · disc는 지운 속성이면 null
+  const lv = e.get('lv'), ty = e.get('ty');
+  if (isLvValue(lv)) out.lv = lv;
+  if (isTyValue(ty)) out.ty = ty;
+  if (e.get('lib') === true) out.lib = true;
+  const sub = subtypeDefFrom(e.get('sub'));
+  if (sub) out.sub = sub.disc !== null && !live.has(sub.disc) ? { ...sub, disc: null } : sub;
   if (e.get('ex') === true) out.ex = true;
   const ix = e.get('ix');
   if (isIndexList(ix)) {
@@ -169,6 +177,8 @@ export function liveItems(doc: Y.Doc): LiveItems {
   const seqOut = ents.some((x) => x.s.seq !== undefined);
   const entities = ents.sort(byOrder((x) => x.o)).map((x) => { if (seqOut && x.s.seq === undefined && x.o !== null) x.s.seq = x.o; return x.s; });
   const liveAttr = new Map(entities.map((e) => [e.id, new Set(e.attrs.map((a) => a.id))]));
+  // T-P5-403: 서브타입 하위 목록은 살아 있는 엔터티만(지운 엔터티는 빠지고, 되살리면 문서 칸에서 돌아온다)
+  for (const e of entities) if (e.sub && e.sub.kids.some((k) => !liveAttr.has(k))) e.sub = { ...e.sub, kids: e.sub.kids.filter((k) => liveAttr.has(k)) };
   const relations: RelationSnap[] = liveMaps(relationsMap(doc)).map((r) => {
     const from = str(r.get('from')), to = str(r.get('to'));
     const fkMap = r.get('fk');
@@ -275,6 +285,7 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
         id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null,
         reqDoc: e.reqDoc ?? null, term: e.term ?? null, ix: e.ix ?? null, uks: e.uks ?? null, ex: e.ex ?? null, exReason: e.exReason ?? null,
         cls: e.cls ?? null, sig: e.sig ?? null, seq: e.seq !== undefined ? e.seq : null,
+        lv: e.lv ?? null, ty: e.ty ?? null, sub: e.sub ?? null, lib: e.ref ? null : e.lib ?? null, // T-P5-403(참조 사본의 lib는 계약상 없다 — 틀린 스냅샷이 열리지 않는 일이 없게 뗀다)
       });
       // TP3012-R2-01: 칸 없는 옛 스냅샷의 배열 순서는 그 엔터티의 자동 순번 칸에(명시 seq 아님 — 스냅샷에는 배열 순서로 나간다)
       if (!seqKept && seqOn) entitiesMap(doc).get(e.id)!.set(AUTO_SEQ, i + 1);

@@ -6,7 +6,7 @@ import { attrsOf, entitiesMap, makeAttr, relationsMap, type YMap } from './doc.j
 import { transactAtomic } from './atomic.js';
 import { isRefVer } from './mark-values.js';
 import { canonicalize, isLive, readEntity } from './snapshot.js';
-import { newId, type AttrSnap, type DelMark } from './schema.js';
+import { newId, type AttrSnap, type DelMark, type EntitySnap } from './schema.js';
 
 /** 원본 속성 — 사본으로 옮기는 칸(EntitySnap 속성이 그대로 들어간다) */
 export type RefSourceAttr = Pick<AttrSnap, 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'nn' | 'dom' | 'desc'> & { defaultValue?: string };
@@ -36,6 +36,23 @@ export function refContentPrint(e: RefSourceEntity): string {
 export function refSourceMatches(copy: YMap, src: RefSource): boolean {
   const ref = copy.get('ref') as { area?: unknown; id?: unknown; ver?: unknown } | null | undefined;
   return !!ref && ref.area === src.area && ref.id === src.id && ref.ver === src.ver && refContentPrint(readEntity(copy)) === refContentPrint(src.entity);
+}
+
+/**
+ * 갱신 필요 판정(T-P5-403 · 라이브러리 참조 — LIBRARY_REF_COPY full, D-169 ③): 살아 있는 참조 사본마다 원본 최신 확정본 판(base — latest가 돌려줌,
+ * 모르면 undefined → 판정 안 함)이 사본 판(ver — 없으면 0)보다 크면 ‘갱신 필요’. 엔터티 순서(liveItems 순) 그대로.
+ * 화면(405 ‘갱신 필요’ 배지 · [원본 v<m>로 갱신])과 서버(404 libraryNotifyTargets 입력)가 같은 규칙을 쓴다.
+ */
+export interface RefRefreshNeed { entityId: string; area: string; id: string; ver: number; base: number }
+export function refRefreshNeeds(items: { entities: readonly EntitySnap[] }, latest: (area: string, id: string) => number | undefined): RefRefreshNeed[] {
+  const out: RefRefreshNeed[] = [];
+  for (const e of items.entities) {
+    if (!e.ref) continue;
+    const base = latest(e.ref.area, e.ref.id);
+    const ver = e.ref.ver ?? 0;
+    if (isRefVer(base) && base > ver) out.push({ entityId: e.id, area: e.ref.area, id: e.ref.id, ver, base });
+  }
+  return out;
 }
 
 export type RefreshResult =
@@ -128,4 +145,16 @@ export function refreshRefCopy(doc: Y.Doc, entityId: string, src: RefSource, opt
     }
     return { ok: true as const, kept: kept.sort(), made, removed: removed.sort(), fkRemoved };
   }, origin);
+}
+
+/**
+ * 여러 참조 사본을 한 번에 원본 새 판으로(T-P5-403 — 라이브러리 ‘갱신 필요’ 모두 갱신). 원래 문서에는 갱신 하나(같은 묶음 · 실행 취소 한 번)로 들어가고,
+ * 지운 속성은 모두 같은 grp(opts.grp 또는 새 id — 되살리기 한 번). 사본마다 결과(실패한 사본은 건너뛰고 나머지는 반영).
+ * 쓰기 검증은 사본마다 collab이 넘긴 근거(refSources)로 판정한다 — 근거가 빠진 사본이 하나라도 있으면 갱신 전체가 거부된다.
+ */
+export function refreshRefCopies(
+  doc: Y.Doc, list: ReadonlyArray<{ entityId: string; src: RefSource }>, opts: RefreshOptions, origin?: unknown,
+): Array<{ entityId: string } & RefreshResult> {
+  const one = { ...opts, grp: opts.grp ?? (opts.newId ?? newId)() };
+  return transactAtomic(doc, (w) => list.map((x) => ({ entityId: x.entityId, ...refreshRefCopy(w, x.entityId, x.src, one) })), origin);
 }

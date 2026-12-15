@@ -1,0 +1,115 @@
+// T-P5-403 통합 — 실제 collab 서버(포트 0) + 내부 RPC + @hocuspocus/provider + Testcontainers Postgres(0000 ~ 마지막 마이그레이션).
+// lib_flag 묶음(D-169 §7): 등록 → before_bulk 시점 · change_batches bulk + request_key · 접속자 문서에 lib = true · 같은 키 재응답 · 해제(칸 삭제) ·
+// 참조 · 지운 엔터티 400(issues ref · deleted). 서브타입 칸 쓰기 거부: reject MODEL_SUBTYPE_INVALID + detail(저장 안 됨).
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { COLLAB_RPC_PREFIX } from '@neodb/domain';
+import { SCHEMA_VER, addEntity, batchPath, createDoc, deleteEntity, docName, entitiesMap, setEntitySubtype, type LibFlagPayload } from '@neodb/model-doc';
+import { startCollab, type CollabServer } from '../../src/server.js';
+import { TestClient, waitFor } from './client.js';
+import { startWorld, type World } from './setup.js';
+
+const SECRET = 'w2-403-secret';
+const SRC = '00000000-0000-4000-8000-0000000000aa';
+
+describe('통합: W2 모델 문서 칸(T-P5-403)', () => {
+  let w: World;
+  let srv: CollabServer;
+  const clients: TestClient[] = [];
+  const open = async (who: string, areaId: string) => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok[who] }); clients.push(c); return c; };
+  const sessRev = async (who: string) => Number((await w.sql<{ sess_rev: string }>(`select sess_rev from iam.users where id = $1`, [who]))[0]!.sess_rev);
+  const lastSeq = async (areaId: string) => Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1 and ver = 1`, [areaId]))[0]!.s ?? 0);
+
+  async function post(areaId: string, body: unknown) {
+    const res = await fetch(`${srv.rpcUrl}${batchPath(COLLAB_RPC_PREFIX, areaId, 1)}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET, 'x-request-id': 'rid-403' }, body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
+  }
+  const libReq = async (areaId: string, payload: LibFlagPayload, key: string) => ({
+    kind: 'lib_flag', requestKey: `lib_flag:${areaId}:${key}`, baseSeq: await lastSeq(areaId),
+    expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') },
+    origin: { ip: '127.0.0.1', ua: null, requestId: null },
+    audit: { act: payload.lib ? '공통 엔터티 등록' : '공통 엔터티 등록 해제', kind: 'work', target: payload.entityId, why: '', sysCode: 'HR' },
+    payload,
+  });
+
+  /** 영역 — 고객(PK · 구분) · 개인고객 · 지운 엔터티 · 참조 사본. seq 0 체크포인트 */
+  async function area(name: string) {
+    const areaId = await w.newArea('HR', name);
+    const doc = createDoc({ systemCode: 'HR', area: areaId, ver: 1 });
+    addEntity(doc, { id: 'e-sup', name: '고객', phys: 'TB_CUST', attrs: [{ id: 'a-pk', name: '고객번호', phys: 'CUST_NO', pk: true }, { id: 'a-disc', name: '구분', phys: 'CUST_GB' }] });
+    addEntity(doc, { id: 'e-k1', name: '개인고객', phys: 'TB_PCUST' });
+    addEntity(doc, { id: 'e-del', name: '지운것' });
+    deleteEntity(doc, 'e-del', { by: 'mod' });
+    addEntity(doc, { id: 'e-ref', name: '코드', phys: 'TB_CD', ref: { area: SRC, id: 'e-src', ver: 1 } });
+    await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`, [areaId, Buffer.from(Y.encodeStateAsUpdate(doc)), SCHEMA_VER]);
+    return areaId;
+  }
+
+  beforeAll(async () => {
+    w = await startWorld();
+    const secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-403-')), 'secret');
+    writeFileSync(secretFile, `${SECRET}\n`);
+    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '5000' }), () => undefined);
+  }, 300_000);
+  afterAll(async () => {
+    for (const c of clients) c.destroy();
+    await srv?.shutdown();
+    await w?.stop();
+  });
+
+  it('[BH-model-549] lib_flag 등록 · 재응답 · 해제 — before_bulk 시점 · change_batches bulk + request_key · 접속자 문서 반영', async () => {
+    const areaId = await area('공통-등록');
+    const a = await open('mod', areaId);
+    const reg = await libReq(areaId, { entityId: 'e-k1', lib: true }, 'k1-on');
+    const r = await post(areaId, reg);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ replayed: false, applied: 1 });
+    await waitFor(() => entitiesMap(a.doc).get('e-k1')?.get('lib') === true, 10_000, '등록 반영');
+    const cb = await w.sql<{ kind: string; request_key: string }>(`select kind, request_key from model.change_batches where id = $1`, [r.body!.changeBatchId]);
+    expect(cb).toEqual([{ kind: 'bulk', request_key: reg.requestKey }]);
+    const cp = await w.sql<{ kind: string; label: string }>(`select kind, label from model.ydoc_checkpoints where area_id = $1 and kind = 'before_bulk'`, [areaId]);
+    expect(cp).toEqual([{ kind: 'before_bulk', label: '공통 엔터티 등록 전' }]);
+    // 같은 키 = 재응답(다시 쓰지 않음)
+    const again = await post(areaId, reg);
+    expect(again.body).toMatchObject({ replayed: true, changeBatchId: r.body!.changeBatchId });
+    // 해제 = 칸 삭제
+    const off = await post(areaId, await libReq(areaId, { entityId: 'e-k1', lib: false }, 'k1-off'));
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    await waitFor(() => entitiesMap(a.doc).get('e-k1')?.has('lib') === false, 10_000, '해제 반영');
+  });
+
+  it('[BH-model-549] 참조 · 지운 · 없는 엔터티는 400 bad_request(issues ref · deleted) — 문서 · 순번 그대로', async () => {
+    const areaId = await area('공통-거부');
+    await open('mod', areaId);
+    const seq0 = await lastSeq(areaId);
+    for (const [id, code] of [['e-ref', 'ref'], ['e-del', 'deleted'], ['e-none', 'deleted']] as const) {
+      const r = await post(areaId, await libReq(areaId, { entityId: id, lib: true }, `bad-${id}`));
+      expect(r.status, JSON.stringify(r.body)).toBe(400);
+      expect(r.body).toMatchObject({ code: 'bad_request', issues: [{ code, path: `entities.${id}` }] });
+    }
+    expect(await lastSeq(areaId)).toBe(seq0);
+  });
+
+  it('[BH-model-548] 서브타입 칸 쓰기 — 전제를 어기면 reject MODEL_SUBTYPE_INVALID + detail(저장 안 됨), 맞는 정의는 저장', async () => {
+    const areaId = await area('서브타입');
+    const a = await open('mod', areaId);
+    const seq0 = await lastSeq(areaId);
+    setEntitySubtype(a.doc, 'e-sup', { kind: 'incl', disc: null, kids: [], phys: 'split' });
+    await waitFor(() => a.of('reject').length > 0, 10_000, '거부');
+    expect(a.of('reject')[0]).toMatchObject({ reason: 'MODEL_SUBTYPE_INVALID', detail: { entityId: 'e-sup', reason: 'noKids' } });
+    expect(await lastSeq(areaId)).toBe(seq0);
+    const b = await open('mod2', areaId);
+    setEntitySubtype(b.doc, 'e-sup', { kind: 'excl', disc: 'a-disc', kids: ['e-k1'] });
+    await waitFor(() => b.lastAckSeq > seq0, 10_000, '저장 ACK');
+    expect(b.of('reject')).toEqual([]);
+    expect(await lastSeq(areaId)).toBe(b.lastAckSeq);
+    const saved = await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_updates where area_id = $1 and ver = 1 and seq > $2`, [areaId, seq0]);
+    expect(Number(saved[0]!.n)).toBe(1);
+  });
+});

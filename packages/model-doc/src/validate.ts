@@ -4,7 +4,7 @@
 // ‘거부’ = 반영 · 브로드캐스트 안 함 + 재동기화(§13.1). 유효한 갱신끼리 합쳐져 생긴 손상의 보정 트랜잭션은 collab(T-P2-403) 몫.
 import * as Y from 'yjs';
 import { REL_KINDS, TOP, isDocStdStatus } from './schema.js';
-import { HIDE_PREFIX, isAttrCodeId, isAttrSec, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList } from './mark-values.js';
+import { HIDE_PREFIX, isAttrCodeId, isAttrSec, isIndexList, isLvValue, isOrderNum, isPhysBasis, isRefVer, isSubValue, isTermSig, isTyValue, isUkList } from './mark-values.js';
 import { matchRefAttrs, refSourceMatches, type RefAttrKey, type RefSource } from './ref-refresh.js';
 
 export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
@@ -134,6 +134,11 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(v, 'autoSeq', isOrderOrNull, p); // TP3012-R2-01 — 옛 스냅샷 복원 때 매긴 자동 순번(AUTO_SEQ)
       c.opt(v, 'cls', isStrOrNull, p);
       c.opt(v, 'sig', isSigOrNull, p);
+      // T-P5-403 W2 칸 — 있을 때만 존재(null · normal · false는 받지 않는다 — 비우려면 키를 지운다). sub는 정규형만(phys one 없음 · 같은 id 한 번)
+      c.opt(v, 'lv', isLvValue, p);
+      c.opt(v, 'ty', isTyValue, p);
+      c.opt(v, 'sub', isSubValue, p);
+      c.opt(v, 'lib', (x) => x === true, p);
       const attrIds = new Set<string>();
       ents.set(key, { live: live(v), attrs: attrIds });
       const attrs = v.get('attrs');
@@ -352,6 +357,8 @@ export interface StructureBaseline {
   keys: Set<string>; refs: Map<string, string | null>;
   /** T-P3-012: 참조 사본의 원본(area · id · ver)과 내용 밖 칸 지문 — 원본 새 판 갱신 허용 판단용(없으면 갱신을 허용하지 않음) */
   refOrig?: Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>;
+  /** T-P5-403: 엔터티별 서브타입 칸 지문(칸 없으면 없음) — subtypeChangedIds가 바뀐 슈퍼타입만 골라 collab이 전략 전제를 검사한다 */
+  subs?: Map<string, string>;
 }
 
 /**
@@ -400,13 +407,29 @@ function repointAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, 
 export function structureBaseline(doc: Y.Doc): StructureBaseline {
   const refs = new Map<string, string | null>();
   const refOrig = new Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>();
+  const subs = new Map<string, string>();
   doc.getMap('entities').forEach((e, id) => {
     if (!(e instanceof Y.Map)) return;
     const r = refOf(e) as { area?: unknown; id?: unknown; ver?: unknown } | null;
     refs.set(id, r !== null ? entityPrint(e) : null);
     if (r && typeof r === 'object') refOrig.set(id, { area: r.area, id: r.id, ver: isRefVer(r.ver) ? r.ver : 0, rest: restPrint(e), attrs: attrPrints(e) });
+    if (e.get('sub') !== undefined) subs.set(id, stable(e.get('sub')));
   });
-  return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig };
+  return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig, subs };
+}
+
+/**
+ * T-P5-403: 기준선 뒤 서브타입 칸(sub)이 바뀐(새로 생김 · 바뀜 · 지움) 살아 있는 엔터티 id(정렬) — collab이 이 슈퍼타입에만
+ * rules subtypeSaveBlock(전략 전제 · 하위 목록 검사)을 부른다. 다른 칸 편집 · 하위 엔터티 지움은 대상이 아니다(스냅샷이 kids를 거른다).
+ */
+export function subtypeChangedIds(base: StructureBaseline, after: Y.Doc): string[] {
+  const out: string[] = [];
+  after.getMap('entities').forEach((e, id) => {
+    if (!(e instanceof Y.Map) || !isLiveMap(e)) return;
+    const now = e.get('sub') === undefined ? undefined : stable(e.get('sub'));
+    if (now !== base.subs?.get(id)) out.push(id);
+  });
+  return out.sort();
 }
 
 /**

@@ -525,9 +525,9 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         throw deny('unsupported-sync-type', 4400);
       }
       /** 이 메시지만 받지 않는다 — readOnly라 Hocuspocus가 반영하지 않는다(반영 · 저장 · 방송 · ACK 없음). afterHandleMessage가 되돌린다 */
-      const refuse = (reason: Parameters<DocCtl['reject']>[1], issues?: Parameters<DocCtl['reject']>[2]): void => {
+      const refuse = (reason: Parameters<DocCtl['reject']>[1], issues?: Parameters<DocCtl['reject']>[2], detail?: Parameters<DocCtl['reject']>[3]): void => {
         c.readOnly = true;
-        ctl.reject(c, reason, issues);
+        ctl.reject(c, reason, issues, detail);
       };
       const sessionGone = async (): Promise<boolean> => !(await sessionStillThere(ctx.sessionId, ctx.userId));
       const goneDeny = () => { const t = todayStr(); return deny(ctl.closedReason(c) ?? closeReason(ctx, ctl.systemCode, t) ?? goneWhy(ctx.userId, t), 4401); };
@@ -583,7 +583,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
               hold.fix = t.fix;
               return;
             }
-            if (!t.wants) return refuse(t.reason, t.issues);
+            if (!t.wants) return refuse(t.reason, t.issues, t.detail); // detail = MODEL_SUBTYPE_INVALID { entityId, reason }(T-P5-403)
             wants = t.wants;
           } catch (e) {
             ctl.leave(hold);

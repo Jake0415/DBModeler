@@ -11,8 +11,9 @@ import * as Y from 'yjs';
 import type { Actor, ModelCheckpointKind } from '@neodb/domain';
 import {
   SCHEMA_VER, checkpointStats, createDoc, docFromBase, entitiesMap, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline, toSnapshot,
-  type CheckpointStatsValue, type DelMark, type DenyReason, type DocState, type Issue, type RefSource, type RejectReason, type ServerNotice, type StructureBaseline,
+  type CheckpointStatsValue, type DelMark, type DenyReason, type DocState, type Issue, type RefSource, type RejectDetail, type RejectReason, type ServerNotice, type StructureBaseline,
 } from '@neodb/model-doc';
+import { subtypeBlock } from './subtype-check.js';
 import { snapshotHash } from '@neodb/rules';
 import { canEdit } from './access.js';
 import type { CollabConfig } from './config.js';
@@ -109,7 +110,7 @@ export function connId(c: object): string {
 export type TrialResult =
   | { ok: true; changed: boolean; keys: string[]; fix: string[] }
   /** wants = 막는 문제가 모두 참조 사본의 원본 새 판 갱신이다 — 이 원본을 읽어 다시 판정하면 받을 수도 있다(T-P3-041) */
-  | { ok: false; reason: RejectReason; issues?: Issue[]; wants?: RefWant[] };
+  | { ok: false; reason: RejectReason; issues?: Issue[]; wants?: RefWant[]; detail?: RejectDetail };
 
 export class DocCtl implements VersionGate {
   state: DocState;
@@ -441,10 +442,10 @@ export class DocCtl implements VersionGate {
     this.stats.rejected[why] = (this.stats.rejected[why] ?? 0) + 1;
   }
 
-  reject(conn: Conn, reason: RejectReason, issues?: Issue[]): void {
+  reject(conn: Conn, reason: RejectReason, issues?: Issue[], detail?: RejectDetail): void {
     this.countReject(reason);
     const sv = Buffer.from(Y.encodeStateVector(this.document)).toString('base64');
-    conn.sendStateless(notice({ t: 'reject', reason, seq: this.lastSeq, sv, ...(issues ? { issues: issues.map((i) => ({ code: i.code, path: i.path })) } : {}) }));
+    conn.sendStateless(notice({ t: 'reject', reason, seq: this.lastSeq, sv, ...(issues ? { issues: issues.map((i) => ({ code: i.code, path: i.path })) } : {}), ...(detail ? { detail } : {}) }));
   }
 
   /**
@@ -494,6 +495,12 @@ export class DocCtl implements VersionGate {
       const wants = refSources ? [] : refWants(base, this.shadow, blocking); // 사본을 다시 만들기 전에
       this.rebuildShadow();
       return { ok: false, reason: blocking[0]!.code, issues: blocking, ...(wants.length ? { wants } : {}) };
+    }
+    // T-P5-403 서브타입 칸을 바꾼 갱신 — 하위 목록 · 전략 전제(rules subtypeSaveBlock)를 어기면 MODEL_SUBTYPE_INVALID(detail entityId · reason)
+    const sub = subtypeBlock(base, this.shadow);
+    if (sub) {
+      this.rebuildShadow();
+      return { ok: false, reason: 'MODEL_SUBTYPE_INVALID', detail: { entityId: sub.entityId, reason: sub.reason } };
     }
     this.baseline = null;
     return { ok: true, changed, keys, fix: [...fix].sort() };
