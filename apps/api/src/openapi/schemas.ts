@@ -29,6 +29,11 @@ import { ORG_SCHEMAS } from '../org/org-contract.js';
 import { IAM_ME_SCHEMAS } from '../iam/iam-me-contract.js';
 import { AUTH_SSO_SCHEMAS } from '../auth/auth-sso-contract.js';
 import { MAIL_SCHEMAS } from '../org/mail-contract.js';
+import { IAM_USERS_SCHEMAS } from '../iam/iam-users-contract.js';
+import { HOME_SCHEMAS } from '../home/home-contract.js';
+
+/** iam-users 조각 x-adds-to 칸 — 조각 정의 그대로(T-P5-002) */
+const U_ADD = IAM_USERS_SCHEMAS;
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -169,7 +174,7 @@ export const SCHEMAS = {
   // ---- 설정 › 사용자(T-P1-05) — pw_hash · sess_rev는 어디에도 없다
   UserItem: {
     type: 'object',
-    required: ['id', 'name', 'company', 'org', 'phone', 'mail', 'roles', 'systems', 'areas', 'auth', 'status', 'kind', 'until', 'viewScope', 'viewWhy', 'pwTemp', 'pwAt', 'fails', 'lockUntil', 'createdAt', 'lastLogin'],
+    required: ['id', 'name', 'company', 'org', 'phone', 'mail', 'roles', 'systems', 'areas', 'auth', 'status', 'kind', 'until', 'viewScope', 'viewWhy', 'pwTemp', 'pwAt', 'fails', 'lockUntil', 'createdAt', 'lastLogin', ...U_ADD.UserStopInfo.required],
     properties: {
       id: { ...str, description: '로그인 ID(소문자) — 바꿀 수 없다' },
       name: str,
@@ -196,6 +201,8 @@ export const SCHEMAS = {
       // T-P4-102 — org 조각 UserPendingRoles(x-adds-to UserItem): 확인 대기 중인 높은 역할(결재 판정에는 쓰지 않음)
       pendingRoles: { $ref: '#/components/schemas/UserPendingRoles' },
       // D-141(TP4104-04) — 확인 대기 여부만(요청 ID · 내용 · 신청자 없이). 요청 열람 범위와 상관없이 목록을 보는 Admin 누구에게나
+      // T-P5-002 — iam-users 조각 UserStopInfo(x-adds-to UserItem, 필수): 중지 사유 · 때 · 한 사람(F-1507)
+      ...U_ADD.UserStopInfo.properties,
       pendingWait: { ...bool, description: '확인 대기 여부 — 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가(D-141). 목록 ‘확인 대기’ 배지 · 칩, 결재 판정에는 쓰지 않음' },
     },
   },
@@ -227,6 +234,8 @@ export const SCHEMAS = {
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null], description: '조회 범위 — 소속 기본값과 다르면 예외(사유 필수)' },
       viewWhy: strOrNull,
       projectId: PROJECT_ID_IN,
+      // T-P5-002 — iam-users 조각 RiskyWhy(x-adds-to, 선택): 위험 조합 사유(F-1496)
+      ...U_ADD.RiskyWhy.properties,
     },
   },
   UpdateUserRequest: {
@@ -248,16 +257,20 @@ export const SCHEMAS = {
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null] },
       viewWhy: strOrNull,
       projectId: PROJECT_ID_IN,
+      // T-P5-002 — iam-users 조각 RiskyWhy(x-adds-to, 선택): 위험 조합 사유(F-1496)
+      ...U_ADD.RiskyWhy.properties,
     },
   },
   UpdateUserResult: {
     type: 'object',
-    required: ['changed', 'user'],
+    required: ['changed', 'user', ...U_ADD.RoleRequestDone.required],
     properties: {
       changed: { ...bool, description: '바뀐 것이 없으면 false(쓰기 · 감사 없음)' },
       user: { $ref: '#/components/schemas/UserItem' },
       // T-P4-102 — org 조각 PendingAdminRequest(x-adds-to): 이번 저장에서 기관 담당자 확인 대기로 간 부분의 요청(없으면 null)
       adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' },
+      // T-P5-002 — iam-users 조각 RoleRequestDone(x-adds-to UpdateUserResult): 이 저장으로 닫은 역할 변경 요청(BH-settings-123)
+      ...U_ADD.RoleRequestDone.properties,
     },
   },
   TempPasswordResult: {
@@ -269,7 +282,7 @@ export const SCHEMAS = {
       adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' },
     },
   },
-  StopUserRequest: { type: 'object', required: ['why'], properties: { why: { ...str, description: '사유(퇴사 · 전출 · 휴직) — 필수' } } },
+  StopUserRequest: { type: 'object', required: ['why'], properties: { why: { ...str, maxLength: 200, description: '사유(퇴사 · 전출 · 휴직) — 필수 · 앞뒤 공백 정리 · 1 ~ 200자(넘으면 400 VALIDATION_FORMAT field why). iam.users.stop_why에 저장(F-1507)' } } },
   // ---- 표준 사전(T-P2-102) — 계약 조각 dict.openapi.json 그대로
   ...DICT_SCHEMAS,
   // ---- 사전 신청 미리 검사 · 변경 내역(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json 그대로(DictKind는 dict 조각 것)
@@ -331,6 +344,10 @@ export const SCHEMAS = {
   ...AUTH_SSO_SCHEMAS,
   // ---- 메일 설정 · 시험 발송(T-P4-303 · D-143 ③) — 계약 조각 auth-sso.openapi.json의 /org/mail 3개 그대로
   ...MAIL_SCHEMAS,
+  // ---- 계정 삭제 · 인증 방식 변경 · 담당 시스템 꼬리표 · 결재 공백(T-P5-002) — 계약 조각 iam-users.openapi.json 그대로(x-adds-to 칸은 위 UserItem · 등록 · 수정 · 결과에)
+  ...IAM_USERS_SCHEMAS,
+  // ---- 홈 집계(T-P5-002) — 계약 조각 home.openapi.json 그대로
+  ...HOME_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

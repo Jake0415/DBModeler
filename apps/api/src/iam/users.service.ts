@@ -3,15 +3,21 @@ import { hash } from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import { DrizzleQueryError, and, asc, eq, getTableName, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { replaceUserAreas, schema } from '@neodb/db';
-import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
-import { canUser, permOf } from '@neodb/rules';
+import {
+  ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, USER_AUTH_AUDIT_ACT, USER_AUTH_CHANGE_TEXT, USER_DELETE_AUDIT_ACT, USER_DELETE_HISTORY_KINDS, USER_DELETE_LAST_ADMIN, USER_DELETE_RESTRICT_FKS,
+  isUserDeleteAuditAct, parseUserAuthChange, parseUserDelete, riskyWhyNeeded, roleChangeDoneTitle, userAuthAuditRow, userAuthChangeDeny, userDeleteAuditRow,
+  userDeleteBlocked, userDeleteHint, userHasHistory, type Actor, type AuditValues, type LineStep, type Role, type UserHistory,
+} from '@neodb/domain';
+import { breakGlassAdmins, canUser, lineGaps, permOf, riskyCombo, roleChangeConfirmCheck, type GrantFull, type RoleChangeValuesR } from '@neodb/rules';
+import { breakGlassUsers } from '../auth/auth-policy.service.js';
+import { readPolicy } from '../auth/auth-policy.js';
 import { escapeLike } from '../audit/query.js';
 import { baseCtx } from '../auth/guards.js';
 import { SessionService, todayStr, type Tx } from '../auth/session.service.js';
 import { AuditService } from '../common/audit.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
-import { createAdminRequest, orgNotify, ownersToTell, pendingOf, pendingRolesOf, type PendingAdminRequestDto } from '../org/org-store.js';
+import { AR, createAdminRequest, orgNotify, ownersToTell, pendingOf, pendingRolesOf, type PendingAdminRequestDto } from '../org/org-store.js';
 import { AppError, fail } from '../common/errors.js';
 import {
   SOON_DAYS,
@@ -24,6 +30,7 @@ import {
   parseStopWhy,
   parseUpdateUser,
   parseUserListQuery,
+  riskyWhyRequired,
   userFilterFingerprint,
   type UserState,
 } from './user-input.js';
@@ -42,7 +49,40 @@ import {
 
 const PJ = schema.projects;
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas, AREA = schema.areas, RID = schema.reservedIds, AE = schema.auditEvents;
+const DL = schema.delegations, SL = schema.ssoLinks, SYS = schema.systems, DOC = schema.documents, DH = schema.docHistory, CP = schema.candidatePlaces;
 const name = sql.identifier;
+
+/** 감사 행의 이전 · 새 값(바뀐 칸만) */
+interface AuditDiff { before?: AuditValues | null; after?: AuditValues | null }
+
+/**
+ * 삭제를 막는 이력 수(domain UserHistory — iamGetUserDeleteCheck · iamDeleteUser가 같은 셈). batches는 domain USER_DELETE_RESTRICT_FKS의 표를 **모두** 센다 —
+ * 실제 삭제가 FK(23503)로 막히는 표와 같아야 ‘이력 없음’이 거짓이 되지 않는다(TP5001-02). audits는 계정 사건(domain isUserDeleteAuditAct)을 빼고 센다.
+ */
+export async function userHistory(q: Pick<Db, 'select' | 'execute'> | Tx, id: string): Promise<UserHistory> {
+  const fkCounts = USER_DELETE_RESTRICT_FKS.map((f) => {
+    const [sch, tbl] = f.table.split('.') as [string, string];
+    return sql`(select count(*)::int from ${name(sch)}.${name(tbl)} where ${name(f.column)} = ${id})`;
+  });
+  const [b] = (await (q as Db).execute(sql`select ${sql.join(fkCounts, sql` + `)} as n`)).rows as Array<{ n: number }>;
+  const [d] = await (q as Db).select({ n: sql<number>`count(*)::int` }).from(DOC)
+    .where(or(eq(DOC.req, id), sql`exists (select 1 from ${DH} h where h.${name(DH.docId.name)} = ${DOC.id} and h.${name(DH.who.name)} = ${id})`));
+  const acts = await (q as Db).select({ act: AE.act, n: sql<number>`count(*)::int` }).from(AE).where(eq(AE.actorId, id)).groupBy(AE.act);
+  const [c] = await (q as Db).select({ n: sql<number>`count(distinct ${CP.candId})::int` }).from(CP).where(eq(CP.by, id));
+  const h: UserHistory = { docs: d?.n ?? 0, batches: Number(b?.n ?? 0), audits: acts.filter((a) => isUserDeleteAuditAct(a.act)).reduce((s, a) => s + a.n, 0), cands: c?.n ?? 0 };
+  return Object.fromEntries(USER_DELETE_HISTORY_KINDS.map((k) => [k, h[k]])) as UserHistory;
+}
+
+/**
+ * 위험 조합 역할 사유(F-1496 · D-155) — 저장 뒤 역할에 rules riskyCombo 문구가 있고 저장 전과 다르면(domain riskyWhyNeeded) 사유 필수(400 field riskyWhy).
+ * 사유가 있으면(필요 없을 때 보낸 것도) 감사 why 끝에 ‘ · 위험한 겸임: {문구} — {사유}’, after.riskyWhy에 남긴다.
+ */
+function riskyAudit(before: readonly Role[] | null, after: readonly Role[], riskyWhy: string | undefined): { tail: string; diff: AuditDiff } {
+  const now = riskyCombo(after);
+  if (riskyWhyNeeded(before ? riskyCombo(before) : null, now) && !riskyWhy) throw riskyWhyRequired();
+  if (!riskyWhy) return { tail: '', diff: {} };
+  return { tail: ` · 위험한 겸임: ${now ?? '없음'} — ${riskyWhy}`, diff: { after: { riskyWhy } } };
+}
 /** 바깥 문장의 사용자 행 id — 하위 질의가 같은 문장(같은 스냅샷)에서 역할 · 담당을 읽는다(session.service.ts와 같은 방식) */
 const OUTER_ID = sql`${name(getTableName(U))}.${name(U.id.name)}`;
 const ROLES_OF = sql<Role[]>`coalesce((select array_agg(r.${name(UR.role.name)}) from ${UR} r where r.${name(UR.userId.name)} = ${OUTER_ID}), '{}')`;
@@ -60,6 +100,7 @@ const STATE_COLS = {
   id: U.id, name: U.name, company: U.company, org: U.org, phone: U.phone, mail: U.mail, auth: U.auth, status: U.status, kind: U.kind,
   until: U.until, viewScope: U.viewScope, viewWhy: U.viewWhy, pwTemp: U.pwTemp, pwAt: U.pwAt, fails: U.fails, lockUntil: U.lockUntil,
   createdAt: U.createdAt, roles: ROLES_OF, systems: SYSTEMS_OF, areas: AREAS_OF, projectId: U.projectId,
+  stopWhy: U.stopWhy, stoppedAt: U.stoppedAt, stoppedBy: U.stoppedBy,
 };
 const ITEM_COLS = { ...STATE_COLS, lastLogin: LAST_LOGIN };
 /** STATE_COLS로 읽은 행 */
@@ -67,6 +108,7 @@ interface StateRow {
   id: string; name: string; company: string; org: string; phone: string; mail: string; auth: 'local' | 'sso'; status: 'active' | 'stopped' | 'locked';
   kind: 'in' | 'out' | 'aud'; until: string | null; viewScope: 'org' | 'sys' | null; viewWhy: string | null; pwTemp: boolean; pwAt: Date | null;
   fails: number; lockUntil: Date | null; createdAt: Date; roles: Role[]; systems: string[]; areas: string[]; projectId: string | null;
+  stopWhy: string | null; stoppedAt: Date | null; stoppedBy: string | null;
 }
 type ItemRow = StateRow & { lastLogin: string | null };
 
@@ -101,6 +143,10 @@ export interface UserItem {
   pendingRoles: Role[];
   /** 확인 대기 여부(D-141 — 기한 안의 대기 역할 부여 · 담당 넓히기 요청이 있는가, 요청 ID · 내용 · 신청자 없이). 목록 ‘확인 대기’ 배지 · 칩(TP4104-04) */
   pendingWait: boolean;
+  /** 사용 중지 사유 · 때 · 한 사람(F-1507 · iam-users 조각 UserStopInfo) — 중지가 아니거나 0042 이전 중지면 null */
+  stopWhy: string | null;
+  stoppedAt: string | null;
+  stoppedBy: string | null;
 }
 export interface UserPage { items: UserItem[]; nextCursor: string | null }
 
@@ -122,6 +168,7 @@ const toItem = (r: ItemRow): UserItem => ({
   roles: byRoleOrder(r.roles), systems: [...r.systems].sort(), areas: [...r.areas].sort(), auth: r.auth, status: r.status, kind: r.kind,
   until: r.until ?? null, viewScope: r.viewScope ?? null, viewWhy: r.viewWhy ?? null, pwTemp: r.pwTemp, pwAt: iso(r.pwAt), fails: r.fails,
   lockUntil: iso(r.lockUntil), createdAt: r.createdAt.toISOString(), lastLogin: r.lastLogin, projectId: r.projectId ?? null,
+  stopWhy: r.stopWhy ?? null, stoppedAt: iso(r.stoppedAt ?? null), stoppedBy: r.stoppedBy ?? null,
 });
 const toState = (r: StateRow): UserState => ({
   company: r.company, org: r.org, name: r.name, phone: r.phone, mail: r.mail, roles: byRoleOrder(r.roles), systems: [...r.systems].sort(),
@@ -237,6 +284,8 @@ export class UsersService {
   async create(actor: Actor, body: unknown, origin: WriteOrigin): Promise<{ user: UserItem; tempPassword: string; adminRequest: PendingAdminRequestDto | null }> {
     this.assertCan(actor);
     const input = parseCreateUser(body);
+    // 위험 조합 사유(F-1496) — 입력만으로 판정(등록 전 역할 없음)이라 DB 전에
+    const risky = riskyAudit(null, input.roles, input.riskyWhy);
     const pw = tempPassword();
     const pwHash = await hash(pw);
     const ip = origin.ip;
@@ -258,9 +307,9 @@ export class UsersService {
       if (save.areas.length) await replaceUserAreas(tx, input.id, save.areas, actor.id);
       const roleText = save.roles.map((r) => ROLE_NAME[r]).join('·') || '조회만';
       const why = `${input.company} · ${input.org} · ${ACCT_KIND[input.kind]}${input.until ? ` · 기한 ${input.until}` : ''}${input.projectId ? ` · 사업 ${input.projectId}` : ''} · 역할 ${roleText} · 담당 ${save.systems.join(', ')}`;
-      await this.writeAudit(tx, actor, ip, '사용자 등록', `${input.name} (${input.id})`, why, '등록하');
+      await this.writeAudit(tx, actor, ip, '사용자 등록', `${input.name} (${input.id})`, why + risky.tail, '등록하', risky.diff);
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${input.name} (${input.id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '등록하');
-      const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id: input.id, name: input.name, kind: input.kind, until: input.until }, '등록') : null;
+      const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id: input.id, name: input.name, kind: input.kind, until: input.until }, '등록', risky.tail) : null;
       return { user: await this.findIn(tx, input.id), tempPassword: pw, adminRequest };
     });
   }
@@ -271,7 +320,7 @@ export class UsersService {
    * 수정 — 바뀐 것이 없으면 쓰기 · 감사 없이 changed: false(잠근 뒤 실행자 재검사를 지난 뒤에만 — TP105-01).
    * 역할을 빼거나 담당을 줄이면 같은 트랜잭션에서 세션 회수
    */
-  async update(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ changed: boolean; user: UserItem; adminRequest: PendingAdminRequestDto | null }> {
+  async update(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ changed: boolean; user: UserItem; adminRequest: PendingAdminRequestDto | null; roleRequestDone: string | null }> {
     this.assertCan(actor);
     const patch = parseUpdateUser(body);
     const ip = origin.ip;
@@ -286,6 +335,8 @@ export class UsersService {
       const want = applyUserPatch(prev, patch);
       if (projChg) await this.checkProject(tx, patch.projectId, cur.projectId, '저장');
       const areaNames = await this.checkAreas(tx, want, prev.areas);
+      // 위험 조합 사유(F-1496) — 요청한 전체 역할(확인 대기 부분 포함)로 판정, 입력 검사 뒤 · 409 판정 전
+      const risky = riskyAudit(prev.roles, want.roles, patch.riskyWhy);
       const today = todayStr();
       const gate = gateAfterChange(prev, want, { activeOwners: await this.activeOwnerCount(tx, today), status: cur.status, until: want.until, today });
       // 높은 역할 부여 · 담당 넓히기는 빼고 저장(applyNow) — 그 부분은 기관 담당자 확인 요청으로(T-P4-102)
@@ -293,7 +344,7 @@ export class UsersService {
       if (gate.kind === 'confirm' && gate.systems.includes(ALL_SYSTEMS)) gate.applyNow.systems = [...prev.systems];
       const next = gate.kind === 'confirm' ? { ...want, roles: gate.applyNow.roles, systems: gate.applyNow.systems, areas: gate.applyNow.areas } : want;
       const d = describeUserChange(prev, next, (a) => areaNames.get(a) ?? a);
-      if (!d.changed && !projChg && gate.kind !== 'confirm') return { changed: false, user: await this.findIn(tx, id), adminRequest: null };
+      if (!d.changed && !projChg && gate.kind !== 'confirm') return { changed: false, user: await this.findIn(tx, id), adminRequest: null, roleRequestDone: null };
       const activeAfter = cur.status !== 'stopped' && next.roles.includes('admin');
       if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: activeAfter })) throw conflict('last_admin', '저장');
       if (next.mail !== prev.mail) await this.assertUnique(tx, { mail: next.mail, exceptId: id });
@@ -324,11 +375,12 @@ export class UsersService {
       if (d.changed || projChg) {
         const pj = projChg ? `사업 ${cur.projectId ?? '없음'} → ${patch.projectId ?? '없음'}` : '';
         const act = projChg && d.act === '사용자 정보 수정' ? '소속 · 기한 · 조회 범위 변경' : d.act;
-        await this.writeAudit(tx, actor, ip, act, `${next.name} (${id})`, [d.why, pj].filter(Boolean).join(' · '), '저장하');
+        await this.writeAudit(tx, actor, ip, act, `${next.name} (${id})`, [d.why, pj].filter(Boolean).join(' · ') + risky.tail, '저장하', risky.diff);
       }
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${next.name} (${id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '저장하');
-      const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id, name: next.name, kind: next.kind, until: next.until }, '저장') : null;
-      return { changed: true, user: await this.findIn(tx, id), adminRequest };
+      const adminRequest = gate.kind === 'confirm' ? await this.requestHigh(tx, actor, origin, gate, { id, name: next.name, kind: next.kind, until: next.until }, '저장', risky.tail) : null;
+      const roleRequestDone = await this.closeRoleRequest(tx, actor, id, { roles: next.roles, systems: next.systems, areas: next.areas, status: cur.status, until: next.until }, today);
+      return { changed: true, user: await this.findIn(tx, id), adminRequest, roleRequestDone };
     });
   }
 
@@ -369,7 +421,7 @@ export class UsersService {
     });
   }
 
-  /** 사용 중지 — 사유 필수 · 마지막 Admin 불가 · 열린 세션은 바로 끝난다. 사유 저장 칸이 없어 감사 사유에만 남는다 */
+  /** 사용 중지 — 사유 필수 · 마지막 Admin 불가 · 열린 세션은 바로 끝난다. 사유 · 때 · 한 사람은 stop_why · stopped_at · stopped_by에(F-1507), 감사 why = 사유 */
   async stop(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<UserItem> {
     return this.account(actor, id, origin, '사용을 중지하', {
       before: () => parseStopWhy(body),
@@ -378,7 +430,7 @@ export class UsersService {
         if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: false })) throw conflict('last_admin', '사용 중지');
       },
       apply: async (tx, _cur, why) => {
-        await tx.update(U).set({ status: 'stopped' }).where(eq(U.id, id));
+        await tx.update(U).set({ status: 'stopped', stopWhy: why!, stoppedAt: sql`clock_timestamp()`, stoppedBy: actor.id }).where(eq(U.id, id));
         await this.sessions.revokeAll(id, tx);
         return { act: '계정 사용 중지', why: why! };
       },
@@ -389,13 +441,137 @@ export class UsersService {
     return this.account(actor, id, origin, '다시 사용하', {
       check: (cur) => { if (cur.status !== 'stopped') throw conflict('not_stopped', '다시 사용'); },
       apply: async (tx) => {
-        await tx.update(U).set({ status: 'active', fails: 0, lockUntil: null }).where(eq(U.id, id));
+        await tx.update(U).set({ status: 'active', fails: 0, lockUntil: null, stopWhy: null, stoppedAt: null, stoppedBy: null }).where(eq(U.id, id));
         return { act: '계정 다시 사용', why: '' };
       },
     });
   }
 
+  // ---- 계정 삭제(F-1508 · BH-settings-130 · 138 ~ 140 — iam-users 조각 iamGetUserDeleteCheck · iamDeleteUser)
+
+  /** 삭제 확인(읽기만) — 이력 · 마지막 Admin · 자기 자신. 실제 삭제와 같은 셈(userHistory)이다 */
+  async deleteCheck(actor: Actor, id: string): Promise<{ deletable: boolean; reason: 'has_history' | 'last_admin' | 'self' | null; history: UserHistory; hint: string }> {
+    this.assertCan(actor);
+    const [u] = await this.db.select({ id: U.id }).from(U).where(eq(U.id, id));
+    if (!u) throw notFound();
+    const history = await userHistory(this.db, id);
+    const lastAdmin = leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(this.db), targetId: id, targetActiveAdminAfter: false });
+    const reason = userHasHistory(history) ? 'has_history' : lastAdmin ? 'last_admin' : actor.id === id ? 'self' : null;
+    return { deletable: reason === null, reason, history, hint: userDeleteHint(history) };
+  }
+
+  /**
+   * 계정 삭제 — **데이터를 지우는 동작**(이력 없는 계정만, D-159). 한 트랜잭션: 사용자 잠금(advisory) → 실행자 재검사 → 대상 행 FOR UPDATE(없으면 404) →
+   * 자기 자신 403 → 이력(잠근 뒤 다시 셈) 409 has_history → 마지막 Admin 409 last_admin → 대기 확인 요청 stale · 위임 끝냄 → ID 예약 → 감사 → 행 삭제(CASCADE).
+   */
+  async deleteUser(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ id: string; name: string; reserved: true }> {
+    this.assertCan(actor);
+    const p = parseUserDelete(body, id);
+    if (!p.ok) throw new AppError(400, p.code, p.message, p.field);
+    return this.write(actor, origin, async (tx) => {
+      await tx.select({ id: U.id }).from(U).where(eq(U.id, id)).for('update');
+      const cur = await this.load(tx, id);
+      if (actor.id === id) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
+      const history = await userHistory(tx, id);
+      if (userHasHistory(history)) throw new AppError(409, 'CONFLICT_STATE', userDeleteBlocked(history), undefined, { reason: 'has_history', history });
+      if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: false })) {
+        throw new AppError(409, 'CONFLICT_STATE', USER_DELETE_LAST_ADMIN, undefined, { reason: 'last_admin' });
+      }
+      // 지우지 않고 닫는 것 — 이 사람이 신청자 · 받는 사람인 대기 확인 요청(stale) · 위임한 · 위임받은 열린 위임(자격 잃음 invalid)
+      await tx.update(AR).set({ status: 'stale', decidedAt: new Date(), decidedBy: actor.id, rev: sql`${AR.rev} + 1` })
+        .where(and(eq(AR.status, 'wait'), or(eq(AR.requester, id), eq(AR.target, id))));
+      await tx.update(DL).set({ endedAt: sql`clock_timestamp()`, endedBy: actor.id, endKind: 'invalid', rev: sql`${DL.rev} + 1` })
+        .where(and(isNull(DL.endedAt), or(eq(DL.userId, id), eq(DL.toId, id))));
+      await tx.insert(RID).values({ id }).onConflictDoNothing();
+      const a = userDeleteAuditRow({ id: cur.id, name: cur.name, roles: byRoleOrder(cur.roles), systems: [...cur.systems].sort(), kind: cur.kind, auth: cur.auth, mail: cur.mail });
+      await this.writeAudit(tx, actor, origin.ip, USER_DELETE_AUDIT_ACT, a.target, a.why, '삭제하', { before: a.before, after: null });
+      // 행 삭제 — 역할 · 담당 · 세션 · 할당 영역 · SSO 연결 · 받은 알림 · 알림 설정은 CASCADE, 영역 담당자는 SET NULL
+      await tx.delete(U).where(eq(U.id, id));
+      return { id: cur.id, name: cur.name, reserved: true as const };
+    });
+  }
+
+  // ---- 인증 방식 변경(F-1515 · BH-settings-079 — iamChangeUserAuth)
+
+  /** 인증 방식 변경 — 판정 domain userAuthChangeDeny, 비상 로그인 수는 인증 정책 행을 잠근 같은 트랜잭션에서. 응답의 임시 비밀번호는 SSO → ID일 때만 한 번 */
+  async changeAuth(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ changed: boolean; id: string; auth: 'local' | 'sso'; tempPassword: string | null; tempPasswordUntil: string | null; sessionsEnded: boolean }> {
+    this.assertCan(actor);
+    const p = parseUserAuthChange(body);
+    if (!p.ok) throw new AppError(400, p.code, p.message, p.field);
+    const { auth: to, why } = p.value;
+    if (actor.id === id) throw new AppError(403, 'FORBIDDEN_SELF_ROLE_CHANGE', USER_AUTH_CHANGE_TEXT.self);
+    const pw = to === 'local' ? tempPassword() : null;
+    const pwHash = pw ? await hash(pw) : null;
+    return this.write(actor, origin, async (tx) => {
+      const policy = await readPolicy(tx, true); // 인증 정책 행 잠금 — 정책 저장(SSO만 전환 재검사)과 엇갈리지 않게
+      await tx.select({ id: U.id }).from(U).where(eq(U.id, id)).for('update');
+      const cur = await this.load(tx, id);
+      const now = Date.now();
+      const today = todayStr();
+      const users = await breakGlassUsers(tx, undefined, now);
+      const breakGlassLeft = breakGlassAdmins(users.map((u) => (u.id === id ? { ...u, auth: to } : u)), new Date(now), today).length;
+      const deny = userAuthChangeDeny({ self: false, from: cur.auth, to, mode: policy.mode, breakGlassLeft });
+      if (deny === 'same') return { changed: false, id, auth: cur.auth, tempPassword: null, tempPasswordUntil: null, sessionsEnded: false };
+      if (deny) throw new AppError(409, 'CONFLICT_STATE', USER_AUTH_CHANGE_TEXT[deny], undefined, { reason: deny });
+      let until: Date | null = null;
+      if (to === 'sso') {
+        await tx.update(U).set({ auth: 'sso', pwHash: null, pwTemp: false, pwTempUntil: null, fails: 0, lockUntil: null, ...(cur.status === 'locked' ? { status: 'active' as const } : {}) }).where(eq(U.id, id));
+      } else {
+        await tx.delete(SL).where(eq(SL.userId, id));
+        const [r] = await tx.update(U).set({
+          auth: 'local', pwHash, pwTemp: true, pwTempUntil: sql`clock_timestamp() + make_interval(hours => ${TEMP_PASSWORD_HOURS})`, pwAt: sql`clock_timestamp()`,
+          fails: 0, lockUntil: null, ...(cur.status === 'locked' ? { status: 'active' as const } : {}),
+        }).where(eq(U.id, id)).returning({ until: U.pwTempUntil });
+        until = r?.until ?? null;
+      }
+      await this.sessions.revokeAll(id, tx);
+      const a = userAuthAuditRow({ id: cur.id, name: cur.name }, cur.auth, to, why);
+      await this.writeAudit(tx, actor, origin.ip, USER_AUTH_AUDIT_ACT, a.target, a.why, '인증 방식을 바꾸', { before: a.before, after: a.after });
+      return { changed: true, id, auth: to, tempPassword: pw, tempPasswordUntil: iso(until), sessionsEnded: true };
+    });
+  }
+
+  // ---- 담당 시스템 꼬리표 · 결재 공백(BH-settings-128 · 129 · 149)
+
+  /** 담당 시스템 옵션 — 영구 삭제 전 시스템 전부(삭제 보관 · 사용 중지 포함), 이름 가나다 순. 조회 범위로 거르지 않는다 */
+  async systemOptions(actor: Actor): Promise<{ items: Array<{ code: string; name: string; state: 'active' | 'stopped' | 'deleted'; purgeAt: string | null }> }> {
+    this.assertCan(actor);
+    const rows = await this.db.select({ code: SYS.code, name: SYS.name, off: SYS.off, deletedAt: SYS.deletedAt, purgeAt: SYS.purgeAt }).from(SYS);
+    const items = rows
+      .map((r) => ({ code: r.code, name: r.name, state: r.deletedAt ? ('deleted' as const) : r.off ? ('stopped' as const) : ('active' as const), purgeAt: r.deletedAt ? iso(r.purgeAt) : null }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.code.localeCompare(b.code));
+    return { items };
+  }
+
+  /** 결재 공백 — 업무 영역이 있는 사용 중 시스템마다 그 시스템의 영역 하나로 모델 확정 결재선 공백(rules lineGaps, 신청자 '_none'). 권한 users · settings 중 하나 */
+  async approvalGaps(actor: Actor): Promise<{ gaps: Array<{ code: string; name: string; steps: LineStep[] }> }> {
+    if (!canUser(baseCtx(), actor, 'users') && !canUser(baseCtx(), actor, 'settings')) {
+      const who = [...new Set([...permOf('users').roles, ...permOf('settings').roles])].filter((r) => r !== '*').map((r) => ROLE_NAME[r as Role]).join(' · ');
+      throw fail('FORBIDDEN', { roles: who, action: '결재 공백을 보' });
+    }
+    const { ctx } = await loadRulesCtx(this.db);
+    const rows = await this.db.selectDistinctOn([SYS.code], { code: SYS.code, name: SYS.name, area: AREA.id }).from(SYS)
+      .innerJoin(AREA, and(eq(AREA.systemCode, SYS.code), isNull(AREA.deletedAt)))
+      .where(and(isNull(SYS.deletedAt), eq(SYS.off, false))).orderBy(asc(SYS.code), asc(AREA.id));
+    const gaps = rows
+      .map((r) => ({ code: r.code, name: r.name, steps: lineGaps(ctx, { type: 'model', area: String(r.area), req: '_none' }) }))
+      .filter((g) => g.steps.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.code.localeCompare(b.code));
+    return { gaps };
+  }
+
   // ---- 공통
+
+  /** 이 저장으로 그 사람의 대기 중 역할 변경 요청(role_change)이 채워졌으면 ok로 닫고 본인에게 알림(BH-settings-123) — 닫은 요청 번호, 없으면 null */
+  private async closeRoleRequest(tx: Tx, actor: Actor, id: string, cur: { roles: Role[]; systems: string[]; areas: string[]; status: 'active' | 'stopped' | 'locked'; until: string | null }, today: string): Promise<string | null> {
+    const [r] = await tx.select().from(AR).where(and(eq(AR.kind, 'role_change'), eq(AR.status, 'wait'), eq(AR.target, id), gt(AR.until, new Date()))).for('update');
+    if (!r) return null;
+    if (roleChangeConfirmCheck(r.before as unknown as GrantFull, r.after as unknown as RoleChangeValuesR, cur, today) !== 'ok') return null;
+    await tx.update(AR).set({ status: 'ok', decidedAt: new Date(), decidedBy: actor.id, rev: r.rev + 1 }).where(eq(AR.id, r.id));
+    const { ctx } = await loadRulesCtx(tx);
+    await orgNotify(tx, ctx, `admin-req:${r.id}:ok`, [id], 'res', roleChangeDoneTitle(cur.roles), r.title, '/mypage');
+    return r.no;
+  }
 
   /** 서비스 재검사 — 가드를 지나도 실행 직전에 다시(설계 §3 · §7, audit-log.service.ts와 같은 방식) */
   private assertCan(actor: Actor): void {
@@ -479,7 +655,7 @@ export class UsersService {
   }
 
   /** 사용 중(중지 아님)인 Admin — id 순(목업 adminCount 554줄) */
-  private async activeAdminIds(tx: Tx): Promise<string[]> {
+  private async activeAdminIds(tx: Db | Tx): Promise<string[]> {
     const rows = await tx.select({ id: U.id }).from(U).innerJoin(UR, eq(UR.userId, U.id))
       .where(and(eq(UR.role, 'admin'), ne(U.status, 'stopped'))).orderBy(asc(U.id));
     return rows.map((r) => r.id);
@@ -507,11 +683,12 @@ export class UsersService {
    * 확인할 기관 담당자(나 · 받는 사람 아님)가 없으면 409 no_confirmer, 그 사람의 역할 요청이 이미 대기면 409 pending_exists — 둘 다 트랜잭션 전체를 되돌린다(아무것도 저장 안 함).
    * 제목 · 영향 문구는 목업 askHigh(settings.html 551줄).
    */
-  private async requestHigh(tx: Tx, actor: Actor, origin: WriteOrigin, gate: Extract<HighGate, { kind: 'confirm' }>, u: { id: string; name: string; kind: keyof typeof ACCT_KIND; until: string | null }, action: string): Promise<PendingAdminRequestDto> {
+  private async requestHigh(tx: Tx, actor: Actor, origin: WriteOrigin, gate: Extract<HighGate, { kind: 'confirm' }>, u: { id: string; name: string; kind: keyof typeof ACCT_KIND; until: string | null }, action: string, riskyTail = ''): Promise<PendingAdminRequestDto> {
     const { ctx } = await loadRulesCtx(tx);
     const what = [gate.roles.map((r) => ROLE_NAME[r]).join(' · '), gate.systems.length ? '담당 시스템 넓히기' : '', gate.areas.length ? '할당 업무 영역 넓히기' : ''].filter(Boolean).join(' · ');
     const { row } = await createAdminRequest(tx, ctx, actor, origin, {
-      kind: gate.reqKind, target: u.id, title: `역할 부여 — ${u.name}: ${what}`, why: '계정 등록 · 수정',
+      // 위험 조합 사유(F-1496)는 확인 요청 사유에도 함께 — 확인하는 기관 담당자가 본다
+      kind: gate.reqKind, target: u.id, title: `역할 부여 — ${u.name}: ${what}`, why: `계정 등록 · 수정${riskyTail}`,
       impact: `${ACCT_KIND[u.kind]}${u.until ? ` · 기한 ${u.until}` : ''} · 담당 ${gate.after.systems.join(', ')}`,
       before: { ...gate.applyNow }, after: { ...gate.after }, action,
     });
@@ -550,9 +727,10 @@ export class UsersService {
   }
 
   /** 감사 — 업무 변경과 같은 트랜잭션. 실패하면 트랜잭션 전체를 되돌리고 500 SERVER_AUDIT_FAILED(verb) */
-  private async writeAudit(tx: Tx, actor: Actor, ip: string | null, act: UserAct, target: string, why: string, verb: string): Promise<void> {
+  private async writeAudit(tx: Tx, actor: Actor, ip: string | null, act: UserAct, target: string, why: string, verb: string, diff: AuditDiff = {}): Promise<void> {
     try {
-      await this.audit.write({ actorId: actor.id, actorName: actor.name, act, target, why, kind: 'admin', ip }, tx);
+      if (diff.before === undefined && diff.after === undefined) await this.audit.write({ actorId: actor.id, actorName: actor.name, act, target, why, kind: 'admin', ip }, tx);
+      else await tx.insert(AE).values({ actorId: actor.id, actorName: actor.name, act, target, why, kind: 'admin', result: 'ok', ip, before: diff.before ?? null, after: diff.after ?? null });
     } catch {
       throw fail('SERVER_AUDIT_FAILED', { verb });
     }

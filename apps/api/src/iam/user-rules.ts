@@ -12,6 +12,8 @@ import { FIELD_LABEL, defaultViewScope, type UserState } from './user-input.js';
 export const USER_ACTS = [
   '사용자 등록', '첫 기관 담당자 지정', '역할 변경', '담당 시스템 변경', '소속 · 기한 · 조회 범위 변경', '사용자 정보 수정',
   '비밀번호 초기화', '계정 잠금 해제', '계정 사용 중지', '계정 다시 사용',
+  // T-P5-002 — 계정 삭제(domain USER_DELETE_AUDIT_ACT) · 인증 방식 변경(domain USER_AUTH_AUDIT_ACT)
+  '사용자 삭제', '인증 방식 변경',
 ] as const;
 export type UserAct = (typeof USER_ACTS)[number];
 
