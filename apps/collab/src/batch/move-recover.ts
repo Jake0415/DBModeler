@@ -11,11 +11,12 @@ import {
   BATCH_HTTP, attrsOf, docName, entitiesMap, isLive, moveRequestKey, relationsMap, MOVE_REQUEST_KEY_PREFIX,
   type BatchRequest, type MoveRevertPayload,
 } from '@neodb/model-doc';
-import type { DbTx } from '@neodb/db';
+import { insertAudit, updatesAfter, type AuditRowInput, type DbTx } from '@neodb/db';
+import type { Ctx } from '../doc-ctl.js';
 import type { RpcReply } from '../rpc/server.js';
 import { judgeMoveActorDb } from './kinds/move.js';
 import { rowsOf } from './kinds/shared.js';
-import { notifyMoveHold, readExtraDocs, runBatch, type BatchDeps, type MoveRecoveryPort, type PendingMove, type RecoverOutcome } from './run.js';
+import { notifyMoveHold, runBatch, type BatchDeps, type MoveRecoveryPort, type PendingMove, type RecoverOutcome } from './run.js';
 
 export { freezeVoidSql } from './tx.js';
 export type { PendingMove, RecoverOutcome } from './run.js';
@@ -24,6 +25,7 @@ export type { PendingMove, RecoverOutcome } from './run.js';
 export const REVERT_TRIES = 3;
 
 const OUT_SUFFIX = ':out';
+const FAILURE_ACT = '엔터티 영역 이동 복구 대기';
 
 export interface PendingFilter { moveKey?: string; areaId?: string; ver?: number; olderThanMs?: number }
 
@@ -72,6 +74,7 @@ export interface MoveRecoveryOptions {
   judge?: (areaId: string, actor: BatchRequest['actor']) => Promise<Verdict>;
   /** 원본 문서(적재한 상태의 복제)와 그 시스템 코드 — 영역 · 판이 없으면 null */
   readDoc?: (areaId: string, ver: number) => Promise<{ doc: Y.Doc; systemCode: string } | null>;
+  committed?: (p: PendingMove) => Promise<RecoverOutcome>;
   now?: () => number;
 }
 
@@ -82,7 +85,9 @@ export class MoveRecovery implements MoveRecoveryPort {
   private readonly query: (f: PendingFilter) => Promise<PendingMove[]>;
   private readonly judgeFn: (areaId: string, actor: BatchRequest['actor']) => Promise<Verdict>;
   private readonly readDoc: (areaId: string, ver: number) => Promise<{ doc: Y.Doc; systemCode: string } | null>;
-  private readonly busy = new Map<string, number>();
+  private readonly committed: (p: PendingMove) => Promise<RecoverOutcome>;
+  private readonly busy = new Map<string, Promise<void>>();
+  private readonly failures = new Map<string, RpcReply>();
   private readonly inflight = new Map<string, Promise<RecoverOutcome>>();
   private sweeping: Promise<SweepResult> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -94,26 +99,65 @@ export class MoveRecovery implements MoveRecoveryPort {
     this.readDoc = o.readDoc ?? (async (areaId, ver) => {
       const t = await deps.store.readTarget(areaId, ver);
       if (!t) return null;
-      const doc = (await readExtraDocs(deps, [{ areaId, ver }])).get(docName(areaId, ver));
-      return doc ? { doc, systemCode: t.systemCode } : null;
+      const name = docName(areaId, ver);
+      const conn = await deps.openDoc(name, { areaId, ver, ...t } as Ctx);
+      try {
+        const ctl = deps.ctls.get(name);
+        if (!ctl || ctl.dead) return null;
+        const end = await ctl.batchBegin(Date.now() + deps.cfg.batchTimeoutMs, deps.signal);
+        try {
+          // 빼기 커밋 뒤 메모리 반영 전에 실패했을 수 있다. 쓰기 문 안에서 내구 순번까지 재생한다.
+          for (const u of await updatesAfter(deps.store.db, areaId, ver, ctl.lastSeq)) ctl.applyServer(u.update, u.seq);
+          const doc = new Y.Doc();
+          Y.applyUpdate(doc, ctl.encodeState());
+          return { doc, systemCode: t.systemCode };
+        } finally { end(); }
+      } finally { void conn.disconnect().catch(() => undefined); }
+    });
+    this.committed = o.committed ?? (async (p) => {
+      const revertKey = moveRequestKey('move_revert', p.moveKey);
+      const [row] = rowsOf<{ request_key: string }>(await deps.store.db.execute(sql`select b.request_key
+        from model.change_batches b join model.ydoc_updates u on (u.area_id, u.ver, u.batch_id, u.seq) = (b.area_id, b.ver, b.id, b.seq_to)
+        where b.kind = 'move' and ((b.request_key = ${revertKey} and b.area_id = ${p.areaId} and b.ver = ${p.ver})
+        or b.request_key = ${moveRequestKey('move_in', p.moveKey)})`));
+      return !row ? 'failed' : row.request_key === revertKey ? 'recovered' : 'resolved';
     });
   }
 
-  begin(moveKey: string): () => void {
-    this.busy.set(moveKey, (this.busy.get(moveKey) ?? 0) + 1);
-    let done = false;
+  async begin(moveKey: string): Promise<() => void> {
+    const previous = this.busy.get(moveKey);
+    let release!: () => void;
+    const turn = new Promise<void>((resolve) => { release = resolve; });
+    this.busy.set(moveKey, turn);
+    await previous;
     return () => {
-      if (done) return;
-      done = true;
-      const n = (this.busy.get(moveKey) ?? 1) - 1;
-      if (n <= 0) this.busy.delete(moveKey); else this.busy.set(moveKey, n);
+      if (this.busy.get(moveKey) === turn) this.busy.delete(moveKey);
+      release();
     };
   }
 
   active(moveKey: string): boolean { return this.busy.has(moveKey); }
 
   async pending(moveKey: string): Promise<PendingMove | null> {
-    return (await this.query({ moveKey }))[0] ?? null;
+    const [p] = await this.query({ moveKey });
+    if (!p) return null;
+    const failure = this.failures.get(moveKey);
+    if (failure) return { ...p, failure };
+    // 실패 응답은 프로세스가 재시작돼도 같은 빼기 묶음의 감사 행에서 복원한다.
+    const [row] = rowsOf<{ failure: RpcReply }>(await this.deps.store.db.execute(sql`select after as failure from audit.events
+      where actor_id = ${p.by} and at >= ${p.at.toISOString()} and result = 'failed' and act = ${FAILURE_ACT} and target = ${p.outBatchId} order by at limit 1`));
+    return row ? { ...p, failure: row.failure } : p;
+  }
+
+  async rememberFailure(key: string, outBatchId: string, actor: BatchRequest['actor'], failure: RpcReply): Promise<void> {
+    try {
+      await this.deps.store.db.transaction((tx) => insertAudit(tx, {
+        actor, act: FAILURE_ACT, target: outBatchId, result: 'failed', after: { status: failure.status, body: failure.body } as AuditRowInput['after'],
+      }));
+    } catch (e) {
+      this.failures.set(key, failure);
+      this.deps.log(`[collab] 이동 ${key} 실패 응답 기록 불가 — ${(e as Error).message}`);
+    }
   }
 
   judge(areaId: string, actor: BatchRequest['actor']): Promise<Verdict> { return this.judgeFn(areaId, actor); }
@@ -130,25 +174,25 @@ export class MoveRecovery implements MoveRecoveryPort {
   }
 
   private release(moveKey: string): void {
+    this.failures.delete(moveKey);
     if (this.deps.moveHolds) notifyMoveHold(this.deps, this.deps.moveHolds.release(moveKey));
   }
 
   private async doRecover(p: PendingMove): Promise<RecoverOutcome> {
     const tag = `[collab] 이동 ${p.moveKey} 복구`;
+    this.keep(p.moveKey);
     let src: { doc: Y.Doc; systemCode: string } | null;
     try {
       src = await this.readDoc(p.areaId, p.ver);
     } catch (e) {
-      this.keep(p.moveKey);
       this.deps.log(`${tag} — 원본 문서를 읽지 못함(${(e as Error).message}) · 다음에 이어서`);
       return 'failed';
     }
     if (!src) { this.deps.log(`${tag} — 원본 영역 · 판이 없음`); return 'failed'; }
     const out = movedOutOf(src.doc, p.outBatchId);
+    src.doc.destroy();
     if (!out) {
-      this.release(p.moveKey);
-      this.deps.log(`${tag} — 원본 문서에 묶음 ${p.outBatchId}로 뺀 엔터티가 없음`);
-      return 'gone';
+      return this.finishIfCommitted(p);
     }
     // 복구가 끝나기 전에는 막기를 풀지 않는다(재시작 뒤라 막기가 없으면 원본에 새로 건다)
     const holds = this.deps.moveHolds;
@@ -175,18 +219,15 @@ export class MoveRecovery implements MoveRecoveryPort {
       }
       if (rv.status !== BATCH_HTTP.unavailable) break;
     }
-    if (rv.status === 200) {
-      this.release(p.moveKey);
-      this.deps.log(`${tag} — 원본 되살림`);
-      return 'recovered';
-    }
-    if (rv.status === BATCH_HTTP.stale) {
-      // 그사이 넣기 · 되돌리기가 커밋됐을 수 있다 — 다시 조회해 끝났으면 할 일 없음
-      const still = await this.pending(p.moveKey).catch(() => undefined);
-      if (still === null) { this.release(p.moveKey); this.deps.log(`${tag} — 이미 끝남`); return 'resolved'; }
-    }
+    if (rv.status === 200 || rv.status === BATCH_HTTP.stale) return this.finishIfCommitted(p);
     this.deps.log(`${tag} — 실패(${rv.status}) · 막기 유지 · 다음에 이어서`);
     return 'failed';
+  }
+
+  private async finishIfCommitted(p: PendingMove): Promise<RecoverOutcome> {
+    const outcome = await this.committed(p).catch(() => 'failed' as const);
+    if (outcome !== 'failed') this.release(p.moveKey);
+    return outcome;
   }
 
   private async recoverAll(rows: readonly PendingMove[]): Promise<SweepResult> {

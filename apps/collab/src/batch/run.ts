@@ -44,7 +44,7 @@ export interface BatchDeps {
 /** runMove가 쓰는 미완료 복구 포트(move-recover.ts MoveRecovery가 구현) */
 export interface MoveRecoveryPort {
   /** 이 이동을 이 프로세스가 처리 중 — 주기 처리 · 문서 열기가 건너뛴다. 돌려준 함수로 끝 */
-  begin(moveKey: string): () => void;
+  begin(moveKey: string): (() => void) | Promise<() => void>;
   /** 이 이동 키의 미완료 복구(빼기 커밋 · 넣기 · 되돌리기 없음 · 원본 편집 중) — 없으면 null */
   pending(moveKey: string): Promise<PendingMove | null>;
   /** 실행자 재판정(원본 영역의 시스템 기준) — 통과면 null */
@@ -53,12 +53,13 @@ export interface MoveRecoveryPort {
   recover(p: PendingMove): Promise<RecoverOutcome>;
   /** 복구 실패 — 원본 막기를 기한 없이 붙든다 */
   keep(moveKey: string): void;
+  rememberFailure(moveKey: string, outBatchId: string, actor: BatchRequest['actor'], failure: RpcReply): Promise<void>;
 }
 
 /** 미완료 복구 기록 — 근거는 빼기 묶음 행(change_batches kind move · request_key move:<이동 키>:out) */
-export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date }
-/** recovered = 되살림 · resolved = 그사이 넣기 · 되돌리기가 커밋됨(할 일 없음) · gone = 문서에 그 묶음으로 뺀 엔터티 없음 · failed = 다시 실패(막기 유지) */
-export type RecoverOutcome = 'recovered' | 'resolved' | 'gone' | 'failed';
+export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date; failure?: RpcReply }
+/** recovered = 되돌리기 커밋 · resolved = 넣기 커밋 · failed = 미완료(막기 유지) */
+export type RecoverOutcome = 'recovered' | 'resolved' | 'failed';
 
 /** (T-P5-103) 커밋 뒤 이동 막기 등록 · 해제 + 그 문서 접속자에게 moving 알림 */
 export function applyMoveHold(deps: Pick<BatchDeps, 'ctls' | 'moveHolds'>, mh: BuildResult['moveHold']): void {

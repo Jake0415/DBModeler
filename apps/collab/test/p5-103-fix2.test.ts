@@ -87,7 +87,7 @@ describe('[ERD-06] 수정 2 TP5103-01 — 복구가 끝나기 전에는 이동 �
 });
 
 describe('[ERD-06] 수정 2 TP5103-01 — runMove: 복구 실패 저장 · 같은 키 재요청은 권한 검사 전에 복구', () => {
-  const recFake = (o: { pending?: PendingMove | null; verdict?: 'revoked' | 'forbidden' | null; outcome?: 'recovered' | 'failed' | 'resolved' | 'gone' } = {}) => {
+  const recFake = (o: { pending?: PendingMove | null; verdict?: 'revoked' | 'forbidden' | null; outcome?: 'recovered' | 'failed' | 'resolved' } = {}) => {
     const log: string[] = [];
     let active = 0;
     return {
@@ -99,6 +99,7 @@ describe('[ERD-06] 수정 2 TP5103-01 — runMove: 복구 실패 저장 · 같�
         judge: async (area: string) => { log.push(`judge ${area}`); return o.verdict ?? null; },
         recover: async (p: PendingMove) => { log.push(`recover ${p.outBatchId}`); return o.outcome ?? 'recovered'; },
         keep: (k: string) => { log.push(`keep ${k}`); },
+        rememberFailure: async () => undefined,
       },
     };
   };
@@ -157,19 +158,20 @@ describe('[ERD-06] 수정 2 TP5103-01 — runMove: 복구 실패 저장 · 같�
 });
 
 describe('[ERD-06] 수정 2 TP5103-01 — MoveRecovery: 저장된 미완료 복구를 collab이 스스로 이어서 처리', () => {
-  const setup = (answers: Record<string, Array<{ status: number; body: unknown }>>, o: { pending?: PendingMove[]; doc?: Y.Doc | null; now?: number } = {}) => {
+  const setup = (answers: Record<string, Array<{ status: number; body: unknown }>>, o: { pending?: PendingMove[]; doc?: Y.Doc | null; now?: number; committed?: 'recovered' | 'resolved' | 'failed' } = {}) => {
     const holds = new MoveHolds(100, () => o.now ?? 0);
     const f = fakeRun(answers);
     const queries: unknown[] = [];
     const logs: string[] = [];
-    let rows = o.pending ?? [pend()];
+    const rows = o.pending ?? [pend()];
     const rec = new MoveRecovery({ moveHolds: holds, ctls: new Map(), log: (m: string) => logs.push(m), cfg: { moveRecoverAgeMs: 1000 } } as unknown as ConstructorParameters<typeof MoveRecovery>[0], {
       run: f.run,
       query: async (q) => { queries.push(q); return q.moveKey ? rows.filter((r) => r.moveKey === q.moveKey) : rows; },
       readDoc: async () => (o.doc === undefined ? { doc: movedDoc(), systemCode: 'HR' } : o.doc ? { doc: o.doc, systemCode: 'HR' } : null),
+      committed: async () => o.committed ?? 'recovered',
       now: () => o.now ?? 0,
     });
-    return { holds, f, rec, queries, logs, setRows: (r: PendingMove[]) => { rows = r; } };
+    return { holds, f, rec, queries, logs };
   };
 
   it('[ERD-06] TP5103-01 recover — 원본 막기를 기한 없이 건 뒤 시스템 복구(move_revert · 원래 실행자 · 원래 묶음)를 503이면 다시, 커밋되면 막기를 푼다', async () => {
@@ -192,16 +194,13 @@ describe('[ERD-06] 수정 2 TP5103-01 — MoveRecovery: 저장된 미완료 복�
   });
 
   it('[ERD-06] TP5103-01 recover — stale이면 이미 커밋된 넣기를 확인하고 막기를 푼다', async () => {
-    const s = setup({ move_revert: [{ status: 409, body: { code: 'stale', message: 'moved_in' } }] });
-    s.setRows([pend()]);
-    const p = s.rec.recover(pend());
-    s.setRows([]);
-    expect(await p).toBe('resolved');
+    const s = setup({ move_revert: [{ status: 409, body: { code: 'stale', message: 'moved_in' } }] }, { committed: 'resolved' });
+    expect(await s.rec.recover(pend())).toBe('resolved');
     expect(s.holds.has(KEY)).toBe(false);
   });
 
   it('[ERD-06] TP5103-09 원본에 빼기 표시가 없어도 되돌리기 커밋이 없으면 복구 실패로 남기고 막기를 유지한다', async () => {
-    const g = setup({}, { doc: srcDoc() });
+    const g = setup({}, { doc: srcDoc(), committed: 'failed' });
     g.holds.hold(KEY, [{ name: docName(SRC, 1), entity: 'e-cust', keys: ['e-cust'] }]);
     expect(await g.rec.recover(pend())).toBe('failed');
     expect(g.holds.has(KEY)).toBe(true);
@@ -215,10 +214,24 @@ describe('[ERD-06] 수정 2 TP5103-01 — MoveRecovery: 저장된 미완료 복�
     expect(s.f.calls).toHaveLength(1);
   });
 
+  it('[ERD-06] TP5103-01 같은 키의 동시 요청은 진행 중인 넣기가 끝나야 미완료 여부를 판정할 수 있다', async () => {
+    const { rec } = setup({});
+    const first = await rec.begin(KEY);
+    let entered = false;
+    const second = rec.begin(KEY).then((end) => { entered = true; return end; });
+    await Promise.resolve();
+    expect(entered).toBe(false);
+    first();
+    const end = await second;
+    expect(rec.active(KEY)).toBe(true);
+    end();
+    expect(rec.active(KEY)).toBe(false);
+  });
+
   it('[ERD-06] TP5103-01 sweep — 기한(moveRecoverAgeMs)이 지난 미완료 복구를 처리, 진행 중인 이동(begin)은 건너뛴다', async () => {
     const K2 = moveKeyFor('api-key-2');
     const s = setup({ move_revert: [ok(RV)] }, { pending: [pend(), pend({ moveKey: K2 })] });
-    const end = s.rec.begin(KEY);
+    const end = await s.rec.begin(KEY);
     const r = await s.rec.sweep();
     end();
     expect(r).toEqual({ found: 2, recovered: 1, failed: 0 });

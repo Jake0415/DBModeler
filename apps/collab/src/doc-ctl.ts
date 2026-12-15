@@ -331,12 +331,12 @@ export class DocCtl implements VersionGate {
    * 고정 순번 = 마지막 내구 순번 · 해시 = 그 순번 문서의 snapshotHash(toSnapshot) → submit 체크포인트(label = key). 같은 key는 같은 답(멱등).
    * 서버 묶음 중이면 묶음이 끝난 뒤에 고정한다(쓰기 문). 저장이 실패하면 고정을 풀고 던진다(RPC는 503 — API가 다시 시도).
    */
-  async pin(key: string, by: string, today = todayOf(this.now())): Promise<PinOutcome> {
+  async pin(key: string, by: string, today = todayOf(this.now()), pendingMove?: () => Promise<boolean>): Promise<PinOutcome> {
     if (this.frozen) return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
     if (this.pinning) return this.pinning.key === key ? this.pinning.p : { ok: false, reason: 'frozen_other_key' };
     if (this.state !== 'edit') return { ok: false, reason: 'not_edit' };
     if (this.dead) throw new Error('문서가 내려가는 중입니다');
-    const p = this.doPin(key, by, today);
+    const p = this.doPin(key, by, today, pendingMove);
     this.pinning = { key, p };
     try {
       return await p;
@@ -345,7 +345,7 @@ export class DocCtl implements VersionGate {
     }
   }
 
-  private async doPin(key: string, by: string, today: string): Promise<PinOutcome> {
+  private async doPin(key: string, by: string, today: string, pendingMove?: () => Promise<boolean>): Promise<PinOutcome> {
     // 묶음 중이면 끝난 뒤(잠금 순서 — 묶음 쓰기 문 → 쓰기 구간). 문이 열린 것과 고정 표시를 같은 구간 안에서 확인한다
     for (;;) {
       for (let g = this.writeGate; g !== null; g = this.writeGate) await g;
@@ -360,6 +360,8 @@ export class DocCtl implements VersionGate {
       if (r === 'ok') break;
     }
     try {
+      // 앞선 빼기 묶음이 쓰기 문을 놓았고 새 빼기는 freezing에서 막힌다.
+      if (await pendingMove?.()) return { ok: false, reason: 'not_edit' };
       await this.flush();
       if (this.dead) throw new Error('문서가 내려가는 중입니다');
       const seq = this.lastSeq;
@@ -371,9 +373,8 @@ export class DocCtl implements VersionGate {
       if (this.frozen === null) this.frozen = info;
       this.freezing = null;
       return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
-    } catch (e) {
-      await this.door(() => { if (this.freezing === key) { this.freezing = null; this.sweep(today, true); } });
-      throw e;
+    } finally {
+      if (this.freezing === key) await this.door(() => { this.freezing = null; this.sweep(today, true); });
     }
   }
 

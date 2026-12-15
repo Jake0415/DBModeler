@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PATHS, COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
@@ -260,6 +260,9 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     revertFails = 3;
     const first = await post(body);
     expect(first).toMatchObject({ status: 423, body: { code: 'locked', step: 'in', reverted: false } });
+    const [record] = await w.sql<{ after: Record<string, unknown> }>(`select e.after from audit.events e join model.change_batches b on e.target = b.id::text
+      where b.area_id = $1 and e.result = 'failed' and e.act = '엔터티 영역 이동 복구 대기'`, [src]);
+    expect(record?.after).toMatchObject({ status: 423, body: { code: 'locked' } });
     const pin = () => post({ areaId: src, ver: 1, key: 'pending-source', by: 'mod' }, COLLAB_RPC_PATHS.freeze);
     expect(await pin()).toMatchObject({ status: 200, body: { ok: false, reason: 'not_edit' } });
     expect(await count('model.ydoc_checkpoints', "area_id = $1 and kind = 'submit'", [src])).toBe(0);
@@ -302,6 +305,31 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     expect(await moveRows(tgt)).toBe(0);
     await waitFor(() => a.of('moving').some((m) => !m.on), 10_000, '이동 막기 풂');
     expect((await srv.moveRecovery.sweep(0)).found).toBe(0);
+  });
+
+  it('[ERD-06] TP5103-09 권한 회수 뒤 오래된 원본은 저장된 빼기를 재생하고 되돌리기 커밋 순번을 확인해야 reverted를 반환한다', async () => {
+    const { src, tgt } = await pair();
+    await open(src, 'mod2');
+    const body = await moveBody(src, tgt);
+    const ctl = srv.ctls.get(docName(src, 1))!;
+    const apply = vi.spyOn(ctl, 'applyBatch').mockImplementationOnce(() => undefined);
+    beforeIn = () => bumpRev(1).then(() => undefined);
+    revertFails = 3;
+    try {
+      expect(await post(body)).toMatchObject({ status: 409, body: { code: 'stale', step: 'in', message: expect.stringMatching(/^not_moved_out/), reverted: false } });
+      expect(ctl.lastSeq).toBeLessThan(await lastSeq(src));
+      expect(srvLive(src)).toBe(true); // 메모리에 빼기가 빠졌다
+      expect(await post(body)).toMatchObject({ status: 403, body: { code: 'revoked', reverted: true } });
+      expect(await count('model.change_batches b join model.ydoc_updates u on u.batch_id = b.id and u.seq = b.seq_to', "b.area_id = $1 and b.request_key like '%:revert'", [src])).toBe(1);
+      expect(ctl.lastSeq).toBe(await lastSeq(src));
+      expect(srvLive(src)).toBe(true);
+      expect(await moveRows(tgt)).toBe(0);
+    } finally {
+      apply.mockRestore();
+      beforeIn = null;
+      revertFails = 0;
+      await bumpRev(-1);
+    }
   });
 
   it('[ERD-06] TP5103-01 권한이 회수된 실행자의 같은 키 재요청 — 권한 검사 전에 미완료 복구를 이어서 하고 원래 실패(403 · step in · reverted) · 새 이동은 여전히 403', async () => {
