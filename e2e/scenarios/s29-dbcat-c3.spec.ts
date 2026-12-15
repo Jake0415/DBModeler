@@ -504,9 +504,14 @@ test.describe('S-29 DB 카탈로그 C3', () => {
       await expect(page.locator('#dc-srcmgr')).toHaveCount(0);
       expect((await rowsOf(page, 'table.dc-hist')).map((r) => r[0]), id).toEqual([OLD_SNAP]);
       await page.locator(`[data-view="${OLD_SNAP}"]`).click();
+      // 상세 요청(보관 판 테이블)이 200이고, 컬럼 표에 CD 셀이 실제로 보여야 한다 — 패널 제목 CD_M의 글자로 대신하지 않는다(C3 계약 §7)
+      const detail = page.waitForResponse((r) => r.request().method() === 'GET' && r.url().includes(`/api/v1/dbcat/archive/snapshots/${OLD_SNAP}/table`));
       await page.locator('tr[data-t]').filter({ hasText: 'CD_M' }).first().click();
+      expect((await detail).status(), `${id} 보관 테이블 상세`).toBe(200);
       await expect(panel(page)).toHaveClass(/open/);
-      await expect(panel(page)).toContainText('CD');
+      const colCells = panel(page).locator('table.dc-cols tbody tr td:nth-child(2)');
+      await expect(colCells.filter({ hasText: /^CD(\s+PK)?$/ }), id).toHaveCount(1);
+      await expect(colCells.filter({ hasText: /^CD(\s+PK)?$/ }).first(), id).toBeVisible();
       await expect(panel(page).getByRole('button', { name: /고치기|지우기|삭제|저장/ }), id).toHaveCount(0);
       await expect(panel(page).locator('input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled])'), id).toHaveCount(0);
     }
