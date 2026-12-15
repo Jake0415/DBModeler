@@ -10,13 +10,15 @@ import {
   SUBTYPE_KIND_NAME,
   SUBTYPE_STRATEGY_INFO,
   isEntityClass,
+  subtypeDefFrom,
   subtypeStrategyOf,
   type EntityClass,
   type EntityLevel,
   type EntityType,
+  type SubtypeDef,
   type SubtypeStrategy,
 } from '@neodb/domain';
-import { entityLevelOf, entityTypeOf, subtypePlan, type W2Entity, type W2Relation } from '@neodb/rules';
+import { entityLevelOf, entityTypeOf, subtypePlan, subtypeSaveBlock, type W2Entity, type W2Relation } from '@neodb/rules';
 import type { AttrSnap, EntitySnap, RelationSnap } from '@neodb/model-doc';
 
 /* ---------- 분류 · 단계 · 유형 ---------- */
@@ -151,8 +153,32 @@ export function subtypePreview(sup: EntitySnap, entities: readonly EntitySnap[],
   const cols = tables.reduce((n, t) => n + t.cols.length, 0);
   return { tables, cols, warn: plan.warn, sum:`테이블 ${tables.length}개 · 컬럼 ${cols}개 (시스템 컬럼 제외)` };
 }
-/** [이 전략으로 정하기] 흐림 이유(BH-model-546 · 547) — 막힌 이유가 먼저, 지금 전략이면 ‘지금 전략과 같습니다’ */
-export const stratGoWhy = (blocked: string | null, cur: SubtypeStrategy, pick: SubtypeStrategy): string | null => blocked || (pick === cur ? '지금 전략과 같습니다' : null);
+/**
+ * [이 전략으로 정하기] 흐림 이유(BH-model-546 · 547) — 막힌 이유가 먼저, 지금 전략이면 ‘지금 전략과 같습니다’,
+ * 그다음 공용 저장 검증(rules subtypeSaveBlock — collab이 같은 검증으로 거부한다, TP5405-02)의 이유
+ */
+export const stratGoWhy = (blocked: string | null, cur: SubtypeStrategy, pick: SubtypeStrategy, invalid: string | null = null): string | null =>
+  blocked || (pick === cur ? '지금 전략과 같습니다' : invalid);
+/**
+ * 고른 전략으로 저장하면 서버가 거부할 이유(TP5405-02) — 화면 정의(지운 하위는 빠진 것 — collab supersOf와 같은 입력)에 전략만 바꿔
+ * rules subtypeSaveBlock을 그대로 부른다(검증식을 화면에 따로 두지 않는다). 문제 없으면 null
+ */
+export function stratSaveWhy(sup: EntitySnap, entities: readonly EntitySnap[], pick: SubtypeStrategy): string | null {
+  if (!sup.sub) return null;
+  const { phys: _was, ...rest } = sup.sub;
+  const def = pick === 'one' ? rest : { ...rest, phys: pick };
+  return subtypeSaveBlock(toW2(sup), def, entities.map(toW2))?.msg ?? null;
+}
+/**
+ * 저장할 정의(TP5405-01) — 문서에 저장된 정의(지운 하위도 그대로)에서 전략(phys)만 바꾼다. 화면 정의(살아 있는 하위만)로 덮어쓰면
+ * 지운 하위를 되살려도 서브타입 연결이 돌아오지 않는다. 저장된 정의가 없거나 형식이 틀리면 null
+ */
+export function stratNextDef(stored: unknown, pick: SubtypeStrategy): SubtypeDef | null {
+  const d = subtypeDefFrom(stored);
+  if (!d) return null;
+  const { phys: _was, ...rest } = d;
+  return pick === 'one' ? rest : { ...rest, phys: pick };
+}
 /** 정하기 토스트(BH-model-546) */
 export const stratToast = (name: string, s: SubtypeStrategy): string =>
   `‘${name}’ 서브타입 물리 변환을 ‘${SUBTYPE_STRATEGY_INFO[s].name}’(으)로 정했습니다 — 물리 보기 · DDL은 [물리에 반영] 때 이 전략으로 만듭니다`;

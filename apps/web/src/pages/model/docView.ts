@@ -101,7 +101,9 @@ export function createDocView(doc: Y.Doc): DocView {
         const seq = x.seq === undefined && e ? entityOrder(e) : null;
         if (seq !== null) cache.set(id, { ...x, seq });
       }
-    return sortEntities(doc, [...cache.values()]);
+    // T-P5-403 · TP5405-01: 서브타입 하위 목록은 살아 있는 엔터티만(liveItems와 같은 규칙 — 지운 하위는 빠지고, 되살리면 문서 칸에서 돌아온다).
+    // 걸러야 하는 슈퍼타입만 새 객체(캐시는 문서 값 그대로 둔다)
+    return sortEntities(doc, [...cache.values()]).map((x) => (x.sub && x.sub.kids.some((k) => !cache.has(k)) ? { ...x, sub: { ...x.sub, kids: x.sub.kids.filter((k) => cache.has(k)) } } : x));
   };
   let items: LiveItems = { entities: sorted(), relations: readRelations(doc, cache), views: readViews(doc, cache), memos: readMemos(doc) };
   const subs = new Set<(i: LiveItems) => void>();

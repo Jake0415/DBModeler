@@ -7,7 +7,7 @@
 //   흐리게(지금 막힘)는 확정 신청(결재 중) 영역으로 만든다. 설정 ‘제외할 테이블 유형’은 tadm이 API로 바꾸고 끝나면 되돌린다.
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
-import { addEntity, addRelation, addView, liveItems, setEntitySubtype, transactAtomic, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { addEntity, addRelation, addView, deleteEntity, entitiesMap, liveItems, restoreGroup, setEntitySubtype, setPositions, transactAtomic, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
@@ -99,6 +99,20 @@ async function serverEnt(p: Page, area: string, eid: string) {
     c.destroy();
   }
 }
+/** 공동 편집 서버 문서에 저장된 서브타입 칸 그대로(스냅샷이 거르기 전 — 지운 하위 포함) */
+async function serverRawSub(p: Page, area: string, eid: string): Promise<unknown> {
+  const c = await CollabClient.open({ url: collab!.url, name: `model:${area}:${await verOf(p, area)}`, sid: await sidOf(p.context()) });
+  try {
+    return entitiesMap(c.doc).get(eid)?.get('sub');
+  } finally {
+    c.destroy();
+  }
+}
+async function mkArea(name: string): Promise<string> {
+  const r = await adm!.post('/api/v1/systems/ERP/areas', { headers: { 'idempotency-key': randomUUID() }, data: { name } });
+  expect(r.status(), `영역 ${name} — ${await r.text()}`).toBe(201);
+  return ((await r.json()) as { id: string }).id;
+}
 async function openModel(p: Page, area: string, focus: string): Promise<void> {
   await p.goto(`/model?area=${area}&view=all&focus=${focus}`);
   const L = p.locator('#lp [data-v="L"]');
@@ -136,13 +150,8 @@ test.beforeAll('준비 — collab · 시스템 · 영역 · 작업본(서브타�
     const r = await adm.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: 'erp' } });
     expect(r.status(), `시스템 ERP — ${await r.text()}`).toBe(201);
   }
-  const mk = async (name: string) => {
-    const r = await adm!.post('/api/v1/systems/ERP/areas', { headers: { 'idempotency-key': randomUUID() }, data: { name } });
-    expect(r.status(), `영역 ${name} — ${await r.text()}`).toBe(201);
-    return ((await r.json()) as { id: string }).id;
-  };
-  areaId = await mk(`산출물 ${TAG}`);
-  revId = await mk(`결재중 ${TAG}`);
+  areaId = await mkArea(`산출물 ${TAG}`);
+  revId = await mkArea(`결재중 ${TAG}`);
   mod = await openAs(browser, BASE, 'tmod');
   await seed(mod, areaId, (w) => {
     for (const e of [SUP, DOC, COD, PRJ, CUST, STU, SBJ]) addEntity(w, e);
@@ -188,6 +197,16 @@ test('[LG-R09][BH-model-539][BH-model-540] 편집자 — 고르기 칸 셋 + 도
   await expect(t.locator('.tx')).toHaveText('분류를 ‘행위(A)’(으)로 바꿨습니다 — 단계를 ‘실용적’(으)로 맞췄습니다(연동 규칙)');
   await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
   await expect(kv.locator('#ent-lv')).toHaveValue('practical');
+  await expect(node(p, '고객').locator('.nh .cls')).toHaveText('A');
+  await saved(p);
+  expect(await serverEnt(p, areaId, CUST.id!)).toMatchObject({ cls: 'A', lv: 'practical' });
+  // TP5405-03: ‘없음’으로 바꾸면 캔버스 분류 글자도 사라진다(목업 nodeHTML e.c — 이름 추정 없음), 다시 행위로 되돌린다(뒤 시험 · 543이 행위(A)를 본다)
+  await kv.locator('#ent-cls').selectOption('');
+  await expect(toastWith(p, '분류를 ‘없음’(으)로 바꿨습니다')).toBeVisible();
+  await expect(node(p, '고객').locator('.nh .cls')).toHaveText('');
+  await saved(p);
+  expect((await serverEnt(p, areaId, CUST.id!)).cls).toBeUndefined();
+  await kv.locator('#ent-cls').selectOption('A');
   await expect(node(p, '고객').locator('.nh .cls')).toHaveText('A');
   await saved(p);
   expect(await serverEnt(p, areaId, CUST.id!)).toMatchObject({ cls: 'A', lv: 'practical' });
@@ -340,7 +359,10 @@ test('[LG-R08][BH-model-547] 권한 — 역할 없음(tview) = [이 전략으로
   try {
     expect(ws.client.readOnly, 'tview = 조회 전용 연결').toBe(true);
     transactAtomic(ws.client.doc, (w) => setEntitySubtype(w, SUP.id!, { ...SUBDEF, phys: 'split' }));
-    await v.waitForTimeout(1500);
+    // TP5405-04 ②: 고정 대기 대신 서버의 거부 응답 · 사유 코드(read-only)를 기다려 단언 — ACK는 없음
+    await waitUntil(() => ws.client.of('reject').length > 0, 15_000, 'tview 쓰기 거부 응답');
+    expect(ws.client.of('reject').map((x) => x.reason), '거부 사유 = 조회 전용').toEqual(['read-only']);
+    expect(ws.client.acked, '조회 전용 쓰기는 ACK 없음').toBe(0);
   } finally {
     ws.client.destroy();
   }
@@ -360,6 +382,35 @@ test('[LG-R08][BH-model-547] 권한 — 역할 없음(tview) = [이 전략으로
   await expect(d2.locator('#subp-msg')).toHaveText('검토 중이라 편집할 수 없습니다');
   await d2.getByRole('button', { name: '닫기' }).click();
   expect((await serverEnt(p, revId, id('g1'))).sub?.phys).toBeUndefined();
+});
+test('[LG-R08][LG-R09][BH-model-547] TP5405-04 ① 참조 엔터티(편집 역할이어도) — 분류 · 단계 · 유형은 글자로만(고르기 칸 없음), 서브타입 창은 미리보기만 · [이 전략으로 정하기] 없음(33 §2)', async () => {
+  const p = mod!;
+  // 참조 대상 영역 — 원본(산출물 영역의 산출물기본)을 가리키는 참조 사본에 분류 · 단계 · 유형 · 서브타입 정의가 실려 온 상태
+  const refArea = await mkArea(`참조 ${TAG}`);
+  const RSUP: EntityInput = {
+    id: id('e-rsup'), name: '공통산출물', phys: `${TAG}_CMN_DLVRBL_M`, desc: '공통 산출물', ref: { area: areaId, id: SUP.id! }, cls: 'K', lv: 'essential', ty: 'virtual',
+    attrs: [at('r1', '산출물번호', 'DLVRBL_NO', PK), at('r2', '산출물유형코드', 'DLVRBL_TYPE_CD')],
+  };
+  const RKID: EntityInput = { id: id('e-rkid'), name: '공통문서산출물', phys: `${TAG}_CMN_DOC_M`, desc: '공통 문서', attrs: [at('k1', '산출물번호', 'DLVRBL_NO', PK)] };
+  await seed(p, refArea, (w) => {
+    addEntity(w, { ...RSUP, sub: { kind: 'excl', disc: id('r2'), kids: [RKID.id!] } });
+    addEntity(w, RKID);
+    addView(w, { id: 'all', name: '전체', pos: [{ entity: RSUP.id!, x: 160, y: 200 }, { entity: RKID.id!, x: 700, y: 200 }] });
+  });
+  await openModel(p, refArea, RSUP.id!);
+  const kv = await entityTab(p, '공통산출물');
+  await expect(kv.locator('select')).toHaveCount(0);
+  await expect(kv.locator('#ent-cls-v')).toHaveText('키(K)');
+  await expect(kv).toContainText('단계본질적');
+  await expect(kv).toContainText('유형가상');
+  await kv.locator('#sub-prev').click();
+  const dlg = p.getByRole('dialog', { name: '서브타입 물리 변환 — 공통산출물' });
+  await expect(dlg.getByRole('radio')).toHaveCount(3);
+  await dlg.getByRole('radio', { name: /슈퍼 · 서브 각각 테이블/ }).check();
+  await expect(dlg.locator('#subp-sum')).toContainText('테이블 2개');
+  await expect(dlg.getByRole('button', { name: '이 전략으로 정하기' })).toHaveCount(0);
+  await dlg.getByRole('button', { name: '닫기' }).click();
+  expect((await serverEnt(p, refArea, RSUP.id!)).sub?.phys, '참조 엔터티 전략 그대로').toBeUndefined();
 });
 test('[LG-R08][BH-model-546] [이 전략으로 정하기] — 지금 전략이면 흐리게 + ‘지금 전략과 같습니다’, 각각을 고르면 창이 닫히고 탭 줄 · 토스트 + 실행 취소 · 서버 저장', async () => {
   const p = mod!;
@@ -390,6 +441,63 @@ test('[LG-R08][BH-model-546] [이 전략으로 정하기] — 지금 전략이�
   await toView(p, 'P');
   await expect(node(p, '산출물기본').locator('.subt .cap')).toHaveText(['서브타입 → 슈퍼 · 서브 각각 테이블']);
   await toView(p, 'L');
+});
+test('[LG-R08][BH-model-546] TP5405-01 하위 하나를 지운 뒤 전략을 바꿔도 저장된 하위 목록은 그대로(전략만) — 되살리면 서브타입 연결이 돌아옴', async () => {
+  const p = mod!;
+  // 다른 사람이 코드산출물을 지움(공동 편집 — 같은 묶음 grp로 되살린다)
+  const grp = `g-${TAG}`;
+  await seed(p, areaId, (w) => {
+    expect(deleteEntity(w, COD.id!, { by: 'e2e', grp }).ok).toBe(true);
+  });
+  await openModel(p, areaId, SUP.id!);
+  const kv = await entityTab(p, '산출물기본');
+  await expect(kv.locator('#ent-sub')).toContainText('구분 산출물유형코드 · 문서산출물');
+  await expect(kv.locator('#ent-sub')).not.toContainText('코드산출물');
+  await expect(kv.locator('#ent-sub')).not.toContainText(COD.id!);
+  await kv.locator('#sub-prev').click();
+  const dlg = p.getByRole('dialog', { name: '서브타입 물리 변환 — 산출물기본' });
+  await dlg.getByRole('radio', { name: /서브타입별 테이블로 분할/ }).check();
+  await dlg.getByRole('button', { name: '이 전략으로 정하기' }).click();
+  await expect(dlg).toHaveCount(0);
+  await saved(p);
+  expect(await serverRawSub(p, areaId, SUP.id!), '저장된 정의 = 지운 하위도 그대로 · 전략만 split').toEqual({ ...SUBDEF, phys: 'split' });
+  // 되살리면 서브타입 연결이 돌아온다(화면 · 서버 문서)
+  await seed(p, areaId, (w) => {
+    expect(restoreGroup(w, grp).restored).toContain(COD.id!);
+  });
+  await expect(kv.locator('#ent-sub')).toContainText('문서산출물, 코드산출물');
+  expect((await serverEnt(p, areaId, SUP.id!)).sub).toEqual({ ...SUBDEF, phys: 'split' });
+});
+test('[LG-R08][BH-model-546] TP5405-02 슈퍼타입 PK가 없으면 ‘각각’은 흐리게 + 공용 저장 검증 이유(창 안), 눌러도 저장 요청이 나가지 않음', async () => {
+  const p = mod!;
+  const NSUP: EntityInput = { id: id('e-nsup'), name: '무키상위', phys: `${TAG}_NOPK_M`, desc: '키 없는 슈퍼', attrs: [at('n1', '무키구분코드', 'NOPK_SE_CD'), at('n2', '무키명', 'NOPK_NM')] };
+  const NKID: EntityInput = { id: id('e-nkid'), name: '무키하위', phys: `${TAG}_NOPK_S_M`, desc: '키 없는 서브', attrs: [at('m1', '무키하위명', 'NOPK_S_NM')] };
+  await seed(p, areaId, (w) => {
+    addEntity(w, NSUP);
+    addEntity(w, NKID);
+    setEntitySubtype(w, NSUP.id!, { kind: 'excl', disc: id('n1'), kids: [NKID.id!] });
+    setPositions(w, 'all', new Map([[NSUP.id!, { x: 160, y: 1100 }], [NKID.id!, { x: 620, y: 1100 }]]));
+  });
+  await openModel(p, areaId, NSUP.id!);
+  const kv = await entityTab(p, '무키상위');
+  await kv.locator('#sub-prev').click();
+  const dlg = p.getByRole('dialog', { name: '서브타입 물리 변환 — 무키상위' });
+  await dlg.getByRole('radio', { name: /슈퍼 · 서브 각각 테이블/ }).check();
+  const go = dlg.getByRole('button', { name: '이 전략으로 정하기' });
+  const why = '슈퍼 · 서브 각각 테이블로 나누려면 슈퍼타입 PK가 필요합니다 — 슈퍼타입 PK를 정하거나 다른 전략을 고르세요';
+  await expect(go).toHaveAttribute('aria-disabled', 'true');
+  await expect(go).toHaveAttribute('title', why);
+  const before = await serverRawSub(p, areaId, NSUP.id!);
+  await go.dispatchEvent('click');
+  await expect(dlg.locator('#subp-msg')).toHaveText(why);
+  await expect(dlg, '창은 열린 채').toBeVisible();
+  await expect(toastWith(p, '서브타입 물리 변환을')).toHaveCount(0);
+  await expect(p.locator('#savest')).not.toContainText('저장 중');
+  expect(await serverRawSub(p, areaId, NSUP.id!), '서버 문서 그대로(요청 없음)').toEqual(before);
+  // 전제를 지키는 전략(분할)은 흐리지 않는다
+  await dlg.getByRole('radio', { name: /서브타입별 테이블로 분할/ }).check();
+  await expect(go).not.toHaveAttribute('aria-disabled', 'true');
+  await dlg.getByRole('button', { name: '닫기' }).click();
 });
 
 /* ================= LG-R06 M:N 해소 미리보기(P2 구현 재확인 · 이름 제안) ================= */

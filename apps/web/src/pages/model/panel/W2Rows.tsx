@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ENTITY_TYPES, ENTITY_TYPE_NAME, ENTITY_LEVELS, ENTITY_LEVEL_NAME, SUBTYPE_STRATEGIES, SUBTYPE_STRATEGY_INFO, subtypeStrategyOf, isEntityClass, type EntityLevel, type EntityType, type SubtypeStrategy } from '@neodb/domain';
 import { entityLevelOf, entityTypeOf } from '@neodb/rules';
-import { setEntityClassLevel, setEntityLevel, setEntitySubtype, setEntityType, type EntitySnap } from '@neodb/model-doc';
+import { entitiesMap, setEntityClassLevel, setEntityLevel, setEntitySubtype, setEntityType, type EntitySnap } from '@neodb/model-doc';
 import { useApi } from '../../../context';
 import { Dialog } from '../../../shell/Dialog';
 import { sysColumnsQuery } from '../../settings/system/SysLife';
@@ -28,6 +28,8 @@ import {
   levelToast,
   stratGoWhy,
   stratLine,
+  stratNextDef,
+  stratSaveWhy,
   stratToast,
   subtypePreview,
   subtypeView,
@@ -185,11 +187,14 @@ export function SubtypeDialog({ ctx, id, onClose }: { ctx: ModelCtx; id: string;
   /** 역할 없음 · 참조 엔터티 = 버튼 없음(33 §2 · §3-5), 지금 막힘 = 흐리게 + 이유 */
   const showGo = ctx.access.state !== 'hidden' && !e.ref;
   const blocked = ctx.access.state === 'dim' ? ctx.access.reason : null;
-  const why = stratGoWhy(blocked, cur, pick);
+  // TP5405-02: 서버(collab)가 거부할 정의면 흐리게 + 이유 — 공용 저장 검증(rules subtypeSaveBlock)을 그대로 부른다
+  const why = stratGoWhy(blocked, cur, pick, showGo && !blocked && pick !== cur ? stratSaveWhy(e, ctx.items.entities, pick) : null);
   const go = () => {
     if (why) return setMsg(why);
     if (!ctx.actions.guard()) return;
-    const next = { kind: e.sub!.kind, disc: e.sub!.disc, kids: e.sub!.kids, ...(pick === 'one' ? {} : { phys: pick }) };
+    // TP5405-01: 문서에 저장된 정의(지운 하위 포함)에서 전략만 바꾼다
+    const next = stratNextDef(entitiesMap(ctx.doc).get(e.id)?.get('sub'), pick);
+    if (!next) return onClose();
     setEntitySubtype(ctx.doc, e.id, next, LOCAL);
     onClose();
     ctx.actions.edited(stratToast(e.name, pick));

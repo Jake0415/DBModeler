@@ -9,7 +9,7 @@ import { sendTree } from '../../../shell/treeCmdBus';
 import * as ed from '../edits';
 import { entityTabs, panelKinds, type ModelCtx } from '../registry';
 import { RefPanelBanner } from '../refs/refs';
-import { CLS_WORD, badCount, entityCls } from './entityCls';
+import { CLS_WORD, badCount, clsHint, entityCls } from './entityCls';
 import { EntityClsRows, SubtypeRows } from './W2Rows';
 
 export function RightPanel({ ctx, wide, onWide, onClose }: { ctx: ModelCtx; wide: boolean; onWide(): void; onClose(): void }) {
@@ -65,7 +65,7 @@ export function EntityPanel({ ctx }: { ctx: ModelCtx }) {
         <div className="flex u-mb-8 u-gap-8">
           <span className="badge b-info">엔터티 용어 신청 중</span>
           <span className="caption muted">
-            분류어 ‘{CLS_WORD[entityCls(e) as keyof typeof CLS_WORD] ?? entityCls(e)}’ → _{entityCls(e)}
+            분류어 ‘{CLS_WORD[clsHint(e) as keyof typeof CLS_WORD] ?? clsHint(e)}’ → _{clsHint(e)}
           </span>
         </div>
       )}

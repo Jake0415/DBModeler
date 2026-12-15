@@ -1798,7 +1798,8 @@ describe('G6F08 — 속성 상세 · 제약 탭 · 영역 요약', () => {
   it('[BH-model-293][BH-model-291][BH-model-246][BH-model-244] 제약 탭 [+ 인덱스] = <테이블>_IX90 · 직접 추가 행 · 보안 탭 · 영역 요약 미준수 엔터티', async () => {
     const { control } = await open('/model?area=a1&mode=A&focus=e-cust', 'tmod', { port: { seed: seedStd() } });
     await ready();
-    expect($('.rp-sub')!.textContent).toBe('CUST · 분류 M');
+    // 부제 분류 = 문서 분류 그대로(목업 1402 ‘분류 ’ + e.c — TP5405-03 이름 추정 없음). 이 시드의 고객은 분류 칸이 없다
+    expect($('.rp-sub')!.textContent).toBe('CUST · 분류 ');
     fireEvent.click(screen.getByRole('tab', { name: '보안' }));
     expect($('#rpp-sec')!.textContent).toContain('도메인의 보안 속성을 상속합니다');
     fireEvent.click(screen.getByRole('tab', { name: '제약·인덱스' }));

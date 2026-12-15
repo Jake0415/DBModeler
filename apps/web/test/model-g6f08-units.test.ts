@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 import { addAttr, addEntity, addRelation, attrsOf, fromSnapshot, liveItems, setAttrStd, setEntityKeys, setEntityStd, snapshotExtraOf, toDdlExtra, toSnapshot, transactAtomic, type AttrSnap, type LiveItems } from '@neodb/model-doc';
 import { judgeInputSigs, mergeDdlExtra, type DdlExtra, type ModelCheckModel } from '@neodb/rules';
 import { gridPass, gridRows, replacePlan, bulkPlan, applySig, stdOf, freshJudge, scopeJudge, trackStd, waitSig, docSigs, sigWait, pollNext, polling, JUDGE_POLL_MS, JUDGE_POLL_MAX, NA_WHY, type JudgeData } from '../src/pages/model/grid/gridModel';
-import { CLS_WORD, badCount, entityCls } from '../src/pages/model/panel/entityCls';
+import { CLS_WORD, badCount, clsHint, entityCls } from '../src/pages/model/panel/entityCls';
 import { DOM_LOCK_FK, DOM_LOCK_STD, domLock, pkFollow, pkReach, stdSentence } from '../src/pages/model/panel/AttrTab';
 import { nextIxName } from '../src/pages/model/panel/ConstraintTab';
 import { dictHit, termDraft, basketRowOf } from '../src/pages/model/dict/dictModel';
@@ -65,13 +65,19 @@ describe('표 보기 — 거르기 · 바꾸기 · 일괄 표준(BH-model-372 ·
 });
 
 describe('엔터티 분류 · 미준수(BH-model-175 · 176 · 220 · 244 · 246)', () => {
-  it('[BH-model-246] 분류 — 물리 접미 · 이름 끝말, 기본 M', () => {
-    expect(entityCls({ name: '고객', phys: 'CUST' })).toBe('M');
-    expect(entityCls({ name: '공통코드', phys: 'CMN_CD' })).toBe('K');
-    expect(entityCls({ name: '주문상세', phys: '' })).toBe('A');
-    expect(entityCls({ name: '변경이력', phys: 'CHG_H' })).toBe('H');
-    expect(entityCls({ name: '거래', phys: 'TRD_T' })).toBe('A');
+  it('[BH-model-246] 분류어 안내 — 문서 분류, 없으면 물리 접미 · 이름 끝말, 기본 M', () => {
+    expect(clsHint({ name: '고객', phys: 'CUST' })).toBe('M');
+    expect(clsHint({ name: '공통코드', phys: 'CMN_CD' })).toBe('K');
+    expect(clsHint({ name: '주문상세', phys: '' })).toBe('A');
+    expect(clsHint({ name: '변경이력', phys: 'CHG_H' })).toBe('H');
+    expect(clsHint({ name: '거래', phys: 'TRD_T' })).toBe('A');
+    expect(clsHint({ name: '고객', phys: 'CUST', cls: 'K' })).toBe('K');
     expect(CLS_WORD.M).toBe('기본');
+  });
+  it('[BH-model-540] TP5405-03 표시 분류 — 문서 값 그대로, 없으면 빈 글자(이름 추정 없음 — 목업 nodeHTML e.c)', () => {
+    expect(entityCls({ cls: 'A' })).toBe('A');
+    expect(entityCls({ cls: 'H' })).toBe('H');
+    expect(entityCls({})).toBe('');
   });
   it('[BH-model-176][BH-model-244] 미준수 수 — comb · unreg만, 참조는 0, 판정이 있으면 판정', () => {
     const items = liveItems(model());

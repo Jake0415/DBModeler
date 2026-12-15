@@ -4,7 +4,7 @@
 // assets/w2.js w2Dlg(Esc · 포커스 가둠 · 돌아가기), 동작 목록 BH-model-179 · 297 · 298 · 539 ~ 547 · 562, 33-w2-mockup §2 권한 표.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { liveItems, type Snapshot } from '@neodb/model-doc';
+import { deleteEntity, entitiesMap, liveItems, restoreGroup, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
@@ -44,8 +44,8 @@ const SNAP: Snapshot = sampleSnapshot({
   views: [{ id: 'all', name: '전체', imp: null, pos: [{ entity: 'e-cust', x: 40, y: 40 }, { entity: 'e-ord', x: 400, y: 40 }, { entity: 'e-sup', x: 40, y: 400 }, { entity: 'e-doc', x: 400, y: 400 }, { entity: 'e-code', x: 760, y: 400 }] }],
 });
 
-async function open(path: string, who = 'tmod', excl: string[] = []) {
-  const mp = useMemoryPort({ seed: SNAP });
+async function open(path: string, who = 'tmod', excl: string[] = [], seed: Snapshot = SNAP) {
+  const mp = useMemoryPort({ seed });
   restores.push(mp.restore);
   const f = fakeCatalog(meOf(who), [ERP], [A1, A2]);
   (f.cols as { excl?: string[] }).excl = excl;
@@ -88,6 +88,8 @@ describe('엔터티 분류 · 단계 · 유형(LG-R09)', () => {
     fireEvent.change(sel('ent-cls'), { target: { value: '' } });
     await waitFor(() => expect(toasts()).toContain('분류를 ‘없음’(으)로 바꿨습니다'));
     expect(entOf(control, 'e-cust').cls).toBeUndefined();
+    // TP5405-03: 캔버스도 문서 분류를 따른다 — ‘없음’이면 분류 글자 없음(목업 nodeHTML e.c, 이름 추정 없음)
+    await waitFor(() => expect($('#n-e-cust .nh .cls')!.textContent).toBe(''));
   });
   it('[BH-model-541] 단계 바꾸기 — 분류의 기본 단계와 다르면 덧붙인 토스트 + 실행 취소', async () => {
     const { control } = await open('/model?area=a1&focus=e-cust');
@@ -179,6 +181,45 @@ describe('서브타입(LG-R08)', () => {
     expect([...document.querySelectorAll('#toasts .toast button')].some((b) => b.textContent === '실행 취소')).toBe(true);
     await waitFor(() => expect($('#sub-strat')!.textContent).toContain('물리 변환: 슈퍼 · 서브 각각 테이블'));
     expect($('#sub-strat')!.textContent).not.toContain('(기본)');
+  });
+  it('[BH-model-546] TP5405-01 — 하위 하나를 지운 뒤 전략을 바꿔도 문서의 하위 목록은 그대로(전략만), 되살리면 서브타입 연결이 돌아옴', async () => {
+    const { control } = await open('/model?area=a1&focus=e-sup');
+    await entityTab('산출물기본');
+    const del = deleteEntity(doc(control), 'e-code', { by: 'tmod', grp: 'g-del' });
+    expect(del.ok).toBe(true);
+    // 화면 스냅샷 = liveItems(지운 하위는 빠짐 — 원시 id도 보이지 않음)
+    await waitFor(() => expect($('#ent-sub')!.textContent).toMatch(/구분 산출물유형코드 · 문서산출물물리 변환/));
+    expect(liveItems(doc(control)).entities.find((e) => e.id === 'e-sup')!.sub!.kids).toEqual(['e-doc']);
+    fireEvent.click($('#sub-prev')!);
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.click((within(dlg).getAllByRole('radio') as HTMLInputElement[])[2]!);
+    const go = within(dlg).getByRole('button', { name: '이 전략으로 정하기' });
+    await waitFor(() => expect(go.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(go);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // 저장된 정의 = 지운 하위도 남고 전략만 바뀜
+    expect(entitiesMap(doc(control)).get('e-sup')!.get('sub')).toEqual({ kind: 'excl', disc: 's2', kids: ['e-doc', 'e-code'], phys: 'each' });
+    restoreGroup(doc(control), 'g-del');
+    expect(entOf(control, 'e-sup').sub).toEqual({ kind: 'excl', disc: 's2', kids: ['e-doc', 'e-code'], phys: 'each' });
+  });
+  it('[BH-model-546] TP5405-02 — 슈퍼타입 PK가 없으면 ‘각각’은 흐리게 + 공용 저장 검증의 이유, 누르면 창 안 이유 · 문서 그대로', async () => {
+    const noPk = { ...SNAP, entities: SNAP.entities.map((e) => (e.id === 'e-sup' ? { ...e, attrs: e.attrs.map((a) => ({ ...a, pk: false, nn: false })) } : e)) } as Snapshot;
+    const { control } = await open('/model?area=a1&focus=e-sup', 'tmod', [], noPk);
+    await entityTab('산출물기본');
+    fireEvent.click($('#sub-prev')!);
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.click((within(dlg).getAllByRole('radio') as HTMLInputElement[])[2]!);
+    const go = within(dlg).getByRole('button', { name: '이 전략으로 정하기' });
+    const why = '슈퍼 · 서브 각각 테이블로 나누려면 슈퍼타입 PK가 필요합니다 — 슈퍼타입 PK를 정하거나 다른 전략을 고르세요';
+    await waitFor(() => expect(go.getAttribute('title')).toBe(why));
+    expect(go.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(go);
+    expect($('#subp-msg')!.textContent).toBe(why);
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    expect(entOf(control, 'e-sup').sub!.phys).toBeUndefined();
+    // 전제를 지키는 전략(분할)은 그대로 저장된다
+    fireEvent.click((within(dlg).getAllByRole('radio') as HTMLInputElement[])[1]!);
+    await waitFor(() => expect(go.getAttribute('aria-disabled')).toBeNull());
   });
   it('[BH-model-547] 권한 — 역할 없음(tview) = 버튼 없음(미리보기만) · 확정본 = 흐리게 + 이유, 누르면 이유', async () => {
     await open('/model?area=a1&focus=e-sup', 'tview');
