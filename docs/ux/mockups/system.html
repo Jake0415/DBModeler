@@ -116,7 +116,8 @@ window.pageInit = function () {
   ids.forEach(a => { const [t2, c2] = sizeOf(a); T += t2; Cc += c2; });
   $('k-areas').textContent = ids.length; $('k-tc').textContent = `${T} · ${Cc}`;
   // plain text, not a badge per area (one badge per row)
-  $('k-final').innerHTML = ids.map(a => `${esc(getModels()[a].name)} <span class="${getOrg().finalModel[a] !== false ? '' : 'muted'}">${getOrg().finalModel[a] !== false ? '사용' : '안 함'}</span>`).join('<span class="faint">, </span>');
+  /* T-P5-009 · F-1430: 시스템 단위 한 값(그 시스템의 모든 업무 영역) — 설정 › 시스템 탭과 같은 단위 */
+  { const finOn = (getOrg().finalModel || {})[curSys().code] !== false; $('k-final').innerHTML = `<span class="${finOn ? '' : 'muted'}">${finOn ? '사용' : '안 함'}</span>`; }
   { const c0 = curSys().code; $('sys-cat').hidden = !can('dbcat.view', { system: c0 }); $('sys-cat').href = 'db-catalog.html?system=' + c0; }   /* 고객 피드백 C1: DB 카탈로그 — 볼 권한이 있을 때만 */
   /* DB 카탈로그 C2 (05-c2-contract §7): 운영 원천 최신 판의 수집일 · 일치율(확정본) · DB 기준 준수율(기관) — 볼 권한이 없으면 숨김 */
   { const c0 = curSys().code; if (window.dbcatSysSummary && can('dbcat.view', { system: c0 })) { const S0 = dbcatSysSummary(c0), cat = 'db-catalog.html?system=' + c0 + (S0.src ? '&src=' + encodeURIComponent(S0.src.id) : '') + (S0.snap ? '&snap=' + encodeURIComponent(S0.snap.id) : ''), e = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); $('k-cat-t').hidden = false; $('k-cat').hidden = false;

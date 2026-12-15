@@ -116,7 +116,7 @@
         <div class="field u-mt-8"><label for="sc-excl">제외할 테이블 유형</label><select class="input" id="sc-excl" aria-describedby="sc-excl-h"><option value="">없음</option><option value="외부">외부</option><option value="외부,가상">외부 · 가상</option><option value="외부,가상,폐기">외부 · 가상 · 폐기</option></select><span class="help" id="sc-excl-h">이 유형의 테이블(모델 › 엔터티 탭 › 유형)에는 시스템 컬럼을 붙이지 않습니다 · 유형별 세트는 두지 않습니다(기관 공통 세트 하나)</span></div>
       </div></div>
     <h3 class="set-sec">결재 · 업무 영역</h3>
-    <div class="set-row"><div class="l"><b>모델 확정 최종 승인</b><span>이 시스템의 업무 영역별 모델 확정에 기관 담당자 승인 추가</span></div><div id="fin-model"></div><div class="aside"><span class="lastchg" data-last="결재선"></span><span>저장하면 다음 확정 신청부터 적용됩니다.</span></div></div>
+    <div class="set-row"><div class="l"><b>모델 확정 최종 승인</b><span>이 시스템의 모델 확정(모든 업무 영역)에 기관 담당자 승인 추가 — 시스템 단위로 켜고 끕니다</span></div><div id="fin-model"></div><div class="aside"><span class="lastchg" data-last="결재선"></span><span>저장하면 다음 확정 신청부터 적용됩니다. 끄기는 기관 담당자 확인 뒤 적용됩니다.</span></div></div>
     <div class="set-row"><div class="l"><b>업무 영역</b><span>새 영역은 시스템 홈에서 만듭니다</span></div><div class="flex u-wrap"><span id="sys-areas" class="flex u-wrap"></span><a class="btn ghost sm" id="sys-area-add" href="system.html#new"><i data-ic=plus></i>추가</a><span class="caption muted" id="sys-area-hint"></span></div></div>
     <div class="set-row" id="resv-row"><div class="l"><b>영구 삭제한 시스템 코드</b><span>모든 시스템 공통 · 다시 등록할 수 없게 예약됨</span></div><div class="flex u-wrap" id="resv-list"></div><div class="aside"><span>예약을 풀면 같은 코드로 새 시스템을 등록할 수 있습니다. 담당 배정은 영구 삭제 때 이미 정리됐고, 남아 있으면 풀지 않습니다. 감사 로그에 남습니다.</span></div></div>
     <!-- the DBMS / naming warning moved next to its row (보조 칸) — no warning strip at the end of the tab -->
@@ -270,7 +270,8 @@ window.pageInit = function () {
   $('org-goal').value = org.goal || 90; $('org-sla').value = org.sla || 3;
   $(org.selfAppr === false ? 'self-off' : 'self-on').checked = true;   // 자기 승인: 허용 + 최종 승인 자동 부착(기본, R-02) / 비허용
   $('fin-dict').checked = org.finalDict; const fdT = () => { $('fin-dict-t').textContent = $('fin-dict').checked ? `사용 · 기관 담당자 역할 ${ownersActive().length}명` : '사용 안 함 — DA 승인으로 반영'; }; fdT(); $('fin-dict').onchange = fdT;
-  $('fin-model').innerHTML = Object.entries(areas).map(([id, m]) => `<label class="flex u-mb-4" data-fm-sys="${m.system || 'RQMS'}"><input type="checkbox" data-fm="${id}" ${org.finalModel[id] !== false ? 'checked' : ''}> ${escS(m.name)}</label>`).join('');
+  /* T-P5-009 · F-1430 · D-159 ⑬: 시스템마다 체크 하나(그 시스템의 모든 업무 영역) — 결재 정책 저장 · 감사 · 기관 담당자 확인이 모두 시스템 단위(계약 · 제품과 같음) */
+  $('fin-model').innerHTML = SYSLIST.map(s => `<label class="flex u-mb-4" data-fm-sys="${s.code}"><input type="checkbox" data-fm="${s.code}" ${(org.finalModel || {})[s.code] !== false ? 'checked' : ''}> ${escS(s.name)}의 모든 업무 영역</label>`).join('') + '<span class="caption muted" id="fin-model-none" hidden>방금 등록한 시스템 — 기본은 사용입니다. 화면을 다시 열면 바꿀 수 있습니다</span>';
   /* W-6 (Q-D2): 빈 시스템 ‘삭제’ = 30일 보관(삭제됨) → [되살리기] · [영구 삭제] — 모두 settings(권한표 그대로). 예정일이 지나면 화면을 열 때 자동 영구 삭제(위 WR-08) */
   const HOLD = 30, DAY = 864e5;
   const ymd = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
@@ -295,7 +296,7 @@ window.pageInit = function () {
     $('sys-dbms').value = s.dbms || String(s.db || 'Oracle').split(' ')[0];
     const mine = Object.entries(areas).filter(([, m]) => (m.system || 'RQMS') === s.code);
     $('sys-areas').innerHTML = mine.map(([, m]) => `<span class="badge">${escS(m.name)}${m.del ? ' · 삭제됨' : m.off ? ' · 사용 중지' : ''}</span>`).join(' ') || '<span class="caption muted">업무 영역이 없습니다</span>';
-    document.querySelectorAll('[data-fm-sys]').forEach(l => { l.hidden = l.dataset.fmSys !== s.code; });
+    document.querySelectorAll('[data-fm-sys]').forEach(l => { l.hidden = l.dataset.fmSys !== s.code; }); $('fin-model-none').hidden = !!document.querySelector(`[data-fm-sys="${s.code}"]`);
     const here = s.code === curSys().code;   // a new area is made in the system chosen in the top bar
     $('sys-area-add').hidden = !here; $('sys-area-hint').textContent = here ? '' : `상단 바에서 ${josa(s.name, '을/를')} 고른 뒤 시스템 홈에서 추가합니다`;
   };
@@ -488,8 +489,8 @@ window.pageInit = function () {
     const o = getOrg(); const before = JSON.stringify(o); o.finalDict = $('fin-dict').checked; document.querySelectorAll('[data-fm]').forEach(c => { o.finalModel[c.dataset.fm] = c.checked; });
     const g0 = o.goal || 90, s0 = o.sla || 3, g1 = +$('org-goal').value, s1 = +$('org-sla').value;   // already validated above — never auto-corrected
     const goalChg = g0 !== g1 || s0 !== s1; o.goal = g1; o.sla = s1;
-    // compare the effective approval line (an area missing from finalModel means 'on'), so a goal-only save never logs a line change
-    const effLine = m => JSON.stringify([!!m.finalDict, Object.keys(areas).map(a => (m.finalModel || {})[a] !== false)]);
+    // compare the effective approval line (a system missing from finalModel means 'on'), so a goal-only save never logs a line change
+    const effLine = m => JSON.stringify([!!m.finalDict, SYSLIST.map(s => (m.finalModel || {})[s.code] !== false)]);
     let lineChg = effLine(JSON.parse(before)) !== effLine(o);
     let self0 = JSON.parse(before).selfAppr !== false, self1 = $('self-on').checked; o.selfAppr = self1; let arMade = '';
     { const b0 = JSON.parse(before), loose = {}, keep = {};
@@ -500,7 +501,7 @@ window.pageInit = function () {
         const who = ownersActive().filter(x => x.id !== ME.id && !x.pwTemp);
         Object.entries(keep).forEach(([k, v]) => { o[k] = k === 'finalModel' ? Object.assign({}, o.finalModel, Object.fromEntries(fmOff.map(a => [a, (v || {})[a] !== false]))) : v; });
         if (!who.length) toast('최종 승인 끄기 · 자기 승인 허용은 기관 담당자 확인이 필요한데, 확인할 기관 담당자(나 말고)가 없습니다 — 바꾸지 않았습니다', 'danger');
-        else { const what = [loose.finalDict === false ? '사전 신청 최종 승인 끔' : '', fmOff.length ? '모델 확정 최종 승인 끔(' + fmOff.map(a => areas[a] ? areas[a].name : a).join(', ') + ')' : '', loose.selfAppr ? '자기 승인 허용' : ''].filter(Boolean).join(' · ');
+        else { const what = [loose.finalDict === false ? '사전 신청 최종 승인 끔' : '', fmOff.length ? '모델 확정 최종 승인 끔(' + fmOff.map(sysNameOf).join(', ') + ')' : '', loose.selfAppr ? '자기 승인 허용' : ''].filter(Boolean).join(' · ');
           if (!policyWhy) { pendingLoose = true; saveOrg(o); askReason('결재 정책 — 기관 담당자 확인 요청', '사유', `${what} — 결재 통제가 느슨해지는 변경이라 기관 담당자가 확인한 뒤 적용됩니다. 나머지 변경은 지금 저장합니다.`).then(w => { if (w) { policyWhy = w; looseRetry = { what, loose, b0 }; makeLoose(); } else { toast('확인 요청을 만들지 않았습니다 — 느슨해지는 변경은 적용되지 않았습니다', 'info'); } }); }
           arMade = what; } } }
     // the form shows what is really in force (the waiting part is not applied)
@@ -509,9 +510,10 @@ window.pageInit = function () {
     saveOrg(o);
     const changes = []; if (goalChg) { changes.push(`운영 목표: ${[g0 !== g1 ? `준수율 ${g0}% → ${g1}%` : '', s0 !== s1 ? `결재 기한 ${s0}일 → ${s1}일` : ''].filter(Boolean).join(' · ')}`); pushAudit({ act: '설정 변경 — 운영 목표', target: '기관·시스템 설정', why: changes[changes.length - 1] }); }
     if (self0 !== self1) { changes.push(`자기 승인: ${self0 ? '허용' : '비허용'} → ${self1 ? '허용' : '비허용'}`); pushAudit({ act: '설정 변경 — 자기 승인', target: '기관·시스템 설정', why: changes[changes.length - 1] }); }
-    if (lineChg) { const fmChg = Object.entries(o.finalModel).filter(([a, v]) => ((JSON.parse(before).finalModel || {})[a] !== false) !== v).map(([a, v]) => (areas[a] ? areas[a].name : a) + ' ' + (v ? '켬' : '끔')); changes.push(`결재선: 사전 최종 승인 ${o.finalDict ? '켬' : '끔'}${fmChg.length ? ` · 모델 최종 승인 ${fmChg.join(', ')}` : ''}`); pushAudit({ act: '설정 변경 — 결재선', target: '기관·시스템 설정', why: changes[changes.length - 1] }); }
+    if (lineChg) { const fmChg = Object.entries(o.finalModel).filter(([a, v]) => ((JSON.parse(before).finalModel || {})[a] !== false) !== v).map(([a, v]) => sysNameOf(a) + ' ' + (v ? '켬' : '끔')); changes.push(`결재선: 사전 최종 승인 ${o.finalDict ? '켬' : '끔'}${fmChg.length ? ` · 모델 최종 승인 ${fmChg.join(', ')}` : ''}`); pushAudit({ act: '설정 변경 — 결재선', target: '기관·시스템 설정', why: changes[changes.length - 1] }); }
     { const ex = {}, rows = new Set(); Object.keys(DT).forEach(t => fieldsOf(t).forEach((f, i) => { if (!isExtra(f)) return; ex[extraKey(f)] = valOf(f); if (valOf(f) !== base[t][i]) rows.add(fName(f).split(' · ')[0]); }));
-      if (rows.size) { dbmStore.set('dbm-set-extra', JSON.stringify(ex)); changes.push([...rows].join(' · ')); pushAudit({ act: '설정 변경 — ' + [...rows].join(' · '), target: '기관·시스템 설정', why: '기관 · 시스템 · 검수 기준 항목' }); } }
+      /* T-P5-009 · F-1512: 같은 [저장]이 기관 정보(기관명 · 기관 사전 이름 — 계약 orgUpdateInfo)와 결재 정책을 함께 저장한다 — 알림은 저장 차례대로 ‘기관 정보’를 맨 앞에 적는다(‘저장했습니다 — 기관 정보 · 결재선: …’) */
+      if (rows.size) { dbmStore.set('dbm-set-extra', JSON.stringify(ex)); const rest = [...rows].filter(r => r !== '기관'); if (rows.has('기관')) changes.unshift('기관 정보'); if (rest.length) changes.push(rest.join(' · ')); pushAudit({ act: '설정 변경 — ' + [...rows].join(' · '), target: '기관·시스템 설정', why: '기관 · 시스템 · 검수 기준 항목' }); } }
     toast(changes.length ? `저장했습니다 — ${escS(changes.join(' · '))}. 다음 신청부터 적용되고 감사 로그에 남았습니다` : names.length ? `저장했습니다 — ${escS(names.join(', '))}` : '바뀐 설정이 없습니다', changes.length || names.length ? 'success' : 'info');
     snap(); drawLast(); refreshBar(); if (names.length || changes.length) showSaved(); drawAR();
     if (lineChg || self0 !== self1) pushNotif({ to: ownersActive().filter(x => x.id !== ME.id).map(x => x.id), k: 'sys', t: '결재 정책이 바뀌었습니다', m: changes.join(' · '), href: 'audit.html' });   /* R-01: tightening applies at once and tells them */
