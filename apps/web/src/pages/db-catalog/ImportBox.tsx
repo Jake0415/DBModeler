@@ -256,7 +256,7 @@ export function ImportPanel(p: { src: DbcatSource; snapId: string; sel: readonly
     setBusy(false);
     if (!r.ok) {
       const f = importFailText(r.status, r.error);
-      // 결과 불명(응답 유실)만 같은 계획 · 같은 키로 다시 보낼 수 있다. 나머지 거절은 그 계획을 막는다
+      // 결과 불명(응답 유실 · 같은 키 처리 중 409)만 같은 계획 · 같은 키로 다시 보낼 수 있다. 나머지 거절은 그 계획을 막는다(TP5210-03 · 08)
       if (!f.unclear) setDead(at);
       if (p.onFail(r.status, r.error)) return;
       setErr(f.text);

@@ -173,6 +173,33 @@ describe('④ DB에만 있는 테이블(C3 §3)', () => {
     expect(s.sent.filter((x) => x.path.endsWith('/import'))).toHaveLength(4);
   });
 
+  it('[BH-db-catalog-068] 응답 유실 → 같은 키 재전송이 409 처리 중(idempotency_in_progress) → 계획 · 키 유지 → 다시 누르면 첫 결과(TP5210-08)', async () => {
+    const s = erp('tmod');
+    renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+    await boxReady();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'PRJ_M 고르기' }));
+    fireEvent.click($('#dc-imp')!);
+    await waitFor(() => expect(text('#im-counts')).toContain('1추가'));
+    s.queue[IMP] = ['network', { status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x', detail: { reason: 'idempotency_in_progress' } } }];
+    await go();
+    await waitFor(() => expect(text('#im-err')).toBe('응답을 받지 못했습니다 — 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)'));
+    await go();
+    await waitFor(() => expect(text('#im-err')).toBe('앞서 보낸 가져오기를 아직 처리하고 있습니다 — 잠시 뒤 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)'));
+    // 계획을 막지 않는다 — 같은 계획으로 다시 누를 수 있다
+    expect($('#im-go')!.getAttribute('aria-disabled')).toBeNull();
+    await go();
+    await waitFor(() => expect(text('#im-done-t')).toBe('가져왔습니다 — 인사 v2 작업 중'));
+    const runs = s.sent.filter((x) => x.path.endsWith('/import'));
+    expect(runs).toHaveLength(3);
+    const k0 = runs[0]!.headers.get('idempotency-key');
+    expect(k0).toBeTruthy();
+    for (const r of runs) {
+      expect(r.headers.get('idempotency-key')).toBe(k0);
+      expect(r.body).toEqual(runs[0]!.body);
+    }
+    expect(runs[0]!.body).toEqual({ areaId: 'a1', tables: ['RQMS.PRJ_M'], sig: 'SIG-1', rev: 7 });
+  });
+
   it('[BH-db-catalog-066][BH-db-catalog-063] 미리보기 · 후보 조회 실패 → 안내 + [다시 시도](TP5210-04)', async () => {
     const s = erp('tmod');
     s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/tables'] = [{ status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } }];

@@ -8,6 +8,7 @@
  */
 import { DBCAT_IMPORT_WHY, dbcatExMatcher, dbcatExRules, dbcatSchemaKey, type ApiError } from '@neodb/domain';
 import type { Area, DbcatDbms, DbcatExRules, DbcatMatch, DbcatTableRow } from '@neodb/api-client';
+import { idemInProgress } from '../../lib/idempotency';
 import { failureText } from '../../session/failure';
 import { LIVE_NO, fmtAt } from './rules';
 
@@ -108,6 +109,8 @@ export const doneHead = (name: string, ver: number): string => `가져왔습니�
 export const DONE_BASIS = '모델 비교는 기준이 확정본이면 확정할 때까지 ‘DB에만’으로 남습니다 — [기준 모델]을 작업본으로 바꾸면 바로 보입니다.';
 export const AUDIT_FAIL = '감사 기록에 실패해 가져오기를 되돌렸습니다';
 export const LOST_REPLY = '응답을 받지 못했습니다 — 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)';
+/** 같은 키 재전송에 409 CONFLICT_DUPLICATE · idempotency_in_progress — 앞 요청이 끝나면 같은 키로 그 결과를 받는다(TP5210-08) */
+export const IN_FLIGHT = '앞서 보낸 가져오기를 아직 처리하고 있습니다 — 잠시 뒤 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)';
 /** 조회(후보 · 미리보기) 실패 — 아무것도 쓰지 않았으니 [다시 시도]로 다시 받는다(TP5210-04). ‘같은 키로 다시’는 실행 응답 유실(LOST_REPLY)에만 */
 export const PLAN_FAIL = '가져오기 계획을 받지 못했습니다 — [다시 시도]를 누르세요';
 export const CANDS_FAIL = 'DB에만 있는 테이블을 불러오지 못했습니다';
@@ -123,6 +126,8 @@ export function importFailText(status: number, e: Pick<ApiError, 'code' | 'messa
   const r = (text: string, stale = false, unclear = false) => ({ text, stale, unclear });
   if (e.code === 'SERVER_AUDIT_FAILED') return r(AUDIT_FAIL);
   if (status === 0 || status >= 500) return r(LOST_REPLY, false, true);
+  // 같은 키의 앞 요청이 아직 처리 중(계약 §1) — 결과 미확정: 계획 · 키 · 본문을 그대로 두고 같은 키로 다시(TP5210-08)
+  if (idemInProgress({ ok: false, status, error: e })) return r(IN_FLIGHT, false, true);
   if (status === 403) return r(LIVE_NO);
   switch (e.code) {
     case 'LOCK_HELD':

@@ -150,6 +150,7 @@ const SCOPE_NO = '담당 시스템이 아니어서 가져올 수 없습니다 �
 const NOT_LATEST = '최신 판에서만 가져올 수 있습니다 — 판을 최신으로 바꾸세요';
 const STALE = '그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요';
 const LOST = '응답을 받지 못했습니다 — 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)';
+const IN_FLIGHT = '앞서 보낸 가져오기를 아직 처리하고 있습니다 — 잠시 뒤 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)';
 
 test.describe('① DDL 파일 수집', () => {
   test('[BH-db-catalog-056][BH-db-catalog-060] 수집 탭 DDL 안내 · CSV와 DDL을 함께 고르면 읽지 않음 · 그 밖 확장자 안내', async ({ page, accountAuth: auth }) => {
@@ -332,7 +333,7 @@ test.describe('④ DB에만 있는 테이블 → 업무 영역', () => {
     await expect(page.locator('#im-go')).toHaveText('가져오기 (2)');
   });
 
-  test('[BH-db-catalog-068][RV-R05] 가져오기 — 응답 유실 뒤 같은 키 재시도(한 번만 씀) → 완료 화면 · 알림 · 이력 · 감사', async ({ page, accountAuth: auth }) => {
+  test('[BH-db-catalog-068][RV-R05] 가져오기 — 응답 유실 뒤 같은 키 재시도(한 번만 씀) · 처리 중 409도 계획 유지(TP5210-08) → 완료 화면 · 알림 · 이력 · 감사', async ({ page, accountAuth: auth }) => {
     await open(page, auth, 'tmod', MATCH());
     await boxReady(page);
     // CD_M은 이제 영역 A에 있어 후보가 아니다(DB에만 2개)
@@ -342,13 +343,17 @@ test.describe('④ DB에만 있는 테이블 → 업무 영역', () => {
     await page.locator('#im-area').selectOption(M.b);
     await expect(page.locator('#im-counts')).toHaveText(/^2추가0건너뜀0뺌1관계관계 없는 FK 후보 1$/, { timeout: 20_000 });
     // 첫 실행: 서버는 처리하지만 응답을 잃음(네트워크 끊김) → 같은 Idempotency-Key로 다시 보내 결과만 받는다
+    // 두 번째 재전송은 ‘앞 요청 처리 중’(409 CONFLICT_DUPLICATE · idempotency_in_progress) 흉내 — 서버로 보내지 않음(계약 §1, TP5210-08)
     const keys: string[] = [];
-    let drop = true;
+    const bodies: string[] = [];
+    let n = 0;
     await page.route('**/api/v1/dbcat/snapshots/*/import', async (route) => {
       keys.push(route.request().headers()['idempotency-key'] ?? '');
+      bodies.push(route.request().postData() ?? '');
+      n++;
+      if (n === 2) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT_DUPLICATE', message: '같은 요청을 처리하고 있습니다', detail: { reason: 'idempotency_in_progress' } }) });
       const res = await route.fetch();
-      if (drop) {
-        drop = false;
+      if (n === 1) {
         expect(res.status()).toBe(201);
         return route.abort('connectionreset');
       }
@@ -359,9 +364,18 @@ test.describe('④ DB에만 있는 테이블 → 업무 영역', () => {
     await expect(page.locator('#im-err')).toHaveText(LOST, { timeout: 20_000 });
     await page.locator('#im-go').click();
     await page.getByRole('dialog', { name: '모델로 가져오기' }).getByRole('button', { name: '가져오기' }).click();
+    await expect(page.locator('#im-err')).toHaveText(IN_FLIGHT, { timeout: 20_000 });
+    // 계획을 막지 않는다 — 같은 계획 · 같은 키로 다시 누를 수 있다
+    await expect(page.locator('#im-go')).not.toHaveAttribute('aria-disabled', 'true');
+    await page.locator('#im-go').click();
+    await page.getByRole('dialog', { name: '모델로 가져오기' }).getByRole('button', { name: '가져오기' }).click();
     await expect(page.locator('#im-done-t')).toHaveText(`가져왔습니다 — ${M.bName} v1 작업 중`, { timeout: 30_000 });
-    expect(keys).toHaveLength(2);
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBeTruthy();
     expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBe(keys[0]);
+    expect(bodies[1]).toBe(bodies[0]);
+    expect(bodies[2]).toBe(bodies[0]);
     await expect(toastWith(page, `테이블 2개를 ‘${M.bName}’에 가져왔습니다 — 감사 로그에 남았습니다`)).toBeVisible();
     const lis = await panel(page).locator('.dc-list li').allTextContents();
     expect(lis[0]).toBe('테이블 2개 추가 · 관계 1');

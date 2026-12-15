@@ -9,6 +9,7 @@ import {
   DDL_NOTE_HEAD,
   EMPTY_PLAN,
   IMP_ROW,
+  IN_FLIGHT,
   MIXED_TOAST,
   archBanner,
   archLabel,
@@ -113,6 +114,11 @@ describe('가져오기 표시 · 창(C3 §1 · §3-2)', () => {
     expect(lost.unclear).toBe(true);
     expect(lost.text).toBe('응답을 받지 못했습니다 — 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)');
     expect(importFailText(503, e('SERVER_UNAVAILABLE')).unclear).toBe(true);
+    // 같은 키의 앞 요청이 아직 처리 중(계약 §1) — 결과 미확정: 계획을 막지 않고 같은 키로 다시(TP5210-08)
+    expect(importFailText(409, e('CONFLICT_DUPLICATE', { reason: 'idempotency_in_progress' }))).toEqual({ text: IN_FLIGHT, stale: false, unclear: true });
+    expect(IN_FLIGHT).toBe('앞서 보낸 가져오기를 아직 처리하고 있습니다 — 잠시 뒤 다시 누르면 같은 요청으로 결과를 확인합니다(두 번 가져오지 않습니다)');
+    // 다른 사유의 CONFLICT_DUPLICATE는 확정 거절 그대로
+    expect(importFailText(409, e('CONFLICT_DUPLICATE', { reason: 'idempotency_body_mismatch' })).unclear).toBe(false);
     expect(importFailText(400, e('VALIDATION_FORMAT')).text).toContain('가져오기');
   });
 });
