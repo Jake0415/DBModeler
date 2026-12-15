@@ -29,6 +29,7 @@ import { loadSnapData } from './dbcat-data.js';
 import { dictGen, loadDict, typeGen } from './dbcat-dict.js';
 import { loadModel, planModel, recheckReview, systemAreas, systemInfo, type ReviewCopy } from './dbcat-model.js';
 import { systemCodeOf } from './dbcat-sources.service.js';
+import { dbcatMatchSchemas } from './dbcat-schema-spelling.js';
 
 const RUN = schema.dbcatMatchRuns, MI = schema.dbcatMatchItems, CI = schema.dbcatConformItems, MV = schema.modelVersions;
 const CHUNK = 2000;
@@ -155,7 +156,9 @@ export class DbcatMatchService {
       const { src, sys, plan, tm, key } = await this.matchPrep(tx, actor, o, basis);
       const model = await loadModel(plan, { dbms: sys.dbms as DbcatDbms, code: sys.code, map: tm.map, types: tm.types });
       const data = await loadSnapData(tx, o.snapshotId);
-      const res = dbcatMatch({ id: o.snapshotId, data }, { id: src.id, dbms: src.dbms as DbcatDbms, schemas: src.schemas, ex: src.ex as never }, model, basis);
+      // MySQL은 원천 스키마 철자를 판의 실제 철자로(T-P5-211 — 모델에만 있는 테이블 ALTER가 DB에 없는 철자로 나오던 버그)
+      const schemas = dbcatMatchSchemas(src.dbms as DbcatDbms, src.schemas, data);
+      const res = dbcatMatch({ id: o.snapshotId, data }, { id: src.id, dbms: src.dbms as DbcatDbms, schemas, ex: src.ex as never }, model, basis);
       const review = plan.areas.flatMap((p) => p.review ?? []);
       return { res, key, ex: res.ex.rules, review };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });

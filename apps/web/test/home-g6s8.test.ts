@@ -10,6 +10,9 @@ import type { AdminRequest } from '../src/pages/settings/org/orgApi';
 import { renderApp } from './render';
 import { meOf, userItem } from './fixtures';
 import { fakeIam } from './iamServer';
+import { HOME_SUMMARY_PATH, homeSummary } from './home-summary-fixture';
+import { CHANGE_PAGES, compMatches } from '../src/pages/home/useHome';
+import { PARTIAL_CHANGES } from '../src/pages/home/HomePage';
 import { areaRow, lastChangeDays, ledgerRows, monthCount, myCands, totalRate, weekBars, weeksFrom } from '../src/pages/home/sections';
 import { homeLayout } from '../src/pages/home/layout';
 import { todoRows } from '../src/pages/home/todo';
@@ -50,6 +53,8 @@ interface World {
   adminReqs?: AdminRequest[];
   cands?: Candidate[];
   changes?: DictChange[];
+  /** 사전 변경 총건수(없으면 changes 길이) — 쪽마다 같은 changes를 준다(F-1526 상한) */
+  changesTotal?: number;
   stats?: ApprovalStats;
   dictTotal?: number;
   candOpen?: number;
@@ -67,11 +72,12 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     if (p === '/api/v1/admin-requests') return ok({ items: w.adminReqs ?? [], nextCursor: null, waitMine: 0 });
     if (p === '/api/v1/me/admin-requests') return ok({ items: [] });
     if (p === '/api/v1/approval-stats') return ok(w.stats ?? stats());
+    if (p === HOME_SUMMARY_PATH) return ok(homeSummary());
     if (p === '/api/v1/approval-policy') return ok({ finalDict: true, selfAppr: false, ver: 2, goalPct: w.goal ?? 90, slaDays: 3, updatedAt: null, updatedBy: null });
     if (p === '/api/v1/rule-policy') return ok({ at: null, body: w.ruleBody ?? offFree(), by: null, ver: 7 });
     if (p === '/api/v1/dictionary/common-editions') return ok({ items: [{ round: 8, ver: '2025.11', current: true }] });
     if (p === '/api/v1/publication-state') return ok({ at: '2026-11-30T03:00:00.000Z', by: null, pending: {}, round: 4, why: null });
-    if (p === '/api/v1/dictionary/changes') return ok({ base: 0, items: w.changes ?? [], since: null, total: (w.changes ?? []).length });
+    if (p === '/api/v1/dictionary/changes') return ok({ base: 0, items: w.changes ?? [], since: null, total: w.changesTotal ?? (w.changes ?? []).length });
     if (p === '/api/v1/systems') return ok({ items: (w.systems ?? []).map((x) => x.s), nextCursor: null });
     const m = /^\/api\/v1\/systems\/([^/]+)\/areas$/.exec(p);
     if (m) return ok({ items: (w.systems ?? []).find((x) => x.s.code === m[1])?.areas ?? [], nextCursor: null });
@@ -304,7 +310,8 @@ describe('수정 1 — 준수 기준 판 · 행 하나만 실패 · 미적용 �
     expect(rowsOf(sec)[2]!.slice(0, 5)).toEqual(['급여', '인사시스템 Oracle', '검토', '80%', '1']);
   });
 
-  it('[BH-home-023][BH-home-024] 영역 하나의 준수 조회가 403이어도 표는 남는다 — 그 행만 흐린 ‘—’, 확인된 행 · 현황은 그대로(TP4G6S8-02)', async () => {
+  // F-1533 — 관리자 시험이라 모델러 담당 시스템 필터(BH-home-024) 태그를 떼었다
+  it('[BH-home-023] 영역 하나의 준수 조회가 403이어도 표는 남는다 — 그 행만 흐린 ‘—’, 확인된 행 · 현황은 그대로(TP4G6S8-02)', async () => {
     const compAt = (id: string) => (id === 'h1' ? { status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } } : { status: 200, body: id === 'e1' ? { tot: 10, bad: 2 } : { tot: 4, bad: 0 } });
     open(meOf('tadm'), [], { systems: two(area({ id: 'h1', systemCode: 'HR', name: '급여', bad: 3 })), compAt, goal: 85 });
     await heading();
@@ -347,18 +354,17 @@ describe('수정 1 — 준수 기준 판 · 행 하나만 실패 · 미적용 �
     expect($('#areas .ok-line')!.textContent).toBe('막대의 세로 눈금은 목표 준수율 85%입니다. 준수율은 검수 기준 v7로 계산합니다.');
   });
 
-  it('[BH-home-037] 다른 사람이 등록한 후보에 내가 발생 위치를 더했으면 내 후보(places[].by.id) · 아니면 없음(TP4G6S8-03)', async () => {
+  it('[BH-home-037] 다른 사람이 등록한 후보에 내가 발생 위치를 더했으면 내 후보(목록 mine — F-1531) · 아니면 없음(TP4G6S8-03)', async () => {
     const other = { id: 'other', name: '남' };
     open(meOf('tmod'), [], {
-      cands: [cand({ id: 'c1', name: '고객번호' }), cand({ id: 'j1', name: '공동', createdBy: other }), cand({ id: 'x', name: '남의것', createdBy: other })],
-      placesBy: { j1: ['tmod'] },
+      cands: [cand({ id: 'c1', name: '고객번호', mine: true }), cand({ id: 'j1', name: '공동', createdBy: other, mine: true }), cand({ id: 'x', name: '남의것', createdBy: other, mine: false })],
     });
     const sec = await screen.findByRole('heading', { name: '내 후보' }).then((h) => h.closest('section')!);
     await within(sec).findByRole('link', { name: '공동' });
     expect(rowsOf(sec).map((r) => r[0])).toEqual(['고객번호 단어', '공동 단어']);
     cleanup();
     // 발생 위치를 더한 후보도 없으면 섹션 없음
-    open(meOf('tmod'), [], { cands: [cand({ id: 'x', createdBy: other })] });
+    open(meOf('tmod'), [], { cands: [cand({ id: 'x', createdBy: other, mine: false })] });
     await heading();
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole('heading', { name: '내 후보' })).toBeNull();
@@ -366,7 +372,8 @@ describe('수정 1 — 준수 기준 판 · 행 하나만 실패 · 미적용 �
 });
 
 describe('수정 2 — 열람 제한 결재 중 행 · 후보 상세 한 건 실패(TP4G6S8-R01 · R02)', () => {
-  it('[BH-home-023][BH-home-024] 첫 확정 전 결재 중이고 결재 사본을 볼 수 없으면 그 행은 실패 ‘—’ + 다음 행동 ‘열람 제한’ — ‘모델 시작’ · ‘표준 맞추기’를 띄우지 않는다(TP4G6S8-R01)', async () => {
+  // F-1533 — 관리자 단일 영역 시험이라 모델러 담당 시스템 필터(BH-home-024) 태그를 떼었다
+  it('[BH-home-023] 첫 확정 전 결재 중이고 결재 사본을 볼 수 없으면 그 행은 실패 ‘—’ + 다음 행동 ‘열람 제한’ — ‘모델 시작’ · ‘표준 맞추기’를 띄우지 않는다(TP4G6S8-R01)', async () => {
     const h1 = area({ id: 'h1', systemCode: 'HR', name: '급여', tables: 0, bad: 2 }, 'review');
     const compAt = (id: string, q: URLSearchParams) =>
       id === 'h1' ? (q.get('basis') === 'review' ? { status: 403, body: { code: 'FORBIDDEN', message: 'x' } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } }) : { status: 200, body: { tot: 4, bad: 0 } };
@@ -380,16 +387,15 @@ describe('수정 2 — 열람 제한 결재 중 행 · 후보 상세 한 건 실
     expect(last.querySelector('.muted')!.textContent).toBe('열람 제한');
   });
 
-  it('[BH-home-037] 다른 사람 후보 상세 한 건이 500이어도 내 후보는 남는다 — 확인된 후보만, 판정 못한 후보는 넣지 않는다(TP4G6S8-R02)', async () => {
+  it('[BH-home-037][F-1531] 내 후보는 목록 mine으로만 고른다 — 후보마다 상세(candidatesGet)를 부르지 않아 후보가 많아도 늦게 뜨지 않는다', async () => {
     const other = { id: 'other', name: '남' };
-    open(meOf('tmod'), [], {
-      cands: [cand({ id: 'c1', name: '고객번호' }), cand({ id: 'j1', name: '공동', createdBy: other }), cand({ id: 'f1', name: '실패', createdBy: other })],
-      placesBy: { j1: ['tmod'], f1: ['tmod'] },
-      candFail: ['f1'],
-    });
+    const cands = [cand({ id: 'c1', name: '고객번호', mine: true }), cand({ id: 'j1', name: '공동', createdBy: other, mine: true })];
+    for (let i = 0; i < 30; i++) cands.push(cand({ id: `n${i}`, name: `남${i}`, createdBy: other, mine: false }));
+    const { sent } = open(meOf('tmod'), [], { cands, placesBy: { n3: ['tmod'] } });
     const sec = await screen.findByRole('heading', { name: '내 후보' }).then((h) => h.closest('section')!);
     await within(sec).findByRole('link', { name: '공동' });
     expect(rowsOf(sec).map((r) => r[0])).toEqual(['고객번호 단어', '공동 단어']);
+    expect(sent.filter((x) => /^GET \/api\/v1\/candidates\/[^/?]+/.test(x))).toEqual([]);
   });
 });
 
@@ -433,5 +439,62 @@ describe('순수 함수', () => {
     expect(homeLayout({ ...L, hasCands: true }).cols[1]).toEqual(['mine', 'cand']);
     const r = todoRows({ today: '2026-12-03', roles: ['admin'], until: null, roleReqs: [] }).find((x) => x.t === '역할 요청')!;
     expect([r.n, r.go]).toEqual([0, ['사용자·역할', '/settings']]);
+  });
+});
+
+describe('T-P5-006 — 준수율 조회 범위 · 판 검증 · 변경 상한(F-1525 · F-1532 · F-1526)', () => {
+  const erpHr = (): World['systems'] => [
+    { s: sys({ code: 'ERP', name: '통합ERP' }), areas: [area({ id: 'e1', systemCode: 'ERP', name: '인사' })] },
+    { s: sys({ code: 'HR', name: '인사시스템' }), areas: [area({ id: 'h1', systemCode: 'HR', name: '급여' })] },
+  ];
+
+  it('[F-1525][BH-home-024] 모델러 — 보이는 영역(담당 시스템 ERP)의 준수율만 조회한다(HR 영역은 부르지 않음)', async () => {
+    const { sent } = open(meOf('tmod'), [], { systems: erpHr(), comp: { e1: { tot: 4, bad: 0 } } });
+    await heading();
+    await within($('#areas')!).findByRole('link', { name: '인사' });
+    await waitFor(() => expect(sent.some((x) => x.includes('/areas/e1/compliance'))).toBe(true));
+    expect(sent.filter((x) => x.includes('/compliance'))).toEqual(['GET /api/v1/areas/e1/compliance?basis=work']);
+    expect(screen.queryByRole('link', { name: '급여' })).toBeNull();
+  });
+
+  it('[F-1532] 결재 중 영역의 기본 조회가 확정본이 아닌 작업본을 돌려주면(목록 직후 회수) 그 행은 ‘—’이고 영역 목록을 다시 읽는다', async () => {
+    const h1 = area({ id: 'h1', systemCode: 'HR', name: '급여' }, 'review');
+    const basis = (kind: string) => ({ docId: null, kind, official: false, snapshotHash: null, ver: 1 });
+    const compAt = (id: string, q: URLSearchParams) =>
+      id === 'h1' ? (q.get('basis') === 'review' ? { status: 404, body: { code: 'NOT_FOUND', message: 'x' } } : { status: 200, body: { tot: 9, bad: 0, basis: basis('work') } }) : undefined;
+    const { sent } = open(meOf('tadm'), [], { systems: [{ s: sys({ code: 'HR', name: '인사시스템' }), areas: [h1] }], compAt, goal: 85 });
+    await heading();
+    const sec = $('#areas')!;
+    await within(sec).findByRole('link', { name: '급여' });
+    await waitFor(() => expect(sent.filter((x) => x === 'GET /api/v1/systems/HR/areas?bad=true&limit=200').length).toBeGreaterThanOrEqual(2));
+    expect(rowsOf(sec)[0]!.slice(2, 5)).toEqual(['검토', '—', '—']);
+  });
+
+  it('[F-1532] 응답 판이 물은 판과 같으면 그대로 쓴다 — 작업본 · 확정본(판 번호) · 제출 사본 · 기본값(확정본)', () => {
+    expect(compMatches({ basis: 'work' }, { kind: 'work', ver: 2 })).toBe(true);
+    expect(compMatches({ basis: 'confirmed', ver: 3 }, { kind: 'confirmed', ver: 3 })).toBe(true);
+    expect(compMatches({ basis: 'confirmed', ver: 3 }, { kind: 'confirmed', ver: 2 })).toBe(false);
+    expect(compMatches({ basis: 'review' }, { kind: 'review', ver: 2 })).toBe(true);
+    expect(compMatches({ basis: 'review' }, { kind: 'work', ver: 2 })).toBe(false);
+    expect(compMatches({}, { kind: 'confirmed', ver: 1 })).toBe(true);
+    expect(compMatches({}, { kind: 'work', ver: 1 })).toBe(false);
+  });
+
+  it('[F-1526] 사전 변경이 1만 건 상한에 닿아도 기간 시작에 못 닿으면 ‘일부만 셈’ 안내 · 이번 달 ‘N건 이상’', async () => {
+    const { sent } = open(meOf('tadm'), [], { changes: [chg('a', '2026-12-02T02:00:00.000Z')], changesTotal: 20_000, goal: 85, dictTotal: 5 });
+    await heading();
+    expect(await screen.findByText(PARTIAL_CHANGES)).toBeTruthy();
+    const led = await waitLedger();
+    // 같은 항목은 한 번(lastChangeDays) — 상한까지 읽은 쪽 수와 상관없이 1건 ‘이상’
+    expect(led.textContent).toContain('이번 달 1건 이상 변경');
+    expect(sent.filter((x) => x.startsWith('GET /api/v1/dictionary/changes')).length).toBe(CHANGE_PAGES);
+  });
+
+  it('[F-1526] 상한 전에 다 읽으면 안내 없음 · ‘N건 변경’', async () => {
+    open(meOf('tadm'), [], { changes: [chg('a', '2026-12-02T02:00:00.000Z')], goal: 85, dictTotal: 5 });
+    await heading();
+    const led = await waitLedger();
+    expect(led.textContent).toContain('이번 달 1건 변경');
+    expect(screen.queryByText(PARTIAL_CHANGES)).toBeNull();
   });
 });

@@ -5,17 +5,20 @@
  */
 import type { ModelBatchKind } from './model-store.js';
 
-/** 묶음 종류 — 엑셀 정의서(model_def) · DDL(ddl — T-P5-101, W2). 사전 일괄(P3)은 별도 표 */
-export const INTAKE_BATCH_KINDS = ['model_def', 'ddl'] as const;
+/**
+ * 묶음 종류 — 엑셀 정의서(model_def) · DDL(ddl — T-P5-101, W2) · DB 카탈로그(dbcat — T-P5-208 C3-5: 판의 DB에만 있는 테이블을 업무 영역 작업 버전에
+ * 추가, 파일 칸 = ‘DB 카탈로그 <판>’ · 입력 근거 = 판 id, 0044). 사전 일괄(P3)은 별도 표
+ */
+export const INTAKE_BATCH_KINDS = ['model_def', 'ddl', 'dbcat'] as const;
 export type IntakeBatchKind = (typeof INTAKE_BATCH_KINDS)[number];
 
 /**
  * 공유 적용(modelImportsCommit)이 남기는 변경 묶음 종류 — 출처별(W-1 · S-20 ‘엑셀과 같은 규칙’, T-P5-101 TP5101-09).
  * 출처와 상관없이 적용 직전 before_import 시점을 남긴다(이름표 = importCheckpointLabel).
  */
-export const IMPORT_CHANGE_BATCH_KIND = { model_def: 'import_excel', ddl: 'import_ddl' } as const satisfies Record<IntakeBatchKind, ModelBatchKind>;
+export const IMPORT_CHANGE_BATCH_KIND = { model_def: 'import_excel', ddl: 'import_ddl', dbcat: 'import_dbcat' } as const satisfies Record<IntakeBatchKind, ModelBatchKind>;
 
-const IMPORT_SOURCE_LABEL: Readonly<Record<IntakeBatchKind, string>> = { model_def: '엑셀', ddl: 'DDL' };
+const IMPORT_SOURCE_LABEL: Readonly<Record<IntakeBatchKind, string>> = { model_def: '엑셀', ddl: 'DDL', dbcat: 'DB 카탈로그' };
 
 /** before_import 시점 이름표 — ‘엑셀 가져오기 전 — 파일’ · ‘DDL 가져오기 전 — 파일’ */
 export function importCheckpointLabel(kind: IntakeBatchKind, fileName: string): string {

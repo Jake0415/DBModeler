@@ -37,6 +37,8 @@
 | `dbcat.view` | modeler, biz, da, owner, admin, auditor | view |  | 계정의 조회 범위대로 · 구조 정보만 |
 | `dbcat.collect` | modeler, da, admin | sys | 예 |  |
 | `dbcat.source` | admin | org |  |  |
+| `dbcat.import` | modeler, biz | sys |  | 대상 업무 영역의 모델 편집 권한도 함께 — model.edit와 같은 역할(D-164) |
+| `dbcat.archive` | admin, auditor | org |  | 보기만 — 영구 삭제한 시스템의 원천 · 판(C3-1 · D-164) |
 | `dict.view` | * | org |  |  |
 | `dict.request` | modeler, biz, da | org |  |  |
 | `cand.decide` | da | org |  |  |
@@ -95,6 +97,10 @@
 | `dbcat.collect` 추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장 | 통합ERP | ✓ | ✓ | 범위 | ✓ | ✓ | 역할 | 역할 | 역할 | 역할 | 기한 | ✓ | 중지 | ✓ | 역할 |
 | `dbcat.collect` 추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장 | 요구사항관리 | ✓ | 범위 | ✓ | 범위 | 범위 | 역할 | 역할 | 역할 | 역할 | 기한 | 범위 | 중지 | 범위 | 역할 |
 | `dbcat.source` DB 카탈로그 수집 원천 관리 | 대상 없음 | ✓ | 역할 | 역할 | 역할 | 역할 | 역할 | 역할 | 역할 | 역할 | 기한 | 역할 | 중지 | 역할 | 역할 |
+| `dbcat.import` DB에만 있는 테이블을 업무 영역으로 가져오기 | 대상 없음 | 역할 | 역할 | 역할 | ✓ | ✓ | 역할 | 역할 | 역할 | 역할 | 기한 | 역할 | 중지 | ✓ | ✓ |
+| `dbcat.import` DB에만 있는 테이블을 업무 영역으로 가져오기 | 통합ERP | 역할 | 역할 | 역할 | ✓ | ✓ | 역할 | 역할 | 역할 | 역할 | 기한 | 역할 | 중지 | ✓ | ✓ |
+| `dbcat.import` DB에만 있는 테이블을 업무 영역으로 가져오기 | 요구사항관리 | 역할 | 역할 | 역할 | 범위 | 범위 | 역할 | 역할 | 역할 | 역할 | 기한 | 역할 | 중지 | 범위 | 범위 |
+| `dbcat.archive` 삭제한 시스템의 카탈로그 보관 보기 | 대상 없음 | ✓ | 역할 | 역할 | 역할 | 역할 | 역할 | 역할 | ✓ | 역할 | 기한 | 역할 | 중지 | 역할 | 역할 |
 
 ## 권한 판정 — 표준 사전
 

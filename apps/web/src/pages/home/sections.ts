@@ -1,9 +1,10 @@
 /**
  * 홈(SC-55) 섹션 계산 — 업무 영역(목업 home.html 136 ~ 145줄) · 현황(147 ~ 164줄) · 내 후보(168 ~ 169줄) · 사전 변경 · 최근 6주(199 ~ 203줄) ·
  * 머리 판 링크(72줄). 화면과 떨어진 순수 함수 — 받은 값만 쓴다(권한 판정 없음).
- * 계약에 없는 값(영역의 끝나지 않은 연결 신청 — 목업 a.open)은 계산하지 않는다: ‘{번호} 완료 후 확정’ 분기 없음(BH-home-021 · 026 — API 없음, P5).
+ * 영역의 끝나지 않은 연결 신청(목업 a.open)은 홈 집계(homeGetSummary areas[].next linkWait)로 받는다 — ‘{번호} 완료 후 확정’(BH-home-026 · T-P5-006).
  */
-import type { Area, CandKind, CandState, Candidate, DictChange } from '@neodb/api-client';
+import type { Area, CandKind, CandState, Candidate, DictChange, HomeSummary } from '@neodb/api-client';
+import { HOME_TOP, homeLinkWaitText } from '@neodb/domain';
 import { docAge, docLate, STEP_NAME } from '../approvals/apprRules';
 import { fmtAt } from '../audit/rows';
 
@@ -21,6 +22,10 @@ export type NextAct =
   | { k: 'next' }
   | { k: 'empty'; edit: boolean }
   | { k: 'std' }
+  /** 연결 신청 진행 중 — ‘{번호} 완료 후 확정’(목업 a.open · domain homeLinkWaitText, BH-home-026) */
+  | { k: 'wait'; text: string }
+  /** 집계를 읽는 중(busy) · 읽지 못함(fail) — 연결 신청 대기 여부를 모르니 ‘확정 신청’을 보류(HomeAreaRow.next, BH-home-026 · TP5006-02) */
+  | { k: 'hold'; fail: boolean }
   | { k: 'confirm' };
 
 export interface AreaRow {
@@ -47,6 +52,10 @@ export interface AreaInput {
   compFail?: boolean;
   /** canNow(model.edit, { area }) */
   canEdit: boolean;
+  /** 홈 집계(homeGetSummary areas[].next)가 linkWait이면 볼 수 있는 연결 신청 번호(빈 목록 = 볼 수 없는 신청만). 아니면 undefined */
+  linkWait?: readonly string[] | undefined;
+  /** 홈 집계를 아직 못 받음(busy) · 실패(fail) — 그동안 ‘확정 신청’ 대신 보류. 집계를 받았으면 undefined */
+  linkHold?: 'busy' | 'fail' | undefined;
 }
 
 /** 업무 영역 표 한 줄(목업 137 ~ 143줄) — 엔터티 수 = tables */
@@ -66,6 +75,8 @@ export function areaRow(i: AreaInput, goal: number | null, today: string): AreaR
   } else if (st === 'confirmed') next = { k: 'next' };
   else if (!a.tables) next = { k: 'empty', edit: i.canEdit };
   else if (bad) next = { k: 'std' };
+  else if (i.linkWait) next = { k: 'wait', text: homeLinkWaitText(i.linkWait) };
+  else if (i.linkHold) next = { k: 'hold', fail: i.linkHold === 'fail' };
   else next = { k: 'confirm' };
   const below = !!i.comp && i.comp.tot > 0 && goal !== null && i.comp.rate !== null && i.comp.rate < goal;
   return { id: a.id, name: a.name, sys: i.sys.name, dbms: i.sys.dbms.split(' ')[0] ?? i.sys.dbms, state: st, stage, comp: i.comp, compFail: !!i.compFail, below, next };
@@ -99,6 +110,8 @@ export interface LedgerInput {
   liveHref: string;
   dict: number | null;
   month: number | null;
+  /** 변경 이력을 상한까지만 읽어 이번 달 건수가 일부만 센 값(F-1526) — ‘N건 이상’ */
+  monthPartial?: boolean;
   cand: number | null;
 }
 
@@ -125,7 +138,7 @@ export function ledgerRows(i: LedgerInput): LedgerRow[] {
   }
   if (i.live !== null) R.push({ label: '진행 중 결재', href: i.liveHref, value: String(i.live), basis: null, gap: null });
   if (i.areas) R.push({ label: '확정된 업무 영역', href: '#areas', value: `${i.areas.confirmed}/${i.areas.total}`, basis: null, gap: judge(false, `검토 중 ${i.areas.review}`) });
-  if (i.dict !== null) R.push({ label: '표준 사전 항목', href: '/dictionary', value: String(i.dict), basis: null, gap: i.month === null ? null : judge(false, `이번 달 ${i.month}건 변경`) });
+  if (i.dict !== null) R.push({ label: '표준 사전 항목', href: '/dictionary', value: String(i.dict), basis: null, gap: i.month === null ? null : judge(false, `이번 달 ${i.month}건${i.monthPartial ? ' 이상' : ''} 변경`) });
   if (i.cand !== null) R.push({ label: '후보 큐 대기', href: '/candidates', value: String(i.cand), basis: null, gap: null });
   return R;
 }
@@ -192,9 +205,49 @@ const KIND: Readonly<Record<CandKind, string>> = { word: '단어', term: '용어
 const STATE: Readonly<Record<CandState, string>> = { open: '판단 대기', converting: '신청 전환', done: '등록 완료', rejected: '반려', guided: '기존 표준어 안내' };
 
 /**
- * 내 후보(목업 168 ~ 169 · 179줄 c.loc.some(l => l.by === ME.id)) — 내가 등록했거나 발생 위치를 더한 후보(placedBy = 후보 id → 위치를 더한 사람 id).
- * 없으면 빈 배열(섹션 없음)
+ * 내 후보(목업 168 ~ 169 · 179줄 c.loc.some(l => l.by === ME.id)) — 내가 등록했거나 발생 위치를 더한 후보.
+ * 목록의 mine(서버 판정 — 등록 또는 위치 추가, F-1531)을 쓰고, 내가 등록한 후보는 mine이 없어도 넣는다. 없으면 빈 배열(섹션 없음)
  */
-export function myCands(list: readonly Candidate[], me: string, placedBy: ReadonlyMap<string, readonly string[]> = new Map()): MyCand[] {
-  return list.filter((c) => c.createdBy.id === me || !!placedBy.get(c.id)?.includes(me)).map((c) => ({ id: c.id, name: c.name, kind: KIND[c.kind], state: c.state, label: STATE[c.state] }));
+export function myCands(list: readonly Candidate[], me: string): MyCand[] {
+  return list.filter((c) => c.mine || c.createdBy.id === me).map((c) => ({ id: c.id, name: c.name, kind: KIND[c.kind], state: c.state, label: STATE[c.state] }));
+}
+
+/**
+ * SSO 시작 화면 ‘최근 업무 영역’(F-1471) — IdP에서 /?start=recent로 돌아오면 사람을 안 뒤 그 사람이 마지막에 연 영역으로(login startPath와 같은 규칙).
+ * start=recent가 아니면 null(홈 그대로)
+ */
+export function recentStartPath(search: string, lastArea: string): string | null {
+  if (new URLSearchParams(search).get('start') !== 'recent') return null;
+  return lastArea ? `/model?area=${encodeURIComponent(lastArea)}` : '/model';
+}
+
+/** 막힘 사유 한 줄 — 글이 하나면 head = 실제 문구 · docs = 문서 번호(최대 3), 여럿이면 head = 유형 · sub = 글 · 문서(최대 3) · more = 남은 건수 */
+export interface BlockItem {
+  head: string;
+  n: number;
+  docs: string[];
+  sub: Array<{ text: string; doc: string }>;
+  more: number;
+}
+
+const BLOCK_SUB = 3;
+
+/**
+ * 막힘 사유(목업 home.html 188 ~ 196줄 reasonLi · BH-home-040) — 홈 집계 blocks(유형 · 문서 수 · 글마다 문서 번호 최대 3 + 나머지 수)를
+ * 문서 수 순 상위 5개 줄로. 글이 여럿이면 하위 목록은 (글, 문서) 쌍 앞 3개, 넘치면 ‘외 N건 — 결재함에서 보기’(more)
+ */
+export function blockItems(blocks: NonNullable<HomeSummary['blocks']>): BlockItem[] {
+  return blocks
+    .slice()
+    .sort((a, b) => b.n - a.n)
+    .slice(0, HOME_TOP)
+    .map((b) => {
+      if (b.texts.length === 1) {
+        const t = b.texts[0]!;
+        return { head: t.text, n: b.n, docs: t.docs.slice(0, BLOCK_SUB), sub: [], more: 0 };
+      }
+      const inst = b.texts.flatMap((t) => t.docs.map((doc) => ({ text: t.text, doc })));
+      const total = b.texts.reduce((s, t) => s + t.docs.length + t.more, 0);
+      return { head: b.kind, n: b.n, docs: [], sub: inst.slice(0, BLOCK_SUB), more: Math.max(0, total - BLOCK_SUB) };
+    });
 }

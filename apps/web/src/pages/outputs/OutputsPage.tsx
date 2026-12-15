@@ -24,10 +24,11 @@ import { confirmedVerOf, dlWhyOf, exportAccessOf, hiddenOf } from '../ddl/ddlRul
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import type { EntitySnap, RelationSnap } from '@neodb/model-doc';
-import { attrPrivacy, privacyCells, privacyColumns, typeStr, type DomainSecurityLookup } from '@neodb/rules';
+import { attrPrivacy, canUser, privacyCells, privacyColumns, typeStr, type DomainSecurityLookup } from '@neodb/rules';
+import { CatOutCards } from './CatOutCards';
 import { useDomainSecurity } from '../model/privacy/domainSecurity';
 import { getSnapshot } from '../model-confirm/modelVersionsPort';
-import { meToActor } from '../../session/access';
+import { meToActor, rulesCtxFor } from '../../session/access';
 import { leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import {
   OUT_CARDS,
@@ -322,6 +323,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
   const areaName = area!.name;
   const sysCode = system!.code;
+  // DB 카탈로그 산출물 묶음(BH-outputs-033) — 볼 권한(dbcat.view)이 있을 때만
+  const showCatOut = useMemo(() => {
+    const a = meToActor(me);
+    return canUser(rulesCtxFor(a, today), a, 'dbcat.view', { system: sysCode });
+  }, [me, today, sysCode]);
   useEffect(() => {
     // 기준을 읽는 중 · 읽지 못함 — 앞 버전이 트리에 남지 않게 비운다
     if (!compQ.data) return publishTree(null);
@@ -577,6 +583,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                   </div>
                 </div>
               </div>
+              {showCatOut && <CatOutCards code={sysCode} />}
               <div className="section-t">최근 만든 산출물</div>
               <table className="tbl">
                 <thead>

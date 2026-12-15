@@ -29,6 +29,7 @@ describe('[D-161] 이동 RPC 결과 분류', () => {
     [200, 'invalid', { kind: 'unknown', why: 'malformed' }],
     [200, '{"entityId":"E","in":{},"out":{}}', { kind: 'unknown', why: 'malformed' }],
     [503, '{"code":"unavailable"}', { kind: 'unknown', why: 'unavailable' }],
+    [503, '{"code":"audit_failed"}', { kind: 'unknown', why: 'unavailable' }],
     [500, '{"code":"audit_failed"}', { kind: 'failed', status: 500, failure: { code: 'audit_failed' } }],
     [423, '{"code":"locked"}', { kind: 'failed', status: 423, failure: { code: 'locked' } }],
   ] as const)('[ERD-06] collab %s %s 응답 분류', async (status, body, expected) => {

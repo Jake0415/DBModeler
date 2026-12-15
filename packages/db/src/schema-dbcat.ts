@@ -20,6 +20,8 @@ export const DBCAT_SOURCE_STATUSES_DB = ['active', 'stopped'] as const;
 export const DBCAT_DBMS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
 /** 수집 방식 — 파일(C1) · DDL 파일(C3) · 접속(C4) */
 export const DBCAT_METHODS_DB = ['file', 'ddl', 'conn'] as const;
+/** 판 형식 — domain DBCAT_SNAPSHOT_FMTS(파일 · 접속 판 v1, DDL 판 ddl — C3 §2-3) */
+export const DBCAT_SNAPSHOT_FMTS_DB = ['v1', 'ddl'] as const;
 export const DBCAT_TABLE_TYPES_DB = ['TABLE', 'VIEW', 'MVIEW'] as const;
 export const DBCAT_CONS_TYPES_DB = ['P', 'U', 'R', 'C'] as const;
 export const DBCAT_RUN_KINDS_DB = ['match', 'conform'] as const;
@@ -52,9 +54,16 @@ export const dbcatSources = dbcat.table(
     createdBy: text('created_by'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     updatedBy: text('updated_by'),
+    /**
+     * 보관 사본(T-P5-208 C3-6 · F-036 · 0044) — 시스템을 영구 삭제하면(catalog.reserved_system_codes에 행이 생김) 트리거 dbcat.source_archive가
+     * 그 시스템 이름 · 영구 삭제일을 적는다. 시스템 행이 사라져도 보관 화면에 이름을 보이기 위해. 한 번 적으면 바꾸지 않는다(sources_fixed). 둘 다 있거나 둘 다 없다.
+     */
+    sysNameSnapshot: text('sys_name_snapshot'),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
   },
   (t) => [
     uniqueIndex('sources_sys_env_uq').on(t.systemCode, t.env),
+    check('sources_arch_ck', sql`(${t.sysNameSnapshot} is null) = (${t.archivedAt} is null) and (${t.sysNameSnapshot} is null or btrim(${t.sysNameSnapshot}) <> '')`),
     check('sources_code_ck', sql`${t.systemCode} ~ '^[A-Z][A-Z0-9]{1,9}$'`),
     check('sources_id_ck', sql`${t.id} = 'SRC-' || ${t.systemCode} || '-' || ${t.env}`),
     check('sources_env_ck', sql`${t.env} in ${list(DBCAT_ENV_CODES_DB)}`),
@@ -108,7 +117,7 @@ export const dbcatSnapshots = dbcat.table(
     sourceId: text('source_id').notNull(),
     seq: integer('seq').notNull(),
     method: text('method', { enum: DBCAT_METHODS_DB }).notNull().default('file'),
-    fmt: text('fmt').notNull().default('v1'),
+    fmt: text('fmt', { enum: DBCAT_SNAPSHOT_FMTS_DB }).notNull().default('v1'),
     fingerprint: text('fingerprint').notNull(),
     files: jsonb('files').notNull(),
     counts: jsonb('counts').notNull(),
@@ -121,6 +130,7 @@ export const dbcatSnapshots = dbcat.table(
     uniqueIndex('snapshots_source_seq_uq').on(t.sourceId, t.seq),
     check('snapshots_seq_ck', sql`${t.seq} > 0`),
     check('snapshots_method_ck', sql`${t.method} in ${list(DBCAT_METHODS_DB)}`),
+    check('snapshots_fmt_ck', sql`${t.fmt} in ${list(DBCAT_SNAPSHOT_FMTS_DB)} and (${t.method} = 'ddl') = (${t.fmt} = 'ddl')`),
     check('snapshots_json_ck', sql`jsonb_typeof(${t.files}) = 'array' and jsonb_typeof(${t.counts}) = 'object' and jsonb_typeof(${t.warns}) = 'array'`),
   ],
 );

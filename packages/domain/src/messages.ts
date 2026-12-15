@@ -143,6 +143,15 @@ export const MESSAGES = {
   'error.dbcat.previewNotReady': { kind: 'failure', text: '판을 저장하지 않았습니다. 파일을 아직 읽고 있거나 읽지 못했습니다. 미리보기가 끝난 뒤 다시 저장하세요' },
   'error.dbcat.writeLocked': { kind: 'failure', text: '{action}하지 않았습니다. 지금 이 시스템 · 원천은 수집 · 원천 변경을 할 수 없습니다. 안내된 이유를 확인하세요' },
   'error.dbcat.codeHeld': { kind: 'failure', text: '예약을 풀지 않았습니다. 이 코드의 DB 카탈로그 원천 · 판이 보관되어 있어 옛 판이 같은 코드의 새 시스템에 붙을 수 있습니다. 새 시스템은 다른 코드로 등록하세요' },
+  // DB 카탈로그 C3(T-P5-208) — 목업에 같은 상황 문구가 있는 것은 글자 그대로(notice)
+  'error.dbcat.ddlInvalid': { kind: 'failure', text: '판을 저장하지 않았습니다. DDL 파일에 막는 문제 {count}건이 남아 있습니다. 파일 · 줄 번호를 보고 고친 뒤 다시 올리세요' },
+  'error.dbcat.mixedFormat': { kind: 'notice', text: 'CSV와 DDL 파일을 함께 올릴 수 없습니다 — 한 가지 방식만 고르세요', mockup: { file: 'db-catalog.html', line: 360 } },
+  'error.dbcat.importForbidden': { kind: 'notice', text: '모델로 가져오기는 이 시스템 업무 영역의 편집 권한이 있는 사람(모델러 · 업무 담당자)이 합니다', mockup: { file: 'assets/dbcat.js', line: 827 } },
+  'error.dbcat.snapshotNotLatest': { kind: 'notice', text: '최신 판에서만 가져올 수 있습니다 — 판을 최신으로 바꾸세요', mockup: { file: 'assets/dbcat.js', line: 830 } },
+  'error.dbcat.importStale': { kind: 'notice', text: '그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요', mockup: { file: 'assets/dbcat.js', line: 858 } },
+  'error.dbcat.importEmpty': { kind: 'notice', text: '가져올 테이블을 고르세요', mockup: { file: 'db-catalog.html', line: 235 } },
+  'error.dbcat.areaMismatch': { kind: 'notice', text: '대상 업무 영역이 판의 시스템에 없습니다 — 같은 시스템의 업무 영역을 고르세요', mockup: { file: 'assets/dbcat.js', line: 832 } },
+  'error.dbcat.archiveForbidden': { kind: 'notice', text: '삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다', mockup: { file: 'db-catalog.html', line: 92 } },
   'error.output.gateBlocked': { kind: 'failure', text: '내려받지 않았습니다. 출력 전 점검에 차단 항목 {count}건이 있습니다. 차단 항목을 고친 뒤 다시 내려받으세요' },
   // 모델 확정 신청(T-P2-601)
   'error.model.frozen': { kind: 'failure', text: '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요' },

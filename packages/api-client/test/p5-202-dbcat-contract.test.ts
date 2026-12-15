@@ -108,7 +108,15 @@ describe('dbcat 계약 조각 — operation · x-perm · x-errors', () => {
       'POST /api/v1/dbcat/sources/{sourceId}/stop dbcatStopSource "dbcat.source"',
       'POST /api/v1/systems/{code}/dbcat/sources dbcatCreateSource "dbcat.source"',
       'PUT /api/v1/dbcat/sources/{sourceId}/exclusions dbcatSaveExclusions "dbcat.source"',
-    ]);
+      // T-P5-208 C3 — 가져오기 2 · 보관 5(p5-208-dbcat-c3-contract 시험이 자세히 본다)
+      'GET /api/v1/dbcat/archive/snapshots/{snapshotId}/diff dbcatDiffArchivedSnapshots "dbcat.archive"',
+      'GET /api/v1/dbcat/archive/snapshots/{snapshotId}/table dbcatGetArchivedTable "dbcat.archive"',
+      'GET /api/v1/dbcat/archive/snapshots/{snapshotId}/tables dbcatListArchivedTables "dbcat.archive"',
+      'GET /api/v1/dbcat/archive/sources dbcatListArchivedSources "dbcat.archive"',
+      'GET /api/v1/dbcat/archive/sources/{sourceId}/snapshots dbcatListArchivedSnapshots "dbcat.archive"',
+      'POST /api/v1/dbcat/snapshots/{snapshotId}/import dbcatImport "dbcat.import"',
+      'POST /api/v1/dbcat/snapshots/{snapshotId}/import-preview dbcatImportPreview "dbcat.import"',
+    ].sort());
   });
 
   it('[BH-db-catalog-002][BH-db-catalog-004][BH-db-catalog-010] 권한 id는 PERMS에 있고(권한표 변경 없음) 범위 · 표시 규칙을 설명에 적는다', () => {
@@ -253,7 +261,7 @@ describe('dbcat 계약 조각 — operation · x-perm · x-errors', () => {
     const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 23개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 30개'); // C1 · C2 23개 + C3 7개(T-P5-208)
     expect(code).toBe(0);
   });
 });

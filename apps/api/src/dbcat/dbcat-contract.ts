@@ -99,7 +99,9 @@ export const DBCAT_SCHEMAS = {
     "additionalProperties": false,
     "required": [
       "collect",
-      "source"
+      "source",
+      "import",
+      "archive"
     ],
     "properties": {
       "collect": {
@@ -107,9 +109,16 @@ export const DBCAT_SCHEMAS = {
       },
       "source": {
         "type": "boolean"
+      },
+      "import": {
+        "$ref": "#/components/schemas/DbcatImportGate"
+      },
+      "archive": {
+        "type": "boolean",
+        "description": "dbcat.archive(Admin · 감리) — false면 머리의 [삭제한 시스템 보관] 숨김"
       }
     },
-    "description": "이 계정 · 이 시스템의 표시 판정. view 없음은 403(화면 대신 ‘볼 권한 없음’ 안내). collect 없음 = 수집 버튼 흐리게 + 이유(숨김 아님). source 없음(false) = [원천 관리] 숨김"
+    "description": "이 계정 · 이 시스템의 표시 판정. view 없음은 403(화면 대신 ‘볼 권한 없음’ 안내). collect 없음 = 수집 버튼 흐리게 + 이유(숨김 아님). source 없음(false) = [원천 관리] 숨김 · import = 모델로 가져오기 표시(DbcatImportGate) · archive = [삭제한 시스템 보관] 보임(T-P5-208)"
   },
   "DbcatSysRef": {
     "type": "object",
@@ -526,9 +535,13 @@ export const DBCAT_SCHEMAS = {
       },
       "cons": {
         "type": "string"
+      },
+      "ddl": {
+        "type": "string",
+        "description": "DDL 읽기 — 읽은 파일 이름(‘, ’로 이음)"
       }
     },
-    "description": "종류 → 파일 이름(판별된 것만)"
+    "description": "종류 → 파일 이름(판별된 것만). DDL 미리보기는 ddl 하나"
   },
   "DbcatPreview": {
     "type": "object",
@@ -548,7 +561,8 @@ export const DBCAT_SCHEMAS = {
       "diff",
       "createdAt",
       "createdBy",
-      "expiresAt"
+      "expiresAt",
+      "method"
     ],
     "properties": {
       "id": {
@@ -632,9 +646,17 @@ export const DBCAT_SCHEMAS = {
       "expiresAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "method": {
+        "type": "string",
+        "enum": [
+          "file",
+          "ddl"
+        ],
+        "description": "읽은 방식 — file = CSV · 엑셀(domain dbcatParse), ddl = .sql · .ddl(@neodb/rules dbcatDdlParse — T-P5-101 파서). 판의 method로 그대로 저장된다"
       }
     },
-    "description": "미리보기(저장하지 않은 읽기 결과). CSV만이면 올리기 응답에서 바로 ready, 엑셀(.xlsx)이 있으면 reading → worker가 시트를 행 배열로 바꿔 domain dbcatParseRows(CSV와 같은 막음/경고)로 판정 → ready · failed. ok · counts · diff는 ready 전에는 null. fingerprint = 만든 때의 원천 id · 스키마 지문(domain dbcatFingerprint) — 판 저장 요청에 그대로 보낸다"
+    "description": "미리보기(저장하지 않은 읽기 결과). CSV만이면 올리기 응답에서 바로 ready, 엑셀(.xlsx)이 있으면 reading → worker가 시트를 행 배열로 바꿔 domain dbcatParseRows(CSV와 같은 막음/경고)로 판정 → ready · failed. ok · counts · diff는 ready 전에는 null. fingerprint = 만든 때의 원천 id · 스키마 지문(domain dbcatFingerprint) — 판 저장 요청에 그대로 보낸다 · method = ddl이면 .sql · .ddl을 @neodb/rules dbcatDdlParse로 읽은 결과(kinds.ddl = 파일 이름, 데이터 모양은 CSV 판과 같고 행 수 · 통계 칸만 빔, 저장하면 판 fmt = ddl — C3 §2-3 · D-167)"
   },
   "DbcatSnapshot": {
     "type": "object",
@@ -674,8 +696,10 @@ export const DBCAT_SCHEMAS = {
       },
       "fmt": {
         "type": "string",
+        "description": "판 형식(domain DBCAT_SNAPSHOT_FMTS · dbcatSnapshotFmt) — 파일 · 접속 판 v1, DDL 판(method ddl) ddl(C3 §2-3). DB snapshots_fmt_ck가 method ddl ⇔ fmt ddl을 지킨다",
         "enum": [
-          "v1"
+          "v1",
+          "ddl"
         ]
       },
       "files": {
@@ -2014,6 +2038,416 @@ export const DBCAT_SCHEMAS = {
       }
     },
     "description": "비교에 실제로 쓴 영역 하나(domain DbcatRunRef) — 재사용 키 dbcatMatchRunKey의 입력. label = 실제 기준 글"
+  },
+  "DbcatImportGate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "role",
+      "why"
+    ],
+    "properties": {
+      "role": {
+        "type": "boolean"
+      },
+      "why": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "description": "가져오기 표시 판정(C3 §1 3단) — role=false: dbcat.import 역할 없음 → 고르기 칸 · [모델로 가져오기] 숨김 + 안내(domain DBCAT_IMPORT_WHY.role). role=true · why 있음: 담당 밖 시스템 · 사용 중지 · 최신 판 아님 · 가져올 영역 없음 → 흐리게 + why. role=true · why=null: 가져올 수 있음"
+  },
+  "DbcatImportVerdict": {
+    "type": "string",
+    "enum": [
+      "add",
+      "skip",
+      "out"
+    ],
+    "description": "domain DBCAT_IMPORT_VERDICTS — 추가 · 건너뜀(같은 시스템 어느 영역의 작업본 · 확정본에 같은 물리명, 대소문자 무시) · 뺌(뷰 · 구체화 뷰 · 제외 규칙)"
+  },
+  "DbcatImportPreviewRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "areaId",
+      "tables"
+    ],
+    "properties": {
+      "areaId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "대상 업무 영역 — 판 원천의 시스템 소속 · 사용 중이어야 한다(아니면 422 DBCAT_AREA_MISMATCH)"
+      },
+      "tables": {
+        "type": "array",
+        "maxItems": 2000,
+        "items": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "description": "고른 테이블 ‘스키마.테이블’(판의 원래 철자). 비면 422 DBCAT_IMPORT_EMPTY"
+      }
+    }
+  },
+  "DbcatImportPlanTable": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "key",
+      "s",
+      "t",
+      "cm",
+      "cols",
+      "verdict",
+      "why"
+    ],
+    "properties": {
+      "key": {
+        "type": "string"
+      },
+      "s": {
+        "type": "string"
+      },
+      "t": {
+        "type": "string"
+      },
+      "cm": {
+        "type": "string"
+      },
+      "cols": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "verdict": {
+        "$ref": "#/components/schemas/DbcatImportVerdict"
+      },
+      "why": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "건너뜀 · 뺌 이유 — 같은 물리명이 열람 밖 영역이면 영역 이름 대신 ‘열람 권한 밖의 업무 영역’(domain DBCAT_IMPORT_WHY.hiddenArea)"
+      }
+    }
+  },
+  "DbcatImportParent": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "kind",
+      "key",
+      "id"
+    ],
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "table",
+          "entity"
+        ]
+      },
+      "key": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "kind table — 함께 가져오는 테이블 ‘스키마.테이블’"
+      },
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "kind entity — 그 영역의 기존 엔터티 id"
+      }
+    },
+    "description": "domain DbcatImportParent — 테이블 · 관계는 스키마.테이블로 식별(같은 이름이 다른 스키마에 있어도 부모를 잘못 잇지 않게)"
+  },
+  "DbcatImportPlanRel": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "child",
+      "k",
+      "parent",
+      "ident",
+      "mandatory"
+    ],
+    "properties": {
+      "child": {
+        "type": "string"
+      },
+      "k": {
+        "type": "string",
+        "description": "FK 제약 이름"
+      },
+      "parent": {
+        "$ref": "#/components/schemas/DbcatImportParent"
+      },
+      "ident": {
+        "type": "boolean",
+        "description": "식별 = FK 컬럼이 모두 PK"
+      },
+      "mandatory": {
+        "type": "boolean",
+        "description": "필수 = FK 컬럼이 모두 필수"
+      }
+    }
+  },
+  "DbcatImportCounts": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "add",
+      "skip",
+      "out",
+      "rels",
+      "fkOnly"
+    ],
+    "properties": {
+      "add": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "skip": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "out": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "rels": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "fkOnly": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "관계 없이 속성에 ‘FK 후보’ 표시만 한 FK"
+      }
+    }
+  },
+  "DbcatImportPlan": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "snapshotId",
+      "sourceId",
+      "systemCode",
+      "areaId",
+      "areaName",
+      "ver",
+      "rev",
+      "sig",
+      "tables",
+      "rels",
+      "counts"
+    ],
+    "properties": {
+      "snapshotId": {
+        "type": "string"
+      },
+      "sourceId": {
+        "type": "string"
+      },
+      "systemCode": {
+        "type": "string",
+        "description": "판 원천의 시스템(요청이 아니라 판에서 정함)"
+      },
+      "areaId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "areaName": {
+        "type": "string"
+      },
+      "ver": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "대상 영역 작업 중 버전"
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "그 버전 저장본 rev — 실행 요청에 그대로"
+      },
+      "sig": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "계획 서명(domain dbcatImportSig — 원천 · 판 · 시스템 · 영역 · 버전 · rev · 테이블별 판정 · 관계 부모). 실행 요청에 그대로"
+      },
+      "tables": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/DbcatImportPlanTable"
+        }
+      },
+      "rels": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/DbcatImportPlanRel"
+        }
+      },
+      "counts": {
+        "$ref": "#/components/schemas/DbcatImportCounts"
+      }
+    },
+    "description": "가져오기 계획(저장하지 않음) — 기존 테이블 · 관계는 바꾸지 않고 추가만(RV-R01 DDL 가져오기와 같은 규칙)"
+  },
+  "DbcatImportRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "areaId",
+      "tables",
+      "sig",
+      "rev"
+    ],
+    "properties": {
+      "areaId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "대상 업무 영역 — 판 원천의 시스템 소속 · 사용 중이어야 한다(아니면 422 DBCAT_AREA_MISMATCH)"
+      },
+      "tables": {
+        "type": "array",
+        "maxItems": 2000,
+        "items": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "description": "고른 테이블 ‘스키마.테이블’(판의 원래 철자). 비면 422 DBCAT_IMPORT_EMPTY"
+      },
+      "sig": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  },
+  "DbcatImportResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "importId",
+      "areaId",
+      "ver",
+      "changeBatchId",
+      "viewName",
+      "counts"
+    ],
+    "properties": {
+      "importId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "model-imports 이력 한 건(kind dbcat) — modelImportsGet · modelImportsUndo로 이어진다"
+      },
+      "areaId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "ver": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "changeBatchId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "model.change_batches(kind import_dbcat) — 가져오기 묶음 id(만든 엔터티 · 속성 · 관계 · 보기에 단다)"
+      },
+      "viewName": {
+        "type": "string",
+        "description": "domain dbcatImportViewName — ‘가져온 테이블 (DB 카탈로그 <판>)’"
+      },
+      "counts": {
+        "$ref": "#/components/schemas/DbcatImportCounts"
+      }
+    }
+  },
+  "DbcatArchivedSource": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "systemCode",
+      "sysName",
+      "archivedAt",
+      "env",
+      "dbms",
+      "schemas",
+      "snapCount",
+      "lastSnap"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^SRC-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)$"
+      },
+      "systemCode": {
+        "type": "string"
+      },
+      "sysName": {
+        "type": "string",
+        "description": "영구 삭제 때 남긴 시스템 이름 사본(dbcat.sources.sys_name_snapshot)"
+      },
+      "archivedAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "영구 삭제일(dbcat.sources.archived_at)"
+      },
+      "env": {
+        "$ref": "#/components/schemas/DbcatEnv"
+      },
+      "dbms": {
+        "$ref": "#/components/schemas/DbcatDbms"
+      },
+      "schemas": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "snapCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "lastSnap": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DbcatSnapRef"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "description": "보관 원천 — 시스템 목록에 없는 코드(영구 삭제 끝)의 원천. 고르기 글 = domain dbcatArchiveLabel(‘<시스템 이름>(<코드>) · 환경 · 스키마’)"
+  },
+  "DbcatArchivedSourceList": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/DbcatArchivedSource"
+        }
+      }
+    },
+    "description": "없으면 빈 목록 — 화면 ‘보관된 카탈로그가 없습니다’"
   }
 } as const;
 
@@ -2238,7 +2672,7 @@ export const DBCAT_OPS = {
   },
   "dbcatCreatePreview": {
     "summary": "카탈로그 파일 올리기 → 미리보기",
-    "description": "BH-db-catalog-012 · 014 · 015 · 016 · 035. **읽기 전에** Content-Length · 파일 크기 합계가 100MB(domain DBCAT_LIMIT.bytes)를 넘으면 413 DBCAT_FILE_TOO_LARGE(본문을 읽지 않음, R-08). CSV · xlsx가 아닌 파일은 400 DBCAT_FILE_TYPE(field files). 파일은 업로드 검사(quarantine)를 거친다. CSV만이면 domain dbcatDecode(엄격 UTF-8 → CP949) → dbcatParse로 바로 판정해 201(status ready). 엑셀이 있으면 202(status reading) — worker(apps/worker, exceljs)가 첫 시트를 행 배열로 바꿔 dbcatParseRows로 같은 막음/경고를 만든 뒤 ready · failed(조정자 답 2026-12-15 (가)). 막음이 있어도 미리보기는 만든다(ok=false, blocks). 미리보기는 저장하지 않고 원천 지문에 묶인다(R-04) · 만든 사람만 읽는다 · 1시간 뒤 사라진다. 원천 수집 중지 · 시스템 사용 중지/삭제면 409 DBCAT_WRITE_LOCKED. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why).",
+    "description": "BH-db-catalog-012 · 014 · 015 · 016 · 035. **읽기 전에** Content-Length · 파일 크기 합계가 100MB(domain DBCAT_LIMIT.bytes)를 넘으면 413 DBCAT_FILE_TOO_LARGE(본문을 읽지 않음, R-08). CSV · xlsx가 아닌 파일은 400 DBCAT_FILE_TYPE(field files). 파일은 업로드 검사(quarantine)를 거친다. CSV만이면 domain dbcatDecode(엄격 UTF-8 → CP949) → dbcatParse로 바로 판정해 201(status ready). 엑셀이 있으면 202(status reading) — worker(apps/worker, exceljs)가 첫 시트를 행 배열로 바꿔 dbcatParseRows로 같은 막음/경고를 만든 뒤 ready · failed(조정자 답 2026-12-15 (가)). 막음이 있어도 미리보기는 만든다(ok=false, blocks). 미리보기는 저장하지 않고 원천 지문에 묶인다(R-04) · 만든 사람만 읽는다 · 1시간 뒤 사라진다. 원천 수집 중지 · 시스템 사용 중지/삭제면 409 DBCAT_WRITE_LOCKED. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why). **DDL 파일(C3 · T-P5-208)**: .sql · .ddl이면 @neodb/rules dbcatDdlParse(T-P5-101 parseDdl을 부름 — 프런트 · 서버 같은 함수)로 동기 판정해 201(status ready · method ddl · kinds.ddl). 파일 형식은 domain dbcatUploadKind로 먼저 본다 — CSV · 엑셀과 DDL을 함께 올리면 422 DBCAT_MIXED_FORMAT(읽지 않음, 한 판은 한 방식), 모르는 꼬리는 400 DBCAT_FILE_TYPE. 인코딩 · 100MB · 원천 지문 · 권한은 CSV와 같다. DDL 막는 문제(닫히지 않은 따옴표 · 주석, 괄호 짝, 타입 인수, 같은 테이블 · 컬럼 두 번, 제약 컬럼 목록 · REFERENCES 없음, CREATE TABLE 없음, 모두 원천 스키마 밖)는 blocks에 ‘<파일> <줄>행: 이유’로 — 미리보기는 만든다(ok=false).",
     "params": {
       "sourceId": {
         "name": "sourceId",
@@ -2318,7 +2752,7 @@ export const DBCAT_OPS = {
   },
   "dbcatSaveSnapshot": {
     "summary": "판으로 저장",
-    "description": "BH-db-catalog-017 · 037 · 038. 저장 직전 다시 본다: 미리보기의 원천 · 지문이 지금 원천(domain dbcatFingerprint)과 요청 fingerprint와 모두 같아야 한다 — 다르면 409 DBCAT_PREVIEW_CHANGED(R-04). 미리보기가 reading · failed면 409 DBCAT_PREVIEW_NOT_READY, 막음이 남았으면 422 DBCAT_BLOCKED(detail.blocks). 권한 · 원천 수집 중지 · 시스템 상태는 dbcatWriteGate(403 · 409 DBCAT_WRITE_LOCKED). 새 판 id = CAT-<원천 꼬리>-<seq>(원천을 잠그고 seq + 1), 판 · 판 행을 한 트랜잭션에 넣고 감사 ‘DB 카탈로그 판 저장’(실패하면 되돌림 — 500 SERVER_AUDIT_FAILED). 응답 diff = 이전 판 대비(첫 판이면 null). 판은 불변. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why).",
+    "description": "BH-db-catalog-017 · 037 · 038. 저장 직전 다시 본다: 미리보기의 원천 · 지문이 지금 원천(domain dbcatFingerprint)과 요청 fingerprint와 모두 같아야 한다 — 다르면 409 DBCAT_PREVIEW_CHANGED(R-04). 미리보기가 reading · failed면 409 DBCAT_PREVIEW_NOT_READY, 막음이 남았으면 422 DBCAT_BLOCKED(detail.blocks). 권한 · 원천 수집 중지 · 시스템 상태는 dbcatWriteGate(403 · 409 DBCAT_WRITE_LOCKED). 새 판 id = CAT-<원천 꼬리>-<seq>(원천을 잠그고 seq + 1), 판 · 판 행을 한 트랜잭션에 넣고 감사 ‘DB 카탈로그 판 저장’(실패하면 되돌림 — 500 SERVER_AUDIT_FAILED). 응답 diff = 이전 판 대비(첫 판이면 null). 판은 불변. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why). DDL 미리보기(method ddl)를 저장하면 판 method = ddl · fmt = ddl(C3 §2-3 · D-167 — 파일 · 접속 판만 v1) · files = 올린 .sql · .ddl(이름 · 크기 · 해시), 감사 ‘DB 카탈로그 판 저장’ 이유에 ‘DDL 파일’. DDL 미리보기에 막는 문제가 남으면 422 DBCAT_DDL_INVALID(detail.blocks — CSV 막음 DBCAT_BLOCKED 대신, T-P5-208).",
     "params": {
       "sourceId": {
         "name": "sourceId",
@@ -2696,6 +3130,230 @@ export const DBCAT_OPS = {
           "pattern": "^[A-Z][A-Z0-9]{1,9}$"
         },
         "description": "시스템 코드(도메인 SYSTEM_CODE_RE)"
+      }
+    }
+  },
+  "dbcatImportPreview": {
+    "summary": "DB에만 있는 테이블 → 업무 영역 가져오기 미리보기(계획 + 서명)",
+    "description": "BH-db-catalog-064 · 065 · 066 · 067. C3 표기 → 실제 코드(D-167): SYS_INACTIVE → DBCAT_WRITE_LOCKED · MODEL_LOCKED → LOCK_HELD(결재 중) · CONFLICT_STATE(작업 버전 아님) — 아래 설명과 x-errors는 실제 코드. 저장하지 않는다. 판정(테이블마다, domain DBCAT_IMPORT_VERDICTS): 추가 · 건너뜀(같은 시스템 어느 영역의 작업본 · 확정본에 같은 물리명 — 대소문자 무시) · 뺌(뷰 · 구체화 뷰 · 제외 규칙). 같은 물리명이 여러 스키마에 있으면 원천 스키마 순서의 앞 하나만 추가(domain dbcatImportCands). 관계: FK가 함께 가져오는 테이블(스키마까지 같음) 또는 그 영역의 기존 엔터티(물리명)를 가리키면 관계, 아니면 속성에 ‘FK 후보’ 표시만(counts.fkOnly). 추가가 0이면 422 DBCAT_IMPORT_EMPTY. 응답의 sig · rev를 실행 요청에 그대로 보낸다. 권한 dbcat.import — 범위 sys(D-164: model.edit와 같은 역할 — 모델러 · 업무 담당자, 담당 시스템 안 모든 업무 영역). 화면 표시(C3 §1 3단 — DbcatPerms.import): 역할이 없으면 고르기 칸 · [모델로 가져오기] 숨김 + 안내, 역할은 있으나 담당 밖 시스템이면 흐리게 + 이유. 서버는 **판 → 원천 → 시스템**에서 범위를 정하고(요청 sys가 판과 다르면 403) 대상 영역 model.edit도 함께 다시 본다 — 없으면 403 DBCAT_IMPORT_FORBIDDEN(detail.why), 요청 시점에 회수됐으면 403 FORBIDDEN_STALE_PERMISSION(‘권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요’). 대상 영역이 판 시스템 소속(사용 중)이 아니면 422 DBCAT_AREA_MISMATCH. 시스템 사용 중지 · 삭제면 409 DBCAT_WRITE_LOCKED(C1과 같은 코드). 최신 판이 아니면 409 DBCAT_SNAPSHOT_NOT_LATEST(C3-2). 대상 영역 작업 버전이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD(model-imports와 같음).",
+    "params": {
+      "snapshotId": {
+        "name": "snapshotId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^CAT-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)-[1-9][0-9]*$"
+        },
+        "description": "판 id(domain dbcatSnapshotId)"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
+      }
+    }
+  },
+  "dbcatImport": {
+    "summary": "DB에만 있는 테이블 → 업무 영역 작업 버전에 가져오기",
+    "description": "BH-db-catalog-067 · 068 · 069. C3 표기 → 실제 코드(D-167): SYS_INACTIVE → DBCAT_WRITE_LOCKED · MODEL_LOCKED → LOCK_HELD(결재 중) · CONFLICT_STATE(작업 버전 아님) · AUDIT_FAILED → SERVER_AUDIT_FAILED — 아래 설명과 x-errors는 실제 코드. model-imports 경로를 다시 쓴다(T-P5-101 · 102 — 출처 kind dbcat, C3-5): 쓰기 직전 미리보기와 같은 판정을 다시 해 권한 · 소속 · 시스템 상태 · 영역 편집 가능 · **계획 서명(sig) · 저장본 rev**가 같은지 본다 — 다르면 쓰지 않고 409 DBCAT_IMPORT_STALE(화면은 창을 다시 계산). 같으면 한 트랜잭션에서: 모델 변경(엔터티 · 속성 · 관계 · 보기 ‘가져온 테이블 (DB 카탈로그 <판>)’에 가져오기 묶음 id) · model.change_batches(kind import_dbcat) · ‘가져오기 직전’ 시점(before_import — 이름표 domain importCheckpointLabel('dbcat', ‘DB 카탈로그 <판>’)) · intake.batches 이력 한 건(kind dbcat · status applied · file_name ‘DB 카탈로그 <판>’ · file_key ‘dbcat-snapshot/<판 id>’ · file_sha256 = sig · basis에 판 · 원천 id) · 감사 ‘DB 카탈로그에서 모델로 가져오기’(대상 ‘<영역> (<id>)’, 이유 ‘<판>(<원천>) → <영역> v<n> 작업 중 · 테이블 n · 건너뜀 n · 뺌 n · 관계 n’). 하나라도 실패하면 모두 되돌리고 500(감사 실패 SERVER_AUDIT_FAILED). 그 뒤 이력 · 묶음 취소는 modelImportsListByArea(kind dbcat) · modelImportsUndo. 권한 dbcat.import — 범위 sys(D-164: model.edit와 같은 역할 — 모델러 · 업무 담당자, 담당 시스템 안 모든 업무 영역). 화면 표시(C3 §1 3단 — DbcatPerms.import): 역할이 없으면 고르기 칸 · [모델로 가져오기] 숨김 + 안내, 역할은 있으나 담당 밖 시스템이면 흐리게 + 이유. 서버는 **판 → 원천 → 시스템**에서 범위를 정하고(요청 sys가 판과 다르면 403) 대상 영역 model.edit도 함께 다시 본다 — 없으면 403 DBCAT_IMPORT_FORBIDDEN(detail.why), 요청 시점에 회수됐으면 403 FORBIDDEN_STALE_PERMISSION(‘권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요’). 대상 영역이 판 시스템 소속(사용 중)이 아니면 422 DBCAT_AREA_MISMATCH. 시스템 사용 중지 · 삭제면 409 DBCAT_WRITE_LOCKED(C1과 같은 코드). 최신 판이 아니면 409 DBCAT_SNAPSHOT_NOT_LATEST(C3-2). 대상 영역 작업 버전이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD(model-imports와 같음).",
+    "params": {
+      "snapshotId": {
+        "name": "snapshotId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^CAT-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)-[1-9][0-9]*$"
+        },
+        "description": "판 id(domain dbcatSnapshotId)"
+      },
+      "Idempotency-Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "description": "같은 제출 재시도를 한 번만 처리하는 키(0006). 같은 키에 다른 본문 = 409 CONFLICT_DUPLICATE"
+      },
+      "X-NeoDB-Actor": {
+        "name": "X-NeoDB-Actor",
+        "in": "header",
+        "required": true,
+        "description": "행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[!-~]+$"
+        }
+      }
+    }
+  },
+  "dbcatListArchivedSources": {
+    "summary": "삭제한 시스템 보관 — 원천 목록",
+    "description": "BH-db-catalog-070 · 071 · F-036. 권한 dbcat.archive — 범위 org(C3-1 · D-164: Admin · 감리, 보기만). **권한 확인을 원천 조회보다 먼저** 한다 — 없으면 원천이 있는지 없는지도 알리지 않고 403 DBCAT_ARCHIVE_FORBIDDEN(화면은 ‘삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다’ 안내 + [DB 카탈로그로], 머리의 [삭제한 시스템 보관]은 숨김). 대상은 시스템 목록에 없는 코드(영구 삭제 끝 — dbcat.sources.archived_at 있음)의 원천 · 판만: 살아 있는(사용 중지 · 삭제 30일 보관 포함) 시스템의 원천 · 판이면 404 NOT_FOUND(‘보관된 카탈로그가 없습니다’ — 원래 화면에서 본다). 고치기 · 지우기 · 내려받기 없음.",
+    "params": {}
+  },
+  "dbcatListArchivedSnapshots": {
+    "summary": "삭제한 시스템 보관 — 수집 이력",
+    "description": "BH-db-catalog-070. 모양은 dbcatListSnapshots와 같다. 권한 dbcat.archive — 범위 org(C3-1 · D-164: Admin · 감리, 보기만). **권한 확인을 원천 조회보다 먼저** 한다 — 없으면 원천이 있는지 없는지도 알리지 않고 403 DBCAT_ARCHIVE_FORBIDDEN(화면은 ‘삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다’ 안내 + [DB 카탈로그로], 머리의 [삭제한 시스템 보관]은 숨김). 대상은 시스템 목록에 없는 코드(영구 삭제 끝 — dbcat.sources.archived_at 있음)의 원천 · 판만: 살아 있는(사용 중지 · 삭제 30일 보관 포함) 시스템의 원천 · 판이면 404 NOT_FOUND(‘보관된 카탈로그가 없습니다’ — 원래 화면에서 본다). 고치기 · 지우기 · 내려받기 없음.",
+    "params": {
+      "sourceId": {
+        "name": "sourceId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^SRC-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)$"
+        },
+        "description": "원천 id(domain dbcatSourceId)"
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다"
+      },
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      }
+    }
+  },
+  "dbcatListArchivedTables": {
+    "summary": "삭제한 시스템 보관 — 테이블 · 컬럼",
+    "description": "BH-db-catalog-070. 모양 · 검색 · 필터 칩은 dbcatListTables와 같다. 권한 dbcat.archive — 범위 org(C3-1 · D-164: Admin · 감리, 보기만). **권한 확인을 원천 조회보다 먼저** 한다 — 없으면 원천이 있는지 없는지도 알리지 않고 403 DBCAT_ARCHIVE_FORBIDDEN(화면은 ‘삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다’ 안내 + [DB 카탈로그로], 머리의 [삭제한 시스템 보관]은 숨김). 대상은 시스템 목록에 없는 코드(영구 삭제 끝 — dbcat.sources.archived_at 있음)의 원천 · 판만: 살아 있는(사용 중지 · 삭제 30일 보관 포함) 시스템의 원천 · 판이면 404 NOT_FOUND(‘보관된 카탈로그가 없습니다’ — 원래 화면에서 본다). 고치기 · 지우기 · 내려받기 없음.",
+    "params": {
+      "snapshotId": {
+        "name": "snapshotId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^CAT-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)-[1-9][0-9]*$"
+        },
+        "description": "판 id(domain dbcatSnapshotId)"
+      },
+      "q": {
+        "name": "q",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "f": {
+        "name": "f",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "all",
+            "noPk",
+            "noCm",
+            "views"
+          ],
+          "default": "all"
+        }
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다"
+      },
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      }
+    }
+  },
+  "dbcatGetArchivedTable": {
+    "summary": "삭제한 시스템 보관 — 테이블 상세",
+    "description": "BH-db-catalog-070. 모양은 dbcatGetTable과 같다. 권한 dbcat.archive — 범위 org(C3-1 · D-164: Admin · 감리, 보기만). **권한 확인을 원천 조회보다 먼저** 한다 — 없으면 원천이 있는지 없는지도 알리지 않고 403 DBCAT_ARCHIVE_FORBIDDEN(화면은 ‘삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다’ 안내 + [DB 카탈로그로], 머리의 [삭제한 시스템 보관]은 숨김). 대상은 시스템 목록에 없는 코드(영구 삭제 끝 — dbcat.sources.archived_at 있음)의 원천 · 판만: 살아 있는(사용 중지 · 삭제 30일 보관 포함) 시스템의 원천 · 판이면 404 NOT_FOUND(‘보관된 카탈로그가 없습니다’ — 원래 화면에서 본다). 고치기 · 지우기 · 내려받기 없음.",
+    "params": {
+      "snapshotId": {
+        "name": "snapshotId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^CAT-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)-[1-9][0-9]*$"
+        },
+        "description": "판 id(domain dbcatSnapshotId)"
+      },
+      "schema": {
+        "name": "schema",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "name": {
+        "name": "name",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "dbcatDiffArchivedSnapshots": {
+    "summary": "삭제한 시스템 보관 — 판 비교",
+    "description": "BH-db-catalog-070. 모양은 dbcatDiffSnapshots와 같다(같은 보관 원천의 판끼리만). 권한 dbcat.archive — 범위 org(C3-1 · D-164: Admin · 감리, 보기만). **권한 확인을 원천 조회보다 먼저** 한다 — 없으면 원천이 있는지 없는지도 알리지 않고 403 DBCAT_ARCHIVE_FORBIDDEN(화면은 ‘삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다’ 안내 + [DB 카탈로그로], 머리의 [삭제한 시스템 보관]은 숨김). 대상은 시스템 목록에 없는 코드(영구 삭제 끝 — dbcat.sources.archived_at 있음)의 원천 · 판만: 살아 있는(사용 중지 · 삭제 30일 보관 포함) 시스템의 원천 · 판이면 404 NOT_FOUND(‘보관된 카탈로그가 없습니다’ — 원래 화면에서 본다). 고치기 · 지우기 · 내려받기 없음.",
+    "params": {
+      "snapshotId": {
+        "name": "snapshotId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^CAT-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)-[1-9][0-9]*$"
+        },
+        "description": "판 id(domain dbcatSnapshotId)"
+      },
+      "from": {
+        "name": "from",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "비교할 이전 판 id"
       }
     }
   }

@@ -170,7 +170,7 @@ describe('참조 가져오기 — 같은 시스템 · 원본 최신 확정본 �
 
 describe('[TP5101-09] 가져오기 출처별 변경 묶음 종류 · before_import(W-1 · S-20)', () => {
   it('엑셀(model_def) → import_excel · DDL(ddl) → import_ddl — 모든 출처가 있고 값은 MODEL_BATCH_KINDS 안', () => {
-    expect(IMPORT_CHANGE_BATCH_KIND).toEqual({ model_def: 'import_excel', ddl: 'import_ddl' });
+    expect(IMPORT_CHANGE_BATCH_KIND).toEqual({ model_def: 'import_excel', ddl: 'import_ddl', dbcat: 'import_dbcat' }); // dbcat — T-P5-208 C3-5
     expect(Object.keys(IMPORT_CHANGE_BATCH_KIND).sort()).toEqual([...INTAKE_BATCH_KINDS].sort());
     for (const v of Object.values(IMPORT_CHANGE_BATCH_KIND)) expect(MODEL_BATCH_KINDS).toContain(v);
   });

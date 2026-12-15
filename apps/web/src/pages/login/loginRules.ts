@@ -145,9 +145,12 @@ export function startPath(start: 'home' | 'approvals' | 'recent', lastArea: stri
 /**
  * SSO 시작 때 넘길 돌아갈 화면(TP4204-01 — 목업 login.html 70줄: SSO 성공도 같은 go()). 서버는 IdP에서 돌아오면 이 주소로 보내므로
  * 시작할 때 정한다: 안전한 from이 먼저, 없으면 시작 화면 설정. 홈이면 비운다(서버 기본 ‘/’).
- * 최근 업무 영역은 IdP가 사람을 정하기 전이라 누구의 마지막 영역인지 모른다 — /model(모델 화면이 기본 영역을 연다).
+ * 최근 업무 영역은 IdP가 사람을 정하기 전이라 누구의 마지막 영역인지 모른다 — 홈(/?start=recent)으로 돌아와 사람을 안 뒤
+ * 그 사람의 마지막 영역으로 보낸다(F-1471 — 홈 recentStartPath).
  */
+export const SSO_RECENT_RETURN = '/?start=recent';
 export function ssoReturnTo(back: string | null, start: 'home' | 'approvals' | 'recent'): string | null {
   if (back) return back;
+  if (start === 'recent') return SSO_RECENT_RETURN;
   return start === 'home' ? null : startPath(start, '');
 }

@@ -22,6 +22,7 @@ export interface ErrorDef {
 
 const ARCH = 'arch/01-backend-architecture-v1';
 const DBCAT_C1 = 'ux/review/customer-feedback-1201/03-c1-contract.md';
+const DBCAT_C3 = 'ux/review/customer-feedback-1201/12-c3-contract.md';
 
 export const ERROR_DEFS = [
   // 인증 — 401 (지금 apps/api는 소문자 코드 'unauthenticated' 하나 — BE가 이 목록으로 옮긴다)
@@ -93,6 +94,22 @@ export const ERROR_DEFS = [
   { code: 'DBCAT_WRITE_LOCKED', area: 'conflict', status: 409, key: 'error.dbcat.writeLocked', basis: `${DBCAT_C1} §1 (1회차) 시스템 상태 R-14 · mockups/assets/dbcat.js 55 · 387 · 388줄` },
   // 영구 삭제한 시스템 코드 예약 풀기 — 그 코드의 원천 · 판이 보관 중(CAT-9). DB 트리거 dbcat.code_held가 막고 BE가 이 코드로 바꾼다
   { code: 'DBCAT_CODE_HELD', area: 'conflict', status: 409, key: 'error.dbcat.codeHeld', basis: `${DBCAT_C1} §2 (1회차) CAT-9 · F-036` },
+  // DB 카탈로그 C3(T-P5-208 · 12-c3-contract §5) — DDL 판 저장에 막는 문제가 남음. detail = { blocks: ['<파일> <줄>행: 이유'] }(rules dbcatDdlParse)
+  { code: 'DBCAT_DDL_INVALID', area: 'validation', status: 422, key: 'error.dbcat.ddlInvalid', basis: `${DBCAT_C3} §2-4 · §5 · BH-db-catalog-059` },
+  // CSV · 엑셀과 DDL을 함께 올림 — 읽지 않음(한 판은 한 방식, domain dbcatUploadKind)
+  { code: 'DBCAT_MIXED_FORMAT', area: 'validation', status: 422, key: 'error.dbcat.mixedFormat', basis: `${DBCAT_C3} §2-1 · §5 · mockups/db-catalog.html 360줄` },
+  // 가져오기 권한 없음 — dbcat.import 역할 없음 · 담당 밖 시스템 · 대상 영역 model.edit 없음(미리보기 · 실행 모두 다시 봄, D-164)
+  { code: 'DBCAT_IMPORT_FORBIDDEN', area: 'permission', status: 403, key: 'error.dbcat.importForbidden', basis: `${DBCAT_C3} §1 · §5 · D-164 · mockups/assets/dbcat.js 827줄` },
+  // 최신 판이 아님(C3-2) — detail = { latest: 판 id }
+  { code: 'DBCAT_SNAPSHOT_NOT_LATEST', area: 'conflict', status: 409, key: 'error.dbcat.snapshotNotLatest', basis: `${DBCAT_C3} §3-1 · §5 C3-2 · mockups/assets/dbcat.js 830줄` },
+  // 계획 서명 · 영역 버전 · 저장본 rev가 미리보기 때와 다름 — 쓰지 않고 다시 계산
+  { code: 'DBCAT_IMPORT_STALE', area: 'conflict', status: 409, key: 'error.dbcat.importStale', basis: `${DBCAT_C3} §3-4 · §5 · mockups/assets/dbcat.js 858줄` },
+  // 가져올 테이블 0(고른 것 없음 · 모두 건너뜀 · 뺌)
+  { code: 'DBCAT_IMPORT_EMPTY', area: 'validation', status: 422, key: 'error.dbcat.importEmpty', basis: `${DBCAT_C3} §5 · mockups/db-catalog.html 235줄` },
+  // 대상 업무 영역이 판 원천의 시스템 소속(사용 중)이 아님 — 시스템은 요청이 아니라 판에서 정한다
+  { code: 'DBCAT_AREA_MISMATCH', area: 'validation', status: 422, key: 'error.dbcat.areaMismatch', basis: `${DBCAT_C3} §3-4 · §5 · mockups/assets/dbcat.js 832줄` },
+  // 보관 조회 권한(dbcat.archive) 없음 — 원천 조회보다 먼저(있는 원천인지 알리지 않음, C3-1)
+  { code: 'DBCAT_ARCHIVE_FORBIDDEN', area: 'permission', status: 403, key: 'error.dbcat.archiveForbidden', basis: `${DBCAT_C3} §1 · §5 C3-1 · D-164 · mockups/db-catalog.html 92줄` },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

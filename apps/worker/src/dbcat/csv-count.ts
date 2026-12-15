@@ -1,8 +1,9 @@
 // CSV 데이터 행을 바이트로 세는 상태 기계(T-P5-203 수정 2 — TP5203-04 · 12).
 // api apps/api/src/dbcat/dbcat-files.ts CsvRowCounter와 같은 사본(앱끼리 코드 공유가 없어 두 벌 — 바꾸면 함께. 같은 답은 api dbcat-unit 시험이 본다).
+import { Cp949Check, cp949Decode } from './cp949.js';
 const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b?: Uint8Array, o?: { stream: boolean }): string } }).TextDecoder;
 type WsEnc = 'utf-8' | 'euc-kr';
-const DEC: Readonly<Record<WsEnc, { decode(b: Uint8Array): string }>> = { 'utf-8': new TD('utf-8', { fatal: true }), 'euc-kr': new TD('euc-kr', { fatal: true }) };
+const DEC: Readonly<Record<WsEnc, { decode(b: Uint8Array): string }>> = { 'utf-8': new TD('utf-8', { fatal: true }), 'euc-kr': { decode: cp949Decode } };
 const wsCache = new Map<string, boolean | null>();
 /** 글자 하나(바이트 묶음)가 trim이 지우는 공백인가 — 풀 수 없는 바이트면 null */
 const wsOf = (enc: WsEnc, b: readonly number[]): boolean | null => {
@@ -70,7 +71,7 @@ export class CsvRowCounter {
   private nU = 0;
   private nK = 0;
   private readonly vU = new TD('utf-8', { fatal: true });
-  private readonly vK = new TD('euc-kr', { fatal: true });
+  private readonly vK = new Cp949Check();
   private okU = true;
   private okK = true;
   private pos = 0;
@@ -94,7 +95,10 @@ export class CsvRowCounter {
   decode(kept: Uint8Array): { text: string } | { err: string } {
     const enc = this.enc;
     if (!enc) return { err: CSV_DECODE_ERR };
-    try { return { text: new TD(enc, { fatal: true }).decode(kept) }; } catch { return { err: CSV_DECODE_ERR }; }
+    try {
+      // CP949는 UHC 확장 글자까지 아는 엄격한 디코더로(Node euc-kr 디코더는 확장 글자를 C1 제어 글자로 넘김 — T-P5-211 수정 1, TP5211-01)
+      return { text: enc === 'euc-kr' ? cp949Decode(kept) : new TD(enc, { fatal: true }).decode(kept) };
+    } catch { return { err: CSV_DECODE_ERR }; }
   }
 
   private endRecord(): void {
@@ -117,7 +121,7 @@ export class CsvRowCounter {
 
   private validate(b: Uint8Array, flush = false): void {
     if (this.okU) { try { if (flush) this.vU.decode(); else this.vU.decode(b, { stream: true }); } catch { this.okU = false; } }
-    if (this.okK) { try { if (flush) this.vK.decode(); else this.vK.decode(b, { stream: true }); } catch { this.okK = false; } }
+    if (this.okK) { if (flush) this.vK.end(); else this.vK.push(b); this.okK = this.vK.ok; }
   }
 
   /** 조각 하나를 센다 — 머리 + rowsMax + 1번째 데이터 행이 끝난 곳(이 조각 안 바이트 위치)을 처음 한 번 돌려준다, 아니면 -1 */
