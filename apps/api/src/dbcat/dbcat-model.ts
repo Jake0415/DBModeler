@@ -11,7 +11,7 @@ import { and, asc, desc, eq, isNull, max, ne } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import type { DbcatBasis, DbcatDbms, DbcatModelArea, DbcatModelColumn, DbcatModelTable, DbcatRunRef, LogicalType, TypeMap } from '@neodb/domain';
 import { fkOf, logicalTypeOf, physType, type DdlEntity } from '@neodb/rules';
-import { AppError } from '../common/errors.js';
+import { AppError, fail } from '../common/errors.js';
 import { modelOfBody, resolveBasis, snapshotRow, type BasisCtx, type BasisModel, type SystemInfo } from '../outputs/basis.js';
 import type { Q } from './dbcat-access.js';
 
@@ -19,7 +19,7 @@ const AREA = schema.areas, MV = schema.modelVersions, SYS = schema.systems, YU =
 
 export interface AreaRow { id: string; name: string }
 /** 비교에 쓸 영역 하나 — 실제 비교본(재사용 키 입력) + 본문 읽기 */
-export interface PlannedArea { ref: DbcatRunRef & { name: string; label: string }; load: () => Promise<BasisModel> }
+export interface PlannedArea { ref: DbcatRunRef & { name: string; label: string }; load: () => Promise<BasisModel>; review?: true }
 export interface ModelPlan { areas: PlannedArea[]; noConf: string[] }
 
 /** 시스템의 사용 중인 업무 영역(삭제 · 사용 중지 제외) — 만든 순서(같은 테이블이 두 영역에 있으면 앞 영역 — dup) */
@@ -84,7 +84,7 @@ export async function planModel(db: Q, b: BasisCtx, sys: SystemInfo, areas: read
         continue;
       }
       const model = seen;
-      out.push({ ref: { area: a.id, name: a.name, ver: open.ver, label: `v${open.ver} 작업본 (결재 중)`, basis: 'work', seq: await workSeq(db, a.id, open.ver) }, load: async () => model });
+      out.push({ ref: { area: a.id, name: a.name, ver: open.ver, label: `v${open.ver} 작업본 (결재 중)`, basis: 'work', seq: await workSeq(db, a.id, open.ver) }, load: async () => model, review: true });
       continue;
     }
     out.push({
@@ -93,6 +93,22 @@ export async function planModel(db: Q, b: BasisCtx, sys: SystemInfo, areas: read
     });
   }
   return { areas: out, noConf };
+}
+
+/**
+ * 결재 중 사본 열람 재판정(TP5204-01 · C2X-01) — 계산에 쓴 결재 중 사본(review 영역)을 지금 계정(b)으로 다시 판정한다.
+ * 하나라도 볼 수 없게 됐으면(403 · 결재가 끝나 사본이 바뀐 404 포함) 403 FORBIDDEN — 회수된 사본을 빼고 다시 계산하지 않는다.
+ */
+export async function recheckReview(db: Q, b: BasisCtx, sys: SystemInfo, areas: readonly AreaRow[]): Promise<void> {
+  for (const a of areas) {
+    try {
+      await resolveBasis(db, b, { id: a.id, name: a.name, systemCode: sys.code }, sys, { basis: 'review' });
+    } catch (e) {
+      if (e instanceof AppError && e.getStatus() === 403) throw e;
+      if (isDeny(e)) throw fail('FORBIDDEN', { roles: '신청자 · 결재 담당자', action: '이 제출 사본을 열람' }, { detail: { reason: 'snapshot' } });
+      throw e;
+    }
+  }
 }
 
 /** 물리 타입 계산 맥락(시스템 DBMS · 타입 매핑) */

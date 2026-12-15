@@ -9,7 +9,6 @@
 import fs from 'node:fs';
 import { eq, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import { dbcatDecode } from '@neodb/domain';
 import { keyPath } from '../model-imports/access.js';
 
 export interface DbcatStoredFile { name: string; size: number; sha256: string; key: string }
@@ -112,6 +111,8 @@ class BlankBytes {
   blankK(): boolean { return !this.kBad && !this.k.length && this.kWs; }
 }
 const BOM = [0xef, 0xbb, 0xbf] as const;
+/** 읽기 오류 글 — domain dbcatDecode의 err와 같은 글(단위 시험이 같은지 본다) */
+export const CSV_DECODE_ERR = 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다';
 
 /**
  * CSV 데이터 행을 바이트로 세는 상태 기계(TP5203-04 · 12) — domain dbcatCsvRows(R-01) + dbcatParse 셈과 같다:
@@ -146,6 +147,14 @@ export class CsvRowCounter {
 
   /** 데이터 행 수(머리를 아직 못 봤으면 -1) — 지금까지 본 바이트가 UTF-8로 풀리면 UTF-8 셈, 아니면 CP949 셈 */
   get n(): number { return this.head ? (this.okU ? this.nU : this.nK) : -1; }
+  /** 파일 전체 인코딩(end() 뒤) — 엄격한 UTF-8이면 utf-8, 아니면 CP949(euc-kr), 둘 다 아니면 null(읽기 오류 — TP5204-04) */
+  get enc(): 'utf-8' | 'euc-kr' | null { return this.okU ? 'utf-8' : this.okK ? 'euc-kr' : null; }
+  /** 모은 바이트를 파일 전체 인코딩으로 푼다(셈과 파싱이 같은 판정 — TP5204-04). 둘 다 아니면 domain dbcatDecode와 같은 읽기 오류 */
+  decode(kept: Uint8Array): { text: string } | { err: string } {
+    const enc = this.enc;
+    if (!enc) return { err: CSV_DECODE_ERR };
+    try { return { text: new TD(enc, { fatal: true }).decode(kept) }; } catch { return { err: CSV_DECODE_ERR }; }
+  }
 
   private endRecord(): void {
     if (!this.empty) {
@@ -231,7 +240,7 @@ export async function readCsvBounded(file: string, rowsMax: number): Promise<{ t
     }
   }
   const n = ct.end();
-  const d = dbcatDecode(new Uint8Array(Buffer.concat(keep)));
+  const d = ct.decode(new Uint8Array(Buffer.concat(keep))); // 파일 전체 인코딩으로(TP5204-04 — 잘라 낸 앞부분만으로 다시 판정하지 않음)
   if ('err' in d) return { err: d.err };
   return n > rowsMax ? { text: d.text, over: n } : { text: d.text };
 }

@@ -501,4 +501,45 @@ describe('통합: DB 카탈로그 C2 API(T-P5-204)', () => {
       } finally { spy.mockRestore(); await setRoles('trev', ['da']); await relogin('trev'); }
     });
   });
+
+  // 수정 2 — 재리뷰 1(TP5204-01 치명): 계산 도중 결재 사본 열람만 회수(dbcat.view는 남음)
+  describe('수정 2 — 재리뷰 1(TP5204-01)', () => {
+    const svc = () => api.app.get(DbcatMatchService) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const setRoles = async (id: string, roles: Role[]) => {
+      await pg.owner.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, id));
+      for (const role of roles) await pg.owner.db.insert(schema.userRoles).values({ userId: id, role });
+    };
+    const relogin = async (id: string) => { const r = await api.login(id, PW); expect(r.status).toBe(200); ck[id] = r.cookie!; };
+
+    it('[TP5204-01][C2X-01] 계산 도중 결재 사본 열람만 회수(DA → 업무 담당, dbcat.view 남음) — 비교 CSV · ALTER는 403, 본문에 사본 내용(H_NEW) 없음', async () => {
+      const urls = [`/dbcat/snapshots/${snapId}/match/export?basis=work`, `/dbcat/snapshots/${snapId}/alter?basis=work`];
+      for (const url of urls) {
+        expect((await req('GET', url, 'trev')).raw, url).toContain('H_NEW');
+        const s = svc(), orig = s.runMatch!.bind(s);
+        const spy = vi.spyOn(s, 'runMatch').mockImplementationOnce(async (...a: unknown[]) => { const r = await orig(...a); await setRoles('trev', ['biz']); return r; });
+        try {
+          const r = await req('GET', url, 'trev');
+          expect(r.status, `${url} ${r.raw.slice(0, 200)}`).toBe(403);
+          expect(spy).toHaveBeenCalledTimes(1);
+          expect(r.raw).not.toContain('H_NEW');
+          // 업무 담당은 dbcat.view가 있다 — 새 요청은 200이고 결재 사본 대신 확정본(H_NEW 없음)
+          const again = await req('GET', url, 'trev');
+          expect(again.status).toBe(200);
+          expect(again.raw).not.toContain('H_NEW');
+        } finally { spy.mockRestore(); await setRoles('trev', ['da']); await relogin('trev'); }
+      }
+    });
+
+    it('[TP5204-01][C2X-01] 준수 CSV는 모델 사본을 쓰지 않는다 — 계산 도중 결재 사본 열람만 회수돼도 200, 본문에 사본 내용(H_NEW) 없음', async () => {
+      const url = `/dbcat/snapshots/${snapId}/conform/export`;
+      const s = svc(), orig = s.runConform!.bind(s);
+      const spy = vi.spyOn(s, 'runConform').mockImplementationOnce(async (...a: unknown[]) => { const r = await orig(...a); await setRoles('trev', ['biz']); return r; });
+      try {
+        const r = await req('GET', url, 'trev');
+        expect(r.status, r.raw.slice(0, 200)).toBe(200);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(r.raw).not.toContain('H_NEW');
+      } finally { spy.mockRestore(); await setRoles('trev', ['da']); await relogin('trev'); }
+    });
+  });
 });

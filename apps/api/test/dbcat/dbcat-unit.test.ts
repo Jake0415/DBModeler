@@ -246,6 +246,27 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
     expect([CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); for (const x of u) c.feed(Uint8Array.of(x)); return c.end(); })).toEqual([1, 1]);
     expect((await both(u, 1)).over).toBeUndefined();
   });
+  it('[TP5204-04] UTF-8 · CP949 둘 다 풀 수 없는 파일은 행 상한 안이어도 읽기 오류 — 잘라 낸 앞부분(정상 머리)만 파싱하지 않는다(api · worker)', async () => {
+    const { dbcatDecode } = await import('@neodb/domain');
+    // 머리 · 정상 행 2 · ‘FF’(UTF-8도 CP949도 아님) · 정상 행 1 — 데이터 4행, 상한 10 안
+    const b = Buffer.concat([Buffer.from(`${H}\nRQMS,T1,TABLE,a\nRQMS,T2,TABLE,b\n`), Buffer.from([0xff, 0x0a]), Buffer.from('RQMS,T3,TABLE,c\n')]);
+    const want = dbcatDecode(new Uint8Array(b));
+    expect('err' in want).toBe(true);
+    const f = put(b);
+    for (const read of [readCsvBounded, workerCsv]) expect(await read(f, 10)).toEqual({ err: (want as { err: string }).err });
+    // 상한을 넘는 깨진 파일도 같은 읽기 오류(over를 내지 않음)
+    const big = put(Buffer.concat([Buffer.from(`${H}\n${rows(50, '\n')}\n`), Buffer.from([0xff, 0x0a])]));
+    for (const read of [readCsvBounded, workerCsv]) expect(await read(big, 10)).toEqual({ err: (want as { err: string }).err });
+  });
+  it('[TP5204-04] 상한을 넘어 앞부분만 모아도 파일 전체 인코딩(CP949)으로 푼다 — 앞부분이 UTF-8로 풀려도 UTF-8로 읽지 않는다(api · worker)', async () => {
+    // 앞부분: 머리 + ‘EF BB BF E2 80 80’ 행(UTF-8 = 공백 줄, CP949 = 글자) 12개 — 상한 10을 넘는 곳에서 자른다. 파일 끝에 CP949 ‘가’(UTF-8로 풀 수 없음)
+    const WS2 = [0xef, 0xbb, 0xbf, 0xe2, 0x80, 0x80, 0x0a];
+    const b = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from(Array.from({ length: 12 }, () => WS2).flat()), Buffer.from([0xb0, 0xa1, 0x0a])]);
+    const r = await both(b, 10);
+    expect(r.over).toBe(13);
+    // 모은 글을 CP949로 풀었으면 WS2 줄은 글자 = 데이터 행 11(UTF-8로 풀었으면 0)
+    expect(dataRows(r.text)).toBe(11);
+  });
   it('여러 모양을 섞은 파일 — 상한 안이면 글 전체, 셈은 dbcatCsvRows와 같다', async () => {
     const text = `${H}\r\n"RQMS",A1,"x""y",\rRQMS,A2,ab"c,"\n"\n,,,\n"",,,\r\n \r\n` + 'RQMS,A3,TABLE,끝';
     const want = dataRows(text);

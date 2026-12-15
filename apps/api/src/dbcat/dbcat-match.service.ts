@@ -3,7 +3,8 @@
  * 계약 dbcat.openapi.json(dbcatGetMatch · ExportMatch · ExportAlter · GetConform · ExportConform · GetSystemSummary · GetAreaSummary · ListOutputs).
  * 계산은 @neodb/domain(dbcatMatch · dbcatAlter · dbcatConform · dbcatMatchCsv · dbcatConformCsv) 하나 — 서버는 판 행 · 모델(dbcat-model) · 사전(dbcat-dict)을 읽어 넘긴다.
  * 권한: 가드 dbcat.view + 서비스가 대상 시스템 범위로 다시 판정(권한 없음 403 FORBIDDEN · 범위 밖 403 FORBIDDEN_SCOPE · 없음 404).
- * 내려받기(CSV · ALTER)는 실행자를 DB에서 다시 읽어 그 최신 계정으로 판정 · 계산(결재 중 사본 열람 포함)하고, 글을 만든 뒤 응답 직전에 한 번 더 판정(TP5204-01 — 그 사이 회수 = 403).
+ * 내려받기(CSV · ALTER)는 실행자를 DB에서 다시 읽어 그 최신 계정으로 판정 · 계산(결재 중 사본 열람 포함)하고, 글을 만든 뒤 응답 직전에 한 번 더 판정
+ * — dbcat.view + 계산에 쓴 결재 중 사본 각각의 열람(TP5204-01 — 그 사이 회수 = 403). 준수는 모델 사본을 쓰지 않아 dbcat.view만.
  * 실행 단위 기록(05-c2 §2): 비교 · 준수 실행마다 dbcat.match_runs + *_items — 같은 입력(재사용 키)이면 그 실행을 다시 쓴다(runId 같음, 행을 더 넣지 않음).
  * 재사용 키 = 원천 제외 규칙 rev · 모델 비교본 · 논리 타입 세대 · 타입 매핑 rev(TP5204-02) — 계산과 같은 스냅샷에서 읽는다.
  * 시스템 요약 · 산출물은 키로 기록된 실행의 집계(summary)를 다시 쓰고, 기록이 없을 때만 계산한다(TP5204-06 — 판 전체를 조회마다 읽지 않음).
@@ -26,7 +27,7 @@ import {
 } from './dbcat-access.js';
 import { loadSnapData } from './dbcat-data.js';
 import { dictGen, loadDict, typeGen } from './dbcat-dict.js';
-import { loadModel, planModel, systemAreas, systemInfo } from './dbcat-model.js';
+import { loadModel, planModel, recheckReview, systemAreas, systemInfo, type AreaRow } from './dbcat-model.js';
 import { systemCodeOf } from './dbcat-sources.service.js';
 
 const RUN = schema.dbcatMatchRuns, MI = schema.dbcatMatchItems, CI = schema.dbcatConformItems, MV = schema.modelVersions;
@@ -78,7 +79,8 @@ const DL = 'DB 카탈로그 결과 내려받기';
 export const NO_SNAP_TEXT ='아직 수집한 판이 없습니다 — DB 카탈로그에서 판을 저장하면 만들 수 있습니다';
 
 type Owner = { snapshotId: string; sourceId: string; systemCode: string };
-interface MatchRun { res: DbcatMatchResult; runId: string }
+/** review = 계산에 쓴 결재 중 사본 영역(응답 직전 재판정 — TP5204-01) */
+interface MatchRun { res: DbcatMatchResult; runId: string; review: AreaRow[] }
 interface ConformRun { res: DbcatConformResult; runId: string; dictGen: string; snapshotId: string; sourceId: string }
 /** 요약 · 산출물이 쓰는 집계(기록된 실행 summary 또는 방금 계산한 결과) */
 export interface DbcatFigures {
@@ -149,12 +151,13 @@ export class DbcatMatchService {
 
   /** 모델 비교 한 번(읽기는 한 스냅샷) + 실행 기록 */
   private async runMatch(actor: Actor, o: Owner, basis: DbcatBasis): Promise<MatchRun> {
-    const { res, key, ex } = await this.db.transaction(async (tx) => {
+    const { res, key, ex, review } = await this.db.transaction(async (tx) => {
       const { src, sys, plan, tm, key } = await this.matchPrep(tx, actor, o, basis);
       const model = await loadModel(plan, { dbms: sys.dbms as DbcatDbms, code: sys.code, map: tm.map, types: tm.types });
       const data = await loadSnapData(tx, o.snapshotId);
       const res = dbcatMatch({ id: o.snapshotId, data }, { id: src.id, dbms: src.dbms as DbcatDbms, schemas: src.schemas, ex: src.ex as never }, model, basis);
-      return { res, key, ex: res.ex.rules };
+      const review = plan.areas.filter((p) => p.review).map((p) => ({ id: p.ref.area, name: p.ref.name }));
+      return { res, key, ex: res.ex.rules, review };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     const runId = await this.record(actor, {
       snapshotId: o.snapshotId, kind: 'match', basis, ex, key,
@@ -166,7 +169,21 @@ export class DbcatMatchService {
         })));
       }
     });
-    return { res, runId };
+    return { res, runId, review };
+  }
+
+  /**
+   * 내려받기 응답 직전 재판정(TP5204-01 · C2X-01) — dbcat.view(freshView) + 계산에 쓴 결재 중 사본 각각의 열람을 최신 계정으로.
+   * 하나라도 회수됐으면 403(회수된 사본을 빼고 다시 계산해 돌려주지 않는다).
+   */
+  private async freshDownload(actor: Actor, code: string, review: readonly AreaRow[]): Promise<void> {
+    const fresh = await this.freshView(actor, code, DL);
+    if (!review.length) return;
+    await this.db.transaction(async (tx) => {
+      const sys = await systemInfo(tx, code);
+      if (!sys) throw notFound();
+      await recheckReview(tx, await basisCtx(tx, fresh), sys, review);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
   /** 표준 준수 한 번 + 실행 기록 */
@@ -248,8 +265,9 @@ export class DbcatMatchService {
     const o = await this.viewSnapshot(actor, snapshotId, '모델 비교 결과 내려받기');
     const basis = basisOf(rawBasis)!;
     const fresh = await this.freshView(actor, o.systemCode, DL);
-    const text = dbcatMatchCsv((await this.runMatch(fresh, o, basis)).res);
-    await this.freshView(actor, o.systemCode, DL); // 응답 직전 — 계산하는 동안 회수되면 403(TP5204-01)
+    const r = await this.runMatch(fresh, o, basis);
+    const text = dbcatMatchCsv(r.res);
+    await this.freshDownload(actor, o.systemCode, r.review); // 응답 직전 — 계산하는 동안 dbcat.view · 결재 중 사본 열람이 회수되면 403(TP5204-01)
     return { text, fileName: dbcatFileName('match', o.snapshotId, basis) };
   }
 
@@ -258,9 +276,9 @@ export class DbcatMatchService {
     const o = await this.viewSnapshot(actor, snapshotId, 'ALTER 초안 내려받기');
     const basis = basisOf(rawBasis)!;
     const fresh = await this.freshView(actor, o.systemCode, DL);
-    const { res } = await this.runMatch(fresh, o, basis);
+    const { res, review } = await this.runMatch(fresh, o, basis);
     const text = dbcatAlter(res, { now: now.toISOString(), isReserved: (u) => isDbmsReserved(u, res.dbms) });
-    await this.freshView(actor, o.systemCode, DL);
+    await this.freshDownload(actor, o.systemCode, review);
     return { text, fileName: dbcatFileName('alter', o.snapshotId) };
   }
 
