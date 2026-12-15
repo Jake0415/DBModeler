@@ -514,6 +514,13 @@
                   "null"
                 ]
               },
+              "docIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "linkWait만 — 진행 중인 연결 신청 중 부른 사람이 볼 수 있는 문서 번호 전부(domain homeAreaNext · 목업 home.html 146줄 a.open). 볼 수 없는 신청만 있으면 빈 목록이고 docId는 null — 그래도 kind는 linkWait(submit으로 떨어지지 않는다, TP5001-05). 문구는 domain homeLinkWaitText"
+              },
               "step": {
                 "type": [
                   "string",

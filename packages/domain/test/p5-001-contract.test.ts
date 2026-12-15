@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   APPR_GAP_STEP_NAME, HOME_ACCOUNT_DUE_DAYS, HOME_TOP, ROLE_CHANGE_ADMIN_DENY, ROLE_CHANGE_REJECT_AUDIT_ACT, USER_AUTH_AUDIT_ACT, USER_AUTH_CHANGE_TEXT,
   USER_DELETE_AUDIT_ACT, USER_DELETE_HISTORY_KINDS, USER_DELETE_LAST_ADMIN, USER_STOP_WHY_MAX, apprActLabel, apprGapText, candReviewBlindText, candReviewText,
-  dictBatchOverlapRows, dictBatchOverlapToast, homeAccountDue, homeAreaNext, homeBottleneck, isUserDeleteAuditAct, opsGoalBadFields, opsGoalSaveBlocked,
+  dictBatchOverlapRows, dictBatchOverlapToast, homeAccountDue, homeAreaNext, homeBottleneck, homeLinkWaitText, USER_DELETE_RESTRICT_FKS, isUserDeleteAuditAct, opsGoalBadFields, opsGoalSaveBlocked,
   parseUserAuthChange, parseUserDelete, riskyWhyNeeded, roleChangeDoneTitle, roleChangeRejectToast, roleChangeRejectedTitle, stoppedSysNote, userAuthAuditRow,
-  userAuthChangeDeny, userDeleteAuditRow, userDeleteBlocked, userDeleteConfirmText, userDeleteHint, userDeletedToast, userHistoryParts, userStopNote, userSysTag,
+  userAuthChangeDeny, userDeleteAuditRow, userDeleteBlocked, userDeleteConfirmText, userDeleteHint, userDeletedToast, userHasHistory, userHistoryParts, userStopNote, userSysTag,
 } from '../src/index.js';
 
 /**
@@ -31,6 +31,13 @@ describe('[F-1508] 설정 › 사용자 — 계정 삭제 · 시스템 꼬리표
   it('[BH-settings-130] 계정 관리 안내 — 이력이 있으면 ‘이력이 있어 삭제할 수 없습니다(…) — 퇴사·전출은 사용 중지하세요. …’, 없으면 되돌릴 수 없다는 안내', () => {
     expect(userDeleteHint({ docs: 1, batches: 2, audits: 0, cands: 0 })).toBe('이력이 있어 삭제할 수 없습니다(결재 문서 1 · 엑셀 묶음 2) — 퇴사·전출은 사용 중지하세요. 이력과 결재 기록은 그대로 남습니다.');
     expect(userDeleteHint(none)).toBe('이력이 없는 계정만 삭제할 수 있습니다. 삭제하면 되돌릴 수 없습니다.');
+  });
+  it('[BH-settings-130][BH-settings-138][TP5001-02] 삭제를 막는 FK(ON DELETE 없음)는 표마다 이력 종류에 든다 — 엑셀 묶음 = 사전 묶음 · 모델 엑셀 묶음 · 사전 기준본 · 공통 표준 묶음', () => {
+    expect(USER_DELETE_RESTRICT_FKS.map((f) => `${f.table}.${f.column}`).sort()).toEqual(['intake.batches.by', 'intake.common_batches.by', 'intake.dict_baselines.by', 'intake.dict_batches.by']);
+    for (const f of USER_DELETE_RESTRICT_FKS) expect(USER_DELETE_HISTORY_KINDS, f.table).toContain(f.kind);
+    expect(USER_DELETE_RESTRICT_FKS.map((f) => f.constraint).sort()).toEqual(['batches_by_fk', 'common_batches_by_fk', 'dict_baselines_by_fk', 'dict_batches_by_fk']);
+    // 표 하나에만 이력이 있어도 삭제 불가(has_history = 실제 삭제 23503 → 409)
+    for (const f of USER_DELETE_RESTRICT_FKS) expect(userHasHistory({ docs: 0, batches: 0, audits: 0, cands: 0, [f.kind]: 1 }), f.table).toBe(true);
   });
   it('[BH-settings-138][BH-settings-139] 삭제 거절 문구 — 이력 · 마지막 Admin', () => {
     expect(userDeleteBlocked({ docs: 0, batches: 0, audits: 3, cands: 0 })).toBe('이력이 있어 삭제할 수 없습니다(감사 기록 3) — 사용 중지하세요');
@@ -181,13 +188,22 @@ describe('[홈 집계] BH-home ‘API 없는 행’ 판정 도우미', () => {
     expect(HOME_TOP).toBe(5);
   });
   it('[BH-home-026] 업무 영역 다음 행동 — 검토 중 · 확정 · 엔터티 없음 · 미준수 · 연결 신청 진행 중 · 그 밖', () => {
-    const b = { state: 'edit' as const, entities: 3, bad: 0, linkPending: null, docId: null, canEdit: true };
+    const b = { state: 'edit' as const, entities: 3, bad: 0, linkPending: false, linkDocs: [] as string[], docId: null, canEdit: true };
     expect(homeAreaNext({ ...b, state: 'review', docId: 'REQ-2026-0003' })).toEqual({ kind: 'review', docId: 'REQ-2026-0003' });
     expect(homeAreaNext({ ...b, state: 'confirmed' })).toEqual({ kind: 'next' });
     expect(homeAreaNext({ ...b, entities: 0 })).toEqual({ kind: 'start' });
     expect(homeAreaNext({ ...b, entities: 0, canEdit: false })).toEqual({ kind: 'empty' });
     expect(homeAreaNext({ ...b, bad: 2 })).toEqual({ kind: 'align' });
-    expect(homeAreaNext({ ...b, linkPending: 'REQ-2026-0009' })).toEqual({ kind: 'linkWait', docId: 'REQ-2026-0009' });
+    expect(homeAreaNext({ ...b, linkPending: true, linkDocs: ['REQ-2026-0009', 'REQ-2026-0011'] })).toEqual({ kind: 'linkWait', docId: 'REQ-2026-0009', docIds: ['REQ-2026-0009', 'REQ-2026-0011'] });
     expect(homeAreaNext(b)).toEqual({ kind: 'submit' });
+  });
+  it('[BH-home-026][TP5001-05] 연결 신청 ‘있음’과 열람할 수 있는 번호는 따로 — 볼 수 없는 신청만 있어도 [확정 신청]으로 떨어지지 않는다(목업 home.html 146줄 a.open)', () => {
+    const b = { state: 'edit' as const, entities: 3, bad: 0, linkPending: true, linkDocs: [] as string[], docId: null, canEdit: true };
+    expect(homeAreaNext(b)).toEqual({ kind: 'linkWait', docId: null, docIds: [] });
+    // 볼 수 있는 번호가 있어도 진행 중인 신청이 없다고 하면(서버가 이미 끝난 것으로 셈) 확정 신청
+    expect(homeAreaNext({ ...b, linkPending: false, linkDocs: [] })).toEqual({ kind: 'submit' });
+    // 문구 — 목업 ‘{번호들} 완료 후 확정’, 볼 수 있는 번호가 없으면 번호 없이
+    expect(homeLinkWaitText(['REQ-2026-0009', 'REQ-2026-0011'])).toBe('REQ-2026-0009, REQ-2026-0011 완료 후 확정');
+    expect(homeLinkWaitText([])).toBe('연결 신청 완료 후 확정');
   });
 });

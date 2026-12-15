@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { APPR_ACTS, apprActLabel, type ApprHistAct, type Step } from '@neodb/domain';
 import {
   ACT_KIND,
+  APPR_APPROVE_AUDIT_ACTS,
   APPR_AUDIT_ACTS,
   AUDIT_LIST_KINDS,
   auditActStep,
@@ -41,7 +42,7 @@ describe('[F-1449] 결재 이력 act → 결재(appr) 칩 — 감사 종류 표 
       expect(APPR_AUDIT_ACTS, a).toContain(a);
       expect(kindOfAct(a), a).toBe(a === SELF_APPROVE_AUDIT ? 'self' : 'appr');
     }
-    for (const a of ['신청', 'DA 승인', '업무 검토 승인', '최종 승인', '반려', '항목 반려', '회수', '의견']) expect(kindOfAct(a), a).toBe('appr');
+    for (const a of ['신청', 'DA 승인', '업무 담당자 승인', '업무 검토 승인', '기관 담당자 승인', '최종 승인', '반려', '항목 반려', '회수', '의견']) expect(kindOfAct(a), a).toBe('appr');
     // 반려 문구가 바뀌기 전(F-1439)에 쌓인 감사 행도 결재 칩에 남는다(‘로그인 잠김’과 같은 옛 기록)
     for (const a of ['DA 반려', '업무 검토 반려', '최종 반려']) expect(auditKindsOf(row(a)), a).toEqual(['appr']);
     // 결재 행위(APPR_ACTS) 이력 문구는 단계마다 빠짐없이 — recheck_fail 감사 act는 ‘재검사 실패’(이력 문구와 다름)
@@ -158,7 +159,9 @@ describe('[T-P4-APL 수정 1] 공통표준 일괄 반영 완료 꼬리(TP4APL-01
     expect(auditKindsOf(row('DA 승인', { doc: modelDoc('final') }))).toEqual(['appr']);
     expect(auditKindsOf(row('재검사 실패', { doc: modelDoc('final') }))).toEqual(['appr']);
     expect(auditActStep(row(UNDO_AUDIT_ACT, { before: { step: 'final' }, after: { step: 'da' } }))).toBe('da');
-    expect(auditActStep(row('업무 검토 승인'))).toBe('biz');
+    expect(auditActStep(row('업무 담당자 승인'))).toBe('biz'); // 지금 문구(F-1509 — 목업 STEP_ROLE.biz)
+    expect(auditActStep(row('업무 검토 승인'))).toBe('biz'); // F-1509 전에 쌓인 감사 행(TP5001-01)
+    expect(APPR_APPROVE_AUDIT_ACTS).toEqual(expect.arrayContaining(['업무 담당자 승인', '업무 검토 승인']));
     expect(auditActStep(row('반려'))).toBeNull();
   });
 });

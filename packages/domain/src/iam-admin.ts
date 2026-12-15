@@ -25,11 +25,22 @@ export const userStopNote = (why: string | null | undefined): string => (why?.tr
 
 /**
  * 삭제를 막는 이력 — 목업 historyOf(settings.html 556줄) 순서. 서버(002) 셈 기준:
- * docs = appr.documents 신청자이거나 결재 이력(appr.doc_history who)에 있는 문서 수 · batches = intake.dict_batches by · audits = audit.events actor_id 중
- * 업무 이력(isUserDeleteAuditAct) · cands = 후보 발생 위치를 남긴 후보 수(dict.candidates places by).
+ * docs = appr.documents 신청자이거나 결재 이력(appr.doc_history who)에 있는 문서 수 · batches = 엑셀 묶음 — USER_DELETE_RESTRICT_FKS의 네 표(사전 묶음 ·
+ * 모델 엑셀 묶음 · 사전 기준본 · 공통 표준 묶음) by 행 수의 합 · audits = audit.events actor_id 중 업무 이력(isUserDeleteAuditAct) · cands = 후보 발생 위치를 남긴
+ * 후보 수(dict.candidates places by).
  */
 export const USER_DELETE_HISTORY_KINDS = ['docs', 'batches', 'audits', 'cands'] as const;
 export type UserDeleteHistoryKind = (typeof USER_DELETE_HISTORY_KINDS)[number];
+/**
+ * 사용자 행 삭제를 막는 FK(ON DELETE 없음 — 지우면 23503) 전부와 그 이력 종류(TP5001-02). has_history 셈은 이 표의 모든 표를 센다 —
+ * 하나라도 빠지면 ‘이력 없음’으로 보였다가 실제 삭제에서 FK로 막힌다. 표가 늘면 여기에 더한다(db 통합 시험 p5-001-iam이 pg_constraint와 맞춰 본다).
+ */
+export const USER_DELETE_RESTRICT_FKS: readonly { table: string; column: string; constraint: string; kind: UserDeleteHistoryKind }[] = Object.freeze([
+  { table: 'intake.dict_batches', column: 'by', constraint: 'dict_batches_by_fk', kind: 'batches' },
+  { table: 'intake.batches', column: 'by', constraint: 'batches_by_fk', kind: 'batches' },
+  { table: 'intake.dict_baselines', column: 'by', constraint: 'dict_baselines_by_fk', kind: 'batches' },
+  { table: 'intake.common_batches', column: 'by', constraint: 'common_batches_by_fk', kind: 'batches' },
+]);
 export type UserHistory = Record<UserDeleteHistoryKind, number>;
 export const USER_DELETE_HISTORY_LABEL: Readonly<Record<UserDeleteHistoryKind, string>> = { docs: '결재 문서', batches: '엑셀 묶음', audits: '감사 기록', cands: '후보' };
 /** 계정 사건(로그인 · 비밀번호 · 잠금 · 계정 · 연락처 · 사용자 등록)은 업무 이력이 아니다(목업 556줄 정규식 + 로그인 · 로그아웃 · 세션) */

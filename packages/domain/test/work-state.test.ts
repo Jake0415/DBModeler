@@ -74,14 +74,14 @@ describe('작성 상태 기록 · 요청 · 감사', () => {
     for (const [body, field] of bad) expect(checkWorkSetBody(body), JSON.stringify(body)).toEqual({ ok: false, field });
   });
 
-  it('[BH-model-534] 감사 act — 작업 완료 표시 · 작업 완료 풀기(model.html 345 · 354 · 362 pushAudit 문구 그대로)', () => {
+  it('[BH-model-534] 감사 act — 작업 완료 표시 · 작업 완료 풀기(model.html 348 · 357 · 365 · 434 pushAudit 문구 그대로 — 줄 번호가 아니라 내용으로 찾는다)', () => {
     expect(WORK_AUDIT_ACTS).toEqual({ done: '작업 완료 표시', doing: '작업 완료 풀기' });
     expect(workAuditAct('done')).toBe('작업 완료 표시');
     expect(workAuditAct('doing')).toBe('작업 완료 풀기');
     const html = mock('model.html');
-    expect(html[361]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.done}'`);
-    expect(html[353]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
-    expect(html[344]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
+    const at = (act: string) => html.filter((l) => l.includes(`pushAudit({ act: '${act}'`)).length;
+    expect(at(WORK_AUDIT_ACTS.done), '작업 완료 표시 — 확인 창 뒤 한 곳').toBe(1);
+    expect(at(WORK_AUDIT_ACTS.doing), '작업 완료 풀기 — 버튼 · 편집 시작 · 편집 저장 실패 되돌림').toBeGreaterThanOrEqual(2);
   });
 
   it('[BH-model-532] 거부 이유 · 오류 코드 — 삭제 · 보관 · 결재 중 · 확정, rev 다름은 CONFLICT_STALE_REVISION(이미 있는 코드)', () => {

@@ -1375,7 +1375,7 @@
           }
         }
       },
-      "RoleChangeRejectRule": {
+      "RoleChangeRejectBody": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -1384,10 +1384,18 @@
             "maxLength": 1000
           }
         },
+        "description": "역할 변경 요청(admin_requests kind role_change) 거절 본문(BH-settings-122 — 목업 754줄은 사유 칸 없이 [거절]) — why 선택(없거나 빈 글이면 빈 글로 저장). 다른 종류의 거절 본문은 org AdminRequestRejectBody(why 필수) 그대로"
+      },
+      "AdminRequestRejectByKind": {
+        "type": "object",
         "x-adds-to": [
           "org.openapi.json#/paths/~1api~1v1~1admin-requests~1{id}~1reject/post"
         ],
-        "description": "거절 규칙 보강(BH-settings-122 — 목업 754줄은 사유 칸 없이 [거절]) — kind role_change 요청은 why를 받지 않아도 된다(없으면 빈 글로 저장, 다른 종류는 지금처럼 필수). 처리 권한은 users(rules adminConfirmPerm — Admin이 아니면 403, 화면 문구 domain ROLE_CHANGE_ADMIN_DENY). 거절하면 본인에게 알림(제목 domain roleChangeRejectedTitle(roleChangeLabel)) · 감사 act ‘역할 요청 거절’(domain ROLE_CHANGE_REJECT_AUDIT_ACT) · target 이름 · why 요청 라벨. 화면 토스트 domain roleChangeRejectToast(이름)"
+        "x-body-by-kind": {
+          "role_change": "#/components/schemas/RoleChangeRejectBody",
+          "default": "org.openapi.json#/components/schemas/AdminRequestRejectBody"
+        },
+        "description": "거절 규칙 보강(BH-settings-122 · TP5001-03) — 거절 본문은 요청 종류별: kind role_change = RoleChangeRejectBody(why 선택), 그 밖 = org AdminRequestRejectBody(why 필수 1 ~ 1000자 — 없거나 빈 글이면 지금처럼 400 VALIDATION_REQUIRED_INPUT(field why)). 본문만으로는 종류를 모르므로 서버가 요청 행 kind로 고른다 — 이미 있는 operation의 본문 스키마(org AdminRequestRejectBody)는 바꾸지 않고, 앱 문서는 두 스키마의 anyOf로 받은 뒤 서비스가 종류별로 다시 검사한다. role_change 처리 권한은 users(rules adminConfirmPerm — Admin이 아니면 403, 화면 문구 domain ROLE_CHANGE_ADMIN_DENY). 거절하면 본인에게 알림(제목 domain roleChangeRejectedTitle(roleChangeLabel)) · 감사 act ‘역할 요청 거절’(domain ROLE_CHANGE_REJECT_AUDIT_ACT) · target 이름 · why 요청 라벨. 화면 토스트 domain roleChangeRejectToast(이름)"
       },
       "CandidateMine": {
         "type": "object",

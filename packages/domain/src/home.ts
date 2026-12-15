@@ -39,20 +39,25 @@ export interface HomeAreaNextInput {
   entities: number;
   /** 미준수 수 */
   bad: number;
-  /** 진행 중인 연결 신청 문서(볼 수 있는 것만 — 못 보면 null) */
-  linkPending: string | null;
+  /** 진행 중인 연결 신청이 있다(열람 여부와 무관 — 볼 수 없는 신청도 센다, TP5001-05) */
+  linkPending: boolean;
+  /** 그 신청 중 부른 사람이 볼 수 있는 문서 번호(rules docVisibility) — 없으면 빈 목록 */
+  linkDocs: readonly string[];
   /** 검토 중 문서(볼 수 있는 것만) */
   docId: string | null;
   /** model.edit(그 영역) */
   canEdit: boolean;
 }
-export type HomeAreaNext = { kind: 'review'; docId: string | null } | { kind: 'linkWait'; docId: string } | { kind: Exclude<HomeAreaNextKind, 'review' | 'linkWait'> };
+/** linkWait — docId = 볼 수 있는 첫 번호(없으면 null) · docIds = 볼 수 있는 번호 전부(목업 a.open) */
+export type HomeAreaNext = { kind: 'review'; docId: string | null } | { kind: 'linkWait'; docId: string | null; docIds: string[] } | { kind: Exclude<HomeAreaNextKind, 'review' | 'linkWait'> };
+/** 연결 신청 대기 문구(목업 home.html 146줄 ‘{번호들} 완료 후 확정’) — 볼 수 있는 번호가 없으면 번호 없이 */
+export const homeLinkWaitText = (docIds: readonly string[]): string => `${docIds.length ? docIds.join(', ') : '연결 신청'} 완료 후 확정`;
 /** 순서는 목업 그대로 — 검토 중 → 확정 → 엔터티 없음 → 미준수 → 연결 신청 진행 중 → 그 밖 */
 export function homeAreaNext(a: HomeAreaNextInput): HomeAreaNext {
   if (a.state === 'review') return { kind: 'review', docId: a.docId };
   if (a.state === 'confirmed') return { kind: 'next' };
   if (!a.entities) return { kind: a.canEdit ? 'start' : 'empty' };
   if (a.bad > 0) return { kind: 'align' };
-  if (a.linkPending) return { kind: 'linkWait', docId: a.linkPending };
+  if (a.linkPending) return { kind: 'linkWait', docId: a.linkDocs[0] ?? null, docIds: [...a.linkDocs] };
   return { kind: 'submit' };
 }

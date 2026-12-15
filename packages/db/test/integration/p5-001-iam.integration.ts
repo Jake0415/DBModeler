@@ -6,6 +6,7 @@ import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { seedFixtures } from '../../src/test-accounts.js';
+import { USER_DELETE_RESTRICT_FKS } from '@neodb/domain';
 
 // T-P5-001 — 0042 계정 중지 사유 칸(F-1507) · 계정 삭제 계약이 기대는 권한 · 선택 시드(F-1275 이전 확정본 · F-1499 두 번째 관리자)
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
@@ -63,6 +64,17 @@ describe('T-P5-001 iam 0042 · 선택 시드', () => {
     expect(left.rows[0]).toEqual({ r: 0, s: 0, k: 1 });
     // 감사는 지울 수 없다(추가만)
     expect(await pgErr(app.pool.query("delete from audit.events where actor_id = 'p5del'"))).toBe('42501');
+  });
+
+  it('[BH-settings-130][BH-settings-138][TP5001-02] 사용자 행 삭제를 막는 FK(ON DELETE 없음) 전부 = domain USER_DELETE_RESTRICT_FKS — has_history 셈이 실제 삭제 거절(23503)과 같다', async () => {
+    const fks = await owner.pool.query(
+      "select c.conname, n.nspname || '.' || r.relname tbl, a.attname col from pg_constraint c join pg_class r on r.oid = c.conrelid join pg_namespace n on n.oid = r.relnamespace join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] where c.contype = 'f' and c.confrelid = 'iam.users'::regclass and c.confdeltype in ('a', 'r') order by 1",
+    );
+    expect(fks.rows).toEqual([...USER_DELETE_RESTRICT_FKS].sort((x, y) => x.constraint.localeCompare(y.constraint)).map((f) => ({ conname: f.constraint, tbl: f.table, col: f.column })));
+    // 표 하나(기준본)만 있어도 실제 삭제는 그 FK로 거절된다
+    await app.pool.query(`${USER} ('p5bl', '기준본 시험', 'p5bl@x.kr', 'active')`);
+    await owner.pool.query("insert into intake.dict_baselines (id, kind, by, file_name) values ('BL-20261215-0001', 'word', 'p5bl', 'w.xlsx')");
+    expect(await pgErr(app.pool.query("delete from iam.users where id = 'p5bl'"))).toBe('23503 dict_baselines_by_fk');
   });
 
   it('[F-1499][F-1275] 선택 시드 — admin2: 두 번째 Admin(담당 시스템 있음) · legacy: 결재 문서 없는 확정본 v1 · v2(다음 버전이 확정돼도 남음). 다시 돌려도 같다', async () => {

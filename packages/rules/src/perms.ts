@@ -67,7 +67,7 @@ export const PERMS: readonly Perm[] = [
 ];
 
 /**
- * 권한표 화면의 참고 칸 문구(F-1429 · T-P5-001) — 목업 PERMS note(assets/app.js 81 ~ 112줄) 글자 그대로. 표시 전용 — 권한 판정에 쓰지 않는다.
+ * 권한표 화면의 참고 칸 문구(F-1429 · T-P5-001) — 목업 PERMS note(assets/app.js 81 ~ 112줄) 글자 그대로(appr.final만 업무 검토 승인자 금지를 더해 보존 — F-1426). 표시 전용 — 권한 판정에 쓰지 않는다.
  * PERMS.note(권한 검사 표 rbac-matrix.md에 싣는 짧은 문구)는 바꾸지 않는다 — 권한표를 건드리지 않고 화면 문구만 목업에 맞추려고 따로 둔다.
  * 화면은 permUiNote(p)로 읽는다(여기 없으면 PERMS.note).
  */
@@ -92,7 +92,8 @@ export const PERM_UI_NOTES: Readonly<Partial<Record<PermId, string>>> = Object.f
   'type.request': '등록은 DA',
   'appr.da': '사전 신청은 기관 전체, 모델 확정은 담당 시스템만',
   'appr.biz': '할당된 업무 영역의 모델 확정 문서만 — 할당 밖 영역은 수정만, 승인 불가(FB-7a) · 신청자 · DA 승인자는 할 수 없음',
-  'appr.final': '사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자와 1단계 승인자는 최종 승인할 수 없다',
+  // 목업 글(‘신청자와 1단계 승인자는…’)에 업무 검토 승인자 금지를 더해 보존(F-1426 · TP5001-01 — 15-rbac §2-1 · rules actSelf final: !bizIds)
+  'appr.final': '사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자 · 1단계 승인자 · 업무 검토 승인자는 최종 승인할 수 없다',
   'appr.viewall': '결재 중 문서는 신청자 · 결재선만 · 감리는 조회 범위 안 · 나머지는 자기 신청 · 참조 문서만',
   'admin.confirm': '신청자 · 역할을 받는 사람은 확인할 수 없다 · 7일 지나면 자동 취소 (R-01 · R-03)',
   'audit.view': '감리는 기관 관리 기록(설정 · 계정) 빼고 조회 범위 안 (R-12 · R-15)',

@@ -145,6 +145,35 @@ describe('[F-1507][F-1508][F-1496][F-1529][F-1531][F-1273] 이미 있는 operati
     expect(auditParams).not.toContain('act');
     expect(auditParams).not.toContain('target');
   });
+  it('[BH-settings-122][TP5001-03] 관리 변경 거절 본문은 요청 종류별 — role_change는 why 선택(RoleChangeRejectBody), 그 밖은 org AdminRequestRejectBody 그대로(why 필수)', () => {
+    const rule = IAM.components.schemas.AdminRequestRejectByKind as Schema & { 'x-body-by-kind': Record<string, string> };
+    expect(rule['x-adds-to']).toEqual(['org.openapi.json#/paths/~1api~1v1~1admin-requests~1{id}~1reject/post']);
+    expect(rule['x-body-by-kind']).toEqual({ role_change: '#/components/schemas/RoleChangeRejectBody', default: 'org.openapi.json#/components/schemas/AdminRequestRejectBody' });
+    // 이미 있는 거절 operation의 본문 스키마는 그대로 org AdminRequestRejectBody(충돌 없음 — 바꾸지 않는다)
+    const op = target(rule['x-adds-to']![0]!) as Op;
+    expect(op.requestBody!.content['application/json']!.schema).toEqual({ $ref: '#/components/schemas/AdminRequestRejectBody' });
+    const ORG = load(file('org'));
+    const orgBody = target(rule['x-body-by-kind'].default!) as Schema;
+    expect(orgBody.required).toEqual(['why']);
+    const vo = ajvFor(ORG);
+    const vi = ajvFor(IAM);
+    const roleBody = IAM.components.schemas.RoleChangeRejectBody!;
+    // 다른 종류: why 없음 · 빈 글 → 거절(지금과 같음), 있으면 통과
+    expect(vo(orgBody, {})).not.toBeNull();
+    expect(vo(orgBody, { why: '' })).not.toBeNull();
+    expect(vo(orgBody, { why: '근거가 부족합니다' })).toBeNull();
+    // role_change: why 없이 · 빈 본문도 통과(목업 754줄 사유 칸 없음), 있으면 1000자까지
+    expect(vi(roleBody, {})).toBeNull();
+    expect(vi(roleBody, { why: '' })).toBeNull();
+    expect(vi(roleBody, { why: '사유' })).toBeNull();
+    expect(vi(roleBody, { why: '가'.repeat(1001) })).not.toBeNull();
+    expect(vi(roleBody, { why: '사유', kind: 'role_change' })).not.toBeNull();
+    expect(roleBody.properties!.why!.maxLength).toBe(orgBody.properties!.why!.maxLength);
+    // 서버 판정(종류는 본문이 아니라 요청 행 kind) · 다른 종류 400을 설명에 적는다
+    expect(rule.description).toMatch(/role_change/);
+    expect(rule.description).toMatch(/VALIDATION_REQUIRED_INPUT/);
+    expect(rule.description).toMatch(/요청 행 kind/);
+  });
   it('[BH-settings-118] 중지 사유 칸 길이 = domain USER_STOP_WHY_MAX(db users_stop_why_ck와 같음)', () => {
     expect(IAM.components.schemas.UserStopInfo!.properties!.stopWhy!.maxLength).toBe(USER_STOP_WHY_MAX);
   });
@@ -172,6 +201,11 @@ describe('[홈 집계] homeGetSummary', () => {
     expect(v(S.HomeSummary!, ok)).toBeNull();
     expect(v(S.HomeSummary!, { ...ok, queue: { ...ok.queue, top: Array(6).fill(row) } })).not.toBeNull();
     expect(v(S.HomeSummary!, { ...ok, account: { until: '2026-12-31', daysLeft: 16, openRequests: 0 } })).not.toBeNull();
+    // [TP5001-05] 연결 신청 대기 — 볼 수 없는 신청만 있으면 docId null · docIds 빈 목록, 볼 수 있으면 번호 목록
+    const area = { next: { kind: 'linkWait', docId: null, docIds: [], step: null, days: null, late: false } };
+    expect(S.HomeAreaRow!.properties!.next!.properties!.docIds).toBeDefined();
+    expect(v(S.HomeAreaRow!.properties!.next!, area.next)).toBeNull();
+    expect(v(S.HomeAreaRow!.properties!.next!, { ...area.next, docId: 'REQ-2026-0009', docIds: ['REQ-2026-0009', 'REQ-2026-0011'] })).toBeNull();
     const { areas: _a, ...noAreas } = ok;
     expect(v(S.HomeSummary!, noAreas)).not.toBeNull();
   });
