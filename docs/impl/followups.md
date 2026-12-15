@@ -1645,3 +1645,4 @@
 | F-1644 | [TP5207-05] apps/web/src/pages/ddl/DbmsCmpPanel.tsx:87 — 판 조회 전 ALTER 버튼을 누르면 판 없는 시스템에서도 프리셋 변경(BH-ddl-030) | 중간 | FE | P5 G6 전 |
 | F-1645 | [TP5207-06] e2e/behaviors/p5-207-catalog-links.spec.ts:208 — 운영 원천 우선(C2X-12) · 원천 전환 E2E 없음 | 중간 | FE · QA | P5 G6 전 |
 | F-1646 | [속도] [TP5207-02] BH-settings-154 — 보관 원천이 걸린 시스템 코드 [예약 풀기] 409를 실제 서버 E2E로(지금 모의 409 · verify unit). 원래 심각도 높음(D-167) | 높음 | FE · QA | 209 병합 뒤 · P5 G6 전 |
+| F-1647 | [TP5006-08] e2e/behaviors/p4-g6s5-home.spec.ts:965 — 기존 대기 문서로 단계 평균이 이미 5일 이상이면 흐름에 고정 3일을 넘겨도 통과. 4일 시점 단계 평균을 3 ~ 5일로 맞추고 병목 없음 단언 | 낮음 | FE · QA | P5 G6 전 |
