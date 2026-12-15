@@ -2,9 +2,10 @@
  * 원천 관리 패널(Admin — dbcat.source, C1 계약 §0 · §2) — 그 시스템의 원천 표 · 지금 원천 고치기(대상 스키마 · 상태) · [새 원천](남은 환경만).
  * 스키마는 domain dbcatCheckSchemas(DBMS 이름 규칙 · 시스템 스키마)로 먼저 보고, 저장은 서버(감사 ‘DB 카탈로그 원천 등록 · 변경’).
  * 사용 중지 · 삭제 · 대체 시스템이면 입력 · [저장] · [새 원천]을 흐리게 + 경고 띠(UV-01).
- * 비교 제외 규칙(C2)은 C2 화면 작업이 이 패널에 더한다.
+ * 고치기에는 비교 제외 규칙(C2 — 테이블 패턴 · 시스템 컬럼 · 뷰 제외) 칸: 바뀌었으면 domain dbcatExCheck로 먼저 보고(폼 오류),
+ * 스키마 · 상태를 저장한 뒤 따로 저장한다(dbcatSaveExclusions — 감사 ‘DB 카탈로그 비교 제외 규칙 변경’, BH-db-catalog-055).
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { dbcatCheckSchemas } from '@neodb/domain';
 import { useApi, useMeData } from '../../context';
 import { newIdemKey } from '../../lib/idempotency';
@@ -15,7 +16,7 @@ import { useToast } from '../../shell/Toast';
 import type { OnFail } from './parts';
 import { dbcatPort, type DbcatEnv, type DbcatSource, type DbcatSourceList, type DbcatSourceStatus } from './port';
 import { writeFailText } from './queries';
-import { ALL_ENVS, freeEnvs, splitSchemas } from './rules';
+import { ALL_ENVS, BOTH_SAVED, EX_SAVED, exPlan, freeEnvs, splitList, splitSchemas } from './rules';
 
 export function SourcePanel(p: {
   code: string;
@@ -23,7 +24,11 @@ export function SourcePanel(p: {
   cur: DbcatSource | null;
   defSchema: string;
   lock: string;
+  /** 모델 비교의 [바꾸기]로 열었으면 테이블 패턴 칸에 포커스 */
+  focusEx?: boolean;
   onClose: () => void;
+  /** 일부만 저장됐을 때(스키마 · 상태는 저장, 제외 규칙은 실패) 패널을 연 채 목록만 다시 받는다 */
+  onRefresh?: () => void;
   onFail: OnFail;
   onEdit: (id: string) => void;
   onNew: () => void;
@@ -38,8 +43,15 @@ export function SourcePanel(p: {
   const [env, setEnv] = useState<DbcatEnv | ''>(envs[0] ?? '');
   const [sch, setSch] = useState(s ? s.schemas.join(', ') : p.defSchema);
   const [st, setSt] = useState<DbcatSourceStatus>(s?.status ?? '사용');
+  const [ext, setExt] = useState(s ? s.ex.tables.join(', ') : '');
+  const [exc, setExc] = useState(s ? s.ex.cols.join(', ') : '');
+  const [exv, setExv] = useState(s ? s.ex.views : true);
   const [err, setErr] = useState('');
   const busy = useRef(false);
+  const focusEx = !!p.focusEx && !!s;
+  useEffect(() => {
+    if (focusEx) document.getElementById('sf-ext')?.focus();
+  }, [focusEx]);
   const dimAttr = (id: string) => (lock ? { 'aria-disabled': true as const, 'aria-describedby': `${id}-why`, title: lock } : {});
 
   const save = async () => {
@@ -48,6 +60,12 @@ export function SourcePanel(p: {
     const c = dbcatCheckSchemas(list.sys.dbms, splitSchemas(sch));
     if (!c.ok) return setErr(c.why);
     if (!s && !env) return void toast(ALL_ENVS, 'info');
+    // C2: 제외 규칙이 바뀌었으면 저장하기 전에 둘 다 검사(C2X-11) — 패턴 글자 규칙 어긋나면 폼 오류
+    // 검사 먼저(TP5206-01) — 금지 문자가 든 패턴은 바뀜 판정 전에 거절하고, 다듬은 배열을 항목별로 비교
+    const plan = s ? exPlan({ tables: splitList(ext), cols: splitList(exc), views: exv }, s.ex) : null;
+    if (plan && !plan.ok) return setErr(plan.why);
+    const exCh = !!plan?.ok && plan.changed;
+    const ex0 = plan?.ok && plan.changed ? plan : null;
     setErr('');
     busy.current = true;
     try {
@@ -70,7 +88,8 @@ export function SourcePanel(p: {
       }
       const schCh = c.schemas.join('|') !== s.schemas.join('|');
       const stCh = st !== s.status;
-      if (!schCh && !stCh) {
+      const same = !schCh && !stCh;
+      if (same && !exCh) {
         p.onClose();
         toast('바뀐 것이 없습니다', 'info');
         return;
@@ -87,9 +106,22 @@ export function SourcePanel(p: {
           if (schCh) p.onSaved(null);
           return failed(r);
         }
+        rev = r.data.rev;
+      }
+      // 스키마 · 상태가 그대로면 원천 변경 감사는 남지 않는다 — 제외 규칙만 따로 저장(감사 ‘비교 제외 규칙 변경’)
+      if (ex0?.ok) {
+        const r = await dbcatPort.dbcatSaveExclusions(api, s.id, ex0.ex, rev);
+        if (!r.ok) {
+          if (p.onFail(r.status, r.error)) return;
+          const t = writeFailText('비교 제외 규칙 저장을', r.status, r.error as never);
+          if (!same) p.onRefresh?.();
+          if (r.status === 400 || !same) setErr(`${same ? '' : '스키마 · 상태는 저장했지만 '}${t}`);
+          else toast(t, 'danger');
+          return;
+        }
       }
       p.onSaved(null);
-      toast(`원천 ${s.id}을(를) 저장했습니다 — 감사 로그에 남았습니다`, 'success');
+      toast(exCh && !same ? BOTH_SAVED : exCh ? EX_SAVED : `원천 ${s.id}을(를) 저장했습니다 — 감사 로그에 남았습니다`, 'success');
     } finally {
       busy.current = false;
     }
@@ -189,6 +221,45 @@ export function SourcePanel(p: {
             </select>
             <div className="caption muted">중지해도 이미 저장한 판은 그대로 보입니다.</div>
           </div>
+        )}
+        {s && (
+          <>
+            <div className="field">
+              <label htmlFor="sf-ext">
+                비교 제외 — 테이블 패턴 <span className="caption muted">(쉼표 · * = 아무 글자 · YYYYMMDD = 숫자 8자리)</span>
+              </label>
+              <input
+                className="input mono"
+                id="sf-ext"
+                value={ext}
+                disabled={!!lock}
+                onChange={(e) => {
+                  setExt(e.target.value);
+                  if (err) setErr('');
+                }}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="sf-exc">
+                비교 제외 — 시스템 컬럼 <span className="caption muted">(쉼표)</span>
+              </label>
+              <input
+                className="input mono"
+                id="sf-exc"
+                value={exc}
+                disabled={!!lock}
+                onChange={(e) => {
+                  setExc(e.target.value);
+                  if (err) setErr('');
+                }}
+              />
+            </div>
+            <div className="field">
+              <label className="caption">
+                <input type="checkbox" id="sf-exv" checked={exv} disabled={!!lock} onChange={(e) => setExv(e.target.checked)} /> 뷰 · 구체화 뷰는 모델 비교 · 표준 준수에서 뺍니다
+              </label>
+            </div>
+          </>
         )}
         <div className="field">
           <label>수집 방식</label>

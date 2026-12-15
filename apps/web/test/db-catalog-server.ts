@@ -3,7 +3,18 @@
 import { dbcatWriteGate } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import type { System } from '@neodb/api-client';
-import type { DbcatPreview, DbcatSnapshot, DbcatSource, DbcatSourceList, DbcatTableDetail, DbcatTableRow } from '../src/pages/db-catalog/port';
+import type {
+  DbcatConform,
+  DbcatConformRow,
+  DbcatMatch,
+  DbcatMatchRow,
+  DbcatPreview,
+  DbcatSnapshot,
+  DbcatSource,
+  DbcatSourceList,
+  DbcatTableDetail,
+  DbcatTableRow,
+} from '../src/pages/db-catalog/port';
 import { meToActor, rulesCtxFor } from '../src/session/access';
 import { fakeCatalog, sys } from './catalogServer';
 import { TODAY, meOf } from './fixtures';
@@ -90,6 +101,67 @@ export const DETAIL: DbcatTableDetail = {
 };
 
 type Reply = { status: number; body?: unknown } | 'network' | Promise<{ status: number; body?: unknown }>;
+/* C2 — 계약 예시(DbcatMatch · DbcatConform) 모양. 숫자는 목업 RQMS 시드 꼴(56.7% · 17/30, 30.4% · 8.7%) */
+const AREA = '3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824';
+const mrow = (o: Partial<DbcatMatchRow> & { t: string; c: string; kind: DbcatMatchRow['kind'] }): DbcatMatchRow => ({ area: AREA, areaName: '요구사항', s: 'RQMS', mt: 'VARCHAR2(20)', dt: 'VARCHAR2(20 BYTE)', items: [], ...o });
+export const MATCH: DbcatMatch = {
+  runId: '0f6d3b2a-1c4e-4a7b-9e8d-5f2a6c1b3d47',
+  snapshotId: 'CAT-RQMS-OP-2',
+  sourceId: 'SRC-RQMS-OP',
+  dbms: 'Oracle',
+  basis: 'conf',
+  used: [{ area: AREA, name: '요구사항', ver: 3, label: 'v3 확정본', basis: 'conf', seq: null }],
+  noConf: ['위험관리'],
+  dup: [{ t: 'CM_USER', keep: '요구사항', skip: '공통' }],
+  dbDup: ['RQMS2.RQRM_M'],
+  sys: { same: 17, total: 30, rate: 56.666 },
+  counts: { same: 2, diff: 2, model: 1, db: 1, ex: 1 },
+  ex: { tables: ['RQRM_D_BAK(테이블 패턴 *_BAK)'], cols: 4, views: ['V_PRJ_SUMM'], rules: { tables: ['*_BAK', '*_TMP', 'TMP_*', '*_YYYYMMDD'], cols: ['REG_DT', 'REGR_ID', 'MDFCN_DT', 'MDFR_ID'], views: true }, isDefault: true },
+  areas: [
+    { area: AREA, name: '요구사항', ver: 3, label: 'v3 확정본', tables: 4, same: 17, total: 29, rate: 58.6 },
+    { area: null, name: '영역 미배정', ver: null, label: '', tables: 1, same: 0, total: 1, rate: 0 },
+  ],
+  tables: [],
+  rows: [
+    mrow({ t: 'RQRM_M', c: 'RQ_ID', kind: 'same' }),
+    mrow({ t: 'RQRM_M', c: 'RQ_NM', kind: 'same' }),
+    mrow({ t: 'RQRM_D', c: 'DEMND_MATER_NM', kind: 'diff', mt: 'VARCHAR2(100)', dt: 'VARCHAR2(200 BYTE)', items: ['길이'] }),
+    mrow({ t: 'RQRM_D', c: 'DEMND_MATER_CN', kind: 'diff', mt: 'VARCHAR2(1000)', dt: 'CLOB', items: ['타입', '길이'] }),
+    mrow({ t: 'RQRM_D', c: 'NEW_COL', kind: 'model', dt: '' }),
+    mrow({ area: null, areaName: '영역 미배정', t: 'CD_M', c: 'CD', kind: 'db', mt: '' }),
+    mrow({ t: 'RQRM_M', c: 'REG_DT', kind: 'ex', mt: 'DATE', dt: 'DATE', why: '시스템 컬럼' }),
+  ],
+};
+export const MATCH_WORK: DbcatMatch = {
+  ...MATCH,
+  basis: 'work',
+  used: [{ area: AREA, name: '요구사항', ver: 4, label: 'v4 작업본', basis: 'work', seq: 12 }],
+  noConf: [],
+  dup: [],
+  dbDup: [],
+  sys: { same: 18, total: 30, rate: 60 },
+};
+const crow = (o: Partial<DbcatConformRow> & { t: string; c: string; st: DbcatConformRow['st'] }): DbcatConformRow => ({ s: 'RQMS', type: 'VARCHAR2(20 BYTE)', cm: '', ...o });
+export const CONFORM: DbcatConform = {
+  runId: '7a2c4e6b-3d1f-4b8a-9c0e-2f5d8b1a6c39',
+  snapshotId: 'CAT-RQMS-OP-2',
+  sourceId: 'SRC-RQMS-OP',
+  dictGen: '2026-11-20T00:00:00.000Z',
+  counts: { ok: 7, dom: 1, term: 1, word: 1, ex: 1 },
+  judged: 23,
+  okCommon: 2,
+  rate: { org: 30.434, common: 8.695 },
+  tables: [],
+  rules: MATCH.ex.rules,
+  rows: [
+    crow({ t: 'EMP_M', c: 'EMP_NM', st: 'ok', cm: '사원명', cmHit: true, term: { name: '사원명', abbr: 'EMP_NM', src: 'common', dom: '명V100' }, termType: 'VARCHAR2(100)' }),
+    crow({ t: 'EMP_M', c: 'EMP_NO', st: 'dom', type: 'NUMBER(6)', term: { name: '사원번호', abbr: 'EMP_NO', src: 'org', dom: '번호V20' }, termType: 'VARCHAR2(20)' }),
+    crow({ t: 'EMP_M', c: 'DEPT_NM', st: 'term', cm: '부서 이름' }),
+    crow({ t: 'PRJ_M', c: 'PRJ_CD', st: 'word', miss: ['PRJ'] }),
+    crow({ t: 'PRJ_M', c: 'REG_DT', st: 'ex', type: 'DATE', why: '시스템 컬럼' }),
+  ],
+};
+
 export interface Sent {
   method: string;
   path: string;
@@ -114,6 +186,7 @@ export function fakeDbcat(
     sources: Object.fromEntries(Object.entries(o.sources ?? { RQMS: [src({ id: 'SRC-RQMS-OP', snapCount: 2, lastSnap: { id: 'CAT-RQMS-OP-2', seq: 2, collectedAt: SNAPS[0]!.collectedAt } })], ERP: [] }).map(([k, v]) => [k, v.map((x) => ({ ...x }))])),
     snaps: Object.fromEntries(Object.entries(o.snaps ?? { 'SRC-RQMS-OP': SNAPS }).map(([k, v]) => [k, v.map((x) => ({ ...x }))])),
     tables: o.tables ?? TABLES,
+    ex: null as DbcatSource['ex'] | null,
   };
   const sent: Sent[] = [];
   const queue: Record<string, Reply[]> = {};
@@ -162,6 +235,13 @@ export function fakeDbcat(
       const all = Object.values(st.sources).flat();
       const s = all.find((x) => x.id === m![1])!;
       const tail = m[2] ?? '';
+      if (tail === '/exclusions') {
+        if (headers.get('if-match') !== String(s.rev)) return { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '그사이 바뀌었습니다' } };
+        const ex = body as DbcatSource['ex'];
+        st.ex = ex;
+        Object.assign(s, { ex, exIsDefault: false, rev: s.rev + 1 });
+        return { status: 200, body: s };
+      }
       if (tail === '/snapshots' && method === 'GET') return { status: 200, body: { items: st.snaps[s.id] ?? [], nextCursor: null } };
       if (tail === '/extract-sql') return new Response('SELECT 1 FROM DUAL;\n', { status: 200, headers: { 'content-type': 'text/plain', 'content-disposition': `attachment; filename="neodb-catalog-${s.id}-oracle.sql"` } });
       if (tail === '/previews') return { status: 201, body: preview({ sourceId: s.id, fingerprint: `${s.id}|${s.schemas.join('|')}` }) };
@@ -179,6 +259,20 @@ export function fakeDbcat(
       return { status: 200, body: s };
     }
     if (/^\/api\/v1\/dbcat\/previews\//.test(path)) return method === 'DELETE' ? { status: 204 } : { status: 200, body: preview() };
+    // C2 — 모델 비교 · 표준 준수 · 내려받기 · 제외 규칙
+    m = /^\/api\/v1\/dbcat\/snapshots\/([^/]+)\/(match|conform)(\/export)?$/.exec(path);
+    if (m) {
+      const basis = u.searchParams.get('basis') === 'work' ? 'work' : 'conf';
+      if (m[3]) {
+        const name = m[2] === 'match' ? `neodb-model-db-match-${m[1]}-${basis}.csv` : `neodb-db-conform-${m[1]}.csv`;
+        return new Response('﻿업무 영역,테이블\r\n', { status: 200, headers: { 'content-type': 'text/csv', 'content-disposition': `attachment; filename="${name}"` } });
+      }
+      if (m[2] === 'conform') return { status: 200, body: { ...CONFORM, snapshotId: m[1] } };
+      const M = basis === 'work' ? MATCH_WORK : MATCH;
+      return { status: 200, body: { ...M, snapshotId: m[1], ex: { ...M.ex, rules: st.ex ?? M.ex.rules, isDefault: !st.ex } } };
+    }
+    m = /^\/api\/v1\/dbcat\/snapshots\/([^/]+)\/alter$/.exec(path);
+    if (m) return new Response('-- NeoDB DB 카탈로그 ALTER 초안\n', { status: 200, headers: { 'content-type': 'text/plain', 'content-disposition': `attachment; filename="neodb-alter-${m[1]}.sql"` } });
     m = /^\/api\/v1\/dbcat\/snapshots\/([^/]+)\/(diff|tables|table)$/.exec(path);
     if (m?.[2] === 'diff') {
       const from = u.searchParams.get('from');

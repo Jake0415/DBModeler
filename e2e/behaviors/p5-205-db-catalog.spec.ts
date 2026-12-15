@@ -500,13 +500,47 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     expect(await whyOf(page, '#dc-srcnew')).toBe('사용 중지한 시스템입니다 — 수집 · 원천 변경을 할 수 없습니다');
   });
 
-  // 서버 결함(T-P5-204 이어받음): 설정 권한 없는 계정이 사용 중지 시스템의 원천 목록을 부르면 apps/api/src/dbcat/dbcat-sources.service.ts:69가
-  // 404 NOT_FOUND를 돌려줘 화면이 요청한 시스템 이름 · 상태를 알 수 없다(대체 안내 · 흐림 이유를 못 만듦). 서버가 sys(off · deleted)를 주면 푼다.
-  test.fixme('[BH-db-catalog-040] 사용 중지한 시스템을 설정 권한 없는 계정이 열면 다른 시스템을 열고 안내, 주소 system은 요청한 시스템', async ({ page, accountAuth }) => {
-    await ensureSystem('DCOFF', '카탈로그중지');
-    await open(page, accountAuth, 'tmulti', '/db-catalog?system=DCOFF');
-    await expect(toastWith(page, /^요청한 시스템 ‘카탈로그중지’은\(는\) 사용 중지됨 — 지금은 ‘통합ERP’을\(를\) 엽니다/)).toBeVisible();
-    await expect(page.locator('#dc-sysw')).toContainText('지금 보는 것은 ‘통합ERP’입니다');
-    expect(q(page).get('system')).toBe('DCOFF');
+  // F-1602(T-P5-204가 서버 404를 고침) · F-1604: BH-039 상태에 기대지 않고 전용 시스템(DCOFF40)을 이 시험에서 직접 사용 중지한다.
+  // 바뀐 시스템(통합ERP)에 원천을 API로 두어 수집 버튼이 그려지게 하고, 쓰기 잠금(흐림 + 이유)까지 단언한다.
+  test('[BH-db-catalog-040] 사용 중지한 시스템을 설정 권한 없는 계정이 열면 다른 시스템을 열고 안내, 주소 system은 요청한 시스템, 바뀐 시스템의 쓰기는 흐림 + 이유', async ({ page, accountAuth }) => {
+    await ensureSystem('DCOFF40', '카탈로그중지40');
+    const adm = await apiLogin(base(), 'tadm');
+    try {
+      const actor = await meId(adm);
+      const s = await ok<{ rev: number; state?: string }>(await adm.get('/api/v1/systems/DCOFF40'), '시스템');
+      const st = await adm.post('/api/v1/systems/DCOFF40/stop', { headers: { 'if-match': String(s.rev), 'x-neodb-actor': actor }, data: {} });
+      expect([200, 409], `사용 중지 — ${await st.text()}`).toContain(st.status());
+      // 바뀐 시스템(ERP)에 원천이 없으면 만든다(있으면 409 — 그대로 씀)
+      const L = await ok<{ items: { env: string }[] }>(await adm.get(`/api/v1/systems/${SYS}/dbcat/sources`), '원천 목록');
+      if (!L.items.length) await ok(await adm.post(`/api/v1/systems/${SYS}/dbcat/sources`, { headers: { 'idempotency-key': randomUUID(), 'x-neodb-actor': actor }, data: { env: '운영', schemas: [SYS] } }), '원천');
+    } finally {
+      await adm.dispose();
+    }
+    // 서버 — 사용 중지 시스템의 원천 목록이 404가 아니라 시스템 상태와 함께 온다(F-1602)
+    const tm = await apiLogin(base(), 'tmulti');
+    try {
+      const r = await ok<{ sys: { code: string; name: string; off: boolean } }>(await tm.get('/api/v1/systems/DCOFF40/dbcat/sources'), '중지 시스템 원천 목록');
+      expect(r.sys).toMatchObject({ code: 'DCOFF40', name: '카탈로그중지40', off: true });
+    } finally {
+      await tm.dispose();
+    }
+    await open(page, accountAuth, 'tmulti', '/db-catalog?system=DCOFF40');
+    await expect(toastWith(page, /^요청한 시스템 ‘카탈로그중지40’은\(는\) 사용 중지됨 — 지금은 ‘통합ERP’을\(를\) 엽니다/)).toBeVisible();
+    const REDIR = '요청한 시스템 ‘카탈로그중지40’은(는) 사용 중지됨 — 지금 보는 것은 ‘통합ERP’입니다. ‘통합ERP’에 수집하려면 시스템 홈에서 다시 여세요';
+    await expect(page.locator('#dc-sysw')).toHaveText(REDIR);
+    await expect(page.locator('#dc-sys')).toContainText('통합ERP');
+    expect(q(page).get('system')).toBe('DCOFF40');
+    // 바뀐 시스템에서도 쓰기(추출 SQL · 파일 고르기)는 흐리게 + 같은 이유(WR5-03, UV-02)
+    for (const sel of ['#dc-sql', '#dc-pick']) {
+      await expect(page.locator(sel)).toHaveAttribute('aria-disabled', 'true');
+      expect(await whyOf(page, sel)).toBe(REDIR);
+    }
+    // 눌러도 파일 고르기 창이 열리지 않는다
+    let chooser = false;
+    page.once('filechooser', () => (chooser = true));
+    // aria-disabled(흐림)는 Playwright가 ‘누를 수 없음’으로 보므로 force로 누른다 — 화면은 이유 알림만
+    await page.locator('#dc-pick').click({ force: true });
+    await expect(toastWith(page, REDIR)).toBeVisible();
+    expect(chooser).toBe(false);
   });
 });
