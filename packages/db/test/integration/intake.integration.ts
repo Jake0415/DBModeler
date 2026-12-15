@@ -79,7 +79,7 @@ describe('intake 스키마(0008)', () => {
     expect(await pgErr(app.db.insert(intakeBatches).values(batch({ fileSha256: 'ab' })))).toBe('23514 batches_sha256_ck');
     expect(await pgErr(app.pool.query("update intake.batches set status = 'done'"))).toBe('23514 batches_status_ck');
     expect(await pgErr(app.pool.query("update intake.batches set target = 'merge'"))).toBe('23514 batches_target_ck');
-    expect(await pgErr(app.pool.query("update intake.batches set kind = 'ddl'"))).toBe('23514 batches_kind_ck');
+    expect(await pgErr(app.pool.query("update intake.batches set kind = 'csv'"))).toBe('23514 batches_kind_ck'); // 'ddl'은 T-P5-101(0043)부터 정식 종류
     expect(await pgErr(app.pool.query('update intake.batches set progress = 101'))).toBe('23514 batches_progress_ck');
     expect(await pgErr(app.pool.query('update intake.batches set file_bytes = -1'))).toBe('23514 batches_bytes_ck');
   });

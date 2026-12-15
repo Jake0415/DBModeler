@@ -1,5 +1,5 @@
 /**
- * model-imports 계약(T-P2-302) — 계약 조각 packages/api-client/contract/fragments/model-imports.openapi.json(T-P2-301)의 components.schemas(ApiError 제외 — schemas.ts 공용) ·
+ * model-imports 계약(T-P2-302 · 출처 ddl T-P5-102) — 계약 조각 packages/api-client/contract/fragments/model-imports.openapi.json(T-P2-301 · T-P5-101)의 components.schemas(ApiError 제외 — schemas.ts 공용) ·
  * operation summary · description · 매개변수를 그대로 옮겼다. 조각과 같은지는 test/model-imports/model-imports-contract.test.ts가 대조한다(catalog-contract와 같은 방식).
  */
 export const MODEL_IMPORTS_SCHEMAS = {
@@ -180,8 +180,10 @@ export const MODEL_IMPORTS_SCHEMAS = {
       "kind": {
         "type": "string",
         "enum": [
-          "model_def"
-        ]
+          "model_def",
+          "ddl"
+        ],
+        "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문)"
       },
       "systemCode": {
         "type": "string"
@@ -249,7 +251,8 @@ export const MODEL_IMPORTS_SCHEMAS = {
         "format": "uuid"
       },
       "fileName": {
-        "type": "string"
+        "type": "string",
+        "description": "model_def = 올린 파일 이름, ddl = 화면이 고른 .sql 파일 이름(붙여넣기는 화면 기본값)"
       },
       "fileSha256": {
         "type": "string",
@@ -447,6 +450,17 @@ export const MODEL_IMPORTS_SCHEMAS = {
             "type": "null"
           }
         ]
+      },
+      "ddl": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DdlRead"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "kind = ddl 묶음만(model_def는 없음 또는 null) — 올릴 때 만든 읽기 결과"
       }
     }
   },
@@ -1067,54 +1081,6 @@ export const MODEL_IMPORTS_SCHEMAS = {
     },
     "description": "domain ModelDefPlanView — 저장 계획(ModelDefPlan)을 viewPlan으로 거른 응답 모양. 저장 모양: matches = 범위 밖 포함 전체 + 대상마다 fileDiff, relations = 전체, hiddenMatches · hiddenRelations · 테이블 fileDiff 없음"
   },
-  "ImportStdEst": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "cols",
-      "term",
-      "comb",
-      "unreg",
-      "unregWords",
-      "pend"
-    ],
-    "description": "domain ImportStdEst — 사전 기준 표준 예상(T-P2-G6F18 · F-436 · BH-import-excel-090, 목업 import-excel.html 486 ~ 493줄 drawStd). 띠 ‘사전 기준 표준 예상 {round(term × 100 / cols)}%(가져올 컬럼 {cols}개 중 {term}개가 사전 용어) · 사전에 없는 용어(단어는 있음) {comb}개 · 미등록 단어 {unreg}개({unregWords} …) — 가져온 뒤 표준 맞추기 → 용어 자동분석’ + pend > 0이면 ‘결재 중인 단어 · 용어 추가 신청 {pend}건 — 승인 뒤 표준이 늘어납니다’. 표준률이 domain IMPORT_STD_EST_LOW(50) 미만이면 경고 띠 + [사전 엑셀 일괄]. 대상 = 반영 가능한 테이블(오류 · 중복 · 이미 있음 제외)의 컬럼. cols 0이면 띠 숨김 · summary.blocking > 0(파일 전체 막힘)이면 화면은 이 값 대신 ‘막힘(가져올 컬럼 0개)’. 사전 값은 기관 전체(dict.view 전체 공개)라 숨길 것이 없다. 단 pend는 호출자가 볼 수 있는 문서만 센다(설계 §13.2 — 집계에도 문서 열람 필터. 결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙이라 신청자 · 결재선 등 열람 가능한 사람에게만 그 신청이 수에 든다) — 수만 내보낸다(제목 · 신청자 없음)",
-    "properties": {
-      "cols": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "가져올 컬럼 수(반영 가능한 테이블의 컬럼)"
-      },
-      "term": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "컬럼 이름이 사전 ‘사용’ 상태 용어와 같은 수(F-11 — 다른 상태 용어는 세지 않음)"
-      },
-      "comb": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "사전에 없는 용어(단어는 있음) — 용어는 없지만 단어로 모두 나뉘는 컬럼 수(rules decompose ok)"
-      },
-      "unreg": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "미등록 단어 수 — 나뉘지 않은 컬럼들의 모르는 단어, 서로 다른 것만"
-      },
-      "unregWords": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "maxItems": 5,
-        "description": "미등록 단어 앞 5개(domain IMPORT_STD_EST_WORDS_MAX — 처음 나온 순). unreg > 5면 화면이 뒤에 ‘ …’"
-      },
-      "pend": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "호출자가 볼 수 있는(결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙 — 설계 §13.2 집계에도 열람 필터) 결재 중인(LIVE_STEPS) 사전 신청 중 단어 · 용어 추가 항목이 있는 문서 수(U-23). 볼 수 없는 신청은 세지 않는다"
-      }
-    }
-  },
   "ModelImportPlan": {
     "type": "object",
     "required": [
@@ -1315,6 +1281,7 @@ export const MODEL_IMPORTS_SCHEMAS = {
     "type": "object",
     "required": [
       "id",
+      "kind",
       "fileName",
       "by",
       "byName",
@@ -1332,6 +1299,14 @@ export const MODEL_IMPORTS_SCHEMAS = {
       "id": {
         "type": "string",
         "format": "uuid"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "model_def",
+          "ddl"
+        ],
+        "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL)"
       },
       "fileName": {
         "type": "string"
@@ -1512,6 +1487,54 @@ export const MODEL_IMPORTS_SCHEMAS = {
       }
     }
   },
+  "ImportStdEst": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "cols",
+      "term",
+      "comb",
+      "unreg",
+      "unregWords",
+      "pend"
+    ],
+    "description": "domain ImportStdEst — 사전 기준 표준 예상(T-P2-G6F18 · F-436 · BH-import-excel-090, 목업 import-excel.html 486 ~ 493줄 drawStd). 띠 ‘사전 기준 표준 예상 {round(term × 100 / cols)}%(가져올 컬럼 {cols}개 중 {term}개가 사전 용어) · 사전에 없는 용어(단어는 있음) {comb}개 · 미등록 단어 {unreg}개({unregWords} …) — 가져온 뒤 표준 맞추기 → 용어 자동분석’ + pend > 0이면 ‘결재 중인 단어 · 용어 추가 신청 {pend}건 — 승인 뒤 표준이 늘어납니다’. 표준률이 domain IMPORT_STD_EST_LOW(50) 미만이면 경고 띠 + [사전 엑셀 일괄]. 대상 = 반영 가능한 테이블(오류 · 중복 · 이미 있음 제외)의 컬럼. cols 0이면 띠 숨김 · summary.blocking > 0(파일 전체 막힘)이면 화면은 이 값 대신 ‘막힘(가져올 컬럼 0개)’. 사전 값은 기관 전체(dict.view 전체 공개)라 숨길 것이 없다. 단 pend는 호출자가 볼 수 있는 문서만 센다(설계 §13.2 — 집계에도 문서 열람 필터. 결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙이라 신청자 · 결재선 등 열람 가능한 사람에게만 그 신청이 수에 든다) — 수만 내보낸다(제목 · 신청자 없음)",
+    "properties": {
+      "cols": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "가져올 컬럼 수(반영 가능한 테이블의 컬럼)"
+      },
+      "term": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "컬럼 이름이 사전 ‘사용’ 상태 용어와 같은 수(F-11 — 다른 상태 용어는 세지 않음)"
+      },
+      "comb": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "사전에 없는 용어(단어는 있음) — 용어는 없지만 단어로 모두 나뉘는 컬럼 수(rules decompose ok)"
+      },
+      "unreg": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "미등록 단어 수 — 나뉘지 않은 컬럼들의 모르는 단어, 서로 다른 것만"
+      },
+      "unregWords": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 5,
+        "description": "미등록 단어 앞 5개(domain IMPORT_STD_EST_WORDS_MAX — 처음 나온 순). unreg > 5면 화면이 뒤에 ‘ …’"
+      },
+      "pend": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "호출자가 볼 수 있는(결재 열람 판정 canUserSeeDoc · docMatchesVisibility와 같은 규칙 — 설계 §13.2 집계에도 열람 필터) 결재 중인(LIVE_STEPS) 사전 신청 중 단어 · 용어 추가 항목이 있는 문서 수(U-23). 볼 수 없는 신청은 세지 않는다"
+      }
+    }
+  },
   "ScopeDeniedDetail": {
     "type": "object",
     "additionalProperties": false,
@@ -1524,6 +1547,319 @@ export const MODEL_IMPORTS_SCHEMAS = {
         "type": "string",
         "pattern": "^[A-Z][A-Z0-9]{1,9}$",
         "description": "요청에 넣은 시스템 코드 그대로"
+      }
+    }
+  },
+  "DdlDialect": {
+    "type": "string",
+    "enum": [
+      "Oracle",
+      "Tibero",
+      "PostgreSQL",
+      "MySQL"
+    ],
+    "description": "domain DDL_DIALECTS(= DBMS_LIST). Tibero는 Oracle 호환 문법으로 읽는다"
+  },
+  "DdlNote": {
+    "type": "object",
+    "required": [
+      "line",
+      "code",
+      "lv",
+      "head",
+      "params",
+      "msg"
+    ],
+    "additionalProperties": false,
+    "description": "알림 줄(domain DdlNote) — 모르는 문장 · 읽지 않는 구문 = warn(건너뜀), 문법 오류 · 닫히지 않음 · 테이블 없음 = err. line = 1부터",
+    "properties": {
+      "line": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "code": {
+        "type": "string",
+        "enum": [
+          "DDL_UNKNOWN_STATEMENT",
+          "DDL_UNSUPPORTED",
+          "DDL_TARGET_MISSING",
+          "DDL_COLUMN_MISSING",
+          "DDL_FK_COLS_MISMATCH",
+          "DDL_DUP_TABLE",
+          "DDL_SYNTAX",
+          "DDL_UNCLOSED",
+          "DDL_NO_TABLE"
+        ],
+        "description": "domain DDL_NOTE_CODES"
+      },
+      "lv": {
+        "type": "string",
+        "enum": [
+          "warn",
+          "err"
+        ]
+      },
+      "head": {
+        "type": "string",
+        "maxLength": 61,
+        "description": "문장 앞부분(공백 한 칸으로 접음, 60자 넘으면 ‘…’) — 닫히지 않음 · 테이블 없음은 빈 문자열"
+      },
+      "params": {
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "msg": {
+        "type": "string",
+        "description": "domain ddlNoteMsg(code, params)"
+      }
+    }
+  },
+  "DdlParseStats": {
+    "type": "object",
+    "required": [
+      "statements",
+      "tables",
+      "columns",
+      "indexes",
+      "warnings",
+      "errors"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "statements": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "tables": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "columns": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "indexes": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "warnings": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "errors": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  },
+  "DdlReverseItem": {
+    "type": "object",
+    "required": [
+      "kind",
+      "table",
+      "column",
+      "logical",
+      "type",
+      "std",
+      "line"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "no_pk",
+          "no_type",
+          "type_unmapped",
+          "std_unmapped"
+        ],
+        "description": "domain DDL_REVERSE_KINDS — PK 없음 · 타입 없음 · 시스템 타입 매핑에 없음 · 표준용어 미매핑"
+      },
+      "table": {
+        "type": "string"
+      },
+      "column": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "logical": {
+        "type": "string"
+      },
+      "type": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "std": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "comb",
+          "unreg",
+          null
+        ],
+        "description": "std_unmapped만 — comb = 표준 단어 조합 가능 · unreg = 미등록"
+      },
+      "line": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "DdlReverseCheck": {
+    "type": "object",
+    "required": [
+      "items",
+      "counts",
+      "stdAlign"
+    ],
+    "additionalProperties": false,
+    "description": "RV-R03 리버스 결과 점검(domain ddlReverseCheck — 서버가 시스템 타입 매핑 · 사전 판정으로 계산). 가져온 뒤 표준 맞추기는 domain stdAlignHref(영역 id) — /standardize?area=…&f=todo",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/DdlReverseItem"
+        }
+      },
+      "counts": {
+        "type": "object",
+        "required": [
+          "no_pk",
+          "no_type",
+          "type_unmapped",
+          "std_unmapped"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "no_pk": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "no_type": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "type_unmapped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "std_unmapped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "stdAlign": {
+        "type": "object",
+        "required": [
+          "columns",
+          "tables"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "DdlRead": {
+    "type": "object",
+    "required": [
+      "dialect",
+      "notes",
+      "stats",
+      "reverse"
+    ],
+    "additionalProperties": false,
+    "description": "DDL 읽기 결과 — 알림 줄(경고 · 오류 줄 번호) · 수 · 리버스 점검. 테이블별 미리보기(추가 · 건너뜀 · 되살림 · 제외)는 엑셀과 같은 modelImportsGetPlan",
+    "properties": {
+      "dialect": {
+        "$ref": "#/components/schemas/DdlDialect"
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/DdlNote"
+        }
+      },
+      "stats": {
+        "$ref": "#/components/schemas/DdlParseStats"
+      },
+      "reverse": {
+        "$ref": "#/components/schemas/DdlReverseCheck"
+      }
+    }
+  },
+  "ModelImportDdlUpload": {
+    "type": "object",
+    "required": [
+      "sql"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "sql": {
+        "type": "string",
+        "minLength": 1,
+        "description": "DDL 본문(붙여넣기 또는 화면이 읽은 .sql 파일 내용, UTF-8). 5242880바이트(domain DDL_LIMITS.maxBytes)를 넘으면 413"
+      },
+      "fileName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "description": ".sql 파일 이름(붙여넣기면 생략 — 서버 기본값 ‘DDL 붙여넣기.sql’)"
+      },
+      "dialect": {
+        "$ref": "#/components/schemas/DdlDialect"
+      },
+      "target": {
+        "$ref": "#/components/schemas/ImportTarget"
+      },
+      "areaId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "target = existing_area일 때 필수"
+      },
+      "areaName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "target = new_area(기본)일 때 필수 — 새 업무 영역 이름"
+      }
+    }
+  },
+  "ModelImportDdlCreated": {
+    "type": "object",
+    "required": [
+      "batch",
+      "ddl"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "batch": {
+        "$ref": "#/components/schemas/ModelImport"
+      },
+      "ddl": {
+        "$ref": "#/components/schemas/DdlRead"
       }
     }
   }
@@ -1659,7 +1995,7 @@ export const MODEL_IMPORTS_OPS = {
   },
   "modelImportsCommit": {
     "summary": "적용 — 작업본에 변경 묶음 하나로(§5.4 · §13.1)",
-    "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록 · 한 Y 트랜잭션 · model.change_batches(kind import_excel, file_hash = 파일 해시)에 만든 항목 id · 순번 구간. 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403. 감사 ‘모델 엑셀 가져오기’. 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과.",
+    "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록(출처와 상관없이 — 엑셀 · DDL 모두, domain importCheckpointLabel) · 한 Y 트랜잭션 · model.change_batches(kind = 묶음 출처별 domain IMPORT_CHANGE_BATCH_KIND — 묶음 kind model_def → import_excel · 묶음 kind ddl → import_ddl, file_hash = 입력 해시 — 엑셀 파일 · DDL sql UTF-8 바이트의 sha256)에 만든 항목 id · 순번 구간(W-1 · S-20 ‘엑셀과 같은 규칙’). 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403(기존 영역 collab 경로도 change_batches kind는 같은 출처별 값 — 묶음 요청 종류에 import_ddl을 더하는 것은 공동 편집 model-doc BATCH_KINDS 몫, T-P5-102와 함께). 감사 ‘모델 엑셀 가져오기’ · ‘모델 DDL 가져오기’(출처별). 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과. IMPORT_BLOCKED detail(F-386 — 서버 model-imports.service와 같음): gate = blocked(파일 전체를 막는 오류 — whole 수) · needChoice(새 영역에 막힌 **테이블**이 있음 — need: skipBlocked, tables: 막힌 테이블 물리명). message는 공통 문구라 화면은 gate · tables로 테이블 단위 안내(‘막힌 테이블 n개 — 빼고 가져오기를 고르세요’)를 보인다.",
     "params": {
       "id": {
         "name": "id",
@@ -1784,6 +2120,32 @@ export const MODEL_IMPORTS_OPS = {
           "maximum": 200,
           "default": 50
         }
+      }
+    }
+  },
+  "modelImportsUploadDdl": {
+    "summary": "DDL 가져오기 묶음 만들기(붙여넣기 · .sql 파일 본문)",
+    "description": "권한: model.edit(담당 시스템 — 서비스가 다시 본다, 없으면 403 FORBIDDEN). 대상이 새 업무 영역(target = new_area, 기본)이면 추가로 area.create — 없으면 403 FORBIDDEN(엑셀과 같다). 대상 시스템 상태(W-6): 시스템이 사용 중지 · 삭제됐으면 409 CONFLICT_STATE(목업 import.html SYS_OFF 배너), 범위 밖 시스템 · 영역은 403 FORBIDDEN_SCOPE. 기존 영역(existing_area + areaId): 대상 버전이 작업 중(edit)이 아니면 409 CONFLICT_STATE(확정본 — 새 작업 버전을 먼저 시작), 결재 중이면 409 LOCK_HELD. 새 영역 이름 규칙 · 중복(409 CONFLICT_DUPLICATE)은 엑셀과 같다. 본문: JSON(sql · fileName · dialect · target · areaId · areaName). dialect를 비우면 시스템 DBMS. sql이 비면 400 VALIDATION_REQUIRED_INPUT, UTF-8 5242880바이트(domain DDL_LIMITS.maxBytes)를 넘으면 413 VALIDATION_FILE_TOO_LARGE. 읽기는 동기: 서버가 @neodb/rules parseDdl(sql, dialect) → checkDdl(같은 초안 · 파일 문제, 문제 sheet = ‘DDL’ · row = 줄 번호) → 리버스 점검(domain ddlReverseCheck)을 돌려 묶음을 ready(테이블 있음) 또는 failed(errorCode DDL_NO_TABLE — 테이블 없음)로 만든다. 모르는 문장은 경고 줄, 문법 오류는 그 문장만 빼고, 테이블 안이면 읽지 못한 줄만 버리고 테이블은 가져온다(경고 DDL_TABLE_SYNTAX — 버린 줄 번호 · 원문) — 목업 import.html parse() ‘읽을 수 없는 줄’. 스키마를 적은 COMMENT · ALTER · INDEX · FK 참조는 그 스키마로만 찾는다(없으면 경고 DDL_TARGET_MISSING). 입력 근거 고정(§13.7): sql UTF-8 바이트의 sha256으로 uploads/<yyyy>/<mm>/<sha256>.sql(불변 키)에 저장하고 dialect는 묶음에 남긴다(intake.batches.dbms — 마이그레이션 0043). 응답 201 = 묶음 + 읽기 결과(ModelImportDdlCreated). 그 뒤는 엑셀과 같은 operation: 미리보기 modelImportsGetPlan · 문제 modelImportsListIssues · 대상 바꾸기 modelImportsUpdateChoices · 가져오기 modelImportsCommit(적용 직전 다시 판정 · before_import 시점 · change_batches kind import_ddl) · 버리기 · 가져오기 취소 modelImportsUndo · 이력 modelImportsListByArea(kind = ddl). 멱등(0006): 요청 지문 = 서버가 계산한 sql SHA-256 + dialect + 정규화한 target · areaId · areaName(엑셀 modelImportFingerprintBody와 같은 정규화). 같은 키 + 같은 지문 재시도는 같은 묶음(201 재생), 같은 키 + 다른 본문은 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused).",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        },
+        "description": "시스템 코드(도메인 SYSTEM_CODE_RE)"
+      },
+      "Idempotency-Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)"
       }
     }
   }

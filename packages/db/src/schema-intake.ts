@@ -14,7 +14,9 @@ import { changeBatches } from './schema-model-store.js';
  */
 export { intake };
 
-export const INTAKE_BATCH_KINDS_DB = ['model_def'] as const;
+export const INTAKE_BATCH_KINDS_DB = ['model_def', 'ddl'] as const;
+/** DDL 묶음의 방언(T-P5-101) — domain DDL_DIALECTS(= catalog DBMS 4종) */
+export const DDL_DIALECTS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
 export const INTAKE_STATUSES_DB = ['reading', 'ready', 'failed', 'applying', 'applied', 'discarded', 'undone'] as const;
 export const IMPORT_TARGETS_DB = ['new_area', 'existing_area'] as const;
 export const IMPORT_ISSUE_LEVELS_DB = ['err', 'excluded', 'skip', 'warn'] as const;
@@ -61,6 +63,8 @@ export const intakeBatches = intake.table(
     basis: jsonb('basis').$type<Record<string, unknown>>().notNull().default({}),
     /** domain ImportChoices */
     choices: jsonb('choices').$type<Record<string, unknown>>().notNull().default({}),
+    /** DDL 묶음(kind ddl)의 방언 — 입력 근거(같은 본문도 방언에 따라 다르게 읽힘). 엑셀은 null(T-P5-101 · 0043) */
+    dbms: text('dbms', { enum: DDL_DIALECTS_DB }),
   },
   (t) => [
     foreignKey({ name: 'batches_system_fk', columns: [t.systemCode], foreignColumns: [systems.code] }),
@@ -68,6 +72,7 @@ export const intakeBatches = intake.table(
     foreignKey({ name: 'batches_by_fk', columns: [t.by], foreignColumns: [users.id] }),
     foreignKey({ name: 'batches_change_batch_fk', columns: [t.changeBatchId], foreignColumns: [changeBatches.id] }).onDelete('set null'),
     check('batches_kind_ck', sql`${t.kind} in ${inList(INTAKE_BATCH_KINDS_DB)}`),
+    check('batches_dbms_ck', sql`(${t.dbms} is null or ${t.dbms} in ${inList(DDL_DIALECTS_DB)}) and (${t.kind} <> 'ddl' or ${t.dbms} is not null)`),
     check('batches_target_ck', sql`${t.target} in ${inList(IMPORT_TARGETS_DB)}`),
     check('batches_status_ck', sql`${t.status} in ${inList(INTAKE_STATUSES_DB)}`),
     check('batches_progress_ck', sql`${t.progress} between 0 and 100`),

@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { BadRequestException, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { apiError, isErrorCode } from '@neodb/domain';
+import { DDL_LIMITS, apiError, isErrorCode } from '@neodb/domain';
 import { DomainErrorFilter, toDomainError } from '../src/common/error.filter.js';
+import { DDL_BODY_LIMIT, DDL_PASTE_NAME } from '../src/model-imports/ddl-body.js';
 import { AppError, fail } from '../src/common/errors.js';
 
 // T-P1-F138 — 전역 예외 필터(표 16 · 17)와 오류 만들기 한 곳(AppError · fail)
@@ -27,6 +28,19 @@ describe('toDomainError — 어떤 예외든 domain 오류 응답 하나로', ()
     expect(toDomainError(new PayloadTooLargeException())).toEqual({ status: 413, body: apiError('VALIDATION_MALFORMED', undefined, { detail: { reason: 'body_too_large' } }) });
     const media = Object.assign(new Error('Unsupported Media Type: application/xml'), { code: 'FST_ERR_CTP_INVALID_MEDIA_TYPE', statusCode: 415 });
     expect(toDomainError(media)).toEqual({ status: 415, body: apiError('VALIDATION_MALFORMED', undefined, { detail: { reason: 'unsupported_media_type' } }) });
+  });
+
+  it('DDL 올리기 경로의 본문 한도 413은 계약 코드 VALIDATION_FILE_TOO_LARGE(field sql · maxBytes), 다른 경로는 그대로', () => {
+    const big = Object.assign(new Error('Request body is too large'), { code: 'FST_ERR_CTP_BODY_TOO_LARGE', statusCode: 413 });
+    expect(toDomainError(big, undefined, { path: '/api/v1/systems/ERP/model-imports/ddl' })).toEqual({
+      status: 413, body: apiError('VALIDATION_FILE_TOO_LARGE', { file: DDL_PASTE_NAME }, { field: 'sql', detail: { maxBytes: DDL_LIMITS.maxBytes } }),
+    });
+    expect(toDomainError(big, undefined, { path: '/api/v1/systems/ERP/model-imports' }).body.code).toBe('VALIDATION_MALFORMED');
+    expect(toDomainError(big, undefined, { path: '/api/v1/systems/ERP/model-imports/ddl/x' }).body.code).toBe('VALIDATION_MALFORMED');
+  });
+
+  it('DDL 본문 한도는 sql 상한의 JSON 이스케이프 최악(제어 문자 \\u00XX = 6배) + 다른 칸 여유', () => {
+    expect(DDL_BODY_LIMIT).toBeGreaterThanOrEqual(DDL_LIMITS.maxBytes * 6 + 64 * 1024);
   });
 
   it('처리하지 못한 예외는 500 SERVER_INTERNAL — 원인은 로그에만, 본문에 없다', () => {

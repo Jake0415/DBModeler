@@ -4,6 +4,7 @@ import { collabApplyPortFromEnv } from './collab-apply.client.js';
 import { ModelImportsController } from './model-imports.controller.js';
 import { ModelImportsService } from './model-imports.service.js';
 import { UploadReceiver, UploadService } from './upload.service.js';
+import { DdlUploadService } from './ddl-upload.service.js';
 
 /**
  * 엑셀 정의서 가져오기(T-P2-302) — 올리기 · 조회 · 선택 · 적용 · 버리기 · 취소.
@@ -12,5 +13,5 @@ import { UploadReceiver, UploadService } from './upload.service.js';
  * 기존 영역 적용 · 항목 단위 취소의 collab 이음매(MODEL_APPLY_PORT — T-P2-403b)는 collab 주소(COLLAB_RPC_URL)가 있을 때만 등록한다.
  * 없으면(개발 · 시험 기본) 기존 영역 적용은 지금처럼 409 CONFLICT_STATE(collab_apply_pending).
  */
-@Module({ controllers: [ModelImportsController], providers: [ModelImportsService, UploadService, UploadReceiver, { provide: MODEL_APPLY_PORT, useFactory: () => collabApplyPortFromEnv(process.env) ?? null }] })
+@Module({ controllers: [ModelImportsController], providers: [ModelImportsService, UploadService, UploadReceiver, DdlUploadService, { provide: MODEL_APPLY_PORT, useFactory: () => collabApplyPortFromEnv(process.env) ?? null }] })
 export class ModelImportsModule {}
