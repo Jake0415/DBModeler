@@ -14916,6 +14916,253 @@ export type CommonEditionsListItemsResponses = {
 
 export type CommonEditionsListItemsResponse = CommonEditionsListItemsResponses[keyof CommonEditionsListItemsResponses];
 
+export type DbcatDiffArchivedSnapshotsData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query: {
+        /**
+         * 비교할 이전 판 id
+         */
+        from: string;
+    };
+    url: '/api/v1/dbcat/archive/snapshots/{snapshotId}/diff';
+};
+
+export type DbcatDiffArchivedSnapshotsErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · DBCAT_ARCHIVE_FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatDiffArchivedSnapshotsError = DbcatDiffArchivedSnapshotsErrors[keyof DbcatDiffArchivedSnapshotsErrors];
+
+export type DbcatDiffArchivedSnapshotsResponses = {
+    /**
+     * 보관 판 비교(from → 이 판, 같은 보관 원천)
+     */
+    200: DbcatDiff;
+};
+
+export type DbcatDiffArchivedSnapshotsResponse = DbcatDiffArchivedSnapshotsResponses[keyof DbcatDiffArchivedSnapshotsResponses];
+
+export type DbcatGetArchivedTableData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query: {
+        name: string;
+        schema: string;
+    };
+    url: '/api/v1/dbcat/archive/snapshots/{snapshotId}/table';
+};
+
+export type DbcatGetArchivedTableErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · DBCAT_ARCHIVE_FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetArchivedTableError = DbcatGetArchivedTableErrors[keyof DbcatGetArchivedTableErrors];
+
+export type DbcatGetArchivedTableResponses = {
+    /**
+     * 보관 판 테이블 상세
+     */
+    200: DbcatTableDetail;
+};
+
+export type DbcatGetArchivedTableResponse = DbcatGetArchivedTableResponses[keyof DbcatGetArchivedTableResponses];
+
+export type DbcatListArchivedTablesData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        f?: 'all' | 'noPk' | 'noCm' | 'views';
+        q?: string;
+    };
+    url: '/api/v1/dbcat/archive/snapshots/{snapshotId}/tables';
+};
+
+export type DbcatListArchivedTablesErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · DBCAT_ARCHIVE_FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListArchivedTablesError = DbcatListArchivedTablesErrors[keyof DbcatListArchivedTablesErrors];
+
+export type DbcatListArchivedTablesResponses = {
+    /**
+     * 보관 판 테이블 한 페이지 · 필터 칩 수
+     */
+    200: DbcatTablePage;
+};
+
+export type DbcatListArchivedTablesResponse = DbcatListArchivedTablesResponses[keyof DbcatListArchivedTablesResponses];
+
+export type DbcatListArchivedSourcesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/dbcat/archive/sources';
+};
+
+export type DbcatListArchivedSourcesErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · DBCAT_ARCHIVE_FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListArchivedSourcesError = DbcatListArchivedSourcesErrors[keyof DbcatListArchivedSourcesErrors];
+
+export type DbcatListArchivedSourcesResponses = {
+    /**
+     * 보관 원천 목록(없으면 빈 목록)
+     */
+    200: DbcatArchivedSourceList;
+};
+
+export type DbcatListArchivedSourcesResponse = DbcatListArchivedSourcesResponses[keyof DbcatListArchivedSourcesResponses];
+
+export type DbcatListArchivedSnapshotsData = {
+    body?: never;
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/dbcat/archive/sources/{sourceId}/snapshots';
+};
+
+export type DbcatListArchivedSnapshotsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · DBCAT_ARCHIVE_FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListArchivedSnapshotsError = DbcatListArchivedSnapshotsErrors[keyof DbcatListArchivedSnapshotsErrors];
+
+export type DbcatListArchivedSnapshotsResponses = {
+    /**
+     * 보관 판 목록(최신 먼저)
+     */
+    200: DbcatSnapshotPage;
+};
+
+export type DbcatListArchivedSnapshotsResponse = DbcatListArchivedSnapshotsResponses[keyof DbcatListArchivedSnapshotsResponses];
+
 export type DbcatDiscardPreviewData = {
     body?: never;
     headers: {
@@ -15213,6 +15460,146 @@ export type DbcatDiffSnapshotsResponses = {
 };
 
 export type DbcatDiffSnapshotsResponse = DbcatDiffSnapshotsResponses[keyof DbcatDiffSnapshotsResponses];
+
+export type DbcatImportData = {
+    body: DbcatImportRequest;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006). 같은 키에 다른 본문 = 409 CONFLICT_DUPLICATE
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/import';
+};
+
+export type DbcatImportErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION · DBCAT_IMPORT_FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · DBCAT_WRITE_LOCKED · DBCAT_SNAPSHOT_NOT_LATEST · DBCAT_IMPORT_STALE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — DBCAT_IMPORT_EMPTY · DBCAT_AREA_MISMATCH
+     */
+    422: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatImportError = DbcatImportErrors[keyof DbcatImportErrors];
+
+export type DbcatImportResponses = {
+    /**
+     * 가져옴(model-imports 이력 한 건)
+     */
+    201: DbcatImportResult;
+};
+
+export type DbcatImportResponse = DbcatImportResponses[keyof DbcatImportResponses];
+
+export type DbcatImportPreviewData = {
+    body: DbcatImportPreviewRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/import-preview';
+};
+
+export type DbcatImportPreviewErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION · DBCAT_IMPORT_FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · DBCAT_WRITE_LOCKED · DBCAT_SNAPSHOT_NOT_LATEST · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — DBCAT_IMPORT_EMPTY · DBCAT_AREA_MISMATCH
+     */
+    422: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatImportPreviewError = DbcatImportPreviewErrors[keyof DbcatImportPreviewErrors];
+
+export type DbcatImportPreviewResponses = {
+    /**
+     * 가져오기 계획(저장하지 않음)
+     */
+    200: DbcatImportPlan;
+};
+
+export type DbcatImportPreviewResponse = DbcatImportPreviewResponses[keyof DbcatImportPreviewResponses];
 
 export type DbcatGetMatchData = {
     body?: never;

@@ -770,9 +770,8 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     }
   });
 
-  // D-074 후속(G6F28 수정 2): R-18의 세 번째 진입점 DDL 가져오기(import.html)는 화면이 P5(추적표 BH-import-001 · 015 = ‘P5:DDL 가져오기’)라
-  //   P2에는 /import가 자리 화면뿐이다 — R-18에서 떼어 P5 행 태그로 둔다(뒤 단계 배정 행 fixme 허용 — ci-e2e-lib futureRowFixme). 그 작업 때 fixme를 푼다.
-  test.fixme('[BH-import-001][BH-import-015] P5: DDL 가져오기를 주소에 시스템 · 영역 없이 열면 경로 첫 칸 = 담당 시스템(통합ERP), 영역 목록 = 그 시스템 영역, 기본 = 편집할 수 있는 첫 영역(맨 앞 편집 불가 영역은 건너뜀)', async ({ browser }) => {
+  // D-074 후속(G6F28 수정 2): R-18의 세 번째 진입점 DDL 가져오기(import.html — T-P5-104에서 화면을 붙임). R-18에서 떼어 P5 행 태그(BH-import-001 · 015)로 둔다.
+  test('[BH-import-001][BH-import-015] DDL 가져오기를 주소에 시스템 · 영역 없이 열면 경로 첫 칸 = 담당 시스템(통합ERP), 영역 목록 = 그 시스템 영역, 기본 = 편집할 수 있는 첫 영역(맨 앞 편집 불가 영역은 건너뜀)', async ({ browser }) => {
     test.setTimeout(120_000);
     // import.html 29 · 73(경로 첫 링크) · 48 · 123(#dst-area) · 29-rbac-r2 60 — 준비는 R-18과 같다: 이름순 맨 앞에 확정 신청한(편집 불가) 영역
     const adm = await apiAs('tadm');
@@ -792,6 +791,10 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     const opts = () => p.locator('#dst-area option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).sort());
     await expect.poll(opts, { message: 'DDL 가져오기 영역 목록 = 통합ERP의 영역', timeout: 15_000 }).toEqual(mine.slice().sort());
     await expect(p.locator('#dst-area'), 'DDL 가져오기 기본 영역 = 편집할 수 있는 첫 영역').toHaveValue(editable[0]!);
+    // F-791: 영역마다 ‘이름 · v버전’, 편집할 수 없는 맨 앞 영역은 흐리게 + 이유(목업 import.html 123)
+    const lo = p.locator(`#dst-area option[value="${locked}"]`);
+    await expect(lo, '잠긴 영역 = 흐리게').toBeDisabled();
+    await expect(lo, '잠긴 영역 = 이름 · v버전 (결재 중)').toHaveText(/^000 IMP 잠긴영역 \d+ · v1 \(결재 중\)$/);
     await p.context().close();
   });
 

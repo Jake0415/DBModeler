@@ -8,41 +8,49 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, lt, sql } from 'drizzle-orm';
 import {
-  DBCAT_FMT, dbcatCsvRows, dbcatDiff, dbcatKindOf, dbcatFingerprint, dbcatParse, dbcatSnapshotId, dbcatTypeText, dbcatWarnText,
+  DBCAT_FMT, dbcatCsvRows, dbcatDecode, dbcatDiff, dbcatKindOf, dbcatFingerprint, dbcatParse, dbcatSnapshotFmt, dbcatSnapshotId, dbcatTypeText, dbcatWarnText,
   type Actor, type DbcatCounts, type DbcatCsvRow, type DbcatData, type DbcatDbms, type DbcatDiff, type DbcatInputFile, type DbcatKind, type DbcatWarn,
 } from '@neodb/domain';
-import { canUser } from '@neodb/rules';
+import { canUser, dbcatDdlParse } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { putOutbox } from '../common/outbox.js';
 import { audit, filesDir, keyPath } from '../model-imports/access.js';
 import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
 import {
-  PRV, SC, SK, SNAP, ST, U, UUID_RE, gateSystem, gateView, lastSnapshotId, loadSource, notFound, snapshotOwner, srcTarget, statusOf, writeRecheck,
-  type Q, type SourceRow, type WriteOrigin,
+  PRV, SC, SK, SNAP, SRC, ST, SYS, U, UUID_RE, assertArchiveReader, assertArchived, gateSystem, gateView, lastSnapshotId, loadSource, notFound, snapshotOwner, sourceDto, srcTarget, statusOf, writeRecheck,
+  type Q, type SourceDto, type SourceRow, type WriteOrigin,
 } from './dbcat-access.js';
 import { columnOf, consOf, dbcatNumBlocks, insertSnapData, loadSnapData, tableOf } from './dbcat-data.js';
-import { dbcatUploadLimits, type DbcatReceivedFile, type DbcatUpload } from './dbcat-upload.js';
+import { dbcatUploadLimits, uploadMethodOf, type DbcatReceivedFile, type DbcatUpload } from './dbcat-upload.js';
 import { PREVIEW_DISCARDED, dbcatFileKey, dropPreviewFiles, lockFileKeys, readCsvBounded } from './dbcat-files.js';
 
 /** 미리보기 보관 시간(계약 — 1시간 뒤 사라짐) */
 export const PREVIEW_TTL_MS = 60 * 60 * 1000;
 
 export interface FileMetaDto { name: string; size: number; sha256: string }
+/** 읽은 방식 — file = CSV · 엑셀(domain dbcatParse), ddl = .sql · .ddl(@neodb/rules dbcatDdlParse, C3 §2) */
+export type PreviewMethod = 'file' | 'ddl';
+type Kinds = Partial<Record<DbcatKind | 'ddl', string>>;
 export interface PreviewResult {
-  ok: boolean; blocks: string[]; warns: DbcatWarn[]; counts: DbcatCounts; kinds: Partial<Record<DbcatKind, string>>;
+  ok: boolean; blocks: string[]; warns: DbcatWarn[]; counts: DbcatCounts; kinds: Kinds;
   prevSnapshotId?: string | null; diff?: DbcatDiff | null;
+  /** 없으면 file(C1 때 저장한 미리보기 · worker 엑셀 결과) */
+  method?: PreviewMethod;
 }
 export interface PreviewDto {
   id: string; sourceId: string; status: 'reading' | 'ready' | 'failed'; fingerprint: string; files: FileMetaDto[];
-  ok: boolean | null; blocks: string[]; warns: DbcatWarn[]; counts: DbcatCounts | null; kinds: Partial<Record<DbcatKind, string>>;
-  prevSnapshotId: string | null; diff: DbcatDiff | null; createdAt: string; createdBy: string; expiresAt: string;
+  ok: boolean | null; blocks: string[]; warns: DbcatWarn[]; counts: DbcatCounts | null; kinds: Kinds;
+  prevSnapshotId: string | null; diff: DbcatDiff | null; createdAt: string; createdBy: string; expiresAt: string; method: PreviewMethod;
 }
 export interface SnapshotDto {
-  id: string; sourceId: string; seq: number; method: 'file' | 'ddl' | 'conn'; fmt: 'v1'; files: FileMetaDto[]; counts: DbcatCounts; warns: string[];
+  id: string; sourceId: string; seq: number; method: 'file' | 'ddl' | 'conn'; fmt: 'v1' | 'ddl'; files: FileMetaDto[]; counts: DbcatCounts; warns: string[];
   collectedAt: string; collectedBy: string | null; collectedByName: string | null;
+}
+export interface ArchivedSourceDto {
+  id: string; systemCode: string; sysName: string; archivedAt: string; env: SourceDto['env']; dbms: SourceDto['dbms']; schemas: string[]; snapCount: number; lastSnap: SourceDto['lastSnap'];
 }
 type PreviewRow = typeof PRV.$inferSelect;
 type StoredFile = FileMetaDto & { key: string };
@@ -79,6 +87,26 @@ export function judgeFiles(files: ReadonlyArray<{ name: string; size: number; ro
   return { result: { ok: blocks.length === 0, blocks, warns: p.warns, counts: p.counts, kinds: p.kinds }, data: p.data };
 }
 
+/**
+ * DDL 파일 → 미리보기 결과(C3 §2 · T-P5-209) — @neodb/rules dbcatDdlParse(T-P5-101 자체 파서 · 원천 첫 스키마 = 스키마 없는 이름 · DBMS 이름 규칙) 그대로.
+ * 막음이 있어도 미리보기는 만든다(ok=false) — 판 저장이 422 DBCAT_DDL_INVALID로 막는다.
+ */
+export function judgeDdlFiles(files: ReadonlyArray<{ name: string; size: number; text?: string; err?: string }>, src: { id: string; dbms: DbcatDbms; schemas: readonly string[] }): { result: PreviewResult & { method: 'ddl' }; data: DbcatData } {
+  const p = dbcatDdlParse(files.map((f) => (f.err ? { name: f.name, size: f.size, err: f.err } : { name: f.name, size: f.size, text: f.text ?? '' })), src);
+  return { result: { ok: p.ok, blocks: p.blocks, warns: p.warns, counts: p.counts, kinds: p.kinds, method: 'ddl' }, data: p.data };
+}
+
+/** DDL 파일 하나 읽기(임시 파일 → 엄격 UTF-8 → CP949, domain dbcatDecode). 크기는 받기에서 100MB로 이미 막았다 */
+export async function readDdlFile(f: Pick<DbcatReceivedFile, 'tmpPath' | 'name' | 'size'>): Promise<{ name: string; size: number; text?: string; err?: string }> {
+  try {
+    const d = dbcatDecode(new Uint8Array(await fs.promises.readFile(f.tmpPath)));
+    if ('err' in d) return { name: f.name, size: f.size, err: d.err };
+    return { name: f.name, size: f.size, text: d.text.charCodeAt(0) === 0xfeff ? d.text.slice(1) : d.text };
+  } catch (e) {
+    return { name: f.name, size: f.size, err: `읽기 오류 — ${(e as Error).message}` };
+  }
+}
+
 /** 행 상한 넘음 글(R-08 — 원본 데이터 행 수) */
 export const rowsOverText = (max: number, n: number) => `데이터 행이 상한(${max.toLocaleString('en-US')}행)을 넘습니다 — ${n.toLocaleString('en-US')}행`;
 
@@ -101,7 +129,7 @@ export function previewDto(r: PreviewRow): PreviewDto {
     id: r.id, sourceId: r.sourceId, status: r.status as PreviewDto['status'], fingerprint: r.fingerprint, files: (r.files as StoredFile[]).map(fileMeta),
     ok: ready ? res!.ok : null, blocks: res?.blocks ?? [], warns: res?.warns ?? [], counts: ready ? res!.counts : null, kinds: res?.kinds ?? {},
     prevSnapshotId: ready ? res!.prevSnapshotId ?? null : null, diff: ready ? res!.diff ?? null : null,
-    createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, expiresAt: r.expiresAt.toISOString(),
+    createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, expiresAt: r.expiresAt.toISOString(), method: res?.method ?? 'file',
   };
 }
 
@@ -146,13 +174,16 @@ export class DbcatCollectService {
   /** 파일 올리기(dbcatCreatePreview) — CSV만이면 201 ready, 엑셀이 있으면 202 reading(worker가 읽음) */
   async createPreview(actor: Actor, sourceId: string, up: DbcatUpload, origin: WriteOrigin, now = new Date()): Promise<{ status: 201 | 202; dto: PreviewDto }> {
     const r0 = await this.assertCollectScope(actor, sourceId);
+    const method = uploadMethodOf(up.files.map((f) => f.name)); // 받기에서 이미 봤지만 서비스도 한 방식만(C3 §2-1 — 422 DBCAT_MIXED_FORMAT)
     const xlsx = up.files.some((f) => f.ext === 'xlsx');
     const src0 = { id: r0.id, dbms: r0.dbms as DbcatDbms, schemas: r0.schemas };
-    // CSV는 트랜잭션 밖에서 읽고 판정한다(잠금 · 연결을 오래 잡지 않게). 판정은 읽기 시작 때 원천 지문에 묶는다(R-04 · TP5203-03) —
-    // 잠근 뒤 원천 지문이 달라졌으면 새 스키마로 다시 판정하지 않고 결과를 버린다(409 DBCAT_PREVIEW_CHANGED — 다시 올리면 새 스키마로 판정)
+    // CSV · DDL은 트랜잭션 밖에서 읽고 판정한다(잠금 · 연결을 오래 잡지 않게). 판정은 읽기 시작 때 원천 지문에 묶는다(R-04 · TP5203-03) —
+    // 잠근 뒤 원천 지문이 달라졌으면 새 스키마로 다시 판정하지 않고 결과를 버린다(409 DBCAT_PREVIEW_CHANGED — 다시 올리면 새 스키마로 판정).
+    // DDL은 원천 첫 스키마(스키마 없는 이름) · DBMS 이름 규칙이 원천에 달려 있어 같은 묶음 규칙이 더 중요하다(C3 §2-3)
     const fp0 = dbcatFingerprint(src0);
-    const csv = xlsx ? null : await Promise.all(up.files.map((f) => readCsvFile(f)));
-    const judged = csv ? judgeFiles(csv, src0) : null;
+    let judged: { result: PreviewResult; data: DbcatData } | null = null;
+    if (method === 'ddl') judged = judgeDdlFiles(await Promise.all(up.files.map((f) => readDdlFile(f))), src0);
+    else if (!xlsx) judged = judgeFiles(await Promise.all(up.files.map((f) => readCsvFile(f))), src0);
     const root = filesDir();
     const stored: StoredFile[] = up.files.map((f) => ({ name: f.name, size: f.size, sha256: f.sha256, key: dbcatFileKey(f.sha256, f.ext, now) }));
     const row = await this.db.transaction(async (tx) => {
@@ -253,7 +284,9 @@ export class DbcatCollectService {
       if (p.fingerprint !== cur || fingerprint !== cur) throw fail('DBCAT_PREVIEW_CHANGED', undefined, { detail: { preview: p.fingerprint, current: cur } });
       const res = p.result as PreviewResult | null;
       if (p.status !== 'ready' || !res || !p.data) throw fail('DBCAT_PREVIEW_NOT_READY', undefined, { detail: { status: p.status } });
-      if (!res.ok) throw fail('DBCAT_BLOCKED', { count: res.blocks.length }, { detail: { blocks: res.blocks } });
+      const method: PreviewMethod = res.method ?? 'file';
+      // DDL 미리보기의 막음은 422 DBCAT_DDL_INVALID(detail.blocks — 파일 · 줄 번호, C3 §5 · T-P5-208), CSV · 엑셀은 DBCAT_BLOCKED
+      if (!res.ok) throw fail(method === 'ddl' ? 'DBCAT_DDL_INVALID' : 'DBCAT_BLOCKED', { count: res.blocks.length }, { detail: { blocks: res.blocks } });
       const data = p.data as DbcatData;
       const [m] = await tx.select({ seq: sql<number>`coalesce(max(${SNAP.seq}), 0)::int` }).from(SNAP).where(eq(SNAP.sourceId, r.id));
       const seq = (m?.seq ?? 0) + 1;
@@ -262,11 +295,12 @@ export class DbcatCollectService {
       const diff = prev ? dbcatDiff(await loadSnapData(tx, prev), data) : null;
       const files = (p.files as StoredFile[]).map((f) => ({ name: f.name, size: f.size, hash: f.sha256 }));
       const warns = res.warns.map(dbcatWarnText);
-      const [s] = await tx.insert(SNAP).values({ id, sourceId: r.id, seq, method: 'file', fmt: 'v1', fingerprint: cur, files, counts: res.counts, warns, collectedBy: actor.id }).returning();
+      // 판 형식: DDL 판 = method ddl · fmt ddl(C3 §2-3 · D-167 — DB snapshots_fmt_ck), 파일 판 v1
+      const [s] = await tx.insert(SNAP).values({ id, sourceId: r.id, seq, method, fmt: dbcatSnapshotFmt(method), fingerprint: cur, files, counts: res.counts, warns, collectedBy: actor.id }).returning();
       await insertSnapData(tx, id, data);
       await audit(tx, actor, origin, {
         act: 'DB 카탈로그 판 저장', target: `${id} · ${srcTarget(r)}`, sysCode: r.systemCode,
-        why: `테이블 ${res.counts.t} · 컬럼 ${res.counts.c} · 제약 ${res.counts.k} · 경고 ${res.warns.length}종 · 파일 ${files.map((f) => f.name).join(', ')}${diff ? ` · 이전 판 ${prev} 대비 변경 ${diff.total}건` : ' · 첫 판'}`,
+        why: `${method === 'ddl' ? 'DDL 파일 · ' : ''}테이블 ${res.counts.t} · 컬럼 ${res.counts.c} · 제약 ${res.counts.k} · 경고 ${res.warns.length}종 · 파일 ${files.map((f) => f.name).join(', ')}${diff ? ` · 이전 판 ${prev} 대비 변경 ${diff.total}건` : ' · 첫 판'}`,
         after: { id, seq, tables: res.counts.t, columns: res.counts.c, constraints: res.counts.k },
       }, '저장하');
       const used = await tx.delete(PRV).where(eq(PRV.id, p.id)).returning({ id: PRV.id });
@@ -278,19 +312,46 @@ export class DbcatCollectService {
 
   // ───────────────────────── 조회 ─────────────────────────
 
+  /**
+   * 조회 판정 하나 — 원래 화면(dbcat.view · 열람 범위, 영구 삭제 시스템은 보이지 않음 — TP5203-01) 또는
+   * 보관(dbcat.archive — 부르는 쪽이 원천 조회 전에 assertArchiveReader로 권한을 먼저 봤다): 영구 삭제한 시스템의 원천 · 판만, 아니면 404(C3 §4 · §5)
+   */
+  private async readGate(actor: Actor, sourceId: string, code: string, action: string, archive: boolean): Promise<void> {
+    if (archive) await assertArchived(this.db, sourceId);
+    else await gateView(this.db, actor, 'dbcat.view', code, action);
+  }
+
   private async snapshotDto(db: Q, s: typeof SNAP.$inferSelect): Promise<SnapshotDto> {
     const [u] = s.collectedBy ? await db.select({ name: U.name }).from(U).where(eq(U.id, s.collectedBy)) : [];
     return {
-      id: s.id, sourceId: s.sourceId, seq: s.seq, method: s.method as SnapshotDto['method'], fmt: 'v1',
+      id: s.id, sourceId: s.sourceId, seq: s.seq, method: s.method as SnapshotDto['method'], fmt: s.fmt === 'ddl' ? 'ddl' : 'v1',
       files: (s.files as Array<{ name: string; size: number; hash: string }>).map(fileMeta), counts: s.counts as DbcatCounts, warns: s.warns as string[],
       collectedAt: s.collectedAt.toISOString(), collectedBy: s.collectedBy, collectedByName: u?.name ?? null,
     };
   }
 
+  /**
+   * 보관 원천 목록(dbcatListArchivedSources · C3 §4 · CAT-9) — 권한(dbcat.archive)을 원천 조회보다 먼저.
+   * 영구 삭제 끝(archived_at 있음 · 시스템 행 없음)의 원천만. 이름 = 영구 삭제 때 남긴 사본(sys_name_snapshot). 순서 = 영구 삭제일 최근 먼저 → id
+   */
+  async archivedSources(actor: Actor): Promise<{ items: ArchivedSourceDto[] }> {
+    await assertArchiveReader(this.db, actor);
+    const rows = await this.db.select().from(SRC)
+      .where(and(isNotNull(SRC.archivedAt), sql`not exists (select 1 from ${SYS} s where s.code = ${SRC.systemCode})`))
+      .orderBy(desc(SRC.archivedAt), SRC.id);
+    const items: ArchivedSourceDto[] = [];
+    for (const r of rows) {
+      const d = await sourceDto(this.db, r);
+      items.push({ id: d.id, systemCode: d.systemCode, sysName: r.sysNameSnapshot!, archivedAt: r.archivedAt!.toISOString(), env: d.env, dbms: d.dbms, schemas: d.schemas, snapCount: d.snapCount, lastSnap: d.lastSnap });
+    }
+    return { items };
+  }
+
   /** 수집 이력(dbcatListSnapshots) — 최신 먼저, cursor = 앞 페이지 마지막 판 seq */
-  async listSnapshots(actor: Actor, sourceId: string, q: Record<string, unknown>): Promise<{ items: SnapshotDto[]; nextCursor: string | null }> {
+  async listSnapshots(actor: Actor, sourceId: string, q: Record<string, unknown>, archive = false): Promise<{ items: SnapshotDto[]; nextCursor: string | null }> {
+    if (archive) await assertArchiveReader(this.db, actor); // 보관(C3 §4): 권한을 원천 조회보다 먼저
     const r = await loadSource(this.db, sourceId);
-    await gateView(this.db, actor, 'dbcat.view', r.systemCode, '수집 이력 보기');
+    await this.readGate(actor, r.id, r.systemCode, '수집 이력 보기', archive);
     const pq = pageQuery(q, /^[1-9]\d{0,9}$/);
     const rows = await this.db.select().from(SNAP)
       .where(pq.cursor ? and(eq(SNAP.sourceId, r.id), lt(SNAP.seq, Number(pq.cursor))) : eq(SNAP.sourceId, r.id))
@@ -300,9 +361,10 @@ export class DbcatCollectService {
   }
 
   /** 판 비교(dbcatDiffSnapshots) — from → 이 판. from은 같은 원천의 판 */
-  async diff(actor: Actor, snapshotId: string, from: unknown): Promise<DbcatDiff> {
+  async diff(actor: Actor, snapshotId: string, from: unknown, archive = false): Promise<DbcatDiff> {
+    if (archive) await assertArchiveReader(this.db, actor);
     const b = await snapshotOwner(this.db, snapshotId);
-    await gateView(this.db, actor, 'dbcat.view', b.systemCode, '판 비교');
+    await this.readGate(actor, b.sourceId, b.systemCode, '판 비교', archive);
     if (from === undefined || from === null || from === '') throw fail('VALIDATION_REQUIRED_INPUT', { label: '비교할 판' }, { field: 'from' });
     const a = typeof from === 'string' ? await snapshotOwner(this.db, from).catch(() => null) : null;
     if (!a || a.sourceId !== b.sourceId) throw fail('VALIDATION_FORMAT', { label: '비교할 판' }, { field: 'from', detail: { why: '같은 원천의 판이어야 합니다' } });
@@ -310,9 +372,10 @@ export class DbcatCollectService {
   }
 
   /** 테이블 목록(dbcatListTables) — q = 테이블명 · 테이블 코멘트 · 컬럼명 · 컬럼 코멘트(대소문자 무시 부분 일치), f = 필터 칩, 정렬 = 원래 철자(바이트 순) */
-  async listTables(actor: Actor, snapshotId: string, q: Record<string, unknown>) {
+  async listTables(actor: Actor, snapshotId: string, q: Record<string, unknown>, archive = false) {
+    if (archive) await assertArchiveReader(this.db, actor);
     const o = await snapshotOwner(this.db, snapshotId);
-    await gateView(this.db, actor, 'dbcat.view', o.systemCode, '테이블 · 컬럼 보기');
+    await this.readGate(actor, o.sourceId, o.systemCode, '테이블 · 컬럼 보기', archive);
     const pq = pageQuery(q, /^[A-Za-z0-9_-]{1,2000}$/);
     const cur = pq.cursor ? unb64(pq.cursor) : null;
     if (q.q !== undefined && (typeof q.q !== 'string' || q.q.length > 200)) throw fail('VALIDATION_FORMAT', { label: '검색어' }, { field: 'q' });
@@ -342,9 +405,10 @@ export class DbcatCollectService {
   }
 
   /** 테이블 상세(dbcatGetTable) — 이름은 질의로(원래 철자 · 공백 · 점 · __proto__ 그대로) */
-  async getTable(actor: Actor, snapshotId: string, schemaName: unknown, name: unknown) {
+  async getTable(actor: Actor, snapshotId: string, schemaName: unknown, name: unknown, archive = false) {
+    if (archive) await assertArchiveReader(this.db, actor);
     const o = await snapshotOwner(this.db, snapshotId);
-    await gateView(this.db, actor, 'dbcat.view', o.systemCode, '테이블 상세 보기');
+    await this.readGate(actor, o.sourceId, o.systemCode, '테이블 상세 보기', archive);
     if (typeof schemaName !== 'string') throw fail('VALIDATION_REQUIRED_INPUT', { label: '스키마' }, { field: 'schema' });
     if (typeof name !== 'string' || name === '') throw fail('VALIDATION_REQUIRED_INPUT', { label: '테이블 이름' }, { field: 'name' });
     const key = (T: typeof ST | typeof SC | typeof SK) => and(eq(T.snapshotId, o.id), eq(T.schemaName, schemaName), eq(T.tableName, name));

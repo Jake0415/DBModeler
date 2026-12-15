@@ -14,3 +14,8 @@
 
 - 지시 위반 보고(작업자 자진): 시험 제목 태그 한 번 `node -e`로 바꿈 · 조각 JSON을 스크래치 생성 스크립트로 씀 — 내용은 리뷰 1에서 확인. 다음 지시서에도 금지 문구 유지.
 - 되돌리기: 각 항목은 계약 조각 설명 · domain 상수로만 정해져 있어 다음 계약 작업에서 바꿀 수 있다(마이그레이션 영향 없음).
+
+## §7 덧붙임(2026-12-15 18:55) — 404 작업자 질문 2건
+
+- **lib_flag 묶음 종류**: 공통 엔터티 등록 · 해제 쓰기는 collab 묶음 RPC 종류 `lib_flag`(payload {entityId, lib}). 404는 포트 LibraryFlagWriter + 이름으로 보내는 어댑터(collab 400 · 연결 실패 → 503 SERVER_UNAVAILABLE), 받는 쪽(model-doc BATCH_KINDS · collab 처리기 · 작업본 lib 칸)은 403에 추가 지시. 실제 왕복 E2E는 406.
+- **변경 알림 발행 위치**: 모델 확정 트랜잭션 안 — approvals/model-effects.ts confirm(tx, doc, by?)에서 publishLibChanged, approvals.service.ts가 확정자 id를 넘김(404에 두 파일 쓰기 허용). 확정자 본인은 알림 대상에서 뺌.

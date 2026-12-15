@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UseFilters, UseGuards } from '@nestjs/common';
 import {
   ApiAcceptedResponse, ApiBody, ApiConsumes, ApiCreatedResponse, ApiHeader, ApiNoContentResponse, ApiOkResponse, ApiOperation, ApiParam, ApiProduces, ApiQuery,
 } from '@nestjs/swagger';
@@ -10,6 +10,8 @@ import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import { DBCAT_OPS as OPS } from './dbcat-contract.js';
 import { DbcatCollectService } from './dbcat-collect.service.js';
+import { ArchiveDenyFilter, ImportDenyFilter } from './dbcat-deny.filter.js';
+import { DbcatImportService } from './dbcat-import.service.js';
 import { DbcatMatchService } from './dbcat-match.service.js';
 import { DbcatSourcesService } from './dbcat-sources.service.js';
 import { DbcatUploadReceiver, uploadOfDbcat } from './dbcat-upload.js';
@@ -31,6 +33,13 @@ const download = (reply: FastifyReply, type: 'text/csv' | 'text/plain', f: { tex
   return f.text;
 };
 const WRITE = [...VIEW, 'FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED', 'DBCAT_WRITE_LOCKED'] as const;
+/** 보관 조회 공통 — 권한 없음 403 DBCAT_ARCHIVE_FORBIDDEN(원천 조회보다 먼저) · 보관 원천이 아니면 404 */
+const ARCH = ['FORBIDDEN_SCOPE', 'NOT_FOUND', 'VALIDATION_MALFORMED', 'DBCAT_ARCHIVE_FORBIDDEN'] as const;
+/** 가져오기 미리보기 · 실행 공통(C3 §5 — D-167 실제 코드) */
+const IMPORT = [
+  ...VIEW, 'VALIDATION_MALFORMED', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'DBCAT_IMPORT_FORBIDDEN', 'DBCAT_AREA_MISMATCH', 'DBCAT_IMPORT_EMPTY',
+  'DBCAT_SNAPSHOT_NOT_LATEST', 'DBCAT_WRITE_LOCKED', 'CONFLICT_STATE', 'LOCK_HELD',
+] as const;
 
 /**
  * DB 카탈로그 C1(T-P5-203) — 수집 원천 · 추출 SQL · 파일 올리기 · 미리보기 · 판 저장 · 수집 이력 · 판 비교 · 테이블/컬럼 조회.
@@ -40,7 +49,9 @@ const WRITE = [...VIEW, 'FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED', 'DB
  */
 @Controller()
 export class DbcatController {
-  constructor(private readonly sources: DbcatSourcesService, private readonly collect: DbcatCollectService, private readonly c2: DbcatMatchService) {}
+  constructor(
+    private readonly sources: DbcatSourcesService, private readonly collect: DbcatCollectService, private readonly c2: DbcatMatchService, private readonly c3: DbcatImportService,
+  ) {}
 
   @Can('dbcat.view')
   @Errors(...VIEW, 'VALIDATION_MALFORMED')
@@ -310,6 +321,104 @@ export class DbcatController {
   @Get('dbcat/snapshots/:snapshotId/tables')
   listTables(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query() q: Record<string, unknown>) {
     return this.collect.listTables(me, id, q ?? {});
+  }
+
+  // ───────────── C3 삭제한 시스템 보관(T-P5-209 · 12-c3-contract §4 · F-036 · CAT-9) — 보기만 ─────────────
+  // 권한 dbcat.archive(Admin · 감리, org — C3-1 · D-164): 가드 + 서비스(assertArchiveReader — DB에서 다시 읽은 계정)를 원천 조회보다 먼저.
+  // 역할 없는 세션의 가드 거부도 ArchiveDenyFilter가 403 DBCAT_ARCHIVE_FORBIDDEN으로. 모양은 원래 조회와 같고 영구 삭제 끝의 원천 · 판만 — 아니면 404.
+
+  @Can('dbcat.archive')
+  @UseFilters(ArchiveDenyFilter)
+  @Errors('FORBIDDEN_SCOPE', 'NOT_FOUND', 'VALIDATION_MALFORMED', 'DBCAT_ARCHIVE_FORBIDDEN')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListArchivedSources.summary, description: OPS.dbcatListArchivedSources.description })
+  @ApiOkResponse({ description: '보관 원천 목록(없으면 빈 목록)', schema: ref('DbcatArchivedSourceList') })
+  @Get('dbcat/archive/sources')
+  listArchivedSources(@CurrentActor() me: Actor) {
+    return this.collect.archivedSources(me);
+  }
+
+  @Can('dbcat.archive')
+  @UseFilters(ArchiveDenyFilter)
+  @Errors(...ARCH)
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListArchivedSnapshots.summary, description: OPS.dbcatListArchivedSnapshots.description })
+  @ApiParam(OPS.dbcatListArchivedSnapshots.params.sourceId)
+  @ApiQuery(OPS.dbcatListArchivedSnapshots.params.cursor)
+  @ApiQuery(OPS.dbcatListArchivedSnapshots.params.limit)
+  @ApiOkResponse({ description: '보관 판 목록(최신 먼저)', schema: ref('DbcatSnapshotPage') })
+  @Get('dbcat/archive/sources/:sourceId/snapshots')
+  listArchivedSnapshots(@CurrentActor() me: Actor, @Param('sourceId') id: string, @Query() q: Record<string, unknown>) {
+    return this.collect.listSnapshots(me, id, q ?? {}, true);
+  }
+
+  @Can('dbcat.archive')
+  @UseFilters(ArchiveDenyFilter)
+  @Errors(...ARCH, 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatListArchivedTables.summary, description: OPS.dbcatListArchivedTables.description })
+  @ApiParam(OPS.dbcatListArchivedTables.params.snapshotId)
+  @ApiQuery(OPS.dbcatListArchivedTables.params.q)
+  @ApiQuery(OPS.dbcatListArchivedTables.params.f)
+  @ApiQuery(OPS.dbcatListArchivedTables.params.cursor)
+  @ApiQuery(OPS.dbcatListArchivedTables.params.limit)
+  @ApiOkResponse({ description: '보관 판 테이블 한 페이지 · 필터 칩 수', schema: ref('DbcatTablePage') })
+  @Get('dbcat/archive/snapshots/:snapshotId/tables')
+  listArchivedTables(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query() q: Record<string, unknown>) {
+    return this.collect.listTables(me, id, q ?? {}, true);
+  }
+
+  @Can('dbcat.archive')
+  @UseFilters(ArchiveDenyFilter)
+  @Errors(...ARCH, 'VALIDATION_REQUIRED_INPUT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatGetArchivedTable.summary, description: OPS.dbcatGetArchivedTable.description })
+  @ApiParam(OPS.dbcatGetArchivedTable.params.snapshotId)
+  @ApiQuery(OPS.dbcatGetArchivedTable.params.schema)
+  @ApiQuery(OPS.dbcatGetArchivedTable.params.name)
+  @ApiOkResponse({ description: '보관 판 테이블 상세', schema: ref('DbcatTableDetail') })
+  @Get('dbcat/archive/snapshots/:snapshotId/table')
+  getArchivedTable(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query('schema') schemaName: unknown, @Query('name') name: unknown) {
+    return this.collect.getTable(me, id, schemaName, name, true);
+  }
+
+  @Can('dbcat.archive')
+  @UseFilters(ArchiveDenyFilter)
+  @Errors(...ARCH, 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatDiffArchivedSnapshots.summary, description: OPS.dbcatDiffArchivedSnapshots.description })
+  @ApiParam(OPS.dbcatDiffArchivedSnapshots.params.snapshotId)
+  @ApiQuery(OPS.dbcatDiffArchivedSnapshots.params.from)
+  @ApiOkResponse({ description: '보관 판 비교(from → 이 판, 같은 보관 원천)', schema: ref('DbcatDiff') })
+  @Get('dbcat/archive/snapshots/:snapshotId/diff')
+  diffArchivedSnapshots(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Query('from') from: unknown) {
+    return this.collect.diff(me, id, from, true);
+  }
+
+  // ───────────── C3 가져오기(T-P5-209) — 가드 dbcat.import + 서비스 재검사(판 시스템 범위 · 대상 영역 model.edit · 요청 시점 계정) ─────────────
+
+  @Can('dbcat.import')
+  @UseFilters(ImportDenyFilter)
+  @Errors(...IMPORT, 'FORBIDDEN_STALE_PERMISSION')
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatImportPreview.summary, description: OPS.dbcatImportPreview.description })
+  @ApiParam(OPS.dbcatImportPreview.params.snapshotId)
+  @ApiBody({ schema: ref('DbcatImportPreviewRequest') })
+  @ApiOkResponse({ description: '가져오기 계획(저장하지 않음)', schema: ref('DbcatImportPlan') })
+  @HttpCode(200)
+  @Post('dbcat/snapshots/:snapshotId/import-preview')
+  importPreview(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Body() body: unknown) {
+    return this.c3.preview(me, id, body);
+  }
+
+  @Can('dbcat.import')
+  @UseFilters(ImportDenyFilter)
+  @Errors(...IMPORT, 'FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED', 'CONFLICT_DUPLICATE', 'DBCAT_IMPORT_STALE')
+  @IdempotencyScope(async ({ req, actor, moduleRef }) => {
+    await moduleRef.get(DbcatImportService, { strict: false }).assertImportScope(actor, String((req.params as { snapshotId?: string }).snapshotId ?? ''));
+  })
+  @ApiOperation({ tags: ['dbcat'], summary: OPS.dbcatImport.summary, description: OPS.dbcatImport.description })
+  @ApiParam(OPS.dbcatImport.params.snapshotId)
+  @ApiHeader(OPS.dbcatImport.params['Idempotency-Key'])
+  @ApiBody({ schema: ref('DbcatImportRequest') })
+  @ApiCreatedResponse({ description: '가져옴(model-imports 이력 한 건)', schema: ref('DbcatImportResult') })
+  @Post('dbcat/snapshots/:snapshotId/import')
+  import(@CurrentActor() me: Actor, @Param('snapshotId') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
+    return this.c3.run(me, id, body, origin(req));
   }
 
   @Can('dbcat.view')

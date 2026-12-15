@@ -438,6 +438,106 @@ export class ModelImportsService {
     return { areaId, ver, changeBatchId, created: { area: true, ...c } };
   }
 
+  // ---- DB 카탈로그에서 가져오기(T-P5-209 — dbcat 모듈이 부르는 공개 경로)
+
+  /**
+   * DB 카탈로그 판의 DB에만 있는 테이블을 기존 업무 영역 작업 버전에 추가한다(12-c3-contract §3-4 · 조각 dbcatImport · C3-5).
+   * 엑셀 · DDL 가져오기와 같은 경로: 트랜잭션 A에서 prepare(부르는 쪽 재검사 — 권한 · 시스템 · 영역 · 서명)가 낸 초안으로 가져오기 묶음(kind dbcat · existing_area ·
+   * ready) · 초안 · 계획 · 문제를 쓰고 커밋한 뒤, collab 묶음 끝점으로 보낸다. 모델 변경 · 묶음 applied · ‘가져오기 직전’ 시점 · 감사는 collab 트랜잭션 하나 —
+   * 하나라도 실패하면 모두 되돌려지고(감사 실패 SERVER_AUDIT_FAILED) 이 묶음은 discarded로 남는다(이력에 보이지 않음).
+   * 조정자 결정(2026-12-15): collab에 import_dbcat 종류가 아직 없어 import_ddl 종류로 보낸다 — change_batches kind는 import_ddl,
+   * 시점 이름은 ‘DDL 가져오기 전 — DB 카탈로그 <판>’(계약은 import_dbcat · ‘DB 카탈로그 가져오기 전 — …’, F-1650 · collab 별도 작업).
+   * collab 주소가 없으면(개발 · 시험) 409 CONFLICT_STATE(collab_apply_pending) — 엑셀 · DDL 기존 영역과 같다.
+   * prepare가 낸 plan(미리보기 · 서명과 같은 계획)을 그대로 저장 · 보낸다(TP5209-02). beforeApply는 collab 호출을 감싼 트랜잭션에서 먼저 불린다 —
+   * 부르는 쪽이 잠금을 잡고 최신 상태를 다시 보는 자리(TP5209-04). 결과 불명 · 실패는 그 잠금을 쥔 채 같은 트랜잭션에서 묶음 행을 잠그고 적용 여부를 본 뒤 버린다(TP5209-04 · 05).
+   */
+  async importFromDbcat(
+    actor: Actor, origin: WriteOrigin,
+    a: { systemCode: string; areaId: string; fileName: string; fileKey: string; sig: string; basis: { snapshotId: string; sourceId: string }; audit: { act: string; target: string; why: (s: ModelDefPlanSummary) => string; after: Record<string, unknown> } },
+    prepare: (tx: DbTx) => Promise<{ draft: ModelDefDraft; plan: ModelDefPlan; ver: number; seq: number; ctx: PlanContext }>,
+    beforeApply: (tx: DbTx) => Promise<void>,
+  ): Promise<{ importId: string; ver: number; changeBatchId: string; summary: ModelDefPlanSummary }> {
+    const s = await this.db.transaction(async (tx) => {
+      const p = await prepare(tx);
+      if (!this.applyPort) throw stateErr('가져오', 'collab_apply_pending');
+      const choices = { ...DEFAULT_IMPORT_CHOICES, skipBlocked: true };
+      // 부르는 쪽 계획(미리보기 · 서명 · 감사 건수와 같은 계획)을 그대로 쓴다 — 다른 계획기로 관계를 다시 판정하지 않는다(TP5209-02)
+      const res = { plan: p.plan };
+      if (importCommitGate('existing_area', res.plan.summary, choices) !== 'ok') throw fail('DBCAT_IMPORT_EMPTY', undefined, { detail: { summary: res.plan.summary } });
+      const id = randomUUID();
+      const [row] = await tx.insert(B).values({
+        id, kind: 'dbcat', dbms: null, systemCode: a.systemCode, target: 'existing_area', areaId: a.areaId, areaName: null, status: 'ready', progress: 100, by: actor.id,
+        fileName: a.fileName, fileKey: a.fileKey, fileSha256: a.sig, fileBytes: 0, baseVer: p.ver, baseSeq: p.seq,
+        basis: { ...(p.ctx.basis as unknown as Record<string, unknown>), ...a.basis }, choices,
+      }).returning();
+      // 문제 행 없음 — 판정(건너뜀 · 뺌)은 부르는 쪽 계획 · 감사에 남는다
+      await tx.insert(D).values({ batchId: id, draftVer: p.draft.ver, draft: { ...p.draft, sheets: [] } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: p.seq });
+      const req: BatchRequest = {
+        kind: 'import_ddl', requestKey: batchRequestKey('import_ddl', id, row!.rev), baseSeq: p.seq,
+        expect: { importBatchId: id, importBatchRev: row!.rev, planSeq: p.seq },
+        actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
+        origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
+        audit: { act: a.audit.act, kind: 'work', target: a.audit.target, sysCode: a.systemCode, why: a.audit.why(res.plan.summary), after: { ...a.audit.after, importId: id } },
+        payload: {
+          batchId: id, fileHash: a.sig, fileName: a.fileName, draft: p.draft as unknown as ImportExcelPayload['draft'],
+          plan: res.plan as unknown as ImportExcelPayload['plan'], otherEntities: {}, reviveEntities: {},
+        } satisfies ImportExcelPayload,
+      };
+      return { id, ver: p.ver, req, summary: res.plan.summary };
+    });
+    const done = (changeBatchId: string) => ({ importId: s.id, ver: s.ver, changeBatchId, summary: s.summary });
+    /**
+     * 묶음 행을 잠그고(FOR UPDATE — collab 묶음 트랜잭션도 같은 행을 잠근다) 적용 여부 확인과 버리기를 한 번에(TP5209-05).
+     * collab이 아직 반영 중이면 그 커밋까지 기다린 뒤 applied를 본다 — 이미 적용됐으면 change_batch_id(최초 성공 결과)를 돌려주고, 아니면 discarded · rev + 1
+     * (뒤늦게 도착한 같은 요청은 collab이 status · rev 기대값으로 stale 처리).
+     */
+    const settleIn = async (tx: DbTx): Promise<string | null> => {
+      const [b] = await tx.select().from(B).where(eq(B.id, s.id)).for('update');
+      if (b && b.status === 'applied' && b.changeBatchId) return b.changeBatchId;
+      if (b && b.status === 'ready') await tx.update(B).set({ status: 'discarded', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+      return null;
+    };
+    const settle = () => this.db.transaction(settleIn);
+    type Sent = Awaited<ReturnType<ModelApplyPort['send']>>;
+    /**
+     * 적용 직전 재확인 · 적용 · 결과 확정을 한 트랜잭션(같은 연결)에서(TP5209-04 · C3-2) — beforeApply가 잡은 원천 잠금을 collab 응답과
+     * 결과 불명 · 실패의 묶음 확정(settleIn — 묶음 행 FOR UPDATE: 반영 중인 collab 커밋까지 기다린 뒤 applied 확인, 아니면 discarded)까지 쥔다.
+     * 묶음 결과가 정해지기 전에는 판 저장(원천 FOR UPDATE)이 끼어들 수 없다 — 응답을 잃은 뒤 새 판이 저장되고 지연된 collab이 이전 판을 적용하는 일이 없다.
+     * 버리기(discarded)가 함께 커밋돼야 하므로 이 트랜잭션 안에서는 던지지 않고 결과를 돌려준 뒤 밖에서 던진다.
+     */
+    let called = false;
+    type Step = { kind: 'done'; changeBatchId: string } | { kind: 'fail'; out: Exclude<Sent, { kind: 'ok' }> } | { kind: 'error'; e: unknown };
+    let step: Step;
+    try {
+      step = await this.db.transaction(async (tx): Promise<Step> => {
+        await beforeApply(tx);
+        called = true;
+        let out: Sent;
+        try { out = await this.applyPort!.send(a.areaId, s.ver, s.req); } catch (e) {
+          const ap = await settleIn(tx);
+          return ap ? { kind: 'done', changeBatchId: ap } : { kind: 'error', e };
+        }
+        if (out.kind === 'ok') return { kind: 'done', changeBatchId: out.reply.changeBatchId };
+        // 결과 불명 · 실패 — 잠근 묶음 행으로 판정. 이미 적용됐으면 최초 성공 결과(같은 멱등 키로 저장 · 재생), 아니면 버리고 409
+        const ap = await settleIn(tx);
+        return ap ? { kind: 'done', changeBatchId: ap } : { kind: 'fail', out };
+      });
+    } catch (e) {
+      // beforeApply 거절(collab을 부르지 않음) 또는 잠금 트랜잭션 자체의 오류(커밋 실패 등 — 버리기가 되돌려졌을 수 있다) — 묶음 행으로 다시 판정
+      const ap = await settle();
+      if (ap) return done(ap);
+      if (!called) throw e;
+      throw stateErr('가져오', 'collab_unavailable');
+    }
+    if (step.kind === 'done') return done(step.changeBatchId);
+    if (step.kind === 'error') throw step.e;
+    const out = step.out;
+    if (out.kind === 'unknown') throw stateErr('가져오', 'collab_unavailable');
+    // 그사이 대상 모델이 바뀜(collab 이름 충돌 · 기준 순번) = 계획 서명이 달라진 것과 같다 — 다시 계산하게 409 DBCAT_IMPORT_STALE
+    if (out.failure?.code === 'plan_changed' || out.failure?.code === 'stale') throw fail('DBCAT_IMPORT_STALE');
+    throw collabFailureError(out.status, out.failure, '가져오');
+  }
+
   // ---- 버리기
 
   async discard(actor: Actor, rawId: string, ifMatch: string | undefined, origin: WriteOrigin): Promise<ModelImportDto> {
@@ -651,7 +751,7 @@ type CommitChanged = { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof 
 /** 가져오기 취소 응답 */
 type UndoRes = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; entityId?: string; entityName?: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
 /** 출처별 감사 조치 이름(계약 modelImportsCommit — ‘모델 엑셀 가져오기’ · ‘모델 DDL 가져오기’) */
-export const importAct = (kind: BatchRow['kind']): string => (kind === 'ddl' ? '모델 DDL 가져오기' : '모델 엑셀 가져오기');
+export const importAct = (kind: BatchRow['kind']): string => (kind === 'ddl' ? '모델 DDL 가져오기' : kind === 'dbcat' ? 'DB 카탈로그에서 모델로 가져오기' : '모델 엑셀 가져오기');
 const undoAct = (kind: BatchRow['kind']): string => `${importAct(kind)} 취소`;
 type CommitDone = { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } };
 /** 기존 영역 묶음 요청(트랜잭션 A가 만들고, 커밋 뒤 보낸다) */
