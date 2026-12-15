@@ -175,12 +175,18 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
   test.describe.configure({ mode: 'serial' });
 
   test('[BH-db-catalog-007][BH-db-catalog-029][BH-db-catalog-028] 원천이 없으면 안내 — Admin [원천 만들기] → SRC-<시스템>-OP가 생기고 골라짐 · 원천 관리 패널 표 · 고치기 폼', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'town', `/db-catalog?system=${SYS}`);
-    if (!(await srcSel(page).getByRole('option').first().getAttribute('value'))) {
-      await expect(pane(page)).toContainText('수집 원천이 없습니다');
-      await expect(pane(page)).toContainText('원천은 Admin이 만듭니다.');
-      await expect(page.getByRole('button', { name: '원천 만들기' })).toHaveCount(0);
-    }
+    // 빈 상태(007)는 원천을 만들지 않는 전용 시스템으로 늘 확인한다(TP5213-03 — 조건부 건너뜀 없음)
+    await ensureSystem('DCNOSRC', '카탈로그원천없음');
+    await open(page, accountAuth, 'town', '/db-catalog?system=DCNOSRC');
+    await expect.poll(() => q(page).get('system')).toBe('DCNOSRC');
+    await expect(srcSel(page).locator('option[value^="SRC-"]')).toHaveCount(0);
+    await expect(pane(page)).toContainText('수집 원천이 없습니다');
+    await expect(pane(page)).toContainText('원천은 Admin이 만듭니다.');
+    await expect(pane(page).getByRole('button', { name: '원천 만들기' })).toHaveCount(0);
+    await open(page, accountAuth, 'tadm', '/db-catalog?system=DCNOSRC');
+    await expect(pane(page)).toContainText('수집 원천이 없습니다');
+    await expect(pane(page).getByRole('button', { name: '원천 만들기' })).toBeVisible();
+    await expect(pane(page)).not.toContainText('원천은 Admin이 만듭니다.');
     await open(page, accountAuth, 'tadm');
     const id = await ensureSource(page, '운영', SYS);
     expect(id).toBe(`SRC-${SYS}-OP`);
@@ -393,8 +399,9 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
 
   test('[BH-db-catalog-023][BH-db-catalog-024][BH-db-catalog-025][BH-db-catalog-026][BH-db-catalog-027] 테이블 · 컬럼 — 판 고르기(최신) · 찾기(q=) · 칩(f=) · 행 → 패널(sel=) · 판 바꾸면 패널 닫힘', async ({ page, accountAuth }) => {
     // 판 바꾸기(027)를 늘 확인하도록 두 판을 API로 준비한다(F-1585 — 조건부 건너뜀 없음)
-    await apiSnap('tmulti', `SRC-${SYS}-OP`, FILES(SYS));
-    await apiSnap('tmulti', `SRC-${SYS}-OP`, FILES(SYS, `${SYS},T027_T,TABLE,판 바꾸기,1\n`));
+    const snapOld = await apiSnap('tmulti', `SRC-${SYS}-OP`, FILES(SYS));
+    const snapNew = await apiSnap('tmulti', `SRC-${SYS}-OP`, FILES(SYS, `${SYS},T027_T,TABLE,판 바꾸기,1\n`));
+    expect(snapNew).not.toBe(snapOld);
     await open(page, accountAuth, 'town', `/db-catalog?system=${SYS}&src=SRC-${SYS}-OP&tab=tables`);
     await expect(page.locator('#dc-snap option').first()).toContainText('(최신)');
     expect(await page.locator('#dc-snap option').count()).toBeGreaterThanOrEqual(2);
@@ -412,9 +419,20 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(pn.getByRole('heading', { name: 'PRJ_MBR_D' })).toBeVisible();
     await expect(pn.locator('table.dc-cols tbody tr').first()).toContainText('PRJ_ID PK');
     await expect(pn.locator('table.dc-keys')).toContainText('PRJ_M(PRJ_ID) · CASCADE');
-    await page.locator('#dc-snap').selectOption({ index: 1 });
+    // 027 — 최신 판(snapNew)에는 T027_T가 있고, 앞 판(snapOld)으로 바꾸면 주소 snap · 테이블 목록이 그 판으로(TP5213-04)
+    await expect(page.locator('#dc-snap')).toHaveValue(snapNew);
+    await expect(pane(page).locator(`tr[data-t="${SYS}.T027_T"]`)).toHaveCount(1);
+    await page.locator('#dc-snap').selectOption(snapOld);
+    await expect.poll(() => q(page).get('snap')).toBe(snapOld);
+    await expect(page.locator('#dc-snap')).toHaveValue(snapOld);
+    await expect(pane(page).locator(`tr[data-t="${SYS}.T027_T"]`)).toHaveCount(0);
+    await expect(pane(page).locator(`tr[data-t="${SYS}.PRJ_MBR_D"]`)).toHaveCount(1);
     await expect.poll(() => q(page).get('sel')).toBeNull();
     await expect(pn).not.toHaveClass(/open/);
+    // 다시 최신 판으로 — T027_T가 돌아온다
+    await page.locator('#dc-snap').selectOption(snapNew);
+    await expect.poll(() => q(page).get('snap')).toBe(snapNew);
+    await expect(pane(page).locator(`tr[data-t="${SYS}.T027_T"]`)).toHaveCount(1);
   });
 
   test('[BH-db-catalog-003][BH-db-catalog-037] 원천을 바꾸면 미리보기 · 판 · 선택이 풀림', async ({ page, accountAuth }) => {

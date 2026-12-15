@@ -699,8 +699,8 @@ describe('그 밖', () => {
 });
 
 describe('리뷰 1 수정(TP5205-01 ~ 04)', () => {
-  // F-1591 — 사용 중지 · 삭제 시스템의 쓰기 차단을 단언하지 않으므로 BH-040 대신 주소 상태(BH-001) 태그(D-094 §6). BH-040은 ‘시스템 상태(R-14)’ 묶음 시험이 단언
-  it('[BH-db-catalog-001] 요청한 시스템이 없으면(404) 볼 수 있는 시스템을 열고 주소의 system도 그 시스템으로 — 주소와 쓰기 대상이 어긋나지 않음(TP5205-01)', async () => {
+  // 없는 시스템(404)의 대체 경로 — BH-001(정상 진입의 제목 · 원천 목록 · 탭)은 ‘머리’ 묶음의 [BH-db-catalog-001] 시험이 단언하므로 행 태그를 달지 않는다(D-094 §6, TP5213-01). BH-040은 ‘시스템 상태(R-14)’ 묶음 시험이 단언
+  it('요청한 시스템이 없으면(404) 볼 수 있는 시스템을 열고 주소의 system도 그 시스템으로 — 주소와 쓰기 대상이 어긋나지 않음(TP5205-01)', async () => {
     const s = fakeDbcat('tadm');
     renderApp('/db-catalog?system=NOPE', s.responder);
     await waitFor(() => expect(text('#dc-sys')).toBe('요구사항관리 · Oracle 19c'));
@@ -759,8 +759,8 @@ describe('리뷰 1 수정(TP5205-01 ~ 04)', () => {
     await act(async () => new Promise((r) => setTimeout(r, 1300)));
     expect(s.sent.filter((x) => x.method === 'GET' && /previews\//.test(x.path)).length).toBe(1);
   });
-  // F-1591 — 원천 변경을 다루지 않으므로 BH-037 대신 파일 올리기(BH-012) · 늦은 응답(R-04) 태그(D-094 §6). BH-037은 ‘수집 탭’ 묶음 시험이 단언
-  it('[BH-db-catalog-012][R-04] 파일 A를 올리다 탭을 나갔다 와서 B를 올리면 늦게 끝난 A는 버리고 B 미리보기를 지킴(TP5205-04 · R-04)', async () => {
+  // 비동기 읽기 무효화(C1 계약 V1-04) — 추적표에 V1-04 행이 없고, BH-012(파일 읽기 규칙) · R-04(추적표에서는 RBAC 행)를 단언하지 않으므로 행 태그를 달지 않는다(D-094 §6, TP5213-02). BH-037은 ‘수집 탭’ 묶음 시험이 단언
+  it('V1-04 — 파일 A를 올리다 탭을 나갔다 와서 B를 올리면 늦게 끝난 A는 버리고 B 미리보기를 지킴(TP5205-04)', async () => {
     const s = fakeDbcat('tda2');
     let releaseA: (v: { status: number; body?: unknown }) => void = () => {};
     const idA = '00000000-0000-4000-8000-00000000000a';
