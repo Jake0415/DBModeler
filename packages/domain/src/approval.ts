@@ -341,8 +341,8 @@ export type ReservationKey =
 /* ---------- outbox(§13.5) ---------- */
 
 /** topic — 받는 쪽 처리기는 worker outbox.dispatch의 topic별 자리. W1은 처리기 없음(전달 표시만). intake.read = 엑셀 정의서 읽기 작업 넘기기(T-P2-301 수정 2 · 302 처리기). model.work · model.restore_all · job.done = 알림(T-P3-701 notify.ts — 본문 · 업무 키 notifyOutbox) */
-/** auth.break_glass = 관리자 비상 로그인 공지(T-P4-301 notify.ts), org.admin_request = 관리 변경 확인 요청 메일(T-P4-301 mail.ts AdminRequestNotifyPayload · N-07 — 303 처리기). 공통 엔터티 원본 새 확정본(model.lib_changed — notify.ts LIB_CHANGED_TOPIC)은 404가 발행 · 처리기와 함께 더한다(TP5402-01) */
-export const OUTBOX_TOPICS = ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request'] as const;
+/** auth.break_glass = 관리자 비상 로그인 공지(T-P4-301 notify.ts), org.admin_request = 관리 변경 확인 요청 메일(T-P4-301 mail.ts AdminRequestNotifyPayload · N-07 — 303 처리기). 공통 엔터티 원본 새 확정본(model.lib_changed — notify.ts LIB_CHANGED_TOPIC)은 404가 발행 · 처리기와 함께 더했다(TP5402-01 · 0046) */
+export const OUTBOX_TOPICS = ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request', 'model.lib_changed'] as const;
 export type OutboxTopic = (typeof OUTBOX_TOPICS)[number];
 
 /** outbox 행 쓰기 입력 — bizKey가 같으면 두 번째는 쓰지 않는다(중복 억제) */

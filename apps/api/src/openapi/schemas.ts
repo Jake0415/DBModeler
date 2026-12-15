@@ -10,6 +10,7 @@ import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.
 import { DICT_PUBLISH_SCHEMAS } from '../dict/dict-publish-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { MODEL_CROSS_AREA_SCHEMAS } from '../model-cross-area/cross-area-contract.js';
+import { ENTITY_LIBRARY_SCHEMAS } from '../entity-library/entity-library-contract.js';
 import { DICT_BATCH_SCHEMAS } from '../dict-batch/dict-batch-contract.js';
 import { COMMON_EDITIONS_SCHEMAS } from '../common-editions/common-editions-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
@@ -307,6 +308,7 @@ export const SCHEMAS = {
   ...MODEL_IMPORTS_SCHEMAS,
   // 영역 넘나들기(T-P5-102) — 계약 조각 model-work-cross-area 그대로
   ...MODEL_CROSS_AREA_SCHEMAS,
+  ...ENTITY_LIBRARY_SCHEMAS,
   // ---- 사전 엑셀 일괄(T-P3-103) — 계약 조각 dict-batch.openapi.json 그대로(HeaderColumn은 model-imports 것 — 설명만 다른 같은 모양)
   ...DICT_BATCH_SCHEMAS,
   // T-P5-002 — iam-users 조각 DictBatchOverlap(x-adds-to 신청 409 DICT_BATCH_CHANGED detail, 선택 칸 — TP5002-06): 겹친 신청 행(F-1575 · BH-excel-import-124).

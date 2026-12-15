@@ -1069,7 +1069,7 @@ export class ApprovalsService {
         const chk = await this.model.recheckBeforeConfirm(tx, mdoc);
         if (!chk.ok) return recheckFail(chk.problems, chk.rulesVer);
         judged = chk.rulesVer;
-        await this.model.confirm(tx, mdoc);
+        await this.model.confirm(tx, mdoc, me.id);
       } else if (r.effects.includes('model.version_edit')) {
         await this.model.backToEdit(tx, this.modelDoc(d), act === 'withdraw' ? 'withdraw' : 'reject');
       }
