@@ -74,9 +74,10 @@ const ST_LABEL: Record<string, string> = { ok: '표준', ex: '예외', req: '신
  * 준수 판정 입력 — 판정 extra · 엔터티별 판정 맵 byEnt · 검수 기준(본문 · 부록이 같은 값으로 계산한다).
  * 판정은 준수율 API(apps/api complianceInput)와 같은 rules complianceJudgeByEnt — 같은 속성 id가 두 엔터티에 있으면 둘 다 표시 없음(F-599, TP5301-03).
  */
-function complianceInputs(m: GenModel, c: GenCtx) {
-  const extra = judgedExtra(m);
-  const byEnt = complianceJudgeByEnt(ddlOf(m, extra));
+function complianceInputs(full: GenModel, c: GenCtx) {
+  // TP5301-03 — 판정(extra · byEnt)은 전체 사본에서 만든다. 테이블을 골라도 선택 밖과 겹친 속성 id는 표시 없음 — 집계만 선택 범위로
+  const extra = judgedExtra(full);
+  const byEnt = complianceJudgeByEnt(ddlOf(full, extra));
   const p = c.policy ?? defaultCheckPolicy();
   const policy: CompliancePolicy = { ver: p.ver, dbms: c.dbms as Dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
   return { extra, byEnt, policy };
@@ -87,8 +88,9 @@ function complianceSummaryRows(all: ReturnType<typeof complianceOf>, policy: Com
   return [[sum], [`대상 ${all.tot} · 검수 기준 v${policy.ver ?? ''} — 모델 화면과 같은 계산`]];
 }
 
-export function complianceSheets(m: GenModel, c: GenCtx): OutSheet[] {
-  const { extra, byEnt, policy } = complianceInputs(m, c);
+/** m = 집계할(선택한) 모델 · full = 판정할 전체 사본(없으면 m) */
+export function complianceSheets(m: GenModel, c: GenCtx, full: GenModel = m): OutSheet[] {
+  const { extra, byEnt, policy } = complianceInputs(full, c);
   const all = complianceOf(ddlOf(m, extra), {}, policy, undefined, { byEnt });
   const ents = liveEnts(m).sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
   // 엔터티 하나만 든 모델로 같은 계산(목업 compOf({ E: [e] })) — 엔터티 자신도 대상이라 열의 합이 요약과 같다
@@ -124,11 +126,11 @@ export function appendixOptions(options: unknown): { rate: boolean; unmap: boole
 
 /**
  * 부록 시트(BH-outputs-035) — ‘부록 A · 표준 준수율 요약’(본문 요약과 같은 계산 · 같은 글자) · ‘부록 B · 미매핑 목록’(rules complianceUnmapped — 같은 판정, 열 UNMAPPED_HEADERS).
- * 하나만 고르면 그것이 부록 A. 선택한 테이블(pickModel)로 거른 모델 그대로 센다.
+ * 하나만 고르면 그것이 부록 A. 선택한 테이블(pickModel)로 거른 모델 m을 세고, 판정은 전체 사본 full로 한다(TP5301-03).
  */
-export function appendixSheets(m: GenModel, c: GenCtx, ap: { rate: boolean; unmap: boolean } | null): OutSheet[] {
+export function appendixSheets(m: GenModel, c: GenCtx, ap: { rate: boolean; unmap: boolean } | null, full: GenModel = m): OutSheet[] {
   if (!ap || (!ap.rate && !ap.unmap)) return [];
-  const { extra, byEnt, policy } = complianceInputs(m, c);
+  const { extra, byEnt, policy } = complianceInputs(full, c);
   const ddl = ddlOf(m, extra);
   const out: OutSheet[] = [];
   const letter = () => String.fromCharCode(65 + out.length);

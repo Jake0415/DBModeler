@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DICT_COMPARE_CSV_HEADERS, DICT_COMPARE_TEXT, dictCompareCsvTitle, dictCompareFileName, type Actor } from '@neodb/domain';
 import { dictComparePoints } from '@neodb/rules';
-import { compareCsv, defaultPointA, isoMicros, microIso, resolvePoint, toCompareChange } from '../../src/dict/dict-compare.js';
+import { compareCsv, comparePoints, defaultPointA, isoMicros, microIso, resolvePoint, toCompareChange } from '../../src/dict/dict-compare.js';
 import { DictCompareService } from '../../src/dict/dict-compare.service.js';
 
 /*
@@ -81,6 +81,24 @@ describe('[SC-16] 사전 시점 비교 — 빈 값 · 마이크로초', () => {
     expect(microIso(isoMicros('2026-06-01T00:00:00.000100Z'))).toBe('2026-06-01T00:00:00.000100Z');
     expect(microIso(isoMicros('2026-06-01T00:00:00.5Z'))).toBe('2026-06-01T00:00:00.500Z');
     expect(resolvePoint('2026-06-01T09:00:00.000900+09:00', 'b', POINTS, '비교').at).toBe('2026-06-01T00:00:00.000900Z');
+  });
+
+  it('[SC-16] 1970 이전 시각도 마이크로초를 0 ~ 999로 정규화해 되돌린다(TP5301-05)', () => {
+    expect(isoMicros('1969-12-31T23:59:59.000100Z')).toBe(-999900n);
+    expect(microIso(isoMicros('1969-12-31T23:59:59.000100Z'))).toBe('1969-12-31T23:59:59.000100Z');
+    expect(microIso(isoMicros('1969-12-31T23:59:59.999999Z'))).toBe('1969-12-31T23:59:59.999999Z');
+    expect(microIso(-1n)).toBe('1969-12-31T23:59:59.999999Z');
+    expect(resolvePoint('1969-12-31T23:59:59.000100Z', 'a', POINTS, '비교').at).toBe('1969-12-31T23:59:59.000100Z');
+  });
+
+  it('[SC-16] 시점 목록 — ‘지금’은 요청마다 한 번 구한 마이크로초 값 그대로 · 정렬은 마이크로초 순(같은 밀리초 안 이름순 아님, TP5301-05)', () => {
+    const nowUs = isoMicros('2026-12-15T03:00:00.123456Z');
+    const pubs = [{ round: 1, at: '2026-11-01T01:00:00.000900Z' }, { round: 2, at: '2026-11-01T01:00:00.000100Z' }];
+    const P = comparePoints(pubs, nowUs);
+    expect(P.find((p) => p.v === 'now')!.at).toBe('2026-12-15T03:00:00.123456Z');
+    expect(resolvePoint('now', 'b', P, '비교').at).toBe(microIso(nowUs));
+    expect(P.map((p) => p.v)).toEqual(['start', 'pub2', 'pub1', 'd30', 'd7', 'now']);
+    for (let i = 1; i < P.length; i++) expect(isoMicros(P[i - 1]!.at) <= isoMicros(P[i]!.at)).toBe(true);
   });
 });
 

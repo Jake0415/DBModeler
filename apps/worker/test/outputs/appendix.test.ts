@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { UNMAPPED_HEADERS } from '@neodb/domain';
 import { complianceJudgeByEnt, complianceOf, domainSecurityLookup, type DdlModel } from '@neodb/rules';
-import { appendixOptions, appendixSheets, complianceSheets, type GenModel } from '../../src/outputs/generators.js';
+import { appendixOptions, appendixSheets, complianceSheets, pickModel, type GenModel } from '../../src/outputs/generators.js';
 
 /*
  * T-P5-301 — 산출물 부록(OUT-R05 · BH-outputs-035): ‘부록 A · 표준 준수율 요약’ · ‘부록 B · 미매핑 목록’. 준수율은 표준 준수검사 결과 본문과 같은 계산(BH-outputs-013 — rules complianceOf),
@@ -60,6 +60,17 @@ describe('[OUT-R05] 산출물 부록 시트(appendixSheets)', () => {
     expect(s[0]!.rows[0]![0]).toContain(`준수율 ${api.rate}% (미준수 ${api.bad},`);
     expect(s[1]!.rows.map((r) => r[0])).toEqual(['사원.사원번호', '사원사본.사원번호']);
     expect(complianceSheets(dup, ctx)[0]!.rows[0]).toEqual(s[0]!.rows[0]);
+    // TP5301-03 — 테이블 하나만 골라도 판정(byEnt)은 전체 사본에서 — 선택 밖 엔터티와 겹친 속성 id는 표시 없음(API와 같다)
+    const picked = pickModel(dup, ['e1']);
+    const one = complianceOf({ ...ddl, entities: picked.entities } as DdlModel, {}, undefined, undefined, { byEnt: complianceJudgeByEnt(ddl) });
+    expect(one.bad).toBe(1);
+    const s1 = appendixSheets(picked, ctx, { rate: true, unmap: true }, dup);
+    expect(s1[0]!.rows[0]![0]).toContain(`준수율 ${one.rate}% (미준수 ${one.bad},`);
+    expect(s1[1]!.rows.map((r) => r[0])).toEqual(['사원.사원번호']);
+    const body = complianceSheets(picked, ctx, dup);
+    expect(body[0]!.rows[0]).toEqual(s1[0]!.rows[0]);
+    expect(body[2]!.rows).toHaveLength(1);
+    expect(body[2]!.rows[0]![3]).not.toBe('표준');
   });
 
   it('[OUT-R05][OUT-R03] 행 options에서 실제 부록만 읽는다 — 뺀 부록(dropped)은 붙이지 않고, 모양이 다르면 부록 없음', () => {

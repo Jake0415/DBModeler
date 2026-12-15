@@ -182,4 +182,17 @@ describe('통합: 사전 시점 비교(T-P5-301)', () => {
     const dl = await download({ a: '2026-06-01T00:00:00.000900Z', b: '2026-06-01T00:00:00.000100Z' });
     expect([dl.status, dl.body.detail]).toEqual([409, { reason: 'order' }]);
   });
+
+  it('[SC-16] 1970 이전 두 시점(마이크로초 포함)의 비교도 200 — 시각은 받은 그대로 · ‘지금’은 응답 값과 판정이 같은 마이크로초(TP5301-05)', async () => {
+    const a = '1969-12-31T23:59:59.000100Z', b = '1969-12-31T23:59:59.000900Z';
+    const r = await get(`/dictionary/changes/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+    expect([r.status, r.body.why, r.body.rows], r.raw).toEqual([200, '', []]);
+    expect([r.body.a.at, r.body.b.at]).toEqual([a, b]);
+    const rev = await get(`/dictionary/changes/compare?a=${encodeURIComponent(b)}&b=${encodeURIComponent(a)}`);
+    expect([rev.status, rev.body.why]).toEqual([200, DICT_COMPARE_TEXT.order]);
+    const n = await get('/dictionary/changes/compare?a=now&b=now');
+    expect([n.status, n.body.why]).toEqual([200, DICT_COMPARE_TEXT.order]);
+    expect(n.body.a.at).toBe(n.body.b.at);
+    expect((n.body.points as J[]).find((p) => p.v === 'now')!.at).toBe(n.body.b.at);
+  });
 });

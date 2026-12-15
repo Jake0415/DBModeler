@@ -2,7 +2,7 @@ import {
   DICT_COMPARE_CSV_HEADERS, DICT_COMPARE_POINT_RE, DICT_COMPARE_RESULT_NAME, ERRORS, dictCompareCsvTitle,
   type ApprItemKind, type DictCompareChange, type DictComparePoint, type DictCompareRow,
 } from '@neodb/domain';
-import { dictChangeFields, dictPointAt } from '@neodb/rules';
+import { dictChangeFields, dictComparePoints, dictPointAt } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 import { APPR_ITEM_KIND_NAME } from '../approvals/class-items.js';
 import { csvCell } from './dict-history.service.js';
@@ -50,9 +50,23 @@ export function isoMicros(iso: string): bigint {
   return BigInt(sec) * 1000n + BigInt((m[2] ?? '').padEnd(6, '0'));
 }
 export function microIso(us: bigint): string {
-  const ms = us / 1000n, rest = us % 1000n;
+  // 1970 이전(음수)도 밀리초 아래를 0 ~ 999로 — bigint 나눗셈은 0 쪽으로 잘리므로 나머지를 양수로 맞추고 밀리초는 내림(TP5301-05)
+  const r = us % 1000n, rest = r < 0n ? r + 1000n : r, ms = (us - rest) / 1000n;
   const base = new Date(Number(ms)).toISOString().slice(0, -1);
   return rest === 0n ? `${base}Z` : `${base}${rest.toString().padStart(3, '0')}Z`;
+}
+/**
+ * 시점 목록(rules dictComparePoints) — ‘지금’은 요청마다 한 번 구한 nowUs(마이크로초) 그대로 싣고(응답 값 · a ≥ b 판정 · SQL 상한이 같은 값),
+ * 정렬은 마이크로초 순(rules는 밀리초 · 이름순). 같은 마이크로초는 rules 순서를 지킨다(안정 정렬). TP5301-05
+ */
+export function comparePoints(pubs: ReadonlyArray<{ round: number; at: string }>, nowUs: bigint): DictComparePoint[] {
+  const nowAt = microIso(nowUs);
+  const msFloor = (nowUs - (((nowUs % 1000n) + 1000n) % 1000n)) / 1000n;
+  return dictComparePoints(pubs, new Date(Number(msFloor)))
+    .map((p) => (p.v === 'now' ? { ...p, at: nowAt } : p))
+    .map((p) => ({ p, us: isoMicros(p.at) }))
+    .sort((x, y) => (x.us < y.us ? -1 : x.us > y.us ? 1 : 0))
+    .map((x) => x.p);
 }
 function validCalendar(v: string): boolean {
   const [y, m, d] = v.slice(0, 10).split('-').map(Number) as [number, number, number];

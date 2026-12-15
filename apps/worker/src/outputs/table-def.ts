@@ -305,7 +305,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     let meta: ErdRenderMeta | null = null;
     let count = 0;
     // 부록(T-P5-301 · OUT-R05) — API가 정해 남긴 실제 부록(options.appendix)만. 본문 시트 뒤에 붙인다(ERD PDF는 인쇄 화면 끝에 쪽으로)
-    const apx = appendixSheets(model, ctx, appendixOptions(row.options));
+    const apx = appendixSheets(model, ctx, appendixOptions(row.options), full); // TP5301-03 — 판정은 전체 사본, 집계는 선택
     const out = async (body: OutSheet[]) => {
       const sheets = [...body, ...apx];
       count = sheets.length;
@@ -324,7 +324,7 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
         }
         break;
       }
-      case 'compliance': await out(complianceSheets(model, ctx)); break;
+      case 'compliance': await out(complianceSheets(model, ctx, full)); break;
       case 'term_usage': await out(termUsageSheets(model, ctx)); break;
       case 'pii_cols': await out(piiSheets(model, ctx)); break;
       case 'model_review': await out(modelReviewSheets(full, ctx, ids)); break; // TP3502-03 — 전체 사본으로 검토 → 결과 행을 선택으로 거른다

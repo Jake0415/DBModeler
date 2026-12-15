@@ -4,12 +4,12 @@ import {
   DICT_COMPARE_AUDIT, DICT_COMPARE_LIMIT, DICT_COMPARE_TEXT, ERRORS, dictCompareFileName, dictCompareSummary,
   type Actor, type DictComparePoint,
 } from '@neodb/domain';
-import { canUser, dictCompare, dictComparePoints } from '@neodb/rules';
+import { canUser, dictCompare } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { DB, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { attachment } from '../dict-batch/xlsx-write.js';
-import { badPoint, compareCsv, defaultPointA, isoMicros, microIso, resolvePoint, toCompareChange, type CompareVerb } from './dict-compare.js';
+import { badPoint, compareCsv, comparePoints, defaultPointA, isoMicros, resolvePoint, toCompareChange, type CompareVerb } from './dict-compare.js';
 import { loadCompareRows, loadPublications } from './dict-compare.sql.js';
 import { maskHistorySystems } from './history-mask.js';
 
@@ -62,15 +62,15 @@ export class DictCompareService {
 
   /** 시점 풀기 → (a, b] 반영 행 읽기 → 범위 밖 시스템 코드 가리기 → rules dictCompare */
   private async run(actor: Actor, rawA: unknown, rawB: unknown, verb: CompareVerb) {
-    const points = dictComparePoints(await loadPublications(this.db), new Date());
+    // ‘지금’은 요청마다 한 번 — 밀리초 시계의 그 밀리초 끝(…999µs)까지. 요청 전에 반영된 같은 밀리초 안의 행이 빠지지 않고, 응답 값 · 판정 · SQL 상한이 같은 값(TP5301-05)
+    const nowUs = BigInt(Date.now()) * 1000n + 999n;
+    const points = comparePoints(await loadPublications(this.db), nowUs);
     const a: DictComparePoint = resolvePoint(rawA === undefined ? defaultPointA(points) : rawA, 'a', points, verb);
     const b: DictComparePoint = resolvePoint(rawB === undefined ? 'now' : rawB, 'b', points, verb);
     // 시각 판정 · (A, B] 거르기 · 순서는 마이크로초(TP5301-05). a ≥ b면 rules dictCompare가 why(빈 결과)를 준다
     const aUs = isoMicros(a.at), bUs = isoMicros(b.at);
     if (aUs >= bUs) return { a, b, points, ...dictCompare([], a.at, a.at) };
-    // ‘지금’은 밀리초로 잘린 값 — 요청 전에 반영된 같은 밀리초 안의 행이 빠지지 않게 그 밀리초 끝까지
-    const bBound = b.v === 'now' ? microIso(bUs + 999n) : b.at;
-    const rows = await maskHistorySystems(this.db, actor, await loadCompareRows(this.db, a.at, bBound));
+    const rows = await maskHistorySystems(this.db, actor, await loadCompareRows(this.db, a.at, b.at));
     // DB가 마이크로초로 거르고 줄 세운 행(seq = 그 차례)이므로 rules의 밀리초 경계는 그 바깥으로 넓혀 넘긴다 — 결과 분류 · 칸 합치기는 rules 그대로
     const r = dictCompare(rows.map(toCompareChange), msIso(aUs / 1000n - 1n), msIso(bUs / 1000n + 1n));
     return { a, b, points, ...r };
