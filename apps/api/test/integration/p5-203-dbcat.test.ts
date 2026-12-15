@@ -10,7 +10,7 @@ import type { Role } from '@neodb/domain';
 import { dbcatUploadLimits } from '../../src/dbcat/dbcat-upload.js';
 import { runDbcatPreview } from '../../../worker/src/dbcat/read-preview.js';
 import { purgeDbcatPreviews } from '../../../worker/src/dbcat/purge.js';
-import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { PW, addUser, appUrl, interleave, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 
@@ -466,6 +466,43 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
       expect((await req('DELETE', `/dbcat/previews/${c.body.id}`, { who: 'tda' })).status).toBe(204);
       expect(onDisk(fc[0]!.key)).toBe(false);
       expect(onDisk(fc[1]!.key)).toBe(true);
+    });
+
+    it('[TP5203-13] 두 파일 업로드와 주기 정리가 겹치면 업로드가 성공하고 사용 중인 파일의 정리는 다음 주기에 끝난다', async () => {
+      const rows = [];
+      for (const tag of ['ONE', 'TWO']) {
+        const file = { name: `${tag}.csv`, data: `${T}RQMS,PURGE_LOCK_${tag},TABLE,,\n` };
+        const preview = await upload('tda', [file]);
+        expect(preview.status).toBe(201);
+        const [stored] = await filesOf(preview.body.id);
+        rows.push({ id: preview.body.id, key: stored!.key, file });
+      }
+      const [a, b] = rows.sort((x, y) => x.key.localeCompare(y.key)) as [typeof rows[number], typeof rows[number]];
+      await O("update dbcat.previews set expires_at = now() - interval '1 minute' where id = $1", [a.id]);
+      await O("update dbcat.previews set expires_at = now() - interval '2 minutes' where id = $1", [b.id]);
+
+      let pending: Promise<Reply> | undefined;
+      // B 행 삭제 직후에는 정리가 B 잠금을 쥔다. 업로드가 A를 잡고 B를 기다릴 때 정리를 계속한다.
+      const hook = interleave(pg.pool, 'after', /delete from "dbcat"\."previews"/i, async () => {
+        pending = upload('tda', [a.file, b.file]);
+        await waitLocks(1);
+      });
+      const warn = vi.fn();
+      try {
+        const first = await purgeDbcatPreviews(pg.db, files, { log: { warn } });
+        const uploaded = await pending;
+        expect(hook.fired).toBe(true);
+        expect(uploaded?.status, JSON.stringify(uploaded?.body)).toBe(201);
+        expect(warn.mock.calls).toEqual([]);
+        expect(first).toEqual({ previews: 1, files: 1 });
+        expect((await O('select id from dbcat.previews where id in ($1, $2)', [a.id, b.id])).rows).toEqual([{ id: a.id }]);
+        expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 1, files: 0 });
+        expect((await filesOf(uploaded!.body.id)).map((f) => f.key)).toEqual([a.key, b.key]);
+        for (const row of rows) expect(fs.readFileSync(path.join(files, row.key), 'utf8')).toBe(row.file.data);
+      } finally {
+        hook.off();
+        await pending;
+      }
     });
 
     it('TP5203-11 dbcat 파일은 dbcat/ 키로만 — 모델 가져오기가 같은 파일(uploads/ 키)을 커밋 전에 쓰고 있어도 주기 정리 · 버리기가 지우지 않는다', async () => {
