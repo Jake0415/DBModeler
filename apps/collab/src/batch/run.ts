@@ -280,7 +280,7 @@ async function apply(
   if ('status' in plan) return plan;
   const { input, applied } = plan;
   const changeBatchId = input.ctx.changeBatchId;
-  if (refs) input.beforeCommit = refs.prepare(input.built.createdIds[0]!, planBatch);
+  if (refs) input.moveRefs = { versions: refs.versions, write: refs.prepare(input.built.createdIds[0]!, planBatch) };
   let res;
   try {
     res = await (deps.runTx ?? runBatchTx)(input);

@@ -5,12 +5,13 @@ import type { Ctx, DocCtl } from '../doc-ctl.js';
 import { rowsOf } from './kinds/shared.js';
 import type { BatchDeps, planBatch } from './run.js';
 import { runBatchTx } from './tx.js';
-import { BatchError } from './types.js';
+import { BatchError, type ExtraDocRef } from './types.js';
 
 type Area = { areaId: string; name: string };
 type Candidate = Area & { ver: number; baseSeq: number };
 
 export interface MoveRefs {
+  versions: ExtraDocRef[];
   end(): void;
   prepare(entityId: string, build: typeof planBatch): (tx: DbTx) => Promise<void>;
   publish(): void;
@@ -50,6 +51,7 @@ export async function beginMoveIn(deps: BatchDeps, target: DocCtl, req: BatchReq
 
   const written: Array<{ ctl: DocCtl; applied: () => void }> = [];
   return {
+    versions: [...docs.values()].map(({ areaId, ver }) => ({ areaId, ver })),
     end,
     publish() { for (const doc of written) doc.applied(); },
     invalidate() { for (const doc of written) doc.ctl.invalidate('이동 커밋 결과 불명'); },

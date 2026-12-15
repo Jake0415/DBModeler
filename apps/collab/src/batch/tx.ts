@@ -17,7 +17,7 @@ import { putOutbox } from '../outbox.js';
 import { ITEM_CHUNK } from '../store.js';
 import { AuditFailedError, lockVersion, recordWork } from '../work.js';
 import { rowsOf } from './kinds/shared.js';
-import { BatchError, CommitUnknownError, type BatchCtx, type BatchKindHandler, type BuildResult } from './types.js';
+import { BatchError, CommitUnknownError, type BatchCtx, type BatchKindHandler, type BuildResult, type ExtraDocRef } from './types.js';
 
 /**
  * 실행자 재검사 판정(api recheckActor와 같은 답 — 시험 표로 고정): 사용자 없음 · 중지 · 사용 기한 지남 · 세션 rev 다름 → revoked(api SESSION_REVOKED),
@@ -39,7 +39,7 @@ export const freezeVoidSql = (areaId: string, ver: number) =>
 export interface BatchTxInput {
   db: Pick<Db, 'transaction'>;
   /** 이동 대상과 제3영역을 함께 커밋한다. 참조마다 같은 트랜잭션 안에 저장점을 둔다. */
-  beforeCommit?: (tx: DbTx) => Promise<void>;
+  moveRefs?: { versions: ExtraDocRef[]; write(tx: DbTx): Promise<void> };
   areaId: string;
   ver: number;
   req: BatchRequest;
@@ -117,6 +117,12 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
      * 버전 행은 처음부터 FOR NO KEY UPDATE로 잠근다(TPG6F39-02 · T-P3-013) — 뒤에서 작성 상태를 기록하므로, 공유로 잠근 뒤 올리면 그 행에 FOR UPDATE로
      * 줄 선 PUT …/work와 교착할 수 있다. 기록(recordWork)은 재응답 · 거절이 갈린 뒤에만 — 재응답이 그 뒤의 작업 완료를 풀지 않게.
      */
+    if (o.moveRefs) {
+      // 다음 이동의 대상도 이번 참조일 수 있다. API의 두 영역 잠금과 같은 순서로 대상과 참조를 먼저 잠근다.
+      const versions = o.moveRefs.versions.map((d) => sql`(${d.areaId}::uuid, ${d.ver}::int)`);
+      await tx.execute(sql`select area_id from model.model_versions where (area_id, ver) in (${sql.join(versions, sql`, `)})
+        order by area_id, ver for no key update`);
+    }
     const v = await lockVersion(tx, areaId, ver);
     if (!v) throw new BatchError('not_found');
     if (v.state === 'confirmed') throw new BatchError('confirmed');
@@ -198,8 +204,8 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
       throw new BatchError('audit_failed', {}, `감사 넣기 실패 — ${(e as Error).message}`);
     }
     left();
-    if (o.beforeCommit) {
-      await o.beforeCommit(tx);
+    if (o.moveRefs) {
+      await o.moveRefs.write(tx);
       left();
     }
     return { kind: 'done' } as BatchTxResult;
