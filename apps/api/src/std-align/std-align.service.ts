@@ -234,7 +234,7 @@ export class StdAlignService {
     const [ib] = await this.db.select({ areaId: IB.areaId, changeBatchId: IB.changeBatchId }).from(IB).where(eq(IB.id, id));
     if (!ib || ib.areaId !== areaId || !ib.changeBatchId) return null;
     const [cb] = await this.db.select({ id: CB.id, kind: CB.kind, at: CB.at, createdIds: CB.createdIds, areaId: CB.areaId, ver: CB.ver }).from(CB).where(eq(CB.id, ib.changeBatchId));
-    if (!cb || cb.areaId !== areaId || cb.ver !== ver || (cb.kind !== 'import_excel' && cb.kind !== 'import_ddl')) return null;
+    if (!cb || cb.areaId !== areaId || cb.ver !== ver || (cb.kind !== 'import_excel' && cb.kind !== 'import_ddl' && cb.kind !== 'import_dbcat')) return null;
     const created = new Set(cb.createdIds ?? []);
     // 만든 id 가운데 엔터티(그 영역 · 버전 투영 엔터티 행 · 작업본) — 투영에 없는 id는 작업본 문서로 센다
     const { model } = await loadWorkModel(this.db, areaId, ver);

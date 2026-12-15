@@ -114,6 +114,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dbcat/snapshots/{snapshotId}/conform dbcatGetConform',
       'GET /api/v1/dbcat/snapshots/{snapshotId}/conform/export dbcatExportConform',
       'GET /api/v1/dbcat/snapshots/{snapshotId}/diff dbcatDiffSnapshots',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/import-candidates dbcatListImportCandidates', // T-P5-214 2 — F-1665 서버 가져오기 후보
       'GET /api/v1/dbcat/snapshots/{snapshotId}/match dbcatGetMatch',
       'GET /api/v1/dbcat/snapshots/{snapshotId}/match/export dbcatExportMatch',
       'GET /api/v1/dbcat/snapshots/{snapshotId}/table dbcatGetTable',
@@ -239,7 +240,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/common-batches commonBatchesUpload',
       'POST /api/v1/common-batches/{id}/discard commonBatchesDiscard',
       'POST /api/v1/common-batches/{id}/submit commonBatchesSubmit',
-      'POST /api/v1/dbcat/snapshots/{snapshotId}/import dbcatImport',
+      'POST /api/v1/dbcat/snapshots/{snapshotId}/import dbcatImportSnapshot', // T-P5-214 4 — F-1664 이름 {모듈}{동사}{대상}
       'POST /api/v1/dbcat/snapshots/{snapshotId}/import-preview dbcatImportPreview',
       'POST /api/v1/dbcat/sources/{sourceId}/previews dbcatCreatePreview',
       'POST /api/v1/dbcat/sources/{sourceId}/resume dbcatResumeSource',
@@ -415,7 +416,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(270); // T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(271); // T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -703,6 +704,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       // T-P5-209 — DB 카탈로그 C3(가져오기 dbcat.import · 보관 보기 dbcat.archive)
       'POST /api/v1/dbcat/snapshots/{snapshotId}/import-preview': 'dbcat.import',
       'POST /api/v1/dbcat/snapshots/{snapshotId}/import': 'dbcat.import',
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/import-candidates': 'dbcat.view', // T-P5-214 2 — 가져오기 후보(F-1665)
       'GET /api/v1/dbcat/archive/sources': 'dbcat.archive',
       'GET /api/v1/dbcat/archive/sources/{sourceId}/snapshots': 'dbcat.archive',
       'GET /api/v1/dbcat/archive/snapshots/{snapshotId}/tables': 'dbcat.archive',
@@ -801,7 +803,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(270); // T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(271); // T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

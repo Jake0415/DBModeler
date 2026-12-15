@@ -5586,6 +5586,106 @@
         }
       }
     },
+    "/api/v1/dbcat/snapshots/{snapshotId}/import-candidates": {
+      "get": {
+        "operationId": "dbcatListImportCandidates",
+        "tags": [
+          "dbcat"
+        ],
+        "summary": "판의 DB에만 있는 테이블 후보(가져오기 후보)",
+        "description": "T-P5-214 · F-1665 · C3 §3-1(BH-db-catalog-064). 판 전체에서(탭 ④ 기준 모델 선택과 상관없이) 종류 TABLE · 비교 제외 규칙(테이블) 밖 · 같은 시스템 모든 업무 영역(사용 중지 영역 · 결재 중 작업본 · 열람 권한 밖 영역 포함 — 가져오기 미리보기 · 실행 판정과 같은 기준)의 작업본 · 확정본에 같은 물리명(대소문자 무시)이 없는 테이블. 순서 = 원천 스키마 순서(앞이 먼저) → 이름. 같은 물리명이 여러 스키마에 있으면 앞 스키마 하나만 후보이고 나머지는 dup 문구(흐린 줄). 응답에 업무 영역 이름 · id를 싣지 않는다(열람 권한 밖 영역 이름 숨김). 권한 dbcat.view — 범위 view(판 원천 시스템). 없으면 403 FORBIDDEN(화면은 탭 대신 ‘DB 카탈로그를 볼 권한이 없습니다’ 안내), 범위 밖 시스템은 403 FORBIDDEN_SCOPE. 가져오기 역할(dbcat.import)이 없어도 상자는 보인다(C3 §1 — 고르기 칸 · [모델로 가져오기]만 숨김).",
+        "x-perm": "dbcat.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SnapshotId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbcatImportCandidates"
+                },
+                "example": {
+                  "snapshotId": "CAT-RQMS-OP-3",
+                  "items": [
+                    {
+                      "key": "RQMS.CD_M",
+                      "s": "RQMS",
+                      "t": "CD_M",
+                      "cm": "공통코드",
+                      "total": 4,
+                      "dup": ""
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 범위 밖",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "요청을 처리하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없는 판",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dbcat/snapshots/{snapshotId}/import-preview": {
       "post": {
         "operationId": "dbcatImportPreview",
@@ -5955,7 +6055,7 @@
     },
     "/api/v1/dbcat/snapshots/{snapshotId}/import": {
       "post": {
-        "operationId": "dbcatImport",
+        "operationId": "dbcatImportSnapshot",
         "tags": [
           "dbcat"
         ],
@@ -9550,6 +9650,64 @@
           }
         },
         "description": "가져오기 표시 판정(C3 §1 3단) — role=false: dbcat.import 역할 없음 → 고르기 칸 · [모델로 가져오기] 숨김 + 안내(domain DBCAT_IMPORT_WHY.role). role=true · why 있음: 담당 밖 시스템 · 사용 중지 · 최신 판 아님 · 가져올 영역 없음 → 흐리게 + why. role=true · why=null: 가져올 수 있음"
+      },
+      "DbcatImportCand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "s",
+          "t",
+          "cm",
+          "total",
+          "dup"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "‘스키마.테이블’(판의 원래 철자) — 가져오기 미리보기 · 실행 tables의 값"
+          },
+          "s": {
+            "type": "string"
+          },
+          "t": {
+            "type": "string"
+          },
+          "cm": {
+            "type": "string",
+            "description": "테이블 코멘트(없으면 빈 글)"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "컬럼 수"
+          },
+          "dup": {
+            "type": "string",
+            "description": "빈 글 = 고를 수 있음. 아니면 흐린 줄 이유 ‘같은 이름이 앞 스키마 X에 있어 그 테이블만 가져옵니다’"
+          }
+        },
+        "description": "DB에만 있는 테이블 후보 한 줄(domain DbcatImportCand · dbcatImportCands)"
+      },
+      "DbcatImportCandidates": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshotId",
+          "items"
+        ],
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DbcatImportCand"
+            }
+          }
+        },
+        "description": "판의 DB에만 있는 테이블 후보(C3 §3-1) — 같은 시스템 모든 업무 영역 기준(가져오기 판정과 같음). 업무 영역 이름 · id는 싣지 않는다"
       },
       "DbcatImportVerdict": {
         "type": "string",

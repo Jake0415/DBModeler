@@ -2059,6 +2059,64 @@ export const DBCAT_SCHEMAS = {
     },
     "description": "가져오기 표시 판정(C3 §1 3단) — role=false: dbcat.import 역할 없음 → 고르기 칸 · [모델로 가져오기] 숨김 + 안내(domain DBCAT_IMPORT_WHY.role). role=true · why 있음: 담당 밖 시스템 · 사용 중지 · 최신 판 아님 · 가져올 영역 없음 → 흐리게 + why. role=true · why=null: 가져올 수 있음"
   },
+  "DbcatImportCand": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "key",
+      "s",
+      "t",
+      "cm",
+      "total",
+      "dup"
+    ],
+    "properties": {
+      "key": {
+        "type": "string",
+        "description": "‘스키마.테이블’(판의 원래 철자) — 가져오기 미리보기 · 실행 tables의 값"
+      },
+      "s": {
+        "type": "string"
+      },
+      "t": {
+        "type": "string"
+      },
+      "cm": {
+        "type": "string",
+        "description": "테이블 코멘트(없으면 빈 글)"
+      },
+      "total": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "컬럼 수"
+      },
+      "dup": {
+        "type": "string",
+        "description": "빈 글 = 고를 수 있음. 아니면 흐린 줄 이유 ‘같은 이름이 앞 스키마 X에 있어 그 테이블만 가져옵니다’"
+      }
+    },
+    "description": "DB에만 있는 테이블 후보 한 줄(domain DbcatImportCand · dbcatImportCands)"
+  },
+  "DbcatImportCandidates": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "snapshotId",
+      "items"
+    ],
+    "properties": {
+      "snapshotId": {
+        "type": "string"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/DbcatImportCand"
+        }
+      }
+    },
+    "description": "판의 DB에만 있는 테이블 후보(C3 §3-1) — 같은 시스템 모든 업무 영역 기준(가져오기 판정과 같음). 업무 영역 이름 · id는 싣지 않는다"
+  },
   "DbcatImportVerdict": {
     "type": "string",
     "enum": [
@@ -3133,6 +3191,22 @@ export const DBCAT_OPS = {
       }
     }
   },
+  "dbcatListImportCandidates": {
+    "summary": "판의 DB에만 있는 테이블 후보(가져오기 후보)",
+    "description": "T-P5-214 · F-1665 · C3 §3-1(BH-db-catalog-064). 판 전체에서(탭 ④ 기준 모델 선택과 상관없이) 종류 TABLE · 비교 제외 규칙(테이블) 밖 · 같은 시스템 모든 업무 영역(사용 중지 영역 · 결재 중 작업본 · 열람 권한 밖 영역 포함 — 가져오기 미리보기 · 실행 판정과 같은 기준)의 작업본 · 확정본에 같은 물리명(대소문자 무시)이 없는 테이블. 순서 = 원천 스키마 순서(앞이 먼저) → 이름. 같은 물리명이 여러 스키마에 있으면 앞 스키마 하나만 후보이고 나머지는 dup 문구(흐린 줄). 응답에 업무 영역 이름 · id를 싣지 않는다(열람 권한 밖 영역 이름 숨김). 권한 dbcat.view — 범위 view(판 원천 시스템). 없으면 403 FORBIDDEN(화면은 탭 대신 ‘DB 카탈로그를 볼 권한이 없습니다’ 안내), 범위 밖 시스템은 403 FORBIDDEN_SCOPE. 가져오기 역할(dbcat.import)이 없어도 상자는 보인다(C3 §1 — 고르기 칸 · [모델로 가져오기]만 숨김).",
+    "params": {
+      "snapshotId": {
+        "name": "snapshotId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^CAT-[A-Z][A-Z0-9]{1,9}-(OP|QA|DV)-[1-9][0-9]*$"
+        },
+        "description": "판 id(domain dbcatSnapshotId)"
+      }
+    }
+  },
   "dbcatImportPreview": {
     "summary": "DB에만 있는 테이블 → 업무 영역 가져오기 미리보기(계획 + 서명)",
     "description": "BH-db-catalog-064 · 065 · 066 · 067. C3 표기 → 실제 코드(D-167): SYS_INACTIVE → DBCAT_WRITE_LOCKED · MODEL_LOCKED → LOCK_HELD(결재 중) · CONFLICT_STATE(작업 버전 아님) — 아래 설명과 x-errors는 실제 코드. 저장하지 않는다. 판정(테이블마다, domain DBCAT_IMPORT_VERDICTS): 추가 · 건너뜀(같은 시스템 어느 영역의 작업본 · 확정본에 같은 물리명 — 대소문자 무시) · 뺌(뷰 · 구체화 뷰 · 제외 규칙). 같은 물리명이 여러 스키마에 있으면 원천 스키마 순서의 앞 하나만 추가(domain dbcatImportCands). 관계: FK가 함께 가져오는 테이블(스키마까지 같음) 또는 그 영역의 기존 엔터티(물리명)를 가리키면 관계, 아니면 속성에 ‘FK 후보’ 표시만(counts.fkOnly). 추가가 0이면 422 DBCAT_IMPORT_EMPTY. 응답의 sig · rev를 실행 요청에 그대로 보낸다. 권한 dbcat.import — 범위 sys(D-164: model.edit와 같은 역할 — 모델러 · 업무 담당자, 담당 시스템 안 모든 업무 영역). 화면 표시(C3 §1 3단 — DbcatPerms.import): 역할이 없으면 고르기 칸 · [모델로 가져오기] 숨김 + 안내, 역할은 있으나 담당 밖 시스템이면 흐리게 + 이유. 서버는 **판 → 원천 → 시스템**에서 범위를 정하고(요청 sys가 판과 다르면 403) 대상 영역 model.edit도 함께 다시 본다 — 없으면 403 DBCAT_IMPORT_FORBIDDEN(detail.why), 요청 시점에 회수됐으면 403 FORBIDDEN_STALE_PERMISSION(‘권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요’). 대상 영역이 판 시스템 소속(사용 중)이 아니면 422 DBCAT_AREA_MISMATCH. 시스템 사용 중지 · 삭제면 409 DBCAT_WRITE_LOCKED(C1과 같은 코드). 최신 판이 아니면 409 DBCAT_SNAPSHOT_NOT_LATEST(C3-2). 대상 영역 작업 버전이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD(model-imports와 같음).",
@@ -3161,7 +3235,7 @@ export const DBCAT_OPS = {
       }
     }
   },
-  "dbcatImport": {
+  "dbcatImportSnapshot": {
     "summary": "DB에만 있는 테이블 → 업무 영역 작업 버전에 가져오기",
     "description": "BH-db-catalog-067 · 068 · 069. C3 표기 → 실제 코드(D-167): SYS_INACTIVE → DBCAT_WRITE_LOCKED · MODEL_LOCKED → LOCK_HELD(결재 중) · CONFLICT_STATE(작업 버전 아님) · AUDIT_FAILED → SERVER_AUDIT_FAILED — 아래 설명과 x-errors는 실제 코드. model-imports 경로를 다시 쓴다(T-P5-101 · 102 — 출처 kind dbcat, C3-5): 쓰기 직전 미리보기와 같은 판정을 다시 해 권한 · 소속 · 시스템 상태 · 영역 편집 가능 · **계획 서명(sig) · 저장본 rev**가 같은지 본다 — 다르면 쓰지 않고 409 DBCAT_IMPORT_STALE(화면은 창을 다시 계산). 같으면 한 트랜잭션에서: 모델 변경(엔터티 · 속성 · 관계 · 보기 ‘가져온 테이블 (DB 카탈로그 <판>)’에 가져오기 묶음 id) · model.change_batches(kind import_dbcat) · ‘가져오기 직전’ 시점(before_import — 이름표 domain importCheckpointLabel('dbcat', ‘DB 카탈로그 <판>’)) · intake.batches 이력 한 건(kind dbcat · status applied · file_name ‘DB 카탈로그 <판>’ · file_key ‘dbcat-snapshot/<판 id>’ · file_sha256 = sig · basis에 판 · 원천 id) · 감사 ‘DB 카탈로그에서 모델로 가져오기’(대상 ‘<영역> (<id>)’, 이유 ‘<판>(<원천>) → <영역> v<n> 작업 중 · 테이블 n · 건너뜀 n · 뺌 n · 관계 n’). 하나라도 실패하면 모두 되돌리고 500(감사 실패 SERVER_AUDIT_FAILED). 그 뒤 이력 · 묶음 취소는 modelImportsListByArea(kind dbcat) · modelImportsUndo. 권한 dbcat.import — 범위 sys(D-164: model.edit와 같은 역할 — 모델러 · 업무 담당자, 담당 시스템 안 모든 업무 영역). 화면 표시(C3 §1 3단 — DbcatPerms.import): 역할이 없으면 고르기 칸 · [모델로 가져오기] 숨김 + 안내, 역할은 있으나 담당 밖 시스템이면 흐리게 + 이유. 서버는 **판 → 원천 → 시스템**에서 범위를 정하고(요청 sys가 판과 다르면 403) 대상 영역 model.edit도 함께 다시 본다 — 없으면 403 DBCAT_IMPORT_FORBIDDEN(detail.why), 요청 시점에 회수됐으면 403 FORBIDDEN_STALE_PERMISSION(‘권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요’). 대상 영역이 판 시스템 소속(사용 중)이 아니면 422 DBCAT_AREA_MISMATCH. 시스템 사용 중지 · 삭제면 409 DBCAT_WRITE_LOCKED(C1과 같은 코드). 최신 판이 아니면 409 DBCAT_SNAPSHOT_NOT_LATEST(C3-2). 대상 영역 작업 버전이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD(model-imports와 같음).",
     "params": {
