@@ -1681,3 +1681,4 @@
 | F-1680 | [TP5212-12] e2e/scenarios/s29-dbcat-c3.spec.ts:508 — 상세 응답 대기의 `includes(.../table)`가 목록 `/tables`에도 맞음. pathname을 상세 경로와 정확히 비교. | 중간 | 역할 시나리오 QA | 216 뒤 212 fixme 풀 때 함께 |
 | F-1681 | [TP5303-03] apps/web/src/pages/dict-history/CompareDialog.tsx:115 — 내려받기 400 VALIDATION_FORMAT의 field a|b를 해당 시점 칸 오류로 연결(지금은 하단 메시지만). | 중간 | FE | P6 |
 | F-1682 | [TP5303-01 기각분] 사전 시점 비교 창에 임의 시각 직접 입력(마이크로초)이 필요한지 — 목업은 공표 시점 select만. 서버는 임의 시점을 받음. UX가 필요하다고 판단하면 목업 · 화면에 추가. | 낮음 | UX | P6 |
+| F-1683 | [TP5303-04] apps/web/src/pages/dict-history/CompareDialog.tsx:105 — 조회 중 내려받기를 누르면 결과가 나온 뒤에도 ‘비교하는 중입니다’ 안내가 남음. 조회가 끝나면 진행 중 안내를 지운다. | 중간 | FE | P6 |
