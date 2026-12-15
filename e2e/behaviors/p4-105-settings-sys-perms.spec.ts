@@ -123,8 +123,8 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
     await expect(page.locator('#sys-ro')).toHaveText('DBMS는 시스템을 등록할 때 정하고 바꿀 수 없습니다. 버전 · 스키마는 위 [시스템 정보]에서 고칩니다.');
     await expect(page.locator('.set-row .warn').first()).toContainText('명명 템플릿을 바꾸면 컬럼');
     await expect(page.locator('.set-row .warn').first()).toContainText('개의 타입 · 이름을 다시 점검해야 합니다.');
-    // 047(영향 미리보기)은 P6 — 버튼을 그리지 않는다
-    await expect(page.getByRole('button', { name: '영향 미리보기' })).toHaveCount(0);
+    // 047(영향 미리보기)은 D-159 ⑨로 구현 — 버튼 1개 보임(BH-settings-047 동작은 p4-g6s4-settings-org가 시험)
+    await expect(page.getByRole('button', { name: '영향 미리보기' })).toHaveCount(1);
   });
 
   test('[BH-settings-048] 명명 템플릿 PK 수정 → 미리보기 · 저장 바 1건 → 저장하면 다시 열어도 남고 감사 ‘설정 변경 — 명명 템플릿’ @tadm', async ({ page, accountAuth: auth }) => {
