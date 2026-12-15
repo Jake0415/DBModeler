@@ -5,6 +5,7 @@ import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Dbms, 
 import { versionTransition } from '@neodb/rules';
 import { checkModelOf, physModelFor, runModelCheck } from '../model-versions/model-check.ctx.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
+import { publishLibChanged } from '../entity-library/lib-changed.js';
 import { fail } from '../common/errors.js';
 import type { ApplyProblem } from './apply.port.js';
 
@@ -46,7 +47,8 @@ export interface ModelEffectsPort {
    */
   recheckBeforeConfirm(tx: DbTx, doc: ModelEffectDoc): Promise<ModelRecheckResult>;
   /** model.confirm — 마지막 승인: 버전 review → confirmed(snapshot_id 그대로) + NOTIFY confirmed. 다음 작업 버전은 만들지 않는다(D-070 1 — 명시 시작만) */
-  confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number }>;
+  /** by = 마지막 승인한 사람(T-P5-404 — 공통 엔터티 변경 알림 model.lib_changed 본문, 받는 사람에서 빠진다). 없으면 'system' */
+  confirm(tx: DbTx, doc: ModelEffectDoc, by?: string): Promise<{ ver: number }>;
   /** model.version_edit — 반려 · 회수: 버전 review → edit · snapshot_id 비움 + NOTIFY edit(편집 재개) */
   backToEdit(tx: DbTx, doc: ModelEffectDoc, act: 'reject' | 'withdraw'): Promise<{ ver: number }>;
   /**
@@ -96,13 +98,15 @@ export class ModelEffectsService implements ModelEffectsPort {
     };
   }
 
-  async confirm(tx: DbTx, doc: ModelEffectDoc): Promise<{ ver: number }> {
+  async confirm(tx: DbTx, doc: ModelEffectDoc, by = 'system'): Promise<{ ver: number }> {
     const { area, ver } = await this.lockReview(tx, doc);
     const t = versionTransition('review', 'confirm');
     if (!t.ok) throw conflict('model_version_state');
     await tx.execute(sql`update model.model_versions set state = ${t.to}, rev = rev + 1, updated_at = now() where area_id = ${area}::uuid and ver = ${ver}`);
     // D-070 1 — 확정만 한다. 다음 작업 버전은 명시적 [v<n+1> 작업 시작](model-versions startNext · model.edit · 영역 범위)으로만 연다(BH-model-060 ~ 062 · 430)
     await this.notify(tx, doc, area, ver, 'confirmed', t.to);
+    // T-P5-404 — 공통 엔터티 원본 새 확정본 → 옛 판을 참조하는 사용처 영역 알림(같은 트랜잭션 — 확정이 롤백되면 함께 사라진다, TP5402-01)
+    await publishLibChanged(tx, area, ver, by);
     return { ver };
   }
 

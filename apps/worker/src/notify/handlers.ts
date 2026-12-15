@@ -90,7 +90,7 @@ const MAKE: { [T in NotifyTopic]: (tx: DbTx, p: NotifyPayloads[T], bizKey: strin
       if (!area) continue;
       const modelers = await loadAreaModelers(tx, t.areaId);
       const entityNames = t.entityIds.map((id) => names.get(id) ?? id);
-      await store(tx, ctx, libChangedNotices(ctx, { ...area, by: p.by, ver: p.ver, srcAreaId: p.srcAreaId, srcAreaName: src.areaName, entityNames, modelers }), `${bizKey}:${t.areaId}`);
+      await store(tx, ctx, libChangedNotices(ctx, { ...area, by: p.by, byName: nameOf(ctx, p.by), ver: p.ver, srcAreaId: p.srcAreaId, srcAreaName: src.areaName, entityNames, modelers }), `${bizKey}:${t.areaId}`);
     }
   },
 };

@@ -64,7 +64,7 @@ export function parseCandQuery(q: unknown): string {
 export function syscolTypeOf(d: { name: string; dataType: string; length: number | null; scale: number | null }, types: readonly LogicalType[]): string {
   const abs = new Set(types.filter((t) => t.status === '사용').map((t) => t.ab));
   const mt = domainModelType(d, abs);
-  const lt = mt ? logicalTypeOf(types, mt.t) : undefined;
+  const lt = mt?.t ? logicalTypeOf(types, mt.t) : undefined;
   const p = lt && mt ? physType(lt, mt.len, mt.scale, 'Oracle') : null;
   return p?.type || typeStr({ type: d.dataType, len: d.length, scale: d.scale });
 }
