@@ -19,6 +19,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
 import { collabFailureError } from './collab-apply.client.js';
+import { systemOff } from './ddl-upload.service.js';
 import { issueForViewer, VIEWER_CODES } from './issue-view.js';
 import {
   AREA, B, CB, D, I, MV, SYS, audit, batchForView, deny, notFound, openVersion, recheckActor, toDto, uniqueViolation, userName, visibleAreas, writePerms,
@@ -40,6 +41,8 @@ const stateErr = (action: string, reason: string) => fail('CONFLICT_STATE', { ac
 /** 저장 초안(draft jsonb) — ModelDefDraft + 시트별 머리글 연결(sheets, 저장 전용 — 응답 draft에서는 뺀다) */
 type StoredDraft = ModelDefDraft & { sheets?: SheetMapping[] };
 type DraftRow = typeof D.$inferSelect;
+/** 쓰기 트랜잭션에서 잠근 시스템 행의 상태 */
+type SysState = { off: boolean; deletedAt: Date | null };
 
 export interface ImportSummaryDto extends ModelDefPlanSummary { tables: number }
 export interface ModelImportDetailDto { batch: ModelImportDto; sheets: SheetMapping[]; summary: ImportSummaryDto | null }
@@ -201,15 +204,15 @@ export class ModelImportsService {
   }
 
   /** 쓰기 트랜잭션 — 묶음 행 잠금 → 실행자 재검사 → rev 비교 → fn */
-  private async writeTx<T>(actor: Actor, origin: WriteOrigin, b0: BatchRow, rev: number, perms: string, fn: (tx: DbTx, b: BatchRow) => Promise<T>): Promise<T> {
+  private async writeTx<T>(actor: Actor, origin: WriteOrigin, b0: BatchRow, rev: number, perms: string, fn: (tx: DbTx, b: BatchRow, sys: SysState | null) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => {
-      // 시스템 행 잠금 — 같은 시스템의 영역 만들기 · 다른 가져오기 적용과 직렬화(시스템 테이블명 유일 판정)
-      await tx.select({ c: SYS.code }).from(SYS).where(eq(SYS.code, b0.systemCode)).for('no key update');
+      // 시스템 행 잠금 — 같은 시스템의 영역 만들기 · 다른 가져오기 적용과 직렬화(시스템 테이블명 유일 판정). 잠근 행의 상태(사용 중지 · 삭제)는 fn이 다시 본다(TP5102-01)
+      const [sys] = await tx.select({ off: SYS.off, deletedAt: SYS.deletedAt }).from(SYS).where(eq(SYS.code, b0.systemCode)).for('no key update');
       const [b] = await tx.select().from(B).where(eq(B.id, b0.id)).for('update');
       if (!b) throw notFound();
       await recheckActor(tx, actor, origin, writePerms(perms).map((pid) => ({ pid, system: b.systemCode })));
       if (b.rev !== rev) throw stale();
-      return fn(tx, b);
+      return fn(tx, b, sys ?? null);
     });
   }
 
@@ -299,8 +302,10 @@ export class ModelImportsService {
     if (b0.status === 'applied') { const done = await this.appliedResult(actor, origin, b0.id, rev, planSeq); if (done) return done; }
     let out: CommitOut;
     try {
-      out = await this.writeTx<CommitOut>(actor, origin, b0, rev, b0.target, async (tx, b) => {
+      out = await this.writeTx<CommitOut>(actor, origin, b0, rev, b0.target, async (tx, b, sys) => {
         if (b.status !== 'ready') throw stateErr('가져오', b.status);
+        // 올린 뒤 시스템이 사용 중지 · 삭제(보관)됐으면 잠근 시스템 행으로 막는다(W-6 — 올리기 판정과 같은 409, TP5102-01)
+        if (sys && (sys.off || sys.deletedAt)) throw systemOff(sys.deletedAt ? 'deleted' : 'off', b.kind === 'ddl' ? 'DDL 가져오기' : '모델 엑셀 가져오기');
         const [d] = await tx.select().from(D).where(eq(D.batchId, b.id));
         if (!d) throw stateErr('가져오', b.status);
         if (d.planSeq !== planSeq) throw stale();

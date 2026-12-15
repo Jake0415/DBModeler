@@ -30,8 +30,9 @@ import { badFormat, malformed, parseTarget, required, type TargetInput } from '.
 import { displayName } from './upload.service.js';
 import { loadActorRow, loadDoc, loadPlanContext, planModelDefCtx, rulesCtx } from './plan-context.js';
 
-/** 붙여넣기(파일 이름 없음)의 서버 기본 이름 — 계약 ModelImportDdlUpload.fileName */
-export const DDL_PASTE_NAME = 'DDL 붙여넣기.sql';
+import { DDL_PASTE_NAME } from './ddl-body.js';
+
+export { DDL_PASTE_NAME };
 /** 감사 · 오류 문구의 조치 이름 */
 export const DDL_ACTION = '모델 DDL 가져오기';
 
@@ -202,4 +203,4 @@ export class DdlUploadService {
 }
 
 /** 대상 시스템 사용 중지 · 삭제(보관) — 409 CONFLICT_STATE(목업 import.html SYS_OFF 배너, W-6) */
-export const systemOff = (reason: 'off' | 'deleted') => fail('CONFLICT_STATE', { action: 'DDL 가져오기' }, { detail: { reason: `system_${reason}` } });
+export const systemOff = (reason: 'off' | 'deleted', action = 'DDL 가져오기') => fail('CONFLICT_STATE', { action }, { detail: { reason: `system_${reason}` } });

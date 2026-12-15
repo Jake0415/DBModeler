@@ -4,7 +4,8 @@ import { RequestMethod } from '@nestjs/common';
 import { MODULE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { MetadataScanner, NestFactory, Reflector } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { ACTOR_MISMATCH_CODE, DDL_LIMITS, ERROR_CODES, ERRORS, MODEL_DEF_LIMITS, needsActorHeader, type ErrorCode } from '@neodb/domain';
+import { DDL_BODY_LIMIT } from '../model-imports/ddl-body.js';
+import { ACTOR_MISMATCH_CODE, ERROR_CODES, ERRORS, MODEL_DEF_LIMITS, needsActorHeader, type ErrorCode } from '@neodb/domain';
 import { readPermMeta, type PermMark } from '../auth/perm-meta.js';
 import { ERRORS_META } from '../common/error-meta.js';
 import { MALFORMED_STATUSES } from '../common/error.filter.js';
@@ -15,11 +16,11 @@ export const API_PREFIX = 'api/v1';
 export const PREFIX_EXCLUDE = ['healthz', 'readyz'];
 
 /**
- * DDL 올리기 경로의 본문 한도(Fastify bodyLimit, T-P5-102) — sql 상한(UTF-8 domain DDL_LIMITS.maxBytes)의 JSON 이스케이프(최악 2배) + 다른 칸 여유.
- * 한도 안에서 sql이 상한을 넘으면 서비스가 UTF-8 바이트로 다시 재서 413 VALIDATION_FILE_TOO_LARGE(계약)
+ * DDL 올리기 경로의 본문 한도(Fastify bodyLimit, T-P5-102) — model-imports/ddl-body.ts DDL_BODY_LIMIT(JSON 이스케이프 최악 6배 + 여유, TP5102-04).
+ * 한도 안에서 sql이 상한을 넘으면 서비스가, 한도를 넘으면 전역 예외 필터가 같은 413 VALIDATION_FILE_TOO_LARGE(계약)
  */
 export const DDL_ROUTE = `/${API_PREFIX}/systems/:code/model-imports/ddl`;
-export const DDL_BODY_LIMIT = DDL_LIMITS.maxBytes * 2 + 1024 * 1024;
+export { DDL_BODY_LIMIT };
 
 /** 앱 공통 설정(쿠키 · multipart · 전역 접두어) — main.ts · 문서 내보내기 · 등록 라우트 대조가 같이 쓴다 */
 export async function configureApp(app: NestFastifyApplication): Promise<void> {

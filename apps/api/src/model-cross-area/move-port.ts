@@ -11,7 +11,7 @@ import type { AreaRefDto } from './move-impact.js';
 
 export interface EntityMoveRequestToCollab {
   kind: 'move';
-  /** 같은 이동(원본 · 엔터티 · 대상 · 원본 순번)은 같은 키 — collab은 같은 키를 한 번만 반영하고 다시 받으면 같은 결과 */
+  /** 같은 이동(원본 · 엔터티 · 대상 · 원본 순번 · 두 판)은 같은 키 — collab은 같은 키를 한 번만 반영하고 다시 받으면 같은 결과 */
   requestKey: string;
   from: { areaId: string; ver: number; baseSeq: number };
   to: { areaId: string; ver: number };
@@ -43,9 +43,10 @@ export interface ModelMovePort {
 export const MODEL_MOVE_PORT = Symbol('MODEL_MOVE_PORT');
 
 /**
- * 요청 키 — 원본 영역 · 엔터티 · 대상 · 원본 순번(최대 약 120자 — change_batches.request_key 300자 안).
+ * 요청 키 — 원본 영역 · 엔터티 · 대상 · 원본 순번 · 잠근 두 판(원본 판 · 대상 판 — TP5102-02: 다른 판의 같은 순번 이동과 구분)(최대 약 140자 — change_batches.request_key 300자 안).
  * change_batches.request_key는 표 전체에서 유일(change_batches_request_key_uq)이라 collab이 남기는 두 행은
  * 원본 행 = 이 키, 대상 행 = moveTargetRequestKey(이 키)로 적는다(api는 원본 행으로 ‘이미 반영됨’을 알아본다 — 103과 맞출 지점).
  */
-export const moveRequestKey = (fromAreaId: string, entityId: string, toAreaId: string, baseSeq: number): string => `move:${fromAreaId}:${entityId}:${toAreaId}:${baseSeq}`;
+export const moveRequestKey = (fromAreaId: string, entityId: string, toAreaId: string, baseSeq: number, fromVer: number, toVer: number): string =>
+  `move:${fromAreaId}:${entityId}:${toAreaId}:${baseSeq}:v${fromVer}:v${toVer}`;
 export const moveTargetRequestKey = (key: string): string => `${key}:to`;

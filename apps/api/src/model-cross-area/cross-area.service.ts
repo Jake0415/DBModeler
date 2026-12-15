@@ -14,7 +14,7 @@ import {
   ENTITY_MOVE_DENY, entityMoveGate, refImportCandidates,
   type Actor, type EntityMoveDenyReason, type MoveAreaState, type MoveSide, type RefCandidateArea, type RefSourceArea,
 } from '@neodb/domain';
-import { liveItems } from '@neodb/model-doc';
+import { docFromBase, liveItems, type BatchFailure } from '@neodb/model-doc';
 import { canUser, lookupDenyCode, type PermId } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -22,10 +22,10 @@ import { deny, recheckActor, type WriteOrigin } from '../model-imports/access.js
 import { collabFailureError } from '../model-imports/collab-apply.client.js';
 import { loadActorRow, loadDoc, rulesCtx } from '../model-imports/plan-context.js';
 import { moveImpact, type AreaRefDto, type EntityMoveImpactDto, type MoveDocItems, type OtherArea } from './move-impact.js';
-import { MODEL_MOVE_PORT, moveRequestKey, type EntityMoveRequestToCollab, type ModelMovePort } from './move-port.js';
+import { MODEL_MOVE_PORT, moveRequestKey, moveTargetRequestKey, type EntityMoveRequestToCollab, type ModelMovePort } from './move-port.js';
 
 type Q = Db | DbTx;
-const AREA = schema.areas, MV = schema.modelVersions, CB = schema.changeBatches;
+const AREA = schema.areas, MV = schema.modelVersions, CB = schema.changeBatches, SNAP = schema.snapshots;
 
 export const MOVE_ACTION = '엔터티 옮기기';
 export const MOVE_AUDIT_ACT = '엔터티 영역 이동';
@@ -59,6 +59,32 @@ export function docItemsOf(doc: Parameters<typeof liveItems>[0]): MoveDocItems {
   };
 }
 
+/**
+ * 아직 열지 않은 작업 판의 내용 — apps/collab store.baseSnapshot과 같은 고름(그 판이 edit이고 base_ver, 없으면 그보다 앞선 마지막 확정 판의 사본)을
+ * collab 첫 적재와 같은 함수(docFromBase)로 읽는다. 기준이 없거나(첫 판) collab이 열지 못하는 본문이면 null(빈 문서 — collab도 그 판을 열지 못한다)
+ */
+export async function unopenedItems(db: Q, areaId: string, ver: number): Promise<MoveDocItems | null> {
+  const r = await db.execute<{ body: Record<string, unknown> }>(sql`
+    select s.body from ${MV} v
+      join ${MV} b on b.area_id = v.area_id and b.state = 'confirmed'
+       and b.ver = coalesce(v.base_ver, (select max(p.ver) from ${MV} p where p.area_id = v.area_id and p.ver < v.ver and p.state = 'confirmed'))
+      join ${SNAP} s on s.id = b.snapshot_id
+     where v.area_id = ${areaId} and v.ver = ${ver} and v.state = 'edit'`);
+  const row = (r.rows ?? (r as unknown as Array<{ body: Record<string, unknown> }>))[0];
+  if (!row?.body) return null;
+  let d: ReturnType<typeof docFromBase>;
+  try {
+    d = docFromBase(row.body, { systemCode: '', area: areaId, ver });
+  } catch {
+    return null;
+  }
+  try {
+    return docItemsOf(d);
+  } finally {
+    d.destroy();
+  }
+}
+
 /** 옮기기 본문 — { to: uuid, baseSeq: 정수 ≥ 0 } */
 export function parseMoveBody(body: unknown): { to: string; baseSeq: number } {
   if (!isObj(body)) throw fail('VALIDATION_MALFORMED');
@@ -69,6 +95,12 @@ export function parseMoveBody(body: unknown): { to: string; baseSeq: number } {
   if (body.baseSeq === undefined || body.baseSeq === null) throw fail('VALIDATION_REQUIRED_INPUT', { label: '원본 순번' }, { field: 'baseSeq' });
   if (typeof body.baseSeq !== 'number' || !Number.isInteger(body.baseSeq) || body.baseSeq < 0) throw fail('VALIDATION_FORMAT', { label: '원본 순번' }, { field: 'baseSeq' });
   return { to, baseSeq: body.baseSeq };
+}
+
+/** collab 실패의 detail.reason(103 수정 1이 더하는 칸 — 지금 BatchFailure 타입에는 없어 모양만 보고 읽는다) */
+export function failureReason(f: BatchFailure | null | undefined): string | null {
+  const d = (f as { detail?: unknown } | null | undefined)?.detail;
+  return isObj(d) && typeof d.reason === 'string' ? d.reason : null;
 }
 
 /** 판정 거절 → 계약 오류(ENTITY_MOVE_DENY 코드 · detail { reason, side, areaId, msg }) */
@@ -124,7 +156,9 @@ export class CrossAreaService {
   private async items(db: Q, areaId: string, ver: number | undefined): Promise<{ items: MoveDocItems; seq: number } | null> {
     if (ver === undefined) return null;
     const d = await loadDoc(db, areaId, ver);
-    return d ? { items: docItemsOf(d.doc), seq: d.seq } : { items: { entities: [], relations: [] }, seq: 0 };
+    if (d) return { items: docItemsOf(d.doc), seq: d.seq };
+    // 아직 아무도 열지 않은 판(체크포인트 · 갱신 없음) — collab이 처음 열 때 쓸 직전 확정본으로 읽는다(TP5102-03). 순번은 seq 0
+    return { items: (await unopenedItems(db, areaId, ver)) ?? { entities: [], relations: [] }, seq: 0 };
   }
 
   /** 같은 시스템의 다른 영역 — 호출자 열람 범위 안(model.view), 이름 순 */
@@ -192,7 +226,6 @@ export class CrossAreaService {
     if (!canUser(tctx, actor, 'model.view', { area: tgt.id })) throw deny('FORBIDDEN_SCOPE', MOVE_ACTION, 'model.edit');
     if (!canUser(tctx, actor, 'model.edit', { area: tgt.id })) throw moveDenyError('no_edit', 'target', tgt.id, ENTITY_MOVE_DENY.no_edit.target);
 
-    const key = moveRequestKey(src.id, entityId, tgt.id, p.baseSeq);
     const req = await this.db.transaction(async (tx) => {
       // 두 영역의 지금 버전 행을 영역 id 순으로 잠근다(동시 이동 A→B · B→A 교착 없음) — 결재 신청 · 작업 완료 표시 · 다른 이동과 직렬화
       const order = [src, tgt].sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -206,10 +239,15 @@ export class CrossAreaService {
       if (!t2) throw moveDenyError('not_found', 'target', tgt.id, ENTITY_MOVE_DENY.not_found.target);
       const sv = vers.get(src.id) ?? null, tv = vers.get(tgt.id) ?? null;
       const sd = await this.items(tx, src.id, sv?.ver);
-      // 결과 불명 뒤 같은 이동을 다시 보냄(원본 순번이 이미 움직임) — collab이 같은 키로 반영한 기록이 있으면 판정 없이 다시 보내 같은 결과를 받는다
-      const done = await tx.select({ id: CB.id }).from(CB).where(and(eq(CB.areaId, src.id), eq(CB.kind, 'move'), eq(CB.requestKey, key))).limit(1);
+      // 키 = 원본 · 엔터티 · 대상 · 원본 순번 + 잠근 두 판(TP5102-02 — 다른 판의 같은 순번 이동과 구분). 판이 없으면(영역 버전 행 없음) 판정이 막는다
+      const key = moveRequestKey(src.id, entityId, tgt.id, p.baseSeq, sv?.ver ?? 0, tv?.ver ?? 0);
+      // 결과 불명 뒤 같은 이동을 다시 보냄(원본 순번이 이미 움직임) — collab이 같은 키로 반영한 기록이 있으면 판정 없이 그 기록의 판으로 다시 보내 같은 결과를 받는다
+      const doneRows = await tx.select({ areaId: CB.areaId, ver: CB.ver, key: CB.requestKey }).from(CB)
+        .where(and(eq(CB.kind, 'move'), inArray(CB.requestKey, [key, moveTargetRequestKey(key)])));
+      const doneSrc = doneRows.find((x) => x.key === key && x.areaId === src.id) ?? null;
+      const doneTgt = doneRows.find((x) => x.key === moveTargetRequestKey(key) && x.areaId === tgt.id) ?? null;
       const ent = sd?.items.entities.find((e) => e.id === entityId) ?? null;
-      if (!done.length) {
+      if (!doneSrc) {
         const g = entityMoveGate({
           from: this.stateOf(s2, sv, me), to: this.stateOf(t2, tv, me),
           entity: ent ? { id: ent.id, ref: !!ent.ref } : null, sourceSaved: !!sd && sd.seq === p.baseSeq,
@@ -219,7 +257,7 @@ export class CrossAreaService {
       if (!this.port) throw fail('CONFLICT_STATE', { action: MOVE_ACTION }, { detail: { reason: 'collab_apply_pending' } });
       const r: EntityMoveRequestToCollab = {
         kind: 'move', requestKey: key,
-        from: { areaId: src.id, ver: sv!.ver, baseSeq: p.baseSeq }, to: { areaId: tgt.id, ver: tv!.ver }, entityId,
+        from: { areaId: src.id, ver: doneSrc?.ver ?? sv!.ver, baseSeq: p.baseSeq }, to: { areaId: tgt.id, ver: doneTgt?.ver ?? tv!.ver }, entityId,
         actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
         origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
         audit: {
@@ -233,6 +271,10 @@ export class CrossAreaService {
     const o = await this.port!.move(req);
     if (o.kind === 'ok') return { fromAreaId: src.id, toAreaId: tgt.id, entityId, ...o.reply };
     if (o.kind === 'unknown') throw fail('CONFLICT_STATE', { action: MOVE_ACTION }, { detail: { reason: 'collab_unavailable' } });
+    // collab이 같은 requestKey에 다른 본문을 거절(103 수정 1 — stale + detail.reason request_key_reused) — 원본 미저장이 아니다
+    if (o.failure?.code === 'stale' && failureReason(o.failure) === 'request_key_reused') {
+      throw fail('CONFLICT_STATE', { action: MOVE_ACTION }, { detail: { reason: 'request_key_reused' } });
+    }
     if (o.failure?.code === 'stale') throw moveDenyError('source_unsaved', 'source', src.id, ENTITY_MOVE_DENY.source_unsaved.source);
     throw collabFailureError(o.status, o.failure, MOVE_ACTION);
   }
