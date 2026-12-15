@@ -170,6 +170,7 @@
 | [D-163](decisions/D-163-p5-move-key-convention.md) | 102 재리뷰 2 남은 높음(api ↔ collab 이동 재시도 키 규약)을 103 병합 때 맞추기로 하고 102 통과 판정 | 사후 검토 |
 | [D-164](decisions/D-164-p5-dbcat-perms.md) | **권한표 변경** — C3 권한 `dbcat.import`(model.edit 역할 · sys) · `dbcat.archive`(admin · auditor · org, 읽기 전용) 추가, 208이 PERMS · 목업 PERMS 두 행 · rbac:matrix(차이는 병합 때 붙임) | 사후 검토 |
 | [D-165](decisions/D-165-p5-103-adopt.md) | T-P5-103 수정 5 뒤 남은 높음 2(연쇄 이동 참조 · 감사 실패 복원) — 채택 · 병합, 남은 것은 T-P5-103b(Astra 6.3, D-166)로 G6 전 닫음 | 사후 검토 |
+| [D-167](decisions/D-167-p5-208-207-r1.md) | 208 · 207 리뷰 1 판정 — C3 오류 코드는 기존 코드 유지(대응표), DDL 판 fmt 'ddl', BH-settings-154 실제 서버 E2E는 209 뒤(F-1646) | 사후 검토 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.

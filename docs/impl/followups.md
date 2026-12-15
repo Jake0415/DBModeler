@@ -1640,3 +1640,8 @@
 | F-1639 | [TP5103-14] apps/api/src/model-cross-area/collab-move.client.ts:36 — 503 + audit_failed 본문을 확정 실패로 분류. 503은 결과 불명(CollabApplyClient 선례) | 중간 | BE · T-P5-103b | P5 G6 전 |
 | F-1640 | [TP5103-16] apps/collab/src/batch/move-run.ts:110 — 이전 버전에서 대상 커밋 뒤 참조 결과 감사 전 중단된 이동은 같은 키 재시도로 참조 처리를 잇지 못함(D-163 미완료 기록 복구 경로) | 중간 | 공동 편집 | P5 G6 전 |
 | F-1641 | [T-P5-207] BH-settings-154 — 시스템 코드 [예약 풀기] 409 detail이 { code }뿐이라 목업 문구의 ‘원천 n개’ 수를 못 붙임. 서버 409 detail에 원천 수 추가(계약 · BE) 뒤 FE 문구에 수 표시 | 낮음 | 계약 · BE · FE | P5 G6 전 |
+| F-1642 | [TP5208-05] packages/db/migrations/0044_p5_208_dbcat_c3.sql:44 — 앱 DB 역할에 보관 사본 열 직접 쓰기 권한, 트리거는 최초 기록 뒤 변경만 막음. 최초 기록도 보관 트리거로 한정 | 중간 | 계약 | P5 G6 전 |
+| F-1643 | [TP5208-06] packages/rules/src/dbcat-ddl.ts:152 — 컬럼 중복 검사가 앞 컬럼 전부를 순회(제곱 비용). 테이블별 식별자 집합 | 중간 | 계약 | P5 G6 전 |
+| F-1644 | [TP5207-05] apps/web/src/pages/ddl/DbmsCmpPanel.tsx:87 — 판 조회 전 ALTER 버튼을 누르면 판 없는 시스템에서도 프리셋 변경(BH-ddl-030) | 중간 | FE | P5 G6 전 |
+| F-1645 | [TP5207-06] e2e/behaviors/p5-207-catalog-links.spec.ts:208 — 운영 원천 우선(C2X-12) · 원천 전환 E2E 없음 | 중간 | FE · QA | P5 G6 전 |
+| F-1646 | [속도] [TP5207-02] BH-settings-154 — 보관 원천이 걸린 시스템 코드 [예약 풀기] 409를 실제 서버 E2E로(지금 모의 409 · verify unit). 원래 심각도 높음(D-167) | 높음 | FE · QA | 209 병합 뒤 · P5 G6 전 |
