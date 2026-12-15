@@ -18,7 +18,8 @@ import {
 } from '@neodb/domain';
 import { attrPrivacy, domainSecurityLookup, logicalTypeOf, physType, privacyCells, privacyColumns, type DomainSecurityLookup } from '@neodb/rules';
 import {
-  changeLogSheets, complianceSheets, liveEnts, modelReviewSheets, pickModel, piiSheets, reviewModelOf, sheetsHtml, termUsageSheets, writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
+  addOutSheet, appendixOptions, appendixPages, appendixSheets, changeLogSheets, complianceSheets, liveEnts, modelReviewSheets, pickModel, piiSheets, reviewModelOf, sheetsHtml, termUsageSheets,
+  writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
 import { erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, renderErd, workerErdSecret } from './erd-render.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
@@ -84,7 +85,10 @@ export function tableDefSheets(model: TableDefModel, c: TableDefCtx): TableSheet
 }
 
 /** 스트리밍으로 xlsx 쓰기 — 행마다 commit(메모리에 시트를 쌓지 않는다) */
-export async function writeTableDefXlsx(file: string, o: { title: string; sheets: readonly TableSheet[]; /** 테이블 시트마다 첫 줄 뒤에 붙일 표시(검토용 — 승인 전) */ mark?: string }): Promise<void> {
+export async function writeTableDefXlsx(file: string, o: {
+  title: string; sheets: readonly TableSheet[]; /** 테이블 시트마다 첫 줄 뒤에 붙일 표시(검토용 — 승인 전) */ mark?: string;
+  /** 끝에 붙일 부록 시트(T-P5-301 · OUT-R05 — appendixSheets) */ appendix?: readonly OutSheet[];
+}): Promise<void> {
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: file, useStyles: true, useSharedStrings: false });
   wb.creator = 'NeoDB';
   const list = wb.addWorksheet(TABLE_DEF_LIST_SHEET);
@@ -101,6 +105,7 @@ export async function writeTableDefXlsx(file: string, o: { title: string; sheets
     for (const r of s.rows) ws.addRow(r).commit();
     ws.commit();
   }
+  for (const s of o.appendix ?? []) addOutSheet(wb, o.title, s);
   await wb.commit();
 }
 
@@ -299,7 +304,10 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     await fs.mkdir(path.dirname(file), { recursive: true });
     let meta: ErdRenderMeta | null = null;
     let count = 0;
-    const out = async (sheets: OutSheet[]) => {
+    // 부록(T-P5-301 · OUT-R05) — API가 정해 남긴 실제 부록(options.appendix)만. 본문 시트 뒤에 붙인다(ERD PDF는 인쇄 화면 끝에 쪽으로)
+    const apx = appendixSheets(model, ctx, appendixOptions(row.options), full); // TP5301-03 — 판정은 전체 사본, 집계는 선택
+    const out = async (body: OutSheet[]) => {
+      const sheets = [...body, ...apx];
       count = sheets.length;
       if (format === 'xlsx') await writeSheetsXlsx(tmp, { title, sheets });
       else if (format === 'html') await fs.writeFile(tmp, sheetsHtml({ title, sheets }), 'utf8');
@@ -309,12 +317,14 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
     switch (row.kind) {
       case 'table_def': {
         const sheets = tableDefSheets(model as unknown as TableDefModel, { dbms: row.dbms, systemCode: row.systemCode, types, typeMap: tm.map, domainName: ctx.domainName, privacy: ctx.privacy });
-        count = sheets.length;
         if (format === 'pdf') await out(tableDefOutSheets(sheets));
-        else await writeTableDefXlsx(tmp, { title, sheets, ...(row.basisKind === 'review' ? { mark: REVIEW_MARK } : {}) });
+        else {
+          await writeTableDefXlsx(tmp, { title, sheets, ...(row.basisKind === 'review' ? { mark: REVIEW_MARK } : {}), appendix: apx });
+          count = sheets.length + apx.length;
+        }
         break;
       }
-      case 'compliance': await out(complianceSheets(model, ctx)); break;
+      case 'compliance': await out(complianceSheets(model, ctx, full)); break;
       case 'term_usage': await out(termUsageSheets(model, ctx)); break;
       case 'pii_cols': await out(piiSheets(model, ctx)); break;
       case 'model_review': await out(modelReviewSheets(full, ctx, ids)); break; // TP3502-03 — 전체 사본으로 검토 → 결과 행을 선택으로 거른다
@@ -336,7 +346,9 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
         if (!secret) throw new Error('ERD_RENDER_SECRET이 없습니다 — 공식 ERD를 그릴 수 없습니다');
         const rt = issueErdRenderToken(row.id, row.renderNonce, secret);
         const url = d.erdUrl ? d.erdUrl(row.id, rt) : erdPrintUrl(d.env ?? process.env, row.id, rt);
-        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: erdOpts });
+        // 부록은 PDF에만(png · svg는 API가 image로 뺀다) — 인쇄 화면 끝에 새 쪽으로 붙인다
+        const appendix = format === 'pdf' && apx.length ? appendixPages(title, apx) : undefined;
+        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: erdOpts, ...(appendix ? { appendix } : {}) });
         await fs.writeFile(tmp, r.bytes);
         meta = r.meta;
         count = r.meta.pages;

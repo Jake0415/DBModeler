@@ -129,6 +129,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dict-batches/{id}/rows dictBatchesListRows',
       'GET /api/v1/dict-readiness dictReadinessGet',
       'GET /api/v1/dictionary/changes dictionaryListChanges',
+      'GET /api/v1/dictionary/changes/compare dictionaryCompareChanges', // T-P5-301 1
       'GET /api/v1/dictionary/changes/export dictionaryExportChanges',
       'GET /api/v1/dictionary/check-context dictionaryGetCheckContext',
       'GET /api/v1/dictionary/code-groups dictionaryListCodeGroups',
@@ -253,6 +254,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/dict-batches/{id}/submit dictBatchesSubmit',
       'POST /api/v1/dict-batches/{id}/verify dictBatchesVerify',
       'POST /api/v1/dict-exports dictExportsCreate',
+      'POST /api/v1/dictionary/changes/compare/download dictionaryDownloadCompare', // T-P5-301 2
       'POST /api/v1/dictionary/check dictionaryCheckItems',
       'POST /api/v1/dictionary/{kind}/{id}/purge dictionaryPurge',
       'POST /api/v1/dictionary/{kind}/{id}/rediagnose dictionaryRediagnose',
@@ -414,7 +416,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(269); // T-P5-214 2 가져오기 후보 1 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(271); // T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -452,6 +454,9 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/candidates/{id}/reopen': 'cand.decide',
       // T-P3-202b 공표 · 영구 삭제 · 연관 재진단
       'GET /api/v1/dictionary/changes/export': 'dict.view',
+      // T-P5-301 — 사전 시점 비교 · 결과 내려받기(SC-16 W2)
+      'GET /api/v1/dictionary/changes/compare': 'dict.view',
+      'POST /api/v1/dictionary/changes/compare/download': 'dict.view',
       'GET /api/v1/dictionary/purge-log': ['dict.purge', 'audit.view'],
       'GET /api/v1/dictionary/{kind}/{id}/purge': 'dict.purge',
       'GET /api/v1/dictionary/{kind}/{id}/related': 'dict.view',
@@ -798,7 +803,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(269); // T-P5-214 2 가져오기 후보 1 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(271); // T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

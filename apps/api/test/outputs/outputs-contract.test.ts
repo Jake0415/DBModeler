@@ -19,7 +19,15 @@ const fragment = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../pack
 /** 다른 조각이 주인인 공유 스키마 — 앱 문서에는 주인 조각의 모양 하나만 있다(G4: catalog NamingTemplateRef). outputs 조각의 다른 모양은 계약 담당이 맞출 일(보고) */
 const SHARED_OWNER: Record<string, string> = { NamingTemplateRef: 'catalog' };
 const fragmentOf = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(`../../../../packages/api-client/contract/fragments/${name}.openapi.json`, import.meta.url)), 'utf8')) as Json;
-const expectedSchema = (n: string) => comps(SHARED_OWNER[n] ? fragmentOf(SHARED_OWNER[n]!) : fragment).schemas[n];
+/** T-P5-402 조각 model-w2가 x-adds-to로 더하는 칸(ExportCreate.appendix · Export.appendix — T-P5-301이 앱 문서에 붙임) */
+const w2 = fragmentOf('model-w2');
+const addedTo = (n: string): Json => Object.assign({}, ...Object.values(comps(w2).schemas)
+  .filter((s) => (s['x-adds-to'] as string[] | undefined)?.includes(`outputs.openapi.json#/components/schemas/${n}`)).map((s) => s.properties)) as Json;
+const expectedSchema = (n: string) => {
+  const s = comps(SHARED_OWNER[n] ? fragmentOf(SHARED_OWNER[n]!) : fragment).schemas[n]!;
+  const more = addedTo(n);
+  return Object.keys(more).length ? { ...s, properties: { ...(s.properties as Json), ...more } } : s;
+};
 let doc: Json;
 beforeAll(async () => { doc = (await buildOpenApiDocument()) as Json; }, 60_000);
 

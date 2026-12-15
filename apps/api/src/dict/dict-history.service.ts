@@ -11,6 +11,7 @@ import { APPR_ITEM_KIND_NAME, isDictItem } from '../approvals/class-items.js';
 import { attachment } from '../dict-batch/xlsx-write.js';
 import { parseChangesQuery } from './dict-check.input.js';
 import { loadUseCounts } from './dict-usage.js';
+import { loadAppliedSeq, seqKey } from './dict-compare.sql.js';
 import { maskHistorySystems } from './history-mask.js';
 import { parseRound } from './page-input.js';
 
@@ -59,10 +60,12 @@ export class DictHistoryService {
     }
     const r = await this.masked(actor, await listDictChanges(this.db, { ...filter, offset, limit: q.limit }));
     // docVisible(F-437 · T-P3-005) — 번호는 사전 변경 내역 공개 범위(번호만 허용), 링크는 그 결재 문서를 볼 수 있을 때만
-    const [seen, use] = await Promise.all([docsVisibleTo(this.db, actor.id, r.items.map((x) => x.docId)), this.useOf(actor, r.items)]);
-    const items: Array<Omit<DictChangeRow, 'kind'> & { kind: ApprItemKind; reqName: string | null; byName: string | null; docVisible: boolean; use: number }> = r.items.map((x) => ({
+    // seq — 반영 순번(T-P5-301 · model-w2 DictChangeSeqFields, 0045 applied_seq). 같은 반영 시각이면 작은 것이 먼저
+    const [seen, use, seqs] = await Promise.all([docsVisibleTo(this.db, actor.id, r.items.map((x) => x.docId)), this.useOf(actor, r.items), loadAppliedSeq(this.db, r.items)]);
+    const items: Array<Omit<DictChangeRow, 'kind'> & { kind: ApprItemKind; reqName: string | null; byName: string | null; docVisible: boolean; use: number; seq: number | null }> = r.items.map((x) => ({
       at: x.at, item: x.item, itemId: x.itemId, kind: x.kind, act: x.act, origin: x.origin, ver: x.ver, fields: fieldsOf(x),
       docId: x.docId, req: x.req, reqName: x.reqName, by: x.by, byName: x.byName, pub: x.pub, docVisible: !!x.docId && seen.get(x.docId) === true, use: use(x),
+      seq: seqs.get(seqKey(x.docId, x.itemKey)) ?? null,
     }));
     const publishRows = r.publishRows.map((x) => ({ pos: x.pos, round: x.round, at: x.at, by: { id: x.by, name: x.byName }, why: x.why, changes: x.changes, items: x.items }));
     return { items, publishRows, page: Math.floor(offset / q.limit) + 1, focus, total: r.total, base: r.base, since: since ? since.toISOString() : null };
