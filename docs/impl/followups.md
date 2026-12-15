@@ -1649,7 +1649,8 @@
 | F-1648 | [TP5104-10] apps/web/src/pages/import/ImportPage.tsx:276 — 같은 멱등 키 처리 중 409(idempotency_in_progress)를 새 영역 이름 중복으로 표시. 구분해 재시도 안내 + 같은 키 단일 반영 시험 | 중간 | FE | P5 G6 전 |
 | F-1649 | [TP5104-11] e2e/behaviors/p5-104-import-ddl.spec.ts:225 — 서버 403 사유 화면 표시 경로를 실제 서버 E2E로(권한 바뀐 뒤 쓰기 거부) | 중간 | FE · QA | P5 G6 전 |
 | F-1650 | [속도] 209 DB 카탈로그 가져오기 — change_batches kind가 import_ddl · 시점 이름 'DDL 가져오기 전 — DB 카탈로그 <판>'(C3 계약은 import_dbcat · 'DB 카탈로그 가져오기 전 — …'). collab import_dbcat 종류(packages/model-doc · apps/collab) 작업으로 맞춘다(D-168). 원래 심각도 중간 | 중간 | 공동 편집 · BE | 402 병합 뒤 · P5 G6 전 |
-| F-1651 | [속도] apps/api/test/dbcat/dbcat-contract.test.ts — 208 G4 실패로 비교를 C1 · C2 23개로 좁힘(D-168). 209 구현 뒤 C3 포함 전체 비교로 되돌림 | 높음 | BE | 209 병합 전 |
+| F-1651 | ~~[속도] apps/api/test/dbcat/dbcat-contract.test.ts — 208 G4 실패로 비교를 C1 · C2 23개로 좁힘(D-168). 209 구현 뒤 C3 포함 전체 비교로 되돌림~~ **닫음** — T-P5-209 408ede82(OPS = ALL), 병합 때 G4 확인 | 높음 | BE | 209 병합 전 |
 | F-1652 | [TP5105-09] 자동 배치 선택 영역만 적용 — 지시서 T-P5-105 19행(DG-R02)에는 있으나 목업 model.html 2351 ~ 2363은 보기 전체 배치만. UX가 목업에 선택 영역 배치를 넣을지 결정 → 넣으면 FE | 중간 | UX · FE | P6 |
 | F-1653 | [TP5104-09 중간] apps/api import-build.ts:149 — BH-import-021 분류 · 3열 배치 · 표준 상태를 DDL 가져오기 때 서버가 저장하지 않음(E2E fixme). 서버 모델 생성 범위 | 중간 | BE | P5 G6 전 |
 | F-1654 | [TP5104-06 중간] apps/web 완료 화면 공용 DoneCard 취소에 시스템 중지 이유가 전달되지 않음(import-excel · import 공용) | 중간 | FE | P5 G6 전 |
+| F-1655 | [TP5209-06] test/integration/p5-209-dbcat-c3.test.ts:134 — 감사 실패 시험이 가짜 collab 500이라 실제 롤백 미검증. 실제 감사 삽입 실패로 모델 변경 · 적용 이력 · 직전 시점 함께 되돌림 단언(시험 계획 T4) | 중간 | BE | P5 G6 전 |
