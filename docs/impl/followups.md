@@ -1596,3 +1596,7 @@
 | F-1595 | [TP5101-11] packages/rules/src/ddl-parse.ts:539 — 테이블 중복 검사가 누적 목록을 매번 훑음(2천 · 4천 · 8천 개에 0.46 · 1.85 · 7.86초). 스키마+이름 키 조회 | 중간 | 계약 | T-P5-102 전 |
 | F-1596 | [TP5101-12] packages/rules/test/ddl-parse.test.ts:23 · api-client/test/p5-101-ddl-move-contract.test.ts:136 — 추적 ID가 describe에만. it 제목에 | 중간 | 계약 | T-P5-101 후속 |
 | F-1597 | [TP5010-05] apps/web/src/pages/import-excel/resultFile.ts:151 — 잘못된 XML · 누락 시트 본문을 빈 시트로 처리해 읽기 실패 대신 다운로드 성공 표시. 필수 XML · 시트 연결 검증 · 오류 토스트 | 중간 | FE | P5 G6 |
+| F-1598 | [TP5002-10] apps/worker/test/integration/expiry-mail.test.ts:210 — F-1518 시험이 발송 함수를 직접 부름. 깨우기 누락 뒤 cron이 1분 안에 큐를 비우는지 · 두 경로가 겹쳐도 한 번만 보내는지 검증 | 중간 | BE | P5 G6 |
+| F-1599 | [TP5002-07 후속] packages/db 0036 admin_requests_reject_ck — 역할 요청 거절 사유가 선택(계약)인데 제약이 빈 사유를 막아 BE가 ‘(사유 없음)’ 라벨을 저장. 제약 완화 마이그레이션 뒤 라벨 저장 제거 | 낮음 | 계약 | P6 |
+| F-1600 | [TP5002-09 후속] BH-excel-import-124 — 겹친 신청 409 뒤 화면 토스트 표시 · 결과 검토에서 해당 행 열림을 실제 화면으로 단언(FE 토스트 붙인 뒤) | 높음 | FE · QA | overlap 토스트를 붙이는 FE 작업(005 · 006 묶음) |
+| F-1601 | [TP5002-11] apps/api/test/integration/auth-sso.test.ts:537 — F-1502가 요구한 F-1498 권한 · 감사 시험 보강(F-1498 RED는 e2e/rbac QA 몫) | 중간 | BE · QA | P5 G6 |
