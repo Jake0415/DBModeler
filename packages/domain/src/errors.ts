@@ -112,6 +112,9 @@ export const ERROR_DEFS = [
   { code: 'DBCAT_ARCHIVE_FORBIDDEN', area: 'permission', status: 403, key: 'error.dbcat.archiveForbidden', basis: `${DBCAT_C3} §1 · §5 C3-1 · D-164 · mockups/db-catalog.html 92줄` },
   // 공통 엔터티 라이브러리 등록 해제 — 다른 업무 영역이 참조 중(T-P5-402 · RP-R03 · 33 §2 ‘해제 시 사용처 있으면 거부(409 성격)’). detail = { count, areas: [영역 id] }(rules libraryUnregisterBlock)
   { code: 'LIBRARY_IN_USE', area: 'conflict', status: 409, key: 'error.library.inUse', basis: 'ux/33-w2-mockup.md §2 · §3-2 · mockups/model.html 1262줄 · BH-model-549' },
+  // 서브타입 정의 저장 거부 — 정의 검사(자기 자신 · 없는 · 참조 · 다른 슈퍼타입 · 구분 속성) 또는 저장된 전략의 전제(split 서브 1개 이상 · one 구분 속성 · each 슈퍼 PK)를 어김(T-P5-402 TP5402-03 · 33 §4).
+  // detail = { entityId: 슈퍼타입 id, reason: SubtypeIssue code }(rules subtypeSaveBlock)
+  { code: 'MODEL_SUBTYPE_INVALID', area: 'validation', status: 422, key: 'error.model.subtypeInvalid', basis: 'ux/33-w2-mockup.md §4 · §3 sub.phys · mockups/assets/w2.js(w2SubSplit) · TP5402-03' },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

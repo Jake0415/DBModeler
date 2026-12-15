@@ -113,7 +113,7 @@ export function checkNotifyReadBody(b: unknown): BodyCheck<NotifyReadBody> {
 /* ---------- outbox 토픽 · 본문 · 업무 키 ---------- */
 
 /** 알림을 만드는 토픽. 결재(appr.notify)는 기존 토픽 · 본문 그대로 */
-export const NOTIFY_TOPICS = ['appr.notify', 'model.work', 'model.restore_all', 'job.done', 'model.lib_changed'] as const;
+export const NOTIFY_TOPICS = ['appr.notify', 'model.work', 'model.restore_all', 'job.done'] as const;
 export type NotifyTopic = (typeof NOTIFY_TOPICS)[number];
 
 /** appr.notify — 지금 apps/api approvals · model-versions가 쓰는 본문. 실행자 · 사유 · 항목은 받는 쪽이 이력 · 문서에서 읽는다(그 rev의 이력 행) */
@@ -167,7 +167,12 @@ export interface JobDonePayload {
   error?: string;
 }
 /**
- * model.lib_changed — 공통 엔터티 원본 영역이 새로 확정됨(RP-R03 · T-P5-402, 33 §3-5). 모델 확정이 커밋되는 트랜잭션에서 API(404)가 쓴다.
+ * 공통 엔터티 원본 새 확정본 토픽(RP-R03 · T-P5-402, 33 §3-5) — 아직 발행 가능 목록(OUTBOX_TOPICS · NOTIFY_TOPICS)과 worker 처리기 맵에 없다.
+ * 404가 토픽 값 목록(마이그레이션) · 발행 · 처리기를 한 번에 켠다(TP5402-01 — 처리기 없는 토픽이 알림 없이 전달 완료가 되지 않게).
+ */
+export const LIB_CHANGED_TOPIC = 'model.lib_changed' as const;
+/**
+ * model.lib_changed 본문 — 공통 엔터티 원본 영역이 새로 확정됨. 모델 확정이 커밋되는 트랜잭션에서 API(404)가 쓴다.
  * targets = 그 판(ver)보다 옛 판으로 원본의 등록 엔터티를 참조하는 영역마다 엔터티 id(@neodb/rules libraryNotifyTargets) — 비면 쓰지 않는다.
  * 받는 쪽은 영역마다 담당 모델러에게 알림 한 줄(rules libChangedNotices — 종류 rev).
  */
@@ -182,14 +187,13 @@ export interface NotifyPayloads {
   'model.work': ModelWorkPayload;
   'model.restore_all': RestoreAllPayload;
   'job.done': JobDonePayload;
-  'model.lib_changed': LibChangedPayload;
 }
 
 /** 새 토픽의 outbox 행 — 쓰는 쪽(api · collab · worker)이 업무 트랜잭션에서 @neodb/db writeOutbox에 그대로 넘긴다. appr.notify는 기존 키(`appr:<문서>:<rev>:notify`) */
 export function notifyOutbox<T extends Exclude<NotifyTopic, 'appr.notify'>>(topic: T, payload: NotifyPayloads[T]): OutboxWrite {
-  const p = payload as unknown as ModelWorkPayload & RestoreAllPayload & JobDonePayload & LibChangedPayload;
+  const p = payload as unknown as ModelWorkPayload & RestoreAllPayload & JobDonePayload;
   const bizKey =
-    topic === 'model.work' ? `work:${p.areaId}:${p.ver}:${p.rev}` : topic === 'model.restore_all' ? `restore-all:${p.changeBatchId}` : topic === 'model.lib_changed' ? `lib:${p.srcAreaId}:${p.ver}` : `job:${p.job}:${p.id}:${p.run}`;
+    topic === 'model.work' ? `work:${p.areaId}:${p.ver}:${p.rev}` : topic === 'model.restore_all' ? `restore-all:${p.changeBatchId}` : `job:${p.job}:${p.id}:${p.run}`;
   return { bizKey, topic, payload: payload as unknown as Record<string, unknown> };
 }
 
@@ -209,13 +213,21 @@ const PAYLOAD_OK: Record<NotifyTopic, (p: Record<string, unknown>) => boolean> =
   'job.done': (p) =>
     oneOf(p.job, NOTIFY_JOBS) && str(p.id) && str(p.by) && typeof p.ok === 'boolean' && str(p.name) && int(p.run, 1) &&
     (p.counts === undefined || (isObj(p.counts) && Object.values(p.counts).every((n) => int(n, 0)))) && (p.error === undefined || typeof p.error === 'string'),
-  'model.lib_changed': (p) =>
-    uuid(p.srcAreaId) && int(p.ver, 1) && str(p.by) && Array.isArray(p.targets) && p.targets.length > 0 &&
-    p.targets.every((t) => isObj(t) && uuid(t.areaId) && Array.isArray(t.entityIds) && t.entityIds.length > 0 && t.entityIds.every(str)),
 };
 /** outbox 본문 읽기 — 모양이 틀리면 null(받는 쪽은 던져서 실패 목록으로 보낸다) */
 export function parseNotifyPayload<T extends NotifyTopic>(topic: T, payload: unknown): NotifyPayloads[T] | null {
   return isObj(payload) && PAYLOAD_OK[topic](payload) ? (payload as unknown as NotifyPayloads[T]) : null;
+}
+/** model.lib_changed 업무 키 — 원본 영역 · 판마다 하나(404가 토픽을 켤 때 notifyOutbox로 옮긴다) */
+export const libChangedBizKey = (p: Pick<LibChangedPayload, 'srcAreaId' | 'ver'>): string => `lib:${p.srcAreaId}:${p.ver}`;
+/** model.lib_changed 본문 읽기 — 모양이 틀리면 null(404가 토픽을 켤 때 parseNotifyPayload로 옮긴다) */
+export function parseLibChangedPayload(payload: unknown): LibChangedPayload | null {
+  if (!isObj(payload)) return null;
+  const p = payload;
+  const ok =
+    uuid(p.srcAreaId) && int(p.ver, 1) && str(p.by) && Array.isArray(p.targets) && p.targets.length > 0 &&
+    p.targets.every((t) => isObj(t) && uuid(t.areaId) && Array.isArray(t.entityIds) && t.entityIds.length > 0 && t.entityIds.every(str));
+  return ok ? (p as unknown as LibChangedPayload) : null;
 }
 
 /* ---------- 문구 ---------- */

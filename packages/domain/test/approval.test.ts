@@ -7,8 +7,8 @@ import {
 // T-P2-201 결재 계약 상수 · 문구(설계 §13.4 · §13.5).
 describe('결재 계약 상수', () => {
   it('[ARCH-13.4] outbox 주제 — 결재 알림 · 사전 반영 · 엑셀 가져오기 읽기(T-P2-301 수정 2)', () => {
-    // T-P4-301: 비상 로그인 공지 · 관리 변경 확인 요청 메일 · T-P5-402: 공통 엔터티 원본 새 확정본
-    expect(OUTBOX_TOPICS).toEqual(['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request', 'model.lib_changed']);
+    // T-P4-301: 비상 로그인 공지 · 관리 변경 확인 요청 메일. T-P5-402 model.lib_changed는 404가 발행 · 처리기와 함께 더한다(TP5402-01)
+    expect(OUTBOX_TOPICS).toEqual(['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request']);
   });
 
   it('[ARCH-13.4] 단계 · 행위 · 거부 이유 → 오류 코드(모두 domain 코드)', () => {

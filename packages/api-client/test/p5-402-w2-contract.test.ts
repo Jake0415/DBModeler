@@ -105,6 +105,23 @@ describe('W2 operation(33 §2 권한 영향 표)', () => {
     }
   });
 
+  it('[BH-error-021] 범위 거부 detail — 요청에 시스템 코드가 없는 등록 · 해제(areaId만)는 detail 없음(영역 ↔ 시스템 연결 노출 금지, D-123 ⑤ · TP5402-02)', () => {
+    const scope = (id: string) => Object.values(op(id).responses['403']!.content!['application/json']!.examples!).map((e) => e.value).filter((v) => v.code === 'FORBIDDEN_SCOPE');
+    for (const id of ['modelRegisterLibraryEntity', 'modelUnregisterLibraryEntity']) {
+      expect(op(id).path, id).not.toMatch(/\{code\}/);
+      expect(scope(id).length, id).toBeGreaterThan(0);
+      // 기존 범위 거부(areaId 경로 — model-p3 · model-work 등)와 같은 꼴: code · message만
+      for (const v of scope(id)) expect(Object.keys(v).sort(), id).toEqual(['code', 'message']);
+    }
+    // 요청 경로에 시스템 코드가 있는 목록 조회만 그 값 그대로(BH-error-022)
+    for (const v of scope('modelListEntityLibrary')) expect(v.detail).toEqual({ systemCode: 'RQMS' });
+  });
+
+  it('[TP5402-03] 서브타입 전략 전제 — split 서브 1개 이상 · one 구분 속성 · each 슈퍼 PK, 어기면 저장 422 MODEL_SUBTYPE_INVALID · 물리 보기 · DDL에 계획 없음', () => {
+    const d = (doc as unknown as { info: { description: string } }).info.description;
+    expect(ERRORS.MODEL_SUBTYPE_INVALID.status).toBe(422);
+    for (const s of ['MODEL_SUBTYPE_INVALID', 'subtypeSaveBlock', 'subtypePremise', 'split = 서브타입 1개 이상(noKids)', 'one = 구분 속성(noDisc', 'each = 슈퍼 PK(noPk)', 'ok=false']) expect(d).toContain(s);
+  });
   it('계약 검사(C1 ~ C14) 통과', async () => {
     const out: string[] = [];
     const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));

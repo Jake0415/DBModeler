@@ -1,6 +1,6 @@
 import {
   COMMON_GROUP_AREA, DICT_COMPARE_RESULTS, DICT_COMPARE_TEXT, ENTITY_CLASS_INFO, LIBRARY_STATE_TEXT, SYSCOL_CODE_TABLE_SUFFIX, SYSCOL_DROP_WARN, SYSCOL_EXCLUDABLE, SYSCOL_LIMIT,
-  SYSCOL_NAME_RE, SYSCOL_NOT_NULL_LATER_WARN, SYSCOL_REG_PREFIX, UK_PROBLEM_TEXT, isEntityClass, isEntityLevel, isEntityType, libraryInUseText,
+  SYSCOL_NAME_RE, SYSCOL_NOT_NULL_LATER_WARN, SYSCOL_REG_PREFIX, SUBTYPE_PREMISE_TEXT, UK_PROBLEM_TEXT, isEntityClass, subtypeStrategyOf, type SubtypePremiseCode, isEntityLevel, isEntityType, libraryInUseText,
   type DictCompareChange, type DictComparePoint, type DictCompareResult, type DictCompareRow, type EntityClass, type EntityLevel, type EntityType, type ExportAppendix,
   type ExportAppendixKind, type ExportAppendixWhy, type LibraryEntry, type NamingTemplate, type SubtypeDef, type SubtypeStrategy, type SyscolExcludable, type SystemColumnDef,
   type UkProblem,
@@ -43,10 +43,27 @@ export const entityTypeOf = (e: Pick<W2Entity, 'ty'>): EntityType => (isEntityTy
 
 /* ---------- 서브타입 (LG-R08) ---------- */
 
-export interface SubtypeIssue { code: 'self' | 'missing' | 'ref' | 'taken' | 'disc'; id: string; msg: string }
+export interface SubtypeIssue { code: 'self' | 'missing' | 'ref' | 'taken' | 'disc' | SubtypePremiseCode; id: string; msg: string }
+
+/** 계획에 들어갈 서브타입 — 같은 영역에 있고 참조가 아니며 슈퍼타입 자신이 아닌 것(고른 순서) */
+const planKids = (sup: W2Entity, def: SubtypeDef, entities: readonly W2Entity[]): W2Entity[] =>
+  def.kids.map((k) => entities.find((e) => e.id === k && !e.ref)).filter((e): e is W2Entity => !!e && e.id !== sup.id);
+
+/**
+ * 전략별 전제(33 §4 · TP5402-03) — split = 계획에 들어갈 서브타입 1개 이상(noKids) · one = 구분 속성이 있고(noDisc) 슈퍼타입 속성이어야(disc) · each = 슈퍼 PK(noPk).
+ * 맞으면 null. 다른 전략의 전제는 묻지 않는다. id = 슈퍼타입 id(disc는 구분 속성 id).
+ */
+export function subtypePremise(sup: W2Entity, def: SubtypeDef, entities: readonly W2Entity[], strat: SubtypeStrategy): SubtypeIssue | null {
+  const hit = (code: SubtypePremiseCode): SubtypeIssue => ({ code, id: sup.id, msg: SUBTYPE_PREMISE_TEXT[code] });
+  if (strat === 'split') return planKids(sup, def, entities).length ? null : hit('noKids');
+  if (strat === 'each') return sup.attrs.some((a) => a.pk) ? null : hit('noPk');
+  if (!def.disc) return hit('noDisc');
+  return sup.attrs.some((a) => a.id === def.disc) ? null : { code: 'disc', id: def.disc, msg: '구분 속성이 슈퍼타입에 없습니다 — 한 테이블로 합치려면 구분 컬럼이 있어야 합니다' };
+}
+
 /**
  * 서브타입 정의 검사(저장 전 — 403 · 405가 부른다) — 자기 자신 · 영역에 없는(지운) 엔터티 · 참조 엔터티 · 이미 다른 슈퍼타입의 서브타입이면 막음,
- * 구분 속성 id가 슈퍼타입에 없으면 막음. 빈 서브타입 목록은 막지 않는다(미리보기 경고 — subtypePlan).
+ * 구분 속성 id가 슈퍼타입에 없으면 막음, 저장된 전략(def.phys, 없으면 one)의 전제(subtypePremise)를 어기면 막음(TP5402-03).
  */
 export function subtypeIssues(sup: W2Entity, def: SubtypeDef, entities: readonly W2Entity[]): SubtypeIssue[] {
   const out: SubtypeIssue[] = [];
@@ -62,13 +79,24 @@ export function subtypeIssues(sup: W2Entity, def: SubtypeDef, entities: readonly
     }
   }
   if (def.disc && !sup.attrs.some((a) => a.id === def.disc)) out.push({ code: 'disc', id: def.disc, msg: '구분 속성이 슈퍼타입에 없습니다' });
+  const pre = subtypePremise(sup, def, entities, subtypeStrategyOf(def));
+  if (pre && pre.code !== 'disc') out.push(pre);
   return out;
+}
+
+/**
+ * 저장 거부(403 공동 편집 저장 · 405 서버 재검사) — 정의 검사의 첫 문제를 422 MODEL_SUBTYPE_INVALID로. detail = { entityId: 슈퍼타입 id, reason: SubtypeIssue code }. 문제 없으면 null
+ */
+export function subtypeSaveBlock(sup: W2Entity, def: SubtypeDef, entities: readonly W2Entity[]): { code: 'MODEL_SUBTYPE_INVALID'; status: 422; detail: { entityId: string; reason: SubtypeIssue['code'] }; msg: string } | null {
+  const first = subtypeIssues(sup, def, entities)[0];
+  return first ? { code: 'MODEL_SUBTYPE_INVALID', status: 422, detail: { entityId: sup.id, reason: first.code }, msg: first.msg } : null;
 }
 
 /** nn = 속성의 NOT NULL 그대로 · nullable = 합침(one) 때문에 NULL 허용이 되는 서브타입 고유 컬럼(미리보기 ‘널 허용’ 배지 — DDL은 nn이 있어도 NULL 허용) */
 export interface SubtypeCol { attrId: string; phys: string; name: string; type: string; pk: boolean; fk: boolean; nn: boolean; nullable: boolean; /** 출처 엔터티 id */ from: string }
 export interface SubtypeTable { entityId: string; phys: string; name: string; cols: SubtypeCol[]; /** each 전략의 서브 테이블 — 슈퍼 PK를 가리키는 FK */ fk?: { name: string; ref: string; cols: string[] } }
-export interface SubtypePlan { tables: SubtypeTable[]; warn: string }
+/** ok=false — 고른 전략의 전제(subtypePremise)를 어김: 테이블을 내지 않는다(물리 보기 · DDL은 이 슈퍼타입을 막고 issue를 보인다, 미리보기는 warn) */
+export type SubtypePlan = { ok: true; tables: SubtypeTable[]; warn: string } | { ok: false; issue: SubtypeIssue; warn: string };
 
 /**
  * 고른 전략으로 만들어질 테이블(목업 w2SubSplit — 미리보기 · 405 DDL · 물리 보기가 같은 판정).
@@ -77,7 +105,9 @@ export interface SubtypePlan { tables: SubtypeTable[]; warn: string }
  * 서브타입 고유 컬럼 = 서브타입 엔터티의 PK 아닌 속성(슈퍼 PK를 물려받으므로).
  */
 export function subtypePlan(sup: W2Entity, def: SubtypeDef, entities: readonly W2Entity[], relations: readonly W2Relation[], strat: SubtypeStrategy, opts: { tpl?: NamingTemplate; dbms?: string } = {}): SubtypePlan {
-  const kids = def.kids.map((k) => entities.find((e) => e.id === k && !e.ref)).filter((e): e is W2Entity => !!e && e.id !== sup.id);
+  const issue = subtypePremise(sup, def, entities, strat);
+  if (issue) return { ok: false, issue, warn: issue.msg };
+  const kids = planKids(sup, def, entities);
   const suf = /_[A-Z]$/.exec(sup.phys)?.[0] ?? '';
   const base = suf ? sup.phys.slice(0, -suf.length) : sup.phys;
   const kidPhys = (k: W2Entity, i: number) => (k.phys && k.phys !== '—' ? k.phys : `${base}_S${i + 1}${suf}`);
@@ -101,10 +131,9 @@ export function subtypePlan(sup: W2Entity, def: SubtypeDef, entities: readonly W
     ];
   } else {
     tables = [{ entityId: sup.id, phys: sup.phys, name: sup.name, cols: [...sup.attrs.map((a) => col(a, sup.id)), ...kids.flatMap((k) => own(k).map((a) => col(a, k.id, { nullable: true })))] }];
-    if (def.disc && !sup.attrs.some((a) => a.id === def.disc)) warn = '구분 속성이 슈퍼타입에 없습니다 — 한 테이블로 합치려면 구분 컬럼이 있어야 합니다';
   }
   if (!kids.length) warn = '서브타입이 없습니다';
-  return { tables, warn };
+  return { ok: true, tables, warn };
 }
 
 /* ---------- UK 묶기 (LG-R05 키 몫) ---------- */

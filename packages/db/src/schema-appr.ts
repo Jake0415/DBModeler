@@ -31,7 +31,7 @@ export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] a
  */
 export const APPR_ITEM_KINDS_DB = [...DICT_KINDS_DB, 'class'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
-export const OUTBOX_TOPICS_DB = ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request', 'model.lib_changed'] as const;
+export const OUTBOX_TOPICS_DB = ['appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request'] as const;
 
 const list = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
 

@@ -60,8 +60,8 @@ describe('T-P5-402 0045 — 반영 순번 · 시스템 컬럼 제외 유형 · �
     expect(await pgErr(app.pool.query("update catalog.system_columns set excl_types = array[null]::text[]"))).toBe('23514 system_columns_excl_ck');
   });
 
-  it('[BH-model-552] outbox 토픽 model.lib_changed를 쓸 수 있다', async () => {
-    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic, payload) values ('lib:a:2', 'model.lib_changed', '{}'::jsonb)"))).toBe('ok');
+  it('[BH-model-552] outbox 토픽 model.lib_changed는 아직 쓸 수 없다 — 404가 발행 · 처리기와 함께 켠다(TP5402-01, 처리기 없는 토픽이 전달 완료로 사라지지 않게)', async () => {
+    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic, payload) values ('lib:a:2', 'model.lib_changed', '{}'::jsonb)"))).toBe('23514 events_topic_ck');
     expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic, payload) values ('x:1', 'model.nope', '{}'::jsonb)"))).toBe('23514 events_topic_ck');
   });
 });

@@ -52,6 +52,17 @@ export const SUBTYPE_STRATEGY_INFO: Readonly<Record<SubtypeStrategy, { name: str
 /** 한 슈퍼타입의 서브타입 묶음 최대 수 — 화면 · 판정이 읽기 쉬운 범위(목업 예시 2 ~ 4) */
 export const SUBTYPE_MAX_KIDS = 20;
 /**
+ * 전략별 전제(33 §4 · TP5402-03) — split = 서브타입 1개 이상(noKids) · one = 구분 속성(noDisc — 슈퍼타입에 없으면 기존 'disc') · each = 슈퍼 PK(noPk).
+ * 어기면 저장 거부(422 MODEL_SUBTYPE_INVALID — detail { entityId, reason }) · 물리 보기 · DDL은 그 슈퍼타입의 계획을 내지 않는다(@neodb/rules subtypePremise · subtypePlan ok=false).
+ */
+export const SUBTYPE_PREMISE_CODES = ['noKids', 'noDisc', 'noPk'] as const;
+export type SubtypePremiseCode = (typeof SUBTYPE_PREMISE_CODES)[number];
+export const SUBTYPE_PREMISE_TEXT: Readonly<Record<SubtypePremiseCode, string>> = {
+  noKids: '서브타입별 테이블로 분할하려면 서브타입이 하나 이상 필요합니다 — 서브타입을 고르거나 다른 전략을 고르세요',
+  noDisc: '한 테이블로 합치려면 구분 속성이 필요합니다 — 슈퍼타입의 구분 속성을 고르세요',
+  noPk: '슈퍼 · 서브 각각 테이블로 나누려면 슈퍼타입 PK가 필요합니다 — 슈퍼타입 PK를 정하거나 다른 전략을 고르세요',
+};
+/**
  * 서브타입 정의(엔터티 sub 칸) — disc 구분 속성(슈퍼타입의 **속성 id**, 목업은 이름) · kids 서브타입 엔터티 id(고른 순서, 같은 영역의 참조 아닌 엔터티 — 목업은 이름) ·
  * phys 물리 변환 전략(one이면 칸 없음). 칸 하나로 통째 바뀐다(sec와 같은 꼴 — 동시 편집에서 반쪽 정의가 남지 않게).
  */

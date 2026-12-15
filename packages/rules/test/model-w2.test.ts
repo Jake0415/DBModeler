@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EXPORT_APPENDIX_WHY, LIBRARY_STATE_TEXT, NOTIFY_TOPICS, SYSCOL_DROP_WARN, SYSCOL_NOT_NULL_LATER_WARN, TEST_ACCOUNTS, UK_PROBLEM_TEXT, UNMAPPED_REASON_NAME, notifyOutbox, parseNotifyPayload,
+  EXPORT_APPENDIX_WHY, LIBRARY_STATE_TEXT, LIB_CHANGED_TOPIC, NOTIFY_TOPICS, OUTBOX_TOPICS, SYSCOL_DROP_WARN, SYSCOL_NOT_NULL_LATER_WARN, TEST_ACCOUNTS, UK_PROBLEM_TEXT, UNMAPPED_REASON_NAME,
+  ERRORS, SUBTYPE_PREMISE_TEXT, libChangedBizKey, parseLibChangedPayload, type SubtypePremiseCode,
   type DictCompareChange, type NamingTemplate, type SystemColumnDef,
 } from '@neodb/domain';
 import {
   actorOf, complianceUnmapped, libChangedNotices, matrixCtx, type RulesCtx,
   attrSecurityEdit, dictCompare, dictComparePoints, dictPointAt, entityLevelOf, entityLibrary, entityTypeOf, exportAppendixEffective, exportAppendixWhy,
-  libraryImportBlock, libraryNotifyTargets, libraryUnregisterBlock, setEntityClass, subtypeIssues, subtypePlan, syncDiffGroups, syscolsDdlDelta, syscolsExcl,
+  libraryImportBlock, libraryNotifyTargets, libraryUnregisterBlock, setEntityClass, subtypeIssues, subtypePlan, subtypePremise, subtypeSaveBlock, syncDiffGroups, syscolsDdlDelta, syscolsExcl,
   syscolsFor, syscolsUpdateErrors, ukCheck, ukName, type LibraryAreaInput, type W2Entity,
 } from '../src/index.js';
 
@@ -42,36 +43,79 @@ describe('엔터티 분류 · 단계 · 유형 (LG-R09)', () => {
 describe('서브타입 물리 변환 (LG-R08)', () => {
   const E = [sup, k1, k2];
   const def = { kind: 'excl' as const, disc: 'a3', kids: ['e2', 'e3'] };
+  /** 전제가 맞는 계획만 — ok가 아니면 시험 실패 */
+  const okPlan = (...a: Parameters<typeof subtypePlan>) => {
+    const p = subtypePlan(...a);
+    if (!p.ok) throw new Error(`전제 위반 ${p.issue.code}`);
+    return p;
+  };
   it('[BH-model-544] 한 테이블로 합침 — 슈퍼타입 컬럼 + 서브타입 고유 컬럼(PK 제외 · NULL 허용 · 출처)', () => {
-    const p = subtypePlan(sup, def, E, [], 'one');
+    const p = okPlan(sup, def, E, [], 'one');
     expect(p.warn).toBe('');
     expect(p.tables).toHaveLength(1);
     expect(p.tables[0]!.phys).toBe('DLVRBL_M');
     expect(p.tables[0]!.cols.map((c) => `${c.phys}${c.nullable ? '?' : ''}@${c.from}`)).toEqual(['DLVRBL_ID@e1', 'DLVRBL_NM@e1', 'DLVRBL_TYPE_CD@e1', 'PAGE_CNT?@e2', 'LANG_CD?@e3']);
   });
   it('[BH-model-545] 서브타입별 분할 — 슈퍼타입 컬럼 복사, 슈퍼타입이 부모인 관계가 있으면 경고', () => {
-    const p = subtypePlan(sup, def, E, [{ id: 'r1', from: 'e1', to: 'e9' }], 'split');
+    const p = okPlan(sup, def, E, [{ id: 'r1', from: 'e1', to: 'e9' }], 'split');
     expect(p.tables.map((t) => t.phys)).toEqual(['DOC_DLVRBL_M', 'CODE_DLVRBL_M']);
     expect(p.tables[0]!.cols.map((c) => c.phys)).toEqual(['DLVRBL_ID', 'DLVRBL_NM', 'DLVRBL_TYPE_CD', 'PAGE_CNT']);
     expect(p.warn).toBe('슈퍼타입이 부모인 관계 1개는 분할하면 FK를 둘 테이블이 하나로 정해지지 않습니다 — ‘슈퍼 · 서브 각각 테이블’을 검토하세요');
   });
   it('슈퍼 · 서브 각각 — 서브 테이블은 슈퍼 PK를 PK이자 FK로, FK 이름은 명명 템플릿(LG-R05)', () => {
     const tpl: NamingTemplate = { table: '%(EntityStdName)', pk: 'PK_%(TableName)', fk: 'FK_%(ChildTable)_%(Seq2)', index: 'IX_%(TableName)_%(Seq)' };
-    const p = subtypePlan(sup, def, E, [], 'each', { tpl });
+    const p = okPlan(sup, def, E, [], 'each', { tpl });
     expect(p.tables.map((t) => t.phys)).toEqual(['DLVRBL_M', 'DOC_DLVRBL_M', 'CODE_DLVRBL_M']);
     expect(p.tables[1]!.cols.map((c) => `${c.phys}${c.pk ? '*' : ''}${c.fk ? '>' : ''}`)).toEqual(['DLVRBL_ID*>', 'PAGE_CNT']);
     expect(p.tables[1]!.fk).toEqual({ name: 'FK_DOC_DLVRBL_M_01', ref: 'DLVRBL_M', cols: ['DLVRBL_ID'] });
-    expect(subtypePlan(sup, def, E, [], 'each').tables[2]!.fk!.name).toBe('CODE_DLVRBL_M_FK1');
+    expect(okPlan(sup, def, E, [], 'each').tables[2]!.fk!.name).toBe('CODE_DLVRBL_M_FK1');
   });
-  it('구분 속성이 슈퍼타입에 없으면 합침 경고 · 서브타입이 없으면 경고 · 물리명 없는 서브는 자리 이름', () => {
-    expect(subtypePlan(sup, { ...def, disc: 'zz' }, E, [], 'one').warn).toContain('구분 속성');
-    expect(subtypePlan(sup, { ...def, kids: [] }, E, [], 'one').warn).toBe('서브타입이 없습니다');
+  it('서브타입이 없으면 합침 경고 · 물리명 없는 서브는 자리 이름', () => {
+    expect(okPlan(sup, { ...def, kids: [] }, E, [], 'one').warn).toBe('서브타입이 없습니다');
     const noPhys = { ...k1, phys: '' };
-    expect(subtypePlan({ ...sup, phys: 'DLVRBL_M' }, def, [sup, noPhys, k2], [], 'split').tables[0]!.phys).toBe('DLVRBL_S1_M');
+    expect(okPlan({ ...sup, phys: 'DLVRBL_M' }, def, [sup, noPhys, k2], [], 'split').tables[0]!.phys).toBe('DLVRBL_S1_M');
+  });
+  it('[TP5402-03] 전략별 전제 — split = 서브타입 1개 이상 · one = 구분 속성(슈퍼타입에 있는) · each = 슈퍼 PK. 어기면 계획을 내지 않는다(테이블 없음 · 이유 코드)', () => {
+    const noPkSup: W2Entity = { ...sup, attrs: sup.attrs.map((a) => ({ ...a, pk: false })) };
+    const cases: Array<[string, ReturnType<typeof subtypePlan>, SubtypePremiseCode | 'disc']> = [
+      ['split · 서브 0', subtypePlan(sup, { ...def, kids: [] }, E, [], 'split'), 'noKids'],
+      ['split · 서브가 모두 참조 · 없음', subtypePlan(sup, { ...def, kids: ['e8'] }, E, [], 'split'), 'noKids'],
+      ['one · 구분 속성 없음', subtypePlan(sup, { ...def, disc: null }, E, [], 'one'), 'noDisc'],
+      ['one · 구분 속성이 슈퍼타입에 없음', subtypePlan(sup, { ...def, disc: 'zz' }, E, [], 'one'), 'disc'],
+      ['each · 슈퍼 PK 없음', subtypePlan(noPkSup, def, [noPkSup, k1, k2], [], 'each'), 'noPk'],
+    ];
+    for (const [name, p, code] of cases) {
+      expect(p.ok, name).toBe(false);
+      expect('tables' in p, name).toBe(false);
+      if (!p.ok) {
+        expect(p.issue.code, name).toBe(code);
+        expect(p.warn, name).toBe(p.issue.msg);
+      }
+    }
+    expect(subtypePremise(sup, { ...def, kids: [] }, E, 'split')).toEqual({ code: 'noKids', id: 'e1', msg: SUBTYPE_PREMISE_TEXT.noKids });
+    expect(subtypePremise(sup, { ...def, disc: null }, E, 'one')).toEqual({ code: 'noDisc', id: 'e1', msg: SUBTYPE_PREMISE_TEXT.noDisc });
+    expect(subtypePremise(noPkSup, def, E, 'each')).toEqual({ code: 'noPk', id: 'e1', msg: SUBTYPE_PREMISE_TEXT.noPk });
+    // 전제가 맞으면 null — 다른 전략의 전제는 묻지 않는다(구분 속성 없는 split · each, PK 없는 one · split, 서브 없는 one · each)
+    expect(subtypePremise(sup, { ...def, disc: null }, E, 'split')).toBeNull();
+    expect(subtypePremise(sup, { ...def, disc: null }, E, 'each')).toBeNull();
+    expect(subtypePremise(noPkSup, def, E, 'one')).toBeNull();
+    expect(subtypePremise(noPkSup, def, E, 'split')).toBeNull();
+    expect(subtypePremise(sup, { ...def, kids: [] }, E, 'each')).toBeNull();
+  });
+  it('[TP5402-03] 저장 거부 — 저장된 전략(phys, 없으면 one)의 전제를 어기면 422 MODEL_SUBTYPE_INVALID(detail entityId · reason)', () => {
+    const noPkSup: W2Entity = { ...sup, attrs: sup.attrs.map((a) => ({ ...a, pk: false })) };
+    expect(subtypeIssues(sup, { ...def, phys: 'split', kids: [] }, E).map((p) => p.code)).toEqual(['noKids']);
+    expect(subtypeIssues(sup, { ...def, disc: null }, E).map((p) => p.code)).toEqual(['noDisc']);
+    expect(subtypeIssues(noPkSup, { ...def, phys: 'each' }, [noPkSup, k1, k2]).map((p) => p.code)).toEqual(['noPk']);
+    expect(subtypeIssues(sup, { ...def, disc: 'zz' }, E).map((p) => p.code)).toEqual(['disc']);
+    expect(subtypeSaveBlock(sup, { ...def, phys: 'split', kids: [] }, E)).toEqual({ code: 'MODEL_SUBTYPE_INVALID', status: 422, detail: { entityId: 'e1', reason: 'noKids' }, msg: SUBTYPE_PREMISE_TEXT.noKids });
+    expect(subtypeSaveBlock(sup, { ...def, disc: null, kids: ['e1'] }, E)).toMatchObject({ code: 'MODEL_SUBTYPE_INVALID', detail: { entityId: 'e1', reason: 'self' } });
+    expect(subtypeSaveBlock(sup, def, E)).toBeNull();
+    expect(ERRORS.MODEL_SUBTYPE_INVALID).toMatchObject({ status: 422, area: 'validation' });
   });
   it('정의 검사 — 자기 자신 · 없는 엔터티 · 참조 엔터티 · 다른 슈퍼타입의 서브는 막음', () => {
     const ref: W2Entity = { ...k2, id: 'e4', ref: { area: 'x', id: 'y' } };
-    expect(subtypeIssues(sup, { kind: 'excl', disc: null, kids: ['e1', 'e8', 'e4'] }, [sup, ref]).map((p) => p.code)).toEqual(['self', 'missing', 'ref']);
+    expect(subtypeIssues(sup, { kind: 'excl', disc: 'a3', kids: ['e1', 'e8', 'e4'] }, [sup, ref]).map((p) => p.code)).toEqual(['self', 'missing', 'ref']);
     const other: W2Entity = { ...k2, id: 'e5', sub: { kind: 'incl', disc: null, kids: ['e2'] } };
     expect(subtypeIssues(sup, def, [sup, k1, k2, other]).map((p) => p.code)).toEqual(['taken']);
     expect(subtypeIssues(sup, def, E)).toEqual([]);
@@ -189,12 +233,16 @@ describe('공통 엔터티 변경 알림 (RP-R03 — 토픽 model.lib_changed)',
     expect(d[0]!.body).toBe('고객 · 부서 — 갱신하면 속성이 새 확정본으로 바뀝니다');
     expect(libChangedNotices(ctx, { ...o, live: null, modelers: ['tmodin'] })).toEqual([]);
   });
-  it('토픽 본문 · 업무 키 — 원본 영역 · 판마다 하나, 모양이 틀리면 읽지 않음', () => {
+  it('토픽 본문 · 업무 키 — 원본 영역 · 판마다 하나, 모양이 틀리면 읽지 않음 · 토픽은 404가 발행 · 처리기와 함께 켠다(TP5402-01)', () => {
     const p = { srcAreaId: '00000000-0000-4000-8000-000000000001', ver: 4, by: 'tmod', targets: [{ areaId: '00000000-0000-4000-8000-000000000002', entityIds: ['e1'] }] };
-    expect(notifyOutbox('model.lib_changed', p)).toEqual({ bizKey: 'lib:00000000-0000-4000-8000-000000000001:4', topic: 'model.lib_changed', payload: p });
-    expect(parseNotifyPayload('model.lib_changed', p)).toEqual(p);
-    expect(parseNotifyPayload('model.lib_changed', { ...p, targets: [{ areaId: 'x', entityIds: [] }] })).toBeNull();
-    expect(NOTIFY_TOPICS).toContain('model.lib_changed');
+    expect(LIB_CHANGED_TOPIC).toBe('model.lib_changed');
+    expect(libChangedBizKey(p)).toBe('lib:00000000-0000-4000-8000-000000000001:4');
+    expect(parseLibChangedPayload(p)).toEqual(p);
+    expect(parseLibChangedPayload({ ...p, targets: [{ areaId: 'x', entityIds: [] }] })).toBeNull();
+    expect(parseLibChangedPayload({ ...p, targets: [] })).toBeNull();
+    // 처리기가 없는 토픽을 쓰면 worker가 알림 없이 전달 완료로 표시한다 — 발행 가능 목록 · 처리기 맵에 아직 없다
+    expect(NOTIFY_TOPICS as readonly string[]).not.toContain('model.lib_changed');
+    expect(OUTBOX_TOPICS as readonly string[]).not.toContain('model.lib_changed');
   });
 });
 

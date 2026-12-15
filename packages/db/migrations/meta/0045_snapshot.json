@@ -4965,7 +4965,7 @@
         },
         "events_topic_ck": {
           "name": "events_topic_ck",
-          "value": "\"outbox\".\"events\".\"topic\" in ('appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request', 'model.lib_changed')"
+          "value": "\"outbox\".\"events\".\"topic\" in ('appr.notify', 'dict.applied', 'intake.read', 'model.work', 'model.restore_all', 'job.done', 'auth.break_glass', 'org.admin_request')"
         },
         "events_biz_key_ck": {
           "name": "events_biz_key_ck",
