@@ -159,7 +159,7 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
       const b = await act('tbiz', id, 'approve', 2);
       expect(b.status, JSON.stringify(b.body)).toBe(200);
       expect(b.body).toMatchObject({ step: 'final' });
-      expect((b.body.history as Array<{ label: string }>).map((x) => x.label)).toEqual(['신청', 'DA 승인', '업무 검토 승인']);
+      expect((b.body.history as Array<{ label: string }>).map((x) => x.label)).toEqual(['신청', 'DA 승인', '업무 담당자 승인']); // F-1509 — 목업 STEP_ROLE.biz
       const f = await act('town', id, 'approve', 3);
       expect(f.status, JSON.stringify(f.body)).toBe(200);
       expect(f.body).toMatchObject({ step: 'done' });

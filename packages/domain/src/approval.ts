@@ -91,7 +91,8 @@ export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
   switch (act) {
     case 'approve':
       // 최종 단계 = 목업 approvals.html 905줄 `${stepRole(d.step)} 승인` · app.js 49줄 STEP_ROLE.final ‘기관 담당자’(F-1465) — 대리면 화면이 apprProxySuffix를 붙인다
-      return step === 'final' ? '기관 담당자 승인' : `${s} 승인`;
+      // 업무 검토 단계 = 목업 STEP_ROLE.biz ‘업무 담당자’ + ‘승인’(F-1509 · D-159 ⑭ — 목업이 사양). rules daIds · bizIds는 단계 + ‘승인’ 글자로 찾으므로 판정은 같다
+      return step === 'final' ? '기관 담당자 승인' : step === 'biz' ? '업무 담당자 승인' : `${s} 승인`;
     case 'reject':
       return '반려'; // 목업 approvals.html 940줄 글자 그대로(F-1439) — 단계 접두 없음, 대리면 화면이 apprProxySuffix(‘ (대리 — 원 담당자)’)를 붙인다. ‘승인’이 없어 daIds · bizIds에 걸리지 않는다
     case 'reject_items':

@@ -227,7 +227,7 @@ describe('결재 전이 — 허용', () => {
     const a = apprTransition(ctx, modelDoc({ line }), { act: 'approve', rev: 7 }, U('tda'));
     expect(a).toMatchObject({ ok: true, to: 'biz', effects: ['notify'] });
     const b = apprTransition(ctx, modelDoc({ line, step: 'biz', hist: daDone }), { act: 'approve', rev: 7 }, U('tbiz'));
-    expect(b).toMatchObject({ ok: true, to: 'final', hist: { act: '업무 검토 승인' } });
+    expect(b).toMatchObject({ ok: true, to: 'final', hist: { act: '업무 담당자 승인' } }); // domain apprActLabel(F-1509 · D-159 ⑭ — 목업 STEP_ROLE.biz)
     const f = apprTransition(ctx, modelDoc({ line, step: 'final', hist: [...daDone, { step: 'biz', act: '업무 검토 승인', whoId: 'tbiz' }] }), { act: 'approve', rev: 7 }, U('town'));
     expect(f).toMatchObject({ ok: true, to: 'done', effects: ['model.confirm', 'notify'], modelVersion: 'confirmed' });
   });

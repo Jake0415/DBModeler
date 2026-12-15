@@ -16,6 +16,25 @@ const lineWith = (file: string, anchor: string): string => {
   return hits[0]!;
 };
 
+/** model.html 작성 상태 감사 경로 — 시작 표지(꼭 한 곳) ~ 그 뒤 첫 끝 표지 사이가 그 경로의 블록 */
+type AuditPath = { name: string; st: 'done' | 'doing'; start: string; end: string };
+const WORK_AUDIT_PATHS: readonly AuditPath[] = [
+  { name: '편집 시작 확인(workAsk) — 풀기', st: 'doing', start: 'const workAsk = ', end: 'return true; };' },
+  { name: '[작업 완료 풀기] 버튼', st: 'doing', start: "if (w.st === 'done') { if (workSet(AREA, 'doing'))", end: '\n' },
+  { name: '[작업 완료 표시] 버튼 확인 뒤', st: 'done', start: "if (!workSet(AREA, 'done'))", end: 'approversFor(' },
+  { name: '작업 완료 뒤 편집 저장(wsPrev) — 풀기', st: 'doing', start: 'let wsPrev = null;', end: 'if (!wrote) { saveFailed' },
+];
+const pathBlock = (src: string, p: AuditPath): string => {
+  const i = src.indexOf(p.start);
+  expect(i, `${p.name} 시작 표지`).toBeGreaterThanOrEqual(0);
+  expect(src.indexOf(p.start, i + 1), `${p.name} 시작 표지는 한 곳`).toBe(-1);
+  const j = src.indexOf(p.end, i + p.start.length);
+  expect(j, `${p.name} 끝 표지`).toBeGreaterThan(i);
+  return src.slice(i, j);
+};
+const auditCount = (src: string, st: AuditPath['st']): number => src.split(`pushAudit({ act: '${WORK_AUDIT_ACTS[st]}'`).length - 1;
+const auditInPath = (src: string, p: AuditPath): number => auditCount(pathBlock(src, p), p.st);
+
 describe('작성 상태 값 · 이름', () => {
   it('[BH-model-528] 상태 = todo · doing · done, 이름은 목업 WORK_NAME(app.js 697)과 글자까지 같다', () => {
     expect(WORK_STS).toEqual(['todo', 'doing', 'done']);
@@ -74,14 +93,21 @@ describe('작성 상태 기록 · 요청 · 감사', () => {
     for (const [body, field] of bad) expect(checkWorkSetBody(body), JSON.stringify(body)).toEqual({ ok: false, field });
   });
 
-  it('[BH-model-534] 감사 act — 작업 완료 표시 · 작업 완료 풀기(model.html 345 · 354 · 362 pushAudit 문구 그대로)', () => {
+  it('[BH-model-534] 감사 act — 작업 완료 표시 · 작업 완료 풀기(model.html 경로 넷 — 편집 시작 · 풀기 버튼 · 표시 버튼 · 편집 저장 — 각 블록의 pushAudit 문구 그대로, 줄 번호가 아니라 경로 내용으로 찾는다)', () => {
     expect(WORK_AUDIT_ACTS).toEqual({ done: '작업 완료 표시', doing: '작업 완료 풀기' });
     expect(workAuditAct('done')).toBe('작업 완료 표시');
     expect(workAuditAct('doing')).toBe('작업 완료 풀기');
-    const html = mock('model.html');
-    expect(html[361]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.done}'`);
-    expect(html[353]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
-    expect(html[344]).toContain(`pushAudit({ act: '${WORK_AUDIT_ACTS.doing}'`);
+    const html = mock('model.html').join('\n');
+    // 경로마다 그 블록(시작 표지 ~ 끝 표지)을 찾아 그 안에 해당 act의 pushAudit가 꼭 하나 있는지 본다(TP5001-07 — 한 경로를 빼도 다른 경로로 통과하지 않게)
+    for (const p of WORK_AUDIT_PATHS) expect(auditInPath(html, p), p.name).toBe(1);
+    expect(auditCount(html, 'done'), 'model.html 전체 작업 완료 표시').toBe(1);
+    expect(auditCount(html, 'doing'), 'model.html 전체 작업 완료 풀기').toBe(3);
+    // 시험이 약하지 않은지: 경로 하나에서만 pushAudit를 뺀 사본은 그 경로에서 실패한다
+    for (const p of WORK_AUDIT_PATHS) {
+      const cut = html.replace(pathBlock(html, p), pathBlock(html, p).replace(`pushAudit({ act: '${WORK_AUDIT_ACTS[p.st]}'`, 'void ({ act: \'x\''));
+      expect(auditInPath(cut, p), `${p.name} 빼면`).toBe(0);
+      for (const q of WORK_AUDIT_PATHS) if (q !== p) expect(auditInPath(cut, q), `${p.name} 빼도 ${q.name}`).toBe(1);
+    }
   });
 
   it('[BH-model-532] 거부 이유 · 오류 코드 — 삭제 · 보관 · 결재 중 · 확정, rev 다름은 CONFLICT_STALE_REVISION(이미 있는 코드)', () => {
