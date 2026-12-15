@@ -1679,3 +1679,5 @@
 | F-1678 | [속도] 215 · 214 병합 G4에서 apps/web/test/shell-p3-705-ui.test.ts BH-_shell-043 · 044 · 052(단축키 창 한 글자 단축키 체크) 1건 실패 — 단독 재실행 16/16 통과, 부하 때 불안정. F-1671과 함께. | 낮음 | FE | P6 |
 | F-1679 | [TP5405-06] apps/web/src/pages/model/panel/entityW2.ts:170 — 서브타입 저장 검증 입력이 문서에 없는 하위 id까지 걸러 버튼이 켜져도 서버가 missing으로 거부할 수 있음. 서버와 같이 삭제 표시된 하위만 제외. | 중간 | FE | P6 |
 | F-1680 | [TP5212-12] e2e/scenarios/s29-dbcat-c3.spec.ts:508 — 상세 응답 대기의 `includes(.../table)`가 목록 `/tables`에도 맞음. pathname을 상세 경로와 정확히 비교. | 중간 | 역할 시나리오 QA | 216 뒤 212 fixme 풀 때 함께 |
+| F-1681 | [TP5303-03] apps/web/src/pages/dict-history/CompareDialog.tsx:115 — 내려받기 400 VALIDATION_FORMAT의 field a|b를 해당 시점 칸 오류로 연결(지금은 하단 메시지만). | 중간 | FE | P6 |
+| F-1682 | [TP5303-01 기각분] 사전 시점 비교 창에 임의 시각 직접 입력(마이크로초)이 필요한지 — 목업은 공표 시점 select만. 서버는 임의 시점을 받음. UX가 필요하다고 판단하면 목업 · 화면에 추가. | 낮음 | UX | P6 |
