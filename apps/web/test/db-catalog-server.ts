@@ -1,6 +1,6 @@
 // DB 카탈로그 가짜 서버 — 모양은 계약 조각(packages/api-client/contract/fragments/dbcat.openapi.json). 시스템 · 인증은 catalogServer가 답한다.
 // 서버(T-P5-203)가 아직 없어 화면 시험은 이 응답만 정하는 서버로 실제 앱을 그린다.
-import { dbcatWriteGate } from '@neodb/domain';
+import { DBCAT_IMPORT_WHY, dbcatWriteGate } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import type { System } from '@neodb/api-client';
 import type {
@@ -55,6 +55,7 @@ export const preview = (o: Partial<DbcatPreview> = {}): DbcatPreview => ({
   id: '00000000-0000-4000-8000-000000000001',
   sourceId: 'SRC-RQMS-OP',
   status: 'ready',
+  method: 'file',
   fingerprint: 'SRC-RQMS-OP|RQMS',
   files: [
     { name: 'tables.csv', size: 1024, sha256: 'a' },
@@ -197,13 +198,25 @@ export function fakeDbcat(
     const s = systems.find((x) => x.code === code)!;
     return { code, name: s.name, dbms: s.dbms as 'Oracle', off: life(code) === 'off', deleted: life(code) === 'deleted' };
   };
+  // 가져오기 표시 판정(계약 DbcatImportGate · C3 §1 3단) — 역할 없음 → role=false, 담당 밖 · 사용 중지 → 흐리게 + why
+  const importGate = (code: string): DbcatSourceList['perms']['import'] => {
+    if (!canUser(ctx, actor, 'dbcat.import')) return { role: false, why: DBCAT_IMPORT_WHY.role };
+    if (!canUser(ctx, actor, 'dbcat.import', { system: code })) return { role: true, why: DBCAT_IMPORT_WHY.scope };
+    return { role: true, why: null };
+  };
   const listOf = (code: string): DbcatSourceList => {
     const r = sysRef(code);
     const items = st.sources[code] ?? [];
     const can = canUser(ctx, actor, 'dbcat.collect', { system: code });
     const first = items[0];
     const g = dbcatWriteGate({ action: 'collect', can, sys: r, sourceStatus: first?.status ?? null });
-    return { sys: r, items, picked: items.find((x) => x.snapCount > 0)?.id ?? first?.id ?? null, perms: { collect: g.ok ? { ok: true, reason: null, why: null } : { ok: false, reason: g.reason, why: g.why }, source: canUser(ctx, actor, 'dbcat.source') } };
+    return { sys: r, items, picked: items.find((x) => x.snapCount > 0)?.id ?? first?.id ?? null, perms: {
+        collect: g.ok ? { ok: true, reason: null, why: null } : { ok: false, reason: g.reason, why: g.why },
+        source: canUser(ctx, actor, 'dbcat.source'),
+        import: importGate(code),
+        archive: canUser(ctx, actor, 'dbcat.archive'),
+      },
+    };
   };
   const responder: Responder = async (url, init) => {
     const method = init.method ?? 'GET';
