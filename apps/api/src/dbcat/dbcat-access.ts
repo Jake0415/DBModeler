@@ -48,6 +48,15 @@ export function gateSystem(actor: Actor, pid: PermId, code: string, exists: bool
   if (d) throw deny(d, action, pid, code);
 }
 
+/**
+ * 조회 판정(TP5203-01 · CAT-9) — 시스템 행이 없으면(영구 삭제) 보관된 원천 · 판은 C1 조회에서 보이지 않는다:
+ * 범위 안(기관 전체 조회 포함) 404 NOT_FOUND · 범위 밖 403 FORBIDDEN_SCOPE(원천 목록 dbcatListSources와 같은 판정). 보관 열람은 C3 화면 몫.
+ */
+export async function gateView(db: Q, actor: Actor, pid: PermId, code: string, action: string): Promise<void> {
+  const s = await sysState(db, code);
+  gateSystem(actor, pid, code, !!s, action);
+}
+
 /** 그 시스템 범위의 권한 판정만(표시용 — 던지지 않음) */
 export const canOn = (actor: Actor, pid: PermId, code: string): boolean => canUser(rulesCtx(), actor, pid, { system: code });
 

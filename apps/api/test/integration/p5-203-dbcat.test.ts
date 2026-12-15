@@ -8,6 +8,7 @@ import { schema } from '@neodb/db';
 import type { Role } from '@neodb/domain';
 import { dbcatUploadLimits } from '../../src/dbcat/dbcat-upload.js';
 import { runDbcatPreview } from '../../../worker/src/dbcat/read-preview.js';
+import { purgeDbcatPreviews } from '../../../worker/src/dbcat/purge.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
@@ -370,6 +371,124 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
         expect(r.status, u).toBe(403);
         expect(r.body, u).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
       }
+    });
+  });
+
+  describe('수정 1 — 리뷰 1(TP5203-01 · 03 · 05 · 06)', () => {
+    /** 동기화 지점 — 잠금을 기다리는 요청이 n개가 될 때까지(고정 대기 없음, 10초 넘으면 실패) */
+    const waitLocks = async (n: number) => {
+      const until = Date.now() + 10_000;
+      for (;;) {
+        const r = await O('select count(*)::int n from pg_locks where not granted');
+        if ((r.rows[0] as { n: number }).n >= n) return;
+        if (Date.now() > until) throw new Error(`잠금 대기 ${n}개를 기다리다 시간 초과`);
+        await new Promise((res) => setImmediate(res));
+      }
+    };
+    const filesOf = async (id: unknown) => ((await O('select files from dbcat.previews where id = $1', [id])).rows[0] as { files: Array<{ key: string; sha256: string }> }).files;
+    const onDisk = (key: string) => fs.existsSync(path.join(files, key));
+    const save = (p: Reply, idem: string) => req('POST', `/dbcat/sources/${SRC}/snapshots`, { who: 'tda', body: { previewId: p.body.id, fingerprint: p.body.fingerprint }, idem });
+
+    it('TP5203-06 판 저장 ‖ 버리기 — 미리보기 행 잠금으로 직렬화되어 한쪽만 성공(버리기 먼저 → 저장 404, 저장 먼저 → 버리기 404)', async () => {
+      for (const first of ['discard', 'save'] as const) {
+        const p = await upload('tda', three());
+        expect(p.status).toBe(201);
+        const n0 = await snapCount();
+        const hold = await pg.owner.pool.connect();
+        try {
+          await hold.query('begin');
+          await hold.query('select 1 from dbcat.previews where id = $1 for update', [p.body.id]);
+          const a = first === 'discard' ? req('DELETE', `/dbcat/previews/${p.body.id}`, { who: 'tda' }) : save(p, `s-race-${first}`);
+          await waitLocks(1);
+          const b = first === 'discard' ? save(p, `s-race-${first}`) : req('DELETE', `/dbcat/previews/${p.body.id}`, { who: 'tda' });
+          await waitLocks(2);
+          await hold.query('commit');
+          const [ra, rb] = await Promise.all([a, b]);
+          const [s, d] = first === 'discard' ? [rb, ra] : [ra, rb];
+          if (first === 'discard') {
+            expect(d.status, JSON.stringify(d.body)).toBe(204);
+            expect(s.status, JSON.stringify(s.body)).toBe(404);
+            expect(await snapCount()).toBe(n0);
+          } else {
+            expect(s.status, JSON.stringify(s.body)).toBe(201);
+            expect(d.status).toBe(404);
+            expect(await snapCount()).toBe(n0 + 1);
+          }
+        } finally {
+          hold.release();
+        }
+      }
+    });
+
+    it('TP5203-03 CSV를 읽는 중 원천 스키마가 바뀌면 새 스키마로 다시 판정하지 않고 결과를 버린다 — 409 DBCAT_PREVIEW_CHANGED · 미리보기 없음', async () => {
+      const n0 = (await O('select count(*)::int n from dbcat.previews')).rows[0] as { n: number };
+      const hold = await pg.owner.pool.connect();
+      try {
+        await hold.query('begin');
+        await hold.query('select 1 from dbcat.sources where id = $1 for update', [SRC]);
+        const up = upload('tda', three());
+        await waitLocks(1); // 읽기 · 판정을 마치고 원천 잠금을 기다리는 중
+        await hold.query("update dbcat.sources set schemas = '{RQMS,RQMS_HIST}' where id = $1", [SRC]);
+        await hold.query('commit');
+        const r = await up;
+        expect(r.status, JSON.stringify(r.body)).toBe(409);
+        expect(r.body).toMatchObject({ code: 'DBCAT_PREVIEW_CHANGED', detail: { preview: 'SRC-RQMS-OP|RQMS', current: 'SRC-RQMS-OP|RQMS|RQMS_HIST' } });
+        expect((await O('select count(*)::int n from dbcat.previews')).rows[0]).toEqual(n0);
+      } finally {
+        hold.release();
+        await O("update dbcat.sources set schemas = '{RQMS}' where id = $1", [SRC]);
+      }
+      expect((await upload('tda', three())).status).toBe(201);
+    });
+
+    it('TP5203-05 주기 정리 — 만료 미리보기를 지우고, 가리키는 곳(다른 미리보기 · 판 해시)이 없는 올린 파일만 지운다 · 버리기도 파일을 지운다', async () => {
+      const u = (tag: string) => ({ name: 't.csv', data: `${T}RQMS,${tag},TABLE,,\n` });
+      const rest = three().slice(1);
+      const a = await upload('tda', [u('PURGE_1'), ...rest]);
+      const b = await upload('tda', [u('PURGE_1'), { name: 't2.csv', data: `${T}RQMS,PURGE_2,TABLE,,\n` }, ...rest]);
+      expect([a.status, b.status]).toEqual([201, 201]);
+      const fa = await filesOf(a.body.id), fb = await filesOf(b.body.id);
+      expect(fa[0]!.key).toBe(fb[0]!.key);
+      for (const f of [...fa, ...fb]) expect(onDisk(f.key), f.key).toBe(true);
+      await O("update dbcat.previews set expires_at = now() - interval '1 minute' where id = $1", [a.body.id]);
+      expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 1, files: 0 });
+      expect((await O('select 1 from dbcat.previews where id = $1', [a.body.id])).rowCount).toBe(0);
+      expect(onDisk(fa[0]!.key)).toBe(true); // 아직 b가 가리킨다
+      await O("update dbcat.previews set expires_at = now() - interval '1 minute' where id = $1", [b.body.id]);
+      expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 1, files: 2 });
+      expect([onDisk(fb[0]!.key), onDisk(fb[1]!.key)]).toEqual([false, false]);
+      for (const f of fb.slice(2)) expect(onDisk(f.key), `판이 가리키는 ${f.key}`).toBe(true);
+      expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 0, files: 0 });
+      // 버리기 — 지운 뒤 가리키는 곳이 없는 파일은 바로 지운다
+      const c = await upload('tda', [u('PURGE_3'), ...rest]);
+      const fc = await filesOf(c.body.id);
+      expect((await req('DELETE', `/dbcat/previews/${c.body.id}`, { who: 'tda' })).status).toBe(204);
+      expect(onDisk(fc[0]!.key)).toBe(false);
+      expect(onDisk(fc[1]!.key)).toBe(true);
+    });
+
+    it('TP5203-01 CAT-9 — 영구 삭제된 시스템의 보관 판은 C1 조회(이력 · 목록 · 상세 · 비교 · 미리보기)에서 막는다: 기관 전체 조회 404, 범위 밖 403', async () => {
+      await O("insert into catalog.systems (code, name, dbms, schema_name) values ('GONE', '없앨시스템', 'Oracle', 'GONE')");
+      expect((await req('POST', '/systems/GONE/dbcat/sources', { who: 'tadm', body: { env: '운영', schemas: ['GONE'] }, idem: 'k-gone' })).status).toBe(201);
+      const g = three().map((f) => ({ name: f.name, data: f.data.replace(/RQMS/g, 'GONE') }));
+      const p = await upload('tadm', g, 'p-gone-1', 'SRC-GONE-OP');
+      expect(p.status, JSON.stringify(p.body)).toBe(201);
+      const s = await req('POST', '/dbcat/sources/SRC-GONE-OP/snapshots', { who: 'tadm', body: { previewId: p.body.id, fingerprint: p.body.fingerprint }, idem: 's-gone' });
+      expect(s.status, JSON.stringify(s.body)).toBe(201);
+      const p2 = await upload('tadm', g, 'p-gone-2', 'SRC-GONE-OP');
+      const urls = ['/dbcat/sources/SRC-GONE-OP/snapshots', '/dbcat/snapshots/CAT-GONE-OP-1/tables', '/dbcat/snapshots/CAT-GONE-OP-1/table?schema=GONE&name=RQRM_M', '/dbcat/snapshots/CAT-GONE-OP-1/diff?from=CAT-GONE-OP-1'];
+      for (const who of ['tadm', 'town']) for (const x of urls) expect((await req('GET', x, { who })).status, `${who} ${x}`).toBe(200);
+      expect((await req('GET', `/dbcat/previews/${p2.body.id}`, { who: 'tadm' })).status).toBe(200);
+      await O("delete from catalog.systems where code = 'GONE'");
+      for (const who of ['tadm', 'town']) for (const x of urls) {
+        const r = await req('GET', x, { who });
+        expect(r.status, `${who} ${x}`).toBe(404);
+        expect(r.body).toMatchObject({ code: 'NOT_FOUND' });
+      }
+      for (const x of urls) expect((await req('GET', x, { who: 'taud' })).body, x).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
+      expect((await req('GET', `/dbcat/previews/${p2.body.id}`, { who: 'tadm' })).status).toBe(404);
+      // 판은 지우지 않고 보관(CAT-9)
+      expect((await O("select count(*)::int n from dbcat.snapshots where source_id = 'SRC-GONE-OP'")).rows[0]).toEqual({ n: 1 });
     });
   });
 

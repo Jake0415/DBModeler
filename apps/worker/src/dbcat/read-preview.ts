@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { and, eq } from 'drizzle-orm';
 import { schema, type Db } from '@neodb/db';
-import { DBCAT_LIMIT, dbcatDecode, type DbcatCsvRow, type DbcatDbms } from '@neodb/domain';
+import { DBCAT_LIMIT, dbcatDecode, dbcatFingerprint, type DbcatCsvRow, type DbcatDbms } from '@neodb/domain';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from '../jobs/registry.js';
 import { keyPath } from '../intake/read-model-def.js';
 import { streamXlsxRows, XlsxReadError, type ReadLimits } from '../intake/xlsx-reader.js';
@@ -47,10 +47,36 @@ export async function readXlsxRows(file: string, o: { limits: ReadLimits; rowsMa
   return seen - 1 > o.rowsMax ? { rows, over: seen - 1 } : { rows };
 }
 
-/** CSV 파일 하나 → 글 또는 읽지 못한 이유 */
-async function readCsv(file: string): Promise<{ text: string } | { err: string }> {
-  const d = dbcatDecode(new Uint8Array(await fs.promises.readFile(file)));
-  return 'err' in d ? { err: d.err } : { text: d.text };
+/**
+ * CSV 파일 하나 → 글 또는 읽지 못한 이유(TP5203-04 — api dbcat-files readCsvBounded와 같은 셈, 바꾸면 함께).
+ * 읽으면서 원본 데이터 행을 세어 머리 + rowsMax + 1행까지만 모으고 나머지는 세기만 한다(따옴표 안 줄바꿈 · 빈 줄은 행이 아님).
+ * UTF-8 · CP949 모두 `"` · 줄바꿈은 한 바이트라 바이트로 센다. 넘으면 over = 실제 데이터 행 수.
+ */
+export async function readCsvBounded(file: string, rowsMax: number): Promise<{ text: string; over?: number } | { err: string }> {
+  const keep: Buffer[] = [];
+  let full = true;
+  let n = -1;
+  let inQ = false;
+  let filled = false;
+  for await (const chunk of fs.createReadStream(file)) {
+    const b = chunk as Buffer;
+    let cut = -1;
+    for (let i = 0; i < b.length; i++) {
+      const c = b[i]!;
+      if (c === 0x22) { inQ = !inQ; filled = true; }
+      else if (c === 0x0a && !inQ) {
+        if (filled) { n++; if (full && cut < 0 && n === rowsMax + 1) cut = i + 1; }
+        filled = false;
+      } else if (c !== 0x20 && c !== 0x09 && c !== 0x0d) filled = true;
+    }
+    if (full) {
+      if (cut >= 0) { keep.push(b.subarray(0, cut)); full = false; } else keep.push(b);
+    }
+  }
+  if (filled) n++;
+  const d = dbcatDecode(new Uint8Array(Buffer.concat(keep)));
+  if ('err' in d) return { err: d.err };
+  return n > rowsMax ? { text: d.text, over: n } : { text: d.text };
 }
 
 /** 미리보기 하나 읽기 — 작업 처리기 · 시험이 부른다 */
@@ -62,15 +88,24 @@ export async function runDbcatPreview(deps: DbcatReadDeps, previewId: string, o:
     if (!src) throw new Error(`원천 ${p.sourceId}이 없습니다`);
     const rowsMax = deps.rowsMax ?? DBCAT_LIMIT.rows;
     const limits = deps.limits ?? DBCAT_XLSX_LIMITS;
+    const src0 = { id: src.id, dbms: src.dbms as DbcatDbms, schemas: src.schemas };
+    // 판정은 미리보기를 만든 때의 원천 지문에 묶인다(R-04 · TP5203-03) — 그사이 원천 스키마가 바뀌었으면 읽지 않고 failed(다시 올리면 새 스키마로)
+    if (dbcatFingerprint(src0) !== p.fingerprint) return await markChanged(deps, previewId);
     const files: DbcatReadFile[] = [];
     for (const f of p.files as StoredFile[]) {
       const at = keyPath(deps.filesDir, f.key);
-      const r = /\.xlsx$/i.test(f.key) ? await readXlsxRows(at, { limits, rowsMax, signal: o.signal }) : await readCsv(at);
+      const r = /\.xlsx$/i.test(f.key) ? await readXlsxRows(at, { limits, rowsMax, signal: o.signal }) : await readCsvBounded(at, rowsMax);
       files.push({ name: f.name, size: f.size, ...r });
     }
-    const j = judgeFiles(files, { id: src.id, dbms: src.dbms as DbcatDbms, schemas: src.schemas }, rowsMax);
-    const done = await deps.db.update(PRV).set({ status: 'ready', result: j.result, data: j.data, updatedAt: new Date() })
-      .where(and(eq(PRV.id, previewId), eq(PRV.status, 'reading'))).returning({ id: PRV.id });
+    const j = judgeFiles(files, src0, rowsMax);
+    // 읽는 동안 스키마가 바뀌었으면 결과를 버린다 — 원천 행을 공유 잠금하고(스키마 변경은 FOR UPDATE) 지문이 그대로일 때만 ready
+    const done = await deps.db.transaction(async (tx) => {
+      const [cur] = await tx.select({ schemas: SRC.schemas }).from(SRC).where(eq(SRC.id, src.id)).for('share');
+      if (!cur || dbcatFingerprint({ id: src.id, schemas: cur.schemas }) !== p.fingerprint) return null;
+      return tx.update(PRV).set({ status: 'ready', result: j.result, data: j.data, updatedAt: new Date() })
+        .where(and(eq(PRV.id, previewId), eq(PRV.status, 'reading'))).returning({ id: PRV.id });
+    });
+    if (!done) return await markChanged(deps, previewId);
     deps.log?.info('카탈로그 미리보기 읽음', { previewId, ok: j.result.ok, blocks: j.result.blocks.length, counts: j.result.counts });
     return done.length ? 'ready' : 'skipped';
   } catch (e) {
@@ -83,6 +118,14 @@ export async function runDbcatPreview(deps: DbcatReadDeps, previewId: string, o:
     }
     throw e;
   }
+}
+
+/** 원천 지문이 바뀐 미리보기 → failed(DBCAT_PREVIEW_CHANGED) */
+async function markChanged(deps: DbcatReadDeps, previewId: string): Promise<DbcatReadOutcome> {
+  const done = await deps.db.update(PRV).set({ status: 'failed', errorCode: 'DBCAT_PREVIEW_CHANGED', result: { blocks: ['원천 스키마가 바뀌었습니다 — 파일을 다시 올리세요'] }, updatedAt: new Date() })
+    .where(and(eq(PRV.id, previewId), eq(PRV.status, 'reading'))).returning({ id: PRV.id });
+  deps.log?.warn('카탈로그 미리보기 — 원천 지문이 바뀌어 결과를 버림', { previewId });
+  return done.length ? 'failed' : 'skipped';
 }
 
 export interface DbcatReadJobData { previewId: string }

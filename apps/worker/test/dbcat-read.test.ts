@@ -6,6 +6,7 @@ import type { JobSender } from '../src/jobs/registry.js';
 import { createIntakeOutboxHandler, createIntakeReadJob } from '../src/intake/read-model-def.js';
 import { createDbcatReadJob, DBCAT_READ_JOB, DBCAT_XLSX_LIMITS, enqueueDbcatPreview, readXlsxRows, runDbcatPreview } from '../src/dbcat/read-preview.js';
 import { judgeFiles } from '../src/dbcat/judge.js';
+import { createDbcatPurgeJob, DBCAT_PREVIEW_PURGE, DBCAT_PREVIEW_PURGE_CRON, fileLockName } from '../src/dbcat/purge.js';
 import { tmpDir, writeBigBook, writeBook, writeZip } from './xlsx-helpers.js';
 
 // T-P5-203 — DB 카탈로그 엑셀 읽기(worker): 첫 시트 → 행 배열(빈 칸 채움) · 행 상한(메모리 — 상한 + 1행만 모음) · 읽기 오류 · 엑셀 = CSV 같은 판정 · outbox 갈래 · 작업 정의.
@@ -86,6 +87,13 @@ describe('outbox 갈래 · 작업 정의', () => {
     await expect(noBranch(ev({ dbcatPreviewId: ID }), {})).rejects.toThrow('연결되지 않았습니다');
   });
 
+  it('미리보기 주기 정리 작업 정의(TP5203-05) — 이름 · 10분 cron · 재시도 2', () => {
+    const job = createDbcatPurgeJob(() => { throw new Error('x'); });
+    expect(job).toMatchObject({ name: DBCAT_PREVIEW_PURGE, cron: DBCAT_PREVIEW_PURGE_CRON, retry: { limit: 2 } });
+    expect(DBCAT_PREVIEW_PURGE_CRON).toBe('*/10 * * * *');
+    expect(fileLockName('uploads/2026/12/a.csv')).toBe('dbcat.file:uploads/2026/12/a.csv');
+  });
+
   it('reading인 미리보기만 읽기 작업을 넣는다(singletonKey = 미리보기 id) · 작업 정의(재시도 1 · 업무 키)', async () => {
     const job = createDbcatReadJob(() => { throw new Error('x'); });
     expect(job.name).toBe(DBCAT_READ_JOB);
@@ -109,13 +117,18 @@ describe('outbox 갈래 · 작업 정의', () => {
 
 describe('읽기 작업 — 결과 쓰기 · 실패 처리(가짜 DB)', () => {
   /** select(미리보기 · 원천) · update(set → where → returning) 흉내 — 쓴 값을 모은다 */
-  const fake = (files: Array<{ name: string; size: number; sha256: string; key: string }>) => {
+  /** schemas = 원천 스키마가 select마다 차례로 바뀌는 모양(읽기 시작 · 결과 쓰기 직전) — 미리보기 지문은 RQMS로 만든 것 */
+  const fake = (files: Array<{ name: string; size: number; sha256: string; key: string }>, schemas: string[][] = [['RQMS']]) => {
     const sets: Array<Record<string, unknown>> = [];
+    let k = 0;
+    const src = () => [{ id: SRC.id, dbms: 'Oracle', schemas: schemas[Math.min(k++, schemas.length - 1)] }];
+    const rows = (t: unknown) => (t === schema.dbcatPreviews ? [{ id: ID, status: 'reading', sourceId: SRC.id, fingerprint: 'SRC-RQMS-OP|RQMS', files }] : src());
     const db = {
-      select: () => ({ from: (t: unknown) => ({ where: async () => (t === schema.dbcatPreviews ? [{ id: ID, status: 'reading', sourceId: SRC.id, files }] : [{ id: SRC.id, dbms: 'Oracle', schemas: ['RQMS'] }]) }) }),
+      select: () => ({ from: (t: unknown) => ({ where: () => { const r = Promise.resolve().then(() => rows(t)); return Object.assign(r, { for: async () => r }); } }) }),
       update: () => ({ set: (v: Record<string, unknown>) => ({ where: () => { sets.push(v); return Object.assign(Promise.resolve([]), { returning: async () => [{ id: ID }] }); } }) }),
-    } as never;
-    return { db, sets };
+      transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+    } as Record<string, unknown>;
+    return { db: db as never, sets };
   };
   const put = (key: string, text: string) => { const f = path.join(t.dir, key); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
 
@@ -128,6 +141,18 @@ describe('읽기 작업 — 결과 쓰기 · 실패 처리(가짜 DB)', () => {
     expect(await runDbcatPreview({ db: f.db, filesDir: t.dir }, ID)).toBe('ready');
     expect(f.sets).toHaveLength(1);
     expect(f.sets[0]).toMatchObject({ status: 'ready', result: { ok: true, counts: { t: 2, c: 2, k: 1 }, kinds: { tables: 't.csv', columns: 'c.xlsx', cons: 'k.csv' } } });
+  });
+
+  it('R-04(TP5203-03) — 미리보기를 만든 뒤 원천 스키마가 바뀌었으면 읽지 않고 failed(DBCAT_PREVIEW_CHANGED), 읽는 중에 바뀌어도 결과를 버린다', async () => {
+    put('uploads/2026/12/t2.csv', csv(T));
+    const fl = [{ name: 't.csv', size: 1, sha256: 'a', key: 'uploads/2026/12/t2.csv' }];
+    const before = fake(fl, [['RQMS', 'RQMS_HIST']]);
+    expect(await runDbcatPreview({ db: before.db, filesDir: t.dir }, ID)).toBe('failed');
+    expect(before.sets).toEqual([expect.objectContaining({ status: 'failed', errorCode: 'DBCAT_PREVIEW_CHANGED', result: { blocks: ['원천 스키마가 바뀌었습니다 — 파일을 다시 올리세요'] } })]);
+    const during = fake(fl, [['RQMS'], ['RQMS', 'RQMS_HIST']]);
+    expect(await runDbcatPreview({ db: during.db, filesDir: t.dir }, ID)).toBe('failed');
+    expect(during.sets).toHaveLength(1);
+    expect(during.sets[0]).toMatchObject({ status: 'failed', errorCode: 'DBCAT_PREVIEW_CHANGED' });
   });
 
   it('읽다가 예상 밖 오류 — 첫 시도는 던져 재시도, 마지막 시도면 failed(FILE_UNREADABLE · 다시 올리라는 막음)', async () => {

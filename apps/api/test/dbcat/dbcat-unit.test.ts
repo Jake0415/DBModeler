@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { dbcatParse, type DbcatCsvRow } from '@neodb/domain';
 import { checkSchemasInput, parseIfMatch, systemCodeOf } from '../../src/dbcat/dbcat-sources.service.js';
-import { judgeFiles, pageQuery, previewDto, PREVIEW_TTL_MS } from '../../src/dbcat/dbcat-collect.service.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { judgeFiles, pageQuery, previewDto, PREVIEW_TTL_MS, readCsvFile } from '../../src/dbcat/dbcat-collect.service.js';
+import { readCsvBounded as workerCsv } from '../../../worker/src/dbcat/read-preview.js';
+import { fileLockName as workerLock } from '../../../worker/src/dbcat/purge.js';
+import { fileLockName } from '../../src/dbcat/dbcat-files.js';
 import { csvRowsOrNull, dbcatNumBlocks, INSERT_CHUNK } from '../../src/dbcat/dbcat-data.js';
 import { contentLengthTooLarge, dbcatUploadLimits, extOf } from '../../src/dbcat/dbcat-upload.js';
 import { throwGate } from '../../src/dbcat/dbcat-access.js';
@@ -111,5 +117,37 @@ describe('입력 검사 · 오류 모양', () => {
     expect(r.files).toEqual([{ name: 'a.xlsx', size: 1, sha256: 'a'.repeat(64) }]);
     const ok = previewDto({ ...base, status: 'ready', result: { ok: true, blocks: [], warns: [], counts: { t: 1, c: 2, k: 1 }, kinds: { tables: 't.csv' }, prevSnapshotId: null, diff: null } });
     expect(ok).toMatchObject({ ok: true, counts: { t: 1, c: 2, k: 1 }, kinds: { tables: 't.csv' } });
+  });
+});
+
+describe('CSV 행 상한은 읽는 중에 센다(TP5203-04 — 메모리 상한)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-dbcat-csv-'));
+  const put = (name: string, text: string | Buffer) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; };
+  // 데이터 5행: 따옴표 안 줄바꿈 1건(한 행) · 빈 줄 · 공백 줄은 세지 않음 · 마지막 행은 줄바꿈 없이 끝남
+  const BIG = 'SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS\r\nRQMS,A1,TABLE,"두 줄\r\n코멘트"\r\n\r\nRQMS,A2,TABLE,"따옴표 ""안"""\r\n   \r\nRQMS,A3,TABLE,\r\nRQMS,A4,TABLE,\r\nRQMS,A5,TABLE,끝';
+  it('상한을 넘으면 머리 + 상한 + 1행까지만 모으고, 실제 데이터 행 수(over)를 세어 judgeFiles가 같은 글로 막는다', async () => {
+    const f = put('big.csv', BIG);
+    const r = await readCsvFile({ tmpPath: f, name: 't.csv', size: BIG.length }, 2);
+    expect(r.over).toBe(5);
+    expect(r.text).toContain('RQMS,A3,TABLE,');
+    expect(r.text).not.toContain('A4');
+    expect(judgeFiles([r], SRC, 2).result.blocks[0]).toBe('t.csv(테이블): 데이터 행이 상한(2행)을 넘습니다 — 5행');
+  });
+  it('상한 안이면 글 전체 · over 없음(따옴표 안 줄바꿈은 행이 아니다)', async () => {
+    const f = put('ok.csv', BIG);
+    const r = await readCsvFile({ tmpPath: f, name: 't.csv', size: BIG.length }, 5);
+    expect(r.over).toBeUndefined();
+    expect(r.text).toContain('RQMS,A5,TABLE,끝');
+  });
+  it('여러 조각(64KB 넘는 파일)에서도 같은 셈 · CP949도 바이트로 센다 · api/worker 사본이 같다', async () => {
+    const rows = Array.from({ length: 30000 }, (_, i) => `RQMS,T${i},TABLE,코멘트${i}`).join('\n');
+    const f = put('many.csv', `SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS\n${rows}\n`);
+    const r = await readCsvFile({ tmpPath: f, name: 't.csv', size: 1 }, 100);
+    expect(r.over).toBe(30000);
+    expect(r.text!.split('\n').filter(Boolean)).toHaveLength(102);
+    expect(await workerCsv(f, 100)).toEqual({ text: r.text, over: 30000 });
+    expect(fileLockName('uploads/a.csv')).toBe(workerLock('uploads/a.csv')); // 주기 정리 · 올리기 · 버리기가 같은 권고 잠금
+    const cp = put('cp.csv', Buffer.from([...Buffer.from('SCHEMA_NAME,TABLE_NAME\nRQMS,'), 0xb0, 0xa1, 0x0a, ...Buffer.from('RQMS,B\n')]));
+    expect(await readCsvFile({ tmpPath: cp, name: 't.csv', size: 1 }, 1)).toMatchObject({ text: 'SCHEMA_NAME,TABLE_NAME\nRQMS,가\nRQMS,B\n', over: 2 });
   });
 });

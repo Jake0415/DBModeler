@@ -28,6 +28,7 @@ import { createCommonReadJob, enqueueCommon } from './common-read.js';
 import { createDictRediagHandler, createDictRediagJob } from './dict-rediag.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 import { createDbcatReadJob, enqueueDbcatPreview } from '../dbcat/read-preview.js';
+import { createDbcatPurgeJob } from '../dbcat/purge.js';
 
 const dbUrl = (): string => {
   const url = process.env.DATABASE_URL?.trim();
@@ -55,6 +56,8 @@ const getSender = (): JobSender => {
 const intakeRead = createIntakeReadJob(() => ({ db: appDb(), filesDir: filesDir() }));
 /** DB 카탈로그 미리보기 읽기(T-P5-203) — 엑셀(첫 시트) · CSV → domain dbcatParseRows. 엑셀 정의서 읽기와 같은 drizzle(앱 계정) */
 const dbcatRead = createDbcatReadJob(() => ({ db: appDb(), filesDir: filesDir() }));
+/** DB 카탈로그 미리보기 주기 정리(T-P5-203 수정 1 — 만료 1시간 · 참조가 끊긴 올린 파일). 10분마다 */
+const dbcatPurge = createDbcatPurgeJob(() => ({ db: appDb(), filesDir: filesDir() }));
 /** 테이블 정의서 만들기(T-P2-702) — 작업 줄 = outputs.exports 행. pg_notify 깨우기 + 1분 cron 안전망 */
 /** 산출물 작업 로그(TP2702-10) — 한 줄 JSON에 산출물 id · 실패 원인(buildOne · reclaimStale · 깨우기가 쓴다) */
 const outputsLog = createLogger();
@@ -148,6 +151,7 @@ export const productionJobs: readonly JobDefinition<never>[] = [
   mailSend as JobDefinition<never>,
   ...(expiryJobs as JobDefinition<never>[]),
   dbcatRead as JobDefinition<never>,
+  dbcatPurge as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;
