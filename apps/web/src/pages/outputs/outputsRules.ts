@@ -290,7 +290,7 @@ export function erdTitleOf(o: { system: string; area: string; kind: DdlBasisKind
 export const progressOf = (k: CardKey, kind: DdlBasisKind, label: string): string => `${k === 'erd' && kind === 'confirmed' ? '서버에서 공식 ERD를 그리는 중' : '만드는 중'}… (${label})`;
 
 /** 표준 준수검사 미리보기 요약 — 목업 compute() P.cmp. 미적용 규칙은 있을 때만, 분모 0이면 ‘미산정’ */
-export function complianceSummaryOf(c: Compliance): string {
+export function complianceSummaryOf(c: Pick<Compliance, 'rate' | 'bad' | 'ex' | 'req' | 'na'> & Partial<Compliance>): string {
   const rate = c.rate === null ? '미산정' : `${c.rate}%`;
   return `요약 · 준수율 ${rate} (미준수 ${c.bad}, 예외 ${c.ex}, 신청 중 ${c.req}, 비대상 ${c.na}${c.off ? `, 미적용 규칙 ${c.off}개` : ''})`;
 }
@@ -305,13 +305,16 @@ export const DDL_FILE_WHY = 'DDL은 파일을 보관하지 않습니다 — DDL 
 export const fileWhyOf = (x: Pick<ExportItem, 'kind'>, accessWhy: string, roles: readonly string[] = []): string =>
   accessWhy || (!canExportKind(roles, x.kind) ? PII_ROLE_WHY : '') || (x.kind === 'ddl' ? DDL_FILE_WHY : '');
 
+/** 쪽 수(ERD PDF — 서버 renderMeta.pages, 부록 포함 최종) 그대로 ‘ · N쪽’. 렌더 결과가 없으면 ''(TP5302-04) */
+export const pagesOf = (x: Pick<ExportItem, 'renderMeta'> | undefined): string => (x?.renderMeta ? ` · ${x.renderMeta.pages}쪽` : '');
+
 export function recentRowOf(x: ExportItem, areaName: string): { when: string; what: string; basis: string; by: string } {
   const d = new Date(x.at);
   const p = (n: number) => String(n).padStart(2, '0');
   const review = x.basisKind === 'review';
   return {
     when: Number.isNaN(d.getTime()) ? x.at : `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`,
-    what: `${kindName(x)}${review ? ' (검토용)' : ''}`,
+    what: `${kindName(x)}${pagesOf(x)}${review ? ' (검토용)' : ''}`,
     basis: `${areaName} · ${review ? `v${x.ver} 제출 사본 — 검토용` : `v${x.ver} 확정본`}`,
     by: x.byName ?? x.by,
   };

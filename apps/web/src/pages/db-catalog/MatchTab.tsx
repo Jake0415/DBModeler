@@ -184,7 +184,7 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
   const { snaps, L, snapId } = useSnapPick(p.src, url);
   const basis = url.basis;
   // C3 §3-1: 후보는 판 전체로(기준 모델과 상관없이). 가져오기는 최신 판에서만(C3-2)
-  const { cands, error: candsErr, retry: candsRetry } = useImportCands(p.src, snapId);
+  const { cands, error: candsErr, retry: candsRetry } = useImportCands(snapId);
   const impKeys = new Set((cands ?? []).filter((t) => !t.dup).map((t) => `${t.s}.${t.t.toUpperCase()}`));
   const impWhy = importBoxWhy(p.imp.gate, !!L && L[0]?.id === snapId, p.lock);
   const { setSel, sel } = p.imp;
@@ -208,7 +208,8 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
     },
   });
   const download = useDownload(p.onFail, () => void q.refetch());
-  const gate = useDenyGate([snaps.error, q.error], p.onNoView);
+  // 후보 조회 403(dbcat.view 회수 · 범위 밖)도 볼 권한 없음 → 페이지 접근 거부 화면(상자는 그리지 않음, C3 §1)
+  const gate = useDenyGate([snaps.error, q.error, candsErr], p.onNoView);
   if (gate.noView) return <div className="pad" aria-busy="true" />;
   if (gate.restricted) return <Restricted error={gate.restricted} />;
   if (snaps.error) return <ReadFail what="판 목록" error={snaps.error} onRetry={() => void snaps.refetch()} />;
@@ -344,8 +345,9 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
               )}
             </tbody>
           </table>
-          {!cands && candsErr && <DbOnlyFail error={candsErr} onRetry={candsRetry} />}
-          {cands && <DbOnlyBox cands={cands} gate={p.imp.gate} why={impWhy} sel={p.imp.sel} setSel={p.imp.setSel} onOpen={() => p.imp.onOpen(snapId, impWhy)} />}
+          {/* 다시 받기 실패(404 · 503 등)는 캐시에 남은 앞 후보보다 우선 — 옛 후보로 가져오지 않게(TP5216-01) */}
+          {candsErr && <DbOnlyFail error={candsErr} onRetry={candsRetry} />}
+          {!candsErr && cands && <DbOnlyBox cands={cands} gate={p.imp.gate} why={impWhy} sel={p.imp.sel} setSel={p.imp.setSel} onOpen={() => p.imp.onOpen(snapId, impWhy)} />}
           <div className="toolbar u-px-0">
             <SearchBox id="dc-mq" value={url.mq} label="테이블, 컬럼 찾기" onCommit={(v) => setUrl({ mq: v })} />
             <span role="group" aria-label="구분 필터" className="flex u-gap-8">

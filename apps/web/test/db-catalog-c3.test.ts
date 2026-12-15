@@ -1,7 +1,7 @@
 // DB 카탈로그 C3 화면 규칙(T-P5-210) — 목업 db-catalog.html(C3 부분) · 12-c3-contract §1 ~ §5 문구 · 판정
 import { describe, expect, it } from 'vitest';
 import { DBCAT_IMPORT_WHY, type ApiError } from '@neodb/domain';
-import type { Area, DbcatTableRow } from '@neodb/api-client';
+import type { Area } from '@neodb/api-client';
 import {
   ARCH_BANNER_TAIL,
   AUDIT_FAIL,
@@ -15,19 +15,17 @@ import {
   archLabel,
   areaOption,
   areaWhy,
+  candsFail,
   doneHead,
   importBoxWhy,
-  importCands,
   importConfirm,
   importFailText,
   importToast,
   isDdl,
-  physOf,
   pickFiles,
 } from '../src/pages/db-catalog/c3';
 import { isAccepted, readUrl, writeUrl } from '../src/pages/db-catalog/rules';
 
-const row = (s: string, t: string, o: Partial<DbcatTableRow> = {}): DbcatTableRow => ({ s, t, ty: 'TABLE', cm: '', cols: 2, pk: true, pt: 'N', rows: null, an: '', ...o });
 const area = (id: string, o: Partial<Area> = {}): Area =>
   ({ id, name: `영역${id}`, systemCode: 'ERP', off: false, owner: null, ownerName: null, rev: 1, description: '', reviewStep: null, submittedAt: null, tables: 0, version: { ver: 2, state: 'edit' }, ...o }) as unknown as Area;
 
@@ -53,20 +51,11 @@ describe('DDL 파일 수집(C3 §2)', () => {
 });
 
 describe('DB에만 있는 테이블 후보(C3 §3-1)', () => {
-  const src = { dbms: 'Oracle' as const, schemas: ['ERP', 'OLD'], ex: { tables: ['TMP_*'], cols: [], views: true } };
-  it('[BH-db-catalog-063] 뷰 · 제외 규칙 · 모델(작업본 · 확정본)에 있는 물리명은 빼고, 같은 이름은 앞 스키마만 후보', () => {
-    const rows = [row('OLD', 'CD_M', { cols: 3 }), row('ERP', 'CD_M', { cm: '코드', cols: 4 }), row('ERP', 'V_X', { ty: 'VIEW' }), row('ERP', 'TMP_A'), row('ERP', 'EMP_M'), row('ERP', 'PRJ_M')];
-    const phys = physOf([
-      { tables: [{ t: 'EMP_M', side: 'both' }, { t: 'NEW_T', side: 'model' }, { t: 'PRJ_M', side: 'db' }], dup: [] },
-      { tables: [], dup: [{ t: 'dup_t', keep: 'A', skip: 'B' }] },
-      undefined,
-    ]);
-    expect([...phys].sort()).toEqual(['DUP_T', 'EMP_M', 'NEW_T']);
-    expect(importCands(rows, src, phys)).toEqual([
-      { key: 'ERP.CD_M', s: 'ERP', t: 'CD_M', cm: '코드', total: 4, dup: '' },
-      { key: 'ERP.PRJ_M', s: 'ERP', t: 'PRJ_M', cm: '', total: 2, dup: '' },
-      { key: 'OLD.CD_M', s: 'OLD', t: 'CD_M', cm: '', total: 3, dup: '같은 이름이 앞 스키마 ERP에 있어 그 테이블만 가져옵니다' },
-    ]);
+  // 후보 판정(뷰 · 제외 규칙 · 같은 시스템 모든 영역 물리명 · 앞 스키마)은 서버 dbcatListImportCandidates(domain dbcatImportCands)가 한다 — F-1665 · T-P5-216.
+  it('[BH-db-catalog-063] 후보 조회 실패 글 — 404는 다시 시도 없이 판 목록 안내, 그 밖은 서버 글 + [다시 시도]', () => {
+    expect(candsFail(404, '없음')).toEqual({ text: '이 판을 찾을 수 없습니다 — 판 목록을 새로 고치세요', retry: false });
+    expect(candsFail(503, '잠시 뒤 다시')).toEqual({ text: '잠시 뒤 다시', retry: true });
+    expect(candsFail(0, '응답 없음')).toEqual({ text: '응답 없음', retry: true });
     expect(IMP_ROW).toBe('위 ‘DB에만 있는 테이블’에서 모델로 가져올 수 있음');
   });
 });

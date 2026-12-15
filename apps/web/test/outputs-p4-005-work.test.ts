@@ -39,6 +39,20 @@ describe('[BH-outputs-014] 작업본 미리보기 자료(readWorkModel)', () => 
     expect(t.rows).toEqual([['고객번호', 'CUST_NO', '번호', '2']]);
   });
 
+  it('[BH-outputs-035] TP5302-02: 준수 판정용이면 지금 사전 연결 상태(dict-links — 삭제된 용어 · 엔터티 용어)를 같이 읽고, 못 읽으면 오류', async () => {
+    vi.mocked(readWorkItems).mockResolvedValue({ entities: [], relations: [] } as never);
+    const call = vi.fn(async (op: string) => (op === 'modelVersionsGetDictLinks' ? { ok: true, data: { dictGen: 1, goneTerms: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'EMP' }] } } : { ok: true, data: { items: [], nextCursor: null } }));
+    const m = await readWorkModel({ call } as unknown as ApiClient, area, new AbortController().signal, true);
+    expect(call).toHaveBeenCalledWith('modelVersionsGetDictLinks', expect.objectContaining({ path: { areaId: 'a1', ver: 4 } }));
+    expect(m.dict).toEqual({ gone: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'EMP' }] });
+    const fail = vi.fn(async (op: string) => (op === 'modelVersionsGetDictLinks' ? { ok: false, status: 500, error: { code: 'SERVER_INTERNAL', message: 'x' } } : { ok: true, data: { items: [], nextCursor: null } }));
+    await expect(readWorkModel({ call: fail } as unknown as ApiClient, area, new AbortController().signal, true)).rejects.toThrow('x');
+    // 준수 판정이 아니면 묻지 않는다
+    const none = vi.fn(async () => ({ ok: true, data: { items: [], nextCursor: null } }));
+    expect((await readWorkModel({ call: none } as unknown as ApiClient, area, new AbortController().signal)).dict).toBeUndefined();
+    expect(none).not.toHaveBeenCalledWith('modelVersionsGetDictLinks', expect.anything());
+  });
+
   it('[BH-outputs-014] TP4005-R1: 서버 판정을 못 읽으면 문서 표시(s) 그대로', async () => {
     const ents = [{ id: 'e1', name: '고객', attrs: [{ id: 'x1', name: '고객번호', s: 'ok' }, { id: 'x2', name: '메모' }] }];
     vi.mocked(readWorkItems).mockResolvedValue({ entities: ents, relations: [] } as never);

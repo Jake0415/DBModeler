@@ -29,7 +29,7 @@ import { HistTab } from './HistTab';
 import { SourcePanel } from './SourcePanel';
 import { TableDetail, TablesTab } from './TablesTab';
 import { ConformTab, MatchTab } from './MatchTab';
-import { DBCAT_KEY, DbcatError, sourcesKey, useSources } from './queries';
+import { DBCAT_KEY, DbcatError, candsKey, sourcesKey, useSources } from './queries';
 import { ArchivePage } from './ArchivePage';
 import { ImportPanel } from './ImportBox';
 import { ARCH_BTN } from './c3';
@@ -427,6 +427,7 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                 // 제외 규칙이 바뀌면 비교 · 준수를 다시 계산해 받는다(CAT-12)
                 void qc.invalidateQueries({ queryKey: [...DBCAT_KEY, 'match'] });
                 void qc.invalidateQueries({ queryKey: [...DBCAT_KEY, 'conform'] });
+                void qc.invalidateQueries({ queryKey: candsKey() });
               }}
             />
           ) : impOpen && cur && imp ? (
