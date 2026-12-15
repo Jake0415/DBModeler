@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import type { Role } from '@neodb/domain';
@@ -465,6 +466,64 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
       expect((await req('DELETE', `/dbcat/previews/${c.body.id}`, { who: 'tda' })).status).toBe(204);
       expect(onDisk(fc[0]!.key)).toBe(false);
       expect(onDisk(fc[1]!.key)).toBe(true);
+    });
+
+    it('TP5203-11 dbcat 파일은 dbcat/ 키로만 — 모델 가져오기가 같은 파일(uploads/ 키)을 커밋 전에 쓰고 있어도 주기 정리 · 버리기가 지우지 않는다', async () => {
+      const x = await xlsxOf(T);
+      const sha = createHash('sha256').update(x).digest('hex');
+      const at = new Date();
+      const mk = `uploads/${at.getUTCFullYear()}/${String(at.getUTCMonth() + 1).padStart(2, '0')}/${sha}.xlsx`;
+      // 모델 가져오기가 같은 내용을 불변 키로 옮겼고 아직 커밋 전(묶음 행 없음)
+      fs.mkdirSync(path.dirname(path.join(files, mk)), { recursive: true });
+      fs.writeFileSync(path.join(files, mk), x);
+      const rest = three().slice(1);
+      const a = await upload('tda', [{ name: 't.xlsx', data: x }, ...rest]);
+      expect(a.status, JSON.stringify(a.body)).toBe(202);
+      const fa = await filesOf(a.body.id);
+      for (const f of fa) expect(f.key).toMatch(/^dbcat\/\d{4}\/\d{2}\/[0-9a-f]{64}\.(csv|xlsx)$/);
+      expect(onDisk(fa[0]!.key)).toBe(true);
+      await O("update dbcat.previews set expires_at = now() - interval '1 minute' where id = $1", [a.body.id]);
+      expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 1, files: 1 });
+      expect([onDisk(fa[0]!.key), onDisk(mk)]).toEqual([false, true]);
+      // 버리기
+      const b = await upload('tda', [{ name: 't.xlsx', data: x }, ...rest]);
+      expect((await req('DELETE', `/dbcat/previews/${b.body.id}`, { who: 'tda' })).status).toBe(204);
+      expect([onDisk(fa[0]!.key), onDisk(mk)]).toEqual([false, true]);
+      // dbcat/ 밖 키를 가리키는 미리보기 행이 있어도 지우지 않는다(소유가 아닌 파일)
+      const c = await upload('tda', [{ name: 't.xlsx', data: x }, ...rest]);
+      await O("update dbcat.previews set files = jsonb_build_array(jsonb_build_object('name', 't.xlsx', 'size', 1, 'sha256', $2::text, 'key', $3::text)), expires_at = now() - interval '1 minute' where id = $1", [c.body.id, sha, mk]);
+      expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 1, files: 0 });
+      expect(onDisk(mk)).toBe(true);
+    });
+
+    it('TP5203-05 파일 삭제가 실패하면 미리보기 행을 남겨 다음 정리가 다시 찾는다(주기 정리 · 버리기)', async () => {
+      const rest = three().slice(1);
+      const failOnce = () => vi.spyOn(fs.promises, 'rm').mockRejectedValueOnce(Object.assign(new Error('EBUSY: 파일을 쓰는 중'), { code: 'EBUSY' }));
+      const a = await upload('tda', [{ name: 't.csv', data: `${T}RQMS,RM_FAIL_1,TABLE,,\n` }, ...rest]);
+      const fa = await filesOf(a.body.id);
+      await O("update dbcat.previews set expires_at = now() - interval '1 minute' where id = $1", [a.body.id]);
+      const rm = failOnce();
+      try {
+        expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 0, files: 0 });
+      } finally { rm.mockRestore(); }
+      expect((await O('select 1 from dbcat.previews where id = $1', [a.body.id])).rowCount).toBe(1);
+      expect(onDisk(fa[0]!.key)).toBe(true);
+      expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 1, files: 1 });
+      expect(onDisk(fa[0]!.key)).toBe(false);
+      // 버리기 — 사용자에게는 버려졌고(204 · 다시 404), 행은 만료로 남아 주기 정리가 파일을 지운다
+      const c = await upload('tda', [{ name: 't.csv', data: `${T}RQMS,RM_FAIL_2,TABLE,,\n` }, ...rest]);
+      const fc = await filesOf(c.body.id);
+      const rm2 = failOnce();
+      try {
+        const d = await req('DELETE', `/dbcat/previews/${c.body.id}`, { who: 'tda' });
+        expect(d.status, JSON.stringify(d.body)).toBe(204);
+      } finally { rm2.mockRestore(); }
+      expect((await req('GET', `/dbcat/previews/${c.body.id}`, { who: 'tda' })).status).toBe(404);
+      expect((await req('DELETE', `/dbcat/previews/${c.body.id}`, { who: 'tda' })).status).toBe(404);
+      expect(onDisk(fc[0]!.key)).toBe(true);
+      expect((await O("select 1 from dbcat.previews where id = $1 and status = 'failed' and error_code = 'DBCAT_PREVIEW_DISCARDED' and expires_at > now()", [c.body.id])).rowCount).toBe(1);
+      expect(await purgeDbcatPreviews(pg.db, files)).toEqual({ previews: 1, files: 1 });
+      expect(onDisk(fc[0]!.key)).toBe(false);
     });
 
     it('TP5203-01 CAT-9 — 영구 삭제된 시스템의 보관 판은 C1 조회(이력 · 목록 · 상세 · 비교 · 미리보기)에서 막는다: 기관 전체 조회 404, 범위 밖 403', async () => {

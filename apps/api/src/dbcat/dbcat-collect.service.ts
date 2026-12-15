@@ -10,7 +10,7 @@ import path from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import {
-  DBCAT_FMT, dbcatCsvRows, dbcatDiff, dbcatKindOf, dbcatFingerprint, dbcatParse, dbcatSnapshotId, dbcatTypeText, dbcatWarnText, uploadFileKey,
+  DBCAT_FMT, dbcatCsvRows, dbcatDiff, dbcatKindOf, dbcatFingerprint, dbcatParse, dbcatSnapshotId, dbcatTypeText, dbcatWarnText,
   type Actor, type DbcatCounts, type DbcatCsvRow, type DbcatData, type DbcatDbms, type DbcatDiff, type DbcatInputFile, type DbcatKind, type DbcatWarn,
 } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
@@ -25,7 +25,7 @@ import {
 } from './dbcat-access.js';
 import { columnOf, consOf, dbcatNumBlocks, insertSnapData, loadSnapData, tableOf } from './dbcat-data.js';
 import { dbcatUploadLimits, type DbcatReceivedFile, type DbcatUpload } from './dbcat-upload.js';
-import { lockFileKeys, readCsvBounded, removeUnreferencedFiles } from './dbcat-files.js';
+import { PREVIEW_DISCARDED, dbcatFileKey, dropPreviewFiles, lockFileKeys, readCsvBounded } from './dbcat-files.js';
 
 /** 미리보기 보관 시간(계약 — 1시간 뒤 사라짐) */
 export const PREVIEW_TTL_MS = 60 * 60 * 1000;
@@ -154,7 +154,7 @@ export class DbcatCollectService {
     const csv = xlsx ? null : await Promise.all(up.files.map((f) => readCsvFile(f)));
     const judged = csv ? judgeFiles(csv, src0) : null;
     const root = filesDir();
-    const stored: StoredFile[] = up.files.map((f) => ({ name: f.name, size: f.size, sha256: f.sha256, key: uploadFileKey(f.sha256, now).replace(/\.xlsx$/, `.${f.ext}`) }));
+    const stored: StoredFile[] = up.files.map((f) => ({ name: f.name, size: f.size, sha256: f.sha256, key: dbcatFileKey(f.sha256, f.ext, now) }));
     const row = await this.db.transaction(async (tx) => {
       const r = await loadSource(tx, sourceId, 'share');
       await writeRecheck(tx, actor, origin, { action: 'collect', pid: 'dbcat.collect', code: r.systemCode, sourceStatus: statusOf(r.status), label: '파일을 올리' });
@@ -190,7 +190,7 @@ export class DbcatCollectService {
     if (!UUID_RE.test(String(id ?? ''))) throw notFound();
     const q = db.select().from(PRV).where(eq(PRV.id, id));
     const [p] = lock ? await q.for('update') : await q;
-    if (!p || p.createdBy !== actor.id || p.expiresAt.getTime() <= now.getTime()) throw notFound();
+    if (!p || p.createdBy !== actor.id || p.expiresAt.getTime() <= now.getTime() || p.errorCode === PREVIEW_DISCARDED) throw notFound();
     return p;
   }
 
@@ -214,18 +214,21 @@ export class DbcatCollectService {
   /**
    * 미리보기 버리기(dbcatDiscardPreview) — 아무것도 저장하지 않는다(감사 없음). 이미 없으면 404.
    * 미리보기 행을 잠그고 지운다(TP5203-06): 판 저장이 먼저 잠갔으면 저장이 끝날 때까지 기다린 뒤 행이 없어 404 — 둘 중 하나만 성공한다.
-   * 지운 뒤 가리키는 곳이 없는 올린 파일은 바로 지운다(TP5203-05 — 실패하면 주기 정리 몫)
+   * 같은 트랜잭션(저장점)에서 행을 지우고 가리키는 곳이 없어진 dbcat 파일을 지운다(TP5203-05 — dropPreviewFiles).
+   * 파일 삭제가 실패하면 저장점을 되돌려 행(파일 키)을 남기고 ‘버림’ 표시(status failed + error_code PREVIEW_DISCARDED — 앱 계정은 이 열만 고칠 수 있다)를 단다 —
+   * 사용자에게는 버려졌고(다시 404), 주기 정리가 만료 행처럼 다시 지운다.
    */
   async discardPreview(actor: Actor, id: string): Promise<void> {
-    const p = await this.db.transaction(async (tx) => {
+    await this.db.transaction(async (tx) => {
       const p = await this.myPreview(tx, actor, id, true);
       const r = await loadSource(tx, p.sourceId);
       gateSystem(actor, 'dbcat.collect', r.systemCode, true, '카탈로그 미리보기 버리기');
-      const gone = await tx.delete(PRV).where(eq(PRV.id, p.id)).returning({ id: PRV.id });
-      if (!gone.length) throw notFound();
-      return p;
+      try {
+        await tx.transaction((sp) => dropPreviewFiles(sp, filesDir(), p.id, p.files as StoredFile[]));
+      } catch {
+        await tx.update(PRV).set({ status: 'failed', errorCode: PREVIEW_DISCARDED, updatedAt: new Date() }).where(eq(PRV.id, p.id));
+      }
     });
-    await removeUnreferencedFiles(this.db, filesDir(), p.files as StoredFile[]);
   }
 
   // ───────────────────────── 판 저장 ─────────────────────────

@@ -10,6 +10,7 @@ import { defineJob, sendJob, type JobDefinition, type JobSender } from '../jobs/
 import { keyPath } from '../intake/read-model-def.js';
 import { streamXlsxRows, XlsxReadError, type ReadLimits } from '../intake/xlsx-reader.js';
 import { judgeFiles, type DbcatReadFile } from './judge.js';
+import { CsvRowCounter } from './csv-count.js';
 
 export const DBCAT_READ_JOB = 'intake.dbcat_preview';
 const PRV = schema.dbcatPreviews, SRC = schema.dbcatSources;
@@ -49,31 +50,21 @@ export async function readXlsxRows(file: string, o: { limits: ReadLimits; rowsMa
 
 /**
  * CSV 파일 하나 → 글 또는 읽지 못한 이유(TP5203-04 — api dbcat-files readCsvBounded와 같은 셈, 바꾸면 함께).
- * 읽으면서 원본 데이터 행을 세어 머리 + rowsMax + 1행까지만 모으고 나머지는 세기만 한다(따옴표 안 줄바꿈 · 빈 줄은 행이 아님).
- * UTF-8 · CP949 모두 `"` · 줄바꿈은 한 바이트라 바이트로 센다. 넘으면 over = 실제 데이터 행 수.
+ * 읽으면서 원본 데이터 행을 세어(CsvRowCounter — domain 파서와 같은 셈, TP5203-12) 머리 + rowsMax + 1행까지만 모으고 나머지는 세기만 한다.
+ * 넘으면 over = 실제 데이터 행 수.
  */
 export async function readCsvBounded(file: string, rowsMax: number): Promise<{ text: string; over?: number } | { err: string }> {
   const keep: Buffer[] = [];
   let full = true;
-  let n = -1;
-  let inQ = false;
-  let filled = false;
+  const ct = new CsvRowCounter(rowsMax);
   for await (const chunk of fs.createReadStream(file)) {
     const b = chunk as Buffer;
-    let cut = -1;
-    for (let i = 0; i < b.length; i++) {
-      const c = b[i]!;
-      if (c === 0x22) { inQ = !inQ; filled = true; }
-      else if (c === 0x0a && !inQ) {
-        if (filled) { n++; if (full && cut < 0 && n === rowsMax + 1) cut = i + 1; }
-        filled = false;
-      } else if (c !== 0x20 && c !== 0x09 && c !== 0x0d) filled = true;
-    }
+    const cut = ct.feed(b);
     if (full) {
       if (cut >= 0) { keep.push(b.subarray(0, cut)); full = false; } else keep.push(b);
     }
   }
-  if (filled) n++;
+  const n = ct.end();
   const d = dbcatDecode(new Uint8Array(Buffer.concat(keep)));
   if ('err' in d) return { err: d.err };
   return n > rowsMax ? { text: d.text, over: n } : { text: d.text };

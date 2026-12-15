@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dbcatParse, type DbcatCsvRow } from '@neodb/domain';
+import { dbcatCsvRows, dbcatParse, type DbcatCsvRow } from '@neodb/domain';
 import { checkSchemasInput, parseIfMatch, systemCodeOf } from '../../src/dbcat/dbcat-sources.service.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,8 @@ import path from 'node:path';
 import { judgeFiles, pageQuery, previewDto, PREVIEW_TTL_MS, readCsvFile } from '../../src/dbcat/dbcat-collect.service.js';
 import { readCsvBounded as workerCsv } from '../../../worker/src/dbcat/read-preview.js';
 import { fileLockName as workerLock } from '../../../worker/src/dbcat/purge.js';
-import { fileLockName } from '../../src/dbcat/dbcat-files.js';
+import { CsvRowCounter, fileLockName, readCsvBounded } from '../../src/dbcat/dbcat-files.js';
+import { CsvRowCounter as WorkerCounter } from '../../../worker/src/dbcat/csv-count.js';
 import { csvRowsOrNull, dbcatNumBlocks, INSERT_CHUNK } from '../../src/dbcat/dbcat-data.js';
 import { contentLengthTooLarge, dbcatUploadLimits, extOf } from '../../src/dbcat/dbcat-upload.js';
 import { throwGate } from '../../src/dbcat/dbcat-access.js';
@@ -149,5 +150,72 @@ describe('CSV 행 상한은 읽는 중에 센다(TP5203-04 — 메모리 상한)
     expect(fileLockName('uploads/a.csv')).toBe(workerLock('uploads/a.csv')); // 주기 정리 · 올리기 · 버리기가 같은 권고 잠금
     const cp = put('cp.csv', Buffer.from([...Buffer.from('SCHEMA_NAME,TABLE_NAME\nRQMS,'), 0xb0, 0xa1, 0x0a, ...Buffer.from('RQMS,B\n')]));
     expect(await readCsvFile({ tmpPath: cp, name: 't.csv', size: 1 }, 1)).toMatchObject({ text: 'SCHEMA_NAME,TABLE_NAME\nRQMS,가\nRQMS,B\n', over: 2 });
+  });
+});
+
+describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같다(TP5203-04 · 12)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-dbcat-csv2-'));
+  let k = 0;
+  const put = (text: string | Buffer) => { const f = path.join(dir, `f${k++}.csv`); fs.writeFileSync(f, text); return f; };
+  const H = 'SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS';
+  const rows = (n: number, eol: string, row = (i: number) => `RQMS,T${i},TABLE,c${i}`) => Array.from({ length: n }, (_, i) => row(i)).join(eol);
+  /** api · worker 사본이 같은 답을 내는지 함께 본다 */
+  const both = async (text: string | Buffer, max: number) => {
+    const f = put(text);
+    const a = await readCsvBounded(f, max);
+    expect(await workerCsv(f, max)).toEqual(a);
+    return a as { text: string; over?: number };
+  };
+  /** domain judge와 같은 데이터 행 셈(머리 뒤 · 칸 하나뿐인 공백 줄 제외) */
+  const dataRows = (t: string) => dbcatCsvRows(t).rows.slice(1).filter((r) => !(r.v.length === 1 && !r.q && r.v[0]!.trim() === '')).length;
+
+  it.each([['CR 단독', '\r'], ['LF', '\n'], ['CRLF', '\r\n']])('%s 줄바꿈 — 상한을 넘으면 머리 + 상한 + 1행까지만 모으고 실제 행 수를 센다', async (_n, eol) => {
+    const text = `${H}${eol}${rows(5000, eol)}${eol}`;
+    expect(dataRows(text)).toBe(5000);
+    const r = await both(text, 10);
+    expect(r.over).toBe(5000);
+    expect(dataRows(r.text)).toBe(11);
+  });
+  it('칸 중간 따옴표는 글자 — 뒤 줄바꿈을 따옴표 안으로 보지 않는다', async () => {
+    const text = `${H}\n${rows(5000, '\n', (i) => `RQMS,T${i},TA"BLE,c${i}`)}\n`;
+    expect(dataRows(text)).toBe(5000);
+    const r = await both(text, 10);
+    expect(r.over).toBe(5000);
+    expect(dataRows(r.text)).toBe(11);
+  });
+  it('따옴표 칸 안의 "" · CR · LF · CRLF는 한 행', async () => {
+    const text = `${H}\r${rows(3000, '\r', (i) => `RQMS,T${i},"a""b\rc\nd\r\ne",""`)}\r`;
+    expect(dataRows(text)).toBe(3000);
+    const r = await both(text, 10);
+    expect(r.over).toBe(3000);
+    expect(dataRows(r.text)).toBe(11);
+  });
+  it('BOM 뒤 첫 빈 줄 · 사이 빈 줄 · 공백 줄 — 정확히 상한은 통과, 상한 + 1은 막음(줄바꿈 세 모양)', async () => {
+    const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+    const IDEO_SPACE = String.fromCharCode(0x3000); // 전각 공백 — trim이 지우는 ASCII 밖 공백
+    for (const eol of ['\n', '\r\n', '\r']) {
+      const body = (n: number) => `${eol}${H}${eol}${eol}  \t${eol}${rows(n, eol)}${eol}${IDEO_SPACE}${eol}${eol}`;
+      for (const [n, over] of [[5, undefined], [6, 6]] as const) {
+        const text = Buffer.concat([BOM, Buffer.from(body(n))]);
+        expect(dataRows(text.toString('utf8'))).toBe(n);
+        const r = await both(text, 5);
+        expect(r.over, `${JSON.stringify(eol)} ${n}행`).toBe(over);
+        expect(dataRows(r.text)).toBe(n);
+      }
+    }
+  });
+  it('CP949 전각 공백 줄은 빈 줄 · 풀 수 없는 바이트 줄은 데이터 행 · BOM 조각은 글자(api · worker 셈 같음)', () => {
+    const count = (b: number[]) => [CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); c.feed(Buffer.from(b)); return c.end(); });
+    const L = (s: string) => [...Buffer.from(s)];
+    expect(count([...L('A,B\n'), 0xa1, 0xa1, 0x0a, ...L('1,2\n'), 0xff, 0x0a])).toEqual([2, 2]);
+    expect(count([0xef, 0xbb, 0x0a, ...L('1\n')])).toEqual([1, 1]);
+    expect(count([0xef, 0xbb, 0xbf, 0x0a, ...L('A\n1\n')])).toEqual([1, 1]);
+  });
+  it('여러 모양을 섞은 파일 — 상한 안이면 글 전체, 셈은 dbcatCsvRows와 같다', async () => {
+    const text = `${H}\r\n"RQMS",A1,"x""y",\rRQMS,A2,ab"c,"\n"\n,,,\n"",,,\r\n \r\n` + 'RQMS,A3,TABLE,끝';
+    const want = dataRows(text);
+    expect(want).toBe(5);
+    expect(await both(text, want)).toEqual({ text });
+    expect((await both(text, want - 1)).over).toBe(want);
   });
 });
