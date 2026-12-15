@@ -43,11 +43,11 @@ describe('[TP5202-04] PostgreSQL 추출 SQL — 타입 인수(atttypmod) 보존 
 });
 
 describe('[TP5202-03] 비교 · 준수 실행 재사용 키 — 실제 비교본 · 작업본 변경 시퀀스까지(05-c2 §3)', () => {
-  const base = { basis: 'work' as const, exRev: 3, used: [{ area: 'A2', basis: 'conf' as const, ver: 1, seq: null }, { area: 'A1', basis: 'work' as const, ver: 4, seq: 17 }] };
+  const base = { basis: 'work' as const, exRev: 3, types: 't2.m5', used: [{ area: 'A2', basis: 'conf' as const, ver: 1, seq: null }, { area: 'A1', basis: 'work' as const, ver: 4, seq: 17 }] };
 
   it('[BH-db-catalog-043] 같은 입력은 같은 키 — 확정본 영역은 seq를 보지 않는다', () => {
     const k = dbcatMatchRunKey(base);
-    expect(k).toBe('match|work|ex3|A2:conf:v1,A1:work:v4:s17');
+    expect(k).toBe('match|work|ex3|types:t2.m5|A2:conf:v1,A1:work:v4:s17');
     expect(dbcatMatchRunKey({ ...base, used: [...base.used] })).toBe(k);
     expect(dbcatMatchRunKey({ ...base, used: [{ ...base.used[0]!, seq: 99 }, base.used[1]!] })).toBe(k);
   });
@@ -65,7 +65,14 @@ describe('[TP5202-03] 비교 · 준수 실행 재사용 키 — 실제 비교본
     expect(r1.dup[0]!.keep).toBe('주문');
     expect(r2.dup[0]!.keep).toBe('인사');
     expect(r1.counts.same).not.toBe(r2.counts.same);
-    expect(dbcatMatchRunKey({ basis: 'conf', exRev: 1, used: r1.used })).not.toBe(dbcatMatchRunKey({ basis: 'conf', exRev: 1, used: r2.used }));
+    expect(dbcatMatchRunKey({ basis: 'conf', exRev: 1, types: 't1.m0', used: r1.used })).not.toBe(dbcatMatchRunKey({ basis: 'conf', exRev: 1, types: 't1.m0', used: r2.used }));
+  });
+
+  it('[TP5204-02] 타입 매핑 rev · 논리 타입 세대가 바뀌면 다른 키(같은 모델 · 같은 판이어도 물리 타입 글이 달라진다) · 빈 값은 거부', () => {
+    const k = dbcatMatchRunKey(base);
+    expect(dbcatMatchRunKey({ ...base, types: 't2.m6' })).not.toBe(k);
+    expect(dbcatMatchRunKey({ ...base, types: 't3.m5' })).not.toBe(k);
+    expect(() => dbcatMatchRunKey({ ...base, types: '' })).toThrow(TypeError);
   });
 
   it('[BH-db-catalog-043] 같은 버전에서 작업본을 더 고치면(seq) · 제외 규칙 rev · 요청 기준 · 실제 비교본이 바뀌면 다른 키', () => {

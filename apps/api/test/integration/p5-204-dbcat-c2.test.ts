@@ -4,11 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import * as Y from 'yjs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { schema } from '@neodb/db';
 import { defaultCheckPolicy, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { DbcatMatchService } from '../../src/dbcat/dbcat-match.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -26,6 +27,7 @@ const ACCOUNTS: Record<string, { roles: Role[]; systems: string[]; kind?: 'in' |
   town: { roles: ['owner'], systems: [] },
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
   tview: { roles: [], systems: [] },
+  trev: { roles: ['da'], systems: ['RQMS'] },
 };
 const SRC = 'SRC-RQMS-OP';
 const T = [
@@ -85,7 +87,8 @@ describe('통합: DB 카탈로그 C2 API(T-P5-204)', () => {
   const ok = (r: Reply, status = 200) => { expect(r.status, JSON.stringify(r.body).slice(0, 600)).toBe(status); return r.body; };
   const O = (q: string, v: unknown[] = []) => pg.owner.pool.query(q, v);
   const audits = async (act: string) => (await pg.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.act, act))).length;
-  const runs = async (kind: 'match' | 'conform') => (await pg.db.select().from(RUN).where(and(eq(RUN.snapshotId, snapId), eq(RUN.kind, kind)))).length;
+  const runsOf = async (snap: string, kind: 'match' | 'conform') => (await pg.db.select().from(RUN).where(and(eq(RUN.snapshotId, snap), eq(RUN.kind, kind)))).length;
+  const runs = (kind: 'match' | 'conform') => runsOf(snapId, kind);
   const srcRev = async (code = 'RQMS', id = SRC) => Number(((await req('GET', `/systems/${code}/dbcat/sources`, 'tadm')).body.items as J[]).find((x) => x.id === id)!.rev);
 
   async function area(code: string, name: string) {
@@ -385,6 +388,117 @@ describe('통합: DB 카탈로그 C2 API(T-P5-204)', () => {
     it('[F-1605] 수집 판정이 허용이면 reason은 null(계약 DbcatGate)', async () => {
       const r = ok(await req('GET', '/systems/RQMS/dbcat/sources', 'tda'));
       expect(r.perms).toEqual({ collect: { ok: true, reason: null, why: null }, source: false });
+    });
+  });
+
+  // 수정 1 — 리뷰 1(TP5204-01 ~ 06). 시스템 QDS = 검증 · 개발 원천(운영 없음) 둘 다 판 · 타입을 모르는 모델 컬럼 — 앞 시험 결과를 바꾸지 않게 따로
+  describe('수정 1 — 리뷰 1(TP5204-01 ~ 06)', () => {
+    const QS = 'SRC-QDS-QA', DS = 'SRC-QDS-DV';
+    const snaps: Record<string, string> = {};
+    let qArea = '';
+    const svc = () => api.app.get(DbcatMatchService) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const relogin = async (id: string) => { const r = await api.login(id, PW); expect(r.status).toBe(200); ck[id] = r.cookie!; };
+    const setRoles = async (id: string, roles: Role[]) => {
+      await pg.owner.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, id));
+      for (const role of roles) await pg.owner.db.insert(schema.userRoles).values({ userId: id, role });
+    };
+    const save = async (src: string, tag: string) => {
+      const m = multipart([{ name: 't.csv', data: T }, { name: 'c.csv', data: C }, { name: 'k.csv', data: K }]);
+      const up = await api.app.inject({ method: 'POST', url: `/api/v1/dbcat/sources/${src}/previews`, payload: m.payload, headers: { ...m.headers, 'idempotency-key': `up-${tag}`, 'x-neodb-actor': 'tda' }, cookies: { neodb_sid: ck.tda! } });
+      expect(up.statusCode, up.body).toBe(201);
+      const p = up.json() as J;
+      return ((ok(await req('POST', `/dbcat/sources/${src}/snapshots`, 'tda', { body: { previewId: p.id, fingerprint: p.fingerprint }, idem: `save-${tag}` }), 201)).snapshot as J).id as string;
+    };
+
+    beforeAll(async () => {
+      ok(await req('POST', '/systems', 'tadm', { body: { code: 'QDS', name: 'QDS 시스템', dbms: 'Oracle', dbmsVersion: '19c', schema: 'QDS' }, idem: 's-QDS' }), 201);
+      await pg.owner.db.insert(schema.userSystems).values([{ userId: 'tda', systemCode: 'QDS' }, { userId: 'trev', systemCode: 'QDS' }]);
+      // 개발을 먼저 등록(행 순서 · id 순서 모두 개발이 앞) — 고르기는 환경 순서(검증)여야 한다
+      ok(await req('POST', '/systems/QDS/dbcat/sources', 'tadm', { body: { env: '개발', schemas: ['RQMS'] }, idem: 'src-qds-dv' }), 201);
+      ok(await req('POST', '/systems/QDS/dbcat/sources', 'tadm', { body: { env: '검증', schemas: ['RQMS'] }, idem: 'src-qds-qa' }), 201);
+      snaps.dv = await save(DS, 'qds-dv');
+      snaps.qa = await save(QS, 'qds-qa');
+      qArea = await area('QDS', '타입');
+      // UNK_T.U_ID = 시스템에 없는 논리 타입(ZZ) — 물리 타입을 구할 수 없다
+      await confirmed(qArea, 1, body([ent('q1', 'RQRM_M', [attr('q1a', 'RQ_ID', { len: 20, pk: true })]), ent('q2', 'UNK_T', [attr('q2a', 'U_ID', { type: 'ZZ', pk: true }), attr('q2b', 'U_NM')])]));
+    }, 120_000);
+
+    it('[TP5204-03][C2X-12] 운영 판 없이 검증 · 개발 판이 둘 다 있으면 원천 목록 · 시스템 요약 · 산출물 · 영역 요약이 같은 원천(검증)', async () => {
+      const list = ok(await req('GET', '/systems/QDS/dbcat/sources', 'tda'));
+      expect(list.picked).toBe(QS);
+      expect((list.items as J[]).map((x) => x.id)).toEqual([QS, DS]);
+      const sum = ok(await req('GET', '/systems/QDS/dbcat/summary', 'tda'));
+      expect(sum).toMatchObject({ source: { id: QS, env: '검증' }, snapshot: { id: snaps.qa } });
+      const outs = ok(await req('GET', '/systems/QDS/dbcat/outputs', 'tda'));
+      expect((outs.items as J[]).map((x) => [x.sourceId, x.snapshotId])).toEqual([[QS, snaps.qa], [QS, snaps.qa]]);
+      const a = ok(await req('GET', `/areas/${qArea}/dbcat/summary`, 'tda'));
+      expect(a).toMatchObject({ sourceId: QS, snapshotId: snaps.qa });
+    });
+
+    it('[TP5204-05][05-c2 §5] ALTER 초안 — 물리 타입을 못 구한 컬럼이 든 CREATE는 실행문 없이 경고 주석', async () => {
+      const r = await req('GET', `/dbcat/snapshots/${snaps.qa}/alter`, 'tda');
+      expect(r.status).toBe(200);
+      expect(r.raw).toContain('-- 경고: 물리 타입을 알 수 없는 컬럼(U_ID)이 있어 실행문을 만들지 않았습니다 — 타입 매핑을 확인하세요');
+      expect(r.raw).toMatch(/^-- CREATE TABLE .*UNK_T \($/m);
+      expect(r.raw).not.toMatch(/^CREATE TABLE .*UNK_T/m);
+      expect(r.raw.split('\n').filter((l) => !l.startsWith('--') && /U_ID/.test(l))).toEqual([]);
+    });
+
+    it('[TP5204-02] 비교 재사용 키 — 타입 매핑 rev · 논리 타입 세대만 바뀌어도 새 runId(같은 판 · 같은 모델)', async () => {
+      const m = async () => ok(await req('GET', `/dbcat/snapshots/${snaps.qa}/match`, 'tda')).runId as string;
+      const r1 = await m();
+      expect(await m()).toBe(r1);
+      await O(`insert into types.type_maps (system_code, rules, rev) values ('QDS', '{}'::jsonb, 7) on conflict (system_code) do update set rev = types.type_maps.rev + 1`);
+      const r2 = await m();
+      expect(r2).not.toBe(r1);
+      expect(await m()).toBe(r2);
+      await O(`insert into model.judge_gens (kind, gen) values ('type', 2) on conflict (kind) do update set gen = model.judge_gens.gen + 1`);
+      const r3 = await m();
+      expect(r3).not.toBe(r2);
+      const [run] = (await O('select input_key from dbcat.match_runs where id = $1', [r3])).rows as Array<{ input_key: string }>;
+      expect(run!.input_key).toMatch(/\|types:t\d+\.m\d+\|/);
+    });
+
+    it('[TP5204-06] 시스템 요약 · 산출물 — 기록된 실행 집계를 다시 쓴다(판을 다시 계산하지 않음 · 실행 행 늘지 않음)', async () => {
+      const first = ok(await req('GET', '/systems/QDS/dbcat/summary', 'tda'));
+      const before = { m: await runsOf(snaps.qa!, 'match'), c: await runsOf(snaps.qa!, 'conform') };
+      // 두 번째부터는 계산 경로(runMatch · runConform — 판 전체 읽기)를 타지 않고 기록된 집계와 같은 값
+      const spyM = vi.spyOn(svc(), 'runMatch'), spyC = vi.spyOn(svc(), 'runConform');
+      try {
+        const s = ok(await req('GET', '/systems/QDS/dbcat/summary', 'tda'));
+        expect(s).toEqual(first);
+        const o = ok(await req('GET', '/systems/QDS/dbcat/outputs', 'tda'));
+        expect((o.items as J[]).map((x) => x.rate)).toEqual([(first.match as J).rate, (first.conform as J).rate]);
+        expect(spyM).not.toHaveBeenCalled();
+        expect(spyC).not.toHaveBeenCalled();
+      } finally { spyM.mockRestore(); spyC.mockRestore(); }
+      expect({ m: await runsOf(snaps.qa!, 'match'), c: await runsOf(snaps.qa!, 'conform') }).toEqual(before);
+    });
+
+    it('[TP5204-01][C2X-01] 내려받기 — 계산 도중 권한이 회수되면 응답 직전 재확인에서 403(CSV · ALTER · 준수 CSV)', async () => {
+      const cases: Array<[string, string]> = [[`/dbcat/snapshots/${snapId}/match/export`, 'runMatch'], [`/dbcat/snapshots/${snapId}/alter`, 'runMatch'], [`/dbcat/snapshots/${snapId}/conform/export`, 'runConform']];
+      for (const [url, fn] of cases) {
+        expect((await req('GET', url, 'trev')).status, url).toBe(200);
+        const s = svc(), orig = s[fn]!.bind(s);
+        const spy = vi.spyOn(s, fn).mockImplementationOnce(async (...a: unknown[]) => { const r = await orig(...a); await setRoles('trev', []); return r; });
+        try {
+          const r = await req('GET', url, 'trev');
+          expect(r.status, `${url} ${r.raw.slice(0, 200)}`).toBe(403);
+          expect(spy).toHaveBeenCalledTimes(1);
+        } finally { spy.mockRestore(); await setRoles('trev', ['da']); await relogin('trev'); }
+      }
+    });
+
+    it('[TP5204-01][C2X-01] 결재 중 사본 열람은 최신 계정으로 판정 — 가드 뒤 DA → 업무 담당으로 바뀌면 ALTER에 결재 중 사본(H_NEW)이 없다', async () => {
+      expect((await req('GET', `/dbcat/snapshots/${snapId}/alter?basis=work`, 'trev')).raw).toContain('H_NEW');
+      const s = svc(), orig = s.viewSnapshot!.bind(s);
+      const spy = vi.spyOn(s, 'viewSnapshot').mockImplementationOnce(async (...a: unknown[]) => { const r = await orig(...a); await setRoles('trev', ['biz']); return r; });
+      try {
+        const r = await req('GET', `/dbcat/snapshots/${snapId}/alter?basis=work`, 'trev');
+        expect(r.status, r.raw.slice(0, 200)).toBe(200);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(r.raw).not.toContain('H_NEW');
+      } finally { spy.mockRestore(); await setRoles('trev', ['da']); await relogin('trev'); }
     });
   });
 });

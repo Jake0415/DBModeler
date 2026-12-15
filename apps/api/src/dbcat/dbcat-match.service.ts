@@ -3,13 +3,15 @@
  * 계약 dbcat.openapi.json(dbcatGetMatch · ExportMatch · ExportAlter · GetConform · ExportConform · GetSystemSummary · GetAreaSummary · ListOutputs).
  * 계산은 @neodb/domain(dbcatMatch · dbcatAlter · dbcatConform · dbcatMatchCsv · dbcatConformCsv) 하나 — 서버는 판 행 · 모델(dbcat-model) · 사전(dbcat-dict)을 읽어 넘긴다.
  * 권한: 가드 dbcat.view + 서비스가 대상 시스템 범위로 다시 판정(권한 없음 403 FORBIDDEN · 범위 밖 403 FORBIDDEN_SCOPE · 없음 404).
- * 내려받기(CSV · ALTER)는 실행자를 DB에서 다시 읽어 한 번 더 판정(회수 = 403 FORBIDDEN_STALE_PERMISSION).
+ * 내려받기(CSV · ALTER)는 실행자를 DB에서 다시 읽어 그 최신 계정으로 판정 · 계산(결재 중 사본 열람 포함)하고, 글을 만든 뒤 응답 직전에 한 번 더 판정(TP5204-01 — 그 사이 회수 = 403).
  * 실행 단위 기록(05-c2 §2): 비교 · 준수 실행마다 dbcat.match_runs + *_items — 같은 입력(재사용 키)이면 그 실행을 다시 쓴다(runId 같음, 행을 더 넣지 않음).
+ * 재사용 키 = 원천 제외 규칙 rev · 모델 비교본 · 논리 타입 세대 · 타입 매핑 rev(TP5204-02) — 계산과 같은 스냅샷에서 읽는다.
+ * 시스템 요약 · 산출물은 키로 기록된 실행의 집계(summary)를 다시 쓰고, 기록이 없을 때만 계산한다(TP5204-06 — 판 전체를 조회마다 읽지 않음).
  * 읽기는 한 스냅샷(REPEATABLE READ · 읽기 전용)에서, 기록은 따로(READ COMMITTED — 동시에 같은 키가 와도 유일 색인으로 한 행).
  */
 import { Injectable } from '@nestjs/common';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { schema } from '@neodb/db';
+import { readJudgeGens, schema } from '@neodb/db';
 import {
   dbcatAlter, dbcatConform, dbcatConformCsv, dbcatConformRunKey, dbcatFileName, dbcatMatch, dbcatMatchCsv, dbcatMatchRunKey, dbcatPickSource,
   type Actor, type DbcatBasis, type DbcatConformResult, type DbcatDbms, type DbcatEnv, type DbcatMatchResult, type DbcatSourceStatus,
@@ -20,10 +22,10 @@ import { fail } from '../common/errors.js';
 import { loadActorRow, systemTypeMap } from '../model-imports/plan-context.js';
 import { areaFor, basisCtx } from '../outputs/basis.js';
 import {
-  SNAP, SOURCE_ID_RE, SRC, envOf, gateSystem, gateView, loadSource, notFound, snapshotOwner, statusOf, sysState, type Q, type SourceRow,
+  SNAP, SOURCE_ID_RE, SRC, envOf, gateSystem, gateView, loadSource, notFound, orderSources, snapshotOwner, statusOf, sysState, type Q, type SourceRow,
 } from './dbcat-access.js';
 import { loadSnapData } from './dbcat-data.js';
-import { loadDict } from './dbcat-dict.js';
+import { dictGen, loadDict, typeGen } from './dbcat-dict.js';
 import { loadModel, planModel, systemAreas, systemInfo } from './dbcat-model.js';
 import { systemCodeOf } from './dbcat-sources.service.js';
 
@@ -72,11 +74,31 @@ export function conformDto(res: DbcatConformResult, x: { runId: string; snapshot
 export const kstDay = (d: Date): string => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 export const daysBetween = (from: Date, now: Date): number => Math.round((Date.parse(kstDay(now)) - Date.parse(kstDay(from))) / 86_400_000);
 const pctText = (v: number | null | undefined) => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
-export const NO_SNAP_TEXT = '아직 수집한 판이 없습니다 — DB 카탈로그에서 판을 저장하면 만들 수 있습니다';
+const DL = 'DB 카탈로그 결과 내려받기';
+export const NO_SNAP_TEXT ='아직 수집한 판이 없습니다 — DB 카탈로그에서 판을 저장하면 만들 수 있습니다';
 
 type Owner = { snapshotId: string; sourceId: string; systemCode: string };
 interface MatchRun { res: DbcatMatchResult; runId: string }
 interface ConformRun { res: DbcatConformResult; runId: string; dictGen: string; snapshotId: string; sourceId: string }
+/** 요약 · 산출물이 쓰는 집계(기록된 실행 summary 또는 방금 계산한 결과) */
+export interface DbcatFigures {
+  match: { rate: number | null; same: number; total: number } | null;
+  conform: { org: number | null; common: number | null; ok: number; judged: number } | null;
+}
+const numOrNull = (v: unknown): number | null | undefined => (v === null ? null : typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+/** 기록된 비교 실행 summary → 집계(모양이 틀리면 null — 다시 계산) */
+export function matchFigures(s: unknown): DbcatFigures['match'] {
+  if (!s || typeof s !== 'object') return null;
+  const x = s as Record<string, unknown>, rate = numOrNull(x.rate), same = numOrNull(x.same), total = numOrNull(x.total);
+  return rate === undefined || same == null || total == null ? null : { rate, same, total };
+}
+/** 기록된 준수 실행 summary → 집계(모양이 틀리면 null — 다시 계산) */
+export function conformFigures(s: unknown): DbcatFigures['conform'] {
+  if (!s || typeof s !== 'object') return null;
+  const x = s as Record<string, unknown>, r = (x.rate && typeof x.rate === 'object' ? x.rate : {}) as Record<string, unknown>;
+  const org = numOrNull(r.org), common = numOrNull(r.common), ok = numOrNull(x.ok), judged = numOrNull(x.judged);
+  return org === undefined || common === undefined || ok == null || judged == null ? null : { org, common, ok, judged };
+}
 
 @Injectable()
 export class DbcatMatchService {
@@ -90,25 +112,45 @@ export class DbcatMatchService {
     return { snapshotId: o.id, sourceId: o.sourceId, systemCode: o.systemCode };
   }
 
-  /** 내려받기 직전 — 실행자를 DB에서 다시 읽어 같은 판정(가드를 지난 뒤 회수 · 범위 변경 = 계약 오류 403 FORBIDDEN · FORBIDDEN_SCOPE) */
-  private async freshView(actor: Actor, code: string, action: string): Promise<void> {
+  /**
+   * 내려받기 — 실행자를 DB에서 다시 읽어 같은 판정(가드를 지난 뒤 회수 · 범위 변경 = 계약 오류 403 FORBIDDEN · FORBIDDEN_SCOPE).
+   * 그 최신 계정을 돌려준다 — 계산(결재 중 사본 열람 판정)은 이 계정으로(TP5204-01). 글을 만든 뒤 응답 직전에 한 번 더 부른다.
+   */
+  private async freshView(actor: Actor, code: string, action: string): Promise<Actor> {
     const fresh = await loadActorRow(this.db, actor.id);
     if (!fresh) throw fail('FORBIDDEN');
     gateSystem(fresh, 'dbcat.view', code, true, action);
+    return fresh;
   }
 
   // ───────────────────────── 계산 · 기록 ─────────────────────────
 
+  /** 비교 입력(판 데이터 빼고) + 재사용 키 — 키 재료(원천 rev · 실제 비교본 · 논리 타입 세대 · 타입 매핑 rev)를 계산과 같은 스냅샷에서(TP5204-02) */
+  private async matchPrep(tx: Q, actor: Actor, o: Owner, basis: DbcatBasis) {
+    const src = await loadSource(tx, o.sourceId);
+    const sys = await systemInfo(tx, o.systemCode);
+    if (!sys) throw notFound();
+    const plan = await planModel(tx, await basisCtx(tx, actor), sys, await systemAreas(tx, o.systemCode), basis);
+    const tm = await systemTypeMap(tx, o.systemCode, sys.dbms);
+    const gens = await readJudgeGens(tx);
+    const key = dbcatMatchRunKey({ basis, exRev: Number(src.rev), used: plan.areas.map((p) => p.ref), types: typeGen(gens, tm.rev) });
+    return { src, sys, plan, tm, key };
+  }
+
+  /** 준수 입력(판 데이터 빼고) + 재사용 키(원천 rev · 사전 세대 — loadDict gen과 같은 글) */
+  private async conformPrep(tx: Q, o: Owner) {
+    const src = await loadSource(tx, o.sourceId);
+    const sys = await systemInfo(tx, o.systemCode);
+    if (!sys) throw notFound();
+    const tm = await systemTypeMap(tx, o.systemCode, sys.dbms);
+    const key = dbcatConformRunKey({ exRev: Number(src.rev), dict: dictGen(await readJudgeGens(tx), tm.rev) });
+    return { src, sys, tm, key };
+  }
+
   /** 모델 비교 한 번(읽기는 한 스냅샷) + 실행 기록 */
   private async runMatch(actor: Actor, o: Owner, basis: DbcatBasis): Promise<MatchRun> {
     const { res, key, ex } = await this.db.transaction(async (tx) => {
-      const src = await loadSource(tx, o.sourceId);
-      const sys = await systemInfo(tx, o.systemCode);
-      if (!sys) throw notFound();
-      const b = await basisCtx(tx, actor);
-      const plan = await planModel(tx, b, sys, await systemAreas(tx, o.systemCode), basis);
-      const key = dbcatMatchRunKey({ basis, exRev: Number(src.rev), used: plan.areas.map((p) => p.ref) });
-      const tm = await systemTypeMap(tx, o.systemCode, sys.dbms);
+      const { src, sys, plan, tm, key } = await this.matchPrep(tx, actor, o, basis);
       const model = await loadModel(plan, { dbms: sys.dbms as DbcatDbms, code: sys.code, map: tm.map, types: tm.types });
       const data = await loadSnapData(tx, o.snapshotId);
       const res = dbcatMatch({ id: o.snapshotId, data }, { id: src.id, dbms: src.dbms as DbcatDbms, schemas: src.schemas, ex: src.ex as never }, model, basis);
@@ -130,13 +172,9 @@ export class DbcatMatchService {
   /** 표준 준수 한 번 + 실행 기록 */
   private async runConform(actor: Actor, o: Owner): Promise<ConformRun> {
     const { res, key, gen, termIds } = await this.db.transaction(async (tx) => {
-      const src = await loadSource(tx, o.sourceId);
-      const sys = await systemInfo(tx, o.systemCode);
-      if (!sys) throw notFound();
+      const { src, sys, tm, key } = await this.conformPrep(tx, o);
       const data = await loadSnapData(tx, o.snapshotId);
-      const tm = await systemTypeMap(tx, o.systemCode, sys.dbms);
       const d = await loadDict(tx, data, { dbms: sys.dbms as DbcatDbms, code: sys.code, map: tm.map, types: tm.types, mapRev: tm.rev });
-      const key = dbcatConformRunKey({ exRev: Number(src.rev), dict: d.gen });
       return { res: dbcatConform({ data }, src.ex as never, d.dict), key, gen: d.gen, termIds: d.termIds };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     const runId = await this.record(actor, {
@@ -174,6 +212,27 @@ export class DbcatMatchService {
     });
   }
 
+  /** 지금 입력의 재사용 키 둘(확정본 비교 · 준수) — 판 데이터 · 모델 본문을 읽지 않는다(한 스냅샷) */
+  private runKeys(actor: Actor, o: Owner): Promise<{ match: string; conform: string }> {
+    return this.db.transaction(async (tx) => ({ match: (await this.matchPrep(tx, actor, o, 'conf')).key, conform: (await this.conformPrep(tx, o)).key }), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  }
+
+  /** 같은 (판, 종류, 키)로 기록된 실행의 집계 — 없으면 null */
+  private async findRun(snapshotId: string, kind: 'match' | 'conform', key: string): Promise<unknown> {
+    const [r] = await this.db.select({ summary: RUN.summary }).from(RUN).where(and(eq(RUN.snapshotId, snapshotId), eq(RUN.kind, kind), eq(RUN.inputKey, key))).limit(1);
+    return r ? r.summary : null;
+  }
+
+  /** 요약 · 산출물 집계 — 기록된 실행을 다시 쓰고, 없을 때(또는 모양이 틀리면)만 계산해 기록(TP5204-06) */
+  private async latestFigures(actor: Actor, o: Owner): Promise<DbcatFigures> {
+    const keys = await this.runKeys(actor, o);
+    let match = matchFigures(await this.findRun(o.snapshotId, 'match', keys.match));
+    if (!match) { const { sys } = (await this.runMatch(actor, o, 'conf')).res; match = { rate: sys.rate, same: sys.same, total: sys.total }; }
+    let conform = conformFigures(await this.findRun(o.snapshotId, 'conform', keys.conform));
+    if (!conform) { const { res } = await this.runConform(actor, o); conform = { org: res.rate.org, common: res.rate.common, ok: res.counts.ok, judged: res.judged }; }
+    return { match, conform };
+  }
+
   // ───────────────────────── 엔드포인트 ─────────────────────────
 
   /** 모델 비교(dbcatGetMatch) */
@@ -188,18 +247,21 @@ export class DbcatMatchService {
   async exportMatch(actor: Actor, snapshotId: string, rawBasis: unknown): Promise<{ text: string; fileName: string }> {
     const o = await this.viewSnapshot(actor, snapshotId, '모델 비교 결과 내려받기');
     const basis = basisOf(rawBasis)!;
-    await this.freshView(actor, o.systemCode, 'DB 카탈로그 결과 내려받기');
-    const r = await this.runMatch(actor, o, basis);
-    return { text: dbcatMatchCsv(r.res), fileName: dbcatFileName('match', o.snapshotId, basis) };
+    const fresh = await this.freshView(actor, o.systemCode, DL);
+    const text = dbcatMatchCsv((await this.runMatch(fresh, o, basis)).res);
+    await this.freshView(actor, o.systemCode, DL); // 응답 직전 — 계산하는 동안 회수되면 403(TP5204-01)
+    return { text, fileName: dbcatFileName('match', o.snapshotId, basis) };
   }
 
   /** ALTER 초안(dbcatExportAlter) — 모델 기준 · DROP은 주석만 · BOM 없음 · 예약어는 rules DDL 예약어 */
   async exportAlter(actor: Actor, snapshotId: string, rawBasis: unknown, now = new Date()): Promise<{ text: string; fileName: string }> {
     const o = await this.viewSnapshot(actor, snapshotId, 'ALTER 초안 내려받기');
     const basis = basisOf(rawBasis)!;
-    await this.freshView(actor, o.systemCode, 'DB 카탈로그 결과 내려받기');
-    const { res } = await this.runMatch(actor, o, basis);
-    return { text: dbcatAlter(res, { now: now.toISOString(), isReserved: (u) => isDbmsReserved(u, res.dbms) }), fileName: dbcatFileName('alter', o.snapshotId) };
+    const fresh = await this.freshView(actor, o.systemCode, DL);
+    const { res } = await this.runMatch(fresh, o, basis);
+    const text = dbcatAlter(res, { now: now.toISOString(), isReserved: (u) => isDbmsReserved(u, res.dbms) });
+    await this.freshView(actor, o.systemCode, DL);
+    return { text, fileName: dbcatFileName('alter', o.snapshotId) };
   }
 
   /** 표준 준수(dbcatGetConform) */
@@ -212,16 +274,17 @@ export class DbcatMatchService {
   /** 준수 결과 CSV(dbcatExportConform) */
   async exportConform(actor: Actor, snapshotId: string): Promise<{ text: string; fileName: string }> {
     const o = await this.viewSnapshot(actor, snapshotId, '표준 준수 결과 내려받기');
-    await this.freshView(actor, o.systemCode, 'DB 카탈로그 결과 내려받기');
-    const r = await this.runConform(actor, o);
-    return { text: dbcatConformCsv(r.res), fileName: dbcatFileName('conform', o.snapshotId) };
+    await this.freshView(actor, o.systemCode, DL);
+    const text = dbcatConformCsv((await this.runConform(actor, o)).res);
+    await this.freshView(actor, o.systemCode, DL);
+    return { text, fileName: dbcatFileName('conform', o.snapshotId) };
   }
 
   // ───────────────────────── 요약 · 산출물 ─────────────────────────
 
-  /** 원천들 + 판 수 · 최신 판 */
+  /** 원천들 + 판 수 · 최신 판 — 순서는 원천 목록과 같은 orderSources(TP5204-03 · C2X-12) */
   private async sourcesWithSnaps(db: Q, code: string): Promise<Array<{ row: SourceRow; id: string; env: DbcatEnv; st: DbcatSourceStatus; snaps: number; last: { id: string; seq: number; at: Date } | null }>> {
-    const rows = await db.select().from(SRC).where(eq(SRC.systemCode, code)).orderBy(SRC.id);
+    const rows = orderSources(await db.select().from(SRC).where(eq(SRC.systemCode, code)));
     const out = [];
     for (const row of rows) {
       const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(SNAP).where(eq(SNAP.sourceId, row.id));
@@ -231,7 +294,7 @@ export class DbcatMatchService {
     return out;
   }
 
-  /** 시스템 단위 최신 판 계산(시스템 홈 · 산출물 — 확정본 비교 · 준수) */
+  /** 시스템 단위 최신 판 집계(시스템 홈 · 산출물 — 확정본 비교 · 준수). 기록된 실행이 있으면 그 집계(TP5204-06) */
   private async systemLatest(actor: Actor, rawCode: string, action: string) {
     const code = systemCodeOf(rawCode);
     const s = await sysState(this.db, code);
@@ -240,10 +303,8 @@ export class DbcatMatchService {
     const list = await this.sourcesWithSnaps(this.db, code);
     const pick = dbcatPickSource(list);
     if (!pick?.last) return { pick, snap: null, match: null, conform: null };
-    const o: Owner = { snapshotId: pick.last.id, sourceId: pick.id, systemCode: code };
-    const match = await this.runMatch(actor, o, 'conf');
-    const conform = await this.runConform(actor, o);
-    return { pick, snap: pick.last, match: match.res, conform: conform.res };
+    const f = await this.latestFigures(actor, { snapshotId: pick.last.id, sourceId: pick.id, systemCode: code });
+    return { pick, snap: pick.last, ...f };
   }
 
   /** 시스템 홈 요약(dbcatGetSystemSummary) */
@@ -254,8 +315,8 @@ export class DbcatMatchService {
       source: x.pick ? { id: x.pick.id, env: x.pick.env, status: x.pick.st } : null,
       snapshot: x.snap ? { id: x.snap.id, seq: x.snap.seq, collectedAt: x.snap.at.toISOString() } : null,
       days, stale: days != null && days > DBCAT_STALE_DAYS,
-      match: x.match ? { rate: x.match.sys.rate, same: x.match.sys.same, total: x.match.sys.total } : null,
-      conform: x.conform ? { rate: x.conform.rate.org, ok: x.conform.counts.ok, judged: x.conform.judged } : null,
+      match: x.match ? { rate: x.match.rate, same: x.match.same, total: x.match.total } : null,
+      conform: x.conform ? { rate: x.conform.org, ok: x.conform.ok, judged: x.conform.judged } : null,
     };
   }
 
@@ -266,12 +327,12 @@ export class DbcatMatchService {
     return {
       items: [
         {
-          kind: 'dbcat-match' as const, title: '모델-DB 일치 검증 결과', sourceId, snapshotId, rate: x.match?.sys.rate ?? null,
-          summary: x.snap ? `${at} · 일치율 ${pctText(x.match?.sys.rate)}(확정본) · 업무 영역별 · 다름/모델에만/DB에만 목록, ALTER 초안` : NO_SNAP_TEXT,
+          kind: 'dbcat-match' as const, title: '모델-DB 일치 검증 결과', sourceId, snapshotId, rate: x.match?.rate ?? null,
+          summary: x.snap ? `${at} · 일치율 ${pctText(x.match?.rate)}(확정본) · 업무 영역별 · 다름/모델에만/DB에만 목록, ALTER 초안` : NO_SNAP_TEXT,
         },
         {
-          kind: 'dbcat-conform' as const, title: 'DB 표준 준수 진단', sourceId, snapshotId, rate: x.conform?.rate.org ?? null,
-          summary: x.snap ? `${at} · 전체 사전(공통 + 기관) 기준 ${pctText(x.conform?.rate.org)} · 그중 공통표준 ${pctText(x.conform?.rate.common)} · 미등록 단어 목록` : NO_SNAP_TEXT,
+          kind: 'dbcat-conform' as const, title: 'DB 표준 준수 진단', sourceId, snapshotId, rate: x.conform?.org ?? null,
+          summary: x.snap ? `${at} · 전체 사전(공통 + 기관) 기준 ${pctText(x.conform?.org)} · 그중 공통표준 ${pctText(x.conform?.common)} · 미등록 단어 목록` : NO_SNAP_TEXT,
         },
       ],
     };

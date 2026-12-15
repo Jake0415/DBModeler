@@ -142,6 +142,23 @@ describe('ALTER 초안(dbcatAlter)', () => {
     expect(s.split('\n').filter((l) => /^\s*DROP /.test(l))).toEqual([]);
     expect(s).not.toContain('RQRM_D_BAK');
   });
+  it('[TP5204-05][05-c2 §5] 물리 타입을 못 구한 모델 컬럼 — 타입이 빈 실행문을 만들지 않고 경고 주석으로(CREATE · ADD · MODIFY)', () => {
+    const data: DbcatData = { tables: [T('OLD_M')], columns: [C('OLD_M', 'A', 'VARCHAR2', { len: 10 }), C('OLD_M', 'B', 'VARCHAR2', { len: 10 })], cons: [] };
+    const model: DbcatModelInput = { noConf: [], areas: [{ area: 'A', name: 'a', ver: 1, label: 'v1', tables: [
+      { t: 'NEW_M', cols: [col('ID', 'NUMBER(5)', { pk: true }), col('X', '')] },
+      { t: 'OLD_M', cols: [col('A', '  '), col('B', 'VARCHAR2(10)', { nn: true }), col('C', '')] },
+    ] }] };
+    const s = dbcatAlter(dbcatMatch({ id: 'S', data }, SRC, model, 'conf'));
+    const live = s.split('\n').filter((l) => l.trim() && !l.startsWith('--'));
+    // 실행문(주석 아닌 줄)에 타입 빈 컬럼이 없다
+    expect(live.some((l) => /\bX\b\s*(,|$|NOT NULL)/.test(l) || /\bC\b\s*\)/.test(l) || /\(A\s*\)/.test(l))).toBe(false);
+    expect(s).not.toMatch(/^CREATE TABLE RQMS\.NEW_M/m);
+    expect(s).toContain('-- 경고: 물리 타입을 알 수 없는 컬럼(X)이 있어 실행문을 만들지 않았습니다 — 타입 매핑을 확인하세요');
+    expect(s).toContain('-- CREATE TABLE RQMS.NEW_M (');
+    expect(s).toContain('-- 경고: C의 물리 타입을 알 수 없어 실행문을 만들지 않았습니다 — 타입 매핑을 확인하세요');
+    expect(s).toContain('-- 경고: A의 물리 타입을 알 수 없어 실행문을 만들지 않았습니다 — 타입 매핑을 확인하세요');
+    expect(s).toContain('ALTER TABLE RQMS.OLD_M MODIFY (B NOT NULL);');
+  });
   it('[BH-db-catalog-050] 기존 객체는 판의 원래 이름 그대로 인용 · Oracle 예약어 인용 · 주석 값 한 줄', () => {
     const data: DbcatData = { tables: [T('Mixed', 'TABLE', 'rq')], columns: [C('Mixed', 'size', 'NUMBER', { p: 5 }, 'rq'), C('Mixed', 'LEVEL', 'NUMBER', { p: 5 }, 'rq')], cons: [] };
     const r = dbcatMatch({ id: 'S\nX', data }, { ...SRC, schemas: ['rq'] }, { noConf: [], areas: [{ area: 'A', name: 'a', ver: 1, label: 'v1', tables: [{ t: 'MIXED', cols: [col('SIZE', 'NUMBER(6)'), col('LEVEL', 'NUMBER(6)')] }] }] });

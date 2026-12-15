@@ -16,7 +16,7 @@ import { audit, uniqueViolation } from '../model-imports/access.js';
 import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
 import { canUser } from '@neodb/rules';
 import {
-  SRC, canOn, gateSystem, loadSource, notFound, sourceDto, srcTarget, statusOf, sysState, throwGate, writeRecheck,
+  SRC, canOn, gateSystem, loadSource, notFound, orderSources, sourceDto, srcTarget, statusOf, sysState, throwGate, writeRecheck,
   type SourceDto, type SourceRow, type WriteOrigin,
 } from './dbcat-access.js';
 
@@ -28,7 +28,6 @@ export interface SourceListDto {
   perms: { collect: GateDto; source: boolean };
 }
 
-const ENV_ORDER = Object.values(DBCAT_ENV_CODES);
 const malformed = (field: string) => fail('VALIDATION_MALFORMED', undefined, { field });
 
 /** 스키마 입력 검사(domain dbcatCheckSchemas) — 비면 400 필수, 그 밖 400 형식(detail.why) */
@@ -88,7 +87,7 @@ export class DbcatSourcesService {
     const s = await sysState(this.db, code);
     gateSystem(actor, 'dbcat.view', code, !!s, 'DB 카탈로그 보기');
     if (!s) throw notFound();
-    const rows = (await this.db.select().from(SRC).where(eq(SRC.systemCode, code))).sort((a, b) => ENV_ORDER.indexOf(a.env as never) - ENV_ORDER.indexOf(b.env as never));
+    const rows = orderSources(await this.db.select().from(SRC).where(eq(SRC.systemCode, code)));
     const items = await Promise.all(rows.map((r) => sourceDto(this.db, r)));
     const pick = dbcatPickSource(items.map((x) => ({ id: x.id, env: x.env, st: x.status, snaps: x.snapCount })));
     const g = dbcatWriteGate({ action: 'collect', can: canOn(actor, 'dbcat.collect', code), sys: s, sourceStatus: pick ? items.find((x) => x.id === pick.id)!.status : null });

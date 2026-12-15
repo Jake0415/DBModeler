@@ -1,6 +1,6 @@
 // CSV 데이터 행을 바이트로 세는 상태 기계(T-P5-203 수정 2 — TP5203-04 · 12).
 // api apps/api/src/dbcat/dbcat-files.ts CsvRowCounter와 같은 사본(앱끼리 코드 공유가 없어 두 벌 — 바꾸면 함께. 같은 답은 api dbcat-unit 시험이 본다).
-const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b: Uint8Array): string } }).TextDecoder;
+const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b?: Uint8Array, o?: { stream: boolean }): string } }).TextDecoder;
 type WsEnc = 'utf-8' | 'euc-kr';
 const DEC: Readonly<Record<WsEnc, { decode(b: Uint8Array): string }>> = { 'utf-8': new TD('utf-8', { fatal: true }), 'euc-kr': new TD('euc-kr', { fatal: true }) };
 const wsCache = new Map<string, boolean | null>();
@@ -47,11 +47,10 @@ class BlankBytes {
       }
     }
   }
-  /** 줄 끝 판정(바이트가 없으면 공백) */
-  blank(): boolean {
-    const uBad = this.uBad || this.u.length > 0, kBad = this.kBad || this.k.length > 0;
-    return uBad ? !kBad && this.kWs : this.uWs;
-  }
+  /** 줄 끝 판정 — 파일 전체를 UTF-8로 읽을 때 공백 줄인가(바이트가 없으면 공백). 이 줄이 UTF-8로 안 풀리면 파일도 UTF-8이 아니라 쓰이지 않는다 */
+  blankU(): boolean { return !this.uBad && !this.u.length && this.uWs; }
+  /** 줄 끝 판정 — 파일 전체를 CP949로 읽을 때 공백 줄인가(TP5204-04 — 줄마다 UTF-8을 앞세우지 않는다) */
+  blankK(): boolean { return !this.kBad && !this.k.length && this.kWs; }
 }
 const BOM = [0xef, 0xbb, 0xbf] as const;
 
@@ -61,10 +60,17 @@ const BOM = [0xef, 0xbb, 0xbf] as const;
  * - 맨 앞 UTF-8 BOM은 뗀다(R-12). 아무것도 없는 줄(칸 하나 · 따옴표 없음 · 빈 글)은 레코드가 아니다 — 머리는 그 뒤 첫 레코드.
  * - 머리 뒤 칸 하나뿐이고 따옴표 없고 trim하면 빈 줄은 데이터 행이 아니다(dbcatParse body 걸러 내기).
  * 바이트로 세도 되는 까닭: UTF-8 · CP949 모두 `"` · `,` · CR · LF는 한 바이트이고 다른 글자의 일부로 나오지 않는다.
+ * 인코딩은 파일 단위(TP5204-04 · domain dbcatDecode와 같음): 파일 전체가 엄격한 UTF-8이면 UTF-8, 아니면 CP949로 읽은 셈.
+ * 공백 줄 판정이 두 인코딩에서 다를 수 있어 두 셈(nU · nK)을 함께 세고, 파일 전체 유효성(스트림 디코더)으로 끝에 하나를 고른다.
  */
 export class CsvRowCounter {
-  /** 데이터 행 수(머리를 아직 못 봤으면 -1) */
-  n = -1;
+  private head = false;
+  private nU = 0;
+  private nK = 0;
+  private readonly vU = new TD('utf-8', { fatal: true });
+  private readonly vK = new TD('euc-kr', { fatal: true });
+  private okU = true;
+  private okK = true;
   private pos = 0;
   private q = false;
   private qEnd = false;
@@ -78,19 +84,36 @@ export class CsvRowCounter {
   private bom = 0;
   constructor(private readonly rowsMax: number) {}
 
-  private endRecord(): boolean {
-    let counted = false;
+  /** 데이터 행 수(머리를 아직 못 봤으면 -1) — 지금까지 본 바이트가 UTF-8로 풀리면 UTF-8 셈, 아니면 CP949 셈 */
+  get n(): number { return this.head ? (this.okU ? this.nU : this.nK) : -1; }
+
+  private endRecord(): void {
     if (!this.empty) {
-      if (this.n < 0) this.n = 0;
-      else if (!(this.blank && this.bb.blank())) { this.n++; counted = true; }
+      if (!this.head) this.head = true;
+      else {
+        if (!(this.blank && this.bb.blankU())) this.nU++;
+        if (!(this.blank && this.bb.blankK())) this.nK++;
+      }
     }
     this.start = true; this.empty = true; this.blank = true; this.bb.reset();
-    return counted;
+  }
+
+  /** 이 파일 인코딩으로 머리 + rowsMax + 1행을 넘겼나 — 아직 둘 다 가능하면 두 셈 모두 넘어야(모은 글이 어느 쪽으로 읽혀도 모자라지 않게) */
+  private crossed(): boolean {
+    const m = this.rowsMax + 1, u = this.nU >= m, k = this.nK >= m;
+    if (!this.okU) return k || !this.okK;
+    return this.okK ? u && k : u;
+  }
+
+  private validate(b: Uint8Array, flush = false): void {
+    if (this.okU) { try { if (flush) this.vU.decode(); else this.vU.decode(b, { stream: true }); } catch { this.okU = false; } }
+    if (this.okK) { try { if (flush) this.vK.decode(); else this.vK.decode(b, { stream: true }); } catch { this.okK = false; } }
   }
 
   /** 조각 하나를 센다 — 머리 + rowsMax + 1번째 데이터 행이 끝난 곳(이 조각 안 바이트 위치)을 처음 한 번 돌려준다, 아니면 -1 */
   feed(b: Uint8Array): number {
     let cut = -1;
+    this.validate(b);
     for (let i = 0; i < b.length; i++, this.pos++) {
       const c = b[i]!;
       if (this.bom === this.pos && this.bom < 3) {
@@ -107,7 +130,8 @@ export class CsvRowCounter {
       if (this.q) { if (c === 0x22) this.qEnd = true; continue; }
       if (c === 0x2c) { this.start = true; this.empty = false; this.blank = false; continue; }
       if (c === 0x0a || c === 0x0d) {
-        if (this.endRecord() && !this.cutDone && this.n === this.rowsMax + 1) { cut = i + 1; this.cutDone = true; }
+        this.endRecord();
+        if (!this.cutDone && this.crossed()) { cut = i + 1; this.cutDone = true; }
         if (c === 0x0d) this.prevCr = true;
         continue;
       }
@@ -125,6 +149,7 @@ export class CsvRowCounter {
   end(): number {
     this.qEnd = false;
     if (!this.empty) this.endRecord();
+    this.validate(new Uint8Array(0), true);
     return this.n;
   }
 }

@@ -36,6 +36,11 @@ async function inChunks<T>(keys: readonly string[], q: (part: string[]) => Promi
 
 export interface DictRead { dict: DbcatDictInput; termIds: Map<string, string>; gen: string }
 
+/** 사전 세대 글 — 준수 재사용 키(dbcatConformRunKey)의 dict. 판 데이터 없이 구할 수 있다(요약이 기록된 실행을 찾을 때 — TP5204-06) */
+export const dictGen = (gens: { dict: number; type: number }, mapRev: number | null): string => `d${gens.dict}.t${gens.type}.m${mapRev ?? 0}`;
+/** 모델 물리 타입 세대 글 — 비교 재사용 키(dbcatMatchRunKey)의 types(논리 타입 세대 · 이 시스템 타입 매핑 rev — TP5204-02) */
+export const typeGen = (gens: { type: number }, mapRev: number | null): string => `t${gens.type}.m${mapRev ?? 0}`;
+
 /** 사전 입력 — 판 컬럼과 맞을 수 있는 용어 · 단어만. termIds = 영문약어(대문자) → 판정에 쓴 용어 id(같은 약어면 기관 용어 먼저 — domain dbcatConform과 같은 순서) */
 export async function loadDict(db: Q, d: DbcatData, t: TypeCtx & { mapRev: number | null }): Promise<DictRead> {
   const { names, parts } = columnKeys(d);
@@ -60,6 +65,6 @@ export async function loadDict(db: Q, d: DbcatData, t: TypeCtx & { mapRev: numbe
       words: words.map((w) => w.abbr),
     },
     termIds,
-    gen: `d${gens.dict}.t${gens.type}.m${t.mapRev ?? 0}`,
+    gen: dictGen(gens, t.mapRev),
   };
 }
