@@ -94,7 +94,12 @@ export class CsvRowCounter {
   decode(kept: Uint8Array): { text: string } | { err: string } {
     const enc = this.enc;
     if (!enc) return { err: CSV_DECODE_ERR };
-    try { return { text: new TD(enc, { fatal: true }).decode(kept) }; } catch { return { err: CSV_DECODE_ERR }; }
+    try {
+      const text = new TD(enc, { fatal: true }).decode(kept);
+      // CP949로 읽은 글에 C1 제어 글자가 있으면 깨진 글(Node euc-kr 디코더가 UHC 확장 · 0x80을 U+0080 ~ 009F로 넘김) — api dbcat-files와 같은 판정(T-P5-211)
+      if (enc === 'euc-kr' && /[\u0080-\u009f]/.test(text)) return { err: CSV_DECODE_ERR };
+      return { text };
+    } catch { return { err: CSV_DECODE_ERR }; }
   }
 
   private endRecord(): void {

@@ -147,7 +147,7 @@ export function dbcatSizeBlock(totalBytes: number): string | null {
   return totalBytes > DBCAT_LIMIT.bytes ? `파일 합계가 상한(100MB)을 넘어 읽지 않았습니다 — ${(totalBytes / 1048576).toFixed(1)}MB` : null;
 }
 
-/** 인코딩(R-12) — 엄격한 UTF-8(BOM 허용, 떼어 냄) → 안 되면 엄격한 CP949(WHATWG euc-kr = windows-949). 둘 다 안 되면 err */
+/** 인코딩(R-12) — 엄격한 UTF-8(BOM 허용, 떼어 냄) → 안 되면 엄격한 CP949(WHATWG euc-kr = windows-949, 결과에 C1 제어 글자가 있으면 실패). 둘 다 안 되면 err */
 /** lib에 DOM을 넣지 않아(sha256.ts) 전역 TextDecoder를 좁은 모양으로 읽는다 — Node 18+ · 브라우저 모두 있음 */
 const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b: Uint8Array): string } }).TextDecoder;
 export function dbcatDecode(bytes: Uint8Array): { text: string; enc: 'utf-8' | 'cp949' } | { err: string } {
@@ -155,7 +155,10 @@ export function dbcatDecode(bytes: Uint8Array): { text: string; enc: 'utf-8' | '
     return { text: new TD('utf-8', { fatal: true }).decode(bytes), enc: 'utf-8' };
   } catch {
     try {
-      return { text: new TD('euc-kr', { fatal: true }).decode(bytes), enc: 'cp949' };
+      const text = new TD('euc-kr', { fatal: true }).decode(bytes);
+      // Node의 euc-kr 디코더는 CP949 확장 글자(UHC — 똠 8C 63 등) · 0x80을 C1 제어 글자(U+0080 ~ 009F)로 오류 없이 넘긴다 — 깨진 글은 읽지 못함(T-P5-211)
+      if (/[\u0080-\u009f]/.test(text)) throw new Error('cp949 c1');
+      return { text, enc: 'cp949' };
     } catch {
       return { err: 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다' };
     }
@@ -570,12 +573,13 @@ const ORA_SQL = (d: DbcatDbms, sch: string, sysL: string) => `-- ${d === 'Tibero
 
 -- 1) tables.csv
 SELECT o.OWNER AS SCHEMA_NAME, o.OBJECT_NAME AS TABLE_NAME,
-       CASE o.OBJECT_TYPE WHEN 'VIEW' THEN 'VIEW' WHEN 'MATERIALIZED VIEW' THEN 'MVIEW' ELSE 'TABLE' END AS TABLE_TYPE,
+       CASE WHEN o.OBJECT_TYPE = 'VIEW' THEN 'VIEW' WHEN o.OBJECT_TYPE = 'MATERIALIZED VIEW' OR mv.MVIEW_NAME IS NOT NULL THEN 'MVIEW' ELSE 'TABLE' END AS TABLE_TYPE,
        c.COMMENTS, t.NUM_ROWS, TO_CHAR(t.LAST_ANALYZED, 'YYYY-MM-DD') AS LAST_ANALYZED,
        CASE WHEN t.PARTITIONED = 'YES' THEN 'Y' ELSE 'N' END AS PARTITIONED
   FROM ALL_OBJECTS o
   LEFT JOIN ALL_TABLES t ON t.OWNER = o.OWNER AND t.TABLE_NAME = o.OBJECT_NAME
   LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER = o.OWNER AND c.TABLE_NAME = o.OBJECT_NAME
+  LEFT JOIN ALL_MVIEWS mv ON mv.OWNER = o.OWNER AND mv.MVIEW_NAME = o.OBJECT_NAME
  WHERE o.OWNER IN (${sch}) AND o.OWNER NOT IN (${sysL})
    AND o.OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW') AND o.OBJECT_NAME NOT LIKE 'BIN$%'
    AND NOT (o.OBJECT_TYPE = 'TABLE' AND EXISTS (SELECT 1 FROM ALL_OBJECTS m WHERE m.OWNER = o.OWNER AND m.OBJECT_NAME = o.OBJECT_NAME AND m.OBJECT_TYPE = 'MATERIALIZED VIEW'))

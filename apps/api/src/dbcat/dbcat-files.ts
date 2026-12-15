@@ -113,6 +113,8 @@ class BlankBytes {
 const BOM = [0xef, 0xbb, 0xbf] as const;
 /** 읽기 오류 글 — domain dbcatDecode의 err와 같은 글(단위 시험이 같은지 본다) */
 export const CSV_DECODE_ERR = 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다';
+/** C1 제어 글자(U+0080 ~ U+009F) — CP949로 읽은 글에 있으면 확장 글자가 깨진 신호 */
+const C1 = /[\u0080-\u009f]/;
 
 /**
  * CSV 데이터 행을 바이트로 세는 상태 기계(TP5203-04 · 12) — domain dbcatCsvRows(R-01) + dbcatParse 셈과 같다:
@@ -153,7 +155,13 @@ export class CsvRowCounter {
   decode(kept: Uint8Array): { text: string } | { err: string } {
     const enc = this.enc;
     if (!enc) return { err: CSV_DECODE_ERR };
-    try { return { text: new TD(enc, { fatal: true }).decode(kept) }; } catch { return { err: CSV_DECODE_ERR }; }
+    try {
+      const text = new TD(enc, { fatal: true }).decode(kept);
+      // Node의 euc-kr 디코더는 CP949 확장 글자(UHC — 똠 8C 63 등)를 모르고 앞 바이트를 C1 제어 글자로 바꿔 오류 없이 넘긴다(T-P5-211).
+      // CP949로 읽은 글에 U+0080 ~ U+009F가 있으면 깨진 글 — 저장하지 않고 읽기 오류로(조용히 한글이 깨지는 것을 막음)
+      if (enc === 'euc-kr' && C1.test(text)) return { err: CSV_DECODE_ERR };
+      return { text };
+    } catch { return { err: CSV_DECODE_ERR }; }
   }
 
   private endRecord(): void {

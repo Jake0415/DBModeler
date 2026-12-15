@@ -228,8 +228,9 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
   });
   it('[TP5204-04][F-1593] 파일 전체가 CP949면 UTF-8 공백으로도 풀리는 줄도 CP949 글자 — 한 바이트씩 공급해도 파서와 같은 수(api · worker)', async () => {
     const { dbcatDecode } = await import('@neodb/domain');
-    // 머리 · ‘EF BB BF E2 80 80’ 줄(UTF-8 = U+FEFF U+2000 공백, CP949 = 글자) · ‘B0 A1’(CP949 ‘가’, UTF-8로는 풀 수 없음 → 파일 전체가 CP949)
-    const WS2 = [0xef, 0xbb, 0xbf, 0xe2, 0x80, 0x80];
+    // 머리 · ‘EF BB BF EF BB BF’ 줄(UTF-8 = U+FEFF 두 개 = 공백, CP949 = KS X 1001 글자 ‘癤울뼁’) · ‘B0 A1’(CP949 ‘가’, UTF-8로는 풀 수 없음 → 파일 전체가 CP949)
+    // (T-P5-211: 예전 자료 ‘E2 80 80’은 CP949에서 0x80이 Node에서만 C1 글자로 넘어가던 바이트라 지금은 읽기 오류 — 의미가 같은 KS X 1001 바이트로 바꿈)
+    const WS2 = [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf];
     const b = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from([...WS2, 0x0a, 0xb0, 0xa1, 0x0a])]);
     const d = dbcatDecode(new Uint8Array(b));
     expect('enc' in d && d.enc).toBe('cp949');
@@ -259,8 +260,8 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
     for (const read of [readCsvBounded, workerCsv]) expect(await read(big, 10)).toEqual({ err: (want as { err: string }).err });
   });
   it('[TP5204-04] 상한을 넘어 앞부분만 모아도 파일 전체 인코딩(CP949)으로 푼다 — 앞부분이 UTF-8로 풀려도 UTF-8로 읽지 않는다(api · worker)', async () => {
-    // 앞부분: 머리 + ‘EF BB BF E2 80 80’ 행(UTF-8 = 공백 줄, CP949 = 글자) 12개 — 상한 10을 넘는 곳에서 자른다. 파일 끝에 CP949 ‘가’(UTF-8로 풀 수 없음)
-    const WS2 = [0xef, 0xbb, 0xbf, 0xe2, 0x80, 0x80, 0x0a];
+    // 앞부분: 머리 + ‘EF BB BF EF BB BF’ 행(UTF-8 = 공백 줄, CP949 = KS X 1001 글자) 12개 — 상한 10을 넘는 곳에서 자른다. 파일 끝에 CP949 ‘가’(UTF-8로 풀 수 없음)
+    const WS2 = [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x0a];
     const b = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from(Array.from({ length: 12 }, () => WS2).flat()), Buffer.from([0xb0, 0xa1, 0x0a])]);
     const r = await both(b, 10);
     expect(r.over).toBe(13);

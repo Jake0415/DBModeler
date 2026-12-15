@@ -44,6 +44,12 @@ describe('인코딩 · 상한(R-12 · R-08)', () => {
     expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0x2c, 0xb3, 0xaa]))).toEqual({ text: '가,나', enc: 'cp949' }); // EUC-KR ‘가,나’
     expect(dbcatDecode(new Uint8Array([0xff, 0xff, 0xff]))).toEqual({ err: 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다' });
   });
+  it('[T-P5-211] CP949로 읽은 글에 C1 제어 글자가 나오면 깨진 글 — 읽지 못함(Node euc-kr 디코더는 UHC 확장 ‘똠’ 8C 63 · 0x80을 U+0080 ~ 009F로 넘김)', () => {
+    const E = { err: 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다' };
+    expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0x20, 0x8c, 0x63]))).toEqual(E); // ‘가 똠’
+    expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0x80, 0x80]))).toEqual(E);
+    expect(dbcatDecode(new Uint8Array([0xc2, 0x85]))).toEqual({ text: '\u0085', enc: 'utf-8' }); // UTF-8 글의 U+0085는 그대로
+  });
   it('[BH-db-catalog-012] 100MB는 읽기 전에 크기로 막고(텍스트 없이도), 읽지 못한 파일은 이유와 함께 막는다', () => {
     expect(dbcatSizeBlock(DBCAT_LIMIT.bytes)).toBeNull();
     expect(dbcatSizeBlock(DBCAT_LIMIT.bytes + 1)).toBe('파일 합계가 상한(100MB)을 넘어 읽지 않았습니다 — 100.0MB');
