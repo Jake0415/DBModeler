@@ -1,6 +1,8 @@
 /**
  * 설정 › 사용자 · 역할 오른쪽 패널 — 등록 · 보기/수정 · 계정 관리(목업 settings.html 609 ~ 725줄).
- * - 양식은 계약에 있는 칸만(계정 삭제 · 역할 변경 요청은 계약이 없어 없음). 할당 업무 영역(T-P2-605 · 목업 632 ~ 634줄)은 업무 담당자를 골랐을 때만 켠다
+ * - T-P5-005(T-P5-001 계약): 상태의 중지 사유(stopWhy — 634줄) · 역할 변경 요청 띠(668줄 — RoleChangeBanner) · 계정 삭제(삭제 확인 → 확인 띠 → iamDeleteUser, 676 · 744 ~ 748줄) ·
+ *   담당 시스템 선택지 = 사용 중지 아닌 시스템 전부 + 꼬리표(userSysTag — 646줄 SYSOPT) · 사용 중지 시스템 안내(648줄) · 저장 · 중지 · 삭제 뒤 결재 공백 경고(751줄 warnGaps)
+ * - 양식은 계약에 있는 칸만. 할당 업무 영역(T-P2-605 · 목업 632 ~ 634줄)은 업무 담당자를 골랐을 때만 켠다
  * - T-P4-104: 사업(projectId — 목업 620 · 670줄, N-06) · 역할 확인 대기 띠(623줄) · 저장 전 영향 띠(orgGetRoleImpact — 692 ~ 699줄) ·
  *   확인할 기관 담당자 없음(684줄 · 409 no_confirmer) · 첫 기관 담당자(N-01) · 이름 · 부서 수정 요청(ProfileRequest) · 사용 중지 확인의 결재 n건(714줄).
  *   겸임 · 부여 사유는 받지만 계약에 칸이 없어 서버로 보내지 못한다(서버가 고정 문구로 남김 — F-1374)
@@ -14,10 +16,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { orgApi, type RoleImpact } from './org/orgApi';
-import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, formatMessage, type AccountKind, type Role } from '@neodb/domain';
+import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, USER_DELETE_LAST_ADMIN, formatMessage, stoppedSysNote, userDeleteBlocked, userDeleteConfirmText, userDeletedToast, userSysTag, type AccountKind, type Role } from '@neodb/domain';
 import { useApi, useToday } from '../../context';
 import type { Failed } from '../../session/authError';
-import { LAST_ADMIN_ROLE, LAST_ADMIN_STOP, type IamAction } from '../../session/iamError';
+import { LAST_ADMIN_ROLE, LAST_ADMIN_STOP, USER_DELETE_BREAK_GLASS, type IamAction } from '../../session/iamError';
 import { AUTH_DEFAULTS } from '../../session/pwRules';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
@@ -55,7 +57,8 @@ import { NEW_TARGET, type IssueVault } from './issueVault';
 import { useAreaOptions } from './useAreaOptions';
 import { PROJECTS_KEY, useProjects } from './org/ProjectsSection';
 import { USER_AR_KEY, useUserAdminRequests } from './useUserAdmin';
-import { ProfileRequestBanner } from './ProfileRequest';
+import { ProfileRequestBanner, RoleChangeBanner } from './ProfileRequest';
+import { approvalGapText, deleteCheckKey, useDeleteCheck, useUserSysOptions } from './useUserAcct';
 import { useSystems } from '../system/useCatalog';
 import { useSystemAdmin } from './system/SysLife';
 
@@ -84,6 +87,8 @@ export interface PanelProps {
 }
 
 /** 사용 중인 Admin 수 — 목업 554줄 adminCount */
+/** 삭제 확인 띠의 굵은 머리 — ‘이름(ID) 계정 삭제’(목업 747줄) */
+const deleteHead = (u: Pick<UserItem, 'name' | 'id'>) => `${u.name}(${u.id}) 계정 삭제`;
 const adminCount = (users: readonly UserItem[]) => users.filter((u) => u.status !== 'stopped' && u.roles.includes('admin')).length;
 
 function Badges({ u, today }: { u: UserItem; today: string }) {
@@ -127,6 +132,10 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const dirty = JSON.stringify(form) !== JSON.stringify(base);
   const projectsQ = useProjects();
   const reqsQ = useUserAdminRequests(!isNew);
+  const sysOptsQ = useUserSysOptions(true);
+  const delQ = useDeleteCheck(!isNew && !self ? user.id : null);
+  /** 삭제 확인 띠(목업 747줄 ask) */
+  const [delAsk, setDelAsk] = useState(false);
   /** 저장 전 영향 띠(목업 692 ~ 699줄) — 사유는 화면에서만 받는다(계약에 칸이 없음 — F-1374) */
   const [preview, setPreview] = useState<{ imp: RoleImpact; why: string; bad: boolean; key: string } | null>(null);
   /** 확인할 기관 담당자가 없음(목업 684줄 · 409 no_confirmer) */
@@ -217,6 +226,11 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: USERS_QUERY_KEY });
     void qc.invalidateQueries({ queryKey: USER_AR_KEY });
+  };
+  /** 계정 변경 뒤 결재 공백 경고(목업 751줄 warnGaps — 성공 알림 뒤에 한 번, BH-settings-129 · 137) */
+  const warnGaps = async () => {
+    const text = await approvalGapText(api);
+    if (text) toast(text, 'danger');
   };
   /** 확인 요청으로 간 부분의 알림 — 목업 553줄. 영향을 물었으면 그 confirm, 아니면 저장 결과의 대기 역할 */
   const pendingNote = (name: string, u: UserItem) => {
@@ -317,7 +331,10 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     if (data.adminRequest) pendingNote(data.user.name, data.user);
     if (!data.changed) {
       if (!data.adminRequest) toast('바뀐 내용이 없습니다', 'info');
-    } else toast(`${r.data.user.name} 정보를 저장했습니다 · 감사 로그에 기록`, 'success');
+    } else {
+      toast(`${r.data.user.name} 정보를 저장했습니다 · 감사 로그에 기록`, 'success');
+      void warnGaps();
+    }
     onSaved();
   };
 
@@ -355,6 +372,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
       if (!alive.current) return;
       if (r?.ok) mine = r.data.orphanDocs.length;
     }
+    setDelAsk(false);
     setAsk({ why: '', err: '', mine });
     focusNext.current = '#ua-why';
   };
@@ -372,6 +390,41 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     setAsk(null);
     refresh();
     toast(`${u.name} 계정을 사용 중지했습니다 · 감사 로그에 기록`, 'success');
+    void warnGaps();
+  };
+  /**
+   * [삭제] — 목업 744 ~ 748줄: 이력이 있으면 · 마지막 Admin이면 오류 알림(서버 삭제 확인의 reason), 아니면 확인 띠.
+   * 삭제 확인을 아직 못 받았으면 지금 한 번 읽는다(읽지 못하면 띠를 열고 판정은 서버 삭제가 한다 — 409 문구)
+   */
+  const openDelete = async () => {
+    const u = user!;
+    let c = delQ.data;
+    if (!c) {
+      const r = await call(() => api.call('iamGetUserDeleteCheck', { path: { id: u.id } }));
+      if (!alive.current) return;
+      if (r?.ok) c = r.data;
+    }
+    if (c?.reason === 'has_history') return toast(userDeleteBlocked(c.history), 'danger');
+    // last_admin인데 사용 중 Admin이 대상 말고도 있으면 SSO만 모드의 마지막 비상 로그인 Admin(서버 deleteCheck가 같은 reason으로 묶는다 — TP5005-01)
+    if (c?.reason === 'last_admin') return toast(adminCount(users) > 1 ? USER_DELETE_BREAK_GLASS : USER_DELETE_LAST_ADMIN, 'danger');
+    setAsk(null);
+    setDelAsk(true);
+    focusNext.current = '#ua-delyes';
+  };
+  const confirmDelete = async () => {
+    const u = user!;
+    const r = await call(() => api.call('iamDeleteUser', { path: { id: u.id }, body: { confirmId: u.id } }));
+    if (!alive.current) return;
+    setDelAsk(false);
+    if (!r?.ok) {
+      void qc.invalidateQueries({ queryKey: deleteCheckKey(u.id) });
+      return fail(r, 'delete');
+    }
+    // 지운 계정은 목록에서 바로 뺀다(다시 읽기 전에 패널이 옛 계정을 그리지 않게) — 화면이 다른 계정을 고른다
+    qc.setQueryData<UserItem[]>(USERS_QUERY_KEY, (list) => list?.filter((x) => x.id !== u.id));
+    refresh();
+    toast(userDeletedToast(r.data.name, r.data.id), 'success');
+    void warnGaps();
   };
 
   /** 칸 하나 — 목업 611줄 fld */
@@ -413,7 +466,21 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const projOpts = projectChoices(projectsQ.data ?? [], base.project);
   const curProjGone = !!form.project && !projOpts.some((p) => p.id === form.project);
   // 담당 시스템 선택지 — 받은 목록 + 지금 값 + 사업 대상 시스템(사업을 고르면 그 시스템이 칸에 있어야 한다)
-  const sysOpts = [ALL_SYSTEMS, ...[...new Set([...systems, ...form.systems, ...(projectsQ.data ?? []).flatMap((p) => p.systems)])].filter((c) => c !== ALL_SYSTEMS).sort()];
+  // 담당 시스템 선택지(목업 533 · 646줄 SYSOPT) — 사용 중지 아닌 시스템 전부(삭제 보관 중은 꼬리표) + 이 계정 · 양식에 남은 코드. 사용 중지 시스템은 담당한 계정에만(안내 648줄)
+  const optOf = (c: string) => sysOptsQ.data?.find((o) => o.code === c);
+  const mine = new Set([...(user?.systems ?? []), ...form.systems]);
+  const sysOpts = [
+    ALL_SYSTEMS,
+    ...[...new Set([...systems, ...form.systems, ...(projectsQ.data ?? []).flatMap((p) => p.systems), ...(sysOptsQ.data ?? []).filter((o) => o.state !== 'stopped').map((o) => o.code)])]
+      .filter((c) => c !== ALL_SYSTEMS && (optOf(c)?.state !== 'stopped' || mine.has(c)))
+      .sort(),
+  ];
+  const sysLabel = (c: string) => {
+    const o = optOf(c);
+    return o ? `${o.name}${userSysTag(o, today)}` : c;
+  };
+  const sysNameMap: Record<string, string> = Object.fromEntries((sysOptsQ.data ?? []).map((o) => [o.code, o.name]));
+  const stoppedNote = user ? stoppedSysNote(user.systems.filter((c) => optOf(c)?.state === 'stopped').map((c) => optOf(c)!.name)) : null;
   const pendingText = user ? pendingBanner(user, reqsQ.data) : null;
   const whyLabel = preview ? impactWhy(preview.imp) : null;
 
@@ -454,6 +521,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
           </div>
         )}
         {!isNew && <ProfileRequestBanner user={user} self={self} reqs={reqsQ.data} />}
+        {!isNew && <RoleChangeBanner user={user} reqs={reqsQ.data} sysNames={sysNameMap} />}
         <div className="usum" id="uf-sum" role="alert">
           {noConf && (
             <div className="banner danger u-mb-12" id="uf-noconf">
@@ -589,6 +657,14 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
             <dd>
               <Badges u={user} today={today} />
               {user.status === 'locked' && <span className="caption muted"> 비밀번호 {AUTH_DEFAULTS.lockFails}회 실패</span>}
+              {user.status === 'stopped' && user.stopWhy && (
+                <>
+                  {' '}
+                  <span className="caption muted" id="ua-stopwhy">
+                    {user.stopWhy}
+                  </span>
+                </>
+              )}
             </dd>
             <dt>등록</dt>
             <dd className="mono">{localDay(user.createdAt)}</dd>
@@ -705,10 +781,15 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
         <div className="flex u-wrap usys" role="group" aria-label="담당 시스템" aria-describedby="ue-systems">
           {sysOpts.map((c) => (
             <label className="flex caption" key={c}>
-              <input type="checkbox" data-sys={c} checked={form.systems.includes(c)} {...lockProps} onChange={(e) => toggleSys(c, e.target.checked)} /> {c}
+              <input type="checkbox" data-sys={c} checked={form.systems.includes(c)} {...lockProps} onChange={(e) => toggleSys(c, e.target.checked)} /> {sysLabel(c)}
             </label>
           ))}
         </div>
+        {stoppedNote && (
+          <div className="caption muted" id="uf-stoppedsys">
+            {stoppedNote}
+          </div>
+        )}
         {err('systems')}
         <div className="section-t">
           할당 업무 영역 <span className="caption muted" id="uh-areas">{AREAS_HINT}</span>
@@ -770,8 +851,37 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
                   사용 중지
                 </button>
               )}
+              <button className="btn sm danger" id="ua-del" type="button" disabled={busy} onClick={() => void openDelete()}>
+                삭제
+              </button>
             </div>
+            {delQ.data && (
+              <div className="caption muted u-mt-8" id="ua-delhint">
+                {delQ.data.hint}
+              </div>
+            )}
             <div id="ua-ask">
+              {delAsk && (
+                <div className="banner warning u-mt-8" id="ua-delask">
+                  <i data-ic="warn">
+                    <Icon name="warn" size={14} />
+                  </i>
+                  <div className="grow">
+                    {/* 목업 747줄 — 굵게 ‘이름(ID) 계정 삭제’ + 나머지(domain userDeleteConfirmText와 같은 글) */}
+                    <b>{deleteHead(user)}</b>
+                    {userDeleteConfirmText(user.name, user.id).slice(deleteHead(user).length)}
+                    <div className="flex u-mt-8">
+                      <button className="btn sm" id="ua-delno" type="button" onClick={() => setDelAsk(false)}>
+                        취소
+                      </button>
+                      <span className="grow" />
+                      <button className="btn sm danger" id="ua-delyes" type="button" disabled={busy} onClick={() => void confirmDelete()}>
+                        삭제
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
               {ask && (
                 <div className="banner warning u-mt-8">
                   <i data-ic="warn">

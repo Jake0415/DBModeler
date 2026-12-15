@@ -1,6 +1,6 @@
 // 설정 › 사용자 · 역할 E2E 보강(T-P4-G6S4 — P4 G6 1회차 수정 ④) — 목업 docs/ux/mockups/settings.html 509 ~ 760줄(목록 · 양식 · 계정 패널 · 계정 관리) + behaviors/settings.json
-// BH-settings-082 · 084 · 085 · 086 · 090 · 103 · 105 · 114 · 116 · 118 · 120 · 124 · 126 · 127 · 130 · 131 · 132 · 133 · 136 · 137 · 141
-// (+ 못 만드는 행 079 · 121 ~ 123 · 125 · 128 · 129 · 134 · 138 ~ 140 · 149는 fixme — 사유는 각 시험).
+// BH-settings-079 · 082 · 084 · 085 · 086 · 090 · 103 · 105 · 114 · 116 · 118 · 120 ~ 124 · 126 ~ 133 · 136 ~ 138 · 140 · 141 · 149
+// (+ 실제 흐름으로 못 만드는 행 125 · 134 · 139는 fixme — 사유는 그 시험). T-P5-005: 001 · 002 계약(중지 사유 · 계정 삭제 · 역할 변경 요청 · 담당 시스템 선택지 · 결재 공백 · 인증 방식 변경)으로 fixme를 풀었다.
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll) — 앞 시험 파일이 남긴 계정 상태(중지 · 잠김 · 역할)에 기대지 않는다.
 // - DB 직접 insert 없음 — 잠김은 틀린 비밀번호 로그인(API), 준비 수정은 tadm이 API로 한다.
 import { randomUUID } from 'node:crypto';
@@ -8,10 +8,12 @@ import { expect, request, type APIRequestContext, type Browser, type Page } from
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { mockIdpNext, mockIdpSsoEnv } from '../fixtures/mock-idp';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { expectApiError, loginWith, testPassword } from '../scenarios/support';
 
-test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+// ignoreHTTPSErrors: BH-settings-079의 SSO 로그인 — 브라우저는 모의 IdP의 시험 전용 CA를 모른다(p4-304-login-sso와 같음)
+test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: true });
 test.describe.configure({ mode: 'serial' });
 
 resetScenarioBeforeAll();
@@ -67,9 +69,69 @@ const sessionAlive = async (ctx: APIRequestContext) => (await ctx.get('/api/v1/a
 
 let adm: APIRequestContext;
 let total = 0;
+let base = '';
+
+/** 시스템이 없으면 등록 API로(p4-105 makeSystem과 같음 — DB insert 없음) */
+async function ensureSystem(code: string, name: string) {
+  if ((await adm.get(`/api/v1/systems/${code}`)).status() !== 404) return;
+  const mk = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code, name, description: `E2E ${name}`, dbms: 'PostgreSQL', dbmsVersion: '16', schema: code } });
+  expect(mk.status(), await mk.text()).toBe(201);
+}
+const sysRevOf = async (code: string) => {
+  const g = await adm.get(`/api/v1/systems/${code}`);
+  expect(g.status(), await g.text()).toBe(200);
+  return String(((await g.json()) as { rev: number }).rev);
+};
+/** 결재 공백 시스템 — 업무 영역이 있는데 담당 DA가 아무도 없다(GAPX — 시드 DA는 ERP · RQMS 담당). 영역 등록 API로 만든다 */
+async function ensureGapSystem() {
+  await ensureSystem('GAPX', 'E2E공백');
+  const l = await adm.get('/api/v1/systems/GAPX/areas');
+  const has = l.ok() && ((await l.json()) as { items?: unknown[] }).items?.length;
+  if (has) return;
+  const a = await adm.post('/api/v1/systems/GAPX/areas', { headers: write('tadm'), data: { name: 'E2E공백 영역' } });
+  expect(a.status(), await a.text()).toBe(201);
+}
+type Gap = { code: string; name: string; steps: ('da' | 'biz' | 'final')[] };
+async function approvalGaps(): Promise<Gap[]> {
+  const r = await adm.get('/api/v1/approval-gaps');
+  expect(r.status(), await r.text()).toBe(200);
+  return ((await r.json()) as { gaps: Gap[] }).gaps;
+}
+/** 목업 settings.html 751줄 warnGaps 문구(단계 이름 = app.js STEP_NAME) */
+const STEP_NAME = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인' } as const;
+const gapToast = (gaps: Gap[]) => `결재 담당자가 없는 시스템이 생겼습니다 — ${gaps.map((g) => `${g.name}: ${g.steps.map((s) => STEP_NAME[s]).join(' · ')}`).join(' / ')}. 모델 확정 결재가 멈춥니다. 담당 시스템을 지정하세요`;
+
+/** 등록 본문(내부 직원) — 등록 API 계약 칸만 */
+const newUserBody = (id: string, name: string, roles: string[] = ['modeler'], systems: string[] = ['ERP']) => ({
+  id, name, company: '시험 기관', org: '정보화팀', phone: '02-555-0199', mail: `${id}@example.com`, kind: 'in', roles, systems,
+});
+/**
+ * 시험 계정을 등록 API로 만든다(DB insert 없음 — p4-106 makeUser 선례). 높은 역할(Admin 등)이면 기관 담당자(town)가 확인 API로 적용한다.
+ * 돌려주는 값 = 임시 비밀번호(등록 응답에 한 번)
+ */
+async function makeUser(id: string, name: string, roles: string[] = ['modeler'], systems: string[] = ['ERP']): Promise<string | null> {
+  const r = await adm.post('/api/v1/users', { headers: write('tadm'), data: newUserBody(id, name, roles, systems) });
+  expect(r.status(), `사용자 ${id} 등록 — ${await r.text()}`).toBe(201);
+  const made = (await r.json()) as { tempPassword: string | null; adminRequest?: { id: string } | null };
+  if (made.adminRequest) {
+    const own = await apiAs(base, 'town');
+    try {
+      const l = await own.get('/api/v1/admin-requests?status=wait&limit=100');
+      expect(l.status(), await l.text()).toBe(200);
+      const x = ((await l.json()) as { items: { id: string; rev: number }[] }).items.find((y) => y.id === made.adminRequest!.id);
+      expect(x, `확인 요청 ${made.adminRequest.id}`).toBeTruthy();
+      const c = await own.post(`/api/v1/admin-requests/${x!.id}/confirm`, { headers: { ...write('town'), 'if-match': String(x!.rev) } });
+      expect(c.status(), `높은 역할 확인 — ${await c.text()}`).toBe(200);
+    } finally {
+      await own.dispose();
+    }
+  }
+  return made.tempPassword;
+}
 
 test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
   test.beforeAll(async ({ baseURL }) => {
+    base = baseURL!;
     adm = await apiAs(baseURL!, 'tadm');
     const r = await adm.get('/api/v1/users');
     expect(r.status()).toBe(200);
@@ -232,7 +294,6 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     await expect(roles.locator('input[data-role="modeler"]')).toBeChecked();
   });
 
-  // BH-settings-130은 [삭제] · 이력 안내가 없어 행 전체를 fixme로 둔다(TP4G6S4-08 · D-094 §6) — 아래 계정 관리 버튼 단언은 118 패널 확인의 일부로만 남긴다
   test('[BH-settings-118] 계정 선택 → 이름 · 회사 · 부서 · ID · 로그인 계정 · 소속 · 사업 · 사용 기한 · 역할 · 담당 시스템, 계정 관리 버튼은 상태에 따라 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     await lockByFails(baseURL!, 'tview');
     // 사업 · 사용 기한이 있는 외주 계정(TP4G6S4-03) — tmod(외주 · 사업 있음)의 기한을 API로 정해 둔다(사업 기간 안 — 오늘 + 20일)
@@ -297,14 +358,99 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     await expect(p.getByText('계정 관리', { exact: true })).toHaveCount(0);
   });
 
-  test.fixme('[BH-settings-118][BH-settings-137] 중지 계정의 상태에 중지 사유 표시', async () => {
-    // 제품이 목업과 다름: 사용 중지 사유를 저장할 칸이 없어(api users.service stop 주석 ‘사유 저장 칸이 없어 감사 사유에만 남는다’) 상태에 사유가 안 보인다
-    // (목업 settings.html 상태 dd ‘중지면 사유’). 화면 · 계약 없음 — P5. 시험 파일만 고치는 묶음이라 고치지 않는다.
+  test('[BH-settings-118] 중지 계정의 상태 — ‘사용 중지’ 뒤에 중지 사유(T-P5-001 stopWhy) @tadm', async ({ page, accountAuth: auth }) => {
+    // 준비: 새 계정을 등록 API로 만들고 사유와 함께 사용 중지(API — DB 수정 없음)
+    await makeUser('tstopw', 'E2E 중지 사유');
+    const st = await adm.post('/api/v1/users/tstopw/stop', { headers: write('tadm'), data: { why: 'E2E 휴직 — 2027년 복귀' } });
+    expect(st.status(), await st.text()).toBe(200);
+    expect((await getUser(adm, 'tstopw')) as UserDto & { stopWhy: string | null }).toEqual(expect.objectContaining({ status: 'stopped', stopWhy: 'E2E 휴직 — 2027년 복귀' }));
+    await open(page, auth, 'tadm', '/settings?user=tstopw');
+    const dd = panel(page).locator('dl.kv dt', { hasText: '상태' }).locator('xpath=following-sibling::dd[1]');
+    await expect(dd).toHaveText('사용 중지 E2E 휴직 — 2027년 복귀');
+    await expect(dd.locator('.caption.muted')).toHaveText('E2E 휴직 — 2027년 복귀');
   });
 
-  test.fixme('[BH-settings-130][BH-settings-138][BH-settings-139][BH-settings-140] 계정 관리 [삭제] · 이력 안내(‘이력이 있어 삭제할 수 없습니다(…)’ / ‘이력이 없는 계정만 삭제할 수 있습니다…’) · 삭제 확인 띠 · ID 예약', async () => {
-    // 화면 · 계약 없음 — P5: 계정 삭제는 계약이 없어 그리지 않는다(apps/web UserPanel.tsx 머리 주석 ‘계정 삭제 · 역할 변경 요청은 계약이 없어 없음’).
-    // BH-settings-130의 나머지(계정 관리 버튼)는 [BH-settings-118] 시험이 확인하지만 행은 [삭제] · 이력 안내가 생길 때까지 통과로 세지 않는다(TP4G6S4-08).
+  test('[BH-settings-130][BH-settings-138] 계정 관리 [삭제] · 이력 안내 — 이력이 있으면 ‘이력이 있어 삭제할 수 없습니다(…) — 퇴사·전출은 사용 중지하세요. …’, [삭제] → 오류 · 지우지 않음 @tadm', async ({ page, accountAuth: auth }) => {
+    // 이력이 있는 계정 — 새 계정(등록 API)이 첫 로그인 · 비밀번호 바꾸기 뒤 역할 변경 요청을 낸다(감사 ‘역할 · 담당 변경 요청’ = 계정 사건이 아닌 업무 이력, DB 수정 없음)
+    const temp = (await makeUser('thist', 'E2E 이력 있음'))!;
+    const u = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
+    try {
+      const l = await u.post('/api/v1/auth/login', { data: { id: 'thist', password: temp } });
+      expect(l.status(), await l.text()).toBe(200);
+      const pw = await u.post('/api/v1/auth/password', { data: { current: temp, next: testPassword() } });
+      expect(pw.status(), await pw.text()).toBe(200);
+      const rq = await u.post('/api/v1/me/role-request', { headers: write('thist'), data: { want: 'role', role: 'da', why: 'E2E 이력 만들기' } });
+      expect(rq.status(), await rq.text()).toBe(201);
+    } finally {
+      await u.dispose();
+    }
+    type Check = { deletable: boolean; reason: string | null; hint: string; history: Record<'docs' | 'batches' | 'audits' | 'cands', number> };
+    const cr = await adm.get('/api/v1/users/thist/delete-check');
+    expect(cr.status(), await cr.text()).toBe(200);
+    const who = { id: 'thist', c: (await cr.json()) as Check };
+    expect({ reason: who.c.reason, deletable: who.c.deletable }).toEqual({ reason: 'has_history', deletable: false });
+    expect(who.c.history.audits, '감사 이력').toBeGreaterThan(0);
+    const label = { docs: '결재 문서', batches: '엑셀 묶음', audits: '감사 기록', cands: '후보' } as const;
+    const parts = (Object.keys(label) as (keyof typeof label)[]).filter((k) => who!.c.history[k] > 0).map((k) => `${label[k]} ${who!.c.history[k]}`).join(' · ');
+    await open(page, auth, 'tadm', `/settings?user=${who!.id}`);
+    // 130 — 계정 관리 영역: 상태에 맞는 버튼 + [삭제], 아래 이력 안내
+    const dz = panel(page).locator('.dz');
+    await expect(dz.locator('.section-t')).toHaveText('계정 관리');
+    await expect(page.locator('#ua-del')).toHaveText('삭제');
+    await expect(page.locator('#ua-delhint')).toHaveText(`이력이 있어 삭제할 수 없습니다(${parts}) — 퇴사·전출은 사용 중지하세요. 이력과 결재 기록은 그대로 남습니다.`);
+    // 138 — [삭제] → 오류, 확인 띠 없음 · 계정 그대로
+    await page.locator('#ua-del').click();
+    await expect(toast(page, `이력이 있어 삭제할 수 없습니다(${parts}) — 사용 중지하세요`)).toBeVisible();
+    await expect(page.locator('#ua-delask')).toHaveCount(0);
+    expect((await adm.get(`/api/v1/users/${who!.id}`)).status()).toBe(200);
+  });
+
+  test('[BH-settings-130][BH-settings-140] 이력 없는 계정 — 안내 ‘이력이 없는 계정만…’ · [삭제] → 확인 띠(취소는 띠만 닫음) → [삭제] 확정 → 지움 · ID 예약 · 감사 ‘사용자 삭제’ @tadm', async ({ page, accountAuth: auth }) => {
+    await makeUser('tdelx', 'E2E 삭제 대상');
+    await open(page, auth, 'tadm', '/settings?user=tdelx');
+    await expect(panel(page).locator('h2')).toHaveText('E2E 삭제 대상');
+    await expect(page.locator('#ua-delhint')).toHaveText('이력이 없는 계정만 삭제할 수 있습니다. 삭제하면 되돌릴 수 없습니다.');
+    const before = count(page);
+    const n0 = Number((await before.textContent())!.replace(/\D/g, ''));
+    // 확인 띠 — 취소는 띠만 닫고 아무것도 지우지 않는다
+    await page.locator('#ua-del').click();
+    const band = page.locator('#ua-delask');
+    await expect(band).toContainText('E2E 삭제 대상(tdelx) 계정 삭제 — 되돌릴 수 없습니다. 이 ID는 다시 쓸 수 없게 예약됩니다.');
+    await expect(band.locator('b')).toHaveText('E2E 삭제 대상(tdelx) 계정 삭제');
+    await band.getByRole('button', { name: '취소' }).click();
+    await expect(band).toHaveCount(0);
+    expect((await adm.get('/api/v1/users/tdelx')).status(), '취소는 지우지 않음').toBe(200);
+    // 확정
+    const mark = await auditMark(adm);
+    await page.locator('#ua-del').click();
+    await band.getByRole('button', { name: '삭제' }).click();
+    await expect(toast(page, 'E2E 삭제 대상(tdelx) 계정을 삭제했습니다 · 감사 로그에 기록')).toBeVisible();
+    await expect(userRow(page, 'tdelx')).toHaveCount(0);
+    await expect(before).toHaveText(`${n0 - 1}명`);
+    expect((await adm.get('/api/v1/users/tdelx')).status(), '계정이 지워짐').toBe(404);
+    const ev = (await auditSince(adm, mark)).find((x) => x.act === '사용자 삭제');
+    expect(ev, '감사 ‘사용자 삭제’').toBeTruthy();
+    expect({ target: ev!.target, why: ev!.why }).toEqual({ target: 'E2E 삭제 대상 (tdelx)', why: '이력 없는 계정' });
+    // ID 예약 — 같은 ID로 다시 등록하면 거절(409 reserved_id)
+    const again = await adm.post('/api/v1/users', { headers: write('tadm'), data: newUserBody('tdelx', 'E2E 다시 등록') });
+    expect(again.status(), await again.text()).toBe(409);
+    expect(((await again.json()) as { detail?: { reason?: string } }).detail?.reason).toBe('reserved_id');
+  });
+
+  test('마지막 Admin 판정은 실행자를 센다 — 다른 Admin이 있으면 [삭제]는 확인 띠(마지막 Admin 오류 아님 · F-1506) @tadm', async ({ page, accountAuth: auth }) => {
+    // BH-settings-139(마지막 Admin에게 삭제)는 실제 흐름으로 만들 수 없다(아래 fixme) — 여기서는 화면 · 서버가 실행자(사용 중 Admin)를 Admin 수에 넣어
+    // 대상 Admin을 지울 수 있다고 판정하는지(삭제 화면이 없는 것과 구분)만 본다. 대상 = 등록 API + 기관 담당자 확인으로 만든 두 번째 Admin
+    await makeUser('tadmx', 'E2E 두 번째 Admin', ['admin'], ['전체']);
+    const c = await adm.get('/api/v1/users/tadmx/delete-check');
+    expect(c.status(), await c.text()).toBe(200);
+    expect((await c.json()) as { reason: string | null; deletable: boolean }).toEqual(expect.objectContaining({ reason: null, deletable: true }));
+    await open(page, auth, 'tadm', '/settings?user=tadmx');
+    await expect(page.locator('#ua-delhint')).toHaveText('이력이 없는 계정만 삭제할 수 있습니다. 삭제하면 되돌릴 수 없습니다.');
+    await page.locator('#ua-del').click();
+    await expect(page.locator('#ua-delask')).toContainText('E2E 두 번째 Admin(tadmx) 계정 삭제');
+    await expect(toast(page, '마지막 Admin은 삭제할 수 없습니다')).toHaveCount(0);
+    await page.locator('#ua-delask').getByRole('button', { name: '취소' }).click();
+    expect((await adm.get('/api/v1/users/tadmx')).status()).toBe(200);
   });
 
   test('[BH-settings-120] 할 수 있는 일 — 권한표 기준 목록(결재는 ‘— 사전 신청은 기관 전체 · 모델 확정은 (담당 시스템)’), 없으면 ‘보기만 (모델 · 사전 · DDL · 산출물)’ @tadm', async ({ page, accountAuth: auth }) => {
@@ -601,7 +747,9 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     const u = await getUser(adm, 'tview');
     expect({ status: u.status, fails: u.fails }).toEqual({ status: 'active', fails: 0 });
     await expect(userRow(page, 'tview')).toContainText('사용');
-    expect((await auditSince(adm, mark)).map((x) => x.act)).toContain('계정 잠금 해제');
+    // 감사 대상까지 — 다른 계정의 잠금 해제 기록이면 통과하지 않게(F-1505)
+    const ev = (await auditSince(adm, mark)).filter((x) => x.act === '계정 잠금 해제');
+    expect(ev.map((x) => x.target)).toEqual(['시험 조회만 (tview)']);
   });
 
   test('[BH-settings-133] [다시 사용] → 상태 ‘사용’ · 감사 ‘계정 다시 사용’ · ‘(이름) 계정을 다시 사용합니다’ @tadm', async ({ page, accountAuth: auth }) => {
@@ -611,11 +759,13 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     await expect(toast(page, '시험 사용 중지 계정을 다시 사용합니다')).toBeVisible();
     expect((await getUser(adm, 'tstop')).status).toBe('active');
     await expect(page.locator('#ua-stop')).toBeVisible();
-    expect((await auditSince(adm, mark)).map((x) => x.act)).toContain('계정 다시 사용');
+    const ev = (await auditSince(adm, mark)).filter((x) => x.act === '계정 다시 사용');
+    expect(ev.map((x) => x.target), '감사 대상 = tstop(F-1505)').toEqual(['시험 사용 중지 (tstop)']);
   });
 
-  // BH-settings-137은 중지 사유 표시 · 결재 공백 경고가 없어 행 전체를 fixme로 둔다(TP4G6S4-08 · D-094 §6) — 아래 상태 · 세션 · 감사 단언은 136 흐름의 끝 확인으로만 남긴다
-  test('[BH-settings-136] 사용 중지 — 사유를 비우면 ‘사유를 입력하세요’ · 칸 포커스, 사유 입력 → 상태 ‘사용 중지’ · 세션 종료 · 감사 ‘계정 사용 중지’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  test('[BH-settings-136][BH-settings-137] 사용 중지 — 사유를 비우면 ‘사유를 입력하세요’ · 칸 포커스, 사유 입력 → 상태 ‘사용 중지’(사유 표시) · 세션 종료 · 감사 ‘계정 사용 중지’(대상 · 사유) · 결재 공백 경고 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+    // 결재 공백이 있는 상태를 만든다 — 업무 영역이 있는데 DA가 아무도 없는 시스템(API 등록, DB 수정 없음)
+    await ensureGapSystem();
     const victim = await apiAs(baseURL!, 'tmod');
     try {
       await open(page, auth, 'tadm', '/settings?user=tmod');
@@ -632,10 +782,17 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
       expect((await getUser(adm, 'tmod')).status).toBe('stopped');
       await expect(userRow(page, 'tmod')).toContainText('사용 중지');
       await expect(page.locator('#ua-resume')).toBeVisible();
+      // 137 — 상태에 사유
+      await expect(page.locator('#ua-stopwhy')).toHaveText('E2E 계약 종료');
+      expect(((await getUser(adm, 'tmod')) as UserDto & { stopWhy: string | null }).stopWhy).toBe('E2E 계약 종료');
       expect(await sessionAlive(victim), '중지 뒤 세션 종료').toBe(false);
-      const ev = (await auditSince(adm, mark)).find((x) => x.act === '계정 사용 중지');
-      expect(ev, '감사 ‘계정 사용 중지’').toBeTruthy();
-      expect(ev!.why).toContain('E2E 계약 종료');
+      const ev = (await auditSince(adm, mark)).filter((x) => x.act === '계정 사용 중지');
+      expect(ev.map((x) => x.target), '감사 대상 = tmod(F-1505)').toEqual(['시험 모델러(외주) (tmod)']);
+      expect(ev[0]!.why).toContain('E2E 계약 종료');
+      // 137 — 결재 공백 경고 확인(서버 iamGetApprovalGaps 그대로 — 공백 시스템 E2E공백 포함)
+      const gaps = await approvalGaps();
+      expect(gaps.map((g) => g.code)).toContain('GAPX');
+      await expect(toast(page, gapToast(gaps))).toBeVisible();
     } finally {
       await victim.dispose();
     }
@@ -651,32 +808,243 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     await d.accept();
   });
 
-  test.fixme('[BH-settings-079] 인증 방식 ‘SSO만’ · 비상 로그인할 수 있는 사용 중 ID · 비밀번호 Admin이 없을 때 저장 → 오류', async () => {
-    // 실제 흐름으로 만들 수 없음(시험 파일 범위): 저장하는 Admin 자신이 ID · 비밀번호 · 사용 중이면 비상 로그인 자격자라 거절 조건이 안 된다.
-    // 자기를 자격 밖으로(실패 잠금) 만들면 그 세션의 쓰기가 403 FORBIDDEN_STALE_PERMISSION(2026-12-14 확인)이라 409 no_break_glass_admin에 닿지 않는다.
-    // SSO Admin으로 로그인하는 경로는 계정 인증을 SSO로 바꾸는 API가 없다: 사용자 등록 · 수정 API는 auth 칸을 받지 않고(apps/api iam/user-input.ts readFields ‘auth · status 등 — 받지 않는 칸’ → 400),
-    // 선례 p4-304-login-sso.spec.ts:156도 인증 방식 갱신(PUT /auth/policy)은 API지만 계정 인증은 `UPDATE iam.users SET auth = 'sso'`(DB 직접 수정)로 만든다 — 이 묶음은 E2E DB 직접 수정 금지(TP4G6S4-09 재확인, 2026-12-14).
-    // 비상 로그인 자격을 잃게 하는 다른 길(잠금 · 중지 · 기한 지남 · 임시 비밀번호 — rules auth-sso breakGlassCheck)은 모두 저장하는 세션 자체가 401 · 403이 된다. 계정 인증 변경 API(계약)가 생기면 시험한다.
-  });
-
-  test.fixme('[BH-settings-121][BH-settings-122][BH-settings-123] 계정 패널 · 역할 변경 요청 띠 · [거절] · 저장으로 채워지면 닫힘 · 알림', async () => {
-    // 화면 없음: 마이페이지의 역할 변경 요청(role_change)은 있지만 설정 › 계정 패널에 요청 띠 · [거절]이 없다(UserPanel.tsx 머리 주석 ‘역할 변경 요청은 … 없음’).
+  test('[BH-settings-121][BH-settings-122][BH-settings-123] 계정 패널 · 역할 변경 요청 띠 — [거절] → 알림 · 감사 · 토스트, 다시 낸 요청은 저장으로 채워지면 닫히고 ‘처리됨’ 알림 @tadm', async ({ page, accountAuth: auth }) => {
+    // 요청 = tview가 마이페이지 API로 낸 역할 변경 요청(모델러 추가 — role_change)
+    const me = await apiAs(base, 'tview');
+    const notes = async () => {
+      const r = await me.get('/api/v1/notifications?limit=50');
+      expect(r.status(), await r.text()).toBe(200);
+      return ((await r.json()) as { items: { title: string }[] }).items.map((x) => x.title);
+    };
+    const ask = async (why: string) => {
+      const r = await me.post('/api/v1/me/role-request', { headers: write('tview'), data: { want: 'role', role: 'modeler', why } });
+      expect(r.status(), await r.text()).toBe(201);
+    };
+    try {
+      await ask('E2E 모델 편집을 맡게 됨');
+      await open(page, auth, 'tadm', '/settings?user=tview');
+      // 121 — 띠 ‘역할 변경 요청 — (역할) · 일시 · 사유’ + [거절]
+      const ban = page.locator('#rq-ban');
+      await expect(ban).toBeVisible();
+      await expect(ban.locator('b')).toHaveText('역할 변경 요청');
+      await expect(ban).toContainText(/역할 변경 요청 — 모델러 추가 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+      await expect(ban.locator('.caption')).toHaveText('E2E 모델 편집을 맡게 됨');
+      await expect(ban.getByRole('button', { name: '거절' })).toBeVisible();
+      // 122 — [거절] → 요청이 지워지고 본인 알림 · 감사 ‘역할 요청 거절’ · 토스트
+      const mark = await auditMark(adm);
+      await ban.getByRole('button', { name: '거절' }).click();
+      await expect(toast(page, '시험 조회만의 요청을 거절했습니다 — 알림을 보냈습니다')).toBeVisible();
+      await expect(ban).toHaveCount(0);
+      expect(await notes()).toContain('역할 변경 요청 거절 — 모델러 추가');
+      expect((await auditSince(adm, mark)).map((x) => x.act)).toContain('역할 요청 거절');
+      // 123 — 다시 낸 요청을 Admin이 역할을 채워 저장 → 요청이 닫히고 ‘역할 변경 요청 처리됨 — (역할)’ 알림
+      await ask('E2E 다시 요청');
+      await page.reload();
+      await page.waitForLoadState('networkidle');
+      await expect(ban).toBeVisible();
+      await panel(page).locator('input[data-role="modeler"]').check();
+      await panel(page).locator('input[data-sys="ERP"]').check();
+      await saveThroughBand(page, '시험 조회만');
+      await expect(ban).toHaveCount(0);
+      expect((await getUser(adm, 'tview')).roles).toEqual(['modeler']);
+      expect(await notes()).toContain('역할 변경 요청 처리됨 — 모델러');
+      const w = await adm.get('/api/v1/admin-requests?status=wait&limit=100');
+      expect(((await w.json()) as { items: { kind: string; target: string | null }[] }).items.filter((x) => x.kind === 'role_change' && x.target === 'tview'), '대기 요청 없음').toEqual([]);
+    } finally {
+      await me.dispose();
+    }
   });
 
   test.fixme('[BH-settings-125][BH-settings-134] 마지막 Admin의 Admin 역할 빼기 · 마지막 Admin 사용 중지 → 오류', async () => {
     // 실제 흐름으로 만들 수 없음: 대상 계정 관리는 다른 사람에게만 열리고(자기 계정은 역할 · 계정 관리 잠김), 실행자는 users 권한(PERMS = admin만)이 있는 사용 중 Admin이다
-    // → 대상이 마지막 Admin일 때 실행자도 사용 중 Admin이라 Admin 수가 1이 될 수 없다(서버 leavesNoAdmin · 화면 adminCount 모두 실행자를 센다). 판정은 단위 시험.
+    // → 대상이 마지막 Admin일 때 실행자도 사용 중 Admin이라 Admin 수가 1이 될 수 없다(서버 leavesNoAdmin · 화면 adminCount 모두 실행자를 센다).
+    // 문구 · 분기 판정은 단위 시험, 실행자를 세는 쪽은 위 ‘마지막 Admin 판정은 실행자를 센다’(F-1506).
+    // BH-settings-139(마지막 Admin 삭제)는 SSO만 모드의 마지막 비상 로그인 Admin 삭제로 실제 재현한다 — 파일 끝 시험(SSO Admin 실행, TP5005-01).
   });
 
-  test.fixme('[BH-settings-128] 사용 중지한 시스템을 담당하는 계정 → ‘사용 중지한 시스템: (이름) — 담당은 그대로 남습니다’ 안내', async () => {
-    // 화면 없음: 계정 패널이 사용 중지 시스템 안내를 그리지 않는다(담당 시스템 선택지는 사용자 목록의 코드뿐 — userRules systemOptions · 목업 settings.html 630줄).
+  test('[BH-settings-128] 사용 중지한 시스템을 담당하는 계정 → ‘사용 중지한 시스템: (이름) — 담당은 그대로 남습니다’ 안내 · 선택지 ‘(사용 중지)’ @tadm', async ({ page, accountAuth: auth }) => {
+    // tda2의 담당 = RQMS(시드). RQMS를 등록(없으면) · 사용 중지(API) → 계정 패널 안내
+    await ensureSystem('RQMS', 'E2E RQMS');
+    const name = ((await (await adm.get('/api/v1/systems/RQMS')).json()) as { name: string }).name;
+    expect((await getUser(adm, 'tda2')).systems).toEqual(['RQMS']);
+    const stop = await adm.post('/api/v1/systems/RQMS/stop', { headers: { ...write('tadm'), 'if-match': await sysRevOf('RQMS') } });
+    expect(stop.status(), await stop.text()).toBe(200);
+    try {
+      await open(page, auth, 'tadm', '/settings?user=tda2');
+      await expect(page.locator('#uf-stoppedsys')).toHaveText(`사용 중지한 시스템: ${name} — 담당은 그대로 남습니다`);
+      const box = panel(page).locator('input[data-sys="RQMS"]');
+      await expect(box).toBeChecked();
+      await expect(box.locator('xpath=..')).toHaveText(`${name} (사용 중지)`);
+      // 사용 중지 시스템을 담당하지 않는 계정 — 안내 · 선택지 없음
+      await userRow(page, 'tda').click();
+      await expect(panel(page).locator('h2')).toHaveText('시험 DA');
+      await expect(page.locator('#uf-stoppedsys')).toHaveCount(0);
+      await expect(panel(page).locator('input[data-sys="RQMS"]')).toHaveCount(0);
+    } finally {
+      const back = await adm.post('/api/v1/systems/RQMS/resume', { headers: { ...write('tadm'), 'if-match': await sysRevOf('RQMS') } });
+      expect(back.status(), await back.text()).toBe(200);
+    }
   });
 
-  test.fixme('[BH-settings-129][BH-settings-137] 저장 · 중지 뒤 모델 확정을 처리할 사람이 없어지는 시스템 → ‘결재 담당자가 없는 시스템이 생겼습니다 — …’ 오류 알림', async () => {
-    // 화면 · 계약 없음 — P5: 저장 · 중지 뒤 결재 공백 경고를 만드는 곳이 없다(apps/web에 문구 없음 — 목업 settings.html ‘결재 담당자가 없는 시스템이 생겼습니다’).
+  test('[BH-settings-129] 계정 저장 뒤 모델 확정을 처리할 사람이 없는 시스템이 있으면 → ‘결재 담당자가 없는 시스템이 생겼습니다 — (시스템: 단계) / …. 모델 확정 결재가 멈춥니다. 담당 시스템을 지정하세요’ 오류 알림 @tadm', async ({ page, accountAuth: auth }) => {
+    // 준비(모두 API — DB 수정 없음): 시험 전용 시스템 GAPU(업무 영역 하나 · 모델 확정 최종 승인 안 함) + 그 시스템의 유일한 DA(tgapda — 담당 GAPU · ERP)
+    const mk = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: 'GAPU', name: 'E2E공백만들기', description: 'E2E 결재 공백', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'gapu', finalModel: false } });
+    expect(mk.status(), await mk.text()).toBe(201);
+    const ar = await adm.post('/api/v1/systems/GAPU/areas', { headers: write('tadm'), data: { name: 'E2E공백만들기 영역' } });
+    expect(ar.status(), await ar.text()).toBe(201);
+    const gapTemp = (await makeUser('tgapda', 'E2E 공백 DA', ['da'], ['GAPU', 'ERP']))!;
+    // 임시 비밀번호 계정은 결재할 수 있는 사람으로 세지 않는다(rules usable · pwTemp) — 첫 로그인 · 비밀번호 바꾸기(계정 사건뿐)
+    const gu = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
+    try {
+      const l = await gu.post('/api/v1/auth/login', { data: { id: 'tgapda', password: gapTemp } });
+      expect(l.status(), await l.text()).toBe(200);
+      const pw = await gu.post('/api/v1/auth/password', { data: { current: gapTemp, next: testPassword() } });
+      expect(pw.status(), await pw.text()).toBe(200);
+    } finally {
+      await gu.dispose();
+    }
+    expect((await getUser(adm, 'tgapda')).systems.sort()).toEqual(['ERP', 'GAPU']);
+    // 저장 전 — GAPU는 공백 아님(담당 DA가 있다)
+    expect((await approvalGaps()).map((g) => g.code), '저장 전 공백 없음').not.toContain('GAPU');
+    // 화면에서 GAPU 담당을 풀고 저장 → 그 시스템을 맡은 DA가 없어진다
+    await open(page, auth, 'tadm', '/settings?user=tgapda');
+    await expect(panel(page).locator('h2')).toHaveText('E2E 공백 DA');
+    await panel(page).locator('input[data-sys="GAPU"]').uncheck();
+    await saveThroughBand(page, 'E2E 공백 DA');
+    expect((await getUser(adm, 'tgapda')).systems, '할당 해제').toEqual(['ERP']);
+    const gaps = await approvalGaps();
+    const gx = gaps.find((g) => g.code === 'GAPU');
+    // DA가 아무도 없으면 결재선 전 단계가 공백(rules lineGaps)
+    expect(gx, '저장 후 공백 생김').toEqual(expect.objectContaining({ code: 'GAPU', name: 'E2E공백만들기' }));
+    expect(gx!.steps).toContain('da');
+    await expect(toast(page, gapToast(gaps))).toBeVisible();
+    // 오류 알림(danger = role alert)
+    await expect(toast(page, gapToast(gaps))).toHaveAttribute('role', 'alert');
   });
 
-  test.fixme('[BH-settings-149] 담당 시스템 고르기 · 삭제(30일 보관)된 시스템 → ‘(삭제됨 · n일 뒤 영구 삭제)’ 표시', async () => {
-    // 화면 없음: 사용자 양식의 담당 시스템 선택지는 사용자 목록에 있는 코드뿐이라(userRules systemOptions) 삭제된 시스템 꼬리표가 없다.
+  test('[BH-settings-149] 담당 시스템 고르기 · 삭제(30일 보관)된 시스템 → 이름 뒤 ‘(삭제됨 · n일 뒤 영구 삭제)’ @tadm', async ({ page, accountAuth: auth }) => {
+    await ensureSystem('DELX', 'E2E삭제시스템');
+    const d = await adm.post('/api/v1/systems/DELX/delete', { headers: { ...write('tadm'), 'if-match': await sysRevOf('DELX') } });
+    expect(d.status(), await d.text()).toBe(200);
+    const o = await adm.get('/api/v1/user-system-options');
+    expect(o.status(), await o.text()).toBe(200);
+    const opt = ((await o.json()) as { items: { code: string; state: string; purgeAt: string | null }[] }).items.find((x) => x.code === 'DELX');
+    expect(opt?.state).toBe('deleted');
+    // 남은 날 = 영구 삭제 예정일(KST 날짜) - 오늘(KST 날짜)
+    const kst = (t: number) => new Date(t + 9 * 3600_000).toISOString().slice(0, 10);
+    const left = Math.round((Date.parse(kst(Date.parse(opt!.purgeAt!))) - Date.parse(kst(Date.now()))) / 86_400_000);
+    expect(left).toBeGreaterThan(0);
+    await open(page, auth, 'tadm', '/settings?user=tda');
+    const box = panel(page).locator('input[data-sys="DELX"]');
+    await expect(box.locator('xpath=..')).toHaveText(`E2E삭제시스템 (삭제됨 · ${left}일 뒤 영구 삭제)`);
+    await expect(box).not.toBeChecked();
+  });
+
+  // 마지막에 둔다 — 이 시험이 tadm의 인증을 SSO로 바꿔 tadm 세션(adm 포함)이 끝난다. 파일 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll)
+  test('[BH-settings-079] 인증 방식 ‘SSO만’ · 비상 로그인할 수 있는 사용 중 ID · 비밀번호 Admin이 없을 때 저장 → 오류 · 바꾸지 않음(SSO Admin 로그인)', async ({ page }) => {
+    // 준비(모두 API — DB 수정 없음): 방식 ‘함께’(모의 IdP SAML) → SSO Admin 등록(기관 담당자 확인) · 인증을 SSO로(iamChangeUserAuth — T-P5-002) → 브라우저 SSO 로그인
+    const env = mockIdpSsoEnv('saml');
+    const pol = await adm.get('/api/v1/auth/policy');
+    expect(pol.status(), await pol.text()).toBe(200);
+    const sso = { protocol: 'saml', entryUrl: env.entryUrl, issuer: env.NEODB_SSO_ISSUER, spEntityId: env.NEODB_SSO_SP_ENTITY_ID, idClaim: env.NEODB_SSO_ID_CLAIM };
+    const both = await adm.put('/api/v1/auth/policy', { headers: { ...write('tadm'), 'if-match': String(((await pol.json()) as { rev: number }).rev) }, data: { mode: 'both', sso, breakGlassNets: [] } });
+    expect(both.status(), await both.text()).toBe(200);
+    // ID = 모의 IdP가 아는 시험 사용자(tsso1 — infra/dev/mock-idp 사용자 목록)
+    await makeUser('tsso1', 'E2E SSO Admin', ['admin'], ['전체']);
+    const toSso = await adm.post('/api/v1/users/tsso1/auth', { headers: write('tadm'), data: { auth: 'sso', why: 'E2E SSO 계정' } });
+    expect(toSso.status(), await toSso.text()).toBe(200);
+    await mockIdpNext({ user: 'tsso1', proto: 'saml', key: env.NEODB_SSO_SP_ENTITY_ID });
+    await page.goto('/login');
+    await page.getByRole('button', { name: /사내 SSO로 로그인/ }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+    const me = await page.request.get('/api/v1/auth/me');
+    expect(((await me.json()) as { id: string }).id, 'SSO로 로그인한 계정').toBe('tsso1');
+    // 남은 ID · 비밀번호 Admin(tadm)도 SSO로 — 이제 비상 로그인할 수 있는 사용 중 ID · 비밀번호 Admin이 없다(tadmx는 임시 비밀번호라 자격 밖)
+    const tadmSso = await page.request.post('/api/v1/users/tadm/auth', { headers: write('tsso1'), data: { auth: 'sso', why: 'E2E 비상 로그인 자격 없음' } });
+    expect(tadmSso.status(), await tadmSso.text()).toBe(200);
+    const rev0 = ((await (await page.request.get('/api/v1/auth/policy')).json()) as { rev: number; mode: string });
+    expect(rev0.mode).toBe('both');
+    await page.goto('/settings#users');
+    await page.waitForLoadState('networkidle');
+    await page.locator('#au-mode button[data-v="sso"]').click();
+    await page.locator('#au-save').click();
+    await expect(toast(page, 'SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있을 때만 바꿀 수 있습니다')).toBeVisible();
+    const after = (await (await page.request.get('/api/v1/auth/policy')).json()) as { rev: number; mode: string };
+    expect({ mode: after.mode, rev: after.rev }, '방식 그대로').toEqual({ mode: 'both', rev: rev0.rev });
+  });
+
+  // 079 뒤에 둔다 — 079가 만든 상태(방식 ‘함께’ SAML · tsso1 = SSO Admin · tadm = SSO, 비상 로그인 자격 Admin 0명)를 이어 쓴다
+  test('[BH-settings-139] SSO만 모드의 마지막 비상 로그인 Admin(ID · 비밀번호 · 이력 없음) [삭제] → 확정 응답 409의 비상 로그인 안내 · 다시 [삭제]도 오류 · 지우지 않음(SSO Admin 로그인)', async ({ page }) => {
+    const BG = 'SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있어야 합니다';
+    const env = mockIdpSsoEnv('saml');
+    await mockIdpNext({ user: 'tsso1', proto: 'saml', key: env.NEODB_SSO_SP_ENTITY_ID });
+    await page.goto('/login');
+    await page.getByRole('button', { name: /사내 SSO로 로그인/ }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+    const sso = page.request;
+    expect(((await (await sso.get('/api/v1/auth/me')).json()) as { id: string }).id, 'SSO로 로그인한 계정').toBe('tsso1');
+    // 비상 로그인 Admin 하나 — 등록(높은 역할: 기관 담당자 확인) → 첫 로그인 · 비밀번호 바꾸기(임시 비밀번호는 자격 밖). 계정 사건뿐이라 이력 없음
+    const made = await sso.post('/api/v1/users', { headers: write('tsso1'), data: newUserBody('tbg1', 'E2E 비상 Admin', ['admin'], ['전체']) });
+    expect(made.status(), await made.text()).toBe(201);
+    const mj = (await made.json()) as { tempPassword: string; adminRequest?: { id: string } | null };
+    if (mj.adminRequest) {
+      const own = await apiAs(base, 'town');
+      try {
+        const l = await own.get('/api/v1/admin-requests?status=wait&limit=100');
+        const x = ((await l.json()) as { items: { id: string; rev: number }[] }).items.find((y) => y.id === mj.adminRequest!.id);
+        expect(x, '확인 요청').toBeTruthy();
+        const c = await own.post(`/api/v1/admin-requests/${x!.id}/confirm`, { headers: { ...write('town'), 'if-match': String(x!.rev) } });
+        expect(c.status(), await c.text()).toBe(200);
+      } finally {
+        await own.dispose();
+      }
+    }
+    const bg = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
+    try {
+      const l = await bg.post('/api/v1/auth/login', { data: { id: 'tbg1', password: mj.tempPassword } });
+      expect(l.status(), await l.text()).toBe(200);
+      const pw = await bg.post('/api/v1/auth/password', { data: { current: mj.tempPassword, next: testPassword() } });
+      expect(pw.status(), await pw.text()).toBe(200);
+    } finally {
+      await bg.dispose();
+    }
+    expect((await getUser(sso, 'tbg1')).roles).toEqual(['admin']);
+    // ‘함께’인 동안은 지울 수 있는 계정(이력 없음 · 다른 사용 중 Admin 있음) — 화면에서 [삭제] → 확인 띠까지
+    const ck0 = await sso.get('/api/v1/users/tbg1/delete-check');
+    expect(((await ck0.json()) as { deletable: boolean }).deletable, '함께 모드 — 삭제 가능').toBe(true);
+    await page.goto('/settings?user=tbg1');
+    await page.waitForLoadState('networkidle');
+    await expect(panel(page).locator('h2')).toHaveText('E2E 비상 Admin');
+    await page.locator('#ua-del').click();
+    await expect(page.locator('#ua-delyes')).toBeVisible();
+    // 그사이 방식을 ‘SSO만’으로(tbg1이 유일한 비상 로그인 Admin이라 바꿀 수 있다) → tbg1은 마지막 비상 로그인 Admin
+    const pol = await sso.get('/api/v1/auth/policy');
+    const ssoCfg = { protocol: 'saml', entryUrl: env.entryUrl, issuer: env.NEODB_SSO_ISSUER, spEntityId: env.NEODB_SSO_SP_ENTITY_ID, idClaim: env.NEODB_SSO_ID_CLAIM };
+    const only = await sso.put('/api/v1/auth/policy', { headers: { ...write('tsso1'), 'if-match': String(((await pol.json()) as { rev: number }).rev) }, data: { mode: 'sso', sso: ssoCfg, breakGlassNets: [] } });
+    expect(only.status(), await only.text()).toBe(200);
+    // 서버 판정(users.service deleteCheck · deleteUser) — 삭제 확인 last_admin, 실제 삭제 409 last_admin + 비상 로그인 안내
+    const ck1 = (await (await sso.get('/api/v1/users/tbg1/delete-check')).json()) as { deletable: boolean; reason: string | null };
+    expect({ deletable: ck1.deletable, reason: ck1.reason }).toEqual({ deletable: false, reason: 'last_admin' });
+    // 화면 — 띠의 [삭제] 확정 → 서버 409의 비상 로그인 안내(‘마지막 Admin’ 일반 문구가 아님) · 계정 그대로
+    const recheck = page.waitForResponse((r) => r.url().includes('/api/v1/users/tbg1/delete-check') && r.request().method() === 'GET');
+    const del = page.waitForResponse((r) => r.url().endsWith('/api/v1/users/tbg1/delete') && r.request().method() === 'POST');
+    await page.locator('#ua-delyes').click();
+    const dr = await del;
+    expect(dr.status()).toBe(409);
+    const dj = (await dr.json()) as { code: string; message: string; detail?: { reason?: string } };
+    expect({ code: dj.code, reason: dj.detail?.reason, message: dj.message }).toEqual({ code: 'CONFLICT_STATE', reason: 'last_admin', message: BG });
+    await expect(toast(page, BG)).toBeVisible();
+    await expect(toast(page, '마지막 Admin은 삭제할 수 없습니다')).toHaveCount(0);
+    await expect(page.locator('#ua-delask')).toHaveCount(0);
+    expect((await sso.get('/api/v1/users/tbg1')).status(), '지우지 않음').toBe(200);
+    // 다시 [삭제] — 새로 읽은 삭제 확인(last_admin)으로 바로 오류 · 확인 띠 없음
+    await recheck;
+    // 오류 알림은 [닫기]로만 닫힌다(Toast danger) — 닫은 뒤 다시 [삭제]해 새 알림인지 가린다
+    await toast(page, BG).getByRole('button', { name: '닫기' }).click();
+    await expect(toast(page, BG)).toHaveCount(0);
+    await page.locator('#ua-del').click();
+    await expect(toast(page, BG)).toBeVisible();
+    await expect(page.locator('#ua-delask')).toHaveCount(0);
+    expect((await sso.get('/api/v1/users/tbg1')).status(), '지우지 않음').toBe(200);
   });
 });

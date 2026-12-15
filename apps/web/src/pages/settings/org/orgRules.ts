@@ -3,10 +3,50 @@
  * 결재 정책 = approvalsGetPolicy / approvalsUpdatePolicy(finalDict · selfAppr · ver). 결재선 템플릿 · 운영 목표 · 확인 대기 띠 · 느슨해지는 변경 확인 요청은 P4.
  */
 import type { ApprovalPolicy } from '@neodb/api-client';
+import { OPS_GOAL_DEFAULT, OPS_GOAL_FIELDS, opsGoalAuditWhy, opsGoalError, type OpsGoalField } from '@neodb/domain';
+import { savedToastText } from '../system/sysRules';
 
-/** 편집값 — 사용자가 고친 칸만 든다(고치지 않은 칸은 늘 서버의 최신 정책을 따른다 — TP2205-01) */
-export type OrgDraft = Partial<Pick<ApprovalPolicy, 'finalDict' | 'selfAppr'>>;
-export type OrgPolicy = Required<OrgDraft>;
+/** 운영 목표 칸 id(목업 org-goal · org-sla) — 기관 탭 칸 · 시스템 탭 저장 전 검사(첫 오류 칸 이동)가 같이 쓴다 */
+export const GOAL_INPUT_ID: Readonly<Record<OpsGoalField, string>> = { goalPct: 'org-goal', slaDays: 'org-sla' };
+/**
+ * 기관 탭 편집값 중 범위 밖 · 형식 틀린 운영 목표 칸(목업 saveAll R-01 — 어느 탭에서 저장하든 모든 값을 먼저 검사한다, BH-settings-029 · TP5005-03).
+ * 고치지 않은 칸은 저장값(서버가 검사한 값)이라 보지 않는다
+ */
+export const orgGoalBad = (draft: OrgDraft | null): OpsGoalField[] => OPS_GOAL_FIELDS.filter((k) => draft?.[k] !== undefined && opsGoalError(k, draft[k]!) !== null);
+/** 운영 목표 변경 문장(orgChanges)인가 */
+const isGoalChange = (c: string) => c.startsWith('운영 목표:');
+/**
+ * 기관 탭 저장 알림 — 운영 목표는 저장 즉시 진행 중 문서에도 적용(D-144 ⑥ · OpsGoalUpdate 계약 — 목업 ‘다음 신청부터’와 다름, TP5005-02),
+ * 결재선 · 자기 승인 등은 다음 신청부터(savedToastText)
+ */
+export function orgSavedToastText(changes: readonly string[], tabs: readonly string[]): string {
+  if (!changes.some(isGoalChange)) return savedToastText(changes, tabs);
+  const when = changes.every(isGoalChange) ? '진행 중인 결재에도 바로 적용되고' : '운영 목표는 진행 중인 결재에도 바로, 나머지는 다음 신청부터 적용되고';
+  return `저장했습니다 — ${changes.join(' · ')}. ${when} 감사 로그에 남았습니다`;
+}
+
+/**
+ * 편집값 — 사용자가 고친 칸만 든다(고치지 않은 칸은 늘 서버의 최신 정책을 따른다 — TP2205-01).
+ * 운영 목표(goalPct · slaDays — T-P5-005 · 목업 86 ~ 88줄)는 입력 글자 그대로 든다(자동으로 고치지 않는다 — 검사 · 저장 때 숫자로)
+ */
+export type OrgDraft = Partial<Pick<ApprovalPolicy, 'finalDict' | 'selfAppr'>> & Partial<Record<OpsGoalField, string>>;
+/** 저장된 정책 중 이 탭이 쓰는 칸 — 운영 목표가 없던 판은 기본값(OPS_GOAL_DEFAULT) */
+export type OrgPolicy = Pick<ApprovalPolicy, 'finalDict' | 'selfAppr'> & Partial<Record<OpsGoalField, number>>;
+/** 운영 목표 칸 이름(재적용 충돌 안내) */
+export const GOAL_FIELD_NAME: Readonly<Record<OpsGoalField, string>> = { goalPct: '목표 준수율', slaDays: '결재 기한' };
+/** 저장된 운영 목표 값(없으면 기본값) */
+export const goalOf = (p: OrgPolicy, k: OpsGoalField): number => p[k] ?? OPS_GOAL_DEFAULT[k];
+/** 화면에 보일 운영 목표 칸 글자 — 편집값이 있으면 그 글자, 없으면 저장값 */
+export const goalView = (base: OrgPolicy, draft: OrgDraft | null): Record<OpsGoalField, string> => ({
+  goalPct: draft?.goalPct ?? String(goalOf(base, 'goalPct')),
+  slaDays: draft?.slaDays ?? String(goalOf(base, 'slaDays')),
+});
+/** 운영 목표 편집값 중 저장값과 다른 칸(숫자로 — 검사를 지난 뒤에만 부른다) */
+export function goalBody(base: OrgPolicy, draft: OrgDraft | null): Partial<Record<OpsGoalField, number>> {
+  const out: Partial<Record<OpsGoalField, number>> = {};
+  for (const k of OPS_GOAL_FIELDS) if (draft?.[k] !== undefined && Number(draft[k]!.trim()) !== goalOf(base, k)) out[k] = Number(draft[k]!.trim());
+  return out;
+}
 /**
  * 저장 · 409 정리 상태(잠금) — 탭이 언마운트돼도 남게 설정 페이지가 든다(TP2205-R2-01).
  * saving = 저장 요청 중, rebasing = 409 뒤 최신 정책을 받는 중, failed = 최신 정책을 받지 못함(다시 시도 전까지 잠김).
@@ -26,7 +66,7 @@ const p2 = (n: number) => String(n).padStart(2, '0');
 /** 기관 정책 행의 감사 대상(시스템 탭의 ‘설정 변경 — 결재선’은 대상이 시스템이라 빠진다) */
 export const ORG_AUDIT_TARGET = '기관·시스템 설정';
 /** 마지막 변경 행 이름(목업 data-last) */
-export type LastRow = '결재선' | '자기 승인';
+export type LastRow = '결재선' | '자기 승인' | '운영 목표';
 type AuditLite = { at: string; act: string; target: string; actor: { id: string | null; name: string | null } };
 /**
  * 마지막 변경 — 그 행의 최신 감사(행 이름이 든 act · 대상 ‘기관·시스템 설정’)의 사람 · 날짜(목업 settings.html 436 · BH-settings-024).
@@ -70,15 +110,21 @@ export function lastText(a: RowLast | undefined): string {
 export function orgChanges(before: OrgPolicy, after: OrgPolicy): string[] {
   const out: string[] = [];
   const yn = (on: boolean) => (on ? '허용' : '비허용');
+  // 운영 목표가 맨 앞(목업 511줄 changes 순서 — 운영 목표 · 자기 승인 · 결재선), 문장 = 감사 사유와 같은 domain opsGoalAuditWhy
+  const goal = opsGoalAuditWhy({ goalPct: goalOf(before, 'goalPct'), slaDays: goalOf(before, 'slaDays') }, { goalPct: goalOf(after, 'goalPct'), slaDays: goalOf(after, 'slaDays') });
+  if (goal) out.push(goal);
   if (before.selfAppr !== after.selfAppr) out.push(`자기 승인: ${yn(before.selfAppr)} → ${yn(after.selfAppr)}`);
   if (before.finalDict !== after.finalDict) out.push(`결재선: 사전 최종 승인 ${after.finalDict ? '켬' : '끔'}`);
   return out;
 }
 
+/** 운영 목표 칸이 저장값과 다른가(입력 글자 그대로 비교 — ‘095’도 바뀜으로 센다) */
+const goalDirty = (base: OrgPolicy, draft: OrgDraft, k: OpsGoalField) => draft[k] !== undefined && draft[k] !== String(goalOf(base, k));
+
 /** 저장하지 않은 변경 수 — draft null = 편집 없음 */
 export function orgDirtyN(base: OrgPolicy, draft: OrgDraft | null): number {
   if (!draft) return 0;
-  return ORG_KEYS.filter((k) => draft[k] !== undefined && draft[k] !== base[k]).length;
+  return ORG_KEYS.filter((k) => draft[k] !== undefined && draft[k] !== base[k]).length + OPS_GOAL_FIELDS.filter((k) => goalDirty(base, draft, k)).length;
 }
 
 /** 화면에 보일 값 — 최신 정책 위에 고친 칸만 얹는다 */
@@ -88,6 +134,7 @@ export const orgView = (base: OrgPolicy, draft: OrgDraft | null): OrgPolicy => (
 export function orgEdit(base: OrgPolicy, draft: OrgDraft | null, patch: OrgDraft): OrgDraft | null {
   const next: OrgDraft = { ...(draft ?? {}), ...patch };
   for (const k of ORG_KEYS) if (next[k] === undefined || next[k] === base[k]) delete next[k];
+  for (const k of OPS_GOAL_FIELDS) if (!goalDirty(base, next, k)) delete next[k];
   return Object.keys(next).length ? next : null;
 }
 
@@ -102,6 +149,12 @@ export function orgRebase(old: OrgPolicy, fresh: OrgPolicy, draft: OrgDraft | nu
     const v = draft?.[k];
     if (v === undefined || v === old[k]) continue;
     if (fresh[k] !== old[k]) clash.push(ORG_FIELD_NAME[k]);
+    else next[k] = v;
+  }
+  for (const k of OPS_GOAL_FIELDS) {
+    const v = draft?.[k];
+    if (v === undefined || v === String(goalOf(old, k))) continue;
+    if (goalOf(fresh, k) !== goalOf(old, k)) clash.push(GOAL_FIELD_NAME[k]);
     else next[k] = v;
   }
   return { draft: Object.keys(next).length ? next : null, clash };

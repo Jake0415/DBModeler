@@ -1,6 +1,7 @@
 // 사용자 관리(iam) + 인증 가짜 서버 — 화면 시험용. 목록(iamListUsers)은 커서로 나눠 주고, 쓰기 요청은 차례로 정한 응답(없으면 성공)을 준다.
 // 성공한 쓰기는 목록에도 반영한다(화면이 목록을 다시 읽으면 바뀐 값이 보이게). 보낸 요청(본문 포함)을 남긴다.
-import type { Me, UserItem } from '@neodb/api-client';
+import type { ApprovalGap, Me, UserDeleteCheck, UserItem, UserSystemOption } from '@neodb/api-client';
+import { userDeleteHint } from '@neodb/domain';
 import type { Responder } from './render';
 import type { AdminRequest, Project, RoleImpact } from '../src/pages/settings/org/orgApi';
 
@@ -38,7 +39,15 @@ export interface FakeIam {
   requests: AdminRequest[];
   /** 영향 보기 응답(orgGetRoleImpact) — 정하지 않으면 noImpact(). 키 impact로 차례 응답도 줄 수 있다 */
   impact: RoleImpact | null;
+  /** 담당 시스템 선택지(iamListUserSystemOptions — T-P5-001) */
+  sysOptions: UserSystemOption[];
+  /** 결재 공백(iamGetApprovalGaps) */
+  gaps: ApprovalGap[];
+  /** 계정별 삭제 확인(iamGetUserDeleteCheck) — 없으면 이력 없음 · 삭제 가능. 키 delete로 삭제 차례 응답 */
+  deleteChecks: Record<string, Partial<UserDeleteCheck>>;
 }
+
+const NO_HISTORY = { docs: 0, batches: 0, audits: 0, cands: 0 };
 
 const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
 
@@ -53,6 +62,9 @@ export function fakeIam(me: Me | null, users: UserItem[]): FakeIam {
     projects: [],
     requests: [],
     impact: null,
+    sysOptions: [],
+    gaps: [],
+    deleteChecks: {},
     responder: (url, init) => {
       const method = init.method ?? 'GET';
       const body = json(init);
@@ -107,6 +119,27 @@ export function fakeIam(me: Me | null, users: UserItem[]): FakeIam {
         if (ok && q.kind === 'profile' && q.target) Object.assign(f.users.find((x) => x.id === q.target)!, q.after);
         return { status: 200, body: { applied: ok, request: { ...q, status: ok ? 'ok' : 'no' } } };
       }
+      if (path === '/api/v1/user-system-options' && method === 'GET') return take('sysOptions') ?? { status: 200, body: { items: f.sysOptions } };
+      if (path === '/api/v1/approval-gaps' && method === 'GET') return take('gaps') ?? { status: 200, body: { gaps: f.gaps } };
+      const del = /^\/api\/v1\/users\/([^/]+)\/(delete-check|delete)$/.exec(path);
+      if (del) {
+        const id = decodeURIComponent(del[1]!);
+        const target = f.users.find((x) => x.id === id);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: '요청을 처리하지 않았습니다. 찾는 대상이 없습니다' } };
+        if (del[2] === 'delete-check' && method === 'GET') {
+          const r = take('deleteCheck');
+          if (r) return r;
+          const c = f.deleteChecks[id] ?? {};
+          const history = c.history ?? NO_HISTORY;
+          return { status: 200, body: { deletable: true, reason: null, hint: userDeleteHint(history), ...c, history } };
+        }
+        if (del[2] === 'delete' && method === 'POST') {
+          const r = take('delete');
+          if (r) return r;
+          f.users = f.users.filter((x) => x !== target);
+          return { status: 200, body: { id, name: target.name, reserved: true } };
+        }
+      }
       const m = /^\/api\/v1\/users\/([^/]+)(?:\/(password-reset|resume|stop|unlock))?$/.exec(path);
       if (m) {
         const id = decodeURIComponent(m[1]!);
@@ -130,7 +163,8 @@ export function fakeIam(me: Me | null, users: UserItem[]): FakeIam {
         if (act) {
           const r = take(act);
           if (r) return r;
-          Object.assign(target!, { status: act === 'stop' ? 'stopped' : 'active' });
+          const why = act === 'stop' ? ((body as { why?: string } | undefined)?.why ?? null) : null;
+          Object.assign(target!, { status: act === 'stop' ? 'stopped' : 'active', stopWhy: why });
           return { status: 200, body: target };
         }
       }

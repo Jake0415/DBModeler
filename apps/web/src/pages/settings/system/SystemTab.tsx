@@ -9,7 +9,8 @@
  * - 시스템 상태(T-P4-105b): 고르기 목록은 설정 목록(systemLifeList — 사용 중지 · 삭제됨 꼬리표), [시스템 정보] 아래 시스템 정리(사용 중지 · 다시 사용 · 삭제(30일 보관) · 되살리기 · 영구 삭제),
  *   [영구 삭제한 시스템 코드] 줄 · [예약 풀기], 시스템 컬럼 두 체크(저장 바), 탭을 열 때 보관 기간이 끝난 삭제 시스템 자동 영구 삭제(SysLife.tsx)
  * 계약에 없어 그리지 않는 것: 컬럼 수(046 경고의 n — ‘—’) · [변경 보기].
- * 범위 결정(T-P4-010 · 02-flows 623줄): [영향 미리보기](047) = P6, [용어로 추가](051) = P5 — 그리지 않는다.
+ * [영향 미리보기](047) = D-159 ⑨에 따라 naming-preview API로(NamingImpact.tsx — T-P5-005). [용어로 추가](051)는 그리지 않는다(조정자 판정 대기 — D-159 ⑨).
+ * 409 뒤 서버 값 확인 못 함은 시스템 컬럼 행에 표시한다(F-1511).
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { SystemAdmin, SystemColumns } from '@neodb/api-client';
@@ -37,6 +38,7 @@ import { ReasonDialog } from '../org/OrgTab';
 const reasonOf = (d: unknown): string | undefined => (d && typeof d === 'object' ? (d as { reason?: string }).reason : undefined);
 import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, sysSavedToast, typeMapSummary, verSchema } from './sysRules';
 import { valOf, type ColVal, type SysDrafts } from './sysDrafts';
+import { NamingImpactButton } from './NamingImpact';
 import { LifeConfirm, ReservedRow, SystemColumnsRow, lifeFailure, refreshLife, sysAdminKey as sysAdminKeyOf, sysColumnsKey, sysColumnsQuery, useAutoPurge, useReservedCodes, useSystemAdmin, useSystemColumns } from './SysLife';
 import { LIFE_DONE, colChanges, purgeDay, sysDesc, sysTag, type LifeKind } from './sysLifeRules';
 
@@ -170,7 +172,7 @@ function AreasRow({ code, name, deleted = false }: { code: string; name: string;
 }
 
 /** 고른 시스템 하나의 편집 — 시스템이 바뀌면 다시 마운트, 저장 전 편집값은 drafts에서 이어 받는다 */
-function SystemPane({ system, drafts, onSaved, deleted = false }: { system: System; drafts: SysDrafts; onSaved: (s: System, startEpoch: number) => void; deleted?: boolean }) {
+function SystemPane({ system, drafts, onSaved, deleted = false, orgHold }: { system: System; drafts: SysDrafts; onSaved: (s: System, startEpoch: number) => void; deleted?: boolean; orgHold?: () => boolean }) {
   const api = useApi();
   const toast = useToast();
   const onSession = useSessionNav();
@@ -184,6 +186,8 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   const colsQ = useSystemColumns();
   const cv = useSyncExternalStore(drafts.subscribe, () => drafts.cols);
   const colsSaving = useSyncExternalStore(drafts.subscribe, () => drafts.colsSaving);
+  // 409 뒤 서버 값을 아직 확인하지 못함 — 시스템 컬럼 행에 표시(F-1511), 다시 읽기 성공 · 되돌리기 · 버리기에서 사라진다
+  const colsUnverified = useSyncExternalStore(drafts.subscribe, () => drafts.colsUnverified);
   useEffect(() => {
     if (colsQ.data && drafts.cols) drafts.editCols(colsQ.data, drafts.cols);
   }, [drafts, colsQ.data]);
@@ -233,6 +237,8 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   /** why = 확인 요청 사유(끄기일 때만) — 끄기인데 사유가 없으면 사유 창부터 */
   const save = async (why?: string) => {
     if (saveDisabled || !n) return;
+    // 목업 saveAll R-01: 어느 탭에서 저장하든 모든 값을 먼저 검사 — 기관 탭의 범위 밖 운영 목표가 있으면 시스템 변경도 보내지 않는다(BH-settings-029 · TP5005-03)
+    if (orgHold?.()) return;
     const bad = namingTemplateErrors(nm);
     if (bad.length) {
       toast(`저장하지 않았습니다 — 명명 템플릿 ${bad.map((b) => `${b.field.toUpperCase()}: ${b.reason}`).join(' · ')}`, 'danger');
@@ -352,6 +358,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
               명명 템플릿을 바꾸면 컬럼 <b className="mono">—</b>개의 타입 · 이름을 다시 점검해야 합니다.
             </span>
           </span>
+          <NamingImpactButton code={system.code} template={nm} />
         </div>
       </div>
       <div className="set-row">
@@ -388,6 +395,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
       {!deleted && <TypeMapRow code={system.code} />}
       <SystemColumnsRow
         cols={colsQ.data}
+        unverified={colsUnverified}
         val={shownCols}
         onChange={(value) => {
           if (colsQ.data) drafts.editCols(colsQ.data, value);
@@ -452,7 +460,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   );
 }
 
-export function SystemTab({ drafts }: { drafts: SysDrafts }) {
+export function SystemTab({ drafts, orgHold }: { drafts: SysDrafts; orgHold?: () => boolean }) {
   const loc = useLocation();
   // 저장하지 않은 편집(drafts)이 있는 채 떠나기 확인은 설정 페이지가 한다(TP2405-R1-01) — 탭 전환은 같은 경로라 묻지 않고 편집값을 남긴다
   const qc = useQueryClient();
@@ -565,7 +573,7 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
           시스템 등록
         </button>
       </div>
-      {sel ? <SystemPane key={sel.code} system={sel} drafts={drafts} onSaved={put} deleted={selA?.state === 'deleted'} /> : <div className="caption muted">등록된 시스템이 없습니다 — [시스템 등록]으로 시작합니다</div>}
+      {sel ? <SystemPane key={sel.code} system={sel} drafts={drafts} onSaved={put} deleted={selA?.state === 'deleted'} orgHold={orgHold} /> : <div className="caption muted">등록된 시스템이 없습니다 — [시스템 등록]으로 시작합니다</div>}
       <ReservedRow onSession={onSession} />
       {dlg === 'reg' && (
         <SystemRegDialog

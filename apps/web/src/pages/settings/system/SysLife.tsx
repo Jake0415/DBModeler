@@ -146,7 +146,7 @@ export function ReservedRow({ onSession }: { onSession: (r: { status: number; er
 }
 
 /** 시스템 컬럼 줄(목업 111 ~ 120줄) — 표는 읽기 전용, 두 체크는 저장 바 변경(부모가 값을 가진다). [용어로 추가]는 P5(051) — 그리지 않는다 */
-export function SystemColumnsRow({ cols, val, onChange }: { cols: SystemColumns | undefined; val: { hideInLogical: boolean; codeTableRegOnly: boolean } | null; onChange: (v: { hideInLogical: boolean; codeTableRegOnly: boolean }) => void }) {
+export function SystemColumnsRow({ cols, val, onChange, unverified = false }: { cols: SystemColumns | undefined; unverified?: boolean; val: { hideInLogical: boolean; codeTableRegOnly: boolean } | null; onChange: (v: { hideInLogical: boolean; codeTableRegOnly: boolean }) => void }) {
   return (
     <div className="set-row wide">
       <div className="l">
@@ -188,6 +188,12 @@ export function SystemColumnsRow({ cols, val, onChange }: { cols: SystemColumns 
             <label className="flex caption">
               <input type="checkbox" id="col-code-reg" checked={val.codeTableRegOnly} onChange={(e) => onChange({ ...val, codeTableRegOnly: e.target.checked })} /> 코드성 테이블(_R)은 등록 컬럼만
             </label>
+          </div>
+        )}
+        {/* F-1511 — 409 뒤 서버 값을 다시 읽지 못한 동안(초안은 낡은 캐시와 비교하지 않고 남김) */}
+        {unverified && (
+          <div className="caption u-warning u-mt-8" id="col-unverified" role="status">
+            서버 값을 아직 확인하지 못했습니다 — 다시 읽기에 성공하면 이 표시가 사라집니다
           </div>
         )}
       </div>

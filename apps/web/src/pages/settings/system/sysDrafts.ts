@@ -35,11 +35,23 @@ export class SysDrafts {
   private colsStale = false;
   /** 409 뒤 서버 값 확인을 기다리는 조회 감시(TP4G6S1-01 · 02) — 확인 · 되돌리기 · 버리기 · 저장 성공에서 끝낸다 */
   private colsWatch: (() => void) | null = null;
-  /** 409 뒤 서버 값 확인 감시를 건다 — 이전 감시는 끝낸다. 이미 확인됐으면 바로 끝낸다 */
+  /** 설정 페이지가 내려감(F-1520) — 그 뒤 늦게 온 409가 감시를 남기지 않게 */
+  private disposed = false;
+  /** 409 뒤 서버 값 확인 감시를 건다 — 이전 감시는 끝낸다. 이미 확인됐거나 페이지가 내려갔으면 바로 끝낸다 */
   watchCols(stop: () => void): void {
     this.stopColsWatch();
-    if (!this.colsStale) return stop();
+    if (this.disposed || !this.colsStale) return stop();
     this.colsWatch = stop;
+  }
+  /** 설정 페이지가 내려갈 때(F-1520) — 걸린 감시를 끝내고 확인 못 함 표시를 푼다. 그 뒤의 늦은 409는 감시를 등록하지 못한다 */
+  dispose(): void {
+    this.disposed = true;
+    this.colsStale = false;
+    this.stopColsWatch();
+  }
+  /** 다시 올라옴(StrictMode의 효과 다시 실행 등) — 평소대로 */
+  revive(): void {
+    this.disposed = false;
   }
   private stopColsWatch(): void {
     const w = this.colsWatch;
@@ -75,9 +87,13 @@ export class SysDrafts {
   }
   /** 되돌리기 버튼은 진행 중인 저장과 무관하게 편집값을 버린다. */
   revertCols(): void {
+    const was = this.colsStale;
     this.colsStale = false;
     this.stopColsWatch();
-    if (!this.colsLast) return;
+    if (!this.colsLast) {
+      if (was) this.emit();
+      return;
+    }
     this.colsLast = null;
     this.emit();
   }
@@ -90,13 +106,16 @@ export class SysDrafts {
    * 요청 중이면 응답(settleCols · failCols)이 정리하므로 확인 표시만 푼다
    */
   verifyCols(server: ColVal): void {
+    const was = this.colsStale;
     this.colsStale = false;
     this.stopColsWatch();
-    if (this.colsInFlight) return;
-    if (this.colsLast && sameCols(this.colsLast, server)) {
-      this.colsLast = null;
-      this.emit();
+    if (this.colsInFlight) {
+      if (was) this.emit();
+      return;
     }
+    if (this.colsLast && sameCols(this.colsLast, server)) this.colsLast = null;
+    // 확인 못 함 표시(F-1511)나 초안이 바뀌었으면 알린다
+    this.emit();
   }
   /** 모든 시스템이 같은 컬럼을 저장하므로 응답 전까지 다음 요청을 막는다. */
   submitCols(sent: ColVal): boolean {
@@ -122,7 +141,8 @@ export class SysDrafts {
    */
   failCols(base: ColVal | null, stale = false): void {
     this.colsInFlight = false;
-    if (stale) this.colsStale = true;
+    // 버리고 이동(clear)으로 초안이 없거나 페이지가 내려간 뒤의 늦은 409는 확인 못 함으로 두지 않는다(F-1520)
+    if (stale && this.colsLast && !this.disposed) this.colsStale = true;
     if (!this.colsStale && base && this.colsLast && sameCols(base, this.colsLast)) this.colsLast = null;
     this.emit();
   }
