@@ -1686,3 +1686,7 @@
 | F-1685 | [속도] [TP5302-02 남은 몫 · D-171] 산출물 준수율 부록 화면이 dict-links의 사용 중단(retired) 엔터티 용어를 준수로 셈(서버는 ver>0 && active만). 계약 담당 + BE가 dict-links entityTerms에 active: boolean 추가 · api-client 재생성 → FE가 active=false를 연결 끊김으로. | 높음 | 계약 · BE · FE | P5 G6 전(사용량 회복 뒤) |
 | F-1686 | [TP5302-06] apps/web/src/pages/outputs/OutputsPage.tsx:1057 — 선택 범위에서 사본 · 검수 기준 조회가 실패하면 미매핑 부록 머리와 표에 같은 [다시 시도]가 두 번 보임. 표 오류 행에 한 번만. | 중간 | FE | P6 |
 | F-1687 | G4 불안정 시험 scripts/test/mock-idp.test.ts — infra/dev/mock-idp/x509.mjs:89 무작위 인증서가 가끔 asn1 illegal padding(단독 재실행 33/33 통과, 216 병합 G4). DER 길이 · 패딩 계산 점검. | 낮음 | 계약 | P6 |
+| F-1688 | [속도] [TP5406-01 · D-172] 보안 속성 직접 지정 · 도메인으로 되돌림 감사 이벤트(대상 컬럼 · 변경 값 · 사유)가 서버에 없음(T-P5-404 배정분 누락). 서버(공동 편집 저장 경로 또는 api)에서 변경과 함께 기록 + E2E로 감사 행 단언. BH-model-557 · 558. | 치명 | BE · 공동 편집 | P5 G6 전(사용량 회복 뒤 T-P5-407) |
+| F-1689 | [속도] [TP5406-02 서버 몫 · D-172] apps/api/src/entity-library/library-read.ts:110 — 공통 묶음(부서기본 · 공통코드기본)을 빈 배열로 반환. 공통 원천 연결 + E2E로 두 행 표시 · 가져오기. BH-model-550. | 높음 | BE | P5 G6 전(T-P5-407) |
+| F-1690 | [속도] [TP5406-03 · D-172] 시스템 컬럼 [되돌리기]가 끝에 되살아남 · 옛 기본 행(termId null)은 같은 이름 용어가 없으면 실패. 계약에 복원(위치 · 원래 값) 동작 추가 → FE 연결 · 복원 감사 단언. BH-settings-161. | 높음 | 계약 · BE · FE | P5 G6 전(T-P5-407) |
+| F-1691 | [TP5406-08] e2e/behaviors/p5-406-model-w2.spec.ts:759 — 조회 역할 등록 거부를 ^FORBIDDEN으로 넓게 허용. 정확한 거부 코드 · 안내 문구 + 같은 역할의 시스템 설정 403 화면 단언. | 중간 | FE | P6 |
