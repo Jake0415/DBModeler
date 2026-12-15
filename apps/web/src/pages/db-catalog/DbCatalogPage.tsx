@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { System } from '@neodb/api-client';
-import { canUser } from '@neodb/rules';
+import { canUser, type PermId } from '@neodb/rules';
 import { useMeData, useToday } from '../../context';
 import { authRedirect } from '../../session/authRedirect';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
@@ -19,6 +19,7 @@ import { safeReturnTo } from '../../session/returnTo';
 import { usePageGuide } from '../../shell/PageGuide';
 import { useOpenedSystem } from '../../shell/openedSystem';
 import { useToast } from '../../shell/Toast';
+import { Reason } from '../../shell/Reason';
 import { readTree } from '../../shell/treeStore';
 import { curSystemOf } from '../system/curSystem';
 import { useSystems } from '../system/useCatalog';
@@ -115,11 +116,13 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   const today = useToday();
   const qc = useQueryClient();
   const onFail = useSessionFail();
-  const guide = usePageGuide('db-catalog.html');
+  const toast = useToast();
   const actor = meToActor(me);
   const ctx = rulesCtxFor(actor, today);
   const canSource = canUser(ctx, actor, 'dbcat.source') && (list ? list.perms.source : true);
   const canCollect = !!code && canUser(ctx, actor, 'dbcat.collect', { system: code }) && !serverDenies(list?.perms.collect);
+  // 화면 안내 변형 — 수집 권한은 이 시스템 기준(담당 밖 DA · 보기 전용이면 보기만 안내, BH-041 · F-038 · F-1588)
+  const guide = usePageGuide('db-catalog.html', undefined, (perm) => (perm === 'dbcat.collect' ? canCollect : canNow(me, perm as PermId, today)));
   const settings = canNow(me, 'settings', today);
   const cur = list ? pickSrc(list.items, url.src, list.picked) : null;
   const sysState = list ? { code, off: list.sys.off, deleted: list.sys.deleted } : null;
@@ -285,9 +288,19 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                 <span className="et">수집 원천이 없습니다</span>
                 <div className="caption muted">원천(시스템 · 환경 · 대상 스키마)을 먼저 만들어야 수집할 수 있습니다. {canSource ? '' : '원천은 Admin이 만듭니다.'}</div>
                 {canSource && (
-                  <button type="button" className="btn primary u-mt-12" onClick={() => setPanel({ edit: false })}>
-                    원천 만들기
-                  </button>
+                  <>
+                    {/* 사용 중지 · 삭제 시스템이면 흐리게 + 같은 이유(목업 129 dis(!sysOff(), sysOff()), F-1587) */}
+                    <button
+                      type="button"
+                      id="dc-srcnew"
+                      className={`btn primary u-mt-12${sysW ? ' dim' : ''}`}
+                      {...(sysW ? { 'aria-disabled': true as const, 'aria-describedby': 'dc-srcnew-why', title: sysW } : {})}
+                      onClick={() => (sysW ? toast(sysW, 'info') : setPanel({ edit: false }))}
+                    >
+                      원천 만들기
+                    </button>
+                    {sysW && <Reason id="dc-srcnew-why" text={sysW} />}
+                  </>
                 )}
               </div>
             ) : tab === 'collect' ? (

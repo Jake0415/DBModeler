@@ -46,8 +46,9 @@ const inField = (t: EventTarget | null) => t instanceof Element && !!t.closest('
 /**
  * 화면 안내 단추 · 패널 — file = 목업 파일 이름, tab = 지금 탭(탭별 내용이 있으면). 안내가 없는 화면이면 null.
  * 단추와 패널은 화면이 놓을 곳에 따로 그린다(단추 = 탭 줄 · 머리 끝, 패널 = 그 아래).
+ * can = 변형 고르기 판정(선택) — 시스템별 권한처럼 화면만 아는 판정을 줄 때. 안 주면 canNow(나, 권한, 오늘).
  */
-export function usePageGuide(file: string, tab?: string): { button: ReactNode; panel: ReactNode } | null {
+export function usePageGuide(file: string, tab?: string, canOf?: (perm: string) => boolean): { button: ReactNode; panel: ReactNode } | null {
   const me = useMeData();
   const today = useToday();
   const id = useId();
@@ -81,7 +82,7 @@ export function usePageGuide(file: string, tab?: string): { button: ReactNode; p
     focusX.current = false;
   }, [open]);
   if (!base) return null;
-  const can = (p: string) => canNow(me, p as PermId, today);
+  const can = canOf ?? ((p: string) => canNow(me, p as PermId, today));
   const variant = (base.v ?? []).find((x) => x.if(can));
   const g: GuideBody = { ...base, ...(variant ?? {}), ...(tab && base.t?.[tab] ? base.t[tab] : {}) };
   const meta = ([['언제', g.when], ['누가', g.who], ['참고', g.note]] as const).filter((x) => x[1]);
