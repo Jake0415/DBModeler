@@ -10430,6 +10430,58 @@ export type OutputsGetComplianceResponses = {
 
 export type OutputsGetComplianceResponse = OutputsGetComplianceResponses[keyof OutputsGetComplianceResponses];
 
+export type DbcatGetAreaSummaryData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: {
+        /**
+         * 기준 모델 — 확정본 · 작업본(패널의 기준 고르기). 작업본은 areaView 판정(결재 중 열람 제한이면 확정본)
+         */
+        basis?: 'conf' | 'work';
+        /**
+         * 비교할 원천(패널의 원천 고르기 — ddl.html C2X-12). 이 영역 시스템의 판이 있는 원천
+         */
+        sourceId?: string;
+    };
+    url: '/api/v1/areas/{areaId}/dbcat/summary';
+};
+
+export type DbcatGetAreaSummaryErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetAreaSummaryError = DbcatGetAreaSummaryErrors[keyof DbcatGetAreaSummaryErrors];
+
+export type DbcatGetAreaSummaryResponses = {
+    /**
+     * ddl DBMS 비교 패널 요약
+     */
+    200: DbcatAreaSummary;
+};
+
+export type DbcatGetAreaSummaryResponse = DbcatGetAreaSummaryResponses[keyof DbcatGetAreaSummaryResponses];
+
 export type OutputsGetDdlData = {
     body?: never;
     path: {
@@ -13937,6 +13989,149 @@ export type DbcatGetPreviewResponses = {
 
 export type DbcatGetPreviewResponse = DbcatGetPreviewResponses[keyof DbcatGetPreviewResponses];
 
+export type DbcatExportAlterData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: {
+        /**
+         * 기준 모델 — 확정본(기본, CAT-11) · 작업본(영역마다 열람 판정 areaView — 결재 중 열람 제한이면 확정본)
+         */
+        basis?: 'conf' | 'work';
+    };
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/alter';
+};
+
+export type DbcatExportAlterErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatExportAlterError = DbcatExportAlterErrors[keyof DbcatExportAlterErrors];
+
+export type DbcatExportAlterResponses = {
+    /**
+     * ALTER 초안(UTF-8, BOM 없음 · 실행하지 않음)
+     */
+    200: string;
+};
+
+export type DbcatExportAlterResponse = DbcatExportAlterResponses[keyof DbcatExportAlterResponses];
+
+export type DbcatGetConformData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/conform';
+};
+
+export type DbcatGetConformErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetConformError = DbcatGetConformErrors[keyof DbcatGetConformErrors];
+
+export type DbcatGetConformResponses = {
+    /**
+     * 표준 준수
+     */
+    200: DbcatConform;
+};
+
+export type DbcatGetConformResponse = DbcatGetConformResponses[keyof DbcatGetConformResponses];
+
+export type DbcatExportConformData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/conform/export';
+};
+
+export type DbcatExportConformErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatExportConformError = DbcatExportConformErrors[keyof DbcatExportConformErrors];
+
+export type DbcatExportConformResponses = {
+    /**
+     * 준수 결과 CSV(BOM · 수식 주입 무력화)
+     */
+    200: string;
+};
+
+export type DbcatExportConformResponse = DbcatExportConformResponses[keyof DbcatExportConformResponses];
+
 export type DbcatDiffSnapshotsData = {
     body?: never;
     path: {
@@ -13987,6 +14182,108 @@ export type DbcatDiffSnapshotsResponses = {
 };
 
 export type DbcatDiffSnapshotsResponse = DbcatDiffSnapshotsResponses[keyof DbcatDiffSnapshotsResponses];
+
+export type DbcatGetMatchData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: {
+        /**
+         * 기준 모델 — 확정본(기본, CAT-11) · 작업본(영역마다 열람 판정 areaView — 결재 중 열람 제한이면 확정본)
+         */
+        basis?: 'conf' | 'work';
+    };
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/match';
+};
+
+export type DbcatGetMatchErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetMatchError = DbcatGetMatchErrors[keyof DbcatGetMatchErrors];
+
+export type DbcatGetMatchResponses = {
+    /**
+     * 모델 비교
+     */
+    200: DbcatMatch;
+};
+
+export type DbcatGetMatchResponse = DbcatGetMatchResponses[keyof DbcatGetMatchResponses];
+
+export type DbcatExportMatchData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: {
+        /**
+         * 기준 모델 — 확정본(기본, CAT-11) · 작업본(영역마다 열람 판정 areaView — 결재 중 열람 제한이면 확정본)
+         */
+        basis?: 'conf' | 'work';
+    };
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/match/export';
+};
+
+export type DbcatExportMatchErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatExportMatchError = DbcatExportMatchErrors[keyof DbcatExportMatchErrors];
+
+export type DbcatExportMatchResponses = {
+    /**
+     * 비교 결과 CSV(BOM · 수식 주입 무력화)
+     */
+    200: string;
+};
+
+export type DbcatExportMatchResponse = DbcatExportMatchResponses[keyof DbcatExportMatchResponses];
 
 export type DbcatGetTableData = {
     body?: never;
@@ -14158,6 +14455,74 @@ export type DbcatUpdateSourceResponses = {
 };
 
 export type DbcatUpdateSourceResponse = DbcatUpdateSourceResponses[keyof DbcatUpdateSourceResponses];
+
+export type DbcatSaveExclusionsData = {
+    body: DbcatExRulesInput;
+    headers: {
+        /**
+         * 읽을 때 받은 원천 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/sources/{sourceId}/exclusions';
+};
+
+export type DbcatSaveExclusionsErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatSaveExclusionsError = DbcatSaveExclusionsErrors[keyof DbcatSaveExclusionsErrors];
+
+export type DbcatSaveExclusionsResponses = {
+    /**
+     * 성공
+     */
+    200: DbcatSource;
+};
+
+export type DbcatSaveExclusionsResponse = DbcatSaveExclusionsResponses[keyof DbcatSaveExclusionsResponses];
 
 export type DbcatGetExtractSqlData = {
     body?: never;
@@ -20154,6 +20519,52 @@ export type AreasCreateResponses = {
 
 export type AreasCreateResponse = AreasCreateResponses[keyof AreasCreateResponses];
 
+export type DbcatListOutputsData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드(도메인 SYSTEM_CODE_RE)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/dbcat/outputs';
+};
+
+export type DbcatListOutputsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListOutputsError = DbcatListOutputsErrors[keyof DbcatListOutputsErrors];
+
+export type DbcatListOutputsResponses = {
+    /**
+     * 산출물 2종
+     */
+    200: DbcatOutputList;
+};
+
+export type DbcatListOutputsResponse = DbcatListOutputsResponses[keyof DbcatListOutputsResponses];
+
 export type DbcatListSourcesData = {
     body?: never;
     path: {
@@ -20267,6 +20678,52 @@ export type DbcatCreateSourceResponses = {
 };
 
 export type DbcatCreateSourceResponse = DbcatCreateSourceResponses[keyof DbcatCreateSourceResponses];
+
+export type DbcatGetSystemSummaryData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드(도메인 SYSTEM_CODE_RE)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/dbcat/summary';
+};
+
+export type DbcatGetSystemSummaryErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetSystemSummaryError = DbcatGetSystemSummaryErrors[keyof DbcatGetSystemSummaryErrors];
+
+export type DbcatGetSystemSummaryResponses = {
+    /**
+     * 시스템 홈 DB 카탈로그 요약
+     */
+    200: DbcatSystemSummary;
+};
+
+export type DbcatGetSystemSummaryResponse = DbcatGetSystemSummaryResponses[keyof DbcatGetSystemSummaryResponses];
 
 export type SystemLifeRemoveData = {
     body?: never;

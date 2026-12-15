@@ -165,7 +165,8 @@ describe('통합: DB 카탈로그 C2 API(T-P5-204)', () => {
     it('[BH-db-catalog-043][BH-db-catalog-044] 확정본 기준 — 일치율 · 영역별 · 영역 미배정 · 두 영역 같은 테이블 · 확정본 없는 영역 · 제외(뷰 · 패턴 · 시스템 컬럼)', async () => {
       const r = ok(await req('GET', `/dbcat/snapshots/${snapId}/match`, 'tda'));
       expect(r).toMatchObject({ snapshotId: snapId, sourceId: SRC, dbms: 'Oracle', basis: 'conf', noConf: ['새영역'], dup: [{ t: 'RQRM_M', keep: '요구', skip: '중복' }] });
-      expect(r.counts).toEqual({ same: 6, diff: 0, model: 2, db: 1, ex: 4 });
+      // 제외 3 = RQRM_M.REG_DT(시스템 컬럼) · RQ_V.RQ_ID(뷰) · TMP_X.X(테이블 패턴)
+      expect(r.counts).toEqual({ same: 6, diff: 0, model: 2, db: 1, ex: 3 });
       expect(r.sys).toEqual({ same: 6, total: 9, rate: 66.7 });
       expect((r.used as J[]).map((u) => [u.name, u.basis, u.ver, u.seq, u.label])).toEqual([['요구', 'conf', 1, null, 'v1 확정본'], ['이력', 'conf', 1, null, 'v1 확정본'], ['중복', 'conf', 1, null, 'v1 확정본']]);
       const areas = r.areas as J[];
@@ -177,7 +178,7 @@ describe('통합: DB 카탈로그 C2 API(T-P5-204)', () => {
       expect(row('RQRM_D', 'RQ_ID')).toMatchObject({ kind: 'same' });
       expect(row('RQRM_M', 'REG_DT')).toMatchObject({ kind: 'ex', why: '시스템 컬럼' });
       expect(row('TMP_X', 'X')).toMatchObject({ kind: 'ex', why: '테이블 패턴 TMP_*' });
-      expect(r.ex).toMatchObject({ views: ['RQ_V'], cols: 4, isDefault: true });
+      expect(r.ex).toMatchObject({ views: ['RQ_V'], tables: ['TMP_X(테이블 패턴 TMP_*)'], cols: 3, isDefault: true });
       // 응답 모양 — 계약에 없는 칸(m · d · mcols)은 내보내지 않는다
       expect(Object.keys(rows[0]!).sort()).toEqual(expect.arrayContaining(['area', 'areaName', 't', 's', 'c', 'kind', 'mt', 'dt', 'items']));
       expect(rows.some((x) => 'm' in x || 'd' in x)).toBe(false);
