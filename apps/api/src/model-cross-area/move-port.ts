@@ -6,12 +6,13 @@
  * 103이 @neodb/model-doc 묶음 요청 종류에 move를 더하면 그 타입으로 바꾸고 연결한다(병합 때 조정자 조정). 포트가 없으면 409 CONFLICT_STATE(collab_apply_pending — D-038 선례).
  * 부르는 쪽은 DB 트랜잭션 · 풀 연결을 잡은 채 기다리지 않는다(F-422).
  */
+import { createHash } from 'node:crypto';
 import type { BatchActor, BatchAudit, BatchFailure, BatchOrigin } from '@neodb/model-doc';
 import type { AreaRefDto } from './move-impact.js';
 
 export interface EntityMoveRequestToCollab {
   kind: 'move';
-  /** 같은 이동(원본 · 엔터티 · 대상 · 원본 순번 · 두 판)은 같은 키 — collab은 같은 키를 한 번만 반영하고 다시 받으면 같은 결과 */
+  /** 같은 제출(사용자 · Idempotency-Key · 원본 · 엔터티 · 대상 · 원본 순번)은 같은 키 — collab은 같은 키를 한 번만 반영하고 다시 받으면 같은 결과 */
   requestKey: string;
   from: { areaId: string; ver: number; baseSeq: number };
   to: { areaId: string; ver: number };
@@ -43,10 +44,19 @@ export interface ModelMovePort {
 export const MODEL_MOVE_PORT = Symbol('MODEL_MOVE_PORT');
 
 /**
- * 요청 키 — 원본 영역 · 엔터티 · 대상 · 원본 순번 · 잠근 두 판(원본 판 · 대상 판 — TP5102-02: 다른 판의 같은 순번 이동과 구분)(최대 약 140자 — change_batches.request_key 300자 안).
+ * 요청 키의 범위 — 처음 요청의 Idempotency-Key(사용자 범위 — 인터셉터 범위와 같다)를 줄인 값(TP5102-02). 판과 무관해서, 반영 뒤 응답을 잃고 그사이
+ * 원본 · 대상 판이 바뀌어도 같은 키 재시도가 처음 기록(change_batches — 그때 잠근 두 판 · 두 묶음 ID)을 찾는다. std-align alignRequestKey와 같은 줄임.
+ */
+export const moveIdemScope = (actorId: string, idemKey: string): string =>
+  `i${createHash('sha256').update(`${actorId}:${idemKey}`).digest('hex').slice(0, 32)}`;
+/** 같은 범위(같은 사용자 · 같은 Idempotency-Key)의 이동 키가 모두 이 접두로 시작한다 — 같은 키 · 다른 본문을 찾는 데 쓴다 */
+export const moveKeyPrefix = (scope: string): string => `move:${scope}:`;
+/**
+ * 요청 키 — 범위(moveIdemScope) + 원본 영역 · 엔터티 · 대상 · 원본 순번(최대 약 250자 — change_batches.request_key 300자 안).
  * change_batches.request_key는 표 전체에서 유일(change_batches_request_key_uq)이라 collab이 남기는 두 행은
  * 원본 행 = 이 키, 대상 행 = moveTargetRequestKey(이 키)로 적는다(api는 원본 행으로 ‘이미 반영됨’을 알아본다 — 103과 맞출 지점).
+ * 원본 행의 ver · 대상 행의 ver = 처음 잠근 두 판, 두 행의 id = 결과 두 묶음 ID — 재시도는 그 판으로 다시 보내 collab에서 같은 결과를 받는다.
  */
-export const moveRequestKey = (fromAreaId: string, entityId: string, toAreaId: string, baseSeq: number, fromVer: number, toVer: number): string =>
-  `move:${fromAreaId}:${entityId}:${toAreaId}:${baseSeq}:v${fromVer}:v${toVer}`;
+export const moveRequestKey = (scope: string, fromAreaId: string, entityId: string, toAreaId: string, baseSeq: number): string =>
+  `${moveKeyPrefix(scope)}${fromAreaId}:${entityId}:${toAreaId}:${baseSeq}`;
 export const moveTargetRequestKey = (key: string): string => `${key}:to`;

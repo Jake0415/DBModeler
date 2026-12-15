@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
@@ -47,8 +47,12 @@ export class ModelEntitiesController {
   @ApiOkResponse({ description: '옮겼다', schema: ref('EntityMoveResult') })
   @HttpCode(200)
   @Post('areas/:areaId/entities/:entityId/move')
-  move(@CurrentActor() me: Actor, @Param('areaId') areaId: string, @Param('entityId') entityId: string, @Body() body: unknown, @Req() req: FastifyRequest) {
-    return this.svc.move(me, areaId, entityId, body, origin(req));
+  move(
+    @CurrentActor() me: Actor, @Param('areaId') areaId: string, @Param('entityId') entityId: string, @Headers('idempotency-key') key: string | undefined,
+    @Body() body: unknown, @Req() req: FastifyRequest,
+  ) {
+    // Idempotency-Key — 응답 유실 뒤 판이 바뀐 재시도도 처음 이동 기록을 찾는 요청 키 범위(TP5102-02)
+    return this.svc.move(me, areaId, entityId, body, origin(req), key ?? null);
   }
 }
 

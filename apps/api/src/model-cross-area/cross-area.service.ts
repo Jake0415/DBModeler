@@ -8,7 +8,7 @@
  * 그 뒤 collab(MODEL_MOVE_PORT — D-161)이 두 문서 · change_batches(kind move, 영역마다 한 행) · 감사를 한 단위로 쓴다. 포트가 없으면 409 CONFLICT_STATE(collab_apply_pending).
  */
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
   ENTITY_MOVE_DENY, entityMoveGate, refImportCandidates,
@@ -22,7 +22,7 @@ import { deny, recheckActor, type WriteOrigin } from '../model-imports/access.js
 import { collabFailureError } from '../model-imports/collab-apply.client.js';
 import { loadActorRow, loadDoc, rulesCtx } from '../model-imports/plan-context.js';
 import { moveImpact, type AreaRefDto, type EntityMoveImpactDto, type MoveDocItems, type OtherArea } from './move-impact.js';
-import { MODEL_MOVE_PORT, moveRequestKey, moveTargetRequestKey, type EntityMoveRequestToCollab, type ModelMovePort } from './move-port.js';
+import { MODEL_MOVE_PORT, moveIdemScope, moveKeyPrefix, moveRequestKey, moveTargetRequestKey, type EntityMoveRequestToCollab, type ModelMovePort } from './move-port.js';
 
 type Q = Db | DbTx;
 const AREA = schema.areas, MV = schema.modelVersions, CB = schema.changeBatches, SNAP = schema.snapshots;
@@ -214,7 +214,7 @@ export class CrossAreaService {
 
   // ---- 옮기기(POST move)
 
-  async move(actor: Actor, rawAreaId: string, entityId: string, body: unknown, origin: WriteOrigin): Promise<EntityMoveResultDto> {
+  async move(actor: Actor, rawAreaId: string, entityId: string, body: unknown, origin: WriteOrigin, idemKey?: string | null): Promise<EntityMoveResultDto> {
     const p = parseMoveBody(body);
     const src = await this.gateArea(this.db, actor, 'model.edit', rawAreaId, MOVE_ACTION);
     // 대상 — 없음 404 · 다른 시스템 · 같은 영역 400 · 범위 밖 403 FORBIDDEN_SCOPE · 편집 권한 없음 403 FORBIDDEN(no_edit · target)
@@ -239,13 +239,19 @@ export class CrossAreaService {
       if (!t2) throw moveDenyError('not_found', 'target', tgt.id, ENTITY_MOVE_DENY.not_found.target);
       const sv = vers.get(src.id) ?? null, tv = vers.get(tgt.id) ?? null;
       const sd = await this.items(tx, src.id, sv?.ver);
-      // 키 = 원본 · 엔터티 · 대상 · 원본 순번 + 잠근 두 판(TP5102-02 — 다른 판의 같은 순번 이동과 구분). 판이 없으면(영역 버전 행 없음) 판정이 막는다
-      const key = moveRequestKey(src.id, entityId, tgt.id, p.baseSeq, sv?.ver ?? 0, tv?.ver ?? 0);
-      // 결과 불명 뒤 같은 이동을 다시 보냄(원본 순번이 이미 움직임) — collab이 같은 키로 반영한 기록이 있으면 판정 없이 그 기록의 판으로 다시 보내 같은 결과를 받는다
+      // 키 = 처음 요청의 Idempotency-Key(사용자 범위) + 원본 · 엔터티 · 대상 · 원본 순번(TP5102-02 — 판과 무관: 응답 유실 뒤 판이 바뀌어도 같은 키 재시도가 처음 기록을 찾는다).
+      // 키 없이 부르면(계약상 필수라 인터셉터가 막는다 — 서비스 직접 호출만) 잠근 두 판을 범위로 쓴다
+      const scope = idemKey ? moveIdemScope(actor.id, idemKey) : `v${sv?.ver ?? 0}.${tv?.ver ?? 0}`;
+      const key = moveRequestKey(scope, src.id, entityId, tgt.id, p.baseSeq);
+      // 결과 불명 뒤 같은 제출을 다시 보냄(원본 순번이 이미 움직임 · 판이 바뀌었을 수 있음) — collab이 같은 키로 반영한 기록(원본 행 · 대상 행 = 그때 잠근 두 판 ·
+      // 두 묶음 ID)이 있으면 판정 없이 그 기록의 판으로 다시 보내 같은 결과를 받는다. 같은 범위의 다른 키 기록 = 같은 Idempotency-Key · 다른 본문 → 409(인터셉터와 같은 규칙)
       const doneRows = await tx.select({ areaId: CB.areaId, ver: CB.ver, key: CB.requestKey }).from(CB)
-        .where(and(eq(CB.kind, 'move'), inArray(CB.requestKey, [key, moveTargetRequestKey(key)])));
+        .where(and(eq(CB.kind, 'move'), like(CB.requestKey, `${moveKeyPrefix(scope)}%`)));
       const doneSrc = doneRows.find((x) => x.key === key && x.areaId === src.id) ?? null;
       const doneTgt = doneRows.find((x) => x.key === moveTargetRequestKey(key) && x.areaId === tgt.id) ?? null;
+      if (!doneSrc && idemKey && doneRows.some((x) => x.key !== key && x.key !== moveTargetRequestKey(key))) {
+        throw fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: 'Idempotency-Key', detail: { reason: 'idempotency_key_reused' } });
+      }
       const ent = sd?.items.entities.find((e) => e.id === entityId) ?? null;
       if (!doneSrc) {
         const g = entityMoveGate({

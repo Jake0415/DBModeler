@@ -11,7 +11,7 @@ import { addEntity, addRelation, createDoc, SCHEMA_VER, toSnapshot, type BatchFa
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { DdlUploadService } from '../../src/model-imports/ddl-upload.service.js';
 import { CrossAreaService } from '../../src/model-cross-area/cross-area.service.js';
-import { moveTargetRequestKey, type EntityMoveOutcome, type EntityMoveRequestToCollab, type ModelMovePort } from '../../src/model-cross-area/move-port.js';
+import { moveIdemScope, moveRequestKey, moveTargetRequestKey, type EntityMoveOutcome, type EntityMoveRequestToCollab, type ModelMovePort } from '../../src/model-cross-area/move-port.js';
 import { loadDoc } from '../../src/model-imports/plan-context.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -359,7 +359,9 @@ describe('통합: DDL 가져오기 · 엔터티 영역 이동 · 참조 후보 �
         expect(no.map(err)).toEqual([[409, 'CONFLICT_STALE_REVISION', 'source_unsaved']]);
         expect(ok[0]!.body).toMatchObject({ fromAreaId: SRC, entityId: E, newEntityId: 'T_REF', cut: 2, fkToPlain: 1, batches: { source: expect.any(String), target: expect.any(String) } });
         expect(calls[0]).toMatchObject({ kind: 'move', from: { areaId: SRC, ver: 1, baseSeq: 0 }, entityId: E, actor: { id: 'tmod' }, audit: { act: '엔터티 영역 이동', sysCode: 'ERP' } });
-        expect(calls[0]!.requestKey).toMatch(new RegExp(`^move:${SRC}:${E}:`));
+        // 요청 키 = 처음 요청의 Idempotency-Key(사용자 범위) + 원본 · 엔터티 · 대상 · 원본 순번(TP5102-02)
+        const c0 = sent.find((x) => x.to === calls[0]!.to.areaId)!;
+        expect(calls[0]!.requestKey).toBe(moveRequestKey(moveIdemScope('tmod', c0.idem), SRC, E, c0.to, 0));
         expect((await pg.db.select().from(CB).where(eq(CB.kind, 'move'))).map((x) => x.areaId).sort()).toHaveLength(2);
         // 이긴 쪽이 어느 것이든 그 요청을 같은 키로 다시 — 같은 결과 · 기록은 그대로
         const win = sent[a.status === 200 ? 0 : 1]!;
@@ -378,23 +380,54 @@ describe('통합: DDL 가져오기 · 엔터티 영역 이동 · 참조 후보 �
       }
       const moveRows = (key: string) => pg.db.select().from(CB).where(and(eq(CB.kind, 'move'), like(CB.requestKey, `${key}%`)));
 
-      it('커밋 뒤 응답 유실 — 같은 이동을 다시 보내면(같은 requestKey) 판정 없이 collab에 같은 키로 다시 보내 같은 두 묶음 ID, 기록은 더 남지 않는다', async () => {
+      it('커밋 뒤 응답 유실 — 같은 Idempotency-Key로 다시 보내면(같은 requestKey) 판정 없이 collab에 같은 키로 다시 보내 같은 두 묶음 ID, 기록은 더 남지 않는다. 다른 키는 새 이동(source_unsaved)', async () => {
         const { s, t, e } = await pair('유실');
         const n0 = calls.length;
+        const idem = `mv-${randomUUID()}`;
         lose = 1;
-        const first = await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 0 }, idem: `mv-${randomUUID()}` });
+        const first = await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 0 }, idem });
         expect(err(first)).toEqual([409, 'CONFLICT_STATE', 'collab_unavailable']);
         expect(calls).toHaveLength(n0 + 1);
         const key = calls[n0]!.requestKey;
         const stored = applied.get(key)!.reply.batches;
         expect((await moveRows(key)).map((x) => x.id).sort()).toEqual([stored.source, stored.target].sort());
         // 원본 순번은 이미 1 — 판정을 다시 하면 source_unsaved지만, 같은 키의 반영 기록이 있으니 같은 요청을 다시 보낸다
-        const retry = await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 0 }, idem: `mv-${randomUUID()}` });
+        const retry = await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 0 }, idem });
         expect(retry.status, JSON.stringify(retry.body)).toBe(200);
         expect(retry.body).toMatchObject({ fromAreaId: s, toAreaId: t, entityId: e, batches: stored });
         expect(calls).toHaveLength(n0 + 2);
         expect(calls[n0 + 1]).toMatchObject({ requestKey: key, from: { areaId: s, ver: 1, baseSeq: 0 }, to: { areaId: t, ver: 1 } });
         expect(await moveRows(key)).toHaveLength(2);
+        // 다른 Idempotency-Key = 다른 제출 — 이미 반영된 이동으로 보지 않고 판정(원본 순번이 움직임 → source_unsaved), collab은 부르지 않는다
+        expect(err(await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 0 }, idem: `mv-${randomUUID()}` }))).toEqual([409, 'CONFLICT_STALE_REVISION', 'source_unsaved']);
+        expect(calls).toHaveLength(n0 + 2);
+      });
+
+      it('[TP5102-02] 커밋 뒤 응답 유실 → 그사이 대상 · 원본 판이 바뀜(다른 사용자 확정 · 새 작업 판) → 같은 Idempotency-Key 재시도는 처음 잠근 판으로 같은 두 묶음 ID, 기록은 더 남지 않는다. 같은 키 · 다른 본문은 409 CONFLICT_DUPLICATE', async () => {
+        const { s, t, e } = await pair('판바뀜');
+        const n0 = calls.length;
+        const idem = `mv-${randomUUID()}`;
+        lose = 1;
+        const first = await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 0 }, idem });
+        expect(err(first)).toEqual([409, 'CONFLICT_STATE', 'collab_unavailable']);
+        const key = calls[n0]!.requestKey;
+        const stored = applied.get(key)!.reply.batches;
+        // 다른 사용자가 대상 v1 · 원본 v1을 확정하고 새 작업 판 v2를 연다(지금 판 = v2)
+        for (const a of [t, s]) {
+          await setState(a, 'confirmed');
+          await pg.owner.db.insert(MV).values({ areaId: a, ver: 2, state: 'edit', baseVer: 1 });
+        }
+        // 같은 키 · 다른 본문(원본 순번) — 처음 응답이 실패라 멱등 행은 풀렸어도, 같은 키의 반영 기록과 본문이 다르니 기존 규칙대로 409 CONFLICT_DUPLICATE(idempotency_key_reused). collab은 부르지 않는다
+        const reuse = await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 1 }, idem });
+        expect(err(reuse)).toEqual([409, 'CONFLICT_DUPLICATE', 'idempotency_key_reused']);
+        expect(calls).toHaveLength(n0 + 1);
+        const retry = await req('POST', `/areas/${s}/entities/${e}/move`, { who: 'tmod', body: { to: t, baseSeq: 0 }, idem });
+        expect(retry.status, JSON.stringify(retry.body)).toBe(200);
+        expect(retry.body).toMatchObject({ fromAreaId: s, toAreaId: t, entityId: e, batches: stored });
+        expect(calls).toHaveLength(n0 + 2);
+        expect(calls[n0 + 1]).toMatchObject({ requestKey: key, from: { areaId: s, ver: 1, baseSeq: 0 }, to: { areaId: t, ver: 1 } });
+        expect(await moveRows(key)).toHaveLength(2);
+        expect(await pg.db.select().from(CB).where(and(eq(CB.kind, 'move'), eq(CB.areaId, t)))).toHaveLength(1);
       });
 
       it('이동 키는 두 영역의 판을 구분 — 같은 원본 순번이라도 다른 판의 이동은 이전 이동으로 보지 않고, 완료 기록은 그 판으로만 재응답', async () => {
