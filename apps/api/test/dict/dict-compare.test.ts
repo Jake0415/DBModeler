@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DICT_COMPARE_CSV_HEADERS, DICT_COMPARE_TEXT, dictCompareCsvTitle, dictCompareFileName, type Actor } from '@neodb/domain';
 import { dictComparePoints } from '@neodb/rules';
 import { compareCsv, comparePoints, defaultPointA, isoMicros, microIso, resolvePoint, toCompareChange } from '../../src/dict/dict-compare.js';
@@ -72,6 +72,23 @@ describe('[SC-16] 사전 시점 비교 — 빈 값 · 마이크로초', () => {
     }
     const ok = await svc.compare(viewer, {});
     expect([ok.a.v, ok.b.v]).toEqual(['start', 'now']);
+  });
+
+  it('[SC-16] 공표 조회 중 새 공표가 생겨도 기본 비교는 조회 직후의 지금까지 순서 오류 없이 읽는다(TP5301-06)', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW.getTime());
+    try {
+      const execute = vi.fn().mockResolvedValue({ rows: [] }).mockImplementationOnce(async () => {
+        await Promise.resolve();
+        clock.mockReturnValue(NOW.getTime() + 2);
+        return { rows: [{ round: 1, at: '2026-12-15T03:00:00.001500Z' }] };
+      });
+      const result = await new DictCompareService({ execute } as never).compare(viewer, {});
+      expect(result.why).toBe('');
+      expect(result.a).toMatchObject({ v: 'pub1', at: '2026-12-15T03:00:00.001500Z' });
+      expect(result.b).toMatchObject({ v: 'now', at: '2026-12-15T03:00:00.002999Z' });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('[SC-16] 시점은 마이크로초까지 — 소수 6자리를 버리지 않고(시각대 보정 포함) 견준다', () => {
