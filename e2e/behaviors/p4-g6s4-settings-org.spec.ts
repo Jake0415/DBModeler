@@ -224,6 +224,9 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(goal).toHaveValue(String(p0.goalPct));
     await expect(sla).toHaveValue(String(p0.slaDays));
     await expect(page.locator('#org-goal-r')).toHaveText('허용 50~100 · 단위 %');
+    // 안내 — D-144 ⑥ · OpsGoalUpdate 계약(저장 즉시 진행 중 문서 모두에 적용). 목업 89줄 ‘다음 신청부터 · 진행 중 기한은 그대로’는 계약과 달라 계약을 따른다(TP5005-02)
+    const aside = lastOf(page, '운영 목표').locator('xpath=..');
+    await expect(aside.locator('span:not(.lastchg)')).toHaveText(['저장하면 바로 적용됩니다.', '진행 중인 결재도 새 결재 기한으로 ‘기한 넘김’을 다시 셉니다.']);
     // 029 — 범위 밖 두 칸인 채 [저장] → 사유 창 없이 멈춤 · 첫 칸 포커스 · 정책 그대로
     await goal.fill('120');
     await expect(page.locator('#org-goal-e')).toHaveText('50~100% 사이로 입력하세요 — 지금 120%');
@@ -248,7 +251,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await dlg.getByRole('button', { name: '저장', exact: true }).click();
     await expect(dlg).toBeHidden();
     const changed = `운영 목표: 준수율 ${p0.goalPct}% → ${g1}% · 결재 기한 ${p0.slaDays}일 → ${s1}일`;
-    await expect(toast(page, `저장했습니다 — ${changed}. 다음 신청부터 적용되고 감사 로그에 남았습니다`)).toBeVisible();
+    await expect(toast(page, `저장했습니다 — ${changed}. 진행 중인 결재에도 바로 적용되고 감사 로그에 남았습니다`)).toBeVisible();
     const p1 = (await policy(adm)) as GoalPolicy;
     expect({ goalPct: p1.goalPct, slaDays: p1.slaDays }, '바로 적용').toEqual({ goalPct: g1, slaDays: s1 });
     const ev = (await auditSince(adm, mark)).filter((x) => x.act === '설정 변경 — 운영 목표');
@@ -258,6 +261,31 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     // 024 — 운영 목표 행의 마지막 변경 = 방금 저장한 사람 · 날짜(아래 결재선 · 자기 승인 시험의 ymd와 같은 로컬 날짜)
     const d = new Date(ev[0]!.at);
     await expect(lastOf(page, '운영 목표')).toHaveText(`마지막 변경: 시험 Admin · ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`);
+  });
+
+  test('[BH-settings-029][R-01] 기관 탭에 범위 밖 운영 목표를 둔 채 시스템 탭 [저장] → 시스템 변경도 저장하지 않고 기관 탭의 첫 오류 칸으로 · ‘허용 범위를 벗어난 값 n건’ @tadm', async ({ page, accountAuth: auth }) => {
+    // 준비: 시험 전용 시스템을 ‘모델 확정 최종 승인 안 함’으로 등록(API) — 켜기(조이는 변경)는 사유 창 없이 바로 저장되는 변경이다
+    const CODE = 'G6SR';
+    const mk = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: CODE, name: '저장검사', description: 'E2E 저장 전 검사', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'g6sr', finalModel: false } });
+    expect(mk.status(), await mk.text()).toBe(201);
+    const sysOf = async () => (await (await adm.get(`/api/v1/systems/${CODE}`)).json()) as { finalModel: boolean; rev: number };
+    const s0 = await sysOf();
+    const p0 = await policy(adm);
+    await open(page, auth, 'tadm', `/settings?sys=${CODE}#org`);
+    await page.locator('#org-sla').fill('45');
+    await expect(page.locator('#org-sla-e')).toHaveText('1~30일 사이로 입력하세요 — 지금 45일');
+    await page.getByRole('tab', { name: /시스템/ }).click();
+    await page.locator('#fin-model-on').check();
+    await page.locator('#sb-save').click();
+    await expect(toast(page, '저장하지 않았습니다 — 허용 범위를 벗어난 값 1건을 고쳐 주세요')).toBeVisible();
+    // 기관 탭이 열리고 첫 오류 칸에 포커스 · 입력 그대로
+    await expect(page.getByRole('tab', { name: /기관/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#org-sla')).toBeFocused();
+    await expect(page.locator('#org-sla')).toHaveValue('45');
+    // 아무것도 저장하지 않음 — 시스템(최종 승인 · rev) · 결재 정책(판) 그대로
+    const s1 = await sysOf();
+    expect({ finalModel: s1.finalModel, rev: s1.rev }, '시스템 그대로').toEqual({ finalModel: false, rev: s0.rev });
+    expect((await policy(adm)).ver, '정책 그대로').toBe(p0.ver);
   });
 
   test('[BH-settings-044][R-01] 느슨해지는 변경 · 나 말고 확인할 기관 담당자가 없을 때 → 오류 · 바꾸지 않음 @tadm', async ({ page, accountAuth: auth }) => {

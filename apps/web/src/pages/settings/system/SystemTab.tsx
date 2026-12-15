@@ -172,7 +172,7 @@ function AreasRow({ code, name, deleted = false }: { code: string; name: string;
 }
 
 /** 고른 시스템 하나의 편집 — 시스템이 바뀌면 다시 마운트, 저장 전 편집값은 drafts에서 이어 받는다 */
-function SystemPane({ system, drafts, onSaved, deleted = false }: { system: System; drafts: SysDrafts; onSaved: (s: System, startEpoch: number) => void; deleted?: boolean }) {
+function SystemPane({ system, drafts, onSaved, deleted = false, orgHold }: { system: System; drafts: SysDrafts; onSaved: (s: System, startEpoch: number) => void; deleted?: boolean; orgHold?: () => boolean }) {
   const api = useApi();
   const toast = useToast();
   const onSession = useSessionNav();
@@ -237,6 +237,8 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   /** why = 확인 요청 사유(끄기일 때만) — 끄기인데 사유가 없으면 사유 창부터 */
   const save = async (why?: string) => {
     if (saveDisabled || !n) return;
+    // 목업 saveAll R-01: 어느 탭에서 저장하든 모든 값을 먼저 검사 — 기관 탭의 범위 밖 운영 목표가 있으면 시스템 변경도 보내지 않는다(BH-settings-029 · TP5005-03)
+    if (orgHold?.()) return;
     const bad = namingTemplateErrors(nm);
     if (bad.length) {
       toast(`저장하지 않았습니다 — 명명 템플릿 ${bad.map((b) => `${b.field.toUpperCase()}: ${b.reason}`).join(' · ')}`, 'danger');
@@ -458,7 +460,7 @@ function SystemPane({ system, drafts, onSaved, deleted = false }: { system: Syst
   );
 }
 
-export function SystemTab({ drafts }: { drafts: SysDrafts }) {
+export function SystemTab({ drafts, orgHold }: { drafts: SysDrafts; orgHold?: () => boolean }) {
   const loc = useLocation();
   // 저장하지 않은 편집(drafts)이 있는 채 떠나기 확인은 설정 페이지가 한다(TP2405-R1-01) — 탭 전환은 같은 경로라 묻지 않고 편집값을 남긴다
   const qc = useQueryClient();
@@ -571,7 +573,7 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
           시스템 등록
         </button>
       </div>
-      {sel ? <SystemPane key={sel.code} system={sel} drafts={drafts} onSaved={put} deleted={selA?.state === 'deleted'} /> : <div className="caption muted">등록된 시스템이 없습니다 — [시스템 등록]으로 시작합니다</div>}
+      {sel ? <SystemPane key={sel.code} system={sel} drafts={drafts} onSaved={put} deleted={selA?.state === 'deleted'} orgHold={orgHold} /> : <div className="caption muted">등록된 시스템이 없습니다 — [시스템 등록]으로 시작합니다</div>}
       <ReservedRow onSession={onSession} />
       {dlg === 'reg' && (
         <SystemRegDialog

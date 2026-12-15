@@ -28,7 +28,7 @@ import { checkUser, staleUserText, USER_UNKNOWN } from '../../../session/userChe
 import { inertOutside, trapTab } from '../../../shell/modal';
 import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
-import { savedToastText, sysFailure } from '../system/sysRules';
+import { sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
 import { orgApi, type AdminRequest, type OrgInfo, type PolicySaved } from './orgApi';
 import {
@@ -37,7 +37,7 @@ import {
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
 import { MAIL_TEST_TOAST, OPS_GOAL_FIELDS, opsGoalBadFields, opsGoalError, opsGoalSaveBlocked, type OpsGoalField, type OrgMail } from '@neodb/domain';
-import { GOAL_FIELD_NAME, goalBody, goalOf, goalView } from './orgRules';
+import { GOAL_FIELD_NAME, GOAL_INPUT_ID, goalBody, goalOf, goalView, orgSavedToastText } from './orgRules';
 import { authSsoApi } from '../../login/authSsoApi';
 import { MAIL_FIELD_NAME, mailEdit, mailPlan, mailView, type MailDraft } from '../authMailRules';
 
@@ -428,11 +428,9 @@ export function OrgTab({
   const lastSelf = lastText(lastQ.data?.['자기 승인']);
   const lastGoal = lastText(lastQ.data?.['운영 목표']);
   const goal = goalView(p, draft);
-  /** 운영 목표 칸 id(목업 org-goal · org-sla) */
-  const GOAL_ID: Record<OpsGoalField, string> = { goalPct: 'org-goal', slaDays: 'org-sla' };
   /** 범위 밖 · 형식 틀린 칸이 있으면 저장 전체를 멈춘다(목업 486 · 487줄 — 첫 칸 포커스 · 건수) */
   const goalBlocked = (fields: readonly OpsGoalField[]) => {
-    const el = () => document.getElementById(GOAL_ID[fields[0]!]);
+    const el = () => document.getElementById(GOAL_INPUT_ID[fields[0]!]);
     el()?.focus();
     // 저장 중 잠금(disabled)이 풀린 뒤에 다시 — 서버 400 뒤에는 잠금 해제가 다음 그리기에서 반영된다
     setTimeout(() => el()?.focus(), 0);
@@ -498,7 +496,7 @@ export function OrgTab({
       setAsking(null);
       setSync(null);
       setSaved(hhmm());
-      toast(savedToastText(changes, ['기관']), 'success');
+      toast(orgSavedToastText(changes, ['기관']), 'success');
       return;
     }
     const r = await api.call('approvalsUpdatePolicy', { body: { ...cur, ...goalBody(p, draft), why }, headers: { 'If-Match': String(p.ver) } });
@@ -512,7 +510,7 @@ export function OrgTab({
       changes.push(...orgChanges(p, applied));
       if (changes.length || !adminRequest) {
         setSaved(hhmm());
-        toast(savedToastText(changes, ['기관']), 'success');
+        toast(orgSavedToastText(changes, ['기관']), 'success');
       }
       if (adminRequest) {
         toast(looseMadeText(daysUntil(adminRequest.until, new Date())), 'info');
@@ -749,7 +747,7 @@ export function OrgTab({
         <div>
           <div className="flex u-gap-16 u-wrap numrow">
             {OPS_GOAL_FIELDS.map((k) => {
-              const id = GOAL_ID[k];
+              const id = GOAL_INPUT_ID[k];
               const e = opsGoalError(k, goal[k]);
               const [label, unit, lo, hi, rng] = k === 'goalPct' ? ['목표 준수율', '%', 50, 100, '허용 50~100 · 단위 %'] : ['결재 기한', '일', 1, 30, '허용 1~30 · 단위 일(달력 기준)'];
               return (
@@ -786,8 +784,9 @@ export function OrgTab({
           <span className="lastchg" data-last="운영 목표">
             {lastGoal}
           </span>
-          <span>저장하면 다음 신청부터 적용됩니다.</span>
-          <span>이미 진행 중인 결재의 기한은 그대로입니다.</span>
+          {/* D-144 ⑥ · OpsGoalUpdate 계약: 저장 즉시 진행 중 문서 모두에 적용 — 목업 89줄(‘다음 신청부터 · 진행 중 기한은 그대로’)과 다르면 계약을 따른다(TP5005-02) */}
+          <span>저장하면 바로 적용됩니다.</span>
+          <span>진행 중인 결재도 새 결재 기한으로 ‘기한 넘김’을 다시 셉니다.</span>
           <a href="/">홈 현황에서 보기</a>
         </div>
       </div>

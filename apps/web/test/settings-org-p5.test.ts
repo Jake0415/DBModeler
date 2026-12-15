@@ -7,7 +7,8 @@ import type { ApprovalPolicy } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAppr, sentOf } from './apprServer';
 import { meOf, userItem } from './fixtures';
-import { orgChanges, orgDirtyN, orgEdit, orgRebase, goalView } from '../src/pages/settings/org/orgRules';
+import { orgChanges, orgDirtyN, orgEdit, orgRebase, orgSavedToastText, goalView } from '../src/pages/settings/org/orgRules';
+import { fakeCatalog, sentOf as sentCat, sys } from './catalogServer';
 
 afterEach(() => cleanup());
 
@@ -51,6 +52,13 @@ describe('운영 목표 — 규칙', () => {
     expect(orgChanges(POLICY, { ...POLICY, slaDays: 7 })).toEqual(['운영 목표: 결재 기한 3일 → 7일']);
   });
 
+  it('orgSavedToastText — 운영 목표는 진행 중인 결재에도 바로(D-144 ⑥), 결재선 · 자기 승인은 다음 신청부터', () => {
+    expect(orgSavedToastText(['운영 목표: 결재 기한 3일 → 7일'], ['기관'])).toBe('저장했습니다 — 운영 목표: 결재 기한 3일 → 7일. 진행 중인 결재에도 바로 적용되고 감사 로그에 남았습니다');
+    expect(orgSavedToastText(['운영 목표: 결재 기한 3일 → 7일', '자기 승인: 비허용 → 허용'], ['기관'])).toBe('저장했습니다 — 운영 목표: 결재 기한 3일 → 7일 · 자기 승인: 비허용 → 허용. 운영 목표는 진행 중인 결재에도 바로, 나머지는 다음 신청부터 적용되고 감사 로그에 남았습니다');
+    expect(orgSavedToastText(['자기 승인: 비허용 → 허용'], ['기관'])).toBe('저장했습니다 — 자기 승인: 비허용 → 허용. 다음 신청부터 적용되고 감사 로그에 남았습니다');
+    expect(orgSavedToastText([], ['기관'])).toBe('저장했습니다 — 기관');
+  });
+
   it('orgRebase — 내가 고친 운영 목표 칸을 그사이 다른 사람이 바꿨으면 빼고 알린다', () => {
     expect(orgRebase(POLICY, { ...POLICY, goalPct: 80 }, { goalPct: '95', slaDays: '5' })).toEqual({ draft: { slaDays: '5' }, clash: ['목표 준수율'] });
   });
@@ -64,6 +72,11 @@ describe('운영 목표 — 화면(BH-settings-025 ~ 029 · 039 · 024)', () => 
     expect($('#org-goal-r')!.textContent).toBe('허용 50~100 · 단위 %');
     expect($('#org-sla-r')!.textContent).toBe('허용 1~30 · 단위 일(달력 기준)');
     await waitFor(() => expect($('.lastchg[data-last="운영 목표"]')!.textContent).toBe('마지막 변경: 시험 Admin · 2026-12-04'));
+    // 안내 — D-144 ⑥ · OpsGoalUpdate 계약: 저장 즉시 진행 중 문서 모두에 적용(목업 89줄 ‘다음 신청부터 · 진행 중 기한은 그대로’와 다름 — 계약을 따른다, TP5005-02)
+    const aside = $('.lastchg[data-last="운영 목표"]')!.parentElement!;
+    expect([...aside.querySelectorAll('span:not(.lastchg)')].map((x) => x.textContent)).toEqual(['저장하면 바로 적용됩니다.', '진행 중인 결재도 새 결재 기한으로 ‘기한 넘김’을 다시 셉니다.']);
+    expect(aside.textContent).not.toContain('다음 신청부터');
+    expect(aside.textContent).not.toContain('그대로');
   });
 
   it('[BH-settings-025][BH-settings-026][BH-settings-027][BH-settings-028] 칸 검사 — 입력 그대로 오류 · 빨간 테두리(aria-invalid), 고치면 지워짐', async () => {
@@ -108,7 +121,7 @@ describe('운영 목표 — 화면(BH-settings-025 ~ 029 · 039 · 024)', () => 
     fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
     await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/approval-policy')).toHaveLength(1));
     expect(sentOf(f, 'PUT', '/api/v1/approval-policy')[0]!.body).toEqual({ finalDict: true, selfAppr: false, goalPct: 95, slaDays: 5, why: '목표 상향' });
-    await waitFor(() => expect(toasts()).toContain('저장했습니다 — 운영 목표: 준수율 90% → 95% · 결재 기한 3일 → 5일. 다음 신청부터 적용되고 감사 로그에 남았습니다'));
+    await waitFor(() => expect(toasts()).toContain('저장했습니다 — 운영 목표: 준수율 90% → 95% · 결재 기한 3일 → 5일. 진행 중인 결재에도 바로 적용되고 감사 로그에 남았습니다'));
     expect($<HTMLInputElement>('#org-goal')!.value).toBe('95');
     expect($('#sb-msg')?.textContent).toMatch(/저장됨 · \d\d:\d\d/);
   });
@@ -128,5 +141,33 @@ describe('운영 목표 — 화면(BH-settings-025 ~ 029 · 039 · 024)', () => 
     expect(document.activeElement?.id).toBe('org-sla');
     expect($<HTMLInputElement>('#org-sla')!.value).toBe('9');
     void f;
+  });
+});
+
+describe('운영 목표 — 시스템 탭 저장 전 검사(BH-settings-029 · 목업 R-01 saveAll, TP5005-03)', () => {
+  it('[BH-settings-029] 기관 탭에 범위 밖 운영 목표를 둔 채 시스템 탭 [저장] → 시스템 변경도 보내지 않고 기관 탭의 첫 오류 칸으로 · ‘허용 범위를 벗어난 값 n건’', async () => {
+    const a = fakeAppr(meOf('tadm'), [], POLICY);
+    const c = fakeCatalog(meOf('tadm'), [sys({ code: 'ERP', name: '통합ERP', rev: 3 })]);
+    const users = [userItem({ id: 'tadm', name: '시험 Admin', roles: ['admin'] }), userItem({ id: 'town', roles: ['owner'] })];
+    renderApp('/settings#org', (url, init) => {
+      const u = new URL(url, 'http://x');
+      if (u.pathname === '/api/v1/users') return { status: 200, body: { items: users, nextCursor: null } };
+      if (u.pathname === '/api/v1/audit/events') return { status: 200, body: { items: [], nextCursor: null } };
+      if (u.pathname.startsWith('/api/v1/approval-policy')) return a.responder(url, init);
+      return c.responder(url, init);
+    }, '2026-12-07');
+    await waitFor(() => expect($('#org-goal')).not.toBeNull());
+    type('#org-sla', '45');
+    expect($('#org-sla-e')!.textContent).toBe('1~30일 사이로 입력하세요 — 지금 45일');
+    fireEvent.click(screen.getByRole('tab', { name: /시스템/ }));
+    await waitFor(() => expect($('#fin-model-on')).not.toBeNull());
+    fireEvent.click($('#fin-model-on')!);
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(toasts()).toContain('저장하지 않았습니다 — 허용 범위를 벗어난 값 1건을 고쳐 주세요'));
+    await waitFor(() => expect(document.activeElement?.id).toBe('org-sla'));
+    expect(screen.getByRole('tab', { name: /기관/ }).getAttribute('aria-selected')).toBe('true');
+    expect($<HTMLInputElement>('#org-sla')!.value).toBe('45');
+    expect(sentCat(c, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
+    expect(sentOf(a, 'PUT', '/api/v1/approval-policy')).toHaveLength(0);
   });
 });

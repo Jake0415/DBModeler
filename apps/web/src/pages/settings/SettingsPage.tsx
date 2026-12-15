@@ -18,7 +18,7 @@
  */
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Navigate, useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
-import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
+import { ACCT_KIND, ROLE_NAME, opsGoalSaveBlocked } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { leaveNeedsConfirm } from '../../session/sessionExit';
@@ -36,7 +36,7 @@ import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
 import { PermsTab } from './perms/PermsTab';
-import type { InfoDraft, OrgDraft, OrgSync } from './org/orgRules';
+import { GOAL_INPUT_ID, orgGoalBad, type InfoDraft, type OrgDraft, type OrgSync } from './org/orgRules';
 import { AuthBar } from './AuthBar';
 import type { MailDraft } from './authMailRules';
 import { usePageGuide } from '../../shell/PageGuide';
@@ -352,6 +352,7 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
 }
 
 export function SettingsPage() {
+  const toast = useToast();
   // 발급 보관소 — 설정 페이지 수준(사용자 탭 · 목록 · 패널이 바뀌거나 사라져도 응답 · 값을 받는다)
   const [vault] = useState(() => new IssueVault());
   // 보관소 수명 = 이 페이지 마운트 — 떠나면(언마운트) 폐기, 다시 마운트되면 새 세대로(TP109-16)
@@ -437,6 +438,32 @@ export function SettingsPage() {
   const qTab = sp.get('tab');
   const tab = !tabs.some((t) => t.id === hashTab) && qTab && tabs.some((t) => t.id === qTab) ? qTab : tab0;
   const guide = usePageGuide('settings.html', tab);
+  // 저장 전 검사(목업 saveAll R-01 — BH-settings-029 · TP5005-03): 시스템 탭에서 저장해도 기관 탭에 범위 밖 운영 목표가 남아 있으면 아무것도 보내지 않고
+  // 기관 탭을 열어 첫 오류 칸으로 옮긴다. 포커스는 기관 탭이 그려진 뒤(아래 effect)
+  const goalFocus = useRef<string | null>(null);
+  const orgGoalHold = (): boolean => {
+    const bad = orgGoalBad(orgDraft);
+    if (!bad.length) return false;
+    goalFocus.current = GOAL_INPUT_ID[bad[0]!];
+    setTab('org');
+    toast(opsGoalSaveBlocked(bad.length), 'danger');
+    return true;
+  };
+  useEffect(() => {
+    if (tab !== 'org' || !goalFocus.current) return;
+    const id = goalFocus.current;
+    let left = 30;
+    let raf = 0;
+    const tryFocus = () => {
+      const el = document.getElementById(id);
+      if (el) {
+        goalFocus.current = null;
+        el.focus();
+      } else if (left-- > 0) raf = requestAnimationFrame(tryFocus);
+    };
+    tryFocus();
+    return () => cancelAnimationFrame(raf);
+  }, [tab]);
   if (MOVED_TO_RULES.has(h)) return <Navigate to="/rules" replace />;
   return (
     <>
@@ -449,7 +476,7 @@ export function SettingsPage() {
           {guide?.panel}
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
-            {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
+            {tab === 'sys' && <SystemTab drafts={sysDrafts} orgHold={orgGoalHold} />}
             {tab === 'perms' && <PermsTab />}
             {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} sync={orgSync} setSync={setOrgSync} info={orgInfo} setInfo={setOrgInfo} mail={orgMail} setMail={setOrgMail} />}
           </TabPanel>

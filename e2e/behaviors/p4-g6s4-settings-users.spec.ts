@@ -855,10 +855,11 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     }
   });
 
-  test.fixme('[BH-settings-125][BH-settings-134][BH-settings-139] 마지막 Admin의 Admin 역할 빼기 · 마지막 Admin 사용 중지 · 마지막 Admin 삭제 → 오류', async () => {
+  test.fixme('[BH-settings-125][BH-settings-134] 마지막 Admin의 Admin 역할 빼기 · 마지막 Admin 사용 중지 → 오류', async () => {
     // 실제 흐름으로 만들 수 없음: 대상 계정 관리는 다른 사람에게만 열리고(자기 계정은 역할 · 계정 관리 잠김), 실행자는 users 권한(PERMS = admin만)이 있는 사용 중 Admin이다
-    // → 대상이 마지막 Admin일 때 실행자도 사용 중 Admin이라 Admin 수가 1이 될 수 없다(서버 leavesNoAdmin · 삭제 확인 last_admin · 화면 adminCount 모두 실행자를 센다).
-    // 문구 · 분기 판정은 단위 시험(apps/web/test/settings-users-p5.test.ts [BH-settings-139] — 서버 reason last_admin), 실행자를 세는 쪽은 위 ‘마지막 Admin 판정은 실행자를 센다’(F-1506).
+    // → 대상이 마지막 Admin일 때 실행자도 사용 중 Admin이라 Admin 수가 1이 될 수 없다(서버 leavesNoAdmin · 화면 adminCount 모두 실행자를 센다).
+    // 문구 · 분기 판정은 단위 시험, 실행자를 세는 쪽은 위 ‘마지막 Admin 판정은 실행자를 센다’(F-1506).
+    // BH-settings-139(마지막 Admin 삭제)는 SSO만 모드의 마지막 비상 로그인 Admin 삭제로 실제 재현한다 — 파일 끝 시험(SSO Admin 실행, TP5005-01).
   });
 
   test('[BH-settings-128] 사용 중지한 시스템을 담당하는 계정 → ‘사용 중지한 시스템: (이름) — 담당은 그대로 남습니다’ 안내 · 선택지 ‘(사용 중지)’ @tadm', async ({ page, accountAuth: auth }) => {
@@ -886,15 +887,25 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
   });
 
   test('[BH-settings-129] 계정 저장 뒤 모델 확정을 처리할 사람이 없는 시스템이 있으면 → ‘결재 담당자가 없는 시스템이 생겼습니다 — (시스템: 단계) / …. 모델 확정 결재가 멈춥니다. 담당 시스템을 지정하세요’ 오류 알림 @tadm', async ({ page, accountAuth: auth }) => {
-    await ensureGapSystem();
-    await open(page, auth, 'tadm', '/settings?user=tda');
-    await page.locator('#uf-phone').fill('010-4444-1290');
-    await page.getByRole('button', { name: '시험 DA 저장' }).click();
-    await expect(toast(page, '시험 DA 정보를 저장했습니다 · 감사 로그에 기록')).toBeVisible();
+    // 준비(모두 API — DB 수정 없음): 시험 전용 시스템 GAPU(업무 영역 하나 · 모델 확정 최종 승인 안 함) + 그 시스템의 유일한 DA(tgapda — 담당 GAPU · ERP)
+    const mk = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: 'GAPU', name: 'E2E공백만들기', description: 'E2E 결재 공백', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'gapu', finalModel: false } });
+    expect(mk.status(), await mk.text()).toBe(201);
+    const ar = await adm.post('/api/v1/systems/GAPU/areas', { headers: write('tadm'), data: { name: 'E2E공백만들기 영역' } });
+    expect(ar.status(), await ar.text()).toBe(201);
+    await makeUser('tgapda', 'E2E 공백 DA', ['da'], ['GAPU', 'ERP']);
+    expect((await getUser(adm, 'tgapda')).systems.sort()).toEqual(['ERP', 'GAPU']);
+    // 저장 전 — GAPU는 공백 아님(담당 DA가 있다)
+    expect((await approvalGaps()).map((g) => g.code), '저장 전 공백 없음').not.toContain('GAPU');
+    // 화면에서 GAPU 담당을 풀고 저장 → 그 시스템을 맡은 DA가 없어진다
+    await open(page, auth, 'tadm', '/settings?user=tgapda');
+    await expect(panel(page).locator('h2')).toHaveText('E2E 공백 DA');
+    await panel(page).locator('input[data-sys="GAPU"]').uncheck();
+    await saveThroughBand(page, 'E2E 공백 DA');
+    expect((await getUser(adm, 'tgapda')).systems, '할당 해제').toEqual(['ERP']);
     const gaps = await approvalGaps();
-    const gx = gaps.find((g) => g.code === 'GAPX');
+    const gx = gaps.find((g) => g.code === 'GAPU');
     // DA가 아무도 없으면 결재선 전 단계가 공백(rules lineGaps)
-    expect(gx, '공백 시스템').toEqual(expect.objectContaining({ code: 'GAPX', name: 'E2E공백' }));
+    expect(gx, '저장 후 공백 생김').toEqual(expect.objectContaining({ code: 'GAPU', name: 'E2E공백만들기' }));
     expect(gx!.steps).toContain('da');
     await expect(toast(page, gapToast(gaps))).toBeVisible();
     // 오류 알림(danger = role alert)
@@ -950,5 +961,78 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     await expect(toast(page, 'SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있을 때만 바꿀 수 있습니다')).toBeVisible();
     const after = (await (await page.request.get('/api/v1/auth/policy')).json()) as { rev: number; mode: string };
     expect({ mode: after.mode, rev: after.rev }, '방식 그대로').toEqual({ mode: 'both', rev: rev0.rev });
+  });
+
+  // 079 뒤에 둔다 — 079가 만든 상태(방식 ‘함께’ SAML · tsso1 = SSO Admin · tadm = SSO, 비상 로그인 자격 Admin 0명)를 이어 쓴다
+  test('[BH-settings-139] SSO만 모드의 마지막 비상 로그인 Admin(ID · 비밀번호 · 이력 없음) [삭제] → 확정 응답 409의 비상 로그인 안내 · 다시 [삭제]도 오류 · 지우지 않음(SSO Admin 로그인)', async ({ page }) => {
+    const BG = 'SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있어야 합니다';
+    const env = mockIdpSsoEnv('saml');
+    await mockIdpNext({ user: 'tsso1', proto: 'saml', key: env.NEODB_SSO_SP_ENTITY_ID });
+    await page.goto('/login');
+    await page.getByRole('button', { name: /사내 SSO로 로그인/ }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+    const sso = page.request;
+    expect(((await (await sso.get('/api/v1/auth/me')).json()) as { id: string }).id, 'SSO로 로그인한 계정').toBe('tsso1');
+    // 비상 로그인 Admin 하나 — 등록(높은 역할: 기관 담당자 확인) → 첫 로그인 · 비밀번호 바꾸기(임시 비밀번호는 자격 밖). 계정 사건뿐이라 이력 없음
+    const made = await sso.post('/api/v1/users', { headers: write('tsso1'), data: newUserBody('tbg1', 'E2E 비상 Admin', ['admin'], ['전체']) });
+    expect(made.status(), await made.text()).toBe(201);
+    const mj = (await made.json()) as { tempPassword: string; adminRequest?: { id: string } | null };
+    if (mj.adminRequest) {
+      const own = await apiAs(base, 'town');
+      try {
+        const l = await own.get('/api/v1/admin-requests?status=wait&limit=100');
+        const x = ((await l.json()) as { items: { id: string; rev: number }[] }).items.find((y) => y.id === mj.adminRequest!.id);
+        expect(x, '확인 요청').toBeTruthy();
+        const c = await own.post(`/api/v1/admin-requests/${x!.id}/confirm`, { headers: { ...write('town'), 'if-match': String(x!.rev) } });
+        expect(c.status(), await c.text()).toBe(200);
+      } finally {
+        await own.dispose();
+      }
+    }
+    const bg = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
+    try {
+      const l = await bg.post('/api/v1/auth/login', { data: { id: 'tbg1', password: mj.tempPassword } });
+      expect(l.status(), await l.text()).toBe(200);
+      const pw = await bg.post('/api/v1/auth/password', { data: { current: mj.tempPassword, next: testPassword() } });
+      expect(pw.status(), await pw.text()).toBe(200);
+    } finally {
+      await bg.dispose();
+    }
+    expect((await getUser(sso, 'tbg1')).roles).toEqual(['admin']);
+    // ‘함께’인 동안은 지울 수 있는 계정(이력 없음 · 다른 사용 중 Admin 있음) — 화면에서 [삭제] → 확인 띠까지
+    const ck0 = await sso.get('/api/v1/users/tbg1/delete-check');
+    expect(((await ck0.json()) as { deletable: boolean }).deletable, '함께 모드 — 삭제 가능').toBe(true);
+    await page.goto('/settings?user=tbg1');
+    await page.waitForLoadState('networkidle');
+    await expect(panel(page).locator('h2')).toHaveText('E2E 비상 Admin');
+    await page.locator('#ua-del').click();
+    await expect(page.locator('#ua-delyes')).toBeVisible();
+    // 그사이 방식을 ‘SSO만’으로(tbg1이 유일한 비상 로그인 Admin이라 바꿀 수 있다) → tbg1은 마지막 비상 로그인 Admin
+    const pol = await sso.get('/api/v1/auth/policy');
+    const ssoCfg = { protocol: 'saml', entryUrl: env.entryUrl, issuer: env.NEODB_SSO_ISSUER, spEntityId: env.NEODB_SSO_SP_ENTITY_ID, idClaim: env.NEODB_SSO_ID_CLAIM };
+    const only = await sso.put('/api/v1/auth/policy', { headers: { ...write('tsso1'), 'if-match': String(((await pol.json()) as { rev: number }).rev) }, data: { mode: 'sso', sso: ssoCfg, breakGlassNets: [] } });
+    expect(only.status(), await only.text()).toBe(200);
+    // 서버 판정(users.service deleteCheck · deleteUser) — 삭제 확인 last_admin, 실제 삭제 409 last_admin + 비상 로그인 안내
+    const ck1 = (await (await sso.get('/api/v1/users/tbg1/delete-check')).json()) as { deletable: boolean; reason: string | null };
+    expect({ deletable: ck1.deletable, reason: ck1.reason }).toEqual({ deletable: false, reason: 'last_admin' });
+    // 화면 — 띠의 [삭제] 확정 → 서버 409의 비상 로그인 안내(‘마지막 Admin’ 일반 문구가 아님) · 계정 그대로
+    const recheck = page.waitForResponse((r) => r.url().includes('/api/v1/users/tbg1/delete-check') && r.request().method() === 'GET');
+    const del = page.waitForResponse((r) => r.url().endsWith('/api/v1/users/tbg1/delete') && r.request().method() === 'POST');
+    await page.locator('#ua-delyes').click();
+    const dr = await del;
+    expect(dr.status()).toBe(409);
+    const dj = (await dr.json()) as { code: string; message: string; detail?: { reason?: string } };
+    expect({ code: dj.code, reason: dj.detail?.reason, message: dj.message }).toEqual({ code: 'CONFLICT_STATE', reason: 'last_admin', message: BG });
+    await expect(toast(page, BG)).toBeVisible();
+    await expect(toast(page, '마지막 Admin은 삭제할 수 없습니다')).toHaveCount(0);
+    await expect(page.locator('#ua-delask')).toHaveCount(0);
+    expect((await sso.get('/api/v1/users/tbg1')).status(), '지우지 않음').toBe(200);
+    // 다시 [삭제] — 새로 읽은 삭제 확인(last_admin)으로 바로 오류 · 확인 띠 없음
+    await recheck;
+    await expect(toast(page, BG)).toHaveCount(0, { timeout: 15_000 }); // 앞 알림이 닫힌 뒤 — 새 알림인지 가린다
+    await page.locator('#ua-del').click();
+    await expect(toast(page, BG)).toBeVisible();
+    await expect(page.locator('#ua-delask')).toHaveCount(0);
+    expect((await sso.get('/api/v1/users/tbg1')).status(), '지우지 않음').toBe(200);
   });
 });

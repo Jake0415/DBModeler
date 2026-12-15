@@ -5,7 +5,7 @@
  * - 409 CONFLICT_STATE → detail.reason별 목업 문구(settings.html 696 · 722줄), needs_owner_confirm은 서버 문구(Q-6 보류)
  * - 409 CONFLICT_DUPLICATE · 400 VALIDATION_*(field) → 그 칸. 소문자 · 모르는 code는 서버 문구를 받을 수 없어(api-client가 버림) §11.2 실패 문구
  */
-import { ROLE_NAME, USER_DELETE_HISTORY_KINDS, USER_DELETE_LAST_ADMIN, formatMessage, userDeleteBlocked, type ApiError, type Role, type UserHistory } from '@neodb/domain';
+import { ROLE_NAME, USER_AUTH_CHANGE_TEXT, USER_DELETE_HISTORY_KINDS, USER_DELETE_LAST_ADMIN, formatMessage, userDeleteBlocked, type ApiError, type Role, type UserHistory } from '@neodb/domain';
 import { isPwChangeOnly, rawCodeOf, type Failed } from './authError';
 import { failureSentence } from './failure';
 import { actorRefused } from './actor';
@@ -63,6 +63,8 @@ const FIELD: Readonly<Record<string, FormField>> = {
 /** 목업 settings.html 696 · 722줄 */
 export const LAST_ADMIN_ROLE = '마지막 Admin의 Admin 역할은 뺄 수 없습니다 — 다른 사용자에게 먼저 주세요';
 export const LAST_ADMIN_STOP = '마지막 Admin은 중지할 수 없습니다';
+/** 삭제 거절 — SSO만 모드의 마지막 비상 로그인 Admin(서버 deleteUser 409 last_admin의 문구 = 인증 변경의 비상 로그인 조건, BH-settings-139) */
+export const USER_DELETE_BREAK_GLASS = USER_AUTH_CHANGE_TEXT.no_break_glass_admin;
 /** 목업 settings.html 598줄 — 삭제된 계정의 예약 ID */
 /** 409 project_ended(T-P4-102) — 그사이 끝난 사업을 골랐다 */
 export const PROJECT_ENDED = '끝난 사업은 고를 수 없습니다 — 다른 사업을 고르세요';
@@ -111,7 +113,10 @@ export function iamFailure(r: Failed | undefined, action: IamAction): IamFailure
       return { kind: 'text', text: formatMessage('error.permission.selfRoleChange') };
     case 'CONFLICT_STATE': {
       const reason = reasonOf(e);
-      if (reason === 'last_admin') return { kind: 'text', text: action === 'stop' ? LAST_ADMIN_STOP : action === 'delete' ? USER_DELETE_LAST_ADMIN : LAST_ADMIN_ROLE };
+      // 계정 삭제의 last_admin은 두 갈래(서버 users.service deleteUser) — 마지막 사용 중 Admin · SSO만 모드의 마지막 비상 로그인 Admin(문구 = 비상 로그인 조건, TP5005-01).
+      // 비상 로그인 문구면 그 서버 문구를, 아니면 domain ‘마지막 Admin’(모르는 서버 글자는 그대로 보이지 않는다)
+      if (reason === 'last_admin' && action === 'delete') return { kind: 'text', text: e.message === USER_DELETE_BREAK_GLASS ? e.message : USER_DELETE_LAST_ADMIN };
+      if (reason === 'last_admin') return { kind: 'text', text: action === 'stop' ? LAST_ADMIN_STOP : LAST_ADMIN_ROLE };
       // 계정 삭제 — 잠근 뒤 다시 센 이력이 있음(목업 745줄) — detail.history로 domain 문구, 못 읽으면 서버 문구
       if (reason === 'has_history') {
         const h = historyOf(e);

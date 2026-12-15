@@ -134,6 +134,19 @@ describe('계정 관리 — 삭제(BH-settings-130 · 138 ~ 140)', () => {
     expect(sentOf(f, 'POST', '/api/v1/users/tmod/delete')).toHaveLength(0);
   });
 
+  it('[BH-settings-139] SSO만 모드의 마지막 비상 로그인 Admin(다른 사용 중 Admin이 있는데 서버가 last_admin) → 비상 로그인 안내 · 보내지 않음', async () => {
+    const { f } = open('/settings?user=tbg', (x) => {
+      x.users.push(ux({ id: 'tbg', name: '시험 비상 Admin', roles: ['admin'], systems: ['전체'] }));
+      x.deleteChecks.tbg = { deletable: false, reason: 'last_admin' };
+    });
+    await waitFor(() => expect($('#ua-delhint')).not.toBeNull());
+    fireEvent.click($('#ua-del')!);
+    await waitFor(() => expect(toastText()).toContain('SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있어야 합니다'));
+    expect(toastText()).not.toContain('마지막 Admin은 삭제할 수 없습니다');
+    expect($('#ua-delask')).toBeNull();
+    expect(sentOf(f, 'POST', '/api/v1/users/tbg/delete')).toHaveLength(0);
+  });
+
   it('[BH-settings-140] 확인 띠 → [취소]는 띠만 닫음 · [삭제] 확정 → confirmId · 토스트 · 목록에서 빠짐', async () => {
     const { f } = open('/settings?user=tmod', (x) => {
       x.gaps = [{ code: 'ERP', name: '통합ERP', steps: ['da'] }];
@@ -169,6 +182,28 @@ describe('계정 관리 — 삭제(BH-settings-130 · 138 ~ 140)', () => {
     await waitFor(() => expect($('#ua-delyes')).not.toBeNull());
     fireEvent.click($('#ua-delyes')!);
     await waitFor(() => expect(toastText()).toContain('마지막 Admin은 삭제할 수 없습니다'));
+  });
+
+  it('[BH-settings-139] 확정 뒤 서버 409 last_admin이 비상 로그인 안내면 → 그 서버 문구(그사이 SSO만으로 바뀜)', async () => {
+    const BG = 'SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있어야 합니다';
+    const { f } = open('/settings?user=tmod', (x) => {
+      x.queue.delete = [{ status: 409, body: { code: 'CONFLICT_STATE', message: BG, detail: { reason: 'last_admin' } } }];
+    });
+    await waitFor(() => expect($('#ua-delhint')).not.toBeNull());
+    fireEvent.click($('#ua-del')!);
+    await waitFor(() => expect($('#ua-delyes')).not.toBeNull());
+    fireEvent.click($('#ua-delyes')!);
+    await waitFor(() => expect(toastText()).toContain(BG));
+    expect(toastText()).not.toContain('마지막 Admin은 삭제할 수 없습니다');
+    expect(sentOf(f, 'POST', '/api/v1/users/tmod/delete')).toHaveLength(1);
+  });
+
+  it('iamFailure — 삭제 409 last_admin: 비상 로그인 안내는 서버 문구, 그 밖의 문구는 domain ‘마지막 Admin’', () => {
+    const BG = 'SSO만 쓰려면 비상 로그인할 수 있는 관리자(ID · 비밀번호 계정, 사용 중)가 한 명 이상 있어야 합니다';
+    expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: BG, detail: { reason: 'last_admin' } } }, 'delete')).toEqual({ kind: 'text', text: BG });
+    expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: '<b>x</b>', detail: { reason: 'last_admin' } } }, 'delete')).toEqual({ kind: 'text', text: '마지막 Admin은 삭제할 수 없습니다' });
+    // 중지 · 역할 저장은 비상 로그인 문구가 와도 domain 문구 그대로(서버가 그 갈래에 비상 로그인 문구를 싣지 않는다)
+    expect(iamFailure({ status: 409, error: { code: 'CONFLICT_STATE', message: BG, detail: { reason: 'last_admin' } } }, 'stop')).toEqual({ kind: 'text', text: '마지막 Admin은 중지할 수 없습니다' });
   });
 
   it('iamFailure — 삭제 409 has_history는 detail.history가 없으면 서버 문구', () => {

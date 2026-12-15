@@ -19,7 +19,7 @@ import { orgApi, type RoleImpact } from './org/orgApi';
 import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, USER_DELETE_LAST_ADMIN, formatMessage, stoppedSysNote, userDeleteBlocked, userDeleteConfirmText, userDeletedToast, userSysTag, type AccountKind, type Role } from '@neodb/domain';
 import { useApi, useToday } from '../../context';
 import type { Failed } from '../../session/authError';
-import { LAST_ADMIN_ROLE, LAST_ADMIN_STOP, type IamAction } from '../../session/iamError';
+import { LAST_ADMIN_ROLE, LAST_ADMIN_STOP, USER_DELETE_BREAK_GLASS, type IamAction } from '../../session/iamError';
 import { AUTH_DEFAULTS } from '../../session/pwRules';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
@@ -405,7 +405,8 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
       if (r?.ok) c = r.data;
     }
     if (c?.reason === 'has_history') return toast(userDeleteBlocked(c.history), 'danger');
-    if (c?.reason === 'last_admin') return toast(USER_DELETE_LAST_ADMIN, 'danger');
+    // last_admin인데 사용 중 Admin이 대상 말고도 있으면 SSO만 모드의 마지막 비상 로그인 Admin(서버 deleteCheck가 같은 reason으로 묶는다 — TP5005-01)
+    if (c?.reason === 'last_admin') return toast(adminCount(users) > 1 ? USER_DELETE_BREAK_GLASS : USER_DELETE_LAST_ADMIN, 'danger');
     setAsk(null);
     setDelAsk(true);
     focusNext.current = '#ua-delyes';

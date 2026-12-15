@@ -3,7 +3,27 @@
  * 결재 정책 = approvalsGetPolicy / approvalsUpdatePolicy(finalDict · selfAppr · ver). 결재선 템플릿 · 운영 목표 · 확인 대기 띠 · 느슨해지는 변경 확인 요청은 P4.
  */
 import type { ApprovalPolicy } from '@neodb/api-client';
-import { OPS_GOAL_DEFAULT, OPS_GOAL_FIELDS, opsGoalAuditWhy, type OpsGoalField } from '@neodb/domain';
+import { OPS_GOAL_DEFAULT, OPS_GOAL_FIELDS, opsGoalAuditWhy, opsGoalError, type OpsGoalField } from '@neodb/domain';
+import { savedToastText } from '../system/sysRules';
+
+/** 운영 목표 칸 id(목업 org-goal · org-sla) — 기관 탭 칸 · 시스템 탭 저장 전 검사(첫 오류 칸 이동)가 같이 쓴다 */
+export const GOAL_INPUT_ID: Readonly<Record<OpsGoalField, string>> = { goalPct: 'org-goal', slaDays: 'org-sla' };
+/**
+ * 기관 탭 편집값 중 범위 밖 · 형식 틀린 운영 목표 칸(목업 saveAll R-01 — 어느 탭에서 저장하든 모든 값을 먼저 검사한다, BH-settings-029 · TP5005-03).
+ * 고치지 않은 칸은 저장값(서버가 검사한 값)이라 보지 않는다
+ */
+export const orgGoalBad = (draft: OrgDraft | null): OpsGoalField[] => OPS_GOAL_FIELDS.filter((k) => draft?.[k] !== undefined && opsGoalError(k, draft[k]!) !== null);
+/** 운영 목표 변경 문장(orgChanges)인가 */
+const isGoalChange = (c: string) => c.startsWith('운영 목표:');
+/**
+ * 기관 탭 저장 알림 — 운영 목표는 저장 즉시 진행 중 문서에도 적용(D-144 ⑥ · OpsGoalUpdate 계약 — 목업 ‘다음 신청부터’와 다름, TP5005-02),
+ * 결재선 · 자기 승인 등은 다음 신청부터(savedToastText)
+ */
+export function orgSavedToastText(changes: readonly string[], tabs: readonly string[]): string {
+  if (!changes.some(isGoalChange)) return savedToastText(changes, tabs);
+  const when = changes.every(isGoalChange) ? '진행 중인 결재에도 바로 적용되고' : '운영 목표는 진행 중인 결재에도 바로, 나머지는 다음 신청부터 적용되고';
+  return `저장했습니다 — ${changes.join(' · ')}. ${when} 감사 로그에 남았습니다`;
+}
 
 /**
  * 편집값 — 사용자가 고친 칸만 든다(고치지 않은 칸은 늘 서버의 최신 정책을 따른다 — TP2205-01).
