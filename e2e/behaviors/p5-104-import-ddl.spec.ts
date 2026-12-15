@@ -10,7 +10,9 @@ import { randomUUID } from 'node:crypto';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { liveItems, renameEntity } from '../../packages/model-doc/src/index';
 import { mkArea, startFixedCollab, submitArea } from '../fixtures/area-admin-data';
+import { writeDoc } from '../fixtures/r5-code-data';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -428,6 +430,60 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
       await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['ERP'] } });
     }
   });
+});
+
+test('[BH-import-027][BH-import-028][TP5104-13] 이력 취소에서 항목 해제 뒤 시스템 재조회가 실패하면 삭제를 막고 마지막 선택으로만 다시 시도한다', async ({ browser }) => {
+  const id = await mkArea(adm!, SYS.code, { name: `IMP013 ${RUN}` });
+  const prefix = pre();
+  const { batchId, ver } = await apiImport(mod!, ddl3(prefix), { target: 'existing_area', areaId: id });
+  const p = await openAs(browser, BASEURL, 'tmod');
+  const keep = `${prefix}PRJ_M`;
+  const remove = `${prefix}TMP_LOG`;
+  await writeDoc(collab!, p, { id, ver }, (doc) => {
+    const entities = liveItems(doc).entities;
+    renameEntity(doc, entities.find((e) => e.phys === keep)!.id, '남길 프로젝트');
+    renameEntity(doc, entities.find((e) => e.phys === remove)!.id, '지울 로그');
+  });
+  await openImport(p, `area=${id}`);
+  const hist = p.locator('#dd-hist');
+  const undo = hist.getByRole('button', { name: /^(가져오기 취소|취소 확인)$/ });
+  const project = hist.getByRole('checkbox', { name: '남길 프로젝트 지우기' });
+  const log = hist.getByRole('checkbox', { name: '지울 로그 지우기' });
+  const posts: { dryRun: boolean; alsoRemove?: string[]; seq?: number }[] = [];
+  const path = `/api/v1/model-imports/${batchId}/undo`;
+  p.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === path) posts.push(r.postDataJSON());
+  });
+  await undo.click();
+  await log.check();
+  await expect(undo).toBeEnabled();
+  const logOnly = posts.at(-1)!.alsoRemove!;
+  expect(logOnly).toHaveLength(1);
+  await project.check();
+  await expect(undo).toBeEnabled();
+  expect(posts.at(-1)!.alsoRemove).toHaveLength(2);
+
+  await p.route(/\/api\/v1\/systems\?/, (route) => route.fulfill({ status: 500, json: { code: 'SERVER_INTERNAL' } }), { times: 1 });
+  await project.uncheck();
+  await expect(lastToast(p)).toContainText('시스템 상태를 확인하지 못했습니다');
+  await expect(undo).toBeDisabled();
+  await expect(undo).toHaveAccessibleDescription(/고른 항목으로 다시 세지 못했습니다/);
+  await undo.click({ force: true });
+  expect(posts.filter((r) => !r.dryRun)).toHaveLength(0);
+
+  const plan = p.waitForResponse((r) => new URL(r.url()).pathname === path);
+  await hist.getByRole('button', { name: '다시 시도' }).click();
+  const { seq } = await (await plan).json();
+  await expect(undo).toHaveText('취소 확인');
+  await expect(project).not.toBeChecked();
+  await expect(log).toBeChecked();
+  expect(posts.at(-1)).toEqual({ dryRun: true, alsoRemove: logOnly });
+  await undo.click();
+  await expect(hist).toContainText('취소됨');
+  expect(posts.filter((r) => !r.dryRun)).toEqual([{ dryRun: false, seq, alsoRemove: logOnly }]);
+  const remaining = (await modelNow(mod!, id, ver, pre())).entities.map((e) => e.phys);
+  expect(remaining).toEqual([keep]);
+  await p.context().close();
 });
 
 test.describe('DDL 가져오기 — 가져올 위치 · 실행 순간 검사', () => {
