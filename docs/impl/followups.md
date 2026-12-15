@@ -1668,3 +1668,5 @@
 | F-1667 | [TP5210-09] apps/web/src/pages/db-catalog/ArchivePage.tsx:34 — 이전 방문의 보관 조회 403이 조회 캐시에 남아 있으면 탭을 다시 열 때 구독 이벤트만으로 접근 거부 화면이 고정될 수 있음. 새로 발생한 403에만 반응하게(210 재리뷰 1, 중간). | 중간 | FE | T-P5-214와 함께 |
 | F-1668 | [TP5403-08] apps/collab/src/batch/run.ts:287 — 대상 문서 쓰기 차례를 잡은 채 원본 문서 조회(readExtraDocs) 대기에 묶음의 남은 기한 · 종료 신호가 적용되지 않아 후속 쓰기가 지연될 수 있음. 남은 기한과 AbortSignal 적용(403 재리뷰 3, 중간). | 중간 | 공동 편집 | T-P5-214 |
 | F-1669 | [TP5301 작업자 발견] apps/worker/src/outputs/generators.ts:69 — 준수검사 속성별 시트의 상태 'bad'가 ST_LABEL에 없어 글자 'bad' 그대로 나옴. 목업 · 준수율 화면 문구로 이름표 추가(301 수정 2 보고). | 낮음 | BE | T-P5-302와 함께 |
+| F-1670 | [TP5212-10] e2e/scenarios/s29-dbcat-c3.spec.ts:307 — ⑦ fixme의 REVW_M이 결재 중 모델에만 있고 DDL 판에 없어 후보 제외 단언이 회귀를 못 잡음. 판에도 REVW_M을 넣고 서버 응답 · 화면 양쪽에서 제외 확인(212 리뷰 1, 중간). | 중간 | 역할 시나리오 QA | 214w 뒤 212 fixme 풀기 |
+| F-1671 | [속도] G4 불안정 시험 2건(301 병합 뒤 G4 1회째, 작업자 4명 동시 부하) — packages/rules/test/ddl-parse.test.ts ‘8천 개 테이블 4배 시간 8배 이하’(8.37배) · apps/web/test/p4-003-std-common.test.ts [BH-std-common-008] 결과 줄(필터 지우기 null). 단독 재실행 56/56 통과. 시간 비교 여유 · 대기 조건 보강 | 낮음 | 계약 · FE | P6 |
