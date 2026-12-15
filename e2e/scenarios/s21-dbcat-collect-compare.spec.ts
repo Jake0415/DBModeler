@@ -16,7 +16,7 @@ import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { C2_FILES, SCH, buildModel, type C2Model } from '../behaviors/p5-206-db-catalog-c2-data';
 import { stopCollab, type CollabHandle } from './collab-server';
 import { collabEnvProblem } from './support';
-import { BOM, NO_VIEW, asApi, audit, csvFile, errOf, hdr, download, ensureSystem, openAs, pane, pickFiles, q, rowsOf, saveSnapshot, srcSel, tab, whyOf } from './dbcat-support';
+import { BOM, NO_VIEW, asApi, audit, csvFile, errOf, hdr, download, ensureSystem, openAs, pane, pickCompare, pickFiles, q, rowsOf, saveSnapshot, srcSel, tab, whyOf } from './dbcat-support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
@@ -95,8 +95,16 @@ test.describe('S-21 DB 카탈로그 수집 → 비교 → 진단', () => {
     expect(ev.filter((e) => e.act === 'DB 카탈로그 원천 등록').every((e) => e.actor.id === 'tadm')).toBe(true);
   });
 
-  test('[S-21][BH-db-catalog-009] ② tmod(담당 모델러) — 추출 SQL 내려받기(Oracle · 원천 스키마)', async ({ page, accountAuth }) => {
+  test('[S-21][BH-db-catalog-009][BH-db-catalog-020] ② tmod(담당 모델러) — 첫 판 저장 전 수집 이력은 빈 안내 · [수집으로], 추출 SQL 내려받기(Oracle · 원천 스키마)', async ({ page, accountAuth }) => {
     await openAs(page, accountAuth, 'tmod', `/db-catalog?system=${SYS}&src=${SRC}`);
+    // 판이 하나도 없을 때의 수집 이력 — 빈 안내 + [수집으로]
+    await tab(page, /^수집 이력/).click();
+    await expect.poll(() => q(page).get('tab')).toBe('hist');
+    await expect(pane(page).locator('table.dc-hist')).toHaveCount(0);
+    await expect(pane(page).locator('.empty .et')).toHaveText('아직 수집한 판이 없습니다');
+    await expect(pane(page).locator('.empty')).toContainText('[수집] 탭에서 추출 SQL을 내려받아 시작하세요.');
+    await pane(page).getByRole('button', { name: '수집으로', exact: true }).click();
+    await expect.poll(() => q(page).get('tab')).toBe('collect');
     await expect(page.locator('#dc-sql')).not.toHaveAttribute('aria-disabled', 'true');
     const d = await download(page, '#dc-sql');
     expect(d.name).toBe(`neodb-catalog-${SRC}-oracle.sql`);
@@ -160,9 +168,12 @@ test.describe('S-21 DB 카탈로그 수집 → 비교 → 진단', () => {
     SNAP2 = hist[0]![0]!;
     expect(SNAP2).not.toBe(SNAP1);
     expect(hist.map((r) => r[0])).toEqual([SNAP2, SNAP1]);
-    await expect(page.locator('#dc-cmp')).toContainText('테이블 +1');
-    await expect(page.locator('#dc-cmp tbody')).toContainText(`${SCH}.PRJ_M`);
-    await expect(page.locator('#dc-cmp tbody')).toContainText(`${SCH}.NO_CM_T`);
+    // 두 판을 화면에서 골라 비교 — 행마다 구분(판 2에 생긴 PRJ_M = 추가, 판 2에 없는 NO_CM_T = 삭제), 나머지 테이블 · 컬럼은 같다
+    expect(await pickCompare(page, SNAP1, SNAP2)).toEqual([
+      ['테이블 추가', `${SCH}.PRJ_M`, '', ''],
+      ['테이블 삭제', `${SCH}.NO_CM_T`, '', ''],
+    ]);
+    await expect(page.locator('#dc-cmp > .caption b')).toHaveText('테이블 +1 · 테이블 −1');
     expect((await audit(base(), SNAP2)).filter((e) => e.act === 'DB 카탈로그 판 저장').map((e) => e.actor.id)).toEqual(['tmod']);
   });
 
@@ -188,13 +199,20 @@ test.describe('S-21 DB 카탈로그 수집 → 비교 → 진단', () => {
       await expect.poll(async () => (await rowsOf(page, 'table.dc-hist')).map((r) => r[0])).toEqual([SNAP2, SNAP1]);
       // 원천을 되돌린다(Admin 화면)
       await adm.getByRole('button', { name: '원천 관리', exact: true }).click();
+      // 다시 연 패널은 방금 저장한 스키마를 보여야 한다(앞 알림이 남아 있어 알림만으로는 두 번째 저장을 확인할 수 없다)
+      await expect(adm.locator('#sf-sch')).toHaveValue(`${SCH}, ${SCH}2`);
       await adm.locator('#sf-sch').fill(SCH);
-      await adm.locator('#sf-save').click();
+      const [back] = await Promise.all([
+        adm.waitForResponse((r) => r.request().method() !== 'GET' && new URL(r.url()).pathname === `/api/v1/dbcat/sources/${SRC}`),
+        adm.locator('#sf-save').click(),
+      ]);
+      expect(back.status(), await back.text()).toBe(200);
       await expect(toastWith(adm, `원천 ${SRC}을(를) 저장했습니다 — 감사 로그에 남았습니다`)).toBeVisible();
     } finally {
       await adm.context().close();
     }
-    expect((await audit(base(), SRC)).filter((e) => e.act === 'DB 카탈로그 원천 변경').length).toBeGreaterThanOrEqual(2);
+    const ch = (await audit(base(), SRC)).filter((e) => e.act === 'DB 카탈로그 원천 변경');
+    expect(ch.length, JSON.stringify(ch.map((e) => [e.at, e.why]))).toBeGreaterThanOrEqual(2);
   });
 
   test('[S-21][BH-db-catalog-043][BH-db-catalog-045][BH-db-catalog-047][BH-db-catalog-048] ⑥ tmod — 모델 비교: 확정본(일치율 · 영역 미배정) → 작업본', async ({ page, accountAuth }) => {
@@ -241,7 +259,12 @@ test.describe('S-21 DB 카탈로그 수집 → 비교 → 진단', () => {
     expect(S[0]).toBe('-- NeoDB DB 카탈로그 ALTER 초안 — 모델 기준으로 DB를 맞추는 글 (실행 전 DBA 검토 필수)');
     expect(S[1]).toContain(`-- 원천 ${SRC} · 판 ${SNAP2} · 기준 모델 ${M.aName} v1 확정본`);
     expect(S).toContain(`ALTER TABLE ${SCH}.EMP_M MODIFY (EMP_NM VARCHAR2(100));`);
-    for (const l of S.filter((x) => /DROP/.test(x))) expect(l.trimStart().startsWith('--'), l).toBe(true);
+    // DB에만 있는 테이블(CD_M · PRJ_M)의 DROP은 주석으로만 — 줄이 실제로 있어야 한다
+    expect(S).toContain(`-- DROP TABLE ${SCH}.CD_M;`);
+    expect(S).toContain(`-- DROP TABLE ${SCH}.PRJ_M;`);
+    const drops = S.filter((x) => /DROP/.test(x));
+    expect(drops.length).toBeGreaterThanOrEqual(2);
+    for (const l of drops) expect(l.trimStart().startsWith('--'), l).toBe(true);
     await expect(toastWith(page, 'ALTER 초안을 내려받았습니다 — DBA가 검토한 뒤 실행하세요(지우는 문장은 주석)')).toBeVisible();
   });
 

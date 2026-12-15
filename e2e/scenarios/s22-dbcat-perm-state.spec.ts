@@ -11,7 +11,7 @@ import { test } from '../fixtures/account-auth';
 import { apiLogin, expect, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { C2_FILES, SCH } from '../behaviors/p5-206-db-catalog-c2-data';
-import { NO_VIEW, asApi, audit, csvFile, ensureSystem, errOf, hdr, mkSource, openAs, pane, pickFiles, q, saveFiles, srcSel, tab, whyOf } from './dbcat-support';
+import { NO_VIEW, asApi, audit, csvFile, ensureSystem, errOf, expectSourcePanelLocked, hdr, mkSource, openAs, pane, pickFiles, q, saveFiles, srcSel, tab, whyOf } from './dbcat-support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
@@ -184,10 +184,8 @@ test.describe('S-22 DB 카탈로그 권한 · 상태', () => {
       await expect(page.locator(s)).toHaveAttribute('aria-disabled', 'true');
       expect(await whyOf(page, s)).toBe(W);
     }
-    // 원천 관리 패널 — 저장 흐림 + 같은 이유
-    await page.getByRole('button', { name: '원천 관리', exact: true }).click();
-    await expect(page.locator('#sf-save')).toHaveAttribute('aria-disabled', 'true');
-    expect(await whyOf(page, '#sf-save')).toBe(W);
+    // 원천 관리 패널 — 입력 · 저장 · 새 원천 모두 흐림 + 같은 이유
+    await expectSourcePanelLocked(page, W);
     const offSrc = (await srcSel(page).getByRole('option').first().getAttribute('value'))!;
     expect(await tryPreview('tadm', offSrc)).toEqual([409, 'DBCAT_WRITE_LOCKED']);
     await asApi(base(), 'tadm', async (c) => {
@@ -195,7 +193,7 @@ test.describe('S-22 DB 카탈로그 권한 · 상태', () => {
     });
   });
 
-  test('[S-22] ⑦ 삭제한 시스템(30일 보관) — tadm 화면은 경고 띠 · 쓰기 흐림, 남은 원천에 수집 · 원천 만들기 API 409', async ({ page, accountAuth }) => {
+  test('[S-22][BH-db-catalog-039] ⑦ 삭제한 시스템(30일 보관) — tadm 화면은 경고 띠 · 쓰기 흐림 · 원천 관리 잠금, 남은 원천에 수집 · 원천 만들기 API 409', async ({ page, accountAuth }) => {
     const W = '삭제한 시스템(30일 보관)입니다 — 수집 · 원천 변경을 할 수 없습니다';
     await openAs(page, accountAuth, 'tadm', `/db-catalog?system=${DEL}&src=${DEL_SRC}`);
     await expect(page.locator('#dc-sysw')).toContainText(W);
@@ -203,6 +201,8 @@ test.describe('S-22 DB 카탈로그 권한 · 상태', () => {
       await expect(page.locator(s)).toHaveAttribute('aria-disabled', 'true');
       expect(await whyOf(page, s)).toBe(W);
     }
+    // 원천 관리 패널 — 입력 · 저장 · 새 원천 모두 흐림 + 같은 이유
+    await expectSourcePanelLocked(page, W);
     expect(await tryPreview('tadm', DEL_SRC)).toEqual([409, 'DBCAT_WRITE_LOCKED']);
     await asApi(base(), 'tadm', async (c) => {
       const r = await c.post(`/api/v1/systems/${DEL}/dbcat/sources`, { headers: await hdr(c), data: { env: '검증', schemas: [DEL] } });

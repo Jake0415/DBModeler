@@ -16,11 +16,11 @@ import { test } from '../fixtures/account-auth';
 import { mkArea, startFixedCollab, submitArea } from '../fixtures/area-admin-data';
 import { apiLogin, expect, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
-import { viewsMap } from '../../packages/model-doc/src/index';
+import { entitiesMap, relationsMap, viewsMap } from '../../packages/model-doc/src/index';
 import { C2_FILES, ENT_A1, SCH, buildModel, putEntities, type C2Model } from '../behaviors/p5-206-db-catalog-c2-data';
 import { CollabClient, stopCollab, type CollabHandle } from './collab-server';
 import { collabEnvProblem } from './support';
-import { asApi, audit, ensureSystem, errOf, hdr, mkSource, openAs, q, rowsOf, saveFiles } from './dbcat-support';
+import { asApi, audit, ensureSystem, errOf, hdr, mkSource, openAs, pickCompare, q, rowsOf, saveFiles } from './dbcat-support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
@@ -114,6 +114,49 @@ async function importPreview(id: string, snap: string, areaId: string, tables: s
     return [r.status(), j.code ?? '', j.detail?.why];
   });
 }
+/** 가져오기 실행 API — 계획 없이(sig · rev 아무 값) 보내도 권한 판정이 먼저다. [상태, 코드, 이유] */
+async function importRun(id: string, snap: string, areaId: string, tables: string[]): Promise<[number, string, string | undefined]> {
+  return asApi(base(), id, async (c) => {
+    const r = await c.post(`/api/v1/dbcat/snapshots/${snap}/import`, { headers: await hdr(c), data: { areaId, tables, sig: 'no-plan', rev: 0 } });
+    const j = (await r.json()) as { code?: string; detail?: { why?: string } };
+    return [r.status(), j.code ?? '', j.detail?.why];
+  });
+}
+type YRead = { get(k: string): unknown; forEach(fn: (v: unknown, k: string) => void): void };
+const alive = (m: YRead) => m.get('del') == null;
+interface DocEnt { id: string; phys: string; name: string; cols: string[]; pk: string[] }
+/** 서버(collab) 작업 버전 문서를 읽는다 — 살아 있는 엔터티(속성 순서 · PK) · 관계(부모 → 자식, FK 자식 컬럼 → 부모 컬럼) */
+async function readModel(area: string): Promise<{ ents: DocEnt[]; rels: Array<{ from: string; to: string; fk: string[] }> }> {
+  const ver = await editVer('tmod', area);
+  const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${ver}`, sid: SID });
+  try {
+    const ents: DocEnt[] = [];
+    const col = new Map<string, string>();
+    entitiesMap(ws.doc).forEach((e) => {
+      if (!alive(e)) return;
+      const at: Array<{ ord: number; phys: string; pk: boolean }> = [];
+      (e.get('attrs') as YRead | undefined)?.forEach((v) => {
+        const a = v as YRead;
+        if (!alive(a)) return;
+        at.push({ ord: Number(a.get('ord') ?? 0), phys: String(a.get('phys') ?? ''), pk: a.get('pk') === true });
+        col.set(String(a.get('id')), `${String(e.get('phys'))}.${String(a.get('phys'))}`);
+      });
+      at.sort((x, y) => x.ord - y.ord);
+      ents.push({ id: String(e.get('id')), phys: String(e.get('phys') ?? ''), name: String(e.get('name') ?? ''), cols: at.map((a) => a.phys), pk: at.filter((a) => a.pk).map((a) => a.phys) });
+    });
+    const physOf = new Map(ents.map((x) => [x.id, x.phys]));
+    const rels: Array<{ from: string; to: string; fk: string[] }> = [];
+    relationsMap(ws.doc).forEach((r) => {
+      if (!alive(r)) return;
+      const fk: string[] = [];
+      (r.get('fk') as YRead | undefined)?.forEach((parent, child) => fk.push(`${col.get(child) ?? child} → ${col.get(String(parent)) ?? String(parent)}`));
+      rels.push({ from: physOf.get(String(r.get('from'))) ?? String(r.get('from')), to: physOf.get(String(r.get('to'))) ?? String(r.get('to')), fk: fk.sort() });
+    });
+    return { ents, rels };
+  } finally {
+    ws.destroy();
+  }
+}
 const editVer = async (id: string, area: string) =>
   asApi(base(), id, async (c) => (await ok<{ items: Array<{ ver: number; state: string }> }>(await c.get(`/api/v1/areas/${area}/versions`), '버전')).items.find((x) => x.state === 'edit')!.ver);
 const sysRev = async (c: Awaited<ReturnType<typeof apiLogin>>, code: string) => String((await ok<{ rev: number }>(await c.get(`/api/v1/systems/${code}`), '시스템')).rev);
@@ -200,9 +243,17 @@ test.describe('S-29 DB 카탈로그 C3', () => {
     const ev = (await audit(base(), SNAP2)).filter((e) => e.act === 'DB 카탈로그 판 저장');
     expect(ev.map((e) => e.actor.id)).toEqual(['tmod']);
     expect(JSON.stringify(ev)).toContain('DDL 파일');
-    // 이전 판(CSV)과 비교 — DDL 판에 새로 생긴 테이블 · 빠진 테이블
-    await expect(page.locator('#dc-cmp tbody')).toContainText(`${SCH}.GRD_M`);
-    await expect(page.locator('#dc-cmp tbody')).toContainText(`${SCH}.PRJ_M`);
+    // 이전 판(CSV)과 비교 — 두 판을 화면에서 고른다. DDL 판에 새로 생긴 테이블 = 추가, DDL 판에 없는 테이블 = 삭제(행마다 구분)
+    const C = await pickCompare(page, SNAP1, SNAP2);
+    const kind = (k: string) => C.filter((r) => r[0] === k).map((r) => r[1]).sort();
+    expect(kind('테이블 추가')).toEqual([`${SCH}.BIZ_T`, `${SCH}.EMP_GRD_D`, `${SCH}.GRD_M`]);
+    expect(kind('테이블 삭제')).toEqual([`${SCH}.EMP_M_BAK`, `${SCH}.PRJ_M`, `${SCH}.V_EMP`]);
+    // 컬럼 행은 두 판에 다 있는 테이블(CD_M · EMP_M · DEPT_M)만 — 추가 · 삭제한 테이블의 컬럼은 테이블 행에 묶인다
+    for (const r of C.filter((x) => x[0]!.startsWith('컬럼'))) {
+      expect(['컬럼 추가', '컬럼 삭제', '컬럼 변경'], r.join(' | ')).toContain(r[0]);
+      expect(['CD_M', 'EMP_M', 'DEPT_M'], r.join(' | ')).toContain(r[1]!.split('.')[1]);
+    }
+    expect(C.every((r) => r[0]!.startsWith('테이블') || r[0]!.startsWith('컬럼'))).toBe(true);
   });
 
   test('[S-29][BH-db-catalog-063][BH-db-catalog-064][BH-db-catalog-065] ③ 거부 — town · taud 칸 숨김 · 403, 담당 밖(tmodin · tbiz) 흐림 + 이유 · 403, 옛 판 흐림 · 409, 다른 시스템 영역 422, 결재 중 영역 흐린 선택지 · 409', async ({ page, accountAuth }) => {
@@ -213,6 +264,7 @@ test.describe('S-29 DB 카탈로그 C3', () => {
       await expect(page.locator('#dc-imp')).toHaveCount(0);
       await expect(page.locator('#dc-improle')).toHaveText(ROLE_NO);
       expect((await importPreview(id, SNAP2, M.b, ['ERP.CD_M'])).slice(0, 2)).toEqual([403, 'DBCAT_IMPORT_FORBIDDEN']);
+      expect((await importRun(id, SNAP2, M.b, ['ERP.CD_M'])).slice(0, 2), `${id} 실행`).toEqual([403, 'DBCAT_IMPORT_FORBIDDEN']);
     }
     for (const id of ['tmodin', 'tbiz']) {
       await openAs(page, accountAuth, id, MATCH(HRS));
@@ -221,7 +273,12 @@ test.describe('S-29 DB 카탈로그 C3', () => {
       await expect(box(page).locator('input[type=checkbox]').first()).toBeDisabled();
       await expect(page.locator('#dc-imp')).toHaveAttribute('aria-disabled', 'true');
       expect(await importPreview(id, HSNAP, HRS_AREA, ['HRS.CD_M'])).toEqual([403, 'DBCAT_IMPORT_FORBIDDEN', SCOPE_NO]);
+      expect(await importRun(id, HSNAP, HRS_AREA, ['HRS.CD_M']), `${id} 실행`).toEqual([403, 'DBCAT_IMPORT_FORBIDDEN', SCOPE_NO]);
     }
+    // 거부된 실행은 아무것도 쓰지 않는다 — 두 영역 모두 DB 카탈로그 가져오기 이력 없음
+    await asApi(base(), 'tadm', async (c) => {
+      for (const a of [M.b, HRS_AREA]) expect((await ok<{ items: Array<{ kind: string }> }>(await c.get(`/api/v1/areas/${a}/model-imports`), '이력')).items.filter((x) => x.kind === 'dbcat'), a).toEqual([]);
+    });
     // 옛 판(CSV) — 흐림 + 이유 · 409
     await openAs(page, accountAuth, 'tmod', MATCH(SYS, `&snap=${SNAP1}`));
     await boxReady(page);
@@ -242,7 +299,7 @@ test.describe('S-29 DB 카탈로그 C3', () => {
     expect((await importPreview('tmod', SNAP2, REV, ['ERP.CD_M'])).slice(0, 2)).toEqual([409, 'LOCK_HELD']);
   });
 
-  test('[S-29] ④ 거부 — 미리보기 뒤 대상 영역이 바뀌면 실행 409 STALE(쓰지 않음)', async () => {
+  test('[S-29] ④ 거부 — 미리보기 뒤 대상 영역이 바뀌면 실행 409 STALE(쓰지 않음) — API · 화면(재계산 안내)', async ({ page, accountAuth }) => {
     await asApi(base(), 'tmod', async (c) => {
       const plan = await ok<{ sig: string; rev: number; counts: { add: number } }>(
         await c.post(`/api/v1/dbcat/snapshots/${SNAP2}/import-preview`, { headers: await hdr(c), data: { areaId: M.a, tables: ['ERP.BIZ_T'] } }),
@@ -255,6 +312,33 @@ test.describe('S-29 DB 카탈로그 C3', () => {
       const h = await ok<{ items: Array<{ kind: string }> }>(await c.get(`/api/v1/areas/${M.a}/model-imports`), '이력');
       expect(h.items.filter((x) => x.kind === 'dbcat')).toEqual([]);
     });
+    // 화면 — 가져오기 창에서 계획을 받은 뒤 다른 세션(공동 편집)이 작업본을 바꾸고, 창에서 실행
+    await openAs(page, accountAuth, 'tmod', MATCH());
+    await boxReady(page);
+    await planInPanel(page, ['BIZ_T'], M.a, /^1추가0건너뜀0뺌0관계/);
+    await expect(page.locator('#im-go')).not.toHaveAttribute('aria-disabled', 'true');
+    await putEntities(collab!.url, SID, M.a, await editVer('tmod', M.a), [{ ...ENT_A1[1]!, phys: 'STALE_Y', name: '화면 사이에 넣음' }]);
+    const [res] = await Promise.all([
+      page.waitForResponse((x) => x.request().method() === 'POST' && new URL(x.url()).pathname === `/api/v1/dbcat/snapshots/${SNAP2}/import`),
+      runImport(page),
+    ]);
+    const j = (await res.json()) as { code?: string; detail?: { why?: string } };
+    expect([res.status(), j.code]).toEqual([409, 'DBCAT_IMPORT_STALE']);
+    const STALE = j.detail?.why || '그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요';
+    await expect(page.locator('#im-err')).toHaveText(STALE);
+    await expect(toastWith(page, STALE)).toBeVisible();
+    await expect(page.locator('#im-done-t')).toHaveCount(0);
+    // 창은 계획을 다시 계산한다 — 새 계획을 받으면 다시 누를 수 있다(누르지 않음)
+    await expect(page.locator('#im-counts')).toHaveText(/^1추가0건너뜀0뺌0관계/, { timeout: 20_000 });
+    await expect(page.locator('#im-go')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 20_000 });
+    // 모델 · 이력에 가져오기 결과 없음(작업본에는 다른 세션이 넣은 STALE_Y만)
+    await asApi(base(), 'tmod', async (c) => {
+      const h = await ok<{ items: Array<{ kind: string }> }>(await c.get(`/api/v1/areas/${M.a}/model-imports`), '이력');
+      expect(h.items.filter((x) => x.kind === 'dbcat')).toEqual([]);
+    });
+    const D = await readModel(M.a);
+    expect(D.ents.map((e) => e.phys)).not.toContain('BIZ_T');
+    expect(D.ents.map((e) => e.phys)).toContain('STALE_Y');
   });
 
   test('[S-29][BH-db-catalog-066][BH-db-catalog-067][BH-db-catalog-068][MS-db-catalog-11] ⑤ tmod — DB에만 3개 → 영역 B로 가져오기(창 · 완료 화면 · 이력 · 감사) → [표준 맞추기]로 이어짐', async ({ page, accountAuth }) => {
@@ -278,6 +362,15 @@ test.describe('S-29 DB 카탈로그 C3', () => {
       const m = await ok<{ tables: Array<{ t: string; area: string | null }> }>(await c.get(`/api/v1/dbcat/snapshots/${SNAP2}/match?basis=work`), '비교');
       expect(m.tables.filter((t) => ['CD_M', 'GRD_M', 'EMP_GRD_D'].includes(t.t)).map((t) => t.area)).toEqual([M.b, M.b, M.b]);
     });
+    // 작업 버전(서버 문서)에 실제로 저장된 것 — 엔터티(이름 = 테이블 코멘트) · 속성(순서 · PK) · 관계 GRD_M → EMP_GRD_D(FK GRD_CD)
+    const NEW = ['CD_M', 'GRD_M', 'EMP_GRD_D'];
+    const D = await readModel(M.b);
+    expect(D.ents.filter((e) => NEW.includes(e.phys)).map((e) => [e.phys, e.name, e.cols.join(','), e.pk.join(',')]).sort()).toEqual([
+      ['CD_M', '공통코드', 'CD,CD_NM', 'CD'],
+      ['EMP_GRD_D', '사원등급', 'EMP_NO,GRD_CD', 'EMP_NO,GRD_CD'],
+      ['GRD_M', '등급', 'GRD_CD,GRD_NM', 'GRD_CD'],
+    ]);
+    expect(D.rels.filter((r) => NEW.includes(r.from) || NEW.includes(r.to))).toEqual([{ from: 'GRD_M', to: 'EMP_GRD_D', fk: ['EMP_GRD_D.GRD_CD → GRD_M.GRD_CD'] }]);
     const ev = JSON.stringify(await audit(base(), M.bName));
     expect(ev).toContain('DB 카탈로그에서 모델로 가져오기');
     expect(ev).toContain(`${SNAP2}(${SRC}) → ${M.bName} v1 작업 중 · 테이블 3 · 건너뜀 0 · 뺌 0 · 관계 1`);
@@ -358,7 +451,7 @@ test.describe('S-29 DB 카탈로그 C3', () => {
     expect(ev.map((e) => e.actor.id)).toEqual(['tbiz']);
   });
 
-  test('[S-29] ⑩ 스키마가 다른 같은 이름 테이블은 앞 스키마 하나만 가져옴(검증 원천 ERP · ERPB)', async () => {
+  test('[S-29] ⑩ 스키마가 다른 같은 이름 테이블은 앞 스키마 하나만 가져옴(검증 원천 ERP · ERPB) — 뒤 스키마 행은 흐림 + 이유, 화면 실행 → 앞 스키마 컬럼만', async ({ page, accountAuth }) => {
     const { src, snap } = await asApi(base(), 'tadm', async (adm) => {
       const s = await mkSource(adm, SYS, [SCH, 'ERPB'], '검증');
       return { src: s, snap: await saveFiles(adm, s, [{ name: 'two.sql', text: ['CREATE TABLE ERP.SAME_T (A VARCHAR2(10) PRIMARY KEY);', 'CREATE TABLE ERPB.SAME_T (A VARCHAR2(10) PRIMARY KEY, B NUMBER(3));', ''].join('\n') }]) };
@@ -373,26 +466,55 @@ test.describe('S-29 DB 카탈로그 C3', () => {
       expect(plan.counts.add).toBe(1);
       expect(plan.counts.skip + plan.counts.out).toBe(1);
     });
+    // 화면 — 상자에서 뒤 스키마(ERPB) 행은 흐리고 이유, 앞 스키마(ERP) 행만 고를 수 있다
+    await openAs(page, accountAuth, 'tmod', MATCH(SYS, `&src=${src}`));
+    await boxReady(page);
+    await expect(page.locator('#dc-snap')).toHaveValue(snap);
+    await expect(box(page).locator('h3')).toContainText('DB에만 있는 테이블 1개');
+    const DUP = `같은 이름이 앞 스키마 ${SCH}에 있어 그 테이블만 가져옵니다`;
+    const later = box(page).locator('[data-imk="ERPB.SAME_T"]');
+    await expect(later).toBeDisabled();
+    await expect(later).toHaveAttribute('title', DUP);
+    await expect(box(page).locator('tr.dc-dup')).toHaveCount(1);
+    await expect(box(page).locator('tr.dc-dup')).toContainText(`ERPB.SAME_T ${DUP}`);
+    await box(page).locator('[data-imk="ERP.SAME_T"]').check();
+    await expect(page.locator('#dc-imp')).toHaveText('모델로 가져오기 (1)');
+    await page.locator('#dc-imp').click();
+    await expect(panel(page)).toHaveClass(/open/);
+    await expect(page.locator('#im-area option').nth(1)).toBeAttached();
+    await page.locator('#im-area').selectOption(M.b);
+    await expect(page.locator('#im-counts')).toHaveText(/^1추가0건너뜀0뺌0관계/, { timeout: 20_000 });
+    expect((await rowsOf(page, '#im-rows')).map((r) => [r[0], r[2], r[3]])).toEqual([['SAME_T', '1', '추가']]);
+    await runImport(page);
+    await expect(page.locator('#im-done-t')).toHaveText(`가져왔습니다 — ${M.bName} v1 작업 중`, { timeout: 30_000 });
+    // 작업 모델(서버 문서)에는 앞 스키마(ERP) SAME_T의 컬럼 A만 — 뒤 스키마의 B는 없다
+    expect((await readModel(M.b)).ents.filter((e) => e.phys === 'SAME_T').map((e) => e.cols)).toEqual([['A']]);
   });
 
   test('[S-29][BH-db-catalog-070][BH-db-catalog-071][BH-db-catalog-072][MS-db-catalog-13][MS-db-catalog-14] ⑪ 보관 — tadm · taud는 영구 삭제한 시스템의 판 · 테이블을 읽기 전용으로, tmod는 안내 · archive API 403', async ({ page, accountAuth }) => {
-    await openAs(page, accountAuth, 'tadm', `/db-catalog?system=${SYS}`);
-    await page.locator('#dc-arch').click();
-    await expect(page.locator('h1')).toHaveText('DB 카탈로그 보관');
-    await expect(page.locator('#dc-sys')).toHaveText('삭제한 시스템 보관 · 읽기 전용');
-    await page.locator('#dc-src').selectOption(OLD_SRC);
-    await expect(page.locator('#dc-archw')).toContainText(`영구 삭제한 시스템 ‘${OLD_NAME}’(${OLD})의 카탈로그입니다`);
-    await expect(page.locator('#dc-srcmgr')).toHaveCount(0);
-    expect((await rowsOf(page, 'table.dc-hist')).map((r) => r[0])).toEqual([OLD_SNAP]);
-    await page.locator(`[data-view="${OLD_SNAP}"]`).click();
-    await page.locator('tr[data-t]').filter({ hasText: 'CD_M' }).first().click();
-    await expect(panel(page)).toHaveClass(/open/);
-    await expect(panel(page)).toContainText('CD');
-    await expect(panel(page).getByRole('button', { name: /고치기|지우기|삭제|저장/ })).toHaveCount(0);
-    await openAs(page, accountAuth, 'taud', '/db-catalog?archive=1');
-    await expect(page.locator('h1')).toHaveText('DB 카탈로그 보관');
-    await expect(page.locator('#dc-src option', { hasText: `${OLD_NAME}(${OLD})` })).toHaveCount(1);
-    await openAs(page, accountAuth, 'tmod', '/db-catalog?archive=1');
+    // Admin · 감리 둘 다 — 시스템 화면의 [삭제한 시스템 보관]으로 들어가 영구 삭제한 시스템의 판을 열고 테이블 상세는 읽기 전용
+    for (const id of ['tadm', 'taud']) {
+      await openAs(page, accountAuth, id, `/db-catalog?system=${SYS}`);
+      await page.locator('#dc-arch').click();
+      await expect(page.locator('h1'), id).toHaveText('DB 카탈로그 보관');
+      await expect(page.locator('#dc-sys')).toHaveText('삭제한 시스템 보관 · 읽기 전용');
+      await expect(page.locator('#dc-src option', { hasText: `${OLD_NAME}(${OLD})` })).toHaveCount(1);
+      await page.locator('#dc-src').selectOption(OLD_SRC);
+      await expect(page.locator('#dc-archw')).toContainText(`영구 삭제한 시스템 ‘${OLD_NAME}’(${OLD})의 카탈로그입니다`);
+      await expect(page.locator('#dc-srcmgr')).toHaveCount(0);
+      expect((await rowsOf(page, 'table.dc-hist')).map((r) => r[0]), id).toEqual([OLD_SNAP]);
+      await page.locator(`[data-view="${OLD_SNAP}"]`).click();
+      await page.locator('tr[data-t]').filter({ hasText: 'CD_M' }).first().click();
+      await expect(panel(page)).toHaveClass(/open/);
+      await expect(panel(page)).toContainText('CD');
+      await expect(panel(page).getByRole('button', { name: /고치기|지우기|삭제|저장/ }), id).toHaveCount(0);
+      await expect(panel(page).locator('input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled])'), id).toHaveCount(0);
+    }
+    // 모델러는 보관 진입 단추가 없고, 주소로 열어도 안내
+    await openAs(page, accountAuth, 'tmod', `/db-catalog?system=${SYS}`);
+    await expect(page.locator('#dc-msum, #dc-pane').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#dc-arch')).toHaveCount(0);
+    await gotoIdle(page, '/db-catalog?archive=1');
     await expect(page.locator('#dc-gate .et')).toHaveText('삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다');
     await expect(page.locator('#dc-src')).toHaveCount(0);
     await asApi(base(), 'tmod', async (c) => expect(await errOf(await c.get('/api/v1/dbcat/archive/sources'))).toEqual([403, 'DBCAT_ARCHIVE_FORBIDDEN']));

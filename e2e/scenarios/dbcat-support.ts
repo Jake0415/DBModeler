@@ -97,4 +97,26 @@ export async function saveSnapshot(p: Page): Promise<void> {
   await p.getByRole('dialog', { name: '판으로 저장' }).getByRole('button', { name: '판으로 저장' }).click();
 }
 export const NO_VIEW = 'DB 카탈로그를 볼 권한이 없습니다';
+/**
+ * 수집 이력 [두 판 비교]를 화면에서 고른다 — 이전 칸을 최신 판으로(같은 판 → 안내), 이후 칸을 옛 판으로 고르면 순번 작은 판이 ‘이전’으로 맞춰진다(F-039).
+ * 결과 = 비교 표 행 [구분, 대상, 이전, 이후]
+ */
+export async function pickCompare(p: Page, older: string, newer: string): Promise<string[][]> {
+  await p.locator('#dc-ca').selectOption(newer);
+  await expect(p.locator('#dc-cmp')).toHaveText('서로 다른 두 판을 고르세요');
+  await p.locator('#dc-cb').selectOption(older);
+  await expect(p.locator('#dc-ca')).toHaveValue(older);
+  await expect(p.locator('#dc-cb')).toHaveValue(newer);
+  await expect(p.locator('#dc-cmp tbody tr').first()).toBeVisible({ timeout: 20_000 });
+  return rowsOf(p, '#dc-cmp');
+}
+/** 원천 관리 패널이 잠겼는지 — 입력 · 저장 · 새 원천 모두 흐림 + 같은 이유(BH-db-catalog-039) */
+export async function expectSourcePanelLocked(p: Page, why: string): Promise<void> {
+  await p.getByRole('button', { name: '원천 관리', exact: true }).click();
+  for (const s of ['#sf-env', '#sf-sch', '#sf-st', '#sf-ext', '#sf-exc', '#sf-exv']) await expect(p.locator(s), s).toBeDisabled();
+  for (const s of ['#sf-save', '#sf-new']) {
+    await expect(p.locator(s), s).toHaveAttribute('aria-disabled', 'true');
+    expect(await whyOf(p, s), s).toBe(why);
+  }
+}
 export const pct = (r: number | null | undefined) => (r == null ? '—' : `${Number(r).toFixed(1)}%`);
