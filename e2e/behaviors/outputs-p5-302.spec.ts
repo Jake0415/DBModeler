@@ -73,17 +73,17 @@ const col = (t: string, tl: string, c: string, cl: string, type: string, o: DefR
   table_name: t, table_logical_name: tl, column_name: c, column_logical_name: cl, data_type: type, table_description: `${tl} 정보를 관리한다`, description: `${tl}의 ${cl}`, ...o,
 });
 const pk: DefRow = { pk_yn: 'Y', required: 'Y' };
-// 표준 용어(고객번호 · 고객명)와 사전에 없는 속성(미매핑 — 미등록 · 미준수)을 섞는다
+// 속성은 표준 용어만(사전에 없는 단어는 확정 신청을 막는다 — 모델 검증 attrStd block). 미매핑은 엔터티 용어를 잇지 않은 엔터티 행(‘<이름> (엔터티)’)으로 생긴다
 const ROWS: DefRow[] = [
   col('P5302_CUST_M', '고객', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', ...pk }),
   col('P5302_CUST_M', '고객', 'CUST_NM', '고객명', 'VARCHAR2', { length: '100' }),
-  col('P5302_CUST_M', '고객', 'ZQX_ETC', '부록시험잡항목', 'VARCHAR2', { length: '20' }),
-  col('P5302_ORD_M', '주문', 'ORD_NO', '주문번호', 'VARCHAR2', { length: '20', ...pk }),
-  col('P5302_ORD_M', '주문', 'ZQX_MEMO', '부록시험메모칸', 'VARCHAR2', { length: '200' }),
+  col('P5302_CUSTH_M', '고객이력', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', ...pk }),
 ];
-async function importArea(name: string, rows: DefRow[]): Promise<string> {
+/** 엑셀 정의서 가져오기 — 새 영역(이름) 또는 기존 영역(id — 작업본이 생긴다, outputs-p3 선례) */
+async function importArea(target: { areaName: string } | { areaId: string }, rows: DefRow[]): Promise<string> {
   const mod = await apiAs('tmod');
-  const up = await mod.post('/api/v1/systems/ERP/model-imports', { headers: key(), multipart: { target: 'new_area', areaName: name, file: { name: 'P5302.xlsx', mimeType: XLSX_MIME, buffer: await defXlsx(rows) } } });
+  const to: Record<string, string> = 'areaName' in target ? { target: 'new_area', areaName: target.areaName } : { target: 'existing_area', areaId: target.areaId };
+  const up = await mod.post('/api/v1/systems/ERP/model-imports', { headers: key(), multipart: { ...to, file: { name: 'P5302.xlsx', mimeType: XLSX_MIME, buffer: await defXlsx(rows) } } });
   expect(up.status(), await up.text()).toBe(202);
   const id = ((await up.json()) as { id: string }).id;
   type Batch = { status: string; rev: number; areaId: string | null };
@@ -151,9 +151,18 @@ test.beforeAll('준비 — collab · worker · 영역 v1 확정본', async ({ br
   collab = await startFixedCollab();
   await startImportWorker(undefined, track, isClosing);
   await makeSystem(BASE, 'ERP', '통합ERP');
-  area = await importArea(AREA, ROWS);
+  area = await importArea({ areaName: AREA }, ROWS);
   await applyStd(browser, area);
   await approveAll(await submit(area));
+  // 최종 승인이 다음 작업 버전을 함께 연다 — 없으면 연다(outputs-p3 confirm 선례)
+  if (!(await versions(area)).some((x) => x.state === 'edit')) {
+    const mod = await apiAs('tmod');
+    const n = await mod.post(`/api/v1/areas/${area}/versions/1/next`, { headers: key() });
+    expect([200, 201], await n.text()).toContain(n.status());
+    await mod.dispose();
+  }
+  // v2 작업본 — 테이블 하나 더(기준 버전을 바꾸면 그 사본으로 다시 센다 — BH-outputs-035)
+  await importArea({ areaId: area }, [col('P5302_ORD_M', '주문', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', ...pk })]);
 });
 
 // ── 서버 값 ──
@@ -232,7 +241,7 @@ test('[BH-outputs-034][OUT-R05] 부록 칸 — ‘표준 준수율 요약’ · 
 test('[BH-outputs-035][BH-outputs-038][OUT-R05] 부록 미리보기 = 준수율 API = 만든 파일의 부록 시트 · 하나만이면 부록 A · 기준 버전을 바꾸면 다시 셈 · 결과 토스트 끝 부록', async ({ browser }) => {
   const c = await apiAs('tmod');
   const conf = await compOf(c, 'basis=confirmed&ver=1');
-  expect(conf.bad, '미매핑이 있는 모델(사전에 없는 속성)').toBeGreaterThan(0);
+  expect(conf.bad, '미매핑이 있는 모델(엔터티 용어 미연결)').toBeGreaterThan(0);
   const p = await openOutputs(browser, 'tmod');
   await box(p, 'rate').check();
   await expect(p.locator('#o-apx-prev')).toBeVisible();
@@ -243,7 +252,7 @@ test('[BH-outputs-035][BH-outputs-038][OUT-R05] 부록 미리보기 = 준수율 
   const shown = await apxRows(p);
   expect(shown.length, '6행까지').toBe(Math.min(6, conf.bad));
   for (const r of shown) expect(['미준수', '미등록', '규칙 위반', '삭제된 용어'], r.join(' | ')).toContain(r[2]);
-  expect(shown.map((r) => r[0]).join(' / ')).toMatch(/부록시험(잡항목|메모칸)/);
+  expect(shown.map((r) => r[0]).join(' / ')).toMatch(/(고객|고객이력) \(엔터티\)/);
   // 하나만 고르면 그것이 부록 A
   await box(p, 'rate').uncheck();
   await expect(apxHeads(p)).toHaveText([`부록 A · 미매핑 목록 — ${conf.bad}건`]);
@@ -265,13 +274,18 @@ test('[BH-outputs-035][BH-outputs-038][OUT-R05] 부록 미리보기 = 준수율 
   expect(sh[aName]!.flat().join(' | ')).toContain(`준수율 ${conf.rate ?? '—'}% (미준수 ${conf.bad}, 예외 ${conf.ex}, 신청 중 ${conf.req}, 비대상 ${conf.na}`);
   const fileRows = bodyAfter(sh[bName]!, '대상');
   expect(fileRows.length, '파일 미매핑 수 = 화면 건수 = 준수율 미준수').toBe(conf.bad);
-  expect(fileRows.slice(0, 6).map((r) => r.slice(0, 4))).toEqual(shown);
+  // 엑셀은 끝의 빈 칸(비고 없음)을 행에 싣지 않는다 — 4칸으로 채워 견준다
+  expect(fileRows.slice(0, 6).map((r) => [0, 1, 2, 3].map((i) => r[i] ?? ''))).toEqual(shown);
 
-  // 기준 버전을 작업본으로 — 그 사본으로 다시 셈(작업본 준수율 API 값)
-  const work = await compOf(c, 'basis=work');
+  // 기준 버전을 다른 선택지(작업본)로 — 그 기준의 준수율 API 응답(화면이 새로 부른 것)으로 다시 셈
+  const opts = await p.locator('#o-ver option').allTextContents();
+  expect(opts.length, opts.join(', ')).toBeGreaterThan(1);
+  const again = p.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === `/api/v1/areas/${area}/compliance` && new URL(r.url()).searchParams.get('basis') !== 'confirmed', { timeout: 30_000 });
   await p.locator('#o-ver').selectOption({ index: 1 });
-  await expect(apxHeads(p).first()).toHaveText(apxRateHead('A', work), { timeout: 30_000 });
-  await expect(apxHeads(p).nth(1)).toHaveText(new RegExp(`^부록 B · 미매핑 목록 — \\d+건$`));
+  const res = await again;
+  expect(res.status()).toBe(200);
+  const work = (await res.json()) as Comp;
+  await expect(apxHeads(p)).toHaveText([apxRateHead('A', work), new RegExp(`^부록 B · 미매핑 목록 — ${work.bad}건$`)], { timeout: 30_000 });
   await p.context().close();
   await c.dispose();
 });
@@ -287,8 +301,12 @@ test('[BH-outputs-013][ST-R08] 준수검사 미리보기 머리 ‘— 모델 �
   const rowsLoc = p.locator('#o-prev tbody tr');
   await expect(rowsLoc).toHaveCount(Math.min(6, conf.entities!.length), { timeout: 30_000 });
   const shown = await rowsLoc.evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent ?? '')));
-  // 엔터티별 대상 · 미준수 = 준수율 API(같은 rules complianceOf), 이름 순
-  expect(shown.map((r) => [r[0], r[1], r[2]])).toEqual(conf.entities!.slice(0, 6).map((e) => [e.name, String(e.tot), String(e.bad)]));
+  // 엔터티별 행은 엔터티 하나만 든 모델로 같은 complianceOf(목업 compOf({ E: [e] }) — 엔터티 자신도 대상). 준수율 API entities[]는 속성만 세므로(계약 ‘대상 속성 수’) 이름 · 순서만 견주고,
+  // 엔터티가 6개 이하이면 열의 합 = 전체 요약(API)
+  expect(shown.map((r) => r[0])).toEqual(conf.entities!.slice(0, 6).map((e) => e.name));
+  expect(conf.entities!.length).toBeLessThanOrEqual(6);
+  const sum = (i: number) => shown.reduce((n, r) => n + Number(r[i]), 0);
+  expect([sum(1), sum(2), sum(3), sum(4)], '대상 · 미준수 · 예외 · 비대상 합 = 요약').toEqual([conf.tot, conf.bad, conf.ex, conf.na]);
   // 만든 파일(worker complianceSheets)의 엔터티별 시트와 같은 값
   const made = await makeOnScreen(p);
   expect(made.body).not.toHaveProperty('appendix');
@@ -345,7 +363,9 @@ test('[BH-outputs-037][OUT-R03][OUT-R05] ERD png · svg — 두 칸 흐리게 + 
   await box(p, 'rate').check();
   await box(p, 'unmap').check();
   const made = await makeOnScreen(p);
-  expect(made.body).toMatchObject({ kind: 'erd', format: 'pdf', appendix: { rate: true, unmap: true } });
+  // pdf는 ERD의 첫 형식이라 요청에 format 칸을 싣지 않는다(exportBodyOf — 서버 기본값)
+  expect(made.body).toMatchObject({ kind: 'erd', appendix: { rate: true, unmap: true } });
+  expect(made.body.format ?? 'pdf').toBe('pdf');
   await p.context().close();
   // 인쇄 왕복 — 부록 없는 같은 ERD PDF보다 쪽이 많고(부록이 새 쪽에서 시작), PDF 글자에 부록 머리가 있다
   const c = await apiAs('tmod');
@@ -371,7 +391,8 @@ test('[BH-outputs-038][OUT-R05] 만들기 권한 · 흐리게 규칙은 그대�
   p.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/exports')) posts++;
   });
-  await p.locator('#o-go').click();
+  // 흐린 버튼(aria-disabled)도 누르면 이유를 알린다(R-17) — Playwright는 aria-disabled를 누를 수 없는 것으로 보므로 force
+  await p.locator('#o-go').click({ force: true });
   await expect(p.locator('#toasts .toast').last()).toContainText('조회 전용 계정은 미리보기만');
   expect(posts).toBe(0);
   await p.context().close();
