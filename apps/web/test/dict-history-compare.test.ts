@@ -242,6 +242,66 @@ describe('기준 시각 비교', () => {
     expect(urls).toHaveBeenCalledTimes(1);
   });
 
+  it('[BH-dict-history-027] 시점을 바꾸고 새 결과가 오기 전엔 내려받기 흐리게 + 이유(눌러도 POST 없음) — 새 결과가 오면 그 A · B로 POST', async () => {
+    const urls = vi.fn(() => 'blob:x');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: urls, revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    let release: (r: R) => void = () => {};
+    const s = server('tda', {
+      cmp: (q) => (q.get('a') === 'd30' ? (new Promise<R>((ok) => (release = ok)) as unknown as R) : { status: 200, body: result() }),
+    });
+    renderApp('/dict-history', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '기준 시각 비교' }));
+    const d = await dlg();
+    await waitFor(() => expect(d.querySelector('#cmp-sum')).not.toBeNull());
+    expect(dlBtn().getAttribute('aria-disabled')).toBeNull();
+    fireEvent.change(sel('시점 A (앞)'), { target: { value: 'd30' } });
+    await waitFor(() => expect(s.cmps.some((q) => q.get('a') === 'd30')).toBe(true));
+    expect(dlBtn().getAttribute('aria-disabled')).toBe('true');
+    expect(dlBtn().title).toBe('비교하는 중입니다 — 결과가 나오면 내려받을 수 있습니다');
+    fireEvent.click(dlBtn());
+    expect(within(d).getByRole('status').textContent).toBe('비교하는 중입니다 — 결과가 나오면 내려받을 수 있습니다');
+    expect(s.files).toEqual([]);
+    release({ status: 200, body: result({ a: P.d30, total: 3 }) });
+    await waitFor(() => expect(dlBtn().getAttribute('aria-disabled')).toBeNull());
+    expect(d.querySelector('#cmp-sum')!.textContent).toContain('30일 전 → 지금');
+    fireEvent.click(dlBtn());
+    expect(await screen.findByText(/30일 전 → 지금 · 감사 로그에 기록/)).toBeTruthy();
+    expect(s.files).toEqual([{ a: 'd30', b: 'now' }]);
+  });
+
+  it('[BH-dict-history-027] 이전 시점의 조회 응답이 늦게 와도 지금 결과를 덮지 않고, 내려받기는 보이는 결과의 A · B로', async () => {
+    const urls = vi.fn(() => 'blob:x');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: urls, revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    let release: (r: R) => void = () => {};
+    const s = server('tda', {
+      cmp: (q) =>
+        q.get('a') === 'd30'
+          ? (new Promise<R>((ok) => (release = ok)) as unknown as R)
+          : q.get('a') === 'start'
+            ? { status: 200, body: result({ a: P.start, total: 1 }) }
+            : { status: 200, body: result() },
+    });
+    renderApp('/dict-history', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '기준 시각 비교' }));
+    const d = await dlg();
+    await waitFor(() => expect(d.querySelector('#cmp-sum')).not.toBeNull());
+    fireEvent.change(sel('시점 A (앞)'), { target: { value: 'd30' } });
+    await waitFor(() => expect(s.cmps.some((q) => q.get('a') === 'd30')).toBe(true));
+    fireEvent.change(sel('시점 A (앞)'), { target: { value: 'start' } });
+    await waitFor(() => expect(d.querySelector('#cmp-sum')!.textContent).toContain('1개 항목'));
+    await waitFor(() => expect(dlBtn().getAttribute('aria-disabled')).toBeNull());
+    release({ status: 200, body: result({ a: P.d30, total: 3 }) });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(sel('시점 A (앞)').value).toBe('start');
+    expect(d.querySelector('#cmp-sum')!.textContent).toContain('1개 항목');
+    expect(d.querySelector('#cmp-sum')!.textContent).toContain('처음(기록 시작) → 지금');
+    fireEvent.click(dlBtn());
+    expect(await screen.findByText(/처음\(기록 시작\) → 지금 · 감사 로그에 기록/)).toBeTruthy();
+    expect(s.files).toEqual([{ a: 'start', b: 'now' }]);
+  });
+
   it('[BH-dict-history-027] 409 order · empty는 그 이유를, 500 SERVER_AUDIT_FAILED는 감사 실패를 알리고 파일은 없다', async () => {
     const urls = vi.fn(() => 'blob:x');
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: urls, revokeObjectURL: vi.fn() }));

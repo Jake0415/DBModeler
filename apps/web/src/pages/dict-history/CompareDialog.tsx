@@ -34,7 +34,8 @@ class CompareError extends Error {
   }
 }
 
-const AUDIT_FAILED = '내려받지 못했습니다 — 감사 로그를 남기지 못해 파일을 내려주지 않았습니다. 잠시 뒤 다시 시도하세요';
+const COMPARING = '비교하는 중입니다 — 결과가 나오면 내려받을 수 있습니다';
+const AUDIT_FAILED ='내려받지 못했습니다 — 감사 로그를 남기지 못해 파일을 내려주지 않았습니다. 잠시 뒤 다시 시도하세요';
 const kindName = (k: string): string => BASKET_KIND_NAME[k as BasketKind] ?? k;
 
 function useCompare(pick: Partial<CmpPair> | null) {
@@ -94,15 +95,19 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
     setPick({ a: cur.a, b: cur.b, [side]: v });
   };
 
-  const block = data ? downloadBlock(data) : downloadBlock(null);
+  // 내려받기는 지금 고른 A · B의 결과가 도착한 뒤에만(TP5303-02) — 이전 결과(placeholder)나 다시 받는 중이면 흐리게 + 이유.
+  // 보내는 A · B는 화면에 보이는 결과를 낸 시점 값(조회 키 = pick, 비어 있으면 서버가 고른 값)
+  const settled = data && !cmp.isPlaceholderData && !cmp.isFetching ? data : null;
+  const shown = settled ? { a: pick.a ?? settled.a.v, b: pick.b ?? settled.b.v } : null;
+  const block = data && !settled ? COMPARING : downloadBlock(settled);
   const busy = useRef(false);
   const download = async () => {
     if (block) return setMsg(block);
-    if (busy.current || !pair || !data) return;
+    if (busy.current || !shown || !settled) return;
     busy.current = true;
     setMsg('');
     try {
-      const r = await downloadCompare(api, pair);
+      const r = await downloadCompare(api, shown);
       if (!r.ok) {
         const to = r.status === 401 ? authRedirect(r.status, r.error, here) : null;
         if (to) return void nav(to.to, { replace: true, state: to.state });
@@ -114,9 +119,9 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
         if (r.error.code === 'SERVER_AUDIT_FAILED') return setMsg(AUDIT_FAILED);
         return setMsg(r.status === 403 ? r.error.message : failureSentence('내려받지 못했습니다', r.status >= 500 || r.status === 0 ? undefined : r.error));
       }
-      const name = r.fileName || dictCompareFileName(data.total);
+      const name = r.fileName || dictCompareFileName(settled.total);
       saveBlob(r.data, name);
-      toast(`${name}을(를) 내려받았습니다 — ${labelOf('a')} → ${labelOf('b')} · 감사 로그에 기록`, 'success');
+      toast(`${name}을(를) 내려받았습니다 — ${settled.a.label} → ${settled.b.label} · 감사 로그에 기록`, 'success');
     } finally {
       busy.current = false;
     }
