@@ -130,6 +130,8 @@ export class MoveRecovery implements MoveRecoveryPort {
     const turn = new Promise<void>((resolve) => { release = resolve; });
     this.busy.set(moveKey, turn);
     await previous;
+    // 주기 처리·문서 열기가 먼저 시작한 복구도 커밋 결과를 조회하기 전에 기다린다.
+    await this.inflight.get(moveKey)?.catch(() => undefined);
     return () => {
       if (this.busy.get(moveKey) === turn) this.busy.delete(moveKey);
       release();
@@ -139,13 +141,23 @@ export class MoveRecovery implements MoveRecoveryPort {
   active(moveKey: string): boolean { return this.busy.has(moveKey); }
 
   async pending(moveKey: string): Promise<PendingMove | null> {
-    const [p] = await this.query({ moveKey });
+    let [p] = await this.query({ moveKey });
+    if (!p) {
+      const [row] = rowsOf<PendingRow & { revert_id: string }>(await this.deps.store.db.execute(sql`select o.id, o.area_id, o.ver, o.by, o.file_hash, o.request_key, o.at, r.id as revert_id
+        from model.change_batches o join model.change_batches r on (r.area_id, r.ver) = (o.area_id, o.ver)
+        join model.ydoc_updates u on (u.area_id, u.ver, u.batch_id, u.seq) = (r.area_id, r.ver, r.id, r.seq_to)
+        where o.kind = 'move' and r.kind = 'move' and o.request_key = ${moveRequestKey('move_out', moveKey)} and r.request_key = ${moveRequestKey('move_revert', moveKey)}`));
+      if (row) p = { ...pendingOf(row), revertBatchId: row.revert_id };
+    }
     if (!p) return null;
     const failure = this.failures.get(moveKey);
     if (failure) return { ...p, failure };
     // 실패 응답은 프로세스가 재시작돼도 같은 빼기 묶음의 감사 행에서 복원한다.
-    const [row] = rowsOf<{ failure: RpcReply }>(await this.deps.store.db.execute(sql`select after as failure from audit.events
-      where actor_id = ${p.by} and at >= ${p.at.toISOString()} and result = 'failed' and act = ${FAILURE_ACT} and target = ${p.outBatchId} order by at limit 1`));
+    const [row] = rowsOf<{ failure: RpcReply }>(await this.deps.store.db.execute(sql`select case when result = 'failed' then after else after->'moveFailure' end as failure from audit.events
+      where actor_id = ${p.by} and at >= ${p.at.toISOString()} and (
+        (result = 'failed' and act = ${FAILURE_ACT} and target = ${p.outBatchId})
+        or (result = 'ok' and after->>'changeBatchId' = ${p.revertBatchId ?? null} and after ? 'moveFailure'))
+      order by at limit 1`));
     return row ? { ...p, failure: row.failure } : p;
   }
 
@@ -206,7 +218,7 @@ export class MoveRecovery implements MoveRecoveryPort {
       actor: { id: p.by, name: p.byName ?? p.by, sessRev: 0 }, origin: { ip: null, ua: null, requestId: null },
       audit: {
         act: '엔터티 영역 이동 복구', kind: 'work', target: out.name, why: '미완료 영역 이동의 원본 되돌리기(collab 시스템 복구 — 이어서 처리)', sysCode: src.systemCode,
-        before: null, after: { side: 'source', step: 'revert', recovery: true, moveKey: p.moveKey },
+        before: null, after: { side: 'source', step: 'revert', recovery: true, moveKey: p.moveKey, moveFailure: p.failure ?? this.failures.get(p.moveKey) },
       },
       payload,
     };

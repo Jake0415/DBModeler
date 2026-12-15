@@ -45,7 +45,7 @@ export interface BatchDeps {
 export interface MoveRecoveryPort {
   /** 이 이동을 이 프로세스가 처리 중 — 주기 처리 · 문서 열기가 건너뛴다. 돌려준 함수로 끝 */
   begin(moveKey: string): (() => void) | Promise<() => void>;
-  /** 이 이동 키의 미완료 복구(빼기 커밋 · 넣기 · 되돌리기 없음 · 원본 편집 중) — 없으면 null */
+  /** 이 이동 키의 미완료 복구 또는 되돌리기 커밋과 처음 실패 응답 */
   pending(moveKey: string): Promise<PendingMove | null>;
   /** 실행자 재판정(원본 영역의 시스템 기준) — 통과면 null */
   judge(areaId: string, actor: BatchRequest['actor']): Promise<'revoked' | 'forbidden' | null>;
@@ -57,7 +57,7 @@ export interface MoveRecoveryPort {
 }
 
 /** 미완료 복구 기록 — 근거는 빼기 묶음 행(change_batches kind move · request_key move:<이동 키>:out) */
-export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date; failure?: RpcReply }
+export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date; failure?: RpcReply; revertBatchId?: string | null }
 /** recovered = 되돌리기 커밋 · resolved = 넣기 커밋 · failed = 미완료(막기 유지) */
 export type RecoverOutcome = 'recovered' | 'resolved' | 'failed';
 

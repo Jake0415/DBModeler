@@ -68,7 +68,7 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
     }
     if (p && p.areaId === m.from.areaId && p.ver === m.from.ver && p.by === m.actor.id && p.fp === fp) {
       const verdict = await rec.judge(m.from.areaId, m.actor).catch(() => 'unavailable' as const);
-      const r = await rec.recover(p);
+      const r = p.revertBatchId ? 'recovered' : await rec.recover(p);
       if (r !== 'resolved') {
         let failure = p.failure ?? { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '이전 이동이 완료되지 않았습니다' } };
         if (verdict && (failure.body as MoveFailure | undefined)?.code !== verdict) {
@@ -88,9 +88,11 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
   if (inn.status !== 200) {
     const rvP: MoveRevertPayload = { moveKey: key, entityId: m.entityId, outBatchId: outR.changeBatchId };
     // 되돌리기는 시스템 복구(실행자 · 판 고정을 보지 않음 — kinds/move.ts) · 잠시 실패(503)면 다시 시도
-    let rv = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_revert', 0, rvP, 'source'), requestId);
+    const revertReq = stepReq(m, 'move_revert', 0, rvP, 'source');
+    revertReq.audit.after = { ...revertReq.audit.after, moveFailure: inn };
+    let rv = await run(deps, m.from.areaId, m.from.ver, revertReq, requestId);
     for (let i = 1; i < REVERT_TRIES && rv.status === BATCH_HTTP.unavailable; i++) {
-      rv = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_revert', 0, rvP, 'source'), requestId);
+      rv = await run(deps, m.from.areaId, m.from.ver, revertReq, requestId);
     }
     if (rv.status === 200) { deps.log(`[collab] 이동 ${key} — 대상 실패(${inn.status}) → 원본 되돌림`); return failOf(inn, { step: 'in', reverted: true }); }
     // 되돌리기가 stale = 대상 넣기가 이미 커밋됐다(결과 불명 뒤) — 같은 키로 재응답을 받는다
