@@ -1593,3 +1593,6 @@
 | F-1592 | [TP5205-13] apps/web/test/db-catalog-parse.test.ts:16 — [BH-db-catalog-034] 태그가 개별 it 제목에 없음(추적 규칙 00-orchestration-plan:292). it 제목에 태그 | 중간 | FE | T-P5-205 후속 |
 | F-1593 | [TP5203-14] apps/api/src/dbcat/dbcat-files.ts:133 — 전각 공백만 있는 줄을 API · worker 계수기가 데이터 행으로 셈(파서는 빈 줄). 계수기 공백 판정을 파서와 맞춤 | 중간 | BE | T-P5-204 |
 | F-1594 | [T-P5-203 수정 2 보고] DB 카탈로그 파일 키 접두 dbcat/ — 인프라 문서 03 §6.2(uploads/만 적음)에 반영 | 낮음 | 조정자 · 인프라 문서 | P5 G6 |
+| F-1595 | [TP5101-11] packages/rules/src/ddl-parse.ts:539 — 테이블 중복 검사가 누적 목록을 매번 훑음(2천 · 4천 · 8천 개에 0.46 · 1.85 · 7.86초). 스키마+이름 키 조회 | 중간 | 계약 | T-P5-102 전 |
+| F-1596 | [TP5101-12] packages/rules/test/ddl-parse.test.ts:23 · api-client/test/p5-101-ddl-move-contract.test.ts:136 — 추적 ID가 describe에만. it 제목에 | 중간 | 계약 | T-P5-101 후속 |
+| F-1597 | [TP5010-05] apps/web/src/pages/import-excel/resultFile.ts:151 — 잘못된 XML · 누락 시트 본문을 빈 시트로 처리해 읽기 실패 대신 다운로드 성공 표시. 필수 XML · 시트 연결 검증 · 오류 토스트 | 중간 | FE | P5 G6 |
