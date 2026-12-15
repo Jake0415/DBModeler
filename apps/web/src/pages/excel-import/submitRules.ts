@@ -3,7 +3,7 @@
  * 목업 docs/ux/mockups/excel-import.html 466 ~ 531줄(배너 · 조회 전용 이유) · 934 ~ 1031줄(바구니 · plan · drawSubmit · 신청).
  * 요약표의 분류는 공용 rules dictBatchPlan(서버 신청 계획과 같은 함수), 결재 항목 · 막는 이유 · token은 서버 GET …/plan.
  */
-import { dictBatchStateLabel, type DictBatchKind, type DictBatchStateLabel } from '@neodb/domain';
+import { dictBatchOverlapToast, dictBatchStateLabel, type DictBatchKind, type DictBatchStateLabel } from '@neodb/domain';
 import { dictBatchPlan, type DictPlanRow } from '@neodb/rules';
 import { STEP_NAME } from '../approvals/apprRules';
 import { fmtAt } from '../audit/rows';
@@ -170,6 +170,18 @@ const RETRY = ' 바뀌었습니다 — 새로고침해서 [다시 검증]한 뒤
 /** 409 DICT_BATCH_CHANGED(policy · dict) — 화면을 연 사이 기준이 바뀜(BH-122) */
 export const changedToast = (d: { what: string; from?: number; to?: number }): string =>
   d.what === 'policy' ? `검증한 뒤 검수 기준이 v${d.from ?? '?'} → v${d.to ?? '?'}로${RETRY}` : `검증한 뒤 사전이${RETRY}`;
+/**
+ * 409 DICT_BATCH_CHANGED + detail.overlap(검증 뒤 진행 중인 다른 신청과 겹침 — 계약 DictBatchOverlap, BH-excel-import-124 · F-1600):
+ * 토스트 글(domain dictBatchOverlapToast — 목업 1027줄)과 결과 검토에서 열 행(겹친 행 중 번호가 가장 앞). overlap이 없으면 null
+ */
+export function overlapOf(code: string, detail: unknown): { row: number; toast: string } | null {
+  if (code !== 'DICT_BATCH_CHANGED' || !detail || typeof detail !== 'object') return null;
+  const ov = (detail as { overlap?: unknown }).overlap;
+  if (!Array.isArray(ov)) return null;
+  const list = ov.filter((x): x is { n: number; name: string } => !!x && typeof x.n === 'number' && typeof x.name === 'string').sort((a, b) => a.n - b.n);
+  if (!list.length) return null;
+  return { row: list[0]!.n, toast: dictBatchOverlapToast(list.map((x) => x.name)) };
+}
 /** 다른 탭에서 이 묶음이 바뀜(BH-125) */
 export const tabChangedToast = (no: string, state: DictBatchStateLabel): string => `${no}가 다른 탭에서 바뀌었습니다(${dictBatchStateLabel(state)}) — 이 탭의 내용은 저장하지 않았습니다. 새로고침하세요`;
 /** 다른 탭에서 사용자가 바뀜(BH-126) */

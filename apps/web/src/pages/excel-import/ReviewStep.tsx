@@ -109,6 +109,8 @@ export interface ReviewStepProps {
   chipsRef: RefObject<HTMLDivElement | null>;
   /** 열 때의 보기 필터(결재 재검사 막힘 → 오류 — BH-excel-import-123). 없으면 필터 없음 */
   initFilter?: ViewFilter | undefined;
+  /** 열 때 고를 행 번호(겹친 신청 → 그 행 — BH-excel-import-124). 그 행을 읽으면 한 번 고른다 */
+  initRow?: number | undefined;
   /**
    * 쓰기를 멈췄나(사용자 바뀜 — 새로고침 전, BH-126) — 요청을 보내기 직전에 다시 읽는다. true면 기다리던 입력(사용 중지 사유)을 보내지 않고 버린다.
    * 페이지가 계정 바뀜으로 이 단계를 내릴 때 정리 함수가 보내지 않게(TP3106-R3-03)
@@ -294,6 +296,14 @@ export function ReviewStep(props: ReviewStepProps) {
     if (i >= 0) reveal(i);
     if (focus) focusReq.current = { n, cell };
   };
+  // 열 때 고를 행(BH-excel-import-124) — 그 행을 읽은 뒤 한 번만
+  const initRowDone = useRef(false);
+  useEffect(() => {
+    const n = props.initRow;
+    if (initRowDone.current || n == null || !rowOf(n)) return;
+    initRowDone.current = true;
+    select(n);
+  });
   const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, i: number) => {
     if (editable(e.target)) return;
     const page = Math.max(1, Math.floor((viewH() - head) / rowH) - 1);
