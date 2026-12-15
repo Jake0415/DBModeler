@@ -26,6 +26,7 @@ export const fileLockName = (key: string) => `dbcat.file:${key}`;
 export const PREVIEW_DISCARDED = 'DBCAT_PREVIEW_DISCARDED';
 /** dbcat 전용 키 접두(api dbcat-files DBCAT_KEY_PREFIX와 같은 글) */
 export const DBCAT_KEY_PREFIX = 'dbcat/';
+class FileKeyBusy extends Error {}
 
 async function fileReferenced(tx: DbTx, key: string, sha256: string): Promise<boolean> {
   const r = await tx.execute(sql`select (
@@ -38,7 +39,11 @@ async function fileReferenced(tx: DbTx, key: string, sha256: string): Promise<bo
 /** 미리보기 행 삭제 + 가리키는 곳이 없어진 dbcat 파일 삭제(api dbcat-files dropPreviewFiles와 같은 순서) — 파일 삭제 실패는 던진다 */
 async function dropPreviewFiles(tx: DbTx, root: string, previewId: string, files: readonly StoredFile[]): Promise<number> {
   const own = [...new Map(files.filter((f) => f.key.startsWith(DBCAT_KEY_PREFIX)).map((f) => [f.key, f])).values()];
-  for (const k of own.map((f) => f.key).sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${fileLockName(k)}))`);
+  for (const k of own.map((f) => f.key).sort()) {
+    const lock = await tx.execute(sql`select pg_try_advisory_xact_lock(hashtext(${fileLockName(k)})) as acquired`);
+    // 앞 행의 잠금을 쥔 배치가 업로드를 기다리지 않게 한다. 저장점을 되돌리면 이 행에서 먼저 잡은 키도 풀린다.
+    if (lock.rows[0]?.acquired !== true) throw new FileKeyBusy();
+  }
   await tx.delete(PRV).where(eq(PRV.id, previewId));
   let n = 0;
   for (const f of own) {
@@ -49,25 +54,27 @@ async function dropPreviewFiles(tx: DbTx, root: string, previewId: string, files
   return n;
 }
 
-/** 만료 미리보기 · 참조가 끊긴 파일 정리 — 시각은 주입(시험이 앞당긴다). 파일 삭제가 실패한 미리보기는 이번 정리에서 다시 잡지 않는다 */
+/** 만료 미리보기 · 참조가 끊긴 파일 정리 — 잠금 경합이나 파일 삭제 실패로 미룬 행은 다음 주기에 다시 잡는다 */
 export async function purgeDbcatPreviews(
   db: Db, filesDir: string, o: { now?: Date; signal?: AbortSignal; log?: { warn(m: string, f?: Record<string, unknown>): void } } = {},
 ): Promise<DbcatPurgeResult> {
   const now = o.now ?? new Date();
   const out: DbcatPurgeResult = { previews: 0, files: 0 };
-  const failed: string[] = [];
+  const deferred: string[] = [];
   while (!o.signal?.aborted) {
     const seen = await db.transaction(async (tx) => {
       const due = await tx.select({ id: PRV.id, files: PRV.files }).from(PRV)
-        .where(and(or(lt(PRV.expiresAt, now), eq(PRV.errorCode, PREVIEW_DISCARDED)), failed.length ? notInArray(PRV.id, failed) : undefined))
+        .where(and(or(lt(PRV.expiresAt, now), eq(PRV.errorCode, PREVIEW_DISCARDED)), deferred.length ? notInArray(PRV.id, deferred) : undefined))
         .orderBy(PRV.expiresAt).limit(BATCH).for('update', { skipLocked: true });
       for (const d of due) {
         try {
           out.files += await tx.transaction((sp) => dropPreviewFiles(sp, filesDir, d.id, d.files as StoredFile[]));
           out.previews++;
         } catch (e) {
-          failed.push(d.id);
-          o.log?.warn('dbcat 미리보기 파일을 지우지 못해 다음 정리로 미룹니다', { previewId: d.id, err: String((e as Error)?.message ?? e) });
+          deferred.push(d.id);
+          if (!(e instanceof FileKeyBusy)) {
+            o.log?.warn('dbcat 미리보기 파일을 지우지 못해 다음 정리로 미룹니다', { previewId: d.id, err: String((e as Error)?.message ?? e) });
+          }
         }
       }
       return due.length;
