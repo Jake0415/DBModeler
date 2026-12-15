@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { complianceOf } from '@neodb/rules';
+import { defaultCheckPolicy } from '@neodb/domain';
 import { CONF, MODEL_OK, REVIEW, compliancePolicyOf, decodeCursor, encodeCursor, exportItem, uuidOf, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
 import type { DdlModel } from '@neodb/rules';
 import { sys } from './catalogServer';
@@ -56,16 +57,18 @@ describe('카드 · 패널', () => {
   it('[ST-R08][SC-38] 표준 준수검사 결과 — 준수율 요약(서버 계산 그대로) · rate null = 미산정 · 만들기 가능(T-P3-503)', async () => {
     const f = await open('/outputs?area=a1&k=cmp');
     const c = complianceOf(MODEL_OK, { a11: { s: 'ok' }, a12: { s: 'ex' }, a13: { s: 'ok' }, a21: { s: 'ok' } });
-    await waitFor(() => expect($('#o-prev .ph').textContent).toBe(`요약 · 준수율 ${c.rate}% (미준수 ${c.bad}, 예외 ${c.ex}, 신청 중 ${c.req}, 비대상 ${c.na})`));
+    // T-P5-302 BH-outputs-013: 머리 끝 ‘ — 모델 화면과 같은 계산 · 검수 기준 vN’, 본문은 엔터티별 행(이름 순 — 값은 outputs-p5-302 시험이 확인)
+    const tail = ` — 모델 화면과 같은 계산 · 검수 기준 v${defaultCheckPolicy().ver}`;
+    await waitFor(() => expect($('#o-prev .ph').textContent).toBe(`요약 · 준수율 ${c.rate}% (미준수 ${c.bad}, 예외 ${c.ex}, 신청 중 ${c.req}, 비대상 ${c.na})${tail}`));
     expect(queryOf(sentOf(f, 'GET', '/api/v1/areas/a1/compliance')[0]!)).toMatchObject({ basis: 'confirmed', ver: '3' });
-    expect($('#o-prev tbody').textContent).toBe(`이 영역 전체${c.tot}${c.bad}${c.ex}${c.na}${c.rate}%`);
+    await waitFor(() => expect([...document.querySelectorAll('#o-prev tbody tr')].map((tr) => tr.querySelector('td')!.textContent)).toEqual(['부서', '사원']));
     expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
     cleanup();
     vi.unstubAllGlobals();
     await open('/outputs?area=a1&k=cmp', 'tmodin', (g) => {
       g.queue.compliance = [{ status: 200, body: { basis: { kind: 'confirmed', ver: 3, docId: null, snapshotHash: 'h', official: true }, rate: null, bad: 0, ex: 0, na: 2, req: 0, tot: 0, rule: 0, gone: 0, off: 1 } }];
     });
-    await waitFor(() => expect($('#o-prev .ph').textContent).toBe('요약 · 준수율 미산정 (미준수 0, 예외 0, 신청 중 0, 비대상 2, 미적용 규칙 1개)'));
+    await waitFor(() => expect($('#o-prev .ph').textContent).toBe(`요약 · 준수율 미산정 (미준수 0, 예외 0, 신청 중 0, 비대상 2, 미적용 규칙 1개)${tail}`));
   });
   it('[SC-38] 기준을 작업본으로 — 안내 경고 · 만들기 흐리게 + 이유 · DDL 카드 링크가 기준을 따라감', async () => {
     await open('/outputs?area=a1');

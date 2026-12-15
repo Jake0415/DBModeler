@@ -38,7 +38,6 @@ import {
   PII_ROLE_WHY,
   asksReasonFirst,
   cardKeyOf,
-  complianceSummaryOf,
   confDocOf,
   ddlCardHref,
   erdCaptionOf,
@@ -75,6 +74,8 @@ import {
 import { CHANGE_HEAD, REVIEW_HEAD, TERM_HEAD, changeLogOf, modelReviewOf, prevConfirmedOf, termUsageOf, type PreviewModel, type PreviewRows } from './previewRows';
 import { readWorkModel } from './workModel';
 import { denySnap, forgetSnaps, goneSplit, listSnapIdsOf, type GoneSnaps } from './goneSnaps';
+import { APX_NONE, apxBodyOf, apxHeadsOf, apxOnOf, apxToastOf, apxWhyLineOf, apxWhyOf, cmpHeadOf, compEntRowsOf, compPolicyOf, unmappedRowsOf, type ApxPick } from './apxRows';
+import { useCheckPolicy } from '../rules/policyPort';
 
 export function OutputsPage() {
   const loc = useLocation();
@@ -180,6 +181,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const [scope, setScope] = useState<'area' | 'pick'>('area');
   /** 양식 · 표지(목업 72 ~ 73줄 o-tpl · o-cover — 기관 양식 · 표지 켬이 기본, BH-outputs-019) */
   const [style, setStyle] = useState<ExportStyle>(EXPORT_STYLE_DEFAULT);
+  /** 부록(목업 o-apx — OUT-R05, 처음엔 꺼짐). 고른 값은 카드 · 형식을 바꿔도 남고, 넣지 않는 이유가 있는 칸은 흐리게(apxOnOf가 뺀다) */
+  const [apx, setApx] = useState<ApxPick>(APX_NONE);
+  /** 저장된 검수 기준(준수율 정책 — 모델 화면과 같은 입력). 읽기 전 · 못 읽으면 기본 판 */
+  const savedPolicy = useCheckPolicy();
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   /** 트리에서 누른 테이블 — 테이블 정의서 미리보기의 시트(목업 pickEnt) */
   const [sheet, setSheet] = useState<string | null>(null);
@@ -268,14 +273,17 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   /** 테이블 정의서 시트 — 트리에서 고른 테이블, 없으면 첫 테이블(목업 pickEnt || E[0]) */
   const tblSheet = sheetIdOf(ents, sheet);
   /** 사본 본문을 읽는 카드 — 테이블 정의서(트리에서 고른 테이블이 있을 때) · 개인정보 · 용어 사용 현황 · 모델 검토 · 변경 이력(BH-outputs-014 · F-1302) */
-  const wantsSnap = (card === 'tbl' && !!tblSheet) || card === 'sec' || card === 'term' || card === 'rev' || card === 'chg';
+  /** 실제로 넣을 부록(목업 apxOn) — 준수검사 카드의 엔터티별 행과 부록 미리보기는 고른 기준의 모델로 센다(BH-outputs-013 · 035) */
+  const apxOn = apxOnOf(card, fmt, apx);
+  const needComp = card === 'cmp' || apxOn.length > 0;
+  const wantsSnap = (card === 'tbl' && !!tblSheet) || card === 'sec' || card === 'term' || card === 'rev' || card === 'chg' || needComp;
   const sheetQ = useQuery({
     queryKey: ['outputs', 'sheet', areaId, sheetBasis?.ver ?? 0, sheetBasis?.snapshotHash ?? ''],
     enabled: wantsSnap && !!sheetBasis && sheetBasis.kind !== 'work' && !!sheetBasis.snapshotHash,
     queryFn: async () => modelOfSnap(await getSnapshot(api, areaId, sheetBasis!.ver, { hash: sheetBasis!.snapshotHash })),
   });
   /** 작업본의 용어 · 검토 · 변경 이력 미리보기 자료 — 공동 편집 문서를 한 번 읽는다(TP4005-01 · BH-outputs-014 · 목업 compute 173 ~ 178줄) */
-  const wantsModel = card === 'term' || card === 'rev' || card === 'chg';
+  const wantsModel = card === 'term' || card === 'rev' || card === 'chg' || needComp;
   const workQ = useQuery({
     queryKey: ['outputs', 'workmodel', areaId, sheetBasis?.ver ?? 0],
     enabled: wantsModel && sheetBasis?.kind === 'work',
@@ -318,6 +326,15 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const pickIds = useMemo(() => (scope === 'pick' ? ents.filter((e) => picked.has(e.entityId)).map((e) => e.entityId) : null), [scope, ents, picked]);
   /** 용어 · 검토 · 변경 이력 미리보기 — 자료 · 카드 · 선택 범위가 같으면 다시 계산하지 않는다(변경 이력은 전체 속성 비교 — TP4005-R2) */
   const modelCols = useMemo(() => (card === 'term' || card === 'rev' || card === 'chg' ? modelColsOf(card, modelSrc, pickIds) : null), [card, modelSrc, pickIds]);
+  /** 준수율 정책 — 저장된 검수 기준 + 시스템 DBMS(apps/api compliancePolicy와 같은 변환) */
+  const sysDbms = system!.dbms;
+  const compPolicy = useMemo(() => compPolicyOf(savedPolicy, sysDbms), [savedPolicy, sysDbms]);
+  const wantUnmap = apxOn.includes('unmap');
+  /** 준수검사 엔터티별 행 · 미매핑 목록(rules complianceOf · complianceUnmapped — 사본 · 작업본 모델로). 자료가 아직이면 그 상태 */
+  const compRows = useMemo<SheetState | { ent: string[][]; unmap: string[][] | null }>(
+    () => (!needComp ? 'loading' : typeof modelSrc === 'string' ? modelSrc : { ent: card === 'cmp' ? compEntRowsOf(modelSrc.cur, compPolicy) : [], unmap: wantUnmap ? unmappedRowsOf(modelSrc.cur, compPolicy) : null }),
+    [needComp, modelSrc, card, compPolicy, wantUnmap],
+  );
   const why = snapPending ? '사본 열람을 확인하는 중' : noVer ? dlWhyOf({ kind: 'hidden', ended: false }, access, '산출물') : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
 
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
@@ -411,7 +428,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     setMaking(null);
     void qc.invalidateQueries({ queryKey: ['outputs', 'exports', areaId] });
     // 만든 결과에 고른 양식 · 표지(목업 209줄 · BH-outputs-019) — 만든 행의 options(서버 값)를 먼저
-    toast(x.status === 'done' ? `${x.fileName}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요${exportStyleOf(x.options, making.style)}` :`${x.fileName}을(를) 만들지 못했습니다 — 다시 만들어 보세요`, x.status === 'done' ? 'success' : 'danger');
+    toast(x.status === 'done' ? `${x.fileName}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요${exportStyleOf(x.options, making.style)}${apxToastOf(x.appendix)}` :`${x.fileName}을(를) 만들지 못했습니다 — 다시 만들어 보세요`, x.status === 'done' ? 'success' : 'danger');
   }, [progQ.data, making, qc, areaId, toast]);
 
   const fail = [listQ.error, compSnapDenied ? null : compQ.error, snapRefused ? null : snapQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
@@ -431,7 +448,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       return;
     }
     // 사유 없이 다시 누른 경우: 같은 기준의 불명확했던 요청이 있으면 그 본문(사유 포함) · 그 키 그대로
-    const fresh: ExportBody = exportBodyOf({ card, format: fmt, basis: basisQ, pick: pickIds, template: style.template, cover: style.cover, ...(reason ? { reason } : {}) });
+    // 부록(OUT-R05) — 넣지 않는 이유가 있는 칸(이미지 형식 · 준수검사 본문과 같은 결과 — OUT-R03)은 빼고 보낸다
+    const fresh: ExportBody = { ...exportBodyOf({ card, format: fmt, basis: basisQ, pick: pickIds, template: style.template, cover: style.cover, ...(reason ? { reason } : {}) }), ...apxBodyOf(apxOn) };
     const same = (a: ExportBody, b: ExportBody) => JSON.stringify({ ...a, reason: undefined }) === JSON.stringify({ ...b, reason: undefined });
     // 결과 모름 요청은 그 계정 정체에서만 이어받는다 — 정체가 바뀌었으면(D-056 epoch) 본문 · 키를 버린다(TP3003-03)
     const held = unclear && unclear.epoch === identityEpochNow() ? unclear : null;
@@ -722,9 +740,34 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             <label className="flex caption u-mb-12">
               <input type="checkbox" id="o-cover" checked={style.cover} onChange={(e) => setStyle((s) => ({ ...s, cover: e.target.checked }))} /> 표지에 버전·확정일·승인자 넣기
             </label>
+            {/* 부록(목업 75줄 o-apx · OUT-R05) — 넣지 않는 이유가 있으면 흐리게 + 이유(칸 title · 아래 줄, OUT-R03). 미리보기는 model.view, 만들기는 기존 out.export */}
+            <fieldset className="u-mb-12" id="o-apx" style={{ border: 0, padding: 0, marginLeft: 0, marginRight: 0 }}>
+              <legend className="caption">
+                <b>부록</b>
+              </legend>
+              {(
+                [
+                  ['rate', '표준 준수율 요약'],
+                  ['unmap', '미매핑 목록(표준 미준수 엔터티 · 속성)'],
+                ] as const
+              ).map(([k, l]) => {
+                const w = apxWhyOf(card, fmt, k);
+                return (
+                  <label key={k} className="flex caption" title={w || undefined}>
+                    <input type="checkbox" id={`o-apx-${k}`} checked={apx[k]} disabled={!!w} aria-describedby="o-apx-why" onChange={(e) => setApx((a) => ({ ...a, [k]: e.target.checked }))} /> {l}
+                  </label>
+                );
+              })}
+              <div className="caption muted" id="o-apx-why" role="status">
+                {apxWhyLineOf(card, fmt)}
+              </div>
+            </fieldset>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer, endedStep), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, step: endedStep, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer, endedStep), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, step: endedStep, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} polVer={compPolicy.ver ?? null} entRows={typeof compRows === 'string' ? compRows : compRows.ent} onEntRetry={retrySheet} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
+            </div>
+            <div className="prev u-mt-8" id="o-apx-prev" hidden={!apxOn.length}>
+              {apxOn.length ? <ApxPreview on={apxOn} comp={compQ.data} compError={!!compQ.error} unmap={typeof compRows === 'string' ? compRows : (compRows.unmap ?? 'loading')} onRetry={retrySheet} /> : null}
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -832,7 +875,7 @@ function piiColsOf(src: SheetSrc, ids: readonly string[] | null): SheetCols {
   };
 }
 
-function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; cols?: SheetCols | null; onColsRetry?: () => void; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void }) {
+function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; cols?: SheetCols | null; onColsRetry?: () => void; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void; polVer: number | null; entRows: SheetState | string[][]; onEntRetry: () => void }) {
   if (p.erd) {
     // 공식 ERD — 머리(표기 · 배치 · 용지) + 표제란(목업 P.erd · erdTitle)
     return (
@@ -861,7 +904,7 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
     const c = p.comp;
     return (
       <>
-        <div className="ph">{c ? complianceSummaryOf(c) : p.compError ? '표준 준수검사 결과' : p.compPending ? '불러오는 중…' : `표준 준수검사 결과 · ${p.verLabel}`}</div>
+        <div className="ph">{c ? cmpHeadOf(c, p.polVer) : p.compError ? '표준 준수검사 결과' : p.compPending ? '불러오는 중…' : `표준 준수검사 결과 · ${p.verLabel}`}</div>
         <table>
           <thead>
             <tr>
@@ -872,14 +915,37 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
           </thead>
           <tbody>
             {c ? (
-              <tr>
-                <td>이 영역 전체</td>
-                <td>{c.tot}</td>
-                <td>{c.bad}</td>
-                <td>{c.ex}</td>
-                <td>{c.na}</td>
-                <td>{c.rate === null ? '미산정' : `${c.rate}%`}</td>
-              </tr>
+              // 엔터티별(목업 P.cmp — 첫 6개, 모델 화면과 같은 complianceOf). 자료를 읽는 중 · 실패면 그 상태
+              p.entRows === 'error' ? (
+                <tr className="er none">
+                  <td colSpan={6} className="caption muted u-tc" role="alert">
+                    {failureSentence('엔터티별 준수율을 불러오지 못했습니다')}{' '}
+                    <button type="button" className="btn sm ghost" onClick={p.onEntRetry}>
+                      다시 시도
+                    </button>
+                  </td>
+                </tr>
+              ) : typeof p.entRows === 'string' ? (
+                <tr className="er none">
+                  <td colSpan={6} className="caption muted u-tc">
+                    불러오는 중…
+                  </td>
+                </tr>
+              ) : p.entRows.length === 0 ? (
+                <tr className="er none">
+                  <td colSpan={6} className="caption muted u-tc">
+                    {NO_ROWS}
+                  </td>
+                </tr>
+              ) : (
+                p.entRows.slice(0, PREVIEW_ROWS).map((r, i) => (
+                  <tr key={i}>
+                    {r.map((v, j) => (
+                      <td key={j}>{v}</td>
+                    ))}
+                  </tr>
+                ))
+              )
             ) : p.compError ? (
               <tr className="er none">
                 <td colSpan={6} className="caption muted u-tc" role="alert">
@@ -920,6 +986,68 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
           </tbody>
         </table>
       )}
+    </>
+  );
+}
+
+/**
+ * 부록 미리보기(목업 drawApx · BH-outputs-035) — 부록 A · B 머리(고른 차례) + 미매핑 표(6행까지). 준수율은 본문 미리보기와 같은 서버 준수율(모델 화면과 같은 계산),
+ * 미매핑은 고른 기준 모델의 rules complianceUnmapped — 그 수가 머리의 건수
+ */
+const UNMAP_HEAD = ['엔터티.속성', '물리명', '상태', '비고'] as const;
+function ApxPreview(p: { on: readonly ('rate' | 'unmap')[]; comp: Compliance | undefined; compError: boolean; unmap: SheetState | string[][]; onRetry: () => void }) {
+  const rows = typeof p.unmap === 'string' ? null : p.unmap;
+  const heads = p.comp ? apxHeadsOf(p.on, p.comp, rows?.length ?? 0) : null;
+  const wait = p.compError ? failureSentence('준수율을 불러오지 못했습니다') : '불러오는 중…';
+  return (
+    <>
+      {p.on.includes('rate') ? <div className="ph">{heads?.rate ?? wait}</div> : null}
+      {p.on.includes('unmap') ? (
+        <>
+          <div className="ph">{rows && heads ? heads.unmap : wait}</div>
+          <table>
+            <thead>
+              <tr>
+                {UNMAP_HEAD.map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {p.unmap === 'error' ? (
+                <tr className="er none">
+                  <td colSpan={4} className="caption muted u-tc" role="alert">
+                    {failureSentence('미매핑 목록을 불러오지 못했습니다')}{' '}
+                    <button type="button" className="btn sm ghost" onClick={p.onRetry}>
+                      다시 시도
+                    </button>
+                  </td>
+                </tr>
+              ) : !rows ? (
+                <tr className="er none">
+                  <td colSpan={4} className="caption muted u-tc">
+                    불러오는 중…
+                  </td>
+                </tr>
+              ) : rows.length === 0 ? (
+                <tr className="er none">
+                  <td colSpan={4} className="caption muted u-tc">
+                    미매핑 항목이 없습니다
+                  </td>
+                </tr>
+              ) : (
+                rows.slice(0, PREVIEW_ROWS).map((r, i) => (
+                  <tr key={i}>
+                    {r.map((v, j) => (
+                      <td key={j}>{v}</td>
+                    ))}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </>
+      ) : null}
     </>
   );
 }

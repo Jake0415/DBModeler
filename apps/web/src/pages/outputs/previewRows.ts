@@ -115,7 +115,7 @@ const secText = (v: unknown): string | null => {
 const attrVal = (a: AttrSnap, k: string): unknown => (k === 'type' ? (a.type == null ? null : typeStr(a)) : k === 'sec' ? secText((a as unknown as Rec).sec) : (a as unknown as Rec)[k]);
 
 /** 판정 extra — 본문 extra 위에 문서 표시(toDdlExtra)를 덮는다(worker judgedExtra와 같은 규칙) */
-function judgedExtra(m: PreviewModel): Extra | undefined {
+export function judgedExtra(m: PreviewModel): Extra | undefined {
   const doc = toDdlExtra({ entities: m.entities, relations: m.relations }) as Extra;
   const base = m.extra as Extra | undefined;
   if (!Object.keys(doc).length) return base;
