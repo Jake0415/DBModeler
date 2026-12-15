@@ -1667,3 +1667,4 @@
 | F-1666 | [TP5301-x] apps/api systemLifeAddColumn(404) — 앱 openapi 문서의 성공 응답에 조각(model-w2)의 ETag 머리가 빠짐(301 작업자 발견 — model-w2-contract 머리 대조를 301 operation 2개만으로 한정). 앱 문서에 ETag 머리 선언 + 계약 시험 머리 대조를 model-w2 전체로 | 중간 | BE | T-P5-406 전(214 배정 때 함께) |
 | F-1667 | [TP5210-09] apps/web/src/pages/db-catalog/ArchivePage.tsx:34 — 이전 방문의 보관 조회 403이 조회 캐시에 남아 있으면 탭을 다시 열 때 구독 이벤트만으로 접근 거부 화면이 고정될 수 있음. 새로 발생한 403에만 반응하게(210 재리뷰 1, 중간). | 중간 | FE | T-P5-214와 함께 |
 | F-1668 | [TP5403-08] apps/collab/src/batch/run.ts:287 — 대상 문서 쓰기 차례를 잡은 채 원본 문서 조회(readExtraDocs) 대기에 묶음의 남은 기한 · 종료 신호가 적용되지 않아 후속 쓰기가 지연될 수 있음. 남은 기한과 AbortSignal 적용(403 재리뷰 3, 중간). | 중간 | 공동 편집 | T-P5-214 |
+| F-1669 | [TP5301 작업자 발견] apps/worker/src/outputs/generators.ts:69 — 준수검사 속성별 시트의 상태 'bad'가 ST_LABEL에 없어 글자 'bad' 그대로 나옴. 목업 · 준수율 화면 문구로 이름표 추가(301 수정 2 보고). | 낮음 | BE | T-P5-302와 함께 |
