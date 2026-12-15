@@ -62,9 +62,10 @@ export class DictCompareService {
 
   /** 시점 풀기 → (a, b] 반영 행 읽기 → 범위 밖 시스템 코드 가리기 → rules dictCompare */
   private async run(actor: Actor, rawA: unknown, rawB: unknown, verb: CompareVerb) {
-    // ‘지금’은 요청마다 한 번 — 밀리초 시계의 그 밀리초 끝(…999µs)까지. 요청 전에 반영된 같은 밀리초 안의 행이 빠지지 않고, 응답 값 · 판정 · SQL 상한이 같은 값(TP5301-05)
+    const publications = await loadPublications(this.db);
+    // 조회 중 새 공표가 기본 A가 될 수 있어 ‘지금’은 조회 직후 한 번 구한다. 응답 · 판정 · SQL 상한 모두 그 밀리초 끝(…999µs)까지(TP5301-05 · 06)
     const nowUs = BigInt(Date.now()) * 1000n + 999n;
-    const points = comparePoints(await loadPublications(this.db), nowUs);
+    const points = comparePoints(publications, nowUs);
     const a: DictComparePoint = resolvePoint(rawA === undefined ? defaultPointA(points) : rawA, 'a', points, verb);
     const b: DictComparePoint = resolvePoint(rawB === undefined ? 'now' : rawB, 'b', points, verb);
     // 시각 판정 · (A, B] 거르기 · 순서는 마이크로초(TP5301-05). a ≥ b면 rules dictCompare가 why(빈 결과)를 준다
