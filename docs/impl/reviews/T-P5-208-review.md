@@ -31,3 +31,14 @@
   실행하지 않았습니다. F-1642는 후속입니다.
 
 판정(조정자): 막는 실패 2(TP5208-02 · 03 남음) → 수정 2([T-P5-208-fix2](../specs/T-P5-208-fix2.md), opus-5-5 medium). 수정 2 커밋 bf006c3f → 재리뷰 2(Sol medium).
+
+## 재리뷰 2 (2026-12-15, gpt-6.2-sol medium) — 커밋 bf006c3f
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+- **[TP5208-02] 고쳐짐** · [ddl-parse.ts:868](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-110/packages/rules/src/ddl-parse.ts:868) · 여러 파일에서 첫 스키마를 명시하거나 생략해도 양방향으로 같은 테이블에 `ALTER`, `COMMENT`, FK가 연결됩니다.
+- **[TP5208-03] 고쳐짐** · [dbcat.openapi.json:2721](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-110/packages/api-client/contract/fragments/dbcat.openapi.json:2721) · 저장과 미리보기 설명 모두 C3 §2-3 및 D-167에 맞게 DDL 판을 `fmt = ddl`로 명시합니다.
+
+`defaultSchema`를 주지 않는 101·104 호출의 테이블 조회와 `checkFks` 판정은 기존 동작과 같습니다. 수정 2 커밋 `bf006c3f`에서 관련 Vitest 5개 파일을 스레드 방식으로 실행해 107개 통과, 실패와 건너뜀은 각각 0개였습니다.
+
+판정(조정자): 통과 → 병합 e8d11161. 병합 뒤 G4에서 apps/api 계약 대조 시험 6건 실패 → [D-168](../decisions/D-168-p5-208-g4-209-path.md).

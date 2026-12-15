@@ -2088,6 +2088,34 @@ export type DataType = {
 };
 
 /**
+ * 보관 원천 — 시스템 목록에 없는 코드(영구 삭제 끝)의 원천. 고르기 글 = domain dbcatArchiveLabel(‘<시스템 이름>(<코드>) · 환경 · 스키마’)
+ */
+export type DbcatArchivedSource = {
+    /**
+     * 영구 삭제일(dbcat.sources.archived_at)
+     */
+    archivedAt: string;
+    dbms: DbcatDbms;
+    env: DbcatEnv;
+    id: string;
+    lastSnap: DbcatSnapRef | null;
+    schemas: Array<string>;
+    snapCount: number;
+    /**
+     * 영구 삭제 때 남긴 시스템 이름 사본(dbcat.sources.sys_name_snapshot)
+     */
+    sysName: string;
+    systemCode: string;
+};
+
+/**
+ * 없으면 빈 목록 — 화면 ‘보관된 카탈로그가 없습니다’
+ */
+export type DbcatArchivedSourceList = {
+    items: Array<DbcatArchivedSource>;
+};
+
+/**
  * ddl.html ‘DBMS 비교’ 패널(05-c2 §7) — 이 업무 영역을 고른 원천(없으면 dbcatPickSource)의 최신 판과 고른 기준(확정본 · 작업본)으로 비교(이 영역 테이블만). rows = 다른 행 앞 6개. 판이 없으면 snapshotId null(‘수집한 판이 없습니다’)
  */
 export type DbcatAreaSummary = {
@@ -2255,12 +2283,156 @@ export type DbcatGate = {
     why: string | null;
 };
 
+export type DbcatImportCounts = {
+    add: number;
+    /**
+     * 관계 없이 속성에 ‘FK 후보’ 표시만 한 FK
+     */
+    fkOnly: number;
+    out: number;
+    rels: number;
+    skip: number;
+};
+
 /**
- * 종류 → 파일 이름(판별된 것만)
+ * 가져오기 표시 판정(C3 §1 3단) — role=false: dbcat.import 역할 없음 → 고르기 칸 · [모델로 가져오기] 숨김 + 안내(domain DBCAT_IMPORT_WHY.role). role=true · why 있음: 담당 밖 시스템 · 사용 중지 · 최신 판 아님 · 가져올 영역 없음 → 흐리게 + why. role=true · why=null: 가져올 수 있음
+ */
+export type DbcatImportGate = {
+    role: boolean;
+    why: string | null;
+};
+
+/**
+ * domain DbcatImportParent — 테이블 · 관계는 스키마.테이블로 식별(같은 이름이 다른 스키마에 있어도 부모를 잘못 잇지 않게)
+ */
+export type DbcatImportParent = {
+    /**
+     * kind entity — 그 영역의 기존 엔터티 id
+     */
+    id: string | null;
+    /**
+     * kind table — 함께 가져오는 테이블 ‘스키마.테이블’
+     */
+    key: string | null;
+    kind: 'table' | 'entity';
+};
+
+/**
+ * 가져오기 계획(저장하지 않음) — 기존 테이블 · 관계는 바꾸지 않고 추가만(RV-R01 DDL 가져오기와 같은 규칙)
+ */
+export type DbcatImportPlan = {
+    areaId: string;
+    areaName: string;
+    counts: DbcatImportCounts;
+    rels: Array<DbcatImportPlanRel>;
+    /**
+     * 그 버전 저장본 rev — 실행 요청에 그대로
+     */
+    rev: number;
+    /**
+     * 계획 서명(domain dbcatImportSig — 원천 · 판 · 시스템 · 영역 · 버전 · rev · 테이블별 판정 · 관계 부모). 실행 요청에 그대로
+     */
+    sig: string;
+    snapshotId: string;
+    sourceId: string;
+    /**
+     * 판 원천의 시스템(요청이 아니라 판에서 정함)
+     */
+    systemCode: string;
+    tables: Array<DbcatImportPlanTable>;
+    /**
+     * 대상 영역 작업 중 버전
+     */
+    ver: number;
+};
+
+export type DbcatImportPlanRel = {
+    child: string;
+    /**
+     * 식별 = FK 컬럼이 모두 PK
+     */
+    ident: boolean;
+    /**
+     * FK 제약 이름
+     */
+    k: string;
+    /**
+     * 필수 = FK 컬럼이 모두 필수
+     */
+    mandatory: boolean;
+    parent: DbcatImportParent;
+};
+
+export type DbcatImportPlanTable = {
+    cm: string;
+    cols: number;
+    key: string;
+    s: string;
+    t: string;
+    verdict: DbcatImportVerdict;
+    /**
+     * 건너뜀 · 뺌 이유 — 같은 물리명이 열람 밖 영역이면 영역 이름 대신 ‘열람 권한 밖의 업무 영역’(domain DBCAT_IMPORT_WHY.hiddenArea)
+     */
+    why: string | null;
+};
+
+export type DbcatImportPreviewRequest = {
+    /**
+     * 대상 업무 영역 — 판 원천의 시스템 소속 · 사용 중이어야 한다(아니면 422 DBCAT_AREA_MISMATCH)
+     */
+    areaId: string;
+    /**
+     * 고른 테이블 ‘스키마.테이블’(판의 원래 철자). 비면 422 DBCAT_IMPORT_EMPTY
+     */
+    tables: Array<string>;
+};
+
+export type DbcatImportRequest = {
+    /**
+     * 대상 업무 영역 — 판 원천의 시스템 소속 · 사용 중이어야 한다(아니면 422 DBCAT_AREA_MISMATCH)
+     */
+    areaId: string;
+    rev: number;
+    sig: string;
+    /**
+     * 고른 테이블 ‘스키마.테이블’(판의 원래 철자). 비면 422 DBCAT_IMPORT_EMPTY
+     */
+    tables: Array<string>;
+};
+
+export type DbcatImportResult = {
+    areaId: string;
+    /**
+     * model.change_batches(kind import_dbcat) — 가져오기 묶음 id(만든 엔터티 · 속성 · 관계 · 보기에 단다)
+     */
+    changeBatchId: string;
+    counts: DbcatImportCounts;
+    /**
+     * model-imports 이력 한 건(kind dbcat) — modelImportsGet · modelImportsUndo로 이어진다
+     */
+    importId: string;
+    ver: number;
+    /**
+     * domain dbcatImportViewName — ‘가져온 테이블 (DB 카탈로그 <판>)’
+     */
+    viewName: string;
+};
+
+/**
+ * domain DBCAT_IMPORT_VERDICTS — 추가 · 건너뜀(같은 시스템 어느 영역의 작업본 · 확정본에 같은 물리명, 대소문자 무시) · 뺌(뷰 · 구체화 뷰 · 제외 규칙)
+ */
+export type DbcatImportVerdict = 'add' | 'skip' | 'out';
+
+/**
+ * 종류 → 파일 이름(판별된 것만). DDL 미리보기는 ddl 하나
  */
 export type DbcatKinds = {
     columns?: string;
     cons?: string;
+    /**
+     * DDL 읽기 — 읽은 파일 이름(‘, ’로 이음)
+     */
+    ddl?: string;
     tables?: string;
 };
 
@@ -2359,15 +2531,20 @@ export type DbcatOutputList = {
 };
 
 /**
- * 이 계정 · 이 시스템의 표시 판정. view 없음은 403(화면 대신 ‘볼 권한 없음’ 안내). collect 없음 = 수집 버튼 흐리게 + 이유(숨김 아님). source 없음(false) = [원천 관리] 숨김
+ * 이 계정 · 이 시스템의 표시 판정. view 없음은 403(화면 대신 ‘볼 권한 없음’ 안내). collect 없음 = 수집 버튼 흐리게 + 이유(숨김 아님). source 없음(false) = [원천 관리] 숨김 · import = 모델로 가져오기 표시(DbcatImportGate) · archive = [삭제한 시스템 보관] 보임(T-P5-208)
  */
 export type DbcatPerms = {
+    /**
+     * dbcat.archive(Admin · 감리) — false면 머리의 [삭제한 시스템 보관] 숨김
+     */
+    archive: boolean;
     collect: DbcatGate;
+    import: DbcatImportGate;
     source: boolean;
 };
 
 /**
- * 미리보기(저장하지 않은 읽기 결과). CSV만이면 올리기 응답에서 바로 ready, 엑셀(.xlsx)이 있으면 reading → worker가 시트를 행 배열로 바꿔 domain dbcatParseRows(CSV와 같은 막음/경고)로 판정 → ready · failed. ok · counts · diff는 ready 전에는 null. fingerprint = 만든 때의 원천 id · 스키마 지문(domain dbcatFingerprint) — 판 저장 요청에 그대로 보낸다
+ * 미리보기(저장하지 않은 읽기 결과). CSV만이면 올리기 응답에서 바로 ready, 엑셀(.xlsx)이 있으면 reading → worker가 시트를 행 배열로 바꿔 domain dbcatParseRows(CSV와 같은 막음/경고)로 판정 → ready · failed. ok · counts · diff는 ready 전에는 null. fingerprint = 만든 때의 원천 id · 스키마 지문(domain dbcatFingerprint) — 판 저장 요청에 그대로 보낸다 · method = ddl이면 .sql · .ddl을 @neodb/rules dbcatDdlParse로 읽은 결과(kinds.ddl = 파일 이름, 데이터 모양은 CSV 판과 같고 행 수 · 통계 칸만 빔, 저장하면 판 fmt = ddl — C3 §2-3 · D-167)
  */
 export type DbcatPreview = {
     blocks: Array<string>;
@@ -2380,6 +2557,10 @@ export type DbcatPreview = {
     fingerprint: string;
     id: string;
     kinds: DbcatKinds;
+    /**
+     * 읽은 방식 — file = CSV · 엑셀(domain dbcatParse), ddl = .sql · .ddl(@neodb/rules dbcatDdlParse — T-P5-101 파서). 판의 method로 그대로 저장된다
+     */
+    method: 'file' | 'ddl';
     ok: boolean | null;
     prevSnapshotId: string | null;
     sourceId: string;
@@ -2427,7 +2608,10 @@ export type DbcatSnapshot = {
     collectedByName: string | null;
     counts: DbcatCounts;
     files: Array<DbcatFileMeta>;
-    fmt: 'v1';
+    /**
+     * 판 형식(domain DBCAT_SNAPSHOT_FMTS · dbcatSnapshotFmt) — 파일 · 접속 판 v1, DDL 판(method ddl) ddl(C3 §2-3). DB snapshots_fmt_ck가 method ddl ⇔ fmt ddl을 지킨다
+     */
+    fmt: 'v1' | 'ddl';
     id: string;
     method: 'file' | 'ddl' | 'conn';
     seq: number;
@@ -6222,9 +6406,9 @@ export type ModelImport = {
     fileSha256: string;
     id: string;
     /**
-     * domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문)
+     * domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)
      */
-    kind: 'model_def' | 'ddl';
+    kind: 'model_def' | 'ddl' | 'dbcat';
     progress: number;
     rev: number;
     status: ImportStatus;
@@ -6302,9 +6486,9 @@ export type ModelImportHistoryEntry = {
     fileName: string;
     id: string;
     /**
-     * 가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL)
+     * 가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)
      */
-    kind: 'model_def' | 'ddl';
+    kind: 'model_def' | 'ddl' | 'dbcat';
     status: 'applied' | 'undone';
     tables: number;
     undoable: boolean;
@@ -15473,6 +15657,10 @@ export type DbcatCreatePreviewErrors = {
      */
     415: ApiError;
     /**
+     * 오류 — DBCAT_MIXED_FORMAT
+     */
+    422: ApiError;
+    /**
      * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
@@ -15665,7 +15853,7 @@ export type DbcatSaveSnapshotErrors = {
      */
     415: ApiError;
     /**
-     * 오류 — DBCAT_BLOCKED
+     * 오류 — DBCAT_BLOCKED · DBCAT_DDL_INVALID
      */
     422: ApiError;
     /**
