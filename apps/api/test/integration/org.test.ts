@@ -219,7 +219,8 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
 
   describe('높은 역할 부여 확인(R-03 · D-017)', () => {
     it('[R-03][BH-approvals-152] 받는 사람은 자기 역할을 확인할 수 없다(self_target) · 확인되면 역할 적용 + 받는 사람 세션 끝남(sess_rev)', async () => {
-      const r = await req('PATCH', '/users/town2', { who: 'tadm', body: { roles: ['owner', 'da'] } });
+      // F-1496 · T-P5-002 — owner + da는 위험한 겸임이라 새로 생기면 사유(riskyWhy)가 필수다
+      const r = await req('PATCH', '/users/town2', { who: 'tadm', body: { roles: ['owner', 'da'], riskyWhy: '시험 — 역할 확인 흐름' } });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toMatchObject({ adminRequest: { kind: 'role_grant' }, user: { roles: ['owner'], pendingRoles: ['da'] } });
       const id = (r.body.adminRequest as { id: string }).id;

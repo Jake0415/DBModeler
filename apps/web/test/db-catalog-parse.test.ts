@@ -7,13 +7,13 @@ const SRC = { id: 'SRC-ERP-OP', dbms: 'Oracle' as const, schemas: ['ERP'] };
 const parse = (files: { name: string; text: string }[]) => dbcatParse(files.map((f) => ({ name: f.name, size: Buffer.byteLength(f.text), text: f.text })), SRC);
 
 describe('BH-db-catalog-034 시험 CSV — 실제 파서 건수', () => {
-  it('기본 세 파일은 대소문자 경고가 없다', () => {
+  it('[BH-db-catalog-034] 기본 세 파일은 대소문자 경고가 없다', () => {
     const r = parse(dbcatBaseCsv('ERP'));
     expect(r.blocks).toEqual([]);
     expect(r.warns.filter((w) => w.k === BH034_WARN.k)).toEqual([]);
   });
 
-  it('CI_T · ci_t — 막음 없음, 대소문자 경고는 테이블 묶음 · 컬럼 묶음 각 1(모두 2 — 목업 dbcat.js와 같음)', () => {
+  it('[BH-db-catalog-034] CI_T · ci_t — 막음 없음, 대소문자 경고는 테이블 묶음 · 컬럼 묶음 각 1(모두 2 — 목업 dbcat.js와 같음)', () => {
     const r = parse(dbcatBh034Csv('ERP'));
     expect(r.ok).toBe(true);
     expect(r.blocks).toEqual([]);

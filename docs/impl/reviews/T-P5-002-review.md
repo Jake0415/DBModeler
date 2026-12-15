@@ -29,3 +29,34 @@
 
 - 판정: 치명 1 · 높음 8 → 수정 1(opus-5-5 medium, t-p3-104). TP5002-07은 마이그레이션 없이 BE에서 처리 — 저장용 라벨은 그대로 두되 응답 · 감사에서 빈 값으로 돌려줌(제약 완화는 F-1599). TP5002-09는 화면 토스트가 아직 없으므로(FE 이어받을 것) E2E 태그를 API 단언 범위로 바로잡고 화면 단언은 F-1600. TP5002-10 → F-1598, TP5002-11 → F-1601.
 - 보고의 단위 실패 10건(idempotency-heartbeat 9 · auth.login 1): main에서 22/22 통과, worktree에서 재현 — 두 시험은 이번 변경과 무관한 패키지만 가져옴. 리뷰어도 귀속 근거 없음. worktree 환경으로 보고 병합 뒤 G4에서 확인.
+
+## 수정 1 — e3b34f00 (opus-5-5 medium) — 치명 1 · 높음 8 고침 보고. 통합 227 · E2E 1 통과, api 단위 10 실패(1회차와 같은 환경 문제).
+
+## 재리뷰 1 — e3b34f00 (gpt-6.2-sol · medium, 2026-12-15)
+
+• 치명 0 · 높음 2 · 중간 0 · 낮음 0
+  [TP5002-07] 높음 · apps/api/src/org/org-store.ts:95 · RoleChangeRejectBody가 허용하는 {"why":"(사유 없음)"}을 보내면 거
+  절 응답·목록·상세에서 실제 입력이 빈 문자열로 바뀝니다. 사유 생략과 같은 문구를 직접 입력한 경우를 저장 단계에서 구분하
+  세요.
+  [TP5002-08] 높음 · apps/api/src/home/home.service.ts:167 · 열람 가능한 진행 중 공통표준 신청도 일괄 제외해 중복·참조 문
+  제가 blocks에 빠집니다. BH-home-040의 목업 docs/ux/mockups/home.html:191에 맞춰 공통표준 검사 모드로 집계하세요.
+  TP5002-01~06·09는 diff에서 수정 확인했습니다. 계약 시험 8건 통과. Docker 연결 권한 제한으로 통합·E2E 시험은 재실행하지
+  못했습니다.
+
+- 판정: 08 = 이전 지적 미해결 → 수정 2(opus-5-5 medium, t-p3-104). 07 = 이번 수정이 만든 새 경계 사례지만 글자 그대로 ‘(사유 없음)’ 입력은 가능성이 매우 낮고 F-1599로 근본 해결 → 조정자 판단으로 막는 실패에서 제외, F-1606.
+
+## 수정 2 — 9e27a480 (opus-5-5 medium) — TP5002-08 고침 보고.
+
+## 재리뷰 2 — 9e27a480 (gpt-6.2-sol · medium, 2026-12-15)
+
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+  [TP5002-08] 해결 · apps/api/src/home/home.service.ts:165 · 열람 가능한 진행 중 공통표준 신청의 중복·참조 문제를 공통표
+  준 검사 모드로 홈 blocks에 집계합니다. 열람 범위 밖 신청은 집계 전에 제외됩니다.
+  검증 환경 · apps/api/test/integration/p5-002-misc.test.ts:207 · 시험은 중복 집계, 형식 규칙 제외, 열람 범위 밖 신청 제
+  외를 단언합니다. 컨테이너 런타임을 찾지 못해 지정 시험은 실행되지 않았습니다.
+
+- 판정: 통과 → 병합.
+
+## G4 실패(병합 60d1b3ae · 2026-12-15) — build · typecheck 2(apps/web/test candidates/server.ts · fixtures.ts — 생성 타입의 새 필수 칸) · vitest 4(api-client p5-001-contract 2 · real-contract 1 · dict-fragment 1 — 구현 뒤 동기화 안 됨) → 병합 되돌림(main reset, push 전 — 백업 backup/main-002merge-g4fail). 수정 3(Codex gpt-6.2-astra high, D-153) — specs/T-P5-002-fix3.md(main 합치기 + web 시험 데이터 · api-client 시험 조정자 예외).
+
+## 수정 3 — 92868e6c (Codex gpt-6.2-astra high) — main 합침(2bf6131f, 라우트 242) · web 시험 데이터 2 · api-client 계약 시험 4 동기화. 조정자 diff 확인: p5-001-contract는 '앱 문서에 없음' → '앱 문서 정의가 조각과 같음'(경로 · 권한 · 오류 · 요청 · 응답 · 필수)으로 강화 — 약해진 단언 없음. 재리뷰 대신 병합 G4로 확인(조정자 판정).

@@ -12,6 +12,7 @@
     { "operationId": "authSsoStart", "method": "GET", "path": "/api/v1/auth/sso/start", "perm": "@public", "reason": "로그인 전 흐름 — SSO 시작(흐름 행 · 흐름 쿠키를 만들고 IdP로 보낼 주소를 준다)" },
     { "operationId": "eventsSubscribe", "method": "GET", "path": "/api/v1/events", "perm": "@session", "reason": "자기 자신 대상 — 실시간 구독(세션 사용자에게 온 이벤트만 보내고 열람을 다시 판정, 경로 · 쿼리 값 없음 · Last-Event-ID는 자기 알림의 이어받기 위치)" },
     { "operationId": "exportsRenderInput", "method": "GET", "path": "/api/v1/exports/{id}/render-input", "perm": "@public", "reason": "토큰 전용 — worker 헤드리스 인쇄 화면이 세션 없이 서명 일회 렌더 토큰(rt, 120초 · 첫 사용 때 소비)으로 그 산출물 작업 하나의 렌더 입력만 읽는다(D-095 ③)" },
+    { "operationId": "homeGetSummary", "method": "GET", "path": "/api/v1/home/summary", "perm": "@session", "reason": "자기 자신 대상 — 내 홈 집계(모든 수는 부른 사람이 볼 수 있는 것만 · 경로에 id 없음)" },
     { "operationId": "iamCheckMyMail", "method": "GET", "path": "/api/v1/me/profile/mail-check", "perm": "@session", "reason": "자기 자신 대상 — 이 이메일을 다른 사용자가 쓰는지 예/아니오만(나는 빼고, 누가 쓰는지는 싣지 않는다)" },
     { "operationId": "iamEndMyDelegation", "method": "POST", "path": "/api/v1/me/delegation/end", "perm": "@session", "reason": "자기 자신 대상 — 내 열린 위임 끝내기(쿼리 delegationId + If-Match — 내 위임이 아니면 404)" },
     { "operationId": "iamEndMySession", "method": "POST", "path": "/api/v1/me/sessions/end", "perm": "@session", "reason": "자기 자신 대상 — 내 세션 하나 끝내기(쿼리 sessionId — 내 세션이 아니면 404, 서비스가 세션 사용자로 다시 거른다)" },

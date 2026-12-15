@@ -75,9 +75,22 @@ describe('T-P5-001 계약 조각 — 계약 검사 · 경로 · 권한', () => {
     // 사용자 ID 경로와 겹치지 않게 시스템 목록은 /users 밖(‘system-options’도 유효한 로그인 ID 꼴이다)
     expect(Object.keys(IAM.paths).filter((p) => /^\/api\/v1\/users\/[a-z]/.test(p))).toEqual([]);
   });
-  it('[F-1508] 이미 앱 문서에 있는 경로 · operationId와 겹치지 않는다', () => {
-    const appOps = new Set(Object.values(opsOf(APP)).map((o) => o.operationId));
-    for (const id of Object.keys(ops)) expect(appOps.has(id), id).toBe(false);
+  it('[F-1508] 앱 문서의 여섯 operation은 경로 · 메서드 · 권한 · 요청 · 응답이 조각과 같다', () => {
+    const appOps = opsOf(APP);
+    expect(Object.keys(ops)).toHaveLength(6);
+    for (const [id, fragment] of Object.entries(ops)) {
+      const actual = appOps[id];
+      expect(actual, id).toBeDefined();
+      expect(actual!.at, id).toBe(fragment.at);
+      expect(actual!['x-perm'], id).toEqual(fragment['x-perm']);
+      expect([...actual!['x-errors']].sort(), id).toEqual([...fragment['x-errors']].sort());
+      expect(actual!.parameters, id).toEqual(fragment.parameters);
+      expect(actual!.requestBody, id).toEqual(fragment.requestBody);
+      for (const [status, response] of Object.entries(fragment.responses)) {
+        expect(actual!.responses[status]?.content?.['application/json']?.schema, `${id} ${status}`)
+          .toEqual(response.content!['application/json']!.schema);
+      }
+    }
   });
 });
 
@@ -133,17 +146,22 @@ describe('[F-1507][F-1508][F-1496][F-1529][F-1531][F-1273] 이미 있는 operati
     expect(adds.length).toBeGreaterThanOrEqual(14);
     for (const t of adds) expect(target(t), t).toBeDefined();
   });
-  it('더하는 칸 이름은 대상에 아직 없다(같은 이름으로 덮지 않는다)', () => {
+  it('앱 문서에 더한 칸의 정의 · 필수 여부와 감사 질의 매개변수가 조각과 같다', () => {
     const S = IAM.components.schemas;
     for (const [n, names] of [['UserStopInfo', ['stopWhy', 'stoppedAt', 'stoppedBy']], ['RiskyWhy', ['riskyWhy']], ['RoleRequestDone', ['roleRequestDone']], ['CandidateMine', ['mine']]] as const) {
       for (const t of S[n]!['x-adds-to']!) {
-        const props = (target(t) as Schema).properties ?? {};
-        for (const k of names) expect(props[k], `${t} ${k}`).toBeUndefined();
+        const actual = target(t) as Schema;
+        for (const k of names) {
+          expect(actual.properties![k], `${t} ${k}`).toBeDefined();
+          expect(actual.properties![k], `${t} ${k}`).toEqual(S[n]!.properties![k]);
+          expect((actual.required ?? []).includes(k), `${t} ${k}`).toBe((S[n]!.required ?? []).includes(k));
+        }
       }
     }
-    const auditParams = ((target('openapi.json#/paths/~1api~1v1~1audit~1events/get') as Op).parameters ?? []).map((p) => p.name);
-    expect(auditParams).not.toContain('act');
-    expect(auditParams).not.toContain('target');
+    for (const name of ['AuditAct', 'AuditTarget']) {
+      const { 'x-adds-to': targets, ...parameter } = IAM.components.parameters![name]!;
+      for (const t of targets!) expect((target(t) as Op).parameters, t).toContainEqual(parameter);
+    }
   });
   it('[BH-settings-122][TP5001-03] 관리 변경 거절 본문은 요청 종류별 — role_change는 why 선택(RoleChangeRejectBody), 그 밖은 org AdminRequestRejectBody 그대로(why 필수)', () => {
     const rule = IAM.components.schemas.AdminRequestRejectByKind as Schema & { 'x-body-by-kind': Record<string, string> };

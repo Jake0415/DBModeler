@@ -4,10 +4,10 @@ import { fakeAuth } from '../authServer';
 import type { Responder } from '../render';
 
 export const std = { id: 'W-C1', kind: 'word', src: 'common', name: '수신자', abbr: 'RCVR' } as const;
-export const cand = (o: Partial<CandidateDetail> & Pick<Candidate, 'here'> = {}): CandidateDetail & Candidate => ({
+export const cand = (o: Partial<CandidateDetail & Candidate> = {}): CandidateDetail & Candidate => ({
   id: 'c1', rev: 1, kind: 'word', name: '수령자', abbr: '', state: 'open', placeCount: 1, createdAt: '2026-12-01T00:00:00Z', createdBy: { id: 'tmod', name: '김모델' }, doc: null, similar: null, why: '',
   places: [{ areaId: 'A1', areaName: '고객', systemName: '고객시스템', ver: 1, entId: 'e1', entName: '고객기본', attrId: 'a1', attrName: '수령자명', by: { id: 'tmod', name: '김모델' }, at: '2026-12-01T00:00:00Z' }],
-  requesters: [{ id: 'tmod', name: '김모델' }], openRequest: null, closed: null, ...o,
+  requesters: [{ id: 'tmod', name: '김모델' }], openRequest: null, closed: null, mine: false, ...o,
 });
 type Reply = { status: number; body?: unknown } | 'network';
 

@@ -158,7 +158,8 @@ test('[BH-import-excel-095][BH-import-excel-063][BH-import-excel-061][BH-import-
   await expect(sumV(page).nth(1)).toHaveText(/^3\s*\(오류 2 · 함께 막힘 1\)$/);
   await expect(sumV(page).nth(1)).toHaveClass(/\bbad\b/);
   // 카드 수치(목업 436 counts · 453 xi-sum): 만들 관계 0 · 막는 오류 = 파일 오류 0 + 막힌 동안 행 오류(타입 빈 NT_ID · 중복 DUP_ID) 2 · 경고 0
-  //   (컬럼 카드는 제품 결함 — 아래 fixme ‘막힌 동안 컬럼 카드’)
+  //   컬럼 = 이미 있지 않은 테이블 전부의 컬럼 3(목업 449 cols — 아래 ‘막힌 동안 컬럼 카드’ 시험도)
+  await expect(sumV(page).nth(2)).toHaveText('3');
   await expect(sumV(page).nth(3)).toHaveText('0');
   await expect(sumV(page).nth(4)).toHaveText('2');
   await expect(sumV(page).nth(4)).toHaveClass(/\bbad\b/);
@@ -203,11 +204,19 @@ test('[BH-import-excel-095][BH-import-excel-063][BH-import-excel-061][BH-import-
 });
 
 test('[BH-import-excel-049] 막는 오류 — tmodin: 막힌 동안 컬럼 카드 = 새 테이블 전부의 컬럼 수 3(목업 449 cols)', async ({ page, accountAuth }) => {
-  test.fixme(true, '제품 결함(T-P5-106 수정 2 보고): 막힌 동안 ‘컬럼’ 카드가 1(가져올 수 있는 OK_M만) — 목업 import-excel.html 449 cols는 이미 있지 않은 테이블 전부(OK_M 1 · NOTYPE_M 1 · DUP_M 1 — 같은 물리명 컬럼은 하나, 목업 335)의 컬럼 수 3');
+  // 목업 449 cols = 이미 있지 않은 테이블 전부(OK_M 1 · NOTYPE_M 1 · DUP_M 1 — 같은 물리명 컬럼은 하나, 목업 335)의 컬럼 수.
+  // 자료는 이 시험만의 것(F-1572) — 파일명 · 영역명 · 테이블 접두사를 앞 시험(E2E오류 · E2E303B)과 나눠 시스템 테이블명 중복(목업 624)에 걸리지 않게
   test.setTimeout(120_000);
+  const p = `E2E303C${Math.floor(Math.random() * 9000 + 1000)}`;
   await open(page, accountAuth, 'tmodin');
-  await toPreview(page, 'E2E오류.xlsx', await defXlsx(badRows()));
-  await expect(sumK(page).nth(2)).toHaveText('컬럼');
+  await toPreview(page, `${p}컬럼.xlsx`, await defXlsx(badRows(p)), `${p}컬럼`);
+  // 시스템 테이블명 중복 없이 행 오류로만 막힘(새 영역 막힌 테이블 2)
+  await expect(page.locator('#xi-state .badge')).toHaveText(['막힌 테이블 2 — 빼고 가져오기를 고르거나 고쳐 올리기']);
+  await expect(sumK(page)).toHaveText(['등록 가능', '제외', '컬럼', '만들 관계', '막는 오류', '경고']);
+  await expect(sumV(page).nth(2)).toHaveText('3');
+  // 빼고 가져오기를 골라도 컬럼 카드는 그대로(이미 있지 않은 테이블 전부)
+  await page.locator('#xi-skipbad').check();
+  await expect(sumV(page).nth(0)).toHaveText('1');
   await expect(sumV(page).nth(2)).toHaveText('3');
 });
 

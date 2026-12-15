@@ -7,7 +7,7 @@ import { sys } from './catalogServer';
 import { renderApp } from './render';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
-const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+const $$ = (s: string, root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>(s)];
 const text = (s: string) => $(s)?.textContent ?? '';
 const toasts = () => text('#toasts');
 const loc = () => screen.getByTestId('location').textContent ?? '';
@@ -126,6 +126,7 @@ describe('머리 · 권한 · 탭', () => {
     expect(text('#dc-src')).toBe('원천 없음');
     expect($<HTMLSelectElement>('#dc-src')!.disabled).toBe(true);
     expect(pane()).not.toContain('원천은 Admin이 만듭니다');
+    expect(dim('#dc-srcnew')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: '원천 만들기' }));
     await waitFor(() => expect(text('#pn-dc')).toContain('새 원천'));
     cleanup();
@@ -150,6 +151,25 @@ describe('머리 · 권한 · 탭', () => {
     const g = document.getElementById(b.getAttribute('aria-controls')!)!;
     expect(g.textContent).toContain('보기만 — 수집은 Admin · 그 시스템 담당 DA · 담당 모델러');
     expect(g.textContent).toContain('수집한 DB 구조(판)');
+    // F-038 — 보기 전용 안내에는 수집 단계(추출 SQL · CSV 올리기 · 판 저장)가 없고 보기 순서만(F-1588)
+    const steps = $$('.pg-steps li', g).map((li) => li.textContent ?? '');
+    expect(steps.length).toBe(3);
+    expect(steps.join(' ')).not.toMatch(/추출 SQL|CSV|판으로 저장/);
+    expect(steps[0]).toContain('[수집 이력]');
+  });
+  it.each([
+    ['tda', true],
+    ['tda2', false],
+  ] as const)('[BH-db-catalog-041] 화면 안내는 그 시스템의 수집 권한으로 고름 — %s(담당 밖 DA면 보기만 · 수집 단계 없음, 담당 DA면 수집 단계)(F-1588 · F-038)', async (who, ro) => {
+    renderApp('/db-catalog?system=RQMS', fakeDbcat(who).responder);
+    await ready();
+    const b = within($('.page-header')!).getByRole('button', { name: /화면 안내/ });
+    fireEvent.click(b);
+    const g = document.getElementById(b.getAttribute('aria-controls')!)!;
+    const steps = $$('.pg-steps li', g).map((li) => li.textContent ?? '').join(' ');
+    expect(g.textContent?.includes('보기만 — 수집은 Admin · 그 시스템 담당 DA · 담당 모델러')).toBe(ro);
+    expect(/추출 SQL/.test(steps)).toBe(!ro);
+    expect(g.classList.contains('ro')).toBe(ro);
   });
 });
 
@@ -625,6 +645,21 @@ describe('시스템 상태(R-14)', () => {
     renderApp('/db-catalog?system=RQMS', fakeDbcat('tadm', { life: { RQMS: 'deleted' } }).responder);
     await waitFor(() => expect(text('#dc-sysw')).toContain('삭제한 시스템(30일 보관)입니다 — 수집 · 원천 변경을 할 수 없습니다'));
   });
+  it.each([
+    ['off', '사용 중지한 시스템입니다 — 수집 · 원천 변경을 할 수 없습니다'],
+    ['deleted', '삭제한 시스템(30일 보관)입니다 — 수집 · 원천 변경을 할 수 없습니다'],
+  ] as const)('[BH-db-catalog-007][BH-db-catalog-039] %s 시스템에 원천이 없으면 [원천 만들기] 흐리게 + 같은 이유, 눌러도 패널을 열지 않음(목업 129, F-1587)', async (life, msg) => {
+    const s = fakeDbcat('tadm', { life: { ERP: life } });
+    renderApp('/db-catalog?system=ERP', s.responder);
+    await waitFor(() => expect(pane()).toContain('수집 원천이 없습니다'));
+    expect(dim('#dc-srcnew')).toBe(true);
+    expect(why('#dc-srcnew')).toBe(msg);
+    expect($('#dc-srcnew')!.getAttribute('title')).toBe(msg);
+    click('#dc-srcnew');
+    await act(async () => {});
+    expect($('#pn-dc')?.textContent ?? '').not.toContain('새 원천');
+    expect(s.sent.filter((x) => x.method !== 'GET')).toEqual([]);
+  });
   it('[BH-db-catalog-040] 사용 중지한 시스템을 설정 권한이 없는 계정이 열면 볼 수 있는 다른 시스템을 열고 안내, 쓰기는 흐리게 + ‘요청한 시스템 … — 지금 보는 것은 …’', async () => {
     const s = fakeDbcat('tmulti', {
       systems: [sys({ code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c' }), sys({ code: 'RQMS', name: '요구사항관리', dbms: 'Oracle', dbmsVersion: '19c' })],
@@ -664,7 +699,8 @@ describe('그 밖', () => {
 });
 
 describe('리뷰 1 수정(TP5205-01 ~ 04)', () => {
-  it('[BH-db-catalog-040] 요청한 시스템이 없으면(404) 볼 수 있는 시스템을 열고 주소의 system도 그 시스템으로 — 주소와 쓰기 대상이 어긋나지 않음(TP5205-01)', async () => {
+  // 없는 시스템(404)의 대체 경로 — BH-001(정상 진입의 제목 · 원천 목록 · 탭)은 ‘머리’ 묶음의 [BH-db-catalog-001] 시험이 단언하므로 행 태그를 달지 않는다(D-094 §6, TP5213-01). BH-040은 ‘시스템 상태(R-14)’ 묶음 시험이 단언
+  it('요청한 시스템이 없으면(404) 볼 수 있는 시스템을 열고 주소의 system도 그 시스템으로 — 주소와 쓰기 대상이 어긋나지 않음(TP5205-01)', async () => {
     const s = fakeDbcat('tadm');
     renderApp('/db-catalog?system=NOPE', s.responder);
     await waitFor(() => expect(text('#dc-sys')).toBe('요구사항관리 · Oracle 19c'));
@@ -723,7 +759,8 @@ describe('리뷰 1 수정(TP5205-01 ~ 04)', () => {
     await act(async () => new Promise((r) => setTimeout(r, 1300)));
     expect(s.sent.filter((x) => x.method === 'GET' && /previews\//.test(x.path)).length).toBe(1);
   });
-  it('[BH-db-catalog-037] 파일 A를 올리다 탭을 나갔다 와서 B를 올리면 늦게 끝난 A는 버리고 B 미리보기를 지킴(TP5205-04 · R-04)', async () => {
+  // 비동기 읽기 무효화(C1 계약 V1-04) — 추적표에 V1-04 행이 없고, BH-012(파일 읽기 규칙) · R-04(추적표에서는 RBAC 행)를 단언하지 않으므로 행 태그를 달지 않는다(D-094 §6, TP5213-02). BH-037은 ‘수집 탭’ 묶음 시험이 단언
+  it('V1-04 — 파일 A를 올리다 탭을 나갔다 와서 B를 올리면 늦게 끝난 A는 버리고 B 미리보기를 지킴(TP5205-04)', async () => {
     const s = fakeDbcat('tda2');
     let releaseA: (v: { status: number; body?: unknown }) => void = () => {};
     const idA = '00000000-0000-4000-8000-00000000000a';

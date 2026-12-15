@@ -34,6 +34,12 @@ const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.ent
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 /** 공용 오류 스키마 — 다른 조각 것과 이름이 같고 설명 · 예시만 다르다 */
 const SHARED = new Set(['ApiError', 'SessionActorMismatchError', 'IdempotencyKeyConflict']);
+/** T-P5-002 — Candidate.mine은 iam-users 조각 CandidateMine(x-adds-to)이 더한 칸이라 이 조각과 비교할 때만 뺀다(그 칸 자체는 test/iam/iam-users-contract.test.ts가 본다) */
+function withoutMine(n: string, s: Json): Json {
+  if (n !== 'Candidate') return s;
+  const { mine: _m, ...properties } = s.properties as Json;
+  return { ...s, properties, required: (s.required as string[]).filter((k) => k !== 'mine') };
+}
 
 describe('candidates 계약 조각 ↔ 앱 OpenAPI 문서', () => {
   it('operation 7개 — 경로 · 메서드 · operationId · x-perm', () => {
@@ -56,7 +62,7 @@ describe('candidates 계약 조각 ↔ 앱 OpenAPI 문서', () => {
       expect(schemaOf(res(g, '200')), o.id).toEqual(schemaOf(res(o.op, '200')));
       expect(Object.keys((res(g, '200')!.headers as Json | undefined) ?? {}), o.id).toEqual(Object.keys((res(o.op, '200')!.headers as Json | undefined) ?? {}));
       expect(schemaOf(res(g, '409')), o.id).toEqual(schemaOf(res(o.op, '409')));
-      for (const n of reachable(fragment, [o.op.requestBody, res(o.op, '200'), res(o.op, '409')])) if (!SHARED.has(n)) expect(comps(doc).schemas[n], n).toEqual(comps(fragment).schemas[n]);
+      for (const n of reachable(fragment, [o.op.requestBody, res(o.op, '200'), res(o.op, '409')])) if (!SHARED.has(n)) expect(withoutMine(n, comps(doc).schemas[n]!), n).toEqual(comps(fragment).schemas[n]);
     }
   });
 
