@@ -137,7 +137,9 @@ describe('스냅샷 · 형식 검증', () => {
     setEntityLevel(peer, 'e-k1', 'essential');
     setEntityLib(peer, 'e-k1', true);
     setEntitySubtype(peer, 'e-sup', { kind: 'incl', disc: 'a-disc', kids: ['e-k1'] });
-    expect(validateUpdate(d, Y.encodeStateAsUpdate(peer, sv))).toEqual({ ok: true, issues: [] });
+    // 수정 1 TP5403-01: lib는 lib_flag 묶음(libChange)만 바꾼다 — 형식은 맞아도 일반 편집이면 lib-modified
+    expect(validateUpdate(d, Y.encodeStateAsUpdate(peer, sv), { libChange: ['e-k1'] })).toEqual({ ok: true, issues: [] });
+    expect(validateUpdate(d, Y.encodeStateAsUpdate(peer, sv)).issues.map((i) => i.code)).toEqual(['lib-modified']);
   });
   it('subtypeChangedIds — 기준선 뒤 sub 칸이 바뀐 엔터티 id만(collab 서브타입 검증 대상)', () => {
     const d = world();

@@ -11,7 +11,7 @@ import { loadConfig } from '../src/config.js';
 import { DocCtl, type Conn } from '../src/doc-ctl.js';
 import { Store } from '../src/store.js';
 import { defaultBatchKinds } from '../src/batch/kinds/index.js';
-import { libFlagKind } from '../src/batch/kinds/lib-flag.js';
+import { libFlagKind, replayLibFlag } from '../src/batch/kinds/lib-flag.js';
 import { BatchError } from '../src/batch/types.js';
 
 const AREA = '00000000-0000-4000-8000-000000000001';
@@ -75,8 +75,8 @@ describe('서브타입 칸 쓰기 검증(MODEL_SUBTYPE_INVALID)', () => {
     const split = (s: Y.Doc) => { setEntitySubtype(s, 'e-sup', { kind: 'excl', disc: 'a-disc', kids: ['e-k1', 'e-k2'], phys: 'split' }); };
     expect(judge(split, (c) => deleteEntity(c, 'e-k1', { by: 'u1' }))).toMatchObject({ ok: true });
     const gone = (s: Y.Doc) => { split(s); deleteEntity(s, 'e-k1', { by: 'u1' }); };
-    // split인데 남은 하위까지 지워도 지움은 받는다 — 스냅샷 kids는 빈 목록
-    expect(judge(gone, (c) => deleteEntity(c, 'e-k2', { by: 'u1' }))).toMatchObject({ ok: true });
+    // 수정 1 TP5403-06: split인데 남은 하위까지 지우면 전제(noKids)가 새로 깨진다 — 거부(sub 칸은 그대로여도 전제가 보는 칸이 바뀜)
+    expect(judge(gone, (c) => deleteEntity(c, 'e-k2', { by: 'u1' }))).toEqual(bad('e-sup', 'noKids'));
     const allGone = (s: Y.Doc) => { gone(s); deleteEntity(s, 'e-k2', { by: 'u1' }); };
     expect(toSnapshot(world(allGone).d).entities.find((e) => e.id === 'e-sup')!.sub!.kids).toEqual([]);
     expect(judge(allGone, (c) => setEntityType(c, 'e-sup', 'virtual'))).toMatchObject({ ok: true });
@@ -125,7 +125,10 @@ describe('lib_flag 묶음(D-169 §7 — 공통 엔터티 등록 · 해제)', () 
     const r = parseBatchRequest(req({ entityId: 'e-k1', lib: true })) as BatchRequest;
     const cb = { id: ctx.changeBatchId, seq_from: '7', seq_to: '7', created_ids: [], linked_rel_ids: [] };
     const fake = (rows: unknown[][]) => ({ execute: async () => ({ rows: rows.shift() ?? [] }) }) as never;
-    expect(await libFlagKind.replay(fake([[{ id: cb.id }], [cb]]), r)).toEqual({ seqFrom: 7, seqTo: 7, changeBatchId: cb.id, createdIds: [], linkedRelIds: [], replayed: true });
+    const pass = async () => null;
+    const first = { id: cb.id, area_id: AREA, ver: 1, by: 'u1' };
+    expect(await replayLibFlag(fake([[first], [{ entity_id: 'e-k1', lib: 'true' }], [cb]]), r, { areaId: AREA, ver: 1 }, pass))
+      .toEqual({ seqFrom: 7, seqTo: 7, changeBatchId: cb.id, createdIds: [], linkedRelIds: [], replayed: true });
     expect(await libFlagKind.replay(fake([[]]), r)).toBeNull();
     const none = { execute: () => { throw new Error('DB 호출 없음이어야 함'); } } as never;
     await libFlagKind.check(none, r, ctx);

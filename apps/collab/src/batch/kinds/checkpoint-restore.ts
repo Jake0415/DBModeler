@@ -168,6 +168,7 @@ export const checkpointRestoreKind: BatchKindHandler = {
       applied: res.done.length,
       auditAfter: { mode: p.mode, source: p.source, applied: res.done.length, picked: keys.length },
       notice: { mode: p.mode },
+      validate: { libChange: true }, // TP5403-01 승인된 되돌리기 — 시점의 공통 엔터티 등록(lib)도 되돌린다
       ...(p.mode === 'all' ? { restoreAll: { label: label ?? p.label } } : {}),
     };
   },

@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { defaultCheckPolicy } from '@neodb/domain';
-import { addEntity, attrsOf, docName, entitiesMap, refreshRefCopy, type RefSource } from '@neodb/model-doc';
+import * as Y from 'yjs';
+import { addEntity, attrsOf, docName, entitiesMap, refreshRefCopies, refreshRefCopy, relationsMap, type RefSource } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -82,16 +83,43 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     await rejected(c, area, 1);
   });
 
-  it('[F-757][BH-model-249] 옛 판으로 되돌리면 거절', async () => {
+  // T-P5-403 수정 1 TP5403-04: 옛 판으로 돌아간 사본은 그 옛 판 확정본과 같을 때만 받는다(갱신의 실행 취소) — 내용이 다르면 그대로 거절
+  it('[F-757][BH-model-249] 옛 판으로 되돌리되 옛 판 확정본과 내용이 다르면 거절', async () => {
     const s = await source('HR', 2);
     const { c, ctl } = await withRef(s);
     refresh(c, sourceOf(s, 2));
     await waitFor(() => c.lastAckSeq >= 2, 10_000, '저장');
     const e = entitiesMap(c.doc).get('e-ref')!;
-    c.doc.transact(() => { e.set('name', '코드 v1'); e.set('ref', { area: s, id: 'e-src', ver: 1 }); attrsOf(c.doc, 'e-ref')!.get('c1')!.set('len', 10); });
+    c.doc.transact(() => { e.set('name', '코드 v1'); e.set('ref', { area: s, id: 'e-src', ver: 1 }); attrsOf(c.doc, 'e-ref')!.get('c1')!.set('len', 99); });
     await waitFor(() => c.of('reject').length > 0, 10_000, '거절');
     expect(c.of('reject')[0]!.reason).toBe('ref-modified');
     expect(entitiesMap(ctl.document).get('e-ref')!.get('ref')).toMatchObject({ ver: 2 });
+  });
+
+  it('[BH-model-559] TP5403-04 사본 둘의 갱신과 실행 취소가 각각 한 번에 저장되고 다른 편집자에게 보인다(옛 판 확정본을 서버가 읽어 대조)', async () => {
+    const s = await source('HR', 2);
+    const { area, c, ctl } = await withRef(s);
+    // 둘째 사본 = 원본 'other'(속성 없음 — 확정본 v1 · v2 모두 이름 ‘딴것’)의 v1
+    addEntity(c.doc, { id: 'e-ref2', name: '딴것', ref: { area: s, id: 'other', ver: 1 }, attrs: [] });
+    await waitFor(() => c.lastAckSeq >= 2 || c.of('reject').length > 0, 10_000, '둘째 사본');
+    expect(c.of('reject')).toEqual([]);
+    const peer = await open(area, 'mod2');
+    const other = (v: number): RefSource => ({ area: s, id: 'other', ver: v, entity: { name: '딴것', phys: '', desc: '', attrs: [] } });
+    const um = new Y.UndoManager([entitiesMap(c.doc), relationsMap(c.doc)], { trackedOrigins: new Set(['ref-refresh']) });
+    const before = await saved(area);
+    expect(refreshRefCopies(c.doc, [{ entityId: 'e-ref', src: sourceOf(s, 2) }, { entityId: 'e-ref2', src: other(2) }], { by: 'mod' }, 'ref-refresh').every((x) => x.ok)).toBe(true);
+    await waitFor(() => c.lastAckSeq > 2 || c.of('reject').length > 0, 10_000, '갱신 저장');
+    expect(c.of('reject')).toEqual([]);
+    expect(await saved(area)).toBe(before + 1);
+    await waitFor(() => (entitiesMap(peer.doc).get('e-ref2')?.get('ref') as { ver?: number } | undefined)?.ver === 2, 10_000, '다른 편집자 — 갱신');
+    um.undo();
+    await waitFor(() => c.lastAckSeq > 3 || c.of('reject').length > 0, 10_000, '실행 취소 저장');
+    expect(c.of('reject')).toEqual([]);
+    expect(await saved(area)).toBe(before + 2);
+    for (const id of ['e-ref', 'e-ref2']) expect(entitiesMap(ctl.document).get(id)!.get('ref')).toMatchObject({ ver: 1 });
+    expect(entitiesMap(ctl.document).get('e-ref')!.get('name')).toBe('코드 v1');
+    await waitFor(() => (entitiesMap(peer.doc).get('e-ref')?.get('ref') as { ver?: number } | undefined)?.ver === 1, 10_000, '다른 편집자 — 실행 취소');
+    expect(attrsOf(peer.doc, 'e-ref')!.get('c1')!.get('len')).toBe(10);
   });
 
   it('[F-757][BH-model-249] 원본 영역을 볼 수 없는 사람의 갱신은 거절 — 볼 수 있는 사람은 같은 갱신이 된다', async () => {

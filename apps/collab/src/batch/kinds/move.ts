@@ -134,7 +134,7 @@ export const moveInKind: BatchKindHandler = {
       createdIds: [res.id], linkedRelIds: res.relations, review: [], watch: new Map(), fileHash: p.fp ?? null,
       checkpointLabel: `엔터티 영역 이동 전 — ${name}`,
       auditAfter: { move: 'in', entityId: p.entityId, from: p.source.areaId, id: res.id, promoted: res.promoted, outBatchId: p.outBatchId },
-      validate: { refPromote: res.promoted ? [res.id] : [] },
+      validate: { refPromote: res.promoted ? [res.id] : [], libChange: [res.id] }, // TP5403-01 옮겨 온 엔터티의 등록(lib)은 그대로 따라온다
       moveHold: { key: p.moveKey, release: true },
     };
   },

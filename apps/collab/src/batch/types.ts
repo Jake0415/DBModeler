@@ -75,7 +75,8 @@ export interface BatchKindHandler {
   extraDocs?(req: BatchRequest): ExtraDocRef[];
   /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore · bulk) */
   recordRequestKey?: boolean;
-  replay(q: DbTx, req: BatchRequest): Promise<BatchReply | null>;
+  /** at = 이 요청의 영역 · 버전(TP5403-02 — 첫 요청과 같은 문서인지 견줄 때. 옛 호출 · 시험은 생략) */
+  replay(q: DbTx, req: BatchRequest, at?: { areaId: string; ver: number }): Promise<BatchReply | null>;
   prepare?(q: Db, req: BatchRequest, ctx: { areaId: string; ver: number }): Promise<unknown>;
   build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx, prepared?: unknown): BuildResult;
   check(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<void>;

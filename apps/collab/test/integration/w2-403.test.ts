@@ -30,9 +30,9 @@ describe('통합: W2 모델 문서 칸(T-P5-403)', () => {
     const text = await res.text();
     return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
   }
-  const libReq = async (areaId: string, payload: LibFlagPayload, key: string) => ({
+  const libReq = async (areaId: string, payload: LibFlagPayload, key: string, who = 'mod') => ({
     kind: 'lib_flag', requestKey: `lib_flag:${areaId}:${key}`, baseSeq: await lastSeq(areaId),
-    expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') },
+    expect: { importBatchId: null, importBatchRev: null }, actor: { id: who, name: `시험 ${who}`, sessRev: await sessRev(who) },
     origin: { ip: '127.0.0.1', ua: null, requestId: null },
     audit: { act: payload.lib ? '공통 엔터티 등록' : '공통 엔터티 등록 해제', kind: 'work', target: payload.entityId, why: '', sysCode: 'HR' },
     payload,
@@ -111,5 +111,39 @@ describe('통합: W2 모델 문서 칸(T-P5-403)', () => {
     expect(await lastSeq(areaId)).toBe(b.lastAckSeq);
     const saved = await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_updates where area_id = $1 and ver = 1 and seq > $2`, [areaId, seq0]);
     expect(Number(saved[0]!.n)).toBe(1);
+  });
+
+  it('[BH-model-549] 수정 1 TP5403-01 — 편집자가 공동 편집으로 lib를 바꾸면 reject lib-modified(저장 안 됨), lib_flag 묶음은 같은 칸을 바꾼다', async () => {
+    const areaId = await area('공통-손편집');
+    const a = await open('mod', areaId);
+    const seq0 = await lastSeq(areaId);
+    a.doc.transact(() => { entitiesMap(a.doc).get('e-k1')!.set('lib', true); });
+    await waitFor(() => a.of('reject').length > 0, 10_000, '거부');
+    expect(a.of('reject')[0]).toMatchObject({ reason: 'lib-modified', issues: [{ code: 'lib-modified', path: 'entities.e-k1.lib' }] });
+    expect(await lastSeq(areaId)).toBe(seq0);
+    const ctl = srv.ctls.get(docName(areaId, 1))!;
+    expect(entitiesMap(ctl.document).get('e-k1')!.has('lib')).toBe(false);
+    const r = await post(areaId, await libReq(areaId, { entityId: 'e-k1', lib: true }, 'hand-ok'));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(entitiesMap(ctl.document).get('e-k1')!.get('lib')).toBe(true);
+  });
+
+  it('[BH-model-549] 수정 1 TP5403-02 — 같은 키에 다른 본문은 409 stale(request_key_reused), 권한을 잃은 뒤(세션 rev 바뀜) 같은 키 재요청은 403(200 아님)', async () => {
+    const areaId = await area('공통-재응답');
+    await open('mod3', areaId);
+    const reg = await libReq(areaId, { entityId: 'e-k1', lib: true }, 'k-re', 'mod3');
+    const first = await post(areaId, reg);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect((await post(areaId, reg)).body).toMatchObject({ replayed: true, changeBatchId: first.body!.changeBatchId });
+    for (const other of [{ ...reg, payload: { entityId: 'e-k1', lib: false } }, { ...reg, payload: { entityId: 'e-sup', lib: true } }]) {
+      const o = await post(areaId, other);
+      expect(o.status, JSON.stringify(o.body)).toBe(409);
+      expect(o.body).toMatchObject({ code: 'stale' });
+      expect(String(o.body!.message)).toMatch(/^request_key_reused/);
+    }
+    await w.sql(`update iam.users set sess_rev = sess_rev + 1 where id = 'mod3'`);
+    const gone = await post(areaId, reg);
+    expect(gone.status, JSON.stringify(gone.body)).toBe(403);
+    expect(gone.body).toMatchObject({ code: 'revoked' });
   });
 });

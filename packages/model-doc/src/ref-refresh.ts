@@ -4,14 +4,72 @@
 import * as Y from 'yjs';
 import { attrsOf, entitiesMap, makeAttr, relationsMap, type YMap } from './doc.js';
 import { transactAtomic } from './atomic.js';
-import { isRefVer } from './mark-values.js';
+import type { AttrSecurity, EntityLevel, EntityType } from '@neodb/domain';
+import {
+  codeIdValue, isAttrCodeId, isAttrSec, isFilledStr, isIndexList, isLvValue, isRefVer, isTyValue, isUkList, lvValue, secValue, strValue, tyValue,
+} from './mark-values.js';
 import { canonicalize, isLive, readEntity } from './snapshot.js';
-import { newId, type AttrSnap, type DelMark, type EntitySnap } from './schema.js';
+import { newId, type AttrInput, type AttrSnap, type DelMark, type EntitySnap } from './schema.js';
 
-/** 원본 속성 — 사본으로 옮기는 칸(EntitySnap 속성이 그대로 들어간다) */
-export type RefSourceAttr = Pick<AttrSnap, 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'nn' | 'dom' | 'desc'> & { defaultValue?: string };
-/** 원본 엔터티 내용(원본 영역 확정본 스냅샷의 EntitySnap이 그대로 들어간다) */
-export interface RefSourceEntity { name: string; phys: string; desc: string; attrs: readonly RefSourceAttr[] }
+/**
+ * 참조 사본 칸(TP5403-03 · D-169 §3 ‘사본 = 확정본 엔터티 전체’) — 원본 읽기(refSourceFromSnapshot) · 복사(refreshRefCopy · importRefCopies) ·
+ * 서버 대조(refContentPrint · validate)가 모두 이 두 목록을 쓴다. 원본 확정본 엔터티 칸 가운데 빼는 것은 원본 영역에 매인 칸뿐:
+ * id · ref · imp · seq · xDiff(정체 · 가져오기 표시) · lib(원본 영역의 등록) · sub(하위 목록 = 원본 영역 엔터티 id — 참조 엔터티는 슈퍼타입이 될 수 없다) ·
+ * term · sig · reqDoc · ex · exReason(원본 영역의 표준 판정 · 신청 상태), 속성의 term · sig · s · reqDoc · exReason · cand · naReason · fkCand · imp(같은 이유).
+ * uks · ix는 속성 id 목록이라 원본 쪽은 속성 순번(0부터)으로 싣고, 사본에는 사본 속성 id로 바꿔 쓴다.
+ */
+export const REF_COPY_ENTITY_KEYS = ['name', 'phys', 'desc', 'cls', 'lv', 'ty', 'uks', 'ix'] as const;
+export const REF_COPY_ATTR_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'nn', 'dom', 'desc', 'defaultValue', 'sec', 'codeId'] as const;
+
+/** 원본 속성 — 사본으로 옮기는 칸(REF_COPY_ATTR_KEYS) */
+export type RefSourceAttr = Pick<AttrSnap, 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'nn' | 'dom' | 'desc'> & { defaultValue?: string; sec?: AttrSecurity; codeId?: string };
+/** 원본 엔터티 내용(REF_COPY_ENTITY_KEYS) — uks · ix의 열은 attrs 순번(0부터) */
+export interface RefSourceEntity {
+  name: string; phys: string; desc: string; attrs: readonly RefSourceAttr[];
+  cls?: string; lv?: EntityLevel; ty?: Exclude<EntityType, 'normal'>; uks?: number[][]; ix?: Array<{ n: string; c: number[] }>;
+}
+
+/** 속성 id 목록 칸(uks · ix의 열) → 순번(목록에 없는 id는 뺀다 · 빈 묶음은 뺀다) */
+const toIdx = (ids: readonly string[], at: ReadonlyMap<string, number>): number[] => ids.map((id) => at.get(id)).filter((i): i is number => i !== undefined);
+/** 순번 → 속성 id(사본 쓰기) */
+const toIds = (idx: readonly number[], ids: readonly string[]): string[] => idx.map((i) => ids[i]).filter((x): x is string => typeof x === 'string');
+
+/**
+ * 스냅샷 엔터티(원본 확정본 본문의 EntitySnap · 사본을 readEntity로 읽은 것) → 사본 칸 내용(REF_COPY_* 칸만, uks · ix는 순번으로).
+ * 원본도 참조 사본이거나(제출본에 속성이 없음) 모양이 틀리면 null. 칸 값이 형식에 맞지 않으면 그 칸은 없는 것으로 본다(스냅샷 읽기와 같은 원칙).
+ */
+export function refSourceFromSnapshot(raw: unknown): RefSourceEntity | null {
+  return raw && typeof raw === 'object' && !(raw as { ref?: unknown }).ref ? contentOf(raw) : null;
+}
+/** 엔터티 → 사본 칸 내용(ref 칸은 보지 않는다 — 사본 자신을 견줄 때도 쓴다) */
+function contentOf(raw: unknown): RefSourceEntity | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const e = raw as Record<string, unknown>;
+  if (typeof e.name !== 'string' || !Array.isArray(e.attrs)) return null;
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+  const at = new Map<string, number>();
+  const attrs = (e.attrs as unknown[]).map((x, i) => {
+    const a = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    if (typeof a.id === 'string') at.set(a.id, i);
+    const out: RefSourceAttr = {
+      name: str(a.name), phys: str(a.phys), type: strOrNull(a.type), len: numOrNull(a.len), scale: numOrNull(a.scale), pk: a.pk === true, nn: a.nn === true,
+      dom: strOrNull(a.dom), desc: str(a.desc),
+    };
+    if (isFilledStr(a.defaultValue)) out.defaultValue = a.defaultValue;
+    if (isAttrSec(a.sec) && secValue(a.sec)) out.sec = secValue(a.sec);
+    if (isAttrCodeId(a.codeId)) out.codeId = a.codeId;
+    return out;
+  });
+  const ent: RefSourceEntity = { name: e.name, phys: str(e.phys), desc: str(e.desc), attrs };
+  if (isFilledStr(e.cls)) ent.cls = e.cls;
+  if (isLvValue(e.lv)) ent.lv = e.lv;
+  if (isTyValue(e.ty)) ent.ty = e.ty;
+  if (isUkList(e.uks)) { const g = e.uks.map((x) => toIdx(x, at)).filter((x) => x.length > 0); if (g.length) ent.uks = g; }
+  if (isIndexList(e.ix)) { const g = e.ix.map((x) => ({ n: x.n, c: toIdx(x.c, at) })).filter((x) => x.c.length > 0); if (g.length) ent.ix = g; }
+  return ent;
+}
 /**
  * 원본 새 판 — area · id = EntityRef와 같은 원본, ver = 원본 확정본 판(1 이상 정수), entity = 그 판의 원본 엔터티.
  * 화면(015)은 갱신 함수에, collab(013)은 쓰기 검증 근거(validateUpdate opts.refSources)로 같은 모양을 넘긴다 — 서버가 원본 확정본에서 읽는다(014).
@@ -19,23 +77,64 @@ export interface RefSourceEntity { name: string; phys: string; desc: string; att
 export interface RefSource { area: string; id: string; ver: number; entity: RefSourceEntity }
 
 /**
- * 참조 사본 내용 지문 — 쓰기 검증이 ‘갱신 뒤 사본 = 원본 새 판’을 비교하는 칸만(속성 id · 순번 숫자는 빼고 배열 순서로).
- * 이름 · 물리명 · 설명 + 속성(이름 · 물리명 · 타입 · 길이 · 소수 · PK · 필수 · 도메인 · 설명 · 기본값).
+ * 참조 사본 내용 지문 — 쓰기 검증이 ‘갱신 뒤 사본 = 원본 새 판’을 비교하는 칸(REF_COPY_ENTITY_KEYS · REF_COPY_ATTR_KEYS 전부 — 속성 id · 순번 숫자는 빼고 배열 순서로,
+ * uks · ix는 속성 순번으로). 칸이 없으면 null(빈 목록)로 본다.
  */
 export function refContentPrint(e: RefSourceEntity): string {
-  return canonicalize({
-    name: e.name, phys: e.phys, desc: e.desc,
-    attrs: e.attrs.map((a) => ({
-      name: a.name, phys: a.phys, type: a.type ?? null, len: a.len ?? null, scale: a.scale ?? null,
-      pk: a.pk === true, nn: a.nn === true, dom: a.dom ?? null, desc: a.desc ?? '', def: a.defaultValue ?? null,
-    })),
+  const out: Record<string, unknown> = {};
+  for (const k of REF_COPY_ENTITY_KEYS) out[k] = (e as unknown as Record<string, unknown>)[k] ?? (k === 'uks' || k === 'ix' ? [] : k === 'desc' ? '' : null);
+  out.attrs = e.attrs.map((a) => {
+    const o: Record<string, unknown> = {};
+    for (const k of REF_COPY_ATTR_KEYS) o[k] = (a as unknown as Record<string, unknown>)[k] ?? (k === 'pk' || k === 'nn' ? false : k === 'desc' ? '' : null);
+    return o;
   });
+  return canonicalize(out);
 }
 
-/** 원본 새 판이 문서 사본에 허용되는 근거인가 — 같은 원본 · 더 높은 판 · 내용이 같음(validate가 부른다) */
+/** 문서의 참조 사본 내용(REF_COPY_* 칸 — 살아 있는 속성 · 순번 순) */
+export function refCopyContent(copy: YMap): RefSourceEntity {
+  return contentOf(readEntity(copy))!;
+}
+
+/** 원본 판이 문서 사본에 허용되는 근거인가 — 같은 원본 · 같은 판 · 내용이 같음(validate가 부른다) */
 export function refSourceMatches(copy: YMap, src: RefSource): boolean {
   const ref = copy.get('ref') as { area?: unknown; id?: unknown; ver?: unknown } | null | undefined;
-  return !!ref && ref.area === src.area && ref.id === src.id && ref.ver === src.ver && refContentPrint(readEntity(copy)) === refContentPrint(src.entity);
+  return !!ref && ref.area === src.area && ref.id === src.id && ref.ver === src.ver && refContentPrint(refCopyContent(copy)) === refContentPrint(src.entity);
+}
+
+/** 사본 엔터티 칸을 원본 내용으로(REF_COPY_ENTITY_KEYS — name · phys · desc 밖은 값이 없으면 칸을 지운다). ids = 원본 속성 순번 → 사본 속성 id */
+function writeEntityKeys(ent: YMap, src: RefSourceEntity, ids: readonly string[]): void {
+  const put = (k: string, v: unknown) => {
+    if (v === undefined) { if (ent.has(k)) ent.delete(k); return; }
+    if (canonicalize(ent.get(k) ?? null) !== canonicalize(v)) ent.set(k, v);
+  };
+  put('name', src.name);
+  put('phys', src.phys);
+  put('desc', src.desc);
+  put('cls', strValue(src.cls ?? null, 'cls'));
+  put('lv', lvValue(src.lv ?? null));
+  put('ty', tyValue(src.ty ?? null));
+  const uks = (src.uks ?? []).map((g) => toIds(g, ids)).filter((g) => g.length > 0);
+  put('uks', uks.length ? uks : undefined);
+  const ix = (src.ix ?? []).map((x) => ({ n: x.n, c: toIds(x.c, ids) })).filter((x) => x.c.length > 0);
+  put('ix', ix.length ? ix : undefined);
+}
+/** 새 참조 사본 엔터티 칸(importRefCopies — addEntity 입력) */
+export function refEntityInput(src: RefSourceEntity, ids: readonly string[]): { cls?: string; lv?: EntityLevel; ty?: Exclude<EntityType, 'normal'>; uks?: string[][]; ix?: Array<{ n: string; c: string[] }> } {
+  const uks = (src.uks ?? []).map((g) => toIds(g, ids)).filter((g) => g.length > 0);
+  const ix = (src.ix ?? []).map((x) => ({ n: x.n, c: toIds(x.c, ids) })).filter((x) => x.c.length > 0);
+  return {
+    ...(src.cls ? { cls: src.cls } : {}), ...(src.lv ? { lv: src.lv } : {}), ...(src.ty ? { ty: src.ty } : {}),
+    ...(uks.length ? { uks } : {}), ...(ix.length ? { ix } : {}),
+  };
+}
+/** 사본 속성 칸 값(REF_COPY_ATTR_KEYS — 선택 칸은 값이 없으면 undefined = 칸 없음) */
+export function refAttrFields(s: RefSourceAttr): Record<(typeof REF_COPY_ATTR_KEYS)[number], unknown> {
+  return {
+    name: s.name, phys: s.phys, type: s.type ?? null, len: s.len ?? null, scale: s.scale ?? null,
+    pk: s.pk === true, nn: s.nn === true, dom: s.dom ?? null, desc: s.desc ?? '',
+    defaultValue: s.defaultValue ? s.defaultValue : undefined, sec: secValue(s.sec ?? null), codeId: codeIdValue(s.codeId ?? null),
+  };
 }
 
 /**
@@ -107,27 +206,26 @@ export function refreshRefCopy(doc: Y.Doc, entityId: string, src: RefSource, opt
     attrs.forEach((a) => { if (isLive(a)) live.set(String(a.get('id')), a); });
     const match = matchRefAttrs([...live.values()].map((a) => ({ id: String(a.get('id')), name: a.get('name'), phys: a.get('phys'), ord: a.get('ord') })), src.entity.attrs);
     const kept: string[] = [], made: string[] = [], removed: string[] = [];
-    ent.set('name', src.entity.name);
-    ent.set('phys', src.entity.phys);
-    ent.set('desc', src.entity.desc);
     ent.set('ref', { area: src.area, id: src.id, ver: src.ver });
+    const ids: string[] = [];
     src.entity.attrs.forEach((s, i) => {
-      const fields = {
-        name: s.name, phys: s.phys, type: s.type ?? null, len: s.len ?? null, scale: s.scale ?? null,
-        pk: s.pk === true, nn: s.nn === true, dom: s.dom ?? null, desc: s.desc ?? '', ord: i + 1,
-      };
+      const fields: Record<string, unknown> = { ...refAttrFields(s), ord: i + 1 };
       const pid = match.pairs[i];
       const a = pid != null ? live.get(pid) : undefined;
       if (a) {
-        for (const [k, v] of Object.entries(fields)) if (a.get(k) !== v) a.set(k, v);
-        if (s.defaultValue) a.set('defaultValue', s.defaultValue); else if (a.has('defaultValue')) a.delete('defaultValue');
+        for (const [k, v] of Object.entries(fields)) {
+          if (v === undefined) { if (a.has(k)) a.delete(k); } else if (canonicalize(a.get(k) ?? null) !== canonicalize(v)) a.set(k, v);
+        }
         kept.push(String(a.get('id')));
+        ids.push(String(a.get('id')));
       } else {
-        const [id, m] = makeAttr({ id: mk(), ...fields, defaultValue: s.defaultValue ?? null }, i + 1);
+        const [id, m] = makeAttr({ id: mk(), ...(fields as Omit<AttrInput, 'id'>), defaultValue: (fields.defaultValue as string | undefined) ?? null }, i + 1);
         attrs.set(id, m);
         made.push(id);
+        ids.push(id);
       }
     });
+    writeEntityKeys(ent, src.entity, ids);
     const mark: DelMark = { at: opts.at ?? new Date().toISOString(), by: opts.by, grp: opts.grp ?? mk() };
     for (const rid of match.removed) { live.get(rid)!.set('del', mark); removed.push(rid); }
     let fkRemoved = 0;

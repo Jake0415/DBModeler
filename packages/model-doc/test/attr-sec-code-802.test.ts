@@ -193,10 +193,11 @@ describe('T-P3-802 칸이 사라지지 않는다', () => {
     keeps(snapOf(doc));
   });
 
-  it('참조 사본을 원본 새 판으로 갱신해도 사본 속성의 칸이 남고 쓰기 검증도 통과한다', () => {
+  // T-P5-403 수정 1(TP5403-03 · D-169 §3): sec · codeId는 사본 칸(REF_COPY_ATTR_KEYS) — 원본 확정본 값이 사본에 실린다(원본에 없으면 사본에서도 빠진다)
+  it('참조 사본을 원본 새 판으로 갱신해도 사본 속성의 칸이 남고(원본 확정본 값) 쓰기 검증도 통과한다', () => {
     const doc = createDoc(META);
     addEntity(doc, { id: 'x', name: '코드', phys: 'CD', ref: { area: 'a2', id: 'src', ver: 1 }, attrs: [{ id: 'x1', name: '코드', phys: 'CD', sec: SEC, codeId: COD }] });
-    const src = { area: 'a2', id: 'src', ver: 2, entity: { name: '코드2', phys: 'CD', desc: '', attrs: [{ name: '코드', phys: 'CD', type: 'V', len: 5, scale: null, pk: true, nn: true, dom: null, desc: '' }] } };
+    const src = { area: 'a2', id: 'src', ver: 2, entity: { name: '코드2', phys: 'CD', desc: '', attrs: [{ name: '코드', phys: 'CD', type: 'V', len: 5, scale: null, pk: true, nn: true, dom: null, desc: '', sec: SEC, codeId: COD }] } };
     const c = clone(doc), sv = Y.encodeStateVector(c);
     expect(refreshRefCopy(c, 'x', src, { by: 'u' }).ok).toBe(true);
     keeps(snapOf(c, 'x', 'x1'));

@@ -13,7 +13,7 @@ import {
   SCHEMA_VER, checkpointStats, createDoc, docFromBase, entitiesMap, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline, toSnapshot,
   type CheckpointStatsValue, type DelMark, type DenyReason, type DocState, type Issue, type RefSource, type RejectDetail, type RejectReason, type ServerNotice, type StructureBaseline,
 } from '@neodb/model-doc';
-import { subtypeBlock } from './subtype-check.js';
+import { subtypeBaseline, subtypeBlock } from './subtype-check.js';
 import { snapshotHash } from '@neodb/rules';
 import { canEdit } from './access.js';
 import type { CollabConfig } from './config.js';
@@ -458,6 +458,7 @@ export class DocCtl implements VersionGate {
   trial(update: Uint8Array, refSources?: readonly RefSource[]): TrialResult {
     if (incomplete(this.document, update) !== null) return { ok: false, reason: 'incomplete' };
     const base = (this.baseline ??= structureBaseline(this.shadow));
+    subtypeBaseline(base, this.shadow); // 수정 1 TP5403-06 — 갱신 전 서브타입 정의 문제(기준선마다 한 번)
     let changed = false;
     let keys: string[] = [];
     let touched: string[] = [];
