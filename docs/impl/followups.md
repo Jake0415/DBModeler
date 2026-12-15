@@ -1600,3 +1600,4 @@
 | F-1599 | [TP5002-07 후속] packages/db 0036 admin_requests_reject_ck — 역할 요청 거절 사유가 선택(계약)인데 제약이 빈 사유를 막아 BE가 ‘(사유 없음)’ 라벨을 저장. 제약 완화 마이그레이션 뒤 라벨 저장 제거 | 낮음 | 계약 | P6 |
 | F-1600 | [TP5002-09 후속] BH-excel-import-124 — 겹친 신청 409 뒤 화면 토스트 표시 · 결과 검토에서 해당 행 열림을 실제 화면으로 단언(FE 토스트 붙인 뒤) | 높음 | FE · QA | overlap 토스트를 붙이는 FE 작업(005 · 006 묶음) |
 | F-1601 | [TP5002-11] apps/api/test/integration/auth-sso.test.ts:537 — F-1502가 요구한 F-1498 권한 · 감사 시험 보강(F-1498 RED는 e2e/rbac QA 몫) | 중간 | BE · QA | P5 G6 |
+| F-1602 | [213 보고] apps/api/src/dbcat/dbcat-sources.service.ts:69 — 설정 권한 없는 사용자(tmulti)가 사용 중지 시스템을 열면 원천 목록 404 → 화면이 BH-db-catalog-040 대체 안내를 못 만듦. p5-205 E2E 1건 test.fixme | 높음 | BE → FE | T-P5-204 할 것 9 → fixme 풀기는 206 |
