@@ -484,7 +484,13 @@ test.describe('S-29 DB 카탈로그 C3', () => {
     // 열람 범위가 다른 계정(F-1665) — tbiz(업무 담당자)는 ERP 카탈로그는 보지만(dbcat.view) 결재선 밖이라 REV의 결재 사본(확정 신청 문서)을 열지 못한다.
     // 먼저 사본 열람 거부를 확인(신청자 tmod는 200) → 그 계정의 브라우저가 받은 후보 응답과 후보 상자 양쪽에서 REVW_M 제외 · 영역 이름 · id 비노출
     await asApi(base(), 'tmod', async (c) => expect((await c.get(`/api/v1/approvals/${REV_DOC}`)).status(), '신청자 tmod는 결재 사본을 연다').toBe(200));
-    await asApi(base(), 'tbiz', async (c) => expect(await errOf(await c.get(`/api/v1/approvals/${REV_DOC}`)), 'tbiz 결재 사본 열람 거부').toEqual([404, 'NOT_FOUND']));
+    await asApi(base(), 'tbiz', async (c) => expect(await errOf(await c.get(`/api/v1/approvals/${REV_DOC}`)), 'tbiz 결재 문서 열람 거부').toEqual([404, 'NOT_FOUND']));
+    // 사본 열람 경로(approvals.controller.ts — approvals/:docId/snapshot/items)를 직접 — 신청자 200, 결재선 밖 tbiz 거부
+    await asApi(base(), 'tmod', async (c) => {
+      const r = await c.get(`/api/v1/approvals/${REV_DOC}/snapshot/items`);
+      expect(r.status(), `신청자 tmod는 결재 사본 항목을 연다 ${await r.text()}`).toBe(200);
+    });
+    await asApi(base(), 'tbiz', async (c) => expect(await errOf(await c.get(`/api/v1/approvals/${REV_DOC}/snapshot/items`)), 'tbiz 결재 사본 열람 거부').toEqual([404, 'NOT_FOUND']));
     await asApi(base(), 'tbiz', async (c) => expect((await c.get(`/api/v1/dbcat/snapshots/${SNAP2}/tables`)).status(), 'tbiz 카탈로그 조회').toBe(200));
     const bizCand = page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === `/api/v1/dbcat/snapshots/${SNAP2}/import-candidates`);
     await openAs(page, accountAuth, 'tbiz', MATCH());
