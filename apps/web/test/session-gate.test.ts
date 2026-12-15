@@ -4,11 +4,29 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { renderApp, type Responder } from './render';
-import { fakeAuth } from './authServer';
+import { fakeAuth as fakeAuthOnly } from './authServer';
+import { fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { useTreeMin } from '../src/shell/treeMin';
+import { IMPORT_TITLE } from '../src/pages/import/ImportPage';
 
 const location = () => screen.getByTestId('location').textContent;
+/**
+ * 이동 대상 B(/import — DDL 가져오기)가 열렸는가: 경로 + 화면 제목(브라우저 제목 ‘DDL 가져오기 · NeoDB’ — 화면이 그려질 때만 걸리고 떠나면 되돌림).
+ * 실제 화면을 붙인 뒤에도 자리 화면(data-screen)에 기대지 않는다(F-1603). 열렸으면 true, 아니면 null
+ */
+/**
+ * 인증 가짜 서버 + 시스템 · 업무 영역 조회(catalog 가짜 서버) — 이동 대상 /import가 실제 화면이라 시스템 목록을 읽는다(F-1603).
+ * 시스템 · 영역 요청만 catalog가 답하고 나머지(나 · 로그인 …)는 인증 가짜 서버 그대로
+ */
+function fakeAuth(me: Parameters<typeof fakeAuthOnly>[0]) {
+  const f = fakeAuthOnly(me);
+  const cat = fakeCatalog(me ?? meOf('tda'), [sys({ code: 'RQMS', name: '요구사항관리' })]);
+  const base = f.responder;
+  f.responder = (url, init) => (/\/api\/v1\/(systems|areas)(\/|\?|$)/.test(new URL(url, 'http://x').pathname + '/') ? cat.responder(url, init) : base(url, init));
+  return f;
+}
+const importScreen = () => ((screen.queryByTestId('location')?.textContent ?? '').split(/[?#]/)[0] === '/import' && document.title === IMPORT_TITLE ? true : null);
 const noShell = () => {
   expect(screen.queryByRole('button', { name: /사용자 메뉴/ })).toBeNull();
   expect(screen.queryByRole('navigation')).toBeNull();
@@ -128,7 +146,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const base = meCalls(view.calls);
     expect(base).toBe(1);
     await view.go('/import');
-    await waitFor(() => expect(document.querySelector('[data-screen="import.html"]')).not.toBeNull());
+    await waitFor(() => expect(importScreen()).not.toBeNull());
     expect(meCalls(view.calls)).toBe(base + 1);
     // 같은 화면 안 탭(검색) · 같은 경로 — 다시 묻지 않는다
     await view.go('/import?area=rq');
@@ -147,9 +165,10 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     f.state.meError = { status: 401, body: { code: 'SESSION_REVOKED', message: 'x' } };
     const seen: string[] = [];
     const mo = new MutationObserver(() => {
-      if (document.querySelector('[data-screen="import.html"]')) seen.push('model');
+      if (importScreen()) seen.push('model');
     });
-    mo.observe(document.body, { childList: true, subtree: true });
+    // 화면 제목(head의 title)도 본다 — 본문보다 늦게 걸려도 놓치지 않게
+    mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
     await view.go('/import');
     await waitFor(() => expect(location()).toBe('/login?from=%2Fimport&revoked=1'));
     mo.disconnect();
@@ -207,20 +226,20 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const view = renderApp('/dict-history', responder);
     expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     await view.go('/import');
-    await waitFor(() => expect(document.querySelector('[data-screen="import.html"]')).not.toBeNull());
+    await waitFor(() => expect(importScreen()).not.toBeNull());
     const base = meCalls(view.calls);
     ctl.hold = true;
     await view.go(-1);
     await view.go(1);
     await flush();
     await waitFor(() => expect(location()).toBe('/import'));
-    expect(document.querySelector('[data-screen="import.html"]'), '앞으로 온 B도 확인 전에는 열지 않는다').toBeNull();
+    expect(importScreen(), '앞으로 온 B도 확인 전에는 열지 않는다').toBeNull();
     expect(meCalls(view.calls)).toBe(base + 2);
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="import.html"]')).toBeNull();
+    expect(importScreen()).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="import.html"]')).not.toBeNull());
+    await waitFor(() => expect(importScreen()).not.toBeNull());
   });
 
   it('[BH-_shell-059][TP113F-01] 연속 이동 A → B → C — C에 들어오기 전에 시작한 B 확인의 성공으로 C를 열지 않는다', async () => {
@@ -237,7 +256,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
     expect(document.querySelector('#content .dt'), 'B 확인의 늦은 성공으로 C가 열리면 안 된다').toBeNull();
-    expect(document.querySelector('[data-screen="import.html"]')).toBeNull();
+    expect(importScreen()).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
     await waitFor(() => expect(document.querySelector('#content .dt')).not.toBeNull());
     expect(meCalls(view.calls)).toBe(base + 2);
@@ -259,10 +278,10 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     // A에 들어왔을 때 시작한 요청의 늦은 성공 — B를 열지 않는다
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="import.html"]'), 'A 요청의 성공으로 B가 열리면 안 된다').toBeNull();
+    expect(importScreen(), 'A 요청의 성공으로 B가 열리면 안 된다').toBeNull();
     expect(screen.queryByRole('heading', { name: '표준 사전 변경 내역' })).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="import.html"]')).not.toBeNull());
+    await waitFor(() => expect(importScreen()).not.toBeNull());
     await flush();
     expect(meCalls(view.calls)).toBe(2);
   });
@@ -277,7 +296,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     await flush();
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="import.html"]')).toBeNull();
+    expect(importScreen()).toBeNull();
     await act(async () => ctl.held[1]!(revoked));
     await waitFor(() => expect(location()).toBe('/login?from=%2Fimport&revoked=1'));
     noShell();
@@ -318,7 +337,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const mo = new MutationObserver(() => seen.push(location() ?? ''));
     mo.observe(screen.getByTestId('location'), { childList: true, subtree: true, characterData: true });
     fireEvent.click(retry);
-    await waitFor(() => expect(document.querySelector('[data-screen="import.html"]')).not.toBeNull());
+    await waitFor(() => expect(importScreen()).not.toBeNull());
     await flush();
     mo.disconnect();
     expect(location()).toBe('/import');
@@ -342,7 +361,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const retry = await screen.findByRole('link', { name: '다시 시도' });
     const before = meCalls(view.calls);
     fireEvent.click(retry);
-    await waitFor(() => expect(document.querySelector('[data-screen="import.html"]')).not.toBeNull());
+    await waitFor(() => expect(importScreen()).not.toBeNull());
     await flush();
     await waitFor(() => expect(location()).toBe('/import'));
     expect(meCalls(view.calls) - before, '[TP113F-06] 다시 시도 → 나 요청 1건').toBe(1);
@@ -360,7 +379,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     });
     mo.observe(document.body, { childList: true, subtree: true });
     await view.go('/import');
-    await waitFor(() => expect(document.querySelector('[data-screen="import.html"]')).not.toBeNull());
+    await waitFor(() => expect(importScreen()).not.toBeNull());
     mo.disconnect();
     expect(flashed, '짧은 확인에서 스켈레톤이 깜빡이면 안 된다').toBe(false);
     // 늦은 확인 — 표시 지연 뒤 스켈레톤, 셸(메뉴)은 그대로

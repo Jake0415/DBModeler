@@ -26,7 +26,7 @@ export const undoSummary = (p: ModelImportUndoResult) =>
   `지울 것 ${p.remove} · 가져온 뒤 고친 항목 ${editedGroups(p.edited).filter((g) => g.items.some((x) => !x.removed)).length}(기본 남김) · 함께 지워지는 관계 ${p.relations}`;
 
 /** 가져오기 취소 두 번 누름 — 상태 · 누름 처리 */
-function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
+function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void, checkSystem?: () => Promise<boolean>) {
   const api = useApi();
   const toast = useToast();
   const idem = useIdempotency();
@@ -64,6 +64,16 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
   const dry = async (note = '', with_: readonly string[] = [], re = false): Promise<void> => {
     const no = ++dryNo.current;
     const sel = re ? [...with_] : null;
+    if (checkSystem && !(await checkSystem())) {
+      if (no !== dryNo.current) return;
+      settleWant();
+      if (sel) {
+        setArmed(null);
+        setLost(sel);
+      }
+      return;
+    }
+    if (no !== dryNo.current) return;
     const g = await api.call('modelImportsGet', { path: { id } });
     // 늦게 온 옛 요청의 응답은 버린다(요청 순번) — 마지막 선택의 계획만 쓴다
     if (no !== dryNo.current) return;
@@ -86,6 +96,7 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
     setBusy(true);
     try {
       if (!armed) return await dry();
+      if (checkSystem && !(await checkSystem())) return;
       const body = { dryRun: false, seq: armed.plan.seq, ...(armed.also.length ? { alsoRemove: armed.also } : {}) };
       const r = await api.call('modelImportsUndo', { path: { id }, body, headers: { 'If-Match': String(armed.rev), 'Idempotency-Key': idem.key(`${id}:${armed.rev}:${armed.plan.seq}:${armed.also.join(',')}`) } });
       idem.settle(r);
@@ -284,7 +295,7 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
 }
 
 /** 가져오기 이력(ListByArea — applied · undone만, F-026) */
-export function History({ areaId, canRole, sysWhy = '' }: { areaId: string; canRole: boolean; sysWhy?: string }) {
+export function History({ areaId, canRole, sysWhy = '', checkSystem }: { areaId: string; canRole: boolean; sysWhy?: string; checkSystem?: () => Promise<boolean> }) {
   const api = useApi();
   const handled = useImportFail();
   const q = useQuery({
@@ -332,7 +343,7 @@ export function History({ areaId, canRole, sysWhy = '' }: { areaId: string; canR
             </thead>
             <tbody>
               {rows.map((b) => (
-                <HistoryRow key={b.id} b={b} areaId={areaId} canRole={canRole} sysWhy={sysWhy} />
+                <HistoryRow key={b.id} b={b} areaId={areaId} canRole={canRole} sysWhy={sysWhy} checkSystem={checkSystem} />
               ))}
             </tbody>
           </table>
@@ -342,13 +353,13 @@ export function History({ areaId, canRole, sysWhy = '' }: { areaId: string; canR
   );
 }
 
-function HistoryRow({ b, areaId, canRole, sysWhy }: { b: ModelImportHistoryEntry; areaId: string; canRole: boolean; sysWhy: string }) {
+function HistoryRow({ b, areaId, canRole, sysWhy, checkSystem }: { b: ModelImportHistoryEntry; areaId: string; canRole: boolean; sysWhy: string; checkSystem?: () => Promise<boolean> }) {
   const qc = useQueryClient();
   const toast = useToast();
   const u = useUndo(b.id, (r) => {
     toast(r.areaDeleted ? '가져오기를 취소했습니다 — 업무 영역을 삭제됨(30일 보관)으로 옮겼습니다' : T.undoDone, 'info');
     void qc.invalidateQueries({ queryKey: historyKey(areaId) });
-  });
+  }, checkSystem);
   // 요청 시스템 ≠ 열린 영역의 시스템(REQ_SYS)이면 이 주소로는 쓰지 않는다 — 이력의 취소도 막음 + 이유(목업 137 ~ 146 · TPG6F06-03)
   const why = sysWhy ? `${sysWhy} — 이 주소로는 아무 곳에도 쓰지 않습니다` : u.why || (b.undoable ? '' : T.undoEdited);
   const whyId = `ih-why-${b.id}`;
@@ -375,11 +386,11 @@ function HistoryRow({ b, areaId, canRole, sysWhy }: { b: ModelImportHistoryEntry
           </>
         ) : (
           <>
-            <button className="btn sm" type="button" aria-disabled={u.busy || u.waiting || u.lost ? 'true' : undefined} onClick={() => void u.press()}>
+            <button className={`btn sm${u.lost ? ' disabled' : ''}`} type="button" aria-disabled={u.busy || u.waiting || u.lost ? 'true' : undefined} aria-describedby={u.lost ? whyId : undefined} onClick={() => void u.press()}>
               {u.armed ? '취소 확인' : '가져오기 취소'}
             </button>
             {u.lost ? (
-              <div className="caption u-mt-4" role="status">
+              <div className="caption u-mt-4" role="status" id={whyId}>
                 <Lost busy={u.busy} onRetry={() => void u.retry()} />
               </div>
             ) : u.armed ? (

@@ -541,16 +541,22 @@ test.describe('작업 영역(v1 작업 중 · 확정본 없음)', () => {
     await expect(mod).toHaveURL((u) => u.pathname === '/import' && u.searchParams.get('area') === W);
   });
 
-  // DDL 가져오기 화면(import.html · SC-36)은 P5 W2(01-task-list 37줄 · §6 Q-1 사용자 확정 2026-11-25 · g6b-ledger 68줄 ‘P5 W2이면 P5로’) — 지금은 자리 화면.
-  // D-090 보류 예외: 제목의 행 태그가 모두 뒤 단계여야 한다 — 가져오기 화면 단언은 P5 행(BH-import-015 들어온 영역 미리 선택 · BH-import-022 [취소] → model?area=)으로 건다.
-  // BH-model-041(메뉴 이동)은 위 시험이 덮는다.
-  test.fixme('[BH-import-015][BH-import-022] P5: 가져오기 화면 ‘기존 업무 영역에 추가’가 이 영역 · [취소]는 이 모델로', async () => {
+  // DDL 가져오기 화면(import.html · SC-36 — T-P5-104). 가져오기 화면 단언은 P5 행(BH-import-015 들어온 영역 미리 선택 · BH-import-022 [취소] → model?area=)으로 건다.
+  // BH-model-041(메뉴 이동)은 위 시험이 덮는다. F-791: 버전 표시 · 편집 불가 영역 흐리게 + 이유 · ?area= 사전 선택까지 본다.
+  test('[BH-import-015][BH-import-022] 가져오기 화면 ‘기존 업무 영역에 추가’가 이 영역(이름 · v버전) · 결재 중 영역은 흐리게 + (결재 중) · [취소]는 이 모델로', async () => {
+    // 편집할 수 없는 영역 하나(확정 신청 = 결재 중) — 영역 고르기에서 흐리게 + 이유(목업 import.html 123 lockWhy)
+    const L = await mkArea('ERP', 'G6B01 DDL 잠긴 영역');
+    await submitApi(mod.request, L, 'DDL 가져오기 영역 잠금');
     await openModel(mod, `area=${W}`);
     await (await openMore(mod)).getByRole('menuitem', { name: 'DDL 가져오기' }).click();
     await expect(mod).toHaveURL((u) => u.pathname === '/import' && u.searchParams.get('area') === W);
     // 목업 import.html 48줄(dst 라디오 · #dst-area) · 72 ~ 74줄(?area= → [취소] 주소)
     await expect(mod.getByRole('radio', { name: '기존 업무 영역에 추가' })).toBeChecked({ timeout: 30_000 });
-    await expect(mod.getByLabel('기존 업무 영역', { exact: true })).toHaveValue(W);
+    const sel = mod.getByLabel('기존 업무 영역', { exact: true });
+    await expect(sel).toHaveValue(W);
+    await expect(sel.locator(`option[value="${W}"]`)).toHaveText(new RegExp(`^${W_NAME} · v\\d+$`));
+    await expect(sel.locator(`option[value="${L}"]`)).toHaveText('G6B01 DDL 잠긴 영역 · v1 (결재 중)');
+    await expect(sel.locator(`option[value="${L}"]`)).toBeDisabled();
     await mod.getByRole('link', { name: '취소', exact: true }).click();
     await expect(mod).toHaveURL((u) => u.pathname === '/model' && u.searchParams.get('area') === W);
     await expect(mod.locator('h1.crumb')).toHaveText(W_NAME);
