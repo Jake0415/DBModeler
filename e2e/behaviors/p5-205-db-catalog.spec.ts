@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { acct, apiLogin, expect, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { BH034_WARN, dbcatBaseCsv, dbcatBh034Csv } from './p5-205-db-catalog-csv';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 // 시작 · 끝에 이 worktree DB를 시드 TEMPLATE에서 다시 만든다(시험 시스템을 API로 만들므로)
@@ -46,11 +47,7 @@ async function whyOf(p: Page, sel: string): Promise<string> {
   return id ? ((await p.locator(`#${id}`).textContent()) ?? '') : '';
 }
 const csv = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text, 'utf8') });
-const FILES = (schema: string, extra = '') => [
-  csv('tables.csv', `SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS,NUM_ROWS\n${schema},PRJ_M,TABLE,프로젝트,10\n${schema},PRJ_MBR_D,TABLE,프로젝트 구성원,20\n${extra}`),
-  csv('columns.csv', `SCHEMA_NAME,TABLE_NAME,COLUMN_ID,COLUMN_NAME,DATA_TYPE,DATA_LENGTH,CHAR_USED,DATA_PRECISION,DATA_SCALE,NULLABLE,COMMENTS\n${schema},PRJ_M,1,PRJ_ID,NUMBER,,,15,,N,프로젝트 ID\n${schema},PRJ_MBR_D,1,PRJ_ID,NUMBER,,,15,,N,\n${schema},PRJ_MBR_D,2,MBR_ID,VARCHAR2,20,B,,,N,구성원 ID\n`),
-  csv('constraints.csv', `SCHEMA_NAME,TABLE_NAME,CONSTRAINT_NAME,CONSTRAINT_TYPE,COLUMN_NAME,POSITION,R_TABLE_NAME,R_COLUMN_NAME,DELETE_RULE\n${schema},PRJ_M,PK_PRJ_M,P,PRJ_ID,1,,,\n${schema},PRJ_MBR_D,PK_PRJ_MBR_D,P,PRJ_ID,1,,,\n${schema},PRJ_MBR_D,PK_PRJ_MBR_D,P,MBR_ID,2,,,\n${schema},PRJ_MBR_D,FK_MBR_PRJ,R,PRJ_ID,1,PRJ_M,PRJ_ID,CASCADE\n`),
-];
+const FILES = (schema: string, extra = '') => dbcatBaseCsv(schema, extra).map((f) => csv(f.name, f.text));
 /** Admin 화면에서 원천을 만든다(없을 때만) — 반환 = 원천 id */
 async function ensureSource(p: Page, env: '운영' | '검증' | '개발', schema: string): Promise<string> {
   const name = `${env} · ${schema}`;
@@ -292,11 +289,11 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
   test.fixme('[BH-db-catalog-034] 대소문자만 다른 테이블 이름(CI_T · ci_t) — 경고 ‘대소문자만 다른 이름(따로 저장 — …)’, 저장하면 둘 다 원래 철자로 따로 남음', async ({ page, accountAuth }) => {
     void WAIT;
     await open(page, accountAuth, 'tmulti');
-    const [t, c, k] = FILES(SYS, `${SYS},CI_T,TABLE,대문자,1\n${SYS},ci_t,TABLE,소문자,1\n`);
-    const cols = csv('columns.csv', `${c!.buffer.toString('utf8')}${SYS},CI_T,1,ID,NUMBER,,,10,,N,\n${SYS},ci_t,1,ID,NUMBER,,,10,,N,\n`);
-    await pickFiles(page, [t!, cols, k!]);
+    // 같은 CSV를 실제 파서에 넣은 건수 = 2(테이블 묶음 CI_T/ci_t + 컬럼 묶음 CI_T.ID/ci_t.ID — 목업 dbcat.js와 같음): apps/web/test/db-catalog-parse.test.ts
+    await pickFiles(page, dbcatBh034Csv(SYS).map((f) => csv(f.name, f.text)));
     const warn = page.locator('#dc-prev .banner.warning');
-    await expect(warn).toContainText('대소문자만 다른 이름(따로 저장 — 모델 비교에서는 구분되지 않을 수 있음) 1건');
+    await expect(warn).toContainText(`${BH034_WARN.k} ${BH034_WARN.n}건`);
+    for (const s of BH034_WARN.samples) await expect(warn).toContainText(s);
     await expect(page.locator('#dc-prev .banner.danger')).toHaveCount(0);
     await expect(page.locator('#dc-prev .dc-kv b').first()).toHaveText('4');
     await page.locator('#dc-save').click();
