@@ -10,6 +10,17 @@ import { staleSystemPolicyRequests } from '../org/org-store.js';
 import { parseIfMatch, systemCodeOrNull } from './catalog-input.js';
 import { CatalogService, editorCounter, toSystem, type SysRow, type SystemDto, type WriteOrigin } from './catalog.service.js';
 
+/** CAT-9 트리거 거절(0041 dbcat.code_held — restrict_violation 23001 · 제약 dbcat_code_held)인가 — drizzle이 감싼 원인까지 본다 */
+export function codeHeld(e: unknown): boolean {
+  let c: unknown = e;
+  for (let i = 0; i < 4 && c && typeof c === 'object'; i++) {
+    const o = c as { code?: unknown; constraint?: unknown; cause?: unknown };
+    if (o.code === '23001' && o.constraint === 'dbcat_code_held') return true;
+    c = o.cause;
+  }
+  return false;
+}
+
 /**
  * 시스템 정리 · 삭제(30일 보관) · 되살리기 · 영구 삭제 · 자동 영구 삭제 · 코드 예약 · 시스템 컬럼(T-P4-105b · F-1428).
  * 목업 settings.html 277 ~ 400줄(시스템 정리 — WC-11 확인 창) · app.js 368 ~ 460줄(sysPurge · purgeExpiredSystems · sysCodeRelease — W-6 · F-032).
@@ -288,7 +299,8 @@ export class SystemLifeService {
       if (users.length || projects.length) {
         throw conflict(`코드 ${code}을(를) 가리키는 담당 배정이 남아 있어 예약을 풀지 않았습니다 — 사용자 담당 시스템 ${users.length}명 · 사업 대상 시스템 ${projects.length}건을 먼저 정리하세요`, 'refs', { users: users.length, projects: projects.length });
       }
-      await tx.delete(RSV).where(eq(RSV.code, code));
+      // CAT-9(T-P5-203): 그 코드의 DB 카탈로그 원천 · 판이 보관되어 있으면 DB 트리거 dbcat.code_held가 지우기를 막는다 → 409 DBCAT_CODE_HELD
+      await tx.delete(RSV).where(eq(RSV.code, code)).catch((e: unknown) => { throw codeHeld(e) ? fail('DBCAT_CODE_HELD', undefined, { detail: { code } }) : e; });
       await this.catalog.audit(tx, actor, origin, { act: '시스템 코드 예약 해제', target: code, why: `영구 삭제한 시스템 ‘${r.name}’의 코드 — 같은 코드로 새 시스템 등록 가능(옛 담당 배정은 넘어가지 않음)`, sysCode: code, before: { reserved: true }, after: { reserved: false } }, '예약을 풀');
       return { code };
     });

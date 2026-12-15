@@ -1,0 +1,168 @@
+/**
+ * dbcat 올린 파일 정리 · CSV 상한 읽기(T-P5-203 수정 1 · 2 — TP5203-04 · 05 · 11 · 12).
+ * - 파일 키는 dbcat 전용(dbcat/YYYY/MM/<sha256>.<ext> — TP5203-11): 모델 가져오기 · 사전 일괄 · 공통 표준(uploads/)과 같은 파일을 나누지 않는다.
+ *   그래서 그 기능들의 커밋 전 파일을 dbcat 정리가 지울 일이 없다. dbcat/ 밖 키는 지우지 않는다.
+ *   지우기 전에 그 키(미리보기) · 해시(판)를 가리키는 곳이 없는지 본다. 판 저장한 원본(같은 해시)은 지우지 않는다(근거 보관).
+ * - 같은 키를 올리는 요청과 겹치지 않게 키마다 권고 잠금(pg_advisory_xact_lock — FILE_LOCK 이름)을 잡고, 행 삭제 · 확인 · 파일 삭제를 한 트랜잭션에서 한다.
+ *   worker 주기 정리(apps/worker/src/dbcat/purge.ts)도 같은 잠금 이름 · 같은 확인 식 · 같은 키 규칙을 쓴다(앱끼리 코드 공유가 없어 두 벌 — 바꾸면 함께).
+ */
+import fs from 'node:fs';
+import { eq, sql } from 'drizzle-orm';
+import { schema, type DbTx } from '@neodb/db';
+import { dbcatDecode } from '@neodb/domain';
+import { keyPath } from '../model-imports/access.js';
+
+export interface DbcatStoredFile { name: string; size: number; sha256: string; key: string }
+
+/** 파일 키 권고 잠금 이름(worker purge.ts와 같은 글) */
+export const fileLockName = (key: string) => `dbcat.file:${key}`;
+
+/** 키마다 권고 잠금(교착이 없게 정렬 순서로) — 트랜잭션이 끝나면 풀린다 */
+export async function lockFileKeys(tx: DbTx, keys: readonly string[]): Promise<void> {
+  for (const k of [...new Set(keys)].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${fileLockName(k)}))`);
+}
+
+/** dbcat 전용 저장 키 — dbcat/<yyyy>/<mm>/<sha256>.<ext>(UTC 연월). 다른 기능(uploads/)과 키를 나누지 않는다(TP5203-11) */
+export function dbcatFileKey(sha256: string, ext: string, at: Date): string {
+  return `${DBCAT_KEY_PREFIX}${at.getUTCFullYear()}/${String(at.getUTCMonth() + 1).padStart(2, '0')}/${sha256}.${ext}`;
+}
+export const DBCAT_KEY_PREFIX = 'dbcat/';
+/** 버렸지만 파일을 아직 못 지운 미리보기 표시(error_code — 오류 코드가 아니라 내부 표시, worker purge.ts와 같은 글). 조회는 404, 주기 정리가 지운다 */
+export const PREVIEW_DISCARDED = 'DBCAT_PREVIEW_DISCARDED';
+/** dbcat이 만든 키인가 — 아니면 정리 · 버리기가 지우지 않는다 */
+export const isDbcatKey = (key: string) => key.startsWith(DBCAT_KEY_PREFIX);
+
+/** 그 키 · 해시를 아직 가리키는 곳이 있나(미리보기 · 판 — dbcat/ 키는 dbcat만 쓴다) */
+export async function fileReferenced(tx: DbTx, key: string, sha256: string): Promise<boolean> {
+  const r = await tx.execute(sql`select (
+      exists (select 1 from dbcat.previews p where p.files @> jsonb_build_array(jsonb_build_object('key', ${key}::text)))
+      or exists (select 1 from dbcat.snapshots s where s.files @> jsonb_build_array(jsonb_build_object('hash', ${sha256}::text)))
+    ) as used`);
+  return !!(r.rows[0] as { used?: boolean } | undefined)?.used;
+}
+
+/**
+ * 미리보기 행을 지우고 가리키는 곳이 없어진 dbcat 파일을 지운다 — 지운 파일 수(TP5203-05).
+ * 행 삭제와 파일 삭제가 한 트랜잭션: 파일 삭제가 실패하면 던져서 행 삭제도 되돌린다 → 파일 키가 남아 다음 정리가 다시 찾는다.
+ * 부르는 쪽이 미리보기 행을 먼저 잠근다(잠금 순서: 미리보기 행 → 파일 키 권고 잠금 — 올리기는 키 잠금만 잡는다).
+ */
+export async function dropPreviewFiles(tx: DbTx, root: string, previewId: string, files: readonly DbcatStoredFile[]): Promise<number> {
+  const own = [...new Map(files.filter((f) => isDbcatKey(f.key)).map((f) => [f.key, f])).values()];
+  await lockFileKeys(tx, own.map((f) => f.key));
+  await tx.delete(schema.dbcatPreviews).where(eq(schema.dbcatPreviews.id, previewId));
+  let n = 0;
+  for (const f of own) {
+    if (await fileReferenced(tx, f.key, f.sha256)) continue;
+    await fs.promises.rm(keyPath(root, f.key), { force: true });
+    n++;
+  }
+  return n;
+}
+
+const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b: Uint8Array): string } }).TextDecoder;
+/** 칸 하나뿐인 줄의 ASCII 밖 바이트가 모두 공백 글자인가(UTF-8 → CP949 — domain dbcatDecode 순서, trim과 같은 공백) */
+const blankBytes = (b: readonly number[]) => {
+  for (const enc of ['utf-8', 'euc-kr']) {
+    try { return new TD(enc, { fatal: true }).decode(new Uint8Array(b)).trim() === ''; } catch { /* 다음 인코딩 */ }
+  }
+  return false;
+};
+const MB_MAX = 4096;
+const BOM = [0xef, 0xbb, 0xbf] as const;
+
+/**
+ * CSV 데이터 행을 바이트로 세는 상태 기계(TP5203-04 · 12) — domain dbcatCsvRows(R-01) + dbcatParse 셈과 같다:
+ * - 줄바꿈 = LF · CRLF · CR 단독(따옴표 칸 안이면 글자). 따옴표는 칸 첫 글자일 때만 묶음, 칸 중간 `"`는 글자, 묶음 안 `""`는 따옴표 하나.
+ * - 맨 앞 UTF-8 BOM은 뗀다(R-12). 아무것도 없는 줄(칸 하나 · 따옴표 없음 · 빈 글)은 레코드가 아니다 — 머리는 그 뒤 첫 레코드.
+ * - 머리 뒤 칸 하나뿐이고 따옴표 없고 trim하면 빈 줄은 데이터 행이 아니다(dbcatParse body 걸러 내기).
+ * 바이트로 세도 되는 까닭: UTF-8 · CP949 모두 `"` · `,` · CR · LF는 한 바이트이고 다른 글자의 일부로 나오지 않는다.
+ * worker apps/worker/src/dbcat/csv-count.ts와 같은 사본(앱끼리 코드 공유가 없어 두 벌 — 바꾸면 함께).
+ */
+export class CsvRowCounter {
+  /** 데이터 행 수(머리를 아직 못 봤으면 -1) */
+  n = -1;
+  private pos = 0;
+  private q = false;
+  private qEnd = false;
+  private prevCr = false;
+  private start = true;
+  private empty = true;
+  private blank = true;
+  private mb: number[] = [];
+  private cutDone = false;
+  /** 맨 앞에서 뗀 BOM 바이트 수(3 = 끝남) */
+  private bom = 0;
+  constructor(private readonly rowsMax: number) {}
+
+  private endRecord(): boolean {
+    let counted = false;
+    if (!this.empty) {
+      if (this.n < 0) this.n = 0;
+      else if (!(this.blank && (!this.mb.length || blankBytes(this.mb)))) { this.n++; counted = true; }
+    }
+    this.start = true; this.empty = true; this.blank = true; this.mb = [];
+    return counted;
+  }
+
+  /** 조각 하나를 센다 — 머리 + rowsMax + 1번째 데이터 행이 끝난 곳(이 조각 안 바이트 위치)을 처음 한 번 돌려준다, 아니면 -1 */
+  feed(b: Uint8Array): number {
+    let cut = -1;
+    for (let i = 0; i < b.length; i++, this.pos++) {
+      const c = b[i]!;
+      if (this.bom === this.pos && this.bom < 3) {
+        if (c === BOM[this.bom]) { this.bom++; continue; }
+        if (this.bom) { this.start = false; this.empty = false; this.blank = false; } // BOM 조각만 있으면 글자(CP949)
+        this.bom = 3;
+      }
+      if (this.prevCr) { this.prevCr = false; if (c === 0x0a) continue; }
+      if (this.qEnd) {
+        this.qEnd = false;
+        if (c === 0x22) continue; // 묶음 안 "" — 글자
+        this.q = false;
+      }
+      if (this.q) { if (c === 0x22) this.qEnd = true; continue; }
+      if (c === 0x2c) { this.start = true; this.empty = false; this.blank = false; continue; }
+      if (c === 0x0a || c === 0x0d) {
+        if (this.endRecord() && !this.cutDone && this.n === this.rowsMax + 1) { cut = i + 1; this.cutDone = true; }
+        if (c === 0x0d) this.prevCr = true;
+        continue;
+      }
+      if (c === 0x22 && this.start) { this.q = true; this.start = false; this.empty = false; this.blank = false; continue; }
+      this.start = false; this.empty = false;
+      if (this.blank) {
+        if (c >= 0x80) { if (this.mb.length < MB_MAX) this.mb.push(c); else this.blank = false; }
+        else if (c !== 0x20 && c !== 0x09 && c !== 0x0b && c !== 0x0c) this.blank = false;
+      }
+    }
+    return cut;
+  }
+
+  /** 파일 끝 — 마지막 줄바꿈 없는 레코드까지 센 데이터 행 수 */
+  end(): number {
+    this.qEnd = false;
+    if (!this.empty) this.endRecord();
+    return this.n;
+  }
+}
+
+/**
+ * CSV 파일 하나 읽기(임시 파일 → 엄격 UTF-8 → CP949) — 원본 데이터 행을 읽으면서 센다(TP5203-04 · 12, CsvRowCounter).
+ * 머리 + rowsMax + 1행까지만 메모리에 모으고, 그 뒤는 세기만 한다.
+ * 넘으면 over = 실제 데이터 행 수 → judgeFiles가 ‘데이터 행이 상한을 넘습니다 — n행’으로 막는다.
+ */
+export async function readCsvBounded(file: string, rowsMax: number): Promise<{ text: string; over?: number } | { err: string }> {
+  const keep: Buffer[] = [];
+  let full = true;
+  const ct = new CsvRowCounter(rowsMax);
+  for await (const chunk of fs.createReadStream(file)) {
+    const b = chunk as Buffer;
+    const cut = ct.feed(b);
+    if (full) {
+      if (cut >= 0) { keep.push(b.subarray(0, cut)); full = false; } else keep.push(b);
+    }
+  }
+  const n = ct.end();
+  const d = dbcatDecode(new Uint8Array(Buffer.concat(keep)));
+  if ('err' in d) return { err: d.err };
+  return n > rowsMax ? { text: d.text, over: n } : { text: d.text };
+}

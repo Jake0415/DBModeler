@@ -22,6 +22,7 @@ import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
 import { DictGridPage, GRID_WHAT } from './pages/dict-grid/DictGridPage';
 import { DatatypesPage, TYPES_WHAT } from './pages/datatypes/DatatypesPage';
+import { DbCatalogPage } from './pages/db-catalog/DbCatalogPage';
 import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
@@ -150,6 +151,8 @@ function screenElement(s: Screen): ReactNode {
         <DatatypesPage />
       </RequirePerm>
     );
+  // DB 카탈로그(SC-50) — 볼 권한(dbcat.view)이 없으면 화면이 공통 403 대신 ‘볼 권한이 없습니다’ 안내를 그린다(BH-db-catalog-002, 목업 db-catalog.html)
+  if (s.path === '/db-catalog') return <DbCatalogPage />;
   return <ScreenPlaceholder screen={s} />;
 }
 
