@@ -16,8 +16,83 @@
 // 결과 불명(시간 초과 · 연결 끊김 · 503): api는 묶음 행을 다시 읽어 applied · undone이면 DB에서 성공 응답을 만들고, 아니면 다시 시도할 수 있는 오류로 답한다.
 import type { ImportPlanRelation, ImportPlanTable, ImportSourceEntity, ImportTable } from './import-build.js';
 
-export const BATCH_KINDS = ['import_excel', 'restore', 'bulk', 'checkpoint_restore'] as const;
+/**
+ * import_ddl(T-P5-103 · D-161) = DDL 가져오기의 기존 영역 반영 — import_excel과 같은 본문 · 규칙(ImportExcelPayload), change_batches kind import_ddl ·
+ * 시점 이름 ‘DDL 가져오기 전 — <파일명>’ · requestKey `import_ddl:{묶음 id}:{rev}`.
+ * move(D-161) = api 포트 MODEL_MOVE_PORT의 이동 요청 하나(MoveRequest — 경로 {prefix}/moves, 묶음 경로로는 받지 않는다). collab이 move_out → move_in
+ * (실패하면 move_revert) 단계 묶음으로 두 문서에 반영한다.
+ */
+export const BATCH_KINDS = ['import_excel', 'import_ddl', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow'] as const;
 export type BatchKind = (typeof BATCH_KINDS)[number];
+
+/**
+ * 엔터티 영역 이동 묶음(T-P5-103 · ERD-06 · 101 계약 modelEntitiesMove — 서버 102가 순서대로 부른다):
+ *  ① move_out(원본 문서 경로) — 원본에서 빼기(moveOutEntity, grp = 이 묶음의 change_batches id). baseSeq가 원본 문서의 지금 순번과 다르면 409 stale
+ *     (원본 저장 확인 source_unsaved). 커밋 뒤 원본 · 대상 두 문서에서 그 엔터티 편집을 막는다(reject 'moving' · 알림 moving on, 기한 COLLAB_MOVE_HOLD_MS).
+ *  ② move_in(대상 문서 경로) — 원본 문서의 그 grp 엔터티를 대상에 넣기(moveInEntity · X-03 참조 사본은 실체로). 커밋 뒤 막기를 푼다(moving off).
+ *  ③ move_revert(원본 문서 경로) — ②가 실패하면 원본을 그 grp만 되살린다(revertMoveOut). 커밋 뒤 막기를 푼다. ②가 이미 커밋됐으면 409 stale.
+ *  ④ move_follow(다른 작업 중 영역 문서 경로) — 그 문서의 참조 사본이 새 원본을 따라간다(followMovedRef). ②가 커밋된 뒤에만(아니면 409 stale).
+ * requestKey = moveRequestKey(kind, moveKey[, 문서 영역]) — 멱등 근거 = model.change_batches.request_key(kind move). expect.importBatchId · importBatchRev = null.
+ * moveKey는 api가 만든다(예: sha256(actorId:Idempotency-Key) 앞 32자) — 같은 이동의 네 묶음이 같은 값.
+ */
+export const MOVE_REQUEST_KEY_PREFIX = 'move:';
+export const MOVE_KINDS = ['move_out', 'move_in', 'move_revert', 'move_follow'] as const;
+export type MoveKind = (typeof MOVE_KINDS)[number];
+export const isMoveKind = (k: unknown): k is MoveKind => (MOVE_KINDS as readonly unknown[]).includes(k);
+/** 이동 막기 기한 기본(ms) — COLLAB_MOVE_HOLD_MS. ② · ③이 오지 않아도(api 중단) 이만큼 지나면 풀린다 */
+export const MOVE_HOLD_MS_DEFAULT = 60_000;
+export interface MoveDocRef { areaId: string; ver: number }
+export interface MoveOutPayload { moveKey: string; entityId: string; target: MoveDocRef }
+/** outBatchId = ① 응답의 changeBatchId(원본에서 뺄 때의 grp) */
+export interface MoveInPayload { moveKey: string; entityId: string; source: MoveDocRef; outBatchId: string }
+export interface MoveRevertPayload { moveKey: string; entityId: string; outBatchId: string }
+/** from = 원본 영역 · 원본 엔터티 id, to = 대상 영역 · 대상에서의 엔터티 id(② 응답 createdIds[0]) */
+export interface MoveFollowPayload { moveKey: string; from: { areaId: string; entityId: string }; to: { areaId: string; entityId: string } }
+
+/**
+ * 이동 요청 하나(D-161 — api 포트 MODEL_MOVE_PORT → collab). 경로: POST {COLLAB_RPC_PREFIX}/moves(movePath) · 본문 MoveRequest · 응답 200 MoveReply · 그 밖 BatchFailure(+ step · reverted).
+ * from.baseSeq = 원본 저장 확인(지금 원본 문서 순번과 다르면 409 stale — source_unsaved). requestKey = api가 만든 멱등 키(같은 키 재요청은 같은 결과 — 단계 묶음의 요청 키로 이어진다).
+ * collab 처리: move_out(원본) → move_in(대상) — 대상이 실패하면 move_revert(원본)로 되돌리고 대상 실패를 돌려준다(reverted: true). 이동 중에는 두 문서의 그 엔터티 편집을 막는다.
+ */
+export interface MoveRequest {
+  kind: 'move';
+  requestKey: string;
+  from: { areaId: string; ver: number; baseSeq: number };
+  to: { areaId: string; ver: number };
+  entityId: string;
+  actor: BatchActor;
+  origin: BatchOrigin;
+  audit: BatchAudit;
+}
+/** entityId = 대상 문서에서의 엔터티 id(참조 사본이 실체가 되면 그 id — move_in createdIds[0]) · out · in = 두 단계 묶음 응답 · replayed = 두 단계 모두 재응답 */
+export interface MoveReply { entityId: string; out: BatchReply; in: BatchReply; replayed: boolean }
+/** 실패 응답 — step = 어느 단계에서 실패했나 · reverted = 대상 실패 뒤 원본을 되돌렸나 */
+export interface MoveFailure extends BatchFailure { step?: 'out' | 'in'; reverted?: boolean }
+export const movePath = (prefix: string): string => `${prefix}/moves`;
+
+export function parseMoveRequest(v: unknown): MoveRequest | null {
+  const o = obj(v);
+  if (!o || o.kind !== 'move' || !isStr(o.requestKey, 300) || !isStr(o.entityId, 200)) return null;
+  const f = obj(o.from), t = obj(o.to), ac = obj(o.actor), og = obj(o.origin), au = obj(o.audit);
+  if (!f || !t || !ac || !og || !au) return null;
+  if (!isStr(f.areaId) || !UUID.test(f.areaId) || !posInt(f.ver) || !seq(f.baseSeq) || !isStr(t.areaId) || !UUID.test(t.areaId) || !posInt(t.ver)) return null;
+  if (!isStr(ac.id, 200) || typeof ac.name !== 'string' || !seq(ac.sessRev)) return null;
+  if (!strOrNull(og.ip) || !strOrNull(og.ua) || !strOrNull(og.requestId)) return null;
+  if (!isStr(au.act, 200) || !isStr(au.kind, 50) || typeof au.target !== 'string' || typeof au.why !== 'string' || !isStr(au.sysCode, 100) || !optObj(au.before) || !optObj(au.after)) return null;
+  return {
+    kind: 'move', requestKey: o.requestKey, entityId: o.entityId,
+    from: { areaId: f.areaId, ver: f.ver as number, baseSeq: f.baseSeq as number }, to: { areaId: t.areaId, ver: t.ver as number },
+    actor: { id: ac.id as string, name: ac.name as string, sessRev: ac.sessRev as number },
+    origin: { ip: og.ip as string | null, ua: og.ua as string | null, requestId: og.requestId as string | null },
+    audit: { act: au.act as string, kind: au.kind as string, target: au.target as string, why: au.why as string, sysCode: au.sysCode as string, before: (au.before as O | null | undefined) ?? null, after: (au.after as O | null | undefined) ?? null },
+  };
+}
+
+const MOVE_STEP: Readonly<Record<MoveKind, string>> = { move_out: 'out', move_in: 'in', move_revert: 'revert', move_follow: 'follow' };
+/** 이동 묶음 요청 키 — move:<moveKey>:out|in|revert, follow는 문서마다 하나라 move:<moveKey>:follow:<그 문서 영역 id> */
+export function moveRequestKey(kind: MoveKind, moveKey: string, followArea?: string): string {
+  return `${MOVE_REQUEST_KEY_PREFIX}${moveKey}:${MOVE_STEP[kind]}${kind === 'move_follow' ? `:${(followArea ?? '').toLowerCase()}` : ''}`;
+}
 
 /** collab 묶음 기한(ms) 기본 — COLLAB_BATCH_TIMEOUT_MS. 넘으면 묶음을 되돌리고 503 */
 export const BATCH_TIMEOUT_MS_DEFAULT = 15_000;
@@ -154,8 +229,8 @@ export function parseBatchPath(prefix: string, path: string): { areaId: string; 
   return { areaId: m[1]!, ver: Number(m[2]) };
 }
 
-export function batchRequestKey(kind: 'import_excel' | 'restore', importBatchId: string, rev: number): string {
-  return kind === 'restore' ? `restore:${importBatchId}:undo:${rev}` : `import_excel:${importBatchId}:${rev}`;
+export function batchRequestKey(kind: 'import_excel' | 'import_ddl' | 'restore', importBatchId: string, rev: number): string {
+  return kind === 'restore' ? `restore:${importBatchId}:undo:${rev}` : `${kind}:${importBatchId}:${rev}`;
 }
 
 /* ---------- 형 검사(받는 쪽 — 틀리면 null) ---------- */
@@ -188,9 +263,22 @@ function bulkOk(o: O): boolean {
   });
 }
 
+const MOVE_KEY = /^[A-Za-z0-9_-]{8,128}$/;
+const docRef = (v: unknown): boolean => { const d = obj(v); return !!d && isStr(d.areaId) && UUID.test(d.areaId) && posInt(d.ver); };
+const areaEnt = (v: unknown): boolean => { const d = obj(v); return !!d && isStr(d.areaId) && UUID.test(d.areaId) && isStr(d.entityId, 200); };
+function moveOk(kind: MoveKind, o: O): boolean {
+  if (!isStr(o.moveKey) || !MOVE_KEY.test(o.moveKey)) return false;
+  if (kind === 'move_follow') return areaEnt(o.from) && areaEnt(o.to);
+  if (!isStr(o.entityId, 200)) return false;
+  if (kind === 'move_out') return docRef(o.target);
+  const out = isStr(o.outBatchId) && UUID.test(o.outBatchId);
+  return kind === 'move_in' ? out && docRef(o.source) : out;
+}
+
 function payloadOk(kind: BatchKind, p: unknown): boolean {
   const o = obj(p);
   if (!o) return false;
+  if (isMoveKind(kind)) return moveOk(kind, o);
   if (kind === 'bulk') return bulkOk(o);
   if (kind === 'checkpoint_restore') {
     const src = obj(o.source);
@@ -212,10 +300,16 @@ export function parseBatchRequest(v: unknown): BatchRequest | null {
   const o = obj(v);
   if (!o || !(BATCH_KINDS as readonly unknown[]).includes(o.kind) || !isStr(o.requestKey, 300) || !seq(o.baseSeq)) return null;
   const kind = o.kind as BatchKind;
+  if (kind === 'move') return null; // 이동 요청은 묶음 경로가 아니라 {prefix}/moves(parseMoveRequest)
   const ex = obj(o.expect), ac = obj(o.actor), og = obj(o.origin), au = obj(o.audit);
   if (!ex || !ac || !og || !au) return null;
   const importBatchId = ex.importBatchId, importBatchRev = ex.importBatchRev;
-  if (kind === 'checkpoint_restore') {
+  if (isMoveKind(kind)) {
+    if (importBatchId !== null || importBatchRev !== null || !payloadOk(kind, o.payload)) return null;
+    const mk = (o.payload as O).moveKey as string;
+    const want = moveRequestKey(kind, mk);
+    if (kind === 'move_follow' ? !((o.requestKey as string).startsWith(want) && UUID.test((o.requestKey as string).slice(want.length))) : o.requestKey !== want) return null;
+  } else if (kind === 'checkpoint_restore') {
     if (importBatchId !== null || importBatchRev !== null || !(o.requestKey as string).startsWith(CHECKPOINT_REQUEST_KEY_PREFIX)) return null;
   } else if (kind === 'bulk') {
     if (!(o.requestKey as string).startsWith(BULK_REQUEST_KEY_PREFIX)) return null;

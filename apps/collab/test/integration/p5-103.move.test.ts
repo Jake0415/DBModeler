@@ -1,0 +1,182 @@
+// T-P5-103 통합 — 실제 collab 서버(포트 0) + 내부 RPC + @hocuspocus/provider + Testcontainers Postgres(0043까지).
+// 엔터티 영역 이동(D-161 이동 요청 하나 → move_out · move_in, 실패면 move_revert) · 이동 중 편집 거부 · 원본 저장 확인 · 멱등 재응답 ·
+// 참조 가져오기 쓰기 검증(원본 확정본 근거) · 자동 배치 한 갱신 반영.
+import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
+import {
+  ALL_VIEW, SCHEMA_VER, addEntity, addRelation, applyAutoLayout, createDoc, docName, entitiesMap, importRefCopies, isLive, movePath, setPositions,
+  type RefSource,
+} from '@neodb/model-doc';
+import { moveInKind } from '../../src/batch/kinds/move.js';
+import type { BatchKindHandler } from '../../src/batch/types.js';
+import { startCollab, type CollabServer } from '../../src/server.js';
+import { TestClient, waitFor } from './client.js';
+import { startWorld, type World } from './setup.js';
+
+const SECRET = 'move-5103-secret';
+
+describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배치(T-P5-103)', () => {
+  let w: World;
+  let srv: CollabServer;
+  let secretFile: string;
+  let n = 0;
+  const clients: TestClient[] = [];
+  /** 시험 전용 걸쇠 — 대상 넣기(move_in)의 업무 단계에서 기다린다(원본 빼기는 커밋된 뒤 · 대상 커밋 전 — 이동 중) */
+  let latch: Promise<void> | null = null;
+  const latchedIn: BatchKindHandler = { ...moveInKind, async businessTx(tx, req, ctx) { await moveInKind.businessTx(tx, req, ctx); if (latch) await latch; } };
+  const open = async (areaId: string, who = 'mod') => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok[who] }); clients.push(c); return c; };
+  const lastSeq = async (areaId: string) => Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1 and ver = 1`, [areaId]))[0]!.s ?? 0);
+  const count = async (t: string, where: string, p: unknown[]) => Number((await w.sql<{ n: string }>(`select count(*) as n from ${t} where ${where}`, p))[0]!.n);
+  const sessRev = async (who: string) => Number((await w.sql<{ sess_rev: string }>(`select sess_rev from iam.users where id = $1`, [who]))[0]!.sess_rev);
+
+  async function seed(areaId: string, doc: Y.Doc) {
+    await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`, [areaId, Buffer.from(Y.encodeStateAsUpdate(doc)), SCHEMA_VER]);
+  }
+  /** 원본(고객 → 주문) · 대상(결제 + 고객 참조 사본) 영역 */
+  async function pair() {
+    const src = await w.newArea('HR', `이동원본${++n}`), tgt = await w.newArea('HR', `이동대상${n}`);
+    const s = createDoc({ systemCode: 'HR', area: src, ver: 1 });
+    addEntity(s, { id: 'e-cust', name: '고객', phys: 'TB_CUST', attrs: [{ id: 'a-no', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true }] });
+    addEntity(s, { id: 'e-ord', name: '주문', phys: 'TB_ORD', attrs: [{ id: 'o-cust', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10 }] });
+    addRelation(s, { id: 'r-co', from: 'e-cust', to: 'e-ord', kind: 'nonid', fk: [{ child: 'o-cust', parent: 'a-no' }] });
+    setPositions(s, ALL_VIEW, new Map([['e-cust', { x: 10, y: 20 }], ['e-ord', { x: 200, y: 20 }]]));
+    await seed(src, s);
+    const t = createDoc({ systemCode: 'HR', area: tgt, ver: 1 });
+    addEntity(t, { id: 'e-pay', name: '결제', phys: 'TB_PAY' });
+    addEntity(t, { id: 'e-cust', name: '고객', phys: 'TB_CUST', ref: { area: src, id: 'e-cust', ver: 1 }, attrs: [{ id: 'c-no', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, pk: true, nn: true }] });
+    await seed(tgt, t);
+    return { src, tgt };
+  }
+  async function moveBody(src: string, tgt: string, o: { baseSeq?: number; key?: string } = {}) {
+    return {
+      kind: 'move', requestKey: o.key ?? `api-${++n}`, from: { areaId: src, ver: 1, baseSeq: o.baseSeq ?? await lastSeq(src) }, to: { areaId: tgt, ver: 1 }, entityId: 'e-cust',
+      actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') }, origin: { ip: '127.0.0.1', ua: null, requestId: null },
+      audit: { act: '엔터티 영역 이동', kind: 'work', target: '고객', why: '원본 → 대상', sysCode: 'HR' },
+    };
+  }
+  async function post(body: unknown) {
+    const res = await fetch(`${srv.rpcUrl}${movePath(COLLAB_RPC_PREFIX)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
+  }
+
+  beforeAll(async () => {
+    w = await startWorld();
+    secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-5103-')), 'secret');
+    writeFileSync(secretFile, `${SECRET}\n`);
+    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '8000', COLLAB_CHECK_NEW_REFS: '1' }), () => undefined, { kinds: [latchedIn] });
+  }, 300_000);
+  afterAll(async () => {
+    for (const c of clients) c.destroy();
+    await srv?.shutdown();
+    await w?.stop();
+  });
+
+  it('[ERD-06] 이동 요청 하나 → 원본에서 빠지고 대상 참조 사본이 실체로(X-03) — change_batches move 두 행 · 감사 두 행 · 접속자 moving 알림 · 같은 키 재응답', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src), b = await open(tgt);
+    const body = await moveBody(src, tgt);
+    const r = await post(body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ entityId: 'e-cust', replayed: false });
+    await waitFor(() => !isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본에서 빠짐');
+    await waitFor(() => entitiesMap(b.doc).get('e-cust')?.get('ref') === undefined, 10_000, '대상 실체');
+    expect(isLive(entitiesMap(a.doc).get('e-ord'))).toBe(true);
+    expect(await count('model.change_batches', `kind = 'move' and area_id = any($1::uuid[])`, [[src, tgt]])).toBe(2);
+    expect(await count('audit.events', `act = '엔터티 영역 이동' and after->>'requestKey' = $1`, [body.requestKey])).toBe(2);
+    expect(await count('model.ydoc_checkpoints', `area_id = $1 and label like '엔터티 영역 이동 전%'`, [src])).toBe(1);
+    await waitFor(() => a.of('moving').length >= 2 && b.of('moving').length >= 2, 10_000, 'moving 알림');
+    expect(a.of('moving').map((m) => m.on)).toEqual([true, false]);
+    expect(b.of('moving')[0]).toMatchObject({ entity: 'e-cust', on: true });
+    const again = await post(body);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ replayed: true, entityId: 'e-cust' });
+    expect(await count('model.change_batches', `kind = 'move' and area_id = any($1::uuid[])`, [[src, tgt]])).toBe(2);
+  });
+
+  it('[ERD-06] 원본 저장 확인 — baseSeq가 지금 원본 순번과 다르면 409 stale(step out) · 두 문서 그대로', async () => {
+    const { src, tgt } = await pair();
+    const before = [await lastSeq(src), await lastSeq(tgt)];
+    const r = await post(await moveBody(src, tgt, { baseSeq: 99 }));
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ code: 'stale', step: 'out', reverted: false });
+    expect([await lastSeq(src), await lastSeq(tgt)]).toEqual(before);
+  });
+
+  it('[ERD-06] 이동 중(원본 빼기 커밋 뒤 · 대상 넣기 전) 원본에서 그 엔터티를 되살리는 편집은 reject moving — 다른 엔터티 편집은 저장', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src);
+    let release!: () => void;
+    latch = new Promise<void>((res) => { release = res; });
+    const pending = post(await moveBody(src, tgt));
+    try {
+      await waitFor(() => !isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본에서 빠짐');
+      await waitFor(() => a.of('moving').some((m) => m.on), 10_000, '이동 중 알림');
+      a.doc.transact(() => { entitiesMap(a.doc).get('e-cust')!.delete('del'); });
+      await waitFor(() => a.of('reject').length > 0, 10_000, '거부');
+      expect(a.of('reject')[0]).toMatchObject({ reason: 'moving' });
+    } finally {
+      latch = null;
+      release();
+    }
+    expect((await pending).status).toBe(200);
+  });
+
+  it('[ERD-06] 대상이 결재 중(423)이면 원본을 되돌리고 대상 실패를 돌려준다(reverted) — 원본 엔터티 · 관계 다시 살아남', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src);
+    // 대상 버전을 확정 신청 고정 중으로(0009 model_versions_freeze_ck 칸 전부) — 넣기는 423 locked
+    await w.sql(`update model.model_versions set frozen_seq = 0, frozen_hash = $2, frozen_at = now(), frozen_by = 'mod', freeze_key = 'k-5103', freeze_expires_at = now() + interval '1 hour'
+      where area_id = $1 and ver = 1`, [tgt, 'a'.repeat(64)]);
+    const r = await post(await moveBody(src, tgt));
+    expect(r.status, JSON.stringify(r.body)).toBe(423);
+    expect(r.body).toMatchObject({ code: 'locked', step: 'in', reverted: true });
+    await waitFor(() => isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본 되돌림');
+    expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [src])).toBe(2); // 빼기 + 되돌리기
+    expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [tgt])).toBe(0);
+  });
+
+  /** 확정본 v1이 있는 원본 영역(엔터티 e-src) */
+  async function confirmedSource(): Promise<{ area: string; src: RefSource }> {
+    const area = await w.newArea('HR', `참조원본${++n}`);
+    const entity = { name: '코드', phys: 'TB_CD', desc: '', attrs: [{ name: '코드', phys: 'CD', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '' }] };
+    const body = JSON.stringify({ entities: [{ id: 'e-src', ...entity }], relations: [], views: [], memos: [] });
+    const [s] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 1, 'mod', $4) returning id`,
+      [area, createHash('sha256').update(area).digest('hex'), body, defaultCheckPolicy().ver]);
+    await w.sql(`update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1`, [area, s!.id]);
+    await w.sql(`update model.model_versions set state = 'confirmed' where area_id = $1 and ver = 1`, [area]);
+    return { area, src: { area, id: 'e-src', ver: 1, entity } };
+  }
+
+  it('[ERD-06] 참조 가져오기 — 원본 확정본과 같은 참조 사본은 저장, 내용을 바꾼 사본은 ref-modified로 거부', async () => {
+    const { area, src } = await confirmedSource();
+    const here = await w.newArea('HR', `참조대상${++n}`);
+    const c = await open(here);
+    expect(importRefCopies(c.doc, [{ source: src, x: 5, y: 5 }]).ok).toBe(true);
+    await waitFor(() => c.lastAckSeq >= 1, 10_000, '저장');
+    expect(c.of('reject')).toEqual([]);
+    const here2 = await w.newArea('HR', `참조대상${++n}`);
+    const d = await open(here2);
+    importRefCopies(d.doc, [{ source: { ...src, entity: { ...src.entity, name: '가짜' } }, x: 0, y: 0 }]);
+    await waitFor(() => d.of('reject').length > 0, 10_000, '거부');
+    expect(d.of('reject')[0]).toMatchObject({ reason: 'ref-modified', issues: [{ code: 'ref-modified', path: 'entities.e-src' }] });
+    expect(await lastSeq(here2)).toBe(0);
+    expect(area).toBeTruthy();
+  });
+
+  it('[DG-R02] 자동 배치 — 여러 좌표가 저장 한 행(ydoc_updates 1)으로 저장되고 다른 접속자에게 같이 반영', async () => {
+    const { src } = await pair();
+    const a = await open(src), b = await open(src, 'mod2');
+    const before = await lastSeq(src);
+    expect(applyAutoLayout(a.doc, ALL_VIEW, new Map([['e-cust', { x: 0, y: 0 }], ['e-ord', { x: 300, y: 0 }]]))).toBe(2);
+    await waitFor(() => a.lastAckSeq > before, 10_000, '저장');
+    expect(await lastSeq(src)).toBe(before + 1);
+    const pos = () => (b.doc.getMap('views').get(ALL_VIEW) as Y.Map<unknown> | undefined)?.get('pos') as Y.Map<{ x: number }> | undefined;
+    await waitFor(() => pos()?.get('e-ord')?.x === 300 && pos()?.get('e-cust')?.x === 0, 10_000, '다른 접속자 반영');
+  });
+});

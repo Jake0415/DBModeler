@@ -23,7 +23,8 @@ const req = (over: Record<string, unknown> = {}, payload: Record<string, unknown
 
 describe('[ARCH-13.1][W-5] 묶음 종류 checkpoint_restore', () => {
   it('[ARCH-13.1] 종류 목록에 checkpoint_restore가 있고 기존 세 종류는 그대로다', () => {
-    expect(BATCH_KINDS).toEqual(['import_excel', 'restore', 'bulk', 'checkpoint_restore']);
+    // T-P5-103(D-161): import_ddl · move(포트 요청) · move_out · move_in · move_revert · move_follow(단계 묶음)을 더함 — 기존 네 종류는 그대로
+    expect(BATCH_KINDS).toEqual(['import_excel', 'import_ddl', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow']);
     expect(CHECKPOINT_LISTED_KINDS).toEqual(['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual']);
     expect(CHECKPOINT_RESTORE_KEYS_MAX).toBe(20000);
   });

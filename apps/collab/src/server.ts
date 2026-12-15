@@ -26,6 +26,9 @@ import { Store } from './store.js';
 import { batchRoute } from './batch/route.js';
 import { stopBatches } from './batch/shutdown.js';
 import { defaultBatchKinds } from './batch/kinds/index.js';
+import { notifyMoveHold } from './batch/run.js';
+import { moveRoute } from './batch/move-run.js';
+import { MoveHolds } from './move-hold.js';
 import type { BatchKindHandler } from './batch/types.js';
 import { readSecrets, startRpc, type RpcServer } from './rpc/server.js';
 import { editRoutes } from './edit/route.js';
@@ -150,6 +153,10 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     signal: batchAbort.signal,
     openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx),
   };
+  /** T-P5-103 엔터티 영역 이동 중 막기 — 묶음 move_out이 걸고 move_in · move_revert가 푼다. 기한이 지나면 주기 정리가 풀고 알린다 */
+  const moveHolds = new MoveHolds(cfg.moveHoldMs);
+  const moveTimer = setInterval(() => notifyMoveHold({ ctls }, moveHolds.expire()), Math.min(5_000, cfg.moveHoldMs));
+  moveTimer.unref?.();
 
   /**
    * 등록 전 재판정(수정 2 TP2403-R1-02 · 수정 3) — onAuthenticate 안에서 문서를 먼저 적재한 **뒤** 세션 유효성과 사용자 권한(회수 rev · 중지 · 기한 · 역할 · 담당)을
@@ -416,6 +423,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       // 재판정을 통과한 연결이 등록하면서 새 인스턴스를 적재하려 한다 — 그 인스턴스는 판정하지 않았으므로 받지 않는다(수정 3 TP2403R2-01)
       if (ctx.doc !== undefined) throw deny('load-failed', 4500);
       const ctl = new DocCtl(documentName, document, ctx.areaId, ctx.ver, ctx.systemCode, ctx.state, store, cfg);
+      ctl.moveGuard = (keys) => moveHolds.blocked(documentName, keys) !== null; // T-P5-103 이동 중 막기
       gateDocSends(ctl, document); // 보내는 순간의 문(TP2602c-R2-01) — 첫 연결 등록 전에
       try {
         const r = await ctl.load();
@@ -555,6 +563,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
               if (rate === 'limited') return refuse('rate-limited');
             }
             // 4) 통째 반영 · 5) 쓰기 검증(작업용 사본) — 원본 영역을 지금 볼 수 있는 원본만 근거로 쓴다
+            // 새 참조 사본(참조 가져오기 — T-P5-103)도 같은 근거로 판정한다(같은 시스템 판정은 101 refImportJudge — 화면 · 서버 몫)
             const t = ctl.trial(payload, found?.filter((f) => canView(ctx.actor, f.systemCode, today)).map((f) => f.source));
             if (t.ok) {
               if (t.changed) ctl.markDailyFirst(today);
@@ -700,7 +709,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   } else {
     rpc = await startRpc({
       host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
-      routes: [batchRoute({ ...edits, kinds }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
+      routes: [batchRoute({ ...edits, kinds, moveHolds }), moveRoute({ ...edits, kinds, moveHolds }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
     });
     log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
   }
@@ -712,6 +721,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     const left = () => Math.max(0, deadline - Date.now());
     shuttingDown = true;
     clearInterval(sessionTimer);
+    clearInterval(moveTimer);
     // 새 묶음은 503, 진행 중인 묶음은 끝내거나(커밋 · 반영) 되돌린 뒤 저장 흐름을 비운다(TP2403b-08).
     // 종료 기한 안에 끝나지 않으면 취소 신호로 되돌리고, 되돌림(또는 커밋 · 반영)이 확인될 때까지 기다린 뒤에만 문서 · 풀을 정리한다.
     // 취소 뒤 남는 일은 묶음 기한(문장마다 statement_timeout = 남은 시간) · 적재 기한 안에서 끝난다 — 그 합에 여유를 더한 만큼만 기다린다(멈춤 방지).

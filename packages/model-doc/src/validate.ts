@@ -253,6 +253,7 @@ function entityPrint(e: Y.Map<unknown>): string {
   return stable(j);
 }
 const refOf = (e: Y.Map<unknown>) => e.get('ref') ?? null;
+const isLiveMap = (e: Y.Map<unknown>): boolean => e.get('del') == null;
 /** 원본 새 판 갱신이 바꾸지 않는 엔터티 칸 지문(이름 · 물리명 · 설명 · ref · 속성 · del 밖) — 갱신에 손편집이 섞이지 않게 */
 function restPrint(e: Y.Map<unknown>): string {
   const j = e.toJSON() as Record<string, unknown>;
@@ -353,8 +354,48 @@ export interface StructureBaseline {
   refOrig?: Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>;
 }
 
-/** T-P3-012 쓰기 검증 선택 — refSources = 서버가 원본 확정본에서 읽은 원본 새 판(이것과 같은 내용으로 바꾸는 참조 사본 갱신만 허용) */
-export interface ValidateOptions { refSources?: readonly RefSource[] }
+/**
+ * T-P3-012 쓰기 검증 선택 — refSources = 서버가 원본 확정본에서 읽은 원본 새 판(이것과 같은 내용으로 바꾸는 참조 사본 갱신만 허용).
+ * T-P5-103(ERD-06 영역 이동 · 참조 가져오기):
+ *  · newRefs = 새 참조 사본(기준선에 없던 엔터티의 ref)도 검사 — refSources의 원본 확정본과 같은 내용 · 같은 판 · 다른 영역 · 같은 원본 하나만일 때만 통과.
+ *    collab이 사용자 갱신에 켠다(서버 묶음 · 옛 호출은 끄고 그대로).
+ *  · refPromote = 참조 사본을 실체로 바꿔도 되는 엔터티 id(묶음 move_in — X-03, 대상의 같은 엔터티 참조가 실체가 됨).
+ *  · refRepoint = 원본이 옮겨져 ref를 from → to로 바꾸는 참조 사본(묶음 move_follow — 내용은 그대로, 판은 비움).
+ */
+export interface ValidateOptions {
+  refSources?: readonly RefSource[];
+  newRefs?: boolean;
+  refPromote?: readonly string[];
+  refRepoint?: ReadonlyArray<{ from: { area: string; id: string }; to: { area: string; id: string } }>;
+}
+
+/** 새 참조 사본 칸 — importRefCopies가 쓰는 칸만(손편집 칸이 섞이지 않게) */
+const NEW_REF_ENTITY_KEYS = new Set(['id', 'name', 'phys', 'desc', 'ref', 'imp', 'attrs', 'seq', 'del']);
+const NEW_REF_ATTR_KEYS = new Set(['id', 'imp', ...REFRESH_ATTR_KEYS]);
+
+/** 새 참조 사본이 원본 확정본 근거와 같은가 — 다른 영역 · 칸 모양 · 근거(같은 원본 · 같은 판 · 같은 내용) */
+function newRefAllowed(a: Y.Map<unknown>, here: unknown, sources: readonly RefSource[] | undefined): boolean {
+  const r = refOf(a) as { area?: unknown; id?: unknown; ver?: unknown } | null;
+  if (!r || typeof r !== 'object' || r.area === here || !sources?.length) return false;
+  if ([...a.keys()].some((k) => !NEW_REF_ENTITY_KEYS.has(k)) || (a.get('imp') ?? null) !== null) return false;
+  for (const j of attrJsons(a).values()) if (j.del != null || Object.keys(j).some((k) => !NEW_REF_ATTR_KEYS.has(k)) || (j.imp ?? null) !== null) return false;
+  return sources.some((s) => refSourceMatches(a, s));
+}
+
+/** 참조 사본의 원본만 바뀌었나(move_follow) — ref 밖 내용 그대로 · ref = 허락한 to(판 없음) · 기준 원본 = from */
+function repointAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, list: ValidateOptions['refRepoint']): boolean {
+  const orig = base.refOrig?.get(id);
+  if (!orig || !list?.length) return false;
+  const r = refOf(a) as Record<string, unknown> | null;
+  if (!r || typeof r !== 'object' || Object.keys(r).sort().join(',') !== 'area,id') return false;
+  const mv = list.find((m) => m.from.area === orig.area && m.from.id === orig.id && m.to.area === r.area && m.to.id === r.id);
+  if (!mv) return false;
+  const j = a.toJSON() as Record<string, unknown>;
+  const prev = JSON.parse(base.refs.get(id) ?? 'null') as Record<string, unknown> | null;
+  if (!prev) return false;
+  delete j.del; delete j.ref; delete prev.ref;
+  return stable(j) === stable(prev);
+}
 
 export function structureBaseline(doc: Y.Doc): StructureBaseline {
   const refs = new Map<string, string | null>();
@@ -381,7 +422,26 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
     const a = ents.get(id), print = base.refs.get(id) ?? null;
     if (!(a instanceof Y.Map)) continue;
     if (print !== null && entityPrint(a) !== print && refreshAllowed(base, id, a, opts.refSources)) continue; // T-P3-012 원본 새 판 갱신(F-757)
+    if (print !== null && refOf(a) === null && opts.refPromote?.includes(id)) continue; // T-P5-103 이동 — 대상 참조가 실체로(X-03)
+    if (print !== null && entityPrint(a) !== print && repointAllowed(base, id, a, opts.refRepoint)) continue; // T-P5-103 이동 — 참조가 새 원본을 따라감
     if ((print !== null && entityPrint(a) !== print) || (print === null && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
+  }
+  if (opts.newRefs) {
+    // T-P5-103 참조 가져오기 — 기준선에 없던 살아 있는 참조 사본: 원본 확정본 근거와 같아야 하고, 같은 원본(영역 + id)은 문서에 하나만
+    const here = after.getMap('meta').get('area');
+    const seen = new Map<string, number>();
+    ents.forEach((e) => {
+      const r = e instanceof Y.Map && isLiveMap(e) ? (refOf(e) as { area?: unknown; id?: unknown } | null) : null;
+      if (r && typeof r === 'object') { const k = JSON.stringify([r.area, r.id]); seen.set(k, (seen.get(k) ?? 0) + 1); }
+    });
+    for (const id of [...ents.keys()].sort()) {
+      const a = ents.get(id);
+      if (base.refs.has(id) || !(a instanceof Y.Map) || !isLiveMap(a)) continue;
+      const r = refOf(a) as { area?: unknown; id?: unknown } | null;
+      if (r === null) continue;
+      const dup = typeof r === 'object' && (seen.get(JSON.stringify([r.area, r.id])) ?? 0) > 1;
+      if (dup || !newRefAllowed(a, here, opts.refSources)) c.add('ref-modified', `entities.${id}`);
+    }
   }
   return [...checkStructure(after).filter((i) => !base.keys.has(key(i))), ...c.issues];
 }

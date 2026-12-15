@@ -1,6 +1,6 @@
 // collab 설정 — 환경 변수에서 읽는다(설계에 수치가 없는 상한은 조정자 판단 값이 기본, 환경 변수로 조정).
 import { COLLAB_RPC_PORT_DEFAULT, COLLAB_RPC_PORT_ENV, COLLAB_RPC_SECRET_FILE_DEFAULT, COLLAB_RPC_SECRET_FILE_ENV, MODEL_FREEZE_SWEEP_SEC, modelFreezeTtlSec } from '@neodb/domain';
-import { BATCH_MAX_BYTES_DEFAULT, BATCH_TIMEOUT_MS_DEFAULT } from '@neodb/model-doc';
+import { BATCH_MAX_BYTES_DEFAULT, BATCH_TIMEOUT_MS_DEFAULT, MOVE_HOLD_MS_DEFAULT } from '@neodb/model-doc';
 export interface CollabConfig {
   /** WebSocket · /healthz 포트(인프라 03: 4320). 0 = 아무 빈 포트(시험) */
   port: number;
@@ -55,6 +55,13 @@ export interface CollabConfig {
   batchTimeoutMs: number;
   /** 서버 묶음 요청 본문 상한(바이트) */
   maxBatchBytes: number;
+  /** 엔터티 영역 이동 중 막기 기한(T-P5-103) — move_in · move_revert가 오지 않아도 이만큼 뒤 풀린다. 기본 MOVE_HOLD_MS_DEFAULT(60초) */
+  moveHoldMs: number;
+  /**
+   * 새 참조 사본(참조 가져오기 — T-P5-103) 쓰기 검증 — 켜면 사용자가 넣은 새 참조 사본은 서버가 읽은 원본 확정본과 같을 때만 받는다(validate newRefs).
+   * 기본 끔: 옛 계약(‘새 참조 사본 더하기는 고침이 아니다’)과 그 시험(collab.server)을 지킨다 — 켤지는 조정자 결정(COLLAB_CHECK_NEW_REFS=1).
+   */
+  checkNewRefs: boolean;
   /** 메모리 고정 수명(T-P2-602c · D-040 ①) — API가 고정 칸을 쓰지 못하면 이만큼 뒤 스스로 푼다. 기본 = MODEL_FREEZE_TTL_SEC(60 ~ 3600초, 기본 600) */
   freezeMemoryTtlMs: number;
   /** 고정 만료 정리 주기(D-040 ③) — 기본 MODEL_FREEZE_SWEEP_SEC(60초) */
@@ -119,6 +126,8 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     rpcSecretFile: env[COLLAB_RPC_SECRET_FILE_ENV]?.trim() || COLLAB_RPC_SECRET_FILE_DEFAULT,
     batchTimeoutMs: num(env, 'COLLAB_BATCH_TIMEOUT_MS', BATCH_TIMEOUT_MS_DEFAULT, 1, PG_TIMEOUT_MAX_MS),
     maxBatchBytes: num(env, 'COLLAB_MAX_BATCH_BYTES', BATCH_MAX_BYTES_DEFAULT, 1),
+    moveHoldMs: num(env, 'COLLAB_MOVE_HOLD_MS', MOVE_HOLD_MS_DEFAULT, 1, PG_TIMEOUT_MAX_MS),
+    checkNewRefs: ['1', 'true', 'on'].includes((env.COLLAB_CHECK_NEW_REFS ?? '').trim().toLowerCase()),
     freezeMemoryTtlMs: num(env, 'COLLAB_FREEZE_MEMORY_TTL_MS', modelFreezeTtlSec(env.MODEL_FREEZE_TTL_SEC) * 1000, 1, PG_TIMEOUT_MAX_MS),
     freezeSweepMs: num(env, 'COLLAB_FREEZE_SWEEP_MS', MODEL_FREEZE_SWEEP_SEC * 1000, 1, PG_TIMEOUT_MAX_MS),
   };

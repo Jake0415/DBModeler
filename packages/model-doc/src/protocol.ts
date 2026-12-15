@@ -19,7 +19,9 @@ export type DocState = 'edit' | 'review' | 'confirmed';
  *  · incomplete: 서버에 없는 편집에 기대어 통째로 반영될 수 없음(보류가 생김) · invalid: 갱신을 읽을 수 없음
  *  · 그 밖: 쓰기 검증(validateUpdate)의 Issue 코드 — 구조 손상 · 참조 무결성
  */
-export type RejectReason = 'read-only' | 'frozen' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode;
+export type RejectReason = 'read-only' | 'frozen' | 'moving' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode;
+// · moving(T-P5-103 · ERD-06): 영역 이동 중인 엔터티(원본 · 대상 두 문서의 그 엔터티 · 속성 · 관계)를 건드린 쓰기 — 이동이 끝나거나(넣기 · 되돌리기) 기한이 지나면 풀린다.
+//   이동 중 표시는 ServerNotice 'moving'으로 온다. 모르는 클라이언트는 다른 거부와 같이 복구 사본으로 처리하면 된다.
 
 /** 접속 거부 · 연결 끊김 사유 */
 export type DenyReason =
@@ -75,7 +77,13 @@ export type ServerNotice =
    *   all이면 접속 중인 공동 편집자 화면이 ‘<모델> v<n> — 작업본 전체 되돌리기’ 토스트를 띄운다(BH-522 · 문구는 406r 연결 작업이 화면에서 만든다).
    * 받는 쪽은 모르는 kind를 일반 묶음 반영으로 처리한다(D-051 ③과 같은 꼴 — 새 종류가 생겨도 화면이 깨지지 않게).
    */
-  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk' | 'checkpoint_restore'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' }
+  | { t: 'batch'; kind: 'import_excel' | 'import_ddl' | 'restore' | 'bulk' | 'checkpoint_restore' | 'move' | 'move_out' | 'move_in' | 'move_revert' | 'move_follow'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' }
+  /**
+   * 엔터티 영역 이동 중 표시(T-P5-103 · ERD-06) — on: true = 이동 시작(원본에서 뺌 — 원본 · 대상 문서 모두), false = 끝(대상에 넣음 · 원본 되돌림 · 기한 지남).
+   * entity = 그 문서에서의 엔터티 id(원본 = 원본 id · 대상 = 넣을 id). 이동 중 그 엔터티를 건드린 쓰기는 reject 'moving'.
+   * 이동(move_out · move_in)은 서버 묶음이라 이 사람의 되돌리기 대상이 아니다 — 화면은 batch 알림(kind move_*)에서 되돌리기 경계를 만든다(createModelUndo.clear).
+   */
+  | { t: 'moving'; entity: string; on: boolean; moveKey: string }
   /**
    * 반영 순번(T-P2-406s · D-065) — 이 알림 앞까지 이 연결로 받은 Y 갱신(첫 동기화 SyncStep2 포함)을 모두 반영하면, 그 문서는 서버 저장 순번 seq까지
    * 저장된 내용을 빠짐없이 담는다(seq 뒤 아직 저장 중인 갱신을 더 담을 수는 있다 — 그만큼은 seq 뒤 변경으로 검사되므로 안전 쪽).

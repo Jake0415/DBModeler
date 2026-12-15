@@ -132,6 +132,8 @@ export class DocCtl implements VersionGate {
   /** 고정을 시작했지만 아직 순번 · 해시를 만들지 못함(대기열 저장 중) — 이 동안에도 쓰기는 frozen으로 거부 */
   freezing: string | null = null;
   private pinning: { key: string; p: Promise<PinOutcome> } | null = null;
+  /** T-P5-103 영역 이동 중 막기 — 바뀐 항목 키 가운데 막힌 것이 있으면 참(서버가 MoveHolds로 붙인다). 없으면 막지 않는다 */
+  moveGuard: ((keys: readonly string[]) => boolean) | null = null;
 
   readonly stats: DocStats = {
     stored: 0, acks: 0, rejected: {}, fixes: 0, checkpoints: 0, unjudged: 0, drift: 0,
@@ -470,7 +472,10 @@ export class DocCtl implements VersionGate {
     }
     if (hasPending(this.shadow)) { this.rebuildShadow(); return { ok: false, reason: 'incomplete' }; }
     if (!changed) return { ok: true, changed, keys, fix: [] };
-    const issues = newIssuesSince(base, this.shadow, { refSources });
+    // T-P5-103 영역 이동 중인 엔터티(속성 · 관계 포함)를 건드린 쓰기는 받지 않는다(move-hold.ts)
+    if (this.moveGuard?.(keys)) { this.rebuildShadow(); return { ok: false, reason: 'moving' }; }
+    // T-P5-103 새 참조 사본(참조 가져오기)은 서버가 읽은 원본 확정본과 같을 때만(newRefs — 설정 COLLAB_CHECK_NEW_REFS) — 근거는 wants → refSources로 다시 판정
+    const issues = newIssuesSince(base, this.shadow, { refSources, newRefs: this.cfg.checkNewRefs === true });
     const fix = new Set<string>();
     const blocking: Issue[] = [];
     for (const i of issues) {

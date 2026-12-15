@@ -6,7 +6,7 @@
 //  businessTx — 같은 트랜잭션에서 업무 상태를 바꾼다(가져오기 묶음 행 · 원래 묶음의 undone_by 등).
 //  prepare    — (선택 · T-P2-406kc) build가 쓸 문서 밖 자료를 DB에서 미리 읽는다(문서 적재 · 쓰기 문 닫기 전 — build는 동기라서). 결과는 build 넷째 인자로 온다.
 import type * as Y from 'yjs';
-import type { BatchKind, BatchReply, BatchRequest, BatchReviewItem } from '@neodb/model-doc';
+import type { BatchKind, BatchReply, BatchRequest, BatchReviewItem, ValidateOptions } from '@neodb/model-doc';
 import type { Db, DbTx } from '@neodb/db';
 
 export type ReviewKind = BatchReviewItem['kind'];
@@ -43,13 +43,30 @@ export interface BuildResult {
   notice?: { mode?: 'pick' | 'all' };
   /** (선택 · checkpoint_restore mode all) 커밋과 함께 outbox model.restore_all — label = 되돌린 시점 이름(T-P3-704 F-811) */
   restoreAll?: { label: string };
+  /** (선택 · T-P5-103 이동) 쓰기 검증 선택 — move_in refPromote · move_follow refRepoint */
+  validate?: ValidateOptions;
+  /**
+   * (선택 · T-P5-103 이동) 커밋 뒤 이동 막기 — hold = 두 문서에서 그 엔터티 편집을 막는다(move_out), release = 푼다(move_in · move_revert).
+   * 문서는 영역 · 버전(공통 흐름이 문서 이름으로 바꿔 등록 · moving 알림).
+   */
+  moveHold?: { key: string; docs: Array<{ areaId: string; ver: number; entity: string; keys: string[] }> } | { key: string; release: true };
 }
+
+/** (T-P5-103) 공통 흐름이 build 전에 읽어 주는 다른 문서 — 이동은 원본 · 대상 두 문서를 본다 */
+export interface ExtraDocRef { areaId: string; ver: number }
 
 export interface BatchKindHandler {
   kind: BatchKind;
   checkpointKind: 'before_import' | 'before_restore' | 'before_bulk';
-  /** change_batches.kind */
-  batchKind: 'import_excel' | 'restore' | 'bulk';
+  /** change_batches.kind(move = T-P5-103 영역 이동, 마이그레이션 0043) */
+  batchKind: 'import_excel' | 'import_ddl' | 'restore' | 'bulk' | 'move';
+  /** (선택 · T-P5-103 move_out) baseSeq가 문서의 지금 순번과 다르면 409 stale(원본 저장 확인 — 관련 없는 편집이라도) */
+  strictBaseSeq?: boolean;
+  /**
+   * (선택 · T-P5-103) build 전에 읽을 다른 문서 — 공통 흐름이 적재(또는 적재된 것)한 상태의 복제를 build의 prepared.docs로 넘긴다(문서 이름 → Y.Doc).
+   * 없는 영역 · 버전은 빠진다(처리기가 not_found로 답한다).
+   */
+  extraDocs?(req: BatchRequest): ExtraDocRef[];
   /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore · bulk) */
   recordRequestKey?: boolean;
   replay(q: DbTx, req: BatchRequest): Promise<BatchReply | null>;
