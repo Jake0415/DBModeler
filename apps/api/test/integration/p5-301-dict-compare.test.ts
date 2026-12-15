@@ -110,7 +110,7 @@ describe('통합: 사전 시점 비교(T-P5-301)', () => {
   it('[SC-16] a ≥ b는 400이 아니라 200 + why(빈 결과) · 틀린 시점 값 · 없는 차수 · 여러 번 온 값은 400 VALIDATION_FORMAT(field)', async () => {
     const o = await get('/dictionary/changes/compare?a=now&b=start');
     expect([o.status, o.body.why, o.body.rows]).toEqual([200, DICT_COMPARE_TEXT.order, []]);
-    for (const [qs, field] of [['a=pub9', 'a'], ['b=yesterday', 'b'], ['a=start&a=now', 'a'], ['b=2026-02-30T00:00Z', 'b']] as const) {
+    for (const [qs, field] of [['a=pub9', 'a'], ['b=yesterday', 'b'], ['a=start&a=now', 'a'], ['b=2026-02-30T00:00Z', 'b'], ['a=', 'a'], ['b=', 'b'], ['a=&b=now', 'a']] as const) {
       const r = await get(`/dictionary/changes/compare?${qs}`);
       expect([r.status, r.body.code, r.body.field], qs).toEqual([400, 'VALIDATION_FORMAT', field]);
       expect(r.body.message).toBe('비교하지 않았습니다. 시점 값이 올바르지 않습니다 — 목록에서 고르세요');
@@ -150,5 +150,36 @@ describe('통합: 사전 시점 비교(T-P5-301)', () => {
     expect([bad.status, bad.body.code]).toEqual([500, 'SERVER_AUDIT_FAILED']);
     expect(bad.raw).not.toContain('비교가');
     expect(await auditCount()).toBe(before);
+  });
+
+  it('[SC-16] 시점은 마이크로초까지 — 마이크로초만 다른 두 시점 사이 반영이 잡히고(why 없음) · a ≥ b도 마이크로초로 · 같은 밀리초 안의 순서는 반영 시각 순', async () => {
+    // 두 반영(추가 → 사용 중지, 반영 순번은 추가가 먼저)을 같은 밀리초 안의 다른 마이크로초로 옮긴다 — 사용 중지가 먼저(.000300) · 추가가 나중(.000700)
+    const pAdd = await apply([word('미세가', 'MCRA')]);
+    const idM = await wordId('미세가');
+    const pRet = await apply([retire(idM, '미세가', 'MCRA')]);
+    await owner(`update appr.documents set done_at = '2026-06-01T00:00:00.000700Z' where id = $1`, [pAdd]);
+    await owner(`update appr.documents set done_at = '2026-06-01T00:00:00.000300Z' where id = $1`, [pRet]);
+    const q = (a: string, b: string) => get(`/dictionary/changes/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+
+    const both = await q('2026-06-01T00:00:00.000100Z', '2026-06-01T00:00:00.000900Z');
+    expect(both.status, both.raw).toBe(200);
+    expect(both.body.why).toBe('');
+    expect(both.body.a).toMatchObject({ at: '2026-06-01T00:00:00.000100Z' });
+    // 반영 시각 순(사용 중지 .000300 → 추가 .000700) — 마지막이 추가라 ‘추가’, 마지막 반영 = .000700
+    expect((both.body.rows as J[]).map((x) => [x.item, x.res, x.n, x.docs, x.last])).toEqual([['미세가', 'added', 2, [pRet, pAdd], '2026-06-01T00:00:00.000700Z']]);
+
+    // (A, B] — A와 같은 시각은 빠지고 B와 같은 시각은 든다
+    const half = await q('2026-06-01T00:00:00.000300Z', '2026-06-01T00:00:00.000700Z');
+    expect((half.body.rows as J[]).map((x) => [x.item, x.res, x.docs])).toEqual([['미세가', 'added', [pAdd]]]);
+    const first = await q('2026-06-01T00:00:00.000100Z', '2026-06-01T00:00:00.000300Z');
+    expect((first.body.rows as J[]).map((x) => [x.item, x.res, x.docs])).toEqual([['미세가', 'retired', [pRet]]]);
+
+    // a ≥ b — 마이크로초로 판정(같은 밀리초)
+    const rev = await q('2026-06-01T00:00:00.000900Z', '2026-06-01T00:00:00.000100Z');
+    expect([rev.status, rev.body.why, rev.body.rows]).toEqual([200, DICT_COMPARE_TEXT.order, []]);
+    const same = await q('2026-06-01T00:00:00.000500Z', '2026-06-01T00:00:00.000500Z');
+    expect(same.body.why).toBe(DICT_COMPARE_TEXT.order);
+    const dl = await download({ a: '2026-06-01T00:00:00.000900Z', b: '2026-06-01T00:00:00.000100Z' });
+    expect([dl.status, dl.body.detail]).toEqual([409, { reason: 'order' }]);
   });
 });

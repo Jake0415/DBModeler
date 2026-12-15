@@ -9,7 +9,7 @@ import { baseCtx } from '../auth/guards.js';
 import { DB, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { attachment } from '../dict-batch/xlsx-write.js';
-import { compareCsv, defaultPointA, resolvePoint, toCompareChange, type CompareVerb } from './dict-compare.js';
+import { badPoint, compareCsv, defaultPointA, isoMicros, microIso, resolvePoint, toCompareChange, type CompareVerb } from './dict-compare.js';
 import { loadCompareRows, loadPublications } from './dict-compare.sql.js';
 import { maskHistorySystems } from './history-mask.js';
 
@@ -26,7 +26,9 @@ export class DictCompareService {
   /** GET /dictionary/changes/compare?a&b — a · b가 없으면 a = 현재 제정 차수 공표(없으면 start), b = now */
   async compare(actor: Actor, query: Record<string, unknown>) {
     this.recheck(actor, '사전 변경 내역을 조회');
-    const r = await this.run(actor, query.a ?? undefined, query.b ?? undefined, '비교');
+    // 생략(undefined)일 때만 기본값 — ?a= · ?b=(빈 값)는 패턴 밖이라 DB를 읽기 전에 400 VALIDATION_FORMAT(TP5301-04)
+    for (const f of ['a', 'b'] as const) if (query[f] === '') throw badPoint(f, '비교');
+    const r = await this.run(actor, query.a, query.b, '비교');
     return {
       a: r.a, b: r.b, points: r.points, why: r.why, rows: r.rows.slice(0, DICT_COMPARE_LIMIT.rows), sum: r.sum,
       summary: dictCompareSummary(r.sum, r.rows.length), total: r.rows.length, truncated: r.rows.length > DICT_COMPARE_LIMIT.rows,
@@ -61,11 +63,16 @@ export class DictCompareService {
   /** 시점 풀기 → (a, b] 반영 행 읽기 → 범위 밖 시스템 코드 가리기 → rules dictCompare */
   private async run(actor: Actor, rawA: unknown, rawB: unknown, verb: CompareVerb) {
     const points = dictComparePoints(await loadPublications(this.db), new Date());
-    const a: DictComparePoint = resolvePoint(rawA === undefined || rawA === '' ? defaultPointA(points) : rawA, 'a', points, verb);
-    const b: DictComparePoint = resolvePoint(rawB === undefined || rawB === '' ? 'now' : rawB, 'b', points, verb);
-    const raw = Date.parse(a.at) < Date.parse(b.at) ? await loadCompareRows(this.db, a.at, b.at) : [];
-    const rows = await maskHistorySystems(this.db, actor, raw);
-    const r = dictCompare(rows.map(toCompareChange), a.at, b.at);
+    const a: DictComparePoint = resolvePoint(rawA === undefined ? defaultPointA(points) : rawA, 'a', points, verb);
+    const b: DictComparePoint = resolvePoint(rawB === undefined ? 'now' : rawB, 'b', points, verb);
+    // 시각 판정 · (A, B] 거르기 · 순서는 마이크로초(TP5301-05). a ≥ b면 rules dictCompare가 why(빈 결과)를 준다
+    const aUs = isoMicros(a.at), bUs = isoMicros(b.at);
+    if (aUs >= bUs) return { a, b, points, ...dictCompare([], a.at, a.at) };
+    // ‘지금’은 밀리초로 잘린 값 — 요청 전에 반영된 같은 밀리초 안의 행이 빠지지 않게 그 밀리초 끝까지
+    const bBound = b.v === 'now' ? microIso(bUs + 999n) : b.at;
+    const rows = await maskHistorySystems(this.db, actor, await loadCompareRows(this.db, a.at, bBound));
+    // DB가 마이크로초로 거르고 줄 세운 행(seq = 그 차례)이므로 rules의 밀리초 경계는 그 바깥으로 넓혀 넘긴다 — 결과 분류 · 칸 합치기는 rules 그대로
+    const r = dictCompare(rows.map(toCompareChange), msIso(aUs / 1000n - 1n), msIso(bUs / 1000n + 1n));
     return { a, b, points, ...r };
   }
 
@@ -74,4 +81,5 @@ export class DictCompareService {
   }
 }
 
+const msIso = (ms: bigint) => new Date(Number(ms)).toISOString();
 const conflict = (reason: 'order' | 'empty', message: string) => new AppError(ERRORS.CONFLICT_STATE.status, 'CONFLICT_STATE', message, undefined, { reason });

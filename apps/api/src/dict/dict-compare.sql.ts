@@ -1,7 +1,7 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
 import type { Db } from '../common/db.provider.js';
-import type { CompareRowDb } from './dict-compare.js';
+import { isoMicros, microIso, type CompareRowDb } from './dict-compare.js';
 
 /*
  * 사전 시점 비교 · 반영 순번 읽기(T-P5-301) — 원천은 변경 내역(@neodb/db listDictChanges)과 같은 반영 행:
@@ -9,27 +9,33 @@ import type { CompareRowDb } from './dict-compare.js';
  */
 type Q = Db | DbTx;
 
-/** (a, b] 사이 반영 행 — 반영 시각 → 반영 순번 순(같은 시각이면 작은 순번이 먼저). 시각 경계의 최종 판정은 rules dictCompare가 한다 */
+/** timestamptz → UTC ISO 글자(마이크로초 6자리) — Date(밀리초)로 바꾸지 않는다(TP5301-05) */
+const usIso = (col: SQL) => sql`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/**
+ * (a, b] 사이 반영 행 — 시각 경계 · 순서는 마이크로초(timestamptz 그대로, a · b도 글자 그대로 넘긴다). 순서 = 반영 시각 → 같은 시각이면 반영 순번(작은 것이 먼저).
+ * 행의 seq = 이 순서의 차례(1부터) — rules dictCompare(밀리초로 견줌)가 같은 밀리초 안에서도 이 순서를 따르게(TP5301-05).
+ */
 export async function loadCompareRows(db: Q, aIso: string, bIso: string): Promise<CompareRowDb[]> {
   const r = await db.execute<{
-    at: Date | string; item: string; item_id: string | null; kind: CompareRowDb['kind']; op: CompareRowDb['act'];
-    before: Record<string, unknown> | null; after: Record<string, unknown> | null; doc_id: string; seq: string | number | null;
-  }>(sql`select d.done_at as at, coalesce(di.after->>'name', di.name) as item, coalesce(di.item_id, di.after->>'id') as item_id, di.kind, di.op,
-      di.before, di.after, di.doc_id, di.applied_seq as seq
+    at: string; item: string; item_id: string | null; kind: CompareRowDb['kind']; op: CompareRowDb['act'];
+    before: Record<string, unknown> | null; after: Record<string, unknown> | null; doc_id: string;
+  }>(sql`select ${usIso(sql`d.done_at`)} as at, coalesce(di.after->>'name', di.name) as item, coalesce(di.item_id, di.after->>'id') as item_id, di.kind, di.op,
+      di.before, di.after, di.doc_id
     from appr.doc_items di join appr.documents d on d.id = di.doc_id
     where d.type = 'dict' and d.step = 'done' and di.status = 'applied'
-      and d.done_at > ${aIso}::timestamptz and d.done_at <= (${bIso}::timestamptz + interval '1 millisecond')
+      and d.done_at > ${aIso}::timestamptz and d.done_at <= ${bIso}::timestamptz
     order by d.done_at, di.applied_seq nulls last, di.doc_id, di.seq`);
-  return r.rows.map((x) => ({
-    at: new Date(x.at).toISOString(), item: x.item, itemId: x.item_id, kind: x.kind, act: x.op,
-    before: x.before, after: x.after, docId: x.doc_id, seq: x.seq === null ? 0 : Number(x.seq),
+  return r.rows.map((x, i) => ({
+    at: microIso(isoMicros(x.at)), item: x.item, itemId: x.item_id, kind: x.kind, act: x.op,
+    before: x.before, after: x.after, docId: x.doc_id, seq: i + 1,
   }));
 }
 
-/** 공표 차수 · 시각(시점 목록 — rules dictComparePoints) */
+/** 공표 차수 · 시각(시점 목록 — rules dictComparePoints). 시각은 마이크로초까지 */
 export async function loadPublications(db: Q): Promise<Array<{ round: number; at: string }>> {
-  const r = await db.execute<{ round: number; at: Date | string }>(sql`select round, at from dict.publications order by round`);
-  return r.rows.map((x) => ({ round: Number(x.round), at: new Date(x.at).toISOString() }));
+  const r = await db.execute<{ round: number; at: string }>(sql`select round, ${usIso(sql`at`)} as at from dict.publications order by round`);
+  return r.rows.map((x) => ({ round: Number(x.round), at: microIso(isoMicros(x.at)) }));
 }
 
 /** 반영 순번(DictChange.seq) — (신청 번호, 항목 키)마다. 없으면(0045 이전 · 공표 행) 지도에 없다 */

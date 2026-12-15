@@ -31,10 +31,28 @@ export function resolvePoint(raw: unknown, field: 'a' | 'b', points: readonly Di
   if (typeof raw !== 'string' || !DICT_COMPARE_POINT_RE.test(raw)) throw badPoint(field, verb);
   const hit = points.find((p) => p.v === raw);
   if (hit) return hit;
-  const at = dictPointAt(raw, points);
   // 2026-13-40 같은 없는 날짜 — Date가 넘겨 계산하지 않도록 날짜 부분을 다시 맞춰 본다(시각대 보정 전 글자 기준)
-  if (!at || !validCalendar(raw)) throw badPoint(field, verb);
+  if (!dictPointAt(raw, points) || !validCalendar(raw)) throw badPoint(field, verb);
+  // 시각은 마이크로초까지 그대로(계약은 소수 6자리 허용 — dictPointAt의 Date는 밀리초 아래를 버린다, TP5301-05)
+  const at = microIso(isoMicros(raw));
   return { v: raw, at, label: kstMinute(at) };
+}
+
+/*
+ * 마이크로초 시각(TP5301-05) — 비교 시점 · 반영 시각(PostgreSQL timestamptz = 마이크로초)을 Date(밀리초)로 바꾸지 않고 견준다.
+ * isoMicros: ISO 날짜-시각(소수 0 ~ 6자리 · Z 또는 ±hh:mm) → UTC 1970년부터의 마이크로초. microIso: 그 반대 — 밀리초 아래가 0이면 3자리, 아니면 6자리.
+ */
+const ISO_PARTS = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?)(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/;
+export function isoMicros(iso: string): bigint {
+  const m = ISO_PARTS.exec(iso);
+  const sec = m ? Date.parse(`${m[1]}${m[3]}`) : Number.NaN;
+  if (!m || Number.isNaN(sec)) throw new Error(`시각 형식이 아닙니다: ${iso}`);
+  return BigInt(sec) * 1000n + BigInt((m[2] ?? '').padEnd(6, '0'));
+}
+export function microIso(us: bigint): string {
+  const ms = us / 1000n, rest = us % 1000n;
+  const base = new Date(Number(ms)).toISOString().slice(0, -1);
+  return rest === 0n ? `${base}Z` : `${base}${rest.toString().padStart(3, '0')}Z`;
 }
 function validCalendar(v: string): boolean {
   const [y, m, d] = v.slice(0, 10).split('-').map(Number) as [number, number, number];

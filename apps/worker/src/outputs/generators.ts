@@ -7,7 +7,7 @@ import {
   ENCRYPT_KIND_NAME, EXPORT_APPENDIX_NAME, EXPORT_PRIVACY_HEADERS, PRIVACY_KIND_NAME, UNMAPPED_HEADERS, UNMAPPED_REASON_NAME, attrSecurityFrom, defaultCheckPolicy, type CheckPolicy, type Dbms,
 } from '@neodb/domain';
 import { toDdlExtra } from '@neodb/model-doc';
-import { complianceAttrOf, complianceJudgeOf, complianceOf, complianceUnmapped, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CodeGroupLookup, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup, type ModelCheckModel } from '@neodb/rules';
+import { complianceAttrOf, complianceJudgeByEnt, complianceJudgeOf, complianceOf, complianceUnmapped, modelCheck, modelDiffCount, privacyCells, privacyColumns, typeStr, type CodeGroupLookup, type CompliancePolicy, type DdlExtra, type DdlModel, type DomainSecurityLookup, type ModelCheckModel } from '@neodb/rules';
 
 /* ---------- 입력 모양(스냅샷 본문의 구조적 부분집합) ---------- */
 
@@ -70,13 +70,16 @@ const ST_LABEL: Record<string, string> = { ok: '표준', ex: '예외', req: '신
 
 /* ---------- 표준 준수검사 결과 ---------- */
 
-/** 준수 판정 입력 — 판정 extra · judge · 검수 기준(본문 · 부록이 같은 값으로 계산한다) */
+/**
+ * 준수 판정 입력 — 판정 extra · 엔터티별 판정 맵 byEnt · 검수 기준(본문 · 부록이 같은 값으로 계산한다).
+ * 판정은 준수율 API(apps/api complianceInput)와 같은 rules complianceJudgeByEnt — 같은 속성 id가 두 엔터티에 있으면 둘 다 표시 없음(F-599, TP5301-03).
+ */
 function complianceInputs(m: GenModel, c: GenCtx) {
   const extra = judgedExtra(m);
-  const judge = complianceJudgeOf(extra);
+  const byEnt = complianceJudgeByEnt(ddlOf(m, extra));
   const p = c.policy ?? defaultCheckPolicy();
   const policy: CompliancePolicy = { ver: p.ver, dbms: c.dbms as Dbms, fields: p.fields, naming: p.naming as unknown as Record<string, unknown>, model: p.model as unknown as CompliancePolicy['model'] };
-  return { extra, judge, policy };
+  return { extra, byEnt, policy };
 }
 /** 요약 줄 두 개 — 표준 준수검사 결과 ‘요약’ 시트 · 부록 A가 같은 글자(BH-outputs-013 · 035) */
 function complianceSummaryRows(all: ReturnType<typeof complianceOf>, policy: CompliancePolicy): string[][] {
@@ -85,17 +88,17 @@ function complianceSummaryRows(all: ReturnType<typeof complianceOf>, policy: Com
 }
 
 export function complianceSheets(m: GenModel, c: GenCtx): OutSheet[] {
-  const { extra, judge, policy } = complianceInputs(m, c);
-  const all = complianceOf(ddlOf(m, extra), judge, policy);
+  const { extra, byEnt, policy } = complianceInputs(m, c);
+  const all = complianceOf(ddlOf(m, extra), {}, policy, undefined, { byEnt });
   const ents = liveEnts(m).sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
   // 엔터티 하나만 든 모델로 같은 계산(목업 compOf({ E: [e] })) — 엔터티 자신도 대상이라 열의 합이 요약과 같다
   const perEnt = ents.map((e) => {
-    const r = complianceOf(ddlOf({ entities: [e], relations: [] }, extra), judge, policy);
+    const r = complianceOf(ddlOf({ entities: [e], relations: [] }, extra), {}, policy, undefined, { byEnt });
     return [e.name, String(r.tot), String(r.bad), String(r.ex), String(r.na), `${r.rate ?? '—'}%`];
   });
   const perAttr: string[][] = [], exc: string[][] = [];
   for (const e of ents) for (const a of e.attrs) {
-    const st = complianceAttrOf(a as never, judge, policy) as string;
+    const st = complianceAttrOf(a as never, byEnt[e.id] ?? {}, policy) as string;
     const x = attrX(extra, a.id);
     const why = st === 'ex' ? String(x.exReason ?? '') : st === 'na' ? String(x.naReason ?? '') : '';
     perAttr.push([e.name, a.name, a.phys || '—', ST_LABEL[st] ?? st, why]);
@@ -125,13 +128,13 @@ export function appendixOptions(options: unknown): { rate: boolean; unmap: boole
  */
 export function appendixSheets(m: GenModel, c: GenCtx, ap: { rate: boolean; unmap: boolean } | null): OutSheet[] {
   if (!ap || (!ap.rate && !ap.unmap)) return [];
-  const { extra, judge, policy } = complianceInputs(m, c);
+  const { extra, byEnt, policy } = complianceInputs(m, c);
   const ddl = ddlOf(m, extra);
   const out: OutSheet[] = [];
   const letter = () => String.fromCharCode(65 + out.length);
-  if (ap.rate) out.push({ name: `부록 ${letter()} · ${EXPORT_APPENDIX_NAME.rate}`, headers: ['요약'], rows: complianceSummaryRows(complianceOf(ddl, judge, policy), policy) });
+  if (ap.rate) out.push({ name: `부록 ${letter()} · ${EXPORT_APPENDIX_NAME.rate}`, headers: ['요약'], rows: complianceSummaryRows(complianceOf(ddl, {}, policy, undefined, { byEnt }), policy) });
   if (ap.unmap) {
-    const rows = complianceUnmapped(ddl, judge, policy).map((r) => [r.label, r.phys, UNMAPPED_REASON_NAME[r.reason], r.cand ? '후보 있음' : '']);
+    const rows = complianceUnmapped(ddl, {}, policy, undefined, { byEnt }).map((r) => [r.label, r.phys, UNMAPPED_REASON_NAME[r.reason], r.cand ? '후보 있음' : '']);
     out.push({ name: `부록 ${letter()} · ${EXPORT_APPENDIX_NAME.unmap}`, caption: `${rows.length}건`, headers: UNMAPPED_HEADERS, rows });
   }
   return out;
@@ -298,8 +301,8 @@ ${sheetsBodyHtml(o.sheets)}
 const SHEETS_CSS = `body{font-family:'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:10pt;margin:16px}h1{font-size:14pt}h2{font-size:12pt;margin-top:18px}small{color:#666;font-weight:normal}
 table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}th{background:#eee}section{page-break-inside:auto}tr{page-break-inside:avoid}`;
 
-/** 부록 쪽 스타일 — SHEETS_CSS와 같은 모양을 .neodb-apx 안에만 */
-const APX_CSS = `.neodb-apx{font-family:'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:10pt}.neodb-apx h1{font-size:14pt}.neodb-apx h2{font-size:12pt;margin-top:18px}.neodb-apx small{color:#666;font-weight:normal}
+/** 부록 쪽 스타일 — 새 쪽 시작 · 흰 바탕 + SHEETS_CSS와 같은 모양을 .neodb-apx 안에만 */
+const APX_CSS = `.neodb-apx{break-before:page;page-break-before:always;background:#fff;color:#000;padding:12mm 10mm}.neodb-apx{font-family:'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:10pt}.neodb-apx h1{font-size:14pt}.neodb-apx h2{font-size:12pt;margin-top:18px}.neodb-apx small{color:#666;font-weight:normal}
 .neodb-apx table{border-collapse:collapse;width:100%}.neodb-apx th,.neodb-apx td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}.neodb-apx th{background:#eee}.neodb-apx tr{page-break-inside:avoid}`;
 
 /** 시트들 → 본문 조각(section · 표, 글자는 모두 이스케이프) */
@@ -309,9 +312,10 @@ export function sheetsBodyHtml(sheets: readonly OutSheet[]): string {
 }
 
 /**
- * ERD PDF 뒤에 붙이는 부록 쪽(T-P5-301 · OUT-R05) — 인쇄 화면 문서 끝에 넣는 조각: 새 쪽에서 시작 · 흰 바탕 · 같은 표 모양(스타일은 이 조각 안에만 — 범위 클래스).
+ * ERD PDF 뒤에 붙이는 부록 쪽(T-P5-301 · OUT-R05) — 인쇄 화면 문서 끝에 넣는 조각(html)과 그 스타일(css: 새 쪽에서 시작 · 흰 바탕 · 같은 표 모양, 범위 클래스 .neodb-apx).
+ * 인쇄 화면의 운영 CSP style-src 'self'는 <style> 요소 · style 속성을 막으므로(TP5301-01) html에는 스타일이 없고, css는 renderErd가 CSSOM(구성 스타일시트)으로 붙인다.
  * 글자는 모두 이스케이프(sheetsBodyHtml), 스크립트 · 외부 자원 없음.
  */
-export function appendixPagesHtml(title: string, sheets: readonly OutSheet[]): string {
-  return `<div class="neodb-apx" style="break-before:page;page-break-before:always;background:#fff;color:#000;padding:12mm 10mm"><style>${APX_CSS}</style><h1>${esc(title)}</h1>\n${sheetsBodyHtml(sheets)}</div>`;
+export function appendixPages(title: string, sheets: readonly OutSheet[]): { html: string; css: string } {
+  return { html: `<div class="neodb-apx"><h1>${esc(title)}</h1>\n${sheetsBodyHtml(sheets)}</div>`, css: APX_CSS };
 }

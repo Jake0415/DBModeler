@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UNMAPPED_HEADERS } from '@neodb/domain';
-import { domainSecurityLookup } from '@neodb/rules';
+import { complianceJudgeByEnt, complianceOf, domainSecurityLookup, type DdlModel } from '@neodb/rules';
 import { appendixOptions, appendixSheets, complianceSheets, type GenModel } from '../../src/outputs/generators.js';
 
 /*
@@ -42,6 +42,24 @@ describe('[OUT-R05] 산출물 부록 시트(appendixSheets)', () => {
     expect(appendixSheets(MODEL, ctx, { rate: false, unmap: false })).toEqual([]);
     expect(appendixSheets(MODEL, ctx, null)).toEqual([]);
     expect(appendixSheets(MODEL, ctx, { rate: false, unmap: true })[0]!.rows.map((r) => r[0])).not.toContain('참조.참조칸');
+  });
+
+  it('[OUT-R05] 같은 속성 id가 두 엔터티에 있으면(복사본) 둘 다 표시 없음 — 부록 준수율 · 미매핑이 준수율 API(rules complianceJudgeByEnt · byEnt, F-599)와 같다', () => {
+    const dup: GenModel = {
+      entities: [
+        { id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [attr('x1', '사원번호', 'EMP_NO')] },
+        { id: 'e2', name: '사원사본', phys: 'EMP_C', desc: '', ref: null, attrs: [attr('x1', '사원번호', 'EMP_NO')] },
+      ],
+      relations: [],
+      extra: { attrs: { x1: { s: 'ok', term: 't1' } }, entities: { e1: { ex: true }, e2: { ex: true } } },
+    };
+    const ddl = { entities: dup.entities, relations: [], extra: dup.extra } as unknown as DdlModel;
+    const api = complianceOf(ddl, {}, undefined, undefined, { byEnt: complianceJudgeByEnt(ddl) });
+    expect(api.bad).toBe(2);
+    const s = appendixSheets(dup, ctx, { rate: true, unmap: true });
+    expect(s[0]!.rows[0]![0]).toContain(`준수율 ${api.rate}% (미준수 ${api.bad},`);
+    expect(s[1]!.rows.map((r) => r[0])).toEqual(['사원.사원번호', '사원사본.사원번호']);
+    expect(complianceSheets(dup, ctx)[0]!.rows[0]).toEqual(s[0]!.rows[0]);
   });
 
   it('[OUT-R05][OUT-R03] 행 options에서 실제 부록만 읽는다 — 뺀 부록(dropped)은 붙이지 않고, 모양이 다르면 부록 없음', () => {

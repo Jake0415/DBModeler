@@ -18,7 +18,7 @@ import {
 } from '@neodb/domain';
 import { attrPrivacy, domainSecurityLookup, logicalTypeOf, physType, privacyCells, privacyColumns, type DomainSecurityLookup } from '@neodb/rules';
 import {
-  addOutSheet, appendixOptions, appendixPagesHtml, appendixSheets, changeLogSheets, complianceSheets, liveEnts, modelReviewSheets, pickModel, piiSheets, reviewModelOf, sheetsHtml, termUsageSheets,
+  addOutSheet, appendixOptions, appendixPages, appendixSheets, changeLogSheets, complianceSheets, liveEnts, modelReviewSheets, pickModel, piiSheets, reviewModelOf, sheetsHtml, termUsageSheets,
   writeSheetsXlsx, type GenCtx, type GenModel, type OutSheet,
 } from './generators.js';
 import { erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, renderErd, workerErdSecret } from './erd-render.js';
@@ -347,8 +347,8 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, brok
         const rt = issueErdRenderToken(row.id, row.renderNonce, secret);
         const url = d.erdUrl ? d.erdUrl(row.id, rt) : erdPrintUrl(d.env ?? process.env, row.id, rt);
         // 부록은 PDF에만(png · svg는 API가 image로 뺀다) — 인쇄 화면 끝에 새 쪽으로 붙인다
-        const appendixHtml = format === 'pdf' && apx.length ? appendixPagesHtml(title, apx) : undefined;
-        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: erdOpts, ...(appendixHtml ? { appendixHtml } : {}) });
+        const appendix = format === 'pdf' && apx.length ? appendixPages(title, apx) : undefined;
+        const r = await renderErd(await browserOf(d), { url, format: format as 'pdf' | 'png' | 'svg', options: erdOpts, ...(appendix ? { appendix } : {}) });
         await fs.writeFile(tmp, r.bytes);
         meta = r.meta;
         count = r.meta.pages;

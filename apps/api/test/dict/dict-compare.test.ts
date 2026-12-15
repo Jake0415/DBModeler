@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DICT_COMPARE_CSV_HEADERS, DICT_COMPARE_TEXT, dictCompareCsvTitle, dictCompareFileName, type Actor } from '@neodb/domain';
 import { dictComparePoints } from '@neodb/rules';
-import { compareCsv, defaultPointA, resolvePoint, toCompareChange } from '../../src/dict/dict-compare.js';
+import { compareCsv, defaultPointA, isoMicros, microIso, resolvePoint, toCompareChange } from '../../src/dict/dict-compare.js';
 import { DictCompareService } from '../../src/dict/dict-compare.service.js';
 
 /*
@@ -59,6 +59,28 @@ describe('[SC-16] 사전 시점 비교 — 행 · CSV', () => {
     expect(lines[2]).toBe(`"'=고객번호",T000101,용어,추가 후 사용 중지,정의: (빈 값) → 번호,2,2026-12-03 09:00,REQ-0012 · REQ-0015`);
     expect(lines[3]).toBe('');
     expect(dictCompareFileName(1)).toBe('표준사전_시점비교_1건.csv');
+  });
+});
+
+describe('[SC-16] 사전 시점 비교 — 빈 값 · 마이크로초', () => {
+  const viewer = { id: 'u2', name: '보기', roles: [], systems: [], status: 'active' } as unknown as Actor;
+  const fakeDb = { execute: async () => ({ rows: [] }) } as never;
+  it('[SC-16] ?a= · ?b=(빈 값)는 기본값이 아니라 400 VALIDATION_FORMAT(field) — 생략일 때만 기본값', async () => {
+    const svc = new DictCompareService(fakeDb);
+    for (const [q, field] of [[{ a: '' }, 'a'], [{ b: '' }, 'b']] as const) {
+      await expect(svc.compare(viewer, q), field).rejects.toMatchObject({ status: 400, response: { code: 'VALIDATION_FORMAT', field } });
+    }
+    const ok = await svc.compare(viewer, {});
+    expect([ok.a.v, ok.b.v]).toEqual(['start', 'now']);
+  });
+
+  it('[SC-16] 시점은 마이크로초까지 — 소수 6자리를 버리지 않고(시각대 보정 포함) 견준다', () => {
+    expect(isoMicros('2026-06-01T00:00:00.000100Z') < isoMicros('2026-06-01T00:00:00.000900Z')).toBe(true);
+    expect(isoMicros('2026-06-01T09:00:00.0001+09:00')).toBe(isoMicros('2026-06-01T00:00:00.000100Z'));
+    expect(isoMicros('2026-06-01T09:00+09:00')).toBe(isoMicros('2026-06-01T00:00:00.000Z'));
+    expect(microIso(isoMicros('2026-06-01T00:00:00.000100Z'))).toBe('2026-06-01T00:00:00.000100Z');
+    expect(microIso(isoMicros('2026-06-01T00:00:00.5Z'))).toBe('2026-06-01T00:00:00.500Z');
+    expect(resolvePoint('2026-06-01T09:00:00.000900+09:00', 'b', POINTS, '비교').at).toBe('2026-06-01T00:00:00.000900Z');
   });
 });
 
