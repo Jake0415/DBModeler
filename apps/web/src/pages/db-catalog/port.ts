@@ -20,11 +20,16 @@ import {
   type DbcatTableDetail,
   type DbcatTablePage,
   type DbcatEnv,
+  type DbcatConform,
+  type DbcatExRulesInput,
+  type DbcatMatch,
 } from '@neodb/api-client';
 
 export type {
   DbcatColumn,
   DbcatCons,
+  DbcatConform,
+  DbcatConformRow,
   DbcatCounts,
   DbcatDbms,
   DbcatDiff,
@@ -32,6 +37,9 @@ export type {
   DbcatExRules,
   DbcatFileMeta,
   DbcatGate,
+  DbcatMatch,
+  DbcatMatchArea,
+  DbcatMatchRow,
   DbcatPerms,
   DbcatPreview,
   DbcatSnapRef,
@@ -98,4 +106,22 @@ export const dbcatPort = {
     }),
   dbcatGetTable: (api: ApiClient, snapshotId: string, schema: string, name: string, signal?: AbortSignal): R<DbcatTableDetail> =>
     api.call('dbcatGetTable', { path: { snapshotId }, query: { schema, name }, ...sig(signal) }),
+  /* C2 — 모델 비교 · ALTER 초안 · 표준 준수 · 제외 규칙(CSV · SQL 내려받기는 blob 응답이라 request로) */
+  dbcatGetMatch: (api: ApiClient, snapshotId: string, basis: 'conf' | 'work', signal?: AbortSignal): R<DbcatMatch> =>
+    api.call('dbcatGetMatch', { path: { snapshotId }, query: { basis }, ...sig(signal) }),
+  dbcatExportMatch: (api: ApiClient, snapshotId: string, basis: 'conf' | 'work'): R<Blob> => {
+    const op = OPERATIONS.dbcatExportMatch;
+    return api.request<Blob>(op.method, op.url, { path: { snapshotId }, query: { basis }, responseType: 'blob' });
+  },
+  dbcatExportAlter: (api: ApiClient, snapshotId: string, basis: 'conf' | 'work'): R<Blob> => {
+    const op = OPERATIONS.dbcatExportAlter;
+    return api.request<Blob>(op.method, op.url, { path: { snapshotId }, query: { basis }, responseType: 'blob' });
+  },
+  dbcatGetConform: (api: ApiClient, snapshotId: string, signal?: AbortSignal): R<DbcatConform> => api.call('dbcatGetConform', { path: { snapshotId }, ...sig(signal) }),
+  dbcatExportConform: (api: ApiClient, snapshotId: string): R<Blob> => {
+    const op = OPERATIONS.dbcatExportConform;
+    return api.request<Blob>(op.method, op.url, { path: { snapshotId }, responseType: 'blob' });
+  },
+  dbcatSaveExclusions: (api: ApiClient, sourceId: string, body: DbcatExRulesInput, rev: number): R<DbcatSource> =>
+    api.call('dbcatSaveExclusions', { path: { sourceId }, body, headers: { 'If-Match': String(rev) } }),
 };

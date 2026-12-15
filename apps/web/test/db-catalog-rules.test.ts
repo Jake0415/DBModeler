@@ -26,6 +26,15 @@ import {
   srcLabel,
   warnHead,
   writeUrl,
+  pct,
+  filterMatch,
+  filterConf,
+  exRuleText,
+  exChanged,
+  matchCsvName,
+  alterName,
+  confCsvName,
+  noConfText,
 } from '../src/pages/db-catalog/rules';
 import { DETAIL, src } from './db-catalog-server';
 
@@ -33,7 +42,7 @@ const on = { code: 'RQMS', off: false, deleted: false };
 
 describe('주소 상태', () => {
   it('[BH-db-catalog-001][BH-db-catalog-006] system · src · tab · snap · q · sel · f를 읽고 쓴다 — 모르는 탭 · 필터는 기본값', () => {
-    expect(readUrl('?system=RQMS&tab=nope&f=x')).toEqual({ system: 'RQMS', src: '', tab: 'collect', snap: '', q: '', sel: '', f: '' });
+    expect(readUrl('?system=RQMS&tab=nope&f=x')).toEqual({ system: 'RQMS', src: '', tab: 'collect', snap: '', q: '', sel: '', f: '', basis: 'conf', mf: '', mq: '', cf: '', cq: '' });
     const s = readUrl('?system=RQMS&src=SRC-RQMS-OP&tab=tables&snap=CAT-RQMS-OP-1&q=prj&sel=RQMS.PRJ_M&f=nopk&as=lee');
     expect(s).toMatchObject({ tab: 'tables', f: 'nopk', sel: 'RQMS.PRJ_M' });
     expect(writeUrl('?as=lee', s)).toBe('?as=lee&system=RQMS&src=SRC-RQMS-OP&tab=tables&snap=CAT-RQMS-OP-1&q=prj&sel=RQMS.PRJ_M&f=nopk');
@@ -131,5 +140,37 @@ describe('표시', () => {
     expect(refText(K[0]!, 'RQMS')).toBe('');
     expect(splitSel('RQMS.PRJ_MBR_D')).toEqual({ s: 'RQMS', t: 'PRJ_MBR_D' });
     expect([splitSel('x'), splitSel('.a'), splitSel('a.')]).toEqual([null, null, null]);
+  });
+});
+
+describe('C2 규칙(T-P5-206)', () => {
+  it('[BH-db-catalog-046][BH-db-catalog-047][BH-db-catalog-053] 주소 basis · mf · mq · cf · cq — 그 탭에서만 남기고(basis는 작업본만), 모르는 칩 값은 무시', () => {
+    const u = readUrl('?system=RQMS&tab=match&basis=work&mf=diff&mq=rq&cf=word&cq=x');
+    expect([u.basis, u.mf, u.mq, u.cf, u.cq]).toEqual(['work', 'diff', 'rq', 'word', 'x']);
+    expect(writeUrl('', u)).toBe('?system=RQMS&tab=match&basis=work&mf=diff&mq=rq');
+    expect(writeUrl('', { ...u, tab: 'conform' })).toBe('?system=RQMS&tab=conform&cf=word&cq=x');
+    expect(writeUrl('', { ...u, basis: 'conf' })).toBe('?system=RQMS&tab=match&mf=diff&mq=rq');
+    const b = readUrl('?basis=x&mf=zz&cf=ok2');
+    expect([b.basis, b.mf, b.cf]).toEqual(['conf', '', '']);
+  });
+  it('[BH-db-catalog-043][BH-db-catalog-051] 일치율 · 준수율은 소수 한 자리, 없으면 ‘—’', () => {
+    expect([pct(56.666), pct(0), pct(100), pct(null)]).toEqual(['56.7%', '0.0%', '100.0%', '—']);
+  });
+  it('[BH-db-catalog-046][BH-db-catalog-053] 거르기 — 구분 · 판정 칩 + 찾기(대소문자 무시, 준수는 코멘트도)', () => {
+    const M = [{ kind: 'diff', t: 'RQRM_D', c: 'A' }, { kind: 'db', t: 'CD_M', c: 'CD' }];
+    expect(filterMatch(M, 'db', '').map((r) => r.t)).toEqual(['CD_M']);
+    expect(filterMatch(M, '', 'rqrm').map((r) => r.t)).toEqual(['RQRM_D']);
+    const C = [{ st: 'ok', t: 'E', c: 'X', cm: '사원명' }, { st: 'term', t: 'E', c: 'Y', cm: '' }];
+    expect(filterConf(C, '', '사원').map((r) => r.c)).toEqual(['X']);
+    expect(filterConf(C, 'term', '').map((r) => r.c)).toEqual(['Y']);
+  });
+  it('[BH-db-catalog-048][BH-db-catalog-055] 제외 규칙 줄 · 바뀜 판정(공백 · 대소문자 · 중복 무시)', () => {
+    const r = { tables: ['*_BAK'], cols: [], views: false };
+    expect(exRuleText(r)).toBe('비교 제외 규칙 — 테이블 *_BAK · 시스템 컬럼 없음 · 뷰 포함');
+    expect(exChanged({ tables: [' *_bak', '*_BAK', ''], cols: [], views: false }, r)).toBe(false);
+    expect(exChanged({ tables: ['*_BAK'], cols: [], views: true }, r)).toBe(true);
+    expect(exChanged({ tables: ['*_BAK'], cols: ['REG_DT'], views: false }, r)).toBe(true);
+    expect([matchCsvName('CAT-X-1', 'conf'), alterName('CAT-X-1'), confCsvName('CAT-X-1')]).toEqual(['neodb-model-db-match-CAT-X-1-conf.csv', 'neodb-alter-CAT-X-1.sql', 'neodb-db-conform-CAT-X-1.csv']);
+    expect(noConfText(['가', '나'])).toBe('확정본이 없어 뺀 업무 영역: 가, 나 — [기준 모델]을 작업본으로 바꾸면 함께 비교합니다');
   });
 });

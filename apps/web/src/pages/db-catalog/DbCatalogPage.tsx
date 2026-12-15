@@ -5,7 +5,7 @@
  *   없으면 볼 수 있는 다른 시스템을 열고 알린다(SYS_REDIRECT — 주소의 system은 요청한 시스템 그대로, UV-02).
  * - 권한(rules canUser): dbcat.view 없음 = 화면 대신 ‘볼 권한이 없습니다’(서버 403도 같음), dbcat.collect 없음 = 수집 버튼 흐리게 + 이유,
  *   dbcat.source 없음 = [원천 관리] 숨김. 쓰기 판정 순서는 domain dbcatWriteGate(권한 → 대체 시스템 → 시스템 상태 → 원천 중지).
- * - 탭: 수집 · 수집 이력(판 수) · 테이블 · 컬럼 · 모델 비교 · 표준 준수(C2 — 내용은 C2 화면 작업).
+ * - 탭: 수집 · 수집 이력(판 수) · 테이블 · 컬럼 · 모델 비교 · 표준 준수(C2 — MatchTab, 주소 basis · mf · mq · cf · cq).
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -28,7 +28,8 @@ import { CollectTab, type Draft } from './CollectTab';
 import { HistTab } from './HistTab';
 import { SourcePanel } from './SourcePanel';
 import { TableDetail, TablesTab } from './TablesTab';
-import { DbcatError, sourcesKey, useSources } from './queries';
+import { ConformTab, MatchTab } from './MatchTab';
+import { DBCAT_KEY, DbcatError, sourcesKey, useSources } from './queries';
 import type { DbcatSourceList } from './port';
 import {
   NO_VIEW_HEAD,
@@ -129,7 +130,8 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   const sysW = list ? sysOffText(sysState, p.redir) : '';
   const cwhy = list ? collectWhy({ can: canCollect, sys: sysState, redir: p.redir, status: cur?.status ?? null, admin: canSource }) : '';
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [panel, setPanel] = useState<{ edit: boolean } | null>(null);
+  // ex = 모델 비교의 제외 규칙 [바꾸기]로 열었음 — 테이블 패턴 칸에 포커스(목업 exedit)
+  const [panel, setPanel] = useState<{ edit: boolean; ex?: boolean } | null>(null);
   const rowFocus = useRef<string>('');
   // 파일 올리기 요청 세대 — 미리보기(draft)와 같이 여기서 지킨다. 탭을 옮겨 수집 탭이 다시 그려져도 늦게 끝난 이전 요청을 버린다(BH-037 · R-04, TP5205-04)
   const upSeq = useRef(0);
@@ -310,7 +312,20 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
             ) : tab === 'tables' ? (
               <TablesTab src={cur} url={url} setUrl={setUrl} onGoCollect={() => selectTab('collect')} />
             ) : (
-              <C2Tab snaps={cur.snapCount} onGoCollect={() => selectTab('collect')} />
+              tab === 'match' ? (
+                <MatchTab
+                  src={cur}
+                  url={url}
+                  setUrl={setUrl}
+                  onGoCollect={() => selectTab('collect')}
+                  canSource={canSource}
+                  lock={sysW}
+                  onFail={onFail}
+                  onExEdit={() => setPanel({ edit: true, ex: true })}
+                />
+              ) : (
+                <ConformTab src={cur} url={url} setUrl={setUrl} onGoCollect={() => selectTab('collect')} onFail={onFail} />
+              )
             )}
             {!p.loading && !p.failed && !cur && <Next />}
           </div>
@@ -334,7 +349,9 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
               cur={panel.edit ? cur : null}
               defSchema={p.system?.schema ?? ''}
               lock={sysW}
+              focusEx={!!panel.ex}
               onClose={() => setPanel(null)}
+              onRefresh={refreshSources}
               onFail={onFail}
               onEdit={(id) => {
                 if (id !== cur?.id) setDraft(null);
@@ -350,6 +367,9 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                   setUrl({ src: created.id, snap: '', sel: '' });
                 }
                 refreshSources();
+                // 제외 규칙이 바뀌면 비교 · 준수를 다시 계산해 받는다(CAT-12)
+                void qc.invalidateQueries({ queryKey: [...DBCAT_KEY, 'match'] });
+                void qc.invalidateQueries({ queryKey: [...DBCAT_KEY, 'conform'] });
               }}
             />
           ) : tableSel && cur ? (
@@ -357,26 +377,6 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
           ) : null}
         </aside>
       </div>
-    </>
-  );
-}
-
-/** 모델 비교 · 표준 준수(C2) — 판이 없을 때의 빈 상태만(BH-db-catalog-054). 비교 · 준수 내용은 C2 화면 작업이 그린다 */
-function C2Tab({ snaps, onGoCollect }: { snaps: number; onGoCollect: () => void }) {
-  return (
-    <>
-      {!snaps ? (
-        <div className="empty u-p-32 u-tc u-mt-16">
-          <span className="et">아직 수집한 판이 없습니다</span>
-          <div className="caption muted">판을 저장하면 모델과 비교하고 DB 기준 표준 준수를 진단할 수 있습니다.</div>
-          <button type="button" className="btn sm u-mt-12" onClick={onGoCollect}>
-            수집으로
-          </button>
-        </div>
-      ) : (
-        <div className="caption muted u-mt-16">모델 비교 · 표준 준수 결과는 다음 화면 작업(C2)에서 그립니다.</div>
-      )}
-      <Next />
     </>
   );
 }

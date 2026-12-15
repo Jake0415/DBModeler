@@ -17,3 +17,8 @@ select.input.dc-sel { width:auto; min-width:180px; flex:none; }
 .page-header .actions label { white-space:nowrap; }
 .dc-sysw { margin:8px 16px 0; }
 #dc-pane .dc-search { flex-basis:280px; }
+/* C2 — 모델 비교 · 표준 준수 요약 */
+.dc-big { font-size:28px; font-weight:600; font-variant-numeric:tabular-nums; margin-right:8px; }
+.dc-kpi { display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+.dc-kpi span b { font-variant-numeric:tabular-nums; margin-right:4px; }
+.dc-sub { margin-top:6px; }
