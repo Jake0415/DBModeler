@@ -21,8 +21,11 @@ import type { ImportPlanRelation, ImportPlanTable, ImportSourceEntity, ImportTab
  * 시점 이름 ‘DDL 가져오기 전 — <파일명>’ · requestKey `import_ddl:{묶음 id}:{rev}`.
  * move(D-161) = api 포트 MODEL_MOVE_PORT의 이동 요청 하나(MoveRequest — 경로 {prefix}/moves, 묶음 경로로는 받지 않는다). collab이 move_out → move_in
  * (실패하면 move_revert) 단계 묶음으로 두 문서에 반영한다.
+ * import_dbcat(T-P5-214 · 12-c3-contract §3-3 · §3-4 · D-168 §4) = DB 카탈로그 판의 DB에만 있는 테이블 가져오기 — import_excel과 같은 본문 · 규칙에
+ * view { name }(가져온 테이블 보기 ‘가져온 테이블 (DB 카탈로그 <판>)’)을 더한 ImportDbcatPayload. collab이 같은 묶음 안에서 추가한 엔터티로 보기를 만든다.
+ * change_batches kind import_dbcat(0044) · 시점 이름 ‘DB 카탈로그 가져오기 전 — <파일명>’ · requestKey `import_dbcat:{묶음 id}:{rev}`.
  */
-export const BATCH_KINDS = ['import_excel', 'import_ddl', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow', 'lib_flag'] as const;
+export const BATCH_KINDS = ['import_excel', 'import_ddl', 'import_dbcat', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow', 'lib_flag'] as const;
 export type BatchKind = (typeof BATCH_KINDS)[number];
 
 /**
@@ -134,6 +137,10 @@ export interface ImportExcelPayload {
   otherEntities: Record<string, ImportSourceEntity>;
   reviveEntities: Record<string, ImportSourceEntity>;
 }
+/** 가져온 테이블 보기 이름 최대 길이(import_dbcat view.name) */
+export const IMPORT_VIEW_NAME_MAX = 200;
+/** import_dbcat 본문(T-P5-214) — 엑셀 · DDL 가져오기 본문 + 가져온 테이블 보기(추가한 엔터티를 IMPORT_VIEW_GRID 칸에 놓는다) */
+export interface ImportDbcatPayload extends ImportExcelPayload { view: { name: string } }
 /** 항목 단위 가져오기 취소 — collab은 removeIds만 지운다(api undoRemoveSet = 미리 보기와 같은 최종 집합, F-427). alsoRemove는 기록용 */
 export interface RestorePayload { changeBatchId: string; alsoRemove: string[]; removeIds: string[] }
 
@@ -245,7 +252,7 @@ export function parseBatchPath(prefix: string, path: string): { areaId: string; 
   return { areaId: m[1]!, ver: Number(m[2]) };
 }
 
-export function batchRequestKey(kind: 'import_excel' | 'import_ddl' | 'restore', importBatchId: string, rev: number): string {
+export function batchRequestKey(kind: 'import_excel' | 'import_ddl' | 'import_dbcat' | 'restore', importBatchId: string, rev: number): string {
   return kind === 'restore' ? `restore:${importBatchId}:undo:${rev}` : `${kind}:${importBatchId}:${rev}`;
 }
 
@@ -310,6 +317,10 @@ function payloadOk(kind: BatchKind, p: unknown): boolean {
   }
   if (kind === 'restore') return isStr(o.changeBatchId) && UUID.test(o.changeBatchId) && strList(o.alsoRemove) && strList(o.removeIds);
   const draft = obj(o.draft), plan = obj(o.plan);
+  if (kind === 'import_dbcat') {
+    const v = obj(o.view);
+    if (!v || !isStr(v.name, IMPORT_VIEW_NAME_MAX) || Object.keys(v).some((k) => k !== 'name')) return false;
+  }
   return isStr(o.batchId) && UUID.test(o.batchId) && typeof o.fileHash === 'string' && typeof o.fileName === 'string'
     && !!draft && Array.isArray(draft.tables) && draft.tables.every((t) => obj(t) !== null && Array.isArray((t as O).columns))
     && !!plan && Array.isArray(plan.tables) && Array.isArray(plan.relations)

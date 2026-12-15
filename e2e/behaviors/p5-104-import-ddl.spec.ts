@@ -308,6 +308,8 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
     const undo = hist.getByRole('button', { name: '가져오기 취소' });
     await expect(undo).toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
     await expect(p.locator(`#ih-why-${prior.batchId}`)).toContainText(want);
+    // T-P5-215 — DDL 가져오기 행의 ‘종류’ 칸은 ‘DDL’(목업 import.html 389 KIND · ‘모델 엑셀’ 고정이 아님)
+    await expect(hist.locator('tbody tr').filter({ has: p.locator(`#ih-why-${prior.batchId}`) }).locator('td').nth(1)).toHaveText('DDL');
     await undo.click({ force: true });
     await expect(lastToast(p)).toContainText(want);
     expect(posted, '가져오기 · 가져오기 취소 요청을 보내지 않는다').toBe(0);

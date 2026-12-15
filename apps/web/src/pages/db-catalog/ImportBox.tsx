@@ -5,7 +5,7 @@
  * - 표시(§1 3단): perms.import.role=false(dbcat.import 역할 없음)면 고르기 칸 · [모델로 가져오기] 숨김 + 안내,
  *   역할은 있으나 지금 못 하면(담당 밖 · 시스템 상태 · 최신 판 아님 · 영역 없음) 흐리게 + 이유. 서버는 403 · 409로 다시 막는다.
  * - 창: 대상 영역(작업 중 버전, 편집할 수 없으면 흐린 선택지 + 이유) → 서버 미리보기(dbcatImportPreview)의 판정 · 건수 그대로 →
- *   [가져오기] 확인 → dbcatImport(sig · rev — 같은 키 재시도: 응답을 못 받으면 같은 Idempotency-Key로 다시 보내 두 번 쓰지 않는다).
+ *   [가져오기] 확인 → dbcatImportSnapshot(sig · rev — 같은 키 재시도: 응답을 못 받으면 같은 Idempotency-Key로 다시 보내 두 번 쓰지 않는다).
  * - 보기 ‘가져온 테이블’ 생성은 T-P5-214 몫(D-168 §4) — 완료 안내에 보기를 말하지 않는다.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -251,7 +251,7 @@ export function ImportPanel(p: { src: DbcatSource; snapId: string; sel: readonly
     const at = plan.dataUpdatedAt;
     setBusy(true);
     const body = { areaId: P.areaId, tables, sig: P.sig, rev: P.rev };
-    const r = await dbcatPort.dbcatImport(api, p.snapId, body, idem.key(JSON.stringify([p.snapId, body])));
+    const r = await dbcatPort.dbcatImportSnapshot(api, p.snapId, body, idem.key(JSON.stringify([p.snapId, body])));
     idem.settle(r);
     setBusy(false);
     if (!r.ok) {

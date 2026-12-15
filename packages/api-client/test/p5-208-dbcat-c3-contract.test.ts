@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PERMS } from '@neodb/rules';
-import { DBCAT_IMPORT_VERDICTS, DBCAT_SNAPSHOT_FMTS, ERRORS, INTAKE_BATCH_KINDS, dbcatImportViewName } from '@neodb/domain';
+import { DBCAT_IMPORT_VERDICTS, DBCAT_SNAPSHOT_FMTS, ERRORS, INTAKE_BATCH_KINDS, dbcatImportViewName, type DbcatImportCand } from '@neodb/domain';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
 /**
@@ -22,7 +22,7 @@ const ops = Object.entries(doc.paths).flatMap(([path, item]) => Object.entries(i
 const op = (id: string) => ops.find((o) => o.operationId === id)!;
 const S = doc.components.schemas;
 const params = (id: string) => (op(id).parameters ?? []).map((p) => (p.$ref ? p.$ref.replace('#/components/parameters/', '') : `query:${p.name}`));
-const C3_IMPORT = ['dbcatImportPreview', 'dbcatImport'];
+const C3_IMPORT = ['dbcatImportPreview', 'dbcatImportSnapshot']; // T-P5-214 F-1664 — dbcatImport → dbcatImportSnapshot({모듈}{동사}{대상})
 const C3_ARCHIVE = ['dbcatListArchivedSources', 'dbcatListArchivedSnapshots', 'dbcatListArchivedTables', 'dbcatGetArchivedTable', 'dbcatDiffArchivedSnapshots'];
 
 describe('C3 operation(§5 API)', () => {
@@ -34,13 +34,27 @@ describe('C3 operation(§5 API)', () => {
       'GET /api/v1/dbcat/archive/snapshots/{snapshotId}/tables dbcatListArchivedTables dbcat.archive',
       'GET /api/v1/dbcat/archive/sources dbcatListArchivedSources dbcat.archive',
       'GET /api/v1/dbcat/archive/sources/{sourceId}/snapshots dbcatListArchivedSnapshots dbcat.archive',
-      'POST /api/v1/dbcat/snapshots/{snapshotId}/import dbcatImport dbcat.import',
+      'POST /api/v1/dbcat/snapshots/{snapshotId}/import dbcatImportSnapshot dbcat.import',
       'POST /api/v1/dbcat/snapshots/{snapshotId}/import-preview dbcatImportPreview dbcat.import',
     ]);
     const P = new Map(PERMS.map((p) => [p.id, p]));
     expect(P.get('dbcat.import')?.scope).toBe('sys');
     expect(P.get('dbcat.archive')?.scope).toBe('org');
-    expect(ops).toHaveLength(30);
+    expect(ops).toHaveLength(31); // T-P5-214 dbcatListImportCandidates +1
+    expect(ops.map((o) => o.operationId)).not.toContain('dbcatImport');
+  });
+
+  it('[F-1665] 가져오기 후보(dbcatListImportCandidates) — dbcat.view · 같은 시스템 모든 영역 기준 · 영역 이름 · id 없음 · 칸은 domain DbcatImportCand와 같다', () => {
+    const o = op('dbcatListImportCandidates');
+    expect(`${o.method} ${o.path} ${o['x-perm']}`).toBe('GET /api/v1/dbcat/snapshots/{snapshotId}/import-candidates dbcat.view');
+    expect(o['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN_SCOPE', 'NOT_FOUND']));
+    expect(o.description).toContain('사용 중지 영역 · 결재 중 작업본 · 열람 권한 밖 영역 포함');
+    expect(o.description).toContain('열람 권한 밖 영역 이름 숨김');
+    expect(params('dbcatListImportCandidates')).toEqual(['SnapshotId']);
+    expect(S.DbcatImportCandidates!.required).toEqual(['snapshotId', 'items']);
+    const cand: Record<keyof DbcatImportCand, unknown> = { key: 1, s: 1, t: 1, cm: 1, total: 1, dup: 1 };
+    expect(S.DbcatImportCand!.required).toEqual(Object.keys(cand));
+    expect(Object.keys(S.DbcatImportCand!.properties!).sort()).toEqual(Object.keys(cand).sort());
   });
 
   it('[BH-db-catalog-059] DDL 파일 미리보기 — .sql · .ddl은 dbcatDdlParse · method ddl · CSV와 섞으면 422 DBCAT_MIXED_FORMAT · DDL 막음 저장은 422 DBCAT_DDL_INVALID', () => {
@@ -81,7 +95,7 @@ describe('C3 operation(§5 API)', () => {
       expect(o.description, id).toContain('대상 영역 model.edit도 함께 다시 본다');
       expect(params(id), id).toContain('ActorId');
     }
-    expect(op('dbcatImport')['x-errors']).toEqual(expect.arrayContaining(['DBCAT_IMPORT_STALE', 'SERVER_AUDIT_FAILED']));
+    expect(op('dbcatImportSnapshot')['x-errors']).toEqual(expect.arrayContaining(['DBCAT_IMPORT_STALE', 'SERVER_AUDIT_FAILED']));
     // TP5208-04 · D-167 — C3 표기(SYS_INACTIVE · MODEL_LOCKED · AUDIT_FAILED)는 실제 코드로 대응하고 설명에 적는다. 표기 코드는 x-errors · ERRORS에 없다
     for (const id of C3_IMPORT) {
       expect(op(id).description, id).toContain('C3 표기 → 실제 코드(D-167): SYS_INACTIVE → DBCAT_WRITE_LOCKED · MODEL_LOCKED → LOCK_HELD(결재 중) · CONFLICT_STATE(작업 버전 아님)');
@@ -90,16 +104,16 @@ describe('C3 operation(§5 API)', () => {
         expect(code in ERRORS, code).toBe(false);
       }
     }
-    expect(op('dbcatImport').description).toContain('AUDIT_FAILED → SERVER_AUDIT_FAILED');
+    expect(op('dbcatImportSnapshot').description).toContain('AUDIT_FAILED → SERVER_AUDIT_FAILED');
     expect([ERRORS.DBCAT_WRITE_LOCKED.status, ERRORS.LOCK_HELD.status, ERRORS.CONFLICT_STATE.status, ERRORS.SERVER_AUDIT_FAILED.status]).toEqual([409, 409, 409, 500]);
     expect(op('dbcatImportPreview')['x-errors']).not.toContain('DBCAT_IMPORT_STALE');
-    expect(params('dbcatImport')).toContain('IdempotencyKey');
+    expect(params('dbcatImportSnapshot')).toContain('IdempotencyKey');
     expect(S.DbcatImportRequest!.required).toEqual(['areaId', 'tables', 'sig', 'rev']);
     expect(S.DbcatImportPlan!.properties!.sig!.pattern).toBe('^[0-9a-f]{64}$');
     expect(S.DbcatImportVerdict!.enum).toEqual([...DBCAT_IMPORT_VERDICTS]);
-    expect(op('dbcatImport').description).toContain('kind import_dbcat');
-    expect(op('dbcatImport').description).toContain('한 트랜잭션');
-    const res = op('dbcatImport').responses['201']!.content!['application/json']!.example as { viewName: string };
+    expect(op('dbcatImportSnapshot').description).toContain('kind import_dbcat');
+    expect(op('dbcatImportSnapshot').description).toContain('한 트랜잭션');
+    const res = op('dbcatImportSnapshot').responses['201']!.content!['application/json']!.example as { viewName: string };
     expect(res.viewName).toBe(dbcatImportViewName('CAT-RQMS-OP-3'));
     // 오류 상태 — 403 · 422 · 409
     expect([ERRORS.DBCAT_IMPORT_FORBIDDEN.status, ERRORS.DBCAT_AREA_MISMATCH.status, ERRORS.DBCAT_IMPORT_STALE.status, ERRORS.DBCAT_SNAPSHOT_NOT_LATEST.status]).toEqual([403, 422, 409, 409]);

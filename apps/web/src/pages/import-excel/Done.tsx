@@ -15,6 +15,11 @@ import { useImportFail, type Failed } from './useImportFail';
 
 export const historyKey = (areaId: string) => ['model-imports', 'history', areaId] as const;
 
+// 이력 ‘종류’ 칸 — 목업 import.html 389 KIND = { excel: '모델 엑셀', ddl: 'DDL' } · 416 모르는 값은 글자 그대로.
+// DB 카탈로그 가져오기(dbcat — C3 §3 · C3-5)는 목업이 ddl · excel만 알아 ‘DDL’로 보인다(T-P5-215).
+const KIND: Readonly<Record<string, string>> = { model_def: '모델 엑셀', ddl: 'DDL', dbcat: 'DDL' };
+export const importKindLabel = (kind: ModelImportHistoryEntry['kind']): string => KIND[kind] ?? String(kind);
+
 type Armed = { rev: number; plan: ModelImportUndoResult; also: string[] };
 const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
 /** 고른 항목이 바뀌어 다시 세는 중 — 마지막 선택의 계획이 오기 전에는 실행하지 않는다(TPG6F06-02) */
@@ -366,7 +371,7 @@ function HistoryRow({ b, areaId, canRole, sysWhy, checkSystem }: { b: ModelImpor
   return (
     <tr>
       <td className="mono caption">{stamp(b.appliedAt)}</td>
-      <td>모델 엑셀</td>
+      <td>{importKindLabel(b.kind)}</td>
       <td>
         {b.fileName}
         {b.excluded ? <div className="caption muted u-mt-4">뺀 테이블 {b.excluded}</div> : null}

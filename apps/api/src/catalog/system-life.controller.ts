@@ -10,6 +10,8 @@ import { SYSTEM_LIFE_OPS as OPS } from './system-life-contract.js';
 import { SystemLifeService } from './system-life.service.js';
 
 const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
+/** 성공 응답 ETag 머리 — 조각 model-w2(systemLifeAddColumn · systemLifeRemoveColumn)와 같은 선언(F-1666) */
+const ETAG_HEADER = { ETag: { description: '현재 rev — 다음 수정 요청의 If-Match', schema: { type: 'string' as const } } };
 const etag = async <T extends { system: { rev: number } } | { rev: number }>(reply: FastifyReply, p: Promise<T>): Promise<T> => {
   const r = await p;
   void reply.header('ETag', String('system' in r ? r.system.rev : r.rev));
@@ -160,7 +162,7 @@ export class SystemLifeController {
   @ApiOperation({ tags: ['catalog'], summary: OPS.addColumn.summary, description: OPS.addColumn.description })
   @ApiHeader(OPS.addColumn.params['If-Match'])
   @ApiBody({ schema: ref('SystemColumnAdd') })
-  @ApiOkResponse({ description: '더함(이미 있으면 지금 값)', schema: ref('SystemColumnsW2') })
+  @ApiOkResponse({ description: '더함(이미 있으면 지금 값)', schema: ref('SystemColumnsW2'), headers: ETAG_HEADER }) // F-1666 — 조각 model-w2 성공 응답 머리
   @HttpCode(200)
   @Post('system-columns/cols')
   addColumn(@CurrentActor() me: Actor, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
@@ -172,7 +174,7 @@ export class SystemLifeController {
   @ApiOperation({ tags: ['catalog'], summary: OPS.removeColumn.summary, description: OPS.removeColumn.description })
   @ApiParam(OPS.removeColumn.params.name)
   @ApiHeader(OPS.removeColumn.params['If-Match'])
-  @ApiOkResponse({ description: '뺌(없으면 지금 값)', schema: ref('SystemColumnsW2') })
+  @ApiOkResponse({ description: '뺌(없으면 지금 값)', schema: ref('SystemColumnsW2'), headers: ETAG_HEADER })
   @Delete('system-columns/cols/:name')
   removeColumn(@CurrentActor() me: Actor, @Param('name') name: string, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     return etag(reply, this.svc.removeColumn(me, name, ifMatch, origin(req)));

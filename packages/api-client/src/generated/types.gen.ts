@@ -2283,6 +2283,38 @@ export type DbcatGate = {
     why: string | null;
 };
 
+/**
+ * DB에만 있는 테이블 후보 한 줄(domain DbcatImportCand · dbcatImportCands)
+ */
+export type DbcatImportCand = {
+    /**
+     * 테이블 코멘트(없으면 빈 글)
+     */
+    cm: string;
+    /**
+     * 빈 글 = 고를 수 있음. 아니면 흐린 줄 이유 ‘같은 이름이 앞 스키마 X에 있어 그 테이블만 가져옵니다’
+     */
+    dup: string;
+    /**
+     * ‘스키마.테이블’(판의 원래 철자) — 가져오기 미리보기 · 실행 tables의 값
+     */
+    key: string;
+    s: string;
+    t: string;
+    /**
+     * 컬럼 수
+     */
+    total: number;
+};
+
+/**
+ * 판의 DB에만 있는 테이블 후보(C3 §3-1) — 같은 시스템 모든 업무 영역 기준(가져오기 판정과 같음). 업무 영역 이름 · id는 싣지 않는다
+ */
+export type DbcatImportCandidates = {
+    items: Array<DbcatImportCand>;
+    snapshotId: string;
+};
+
 export type DbcatImportCounts = {
     add: number;
     /**
@@ -15833,7 +15865,7 @@ export type DbcatDiffSnapshotsResponses = {
 
 export type DbcatDiffSnapshotsResponse = DbcatDiffSnapshotsResponses[keyof DbcatDiffSnapshotsResponses];
 
-export type DbcatImportData = {
+export type DbcatImportSnapshotData = {
     body: DbcatImportRequest;
     headers: {
         /**
@@ -15855,7 +15887,7 @@ export type DbcatImportData = {
     url: '/api/v1/dbcat/snapshots/{snapshotId}/import';
 };
 
-export type DbcatImportErrors = {
+export type DbcatImportSnapshotErrors = {
     /**
      * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
      */
@@ -15894,16 +15926,58 @@ export type DbcatImportErrors = {
     500: ApiError;
 };
 
-export type DbcatImportError = DbcatImportErrors[keyof DbcatImportErrors];
+export type DbcatImportSnapshotError = DbcatImportSnapshotErrors[keyof DbcatImportSnapshotErrors];
 
-export type DbcatImportResponses = {
+export type DbcatImportSnapshotResponses = {
     /**
      * 가져옴(model-imports 이력 한 건)
      */
     201: DbcatImportResult;
 };
 
-export type DbcatImportResponse = DbcatImportResponses[keyof DbcatImportResponses];
+export type DbcatImportSnapshotResponse = DbcatImportSnapshotResponses[keyof DbcatImportSnapshotResponses];
+
+export type DbcatListImportCandidatesData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/import-candidates';
+};
+
+export type DbcatListImportCandidatesErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListImportCandidatesError = DbcatListImportCandidatesErrors[keyof DbcatListImportCandidatesErrors];
+
+export type DbcatListImportCandidatesResponses = {
+    /**
+     * 성공
+     */
+    200: DbcatImportCandidates;
+};
+
+export type DbcatListImportCandidatesResponse = DbcatListImportCandidatesResponses[keyof DbcatListImportCandidatesResponses];
 
 export type DbcatImportPreviewData = {
     body: DbcatImportPreviewRequest;

@@ -13,7 +13,7 @@ import {
   basisChanges, DEFAULT_IMPORT_CHOICES, IMPORT_CHANGE_BATCH_KIND, importCheckpointLabel, importCommitGate, planSignature, viewPlan,
   type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
-import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
+import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportDbcatPayload, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
 import { planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -445,15 +445,15 @@ export class ModelImportsService {
    * 엑셀 · DDL 가져오기와 같은 경로: 트랜잭션 A에서 prepare(부르는 쪽 재검사 — 권한 · 시스템 · 영역 · 서명)가 낸 초안으로 가져오기 묶음(kind dbcat · existing_area ·
    * ready) · 초안 · 계획 · 문제를 쓰고 커밋한 뒤, collab 묶음 끝점으로 보낸다. 모델 변경 · 묶음 applied · ‘가져오기 직전’ 시점 · 감사는 collab 트랜잭션 하나 —
    * 하나라도 실패하면 모두 되돌려지고(감사 실패 SERVER_AUDIT_FAILED) 이 묶음은 discarded로 남는다(이력에 보이지 않음).
-   * 조정자 결정(2026-12-15): collab에 import_dbcat 종류가 아직 없어 import_ddl 종류로 보낸다 — change_batches kind는 import_ddl,
-   * 시점 이름은 ‘DDL 가져오기 전 — DB 카탈로그 <판>’(계약은 import_dbcat · ‘DB 카탈로그 가져오기 전 — …’, F-1650 · collab 별도 작업).
+   * collab 묶음 종류 import_dbcat(T-P5-214 · F-1650) — change_batches kind import_dbcat · 시점 이름 ‘DB 카탈로그 가져오기 전 — <파일명>’ ·
+   * payload.view.name(가져온 테이블 보기 — collab이 같은 묶음 안에서 추가한 엔터티로 만든다, TP5209-01 · C3 §3-3).
    * collab 주소가 없으면(개발 · 시험) 409 CONFLICT_STATE(collab_apply_pending) — 엑셀 · DDL 기존 영역과 같다.
    * prepare가 낸 plan(미리보기 · 서명과 같은 계획)을 그대로 저장 · 보낸다(TP5209-02). beforeApply는 collab 호출을 감싼 트랜잭션에서 먼저 불린다 —
    * 부르는 쪽이 잠금을 잡고 최신 상태를 다시 보는 자리(TP5209-04). 결과 불명 · 실패는 그 잠금을 쥔 채 같은 트랜잭션에서 묶음 행을 잠그고 적용 여부를 본 뒤 버린다(TP5209-04 · 05).
    */
   async importFromDbcat(
     actor: Actor, origin: WriteOrigin,
-    a: { systemCode: string; areaId: string; fileName: string; fileKey: string; sig: string; basis: { snapshotId: string; sourceId: string }; audit: { act: string; target: string; why: (s: ModelDefPlanSummary) => string; after: Record<string, unknown> } },
+    a: { systemCode: string; areaId: string; fileName: string; fileKey: string; sig: string; viewName: string; basis: { snapshotId: string; sourceId: string }; audit: { act: string; target: string; why: (s: ModelDefPlanSummary) => string; after: Record<string, unknown> } },
     prepare: (tx: DbTx) => Promise<{ draft: ModelDefDraft; plan: ModelDefPlan; ver: number; seq: number; ctx: PlanContext }>,
     beforeApply: (tx: DbTx) => Promise<void>,
   ): Promise<{ importId: string; ver: number; changeBatchId: string; summary: ModelDefPlanSummary }> {
@@ -473,15 +473,15 @@ export class ModelImportsService {
       // 문제 행 없음 — 판정(건너뜀 · 뺌)은 부르는 쪽 계획 · 감사에 남는다
       await tx.insert(D).values({ batchId: id, draftVer: p.draft.ver, draft: { ...p.draft, sheets: [] } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: p.seq });
       const req: BatchRequest = {
-        kind: 'import_ddl', requestKey: batchRequestKey('import_ddl', id, row!.rev), baseSeq: p.seq,
+        kind: 'import_dbcat', requestKey: batchRequestKey('import_dbcat', id, row!.rev), baseSeq: p.seq,
         expect: { importBatchId: id, importBatchRev: row!.rev, planSeq: p.seq },
         actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
         origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
         audit: { act: a.audit.act, kind: 'work', target: a.audit.target, sysCode: a.systemCode, why: a.audit.why(res.plan.summary), after: { ...a.audit.after, importId: id } },
         payload: {
           batchId: id, fileHash: a.sig, fileName: a.fileName, draft: p.draft as unknown as ImportExcelPayload['draft'],
-          plan: res.plan as unknown as ImportExcelPayload['plan'], otherEntities: {}, reviveEntities: {},
-        } satisfies ImportExcelPayload,
+          plan: res.plan as unknown as ImportExcelPayload['plan'], otherEntities: {}, reviveEntities: {}, view: { name: a.viewName },
+        } satisfies ImportDbcatPayload,
       };
       return { id, ver: p.ver, req, summary: res.plan.summary };
     });
@@ -508,6 +508,11 @@ export class ModelImportsService {
     let called = false;
     type Step = { kind: 'done'; changeBatchId: string } | { kind: 'fail'; out: Exclude<Sent, { kind: 'ok' }> } | { kind: 'error'; e: unknown };
     let step: Step;
+    /**
+     * collab이 돌려준 확정된 결과(F-1662) — 그 뒤 로컬 묶음 확정 · 커밋이 실패해 밖에서 다시 버려도(settle) 이 결과로 답한다.
+     * 예: collab 감사 실패(500 audit_failed)를 받은 뒤 잠금 트랜잭션 커밋이 실패 → 다시 버리기 성공 → 409 collab_unavailable이 아니라 계약 §3-4의 500.
+     */
+    let sent = null as Exclude<Sent, { kind: 'ok' }> | null; // 콜백 안에서 정해진다 — 초기값으로 좁히지 않게
     try {
       step = await this.db.transaction(async (tx): Promise<Step> => {
         await beforeApply(tx);
@@ -517,6 +522,7 @@ export class ModelImportsService {
           const ap = await settleIn(tx);
           return ap ? { kind: 'done', changeBatchId: ap } : { kind: 'error', e };
         }
+        if (out.kind !== 'ok') sent = out;
         if (out.kind === 'ok') return { kind: 'done', changeBatchId: out.reply.changeBatchId };
         // 결과 불명 · 실패 — 잠근 묶음 행으로 판정. 이미 적용됐으면 최초 성공 결과(같은 멱등 키로 저장 · 재생), 아니면 버리고 409
         const ap = await settleIn(tx);
@@ -527,7 +533,9 @@ export class ModelImportsService {
       const ap = await settle();
       if (ap) return done(ap);
       if (!called) throw e;
-      throw stateErr('가져오', 'collab_unavailable');
+      // collab 결과를 받았으면(실패로 확정) 그 결과로 답한다 — 못 받았으면(결과 불명) 다시 시도할 수 있는 409(F-1662)
+      if (!sent) throw stateErr('가져오', 'collab_unavailable');
+      step = { kind: 'fail', out: sent };
     }
     if (step.kind === 'done') return done(step.changeBatchId);
     if (step.kind === 'error') throw step.e;

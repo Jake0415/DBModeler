@@ -79,13 +79,52 @@ export function notifyMoveHold(deps: Pick<BatchDeps, 'ctls'>, changes: readonly 
 }
 
 /** (T-P5-103) 처리기가 요청한 다른 문서를 읽는다 — 적재(또는 적재된 것)한 상태의 복제. 없는 영역 · 버전은 빠진다 */
-export async function readExtraDocs(deps: BatchDeps, refs: readonly ExtraDocRef[]): Promise<Map<string, Y.Doc>> {
+/** 남은 기한 · 종료 신호(F-1668) — 넘었거나 취소됐으면 BatchError('unavailable') */
+export interface BatchLimit { deadline: number; now: () => number; signal?: AbortSignal }
+
+/**
+ * 다른 문서(이동 원본 · 대상) 읽기. limit이 있으면 조회 전체(대상 행 조회 · 문서 적재 포함)를 묶음의 남은 기한 · 종료 신호와 경합시킨다(F-1668 —
+ * 대상 쓰기 차례를 잡은 채 기다리므로 원본 조회가 늦어도 후속 쓰기가 묶이지 않게). 먼저 끝나면 BatchError('unavailable') — 늦게 끝난 조회는 다음 문서를
+ * 읽지 않고 이미 읽은 복제는 버린다.
+ */
+export async function readExtraDocs(deps: BatchDeps, refs: readonly ExtraDocRef[], limit?: BatchLimit): Promise<Map<string, Y.Doc>> {
+  if (!limit) return readDocs(deps, refs, () => false);
+  const left = (): number => {
+    if (limit.signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
+    const ms = limit.deadline - limit.now();
+    if (ms <= 0) throw new BatchError('unavailable', {}, '묶음 기한을 넘김');
+    return Math.max(1, Math.floor(Math.min(ms, 2_147_483_647)));
+  };
+  const first = left();
+  let cut = false;
+  let stop = (): void => undefined;
+  const guard = new Promise<never>((_resolve, reject) => {
+    const expire = (): void => reject(new BatchError('unavailable', {}, '묶음 기한을 넘김'));
+    const cancel = (): void => reject(new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소'));
+    const timer = setTimeout(expire, first);
+    limit.signal?.addEventListener('abort', cancel, { once: true });
+    stop = () => { clearTimeout(timer); limit.signal?.removeEventListener('abort', cancel); };
+  });
+  const work = readDocs(deps, refs, () => cut);
+  try {
+    return await Promise.race([work, guard]);
+  } catch (e) {
+    cut = true;
+    void work.then((m) => { for (const d of m.values()) d.destroy(); }, () => undefined);
+    throw e;
+  } finally {
+    stop();
+  }
+}
+
+async function readDocs(deps: BatchDeps, refs: readonly ExtraDocRef[], cut: () => boolean): Promise<Map<string, Y.Doc>> {
   const out = new Map<string, Y.Doc>();
   for (const r of refs) {
     const name = docName(r.areaId, r.ver);
     if (out.has(name)) continue;
+    if (cut()) break;
     const t = await deps.store.readTarget(r.areaId, r.ver);
-    if (!t) continue;
+    if (!t || cut()) continue;
     const conn = await deps.openDoc(name, { areaId: r.areaId, ver: r.ver, systemCode: t.systemCode, state: t.state } as Ctx);
     try {
       const ctl = deps.ctls.get(name);
@@ -223,7 +262,9 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
     // 문서 밖 자료 미리 읽기(T-P2-406kc — 예: 되돌릴 시점 상태). 재응답이면 읽지 않는다
     let prepared = !replay && h.prepare ? await h.prepare(deps.store.db, req, { areaId, ver }) : undefined;
     // T-P5-103 다른 문서(이동 원본 · 대상)를 build 전에 읽는다 — prepared = { base, docs }
-    if (!replay && h.extraDocs && !h.prepareTx) prepared = { base: prepared, docs: await readExtraDocs(deps, h.extraDocs(req)) };
+    if (!replay && h.extraDocs && !h.prepareTx) {
+      prepared = { base: prepared, docs: await readExtraDocs(deps, h.extraDocs(req), { deadline: now() + deps.cfg.batchTimeoutMs, now, signal: deps.signal }) };
+    }
     if (replay) {
       // 최초 요청이 DB 커밋 뒤 아직 문서에 반영하기 전일 수 있다(§13.1 — 커밋 → 반영 → 쓰기 문 열기). 진행 중인 묶음이 쓰기 문을 놓은 뒤에만
       // 순번을 본다(TP2403b-R1-01). 기한 안에 안 열리면 그 묶음이 스스로 반영 · 무효화를 끝내므로 문서는 건드리지 않는다
@@ -284,7 +325,8 @@ async function apply(
   const prepareTx = h.prepareTx;
   if (prepareTx) {
     // TP5403-07: 대기 중 다른 이동이 원본에서 빠지고 대상에 도착할 수 있다. 원본의 지움 표시도 쓰기 차례를 얻은 뒤 읽는다.
-    const docs = h.extraDocs ? await readExtraDocs(deps, h.extraDocs(req)) : undefined;
+    // F-1668: 대상 쓰기 차례를 잡은 채 기다리므로 묶음의 남은 기한 · 종료 신호 안에서만(넘으면 503 — finally가 쓰기 차례를 푼다)
+    const docs = h.extraDocs ? await readExtraDocs(deps, h.extraDocs(req), { deadline, now, signal: deps.signal }) : undefined;
     input = {
       db: deps.store.db, areaId, ver, req, handler: h, deadline, now, signal: deps.signal, versions: refs?.versions,
       async plan(tx) {
