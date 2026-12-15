@@ -12,7 +12,7 @@ import { and, desc, eq, gt, inArray, notInArray, or, sql, type SQL } from 'drizz
 import { schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
   APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_RECHECK_MAX, type DictBatchRecheckBlocked, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
-  type DictRowValues,
+  type DictRowValues, dictBatchOverlapRows,
 } from '@neodb/domain';
 import {
   canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictDomainSnap, dictEditUndoable, dictNameKept, dictUndoRestores, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
@@ -543,7 +543,13 @@ export class DictBatchService {
     // 검증 때 저장한 항목 ID(F-1254) — 그 뒤 공개 코드가 개명되면 이름으로는 지금 코드를 못 찾는다(전후 err · 같은 값 행). 볼 수 있는 저장 ID의 변경 기록도 본다
     const storedOf = new Map<number, string>();
     for (const r of live) if (r.itemId && !hid.has(r.n)) storedOf.set(r.n, r.itemId);
-    return { plan, js, codeIds, codeParents, codeKept, ctx, changedRows, itemOf, storedOf, hid };
+    // 겹친 신청(BH-excel-import-124 · F-1273 · F-1575) — 바뀐 행의 저장 판정(검증 때) → 재판정. 결재 대기로 바뀐 행만 domain dictBatchOverlapRows가 고른다(가린 행은 changedRows에 없다)
+    const planOf = new Map(plan.map((p) => [p.n, p]));
+    const overlap = dictBatchOverlapRows(changedRows.flatMap((n) => {
+      const before = live.find((r) => r.n === n), after = planOf.get(n);
+      return before && after ? [{ n, name: rowName(b.kind, after.values), before: before.st, after: after.st }] : [];
+    }));
+    return { plan, js, codeIds, codeParents, codeKept, ctx, changedRows, itemOf, storedOf, hid, overlap };
   }
 
   /**
@@ -620,7 +626,8 @@ export class DictBatchService {
       }
       if (input.token !== batchToken(b, basis)) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'fix', to: b.fixRev, rows: [] } });
       // ①-1 세대는 같아도 판정이 달라진 행(TP3103-04 — 앞선 신청 회수 · 반려로 보류 행이 신청 대상이 되는 등, 사전 표 밖의 결재 상태 변화) → 409, 그 행만 다시 확인
-      if (judged.changedRows.length) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: judged.changedRows } });
+      //     다른 신청이 검증 뒤 같은 항목을 예약해 결재 대기가 된 행은 detail.overlap(iam-users 조각 DictBatchOverlap — 화면 토스트 domain dictBatchOverlapToast)
+      if (judged.changedRows.length) throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: judged.changedRows, overlap: judged.overlap } });
       // ② 재판정한 계획(parts · curVer는 이 재판정에서 — 토큰이 같으면 검증 때와 같은 결과)
       const plan = dictBatchPlan(judged.plan);
       if (!plan.sub.length && !plan.unuse.length) throw fail('CONFLICT_STATE', { action: '처리' }, { detail: { status: b.status, reason: 'noRows' } });

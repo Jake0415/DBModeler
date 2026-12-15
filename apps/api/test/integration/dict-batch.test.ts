@@ -526,6 +526,28 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(0);
   });
 
+  it('[BH-excel-import-124][F-1575][F-1273] 검증(계획 토큰) 뒤 다른 계정이 같은 항목을 신청하면 — 내 신청은 409 DICT_BATCH_CHANGED + detail.overlap(행 번호 · 이름, 결재 대기로 바뀐 행만)', async () => {
+    await W('W-124', '겹침단어', 'OVLP');
+    // A(tmod)가 같은 항목을 고친 묶음을 검증해 계획 토큰을 받는다(그때는 신청 대상 chg)
+    const { id, rev } = await readyBatch('tmod', 'word', [
+      { v: { name: '겹침단어', abbr: 'OVLP', eng: 'overlap' }, st: 'chg', why: '영문명 변경', old: { eng: '' }, itemId: 'W-124', itemVer: 1 }, nw({ name: '겹침아님', abbr: 'NOVL', eng: 'none' }),
+    ]);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+    expect(plan.body).toMatchObject({ sub: { chg: 1, new: 1 }, blocks: [] });
+    // B(tmod2)가 같은 항목 변경을 먼저 신청(바구니 — API로)
+    const bk = await req('POST', '/approvals', {
+      who: 'tmod2', idem: 'bk-124',
+      body: { type: 'dict', basket: 'bk-124', title: '겹침 먼저', why: '먼저 신청', items: [{ key: 'a', kind: 'word', op: 'change', itemId: 'W-124', itemVer: 1, name: '겹침단어', abbr: 'OVLP', after: { eng: 'ovlp' } }] },
+    });
+    expect(bk.status, JSON.stringify(bk.body)).toBe(201);
+    // A가 받은 토큰 그대로 신청 — 재판정이 그 행을 결재 대기(waitDiff)로 바꿔 409, overlap = 그 행
+    const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: rev, idem: `s124-${id}`, body: { token: plan.body.token, why: '신청', ackWarn: true } });
+    expect(sb.status, JSON.stringify(sb.body)).toBe(409);
+    expect(sb.body).toMatchObject({ code: 'DICT_BATCH_CHANGED', detail: { what: 'dict', rows: [1], overlap: [{ n: 1, name: '겹침단어' }] } });
+    expect(JSON.stringify(sb.body.detail)).not.toContain(String(bk.body.id)); // 남의 문서 번호는 싣지 않는다
+    expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(0);
+  });
+
   /* ---------- T-P3-111 보류 행 다시 신청(worker 판정까지 실제로) ---------- */
   const deps111 = () => ({ db: pg.db as never, filesDir: files, sigKey: 'it-sig-key' });
   const work = (id: string) => runDictBatch(deps111(), id);
