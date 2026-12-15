@@ -145,9 +145,11 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     // 대상 버전을 확정 신청 고정 중으로(0009 model_versions_freeze_ck 칸 전부) — 넣기는 423 locked
     await w.sql(`update model.model_versions set frozen_seq = 0, frozen_hash = $2, frozen_at = now(), frozen_by = 'mod', freeze_key = 'k-5103', freeze_expires_at = now() + interval '1 hour'
       where area_id = $1 and ver = 1`, [tgt, 'a'.repeat(64)]);
-    const r = await post(await moveBody(src, tgt));
+    const body = await moveBody(src, tgt);
+    const r = await post(body);
     expect(r.status, JSON.stringify(r.body)).toBe(423);
     expect(r.body).toMatchObject({ code: 'locked', step: 'in', reverted: true });
+    expect(await post(body)).toEqual(r);
     await waitFor(() => isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본 되돌림');
     expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [src])).toBe(2); // 빼기 + 되돌리기
     expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [tgt])).toBe(0);
@@ -251,6 +253,39 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
   const moveRows = (area: string) => count('model.change_batches', `kind = 'move' and area_id = $1`, [area]);
   /** 서버 문서(접속자 쪽 사본이 아니라 collab이 가진 문서)에서 엔터티가 살아 있는가 */
   const srvLive = (area: string) => isLive(entitiesMap(srv.ctls.get(docName(area, 1))!.document).get('e-cust'));
+
+  it('[ERD-06][TP5103-01] 복구 중 대기한 재요청과 복구 완료 뒤 재요청은 넣기 없이 처음 423을 재응답한다', async () => {
+    const { src, tgt } = await pair();
+    await open(src);
+    const body = await moveBody(src, tgt);
+    beforeIn = async () => { await freeze(tgt, 'retry-target'); };
+    revertFails = 3;
+    const first = await post(body);
+    expect(first).toMatchObject({ status: 423, body: { code: 'locked', step: 'in', reverted: false } });
+    const expected = { ...first, body: { ...first.body, reverted: true } };
+    const gate = Promise.withResolvers<void>();
+    const prepare = vi.spyOn(flakyRevert, 'prepare').mockImplementationOnce(async () => { await gate.promise; });
+    const begin = vi.spyOn(srv.moveRecovery, 'begin');
+    const insert = vi.spyOn(latchedIn, 'replay');
+    try {
+      const recovering = post(body);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      const concurrent = post(body);
+      await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(2));
+      expect(insert).toHaveBeenCalledTimes(0);
+      gate.resolve();
+      expect(await Promise.all([recovering, concurrent])).toEqual([expected, expected]);
+      expect(await post(body)).toEqual(expected);
+      expect(insert).toHaveBeenCalledTimes(0);
+      expect(await moveRows(src)).toBe(2);
+      expect(await moveRows(tgt)).toBe(0);
+    } finally {
+      gate.resolve();
+      prepare.mockRestore();
+      begin.mockRestore();
+      insert.mockRestore();
+    }
+  });
 
   it('[ERD-06] TP5103-01 복구 3회 실패 뒤 원본 고정을 거절하고 같은 키 복구 뒤 고정을 허용한다', async () => {
     const { src, tgt } = await pair();

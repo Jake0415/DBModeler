@@ -146,6 +146,30 @@ describe('[ERD-06] 수정 2 TP5103-01 — runMove: 복구 실패 저장 · 같�
     }
   });
 
+  it('[ERD-06][TP5103-01] 복구 중과 완료 뒤 같은 키는 단계를 다시 실행하지 않고 처음 423을 재응답한다', async () => {
+    const failure = { status: 423, body: { code: 'locked', message: '대상 고정 중' } };
+    const expected = { status: 423, body: { ...failure.body, step: 'in', reverted: true } };
+    const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+    const rec = recFake();
+    const queue = new MoveRecovery(depsOf(rec));
+    const port = {
+      ...rec.port, begin: queue.begin.bind(queue),
+      pending: async () => ({ ...pend(), failure, revertBatchId: restores ? RV : null }),
+      recover: async () => { started.resolve(); await gate.promise; restores++; return 'recovered' as const; },
+    };
+    let restores = 0;
+    const f = fakeRun({});
+    const retry = () => runMove({ ...depsOf(rec), moveRecovery: port }, body, null, f.run);
+    const first = retry();
+    await started.promise;
+    const concurrent = retry();
+    gate.resolve();
+    expect(await Promise.all([first, concurrent])).toEqual([expected, expected]);
+    expect(await retry()).toEqual(expected);
+    expect(restores).toBe(1);
+    expect(f.calls).toHaveLength(0);
+  });
+
   it('[ERD-06] TP5103-01 미완료 복구 조회가 실패하면 503(단계를 부르지 않음 — 복구를 건너뛰고 403으로 끝내지 않는다)', async () => {
     const rec = recFake();
     rec.port.pending = async () => { throw new Error('db down'); };
