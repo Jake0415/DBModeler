@@ -4,10 +4,10 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX } from '@neodb/domain';
-import { SCHEMA_VER, addEntity, batchPath, createDoc, deleteEntity, docName, entitiesMap, setEntitySubtype, type LibFlagPayload } from '@neodb/model-doc';
+import { SCHEMA_VER, addEntity, batchPath, createDoc, deleteEntity, docName, entitiesMap, movePath, setEntitySubtype, type LibFlagPayload } from '@neodb/model-doc';
 import type { BatchRequest } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { runBatchTx } from '../../src/batch/tx.js';
@@ -26,8 +26,8 @@ describe('통합: W2 모델 문서 칸(T-P5-403)', () => {
   const sessRev = async (who: string) => Number((await w.sql<{ sess_rev: string }>(`select sess_rev from iam.users where id = $1`, [who]))[0]!.sess_rev);
   const lastSeq = async (areaId: string) => Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1 and ver = 1`, [areaId]))[0]!.s ?? 0);
 
-  async function post(areaId: string, body: unknown) {
-    const res = await fetch(`${srv.rpcUrl}${batchPath(COLLAB_RPC_PREFIX, areaId, 1)}`, {
+  async function post(areaId: string, body: unknown, route = batchPath(COLLAB_RPC_PREFIX, areaId, 1)) {
+    const res = await fetch(`${srv.rpcUrl}${route}`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET, 'x-request-id': 'rid-403' }, body: JSON.stringify(body),
     });
     const text = await res.text();
@@ -115,6 +115,47 @@ describe('통합: W2 모델 문서 칸(T-P5-403)', () => {
     const saved = await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_updates where area_id = $1 and ver = 1 and seq > $2`, [areaId, seq0]);
     expect(Number(saved[0]!.n)).toBe(1);
   });
+
+  for (const [waiting, first] of [['e-sup', 'e-k1'], ['e-k1', 'e-sup']] as const) {
+    it(`[ERD-06][TP5403-07] ${waiting}의 move_in 대기 중 ${first}가 먼저 커밋되면 저장된 상위가 승격된 하위 id를 잇는다`, async () => {
+      const src = await area(`이동원본-${waiting}`);
+      const a = await open('mod', src);
+      setEntitySubtype(a.doc, 'e-sup', { kind: 'excl', disc: 'a-disc', kids: ['e-k1'] });
+      await waitFor(() => a.lastAckSeq > 0, 5000, '원본 서브타입 저장');
+      const tgt = await w.newArea('HR', `이동대상-${waiting}`);
+      const saved = createDoc({ systemCode: 'HR', area: tgt, ver: 1 });
+      addEntity(saved, { id: 'loc-k1', name: '개인고객', phys: 'TB_PCUST', ref: { area: src, id: 'e-k1', ver: 1 } });
+      await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`, [tgt, Buffer.from(Y.encodeStateAsUpdate(saved)), SCHEMA_VER]);
+      await open('mod', tgt);
+      const move = async (entityId: string) => post(src, {
+        kind: 'move', requestKey: `${src}-${entityId}`, entityId, from: { areaId: src, ver: 1, baseSeq: await lastSeq(src) }, to: { areaId: tgt, ver: 1 },
+        actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') }, origin: { ip: '127.0.0.1', ua: null, requestId: null },
+        audit: { act: '엔터티 영역 이동', kind: 'work', target: entityId, why: '서브타입 이동', sysCode: 'HR' },
+      }, movePath(COLLAB_RPC_PREFIX));
+
+      // 첫 요청이 대상 쓰기 차례를 얻기 직전에 멈춘다. 다른 이동이 커밋된 뒤에만 실제 차례를 신청한다.
+      const ctl = srv.ctls.get(docName(tgt, 1))!;
+      const begin = ctl.batchBegin.bind(ctl);
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const gate = vi.spyOn(ctl, 'batchBegin').mockImplementationOnce(async (...args) => { await hold; return begin(...args); });
+      const pending = move(waiting);
+      try {
+        await waitFor(() => gate.mock.calls.length === 1, 5000, '첫 move_in 쓰기 차례 대기');
+        const r = await move(first);
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect(r.body).toMatchObject({ in: { seqTo: 1 }, replayed: false });
+      } finally { release(); gate.mockRestore(); }
+      const r = await pending;
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ in: { seqTo: 2 }, replayed: false });
+      const updates = await w.sql<{ update: Buffer }>('select update from model.ydoc_updates where area_id = $1 and ver = 1 order by seq', [tgt]);
+      expect(updates).toHaveLength(2);
+      for (const row of updates) Y.applyUpdate(saved, row.update);
+      expect(entitiesMap(saved).get('loc-k1')!.has('ref')).toBe(false);
+      expect(entitiesMap(saved).get('e-sup')!.get('sub')).toMatchObject({ kids: ['loc-k1'] });
+    });
+  }
 
   it('[BH-model-549] 수정 1 TP5403-01 — 편집자가 공동 편집으로 lib를 바꾸면 reject lib-modified(저장 안 됨), lib_flag 묶음은 같은 칸을 바꾼다', async () => {
     const areaId = await area('공통-손편집');
