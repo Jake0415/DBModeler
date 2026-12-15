@@ -369,6 +369,26 @@ test('[TP5207-01][BH-ddl-029][BH-system-075][BH-outputs-033] 서버 403(볼 권�
   await page.unrouteAll();
 });
 
+test('[TP5207-01][BH-system-075] 요약 성공 뒤 재조회가 403(권한 회수) — 이전 요약 · 링크 대신 권한 안내', async ({ page, accountAuth }) => {
+  // 첫 응답은 실제 서버(판 있음) → 권한 회수 뒤 재조회가 403 — React Query가 유지하는 이전 요약 · 링크를 보이지 않는다(수정 2)
+  await open(page, accountAuth, 'tmod', `/system?system=${SYS}`);
+  const dd = page.locator('#k-cat');
+  await expect(dd.getByRole('link', { name: '비교' })).toBeVisible();
+  const deny = { status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'DB 카탈로그를 볼 권한이 없습니다' }) };
+  let denied = 0;
+  await page.route(`**/api/v1/systems/${SYS}/dbcat/summary`, (route) => {
+    denied++;
+    return route.fulfill(deny);
+  });
+  // 같은 화면에서 재조회 — 네트워크 끊김 → 다시 연결(React Query refetchOnReconnect)로 요약을 다시 부른다. 그 응답만 403
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await expect.poll(() => denied).toBeGreaterThan(0);
+  await expect(dd).toHaveText('DB 카탈로그를 볼 권한이 없습니다');
+  await expect(page.locator('#k-cat a')).toHaveCount(0);
+  await page.unrouteAll();
+});
+
 test('[BH-ddl-029] 판이 없는 시스템 ‘<시스템>은(는) 아직 수집한 판이 없습니다 …’, 볼 권한이 없으면(tview) ‘DB 카탈로그를 볼 권한이 없어 …’ + [모델 변경분 ALTER] 흐리게', async ({ page, accountAuth }) => {
   await open(page, accountAuth, 'tadm', `/ddl?area=${EMPTY_AREA}`);
   await page.getByRole('button', { name: 'DBMS 비교', exact: true }).click();

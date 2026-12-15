@@ -105,6 +105,63 @@ describe('[TP5207-01] 시스템 홈 ‘DB 카탈로그’ 칸 — 서버 403', (
   });
 });
 
+// 수정 2(TP5207-01 남음) — 한 번 성공한 뒤 재조회가 403이면 React Query가 이전 데이터를 유지한다. 403 안내가 캐시보다 먼저.
+describe('[TP5207-01] 성공 뒤 재조회 403 — 캐시 대신 권한 안내', () => {
+  const SYS_SUM: Ans = {
+    status: 200,
+    body: { source: { id: 'SRC-ERP-OP', env: '운영', status: '사용' }, snapshot: { id: 'CAT-ERP-OP-1', seq: 1, collectedAt: '2026-12-10T00:00:00Z' }, days: 5, stale: false, match: { rate: 40, same: 4, total: 10 }, conform: { rate: 30, ok: 3, judged: 10 } },
+  };
+  const OUTS: Ans = {
+    status: 200,
+    body: { items: [
+      { kind: 'dbcat-match', title: 'm', rate: 40, sourceId: 'SRC-ERP-OP', snapshotId: 'CAT-ERP-OP-1', summary: '일치율 40%' },
+      { kind: 'dbcat-conform', title: 'c', rate: 30, sourceId: 'SRC-ERP-OP', snapshotId: 'CAT-ERP-OP-1', summary: '준수율 30%' },
+    ] },
+  };
+  function mountRe(ui: ReactNode, first: (path: string) => Ans) {
+    let deny = false;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchFn: typeof fetch = async (input) => {
+      const p = new URL(String(input), 'http://x').pathname;
+      const a = deny ? FORBID : first(p);
+      return new Response(JSON.stringify(a.body), { status: a.status, headers: { 'content-type': 'application/json' } });
+    };
+    render(h(ApiContext.Provider, { value: createApiClient({ fetch: fetchFn }) }, h(QueryClientProvider, { client: qc }, h(MemoryRouter, null, ui))));
+    return async () => {
+      deny = true;
+      await qc.invalidateQueries();
+    };
+  }
+  it('[BH-system-075] 시스템 홈 칸 — 요약 성공 뒤 재조회 403 → 권한 안내 · 비교 · 준수 링크 없음', async () => {
+    const revoke = mountRe(cell(), () => SYS_SUM);
+    await waitFor(() => expect(document.querySelectorAll('#k-cat a')).toHaveLength(2));
+    await revoke();
+    await waitFor(() => expect(document.querySelector('#k-cat')!.textContent).toBe(CAT_DENIED));
+    expect(document.querySelectorAll('#k-cat a')).toHaveLength(0);
+  });
+  it('[BH-ddl-029] DBMS 비교 패널 — 비교 성공 뒤 재조회 403 → 권한 안내 · 두 버튼 흐리게', async () => {
+    const rows = [{ area: 'a1', areaName: '인사', t: 'T0', s: 'ERP', c: 'C', kind: 'diff', mt: 'V(1)', dt: 'V(2)', items: ['길이'] }];
+    const SUMM: Ans = { status: 200, body: { sourceId: 'SRC-ERP-OP', snapshotId: 'CAT-ERP-OP-1', basis: 'conf', used: { area: 'a1', name: '인사', ver: 1, label: 'v1 확정본', basis: 'conf', seq: null }, counts: { model: 1, db: 0, diff: 1 }, rate: 20, rows } };
+    const revoke = mountRe(panel(), (p) => (p.endsWith('/dbcat/sources') ? SRCS : p.endsWith('/dbcat/summary') ? SUMM : { status: 200, body: { rows: [] } }));
+    await waitFor(() => expect(document.querySelector('#cmp-alter')!.getAttribute('aria-disabled')).toBeNull());
+    await revoke();
+    await waitFor(() => expect(tbody().textContent).toBe('DB 카탈로그를 볼 권한이 없어 비교 결과를 보여 줄 수 없습니다'));
+    expect(document.querySelector('#cmp-detail')!.getAttribute('aria-disabled')).toBe('true');
+    expect(document.querySelector('#cmp-alter')!.getAttribute('aria-disabled')).toBe('true');
+    expect(document.querySelector('#cmp-alter')!.getAttribute('title')).toBe(CAT_DENIED);
+  });
+  it('[BH-outputs-033] 산출물 카드 — 목록 성공 뒤 재조회 403 → 권한 안내 · 링크 흐리게', async () => {
+    const revoke = mountRe(cards(), () => OUTS);
+    await waitFor(() => expect(document.querySelector('#catm-c')!.textContent).toBe('일치율 40%'));
+    await revoke();
+    await waitFor(() => expect(document.querySelector('#catm-c')!.textContent).toBe('DB 카탈로그를 볼 권한이 없어 산출물을 볼 수 없습니다'));
+    for (const id of ['#catm-a', '#catc-a']) {
+      expect(document.querySelector(id)!.getAttribute('href')).toBeNull();
+      expect(document.querySelector(id)!.getAttribute('aria-disabled')).toBe('true');
+    }
+  });
+});
+
 describe('[TP5207-01] 산출물 카탈로그 카드 — 서버 403', () => {
   it('[BH-outputs-033] 403 → 두 카드에 권한 안내 · 링크 흐리게(주소 없음 · aria-disabled)', async () => {
     mount(cards(), () => FORBID);

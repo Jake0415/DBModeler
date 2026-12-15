@@ -19,7 +19,9 @@ export function DbcatCell({ code }: { code: string }) {
     },
     retry: false,
   });
-  const c = q.data ? catCellOf(code, q.data) : null;
+  // 403은 캐시보다 먼저 — 한 번 성공한 뒤 재조회가 403이면 React Query가 이전 데이터를 유지하므로 data를 버린다(TP5207-01 수정 2)
+  const denied = isCatDenied(q.error);
+  const c = q.data && !denied ? catCellOf(code, q.data) : null;
   return (
     <>
       <dt id="k-cat-t" title="운영 원천의 최신 판 기준 — 일치율은 확정본과 비교, 준수율은 전체 사전(공통 + 기관) 기준">
@@ -28,7 +30,7 @@ export function DbcatCell({ code }: { code: string }) {
       <dd id="k-cat">
         {!c ? (
           // 서버 403(볼 권한 회수 · 조회 범위 밖)은 일반 실패가 아니라 권한 안내 — 링크 없음(TP5207-01)
-          <span className="muted">{isCatDenied(q.error) ? CAT_DENIED : q.isError ? '불러오지 못함' : '—'}</span>
+          <span className="muted">{denied ? CAT_DENIED : q.isError ? '불러오지 못함' : '—'}</span>
         ) : c.kind === 'nosrc' ? (
           <span className="muted">수집 원천 없음</span>
         ) : c.kind === 'nosnap' ? (
