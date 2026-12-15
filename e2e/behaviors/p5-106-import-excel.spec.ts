@@ -440,6 +440,50 @@ test('[BH-import-excel-065] 검사 결과 파일을 다시 올리면 — ‘검�
   await expect(page.locator('#xi-tabs [role="tab"]')).toHaveText([/^문제 \d+$/, '테이블 2', /^관계 \d+$/]);
 });
 
+/* ---------- T-P5-010 수정 1 — TP5010-04: 숫자 서식이 있는 원본(목업 787 sheet_to_json raw:false — 엑셀에 보이던 글자) ---------- */
+test('[BH-import-excel-053][BH-import-excel-064][BH-import-excel-065] 숫자 서식(00000) 원본 — [행 보기] · 내려받은 결과 파일 · 그 파일을 다시 올린 [행 보기]가 모두 보이던 글자(00010) 그대로', async ({ page, accountAuth }) => {
+  const P = `P106N${RUN}`;
+  const MSG = `${P}_LOG_M에 PK가 없습니다`;
+  const keys = MODEL_DEF_HEADER_SPEC.keys;
+  const labels = keys.map((k) => MODEL_DEF_HEADER_SPEC.labels[k]);
+  const L = keys.indexOf('length');
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('테이블 설계');
+  ws.addRow(labels);
+  ws.addRow(keys.map((k) => col(`${P}_OK_M`, '서식정상', 'OK_ID', '서식정상아이디', 'VARCHAR2', PK)[k] ?? ''));
+  const r3 = ws.addRow(keys.map((k) => col(`${P}_LOG_M`, '서식기록', 'LOG_ID', '서식기록아이디', 'VARCHAR2')[k] ?? ''));
+  r3.getCell(L + 1).value = 10;
+  r3.getCell(L + 1).numFmt = '00000';
+  const original = Buffer.from(await wb.xlsx.writeBuffer());
+  /** 3행 [행 보기]를 펼쳐 ‘열 이름 값’ 목록 */
+  const rowView = async () => {
+    const b = page.getByRole('button', { name: '테이블 설계 3행 값 보기' }).first();
+    await b.click();
+    const d = page.locator(`[id="${await b.getAttribute('aria-controls')}"]`);
+    await expect(d).toBeVisible();
+    return d.locator('.xi-rowv > span').allTextContents();
+  };
+  await openImport(page, accountAuth);
+  await put(page, `P106서식${RUN}.xlsx`, original);
+  await page.locator('#xi-new').fill(`P106서식${RUN}`);
+  await toPreview(page);
+  expect(await rowView()).toContain('길이 00010');
+  const dl = page.waitForEvent('download');
+  await page.getByRole('button', { name: '검사 결과 표시된 엑셀 내려받기' }).click();
+  const buf = await readFile((await (await dl).path())!);
+  expect(buf.length).toBeLessThan(original.length * 3); // 압축(TP5010-03)
+  const [design] = await sheetsOf(buf);
+  expect(design!.rows[2]![L]).toBe('00010');
+  expect(design!.rows[2]![labels.length]).toBe(`[경고] PK: ${MSG}`);
+  // 그 파일을 다시 올려도(065) 행 보기는 같은 글자
+  await page.goto(`/import-excel?system=${SYS.code}`);
+  await expect(page.locator('#xi-crumb')).toHaveText(SYS.name);
+  await put(page, `P106서식${RUN}_검사결과.xlsx`, buf);
+  await page.locator('#xi-new').fill(`P106서식재${RUN}`);
+  await toPreview(page);
+  expect(await rowView()).toContain('길이 00010');
+});
+
 /* ---------- T-P5-106 수정 1 — 049 · 052 · 061 · 073(TP5106-01 ~ 04): 상태 배지 · 요약 카드(수치 · 색) · 문제 탭 정렬 · 막힘 사유 · 기존 영역 완료 ---------- */
 // 기대: 목업 import-excel.html 409 ~ 416(foot) · 448(xi-state) · 452 ~ 456(xi-sum · xi-line) · 22(.v.bad = --danger-deep · .v.warn = --ds-amber-900) ·
 //   460 ~ 465(문제 탭 — 오류 → 오류 · 제외 → 건너뜀 → 경고, 같은 구분은 행 순) · 657 ~ 661(완료 목록).

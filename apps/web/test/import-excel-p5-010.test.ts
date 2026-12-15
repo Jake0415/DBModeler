@@ -3,7 +3,6 @@
 // 컬럼 카드(이미 있지 않은 테이블 전부) · 기존 부모 연결 테이블 배지 · 완료 목록(기존 부모 연결 · 다른 영역 참조 엔터티 · 관계명 안내).
 // 기준(목업 = 사양): docs/ux/mockups/import-excel.html 96(③ 머리) · 411 · 416(foot) · 449(cols) · 464 ~ 465(Z-10 행 보기) · 471 ~ 473(t.link) ·
 //   660(완료 목록) · 799 ~ 808(결과 파일 · 토스트).
-import { deflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, waitFor } from '@testing-library/react';
 import type { ImportIssue, PlanRelation, SheetMapping } from '@neodb/api-client';
@@ -16,7 +15,8 @@ import { fakeImports, issue, planOf, ptable, uploadFetch, type FakeImports } fro
 import { countsOf, footOf, relCounts, summaryCards, tableCheck } from '../src/pages/import-excel/importRules';
 import { doneLine } from '../src/pages/import-excel/Done';
 import { readXlsx, resultBook, resultFileName, rowValues, type RawSheet } from '../src/pages/import-excel/resultFile';
-import { crc32, xlsxBook } from '../src/pages/model-confirm/xlsxLite';
+import { xlsxBook } from '../src/pages/model-confirm/xlsxLite';
+import { NS as BOOK_NS, bookZip, deflateZip, dense, denseBook, sheetOf, zipMethods } from './import-excel-raw';
 
 const LABELS = MODEL_DEF_HEADER_SPEC.keys.map((k) => MODEL_DEF_HEADER_SPEC.labels[k]);
 const mapOf = (sheet: string, headers: string[], data = true): SheetMapping => {
@@ -26,32 +26,13 @@ const mapOf = (sheet: string, headers: string[], data = true): SheetMapping => {
 /** 양식 한 행(키 → 값) → 머리글 순서 배열 */
 const rowOf = (v: Partial<Record<(typeof MODEL_DEF_HEADER_SPEC.keys)[number], string>>) => MODEL_DEF_HEADER_SPEC.keys.map((k) => v[k] ?? '');
 
-/** deflate(8) ZIP — 엑셀이 실제로 쓰는 압축 방식(xlsxLite는 저장(0)만 쓴다) */
-function deflateZip(files: Array<[string, string]>): Uint8Array {
-  const enc = new TextEncoder();
-  const loc: number[] = [];
-  const cen: number[] = [];
-  const le = (n: number, w: number) => Array.from({ length: w }, (_, i) => (n >>> (8 * i)) & 0xff);
-  for (const [name, text] of files) {
-    const nb = [...enc.encode(name)];
-    const raw = enc.encode(text);
-    const z = [...deflateRawSync(raw)];
-    const off = loc.length;
-    const head = [...le(20, 2), ...le(0x0800, 2), ...le(8, 2), ...le(0, 4), ...le(crc32(raw), 4), ...le(z.length, 4), ...le(raw.length, 4), ...le(nb.length, 2), ...le(0, 2)];
-    loc.push(...le(0x04034b50, 4), ...head, ...nb, ...z);
-    cen.push(...le(0x02014b50, 4), ...le(20, 2), ...head, ...le(0, 2), ...le(0, 2), ...le(0, 2), ...le(0, 4), ...le(off, 4), ...nb);
-  }
-  const end = [...le(0x06054b50, 4), ...le(0, 4), ...le(files.length, 2), ...le(files.length, 2), ...le(cen.length, 4), ...le(loc.length, 4), ...le(0, 2)];
-  return new Uint8Array([...loc, ...cen, ...end]);
-}
-
 describe('[BH-import-excel-053][BH-import-excel-064] readXlsx — 고른 파일을 화면에서 다시 읽는다', () => {
   it('저장(0) ZIP — 시트 차례 · 값 그대로 · 빈 칸은 ""', async () => {
     const bytes = xlsxBook([
       { name: '테이블 설계', rows: [['테이블 물리명', '컬럼 물리명'], ['EMP_M', 'EMP_NO'], ['', 'X']] },
       { name: '메모', rows: [['a']] },
     ]);
-    expect(await readXlsx(bytes)).toEqual([
+    expect(denseBook(await readXlsx(bytes))).toEqual([
       { name: '테이블 설계', rows: [['테이블 물리명', '컬럼 물리명'], ['EMP_M', 'EMP_NO'], ['', 'X']] },
       { name: '메모', rows: [['a']] },
     ]);
@@ -65,7 +46,7 @@ describe('[BH-import-excel-053][BH-import-excel-064] readXlsx — 고른 파일�
       ['xl/worksheets/sheet1.xml', `<worksheet ${NS}><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row><row r="3"><c r="B3"><v>10</v></c><c r="C3" t="b"><v>1</v></c><c r="D3" t="inlineStr"><is><t>인라인</t></is></c></row></sheetData></worksheet>`],
       ['xl/worksheets/s2.xml', `<worksheet ${NS}><sheetData><row><c t="str"><v>식</v></c></row></sheetData></worksheet>`],
     ]);
-    expect(await readXlsx(zip)).toEqual([
+    expect(denseBook(await readXlsx(zip))).toEqual([
       { name: '테이블 설계', rows: [['사원', '', '부서'], [], ['', '10', 'TRUE', '인라인']] },
       { name: '둘', rows: [['식']] },
     ]);
@@ -83,9 +64,9 @@ describe('[BH-import-excel-064][BH-import-excel-065] 결과 파일 — 이름 ·
   });
   it('원본 시트 값 그대로 + 데이터 시트 끝 ‘검사 결과’ 열(폭 맞춤 · 행마다 ‘[구분] 열: 내용’ · 같은 행 여럿은 ‘ / ’) · 데이터 아닌 시트 그대로 · 앞 ‘검사 요약’은 버리고 마지막에 새 요약', () => {
     const raw: RawSheet[] = [
-      { name: '테이블 설계', rows: [['테이블 물리명', '컬럼 물리명', '컬럼 타입'], ['A_M', 'A_ID'], ['B_M', 'B_ID', '']] },
-      { name: '메모', rows: [['메모'], ['원본']] },
-      { name: '검사 요약', rows: [['구분'], ['옛것']] },
+      sheetOf('테이블 설계', [['테이블 물리명', '컬럼 물리명', '컬럼 타입'], ['A_M', 'A_ID'], ['B_M', 'B_ID', '']]),
+      sheetOf('메모', [['메모'], ['원본']]),
+      sheetOf('검사 요약', [['구분'], ['옛것']]),
     ];
     const iss: ImportIssue[] = [
       issue({ lv: 'err', row: 3, col: '컬럼 타입', msg: '컬럼 타입이 비어 있습니다' }),
@@ -93,7 +74,7 @@ describe('[BH-import-excel-064][BH-import-excel-065] 결과 파일 — 이름 ·
       issue({ lv: 'skip', row: 2, col: '테이블', msg: 'A_M — 이미 있음', n: 3 }),
       issue({ lv: 'excluded', row: 0, sheet: '', col: '', msg: '파일 오류', n: 4 }),
     ];
-    expect(resultBook(raw, new Set(['테이블 설계']), iss)).toEqual([
+    expect(denseBook(resultBook(raw, new Set(['테이블 설계']), iss))).toEqual([
       {
         name: '테이블 설계',
         rows: [
@@ -115,17 +96,18 @@ describe('[BH-import-excel-064][BH-import-excel-065] 결과 파일 — 이름 ·
       },
     ]);
     // 원본은 바꾸지 않는다
-    expect(raw[0]!.rows[1]).toEqual(['A_M', 'A_ID']);
+    expect(dense(raw[0]!)).toEqual([['테이블 물리명', '컬럼 물리명', '컬럼 타입'], ['A_M', 'A_ID'], ['B_M', 'B_ID']]);
   });
-  it('1행에 문제가 있는 시트는 데이터 시트가 아니어도 결과 열을 붙이고 머리글 뒤에 적는다', () => {
-    const out = resultBook([{ name: '인덱스', rows: [['인덱스명', '컬럼'], ['IX', 'A']] }], new Set(), [issue({ sheet: '인덱스', row: 1, col: '', msg: '인덱스 시트는 가져오지 않습니다' })]);
-    expect(out[0]!.rows).toEqual([['인덱스명', '컬럼', '검사 결과 — [경고] 인덱스 시트는 가져오지 않습니다'], ['IX', 'A', '']]);
+  it('1행에 문제가 있는 시트는 데이터 시트가 아니어도 결과 열을 붙이고 머리글 뒤에 적는다(문제 없는 행의 결과 칸은 비움)', () => {
+    const out = resultBook([sheetOf('인덱스', [['인덱스명', '컬럼'], ['IX', 'A']])], new Set(), [issue({ sheet: '인덱스', row: 1, col: '', msg: '인덱스 시트는 가져오지 않습니다' })]);
+    expect(dense(out[0]!)).toEqual([['인덱스명', '컬럼', '검사 결과 — [경고] 인덱스 시트는 가져오지 않습니다'], ['IX', 'A']]);
+    expect(out[0]!.rows.get(2)!.has(2)).toBe(false);
   });
 });
 
 describe('[BH-import-excel-053] rowValues — 그 행의 채워진 칸을 양식 열 순서로 ‘열 이름 값’', () => {
   const head = ['컬럼 물리명', '테이블 물리명', '담당자', '컬럼 논리명', '컬럼 타입', '길이'];
-  const raw: RawSheet[] = [{ name: '테이블 설계', rows: [head, ['LOG_ID', 'LOG_M', '홍길동', '기록아이디', 'VARCHAR2', ' 10 '], ['', '', '', '', '', '']] }];
+  const raw: RawSheet[] = [sheetOf('테이블 설계', [head, ['LOG_ID', 'LOG_M', '홍길동', '기록아이디', 'VARCHAR2', ' 10 '], ['', '', '', '', '', '']])];
   const map = [mapOf('테이블 설계', head)];
   it('매핑된 열만 · 양식 순서 · 빈 칸 · 가져오지 않는 열(담당자)은 뺀다', () => {
     expect(rowValues(raw, map, '테이블 설계', 2)).toEqual([['테이블 물리명', 'LOG_M'], ['컬럼 물리명', 'LOG_ID'], ['컬럼 논리명', '기록아이디'], ['컬럼 타입', 'VARCHAR2'], ['길이', '10']]);
@@ -298,10 +280,12 @@ describe('[BH-import-excel-064] ③ 머리 [검사 결과 표시된 엑셀 내�
     fireEvent.click(b);
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]!.name).toBe('인사_검사결과.xlsx');
-    const book = await readXlsx(await blobBytes(saved[0]!.blob));
+    const bytes = await blobBytes(saved[0]!.blob);
+    expect(new Set(zipMethods(bytes))).toEqual(new Set([8])); // 압축(deflate) — TP5010-03
+    const book = denseBook(await readXlsx(bytes));
     expect(book.map((s) => s.name)).toEqual(['테이블 설계', '작성가이드', '검사 요약']);
     expect(book[0]!.rows[0]).toEqual([...HEAD, '검사 결과']);
-    expect(book[0]!.rows[1]![HEAD.length]).toBe('');
+    expect(book[0]!.rows[1]![HEAD.length] ?? '').toBe('');
     expect(book[0]!.rows[2]![HEAD.length]).toBe('[경고] PK: LOG_M에 PK가 없습니다');
     expect(book[1]!.rows).toEqual([['안내']]);
     expect(book[2]!.rows).toEqual([['구분', '시트', '행', '열', '내용'], ['경고', '테이블 설계', '3', 'PK', 'LOG_M에 PK가 없습니다'], ['경고', '', '0', '', '파일 전체 알림']]);
@@ -319,6 +303,95 @@ describe('[BH-import-excel-064] ③ 머리 [검사 결과 표시된 엑셀 내�
     fireEvent.click(b);
     await waitFor(() => expect($('#toasts')!.textContent).toContain('원본 파일을 읽지 못해 결과 파일을 만들 수 없습니다 — 문제 탭의 위치를 보고 고치세요'));
     expect(saved).toHaveLength(0);
+  });
+
+  /* TP5010-03 — 압축해도 10MB(올리기 상한 — 목업 781)를 넘으면 다시 올릴 수 없으므로 내려받지 않고 이유 · 만들다 실패하면 이유 */
+  const errxButton = () =>
+    waitFor(() => {
+      const x = [...document.querySelectorAll<HTMLButtonElement>('#xi-h3 ~ button')].find((y) => y.textContent === '검사 결과 표시된 엑셀 내려받기');
+      if (!x) throw new Error('버튼 없음');
+      return x;
+    });
+  it('결과 파일이 10MB를 넘으면 파일 없이 빨간 토스트(다시 올릴 수 없는 크기)', async () => {
+    setup(() => undefined);
+    await toPreview(realFile());
+    const b = await errxButton();
+    await waitFor(() => expect(document.querySelector('#xi-iss button[data-rowv]')).not.toBeNull());
+    // 압축 결과가 항목마다 11MB가 되는 압축기
+    vi.stubGlobal(
+      'CompressionStream',
+      class {
+        readable: ReadableStream;
+        writable: WritableStream;
+        constructor() {
+          const t = new TransformStream({ transform() {}, flush: (c) => c.enqueue(new Uint8Array(11 * 1024 * 1024)) });
+          this.readable = t.readable;
+          this.writable = t.writable;
+        }
+      },
+    );
+    fireEvent.click(b);
+    await waitFor(() => expect($('#toasts')!.textContent).toContain('결과 파일이 10MB를 넘어 내려받지 않았습니다 — 다시 올릴 수 없는 크기입니다. 문제 탭의 위치를 보고 고치세요'));
+    expect(saved).toHaveLength(0);
+    expect($('#toasts')!.textContent).not.toContain('각 시트 끝에');
+  });
+  it('결과 파일을 만들다 실패하면 파일 없이 빨간 토스트', async () => {
+    setup(() => undefined);
+    await toPreview(realFile());
+    const b = await errxButton();
+    await waitFor(() => expect(document.querySelector('#xi-iss button[data-rowv]')).not.toBeNull());
+    vi.stubGlobal(
+      'CompressionStream',
+      class {
+        constructor() {
+          throw new Error('압축기 없음');
+        }
+      },
+    );
+    fireEvent.click(b);
+    await waitFor(() => expect($('#toasts')!.textContent).toContain('결과 파일을 만들지 못했습니다 — 문제 탭의 위치를 보고 고치세요'));
+    expect(saved).toHaveLength(0);
+  });
+});
+
+describe('[BH-import-excel-053][BH-import-excel-064] TP5010-04 서식 있는 원본 — 행 보기 · 내려받은 결과 파일에 보이던 글자 그대로(목업 787 raw:false)', () => {
+  const K = MODEL_DEF_HEADER_SPEC.keys;
+  const at = (k: (typeof K)[number]) => K.indexOf(k);
+  const col = (c: number) => {
+    let s = '';
+    for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+    return s;
+  };
+  const t = (r: number, c: number, v: string) => `<c r="${col(c)}${r}" t="inlineStr"><is><t>${v}</t></is></c>`;
+  const n = (r: number, c: number, v: number) => `<c r="${col(c)}${r}" s="1"><v>${v}</v></c>`;
+  const STYLES = `<styleSheet ${BOOK_NS}><numFmts count="1"><numFmt numFmtId="164" formatCode="00000"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>`;
+  const formatted = () => {
+    const rows = [
+      `<row r="1">${HEAD.map((h, c) => t(1, c, h)).join('')}</row>`,
+      `<row r="2">${t(2, at('table_name'), 'OK_M')}${t(2, at('column_name'), 'OK_ID')}${t(2, at('column_logical_name'), '정상아이디')}${t(2, at('data_type'), 'VARCHAR2')}${t(2, at('pk_yn'), 'Y')}</row>`,
+      `<row r="3">${t(3, at('table_name'), 'LOG_M')}${t(3, at('column_name'), 'LOG_ID')}${t(3, at('column_logical_name'), '기록아이디')}${t(3, at('data_type'), 'VARCHAR2')}${n(3, at('length'), 10)}${n(3, at('default_value'), 123)}</row>`,
+    ];
+    return new File([bookZip(rows.join(''), { styles: STYLES }) as Uint8Array<ArrayBuffer>], '서식.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  };
+  it('서식 00000의 10 · 123 → 행 보기 ‘길이 00010’ · ‘기본값 00123’, 결과 파일도 00010 · 00123(다시 올려도 같은 글자)', async () => {
+    setup(() => undefined);
+    await toPreview(formatted());
+    const btn = await waitFor(() => {
+      const x = document.querySelector<HTMLButtonElement>('#xi-iss button[aria-label="테이블 설계 3행 값 보기"]');
+      if (!x) throw new Error('행 보기 없음');
+      return x;
+    });
+    const d = document.getElementById(btn.getAttribute('aria-controls')!)!;
+    const spans = [...d.querySelectorAll('.xi-rowv > span')].map((s) => s.textContent);
+    expect(spans).toContain('길이 00010');
+    expect(spans).toContain('기본값 00123');
+    fireEvent.click((await waitFor(() => [...document.querySelectorAll<HTMLButtonElement>('#xi-h3 ~ button')].find((y) => y.textContent === '검사 결과 표시된 엑셀 내려받기')!))!);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const again = await readXlsx(await blobBytes(saved[0]!.blob));
+    const row3 = dense(again[0]!)[2]!;
+    expect(row3[at('length')]).toBe('00010');
+    expect(row3[at('default_value')]).toBe('00123');
+    expect(row3[HEAD.length]).toBe('[경고] PK: LOG_M에 PK가 없습니다');
   });
 });
 

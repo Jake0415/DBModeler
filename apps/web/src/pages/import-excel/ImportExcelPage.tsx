@@ -25,10 +25,9 @@ import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DictReadinessBand } from './DictReadiness';
 import { DoneCard, History } from './Done';
-import { saveBook } from '../model-confirm/xlsxLite';
-import { readXlsx, resultBook, resultFileName, rowValues, type RawSheet } from './resultFile';
+import { makeResult, readXlsx, resultFileName, rowValues, saveBytes, type RawSheet } from './resultFile';
 import { MapSum } from './MapSum';
-import { POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, relCounts, isStop, navOf, uploadFailText, type Step } from './importRules';
+import { MAX_BYTES, POLL_MS, STEPS, T, areaReason, reqSysText, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, relCounts, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { TemplateButton } from './Template';
 import { uploadModelImport } from './uploadPort';
@@ -164,17 +163,16 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const [raw, setRaw] = useState<RawSheet[] | null>(null);
   useEffect(() => {
     setRaw(null);
-    if (!file) return;
-    let live = true;
+    // 서버가 거부할 크기(10MB 넘음)는 읽지 않는다. 다른 파일을 고르면 읽던 것은 취소(TP5010-01 — 상한은 readXlsx가 청크마다)
+    if (!file || file.size > MAX_BYTES) return;
+    const ac = new AbortController();
     bytesOf(file)
-      .then(readXlsx)
+      .then((b) => readXlsx(b, { signal: ac.signal }))
       .then(
-        (r) => live && setRaw(r),
+        (r) => !ac.signal.aborted && setRaw(r),
         () => undefined,
       );
-    return () => {
-      live = false;
-    };
+    return () => ac.abort();
   }, [file]);
   const [ferr, setFerr] = useState('');
   const [over, setOver] = useState(false);
@@ -629,10 +627,13 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const footText = step === 2 ? readingText : step === 3 ? foot.why || foot.text : '';
   const fileName = batch?.fileName || file?.name || '';
   /** 목업 799 ~ 808 — 원본 시트 + ‘검사 결과’ 열 + ‘검사 요약’ 시트를 ‘<원본>_검사결과.xlsx’로 */
-  const downloadResult = () => {
+  // 압축(deflate)해 만들고, 10MB(다시 올릴 수 없는 크기)를 넘거나 만들다 실패하면 파일 없이 이유(TP5010-03)
+  const downloadResult = async () => {
     if (!pre) return;
     if (!raw) return void toast(T.errxNoRaw, 'danger');
-    saveBook(resultFileName(fileName), resultBook(raw, new Set(sheets.filter((x) => x.data).map((x) => x.sheet)), pre.issues));
+    const r = await makeResult(raw, new Set(sheets.filter((x) => x.data).map((x) => x.sheet)), pre.issues);
+    if (!r.ok) return void toast(r.why === 'big' ? T.errxBig : T.errxFail, 'danger');
+    saveBytes(resultFileName(fileName), r.bytes);
     toast(T.errxDone, 'success');
   };
   const curArea = areas.find((a) => a.id === (pre?.plan.plan.areaId ?? areaId)) ?? null;
@@ -898,7 +899,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
               </h2>
               {pre ? <StateBadges pre={pre} /> : null}
               <span className="grow" />
-              <button className="btn sm" id="xi-errx" type="button" onClick={downloadResult}>
+              <button className="btn sm" id="xi-errx" type="button" onClick={() => void downloadResult()}>
                 <DownloadIcon />
                 검사 결과 표시된 엑셀 내려받기
               </button>
