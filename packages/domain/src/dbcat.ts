@@ -147,15 +147,63 @@ export function dbcatSizeBlock(totalBytes: number): string | null {
   return totalBytes > DBCAT_LIMIT.bytes ? `파일 합계가 상한(100MB)을 넘어 읽지 않았습니다 — ${(totalBytes / 1048576).toFixed(1)}MB` : null;
 }
 
-/** 인코딩(R-12) — 엄격한 UTF-8(BOM 허용, 떼어 냄) → 안 되면 엄격한 CP949(WHATWG euc-kr = windows-949). 둘 다 안 되면 err */
 /** lib에 DOM을 넣지 않아(sha256.ts) 전역 TextDecoder를 좁은 모양으로 읽는다 — Node 18+ · 브라우저 모두 있음 */
 const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b: Uint8Array): string } }).TextDecoder;
+/**
+ * 엄격한 CP949(windows-949 = WHATWG euc-kr) 두 바이트 표 — 의존성 · 큰 표 없이(T-P5-211 수정 1, TP5211-01 · C1 계약 §3).
+ * Node(ICU)의 euc-kr 디코더는 KS X 1001만 알고 UHC 확장 글자(예: 똠 = 8C 63)를 C1 제어 글자로 넘긴다.
+ * UHC 확장 영역 = KS X 1001에 없는 현대 한글 음절 8822자를 유니코드 순서대로: 앞 0x81 ~ 0xA0 × 뒤(41 ~ 5A · 61 ~ 7A · 81 ~ FE) → 앞 0xA1 ~ 0xC6 × 뒤(41 ~ 5A · 61 ~ 7A · 81 ~ A0, C6은 52까지).
+ * 그 밖의 두 바이트는 런타임 euc-kr 디코더가 아는 글자(KS X 1001) + 나중에 더해진 기호 3개. 표 위치 = (앞 − 0x81) × 190 + (뒤 − 0x41).
+ * 같은 사본: apps/api/src/dbcat/cp949.ts · apps/worker/src/dbcat/cp949.ts — 바꾸면 함께(동치 시험 api dbcat-unit).
+ */
+let cp949T: Uint16Array | undefined;
+function cp949Table(): Uint16Array {
+  if (cp949T) return cp949T;
+  const W = 190, t = new Uint16Array(126 * W), dec = new TD('euc-kr', { fatal: false });
+  for (let lead = 0x81; lead <= 0xfe; lead++) {
+    for (let tr = 0x41; tr <= 0xfe; tr++) {
+      const s = dec.decode(Uint8Array.of(lead, tr));
+      const c = s.length === 1 ? s.charCodeAt(0) : 0;
+      if (c >= 0xa0 && c !== 0xfffd) t[(lead - 0x81) * W + tr - 0x41] = c;
+    }
+  }
+  for (const [tr, c] of [[0xe6, 0x20ac], [0xe7, 0xae], [0xe8, 0x327e]] as const) if (!t[(0xa2 - 0x81) * W + tr - 0x41]) t[(0xa2 - 0x81) * W + tr - 0x41] = c; // € · ® · ㉾
+  const ks = new Set<number>();
+  for (let lead = 0xb0; lead <= 0xc8; lead++) for (let tr = 0xa1; tr <= 0xfe; tr++) ks.add(t[(lead - 0x81) * W + tr - 0x41]!);
+  let u = 0xac00;
+  for (let lead = 0x81; lead <= 0xc6 && u <= 0xd7a3; lead++) {
+    for (let tr = 0x41; tr <= 0xfe && u <= 0xd7a3; tr++) {
+      if (!((tr >= 0x41 && tr <= 0x5a) || (tr >= 0x61 && tr <= 0x7a) || (tr >= 0x81 && tr <= (lead <= 0xa0 ? 0xfe : 0xa0)))) continue;
+      while (u <= 0xd7a3 && ks.has(u)) u++;
+      if (u <= 0xd7a3) t[(lead - 0x81) * W + tr - 0x41] = u++;
+    }
+  }
+  return (cp949T = t);
+}
+/** 엄격한 CP949 디코딩 — 0x80 · 0xFF · 정의 없는 두 바이트 · 끝에 남은 앞 바이트면 Error */
+function cp949Decode(b: Uint8Array): string {
+  const t = cp949Table(), out = new Uint16Array(b.length);
+  let n = 0;
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i]!;
+    if (c < 0x80) { out[n++] = c; continue; }
+    const tr = i + 1 < b.length ? b[i + 1]! : 0;
+    const u = c >= 0x81 && c <= 0xfe && tr >= 0x41 && tr <= 0xfe ? t[(c - 0x81) * 190 + tr - 0x41]! : 0;
+    if (!u) throw new Error(`cp949: ${i}`);
+    out[n++] = u;
+    i++;
+  }
+  let s = '';
+  for (let i = 0; i < n; i += 8192) s += String.fromCharCode(...out.subarray(i, Math.min(n, i + 8192)));
+  return s;
+}
+/** 인코딩(R-12) — 엄격한 UTF-8(BOM 허용, 떼어 냄) → 안 되면 엄격한 CP949(UHC 확장 포함 — cp949Decode). 둘 다 안 되면 err */
 export function dbcatDecode(bytes: Uint8Array): { text: string; enc: 'utf-8' | 'cp949' } | { err: string } {
   try {
     return { text: new TD('utf-8', { fatal: true }).decode(bytes), enc: 'utf-8' };
   } catch {
     try {
-      return { text: new TD('euc-kr', { fatal: true }).decode(bytes), enc: 'cp949' };
+      return { text: cp949Decode(bytes), enc: 'cp949' };
     } catch {
       return { err: 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다' };
     }
@@ -570,12 +618,13 @@ const ORA_SQL = (d: DbcatDbms, sch: string, sysL: string) => `-- ${d === 'Tibero
 
 -- 1) tables.csv
 SELECT o.OWNER AS SCHEMA_NAME, o.OBJECT_NAME AS TABLE_NAME,
-       CASE o.OBJECT_TYPE WHEN 'VIEW' THEN 'VIEW' WHEN 'MATERIALIZED VIEW' THEN 'MVIEW' ELSE 'TABLE' END AS TABLE_TYPE,
+       CASE WHEN o.OBJECT_TYPE = 'VIEW' THEN 'VIEW' WHEN o.OBJECT_TYPE = 'MATERIALIZED VIEW' OR mv.MVIEW_NAME IS NOT NULL THEN 'MVIEW' ELSE 'TABLE' END AS TABLE_TYPE,
        c.COMMENTS, t.NUM_ROWS, TO_CHAR(t.LAST_ANALYZED, 'YYYY-MM-DD') AS LAST_ANALYZED,
        CASE WHEN t.PARTITIONED = 'YES' THEN 'Y' ELSE 'N' END AS PARTITIONED
   FROM ALL_OBJECTS o
   LEFT JOIN ALL_TABLES t ON t.OWNER = o.OWNER AND t.TABLE_NAME = o.OBJECT_NAME
   LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER = o.OWNER AND c.TABLE_NAME = o.OBJECT_NAME
+  LEFT JOIN ALL_MVIEWS mv ON mv.OWNER = o.OWNER AND mv.MVIEW_NAME = o.OBJECT_NAME
  WHERE o.OWNER IN (${sch}) AND o.OWNER NOT IN (${sysL})
    AND o.OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW') AND o.OBJECT_NAME NOT LIKE 'BIN$%'
    AND NOT (o.OBJECT_TYPE = 'TABLE' AND EXISTS (SELECT 1 FROM ALL_OBJECTS m WHERE m.OWNER = o.OWNER AND m.OBJECT_NAME = o.OBJECT_NAME AND m.OBJECT_TYPE = 'MATERIALIZED VIEW'))

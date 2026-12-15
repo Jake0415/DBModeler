@@ -44,6 +44,46 @@ describe('인코딩 · 상한(R-12 · R-08)', () => {
     expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0x2c, 0xb3, 0xaa]))).toEqual({ text: '가,나', enc: 'cp949' }); // EUC-KR ‘가,나’
     expect(dbcatDecode(new Uint8Array([0xff, 0xff, 0xff]))).toEqual({ err: 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다' });
   });
+  it('[T-P5-211][TP5211-01] CP949 확장 글자(UHC)를 원문대로 푼다 — 표준 바이트(windows-949) 대표 글자 · € · ®', () => {
+    // 기준: Windows 코드 페이지 949(= WHATWG index-euc-kr) 바이트. Node(ICU) euc-kr 디코더는 확장 영역을 C1 제어 글자로 넘긴다
+    const REF: Array<[string, number[]]> = [
+      ['똠', [0x8c, 0x63]], ['갂', [0x81, 0x41]], ['갃', [0x81, 0x42]], ['꽦', [0x84, 0xb1]], ['뷁', [0x94, 0xee]], ['샾', [0x98, 0xde]],
+      ['쓔', [0x9d, 0x6f]], ['퓛', [0xbf, 0x86]], ['햏', [0xc1, 0x64]], ['힣', [0xc6, 0x52]], ['힝', [0xc8, 0xfe]], ['€', [0xa2, 0xe6]], ['®', [0xa2, 0xe7]],
+    ];
+    for (const [ch, b] of REF) expect(dbcatDecode(new Uint8Array(b)), ch).toEqual({ text: ch, enc: 'cp949' });
+    // 원문 복원 — ‘가 똠방각하,갂’
+    expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0x20, 0x8c, 0x63, 0xb9, 0xe6, 0xb0, 0xa2, 0xc7, 0xcf, 0x2c, 0x81, 0x41]))).toEqual({ text: '가 똠방각하,갂', enc: 'cp949' });
+  });
+  it('[T-P5-211][TP5211-01] 확장 영역 8822자 = KS X 1001에 없는 한글 음절을 유니코드 순서대로 — KS 2350자와 합쳐 11172자 모두 한 번씩', () => {
+    const ext: number[] = [];
+    for (let lead = 0x81; lead <= 0xc6; lead++) {
+      for (let tr = 0x41; tr <= 0xfe; tr++) {
+        const ok = (tr >= 0x41 && tr <= 0x5a) || (tr >= 0x61 && tr <= 0x7a) || (tr >= 0x81 && tr <= (lead <= 0xa0 ? 0xfe : 0xa0));
+        if (ok && !(lead === 0xc6 && tr > 0x52)) ext.push(lead, tr);
+      }
+    }
+    const ks: number[] = [];
+    for (let lead = 0xb0; lead <= 0xc8; lead++) for (let tr = 0xa1; tr <= 0xfe; tr++) ks.push(lead, tr);
+    const e = dbcatDecode(new Uint8Array(ext)) as { text: string; enc: string };
+    const k = dbcatDecode(new Uint8Array(ks)) as { text: string; enc: string };
+    expect([e.enc, k.enc]).toEqual(['cp949', 'cp949']);
+    expect([e.text.length, k.text.length]).toEqual([8822, 2350]);
+    const ec = [...e.text].map((c) => c.charCodeAt(0));
+    expect(ec.every((c, i) => i === 0 || c > ec[i - 1]!)).toBe(true);
+    const all = new Set([...e.text, ...k.text].map((c) => c.charCodeAt(0)));
+    expect(all.size).toBe(11172);
+    expect(Math.min(...all)).toBe(0xac00);
+    expect(Math.max(...all)).toBe(0xd7a3);
+  });
+  it('[T-P5-211] 0x80 · 0xFF · 정의 없는 두 바이트 · 끝에 남은 앞 바이트 · 확장 영역 밖(C6 53)은 읽지 못함', () => {
+    const E = { err: 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다' };
+    expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0x80, 0x80]))).toEqual(E);
+    expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0xc6, 0x53]))).toEqual(E);
+    expect(dbcatDecode(new Uint8Array([0x81, 0x5b]))).toEqual(E);
+    expect(dbcatDecode(new Uint8Array([0x8c, 0x0a]))).toEqual(E);
+    expect(dbcatDecode(new Uint8Array([0xb0, 0xa1, 0xb0]))).toEqual(E);
+    expect(dbcatDecode(new Uint8Array([0xc2, 0x85]))).toEqual({ text: '\u0085', enc: 'utf-8' }); // UTF-8 글의 U+0085는 그대로
+  });
   it('[BH-db-catalog-012] 100MB는 읽기 전에 크기로 막고(텍스트 없이도), 읽지 못한 파일은 이유와 함께 막는다', () => {
     expect(dbcatSizeBlock(DBCAT_LIMIT.bytes)).toBeNull();
     expect(dbcatSizeBlock(DBCAT_LIMIT.bytes + 1)).toBe('파일 합계가 상한(100MB)을 넘어 읽지 않았습니다 — 100.0MB');
