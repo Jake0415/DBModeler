@@ -41,6 +41,27 @@ function useArchLost(): boolean {
   return lost;
 }
 
+/**
+ * 화면을 열 때 보관 조회(archKey 아래 어느 것이든)에 403이 남아 있었으면, 이번 방문에 원천 목록을 새로 받을 때까지 캐시 자료를 그리지 않는다(C3 §1 · TP5216-05).
+ * 권한이 회수된 채 다시 열면 받는 동안 캐시의 원천명 · 스키마가 보이면 안 된다 — 받는 중 표시만, 이번 응답이 403이면 거부 화면, 성공이면 자료.
+ * 기준은 시각이 아니라 열 때 원천 목록 캐시의 자료 갱신 횟수(state.dataUpdateCount — 조회 결과에는 없어 캐시에서 읽는다) — 같은 밀리초 비교에 기대지 않는다.
+ * dataUpdatedAt은 받아 두기만 한다 — 같은 자료로 다시 받아도 이 화면이 다시 그려지게(조회 결과의 추적 속성).
+ */
+function useArchHold(dataUpdatedAt: number): boolean {
+  void dataUpdatedAt;
+  const qc = useQueryClient();
+  const count = () => qc.getQueryState(archKey('sources'))?.dataUpdateCount ?? 0;
+  const [base] = useState(() =>
+    qc
+      .getQueryCache()
+      .findAll({ queryKey: archKey() })
+      .some((x) => x.state.error instanceof DbcatError && x.state.error.status === 403)
+      ? count()
+      : null,
+  );
+  return base !== null && count() === base;
+}
+
 export function ArchivePage({ url }: { url: UrlState }) {
   useDocTitle(ARCH_TITLE);
   const api = useApi();
@@ -64,16 +85,19 @@ export function ArchivePage({ url }: { url: UrlState }) {
   // 원천 목록도 하위 조회와 같은 기준 — 이번 방문에 난 실패만(캐시에 남은 이전 403으로 다시 열 때 거부 화면을 먼저 띄우지 않음, TP5216-04 · F-1667)
   const err = useVisitError(q);
   const deny = !can || lost || (err instanceof DbcatError && err.status === 403);
-  const items = q.data ?? [];
+  // 이전 403이 남은 채 다시 열었으면 이번 응답이 올 때까지 캐시 자료를 쓰지 않는다(TP5216-05)
+  const hold = useArchHold(q.dataUpdatedAt);
+  const data = hold ? undefined : q.data;
+  const items = data ?? [];
   const cur = items.find((x) => x.id === url.src) ?? items[0] ?? null;
   const tab: Tab = ARCH_TABS.includes(url.tab) ? url.tab : 'hist';
-  const target: UrlState = { ...url, system: '', archive: true, tab, src: cur?.id ?? (q.data ? '' : url.src), basis: 'conf', mf: '', mq: '', cf: '', cq: '' };
+  const target: UrlState = { ...url, system: '', archive: true, tab, src: cur?.id ?? (data ? '' : url.src), basis: 'conf', mf: '', mq: '', cf: '', cq: '' };
   const want = writeUrl(loc.search, target);
   const setUrl = (patch: Partial<UrlState>) => void nav({ pathname: loc.pathname, search: writeUrl(loc.search, { ...target, ...patch }), hash: loc.hash }, { replace: true });
   useEffect(() => {
-    if (deny || !q.data) return;
+    if (deny || !data) return;
     if (want !== loc.search) void nav({ pathname: loc.pathname, search: want, hash: loc.hash }, { replace: true });
-  }, [want, loc.search, loc.pathname, loc.hash, nav, deny, q.data]);
+  }, [want, loc.search, loc.pathname, loc.hash, nav, deny, data]);
 
   const head = (
     <h1 title="영구 삭제한 시스템의 수집 원천 · 판을 읽기 전용으로 봅니다(CAT-9)">{ARCH_TITLE}</h1>
@@ -123,7 +147,7 @@ export function ArchivePage({ url }: { url: UrlState }) {
                   {archLabel(x)}
                 </option>
               ))
-            ) : q.data ? (
+            ) : data ? (
               <option value="">원천 없음</option>
             ) : null}
           </select>
@@ -153,7 +177,7 @@ export function ArchivePage({ url }: { url: UrlState }) {
           <div className="dc-tabbody" id="dc-pane" role="tabpanel" aria-labelledby={`dt-${tab}`}>
             {err ? (
               <ReadFail what="보관 원천" error={err} onRetry={() => void q.refetch()} />
-            ) : !q.data ? (
+            ) : !data ? (
               <div className="pad" aria-busy="true" />
             ) : !cur ? (
               <div className="empty u-p-32 u-tc u-mt-16">

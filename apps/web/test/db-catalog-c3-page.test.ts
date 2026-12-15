@@ -33,6 +33,8 @@ const erp = (id: string, extra: Parameters<typeof fakeDbcat>[1] = {}) =>
     areas: [area({ id: 'a1', name: '인사', version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } }), area({ id: 'a2', name: '결재중', version: { ver: 1, state: 'review', baseVer: null, rev: 1, work: null } })],
     ...extra,
   });
+/** 보관 화면 영역(머리 · 안내 띠 · 본문)의 글 — 위치 표시(src=SRC-OLDS-OP)는 빼고 본다 */
+const archText = () => ['.page-header', '#dc-sysw', '#dc-body'].map((s) => text(s)).join(' ');
 const boxReady = () => waitFor(() => expect($('#dc-dbonly')).toBeTruthy());
 
 describe('④ DB에만 있는 테이블(C3 §3)', () => {
@@ -418,9 +420,44 @@ describe('삭제한 시스템 보관(C3 §4)', () => {
     await waitFor(() => expect(s.sent.filter((x) => x.path === '/api/v1/dbcat/archive/sources')).toHaveLength(n + 1));
     expect($('#dc-gate')).toBeNull();
     expect($('#dc-src')).toBeTruthy();
+    // 받는 중에는 캐시에 남은 보관 원천명 · 스키마를 그리지 않는다 — 받는 중 표시만(C3 §1 · TP5216-05)
+    expect(document.body.textContent).not.toContain('구 민원관리');
+    expect(archText()).not.toContain('OLDS');
+    expect($$('#dc-src option')).toHaveLength(0);
+    expect($('#dc-pane [aria-busy=true]')).toBeTruthy();
+    expect($('table.dc-hist')).toBeNull();
     release({ status: 200, body: { items: [ARCH] } });
     await waitFor(() => expect(rows('table.dc-hist')[0]?.[0]).toBe('CAT-OLDS-OP-1'));
     expect($('#dc-gate')).toBeNull();
+    expect(text('#dc-src option')).toBe('구 민원관리(OLDS) · 운영 · OLDS');
+  });
+
+  it('[BH-db-catalog-072] 원천 목록 403이 캐시에 남은 채 다시 열고 이번에도 403이면 — 받는 중에도 보관 자료를 그리지 않고 응답 뒤 접근 거부(TP5216-05 · C3 §1)', async () => {
+    const s = erp('tadm', { archived: [ARCH] });
+    const SRCS = 'GET /api/v1/dbcat/archive/sources';
+    const DENY = { status: 403, body: { code: 'DBCAT_ARCHIVE_FORBIDDEN', message: 'x' } };
+    const { go } = renderApp('/db-catalog?archive=1&tab=hist&src=SRC-OLDS-OP', s.responder);
+    await waitFor(() => expect($$('#dc-tabs [role=tab]')).toHaveLength(2));
+    s.queue[SRCS] = [DENY];
+    go('/db-catalog?system=ERP');
+    await waitFor(() => expect($('#dc-arch')).toBeTruthy());
+    go('/db-catalog?archive=1&tab=hist&src=SRC-OLDS-OP');
+    await waitFor(() => expect(text('#dc-gate .et')).toBe('삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다'));
+    // 권한은 여전히 없다 — 다시 열면 응답을 붙잡아 두고 받는 중 화면을 본다
+    let release!: (r: { status: number; body: unknown }) => void;
+    s.queue[SRCS] = [new Promise((res) => (release = res))];
+    go('/db-catalog?system=ERP');
+    await waitFor(() => expect($('#dc-arch')).toBeTruthy());
+    const n = s.sent.filter((x) => x.path === '/api/v1/dbcat/archive/sources').length;
+    go('/db-catalog?archive=1&tab=hist&src=SRC-OLDS-OP');
+    await waitFor(() => expect(s.sent.filter((x) => x.path === '/api/v1/dbcat/archive/sources')).toHaveLength(n + 1));
+    expect(document.body.textContent).not.toContain('구 민원관리');
+    expect(archText()).not.toContain('OLDS');
+    expect($('table.dc-hist')).toBeNull();
+    release(DENY);
+    await waitFor(() => expect(text('#dc-gate .et')).toBe('삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다'));
+    expect(document.body.textContent).not.toContain('구 민원관리');
+    expect($('#dc-src')).toBeNull();
   });
 
   it('[BH-db-catalog-071] 보관 원천이 없으면 ‘보관된 카탈로그가 없습니다’', async () => {
