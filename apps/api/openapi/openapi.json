@@ -10961,6 +10961,14 @@
               "null"
             ]
           },
+          "seq": {
+            "description": "반영 순번(appr.doc_items.applied_seq) — 같은 반영 시각이면 작은 것이 먼저. 공표 행은 null",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "use": {
             "description": "모델 사용처 수 — 호출자가 볼 수 있는 시스템만(DictSearchItem.use와 같은 규칙)",
             "minimum": 0,
@@ -12352,6 +12360,193 @@
           "validFrom",
           "validTo",
           "status"
+        ],
+        "type": "object"
+      },
+      "DictCompareDownload": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "pattern": "^(start|now|pub[1-9][0-9]{0,5}|d(7|30)|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,6})?)?(Z|[+-]\\d{2}:\\d{2}))$",
+            "type": "string"
+          },
+          "b": {
+            "pattern": "^(start|now|pub[1-9][0-9]{0,5}|d(7|30)|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,6})?)?(Z|[+-]\\d{2}:\\d{2}))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ],
+        "type": "object"
+      },
+      "DictComparePoint": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "v": {
+            "pattern": "^(start|now|pub[1-9][0-9]{0,5}|d(7|30)|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,6})?)?(Z|[+-]\\d{2}:\\d{2}))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "v",
+          "at",
+          "label"
+        ],
+        "type": "object"
+      },
+      "DictCompareResult": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/DictComparePoint"
+          },
+          "b": {
+            "$ref": "#/components/schemas/DictComparePoint"
+          },
+          "points": {
+            "description": "고를 수 있는 시점(시각 순)",
+            "items": {
+              "$ref": "#/components/schemas/DictComparePoint"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DictCompareRow"
+            },
+            "type": "array"
+          },
+          "sum": {
+            "$ref": "#/components/schemas/DictCompareSum"
+          },
+          "summary": {
+            "description": "dictCompareSummary — ‘<n>개 항목 · 추가 <a> · …’",
+            "type": "string"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "why": {
+            "description": "a ≥ b면 DICT_COMPARE_TEXT.order, 그 밖 빈 문자열",
+            "type": "string"
+          }
+        },
+        "required": [
+          "a",
+          "b",
+          "points",
+          "why",
+          "rows",
+          "sum",
+          "summary",
+          "total",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "DictCompareRow": {
+        "additionalProperties": false,
+        "description": "@neodb/domain DictCompareRow",
+        "properties": {
+          "det": {
+            "description": "A → B — 필드마다 첫 변경의 이전 값 → 마지막 변경의 새 값(‘ / ’로)",
+            "type": "string"
+          },
+          "docs": {
+            "description": "신청(결재 문서 id)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "item": {
+            "type": "string"
+          },
+          "itemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "ApprovalItemKind(dict-changes 조각)",
+            "type": "string"
+          },
+          "last": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "n": {
+            "description": "변경 수",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "res": {
+            "enum": [
+              "added",
+              "added_retired",
+              "changed",
+              "retired",
+              "archived"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "itemId",
+          "kind",
+          "res",
+          "n",
+          "det",
+          "last",
+          "docs"
+        ],
+        "type": "object"
+      },
+      "DictCompareSum": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "added_retired": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "archived": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "changed": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retired": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "added_retired",
+          "changed",
+          "retired",
+          "archived"
         ],
         "type": "object"
       },
@@ -15416,6 +15611,35 @@
       "Export": {
         "additionalProperties": false,
         "properties": {
+          "appendix": {
+            "additionalProperties": false,
+            "properties": {
+              "dropped": {
+                "additionalProperties": false,
+                "properties": {
+                  "rate": {
+                    "$ref": "#/components/schemas/ExportAppendixWhy"
+                  },
+                  "unmap": {
+                    "$ref": "#/components/schemas/ExportAppendixWhy"
+                  }
+                },
+                "type": "object"
+              },
+              "rate": {
+                "type": "boolean"
+              },
+              "unmap": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "rate",
+              "unmap",
+              "dropped"
+            ],
+            "type": "object"
+          },
           "areaId": {
             "format": "uuid",
             "type": "string"
@@ -15606,9 +15830,38 @@
         ],
         "type": "object"
       },
+      "ExportAppendix": {
+        "additionalProperties": false,
+        "description": "부록(OUT-R05) — rate 표준 준수율 요약(complianceOf — 모델 화면과 같은 계산) · unmap 미매핑 목록(rules complianceUnmapped · 열 UNMAPPED_HEADERS). 처음엔 꺼짐",
+        "properties": {
+          "rate": {
+            "default": false,
+            "description": "표준 준수율 요약",
+            "type": "boolean"
+          },
+          "unmap": {
+            "default": false,
+            "description": "미매핑 목록",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ExportAppendixWhy": {
+        "description": "image 이미지 형식 · dupRate · dupUnmap 본문과 같은 결과(같은 결과 옵션 중복 제거 — OUT-R03)",
+        "enum": [
+          "image",
+          "dupRate",
+          "dupUnmap"
+        ],
+        "type": "string"
+      },
       "ExportCreate": {
         "additionalProperties": false,
         "properties": {
+          "appendix": {
+            "$ref": "#/components/schemas/ExportAppendix"
+          },
           "basis": {
             "description": "work · ended는 409 CONFLICT_STATE(내려받기와 같은 규칙)",
             "enum": [
@@ -60356,6 +60609,400 @@
           "FORBIDDEN",
           "VALIDATION_FORMAT",
           "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dictionary/changes/compare": {
+      "get": {
+        "description": "권한: dict.view(전체). 원천 = dictionaryListChanges와 같은 반영 행(appr.doc_items status applied + documents done_at — 공표 행 제외) + 반영 순번 applied_seq(0045 — 같은 반영 시각이면 작은 것이 먼저). a · b = 시점 값(@neodb/domain DICT_COMPARE_POINT_RE — start · now · pub<n> · d7 · d30 · ISO 날짜-시각). 없으면 a = 현재 제정 차수 공표 시각(없으면 start), b = now. 목록 값은 rules dictComparePoints, 풀기는 dictPointAt — 없는 차수 · 틀린 값은 400 VALIDATION_FORMAT(field a | b). 결과 = rules dictCompare(a 초과 · b 이하): rows(항목이 처음 나온 순) · sum · why(a ≥ b면 DICT_COMPARE_TEXT.order와 빈 rows — 400이 아니다, 화면이 경고 띠). rows가 DICT_COMPARE_LIMIT.rows(5000)를 넘으면 앞 5000줄과 truncated true.",
+        "operationId": "dictionaryCompareChanges",
+        "parameters": [
+          {
+            "description": "뒤 시점(없으면 now)",
+            "in": "query",
+            "name": "b",
+            "required": false,
+            "schema": {
+              "pattern": "^(start|now|pub[1-9][0-9]{0,5}|d(7|30)|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,6})?)?(Z|[+-]\\d{2}:\\d{2}))$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "앞 시점(없으면 현재 제정 차수 공표 시각, 없으면 start)",
+            "in": "query",
+            "name": "a",
+            "required": false,
+            "schema": {
+              "pattern": "^(start|now|pub[1-9][0-9]{0,5}|d(7|30)|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,6})?)?(Z|[+-]\\d{2}:\\d{2}))$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictCompareResult"
+                }
+              }
+            },
+            "description": "비교 결과"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "사전 시점 비교(SC-16 W2) — 두 시점 사이 반영 변경을 항목 · 종류별로(BH-dict-history-023 ~ 025)",
+        "tags": [
+          "dictionary"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "dict.view"
+      }
+    },
+    "/api/v1/dictionary/changes/compare/download": {
+      "post": {
+        "description": "권한: dict.view. 본문 { a, b }는 비교와 같은 시점 값. CSV(UTF-8 BOM) = 첫 줄 dictCompareCsvTitle(<A 이름>, <B 이름>) → 머리 DICT_COMPARE_CSV_HEADERS → 행(결과 = DICT_COMPARE_RESULT_NAME). 파일 이름 dictCompareFileName(<n>)(Content-Disposition, RFC 5987 filename*). 감사 ‘내려받기 — 사전 시점 비교’(두 시점 · 건수)를 남기고 실패하면 내려주지 않는다(500 SERVER_AUDIT_FAILED). a ≥ b 또는 결과 0건이면 409 CONFLICT_STATE detail { reason: order | empty }. 내려받을 때마다 감사(Idempotency-Key 없음).",
+        "operationId": "dictionaryDownloadCompare",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictCompareDownload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV 파일",
+            "headers": {
+              "Content-Disposition": {
+                "description": "attachment; filename*=UTF-8''<dictCompareFileName>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "사전 시점 비교 결과 내려받기(CSV · 감사 — BH-dict-history-027)",
+        "tags": [
+          "dictionary"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
         ],
         "x-perm": "dict.view"
       }

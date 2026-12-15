@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { DICT_COMPARE_CSV_HEADERS, DICT_COMPARE_TEXT, dictCompareCsvTitle, dictCompareFileName, type Actor } from '@neodb/domain';
+import { dictComparePoints } from '@neodb/rules';
+import { compareCsv, defaultPointA, resolvePoint, toCompareChange } from '../../src/dict/dict-compare.js';
+import { DictCompareService } from '../../src/dict/dict-compare.service.js';
+
+/*
+ * T-P5-301 — 사전 시점 비교(SC-16 W2) 순수 함수 · 서비스 재검사. 비교 계산 자체는 @neodb/rules dictCompare(402 시험) — 여기는 앱이 붙이는 부분만:
+ * 시점 값 풀기(400 VALIDATION_FORMAT) · 기본 A(현재 제정 차수 공표, 없으면 start) · DB 행 → DictCompareChange(칸별 전후 · seq) · CSV(머리 · 첫 줄 · 결과 이름).
+ */
+const NOW = new Date('2026-12-15T03:00:00.000Z');
+const PUBS = [{ round: 1, at: '2026-11-01T01:00:00.000Z' }, { round: 2, at: '2026-12-01T01:00:00.000Z' }];
+const POINTS = dictComparePoints(PUBS, NOW);
+
+describe('[SC-16] 사전 시점 비교 — 시점 값', () => {
+  it('[SC-16] 목록 값(start · now · pub<n> · d7 · d30)은 목록의 시각 · 이름, ISO 날짜-시각은 UTC로 풀고 이름은 한국 시각', () => {
+    expect(resolvePoint('pub1', 'a', POINTS, '비교')).toEqual({ v: 'pub1', at: '2026-11-01T01:00:00.000Z', label: '제정 1차 공표' });
+    expect(resolvePoint('start', 'a', POINTS, '비교')).toEqual({ v: 'start', at: '1970-01-01T00:00:00.000Z', label: '처음(기록 시작)' });
+    expect(resolvePoint('now', 'b', POINTS, '비교').at).toBe(NOW.toISOString());
+    expect(resolvePoint('2026-12-03T09:00+09:00', 'b', POINTS, '비교')).toEqual({ v: '2026-12-03T09:00+09:00', at: '2026-12-03T00:00:00.000Z', label: '2026-12-03 09:00' });
+  });
+
+  it('[SC-16] 틀린 값 · 없는 차수 · 문자열 아님 · 여러 개는 400 VALIDATION_FORMAT(field a | b) — 비교 · 내려받기 문구가 다르다', () => {
+    for (const [v, f] of [['pub9', 'a'], ['yesterday', 'b'], ['2026-12-03', 'a'], [['now', 'now'], 'b'], [3, 'a'], ['2026-13-40T99:00Z', 'b']] as const) {
+      let err: { getStatus(): number; getResponse(): unknown } | undefined;
+      try { resolvePoint(v as unknown, f, POINTS, '비교'); } catch (e) { err = e as typeof err; }
+      expect(err?.getStatus(), String(v)).toBe(400);
+      expect(err?.getResponse(), String(v)).toEqual({ code: 'VALIDATION_FORMAT', message: '비교하지 않았습니다. 시점 값이 올바르지 않습니다 — 목록에서 고르세요', field: f });
+    }
+    try { resolvePoint('x', 'b', POINTS, '내려받기'); expect.unreachable(); } catch (e) {
+      expect((e as { getResponse(): unknown }).getResponse()).toEqual({ code: 'VALIDATION_FORMAT', message: '내려받지 않았습니다. 시점 값이 올바르지 않습니다 — 목록에서 고르세요', field: 'b' });
+    }
+  });
+
+  it('[SC-16] 기본 A = 현재(가장 큰) 제정 차수 공표, 공표가 없으면 start', () => {
+    expect(defaultPointA(POINTS)).toBe('pub2');
+    expect(defaultPointA(dictComparePoints([], NOW))).toBe('start');
+  });
+});
+
+describe('[SC-16] 사전 시점 비교 — 행 · CSV', () => {
+  it('[SC-16] DB 행 → 비교 입력: 칸별 전후는 변경 내역과 같은 이름표(빈 값 그대로) · seq · 신청 번호', () => {
+    const c = toCompareChange({
+      at: '2026-12-03T00:00:00.000Z', item: '고객번호', itemId: 'T000101', kind: 'term', act: 'change', docId: 'REQ-0012', seq: 7,
+      before: { name: '고객번호', description: '고객 식별 번호' }, after: { name: '고객번호', description: '고객을 구별하는 번호' },
+    });
+    expect(c).toMatchObject({ at: '2026-12-03T00:00:00.000Z', seq: 7, itemId: 'T000101', item: '고객번호', kind: 'term', act: 'change', docId: 'REQ-0012' });
+    expect(c.fields).toEqual([['설명', '고객 식별 번호', '고객을 구별하는 번호']]);
+  });
+
+  it('[SC-16] CSV — BOM · 첫 줄 ‘시점 비교: <A> → <B>’ · 머리 DICT_COMPARE_CSV_HEADERS · 결과 이름 · 종류 이름 · 한국 시각 · 수식 막기', () => {
+    const a = POINTS.find((p) => p.v === 'pub1')!, b = POINTS.find((p) => p.v === 'now')!;
+    const csv = compareCsv(a, b, [
+      { item: '=고객번호', itemId: 'T000101', kind: 'term', res: 'added_retired', n: 2, det: '정의: (빈 값) → 번호', last: '2026-12-03T00:00:00.000Z', docs: ['REQ-0012', 'REQ-0015'] },
+    ]);
+    const lines = csv.split('\r\n');
+    expect(lines[0]).toBe(`${String.fromCharCode(0xfeff)}${dictCompareCsvTitle('제정 1차 공표', '지금')}`);
+    expect(lines[1]).toBe(DICT_COMPARE_CSV_HEADERS.join(','));
+    expect(lines[2]).toBe(`"'=고객번호",T000101,용어,추가 후 사용 중지,정의: (빈 값) → 번호,2,2026-12-03 09:00,REQ-0012 · REQ-0015`);
+    expect(lines[3]).toBe('');
+    expect(dictCompareFileName(1)).toBe('표준사전_시점비교_1건.csv');
+  });
+});
+
+describe('[SC-16] 사전 시점 비교 — 서비스 재검사(가드 뒤 권한)', () => {
+  const stopped = { id: 'u1', name: '중지', roles: ['modeler'], systems: [], status: 'stopped' } as unknown as Actor;
+  it('[SC-16] dict.view를 쓸 수 없는 계정(중지)은 비교 · 내려받기 모두 DB를 읽기 전에 403 FORBIDDEN', async () => {
+    const svc = new DictCompareService(null as never);
+    for (const go of [() => svc.compare(stopped, {}), () => svc.download(stopped, { a: 'start', b: 'now' }, null)]) {
+      await expect(go()).rejects.toMatchObject({ status: 403, response: { code: 'FORBIDDEN' } });
+    }
+    expect(DICT_COMPARE_TEXT.noDownload).toBe('내려받을 변경이 없습니다');
+  });
+});

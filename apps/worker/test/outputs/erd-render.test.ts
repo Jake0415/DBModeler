@@ -9,6 +9,7 @@ import { createHmac } from 'node:crypto';
 import {
   chromiumLaunchOptions, erdPrintUrl, htmlToPdf, issueErdRenderToken, launchChromium, pdfPageCount, pngSize, renderErd, workerErdSecret,
 } from '../../src/outputs/erd-render.js';
+import { appendixPagesHtml } from '../../src/outputs/generators.js';
 
 // T-P3-502 — 공식 ERD 렌더(헤드리스 Chromium · playwright-core). 인쇄 경로(503) 대신 시험용 정적 HTML(한글 포함)로 같은 약속(window.__erdReady · svg[data-erd-root])을 지킨다.
 
@@ -84,6 +85,19 @@ describe('[OUT-R04] T-P3-502 공식 ERD 렌더(헤드리스 Chromium)', () => {
     await expect(renderErd(browser, { url: printPage('two-said1.html', 420, 297, 1, two), format: 'pdf', options })).rejects.toThrow(/^공식 ERD 쪽 수가 다릅니다: 화면 1 · PDF 2$/);
     expect((await renderErd(browser, { url: printPage('two-said2.html', 420, 297, 2, two), format: 'pdf', options })).meta.pages).toBe(2);
     expect((await renderErd(browser, { url: printPage('two-none.html', 420, 297, 0, two), format: 'pdf', options })).meta.pages).toBe(2);
+  }, 60_000);
+
+  it('[OUT-R05] 부록 쪽(T-P5-301) — 인쇄 화면 스타일 그대로 ERD 쪽 수를 확인한 뒤 문서 끝에 새 쪽으로 붙인다(meta.pages = ERD 쪽 수)', async () => {
+    const options = { paper: 'A3', orient: 'landscape', notation: 'logical' } as const;
+    const sheets = [{ name: '부록 A · 미매핑 목록', caption: '1건', headers: ['대상', '물리명', '사유', '비고'], rows: [['부서.부서명', 'DEPT_NM', '미등록', '<b>후보</b>']] }];
+    const html = appendixPagesHtml('ERD · ERP · v1 확정본', sheets);
+    expect(html).toContain('&lt;b&gt;후보&lt;/b&gt;');
+    expect(html).toContain('break-before:page');
+    const r = await renderErd(browser, { url: printPage('apx.html', 420, 297, 1), format: 'pdf', options, appendixHtml: html });
+    expect(pdfPageCount(r.bytes)).toBe(2);
+    expect(r.meta.pages).toBe(1);
+    // 화면이 알린 쪽 수가 틀리면 부록을 붙이기 전에 실패한다
+    await expect(renderErd(browser, { url: printPage('apx-two.html', 420, 297, 1, '<p>둘째 쪽</p>'), format: 'pdf', options, appendixHtml: html })).rejects.toThrow(/공식 ERD 쪽 수가 다릅니다/);
   }, 60_000);
 
   it('[OUT-R04] PNG — 화면 그림 · 픽셀 크기(IHDR) · SVG — svg[data-erd-root] 직렬화(한글 글자 그대로)', async () => {

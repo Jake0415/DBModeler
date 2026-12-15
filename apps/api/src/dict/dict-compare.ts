@@ -1,0 +1,72 @@
+import {
+  DICT_COMPARE_CSV_HEADERS, DICT_COMPARE_POINT_RE, DICT_COMPARE_RESULT_NAME, ERRORS, dictCompareCsvTitle,
+  type ApprItemKind, type DictCompareChange, type DictComparePoint, type DictCompareRow,
+} from '@neodb/domain';
+import { dictChangeFields, dictPointAt } from '@neodb/rules';
+import { AppError } from '../common/errors.js';
+import { APPR_ITEM_KIND_NAME } from '../approvals/class-items.js';
+import { csvCell } from './dict-history.service.js';
+
+/*
+ * 사전 시점 비교(T-P5-301 · SC-16 W2) — 앱이 붙이는 순수 부분. 비교 계산은 @neodb/rules dictCompare · 시점 목록 dictComparePoints · 풀기 dictPointAt(계약 T-P5-402).
+ */
+
+export type CompareVerb = '비교' | '내려받기';
+/** UTF-8 BOM(엑셀이 한글을 바로 읽게) */
+const BOM = String.fromCharCode(0xfeff);
+const VERB_DONE: Record<CompareVerb, string> = { 비교: '비교하지', 내려받기: '내려받지' };
+
+/** 한국 시각 ‘2026-12-11 09:30’ */
+export const kstMinute = (iso: string): string => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 16).replace('T', ' ');
+
+/** 400 VALIDATION_FORMAT — 시점 값(조각 예시 문구) */
+export const badPoint = (field: 'a' | 'b', verb: CompareVerb) =>
+  new AppError(ERRORS.VALIDATION_FORMAT.status, 'VALIDATION_FORMAT', `${VERB_DONE[verb]} 않았습니다. 시점 값이 올바르지 않습니다 — 목록에서 고르세요`, field);
+
+/**
+ * 시점 값 → 시점(v · at · label). 목록 값(start · now · pub<n> · d7 · d30)은 목록의 것, ISO 날짜-시각은 UTC 시각과 한국 시각 이름.
+ * 문자열이 아님(여러 번 온 쿼리 포함) · 꼴이 틀림 · 없는 차수 · 없는 날짜는 400 VALIDATION_FORMAT(field a | b).
+ */
+export function resolvePoint(raw: unknown, field: 'a' | 'b', points: readonly DictComparePoint[], verb: CompareVerb): DictComparePoint {
+  if (typeof raw !== 'string' || !DICT_COMPARE_POINT_RE.test(raw)) throw badPoint(field, verb);
+  const hit = points.find((p) => p.v === raw);
+  if (hit) return hit;
+  const at = dictPointAt(raw, points);
+  // 2026-13-40 같은 없는 날짜 — Date가 넘겨 계산하지 않도록 날짜 부분을 다시 맞춰 본다(시각대 보정 전 글자 기준)
+  if (!at || !validCalendar(raw)) throw badPoint(field, verb);
+  return { v: raw, at, label: kstMinute(at) };
+}
+function validCalendar(v: string): boolean {
+  const [y, m, d] = v.slice(0, 10).split('-').map(Number) as [number, number, number];
+  const [hh, mm] = v.slice(11, 16).split(':').map(Number) as [number, number];
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d && hh < 24 && mm < 60;
+}
+
+/** 기본 A — 현재(가장 큰) 제정 차수의 공표 시점, 없으면 start */
+export function defaultPointA(points: readonly DictComparePoint[]): string {
+  const pubs = points.filter((p) => /^pub\d+$/.test(p.v)).sort((x, y) => Number(x.v.slice(3)) - Number(y.v.slice(3)));
+  return pubs.length ? pubs[pubs.length - 1]!.v : 'start';
+}
+
+/** 비교에 쓰는 DB 행(반영 한 줄 — 공표 행 제외) */
+export interface CompareRowDb {
+  at: string; item: string; itemId: string | null; kind: ApprItemKind; act: DictCompareChange['act'];
+  before: Record<string, unknown> | null; after: Record<string, unknown> | null; docId: string; seq: number;
+}
+
+/** DB 행 → 비교 입력 — 칸별 전후는 변경 내역 목록 · CSV와 같은 이름표(rules dictChangeFields, 분류의 fw는 ‘연결 형식단어’) */
+export function toCompareChange(x: CompareRowDb): DictCompareChange {
+  const fields = dictChangeFields(x.before, x.after).map((f) => [f.field === 'fw' ? '연결 형식단어' : f.label, f.before, f.after] as const);
+  return { at: x.at, seq: x.seq, itemId: x.itemId, item: x.item, kind: x.kind, act: x.act, fields, docId: x.docId };
+}
+
+/** CSV(BH-dict-history-027) — UTF-8 BOM, 첫 줄 ‘시점 비교: <A> → <B>’, 머리, 행(결과 · 종류 이름 · 마지막 반영은 한국 시각 · 신청은 ‘ · ’로) */
+export function compareCsv(a: DictComparePoint, b: DictComparePoint, rows: readonly DictCompareRow[]): string {
+  const lines = [
+    [dictCompareCsvTitle(a.label, b.label)],
+    [...DICT_COMPARE_CSV_HEADERS],
+    ...rows.map((r) => [r.item, r.itemId ?? '', APPR_ITEM_KIND_NAME[r.kind as ApprItemKind] ?? r.kind, DICT_COMPARE_RESULT_NAME[r.res], r.det, r.n, kstMinute(r.last), r.docs.join(' · ')]),
+  ];
+  return `${BOM}${lines.map((l) => l.map(csvCell).join(',')).join('\r\n')}\r\n`;
+}

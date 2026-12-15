@@ -73,7 +73,11 @@ export function erdErrorText(e: { status?: unknown; reason?: unknown }): string 
   return status ? `${reason} (${status})` : reason;
 }
 
-export interface ErdRenderJob { url: string; format: 'pdf' | 'png' | 'svg'; options: ErdRenderOptions; timeoutMs?: number }
+export interface ErdRenderJob {
+  url: string; format: 'pdf' | 'png' | 'svg'; options: ErdRenderOptions; timeoutMs?: number;
+  /** PDF 끝에 붙일 부록 쪽(T-P5-301 · OUT-R05 — generators appendixPagesHtml, 이스케이프한 조각). 쪽 수 대조는 ERD 쪽만 본다 */
+  appendixHtml?: string;
+}
 
 /** 인쇄 화면을 열어 준비(window.__erdReady)를 기다린 뒤 형식대로 만든다 — 오류 · 시간 초과면 예외(파일 없음) */
 export async function renderErd(browser: Browser, job: ErdRenderJob): Promise<{ bytes: Buffer; meta: ErdRenderMeta }> {
@@ -98,7 +102,15 @@ export async function renderErd(browser: Browser, job: ErdRenderJob): Promise<{ 
       // pages = 실제 PDF 쪽 수. 화면이 알린 값(__erdReady.pages — F-1035)과 다르면 빈 쪽 · 잘린 쪽이 있는 파일이라 실패로 남긴다(T-P3-505)
       const pages = pdfPageCount(bytes);
       if (Number.isInteger(said) && said > 0 && said !== pages) throw new Error(`공식 ERD 쪽 수가 다릅니다: 화면 ${said} · PDF ${pages}`);
-      return { bytes, meta: { ...base, pages, widthPx: null, heightPx: null } };
+      if (!job.appendixHtml) return { bytes, meta: { ...base, pages, widthPx: null, heightPx: null } };
+      // 부록(T-P5-301) — ERD 쪽 수를 확인한 뒤 문서 끝에 새 쪽으로 넣고 다시 인쇄한다. meta.pages = ERD 쪽 수(부록 쪽은 세지 않는다)
+      await page.evaluate((html) => {
+        const g = globalThis as unknown as { document: { body: { insertAdjacentHTML(p: string, h: string): void } } };
+        g.document.body.insertAdjacentHTML('beforeend', html);
+      }, job.appendixHtml);
+      const withApx = await page.pdf({ width: `${widthMm}mm`, height: `${heightMm}mm`, printBackground: true, margin: { top: '0', right: '0', bottom: '0', left: '0' } });
+      if (pdfPageCount(withApx) <= pages) throw new Error('공식 ERD에 부록 쪽을 붙이지 못했습니다');
+      return { bytes: withApx, meta: { ...base, pages, widthPx: null, heightPx: null } };
     }
     if (job.format === 'png') {
       const bytes = await page.screenshot({ type: 'png', fullPage: true });
