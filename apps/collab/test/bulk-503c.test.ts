@@ -55,7 +55,8 @@ const entOf = (d: Y.Doc, e: string) => toSnapshot(d).entities.find((x) => x.id =
 describe('[MD-52] 등록표 · model-doc 형 ↔ domain 형', () => {
   it('[MD-52] 기본 등록표에 bulk가 더해진다 — before_bulk · bulk · request_key 기록', () => {
     const k = defaultBatchKinds();
-    expect([...k.keys()]).toEqual(['import_excel', 'restore', 'checkpoint_restore', 'bulk']);
+    // T-P5-103(D-161): import_ddl · move_* 가 뒤에 더해짐
+    expect([...k.keys()]).toEqual(['import_excel', 'restore', 'checkpoint_restore', 'bulk', 'import_ddl', 'move_out', 'move_in', 'move_revert', 'move_follow']);
     expect(k.get('bulk')).toBe(bulkKind);
     expect(bulkKind).toMatchObject({ kind: 'bulk', checkpointKind: 'before_bulk', batchKind: 'bulk', recordRequestKey: true });
   });

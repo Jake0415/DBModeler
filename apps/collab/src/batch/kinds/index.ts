@@ -5,8 +5,14 @@ import { importExcelKind } from './import-excel.js';
 import { restoreKind } from './restore.js';
 import { checkpointRestoreKind } from './checkpoint-restore.js';
 import { bulkKind } from './bulk.js';
+import { MOVE_BATCH_KINDS } from './move.js';
+import { importDdlKind } from './import-ddl.js';
 
-/** 기본 등록표 */
+/** 기본 등록표 — move_* = 엔터티 영역 이동(T-P5-103) */
 export function defaultBatchKinds(): Map<BatchKind, BatchKindHandler> {
-  return new Map<BatchKind, BatchKindHandler>([[importExcelKind.kind, importExcelKind], [restoreKind.kind, restoreKind], [checkpointRestoreKind.kind, checkpointRestoreKind], [bulkKind.kind, bulkKind]]);
+  return new Map<BatchKind, BatchKindHandler>([
+    [importExcelKind.kind, importExcelKind], [restoreKind.kind, restoreKind], [checkpointRestoreKind.kind, checkpointRestoreKind], [bulkKind.kind, bulkKind],
+    [importDdlKind.kind, importDdlKind],
+    ...MOVE_BATCH_KINDS.map((h) => [h.kind, h] as [BatchKind, BatchKindHandler]),
+  ]);
 }

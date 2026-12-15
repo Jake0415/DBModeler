@@ -336,7 +336,7 @@ describe('통합: DDL 가져오기 · 엔터티 영역 이동 · 참조 후보 �
             const ids = { source: randomUUID(), target: randomUUID() };
             const seq = r.from.baseSeq + 1;
             await pg.db.insert(CB).values([
-              { id: ids.source, areaId: r.from.areaId, ver: r.from.ver, kind: 'move', by: r.actor.id, seqFrom: seq, seqTo: seq, requestKey: r.requestKey },
+              { id: ids.source, areaId: r.from.areaId, ver: r.from.ver, kind: 'move', by: r.actor.id, seqFrom: seq, seqTo: seq, requestKey: `${r.requestKey}:out` },
               { id: ids.target, areaId: r.to.areaId, ver: r.to.ver, kind: 'move', by: r.actor.id, seqFrom: 1, seqTo: 1, requestKey: moveTargetRequestKey(r.requestKey) },
             ]);
             await pg.db.insert(CP).values({ areaId: r.from.areaId, ver: r.from.ver, seq, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(cur!.doc)), schemaVer: SCHEMA_VER });

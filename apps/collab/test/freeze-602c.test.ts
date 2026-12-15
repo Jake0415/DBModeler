@@ -32,6 +32,7 @@ function fakeStore(o: { failSaves?: number } = {}) {
   /** readFails = 남은 readVersion 실패 수 · releaseCommits = 조건부 정리가 이 collab에서 커밋되는가(아니면 다른 collab이 아직 커밋 전 — 행 그대로) · base = 직전 확정본 본문 */
   const ctl = { readFails: 0, releaseCommits: true, base: null as Record<string, unknown> | null };
   const store = {
+    db: { async execute() { return { rows: [] }; } },
     async saveBatch(_a: string, _v: number, r: readonly UpdateRow[]) { saves++; if (saves <= (o.failSaves ?? 0)) throw new Error('저장 실패(흉내)'); rows.push(...r); },
     async readUpdates() { return []; },
     async insertCheckpoint(_a: string, _v: number, cp: { seq: number; kind: string; label: string | null; by: string | null }) { cps.push({ seq: cp.seq, kind: cp.kind, label: cp.label, by: cp.by }); },

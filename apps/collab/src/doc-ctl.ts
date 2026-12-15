@@ -18,6 +18,7 @@ import { canEdit } from './access.js';
 import type { CollabConfig } from './config.js';
 import { hasPending, incomplete } from './complete.js';
 import { RateGate } from './rate.js';
+import { moveTouchedEntities } from './move-hold.js';
 import { refWants, type RefWant } from './ref-source.js';
 import { WriteSection, type SectionStats } from './section.js';
 import { asContent } from './send-gate.js';
@@ -132,6 +133,8 @@ export class DocCtl implements VersionGate {
   /** 고정을 시작했지만 아직 순번 · 해시를 만들지 못함(대기열 저장 중) — 이 동안에도 쓰기는 frozen으로 거부 */
   freezing: string | null = null;
   private pinning: { key: string; p: Promise<PinOutcome> } | null = null;
+  /** T-P5-103 영역 이동 중 막기 — 바뀐 항목 키 가운데 막힌 것이 있으면 참(서버가 MoveHolds로 붙인다). 없으면 막지 않는다 */
+  moveGuard: ((keys: readonly string[]) => boolean) | null = null;
 
   readonly stats: DocStats = {
     stored: 0, acks: 0, rejected: {}, fixes: 0, checkpoints: 0, unjudged: 0, drift: 0,
@@ -328,12 +331,12 @@ export class DocCtl implements VersionGate {
    * 고정 순번 = 마지막 내구 순번 · 해시 = 그 순번 문서의 snapshotHash(toSnapshot) → submit 체크포인트(label = key). 같은 key는 같은 답(멱등).
    * 서버 묶음 중이면 묶음이 끝난 뒤에 고정한다(쓰기 문). 저장이 실패하면 고정을 풀고 던진다(RPC는 503 — API가 다시 시도).
    */
-  async pin(key: string, by: string, today = todayOf(this.now())): Promise<PinOutcome> {
+  async pin(key: string, by: string, today = todayOf(this.now()), pendingMove?: () => Promise<boolean>): Promise<PinOutcome> {
     if (this.frozen) return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
     if (this.pinning) return this.pinning.key === key ? this.pinning.p : { ok: false, reason: 'frozen_other_key' };
     if (this.state !== 'edit') return { ok: false, reason: 'not_edit' };
     if (this.dead) throw new Error('문서가 내려가는 중입니다');
-    const p = this.doPin(key, by, today);
+    const p = this.doPin(key, by, today, pendingMove);
     this.pinning = { key, p };
     try {
       return await p;
@@ -342,7 +345,7 @@ export class DocCtl implements VersionGate {
     }
   }
 
-  private async doPin(key: string, by: string, today: string): Promise<PinOutcome> {
+  private async doPin(key: string, by: string, today: string, pendingMove?: () => Promise<boolean>): Promise<PinOutcome> {
     // 묶음 중이면 끝난 뒤(잠금 순서 — 묶음 쓰기 문 → 쓰기 구간). 문이 열린 것과 고정 표시를 같은 구간 안에서 확인한다
     for (;;) {
       for (let g = this.writeGate; g !== null; g = this.writeGate) await g;
@@ -357,6 +360,8 @@ export class DocCtl implements VersionGate {
       if (r === 'ok') break;
     }
     try {
+      // 앞선 빼기 묶음이 쓰기 문을 놓았고 새 빼기는 freezing에서 막힌다.
+      if (await pendingMove?.()) return { ok: false, reason: 'not_edit' };
       await this.flush();
       if (this.dead) throw new Error('문서가 내려가는 중입니다');
       const seq = this.lastSeq;
@@ -368,9 +373,8 @@ export class DocCtl implements VersionGate {
       if (this.frozen === null) this.frozen = info;
       this.freezing = null;
       return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
-    } catch (e) {
-      await this.door(() => { if (this.freezing === key) { this.freezing = null; this.sweep(today, true); } });
-      throw e;
+    } finally {
+      if (this.freezing === key) await this.door(() => { this.freezing = null; this.sweep(today, true); });
     }
   }
 
@@ -455,8 +459,13 @@ export class DocCtl implements VersionGate {
     const base = (this.baseline ??= structureBaseline(this.shadow));
     let changed = false;
     let keys: string[] = [];
+    let touched: string[] = [];
     const seen = (): void => { changed = true; };
-    const tx = (tr: Y.Transaction): void => { if (tr.origin === ORIGIN.trial) keys = itemKeysOfTransaction(tr); };
+    const tx = (tr: Y.Transaction): void => {
+      if (tr.origin !== ORIGIN.trial) return;
+      keys = itemKeysOfTransaction(tr);
+      if (this.moveGuard) touched = moveTouchedEntities(tr, keys); // TP5103-03 좌표 · 관계 끝의 엔터티
+    };
     this.shadow.on('update', seen);
     this.shadow.on('afterTransaction', tx);
     try {
@@ -470,7 +479,10 @@ export class DocCtl implements VersionGate {
     }
     if (hasPending(this.shadow)) { this.rebuildShadow(); return { ok: false, reason: 'incomplete' }; }
     if (!changed) return { ok: true, changed, keys, fix: [] };
-    const issues = newIssuesSince(base, this.shadow, { refSources });
+    // T-P5-103 영역 이동 중인 엔터티(속성 · 관계 포함)를 건드린 쓰기는 받지 않는다(move-hold.ts) — 항목 키 + 좌표 · 관계 끝의 엔터티(수정 1 TP5103-03)
+    if (this.moveGuard?.(touched.length ? [...keys, ...touched] : keys)) { this.rebuildShadow(); return { ok: false, reason: 'moving' }; }
+    // T-P5-103 새 참조 사본(참조 가져오기)은 서버가 읽은 원본 확정본과 같을 때만(newRefs — 설정 COLLAB_CHECK_NEW_REFS) — 근거는 wants → refSources로 다시 판정
+    const issues = newIssuesSince(base, this.shadow, { refSources, newRefs: this.cfg.checkNewRefs === true });
     const fix = new Set<string>();
     const blocking: Issue[] = [];
     for (const i of issues) {

@@ -12,6 +12,7 @@ import {
   freezeStateOf, type ModelFreezeReply, type ModelFreezeRequest, type ModelUnfreezeReply, type ModelUnfreezeRequest, decodeModelVersionStateNotice,
 } from '@neodb/domain';
 import { docName } from '@neodb/model-doc';
+import { pendingMovesSql } from '../batch/move-recover.js';
 import type { CollabConfig } from '../config.js';
 import { todayOf, type Ctx, type DocCtl, type FreezeInfo } from '../doc-ctl.js';
 import type { Store, VersionRow } from '../store.js';
@@ -71,8 +72,10 @@ export class FreezeService {
     const name = docName(areaId, ver);
     // 칸이 남아 있으면(고정 중 · 앱 시각으로 만료지만 조건부 정리가 아직 커밋 안 됨) DB 고정 그대로 — 새 고정을 주지 않는다(TP2602c-05)
     const fromDb = dbCols(row);
+    const pendingMove = async () => (await this.d.store.db.execute(pendingMovesSql({ areaId, ver }))).rows.length > 0;
     if (fromDb) {
       if (fromDb.key !== key) return { ok: false, reason: 'frozen_other_key' };
+      if (await pendingMove()) return { ok: false, reason: 'not_edit' };
       const ctl = this.d.ctls.get(name);
       if (ctl && !ctl.dead) await ctl.setFreeze(fromDb);
       return { ok: true, seq: fromDb.seq, at: fromDb.at, hash: fromDb.hash };
@@ -82,7 +85,7 @@ export class FreezeService {
     try {
       const ctl = this.d.ctls.get(name);
       if (!ctl || ctl.dead) throw new Error('문서를 받을 수 없는 상태');
-      const r = await ctl.pin(key, by);
+      const r = await ctl.pin(key, by, undefined, pendingMove);
       if (r.ok && ctl.frozen?.source === 'memory' && !this.holds.has(name)) { this.hold(name, key, conn); kept = true; }
       return r;
     } finally {

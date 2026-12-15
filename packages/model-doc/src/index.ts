@@ -19,3 +19,6 @@ export * from './ref-refresh.js';
 export * from './term-sig.js';
 export * from './edits.js';
 export { isPhysBasis, isOrderNum, hideKey, HIDE_PREFIX } from './mark-values.js';
+export * from './entity-move.js';
+export * from './ref-import.js';
+export * from './undo.js';

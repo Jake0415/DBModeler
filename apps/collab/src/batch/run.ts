@@ -17,8 +17,9 @@ import { hasPending, incomplete } from '../complete.js';
 import type { Ctx, DocCtl } from '../doc-ctl.js';
 import type { RpcReply } from '../rpc/server.js';
 import type { Store } from '../store.js';
+import type { MoveHoldChange, MoveHolds } from '../move-hold.js';
 import { runBatchTx } from './tx.js';
-import { BatchError, CommitUnknownError, type BatchKindHandler } from './types.js';
+import { BatchError, CommitUnknownError, type BatchKindHandler, type BuildResult, type ExtraDocRef } from './types.js';
 
 export interface BatchDeps {
   store: Store;
@@ -34,6 +35,68 @@ export interface BatchDeps {
   signal?: AbortSignal;
   /** 묶음 트랜잭션(시험이 커밋 결과 불명을 흉내 낸다) */
   runTx?: typeof runBatchTx;
+  /** T-P5-103 영역 이동 중 막기(없으면 이동 묶음도 막기 없이 돈다 — 시험용) */
+  moveHolds?: MoveHolds;
+  /** (수정 2 TP5103-01) 미완료 원본 복구 — 같은 키 재요청 · 복구 실패 붙들기(move-recover.ts). 없으면 이어서 처리하지 않는다(시험용) */
+  moveRecovery?: MoveRecoveryPort;
+}
+
+/** runMove가 쓰는 미완료 복구 포트(move-recover.ts MoveRecovery가 구현) */
+export interface MoveRecoveryPort {
+  /** 이 이동을 이 프로세스가 처리 중 — 주기 처리 · 문서 열기가 건너뛴다. 돌려준 함수로 끝 */
+  begin(moveKey: string): (() => void) | Promise<() => void>;
+  /** 이 이동 키의 미완료 복구 또는 되돌리기 커밋과 처음 실패 응답 */
+  pending(moveKey: string): Promise<PendingMove | null>;
+  /** 실행자 재판정(원본 영역의 시스템 기준) — 통과면 null */
+  judge(areaId: string, actor: BatchRequest['actor']): Promise<'revoked' | 'forbidden' | null>;
+  /** 시스템 복구를 이어서 한다 */
+  recover(p: PendingMove): Promise<RecoverOutcome>;
+  /** 복구 실패 — 원본 막기를 기한 없이 붙든다 */
+  keep(moveKey: string): void;
+  rememberFailure(moveKey: string, outBatchId: string, actor: BatchRequest['actor'], failure: RpcReply): Promise<void>;
+}
+
+/** 미완료 복구 기록 — 근거는 빼기 묶음 행(change_batches kind move · request_key move:<이동 키>:out) */
+export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date; failure?: RpcReply; revertBatchId?: string | null }
+/** recovered = 되돌리기 커밋 · resolved = 넣기 커밋 · failed = 미완료(막기 유지) */
+export type RecoverOutcome = 'recovered' | 'resolved' | 'failed';
+
+/** (T-P5-103) 커밋 뒤 이동 막기 등록 · 해제 + 그 문서 접속자에게 moving 알림 */
+export function applyMoveHold(deps: Pick<BatchDeps, 'ctls' | 'moveHolds'>, mh: BuildResult['moveHold']): void {
+  if (!mh || !deps.moveHolds) return;
+  const changes = 'release' in mh
+    ? deps.moveHolds.release(mh.key)
+    : deps.moveHolds.hold(mh.key, mh.docs.map((d) => ({ name: docName(d.areaId, d.ver), entity: d.entity, keys: d.keys })));
+  notifyMoveHold(deps, changes);
+}
+
+export function notifyMoveHold(deps: Pick<BatchDeps, 'ctls'>, changes: readonly MoveHoldChange[]): void {
+  for (const c of changes) {
+    const ctl = deps.ctls.get(c.name);
+    if (ctl && !ctl.dead) ctl.broadcast({ t: 'moving', entity: c.entity, on: c.on, moveKey: c.moveKey });
+  }
+}
+
+/** (T-P5-103) 처리기가 요청한 다른 문서를 읽는다 — 적재(또는 적재된 것)한 상태의 복제. 없는 영역 · 버전은 빠진다 */
+export async function readExtraDocs(deps: BatchDeps, refs: readonly ExtraDocRef[]): Promise<Map<string, Y.Doc>> {
+  const out = new Map<string, Y.Doc>();
+  for (const r of refs) {
+    const name = docName(r.areaId, r.ver);
+    if (out.has(name)) continue;
+    const t = await deps.store.readTarget(r.areaId, r.ver);
+    if (!t) continue;
+    const conn = await deps.openDoc(name, { areaId: r.areaId, ver: r.ver, systemCode: t.systemCode, state: t.state } as Ctx);
+    try {
+      const ctl = deps.ctls.get(name);
+      if (!ctl || ctl.dead) continue;
+      const d = new Y.Doc();
+      Y.applyUpdate(d, ctl.encodeState());
+      out.set(name, d);
+    } finally {
+      void conn.disconnect().catch(() => undefined);
+    }
+  }
+  return out;
 }
 
 /** 재응답한 묶음이 열린 문서에 없다(문서 순번이 그 묶음보다 뒤처짐) — 메모리가 DB보다 뒤라 무효화한다(TP2403b-01) */
@@ -155,7 +218,9 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
     const replay = await replayWithin(deps.store.db, fast, req, now() + deps.cfg.batchTimeoutMs, now, deps.signal);
     const name = docName(areaId, ver);
     // 문서 밖 자료 미리 읽기(T-P2-406kc — 예: 되돌릴 시점 상태). 재응답이면 읽지 않는다
-    const prepared = !replay && h.prepare ? await h.prepare(deps.store.db, req, { areaId, ver }) : undefined;
+    let prepared = !replay && h.prepare ? await h.prepare(deps.store.db, req, { areaId, ver }) : undefined;
+    // T-P5-103 다른 문서(이동 원본 · 대상)를 build 전에 읽는다 — prepared = { base, docs }
+    if (!replay && h.extraDocs) prepared = { base: prepared, docs: await readExtraDocs(deps, h.extraDocs(req)) };
     if (replay) {
       // 최초 요청이 DB 커밋 뒤 아직 문서에 반영하기 전일 수 있다(§13.1 — 커밋 → 반영 → 쓰기 문 열기). 진행 중인 묶음이 쓰기 문을 놓은 뒤에만
       // 순번을 본다(TP2403b-R1-01). 기한 안에 안 열리면 그 묶음이 스스로 반영 · 무효화를 끝내므로 문서는 건드리지 않는다
@@ -181,7 +246,8 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
       try {
         // 확정 신청 고정 중(T-P2-602c — DB 칸이면 적재 때 · 메모리 고정이면 pin이 표시) — 묶음은 받지 않는다(423 locked). 고정은 쓰기 문이 열린 뒤에만 시작하므로
         // 여기(문을 닫고 구간 · 대기열을 비운 뒤)서 고정이 아니면 이 묶음이 끝날 때까지 고정되지 않는다
-        if (ctl.isFrozen) return fail('locked', { message: '확정 신청 고정 중 — 고정이 풀린 뒤 다시' });
+        // 시스템 복구(move_revert — TP5103-01)는 고정 중에도 원본을 되살린다 — 같은 트랜잭션에서 고정을 무효화(rev + 1 — tx.ts freezeVoidSql · 수정 2 TP5103-06)
+        if (ctl.isFrozen && !h.systemRecovery) return fail('locked', { message: '확정 신청 고정 중 — 고정이 풀린 뒤 다시' });
         return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag, prepared);
       } finally {
         end();
@@ -203,6 +269,8 @@ async function apply(
   // TP2406kc-06: 쓰기 차례를 얻은 뒤 계획을 만들기 전에 같은 요청 키의 첫 결과를 다시 본다 — 겹친 요청이 첫 요청이 바꾼 문서로 계획을 다시 만들지 않게
   const early = await replayWithin(deps.store.db, h, req, deadline, now, deps.signal);
   if (early) { dropIfBehind(deps, ctl.name, early, tag); return ok(early); }
+  // T-P5-103 원본 저장 확인(move_out) — 요청이 본 순번 뒤 저장된 편집이 있으면(관련 없는 편집이라도) 409 stale
+  if (h.strictBaseSeq && req.baseSeq !== ctl.lastSeq) return fail('stale', { message: `source_unsaved — 요청 순번 ${req.baseSeq} · 문서 순번 ${ctl.lastSeq}` });
   const changeBatchId = randomUUID();
   const ctx = { areaId, ver, changeBatchId, at: new Date(now()).toISOString() };
   // ④ 작업용 사본에서 갱신 만들기 — 실제 문서는 커밋 뒤에만 바뀐다
@@ -226,19 +294,20 @@ async function apply(
     const update = Y.encodeStateAsUpdate(copy, sv);
     // 같은 게이트(403 — 사용자 쓰기와 같은 판정): 통째 반영 · 쓰기 검증(새로 생긴 손상 — 서버 묶음은 보정 없이 모두 거부)
     if (incomplete(ctl.document, update) !== null || hasPending(copy)) return fail('rejected', { issues: [{ code: 'incomplete', path: '' }] });
-    const issues = newIssuesSince(base, copy);
+    const issues = newIssuesSince(base, copy, built.validate);
     if (issues.length > 0) return fail('rejected', { issues: issues.map((i) => ({ code: i.code, path: i.path })) });
     // ⑤ 한 DB 트랜잭션
     const cpSeq = ctl.lastSeq, seq = cpSeq + 1;
     const applied = (): RpcReply => {
       // ⑥ 커밋 뒤에만 실제 문서에 반영(대기열에 다시 넣지 않음) · 방송 · batch 알림
       ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq, ...(built.notice?.mode ? { mode: built.notice.mode } : {}) });
+      applyMoveHold(deps, built.moveHold); // T-P5-103 이동 막기 — 커밋 뒤에만
       deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
       return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}), ...(built.skipped ? { review: built.skipped } : {}) });
     };
     let res;
     try {
-      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal });
+      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen });
     } catch (e) {
       if (e instanceof CommitUnknownError) {
         // 커밋 결과 불명 — 쓰기 문을 닫은 채(end 전) 저장 행을 확인한다. 커밋됐으면 문서에 반영하고 성공, 확인할 수 없거나 없으면 문서를 무효화(DB에서 다시 적재)하고 503

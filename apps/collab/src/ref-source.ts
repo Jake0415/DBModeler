@@ -24,9 +24,12 @@ export function refWants(base: StructureBaseline, after: Y.Doc, blocking: readon
     const orig = base.refOrig?.get(eid);
     const e = after.getMap('entities').get(eid);
     const ref = (e instanceof Y.Map ? e.get('ref') : null) as { area?: unknown; id?: unknown; ver?: unknown } | null | undefined;
-    if (!orig || !ref || typeof ref !== 'object') return [];
+    // T-P5-103 참조 가져오기 — 기준선에 없던 새 참조 사본도 그 원본 확정본을 읽어 다시 판정한다
+    const fresh = !base.refs.has(eid);
+    if ((!orig && !fresh) || !ref || typeof ref !== 'object') return [];
     const { area, id, ver } = ref;
-    if (typeof area !== 'string' || typeof id !== 'string' || typeof ver !== 'number' || !Number.isInteger(ver) || area !== orig.area || id !== orig.id || ver <= orig.ver) return [];
+    if (typeof area !== 'string' || typeof id !== 'string' || typeof ver !== 'number' || !Number.isInteger(ver) || ver < 1) return [];
+    if (orig && (area !== orig.area || id !== orig.id || ver <= orig.ver)) return [];
     if (!UUID.test(area) || ver > INT_MAX) return [];
     out.set(JSON.stringify([area, id, ver]), { area, id, ver });
   }
