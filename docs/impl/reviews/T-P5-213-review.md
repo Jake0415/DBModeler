@@ -27,3 +27,30 @@
 
 - 판정: 높음 4(시험 태그 · 조건부 통과 — D-094 §6) → 수정 1(opus-5-5 medium, t-p3-108). TP5213-05 → F-1603, TP5213-06 → F-1604(206이 BH-040 fixme 풀 때), 서버 reason 빈 문자열 vs 계약 null → F-1605(204에 전달).
 - 할 것 0(session-gate) 고침은 문제 없음 — 수정 1 병합 때 함께 main에 들어가 G4 실패를 닫는다.
+
+## 재리뷰 1 — c74ff1c8 (gpt-6.2-sol · medium, 2026-12-15)
+
+  n · 낮음 n'(모두 고쳐졌으면 '치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과') 그 아래 지적마다 [TP5213-nn] 심각도 · 파일:줄
+  · 문제 · 고칠 방향. 짧게.  보고는 이 대화에 텍스트로 남긴다. 보고 첫 줄은 반드시 '치명 n · 높음 n · 중간 n · 낮음
+  n'(지적 없으면 '치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과').
+• Orca 명령 없이 지정된 수정 diff와 기존 지적 4건만 확인하겠습니다. using-superpowers, karpathy-guidelines, receiving-
+  code-review 스킬을 적용하겠습니다.
+    ▸ Ran 4 commands
+› Orca 명령은 쓰지 않는다(EPERM은 무시). 이 세션 모델은 rv.sh가 띄운 gpt-6.2-sol · medium(하단 상태줄)이다. 파일 C:/
+  Users/ysh/AppData/Local/Temp/claude/63c92cb2586343cf/16ef9d25-43f3-47b5-aefd-dc51d55aae6d/scratchpad/rev-p5-213-r1.md
+  를 읽고 그대로 리뷰한다. 보고는 이 대화에 텍스트로 남긴다. 첫 줄은 반드시 '치명 n · 높음 n · 중간 n · 낮음 n'. 파일 경
+  로는 상대 경로 파일:줄로 짧게 적는다. 보고는 15줄 안으로.
+▸ Worked for 2m 26s • 11:23 AM
+• 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+  • [TP5213-01] 해결 · apps/web/test/db-catalog-page.test.ts:51 · 404 대체 경로 단언을 유지했고, 정상 진입의 제목·원천 목
+    록·탭은 별도 시험에서 확인합니다.
+  • [TP5213-02] 해결 · apps/web/test/db-catalog-page.test.ts:223 · 늦은 응답을 버리는 단언을 유지했습니다. 파일 읽기 규칙
+    은 별도 시험에서, C1 R-04의 원천 변경과 지문 불일치는 같은 파일의 342행에서 확인합니다. 추적표의 RBAC R-04 시험도 확
+    인했습니다.
+  • [TP5213-03] 해결 · e2e/behaviors/p5-205-db-catalog.spec.ts:177 · DCNOSRC를 API로 준비하고, 일반 계정과 Admin의 빈 상
+    태를 조건 없이 단언합니다. DB 직접 삽입은 없습니다.
+  • [TP5213-04] 해결 · e2e/behaviors/p5-205-db-catalog.spec.ts:400 · 준비한 두 판 ID로 전환하며 URL의 snap, T027_T의 표시
+    ·제거·재표시, 상세 패널 닫힘을 단언합니다.
+  커밋 c74ff1c8의 diff와 관련 단언을 검토했습니다. git diff --check는 통과했고, 테스트는 실행하지 않았습니다.
+
+- 판정: 통과 → 병합.
