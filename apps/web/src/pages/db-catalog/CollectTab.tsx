@@ -3,7 +3,7 @@
  * 파일은 서버가 읽는다(dbcatCreatePreview — 엄격 UTF-8 → CP949, 막음/경고는 domain dbcatParse). 100MB를 넘으면 올리지 않는다(R-08).
  * 미리보기는 저장하지 않고 만든 원천 · 스키마에 묶인다(R-04) — 읽는 사이 원천이 바뀌면 버린다. 저장 직전 서버가 권한 · 원천 · 시스템을 다시 본다.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { dbcatSizeBlock, dbcatSqlFileName } from '@neodb/domain';
 import { useApi, useMeData } from '../../context';
@@ -25,7 +25,14 @@ export interface Draft {
   files: { name: string; size: number }[];
   p: DbcatPreview | null;
   local?: string;
+  /** 엑셀 읽기 상태를 더 볼 수 없음(만료 · 권한 등) — 이유를 보이고 저장을 막는다(TP5205-03) */
+  err?: string;
 }
+
+/** 엑셀 읽기 상태 조회 — 일시 실패(네트워크 · 5xx · 429)는 이만큼 연달아 다시 본 뒤 이유를 보인다 */
+export const POLL_RETRY = 5;
+export const PREVIEW_GONE = '미리보기가 만료됐거나 찾을 수 없습니다 — 파일을 다시 올리세요';
+const transient = (status: number) => status === 0 || status === 429 || status >= 500;
 
 export function CollectTab(props: {
   src: DbcatSource;
@@ -34,20 +41,20 @@ export function CollectTab(props: {
   sysLocked: boolean;
   draft: Draft | null;
   setDraft: (d: Draft | null) => void;
+  /** 올리기 요청 세대 — 상위(Body)가 가진다. 탭을 옮겨 이 탭이 다시 그려져도 이어진다(BH-037 · R-04) */
+  seq: MutableRefObject<number>;
   onFail: OnFail;
   onSaved: (snapId: string) => void;
 }) {
-  const { src: s, why, draft, setDraft, onFail } = props;
+  const { src: s, why, draft, setDraft, seq, onFail } = props;
   const api = useApi();
   const me = useMeData();
   const toast = useToast();
   const qc = useQueryClient();
   const file = useRef<HTMLInputElement>(null);
-  const seq = useRef(0);
-  const latest = useRef({ s, draft });
-  latest.current = { s, draft };
+  const latest = useRef({ s, draft, onFail });
+  latest.current = { s, draft, onFail };
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
   const sch = s.schemas.join('|');
   const last = s.lastSnap;
 
@@ -98,9 +105,7 @@ export function CollectTab(props: {
     const block = dbcatSizeBlock(meta.reduce((a, f) => a + f.size, 0));
     if (block) return setDraft({ srcId: sid, sch, files: meta, p: null, local: block });
     setDraft({ srcId: sid, sch, files: meta, p: null });
-    setBusy(true);
     const r = await dbcatPort.dbcatCreatePreview(api, sid, fs, newIdemKey());
-    setBusy(false);
     if (n !== seq.current) {
       if (r.ok) void dbcatPort.dbcatDiscardPreview(api, r.data.id);
       return;
@@ -117,22 +122,35 @@ export function CollectTab(props: {
     }
     setDraft({ srcId: sid, sch, files: meta, p: r.data });
   };
-  // 엑셀은 서버(worker)가 읽는 동안 reading — 다 읽을 때까지 1초마다 다시 본다
-  const reading = draft?.p?.status === 'reading' ? draft.p.id : null;
+  // 엑셀은 서버(worker)가 읽는 동안 reading — 다 읽을 때까지 1초마다 다시 본다(reading → ready/failed).
+  // 일시 실패(네트워크 · 5xx · 429)는 다시 보고, 만료(404) · 권한(403) 등은 이유를 보이고 멈춘다(TP5205-03)
+  const reading = draft?.p?.status === 'reading' && !draft.err ? draft.p.id : null;
   useEffect(() => {
     if (!reading) return;
     let gone = false;
-    const t = setTimeout(async () => {
-      const r = await dbcatPort.dbcatGetPreview(api, reading);
-      const d = latest.current.draft;
-      if (gone || !r.ok || !d || d.p?.id !== reading) return;
-      setDraft({ ...d, p: r.data });
-    }, 1000);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let misses = 0;
+    const tick = () => {
+      t = setTimeout(async () => {
+        const r = await dbcatPort.dbcatGetPreview(api, reading);
+        const d = latest.current.draft;
+        if (gone || !d || d.p?.id !== reading) return;
+        if (r.ok) {
+          misses = 0;
+          if (r.data.status === 'reading') return tick();
+          return setDraft({ ...d, p: r.data });
+        }
+        if (latest.current.onFail(r.status, r.error)) return;
+        if (transient(r.status) && ++misses < POLL_RETRY) return tick();
+        setDraft({ ...d, err: r.status === 404 ? PREVIEW_GONE : writeFailText('미리보기 확인을', r.status, r.error as never) });
+      }, 1000);
+    };
+    tick();
     return () => {
       gone = true;
       clearTimeout(t);
     };
-  }, [reading, api, setDraft, draft]);
+  }, [reading, api, setDraft]);
 
   const onCancel = () => {
     seq.current++;
@@ -141,7 +159,9 @@ export function CollectTab(props: {
   };
   const p = draft?.p ?? null;
   const ok = !!p && p.status === 'ready' && p.ok === true;
-  const saveWhy = why || (ok ? '' : p?.status === 'reading' || (draft && !p && !draft.local) ? '파일을 아직 읽는 중입니다 — 다 읽은 뒤 저장하세요' : BLOCKED_FIRST);
+  // 읽는 중 = 서버가 아직 미리보기를 주지 않음(올리는 중) 또는 엑셀 reading — 상태 조회가 멈췄으면(err) 읽는 중이 아니다
+  const busy = !!draft && !draft.err && !draft.local && (!p || p.status === 'reading');
+  const saveWhy = why || (ok ? '' : draft?.err ? draft.err : busy ? '파일을 아직 읽는 중입니다 — 다 읽은 뒤 저장하세요' : BLOCKED_FIRST);
   const onSave = () => {
     if (saveWhy) return void toast(saveWhy, 'info');
     setConfirm(true);
@@ -232,7 +252,13 @@ export function CollectTab(props: {
         <div className="dc-box" id="dc-prev" aria-live="polite">
           <h3>미리보기 — 아직 저장하지 않았습니다</h3>
           <div className="caption muted">파일: {(p?.files ?? draft.files).map((f) => `${f.name} (${kb(f.size)})`).join(' · ')}</div>
-          {busy || p?.status === 'reading' ? (
+          {draft.err ? (
+            <div className="banner danger u-mt-8" role="alert">
+              <div className="caption">
+                <b>{draft.err}</b>
+              </div>
+            </div>
+          ) : busy ? (
             <div className="caption muted u-mt-8" aria-busy="true">
               파일을 읽는 중입니다 — 다 읽으면 막는 문제와 경고를 보여 줍니다
             </div>

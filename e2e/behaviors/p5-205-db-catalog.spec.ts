@@ -1,7 +1,8 @@
 // DB 카탈로그(SC-50, T-P5-205) — 기대 = 목업 docs/ux/mockups/db-catalog.html + docs/impl/trace/behaviors/db-catalog.json 문장.
 // - 실제 API · 실제 DB. 자료는 화면 · API로만 만든다(DB 직접 insert 금지) — 시스템은 Admin API, 원천은 Admin 화면, 판은 모델러 화면에서 CSV로.
 // - dbcat 서버(T-P5-203)가 아직 main에 없다: 서버가 필요한 행은 단언을 다 쓴 채 test.fixme('203 병합 대기'), 서버 없이 되는 행
-//   (볼 권한 없음 · [원천 관리] 숨김 · [시스템 홈] · 탭 · [화면 안내])만 실행한다. 203 병합 뒤 fixme를 푼다.
+//   (볼 권한 없음 · 조회 범위 밖 직접 진입 · [시스템 홈] · 탭 다섯 · [화면 안내])만 실행한다. 203 병합 뒤 fixme를 푼다.
+// - 태그는 그 시험이 실제로 확인한 동작에만 붙인다(D-094 §6) — [원천 관리] 표시(004) · 패널 닫힘(006)은 원천 응답이 있어야 확인되므로 서버 필요 행.
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
@@ -87,10 +88,18 @@ test('[SC-50][BH-db-catalog-002] dbcat.view가 없는 계정(역할 없음) — 
   await expect(page.getByRole('tablist', { name: 'DB 카탈로그' })).toHaveCount(0);
 });
 
-test('[BH-db-catalog-004] [원천 관리]는 dbcat.source가 없으면(기관 담당자) 숨김', async ({ page, accountAuth }) => {
-  await open(page, accountAuth, 'town');
-  await expect(page.getByRole('link', { name: '시스템 홈', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '원천 관리', exact: true })).toHaveCount(0);
+test('[BH-db-catalog-002] 조회 범위 밖 직접 진입(외주 모델러 tmod — 범위 ERP가 RQMS 주소를 엶) — 탭 · 목록 대신 ‘DB 카탈로그를 볼 권한이 없습니다’, 원천 목록을 부르지 않음', async ({ page, accountAuth }) => {
+  const calls: string[] = [];
+  page.on('request', (r) => {
+    if (/\/api\/v1\/systems\/RQMS\/dbcat\//.test(r.url())) calls.push(r.url());
+  });
+  await open(page, accountAuth, 'tmod', '/db-catalog?system=RQMS');
+  await expect(page.locator('#dc-gate')).toContainText('DB 카탈로그를 볼 권한이 없습니다');
+  await expect(srcSel(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '원천 관리' })).toHaveCount(0);
+  await expect(page.getByRole('tablist', { name: 'DB 카탈로그' })).toHaveCount(0);
+  expect(q(page).get('system')).toBe('RQMS');
+  expect(calls).toEqual([]);
 });
 
 test('[BH-db-catalog-005] [시스템 홈]을 누르면 /system?system=<시스템>으로 이동', async ({ page, accountAuth }) => {
@@ -100,7 +109,8 @@ test('[BH-db-catalog-005] [시스템 홈]을 누르면 /system?system=<시스템
   await page.waitForURL((u) => u.pathname === '/system' && u.searchParams.get('system') === SYS);
 });
 
-test('[BH-db-catalog-006][BH-db-catalog-042] 탭 다섯(수집 · 수집 이력 · 테이블 · 컬럼 · 모델 비교 · 표준 준수) — 클릭 · ←/→/Home/End로 옮기고 주소 tab=이 바뀜', async ({ page, accountAuth }) => {
+// BH-006의 ‘열린 패널은 닫힘’은 패널(원천 관리)이 원천 응답을 받아야 열려 아래 서버 필요 행에서 확인한다 — 여기는 BH-042(탭 다섯 · tab=match · conform)만
+test('[BH-db-catalog-042] 탭 다섯(수집 · 수집 이력 · 테이블 · 컬럼 · 모델 비교 · 표준 준수) — 클릭 · ←/→/Home/End로 옮기고 주소 tab=이 바뀜(match · conform 포함)', async ({ page, accountAuth }) => {
   await open(page, accountAuth, 'town');
   const names = await page.getByRole('tablist', { name: 'DB 카탈로그' }).getByRole('tab').allTextContents();
   expect(names.map((x) => x.replace(/\s*\d+$/, ''))).toEqual(['수집', '수집 이력', '테이블 · 컬럼', '모델 비교', '표준 준수']);
@@ -159,6 +169,42 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(pn.getByLabel('환경', { exact: true })).toBeDisabled();
     await expect(pn).toContainText('파일 수집(CSV · DDL) 지금 · 접속 수집 다음 단계');
     await expect(pn.locator('#sf-new')).toBeVisible();
+  });
+
+  test.fixme('[BH-db-catalog-004] [원천 관리] — 원천 목록을 받은 화면에서 dbcat.source가 있으면(Admin) 보이고, 없으면(기관 담당자) 숨김', async ({ page, accountAuth }) => {
+    void WAIT;
+    await open(page, accountAuth, 'tadm');
+    await expect(srcSel(page).getByRole('option').first()).toHaveAttribute('value', /^SRC-/);
+    await expect(page.getByRole('button', { name: '원천 관리', exact: true })).toBeVisible();
+    await open(page, accountAuth, 'town');
+    // 같은 시스템 · 같은 원천 목록을 받은 뒤에도 숨는다(응답이 없어 숨는 것이 아님)
+    await expect(srcSel(page).getByRole('option').first()).toHaveAttribute('value', /^SRC-/);
+    await expect(page.getByRole('link', { name: '시스템 홈', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '원천 관리', exact: true })).toHaveCount(0);
+  });
+
+  test.fixme('[BH-db-catalog-006] 탭 클릭 · ←/→/Home/End — 탭을 옮기고 주소 tab=이 바뀌며, 열린 패널(원천 관리)은 닫힘', async ({ page, accountAuth }) => {
+    void WAIT;
+    await open(page, accountAuth, 'tadm');
+    const pn = page.getByRole('complementary', { name: '상세' });
+    await page.getByRole('button', { name: '원천 관리', exact: true }).click();
+    await expect(pn).toHaveClass(/\bopen\b/);
+    await expect(pn.getByRole('heading', { name: '수집 원천 관리' })).toBeVisible();
+    await tab(page, /^수집 이력/).click();
+    await expect.poll(() => q(page).get('tab')).toBe('hist');
+    await expect(pn).not.toHaveClass(/\bopen\b/);
+    await expect(pn.getByRole('heading', { name: '수집 원천 관리' })).toHaveCount(0);
+    await page.getByRole('button', { name: '원천 관리', exact: true }).click();
+    await expect(pn).toHaveClass(/\bopen\b/);
+    await tab(page, /^수집 이력/).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => q(page).get('tab')).toBe('tables');
+    await expect(tab(page, '테이블 · 컬럼')).toBeFocused();
+    await expect(pn).not.toHaveClass(/\bopen\b/);
+    await page.keyboard.press('Home');
+    await expect.poll(() => q(page).get('tab')).toBe('collect');
+    await page.keyboard.press('End');
+    await expect.poll(() => q(page).get('tab')).toBe('conform');
   });
 
   test.fixme('[BH-db-catalog-030][BH-db-catalog-032] 스키마가 비거나 규칙 · 시스템 스키마면 폼 오류 · 저장 안 함, 모든 환경이 있으면 [새 원천] 없음', async ({ page, accountAuth }) => {
@@ -240,6 +286,49 @@ test.describe('원천 · 수집 · 이력 · 테이블(서버 필요)', () => {
     await expect(page.locator('#dc-prev .banner.warning b')).toHaveText(/^경고 \d+종 — 저장할 수 있습니다$/);
     await expect(page.locator('#dc-prev .banner.warning')).toContainText('코멘트 없는 테이블');
     await expect(page.locator('#dc-save')).not.toHaveAttribute('aria-disabled', 'true');
+    await page.locator('#dc-cancel').click();
+  });
+
+  test.fixme('[BH-db-catalog-034] 대소문자만 다른 테이블 이름(CI_T · ci_t) — 경고 ‘대소문자만 다른 이름(따로 저장 — …)’, 저장하면 둘 다 원래 철자로 따로 남음', async ({ page, accountAuth }) => {
+    void WAIT;
+    await open(page, accountAuth, 'tmulti');
+    const [t, c, k] = FILES(SYS, `${SYS},CI_T,TABLE,대문자,1\n${SYS},ci_t,TABLE,소문자,1\n`);
+    const cols = csv('columns.csv', `${c!.buffer.toString('utf8')}${SYS},CI_T,1,ID,NUMBER,,,10,,N,\n${SYS},ci_t,1,ID,NUMBER,,,10,,N,\n`);
+    await pickFiles(page, [t!, cols, k!]);
+    const warn = page.locator('#dc-prev .banner.warning');
+    await expect(warn).toContainText('대소문자만 다른 이름(따로 저장 — 모델 비교에서는 구분되지 않을 수 있음) 1건');
+    await expect(page.locator('#dc-prev .banner.danger')).toHaveCount(0);
+    await expect(page.locator('#dc-prev .dc-kv b').first()).toHaveText('4');
+    await page.locator('#dc-save').click();
+    await page.getByRole('dialog', { name: '판으로 저장' }).getByRole('button', { name: '판으로 저장' }).click();
+    await expect.poll(() => q(page).get('tab')).toBe('hist');
+    await pane(page).locator('table.dc-hist tbody tr').first().getByRole('button', { name: '테이블 보기' }).click();
+    await expect.poll(() => q(page).get('tab')).toBe('tables');
+    // 둘 다 따로 — 이름은 원래 철자 그대로(대소문자 구분)
+    await expect(pane(page).locator(`tr[data-t]`).filter({ hasText: /\bCI_T\b/ })).toHaveCount(1);
+    await expect(pane(page).locator(`tr[data-t]`).filter({ hasText: /\bci_t\b/ })).toHaveCount(1);
+  });
+
+  test.fixme('[BH-db-catalog-035] 테이블 파일의 모르는 열(COLUMN_NAME)은 ‘모르는 열(무시)’ 경고로 읽고, DATA_TYPE 없는 컬럼 파일은 ‘컬럼 파일로 보이지만 필수 열이 없습니다 — DATA_TYPE’ 하나로 막음(‘컬럼 파일이 없습니다’ 겹치지 않음)', async ({ page, accountAuth }) => {
+    void WAIT;
+    await open(page, accountAuth, 'tmulti');
+    // ① 테이블 파일에 모르는 열 COLUMN_NAME — 테이블 파일로 읽고 경고만
+    const tUnk = csv('tables.csv', `SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS,NUM_ROWS,COLUMN_NAME\n${SYS},PRJ_M,TABLE,프로젝트,10,X\n${SYS},PRJ_MBR_D,TABLE,프로젝트 구성원,20,Y\n`);
+    const [, c, k] = FILES(SYS);
+    await pickFiles(page, [tUnk, c!, k!]);
+    await expect(page.locator('#dc-prev .banner.warning')).toContainText('모르는 열(무시)');
+    await expect(page.locator('#dc-prev .banner.warning')).toContainText('tables.csv: COLUMN_NAME');
+    await expect(page.locator('#dc-prev .banner.danger')).toHaveCount(0);
+    await expect(page.locator('#dc-prev .dc-kv b').first()).toHaveText('2');
+    // ② 컬럼 고유 열(COLUMN_ID)은 있는데 DATA_TYPE이 없는 파일 — 필수 열 누락 하나로 막고 ‘컬럼 파일이 없습니다’를 겹쳐 내지 않음
+    const cNoType = csv('columns.csv', `SCHEMA_NAME,TABLE_NAME,COLUMN_ID,COLUMN_NAME,NULLABLE\n${SYS},PRJ_M,1,PRJ_ID,N\n`);
+    const [t] = FILES(SYS);
+    await pickFiles(page, [t!, cNoType, k!]);
+    const danger = page.locator('#dc-prev .banner.danger');
+    await expect(danger).toContainText('컬럼 파일로 보이지만 필수 열이 없습니다 — DATA_TYPE');
+    await expect(danger).not.toContainText('컬럼 파일이 없습니다');
+    await expect(danger.locator('li').filter({ hasText: '필수 열이 없습니다' })).toHaveCount(1);
+    await expect(page.locator('#dc-save')).toHaveAttribute('aria-disabled', 'true');
     await page.locator('#dc-cancel').click();
   });
 

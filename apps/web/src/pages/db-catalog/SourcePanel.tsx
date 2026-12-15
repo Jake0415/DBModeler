@@ -27,7 +27,8 @@ export function SourcePanel(p: {
   onFail: OnFail;
   onEdit: (id: string) => void;
   onNew: () => void;
-  onSaved: (newId: string | null) => void;
+  /** 새 원천을 만들었으면 그 원천(목록에 먼저 넣고 고른다 — BH-029), 고치기면 null */
+  onSaved: (created: DbcatSource | null) => void;
 }) {
   const { list, cur: s, lock } = p;
   const api = useApi();
@@ -63,7 +64,7 @@ export function SourcePanel(p: {
       if (!s) {
         const r = await dbcatPort.dbcatCreateSource(api, p.code, { env: env as DbcatEnv, schemas: c.schemas }, newIdemKey());
         if (!r.ok) return failed(r);
-        p.onSaved(r.data.id);
+        p.onSaved(r.data);
         toast(`원천 ${r.data.id}을(를) 만들었습니다 — 이제 추출 SQL을 내려받을 수 있습니다`, 'success');
         return;
       }

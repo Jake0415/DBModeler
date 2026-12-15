@@ -89,6 +89,8 @@ export function DbCatalogPage() {
     redir = { fromName: fd.sys.name, toName: fallback.name, why: fd.sys.deleted ? 'deleted' : 'stopped' };
   }
   const fe = first.error instanceof DbcatError ? first.error : null;
+  // 없는 시스템(404) — 목업(db-catalog.html 70행 · reqSys 없음 → curSys)대로 볼 수 있는 시스템을 열고 주소의 system도 그 시스템으로 바꾼다.
+  // 주소는 요청한 시스템인데 다른 시스템에 쓰기가 열리는 일이 없다(TP5205-01). 사용 중지 · 삭제(redir)만 주소에 요청한 시스템을 남긴다(UV-02)
   if (url.system && fe?.status === 404 && fallback && fallback.code !== url.system) shown = fallback.code;
   const second = useSources(shown !== want && canView(shown) ? shown : null);
   const q = shown === want ? first : second;
@@ -101,7 +103,7 @@ export function DbCatalogPage() {
     toast(redirToast(redir.fromName, redir.toName, redir.why), 'info');
   });
   const noView = !anyView || (!!want && !canView(want)) || qe?.status === 403;
-  return <Body key={shown} code={shown} url={url} list={q.data} loading={!noView && (!shown || q.isPending)} failed={qe && qe.status !== 403 ? qe : q.error && !qe ? new DbcatError(0, { code: 'SERVER_INTERNAL', message: String(q.error) }) : null} onRetry={() => void q.refetch()} noView={noView} system={systems.data?.find((s) => s.code === shown)} redir={redir ? redirText(redir.fromName, redir.toName, redir.why) : ''} reqSystem={url.system || shown} />;
+  return <Body key={shown} code={shown} url={url} list={q.data} loading={!noView && (!shown || q.isPending)} failed={qe && qe.status !== 403 ? qe : q.error && !qe ? new DbcatError(0, { code: 'SERVER_INTERNAL', message: String(q.error) }) : null} onRetry={() => void q.refetch()} noView={noView} system={systems.data?.find((s) => s.code === shown)} redir={redir ? redirText(redir.fromName, redir.toName, redir.why) : ''} reqSystem={redir ? url.system : shown} />;
 }
 
 function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefined; loading: boolean; failed: DbcatError | null; onRetry: () => void; noView: boolean; system: System | undefined; redir: string; reqSystem: string }) {
@@ -126,6 +128,8 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   const [draft, setDraft] = useState<Draft | null>(null);
   const [panel, setPanel] = useState<{ edit: boolean } | null>(null);
   const rowFocus = useRef<string>('');
+  // 파일 올리기 요청 세대 — 미리보기(draft)와 같이 여기서 지킨다. 탭을 옮겨 수집 탭이 다시 그려져도 늦게 끝난 이전 요청을 버린다(BH-037 · R-04, TP5205-04)
+  const upSeq = useRef(0);
 
   // 주소 상태 — system(대체 시스템이면 요청한 시스템) · src · tab을 늘 남긴다(BH-db-catalog-001)
   const target: UrlState = { ...url, system: p.reqSystem, src: cur?.id ?? (list ? '' : url.src) };
@@ -287,7 +291,7 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                 )}
               </div>
             ) : tab === 'collect' ? (
-              <CollectTab src={cur} why={cwhy} canCollect={canCollect} sysLocked={!!sysW} draft={draft} setDraft={setDraft} onFail={onFail} onSaved={(id) => setUrl({ tab: 'hist', snap: id })} />
+              <CollectTab src={cur} why={cwhy} canCollect={canCollect} sysLocked={!!sysW} draft={draft} setDraft={setDraft} seq={upSeq} onFail={onFail} onSaved={(id) => setUrl({ tab: 'hist', snap: id })} />
             ) : tab === 'hist' ? (
               <HistTab src={cur} onGoCollect={() => selectTab('collect')} onView={(id) => setUrl({ tab: 'tables', snap: id, sel: '' })} />
             ) : tab === 'tables' ? (
@@ -325,10 +329,14 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                 setPanel({ edit: true });
               }}
               onNew={() => setPanel({ edit: false })}
-              onSaved={(id) => {
+              onSaved={(created) => {
                 setPanel(null);
+                // 새 원천은 목록(캐시)에 먼저 넣고 고른다 — 목록 다시 받기가 늦어도 주소 정규화가 이전 원천으로 덮지 않는다(BH-029, TP5205-02)
+                if (created) {
+                  qc.setQueryData<DbcatSourceList>(sourcesKey(code), (old) => (old && !old.items.some((x) => x.id === created.id) ? { ...old, items: [...old.items, created] } : old));
+                  setUrl({ src: created.id, snap: '', sel: '' });
+                }
                 refreshSources();
-                if (id) setUrl({ src: id, snap: '', sel: '' });
               }}
             />
           ) : tableSel && cur ? (

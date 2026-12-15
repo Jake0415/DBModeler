@@ -662,3 +662,86 @@ describe('그 밖', () => {
     expect(snap).toBeTruthy();
   });
 });
+
+describe('리뷰 1 수정(TP5205-01 ~ 04)', () => {
+  it('[BH-db-catalog-040] 요청한 시스템이 없으면(404) 볼 수 있는 시스템을 열고 주소의 system도 그 시스템으로 — 주소와 쓰기 대상이 어긋나지 않음(TP5205-01)', async () => {
+    const s = fakeDbcat('tadm');
+    renderApp('/db-catalog?system=NOPE', s.responder);
+    await waitFor(() => expect(text('#dc-sys')).toBe('요구사항관리 · Oracle 19c'));
+    await waitFor(() => expect(q().get('system')).toBe('RQMS'));
+    expect(q().get('src')).toBe('SRC-RQMS-OP');
+    expect(dim('#dc-pick')).toBe(false);
+  });
+  it('[BH-db-catalog-029] 원천을 만든 뒤 목록 응답이 늦어도 새 원천이 골라진 채로 — 주소 정규화가 이전 원천으로 덮지 않음(TP5205-02)', async () => {
+    const s = fakeDbcat('tadm');
+    renderApp('/db-catalog?system=RQMS', s.responder);
+    await ready();
+    // 늦은 목록 응답 — 풀면 가짜 서버의 기본 응답(새 원천이 든 목록)을 준다
+    let release: () => void = () => {};
+    s.queue['GET /api/v1/systems/RQMS/dbcat/sources'] = [new Promise((r) => (release = () => r(undefined as never)))];
+    click('#dc-srcmgr');
+    await waitFor(() => expect($('#sf-new')).toBeTruthy());
+    click('#sf-new');
+    fireEvent.change($('#sf-env')!, { target: { value: '개발' } });
+    fireEvent.change($('#sf-sch')!, { target: { value: 'rqdev' } });
+    click('#sf-save');
+    await waitFor(() => expect(toasts()).toContain('원천 SRC-RQMS-DV을(를) 만들었습니다'));
+    await waitFor(() => expect(q().get('src')).toBe('SRC-RQMS-DV'));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(q().get('src')).toBe('SRC-RQMS-DV');
+    expect($<HTMLSelectElement>('#dc-src')!.value).toBe('SRC-RQMS-DV');
+    await act(async () => release());
+    await waitFor(() => expect($$('#dc-src option').map((o) => o.getAttribute('value'))).toContain('SRC-RQMS-DV'));
+    expect(q().get('src')).toBe('SRC-RQMS-DV');
+    expect($<HTMLSelectElement>('#dc-src')!.value).toBe('SRC-RQMS-DV');
+  });
+  it('[BH-db-catalog-012] 엑셀 읽기 상태 조회가 잠깐 실패(네트워크 · 503)해도 다시 조회해 다 읽으면 미리보기(TP5205-03)', async () => {
+    const s = fakeDbcat('tda2');
+    s.queue['POST /api/v1/dbcat/sources/SRC-RQMS-OP/previews'] = [{ status: 202, body: preview({ status: 'reading', ok: null, counts: null, diff: null }) }];
+    s.queue[`GET /api/v1/dbcat/previews/${preview().id}`] = ['network', { status: 503, body: { code: 'SERVER_INTERNAL', message: '잠시 뒤 다시' } }, { status: 200, body: preview({ status: 'reading', ok: null, counts: null, diff: null }) }];
+    renderApp('/db-catalog?system=RQMS', s.responder);
+    await ready();
+    await pick([csv('catalog.xlsx')]);
+    await waitFor(() => expect(text('#dc-prev')).toContain('파일을 읽는 중입니다'));
+    await waitFor(() => expect($$('#dc-prev .dc-kv b').map((b) => b.textContent)).toEqual(['6', '31', '9']), { timeout: 8000 });
+    expect(s.sent.filter((x) => x.method === 'GET' && /previews\//.test(x.path)).length).toBe(4);
+    expect(dim('#dc-save')).toBe(false);
+  }, 12000);
+  it.each([
+    [404, 'NOT_FOUND', '미리보기가 만료됐거나 찾을 수 없습니다 — 파일을 다시 올리세요'],
+    [403, 'FORBIDDEN', '권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요'],
+  ])('[BH-db-catalog-012] 엑셀 읽기 상태 조회가 %s(만료 · 권한)이면 ‘읽는 중’에 머물지 않고 이유를 보이고 저장을 막음(TP5205-03)', async (status, code, msg) => {
+    const s = fakeDbcat('tda2');
+    s.queue['POST /api/v1/dbcat/sources/SRC-RQMS-OP/previews'] = [{ status: 202, body: preview({ status: 'reading', ok: null, counts: null, diff: null }) }];
+    s.queue[`GET /api/v1/dbcat/previews/${preview().id}`] = [{ status, body: { code, message: 'x' } }];
+    renderApp('/db-catalog?system=RQMS', s.responder);
+    await ready();
+    await pick([csv('catalog.xlsx')]);
+    await waitFor(() => expect(text('#dc-prev')).toContain(msg), { timeout: 3000 });
+    expect(text('#dc-prev')).not.toContain('파일을 읽는 중입니다');
+    expect(dim('#dc-save')).toBe(true);
+    await act(async () => new Promise((r) => setTimeout(r, 1300)));
+    expect(s.sent.filter((x) => x.method === 'GET' && /previews\//.test(x.path)).length).toBe(1);
+  });
+  it('[BH-db-catalog-037] 파일 A를 올리다 탭을 나갔다 와서 B를 올리면 늦게 끝난 A는 버리고 B 미리보기를 지킴(TP5205-04 · R-04)', async () => {
+    const s = fakeDbcat('tda2');
+    let releaseA: (v: { status: number; body?: unknown }) => void = () => {};
+    const idA = '00000000-0000-4000-8000-00000000000a';
+    const idB = '00000000-0000-4000-8000-00000000000b';
+    s.queue['POST /api/v1/dbcat/sources/SRC-RQMS-OP/previews'] = [new Promise((r) => (releaseA = r)), { status: 201, body: preview({ id: idB, counts: { t: 2, c: 3, k: 1 } }) }];
+    renderApp('/db-catalog?system=RQMS', s.responder);
+    await ready();
+    await pick(three());
+    await waitFor(() => expect(text('#dc-prev')).toContain('파일을 읽는 중입니다'));
+    click('#dt-hist');
+    await waitFor(() => expect(q().get('tab')).toBe('hist'));
+    click('#dt-collect');
+    await waitFor(() => expect($('#dc-file')).toBeTruthy());
+    await pick(three());
+    await waitFor(() => expect($$('#dc-prev .dc-kv b').map((b) => b.textContent)).toEqual(['2', '3', '1']));
+    await act(async () => releaseA({ status: 201, body: preview({ id: idA, counts: { t: 9, c: 9, k: 9 } }) }));
+    await waitFor(() => expect(s.sent.some((x) => x.method === 'DELETE' && x.path === `/api/v1/dbcat/previews/${idA}`)).toBe(true));
+    expect($$('#dc-prev .dc-kv b').map((b) => b.textContent)).toEqual(['2', '3', '1']);
+    expect(text('#dc-prev')).not.toContain('파일을 읽는 중입니다');
+  });
+});
