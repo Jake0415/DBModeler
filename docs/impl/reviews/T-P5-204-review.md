@@ -70,3 +70,5 @@
     git diff --check 통과. 작업자 보고상 통합시험 26건 통과했으며, 읽기 전용 환경에서 재실행하지 않았습니다.
 
 - 판정: 통과 → 병합.
+
+## 병합 시험 실패(5866c197 · 2026-12-15) — apps/api/test/openapi.test.ts 4건: C2 라우트 9개가 operationId 목록 · 라우트별 x-perm · 라우트 수에 없음(204 G1이 dbcat 시험만). push 전이라 병합 되돌림(백업 backup/main-204-002-merge). 권한 대조 시험이라 조정자가 직접 고치지 않고 수정 4(Codex gpt-6.2-astra high) — specs/T-P5-204-fix4.md(main 합치기 + openapi 시험 동기화 · x-perm 계약 대조 · 전체 vitest).

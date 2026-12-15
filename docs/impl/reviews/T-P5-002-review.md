@@ -60,3 +60,4 @@
 ## G4 실패(병합 60d1b3ae · 2026-12-15) — build · typecheck 2(apps/web/test candidates/server.ts · fixtures.ts — 생성 타입의 새 필수 칸) · vitest 4(api-client p5-001-contract 2 · real-contract 1 · dict-fragment 1 — 구현 뒤 동기화 안 됨) → 병합 되돌림(main reset, push 전 — 백업 backup/main-002merge-g4fail). 수정 3(Codex gpt-6.2-astra high, D-153) — specs/T-P5-002-fix3.md(main 합치기 + web 시험 데이터 · api-client 시험 조정자 예외).
 
 ## 수정 3 — 92868e6c (Codex gpt-6.2-astra high) — main 합침(2bf6131f, 라우트 242) · web 시험 데이터 2 · api-client 계약 시험 4 동기화. 조정자 diff 확인: p5-001-contract는 '앱 문서에 없음' → '앱 문서 정의가 조각과 같음'(경로 · 권한 · 오류 · 요청 · 응답 · 필수)으로 강화 — 약해진 단언 없음. 재리뷰 대신 병합 G4로 확인(조정자 판정).
+- 병합(f900085c와 같은 내용 — 204와 함께 병합했다가 204 openapi 시험 실패로 둘 다 되돌린 뒤 002만 다시 병합) → G4 통과(vitest 647/11515) · push.
