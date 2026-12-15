@@ -139,6 +139,40 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(canonicalize(liveItems(a.doc))).toBe(canonicalize(liveItems(b.doc)));
   });
 
+  it('[F-1650][TP5209-01] import_dbcat — change_batches kind import_dbcat · 시점 ‘DB 카탈로그 가져오기 전 — <파일>’ · 같은 묶음 안에서 가져온 테이블 보기(추가한 엔터티만 · imp = 묶음 id)', async () => {
+    const areaId = await existingArea('DB 카탈로그 가져오기 대상');
+    const a = await open('mod', areaId);
+    a.doc.transact(() => { addEntity(a.doc, { name: '먼저 그린 것', phys: 'PRE_M' }); });
+    await waitFor(() => a.lastAckSeq === 1, 10_000, '먼저 그린 것 저장');
+    const ib = await importBatch(areaId, ['DBC_EMP_M', 'DBC_DEPT_M']); // 같은 시스템 다른 영역(앞 시험)의 EMP_M과 이름이 겹치지 않게
+    const file = 'DB 카탈로그 CAT-HR-OP-1', viewName = '가져온 테이블 (DB 카탈로그 CAT-HR-OP-1)';
+    const base = await importReq(areaId, ib, { act: 'DB 카탈로그에서 모델로 가져오기', baseSeq: 1 });
+    const r = await post(areaId, {
+      ...base, kind: 'import_dbcat', requestKey: batchRequestKey('import_dbcat', ib.id, 1),
+      payload: { ...(base.payload as Record<string, unknown>), fileName: file, view: { name: viewName } },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const cb = r.body!.changeBatchId as string;
+    await waitFor(() => a.of('batch').length > 0 && liveItems(a.doc).views.some((v) => v.name === viewName), 10_000, '보기 방송');
+    expect(a.of('batch')[0]).toEqual({ t: 'batch', kind: 'import_dbcat', changeBatchId: cb, seqTo: 2 });
+    const items = liveItems(a.doc);
+    const emp = items.entities.find((e) => e.phys === 'DBC_EMP_M')!, dept = items.entities.find((e) => e.phys === 'DBC_DEPT_M')!;
+    const view = items.views.find((v) => v.name === viewName)!;
+    expect(view.imp).toBe(ib.id);
+    // 계획 순서(DBC_EMP_M · DBC_DEPT_M)대로 · 기존 엔터티(GRD_M · PRE_M)는 넣지 않는다
+    expect(view.pos.map((p) => p.entity).sort()).toEqual([emp.id, dept.id].sort());
+    expect(view.pos.find((p) => p.entity === emp.id)).toEqual({ entity: emp.id, x: 60, y: 60 });
+    expect(view.pos.find((p) => p.entity === dept.id)).toEqual({ entity: dept.id, x: 440, y: 60 });
+    const [cbr] = await w.sql<{ kind: string; created_ids: string[] }>(`select kind, created_ids from model.change_batches where id = $1`, [cb]);
+    expect(cbr!.kind).toBe('import_dbcat');
+    expect(cbr!.created_ids).toEqual(expect.arrayContaining([emp.id, dept.id]));
+    expect(cbr!.created_ids).not.toContain(view.id); // 가져오기 취소(removeIds)는 엔터티 · 속성 · 관계만
+    expect(await w.sql(`select seq, label from model.ydoc_checkpoints where area_id = $1 and kind = 'before_import'`, [areaId])).toEqual([{ seq: '1', label: `DB 카탈로그 가져오기 전 — ${file}` }]);
+    // 보기도 같은 갱신(순번 2) · 같은 묶음의 항목 변경
+    expect(await count('model.item_changes', 'area_id = $1 and seq = 2 and batch_id = $2 and item_key = $3', [areaId, cb, view.id])).toBe(1);
+    expect(await w.sql(`select status, change_batch_id from intake.batches where id = $1`, [ib.id])).toEqual([{ status: 'applied', change_batch_id: cb }]);
+  });
+
   it('[F-805] 영역의 첫 편집이 엑셀 가져오기면 — 같은 커밋에 작성 상태 기록 doing · rev 1 · 시작일(T-P3-013에서 바뀜)', async () => {
     const areaId = await existingArea('가져오기 첫편집');
     const ib = await importBatch(areaId, ['WT_M']);

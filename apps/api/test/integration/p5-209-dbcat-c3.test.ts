@@ -13,7 +13,9 @@ import { and, eq } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { insertAudit, schema } from '@neodb/db';
 import { DBCAT_ARCHIVE_WHY, DBCAT_IMPORT_WHY, defaultCheckPolicy, type Role } from '@neodb/domain';
-import { buildImport, createDoc, addEntity, itemKeysOfTransaction, liveItems, parseBatchRequest, SCHEMA_VER, type BatchRequest, type ImportExcelPayload } from '@neodb/model-doc';
+import {
+  buildImport, createDoc, createImportView, addEntity, itemKeysOfTransaction, liveItems, parseBatchRequest, SCHEMA_VER, type BatchRequest, type ImportDbcatPayload, type ImportExcelPayload,
+} from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { loadDoc } from '../../src/model-imports/plan-context.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
@@ -21,7 +23,8 @@ import { startMigratedPg, type TestPg } from './pg.js';
 
 type J = Record<string, unknown>;
 const B = schema.intakeBatches, CB = schema.changeBatches, CP = schema.ydocCheckpoints, US = schema.userSystems, MV = schema.modelVersions;
-const ACCOUNTS: Record<string, { roles: Role[]; systems: string[]; kind?: 'aud' }> = {
+const ACCOUNTS: Record<string, { roles: Role[]; systems: string[]; kind?: 'aud' | 'out' }> = {
+  toutm: { roles: ['modeler'], systems: ['ERP'], kind: 'out' }, // T-P5-214 — 외주 계정(조회 범위 = 담당 시스템 ERP만)
   tadm: { roles: ['admin'], systems: [] },
   tmod: { roles: ['modeler'], systems: ['ERP'] },
   tbiz: { roles: ['biz'], systems: ['ERP'] },
@@ -59,7 +62,9 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
   let fake: Server;
   /** hold = gate가 풀릴 때까지 응답 · 적용을 미룸 · late = 묶음 행을 잠근 채 503(결과 불명)을 먼저 보내고 잠시 뒤 실제로 적용(응답 유실 — TP5209-05) */
   /** lostHold = 묶음 행을 잠근 채 503(결과 불명)을 먼저 보내고 gate가 풀릴 때까지 커밋을 미룸(응답 유실 뒤 지연된 collab — TP5209-04) */
-  let mode: 'apply' | 'audit_failed' | 'hold' | 'late' | 'lostHold' = 'apply';
+  let mode: 'apply' | 'audit_failed' | 'auditFailDeadlock' | 'hold' | 'late' | 'lostHold' = 'apply';
+  /** auditFailDeadlock — api 적용 트랜잭션이 교착 희생으로 되돌려졌다(가짜 collab이 원천 잠금을 얻음) */
+  let deadlockApi = false;
   let gate: Promise<void> = Promise.resolve();
   const calls: Array<{ areaId: string; ver: number; body: BatchRequest; valid: boolean }> = [];
   const ck: Record<string, string> = {};
@@ -96,15 +101,18 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
     const sv = Y.encodeStateVector(doc);
     const keys = new Set<string>();
     doc.on('afterTransaction', (tr: Y.Transaction) => { for (const k of itemKeysOfTransaction(tr)) keys.add(k); });
-    const p = r.payload as ImportExcelPayload;
+    const p = r.payload as ImportDbcatPayload;
+    const had = new Set(liveItems(doc).entities.map((e) => e.id));
     const b = buildImport(doc, { batchId: p.batchId, draft: p.draft, plan: p.plan, otherEntities: p.otherEntities, reviveEntities: p.reviveEntities });
+    // collab import_dbcat처럼 같은 묶음 안에서 가져온 테이블 보기(T-P5-214) — 실제 collab 처리는 apps/collab batch.import 통합 시험이 본다
+    if (r.kind === 'import_dbcat') createImportView(doc, { name: p.view.name, imp: p.batchId, entityIds: liveItems(doc).entities.filter((e) => !had.has(e.id) && !e.ref).map((e) => e.id) });
     const cbId = randomUUID();
     const seq = (cur?.seq ?? 0) + 1;
     await pg.db.transaction(async (tx) => {
       // collab 묶음 트랜잭션처럼 업무 상태 행을 먼저 잠근다
       await tx.select().from(B).where(eq(B.id, r.expect.importBatchId!)).for('update');
       if (locked) await locked();
-      await tx.insert(CB).values({ id: cbId, areaId, ver, kind: 'import_ddl', by: r.actor.id, seqFrom: seq, seqTo: seq, createdIds: b.createdIds, linkedRelIds: b.linkedRelIds });
+      await tx.insert(CB).values({ id: cbId, areaId, ver, kind: r.kind as 'import_dbcat', by: r.actor.id, seqFrom: seq, seqTo: seq, createdIds: b.createdIds, linkedRelIds: b.linkedRelIds });
       await tx.insert(schema.ydocUpdates).values({ areaId, ver, seq, userId: r.actor.id, batchId: cbId, update: Buffer.from(Y.encodeStateAsUpdate(doc, sv)) });
       if (keys.size) await tx.insert(schema.itemChanges).values([...keys].map((itemKey) => ({ areaId, ver, itemKey, seq, userId: r.actor.id, batchId: cbId })));
       await tx.update(B).set({ status: 'applied', appliedAt: new Date(), changeBatchId: cbId, rev: r.expect.importBatchRev! + 1 }).where(eq(B.id, r.expect.importBatchId!));
@@ -138,6 +146,24 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
         calls.push({ areaId: m![1]!, ver: Number(m![2]), body, valid: parseBatchRequest(body) !== null });
         const send = (status: number, b: unknown) => { rs.writeHead(status, { 'content-type': 'application/json' }); rs.end(JSON.stringify(b)); };
         if (mode === 'audit_failed') return send(500, { code: 'audit_failed' });
+        if (mode === 'auditFailDeadlock') {
+          // [F-1662] collab 감사 실패(확정된 오류)를 보낸 뒤 api 적용 트랜잭션의 묶음 확정(묶음 행 FOR UPDATE)을 교착으로 실패시킨다 —
+          // 묶음 행을 먼저 잠근 채 응답 → api가 그 행을 기다리기 시작한 뒤 api가 쥔 원천 행(FOR SHARE)을 FOR UPDATE로 요청 → api 쪽이 먼저 기다렸으므로 api 문장이 교착 희생(40P01).
+          // api는 트랜잭션 밖에서 다시 버리기(settle)가 성공한다. 이쪽이 원천 잠금을 얻었다 = api 트랜잭션이 되돌려졌다
+          const c = await pg.owner.pool.connect();
+          try {
+            await c.query('begin');
+            await c.query('select 1 from intake.batches where id = $1 for update', [body.expect.importBatchId]);
+            send(500, { code: 'audit_failed' });
+            await new Promise((r) => setTimeout(r, 300));
+            await c.query('select 1 from dbcat.sources where id = $1 for update', [SRC]);
+            deadlockApi = true;
+          } finally {
+            await c.query('rollback').catch(() => undefined);
+            c.release();
+          }
+          return;
+        }
         if (mode === 'late') {
           await emulate(m![1]!, Number(m![2]), body, async () => { send(503, { code: 'unavailable' }); await new Promise((r) => setTimeout(r, 400)); });
           return;
@@ -269,10 +295,12 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       calls.length = 0;
       const r = ok(await run('tmod', snap1, { areaId: A.work, tables: ALL, sig: p.sig, rev: p.rev }), 201);
       expect(r).toMatchObject({ areaId: A.work, ver: 1, viewName: `가져온 테이블 (DB 카탈로그 ${snap1})`, counts: p.counts });
-      // collab 묶음 요청 — 조정자 결정(F-1650): collab에 import_dbcat 종류가 없어 import_ddl로 보낸다(계약은 import_dbcat). 계약과 다른 점
+      // collab 묶음 요청 — 종류 import_dbcat · 요청 키 import_dbcat:{묶음}:{rev} · 가져온 테이블 보기 이름(T-P5-214 · F-1650 · TP5209-01)
       expect(calls).toHaveLength(1);
       expect(calls[0]!.valid).toBe(true);
-      expect(calls[0]!.body.kind).toBe('import_ddl');
+      expect(calls[0]!.body.kind).toBe('import_dbcat');
+      expect(calls[0]!.body.requestKey).toBe(`import_dbcat:${r.importId}:1`);
+      expect((calls[0]!.body.payload as ImportDbcatPayload).view).toEqual({ name: `가져온 테이블 (DB 카탈로그 ${snap1})` });
       expect(calls[0]!.body.audit).toMatchObject({ act: 'DB 카탈로그에서 모델로 가져오기', target: `인사 작업 (${A.work})`, why: `${snap1}(${SRC}) → 인사 작업 v1 작업 중 · 테이블 2 · 건너뜀 2 · 뺌 0 · 관계 1` });
       // [TP5209-02] 미리보기 건수 = 보낸 계획 = 실제 모델 반영 = 감사 건수(GRD_CD FK — 실행 때 다른 계획기로 관계를 다시 판정하지 않음)
       const sent = calls[0]!.body.payload as ImportExcelPayload;
@@ -286,10 +314,14 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       expect(b).toMatchObject({ kind: 'dbcat', status: 'applied', target: 'existing_area', areaId: A.work, fileName: `DB 카탈로그 ${snap1}`, fileKey: `dbcat-snapshot/${snap1}`, fileSha256: p.sig, changeBatchId: r.changeBatchId });
       expect(b!.basis).toMatchObject({ snapshotId: snap1, sourceId: SRC });
       const [cb] = await pg.db.select().from(CB).where(eq(CB.id, r.changeBatchId as string));
-      expect(cb!.kind).toBe('import_ddl'); // 계약은 import_dbcat — F-1650(collab import_dbcat 종류) 뒤 바뀜
+      expect(cb!.kind).toBe('import_dbcat');
       expect((await auditsOf('DB 카탈로그에서 모델로 가져오기')).length).toBe(1);
       const live = liveItems((await loadDoc(pg.db, A.work!, 1))!.doc);
       expect(live.entities.map((e) => e.phys).sort()).toEqual(['DEPT_M', 'EMP_D', 'GRD_M']);
+      // 가져온 테이블 보기 — 응답 viewName과 같은 이름 · 가져온 엔터티만(기존 GRD_M 제외) · imp = 가져오기 묶음 id
+      const view = live.views.find((v) => v.name === r.viewName)!;
+      expect(view.imp).toBe(r.importId);
+      expect(view.pos.map((x) => live.entities.find((e) => e.id === x.entity)!.phys).sort()).toEqual(['DEPT_M', 'EMP_D']);
       // 가져오기 이력(model-imports)에 kind dbcat으로 보인다 · 응답 근거는 계약 ImportBasis 칸만
       const h = ok(await req('GET', `/areas/${A.work}/model-imports`, 'tmod'));
       expect((h.items as J[]).map((x) => x.kind)).toContain('dbcat');
@@ -331,6 +363,21 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       expect(liveItems((await loadDoc(pg.db, a, 1))!.doc).entities).toEqual([]);
       const h = ok(await req('GET', `/areas/${a}/model-imports`, 'tmod'));
       expect(h.items).toEqual([]);
+    });
+
+    it('[F-1662][BH-db-catalog-069] collab 감사 실패 뒤 로컬 묶음 확정 · 커밋이 실패해도 — 다시 버리기가 성공하면 확정된 오류 그대로 500 SERVER_AUDIT_FAILED(409 collab_unavailable 아님)', async () => {
+      const a = await area('감사실패 커밋실패', 'ERP');
+      const s = ((await saveDdl('tmod', SRC, 'create table audit_k (a number);')).snapshot as J).id as string;
+      const p = ok(await preview('tmod', s, a, ['ERP.AUDIT_K']));
+      mode = 'auditFailDeadlock';
+      try {
+        const r = await run('tmod', s, { areaId: a, tables: ['ERP.AUDIT_K'], sig: p.sig, rev: p.rev });
+        expect(deadlockApi, 'api 적용 트랜잭션이 되돌려졌다(로컬 확정 실패)').toBe(true);
+        expect([r.status, code(r)], JSON.stringify(r.body)).toEqual([500, 'SERVER_AUDIT_FAILED']);
+      } finally { mode = 'apply'; }
+      const rows = await pg.db.select().from(B).where(and(eq(B.kind, 'dbcat'), eq(B.areaId, a)));
+      expect(rows.map((x) => x.status)).toEqual(['discarded']);
+      expect(liveItems((await loadDoc(pg.db, a, 1))!.doc).entities).toEqual([]);
     });
 
     it('[BH-db-catalog-066] 결재 중 영역 409 LOCK_HELD · 최신 판이 아니면 409 DBCAT_SNAPSHOT_NOT_LATEST · 시스템 사용 중지 409 DBCAT_WRITE_LOCKED', async () => {
@@ -560,6 +607,56 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
       // CAT-9: 보관 원천이 남은 코드는 예약을 풀 수 없다(F-1646 서버 몫)
       const rel = await req('DELETE', '/system-codes/reserved/OLDS', 'tadm');
       expect([rel.status, code(rel)]).toEqual([409, 'DBCAT_CODE_HELD']);
+    });
+  });
+
+  describe('가져오기 후보(dbcatListImportCandidates — T-P5-214 · F-1665 · C3 §3-1)', () => {
+    let hrmSnap = '';
+    it('[F-1665][BH-db-catalog-064] 같은 시스템 모든 영역 기준 — 사용 중지 영역 · 결재 중 작업본에만 있는 테이블도 후보 아님 · 뷰 뺌 · 앞 스키마 하나만(dup) · 영역 이름 · id 없음', async () => {
+      ok(await req('POST', '/systems/HRM/dbcat/sources', 'tadm', { body: { env: '운영', schemas: ['HRM', 'HR2'] }, idem: 'src-hrm' }), 201);
+      const off = await area('후보 사용중지 영역', 'HRM', [{ phys: 'CAND_OFF' }]);
+      await pg.owner.db.update(schema.areas).set({ off: true }).where(eq(schema.areas.id, off));
+      const rv = await area('후보 결재중 영역', 'HRM', [{ phys: 'CAND_REV' }]);
+      const body = { schemaVer: SCHEMA_VER, meta: {}, entities: [], relations: [], views: [], memos: [] };
+      const [ms] = await pg.owner.db.insert(schema.snapshots).values({ areaId: rv, ver: 1, hash: randomUUID().replace(/-/g, '').padEnd(64, '0'), body, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: defaultCheckPolicy().ver, by: 'tmodh' }).returning({ id: schema.snapshots.id });
+      await pg.owner.db.update(MV).set({ state: 'review', snapshotId: ms!.id }).where(and(eq(MV.areaId, rv), eq(MV.ver, 1)));
+      const ddl = [
+        'create table cand_a (a_cd varchar2(5) primary key, a_nm varchar2(10));',
+        "comment on table cand_a is '후보 가';",
+        'create table hr2.cand_a (a_cd varchar2(5));',
+        'create table cand_off (x number);',
+        'create table cand_rev (x number);',
+        'create view v_cand as select * from cand_a;',
+      ].join('\n');
+      const snap = ((await saveDdl('tadm', 'SRC-HRM-OP', ddl)).snapshot as J).id as string;
+      hrmSnap = snap;
+      const r = await req('GET', `/dbcat/snapshots/${snap}/import-candidates`, 'tmodh');
+      const got = ok(r);
+      expect(got).toEqual({
+        snapshotId: snap,
+        items: [
+          { key: 'HRM.CAND_A', s: 'HRM', t: 'CAND_A', cm: '후보 가', total: 2, dup: '' },
+          { key: 'HR2.CAND_A', s: 'HR2', t: 'CAND_A', cm: '', total: 1, dup: '같은 이름이 앞 스키마 HRM에 있어 그 테이블만 가져옵니다' },
+        ],
+      });
+      // 열람 권한 밖 영역 이름 · id를 싣지 않는다 — 응답 어디에도 영역 이름 · id가 없다
+      const text = JSON.stringify(got);
+      for (const s of [off, rv, '후보 사용중지 영역', '후보 결재중 영역']) expect(text).not.toContain(s);
+      // 가져오기 미리보기 판정과 같은 기준 — 결재 중 · 사용 중지 영역에만 있는 테이블은 건너뜀
+      const p = ok(await preview('tmodh', snap, A.hrm!, ['HRM.CAND_A', 'HRM.CAND_OFF', 'HRM.CAND_REV']));
+      expect((p.tables as J[]).map((t) => [t.t, t.verdict])).toEqual([['CAND_A', 'add'], ['CAND_OFF', 'skip'], ['CAND_REV', 'skip']]);
+    });
+
+    it('[F-1665] 권한 — 조회 범위 안(내부 계정 · 가져오기 역할 없는 기관 담당자 포함)은 200, 범위 밖 외주 · 감리 계정은 403 FORBIDDEN_SCOPE · 없는 판 404', async () => {
+      const snap = hrmSnap;
+      expect(snap).toMatch(/^CAT-HRM-OP-/);
+      for (const who of ['tmodh', 'tmod', 'tadm', 'town']) expect((await req('GET', `/dbcat/snapshots/${snap}/import-candidates`, who)).status, who).toBe(200);
+      const out = await req('GET', `/dbcat/snapshots/${snap}/import-candidates`, 'toutm');
+      expect([out.status, code(out)]).toEqual([403, 'FORBIDDEN_SCOPE']);
+      const aud = await req('GET', `/dbcat/snapshots/${snap}/import-candidates`, 'taud');
+      expect([aud.status, code(aud)]).toEqual([403, 'FORBIDDEN_SCOPE']);
+      const none = await req('GET', '/dbcat/snapshots/CAT-HRM-OP-99/import-candidates', 'tmodh');
+      expect([none.status, code(none)]).toEqual([404, 'NOT_FOUND']);
     });
   });
 });

@@ -114,8 +114,10 @@ describe('dbcat 계약 조각 — operation · x-perm · x-errors', () => {
       'GET /api/v1/dbcat/archive/snapshots/{snapshotId}/tables dbcatListArchivedTables "dbcat.archive"',
       'GET /api/v1/dbcat/archive/sources dbcatListArchivedSources "dbcat.archive"',
       'GET /api/v1/dbcat/archive/sources/{sourceId}/snapshots dbcatListArchivedSnapshots "dbcat.archive"',
-      'POST /api/v1/dbcat/snapshots/{snapshotId}/import dbcatImport "dbcat.import"',
+      'POST /api/v1/dbcat/snapshots/{snapshotId}/import dbcatImportSnapshot "dbcat.import"', // T-P5-214 F-1664 이름 dbcatImport → dbcatImportSnapshot
       'POST /api/v1/dbcat/snapshots/{snapshotId}/import-preview dbcatImportPreview "dbcat.import"',
+      // T-P5-214 F-1665 — 서버 가져오기 후보
+      'GET /api/v1/dbcat/snapshots/{snapshotId}/import-candidates dbcatListImportCandidates "dbcat.view"',
     ].sort());
   });
 
@@ -261,7 +263,7 @@ describe('dbcat 계약 조각 — operation · x-perm · x-errors', () => {
     const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 30개'); // C1 · C2 23개 + C3 7개(T-P5-208)
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 31개'); // C1 · C2 23개 + C3 7개(T-P5-208) + 가져오기 후보 1개(T-P5-214)
     expect(code).toBe(0);
   });
 });
