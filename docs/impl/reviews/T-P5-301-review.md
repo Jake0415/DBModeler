@@ -13,3 +13,17 @@
 커밋 `af365373`의 diff를 검토했고, 커밋된 OpenAPI의 operation 270개와 `git diff --check`를 확인했습니다. 테스트 스위트는 재실행하지 않았습니다.
 ### 조정자 판정
 - 막는 실패 5(TP5301-01 ~ 05, 모두 높음) → 수정 1([specs/T-P5-301-fix1.md](../specs/T-P5-301-fix1.md), opus-5-5 medium).
+
+## 재리뷰 1 (gpt-6.2-sol · medium) — b20fd22b
+
+치명 0 · 높음 2 · 중간 0 · 낮음 0
+
+- [TP5301-01] 고쳐짐 · 운영 CSP를 유지하면서 CSSOM으로 부록 스타일을 적용합니다. 운영 헤더를 그대로 사용하는 시험이 부록의 새 쪽 시작을 확인합니다. [erd-render.test.ts:109](apps/worker/test/outputs/erd-render.test.ts:109)
+- [TP5301-02] 고쳐짐 · ERD 쪽 수는 부록을 붙이기 전에 검증하고, `renderMeta.pages`에는 최종 PDF 쪽 수를 반환합니다. [erd-render.ts:105](apps/worker/src/outputs/erd-render.ts:105)
+- [TP5301-03] 안 고쳐짐 · 높음 · 전체 산출물에서는 본문과 부록 모두 준수율 API의 F-599 판정을 따릅니다. 테이블을 하나만 고르면 `pickModel` 이후에 `byEnt`를 만들어 선택 밖 테이블과 중복된 속성 ID가 다시 표준으로 집계됩니다. 전체 스냅샷에서 `byEnt`를 만든 뒤 집계 대상만 선택 범위로 제한하세요. [table-def.ts:299](apps/worker/src/outputs/table-def.ts:299)
+- [TP5301-04] 고쳐짐 · `?a=`와 `?b=`는 각각 `400 VALIDATION_FORMAT`과 해당 `field`를 반환합니다. [dict-compare.service.ts:30](apps/api/src/dict/dict-compare.service.ts:30)
+- [TP5301-05] 안 고쳐짐 · 높음 · SQL은 명시 시점의 `(A, B]`와 반영 순서를 마이크로초까지 처리합니다. 그러나 유효한 `1969-12-31T23:59:59.000100Z`는 `…59.001-900Z`로 변환되어 예외가 납니다. `now`의 응답·순서 판정과 SQL 상한도 최대 999µs 다르며, 시점 목록은 같은 밀리초 안에서 이름순으로 정렬됩니다. 음수 시각의 나머지를 정규화하고, `now`를 한 번 구해 응답·비교 경계에 공통으로 쓰고, 시점 목록도 마이크로초로 정렬하세요. 근거는 SC-16과 `33-w2-mockup.md` §3-4입니다. [dict-compare.ts:52](apps/api/src/dict/dict-compare.ts:52) · [dict-compare.service.ts:65](apps/api/src/dict/dict-compare.service.ts:65)
+
+`b20fd22b`의 `git diff --check`가 통과했고, 음수 시각 변환 오류는 Node에서 재현했습니다. Chromium과 DB 통합 시험은 재실행하지 않았습니다.
+### 조정자 판정
+- 01 · 02 · 04 고쳐짐. 03 · 05 안 고쳐짐(이전 지적 남음 — 높음 2) → 수정 2([specs/T-P5-301-fix2.md](../specs/T-P5-301-fix2.md), opus-5-5 medium).
