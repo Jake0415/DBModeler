@@ -66,11 +66,23 @@ export function refreshLife(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: reservedKey() });
 }
 
+/**
+ * [예약 풀기] CAT-9 거절 글(BH-settings-154 · 목업 app.js 391줄) — 그 코드의 DB 카탈로그 원천 · 판이 보관되어 있으면 풀지 않는다.
+ * 원천 수는 서버 detail에 있을 때만 붙인다(지금 계약 detail = { code } — 없으면 수 없이)
+ */
+export const CODE_HELD = (n: number | null): string =>
+  `이 코드의 DB 카탈로그 원천${n ? ` ${n}개가` : '이'} 남아 있습니다 — 영구 삭제한 시스템의 카탈로그는 보관하므로 이 코드는 다시 쓸 수 없습니다`;
+const heldCount = (d: unknown): number | null => {
+  const n = d && typeof d === 'object' ? (d as { sources?: unknown }).sources : null;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
+};
+
 /** 실패 응답 → 알림 글. 409(상태 · 이름 · 예약) · 400(확인 칸)은 서버 문구(목업과 같은 글자)를, 그 밖은 시스템 탭 공용 규칙 */
 export type LifeFailed = { status: number; error: { code: string; message: string; field?: string; detail?: unknown } };
 export function lifeFailure(r: LifeFailed): { kind: 'session' } | { kind: 'actor' } | { kind: 'toast'; text: string } {
   const x = sysFailure(r as Parameters<typeof sysFailure>[0], 'info');
   if (x.kind === 'session' || x.kind === 'actor') return x;
+  if (r.status === 409 && r.error.code === 'DBCAT_CODE_HELD') return { kind: 'toast', text: CODE_HELD(heldCount(r.error.detail)) };
   if (r.status === 409 && r.error.code !== 'CONFLICT_STALE_REVISION') return { kind: 'toast', text: r.error.message };
   if (r.status === 403 && r.error.code !== 'FORBIDDEN_STALE_PERMISSION') return { kind: 'toast', text: ADMIN_ONLY };
   return { kind: 'toast', text: x.text };

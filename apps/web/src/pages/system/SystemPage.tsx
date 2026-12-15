@@ -53,6 +53,7 @@ import {
   type Ws,
 } from './areaRules';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from './CatalogFail';
+import { DbcatCell } from './DbcatCell';
 import { FormDialog } from './FormDialog';
 import { areasKey, useAreas, useSystem, useSystems } from './useCatalog';
 
@@ -607,6 +608,7 @@ function SystemHome({ system }: { system: System }) {
             <dd id="k-final">
               <span className={system.finalModel ? '' : 'muted'}>{sum.final}</span>
             </dd>
+            {showCat && <DbcatCell code={system.code} />}
           </dl>
           <div className="section-t">업무 영역</div>
           <div className="flex u-gap-8 u-mb-8" id="ws-f" role="group" aria-label="작성 상태">
