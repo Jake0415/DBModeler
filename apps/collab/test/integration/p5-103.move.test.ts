@@ -12,8 +12,8 @@ import {
   ALL_VIEW, SCHEMA_VER, addEntity, addRelation, applyAutoLayout, createDoc, docName, entitiesMap, importRefCopies, isLive, movePath, relationsMap, setPositions,
   type RefSource,
 } from '@neodb/model-doc';
-import { moveInKind } from '../../src/batch/kinds/move.js';
-import type { BatchKindHandler } from '../../src/batch/types.js';
+import { moveInKind, moveRevertKind } from '../../src/batch/kinds/move.js';
+import { BatchError, type BatchKindHandler } from '../../src/batch/types.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -34,6 +34,12 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     ...moveInKind,
     async prepare() { const f = beforeIn; beforeIn = null; if (f) await f(); return undefined; },
     async businessTx(tx, req, ctx) { await moveInKind.businessTx(tx, req, ctx); if (latch) await latch; },
+  };
+  /** 시험 전용(수정 2 TP5103-01) — 원본 복구(move_revert)를 이 횟수만큼 잠시 실패(503)시킨다 */
+  let revertFails = 0;
+  const flakyRevert: BatchKindHandler = {
+    ...moveRevertKind,
+    async prepare() { if (revertFails > 0) { revertFails--; throw new BatchError('unavailable', {}, '시험 — 복구 잠시 실패'); } return undefined; },
   };
   const open = async (areaId: string, who = 'mod') => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok[who] }); clients.push(c); return c; };
   const lastSeq = async (areaId: string) => Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1 and ver = 1`, [areaId]))[0]!.s ?? 0);
@@ -75,7 +81,7 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     w = await startWorld();
     secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-5103-')), 'secret');
     writeFileSync(secretFile, `${SECRET}\n`);
-    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '8000', COLLAB_CHECK_NEW_REFS: '1' }), () => undefined, { kinds: [latchedIn] });
+    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '8000', COLLAB_CHECK_NEW_REFS: '1' }), () => undefined, { kinds: [latchedIn, flakyRevert] });
   }, 300_000);
   afterAll(async () => {
     for (const c of clients) c.destroy();
@@ -238,6 +244,97 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     expect(String(r.body!.message)).toMatch(/^other_system/);
     expect(await lastSeq(src)).toBe(before);
     expect(await count('model.change_batches', `area_id = any($1::uuid[])`, [[src, fin]])).toBe(0);
+  });
+
+  /* ---------- 수정 2(재리뷰 1 TP5103-01 · 06) ---------- */
+  const verRev = async (area: string) => Number((await w.sql<{ rev: string }>(`select rev from model.model_versions where area_id = $1 and ver = 1`, [area]))[0]!.rev);
+  const moveRows = (area: string) => count('model.change_batches', `kind = 'move' and area_id = $1`, [area]);
+  /** 서버 문서(접속자 쪽 사본이 아니라 collab이 가진 문서)에서 엔터티가 살아 있는가 */
+  const srvLive = (area: string) => isLive(entitiesMap(srv.ctls.get(docName(area, 1))!.document).get('e-cust'));
+
+  it('[ERD-06] TP5103-01 복구가 3번 모두 503이면 미완료 복구로 남고(빼기 행만 · 막기 유지 — 되살리는 편집 reject moving) collab 주기 처리가 이어서 원본을 되살린다', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src, 'mod2');
+    const b = await open(src);
+    beforeIn = async () => { await freeze(tgt, `k-tgt-${n}`); };
+    revertFails = 3;
+    let r;
+    try {
+      r = await post(await moveBody(src, tgt));
+    } finally {
+      beforeIn = null;
+      revertFails = 0;
+    }
+    expect(r.status, JSON.stringify(r.body)).toBe(423);
+    expect(r.body).toMatchObject({ code: 'locked', step: 'in', reverted: false });
+    expect(await moveRows(src)).toBe(1); // 빼기 행 = 미완료 복구 기록(이동 키 · 원본 영역 · 판 · 묶음 id)
+    expect(srvLive(src)).toBe(false);
+    // 복구 전 — 그 엔터티를 되살리는 편집은 막힌다(막기 기한이 지나도 — 단위 시험 keep)
+    b.doc.transact(() => { entitiesMap(b.doc).get('e-cust')!.delete('del'); });
+    await waitFor(() => b.of('reject').some((x) => x.reason === 'moving'), 10_000, '복구 전 편집 거부');
+    expect(srvLive(src)).toBe(false);
+    const res = await srv.moveRecovery.sweep(0);
+    expect(res.failed).toBe(0);
+    expect(res.recovered).toBeGreaterThanOrEqual(1);
+    await waitFor(() => isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본 되살림');
+    expect(srvLive(src)).toBe(true);
+    expect(isLive(relationsMap(a.doc).get('r-co'))).toBe(true);
+    expect(await moveRows(src)).toBe(2); // 빼기 + 되돌리기
+    expect(await moveRows(tgt)).toBe(0);
+    await waitFor(() => a.of('moving').some((m) => !m.on), 10_000, '이동 막기 풂');
+    expect((await srv.moveRecovery.sweep(0)).found).toBe(0);
+  });
+
+  it('[ERD-06] TP5103-01 권한이 회수된 실행자의 같은 키 재요청 — 권한 검사 전에 미완료 복구를 이어서 하고 원래 실패(403 · step in · reverted) · 새 이동은 여전히 403', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src, 'mod2');
+    const body = await moveBody(src, tgt);
+    beforeIn = () => bumpRev(1).then(() => undefined);
+    revertFails = 3;
+    let r1, r2, r3;
+    try {
+      r1 = await post(body);
+      expect(r1.status, JSON.stringify(r1.body)).toBe(403);
+      expect(r1.body).toMatchObject({ code: 'revoked', step: 'in', reverted: false });
+      expect(await moveRows(src)).toBe(1);
+      expect(isLive(entitiesMap(a.doc).get('e-cust'))).toBe(false);
+      r2 = await post(body);
+      r3 = await post({ ...body, requestKey: `api-${++n}`, from: { ...body.from, baseSeq: await lastSeq(src) } });
+    } finally {
+      beforeIn = null;
+      revertFails = 0;
+      await bumpRev(-1);
+    }
+    expect(r2.status, JSON.stringify(r2.body)).toBe(403);
+    expect(r2.body).toMatchObject({ code: 'revoked', step: 'in', reverted: true });
+    await waitFor(() => isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본 되살림');
+    expect(isLive(relationsMap(a.doc).get('r-co'))).toBe(true);
+    expect(r3.status, JSON.stringify(r3.body)).toBe(403); // 새 이동은 권한 검사(빼기 403)
+    expect(r3.body).toMatchObject({ step: 'out' });
+    expect(await moveRows(src)).toBe(2);
+    expect(await moveRows(tgt)).toBe(0);
+  });
+
+  it('[ERD-06] TP5103-06 판 고정 중 복구가 커밋되면 같은 트랜잭션에서 원본 버전 rev가 오른다(api 고정 기록 · 확정 신청 커밋의 rev 대조 → 409) — 고정이 없던 복구는 rev 그대로', async () => {
+    const { src, tgt } = await pair();
+    const s0 = await verRev(src), t0 = await verRev(tgt);
+    beforeIn = async () => { await freeze(src, `k-src-${n}`); await freeze(tgt, `k-tgt-${n}`); };
+    const r = await post(await moveBody(src, tgt));
+    beforeIn = null;
+    expect(r.status, JSON.stringify(r.body)).toBe(423);
+    expect(r.body).toMatchObject({ step: 'in', reverted: true });
+    expect(await verRev(src)).toBe(s0 + 1);
+    expect(await verRev(tgt)).toBe(t0);
+    const [au] = await w.sql<{ after: Record<string, unknown> }>(`select after from audit.events where after->>'move' = 'revert' and after->>'changeBatchId' = (select id::text from model.change_batches where area_id = $1 and request_key like '%:revert')`, [src]);
+    expect(au?.after).toMatchObject({ freezeVoided: true });
+    // 고정이 없던 원본의 복구는 rev를 바꾸지 않는다
+    const p2 = await pair();
+    const s2 = await verRev(p2.src);
+    beforeIn = async () => { await freeze(p2.tgt, `k-tgt2-${n}`); };
+    const r2 = await post(await moveBody(p2.src, p2.tgt));
+    beforeIn = null;
+    expect(r2.body).toMatchObject({ reverted: true });
+    expect(await verRev(p2.src)).toBe(s2);
   });
 
   /** 확정본 v1이 있는 원본 영역(엔터티 e-src) */

@@ -1,0 +1,241 @@
+// 미완료 영역 이동의 원본 복구 — 이어서 처리(T-P5-103 수정 2 · 재리뷰 1 TP5103-01).
+// 저장: 새 표 없이 빼기 묶음 행(change_batches kind move · request_key move:<이동 키>:out — 원본 영역 · 판 · 묶음 id · 실행자 · 본문 지문)이 근거다.
+//   그 이동 키의 넣기(:in) · 되돌리기(:revert) 행이 없고 원본 버전이 편집 중이면 ‘미완료 복구’. 빼기와 같은 트랜잭션에서 남으므로 복구 직전 DB가 끊기거나
+//   collab이 멈춰도 기록이 빠지지 않는다(실패 뒤 따로 적는 표시는 바로 그 실패 — DB 503 — 때문에 못 남길 수 있다).
+// 처리: ① 같은 키 재요청(move-run.ts — 실행자 권한 검사 전) ② 주기 처리(sweep — 시작 때 · COLLAB_MOVE_RECOVER_MS마다, 빼기 뒤 COLLAB_MOVE_RECOVER_AGE_MS가 지난 것)
+//   ③ 원본 문서를 적재할 때(onOpen). 이 프로세스가 처리 중인 이동(begin)은 건너뛴다. 넣기와 되돌리기는 같은 시스템 행 잠금(tx.ts) 아래 서로의 행을 보고 하나만 커밋된다.
+// 복구가 끝나기 전에는 원본 엔터티의 이동 막기를 기한 없이 붙든다(MoveHolds.keep) — 되돌리기 커밋(move_revert moveHold release)으로만 풀린다.
+import * as Y from 'yjs';
+import { sql, type SQL } from 'drizzle-orm';
+import {
+  BATCH_HTTP, attrsOf, docName, entitiesMap, isLive, moveRequestKey, relationsMap, MOVE_REQUEST_KEY_PREFIX,
+  type BatchRequest, type MoveRevertPayload,
+} from '@neodb/model-doc';
+import type { DbTx } from '@neodb/db';
+import type { RpcReply } from '../rpc/server.js';
+import { judgeMoveActorDb } from './kinds/move.js';
+import { rowsOf } from './kinds/shared.js';
+import { notifyMoveHold, readExtraDocs, runBatch, type BatchDeps, type MoveRecoveryPort, type PendingMove, type RecoverOutcome } from './run.js';
+
+export { freezeVoidSql } from './tx.js';
+export type { PendingMove, RecoverOutcome } from './run.js';
+
+/** 원본 되돌리기 시도 횟수 — 잠시 실패(503)면 다시(runMove · 이어서 처리 공통) */
+export const REVERT_TRIES = 3;
+
+const OUT_SUFFIX = ':out';
+
+export interface PendingFilter { moveKey?: string; areaId?: string; ver?: number; olderThanMs?: number }
+
+/** 미완료 복구 조회 — 빼기 행이 있고 넣기 · 되돌리기 행이 없으며 원본 버전이 편집 중(확정 · 결재 중이면 되돌리기도 423이라 대상이 아니다) */
+export function pendingMovesSql(f: PendingFilter): SQL {
+  const conds: SQL[] = [
+    sql`o.kind = 'move'`,
+    sql.raw(`o.request_key like '${MOVE_REQUEST_KEY_PREFIX}%${OUT_SUFFIX}'`),
+    sql`v.state = 'edit'`,
+    sql`not exists (select 1 from model.change_batches x where x.request_key in (left(o.request_key, -3) || 'in', left(o.request_key, -3) || 'revert'))`,
+  ];
+  if (f.moveKey !== undefined) conds.push(sql`o.request_key = ${moveRequestKey('move_out', f.moveKey)}`);
+  if (f.areaId !== undefined) conds.push(sql`o.area_id = ${f.areaId} and o.ver = ${f.ver ?? 0}`);
+  if (f.olderThanMs !== undefined) conds.push(sql`o.at <= now() - ${f.olderThanMs}::int * interval '1 millisecond'`);
+  return sql`select o.id, o.area_id, o.ver, o.by, u.name as by_name, o.file_hash, o.request_key, o.at
+    from model.change_batches o join model.model_versions v on v.area_id = o.area_id and v.ver = o.ver left join iam.users u on u.id = o.by
+    where ${sql.join(conds, sql` and `)} order by o.at limit 100`;
+}
+
+type PendingRow = { id: string; area_id: string; ver: number | string; by: string; by_name: string | null; file_hash: string | null; request_key: string; at: Date | string };
+const pendingOf = (r: PendingRow): PendingMove => ({
+  moveKey: r.request_key.slice(MOVE_REQUEST_KEY_PREFIX.length, -OUT_SUFFIX.length), areaId: r.area_id, ver: Number(r.ver), outBatchId: r.id,
+  by: r.by, ...(r.by_name ? { byName: r.by_name } : {}), fp: r.file_hash, at: new Date(r.at),
+});
+
+/** 빼기 묶음(grp)으로 뺀 엔터티와 막을 키(엔터티 · 살아 있는 속성 · 같은 묶음으로 뺀 관계) — 없으면 null */
+export function movedOutOf(doc: Y.Doc, outBatchId: string): { entity: string; name: string; keys: string[] } | null {
+  const grpOf = (m: unknown): string | null => (m instanceof Y.Map ? ((m.get('del') as { grp?: string } | undefined)?.grp ?? null) : null);
+  let found: { entity: string; name: string; keys: string[] } | null = null;
+  entitiesMap(doc).forEach((e, id) => {
+    if (found || grpOf(e) !== outBatchId) return;
+    const keys = [id];
+    attrsOf(doc, id)?.forEach((a, aid) => { if (isLive(a)) keys.push(aid); });
+    relationsMap(doc).forEach((r, rid) => { if (grpOf(r) === outBatchId) keys.push(rid); });
+    found = { entity: id, name: String((e as Y.Map<unknown>).get('name') ?? id), keys };
+  });
+  return found;
+}
+
+type Step = typeof runBatch;
+type Verdict = 'revoked' | 'forbidden' | null;
+
+export interface MoveRecoveryOptions {
+  run?: Step;
+  query?: (f: PendingFilter) => Promise<PendingMove[]>;
+  judge?: (areaId: string, actor: BatchRequest['actor']) => Promise<Verdict>;
+  /** 원본 문서(적재한 상태의 복제)와 그 시스템 코드 — 영역 · 판이 없으면 null */
+  readDoc?: (areaId: string, ver: number) => Promise<{ doc: Y.Doc; systemCode: string } | null>;
+  now?: () => number;
+}
+
+export type SweepResult = { found: number; recovered: number; failed: number };
+
+export class MoveRecovery implements MoveRecoveryPort {
+  private readonly run: Step;
+  private readonly query: (f: PendingFilter) => Promise<PendingMove[]>;
+  private readonly judgeFn: (areaId: string, actor: BatchRequest['actor']) => Promise<Verdict>;
+  private readonly readDoc: (areaId: string, ver: number) => Promise<{ doc: Y.Doc; systemCode: string } | null>;
+  private readonly busy = new Map<string, number>();
+  private readonly inflight = new Map<string, Promise<RecoverOutcome>>();
+  private sweeping: Promise<SweepResult> | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(private readonly deps: BatchDeps, o: MoveRecoveryOptions = {}) {
+    this.run = o.run ?? runBatch;
+    this.query = o.query ?? (async (f) => rowsOf<PendingRow>(await deps.store.db.execute(pendingMovesSql(f))).map(pendingOf));
+    this.judgeFn = o.judge ?? ((areaId, actor) => judgeMoveActorDb(deps.store.db as unknown as DbTx, areaId, actor));
+    this.readDoc = o.readDoc ?? (async (areaId, ver) => {
+      const t = await deps.store.readTarget(areaId, ver);
+      if (!t) return null;
+      const doc = (await readExtraDocs(deps, [{ areaId, ver }])).get(docName(areaId, ver));
+      return doc ? { doc, systemCode: t.systemCode } : null;
+    });
+  }
+
+  begin(moveKey: string): () => void {
+    this.busy.set(moveKey, (this.busy.get(moveKey) ?? 0) + 1);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const n = (this.busy.get(moveKey) ?? 1) - 1;
+      if (n <= 0) this.busy.delete(moveKey); else this.busy.set(moveKey, n);
+    };
+  }
+
+  active(moveKey: string): boolean { return this.busy.has(moveKey); }
+
+  async pending(moveKey: string): Promise<PendingMove | null> {
+    return (await this.query({ moveKey }))[0] ?? null;
+  }
+
+  judge(areaId: string, actor: BatchRequest['actor']): Promise<Verdict> { return this.judgeFn(areaId, actor); }
+
+  keep(moveKey: string): void { this.deps.moveHolds?.keep(moveKey); }
+
+  /** 시스템 복구를 이어서 한다 — 같은 이동 키는 하나만 돈다 */
+  recover(p: PendingMove): Promise<RecoverOutcome> {
+    const cur = this.inflight.get(p.moveKey);
+    if (cur) return cur;
+    const job = this.doRecover(p).finally(() => this.inflight.delete(p.moveKey));
+    this.inflight.set(p.moveKey, job);
+    return job;
+  }
+
+  private release(moveKey: string): void {
+    if (this.deps.moveHolds) notifyMoveHold(this.deps, this.deps.moveHolds.release(moveKey));
+  }
+
+  private async doRecover(p: PendingMove): Promise<RecoverOutcome> {
+    const tag = `[collab] 이동 ${p.moveKey} 복구`;
+    let src: { doc: Y.Doc; systemCode: string } | null;
+    try {
+      src = await this.readDoc(p.areaId, p.ver);
+    } catch (e) {
+      this.keep(p.moveKey);
+      this.deps.log(`${tag} — 원본 문서를 읽지 못함(${(e as Error).message}) · 다음에 이어서`);
+      return 'failed';
+    }
+    if (!src) { this.deps.log(`${tag} — 원본 영역 · 판이 없음`); return 'failed'; }
+    const out = movedOutOf(src.doc, p.outBatchId);
+    if (!out) {
+      this.release(p.moveKey);
+      this.deps.log(`${tag} — 원본 문서에 묶음 ${p.outBatchId}로 뺀 엔터티가 없음`);
+      return 'gone';
+    }
+    // 복구가 끝나기 전에는 막기를 풀지 않는다(재시작 뒤라 막기가 없으면 원본에 새로 건다)
+    const holds = this.deps.moveHolds;
+    if (holds) {
+      if (!holds.has(p.moveKey)) notifyMoveHold(this.deps, holds.hold(p.moveKey, [{ name: docName(p.areaId, p.ver), entity: out.entity, keys: out.keys }]));
+      holds.keep(p.moveKey);
+    }
+    const payload: MoveRevertPayload = { moveKey: p.moveKey, entityId: out.entity, outBatchId: p.outBatchId };
+    const req: BatchRequest<MoveRevertPayload> = {
+      kind: 'move_revert', requestKey: moveRequestKey('move_revert', p.moveKey), baseSeq: 0, expect: { importBatchId: null, importBatchRev: null },
+      actor: { id: p.by, name: p.byName ?? p.by, sessRev: 0 }, origin: { ip: null, ua: null, requestId: null },
+      audit: {
+        act: '엔터티 영역 이동 복구', kind: 'work', target: out.name, why: '미완료 영역 이동의 원본 되돌리기(collab 시스템 복구 — 이어서 처리)', sysCode: src.systemCode,
+        before: null, after: { side: 'source', step: 'revert', recovery: true, moveKey: p.moveKey },
+      },
+      payload,
+    };
+    let rv: RpcReply = { status: BATCH_HTTP.unavailable, body: { code: 'unavailable' } };
+    for (let i = 0; i < REVERT_TRIES; i++) {
+      try {
+        rv = await this.run(this.deps, p.areaId, p.ver, req, null);
+      } catch (e) {
+        rv = { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: (e as Error).message } };
+      }
+      if (rv.status !== BATCH_HTTP.unavailable) break;
+    }
+    if (rv.status === 200) {
+      this.release(p.moveKey);
+      this.deps.log(`${tag} — 원본 되살림`);
+      return 'recovered';
+    }
+    if (rv.status === BATCH_HTTP.stale) {
+      // 그사이 넣기 · 되돌리기가 커밋됐을 수 있다 — 다시 조회해 끝났으면 할 일 없음
+      const still = await this.pending(p.moveKey).catch(() => undefined);
+      if (still === null) { this.release(p.moveKey); this.deps.log(`${tag} — 이미 끝남`); return 'resolved'; }
+    }
+    this.deps.log(`${tag} — 실패(${rv.status}) · 막기 유지 · 다음에 이어서`);
+    return 'failed';
+  }
+
+  private async recoverAll(rows: readonly PendingMove[]): Promise<SweepResult> {
+    const res: SweepResult = { found: rows.length, recovered: 0, failed: 0 };
+    for (const p of rows) {
+      if (this.deps.isShuttingDown?.()) break;
+      if (this.active(p.moveKey)) continue;
+      const r = await this.recover(p);
+      if (r === 'recovered') res.recovered++;
+      else if (r === 'failed') res.failed++;
+    }
+    return res;
+  }
+
+  /** 주기 처리 — 빼기 뒤 ageMs(기본 COLLAB_MOVE_RECOVER_AGE_MS)가 지난 미완료 복구. 겹쳐 부르면 진행 중인 것의 결과 */
+  sweep(ageMs: number = this.deps.cfg.moveRecoverAgeMs): Promise<SweepResult> {
+    if (this.sweeping) return this.sweeping;
+    const job = (async () => {
+      try {
+        return await this.recoverAll(await this.query({ olderThanMs: ageMs }));
+      } catch (e) {
+        this.deps.log(`[collab] 이동 복구 주기 처리 실패 — ${(e as Error).message}`);
+        return { found: 0, recovered: 0, failed: 0 };
+      }
+    })().finally(() => { this.sweeping = null; });
+    this.sweeping = job;
+    return job;
+  }
+
+  /** 원본 문서를 적재할 때 — 그 영역 · 판의 미완료 복구(이 프로세스가 처리 중인 이동 제외)를 막고 이어서 처리 */
+  async onOpen(areaId: string, ver: number): Promise<SweepResult> {
+    try {
+      return await this.recoverAll(await this.query({ areaId, ver }));
+    } catch (e) {
+      this.deps.log(`[collab] 이동 복구(문서 열기 ${docName(areaId, ver)}) 실패 — ${(e as Error).message}`);
+      return { found: 0, recovered: 0, failed: 0 };
+    }
+  }
+
+  /** 시작 때 한 번 + intervalMs마다 */
+  start(intervalMs: number): void {
+    if (this.timer) return;
+    void this.sweep();
+    this.timer = setInterval(() => { void this.sweep(); }, intervalMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}

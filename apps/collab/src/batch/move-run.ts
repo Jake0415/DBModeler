@@ -10,6 +10,7 @@ import {
   type BatchReply, type BatchRequest, type MoveFailure, type MoveInPayload, type MoveOutPayload, type MoveReply, type MoveRequest, type MoveRevertPayload,
 } from '@neodb/model-doc';
 import type { RpcReply, RpcRoute } from '../rpc/server.js';
+import { REVERT_TRIES } from './move-recover.js';
 import { runBatch, type BatchDeps } from './run.js';
 
 /** api 요청 키 → 단계 묶음의 이동 키(형식 [0-9a-f]{32}) */
@@ -23,9 +24,6 @@ export function moveFingerprint(m: Pick<MoveRequest, 'from' | 'to' | 'entityId' 
   const canon = JSON.stringify([m.from.areaId, m.from.ver, m.from.baseSeq, m.to.areaId, m.to.ver, m.entityId, m.actor.id]);
   return createHash('sha256').update(canon).digest('hex');
 }
-
-/** (수정 1 TP5103-01) 원본 되돌리기 시도 횟수 — 잠시 실패(503)면 다시. 되돌리기 전에는 이동 막기를 풀지 않는다(막기는 되돌리기 커밋 뒤에만 풂) */
-const REVERT_TRIES = 3;
 
 type Step = typeof runBatch;
 
@@ -48,6 +46,40 @@ export async function runMove(deps: BatchDeps, body: unknown, requestId: string 
   if (m.from.areaId === m.to.areaId) return { status: BATCH_HTTP.bad_request, body: { code: 'bad_request', message: 'same_area — 같은 업무 영역으로는 옮길 수 없습니다' } };
   const key = moveKeyFor(m.requestKey);
   const fp = moveFingerprint(m);
+  const rec = deps.moveRecovery;
+  const end = rec?.begin(key);
+  try {
+    return await moveSteps(deps, m, key, fp, requestId, run);
+  } finally {
+    end?.();
+  }
+}
+
+async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: string, requestId: string | null, run: Step): Promise<RpcReply> {
+  const rec = deps.moveRecovery;
+  if (rec) {
+    // (수정 2 TP5103-01) 같은 키 재요청 — 실행자 권한 검사(빼기 재응답의 403)보다 먼저 미완료 복구를 본다. 같은 요청(원본 · 실행자 · 본문 지문)이고
+    // 실행자가 이제 거부되면 시스템 복구를 이어서 한 뒤 원래 실패(넣기 단계 — 거부 이유)를 돌려준다. 문서를 원래대로 돌리기만 하므로 권한 우회가 아니다(새 이동은 여전히 403).
+    // 권한이 그대로면 보통 흐름(빼기 재응답 → 넣기 다시 → 실패면 복구). 조회가 실패하면 503 — 복구를 건너뛴 403으로 끝내지 않는다
+    let p;
+    try {
+      p = await rec.pending(key);
+    } catch (e) {
+      deps.log(`[collab] 이동 ${key} — 미완료 복구 조회 실패: ${(e as Error).message}`);
+      return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '이동 상태를 확인할 수 없습니다 — 다시 시도', step: 'out', reverted: false } };
+    }
+    if (p && p.areaId === m.from.areaId && p.ver === m.from.ver && p.by === m.actor.id && p.fp === fp) {
+      const verdict = await rec.judge(m.from.areaId, m.actor).catch(() => 'unavailable' as const);
+      if (verdict === 'unavailable') return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '실행자를 다시 판정할 수 없습니다 — 다시 시도', step: 'out', reverted: false } };
+      if (verdict) {
+        const r = await rec.recover(p);
+        if (r !== 'resolved') {
+          deps.log(`[collab] 이동 ${key} — 재요청(실행자 ${verdict}) → 미완료 복구 ${r}`);
+          return { status: BATCH_HTTP[verdict], body: { code: verdict, message: '실행자 권한이 바뀌어 이동을 끝내지 못했습니다', step: 'in', reverted: r === 'recovered' || r === 'gone' } };
+        }
+      }
+    }
+  }
   const outP: MoveOutPayload = { moveKey: key, entityId: m.entityId, target: { areaId: m.to.areaId, ver: m.to.ver }, fp };
   const out = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_out', m.from.baseSeq, outP, 'source'), requestId);
   if (out.status !== 200) return failOf(out, { step: 'out', reverted: false });
@@ -65,7 +97,12 @@ export async function runMove(deps: BatchDeps, body: unknown, requestId: string 
     if (rv.status === 200) { deps.log(`[collab] 이동 ${key} — 대상 실패(${inn.status}) → 원본 되돌림`); return failOf(inn, { step: 'in', reverted: true }); }
     // 되돌리기가 stale = 대상 넣기가 이미 커밋됐다(결과 불명 뒤) — 같은 키로 재응답을 받는다
     if (rv.status === BATCH_HTTP.stale) inn = await sendIn();
-    if (inn.status !== 200) { deps.log(`[collab] 이동 ${key} — 대상 실패 · 원본 되돌리기 실패(${rv.status})`); return failOf(inn, { step: 'in', reverted: false }); }
+    if (inn.status !== 200) {
+      // (수정 2 TP5103-01) 미완료 복구로 남는다(빼기 행이 근거) — 막기를 기한 없이 붙들고, 같은 키 재요청 · 주기 처리 · 문서 열기가 이어서 되살린다
+      rec?.keep(key);
+      deps.log(`[collab] 이동 ${key} — 대상 실패 · 원본 되돌리기 실패(${rv.status}) → 미완료 복구로 남김(이어서 처리)`);
+      return failOf(inn, { step: 'in', reverted: false });
+    }
   }
   const inR = parseBatchReply(inn.body) as BatchReply;
   const reply: MoveReply = { entityId: inR.createdIds[0] ?? m.entityId, out: outR, in: inR, replayed: outR.replayed && inR.replayed };

@@ -28,6 +28,14 @@ export function judgeBatchActor(user: UserRow | null, sessRev: number, systemCod
   return canUser(rulesCtx(today), toActor(user), 'model.edit', { system: systemCode }) ? null : 'forbidden';
 }
 
+/**
+ * (수정 2 TP5103-06 · §13.1) 판 고정 중 시스템 복구가 문서를 바꾸면 그 고정은 더는 문서를 대표하지 않는다 — 같은 트랜잭션에서 버전 rev를 올려 고정을 무효화한다.
+ * api는 고정 기록(recordFreeze — rev = expectedRev 조건)과 확정 신청 커밋(commitSubmit — rev 대조)에서 rev가 다르면 409 CONFLICT_STALE_REVISION으로 멈추고
+ * 고정을 푼다(다시 고정 = 다시 신청). 고정 칸을 직접 비우지 않는다 — 비우면 api 해제(키 조건)와 다른 사용자의 새 고정 사이에 틈이 생긴다.
+ */
+export const freezeVoidSql = (areaId: string, ver: number) =>
+  sql`update model.model_versions set rev = rev + 1, updated_at = now() where area_id = ${areaId} and ver = ${ver}`;
+
 export interface BatchTxInput {
   db: Db;
   areaId: string;
@@ -51,6 +59,8 @@ export interface BatchTxInput {
   now?: () => number;
   /** 정상 종료 기한을 넘겨 묶음을 취소한다(TP2403b-08) — 단계 사이에 보고 되돌린다 */
   signal?: AbortSignal;
+  /** (TP5103-06) 문서 메모리 고정 중(collab pin 뒤 · api 고정 칸 기록 전 포함) — 시스템 복구면 DB 칸이 비어 있어도 고정을 무효화한다 */
+  memFrozen?: boolean;
 }
 
 export type BatchTxResult = { kind: 'done' } | { kind: 'replayed'; reply: BatchReply };
@@ -158,6 +168,9 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     // 업무 상태 → 감사(같은 트랜잭션 — §13.5)
     await step();
     await o.handler.businessTx(tx, req, { ...o.ctx, seqFrom: o.seq, seqTo: o.seq });
+    // (TP5103-06) 고정을 넘어 커밋하는 시스템 복구 — 같은 트랜잭션에서 고정 무효화(rev + 1)
+    const freezeVoided = !!o.handler.systemRecovery && (v.frozen || !!o.memFrozen);
+    if (freezeVoided) await tx.execute(freezeVoidSql(areaId, ver));
     // 문서를 바꾸지 않은 묶음(대상이 모두 건너뛰어짐 — applied 0)은 작성 상태를 건드리지 않는다: 작업 완료를 풀지 않고 그 감사 · outbox도 없다(TP3013-04)
     const wrote = o.keys.length > 0 || (o.built.applied ?? 0) > 0;
     if (wrote) try {
@@ -177,7 +190,7 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
         actor: { id: req.actor.id, name: req.actor.name }, ip: req.origin.ip, kind: req.audit.kind === 'admin' ? 'admin' : 'work',
         act: req.audit.act, target: req.audit.target, why: req.audit.why, sysCode: req.audit.sysCode,
         before: (req.audit.before ?? null) as AuditJsonObject | null,
-        after: { ...(req.audit.after ?? {}), ...(o.built.auditAfter ?? {}), changeBatchId: o.ctx.changeBatchId, seqFrom: o.seq, seqTo: o.seq, ...(req.origin.requestId ? { requestId: req.origin.requestId } : {}) } as AuditJsonObject,
+        after: { ...(req.audit.after ?? {}), ...(o.built.auditAfter ?? {}), ...(freezeVoided ? { freezeVoided: true } : {}), changeBatchId: o.ctx.changeBatchId, seqFrom: o.seq, seqTo: o.seq, ...(req.origin.requestId ? { requestId: req.origin.requestId } : {}) } as AuditJsonObject,
       });
     } catch (e) {
       throw new BatchError('audit_failed', {}, `감사 넣기 실패 — ${(e as Error).message}`);

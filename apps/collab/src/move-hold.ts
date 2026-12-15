@@ -63,6 +63,18 @@ export class MoveHolds {
     return h.docs.map((d) => ({ name: d.name, entity: d.entity, on: false, moveKey }));
   }
 
+  /**
+   * (수정 2 TP5103-01) 원본 복구가 끝나지 않은 이동 — 기한 없이 붙든다(복구 move_revert 커밋 · release로만 풀림). 막기가 없으면 false
+   */
+  keep(moveKey: string): boolean {
+    const h = this.holds.get(moveKey);
+    if (!h) return false;
+    h.until = Number.POSITIVE_INFINITY;
+    return true;
+  }
+
+  has(moveKey: string): boolean { return this.holds.has(moveKey); }
+
   /** 기한이 지난 막기를 푼다 — 알릴 변화(off) */
   expire(): MoveHoldChange[] {
     const t = this.now();

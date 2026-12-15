@@ -28,6 +28,7 @@ import { stopBatches } from './batch/shutdown.js';
 import { defaultBatchKinds } from './batch/kinds/index.js';
 import { notifyMoveHold } from './batch/run.js';
 import { moveRoute } from './batch/move-run.js';
+import { MoveRecovery } from './batch/move-recover.js';
 import { MoveHolds } from './move-hold.js';
 import type { BatchKindHandler } from './batch/types.js';
 import { readSecrets, startRpc, type RpcServer } from './rpc/server.js';
@@ -70,6 +71,8 @@ export interface CollabServer {
   /** 확정 신청 고정 · 버전 상태 반응 · 만료 정리(T-P2-602c) */
   freeze: FreezeService;
   stateListener: StateListener;
+  /** 미완료 영역 이동 원본 복구(T-P5-103 수정 2 TP5103-01) — 주기 처리 · 문서 열기 · 같은 키 재요청 */
+  moveRecovery: MoveRecovery;
 }
 
 export interface CollabOptions {
@@ -157,6 +160,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   const moveHolds = new MoveHolds(cfg.moveHoldMs);
   const moveTimer = setInterval(() => notifyMoveHold({ ctls }, moveHolds.expire()), Math.min(5_000, cfg.moveHoldMs));
   moveTimer.unref?.();
+  /** (수정 2 TP5103-01) 미완료 이동 원본 복구 — 묶음 종류 등록표가 정해진 뒤(RPC 시작 전) 만든다 */
+  let moveRecovery: MoveRecovery | null = null;
 
   /**
    * 등록 전 재판정(수정 2 TP2403-R1-02 · 수정 3) — onAuthenticate 안에서 문서를 먼저 적재한 **뒤** 세션 유효성과 사용자 권한(회수 rev · 중지 · 기한 · 역할 · 담당)을
@@ -448,7 +453,11 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
 
     async afterLoadDocument({ documentName, document }) {
       const ctl = ctls.get(documentName);
-      if (ctl && ctl.document === document) ctl.attach();
+      if (ctl && ctl.document === document) {
+        ctl.attach();
+        // 원본 문서를 열 때 그 영역 · 판의 미완료 이동 복구를 막고 이어서 처리(TP5103-01 — 적재를 기다리게 하지 않는다)
+        if (moveRecovery && !shuttingDown) void moveRecovery.onOpen(ctl.areaId, ctl.ver);
+      }
     },
 
     async connected({ connection, documentName, context }) {
@@ -703,17 +712,20 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   // ── 내부 RPC(T-P2-403b 묶음 적용 · 602c freeze가 같은 서버에 경로를 더한다) ──
   const kinds = defaultBatchKinds();
   for (const k of opts.kinds ?? []) kinds.set(k.kind, k);
+  const recovery = new MoveRecovery({ ...edits, kinds, moveHolds });
+  moveRecovery = recovery;
   // 비밀 파일이 없으면 RPC를 띄우지 않는다(infra 98 · 211 — 운영 설정 누락을 숨기지 않음: /healthz rpc false + 로그). 편집 연결은 그대로
   if (readSecrets(cfg.rpcSecretFile).length === 0) {
     log(`[collab] 내부 RPC 비밀 파일을 읽을 수 없습니다(${cfg.rpcSecretFile}) — 내부 RPC(묶음 적용 · 확정 신청 고정)를 띄우지 않습니다`);
   } else {
     rpc = await startRpc({
       host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
-      routes: [batchRoute({ ...edits, kinds, moveHolds }), moveRoute({ ...edits, kinds, moveHolds }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
+      routes: [batchRoute({ ...edits, kinds, moveHolds }), moveRoute({ ...edits, kinds, moveHolds, moveRecovery: recovery }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
     });
     log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
   }
   freeze.startSweeper();
+  recovery.start(cfg.moveRecoverMs);
 
   async function shutdown(): Promise<{ unsaved: number; ms: number }> {
     const t0 = Date.now();
@@ -722,6 +734,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     shuttingDown = true;
     clearInterval(sessionTimer);
     clearInterval(moveTimer);
+    recovery.stop();
     // 새 묶음은 503, 진행 중인 묶음은 끝내거나(커밋 · 반영) 되돌린 뒤 저장 흐름을 비운다(TP2403b-08).
     // 종료 기한 안에 끝나지 않으면 취소 신호로 되돌리고, 되돌림(또는 커밋 · 반영)이 확인될 때까지 기다린 뒤에만 문서 · 풀을 정리한다.
     // 취소 뒤 남는 일은 묶음 기한(문장마다 statement_timeout = 남은 시간) · 적재 기한 안에서 끝난다 — 그 합에 여유를 더한 만큼만 기다린다(멈춤 방지).
@@ -750,7 +763,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     return { unsaved, ms: Date.now() - t0 };
   }
 
-  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown, rpc, rpcUrl: rpc ? `http://127.0.0.1:${rpc.port}` : null, freeze, stateListener };
+  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown, rpc, rpcUrl: rpc ? `http://127.0.0.1:${rpc.port}` : null, freeze, stateListener, moveRecovery: recovery };
 }
 
 const TIMED_OUT = Symbol('timed-out');

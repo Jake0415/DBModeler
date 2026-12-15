@@ -37,7 +37,28 @@ export interface BatchDeps {
   runTx?: typeof runBatchTx;
   /** T-P5-103 영역 이동 중 막기(없으면 이동 묶음도 막기 없이 돈다 — 시험용) */
   moveHolds?: MoveHolds;
+  /** (수정 2 TP5103-01) 미완료 원본 복구 — 같은 키 재요청 · 복구 실패 붙들기(move-recover.ts). 없으면 이어서 처리하지 않는다(시험용) */
+  moveRecovery?: MoveRecoveryPort;
 }
+
+/** runMove가 쓰는 미완료 복구 포트(move-recover.ts MoveRecovery가 구현) */
+export interface MoveRecoveryPort {
+  /** 이 이동을 이 프로세스가 처리 중 — 주기 처리 · 문서 열기가 건너뛴다. 돌려준 함수로 끝 */
+  begin(moveKey: string): () => void;
+  /** 이 이동 키의 미완료 복구(빼기 커밋 · 넣기 · 되돌리기 없음 · 원본 편집 중) — 없으면 null */
+  pending(moveKey: string): Promise<PendingMove | null>;
+  /** 실행자 재판정(원본 영역의 시스템 기준) — 통과면 null */
+  judge(areaId: string, actor: BatchRequest['actor']): Promise<'revoked' | 'forbidden' | null>;
+  /** 시스템 복구를 이어서 한다 */
+  recover(p: PendingMove): Promise<RecoverOutcome>;
+  /** 복구 실패 — 원본 막기를 기한 없이 붙든다 */
+  keep(moveKey: string): void;
+}
+
+/** 미완료 복구 기록 — 근거는 빼기 묶음 행(change_batches kind move · request_key move:<이동 키>:out) */
+export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date }
+/** recovered = 되살림 · resolved = 그사이 넣기 · 되돌리기가 커밋됨(할 일 없음) · gone = 문서에 그 묶음으로 뺀 엔터티 없음 · failed = 다시 실패(막기 유지) */
+export type RecoverOutcome = 'recovered' | 'resolved' | 'gone' | 'failed';
 
 /** (T-P5-103) 커밋 뒤 이동 막기 등록 · 해제 + 그 문서 접속자에게 moving 알림 */
 export function applyMoveHold(deps: Pick<BatchDeps, 'ctls' | 'moveHolds'>, mh: BuildResult['moveHold']): void {
@@ -56,7 +77,7 @@ export function notifyMoveHold(deps: Pick<BatchDeps, 'ctls'>, changes: readonly 
 }
 
 /** (T-P5-103) 처리기가 요청한 다른 문서를 읽는다 — 적재(또는 적재된 것)한 상태의 복제. 없는 영역 · 버전은 빠진다 */
-async function readExtraDocs(deps: BatchDeps, refs: readonly ExtraDocRef[]): Promise<Map<string, Y.Doc>> {
+export async function readExtraDocs(deps: BatchDeps, refs: readonly ExtraDocRef[]): Promise<Map<string, Y.Doc>> {
   const out = new Map<string, Y.Doc>();
   for (const r of refs) {
     const name = docName(r.areaId, r.ver);
@@ -224,7 +245,7 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
       try {
         // 확정 신청 고정 중(T-P2-602c — DB 칸이면 적재 때 · 메모리 고정이면 pin이 표시) — 묶음은 받지 않는다(423 locked). 고정은 쓰기 문이 열린 뒤에만 시작하므로
         // 여기(문을 닫고 구간 · 대기열을 비운 뒤)서 고정이 아니면 이 묶음이 끝날 때까지 고정되지 않는다
-        // 시스템 복구(move_revert — TP5103-01)는 고정 중에도 원본을 되살린다(고정 뒤 순번이 바뀌면 확정 신청이 고정 순번 · 해시 비교로 막는다 — api freeze_changed)
+        // 시스템 복구(move_revert — TP5103-01)는 고정 중에도 원본을 되살린다 — 같은 트랜잭션에서 고정을 무효화(rev + 1 — tx.ts freezeVoidSql · 수정 2 TP5103-06)
         if (ctl.isFrozen && !h.systemRecovery) return fail('locked', { message: '확정 신청 고정 중 — 고정이 풀린 뒤 다시' });
         return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag, prepared);
       } finally {
@@ -285,7 +306,7 @@ async function apply(
     };
     let res;
     try {
-      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal });
+      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen });
     } catch (e) {
       if (e instanceof CommitUnknownError) {
         // 커밋 결과 불명 — 쓰기 문을 닫은 채(end 전) 저장 행을 확인한다. 커밋됐으면 문서에 반영하고 성공, 확인할 수 없거나 없으면 문서를 무효화(DB에서 다시 적재)하고 503
