@@ -1675,3 +1675,9 @@
 | F-1674 | [TP5214-02] apps/collab/src/batch/run.ts:110 — F-1668 원본 조회 기한을 타이머에만 맡김. 조회마다 · 반환 직전에 남은 기한 · 종료 신호를 다시 확인. | 중간 | 공동 편집 | P6 |
 | F-1675 | [TP5214-03] apps/api/test/integration/p5-209-dbcat-c3.test.ts:158 — F-1662 시험이 300ms 안에 API가 행 잠금 대기에 들어간다고 가정(순서 바뀌면 교착 희생자가 바뀌어 불안정). pg_locks로 API 대기를 확인한 뒤 교착 유도. | 중간 | BE | P6 |
 | F-1676 | [TP5214-04] packages/api-client/contract/fragments/dbcat.openapi.json:6 — 설명 · ModelImport.kind 설명이 옛 operationId `dbcatImport`를 가리킴 → `dbcatImportSnapshot`. | 낮음 | 계약 | P6 |
+| F-1677 | [TP5212-11] e2e/scenarios/s29-dbcat-c3.spec.ts:252 — 컬럼 비교 반복문이 컬럼 행이 모두 빠지면 0회 실행. DDL 판에서 추가된 ERP.CD_M.CD_NM 행을 직접 단언(BH-db-catalog-022). | 중간 | 역할 시나리오 QA | 216 뒤 212 fixme 풀 때 함께 |
+| F-1678 | [속도] 215 · 214 병합 G4에서 apps/web/test/shell-p3-705-ui.test.ts BH-_shell-043 · 044 · 052(단축키 창 한 글자 단축키 체크) 1건 실패 — 단독 재실행 16/16 통과, 부하 때 불안정. F-1671과 함께. | 낮음 | FE | P6 |
+| F-1679 | [TP5405-06] apps/web/src/pages/model/panel/entityW2.ts:170 — 서브타입 저장 검증 입력이 문서에 없는 하위 id까지 걸러 버튼이 켜져도 서버가 missing으로 거부할 수 있음. 서버와 같이 삭제 표시된 하위만 제외. | 중간 | FE | P6 |
+| F-1680 | [TP5212-12] e2e/scenarios/s29-dbcat-c3.spec.ts:508 — 상세 응답 대기의 `includes(.../table)`가 목록 `/tables`에도 맞음. pathname을 상세 경로와 정확히 비교. | 중간 | 역할 시나리오 QA | 216 뒤 212 fixme 풀 때 함께 |
+| F-1681 | [TP5303-03] apps/web/src/pages/dict-history/CompareDialog.tsx:115 — 내려받기 400 VALIDATION_FORMAT의 field a|b를 해당 시점 칸 오류로 연결(지금은 하단 메시지만). | 중간 | FE | P6 |
+| F-1682 | [TP5303-01 기각분] 사전 시점 비교 창에 임의 시각 직접 입력(마이크로초)이 필요한지 — 목업은 공표 시점 select만. 서버는 임의 시점을 받음. UX가 필요하다고 판단하면 목업 · 화면에 추가. | 낮음 | UX | P6 |
