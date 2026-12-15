@@ -16,7 +16,7 @@ import { ReadFail } from './HistTab';
 import { isNoView, isRestricted, Next, Restricted, type OnFail } from './parts';
 import { dbcatPort, type DbcatImportGate, type DbcatSnapshot, type DbcatSource } from './port';
 import { IMP_ROW, importBoxWhy } from './c3';
-import { DbOnlyBox, useImportCands } from './ImportBox';
+import { DbOnlyBox, DbOnlyFail, useImportCands } from './ImportBox';
 import { DBCAT_KEY, DbcatError, useSnaps, writeFailText } from './queries';
 import {
   ALTER_TOAST,
@@ -184,7 +184,7 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
   const { snaps, L, snapId } = useSnapPick(p.src, url);
   const basis = url.basis;
   // C3 §3-1: 후보는 판 전체로(기준 모델과 상관없이). 가져오기는 최신 판에서만(C3-2)
-  const cands = useImportCands(p.src, snapId);
+  const { cands, error: candsErr, retry: candsRetry } = useImportCands(p.src, snapId);
   const impKeys = new Set((cands ?? []).filter((t) => !t.dup).map((t) => `${t.s}.${t.t.toUpperCase()}`));
   const impWhy = importBoxWhy(p.imp.gate, !!L && L[0]?.id === snapId, p.lock);
   const { setSel, sel } = p.imp;
@@ -344,6 +344,7 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
               )}
             </tbody>
           </table>
+          {!cands && candsErr && <DbOnlyFail error={candsErr} onRetry={candsRetry} />}
           {cands && <DbOnlyBox cands={cands} gate={p.imp.gate} why={impWhy} sel={p.imp.sel} setSel={p.imp.setSel} onOpen={() => p.imp.onOpen(snapId, impWhy)} />}
           <div className="toolbar u-px-0">
             <SearchBox id="dc-mq" value={url.mq} label="테이블, 컬럼 찾기" onCommit={(v) => setUrl({ mq: v })} />

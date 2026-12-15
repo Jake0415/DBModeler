@@ -110,6 +110,88 @@ describe('④ DB에만 있는 테이블(C3 §3)', () => {
     await waitFor(() => expect($('#pn-dc.open')).toBeNull());
   });
 
+  const go = async () => {
+    fireEvent.click($('#im-go')!);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '모델로 가져오기' })).getByRole('button', { name: '가져오기' }));
+  };
+  const IMP = 'POST /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/import';
+  const PV = 'POST /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/import-preview';
+
+  it('[BH-db-catalog-068] 창을 연 채 판을 바꾸면 창 · 확인 대화상자를 닫는다 — 옛 판 계획으로 실행하지 않음(TP5210-01)', async () => {
+    const s = erp('tmod');
+    renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+    await boxReady();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'PRJ_M 고르기' }));
+    fireEvent.click($('#dc-imp')!);
+    await waitFor(() => expect(text('#im-counts')).toContain('1추가'));
+    fireEvent.click($('#im-go')!);
+    await screen.findByRole('dialog', { name: '모델로 가져오기' });
+    fireEvent.change($('#dc-snap')!, { target: { value: 'CAT-RQMS-OP-1' } });
+    await waitFor(() => expect(q().get('snap')).toBe('CAT-RQMS-OP-1'));
+    await waitFor(() => expect($('#pn-dc.open')).toBeNull());
+    expect(screen.queryByRole('dialog', { name: '모델로 가져오기' })).toBeNull();
+    expect(s.sent.some((x) => x.path.endsWith('/import'))).toBe(false);
+  });
+
+  it('[BH-db-catalog-069] 거절된 계획(409 최신 아님 · 422 빈 계획 · 403)은 다시 누를 수 없다 · STALE 재계산 중에는 확인 창이 열리지 않는다(TP5210-03)', async () => {
+    const s = erp('tmod');
+    renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+    await boxReady();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'PRJ_M 고르기' }));
+    fireEvent.click($('#dc-imp')!);
+    await waitFor(() => expect(text('#im-counts')).toContain('1추가'));
+    // STALE → 재계산이 끝날 때까지 흐림 · 확인 창 없음
+    let release: (v: { status: number; body?: unknown }) => void = () => {};
+    s.queue[IMP] = [{ status: 409, body: { code: 'DBCAT_IMPORT_STALE', message: 'x', detail: { rev: 8 } } }];
+    s.queue[PV] = [new Promise((res) => (release = res))];
+    await go();
+    await waitFor(() => expect(text('#im-err')).toBe('그사이 모델이나 판이 바뀌어 가져올 대상이 달라졌습니다 — 다시 확인한 뒤 누르세요'));
+    expect($('#im-go')!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click($('#im-go')!);
+    expect(screen.queryByRole('dialog', { name: '모델로 가져오기' })).toBeNull();
+    const plan2 = { status: 200, body: { areaId: 'a1', areaName: '인사', counts: { add: 1, skip: 0, out: 0, rels: 0, fkOnly: 0 }, rels: [], rev: 8, sig: 'SIG-2', snapshotId: 'CAT-RQMS-OP-2', sourceId: 'SRC-ERP-OP', systemCode: 'ERP', tables: [{ key: 'RQMS.PRJ_M', s: 'RQMS', t: 'PRJ_M', cm: '프로젝트', cols: 6, verdict: 'add', why: null }], ver: 2 } };
+    release(plan2);
+    await waitFor(() => expect($('#im-go')!.getAttribute('aria-disabled')).toBeNull());
+    // 거절(재계산 없음) → 그 계획으로는 다시 누를 수 없다
+    for (const [st, code, want] of [
+      [409, 'DBCAT_SNAPSHOT_NOT_LATEST', '최신 판에서만 가져올 수 있습니다 — 판을 최신으로 바꾸세요'],
+      [422, 'DBCAT_IMPORT_EMPTY', '가져올 테이블이 없습니다(모두 건너뜀 · 뺌)'],
+      [403, 'FORBIDDEN_STALE_PERMISSION', '권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요'],
+    ] as const) {
+      s.queue[IMP] = [{ status: st, body: { code, message: 'x' } }];
+      await go();
+      await waitFor(() => expect(text('#im-err')).toBe(want));
+      expect($('#im-go')!.getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click($('#im-go')!);
+      expect(screen.queryByRole('dialog', { name: '모델로 가져오기' })).toBeNull();
+      // 다음 거절을 보려고 새 계획을 받는다(고른 것 바꿨다 되돌림)
+      fireEvent.click(screen.getByRole('checkbox', { name: 'PRJ_MBR_D 고르기' }));
+      await waitFor(() => expect(text('#im-counts')).toContain('2추가'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'PRJ_MBR_D 고르기' }));
+      await waitFor(() => expect($('#im-go')!.getAttribute('aria-disabled')).toBeNull());
+    }
+    expect(s.sent.filter((x) => x.path.endsWith('/import'))).toHaveLength(4);
+  });
+
+  it('[BH-db-catalog-066][BH-db-catalog-063] 미리보기 · 후보 조회 실패 → 안내 + [다시 시도](TP5210-04)', async () => {
+    const s = erp('tmod');
+    s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/tables'] = [{ status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } }];
+    renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+    await waitFor(() => expect(text('#dc-dbonly-fail')).toContain('DB에만 있는 테이블을 불러오지 못했습니다'));
+    fireEvent.click($('#dc-dbonly-retry')!);
+    await waitFor(() => expect(text('#dc-dbonly h3')).toContain('DB에만 있는 테이블 3개'));
+    s.queue[PV] = [{ status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } }];
+    fireEvent.click(screen.getByRole('checkbox', { name: 'PRJ_M 고르기' }));
+    fireEvent.click($('#dc-imp')!);
+    await waitFor(() => expect(text('#im-why .caption')).toBe('가져오기 계획을 받지 못했습니다 — [다시 시도]를 누르세요'));
+    expect(text('#im-retry')).toBe('다시 시도');
+    expect(text('#im-why')).not.toContain('같은 요청');
+    expect($('#im-go')!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click($('#im-retry')!);
+    await waitFor(() => expect(text('#im-counts')).toContain('1추가'));
+    expect($('#im-go')!.getAttribute('aria-disabled')).toBeNull();
+  });
+
   it('[BH-db-catalog-064][BH-db-catalog-065] 역할 없음 → 숨김 + 안내 · 최신 판이 아님 → 흐림 + 이유', async () => {
     renderApp('/db-catalog?system=ERP&tab=match', erp('town').responder);
     await boxReady();
@@ -149,6 +231,20 @@ describe('삭제한 시스템 보관(C3 §4)', () => {
     await waitFor(() => expect($('#pn-dc.open')).toBeNull());
     fireEvent.keyDown($('#dt-tables')!, { key: 'Home' });
     await waitFor(() => expect(q().get('tab')).toBe('hist'));
+  });
+
+  it('[BH-db-catalog-072] 연 뒤 권한이 회수되면 이력 · 판 비교 · 테이블 조회 403도 같은 안내 화면(TP5210-05)', async () => {
+    for (const path of ['GET /api/v1/dbcat/archive/sources/SRC-OLDS-OP/snapshots', 'GET /api/v1/dbcat/archive/snapshots/CAT-OLDS-OP-1/tables', 'GET /api/v1/dbcat/archive/snapshots/CAT-OLDS-OP-1/table']) {
+      const s = erp('tadm', { archived: [ARCH] });
+      s.queue[path] = [{ status: 403, body: { code: 'DBCAT_ARCHIVE_FORBIDDEN', message: 'x' } }];
+      const tab = path.endsWith('/snapshots') ? 'hist' : 'tables';
+      const sel = path.endsWith('/table') ? '&sel=OLDS.CV_M' : '';
+      renderApp(`/db-catalog?archive=1&tab=${tab}&src=SRC-OLDS-OP${sel}`, s.responder);
+      await waitFor(() => expect(text('#dc-gate .et')).toBe('삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다'), { timeout: 3000 });
+      expect($('#dc-src')).toBeNull();
+      expect($('#dc-tabs')).toBeNull();
+      cleanup();
+    }
   });
 
   it('[BH-db-catalog-071] 보관 원천이 없으면 ‘보관된 카탈로그가 없습니다’', async () => {

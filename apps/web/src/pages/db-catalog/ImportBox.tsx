@@ -22,8 +22,11 @@ import { Reason } from '../../shell/Reason';
 import { useToast } from '../../shell/Toast';
 import { areasKey, useAreas } from '../system/useCatalog';
 import {
+  CANDS_FAIL,
   DONE_BASIS,
   EMPTY_PLAN,
+  PLAN_FAIL,
+  PLAN_WAIT,
   IMP_BOX_SUB,
   IMP_HINT,
   IMP_RULES,
@@ -57,8 +60,8 @@ function useMatchOf(snapId: string, basis: 'conf' | 'work', on: boolean) {
   });
 }
 
-/** DB에만 있는 테이블 후보(§3-1) — 판 테이블 전부 + 두 기준의 모델 물리명. 다 받기 전에는 null */
-export function useImportCands(src: DbcatSource, snapId: string): ImportCand[] | null {
+/** DB에만 있는 테이블 후보(§3-1) — 판 테이블 전부 + 두 기준의 모델 물리명. 다 받기 전에는 cands null, 조회 실패면 error + retry(TP5210-04) */
+export function useImportCands(src: DbcatSource, snapId: string): { cands: ImportCand[] | null; error: Error | null; retry: () => void } {
   const api = useApi();
   const conf = useMatchOf(snapId, 'conf', true);
   const work = useMatchOf(snapId, 'work', true);
@@ -78,9 +81,27 @@ export function useImportCands(src: DbcatSource, snapId: string): ImportCand[] |
       return out;
     },
   });
-  return useMemo(
+  const cands = useMemo(
     () => (conf.data && work.data && rows.data ? importCands(rows.data, src, physOf([conf.data, work.data])) : null),
     [conf.data, work.data, rows.data, src],
+  );
+  const error = conf.error ?? work.error ?? rows.error ?? null;
+  const retry = () => {
+    for (const x of [conf, work, rows]) if (x.error) void x.refetch();
+  };
+  return { cands, error, retry };
+}
+
+/** 후보 조회 실패 — 상자를 조용히 숨기지 않고 안내 + [다시 시도](TP5210-04) */
+export function DbOnlyFail({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <div className="dc-box" id="dc-dbonly-fail" role="alert">
+      <h3>{CANDS_FAIL}</h3>
+      <div className="caption muted">{error.message}</div>
+      <button type="button" className="btn sm u-mt-8" id="dc-dbonly-retry" onClick={onRetry}>
+        다시 시도
+      </button>
+    </div>
   );
 }
 
@@ -212,23 +233,32 @@ export function ImportPanel(p: { src: DbcatSource; snapId: string; sel: readonly
       setErr('');
     }
   }, [planKey]);
+  // 실행이 거절한 계획(받은 시각) — 그 계획으로는 다시 누를 수 없다. STALE은 재계산이 끝나 새 계획을 받으면 풀린다(C3 §1 · §5, TP5210-03)
+  const [dead, setDead] = useState(0);
+  // 재계산 중 · 거절된 계획 · 연 판과 다른 판의 계획은 실행할 계획이 아니다(TP5210-01 · 03)
+  const live = !!plan.data && !plan.isFetching && plan.dataUpdatedAt !== dead && plan.data.snapshotId === p.snapId;
   const P = plan.data;
   const pe = plan.error instanceof DbcatError ? plan.error : null;
-  const planWhy = !areasQ.data ? '' : !area ? DBCAT_IMPORT_WHY.noArea : pe ? importFailText(pe.status, pe.error).text : '';
+  // 조회 실패(응답 유실 · 5xx)는 아무것도 쓰지 않았으니 [다시 시도](TP5210-04)
+  const readFail = !!plan.error && !plan.isFetching && (!pe || pe.status === 0 || pe.status >= 500);
+  const planWhy = !areasQ.data ? '' : !area ? DBCAT_IMPORT_WHY.noArea : readFail ? PLAN_FAIL : pe ? importFailText(pe.status, pe.error).text : '';
   const why = p.boxWhy || planWhy;
-  const goWhy = why || (P && P.counts.add > 0 ? '' : P ? EMPTY_PLAN : '가져오기 계획을 받는 중입니다');
+  const goWhy = why || (!P || plan.isFetching ? PLAN_WAIT : !live ? err || PLAN_WAIT : P.counts.add > 0 ? '' : EMPTY_PLAN);
 
   const run = async () => {
     setAsk(false);
-    if (!P || busy) return;
+    if (!P || !live || goWhy || busy) return;
+    const at = plan.dataUpdatedAt;
     setBusy(true);
     const body = { areaId: P.areaId, tables, sig: P.sig, rev: P.rev };
     const r = await dbcatPort.dbcatImport(api, p.snapId, body, idem.key(JSON.stringify([p.snapId, body])));
     idem.settle(r);
     setBusy(false);
     if (!r.ok) {
-      if (p.onFail(r.status, r.error)) return;
       const f = importFailText(r.status, r.error);
+      // 결과 불명(응답 유실)만 같은 계획 · 같은 키로 다시 보낼 수 있다. 나머지 거절은 그 계획을 막는다
+      if (!f.unclear) setDead(at);
+      if (p.onFail(r.status, r.error)) return;
       setErr(f.text);
       toast(f.text, 'danger');
       if (f.stale) void plan.refetch();
@@ -329,6 +359,11 @@ export function ImportPanel(p: { src: DbcatSource; snapId: string; sel: readonly
             {why && (
               <div className="banner warning u-mb-12" role="status" id="im-why">
                 <div className="caption">{why}</div>
+                {readFail && !p.boxWhy && (
+                  <button type="button" className="btn sm u-mt-8" id="im-retry" onClick={() => void plan.refetch()}>
+                    다시 시도
+                  </button>
+                )}
               </div>
             )}
             {P && !why ? (
@@ -406,7 +441,7 @@ export function ImportPanel(p: { src: DbcatSource; snapId: string; sel: readonly
           </>
         )}
       </div>
-      {ask && P && <ConfirmDialog title="모델로 가져오기" body={importConfirm(P.counts.add, P.areaName, P.ver, P.counts.skip)} ok="가져오기" danger={false} onOk={() => void run()} onCancel={() => setAsk(false)} />}
+      {ask && P && !goWhy && <ConfirmDialog title="모델로 가져오기" body={importConfirm(P.counts.add, P.areaName, P.ver, P.counts.skip)} ok="가져오기" danger={false} onOk={() => void run()} onCancel={() => setAsk(false)} />}
     </>
   );
 }

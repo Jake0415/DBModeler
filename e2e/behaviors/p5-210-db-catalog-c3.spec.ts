@@ -255,10 +255,16 @@ test.describe('④ DB에만 있는 테이블 → 업무 영역', () => {
     await expect(page.locator('#dc-impwhy')).toHaveText(SCOPE_NO);
     await expect(box(page).locator('input[type=checkbox]').first()).toBeDisabled();
     await expect(page.locator('#dc-imp')).toHaveAttribute('aria-disabled', 'true');
+    // 서버도 미리보기 · 실행 모두 담당 범위로 막는다 — 같은 시스템(HRS)의 유효한 영역을 대상으로, 이유는 화면 문구와 같다(C3 §1 · §7, TP5210-06)
     const mi = await apiLogin(base(), 'tmodin');
     try {
-      const r = await mi.post(`/api/v1/dbcat/snapshots/${HSNAP}/import-preview`, { headers: await hdr(mi), data: { areaId: M.b, tables: ['HRS.CD_M'] } });
-      expect(r.status()).toBe(403);
+      const body = { areaId: HRS_AREA, tables: ['HRS.CD_M'] };
+      const pv = await mi.post(`/api/v1/dbcat/snapshots/${HSNAP}/import-preview`, { headers: await hdr(mi), data: body });
+      const run = await mi.post(`/api/v1/dbcat/snapshots/${HSNAP}/import`, { headers: await hdr(mi), data: { ...body, sig: 'x', rev: 0 } });
+      for (const r of [pv, run]) {
+        const j = (await r.json()) as { code: string; detail?: { why?: string } };
+        expect([r.status(), j.code, j.detail?.why]).toEqual([403, 'DBCAT_IMPORT_FORBIDDEN', SCOPE_NO]);
+      }
     } finally {
       await mi.dispose();
     }

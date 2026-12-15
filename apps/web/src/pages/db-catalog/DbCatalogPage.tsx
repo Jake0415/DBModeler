@@ -163,6 +163,15 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
     [],
   );
 
+  // 판을 바꾸면 가져오기 창 · 확인 대화상자를 닫는다(목업 db-catalog.html bindSnap → closePanel, TP5210-01) — 창은 연 판의 계획으로만 실행한다
+  const snapNow = url.snap;
+  const snapSeen = useRef(snapNow);
+  useEffect(() => {
+    if (snapSeen.current === snapNow) return;
+    snapSeen.current = snapNow;
+    setImp(null);
+  }, [snapNow]);
+
   // 주소 상태 — system(대체 시스템이면 요청한 시스템) · src · tab을 늘 남긴다(BH-db-catalog-001)
   const target: UrlState = { ...url, system: p.reqSystem, src: cur?.id ?? (list ? '' : url.src) };
   const setUrl = (patch: Partial<UrlState>) => void nav({ pathname: loc.pathname, search: writeUrl(loc.search, { ...target, ...patch }), hash: loc.hash }, { replace: true });

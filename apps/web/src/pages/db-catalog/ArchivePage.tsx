@@ -5,8 +5,8 @@
  * - 원천 = 영구 삭제로 시스템 목록에 없는 코드의 원천(dbcatListArchivedSources). 탭은 수집 이력 · 테이블 · 컬럼만(판 비교 · 테이블 상세 그대로 — 보관 조회로).
  *   수집 · 원천 관리 · 모델 비교 · 표준 준수 없음.
  */
-import { useEffect, type KeyboardEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { DBCAT_ARCHIVE_WHY } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
@@ -21,6 +21,23 @@ import { DbcatError, archKey } from './queries';
 import { TAB_LABEL, writeUrl, type Tab, type UrlState } from './rules';
 
 const ARCH_TABS: readonly Tab[] = ['hist', 'tables'];
+
+/**
+ * 보관 화면을 연 뒤 권한이 회수되면 하위 조회(이력 · 판 비교 · 테이블 · 컬럼)도 403 DBCAT_ARCHIVE_FORBIDDEN — 원천 목록 403과 같은 안내 화면으로(C3 §1 · §5, TP5210-05).
+ * 보관 조회는 모두 archKey 아래에 있다. 이 화면이 열린 뒤 생긴 실패만 본다(이전 방문의 캐시 실패로 막지 않음).
+ */
+function useArchLost(): boolean {
+  const qc = useQueryClient();
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    const head = JSON.stringify(archKey()).slice(0, -1);
+    return qc.getQueryCache().subscribe((ev) => {
+      const e = ev.query.state.error;
+      if (e instanceof DbcatError && e.status === 403 && JSON.stringify(ev.query.queryKey).startsWith(head)) setLost(true);
+    });
+  }, [qc]);
+  return lost;
+}
 
 export function ArchivePage({ url }: { url: UrlState }) {
   useDocTitle(ARCH_TITLE);
@@ -41,7 +58,8 @@ export function ArchivePage({ url }: { url: UrlState }) {
       return r.data.items;
     },
   });
-  const deny = !can || (q.error instanceof DbcatError && q.error.status === 403);
+  const lost = useArchLost();
+  const deny = !can || lost || (q.error instanceof DbcatError && q.error.status === 403);
   const items = q.data ?? [];
   const cur = items.find((x) => x.id === url.src) ?? items[0] ?? null;
   const tab: Tab = ARCH_TABS.includes(url.tab) ? url.tab : 'hist';
