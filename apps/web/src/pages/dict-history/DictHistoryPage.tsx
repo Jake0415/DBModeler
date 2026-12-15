@@ -23,6 +23,9 @@ import { fmtAt } from '../audit/rows';
 import { saveBlob } from '../ddl/outputsPort';
 import { roundBadge, usePublication } from '../dictionary/publication';
 import { PurgeRows, usePurgeLog } from './PurgeLog';
+import { CompareDialog } from './CompareDialog';
+import { Icon } from '../../shell/icons';
+import { cmpOf, writeCmp, type CmpPair } from './compareRules';
 import { DICT_NEED } from '../dictionary/DictionaryPage';
 import {
   ACT_CHIPS,
@@ -138,6 +141,13 @@ export function DictHistoryPage() {
   const sentinel = useRef<HTMLTableRowElement>(null);
   /** 영구 삭제 로그를 보는 중인가 — 조건을 바꾸면 변경 내역으로 돌아간다(목업 draw) */
   const [log, setLog] = useState(false);
+  /** 기준 시각 비교 창 — 여는 때 ?cmp=<A>~<B>를 한 번 읽는다(목업 openCmp). 닫으면 cmp를 주소에서 뺀다(BH-dict-history-026) */
+  const [cmp, setCmp] = useState<Partial<CmpPair> | null>(() => cmpOf(loc.search));
+  const closeCmp = () => {
+    setCmp(null);
+    const next = writeCmp(loc.search, null);
+    if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+  };
   // 같은 화면에서 다른 공표 링크로 바뀌면 전체 기간으로 다시 본다
   const hlSeen = useRef(hl);
   // [표시 지우기] — 조건은 주소가 바뀐 뒤에 되돌린다(먼저 바꾸면 주소 맞추기가 옛 주소의 ?pub · #pub-을 되살린다)
@@ -432,6 +442,11 @@ export function DictHistoryPage() {
           </span>
         ) : null}
         <div className="actions">
+          {/* 기준 시각 비교(BH-dict-history-013 · SC-16 W2) — dict.view 전원(경로 가드를 지난 사람) */}
+          <button className="btn" type="button" id="b-cmp" onClick={() => setCmp({})}>
+            <Icon name="compare" />
+            기준 시각 비교
+          </button>
           {canLog ? (
             <button className="btn" type="button" id="b-purge" onClick={() => setLog(true)}>
               영구 삭제 로그
@@ -580,6 +595,7 @@ export function DictHistoryPage() {
           <tbody id="cb">{body}</tbody>
         </table>
       </div>
+      {cmp ? <CompareDialog init={cmp} deny={{ need: DICT_NEED, what: HISTORY_WHAT }} onClose={closeCmp} /> : null}
     </>
   );
 }
