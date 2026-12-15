@@ -1353,6 +1353,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     askDelete,
     openTrash: () => setWork('trash'),
     onCand: (w) => candReg.current?.(w, dictPlace(area.id, area.version.ver, items.entities.find((e) => e.id === selected)), (n) => registeredText(w, n)),
+    // 옮기기(T-P5-105 · 510) — 연결됨 + 저장 대기 편집 없음일 때만 서버 저장이 확인된 것
+    saved: () => {
+      const s = session.getState();
+      return s.conn === 'online' && s.unsaved === 0 && (s.pending ?? 0) === 0;
+    },
+    clearUndo: () => {
+      um.clear();
+      setUndoSeq((n) => n + 1);
+    },
   });
   /* ----- 복구 · 되돌리기(T-P2-406r — 복구 띠 · 가져오기 취소 · 작업본 기록 · 이동 가로채기) ----- */
   const q = useMemo(() => new URLSearchParams(here.search), [here.search]);

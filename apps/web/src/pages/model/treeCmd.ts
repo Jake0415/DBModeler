@@ -1,7 +1,7 @@
 /**
  * 트리 객체 명령 실행기(T-P2-406g · 목업 model.html runTreeCmd 3311 ~ 3358) — 순수: 명령 · 대상 → 화면 함수 호출.
  * 캔버스 · 속성 표와 같은 함수(같은 확인 · 같은 되돌리기)를 부르고, 대상은 실행 순간 이름으로 다시 찾는다(BH-model-416).
- * 관계 쪽 명령(관계선 숨기기 · FK 만들기 · 식별 전환 · 관계 삭제 · M:N 해소)은 relOp 하나로. 영역 옮기기는 이 화면에서 418 문구.
+ * 관계 쪽 명령(관계선 숨기기 · FK 만들기 · 식별 전환 · 관계 삭제 · M:N 해소)은 relOp 하나로. 다른 영역으로 옮기기는 옮기기 창(T-P5-105).
  */
 import type { AttrSnap, EntitySnap, LiveItems } from '@neodb/model-doc';
 import type { TreeCmd } from '../../shell/treeCmdBus';
@@ -29,6 +29,8 @@ export interface TreeCmdDeps {
   unplace(eid: string): void;
   /** 참조를 원본 새 확정본으로(엔터티 패널 [원본 v<n>로 갱신]과 같음 — 407) */
   refreshRef(eid: string): void;
+  /** 다른 영역으로 옮기기 창 열기(T-P5-105 · BH-model-419 — 목업 model.html 3526) */
+  moveTo(eid: string): void;
   /** 속성 표의 같은 동작(위로 · 아래로 · PK · 삭제 — 같은 확인 띠 · 같은 되돌리기, BH-model-403 · 404) */
   attrOp(eid: string, aid: string, op: 'up' | 'down' | 'pk' | 'delete'): void;
   /** 관계 도구 켜기(트리 ‘관계’ 묶음 ‘새 관계’ — 400) */
@@ -160,6 +162,10 @@ export function runTreeCmd(d: TreeCmd, x: TreeCmdDeps, o: { arrived?: boolean } 
     case 'refresh':
       if (!x.guard()) return;
       return x.refreshRef(e.id);
+    case 'moveto':
+      if (!x.guard()) return;
+      x.closeGrid();
+      return x.moveTo(e.id);
   }
   x.toast(NOT_HERE, 'info');
 }

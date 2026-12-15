@@ -2,12 +2,13 @@
  * 406g 연결 훅 — 모델 화면(ModelPage)이 부른다. 다이어그램 보기 · 표 보기 · 작은 창 · 왼쪽 사전 탭 · 트리 연동 · 끌어 놓기 · 트리 명령 이어받기를 한곳에.
  * - 보기: ?view= → 이 사용자 · 영역의 마지막 보기(neodb-model-view-<사용자>-<영역>) → 전체(BH-model-011 · 115).
  * - 표 보기: [표] · Ctrl+F(트리 안 제외 — 227) · 트리 ‘표 보기 · 일괄 편집’. 열 때 사전 탭이면 모델 탭으로(사전 칸 접힘), 닫으면 되돌리고 초점은 연 곳(없으면 [다이어그램]) — 369 · 370.
- * - 끌어 놓기: 사전 용어 → 엔터티 위(075 ~ 077) · 트리 엔터티 → 캔버스(392 ~ 394). 다른 영역 엔터티는 601 대기라 받지 않는다(임시 문구 — 보고).
+ * - 끌어 놓기: 사전 용어 → 엔터티 위(075 ~ 077) · 트리 엔터티 → 캔버스(392 ~ 394) · 다른 영역 엔터티 = 참조로 가져오기(T-P5-105 · 395 ~ 398 · BH-_shell-103).
+ * - 다른 영역으로 옮기기 창(T-P5-105 · 419 ~ 425 · 510) · 트리 ‘지금 영역(<영역>)에 참조 추가’(415)도 여기서 연다.
  * - 모든 편집은 실행 순간 guard(406 규칙). 쓰기는 406 edits(엔터티 · 속성) · viewOps(views 맵)만.
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import type * as Y from 'yjs';
 import { liveItems, snapshotExtraOf, type LiveItems } from '@neodb/model-doc';
@@ -32,6 +33,9 @@ import { treeCons, treeRels } from '../phys/physView';
 import { makeFk } from '../relations/flows';
 import { live as relLive, relState, setRel } from '../relations/relStore';
 import { areaNameOf, refreshRef, useLatestOf } from '../refs/refs';
+import { addRef } from '../refs/refImport';
+import { MoveEntityDialog } from '../move/MoveEntityDialog';
+import { movedText } from '../move/movePort';
 import { startRelTool } from '../toolbar/RelTool';
 import { countText, delGroups } from '../trash/groups';
 import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
@@ -57,7 +61,6 @@ function whenReady<T>(find: () => T | null | undefined, run: (t: T) => void, lef
 /** 패널의 탭을 연다(트리 관계 · 제약 행 — BH-model-387) */
 const openTab = (id: string) => whenReady(() => document.getElementById(`rpt-${id}`), (b) => b.getAttribute('aria-selected') !== 'true' && b.click());
 const ALL = ed.ALL_VIEW;
-export const REF_LATER = '다른 업무 영역 엔터티는 아직 참조로 가져올 수 없습니다';
 export const HL_MS = 2400;
 const TRASH_GONE = '지운 항목을 찾지 못했습니다 — 이미 되살렸거나 완전히 지웠습니다';
 
@@ -122,6 +125,10 @@ export interface GDeps {
   openTrash(): void;
   /** 사전 패널 [후보 등록] */
   onCand(word: string): void;
+  /** 서버 저장이 확인됐나 — 연결이 끊겼거나 저장 대기 편집이 있으면 false(옮기기 510) */
+  saved(): boolean;
+  /** 되돌리기 기록 비우기(옮기기는 되돌리기 경계 — 목업 3494) */
+  clearUndo(): void;
 }
 
 /** 트리 표준 판정 다시 읽기 — 판정 worker가 따라올 때까지(표 보기 JUDGE_POLL_MS · F-769와 같은 간격 · 횟수) */
@@ -151,6 +158,9 @@ export function useModelG(d: GDeps) {
   // 끄는 중 표시 — 사전 용어 = #cv.dropping, 트리 엔터티 = #cv.placing(목업 model.html 3240 · model.css 231)
   const [drop, setDrop] = useState<false | 'dict' | 'tree'>(false);
   const [live, setLive] = useState('');
+  // 다른 영역으로 옮기기 창 — 연 곳(트리 행 · 캔버스)으로 닫을 때 포커스(425)
+  const [moveAsk, setMoveAsk] = useState<{ id: string; name: string; back: HTMLElement | null } | null>(null);
+  const nav = useNavigate();
   const gridFrom = useRef<HTMLElement | null>(null);
   const tabWas = useRef<'m' | 'd'>('m');
   const br = useTreeBridge();
@@ -218,6 +228,8 @@ export function useModelG(d: GDeps) {
   const refAreas = useMemo(() => [...new Set(items.entities.flatMap((e) => (e.ref ? [e.ref.area] : [])))].sort(), [items.entities]);
   const refLatest = useLatestOf(refAreas);
   const refNames = useAreas(d.area.systemCode).data;
+  const refNamesRef = useRef(refNames);
+  refNamesRef.current = refNames;
   const refKey = refAreas.map((a) => `${a}:${refLatest.get(a) ?? ''}`).join('|');
   const curName = views.find((v) => v.id === viewId)?.name ?? '';
 
@@ -369,6 +381,34 @@ export function useModelG(d: GDeps) {
     x.select(id);
     setTimeout(() => L.current.canvas.current?.center(id), 0);
   };
+  /** 참조 가져오기 — 트리 끌어 놓기 · 트리 메뉴 · 시스템 전체 ERD 공통 카드(refImport.addRef 하나) */
+  const importRef = (src: string, id: string, o: { at?: { x: number; y: number }; card?: boolean } = {}): Promise<string | null> => {
+    const x = L.current;
+    return addRef(
+      src,
+      id,
+      {
+        api: x.api,
+        doc: x.doc,
+        here: x.area.id,
+        sysAreas: refNamesRef.current ?? [],
+        viewId: x.viewId,
+        guard: () => L.current.guard(),
+        toast: (t, ty, a) => L.current.toast(t, ty, a),
+        undoAct: () => L.current.undoAct(),
+        focus: (eid) => (focusEnt(eid), L.current.openPanel()),
+        select: (eid) => (L.current.select(eid), L.current.openPanel()),
+        placeHere,
+        card: o.card,
+      },
+      o.at,
+    );
+  };
+  const closeMove = (back: boolean) => {
+    const b = moveAsk?.back;
+    setMoveAsk(null);
+    if (back) setTimeout(() => (b?.isConnected ? b : document.getElementById('cv'))?.focus({ preventScroll: true }), 0);
+  };
   const cmdDeps = (): TreeCmdDeps => {
     const x = L.current;
     return {
@@ -433,6 +473,14 @@ export function useModelG(d: GDeps) {
       deleteView: (id) => openAsk({ kind: 'del', id }),
       placeIn: (eid) => openAsk({ kind: 'place', eid }),
       unplace,
+      moveTo: (eid) => {
+        const y = L.current;
+        const e = y.items.entities.find((z) => z.id === eid);
+        if (!e) return;
+        if (e.ref) return y.toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+        const a = document.activeElement;
+        setMoveAsk({ id: e.id, name: e.name, back: a instanceof HTMLElement && a !== document.body ? a : null });
+      },
       refreshRef: (eid) => {
         const y = L.current;
         const e = y.items.entities.find((z) => z.id === eid);
@@ -448,6 +496,11 @@ export function useModelG(d: GDeps) {
     if (ev.type === 'drag') {
       // 시스템 전체 ERD에서는 표시하지 않는다(목업 3240 cv.dataset.sys)
       setDrop(ev.on && !relState().sys ? 'tree' : false);
+      return true;
+    }
+    // 다른 영역 엔터티의 ‘지금 영역(<영역>)에 참조 추가’(415) — 명령의 영역은 원본 영역
+    if (ev.type === 'cmd' && ev.cmd.cmd === 'addref') {
+      if (ev.cmd.id) void importRef(ev.cmd.area, ev.cmd.id);
       return true;
     }
     if ((ev.type === 'cmd' ? ev.cmd.area : ev.area) !== x.area.id) return false;
@@ -579,8 +632,9 @@ export function useModelG(d: GDeps) {
         if (!t) return;
         // 시스템 전체 ERD = 조회 전용(목업 1992줄 — 편집 키 문구와 다른 짧은 문구, BH-model-112)
         if (relState().sys) return x.toast(SYS_DROP_RO, 'info');
-        if (t.area !== x.area.id) return x.toast(REF_LATER, 'info');
-        return placeHere(t.id, x.canvas.current?.toFlow(ev.clientX, ev.clientY) ?? { x: 40, y: 40 });
+        const at = x.canvas.current?.toFlow(ev.clientX, ev.clientY) ?? { x: 40, y: 40 };
+        if (t.area !== x.area.id) return void importRef(t.area, t.id, { at: unspreadPos(at, x.layout, x.spread) });
+        return placeHere(t.id, at);
       }
       let term: DictSearchItem | null = null;
       try {
@@ -598,7 +652,7 @@ export function useModelG(d: GDeps) {
   const actor = meToActor(d.me);
   const canRequest = canUser(rulesCtxFor(actor, d.today), actor, 'dict.request');
   const selEnt = d.selected ? items.entities.find((e) => e.id === d.selected) : undefined;
-  const g: GApi = { grid, openGrid, closeGrid, views, setView, ask: openAsk };
+  const g: GApi = { grid, openGrid, closeGrid, views, setView, ask: openAsk, importRef };
   const emptyView = viewId !== ALL && !itemsInView(items, viewId).entities.length;
   const overlay: ReactNode = (
     <>
@@ -614,6 +668,27 @@ export function useModelG(d: GDeps) {
       {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} areaId={d.area.id} ver={d.area.version.ver} save={d.save} />}
       {ask && (
         <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty, a) => L.current.toast(t, ty, a)} edited={(t) => L.current.edited(t)} undoAct={() => L.current.undoAct()} openTrash={() => L.current.openTrash()} setView={setView} onClose={() => setAsk(null)} />
+      )}
+      {moveAsk && (
+        <MoveEntityDialog
+          api={d.api}
+          from={d.area.id}
+          entity={moveAsk}
+          actor={d.me.id}
+          canWrite={() => L.current.guard()}
+          saved={() => L.current.saved()}
+          onCancel={() => closeMove(true)}
+          onFail={(t) => (closeMove(true), L.current.toast(t, 'danger'))}
+          onMoved={(r, toName) => {
+            const y = L.current;
+            closeMove(false);
+            // 옮기기는 되돌리기 경계(목업 3494 — X-01) · 선택을 풀고 캔버스로
+            y.clearUndo();
+            y.select(null);
+            document.getElementById('cv')?.focus({ preventScroll: true });
+            y.toast(movedText(moveAsk.name, toName, r), 'success', [{ label: `${toName} 열기`, fn: () => nav(`/model?area=${encodeURIComponent(r.toAreaId)}&focus=${encodeURIComponent(r.newEntityId)}`) }]);
+          }}
+        />
       )}
       <div className="sr-only" aria-live="polite" id="view-live">
         {live}
