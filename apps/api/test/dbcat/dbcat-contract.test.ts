@@ -44,7 +44,9 @@ const body = (op: Json) => {
 const C1 = ['dbcatListSources', 'dbcatCreateSource', 'dbcatUpdateSource', 'dbcatStopSource', 'dbcatResumeSource', 'dbcatGetExtractSql', 'dbcatCreatePreview', 'dbcatGetPreview', 'dbcatDiscardPreview', 'dbcatSaveSnapshot', 'dbcatListSnapshots', 'dbcatDiffSnapshots', 'dbcatListTables', 'dbcatGetTable'];
 const ALL = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
 const C2 = ['dbcatSaveExclusions', 'dbcatGetMatch', 'dbcatExportMatch', 'dbcatExportAlter', 'dbcatGetConform', 'dbcatExportConform', 'dbcatGetSystemSummary', 'dbcatGetAreaSummary', 'dbcatListOutputs'];
-const OPS = ALL;
+// 208 병합 뒤 조각에 C3 operation 7개가 늘었다(main G4 — 209 첫 커밋). 라우트가 아직 없는 C3는 209 구현 뒤 같은 방식(전체 비교 OPS = ALL)으로 되돌린다.
+// C1 · C2 23개 단언은 그대로 정확히 본다. 옮긴 사본(dbcat-contract.ts) 비교는 지금도 조각 전체(ALL)를 본다.
+const OPS = ALL.filter((o) => [...C1, ...C2].includes(String(o.op.operationId)));
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
 describe('dbcat 계약 조각 ↔ 앱 OpenAPI 문서(C1 · C2)', () => {

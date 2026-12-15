@@ -221,7 +221,7 @@ export class DbcatController {
 
   @Can('dbcat.collect')
   @UseGuards(DbcatUploadReceiver)
-  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'DBCAT_FILE_TYPE', 'DBCAT_FILE_TOO_LARGE', 'CONFLICT_DUPLICATE')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'DBCAT_FILE_TYPE', 'DBCAT_FILE_TOO_LARGE', 'CONFLICT_DUPLICATE', 'DBCAT_MIXED_FORMAT')
   @IdempotencyScope(async ({ req, actor, moduleRef }) => {
     await moduleRef.get(DbcatCollectService, { strict: false }).assertCollectScope(actor, String((req.params as { sourceId?: string }).sourceId ?? ''));
   })
@@ -261,7 +261,7 @@ export class DbcatController {
   }
 
   @Can('dbcat.collect')
-  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'CONFLICT_DUPLICATE', 'DBCAT_PREVIEW_CHANGED', 'DBCAT_PREVIEW_NOT_READY', 'DBCAT_BLOCKED')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'CONFLICT_DUPLICATE', 'DBCAT_PREVIEW_CHANGED', 'DBCAT_PREVIEW_NOT_READY', 'DBCAT_BLOCKED', 'DBCAT_DDL_INVALID')
   @IdempotencyScope(async ({ req, actor, moduleRef }) => {
     await moduleRef.get(DbcatCollectService, { strict: false }).assertCollectScope(actor, String((req.params as { sourceId?: string }).sourceId ?? ''));
   })
