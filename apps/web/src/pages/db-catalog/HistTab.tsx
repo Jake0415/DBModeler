@@ -6,15 +6,23 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useApi } from '../../context';
 import { Next } from './parts';
-import { dbcatPort, type DbcatSnapshot, type DbcatSource } from './port';
-import { DBCAT_KEY, DbcatError, useSnaps } from './queries';
+import { liveReader, type DbcatReader, type DbcatSnapshot, type DbcatSource } from './port';
+import { DBCAT_KEY, DbcatError, archKey, useSnaps } from './queries';
+import { ARCH_NO_SNAP } from './c3';
 import { cmpOrder, diffText, fmtAt, methodText } from './rules';
 
-export function HistTab({ src, onGoCollect, onView }: { src: DbcatSource; onGoCollect: () => void; onView: (snapId: string) => void }) {
-  const q = useSnaps(src.id);
+export function HistTab({ src, onGoCollect, onView, reader = liveReader }: { src: Pick<DbcatSource, 'id'>; onGoCollect: () => void; onView: (snapId: string) => void; reader?: DbcatReader }) {
+  const q = useSnaps(src.id, reader);
   const L = q.data;
   if (q.error) return <ReadFail what="수집 이력" error={q.error} onRetry={() => void q.refetch()} />;
   if (!L) return <div className="pad" aria-busy="true" />;
+  // 보관(C3 §4): 수집으로 가는 길 · 다음 단계 안내가 없다
+  if (!L.length && reader.arch)
+    return (
+      <div className="empty u-p-32 u-tc u-mt-16">
+        <span className="et">{ARCH_NO_SNAP}</span>
+      </div>
+    );
   if (!L.length)
     return (
       <>
@@ -31,7 +39,7 @@ export function HistTab({ src, onGoCollect, onView }: { src: DbcatSource; onGoCo
   return (
     <>
       <div className="listhead u-mt-12">
-        <b className="u-fg">{L.length}개 판</b> · 최근 순 · 판은 저장 뒤 바뀌지 않습니다
+        <b className="u-fg">{L.length}개 판</b> · 최근 순 · 판은 저장 뒤 바뀌지 않습니다{reader.arch ? ' · 보관(읽기 전용)' : ''}
       </div>
       <table className="tbl dc-hist">
         <thead>
@@ -76,13 +84,13 @@ export function HistTab({ src, onGoCollect, onView }: { src: DbcatSource; onGoCo
           ))}
         </tbody>
       </table>
-      <Compare key={src.id} L={L} />
-      <Next />
+      <Compare key={src.id} L={L} reader={reader} />
+      {!reader.arch && <Next />}
     </>
   );
 }
 
-function Compare({ L }: { L: DbcatSnapshot[] }) {
+function Compare({ L, reader }: { L: DbcatSnapshot[]; reader: DbcatReader }) {
   const api = useApi();
   const [ab, setAb] = useState<[string, string]>(() => [(L[1] ?? L[0])!.id, L[0]!.id]);
   const has = (id: string) => L.some((x) => x.id === id);
@@ -90,11 +98,11 @@ function Compare({ L }: { L: DbcatSnapshot[] }) {
   const b = has(ab[1]) ? ab[1] : L[0]!.id;
   const set = (na: string, nb: string) => setAb(na === nb ? [na, nb] : cmpOrder(L.find((x) => x.id === na), L.find((x) => x.id === nb)));
   const q = useQuery({
-    queryKey: [...DBCAT_KEY, 'diff', b, a],
+    queryKey: reader.arch ? archKey('diff', b, a) : [...DBCAT_KEY, 'diff', b, a],
     enabled: a !== b,
     retry: false,
     queryFn: async ({ signal }) => {
-      const r = await dbcatPort.dbcatDiffSnapshots(api, b, a, signal);
+      const r = await reader.diff(api, b, a, signal);
       if (!r.ok) throw new DbcatError(r.status, r.error);
       return r.data;
     },

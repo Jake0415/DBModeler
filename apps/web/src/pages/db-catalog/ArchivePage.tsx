@@ -1,0 +1,164 @@
+/**
+ * C3 §4 — 삭제한 시스템 카탈로그 보관(/db-catalog?archive=1, F-036 · CAT-9). 목업 db-catalog.html ARCH 분기.
+ * - 권한: dbcat.archive(Admin · 감리, 읽기 전용). 없으면 탭 · 목록 대신 ‘삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다’ + [DB 카탈로그로]
+ *   (머리의 원천 고르기 · 버튼 숨김). 서버도 원천 조회보다 먼저 403 DBCAT_ARCHIVE_FORBIDDEN — 화면은 같은 안내로 바꾼다.
+ * - 원천 = 영구 삭제로 시스템 목록에 없는 코드의 원천(dbcatListArchivedSources). 탭은 수집 이력 · 테이블 · 컬럼만(판 비교 · 테이블 상세 그대로 — 보관 조회로).
+ *   수집 · 원천 관리 · 모델 비교 · 표준 준수 없음.
+ */
+import { useEffect, type KeyboardEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { DBCAT_ARCHIVE_WHY } from '@neodb/domain';
+import { canUser } from '@neodb/rules';
+import { useApi, useMeData, useToday } from '../../context';
+import { meToActor, rulesCtxFor } from '../../session/access';
+import { useDocTitle } from '../useDocTitle';
+import { ARCH_BACK, ARCH_BADGE, ARCH_DENY_WHY, ARCH_EMPTY_WHY, ARCH_TITLE, archBanner, archLabel } from './c3';
+import { HistTab, ReadFail } from './HistTab';
+import { TableDetail, TablesTab } from './TablesTab';
+import { archReader, dbcatPort, type DbcatArchivedSource } from './port';
+import { DbcatError, archKey } from './queries';
+import { TAB_LABEL, writeUrl, type Tab, type UrlState } from './rules';
+
+const ARCH_TABS: readonly Tab[] = ['hist', 'tables'];
+
+export function ArchivePage({ url }: { url: UrlState }) {
+  useDocTitle(ARCH_TITLE);
+  const api = useApi();
+  const me = useMeData();
+  const today = useToday();
+  const loc = useLocation();
+  const nav = useNavigate();
+  const actor = meToActor(me);
+  const can = canUser(rulesCtxFor(actor, today), actor, 'dbcat.archive');
+  const q = useQuery({
+    queryKey: archKey('sources'),
+    enabled: can,
+    retry: false,
+    queryFn: async ({ signal }): Promise<DbcatArchivedSource[]> => {
+      const r = await dbcatPort.dbcatListArchivedSources(api, signal);
+      if (!r.ok) throw new DbcatError(r.status, r.error);
+      return r.data.items;
+    },
+  });
+  const deny = !can || (q.error instanceof DbcatError && q.error.status === 403);
+  const items = q.data ?? [];
+  const cur = items.find((x) => x.id === url.src) ?? items[0] ?? null;
+  const tab: Tab = ARCH_TABS.includes(url.tab) ? url.tab : 'hist';
+  const target: UrlState = { ...url, system: '', archive: true, tab, src: cur?.id ?? (q.data ? '' : url.src), basis: 'conf', mf: '', mq: '', cf: '', cq: '' };
+  const want = writeUrl(loc.search, target);
+  const setUrl = (patch: Partial<UrlState>) => void nav({ pathname: loc.pathname, search: writeUrl(loc.search, { ...target, ...patch }), hash: loc.hash }, { replace: true });
+  useEffect(() => {
+    if (deny || !q.data) return;
+    if (want !== loc.search) void nav({ pathname: loc.pathname, search: want, hash: loc.hash }, { replace: true });
+  }, [want, loc.search, loc.pathname, loc.hash, nav, deny, q.data]);
+
+  const head = (
+    <h1 title="영구 삭제한 시스템의 수집 원천 · 판을 읽기 전용으로 봅니다(CAT-9)">{ARCH_TITLE}</h1>
+  );
+  if (deny)
+    return (
+      <>
+        <div className="page-header">{head}</div>
+        <div id="dc-gate">
+          <div className="pad">
+            <div className="empty u-p-32 u-tc">
+              <span className="et">{DBCAT_ARCHIVE_WHY.deny}</span>
+              <div className="caption muted">{ARCH_DENY_WHY}</div>
+              <Link className="btn sm u-mt-12" id="dc-gate-back" to="/db-catalog">
+                {ARCH_BACK}
+              </Link>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+
+  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const nt = ARCH_TABS[e.key === 'Home' ? 0 : e.key === 'End' ? 1 : tab === 'hist' ? 1 : 0]!;
+    setUrl({ tab: nt, sel: '' });
+    document.getElementById(`dt-${nt}`)?.focus();
+  };
+  const b = archBanner(cur);
+  const tableSel = tab === 'tables' && !!url.sel && !!cur;
+  return (
+    <>
+      <div className="page-header">
+        {head}
+        <span className="badge" id="dc-sys">
+          {ARCH_BADGE}
+        </span>
+        <div className="actions">
+          <label className="caption muted" htmlFor="dc-src">
+            수집 원천
+          </label>
+          <select className="input dc-sel" id="dc-src" aria-label="수집 원천" value={cur?.id ?? ''} disabled={!items.length} onChange={(e) => setUrl({ src: e.target.value, snap: '', sel: '' })}>
+            {items.length ? (
+              items.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {archLabel(x)}
+                </option>
+              ))
+            ) : q.data ? (
+              <option value="">원천 없음</option>
+            ) : null}
+          </select>
+          <Link className="btn ghost" id="dc-back" to="/db-catalog">
+            {ARCH_BACK}
+          </Link>
+        </div>
+      </div>
+      <div id="dc-sysw">
+        <div className="banner info dc-sysw" role="status" id="dc-archw">
+          <div className="caption">
+            {b.head && <b>{b.head}</b>}
+            {b.tail}
+          </div>
+        </div>
+      </div>
+      <div className="page-body" id="dc-body">
+        <div className="main">
+          <div className="tabs u-mb-0" role="tablist" aria-label="DB 카탈로그 보관" id="dc-tabs">
+            {ARCH_TABS.map((t) => (
+              <button key={t} type="button" role="tab" id={`dt-${t}`} aria-controls="dc-pane" aria-selected={t === tab} tabIndex={t === tab ? 0 : -1} className={t === tab ? 'on' : undefined} onClick={() => setUrl({ tab: t, sel: '' })} onKeyDown={onTabKey}>
+                {TAB_LABEL[t]}
+                {t === 'hist' && cur && <span className="n"> {cur.snapCount}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="dc-tabbody" id="dc-pane" role="tabpanel" aria-labelledby={`dt-${tab}`}>
+            {q.error ? (
+              <ReadFail what="보관 원천" error={q.error} onRetry={() => void q.refetch()} />
+            ) : !q.data ? (
+              <div className="pad" aria-busy="true" />
+            ) : !cur ? (
+              <div className="empty u-p-32 u-tc u-mt-16">
+                <span className="et">{DBCAT_ARCHIVE_WHY.empty}</span>
+                <div className="caption muted">{ARCH_EMPTY_WHY}</div>
+              </div>
+            ) : tab === 'hist' ? (
+              <HistTab key={cur.id} src={cur} reader={archReader} onGoCollect={() => undefined} onView={(id) => setUrl({ tab: 'tables', snap: id, sel: '' })} />
+            ) : (
+              <TablesTab key={cur.id} src={cur} url={url} reader={archReader} setUrl={setUrl} onGoCollect={() => undefined} />
+            )}
+          </div>
+        </div>
+        <aside
+          className={`rpanel wide${tableSel ? ' open' : ''}`}
+          id="pn-dc"
+          aria-label="상세"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && tableSel) {
+              e.stopPropagation();
+              setUrl({ sel: '' });
+            }
+          }}
+        >
+          {tableSel && cur ? <TableDetail src={cur} url={url} reader={archReader} onClose={() => setUrl({ sel: '' })} /> : null}
+        </aside>
+      </div>
+    </>
+  );
+}

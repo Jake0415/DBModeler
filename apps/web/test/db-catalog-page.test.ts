@@ -224,7 +224,7 @@ describe('수집 탭', () => {
     const s = fakeDbcat('tda2');
     renderApp('/db-catalog?system=RQMS', s.responder);
     await ready();
-    expect($('#dc-file')?.getAttribute('accept')).toBe('.csv,.xlsx,text/csv');
+    expect($('#dc-file')?.getAttribute('accept')).toBe('.csv,.xlsx,.sql,.ddl,text/csv');
     await pick(three());
     await waitFor(() => expect(text('#dc-prev h3')).toBe('미리보기 — 아직 저장하지 않았습니다'));
     const sent = s.sent.find((x) => x.path.endsWith('/previews'))!;
@@ -251,8 +251,8 @@ describe('수집 탭', () => {
     await waitFor(() => expect(text('#dc-prev')).toContain('저장할 수 없습니다 — 막는 문제 1건'));
     expect(text('#dc-prev')).toContain('파일 합계가 상한(100MB)을 넘어 읽지 않았습니다 — 110.0MB');
     expect(s.sent.some((x) => x.path.endsWith('/previews'))).toBe(false);
-    await pick([csv('a.zip'), csv('b.sql')]);
-    await waitFor(() => expect(toasts()).toContain('a.zip, b.sql은(는) 올릴 수 없습니다 — CSV · 엑셀(.xlsx) 파일만 받습니다'));
+    await pick([csv('a.zip'), csv('b.txt')]);
+    await waitFor(() => expect(toasts()).toContain('a.zip, b.txt은(는) 올릴 수 없습니다 — CSV · 엑셀(.xlsx) · DDL(.sql · .ddl) 파일만 받습니다'));
     expect(s.sent.some((x) => x.path.endsWith('/previews'))).toBe(false);
   });
   it('[BH-db-catalog-012] 엑셀(.xlsx)은 서버가 읽는 동안 ‘읽는 중’ → 다 읽으면 미리보기', async () => {

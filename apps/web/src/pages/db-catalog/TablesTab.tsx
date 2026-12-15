@@ -8,13 +8,14 @@ import { useApi } from '../../context';
 import { Icon } from '../../shell/icons';
 import { ReadFail } from './HistTab';
 import { Next } from './parts';
-import { dbcatPort, type DbcatSource, type DbcatTablePage } from './port';
-import { DBCAT_KEY, DbcatError, useSnaps } from './queries';
+import { liveReader, type DbcatReader, type DbcatSource, type DbcatTablePage } from './port';
+import { DBCAT_KEY, DbcatError, archKey, useSnaps } from './queries';
+import { ARCH_NO_SNAP } from './c3';
 import { KEY_TY, TF, TF_API, TF_CHIP, TF_LABEL, countText, keysOf, refText, snapOption, splitSel, tableTypeText, type UrlState } from './rules';
 
-export function TablesTab({ src, url, setUrl, onGoCollect }: { src: DbcatSource; url: UrlState; setUrl: (p: Partial<UrlState>) => void; onGoCollect: () => void }) {
+export function TablesTab({ src, url, setUrl, onGoCollect, reader = liveReader }: { src: Pick<DbcatSource, 'id'>; url: UrlState; setUrl: (p: Partial<UrlState>) => void; onGoCollect: () => void; reader?: DbcatReader }) {
   const api = useApi();
-  const snaps = useSnaps(src.id);
+  const snaps = useSnaps(src.id, reader);
   const L = snaps.data;
   const snapId = L?.some((x) => x.id === url.snap) ? url.snap : (L?.[0]?.id ?? '');
   const [qv, setQv] = useState(url.q);
@@ -35,19 +36,25 @@ export function TablesTab({ src, url, setUrl, onGoCollect }: { src: DbcatSource;
     return () => clearTimeout(t);
   });
   const list = useInfiniteQuery({
-    queryKey: [...DBCAT_KEY, 'tables', snapId, url.q.trim(), url.f],
+    queryKey: reader.arch ? archKey('tables', snapId, url.q.trim(), url.f) : [...DBCAT_KEY, 'tables', snapId, url.q.trim(), url.f],
     enabled: !!snapId,
     retry: false,
     initialPageParam: null as string | null,
     getNextPageParam: (p: DbcatTablePage) => p.nextCursor,
     queryFn: async ({ pageParam, signal }) => {
-      const r = await dbcatPort.dbcatListTables(api, snapId, { q: url.q.trim(), f: TF_API[url.f], cursor: pageParam }, signal);
+      const r = await reader.listTables(api, snapId, { q: url.q.trim(), f: TF_API[url.f], cursor: pageParam }, signal);
       if (!r.ok) throw new DbcatError(r.status, r.error);
       return r.data;
     },
   });
   if (snaps.error) return <ReadFail what="판 목록" error={snaps.error} onRetry={() => void snaps.refetch()} />;
   if (!L) return <div className="pad" aria-busy="true" />;
+  if (!L.length && reader.arch)
+    return (
+      <div className="empty u-p-32 u-tc u-mt-16">
+        <span className="et">{ARCH_NO_SNAP}</span>
+      </div>
+    );
   if (!L.length)
     return (
       <>
@@ -177,24 +184,24 @@ export function TablesTab({ src, url, setUrl, onGoCollect }: { src: DbcatSource;
           )}
         </>
       )}
-      <Next />
+      {!reader.arch && <Next />}
     </>
   );
 }
 
 /** 오른쪽 상세 — 이름 · 스키마 · 종류 · 코멘트 · 행 수(추정, 통계 일자), 컬럼 표(PK 굵게 + 배지), 키 표(다른 스키마 참조는 스키마.테이블) */
-export function TableDetail({ src, url, onClose }: { src: DbcatSource; url: UrlState; onClose: () => void }) {
+export function TableDetail({ src, url, onClose, reader = liveReader }: { src: Pick<DbcatSource, 'id'>; url: UrlState; onClose: () => void; reader?: DbcatReader }) {
   const api = useApi();
-  const snaps = useSnaps(src.id);
+  const snaps = useSnaps(src.id, reader);
   const L = snaps.data;
   const snapId = L?.some((x) => x.id === url.snap) ? url.snap : (L?.[0]?.id ?? '');
   const key = splitSel(url.sel);
   const q = useQuery({
-    queryKey: [...DBCAT_KEY, 'table', snapId, url.sel],
+    queryKey: reader.arch ? archKey('table', snapId, url.sel) : [...DBCAT_KEY, 'table', snapId, url.sel],
     enabled: !!snapId && !!key,
     retry: false,
     queryFn: async ({ signal }) => {
-      const r = await dbcatPort.dbcatGetTable(api, snapId, key!.s, key!.t, signal);
+      const r = await reader.getTable(api, snapId, key!.s, key!.t, signal);
       if (!r.ok) throw new DbcatError(r.status, r.error);
       return r.data;
     },

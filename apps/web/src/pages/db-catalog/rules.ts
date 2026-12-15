@@ -60,6 +60,8 @@ export interface UrlState {
   mq: string;
   cf: ConfSt | '';
   cq: string;
+  /** C3 §4 — 삭제한 시스템 보관 화면(?archive=1) */
+  archive: boolean;
 }
 export function readUrl(search: string): UrlState {
   const p = new URLSearchParams(search);
@@ -80,6 +82,7 @@ export function readUrl(search: string): UrlState {
     mq: p.get('mq') ?? '',
     cf: (CF as readonly string[]).includes(cf) ? (cf as ConfSt) : '',
     cq: p.get('cq') ?? '',
+    archive: p.get('archive') === '1',
   };
 }
 /** 주소에 남기는 값 — 빈 값은 뺀다. 지금 주소의 다른 키(as 등)는 그대로 둔다 */
@@ -101,6 +104,7 @@ export function writeUrl(search: string, s: UrlState): string {
   put('mq', m ? s.mq : '');
   put('cf', c ? s.cf : '');
   put('cq', c ? s.cq : '');
+  put('archive', s.archive ? '1' : '');
   const t = p.toString();
   return t ? `?${t}` : '';
 }
@@ -184,9 +188,9 @@ export const saveToast = (id: string, diff: DbcatDiff | null): string => `판 ${
 export const saveConfirm = (c: { t: number; c: number; k: number }, srcId: string, warns: number): string =>
   `테이블 ${c.t} · 컬럼 ${c.c} · 제약 ${c.k}을(를) ${srcId}의 새 판으로 저장합니다. 판은 저장 뒤 고치거나 지울 수 없습니다.${warns ? ` 경고 ${warns}종은 그대로 기록됩니다.` : ''}`;
 export const sqlToast = (dbms: string): string => `추출 SQL(${dbms})을 내려받았습니다 — DBA에게 전달해 실행하세요`;
-/** 받지 않는 파일 안내 — 제품은 CSV · 엑셀(.xlsx)을 받는다(CAT-1, zip은 P6) */
-export const isAccepted = (name: string): boolean => /\.(csv|xlsx)$/i.test(name);
-export const otherFilesToast = (names: readonly string[]): string => `${names.join(', ')}은(는) 올릴 수 없습니다 — CSV · 엑셀(.xlsx) 파일만 받습니다`;
+/** 받지 않는 파일 안내 — 제품은 CSV · 엑셀(.xlsx) · DDL(.sql · .ddl — C3 §2)을 받는다(CAT-1, zip은 P6) */
+export const isAccepted = (name: string): boolean => /\.(csv|xlsx|sql|ddl)$/i.test(name);
+export const otherFilesToast = (names: readonly string[]): string => `${names.join(', ')}은(는) 올릴 수 없습니다 — CSV · 엑셀(.xlsx) · DDL(.sql · .ddl) 파일만 받습니다`;
 
 /* ---------- C2 모델 비교 · 표준 준수(목업 drawMatch · drawConform) ---------- */
 /** 일치율 · 준수율 — 소수 한 자리(C2U-15), 없으면 ‘—’ */
