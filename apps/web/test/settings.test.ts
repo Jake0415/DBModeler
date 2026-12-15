@@ -383,13 +383,13 @@ describe('수정 — settings.html 646 ~ 713줄', () => {
 });
 
 describe('계정 관리 — settings.html 654 ~ 660 · 717 ~ 725줄', () => {
-  it('[BH-settings-130] 다른 사람 계정 — 상태에 맞는 버튼만(삭제는 API가 없어 그리지 않음)', async () => {
+  it('[BH-settings-130] 다른 사람 계정 — 상태에 맞는 버튼 + [삭제](목업 672 ~ 676줄, T-P5-005)', async () => {
     open('/settings?user=tlock');
     await waitFor(() => expect(panelTitle()).toBe('시험 잠김'));
     const dz = $('#pn-acct .dz')!;
-    expect([...dz.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['비밀번호 초기화', '잠금 해제', '사용 중지']);
+    expect([...dz.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['비밀번호 초기화', '잠금 해제', '사용 중지', '삭제']);
     fireEvent.click($('#u-rows tr[data-u="tstop"]')!);
-    expect([...$('#pn-acct .dz')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['비밀번호 초기화', '다시 사용']);
+    expect([...$('#pn-acct .dz')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['비밀번호 초기화', '다시 사용', '삭제']);
   });
 
   it('[BH-settings-132] 잠금 해제 → 요청 · 토스트 ‘(이름) 계정 잠금을 풀었습니다’ · 상태 사용', async () => {

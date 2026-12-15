@@ -5,12 +5,12 @@
  * - 409 CONFLICT_STATE → detail.reason별 목업 문구(settings.html 696 · 722줄), needs_owner_confirm은 서버 문구(Q-6 보류)
  * - 409 CONFLICT_DUPLICATE · 400 VALIDATION_*(field) → 그 칸. 소문자 · 모르는 code는 서버 문구를 받을 수 없어(api-client가 버림) §11.2 실패 문구
  */
-import { ROLE_NAME, formatMessage, type ApiError, type Role } from '@neodb/domain';
+import { ROLE_NAME, USER_DELETE_HISTORY_KINDS, USER_DELETE_LAST_ADMIN, formatMessage, userDeleteBlocked, type ApiError, type Role, type UserHistory } from '@neodb/domain';
 import { isPwChangeOnly, rawCodeOf, type Failed } from './authError';
 import { failureSentence } from './failure';
 import { actorRefused } from './actor';
 
-export type IamAction = 'create' | 'save' | 'reset' | 'unlock' | 'resume' | 'stop' | 'load';
+export type IamAction = 'create' | 'save' | 'reset' | 'unlock' | 'resume' | 'stop' | 'load' | 'delete' | 'reject';
 /** actor = 행위자 거절(409 SESSION_ACTOR_MISMATCH) — 셸이 다시 확인 · 안내, 화면은 보이지 않는다(TP3003-02) */
 export type IamFailure = { kind: 'session' } | { kind: 'actor' } | { kind: 'stale'; text: string } | { kind: 'text'; text: string } | { kind: 'field'; field: FormField; text: string } | { kind: 'no_confirmer' };
 
@@ -26,6 +26,8 @@ const HEAD: Record<IamAction, string> = {
   resume: '계정을 다시 사용하지 않았습니다',
   stop: '사용 중지하지 않았습니다',
   load: '사용자 목록을 불러오지 않았습니다',
+  delete: '계정을 삭제하지 않았습니다',
+  reject: '요청을 거절하지 않았습니다',
 };
 /** error.conflict.state의 {action} */
 const ACTION_WORD: Record<IamAction, string> = {
@@ -36,6 +38,8 @@ const ACTION_WORD: Record<IamAction, string> = {
   resume: '다시 사용',
   stop: '사용 중지',
   load: '불러오기',
+  delete: '삭제',
+  reject: '거절',
 };
 /** 서버 칸 이름 → 양식 칸 */
 const FIELD: Readonly<Record<string, FormField>> = {
@@ -68,6 +72,12 @@ export const RESERVED_ID = '삭제된 계정이 쓰던 ID라 다시 쓸 수 없�
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const reasonOf = (e: ApiError): string | null => (isRecord(e.detail) && typeof e.detail.reason === 'string' ? e.detail.reason : null);
+/** 계정 삭제 409 has_history의 detail.history(T-P5-001 iamDeleteUser ③) — 네 종류가 모두 수일 때만 */
+function historyOf(e: ApiError): UserHistory | null {
+  const h = isRecord(e.detail) ? e.detail.history : null;
+  if (!isRecord(h) || !USER_DELETE_HISTORY_KINDS.every((k) => typeof h[k] === 'number')) return null;
+  return h as UserHistory;
+}
 
 /**
  * 높은 역할 · 넓히기 409(D-017 임시 동작) — 할당 업무 영역 넓히기가 들어 있으면 목업 546 · 553줄 꼴 ‘무엇 — 기관 담당자 확인 필요’,
@@ -101,7 +111,12 @@ export function iamFailure(r: Failed | undefined, action: IamAction): IamFailure
       return { kind: 'text', text: formatMessage('error.permission.selfRoleChange') };
     case 'CONFLICT_STATE': {
       const reason = reasonOf(e);
-      if (reason === 'last_admin') return { kind: 'text', text: action === 'stop' ? LAST_ADMIN_STOP : LAST_ADMIN_ROLE };
+      if (reason === 'last_admin') return { kind: 'text', text: action === 'stop' ? LAST_ADMIN_STOP : action === 'delete' ? USER_DELETE_LAST_ADMIN : LAST_ADMIN_ROLE };
+      // 계정 삭제 — 잠근 뒤 다시 센 이력이 있음(목업 745줄) — detail.history로 domain 문구, 못 읽으면 서버 문구
+      if (reason === 'has_history') {
+        const h = historyOf(e);
+        return { kind: 'text', text: h ? userDeleteBlocked(h) : e.message };
+      }
       if (reason === 'needs_owner_confirm') return { kind: 'text', text: ownerConfirmText(e) };
       // 높은 역할 부여 · 넓히기를 확인할 기관 담당자가 없음 — 화면이 목업 684줄 띠로 보인다(아무것도 저장되지 않음)
       if (reason === 'no_confirmer') return { kind: 'no_confirmer' };

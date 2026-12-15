@@ -5,9 +5,11 @@
  *   요청 뒤 이름 · 부서가 이미 바뀌었으면 409 CONFLICT_STATE(stale) — 적용하지 않고 요청을 정리 · 신청자 알림 · 감사(서버).
  * - 거절 = 사유 창(목업 askReason) → orgRejectAdminRequest.
  * - 본인 요청이면 버튼 대신 ‘본인 요청은 다른 Admin이 처리합니다’. users 권한이 없으면 버튼 없음(이 탭 자체가 users 권한일 때만 보인다).
+ * - 같은 파일 아래 RoleChangeBanner = 역할 변경 요청 띠(T-P5-005 · BH-settings-121 · 122).
  */
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { ROLE_CHANGE_ADMIN_DENY, roleChangeLabel, roleChangeRejectToast, type RoleChangeValues } from '@neodb/domain';
 import { orgApi, type AdminRequest } from './org/orgApi';
 import { useApi } from '../../context';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
@@ -203,5 +205,51 @@ export function ProfileRequestBanner({ user, self, reqs }: { user: UserItem; sel
         <AskReason title={`이름 · 부서 수정 요청 거절 — ${user.name}`} label="거절 사유" hint={ask.text} busy={busy} onClose={() => setAsk(null)} onOk={(why) => void deny(ask, why)} />
       )}
     </>
+  );
+}
+
+/**
+ * 계정 패널 — 역할 변경 요청 띠와 [거절](목업 settings.html 668 · 772줄, BH-settings-121 · 122).
+ * - 요청 = 그 사람이 마이페이지에서 낸 role_change(대기). 거절은 사유 없이(role_change 거절 본문은 why 선택 — T-P5-001 RoleChangeRejectBody) If-Match rev.
+ * - 서버가 거절 알림 · 감사 ‘역할 요청 거절’을 남긴다. 403이면 목업 문구 ‘Admin 권한이 없어 처리할 수 없습니다’(ROLE_CHANGE_ADMIN_DENY).
+ * - 요청한 역할 · 시스템이 저장으로 채워지면 서버가 요청을 닫고(UpdateUserResult.roleRequestDone) 처리됨 알림을 보낸다(123) — 패널은 요청 목록을 다시 읽어 띠를 닫는다.
+ */
+export function RoleChangeBanner({ user, reqs, sysNames }: { user: UserItem; reqs: readonly AdminRequest[] | undefined; sysNames: Readonly<Record<string, string>> }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const r = reqs?.find((x) => x.kind === 'role_change' && x.status === 'wait' && x.target === user.id);
+  if (!r) return null;
+  const label = roleChangeLabel(r.after as unknown as RoleChangeValues, sysNames);
+  const deny = async () => {
+    setBusy(true);
+    try {
+      const res = await orgApi.rejectAdminRequest(api, r.id, r.rev, '');
+      void qc.invalidateQueries({ queryKey: USER_AR_KEY });
+      if (!res.ok) {
+        if (res.status === 403) return toast(ROLE_CHANGE_ADMIN_DENY, 'danger');
+        if (res.status === 409 || res.status === 404) return toast('그사이 요청이 취소되거나 바뀌었습니다 — 다시 확인하세요', 'info');
+        return toast(failureSentence('거절하지 않았습니다', res.error), 'danger');
+      }
+      toast(roleChangeRejectToast(user.name), 'info');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="banner info u-mb-12" id="rq-ban">
+      <i data-ic="info">
+        <Icon name="info" size={14} />
+      </i>
+      <div className="grow">
+        <b>역할 변경 요청</b> — {label} · {at(r.createdAt)}
+        <br />
+        <span className="caption">{r.why}</span>
+      </div>
+      <button className="btn sm" id="rq-deny" type="button" disabled={busy} onClick={() => void deny()}>
+        거절
+      </button>
+    </div>
   );
 }
