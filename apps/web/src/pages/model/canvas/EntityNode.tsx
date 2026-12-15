@@ -15,6 +15,7 @@ import { hooks, usePhysOf } from '../registry';
 import { PhysPreview } from '../dict/physPreview';
 import { NameAssist } from './NameAssist';
 import { badCount, entityCls } from '../panel/entityCls';
+import { subtypeOfKey, subtypePhysCap, type SubtypeView } from '../panel/entityW2';
 import { AttrLock } from '../privacy/privacyView';
 
 const ST_NAME: Record<string, string> = { ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' };
@@ -285,7 +286,46 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
         </div>
       )}
       <div className="more">+ {rest.length}개 속성</div>
+      <SubtypeBox v={subtypeOfKey(d.subt)} layout={d.layout} />
     </div>
+  );
+}
+
+/** 서브타입 표시(BH-model-179 — 목업 nodeHTML subL · subP 620 ~ 622): 논리 = ‘X|O 서브타입 · <종류> · 구분 <속성>’ + 하위 목록, 물리 = ‘서브타입 → <전략>’(합침이면 구분 컬럼), 통합 = 둘 다 */
+function SubtypeBox({ v, layout }: { v: SubtypeView | null; layout: EntityNodeData['layout'] }) {
+  if (!v) return null;
+  const logical = (
+    <div className="subt">
+      <div className="cap">
+        <b>{v.mark}</b>서브타입 · {v.kind} · 구분 {v.disc}
+      </div>
+      <div className="kids">
+        {v.kids.map((k, i) => (
+          <span key={i}>{k}</span>
+        ))}
+      </div>
+    </div>
+  );
+  const phys = (
+    <div className="subt">
+      <div className="cap">
+        {subtypePhysCap(v, layout === 'A' ? 'A' : 'P')}
+        {v.strat === 'one' && v.discPhys && (
+          <>
+            {' · 구분 컬럼 '}
+            <span className="mono">{v.discPhys}</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+  if (layout === 'L') return logical;
+  if (layout === 'P') return phys;
+  return (
+    <>
+      {logical}
+      {phys}
+    </>
   );
 }
 
@@ -296,7 +336,7 @@ function EntityNodeView({ data }: NodeProps) {
 const same = (a: NodeProps, b: NodeProps) => {
   const x = a.data as EntityNodeData, y = b.data as EntityNodeData;
   return (
-    x.entity === y.entity && x.layout === y.layout && x.fk === y.fk && x.sel === y.sel && x.remote === y.remote && x.rename === y.rename && x.attrEdit === y.attrEdit && x.attrPk === y.attrPk && x.tab === y.tab && x.fresh === y.fresh && x.pend === y.pend && x.ghost === y.ghost && x.gone === y.gone && x.goneLocked === y.goneLocked
+    x.entity === y.entity && x.layout === y.layout && x.fk === y.fk && x.sel === y.sel && x.remote === y.remote && x.rename === y.rename && x.attrEdit === y.attrEdit && x.attrPk === y.attrPk && x.tab === y.tab && x.fresh === y.fresh && x.pend === y.pend && x.ghost === y.ghost && x.gone === y.gone && x.goneLocked === y.goneLocked && x.subt === y.subt
   );
 };
 export const EntityNode = memo(EntityNodeView, same);

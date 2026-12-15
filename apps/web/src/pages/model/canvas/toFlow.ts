@@ -10,6 +10,7 @@ import type { Edge, Node } from '@xyflow/react';
 import type { EntitySnap, LiveItems, MemoSnap, RelationSnap } from '@neodb/model-doc';
 import type { Participant } from '../collabPort';
 import type { PhysItems } from '../phys/physSync';
+import { subtypeKey, subtypeView } from '../panel/entityW2';
 
 export type Layout = 'L' | 'P' | 'A';
 export type MarkerId = 'm-many' | 'm-one' | 'm-many0' | 'm-one0';
@@ -182,6 +183,8 @@ export interface EntityNodeData extends Record<string, unknown> {
   /** 사전에서 삭제된 용어를 쓰는 표준 속성 id(쉼표로 이음) · 확정본 · 제출 사본이면 locked(BH-model-536 · 537) */
   gone?: string;
   goneLocked?: boolean;
+  /** 서브타입 표시(BH-model-179 — entityW2.subtypeKey: 종류 · 구분 · 하위 이름 · 전략, 원시값이라 memo 비교가 쉽다). 없으면 '' */
+  subt?: string;
 }
 /** 삭제 대기 테이블(논리에서 지웠지만 물리에 반영 전 — 목업 .gnode) */
 export interface GhostNodeData extends Record<string, unknown> {
@@ -251,6 +254,7 @@ export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges
       pend: [...(o.phys?.pendAttrs.get(e.id) ?? [])].join(','), ghost: [...(o.phys?.ghostAttrs.get(e.id) ?? [])].join(','),
       gone: o.gone?.terms.size && !e.ref ? e.attrs.filter((a) => a.s === 'ok' && o.gone!.terms.has(a.name)).map((a) => a.id).join(',') : '', goneLocked: !!o.gone?.locked,
       rename: o.rename === e.id, attrEdit: ae ? (ae.aid ?? `+${ae.seq ?? 0}`) : null, attrPk: !!ae?.pk, tab: e.id === tabId, fresh: o.fresh?.get(e.id) ?? '',
+      subt: e.sub ? subtypeKey(subtypeView(e, items.entities)) : '',
     };
     return { id: e.id, type: 'entity', position: o.drag?.get(e.id) ?? pos.get(e.id)!, data, selected: sel, draggable: false, selectable: false, focusable: false };
   });

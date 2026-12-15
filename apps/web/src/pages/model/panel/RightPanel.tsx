@@ -10,6 +10,7 @@ import * as ed from '../edits';
 import { entityTabs, panelKinds, type ModelCtx } from '../registry';
 import { RefPanelBanner } from '../refs/refs';
 import { CLS_WORD, badCount, entityCls } from './entityCls';
+import { EntityClsRows, SubtypeRows } from './W2Rows';
 
 export function RightPanel({ ctx, wide, onWide, onClose }: { ctx: ModelCtx; wide: boolean; onWide(): void; onClose(): void }) {
   const kind = panelKinds.find((k) => k.match(ctx));
@@ -64,7 +65,7 @@ export function EntityPanel({ ctx }: { ctx: ModelCtx }) {
         <div className="flex u-mb-8 u-gap-8">
           <span className="badge b-info">엔터티 용어 신청 중</span>
           <span className="caption muted">
-            분류어 ‘{CLS_WORD[entityCls(e)]}’ → _{entityCls(e)}
+            분류어 ‘{CLS_WORD[entityCls(e) as keyof typeof CLS_WORD] ?? entityCls(e)}’ → _{entityCls(e)}
           </span>
         </div>
       )}
@@ -97,7 +98,7 @@ export function EntityPanel({ ctx }: { ctx: ModelCtx }) {
   );
 }
 
-/** 엔터티 탭(BH-model-297 · 454 · 455) — 엔터티명 · 테이블명 · 표준화 대상 · 정의. 분류 · 서브타입은 P5라 숨김 */
+/** 엔터티 탭(BH-model-297 · 454 · 455 · 539 ~ 543) — 엔터티명 · 테이블명 · 분류 · 단계 · 유형(T-P5-405) · 표준화 대상 · 서브타입(T-P5-405) · 정의 */
 export function EntityInfoTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap }) {
   const ro = ctx.access.state !== 'show' || !!e.ref;
   const [v, setV] = useState(e.desc);
@@ -113,8 +114,10 @@ export function EntityInfoTab({ ctx, entity: e }: { ctx: ModelCtx; entity: Entit
         <dd>{e.name}</dd>
         <dt>테이블명</dt>
         <dd className="mono">{e.phys || '—'}</dd>
+        <EntityClsRows ctx={ctx} e={e} />
         <dt>표준화 대상</dt>
         <dd>{e.ref ? '아니오 — 공통 참조' : '예'}</dd>
+        <SubtypeRows ctx={ctx} e={e} />
         {ro && (
           <>
             <dt>정의</dt>
