@@ -206,8 +206,6 @@ export const MATCH_BASIS_LINE = '짝 = 물리 테이블명 · 컬럼명(대소�
 export const CONF_LINE =
   '실제 컬럼명을 사용 중인 표준 사전(공통 + 기관)에 대어 판정합니다 — 이름이 표준 용어의 영문약어와 같고 타입 · 길이가 그 용어 도메인과 같으면 ‘표준’. 공통표준 기준은 공통 용어로 표준인 컬럼만 셉니다. 모델이 없어도 판만으로 진단합니다.';
 export const CONF_EX_LINE = '제외 규칙은 모델 비교와 같습니다(테이블 패턴 · 시스템 컬럼 · 뷰).';
-/** DB에만 있는 테이블(영역 미배정) 행 — 다음 단계 안내(05-c2 §7 · 목업 C2판 drawMatch, BH-db-catalog-046) */
-export const DBONLY_NEXT = '모델로 가져오기는 다음 단계(C3)';
 export const TERM_CAND ='단어는 모두 표준 — 용어로 신청할 후보';
 /** 한 화면에 그리는 행 상한(목업 — 나머지는 내려받기) */
 export const ROW_CAP = 500;
